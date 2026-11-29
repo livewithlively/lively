@@ -321,6 +321,13 @@
   body.mobile .toolbar .tbtn { flex: none; white-space: nowrap; }
   body.mobile .toolbar .title, body.mobile .toolbar .status { flex: none; white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
   body.mobile #term-host { padding: 4px 6px; }
+  /* #5820 폰 — Claude Code 빈 입력칸 접기(terminal.ts «입력칸 접기»). 터미널을 접은 줄만큼 길게 잡으므로 넘치는 줄을 칸 밖에서 자르고,
+     상태 줄은 다시 그린 판(.term-fold-status)이 맨 아래 그 자리에 선다. */
+  #term-host.term-fold { position: relative; overflow: hidden; }
+  .term-fold-status { position: absolute; z-index: 5; pointer-events: none; white-space: pre; overflow: hidden; }
+  .term-fold-status[hidden] { display: none; }
+  .term-fold-row { display: flex; white-space: pre; overflow: hidden; }
+  .term-fold-row > span { flex: none; display: inline-block; overflow: hidden; white-space: pre; }
   /* 복사 시트 — 화면 글자를 OS 선택이 되는 일반 텍스트로 */
   .copy-sheet { width: 640px; max-width: 94vw; max-height: 80vh; display: flex; flex-direction: column; padding: 14px 14px 12px; }
   .copy-sheet-head { display: flex; align-items: center; gap: 8px; }
