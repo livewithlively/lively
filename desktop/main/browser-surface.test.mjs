@@ -16,7 +16,10 @@ import {
   SURFACE_ALLOWED_PERMISSIONS, surfacePermissionAllowed,
   SURFACE_POPUP_LIMIT, SURFACE_POPUP_MIN_SIZE, SURFACE_OPEN_BURST, SURFACE_OPEN_BURST_MS, SURFACE_OPEN_PER_MINUTE,
   surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, surfaceOpenGate, createOpenLedger, surfacePopupTitle,
+  focusKeepTargetOk, focusKeepRequest, createFocusKeeper, FOCUS_EMULATION_COMMAND,
 } from "./browser-surface.mjs";
+import { EventEmitter } from "node:events";
+import { IPC_WEB } from "./ipc-contract.mjs";
 
 let pass = 0;
 const t = (n, fn) => { fn(); pass++; console.log(`ok  ${n}`); };
@@ -545,6 +548,133 @@ t("T1~T6 제목 = 실제 출처 — 빈 창은 «빈 창»(누가 썼는지 제�
   for (const [u, o] of [["::bad", "::bad"], ["", null], [null, "javascript:1"]])                                          // T6
     assert.equal(surfacePopupTitle(u, "제목", o), "빈 창 — 제목", `${u} / ${o}`);
   assert.equal(surfacePopupTitle("https://evil.com/", "x", "https://www.linkedin.com/"), "evil.com — x", "★ http(s) 창은 자기 출처를 쓴다(opener 출처로 속이지 않는다)");
+});
+
+// ── K. 웹 칸 탭 «초점 흉내» (#5577) — AI 의 클릭이 사람 초점을 안 가져가게 웹이 돌려주면, 페이지는 blur 로 목록을 닫는다.
+//    그 blur 를 없애는 게 흉내다. 위험은 «id 하나로 아무 webContents 에 디버거» — 대상 판정과 보내는 명령을 못 박는다.
+//  | K1 | 이 화면이 띄운 webview 게스트                      | 허용 |
+//  | K2 | 다른 화면의 게스트 · 앱 창 자신 · 팝업 창(window) · 닫힌 것 · 없음 · 판정이 던짐 | 거절 |
+//  | K3 | 처음 부름                                         | attach 1번 + 흉내 명령 1번(그 밖의 명령 0 — Runtime 등 안 켬) |
+//  | K4 | 다시 부름                                         | 아무것도 안 보낸다(already) |
+//  | K5 | 디버거가 떨어졌다                                  | 다음 부름에 다시 건다 |
+//  | K6 | 명령이 실패한다                                    | ok:false · 기억 안 함(다음에 다시) |
+//  | K6b| 붙이고 명령이 실패했다                            | 붙인 디버거를 뗀다(쓸모없는 디버거를 안 남긴다) |
+//  | K5b| 다른 쪽이 먼저 붙여 둔 디버거                       | 그래도 detach 듣개를 단다(떨어지면 다시 건다) · 남의 것은 안 뗀다 |
+//  | K8 | 핸들러 판정 몸통 — 출처 · id 모양 · 찾기 실패/던짐 · 대상 판정 | 순서대로 거절, 통과한 것만 target |
+//  | K7 | 배선 — 채널 · preload · 메인이 판정 몸통을 거쳐서만 건다 · 웹이 부르는 이름 |
+const fakeWc = ({ type = "webview", host = null, destroyed = false } = {}) => ({ getType: () => type, hostWebContents: host, isDestroyed: () => destroyed });
+t("K1·K2 ★ 초점 흉내는 이 화면이 띄운 webview 게스트에만 — 다른 화면·앱 창·팝업 창·닫힌 것은 거절", () => {
+  const app = { id: "app" }, other = { id: "other" };
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ host: app }) }), true);                         // K1
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ host: other }) }), false, "다른 화면의 게스트");
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ type: "window", host: app }) }), false, "팝업 창(BrowserWindow)");
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ host: app, destroyed: true }) }), false, "닫힌 게스트");
+  const selfish = fakeWc();
+  selfish.hostWebContents = selfish;   // 자기 자신을 품은 것처럼 보이는 webContents 라도
+  assert.equal(focusKeepTargetOk({ sender: selfish, target: selfish }), false, "보낸 화면 자신에는 안 건다");
+  assert.equal(focusKeepTargetOk({ sender: app, target: { ...fakeWc({ type: "window" }), hostWebContents: undefined } }), false, "앱 창(type window)");
+  assert.equal(focusKeepTargetOk({ sender: app, target: null }), false);
+  assert.equal(focusKeepTargetOk({ sender: null, target: fakeWc({ host: null }) }), false, "보낸 쪽이 없으면 host=null 과 같다고 보면 안 된다");
+  assert.equal(focusKeepTargetOk({ sender: app, target: { getType() { throw new Error("gone"); }, hostWebContents: app } }), false, "판정이 던지면 거절");
+  assert.equal(focusKeepTargetOk(), false);
+});
+const fakeDbgWc = ({ fail = false } = {}) => {
+  const dbg = new EventEmitter();
+  Object.assign(dbg, { attached: false, attaches: [], sent: [], detaches: 0,
+    isAttached() { return this.attached; },
+    attach(v) { this.attaches.push(v); this.attached = true; },
+    detach() { this.detaches++; this.attached = false; },
+    async sendCommand(m, p) { this.sent.push([m, p]); if (fail) throw new Error("명령 실패"); return {}; },
+  });
+  return { debugger: dbg };
+};
+const ta = async (n, fn) => { await fn(); pass++; console.log(`ok  ${n}`); };
+await ta("K3·K4 ★ 처음엔 attach 1번 + 흉내 명령 1번(다른 도메인은 안 켠다) · 다시 부르면 아무것도 안 보낸다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc();
+  assert.deepEqual(await keep(wc), { ok: true });
+  assert.deepEqual(wc.debugger.attaches, ["1.3"]);
+  assert.deepEqual(wc.debugger.sent, [[FOCUS_EMULATION_COMMAND, { enabled: true }]], "흉내 명령 하나만 — Runtime·Page 를 켜면 봇 검사가 본다");
+  assert.equal(FOCUS_EMULATION_COMMAND, "Emulation.setFocusEmulationEnabled");
+  assert.deepEqual(await keep(wc), { ok: true, already: true });
+  assert.equal(wc.debugger.attaches.length, 1);
+  assert.equal(wc.debugger.sent.length, 1);
+});
+await ta("K5 디버거가 떨어지면(게스트 닫힘·다른 쪽이 뗌) 다음 부름에 다시 건다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc();
+  await keep(wc);
+  wc.debugger.attached = false;
+  wc.debugger.emit("detach", {}, "target closed");
+  assert.deepEqual(await keep(wc), { ok: true });
+  assert.equal(wc.debugger.attaches.length, 2);
+  assert.equal(wc.debugger.sent.length, 2);
+});
+await ta("K6 명령이 실패하면 ok:false 이고 기억하지 않는다(다음 부름에 다시) · 던지지 않는다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc({ fail: true });
+  const r = await keep(wc);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /명령 실패/);
+  await keep(wc);
+  assert.equal(wc.debugger.sent.length, 2, "실패를 «걸었음» 으로 기억했다");
+  const noDbg = await keep({ debugger: { on() {}, isAttached() { throw new Error("no"); } } });
+  assert.equal(noDbg.ok, false);
+});
+await ta("K6b 붙이고 명령이 실패하면 붙인 디버거를 뗀다 — 쓸모없는 디버거를 남기지 않는다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc({ fail: true });
+  await keep(wc);
+  assert.equal(wc.debugger.detaches, 1);
+  assert.equal(wc.debugger.attached, false);
+  // 남이 붙여 둔 디버거는 실패해도 떼지 않는다
+  const other = fakeDbgWc({ fail: true });
+  other.debugger.attached = true;
+  await keep(other);
+  assert.equal(other.debugger.detaches, 0, "남이 붙인 디버거를 뗐다");
+});
+await ta("K5b 다른 쪽이 먼저 붙여 둔 디버거여도 detach 듣개를 달아, 떨어지면 다음 부름에 다시 건다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc();
+  wc.debugger.attached = true;   // 남이 먼저 붙였다
+  assert.deepEqual(await keep(wc), { ok: true });
+  assert.equal(wc.debugger.attaches.length, 0, "이미 붙은 디버거를 또 붙였다");
+  wc.debugger.attached = false;
+  wc.debugger.emit("detach", {}, "client detached");
+  assert.deepEqual(await keep(wc), { ok: true }, "떨어진 뒤 다시 안 걸었다");
+  assert.equal(wc.debugger.attaches.length, 1);
+  assert.equal(wc.debugger.listenerCount("detach"), 1, "detach 듣개가 부를 때마다 쌓인다");
+});
+t("K8 ★ 핸들러 판정 몸통 — 출처 → id 모양 → 찾기 → 대상 판정, 통과한 것만 target", () => {
+  const app = { id: "app" };
+  const guest = fakeWc({ host: app });
+  const fromId = (n) => (n === 7 ? guest : n === 9 ? (() => { throw new Error("gone"); })() : null);
+  assert.deepEqual(focusKeepRequest({ trusted: true, sender: app, id: 7, fromId }), { target: guest });
+  assert.deepEqual(focusKeepRequest({ trusted: true, sender: app, id: "7", fromId }), { target: guest }, "preload 가 숫자로 바꿔 보내지만 문자열 숫자도 같다");
+  assert.match(focusKeepRequest({ trusted: false, sender: app, id: 7, fromId }).error, /출처/, "게이트웨이 출처가 아니면 찾지도 않는다");
+  for (const id of [0, -1, 1.5, "x", null, undefined, Infinity]) assert.ok(focusKeepRequest({ trusted: true, sender: app, id, fromId }).error, `id ${id}`);
+  assert.ok(focusKeepRequest({ trusted: true, sender: app, id: 8, fromId }).error, "없는 id");
+  assert.ok(focusKeepRequest({ trusted: true, sender: app, id: 9, fromId }).error, "찾기가 던짐");
+  assert.ok(focusKeepRequest({ trusted: true, sender: { id: "other" }, id: 7, fromId }).error, "남의 화면의 게스트");
+  let looked = 0;
+  focusKeepRequest({ trusted: false, sender: app, id: 7, fromId: () => { looked++; return guest; } });
+  assert.equal(looked, 0, "출처를 보기 전에 webContents 를 찾았다");
+  assert.ok(focusKeepRequest().error);
+});
+t("K7 ★ 배선 — 채널 · preload(id 하나만) · 메인은 출처 → 대상 판정 → 걸기 순서 · 웹은 AI 탭에서 그 이름으로 부른다", () => {
+  assert.equal(IPC_WEB.BROWSER_KEEP_FOCUS, "lively-web:browser-keep-focus");
+  assert.match(PRELOAD, /browserKeepFocus: boot\.browserSurface \? \(id\) => ipcRenderer\.invoke\("lively-web:browser-keep-focus", \{ id: Number\(id\) \|\| 0 \}\) : null,/,
+    "preload 가 id 하나만 넘기는 다리를 안 준다(또는 서피스 능력 없이도 준다)");
+  const h = MAIN.slice(MAIN.indexOf("ipcMain.handle(IPC_WEB.BROWSER_KEEP_FOCUS"));
+  const body = h.slice(0, h.indexOf("\n});"));
+  assert.match(body, /const r = focusKeepRequest\(\{ trusted: fromGateway\(e\), sender: e\.sender, id: arg && arg\.id, fromId: \(n\) => webContents\.fromId\(n\) \}\);/,
+    "메인 핸들러가 판정 몸통(focusKeepRequest)에 출처·보낸 화면을 제대로 안 넘긴다");
+  assert.match(body, /if \(!r\.target\) return \{ ok: false, error: r\.error \};\s*\n\s*return keepGuestFocus\(r\.target\);/, "판정을 통과한 target 에만 걸지 않는다");
+  assert.equal((body.match(/keepGuestFocus\(/g) || []).length, 1);
+  assert.match(MAIN, /const keepGuestFocus = createFocusKeeper\(\);/);
+  const host = readFileSync(fileURLToPath(new URL("../../web/v2/browser-host.ts", import.meta.url)), "utf8");
+  assert.match(host, /livelyDesktop\?\.browserKeepFocus/, "웹이 흉내를 안 부른다");
+  assert.match(host, /keepAiFocus\(t\);\s*\n\s*return await fn\(t\);/, "AI 명령마다(withTab) 흉내를 거는 자리가 없다");
 });
 
 console.log(`\n${pass} passed`);

@@ -80,6 +80,9 @@ export const IPC_WEB = {
   UPDATE_STATE: "lively-web:update-state",
   UPDATE_APPLY: "lively-web:update-apply",
   UPDATE: "lively-web:update",
+  // 웹 칸 탭 «초점 흉내»(#5577) — AI 가 쓰는 탭이 사람이 다른 데서 글을 치는 동안에도 초점을 가진 줄 알게(browser-surface
+  //  createFocusKeeper). 인자는 그 탭의 webContents id 하나 — 메인이 «이 화면이 띄운 webview 게스트» 인지 확인한 뒤에만 건다.
+  BROWSER_KEEP_FOCUS: "lively-web:browser-keep-focus",
 };
 
 /** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */
