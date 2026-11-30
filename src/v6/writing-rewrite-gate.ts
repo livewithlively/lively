@@ -5,7 +5,7 @@
 //  싸고 결정적인 불변식(코드·수치·링크·표 값이 그대로인가)을 둬, 여기서 떨어진 건 LLM 에 묻지도 않는다.
 //
 // 순수 함수다(DB·네트워크 없음). 배치 스크립트와 테스트가 같은 판정을 쓴다.
-import type { WritingFormat, WritingRuleId } from "../org/policies/writing-format.js";
+import { inExemptList, type WritingFormat, type WritingRuleId } from "../org/policies/writing-format.js";
 import { lintWriting, type WritingFinding } from "./writing-lint.js";
 import { homeAccounts, normalizeHomePaths } from "./writing-resolve.js";
 
@@ -382,9 +382,11 @@ export interface EligibilityInput {
   updated_at: string | null | undefined;
   /** 주입 방식 — "always" 는 매 세션 전문이 실리는 조직 규칙·페르소나 섹션이다. */
   injection?: string | null;
+  /** 지식 이름 — 조직이 형식 적용에서 뺀 지식(exempt_knowledge)을 가린다. 없으면 그 판정을 건너뛴다. */
+  name?: string | null;
 }
 
-export type IneligibleReason = "provenance" | "lifecycle" | "folder" | "always_injected" | "recently_edited" | "nothing_to_fix";
+export type IneligibleReason = "provenance" | "lifecycle" | "folder" | "always_injected" | "exempt" | "recently_edited" | "nothing_to_fix";
 
 export type RewriteMode = "whole" | "sections";
 
@@ -453,6 +455,8 @@ export function isEligible(k: EligibilityInput, fmt: WritingFormat, now: Date | 
   // 항상 주입 섹션은 «형식 정리» 배치가 고쳐 쓸 글이 아니다 — 매 세션 전문이 실리는 조직 규칙이라 한 줄 손실도 모든 세션에 번진다.
   //  넣을 수 있게(opt-in) 할지는 메인테이너가 정할 일이라, 그 전까지는 대상에서 뺀다.
   if (k.injection === "always") return no("always_injected");
+  // 조직이 형식 적용에서 뺀 지식(용어집·참조표 등)은 자동 재작성 대상도 아니다.
+  if (inExemptList(fmt, k.name)) return no("exempt");
   const body = String(k.body_md ?? "");
   // 방금 사람이 고친 글은 그 사람이 아직 손보는 중일 수 있다 — 자동 재작성이 편집을 덮으면 안 된다.
   //  배치 자신의 반영은 보호할 사람 편집이 아니다 —

@@ -433,7 +433,7 @@ export const knowledgeGet: Capability = {
   name: "knowledge_get",
   title: "지식 상세",
   meta: { "anthropic/alwaysLoad": true },   // 회수 진입점 — deferred 금지, 상시 로드(grep→get 루프 왕복 0)
-  description: "지식 1건 + 매핑된 카테고리. **부분읽기**: offset(시작 줄,1-based)·limit(줄 수)로 본문을 줄 범위만 받는다(로컬 Read 패리티 — grep 스니펫의 L<n>: 를 그대로 조회). 둘 다 생략 시 전문. 응답 body_range 로 총줄수·다음 범위 파악. 조직 서술 형식에 어긋난 지식이면 style(count·findings·note — 지금 고치면 안 되는 글이면 edit_blocked 도)이 함께 오고, 다음 행동은 note 를 따른다. " +
+  description: "지식 1건 + 매핑된 카테고리. **부분읽기**: offset(시작 줄,1-based)·limit(줄 수)로 본문을 줄 범위만 받는다(로컬 Read 패리티 — grep 스니펫의 L<n>: 를 그대로 조회). 둘 다 생략 시 전문. 응답 body_range 로 총줄수·다음 범위 파악. 조직 서술 형식에 어긋난 지식이면 style(count·findings·note — 지금 고치면 안 되는 글이면 edit_blocked 도)이 함께 오고, 다음 행동은 note 를 따른다. 조직이 형식 적용에서 뺀 지식(용어집·참조표 등)이면 style.exempt=true 가 오고, 그 글은 형식을 고치거나 나누지 않는다. " +
     "links.superseded 는 대체된 이웃(후속 superseded_by 포함)이다. 응답에 contradicts_warning(이 지식과 모순으로 이어진 지식)이나 review_hint(근거·코드가 바뀌어 다시 읽어 볼 발견)가 있으면 근거로 쓰기 전에 확인하라.",
   scope: "memory",
   input: knowledgeGetInput,

@@ -263,5 +263,46 @@ await ta("고칠 수 있으면 style_fix·expected_version 을 함께 보내라�
   assert.match(st.note, /style_fix:true/);
   assert.match(st.note, /expected_version/);
 });
+// ── 형식 제외 지식(writing_format.exempt_knowledge) — 읽기 응답이 «고치거나 나누지 않는다» 를 말한다(신고 2026-11-30) ──
+//  신고: 용어집을 참고만 했는데, 읽기 응답의 형식 경고(본문 길이)를 본 에이전트가 문서를 나눴다. 사람이 웹에서 되돌렸다.
+const LONG = "용어집이다.\n\n" + Array.from({ length: 400 }, (_, i) => `- 용어${i}: 뜻풀이 ${"가".repeat(20)}`).join("\n");
+const exemptOn = async () => resolveWritingFormat({ enabled: true, exempt_knowledge: ["terminology"] });
+await ta("전제 — 긴 용어집은 제외하지 않으면 본문 길이 위반 신호가 실린다", async () => {
+  const st = ((await readStyleHint(row({ name: "terminology", body_md: LONG }), on)) as Style).style!;
+  assert.ok(st.findings.some((f) => f.rule === "body_length"), JSON.stringify(st.findings.map((f) => f.rule)));
+});
+await ta("형식 제외 지식은 위반을 세지 않고 exempt 와 «형식을 고치지 않고 나누지 않는다» 를 싣는다", async () => {
+  const st = ((await readStyleHint(row({ name: "terminology", title: "🔴 용어집 (2026-09-23)", body_md: LONG }), exemptOn)) as Style).style!;
+  assert.equal(st.exempt, true);
+  assert.equal(st.count, 0);
+  assert.deepEqual(st.findings, []);
+  assert.match(st.note, /형식을 고치지 않고/);
+  assert.match(st.note, /나누거나 하위 지식으로 옮기지 않는다/);
+  assert.doesNotMatch(st.note, FIX_NOW, "제외 지식에 지금 고치라고 했다");
+  assert.doesNotMatch(st.note, /style_fix/);
+});
+await ta("형식 제외는 그 이름에만 걸린다 — 다른 지식은 종전 신호 그대로다", async () => {
+  const st = ((await readStyleHint(BAD, exemptOn)) as Style).style!;
+  assert.equal(st.exempt, undefined);
+  assert.ok(st.count > 0);
+  assert.deepEqual(st, ((await readStyleHint(BAD, on)) as Style).style, "목록에 없는 지식의 신호가 달라졌다");
+});
+await ta("형식이 꺼진 조직·지식에 형식을 적용하지 않는 조직은 목록에 든 지식에도 아무것도 싣지 않는다", async () => {
+  const offExempt = async () => resolveWritingFormat({ exempt_knowledge: ["terminology"] });
+  const noKnowledge = async () => resolveWritingFormat({ enabled: true, apply_to: ["activity"], exempt_knowledge: ["terminology"] });
+  assert.deepEqual(await readStyleHint(row({ name: "terminology", body_md: LONG }), offExempt), {});
+  assert.deepEqual(await readStyleHint(row({ name: "terminology", body_md: LONG }), noKnowledge), {});
+});
+await ta("형식 제외보다 앞서는 면제는 그대로다 — 외부 미러·폴더·보관된 지식엔 exempt 도 싣지 않는다", async () => {
+  for (const over of [{ provenance: "observed" }, { is_folder: true }, { lifecycle: "archived" }, { lifecycle: "superseded" }] as Array<Partial<KnowledgeRow>>) {
+    assert.deepEqual(await readStyleHint(row({ name: "terminology", body_md: LONG, ...over }), exemptOn), {}, JSON.stringify(over));
+  }
+});
+await ta("부분읽기로 읽어도 형식 제외 신호는 같다(knowledge_get 조립)", async () => {
+  const out = await knowledgeGetResult(row({ name: "terminology", body_md: LONG }), { offset: 1, limit: 5 }, {}, { staged: false }, exemptOn) as Style;
+  assert.equal(out.style?.exempt, true);
+  assert.doesNotMatch(out.style!.note, /전문을 읽는다/);
+});
+
 console.log(`read-style: ${pass} passed${failed.length ? `, ${failed.length} failed` : ""}`);
 if (failed.length) process.exit(1);

@@ -36,7 +36,7 @@ import { assertExpectedVersion, assertStyleFixSafe, lastContentWrite, rethrowVer
 import { getKnowledgeVersion } from "../../v6/knowledge-store.js";   // 판 대조 — 수정 제안 접수 직전에 다시 본다
 import { knowledgeAnchors, type AnchorCache } from "./style-resolve.js";
 import { allowedAnchorDates, changedLineFilter, normalizeHomePathsCounted } from "../../v6/writing-resolve.js";
-import { ruleLevel } from "../../org/policies/writing-format.js";
+import { isExemptKnowledge, ruleLevel } from "../../org/policies/writing-format.js";
 import { getWritingFormat } from "../../org/store/runtime-config.js";
 
 // #1442 소프트캡 — 아래 다섯 짧은 필드(name·title·supersedes·parent_name·change_note)엔 zod .max() 를 두지
@@ -308,7 +308,14 @@ export const knowledgeSave: Capability = {
     //  이번 저장이 쓴 글이 아니다. 사람의 웹 편집·외부 관찰 기록·항상 주입 문서(조직 규칙·페르소나 — #1680 이 재작성 대상에서 뺐다)는
     //  쓴 그대로 둔다. 펜스 안·URL 안·계정 둘 이상은 normalizeHomePaths 가 바꾸지 않는다.
     const writingFmt = await getWritingFormat();
-    const homeFix = !humanWriter && !observedSave && gate.before?.injection !== "always"
+    // 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge — 용어집·참조표 등). 형식 판정·홈 경로 치환을 걸지 않고,
+    //  에이전트의 형식 정리 저장(style_fix)은 받지 않는다 — «형식만 고친다» 는 저장이 곧 그 문서를 쪼개거나 다시 짜는 길이다.
+    //  내용을 고치는 저장(replace·edit·append)은 종전 그대로 받는다.
+    const exemptDoc = isExemptKnowledge(writingFmt, gate.name);
+    if (exemptDoc && input.style_fix && !humanWriter) {
+      throw new HttpError(400, `지식 '${gate.name}' 은 조직이 서술 형식 적용에서 뺀 글이라 형식 정리 저장(style_fix)을 받지 않습니다 — 형식을 고치거나 나누지 말고 그대로 두세요. 내용을 고치려면 style_fix 없이 그 부분만 저장하세요.`);
+    }
+    const homeFix = !humanWriter && !observedSave && !exemptDoc && gate.before?.injection !== "always"
       && writingFmt.enabled && writingFmt.apply_to.includes("knowledge") && ruleLevel(writingFmt, "local_path") !== "off";
     let homePaths = 0;
     //  before 를 주면 그 글에 없던 줄만 바꾼다(changedLineFilter). 안 주면 전부(신규·append 조각·style_fix).
@@ -410,6 +417,7 @@ export const knowledgeSave: Capability = {
         //  authored 문서든 reject 를 비껴간다. 신규는 저장된 행이 없으니 판정한다(좌표가 있는 미러는 위 mirror-guard 가 400 으로
         //  막아 여기 오지 않는다).
         observed: observedSave,
+        name: gate.name,
         // 폴더는 본문이 빌 때만 건너뛴다 — is_folder:true 를 실었다는 것만으로 본문까지 판정을 비껴가지 않게.
         //  기존 폴더를 고칠 땐 input.is_folder 가 없을 수 있다 — 그때는 판정하고, 빈 본문엔 본문 규칙이 안 걸려 제목만 본다.
         folder: input.is_folder === true && !String(saveInput.body_md ?? "").trim(),
@@ -751,6 +759,7 @@ export const knowledgeSetTitle: Capability = {
       { title: input.title, body: gate.before.body_md },
       {
         observed: gate.before.provenance === "observed",
+        name: gate.before.name,
         proposed: gate.update === "stage",
         before: { title: gate.before.title, body: gate.before.body_md },
         human: isHumanWriter(user, ctx),
