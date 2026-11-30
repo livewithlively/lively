@@ -532,7 +532,7 @@ const DIALOG_PANE = [RULE_LINE, " Do you want to proceed?", " ❯ 1. Yes", "   2
 const tickingEchoes = (clock: { t: number }, answers: Array<"confirmed" | "timeout" | "unreadable">, polls = 20, pollMs = 700) => {
   const seen: string[] = [];
   let ticks = 0;
-  const echo = async (line: string, tick?: () => Promise<void>) => {
+  const echo = async (line: string, tick?: () => Promise<unknown>) => {
     seen.push(line);
     for (let i = 0; i < polls; i++) { clock.t += pollMs; if (tick) { ticks++; await tick(); } }
     return answers[Math.min(seen.length - 1, answers.length - 1)]!;
@@ -550,7 +550,7 @@ const paneHost = (pane: string | null | ((enters: number) => string)) => {
   };
 };
 const send = sendReadyRow as (row: { text: string; kind: "prompt" | "control" }, harness: string, exec: unknown,
-  echo: (line: string, tick?: () => Promise<void>) => Promise<"confirmed" | "timeout" | "unreadable">, clock?: { now: () => number }) => Promise<unknown>;
+  echo: (line: string, tick?: () => Promise<unknown>) => Promise<"confirmed" | "timeout" | "unreadable">, clock?: { now: () => number }) => Promise<unknown>;
 const enters = (r: ReturnType<typeof rig>): number => r.sentTo("keys").filter((a) => (a as { enter?: unknown }).enter === true).length;
 
 test("★ W3 글자 CR → «검토 후 Enter» → 제출 — 우리 글이 남은 동안만 Enter 를 더 누르고, 사라지면 멈춘다 · 결말에 더 누른 수", async () => {
@@ -633,7 +633,7 @@ test("W9·W10 쳤는지 모름(echo-only)·설정 명령(control) — 화면도 
 
 test("W12 waitEcho 배선 — 창 안에서만 박자를 부른다(마감 확인 뒤 · 폴 대기 앞) · 배달 루프가 그 박자를 넘긴다", () => {
   const src = readFileSync(new URL("../../src/sessions/session-outbox.ts", import.meta.url), "utf8");
-  const body = /async function waitEcho\([^)]*tick\?: \(\) => Promise<void>\)[^{]*\{([\s\S]*?)\n\}\n/.exec(src)?.[1];
+  const body = /async function waitEcho\([^)]*tick\?: EchoTick\)[^{]*\{([\s\S]*?)\n\}\n/.exec(src)?.[1];
   assert.ok(body, "waitEcho 가 박자(tick)를 안 받는다");
   //  #4851 — 창 길이는 부른 쪽(sendReadyRow)이 정한다(첫 창 · 늦은 창). 마감은 그 길이로 잰다.
   const deadline = body.indexOf("if (Date.now() - sentAt >= windowMs)");
@@ -653,7 +653,7 @@ test("W12 waitEcho 배선 — 창 안에서만 박자를 부른다(마감 확인
 //  사양·엣지 표: 지식 outbox-echo-typed-window-4851 §사양 의 Z 행. 가짜 에코는 창마다 받은 창 길이를 남긴다(무엇을 얼마나 기다렸나가 곧 행위다).
 const windowedEchoes = (clock: { t: number }, answers: Array<"confirmed" | "timeout" | "unreadable">, polls = 20, pollMs = 700) => {
   const windows: Array<number | undefined> = [];
-  const echo = async (_line: string, tick?: () => Promise<void>, windowMs?: number) => {
+  const echo = async (_line: string, tick?: () => Promise<unknown>, windowMs?: number) => {
     windows.push(windowMs);
     for (let i = 0; i < polls; i++) { clock.t += pollMs; if (tick) await tick(); }
     return answers[Math.min(windows.length - 1, answers.length - 1)]!;
@@ -661,7 +661,7 @@ const windowedEchoes = (clock: { t: number }, answers: Array<"confirmed" | "time
   return { windows, echo };
 };
 const sendW = sendReadyRow as (row: { text: string; kind: "prompt" | "control" }, harness: string, exec: unknown,
-  echo: (line: string, tick?: () => Promise<void>, windowMs?: number) => Promise<"confirmed" | "timeout" | "unreadable">, clock?: { now: () => number }) => Promise<unknown>;
+  echo: (line: string, tick?: () => Promise<unknown>, windowMs?: number) => Promise<"confirmed" | "timeout" | "unreadable">, clock?: { now: () => number }) => Promise<unknown>;
 const EXIT_PANE = claudeScreen([`❯${NB}/exit`]);                    // 친 명령이 입력칸에 그대로 남은 화면
 
 test("★ Z1 claude 보통 말 · 에코 없음 — 첫 창 ECHO_WINDOW_MS 뒤 늦은 창 ECHO_LATE_WINDOW_MS(훅 뒤에 적히는 말을 덮는다) · 결말은 종전대로 미확인", async () => {
@@ -729,7 +729,7 @@ test("Z9 빗금 명령 · 기록을 못 읽는다 — «못 읽음» 은 그대�
 //  #4852 — waitEcho 는 파일·DB 를 타는 실행부라(이 파일의 경계) 배선은 소스로 잰다(W12 와 같은 방식).
 test("W15 waitEcho — 대화 id 가 없으면 폴마다 세션 행을 다시 읽고(첫 폴은 넘겨받은 행) · 찾기·폴백은 다시 읽은 행으로 한다", () => {
   const src = readFileSync(new URL("../../src/sessions/session-outbox.ts", import.meta.url), "utf8");
-  const body = /async function waitEcho\([^)]*tick\?: \(\) => Promise<void>\)[^{]*\{([\s\S]*?)\n\}\n/.exec(src)?.[1] ?? "";
+  const body = /async function waitEcho\([^)]*tick\?: EchoTick\)[^{]*\{([\s\S]*?)\n\}\n/.exec(src)?.[1] ?? "";
   assert.ok(body, "waitEcho 를 못 찾았다");
   const reread = body.indexOf("if (poll > 0 && cur && !cur.claude_session_id) cur = (await getSessionState(sessionId)");
   const locate = body.indexOf("locateTranscript(io, { cwd, convId: cur.claude_session_id");
@@ -792,7 +792,7 @@ test("T1~T6 onTyped — 한 번만 · 입력칸을 못 보는 하네스는 다 �
     const answers = o.answers ?? ["confirmed"];
     let ai = 0;
     //  waitEcho 처럼 폴마다 박자를 부른다 — 시계를 1.1초씩(지킴이는 1초에 한 걸음).
-    const echo = async (_line: string, tick?: () => Promise<void>): Promise<Echoed> => {
+    const echo = async (_line: string, tick?: () => Promise<unknown>): Promise<Echoed> => {
       for (let k = 0; k < (o.ticks ?? 4); k++) { now += 1_100; await tick?.(); }
       log.push("echo");
       return answers[Math.min(ai++, answers.length - 1)];
@@ -850,6 +850,108 @@ test("T7 «다 쳤다» 알림 — 세션 상태 통로에 { t: outbox.typed, id
   //  배선 — 배달 루프가 이 알림을 onTyped 로 넘긴다(넘기지 않으면 화면은 에코 — 제출 훅 뒤 몇 초 — 로만 안다)
   const src = readFileSync(new URL("../../src/sessions/session-outbox.ts", import.meta.url), "utf8");
   //  #4851 — 에코 콜백이 창 길이·그 행의 에코 기억(watch)을 더 받는다(W12). 이 행이 재는 것은 onTyped 자리다.
-  assert.match(src, /sendReadyRow\(row, harness, exec, \(oneLine, tick, windowMs\) => waitEcho\(sessionId, st, oneLine, watch, windowMs \?\? ECHO_WINDOW_MS, tick\), undefined, \(\) => emitTypedNotice\(sessionId, row\)\);/,
+  //  끝의 `[),]` — #5835 가 뒤에 취소 확인(opts)을 더 넘긴다(X9).
+  assert.match(src, /sendReadyRow\(row, harness, exec, \(oneLine, tick, windowMs\) => waitEcho\(sessionId, st, oneLine, watch, windowMs \?\? ECHO_WINDOW_MS, tick\), undefined, \(\) => emitTypedNotice\(sessionId, row\)[),]/,
     "배달 루프가 onTyped 로 emitTypedNotice 를 안 건다");
+});
+
+// ── #5835 사람이 취소한 지시 — 치지 않고, 친 뒤면 Enter 를 더 누르지도 에코를 더 기다리지도 않는다 ─────────────────────
+//  신고(상민님 2026-11-30): 대화창에서 보낸 말을 Esc 로 거두려 해도 들어가고, 터미널에서 Esc 로 끊으면 «다시 자동 send» 가 됐다.
+//  엣지 표(sendReadyRow · opts.cancelled = «내 행이 지워졌나»):
+//   X1 치기 전에 이미 취소                          → cancelled(typed:false) · 치기 0 · typing 알림 0 · 에코 0
+//   X2 친 뒤(글이 입력칸에 남은 화면) 취소           → cancelled(typed:true) · Enter 0 · 둘째 에코 창 0
+//   X3 창 끝에서 처음 취소를 안다(입력칸을 못 읽음)   → cancelled · 창 끝 Enter 0
+//   X4 우리 글 → 빈 칸 → 우리 글(취소 신호 없음)     → sent · echo-unconfirmed(returned — 대화창에 «미확인» 으로 남는다) · Enter 0 · 둘째 에코 창 0
+//   X5 설정 명령(control)                            → 취소를 묻지 않는다
+//   X6 취소 확인 없음(종전 부르는 쪽)                 → 종전 결말 그대로
+//   X7 지킴이 없는 하네스(codex) + 창 끝에서 취소     → cancelled
+//   X8 취소했지만 에코가 확인됐다                     → delivered(이미 들어간 말이다 — 새길 행이 없을 뿐)
+test("★ X1~X8 취소(#5835) — 치기 전·친 뒤·창 끝·되돌아온 글", async () => {
+  type Echoed = "confirmed" | "timeout" | "unreadable";
+  const NB = " ", RULE = "─".repeat(60), TEXT = "취소할 지시 한 줄 — 이 글은 스물넉 자를 넘겨 꼬리 맞춤에도 걸린다";
+  const screen = (box: string): string => [" ▐▛███▛█   Claude Code v2.1.301", "", RULE, box, RULE, "  ⏵⏵ auto mode on (shift+tab to cycle)"].join("\n");
+  const EMPTY = screen(`❯${NB}`), OURS = screen(`❯${NB}${TEXT}`);
+  const run = async (o: { kind?: "prompt" | "control"; harness?: string; panes?: Array<string | null>; answers?: Echoed[]; ticks?: number;
+    cancelAt?: number | null; noCancel?: boolean; stopAware?: boolean }) => {
+    const log: string[] = [];
+    let now = 0; let asks = 0;
+    const panes = o.panes ?? [null];
+    let pi = 0;
+    const exec = {
+      type: async () => { log.push("type"); return { next: "echo" } as const; },
+      enter: async () => { log.push("enter"); },
+      peek: async () => {
+        const p = panes[Math.min(pi++, panes.length - 1)];
+        log.push(p === EMPTY ? "peek:empty" : p === OURS ? "peek:ours" : "peek:?");
+        const seen: PaneSeen = p ? { ok: true, pane: p, paneCmd: "claude" } : { ok: false, verdict: "unknown" };
+        return seen;
+      },
+    };
+    const answers = o.answers ?? ["timeout"];
+    let ai = 0;
+    //  waitEcho 처럼 폴마다 박자를 부르고, 박자가 "stop" 이면 창을 다 채우지 않는다.
+    const echo = async (_line: string, tick?: () => Promise<unknown>): Promise<Echoed> => {
+      log.push("echo");
+      for (let k = 0; k < (o.ticks ?? 6); k++) { now += 1_100; if ((await tick?.()) === "stop" && o.stopAware !== false) { log.push("stop"); break; } }
+      return answers[Math.min(ai++, answers.length - 1)]!;
+    };
+    //  cancelAt = 몇 번째 물음부터 «취소됐다» 인가(1 = 처음부터).
+    const cancelled = async (): Promise<boolean> => { asks++; return o.cancelAt != null && asks >= o.cancelAt; };
+    const out = await sendReadyRow({ text: TEXT, kind: o.kind ?? "prompt" }, o.harness ?? "claude", exec, echo, { now: () => now },
+      undefined, o.noCancel ? {} : { cancelled, typing: () => { log.push("typing"); } });
+    return { out, log, asks, enters: log.filter((x) => x === "enter").length, echoes: log.filter((x) => x === "echo").length };
+  };
+
+  //  X1
+  let r = await run({ cancelAt: 1 });
+  assert.deepEqual(r.out, { kind: "cancelled", typed: false });
+  assert.deepEqual(r.log, [], "취소된 지시를 쳤거나 에코를 기다렸다");
+
+  //  X2 — 입력칸에 우리 글이 그대로(미제출): 종전이면 Enter 를 3번 눌렀다. 치기 직전 물음(1) 뒤, 둘째 물음부터 취소.
+  r = await run({ panes: [OURS], cancelAt: 2 });
+  assert.deepEqual(r.out, { kind: "cancelled", typed: true });
+  assert.equal(r.enters, 0, "취소된 지시에 Enter 를 눌렀다");
+  assert.equal(r.echoes, 1, "취소된 뒤에도 늦은 에코 창을 기다렸다");
+  assert.deepEqual(r.log.slice(0, 2), ["typing", "type"], "치기 직전에 typing 을 알리지 않았다");
+  assert.ok(r.log.includes("stop"), "박자가 stop 을 돌려주지 않았다 — 에코 창을 끝까지 채운다");
+
+  //  X3 — 창 안에서는 아직 취소가 아니고(가짜 에코가 stop 을 모른다), 창 끝 Enter 직전에 처음 안다.
+  r = await run({ panes: [null], cancelAt: 3, ticks: 1, stopAware: false });
+  assert.deepEqual(r.out, { kind: "cancelled", typed: true });
+  assert.equal(r.enters, 0, "창 끝 «미제출 방어 Enter» 를 취소된 지시에 눌렀다");
+
+  //  X4 — 취소 신호 없이도: 우리 글 → 빈 칸 → 우리 글 = 사람이 터미널에서 Esc 로 끊었다.
+  r = await run({ panes: [OURS, EMPTY, OURS], cancelAt: null });
+  assert.deepEqual(r.out, { kind: "mark", status: "sent", error: "echo-unconfirmed", returned: true }, "조용히 사라지는 결말(목록에 안 뜨는 사유)로 마감하면 화면 판정이 틀린 판에서 그 말을 잃는다");
+  assert.equal(r.enters, 0, "사람이 끊어 되돌아온 글에 Enter 를 눌렀다 — 끊은 지시가 다시 들어간다");
+  assert.equal(r.echoes, 1);
+
+  //  X5
+  r = await run({ kind: "control", cancelAt: 1 });
+  assert.deepEqual(r.out, { kind: "mark", status: "sent", error: "control-no-echo" });
+  assert.equal(r.asks, 0, "설정 명령에 취소를 물었다");
+
+  //  X6 — 취소 확인 없이 부르면 종전 그대로(미제출 글에 Enter 를 누르고 미확인으로 마감).
+  r = await run({ panes: [OURS], noCancel: true, ticks: 4 });
+  assert.equal((r.out as { status?: string }).status, "sent");
+  assert.equal((r.out as { error?: string }).error, "echo-unconfirmed");
+  assert.ok(r.enters >= 1, "종전 동작(미제출 글에 Enter)이 사라졌다");
+
+  //  X7
+  r = await run({ harness: "codex", cancelAt: 2, ticks: 2 });
+  assert.deepEqual(r.out, { kind: "cancelled", typed: true });
+  assert.equal(r.enters, 0);
+
+  //  X8
+  r = await run({ panes: [EMPTY], answers: ["confirmed"], cancelAt: 2 });
+  assert.deepEqual(r.out, { kind: "mark", status: "delivered" });
+});
+
+test("X9 배선(#5835) — 배달 루프가 «내 행이 지워졌나» 를 주고, waitEcho 는 박자의 stop 에 창을 접는다 · 취소는 queued·sending 의 사람 말만 지운다", () => {
+  const src = readFileSync(new URL("../../src/sessions/session-outbox.ts", import.meta.url), "utf8");
+  assert.match(src, /cancelled: \(\) => rowCancelled\(row\.id\)/, "배달 루프가 취소 확인을 sendReadyRow 에 주지 않는다");
+  assert.match(src, /sent\.kind === "cancelled"\) \{[\s\S]{0,200}?continue;/, "취소된 행을 mark 하려 든다(없는 행이다)");
+  assert.match(src, /=== "stop"\) return file \? "timeout" : "unreadable"/, "waitEcho 가 stop 을 받아도 창을 끝까지 채운다");
+  const del = /DELETE FROM org_session_outbox\s+WHERE session_id=\$1 AND kind='prompt' AND status IN \('queued','sending'\)/.exec(src);
+  assert.ok(del, "취소가 지우는 범위가 바뀌었다 — 끝난 행(delivered·sent)이나 설정 명령(control)을 지우면 안 된다");
 });

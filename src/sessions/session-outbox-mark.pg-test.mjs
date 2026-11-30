@@ -10,7 +10,7 @@
 //  사양·엣지 표: 작업 스크래치 spec.md E10.
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
-const { markOutboxRowForTest: mark, settleLateEcho } = await import(`${DIST}/sessions/session-outbox.js`);
+const { markOutboxRowForTest: mark, settleLateEcho, cancelOutbox } = await import(`${DIST}/sessions/session-outbox.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -101,6 +101,57 @@ try {
       d.ok === true && d.r.status === "delivered" && Math.abs(Date.now() - new Date(d.r.delivered_at).getTime()) < 60_000, JSON.stringify(d));
     const e = await settled(18, "sent", "echo-unconfirmed", { sid: SID + "-다른" });
     chk("L5 다른 세션 id 로는 바뀌지 않는다", e.ok === false && e.r.status === "sent" && e.r.last_error === "echo-unconfirmed", JSON.stringify(e));
+  }
+
+  // ── #5835 사람의 취소 — queued·sending 의 사람 말만 지운다(cancelOutbox) ──
+  //  목 풀로는 `$2::bigint[] IS NULL OR id = ANY(…)` 의 타입·NULL 처리와 «무엇이 지워졌나» 가 무엇이든 초록이다 — 실제 표에서 되읽어 판정한다.
+  //  엣지 표:
+  //   K1 ids 없음           → 그 세션의 queued·sending 사람 말 전부 · 지운 행(id·text)을 돌려준다 · typed=false(이 프로세스가 친 적 없다)
+  //   K2 끝난 행·설정 명령    → delivered · sent · failed · control(sending) 은 그대로
+  //   K3 다른 세션의 행      → 그대로
+  //   K4 ids 지정           → 그 행만(같은 세션의 다른 대기 행은 그대로) · 남의 세션 id 를 섞어도 그 행은 그대로
+  //   K5 typedOnly          → 이 프로세스가 치기 시작한 행이 없으면 아무것도 안 지운다(입력창을 기다리는 말은 터미널 Esc 로 지우지 않는다)
+  //   K6 빈 ids · 틀린 값    → 아무것도 안 지운다(«전부» 로 넓어지지 않는다)
+  {
+    await cleanup();
+    const OTHER = SID + "-다른";
+    const exists = async (id) => (await itemsPool.query(`SELECT 1 FROM org_session_outbox WHERE id=$1`, [id])).rowCount === 1;
+    const putAs = async (seq, status, { kind = "prompt", sid = SID, err = null } = {}) => {
+      const r = await itemsPool.query(
+        `INSERT INTO org_session_outbox(session_id, seq, text, status, kind, last_error) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+        [sid, seq, `취소 시험 ${seq}`, status, kind, err]);
+      return Number(r.rows[0].id);
+    };
+    try {
+      //  K5·K6 — 먼저(행이 다 있는 동안) 잰다.
+      const q0 = await putAs(21, "queued"), s0 = await putAs(22, "sending");
+      const t = await cancelOutbox(SID, { typedOnly: true });
+      chk("K5 typedOnly — 친 행이 없으면 아무것도 안 지운다", t.length === 0 && await exists(q0) && await exists(s0), JSON.stringify(t));
+      const t2 = await cancelOutbox(SID, { ids: [q0, s0], typedOnly: true });
+      chk("K5 typedOnly + ids — 친 적 없는 행은 ids 로 지목해도 안 지운다", t2.length === 0 && await exists(q0) && await exists(s0), JSON.stringify(t2));
+      const none = await cancelOutbox(SID, { ids: [] });
+      const junk = await cancelOutbox(SID, { ids: [0, -3, Number.NaN] });
+      chk("K6 빈 ids · 틀린 값 — «전부» 로 넓어지지 않는다", none.length === 0 && junk.length === 0 && await exists(q0) && await exists(s0), JSON.stringify({ none, junk }));
+
+      //  K4 — ids 지정.
+      const foreign = await putAs(1, "queued", { sid: OTHER });
+      const one = await cancelOutbox(SID, { ids: [s0, foreign] });
+      chk("K4 ids 지정 — 그 행만 지우고 돌려준다(같은 세션의 다른 대기 행 · 남의 세션 행은 그대로)",
+        one.length === 1 && one[0].id === s0 && one[0].text === "취소 시험 22" && one[0].typed === false && !(await exists(s0)) && await exists(q0) && await exists(foreign), JSON.stringify(one));
+
+      //  K1·K2·K3 — ids 없음.
+      const s1 = await putAs(23, "sending");
+      const keep = [await putAs(24, "delivered"), await putAs(25, "sent", { err: "echo-unconfirmed" }), await putAs(26, "failed", { err: "not-ready" }),
+        await putAs(27, "sending", { kind: "control" }), await putAs(28, "queued", { kind: "control" })];
+      const all = await cancelOutbox(SID);
+      chk("K1 ids 없음 — queued·sending 사람 말 전부를 지우고 돌려준다",
+        all.map((x) => x.id).sort((a, b) => a - b).join() === [q0, s1].sort((a, b) => a - b).join() && !(await exists(q0)) && !(await exists(s1)), JSON.stringify(all));
+      const kept = await Promise.all(keep.map(exists));
+      chk("K2 끝난 행(delivered·sent·failed)과 설정 명령(control)은 그대로", kept.every(Boolean), JSON.stringify(kept));
+      chk("K3 다른 세션의 행은 그대로", await exists(foreign), "");
+    } finally {
+      await itemsPool.query(`DELETE FROM org_session_outbox WHERE session_id = $1`, [OTHER]).catch(() => {});
+    }
   }
 } catch (e) {
   bad("예외", e?.stack || String(e));

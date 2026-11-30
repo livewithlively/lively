@@ -100,6 +100,21 @@ export function inputHolds(pane: string, oneLine: string): InputHold {
   return unseenStripped(box) ? "other" : "empty";
 }
 
+/**
+ * (순수, #5835) 이 화면에서 턴이 돌고 있나 — 입력칸 아래 꼬리 안내에 «esc to interrupt»(키가 바뀌어도 «to interrupt» 는 남는다).
+ *  입력칸이 **비어 있을 때만** 믿을 수 있다: 입력칸에 글이 있으면 Claude Code 가 꼬리 안내를 통째로 감춘다(harness-io/claude.ts claudeRun 머리말).
+ *  그래서 «빈 입력칸 + 이 안내» = 방금 넣은 글이 제출돼 턴이 돈다(또는 도는 턴 뒤에 줄 섰다) 는 근거로만 쓴다. 안 보인다고 «안 돈다» 는 아니다.
+ *  실측(2026-11-30, Claude Code 2.1.332): 붙여넣기+Enter 0.8초 뒤 — 입력칸 빔 · «✽ Honking… (running UserPromptSubmit hooks… 1/2)» ·
+ *   꼬리 «⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt». 그때 Esc → 1.2초 뒤 스피너·안내가 사라지고 그 글이 입력칸에 되돌아와 있었다.
+ */
+export function turnRunning(pane: string): boolean {
+  const plain = captureOf(pane).plain;
+  let lastRule = -1;
+  for (let i = plain.length - 1; i >= 0; i--) if (/^\s*[╭╰]?─{3,}/.test(plain[i]!)) { lastRule = i; break; }
+  if (lastRule < 0) return false;
+  return /\bto interrupt\b/i.test(plain.slice(lastRule + 1).join(" "));
+}
+
 /** 화면을 보는 최소 간격 — 한 박자에 걸음 하나. */
 export const SUBMIT_POLL_MS = 1_000;
 /** Enter 뒤 이만큼 지나도 우리 글이 입력칸에 있으면 제출이 안 된 것이다(바쁘지 않은 Claude Code 는 수십 ms 안에 입력칸을 비운다). */
@@ -115,6 +130,8 @@ export interface SubmitGuardIo {
   /** Enter 하나 — 실패는 삼킨다(다음 박자가 화면으로 다시 본다) */
   enter: () => Promise<void>;
   now: () => number;
+  /** 사람이 이 지시를 **취소했나**(#5835 — 아웃박스: 그 행이 지워졌다). 참이면 그 뒤로 Enter 를 누르지 않는다. 누르기 직전에만 묻는다. */
+  cancelled?: () => Promise<boolean>;
 }
 
 export interface SubmitGuard {
@@ -131,6 +148,13 @@ export interface SubmitGuard {
   presses(): number;
   /** 마지막으로 읽은 입력칸 — 못 읽었거나 누른 뒤 아직 안 봤으면 null */
   last(): InputHold | null;
+  /**
+   * 사람이 이 지시를 거뒀나(#5835) — 이 뒤로 지킴이는 Enter 를 누르지 않는다(보지도 않는다).
+   *  · "returned"  — 그 글이 **제출된 것을 봤는데**(우리 글 → 빈 칸 · 또는 빈 칸 + 턴이 도는 화면) 우리 글이 입력칸에 **다시** 보인다.
+   *                  제출된 지시를 사람이 Esc 로 끊어 Claude Code 가 입력칸에 되돌려 놓은 것이다. 거기에 Enter 를 누르면 사람이 끊은 지시를 다시 보낸다.
+   *  · "cancelled" — 부른 쪽이 취소됐다고 알렸다(io.cancelled).
+   */
+  halted(): "returned" | "cancelled" | null;
 }
 
 export interface SubmitGuardOpts {
@@ -148,6 +172,28 @@ export function submitGuard(io: SubmitGuardIo, oneLine: string, opts: SubmitGuar
   let lastEnterAt = io.now();   // 치기가 방금 Enter 를 눌렀다
   let lastActAt = io.now();
   let pressOwed = false;
+  //  #5835 — 사람이 거둔 지시엔 누르지 않는다. 신고(상민님 2026-11-30): 대화창에서 보낸 말을 터미널에서 Esc 로 끊으면 «다시 자동 send 가 돼서
+  //   Esc 를 3~4번 눌러야 멈춘다». 제출 직후(제출 훅이 도는 동안) Esc 를 누르면 Claude Code 는 그 말을 입력칸에 되돌려 놓는다 — 지킴이는 그것을
+  //   «입력칸에 남은 미제출 글» 로 읽고 Enter 를 눌렀다(행당 SUBMIT_PRESS_MAX 번 → 네 번째 Esc 에서야 멈춘다).
+  //   가르는 법: **제출된 것을 본 뒤** 우리 글이 다시 보인다. 미제출로 남은 글은 입력칸을 떠난 적이 없다. «제출됐다» 의 근거 둘:
+  //    ① 우리 글 → 빈 칸(글이 입력칸을 떠났다) ② 빈 칸 + 턴이 도는 화면(turnRunning — 한가한 Claude Code 는 1초 안에 제출해, 첫 보기가
+  //    이미 빈 칸인 판이 흔하다. 실측 2.1.332: Enter 0.8초 뒤 빈 칸 · 제출 훅 스피너 · «esc to interrupt»).
+  //   ⚠ «빈 칸 → 우리 글» 만으로는 가르지 않는다 — 바쁜 Claude Code 는 글을 읽기 전까지 빈 입력칸을 그대로 보여 준다
+  //    (session-first-prompt watchSubmit 머리말). 그 판에서 안 누르면 #4818 이 되돌아온다. 그 구간의 Esc 는 부른 쪽의 취소(io.cancelled)가 맡는다.
+  let sawOurs = false;          // 입력칸에서 우리 글을 봤다
+  let submitted = false;        // 그 글이 제출된 것을 봤다(위 ①·②)
+  let halted: "returned" | "cancelled" | null = null;
+  const note = (pane: string | null): void => {
+    const hold = pane === null ? null : inputHolds(pane, oneLine);
+    last = hold;
+    if (hold === "ours") { if (submitted) halted = "returned"; else sawOurs = true; }
+    else if (hold === "empty" && (sawOurs || turnRunning(pane!))) submitted = true;
+  };
+  const cancelledNow = async (): Promise<boolean> => {
+    if (!io.cancelled) return false;
+    if (await io.cancelled().catch(() => false)) { halted = "cancelled"; return true; }
+    return false;
+  };
   const press = async (): Promise<void> => {
     presses++;
     last = null;                 // 누른 뒤의 화면은 아직 모른다
@@ -155,33 +201,37 @@ export function submitGuard(io: SubmitGuardIo, oneLine: string, opts: SubmitGuar
     await io.enter().catch(() => { /* 다음 박자가 화면으로 다시 본다 */ });
     lastEnterAt = io.now();
   };
-  const shouldPressAtWindowEnd = (): boolean => presses < SUBMIT_PRESS_MAX && (last === null || last === "ours" || last === "unknown");
+  const shouldPressAtWindowEnd = (): boolean => !halted && presses < SUBMIT_PRESS_MAX && (last === null || last === "ours" || last === "unknown");
   return {
     async tick() {
+      if (halted) return;
       if (io.now() - lastActAt < SUBMIT_POLL_MS) return;
       lastActAt = io.now();
       if (pressOwed) {
         if (presses >= SUBMIT_PRESS_MAX) { pressOwed = false; return; }
         if (opts.confirmBeforePress) {
           const again = await io.peek().catch(() => ({ ok: false as const }));
-          last = again.ok ? inputHolds(again.pane, oneLine) : null;
-          if (last !== "ours") { pressOwed = false; return; }   // 그새 비었거나(제출됐다) 사람이 바꿨다 — 다음 박자가 다시 본다
+          note(again.ok ? again.pane : null);
+          if (last !== "ours" || halted) { pressOwed = false; return; }   // 그새 비었거나(제출됐다) 사람이 바꿨다 — 다음 박자가 다시 본다
         }
+        if (await cancelledNow()) { pressOwed = false; return; }
         await press();
         return;
       }
       const seen = await io.peek().catch(() => ({ ok: false as const }));
-      last = seen.ok ? inputHolds(seen.pane, oneLine) : null;
+      note(seen.ok ? seen.pane : null);
       //  누르는 것은 **다음 박자**다 — 한 박자에 RPC 를 둘 쓰지 않는다(머리말).
-      if (last === "ours" && io.now() - lastEnterAt >= SUBMIT_STUCK_MS && presses < SUBMIT_PRESS_MAX) pressOwed = true;
+      if (!halted && last === "ours" && io.now() - lastEnterAt >= SUBMIT_STUCK_MS && presses < SUBMIT_PRESS_MAX) pressOwed = true;
     },
     shouldPressAtWindowEnd,
     async pressAtWindowEnd() {
       if (!shouldPressAtWindowEnd()) return false;
+      if (await cancelledNow()) return false;
       await press();
       return true;
     },
     presses: () => presses,
     last: () => last,
+    halted: () => halted,
   };
 }

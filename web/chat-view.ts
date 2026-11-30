@@ -63,8 +63,14 @@ export interface ChatViewOpts {
   thinking: 'hide' | 'fold';                       // 생각(thinking) 블록 — 리브는 숨기고, 세션은 접힌 카드로
   sendWhileBusy: boolean;                          // 도는 동안에도 보낼 수 있나(세션은 큐잉되므로 true · 리브는 이어받기가 꼬여 false)
   onSend: (text: string) => void | Promise<void>;
+  /** 지금 보낼 수 있나 — 거짓이면 보내지 않고 **입력칸의 글을 그대로 둔다**(왜 못 보내는지는 부르는 쪽이 알린다). 없으면 늘 보낸다.
+   *  #5835 — 종전엔 입력칸을 먼저 비우고 onSend 를 불러, onSend 가 «지금은 못 보낸다»(파일 올리는 중)로 돌아가면 친 글이 사라졌다. */
+  beforeSend?: () => boolean;
   onStop?: () => void | Promise<void>;             // 없으면 멈춤 버튼·Esc 가 없다
   escActive?: () => boolean;                       // Esc 를 이 화면이 받을 상황인가(리브: 리브 화면일 때만)
+  /** 도는 턴이 없어도 Esc 가 멈출 것이 있나(#5835 — 아직 AI 에게 안 들어간 대기 말). 참이면 «도는 중» 이 아니어도 Esc 가 onStop 을 부른다 —
+   *  단 이 대화창이 보이고 초점이 이 대화창 안(또는 아무 데도 아님)일 때만(다른 칸·창을 닫으려 누른 Esc 가 보낸 말을 거두지 않게). */
+  escPending?: () => boolean;
   opening?: HTMLElement | null;                    // 빈 화면(첫 대화 전) — 없으면 아무것도 안 그린다
   askHost?: HTMLElement | null;                    // 리브의 물음이 앉는 자리(입력 바로 위)
   footer?: HTMLElement | null;                     // 입력칸 대신 앉힐 것(끝난 세션의 '이어서 대화하기' 바 등)
@@ -1516,7 +1522,16 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   stop.addEventListener('click', () => { void doStop(); });
   escBtn.addEventListener('click', () => { void doStop(); });
   const onEsc = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || !isBusy || !opts.onStop) return;
+    if (e.key !== 'Escape' || !opts.onStop) return;
+    if (!isBusy) {
+      if (e.isComposing || (e as any).keyCode === 229) return;   // 한글 조합을 물리려 누른 Esc 는 보낸 말을 거두지 않는다
+      //  #5835 — 대기 말만 있는 판: 세션이 오래 조용했으면 화면은 보낸 직후에도 «도는 중» 이 아니다(기록에 새 줄이 없어 곧 마감한다).
+      //   그때도 Esc 는 그 말을 거둬야 한다. 범위는 좁게 — Ctrl+O(onTuiKey)와 같은 가드.
+      if (!opts.escPending?.()) return;
+      if (!root.getClientRects().length) return;
+      const tgt = e.target as Node | null;
+      if (tgt && tgt !== document && tgt !== document.body && tgt !== document.documentElement && !root.contains(tgt)) return;
+    }
     if (opts.escActive && !opts.escActive()) return;
     if (!root.isConnected) return;
     e.preventDefault();
@@ -1528,6 +1543,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     e.preventDefault();
     const text = input.value.trim();
     if ((!text && !opts.canSendEmpty?.()) || input.disabled) return;
+    if (opts.beforeSend && !opts.beforeSend()) return;   // #5835 — 지금은 못 보낸다. 친 글은 입력칸에 그대로 둔다
     input.value = ''; input.style.height = '';
     void opts.onSend(text);
   });
