@@ -8,6 +8,8 @@
 //   S7 그 기준 날짜를 적는 style_fix 저장은 통과하고, 다른 날짜를 적으면 422
 //   S7b 굵게만 벗긴 style_fix 뒤에도 그 줄의 기준 날짜는 처음 판의 날이고, 형식 정리한 날을 적으면 422
 //   S8 저장 응답의 시점 위반에 기준 날짜(anchors)와 고치는 법(fix)이 실리고 ask_human 은 없다(기준 날짜를 찾았으므로)
+//   S10 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge): 길이 거부 규칙에 걸리는 저장도 받고 안내를 싣지 않는다 ·
+//       홈 경로를 바꾸지 않는다 · 에이전트의 형식 정리 저장(style_fix)은 400 · 읽기는 style.exempt · 목록에 없는 지식은 종전대로 422
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { knowledgeSave, knowledgeSetTitle } = await import(`${DIST}/capabilities/knowledge/authoring.js`);
@@ -206,6 +208,40 @@ try {
       }
     } finally {
       unspy();
+      await itemsPool.query(`UPDATE org_runtime_config SET writing_format=$1 WHERE id=1`, [JSON.stringify(fmtNow)]); invalidateWritingFormatCache();
+    }
+  }
+
+  // ── S10 형식 제외 지식(writing_format.exempt_knowledge) — 용어집처럼 길이·구성이 그 문서의 쓰임인 글(신고 2026-11-30) ──
+  {
+    const fmtNow = (await itemsPool.query(`SELECT writing_format FROM org_runtime_config WHERE id=1`)).rows[0].writing_format;
+    const exempt = `${P}terminology`, plain = `${P}long-plain`;
+    const long = "용어집이다.\n\n" + Array.from({ length: 400 }, (_, i) => `- 용어${i}: 뜻풀이 ${"가".repeat(20)}`).join("\n");
+    try {
+      await itemsPool.query(`UPDATE org_runtime_config SET writing_format=$1 WHERE id=1`,
+        [JSON.stringify({ ...fmtNow, exempt_knowledge: [exempt] })]); invalidateWritingFormatCache();
+      chk("S10 전제 — 본문이 길이 상한을 넘는다", [...long].length > LIMIT, String([...long].length));
+      const made = await attempt(() => save({ name: exempt, title: "용어집", body_md: `${long}\n- 스크립트: \`/Users/someone/work/run.sh\``, category: CAT, type: "reference" }));
+      chk("S10 제외 지식은 길이 거부 규칙에 걸려도 저장되고 형식 안내가 없다", made.ok && !made.v?.style, `${made.status ?? ""} ${made.msg?.slice(0, 160) ?? JSON.stringify(made.v?.style)}`);
+      chk("S10 제외 지식의 홈 경로는 쓴 그대로다", (await rowOf(exempt))?.body_md.includes("/Users/someone/work/run.sh"), "$HOME 으로 바뀌었다");
+      const other = await attempt(() => save({ name: plain, title: "긴 문서", body_md: long, category: CAT, type: "reference" }));
+      chk("S10 목록에 없는 지식은 종전대로 422", !other.ok && other.status === 422, `${other.ok} ${other.status}`);
+      const got = await knowledgeGet.handler({ name: exempt }, { userId: AGENT }, mcp);
+      chk("S10 읽기 응답은 style.exempt 와 «나누지 않는다» 를 싣고 위반은 세지 않는다",
+        got.style?.exempt === true && got.style.count === 0 && /나누거나 하위 지식으로 옮기지 않는다/.test(got.style.note), JSON.stringify(got.style));
+      const v = Number((await rowOf(exempt)).version);
+      const fix = await attempt(() => save({ name: exempt, mode: "edit", style_fix: true, expected_version: v, edits: [{ old: "용어집이다.", new: "용어집이다" }] }));
+      chk("S10 제외 지식에 에이전트의 형식 정리 저장(style_fix)은 400", !fix.ok && fix.status === 400 && /형식 적용에서 뺀/.test(fix.msg), `${fix.ok} ${fix.status} ${fix.msg?.slice(0, 120)}`);
+      chk("S10 거절된 형식 정리 저장은 본문을 바꾸지 않는다", Number((await rowOf(exempt)).version) === v);
+      const edit = await attempt(() => save({ name: exempt, mode: "edit", edits: [{ old: "- 용어0: ", new: "- 용어 0: " }] }));
+      chk("S10 제외 지식의 내용 수정(edit)은 그대로 받는다", edit.ok && !edit.v?.style && (await rowOf(exempt)).body_md.includes("- 용어 0: "), `${edit.status ?? ""} ${edit.msg?.slice(0, 160) ?? ""}`);
+      const title = await attempt(() => knowledgeSetTitle.handler({ name: exempt, title: "🔴 용어집 (2026-09-23)" }, { userId: AGENT }, mcp));
+      chk("S10 제외 지식의 제목 변경에도 형식 안내가 없다", title.ok && !title.v?.style, `${title.status ?? ""} ${JSON.stringify(title.v?.style)}`);
+      // 목록에서 빼면 곧바로 종전 판정으로 돌아온다.
+      await itemsPool.query(`UPDATE org_runtime_config SET writing_format=$1 WHERE id=1`, [JSON.stringify({ ...fmtNow, exempt_knowledge: [] })]); invalidateWritingFormatCache();
+      const back = await knowledgeGet.handler({ name: exempt }, { userId: AGENT }, mcp);
+      chk("S10 목록에서 빼면 읽기 신호가 종전대로(본문 길이 위반) 돌아온다", back.style?.exempt === undefined && back.style?.findings?.some((f) => f.rule === "body_length"), JSON.stringify(back.style));
+    } finally {
       await itemsPool.query(`UPDATE org_runtime_config SET writing_format=$1 WHERE id=1`, [JSON.stringify(fmtNow)]); invalidateWritingFormatCache();
     }
   }

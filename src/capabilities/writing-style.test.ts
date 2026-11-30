@@ -252,4 +252,25 @@ await ta("저장 안내 — 글에 없는 사실이 있어야 고칠 수 있는 
   assert.match(askOnly.style!.note, /지어내지 말고 사람에게 확인/);
   assert.doesNotMatch(askOnly.style!.note, /mode='edit' 로 그 부분만/, "사람 확인 항목만 남았는데 지금 고치라고 했다");
 });
+// ── 형식 제외 지식(writing_format.exempt_knowledge) — 저장 판정에서 빠진다(신고 2026-11-30) ──
+await ta("형식 제외 지식은 안내도 거부도 없다 — 같은 글이 다른 이름이면 그대로 판정된다", async () => {
+  const exempt = fmt({ exempt_knowledge: ["terminology"], rules: { title_leading_emoji: "reject" } });
+  const hit = await checkWriting("knowledge", BAD, { name: "terminology" }, exempt);
+  assert.deepEqual(hit.info, {});
+  assert.deepEqual(hit.rejects, []);
+  assert.equal(hit.guide, "");
+  for (const name of ["deploy-note", "terminology-2", undefined, null, ""]) {
+    const other = await checkWriting("knowledge", BAD, { name }, exempt);
+    assert.ok((other.info as Style).style, `name=${String(name)} 은 제외가 아니다`);
+    assert.ok(other.rejects.some((f) => f.rule === "title_leading_emoji"), `name=${String(name)} 의 거부가 사라졌다`);
+  }
+});
+await ta("형식 제외는 지식 표면에만 걸린다 — 같은 이름을 실은 작업기록·프로젝트 저장은 그대로 판정한다", async () => {
+  const exempt = fmt({ exempt_knowledge: ["terminology"] });
+  for (const surface of ["activity", "project"] as const) {
+    const r = await checkWriting(surface, { title: "🔴 배포 규칙", body: "오늘 배포했다." }, { name: "terminology" }, exempt);
+    assert.ok((r.info as Style).style, `${surface} 표면이 제외 목록으로 판정을 건너뛰었다`);
+  }
+});
+
 console.log(`writing-style: ${pass} passed`);

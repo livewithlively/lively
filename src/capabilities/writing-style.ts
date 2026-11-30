@@ -6,7 +6,7 @@
 import { HttpError } from "../http-error.js";
 import { audit } from "../org/store/audit.js";
 import { getWritingFormat } from "../org/store/runtime-config.js";
-import type { WritingFormat, WritingSurface } from "../org/policies/writing-format.js";
+import { isExemptKnowledge, type WritingFormat, type WritingSurface } from "../org/policies/writing-format.js";
 import { lintWriting, LOCAL_PATH_RE, type WritingFinding } from "../v6/writing-lint.js";
 import { needsHumanJudgment } from "../v6/writing-rewrite-gate.js";
 import { anchorHint, normalizeHomePaths, type TimeAnchor } from "../v6/writing-resolve.js";
@@ -39,6 +39,9 @@ export interface WritingCheckOpts {
   observed?: boolean;
   /** 폴더 — 본문이 없는 구조 노드. 판정하지 않는다. 본문이 있는 폴더는 이 값을 주지 않는다(입력 is_folder 만으로 건너뛰지 않게). */
   folder?: boolean;
+  /** 지식 이름(저장될 name) — 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge)이면 판정하지 않는다.
+   *  목록은 관리 설정이라 저장 입력으로 바꿀 수 없다 — 이름을 실어도 reject 를 비껴가는 길이 되지 않는다. */
+  name?: string | null;
   /** 수정 제안(stage)으로 접수 — 라이브가 안 바뀌었고 제안이 있는 동안 edit·append 가 거부되므로 안내가 달라진다. */
   proposed?: boolean;
   /** 고치기 전 글. 있으면 거부는 이번 저장이 새로 만든 위반에만 건다. */
@@ -151,6 +154,7 @@ export async function checkWriting(
   if (isWritingExempt(opts)) return none;
   try {
     const fmt = await loadFormat();
+    if (surface === "knowledge" && isExemptKnowledge(fmt, opts.name)) return none;
     const findings = lintWriting({ title: input.title, body_md: input.body }, fmt, surface);
     if (!findings.length) return none;
     const existed = new Set(opts.before
@@ -216,8 +220,14 @@ export interface ReadStyleHint {
   findings: ResolvedFinding[];
   /** 있으면 지금 고치지 않는다 — note 도 고치라고 하지 않는다. */
   edit_blocked?: ReadStyleEditBlock;
+  /** 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge) — 위반을 세지 않고(count 0) note 가 «형식을 고치거나 나누지 않는다» 를 말한다. */
+  exempt?: true;
   note: string;
 }
+
+// 형식 제외 지식의 읽기 안내. 신호를 아예 안 싣는 것으로는 모자라다 — 세션 주입 가이드가 «기존 글의 형식 위반도 함께 고친다 ·
+//  길어지면 나눈다» 를 말하고 있어, 아무 말이 없으면 읽은 에이전트가 제 판단으로 문서를 쪼갠다(신고 2026-11-30).
+export const EXEMPT_READ_NOTE = "이 지식은 조직이 서술 형식 적용에서 뺀 글이다(용어집·참조표처럼 길이·구성이 그 문서의 쓰임인 글). 형식을 고치지 않고, 길다고 나누거나 하위 지식으로 옮기지 않는다 — 내용만 근거로 쓴다. 내용을 고칠 일이 있으면 구성은 그대로 두고 그 부분만 고친다.";
 
 export interface ReadStyleOpts {
   /** 지금 고치면 안 되는 까닭(없으면 null). 위반이 있을 때만 부른다 — 쓰기 게이트 조회를 깨끗한 글의 읽기에 물리지 않으려고. */
@@ -282,6 +292,7 @@ export async function readStyleHint(
   k: {
     title: string | null | undefined; body_md: string | null | undefined;
     provenance?: string | null; is_folder?: boolean | null; lifecycle?: string | null; injection?: string | null;
+    name?: string | null;
   },
   loadFormat: () => Promise<WritingFormat> = getWritingFormat,
   opts: ReadStyleOpts = {},
@@ -290,7 +301,9 @@ export async function readStyleHint(
   // 보관·대체된 지식은 더 이상 근거로 쓰지 않는 글이라 고치라고 안내하지 않는다.
   if (k.lifecycle === "archived" || k.lifecycle === "superseded") return {};
   try {
-    const findings = lintWriting({ title: k.title, body_md: k.body_md }, await loadFormat(), "knowledge");
+    const fmt = await loadFormat();
+    if (isExemptKnowledge(fmt, k.name)) return { style: { count: 0, findings: [], exempt: true, note: EXEMPT_READ_NOTE } };
+    const findings = lintWriting({ title: k.title, body_md: k.body_md }, fmt, "knowledge");
     if (!findings.length) return {};
     // 고쳐도 되는지는 위반이 있을 때만 가린다 — 쓰기 게이트 조회를 깨끗한 글의 읽기에 물리지 않는다.
     //  주입 문구는 행만 보고 가른다: 모든 AI 세션에 지시문으로 들어가는 글이라 관리자가 읽어도 읽은 자리에서 고치지 않는다.

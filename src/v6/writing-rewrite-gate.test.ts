@@ -515,6 +515,16 @@ t("항상 주입 섹션(injection=always)은 always_injected — 매 세션 전�
   assert.equal(r.eligible, false);
   assert.equal(r.reason, "always_injected");
 });
+t("조직이 형식 적용에서 뺀 지식(exempt_knowledge)은 exempt — 자동 재작성 대상이 아니다. 형식이 꺼진 조직의 목록도 따른다", () => {
+  const exemptFmt = resolveWritingFormat({ enabled: true, exempt_knowledge: ["terminology"] });
+  const offFmt = resolveWritingFormat({ exempt_knowledge: ["terminology"] });
+  for (const f of [exemptFmt, offFmt]) {
+    assert.equal(isEligible(k({ name: "terminology" }) as any, f, NOW as any).reason, "exempt");
+    assert.equal(isEligible(k({ name: "deploy-note" }) as any, f, NOW as any).eligible, true, "목록에 없는 지식까지 빠졌다");
+    assert.equal(isEligible(k({}) as any, f, NOW as any).eligible, true, "이름을 안 준 호출은 종전 그대로다");
+  }
+  assert.equal(isEligible(k({ name: "terminology" }) as any, fmt, NOW as any).eligible, true, "목록이 없는 조직은 그대로 대상이다");
+});
 t("injection 이 always 가 아니거나 없으면 그대로 대상이다", () => {
   assert.equal(elig({ injection: "recalled" }).eligible, true);
   assert.equal(elig({ injection: null }).eligible, true);
