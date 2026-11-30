@@ -344,4 +344,22 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     const { discardOutbox } = await import("../sessions/session-outbox.js");
     res.json({ ok: await discardOutbox(id, oid) });
   }));
+  //  취소(#5835) — 사람이 **명시로** 거둔 말(대화창의 Esc·멈춤 · 터미널에서 누른 Esc)은 그 뒤로 들어가지 않는다. [지우기]와 달리
+  //   배달자가 이미 집은 행(sending)도 거둔다 — 배달자는 그 행이 없는 것을 보고 손을 뗀다(session-outbox cancelOutbox 머리말).
+  //   body: { ids?: number[] — 그 행들만 · typed_only?: boolean — 이미 치기 시작한 것만(터미널 Esc) }
+  //   답: { cancelled: [{ id, text, typed }] } — typed 면 글이 AI 입력칸에 닿았다(화면이 Escape 를 보낼지·글을 돌려줄지 가른다).
+  //  게이트 = 재시도·삭제와 같다(canAttach).
+  app.post("/api/ui/terminal/sessions/:id/outbox/cancel", auth, wrap(async (req, res) => {
+    const id = String(req.params.id ?? "");
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
+    if (!(await canAttach(id, idOf(userOf(req))))) throw new HttpError(403, "세션에 접근할 수 없습니다");
+    const body = (req.body ?? {}) as { ids?: unknown; typed_only?: unknown };
+    let ids: number[] | undefined;
+    if (body.ids !== undefined) {
+      if (!Array.isArray(body.ids) || body.ids.length > 100 || body.ids.some((n) => !Number.isInteger(n) || (n as number) <= 0)) throw new HttpError(400, "ids 형식 오류");
+      ids = body.ids as number[];
+    }
+    const { cancelOutbox } = await import("../sessions/session-outbox.js");
+    res.json({ ok: true, cancelled: await cancelOutbox(id, { ids, typedOnly: body.typed_only === true }) });
+  }));
 }
