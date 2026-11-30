@@ -69,6 +69,11 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     install: () => ipcRenderer.invoke("lively-web:ext-install"),
     remove: (id) => ipcRenderer.invoke("lively-web:ext-remove", { id: String(id || "") }),
   } : null,
+  // 웹 칸 탭 «초점 흉내»(#5577) — AI 가 쓰는 탭에만 웹이 부른다(web/v2/browser-host.ts keepAiFocus). 사람이 다른 데서 글을 치는 동안
+  //  AI 의 클릭이 키보드 초점을 가져가지 않게 웹이 초점을 돌려주는데, 그때 페이지가 blur 를 받아 AI 가 연 목록이 닫히지 않게 한다.
+  //  값은 **그 탭의 webContents id 하나**다 — 메인이 «이 화면이 띄운 webview 게스트» 인지 확인한 뒤에만 건다(다른 창·앱 창 자신 거절).
+  //  있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 흉내 없이 지키기만 한다.
+  browserKeepFocus: boot.browserSurface ? (id) => ipcRenderer.invoke("lively-web:browser-keep-focus", { id: Number(id) || 0 }) : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱 + 새 웹이면 이 객체가 없어 웹은 아무것도 그리지 않는다(브라우저도 같다).
   //  · 값을 넣어 두지 않고 물어보게 한다(get) — preload 는 문서 시작 때 한 번 도는데, 업데이트는 그 뒤에 받아진다.

@@ -306,3 +306,67 @@ export const SURFACE_ALLOWED_PERMISSIONS = Object.freeze([]);
 export function surfacePermissionAllowed(permission) {
   return SURFACE_ALLOWED_PERMISSIONS.includes(String(permission || ""));
 }
+
+/**
+ * 웹 칸 탭의 «초점 흉내» 를 걸어도 되는 대상인가 (#5577 — 아래 createFocusKeeper).
+ *  웹 UI(게이트웨이 출처 — 호출부가 fromGateway 로 먼저 본다)가 **자기가 띄운** `<webview>` 게스트에만 건다.
+ *  다른 창의 게스트 · 앱 창 자신 · 서피스 팝업 창(BrowserWindow, type "window")은 아니다 — id 하나로 아무 webContents 에나
+ *  디버거를 붙이는 통로가 되면 안 된다. 판정이 던지면(이미 닫힌 webContents 등) 거절이다.
+ */
+export function focusKeepTargetOk({ sender, target } = {}) {
+  if (!sender || !target || target === sender) return false;
+  try {
+    if (typeof target.isDestroyed === "function" && target.isDestroyed()) return false;
+    return target.getType() === "webview" && target.hostWebContents === sender;
+  } catch { return false; }
+}
+
+/** 초점 흉내 명령 — 디버거로 보내는 **유일한** 명령이다(createFocusKeeper 머리말). */
+export const FOCUS_EMULATION_COMMAND = "Emulation.setFocusEmulationEnabled";
+
+/**
+ * AI 가 쓰는 웹 칸 탭이 **사람이 다른 데서 글을 치는 동안에도** 초점을 가진 줄 알게 한다 (#5577, 원준 2026-11-30).
+ *  웹 UI 의 초점 지킴이(web/v2/browser-focus-guard.ts)는 AI 의 클릭이 가져간 키보드 초점을 사람 자리로 돌려준다 — 사람이 치던
+ *  글이 그 페이지로 새지 않게. 그런데 초점을 잃은 페이지는 blur 를 받아, AI 가 눌러서 연 자동완성·콤보 목록이 곧바로 닫힌다
+ *  (Electron 43.3 실측: 흉내 없음 → focus·blur 로 목록 닫힘 / 흉내 있음 → 열린 채, document.hasFocus() true).
+ *  헤드리스 자동화가 뒤에 깔린 페이지에 쓰는 바로 그 방법이다. 한 번 걸면 같은 게스트의 다음 문서(교차 출처 이동 포함)에도 남는다(실측).
+ *  ⚠ 디버거로는 이 명령 하나만 보낸다 — Runtime·Page 같은 도메인을 켜지 않는다. 봇 검사(Cloudflare 등)는 그런 도메인이 남긴
+ *   흔적을 본다(#5023 Turnstile 은 UA 한 줄로도 깨졌다). 디버거가 떨어지면(게스트 닫힘·다른 쪽이 뗌) 다음 부름에 다시 건다.
+ * @returns {(wc: any) => Promise<{ok: boolean, already?: boolean, error?: string}>}
+ */
+export function createFocusKeeper() {
+  const kept = new WeakSet();
+  const watched = new WeakSet();   // detach 듣개는 게스트마다 한 번 — 누가 붙였든 떨어지면 «다시 걸 것» 으로 돌린다
+  return async function keepFocus(wc) {
+    if (kept.has(wc)) return { ok: true, already: true };
+    let dbg = null;
+    let attachedHere = false;
+    try {
+      dbg = wc.debugger;
+      if (!watched.has(wc)) { watched.add(wc); dbg.on("detach", () => kept.delete(wc)); }
+      if (!dbg.isAttached()) { dbg.attach("1.3"); attachedHere = true; }
+      await dbg.sendCommand(FOCUS_EMULATION_COMMAND, { enabled: true });
+    } catch (e) {
+      //  붙이기만 하고 흉내를 못 걸었으면 떼어 둔다 — 쓸모없는 디버거를 남기지 않는다(다음 부름에 다시 시도).
+      if (attachedHere) { try { dbg.detach(); } catch { /* 이미 떨어졌다 */ } }
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+    kept.add(wc);
+    return { ok: true };
+  };
+}
+
+/**
+ * 메인 핸들러의 판정 몸통(#5577) — 출처 → id 모양 → 그 webContents 찾기 → «이 화면이 띄운 webview 게스트» 순서.
+ *  Electron 없이 시험하려고 찾기(fromId)를 주입받는다. 돌려주는 target 에만 흉내를 건다.
+ * @returns {{target: any} | {error: string}}
+ */
+export function focusKeepRequest({ trusted, sender, id, fromId } = {}) {
+  if (!trusted) return { error: "허용되지 않은 출처입니다." };
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) return { error: "이 화면의 웹 칸 탭이 아닙니다." };
+  let target = null;
+  try { target = fromId(n) || null; } catch { target = null; }
+  if (!focusKeepTargetOk({ sender, target })) return { error: "이 화면의 웹 칸 탭이 아닙니다." };
+  return { target };
+}

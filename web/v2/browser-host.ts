@@ -17,6 +17,7 @@ import {
 } from './browser-tabs.js';
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import { NO_TAB_MSG, PAUSED_MSG, captureFrame, loadAndWait, missingTabMsg, scrollPlan } from './browser-host-kit.js';
+import { createFocusGuard } from './browser-focus-guard.js';
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -38,6 +39,8 @@ const current = new Map<string, string>();
 const shotScale = new Map<string, number>();
 /** 탭 → 마지막으로 셸에 «보이게 해 달라» 한 시각(계속 화면을 뺏지 않게). */
 const revealedAt = new Map<string, number>();
+/** AI 의 클릭이 사람의 키보드 초점을 가져가지 않게(#5577 — browser-focus-guard 머리말). */
+const focusGuard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { window.setTimeout(fn, ms); } });
 
 /** 셸이 부른다 — 데스크톱 앱 안의 본 창에서 한 번. */
 export function startBrowserHost(): void {
@@ -53,6 +56,7 @@ export function startBrowserHost(): void {
   const poke = (): void => { const n = Date.now(); if (n - lastPoke > 15_000) { lastPoke = n; scheduleState(true); } };
   document.addEventListener('pointerdown', poke, true);
   document.addEventListener('keydown', poke, true);
+  focusGuard.install();
 }
 
 // ── 연결 ────────────────────────────────────────────────────────────────────
@@ -242,9 +246,31 @@ async function withTab<T>(S: string, a: Record<string, any>, create: boolean, fn
     await within(t.ready, 15_000, '탭이 준비되지 않았습니다(15초)');
     //  사람의 칸에서 오래 안 보여 재운 탭 — 재우기 전 주소를 다시 싣고 다 실릴 때까지(최대 15초) 기다린 뒤 일한다.
     if (t.asleep) await loadAndWait(t.view, () => wakeTab(t), 15_000);
+    keepAiFocus(t);
     return await fn(t);
   } finally { aiBusy(t, -1); }
 }
+
+/**
+ * AI 가 쓰는 탭은 «초점을 쥔 것처럼» 굴게 한다 — 데스크톱 앱이 그 게스트에 초점 흉내(CDP Emulation.setFocusEmulationEnabled)를 건다(#5577).
+ *  지킴이(browser-focus-guard)가 AI 클릭 뒤 초점을 사람 자리로 돌려주면 그 페이지는 blur 를 받는다 — 눌러서 연 자동완성·콤보 목록이
+ *  곧바로 닫혀 AI 가 고를 수 없다(실측: 흉내 없으면 focus→blur 로 목록 닫힘 · 흉내 있으면 열린 채). 흉내를 걸면 초점이 사람에게 있어도
+ *  페이지는 계속 초점을 가진 줄 안다(헤드리스 자동화가 뒤에 깔린 페이지에 쓰는 것과 같은 방법).
+ *  능력이 없는 구 앱이면 아무것도 안 한다(지킴은 그대로 — 사람 입력이 우선이다). 앱이 이미 건 탭은 그쪽에서 바로 돌아온다.
+ */
+function keepAiFocus(t: BTab): void {
+  const keep = (window as unknown as { livelyDesktop?: { browserKeepFocus?: (id: number) => Promise<unknown> } }).livelyDesktop?.browserKeepFocus;
+  if (typeof keep !== 'function') return;
+  let id = 0;
+  try { id = Number(t.view.getWebContentsId()); } catch { return; }   // 아직 안 붙은 탭 — 다음 명령에서 건다
+  if (!id) return;
+  void Promise.resolve().then(() => keep(id)).then((r) => {
+    //  흉내는 보탬일 뿐이라 명령은 계속한다 — 다만 실패는 한 번 남긴다(증상은 «AI 가 연 목록이 닫힌다» 라 원인을 찾기 어렵다).
+    const res = r as { ok?: boolean; error?: string } | undefined;
+    if (res && res.ok === false && !keepWarned.has(t.view)) { keepWarned.add(t.view); console.warn('[browser] 초점 흉내를 못 걸었습니다:', res.error); }
+  }).catch(() => { /* 다리 자체가 실패 — 구 앱 · 창이 닫히는 중 */ });
+}
+const keepWarned = new WeakSet<object>();
 
 /** 처음 쓸 때(또는 5분 만에) 셸에게 «이 세션 웹 칸을 보이게» — 사람이 AI 가 무엇을 하는지 보게. 매번 화면을 뺏지는 않는다. */
 function revealOnce(t: BTab): void {
@@ -472,13 +498,28 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
       }
       return { x: Math.round(Number(x) / s), y: Math.round(Number(y) / s) };
     };
+    /**
+     * 마우스 누르기는 지킴 안에서 — 누른 게스트가 앱 창의 키보드 초점을 가져가므로, 사람이 다른 데서 치던 글이 이 페이지로 새지 않게
+     *  초점을 사람 자리로 돌려준다(#5577 browser-focus-guard). 사람이 막 치는 중이면 잠깐 쉴 때까지 미룬다(결과에 typing_wait_ms).
+     */
+    const pressing = async (fn: () => Promise<void>): Promise<void> => {
+      const r = await focusGuard.press(v as HTMLElement, fn, (ms) => nap(t, ms));
+      if (r.waitedMs >= 50) out.typing_wait_ms = Math.round(Number(out.typing_wait_ms || 0) + r.waitedMs);
+    };
     const click = async (p: { x: number; y: number }, button: 'left' | 'right', count: number): Promise<void> => {
       await send({ type: 'mouseMove', x: p.x, y: p.y });
-      for (let i = 1; i <= count; i++) {
-        await send({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: i });
-        await send({ type: 'mouseUp', x: p.x, y: p.y, button, clickCount: i });
-      }
+      await pressing(async () => {
+        for (let i = 1; i <= count; i++) {
+          await send({ type: 'mouseDown', x: p.x, y: p.y, button, clickCount: i });
+          await send({ type: 'mouseUp', x: p.x, y: p.y, button, clickCount: i });
+        }
+      });
     };
+    //  누르는 동작은 자리를 잡기 **전에** 사람이 쉴 때까지 기다린다 — 기다리는 동안 페이지가 굴러가면 먼저 잡은 좌표가 낡는다(#5577).
+    if (act === 'click' || act === 'double_click' || act === 'drag' || (act === 'type' && a.ref)) {
+      const waited = await focusGuard.settle(v as HTMLElement, (ms) => nap(t, ms));
+      if (waited >= 50) out.typing_wait_ms = Math.round(waited);
+    }
     let settle = 300;
     if (act === 'click' || act === 'double_click') {
       const p = await point(a.ref, a.x, a.y);
@@ -505,13 +546,15 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
       const p = await point(a.ref, a.x, a.y);
       const q = { x: Math.round(Number(a.to_x) / s), y: Math.round(Number(a.to_y) / s) };
       await send({ type: 'mouseMove', x: p.x, y: p.y });
-      await send({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
-      const steps = 12;
-      for (let i = 1; i <= steps; i++) {
-        await send({ type: 'mouseMove', x: Math.round(p.x + ((q.x - p.x) * i) / steps), y: Math.round(p.y + ((q.y - p.y) * i) / steps), modifiers: ['leftButtonDown'] });
-        await nap(t, 16);
-      }
-      await send({ type: 'mouseUp', x: q.x, y: q.y, button: 'left', clickCount: 1 });
+      await pressing(async () => {
+        await send({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+        const steps = 12;
+        for (let i = 1; i <= steps; i++) {
+          await send({ type: 'mouseMove', x: Math.round(p.x + ((q.x - p.x) * i) / steps), y: Math.round(p.y + ((q.y - p.y) * i) / steps), modifiers: ['leftButtonDown'] });
+          await nap(t, 16);
+        }
+        await send({ type: 'mouseUp', x: q.x, y: q.y, button: 'left', clickCount: 1 });
+      });
     } else if (act === 'type') {
       if (a.ref) {
         const p = await point(a.ref, 0, 0);
