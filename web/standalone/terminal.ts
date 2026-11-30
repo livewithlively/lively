@@ -3082,6 +3082,13 @@ export function setupClipboard() {
     //  단독 탭(EMBED 아님)에서는 넘길 셸이 없다 — 그때는 가로채지 않고 그대로 흘려보낸다(공연히 키를 삼키지 않는다).
     //  #4530 — 판정은 글자가 아니라 **자판 위치까지** 본다. 한글 입력기가 켜져 있으면 ⌘K 의 e.key 가 'ㅏ' 로 오고,
     //   맥 Option+K 는 '˚' 로 온다 — 종전 `e.key === 'k'` 판정으로는 둘 다 안 넘어갔다(isTerminalOmniChord).
+    //  #5835 — 사람이 Esc 를 눌렀다는 사실을 세션 화면(부모)에 알린다. 키는 그대로 pane 으로 간다(삼키지 않는다).
+    //   대화창에서 보낸 말이 아직 배달 중이면 화면이 그 말을 거둔다(session-chat cancelUndelivered) — 안 그러면 서버의 제출 지킴이가
+    //   Esc 로 입력칸에 되돌아온 글에 Enter 를 다시 눌러, 끊은 말이 또 들어간다(상민님 2026-11-30: «esc 를 3~4번 눌러야 멈춰»).
+    //   한글 조합 중의 Esc(조합 취소)·수정자와 함께 누른 Esc 는 알리지 않는다. 단독 탭엔 알릴 화면이 없다.
+    if (EMBED && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+      try { window.parent.postMessage({ type: 'lively-term-esc', id: SESSION_ID }, location.origin); } catch (_) { /* 부모가 없다 */ }
+    }
     if (EMBED && isTerminalOmniChord(e)) {
       // #633 과 같은 이유로 preventDefault 필수 — return false 는 xterm 자체 처리만 막고 브라우저 기본동작은 안 막는다.
       e.preventDefault();
