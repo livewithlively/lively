@@ -286,6 +286,7 @@ function world(): World {
     sharedSeats: async () => { if (w.sharedSeats === "error") throw new Error("설정을 못 읽었다(가짜)"); return w.sharedSeats; },
     jobMcpOnly: async () => false,   // 작업 행의 «MCP 만» 값(필수 의존성) — 기본은 종전 작업. 필요한 시험이 덮어 쓴다.
     jobToolAllowlist: async () => null,   // 작업 행의 도구 허용 목록(필수 의존성) — 기본은 종전 작업(목록 없음). 필요한 시험이 덮어 쓴다.
+    jobDeniedTools: async () => [],   // #5827 그 앱의 에이전트에게 금지된 결정 유형의 도구(필수 의존성) — 기본은 에이전트가 아닌 앱(없음). 필요한 시험이 덮어 쓴다.
     jobEffort: async () => null,   // 작업 행의 생각 깊이(필수 의존성) — 기본은 종전 작업(하네스 기본). 필요한 시험이 덮어 쓴다.
     hex8: () => (++hex).toString(16).padStart(8, "0"),
     now: () => now,
@@ -2041,6 +2042,68 @@ await t("effort F4 작업 행의 깊이 읽기(jobEffort) · 작업 행 입력�
   needsJob({ ...job, effort: undefined });
   // @ts-expect-error 목록 밖 값은 타입이 막는다
   needsJob({ ...job, effort: "ultra" });
+});
+
+// ══ #5827 결정권의 강제 — 그 앱에 묶인 에이전트에게 «금지» 인 결정 유형의 도구는 판이 뜰 때 작업 토큰의 도구 상한에서 빠진다 ══
+//  금지 도구는 판이 뜰 때 읽는다(jobDeniedTools — 접수 뒤에 결정권이 바뀌어도 뜨는 때의 것을 따른다). 빼는 규칙 자체는 v6/record/denied-tools.test.ts 가 본다.
+//  이게 틀리면: 금지된 유형의 도구가 작업 토큰에 남아 자율 실행이 그 일을 하거나, 금지 도구가 있는데 상한 없는(앱 동의 전체) 토큰으로 돈다.
+//   D1 금지 도구가 있는 앱의 작업 — 토큰 굽기에 넘어간 상한에 그 도구가 없고(나머지는 순서 그대로) 작업은 돈다 · 그 작업의 행으로 읽는다
+//   D2 금지 도구가 상한 전부 — 빈 상한으로 굽는다(상한 없음이 아니다)
+//   D3 금지 도구가 있는데 상한 없는 작업(앱이 ai.tools 를 적지 않음) — 돌지 않는다: 실패(사유에 그 도구와 고칠 곳) · 410 · 토큰을 굽지 않는다
+//   D4 금지 도구를 못 읽으면(던짐) — 돌지 않는다 · 토큰을 굽지 않는다
+//   D5 금지 도구가 없는 앱 — 상한은 작업 행의 목록 그대로(무회귀 — 위 T19 가 기본값으로 본다) · 금지 도구 읽기는 필수 의존성(빠지면 타입 검사가 잡는다)
+await t("D1 금지된 결정 유형의 도구는 작업 토큰의 상한에서 빠진다 — 나머지는 순서 그대로 · 작업은 돈다", async () => {
+  const w = world();
+  rowTools(w);
+  const asked: number[] = [];
+  w.deps.jobDeniedTools = async (job) => { asked.push(job.id); return ["refund_issue", "store_sql"]; };
+  const { id, boot } = await toolJob(w, ["knowledge_search", "store_sql", "decision_record", "refund_issue"]);
+  await onBoot(id, boot, w.deps);
+  assert.deepEqual(asked, [id], "그 작업으로 금지 도구를 읽는다(관측 장치)");
+  assert.deepEqual(w.mintCeilings, [{ id, toolCeiling: ["knowledge_search", "decision_record"] }]);
+  assert.equal(w.rows.get(id)!.status, "running");
+});
+
+await t("D2 금지 도구가 상한 전부면 빈 상한으로 굽는다 — 상한 없음(앱 동의 전체)이 아니다", async () => {
+  const w = world();
+  rowTools(w);
+  w.deps.jobDeniedTools = async () => ["store_sql"];
+  const { id, boot } = await toolJob(w, ["store_sql"]);
+  await onBoot(id, boot, w.deps);
+  assert.deepEqual(w.mintCeilings, [{ id, toolCeiling: [] }]);
+});
+
+await t("D3 금지 도구가 있는데 상한 없는 작업은 돌지 않는다 — 실패(사유에 그 도구와 ai.tools) · 410 · 토큰을 굽지 않는다", async () => {
+  const w = world();
+  rowTools(w);
+  w.deps.jobDeniedTools = async () => ["refund_issue"];
+  const { id, boot } = await toolJob(w, null);
+  await assert.rejects(onBoot(id, boot, w.deps), httpErr(410));
+  const row = w.rows.get(id)!;
+  assert.equal(row.status, "failed");
+  assert.ok((row.error ?? "").includes("refund_issue") && (row.error ?? "").includes("ai.tools"), `사유에 그 도구와 고칠 곳이 남는다: ${row.error}`);
+  assert.deepEqual(w.minted, [], "금지 도구를 든 채 토큰을 굽지 않는다");
+  assert.equal(row.mcp_token_hash, null);
+});
+
+await t("D4 금지 도구를 못 읽으면(던짐) 그 작업은 돌지 않는다 — 실패(사유) · 410 · 토큰을 굽지 않는다", async () => {
+  const w = world();
+  rowTools(w);
+  const { id, boot } = await toolJob(w, ["store_sql"]);
+  w.deps.jobDeniedTools = async () => { throw new Error("결정권을 읽지 못했습니다(가짜)"); };
+  await assert.rejects(onBoot(id, boot, w.deps), httpErr(410));
+  const row = w.rows.get(id)!;
+  assert.equal(row.status, "failed");
+  assert.ok((row.error ?? "").trim().length > 0, "사유가 남는다");
+  assert.deepEqual(w.minted, [], "금지 도구를 모른 채 토큰을 굽지 않는다");
+});
+
+await t("D5 금지 도구 읽기(jobDeniedTools)는 필수 의존성 — 빠지면 타입 검사가 잡는다", () => {
+  const w = world();
+  const needsDeps = (_: AgentJobDeps): void => undefined;
+  needsDeps(w.deps);
+  // @ts-expect-error 금지 도구 읽기가 빠졌다
+  needsDeps({ ...w.deps, jobDeniedTools: undefined });
 });
 
 console.log(`# ${pass} pass`);

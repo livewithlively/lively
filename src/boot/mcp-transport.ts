@@ -12,13 +12,17 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { LivelyUser } from "../context.js";
 import { sessionedEnabled, newSessionId, getSession, putSession, dropSession } from "../mcp-sessions.js";
 import { logger } from "../log.js";
+import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
 
 // 모든 MCP 요청은 bearer 인증 필수 → req.auth 가 핸들러의 extra.authInfo 로 전달됨.
 // Stateless: 요청마다 새 서버+트랜스포트 (수평 확장 단순).
 // 서버 1개 빌드 + 동적/프록시 툴 등록(무상태·sessioned 공용). fail-open(등록 실패해도 기본 표면 유지).
 async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
-  let overrides: Map<string, boolean> | undefined;
+  let overrides: ReadonlyMap<string, boolean> | undefined;
   try { overrides = await listBuiltinOverrides(); } catch { overrides = undefined; }
+  //  #5827 워크스페이스 스위치에 묶인 도구(에이전트 기록 — 기본 꺼짐)는 스위치가 꺼진 워크스페이스에서 싣지 않는다. 스위치를 읽지 못해도 싣지 않는다(gatedOffToolNames 는 던지지 않는다).
+  //   여기는 보이는 것이고 경계는 핸들러다(capabilities/record.ts requireAgentRecord) — sessioned 모드는 initialize 때의 값으로 굽는다.
+  overrides = withToolsOff(overrides, await gatedOffToolNames());
   let alwaysLoad: Map<string, boolean> | undefined;
   try { alwaysLoad = await listBuiltinAlwaysLoad(); } catch { alwaysLoad = undefined; }
   const harness = agentFromHeaders(req.headers); // 하네스 신원(x-lively-harness>UA) — _meta 하네스별(#187)

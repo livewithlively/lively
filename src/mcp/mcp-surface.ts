@@ -38,7 +38,49 @@ export function toolCandidates(): ToolCandidate[] {
   return _candidates;
 }
 
+// ── 워크스페이스 스위치에 묶인 도구(#5827) ──────────────────────────────────────
+//  어떤 빌트인 도구는 워크스페이스가 그 기능을 켰을 때만 있다(지금은 에이전트 기록 — v6/record/enabled.ts · 기본 꺼짐). 꺼진 워크스페이스에서는
+//  세션의 도구 목록(boot/mcp-transport)에도, 보여 주는 목록(관리 화면의 도구 · 자동 승인 — liveToolCandidates)에도 없다.
+//  묶음은 그 도구를 가진 쪽이 모듈이 뜰 때 건다(capabilities/record.ts) — 이 보관소는 등록부도 스위치도 import 하지 않는다(위 머리말의 순환 회피와 같은 까닭).
+//  여기는 «보이는 것» 이다. 꺼진 워크스페이스에서 그 도구를 부르지 못하게 하는 경계는 도구의 핸들러에 있다.
+interface ToolGate { names: ReadonlySet<string>; on: () => Promise<boolean> }
+const _gates: ToolGate[] = [];
+
+/** 이 도구들은 on() 이 참인 워크스페이스에만 있다고 건다. on 은 부를 때마다 묻는다(워크스페이스마다 답이 다르다). */
+export function addToolGate(names: readonly string[], on: () => Promise<boolean>): void {
+  _gates.push({ names: new Set(names), on });
+}
+
+/** 지금 이 워크스페이스에서 꺼진 스위치에 묶인 도구의 이름. 스위치를 읽지 못하면 꺼진 것으로 본다 — 안 보일 뿐이다(목록을 짓는 쪽을 넘어뜨리지 않는다). */
+export async function gatedOffToolNames(): Promise<Set<string>> {
+  const off = new Set<string>();
+  for (const g of _gates) {
+    let on = false;
+    try { on = (await g.on()) === true; } catch { on = false; }
+    if (!on) for (const n of g.names) off.add(n);
+  }
+  return off;
+}
+
+/**
+ * (순수) 꺼진 도구를 빌트인 도구의 켜기/끄기 덮어쓰기(server.ts buildServer 가 읽는다)에 «꺼짐» 으로 더한다.
+ *  꺼진 것이 없으면 받은 덮어쓰기를 그대로 돌려준다(관리자가 도구 하나를 따로 꺼 둔 것은 그대로 꺼져 있다). 받은 Map 은 고치지 않는다.
+ */
+export function withToolsOff(overrides: ReadonlyMap<string, boolean> | undefined, off: ReadonlySet<string>): ReadonlyMap<string, boolean> | undefined {
+  if (!off.size) return overrides;
+  const out = new Map(overrides ?? []);
+  for (const n of off) out.set(n, false);
+  return out;
+}
+
+/** 이 워크스페이스에 지금 있는 도구의 후보 — 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 읽는다. 꺼진 스위치에 묶인 도구는 빠진다. */
+export async function liveToolCandidates(): Promise<ToolCandidate[]> {
+  const off = await gatedOffToolNames();
+  return off.size ? _candidates.filter((c) => !off.has(c.name)) : _candidates;
+}
+
 // 이 이름이 게이트웨이 빌트인 MCP 툴인가 — http_proxy 섀도잉 차단 + builtin 토글 대상 검증.
+//  스위치와 무관하게 전체 후보로 본다 — 꺼진 워크스페이스에서도 그 이름은 빌트인의 것이다(같은 이름의 조직 도구를 만들지 못한다).
 export function isBuiltinToolName(name: string): boolean {
   return _candidates.some((c) => c.name === name);
 }

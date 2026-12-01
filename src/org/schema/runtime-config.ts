@@ -167,6 +167,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     --  l2_autoresolve: 관리기(mismatch·outdated)가 실행 끝에 열린 발견을 다시 판정해 성립하지 않으면 닫는다.
     --  l3_derive: 커밋 작업 기록의 변경 파일로 activity_touch 를 유도한다(activity/derive-touches.ts).
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS ontology_loops JSONB NOT NULL DEFAULT '{}'::jsonb;
+    -- #5827 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
+    --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT false;
     -- #1291 맥락 유형별 공개범위 켜기/끄기. 키가 없으면 '켜짐'(현행 동작) — 새 축이 추가돼도 자동으로 켜진 채 시작한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS visibility_axes JSONB NOT NULL DEFAULT '{}'::jsonb;
     -- #5598 새 프로젝트 공개 방식 — 'invite'(초대제: 만든 사람과 초대한 사람만) | 'open'(전체 공개: 초안만 닫혔다가 풀리면 전원).

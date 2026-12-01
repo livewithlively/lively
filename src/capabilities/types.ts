@@ -62,6 +62,14 @@ export interface Capability {
   //   normalizeObjectSchema 가 정규화하지 못해 **tools/list 에 빈 스키마**가 실리고 호출 때만 union 으로 검증한다
   //   (= "광고는 되는데 안 되는 툴" 재생산). action 별 조건부 필수 같은 건 필드 `.describe()` 로 표현하라.
   input: ZodRawShape;
+  // 정의에 없는 입력 이름을 MCP 에서 거절한다. 기본(생략)은 종전 그대로다 — SDK 가 input 으로 만든 스키마는 모르는 이름을 조용히 버린다(zod 기본).
+  //  옛 이름 · 오타가 버려진 채 «성공» 으로 끝나면 안 되는 도구만 켠다(#5827 에이전트 기록 — 입력 이름이 바뀐 뒤 옛 이름을 준 호출이 아무 일도 하지 않고 성공했다).
+  //  켜면 도구 목록의 입력 스키마에 additionalProperties:false 가 실리고, 모르는 이름은 SDK 가 그 이름을 짚어 거절한다. REST 는 mount.parse 가 같은 판정을 맡는다.
+  strictInput?: boolean;
+  // 이 기능이 지금 이 워크스페이스에 있는가(#5827) — 있으면 그냥 돌아오고 없으면 던진다(404). REST 어댑터가 입력을 읽기 **전에** 부른다:
+  //  워크스페이스 스위치로 꺼진 기능의 주소는 입력이 무엇이든 «없는 주소» 로 답한다(입력 꼴 오류 400 이 먼저 나가 «주소는 있다» 고 답하지 않게).
+  //  ⚠ 경계는 여전히 핸들러다 — MCP 와 앱이 부르는 길은 이 문을 지나지 않는다. 이 문을 단 기능은 핸들러에서도 같은 판정을 한다(capabilities/record.ts).
+  gate?: () => Promise<void>;
   expose: {
     mcp: boolean;
     rest: RestMount[] | false;

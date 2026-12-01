@@ -1,0 +1,604 @@
+// 에이전트 기록 서비스(#5827) — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 «행위 하나 = 호출 하나 = 트랜잭션 하나» 로 읽고 쓴다.
+//  표는 v6/schema/record.ts. 도구(능력)는 capabilities/record.ts 가 이 서비스의 call() 을 부른다.
+//
+// ── 규칙(전부 이 층에서 지킨다 — 어느 표면으로 들어오든 같다) ─────────────────────────────────────
+//  · 바로 적는 것(결정 · 결과 · 근거 · 질문 · 관측 · 검토 · 새 지표)과 변경안으로 내는 것(목적 · 목표치 · 계산법 · 지표 연결 · 경계 ·
+//    결정권 · 믿음의 판 · 원칙 · 에이전트의 역할과 단계)을 가른다. 다스려지는 상태가 바뀌는 길은 applyChange 하나이고, 반영마다 판(state_release)이 오른다.
+//  · 판정은 사람의 손이거나 결정권 표다. 세션의 AI 는 승인하지 못한다(예외: 결정권 표에 승인 주체로 적힌 «다른» 에이전트).
+//  · 결정권은 유형마다 네 층 — forbidden | pre_approval | post_review | sole. 표에 없는 유형은 사전 승인 + 책임자(닫힌 기본값).
+//  · 에이전트는 자기 목적 · 자기를 재는 잣대 · 자기 권한을 스스로 확정하지 못한다(NEVER_SOLE).
+//  · 지우는 길은 없다. 닫힌 판 · 접은 결정 · 기각된 후보 · 거둔 변경안이 까닭과 함께 남는다.
+//  · 쓰는 도구는 모두 op_key(재시도 열쇠)를 받는다 — 같은 열쇠로 다시 부르면 처음의 응답을 돌려준다.
+//  · 정의에 없는 입력은 거절한다. 오류 문구만 보고 고칠 수 있게 쓸 수 있는 값을 문구에 싣는다(표의 제약에 걸려도 그 정의를 문구로 돌려준다).
+//
+// ── 부르는 쪽(RecordCtx) ──────────────────────────────────────────────────────────────────────
+//  surface  'mcp'    세션 안의 AI 가 불렀다(에이전트가 붙은 세션 · 에이전트의 작업이면 그 에이전트로, 아니면 구성원의 손으로)
+//           'web'    사람이 화면에서 눌렀다(identity.ts 의 사람 표면 판정을 지난 요청)
+//           'system' 정기 작업 · 서버 안에서 부른 것
+//  member   구성원 id          admin  관리자인가          agent  이 호출의 에이전트(표의 행) — 없으면 null
+//  session_id · agent_job_id · session_reads(그 세션의 지식 찾기 기록 — 결정을 정할 때 «본 것» 으로 옮긴다)
+import { createHash } from "node:crypto";
+import pg from "pg";
+import { itemsPool, withTx } from "../../db/client.js";
+import { HttpError } from "../../http-error.js";
+import { logger } from "../../log.js";
+import { RECORD_TABLES } from "../schema/record.js";
+
+/** 동적 SQL 이 돌려주는 행 · 도구가 받는 입력 — 칸 이름은 스키마(v6/schema/record.ts)와 도구 정의(spec.ts)가 정한다. 이 모듈 밖으로는 이 꼴을 내보내지 않는다. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Row = Record<string, any>;
+export type Input = Row;
+
+export type Surface = "mcp" | "web" | "system";
+export interface SessionRead { how: string; ref_kind?: string; knowledge_name?: string | null; source_id?: number | null; query?: string | null; rank?: number | null }
+export interface RecordCtx {
+  surface: Surface;
+  member: string | null;
+  admin: boolean;
+  agent: Row | null;
+  session_id?: string | null;
+  agent_job_id?: number | null;
+  session_reads?: SessionRead[];
+  /** 자료 공개범위를 거르지 않는다 — 코어의 판정이 «거를 필요 없음» 일 때(공개범위 축이 꺼졌거나 긴급 열람 중 — v6/source-store resolveSourceViewer). */
+  src_all?: boolean;
+  now: string;
+  /** 커밋 뒤에 할 일 — 도구가 밀어 넣으면 call() 이 트랜잭션이 끝난 뒤 차례로 부른다(실패해도 호출의 결과는 그대로다). */
+  after: Array<() => Promise<unknown>>;
+}
+/** call() 이 받는 맥락 — agent 는 key 로 받아 트랜잭션 안에서 행으로 바꾼다. now 는 시험이 날짜를 고정할 때만 준다. */
+export type RecordCallCtx = Omit<RecordCtx, "agent" | "now" | "after"> & { agent?: string | null; now?: string };
+
+const STATUS: Record<string, number> = {
+  not_found: 404,
+  human_only: 403, forbidden: 403, not_judge: 403, not_visible: 403, not_yours: 403, self_review: 403, not_measurer: 403, agent_stopped: 403,
+  bad_state: 409, exists: 409, immutable: 409, op_key_reused: 409,
+};
+/** 기록 서비스의 오류 — code 는 기계가 가르는 이름, 문구는 사람과 AI 가 읽고 고칠 수 있게 쓴다. REST 는 status · body.code 로, MCP 는 문구로 나간다. */
+export class RecordError extends HttpError {
+  readonly code: string;
+  readonly extra: Row;
+  constructor(code: string, message: string, extra: Row = {}) {
+    super(STATUS[code] ?? 400, message, { body: { code, ...extra } });
+    this.name = "RecordError";
+    this.code = code;
+    this.extra = extra;
+  }
+}
+export const fail = (code: string, message: string, extra?: Row): never => { throw new RecordError(code, message, extra); };
+export const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
+
+// ---------- DB 감싸개: 칸 자료형에 맞춰 값을 넣는다 ----------
+type ColTypes = Record<string, Record<string, string>>;
+export interface TraceRow { tool: string; table: string; col: string }
+let TRACE: TraceRow[] | null = null;
+/** 시험용 — «어느 도구가 어느 칸에 썼나» 를 모은다(칸마다 쓰는 길이 있는지 세는 시험이 쓴다). null 을 주면 끈다. */
+export function traceRecordWrites(sink: TraceRow[] | null): void { TRACE = sink; }
+
+const pgArray = (v: unknown[]): string => "{" + v.map((x) => '"' + String(x).replace(/(["\\])/g, "\\$1") + '"').join(",") + "}";
+function encFor(type: string, v: unknown): string | null {
+  if (v === null || v === undefined) return null;
+  if (type === "_text") return pgArray(v as unknown[]);
+  if (type === "jsonb") return JSON.stringify(v);
+  if (v instanceof Date) return v.toISOString();
+  return String(v);
+}
+
+// node-pg 는 int8 을 글자로, date 를 «서버 시간대의 자정» 으로 돌려준다. 기록의 번호(bigserial) · 건수는 JS 정수 범위를 넘지 않고,
+//  날짜(기한 · 기간)는 시간대와 무관한 달력 날짜다 — 그래서 이 모듈의 질의만 번호는 수로, 날짜는 UTC 자정으로 읽는다(전역 파서는 건드리지 않는다).
+//  이렇게 해야 응답의 번호가 수로 나가고(입력으로 되받는 번호와 같은 꼴), 서버 시간대가 달라도 날짜가 하루 밀리지 않는다.
+const OID_INT8: number = 20, OID_INT8_ARRAY: number = 1016, OID_DATE: number = 1082;
+const parseInt8Array = pg.types.getTypeParser(OID_INT8_ARRAY, "text") as (v: string) => Array<string | null>;
+const RECORD_TYPES = {
+  getTypeParser(oid: number, format?: "text" | "binary"): (v: string) => unknown {
+    if (format !== "binary") {
+      if (oid === OID_INT8) return (v) => Number(v);
+      if (oid === OID_INT8_ARRAY) return (v) => parseInt8Array(v).map((x) => (x === null ? null : Number(x)));
+      if (oid === OID_DATE) return (v) => new Date(`${v}T00:00:00.000Z`);
+    }
+    return pg.types.getTypeParser(oid, format as "text") as (v: string) => unknown;
+  },
+} as unknown as pg.CustomTypesConfig;
+
+/** 트랜잭션 하나에 묶인 질의 도구. 행은 코어의 db/client q · one 과 같이 느슨하게(any) 돌려준다 — 칸은 스키마가 정하고, 없는 행은 부르는 쪽이 `?? fail(...)` 로 가른다. */
+export interface Q {
+  /** 이 호출의 트랜잭션 연결 — 코어의 다른 저장 함수를 같은 트랜잭션에서 부를 때만 쓴다(그리기의 지식 저장). */
+  readonly tx: pg.PoolClient;
+  note(table: string, cols: string[]): void;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  all(sql: string, p?: unknown[]): Promise<any[]>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  one(sql: string, p?: unknown[]): Promise<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ins(table: string, row: Row): Promise<any>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  upd(table: string, where: Row, patch: Row): Promise<any>;
+  del(table: string, where: Row): Promise<void>;
+}
+export function wrap(tx: pg.PoolClient, colTypes: ColTypes, tool: string): Q {
+  const typ = (t: string, c: string): string => { const x = colTypes[t]?.[c]; if (!x) throw new Error(`스키마에 없는 칸: ${t}.${c}`); return x; };
+  const note = (table: string, cols: string[]): void => { if (TRACE) for (const col of cols) TRACE.push({ tool, table, col }); };
+  const run = async (sql: string, p: unknown[]): Promise<Row[]> => (await tx.query({ text: sql, values: p as never[], types: RECORD_TYPES })).rows as Row[];
+  return {
+    tx,
+    note,
+    all: (sql, p = []) => run(sql, p),
+    async one(sql, p = []) { return (await run(sql, p))[0] ?? null; },
+    async ins(table, row) {
+      const ks = Object.keys(row).filter((k) => row[k] !== undefined);
+      const sql = `INSERT INTO ${table} (${ks.map((k) => `"${k}"`).join(",")}) VALUES (${ks.map((k, n) => `$${n + 1}::text::${typ(table, k)}`).join(",")}) RETURNING *`;
+      const r = (await run(sql, ks.map((k) => encFor(typ(table, k), row[k]))))[0];
+      note(table, ks.filter((k) => row[k] !== null));
+      return r;
+    },
+    async upd(table, where, patch) {
+      const ks = Object.keys(patch).filter((k) => patch[k] !== undefined);
+      if (!ks.length) return null;
+      const ws = Object.keys(where);
+      const sql = `UPDATE ${table} SET ${ks.map((k, n) => `"${k}" = $${n + 1}::text::${typ(table, k)}`).join(", ")}
+                    WHERE ${ws.map((k, n) => `"${k}" = $${ks.length + n + 1}::text::${typ(table, k)}`).join(" AND ")} RETURNING *`;
+      const r = (await run(sql, [...ks.map((k) => encFor(typ(table, k), patch[k])), ...ws.map((k) => encFor(typ(table, k), where[k]))]))[0] ?? null;
+      note(table, ks.filter((k) => patch[k] !== null));
+      return r;
+    },
+    async del(table, where) {
+      const ws = Object.keys(where);
+      await run(`DELETE FROM ${table} WHERE ${ws.map((k, n) => `"${k}" = $${n + 1}::text::${typ(table, k)}`).join(" AND ")}`, ws.map((k) => encFor(typ(table, k), where[k])));
+    },
+  };
+}
+
+// ---------- 작은 도우미 ----------
+export const pick = (o: Row | null | undefined, ks: readonly string[]): Row => Object.fromEntries(ks.filter((k) => o?.[k] !== undefined).map((k) => [k, (o as Row)[k]]));
+export const num = (x: unknown): number | null => (x === null || x === undefined ? null : Number(x));
+export const day = (x: unknown): string | null => (x ? new Date(x as string).toISOString().slice(0, 10) : null);
+export const actorOf = (c: RecordCtx): string => (c.surface === "system" ? "system" : c.agent ? `agent:${c.agent.key}` : String(c.member));
+export const viaOf = (c: RecordCtx): "system" | "agent" | "human" => (c.surface === "system" ? "system" : c.agent ? "agent" : "human");
+interface Missing { field: string; why: string }
+const list = (xs: Missing[]): string => xs.map((m) => `${m.field}${m.why ? `(${m.why})` : ""}`).join(" / ");
+/** 빠진 것을 모았다가 한 번에 돌려준다 — 여섯이 빠졌으면 여섯을 한 번에. */
+export function missing(): { xs: Missing[]; req(cond: unknown, field: string, why?: string): void; stop(what: string): void } {
+  const xs: Missing[] = [];
+  return {
+    xs,
+    req(cond, field, why = "") { if (!cond) xs.push({ field, why }); },
+    stop(what) { if (xs.length) fail("incomplete", `${what} — 빠진 것 ${xs.length}가지: ${list(xs)}`, { missing: xs }); },
+  };
+}
+
+export const agentByKey = async (q: Q, key: string): Promise<Row> => (await q.one(`SELECT * FROM agent WHERE key=$1`, [key])) ?? fail("not_found", `에이전트 '${key}' 없음`);
+export const metricByKey = async (q: Q, key: string): Promise<Row> => (await q.one(`SELECT * FROM metric WHERE key=$1`, [key])) ?? fail("not_found", `지표 '${key}' 없음 — metric_define 으로 먼저 등록한다`);
+export const openDef = (q: Q, metricId: unknown): Promise<Row | null> => q.one(`SELECT * FROM metric_def WHERE metric_id=$1 AND valid_to IS NULL`, [metricId]);
+export const openVersion = (q: Q, beliefId: unknown): Promise<Row | null> => q.one(`SELECT * FROM belief_version WHERE belief_id=$1 AND valid_to IS NULL`, [beliefId]);
+export const rightFor = (q: Q, agentId: unknown, area: unknown): Promise<Row | null> => q.one(`SELECT * FROM decision_right WHERE agent_id=$1 AND area=$2 AND valid_to IS NULL`, [agentId, area]);
+export const maxRelease = async (q: Q): Promise<number | null> => num((await q.one(`SELECT max(id) AS id FROM state_release`))?.id);
+
+// ---------- 공개범위 ----------
+// 관리자도 건너뛰지 않는다 — 코어의 규칙 그대로다(capabilities/principal.ts — 관리자의 자동화가 잠긴 내용을 열린 글로 되뱉지 않게).
+//  대상은 구성원이거나 팀이다(코어의 knowledge_member · source_member 와 같은 꼴 — 팀이면 team_member 로 푼다).
+const subjectSql = (kindCol: string, idCol: string, p: number): string =>
+  `((${kindCol}='member' AND ${idCol}=$${p}::text) OR (${kindCol}='team' AND EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id::text=${idCol} AND tm.member_id=$${p}::text)))`;
+//  자료(source)는 코어의 표 그대로 본다(v6/source-store sourceVisSql 과 같은 조건): visibility 가 'members' 면 source_member 에 그 구성원(또는 그 구성원의 팀)이 있어야 한다.
+export async function canSeeSource(q: Q, c: RecordCtx, sourceId: unknown): Promise<boolean> {
+  const s = await q.one(`SELECT visibility FROM source WHERE id=$1`, [sourceId]);
+  if (!s) return false;
+  if (c.src_all || s.visibility !== "members") return true;
+  return !!(await q.one(`SELECT 1 FROM source_member sm WHERE sm.source_id=$1 AND ${subjectSql("sm.subject_kind", "sm.member_id", 2)}`, [sourceId, c.member]));
+}
+export async function canSeeRecord(q: Q, c: RecordCtx, kind: string, row: Row | null): Promise<boolean> {
+  if (!row || row.visibility !== "members") return !!row;
+  return !!(await q.one(`SELECT 1 FROM record_audience ra WHERE ra.record_kind=$1 AND ra.record_id=$2 AND ${subjectSql("ra.subject_kind", "ra.subject_id", 3)}`, [kind, row.id, c.member]));
+}
+// 목록 조회에 붙이는 조건(별칭의 visibility 를 본다). $p 는 보는 사람의 구성원 id.
+export const visSql = (_c: RecordCtx, kind: string, alias: string, p: number): string =>
+  `(${alias}.visibility = 'open' OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.record_kind='${kind}' AND ra.record_id=${alias}.id AND ${subjectSql("ra.subject_kind", "ra.subject_id", p)}))`;
+//  자료를 거르지 않는 맥락(src_all)에서도 $p 를 한 번은 가리킨다 — 안 쓰는 매개변수가 있으면 Postgres 가 문장을 받지 않는다.
+export const srcVisSql = (c: RecordCtx, alias: string, p: number): string => (c.src_all
+  ? `($${p}::text IS NULL OR TRUE)`
+  : `(${alias}.source_id IS NULL OR EXISTS (SELECT 1 FROM source s WHERE s.id=${alias}.source_id AND (s.visibility IS DISTINCT FROM 'members' OR EXISTS (SELECT 1 FROM source_member sm WHERE sm.source_id=s.id AND ${subjectSql("sm.subject_kind", "sm.member_id", p)}))))`);
+
+// ---------- 결정권: 누가 정하나 ----------
+// 변경안 종류 → 결정 유형. 결정(decision)은 자기 area 를 그대로 쓴다.
+export const AREA_OF_KIND: Readonly<Record<string, string>> = {
+  goal_propose: "goal", goal_revise: "goal", goal_close: "goal", goal_objection: "goal", measure_set: "goal",
+  metric_def_change: "metric_def", metric_retire: "metric_def", metric_link_change: "metric_link",
+  boundary_change: "authority", right_change: "authority", agent_change: "authority", principle_promote: "authority",
+  belief_add: "belief_adopt", belief_decision: "belief_adopt", belief_deprecate: "belief_adopt",
+  principle_change: "principle",
+};
+// 에이전트가 스스로 확정하지 못하는 유형 — 자기 목적 · 자기를 재는 잣대 · 자기 권한. 결정권 표에 무엇이 적혀 있어도 사람이 판정한다.
+export const NEVER_SOLE: ReadonlySet<string> = new Set(["goal", "metric_def", "authority"]);
+
+export interface Gate { tier: string; right: Row | null; defaulted: boolean; forced: boolean; ratifier: string | null; monitor: string | null }
+export async function gate(q: Q, agent: Row, area: string, { change = false }: { change?: boolean } = {}): Promise<Gate> {
+  const r = await rightFor(q, agent.id, area);
+  let tier: string = r?.tier ?? "pre_approval";
+  const forced = change && NEVER_SOLE.has(area) && (tier === "sole" || tier === "post_review");
+  if (forced) tier = "pre_approval";
+  return { tier, right: r, defaulted: !r, forced, ratifier: tier === "pre_approval" ? humanJudge(r?.tier === "pre_approval" ? r.ratifier : null, area, agent.sponsor_member) : null, monitor: r?.monitor ?? null };
+}
+/**
+ * 승인 주체 — 결정권에 적힌 주체, 없으면 책임자. 자기 목적 · 잣대 · 권한(NEVER_SOLE)의 변경은 승인 주체가 에이전트(agent:<key>)로 적혀 있어도
+ *  사람(책임자)이 판정한다 — 두 에이전트가 서로의 승인 주체가 되어 서로의 권한을 넓히는 길을 막는다.
+ */
+export function humanJudge(ratifier: string | null | undefined, area: string | undefined, sponsor: string): string {
+  if (!ratifier) return sponsor;
+  return area && NEVER_SOLE.has(area) && String(ratifier).startsWith("agent:") ? sponsor : ratifier;
+}
+
+// 대기 중인 변경안을 누가 판정하나 — 결정권 표의 승인 주체 → 에이전트의 책임자 → 목적의 책임자 → 관리자.
+export async function judgeOf(q: Q, cr: Row): Promise<string> {
+  const agent = cr.agent_id ? await q.one(`SELECT * FROM agent WHERE id=$1`, [cr.agent_id]) : null;
+  if (agent) {
+    let area: string | undefined = AREA_OF_KIND[cr.kind];
+    if (cr.kind === "decision_approval") area = (await q.one(`SELECT area FROM decision WHERE id=$1`, [cr.target_id]))?.area;
+    if (cr.kind === "right_change") {             // 승인 주체가 있는 유형의 결정권은 그 승인 주체가 바꾼다
+      const cur = await rightFor(q, agent.id, cr.payload?.area);
+      return humanJudge(cur?.ratifier, "authority", agent.sponsor_member);
+    }
+    const r = area ? await rightFor(q, agent.id, area) : null;
+    return humanJudge(r?.tier === "pre_approval" ? r.ratifier : null, area, agent.sponsor_member);
+  }
+  if (cr.target_kind === "goal" && cr.target_id) {
+    const g = await q.one(`SELECT sponsor_member, owner_member FROM goal WHERE id=$1`, [cr.target_id]);
+    if (g?.sponsor_member || g?.owner_member) return g.sponsor_member ?? g.owner_member;
+  }
+  if (cr.target_kind === "metric" && cr.target_id) {    // 지표를 쓰는 목적의 책임자가 한 사람이면 그 사람
+    const s = await q.all(`SELECT DISTINCT g.sponsor_member FROM goal_measure gm JOIN goal g ON g.id=gm.goal_id
+                            WHERE gm.metric_id=$1 AND gm.status='active' AND g.status IN ('agreed','active') AND g.sponsor_member IS NOT NULL`, [cr.target_id]);
+    if (s.length === 1) return s[0].sponsor_member;
+  }
+  return "role:admin";
+}
+
+// ---------- 변경안: 내기 · 판정 · 반영 ----------
+export interface ProposeArgs {
+  kind: string; target_kind?: string | null; target_id?: unknown; payload?: Row; reason?: string | null; agent?: Row | null;
+  decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
+}
+export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto }: ProposeArgs): Promise<Row> {
+  const via = viaOf(c), by = actorOf(c);
+  const who = agent ?? c.agent;
+  let g: Gate | null = null;
+  if (via === "agent" && kind !== "decision_approval" && who) {
+    g = await gate(q, who, AREA_OF_KIND[kind], { change: true });
+    if (g.tier === "forbidden") fail("forbidden", `이 에이전트에게 '${AREA_OF_KIND[kind]}' 유형의 변경은 금지돼 있다(결정권 ${g.right?.id}). 사람에게 넘긴다`);
+  }
+  const cr = await q.ins("change_request", { kind, target_kind, target_id, payload, reason, proposed_by: by, proposed_via: via,
+    agent_id: who?.id ?? null, decision_id, review_id, task_id, created_at: c.now });
+  if (via === "agent" && !noAuto && g && g.right && (g.tier === "sole" || g.tier === "post_review")) {
+    const r = await review(q, c, cr, { action: "approve", by: `right:${g.right.id}`, note: g.tier === "sole" ? "단독 결정 층" : "사후 검증 층 — 감시 주체가 뒤에 본다" });
+    return { change_request_id: cr.id, by_right: g.right.id, tier: g.tier, monitor: g.monitor, ...r, status: "applied" };
+  }
+  const judge = await judgeOf(q, cr);
+  if (via === "human" && apply) {                 // 사람이 화면에서 «바로 확정» — 그 변경의 판정 주체이거나 관리자일 때만
+    if (c.surface !== "web") fail("human_only", "바로 확정은 사람이 화면에서만 한다. 세션에서는 변경안까지만 내고, 확정은 판정함에서 누른다");
+    if (c.admin || c.member === judge) {
+      const r = await review(q, c, cr, { action: "approve", by: String(c.member), note: "낸 사람이 바로 확정" });
+      return { change_request_id: cr.id, ...r, status: "applied" };
+    }
+    return { change_request_id: cr.id, status: "proposed", judge, note: "이 변경의 판정 주체가 아니어서 바로 확정하지 않고 판정을 기다린다" };
+  }
+  return { change_request_id: cr.id, status: "proposed", judge, tier: g?.tier ?? null,
+    note: g?.forced ? "이 유형은 에이전트가 스스로 확정하지 못한다 — 사람의 판정을 기다린다" : g?.defaulted ? "이 유형에 정해진 결정권이 없어 사전 승인으로 처리했다" : undefined };
+}
+
+export interface ReviewArgs { action: "approve" | "reject"; by: string; note?: string | null; edits?: Row }
+export async function review(q: Q, c: RecordCtx, cr: Row, { action, by, note, edits = {} }: ReviewArgs): Promise<Row> {
+  if (cr.status !== "proposed") fail("bad_state", `변경안 ${cr.id} 는 이미 ${cr.status} 상태다`);
+  if (action === "reject") {
+    if (!note) fail("reason_required", "반려에는 이유를 적는다 — 그 이유가 다음 판단의 재료가 된다");
+    await q.upd("change_request", { id: cr.id }, { status: "rejected", reviewed_by: by, reviewed_at: c.now, decision_note: note });
+    const p: Row = cr.payload ?? {};
+    let next: string | undefined;
+    if ((cr.kind === "belief_add" || cr.kind === "belief_decision") && p.candidate_id) {
+      const cand = await q.upd("belief_candidate", { id: p.candidate_id }, { status: "rejected", decided_by: by, decided_at: c.now, decision_reason: note, change_request_id: cr.id });
+      if (cr.kind === "belief_add" && cand) await q.upd("belief", { id: cand.belief_id }, { status: "deprecated" });
+    } else if (cr.kind === "decision_approval") {
+      await q.upd("decision", { id: cr.target_id }, { status: "rejected", overridden: true, override_reason_md: note, approver: by, updated_at: c.now });
+      next = `사람이 제안을 받아들이지 않은 이유는 이 회사의 판단 기준이다. belief_propose {origin:'human_override', origin_ref:'decision:${cr.target_id}'} 로 후보를 남긴다`;
+    } else if (cr.kind === "goal_propose") {
+      await q.upd("goal", { id: cr.target_id }, { status: "dropped", close_note: note, updated_at: c.now });
+    }
+    return { status: "rejected", next };
+  }
+  const applied = await applyChange(q, c, cr, by, edits, note ?? null);
+  await q.upd("change_request", { id: cr.id }, { status: "applied", reviewed_by: by, reviewed_at: c.now, applied_at: c.now, decision_note: note });
+  const rel = await q.ins("state_release", { change_request_id: cr.id, note: applied.note, released_at: c.now });
+  return { status: "applied", release_id: rel.id, ...applied.out };
+}
+
+/** 판의 지지 · 반박 수를 다시 센다 — 같은 뿌리(lineage_key)의 근거는 한 번만. */
+export async function recount(q: Q, versionId: unknown): Promise<void> {
+  await q.all(`UPDATE belief_version v SET
+      support_n = (SELECT count(DISTINCT coalesce(e.lineage_key, 'e:' || e.id)) FROM belief_evidence e
+                    WHERE (e.version_id = v.id OR e.candidate_id = v.candidate_id) AND e.counted AND e.status = 'active' AND e.stance = 'support'),
+      refute_n  = (SELECT count(DISTINCT coalesce(e.lineage_key, 'e:' || e.id)) FROM belief_evidence e
+                    WHERE (e.version_id = v.id OR e.candidate_id = v.candidate_id) AND e.counted AND e.status = 'active' AND e.stance = 'refute')
+    WHERE v.id = $1`, [versionId]);
+  q.note("belief_version", ["support_n", "refute_n"]);
+}
+
+export async function insertMeasure(q: Q, goalId: unknown, m: Row, crId: unknown, now: string): Promise<Row> {
+  const metric = await metricByKey(q, m.metric);
+  return q.ins("goal_measure", { goal_id: goalId, metric_id: metric.id, role: m.role ?? "primary", proxy_rationale_md: m.proxy_rationale_md,
+    baseline: m.baseline, target: m.target, low: m.low, high: m.high, direction: m.direction, due_on: m.due_on, milestones: m.milestones,
+    target_rule_md: m.target_rule_md, change_request_id: crId, created_at: now });
+}
+
+// 잠긴 자료만을 근거로 채택한 믿음은 그 자료를 볼 수 있는 사람만 읽는다(여러 자료면 모두 볼 수 있는 사람만).
+async function narrowBeliefVisibility(q: Q, beliefId: unknown, candidateId: unknown): Promise<boolean> {
+  const ev = await q.all(`SELECT e.source_id, s.visibility FROM belief_evidence e LEFT JOIN source s ON s.id = e.source_id
+                           WHERE e.candidate_id = $1 AND e.stance <> 'context'`, [candidateId]);
+  if (!ev.length || ev.some((e) => !e.source_id || e.visibility !== "members")) return false;
+  const ids = [...new Set(ev.map((e) => Number(e.source_id)))];
+  const members = await q.all(`SELECT subject_kind, member_id FROM source_member WHERE source_id = ANY($1::int[]) AND subject_kind IN ('member','team')
+                                GROUP BY subject_kind, member_id HAVING count(DISTINCT source_id) = $2`, [ids, ids.length]);
+  await q.upd("belief", { id: beliefId }, { visibility: "members" });
+  for (const m of members) await q.all(`INSERT INTO record_audience (record_kind, record_id, subject_kind, subject_id) VALUES ('belief', $1, $2, $3) ON CONFLICT DO NOTHING`, [beliefId, m.subject_kind, m.member_id]);
+  q.note("record_audience", ["record_kind", "record_id", "subject_kind", "subject_id"]);
+  return true;
+}
+
+// 판에 남기는 한 줄 설명에 쓰는 말(화면의 «달라진 것» 이 그대로 보여 준다 — 그래서 번호가 아니라 내용으로 적는다)
+const quote = (text: unknown, max = 60): string => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return `«${t.length > max ? `${t.slice(0, max)}…` : t}»`; };
+export const TIER_KO: Readonly<Record<string, string>> = { forbidden: "금지", pre_approval: "사전 승인", post_review: "사후 검증", sole: "단독 결정" };
+const CLOSED_KO: Readonly<Record<string, string>> = { superseded: "새 판으로 바뀜", refuted: "틀린 것으로 판정", stale: "낡음" };
+export const STAGE_KO: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
+const GOAL_END_KO: Readonly<Record<string, string>> = { closed: "닫음", dropped: "버림", carried_over: "다음 기간으로 넘김" };
+/** 목적의 지표를 고칠 때 바꿀 수 있는 칸 — 도구 정의(measures_change)가 약속한 것만. 그 밖의 칸(goal_id · metric_id · status …)은 변경안에 실려도 쓰지 않는다. */
+export const MEASURE_PATCH = ["baseline", "target", "low", "high", "direction", "due_on", "milestones", "target_rule_md", "proxy_rationale_md"] as const;
+/**
+ * 변경안이 번호로 가리키는 행이 «그 변경안의 대상에 속하는가» — 제안할 때와 반영할 때 둘 다 본다.
+ *  목적 A 의 변경안이 목적 B 의 지표를 고치거나, 한 에이전트의 변경안이 다른 에이전트의 선 · 원칙을 내리지 못하게 한다(판정하는 사람은 변경안의 글만 본다).
+ *  where 는 이 파일이 적는 고정 글이고, 값은 전부 매개변수로 간다.
+ */
+export async function assertOwned(q: Q, table: "goal_measure" | "boundary" | "principle", ids: readonly unknown[], where: string, params: readonly unknown[], what: string): Promise<void> {
+  for (const id of ids) {
+    if (!Number.isSafeInteger(Number(id)) || Number(id) < 1) fail("invalid", `${what}의 번호 '${String(id)}' 가 수가 아니다`);
+    if (!(await q.one(`SELECT 1 AS ok FROM ${table} WHERE id=$1 AND ${where}`, [id, ...params]))) fail("invalid", `${what} ${id} 은(는) 이 변경안의 대상에 속하지 않는다`);
+  }
+}
+const GOAL_PATCH = ["statement", "criteria_md", "rationale_md", "expectation", "period_start", "period_end", "review_every", "visibility", "sponsor_member", "kind"] as const;
+
+// 반영 — 판정이 난 변경안의 내용을 표에 옮긴다. 목적 · 목표치 · 계산법 · 경계 · 결정권 · 믿음 · 원칙이 바뀌는 길은 여기 하나다.
+export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits: Row, note: string | null): Promise<{ out: Row; note: string }> {
+  const p: Row = cr.payload ?? {}, now = c.now, out: Row = {};
+  const setBefore = (before: unknown): Promise<Row | null> => q.upd("change_request", { id: cr.id }, { payload: { ...p, before } });
+  let msg: string = cr.kind;
+  switch (cr.kind) {
+    case "goal_propose": {
+      const g = (await q.one(`SELECT * FROM goal WHERE id=$1`, [cr.target_id])) ?? fail("not_found", `목적 ${cr.target_id} 없음`);
+      if (g.status !== "proposed") fail("bad_state", `목적 ${g.id} 는 이미 ${g.status} 상태다`);
+      const later = g.period_start && new Date(g.period_start) > new Date(now);
+      await q.upd("goal", { id: g.id }, { status: later ? "agreed" : "active", agreed_at: now, updated_at: now });
+      msg = `목적에 합의 — ${quote(g.statement)}`; break;
+    }
+    case "goal_revise": case "goal_objection": case "measure_set": {
+      const g = (await q.one(`SELECT * FROM goal WHERE id=$1`, [cr.target_id])) ?? fail("not_found", `목적 ${cr.target_id} 없음`);
+      const before: { goal: Row; measures: Array<Row | null> } = { goal: pick(g, Object.keys(p.patch ?? {})), measures: [] };
+      const patch = { ...pick(p.patch ?? {}, GOAL_PATCH), ...pick(edits.patch ?? {}, GOAL_PATCH) };
+      if (Object.keys(patch).length) await q.upd("goal", { id: g.id }, { ...patch, updated_at: now });
+      for (const m of (p.measures_add ?? []) as Row[]) await insertMeasure(q, g.id, m, cr.id, now);
+      await assertOwned(q, "goal_measure", [...((p.measures_change ?? []) as Row[]), ...((p.measures_drop ?? []) as Row[])].map((m) => m.id), "goal_id = $2", [g.id], "지표(goal_measure)");
+      for (const m of (p.measures_change ?? []) as Row[]) {
+        before.measures.push(await q.one(`SELECT id, baseline::float8 AS baseline, target::float8 AS target, low::float8 AS low, high::float8 AS high, due_on::text AS due_on FROM goal_measure WHERE id=$1`, [m.id]));
+        await q.upd("goal_measure", { id: m.id }, { ...pick(m, MEASURE_PATCH), change_request_id: cr.id });
+      }
+      for (const m of (p.measures_drop ?? []) as Row[]) await q.upd("goal_measure", { id: m.id }, { status: "dropped", dropped_note: m.note, change_request_id: cr.id });
+      for (const l of (p.links_add ?? []) as Row[]) {
+        if (l.measure_id != null) await assertOwned(q, "goal_measure", [l.measure_id], "goal_id = $2", [l.to_goal_id], "위쪽 목적의 지표(goal_measure)");
+        await q.ins("goal_link", { from_goal_id: g.id, to_goal_id: l.to_goal_id, kind: l.kind, measure_id: l.measure_id, belief_id: l.belief_id, created_at: now });
+      }
+      if (g.status === "proposed") {      // 처음 제안이 고친 내용으로 확정됐다 → 대기 중이던 처음 제안의 변경안을 닫는다
+        await q.upd("goal", { id: g.id }, { status: "active", agreed_at: now });
+        for (const o of await q.all(`SELECT id FROM change_request WHERE target_kind='goal' AND target_id=$1 AND kind='goal_propose' AND status='proposed'`, [g.id]))
+          await q.upd("change_request", { id: o.id }, { status: "withdrawn", decision_note: `변경안 ${cr.id} 의 내용으로 확정` });
+      }
+      await setBefore(before);
+      msg = cr.kind === "goal_objection" ? "이의를 받아들여 목적을 고침" : cr.kind === "measure_set" ? "목적의 지표 · 목표치를 고침" : "목적을 고침"; break;
+    }
+    case "goal_close": {
+      await q.upd("goal", { id: cr.target_id }, { status: p.status, closed_at: now, close_note: p.note, updated_at: now });
+      msg = `목적을 ${GOAL_END_KO[p.status]}`; break;
+    }
+    case "metric_def_change": {
+      const cur = await openDef(q, p.metric_id);
+      if (cur) await q.upd("metric_def", { id: cur.id }, { valid_to: now });
+      const nd = await q.ins("metric_def", { metric_id: p.metric_id, ...pick(p.def, ["kind", "source", "query_sql", "how_md", "grain", "measured_by"]),
+        valid_from: now, change_note: p.change_note, change_request_id: cr.id, created_at: now });
+      await setBefore({ metric_def_id: cur?.id ?? null });
+      out.metric_def_id = nd.id; msg = `지표 ${quote((await q.one(`SELECT label FROM metric WHERE id=$1`, [p.metric_id]))?.label)} 의 계산법을 바꿈`; break;
+    }
+    case "metric_link_change": {
+      for (const l of (p.add ?? []) as Row[]) await q.ins("metric_link", { ...pick(l, ["from_metric_id", "to_metric_id", "kind", "formula", "belief_id", "expected_lag_days"]), change_request_id: cr.id, created_at: now });
+      for (const id of (p.retire ?? []) as unknown[]) await q.upd("metric_link", { id }, { status: "retired", change_request_id: cr.id });
+      msg = "지표 사이의 연결을 고침"; break;
+    }
+    case "metric_retire": {
+      await q.upd("metric", { id: p.metric_id }, { status: "retired", retired_note: p.note });
+      const cur = await openDef(q, p.metric_id);
+      if (cur) await q.upd("metric_def", { id: cur.id }, { valid_to: now });
+      msg = `지표 ${quote((await q.one(`SELECT label FROM metric WHERE id=$1`, [p.metric_id]))?.label)} 을(를) 내림`; break;
+    }
+    case "boundary_change": {
+      for (const b of (p.add ?? []) as Row[]) await q.ins("boundary", { ...pick(b, ["agent_id", "goal_id", "statement", "risk_md", "severity"]), status: "active", valid_from: now, change_request_id: cr.id, created_by: by, created_at: now });
+      await assertOwned(q, "boundary", ((p.retire ?? []) as Row[]).map((b) => b.id), "agent_id IS NOT DISTINCT FROM $2::bigint", [cr.agent_id ?? null], "선(boundary)");
+      for (const b of (p.retire ?? []) as Row[]) await q.upd("boundary", { id: b.id }, { status: "retired", valid_to: now });
+      msg = (p.add ?? []).length ? `넘으면 안 되는 선을 더함 — ${quote((p.add as Row[])[0].statement)}${(p.add ?? []).length > 1 ? ` 외 ${(p.add ?? []).length - 1}` : ""}` : "넘으면 안 되는 선을 내림"; break;
+    }
+    case "right_change": {
+      const cur = await rightFor(q, p.agent_id, p.area);
+      if (cur) await q.upd("decision_right", { id: cur.id }, { valid_to: now });
+      const nr = await q.ins("decision_right", { ...pick(p, ["agent_id", "area", "tier", "ratifier", "monitor", "limits", "basis_md"]), valid_from: now, change_request_id: cr.id, created_by: by, created_at: now });
+      await setBefore(cur ? pick(cur, ["id", "tier", "ratifier", "monitor", "limits"]) : null);
+      out.right_id = nr.id; msg = `결정권 ${p.area}: ${cur ? TIER_KO[cur.tier] : "정해지지 않음"} → ${TIER_KO[p.tier]}`; break;
+    }
+    case "belief_add": case "belief_decision": {
+      const cand = p.candidate_id ? await q.one(`SELECT * FROM belief_candidate WHERE id=$1`, [p.candidate_id]) : null;
+      const b = (await q.one(`SELECT * FROM belief WHERE id=$1`, [cand?.belief_id ?? p.belief_id])) ?? fail("not_found", `믿음 ${cand?.belief_id ?? p.belief_id} 없음`);
+      if (b.status === "proposed") await q.upd("belief", { id: b.id }, { status: "active" });
+      msg = `믿음의 자리를 엶 — ${quote(b.question)}`;
+      if (!cand) break;
+      if (cand.status !== "pending") fail("bad_state", `후보 ${cand.id} 는 이미 ${cand.status} 상태다`);
+      if (p.action === "duplicate") {
+        await q.upd("belief_candidate", { id: cand.id }, { status: "duplicate", duplicate_of: p.duplicate_of, decided_by: by, decided_at: now, decision_reason: note ?? cr.reason, change_request_id: cr.id });
+        msg = `믿음의 후보를 중복으로 판정 — ${quote(cand.claim)}`; break;
+      }
+      const cur = await openVersion(q, b.id);
+      const closeAs: string = edits.close_current_as ?? p.close_current_as ?? "superseded";
+      if (cur) await q.upd("belief_version", { id: cur.id }, { valid_to: now, closed_as: closeAs, close_note: edits.close_note ?? p.close_note ?? cr.reason });
+      await q.upd("belief_candidate", { id: cand.id }, { status: "adopted", decided_by: by, decided_at: now, decision_reason: note ?? cr.reason, change_request_id: cr.id });
+      const v = await q.ins("belief_version", { belief_id: b.id, candidate_id: cand.id, state: cand.state, claim: edits.claim ?? cand.claim,
+        confidence: edits.confidence ?? cand.confidence, last_tested_at: p.tested_at, valid_from: now, change_request_id: cr.id, created_by: by, created_at: now });
+      await recount(q, v.id); if (cur) await recount(q, cur.id);
+      for (const oq of await q.all(`SELECT id FROM open_question WHERE belief_id=$1 AND status IN ('open','asked')`, [b.id]))
+        if (String(p.answers_question_id) === String(oq.id)) await q.upd("open_question", { id: oq.id }, { status: "answered", answer_candidate_id: cand.id, closed_at: now });
+      out.narrowed = await narrowBeliefVisibility(q, b.id, cand.id);
+      out.belief_version_id = v.id; out.closed_version_id = cur?.id ?? null;
+      msg = cur ? `믿음을 고침 — ${quote(v.state === "unknown" ? "모름" : v.claim)}(앞의 것은 ${CLOSED_KO[closeAs]})` : `믿음을 받아들임 — ${quote(v.state === "unknown" ? "모름" : v.claim)}`; break;
+    }
+    case "belief_deprecate": {
+      await q.upd("belief", { id: p.belief_id }, { status: "deprecated" });
+      const cur = await openVersion(q, p.belief_id);
+      if (cur) await q.upd("belief_version", { id: cur.id }, { valid_to: now, closed_as: "stale", close_note: p.note });
+      msg = "믿음의 자리를 닫음"; break;
+    }
+    case "principle_change": {
+      const ids: unknown[] = [];
+      //  내리거나 대신하는 원칙은 그 에이전트의 것(전사 원칙의 변경안이면 전사 원칙)이어야 한다. 경험을 덧붙이는 것(add_cases)은 전사 원칙에도 된다.
+      const own = "agent_id IS NOT DISTINCT FROM $2::bigint", ownArgs = [p.agent_id ?? null];
+      await assertOwned(q, "principle", [...((p.retire ?? []) as Row[]).map((r) => r.id), ...((p.add ?? []) as Row[]).filter((a) => a.supersedes_id != null).map((a) => a.supersedes_id)], own, ownArgs, "원칙");
+      await assertOwned(q, "principle", ((p.add_cases ?? []) as Row[]).map((x) => x.principle_id), `(${own} OR agent_id IS NULL)`, ownArgs, "원칙");
+      for (const a of (p.add ?? []) as Row[]) {
+        const pr = await q.ins("principle", { agent_id: p.agent_id ?? null, statement: a.statement, rationale_md: a.rationale_md, status: "active", supersedes_id: a.supersedes_id,
+          valid_from: now, review_id: cr.review_id, change_request_id: cr.id, created_by: by, created_at: now });
+        if (a.supersedes_id) await q.upd("principle", { id: a.supersedes_id }, { status: "retired", valid_to: now });
+        for (const cs of (a.cases ?? []) as Row[]) await q.ins("principle_case", { principle_id: pr.id, decision_id: cs.decision_id, role: cs.role ?? "basis", note: cs.note });
+        ids.push(pr.id);
+      }
+      for (const r of (p.retire ?? []) as Row[]) await q.upd("principle", { id: r.id }, { status: "retired", valid_to: now });
+      for (const cs of (p.add_cases ?? []) as Row[]) await q.ins("principle_case", { principle_id: cs.principle_id, decision_id: cs.decision_id, role: cs.role, note: cs.note });
+      out.principle_ids = ids;
+      msg = (p.add ?? []).length ? `원칙을 더함 — ${quote((p.add as Row[])[0].statement)}${(p.add ?? []).length > 1 ? ` 외 ${(p.add ?? []).length - 1}` : ""}`
+        : (p.retire ?? []).length ? `원칙을 내림(${(p.retire ?? []).length})` : "원칙에 경험을 덧붙임"; break;
+    }
+    case "principle_promote": {
+      const src = (await q.one(`SELECT * FROM principle WHERE id=$1`, [p.principle_id])) ?? fail("not_found", `원칙 ${p.principle_id} 없음`);
+      const pr = await q.ins("principle", { agent_id: null, statement: edits.statement ?? src.statement, rationale_md: src.rationale_md, status: "active", promoted_from_id: src.id,
+        valid_from: now, review_id: cr.review_id, change_request_id: cr.id, created_by: by, created_at: now });
+      out.principle_id = pr.id; msg = `원칙을 전사 원칙으로 올림 — ${quote(pr.statement)}`; break;
+    }
+    case "decision_approval": {
+      const d = (await q.one(`SELECT * FROM decision WHERE id=$1`, [cr.target_id])) ?? fail("not_found", `결정 ${cr.target_id} 없음`);
+      if (d.status !== "proposed") fail("bad_state", `결정 ${d.id} 는 ${d.status} 상태다`);
+      const patch: Row = { status: "decided", decided_at: now, approver: by, updated_at: now };
+      if (edits.choose_seq) {             // 사람이 다른 선택지를 골랐다
+        if (!edits.reason) fail("reason_required", "제안과 다르게 정하려면 이유를 적는다");
+        const opt = (await q.one(`SELECT * FROM decision_option WHERE decision_id=$1 AND seq=$2`, [d.id, edits.choose_seq])) ?? fail("not_found", `결정 ${d.id} 에 선택지 ${edits.choose_seq} 없음`);
+        for (const o of await q.all(`SELECT id, seq, label FROM decision_option WHERE decision_id=$1 ORDER BY chosen DESC`, [d.id]))
+          if (Number(o.seq) !== Number(edits.choose_seq)) await q.upd("decision_option", { id: o.id }, { chosen: false });
+        await q.upd("decision_option", { id: opt.id }, { chosen: true, rejected_reason_md: null });
+        Object.assign(patch, { overridden: true, override_reason_md: edits.reason, chosen_md: opt.label });
+      }
+      await q.upd("decision", { id: d.id }, patch);
+      msg = `결정을 승인${edits.choose_seq ? "(다른 선택지로)" : ""} — ${quote(d.title)}`; break;
+    }
+    case "agent_change": {
+      if (p.create) {
+        const a = await q.ins("agent", { ...pick(p.create, ["key", "name", "app_id", "sponsor_member", "stage", "charter_md"]), created_by: cr.proposed_by, created_at: now, updated_at: now });
+        await q.upd("change_request", { id: cr.id }, { target_kind: "agent", target_id: a.id, agent_id: a.id });
+        out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
+      } else {
+        const a = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
+        await setBefore(pick(a, Object.keys(p.patch)));
+        await q.upd("agent", { id: a.id }, { ...pick(p.patch, ["name", "sponsor_member", "stage", "charter_md", "app_id"]), updated_at: now });
+        msg = p.patch.stage ? `단계: ${STAGE_KO[a.stage]} → ${STAGE_KO[p.patch.stage]}` : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
+      }
+      break;
+    }
+    default: fail("unknown_kind", cr.kind);
+  }
+  return { out, note: msg };
+}
+
+// ---------- 도구 등록부: 부를 때마다 트랜잭션 하나로 실행한다 ----------
+export type ToolKind = "read" | "write";
+export type ToolFn = (q: Q, c: RecordCtx, i: Input) => Promise<unknown>;
+export interface ToolMeta { kind: ToolKind; surfaces: readonly Surface[] }
+export type Def = (name: string, meta: ToolMeta, fn: ToolFn) => void;
+interface Tool extends ToolMeta { name: string; fn: ToolFn }
+
+const TOOLS = new Map<string, Tool>();
+const ALLOW = new Map<string, ReadonlySet<string>>();
+/** 도구 구현을 등록한다(tools-write · tools-read · draw 가 부른다). */
+export const def: Def = (name, meta, fn) => { TOOLS.set(name, { name, ...meta, fn }); };
+/** 도구마다 받는 입력의 이름(도구 정의에서 채운다). 채워져 있으면 그 밖의 이름은 거절한다 — 옛 이름 · 오타가 조용히 무시되지 않게. */
+export function allowInputs(name: string, keys: Iterable<string>): void { ALLOW.set(name, new Set(keys)); }
+export const toolNames = (): string[] => [...TOOLS.keys()];
+export const toolMeta = (name: string): ToolMeta | undefined => TOOLS.get(name);
+/** 시험용 — 도구 구현의 소스. 정의(record-spec)의 입력 이름과 구현이 읽는 입력 이름이 어긋나지 않는지 대조하는 시험이 읽는다. */
+export const toolSource = (name: string): string | undefined => TOOLS.get(name)?.fn.toString();
+
+let colTypesP: Promise<ColTypes> | null = null;
+/** 칸의 자료형 — 스키마는 부팅 때만 바뀌므로 프로세스에서 한 번 읽는다. */
+function loadColTypes(): Promise<ColTypes> {
+  colTypesP ??= (async () => {
+    const rows = (await itemsPool.query(
+      `SELECT table_name, column_name, udt_name FROM information_schema.columns WHERE table_schema='public' AND table_name = ANY($1)`,
+      [[...RECORD_TABLES]])).rows as Array<{ table_name: string; column_name: string; udt_name: string }>;
+    const out: ColTypes = {};
+    for (const r of rows) (out[r.table_name] ??= {})[r.column_name] = r.udt_name;
+    return out;
+  })().catch((e) => { colTypesP = null; throw e; });
+  return colTypesP;
+}
+/** 시험용 — 스키마를 갈아 끼운 뒤 칸 자료형을 다시 읽게 한다. */
+export function resetRecordColTypes(): void { colTypesP = null; }
+
+const SURFACE_KO: Readonly<Record<Surface, string>> = { web: "사람이 화면에서", mcp: "세션에서", system: "정기 작업에서" };
+const PG_CONSTRAINT_CODES: ReadonlySet<string> = new Set(["23514", "23502", "23503", "23505"]);
+
+/** 도구 하나를 부른다 — 호출 하나가 트랜잭션 하나다. */
+export async function call(name: string, ctx: RecordCallCtx, input: Input = {}): Promise<unknown> {
+  const t = TOOLS.get(name) ?? fail("unknown_tool", `도구 '${name}' 없음`);
+  if (!t.surfaces.includes(ctx.surface)) fail("human_only", `${name} 은(는) ${t.surfaces.map((s) => SURFACE_KO[s]).join(" · ")}만 부른다(지금: ${SURFACE_KO[ctx.surface]})`);
+  const allow = ALLOW.get(name);
+  if (allow) {
+    const bad = Object.keys(input).filter((k) => input[k] !== undefined && !allow.has(k));
+    if (bad.length) fail("unknown_input", `모르는 입력: ${bad.join(", ")} — ${name} 이(가) 받는 입력: ${[...allow].join(", ")}`);
+  }
+  const colTypes = await loadColTypes();
+  const after: RecordCtx["after"] = [];
+  try {
+    const result = await withTx(async (tx) => {
+      const q = wrap(tx, colTypes, name);
+      const c: RecordCtx = { ...ctx, after, now: ctx.now ?? new Date().toISOString(), agent: ctx.agent ? await agentByKey(q, ctx.agent) : null };
+      if (t.kind === "write") {
+        if (c.agent && ["paused", "retired"].includes(c.agent.stage)) fail("agent_stopped", `에이전트 '${c.agent.key}' 는 ${STAGE_KO[c.agent.stage]} 상태라 기록을 쓰지 못한다`);
+        if (input.op_key) {               // 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려준다(재시도 안전). 지표 · 에이전트의 key 와 헷갈리지 않게 이름을 op_key 로 둔다
+          const hit = await q.one(`SELECT tool, actor, result FROM record_op WHERE op_key=$1`, [input.op_key]);
+          if (hit && hit.tool !== name) fail("op_key_reused", `열쇠 '${input.op_key}' 는 다른 도구(${hit.tool})의 호출에 이미 쓰였다`);
+          //  처음의 응답은 그 호출을 낸 주체에게만 돌려준다 — 남의 열쇠를 대면 그 사람의 응답이 보이고 내 쓰기는 조용히 건너뛰게 된다.
+          if (hit && hit.actor !== actorOf(c)) fail("op_key_reused", `열쇠 '${input.op_key}' 는 다른 주체의 호출에 이미 쓰였다 — 열쇠는 호출마다 새로 짓는다`);
+          if (hit) return { ...(hit.result as Row), replayed: true };
+        }
+      }
+      const out = await t.fn(q, c, input);
+      if (t.kind === "write" && input.op_key) await q.ins("record_op", { op_key: input.op_key, tool: name, actor: actorOf(c), result: out, created_at: c.now });
+      return out;
+    });
+    for (const fn of after) await fn().catch((err: unknown) => logger.warn({ err: String(err), tool: name }, "record: 커밋 뒤 작업 실패(기록은 저장됐다)"));
+    return result;
+  } catch (e) {
+    // 마지막 그물 — 도구가 미리 거르지 못한 값이 표의 제약에 걸리면, 그 제약의 정의(허용 값 포함)를 문구에 실어 돌려준다.
+    //  도구는 입력을 미리 검사하는 것이 원칙이고, 이것은 빠뜨린 검사가 «고칠 수 없는 오류» 가 되지 않게 하는 것이다.
+    const pe = e as { code?: string; constraint?: string; table?: string; column?: string; message?: string };
+    if (e instanceof HttpError || !pe?.code || !PG_CONSTRAINT_CODES.has(pe.code)) throw e;
+    //  같은 열쇠의 두 호출이 동시에 들어왔다 — 뒤의 것은 통째로 되돌려졌다. 다시 부르면 처음의 응답을 받는다.
+    if (pe.code === "23505" && pe.table === "record_op") return fail("op_key_reused", "같은 열쇠의 호출이 지금 처리되고 있다 — 잠시 뒤 같은 열쇠로 다시 부르면 처음의 응답을 받는다", { retry: true });
+    const defn = pe.constraint
+      ? ((await itemsPool.query(`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname=$1 LIMIT 1`, [pe.constraint])).rows[0] as { d?: string } | undefined)?.d
+      : null;
+    return fail("invalid", `입력이 표의 제약에 걸렸다 — ${[pe.table, pe.column].filter(Boolean).join(".")} ${pe.constraint ?? ""}: ${defn ?? pe.message}`, { constraint: pe.constraint });
+  }
+}
