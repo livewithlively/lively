@@ -63,6 +63,7 @@ check(sh("builder", "wiki") === "wiki" && sh("", "sess") === "sess", "B5 앱 화
       "": "section", dashboard: "section", welcome: "section", "app-open": "section", "app-grant": "section", p: "section", s: "section", open: "section",   // #4769 설치한 앱의 문(경유지) — 구역 사이드바 그대로
       ask: "section",   // #5713 요청 주소(그 세션 화면으로 넘기는 경유지 · 못 찾으면 요청 카드) — 구역 사이드바 그대로
       i: "none", full: "none", app: "none", learn: "none", inbox: "none", liv: "none", connect: "none", archive: "none", trash: "none",   // #5568 지난 세션 · 휴지통도 앱
+      agents: "none",   // #5827 에이전트 앱 — 화면 가득(목록 · 한 에이전트 · 판정함을 제 화면 안에서 오간다)
       taxonomy: "taxonomy", sources: "sources", f: "sources", builder: "builder",
     };
     const unknown = Object.keys(SHELL_SURFACES).filter((k) => !(k in EXPECT));
