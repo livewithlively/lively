@@ -155,6 +155,12 @@
      그 값에 안쪽 여백(위아래 12 · 좌우 16)이 들어 있어 한 줄 · 한 칸을 더 잡고, 맨 아랫줄이 최대 12px 잘렸다(원준 2026-11-05
      «확인이 필요해요 바가 있으면 아랫부분 짤린다» — 바가 높이를 바꾸면 나머지가 달라져 그때 드러났다). content-box 면 computed 값이 곧 내용 칸이다. */
   #term-host { flex: 1; min-height: 0; background: var(--term-bg); padding: 6px 8px; box-sizing: content-box; }
+  /* #5858 오른쪽 스크롤 막대를 걷는다(상민님 2026-12-01 «웹터미널 화면 우측 가장자리에 비활성화된 스크롤바가 의미없이 자리차지하는데 이거 없애고
+     웹터미널 내용 화면으로 채워줘»). xterm 5.5 는 .xterm-viewport 를 overflow-y: scroll 로 두어, 막대가 자리를 차지하는 환경(윈도우 · 맥 «항상 보기» ·
+     마우스)에선 막대가 늘 선다 — 넘칠 줄이 없으면(대체 화면 · 짧은 출력) 눌리지 않는 빈 막대다. 막대만 감추고 굴리는 것은 그대로다
+     (휠 · 트랙패드 · 터치 — xterm 이 뷰포트의 scrollTop 을 직접 민다). 막대 폭만큼 비워 두던 칸은 terminal.ts dropScrollbarGutter 가 채운다. */
+  .xterm .xterm-viewport { scrollbar-width: none; }
+  .xterm .xterm-viewport::-webkit-scrollbar { width: 0; height: 0; display: none; }
   /* 미리보기 패널 — #1436: 상단 바(전체화면·링크·다운로드) + 본문. 어떤 타입이든 같은 자리에 같은 선택지. */
   .preview-pane { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .preview-bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border);

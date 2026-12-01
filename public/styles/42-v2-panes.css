@@ -5,9 +5,11 @@
    ───────────────────────────────────────────────────────────────────────────── */
 
 /* ── 골격 ── */
-.pn-wrap { --pn-head-h: 42px; --pn-bighead-h: 113px; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.pn-wrap { --pn-head-h: 42px; --pn-bighead-h: 52px; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* #5858 기본 = 가장 얇은 한 줄 머리 52(상민님 2026-12-01 «지금 현재 최대로 줄였을때 모습이 디폴트로해주고, 드래그로 늘릴수있게 해줘») — head-grip.ts HEAD_H.def 와
+   같은 값이다(손잡이는 기본이면 값을 안 적고 이 줄에 맡긴다). 아래 · 42-v2-dock.css 주석의 «기본 113» 은 이제 사다리의 한 칸(두 줄 머리)을 말한다. */
 /* #5319 머리 줄 높이 사다리(원준 2026-11-06 «경계 드래그해서 높이 줄이거나 키울 수 있게 · 반응형으로») — 손잡이(v2/head-grip.ts)가 --pn-bighead-h 를
-   80~150 사이로 민다(기본 113). 큰 머리의 두 줄 높이(--hd-r)와 단추 높이(--hd-b)는 그 값에서 푼다:
+   52~150 사이로 민다(#5858 부터 기본 52 · 80 아래는 한 줄 머리 hd-one). 큰 머리의 두 줄 높이(--hd-r)와 단추 높이(--hd-b)는 그 값에서 푼다:
    ① 113 ↔ 150 · 97  줄 36 그대로, 위아래 공기만(28 ~ 8)   ② 97 → 89  공기 8 → 4   ③ 89 → 80  줄 · 단추 36 → 32.5(글자 15 그대로)
    곁칸 머리 줄 독의 사다리는 42-v2-dock.css(--pn-dock-row). */
 .pn-wrap { --hd-r: clamp(32px, calc((var(--pn-bighead-h) - 15px) / 2), 36px); --hd-b: var(--hd-r); }
