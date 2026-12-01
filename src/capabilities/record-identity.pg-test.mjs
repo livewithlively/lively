@@ -47,6 +47,8 @@ const { mintToken, revokeToken } = await import(`${D}/org/store/tokens.js`);
 const { isHumanSurface, recordCtxOf } = await import(`${D}/capabilities/record-identity.js`);
 const { recordCapabilities } = await import(`${D}/capabilities/record.js`);
 const { call } = await import(`${D}/v6/record/index.js`);
+const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
+await setAgentRecordEnabled(true, "pgt", "pgt");   // 에이전트 기록은 워크스페이스마다 켠다(기본 꺼짐). 능력의 핸들러를 곧장 부르는 확인이 있어 켜 둔다 — 꺼진 쪽은 record-switch.pg-test.mjs.
 
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : JSON.stringify(why)}`); } };

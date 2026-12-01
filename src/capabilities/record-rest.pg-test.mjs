@@ -46,6 +46,8 @@ const { BearerVerifier } = await import(`${D}/auth/bearer.js`);
 const { registerWebUi } = await import(`${D}/web.js`);
 await import(`${D}/capabilities/record.js`);
 const record = await import(`${D}/v6/record/index.js`);
+const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
+await setAgentRecordEnabled(true, "pgt", "pgt");   // 에이전트 기록은 워크스페이스마다 켠다(기본 꺼짐). 여기는 켜진 워크스페이스의 판정 길을 잰다 — 꺼진 쪽은 record-switch.pg-test.mjs.
 
 let pass = 0, fail = 0;
 const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : JSON.stringify(why ?? "")}`); } };

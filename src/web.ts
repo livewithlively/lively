@@ -418,6 +418,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       if (readOnly && isReadOnlyBlocked(cap)) {
         throw new HttpError(403, "읽기전용 세션 — 컨텍스트 스토어 쓰기가 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=readonly)를 해제하고 다시 시도하세요.");
       }
+      //  #5827 — 워크스페이스 스위치로 꺼진 기능은 입력을 읽기 전에 «없는 주소» 로 답한다(Capability.gate — 단 능력만).
+      if (cap.gate) await cap.gate();
       const input = mount.parse(req); // 기존 qstr/qint/parseMappingBody 검증 그대로(HttpError → wrap)
       const user = userOf(req);
       // B3 defense-in-depth: 미들웨어(mw)에 더해 핸들러 경계에서도 scope 재확인(단일층 의존 제거).

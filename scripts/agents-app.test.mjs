@@ -263,5 +263,64 @@ if (M) {
   ok(need.every((c) => calls.includes(c)), "S8 화면이 읽기 셋과 사람의 판정 다섯을 전부 부른다", need.filter((c) => !calls.includes(c)));
 }
 
+// ───────────────────────── A. 워크스페이스 스위치 — 앱이 설 수 있나 · 깔린 앱과 같은 문인가 ─────────────────────────
+//  에이전트 기록은 워크스페이스마다 켜는 기능이다(기본 꺼짐 — 서버 v6/record/enabled.ts). 꺼진 워크스페이스의 화면은 이 기능이 들어오기 전과 같아야 한다.
+//  사양 엣지 표(행 = 단언 하나 이상)
+//   A1 내 정보에 agent_record 가 없음(옛 서버 · 내 정보를 아직 못 받음) · false · 참이 아닌 값 → 「에이전트」 가 서지 않는다
+//   A2 true → 선다
+//   A3 꺼진 채 주소(#/agents)로 들어옴 → 기록을 부르지 않고 «켜져 있지 않다» 를 보인다(최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다)
+//   A4 깔린 빌트인 앱의 정본 주소가 셸 앱의 주소와 같음(id 는 다름 — agent-record ↔ agents) → 같은 문이다(앱 찾기에 한 번만)
+//   A5 system 이 없는 앱(세션이 만든 보통 앱)은 id 가 셸 앱의 키와 같아도 같은 문이 아니다 · 정본 주소가 어느 셸 앱과도 다르면 아니다 · 주소가 비슷하기만 하면 아니다
+//   A6 스위치에 묶이지 않은 줄은 종전 조건 그대로다(hidden · 탭) · 스위치에 묶인 줄도 hidden · 탭이 꺼지면 서지 않는다
+//   A7 종전에 가리던 것(id 가 셸 앱의 키와 같은 빌트인 — 자료 · 분류체계 …)은 그대로 가린다
+{
+  let G = null, ST = null, gErr = "";
+  try { G = await import(pathToFileURL(join(root, "public/app/lib/app-gate.js")).href); ST = await import(pathToFileURL(join(root, "public/app/lib/state.js")).href); } catch (e) { gErr = String(e && e.message); }
+  ok(!!G && !!ST && typeof G.appShownBy === "function" && typeof G.shadowedByNative === "function" && typeof ST.featureOn === "function", "W0 판정이 잎 모듈(lib/app-gate · lib/state)에 있고 빌드 산출물로 불린다", gErr);
+  if (G && ST) {
+    const on = () => true, offFn = () => false;
+    const seen = [];
+    const spy = (v) => (name) => { seen.push(name); return v; };
+    //  featureOn — 내 정보의 그 이름 칸이 true 일 때만 참
+    const meBefore = ST.state.me;
+    const feat = (me) => { ST.state.me = me; try { return ST.featureOn("agent_record"); } finally { ST.state.me = meBefore; } };
+    eq([feat(null), feat(undefined), feat({}), feat({ agent_record: false }), feat({ agent_record: "true" }), feat({ agent_record: 1 }), feat({ agent_record: null }), feat({ other: true })],
+      [false, false, false, false, false, false, false, false], "A1 내 정보가 없거나 · 그 칸이 없거나 · true 가 아니면 꺼짐이다(옛 서버 = 꺼짐)");
+    eq(feat({ agent_record: true }), true, "A2 내 정보의 agent_record 가 true 면 켜짐이다");
+    eq(G.appShownBy({ needs: "agent_record" }, on, offFn), false, "A1 스위치에 묶인 줄은 스위치가 꺼져 있으면 서지 않는다");
+    eq(G.appShownBy({ needs: "agent_record", tab: null }, on, spy(true)), true, "A2 스위치가 켜져 있으면 선다");
+    eq(seen, ["agent_record"], "A2 스위치는 그 줄에 적힌 이름으로 묻는다");
+    eq([G.appShownBy({ needs: "agent_record", hidden: true }, on, on), G.appShownBy({ needs: "agent_record", tab: "context" }, offFn, on)], [false, false], "A6 스위치가 켜져 있어도 hidden 이거나 탭이 꺼져 있으면 서지 않는다");
+    eq([G.appShownBy({}, offFn, offFn), G.appShownBy({ tab: null }, offFn, offFn), G.appShownBy({ tab: "context" }, on, offFn), G.appShownBy({ tab: "context" }, offFn, on), G.appShownBy({ hidden: true }, on, on)],
+      [true, true, true, false, false], "A6 스위치에 묶이지 않은 줄은 종전 조건 그대로다(스위치가 무엇이든 · hidden · 탭)");
+    const natives = [{ key: "sources", route: "sources" }, { key: "agents", route: "agents" }, { key: "taxonomy", route: "taxonomy" }];
+    eq(G.shadowedByNative({ id: "agent-record", system: { route: "#/agents" } }, natives), true, "A4 정본 주소가 셸 앱의 주소와 같으면 id 가 달라도 같은 문이다");
+    eq([G.shadowedByNative({ id: "sources", system: { route: "#/sources" } }, natives), G.shadowedByNative({ id: "taxonomy", system: {} }, natives), G.shadowedByNative({ id: "sources", system: { route: null } }, natives)],
+      [true, true, true], "A7 id 가 셸 앱의 키와 같은 빌트인은 종전처럼 같은 문이다(정본 주소가 없어도)");
+    eq([G.shadowedByNative({ id: "agents", system: null }, natives), G.shadowedByNative({ id: "agents" }, natives), G.shadowedByNative({ id: "sources", system: null }, natives)],
+      [false, false, false], "A5 system 이 없는 보통 앱은 id 가 셸 앱의 키와 같아도 같은 문이 아니다");
+    eq([G.shadowedByNative({ id: "inbox", system: { route: "#/inbox" } }, natives), G.shadowedByNative({ id: "x", system: { route: "#/agents2" } }, natives), G.shadowedByNative({ id: "x", system: { route: "#/agent" } }, natives),
+      G.shadowedByNative({ id: "x", system: { route: "agents" } }, natives), G.shadowedByNative({ id: "ai-session", system: { route: "#/s/{subject_ref}" } }, natives), G.shadowedByNative({ id: "agent-record", system: { route: "#/agents" } }, [])],
+      [false, false, false, false, false, false], "A5 정본 주소가 어느 셸 앱과도 다르거나 비슷하기만 하면 같은 문이 아니다 · 셸 앱이 없으면 아니다");
+  }
+  //  배선 — 화면이 이 판정을 실제로 쓴다(사본 없이). 판정을 재도 화면이 안 쓰면 꺼진 워크스페이스에 앱이 선다.
+  const APPS = code(read("web/v2/apps.ts")), RAIL = code(read("web/v2/rail.ts")), MAIN = code(read("web/v2/main.ts")), UI2 = code(read("web/v2/agents.ts")), STATE = code(read("web/lib/state.ts"));
+  const row = (APPS.match(/\{ key: 'agents',[^\n]*\}/) || [""])[0];
+  ok(/needs: 'agent_record'/.test(row), "A1 앱 표의 에이전트 줄이 스위치(agent_record)에 묶여 있다", row.slice(0, 160));
+  ok((APPS.match(/needs: '/g) || []).length === 1, "A6 스위치에 묶인 줄은 에이전트 하나다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
+  ok(/export function appShown\(a: AppDef\): boolean \{ return appShownBy\(a, navOn, featureOn\); \}/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{ return APPS\.filter\(appShown\); \}/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
+  ok(/!shadowedByNative\(a, natives\)/.test(APPS) && /const natives = APPS\.filter\(\(x\) => x\.kind === 'native'\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
+  ok((RAIL.match(/appShown\(a\)/g) || []).length === 2 && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);
+  ok(/return !!state\.me && \(state\.me as any\)\[name\] === true;/.test(STATE), "A1 화면의 스위치 읽기는 true 일 때만 참이다(값을 못 받으면 꺼짐)");
+  const branch = (MAIN.match(/else if \(page === 'agents'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
+  const gated = (branch.match(/if \(featureOn\('agent_record'\)\) \{[\s\S]*?\n {6}\}/) || [""])[0];
+  ok(/noteAppUse\('agents'\)/.test(gated) && /ensureSingletonAppInstance\('agent-record'/.test(gated) && !/noteAppUse\('agents'\)/.test(branch.replace(gated, "")) && !/ensureSingletonAppInstance/.test(branch.replace(gated, "")),
+    "A3 꺼진 워크스페이스에서는 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다(라우터)", gated.slice(0, 80));
+  const render = (UI2.match(/export async function renderAgentsApp[\s\S]*?\n\}/) || [""])[0];
+  const offAt = render.indexOf("if (!featureOn('agent_record'))"), firstLoad = Math.min(...["renderList(", "renderInbox(", "renderAgent("].map((n) => { const i = render.indexOf(n); return i < 0 ? Infinity : i; }));
+  const offBlock = offAt >= 0 ? render.slice(offAt, firstLoad) : "";
+  ok(offAt > 0 && offAt < firstLoad && /return;/.test(offBlock) && /켜져 있지 않아요/.test(offBlock) && !/api\(/.test(offBlock), "A3 꺼진 채 주소로 들어오면 기록을 부르기 전에 «켜져 있지 않다» 를 보이고 끝낸다", [offAt, firstLoad]);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

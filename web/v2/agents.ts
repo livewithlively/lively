@@ -10,7 +10,7 @@
 //   · `#/agents/inbox`           판정함 — 내가 판정할 변경안 · 사후 검증 · 내게 온 질문 · 확정할 검토 · 확인할 계산법
 //  디자인은 3판 «잉크와 민트»(39-ds3.css)다 — 회색 종이 위 흰 판, 주 행동만 잉크, 민트는 살아 있는 것, 색은 상태 점과 아이콘 타일에만. 화면의 말은 적게.
 //  셈과 말(달성률 · 추이선 · 예상과 결과 한 줄 · 무엇이 내 차례인가)은 lib/agents-model.ts 에 두어 화면 없이 잰다(scripts/agents-app.test.mjs).
-import { api, el, personDisplayName, personFace, replaceKids, sv, toast } from '../core.js';
+import { api, el, featureOn, personDisplayName, personFace, replaceKids, sv, toast } from '../core.js';
 import { icon } from './icons.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
@@ -462,6 +462,13 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   let page = center.querySelector(':scope > .ag-page') as HTMLElement | null;
   if (!page) { page = el('div', { class: 'ag-page ds3' }) as HTMLElement; replaceKids(center, page); }
   const stage = el('div', { class: 'ag-wrap' }) as HTMLElement;
+  //  에이전트 기록이 꺼진 워크스페이스(기본) — 기록을 부르지 않는다(주소가 없다 · 404). 주소로 들어온 사람에게 왜 비어 있는지만 말한다.
+  if (!featureOn('agent_record')) {
+    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '이 워크스페이스에는 에이전트 앱이 켜져 있지 않아요'),
+      el('p', {}, '에이전트 기록은 워크스페이스마다 관리자가 켜야 쓸 수 있어요.'), el('a', { class: 'ag-btn', href: '#/' }, '홈으로')));
+    replaceKids(page, stage);
+    return;
+  }
   try {
     const s1 = segs[1] ? decodeURIComponent(segs[1]) : '';
     if (!s1) await renderList(stage);

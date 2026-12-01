@@ -6407,6 +6407,16 @@
   "input_hash": "9eb9ca6bc939c6d4"
  },
  {
+  "name": "org_agent_record_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/agent-record"
+  ],
+  "input_hash": "0ff11b0c2d67585c"
+ },
+ {
   "name": "agent_brief",
   "scope": "memory",
   "mcp": true,

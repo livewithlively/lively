@@ -529,3 +529,6 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
     },
   },
 ];
+
+/** 세션(MCP)에 싣는 기록 도구의 이름 — 에이전트 기록이 꺼진 워크스페이스(기본)에서는 싣지 않는다(record.ts 가 mcp-surface 에 건다). 사람 화면 전용은 여기 없다. */
+export const RECORD_MCP_TOOL_NAMES: readonly string[] = RECORD_TOOL_SPECS.filter((s) => s.face === "mcp").map((s) => s.name);

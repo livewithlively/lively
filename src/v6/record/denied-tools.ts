@@ -1,8 +1,9 @@
-// 결정권의 강제(#5827) — «금지» 인 결정 유형에 묶인 도구를 그 에이전트의 자율 실행에서 뺀다.
+// 결정권의 강제(#5827) — «금지» 인 결정 유형에 묶인 도구를 그 에이전트의 자율 실행에서 뺀다. 에이전트 기록이 켜진 워크스페이스에서만 한다(enabled.ts).
 //  결정권(decision_right)의 limits.tools 에 «그 유형의 일을 실제로 하는 도구» 를 적는다. 층이 forbidden 인 동안 그 도구들은
 //  그 에이전트의 앱으로 도는 자율 실행(앱 AI 작업)의 도구 상한에서 빠진다 — agent-jobs/service.onBoot 가 작업 토큰을 굽기 직전에 이 목록으로 조인다.
 //  여기서 막는 것은 «자율 실행의 손» 까지다. 사람이 연 대화 세션에서의 도구와, 금지된 유형의 결정을 «기록으로 정하는 것»(decision_record 가 forbidden 으로 거절)은 다른 자리다.
 import { itemsPool, q } from "../../db/client.js";
+import { agentRecordEnabled } from "./enabled.js";
 
 /** (순수) 결정권의 limits 에서 그 유형에 묶인 도구 이름을 읽는다 — limits.tools 가 배열일 때 그 안의 비지 않은 글만(앞뒤 빈칸은 뗀다 · 겹치면 한 번). 꼴이 다르면 빈 목록. */
 export function toolsOfLimits(limits: unknown): string[] {
@@ -47,4 +48,19 @@ export async function forbiddenToolsOfApp(appId: string): Promise<string[]> {
     if ((e as { code?: string })?.code === "42P01") return [];   // undefined_table
     throw e;
   }
+}
+
+/**
+ * 작업 판이 뜰 때(agent-jobs onBoot) 그 작업의 앱에서 뺄 도구.
+ *  앱 작업이 아니면 묶인 에이전트가 없다. 에이전트 기록이 꺼진 워크스페이스(기본)는 기록의 표를 읽지 않고 빈 목록이다 — 종전 그대로 돈다.
+ *  스위치를 읽지 못하면 한 번 더 읽고, 그래도 못 읽으면 던진다(그 작업은 돌지 않는다) — 켜진 워크스페이스에서 금지 도구가 조용히 남지 않게.
+ *  한 번 더 읽는 까닭: 이 읽기는 꺼진 워크스페이스의 작업에도 새로 생긴 걸음이다. 잠깐의 읽기 실패 하나로 종전에 돌던 작업이 죽지 않게 한다.
+ */
+export async function deniedToolsOfJobApp(appId: string | null | undefined,
+  d: { on: () => Promise<boolean>; forbidden: (appId: string) => Promise<string[]> } = { on: agentRecordEnabled, forbidden: forbiddenToolsOfApp }): Promise<string[]> {
+  if (!appId) return [];
+  let on: boolean;
+  try { on = await d.on(); } catch { on = await d.on(); }
+  if (!on) return [];
+  return d.forbidden(appId);
 }

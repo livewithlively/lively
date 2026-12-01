@@ -8,9 +8,11 @@ import type { ZodTypeAny } from "zod";
 import type { Capability, CapabilityCtx, RestMount } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
-import { RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
+import { RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
+import { addToolGate } from "../mcp/mcp-surface.js";
 import { recordCtxOf } from "./record-identity.js";
 import { call, allowInputs } from "../v6/record/index.js";
+import { agentRecordEnabled } from "../v6/record/enabled.js";
 
 type Kind = "number" | "boolean" | "string" | "array" | "object";
 /** zod 타입 → REST 가 글자로 받은 값을 무엇으로 읽을지(선택 · 설명 래핑은 벗긴다). */
@@ -64,6 +66,14 @@ function restParse(spec: RecordToolSpec): RestMount["parse"] {
   };
 }
 
+/**
+ * 기록의 길에 들어서기 전에 본다 — 스위치가 꺼진 워크스페이스에서 기록은 없는 주소다(404). 세션의 도구 목록에서 빼는 것(boot/mcp-transport)은 보이는 것이고, 경계는 여기다:
+ *  켜져 있을 때 붙은 세션이 꺼진 뒤에 부르거나, REST 로 곧장 부르거나, 앱이 능력을 부르는 길이 모두 이 핸들러를 지난다. 스위치를 읽지 못하면 던진다(500).
+ */
+async function requireAgentRecord(): Promise<void> {
+  if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
+}
+
 function capOf(spec: RecordToolSpec): Capability {
   //  구현이 받는 입력의 이름을 정의에서 채운다 — 서버 안에서 직접 부르는 길(정기 작업 · 시험)도 같은 거절을 탄다.
   allowInputs(spec.tool, Object.keys(spec.input));
@@ -75,19 +85,27 @@ function capOf(spec: RecordToolSpec): Capability {
     mutates: spec.kind === "write",
     input: spec.input,
     strictInput: true,
+    gate: requireAgentRecord,   // REST 는 입력을 읽기 전에 — 꺼진 워크스페이스에서는 입력이 무엇이든 404. 핸들러의 같은 판정이 경계다(MCP · 앱이 부르는 길).
     expose: {
       mcp: spec.face === "mcp",
       rest: spec.rest ? [{ method: spec.rest.method, paths: [spec.rest.path], parse: restParse(spec) }] : false,
     },
     handler: Object.keys(spec.input).length
-      ? async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => call(
-        spec.tool,
-        await recordCtxOf(user, ctx, { askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final" }),
-        input ?? {},
-      )
+      ? async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
+        await requireAgentRecord();
+        return call(
+          spec.tool,
+          await recordCtxOf(user, ctx, { askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final" }),
+          input ?? {},
+        );
+      }
       //  입력이 없는 도구(agent_list) — 입력을 읽지 않는 핸들러를 따로 둔다(빈 스키마의 도구가 입력을 쓰면 mcp-input-schema.test 의 R1 이 «전 필드가 버려진다» 로 읽는다).
-      : async (_input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => call(spec.tool, await recordCtxOf(user, ctx), {}),
+      : async (_input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => { await requireAgentRecord(); return call(spec.tool, await recordCtxOf(user, ctx), {}); },
   };
 }
 
 export const recordCapabilities: Capability[] = RECORD_TOOL_SPECS.map(capOf);
+
+//  세션에 싣는 기록 도구는 에이전트 기록이 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
+//   등록부가 뜨면(= 도구 후보가 생기면) 이 모듈도 떠 있으므로, 후보가 있는 곳에는 늘 이 묶음이 걸려 있다.
+addToolGate(RECORD_MCP_TOOL_NAMES, agentRecordEnabled);

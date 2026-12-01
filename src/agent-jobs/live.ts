@@ -119,8 +119,8 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     //  작업별 라이블리 도구 허용 목록 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람이 보는 앱 판의 ai.tools 로 적었다).
     //   작업 판(실행면)이 뜰 때 작업 토큰의 도구 상한이 된다.
     jobToolAllowlist: async (job) => (await import("./store.js")).agentJobToolAllowlist(job.id),
-    //  #5827 — 그 앱에 묶인 에이전트에게 금지된 결정 유형의 도구. 앱 작업이 아니면 묶인 에이전트가 없다.
-    jobDeniedTools: async (job) => (job.app_id ? (await import("../v6/record/denied-tools.js")).forbiddenToolsOfApp(job.app_id) : []),
+    //  #5827 — 그 앱에 묶인 에이전트에게 금지된 결정 유형의 도구. 앱 작업이 아니거나 에이전트 기록이 꺼진 워크스페이스(기본)면 없다(기록의 표를 읽지 않는다).
+    jobDeniedTools: async (job) => (await import("../v6/record/denied-tools.js")).deniedToolsOfJobApp(job.app_id),
     //  하네스 생각 깊이 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 받은 값 · 이어받기 · 형식 재시도는 앞 작업의 값). 판이 `--effort` 로 싣는다.
     jobEffort: async (job) => (await import("./store.js")).agentJobEffort(job.id),
     onJobEnded: async (job) => { const ai = await import("../ai-runs/live.js"); await (await import("../ai-runs/service.js")).onJobEnded(job, await ai.liveAiRunDeps()); },
