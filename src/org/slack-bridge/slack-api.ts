@@ -1,10 +1,10 @@
 // 슬랙 다리(#1782) — 슬랙 Web API 부르기. 주소는 https://slack.com/api/<메서드> 로 고정이고(메서드 이름만 바뀐다) 토큰은 이 함수 안에서만 산다 —
 //  응답 · 오류 글에 토큰을 싣지 않는다. 시험은 base · fetch 를 바꿔 끼운다.
-import { formBodyOf } from "./plan.js";
+import { SLACK_METHOD_RE, formBodyOf } from "./plan.js";
 
 export const SLACK_API_BASE = "https://slack.com/api";
-/** 응답 상한 — 앱에 돌려주는 슬랙 응답(conversations.replies 한 판 등)이 넉넉히 들어가는 크기. */
-export const SLACK_RESPONSE_MAX = 512 * 1024;
+/** 응답 상한 — 앱에 돌려주는 슬랙 응답(conversations.history · users.list 한 판 등)이 들어가는 크기. 넘으면 앱은 limit · cursor 로 나눠 받는다. */
+export const SLACK_RESPONSE_MAX = 2 * 1024 * 1024;
 
 export interface SlackApiDeps {
   base: string;
@@ -48,10 +48,10 @@ async function readCapped(res: Response, max: number): Promise<{ text: string; t
 
 /**
  * 메서드 하나를 부른다 — POST · JSON(쓰기 메서드) 또는 form 본문. 연결 실패 · 시간 초과는 던진다(토큰 없는 글로).
- *  메서드 이름은 «영문 · 점» 만 — 주소의 경로 한 칸으로만 들어간다.
+ *  메서드 이름은 «영문 · 숫자 · 점» 만(plan.SLACK_METHOD_RE) — 주소의 경로 한 칸으로만 들어간다.
  */
 export async function slackCall(token: string, method: string, args: Record<string, unknown>, o: { json: boolean }, d: SlackApiDeps): Promise<SlackResult> {
-  if (!/^[a-zA-Z]+(\.[a-zA-Z]+)+$/.test(method)) throw new Error(`슬랙 메서드 이름이 아닙니다: ${method.slice(0, 40)}`);
+  if (!SLACK_METHOD_RE.test(method)) throw new Error(`슬랙 메서드 이름이 아닙니다: ${method.slice(0, 40)}`);
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), d.timeoutMs ?? 10_000);
   try {

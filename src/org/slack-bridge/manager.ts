@@ -426,7 +426,8 @@ async function forwardClaimed(c: Conn, env: SocketEnvelope, v: EnvelopeVerdict, 
     scheduleFlush(c);
     await store.markBridgeEvent(c.bridge.id, v.key!, "forwarded", jobId).catch(() => {});
     logger.info({ bridge: c.bridge.id, app: c.bridge.app_id, job: jobId, type: v.type, via: actor.via }, "[slack-bridge] 앱 작업으로 넘겼다(#1782)");
-    if (c.bridge.react && v.kind === "events_api" && v.channel && v.ts && (v.type === "message" || v.type === "app_mention")) {
+    //  받음 표시는 새 글 · 태그에만(verdict.reactable) — 반응 · 고친 글 · 들어옴 같은 이벤트에 달면 엉뚱한 글에 붙고, 봇의 반응이 다시 이벤트가 된다.
+    if (c.bridge.react && v.reactable && v.channel && v.ts) {
       await react(c, v.channel, v.ts, c.bridge.react);
     }
   } catch (e) {

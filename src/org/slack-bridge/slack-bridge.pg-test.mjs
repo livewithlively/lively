@@ -3,7 +3,8 @@
 //
 // 왜 이 계층인가: 한 번만 넘기기(열쇠 UNIQUE) · 신원 매핑(person_identity · 금고 · 이메일) · 동의 · 작업 행의 source/automation · 호출 기록 · 토큰이 어디에도
 //  안 남는다는 약속은 전부 DB 의 사실이다. 슬랙은 가짜(로컬 HTTP + 소켓 모드 ws 서버)고, 다리는 진짜 맞추기 · 진짜 소켓 · 진짜 startAppJob(가짜 Lambda)으로 돈다.
-//  엣지 표 N6 · N7 · I1~I11 · D1 · D5~D10 · K1~K6 · A-h · S1 (spec-1782) · I12 · I13 예전 범위 동의(#1644) · RW1~RW5 롤 창(run_as_human 칸이 아직 없을 때).
+//  엣지 표 N6 · N7 · I1~I11 · D1 · D5~D10 · K1~K6 · A-h · S1 (spec-1782) · I12 · I13 예전 범위 동의(#1644) · RW1~RW5 롤 창(run_as_human 칸이 아직 없을 때)
+//  · P1~P8 보내기 · 거르기 범용화(spec-bridge-egress-filter — 아무 메서드 · 막는 메서드 · "*" 로 받는 반응 · 고친 글 · 슬래시 명령 · 봇 초대).
 import "../../../scripts/test-apps-root.mjs";
 import pg from "pg";
 import http from "node:http";
@@ -96,7 +97,10 @@ const server = http.createServer((req, res) => {
       if (body.channel === "C0NOTIN00") return out({ ok: false, error: "not_in_channel" });
       return out({ ok: true, channel: body.channel, ts: "999.1", message: { ts: "999.1", text: body.text } });
     }
-    if (["chat.postEphemeral", "chat.update", "reactions.add", "chat.getPermalink", "users.list"].includes(method)) return out({ ok: true, channel: body.channel, ts: body.ts ?? "1.1" });
+    if (["chat.postEphemeral", "chat.update", "reactions.add", "chat.getPermalink"].includes(method)) return out({ ok: true, channel: body.channel, ts: body.ts ?? "1.1" });
+    if (method === "users.list") return out({ ok: true, members: Object.keys(SLACK_USERS).map((id) => ({ id, profile: SLACK_USERS[id].email ? { email: SLACK_USERS[id].email } : {} })), response_metadata: { next_cursor: "" } });
+    if (method === "conversations.history") return out({ ok: true, messages: [{ type: "message", user: "U_ALICE", text: "채널 글", ts: "50.1" }], has_more: false, got: { channel: body.channel, limit: body.limit } });
+    if (method === "chat.scheduleMessage") return out({ ok: true, channel: body.channel, scheduled_message_id: "Q1", post_at: body.post_at, got_blocks: body.blocks });
     return out({ ok: false, error: "unknown_method" });
   });
 });
@@ -417,6 +421,8 @@ try {
     const bb = JSON.parse(jb.body);
     chk("E12 버튼 → interactive 작업 · 누른 사람 · payload(검증 토큰 뺌)",
       bb.kind === "interactive" && jb.requester === "alice" && bb.payload.actions[0].value === "p-1" && !jb.body.includes("verif-tok") && jb.label === "슬랙 block_actions");
+    chk("P8 버튼 작업 본문에 누른 슬랙 사람의 구성원 신원이 실린다(actor.member · actor.slack_user)",
+      bb.actor.member === "alice" && bb.actor.slack_user === "U_ALICE" && bb.actor.via === "email", JSON.stringify(bb.actor));
   }
 
   // ── K slack_bridge_call ──
@@ -442,8 +448,10 @@ try {
     chk("K4b 슬랙의 실패는 ok:false · error 로(던지지 않는다)", rf.ok === false && rf.error === "not_in_channel");
     const c4 = await errOf(call.handler({ bridge: "ops", method: "chat.postMessage", args: { channel: C9, text: "x" } }, srv()));
     chk("C4a' 다리 채널 밖 → 403 · 슬랙에 안 나감", c4?.status === 403 && !calls.some((c) => c.body.channel === C9 && c.method === "chat.postMessage"));
-    const c1 = await errOf(call.handler({ bridge: "ops", method: "admin.users.remove", args: {} }, srv()));
-    chk("C1' 허용 밖 메서드 → 400", c1?.status === 400);
+    //  C1' 메서드 목록은 없다 — 봇 권한 밖 메서드는 슬랙까지 가서 슬랙이 거절한다(가짜 슬랙은 모르는 메서드를 ok:false 로 — 실제로는 not_allowed_token_type · missing_scope).
+    const c1 = await call.handler({ bridge: "ops", method: "admin.users.remove", args: { user: "U_BOB" } }, srv());
+    chk("C1' 목록에 없던 메서드도 슬랙까지 간다 — 거절은 ok:false · error 로(던지지 않는다)",
+      c1.ok === false && c1.error === "unknown_method" && calls.at(-1).method === "admin.users.remove" && calls.at(-1).token === BOT_TOK, JSON.stringify(c1));
     //  K6 분당 상한 — 새 다리(다른 슬랙 앱)로 잰다.
     await setMemberSecret(GATEWAY_OWNER, "slack_bridge_app", "rate", { secret: APP_TOK_RATE }, "t");
     await setBridge({ id: "rate", app_id: "policy", route: "/api/slack/event", app_token_ref: "slack_bridge_app:rate", bot_token_ref: "slack_bridge_bot:ops" });
@@ -499,6 +507,107 @@ try {
     await until(() => mgr.liveBridgeStatus("rate")?.state === "waiting", 4000, "rate 대기");
     chk("D8 auth.test 가 거절하면 붙지 않고 기다린다(까닭 auth.test)", /auth\.test/.test(mgr.liveBridgeStatus("rate")?.last_error ?? "") && mgr.liveBridgeStatus("rate")?.connected === false);
     await cap("org_slack_bridge_remove").handler({ id: "rate" }, boss, {});
+  }
+
+  // ── P 보내기 · 거르기 범용화 — 아무 메서드 · 막는 메서드 · "*" 로 받는 반응 · 고친 글 · 슬래시 명령 · 봇 초대 · 태그 글 한쪽 ──
+  {
+    const call = cap("slack_bridge_call");
+    const srv = (member = "alice") => ({ userId: member, email: "", scopes: ["memory"], projects: ["*"], appId: "policy", appServer: true, appAddress: "pub" });
+    //  P1 메서드 목록이 없다 — 에이전트가 곧 쓸 users.list · conversations.history 와 다른 쓰기(chat.scheduleMessage)가 봇 토큰으로 그대로 나간다.
+    const n0 = calls.length;
+    const ul = await call.handler({ bridge: "ops", method: "users.list", args: { limit: 200 } }, srv());
+    const ch = await call.handler({ bridge: "ops", method: "conversations.history", args: { channel: C1, limit: 20 } }, srv());
+    const sm = await call.handler({ bridge: "ops", method: "chat.scheduleMessage", args: { channel: C1, text: "내일 스크럼", post_at: 1900000000, blocks: [{ type: "section", text: { type: "mrkdwn", text: "내일" } }] } }, srv());
+    const sent = calls.slice(n0);
+    const hist = sent.find((c) => c.method === "conversations.history");
+    const sched = sent.find((c) => c.method === "chat.scheduleMessage");
+    chk("P1 users.list · conversations.history · chat.scheduleMessage — 봇 토큰으로 슬랙에 나가고 응답은 response 안에 그대로",
+      ul.ok === true && Array.isArray(ul.response.members) && ul.response.members.some((m) => m.id === "U_ALICE")
+        && ch.ok === true && ch.response.messages[0].text === "채널 글" && hist?.token === BOT_TOK && hist.body.channel === C1 && hist.body.limit === "20"
+        && sm.ok === true && sched?.token === BOT_TOK && JSON.parse(sched.body.blocks)[0].type === "section",
+      JSON.stringify({ ul: ul.ok, ch: ch.ok, sm: sm.ok, hist: hist?.body, sched: sched?.body }));
+    const logs = await q(`SELECT method, channel, ok FROM org_slack_bridge_call WHERE bridge_id='ops' ORDER BY id DESC LIMIT 3`);
+    chk("P1 호출 기록 — 새 메서드도 메서드 · 채널 · 결과가 남는다", ["chat.scheduleMessage", "conversations.history", "users.list"].every((m) => logs.some((l) => l.method === m && l.ok === true))
+      && logs.find((l) => l.method === "conversations.history").channel === C1, JSON.stringify(logs));
+    //  P2 봇 토큰을 거두는 메서드는 슬랙에 닿지 않는다.
+    const n1 = calls.length;
+    const rv = await errOf(call.handler({ bridge: "ops", method: "auth.revoke", args: {} }, srv()));
+    const oa = await errOf(call.handler({ bridge: "ops", method: "oauth.v2.access", args: { code: "x" } }, srv()));
+    chk("P2 auth.revoke · oauth.* → 400 · 슬랙에 안 나감", rv?.status === 400 && oa?.status === 400 && calls.length === n1, `${rv?.status} ${oa?.status} ${calls.length - n1}`);
+    const outCh = await errOf(call.handler({ bridge: "ops", method: "conversations.history", args: { channel: C9 } }, srv()));
+    chk("P2b 읽기 메서드도 다리 채널 밖은 403 · 슬랙에 안 나감", outCh?.status === 403 && !calls.slice(n1).some((c) => c.body.channel === C9), String(outCh?.status));
+
+    //  P3~P7 — 받을 종류를 "*" 로(코어는 채널 · 봇 자신 · 신원만 본다).
+    const saved = await setBridge({ id: "ops", events: ["*"] });
+    chk("P3' events \"*\" 저장", JSON.stringify(saved.bridge.events) === JSON.stringify(["*"]), JSON.stringify(saved.bridge.events));
+    const reacts = () => calls.filter((c) => c.method === "reactions.add").length;
+    //  P3 사람의 반응 → 그 사람으로 작업 · 받음 표시는 달지 않는다 / 이 봇의 반응 → 작업 없음.
+    let before = (await jobs()).length;
+    const r0 = reacts();
+    await send(evEnv({ type: "reaction_added", user: "U_ALICE", reaction: "+1", item_user: "UBOT", item: { type: "message", channel: C1, ts: "999.1" }, event_ts: "1000.1" }));
+    await until(async () => (await jobs()).length === before + 1, 3000, "반응 작업");
+    const jr = (await jobs()).at(-1);
+    const br = JSON.parse(jr.body);
+    await sleep(150);
+    chk("P3 사람의 반응(reaction_added) → 반응한 사람으로 작업 · 이벤트 그대로 · 받음 표시는 달지 않는다",
+      jr.requester === "alice" && br.event.type === "reaction_added" && br.event.reaction === "+1" && br.actor.slack_user === "U_ALICE" && jr.label === "슬랙 reaction_added" && reacts() === r0,
+      JSON.stringify({ req: jr.requester, actor: br.actor, reacts: reacts() - r0 }));
+    before = (await jobs()).length;
+    await send(evEnv({ type: "reaction_added", user: "UBOT", reaction: "eyes", item: { type: "message", channel: C1, ts: "999.1" } }));
+    await sleep(200);
+    chk("P3b 이 봇의 반응(받음 표시)은 작업이 되지 않는다", (await jobs()).length === before);
+
+    //  P5 사람이 글을 고침 → 작업(고친 글 · 그 글쓴이) / 앱이 chat.update 로 고친 봇 글 → 작업 없음.
+    before = (await jobs()).length;
+    const r5 = reacts();
+    await send(evEnv({ type: "message", subtype: "message_changed", hidden: true, channel: C1, ts: "1001.2", event_ts: "1001.2",
+      message: { type: "message", user: "U_ALICE", text: "한도 질문(고침)", ts: "1001.1", edited: { user: "U_ALICE", ts: "1001.2" } }, previous_message: { type: "message", user: "U_ALICE", text: "한도 질문", ts: "1001.1" } }));
+    await until(async () => (await jobs()).length === before + 1, 3000, "고친 글 작업");
+    const je = (await jobs()).at(-1);
+    await sleep(150);
+    chk("P5 사람이 고친 글(message_changed · 숨은 이벤트) → 그 글쓴이로 작업 · 받음 표시 없음",
+      je.requester === "alice" && JSON.parse(je.body).event.message.text === "한도 질문(고침)" && JSON.parse(je.body).event.subtype === "message_changed" && reacts() === r5,
+      JSON.stringify({ req: je.requester, reacts: reacts() - r5 }));
+    before = (await jobs()).length;
+    await send(evEnv({ type: "message", subtype: "message_changed", hidden: true, channel: C1, ts: "1002.2",
+      message: { type: "message", user: "UBOT", bot_id: "BBOT", text: "1차 답(고침)", ts: "999.1" } }));
+    await send(evEnv({ type: "message", subtype: "message_deleted", hidden: true, channel: C1, ts: "1002.3", deleted_ts: "999.1",
+      previous_message: { type: "message", bot_id: "BBOT", text: "지운 답", ts: "999.1" } }));
+    await sleep(250);
+    chk("P5b 봇 글을 고친 · 지운 이벤트(앱의 chat.update · chat.delete)는 작업이 되지 않는다", (await jobs()).length === before);
+
+    //  P4 슬래시 명령 → 명령을 친 사람으로 작업(검증 토큰 뺌) / 매핑 없는 사람 → 그 사람에게만 안내 · 작업 없음.
+    before = (await jobs()).length;
+    await send({ envelope_id: `env-slash-${++evn}`, type: "slash_commands", accepts_response_payload: true, payload: {
+      token: "verif-tok", team_id: "T1", channel_id: C1, user_id: "U_ALICE", command: "/policy", text: "한도 알려 줘", trigger_id: "trig-slash-1", response_url: "https://hooks.slack.com/commands/T1/1/x" } });
+    await until(async () => (await jobs()).length === before + 1, 3000, "슬래시 작업");
+    const js1 = (await jobs()).at(-1);
+    const bs = JSON.parse(js1.body);
+    chk("P4 슬래시 명령 → 명령을 친 사람으로 작업 · kind slash_commands · payload(검증 토큰 뺌) · 이름표는 명령",
+      js1.requester === "alice" && bs.kind === "slash_commands" && bs.payload.command === "/policy" && bs.payload.text === "한도 알려 줘" && !js1.body.includes("verif-tok") && js1.label === "슬랙 /policy",
+      JSON.stringify({ req: js1.requester, kind: bs.kind, label: js1.label }));
+    const e0 = ephemerals().length;
+    before = (await jobs()).length;
+    await send({ envelope_id: `env-slash-${++evn}`, type: "slash_commands", payload: { token: "verif-tok", team_id: "T1", channel_id: C1, user_id: "U_NOMAP", command: "/policy", text: "x", trigger_id: "trig-slash-2" } });
+    await until(() => ephemerals().length === e0 + 1, 3000, "슬래시 안내");
+    chk("P4b 매핑 없는 사람의 슬래시 명령 → 그 사람에게만 안내 · 작업 없음", ephemerals().at(-1).body.user === "U_NOMAP" && (await jobs()).length === before);
+
+    //  P6 봇이 채널에 초대됨 → 초대한 사람으로 작업(에이전트가 인사하는 자리).
+    before = (await jobs()).length;
+    await send(evEnv({ type: "member_joined_channel", user: "UBOT", channel: C1, channel_type: "C", team: "T1", inviter: "U_ALICE" }));
+    await until(async () => (await jobs()).length === before + 1, 3000, "초대 작업");
+    const ji = (await jobs()).at(-1);
+    chk("P6 봇 초대(member_joined_channel) → 초대한 사람으로 작업", ji.requester === "alice" && JSON.parse(ji.body).event.type === "member_joined_channel" && JSON.parse(ji.body).actor.slack_user === "U_ALICE");
+
+    //  P7 "*" 로 받아도 사람이 봇을 태그한 새 글은 app_mention 하나로만.
+    before = (await jobs()).length;
+    await send(message("U_ALICE", "<@UBOT> 별표 태그", { ts: "1003.1", channel_type: "channel" }));
+    await send(mention("U_ALICE", { ts: "1003.1", text: "<@UBOT> 별표 태그" }));
+    await sleep(250);
+    const J7 = (await jobs()).slice(before);
+    chk("P7 \"*\" 로도 태그 글은 app_mention 작업 하나", J7.length === 1 && JSON.parse(J7[0].body).event.type === "app_mention", JSON.stringify(J7.map((j) => JSON.parse(j.body).event.type)));
+
+    await setBridge({ id: "ops", events: ["message", "app_mention", "block_actions"] });
   }
 
   // ── 목록 · 지우기 · S1 비밀 ──
