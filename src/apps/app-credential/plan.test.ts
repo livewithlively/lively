@@ -180,8 +180,9 @@ test("V1 이어 쓴 다른 사람의 개인 칸 — hosts · app_id 는 못 바�
 });
 
 test("V2 공용 접미사 — 앞 점 칸으로는 받지 않는다 · 정확한 호스트는 된다", () => {
-  for (const h of [".github.io", ".co.kr", ".go.kr", ".com.au", ".herokuapp.com", ".vercel.app", ".amazonaws.com", ".co.jp"]) throws400(() => normalizeHost(h), /공용 접미사/);
-  for (const h of ["myapp.github.io", "api.example.co.kr", ".example.co.kr", "x.herokuapp.com", ".notion.com"]) assert.ok(normalizeHost(h), h);
+  for (const h of [".github.io", ".co.kr", ".go.kr", ".com.au", ".herokuapp.com", ".vercel.app", ".amazonaws.com", ".co.jp",
+    ".s3.amazonaws.com", ".execute-api.ap-northeast-2.amazonaws.com", ".myapp.herokuapp.com"]) throws400(() => normalizeHost(h), /공용 접미사/);
+  for (const h of ["myapp.github.io", "api.example.co.kr", ".example.co.kr", "x.herokuapp.com", ".notion.com", "bucket.s3.amazonaws.com"]) assert.ok(normalizeHost(h), h);
 });
 
 test("V3 바깥 호출의 허용 목록은 443 을 박는다 — 같은 호스트의 다른 포트(리디렉트)는 걸린다", () => {

@@ -81,7 +81,7 @@ const orgAppCredentialSet: Capability = {
   description:
     "앱 자격을 만들거나 고친다(admin) — 금고 칸을 한 앱의 서버에 빌려준다. 그 앱의 서버는 app_credential_call 로 hosts 안의 https 주소를 부르고, 게이트웨이가 headers 의 금고 값을 실어 보낸다. " +
     "앱은 값을 보지 못한다(응답에 값이 돌아와도 가린다). 무엇을 부를 수 있나(메서드 · 경로)는 가리지 않는다 — 경계는 그 서비스에서 발급한 자격의 권한과 hosts 다. " +
-    "⚠ 조직 금고의 어떤 칸이든 묶을 수 있고 그 값은 hosts 로 나간다 — 그 서비스에서 발급한 자격만 묶는다. 앞 점 칸(.x.com)에 공용 접미사(github.io · co.kr …)는 받지 않는다. " +
+    "⚠ 조직 금고의 어떤 칸이든 묶을 수 있고 그 값은 hosts 로 나간다 — 그 서비스에서 발급한 자격만 묶는다. 앞 점 칸(.x.com)에 공용 접미사(github.io · co.kr · amazonaws.com …)와 그 아래 칸은 받지 않는다(정확한 호스트로 적는다). " +
     "토큰 값은 받지 않는다 — secret_ref 는 org_credential_set 으로 먼저 넣은 금고 칸을 가리킨다. 응답의 warnings 는 저장은 됐지만 그대로면 동작하지 않을 것들이다.",
   scope: "admin",
   input: credSetInput,

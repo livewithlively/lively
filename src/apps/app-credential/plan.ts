@@ -66,7 +66,8 @@ const isForbiddenHeader = (lower: string): boolean => FORBIDDEN_HEADERS.has(lowe
 const isForbiddenAppHeader = (lower: string): boolean => isForbiddenHeader(lower) || lower === "accept-encoding";
 /**
  * 남들이 저마다 아래 이름을 받는 공용 접미사 — 앞 점(".x") 칸으로 허용하면 그 아래 아무나의 서버로 자격이 나간다. 정확한 호스트("myapp.github.io")는 된다.
- *  전부가 아니다(Public Suffix List 는 수천 줄) — 자주 쓰이는 것만. 두 칸짜리 국가 도메인(co.kr · go.kr …)은 아래 규칙이 따로 잡는다.
+ *  전부가 아니다(Public Suffix List 는 수천 줄) — 자주 쓰이는 것만. 그 아래 칸(.s3.amazonaws.com)도 앞 점으로는 받지 않는다(정확한 호스트는 된다).
+ *  두 칸짜리 국가 도메인(co.kr · go.kr …)은 아래 규칙이 따로 잡는다.
  */
 const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
   "github.io", "gitlab.io", "herokuapp.com", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "appspot.com", "web.app", "firebaseapp.com",
@@ -124,7 +125,9 @@ export function normalizeHost(raw: unknown): string {
   if (labels.length < 2) throw bad(`hosts 는 점이 있는 호스트 이름입니다(예 api.channel.io · .notion.com): ${s}`);
   if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) throw bad(`hosts 의 호스트 이름 꼴이 아닙니다(영문 소문자 · 숫자 · - · 점 — 한글 주소는 xn-- 꼴로): ${s.slice(0, 80)}`);
   if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local") || name.endsWith(".internal")) throw bad(`hosts 에 내부 이름은 쓰지 않습니다: ${s}`);
-  if (sub && (SHARED_SUFFIXES.has(name) || SECOND_LEVEL.test(name))) {
+  //  공용 접미사 그 자체(.github.io)뿐 아니라 그 아래 칸(.s3.amazonaws.com — 아무 버킷)도 — 앞 점 칸으로는 받지 않는다. 그 아래는 정확한 호스트로 적는다.
+  const shared = [...SHARED_SUFFIXES].some((x) => name === x || name.endsWith(`.${x}`));
+  if (sub && (shared || SECOND_LEVEL.test(name))) {
     throw bad(`hosts 의 '${s}' 는 남들도 저마다 아래 이름을 받는 공용 접미사입니다 — 그 아래 아무나의 서버로 자격이 나가게 됩니다. 서비스의 호스트를 정확히 적으세요(예 api.example.co.kr)`);
   }
   return sub ? `.${name}` : name;
