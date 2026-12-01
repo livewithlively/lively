@@ -96,7 +96,10 @@ export async function markFeedbackDelivered(ids: readonly number[], runId: numbe
   return r.rowCount ?? 0;
 }
 
-/** 칸 · 표가 아직 없는 롤 창의 읽기 — 그 오류(42703 · 42P01)면 저장점으로 되돌리고 대신 값을 쓴다(트랜잭션을 깨지 않는다). 그 밖은 던진다. */
+/**
+ * 칸 · 표가 아직 없는 롤 창의 읽기 — 그 오류(42703 · 42P01)면 저장점으로 되돌리고 대신 값을 쓴다(트랜잭션을 깨지 않는다). 그 밖은 던진다.
+ *  ⚠ 기록 서비스의 트랜잭션 안(q — wrap(tx))에서만 부른다. SAVEPOINT 는 트랜잭션 밖에서는 오류다.
+ */
 async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fallback: () => Promise<T> | T): Promise<T> {
   await q.all(`SAVEPOINT ${name}`);
   try {

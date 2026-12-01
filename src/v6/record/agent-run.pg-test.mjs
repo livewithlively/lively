@@ -177,6 +177,13 @@ try {
   chk("N4 책임자가 그 앱에 동의하지 않은 에이전트를 관리자가 깨우면 403 sponsor_consent_required(관리자가 대신 동의하지 못한다)",
     n4c.status === 403 && n4c.json?.code === "sponsor_consent_required", [n4c.status, n4c.text]);
 
+  // ── N6 앱 토큰 — 실행 접수 도구(app_ai_run)를 동의받지 않은 앱(빌트인 「에이전트」 앱 포함)의 토큰은 에이전트 실행을 보내지 못한다 ──
+  const builtinTok = await mint(SPONSOR, "app:agent-record", scopes, { appId: "agent-record" });
+  const before6 = (await runRows()).length;
+  const n6 = await call("POST", "/api/ui/ai-runs", builtinTok, { agent_key: "ar-solo", prompt: "돌아라" }, { webUi: false });
+  chk("N6 빌트인 「에이전트」 앱의 토큰으로 에이전트 실행을 보내면 403(앱이 동의받은 도구에 app_ai_run 이 없다) · 실행 행 없음",
+    n6.status === 403 && (await runRows()).length === before6, [n6.status, n6.text]);
+
   // ── C2 리듬 ──
   const job = (id) => ({ id, action: "agent_routine", interval_sec: 600 });
   const c2 = {
