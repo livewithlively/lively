@@ -232,7 +232,7 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
    좁은 폭(서랍)은 종전대로 탭 줄 + 바닥 독. ── */
 .pn-dock-slot { display: none; }
 .pn-dock-lb { display: none; }
-.pn-pane.dock-top > .pn-tabbar { height: var(--pn-bighead-h, 113px); min-height: 0; align-items: flex-end; gap: 4px; padding: 0 8px; }
+.pn-pane.dock-top > .pn-tabbar { height: var(--pn-bighead-h, 52px); min-height: 0; align-items: flex-end; gap: 4px; padding: 0 8px; }
 .pn-pane.dock-top > .pn-tabbar > .pn-tabs { display: none; }
 .pn-pane.dock-top > .pn-tabbar > .pn-dock-slot { display: flex; align-self: stretch; align-items: flex-end; flex: 0 1 auto; min-width: 0;
   overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
@@ -248,10 +248,10 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
    (독 이름표와 같은 말 — 색만으로 말하지 않는다). 아이콘으로 접지 않고 이름을 남긴 채 미끄러진다(lib/pane-tabs SUB_TAB_METRICS). */
 .pn-pane.dock-top.dock-sub > .pn-tabbar { display: flex; flex-wrap: wrap; align-items: stretch; align-content: flex-start;
   height: auto; column-gap: 4px;
-  background: linear-gradient(var(--line), var(--line)) 0 calc(var(--pn-bighead-h, 113px) - 1px) / 100% 1px no-repeat, var(--bg); }   /* 두 줄 사이 선 — 줄 끝 흐림(mask)에 같이 흐려지지 않게 바탕에 긋는다 */
+  background: linear-gradient(var(--line), var(--line)) 0 calc(var(--pn-bighead-h, 52px) - 1px) / 100% 1px no-repeat, var(--bg); }   /* 두 줄 사이 선 — 줄 끝 흐림(mask)에 같이 흐려지지 않게 바탕에 긋는다 */
 /* 두 줄은 서로의 폭을 나눠 갖지 않는다(격자였을 땐 아래 줄 단추 폭만큼 위 독이 좁아져 아이콘이 잘렸다) — 줄을 바꾸는 flex 에 빈 칸 하나로 줄을 끊는다. */
-.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-dock-slot { order: 0; flex: 1 1 0; min-width: 0; height: calc(var(--pn-bighead-h, 113px) - 1px); }
-.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabtail { order: 0; flex: none; height: calc(var(--pn-bighead-h, 113px) - 1px); }
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-dock-slot { order: 0; flex: 1 1 0; min-width: 0; height: calc(var(--pn-bighead-h, 52px) - 1px); }
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabtail { order: 0; flex: none; height: calc(var(--pn-bighead-h, 52px) - 1px); }
 .pn-pane.dock-top.dock-sub > .pn-tabbar::after { content: ""; order: 1; flex: 0 0 100%; height: 0; }
 .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs { display: flex; order: 2; flex: 1 1 0; min-width: 0; height: 53px; margin: 0 0 0 -8px; padding: 1px 4px 0 8px; gap: 4px;
   align-items: stretch; }
@@ -371,8 +371,8 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
      탭 줄(53 · 탭 40)은 그 **선 아래로 늘어진다**(원준 2026-11-06 «탭 라인 하단을 옆 가로선에 맞추지 말고 탭 라인 상단을 맞추고 탭은 더 밑으로 늘어져도 돼»)
      — 처음(A안)엔 독 60 + 탭 53 = 113 으로 탭 줄 아랫선을 세션 머리줄 아랫선에 맞췄는데, 그러면 독 줄이 머리줄보다 낮아 선이 어긋나 보였다.
      타일 = min(폭이 정한 --pn-dk-s, 독 줄 - 15) — 80~150 어디서나 44. */
-.pn-wrap .pn-pane.dock-top { --pn-dock-row: calc(var(--pn-bighead-h, 113px) - 1px); --pn-dk-cap: calc(var(--pn-dock-row) - 15px); --pn-dk-t: min(var(--pn-dk-s, 44px), var(--pn-dk-cap)); --pn-file-row: 53px; --pn-tab-h: 40px; }
-.pn-wrap .pn-pane.dock-top.dock-sub { --pn-dock-row: calc(var(--pn-bighead-h, 113px) - 1px); --pn-file-row: 53px; --pn-dk-cap: calc(var(--pn-dock-row) - 15px); --pn-tab-h: 40px; }
+.pn-wrap .pn-pane.dock-top { --pn-dock-row: calc(var(--pn-bighead-h, 52px) - 1px); --pn-dk-cap: calc(var(--pn-dock-row) - 15px); --pn-dk-t: min(var(--pn-dk-s, 44px), var(--pn-dk-cap)); --pn-file-row: 53px; --pn-tab-h: 40px; }
+.pn-wrap .pn-pane.dock-top.dock-sub { --pn-dock-row: calc(var(--pn-bighead-h, 52px) - 1px); --pn-file-row: 53px; --pn-dk-cap: calc(var(--pn-dock-row) - 15px); --pn-tab-h: 40px; }
 .pn-wrap .pn-pane.dock-top > .pn-tabbar { position: relative; }   /* 손잡이(.pn-head-grip) 자리 */
 .pn-wrap .pn-pane.dock-top .pn-dock[data-home="top"] .pn-dock-it .pn-dock-ic { width: calc(var(--pn-dk-t) * var(--m)); height: calc(var(--pn-dk-t) * var(--m)); }
 .pn-wrap .pn-pane.dock-top .pn-dock[data-home="top"] .pn-dock-it { width: calc(var(--pn-dk-t) + 8px); }
@@ -398,9 +398,9 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
    머리를 키우면(~150) 슬롯 안에서 타일이 가운데로 — 왼쪽 제목 줄 가운데(두 줄을 가운데 맞춘 큰 머리)와 같이 내려간다(150: 둘 다 52.5).
    105 아래로 줄이면 두 줄이 못 들어가므로 .pn-wrap.hd-hang(head-grip.ts HANG_BELOW) — 위 규칙 그대로(독 줄 = H-1 · 탭 줄 53 은 선 아래).
    105~112 는 위 여백이 8 → 0 으로 줄어 맞춘다. */
-.pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub { --pn-file-row: 44px; --pn-tab-h: 34px; --pn-dock-row: calc(var(--pn-bighead-h, 113px) - 1px - var(--pn-file-row)); --pn-dk-cap: calc(var(--pn-dock-row) - 8px); }
+.pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub { --pn-file-row: 44px; --pn-tab-h: 34px; --pn-dock-row: calc(var(--pn-bighead-h, 52px) - 1px - var(--pn-file-row)); --pn-dk-cap: calc(var(--pn-dock-row) - 8px); }
 .pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar { background-image: none; }
-.pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-dock-slot { box-sizing: border-box; padding-top: clamp(0px, calc(var(--pn-bighead-h, 113px) - 105px), 8px); }
-.pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabtail { padding-top: clamp(0px, calc(var(--pn-bighead-h, 113px) - 105px), 8px); }
+.pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-dock-slot { box-sizing: border-box; padding-top: clamp(0px, calc(var(--pn-bighead-h, 52px) - 105px), 8px); }
+.pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabtail { padding-top: clamp(0px, calc(var(--pn-bighead-h, 52px) - 105px), 8px); }
 .pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs > .pn-tabwrap { margin-block: 3px 7px; }
 .pn-wrap:not(.hd-hang) .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-head-grip { top: auto; bottom: 0; }

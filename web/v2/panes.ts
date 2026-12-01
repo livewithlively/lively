@@ -596,7 +596,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const colMain = el('div', { class: 'pn-col' });
   const body = el('div', { class: 'pn-body' });
   const wrap = el('div', { class: 'pn-wrap' }, door, body) as HTMLElement;
-  applyHeadH(wrap, savedHeadH());   // #5319 — 지난번에 끌어 둔 머리 줄 높이(기본 113 이면 아무것도 안 적는다)
+  applyHeadH(wrap, savedHeadH());   // #5319 — 지난번에 끌어 둔 머리 줄 높이(기본이면 아무것도 안 적는다 — #5858 기본 = 가장 얇은 52)
   host.replaceChildren(wrap);
   // #3784 — 문패 우클릭 = 이 프로젝트의 메뉴(사이드바 행과 같은 것). 프로젝트 없는 세션 화면(loose)엔 안 단다.
   if (!loose) { door.dataset.ctx = 'project'; door.dataset.pid = String(id); }

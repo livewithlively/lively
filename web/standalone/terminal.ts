@@ -1220,6 +1220,18 @@ function fitTerm(): void {
   if (!fitMeasured(d)) { fit.fit(); return; }
   if (term.cols !== d.cols || term.rows !== d.rows + foldRows) term.resize(d.cols, d.rows + foldRows);
 }
+/** 오른쪽 스크롤 막대 자리를 칸으로 채운다(#5858, 상민님 2026-12-01 «웹터미널 화면 우측 가장자리에 비활성화된 스크롤바가 의미없이 자리차지하는데
+ *  이거 없애고 웹터미널 내용 화면으로 채워줘»). 막대는 terminal.html 의 CSS 가 감춘다 — 그런데 FitAddon 0.10 은 칸 수를 낼 때 늘
+ *  core.viewport.scrollBarWidth 를 뺀다(scrollback 0 일 때만 안 뺀다). 그 값은 xterm 5.5 가 open 때 **한 번** 잰 막대 폭이고, 재서 0 이면
+ *  (맥의 덮는 막대 · 막대를 감춘 지금) 덮는 막대가 캔버스 밑에 깔리지 않게 15 로 친다. 그래서 막대를 감춰도 오른쪽 15px 가 빈 채로 남는다.
+ *  xterm 안에서 이 값을 읽는 곳은 FitAddon 뿐이라(5.5.0 실측 — 생성자의 대입 둘이 전부) 0 으로 두면 칸이 오른쪽 끝까지 찬다.
+ *  ⚠ 내부 값이다 — xterm 을 올리면(6.x 는 뷰포트를 새로 짰다) 이 자리를 다시 본다. 모양이 다르면 아무것도 안 한다(종전 폭 그대로). */
+export function dropScrollbarGutter(t: any): void {
+  try {
+    const vp = t && t._core && t._core.viewport;
+    if (vp && typeof vp.scrollBarWidth === 'number') vp.scrollBarWidth = 0;
+  } catch (_) { /* noop */ }
+}
 // fit 후 '크기가 실제로 바뀐 경우에만' pty resize 전송 — 불필요한 SIGWINCH(→ 쉘 프롬프트 재출력이
 //  tmux 히스토리에 중복으로 쌓이는 원인) 제거.
 export function applyFit() {
@@ -4994,6 +5006,7 @@ export async function boot() {
   term.open(host);
   quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
   wireLinkUnderlines();   // #5650 열리는 링크는 파란 글자 + 실선 밑줄
+  dropScrollbarGutter(term);   // #5858 — 오른쪽 막대 자리(15px)까지 칸으로 채운다. 첫 맞춤(applyFit)보다 먼저여야 한다(막대 폭은 open 때 잰다)
   wireTermCtxMenu(host);   // #3784 — 우클릭 메뉴(복사·붙여넣기·전체 선택·주소 열기·화면 지우기·글자 크기·설정)
   try { wireInputSelection(host); } catch (_) { /* noop */ } // 입력줄 선택 표시(#3778) · 입력칸 선택(#4406) · 마우스
   // 휠 폴백 래치 끊기(#1943 후속 — wheelResyncAction 머리말). 관측만 하고 이벤트는 건드리지 않는다(passive).
