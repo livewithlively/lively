@@ -11,7 +11,7 @@
 //  T2 오른쪽 빈 띠 — 화면(.xterm-screen) 오른쪽 끝 ↔ 칸 내용 오른쪽 끝 < 글자 한 칸
 //  T3 막대 감춤 — .xterm-viewport 의 scrollbar-width: none(terminal.html) · 막대 폭 0(offsetWidth = clientWidth)
 //  T4 굴리기는 그대로 — scrollLines · 휠이 버퍼를 오르내린다(막대를 감춰도 뷰포트는 스크롤 칸이다)
-//  T5 배선 — terminal.ts 가 term.open(host) 바로 다음 줄에서 dropScrollbarGutter(term) 를 부른다(첫 맞춤보다 먼저)
+//  T5 배선 — terminal.ts 가 term.open(host) 뒤 · 그 뒤 첫 맞춤(applyFit · fitTerm · fit.fit)보다 먼저 dropScrollbarGutter(term) 를 부른다
 //  T6 새 헬퍼에 xterm 내부가 없거나 모양이 다른 값(null · {} · {_core:{}} · 숫자 아닌 폭) — 던지지 않고 아무것도 안 바꾼다
 //  O1 막대 칸은 목록 바로 뒤의 높이 0 칸 — 붙이기 전후로 목록 · 구역의 크기가 같다 · 네이티브 막대는 여전히 폭 0(#5568 S1)
 //  O2 트랙 세로 = 목록 안쪽 높이 − 위아래 여백 2 · 썸 오른쪽 끝 = 구역 오른쪽 끝 − 1 · 썸이 목록 상자와 겹치지 않는다(구역 여백 8)
@@ -55,7 +55,11 @@ const done = () => { console.log(`\n#5858 스크롤 막대 · 머리 줄: ${pass
 // ── 소스 배선(크롬 없이) ──────────────────────────────────────────────────────────────
 {
   const term = has("web/standalone/terminal.ts") ? read("web/standalone/terminal.ts") : "";
-  check(/term\.open\(host\);\s*\n\s*dropScrollbarGutter\(term\);/.test(term), "T5 배선 — term.open(host) 바로 다음 줄에서 dropScrollbarGutter(term) 를 부른다(첫 맞춤보다 먼저)");
+  //  자리 — term.open(host) 뒤 · 그 뒤 첫 맞춤(applyFit · fitTerm · fit.fit) 앞. 막대 폭은 open 때 재고, 칸 수는 맞춤 때 낸다.
+  const iOpen = term.indexOf("term.open(host);");
+  const iDrop = iOpen < 0 ? -1 : term.indexOf("dropScrollbarGutter(term);", iOpen);
+  const iFit = iOpen < 0 ? -1 : (() => { const k = term.slice(iOpen).search(/\b(applyFit|fitTerm)\(\)|\bfit\.fit\(\)/); return k < 0 ? -1 : iOpen + k; })();
+  check(iOpen > 0 && iDrop > iOpen && iFit > iDrop, "T5 배선 — term.open(host) 뒤, 첫 맞춤보다 먼저 dropScrollbarGutter(term) 를 부른다", j({ iOpen, iDrop, iFit }));
   const side = read("web/v2/side.ts");
   const after = (/function listAfter\(keep: ListKeep\): void \{[\s\S]*?\n\}/.exec(side) || [""])[0];
   check(/import \{ sideScrollbar \} from '\.\/side-scrollbar\.js';/.test(side) && after.includes("sideScrollbar(node);"),

@@ -5004,9 +5004,9 @@ export async function boot() {
     term.loadAddon(new WebLinksAddon.WebLinksAddon((e: MouseEvent, uri: string) => { e.preventDefault(); openLinkFromTerminal(uri); }));
   }
   term.open(host);
-  dropScrollbarGutter(term);   // #5858 — 오른쪽 막대 자리(15px)까지 칸으로 채운다. 첫 맞춤(applyFit)보다 먼저여야 한다
   quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
   wireLinkUnderlines();   // #5650 열리는 링크는 파란 글자 + 실선 밑줄
+  dropScrollbarGutter(term);   // #5858 — 오른쪽 막대 자리(15px)까지 칸으로 채운다. 첫 맞춤(applyFit)보다 먼저여야 한다(막대 폭은 open 때 잰다)
   wireTermCtxMenu(host);   // #3784 — 우클릭 메뉴(복사·붙여넣기·전체 선택·주소 열기·화면 지우기·글자 크기·설정)
   try { wireInputSelection(host); } catch (_) { /* noop */ } // 입력줄 선택 표시(#3778) · 입력칸 선택(#4406) · 마우스
   // 휠 폴백 래치 끊기(#1943 후속 — wheelResyncAction 머리말). 관측만 하고 이벤트는 건드리지 않는다(passive).
