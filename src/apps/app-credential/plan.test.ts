@@ -3,8 +3,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HttpError } from "../../http-error.js";
+import { urlHostAllowed } from "../../net/ssrf.js";
 import {
-  CALL_BODY_MAX, CRED_HOSTS_MAX, credentialCallPlan, hostAllowed, normalizeCredentialInput, normalizeHost, parseSecretRef, scrubSecrets, shortCallError,
+  CALL_BODY_MAX, CRED_HOSTS_MAX, credentialAllowlist, credentialCallPlan, hostAllowed, isTextContentType, normalizeCredentialInput, normalizeHost, parseSecretRef,
+  scrubSecrets, shortCallError,
   type AppCredentialRow,
 } from "./plan.js";
 
@@ -162,4 +164,39 @@ test("X 금고 값 가리기 — 본문 · 오류 글의 값은 [REDACTED] · 8�
   assert.equal(scrubSecrets("short abc", ["abc"]), "short abc");
   assert.equal(shortCallError(new Error(`connect failed with ${secret}`), [secret]), "connect failed with [REDACTED]");
   assert.ok(shortCallError(new Error("x".repeat(1000))).length <= 300);
+});
+
+// ── 격리 리뷰 반영(PR2) ──
+test("V1 이어 쓴 다른 사람의 개인 칸 — hosts · app_id 는 못 바꾼다 · 끄기 · 메모는 된다 · headers 를 다시 적으면 된다", () => {
+  const mine = normalizeCredentialInput({ ...base, headers: [{ name: "Authorization", secret_ref: { owner: "member:alice", kind: "k" }, prefix: "Bearer " }] }, null, "alice");
+  const prev = { ...mine, created_at: null, updated_at: null, updated_by: "alice" };
+  throws400(() => normalizeCredentialInput({ id: "channeltalk", hosts: ["evil.example.com"] }, prev, "boss"), /개인 금고/);
+  throws400(() => normalizeCredentialInput({ id: "channeltalk", app_id: "bossapp" }, prev, "boss"), /개인 금고/);
+  assert.equal(normalizeCredentialInput({ id: "channeltalk", enabled: false }, prev, "boss").enabled, false, "끄기는 된다");
+  assert.equal(normalizeCredentialInput({ id: "channeltalk", note: "x" }, prev, "boss").note, "x", "메모는 된다");
+  assert.deepEqual(normalizeCredentialInput({ id: "channeltalk", hosts: ["other.example.com"] }, prev, "alice").hosts, ["other.example.com"], "본인은 된다");
+  const re = normalizeCredentialInput({ id: "channeltalk", hosts: ["other.example.com"], headers: [{ name: "Authorization", secret_ref: "org_k", prefix: "Bearer " }] }, prev, "boss");
+  assert.equal(re.headers[0]!.secret_ref.owner, "gateway", "조직 금고로 다시 적으면 된다");
+});
+
+test("V2 공용 접미사 — 앞 점 칸으로는 받지 않는다 · 정확한 호스트는 된다", () => {
+  for (const h of [".github.io", ".co.kr", ".go.kr", ".com.au", ".herokuapp.com", ".vercel.app", ".amazonaws.com", ".co.jp"]) throws400(() => normalizeHost(h), /공용 접미사/);
+  for (const h of ["myapp.github.io", "api.example.co.kr", ".example.co.kr", "x.herokuapp.com", ".notion.com"]) assert.ok(normalizeHost(h), h);
+});
+
+test("V3 바깥 호출의 허용 목록은 443 을 박는다 — 같은 호스트의 다른 포트(리디렉트)는 걸린다", () => {
+  const al = credentialAllowlist(["api.channel.io", ".notion.com"]);
+  assert.deepEqual(al, ["api.channel.io:443", ".notion.com:443"]);
+  assert.equal(urlHostAllowed(new URL("https://api.channel.io/x"), al), true);
+  assert.equal(urlHostAllowed(new URL("https://api.notion.com/x"), al), true);
+  assert.equal(urlHostAllowed(new URL("https://api.channel.io:8443/x"), al), false, "다른 포트로의 리디렉트");
+  assert.equal(urlHostAllowed(new URL("https://api.notion.com:8443/x"), al), false);
+});
+
+test("V4 압축 요청 헤더는 앱이 싣지 않는다 · 글이 아닌 응답 가르기", () => {
+  throws400(() => plan({ url: "https://api.channel.io/x", headers: { "Accept-Encoding": "gzip" } }), /압축/);
+  for (const ct of [undefined, "application/json", "text/plain; charset=utf-8", "application/problem+json", "application/vnd.api+json", "application/xml", "text/csv", "application/x-ndjson"]) {
+    assert.equal(isTextContentType(ct), true, String(ct));
+  }
+  for (const ct of ["image/png", "application/pdf", "application/octet-stream", "application/zip", "audio/mpeg"]) assert.equal(isTextContentType(ct), false, ct);
 });

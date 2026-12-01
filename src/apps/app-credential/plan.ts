@@ -60,6 +60,21 @@ const FORBIDDEN_HEADERS: ReadonlySet<string> = new Set([
   "host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "trailer", "keep-alive", "expect", "cookie", "cookie2",
 ]);
 const isForbiddenHeader = (lower: string): boolean => FORBIDDEN_HEADERS.has(lower) || lower.startsWith("proxy-") || lower.startsWith("sec-");
+/**
+ * 앱이 싣지 않는 헤더 — 위 + accept-encoding(압축을 청하면 safeFetch 가 풀지 않아 본문이 깨진다). 자격 헤더(관리자)에는 걸지 않는다.
+ */
+const isForbiddenAppHeader = (lower: string): boolean => isForbiddenHeader(lower) || lower === "accept-encoding";
+/**
+ * 남들이 저마다 아래 이름을 받는 공용 접미사 — 앞 점(".x") 칸으로 허용하면 그 아래 아무나의 서버로 자격이 나간다. 정확한 호스트("myapp.github.io")는 된다.
+ *  전부가 아니다(Public Suffix List 는 수천 줄) — 자주 쓰이는 것만. 두 칸짜리 국가 도메인(co.kr · go.kr …)은 아래 규칙이 따로 잡는다.
+ */
+const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
+  "github.io", "gitlab.io", "herokuapp.com", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "appspot.com", "web.app", "firebaseapp.com",
+  "cloudfront.net", "amazonaws.com", "azurewebsites.net", "blob.core.windows.net", "onrender.com", "fly.dev", "glitch.me", "repl.co", "ngrok.io",
+  "ngrok-free.app", "trycloudflare.com", "blogspot.com", "wordpress.com", "ondigitalocean.app", "railway.app", "deno.dev", "supabase.co",
+]);
+/** 두 칸 국가 도메인의 둘째 칸(co.kr · or.jp · com.au …) — ".co.kr" 처럼 앞 점 칸으로 쓰면 그 나라의 아무 회사나다. */
+const SECOND_LEVEL = /^(co|or|go|ne|re|pe|ac|ed|gov|mil|com|net|org|edu)\.[a-z]{2}$/;
 
 const bad = (msg: string): HttpError => new HttpError(400, msg);
 const strOf = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -109,6 +124,9 @@ export function normalizeHost(raw: unknown): string {
   if (labels.length < 2) throw bad(`hosts 는 점이 있는 호스트 이름입니다(예 api.channel.io · .notion.com): ${s}`);
   if (!labels.every((l) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(l))) throw bad(`hosts 의 호스트 이름 꼴이 아닙니다(영문 소문자 · 숫자 · - · 점 — 한글 주소는 xn-- 꼴로): ${s.slice(0, 80)}`);
   if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local") || name.endsWith(".internal")) throw bad(`hosts 에 내부 이름은 쓰지 않습니다: ${s}`);
+  if (sub && (SHARED_SUFFIXES.has(name) || SECOND_LEVEL.test(name))) {
+    throw bad(`hosts 의 '${s}' 는 남들도 저마다 아래 이름을 받는 공용 접미사입니다 — 그 아래 아무나의 서버로 자격이 나가게 됩니다. 서비스의 호스트를 정확히 적으세요(예 api.example.co.kr)`);
+  }
   return sub ? `.${name}` : name;
 }
 
@@ -151,6 +169,15 @@ export function normalizeCredentialInput(input: Record<string, unknown>, prev: A
     headers = input.headers.map((h, i) => headerOf(h, i, actor));
   }
   if (!headers.length) throw bad("headers(게이트웨이가 실을 자격 헤더 — 예 [{ name: \"Authorization\", secret_ref: \"notion_api:prod\", prefix: \"Bearer \" }])가 하나 이상 필요합니다");
+  //  이어 쓴 칸(headers 를 생략한 고치기)이 다른 관리자의 개인 칸이면, 값이 나가는 곳(hosts)이나 쓰는 앱(app_id)은 바꾸지 못한다 —
+  //   바꾸면 그 사람의 값이 내가 고른 곳 · 앱으로 나간다. 끄기 · 메모 같은 고치기는 된다.
+  if (prev && input.headers === undefined) {
+    const foreign = headers.find((h) => h.secret_ref.owner !== "gateway" && h.secret_ref.owner !== `member:${actor}`);
+    const moved = appId !== prev.app_id || hosts.join(",") !== prev.hosts.join(",");
+    if (foreign && moved) {
+      throw bad(`이 자격의 ${foreign.name} 은(는) 다른 사람의 개인 금고 칸(${foreign.secret_ref.owner})을 가리킵니다 — hosts · app_id 를 바꾸려면 headers 를 조직 금고나 본인 칸으로 다시 적으세요`);
+    }
+  }
   if (headers.length > CRED_HEADERS_MAX) throw bad(`headers 는 ${CRED_HEADERS_MAX}개까지입니다`);
   const names = headers.map((h) => h.name.toLowerCase());
   const dup = names.find((n, i) => names.indexOf(n) !== i);
@@ -235,7 +262,7 @@ export function credentialCallPlan(input: CallInput, cred: Pick<AppCredentialRow
       if (!HEADER_NAME_RE.test(k)) throw bad(`headers 의 '${k.slice(0, 64)}' 는 HTTP 헤더 이름이 아닙니다`);
       const lower = k.toLowerCase();
       if (credNames.has(lower)) throw bad(`headers 의 '${k}' 는 자격 헤더라 게이트웨이가 싣습니다 — 앱이 바꾸지 않습니다`);
-      if (isForbiddenHeader(lower)) throw bad(`headers 의 '${k}' 는 앱이 싣지 않습니다(연결 · 프록시 · 쿠키 헤더)`);
+      if (isForbiddenAppHeader(lower)) throw bad(`headers 의 '${k}' 는 앱이 싣지 않습니다(연결 · 프록시 · 쿠키 · 압축 요청 헤더)`);
       const val = scalarOf(v, `headers.${k}`);
       if (hasCtl(val)) throw bad(`headers 의 '${k}' 값에 줄바꿈 · 제어 문자를 넣지 않습니다`);
       if (val.length > CALL_HEADER_VALUE_MAX) throw bad(`headers 의 '${k}' 값이 너무 깁니다(${CALL_HEADER_VALUE_MAX}자까지)`);
@@ -269,6 +296,16 @@ export function credentialCallPlan(input: CallInput, cred: Pick<AppCredentialRow
   if (contentType && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) headers["Content-Type"] = contentType;
   return { method: method as CallMethod, url: u.toString(), host: u.hostname.toLowerCase(), path: u.pathname, headers, body, contentType };
 }
+
+/**
+ * safeFetch 에 넘길 허용 목록 — 호스트마다 443 을 박는다. 같은 호스트의 다른 포트로 리디렉트되면(같은 호스트라 자격 헤더를 떼지 않는다) 허용 목록에서 걸린다
+ *  (net/ssrf.urlHostAllowed — 칸에 포트가 있으면 그 포트만).
+ */
+export const credentialAllowlist = (hosts: readonly string[]): string[] => hosts.map((h) => `${h}:443`);
+
+/** 글로 돌려줄 응답인가 — 글 · JSON · XML · form · 자바스크립트 · GraphQL 이거나 종류가 없을 때. 나머지(이미지 · PDF · 압축)는 글로 바꾸면 깨진다. */
+export const isTextContentType = (ct: string | undefined): boolean =>
+  !ct || /^\s*(text\/|application\/(json|xml|javascript|x-www-form-urlencoded|graphql|x-ndjson)|[^;]*\+(json|xml))/i.test(ct);
 
 /** 받은 응답에서 금고 값을 가린다 — 서비스가 받은 자격을 그대로 돌려주는 경우(오류 글 · 디버그 응답). 짧은 값(8자 미만)은 오탐이 많아 가리지 않는다. */
 export function scrubSecrets(text: string, secrets: readonly string[]): string {

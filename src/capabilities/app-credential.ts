@@ -16,6 +16,7 @@ import {
 import * as store from "../apps/app-credential/store.js";
 import { callWithCredential, readCredentialSecret } from "../apps/app-credential/call.js";
 import { logger } from "../log.js";
+import { currentTenant } from "../org/tenant-context.js";
 
 /** 사람이 보는 자격 한 줄 — 금고 값은 없다(금고 칸 참조만). */
 const viewOf = (r: AppCredentialRow): Record<string, unknown> => ({
@@ -80,6 +81,7 @@ const orgAppCredentialSet: Capability = {
   description:
     "앱 자격을 만들거나 고친다(admin) — 금고 칸을 한 앱의 서버에 빌려준다. 그 앱의 서버는 app_credential_call 로 hosts 안의 https 주소를 부르고, 게이트웨이가 headers 의 금고 값을 실어 보낸다. " +
     "앱은 값을 보지 못한다(응답에 값이 돌아와도 가린다). 무엇을 부를 수 있나(메서드 · 경로)는 가리지 않는다 — 경계는 그 서비스에서 발급한 자격의 권한과 hosts 다. " +
+    "⚠ 조직 금고의 어떤 칸이든 묶을 수 있고 그 값은 hosts 로 나간다 — 그 서비스에서 발급한 자격만 묶는다. 앞 점 칸(.x.com)에 공용 접미사(github.io · co.kr …)는 받지 않는다. " +
     "토큰 값은 받지 않는다 — secret_ref 는 org_credential_set 으로 먼저 넣은 금고 칸을 가리킨다. 응답의 warnings 는 저장은 됐지만 그대로면 동작하지 않을 것들이다.",
   scope: "admin",
   input: credSetInput,
@@ -130,12 +132,17 @@ const orgAppCredentialRemove: Capability = {
 // ── 앱 서버의 호출 ─────────────────────────────────────────────────────────────────────────
 export const CREDENTIAL_CALLS_PER_MIN = 300;
 const callWindow = new Map<string, number[]>();
-function takeCall(key: string, now: number): boolean {
+/**
+ * 분당 상한 — 열쇠는 «워크스페이스 · 자격 id»(매니지드는 한 프로세스가 워크스페이스 여럿을 돌린다 · 자격 id 는 워크스페이스마다 같을 수 있다).
+ *  기억이 커지면 1분 지난 열쇠만 치운다(남의 셈을 지우지 않게).
+ */
+function takeCall(credId: string, now: number): boolean {
+  const key = `${currentTenant()?.id ?? ""}|${credId}`;
   const arr = (callWindow.get(key) ?? []).filter((t) => now - t < 60_000);
   if (arr.length >= CREDENTIAL_CALLS_PER_MIN) { callWindow.set(key, arr); return false; }
   arr.push(now);
   callWindow.set(key, arr);
-  if (callWindow.size > 5000) callWindow.clear();
+  if (callWindow.size > 5000) for (const [k, ts] of callWindow) if (!ts.some((t) => now - t < 60_000)) callWindow.delete(k);
   return true;
 }
 
@@ -157,8 +164,9 @@ const appCredentialCall: Capability = {
     "앱 서버가 관리자가 이 앱에 빌려준 자격(org_app_credential_set)으로 바깥 API 를 부른다 — 게이트웨이가 금고 값을 자격 헤더로 싣고, 값은 앱에 가지 않는다. 그 자격의 앱(app_id)인 앱 서버만 부를 수 있다" +
     "(앱이 permissions.tools 에 app_credential_call 을 선언하고 · 부르는 사람이 동의했어야 한다 — 앱 작업 안에서는 작업 돌기 신원 그대로). " +
     "주소는 자격의 hosts 안의 https(기본 포트)만 — 리디렉트도 hosts 안만 따라가고, 다른 호스트로 가면 자격 헤더를 뗀다. 사설 IP · 게이트웨이 자신은 막는다. " +
-    `자격마다 분당 ${CREDENTIAL_CALLS_PER_MIN}회 · 본문 1MB · 응답 2MB(넘으면 truncated:true) · 20초. ` +
-    "답: { ok, status, headers, body, truncated } — body 는 JSON 응답이면 객체, 아니면 글. 받은 쪽의 실패(4xx · 5xx)는 던지지 않고 ok:false · status 로 돌려준다 — ok 를 꼭 확인한다. " +
+    `자격마다 분당 ${CREDENTIAL_CALLS_PER_MIN}회 · 본문 1MB · 응답 2MB(넘으면 truncated:true) · 20초(느리게 흘러오는 응답은 25초까지). ` +
+    "답: { ok, status, headers, body, truncated, binary } — body 는 JSON 응답이면 객체, 글이면 글, 글이 아닌 응답(이미지 · PDF · 압축)은 null 에 binary:true. " +
+    "받은 쪽의 실패(4xx · 5xx)는 던지지 않고 ok:false · status 로 돌려준다 — ok 를 꼭 확인한다. " +
     "응답에 금고 값이 그대로 돌아오면 [REDACTED] 로 가린다. 호출마다 메서드 · 호스트 · 경로(쿼리 없음) · 상태를 기록한다(본문은 남기지 않는다).",
   scope: null,
   input: credCallInput,
@@ -180,7 +188,10 @@ const appCredentialCall: Capability = {
     if (!cred || cred.app_id !== user.appId) throw new HttpError(404, `자격 없음: ${id || "(빈 값)"}`);
     if (!cred.enabled) throw new HttpError(409, `자격 '${cred.id}' 이 꺼져 있습니다`);
     const plan = credentialCallPlan(input, cred);
-    if (!takeCall(cred.id, Date.now())) throw new HttpError(429, `자격 '${cred.id}' 의 호출이 분당 ${CREDENTIAL_CALLS_PER_MIN}회를 넘었습니다 — 잠시 뒤 다시 하세요`);
+    if (!takeCall(cred.id, Date.now())) {
+      logger.warn({ credential: cred.id, app: cred.app_id, member: user.userId }, "[app-credential] 분당 상한에 걸렸다");
+      throw new HttpError(429, `자격 '${cred.id}' 의 호출이 분당 ${CREDENTIAL_CALLS_PER_MIN}회를 넘었습니다 — 잠시 뒤 다시 하세요`);
+    }
     const rec = { credential_id: cred.id, app_id: cred.app_id, member: user.userId, job_id: user.appJobId ?? null, method: plan.method, host: plan.host, path: plan.path };
     let out;
     try {

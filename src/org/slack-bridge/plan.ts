@@ -198,6 +198,15 @@ export function normalizeBridgeInput(input: Record<string, unknown>, prev: Bridg
   if (!appRef) throw bad("app_token(앱 수준 토큰 xapp- 이 든 금고 칸 — 소켓 모드 연결용)이 필요합니다");
   const botRef = input.bot_token === undefined ? prev?.bot_token_ref : parseTokenRef(input.bot_token, "bot_token", actor);
   if (!botRef) throw bad("bot_token(봇 토큰 xoxb- 이 든 금고 칸 — 답하기용)이 필요합니다");
+  //  이어 쓴 참조(생략한 고치기)가 다른 관리자의 개인 칸이면 다리의 앱(app_id)은 바꾸지 못한다 — 바꾸면 그 사람의 토큰을 내가 고른 앱의 서버가 쓴다.
+  //   끄기 · 채널 · 메모 같은 고치기는 된다(새로 적은 참조는 parseTokenRef 가 이미 본다).
+  if (prev && appId !== prev.app_id) {
+    for (const [ref, field] of [[appRef, "app_token"], [botRef, "bot_token"]] as const) {
+      if (ref.owner !== "gateway" && ref.owner !== `member:${actor}`) {
+        throw bad(`이 다리의 ${field} 는 다른 사람의 개인 금고 칸(${ref.owner})을 가리킵니다 — app_id 를 바꾸려면 ${field} 를 조직 금고나 본인 칸으로 다시 적으세요`);
+      }
+    }
+  }
   if (appRef.owner === botRef.owner && appRef.kind === botRef.kind && appRef.scope_key === botRef.scope_key) {
     throw bad("app_token 과 bot_token 이 같은 금고 칸을 가리킵니다 — 앱 수준 토큰(xapp-)과 봇 토큰(xoxb-)은 다른 칸에 넣습니다");
   }

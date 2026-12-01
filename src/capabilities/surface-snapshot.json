@@ -4825,6 +4825,46 @@
   "input_hash": "172e85303701992f"
  },
  {
+  "name": "org_app_credentials",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/app-credentials"
+  ],
+  "input_hash": "b5ac339d57dc8bc3"
+ },
+ {
+  "name": "org_app_credential_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/app-credential"
+  ],
+  "input_hash": "2c89cd6a7b8a1c5c"
+ },
+ {
+  "name": "org_app_credential_remove",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/app-credential/remove"
+  ],
+  "input_hash": "08a94db95af353ea"
+ },
+ {
+  "name": "app_credential_call",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-credential/call"
+  ],
+  "input_hash": "15667eee7ee5270c"
+ },
+ {
   "name": "org_notion_collect",
   "scope": "memory",
   "mcp": true,

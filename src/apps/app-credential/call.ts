@@ -5,7 +5,9 @@ import { getMemberSecret } from "../../org/credentials/member-secret-store.js";
 import { getOrgProfile } from "../../org/store/profile.js";
 import { safeFetch, type SafeFetchOpts, type SafeFetchResult } from "../../net/ssrf.js";
 import { HttpError } from "../../http-error.js";
-import { CALL_RESPONSE_MAX, CALL_TIMEOUT_MS, scrubSecrets, shortCallError, type AppCredentialRow, type CallPlan, type SecretRef } from "./plan.js";
+import {
+  CALL_RESPONSE_MAX, CALL_TIMEOUT_MS, credentialAllowlist, isTextContentType, scrubSecrets, shortCallError, type AppCredentialRow, type CallPlan, type SecretRef,
+} from "./plan.js";
 
 export type CredentialFetch = (url: string, opts: SafeFetchOpts) => Promise<SafeFetchResult>;
 let fetchOverride: CredentialFetch | null = null;
@@ -21,9 +23,11 @@ export interface CredentialCallResult {
   ok: boolean;
   status: number;
   headers: Record<string, string>;
-  /** JSON 응답이면 객체 · 배열, 아니면 글. 상한을 넘었으면 앞부분 글. */
+  /** JSON 응답이면 객체 · 배열, 아니면 글. 상한을 넘었으면 앞부분 글. 글이 아닌 응답(이미지 · PDF 등)은 null. */
   body: unknown;
   truncated: boolean;
+  /** 글이 아닌 응답이라 본문을 돌려주지 않았다(글로 바꾸면 깨진다) */
+  binary: boolean;
 }
 
 /** 돌려줄 응답 헤더 — 연결 · 쿠키 · 자격은 뺀다(safeFetch 가 set-cookie · authorization 을 이미 뺐다). */
@@ -53,7 +57,7 @@ export async function callWithCredential(cred: AppCredentialRow, plan: CallPlan)
   try {
     r = await (fetchOverride ?? safeFetch)(plan.url, {
       method: plan.method, headers, ...(plan.body !== null ? { body: plan.body } : {}),
-      allowlist: cred.hosts, selfHosts, maxBytes: CALL_RESPONSE_MAX, timeoutMs: CALL_TIMEOUT_MS, maxRedirects: 2,
+      allowlist: credentialAllowlist(cred.hosts), selfHosts, maxBytes: CALL_RESPONSE_MAX, timeoutMs: CALL_TIMEOUT_MS, maxRedirects: 2,
       sensitiveHeaders: cred.headers.map((h) => h.name),
     });
   } catch (e) {
@@ -65,10 +69,14 @@ export async function callWithCredential(cred: AppCredentialRow, plan: CallPlan)
     if (DROP_RESPONSE_HEADERS.has(k.toLowerCase())) continue;
     outHeaders[k.toLowerCase()] = scrubSecrets(String(v), secrets);
   }
+  const ok = r.status >= 200 && r.status < 300;
+  const ct = outHeaders["content-type"];
+  if (!isTextContentType(ct)) return { result: { ok, status: r.status, headers: outHeaders, body: null, truncated: r.truncated, binary: true }, ms };
+  //  ⚠ 상한에서 잘린 응답은 끝에 걸친 값 조각을 가리지 못할 수 있다(잘린 앞부분만 돌려준다).
   const text = scrubSecrets(r.body ?? "", secrets);
   let body: unknown = text;
-  if (!r.truncated && /\bjson\b/i.test(outHeaders["content-type"] ?? "") && text) {
+  if (!r.truncated && /\bjson\b/i.test(ct ?? "") && text) {
     try { body = JSON.parse(text); } catch { body = text; }
   }
-  return { result: { ok: r.status >= 200 && r.status < 300, status: r.status, headers: outHeaders, body, truncated: r.truncated }, ms };
+  return { result: { ok, status: r.status, headers: outHeaders, body, truncated: r.truncated, binary: false }, ms };
 }

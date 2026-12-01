@@ -20,6 +20,7 @@ import * as store from "../org/slack-bridge/store.js";
 import { liveBridgeStatus, readSecretOf, reconcileSlackBridges } from "../org/slack-bridge/manager.js";
 import { liveSlackApi, slackCall, slackError, slackOk } from "../org/slack-bridge/slack-api.js";
 import { logger } from "../log.js";
+import { currentTenant } from "../org/tenant-context.js";
 
 /** 사람이 보는 다리 한 줄 — 토큰 값은 없다(금고 칸 참조만). 상태는 이 게이트웨이가 쥔 연결의 것이 있으면 그것, 없으면 DB 에 적힌 마지막 것. */
 function viewOf(r: BridgeRow): Record<string, unknown> {
@@ -194,11 +195,14 @@ const orgSlackBridgeRemove: Capability = {
 /** 다리마다 분당 호출 상한 — 앱 코드의 고리(답이 답을 부르는 것)가 봇 이름으로 채널을 덮지 않게. 슬랙 자체 상한(chat.postMessage 채널당 초당 1회 안팎)보다 넉넉하다. */
 export const BRIDGE_CALLS_PER_MIN = 120;
 const callWindow = new Map<string, number[]>();
-function takeCall(key: string, now: number): boolean {
+/** 분당 상한 — 열쇠는 «워크스페이스 · 다리 id»(매니지드는 한 프로세스가 워크스페이스 여럿을 돌리고, 다리 id 는 워크스페이스마다 같을 수 있다). */
+function takeCall(bridgeId: string, now: number): boolean {
+  const key = `${currentTenant()?.id ?? ""}|${bridgeId}`;
   const arr = (callWindow.get(key) ?? []).filter((t) => now - t < 60_000);
   if (arr.length >= BRIDGE_CALLS_PER_MIN) { callWindow.set(key, arr); return false; }
   arr.push(now);
   callWindow.set(key, arr);
+  if (callWindow.size > 5000) for (const [k, ts] of callWindow) if (!ts.some((t) => now - t < 60_000)) callWindow.delete(k);
   return true;
 }
 

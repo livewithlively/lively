@@ -110,7 +110,7 @@ try {
     const sent = reqs.at(-1);
     chk("C4 자격 헤더 둘이 금고 값으로 실렸다 · 앱 헤더 · UA · 쿼리 · 허용 호스트 · 자격 헤더는 리디렉트에서 뗄 목록에",
       sent.headers["x-access-key"] === KEY && sent.headers["x-access-secret"] === SECRET && sent.headers.Accept === "application/json" && /lively-app-credential/.test(sent.headers["User-Agent"])
-        && sent.url === "https://api.channel.io/open/v5/user-chats?state=opened&limit=25" && sent.method === "GET" && JSON.stringify(sent.allowlist) === JSON.stringify(["api.channel.io"])
+        && sent.url === "https://api.channel.io/open/v5/user-chats?state=opened&limit=25" && sent.method === "GET" && JSON.stringify(sent.allowlist) === JSON.stringify(["api.channel.io:443"])
         && sent.sensitiveHeaders.includes("x-access-key") && sent.sensitiveHeaders.includes("x-access-secret") && sent.maxBytes === 2 * 1024 * 1024,
       JSON.stringify({ url: sent.url, h: Object.keys(sent.headers), sens: sent.sensitiveHeaders }));
     chk("C4 답 — ok · status · JSON 은 객체로 · 쿠키 헤더는 빼고 나머지 헤더", r.ok === true && r.status === 200 && r.body.userChats[0].id === "c1"
@@ -173,6 +173,13 @@ try {
     respond = () => ({ status: 200, headers: { "content-type": "application/json" }, body: '{"part":"abc', truncated: true });
     const r = await call({ credential: "channeltalk", url: "https://api.channel.io/open/v5/big" }, srv());
     chk("C10 상한을 넘은 응답 → truncated:true · 본문은 앞부분 글", r.truncated === true && typeof r.body === "string" && r.body.startsWith('{"part"'));
+  }
+
+  // ── C13 글이 아닌 응답 — 본문을 글로 바꾸지 않는다 ──
+  {
+    respond = () => ({ status: 200, headers: { "content-type": "image/png" }, body: "\u0089PNG\r\n", truncated: false });
+    const r = await call({ credential: "channeltalk", url: "https://api.channel.io/open/v5/file.png" }, srv());
+    chk("C13 글이 아닌 응답(image/png) → body null · binary:true", r.ok === true && r.body === null && r.binary === true, JSON.stringify(r));
   }
 
   // ── C9 금고 칸을 비우면 409 ──

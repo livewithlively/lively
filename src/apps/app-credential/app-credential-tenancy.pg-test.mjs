@@ -107,6 +107,14 @@ try {
   chk("T3 자격 행 — 워크스페이스마다 하나 · primary 없음", credT[TA.id] === 1 && credT[TB.id] === 1 && !credT[SINGLE_TENANT_ID], J(credT));
   //  남의 호스트(403) · 남의 앱(404)은 나가기 전에 막혀 기록이 없다 — 나간 호출만 남는다.
   chk("T3 호출 기록 — 나간 호출이 제 워크스페이스에만 · primary 없음", callT[TA.id] === 1 && callT[TB.id] === 1 && !callT[SINGLE_TENANT_ID], J(callT));
+  //  T5 분당 상한은 워크스페이스마다 — A 가 같은 이름(svc)의 상한을 다 써도 B 는 부른다(격리 리뷰 막을 것).
+  let used = 0, hit = null;
+  for (let i = 0; i < 305 && !hit; i++) {
+    try { await inT(TA, () => cap("app_credential_call").handler({ credential: "svc", url: "https://api.a.example.com/v1/x" }, srv("app-wa"), {})); used++; } catch (e) { hit = e; }
+  }
+  const bStill = await inT(TB, () => errOf(cap("app_credential_call").handler({ credential: "svc", url: "https://api.b.example.com/v1/y" }, srv("app-wb"), {})));
+  chk("T5 A 가 분당 상한에 걸려도 같은 이름의 B 자격은 부른다", hit?.status === 429 && used === 299 && bStill === null, `${used} ${hit?.status} ${bStill?.status}`);
+
   //  T4 A 를 지워도 B 는 산다.
   await inT(TA, () => cap("org_app_credential_remove").handler({ id: "svc" }, boss, {}));
   const afterB = await inT(TB, () => cap("app_credential_call").handler({ credential: "svc", url: "https://api.b.example.com/v1/z" }, srv("app-wb"), {}));
