@@ -223,7 +223,7 @@ test("C2 메서드 꼴이 아니면 400 — 빈 글 · 점 없음 · 빈 칸 · 
 });
 
 test("C3 봇 토큰을 거두거나 바꾸는 메서드는 막는다 — auth.revoke · apps.uninstall · oauth.* · openid.* (auth.test 는 된다)", () => {
-  for (const m of ["auth.revoke", "apps.uninstall", "oauth.access", "oauth.v2.access", "oauth.v2.exchange", "openid.connect.token"]) {
+  for (const m of ["auth.revoke", "apps.uninstall", "oauth.access", "oauth.v2.access", "oauth.v2.exchange", "openid.connect.token", "auth.Revoke", "apps.Uninstall", "oauth.V2.access"]) {
     throws400(() => bridgeCallPlan(m, {}, { channels: [] }), /토큰/);
   }
   assert.deepEqual([...BRIDGE_CALL_BLOCKED], ["auth.revoke", "apps.uninstall", "oauth.*", "openid.*"]);
@@ -251,7 +251,7 @@ test("C6 채널 — 다리에 고른 채널 밖은 403 · DM 은 된다 · 고�
   let err: unknown = null;
   try { bridgeCallPlan("chat.postMessage", { channel: "C9", text: "x" }, { channels: ["C1"] }); } catch (e) { err = e; }
   assert.equal(statusOf(err), 403, "C4a");
-  assert.equal(bridgeCallPlan("chat.postMessage", { channel: "D7", text: "x" }, { channels: ["C1"] }).channel, "D7", "C4b");
+  assert.equal(bridgeCallPlan("chat.postMessage", { channel: "D0AAA1111", text: "x" }, { channels: ["C1"] }).channel, "D0AAA1111", "C4b");
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "C9", text: "x" }, { channels: [] }).channel, "C9", "C4c");
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "C1", text: "x" }, { channels: ["C1"] }).channel, "C1");
 });
@@ -263,7 +263,14 @@ test("C6b 채널을 가리키는 다른 칸 — channel_id · channels(쉼표 �
   assert.equal(bridgeCallPlan("files.completeUploadExternal", { channel_id: "C1", files: [{ id: "F1" }] }, only).channel, "C1", "channel_id 안");
   assert.equal(st(() => bridgeCallPlan("files.upload", { channels: "C1, C9", content: "x" }, only)), 403, "쉼표 글에 하나라도 밖");
   assert.equal(st(() => bridgeCallPlan("files.upload", { channels: ["C1", "C9"], content: "x" }, only)), 403, "목록에 하나라도 밖");
-  assert.equal(bridgeCallPlan("files.upload", { channels: "C1,D7", content: "x" }, only).channel, "C1", "안 · DM");
+  assert.equal(bridgeCallPlan("files.upload", { channels: "C1,D0AAA1111", content: "x" }, only).channel, "C1", "안 · DM");
+  //  리뷰 반영 — DM 은 꼴까지 본다(D 로 시작하는 엉뚱한 글이 통과하지 않게) · channel_ids 도 채널 칸
+  assert.equal(st(() => bridgeCallPlan("chat.postMessage", { channel: "D0AAA1111,C9", text: "x" }, only)), 403, "쉼표가 든 channel 은 DM 이 아니다");
+  assert.equal(st(() => bridgeCallPlan("files.upload", { channels: ["D0AAA1111,C9"], content: "x" }, only)), 403, "목록 칸 안의 쉼표 글도");
+  assert.equal(st(() => bridgeCallPlan("chat.postMessage", { channel: "Dx", text: "x" }, only)), 403, "D 꼴이 아닌 글");
+  assert.equal(st(() => bridgeCallPlan("canvases.access.set", { canvas_id: "F1", access_level: "write", channel_ids: ["C1", "C9"] }, only)), 403, "channel_ids 목록 밖");
+  assert.equal(st(() => bridgeCallPlan("canvases.access.set", { canvas_id: "F1", access_level: "write", channel_ids: "C9" }, only)), 403, "channel_ids 글 밖");
+  assert.equal(bridgeCallPlan("canvases.access.set", { canvas_id: "F1", access_level: "write", channel_ids: ["C1"] }, only).channel, "C1", "channel_ids 안");
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "U0AAA1111", text: "x" }, only).channel, "U0AAA1111", "사람 id(U…) = 그 사람과의 DM");
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "W0AAA1111", text: "x" }, only).channel, "W0AAA1111", "엔터프라이즈 사람 id(W…)");
   assert.equal(st(() => bridgeCallPlan("conversations.join", { channel: "C9" }, only)), 403, "봇이 다른 채널에 들어가는 것도 채널 칸이 막는다");
@@ -546,4 +553,25 @@ test("J3 슬래시 명령 작업 본문 — kind slash_commands · payload(검�
   assert.equal(b.kind, "slash_commands"); assert.equal(b.event_id, null);
   assert.equal((b.payload as { command?: string }).command, "/raon"); assert.equal((b.payload as { text?: string }).text, "상태");
   assert.ok(!JSON.stringify(b).includes("verif-tok"), "검증 토큰을 뺐다");
+});
+
+// ── 격리 리뷰 반영(PR1) ──
+test("E32 워크플로 · 봇이 봇을 태그한 app_mention 도 봇 글 — bot_messages 꺼짐이면 거름 · 켜면 넘김(사람 없음) · bot_ids 따름", () => {
+  const wfTag = evEnv({ type: "app_mention", channel: "C1", bot_id: "BWF", text: "<@UBOT> 업무 요청 접수", ts: "12.1" });
+  const off = envelopeVerdict(wfTag, F(), BOT);
+  assert.equal(off.forward, false); assert.equal(off.bot_authored, true); assert.match(String(off.reason), /bot_messages/);
+  const on = envelopeVerdict(wfTag, F({ bot_messages: true }), BOT);
+  assert.equal(on.forward, true, String(on.reason)); assert.equal(on.bot_authored, true); assert.equal(on.slack_user, null, "돌릴 사람은 run_as");
+  assert.equal(envelopeVerdict(wfTag, F({ bot_messages: true, bot_ids: ["BOTHER"] } as Partial<BridgeRow>), BOT).forward, false, "고르지 않은 봇");
+  const wfTagUser = evEnv({ type: "app_mention", channel: "C1", user: "UWFBOT", bot_id: "BWF", text: "<@UBOT> 요청", ts: "12.2" });
+  assert.equal(envelopeVerdict(wfTagUser, F(), BOT).forward, false, "봇 사용자 id 를 함께 실어도 봇 글");
+});
+
+test("E33 Slack Connect — 고친 · 지운 글은 안쪽 글의 팀으로 가른다", () => {
+  const edit = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "UEXT", user_team: "T9", text: "x", ts: "13.1" } });
+  assert.equal(envelopeVerdict(edit, ANY(), BOT).forward, false); assert.match(String(envelopeVerdict(edit, ANY(), BOT).reason), /Slack Connect/);
+  const del = msg({ subtype: "message_deleted", user: undefined, deleted_ts: "13.2", previous_message: { type: "message", user: "UEXT", team: "T9", text: "x", ts: "13.2" } });
+  assert.equal(envelopeVerdict(del, ANY(), BOT).forward, false, "previous_message.team");
+  const mine = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "U1", user_team: "T1", text: "x", ts: "13.3" } });
+  assert.equal(envelopeVerdict(mine, ANY(), BOT).forward, true, "같은 팀은 그대로");
 });

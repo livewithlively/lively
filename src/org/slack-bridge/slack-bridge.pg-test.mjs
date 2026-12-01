@@ -409,6 +409,22 @@ try {
     await setBridge({ id: "ops", bot_messages: false, run_as: null, bot_ids: [], run_as_human: false });
   }
 
+  // ── E32 워크플로 · 봇이 봇을 태그(app_mention + bot_id) — 봇 글로 본다(격리 리뷰 막을 것) ──
+  {
+    const before = (await jobs()).length;
+    const wfMention = () => mention(undefined, { user: undefined, bot_id: "BWF", text: "<@UBOT> 업무 요청 접수" });
+    await send(wfMention());
+    await sleep(200);
+    chk("E32 bot_messages 꺼짐 — 워크플로가 봇을 태그해도 작업 없음 · 까닭은 봇 글", (await jobs()).length === before && /봇 · 워크플로/.test(mgr.liveBridgeStatus("ops")?.last_filtered ?? ""),
+      String(mgr.liveBridgeStatus("ops")?.last_filtered));
+    await setBridge({ id: "ops", bot_messages: true, run_as: "runner", bot_ids: ["BWF"] });
+    await send(wfMention());
+    await until(async () => (await jobs()).length === before + 1, 3000, "워크플로 태그 작업");
+    const jw = (await jobs()).at(-1);
+    chk("E32b 켜면 run_as 이름 · 자동화로 작업(app_mention)", jw.requester === "runner" && jw.automation === true && JSON.parse(jw.body).event.type === "app_mention" && JSON.parse(jw.body).actor.via === "run_as", JSON.stringify(jw));
+    await setBridge({ id: "ops", bot_messages: false, run_as: null, bot_ids: [] });
+  }
+
   // ── E12 버튼 ──
   {
     const before = (await jobs()).length;

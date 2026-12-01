@@ -91,8 +91,10 @@ export const SLACK_METHOD_RE = /^[a-z][a-zA-Z0-9]{0,40}(?:\.[a-zA-Z][a-zA-Z0-9]{
  *  나머지는 봇 권한(scope)이 경계다 — 권한이 없으면 슬랙이 missing_scope 로 거절한다.
  */
 export const BRIDGE_CALL_BLOCKED = ["auth.revoke", "apps.uninstall", "oauth.*", "openid.*"] as const;
-const isBlockedMethod = (m: string): boolean =>
-  BRIDGE_CALL_BLOCKED.some((b) => (b.endsWith(".*") ? m.startsWith(b.slice(0, -1)) : m === b));
+const isBlockedMethod = (raw: string): boolean => {
+  const m = raw.toLowerCase();   // 슬랙이 메서드 이름의 대소문자를 가리지 않아도 막히게(auth.Revoke)
+  return BRIDGE_CALL_BLOCKED.some((b) => (b.endsWith(".*") ? m.startsWith(b.slice(0, -1)) : m === b));
+};
 /** JSON 본문으로 보내는 메서드 — 지금까지 JSON 으로 보내던 쓰기 메서드는 그대로 둔다. 나머지는 form(슬랙의 모든 메서드가 받는 꼴 — 객체 · 배열 값은 JSON 글). */
 export const JSON_BODY_METHODS: ReadonlySet<string> = new Set(["chat.postMessage", "chat.update", "chat.delete", "chat.postEphemeral", "reactions.add", "views.open"]);
 
@@ -386,13 +388,16 @@ export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "ev
       return drop(v, `고르지 않은 종류(${type}${st ? "." + st : ""}${ev.hidden === true ? " · 숨은 이벤트" : ""})`);
     }
     if (bot.team_id && team && team !== bot.team_id) return drop(v, "다른 슬랙 워크스페이스의 이벤트");
-    const userTeam = sOf(ev.user_team);
+    //  다른 워크스페이스 사람(Slack Connect) — 고친 · 지운 글은 그 글(message · previous_message) 안에 글쓴이의 팀이 있다.
+    const inner = st === "message_changed" ? objOf(ev.message) : st === "message_deleted" ? objOf(ev.previous_message) : null;
+    const userTeam = sOf(ev.user_team) ?? sOf(inner?.user_team) ?? sOf(inner?.team);
     if (bot.team_id && userTeam && userTeam !== bot.team_id) return drop(v, "다른 워크스페이스 사람의 글(Slack Connect)");
 
     const actor = actorOf(type, st, ev, bot);
     //  봇 자신 — 앱이 다리로 단 답 · 고친 글 · 받음 표시가 다시 이벤트로 돌아온다. 넘기면 끝없는 고리가 된다.
     if ((bot.bot_id && actor.botId === bot.bot_id) || (bot.user_id && actor.user === bot.user_id)) return drop(v, "이 봇 자신의 글 · 동작");
-    const botAuthored = type === "message" && (st === "bot_message" || !!actor.botId);
+    //  봇 · 워크플로가 한 일 — 종류를 가리지 않는다(워크플로가 봇을 태그한 app_mention 도 bot_id 를 싣는다). 돌릴 사람이 없어 bot_messages · bot_ids · run_as 를 따른다.
+    const botAuthored = st === "bot_message" || !!actor.botId;
     if (botAuthored && !bridge.bot_messages) return drop({ ...v, bot_authored: true }, "봇 · 워크플로가 쓴 글(bot_messages 꺼짐)");
     const botIds = bridge.bot_ids ?? [];
     if (botAuthored && botIds.length && (!actor.botId || !botIds.includes(actor.botId))) return drop({ ...v, bot_authored: true }, `고르지 않은 봇의 글(${actor.botId ?? "bot_id 없음"})`);
@@ -494,16 +499,18 @@ export const bridgeJobLabel = (v: EnvelopeVerdict): string => `슬랙 ${v.type ?
 export interface CallPlan { method: string; args: Record<string, unknown>; json: boolean; channel: string | null; ts: string | null }
 
 /** DM 으로 가는 대상인가 — DM 채널(D…) 또는 사람 id(U… · W… — chat.postMessage 는 그 사람과 봇의 DM 으로 보낸다). */
-const isDmTarget = (c: string): boolean => c.startsWith("D") || /^[UW][A-Z0-9]{2,30}$/.test(c);
+const isDmTarget = (c: string): boolean => /^D[A-Z0-9]{2,30}$/.test(c) || /^[UW][A-Z0-9]{2,30}$/.test(c);
 
-/** args 가 가리키는 채널들 — channel · channel_id(files.completeUploadExternal 등) · channels(쉼표 글 또는 목록). */
+/** args 가 가리키는 채널들 — channel · channel_id(files.completeUploadExternal 등) · channels · channel_ids(canvases.access.set 등 — 쉼표 글 또는 목록). */
 function channelsOfArgs(a: Record<string, unknown>): string[] {
   const out: string[] = [];
   const add = (v: unknown): void => { const s = sOf(typeof v === "string" ? v.trim() : v); if (s && !out.includes(s)) out.push(s); };
   add(a.channel);
   add(a.channel_id);
-  if (typeof a.channels === "string") for (const c of a.channels.split(",")) add(c);
-  else if (Array.isArray(a.channels)) for (const c of a.channels) add(c);
+  for (const list of [a.channels, a.channel_ids]) {
+    if (typeof list === "string") for (const c of list.split(",")) add(c);
+    else if (Array.isArray(list)) for (const c of list) add(c);
+  }
   return out;
 }
 

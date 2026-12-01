@@ -221,7 +221,8 @@ const slackBridgeCall: Capability = {
     "(앱이 permissions.tools 에 slack_bridge_call 을 선언하고 · 부르는 사람이 동의했어야 한다 — 다리 작업 안에서는 작업 돌기 신원 그대로). " +
     "메서드는 가리지 않는다 — 봇 권한(슬랙 앱의 scope, 관리자가 정한다) 안의 슬랙 메서드는 다 부른다(chat.update · conversations.history · users.list · chat.scheduleMessage · views.publish · files.* …). " +
     `봇 토큰을 거두거나 바꾸는 ${BRIDGE_CALL_BLOCKED.join(" · ")} 만 막는다. 권한이 없는 메서드는 슬랙이 missing_scope 로 거절한다(ok:false). ` +
-    "다리에 채널을 골라 두었으면 채널을 가리키는 칸(channel · channel_id · channels)은 그 채널과 DM(D… · 사람 id)으로만 나간다. " +
+    "다리에 채널을 골라 두었으면 채널을 가리키는 칸(channel · channel_id · channels · channel_ids)은 그 채널과 DM(D… · 사람 id)으로만 나간다. " +
+    "form 으로 가는 메서드의 목록 값은 슬랙 문서대로 넘긴다(쉼표 글을 받는 칸은 \"C1,C2\" 처럼 — 배열은 JSON 글로 간다). " +
     `다리마다 분당 ${BRIDGE_CALLS_PER_MIN}회. 답: { ok, method, status, error, response } — 슬랙 응답은 response 안에 그대로 있다(예 conversations.replies 의 글은 response.messages). ` +
     "슬랙의 실패는 던지지 않고 ok:false · error 로 돌려준다(HTTP 200) — ok 를 꼭 확인한다. 응답이 2MB 를 넘으면 ok:false(limit · cursor 로 나눠 받는다). " +
     "호출마다 메서드 · 채널 · ts · 결과를 기록한다(보낸 글은 남기지 않는다).",
