@@ -1,0 +1,93 @@
+// 에이전트 기록(#5827)의 능력 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(MCP)와 REST.
+//  정의(이름 · 설명 · 입력 · 경로)는 record-spec.ts, 구현은 v6/record(행위 하나 = 호출 하나 = 트랜잭션 하나), 신원 판정은 record-identity.ts.
+//  이 파일은 그 셋을 능력 꼴로 잇기만 한다.
+//   · MCP — 사람이 화면에서만 쓰는 것(face 'human')은 싣지 않는다. 정의에 없는 입력은 거절한다(strictInput).
+//   · REST — 같은 구현을 탄다. 사람의 화면에서 온 요청이 아니면 세션의 AI 가 부른 것과 같게 다룬다(판정 · 확정이 막힌다 — record-identity.ts).
+import type express from "express";
+import type { ZodTypeAny } from "zod";
+import type { Capability, CapabilityCtx, RestMount } from "./types.js";
+import type { LivelyUser } from "../context.js";
+import { HttpError } from "./rest-util.js";
+import { RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
+import { recordCtxOf } from "./record-identity.js";
+import { call, allowInputs } from "../v6/record/index.js";
+
+type Kind = "number" | "boolean" | "string" | "array" | "object";
+/** zod 타입 → REST 가 글자로 받은 값을 무엇으로 읽을지(선택 · 설명 래핑은 벗긴다). */
+function kindOf(zt: ZodTypeAny): Kind {
+  let def = (zt as { _def?: { typeName?: string; innerType?: ZodTypeAny } })._def;
+  while (def && (def.typeName === "ZodOptional" || def.typeName === "ZodNullable" || def.typeName === "ZodDefault") && def.innerType) {
+    def = (def.innerType as { _def?: { typeName?: string; innerType?: ZodTypeAny } })._def;
+  }
+  switch (def?.typeName) {
+    case "ZodNumber": return "number";
+    case "ZodBoolean": return "boolean";
+    case "ZodArray": return "array";
+    case "ZodObject": return "object";
+    default: return "string";
+  }
+}
+
+function coerce(kind: Kind, v: unknown, name: string): unknown {
+  if (kind === "number") {
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n)) throw new HttpError(400, `${name} 은(는) 수 형식이어야 합니다`);
+    return n;
+  }
+  if (kind === "boolean") {
+    if (v === true || v === "true" || v === "1") return true;
+    if (v === false || v === "false" || v === "0") return false;
+    throw new HttpError(400, `${name} 은(는) true · false 형식이어야 합니다`);
+  }
+  if (kind === "array" && !Array.isArray(v)) throw new HttpError(400, `${name} 은(는) 목록 형식이어야 합니다`);
+  if (kind === "object" && (typeof v !== "object" || Array.isArray(v))) throw new HttpError(400, `${name} 은(는) 객체 형식이어야 합니다`);
+  if (kind === "string" && typeof v !== "string") return String(v);
+  return v;
+}
+
+/** REST 요청 → 입력. 경로의 이름은 입력 이름과 같다(record-spec.ts). 정의에 없는 이름은 거절한다 — MCP 의 strictInput 과 같은 판정. */
+function restParse(spec: RecordToolSpec): RestMount["parse"] {
+  const keys = Object.keys(spec.input);
+  const kinds = new Map(keys.map((k) => [k, kindOf(spec.input[k])]));
+  const fromBody = spec.rest?.method === "POST";
+  return (req: express.Request) => {
+    const bag: Record<string, unknown> = { ...((fromBody ? req.body : req.query) ?? {}), ...(req.params ?? {}) };
+    const unknown = Object.keys(bag).filter((k) => !kinds.has(k));
+    if (unknown.length) throw new HttpError(400, `모르는 입력: ${unknown.join(", ")} — ${spec.name} 이(가) 받는 입력 형식: ${keys.join(", ")}`);
+    const out: Record<string, unknown> = {};
+    for (const k of keys) {
+      const v = bag[k];
+      if (v === undefined || v === null || v === "") continue;
+      out[k] = coerce(kinds.get(k) as Kind, v, k);
+    }
+    return out;
+  };
+}
+
+function capOf(spec: RecordToolSpec): Capability {
+  //  구현이 받는 입력의 이름을 정의에서 채운다 — 서버 안에서 직접 부르는 길(정기 작업 · 시험)도 같은 거절을 탄다.
+  allowInputs(spec.tool, Object.keys(spec.input));
+  return {
+    name: spec.name,
+    title: spec.title,
+    description: spec.description,
+    scope: "memory",
+    mutates: spec.kind === "write",
+    input: spec.input,
+    strictInput: true,
+    expose: {
+      mcp: spec.face === "mcp",
+      rest: spec.rest ? [{ method: spec.rest.method, paths: [spec.rest.path], parse: restParse(spec) }] : false,
+    },
+    handler: Object.keys(spec.input).length
+      ? async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => call(
+        spec.tool,
+        await recordCtxOf(user, ctx, { askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final" }),
+        input ?? {},
+      )
+      //  입력이 없는 도구(agent_list) — 입력을 읽지 않는 핸들러를 따로 둔다(빈 스키마의 도구가 입력을 쓰면 mcp-input-schema.test 의 R1 이 «전 필드가 버려진다» 로 읽는다).
+      : async (_input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => call(spec.tool, await recordCtxOf(user, ctx), {}),
+  };
+}
+
+export const recordCapabilities: Capability[] = RECORD_TOOL_SPECS.map(capOf);

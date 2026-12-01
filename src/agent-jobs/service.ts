@@ -30,6 +30,7 @@
 //
 //  ⚠ 청/녹 두 슬롯이 같은 작업을 볼 수 있다 — 상태 전이는 전부 store 의 «지금 상태가 이것일 때만» 쓰기로 한 번만 넘어간다.
 import { HttpError } from "../http-error.js";
+import { ceilingWithout } from "../v6/record/denied-tools.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { resolveAgentJobPolicy, type AgentJobPolicy } from "../org/policies/agent-job-policy.js";
@@ -85,6 +86,9 @@ export interface AgentJobDeps {
   /** 작업별 라이블리 도구 허용 목록(작업 행 tool_allowlist — 앱 AI 실행이 접수 때 부른 사람의 판의 ai.tools 로 적는다). null = 좁히지 않음.
    *  판이 뜰 때 작업 토큰의 도구 상한으로 싣는다. 던지면 그 작업은 돌지 않는다(앱 동의 전체로 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
   jobToolAllowlist(job: AgentJobRow): Promise<string[] | null>;
+  /** #5827 결정권의 강제 — 그 작업의 앱에 묶인 에이전트에게 «금지» 인 결정 유형에 묶인 도구 이름(v6/record/denied-tools). 에이전트가 아닌 앱 · 묶인 도구가 없으면 빈 목록.
+   *  판이 뜰 때 도구 상한에서 뺀다. 던지면 그 작업은 돌지 않는다(금지 도구를 모른 채 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
+  jobDeniedTools(job: AgentJobRow): Promise<string[]>;
   /** 하네스 생각 깊이(작업 행 effort — 앱 AI 실행이 접수 때 받은 값). null = 하네스 기본. 판이 하네스 인자(`--effort`)로 싣는다.
    *  던지면 그 작업은 돌지 않는다(받은 깊이를 모른 채 기본 깊이로 띄우지 않는다). 필수다 — 배선이 빠지면 그 작업들이 말없이 기본 깊이로 돈다. */
   jobEffort(job: AgentJobRow): Promise<Effort | null>;
@@ -405,7 +409,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let toolCeiling: string[] | null = null;
   //  도구 상한(작업별 허용 목록)을 먼저 읽는다 — 못 읽으면 토큰을 굽지 않는다(앱 동의 전체로 띄우지 않는다 · 아래 «신원을 못 만들었다» 와 같은 길).
   try {
-    toolCeiling = await d.jobToolAllowlist(booted);
+    //  #5827 — 그 에이전트에게 금지된 결정 유형의 도구는 이 실행의 신원에서 뺀다. 상한이 없는 작업은 «빼고 남은 것» 을 적을 수 없어 돌리지 않는다(ceilingWithout 이 던진다).
+    toolCeiling = ceilingWithout(await d.jobToolAllowlist(booted), await d.jobDeniedTools(booted));
     t = await d.mintMcpToken(booted, { toolCeiling });
   } catch (e) { why = String((e as Error)?.message ?? e); }
   if (!t) {

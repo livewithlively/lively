@@ -69,6 +69,12 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "team_create", "team_update", "team_delete", "team_set_members",
     //  수집 설정 조회 — 종전 scope(context)만 가진 사람도 보던 것이라 «맥락» 보기로 둔다(«수집 · 증류» 로 올리면 그 사람이 잃는다).
     "member_ai_connectors",
+    //  에이전트 기록(#5827) — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토. 팀이 쌓는 내용이다(판정 · 확정이 사람의 화면에서만 되는 것은 권한이 아니라 표면 판정이다 — record-identity.ts).
+    "agent_brief", "record_due", "goal_get", "metric_get", "decision_get", "decision_list", "belief_find", "belief_get", "change_get", "review_get",
+    "record_resolve", "agent_list", "decision_record", "decision_update", "outcome_record", "belief_evidence_add", "belief_evidence_mark", "question_raise",
+    "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
+    "boundary_propose", "agent_define", "change_withdraw", "change_review", "record_inbox", "agent_overview", "review_confirm", "assessment_add",
+    "question_answer", "metric_def_audit",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [
