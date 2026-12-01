@@ -8,7 +8,8 @@
 //
 //  엣지 표(spec-1782 T): T1 같은 다리 id 를 두 워크스페이스가 써도 연결이 각자 하나 · T2 같은 event_id 가 둘에 와도 작업이 각자 하나(열쇠도 워크스페이스마다)
 //   · T3 작업 · 열쇠 · 상태가 제 워크스페이스에만, primary 에는 없다 · T4 앱 호출은 제 워크스페이스의 다리 설정으로(남의 다리 채널로는 못 부른다)
-//   · T5 한쪽 다리를 지워도 다른 쪽은 산다 · T6 한 워크스페이스의 맞추기가 오래 안 온 다른 워크스페이스(매니지드의 멈춘 워크스페이스)의 연결을 내리지 않는다.
+//   · T5 한쪽 다리를 지워도 다른 쪽은 산다 · T6 한 워크스페이스의 맞추기가 오래 안 온 다른 워크스페이스(매니지드의 멈춘 워크스페이스)의 연결을 내리지 않는다
+//   · T7 앱 호출의 분당 상한은 워크스페이스마다(같은 다리 id 가 서로의 상한을 깎지 않는다).
 import pg from "pg";
 import http from "node:http";
 import { execFileSync } from "node:child_process";
@@ -230,6 +231,16 @@ try {
   await until(async () => (await jobsIn(TA)).length === beforeA + 1, 4000, "멈춘 A 의 이벤트");
   chk("T6' 맞추기가 오지 않는 동안에도 A 에 온 슬랙 글은 A 의 작업이 된다", true);
   clockSkew = 0;
+
+  // ── T7 앱 호출의 분당 상한은 워크스페이스마다 — A 가 같은 이름(ops)의 다리로 상한을 다 써도 B 는 부른다(앱 자격 PR 격리 리뷰) ──
+  const srvA = { userId: "alice", email: "", scopes: ["memory"], projects: ["*"], appId: "policy", appServer: true, appAddress: "pub" };
+  let usedA = 0, hitA = null;
+  for (let i = 0; i < 125 && !hitA; i++) {
+    try { await inT(TA, () => cap("slack_bridge_call").handler({ bridge: "ops", method: "chat.getPermalink", args: { channel: CH[TA.id], message_ts: "1.1" } }, srvA)); usedA++; }
+    catch (e) { hitA = e; }
+  }
+  const bOk = await inT(TB, () => errOf(cap("slack_bridge_call").handler({ bridge: "ops", method: "chat.getPermalink", args: { channel: CH[TB.id], message_ts: "1.1" } }, srv)));
+  chk("T7 A 가 다리 분당 상한(120)에 걸려도 같은 이름의 B 다리는 부른다", hitA?.status === 429 && usedA === 120 && bOk === null, `${usedA} ${hitA?.status} ${bOk?.status} ${bOk?.message ?? ""}`);
 } catch (e) {
   fail++;
   console.error("FAIL (예외)", e);

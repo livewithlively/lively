@@ -575,3 +575,15 @@ test("E33 Slack Connect — 고친 · 지운 글은 안쪽 글의 팀으로 가�
   const mine = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "U1", user_team: "T1", text: "x", ts: "13.3" } });
   assert.equal(envelopeVerdict(mine, ANY(), BOT).forward, true, "같은 팀은 그대로");
 });
+
+// ── 앱 자격 PR 격리 리뷰에서 함께 고친 것 ──
+test("N11 이어 쓴 다른 사람의 개인 칸 — 다리의 app_id 는 못 바꾼다 · 끄기 · 채널은 된다 · 토큰 칸을 다시 적으면 된다", () => {
+  const mine = normalizeBridgeInput({ ...base, app_token: { owner: "member:alice", kind: "k" }, bot_token: { owner: "member:alice", kind: "b" } }, null, "alice");
+  const prev = { ...mine, status: {}, created_at: null, updated_at: null, updated_by: "alice" } as BridgeRow;
+  throws400(() => normalizeBridgeInput({ id: "ops", app_id: "bossapp" }, prev, "boss"), /개인 금고/);
+  assert.equal(normalizeBridgeInput({ id: "ops", enabled: false }, prev, "boss").enabled, false, "끄기는 된다");
+  assert.deepEqual(normalizeBridgeInput({ id: "ops", channels: ["C0TESTCH01"] }, prev, "boss").channels, ["C0TESTCH01"], "채널은 된다");
+  assert.equal(normalizeBridgeInput({ id: "ops", app_id: "aliceapp" }, prev, "alice").app_id, "aliceapp", "본인은 된다");
+  const re = normalizeBridgeInput({ id: "ops", app_id: "bossapp", app_token: "slack_bridge_app:ops", bot_token: "slack_bridge_bot:ops" }, prev, "boss");
+  assert.equal(re.app_id, "bossapp", "조직 금고로 다시 적으면 된다");
+});

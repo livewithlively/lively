@@ -32,6 +32,7 @@ import { initWorkspaceRegistry } from "./schema/workspace-registry.js";
 import { initAppRegistry } from "./schema/apps.js";
 import { initMemberAiConnector } from "./schema/member-ai-connector.js";
 import { initSlackBridge } from "./schema/slack-bridge.js";
+import { initAppCredential } from "./schema/app-credential.js";
 import { initSessionAsk } from "./schema/session-ask.js";
 
 export async function initOrgSchema(): Promise<void> {
@@ -71,5 +72,6 @@ export async function initOrgSchema(): Promise<void> {
   await initMemberAiConnector(itemsPool);          // #4213 T6: member_ai_connector(+scan) — 구성원 AI 계정(Claude)에 연결된 앱 기록 — 맨 끝(신규 조각 규약)
   await initSlackBridge(itemsPool);                // #1782: org_slack_bridge(+event·call) — 슬랙 소켓 모드 → 앱 작업 다리 · 금고 봇 토큰 호출 기록 — 맨 끝(신규 조각 규약)
   await initSessionAsk(itemsPool);                 // #5713: org_session_ask(세션의 AI 가 사람에게 건 요청 — 값 입력 · 고르기 · 파일 올리기) — 맨 끝(신규 조각 규약)
+  await initAppCredential(itemsPool);              // 앱 자격: org_app_credential(+call) — 관리자가 금고 칸을 한 앱의 서버에 빌려준다(정한 호스트로만) · 호출 기록 — 맨 끝(신규 조각 규약)
   // (org_memory/org_content → knowledge_unit 1회복사 폐기 2026-06-24 — 원본 DROP, 복사 완료·v6 컷오버.)
 }
