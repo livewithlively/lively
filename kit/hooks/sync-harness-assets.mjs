@@ -16,7 +16,8 @@
 //  머신에 한 벌이라 세션의 워크스페이스만 받으면, 다른 워크스페이스 세션을 켤 때마다 서로의 자산을 회수했다(받은 목록이 하네스로만
 //  나뉘어 있어서). 그래서 세션 워크스페이스를 먼저, 이어 내가 속한 나머지 워크스페이스를 차례로 받고, 받은 목록 항목에 주인 워크스페이스
 //  (ws)를 적어 둔다. 회수는 그 주인 워크스페이스의 목록을 받았는데 빠졌을 때, 또는 내가 그 워크스페이스에서 빠졌을 때만 한다.
-//  같은 id 가 두 워크스페이스에 있으면 먼저 받은 쪽(세션 워크스페이스)이 그 자리를 갖는다. 남의 워크스페이스 자산은 게이트웨이가
+//  같은 id 가 두 워크스페이스에 있으면 먼저 받은 쪽(세션 워크스페이스)이 그 자리를 갖는다(지금 그 자리를 가진 워크스페이스의 목록을
+//  못 받은 받기에서는 그대로 둔다). 남의 워크스페이스 자산은 게이트웨이가
 //  명부로 막는다(x-lively-workspace + 멤버 게이트). 훅(run-custom)은 세션 워크스페이스 것만 돈다.
 //
 // **회수 정책(설계): fail-OPEN(last-known-good).** 훅(run-custom)은 control 이라 fail-CLOSED(게이트웨이 미도달→무실행)지만,
@@ -605,9 +606,14 @@ async function main() {
   if (sessionAssets === null) return; // fetch 실패/타임아웃 → fail-OPEN(현상 유지, prune 안 함)
   // 세션 자산을 받은 그 헤더로 게이트웨이가 판정한 값이 정본이다 — env 는 그 응답을 못 받았을 때의 추정일 뿐이다.
   const SESSION_WS = mine.current || wsSlug(process.env.LVLY_TENANT_SLUG) || PRIMARY_WS;
-  // 세션 맵으로만 소속이 정해지는 세션(세션 id 만 있고 slug env 없음)에서 current 를 못 받으면 라벨이 추정일 뿐이다 —
-  //  그 추정으로 회수하면 엉뚱한 워크스페이스 몫을 지운다. 이번엔 쓰기만 하고 회수는 다음 받기로 미룬다.
-  const labelGuessed = !mine.current && !wsSlug(process.env.LVLY_TENANT_SLUG) && !!SCOPE_HDRS["x-lively-session"];
+  // current 를 못 받았고 slug env 도 없으면 세션 목록이 어느 워크스페이스 것인지 모른다 — 세션 id 가 있으면 세션 맵이, 없어도
+  //  매니지드면 주소(테넌트)가 워크스페이스를 정하므로 primary 라는 보장이 없다(매니지드의 이 조회는 CP 를 거친다 — CP 가 느리거나
+  //  죽으면 실패한다). 그래서 세션 목록은 자리를 갖고 갱신하되 이미 적힌 주인은 바꾸지 않는다(아래 guessedSession) — 추정 라벨로
+  //  자리를 가리면 세션 몫 갱신이 멈춘다(매니지드에서 CP 가 실패하는 동안 실측).
+  const sessionWsUnknown = !mine.current && !wsSlug(process.env.LVLY_TENANT_SLUG);
+  // 회수까지 미루는 것은 세션 맵으로만 소속이 정해지는 세션(세션 id 만 있음)이다 — 그 추정으로 회수하면 엉뚱한 워크스페이스 몫을 지운다.
+  //  세션 id 도 없으면 registry·single 은 primary 가 확실하고, 매니지드는 적힌 주인(테넌트)의 목록을 못 받은 것으로 보여 보류(held)된다.
+  const labelGuessed = sessionWsUnknown && !!SCOPE_HDRS["x-lively-session"];
   const memberWs = mine.slugs;
   const otherWs = memberWs ? [...new Set(memberWs)].filter((ws) => ws !== SESSION_WS) : [];
   const otherAssets = await Promise.all(otherWs.map((ws) => fetchAssets({ "x-lively-workspace": ws }, left())));
@@ -629,6 +635,10 @@ async function main() {
   // 회수 보류 — held 에 더해, 라벨이 추정이면 이번엔 회수하지 않는다(쓰기·갱신은 그대로 한다). 짝훅 자산은 라벨로 주인을 가릴 수
   //  없으므로 세션 목록에 있을 때만 산다(그 경우는 아래 desiredBy 갈래가 유지한다).
   const keep = (e) => held(e) || (labelGuessed && !e?.paired);
+  // 종전 항목(ws 없음)의 주인은 사실 모른다 — 마지막 세션의 워크스페이스 몫이다. 이번에 목록을 못 받은 워크스페이스가 하나라도
+  //  있으면 그쪽 몫일 수 있으므로, 이번 받기의 어느 목록도 가져가지 않은 종전 항목은 회수하지 않는다(모든 목록을 받은 받기에서 정리된다).
+  const allFetched = memberWs !== null && plans.every((p) => p.assets !== null);
+  const legacyHeld = (e) => !allFetched && !(e && typeof e.ws === "string" && e.ws);
   const next = {};
   let changed = false;
   const desiredBy = new Map(); // id → { ws, paired } 이번에 그 자리를 가진 워크스페이스
@@ -637,11 +647,15 @@ async function main() {
     if (relative(a, b) === "") return true;
     try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return false; }
   };
+  // 받은 목록 항목의 file 이 **지금 하네스 홈에서** 그 종류·id 가 놓이는 자리인가. 받은 목록은 HOME 에 하나라, 한 OS 계정을
+  //  여러 Claude 프로필(CLAUDE_CONFIG_DIR)이 같이 쓰면 — 비격리 중앙 박스의 구성원별 프로필(#346)이 기본값이다 — 항목이 다른
+  //  프로필의 자리를 가리킬 수 있다. 그 파일은 그 프로필의 사본이다(지우면 그 구성원 세션의 스킬이 사라진다).
+  const placedHere = (e, id) => { const p = e?.kind ? placement(e.kind, id) : null; return !!p && sameFile(p.file, e.file); };
 
   for (const { ws: planWs, assets } of plans) {
     if (assets === null) continue;
-    // 라벨이 추정이면 세션 목록이 실제로 어느 워크스페이스 것인지 모른다 — 세션 몫은 자리를 갖고 갱신하되, 이미 적힌 주인은 바꾸지 않는다.
-    const guessedSession = labelGuessed && planWs === SESSION_WS;
+    // 세션 목록이 실제로 어느 워크스페이스 것인지 모르면 — 세션 몫은 자리를 갖고 갱신하되, 이미 적힌 주인은 바꾸지 않는다.
+    const guessedSession = sessionWsUnknown && planWs === SESSION_WS;
     for (const a of assets) {
       const id = String(a?.id || "").trim().toLowerCase();
       if (!SLUG.test(id)) continue;
@@ -655,7 +669,8 @@ async function main() {
       if (res.ok) {
         next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true } : {}) }; if (res.changed) changed = true;
         // 같은 id 라도 워크스페이스마다 종류가 다를 수 있다(skill ↔ command) — 자리가 바뀌면 옛 자리의 사본을 거둔다.
-        if (prev[id]?.file && !sameFile(prev[id].file, res.entry.file)) { removeAsset(prev[id]); changed = true; }
+        //  단 옛 자리가 이 하네스 홈의 것일 때만이다(placedHere) — 다른 프로필의 사본은 종류 전환이 아니다.
+        if (prev[id]?.file && !sameFile(prev[id].file, res.entry.file) && placedHere(prev[id], id)) { removeAsset(prev[id]); changed = true; }
       }
       else if (res.collision) process.stderr.write(`[lively] 자산 '${id}' — 동명의 로컬 파일이 이미 있어 배포 생략(멤버 자산 보존)\n`);
       // res.ok=false(미지원 codex·심링크·충돌·일시 write 실패): next 에 안 넣지만 desiredBy 에 있어 prune 안 됨(멤버 파일 보존·다음 세션 재시도).
@@ -667,7 +682,7 @@ async function main() {
     const e = prev[id];
     // desired 지만 이번에 (재)작성 안 됨(일시 실패 등) → 소유권 유지 위해 이전 매니페스트 엔트리 보존(파일 prune 방지).
     if (desiredBy.has(id)) { const d = desiredBy.get(id); const { paired: _p, ...rest } = e; next[id] = { ...rest, ws: d.ws, ...(d.paired ? { paired: true } : {}) }; continue; }
-    if (keep(e)) { next[id] = e; continue; }
+    if (keep(e) || legacyHeld(e)) { next[id] = e; continue; }
     // prune — 주인 워크스페이스가 더는 원치 않거나(회수/비활성/타깃 제외) 내가 그 워크스페이스에서 빠졌다. fetch 성공했을 때만 도달(fail-OPEN).
     removeAsset(e); changed = true;
   }

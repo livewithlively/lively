@@ -3,7 +3,8 @@
 //  받기 스크립트를 설치 자리(~/.lively/hooks)에 놓고 자식 프로세스로 **실제로 돌려** 디스크·받은 목록·스텁 요청을 본다.
 //  샌드박스 HOME(LIVELY_HOME) + 127.0.0.1 스텁 게이트웨이 — 실 홈·네트워크 무접촉.
 //  실행: node scripts/run-tests.mjs sync-harness-assets-workspaces
-//  W1~W13 은 사양 행위 1~13 에 하나씩 대응한다.
+//  W1~W13 은 사양 행위 1~13 에 하나씩 대응한다. W23~W29 는 메인테이너 리뷰에서 더했다 — 한 HOME 을 여러 Claude 프로필이 같이 쓰는 박스 ·
+//  종전 형식 항목 · 매니지드에서 판정값을 못 받은 받기 · 변이 실험에서 살아남은 분기(멤버 파일 보존 · 목록 배열 없음 · 자리 다른 해시 같음).
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -51,7 +52,8 @@ const server = createServer((req, res) => {
   }
   if (req.method === "GET" && req.url.split("?")[0] === "/api/ui/me/workspaces") {
     if (WS_STATUS !== 200) { res.writeHead(WS_STATUS).end(); return; }
-    json(200, { ...(WS || { mode: "single", workspaces: [] }), current: wsHdr ? String(wsHdr) : (sessHdr && SESS_WS) || PRIMARY });
+    // WS.current 가 있으면 그 값(매니지드 — 주소가 정한 테넌트), 없으면 헤더로 판정한 값.
+    json(200, { ...(WS || { mode: "single", workspaces: [] }), current: WS?.current ?? (wsHdr ? String(wsHdr) : (sessHdr && SESS_WS) || PRIMARY) });
     return;
   }
   json(200, req.url.includes("harness-local-pref") ? { disabled: [] } : {});
@@ -80,16 +82,19 @@ function freshHome() {
 let sessSeq = 0;
 // ⚠ spawnSync 금지 — 스텁이 이 프로세스 안에서 돌아 동기 대기 중엔 응답을 못 한다.
 //  sessionWs=null 이면 primary 세션(LVLY_TENANT_SLUG 를 지운다). 실행 전 요청 기록을 비워 그 실행 몫만 남긴다.
-function sync(sessionWs) {
+//  claudeDir — 이 실행의 Claude 프로필(CLAUDE_CONFIG_DIR). 기본은 HOME/.claude. 받은 목록은 HOME 에 하나라 프로필이 달라도 같이 쓴다.
+//  plainTerminal — 사람이 연 일반 터미널 흉내(LIVELY_SESSION_ID 없음 → 세션 헤더 없음).
+function sync(sessionWs, { claudeDir = join(HOME, ".claude"), plainTerminal = false } = {}) {
   hits.length = 0;
   const env = {
     ...process.env, ...offlineLivelyEnv(),
-    LIVELY_HOME: HOME, HOME, USERPROFILE: HOME, CLAUDE_CONFIG_DIR: join(HOME, ".claude"),
+    LIVELY_HOME: HOME, HOME, USERPROFILE: HOME, CLAUDE_CONFIG_DIR: claudeDir,
     LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", CLAUDECODE: "",
     LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: `sess-ws-test-${++sessSeq}`,
   };
   delete env.LVLY_TENANT_SLUG;
   if (sessionWs) env.LVLY_TENANT_SLUG = sessionWs;
+  if (plainTerminal) delete env.LIVELY_SESSION_ID;
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [join(LV, "hooks", "sync-harness-assets.mjs"), "--harness", "claude", "--preload"], { env, stdio: ["ignore", "pipe", "pipe"] });
     let err = "";
@@ -371,6 +376,113 @@ try {
     WS_STATUS = 500;
     await sync(null);
     eq("W22 세션 목록의 짝훅 자산 유지 · 주인 team-a", [onDisk("guard22")[0], claudeList().guard22?.ws, claudeList().guard22?.paired], [true, "team-a", true]);
+  }
+
+  // W23~W25 — 한 HOME(받은 목록 하나)을 여러 Claude 프로필(CLAUDE_CONFIG_DIR)이 같이 쓰는 박스. 비격리 중앙 박스는 구성원마다
+  //  ~/.lively/profiles/<slug>/claude 를 쓰는 것이 기본이다(#346). 한 프로필의 받기가 다른 프로필의 사본을 지우면 안 된다.
+  const profileDir = (n) => join(HOME, ".lively", "profiles", n, "claude");
+  const profSkill = (n, id) => join(profileDir(n), "skills", id, "SKILL.md");
+  // W23 — 같은 자산·같은 종류를 두 프로필이 번갈아 받아도 두 프로필의 사본이 모두 남는다.
+  {
+    freshHome();
+    WS = registry(PRIMARY, "team-a");
+    ASSETS = { [PRIMARY]: [skill("pf23")], "team-a": [skill("h23")] };
+    const both = () => ["a", "b"].flatMap((n) => ["pf23", "h23"].map((id) => existsSync(profSkill(n, id))));
+    await sync(null, { claudeDir: profileDir("a") });
+    const afterA = both();
+    await sync(null, { claudeDir: profileDir("b") });
+    const afterB = both();
+    await sync(null, { claudeDir: profileDir("a") });
+    eq("W23 배선 — A 받기 뒤 A 프로필에만 두 스킬", afterA, [true, true, false, false]);
+    eq("W23 B 받기 뒤 A 사본 유지 · B 사본 생김", afterB, [true, true, true, true]);
+    eq("W23 A 다시 받기 뒤에도 두 프로필 사본 유지", both(), [true, true, true, true]);
+    // 이어서 내용이 바뀌면 — 받은 목록이 A 자리를 가리킨 채라도 B 의 사본도 새 본문으로 덮인다(해시가 같아도 자리가 다르면 다시 쓴다).
+    ASSETS[PRIMARY] = [skill("pf23", "# pf23\n새 본문")];
+    await sync(null, { claudeDir: profileDir("a") });
+    await sync(null, { claudeDir: profileDir("b") });
+    const readProf = (n, id) => { try { return readFileSync(profSkill(n, id), "utf8"); } catch { return ""; } };
+    eq("W23 내용이 바뀌면 두 프로필 사본 모두 새 본문", [readProf("a", "pf23").includes("새 본문"), readProf("b", "pf23").includes("새 본문")], [true, true]);
+  }
+  // W24 — 받은 목록이 프로필 A 의 skill 자리를 가리킨 채 프로필 B 에서 그 id 가 command 로 바뀌어도 A 의 사본은 그대로다.
+  {
+    freshHome();
+    WS = registry(PRIMARY);
+    ASSETS = { [PRIMARY]: [skill("kv24")] };
+    await sync(null, { claudeDir: profileDir("a") });
+    const had = existsSync(profSkill("a", "kv24"));
+    ASSETS = { [PRIMARY]: [{ ...skill("kv24"), kind: "command" }] };
+    await sync(null, { claudeDir: profileDir("b") });
+    const cmdB = join(profileDir("b"), "commands", "kv24.md");
+    eq("W24 배선 — A 받기 뒤 A 프로필에 skill 사본", had, true);
+    eq("W24 B 에 command · A 의 skill 사본 유지 · 받은 목록은 B 의 command", [existsSync(cmdB), existsSync(profSkill("a", "kv24")), claudeList().kv24?.file === cmdB], [true, true, true]);
+  }
+  // W25 — 종류(kind)가 빠진 항목은 이 홈의 옛 자리를 알 수 없다 — 그 항목이 가리키는 다른 자리의 파일을 지우지 않는다.
+  {
+    freshHome();
+    WS = registry(PRIMARY);
+    const other = profSkill("a", "nk25");
+    mkdirSync(dirname(other), { recursive: true });
+    writeFileSync(other, "---\nname: nk25\n---\n\n본문\n");
+    writeFileSync(MANIFEST, JSON.stringify({ claude: { nk25: { hash: "old", file: other } } }, null, 2));
+    ASSETS = { [PRIMARY]: [skill("nk25")] };
+    await sync(null);
+    eq("W25 다른 자리 파일 유지 · 이 홈에 사본 · 받은 목록은 이 홈", [existsSync(other), onDisk("nk25")[0], claudeList().nk25?.file === skillFile("nk25")], [true, true, true]);
+  }
+
+  // W26 — 종전 형식(ws 없음) 받은 목록으로 처음 받을 때 목록을 못 받은 워크스페이스가 있으면, 어느 목록에도 없는 종전 항목은 회수하지 않는다
+  //  (못 받은 워크스페이스의 몫일 수 있다). 세션 목록에 있는 종전 항목은 세션 판으로 갱신하고 세션 워크스페이스를 주인으로 적는다.
+  {
+    freshHome();
+    WS = registry(PRIMARY, "team-a");
+    const legacy = (id, body) => { const f = skillFile(id); mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, `---\nname: ${id}\n---\n\n${body}\n`); return { kind: "skill", hash: "old", file: f }; };
+    writeFileSync(MANIFEST, JSON.stringify({ claude: { px26: legacy("px26", "옛 primary 본문"), ax26: legacy("ax26", "옛 team-a 본문") } }, null, 2));
+    ASSETS = { [PRIMARY]: [skill("px26")], "team-a": [skill("ax26", "# ax26\n새 team-a 본문")] };
+    ASSET_STATUS = { [PRIMARY]: 500 };
+    await sync("team-a");
+    const m = claudeList();
+    eq("W26 배선 — primary 목록 요청이 나감(500)", assetHits().some((h) => wsOf(h) === PRIMARY), true);
+    eq("W26 어느 목록에도 없는 종전 항목 유지 · 세션 목록의 종전 항목은 갱신·주인 team-a",
+      [onDisk("px26")[0], "px26" in m, readSkill("ax26").includes("새 team-a 본문"), m.ax26?.ws], [true, true, true, "team-a"]);
+  }
+  // W27 — 종류가 바뀐 새 자리(command)에 멤버 본인 파일이 있으면 덮지 않는다 — 옛 자리 사본과 받은 목록 항목도 그대로 둔다.
+  {
+    freshHome();
+    WS = registry(PRIMARY);
+    ASSETS = { [PRIMARY]: [skill("kc27")] };
+    await sync(null);
+    const cmd = join(HOME, ".claude", "commands", "kc27.md");
+    mkdirSync(dirname(cmd), { recursive: true });
+    writeFileSync(cmd, "내 커맨드\n");
+    ASSETS = { [PRIMARY]: [{ ...skill("kc27"), kind: "command" }] };
+    await sync(null);
+    eq("W27 멤버 커맨드 파일 보존 · 옛 skill 사본 유지 · 받은 목록은 skill 자리",
+      [readFileSync(cmd, "utf8"), onDisk("kc27")[0], claudeList().kc27?.file === skillFile("kc27")], ["내 커맨드\n", true, true]);
+  }
+  // W28 — 내 워크스페이스 목록 응답에 목록 배열이 없으면 소속을 모르는 것이다 — 다른 워크스페이스 자산을 «빠졌다» 로 회수하지 않는다.
+  {
+    freshHome();
+    WS = registry(PRIMARY, "team-a");
+    ASSETS = { [PRIMARY]: [skill("p28")], "team-a": [skill("h28")] };
+    await sync(null);
+    const had = onDisk("h28")[0];
+    WS = { mode: "registry" };
+    await sync(null);
+    eq("W28 배선 — 첫 실행에 h28 이 놓였고 둘째 실행은 다른 워크스페이스 요청 0", [had, otherAssetHits().length], [true, 0]);
+    eq("W28 h28 디스크·목록 유지", [onDisk("h28")[0], "h28" in claudeList()], [true, true]);
+  }
+  // W29 — 매니지드의 일반 터미널(세션 헤더 없음)에서 판정값(current)을 못 받아도 세션 몫은 갱신되고 적힌 주인(테넌트)은 그대로다.
+  //  (매니지드의 내 워크스페이스 목록은 CP 를 거쳐 오므로 CP 가 느리거나 죽으면 이 조회만 실패한다.)
+  {
+    freshHome();
+    WS = { mode: "managed", current: "tenant-x", workspaces: [{ slug: "tenant-y", state: "active" }] };
+    ASSETS = { [PRIMARY]: [skill("m29", "# m29\n첫 본문")] };
+    await sync(null, { plainTerminal: true });
+    const first = [readSkill("m29").includes("첫 본문"), claudeList().m29?.ws, hits.some((h) => h.session !== null), otherAssetHits().length];
+    WS_STATUS = 500;
+    ASSETS = { [PRIMARY]: [skill("m29", "# m29\n새 본문")] };
+    await sync(null, { plainTerminal: true });
+    eq("W29 배선 — 첫 실행은 테넌트 라벨 · 세션 헤더 없음 · 다른 워크스페이스 요청 0", first, [true, "tenant-x", false, 0]);
+    eq("W29 판정값을 못 받아도 새 본문 · 주인 tenant-x", [readSkill("m29").includes("새 본문"), claudeList().m29?.ws], [true, "tenant-x"]);
   }
 } finally {
   server.close();
