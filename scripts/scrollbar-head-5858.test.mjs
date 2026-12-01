@@ -143,16 +143,24 @@ var TM = (new Function(document.getElementById('tmsrc').textContent + '\\n;retur
     }
     var lines = []; for (var i = 0; i < 300; i++) lines.push('줄 ' + i);
     await new Promise(function (r) { b.t.write(lines.join('\\r\\n') + '\\r\\n', r); });
+    await sleep(60);
     var vp = host.querySelector('.xterm-viewport');
-    var scrolled = async function () { await sleep(80); vp.dispatchEvent(new Event('scroll')); await sleep(40); };   // 브라우저가 쏠 scroll 이벤트를 대신
-    await scrolled();
     var buf = function () { return b.t.buffer.active; };
+    //  뷰포트 맞춤은 그 자리에서 한다(고정 대기에 기대지 않는다). 브라우저에선 xterm 이 rAF 로 scrollTop 을 버퍼 자리로 맞추고, 그때 생기는
+    //   scroll 이벤트 하나를 «무시» 표지로 삼킨다. 헤드리스는 scroll 이벤트가 안 오고 그 rAF(대역)도 늦을 수 있다 — 종전 판은 80ms 기다린 뒤
+    //   scroll 을 쏘았는데, 맞추기 전에 쏜 판이 있었고 xterm 이 옛 scrollTop(맨 아래)을 진짜로 알아 버퍼를 도로 끌어내렸다
+    //   (CI 실측 2026-12-01 #1862 머지 큐 run 46591477405: y1 282 = base · st1 4230 — 로컬 동시 8 × 24 회에서 1 회 재현).
+    //   그래서 xterm 의 즉시 맞춤(syncScrollArea(true) → _innerRefresh)을 부르고, 브라우저가 쏠 scroll 을 곧바로 대신 쏜다. 아래는 await 없이 이어진다.
+    var sync = function () { b.t._core.viewport.syncScrollArea(true); vp.dispatchEvent(new Event('scroll')); };
+    sync();
     R.scroll = { base: buf().baseY, y0: buf().viewportY, room: vp.scrollHeight - vp.clientHeight };
-    b.t.scrollLines(-20); await scrolled();
-    R.scroll.y1 = buf().viewportY; R.scroll.st1 = vp.scrollTop;
+    b.t.scrollLines(-20);
+    R.scroll.y1 = buf().viewportY;   // 버퍼는 곧바로 옮긴다
+    sync();
+    R.scroll.y1b = buf().viewportY; R.scroll.st1 = vp.scrollTop;   // 뷰포트를 맞춘 뒤에도 그 자리다
     host.querySelector('.xterm-screen').dispatchEvent(new WheelEvent('wheel', { deltaY: -400, deltaMode: 0, bubbles: true, cancelable: true }));
     R.scroll.st2 = vp.scrollTop;   // 휠이 막대 없는 뷰포트를 실제로 굴렸나(xterm 이 scrollTop 을 직접 민다)
-    await scrolled();
+    vp.dispatchEvent(new Event('scroll'));   // 브라우저가 쏠 scroll — 버퍼가 뷰포트를 따라간다
     R.scroll.y2 = buf().viewportY;
   } catch (e) { R.error = String(e && e.stack || e); }
   document.getElementById('out').textContent = JSON.stringify(R) + 'ENDRESULT';
@@ -169,7 +177,7 @@ var TM = (new Function(document.getElementById('tmsrc').textContent + '\\n;retur
       "T1 터미널 칸 수 — 막대 폭을 빼지 않고 칸 너비 전부로 낸다(종전보다 칸이 는다)", j({ missing: R.missing, fix, baseCols: base.cols }));
     check(fix.gap >= -0.5 && fix.gap < fix.cw, "T2 오른쪽 빈 띠 — 화면 오른쪽 끝과 칸 끝 사이가 글자 한 칸보다 좁다", j({ gap: fix.gap, cw: fix.cw, baseGap: base.gap }));
     check(fix.vpSW === "none" && fix.vpGutter === 0, "T3 막대 감춤 — .xterm-viewport 에 막대가 없고(scrollbar-width: none) 폭도 0", j({ sw: fix.vpSW, gutter: fix.vpGutter }));
-    check(scroll.base > 0 && scroll.room > 0 && scroll.y0 === scroll.base && scroll.y1 === scroll.base - 20 && scroll.st2 < scroll.st1 && scroll.y2 < scroll.y1,
+    check(scroll.base > 0 && scroll.room > 0 && scroll.y0 === scroll.base && scroll.y1 === scroll.base - 20 && scroll.y1b === scroll.y1 && scroll.st2 < scroll.st1 && scroll.y2 < scroll.y1b,
       "T4 굴리기는 그대로 — 막대 없는 뷰포트도 스크롤 칸이다 · scrollLines · 휠이 버퍼를 오르내린다", j(scroll));
     check(!R.t6.missing && R.t6.errs.length === 0 && R.t6.odd === "15",
       "T6 xterm 내부가 없거나 모양이 다른 값 — 던지지 않고 아무것도 안 바꾼다", j(R.t6));
