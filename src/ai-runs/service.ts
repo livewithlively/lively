@@ -88,6 +88,11 @@ export interface SubmitJobInput {
    *  필수다 — 접수하는 자리(첫 접수 · 이어받기 · 형식 재시도)가 하나라도 빠뜨리면 그 턴은 말없이 기본 깊이로 돈다(깊이를 견주는 앱의 비교가 거짓이 된다).
    */
   effort: Effort | null;
+  /**
+   * #5827 이 실행의 에이전트(agent.key) — agent_key 로 받은 실행(앱 · 지금 깨우기 · 리듬)이면 그 key, 아니면 null.
+   *  필수다 — 형식 재시도가 빠뜨리면 그 턴의 금지 도구가 앱 기준으로 빠지고 기록의 신원이 앱의 다른 에이전트로 갈린다.
+   */
+  recordAgent: string | null;
 }
 
 /**
@@ -99,7 +104,7 @@ export function agentJobOfRun(j: SubmitJobInput, o: { cwd: string; resumeConvers
     requester: j.requester, accountKind: j.accountKind, accountMember: j.accountMember, appId: j.appId, projectId: j.projectId, cwd: o.cwd,
     harness: "claude", model: j.model, label: j.label, prompt: j.prompt, resumeConversation: o.resumeConversation, resumeJobId: j.resumeJobId,
     timeoutSec: o.timeoutSec, bare: j.bare, homeless: j.homeless, sharedSeat: j.sharedSeat, appServerOwn: j.appServerOwn, appInstructions: j.appInstructions, mcpOnly: j.mcpOnly,
-    toolAllowlist: j.toolAllowlist, effort: j.effort,
+    toolAllowlist: j.toolAllowlist, effort: j.effort, recordAgent: j.recordAgent,
   };
 }
 
@@ -147,6 +152,15 @@ export interface AiRunDeps {
   /** 그 작업 행의 생각 깊이(agent-jobs/store.agentJobEffort) — 이어받기(안 주면) · 형식 재시도가 싣는다. 못 읽으면 던진다.
    *  필수다 — 배선이 빠지면 이어받은 턴 · 재시도 턴이 말없이 기본 깊이로 돈다. */
   jobEffort(jobId: number): Promise<Effort | null>;
+  /** #5827 그 작업 행의 에이전트(agent-jobs/store.agentJobRecordAgent) — 형식 재시도가 원래 작업의 것 그대로 싣는다. */
+  jobRecordAgent?(jobId: number): Promise<string | null>;
+  /**
+   * #5827 에이전트 실행을 짓는다(v6/record/agent-run.planAgentRun) — 지시 · 도구 · 리듬 · 실을 피드백. 거절은 HttpError(스위치 · 없는 에이전트 · 멈춤 · 다른 앱 · 없는 리듬).
+   *  base 는 늘 켜지는 기록 도구(capabilities/record-spec 의 세션 도구). 없으면(시험 · 옛 배선) agent_key 실행을 받지 않는다.
+   */
+  agentRun?(key: string, o: { appId: string; routine: string | null; trigger: AgentTrigger }): Promise<AgentRunPrep>;
+  /** 에이전트 실행이 접수된 뒤 — 실린 피드백에 그 실행 번호를 적는다(던지지 않는다). */
+  agentRunStarted?(prep: AgentRunPrep, runId: number): Promise<void>;
   /** 그 작업 행의 도구 호출 단계(agent-jobs/store.agentJobSteps) — 작업 실행 하나 보기가 싣는다. 없으면 null. */
   jobSteps(jobId: number): Promise<unknown[] | null>;
   /** 지금 열린 프록시 호출 수를 세는 자리(워크스페이스 동시 상한). */
@@ -203,9 +217,19 @@ export const PROXY_BASE_IN_CONTAINER = proxyBaseAt(RUNNER_GATEWAY_URL);
 export const CONFIG_DIR_PLACEHOLDER = "{{LVLY_CONFIG_DIR}}";
 const memberOf = (u: LivelyUser | undefined): string => String(u?.userId || "");
 
+/** #5827 에이전트 실행을 부른 자리 — app(그 에이전트를 돌리는 앱의 토큰) · now(사람이 「에이전트」 화면에서) · schedule(리듬). */
+export type AgentTrigger = "app" | "now" | "schedule";
+/** #5827 에이전트 실행의 재료(agentRun 이 짓는다). tools 가 null 이면 그 앱 작업의 선언(ai.tools)을 쓴다 — 옮기기 전 호환. */
+export interface AgentRunPrep { key: string; instructions: string; tools: string[] | null; base: string[]; routine: string | null; feedbackIds: number[]; label: string; hasInstructions: boolean }
+
 export interface SubmitInput {
   app_id?: unknown; prompt?: unknown; system?: unknown; schema?: unknown; job?: unknown; model?: unknown; effort?: unknown; label?: unknown;
   files?: unknown; project_id?: unknown; cwd?: unknown; agent?: unknown; timeout_min?: unknown; max_tokens?: unknown; wait?: unknown;
+  /**
+   * #5827 이 실행을 그 에이전트(에이전트 기록의 agent.key)의 실행으로 돌린다 — 지시 · 도구 상한 · 리듬은 그 에이전트의 설정(코어)에서 읽는다(앱 판을 올리지 않는다).
+   *  routine 을 주면 그 리듬의 할 일로. 그 에이전트를 돌리는 앱의 토큰 · 「에이전트」 화면 · 리듬만 보낸다(agent 와 다르다 — agent:true 는 에이전트 작업이라는 표시).
+   */
+  agent_key?: unknown; routine?: unknown;
   /** #5101 이 끝난 실행의 대화를 이어받는다(prompt = 고칠 점 · 사유) · reason = 실행 기록에 남길 까닭 이름표(선택). */
   resume_run_id?: unknown; reason?: unknown;
 }
@@ -375,7 +399,7 @@ async function resumeChainOf(parent: AiRunRow, d: Pick<AiRunDeps, "store">): Pro
  *  → 상한(429) → (이어받는 단발) 앞 대화(409) → 앱 판 지시(404 · 409 — #5082) → 행(이어받기 상한 409 · 롤 창 503) → 띄움(대기열 429 · 501 · 롤 창 503).
  *  `wait` 초를 주면 끝날 때까지(상한 WAIT_MAX_SEC) 기다렸다 답한다 — 단발은 보통 몇 초라 앱이 한 번에 받는다.
  */
-export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string }, d: AiRunDeps): Promise<Record<string, unknown>> {
+export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule" }, d: AiRunDeps): Promise<Record<string, unknown>> {
   const who = requesterOf(user);
   //  작업 AI 자신의 토큰은 거절 — 작업이 작업을 낳으면 사람 없이 끝없이 돈다(agent-jobs/service.assertMaySubmit 과 같은 규칙 · 격리 리뷰).
   if (user.tokenHashPrefix && (await d.isJobToken(user.tokenHashPrefix))) throw new HttpError(403, "작업 안에서는 새 AI 실행을 보낼 수 없습니다");
@@ -384,6 +408,21 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   if (!user.appId) await d.assertAppUsable(user, appId);
   const app = await d.getApp(appId);
   if (!app) throw new HttpError(404, `앱 없음: ${appId}`);
+
+  //  #5827 에이전트 실행(agent_key) — 지시 · 도구 · 리듬은 그 에이전트의 설정(코어)에서 읽는다. 부를 수 있는 자리는 셋뿐이다:
+  //   그 에이전트를 돌리는 앱의 토큰(app) · 사람이 「에이전트」 화면에서 «지금 깨우기»(now — capabilities/record-run) · 리듬(schedule — 정기 작업).
+  //   세션의 AI · 사람이 이 주소로 곧장 보낸 것은 받지 않는다(그 에이전트의 권한으로 아무나 돌리지 못하게).
+  const agentKey = typeof input.agent_key === "string" && input.agent_key.trim() ? input.agent_key.trim() : null;
+  let agentPrep: AgentRunPrep | null = null;
+  if (agentKey) {
+    const trigger: AgentTrigger | null = user.appId ? "app" : ctx.agentTrigger ?? null;
+    if (!trigger) throw new HttpError(403, "에이전트 실행(agent_key)은 그 에이전트를 돌리는 앱 · 「에이전트」 화면의 «지금 깨우기» · 리듬으로만 보냅니다", { body: { code: "agent_run_not_here" } });
+    if (input.resume_run_id !== undefined && input.resume_run_id !== null && input.resume_run_id !== "") throw new HttpError(400, "에이전트 실행은 이어받지 않습니다 — 새 실행으로 보내세요(앞 실행의 결과는 에이전트 기록에 남아 다음 실행이 읽는다)");
+    if (input.project_id !== undefined && input.project_id !== null && input.project_id !== "") throw new HttpError(400, "에이전트 실행은 그 앱 폴더에서만 돕니다 — project_id 를 빼세요");
+    if (!d.agentRun) throw new HttpError(501, "이 게이트웨이는 에이전트 실행을 받지 않습니다");
+    const routineKey = typeof input.routine === "string" && input.routine.trim() ? input.routine.trim() : null;
+    agentPrep = await d.agentRun(agentKey, { appId, routine: routineKey, trigger });
+  }
 
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt) throw new HttpError(400, "prompt 가 비었습니다");
@@ -417,7 +456,8 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
       throw new HttpError(400, `작업 '${jobName}' 은 이 앱 매니페스트(ai.jobs)에 없습니다 — 선언한 것: ${declared.map((j) => j.name).join(", ")}`);
     }
   }
-  const kind: RunKind = resume ? resume.parent.kind : runKindOf(input);
+  //  에이전트 실행은 늘 에이전트 작업이다(작업 컨테이너 · 라이블리 MCP 만).
+  const kind: RunKind = resume ? resume.parent.kind : agentPrep ? "agent" : runKindOf(input);
   let projectId: number | null = resume ? resume.target?.projectId ?? null : null;
   if (!resume && input.project_id !== undefined && input.project_id !== null && input.project_id !== "") {
     const n = Number(input.project_id);
@@ -431,6 +471,10 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   let account: AiAccount;
   if (resume) {
     account = resume.parent.account_kind === "subscription" ? { kind: "subscription", member: resume.parent.account_member ?? "" } : { kind: "api_key" };
+  } else if (agentPrep) {
+    //  #5827 에이전트는 워크스페이스 API 키로 돈다 — 사람의 구독 · 홈을 빌리지 않는다(사람이 보지 않는 자리에서 그 사람 이름으로 돌지 않게).
+    if (!key) throw new HttpError(409, "에이전트는 워크스페이스 API 키로 돕니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { body: { code: ACCOUNT_UNAVAILABLE } });
+    account = { kind: "api_key" };
   } else {
     const picked = resolveAccount(settings, appId, jobName, !!key);
     if (!picked) {
@@ -474,7 +518,8 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   //   작업 폴더는 그 앱 폴더뿐 — 프로젝트 폴더는 사람 경계(공개범위)다. 구독은 아래 두 예외 말고는 위에서 이미 거절됐다 — 한 겹 더 본다.
   //   #5081 예외 — 공용 시트는 앱 서버의 사람 대리 요청도 시트 계정의 홈(Claude 로그인)에서 돈다(홈 없는 자리엔 구독 로그인이 없다 · 상민 2026-10-28).
   //   #1639 예외 — 앱 서버가 보낸 본인 요청도 그 사람의 홈(Claude 로그인)에서 돈다. 실행 계정에 구독을 거는 것은 그 사람 본인이다(plan.accountSetRefusal).
-  const homeless = executor === "job" && who.kind === "app_server" && !sharedSeat && !appServerOwn;
+  //  #5827 에이전트 실행은 누가 불렀든(앱 · 사람 · 리듬) 사람 홈 없는 자리에서 돈다 — 사람의 파일 · 자격 · 세션 길이 그 에이전트에게 열리지 않게.
+  const homeless = executor === "job" && (agentPrep != null || (who.kind === "app_server" && !sharedSeat && !appServerOwn));
   if (homeless && account.kind !== "api_key") throw new HttpError(403, "앱 서버가 보낸 에이전트 작업은 워크스페이스 API 키로만 돕니다", { body: { code: ACCOUNT_UNAVAILABLE } });
   //  이어받기는 앞 실행의 작업 폴더를 그대로 쓴다 — 사람이 프로젝트 폴더에서 돌린 대화를 앱 서버가 · 공용 시트로 잇지 못한다(그 자리는 앱 폴더뿐이다).
   const projectGap = resume ? "이 실행은 프로젝트 폴더에서 돌았습니다 — 이 자리(앱 서버 · 공용 시트)에서는 그 대화를 이어받을 수 없습니다(앱 폴더 실행만)" : null;
@@ -519,38 +564,49 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   //   한도(429)를 다 본 뒤에 읽는다 — 돌려보낼 요청이 판 행을 읽지 않게(격리 리뷰 N5). 선언했는데 못 읽으면 409 · 앱을 볼 수 없으면 404.
   //   #5101 이어받는 작업은 앞 작업에 실린 글 그대로다(형식 재시도와 같다 — 같은 대화는 같은 지시로 잇는다). 이어받는 단발은 앞 실행에 지시를 남기지 않으니
   //   지금 판에서 다시 읽는다(작업 이름은 앞 실행 것).
-  const instructions = resume && executor === "job" && resume.parent.job_id != null
+  const appInstructions = resume && executor === "job" && resume.parent.job_id != null
     ? (d.jobInstructions ? await d.jobInstructions(resume.parent.job_id) : null)
     : jobName && d.instructions ? await d.instructions(app, viewerOf(user, who), jobName) : null;
+  //  #5827 에이전트 실행의 지시는 그 에이전트의 설정에서 지은 글이다. 일하는 방식을 아직 적지 않은 에이전트(옮기기 전)만 그 앱 작업의 지시를 뒤에 붙인다.
+  const instructions = agentPrep
+    ? (appInstructions && !agentPrep.hasInstructions ? `${agentPrep.instructions}\n\n## 앱이 정한 작업 지시\n${appInstructions}` : agentPrep.instructions)
+    : appInstructions;
   //  «라이블리 MCP 만»(ai.mcp_only) — 앱 판 지시와 같은 판 · 같은 때 읽는다. 에이전트 작업만 뜻이 있다(단발은 원래 도구가 없다).
   //   이어받기는 조이는 쪽만 따른다 — 앞 작업이 MCP 만이었으면 그대로(같은 대화를 그 사이 연 도구로 잇지 않는다), 앞 작업이 열려 있었어도
   //   지금 판이 MCP 만이면 MCP 만(앱이 나중에 선언해도 열린 대화가 열린 채 이어지지 않는다).
   const mcpOnly = executor === "job" && kind !== "single"
-    && ((resume != null && resume.parent.job_id != null && await d.jobMcpOnly(resume.parent.job_id))
+    && (agentPrep != null   // #5827 에이전트는 라이블리 도구로만 일한다(셸 · 파일 · 웹 내장 도구를 끈다)
+      || (resume != null && resume.parent.job_id != null && await d.jobMcpOnly(resume.parent.job_id))
       || (!!jobName && await d.mcpOnly(app, viewerOf(user, who), jobName)));
   //  작업별 라이블리 도구 허용 목록(ai.tools) — 같은 판 · 같은 때 읽는다. 에이전트 작업만 뜻이 있다(단발은 라이블리 MCP 가 없다).
   //   이어받기는 조이는 쪽만 — 앞 작업 행과 지금 판의 목록이 둘 다 있으면 겹치는 것만, 하나만 있으면 그것(앱이 나중에 선언해도 열린 채 잇지 않는다).
+  const manifestTools = jobName ? await d.toolAllowlist(app, viewerOf(user, who), jobName) : null;
+  //  #5827 에이전트 실행의 도구 상한 = 기본 기록 도구 ∪ 그 에이전트의 손발(정하지 않았으면 그 앱 작업의 선언) — v6/record/agent-spec.runCeiling 과 같은 규칙.
+  //   실제로 쓸 수 있는 것은 그 앱의 동의 안이다(작업 토큰은 앱 토큰 — apps/principal.requireAppTool).
+  const agentCeiling = agentPrep ? (() => { const src = agentPrep!.tools ?? manifestTools; return src == null ? null : [...new Set([...agentPrep!.base, ...src])]; })() : null;
   const toolAllowlist = executor === "job" && kind !== "single"
-    ? narrowAllowlist(
+    ? (agentPrep ? agentCeiling : narrowAllowlist(
       resume != null && resume.parent.job_id != null ? await d.jobToolAllowlist(resume.parent.job_id) : null,
-      jobName ? await d.toolAllowlist(app, viewerOf(user, who), jobName) : null)
+      manifestTools))
     : null;
 
   const n: NewAiRun = {
-    appId, requester: who.member, requesterKind: who.kind, source: ctx.source ?? null, jobName, kind,
+    //  #5827 에이전트 실행의 작업 이름은 리듬 key(없으면 앱이 준 작업 이름) — 「행동」 의 실행 기록 · 리듬의 «앞 실행이 아직 도나» 가 이 칸을 본다.
+    appId, requester: who.member, requesterKind: who.kind, source: ctx.source ?? null, jobName: agentPrep ? (agentPrep.routine ?? jobName) : jobName, kind,
     accountKind: account.kind, accountMember: account.kind === "subscription" ? account.member : null, executor,
     model: runModel ?? (executor === "proxy" ? settings.default_model ?? DEFAULT_MODEL : null),
-    label: label ?? (resume ? resumeLabel(resume.parent.label, resume.link.root, resume.link.depth) : null),
+    label: label ?? (resume ? resumeLabel(resume.parent.label, resume.link.root, resume.link.depth) : agentPrep ? agentPrep.label : null),
     prompt, systemPrompt: resume ? resume.parent.system_prompt : system, schema: runSchema,
     status: executor === "proxy" ? "running" : "queued", sharedSeat, resume: resume?.link ?? null, effort: runEffort,
+    recordAgent: agentPrep?.key ?? null,
   };
   //  #5101 이어받은 실행은 그 질문의 잠금 안에서 세고 넣는다(store.insertResumedAiRun — 동시에 여럿 이어도 한 질문당 상한을 넘지 않는다).
   const put = await (resume ? d.store.insertResumedAiRun({ ...n, resume: resume.link }, p.max_resumes) : d.store.insertAiRun(n).then((row) => ({ row }))).catch((e) => {
     //  #5081 롤 창 — 새 게이트웨이가 공용 DB 마이그레이션보다 먼저 받는 몇 분 동안 공용 시트 실행은 «없는 칸»(42703)으로 실패한다
     //   (store.RUN_SHARED_SEAT_COL 머리말). 막힌 게 아니라 아직 준비 중이니 다시 보내라고 말한다. #5101 이어받기(store.RUN_RESUME_COLS)도 같다.
     //   effort(store.RUN_EFFORT_COL)도 같다 — 칸이 없다고 effort 를 빼고 넣으면 기록도 실행도 말없이 기본 깊이가 된다.
-    if ((sharedSeat || resume || runEffort) && (e as { code?: string })?.code === "42703") {
-      throw new HttpError(503, `${resume ? "이어받기를" : sharedSeat ? "공용 시트 실행을" : "effort 를 실은 실행을"} 받을 준비가 아직 안 됐습니다(배포 중) — 잠시 뒤 다시 보내세요`);
+    if ((sharedSeat || resume || runEffort || agentPrep) && (e as { code?: string })?.code === "42703") {
+      throw new HttpError(503, `${resume ? "이어받기를" : sharedSeat ? "공용 시트 실행을" : agentPrep ? "에이전트 실행을" : "effort 를 실은 실행을"} 받을 준비가 아직 안 됐습니다(배포 중) — 잠시 뒤 다시 보내세요`);
     }
     throw e;
   });
@@ -570,16 +626,18 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
         prompt: jobPrompt(row, input.files, { resumed: !!resume }), timeoutMin: typeof input.timeout_min === "number" ? input.timeout_min : null, bare: kind === "single",
         //  #5101 — 앞 실행의 마지막 작업(형식 재시도가 있었으면 그 작업)의 대화를 갈라 잇는다(runner.claudeJobArgv --fork-session).
         resumeJobId: resume ? resume.parent.job_id : null,
-        homeless, sharedSeat, appServerOwn, appInstructions: instructions, mcpOnly, toolAllowlist, effort: runEffort,
+        homeless, sharedSeat, appServerOwn, appInstructions: instructions, mcpOnly, toolAllowlist, effort: runEffort, recordAgent: agentPrep?.key ?? null,
       }, user);
       await d.store.setAiRunJob(row.id, job.id);
+      //  #5827 실린 피드백에 이 실행 번호를 적는다(전달됨) — 접수가 된 뒤에만. 못 적어도 실행은 그대로다(다음 실행에 한 번 더 실릴 뿐).
+      if (agentPrep && d.agentRunStarted) await d.agentRunStarted(agentPrep, row.id).catch(() => undefined);
     } catch (e) {
       //  #5082 롤 창 — 공용 DB 마이그레이션 전이면 작업 행에 지시 칸이 없다(agent-jobs/store APP_INSTRUCTIONS_COL). 막힌 게 아니라 준비 중이다 —
       //   실행 행에도 DB 원문(«column … does not exist») 대신 그 까닭을 적는다. «라이블리 MCP 만» 칸(MCP_ONLY_COL)도 같다.
       //   도구 허용 목록 칸(TOOL_ALLOWLIST_COL)도 같다 — «도구 제한» 으로 묶어 말한다(내장 도구 끄기와 라이블리 도구 좁히기는 사람에게 같은 뜻이다).
       //   #1639 앱 서버의 본인 구독 표시 칸(APP_SERVER_OWN_COL)도 같다. effort 칸(EFFORT_COL)도 같다(받은 깊이를 버리고 기본 깊이로 돌리지 않는다).
       const toolsLimited = mcpOnly || toolAllowlist != null;
-      const rollGap = (!!instructions || toolsLimited || appServerOwn || runEffort != null) && (e as { code?: string })?.code === "42703";
+      const rollGap = (!!instructions || toolsLimited || appServerOwn || runEffort != null || agentPrep != null) && (e as { code?: string })?.code === "42703";
       //  effort 를 함께 실었으면 그것도 적는다(앞선 것 하나만 적으면 effort 를 함께 실은 실행이 «앱 지시를…»으로만 보였다).
       const base = appServerOwn ? "앱 서버의 본인 구독 표시를" : instructions && toolsLimited ? "앱 지시 · 도구 제한을" : instructions ? "앱 지시를" : toolsLimited ? "앱 도구 제한을" : null;
       const carried = base && runEffort ? `${base.replace(/[을를]$/, "")} · effort 를` : base ?? "effort 를";
@@ -775,6 +833,8 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
         toolAllowlist: await d.jobToolAllowlist(job.id),
         //  생각 깊이도 원래 작업 행의 값 그대로(빠뜨리면 재시도 턴이 기본 깊이로 돈다 · 못 읽으면 재시도를 보내지 않는다).
         effort: await d.jobEffort(job.id),
+        //  #5827 에이전트도 원래 작업 행의 것 그대로(빠뜨리면 재시도 턴의 금지 도구가 앱 기준으로 빠지고 기록의 신원이 갈린다).
+        recordAgent: d.jobRecordAgent ? await d.jobRecordAgent(job.id) : null,
       }, { userId: run.requester, email: "", scopes: [], projects: ["*"] } as LivelyUser);
       if (await d.store.retryAiRun(run.id, retry.id)) { logger.info({ run: run.id, job: retry.id }, "[ai-run] 형식에 맞게 다시 — 재시도 작업"); return d.store.getAiRun(run.id); }
     } catch (e) {

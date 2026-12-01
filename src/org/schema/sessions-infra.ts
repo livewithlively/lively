@@ -31,7 +31,8 @@ export const CRON_ACTION_ALLOWLIST = [
   "ensure_managed_sessions", "wikilink_sweep", "preview_reconcile",
   "run_canary",            // #1657 — 상류 회귀 자동탐지(카나리)
   "project_gc",            // 자동 생성 프로젝트 정리(방치·장기 미활동)
-  "app_server_job",        // 앱 v2 #121 — 앱 매니페스트 정기 작업의 server 갈래(행은 앱 설치만 만든다 — 부팅이 시드하지 않는다: 아래 #1289 롤백 메모)
+  "app_server_job",
+  "agent_routine",         // #5827 — 에이전트의 리듬(에이전트 기록 agent.routines). 행은 에이전트 변경안의 반영만 만든다(v6/record/agent-run.syncRoutineCrons — id agent:<key>:<리듬>).        // 앱 v2 #121 — 앱 매니페스트 정기 작업의 server 갈래(행은 앱 설치만 만든다 — 부팅이 시드하지 않는다: 아래 #1289 롤백 메모)
   "derive_activity_touches", // 커밋 작업 기록 → activity_touch 유도(ontology_loops.l3_derive)
 ] as const;
 
@@ -645,6 +646,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //   NULL = 하네스 기본. 접수 때 정해지고 바뀌지 않는다 — 이어받기 · 형식 재시도는 앞 작업의 값을 잇는다.
   //   ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽는다 — 롤 창에서 칸이 아직 없을 때(agent-jobs/store.ts EFFORT_COL).
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS effort TEXT`);
+  //  #5827 record_agent — 이 작업이 어느 에이전트의 실행인가(실행 행 org_app_ai_run.record_agent 와 같은 값). 판이 뜰 때 금지 도구를 그 에이전트 기준으로 빼고
+  //   (v6/record/denied-tools.deniedToolsOfJob), 작업 토큰이 기록 도구를 부르면 그 에이전트로 적는다(capabilities/record-identity). 없으면 종전(앱 기준).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS record_agent TEXT`);
   //  #5101 transcript — API 키 작업의 하네스 대화 기록(gzip). API 키 작업은 이 작업만의 빈 설정 폴더에서 돌고 그 폴더는 끝나면 지워져, 그 대화를
   //   이어받는 작업(형식 재시도 · 앱의 이어받기)이 읽을 기록이 남지 않는다 — 판이 끝에 올리고 이어받는 작업의 첫 말이 돌려받는다(agent-jobs/plan.TRANSCRIPT_GZ_MAX).
   //   transcript_conv = 그 기록의 대화 id · transcript_bytes = 풀었을 때 크기. 보존은 정책 transcript_keep_days(지나면 비운다 · 행은 남는다).

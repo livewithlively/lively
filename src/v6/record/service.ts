@@ -115,7 +115,7 @@ export interface Q {
   del(table: string, where: Row): Promise<void>;
 }
 export function wrap(tx: pg.PoolClient, colTypes: ColTypes, tool: string): Q {
-  const typ = (t: string, c: string): string => { const x = colTypes[t]?.[c]; if (!x) throw new Error(`스키마에 없는 칸: ${t}.${c}`); return x; };
+  const typ = (t: string, c: string): string => { const x = colTypes[t]?.[c]; if (!x) throw Object.assign(new Error(`스키마에 없는 칸: ${t}.${c}`), { schemaGap: true }); return x; };
   const note = (table: string, cols: string[]): void => { if (TRACE) for (const col of cols) TRACE.push({ tool, table, col }); };
   const run = async (sql: string, p: unknown[]): Promise<Row[]> => (await tx.query({ text: sql, values: p as never[], types: RECORD_TYPES })).rows as Row[];
   return {
@@ -504,16 +504,25 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       msg = `결정을 승인${edits.choose_seq ? "(다른 선택지로)" : ""} — ${quote(d.title)}`; break;
     }
     case "agent_change": {
+      //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
+      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines"];
+      let a: Row;
       if (p.create) {
-        const a = await q.ins("agent", { ...pick(p.create, ["key", "name", "app_id", "sponsor_member", "stage", "charter_md"]), created_by: cr.proposed_by, created_at: now, updated_at: now });
+        a = await q.ins("agent", { ...pick(p.create, ["key", ...COLS]), created_by: cr.proposed_by, created_at: now, updated_at: now });
         await q.upd("change_request", { id: cr.id }, { target_kind: "agent", target_id: a.id, agent_id: a.id });
         out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
       } else {
-        const a = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
-        await setBefore(pick(a, Object.keys(p.patch)));
-        await q.upd("agent", { id: a.id }, { ...pick(p.patch, ["name", "sponsor_member", "stage", "charter_md", "app_id"]), updated_at: now });
-        msg = p.patch.stage ? `단계: ${STAGE_KO[a.stage]} → ${STAGE_KO[p.patch.stage]}` : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
+        const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
+        await setBefore(pick(before, Object.keys(p.patch)));
+        a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), updated_at: now });
+        const what = Object.keys(p.patch);
+        msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
+          : what.some((k) => ["instructions_md", "tools", "routines"].includes(k))
+            ? `설정을 고침 — ${what.filter((k) => ["instructions_md", "tools", "routines"].includes(k)).map((k) => ({ instructions_md: "일하는 방식", tools: "손발", routines: "리듬" } as Row)[k]).join(" · ")}`
+            : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
       }
+      const { syncRoutineCrons } = await import("./agent-run.js");
+      await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
       break;
     }
     default: fail("unknown_kind", cr.kind);
@@ -567,6 +576,18 @@ export async function call(name: string, ctx: RecordCallCtx, input: Input = {}):
     const bad = Object.keys(input).filter((k) => input[k] !== undefined && !allow.has(k));
     if (bad.length) fail("unknown_input", `모르는 입력: ${bad.join(", ")} — ${name} 이(가) 받는 입력: ${[...allow].join(", ")}`);
   }
+  //  칸 자료형은 처음 부를 때 한 번 읽어 둔다. 매니지드 롤은 새 게이트웨이가 먼저 뜨고 스키마 마이그레이션이 뒤에 돈다 — 그 사이 읽어 둔 표에는
+  //   새 칸이 없어, 마이그레이션 뒤에도 그 칸을 쓰는 호출이 «스키마에 없는 칸» 으로 계속 깨진다(재시작 전까지). 그 오류면 한 번만 다시 읽고 다시 부른다
+  //   (트랜잭션은 통째로 되돌려졌다 — 두 번 써지지 않는다). 다시 읽어도 없으면(아직 마이그레이션 전) 그대로 던진다.
+  try { return await callOnce(t, name, ctx, input); }
+  catch (e) {
+    if (!(e as { schemaGap?: boolean })?.schemaGap) throw e;
+    colTypesP = null;
+    return await callOnce(t, name, ctx, input);
+  }
+}
+
+async function callOnce(t: Tool, name: string, ctx: RecordCallCtx, input: Input): Promise<unknown> {
   const colTypes = await loadColTypes();
   const after: RecordCtx["after"] = [];
   try {

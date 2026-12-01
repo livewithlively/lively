@@ -127,7 +127,7 @@ export async function appToolAllowed(user: LivelyUser, toolName: string): Promis
 export async function requireAppTool(user: LivelyUser, toolName: string): Promise<void> {
   //  상한 밖은 앱 동의 밖과 고칠 곳이 달라 말을 나눈다 — 앱 제작자가 매니페스트 ai.tools 를 고치면 된다.
   if (user.toolCeiling != null && !user.toolCeiling.includes(toolName)) {
-    throw new HttpError(403, `이 작업은 '${toolName}' 도구를 쓸 수 없습니다(앱이 이 작업에 허용한 도구 밖 — 매니페스트 ai.tools)`);
+    throw new HttpError(403, `이 작업은 '${toolName}' 도구를 쓸 수 없습니다(앱이 이 작업에 허용한 도구 밖 — 매니페스트 ai.tools · 에이전트면 「에이전트」 화면의 손발 설정)`);
   }
   if (!(await appToolAllowed(user, toolName))) {
     //  #1644 — 앱이 지금 선언한 도구인데 그 사람의 동의가 예전 범위라 막힌 것이면 «다시 동의» 로 말한다(앱 화면 다리 #4225 와 같은 글 ·

@@ -6417,6 +6417,16 @@
   "input_hash": "0ff11b0c2d67585c"
  },
  {
+  "name": "agent_run_now",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/run"
+  ],
+  "input_hash": "35d86cdf395d2d70"
+ },
+ {
   "name": "agent_brief",
   "scope": "memory",
   "mcp": true,
@@ -6694,7 +6704,27 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "54da321765805a76"
+  "input_hash": "1c6e68873f9ff4a1"
+ },
+ {
+  "name": "feedback_add",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/feedback"
+  ],
+  "input_hash": "b4d1ee9b6857ff52"
+ },
+ {
+  "name": "record_goals",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/goals"
+  ],
+  "input_hash": "891b307f4dc291e7"
  },
  {
   "name": "change_withdraw",

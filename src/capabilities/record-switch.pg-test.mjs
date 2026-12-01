@@ -202,7 +202,7 @@ try {
   chk("W12 켜짐 — 입력이 틀린 요청은 종전처럼 거절된다(400 · 404 not_enabled 가 아니다)", badOn.every((r) => r.status === 400), badOn.map((r) => [r.status, r.json?.code ?? r.text.slice(0, 60)]));
   const t1 = await toolNames(loginA), me1 = await call("GET", "/api/ui/me", loginA), tools1 = await call("GET", "/api/ui/org/tools", loginA), auto1 = await listAutoApproveToolIds();
   const humanOnly = RECORD_TOOL_SPECS.filter((s) => s.face === "human").map((s) => s.name);
-  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(서른 개) · 사람 화면 전용 여섯은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 30 && new Set(RECORD_MCP_TOOL_NAMES).size === 30 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n)) && t1.names.length === t0.names.length + 30
+  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(서른두 개 — #5827 동적 설정의 피드백 · 회사 목표 포함) · 사람 화면 전용 여섯은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 32 && new Set(RECORD_MCP_TOOL_NAMES).size === 32 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n)) && t1.names.length === t0.names.length + 32
     && humanOnly.length === 6 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n))]);
   chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && RECORD_MCP_TOOL_NAMES.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);
   chk("W12 켜짐 — 금지된 결정 유형에 묶인 도구가 자율 실행에서 빠진다", JSON.stringify(await deniedToolsOfJobApp(APP)) === JSON.stringify(["refund_issue"]) && JSON.stringify(await deniedToolsOfJobApp(null)) === "[]", await deniedToolsOfJobApp(APP));
@@ -211,7 +211,7 @@ try {
 
   const offOneTool = await call("POST", "/api/ui/org/tool", loginA, { kind: "builtin", name: "goal_get", enabled: false });
   const t2 = await toolNames(loginA);
-  chk("W13 켜짐 — 관리자가 따로 꺼 둔 기록 도구 하나만 목록에 없다(스위치가 덮어쓰지 않는다)", offOneTool.status === 200 && !t2.names.includes("goal_get") && t2.names.includes("goal_propose") && t2.names.filter((n) => REC.has(n)).length === 29, [offOneTool, t2.names.filter((n) => REC.has(n)).length]);
+  chk("W13 켜짐 — 관리자가 따로 꺼 둔 기록 도구 하나만 목록에 없다(스위치가 덮어쓰지 않는다)", offOneTool.status === 200 && !t2.names.includes("goal_get") && t2.names.includes("goal_propose") && t2.names.filter((n) => REC.has(n)).length === 31, [offOneTool, t2.names.filter((n) => REC.has(n)).length]);
 
   const again = await setSwitch(loginA, { enabled: true });
   chk("W15 같은 값으로 다시 저장하면 바뀐 것이 없다고 답하고 감사 기록이 늘지 않는다", again.status === 200 && again.json?.changed === false && again.json?.app === "unchanged" && (await audits()) === a0 + 1, [again, await audits()]);

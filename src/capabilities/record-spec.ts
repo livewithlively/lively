@@ -427,17 +427,38 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
   {
     name: "agent_define", tool: "agent_define", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/define" },
     title: "에이전트 정의",
-    description: "에이전트를 만들거나 역할 · 단계 · 책임자 · 잇는 앱을 고치자고 낸다. 세션에서 내면 변경안으로 남고 사람이 화면에서 확정한다. 단계(learning · probation · working)는 표시이고 권한은 결정권 표가 정한다. paused · retired 면 그 에이전트는 기록을 쓰지 못한다.",
+    description: "에이전트를 만들거나 역할 · 단계 · 책임자 · 돌리는 앱 · 설정(일하는 방식 · 손발 · 리듬)을 고치자고 낸다. 세션에서 내면 변경안으로 남고 사람이 화면에서 확정한다(손발을 넓히는 것은 권한이라 늘 사람이 판정한다). 설정은 다음 실행부터 먹는다 — 앱 판을 올리지 않는다. 단계(learning · probation · working)는 표시이고 권한은 결정권 표가 정한다. paused · retired 면 그 에이전트는 기록을 쓰지 못하고 실행되지 않는다. 한 앱이 에이전트 여럿을 돌린다.",
     input: {
       key: str("고정된 짧은 이름"),
       name: str("이름"),
       sponsor_member: str("책임지는 사람"),
       stage: str("learning | probation | working | paused | retired"),
       charter_md: str("맡은 역할"),
-      app_id: str("화면 · 도구 · 정기 작업을 담은 앱"),
+      app_id: str("이 에이전트를 돌리는 앱(실행 자리 · 슬랙 같은 연결 · 동의받은 도구의 울타리)"),
+      instructions_md: str("일하는 방식 — 실행마다 지시에 실린다(12,000자까지)"),
+      tools: strs("손발 — 실행이 쓸 라이블리 도구 이름(기록 도구는 늘 켜져 있어 적지 않는다 · 60개까지). [] 는 기록 도구만. 그 앱이 동의받은 도구 밖은 실행에서 빠진다"),
+      routines: objs("리듬 — 정기 실행 [{key, title, cron, task_md, enabled?}] · cron 은 조직 시간대 벽시계 5칸(평일 9시 = '0 9 * * 1-5') · task_md 는 그때 할 일(4,000자까지) · 12개까지. 목록을 통째로 갈아 끼운다"),
       reason: str("왜"),
       apply: bool("사람이 화면에서 바로 확정"),
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
+    },
+  },
+  {
+    name: "feedback_add", tool: "feedback_add", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/feedback" },
+    title: "에이전트에게 피드백",
+    description: "사람이 에이전트에게 한마디 남긴다(방향 · 우선순위 · 잘한 점 · 고칠 점). 다음 실행의 지시에 실리고 실린 실행이 적힌다(전달됨). 에이전트의 신원으로는 남기지 못한다.",
+    input: {
+      agent: str("에이전트 key"),
+      body_md: str("할 말(4,000자까지)"),
+      op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
+    },
+  },
+  {
+    name: "record_goals", tool: "record_goals", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/goals" },
+    title: "회사 목표",
+    description: "볼 수 있는 목적 전부 — 주인(에이전트 · 사람 · 팀) · 대표 지표의 기준선 · 목표 · 지금 값과 최근 관측 · 위아래 연결. status 를 안 주면 살아 있는 목적만(제안 · 합의 · 진행), 'all' 이면 닫힌 것까지.",
+    input: {
+      status: str("생략 = 살아 있는 목적만 · all = 닫힌 것까지"),
     },
   },
   {

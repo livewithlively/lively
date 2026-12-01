@@ -254,6 +254,8 @@ if (M) {
   const SPEC = read("src/capabilities/record-spec.ts");
   const norm = (p) => p.replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x");
   const routes = new Set([...SPEC.matchAll(/rest: \{ method: "(GET|POST)", path: "([^"]+)" \}/g)].map((m) => `${m[1]} ${norm(m[2])}`));
+  //  지금 깨우기(#5827)는 기록 도구가 아니라 따로 선 능력이다(capabilities/record-run.ts — 사람의 화면 · 책임자 · 관리자) — 그 주소도 정의에서 읽는다.
+  for (const m of read("src/capabilities/record-run.ts").matchAll(/method: "(GET|POST)", paths: \["([^"]+)"\]/g)) routes.add(`${m[1]} ${norm(m[2])}`);
   const calls = [];
   for (const m of UI.matchAll(/api\((`|')(\/api\/ui\/record\/[^`']*)\1(, \{ method: 'POST')?/g)) calls.push(`${m[3] ? "POST" : "GET"} ${norm(m[2])}`);
   for (const m of UI.matchAll(/send\([a-z]+, (`|')(\/api\/ui\/record\/[^`']*)\1/g)) calls.push(`POST ${norm(m[2])}`);
@@ -320,6 +322,47 @@ if (M) {
   const offAt = render.indexOf("if (!featureOn('agent_record'))"), firstLoad = Math.min(...["renderList(", "renderInbox(", "renderAgent("].map((n) => { const i = render.indexOf(n); return i < 0 ? Infinity : i; }));
   const offBlock = offAt >= 0 ? render.slice(offAt, firstLoad) : "";
   ok(offAt > 0 && offAt < firstLoad && /return;/.test(offBlock) && /켜져 있지 않아요/.test(offBlock) && !/api\(/.test(offBlock), "A3 꺼진 채 주소로 들어오면 기록을 부르기 전에 «켜져 있지 않다» 를 보이고 끝낸다", [offAt, firstLoad]);
+}
+
+// ───────────────────────── D. 동적 설정(#5827 · 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다») ─────────────────────────
+//  사양 엣지 표
+//   D1 때의 말 — 고르기 쉬운 때는 그 이름 · 매일 · 평일 · 매주 하루 · 매시간(분 포함) · 낮 12시 · 밤 12시 · 겹빈칸 · 그 밖은 cron 그대로 · 빈 값
+//   D2 새 리듬 key — 겹치지 않는 가장 작은 r<n> · 빈 목록이면 r1
+//   D3 새 에이전트 key — 서버 꼴(소문자로 시작 · 2~40자 · 소문자 · 숫자 · 하이픈) · 때마다 다르다
+//   D4 바뀐 칸만 — 같으면 빈 것 · 도구는 차례 무관 · 빈 글은 «없음» 과 같다 · 리듬은 한 줄만 달라도 통째로 · 도구를 처음 고르면(null → []) 바뀐 것
+//   D5 실행 상태 — 도는 중 · 기다리는 중은 살아 있음 · 실패는 나쁨 · 그 밖은 꺼짐 · 상태 말
+//   D6 실행 비용 — 토큰 · 달러(있는 것만) · 만 토큰 이상은 «천» 으로 · 1센트 아래는 셋째 자리
+//   D7 때 — 빈 값 · 틀린 값은 빈 글
+//   D8 회사 목표의 차례 — 위 목적 다음에 그 아래(한 단 들여) · 들여쓰기는 두 단까지 · 둘 이상의 위에 걸린 목적은 한 번만 · 위가 안 보이면 뿌리 · 고리도 빠지지 않는다
+//   S9 화면 — 설정 탭 · 저장은 바뀐 칸 셈(specPatch)을 모듈에서 가져다 쓴다 · 깨우기는 동의 표지(consent_required)를 다룬다 · 새 에이전트 서랍 · 회사 목표를 읽는다
+if (M) {
+  eq(["0 9 * * 1-5", "0 9 * * *", "0 9 * * 1"].map(M.cronLabel), ["평일 아침 9시", "매일 아침 9시", "매주 월요일 아침 9시"], "D1 고르기 쉬운 때는 그 이름");
+  eq(["30 8 * * *", "0 14 * * 1-5", "15 13 * * 3", "0 * * * *", "45 * * * *"].map(M.cronLabel), ["매일 오전 8시 30분", "평일 오후 2시", "매주 수요일 오후 1시 15분", "매시간", "매시간 45분"], "D1 흔한 꼴은 말로");
+  eq([M.cronLabel("0 12 * * *"), M.cronLabel("0 0 * * *"), M.cronLabel("0  9  * * 1-5")], ["매일 오후 12시", "매일 오전 12시", "평일 아침 9시"], "D1 낮 12시 · 밤 12시 · 겹빈칸");
+  eq([M.cronLabel("*/10 * * * *"), M.cronLabel("0 9 1 * *"), M.cronLabel(""), M.cronLabel(null)], ["*/10 * * * *", "0 9 1 * *", "", ""], "D1 그 밖은 cron 그대로 · 빈 값은 빈 글");
+  eq([M.nextRoutineKey([]), M.nextRoutineKey(["r1", "r3"]), M.nextRoutineKey(["r2"])], ["r1", "r2", "r1"], "D2 겹치지 않는 가장 작은 r<n>");
+  const key = M.newAgentKey(1764565200000);
+  ok(/^[a-z][a-z0-9-]{1,39}$/.test(key) && key !== M.newAgentKey(1764565200001), "D3 새 에이전트 key 는 서버 꼴이고 때마다 다르다", key);
+  const R = (o = {}) => ({ key: "r1", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "어제 전환을 잰다", enabled: true, ...o });
+  const base = { name: "전환 담당", charter_md: "전환을 맡는다", instructions_md: null, tools: ["b", "a"], routines: [R()], stage: "working", sponsor_member: "m1", app_id: null };
+  eq(M.specPatch(base, { ...base, tools: ["a", "b"], instructions_md: "  ", routines: [R({ cron: "0  9 * * 1-5" })] }), {}, "D4 같으면 빈 것 — 도구 차례 · 빈 글 · cron 의 겹빈칸은 바뀐 것이 아니다");
+  eq(M.specPatch(base, { ...base, routines: [R({ enabled: false })] }), { routines: [R({ enabled: false })] }, "D4 리듬은 한 줄만 달라도 통째로");
+  eq(M.specPatch({ ...base, tools: null }, { ...base, tools: [] }), { tools: [] }, "D4 도구를 처음 고르면(null → []) 바뀐 것");
+  eq(M.specPatch(base, { ...base, name: " 가격 담당 ", stage: "paused" }), { name: "가격 담당", stage: "paused" }, "D4 바뀐 칸만 · 글은 앞뒤 빈칸을 뗀다");
+  eq(["running", "queued", "failed", "done", "canceled"].map(M.runTone), ["live", "live", "bad", "off", "off"], "D5 실행 상태의 색");
+  eq([M.RUN_STATUS.running, M.RUN_STATUS.done, M.RUN_STATUS.failed], ["도는 중", "끝남", "실패"], "D5 실행 상태의 말");
+  eq([M.runCost({ tokens: 1234, cost_usd: 0.042 }), M.runCost({ tokens: 25400 }), M.runCost({ cost_usd: 0.004 }), M.runCost({})], ["1,234 토큰 · $0.04", "25천 토큰", "$0.004", ""], "D6 실행 비용");
+  eq([M.whenLabel(null), M.whenLabel("아님")], ["", ""], "D7 빈 값 · 틀린 값은 빈 글");
+  ok(/^\d{2}\.\d{2} \d{2}:\d{2}$/.test(M.whenLabel("2026-12-01T00:30:00Z")), "D7 때는 월.일 시:분", M.whenLabel("2026-12-01T00:30:00Z"));
+  const G = (id, parents = [], children = []) => ({ id, parents: parents.map((x) => ({ id: x })), children: children.map((x) => ({ id: x })) });
+  eq(M.goalTree([G(3, [1]), G(1, [], [3, 4]), G(4, [1], [5]), G(5, [4], [6]), G(6, [5])]).map((x) => [x.goal.id, x.depth]), [[1, 0], [3, 1], [4, 1], [5, 2], [6, 2]],
+    "D8 위 목적 다음에 그 아래 · 들여쓰기는 두 단까지");
+  eq(M.goalTree([G(1, [], [3]), G(2, [], [3]), G(3, [1, 2])]).map((x) => [x.goal.id, x.depth]), [[1, 0], [3, 1], [2, 0]], "D8 둘 이상의 위에 걸린 목적은 한 번만");
+  eq(M.goalTree([G(7, [99])]).map((x) => [x.goal.id, x.depth]), [[7, 0]], "D8 위가 안 보이면 뿌리");
+  eq(M.goalTree([G(1, [2], [2]), G(2, [1], [1])]).map((x) => x.goal.id).sort(), [1, 2], "D8 고리도 빠지지 않는다");
+  ok(/\{ key: 'settings', label: '설정' \}/.test(UI) && /specPatch\(before, now\)/.test(UI) && !/function specPatch/.test(UI), "S9 설정 탭 · 저장은 모듈의 바뀐 칸 셈을 쓴다(화면에 사본이 없다)");
+  ok(/consent_required/.test(UI) && /\/grant`/.test(UI) && /confirmDialog\(/.test(UI), "S9 깨우기는 동의 표지를 받으면 무엇을 허락하는지 보이고 동의한 뒤 다시 보낸다");
+  ok(/newAgentDrawer\(/.test(UI) && /'\/api\/ui\/record\/goals'/.test(UI) && /goalTree\(goals\)/.test(UI), "S9 새 에이전트 서랍 · 회사 목표를 읽어 차례대로 보인다");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

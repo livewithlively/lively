@@ -220,3 +220,92 @@ export function turnLabel(x: InboxItem): string {
 export function mineFor<T extends InboxItem>(inbox: { to_judge?: T[] | null; others?: T[] | null } | null | undefined, agentKey: string): T[] {
   return [...(inbox?.to_judge ?? []), ...(inbox?.others ?? [])].filter((x) => x.agent === agentKey);
 }
+
+// ── 설정 · 실행(#5827 동적 설정 — 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다») ──────────────────────────
+/** 리듬 한 줄 — 서버(v6/record/agent-spec.Routine)와 같은 꼴. */
+export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean }
+/** 고르기 쉬운 때 — 고르면 이 cron 이 들어간다. 그 밖의 cron 은 «직접» 으로 보인다. */
+export const CRON_PRESETS: ReadonlyArray<{ cron: string; label: string }> = [
+  { cron: '0 9 * * 1-5', label: '평일 아침 9시' }, { cron: '0 9 * * *', label: '매일 아침 9시' }, { cron: '0 9 * * 1', label: '매주 월요일 아침 9시' },
+  { cron: '0 17 * * 5', label: '매주 금요일 오후 5시' }, { cron: '0 * * * *', label: '매시간' },
+];
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const hm = (h: string, m: string): string => `${Number(h) < 12 ? '오전' : '오후'} ${Number(h) % 12 === 0 ? 12 : Number(h) % 12}시${Number(m) ? ` ${Number(m)}분` : ''}`;
+/** cron 을 사람의 말로 — 고르기 쉬운 때는 그 이름, 흔한 꼴(매일 · 평일 · 매주 하루 · 매시간)은 말로, 그 밖은 cron 그대로. */
+export function cronLabel(expr: string | null | undefined): string {
+  const e = String(expr ?? '').trim().replace(/\s+/g, ' ');
+  const p = CRON_PRESETS.find((x) => x.cron === e);
+  if (p) return p.label;
+  let m: RegExpMatchArray | null;
+  if ((m = e.match(/^(\d{1,2}) (\d{1,2}) \* \* \*$/))) return `매일 ${hm(m[2], m[1])}`;
+  if ((m = e.match(/^(\d{1,2}) (\d{1,2}) \* \* 1-5$/))) return `평일 ${hm(m[2], m[1])}`;
+  if ((m = e.match(/^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/))) return `매주 ${DOW[Number(m[3])]}요일 ${hm(m[2], m[1])}`;
+  if ((m = e.match(/^(\d{1,2}) \* \* \* \*$/))) return Number(m[1]) ? `매시간 ${Number(m[1])}분` : '매시간';
+  return e;
+}
+/** 새 리듬의 key — 이미 쓰는 key 와 겹치지 않는 r1 · r2 …(사람은 key 를 보지 않는다 · 서버 꼴 [a-z][a-z0-9-]{1,39}). */
+export function nextRoutineKey(taken: ReadonlyArray<string>): string {
+  for (let n = 1; ; n++) if (!taken.includes(`r${n}`)) return `r${n}`;
+}
+/** 새 에이전트의 key — 사람에게 묻지 않는다(주소 · 기록의 이름표에만 쓰인다). 서버 꼴: 소문자로 시작하는 2~40자. */
+export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toString(36)}`;
+
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; routines?: Routine[]; stage?: string; sponsor_member?: string; app_id?: string | null }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'routines', 'stage', 'sponsor_member', 'app_id'];
+const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
+  if (k === 'routines') return (Array.isArray(v) ? v : []).map((r: Routine) => ({ key: r.key, title: String(r.title ?? '').trim(), cron: String(r.cron ?? '').trim().replace(/\s+/g, ' '), task_md: String(r.task_md ?? '').trim(), enabled: r.enabled !== false }));
+  if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
+  if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md' || k === 'app_id') ? null : v.trim();
+  return v ?? null;
+};
+/**
+ * 저장할 것 — 바뀐 칸만(같은 값을 다시 보내면 판 이력에 빈 변경이 쌓인다). 도구는 차례와 무관하게 견주고, 빈 글은 «없음» 으로 본다.
+ *  리듬은 통째로 보낸다(서버가 목록을 갈아 끼운다) — 한 줄이라도 다르면 전부.
+ */
+export function specPatch(before: SpecLike, after: SpecLike): Partial<SpecLike> {
+  const out: Record<string, unknown> = {};
+  for (const k of SPEC_KEYS) {
+    if (!(k in after)) continue;
+    const a = specNorm(k, after[k]), b = specNorm(k, before[k]);
+    if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = k === 'tools' ? (after.tools == null ? null : [...after.tools]) : a;
+  }
+  return out as Partial<SpecLike>;
+}
+
+export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', done: '끝남', failed: '실패', canceled: '취소함' };
+export const runTone = (status: string): 'live' | 'bad' | 'off' => (status === 'queued' || status === 'running' ? 'live' : status === 'failed' ? 'bad' : 'off');
+/** 실행 한 줄의 뒤꼬리 — 쓴 토큰 · 비용(있는 것만). 실행 기록이 화면에 보이는 유일한 비용 표시다. */
+export function runCost(r: { tokens?: number | null; cost_usd?: number | null }): string {
+  const parts: string[] = [];
+  if (typeof r.tokens === 'number' && r.tokens > 0) parts.push(`${r.tokens >= 10000 ? `${Math.round(r.tokens / 1000)}천` : r.tokens.toLocaleString('ko-KR')} 토큰`);
+  if (typeof r.cost_usd === 'number' && r.cost_usd > 0) parts.push(`$${r.cost_usd < 0.01 ? r.cost_usd.toFixed(3) : r.cost_usd.toFixed(2)}`);
+  return parts.join(' · ');
+}
+/** 때 — 월.일 시:분(그 사람의 시계). 없으면 빈 글. */
+export function whenLabel(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export interface GoalNode { id: number; parents?: Array<{ id: number }>; children?: Array<{ id: number }> }
+/**
+ * 회사 목표의 차례 — 위 목적(볼 수 있는 위가 없는 것)부터, 그 아래 목적을 바로 밑에 한 단 들여서. 같은 목적은 한 번만(둘 이상의 위에 걸려도 처음 만난 자리).
+ *  들여쓰기는 두 단까지 — 그보다 깊은 것은 두 단으로 보인다(화면이 좁아지지 않게).
+ */
+export function goalTree<T extends GoalNode>(goals: ReadonlyArray<T>): Array<{ goal: T; depth: number }> {
+  const byId = new Map(goals.map((g) => [g.id, g]));
+  const seen = new Set<number>();
+  const out: Array<{ goal: T; depth: number }> = [];
+  const walk = (g: T, depth: number): void => {
+    if (seen.has(g.id)) return;
+    seen.add(g.id);
+    out.push({ goal: g, depth: Math.min(depth, 2) });
+    for (const c of g.children ?? []) { const x = byId.get(c.id); if (x) walk(x, depth + 1); }
+  };
+  for (const g of goals) if (!(g.parents ?? []).some((p) => byId.has(p.id))) walk(g, 0);
+  for (const g of goals) walk(g, 0);   // 고리(서로가 서로의 위)로 뿌리가 없는 것도 빠뜨리지 않는다
+  return out;
+}

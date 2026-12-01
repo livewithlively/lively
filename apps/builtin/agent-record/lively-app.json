@@ -2,8 +2,10 @@
   "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
   "id": "agent-record",
   "title": "에이전트",
-  "version": "0.1.0",
-  "publisher": { "name": "Lively" },
+  "version": "0.2.0",
+  "publisher": {
+    "name": "Lively"
+  },
   "instances": {
     "project": "global",
     "multiplicity": "single"
@@ -13,7 +15,58 @@
     "route": "#/agents"
   },
   "permissions": {
-    "scopes": [],
-    "tools": []
+    "scopes": [
+      "memory",
+      "context",
+      "items"
+    ],
+    "tools": [
+      "agent_brief",
+      "record_due",
+      "goal_get",
+      "metric_get",
+      "decision_get",
+      "decision_list",
+      "belief_find",
+      "belief_get",
+      "change_get",
+      "review_get",
+      "record_resolve",
+      "agent_list",
+      "decision_record",
+      "decision_update",
+      "outcome_record",
+      "belief_evidence_add",
+      "belief_evidence_mark",
+      "question_raise",
+      "metric_define",
+      "metric_point_record",
+      "review_record",
+      "goal_propose",
+      "metric_propose",
+      "belief_propose",
+      "principle_propose",
+      "right_propose",
+      "boundary_propose",
+      "agent_define",
+      "feedback_add",
+      "record_goals",
+      "change_withdraw",
+      "change_review",
+      "knowledge_search",
+      "knowledge_grep",
+      "knowledge_get",
+      "knowledge_list",
+      "knowledge_history",
+      "knowledge_similar",
+      "knowledge_save",
+      "source_get",
+      "source_list",
+      "project_get_v6",
+      "project_list_v6",
+      "task_detail_v6",
+      "task_comment_v6",
+      "whoami"
+    ]
   }
 }

@@ -9,6 +9,9 @@ import { fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDe
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
+import { normalizeTools, normalizeRoutines, INSTRUCTIONS_MAX, FEEDBACK_MAX } from "./agent-spec.js";
+import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
+import { isValidCron } from "../../scheduler/cron-expr.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -143,13 +146,38 @@ export function registerWrites(def: Def): void {
     //  key 는 화면 주소(#/agents/<key>) · REST 주소 · 부른 쪽 표기(agent:<key>)에 그대로 쓰인다 — 새로 만들 때 꼴을 정한다. 'inbox' 는 판정함의 주소다.
     if (!cur && (!/^[a-z][a-z0-9-]{1,39}$/.test(String(i.key)) || i.key === 'inbox'))
       fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 판정함의 주소라 비워 둔다`);
-    if (i.app_id) {   // 에이전트 하나에 앱 하나 — 앱이 그 에이전트의 손발 · 도구 상한 · 멈춤 스위치이고, 앱 토큰이 곧 그 에이전트의 신원이다
-      const other = await q.one(`SELECT key FROM agent WHERE app_id=$1 AND stage <> 'retired' AND key <> $2`, [i.app_id, i.key]);
-      if (other) fail('exists', `앱 '${i.app_id}' 은(는) 이미 에이전트 '${other.key}' 에 묶여 있다 — 에이전트 하나에 앱 하나다`);
-    }
-    const patch = pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'app_id']);
+    //  앱(app_id)은 그 에이전트를 돌리는 자리다 — 한 앱이 에이전트 여럿을 돌린다. 실행마다 어느 에이전트인지는 플랫폼이 박는다(ai-runs agent_key → record_agent).
+    //   그래서 종전의 «에이전트 하나에 앱 하나» 거절을 두지 않는다(대표 결정 2026-12-01 — 원준님 「에이전트」 앱처럼 앱 하나가 여럿을 돌린다).
+    //  설정(일하는 방식 · 손발 · 리듬)은 여기서 받는다 — 바꾸면 다음 실행부터 먹는다(앱 판을 올리지 않는다). 손발을 넓히는 것은 권한이라 사람이 판정한다(authority).
+    const bad: string[] = [];
+    let tools: string[] | undefined;
+    if (i.tools !== undefined) { const r = normalizeTools(i.tools, isBuiltinToolName); tools = r.tools; bad.push(...r.errors); }
+    let routines: unknown[] | undefined;
+    if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron); routines = r.routines; bad.push(...r.errors); }
+    if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
+      bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);
+    if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
+    const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'app_id', 'instructions_md']),
+      ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · app_id · instructions_md · tools · routines 가운데 하나 이상');
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', ...patch } };
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply });
+  });
+
+  // ---------- 피드백 — 사람이 에이전트에게 남기는 한마디(다음 실행의 지시에 실린다) ----------
+  def('feedback_add', W, async (q, c, i) => {
+    if (c.agent) fail('forbidden', '피드백은 사람이 남긴다 — 에이전트는 일하며 굳어진 방식을 principle_propose 로, 돌아본 것을 review_record 로 남긴다');
+    if (!c.member) fail('forbidden', '피드백은 구성원이 남긴다');
+    const m = missing();
+    m.req(i.agent, 'agent', '어느 에이전트에게');
+    m.req(typeof i.body_md === 'string' && i.body_md.trim(), 'body_md', '할 말 — 방향 · 우선순위 · 잘한 점 · 고칠 점');
+    m.stop('피드백을 남기려면');
+    const body = String(i.body_md).trim();
+    if (body.length > FEEDBACK_MAX) fail('invalid', `피드백은 ${FEEDBACK_MAX.toLocaleString()}자까지다(${body.length.toLocaleString()}자)`);
+    const a = await agentByKey(q, i.agent);
+    if (a.stage === 'retired') fail('bad_state', `에이전트 ${a.key} 는 물러났다`);
+    const f = await q.ins('agent_feedback', { agent_id: a.id, author_member: c.member, body_md: body, created_at: c.now });
+    return { feedback_id: f.id, agent: a.key, note: '다음 실행의 지시에 실린다(실리면 «전달됨»)' };
   });
 
   // ---------- 목적 ----------

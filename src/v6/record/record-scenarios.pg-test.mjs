@@ -39,6 +39,9 @@ const { call, toolNames, toolMeta, toolSource, traceRecordWrites, RecordError, R
 const { recordCapabilities } = await import(`${D}/capabilities/record.js`);
 const { RECORD_TOOL_SPECS } = await import(`${D}/capabilities/record-spec.js`);
 const { forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
+const { markFeedbackDelivered } = await import(`${D}/v6/record/agent-run.js`);
+const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
+const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { main, who, T } = await import("./testdata/scenario-main.mjs");
 const { rest } = await import("./testdata/scenario-rest.mjs");
 
@@ -85,11 +88,63 @@ const h = {
 };
 
 try {
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 36, recordCapabilities.length);
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 38, recordCapabilities.length);
 
   // ── S1 · S2 ──
   const ids = await main(h);
   await rest(h, ids);
+
+  // ── D 동적 설정(#5827 · 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다 · 권한도») — 일하는 방식 · 손발 · 리듬 · 피드백 · 회사 목표 ──
+  {
+    setToolCandidates(buildToolCandidates());   // 부팅이 하는 주입 — 손발(도구 이름)을 이 목록으로 검사한다
+    const now = T("2027-05-03");
+    //  시나리오의 전환 담당은 이 자리에서 이미 물러났다 — 새 에이전트 하나로 본다(책임자 m-growth · 앱 없음 = 기본 「에이전트」 앱으로 돈다).
+    await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", name: "가격 담당", sponsor_member: "m-growth", charter_md: "가격 실험을 맡는다", reason: "동적 설정 시험", apply: true });
+    const dynJob = { surface: "mcp", member: "m-growth", agent: "dyn-cfg", agent_job_id: 9002, now };
+    const agentRow = async () => (await itemsPool.query(`SELECT instructions_md, tools, routines FROM agent WHERE key='dyn-cfg'`)).rows[0];
+    const ROUTINE = { key: "weekly", title: "주간 점검", cron: "0 9 * * 1", task_md: "지난주 전환을 재고 다음 주에 할 실험 하나를 정한다" };
+    // D1 사람(관리자)이 화면에서 바꾼다 → 바로 반영 · 변경안이 판 이력으로 남는다
+    const d1 = await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", instructions_md: "숫자를 먼저 말한다. 실험은 한 번에 하나.", tools: ["knowledge_search"], routines: [ROUTINE], reason: "설정을 코어로 옮긴다", apply: true });
+    const r1 = await agentRow();
+    chk("D1 설정(일하는 방식 · 손발 · 리듬)을 화면에서 바꾸면 바로 반영된다", d1.status === "applied" && r1.instructions_md === "숫자를 먼저 말한다. 실험은 한 번에 하나." && JSON.stringify(r1.tools) === '["knowledge_search"]' && r1.routines?.[0]?.key === "weekly" && r1.routines[0].enabled === true, { d1, r1 });
+    const cron = (await itemsPool.query(`SELECT action, cron_expr, enabled, last_run_at FROM org_cron WHERE id='agent:dyn-cfg:weekly'`)).rows[0];
+    chk("D1 리듬은 정기 작업 행이 된다 — 바로 돌지 않는다(마지막 실행 = 저장한 때)", cron?.action === "agent_routine" && cron.cron_expr === "0 9 * * 1" && cron.enabled === true && cron.last_run_at != null, cron);
+    // D2 에이전트가 스스로 손발을 넓히자고 낸다 → 변경안 · 판정 주체는 책임자 · 판정 전에는 그대로 · 판정하면 반영
+    const d2 = await h.call(dynJob, "agent_define", { key: "dyn-cfg", tools: ["knowledge_search", "knowledge_get"], reason: "원문을 읽어야 근거를 단다" });
+    const r2 = await agentRow();
+    chk("D2 에이전트가 낸 손발 넓히기는 사람의 판정을 기다린다(책임자) · 그 전에는 그대로", d2.status === "proposed" && d2.judge === "m-growth" && JSON.stringify(r2.tools) === '["knowledge_search"]', { d2, r2 });
+    const d2b = await h.call(who.growth(now), "change_review", { id: d2.change_request_id, action: "approve", note: "원문 읽기는 된다" });
+    chk("D2 책임자가 승인하면 반영된다", d2b.status === "applied" && JSON.stringify((await agentRow()).tools) === '["knowledge_search","knowledge_get"]', d2b);
+    // D3 틀린 설정은 한 번에 모아 거절 · 아무것도 바뀌지 않는다
+    await h.blocked(who.ceo(now), "agent_define", { key: "dyn-cfg", tools: ["없는도구"], routines: [{ ...ROUTINE, cron: "매주 월요일" }], reason: "틀림", apply: true }, "invalid", "D3 모르는 도구 · 틀린 cron");
+    // D4 리듬을 고치면 행이 맞춰지고(시각이 바뀌면 다시 센다) 빠진 리듬의 행은 지워진다 · 멈추면 꺼진다
+    await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", routines: [{ ...ROUTINE, key: "daily", title: "아침 확인", cron: "0 9 * * 1-5" }], reason: "매일로", apply: true });
+    const rows4 = (await itemsPool.query(`SELECT id, enabled FROM org_cron WHERE id LIKE 'agent:dyn-cfg:%' ORDER BY id`)).rows;
+    chk("D4 리듬을 갈아 끼우면 정기 작업 행도 갈린다(빠진 리듬의 행은 지운다)", JSON.stringify(rows4) === '[{"id":"agent:dyn-cfg:daily","enabled":true}]', rows4);
+    await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", stage: "paused", reason: "잠시 멈춤", apply: true });
+    const paused = (await itemsPool.query(`SELECT enabled FROM org_cron WHERE id='agent:dyn-cfg:daily'`)).rows[0];
+    await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", stage: "working", reason: "다시", apply: true });
+    const resumed = (await itemsPool.query(`SELECT enabled FROM org_cron WHERE id='agent:dyn-cfg:daily'`)).rows[0];
+    chk("D4 멈추면 리듬이 꺼지고 다시 일하면 켜진다", paused?.enabled === false && resumed?.enabled === true, { paused, resumed });
+    // D5 피드백 — 사람이 남긴다(에이전트는 못 남긴다) · 다음 실행에 실리면 전달됨
+    const f1 = await h.call(who.growth(now), "feedback_add", { agent: "dyn-cfg", body_md: "보고를 세 줄로 줄여 주세요" });
+    await h.blocked(dynJob, "feedback_add", { agent: "dyn-cfg", body_md: "스스로 칭찬" }, "forbidden", "D5 에이전트는 피드백을 남기지 못한다");
+    await h.blocked(who.growth(now), "feedback_add", { agent: "dyn-cfg", body_md: "  " }, "incomplete", "D5 빈 피드백");
+    await h.blocked(who.growth(now), "feedback_add", { agent: "dyn-cfg", body_md: "가".repeat(4001) }, "invalid", "D5 4001자 피드백");
+    const brief = await h.call(dynJob, "agent_brief", {});
+    chk("D5 깨어날 때 받는 글에 일하는 방식 · 리듬 · 아직 전하지 않은 피드백이 실린다", brief.agent.instructions_md?.startsWith("숫자를 먼저") && brief.agent.routines?.[0]?.key === "daily" && brief.feedback?.some((f) => f.id === f1.feedback_id), { agent: brief.agent, feedback: brief.feedback });
+    const marked = await markFeedbackDelivered([f1.feedback_id], 777);
+    const brief2 = await h.call(dynJob, "agent_brief", {});
+    chk("D5 실린 피드백은 전달됨 — 다음 글에는 없다", marked === 1 && !brief2.feedback.some((f) => f.id === f1.feedback_id), { marked, feedback: brief2.feedback });
+    // D6 한눈에 보기 — 설정 · 실행 기록 · 피드백(전달됨 표시)
+    const ov = await h.call(who.growth(now), "agent_overview", { agent: "dyn-cfg" });
+    chk("D6 한눈에 보기에 설정 · 피드백이 실린다 — 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱으로 돈다", ov.spec?.instructions_md?.startsWith("숫자를 먼저") && ov.spec.routines?.[0]?.key === "daily"
+      && ov.spec.run_host === "agent-record" && ov.spec.app_id === null && Array.isArray(ov.runs) && ov.feedback?.[0]?.delivered === true, ov.spec);
+    // D7 회사 목표 — 볼 수 있는 목적 전부와 주인 · 대표 지표
+    const goals = await h.call(who.growth(now), "record_goals", { status: "all" });
+    const mine = goals.goals.find((g) => g.id === ids.goal);
+    chk("D7 회사 목표 — 그 목적이 주인(에이전트)과 지표와 함께 실린다", mine?.owner?.kind === "agent" && mine.owner.key === "conversion" && Array.isArray(mine.measures) && mine.measures.length > 0, mine);
+  }
   chk(`S1 · S2 — 호출 ${calls.length}번이 성공했고 막혀야 하는 호출 ${blocks.length}번이 그 까닭으로 막혔다`, calls.length >= 150 && blocks.length >= 20, { calls: calls.length, blocks: blocks.length });
 
   // ── T1 번호와 날짜 ──
@@ -110,6 +165,7 @@ try {
     c === "tenant_id" ? "코어가 붙이는 칸(db/tenant-column.ts)"
     : c === "id" && t !== "record_doc" ? "DB 가 매기는 번호"
     : c === "src_key" ? "옮기기 전용 — 도구가 쓰지 않는다"
+    : t === "agent_feedback" && (c === "delivered_run" || c === "delivered_at") ? "실행이 적는 칸(agent-run.markFeedbackDelivered — 실행 접수 뒤 · 위 D5 가 확인)"
     : null;
   const uncovered = cols.filter((r) => !by[`${r.table_name}.${r.column_name}`] && !EXEMPT(r.table_name, r.column_name)).map((r) => `${r.table_name}.${r.column_name}`);
   chk(`C1 새 표 ${RECORD_TABLES.length}개의 칸 ${cols.length}개 — 도구로 닿지 않는 칸이 없다`, uncovered.length === 0, uncovered);

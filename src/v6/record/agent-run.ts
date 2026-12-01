@@ -1,0 +1,219 @@
+// 에이전트의 실행 — 설정(일하는 방식 · 손발 · 리듬)을 한 번의 실행으로 옮기는 DB 쪽(#5827 · 대표 결정 2026-12-01 «앱 판을 올리지 않고 바꾼다»).
+//  · planAgentRun: 그 실행이 쓸 지시 · 도구 · 리듬 · 실을 피드백을 짓는다(ai-runs submitRun 의 agent_key 가 부른다). 앱 매니페스트를 고치지 않는다.
+//  · markFeedbackDelivered: 실린 피드백에 그 실행 번호를 적는다(전달됨).
+//  · syncRoutineCrons: 리듬을 정기 작업 행(org_cron 'agent:<key>:<리듬>')에 맞춘다 — 에이전트 변경안이 반영될 때(service.applyChange) 같은 트랜잭션에서.
+//  · runsOfAgent: 그 에이전트의 실행 기록(한눈에 보기의 «행동»).
+//  꼴 · 지시 글은 agent-spec.ts(순수). 실행 자체(작업 컨테이너 · 토큰)는 ai-runs · agent-jobs 가 맡는다.
+import { itemsPool } from "../../db/client.js";
+import { HttpError } from "../../http-error.js";
+import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
+import { composeRunInstructions, runCeiling, type Routine } from "./agent-spec.js";
+import { toolMeta, type Q, type Row } from "./service.js";
+import { toolCandidates } from "../../mcp/mcp-surface.js";
+
+const kst = (d: Date): string => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+
+/**
+ * 그 에이전트를 돌리는 앱 — 정했으면 그 앱, 안 정했으면 라이블리가 싣는 「에이전트」 앱(agent-record). 에이전트를 만드는 데 앱을 만들 필요가 없게.
+ *  기본 앱의 울타리(동의받을 수 있는 도구)는 그 앱의 매니페스트 permissions.tools 다 — 기록 도구 · 지식 읽기 · 프로젝트 읽기 같은 회사 맥락 도구.
+ *  슬랙 같은 바깥 연결이 필요한 에이전트는 그 연결을 가진 앱(예: 원준님 「에이전트」 앱)을 잇는다.
+ */
+export const runHostOf = (a: { app_id?: unknown }): string => (typeof a.app_id === "string" && a.app_id ? a.app_id : AGENT_RECORD_APP_ID);
+
+/** 리듬 행의 id — 앱 설치의 'app:<앱>:<key>' 와 같은 앵커. 일반 크론 도구(cron_set)는 콜론 id 를 받지 않는다. */
+export const routineCronId = (agentKey: string, routine: string): string => `agent:${agentKey}:${routine}`;
+/** 리듬이 도는 단계 — 멈춤 · 물러남은 돌지 않는다(행은 남기고 끈다). */
+const RUNS_IN: ReadonlySet<string> = new Set(["learning", "probation", "working"]);
+
+export interface AgentRunPlan {
+  key: string;
+  name: string;
+  appId: string;
+  sponsor: string;
+  instructions: string;
+  /** 에이전트의 손발(null = 아직 정하지 않음 — 부르는 쪽이 그 앱 작업의 선언을 쓴다). 기본 기록 도구는 runCeiling 이 더한다. */
+  tools: string[] | null;
+  routine: Routine | null;
+  feedbackIds: number[];
+  label: string;
+  /** 일하는 방식을 적었나 — 안 적었으면(옮기기 전) 부르는 쪽이 그 앱 작업의 지시를 뒤에 붙인다. */
+  hasInstructions: boolean;
+}
+
+/**
+ * 한 번의 실행을 짓는다. 거절은 HttpError 로 던진다 — 스위치 꺼짐 404 · 없는 에이전트 404 · 멈춤 · 물러남 409 · 그 앱의 에이전트가 아님 403 · 없는 리듬 404.
+ *  appId 를 주면 그 에이전트를 돌리는 앱이어야 한다(앱 토큰이 다른 앱의 에이전트로 돌지 못한다). 주지 않으면 에이전트의 앱을 쓴다.
+ */
+export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app"; now?: Date }): Promise<AgentRunPlan> {
+  if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
+  const key = String(agentKey ?? "").trim();
+  const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Row | undefined;
+  if (!a) throw new HttpError(404, `에이전트 '${key}' 가 없습니다`, { body: { code: "not_found" } });
+  if (!RUNS_IN.has(String(a.stage))) throw new HttpError(409, `에이전트 '${key}' 는 지금 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 돌지 않습니다`, { body: { code: "bad_state" } });
+  const host = runHostOf(a);
+  if (o.appId && o.appId !== host) throw new HttpError(403, `에이전트 '${key}' 는 앱 '${host}' 가 돌립니다 — 앱 '${o.appId}' 는 이 에이전트로 실행하지 못합니다`, { body: { code: "not_this_app" } });
+  const routines = Array.isArray(a.routines) ? (a.routines as Routine[]) : [];
+  let routine: Routine | null = null;
+  if (o.routine) {
+    routine = routines.find((r) => r.key === o.routine) ?? null;
+    if (!routine) throw new HttpError(404, `에이전트 '${key}' 에 리듬 '${o.routine}' 이(가) 없습니다 — 있는 리듬: ${routines.map((r) => r.key).join(", ") || "(없음)"}`, { body: { code: "not_found" } });
+  }
+  const sponsorName = String((await itemsPool.query(`SELECT display_name FROM org_member WHERE id = $1`, [a.sponsor_member]).catch(() => ({ rows: [] }))).rows[0]?.display_name ?? a.sponsor_member);
+  const fb = (await itemsPool.query(
+    `SELECT f.id, f.body_md, f.created_at, COALESCE(m.display_name, f.author_member) AS author
+       FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member
+      WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])).rows as Array<{ id: string | number; body_md: string; created_at: Date; author: string }>;
+  const now = o.now ?? new Date();
+  const { text, feedbackIds } = composeRunInstructions({
+    agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
+    sponsorName, routine, trigger: o.trigger, nowText: kst(now),
+    feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md })),
+  });
+  return {
+    key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: text,
+    tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, routine, feedbackIds,
+    label: `${a.name} · ${routine ? routine.title : o.trigger === "now" ? "지금 깨움" : "요청"}`.slice(0, 120),
+    hasInstructions: typeof a.instructions_md === "string" && a.instructions_md.trim() !== "",
+  };
+}
+
+/** 실행의 도구 상한(plan.tools 가 null 이면 그 앱 작업의 선언 manifest) — agent-spec.runCeiling 을 그대로 쓴다. */
+export { runCeiling };
+
+/** 실린 피드백에 그 실행 번호를 적는다 — 이미 다른 실행에 실린 것은 건드리지 않는다(동시에 두 실행이 실었으면 먼저 적은 쪽). */
+export async function markFeedbackDelivered(ids: readonly number[], runId: number): Promise<number> {
+  if (!ids.length) return 0;
+  const r = await itemsPool.query(`UPDATE agent_feedback SET delivered_run = $2, delivered_at = now() WHERE id = ANY($1::bigint[]) AND delivered_run IS NULL`, [ids, runId]);
+  return r.rowCount ?? 0;
+}
+
+/**
+ * 리듬을 정기 작업 행에 맞춘다(같은 트랜잭션) — 리듬마다 'agent:<key>:<리듬>' 행 하나. 없는 리듬의 행은 지운다. 멈춤 · 물러남이면 끈다.
+ *  새 행과 시각이 바뀐 행은 last_run_at 을 지금으로 둔다 — 정기 작업은 «마지막 실행 뒤 첫 매치» 에 돈다(scheduler/cron-due). 비워 두면 저장하자마자 한 번 돈다.
+ *   시각이 바뀌면 지난 결과(last_status · last_summary)도 지운다 — 예전 시각의 결과를 새 시각의 «지난번» 으로 보이지 않게(routineStatusOf).
+ */
+export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise<{ upserted: number; removed: number }> {
+  const prefix = `agent:${agent.key}:`;
+  const routines = Array.isArray(agent.routines) ? (agent.routines as Routine[]) : [];
+  const live = RUNS_IN.has(String(agent.stage));
+  const existing = await q.all(`SELECT id, cron_expr FROM org_cron WHERE id LIKE $1`, [`${prefix}%`]) as Array<{ id: string; cron_expr: string | null }>;
+  const want = new Set(routines.map((r) => routineCronId(String(agent.key), r.key)));
+  let removed = 0;
+  for (const row of existing) if (!want.has(row.id)) { await q.all(`DELETE FROM org_cron WHERE id = $1`, [row.id]); removed++; }
+  for (const r of routines) {
+    const id = routineCronId(String(agent.key), r.key);
+    const prev = existing.find((x) => x.id === id);
+    const params = JSON.stringify({ agent_key: agent.key, routine: r.key });
+    const label = `에이전트 ${agent.name} · ${r.title}`.slice(0, 200);
+    const enabled = live && r.enabled !== false;
+    if (!prev) {
+      await q.all(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
+                   VALUES($1, $2, 'agent_routine', $3::jsonb, 600, $4, $5, $6, $7, $7, now())`,
+        [id, label, params, r.cron, enabled, "에이전트의 리듬 — 「에이전트」 화면의 설정에서 바꾼다", actor]);
+    } else {
+      await q.all(`UPDATE org_cron SET label = $2, params = $3::jsonb, cron_expr = $4, enabled = $5,
+                          last_run_at = CASE WHEN cron_expr IS DISTINCT FROM $4 THEN now() ELSE last_run_at END,
+                          last_status = CASE WHEN cron_expr IS DISTINCT FROM $4 THEN NULL ELSE last_status END,
+                          last_summary = CASE WHEN cron_expr IS DISTINCT FROM $4 THEN NULL ELSE last_summary END,
+                          fail_streak = CASE WHEN $5 THEN 0 ELSE fail_streak END,
+                          auto_disabled_at = CASE WHEN $5 THEN NULL ELSE auto_disabled_at END,
+                          version = version + 1, updated_at = now(), updated_by = $6
+                    WHERE id = $1`, [id, label, params, r.cron, enabled, actor]);
+    }
+  }
+  return { upserted: routines.length, removed };
+}
+
+/**
+ * 그 에이전트의 실행 기록(최근 것부터) — 실행 행(org_app_ai_run)의 record_agent 로 찾는다.
+ *  record_agent 가 생기기 전의 실행(옛 실행)은 그 앱에 에이전트가 하나뿐일 때만 그 앱의 실행으로 센다(여럿이면 누구의 실행인지 모른다).
+ *  칸이 아직 없는 DB(롤 창 — 42703)는 옛 실행만 본다.
+ */
+export async function runsOfAgent(q: Q, agent: Row, limit = 20): Promise<Row[]> {
+  const cols = `r.id, r.label, r.status, r.source, r.job_name, r.created_at, r.started_at, r.ended_at, r.error, r.input_tokens, r.output_tokens,
+                r.result->>'cost_usd' AS cost_usd, r.result->>'num_turns' AS turns`;
+  const soleAgent = agent.app_id
+    ? Number((await q.one(`SELECT count(*)::int AS n FROM agent WHERE app_id = $1 AND stage <> 'retired'`, [agent.app_id]))?.n ?? 0) === 1
+    : false;
+  let rows: Row[];
+  try {
+    await q.all(`SAVEPOINT runs_of_agent`);
+    rows = await q.all(
+      `SELECT ${cols} FROM org_app_ai_run r
+        WHERE r.record_agent = $1 OR ($2::text IS NOT NULL AND r.app_id = $2 AND r.record_agent IS NULL AND $3::boolean)
+        ORDER BY r.id DESC LIMIT $4`, [agent.key, agent.app_id ?? null, soleAgent, limit]);
+    await q.all(`RELEASE SAVEPOINT runs_of_agent`);
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "42703") throw e;
+    await q.all(`ROLLBACK TO SAVEPOINT runs_of_agent`);
+    rows = soleAgent ? await q.all(`SELECT ${cols} FROM org_app_ai_run r WHERE r.app_id = $1 ORDER BY r.id DESC LIMIT $2`, [agent.app_id, limit]) : [];
+  }
+  return rows.map((r) => ({
+    id: Number(r.id), label: r.label, status: r.status, source: r.source, routine: r.job_name, at: r.created_at, ended_at: r.ended_at,
+    error: r.error ? String(r.error).slice(0, 300) : null,
+    tokens: r.input_tokens == null && r.output_tokens == null ? null : Number(r.input_tokens ?? 0) + Number(r.output_tokens ?? 0),
+    cost_usd: r.cost_usd == null || r.cost_usd === "" ? null : Number(r.cost_usd),
+  }));
+}
+
+/**
+ * 고를 수 있는 손발 — 그 에이전트를 돌리는 앱이 동의받은 도구(매니페스트 permissions.tools) 가운데 기록 도구가 아닌 것.
+ *  기록 도구는 늘 켜져 있어(runCeiling 의 기본) 고르지 않는다. 그 앱 밖의 도구는 골라도 실행에서 빠지므로(앱 토큰) 보이지 않는다.
+ *  이름 · 설명은 도구 후보(mcp-surface)에서 — 지금 이 게이트웨이에 없는 도구는 빠진다.
+ */
+export async function toolChoicesOf(q: Q, appId: string | null): Promise<Array<{ name: string; title: string; description: string }>> {
+  if (!appId) return [];
+  const m = (await q.one(`SELECT manifest FROM org_app WHERE id = $1`, [appId]))?.manifest as { permissions?: { tools?: unknown } } | undefined;
+  const declared = Array.isArray(m?.permissions?.tools) ? (m!.permissions!.tools as unknown[]).filter((t): t is string => typeof t === "string") : [];
+  const known = new Map(toolCandidates().map((c) => [c.name, c]));
+  //  선언은 이름이거나 끝이 * 인 글롭(knowledge_*)이다 — 글롭은 지금 있는 도구 이름으로 펼친다(동의도 같은 규칙으로 덮는다).
+  const names = new Set<string>();
+  for (const d of declared) {
+    if (d.endsWith("*")) { const pre = d.slice(0, -1); for (const n of known.keys()) if (n.startsWith(pre)) names.add(n); }
+    else if (known.has(d)) names.add(d);
+  }
+  return [...names].filter((n) => !toolMeta(n)).sort()
+    .map((n) => ({ name: n, title: known.get(n)!.title, description: String(known.get(n)!.description ?? "").split("\n")[0].slice(0, 160) }));
+}
+
+/** 그 에이전트에게 남긴 피드백(최근 것부터) — 누가 · 언제 · 전달됐나. */
+export async function feedbackOf(q: Q, agentId: number, limit = 30): Promise<Row[]> {
+  return (await q.all(`SELECT f.id, f.author_member AS author, COALESCE(m.display_name, f.author_member) AS author_name, f.body_md, f.created_at, f.delivered_run, f.delivered_at
+                         FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 ORDER BY f.id DESC LIMIT $2`, [agentId, limit]))
+    .map((f) => ({ id: Number(f.id), author: f.author, author_name: f.author_name, body_md: f.body_md, at: f.created_at, delivered: f.delivered_run != null,
+      delivered_run: f.delivered_run == null ? null : Number(f.delivered_run), delivered_at: f.delivered_at }));
+}
+
+/**
+ * 그 사람이 이 앱을 쓰겠다고 동의했나 — ok(지금 선언을 덮는다) · stale(예전 범위 — 다시 동의가 필요하다) · none(동의 없음).
+ *  에이전트 실행의 토큰은 «부른 사람 ∩ 그 앱의 동의» 라 동의가 없으면 실행이 돌지 않는다(리듬은 책임자 이름으로 돈다). 화면이 이것으로 «동의하기» 를 보인다.
+ */
+export async function consentOf(appId: string, member: string): Promise<"ok" | "stale" | "none"> {
+  const [{ consentCoverage }, { grantGapEmpty }, { getActiveGrant }] = await Promise.all([
+    import("../../apps/app-consent-gap.js"), import("../../apps/grant.js"), import("../../org/store/apps.js")]);
+  const cov = await consentCoverage(appId, member).catch(() => null);
+  if (cov) return grantGapEmpty(cov.gap) ? "ok" : "stale";
+  return (await getActiveGrant(appId, member).catch(() => null)) ? "ok" : "none";
+}
+
+/**
+ * 리듬마다 정기 작업 행의 지금 상태 — 다음 때(조직 시간대) · 지난번 결과(ok · skipped · error)와 그 까닭 한 줄 · 꺼짐(사람이 · 연속 실패로).
+ *  화면의 «설정 ▸ 리듬» 이 줄마다 보인다. 행이 아직 없으면(반영 전) 빈 꼴.
+ */
+export async function routineStatusOf(q: Q, agentKey: string, now: Date = new Date()): Promise<Record<string, Row>> {
+  const [{ parseCron, nextCronTime }, { orgTimezone }] = await Promise.all([import("../../scheduler/cron-expr.js"), import("../../org/timezone.js")]);
+  const tz = await orgTimezone().catch(() => "Asia/Seoul");
+  const rows = await q.all(`SELECT id, cron_expr, enabled, last_run_at, last_status, last_summary, auto_disabled_at FROM org_cron WHERE id LIKE $1`, [`agent:${agentKey}:%`]);
+  const out: Record<string, Row> = {};
+  for (const r of rows) {
+    const key = String(r.id).slice(`agent:${agentKey}:`.length);
+    let next: Date | null = null;
+    try { next = r.enabled && r.cron_expr ? nextCronTime(parseCron(String(r.cron_expr)), now, tz) : null; } catch { next = null; }
+    const s = r.last_summary;
+    const note = s == null ? null : typeof s === "string" ? s : typeof s.reason === "string" ? s.reason : null;
+    //  last_run_at 은 저장할 때도 적는다(저장하자마자 돌지 않게 — syncRoutineCrons). 정기 작업이 실제로 돈 적이 있을 때(last_status)만 «지난번» 이다.
+    out[key] = { next_at: next, last_at: r.last_status ? r.last_run_at ?? null : null, last_status: r.last_status ?? null, last_note: note ? String(note).slice(0, 200) : null,
+      run: s && typeof s === "object" && s.run != null ? Number(s.run) : null, stopped: r.auto_disabled_at != null };
+  }
+  return out;
+}
