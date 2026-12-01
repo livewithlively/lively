@@ -1,11 +1,12 @@
-// 슬랙 다리(#1782) 순수 판정 단위 시험 — 엣지 표 E(envelope) · N(다리 설정) · C(앱 호출) · J(작업 본문) · 연결 보조(spec-1782).
+// 슬랙 다리(#1782) 순수 판정 단위 시험 — 엣지 표 E(envelope) · N(다리 설정) · C(앱 호출) · J(작업 본문) · 연결 보조(spec-1782)
+//  · 보내기 · 거르기 범용화(spec-bridge-egress-filter — C1~C7 · N4 · N4b · E7b · E7c · E20~E31 · J3).
 // 실행: npm run build && node --test dist/org/slack-bridge/plan.test.js
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HttpError } from "../../http-error.js";
 import {
-  BRIDGE_CALL_ARGS_MAX, DEFAULT_BRIDGE_EVENTS, bridgeCallPlan, bridgeJobBody, envelopeVerdict, formBodyOf, isSlackSocketUrl, normalizeBridgeInput,
-  parseTokenRef, reconnectDelayMs, shortError, socketAppIdOf, type BotIdentity, type BridgeRow, type SocketEnvelope,
+  BRIDGE_CALL_ARGS_MAX, BRIDGE_CALL_BLOCKED, DEFAULT_BRIDGE_EVENTS, bridgeCallPlan, bridgeJobBody, envelopeVerdict, formBodyOf, isSlackSocketUrl, normalizeBridgeInput,
+  parseTokenRef, reconnectDelayMs, shortError, socketAppIdOf, wantsEvent, type BotIdentity, type BridgeRow, type SocketEnvelope,
 } from "./plan.js";
 
 const BOT: BotIdentity = { user_id: "UBOT", bot_id: "BBOT", team_id: "T1" };
@@ -183,8 +184,9 @@ test("N3 금고 참조 — 글 · 객체 · 남의 개인 칸 거절 · 본인 �
   throws400(() => parseTokenRef(42, "x", "boss"));
 });
 
-test("N4 events · channels — 모르는 종류 · 빈 목록 · 채널 id 꼴 · 100/101", () => {
-  throws400(() => normalizeBridgeInput({ ...base, events: ["message", "typo"] }, null, "boss"), /typo/);
+test("N4 events · channels — 종류는 가리지 않는다(꼴만) · 빈 목록 · 채널 id 꼴 · 100/101", () => {
+  const ev = ["pin_added", "message.message_changed", "message.*", "*", "slash_commands", "reaction_added", "view_submission"];
+  assert.deepEqual(normalizeBridgeInput({ ...base, events: ev }, null, "boss").events, ev, "N4 모르는 종류도 꼴이 맞으면 저장(다리는 종류 목록을 갖지 않는다)");
   throws400(() => normalizeBridgeInput({ ...base, events: [] }, null, "boss"));
   throws400(() => normalizeBridgeInput({ ...base, channels: ["#general"] }, null, "boss"), /id/);
   const ch = (n: number) => Array.from({ length: n }, (_, i) => `C${String(i).padStart(4, "0")}`);
@@ -203,10 +205,36 @@ test("N5 고치기 — 생략한 칸은 그대로 · null 은 지움 · 이모�
 });
 
 // ── C 앱 호출 ──
-test("C1 · C2 메서드 허용 목록 · args 모양 · token 칸", () => {
-  throws400(() => bridgeCallPlan("chat.delete.all", {}, { channels: [] }));
-  throws400(() => bridgeCallPlan("admin.users.remove", { user: "U1" }, { channels: [] }), /chat\.postMessage/);
+test("C1 메서드는 가리지 않는다 — 꼴이 맞는 슬랙 메서드는 그대로 통과(봇 권한이 경계)", () => {
+  for (const m of ["users.list", "users.info", "conversations.history", "chat.update", "chat.scheduleMessage", "files.getUploadURLExternal",
+    "files.completeUploadExternal", "views.publish", "reactions.add", "admin.apps.approved.list", "chat.delete.all"]) {
+    assert.equal(bridgeCallPlan(m, {}, { channels: [] }).method, m, m);
+  }
+  assert.equal(bridgeCallPlan("  conversations.history  ", {}, { channels: [] }).method, "conversations.history", "앞뒤 빈칸은 뗀다");
+});
+
+test("C2 메서드 꼴이 아니면 400 — 빈 글 · 점 없음 · 빈 칸 · 경로 · 대문자 시작 · 숫자 시작 · 글 아님", () => {
+  for (const m of ["", "chat", "chat.", ".x", "chat..postMessage", "chat.post Message", "chat/../x", "chat.post-message", "1chat.x", "Chat.postMessage",
+    "chat.postMessage?x=1", "chat.postMessage#a", "a.b.c.d.e.f", `chat.${"a".repeat(42)}`]) {
+    throws400(() => bridgeCallPlan(m, {}, { channels: [] }), /메서드/);
+  }
+  throws400(() => bridgeCallPlan(42, {}, { channels: [] }));
+  throws400(() => bridgeCallPlan(undefined, {}, { channels: [] }));
+});
+
+test("C3 봇 토큰을 거두거나 바꾸는 메서드는 막는다 — auth.revoke · apps.uninstall · oauth.* · openid.* (auth.test 는 된다)", () => {
+  for (const m of ["auth.revoke", "apps.uninstall", "oauth.access", "oauth.v2.access", "oauth.v2.exchange", "openid.connect.token", "auth.Revoke", "apps.Uninstall", "oauth.V2.access"]) {
+    throws400(() => bridgeCallPlan(m, {}, { channels: [] }), /토큰/);
+  }
+  assert.deepEqual([...BRIDGE_CALL_BLOCKED], ["auth.revoke", "apps.uninstall", "oauth.*", "openid.*"]);
+  assert.equal(bridgeCallPlan("auth.test", {}, { channels: [] }).method, "auth.test");
+  assert.equal(bridgeCallPlan("apps.event.authorizations.list", {}, { channels: [] }).method, "apps.event.authorizations.list", "apps.uninstall 만 — apps. 앞머리 전체가 아니다");
+});
+
+test("C4 args 모양 · token 칸", () => {
   throws400(() => bridgeCallPlan("chat.postMessage", "hi", { channels: [] }));
+  throws400(() => bridgeCallPlan("chat.postMessage", ["C1"], { channels: [] }));
+  throws400(() => bridgeCallPlan("users.list", { token: "x" }, { channels: [] }), /token/);
   throws400(() => bridgeCallPlan("chat.postMessage", { channel: "C1", token: "x" }, { channels: [] }), /token/);
   assert.deepEqual(bridgeCallPlan("users.info", undefined, { channels: [] }).args, {});
 });
@@ -219,16 +247,42 @@ test("C3 args 크기 경계 — 정확히 상한은 통과 · 1바이트 넘으�
   throws400(() => bridgeCallPlan("chat.postMessage", { ...exact, text: exact.text + "a" }, { channels: [] }), /너무 큽니다/);
 });
 
-test("C4 채널 — 다리에 고른 채널 밖은 403 · DM 은 된다 · 고르지 않았으면 아무 채널", () => {
+test("C6 채널 — 다리에 고른 채널 밖은 403 · DM 은 된다 · 고르지 않았으면 아무 채널", () => {
   let err: unknown = null;
   try { bridgeCallPlan("chat.postMessage", { channel: "C9", text: "x" }, { channels: ["C1"] }); } catch (e) { err = e; }
   assert.equal(statusOf(err), 403, "C4a");
-  assert.equal(bridgeCallPlan("chat.postMessage", { channel: "D7", text: "x" }, { channels: ["C1"] }).channel, "D7", "C4b");
+  assert.equal(bridgeCallPlan("chat.postMessage", { channel: "D0AAA1111", text: "x" }, { channels: ["C1"] }).channel, "D0AAA1111", "C4b");
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "C9", text: "x" }, { channels: [] }).channel, "C9", "C4c");
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "C1", text: "x" }, { channels: ["C1"] }).channel, "C1");
 });
 
-test("C5 본문 꼴 · ts — 쓰기는 JSON, 읽기는 form · ts · thread_ts · timestamp 를 기록용으로 뽑는다", () => {
+test("C6b 채널을 가리키는 다른 칸 — channel_id · channels(쉼표 글 · 목록) · 사람 id 는 DM · 채널 칸 없는 메서드는 통과", () => {
+  const only = { channels: ["C1"] };
+  const st = (fn: () => unknown): number => { try { fn(); return 0; } catch (e) { return statusOf(e); } };
+  assert.equal(st(() => bridgeCallPlan("files.completeUploadExternal", { channel_id: "C9", files: [{ id: "F1" }] }, only)), 403, "channel_id 밖");
+  assert.equal(bridgeCallPlan("files.completeUploadExternal", { channel_id: "C1", files: [{ id: "F1" }] }, only).channel, "C1", "channel_id 안");
+  assert.equal(st(() => bridgeCallPlan("files.upload", { channels: "C1, C9", content: "x" }, only)), 403, "쉼표 글에 하나라도 밖");
+  assert.equal(st(() => bridgeCallPlan("files.upload", { channels: ["C1", "C9"], content: "x" }, only)), 403, "목록에 하나라도 밖");
+  assert.equal(bridgeCallPlan("files.upload", { channels: "C1,D0AAA1111", content: "x" }, only).channel, "C1", "안 · DM");
+  //  리뷰 반영 — DM 은 꼴까지 본다(D 로 시작하는 엉뚱한 글이 통과하지 않게) · channel_ids 도 채널 칸
+  assert.equal(st(() => bridgeCallPlan("chat.postMessage", { channel: "D0AAA1111,C9", text: "x" }, only)), 403, "쉼표가 든 channel 은 DM 이 아니다");
+  assert.equal(st(() => bridgeCallPlan("files.upload", { channels: ["D0AAA1111,C9"], content: "x" }, only)), 403, "목록 칸 안의 쉼표 글도");
+  assert.equal(st(() => bridgeCallPlan("chat.postMessage", { channel: "Dx", text: "x" }, only)), 403, "D 꼴이 아닌 글");
+  assert.equal(st(() => bridgeCallPlan("canvases.access.set", { canvas_id: "F1", access_level: "write", channel_ids: ["C1", "C9"] }, only)), 403, "channel_ids 목록 밖");
+  assert.equal(st(() => bridgeCallPlan("canvases.access.set", { canvas_id: "F1", access_level: "write", channel_ids: "C9" }, only)), 403, "channel_ids 글 밖");
+  assert.equal(bridgeCallPlan("canvases.access.set", { canvas_id: "F1", access_level: "write", channel_ids: ["C1"] }, only).channel, "C1", "channel_ids 안");
+  assert.equal(bridgeCallPlan("chat.postMessage", { channel: "U0AAA1111", text: "x" }, only).channel, "U0AAA1111", "사람 id(U…) = 그 사람과의 DM");
+  assert.equal(bridgeCallPlan("chat.postMessage", { channel: "W0AAA1111", text: "x" }, only).channel, "W0AAA1111", "엔터프라이즈 사람 id(W…)");
+  assert.equal(st(() => bridgeCallPlan("conversations.join", { channel: "C9" }, only)), 403, "봇이 다른 채널에 들어가는 것도 채널 칸이 막는다");
+  assert.equal(bridgeCallPlan("users.list", { limit: 200 }, only).channel, null, "채널 칸이 없는 메서드는 통과");
+  assert.equal(bridgeCallPlan("conversations.open", { users: "U0AAA1111" }, only).channel, null, "DM 열기");
+  //  관측 장치 — 403 글에 밖인 채널이 적힌다
+  let err: unknown = null;
+  try { bridgeCallPlan("chat.postMessage", { channel: "C9", text: "x" }, only); } catch (e) { err = e; }
+  assert.match(String((err as Error).message), /C9/);
+});
+
+test("C5 · C7 본문 꼴 · ts — 지금까지 JSON 이던 쓰기 여섯은 JSON, 나머지 메서드는 form · ts · thread_ts · timestamp 를 기록용으로 뽑는다", () => {
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "C1", text: "x", thread_ts: "1.1" }, { channels: [] }).json, true);
   assert.equal(bridgeCallPlan("chat.postMessage", { channel: "C1", text: "x", thread_ts: "1.1" }, { channels: [] }).ts, "1.1");
   assert.equal(bridgeCallPlan("chat.update", { channel: "C1", ts: "2.2", text: "y" }, { channels: [] }).ts, "2.2");
@@ -236,6 +290,12 @@ test("C5 본문 꼴 · ts — 쓰기는 JSON, 읽기는 form · ts · thread_ts 
   const ui = bridgeCallPlan("users.info", { user: "U1" }, { channels: [] });
   assert.equal(ui.json, false); assert.equal(ui.channel, null);
   assert.equal(bridgeCallPlan("conversations.replies", { channel: "C1", ts: "1.1" }, { channels: [] }).json, false);
+  for (const m of ["users.list", "conversations.history", "chat.scheduleMessage", "views.publish", "reactions.remove"]) {
+    assert.equal(bridgeCallPlan(m, {}, { channels: [] }).json, false, `${m} 은 form(모든 메서드가 받는 꼴)`);
+  }
+  for (const m of ["chat.postMessage", "chat.update", "chat.delete", "chat.postEphemeral", "reactions.add", "views.open"]) {
+    assert.equal(bridgeCallPlan(m, {}, { channels: [] }).json, true, `${m} 은 지금처럼 JSON`);
+  }
   assert.equal(formBodyOf({ channel: "C1", blocks: [{ type: "section" }], limit: 5, skip: null }), "channel=C1&blocks=%5B%7B%22type%22%3A%22section%22%7D%5D&limit=5");
 });
 
@@ -309,4 +369,209 @@ test("N8 bot_ids — 꼴 · 20/21 · 생략하면 유지", () => {
   const prev = { ...normalizeBridgeInput({ ...base, bot_ids: ["B0TESTWF01"] }, null, "boss"), status: {}, created_at: null, updated_at: null, updated_by: null } as BridgeRow;
   assert.deepEqual(normalizeBridgeInput({ id: "ops" }, prev, "boss").bot_ids, ["B0TESTWF01"], "생략 = 유지");
   assert.deepEqual(normalizeBridgeInput({ id: "ops", bot_ids: [] }, prev, "boss").bot_ids, [], "빈 목록 = 지움");
+});
+
+// ── 보내기 · 거르기 범용화(spec-bridge-egress-filter) — 받을 종류는 events 칸이 정하고, 코어는 채널 · 봇 자신 · 신원만 본다 ──
+const ANY = (o: Partial<BridgeRow> = {}) => F({ events: ["*"], channels: [], ...o } as Partial<BridgeRow>);
+
+test("N4b events 꼴이 아니면 400 — 대문자 · 끝 점 · 두 점 · 빈칸 · 구독 이름(message.channels …) · message 밖 subtype · 65자 · 51개", () => {
+  for (const e of ["Message", "message.", "message..x", "a b", "reaction_added.x", "*.message", "message.Changed", "1message", "-", "x".repeat(65)]) {
+    throws400(() => normalizeBridgeInput({ ...base, events: [e] }, null, "boss"));
+  }
+  for (const e of ["message.channels", "message.groups", "message.im", "message.mpim", "message.app_home"]) {
+    throws400(() => normalizeBridgeInput({ ...base, events: [e] }, null, "boss"), /구독/);
+  }
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `ev_${i}`);
+  assert.equal(normalizeBridgeInput({ ...base, events: many(50) }, null, "boss").events.length, 50);
+  throws400(() => normalizeBridgeInput({ ...base, events: many(51) }, null, "boss"), /"\*"/);
+  assert.equal(normalizeBridgeInput({ ...base, events: ["x".repeat(64)] }, null, "boss").events[0]!.length, 64, "64자는 된다");
+});
+
+test("W wantsEvent — * · 종류 · message 새 글 / 부수 메시지 / 숨은 글 · message.* · message.<subtype>", () => {
+  assert.equal(wantsEvent(["*"], "pin_added"), true);
+  assert.equal(wantsEvent(["*"], "message", "message_changed", true), true, "* 는 숨은 부수 메시지까지");
+  assert.equal(wantsEvent(["reaction_added"], "reaction_added"), true);
+  assert.equal(wantsEvent(["reaction_added"], "reaction_removed"), false);
+  for (const st of ["", "thread_broadcast", "file_share", "me_message", "bot_message"]) assert.equal(wantsEvent(["message"], "message", st), true, `새 글 ${st || "(없음)"}`);
+  for (const st of ["message_changed", "message_deleted", "channel_join", "channel_topic", "message_replied"]) assert.equal(wantsEvent(["message"], "message", st), false, `부수 ${st}`);
+  assert.equal(wantsEvent(["message"], "message", "", true), false, "숨은 새 글은 message 에 안 든다");
+  assert.equal(wantsEvent(["message.*"], "message", "", true), true);
+  assert.equal(wantsEvent(["message.*"], "message", "channel_join"), true);
+  assert.equal(wantsEvent(["message.message_changed"], "message", "message_changed", true), true, "고른 부수 메시지는 숨어도");
+  assert.equal(wantsEvent(["message.message_changed"], "message", ""), false, "부수만 골랐으면 새 글은 아니다");
+  assert.equal(wantsEvent(["message.file_share"], "message", "file_share"), true, "새 글 subtype 도 콕 집어 고를 수 있다");
+  assert.equal(wantsEvent(["message.*"], "app_mention"), false, "message.* 는 메시지만");
+});
+
+test("E7b 부수 메시지를 고르면 넘긴다 — 한 사람은 고친 글(message.user) · 지운 글(previous_message.user) · 들어옴(user)", () => {
+  const changed = msg({ subtype: "message_changed", hidden: true, user: undefined, ts: "300.2", message: { type: "message", user: "U1", text: "고침", ts: "300.1", edited: { user: "U1", ts: "300.2" } } });
+  const v = envelopeVerdict(changed, F({ events: ["message.message_changed"] }), BOT);
+  assert.equal(v.forward, true, String(v.reason)); assert.equal(v.slack_user, "U1"); assert.equal(v.subtype, "message_changed"); assert.equal(v.ts, "300.1", "대상은 고친 그 글");
+  assert.equal(v.reactable, false, "고친 글엔 받음 표시를 달지 않는다"); assert.equal(v.explicit, false); assert.equal(v.alt_key, null);
+  const deleted = msg({ subtype: "message_deleted", hidden: true, user: undefined, ts: "301.9", deleted_ts: "301.1", previous_message: { type: "message", user: "U2", text: "옛 글", ts: "301.1" } });
+  const d = envelopeVerdict(deleted, F({ events: ["message.message_deleted"] }), BOT);
+  assert.equal(d.forward, true, String(d.reason)); assert.equal(d.slack_user, "U2"); assert.equal(d.ts, "301.1");
+  const joined = envelopeVerdict(msg({ subtype: "channel_join", user: "U3", text: "<@U3> 님이 들어옴" }), F({ events: ["message.channel_join"] }), BOT);
+  assert.equal(joined.forward, true, String(joined.reason)); assert.equal(joined.slack_user, "U3");
+  assert.equal(envelopeVerdict(changed, F({ events: ["message.message_deleted"] }), BOT).forward, false, "다른 부수 메시지만 골랐으면 거름");
+  assert.match(String(envelopeVerdict(changed, F(), BOT).reason), /message_changed/, "기본 events — 까닭에 subtype");
+});
+
+test("E7c message.* · * 는 모든 메시지 — 새 글도 · 부수 메시지도 · 숨은 글도", () => {
+  for (const events of [["message.*"], ["*"]]) {
+    assert.equal(envelopeVerdict(msg(), F({ events }), BOT).forward, true, `${events} 새 글`);
+    assert.equal(envelopeVerdict(msg({ subtype: "channel_topic", user: "U1" }), F({ events }), BOT).forward, true, `${events} 주제 바꿈`);
+    assert.equal(envelopeVerdict(msg({ hidden: true }), F({ events }), BOT).forward, true, `${events} 숨은 글`);
+  }
+});
+
+test("E20 * 는 무엇이든 — 반응 · 들어옴 · 홈 탭 · 파일 · 모달 · 바로가기 · 슬래시 명령", () => {
+  const r = envelopeVerdict(evEnv({ type: "reaction_added", user: "U1", reaction: "+1", item_user: "UBOT", item: { type: "message", channel: "C1", ts: "5.5" } }), ANY(), BOT);
+  assert.equal(r.forward, true, String(r.reason)); assert.equal(r.slack_user, "U1", "반응한 사람"); assert.equal(r.reactable, false, "반응 이벤트엔 받음 표시를 달지 않는다");
+  const j = envelopeVerdict(evEnv({ type: "member_joined_channel", user: "U2", channel: "C1", channel_type: "C", team: "T1" }), ANY(), BOT);
+  assert.equal(j.forward, true, String(j.reason)); assert.equal(j.slack_user, "U2"); assert.equal(j.channel, "C1");
+  const home = envelopeVerdict(evEnv({ type: "app_home_opened", user: "U1", channel: "D0HOME111", tab: "home" }), ANY(), BOT);
+  assert.equal(home.forward, true, String(home.reason)); assert.equal(home.explicit, false, "홈 탭 열기는 안내 자리가 아니다");
+  const file = envelopeVerdict(evEnv({ type: "file_shared", user_id: "U1", file_id: "F1", channel_id: "C1", file: { id: "F1" } }), ANY(), BOT);
+  assert.equal(file.forward, true, String(file.reason)); assert.equal(file.slack_user, "U1", "E31 file_shared 의 user_id"); assert.equal(file.channel, "C1", "E31 channel_id");
+  const modal = envelopeVerdict(ia({ type: "view_submission", trigger_id: "t5", user: { id: "U1", team_id: "T1" }, view: { id: "V1" } }), ANY(), BOT);
+  assert.equal(modal.forward, true, String(modal.reason));
+  const sc = envelopeVerdict(ia({ type: "shortcut", trigger_id: "t6", callback_id: "ask", user: { id: "U1", team_id: "T1" }, team: { id: "T1" } }), ANY(), BOT);
+  assert.equal(sc.forward, true, String(sc.reason));
+  const slash = envelopeVerdict({ envelope_id: "env-s", type: "slash_commands", payload: { token: "verif-tok", command: "/raon", text: "상태", user_id: "U1", channel_id: "C1", team_id: "T1", trigger_id: "trig-s" } }, ANY(), BOT);
+  assert.equal(slash.forward, true, String(slash.reason));
+});
+
+test("E21 고르지 않은 새 종류는 거르고 · 고르면 넘긴다(종류 목록이 코어에 없다)", () => {
+  const pin = evEnv({ type: "pin_added", user: "U1", channel_id: "C1", item: { type: "message", channel: "C1" } });
+  const v = envelopeVerdict(pin, F({ channels: [] }), BOT);
+  assert.equal(v.forward, false); assert.match(String(v.reason), /pin_added/);
+  const w = envelopeVerdict(pin, F({ events: ["pin_added"], channels: [] }), BOT);
+  assert.equal(w.forward, true, String(w.reason)); assert.equal(w.slack_user, "U1"); assert.equal(w.channel, "C1");
+  const userObj = envelopeVerdict(evEnv({ type: "user_change", user: { id: "U7", name: "x" } }), F({ events: ["user_change"], channels: [] }), BOT);
+  assert.equal(userObj.forward, true, String(userObj.reason)); assert.equal(userObj.slack_user, "U7", "user 가 객체면 그 id");
+});
+
+test("E22 이 봇 자신 — 봇 글을 고친 · 지운 이벤트(앱의 chat.update · 펼침)도 * 로도 거른다", () => {
+  const ownEdit = msg({ subtype: "message_changed", hidden: true, user: undefined, message: { type: "message", bot_id: "BBOT", user: "UBOT", text: "고친 답", ts: "9.1" } });
+  for (const events of [["message.message_changed"], ["*"]]) {
+    const v = envelopeVerdict(ownEdit, F({ events, bot_messages: true }), BOT);
+    assert.equal(v.forward, false, `${events}`); assert.match(String(v.reason), /봇 자신/);
+  }
+  const ownEditByUser = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "UBOT", text: "x", ts: "9.2" } });
+  assert.equal(envelopeVerdict(ownEditByUser, ANY({ bot_messages: true }), BOT).forward, false, "message.user = 봇");
+  const ownDelete = msg({ subtype: "message_deleted", hidden: true, user: undefined, deleted_ts: "9.3", previous_message: { type: "message", bot_id: "BBOT", text: "지운 답", ts: "9.3" } });
+  assert.equal(envelopeVerdict(ownDelete, ANY({ bot_messages: true }), BOT).forward, false, "지운 봇 글");
+});
+
+test("E23 다른 봇 · 워크플로 글을 고친 이벤트는 봇 글 — bot_messages · bot_ids 를 따른다", () => {
+  const wfEdit = msg({ subtype: "message_changed", user: undefined, message: { type: "message", bot_id: "BWF", text: "양식 고침", ts: "8.1" } });
+  const off = envelopeVerdict(wfEdit, F({ events: ["message.message_changed"] }), BOT);
+  assert.equal(off.forward, false); assert.equal(off.bot_authored, true);
+  const on = envelopeVerdict(wfEdit, F({ events: ["message.message_changed"], bot_messages: true }), BOT);
+  assert.equal(on.forward, true, String(on.reason)); assert.equal(on.bot_authored, true); assert.equal(on.slack_user, null);
+  assert.equal(envelopeVerdict(wfEdit, F({ events: ["message.message_changed"], bot_messages: true, bot_ids: ["BOTHER"] } as Partial<BridgeRow>), BOT).forward, false, "고르지 않은 봇");
+});
+
+test("E24 숨은 새 글 — message 만 고르면 거르고 message.* 면 넘긴다", () => {
+  assert.equal(envelopeVerdict(msg({ hidden: true }), F(), BOT).forward, false);
+  assert.match(String(envelopeVerdict(msg({ hidden: true }), F(), BOT).reason), /숨은/);
+  const h = envelopeVerdict(msg({ hidden: true }), F({ events: ["message.*"] }), BOT);
+  assert.equal(h.forward, true);
+  assert.equal(h.reactable, false, "숨은 글은 새 글이 아니다 — 받음 표시 · 같은 글 열쇠 · 안내 자리가 아니다"); assert.equal(h.alt_key, null);
+});
+
+test("E25 이 봇의 반응(받음 표시)은 거른다 — 반응이 다시 작업이 되는 고리", () => {
+  const own = evEnv({ type: "reaction_added", user: "UBOT", reaction: "eyes", item: { type: "message", channel: "C1", ts: "5.5" } });
+  const v = envelopeVerdict(own, ANY(), BOT);
+  assert.equal(v.forward, false); assert.match(String(v.reason), /봇 자신/);
+  assert.equal(envelopeVerdict(evEnv({ type: "reaction_removed", user: "UBOT", reaction: "eyes", item: { type: "message", channel: "C1", ts: "5.5" } }), ANY(), BOT).forward, false);
+});
+
+test("E26 들어옴 — 사람은 그 사람 · 봇이 초대되면 초대한 사람 · 초대한 사람을 모르면 봇 자신이라 거름", () => {
+  const human = envelopeVerdict(evEnv({ type: "member_joined_channel", user: "U2", channel: "C1", inviter: "U9" }), ANY(), BOT);
+  assert.equal(human.slack_user, "U2", "사람이 들어오면 그 사람(초대한 사람이 아니다)");
+  const invited = envelopeVerdict(evEnv({ type: "member_joined_channel", user: "UBOT", channel: "C1", inviter: "U9" }), ANY(), BOT);
+  assert.equal(invited.forward, true, String(invited.reason)); assert.equal(invited.slack_user, "U9", "봇을 초대한 사람으로 돈다");
+  const alone = envelopeVerdict(evEnv({ type: "member_joined_channel", user: "UBOT", channel: "C1" }), ANY(), BOT);
+  assert.equal(alone.forward, false); assert.match(String(alone.reason), /봇 자신/);
+});
+
+test("E27 슬래시 명령 — 고르면 넘김(종류 · 열쇠 · 채널 · 사람 · explicit) · 안 고름 · 다른 팀 · 채널 밖 · 사람 없음 · 열쇠 없음은 거름", () => {
+  const sl = (o: Record<string, unknown> = {}, env: Record<string, unknown> = {}): SocketEnvelope => ({
+    envelope_id: "env-s1", type: "slash_commands", accepts_response_payload: true, ...env,
+    payload: { token: "verif-tok", command: "/raon", text: "오늘 상태", user_id: "U1", channel_id: "C1", team_id: "T1", trigger_id: "trig-s1", response_url: "https://hooks.slack.com/commands/x", ...o },
+  });
+  const v = envelopeVerdict(sl(), F({ events: ["slash_commands"] }), BOT);
+  assert.equal(v.forward, true, String(v.reason));
+  assert.equal(v.kind, "slash_commands"); assert.equal(v.type, "/raon"); assert.equal(v.key, "i:trig-s1"); assert.equal(v.channel, "C1"); assert.equal(v.slack_user, "U1");
+  assert.equal(v.explicit, true, "명령을 친 사람에게는 안내한다"); assert.equal(v.reactable, false); assert.equal(v.alt_key, null);
+  assert.equal(envelopeVerdict(sl(), F(), BOT).forward, false, "안 고름(기본 events)");
+  assert.equal(envelopeVerdict(sl({ team_id: "T2" }), F({ events: ["slash_commands"] }), BOT).forward, false, "다른 팀");
+  assert.equal(envelopeVerdict(sl({ channel_id: "C9" }), F({ events: ["slash_commands"] }), BOT).forward, false, "채널 밖");
+  assert.equal(envelopeVerdict(sl({ user_id: undefined }), F({ events: ["slash_commands"] }), BOT).forward, false, "사람 없음");
+  assert.equal(envelopeVerdict(sl({ trigger_id: undefined }), F({ events: ["slash_commands"] }), BOT).key, "v:env-s1", "trigger 없으면 envelope_id");
+  assert.equal(envelopeVerdict(sl({ trigger_id: undefined }, { envelope_id: undefined }), F({ events: ["slash_commands"] }), BOT).forward, false, "열쇠 없음");
+  assert.equal(envelopeVerdict({ envelope_id: "e", type: "slash_commands" }, F({ events: ["slash_commands"] }), BOT).forward, false, "본문 없음");
+});
+
+test("E28 block_suggestion 은 * 로도 넘기지 않는다 — 보기 목록을 ack 에 실어 바로 돌려줘야 한다", () => {
+  const sug = ia({ type: "block_suggestion", user: { id: "U1", team_id: "T1" }, action_id: "pick", value: "카", container: { type: "message", channel_id: "C1", message_ts: "1.1" } });
+  for (const events of [["*"], ["block_suggestion"]]) {
+    const v = envelopeVerdict(sug, F({ events, channels: [] }), BOT);
+    assert.equal(v.forward, false, `${events}`); assert.match(String(v.reason), /block_suggestion/);
+  }
+});
+
+test("E29 받음 표시(reactable)는 새 글 · 태그에만 — 버튼 · 반응 · 고친 글 · 들어옴 · 슬래시는 아니다", () => {
+  assert.equal(envelopeVerdict(msg(), ANY(), BOT).reactable, true, "새 글");
+  assert.equal(envelopeVerdict(msg({ subtype: "file_share" }), ANY(), BOT).reactable, true, "파일 공유 글");
+  assert.equal(envelopeVerdict(evEnv({ type: "app_mention", channel: "C1", user: "U1", ts: "1.1" }), ANY(), BOT).reactable, true, "태그");
+  assert.equal(envelopeVerdict(btn(), ANY(), BOT).reactable, false, "버튼(지금까지와 같다)");
+  assert.equal(envelopeVerdict(msg({ subtype: "channel_join", user: "U3" }), ANY(), BOT).reactable, false, "들어옴 글");
+});
+
+test("E30 * 로 받을 때도 사람이 채널에서 봇을 태그한 새 글은 app_mention 하나로만", () => {
+  const tagged = msg({ text: "<@UBOT> 오늘 스크럼", channel_type: "channel" });
+  const v = envelopeVerdict(tagged, ANY(), BOT);
+  assert.equal(v.forward, false); assert.match(String(v.reason), /app_mention/);
+  assert.equal(envelopeVerdict(evEnv({ type: "app_mention", channel: "C1", user: "U1", text: "<@UBOT> 오늘 스크럼", ts: "1.1" }), ANY(), BOT).forward, true);
+  const editedTag = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "U1", text: "<@UBOT> 고침", ts: "1.1" } });
+  assert.equal(envelopeVerdict(editedTag, ANY(), BOT).forward, true, "태그가 든 글을 고친 이벤트는 그대로(슬랙은 고친 글로 app_mention 을 다시 보내지 않는다)");
+});
+
+test("E31 누가 했는지 모르는 이벤트는 거른다 — 돌릴 사람이 없다", () => {
+  const v = envelopeVerdict(evEnv({ type: "channel_created", channel: { id: "C5", name: "새 채널", creator: "U1" } }), ANY(), BOT);
+  assert.equal(v.forward, false); assert.match(String(v.reason), /누가 했는지/);
+  assert.equal(v.channel, "C5", "채널이 객체면 그 id");
+});
+
+test("J3 슬래시 명령 작업 본문 — kind slash_commands · payload(검증 토큰 뺌) · event_id 없음 · 이름표는 명령", () => {
+  const env: SocketEnvelope = { envelope_id: "env-s2", type: "slash_commands", payload: { token: "verif-tok", command: "/raon", text: "상태", user_id: "U1", channel_id: "C1", team_id: "T1", trigger_id: "trig-s2" } };
+  const v = envelopeVerdict(env, F({ events: ["slash_commands"] }), BOT);
+  const b = bridgeJobBody(env, v, "ops", { slack_user: "U1", member: "alice", via: "identity" }, new Date("2026-12-01T00:00:00.000Z"));
+  assert.equal(b.kind, "slash_commands"); assert.equal(b.event_id, null);
+  assert.equal((b.payload as { command?: string }).command, "/raon"); assert.equal((b.payload as { text?: string }).text, "상태");
+  assert.ok(!JSON.stringify(b).includes("verif-tok"), "검증 토큰을 뺐다");
+});
+
+// ── 격리 리뷰 반영(PR1) ──
+test("E32 워크플로 · 봇이 봇을 태그한 app_mention 도 봇 글 — bot_messages 꺼짐이면 거름 · 켜면 넘김(사람 없음) · bot_ids 따름", () => {
+  const wfTag = evEnv({ type: "app_mention", channel: "C1", bot_id: "BWF", text: "<@UBOT> 업무 요청 접수", ts: "12.1" });
+  const off = envelopeVerdict(wfTag, F(), BOT);
+  assert.equal(off.forward, false); assert.equal(off.bot_authored, true); assert.match(String(off.reason), /bot_messages/);
+  const on = envelopeVerdict(wfTag, F({ bot_messages: true }), BOT);
+  assert.equal(on.forward, true, String(on.reason)); assert.equal(on.bot_authored, true); assert.equal(on.slack_user, null, "돌릴 사람은 run_as");
+  assert.equal(envelopeVerdict(wfTag, F({ bot_messages: true, bot_ids: ["BOTHER"] } as Partial<BridgeRow>), BOT).forward, false, "고르지 않은 봇");
+  const wfTagUser = evEnv({ type: "app_mention", channel: "C1", user: "UWFBOT", bot_id: "BWF", text: "<@UBOT> 요청", ts: "12.2" });
+  assert.equal(envelopeVerdict(wfTagUser, F(), BOT).forward, false, "봇 사용자 id 를 함께 실어도 봇 글");
+});
+
+test("E33 Slack Connect — 고친 · 지운 글은 안쪽 글의 팀으로 가른다", () => {
+  const edit = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "UEXT", user_team: "T9", text: "x", ts: "13.1" } });
+  assert.equal(envelopeVerdict(edit, ANY(), BOT).forward, false); assert.match(String(envelopeVerdict(edit, ANY(), BOT).reason), /Slack Connect/);
+  const del = msg({ subtype: "message_deleted", user: undefined, deleted_ts: "13.2", previous_message: { type: "message", user: "UEXT", team: "T9", text: "x", ts: "13.2" } });
+  assert.equal(envelopeVerdict(del, ANY(), BOT).forward, false, "previous_message.team");
+  const mine = msg({ subtype: "message_changed", user: undefined, message: { type: "message", user: "U1", user_team: "T1", text: "x", ts: "13.3" } });
+  assert.equal(envelopeVerdict(mine, ANY(), BOT).forward, true, "같은 팀은 그대로");
 });

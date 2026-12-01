@@ -13,7 +13,7 @@ import { getMember } from "../org/store/members.js";
 import { serverDeclOf } from "../apps/app-server-config.js";
 import { buildSlackBridgeManifest, slackAppCreateUrl, slackManifestProblems } from "../org/credentials/slack-oauth.js";
 import {
-  BRIDGE_CALL_METHODS, BRIDGE_EVENT_TYPES, BRIDGE_ID_RE, bridgeCallPlan, isAppLevelToken, isBotToken, normalizeBridgeInput, sameRef, shortError,
+  BRIDGE_CALL_BLOCKED, BRIDGE_EVENT_EXAMPLES, BRIDGE_EVENTS_MAX, BRIDGE_ID_RE, bridgeCallPlan, isAppLevelToken, isBotToken, normalizeBridgeInput, sameRef, shortError,
   type BridgeRow, type BridgeStatus, type TokenRef,
 } from "../org/slack-bridge/plan.js";
 import * as store from "../org/slack-bridge/store.js";
@@ -40,6 +40,7 @@ const SETUP = [
   "4) 금고에 넣기 — org_credential_set { kind: \"slack_bridge_app\", scope_key: \"<다리 id>\", secret: \"xapp-…\" } · { kind: \"slack_bridge_bot\", scope_key: \"<다리 id>\", secret: \"xoxb-…\" }.",
   "5) 다리 만들기 — org_slack_bridge_set { id, app_id, route, app_token_ref: \"slack_bridge_app:<id>\", bot_token_ref: \"slack_bridge_bot:<id>\", channels: [\"C…\"], run_as? }.",
   "6) 봇을 채널에 초대(/invite @lively-bridge) — 봇이 들어간 채널의 글만 온다. 앱은 permissions.tools 에 slack_bridge_call 을 선언하고, 쓰는 사람은 앱에 동의해야 한다.",
+  "7) 앱이 더 받거나 부를 때 — 받을 이벤트는 슬랙 앱의 Event Subscriptions 와 다리 events 양쪽에(예 reaction_added · message.message_changed · \"*\"), 부를 메서드에 맞는 봇 권한(scope)은 슬랙 앱 ▸ OAuth & Permissions 에 더하고 다시 설치한다(예 conversations.history → channels:history · users.list → users:read). 다리는 메서드를 가리지 않는다 — 봇 권한이 경계다.",
 ];
 
 // ── 관리 ────────────────────────────────────────────────────────────────────────────────
@@ -55,7 +56,12 @@ const bridgeSetInput = {
   enabled: z.boolean().optional().describe("켜기(기본 true). 끄면 연결을 내린다"),
   app_token_ref: tokenRefSchema.optional().describe("앱 수준 토큰(xapp- · connections:write)이 든 금고 칸 — \"kind:scope_key\" 또는 { kind, scope_key?, owner? }. owner 는 조직 금고(gateway, 기본) 또는 고치는 본인(member:<본인>)만. 값은 org_credential_set 으로 먼저 넣는다. 새로 만들 때 필수"),
   bot_token_ref: tokenRefSchema.optional().describe("봇 토큰(xoxb-)이 든 금고 칸 — 모양은 app_token_ref 와 같다. 안내 · 받음 표시 · 앱의 답(slack_bridge_call)이 이 토큰으로 나간다. 새로 만들 때 필수"),
-  events: z.array(z.string().max(40)).max(20).optional().describe(`넘길 종류(기본 message · app_mention · block_actions). 고를 수 있는 것: ${[...BRIDGE_EVENT_TYPES].join(" · ")}. 사람이 봇을 태그한 글은 app_mention 을 고르면 그 하나로만 넘긴다(슬랙은 message 로도 보내지만 다리가 거른다 · 같은 글은 한 번만)`),
+  events: z.array(z.string().max(80)).max(BRIDGE_EVENTS_MAX).optional().describe(
+    "넘길 종류(기본 message · app_mention · block_actions) — 다리는 종류를 가리지 않는다(앱이 고른다). 꼴: \"*\"(다) · Events API 의 event.type(reaction_added · member_joined_channel · app_home_opened · file_shared …) · " +
+    "Interactivity 의 payload.type(block_actions · view_submission · shortcut …) · \"message\"(새 글 — 고친 · 지운 글 · 들어옴 같은 부수 메시지와 숨은 글은 빠진다) · " +
+    "\"message.<subtype>\"(그 부수 메시지 — 예 message.message_changed · message.message_deleted) · \"message.*\"(모든 메시지 이벤트) · \"slash_commands\"(슬래시 명령). " +
+    "슬랙 앱의 이벤트 구독에도 그 이벤트가 있어야 온다(message.channels 같은 «구독 이름»은 적지 않는다 — 그 글은 message 로 온다). " +
+    "사람이 봇을 태그한 글은 app_mention 을 고르면 그 하나로만 넘긴다(같은 글은 한 번만). 이 봇 자신의 글 · 반응은 늘 거른다. block_suggestion 은 넘기지 않는다(바로 답을 돌려줘야 한다)"),
   channels: z.array(z.string().max(32)).max(100).optional().describe("넘길 채널 id 목록(C… · G… · D…). 비우면 봇이 들어간 모든 채널. 고르면 앱의 답(slack_bridge_call)도 그 채널과 DM 으로만 나간다"),
   bot_messages: z.boolean().optional().describe("워크플로 · 봇이 쓴 글도 넘기나(기본 false). 켜면 run_as 가 필요하다 — 그 글은 run_as 구성원 이름으로 돈다. 이 봇 자신의 글은 늘 거른다"),
   bot_ids: z.array(z.string().max(32)).max(20).optional().describe("넘길 봇 · 워크플로의 bot_id 목록(B…). 비우면 bot_messages 가 켜졌을 때 채널의 모든 봇 글을 넘긴다 — 정한 워크플로 글만 받으려면 적는다"),
@@ -100,7 +106,7 @@ const orgSlackBridges: Capability = {
     return {
       bridges, count: bridges.length,
       manifest, create_url: problems.length ? null : slackAppCreateUrl(manifest), ...(problems.length ? { manifest_problems: problems } : {}),
-      setup: SETUP, call_methods: [...BRIDGE_CALL_METHODS], event_types: [...BRIDGE_EVENT_TYPES],
+      setup: SETUP, call_blocked: [...BRIDGE_CALL_BLOCKED], event_examples: [...BRIDGE_EVENT_EXAMPLES],
     };
   },
 };
@@ -111,9 +117,11 @@ const orgSlackBridgeSet: Capability = {
   description:
     "슬랙 다리(#1782)를 만들거나 고친다(admin). 다리 하나 = 슬랙 앱 하나(앱 수준 토큰) ↔ 라이블리 앱 하나의 라우트. 저장하면 이 게이트웨이가 곧바로 소켓 모드로 붙는다. " +
     "토큰 값은 받지 않는다 — app_token_ref(xapp-) · bot_token_ref(xoxb-)는 금고 칸(org_credential_set 으로 넣은 칸)을 가리킨다. " +
-    "받은 글 · 태그 · 버튼은 그 슬랙 사람을 구성원으로 찾아(구성원 신원 system=slack · [Slack 연결] 한 계정 · 같은 이메일) 그 사람 이름으로 앱 작업(source slack-bridge)을 시작한다. " +
-    "못 찾거나 그 사람이 앱에 동의하지 않았으면 시작하지 않고, 봇을 직접 부른 것(태그 · DM · 버튼)이면 그 사람에게만 보이는 안내를 스레드에 단다. " +
-    "워크플로 · 봇 글(bot_messages · bot_ids)은 run_as 구성원 이름으로 돌고 자동화로 표시된다(AI 실행은 공용 시트나 워크스페이스 API 키 — 개인 구독은 못 쓴다). 작업 본문: { kind, bridge, team_id, received_at, actor:{slack_user,member,via}, event_id, event | payload }. " +
+    "무엇을 넘길지는 events 칸이 정한다(종류를 가리지 않는다 — \"*\" · reaction_added · message.message_changed · slash_commands …). 다리가 계속 거르는 것은 고른 채널 밖 · 이 봇 자신의 글과 동작 · " +
+    "다른 워크스페이스 사람 · 고르지 않은 봇 글 · 누가 했는지 모르는 이벤트뿐이다. " +
+    "받은 이벤트는 그 일을 한 슬랙 사람(글쓴이 · 누른 사람 · 반응한 사람 · 명령을 친 사람 · 봇을 초대한 사람)을 구성원으로 찾아(구성원 신원 system=slack · [Slack 연결] 한 계정 · 같은 이메일) 그 사람 이름으로 앱 작업(source slack-bridge)을 시작한다. " +
+    "못 찾거나 그 사람이 앱에 동의하지 않았으면 시작하지 않고, 봇을 직접 부른 것(태그 · DM · 버튼 · 슬래시 명령)이면 그 사람에게만 보이는 안내를 단다. " +
+    "워크플로 · 봇 글(bot_messages · bot_ids)은 run_as 구성원 이름으로 돌고 자동화로 표시된다(AI 실행은 공용 시트나 워크스페이스 API 키 — 개인 구독은 못 쓴다). 작업 본문: { kind(events_api · interactive · slash_commands), bridge, team_id, received_at, actor:{slack_user,member,via}, event_id, event | payload }. " +
     "봇을 태그한 사람의 글은 app_mention 하나로만 넘긴다(같은 글이 두 번 작업이 되지 않게). 전달은 최대 한 번이다 — ack 를 먼저 보내므로 게이트웨이가 넘기던 중에 죽으면 그 이벤트는 다시 오지 않는다. " +
     "한 슬랙 앱에는 다리 하나만 — 슬랙이 같은 앱의 이벤트를 연결 하나에만 준다. 응답의 warnings 는 저장은 됐지만 그대로면 동작하지 않을 것들이다. " +
     "연결은 게이트웨이가 쥔다 — 셀프호스트는 30초마다 맞춘다. 매니지드는 그 워크스페이스에 요청이 올 때 맞추므로 게이트웨이가 다시 뜬 뒤 멈춘(한가한) 워크스페이스는 다음 요청까지 붙지 않는다.",
@@ -201,7 +209,7 @@ const scrubToken = (body: Record<string, unknown>, token: string): Record<string
 
 const bridgeCallInput = {
   bridge: z.string().max(40).describe("다리 id — 작업 본문의 bridge 그대로"),
-  method: z.enum(BRIDGE_CALL_METHODS).describe("부를 슬랙 Web API 메서드"),
+  method: z.string().max(200).describe("부를 슬랙 Web API 메서드(예 chat.postMessage · chat.update · conversations.history · users.list) — 봇 권한(scope) 안이면 다 된다. auth.revoke · apps.uninstall · oauth.* · openid.* 만 막는다"),
   args: z.record(z.unknown()).optional().describe("메서드 인자(슬랙 문서 그대로 — 예 chat.postMessage { channel, text, thread_ts, blocks }). token 은 넣지 않는다 — 다리가 금고의 봇 토큰을 싣는다"),
 };
 
@@ -211,8 +219,12 @@ const slackBridgeCall: Capability = {
   description:
     "앱 서버가 슬랙 다리(#1782)의 봇 토큰(금고)으로 슬랙 Web API 를 부른다 — 토큰은 게이트웨이 밖으로 나가지 않는다. 그 다리의 앱(app_id)인 앱 서버만 부를 수 있다" +
     "(앱이 permissions.tools 에 slack_bridge_call 을 선언하고 · 부르는 사람이 동의했어야 한다 — 다리 작업 안에서는 작업 돌기 신원 그대로). " +
-    `메서드는 ${BRIDGE_CALL_METHODS.join(" · ")} 만. 다리에 채널을 골라 두었으면 채널을 가리키는 호출은 그 채널과 DM 으로만 나간다. ` +
-    `다리마다 분당 ${BRIDGE_CALLS_PER_MIN}회. 답: { ok, method, status, error, response } — response 는 슬랙 응답 그대로(슬랙의 실패는 ok:false · error 로 돌려준다 — HTTP 는 200). ` +
+    "메서드는 가리지 않는다 — 봇 권한(슬랙 앱의 scope, 관리자가 정한다) 안의 슬랙 메서드는 다 부른다(chat.update · conversations.history · users.list · chat.scheduleMessage · views.publish · files.* …). " +
+    `봇 토큰을 거두거나 바꾸는 ${BRIDGE_CALL_BLOCKED.join(" · ")} 만 막는다. 권한이 없는 메서드는 슬랙이 missing_scope 로 거절한다(ok:false). ` +
+    "다리에 채널을 골라 두었으면 채널을 가리키는 칸(channel · channel_id · channels · channel_ids)은 그 채널과 DM(D… · 사람 id)으로만 나간다. " +
+    "form 으로 가는 메서드의 목록 값은 슬랙 문서대로 넘긴다(쉼표 글을 받는 칸은 \"C1,C2\" 처럼 — 배열은 JSON 글로 간다). " +
+    `다리마다 분당 ${BRIDGE_CALLS_PER_MIN}회. 답: { ok, method, status, error, response } — 슬랙 응답은 response 안에 그대로 있다(예 conversations.replies 의 글은 response.messages). ` +
+    "슬랙의 실패는 던지지 않고 ok:false · error 로 돌려준다(HTTP 200) — ok 를 꼭 확인한다. 응답이 2MB 를 넘으면 ok:false(limit · cursor 로 나눠 받는다). " +
     "호출마다 메서드 · 채널 · ts · 결과를 기록한다(보낸 글은 남기지 않는다).",
   scope: null,
   input: bridgeCallInput,
