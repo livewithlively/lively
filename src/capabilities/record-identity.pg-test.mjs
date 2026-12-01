@@ -136,7 +136,9 @@ try {
   const mu = (tok) => dbUser(GROWTH, tok, { appId: "rid-app-multi", toolCeiling: ["agent_brief"] });
   const j0 = await multiJob(null);
   const a6 = await attempt(() => recordCtxOf(mu(j0.tok), { source: "mcp" }, {}, deny));
-  chk("A6 에이전트가 박히지 않은 실행(옛 앱 실행) · 앱에 에이전트 둘 → 어느 에이전트인지 입력(agent)으로 골라야 한다(incomplete)", a6.threw && a6.code === "incomplete" && /둘 이상/.test(a6.msg), a6);
+  const a6b = await attempt(() => recordCtxOf(mu(j0.tok), { source: "mcp" }, { askedAgent: "rid-multi-b" }, deny));
+  chk("A6 에이전트가 박히지 않은 앱 토큰 · 앱에 에이전트 둘 → 입력(agent)으로 골라도 에이전트로 적지 못한다(forbidden — 결정권이 큰 다른 에이전트로 적는 길을 막는다)",
+    a6.threw && a6.code === "forbidden" && /둘 이상/.test(a6.msg) && a6b.threw && a6b.code === "forbidden", [a6, a6b]);
   const ja = await multiJob("rid-multi-a");
   const a7 = await recordCtxOf(mu(ja.tok), { source: "mcp" }, {}, deny);
   chk("A7 실행에 박힌 에이전트가 신원이다 — 입력이 없어도 · 작업 번호도 실린다", a7.agent === "rid-multi-a" && a7.agent_job_id === ja.id, a7);

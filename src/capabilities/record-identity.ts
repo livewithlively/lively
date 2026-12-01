@@ -156,6 +156,9 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
         agent = stamped;
         agentJobId = jobId;
       } else {
+        //  박히지 않은 앱 토큰(앱 서버 · 앱 화면이 직접 부름 · 옛 앱 실행)은 그 앱의 에이전트가 하나일 때만 그 에이전트다. 여럿이면 입력(agent)으로 고르지
+        //   못한다 — 고르게 두면 같은 앱의 결정권이 큰 다른 에이전트로 적을 수 있다(격리 리뷰 2026-12-01). 여럿인 앱은 에이전트 실행(agent_key)으로 적는다.
+        if (keys.length > 1) throw new RecordError("forbidden", `앱 '${user.appId}' 에는 에이전트가 둘 이상이다(${keys.join(" · ")}) — 에이전트로 적으려면 그 에이전트의 실행(agent_key)으로 부른다`);
         agent = pickAgent(keys, opts.askedAgent, `앱 '${user.appId}' `);
         if (agent) agentJobId = jobId;
       }

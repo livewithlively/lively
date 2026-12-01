@@ -30,17 +30,25 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
     { key: string; stage: string; app_id: string | null; sponsor_member: string } | undefined;
   if (!a) return { status: "skipped", summary: `에이전트 '${agentKey}' 가 없습니다` };
   if (a.stage === "paused" || a.stage === "retired") return { status: "skipped", summary: `에이전트 '${agentKey}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태입니다` };
-  //  같은 리듬의 앞 실행이 아직 줄에 있거나 돌고 있으면 건너뛴다(앞 실행이 길어져 쌓이지 않게).
-  const open = (await itemsPool.query(
-    `SELECT id FROM org_app_ai_run WHERE app_id = $1 AND job_name = $2 AND status IN ('queued','running') AND source = 'schedule' ORDER BY id DESC LIMIT 1`,
-    [runHostOf(a), routine]).catch(() => ({ rows: [] }))).rows[0] as { id?: string | number } | undefined;
+  //  같은 에이전트 · 같은 리듬의 앞 실행이 아직 줄에 있거나 돌고 있으면 건너뛴다(앞 실행이 길어져 쌓이지 않게).
+  //   에이전트까지 본다 — 앱을 정하지 않은 에이전트는 기본 앱을 함께 쓰고 리듬 key(r1 …)가 겹친다(격리 리뷰 2026-12-01 막을 것 1).
+  //   읽기가 깨지면 던진다(엔진이 고장으로 센다) — «도는 것 없음» 으로 접으면 같은 리듬이 겹쳐 돈다. 칸이 아직 없는 롤 창(42703)만 에이전트 없이 본다.
+  const host = runHostOf(a);
+  const OPEN = `SELECT id FROM org_app_ai_run WHERE app_id = $1 AND job_name = $2 AND status IN ('queued','running') AND source = 'schedule'`;
+  let open: { id?: string | number } | undefined;
+  try {
+    open = (await itemsPool.query(`${OPEN} AND record_agent = $3 ORDER BY id DESC LIMIT 1`, [host, routine, agentKey])).rows[0];
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "42703") throw e;
+    open = (await itemsPool.query(`${OPEN} ORDER BY id DESC LIMIT 1`, [host, routine])).rows[0];
+  }
   if (open?.id != null) return { status: "skipped", summary: { reason: `앞 실행(#${open.id})이 아직 끝나지 않았습니다`, run: Number(open.id) } };
   const m = await getMember(a.sponsor_member);
   if (!m || m.state !== "active") return { status: "skipped", summary: `책임자 '${a.sponsor_member}' 가 활성 구성원이 아닙니다 — 책임자를 바꿉니다` };
   const user: LivelyUser = { userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m), ...grantsField(m), projects: ["*"] };
   try {
     const [{ submitRun }, { liveAiRunDeps }] = await Promise.all([import("../../ai-runs/service.js"), import("../../ai-runs/live.js")]);
-    const out = await submitRun({ app_id: runHostOf(a), agent_key: agentKey, routine, prompt: "리듬에 따라 깨어났다. 이번 실행의 할 일을 한다." },
+    const out = await submitRun({ app_id: host, agent_key: agentKey, routine, prompt: "리듬에 따라 깨어났다. 이번 실행의 할 일을 한다." },
       user, { source: "schedule", agentTrigger: "schedule" }, await liveAiRunDeps());
     return { status: "ok", summary: { run: out.id ?? null, agent: agentKey, routine, run_as: m.id } };
   } catch (e) {

@@ -26,6 +26,7 @@
 //   실행 행에도 기록한다(보기 · 목록). 이어받기 · 형식 재시도는 앞 작업 행의 값을 잇는다(model 과 같다 — 이어받기는 주면 바꾼다).
 //  관리자는 남의 실행의 상태·오류만 본다(지시·답은 보낸 사람 것 — 작업 컨테이너와 같은 규칙).
 import { HttpError } from "../http-error.js";
+import { runCeiling } from "../v6/record/agent-spec.js";   // #5827 에이전트 실행의 도구 상한(순수)
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import type { OrgApp } from "../org/store/apps.js";
@@ -158,7 +159,7 @@ export interface AiRunDeps {
    * #5827 에이전트 실행을 짓는다(v6/record/agent-run.planAgentRun) — 지시 · 도구 · 리듬 · 실을 피드백. 거절은 HttpError(스위치 · 없는 에이전트 · 멈춤 · 다른 앱 · 없는 리듬).
    *  base 는 늘 켜지는 기록 도구(capabilities/record-spec 의 세션 도구). 없으면(시험 · 옛 배선) agent_key 실행을 받지 않는다.
    */
-  agentRun?(key: string, o: { appId: string; routine: string | null; trigger: AgentTrigger }): Promise<AgentRunPrep>;
+  agentRun?(key: string, o: { appId: string; routine: string | null; trigger: AgentTrigger; wokenBy?: string | null }): Promise<AgentRunPrep>;
   /** 에이전트 실행이 접수된 뒤 — 실린 피드백에 그 실행 번호를 적는다(던지지 않는다). */
   agentRunStarted?(prep: AgentRunPrep, runId: number): Promise<void>;
   /** 그 작업 행의 도구 호출 단계(agent-jobs/store.agentJobSteps) — 작업 실행 하나 보기가 싣는다. 없으면 null. */
@@ -399,7 +400,7 @@ async function resumeChainOf(parent: AiRunRow, d: Pick<AiRunDeps, "store">): Pro
  *  → 상한(429) → (이어받는 단발) 앞 대화(409) → 앱 판 지시(404 · 409 — #5082) → 행(이어받기 상한 409 · 롤 창 503) → 띄움(대기열 429 · 501 · 롤 창 503).
  *  `wait` 초를 주면 끝날 때까지(상한 WAIT_MAX_SEC) 기다렸다 답한다 — 단발은 보통 몇 초라 앱이 한 번에 받는다.
  */
-export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule" }, d: AiRunDeps): Promise<Record<string, unknown>> {
+export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule"; wokenBy?: string }, d: AiRunDeps): Promise<Record<string, unknown>> {
   const who = requesterOf(user);
   //  작업 AI 자신의 토큰은 거절 — 작업이 작업을 낳으면 사람 없이 끝없이 돈다(agent-jobs/service.assertMaySubmit 과 같은 규칙 · 격리 리뷰).
   if (user.tokenHashPrefix && (await d.isJobToken(user.tokenHashPrefix))) throw new HttpError(403, "작업 안에서는 새 AI 실행을 보낼 수 없습니다");
@@ -421,7 +422,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     if (input.project_id !== undefined && input.project_id !== null && input.project_id !== "") throw new HttpError(400, "에이전트 실행은 그 앱 폴더에서만 돕니다 — project_id 를 빼세요");
     if (!d.agentRun) throw new HttpError(501, "이 게이트웨이는 에이전트 실행을 받지 않습니다");
     const routineKey = typeof input.routine === "string" && input.routine.trim() ? input.routine.trim() : null;
-    agentPrep = await d.agentRun(agentKey, { appId, routine: routineKey, trigger });
+    agentPrep = await d.agentRun(agentKey, { appId, routine: routineKey, trigger, wokenBy: ctx.wokenBy ?? null });
   }
 
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
@@ -581,9 +582,10 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   //  작업별 라이블리 도구 허용 목록(ai.tools) — 같은 판 · 같은 때 읽는다. 에이전트 작업만 뜻이 있다(단발은 라이블리 MCP 가 없다).
   //   이어받기는 조이는 쪽만 — 앞 작업 행과 지금 판의 목록이 둘 다 있으면 겹치는 것만, 하나만 있으면 그것(앱이 나중에 선언해도 열린 채 잇지 않는다).
   const manifestTools = jobName ? await d.toolAllowlist(app, viewerOf(user, who), jobName) : null;
-  //  #5827 에이전트 실행의 도구 상한 = 기본 기록 도구 ∪ 그 에이전트의 손발(정하지 않았으면 그 앱 작업의 선언) — v6/record/agent-spec.runCeiling 과 같은 규칙.
+  //  #5827 에이전트 실행의 도구 상한 = 기본 기록 도구 ∪ 그 에이전트의 손발(정하지 않았으면 그 앱 작업의 선언 · 그것도 없으면 기록 도구만) —
+  //   v6/record/agent-spec.runCeiling 하나로 정한다. 비워 두면 가장 좁다(넓히는 것은 사람이 고른다 · 격리 리뷰 2026-12-01).
   //   실제로 쓸 수 있는 것은 그 앱의 동의 안이다(작업 토큰은 앱 토큰 — apps/principal.requireAppTool).
-  const agentCeiling = agentPrep ? (() => { const src = agentPrep!.tools ?? manifestTools; return src == null ? null : [...new Set([...agentPrep!.base, ...src])]; })() : null;
+  const agentCeiling = agentPrep ? runCeiling(agentPrep.tools, agentPrep.base, manifestTools) : null;
   const toolAllowlist = executor === "job" && kind !== "single"
     ? (agentPrep ? agentCeiling : narrowAllowlist(
       resume != null && resume.parent.job_id != null ? await d.jobToolAllowlist(resume.parent.job_id) : null,

@@ -12,6 +12,8 @@ import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
 const kst = (d: Date): string => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+const displayNameOf = async (id: string): Promise<string> =>
+  String((await itemsPool.query(`SELECT display_name FROM org_member WHERE id = $1`, [id]).catch(() => ({ rows: [] }))).rows[0]?.display_name ?? id);
 
 /**
  * 그 에이전트를 돌리는 앱 — 정했으면 그 앱, 안 정했으면 라이블리가 싣는 「에이전트」 앱(agent-record). 에이전트를 만드는 데 앱을 만들 필요가 없게.
@@ -44,7 +46,7 @@ export interface AgentRunPlan {
  * 한 번의 실행을 짓는다. 거절은 HttpError 로 던진다 — 스위치 꺼짐 404 · 없는 에이전트 404 · 멈춤 · 물러남 409 · 그 앱의 에이전트가 아님 403 · 없는 리듬 404.
  *  appId 를 주면 그 에이전트를 돌리는 앱이어야 한다(앱 토큰이 다른 앱의 에이전트로 돌지 못한다). 주지 않으면 에이전트의 앱을 쓴다.
  */
-export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app"; now?: Date }): Promise<AgentRunPlan> {
+export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app"; now?: Date; wokenBy?: string | null }): Promise<AgentRunPlan> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
   const key = String(agentKey ?? "").trim();
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Row | undefined;
@@ -59,20 +61,27 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
     if (!routine) throw new HttpError(404, `에이전트 '${key}' 에 리듬 '${o.routine}' 이(가) 없습니다 — 있는 리듬: ${routines.map((r) => r.key).join(", ") || "(없음)"}`, { body: { code: "not_found" } });
   }
   const sponsorName = String((await itemsPool.query(`SELECT display_name FROM org_member WHERE id = $1`, [a.sponsor_member]).catch(() => ({ rows: [] }))).rows[0]?.display_name ?? a.sponsor_member);
-  const fb = (await itemsPool.query(
-    `SELECT f.id, f.body_md, f.created_at, COALESCE(m.display_name, f.author_member) AS author
-       FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member
-      WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])).rows as Array<{ id: string | number; body_md: string; created_at: Date; author: string }>;
+  //  피드백 표가 아직 없는 롤 창(42P01 — 새 게이트웨이가 마이그레이션보다 먼저 뜬다)에는 실을 피드백이 없다.
+  let fb: Array<{ id: string | number; body_md: string; created_at: Date; author: string; author_member: string }> = [];
+  try {
+    fb = (await itemsPool.query(
+      `SELECT f.id, f.body_md, f.created_at, f.author_member, COALESCE(m.display_name, f.author_member) AS author
+         FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member
+        WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])).rows;
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "42P01") throw e;
+  }
   const now = o.now ?? new Date();
   const { text, feedbackIds } = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
     sponsorName, routine, trigger: o.trigger, nowText: kst(now),
-    feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md })),
+    feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member })),
   });
   return {
     key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: text,
     tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, routine, feedbackIds,
-    label: `${a.name} · ${routine ? routine.title : o.trigger === "now" ? "지금 깨움" : "요청"}`.slice(0, 120),
+    //  책임자의 이름으로 돌지만 다른 사람이 깨웠으면 그 사람을 이름표에 남긴다(실행 행의 requester 는 책임자다 — record-run 머리말).
+    label: `${a.name} · ${routine ? routine.title : o.trigger === "now" ? "지금 깨움" : "요청"}${o.wokenBy && o.wokenBy !== a.sponsor_member ? ` · ${await displayNameOf(o.wokenBy)} 깨움` : ""}`.slice(0, 120),
     hasInstructions: typeof a.instructions_md === "string" && a.instructions_md.trim() !== "",
   };
 }
@@ -87,6 +96,21 @@ export async function markFeedbackDelivered(ids: readonly number[], runId: numbe
   return r.rowCount ?? 0;
 }
 
+/** 칸 · 표가 아직 없는 롤 창의 읽기 — 그 오류(42703 · 42P01)면 저장점으로 되돌리고 대신 값을 쓴다(트랜잭션을 깨지 않는다). 그 밖은 던진다. */
+async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fallback: () => Promise<T> | T): Promise<T> {
+  await q.all(`SAVEPOINT ${name}`);
+  try {
+    const out = await read();
+    await q.all(`RELEASE SAVEPOINT ${name}`);
+    return out;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (code !== "42703" && code !== "42P01") throw e;
+    await q.all(`ROLLBACK TO SAVEPOINT ${name}`);
+    return fallback();
+  }
+}
+
 /**
  * 리듬을 정기 작업 행에 맞춘다(같은 트랜잭션) — 리듬마다 'agent:<key>:<리듬>' 행 하나. 없는 리듬의 행은 지운다. 멈춤 · 물러남이면 끈다.
  *  새 행과 시각이 바뀐 행은 last_run_at 을 지금으로 둔다 — 정기 작업은 «마지막 실행 뒤 첫 매치» 에 돈다(scheduler/cron-due). 비워 두면 저장하자마자 한 번 돈다.
@@ -97,6 +121,22 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
   const routines = Array.isArray(agent.routines) ? (agent.routines as Routine[]) : [];
   const live = RUNS_IN.has(String(agent.stage));
   const existing = await q.all(`SELECT id, cron_expr FROM org_cron WHERE id LIKE $1`, [`${prefix}%`]) as Array<{ id: string; cron_expr: string | null }>;
+  //  리듬 행을 넣기 — 정기 작업의 액션 제약(org_cron_action_chk)에 agent_routine 이 아직 없는 롤 창(23514)이면 «준비 중» 으로 말한다
+  //   (기록 서비스의 마지막 그물은 «표의 제약에 걸렸다» 로만 말해 까닭이 보이지 않는다). 트랜잭션은 통째로 되돌려진다(리듬과 행이 어긋나지 않게).
+  const insertRow = async (args: unknown[]): Promise<void> => {
+    await q.all(`SAVEPOINT routine_row`);
+    try {
+      await q.all(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
+                   VALUES($1, $2, 'agent_routine', $3::jsonb, 600, $4, $5, $6, $7, $7, now())`, args);
+      await q.all(`RELEASE SAVEPOINT routine_row`);
+    } catch (e) {
+      if ((e as { code?: string; constraint?: string })?.code === "23514" && /action/.test(String((e as { constraint?: string }).constraint ?? ""))) {
+        await q.all(`ROLLBACK TO SAVEPOINT routine_row`);
+        throw new HttpError(503, "리듬을 받을 준비가 아직 안 됐습니다(배포 중) — 잠시 뒤 다시 저장하세요", { body: { code: "not_ready" } });
+      }
+      throw e;
+    }
+  };
   const want = new Set(routines.map((r) => routineCronId(String(agent.key), r.key)));
   let removed = 0;
   for (const row of existing) if (!want.has(row.id)) { await q.all(`DELETE FROM org_cron WHERE id = $1`, [row.id]); removed++; }
@@ -107,16 +147,15 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
     const label = `에이전트 ${agent.name} · ${r.title}`.slice(0, 200);
     const enabled = live && r.enabled !== false;
     if (!prev) {
-      await q.all(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
-                   VALUES($1, $2, 'agent_routine', $3::jsonb, 600, $4, $5, $6, $7, $7, now())`,
-        [id, label, params, r.cron, enabled, "에이전트의 리듬 — 「에이전트」 화면의 설정에서 바꾼다", actor]);
+      await insertRow([id, label, params, r.cron, enabled, "에이전트의 리듬 — 「에이전트」 화면의 설정에서 바꾼다", actor]);
     } else {
+      //  연속 실패로 멈춘 것(브레이커)은 시각이 바뀌거나 꺼진 것을 켤 때만 되살린다 — 이름만 고친 저장이 멈춘 리듬을 다시 켜지 않게(격리 리뷰 2026-12-01).
       await q.all(`UPDATE org_cron SET label = $2, params = $3::jsonb, cron_expr = $4, enabled = $5,
                           last_run_at = CASE WHEN cron_expr IS DISTINCT FROM $4 THEN now() ELSE last_run_at END,
                           last_status = CASE WHEN cron_expr IS DISTINCT FROM $4 THEN NULL ELSE last_status END,
                           last_summary = CASE WHEN cron_expr IS DISTINCT FROM $4 THEN NULL ELSE last_summary END,
-                          fail_streak = CASE WHEN $5 THEN 0 ELSE fail_streak END,
-                          auto_disabled_at = CASE WHEN $5 THEN NULL ELSE auto_disabled_at END,
+                          fail_streak = CASE WHEN $5 AND (NOT enabled OR cron_expr IS DISTINCT FROM $4) THEN 0 ELSE fail_streak END,
+                          auto_disabled_at = CASE WHEN $5 AND (NOT enabled OR cron_expr IS DISTINCT FROM $4) THEN NULL ELSE auto_disabled_at END,
                           version = version + 1, updated_at = now(), updated_by = $6
                     WHERE id = $1`, [id, label, params, r.cron, enabled, actor]);
     }
@@ -178,9 +217,10 @@ export async function toolChoicesOf(q: Q, appId: string | null): Promise<Array<{
 
 /** 그 에이전트에게 남긴 피드백(최근 것부터) — 누가 · 언제 · 전달됐나. */
 export async function feedbackOf(q: Q, agentId: number, limit = 30): Promise<Row[]> {
-  return (await q.all(`SELECT f.id, f.author_member AS author, COALESCE(m.display_name, f.author_member) AS author_name, f.body_md, f.created_at, f.delivered_run, f.delivered_at
-                         FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 ORDER BY f.id DESC LIMIT $2`, [agentId, limit]))
-    .map((f) => ({ id: Number(f.id), author: f.author, author_name: f.author_name, body_md: f.body_md, at: f.created_at, delivered: f.delivered_run != null,
+  //  표가 아직 없는 롤 창(42P01)에는 빈 목록 — 깨어날 때 받는 글 · 한눈에 보기가 그 몇 분 동안 깨지지 않게(저장점으로 트랜잭션을 지킨다).
+  const rows = await readOr(q, "feedback_of", () => q.all(`SELECT f.id, f.author_member AS author, COALESCE(m.display_name, f.author_member) AS author_name, f.body_md, f.created_at, f.delivered_run, f.delivered_at
+                         FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 ORDER BY f.id DESC LIMIT $2`, [agentId, limit]), () => [] as Row[]);
+  return rows.map((f) => ({ id: Number(f.id), author: f.author, author_name: f.author_name, body_md: f.body_md, at: f.created_at, delivered: f.delivered_run != null,
       delivered_run: f.delivered_run == null ? null : Number(f.delivered_run), delivered_at: f.delivered_at }));
 }
 

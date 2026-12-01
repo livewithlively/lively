@@ -118,7 +118,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
     agentRun: async (key, o) => {
       const [{ planAgentRun }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
-      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger });
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null });
       return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null,
         feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions };
     },

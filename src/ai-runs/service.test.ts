@@ -2239,7 +2239,7 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
   //  agentRun(가짜) — 물은 것을 적고 prep 을 돌려준다. started — 접수 뒤 부른 것(실린 피드백 · 실행 번호).
   const agentWorld = (prep: AgentRunPrep | Error = prepOf(), o: Partial<World> = {}) => {
     const x = world(o);
-    const asked: Array<{ key: string; appId: string; routine: string | null; trigger: string }> = [];
+    const asked: Array<{ key: string; appId: string; routine: string | null; trigger: string; wokenBy?: string | null }> = [];
     const started: Array<{ ids: number[]; run: number }> = [];
     const inserted: NewAiRun[] = [];
     const ins = x.d.store.insertAiRun.bind(x.d.store);
@@ -2253,7 +2253,7 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
   {
     const x = agentWorld();
     const r = await submitRun({ agent_key: "raon", prompt: "슬랙에서 온 물음에 답한다" }, appUser("alice", "agents"), { source: "app-server" }, x.d);
-    assert.deepEqual(x.asked, [{ key: "raon", appId: "agents", routine: null, trigger: "app" }], "앱 토큰이면 부른 자리 app · 그 앱 id 로 묻는다");
+    assert.deepEqual(x.asked, [{ key: "raon", appId: "agents", routine: null, trigger: "app", wokenBy: null }], "앱 토큰이면 부른 자리 app · 그 앱 id 로 묻는다");
     assert.equal(r.kind, "agent"); assert.equal(r.executor, "job"); assert.deepEqual(r.account, { kind: "api_key" });
     const j = x.w.submitted[0]!;
     assert.equal(j.homeless, true, "에이전트는 사람 홈 없는 자리");
@@ -2275,6 +2275,9 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const y = agentWorld();
     await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now" }, y.d);
     assert.equal(y.asked[0]!.trigger, "now"); assert.equal(y.asked[0]!.appId, "agent-record");
+    const z = agentWorld();
+    await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now", wokenBy: "carol" }, z.d);
+    assert.equal(z.asked[0]!.wokenBy, "carol", "깨운 사람을 실행 짓기에 넘긴다(이름표)");
     assert.equal(y.w.submitted[0]!.homeless, true, "사람이 깨워도 사람 홈 없는 자리");
     ok("R1b 리듬 · 지금 깨우기 — 부른 자리를 실어 묻고, 리듬의 작업 이름은 리듬 key");
   }
@@ -2319,12 +2322,12 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     assert.deepEqual(x.w.submitted[0]!.toolAllowlist, ["agent_brief", "decision_record", "slack_bridge_call"]);
     const y = agentWorld(prepOf({ tools: null }));
     await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, y.d);
-    assert.equal(y.w.submitted[0]!.toolAllowlist, null, "선언도 손발도 없으면 앱 동의 전체(종전 앱 실행)");
+    assert.deepEqual(y.w.submitted[0]!.toolAllowlist, BASE, "선언도 손발도 없으면 기록 도구만(비워 둔 것이 가장 좁다 — 앱 동의 전체로 넓어지지 않는다)");
     const z = agentWorld(prepOf({ tools: [] }));
     z.d.toolAllowlist = async () => ["slack_bridge_call"];
     await submitRun({ agent_key: "raon", job: "summarize", prompt: "p" }, appUser("alice", "agents"), {}, z.d);
     assert.deepEqual(z.w.submitted[0]!.toolAllowlist, BASE, "손발 [] 는 기본 기록 도구만(앱 선언으로 넓히지 않는다)");
-    ok("R7 손발 null → 앱 선언 ∪ 기본 · 둘 다 없으면 null · [] 는 기본만");
+    ok("R7 손발 null → 앱 선언 ∪ 기본 · 둘 다 없으면 기록 도구만 · [] 는 기본만");
   }
   // R8 일하는 방식을 아직 적지 않은 에이전트(옮기기 전)만 그 앱 작업의 지시를 뒤에 붙인다
   {

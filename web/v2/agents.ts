@@ -186,8 +186,14 @@ function feedbackTile(o: J, redraw: () => void): HTMLElement {
       : null);
 }
 
+/** 책임자의 동의 — 무엇을 허락하는지 보이고 받는다(깨우기 · 리듬이 같은 글을 쓴다). 동의는 그 사람 본인만 한다. */
+const askSponsorConsent = (): Promise<boolean> => confirmDialog({ title: '이 에이전트를 내 이름으로 돌릴까요?',
+  message: '깨울 때와 정해 둔 때에 에이전트가 내 권한 안에서, «설정 ▸ 손발» 에서 고른 도구와 기록 도구만 써요.',
+  lines: ['처음 한 번 동의하면 다음부터는 묻지 않아요.'], confirmText: '동의하기', cancelText: '취소' });
+
 /**
- * 지금 깨우기 — 누른 사람의 이름으로 한 번 돈다. 그 앱을 쓰겠다는 동의가 없으면(처음) 무엇을 허락하는지 보이고 동의를 받은 뒤 다시 보낸다.
+ * 지금 깨우기 — 책임자의 이름으로 한 번 돈다(누가 눌렀든 · 리듬과 같다). 책임자 본인이 눌렀고 그 앱을 쓰겠다는 동의가 없으면(처음)
+ *  무엇을 허락하는지 보이고 동의를 받은 뒤 다시 보낸다. 다른 사람(관리자)이 눌렀는데 책임자의 동의가 없으면 그렇다고만 말한다.
  *  실행 자체는 서버가 에이전트의 설정(일하는 방식 · 손발)으로 짓는다 — 이 화면은 «깨워라» 만 보낸다.
  */
 async function wake(btn: HTMLButtonElement, key: string, host: string, after: () => void, routine?: string): Promise<void> {
@@ -198,10 +204,7 @@ async function wake(btn: HTMLButtonElement, key: string, host: string, after: ()
     try { await run(); }
     catch (e) {
       if ((e as { body?: { code?: string } })?.body?.code !== 'consent_required') throw e;
-      const ok = await confirmDialog({ title: '이 에이전트를 내 이름으로 돌릴까요?',
-        message: '깨우면 에이전트가 내 권한 안에서, «설정 ▸ 손발» 에서 고른 도구와 기록 도구만 써요.',
-        lines: ['처음 한 번 동의하면 다음부터는 묻지 않아요.'], confirmText: '동의하고 깨우기', cancelText: '취소' });
-      if (!ok) return;
+      if (!(await askSponsorConsent())) return;
       await api(`/api/ui/apps/${encodeURIComponent(host)}/grant`, { method: 'POST', body: '{}' });
       await run();
     }
@@ -209,7 +212,9 @@ async function wake(btn: HTMLButtonElement, key: string, host: string, after: ()
     after();
   } catch (e) {
     //  워크스페이스 API 키가 없다 — 에이전트는 사람의 구독으로 돌지 않는다. 고칠 사람(관리자)과 할 일만 말한다.
-    toast((e as { body?: { code?: string } })?.body?.code === 'account_unavailable' ? '워크스페이스 AI 키가 없어 깨우지 못했어요 — 관리자가 키를 등록하면 돌아요' : errText(e), true);
+    const code = (e as { body?: { code?: string } })?.body?.code;
+    toast(code === 'account_unavailable' ? '워크스페이스 AI 키가 없어 깨우지 못했어요 — 관리자가 키를 등록하면 돌아요'
+      : code === 'sponsor_consent_required' ? '에이전트는 책임자의 이름으로 돌아요 — 책임자가 먼저 «설정 ▸ 리듬» 에서 동의해야 깨울 수 있어요' : errText(e), true);
   }
   finally { btn.disabled = false; }
 }
@@ -459,7 +464,9 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const consentNote = (spec.routines ?? []).length && spec.sponsor_consent !== 'ok'
     ? el('div', { class: 'ag-warn' }, el('span', {}, `정해 둔 때에는 ${who(a.sponsor)} 님 이름으로 돌아요. ${spec.sponsor_consent === 'stale' ? '동의가 예전 범위라' : '이 앱을 쓰겠다는 동의가 없어'} 지금은 돌지 않아요.`),
       a.sponsor === meId() ? el('button', { class: 'ag-btn', type: 'button', onclick: async (e: Event) => {
-        const b = e.currentTarget as HTMLButtonElement; b.disabled = true;
+        const b = e.currentTarget as HTMLButtonElement;
+        if (!(await askSponsorConsent())) return;
+        b.disabled = true;
         try { await api(`/api/ui/apps/${encodeURIComponent(spec.run_host)}/grant`, { method: 'POST', body: '{}' }); toast('동의했어요 — 정해 둔 때부터 돌아요'); redraw(); }
         catch (err) { b.disabled = false; toast(errText(err), true); }
       } }, '동의하기') : null)
@@ -469,6 +476,9 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   save.addEventListener('click', async () => {
     const patch = specPatch(before, now);
     if (!Object.keys(patch).length) return;
+    //  물러나게 하기는 되돌리기 어렵다 — 리듬이 모두 꺼지고 그 에이전트는 기록을 쓰지 못한다. 한 번 묻는다.
+    if (patch.stage === 'retired' && !(await confirmDialog({ title: `${a.name} 을(를) 물러나게 할까요?`, danger: true, confirmText: '물러나게 하기', cancelText: '취소',
+      message: '정해 둔 때가 모두 꺼지고, 이 에이전트는 더 기록을 쓰지 못해요. 지난 기록은 그대로 남아요.' }))) return;
     save.disabled = true;
     try {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key: a.key, ...patch, reason: reason.value.trim() || '「에이전트」 화면에서 설정을 바꿈', apply: true }) });
@@ -484,7 +494,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 실려요. 사람이 남긴 피드백은 따로 덧붙어요.')),
     tile('', head('손발', 'sliders', '', spec.tools == null ? '아직 고르지 않음' : `${(now.tools ?? []).length}개`),
       el('p', { class: 'ag-mute' }, spec.tools == null
-        ? '아직 고르지 않았어요 — 돌리는 앱이 정한 도구로 돌아요. 고르면 그 도구와 기록 도구만 써요.'
+        ? '아직 고르지 않았어요 — 지금은 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 앱이 작업마다 정해 둔 도구가 있으면 그것도 써요.'
         : '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 넓히는 것은 책임자가 판정해요.'),
       choices.length || extra.length ? toolBox : empty('이 앱이 허락받은 도구가 기록 도구 말고는 없어요.'),
       lab('돌리는 앱', appSel, '슬랙 같은 바깥 연결이 필요하면 그 연결을 가진 앱을 골라요. 앱을 바꾸면 고를 수 있는 도구가 달라져요.')),

@@ -521,8 +521,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
             ? `설정을 고침 — ${what.filter((k) => ["instructions_md", "tools", "routines"].includes(k)).map((k) => ({ instructions_md: "일하는 방식", tools: "손발", routines: "리듬" } as Row)[k]).join(" · ")}`
             : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
       }
-      const { syncRoutineCrons } = await import("./agent-run.js");
-      await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
+      //  리듬 · 단계가 바뀌었거나 새로 만들 때만 정기 작업 행을 맞춘다 — 이름 · 역할만 고친 저장이 운영자가 끈 행 · 멈춘 행을 건드리지 않게(격리 리뷰 2026-12-01).
+      if (p.create || (p.patch && ("routines" in p.patch || "stage" in p.patch))) {
+        const { syncRoutineCrons } = await import("./agent-run.js");
+        await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
+      }
       break;
     }
     default: fail("unknown_kind", cr.kind);
