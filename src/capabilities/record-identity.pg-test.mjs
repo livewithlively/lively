@@ -77,6 +77,12 @@ try {
   chk("H2 MCP 는 쿠키 세션 꼴의 주체여도 사람의 화면이 아니다", await isHumanSurface(cookie(GROWTH), { source: "mcp" }) === false);
   chk("H3 로그인 토큰이어도 화면 표식이 없으면 사람의 화면이 아니다", await isHumanSurface(dbUser(GROWTH, login), { source: "web" }) === false);
   chk("H4 화면 표식 + 자기 컴퓨터의 로그인 토큰(device-cli)은 사람의 화면이다(데스크톱 앱)", await isHumanSurface(dbUser(GROWTH, login), WEB) === true);
+  //  매니지드의 데스크톱 앱은 관제의 클라우드 로그인 토큰(이름표 «라이블리 데스크톱»)을 쓴다 — 2026-12-01 데스크톱 앱에서 누른 판정이 거절된 실측.
+  const cloudLogin = await mint(GROWTH, "라이블리 데스크톱");
+  chk("H4b 화면 표식 + 매니지드 데스크톱 앱의 로그인 토큰(«라이블리 데스크톱»)도 사람의 화면이다 · 표식이 없으면 아니다",
+    await isHumanSurface(dbUser(GROWTH, cloudLogin), WEB) === true && await isHumanSurface(dbUser(GROWTH, cloudLogin), { source: "web" }) === false);
+  const look = await mint(GROWTH, "라이블리 데스크톱 ");
+  chk("H4b 이름표가 비슷하기만 한 토큰(끝에 빈칸)은 사람의 화면이 아니다", await isHumanSurface(dbUser(GROWTH, look), WEB) === false);
   chk("H5 화면 표식이 있어도 세션 토큰(session-mcp:…)은 사람의 화면이 아니다", await isHumanSurface(dbUser(GROWTH, sessionTok), WEB) === false);
   const h6 = [];
   for (const extra of [{ appId: "some-app" }, { oauthClientId: "c1" }, { toolCeiling: ["agent_brief"] }, { appServer: true }, { appAddress: "pub" }]) h6.push(await isHumanSurface(dbUser(GROWTH, login, extra), WEB));

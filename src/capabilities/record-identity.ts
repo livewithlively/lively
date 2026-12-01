@@ -30,8 +30,14 @@ import { executionSessionProject } from "../v6/execution-session-store.js";
 import { resolveSourceViewer } from "../v6/source-store.js";
 import { RecordError, type RecordCallCtx, type SessionRead, type Surface } from "../v6/record/service.js";
 
-/** 사람이 자기 컴퓨터를 연결해 받는 로그인 토큰의 이름표(org/auth/device-auth.ts — lively login · 데스크톱 앱). */
-const HUMAN_LOGIN_LABEL = "device-cli";
+/**
+ * 사람이 자기 컴퓨터를 연결해 받는 로그인 토큰의 이름표.
+ *  · "device-cli" — 코어의 기기 로그인(org/auth/device-auth.ts — lively login · 셀프호스팅에 붙은 데스크톱 앱).
+ *  · "라이블리 데스크톱" — 매니지드의 클라우드 로그인(관제가 사람의 승인 뒤 굽는다 — lvly-cloud control/src/devicelinkroutes.ts).
+ *   매니지드에서 데스크톱 앱이 받는 토큰은 이것이다. 빠뜨리면 데스크톱 앱에서 누른 판정이 «세션의 AI» 로 읽혀 거절된다(2026-12-01 실측).
+ *  둘 다 사람이 화면에서 승인한 뒤에만 나온다(세션 · 훅 · 노드 · 앱 토큰은 다른 이름표다). 화면 표식(web-ui)도 함께 본다(isHumanSurface).
+ */
+const HUMAN_LOGIN_LABELS: ReadonlySet<string> = new Set(["device-cli", "라이블리 데스크톱"]);
 
 /** 이 토큰이 사람이 자기 컴퓨터를 연결해 받은 로그인 토큰인가 — 지문 앞자리로 토큰 행을 찾아 이름표를 본다(판정 요청에서만 부른다). */
 async function isPersonalLoginToken(user: LivelyUser): Promise<boolean> {
@@ -41,7 +47,7 @@ async function isPersonalLoginToken(user: LivelyUser): Promise<boolean> {
     `SELECT label, member_id, client_id, app_id FROM auth_token WHERE token_hash LIKE $1 || '%' AND revoked_at IS NULL`, [prefix])).rows as
     Array<{ label: string | null; member_id: string | null; client_id: string | null; app_id: string | null }>;
   //  앞자리가 겹치는 토큰이 둘이면 전부 사람의 로그인 토큰이어야 한다(닫힌 쪽).
-  return rows.length > 0 && rows.every((r) => r.label === HUMAN_LOGIN_LABEL && r.member_id === user.userId && !r.client_id && !r.app_id);
+  return rows.length > 0 && rows.every((r) => HUMAN_LOGIN_LABELS.has(String(r.label)) && r.member_id === user.userId && !r.client_id && !r.app_id);
 }
 
 /** 이 요청이 사람의 화면에서 온 것인가(머리말 «사람의 화면인가»). */
