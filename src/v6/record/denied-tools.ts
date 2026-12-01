@@ -64,3 +64,30 @@ export async function deniedToolsOfJobApp(appId: string | null | undefined,
   if (!on) return [];
   return d.forbidden(appId);
 }
+
+/** 그 에이전트에게 지금 «금지» 인 결정 유형들에 묶인 도구 이름(물러난 에이전트 · 없는 에이전트는 빈 목록). 기록의 표가 없는 DB 는 빈 목록. */
+export async function forbiddenToolsOfAgent(agentKey: string): Promise<string[]> {
+  if (!agentKey) return [];
+  try {
+    const rows = await q(itemsPool, `SELECT r.limits FROM decision_right r JOIN agent a ON a.id = r.agent_id
+                                      WHERE a.key = $1 AND a.stage <> 'retired' AND r.tier = 'forbidden' AND r.valid_to IS NULL`, [agentKey]);
+    return [...new Set(rows.flatMap((r: { limits?: unknown }) => toolsOfLimits(r.limits)))];
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42P01") return [];   // undefined_table
+    throw e;
+  }
+}
+
+/**
+ * 작업 판이 뜰 때 그 작업에서 뺄 도구 — 실행에 에이전트가 박혀 있으면(record_agent) 그 에이전트의 금지 도구만, 아니면 그 앱의 에이전트 전부(deniedToolsOfJobApp).
+ *  한 앱이 에이전트 여럿을 돌리면 앱 기준으로는 다른 에이전트의 금지까지 합쳐 빠진다 — 실행마다 에이전트를 박는 까닭 하나(#5827 대표 결정 2026-12-01).
+ *  스위치가 꺼졌으면 빈 목록 · 스위치를 읽지 못하면 한 번 더 읽고 던진다(deniedToolsOfJobApp 과 같다).
+ */
+export async function deniedToolsOfJob(job: { app_id: string | null; record_agent?: string | null },
+  d: { on: () => Promise<boolean>; byAgent: (key: string) => Promise<string[]>; byApp: (appId: string) => Promise<string[]> } = { on: agentRecordEnabled, byAgent: forbiddenToolsOfAgent, byApp: forbiddenToolsOfApp }): Promise<string[]> {
+  if (!job.app_id && !job.record_agent) return [];
+  let on: boolean;
+  try { on = await d.on(); } catch { on = await d.on(); }
+  if (!on) return [];
+  return job.record_agent ? d.byAgent(job.record_agent) : d.byApp(String(job.app_id));
+}

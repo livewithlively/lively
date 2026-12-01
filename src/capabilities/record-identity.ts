@@ -78,6 +78,20 @@ async function agentJobIdOf(user: LivelyUser): Promise<number | null> {
   return row?.id != null ? Number(row.id) : null;
 }
 
+/**
+ * #5827 그 작업에 박힌 에이전트(org_agent_job.record_agent — agent-jobs/store.agentJobRecordAgent 와 같은 칸 · 칸이 아직 없으면 null).
+ *  한 앱이 에이전트 여럿을 돌리므로, 작업 토큰이 기록 도구를 부르면 입력의 agent 가 아니라 실행에 박힌 에이전트로 적는다.
+ */
+async function jobRecordAgentOf(jobId: number): Promise<string | null> {
+  try {
+    const a = (await itemsPool.query(`SELECT record_agent AS a FROM org_agent_job WHERE id = $1`, [jobId])).rows[0]?.a;
+    return typeof a === "string" && a !== "" ? a : null;
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return null;   // undefined_column — 마이그레이션 전
+    throw e;
+  }
+}
+
 const READ_HOW: Readonly<Record<string, SessionRead["how"]>> = { knowledge_get: "fetched", knowledge_search: "searched", knowledge_grep: "searched", knowledge_list: "searched" };
 /**
  * 결정할 때 본 것 — 그 세션의 지식 찾기 기록(knowledge_search_log)에서 옮긴다: 이름으로 꺼낸 것은 fetched, 찾아서 받은 것은 searched,
@@ -130,8 +144,24 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   let agentJobId: number | null = null;
   if (surface === "mcp") {
     if (user.appId) {
-      agent = pickAgent(await agentKeysOfApps([user.appId]), opts.askedAgent, `앱 '${user.appId}' `);
-      if (agent) agentJobId = await agentJobIdOf(user);
+      //  #5827 작업 토큰이면 그 작업에 박힌 에이전트가 신원이다 — 입력 agent 로 같은 앱의 다른 에이전트를 고르지 못한다(고르면 거절).
+      //   박힌 에이전트가 이 앱의 것이 아니게 됐으면(그 사이 다른 앱으로 옮김 · 물러남) 에이전트 없이 두지 않고 거절한다(누구의 기록인지 모른 채 쓰지 않게).
+      const jobId = await agentJobIdOf(user);
+      const stamped = jobId != null ? await jobRecordAgentOf(jobId) : null;
+      const keys = await agentKeysOfApps([user.appId]);
+      if (stamped) {
+        if (!keys.includes(stamped)) throw new RecordError("forbidden", `이 실행은 에이전트 '${stamped}' 의 실행인데 그 에이전트가 앱 '${user.appId}' 에 없다(옮겼거나 물러났다)`);
+        if (typeof opts.askedAgent === "string" && opts.askedAgent && opts.askedAgent !== stamped)
+          throw new RecordError("invalid", `이 실행은 에이전트 '${stamped}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
+        agent = stamped;
+        agentJobId = jobId;
+      } else {
+        //  박히지 않은 앱 토큰(앱 서버 · 앱 화면이 직접 부름 · 옛 앱 실행)은 그 앱의 에이전트가 하나일 때만 그 에이전트다. 여럿이면 입력(agent)으로 고르지
+        //   못한다 — 고르게 두면 같은 앱의 결정권이 큰 다른 에이전트로 적을 수 있다(격리 리뷰 2026-12-01). 여럿인 앱은 에이전트 실행(agent_key)으로 적는다.
+        if (keys.length > 1) throw new RecordError("forbidden", `앱 '${user.appId}' 에는 에이전트가 둘 이상이다(${keys.join(" · ")}) — 에이전트로 적으려면 그 에이전트의 실행(agent_key)으로 부른다`);
+        agent = pickAgent(keys, opts.askedAgent, `앱 '${user.appId}' `);
+        if (agent) agentJobId = jobId;
+      }
     } else if (sessionId) {
       //  그 세션에 «이 구성원이» 붙인 앱만 본다 — 남이 붙여 둔 앱의 에이전트로 불리지 않게.
       const apps = (await itemsPool.query(`SELECT app_id FROM org_session_app WHERE session_id = $1 AND member_id = $2 AND detached_at IS NULL`, [sessionId, member])).rows as Array<{ app_id: string }>;

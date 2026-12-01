@@ -9,7 +9,7 @@
 //   외래키로 묶지 않았다 — 테넌트 칸이 붙은 뒤에는 (name) 만으로 가리킬 유일 제약이 없다.
 import type { Pool } from "pg";
 
-/** 문장 92개 — 표 34 · 색인 18 · 뒤에 붙이는 제약과 칸 5 · 설명 35. */
+/** 문장 100개 — 표 35 · 색인 19 · 뒤에 붙이는 제약과 칸 8 · 설명 38. */
 export const RECORD_DDL: readonly string[] = [
   `-- =====================================================================
 -- 에이전트 기록 스키마 — 목적 · 지표 · 결정권 · 결정 · 믿음 · 원칙 · 검토 (PostgreSQL)
@@ -824,6 +824,28 @@ CREATE TABLE IF NOT EXISTS record_op (
   result      jsonb NOT NULL,                       -- 처음의 응답
   created_at  timestamptz NOT NULL DEFAULT now()
 )`,
+  `-- ---------------------------------------------------------------------
+-- ⑩ 에이전트의 설정 — 일하는 방식 · 손발 · 리듬(#5827 · 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다 · 권한도»)
+--   바꾸는 길은 에이전트 변경안(agent_change) 하나다 — 사람이 화면에서 바꾸면 곧바로, 에이전트가 내면 사람이 판정한다(권한 유형).
+--   실행은 늘 여기서 지시 · 도구 상한을 읽는다(ai-runs submitRun 의 agent_key) — 앱 매니페스트의 작업 선언을 고치지 않는다.
+--   tools: null = 아직 정하지 않음(그 앱 작업의 선언 ai.tools 를 쓴다 — 옮기기 전 호환) · [] = 기본 기록 도구만 · 목록 = 기본 ∪ 목록.
+--   routines: [{key, title, cron, task_md, enabled}] — 정기 작업 행(org_cron 'agent:<key>:<리듬>')을 반영 때 맞춘다.
+-- ---------------------------------------------------------------------
+ALTER TABLE agent ADD COLUMN IF NOT EXISTS instructions_md text`,
+  `ALTER TABLE agent ADD COLUMN IF NOT EXISTS tools jsonb`,
+  `ALTER TABLE agent ADD COLUMN IF NOT EXISTS routines jsonb NOT NULL DEFAULT '[]'::jsonb`,
+  `-- 사람이 에이전트에게 남긴 말(방향 · 우선순위 · 잘한 점 · 고칠 점) — 다음 실행의 지시에 실리고, 실린 실행을 적는다(전달됨).
+--   검토(review)와 다르다: 검토는 열고 · 참여하고 · 확정하는 모임이고, 이것은 한 사람이 언제든 남기는 한마디다.
+CREATE TABLE IF NOT EXISTS agent_feedback (
+  id            bigserial PRIMARY KEY,
+  agent_id      bigint NOT NULL REFERENCES agent(id),
+  author_member text NOT NULL,                        -- 남긴 사람(구성원 id) — 에이전트는 남기지 못한다
+  body_md       text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  delivered_run bigint,                               -- 처음 실린 실행(org_app_ai_run.id — 외래키 없이 값만)
+  delivered_at  timestamptz
+)`,
+  `CREATE INDEX IF NOT EXISTS agent_feedback_agent_idx ON agent_feedback (agent_id, id DESC)`,
   `-- =====================================================================
 -- 설명
 -- =====================================================================
@@ -862,6 +884,9 @@ COMMENT ON TABLE agent IS '에이전트 — 맡은 사업 목표 하나를 책�
   `COMMENT ON TABLE record_doc_line IS '줄 대응표 — 그린 문서의 줄 이름 → 표의 행'`,
   `COMMENT ON TABLE record_op IS '도구 호출 기록 — 같은 열쇠로 다시 부르면 처음의 응답을 돌려준다'`,
   `COMMENT ON COLUMN knowledge.drawn_from IS '이 지식은 표에서 그려 올린 사본이다 — 본문 · 제목은 여기서 고치지 않는다'`,
+  `COMMENT ON TABLE agent_feedback IS '피드백 — 사람이 에이전트에게 남긴 한마디. 다음 실행의 지시에 실린다'`,
+  `COMMENT ON COLUMN agent.tools IS '손발 — 실행이 쓸 수 있는 라이블리 도구(기본 기록 도구에 더한다). null 이면 그 앱 작업의 선언을 쓴다'`,
+  `COMMENT ON COLUMN agent.routines IS '리듬 — 정기 실행 [{key, title, cron, task_md, enabled}]. 반영 때 정기 작업 행을 맞춘다'`,
 ];
 
 /** 표 이름 — 시험과 칸 자료형 읽기가 쓴다. */
@@ -900,6 +925,7 @@ export const RECORD_TABLES: readonly string[] = [
   "record_doc",
   "record_doc_line",
   "record_op",
+  "agent_feedback",
 ];
 
 export async function initV6Record(pool: Pool): Promise<void> {

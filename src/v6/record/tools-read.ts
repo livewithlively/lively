@@ -9,6 +9,7 @@
 // =====================================================================
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
+import { runsOfAgent, toolChoicesOf, feedbackOf, runHostOf, consentOf, routineStatusOf } from "./agent-run.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -365,8 +366,10 @@ export function registerReads(def: Def): void {
       const lastRow = await q.one(`SELECT r.note, r.released_at, cr.kind, cr.target_kind, cr.target_id, cr.payload FROM state_release r JOIN change_request cr ON cr.id=r.change_request_id WHERE cr.agent_id=$1 ORDER BY r.id DESC LIMIT 1`, [a.id]);
       const last = lastRow ? { note: (await canSeeChange(q, c, lastRow)) ? lastRow.note : hiddenNote(lastRow.kind), released_at: lastRow.released_at } : null;
       const d = await q.one(`SELECT d.id, d.title, d.status FROM decision d WHERE d.agent_id=$1 AND d.status <> 'draft' AND ${goalVis(c, 'd', 2)} ORDER BY d.id DESC LIMIT 1`, [a.id, c.member]);
+      const run = (await runsOfAgent(q, a, 1))[0] ?? null;
       out.push({ key: a.key, name: a.name, stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, goals, waiting_on_humans: waiting,
-        last_change: last ? { note: last.note, at: day(last.released_at) } : null, last_decision: d });
+        last_change: last ? { note: last.note, at: day(last.released_at) } : null, last_decision: d,
+        last_run: run ? { id: run.id, label: run.label, status: run.status, at: run.at } : null, routines: Array.isArray(a.routines) ? a.routines.length : 0 });
     }
     return { agents: out };
   });
@@ -413,10 +416,14 @@ export function registerReads(def: Def): void {
           signal_observed: p.outcome.signal_observed, action_sensitive: p.outcome.action_sensitive, interpretation_md: p.outcome.interpretation_md })) });
     }
     const lv = await q.one(`SELECT rv.id, rv.kind, rv.held_at, rv.summary_md FROM review rv WHERE rv.agent_id=$1 AND rv.status='held' AND ${goalVis(c, 'rv', 2)} ORDER BY rv.held_at DESC, rv.id DESC LIMIT 1`, [agent.id, c.member]);
-    const stable = { charter: agent.charter_md, stage: agent.stage, goals: goals.map((g) => ({ id: g.id, s: g.statement, c: g.criteria_md, st: g.status, m: g.measures.map((m: V) => [m.id, m.role, m.baseline, m.target, m.low, m.high, m.def_id]) })),
+    //  설정(#5827 동적 설정) — 일하는 방식과 리듬은 다스려지는 부분이라 지문(sha)에 넣는다. 아직 전하지 않은 피드백은 자주 바뀌어 넣지 않는다.
+    const routines = Array.isArray(agent.routines) ? agent.routines.map((r: V) => ({ key: r.key, title: r.title, cron: r.cron, enabled: r.enabled !== false })) : [];
+    const feedback = (await feedbackOf(q, Number(agent.id), 10)).filter((f) => !f.delivered).reverse().map((f) => ({ id: f.id, by: f.author_name, at: day(f.at), body_md: f.body_md }));
+    const stable = { charter: agent.charter_md, instructions: agent.instructions_md ?? null, routines: routines.map((r: V) => [r.key, r.cron, r.enabled]), stage: agent.stage, goals: goals.map((g) => ({ id: g.id, s: g.statement, c: g.criteria_md, st: g.status, m: g.measures.map((m: V) => [m.id, m.role, m.baseline, m.target, m.low, m.high, m.def_id]) })),
       boundaries: boundaries.map((b: V) => [b.id, b.statement]), rights: rights.map((r: V) => [r.id, r.area, r.tier]), principles: principles.map((p: V) => [p.id, p.statement]),
       beliefs: beliefs.map((b) => [b.id, b.current?.id ?? null]) };
-    return { agent: { key: agent.key, name: agent.name, stage: agent.stage, sponsor: agent.sponsor_member, charter_md: agent.charter_md }, sha: sha256(JSON.stringify(stable)).slice(0, 16),
+    return { agent: { key: agent.key, name: agent.name, stage: agent.stage, sponsor: agent.sponsor_member, charter_md: agent.charter_md,
+        instructions_md: agent.instructions_md ?? null, routines }, feedback, sha: sha256(JSON.stringify(stable)).slice(0, 16),
       release: (await q.one(`SELECT max(id) AS id FROM state_release`)).id, goals, boundaries, rights, default_tier: 'pre_approval', principles, beliefs, open_decisions: open, recent_decisions: recent,
       last_review: lv ? { id: lv.id, kind: lv.kind, held: day(lv.held_at), summary_md: lv.summary_md } : null, recent_overrides: overrides,
       waiting_on_humans: waiting, due };
@@ -445,6 +452,30 @@ export function registerReads(def: Def): void {
   });
 
   def('change_get', R, async (q, c, i) => changeView(q, c, (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`)));
+
+  // 회사 목표 — 볼 수 있는 목적 전부(주인이 에이전트 · 사람 · 팀 누구든)와 대표 지표의 지금 값 · 위아래 연결. 「에이전트」 화면의 첫 판이 읽는다.
+  //  status 를 안 주면 살아 있는 목적(제안 · 합의 · 진행)만, 'all' 이면 닫힌 것까지. 잠긴 목적은 볼 수 있는 사람에게만 실린다(visSql).
+  def('record_goals', R, async (q, c, i) => {
+    const live = i.status !== 'all';
+    const rows = await q.all(`SELECT g.*, a.key AS agent_key, a.name AS agent_name, t.name AS team_name, m.display_name AS member_name
+                                FROM goal g LEFT JOIN agent a ON a.id = g.agent_id LEFT JOIN team t ON t.id = g.team_id LEFT JOIN org_member m ON m.id = g.owner_member
+                               WHERE ${live ? "g.status IN ('proposed','agreed','active')" : 'TRUE'} AND ${visSql(c, 'goal', 'g', 1)} ORDER BY g.id`, [c.member]);
+    const seen = new Set(rows.map((g: V) => Number(g.id)));
+    const links = rows.length ? await q.all(`SELECT from_goal_id, to_goal_id, kind FROM goal_link WHERE from_goal_id = ANY($1::bigint[]) OR to_goal_id = ANY($1::bigint[])`, [[...seen]]) : [];
+    const goals: Row[] = [];
+    for (const g of rows) {
+      const v = await goalView(q, c, g, { tail: 8 });
+      const owner = g.agent_id ? { kind: 'agent', key: g.agent_key, name: g.agent_name }
+        : g.team_id ? { kind: 'team', id: g.team_id, name: g.team_name } : { kind: 'member', id: g.owner_member, name: g.member_name ?? g.owner_member };
+      goals.push({ id: v.id, statement: v.statement, criteria_md: v.criteria_md, expectation: v.expectation, status: v.status, period: v.period, review_every: v.review_every,
+        sponsor: v.sponsor, owner, measures: v.measures.map((m: V) => ({ id: m.id, metric: m.metric, label: m.label, unit: m.unit, role: m.role, baseline: m.baseline, target: m.target,
+          low: m.low, high: m.high, direction: m.direction, due_on: m.due_on, latest: m.latest, points: m.points, def_since: m.def_since })),
+        //  위아래 — 볼 수 있는 목적끼리만(잠긴 목적은 «있다» 도 싣지 않는다).
+        parents: links.filter((l: V) => Number(l.from_goal_id) === Number(g.id) && seen.has(Number(l.to_goal_id))).map((l: V) => ({ id: Number(l.to_goal_id), kind: l.kind })),
+        children: links.filter((l: V) => Number(l.to_goal_id) === Number(g.id) && seen.has(Number(l.from_goal_id))).map((l: V) => ({ id: Number(l.from_goal_id), kind: l.kind })) });
+    }
+    return { as_of: day(c.now), goals };
+  });
 
   def('goal_get', R, async (q, c, i) => {
     const g = await q.one(`SELECT * FROM goal WHERE id=$1`, [i.id]);
@@ -580,7 +611,16 @@ export function registerReads(def: Def): void {
       principles_active: principles.filter((p) => p.status === 'active' && !p.company).length,
       rights_widened: changes.filter((x: V) => x.widened).length, rights_narrowed: changes.filter((x: V) => x.narrowed).length,
     };
+    //  설정(일하는 방식 · 손발 · 리듬) — 화면의 «설정» 이 이것을 그대로 보이고 고친다(agent_define). 고를 수 있는 손발은 그 앱의 동의 안.
+    //  run_host — 실행이 도는 앱(정하지 않았으면 기본 「에이전트」 앱) · consent — 책임자가 그 앱에 동의했나(리듬은 책임자 이름으로 돈다) · routine_status — 리듬마다 다음 때 · 지난번 결과.
+    const host = runHostOf(a);
+    const status = await routineStatusOf(q, String(a.key), new Date(c.now));
+    const spec = { app_id: a.app_id ?? null, run_host: host, instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
+      routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
+      tool_choices: await toolChoicesOf(q, host), sponsor_consent: await consentOf(host, String(a.sponsor_member)),
+      viewer_consent: c.member ? await consentOf(host, String(c.member)) : null };
     return { agent: { key: a.key, name: a.name, stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
-      goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a) };
+      goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
+      spec, runs: await runsOfAgent(q, a, 20), feedback: await feedbackOf(q, Number(a.id), 30) };
   });
 }

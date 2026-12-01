@@ -114,6 +114,15 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     jobToolAllowlist: async (jobId) => (await import("../agent-jobs/store.js")).agentJobToolAllowlist(jobId),
     //  생각 깊이(effort) — 이어받기(안 주면) · 형식 재시도는 원래 작업 행의 값(판이 하네스에 실은 그 값).
     jobEffort: async (jobId) => (await import("../agent-jobs/store.js")).agentJobEffort(jobId),
+    //  #5827 에이전트 실행 — 지시 · 도구 · 리듬은 에이전트 기록(코어)의 설정에서 짓는다(앱 판을 올리지 않는다). 기본 기록 도구는 세션에 싣는 기록 도구 전부.
+    jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
+    agentRun: async (key, o) => {
+      const [{ planAgentRun }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null });
+      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null,
+        feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions };
+    },
+    agentRunStarted: async (prep, runId) => { await (await import("../v6/record/agent-run.js")).markFeedbackDelivered(prep.feedbackIds, runId); },
     //  작업 행의 도구 호출 단계 — 작업 실행 하나 보기가 싣는다.
     jobSteps: async (jobId) => (await import("../agent-jobs/store.js")).agentJobSteps(jobId),
     inflight,

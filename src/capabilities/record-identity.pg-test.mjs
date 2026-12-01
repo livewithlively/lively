@@ -89,8 +89,10 @@ try {
   await call("agent_define", admin, { key: "rid-conv", name: "전환 담당", sponsor_member: GROWTH, charter_md: "유료 전환을 책임진다", app_id: "rid-app-conv", reason: "시험", apply: true });
   await call("agent_define", admin, { key: "rid-old", name: "물러난 담당", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-old", reason: "시험", apply: true });
   await call("agent_define", admin, { key: "rid-old", stage: "retired", reason: "물러남", apply: true });
-  const dup = await attempt(() => call("agent_define", admin, { key: "rid-dup", name: "겹침", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-conv", reason: "시험", apply: true }));
-  chk("에이전트 하나에 앱 하나 — 이미 묶인 앱에 다른 에이전트를 묶으려 하면 409", dup.threw && dup.status === 409 && /rid-conv/.test(dup.msg), dup);
+  //  #5827 한 앱이 에이전트 여럿을 돌린다(대표 결정 2026-12-01) — 같은 앱에 둘째 에이전트를 묶어도 된다. 누구의 실행인지는 실행에 박힌 에이전트가 가른다(아래 A6~A8).
+  const multiA = await attempt(() => call("agent_define", admin, { key: "rid-multi-a", name: "여럿 가", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-multi", reason: "시험", apply: true }));
+  const multiB = await attempt(() => call("agent_define", admin, { key: "rid-multi-b", name: "여럿 나", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-multi", reason: "시험", apply: true }));
+  chk("S8 한 앱에 에이전트 둘을 묶는다 — 둘 다 만들어진다(종전 «에이전트 하나에 앱 하나» 409 가 없다)", !multiA.threw && !multiB.threw && multiA.out.status === "applied" && multiB.out.status === "applied", [multiA, multiB]);
 
   const allow = { sessionAllowed: async () => true }, deny = { sessionAllowed: async () => false };
   const jobTok = await mint(GROWTH, "app:rid-app-conv");
@@ -121,6 +123,32 @@ try {
   chk("A4 사람의 화면에서는 세션 머리글이 있어도 에이전트로 부르지 않는다", a4.surface === "web" && a4.agent === null, a4);
   const a5 = await recordCtxOf(dbUser(GROWTH, sessionTok), mcp("box-rid-old"), {}, allow);
   chk("A5 물러난 에이전트는 잡히지 않는다", a5.agent === null, a5);
+
+  // ── #5827 한 앱 · 여러 에이전트 — 실행에 박힌 에이전트(org_agent_job.record_agent)가 신원이다 ──
+  const multiJob = async (recordAgent) => {
+    const tok = await mint(GROWTH, "app:rid-app-multi");
+    const hash = createHash("sha256").update(tok).digest("hex");
+    const row = (await itemsPool.query(
+      `INSERT INTO org_agent_job(requester, cwd, prompt, timeout_sec, status, app_id, mcp_token_hash, record_agent) VALUES ($1, '/tmp', '시험', 600, 'running', 'rid-app-multi', $2, $3) RETURNING id`,
+      [GROWTH, hash, recordAgent])).rows[0];
+    return { tok, id: Number(row.id) };
+  };
+  const mu = (tok) => dbUser(GROWTH, tok, { appId: "rid-app-multi", toolCeiling: ["agent_brief"] });
+  const j0 = await multiJob(null);
+  const a6 = await attempt(() => recordCtxOf(mu(j0.tok), { source: "mcp" }, {}, deny));
+  const a6b = await attempt(() => recordCtxOf(mu(j0.tok), { source: "mcp" }, { askedAgent: "rid-multi-b" }, deny));
+  chk("A6 에이전트가 박히지 않은 앱 토큰 · 앱에 에이전트 둘 → 입력(agent)으로 골라도 에이전트로 적지 못한다(forbidden — 결정권이 큰 다른 에이전트로 적는 길을 막는다)",
+    a6.threw && a6.code === "forbidden" && /둘 이상/.test(a6.msg) && a6b.threw && a6b.code === "forbidden", [a6, a6b]);
+  const ja = await multiJob("rid-multi-a");
+  const a7 = await recordCtxOf(mu(ja.tok), { source: "mcp" }, {}, deny);
+  chk("A7 실행에 박힌 에이전트가 신원이다 — 입력이 없어도 · 작업 번호도 실린다", a7.agent === "rid-multi-a" && a7.agent_job_id === ja.id, a7);
+  const a7b = await attempt(() => recordCtxOf(mu(ja.tok), { source: "mcp" }, { askedAgent: "rid-multi-b" }, deny));
+  chk("A7 박힌 실행이 같은 앱의 다른 에이전트로 적으려 하면 거절(invalid) — 입력으로 신원을 바꾸지 못한다", a7b.threw && a7b.code === "invalid" && /rid-multi-a/.test(a7b.msg), a7b);
+  const a7c = await recordCtxOf(mu(ja.tok), { source: "mcp" }, { askedAgent: "rid-multi-a" }, deny);
+  chk("A7 같은 에이전트를 입력으로 주면 그대로 받는다", a7c.agent === "rid-multi-a", a7c);
+  const jx = await multiJob("rid-conv");
+  const a8 = await attempt(() => recordCtxOf(mu(jx.tok), { source: "mcp" }, {}, deny));
+  chk("A8 박힌 에이전트가 그 앱의 것이 아니다(그 사이 옮김 · 물러남) → 거절(forbidden) — 에이전트 없이 적지 않는다", a8.threw && a8.code === "forbidden" && /rid-conv/.test(a8.msg), a8);
 
   // ── 능력을 거쳐 ──
   const cap = (name) => recordCapabilities.find((c) => c.name === name);

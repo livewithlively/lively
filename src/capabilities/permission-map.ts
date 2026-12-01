@@ -74,7 +74,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "record_resolve", "agent_list", "decision_record", "decision_update", "outcome_record", "belief_evidence_add", "belief_evidence_mark", "question_raise",
     "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
     "boundary_propose", "agent_define", "change_withdraw", "change_review", "record_inbox", "agent_overview", "review_confirm", "assessment_add",
-    "question_answer", "metric_def_audit",
+    "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [

@@ -98,6 +98,10 @@ const cronSet: Capability = {
     if (input.action === "app_server_job") {
       throw new HttpError(400, "app_server_job 은 앱 설치가 만드는 잡입니다 — 앱 매니페스트의 jobs[].run.kind server 로 깔고, 실행 신원은 org_app_job_set 으로 정합니다");
     }
+    //  #5827 — agent_routine 도 같다. 에이전트의 리듬은 에이전트 변경안의 반영만 깐다(책임자 이름으로 그 에이전트를 돌리는 잡 — 이 도구로 만들면 남의 이름으로 돈다).
+    if (input.action === "agent_routine") {
+      throw new HttpError(400, "agent_routine 은 에이전트의 리듬이 만드는 잡입니다 — 「에이전트」 화면의 설정(리듬)에서 바꿉니다");
+    }
     // cron_expr: ""=명시적 비움(interval 모드 복귀), 미제공=유지(수정 시), 값=검증 후 설정.
     if (input.cron_expr != null && input.cron_expr !== "" && !isValidCron(input.cron_expr)) {
       throw new HttpError(400, "cron_expr 가 올바르지 않습니다(5필드: 분 시 일 월 요일, 예: '0 9 * * 1-5' / '*/10 * * * *')");
