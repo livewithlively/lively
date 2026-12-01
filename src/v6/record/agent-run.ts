@@ -18,7 +18,7 @@ const displayNameOf = async (id: string): Promise<string> =>
 /**
  * 그 에이전트를 돌리는 앱 — 정했으면 그 앱, 안 정했으면 라이블리가 싣는 「에이전트」 앱(agent-record). 에이전트를 만드는 데 앱을 만들 필요가 없게.
  *  기본 앱의 울타리(동의받을 수 있는 도구)는 그 앱의 매니페스트 permissions.tools 다 — 기록 도구 · 지식 읽기 · 프로젝트 읽기 같은 회사 맥락 도구.
- *  슬랙 같은 바깥 연결이 필요한 에이전트는 그 연결을 가진 앱(예: 원준님 「에이전트」 앱)을 잇는다.
+ *  슬랙 같은 바깥 연결이 필요한 에이전트는 그 연결을 가진 앱(예: 슬랙에 붙어 대화를 받는 앱)을 잇는다.
  */
 export const runHostOf = (a: { app_id?: unknown }): string => (typeof a.app_id === "string" && a.app_id ? a.app_id : AGENT_RECORD_APP_ID);
 
@@ -100,7 +100,7 @@ export async function markFeedbackDelivered(ids: readonly number[], runId: numbe
  * 칸 · 표가 아직 없는 롤 창의 읽기 — 그 오류(42703 · 42P01)면 저장점으로 되돌리고 대신 값을 쓴다(트랜잭션을 깨지 않는다). 그 밖은 던진다.
  *  ⚠ 기록 서비스의 트랜잭션 안(q — wrap(tx))에서만 부른다. SAVEPOINT 는 트랜잭션 밖에서는 오류다.
  */
-async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fallback: () => Promise<T> | T): Promise<T> {
+export async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fallback: () => Promise<T> | T): Promise<T> {
   await q.all(`SAVEPOINT ${name}`);
   try {
     const out = await read();

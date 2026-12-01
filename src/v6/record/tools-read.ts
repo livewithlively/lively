@@ -9,7 +9,8 @@
 // =====================================================================
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
-import { runsOfAgent, toolChoicesOf, feedbackOf, runHostOf, consentOf, routineStatusOf } from "./agent-run.js";
+import { runsOfAgent, toolChoicesOf, feedbackOf, runHostOf, consentOf, routineStatusOf, readOr } from "./agent-run.js";
+import { agentChangeEffect } from "./agent-spec.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -201,7 +202,21 @@ async function changeView(q: Q, c: RecordCtx, cr: Row): Promise<Row> {
     case 'metric_retire': detail = p; effect = `지표를 내린다`; break;
     case 'boundary_change': detail = { add: p.add ?? [], retire: p.retire ?? [] };
       effect = [(p.add ?? []).map((b: V) => `경계를 더한다: «${b.statement}»`).join(' / '), (p.retire ?? []).length ? `경계 ${p.retire.length}개를 내린다` : null].filter(Boolean).join(' · '); break;
-    case 'agent_change': detail = p; effect = p.create ? `에이전트 '${p.create.key}' 를 만든다` : `에이전트를 고친다: ${Object.entries(p.patch ?? {}).map(([k, v]) => `${k} ${p.before?.[k] !== undefined ? `${p.before[k]} → ` : ''}${v}`).join(', ')}`; break;
+    case 'agent_change': {
+      //  판정하는 사람이 읽는 한 줄(agentChangeEffect) — 칸 이름 · 날 값 · JSON 을 쓰지 않는다(리듬이 «[object Object]» 로 찍히던 것 · 2026-12-01).
+      //   판정 전이면 지금 행이 «바뀌기 전» 이다. 판정이 끝난 변경안은 지금 행이 이미 바뀐 뒤라 바뀐 뒤 값만 적는다.
+      const before = cr.status === 'proposed' && p.agent_id ? await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id]) : null;
+      const next = p.create ?? p.patch ?? {};
+      const ids = (k: string): string[] => [...new Set([before?.[k], next[k]].filter((x): x is string => typeof x === 'string' && x !== ''))];
+      const names = async (name: string, sql: string, k: string): Promise<Map<string, string>> => new Map(ids(k).length
+        ? (await readOr(q, name, () => q.all(sql, [ids(k)]), () => [] as V[])).map((r: V) => [String(r.id), String(r.label ?? '')]) : []);
+      const members = await names('change_member_names', `SELECT id, display_name AS label FROM org_member WHERE id = ANY($1)`, 'sponsor_member');
+      const apps = await names('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, 'app_id');
+      detail = p;
+      effect = agentChangeEffect(p, before, { member: (id) => members.get(id) || id,
+        app: (id) => { const t = apps.get(id); return t && t !== id ? `«${t}»(${id})` : id; } });
+      break;
+    }
     default: detail = p;
   }
   return { ...base, effect, detail };
