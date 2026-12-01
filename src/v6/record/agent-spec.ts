@@ -127,3 +127,93 @@ export function composeRunInstructions(o: ComposeInput): { text: string; feedbac
   }
   return { text: body + tail(fb), feedbackIds: fb.map((f) => f.id) };
 }
+
+// ── 판정함 카드의 한 줄 ─────────────────────────────────────────────────────────────────────────
+/** 단계의 짧은 이름 — 화면(web/lib/agents-model.ts STAGE_LABEL)과 같은 말. */
+export const STAGE_SHORT: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
+
+/** 사람 · 앱을 부를 이름 — 부르는 쪽이 DB 에서 읽어 준다(모르면 id 그대로). */
+export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string }
+
+/** 이름은 6개까지 적고 나머지는 «외 n개». */
+const NAMES_SHOWN = 6;
+const someOf = (xs: readonly string[], sep: string): string =>
+  xs.length > NAMES_SHOWN ? `${xs.slice(0, NAMES_SHOWN).join(sep)} 외 ${xs.length - NAMES_SHOWN}개` : xs.join(sep);
+const strs = (v: unknown): string[] | null => (Array.isArray(v) ? v.map(String) : null);
+const toolsWord = (v: string[] | null): string => (v === null ? "고르지 않음" : v.length ? `${v.length}개` : "기록 도구만");
+type RoutineLike = Record<string, unknown>;
+const routineList = (v: unknown): RoutineLike[] => (Array.isArray(v) ? v.filter(isObj) : []);
+const routineName = (r: RoutineLike): string => `«${String(r.title || r.key || "")}»`;
+
+/** 손발 — 둘 다 고른 목록이면 더하고 뺀 도구만(권한이라 판정의 핵심이다). 한쪽이 «고르지 않음 · 기록 도구만» 이면 무엇에서 무엇으로. 같으면 null. */
+function toolsChange(before: unknown, after: unknown, known: boolean): string | null {
+  const a = strs(after);
+  if (!known) return `손발 ${a && a.length ? someOf(a, ", ") : toolsWord(a)}`;
+  const b = strs(before);
+  if (a && b && a.length && b.length) {
+    const add = a.filter((x) => !b.includes(x)).map((x) => `+${x}`), drop = b.filter((x) => !a.includes(x)).map((x) => `−${x}`);
+    if (!add.length && !drop.length) return null;
+    return `손발 ${[add.length ? someOf(add, " ") : "", drop.length ? someOf(drop, " ") : ""].filter(Boolean).join(" ")}`;
+  }
+  if (JSON.stringify(a) === JSON.stringify(b)) return null;
+  return `손발 ${toolsWord(b)} → ${a && a.length ? someOf(a, ", ") : toolsWord(a)}`;
+}
+
+/** 리듬 — key 로 맞춰 더함 · 뺌 · 고침(이름 · 시각 · 할 일) · 켬 · 끔. 같으면 null. */
+function routinesChange(before: unknown, after: unknown, known: boolean): string | null {
+  const a = routineList(after);
+  if (!known) return a.length ? `리듬 ${someOf(a.map(routineName), ", ")}` : "리듬 없음";
+  const old = new Map(routineList(before).map((r) => [String(r.key), r]));
+  const added: string[] = [], changed: string[] = [], on: string[] = [], off: string[] = [];
+  for (const r of a) {
+    const o = old.get(String(r.key));
+    if (!o) { added.push(routineName(r)); continue; }
+    old.delete(String(r.key));
+    if (["title", "cron", "task_md"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) changed.push(routineName(r));
+    if ((o.enabled !== false) !== (r.enabled !== false)) (r.enabled !== false ? on : off).push(routineName(r));
+  }
+  const groups: Array<[string, string[]]> = [["더함", added], ["뺌", [...old.values()].map(routineName)], ["고침", changed], ["켬", on], ["끔", off]];
+  const parts = groups.filter(([, xs]) => xs.length).map(([w, xs]) => `${w} ${someOf(xs, ", ")}`);
+  return parts.length ? `리듬 ${parts.join(" / ")}` : null;
+}
+
+/**
+ * (순수) 에이전트 변경안이 무엇을 바꾸는지 — 판정함 카드의 한 줄. 판정하는 사람이 읽는 말로 쓴다(칸 이름 · 날 값 · JSON 을 쓰지 않는다).
+ *  before 는 바뀌기 전 행이다 — 판정 전 변경안이면 지금 행. 없으면(판정이 끝난 변경안) 바뀐 뒤 값만 적는다.
+ *  긴 글(맡은 역할 · 일하는 방식)은 바뀐다는 것만, 손발은 더하고 빼는 도구를, 리듬은 더하고 빼고 고친 것을 적는다. 바뀌지 않은 칸은 적지 않는다.
+ */
+export function agentChangeEffect(p: { create?: Record<string, unknown> | null; patch?: Record<string, unknown> | null },
+  before: Record<string, unknown> | null, names: AgentChangeNames): string {
+  const appWord = (v: unknown): string => (v == null || v === "" ? "기본 앱" : names.app(String(v)));
+  const stageWord = (v: unknown): string => STAGE_SHORT[String(v)] ?? String(v);
+  if (p.create) {
+    const c = p.create, tools = strs(c.tools), routines = routineList(c.routines);
+    const parts = [
+      c.sponsor_member ? `책임자 ${names.member(String(c.sponsor_member))}` : null,
+      `단계 ${stageWord(c.stage ?? "learning")}`,
+      c.app_id ? `돌리는 앱 ${appWord(c.app_id)}` : null,
+      tools ? `손발 ${tools.length ? someOf(tools, ", ") : "기록 도구만"}` : null,
+      routines.length ? `리듬 ${someOf(routines.map(routineName), ", ")}` : null,
+    ].filter(Boolean);
+    return `새 에이전트를 만든다: «${String(c.name || c.key)}» — ${parts.join(" · ")}`;
+  }
+  const patch = p.patch ?? {}, known = !!before, b = before ?? {};
+  const same = (k: string): boolean => known && JSON.stringify(b[k] ?? null) === JSON.stringify(patch[k] ?? null);
+  const arrow = (k: string, word: (v: unknown) => string): string => (known ? `${word(b[k])} → ${word(patch[k])}` : word(patch[k]));
+  const parts: string[] = [];
+  for (const k of Object.keys(patch)) {
+    if (same(k)) continue;
+    switch (k) {
+      case "name": parts.push(`이름 ${arrow(k, (v) => `«${String(v ?? "")}»`)}`); break;
+      case "stage": parts.push(`단계 ${arrow(k, stageWord)}`); break;
+      case "sponsor_member": parts.push(`책임자 ${arrow(k, (v) => names.member(String(v ?? "")))}`); break;
+      case "app_id": parts.push(`돌리는 앱 ${arrow(k, appWord)}`); break;
+      case "charter_md": parts.push("맡은 역할"); break;
+      case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
+      case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
+      case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
+      default: parts.push(k);
+    }
+  }
+  return parts.length ? `에이전트를 고친다 — ${parts.join(" · ")}` : "에이전트를 고친다(바뀌는 것 없음)";
+}

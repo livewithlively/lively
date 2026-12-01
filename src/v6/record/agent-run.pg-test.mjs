@@ -306,6 +306,21 @@ try {
   const k1row = (await itemsPool.query(`SELECT instructions_md FROM agent WHERE key='ar-m1'`)).rows[0];
   chk("K1 칸이 정말 없으면 «스키마에 없는 칸» 으로 실패(되풀이하지 않는다) · 마이그레이션 뒤에는 읽어 둔 자료형을 한 번 다시 읽고 쓴다",
     k1a.threw && /스키마에 없는 칸/.test(k1a.msg) && !k1b.threw && k1b.out.status === "applied" && k1row?.instructions_md === "마이그레이션 뒤", { k1a, k1b, k1row });
+
+  // ── V1 판정함 카드의 한 줄 — 사람이 읽는 말(칸 이름 · 날 값 · «[object Object]» 없음). 판정 전이면 «전 → 뒤», 끝났으면 바뀐 뒤 값만 ──
+  await record.call("agent_define", web, { key: "ar-card", name: "카드", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,
+    routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "잰다" }] });
+  const v1p = await call("POST", "/api/ui/record/agents/define", loginX, { key: "ar-card", reason: "시험", stage: "paused", tools: ["knowledge_search"],
+    routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "잰다", enabled: false }, { key: "weekly", title: "주간 회고", cron: "0 10 * * 1", task_md: "돌아본다" }] });
+  const v1c = await call("POST", "/api/ui/record/agents/define", loginX, { key: "ar-new", name: "새내기", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험" });
+  const v1a = await record.call("agent_define", web, { key: "ar-card", name: "카드2", reason: "시험", apply: true });
+  const view = async (id, tok) => (await call("GET", `/api/ui/record/changes/${id}`, tok)).json?.effect;
+  const v1 = { pending: await view(v1p.json?.change_request_id, loginS), create: await view(v1c.json?.change_request_id, loginO), applied: await view(v1a.change_request_id, loginO) };
+  chk("V1 판정 한 줄 — 고치기는 «전 → 뒤» 와 손발 · 리듬을 사람의 말로, 만들기는 이름 · 책임자의 표시 이름으로, 판정이 끝난 것은 바뀐 뒤 값만",
+    v1p.json?.status === "proposed" && v1c.json?.status === "proposed"
+      && v1.pending === "에이전트를 고친다 — 단계 파악하는 중 → 멈춤 · 손발 고르지 않음 → knowledge_search · 리듬 더함 «주간 회고» / 끔 «아침 확인»"
+      && v1.create === "새 에이전트를 만든다: «새내기» — 책임자 책임자 · 단계 파악하는 중" && v1.applied === "에이전트를 고친다 — 이름 «카드2»",
+    { v1p: [v1p.status, v1p.json?.status, v1p.json?.code], v1c: [v1c.status, v1c.json?.status], v1a: v1a.status, v1 });
 } catch (e) {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);
