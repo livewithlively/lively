@@ -46,7 +46,8 @@ export async function listTeams(opts?: { includeArchived?: boolean }): Promise<T
   const where = opts?.includeArchived ? "" : `WHERE state <> 'archived'`;
   return q(itemsPool, `
     SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")}, ${KIND("t")},
-      (SELECT COUNT(*) FROM team_member tm WHERE tm.team_id=t.id)::int AS member_count
+      (SELECT COUNT(*) FROM team_member tm WHERE tm.team_id=t.id
+          AND NOT EXISTS (SELECT 1 FROM org_member om WHERE om.id=tm.member_id AND om.kind='agent'))::int AS member_count
     FROM team t ${where} ORDER BY t.sort, t.name NULLS LAST, t.key`);
 }
 
@@ -54,7 +55,7 @@ export async function getTeam(id: number): Promise<TeamDetail | undefined> {
   const team: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
   if (!team) return undefined;
   const members: TeamMemberRow[] = await q(itemsPool, `
-    SELECT tm.member_id, tm.role, tm.sort, m.display_name
+    SELECT tm.member_id, tm.role, tm.sort, m.display_name, COALESCE(m.kind, 'human') AS kind
     FROM team_member tm LEFT JOIN org_member m ON m.id=tm.member_id
     WHERE tm.team_id=$1 ORDER BY tm.sort, m.display_name NULLS LAST, tm.member_id`, [id]);
   return { ...team, members };
@@ -77,7 +78,9 @@ export async function existingTeamIds(ids: number[]): Promise<number[]> {
 //   기록 표가 없는 배포(42P01)에서는 그 갈래만 뺀다 — 이 판정이 깨지면 팀 편집이 통째로 닫힌다(anyTeamGrantCached 는 실패를 «있음» 으로 본다).
 export async function anyTeamGrant(): Promise<boolean> {
   try {
-    const a = await itemsPool.query(`SELECT 1 FROM agent a WHERE COALESCE(to_jsonb(a) -> 'requesters', '[]'::jsonb) @> '[{"kind":"team"}]'::jsonb LIMIT 1`);
+    //   기록(목적 · 믿음)을 팀 대상으로 연 것도 같다 — 그 팀에 들면 그 기록이 열린다(격리 리뷰 R4 F5).
+    const a = await itemsPool.query(`SELECT 1 WHERE EXISTS (SELECT 1 FROM agent a WHERE COALESCE(to_jsonb(a) -> 'requesters', '[]'::jsonb) @> '[{"kind":"team"}]'::jsonb)
+                                         OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.subject_kind = 'team')`);
     if ((a.rowCount ?? 0) > 0) return true;
   } catch (e) {
     if ((e as { code?: string })?.code !== "42P01") throw e;

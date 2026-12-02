@@ -298,7 +298,7 @@ export interface ExposureLike {
   knowledge: { count: number; top: Array<{ name: string; n: number }> };
   sources: { count: number; top: Array<{ name: string; n: number }> };
   records?: { count: number; top: Array<{ name: string; n: number }> };
-  db_sources: string[]; unmask?: number; lists: number; db_note: boolean;
+  db_sources: string[]; unmask?: number; lists: number; projects?: number; db_note: boolean;
 }
 /**
  * 노출 경고의 말 — 없으면 «원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요».
@@ -317,16 +317,28 @@ export function exposureLines(x: ExposureLike | null | undefined): { tone: 'ok' 
     x.db_sources.length ? `데이터소스 ${x.db_sources.join(' · ')}` : null,
     x.unmask ? `가린 칸 보기 권한 ${n(x.unmask)}개` : null,
     x.lists ? `비공개 목록 ${x.lists}개` : null,
+    x.projects ? `비공개 프로젝트 ${x.projects}개` : null,
   ].filter((v): v is string => !!v);
   const note = x.db_note ? ['바깥 데이터소스는 그쪽 설정에 따라 사람마다 따로 걸러질 수 있어요.'] : [];
   if (!x.people) return { tone: 'ok', head: '원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요.', lines: note };
   const about = x.capped ? '약 ' : '';
-  const direct = x.direct_people ? ` 그 가운데 ${about}${n(x.direct_people)}명은 이 에이전트에게 요청해 답으로 바로 받을 수 있어요.` : '';
+  //  두 수를 늘 함께 — 요청 관계를 좁히면 «바로 받는 사람» 이 줄고(0명도 적는다), 열린 자리의 수는 기록 · 지식의 공개범위를 좁혀야 준다(격리 리뷰 R4 F9).
+  const direct = ` 그 가운데 ${about}${n(x.direct_people ?? 0)}명은 이 에이전트에게 요청해 답으로 바로 받을 수 있어요.`;
   return {
     tone: 'warn',
     head: `${about}${n(x.people)}명이 원래 볼 수 없는 자료를 이 에이전트가 쓴 기록 · 지식으로 볼 수 있어요.${direct}`,
-    lines: [...lines, ...note],
+    lines: [...lines, ...note, '바로 받는 사람은 «요청할 수 있는 사람» 을 좁히면 줄고, 기록 · 지식으로 볼 수 있는 사람은 에이전트가 쓰는 기록의 공개범위를 좁혀야 줄어요.'],
   };
+}
+
+/**
+ * 손발 칸의 «권한이 있어야 써요» 표시(#5827 1단계) — 에이전트는 자기 신원(구성원)의 권한으로 일한다. 데이터 조회(db_query · db_schema)는
+ *  그 신원에 데이터소스 권한이 없으면 실행에서 막힌다. 신원이 아직 없으면(첫 실행 전) 표시하지 않는다. 표시할 것이 없으면 null.
+ */
+export function toolNeedsGrant(name: string, identity: { db_sources?: string[] | null } | null | undefined): string | null {
+  if (!identity) return null;
+  if ((name === 'db_query' || name === 'db_schema') && !(identity.db_sources ?? []).length) return '관리자가 «권한» 에서 데이터소스를 줘야 써요';
+  return null;
 }
 
 export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', done: '끝남', failed: '실패', canceled: '취소함' };

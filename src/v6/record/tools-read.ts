@@ -133,6 +133,17 @@ async function beliefView(q: Q, c: RecordCtx, b: Row, { full = true }: { full?: 
 }
 
 // 변경안을 판정하는 사람이 보는 모양 — 무엇이 무엇으로 바뀌나(effect)와 근거(detail)
+/**
+ * 그 에이전트의 구성원 — 책임자 · 관리자가 사람의 화면에서 열면 없을 때 만든다(옛 에이전트도 첫 실행 전에 관리자가 권한을 주고 책임자가 노출을 본다 ·
+ *  설계 §3.1 · 격리 리뷰 R4 F4). 다른 사람 · 세션은 만들지 않는다. 만들지 못하면(롤 창 등) 지금 값.
+ */
+async function viewMember(c: RecordCtx, a: Row): Promise<string | null> {
+  const now: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
+  if (now || c.surface !== 'web' || !(c.admin || c.member === a.sponsor_member) || a.stage === 'retired') return now;
+  const { ensureAgentMember } = await import('./agent-member.js');
+  return ensureAgentMember({ id: a.id, key: String(a.key), name: String(a.name), stage: String(a.stage) }).catch(() => null);
+}
+
 async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean } = {}): Promise<Row> {
   const agent = cr.agent_id ? await q.one(`SELECT key, name FROM agent WHERE id=$1`, [cr.agent_id]) : null;
   const p = cr.payload ?? {};
@@ -225,9 +236,11 @@ async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean }
         team: (id) => teams.get(id) || id });
       //  #5827 1단계 — 요청 관계가 바뀌는 변경안을 판정할 때 노출 경고를 함께 보인다(대표 결정 2026-12-02 — 만들기 · 고치기 때 경고).
       //   한 장 보기(change_get)에서만 · 책임자 · 관리자에게만 센다 — 사람마다 세어 무겁고, 제한 자료의 수 · 분류 이름이 실린다.
-      if (o.exposure && before?.member_id && Array.isArray(p.patch?.requesters) && (c.admin || c.member === before.sponsor_member)) {
+      const reqChange = Array.isArray(p.patch?.requesters), sponsorChange = typeof p.patch?.sponsor_member === 'string';
+      if (o.exposure && before?.member_id && (reqChange || sponsorChange) && (c.admin || c.member === before.sponsor_member)) {
         const everyone = await workspacePeople();
-        const direct = await audienceOf(normalizeRequesters(p.patch.requesters).requesters, String(before.sponsor_member), everyone);
+        const reqs = reqChange ? normalizeRequesters(p.patch.requesters).requesters : effectiveRequesters(before.requesters ?? null, before.app_id ?? null, AGENT_RECORD_APP_ID);
+        const direct = await audienceOf(reqs, String(sponsorChange ? p.patch.sponsor_member : before.sponsor_member), everyone);
         const ex = await exposureOf(String(before.member_id), direct, everyone);
         detail = { ...p, exposure: ex };
         if (ex.people) effect += ` · 노출: 원래 못 보는 자료를 요청해 바로 받을 수 있는 사람 ${ex.direct_people}명 · 에이전트가 쓴 기록 · 지식으로 볼 수 있는 사람 ${ex.people}명`;
@@ -401,7 +414,7 @@ export function registerReads(def: Def): void {
       if (r.errors.length) fail('invalid', r.errors.join(' · '));
       reqs = r.requesters;
     }
-    const memberId: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
+    const memberId: string | null = await viewMember(c, a);
     if (!memberId) return { ready: false, requesters: reqs };
     const everyone = await workspacePeople();
     const direct = await audienceOf(reqs, String(a.sponsor_member), everyone);
@@ -673,7 +686,7 @@ export function registerReads(def: Def): void {
     const status = await routineStatusOf(q, String(a.key), new Date(c.now));
     //  #5827 1단계 — 에이전트는 자기 신원(구성원)으로 일한다. 설정에는 요청 관계(정하기 전이면 «모두 + 돌리던 앱») · 신원의 권한 요약 · 게이트웨이 도구 전체의 손발 후보를 싣는다.
     //   «돌리는 앱» · 책임자 동의는 없어졌다(에이전트는 책임자 이름으로 돌지 않는다).
-    const memberId: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
+    const memberId: string | null = await viewMember(c, a);
     const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),

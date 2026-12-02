@@ -18,7 +18,7 @@ import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
   actorLabel, attainment, beliefRows, changeDays, changeTitle, cronLabel, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
   measureCaption, mineFor, newAgentKey, nextRoutineKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
-  type Measure, type Prediction, type Routine, type SpecLike, exposureLines, requestersNorm,
+  type Measure, type Prediction, type Routine, type SpecLike, exposureLines, requestersNorm, toolNeedsGrant,
   type Requester, type ExposureLike,
 } from '../lib/agents-model.js';
 
@@ -173,6 +173,7 @@ function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (re
   let timer: ReturnType<typeof setTimeout> | null = null;
   let seq = 0;
   const draw = (x: ExposureLike | null, note?: string): void => {
+    node.hidden = false;
     const e = exposureLines(x);
     node.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
     replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', {}, l))]);
@@ -534,7 +535,10 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     });
     //  이름만 보인다 — 도구 설명은 AI 를 위한 글이라 사람이 읽기 어렵다. 설명은 마우스를 올리면 본다.
     const label = String(c.title || c.name).replace(/\s*\(v\d+\)$/, '');
-    const node = el('label', { class: `ag-tool${c.off ? ' off' : ''}`, title: c.off ? '지금은 고를 수 없는 도구예요' : String(c.description ?? '').replace(/\*\*/g, '') }, box, el('span', {}, el('strong', {}, label)));
+    //  #5827 1단계 — 데이터 조회 도구는 에이전트 신원에 데이터소스 권한이 있어야 돈다(관리자가 «권한» 에서 준다 · 격리 리뷰 R4 F7).
+    const needsGrant = toolNeedsGrant(String(c.name), spec.identity);
+    const node = el('label', { class: `ag-tool${c.off ? ' off' : ''}`, title: c.off ? '지금은 고를 수 없는 도구예요' : String(c.description ?? '').replace(/\*\*/g, '') }, box,
+      el('span', {}, el('strong', {}, label), needsGrant ? el('small', { class: 'ag-mute' }, needsGrant) : null));
     return { c, node };
   });
   const groups = [...new Set(toolRows.map((r) => String(r.c.group ?? '그 밖')))];
@@ -729,6 +733,21 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
       (dt.evidence ?? []).map((e: J) => el('p', { class: 'ag-mute' }, `${STANCE_LABEL[e.stance] ?? e.stance} 근거 — ${e.body}`)));
   } else if (x.effect && x.effect !== title) more.push(el('p', {}, x.effect));
   if (dt.basis_md) more.push(el('p', { class: 'ag-mute' }, dt.basis_md));
+  //  #5827 1단계 — 에이전트 변경안(요청 관계 · 책임자가 바뀜)은 판정하는 사람에게 노출 경고를 보인다(대표 결정 — 판정 카드에서도 · 격리 리뷰 R4 F1).
+  //   판정함 목록은 사람마다 세지 않는다(무겁다) — 카드가 그 한 장을 늦게 읽는다.
+  const exp = el('div', { class: 'ag-exp ag-mute', 'aria-live': 'polite' }) as HTMLElement;
+  exp.hidden = true;
+  if (x.kind === 'agent_change' && (Array.isArray(dt.patch?.requesters) || typeof dt.patch?.sponsor_member === 'string')) {
+    void api(`/api/ui/record/changes/${encodeURIComponent(String(x.id))}`).then((full: J) => {
+      const ex = full?.detail?.exposure as ExposureLike | undefined;
+      if (!ex) return;
+      const e = exposureLines(ex);
+      exp.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
+      replaceKids(exp, [el('strong', {}, `이 변경을 승인하면 — ${e.head}`), ...e.lines.map((l) => el('small', {}, l))]);
+      exp.hidden = false;
+    }).catch(() => { /* 노출을 못 세도 판정은 그대로 한다 */ });
+  }
+  more.push(exp);
   return el('article', { class: 'ag-judge' },
     cardHead(x.kind_label ?? x.kind, x.agent_name ?? who(x.proposed_by), x.created),
     dt.candidate && dt.question ? el('small', {}, dt.question) : null,

@@ -21,6 +21,11 @@
 //   R2 앱이 부름 · 사람이 관계 밖 → 403 not_requester
 //   R3 팀으로 준 관계 · 그 팀원 → 받음(신원 = 에이전트 구성원) · 책임자는 늘 받음
 //   S1 요청 관계에 팀이 있으면 팀 편집이 권한 편집이다(anyTeamGrant)
+//   Q1 기록(목적 · 믿음)을 팀 대상으로 열어도 팀 편집이 권한 편집이다(R4 F5) · 팀 인원 · 워크스페이스 인원은 사람만 센다(R4 F6)
+//   Q2 에이전트가 주인인 members 목적은 그 에이전트가 본다(대상에 없어도) · 대상 밖 사람은 못 본다(R4 F2)
+//   Q3 에이전트가 만든 프로젝트는 열린 채로(초대제를 달라고 해도) · 사람은 그대로(R4 F3)
+//   Q4 책임자가 화면에서 열면 구성원 없는 에이전트의 구성원을 만든다 · 다른 사람이 열면 만들지 않는다(R4 F4)
+//   Q5 노출 — 에이전트가 팀원인 비공개 프로젝트를 센다 · 책임자가 바뀌는 변경안 카드에도 노출(R4 F8 · F1)
 //   S2 피드백 — 관계 밖 사람 거절 · 팀원 · 책임자 받음
 //   N7 관계를 좁힌 뒤 실행 — 관계 밖이 된 사람의 미전달 피드백은 싣지 않는다 · 책임자 것은 싣는다
 //   S4 앱 토큰(박히지 않음)의 기록 신원 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로
@@ -191,11 +196,26 @@ try {
   chk("T3 상한 밖 도구 403 · 안 도구 통과", t3.out.threw && t3.out.status === 403 && !t3.in.threw, t3);
 
   // ── S1 · R1 · R2 · R3 · S2 요청 관계 ──
+  //  Q1 — 기록의 팀 대상만 있어도 팀 권한(아래 S1 이 «전에는 없었다» 를 보므로 넣었다 뺀다).
+  const q1Before = await anyTeamGrant();
+  await sql(`INSERT INTO record_audience(record_kind, record_id, subject_kind, subject_id) VALUES ('goal', 999999, 'team', '1')`);
+  const q1With = await anyTeamGrant();
+  await sql(`DELETE FROM record_audience WHERE record_id = 999999`);
   const s1Before = await anyTeamGrant();
   const tx = (await sql(`INSERT INTO team(key, name) VALUES ('tx', '팀 X') RETURNING id::text AS id`))[0].id;
   await sql(`INSERT INTO team_member(team_id, member_id) VALUES ($1::int, $2)`, [tx, MATE]);
   await define({ key: "id-r", name: "요청 관계", requesters: [{ kind: "team", id: tx }, { kind: "app", id: "agent-record" }] });
   chk("S1 요청 관계에 팀이 있으면 팀 편집이 권한 편집이다(전에는 아니었다)", s1Before === false && (await anyTeamGrant()) === true, { s1Before });
+  const { listTeams } = await import(`${D}/v6/team-store.js`);
+  const { countWorkspaceMembers, memberCounts } = await import(`${D}/org/tenancy/registry.js`);
+  await sql(`INSERT INTO team_member(team_id, member_id) VALUES ($1::int, 'agent-id-a')`, [tx]);
+  const txRow = (await listTeams()).find((t) => String(t.id) === String(tx));
+  await sql(`DELETE FROM team_member WHERE team_id = $1::int AND member_id = 'agent-id-a'`, [tx]);
+  const WS = "11111111-2222-3333-4444-555555555555";
+  for (const m of [MATE, "agent-id-a"]) await sql(`INSERT INTO gw_workspace_member(workspace_id, member_id) VALUES ($1::uuid, $2)`, [WS, m]);
+  const wsN = await countWorkspaceMembers(WS), wsMap = await memberCounts([WS]);
+  chk("Q1 기록을 팀 대상으로 열어도 팀 권한(R4 F5) · 팀 인원 · 워크스페이스 인원은 사람만 센다(R4 F6)",
+    q1Before === false && q1With === true && txRow?.member_count === 1 && wsN === 1 && wsMap.get(WS) === 1, { q1Before, q1With, count: txRow?.member_count, wsN, ws: [...wsMap] });
   const r = {
     app: await attempt(() => planAgentRun("id-r", { appId: "other-app", trigger: "app", requester: MATE })),
     person: await attempt(() => planAgentRun("id-r", { appId: "agent-record", trigger: "app", requester: OTHER })),
@@ -316,6 +336,33 @@ try {
   const aud = (await sql(`SELECT subject_id FROM record_audience WHERE record_kind = 'belief' AND record_id = $1 ORDER BY subject_id`, [bel.belief_id])).map((x) => x.subject_id);
   chk("F4 에이전트가 쓴 members 기록의 기본 대상 = 에이전트 구성원 + 책임자", JSON.stringify(aud) === JSON.stringify(["agent-id-a", SPONSOR].sort()), { bel, aud });
 
+  // ── Q2 · Q3 · Q4 ──
+  const aId = (await sql(`SELECT id FROM agent WHERE key = 'id-a'`))[0].id;
+  const gid = (await sql(`INSERT INTO goal(agent_id, sponsor_member, statement, criteria_md, status, visibility, proposed_by, agreed_at)
+    VALUES ($1, $2, '고객 이탈을 줄인다', '이탈률이 준다', 'active', 'members', $2, now()) RETURNING id`, [aId, SPONSOR]).catch((e) => [{ id: null, err: String(e) }]))[0];
+  if (gid.id) await sql(`INSERT INTO record_audience(record_kind, record_id, subject_kind, subject_id) VALUES ('goal', $1, 'member', $2)`, [gid.id, SPONSOR]);
+  const asA = { surface: "mcp", member: "agent-id-a", agent: "id-a" };
+  const q2 = { agent: await attempt(() => record.call("goal_get", asA, { id: gid.id })), other: await attempt(() => record.call("goal_get", { surface: "mcp", member: OTHER }, { id: gid.id })),
+    brief: await attempt(() => record.call("agent_brief", asA, { agent: "id-a" })) };
+  chk("Q2 에이전트가 주인인 members 목적은 그 에이전트가 본다(대상에 없어도) · 대상 밖 사람은 못 본다 · 브리프에도 실린다",
+    !!gid.id && !q2.agent.threw && q2.other.threw && JSON.stringify(q2.brief.out ?? {}).includes("고객 이탈을 줄인다"),
+    { gid, agent: q2.agent.threw ? q2.agent.msg : "ok", other: q2.other.threw ? q2.other.code : "보임", brief: q2.brief.threw ? q2.brief.msg : "ok" });
+  const { createProject } = await import(`${D}/v6/project-store.js`);
+  const pa = await createProject({ name: "에이전트가 만든 일", invite_only: true }, { actor: "agent-id-a", source: "mcp" }).catch((e) => ({ err: String(e) }));
+  const ph = await createProject({ name: "사람이 만든 일", invite_only: true }, { actor: SPONSOR, source: "web" }).catch((e) => ({ err: String(e) }));
+  const invOf = async (row) => (row?.id ? (await sql(`SELECT to_jsonb(p)->>'invite_only' AS v FROM project p WHERE id = $1`, [row.id]))[0]?.v : "없음");
+  const q3 = { agent: await invOf(pa.row ?? pa), human: await invOf(ph.row ?? ph) };
+  chk("Q3 에이전트가 만든 프로젝트는 열린 채로(초대제를 달라고 해도) · 사람은 그대로", q3.agent === "false" && q3.human === "true", { q3, pa, ph });
+  await define({ key: "id-q4", name: "옛 에이전트" });
+  await sql(`UPDATE agent SET member_id = NULL WHERE key = 'id-q4'`);
+  await sql(`DELETE FROM org_member WHERE id = 'agent-id-q4'`);
+  const q4other = await record.call("agent_overview", { surface: "web", member: OTHER }, { agent: "id-q4" });
+  const q4linkOther = await linkOf("id-q4");
+  const q4 = await record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: "id-q4" });
+  chk("Q4 책임자가 화면에서 열면 구성원 없는 에이전트의 구성원을 만든다(권한 요약이 선다) · 다른 사람이 열면 만들지 않는다",
+    !q4other.spec?.identity && !q4linkOther && q4.spec?.identity?.member_id === "agent-id-q4" && (await linkOf("id-q4")) === "agent-id-q4",
+    { other: q4other.spec?.identity ?? null, linkOther: q4linkOther, sponsor: q4.spec?.identity ?? null });
+
   // ── E1 · E3 · E2 노출 경고 ──
   await setVisAxes({ knowledge: true });
   await define({ key: "id-e", name: "노출" });
@@ -338,6 +385,18 @@ try {
       && cardS.json?.effect === `에이전트를 고친다 — 요청 모두 → 팀 «팀 X» · 노출: 원래 못 보는 자료를 요청해 바로 받을 수 있는 사람 1명 · 에이전트가 쓴 기록 · 지식으로 볼 수 있는 사람 ${outside.length}명`
       && cardS.json?.detail?.exposure?.direct_people === 1 && cardX.json?.effect === "에이전트를 고친다 — 요청 모두 → 팀 «팀 X»" && cardX.json?.detail?.exposure === undefined,
     { prop: [prop.status, prop.json?.status], s: cardS.json?.effect, x: cardX.json?.effect });
+  //  Q5 — 에이전트가 팀원인 비공개(초대제) 프로젝트 · 책임자가 바뀌는 변경안 카드
+  const pp = await createProject({ name: "비공개 일", invite_only: true }, { actor: SPONSOR, source: "web" });
+  const ppId = (pp.row ?? pp).id;
+  await sql(`INSERT INTO project_member(project_id, member_id) VALUES ($1, 'agent-id-e')`, [ppId]);
+  await setVisAxes({ project: true });
+  const q5 = await record.call("agent_exposure", { surface: "web", member: SPONSOR }, { agent: "id-e" });
+  await setVisAxes({ project: false });
+  const propS = await call("POST", "/api/ui/record/agents/define", loginX, { key: "id-e", reason: "책임자를 바꾸자", sponsor_member: OTHER });
+  const cardSp = await call("GET", `/api/ui/record/changes/${propS.json?.change_request_id}`, loginS);
+  chk("Q5 노출 — 에이전트가 팀원인 비공개 프로젝트를 센다 · 책임자가 바뀌는 변경안 카드에도 노출",
+    q5.exposure.projects === 1 && cardSp.status === 200 && cardSp.json?.detail?.exposure != null && /노출:/.test(cardSp.json?.effect ?? ""),
+    { projects: q5.exposure.projects, card: [cardSp.status, cardSp.json?.effect] });
   const eOther = await attempt(() => record.call("agent_exposure", { surface: "web", member: OTHER }, { agent: "id-e" }));
   await setVisAxes({ knowledge: false });
   const e2 = await record.call("agent_exposure", { surface: "web", member: SPONSOR }, { agent: "id-e" });

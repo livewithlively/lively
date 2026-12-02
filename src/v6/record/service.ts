@@ -185,13 +185,19 @@ export async function canSeeSource(q: Q, c: RecordCtx, sourceId: unknown): Promi
   if (c.src_all || s.visibility !== "members") return true;
   return !!(await q.one(`SELECT 1 FROM source_member sm WHERE sm.source_id=$1 AND ${subjectSql("sm.subject_kind", "sm.member_id", 2)}`, [sourceId, c.member]));
 }
+//  #5827 1단계 — 에이전트가 주인인 목적은 그 에이전트(구성원)가 늘 본다. 에이전트는 자기 신원으로 일하는데, 사람이 목적을 members 로 내면 대상은 낸 사람뿐이라
+//   에이전트가 자기 목적 · 거기 딸린 결정을 못 읽었다(격리 리뷰 R4 F2). 칸이 아직 없는 롤 창은 to_jsonb 가 null 을 준다(아무도 더해지지 않는다).
+const ownerAgentSql = (kind: string, alias: string, p: number): string => (kind === "goal"
+  ? ` OR (${alias}.agent_id IS NOT NULL AND EXISTS (SELECT 1 FROM agent ag WHERE ag.id=${alias}.agent_id AND to_jsonb(ag)->>'member_id' = $${p}::text))`
+  : "");
 export async function canSeeRecord(q: Q, c: RecordCtx, kind: string, row: Row | null): Promise<boolean> {
   if (!row || row.visibility !== "members") return !!row;
+  if (kind === "goal" && row.agent_id && c.member && (await q.one(`SELECT 1 FROM agent ag WHERE ag.id=$1 AND to_jsonb(ag)->>'member_id' = $2::text`, [row.agent_id, c.member]))) return true;
   return !!(await q.one(`SELECT 1 FROM record_audience ra WHERE ra.record_kind=$1 AND ra.record_id=$2 AND ${subjectSql("ra.subject_kind", "ra.subject_id", 3)}`, [kind, row.id, c.member]));
 }
 // 목록 조회에 붙이는 조건(별칭의 visibility 를 본다). $p 는 보는 사람의 구성원 id.
 export const visSql = (_c: RecordCtx, kind: string, alias: string, p: number): string =>
-  `(${alias}.visibility = 'open' OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.record_kind='${kind}' AND ra.record_id=${alias}.id AND ${subjectSql("ra.subject_kind", "ra.subject_id", p)}))`;
+  `(${alias}.visibility = 'open' OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.record_kind='${kind}' AND ra.record_id=${alias}.id AND ${subjectSql("ra.subject_kind", "ra.subject_id", p)})${ownerAgentSql(kind, alias, p)})`;
 //  자료를 거르지 않는 맥락(src_all)에서도 $p 를 한 번은 가리킨다 — 안 쓰는 매개변수가 있으면 Postgres 가 문장을 받지 않는다.
 export const srcVisSql = (c: RecordCtx, alias: string, p: number): string => (c.src_all
   ? `($${p}::text IS NULL OR TRUE)`

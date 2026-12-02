@@ -10,7 +10,7 @@
 import { itemsPool } from "../../db/client.js";
 import { knowledgeVisSql } from "../knowledge-common.js";
 import { sourceVisSql } from "../source-store.js";
-import { visibleListIds } from "../visibility.js";
+import { privateProjectSql, visibleListIds } from "../visibility.js";
 import { axisOn } from "../visibility-axes.js";
 import { memberHasDbSource } from "../../org/store/db-source-grants.js";
 import { listSourceConfigs } from "../../db/sources.js";
@@ -36,6 +36,8 @@ export interface Exposure {
   /** 에이전트에게 있고 누군가에게는 없는 DB 언마스크 권한 수 */
   unmask: number;
   lists: number;
+  /** 에이전트가 팀원 · 만든 사람인 비공개 프로젝트(초안 · 초대제) 가운데 누군가는 못 보는 것 */
+  projects: number;
   /** 에이전트에게 데이터소스가 있으면 — 바깥 DB 는 신원에 따라 따로 걸러질 수 있다 */
   db_note: boolean;
   axes_off: string[];
@@ -195,8 +197,8 @@ export async function exposureOf(agentMemberId: string, direct: readonly string[
     if ((e as { code?: string })?.code !== "42P01") throw e;
   }
 
-  // 비공개 목록(프로젝트 · 폴더)
-  let listCount = 0;
+  // 비공개 목록(프로젝트 · 폴더) · 비공개 프로젝트
+  let listCount = 0, privateProjects = 0;
   if (await axisOn("project")) {
     const a = await lists(agentMemberId);
     if (a) {
@@ -210,11 +212,33 @@ export async function exposureOf(agentMemberId: string, direct: readonly string[
       }
       listCount = hidden.size;
     }
+    //  비공개 프로젝트(초안 · 초대제 — 만든 사람과 팀원만 본다) — 에이전트가 들어 있는 것을 그 밖의 사람은 못 본다(격리 리뷰 R4 F8).
+    try {
+      const priv = (await itemsPool.query(
+        `SELECT p.id, p.created_by FROM project p WHERE p.level = 'project' AND ${privateProjectSql("p")}
+            AND (p.created_by = $1 OR EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = p.id AND pm.member_id = $1))`, [agentMemberId])).rows as Array<{ id: number; created_by: string | null }>;
+      if (priv.length) {
+        const mem = new Map<number, Set<string>>();
+        for (const r of priv) mem.set(Number(r.id), new Set(r.created_by ? [r.created_by] : []));
+        for (const r of (await itemsPool.query(`SELECT project_id, member_id FROM project_member WHERE project_id = ANY($1::int[])`, [priv.map((x) => Number(x.id))])).rows as Array<{ project_id: number; member_id: string }>) {
+          mem.get(Number(r.project_id))?.add(r.member_id);
+        }
+        const hidden = new Set<number>();
+        for (const p of checked) {
+          let hit = false;
+          for (const [id, set] of mem) if (!set.has(p)) { hidden.add(id); hit = true; }
+          if (hit) exposed.add(p);
+        }
+        privateProjects = hidden.size;
+      }
+    } catch (e) {
+      if (!["42P01", "42703"].includes((e as { code?: string })?.code ?? "")) throw e;
+    }
   } else axesOff.push("project");
 
   return {
     people: exposed.size, direct_people: [...exposed].filter((p) => directSet.has(p)).length,
     checked: checked.length, capped: all.length > EXPOSURE_PEOPLE_MAX,
-    knowledge, sources, records, db_sources: dbSources, unmask, lists: listCount, db_note: agentSources.length > 0, axes_off: axesOff,
+    knowledge, sources, records, db_sources: dbSources, unmask, lists: listCount, projects: privateProjects, db_note: agentSources.length > 0, axes_off: axesOff,
   };
 }

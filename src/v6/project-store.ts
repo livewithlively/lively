@@ -508,7 +508,10 @@ export async function createProject(
   //  방식은 보관값이 아니라 지금 값으로 읽는다(project-access.ts projectAccessMode fresh — 열린 채 태어난 프로젝트는 되돌릴 수 없다).
   //  칸이 아직 없는 DB(롤 창 — project-invite-column.ts)에서는 표시를 찍을 자리가 없다 → 닫지 않고 종전처럼 만든다(그 칸을 INSERT 에서 뺀다).
   const hasInviteCol = await ensureInviteOnlyColumn();
-  const inviteOnly = !ctx?.actor || !hasInviteCol ? false
+  //  #5827 1단계 — 에이전트(이어진 구성원)가 만든 프로젝트는 열린 채로 만든다. 초대제로 태어나면 그 에이전트만 보고, 책임자 · 관리자도 못 보며
+  //   에이전트는 공개 범위를 바꾸는 손발이 없다(격리 리뷰 R4 F3 — 대표 결정: 에이전트가 한 일은 모두 본다).
+  const byAgent = !!ctx?.actor && !!(await itemsPool.query(`SELECT 1 FROM agent a WHERE to_jsonb(a)->>'member_id' = $1 LIMIT 1`, [ctx.actor]).catch(() => ({ rows: [] }))).rows[0];
+  const inviteOnly = !ctx?.actor || !hasInviteCol || byAgent ? false
     : input.invite_only !== undefined ? input.invite_only === true
     : (await axisOn("project")) && (await projectAccessMode({ fresh: true })) === "invite";
   const made = await withTx(async (c): Promise<{ row: ProjectRow; deduped: boolean }> => {

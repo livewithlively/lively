@@ -303,7 +303,9 @@ export async function ownerCounts(workspaceIds: string[]): Promise<Map<string, n
 }
 
 export async function countWorkspaceMembers(workspaceId: string): Promise<number> {
-  const r = await itemsPool.query(`SELECT count(*)::int AS n FROM gw_workspace_member WHERE workspace_id=$1`, [workspaceId]);
+  //  #5827 1단계 — 에이전트 구성원은 세지 않는다(혼자 쓰던 워크스페이스가 에이전트 하나로 «팀» 이 되지 않게 · 격리 리뷰 R4 F6).
+  const r = await itemsPool.query(`SELECT count(*)::int AS n FROM gw_workspace_member wm WHERE wm.workspace_id=$1
+     AND NOT EXISTS (SELECT 1 FROM org_member om WHERE om.id=wm.member_id AND om.kind='agent')`, [workspaceId]);
   return Number(r.rows[0]?.n ?? 0);
 }
 
@@ -311,7 +313,8 @@ export async function countWorkspaceMembers(workspaceId: string): Promise<number
 export async function memberCounts(workspaceIds: string[]): Promise<Map<string, number>> {
   if (!workspaceIds.length) return new Map();
   const r = await itemsPool.query(
-    `SELECT workspace_id, count(*)::int AS n FROM gw_workspace_member WHERE workspace_id = ANY($1::uuid[]) GROUP BY workspace_id`,
+    `SELECT wm.workspace_id, count(*)::int AS n FROM gw_workspace_member wm WHERE wm.workspace_id = ANY($1::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM org_member om WHERE om.id=wm.member_id AND om.kind='agent') GROUP BY wm.workspace_id`,
     [workspaceIds]);
   const m = new Map<string, number>();
   for (const row of r.rows as Array<{ workspace_id: string; n: number }>) m.set(row.workspace_id, Number(row.n));
