@@ -6802,7 +6802,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "f8b1c7f3740589e9"
+  "input_hash": "9cfb0548c6c99dd7"
  },
  {
   "name": "feedback_add",
@@ -6862,7 +6862,7 @@
   "rest": [
    "GET /api/ui/record/agents/:agent/exposure"
   ],
-  "input_hash": "05c62843e5797bbb"
+  "input_hash": "d5647a7ddb85ba6c"
  },
  {
   "name": "agent_overview",

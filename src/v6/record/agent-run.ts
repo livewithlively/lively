@@ -7,7 +7,7 @@
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
-import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, type Routine } from "./agent-spec.js";
+import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, type Routine } from "./agent-spec.js";
 import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
@@ -48,7 +48,7 @@ export interface AgentRunPlan {
  * 한 번의 실행을 짓는다. 거절은 HttpError 로 던진다 — 스위치 꺼짐 404 · 없는 에이전트 404 · 멈춤 · 물러남 409 · 그 앱의 에이전트가 아님 403 · 없는 리듬 404.
  *  appId 를 주면 그 에이전트를 돌리는 앱이어야 한다(앱 토큰이 다른 앱의 에이전트로 돌지 못한다). 주지 않으면 에이전트의 앱을 쓴다.
  */
-export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app" | "bridge"; now?: Date; wokenBy?: string | null; requester?: string | null; external?: boolean }): Promise<AgentRunPlan> {
+export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app" | "bridge"; now?: Date; wokenBy?: string | null; requester?: string | null; bridge?: { external: boolean; private: boolean; signal: boolean } }): Promise<AgentRunPlan> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
   const key = String(agentKey ?? "").trim();
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Row | undefined;
@@ -61,12 +61,17 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   const { agentRunMember } = await import("./agent-member.js");
   const memberId = await agentRunMember(key);
   if (memberId) {
-    //  #5827 2단계 — 다리가 넘긴 글: 구성원이면 요청 관계 안이어야 한다. 바깥 사람(external — 그 경로가 받기로 했다)은 사람 판정을 하지 않는다(요청자 = 에이전트 구성원).
-    if (o.trigger === "bridge" && !o.external) {
+    //  #5827 2단계 — 다리가 넘긴 글: 구성원이면 요청 관계 안이어야 한다. 바깥 사람(관리자가 다리 경로에서 켬)은 책임자가 요청 관계에 «바깥 사람» 을 넣었을 때만 받는다
+    //   (두 열쇠 — 격리 리뷰 2단계 R1 F16). 봇 글 신호(리마인더 · 워크플로가 리듬을 깨움)는 사람 판정을 하지 않는다(요청자 = 에이전트 구성원 · 관리자가 경로를 정했다).
+    if (o.trigger === "bridge") {
       const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
-      const person = o.requester ?? null;
-      if (!personMayRequest(reqs, person, person ? await teamsOfMember(person) : [], String(a.sponsor_member))) {
-        throw new HttpError(403, `${person ?? "(알 수 없음)"} 님은 에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아닙니다 — 책임자가 «요청할 수 있는 사람» 을 넓혀야 합니다`, { body: { code: "not_requester" } });
+      if (o.bridge?.external) {
+        if (!externalMayRequest(reqs)) throw new HttpError(403, `에이전트 '${key}' 는 라이블리 구성원이 아닌 사람의 요청을 받지 않습니다 — 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 합니다`, { body: { code: "not_requester_external" } });
+      } else if (!o.bridge?.signal) {
+        const person = o.requester ?? null;
+        if (!personMayRequest(reqs, person, person ? await teamsOfMember(person) : [], String(a.sponsor_member))) {
+          throw new HttpError(403, `${person ?? "(알 수 없음)"} 님은 에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아닙니다 — 책임자가 «요청할 수 있는 사람» 을 넓혀야 합니다`, { body: { code: "not_requester" } });
+        }
       }
     }
     if (o.trigger === "app") {
@@ -109,7 +114,7 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   const now = o.now ?? new Date();
   const { text, feedbackIds } = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
-    sponsorName, routine, trigger: o.trigger, nowText: kst(now),
+    sponsorName, routine, trigger: o.trigger, nowText: kst(now), ...(o.trigger === "bridge" && o.bridge ? { bridge: o.bridge } : {}),
     feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member })),
   });
   return {

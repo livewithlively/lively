@@ -242,6 +242,9 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
       const cur = await rightFor(q, agent.id, cr.payload?.area);
       return humanJudge(cur?.ratifier, "authority", agent.sponsor_member);
     }
+    //  #5827 2단계 — 바깥 앱 쓰기 범위(회사 봇으로 어느 채널에 쓰나)는 관리자가 판정한다 — 수집기의 채널 고르기와 같다(대표 결정 3).
+    //   책임자 혼자 정하면 자기가 없는 비공개 채널에 회사 봇 이름으로 쓰게 할 수 있다(격리 리뷰 2단계 R1 F9).
+    if (cr.kind === "agent_change" && cr.payload?.patch && Object.prototype.hasOwnProperty.call(cr.payload.patch, "writes")) return "role:admin";
     const r = area ? await rightFor(q, agent.id, area) : null;
     return humanJudge(r?.tier === "pre_approval" ? r.ratifier : null, area, agent.sponsor_member);
   }

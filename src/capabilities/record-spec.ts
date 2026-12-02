@@ -435,8 +435,8 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       stage: str("learning | probation | working | paused | retired"),
       charter_md: str("맡은 역할"),
       app_id: str("없어짐 — 주면 거절한다(돌리는 앱은 없어졌다. 앱이 이 에이전트를 부르게 하려면 requesters 에 {kind:'app', id})"),
-      requesters: objs("요청 관계 — 일을 맡길 수 있는 쪽 [{kind:'all'} | {kind:'member', id} | {kind:'team', id} | {kind:'app', id}](app = 그 앱이 자기 로직으로 부를 수 있다). 통째로 갈아 끼운다 · 50개까지. 책임자는 늘 요청할 수 있다. 새 에이전트의 기본은 모두"),
-      writes: objs("바깥 앱에 쓰기 범위 — [{bridge, places:[슬랙 채널 id]}] · 에이전트가 bridge_post 로 글을 쓸 수 있는 다리 · 채널. 통째로 갈아 끼운다 · [] 면 어디에도 쓰지 못한다. 책임자가 판정한다(손발과 같다). 손발에 bridge_post 가 있어야 쓴다"),
+      requesters: objs("요청 관계 — 일을 맡길 수 있는 쪽 [{kind:'all'} | {kind:'member', id} | {kind:'team', id} | {kind:'app', id} | {kind:'external'}](app = 그 앱이 자기 로직으로 부를 수 있다 · external = 라이블리 구성원이 아닌 사람 — 관리자가 슬랙 다리에서 «바깥 사람 요청» 경로를 켰을 때만 쓰인다). 통째로 갈아 끼운다 · 50개까지. 책임자는 늘 요청할 수 있다. 새 에이전트의 기본은 모두(바깥 사람은 넣지 않는다)"),
+      writes: objs("바깥 앱에 쓰기 범위 — [{bridge, places:[슬랙 채널 id]}] · 에이전트가 bridge_post 로 글을 쓸 수 있는 다리 · 채널. 통째로 갈아 끼운다 · [] 면 어디에도 쓰지 못한다. 관리자가 판정한다(수집기의 채널 고르기와 같다). 손발에 bridge_post 가 있어야 쓴다"),
       instructions_md: str("일하는 방식 — 실행마다 지시에 실린다(12,000자까지)"),
       tools: strs("손발 — 실행이 쓸 라이블리 도구 이름(기록 도구는 늘 켜져 있어 적지 않는다 · 60개까지). [] 는 기록 도구만. 게이트웨이 도구 가운데 고르고, 앱 문맥이 있어야 도는 도구(store_* · app_notify 등) · 관리자 도구는 받지 않는다. 쓸 수 있는지는 에이전트 구성원의 권한(관리자가 정한다)이 정한다"),
       routines: objs("리듬 — 정기 실행 [{key, title, cron, task_md, enabled?}] · cron 은 조직 시간대 벽시계 5칸(평일 9시 = '0 9 * * 1-5') · task_md 는 그때 할 일(4,000자까지) · 12개까지. 목록을 통째로 갈아 끼운다"),
@@ -500,7 +500,8 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
     description: "이 에이전트를 통해 원래 볼 수 없는 자료가 전달될 수 있는 사람 수와 그 자료(지식 · 자료 · 기록 · 데이터소스 · DB 언마스크 · 비공개 목록)를 센다. 에이전트가 아는 것은 그 에이전트의 결과를 받는 사람 모두가 알 수 있다고 보고 둘로 센다 — 바로 받는 사람(일을 맡길 수 있는 사람 · 책임자)과 열린 자리로 받는 사람(워크스페이스 사람 전원 — 기록 · 지식의 기본 공개범위가 open 이다). requesters 를 주면 저장하기 전의 요청 관계로 센다. 책임자 · 관리자만 본다.",
     input: {
       agent: str("에이전트 key"),
-      requesters: str("JSON 배열 — 저장하기 전의 요청 관계로 셀 때([{kind:'all'} | {kind:'member',id} | {kind:'team',id} | {kind:'app',id}])"),
+      requesters: str("JSON 배열 — 저장하기 전의 요청 관계로 셀 때([{kind:'all'} | {kind:'member',id} | {kind:'team',id} | {kind:'app',id} | {kind:'external'}])"),
+      writes: str("JSON 배열 — 저장하기 전의 바깥 앱 쓰기 범위로 셀 때([{bridge, places:[채널 id]}] · 그 채널의 사람이 에이전트의 글을 받는다)"),
     },
   },
   {

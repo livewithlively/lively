@@ -118,7 +118,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
     agentRun: async (key, o) => {
       const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
-      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, external: o.external === true });
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, ...(o.bridge ? { bridge: o.bridge } : {}) });
       return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null,
         feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
         //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
@@ -136,7 +136,10 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
         const { itemsPool } = await import("../db/client.js");
         const r = (await itemsPool.query(
           `SELECT a.sponsor_member AS s FROM org_app_ai_run r JOIN agent a ON a.key = to_jsonb(r)->>'record_agent' WHERE r.id = $1`, [runId])).rows[0] as { s?: string | null } | undefined;
-        return r?.s || null;
+        //  #5827 2단계 — 비공개 채널 · DM 에서 다리가 넘긴 실행은 그 자리의 대화(스레드 앞 글)가 지시에 실린다. 책임자가 그 자리에 없을 수 있어
+        //   원문은 요청자 · 관리자만 본다(격리 리뷰 2단계 R1 F15). 표가 아직 없으면(롤 창) 비공개 실행도 없다.
+        const priv = (await itemsPool.query(`SELECT 1 FROM org_bridge_agent_run WHERE run_id = $1 AND private`, [runId]).catch(() => ({ rows: [] }))).rows[0];
+        return priv ? null : (r?.s || null);
       } catch { return null; }
     },
     agentRunStarted: async (prep, runId) => { await (await import("../v6/record/agent-run.js")).markFeedbackDelivered(prep.feedbackIds, runId); },

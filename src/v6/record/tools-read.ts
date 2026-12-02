@@ -10,7 +10,7 @@
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
 import { runsOfAgent, feedbackOf, routineStatusOf, readOr, agentToolChoices } from "./agent-run.js";
-import { agentChangeEffect, effectiveRequesters, normalizeRequesters, personMayRequest } from "./agent-spec.js";
+import { agentChangeEffect, effectiveRequesters, normalizeRequesters, normalizeWrites, personMayRequest, type Requester, type WriteScope } from "./agent-spec.js";
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
@@ -144,6 +144,50 @@ async function viewMember(c: RecordCtx, a: Row): Promise<string | null> {
   return ensureAgentMember({ id: a.id, key: String(a.key), name: String(a.name), stage: String(a.stage) }).catch(() => null);
 }
 
+/**
+ * 에이전트의 노출 경고(#5827 1 · 2단계) — 바로 받는 사람(요청 관계 + 책임자 + 슬랙 자리의 구성원) · 열린 자리 셈 · 슬랙(바깥 사람 수 · 어느 채널이든 · 바깥 사람 경로 ·
+ *  못 셈 · 상한). requesters · writes 를 주면 그것으로 미리 센다(저장 전 · 판정 카드). 칸이 아직 없으면 ready:false.
+ */
+async function agentExposureOf(a: Row, o: { requesters?: Requester[]; writes?: WriteScope[] } = {}): Promise<Row> {
+  const reqs = o.requesters ?? effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+  const memberId: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
+  if (!memberId) return { ready: false, requesters: reqs };
+  const everyone = await workspacePeople();
+  const direct = await audienceOf(reqs, String(a.sponsor_member), everyone);
+  //  #5827 2단계 — 슬랙: 이 에이전트를 부르는 다리의 자리(경로의 places) · 쓰기 범위의 채널에 든 사람도 바로 받는다(답 · 글이 그 채널에 올라간다).
+  //   자리를 고르지 않은 멘션 · 글 경로는 봇이 든 어느 채널에서나 불린다(anywhere — 셀 수 없다). 구성원으로 맞추지 못한 사람은 따로 센다(outside).
+  const { routesOfAgent, slackChannelPeople } = await import('../../org/bridge/agent.js');
+  const routes = await routesOfAgent(String(a.key));
+  const byBridge = new Map<string, Set<string>>();
+  let anywhere = false;
+  for (const r of routes.filter((x) => x.enabled)) {
+    if (r.match.places?.length) { const set = byBridge.get(r.bridge_id) ?? new Set<string>(); for (const p of r.match.places) set.add(p); byBridge.set(r.bridge_id, set); }
+    else if (r.match.on !== 'dm') anywhere = true;
+  }
+  const writes = o.writes ?? (Array.isArray(a.writes) ? normalizeWrites(a.writes).writes : []);
+  for (const w of writes) {
+    const set = byBridge.get(String(w.bridge)) ?? new Set<string>();
+    for (const p of w.places) set.add(String(p));
+    byBridge.set(String(w.bridge), set);
+  }
+  let outside = 0, capped = false;
+  const errors: string[] = [];
+  const channelPeople = new Set<string>();
+  for (const [bridge, places] of byBridge) {
+    const got = await slackChannelPeople(bridge, [...places]).catch((e) => ({ members: [] as string[], outside: 0, error: String((e as Error)?.message ?? e), capped: false }));
+    for (const m of got.members) channelPeople.add(m);
+    outside += got.outside;
+    capped ||= got.capped === true;
+    if (got.error) errors.push(got.error);
+  }
+  const everyoneSet = new Set(everyone);
+  const directAll = [...new Set([...direct, ...[...channelPeople].filter((m) => everyoneSet.has(m))])];
+  const slack = { channels: [...byBridge].map(([bridge, places]) => ({ bridge, places: [...places] })), outside, anywhere, capped,
+    external_routes: routes.filter((r) => r.enabled && r.external).map((r) => ({ bridge: r.bridge_id, seq: r.seq })),
+    external_allowed: reqs.some((r) => r.kind === 'external'), errors };
+  return { ready: true, requesters: reqs, audience: directAll.length, people: everyone.length, exposure: { ...(await exposureOf(memberId, directAll, everyone)), slack } };
+}
+
 async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean } = {}): Promise<Row> {
   const agent = cr.agent_id ? await q.one(`SELECT key, name FROM agent WHERE id=$1`, [cr.agent_id]) : null;
   const p = cr.payload ?? {};
@@ -236,14 +280,20 @@ async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean }
         team: (id) => teams.get(id) || id });
       //  #5827 1단계 — 요청 관계가 바뀌는 변경안을 판정할 때 노출 경고를 함께 보인다(대표 결정 2026-12-02 — 만들기 · 고치기 때 경고).
       //   한 장 보기(change_get)에서만 · 책임자 · 관리자에게만 센다 — 사람마다 세어 무겁고, 제한 자료의 수 · 분류 이름이 실린다.
-      const reqChange = Array.isArray(p.patch?.requesters), sponsorChange = typeof p.patch?.sponsor_member === 'string';
-      if (o.exposure && before?.member_id && (reqChange || sponsorChange) && (c.admin || c.member === before.sponsor_member)) {
-        const everyone = await workspacePeople();
-        const reqs = reqChange ? normalizeRequesters(p.patch.requesters).requesters : effectiveRequesters(before.requesters ?? null, before.app_id ?? null, AGENT_RECORD_APP_ID);
-        const direct = await audienceOf(reqs, String(sponsorChange ? p.patch.sponsor_member : before.sponsor_member), everyone);
-        const ex = await exposureOf(String(before.member_id), direct, everyone);
+      //   #5827 2단계 — 쓰기 범위(바깥 앱 채널)가 바뀌는 변경안도 센다(그 채널의 사람이 에이전트의 글을 받는다 — 격리 리뷰 2단계 R1 F6). 판정 주체는 관리자다.
+      //   책임자가 바뀌는 변경안도 센다(바로 받는 사람이 바뀐다 — 격리 리뷰 R4 F1).
+      const reqsChange = Array.isArray(p.patch?.requesters), writesChange = Array.isArray(p.patch?.writes), sponsorChange = typeof p.patch?.sponsor_member === 'string';
+      if (o.exposure && before?.member_id && (reqsChange || writesChange || sponsorChange) && (c.admin || c.member === before.sponsor_member)) {
+        const got = await agentExposureOf(sponsorChange ? { ...before, sponsor_member: p.patch.sponsor_member } : before, {
+          ...(reqsChange ? { requesters: normalizeRequesters(p.patch.requesters).requesters } : {}),
+          ...(writesChange ? { writes: normalizeWrites(p.patch.writes).writes } : {}),
+        });
+        const ex = got.exposure as Row | undefined;
         detail = { ...p, exposure: ex };
-        if (ex.people) effect += ` · 노출: 원래 못 보는 자료를 요청해 바로 받을 수 있는 사람 ${ex.direct_people}명 · 에이전트가 쓴 기록 · 지식으로 볼 수 있는 사람 ${ex.people}명`;
+        if (ex?.people) effect += ` · 노출: 원래 못 보는 자료를 요청해 바로 받을 수 있는 사람 ${ex.direct_people}명 · 에이전트가 쓴 기록 · 지식으로 볼 수 있는 사람 ${ex.people}명`;
+        const sl = ex?.slack as Row | undefined;
+        if (sl?.outside) effect += ` · 슬랙 채널의 라이블리 밖 사람 ${sl.outside}명${sl.capped ? " 이상" : ""}`;
+        if (sl?.errors?.length) effect += ` · 슬랙 채널 사람을 다 세지 못함(${String(sl.errors[0]).slice(0, 80)})`;
         break;
       }
       break;
@@ -406,47 +456,28 @@ export function registerReads(def: Def): void {
   def('agent_exposure', R, async (q, c, i) => {
     const a = await agentByKey(q, i.agent);
     if (!c.admin && c.member !== a.sponsor_member) fail('forbidden', '노출 경고는 그 에이전트의 책임자 · 관리자가 본다');
-    let reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
-    if (i.requesters !== undefined && i.requesters !== null && i.requesters !== '') {
-      let raw: unknown = i.requesters;
-      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { fail('invalid', 'requesters 는 JSON 배열이다'); } }
-      const r = normalizeRequesters(raw);
+    const parse = (v: unknown, what: string): unknown => {
+      if (v === undefined || v === null || v === '') return undefined;
+      if (typeof v !== 'string') return v;
+      try { return JSON.parse(v); } catch { return fail('invalid', `${what} 는 JSON 배열이다`); }
+    };
+    const rawReqs = parse(i.requesters, 'requesters');
+    let reqs: Requester[] | undefined;
+    if (rawReqs !== undefined) {
+      const r = normalizeRequesters(rawReqs);
       if (r.errors.length) fail('invalid', r.errors.join(' · '));
       reqs = r.requesters;
     }
-    const memberId: string | null = await viewMember(c, a);
-    if (!memberId) return { ready: false, requesters: reqs };
-    const everyone = await workspacePeople();
-    const direct = await audienceOf(reqs, String(a.sponsor_member), everyone);
-    //  #5827 2단계 — 슬랙: 이 에이전트를 부르는 다리의 자리(경로의 places) · 쓰기 범위의 채널에 든 사람도 바로 받는다(답 · 글이 그 채널에 올라간다).
-    //   자리를 고르지 않은 멘션 경로는 봇이 든 어느 채널에서나 불린다(anywhere). 구성원으로 맞추지 못한 사람은 따로 센다(outside).
-    const { routesOfAgent, slackChannelPeople } = await import('../../org/bridge/agent.js');
-    const routes = await routesOfAgent(String(a.key));
-    const byBridge = new Map<string, Set<string>>();
-    let anywhere = false;
-    for (const r of routes.filter((x) => x.enabled)) {
-      if (r.match.places?.length) { const set = byBridge.get(r.bridge_id) ?? new Set<string>(); for (const p of r.match.places) set.add(p); byBridge.set(r.bridge_id, set); }
-      else if (r.match.on !== 'dm') anywhere = true;
+    const rawWrites = parse(i.writes, 'writes');
+    let writes: WriteScope[] | undefined;
+    if (rawWrites !== undefined) {
+      const w = normalizeWrites(rawWrites);
+      if (w.errors.length) fail('invalid', w.errors.join(' · '));
+      writes = w.writes;
     }
-    for (const w of Array.isArray(a.writes) ? a.writes : []) {
-      const set = byBridge.get(String(w.bridge)) ?? new Set<string>();
-      for (const p of Array.isArray(w.places) ? w.places : []) set.add(String(p));
-      byBridge.set(String(w.bridge), set);
-    }
-    let outside = 0;
-    const errors: string[] = [];
-    const channelPeople = new Set<string>();
-    for (const [bridge, places] of byBridge) {
-      const got = await slackChannelPeople(bridge, [...places]).catch((e) => ({ members: [] as string[], outside: 0, error: String((e as Error)?.message ?? e) }));
-      for (const m of got.members) channelPeople.add(m);
-      outside += got.outside;
-      if (got.error) errors.push(got.error);
-    }
-    const everyoneSet = new Set(everyone);
-    const directAll = [...new Set([...direct, ...[...channelPeople].filter((m) => everyoneSet.has(m))])];
-    const slack = { channels: [...byBridge].map(([bridge, places]) => ({ bridge, places: [...places] })), outside, anywhere,
-      external_routes: routes.filter((r) => r.enabled && r.external).map((r) => ({ bridge: r.bridge_id, seq: r.seq })), errors };
-    return { ready: true, requesters: reqs, audience: directAll.length, people: everyone.length, exposure: { ...(await exposureOf(memberId, directAll, everyone)), slack } };
+    //  책임자 · 관리자가 화면에서 열면 구성원이 없을 때 만든다(격리 리뷰 R4 F4).
+    const memberId = await viewMember(c, a);
+    return agentExposureOf(memberId ? { ...a, member_id: memberId } : a, { requesters: reqs, writes });
   });
 
   def('agent_list', R, async (q, c) => {

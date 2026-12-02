@@ -450,16 +450,54 @@ export function socketAppIdOf(raw: string): string | null {
 export function slackAgentPlace(env: SocketEnvelope, v: EnvelopeVerdict): import("../agent-plan.js").AgentPlace | null {
   if (v.kind !== "events_api" || !v.channel || !v.ts) return null;
   const ev = ((env.payload as { event?: Record<string, unknown> } | undefined)?.event ?? {}) as Record<string, unknown>;
-  const fresh = v.type === "message" && (v.subtype === "" || v.subtype === "bot_message");
+  //  새 글 — 다리가 새 글로 넘기는 하위 종류 그대로(파일 공유 · «채널에도 보내기» 답글 · /me · 봇 글). 고친 글 · 지운 글 · 반응은 넘기지 않는다.
+  const fresh = v.type === "message" && MESSAGE_POST_SUBTYPES.has(v.subtype ?? "") && ev.hidden !== true;
   if (v.type !== "app_mention" && !fresh) return null;
   const threadTs = typeof ev.thread_ts === "string" && ev.thread_ts ? ev.thread_ts : null;
   const text = typeof ev.text === "string" ? ev.text : "";
   const extra = [ev.blocks, ev.attachments].filter((x) => Array.isArray(x) && x.length).map((x) => JSON.stringify(x)).join(" ");
   const on = v.type === "app_mention" ? "mention" : ev.channel_type === "im" && !v.bot_authored ? "dm" : "message";
+  const files = (Array.isArray(ev.files) ? ev.files : []).map((f) => (f && typeof f === "object" ? String((f as Record<string, unknown>).name ?? (f as Record<string, unknown>).title ?? "") : ""))
+    .filter(Boolean).slice(0, 10);
+  //  채널 종류를 이벤트가 말하면(message 이벤트) 비공개인지 여기서 안다. 멘션은 말하지 않아 받는 코드가 conversations.info 로 본다.
+  const ct = typeof ev.channel_type === "string" ? ev.channel_type : null;
   return {
     on, channel: v.channel, ts: v.ts, thread_ts: threadTs ?? v.ts, in_thread: !!threadTs && threadTs !== v.ts, text,
     match_text: extra ? `${text} ${extra}` : text, from_bot: v.bot_authored, top_level: !threadTs || threadTs === v.ts,
     sender: v.slack_user ?? (typeof ev.bot_id === "string" ? ev.bot_id : null),
+    ...(files.length ? { files } : {}),
+    ...(ct ? { private: ct !== "channel" } : {}),
   };
 }
 
+/**
+ * (순수) 스레드 앞 글 고르기 — 꼭대기 글 + 최근 keep 개(이 글은 뺀다 · 겹친 ts 는 한 번). 글자 예산은 최신부터 거꾸로 채운다(꼭대기 글은 남긴다).
+ *  쓴 사람: 이 다리로 보낸 답(replyOf: ts → 에이전트 key · 이름)은 이 에이전트(self) · 다른 에이전트 · 그 밖의 이 다리 봇 글은 봇 · 신원 표로 맞춘 사람은 구성원 ·
+ *  못 맞춘 사람은 바깥 사람 · 사용자 없는 글은 봇.
+ */
+export function pickThreadLines(msgs: ReadonlyArray<Record<string, unknown>>, o: {
+  placeTs: string; threadTs: string; agentKey: string; botUserId: string | null; names: ReadonlyMap<string, string>;
+  replyOf: ReadonlyMap<string, { key: string; name: string }>; keep?: number; budget?: number;
+}): import("../agent-plan.js").ThreadLine[] {
+  const keep = o.keep ?? 30, budget0 = o.budget ?? 12_000;
+  const seen = new Set<string>();
+  const all = msgs.filter((m) => typeof m.ts === "string" && m.ts !== o.placeTs && !seen.has(m.ts) && (seen.add(m.ts), true));
+  const top = all.find((m) => m.ts === o.threadTs);
+  const recent = all.filter((m) => m !== top).slice(-keep);
+  const lineOf = (m: Record<string, unknown>): import("../agent-plan.js").ThreadLine => {
+    const text = String(m.text ?? "").slice(0, 1500);
+    const mine = typeof m.ts === "string" ? o.replyOf.get(m.ts) : undefined;
+    if (mine) return mine.key === o.agentKey ? { kind: "self", who: mine.name, text } : { kind: "agent", who: mine.name, text };
+    if (typeof m.user === "string" && o.botUserId && m.user === o.botUserId) return { kind: "bot", who: "이 다리의 봇", text };
+    if (typeof m.user === "string") return o.names.has(m.user) ? { kind: "member", who: o.names.get(m.user)!, text } : { kind: "outside", who: m.user, text };
+    return { kind: "bot", who: typeof m.bot_id === "string" ? m.bot_id : "?", text };
+  };
+  const out: import("../agent-plan.js").ThreadLine[] = [];
+  let budget = budget0 - (top ? lineOf(top).text.length : 0);
+  for (let k = recent.length - 1; k >= 0; k--) {
+    const line = lineOf(recent[k]);
+    if ((budget -= line.text.length + 40) < 0) break;
+    out.unshift(line);
+  }
+  return top ? [lineOf(top), ...out] : out;
+}

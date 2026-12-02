@@ -144,7 +144,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
   const isAll = (): boolean => reqs.some((r) => r.kind === 'all');
   const has = (kind: string, id: string): boolean => reqs.some((r) => r.kind === kind && r.id === id);
   const emit = (): void => { reqs = requestersNorm(reqs) ?? []; onChange(reqs); };
-  const box = (kind: 'member' | 'team' | 'app', id: string, label: string): HTMLElement => {
+  const box = (kind: 'member' | 'team' | 'app' | 'external', id: string, label: string): HTMLElement => {
     const b = el('input', { type: 'checkbox', 'aria-label': label }) as HTMLInputElement;
     b.checked = has(kind, id);
     b.addEventListener('change', () => { reqs = b.checked ? [...reqs, { kind, id }] : reqs.filter((r) => !(r.kind === kind && r.id === id)); emit(); });
@@ -154,7 +154,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
   const picks = el('div', { class: 'ag-tools' }, [...people.map((m) => box('member', String(m.id), m.display_name || m.id)), ...teams.map((t) => box('team', String(t.id), `팀 «${t.name || t.key}»`))]) as HTMLElement;
   picks.hidden = isAll();
   mode.addEventListener('change', () => {
-    const apps0 = reqs.filter((r) => r.kind === 'app');
+    const apps0 = reqs.filter((r) => r.kind === 'app' || r.kind === 'external');
     reqs = mode.value === 'all' ? [{ kind: 'all' }, ...apps0] : apps0;
     picks.hidden = mode.value === 'all';
     if (mode.value !== 'all') for (const x of Array.from(picks.querySelectorAll('input'))) (x as HTMLInputElement).checked = false;
@@ -164,11 +164,17 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
     ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱 — 그 앱이 자기 로직(일정 · 받은 글)으로 이 에이전트를 부를 수 있어요'),
       el('div', { class: 'ag-tools' }, apps.map((a) => box('app', String(a.id), a.title || a.id))))
     : null;
-  return el('div', { class: 'ag-req' }, mode, el('small', { class: 'ag-mute' }, '책임자는 늘 요청할 수 있어요.'), picks, appBox);
+  //  바깥 사람(#5827 2단계) — 관리자가 슬랙 다리에서 «바깥 사람 요청» 경로를 켰을 때만 쓰인다(두 열쇠). id 가 없는 칸이라 box 의 id 비교 대신 kind 로 본다.
+  const ext = el('input', { type: 'checkbox', 'aria-label': '바깥 사람' }) as HTMLInputElement;
+  ext.checked = reqs.some((r) => r.kind === 'external');
+  ext.addEventListener('change', () => { reqs = ext.checked ? [...reqs, { kind: 'external' }] : reqs.filter((r) => r.kind !== 'external'); emit(); });
+  const extBox = el('div', {}, el('label', { class: 'ag-tool' }, ext, el('span', {}, el('strong', {}, '바깥 사람(라이블리 구성원이 아닌 사람)'),
+    el('small', {}, '관리자가 슬랙 다리에서 «바깥 사람 요청» 을 켠 곳에서만 받아요. 회사 자료가 바깥으로 나갈 수 있어요.'))));
+  return el('div', { class: 'ag-req' }, mode, el('small', { class: 'ag-mute' }, '책임자는 늘 요청할 수 있어요.'), picks, appBox, extBox);
 }
 
 /** 노출 경고 칸 — 요청 관계가 바뀌면 다시 센다(0.4초 뒤). 책임자 · 관리자만 본다(서버가 막는다 — 막히면 칸을 감춘다). */
-function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (reqs: Requester[] | null) => void } {
+function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (reqs: Requester[] | null, writes?: SpecLike['writes'] | null) => void } {
   const node = el('div', { class: 'ag-exp', 'aria-live': 'polite' }) as HTMLElement;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let seq = 0;
@@ -178,13 +184,15 @@ function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (re
     node.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
     replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', {}, l))]);
   };
-  const recount = (reqs: Requester[] | null): void => {
+  //  요청 관계 · 쓰기 범위(#5827 2단계 — 그 채널의 사람이 에이전트의 글을 받는다)를 저장 전 값으로 센다. 주지 않은 것은 저장된 값.
+  const recount = (reqs: Requester[] | null, writes?: SpecLike['writes'] | null): void => {
     if (!agentKey) { replaceKids(node, []); return; }
     if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
       const my = ++seq;
       try {
-        const qs = reqs ? `?requesters=${encodeURIComponent(JSON.stringify(reqs))}` : '';
+        const q = [reqs ? `requesters=${encodeURIComponent(JSON.stringify(reqs))}` : '', writes ? `writes=${encodeURIComponent(JSON.stringify(writes))}` : ''].filter(Boolean);
+        const qs = q.length ? `?${q.join('&')}` : '';
         const r = await api(`/api/ui/record/agents/${encodeURIComponent(agentKey)}/exposure` + qs);
         if (my !== seq) return;
         if (!r?.ready) { draw(null, '에이전트 신원이 아직 없어요 — 처음 일할 때 생기고, 그때부터 셀 수 있어요.'); return; }
@@ -603,7 +611,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   // 요청할 수 있는 사람 · 노출 경고
   const exp = exposureBox(a.key);
   const runnable = ((apps?.apps ?? []) as J[]).filter((x) => x.id !== 'agent-record' && (x.manifest?.permissions?.ai_runs === true || (x.manifest?.permissions?.tools ?? []).includes('app_ai_run')));
-  const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, runnable, (next) => { now.requesters = next; dirty(); exp.recount(next); });
+  const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, runnable, (next) => { now.requesters = next; dirty(); exp.recount(next, now.writes ?? null); });
   exp.recount(null);
 
   // 리듬
@@ -646,7 +654,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
         : '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 넓히는 것은 책임자가 판정해요. 쓸 수 있는지는 아래 «권한» 이 정해요.'),
       choices.length || extra.length ? el('div', {}, toolFind, toolBox) : empty('고를 수 있는 도구가 없어요.')),
     identityTile(o, teams, redraw),
-    outsideTile(o, now, dirty),
+    outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
       list,
       (now.routines ?? []).length ? null : el('p', { class: 'ag-mute' }, '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),

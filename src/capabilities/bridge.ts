@@ -37,7 +37,7 @@ import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { itemsPool } from "../db/client.js";
 import { normalizeAgentRoutes, type AgentRoute } from "../org/bridge/agent-plan.js";
-import { agentRoutesOf, removeAgentRoutes, setAgentRoutes } from "../org/bridge/agent.js";
+import { agentRoutesOf, closeOpenReplies, removeAgentRoutes, setAgentRoutes } from "../org/bridge/agent.js";
 
 // ── 보기 ────────────────────────────────────────────────────────────────────────────────────
 /** 보낸 쪽에 등록할 웹훅 주소(값 자리는 비운 꼴) — 공개 주소를 모르면 null. */
@@ -191,9 +191,15 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
         throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 에 리듬 '${r.routine}' 이(가) 없습니다`);
       }
       if (a.stage === "paused" || a.stage === "retired") warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 그 글은 거른다`);
-      if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 구성원이 아닌 사람 · 봇의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다(에이전트 설정의 노출 경고를 보세요)`);
+      if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 구성원이 아닌 사람의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다. 그 에이전트의 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 실제로 받습니다(에이전트 설정의 노출 경고를 보세요)`);
+      if (r.match.from_bot && !r.match.bots?.length) warnings.push(`에이전트 경로 ${r.seq} — 봇 글 경로에 bots 를 비워 두면 그 채널의 어느 봇 · 워크플로 글이든 신호가 됩니다 — 리마인더 · 워크플로의 bot id 를 적으세요`);
+      if (r.match.on === "message" && !r.match.text_has && !r.match.from_bot) warnings.push(`에이전트 경로 ${r.seq} — 말(text_has) 없이 글 경로를 두면 ${r.match.places?.length ? "그 채널의" : "봇이 든 모든 채널의"} 글마다 실행이 납니다(하루 상한이 있습니다)`);
+      if (r.match.on !== "dm" && !r.match.places?.length) warnings.push(`에이전트 경로 ${r.seq} — 채널(places)을 고르지 않아 봇이 든 어느 채널에서나 불립니다`);
     }
     agentRoutes = n.routes;
+    //  경로 표가 아직 없는 롤 창이면 다리를 저장하기 전에 멈춘다 — 다리 칸만 바뀌고 경로가 빠진 채 남지 않게(격리 리뷰 2단계 R1 F14).
+    try { await itemsPool.query(`SELECT 1 FROM org_bridge_agent_route LIMIT 0`); }
+    catch (e) { if (["42P01", "42703"].includes((e as { code?: string })?.code ?? "")) throw new HttpError(503, "에이전트 경로 표가 아직 없습니다(배포 중) — 잠시 뒤 다시 저장해 주세요"); throw e; }
   }
 
   const app = await getApp(b.app_id);
@@ -245,6 +251,11 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
 
   const row = await store.upsertBridge(b, user.userId);
   if (agentRoutes) await setAgentRoutes(row.id, agentRoutes.map((r) => ({ agent: r.agent_key, match: r.match, routine: r.routine, external: r.external, enabled: r.enabled })), user.userId);
+  //  껐으면 아직 보내지 않은 에이전트 답을 닫는다 — 다시 켰을 때 묵은 답이 늦게 올라가지 않게(격리 리뷰 2단계 R1 F12).
+  if (!row.enabled) {
+    const closed = await closeOpenReplies(row.id, "다리를 꺼서 보내지 않았습니다").catch(() => 0);
+    if (closed) warnings.push(`다리를 꺼서 아직 보내지 않은 에이전트 답 ${closed}개를 닫았습니다`);
+  }
   //  곧바로 맞춘다 — 저장한 다리가 다음 정비(30초)를 기다리지 않고 붙는다. 실패해도 저장은 그대로(다음 정비가 다시 맞춘다).
   await reconcileBridges(undefined, { fresh: true }).catch((e) => { warnings.push(`곧바로 맞추지 못했습니다(다음 정비가 다시 합니다): ${shortError(e)}`); });
   if (b.transport === "webhook" && !(await gatewayUrl().catch(() => null))) warnings.push("게이트웨이 공개 주소가 정해지지 않아 webhook_url 을 만들 수 없습니다 — 관리 ▸ 게이트웨이 주소를 설정하세요(웹훅은 공개 입구가 있는 배포에서만 받는다)");
@@ -261,6 +272,7 @@ async function removeBridgeById(rawId: unknown, onlyTransport?: BridgeRow["trans
   }
   if (!(await store.removeBridge(id))) throw new HttpError(404, `다리 없음: ${id}`);
   await removeAgentRoutes(id).catch(() => { /* 경로 표가 아직 없으면(롤 창) 지울 것도 없다 */ });
+  await closeOpenReplies(id, "다리를 지워서 보내지 않았습니다").catch(() => 0);
   await reconcileBridges(undefined, { fresh: true }).catch(() => { /* 다음 정비가 내린다 */ });
   return { removed: true, id };
 }
@@ -517,9 +529,10 @@ const bridgePost: Capability = {
     const token = await readSecretOf(row.bot_token_ref);
     if (!token) throw new HttpError(409, `다리 '${bridge}' 의 봇 토큰 칸이 비었다`);
     const { slackCall, slackOk, slackError, liveSlackApi } = await import("../org/bridge/slack/api.js");
-    const { splitReply } = await import("../org/bridge/agent-plan.js");
+    const { splitReply, quietBroadcasts } = await import("../org/bridge/agent-plan.js");
     let ts: string | null = null;
-    for (const chunk of splitReply(text)) {
+    //  채널 전체 알림은 끈다 — 에이전트의 글은 인용 자료에 휘둘릴 수 있다(격리 리뷰 2단계 R1 F5).
+    for (const chunk of splitReply(quietBroadcasts(text))) {
       const res = await slackCall(token, "chat.postMessage", { channel, ...(input.thread_ts ? { thread_ts: input.thread_ts } : {}), text: chunk, unfurl_links: false }, { json: true }, liveSlackApi());
       const ok = slackOk(res);
       await store.logBridgeCall({ bridge_id: bridge, app_id: `agent:${a.key}`, member: user.userId, job_id: null, method: "chat.postMessage", channel, ts: input.thread_ts ?? null, ok, error: ok ? null : slackError(res) }).catch(() => {});
@@ -533,7 +546,7 @@ const bridgePost: Capability = {
 const bridgePlaces: Capability = {
   name: "bridge_places",
   title: "다리의 채널 목록",
-  description: "슬랙 다리의 봇이 들어 있는 채널(id · 이름 · 비공개) — 에이전트의 쓰기 범위를 고를 때 화면이 쓴다. 관리자 · 그 에이전트의 책임자만(agent 를 준다).",
+  description: "슬랙 다리의 봇이 들어 있는 채널(id · 이름 · 비공개) — 에이전트의 쓰기 범위를 고를 때 화면이 쓴다. 관리자는 모든 채널, 그 에이전트의 책임자는 공개 채널만 본다(agent 를 준다 · 비공개 채널에 쓰게 하는 것은 관리자가 정한다).",
   scope: "memory",
   input: { bridge: z.string().max(40).optional().describe("다리 id"), agent: z.string().max(40).optional().describe("쓰기 범위를 고르는 에이전트 key(책임자 확인)") },
   expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/org/bridge/places"], parse: (req) => ({ bridge: req.query?.bridge, agent: req.query?.agent }) }] },
@@ -554,12 +567,13 @@ const bridgePlaces: Capability = {
       const res = await slackCall(token, "users.conversations", { types: "public_channel,private_channel", exclude_archived: true, limit: 200, ...(cursor ? { cursor } : {}) }, { json: false }, liveSlackApi());
       if (!slackOk(res)) throw new HttpError(502, `슬랙이 채널 목록을 주지 않았다: ${slackError(res)}`);
       for (const c of (Array.isArray(res.body?.channels) ? res.body!.channels : []) as Array<Record<string, unknown>>) {
-        if (typeof c.id === "string") places.push({ id: c.id, name: String(c.name ?? c.id), private: c.is_private === true });
+        //  비공개 채널은 관리자만 본다 — 책임자가 자기가 없는 비공개 채널의 이름을 보거나 회사 봇으로 쓰게 하지 않는다(격리 리뷰 2단계 R1 F9).
+        if (typeof c.id === "string" && (admin || c.is_private !== true)) places.push({ id: c.id, name: String(c.name ?? c.id), private: c.is_private === true });
       }
       cursor = String((res.body?.response_metadata as { next_cursor?: string } | undefined)?.next_cursor ?? "");
       if (!cursor) break;
     }
-    return { bridge: row.id, places: places.sort((x, y) => x.name.localeCompare(y.name)) };
+    return { bridge: row.id, places: places.sort((x, y) => x.name.localeCompare(y.name)), ...(admin ? {} : { note: "비공개 채널은 관리자가 고릅니다" }) };
   },
 };
 

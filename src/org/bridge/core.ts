@@ -71,10 +71,15 @@ export interface BridgeTransportHooks<M = unknown> {
    *  이 갈고리가 없는 받는 코드(웹훅)는 에이전트 경로를 보지 않는다 — 답을 보낼 자리가 없다.
    */
   agentPlace?(r: Receiver, item: WorkItem<M>): import("./agent-plan.js").AgentPlace | null;
-  /** #5827 2단계 — 스레드의 앞 글(오래된 것부터 «- 이름: 글» 줄). 못 읽으면 빈 목록. */
-  threadContext?(r: Receiver, item: WorkItem<M>, place: import("./agent-plan.js").AgentPlace): Promise<string[]>;
-  /** #5827 2단계 — 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 실패하면 던진다. */
-  postReply?(r: Receiver, channel: string, threadTs: string | null, text: string): Promise<void>;
+  /**
+   * #5827 2단계 — 스레드의 앞 글(오래된 것부터 · 최근 것을 남긴다). 쓴 사람의 종류(구성원 · 이 에이전트 · 다른 에이전트 · 바깥 사람 · 봇)를 붙인다.
+   *  agentKey — 이 다리로 보낸 답 글이 어느 에이전트의 것인지 가른다. 못 읽으면 빈 목록.
+   */
+  threadContext?(r: Receiver, item: WorkItem<M>, place: import("./agent-plan.js").AgentPlace, agentKey: string): Promise<import("./agent-plan.js").ThreadLine[]>;
+  /** #5827 2단계 — 그 자리가 비공개 채널 · DM 인가(모르면 true — 닫힌 쪽). */
+  placePrivate?(r: Receiver, place: import("./agent-plan.js").AgentPlace): Promise<boolean>;
+  /** #5827 2단계 — 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 보낸 글의 ts 를 돌려준다. 실패하면 던진다. */
+  postReply?(r: Receiver, channel: string, threadTs: string | null, text: string): Promise<string | null>;
 }
 
 export interface Receiver {

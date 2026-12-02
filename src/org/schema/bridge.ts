@@ -99,7 +99,10 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_route_agent_idx ON org_bridge_agent_route(agent_key);`);
   //  #5827 2단계 — 다리가 에이전트에게 넘긴 실행과 답할 자리. 실행이 끝나면 받는 쪽이 replied_at 을 조건부로 잡고(한 번만) 그 스레드에 답을 보낸다.
-  //   30일이 지나면 지운다(정비 pruneBridgeRecords).
+  //   보내다 슬랙이 잠깐 막으면(속도 · 5xx · 시간 초과) 보낸 조각 수(sent_chunks)를 적고 잡기를 풀어 next_try_at 뒤에 이어 보낸다(attempts 다섯 번까지).
+  //   reply_ts 는 보낸 답 글의 ts — 스레드를 다시 읽을 때 어느 에이전트의 답인지 가른다. sender · route_seq 는 상한(사람마다 · 경로마다)을 센다.
+  //   private — 비공개 채널 · DM 에서 온 실행(책임자에게 원문을 보이지 않는다 · 열린 기록에 옮기지 않는다).
+  //   정비(pruneBridgeRecords)가 30일 지난 행을 지운다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_bridge_agent_run(
       run_id BIGINT PRIMARY KEY,
@@ -109,10 +112,20 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
       channel TEXT NOT NULL,
       thread_ts TEXT,
       external BOOLEAN NOT NULL DEFAULT false,
+      signal BOOLEAN NOT NULL DEFAULT false,
+      private BOOLEAN NOT NULL DEFAULT false,
+      sender TEXT,
+      route_seq INT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       replied_at TIMESTAMPTZ,
-      reply_error TEXT
+      reply_error TEXT,
+      reply_ts TEXT[] NOT NULL DEFAULT '{}',
+      sent_chunks INT NOT NULL DEFAULT 0,
+      attempts INT NOT NULL DEFAULT 0,
+      next_try_at TIMESTAMPTZ
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_open_idx ON org_bridge_agent_run(bridge_id) WHERE replied_at IS NULL;`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_thread_idx ON org_bridge_agent_run(bridge_id, channel, thread_ts);`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_sender_idx ON org_bridge_agent_run(bridge_id, sender, created_at);`);
 }
