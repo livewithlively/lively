@@ -522,7 +522,9 @@ const bridgePost: Capability = {
     text: z.string().max(12000).optional().describe("보낼 글(슬랙 mrkdwn · 3,500자가 넘으면 나눠 보낸다)"),
     thread_ts: z.string().max(40).optional().describe("스레드에 달 때 그 꼭대기 글의 ts"),
   },
-  expose: { mcp: true, rest: false },
+  //  REST 도 둔다 — MCP 만 있는 쓰기는 읽기 전용 세션의 판정(쓰기 · 막음)과 «MCP 만 = 읽기» 불변식이 어긋난다. 핸들러가 에이전트 작업 토큰만 받는다.
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/bridge/post"],
+    parse: (req) => { const b = (req.body ?? {}) as Record<string, unknown>; return { bridge: b.bridge, channel: b.channel, text: b.text, thread_ts: b.thread_ts }; } }] },
   handler: async (input: { bridge?: string; channel?: string; text?: string; thread_ts?: string }, user: LivelyUser) => {
     const a = await callerAgent(user);
     const bridge = String(input.bridge ?? "").trim().toLowerCase(), channel = String(input.channel ?? "").trim(), text = String(input.text ?? "").trim();
@@ -530,7 +532,7 @@ const bridgePost: Capability = {
     const { mayWrite, normalizeWrites } = await import("../v6/record/agent-spec.js");
     if (!mayWrite(a.writes, bridge, channel)) {
       const allowed = Array.isArray(a.writes) ? normalizeWrites(a.writes).writes.map((w) => `${w.bridge}: ${w.places.join(", ")}`).join(" / ") : "";
-      throw new HttpError(403, `에이전트 '${a.key}' 는 다리 '${bridge}' 의 채널 ${channel} 에 쓸 수 없다 — 쓸 수 있는 곳: ${allowed || "없음"}(책임자가 에이전트 설정 «바깥 앱» 에서 정한다)`);
+      throw new HttpError(403, `에이전트 '${a.key}' 는 다리 '${bridge}' 의 채널 ${channel} 에 쓸 수 없다 — 쓸 수 있는 곳: ${allowed || "없음"}(에이전트 설정 «바깥 앱» 에서 고르면 관리자가 판정한다)`);
     }
     const row = await store.getBridge(bridge);
     if (!row || row.transport !== "slack_socket" || !row.enabled || !row.bot_token_ref) throw new HttpError(409, `다리 '${bridge}' 가 없거나 꺼졌거나 슬랙 다리가 아니다`);

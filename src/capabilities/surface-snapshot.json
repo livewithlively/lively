@@ -4859,7 +4859,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": true,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/org/bridge/post"
+  ],
   "input_hash": "165c2700a6245e4d"
  },
  {

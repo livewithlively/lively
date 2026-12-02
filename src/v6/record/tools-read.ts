@@ -751,7 +751,7 @@ export function registerReads(def: Def): void {
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
       identity: memberId ? await identitySummary(memberId) : null,
-      //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(책임자가 판정) · 고를 수 있는 슬랙 다리.
+      //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(관리자가 판정) · 고를 수 있는 슬랙 다리.
       writes: Array.isArray(a.writes) ? a.writes : [],
       routes: await (await import('../../org/bridge/agent.js')).routesOfAgent(String(a.key)),
       bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })) };
