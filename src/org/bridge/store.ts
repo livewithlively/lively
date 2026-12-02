@@ -25,9 +25,13 @@ type OptionalCol = (typeof OPTIONAL_COLS)[number];
 const FULL_COLS = `${BASE_COLS}, ${OPTIONAL_COLS.join(", ")}`;
 const undefinedColumn = (e: unknown): boolean => (e as { code?: string })?.code === "42703";
 let colCache: { at: number; cols: ReadonlySet<OptionalCol> } | null = null;
+let colProbes = 0;
+/** 시험 전용 — 있는 칸을 information_schema 에 물은 횟수(롤 창 동안 요청마다 묻지 않는지 잰다). */
+export const bridgeColumnProbesForTest = (): number => colProbes;
 /** 지금 표에 있는 뒤 칸들 — «칸 없음» 오류 뒤에만 묻는다(평소에는 FULL_COLS 한 번이면 된다). */
 async function presentOptionalCols(): Promise<ReadonlySet<OptionalCol>> {
   if (colCache && Date.now() - colCache.at < 30_000) return colCache.cols;
+  colProbes++;
   const r = await itemsPool.query<{ column_name: string }>(
     `SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 AND column_name = ANY($2::text[])`,
     [T_BRIDGE, [...OPTIONAL_COLS]]);

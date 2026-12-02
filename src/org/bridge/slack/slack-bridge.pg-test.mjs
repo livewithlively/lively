@@ -718,6 +718,12 @@ try {
       chk("RW7 칸이 없을 때 웹훅 다리 저장은 503 · 행이 생기지 않는다", w?.status === 503 && !(await q(`SELECT 1 FROM org_slack_bridge WHERE id='rollhook'`)).length, String(w?.status) + " " + String(w?.message));
       const sl = await errOf(store.upsertBridge(rollIn({ note: "칸 없이" }), "boss").then((row) => { throw { row }; }));
       chk("RW8 칸이 없을 때 슬랙 다리 저장은 된다", sl?.row?.note === "칸 없이" && sl.row.transport === "slack_socket", String(sl?.message ?? JSON.stringify(sl?.row)));
+      //  RW9 롤 창 동안 읽을 때마다 information_schema 를 묻지 않는다(30초 기억 — 격리 리뷰: 공개 웹훅 입구의 다리 읽기가 요청마다 질의 둘을 더 하지 않게).
+      const p0 = store.bridgeColumnProbesForTest();
+      for (let i = 0; i < 5; i++) await store.listBridges();
+      for (let i = 0; i < 3; i++) await store.getBridge("roll");
+      const probes = store.bridgeColumnProbesForTest() - p0;
+      chk("RW9 칸이 없는 동안 여덟 번 읽어도 있는 칸은 많아야 한 번 묻는다", probes <= 1, String(probes));
     } finally {
       await dbc.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS transport TEXT NOT NULL DEFAULT 'slack_socket'`);
       await dbc.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}'::jsonb`);
