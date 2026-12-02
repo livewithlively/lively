@@ -64,6 +64,8 @@ export const hooksCapabilities: Capability[] = [
         const violations = lockedFieldViolations(id, input);
         if (violations.length) throw new HttpError(409, seedHookLockMessage(id, violations));
       }
+      //  #5827 4단계 — 시드 훅은 주인 에이전트를 받지 않는다(주면 모든 구성원에게서 그 훅이 빠진다). 저장하기 전에 막는다.
+      if (input.agent_key && isSeedHook(id)) throw new HttpError(409, seedHookLockMessage(id, ["agent_key"]));
       // event 도 부분수정 보존(#970): 생략하면 기존 event 유지(store 위임). 신규 훅은 event 필수 — store 가 방어.
       //  단 제공되면 반드시 유효값이어야 한다(오타로 잘못된 event 를 저장하지 않게).
       const event = input.event === undefined ? undefined : str(input.event, "event", 40);
@@ -93,7 +95,6 @@ export const hooksCapabilities: Capability[] = [
       //  #5827 4단계 — 주인 에이전트(미전송 = 그대로 · null/빈 = 기본 에이전트). 주인이 있는 훅은 아직 머신에서 돌리지 않는다(기본 에이전트의 훅만).
       //   시드 훅은 주인을 받지 않는다 — 주면 모든 구성원에게서 그 훅이 빠진다.
       if (input.agent_key !== undefined) {
-        if (isSeedHook(id) && input.agent_key) throw new HttpError(409, seedHookLockMessage(id, ["agent_key"]));
         const owner = await setAssetOwner("org_hook", id, input.agent_key);
         return { hook: { ...hook, agent_key: owner } };
       }

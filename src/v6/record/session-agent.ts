@@ -41,10 +41,10 @@ export async function liveSessionCount(agentKey: string): Promise<number> {
   catch (e) { if (missing(e)) return 0; throw e; }
 }
 
-/** 지식의 주인 에이전트를 적는다 — 새로 만든 지식(판 1)에만, 비어 있을 때만. 칸이 아직 없으면(롤 창) 건너뛴다. */
+/** 지식의 주인 에이전트를 적는다 — 비어 있을 때만(덮어쓰지 않는다). «새로 만든 지식에만» 은 부르는 쪽(지식 저장)이 판 1 로 가른다. 칸이 아직 없으면(롤 창) 건너뛴다. */
 export async function stampOwnerAgent(name: string, agentKey: string): Promise<boolean> {
   try {
-    return ((await itemsPool.query(`UPDATE knowledge SET owner_agent = $2 WHERE name = $1 AND owner_agent IS NULL AND COALESCE(version, 1) = 1`, [name, agentKey])).rowCount ?? 0) > 0;
+    return ((await itemsPool.query(`UPDATE knowledge SET owner_agent = $2 WHERE name = $1 AND owner_agent IS NULL`, [name, agentKey])).rowCount ?? 0) > 0;
   } catch (e) { if (missing(e)) return false; throw e; }
 }
 

@@ -1734,7 +1734,7 @@
   "rest": [
    "POST /api/ui/org/hook"
   ],
-  "input_hash": "b8110143524f95c6"
+  "input_hash": "fcffc49540074a7b"
  },
  {
   "name": "org_hook_remove",
@@ -1874,7 +1874,7 @@
   "rest": [
    "POST /api/ui/org/harness-asset"
   ],
-  "input_hash": "1e92e1fd4276d336"
+  "input_hash": "6918310f3c19671b"
  },
  {
   "name": "org_harness_asset_remove",
@@ -6515,6 +6515,36 @@
    "POST /api/ui/org/agent-record"
   ],
   "input_hash": "0ff11b0c2d67585c"
+ },
+ {
+  "name": "session_agent_attach",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/session-agent/attach"
+  ],
+  "input_hash": "dd30793593058e56"
+ },
+ {
+  "name": "session_agent_detach",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/session-agent/detach"
+  ],
+  "input_hash": "e22cf53677fee8d7"
+ },
+ {
+  "name": "session_agent",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/session-agent"
+  ],
+  "input_hash": "e22cf53677fee8d7"
  },
  {
   "name": "agent_run_now",
