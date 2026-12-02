@@ -40,6 +40,10 @@ interface World {
   minted: number[];
   /** 작업 토큰 굽기에 넘어간 도구 상한(부를 때마다 · 작업 번호와 함께) — 판이 뜰 때 작업 행의 목록이 상한으로 가는지 본다(도구 허용 목록 T19). */
   mintCeilings: Array<{ id: number; toolCeiling: readonly string[] | null }>;
+  /** #5806 작업 토큰 굽기에 넘어간 권한 상한(부를 때마다 · 작업 번호와 함께). */
+  mintScopeCeilings: Array<{ id: number; scopeCeiling: readonly string[] | null }>;
+  /** #5806 보낸 주체의 상한(callerCeiling 가짜 — 사람 id → 상한). 없으면 null. */
+  callerCeilings: Map<string, string[]>;
   revoked: string[];
   later: Array<{ fn: () => Promise<unknown>; ms: number }>;
   setNow(ms: number): void;
@@ -249,7 +253,7 @@ function world(): World {
     },
   };
   Object.assign(w, {
-    rows, launched: [], killed: [], minted: [], mintCeilings: [], revoked: [], later: [], failLaunch: false, killError: false, revokeError: false,
+    rows, launched: [], killed: [], minted: [], mintCeilings: [], mintScopeCeilings: [], callerCeilings: new Map<string, string[]>(), revoked: [], later: [], failLaunch: false, killError: false, revokeError: false,
     mintError: null, onMint: null, beforeFinish: null, beforeFailBoot: null, policyRowError: false, claims: 0, claimSeats: [], inserted: [], sharedSeats: new Set<string>(), listening: 0, bootRace: false, available: true,
     policy: { ...DEFAULT_AGENT_JOB_POLICY }, usable: new Set<string>(), inactive: new Set<string>(), projects: new Set<string>(), prunedWith: [],
     transcripts: new Map(), prunedTranscriptsWith: [],
@@ -274,6 +278,7 @@ function world(): World {
     mintMcpToken: async (job, opts) => {
       w.minted.push(job.id);
       w.mintCeilings.push({ id: job.id, toolCeiling: opts.toolCeiling });
+      w.mintScopeCeilings.push({ id: job.id, scopeCeiling: opts.scopeCeiling });
       w.onMint?.(job.id);
       if (w.mintError) throw new HttpError(403, w.mintError);
       return { token: `tok-${job.id}`, tokenHash: tokHash(job.id) };
@@ -288,6 +293,10 @@ function world(): World {
     jobToolAllowlist: async () => null,   // 작업 행의 도구 허용 목록(필수 의존성) — 기본은 종전 작업(목록 없음). 필요한 시험이 덮어 쓴다.
     jobDeniedTools: async () => [],   // #5827 그 앱의 에이전트에게 금지된 결정 유형의 도구(필수 의존성) — 기본은 에이전트가 아닌 앱(없음). 필요한 시험이 덮어 쓴다.
     jobEffort: async () => null,   // 작업 행의 생각 깊이(필수 의존성) — 기본은 종전 작업(하네스 기본). 필요한 시험이 덮어 쓴다.
+    //  #5806 작업 행의 권한 상한(필수 의존성) — 가짜 저장소에 넣은 입력(inserted)의 scopeCeiling 을 그대로 돌려준다(작업 번호 = 넣은 차례).
+    jobScopeCeiling: async (job) => { const c = w.inserted[job.id - 1]?.scopeCeiling; return c == null ? null : [...c]; },
+    //  #5806 보낸 주체의 상한(필수 의존성) — 기본은 좁지 않은 주체(null). 필요한 시험이 callerCeilings 에 넣는다.
+    callerCeiling: async (u) => w.callerCeilings.get(u.userId) ?? null,
     hex8: () => (++hex).toString(16).padStart(8, "0"),
     now: () => now,
   };
@@ -1850,8 +1859,10 @@ await t("T21·T17 토큰 굽기의 상한 인자 · 작업 행의 목록 읽기(
   needsDeps({ ...w.deps, jobToolAllowlist: undefined });
   //  부르지 않는 함수 — 타입 검사만 본다.
   const typeOnly = (d: AgentJobDeps, row: AgentJobRow): void => {
+    void d.mintMcpToken(row, { toolCeiling: null, scopeCeiling: null });
+    void d.mintMcpToken(row, { toolCeiling: ["store_sql"], scopeCeiling: ["memory"] });
+    // @ts-expect-error #5806 권한 상한 칸이 빠졌다
     void d.mintMcpToken(row, { toolCeiling: null });
-    void d.mintMcpToken(row, { toolCeiling: ["store_sql"] });
     // @ts-expect-error 상한 인자가 빠졌다
     void d.mintMcpToken(row);
     // @ts-expect-error 상한 칸이 빠졌다
@@ -2104,6 +2115,59 @@ await t("D5 금지 도구 읽기(jobDeniedTools)는 필수 의존성 — 빠지�
   needsDeps(w.deps);
   // @ts-expect-error 금지 도구 읽기가 빠졌다
   needsDeps({ ...w.deps, jobDeniedTools: undefined });
+});
+
+// ── #5806 작업은 보낸 주체의 권한을 넘지 않는다 — 접수 때 보낸 주체의 상한을 작업 행에 적고, 판이 뜰 때 그 상한으로 토큰을 굽는다 ──
+//  엣지: S1 좁지 않은 주체(상한 null) → 행에 상한 없음 · S2 좁힌 주체 → 행에 그 상한 · S3 판이 뜰 때 행의 상한이 굽기로 간다(없으면 null)
+//        S4 행의 상한을 못 읽으면(던짐) 그 작업은 돌지 않는다(구성원 전체로 띄우지 않는다) · S5 두 의존성은 필수(타입 검사)
+await t("S1 좁지 않은 주체가 보낸 작업 — 행에 상한이 없다", async () => {
+  const w = world();
+  w.usable.add("alice:memo");
+  await submitAgentJob({ prompt: "일" }, appUser("alice", "memo"), w.deps, UI);
+  assert.equal(w.inserted.length, 1, "넣었다(관측 장치)");
+  assert.equal(w.inserted[0].scopeCeiling ?? null, null);
+});
+
+await t("S2 좁힌 주체가 보낸 작업 — 행에 그 주체의 상한이 실린다", async () => {
+  const w = world();
+  w.usable.add("alice:memo");
+  w.callerCeilings.set("alice", ["db:crm", "memory"]);
+  await submitAgentJob({ prompt: "일" }, appUser("alice", "memo"), w.deps, UI);
+  assert.deepEqual(w.inserted[0].scopeCeiling, ["db:crm", "memory"]);
+  //  다른 사람의 상한은 섞이지 않는다
+  w.usable.add("bob:memo");
+  await submitAgentJob({ prompt: "일" }, appUser("bob", "memo"), w.deps, UI);
+  assert.equal(w.inserted[1].scopeCeiling ?? null, null);
+});
+
+await t("S3 판이 뜰 때 행의 상한이 토큰 굽기로 간다 — 상한 있는 작업 · 없는 작업", async () => {
+  const w = world();
+  w.callerCeilings.set("alice", ["memory"]);
+  const a = await startedJob(w, "alice");
+  await onBoot(a.id, a.boot, w.deps);
+  const b = await startedJob(w, "bob");
+  await onBoot(b.id, b.boot, w.deps);
+  assert.deepEqual(w.mintScopeCeilings, [{ id: a.id, scopeCeiling: ["memory"] }, { id: b.id, scopeCeiling: null }]);
+  assert.equal(w.rows.get(a.id)!.status, "running");
+});
+
+await t("S4 행의 상한을 못 읽으면 그 작업은 돌지 않는다 — 실패 · 410 · 토큰을 굽지 않는다", async () => {
+  const w = world();
+  const { id, boot } = await startedJob(w);
+  w.deps.jobScopeCeiling = async () => { throw new Error("작업 행의 권한 상한 칸을 읽지 못했습니다(가짜)"); };
+  await assert.rejects(onBoot(id, boot, w.deps), httpErr(410));
+  assert.equal(w.rows.get(id)!.status, "failed");
+  assert.deepEqual(w.minted, [], "상한을 모른 채 굽지 않는다");
+});
+
+await t("S5 상한 의존성 둘은 필수 — 빠지면 타입 검사가 잡는다", () => {
+  const w = world();
+  const needsDeps = (_: AgentJobDeps): void => undefined;
+  needsDeps(w.deps);
+  // @ts-expect-error 행의 권한 상한 읽기가 빠졌다
+  needsDeps({ ...w.deps, jobScopeCeiling: undefined });
+  // @ts-expect-error 보낸 주체의 상한이 빠졌다
+  needsDeps({ ...w.deps, callerCeiling: undefined });
 });
 
 console.log(`# ${pass} pass`);

@@ -657,6 +657,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript BYTEA`);
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_conv TEXT`);
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_bytes INT`);
+  //  #5806 작업의 권한 상한 — 좁힌 토큰으로 시작한 작업만 적는다(agent-jobs/store.ts SCOPE_CEILING_COL · 롤 창에 COLS 밖).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS scope_ceiling TEXT[]`);
   //  감시가 보는 것 — 열린 작업과, 끝났는데 아직 걷지 않은 작업만.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_job_open_idx ON org_agent_job(id) WHERE status IN ('queued','starting','running') OR reaped = false`);
   //  내 작업 · 그 앱의 작업 목록(최근 것부터).

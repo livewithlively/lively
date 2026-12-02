@@ -129,7 +129,16 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     jobEffort: async (job) => (await import("./store.js")).agentJobEffort(job.id),
     onJobEnded: async (job) => { const ai = await import("../ai-runs/live.js"); await (await import("../ai-runs/service.js")).onJobEnded(job, await ai.liveAiRunDeps()); },
     listeningSince: () => LISTENING_SINCE,
-    mintMcpToken: async (job, { toolCeiling }) => {
+    //  #5806 작업의 권한 상한 — 작업 행에 실려 있다(좁힌 주체가 보낸 작업만). 판이 뜰 때 작업 토큰을 이 범위로 굽는다.
+    jobScopeCeiling: async (job) => (await import("./store.js")).agentJobScopeCeiling(job.id),
+    //  #5806 보낸 주체의 상한 — 구성원의 지금 권한(팀이 준 것까지 비춘 값)보다 좁으면 그 범위.
+    callerCeiling: async (user) => {
+      const [{ getMember }, { jobCeilingOf }, { effectiveScopes }] = await Promise.all([
+        import("../org/store/members.js"), import("../auth/job-ceiling.js"), import("../auth/permissions.js")]);
+      const m = await getMember(user.userId);
+      return m ? jobCeilingOf(user, effectiveScopes(m)) : null;
+    },
+    mintMcpToken: async (job, { toolCeiling, scopeCeiling }) => {
       const ttlSec = job.timeout_sec + MCP_TOKEN_SLACK_SEC;
       //  #5081 공용 시트 작업은 보낸 사람의 이름으로 굽는다(plan.jobIdentityMember) — 시트 계정 이름이면 물은 사람이 시트의 권한을 빌린다.
       const shared = await sharedSeatJob(job);
@@ -142,7 +151,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
         const { mintAppToken } = await import("../apps/principal.js");
         //   #4891 — 홈 없는 작업 · #5081 공용 시트 작업 · #1639 앱 서버의 본인 구독 작업은 앱 서버 급 주체(plan.jobAppTokenOpts) — 사람 이름의 세션 · 파일 · 계정 길을 열지 않는다.
         //   도구 상한(ai.tools)이 있으면 토큰에 싣는다 — 앱 동의와 둘 다 통과해야 부를 수 있다(principal.appToolAllowed).
-        const t = await mintAppToken(who, job.app_id, "agent-job", { ...jobAppTokenOpts(job, ttlSec, shared || appServerOwn), toolCeiling });
+        const t = await mintAppToken(who, job.app_id, "agent-job", { ...jobAppTokenOpts(job, ttlSec, shared || appServerOwn), toolCeiling, scopeCeiling });
         return { token: t.token, tokenHash: t.tokenHash };
       }
       //  도구 상한은 앱 작업에만 뜻이 있다(앱 동의 판정을 타는 토큰) — 앱 아닌 작업에 실려 있으면 굽지 않는다(상한 없이 띄우지 않게).
@@ -153,10 +162,11 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const m = await getMember(who);
       if (!m || m.state !== "active") return null;
       const { mintToken } = await import("../org/store/tokens.js");
-      const t = await mintToken({
-        userId: m.id, memberId: m.id, scopes: Array.isArray(m.scopes) ? m.scopes : [], followMemberScopes: true,
-        label: `agent-job:${job.id}`, expiresInSec: ttlSec,
-      }, "agent-job", "agent-job");
+      //  #5806 — 좁힌 주체가 보낸 작업이면 그 범위로 굽고 구성원을 따르지 않는다(유효 권한 = 그 범위 ∩ 구성원의 지금 권한).
+      const t = await mintToken(scopeCeiling
+        ? { userId: m.id, memberId: m.id, scopes: [...scopeCeiling], label: `agent-job:${job.id}`, expiresInSec: ttlSec }
+        : { userId: m.id, memberId: m.id, scopes: Array.isArray(m.scopes) ? m.scopes : [], followMemberScopes: true, label: `agent-job:${job.id}`, expiresInSec: ttlSec },
+      "agent-job", "agent-job");
       return { token: t.token, tokenHash: t.tokenHash };
     },
     revokeToken: async (hash) => {

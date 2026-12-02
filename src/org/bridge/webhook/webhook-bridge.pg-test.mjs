@@ -152,6 +152,8 @@ try {
     await q(`UPDATE org_slack_bridge SET enabled=false WHERE id='sl'`);
     chk("H1 · H2 · H3 · H13 없는 · 꺼진 · 슬랙 다리 · 꼴이 틀린 id 는 똑같이 404(어느 id 가 있는지 알려 주지 않는다)",
       [h1, h2, h3, h13].every((x) => x.status === 404 && x.body?.error === "not found"), J([h1, h2, h3, h13].map((x) => x.status)));
+    //  H13 의 맞는 배달(202 queued)은 작업을 뒤에서 넣는다 — 그 작업이 들어간 뒤에 센다(안 그러면 그 작업이 H4 사이에 들어와 «작업 없음» 이 거짓 실패한다).
+    await settle("ct", 1);
     const before = (await jobs()).length;
     const h4 = await ct(ctMsg(), CT_TOKEN + "x");
     const h4b = await post("ct", ctMsg());

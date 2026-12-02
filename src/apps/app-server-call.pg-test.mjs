@@ -665,6 +665,37 @@ try {
   chk("BG10b 넓은 토큰(앨리스)이면 물려받은 상한도 넓다 — 동의 범위(memory · items) 그대로(상한이 권한을 더 깎지 않는다)",
     !ra10.isError && J([...(meOf(ca10)?.scopes ?? [])].sort()) === J(["items", "memory"]), J({ ca10: meOf(ca10) }));
 
+  // ── PC #5806 사람이 좁힌 주체(골라 구운 토큰)로 직접 시작한 작업 — 작업 행에 그 범위가 상한으로 적히고, 돌기 신원이 그 밖으로 넓어지지 않는다 ──
+  //  출처는 «사람» 그대로(도구 작업이 아니다). 좁지 않은 주체(구성원 그대로)는 상한을 싣지 않는다(종전대로 사람 ∩ 동의).
+  const narrow = { ...P("alice"), scopes: ["memory"] };
+  const pc1 = await startAppJob({ app_id: "wiki", route: "/api/tools/ask", body: { q: "좁힌 사람" }, wait: 10 }, narrow, {}, jobDeps).catch((e) => ({ err: String(e?.message ?? e) }));
+  const pcRow1 = (await jobRows()).at(-1);
+  chk("PC1 ★ 좁힌 주체가 직접 시작한 작업 — 상한(memory)이 적히고 · 돌기 신원도 memory 까지만 · 출처는 사람",
+    pc1?.status === "done" && pc1?.result?.json?.me?.body?.userId === "alice" && J(pc1?.result?.json?.me?.body?.scopes) === J(["memory"])
+      && J(pcRow1?.scope_ceiling) === J(["memory"]) && pcRow1?.source === "person",
+    J({ pc1: pc1?.err ?? { s: pc1?.status, me: pc1?.result?.json?.me?.body?.scopes }, row: pcRow1 }));
+  const pc2 = await startAppJob({ app_id: "wiki", route: "/api/tools/ask", body: { q: "넓은 사람" }, wait: 10 }, P("alice"), {}, jobDeps).catch((e) => ({ err: String(e?.message ?? e) }));
+  const pcRow2 = (await jobRows()).at(-1);
+  chk("PC2 구성원 그대로인 주체 — 상한을 싣지 않는다 · 돌기 신원은 종전대로 사람 ∩ 동의(memory · items)",
+    pc2?.status === "done" && J([...(pc2?.result?.json?.me?.body?.scopes ?? [])].sort()) === J(["items", "memory"]) && pcRow2?.scope_ceiling == null && pcRow2?.source === "person",
+    J({ pc2: pc2?.err ?? { s: pc2?.status, me: pc2?.result?.json?.me?.body?.scopes }, row: pcRow2 }));
+
+  //  PC3 · PC4 — 그 작업 안에서 앱이 시작한 작업(/api/tools/spawn — 받은 돌기 신원으로 자식 작업)도 상한을 잇는다(출처는 «작업 안»).
+  const pcRowOf = async (id) => (await itemsPool.query(`SELECT source, scope_ceiling, parent_id FROM org_app_job WHERE id=$1`, [id])).rows[0];
+  const pc3 = await startAppJob({ app_id: "wiki", route: "/api/tools/spawn", body: {}, wait: 20 }, narrow, {}, jobDeps).catch((e) => ({ err: String(e?.message ?? e) }));
+  const child3 = pc3?.result?.json?.child?.body;
+  const childRow3 = child3?.id ? await pcRowOf(child3.id) : null;
+  chk("PC3 ★ 좁힌 주체가 시작한 작업 안에서 시작한 작업 — 상한(memory)을 물려받고 · 돌기 신원도 memory 까지만 · 출처는 작업 안 · 부모가 적힌다",
+    pc3?.status === "done" && child3?.status === "done" && J(child3?.result?.json?.me?.body?.scopes) === J(["memory"])
+      && J(childRow3?.scope_ceiling) === J(["memory"]) && childRow3?.source === "app-job" && Number(childRow3?.parent_id) === Number(pc3?.id),
+    J({ pc3: pc3?.err ?? pc3?.status, child: child3?.status ?? child3, me: child3?.result?.json?.me?.body?.scopes, row: childRow3 }));
+  const pc4 = await startAppJob({ app_id: "wiki", route: "/api/tools/spawn", body: {}, wait: 20 }, P("alice"), {}, jobDeps).catch((e) => ({ err: String(e?.message ?? e) }));
+  const child4 = pc4?.result?.json?.child?.body;
+  const childRow4 = child4?.id ? await pcRowOf(child4.id) : null;
+  chk("PC4 구성원 그대로인 주체가 시작한 작업 안의 작업 — 상한 없음 · 종전대로 사람 ∩ 동의",
+    pc4?.status === "done" && child4?.status === "done" && J([...(child4?.result?.json?.me?.body?.scopes ?? [])].sort()) === J(["items", "memory"]) && childRow4?.scope_ceiling == null,
+    J({ pc4: pc4?.err ?? pc4?.status, child: child4?.status ?? child4, me: child4?.result?.json?.me?.body?.scopes, row: childRow4 }));
+
   //  롤 창 — 매니지드 롤은 새 게이트웨이가 마이그레이션보다 몇 분 먼저 받는다(2026-10-20 사고). scope_ceiling 칸이 아직 없을 때: 보통 작업의
   //   접수 · claim · 돌기 신원 · 결과는 그대로 돌고(칸 묶음 LIGHT · VIEW 밖), 상한이 필요한 도구 작업만 접수가 실패해 행을 남기지 않는다(닫힘). 끝나면 같은 DDL 로 되돌린다.
   const openJobs = async () => Number((await itemsPool.query(`SELECT count(*)::int AS n FROM org_app_job WHERE status IN ('queued','dispatched','running')`)).rows[0].n);
