@@ -215,6 +215,7 @@ export function composeRunInstructions(o: ComposeInput): { text: string; feedbac
     "- 무엇을 하기로 정했으면 decision_record(예상과 근거를 적는다). 금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다.",
     "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise, 일하며 굳어진 방식은 principle_propose.",
     "- 자기 역할 · 손발 · 리듬을 바꾸고 싶으면 agent_define 으로 낸다 — 책임자가 판정한다.",
+    "- agent_brief 의 결정 · 변경안 중 steered_by 가 있는 것은 사람이 대화 세션에서 이 에이전트로 낸 것이다 — 잇거나 접거나 거두지 않는다.",
   ].join("\n"));
   //  피드백은 구성원 누구나 남긴다(에이전트는 팀원이다 — 사람과 함께 회고한다). 그래서 지시가 아니라 인용한 의견으로 싣는다:
   //   줄마다 «> » 를 붙여 제목(##) · 목록을 흉내 내 지시의 구획을 바꾸지 못하게 하고, 역할 · 손발 · 결정권 · 경계를 바꾸라는 말은

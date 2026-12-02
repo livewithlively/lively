@@ -202,7 +202,7 @@ function newAllowsNeed(scopes: readonly string[], n: Need | null): boolean {
 // 넓어지는 쌍마다 새로 열리는 기능 수 — 표를 고쳐 이 수가 바뀌면 «누구에게 무엇이 더 열리는가» 가 바뀐 것이다.
 const EXPECTED_WIDENED: Record<string, number> = {
   "context←memory": 39,   // context 의 맥락 34 + 수집 설정 조회 1(member_ai_connectors) + 팀 편집 4(«맥락» 고치기 — 팀이 권한 단위인 조직에서는 핸들러가 관리자만 받는다)
-  "memory←context": 194,  // memory 의 맥락 전부(#5827 동적 설정 — 피드백 · 회사 목표 · 지금 깨우기 셋 · 1단계 노출 경고 하나 · 2단계 바깥 앱 쓰기 · 채널 목록 둘이 더해졌다)
+  "memory←context": 197,  // memory 의 맥락 전부(#5827 동적 설정 — 피드백 · 회사 목표 · 지금 깨우기 셋 · 1단계 노출 경고 하나 · 2단계 바깥 앱 쓰기 · 채널 목록 둘 · 4단계 세션 에이전트 셋이 더해졌다)
   "context←code": 13,     // 레포 등록부 조회 4 + 위탁 · 에이전트 작업 9
   "code←context": 12,     // code 의 기능 전부(레포 판 읽기 5 + 프리뷰 · 브로커 7)
 };

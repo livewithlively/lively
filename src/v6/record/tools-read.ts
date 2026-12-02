@@ -7,7 +7,7 @@
 //  · *_get · *_find · record_resolve
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
-import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256,
+import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
 import { runsOfAgent, feedbackOf, routineStatusOf, readOr, agentToolChoices } from "./agent-run.js";
 import { agentChangeEffect, effectiveRequesters, normalizeRequesters, normalizeWrites, personMayRequest, type Requester, type WriteScope } from "./agent-spec.js";
@@ -98,7 +98,7 @@ async function decisionView(q: Q, c: RecordCtx, d: Row, { full = true }: { full?
     SELECT s.dimension, s.rating, s.judged_score::float8 AS judged_score, s.rationale_md, s.assessor_kind, s.assessor, s.review_id, (s.review_id IS NOT NULL AND r.status <> 'held') AS provisional
       FROM assessment s LEFT JOIN review r ON r.id = s.review_id WHERE s.target_kind = 'decision' AND s.target_id = $1 ORDER BY s.id`, [d.id]);
   const agent = d.agent_id ? await q.one(`SELECT key FROM agent WHERE id=$1`, [d.agent_id]) : null;
-  const out = { id: d.id, title: d.title, area: d.area, weight: d.weight, status: d.status, actor: agent ? `agent:${agent.key}` : d.actor_member, exploratory: d.exploratory,
+  const out = { id: d.id, title: d.title, area: d.area, weight: d.weight, status: d.status, actor: agent ? `agent:${agent.key}` : d.actor_member, steered_by: d.steered_by ?? null, exploratory: d.exploratory,
     tier: d.tier_used, right_id: d.right_id, approver: d.approver, overridden: d.overridden, override_reason_md: d.override_reason_md, decided: day(d.decided_at), result_due: day(d.result_due_at),
     created: day(d.created_at), release_id: d.release_id, goal_id: d.goal_id, chosen_md: d.chosen_md, predictions, beliefs, effects, assessments };
   if (!full) return out;
@@ -191,7 +191,7 @@ async function agentExposureOf(a: Row, o: { requesters?: Requester[]; writes?: W
 async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean } = {}): Promise<Row> {
   const agent = cr.agent_id ? await q.one(`SELECT key, name FROM agent WHERE id=$1`, [cr.agent_id]) : null;
   const p = cr.payload ?? {};
-  const base = { id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], status: cr.status, agent: agent?.key ?? null, agent_name: agent?.name ?? null, proposed_by: cr.proposed_by, proposed_via: cr.proposed_via,
+  const base = { id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], status: cr.status, agent: agent?.key ?? null, agent_name: agent?.name ?? null, proposed_by: cr.proposed_by, proposed_via: cr.proposed_via, steered_by: cr.steered_by ?? null,
     reason: cr.reason, judge: cr.status === 'proposed' ? await judgeOf(q, cr) : null, reviewed_by: cr.reviewed_by, decision_note: cr.decision_note, created: day(cr.created_at), reviewed: day(cr.reviewed_at),
     decision_id: cr.decision_id, review_id: cr.review_id };
   let effect = null, detail = null;
@@ -336,9 +336,11 @@ async function dueForAgent(q: Q, c: RecordCtx, agent: Row): Promise<Row[]> {
                                   AND NOT EXISTS (SELECT 1 FROM decision_prediction p LEFT JOIN decision_outcome o ON o.prediction_id=p.id WHERE p.decision_id=d.id AND p.kind <> 'none' AND o.id IS NULL)
                                   AND NOT EXISTS (SELECT 1 FROM belief_evidence e WHERE e.lineage_key = 'decision:' || d.id AND e.belief_id = v.belief_id)`, [agent.id]))
     add('effect_missing', `decision:${r.id}`, `결정 ${r.id} «${r.title}» 가 시험한 믿음(판 ${r.version_id} «${r.claim}»)에 결과가 무엇을 뜻하는지 적지 않았다`, `belief_evidence_add {belief_id, version_id:${r.version_id}, kind:'outcome', outcome_id, stance, body}`, null, r.belief_id);
-  for (const r of await q.all(`SELECT id, title, created_at FROM decision WHERE agent_id=$1 AND status='draft' AND created_at < $2::timestamptz - interval '3 days'`, [agent.id, now]))
+  //  #5827 4단계 — 사람이 대화에서 쓴 초안은 실행의 밀린 일이 아니다(실행은 그 초안을 잇지도 접지도 못한다 · 격리 리뷰 4단계 R2 N6) — 대화의 사람에게는 그 사람의 초안만.
+  for (const r of await q.all(`SELECT id, title, created_at FROM decision WHERE agent_id=$1 AND status='draft' AND created_at < $2::timestamptz - interval '3 days'
+                                  AND coalesce(to_jsonb(decision)->>'steered_by', '') = $3`, [agent.id, now, steeredBy(c) ?? '']))
     add('draft_stale', `decision:${r.id}`, `결정 ${r.id} «${r.title}» 가 초안으로 사흘 넘게 남아 있다`, `decision_record {id:${r.id}, state:'final'} 또는 decision_update {id:${r.id}, status:'cancelled', note}`, r.created_at);
-  for (const r of await q.all(`SELECT d.id, d.title, d.updated_at FROM decision d WHERE d.agent_id=$1 AND d.overridden
+  for (const r of await q.all(`SELECT d.id, d.title, d.updated_at FROM decision d WHERE d.agent_id=$1 AND d.overridden AND (to_jsonb(d)->>'steered_by') IS NULL
                                   AND NOT EXISTS (SELECT 1 FROM belief_candidate bc WHERE bc.origin = 'human_override' AND bc.origin_ref = 'decision:' || d.id)`, [agent.id]))
     add('override_unlearned', `decision:${r.id}`, `결정 ${r.id} «${r.title}» 을 사람이 받아들이지 않았는데, 그 이유가 믿음의 후보로 남지 않았다`, `belief_propose {origin:'human_override', origin_ref:'decision:${r.id}', …}`, r.updated_at);
   for (const r of await q.all(`SELECT oq.id, oq.question, oq.created_at FROM open_question oq WHERE oq.created_by=$1 AND oq.status='open'`, [`agent:${agent.key}`]))
@@ -385,7 +387,7 @@ async function dueForMember(q: Q, c: RecordCtx, member: string): Promise<Row[]> 
   const add = (kind: string, ref: string, text: string, since: unknown): number => out.push({ kind, ref, text, since: day(since) });
   for (const cr of await q.all(`SELECT * FROM change_request WHERE status='proposed' ORDER BY id`)) {
     const j = await judgeOf(q, cr);
-    if (j === member || (c.admin && member === c.member && j === 'role:admin')) add('to_judge', `change:${cr.id}`, `${KIND_LABEL[cr.kind]} — ${cr.proposed_by} 가 냈다`, cr.created_at);
+    if (j === member || (c.admin && member === c.member && j === 'role:admin')) add('to_judge', `change:${cr.id}`, `${KIND_LABEL[cr.kind]} — ${cr.proposed_by} 가 냈다${cr.steered_by ? `(${cr.steered_by} 님의 대화 세션에서)` : ''}`, cr.created_at);
   }
   for (const d of await q.all(`SELECT d.id, d.title, d.goal_id, d.updated_at FROM decision d JOIN decision_right r ON r.id=d.right_id
                                 WHERE d.tier_used='post_review' AND r.monitor=$1 AND d.status='measured'
@@ -526,12 +528,12 @@ export function registerReads(def: Def): void {
     const open: Row[] = [];
     for (const d of await q.all(`SELECT d.* FROM decision d WHERE d.agent_id=$1 AND d.status IN ('draft','proposed','decided','executing','awaiting_result') AND ${goalVis(c, 'd', 2)} ORDER BY d.id`, [agent.id, c.member])) {
       const v = await decisionView(q, c, d, { full: false });
-      open.push({ id: v.id, title: v.title, status: v.status, area: v.area, tier: v.tier, result_due: v.result_due, predictions: v.predictions.map((p: V) => ({ id: p.id, kind: p.kind, metric: p.metric, low: p.low, high: p.high, signal_md: p.signal_md, due: p.due, has_outcome: !!p.outcome })) });
+      open.push({ id: v.id, title: v.title, status: v.status, area: v.area, tier: v.tier, result_due: v.result_due, ...(v.steered_by ? { steered_by: v.steered_by } : {}), predictions: v.predictions.map((p: V) => ({ id: p.id, kind: p.kind, metric: p.metric, low: p.low, high: p.high, signal_md: p.signal_md, due: p.due, has_outcome: !!p.outcome })) });
     }
     const overrides = await q.all(`SELECT d.id AS decision_id, d.title, d.override_reason_md, d.approver FROM decision d WHERE d.agent_id=$1 AND d.overridden AND ${goalVis(c, 'd', 2)} ORDER BY d.id DESC LIMIT 5`, [agent.id, c.member]);
     const waiting: Row[] = [];
     for (const cr of await q.all(`SELECT * FROM change_request WHERE proposed_by=$1 AND status='proposed' ORDER BY id`, [`agent:${agent.key}`]))
-      waiting.push({ change_request_id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], judge: await judgeOf(q, cr), since: day(cr.created_at) });
+      waiting.push({ change_request_id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], judge: await judgeOf(q, cr), since: day(cr.created_at), ...(cr.steered_by ? { steered_by: cr.steered_by } : {}) });
     const due = await dueForAgent(q, c, agent);
     // 다음 실행이 이어받을 것 — 끝난 결정의 결과와 돌아본 글, 마지막 검토의 요약. 열린 결정에서 빠진 뒤에도 여기서 읽힌다
     const recent: Row[] = [];
@@ -729,7 +731,8 @@ export function registerReads(def: Def): void {
         narrowed: x.kind === 'right_change' && payload?.before ? RANK[payload.tier] < RANK[payload.before.tier] : undefined }));
     const stages = (await q.all(`SELECT cr.payload, cr.reviewed_by, cr.reviewed_at, cr.reason FROM change_request cr WHERE cr.kind='agent_change' AND cr.agent_id=$1 AND cr.status='applied' ORDER BY cr.id`, [a.id]))
       .filter((x: V) => x.payload?.patch?.stage || x.payload?.create).map((x: V) => ({ at: day(x.reviewed_at), from: x.payload?.before?.stage ?? null, to: x.payload?.patch?.stage ?? x.payload?.create?.stage, by: x.reviewed_by, reason: x.reason }));
-    const dn = decisions.filter((d) => !['cancelled'].includes(d.status));
+    //  #5827 4단계 — 사람이 대화에서 낸 결정은 에이전트의 실적이 아니다(격리 리뷰 4단계 R2 N7) — 목록에는 남고(steered_by) 요약에서는 뺀다.
+    const dn = decisions.filter((d) => !['cancelled'].includes(d.status) && !d.steered_by);
     const summary = {
       decisions: dn.length, by_tier: Object.fromEntries(['sole', 'post_review', 'pre_approval'].map((t) => [t, dn.filter((d) => d.tier === t).length])),
       exploratory: dn.filter((d) => d.exploratory).length, overridden_by_human: dn.filter((d) => d.overridden).length,
@@ -754,7 +757,9 @@ export function registerReads(def: Def): void {
       //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(관리자가 판정) · 고를 수 있는 슬랙 다리.
       writes: Array.isArray(a.writes) ? a.writes : [],
       routes: await (await import('../../org/bridge/agent.js')).routesOfAgent(String(a.key)),
-      bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })) };
+      bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })),
+      //  #5827 4단계 — 지금 이 에이전트가 붙은 대화 세션 수(«대화에서 쓰기» 타일).
+      sessions: await (await import('./session-agent.js')).liveSessionCount(String(a.key)) };
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));

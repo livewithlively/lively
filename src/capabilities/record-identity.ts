@@ -176,6 +176,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const sessionId = claimed && member && (await deps.sessionAllowed(claimed, member)) ? claimed : null;
   let agent: string | null = null;
   let agentJobId: number | null = null;
+  let steeredBy: string | null = null;
   const own = surface === "mcp" ? await agentMemberJob(user) : null;
   if (own) {
     //  #5827 1단계 — 에이전트 구성원의 작업 토큰. 그 에이전트가 신원이다(입력 agent 로 다른 에이전트를 고르지 못한다).
@@ -208,16 +209,29 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
         if (agent) agentJobId = jobId;
       }
     } else if (sessionId) {
+      //  #5827 4단계 — 이 구성원이 이 세션에 붙인 에이전트가 있으면 그 에이전트다(세션 = 에이전트). 붙일 때 본 요청 관계를 지금도 본다 —
+      //   그 사이 관계가 좁혀졌거나 에이전트가 멈췄으면 그 에이전트로 적지 않는다(사람의 기록으로 적힌다).
+      const { sessionAgentOf, sessionAgentUsable } = await import("../v6/record/session-agent.js");
+      const attached = await sessionAgentOf(sessionId, member);
+      const asked = typeof opts.askedAgent === "string" && opts.askedAgent ? opts.askedAgent : null;
+      if (attached && member && (await sessionAgentUsable(attached, member))) {
+        //  다른 에이전트를 가리키면(그 에이전트 읽기 · 그 에이전트에게 피드백 · 그 에이전트의 결정권 제안) 이 세션의 에이전트로 적지 않고 사람으로 부른다
+        //   (격리 리뷰 4단계 R1 F12 — 전에는 «적지 못한다» 로 읽기까지 막았다).
+        if (!asked || asked === attached) agent = attached;
+      } else {
       //  그 세션에 «이 구성원이» 붙인 앱만 본다 — 남이 붙여 둔 앱의 에이전트로 불리지 않게.
       const apps = (await itemsPool.query(`SELECT app_id FROM org_session_app WHERE session_id = $1 AND member_id = $2 AND detached_at IS NULL`, [sessionId, member])).rows as Array<{ app_id: string }>;
       agent = pickAgent(await agentKeysOfApps(apps.map((a) => a.app_id)), opts.askedAgent, "이 세션");
+      }
+      //  사람이 대화에서 에이전트로 일한다 — 기록은 그 에이전트의 이름으로 적히지만 결정권(바로 확정 · 판정)은 쓰지 않는다(격리 리뷰 4단계 R1 F1).
+      if (agent) steeredBy = member;
     }
   }
   //  자료 공개범위를 거를지는 코어의 판정을 그대로 쓴다(공개범위 축이 꺼졌거나 긴급 열람 중이면 거르지 않는다). 구성원이 없는 호출은 거른다(닫힌 쪽).
   const srcAll = member ? (await resolveSourceViewer(member)) === null : false;
   return {
     surface, member, admin: isAdmin(user), agent,
-    session_id: sessionId, agent_job_id: agentJobId, src_all: srcAll,
+    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy, src_all: srcAll,
     session_reads: opts.withSessionReads && !user.appId ? await sessionReadsOf(sessionId, member) : [],
   };
 }

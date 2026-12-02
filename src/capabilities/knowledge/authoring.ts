@@ -647,6 +647,32 @@ const knowledgeSetLifecycleInput = {
     .describe("lifecycle='superseded' 일 때 이 지식을 대체하는 후속 지식의 name(지금 active 여야 한다). superseded 로 바꿀 때 필수 — 이미 superseded 이고 후속이 있으면 생략 시 유지, 다른 이름을 주면 교체. 다른 lifecycle 에는 보내지 않는다(그 전환이 후속을 비운다)."),
 };
 type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecycleInput>>;
+//  #5827 4단계 — 새로 만든 지식의 주인 에이전트(주입 대상만 가른다 — 권한 · 공개범위는 그대로). 에이전트의 작업 토큰이 만들었거나, 에이전트를 붙인 세션에서
+//   만들었으면 그 에이전트를 주인으로 적는다(판 1 · 비어 있을 때만 — 고칠 때는 그대로). 적지 못해도 저장의 결과는 그대로다.
+{
+  const save = knowledgeSave.handler;
+  knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    const out = await save(input, user, ctx) as Record<string, unknown>;
+    try {
+      const k = (out?.knowledge ?? out) as { name?: unknown; version?: unknown } | undefined;
+      const name = typeof k?.name === "string" ? k.name : null;
+      if (name && Number(k?.version ?? 1) === 1) {
+        const [{ agentOfMember }, { sessionAgentOf, sessionAgentUsable, stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
+        let owner: string | null = null;
+        if (!user.appId && user.toolCeiling != null) owner = (await agentOfMember(user.userId))?.key ?? null;
+        else if (!user.appId && ctx?.session) {
+          //  붙여 둔 에이전트로 지금도 일할 수 있을 때만(기능 꺼짐 · 멈춤 · 물러남 · 요청 관계 밖이면 사람의 지식 — 기록 신원과 같은 판정 · 격리 리뷰 4단계 R1 F8).
+          const k = await sessionAgentOf(String(ctx.session), user.userId);
+          owner = k && (await sessionAgentUsable(k, user.userId)) ? k : null;
+        }
+        //  주인을 찍었으면 응답에 싣는다 — 세션의 AI 가 «이 지식은 그 에이전트의 기억이 됐다» 를 알게(격리 리뷰 4단계 R2 N1).
+        if (owner && (await stampOwnerAgent(name, owner)) && out && typeof out === "object") out.owner_agent = owner;
+      }
+    } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
+    return out;
+  };
+}
+
 export const knowledgeSetLifecycle: Capability = {
   name: "knowledge_set_lifecycle",
   title: "지식 lifecycle",

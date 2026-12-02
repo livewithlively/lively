@@ -107,6 +107,9 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS knowledge_lifecycle_idx ON knowledge(lifecycle);
     CREATE INDEX IF NOT EXISTS knowledge_parent_idx ON knowledge(parent_name);
   `);
+  //  #5827 4단계 — 지식의 주인 에이전트(주입 대상만 가른다 — 읽기 · 쓰기 권한 · 공개범위는 바꾸지 않는다). 에이전트의 작업 · 에이전트를 붙인 세션이
+  //   새로 만든 지식에 적는다. 그 에이전트가 붙은 세션 · 그 에이전트의 실행에 «내 기억» 으로 실린다.
+  await pool.query(`ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS owner_agent TEXT;`);
   //  body_updated_at 백필은 위 블록과 떼어 둔다 — 한 번에 보내는 여러 문장은 한 트랜잭션이라, 같이 두면 ALTER 의 배타 잠금을 쥔 채
   //   전 행 UPDATE 를 돈다. 트리거가 새 행·본문 변경을 채우므로 두 번째 부팅부터는 바꿀 행이 없다(WHERE 가 NULL 만 본다).
   await pool.query(`UPDATE knowledge SET body_updated_at = updated_at WHERE body_updated_at IS NULL`);

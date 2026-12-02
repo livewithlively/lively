@@ -564,6 +564,21 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_session_app_live_idx ON org_session_app(session_id) WHERE detached_at IS NULL;`);
 
+  //  #5827 4단계 — 대화 세션에 붙인 에이전트(세션 = 에이전트). 세션 · 사람마다 붙은 것 하나(새로 붙이면 앞의 것을 뗀다).
+  //   붙이면 그 세션의 기록 도구는 그 에이전트로 적고(도구 권한은 그 사람의 것), 붙일 때 그 에이전트의 지시 · 기억 · 자산이 세션에 실린다(capabilities/session-agent.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_session_agent(
+      id BIGSERIAL PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      agent_key TEXT NOT NULL,
+      attached_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      detached_at TIMESTAMPTZ
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_agent_live_idx ON org_session_agent(session_id, member_id) WHERE detached_at IS NULL;`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_agent_agent_idx ON org_session_agent(agent_key) WHERE detached_at IS NULL;`);
+
   //  #4785 — 앱 폴더 상한(GiB). NULL = 무제한(기본 — 상민님 2026-10-16). 관리자 · 앱 책임자가 앱마다 건다(app_folder_limit_set).
   //   실제로 거는 것은 CP 의 5분 쿼터 정비다(JuiceFS `/<워크스페이스>/apps/<앱>` — lvly-cloud appfolderquota.ts). 이 열은 «원하는 상한» 이고,
   //   지금 걸려 있는 값은 아래 사용량 행(limit_gb)이 말한다.

@@ -44,5 +44,10 @@ export async function setAgentRecordEnabled(enabled: boolean, actor?: string, so
     `INSERT INTO org_runtime_config(id, agent_record) VALUES(1, $1)
      ON CONFLICT (tenant_id, id) DO UPDATE SET agent_record = EXCLUDED.agent_record`, [enabled]);
   if (before !== enabled) await audit("org_runtime_config", "1", "update", { agent_record: before }, { agent_record: enabled }, actor, source, meta);
+  //  #5827 4단계 — 에이전트를 붙인 대화 세션에 다시 싣는다(꺼지면 «그 에이전트로 일하지 않는다» · 켜지면 그 에이전트의 글 · 격리 리뷰 4단계 R2 N3). 비치명.
+  if (before !== enabled) {
+    await itemsPool.query(`UPDATE execution_session SET desired_revision = desired_revision + 1
+                            WHERE id::text IN (SELECT session_id FROM org_session_agent WHERE detached_at IS NULL)`).catch(() => {});
+  }
   return { enabled, changed: before !== enabled };
 }
