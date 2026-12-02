@@ -44,11 +44,17 @@ const auditTeam = (entityKey: string, op: string, before: unknown, after: unknow
 export interface TeamListRow extends TeamRow { member_count: number }
 export async function listTeams(opts?: { includeArchived?: boolean }): Promise<TeamListRow[]> {
   const where = opts?.includeArchived ? "" : `WHERE state <> 'archived'`;
-  return q(itemsPool, `
+  const rows: TeamListRow[] = await q(itemsPool, `
     SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")}, ${KIND("t")},
-      (SELECT COUNT(*) FROM team_member tm WHERE tm.team_id=t.id
-          AND NOT EXISTS (SELECT 1 FROM org_member om WHERE om.id=tm.member_id AND om.kind='agent'))::int AS member_count
+      (SELECT COUNT(*) FROM team_member tm WHERE tm.team_id=t.id)::int AS member_count
     FROM team t ${where} ORDER BY t.sort, t.name NULLS LAST, t.key`);
+  //  #5827 1단계 — 팀 인원은 사람만: 에이전트에 이어진 구성원(«에이전트 구성원» 판정은 kind 가 아니라 agent.member_id 연결이다)을 뺀다(격리 리뷰 R4 F6).
+  //   기록 표가 없는 배포(42P01)에서는 뺄 것도 없다.
+  const agents = await q(itemsPool, `SELECT tm.team_id, count(*)::int AS n FROM team_member tm JOIN agent a ON to_jsonb(a)->>'member_id' = tm.member_id GROUP BY tm.team_id`)
+    .catch(() => []) as Array<{ team_id: number; n: number }>;
+  if (!agents.length) return rows;
+  const byTeam = new Map(agents.map((x) => [Number(x.team_id), Number(x.n)]));
+  return rows.map((r) => ({ ...r, member_count: Math.max(0, Number(r.member_count) - (byTeam.get(Number(r.id)) ?? 0)) }));
 }
 
 export async function getTeam(id: number): Promise<TeamDetail | undefined> {
