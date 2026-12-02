@@ -213,17 +213,20 @@ try {
     await settle("starve", 3);
     await cap("org_bridge_remove").handler({ id: "starve" }, boss, {});
 
-    //  H15 워크스페이스 상한 — 본문을 읽기 전 · DB 를 보기 전. 꼴이 틀린 id 는 세지 않는다(상한 표에도 DB 에도 닿지 않는다).
+    //  H15 워크스페이스 실패 상한 — 세는 것은 실패(없는 다리 404 · 검증 실패 401)뿐. 꼴이 틀린 id 는 세지 않고(DB 에 닿지 않는다) 진짜 트래픽도 세지 않는다.
+    //   실패가 상한에 닿으면 그 1분 동안 검증 전에 429(받아들인 위험 — transport.ts «상한» 머리말).
     setWebhookTenantRateForTest(3);
     try {
       const junk = [];
       for (let i = 0; i < 5; i++) junk.push((await post(`BAD!id${i}?token=x`, ctMsg())).status);
-      const counted = [(await post(`nope-a?token=x`, ctMsg())).status, (await post(`nope-b?token=x`, ctMsg())).status, (await ct(ctMsg({ id: "msg-h15" }))).status];
+      const real = [];
+      for (let i = 0; i < 4; i++) real.push((await ct(ctMsg({ id: `msg-h15-${i}` }))).status);
+      const fails = [(await post(`nope-a?token=x`, ctMsg())).status, (await ct(ctMsg(), CT_TOKEN + "x")).status, (await post(`nope-b?token=x`, ctMsg())).status];
       const over = await ct(ctMsg());
-      chk("H15 워크스페이스 분당 상한 — 꼴이 틀린 id 다섯은 404 · 세지 않음 · 그다음 셋(없는 다리 포함)을 센 뒤 넷째는 진짜 다리도 429",
-        junk.every((x) => x === 404) && counted[0] === 404 && counted[1] === 404 && counted[2] === 202 && over.status === 429, J({ junk, counted, over: over.status }));
+      chk("H15 워크스페이스 실패 상한 — 꼴이 틀린 id 다섯 · 진짜 넷은 세지 않음 · 실패 셋(404 · 401 · 404) 뒤에는 진짜 다리도 429",
+        junk.every((x) => x === 404) && real.every((x) => x === 202) && J(fails) === J([404, 401, 404]) && over.status === 429, J({ junk, real, fails, over: over.status }));
     } finally { setWebhookTenantRateForTest(null); }
-    await until(async () => !!(await outcomes("ct")).find((o) => o.event_key === "k:message:msg-h15")?.outcome, 4000, "H15 작업");   // 다음 시험의 작업 수가 섞이지 않게
+    await until(async () => (await outcomes("ct")).filter((o) => o.event_key.startsWith("k:message:msg-h15-") && o.outcome).length === 4, 4000, "H15 작업");   // 다음 시험의 작업 수가 섞이지 않게
 
     //  H16 앱 작업 본문 상한(기본 256KB)을 넘는 본문은 열쇠를 쥐기 전에 413 — 202 를 주고 작업 시작에서 조용히 잃지 않는다.
     const f0 = mgr.liveBridgeStatus("ct")?.failed ?? 0;

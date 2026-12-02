@@ -9,13 +9,16 @@
 //  전달은 최대 한 번이다 — 202 를 준 뒤 게이트웨이가 넘기던 중에 죽으면 그 이벤트는 다시 오지 않는다(슬랙 소켓 모드의 ack 와 같다).
 //
 // ── 상한(무인증 입구 — 격리 리뷰 막을 것 1) ────────────────────────────────────────────────────────────
-//  ① id 꼴이 아니면 곧바로 404(상한 표 · DB 를 건드리지 않는다). ② 워크스페이스마다 분당 상한(본문을 읽기 전 — 남이 무작위 id 로 두드려도 열쇠는
-//   워크스페이스 하나다). ③ 다리마다 분당 상한은 **검증을 통과한 요청만** 센다 — 검증 실패가 진짜 보낸 쪽의 몫을 깎으면, id 를 아는 누구나 그 보낸 쪽을
-//   429 로 막을 수 있다(채널톡은 100번 잇따라 실패하면 웹훅을 막는다). 상한 표는 열쇠마다 숫자 둘이고, 치우기는 30초에 한 번만 한다.
+//  ① id 꼴이 아니면 곧바로 404(상한 표 · DB 를 건드리지 않는다).
+//  ② 워크스페이스마다 분당 **실패**(없는 다리 404 · 검증 실패 401) 상한 — 세는 것은 실패뿐이고, 본문을 읽기 전에는 «이번 1분 실패가 상한에 닿았나» 만 본다.
+//   진짜 트래픽(검증 통과)은 이 몫을 쓰지 않는다(바쁜 다리가 여럿이어도 서로 막지 않는다). 남이 무작위 id · 틀린 토큰으로 몰아치면 상한에 닿은 뒤 그
+//   워크스페이스의 웹훅이 1분 동안 검증 전에 429 를 받는다 — **받아들인 위험**이다: 보낸 쪽 IP 는 앞단(매니지드 라우터 · 셀프호스트 프록시) 설정 없이
+//   믿을 수 없어 사람마다 가르지 못한다. 그 대신 이 입구의 DB · 금고 조회와 본문 읽기는 몰아쳐도 이 상한에 묶인다.
+//  ③ 다리마다 분당 상한은 **검증을 통과한 요청만** 센다 — 검증 실패가 진짜 보낸 쪽의 몫을 깎으면, id 를 아는 누구나 그 보낸 쪽을 429 로 막을 수 있다
+//   (채널톡은 100번 잇따라 실패하면 웹훅을 막는다). 상한 표는 열쇠마다 숫자 둘이고, 치우기는 30초에 한 번만 한다.
 import { currentTenant } from "../../tenant-context.js";
 import { logger } from "../../../log.js";
 import { appServerPolicy } from "../../../apps/app-server-store.js";
-import { encodeJobBody } from "../../../apps/app-jobs-plan.js";
 import * as store from "../store.js";
 import { BRIDGE_ID_RE, refLabel, shortError, WEBHOOK_BRIDGE_JOB_SOURCE, type BridgeRow } from "../plan.js";
 import {
@@ -40,26 +43,29 @@ export const webhookHooks: BridgeTransportHooks<WebhookMeta> = {
 
 /** 다리마다(워크스페이스 · 다리 id) 분당 받는 이벤트 상한 — 검증을 통과한 요청만 센다. 앱 작업 줄을 지킨다. */
 export const WEBHOOK_REQUESTS_PER_MIN = 600;
-/** 워크스페이스마다 분당 받는 요청 상한 — 검증 전 · 본문을 읽기 전(무인증 입구의 DB · 금고 조회 · 본문 읽기를 묶는다). */
-export const WEBHOOK_TENANT_REQUESTS_PER_MIN = 3000;
+/** 워크스페이스마다 분당 실패(404 · 401) 상한 — 닿으면 그 1분 동안 검증 전에 429(무인증 입구의 DB · 금고 조회 · 본문 읽기를 묶는다). */
+export const WEBHOOK_TENANT_FAILURES_PER_MIN = 3000;
 let perBridge = WEBHOOK_REQUESTS_PER_MIN;
-let perTenant = WEBHOOK_TENANT_REQUESTS_PER_MIN;
+let perTenant = WEBHOOK_TENANT_FAILURES_PER_MIN;
 /** 시험 전용 — 다리마다 분당 상한을 바꾼다(null 이면 되돌린다). */
 export function setWebhookRateForTest(n: number | null): void { perBridge = n ?? WEBHOOK_REQUESTS_PER_MIN; }
-/** 시험 전용 — 워크스페이스마다 분당 상한을 바꾼다(null 이면 되돌린다 · 세던 수도 비운다). */
-export function setWebhookTenantRateForTest(n: number | null): void { perTenant = n ?? WEBHOOK_TENANT_REQUESTS_PER_MIN; tenantCount.clear(); }
+/** 시험 전용 — 워크스페이스마다 분당 실패 상한을 바꾼다(null 이면 되돌린다 · 세던 수도 비운다). */
+export function setWebhookTenantRateForTest(n: number | null): void { perTenant = n ?? WEBHOOK_TENANT_FAILURES_PER_MIN; tenantFailures.clear(); }
 
 const onFull = (size: number): void => { logger.warn({ size }, "[bridge:webhook] 상한 표가 가득 차 비우고 다시 센다"); };
-const tenantCount = new MinuteCounter(10_000, onFull);
+const tenantFailures = new MinuteCounter(10_000, onFull);
 const bridgeCount = new MinuteCounter(10_000, onFull);
+const tenantKey = (): string => currentTenant()?.id ?? "";
+/** 실패 하나를 센다(없는 다리 · 검증 실패) — 워크스페이스 몫. */
+const countFailure = (now: number): void => { tenantFailures.take(tenantKey(), Number.MAX_SAFE_INTEGER, now); };
 
 /**
- * 입구의 첫 문(본문을 읽기 전) — id 꼴이 아니면 404, 워크스페이스 분당 상한을 넘으면 429. 통과하면 null.
+ * 입구의 첫 문(본문을 읽기 전) — id 꼴이 아니면 404, 이 워크스페이스의 이번 1분 실패가 상한에 닿았으면 429. 통과하면 null. 여기서는 세지 않는다.
  *  id 꼴을 먼저 본다 — 꼴이 틀린 id 는 상한 표에도 DB 에도 닿지 않는다.
  */
 export function admitWebhook(id: string, now: number): WebhookOut | null {
   if (!BRIDGE_ID_RE.test(id.trim())) return notFound();
-  if (!tenantCount.take(currentTenant()?.id ?? "", perTenant, now)) return { status: 429, body: { error: "요청이 너무 많습니다 — 잠시 뒤 다시 보내 주세요" } };
+  if (tenantFailures.over(tenantKey(), perTenant, now)) return { status: 429, body: { error: "요청이 너무 많습니다 — 잠시 뒤 다시 보내 주세요" } };
   return null;
 }
 
@@ -87,21 +93,23 @@ export interface WebhookOut { status: number; body: Record<string, unknown> }
 const notFound = (): WebhookOut => ({ status: 404, body: { error: "not found" } });
 const unauthorized = (): WebhookOut => ({ status: 401, body: { error: "검증에 실패했습니다" } });
 const unavailable = (): WebhookOut => ({ status: 503, body: { error: "일시적으로 받을 수 없습니다 — 다시 보내 주세요" } });
-/** 작업 본문의 크기를 가늠할 때 actor 자리에 넣는 값 — 구성원 id 의 가장 긴 꼴(64자)이라 실제 작업 본문보다 작게 재지 않는다. */
-const MEMBER_PLACEHOLDER = "m".repeat(64);
+/** 작업 본문의 크기를 가늠할 때 더하는 여유(바이트) — actor 의 구성원 id · 찾은 길은 열쇠를 쥔 뒤에 정해지므로 그 자리를 넉넉히 잡는다. */
+const JOB_BODY_SLACK = 512;
 
 /** 요청 하나를 받는다 — 답(상태 · 본문)을 돌려준다. 던지지 않는다(우리 쪽 오류는 503). */
 export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<WebhookOut> {
   const id = inp.id.trim();
-  if (!BRIDGE_ID_RE.test(id)) return notFound();
+  if (!BRIDGE_ID_RE.test(id)) { countFailure(deps.now()); return notFound(); }
   let row: BridgeRow | null;
   try {
     row = await store.getBridge(id);
   } catch (e) {
-    return { status: 503, body: { error: `일시적으로 받을 수 없습니다 — 다시 보내 주세요(${shortError(e).slice(0, 80)})` } };
+    //  DB 오류 글은 무인증 호출자에게 돌려주지 않는다 — 기록에만.
+    logger.warn({ bridge: id, err: shortError(e) }, "[bridge:webhook] 다리를 읽지 못했다 — 503");
+    return unavailable();
   }
-  //  없는 · 꺼진 · 웹훅이 아닌 다리는 똑같이 404 — 그중 무엇인지는 알려 주지 않는다.
-  if (!row || !row.enabled || row.transport !== "webhook" || !row.webhook) return notFound();
+  //  없는 · 꺼진 · 웹훅이 아닌 다리는 똑같이 404 — 그중 무엇인지는 알려 주지 않는다. 워크스페이스 실패 몫에 센다.
+  if (!row || !row.enabled || row.transport !== "webhook" || !row.webhook) { countFailure(deps.now()); return notFound(); }
   const r = receiverFor(row, deps);
   const verify = row.webhook.verify;
   let secret: string | null;
@@ -112,7 +120,7 @@ export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<Web
     return unavailable();
   }
   const v = verifyWebhook(verify, secret, { rawBody: inp.rawBody, headers: inp.headers, query: inp.query, nowSec: Math.floor(deps.now() / 1000) });
-  if (!v.ok) { rejected(r, v.reason); return unauthorized(); }
+  if (!v.ok) { rejected(r, v.reason); countFailure(deps.now()); return unauthorized(); }
   //  다리마다 분당 상한 — 검증을 통과한 요청만 센다(검증 실패는 진짜 보낸 쪽의 몫을 깎지 않는다).
   if (!bridgeCount.take(`${currentTenant()?.id ?? ""}|${row.id}`, perBridge, deps.now())) {
     setError(r, `분당 받는 이벤트 상한(${perBridge})을 넘어 429 를 돌려줬습니다(보낸 쪽이 다시 보낸다)`);
@@ -127,12 +135,13 @@ export async function acceptWebhook(inp: WebhookIn, deps: CoreDeps): Promise<Web
   //  앱 작업 본문 상한(app_server_limits job_body_kb · 기본 256KB)을 넘으면 열쇠를 쥐기 전에 413 — 202 를 주고 작업 시작에서 떨어지면 조용히 잃는다
   //   (격리 리뷰 — 입구 상한 1MB 와 작업 상한이 다르다).
   const safe = safeHeadersOf(inp.headers, verify);
-  const probe = webhookJobBody(verdict, row.id, { external_id: verdict.actor.external_id, type: verdict.actor.type, kind: verdict.actor.kind, member: MEMBER_PLACEHOLDER, via: "identity" },
+  const probe = webhookJobBody(verdict, row.id, { external_id: verdict.actor.external_id, type: verdict.actor.type, kind: verdict.actor.kind, member: "", via: "run_as" },
     new Date(deps.now()), { body, headers: safe });
-  const enc = encodeJobBody(probe, await appServerPolicy());
-  if ("error" in enc) {
-    failed(r, `받은 이벤트가 앱 작업 본문 상한을 넘어 413 을 돌려줬습니다: ${enc.error}`);
-    return { status: enc.status === 413 ? 413 : 400, body: { error: enc.status === 413 ? "본문이 이 다리가 넘길 수 있는 크기를 넘습니다" : "본문을 넘길 수 없습니다" } };
+  const policy = await appServerPolicy();
+  const bytes = Buffer.byteLength(JSON.stringify(probe), "utf8");
+  if (bytes + JOB_BODY_SLACK > policy.job_body_kb * 1024) {
+    failed(r, `받은 이벤트가 앱 작업 본문 상한(${policy.job_body_kb}KB)을 넘어 413 을 돌려줬습니다(${Math.ceil(bytes / 1024)}KB)`);
+    return { status: 413, body: { error: "본문이 이 다리가 넘길 수 있는 크기를 넘습니다" } };
   }
   //  줄에 자리가 없으면 열쇠를 쥐기 전에 503 — 쥔 뒤에 버리면 보낸 쪽의 재시도가 «같은 이벤트» 로 걸러져 잃는다.
   if (!queueHasRoom(r)) {

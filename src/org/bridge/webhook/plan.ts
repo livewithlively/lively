@@ -323,6 +323,11 @@ export class MinuteCounter {
     e.n++;
     return true;
   }
+  /** 세지 않고 이번 1분에 상한에 닿았나만 본다. */
+  over(key: string, limit: number, now: number): boolean {
+    const e = this.m.get(key);
+    return !!e && now - e.start < 60_000 && e.n >= limit;
+  }
   get size(): number { return this.m.size; }
   clear(): void { this.m.clear(); this.lastSweep = 0; }
 }

@@ -254,6 +254,12 @@ test("셈 — 1분 창 · 열쇠마다 따로 · 1분 지나면 다시 · 치우
   c3.take("p", 1, t0); c3.take("q", 1, t0);
   assert.equal(c3.take("r", 1, t0), true, "표가 차면 비우고 새로 센다(막지 않는다)");
   assert.equal(full, 1); assert.equal(c3.size, 1);
+  const c4 = new MinuteCounter();
+  assert.equal(c4.over("k", 2, t0), false, "센 적 없으면 상한에 닿지 않음");
+  c4.take("k", 99, t0); c4.take("k", 99, t0);
+  assert.equal(c4.over("k", 2, t0 + 1), true, "둘 셌으면 상한 2 에 닿음(over 는 세지 않는다)");
+  assert.equal(c4.over("k", 3, t0 + 1), false, "상한 3 에는 아직");
+  assert.equal(c4.over("k", 2, t0 + 60_000), false, "1분이 지나면 다시");
 });
 
 // ── S 칸 검사 ──────────────────────────────────────────────────────────────────────────────

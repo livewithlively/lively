@@ -307,10 +307,10 @@ try {
     chk("T8g 웹훅 분당 상한도 워크스페이스마다 — A 가 다 써도 같은 이름의 B 다리는 받는다", J(burstA) === J([202, 202, 202, 429]) && bAfter.status === 202, J({ burstA, b: bAfter.status }));
     setWebhookRateForTest(null);
     setWebhookTenantRateForTest(2);
-    const ta = [];
-    for (let i = 0; i < 3; i++) ta.push((await post("A", SEC[TA.id], { type: "issue", id: `ten-a-${i}` })).status);
+    const ta = [(await post("A", SEC[TB.id], { type: "issue", id: "ten-a-x" })).status, (await post("A", "wrong", { type: "issue", id: "ten-a-y" })).status,
+      (await post("A", SEC[TA.id], { type: "issue", id: "ten-a-0" })).status];
     const tb = (await post("B", SEC[TB.id], { type: "issue", id: "ten-b-0" })).status;
-    chk("T8h 워크스페이스 분당 상한도 워크스페이스마다 — A 가 다 써도 B 는 받는다", J(ta) === J([202, 202, 429]) && tb === 202, J({ ta, tb }));
+    chk("T8h 워크스페이스 실패 상한도 워크스페이스마다 — A 의 검증 실패 둘로 A 는 막혀도(429) B 는 받는다", J(ta) === J([401, 401, 429]) && tb === 202, J({ ta, tb }));
   } finally {
     setWebhookRateForTest(null);
     setWebhookTenantRateForTest(null);
