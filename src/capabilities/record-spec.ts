@@ -439,7 +439,7 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       writes: objs("바깥 앱에 쓰기 범위 — [{bridge, places:[슬랙 채널 id]}] · 에이전트가 bridge_post 로 글을 쓸 수 있는 다리 · 채널. 통째로 갈아 끼운다 · [] 면 어디에도 쓰지 못한다. 관리자가 판정한다(수집기의 채널 고르기와 같다). 손발에 bridge_post 가 있어야 쓴다"),
       instructions_md: str("일하는 방식 — 실행마다 지시에 실린다(12,000자까지)"),
       tools: strs("손발 — 실행이 쓸 라이블리 도구 이름(기록 도구는 늘 켜져 있어 적지 않는다 · 60개까지). [] 는 기록 도구만. 게이트웨이 도구 가운데 고르고, 앱 문맥이 있어야 도는 도구(store_* · app_notify 등) · 관리자 도구는 받지 않는다. 쓸 수 있는지는 에이전트 구성원의 권한(관리자가 정한다)이 정한다"),
-      routines: objs("리듬 — 정기 실행 [{key, title, cron, task_md, enabled?}] · cron 은 조직 시간대 벽시계 5칸(평일 9시 = '0 9 * * 1-5') · task_md 는 그때 할 일(4,000자까지) · 12개까지. 목록을 통째로 갈아 끼운다"),
+      routines: objs("리듬 — 정기 실행 [{key, title, cron, task_md, enabled?}] · cron 은 조직 시간대 벽시계 5칸(평일 9시 = '0 9 * * 1-5') · cron 을 빈 글('')로 두면 정해 둔 때 없이 바깥 앱 신호(다리의 에이전트 경로 routine) · 지금 깨우기로만 돈다 · task_md 는 그때 할 일(4,000자까지) · 12개까지. 목록을 통째로 갈아 끼운다"),
       reason: str("왜"),
       apply: bool("사람이 화면에서 바로 확정"),
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),

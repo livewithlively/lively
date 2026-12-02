@@ -4,6 +4,7 @@
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
+/** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
 export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean }
 
 export const ROUTINES_MAX = 12;
@@ -53,7 +54,7 @@ export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean)
     else if (out.some((x) => x.key === key)) errors.push(`${at}.key '${key}' 이(가) 겹친다`);
     if (!title) errors.push(`${at}.title 이 비었다(사람이 읽는 이름)`);
     else if (title.length > ROUTINE_TITLE_MAX) errors.push(`${at}.title 은 ${ROUTINE_TITLE_MAX}자까지다`);
-    if (!cron || !isCron(cron)) errors.push(`${at}.cron '${cron}' — 분 시 일 월 요일 다섯 칸(예: 평일 아침 9시는 '0 9 * * 1-5')`);
+    if (cron && !isCron(cron)) errors.push(`${at}.cron '${cron}' — 분 시 일 월 요일 다섯 칸(예: 평일 아침 9시는 '0 9 * * 1-5') · 빈 글이면 정해 둔 때 없이 바깥 앱 신호 · 지금 깨우기로만 돈다`);
     if (!task) errors.push(`${at}.task_md 가 비었다(그때 할 일)`);
     else if (task.length > ROUTINE_TASK_MAX) errors.push(`${at}.task_md 는 ${ROUTINE_TASK_MAX}자까지다(${task.length}자)`);
     if (r.enabled !== undefined && typeof r.enabled !== "boolean") errors.push(`${at}.enabled 는 true · false 다`);

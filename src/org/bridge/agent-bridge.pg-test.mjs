@@ -125,7 +125,7 @@ try {
   await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", "ab", { secret: BOT_TOK }, "pgt");
   const web = { surface: "web", member: OWNER, admin: true };
   const define = (o) => record.call("agent_define", web, { sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true, ...o });
-  await define({ key: "ab-main", name: "가온", requesters: [{ kind: "member", id: MATE }], routines: [{ key: "scrum", title: "스크럼", cron: "15 10 * * 1-5", task_md: "어제 한 일을 정리한다" }] });
+  await define({ key: "ab-main", name: "가온", requesters: [{ kind: "member", id: MATE }], routines: [{ key: "scrum", title: "스크럼", cron: "", task_md: "어제 한 일을 정리한다" }, { key: "daily", title: "아침", cron: "0 9 * * 1-5", task_md: "밀린 것을 본다" }] });
   await define({ key: "ab-ext", name: "바깥 창구" });
   const admin = { userId: OWNER, email: "", scopes: ["items", "context", "memory", "admin", "runtime"], projects: ["*"] };
   const cap = (n) => bridgeCapabilities.find((c) => c.name === n);
@@ -261,6 +261,8 @@ try {
   const runsS = await runRows();
   const lastS = runsS[runsS.length - 1];
   const rowS = runsS.length === runsS0 + 1 ? await tRun(lastS.id) : null;
+  const crons = (await sql(`SELECT id FROM org_cron WHERE id LIKE 'agent:ab-main:%' ORDER BY id`)).map((x) => x.id);
+  chk("S0 정해 둔 때 없는 리듬(cron 빈 글)은 정기 작업 행이 없다 · 정해 둔 리듬은 있다", crons.length === 1 && /daily/.test(crons[0]), crons);
   chk("S1 봇 글 신호 — 요청자 = 에이전트 구성원 · 리듬 scrum · 신호 표시 · 바깥 사람이 아니다",
     /^forwarded:agent:ab-main/.test(s1 ?? "") && runsS.length === runsS0 + 1 && lastS.requester === mainMember && lastS.job_name === "scrum" && /봇\(B0REMIND1\)/.test(lastS.prompt)
       && /신호/.test(lastS.label) && rowS?.signal === true && rowS?.external === false,

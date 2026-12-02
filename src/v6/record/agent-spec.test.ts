@@ -60,6 +60,12 @@ t("U1 리듬 — 꼴에 맞으면 받는다 · cron 의 겹빈칸은 하나로 �
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.routines.map((x) => [x.key, x.cron, x.enabled]), [["scrum", "0 9 * * 1-5", true], ["measure", "0 9 * * 1-5", false]]);
 });
+t("U1b 리듬 — cron 빈 글은 정해 둔 때 없는 리듬(바깥 앱 신호 · 지금 깨우기로만) · 틀린 cron 은 여전히 거절", () => {
+  const r = normalizeRoutines([R({ cron: "" }), R({ key: "measure", title: "측정", cron: "  " })], cron);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.routines.map((x) => [x.key, x.cron]), [["scrum", ""], ["measure", ""]]);
+  assert.ok(normalizeRoutines([R({ cron: "매일" })], cron).errors.some((e) => e.includes("routines[0].cron")));
+});
 t("U2 리듬 — 틀린 것은 전부 모아 돌려준다", () => {
   assert.equal(normalizeRoutines({}, cron).errors.length, 1);
   const r = normalizeRoutines([R({ key: "Scrum" }), R(), R(), R({ key: "b2", title: " " }), R({ key: "c3", cron: "x 9 * * *" }), R({ key: "d4", task_md: "" }), R({ key: "e5", enabled: "yes" }), 7], cron);

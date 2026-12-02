@@ -187,10 +187,12 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
       throw e;
     }
   };
-  const want = new Set(routines.map((r) => routineCronId(String(agent.key), r.key)));
+  //  정해 둔 때가 없는 리듬(cron 빈 글 — 바깥 앱 신호 · 지금 깨우기로만)은 정기 작업 행을 두지 않는다(있던 행은 지운다).
+  const scheduled = routines.filter((r) => typeof r.cron === "string" && r.cron.trim() !== "");
+  const want = new Set(scheduled.map((r) => routineCronId(String(agent.key), r.key)));
   let removed = 0;
   for (const row of existing) if (!want.has(row.id)) { await q.all(`DELETE FROM org_cron WHERE id = $1`, [row.id]); removed++; }
-  for (const r of routines) {
+  for (const r of scheduled) {
     const id = routineCronId(String(agent.key), r.key);
     const prev = existing.find((x) => x.id === id);
     const params = JSON.stringify({ agent_key: agent.key, routine: r.key });
