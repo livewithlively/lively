@@ -845,6 +845,8 @@ ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS defined_by text`,
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS member_id text`,
   `CREATE UNIQUE INDEX IF NOT EXISTS agent_member_uq ON agent (member_id) WHERE member_id IS NOT NULL`,
   `ALTER TABLE agent ADD COLUMN IF NOT EXISTS requesters jsonb`,
+  `-- #5827 2단계 — «바깥 앱에 쓰기» 손발(bridge_post)의 범위: [{bridge, places:[채널 id]}]. 책임자가 판정한다(손발과 같다). null · [] = 어디에도 쓰지 못한다.
+ALTER TABLE agent ADD COLUMN IF NOT EXISTS writes jsonb`,
   `-- 사람이 에이전트에게 남긴 말(방향 · 우선순위 · 잘한 점 · 고칠 점) — 다음 실행의 지시에 실리고, 실린 실행을 적는다(전달됨).
 --   검토(review)와 다르다: 검토는 열고 · 참여하고 · 확정하는 모임이고, 이것은 한 사람이 언제든 남기는 한마디다.
 CREATE TABLE IF NOT EXISTS agent_feedback (

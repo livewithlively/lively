@@ -118,7 +118,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
     agentRun: async (key, o) => {
       const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
-      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null });
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, external: o.external === true });
       return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null,
         feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
         //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).

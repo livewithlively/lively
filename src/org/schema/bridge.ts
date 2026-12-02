@@ -80,4 +80,39 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_slack_bridge_call_idx ON org_slack_bridge_call(bridge_id, id DESC);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_slack_bridge_call_at_idx ON org_slack_bridge_call(at);`);
+  //  #5827 2단계 — 다리의 에이전트 경로(n:m). 다리 판정을 지난 글을 앞에서부터 맞춰 처음 맞는 경로의 에이전트에게 넘긴다(org/bridge/agent-plan.ts).
+  //   맞는 경로가 없으면 종전대로 다리의 앱 대상. external = 구성원으로 맞추지 못한 사람 · 봇의 글도 받는다(기본 꺼짐).
+  //   경로는 관리자가 다리 설정(org_bridge_set agent_routes)에서 통째로 갈아 끼운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_bridge_agent_route(
+      bridge_id TEXT NOT NULL,
+      seq INT NOT NULL,
+      agent_key TEXT NOT NULL,
+      match JSONB NOT NULL DEFAULT '{}'::jsonb,
+      routine TEXT,
+      external BOOLEAN NOT NULL DEFAULT false,
+      enabled BOOLEAN NOT NULL DEFAULT true,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (bridge_id, seq)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_route_agent_idx ON org_bridge_agent_route(agent_key);`);
+  //  #5827 2단계 — 다리가 에이전트에게 넘긴 실행과 답할 자리. 실행이 끝나면 받는 쪽이 replied_at 을 조건부로 잡고(한 번만) 그 스레드에 답을 보낸다.
+  //   30일이 지나면 지운다(정비 pruneBridgeRecords).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_bridge_agent_run(
+      run_id BIGINT PRIMARY KEY,
+      bridge_id TEXT NOT NULL,
+      agent_key TEXT NOT NULL,
+      event_key TEXT,
+      channel TEXT NOT NULL,
+      thread_ts TEXT,
+      external BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      replied_at TIMESTAMPTZ,
+      reply_error TEXT
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_open_idx ON org_bridge_agent_run(bridge_id) WHERE replied_at IS NULL;`);
 }

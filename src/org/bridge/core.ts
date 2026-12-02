@@ -66,6 +66,15 @@ export interface BridgeTransportHooks<M = unknown> {
   notice?(r: Receiver, item: WorkItem<M>, text: string): Promise<void>;
   /** 작업을 시작한 뒤(슬랙 — 받음 표시). */
   forwarded?(r: Receiver, item: WorkItem<M>): Promise<void>;
+  /**
+   * #5827 2단계 — 에이전트 경로를 맞출 자리(채널 · 스레드 · 글 · 봇 글인가 · 꼭대기 글인가). 에이전트로 넘길 수 없는 이벤트(반응 · 버튼 · 고친 글 …)면 null.
+   *  이 갈고리가 없는 받는 코드(웹훅)는 에이전트 경로를 보지 않는다 — 답을 보낼 자리가 없다.
+   */
+  agentPlace?(r: Receiver, item: WorkItem<M>): import("./agent-plan.js").AgentPlace | null;
+  /** #5827 2단계 — 스레드의 앞 글(오래된 것부터 «- 이름: 글» 줄). 못 읽으면 빈 목록. */
+  threadContext?(r: Receiver, item: WorkItem<M>, place: import("./agent-plan.js").AgentPlace): Promise<string[]>;
+  /** #5827 2단계 — 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 실패하면 던진다. */
+  postReply?(r: Receiver, channel: string, threadTs: string | null, text: string): Promise<void>;
 }
 
 export interface Receiver {
@@ -246,6 +255,13 @@ async function work(r: Receiver, item: WorkItem): Promise<void> {
 async function forwardClaimed(r: Receiver, item: WorkItem): Promise<void> {
   const d = r.deps;
   const v = item.verdict;
+  //  #5827 2단계 — 에이전트 경로가 먼저다. 맞는 경로가 있으면 앱 작업 대신 에이전트 실행으로 넘긴다(누가 · 관계 · 바깥 사람 판정은 agent.ts).
+  const place = r.hooks.agentPlace ? r.hooks.agentPlace(r, item as never) : null;
+  if (place) {
+    const { routeFor, forwardToAgent } = await import("./agent.js");
+    const route = await routeFor(r.bridge.id, place);
+    if (route) { await forwardToAgent(r, item, place, route); scheduleFlush(r); return; }
+  }
   const actor = await resolveActor(r, item);
   if ("error" in actor) {
     filtered(r, actor.error);

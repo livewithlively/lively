@@ -514,7 +514,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     }
     case "agent_change": {
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
-      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters"];
+      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters", "writes"];
       let a: Row;
       if (p.create) {
         //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).

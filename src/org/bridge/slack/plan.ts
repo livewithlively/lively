@@ -444,3 +444,22 @@ export function isSlackSocketUrl(raw: string): boolean {
 export function socketAppIdOf(raw: string): string | null {
   try { return new URL(raw).searchParams.get("app_id"); } catch { return null; }
 }
+
+// ── #5827 2단계 — 에이전트 경로를 맞출 자리(org/bridge/agent-plan.ts) ──
+/** (순수) 슬랙 이벤트 → 에이전트 경로를 맞출 자리. 새 글 · 태그 · DM 이 아니면 null. */
+export function slackAgentPlace(env: SocketEnvelope, v: EnvelopeVerdict): import("../agent-plan.js").AgentPlace | null {
+  if (v.kind !== "events_api" || !v.channel || !v.ts) return null;
+  const ev = ((env.payload as { event?: Record<string, unknown> } | undefined)?.event ?? {}) as Record<string, unknown>;
+  const fresh = v.type === "message" && (v.subtype === "" || v.subtype === "bot_message");
+  if (v.type !== "app_mention" && !fresh) return null;
+  const threadTs = typeof ev.thread_ts === "string" && ev.thread_ts ? ev.thread_ts : null;
+  const text = typeof ev.text === "string" ? ev.text : "";
+  const extra = [ev.blocks, ev.attachments].filter((x) => Array.isArray(x) && x.length).map((x) => JSON.stringify(x)).join(" ");
+  const on = v.type === "app_mention" ? "mention" : ev.channel_type === "im" && !v.bot_authored ? "dm" : "message";
+  return {
+    on, channel: v.channel, ts: v.ts, thread_ts: threadTs ?? v.ts, in_thread: !!threadTs && threadTs !== v.ts, text,
+    match_text: extra ? `${text} ${extra}` : text, from_bot: v.bot_authored, top_level: !threadTs || threadTs === v.ts,
+    sender: v.slack_user ?? (typeof ev.bot_id === "string" ? ev.bot_id : null),
+  };
+}
+

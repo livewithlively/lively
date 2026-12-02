@@ -4802,7 +4802,7 @@
   "rest": [
    "POST /api/ui/org/bridge"
   ],
-  "input_hash": "fd59ca251ad8e15d"
+  "input_hash": "bcba393efece9eec"
  },
  {
   "name": "org_bridge_remove",
@@ -4853,6 +4853,24 @@
    "POST /api/ui/slack-bridge/call"
   ],
   "input_hash": "172e85303701992f"
+ },
+ {
+  "name": "bridge_post",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [],
+  "input_hash": "165c2700a6245e4d"
+ },
+ {
+  "name": "bridge_places",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/bridge/places"
+  ],
+  "input_hash": "cf9cfd61dad1fda0"
  },
  {
   "name": "org_app_credentials",
@@ -6784,7 +6802,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "2809f962db833e78"
+  "input_hash": "f8b1c7f3740589e9"
  },
  {
   "name": "feedback_add",

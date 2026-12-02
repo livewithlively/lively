@@ -99,6 +99,41 @@ export function normalizeRequesters(v: unknown): { requesters: Requester[]; erro
   return { requesters: all ? out.filter((r) => r.kind === "all" || r.kind === "app") : out, errors };
 }
 
+// ── 바깥 앱에 쓰기(#5827 2단계 · 대표 결정 2026-12-02) ─────────────────────────────────────────
+//  에이전트가 bridge_post 로 글을 쓸 수 있는 곳 — 다리마다 채널을 고른다(수집기에서 읽을 채널을 고르는 것과 같다). 책임자가 판정한다.
+export interface WriteScope { bridge: string; places: string[] }
+export const WRITES_BRIDGES_MAX = 10;
+export const WRITES_PLACES_MAX = 50;
+const BRIDGE_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const CHANNEL_RE = /^[A-Z0-9]{6,20}$/;
+/** (순수) 쓰기 범위 입력을 받는 꼴로 — 다리가 겹치면 채널을 합친다 · 채널이 빈 다리는 뺀다. 틀린 것은 전부 모아 돌려준다. */
+export function normalizeWrites(v: unknown): { writes: WriteScope[]; errors: string[] } {
+  if (!Array.isArray(v)) return { writes: [], errors: ["writes 는 [{bridge, places:[채널 id]}] 배열이다"] };
+  const errors: string[] = [];
+  const by = new Map<string, Set<string>>();
+  v.forEach((x, n) => {
+    if (!isObj(x)) { errors.push(`writes[${n}] 는 {bridge, places} 다`); return; }
+    const bridge = typeof x.bridge === "string" ? x.bridge.trim().toLowerCase() : "";
+    if (!BRIDGE_RE.test(bridge)) { errors.push(`writes[${n}].bridge 는 다리 id 다`); return; }
+    if (!Array.isArray(x.places)) { errors.push(`writes[${n}].places 는 슬랙 채널 id 배열이다`); return; }
+    const bad = x.places.filter((p) => typeof p !== "string" || !CHANNEL_RE.test(p.trim()));
+    if (bad.length) { errors.push(`writes[${n}].places 에 채널 id 가 아닌 것이 있다(${bad.length}개)`); return; }
+    const set = by.get(bridge) ?? new Set<string>();
+    for (const p of x.places as string[]) set.add(p.trim());
+    by.set(bridge, set);
+  });
+  const writes = [...by.entries()].filter(([, set]) => set.size).map(([bridge, set]) => ({ bridge, places: [...set].sort() }));
+  if (writes.length > WRITES_BRIDGES_MAX) errors.push(`쓰기 범위의 다리는 ${WRITES_BRIDGES_MAX}개까지다(${writes.length}개)`);
+  const over = writes.find((w) => w.places.length > WRITES_PLACES_MAX);
+  if (over) errors.push(`다리 '${over.bridge}' 의 채널은 ${WRITES_PLACES_MAX}개까지다(${over.places.length}개)`);
+  return { writes, errors };
+}
+/** (순수) 그 다리 · 채널에 쓸 수 있나. */
+export function mayWrite(writes: unknown, bridge: string, channel: string): boolean {
+  if (!Array.isArray(writes)) return false;
+  return normalizeWrites(writes).writes.some((w) => w.bridge === bridge && w.places.includes(channel));
+}
+
 /** 정하기 전(null) 에이전트의 요청 관계 — 모두 + 그 에이전트를 돌리던 앱(기본 「에이전트」 앱이 아니면). */
 export function effectiveRequesters(requesters: unknown, legacyAppId: string | null, builtinAppId: string): Requester[] {
   if (Array.isArray(requesters)) return normalizeRequesters(requesters).requesters;
@@ -126,7 +161,7 @@ export interface ComposeInput {
   sponsorName: string;
   routine: Routine | null;
   /** 실행을 부른 자리 — schedule(리듬) · now(사람이 화면에서) · app(그 에이전트를 돌리는 앱) */
-  trigger: "schedule" | "now" | "app";
+  trigger: "schedule" | "now" | "app" | "bridge";
   /** bySponsor — 책임자가 남긴 것(지시에 «책임자» 로 표시). */
   feedback: Array<{ id: number; author: string; at: string; body_md: string; bySponsor?: boolean }>;
   /** 그 실행의 시각(KST 글 — «2026-12-01 09:00») */
@@ -147,7 +182,8 @@ export function composeRunInstructions(o: ComposeInput): { text: string; feedbac
   if (o.agent.instructions_md && o.agent.instructions_md.trim()) head.push(`## 일하는 방식\n${o.agent.instructions_md.trim()}`);
   head.push(o.routine
     ? `## 이번 실행 — ${o.routine.title}\n${o.routine.task_md}`
-    : `## 이번 실행\n${o.trigger === "now" ? "사람이 화면에서 «지금 깨우기» 로 불렀다. 밀린 것(agent_brief 의 due)부터 보고, 지금 할 일 하나를 정해 한다." : "아래 요청을 처리한다."}`);
+    : `## 이번 실행\n${o.trigger === "now" ? "사람이 화면에서 «지금 깨우기» 로 불렀다. 밀린 것(agent_brief 의 due)부터 보고, 지금 할 일 하나를 정해 한다."
+      : o.trigger === "bridge" ? "바깥 앱(슬랙)에서 너를 불렀다 — 아래 말에 답한다. 네 마지막 답이 그 스레드에 그대로 올라간다." : "아래 요청을 처리한다."}`);
   head.push([
     "## 기록하는 법(라이블리 에이전트 기록 — 다음 실행과 사람이 이것을 읽는다)",
     "- 시작할 때 agent_brief 로 목적 · 결정권 · 밀린 것 · 원칙 · 최근 결과를 읽는다.",
@@ -246,6 +282,17 @@ function requestersChange(before: unknown, after: unknown, known: boolean, names
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** 쓰기 범위 — 다리마다 더한(+) · 뺀(−) 채널. 같으면 null. 채널 이름은 모르므로 id 를 적는다(화면이 이름으로 보인다). */
+function writesChange(before: unknown, after: unknown, known: boolean): string | null {
+  const flat = (v: unknown): string[] => (Array.isArray(v) ? normalizeWrites(v).writes.flatMap((w) => w.places.map((p) => `${w.bridge}/${p}`)) : []);
+  const a = flat(after);
+  if (!known) return a.length ? `바깥 앱 쓰기 ${someOf(a, ", ")}` : "바깥 앱 쓰기 없음";
+  const b = flat(before);
+  const add = a.filter((x) => !b.includes(x)).map((x) => `+${x}`), drop = b.filter((x) => !a.includes(x)).map((x) => `−${x}`);
+  if (!add.length && !drop.length) return null;
+  return `바깥 앱 쓰기 ${[...add, ...drop].join(" ")}`;
+}
+
 /**
  * (순수) 에이전트 변경안이 무엇을 바꾸는지 — 판정함 카드의 한 줄. 판정하는 사람이 읽는 말로 쓴다(칸 이름 · 날 값 · JSON 을 쓰지 않는다).
  *  before 는 바뀌기 전 행이다 — 판정 전 변경안이면 지금 행. 없으면(판정이 끝난 변경안) 바뀐 뒤 값만 적는다.
@@ -264,6 +311,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       tools ? `손발 ${tools.length ? someOf(tools, ", ") : "기록 도구만"}` : null,
       routines.length ? `리듬 ${someOf(routines.map(routineName), ", ")}` : null,
       Array.isArray(c.requesters) ? requestersChange(null, c.requesters, false, names) : null,
+      Array.isArray(c.writes) && c.writes.length ? writesChange(null, c.writes, false) : null,
     ].filter(Boolean);
     return `새 에이전트를 만든다: «${String(c.name || c.key)}» — ${parts.join(" · ")}`;
   }
@@ -283,6 +331,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
       case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
       case "requesters": { const x = requestersChange(b.requesters, patch.requesters, known, names); if (x) parts.push(x); break; }
+      case "writes": { const x = writesChange(b.writes, patch.writes, known); if (x) parts.push(x); break; }
       default: parts.push(k);
     }
   }

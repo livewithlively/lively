@@ -35,6 +35,9 @@ import { registryModeActive } from "../org/tenancy/state.js";
 import { tenantSlug } from "../terminal/catalog.js";
 import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
+import { itemsPool } from "../db/client.js";
+import { normalizeAgentRoutes, type AgentRoute } from "../org/bridge/agent-plan.js";
+import { agentRoutesOf, removeAgentRoutes, setAgentRoutes } from "../org/bridge/agent.js";
 
 // ── 보기 ────────────────────────────────────────────────────────────────────────────────────
 /** 보낸 쪽에 등록할 웹훅 주소(값 자리는 비운 꼴) — 공개 주소를 모르면 null. */
@@ -52,7 +55,7 @@ async function viewOf(r: BridgeRow): Promise<Record<string, unknown>> {
     events: r.events, places: r.places, bot_events: r.bot_events, bot_ids: r.bot_ids, run_as: r.run_as, run_as_human: r.run_as_human, note: r.note,
     status_from: live ? "this_gateway" : "last_saved", created_at: r.created_at, updated_at: r.updated_at, updated_by: r.updated_by,
   };
-  if (r.transport === "slack_socket") return { ...base, app_token_ref: r.app_token_ref, bot_token_ref: r.bot_token_ref, react: r.react, status: st };
+  if (r.transport === "slack_socket") return { ...base, app_token_ref: r.app_token_ref, bot_token_ref: r.bot_token_ref, react: r.react, agent_routes: await agentRoutesOf(r.id), status: st };
   //  웹훅은 «연결» 이 없다 — 켜져 있으면 받을 준비(listening).
   const { connected: _c, ...rest } = st;
   return {
@@ -137,6 +140,11 @@ const bridgeSetInput = {
     place: z.string().max(700).nullable().optional().describe("자리 경로(예 entity.chatId) — places 가 고른다"),
     ignore_actors: z.array(z.string().max(200)).max(50).optional().describe("늘 거를 actor id — 앱이 답할 때 쓰는 봇 · 계정"),
   }).optional().describe("웹훅 — 이벤트 모양(본문의 어느 칸이 무엇인가). 칸 단위로 덮는다(null 이면 그 칸을 지운다)"),
+  agent_routes: z.array(z.object({}).passthrough()).max(30).optional().describe(
+    "슬랙만 — 에이전트 경로(#5827). [{ agent, match: { on: mention|dm|message, places?: [채널 id], from_bot?, top_level?, text_has? }, routine?, external?, enabled? }] — "
+    + "받은 글을 앞에서부터 맞춰 처음 맞는 경로의 에이전트에게 넘긴다(앱 작업 대신 에이전트 실행 · 답은 다리의 봇으로 그 스레드에). 맞는 경로가 없으면 위 앱 · 라우트로. "
+    + "보낸 사람은 구성원으로 맞춰 그 에이전트의 요청 관계 안이어야 한다. external=true 면 구성원으로 맞추지 못한 사람 · 봇의 글도 받는다(기본 false — 켜면 바깥 사람이 회사 자료에 닿을 수 있다). "
+    + "routine = 그 에이전트의 리듬 key(그 리듬의 할 일로 돈다). 통째로 갈아 끼운다 · [] 면 지운다"),
 };
 type BridgeSetInput = z.infer<z.ZodObject<typeof bridgeSetInput>>;
 
@@ -166,8 +174,27 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
   const id = typeof raw.id === "string" ? raw.id.trim().toLowerCase() : "";
   if (!BRIDGE_ID_RE.test(id)) throw new HttpError(400, "id 는 소문자 · 숫자 · - 1~40자입니다(소문자 · 숫자로 시작 — 예 policy-ops)");
   const prev = await store.getBridge(id);
-  const b: BridgeInput = normalizeBridgeInput({ ...raw, id }, prev, user.userId);
+  const { agent_routes: agentRoutesRaw, ...bridgeRaw } = raw;
+  const b: BridgeInput = normalizeBridgeInput({ ...bridgeRaw, id }, prev, user.userId);
   const warnings: string[] = [];
+  //  #5827 2단계 — 에이전트 경로는 슬랙 다리만(답을 보낼 자리가 있다). 에이전트 · 리듬이 있는지 먼저 본다(없는 이름을 «정했다» 로 남기지 않게).
+  let agentRoutes: AgentRoute[] | null = null;
+  if (agentRoutesRaw !== undefined) {
+    if (b.transport !== "slack_socket") throw new HttpError(400, "에이전트 경로(agent_routes)는 슬랙 다리만 받는다 — 웹훅에는 답할 자리가 없다");
+    const n = normalizeAgentRoutes(agentRoutesRaw);
+    if (n.errors.length) throw new HttpError(400, `에이전트 경로를 받지 못했습니다 — ${n.errors.join(" · ")}`);
+    for (const r of n.routes) {
+      const a = (await itemsPool.query(`SELECT key, stage, routines FROM agent WHERE key = $1`, [r.agent_key]).catch(() => ({ rows: [] }))).rows[0] as
+        { key: string; stage: string; routines: unknown } | undefined;
+      if (!a) throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 가 없습니다`);
+      if (r.routine && !(Array.isArray(a.routines) && (a.routines as Array<{ key?: string }>).some((x) => x.key === r.routine))) {
+        throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 에 리듬 '${r.routine}' 이(가) 없습니다`);
+      }
+      if (a.stage === "paused" || a.stage === "retired") warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 그 글은 거른다`);
+      if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 구성원이 아닌 사람 · 봇의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다(에이전트 설정의 노출 경고를 보세요)`);
+    }
+    agentRoutes = n.routes;
+  }
 
   const app = await getApp(b.app_id);
   if (!app) throw new HttpError(400, `앱 없음: ${b.app_id} — 설치된 앱 id 를 적으세요(org_apps)`);
@@ -217,6 +244,7 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
   }
 
   const row = await store.upsertBridge(b, user.userId);
+  if (agentRoutes) await setAgentRoutes(row.id, agentRoutes.map((r) => ({ agent: r.agent_key, match: r.match, routine: r.routine, external: r.external, enabled: r.enabled })), user.userId);
   //  곧바로 맞춘다 — 저장한 다리가 다음 정비(30초)를 기다리지 않고 붙는다. 실패해도 저장은 그대로(다음 정비가 다시 맞춘다).
   await reconcileBridges(undefined, { fresh: true }).catch((e) => { warnings.push(`곧바로 맞추지 못했습니다(다음 정비가 다시 합니다): ${shortError(e)}`); });
   if (b.transport === "webhook" && !(await gatewayUrl().catch(() => null))) warnings.push("게이트웨이 공개 주소가 정해지지 않아 webhook_url 을 만들 수 없습니다 — 관리 ▸ 게이트웨이 주소를 설정하세요(웹훅은 공개 입구가 있는 배포에서만 받는다)");
@@ -232,6 +260,7 @@ async function removeBridgeById(rawId: unknown, onlyTransport?: BridgeRow["trans
     if (!row || row.transport !== onlyTransport) throw new HttpError(404, `다리 없음: ${id}`);
   }
   if (!(await store.removeBridge(id))) throw new HttpError(404, `다리 없음: ${id}`);
+  await removeAgentRoutes(id).catch(() => { /* 경로 표가 아직 없으면(롤 창) 지울 것도 없다 */ });
   await reconcileBridges(undefined, { fresh: true }).catch(() => { /* 다음 정비가 내린다 */ });
   return { removed: true, id };
 }
@@ -450,4 +479,88 @@ const slackBridgeCall: Capability = {
   },
 };
 
-export const bridgeCapabilities: Capability[] = [orgBridges, orgBridgeSet, orgBridgeRemove, orgSlackBridges, orgSlackBridgeSet, orgSlackBridgeRemove, slackBridgeCall];
+// ── #5827 2단계 — 에이전트의 «바깥 앱에 쓰기» 손발 · 쓰기 범위를 고를 채널 목록 ───────────────────────────────
+/** 이 요청의 에이전트(에이전트 작업 토큰 — 도구 상한 · 앱 없음 · 이어진 구성원). 아니면 403. */
+async function callerAgent(user: LivelyUser): Promise<{ key: string; stage: string; writes: unknown }> {
+  if (user.appId || user.toolCeiling == null) throw new HttpError(403, "바깥 앱에 쓰기(bridge_post)는 에이전트의 작업에서만 부른다 — 사람 · 앱은 그 앱의 자격(app_credential_call)으로 쓴다");
+  const a = (await itemsPool.query(`SELECT key, stage, to_jsonb(a)->'writes' AS writes FROM agent a WHERE a.member_id = $1`, [user.userId]).catch(() => ({ rows: [] }))).rows[0] as
+    { key: string; stage: string; writes: unknown } | undefined;
+  if (!a) throw new HttpError(403, "이 토큰은 에이전트의 작업 토큰이 아니다");
+  if (a.stage === "paused" || a.stage === "retired") throw new HttpError(403, `에이전트 '${a.key}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태다`);
+  return a;
+}
+
+const bridgePost: Capability = {
+  name: "bridge_post",
+  title: "바깥 앱에 쓰기(슬랙)",
+  description: "에이전트가 슬랙 다리의 봇으로 채널 · 스레드에 글을 쓴다(#5827). 그 에이전트의 쓰기 범위(에이전트 설정 «바깥 앱» — 다리마다 고른 채널) 안에서만 — 밖이면 403 이고 쓸 수 있는 채널을 알려 준다. "
+    + "에이전트의 작업에서만 부른다(사람 · 앱 토큰은 거절). 부른 글에 답하는 것은 이 도구가 아니다 — 다리가 부른 실행의 마지막 답은 게이트웨이가 그 스레드에 보낸다.",
+  scope: "memory",
+  input: {
+    bridge: z.string().max(40).optional().describe("다리 id"),
+    channel: z.string().max(40).optional().describe("슬랙 채널 id(C… · G…)"),
+    text: z.string().max(12000).optional().describe("보낼 글(슬랙 mrkdwn · 3,500자가 넘으면 나눠 보낸다)"),
+    thread_ts: z.string().max(40).optional().describe("스레드에 달 때 그 꼭대기 글의 ts"),
+  },
+  expose: { mcp: true, rest: false },
+  handler: async (input: { bridge?: string; channel?: string; text?: string; thread_ts?: string }, user: LivelyUser) => {
+    const a = await callerAgent(user);
+    const bridge = String(input.bridge ?? "").trim().toLowerCase(), channel = String(input.channel ?? "").trim(), text = String(input.text ?? "").trim();
+    if (!bridge || !channel || !text) throw new HttpError(400, "bridge · channel · text 가 필요하다");
+    const { mayWrite, normalizeWrites } = await import("../v6/record/agent-spec.js");
+    if (!mayWrite(a.writes, bridge, channel)) {
+      const allowed = Array.isArray(a.writes) ? normalizeWrites(a.writes).writes.map((w) => `${w.bridge}: ${w.places.join(", ")}`).join(" / ") : "";
+      throw new HttpError(403, `에이전트 '${a.key}' 는 다리 '${bridge}' 의 채널 ${channel} 에 쓸 수 없다 — 쓸 수 있는 곳: ${allowed || "없음"}(책임자가 에이전트 설정 «바깥 앱» 에서 정한다)`);
+    }
+    const row = await store.getBridge(bridge);
+    if (!row || row.transport !== "slack_socket" || !row.enabled || !row.bot_token_ref) throw new HttpError(409, `다리 '${bridge}' 가 없거나 꺼졌거나 슬랙 다리가 아니다`);
+    const token = await readSecretOf(row.bot_token_ref);
+    if (!token) throw new HttpError(409, `다리 '${bridge}' 의 봇 토큰 칸이 비었다`);
+    const { slackCall, slackOk, slackError, liveSlackApi } = await import("../org/bridge/slack/api.js");
+    const { splitReply } = await import("../org/bridge/agent-plan.js");
+    let ts: string | null = null;
+    for (const chunk of splitReply(text)) {
+      const res = await slackCall(token, "chat.postMessage", { channel, ...(input.thread_ts ? { thread_ts: input.thread_ts } : {}), text: chunk, unfurl_links: false }, { json: true }, liveSlackApi());
+      const ok = slackOk(res);
+      await store.logBridgeCall({ bridge_id: bridge, app_id: `agent:${a.key}`, member: user.userId, job_id: null, method: "chat.postMessage", channel, ts: input.thread_ts ?? null, ok, error: ok ? null : slackError(res) }).catch(() => {});
+      if (!ok) throw new HttpError(502, `슬랙이 받지 않았다: ${slackError(res)}`);
+      ts ??= typeof res.body?.ts === "string" ? res.body.ts : null;
+    }
+    return { ok: true, bridge, channel, ts, thread_ts: input.thread_ts ?? null };
+  },
+};
+
+const bridgePlaces: Capability = {
+  name: "bridge_places",
+  title: "다리의 채널 목록",
+  description: "슬랙 다리의 봇이 들어 있는 채널(id · 이름 · 비공개) — 에이전트의 쓰기 범위를 고를 때 화면이 쓴다. 관리자 · 그 에이전트의 책임자만(agent 를 준다).",
+  scope: "memory",
+  input: { bridge: z.string().max(40).optional().describe("다리 id"), agent: z.string().max(40).optional().describe("쓰기 범위를 고르는 에이전트 key(책임자 확인)") },
+  expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/org/bridge/places"], parse: (req) => ({ bridge: req.query?.bridge, agent: req.query?.agent }) }] },
+  handler: async (input: { bridge?: string; agent?: string }, user: LivelyUser) => {
+    const admin = (user.scopes ?? []).includes("admin");
+    if (!admin) {
+      const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key = $1`, [String(input.agent ?? "")]).catch(() => ({ rows: [] }))).rows[0] as { sponsor_member?: string } | undefined;
+      if (!a || a.sponsor_member !== user.userId) throw new HttpError(403, "채널 목록은 관리자 · 그 에이전트의 책임자가 본다");
+    }
+    const row = await store.getBridge(String(input.bridge ?? "").trim().toLowerCase());
+    if (!row || row.transport !== "slack_socket" || !row.bot_token_ref) throw new HttpError(404, "슬랙 다리가 없다");
+    const token = await readSecretOf(row.bot_token_ref);
+    if (!token) throw new HttpError(409, `다리 '${row.id}' 의 봇 토큰 칸이 비었다`);
+    const { slackCall, slackOk, slackError, liveSlackApi } = await import("../org/bridge/slack/api.js");
+    const places: Array<{ id: string; name: string; private: boolean }> = [];
+    let cursor = "";
+    for (let page = 0; page < 10; page++) {
+      const res = await slackCall(token, "users.conversations", { types: "public_channel,private_channel", exclude_archived: true, limit: 200, ...(cursor ? { cursor } : {}) }, { json: false }, liveSlackApi());
+      if (!slackOk(res)) throw new HttpError(502, `슬랙이 채널 목록을 주지 않았다: ${slackError(res)}`);
+      for (const c of (Array.isArray(res.body?.channels) ? res.body!.channels : []) as Array<Record<string, unknown>>) {
+        if (typeof c.id === "string") places.push({ id: c.id, name: String(c.name ?? c.id), private: c.is_private === true });
+      }
+      cursor = String((res.body?.response_metadata as { next_cursor?: string } | undefined)?.next_cursor ?? "");
+      if (!cursor) break;
+    }
+    return { bridge: row.id, places: places.sort((x, y) => x.name.localeCompare(y.name)) };
+  },
+};
+
+export const bridgeCapabilities: Capability[] = [orgBridges, orgBridgeSet, orgBridgeRemove, orgSlackBridges, orgSlackBridgeSet, orgSlackBridgeRemove, slackBridgeCall, bridgePost, bridgePlaces];

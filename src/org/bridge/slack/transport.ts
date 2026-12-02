@@ -20,6 +20,8 @@ import { getMemberSecret } from "../../credentials/member-secret-store.js";
 import type { TenantContext } from "../../tenant-context.js";
 import * as store from "../store.js";
 import { refLabel, shortError, SLACK_BRIDGE_JOB_SOURCE, type BridgeRow } from "../plan.js";
+import type { AgentPlace } from "../agent-plan.js";
+import { slackAgentPlace } from "./plan.js";
 import {
   countReceived, deleteReceiver, enqueue, filtered, newReceiver, receiverKey, receiversOfTenant, retire, scheduleFlush, setError, setReceiver, allReceivers,
   type BridgeTransportHooks, type CoreDeps, type Receiver, type WorkItem,
@@ -77,7 +79,46 @@ export const slackHooks: BridgeTransportHooks<SlackMeta> = {
     const v = item.meta.v;
     if (r.bridge.react && v.reactable && v.channel && v.ts) await react(r, v.channel, v.ts, r.bridge.react);
   },
+  //  #5827 2단계 — 에이전트 경로(org/bridge/agent.ts): 새 글 · 태그 · DM 만 에이전트로 넘길 수 있다(반응 · 버튼 · 고친 글은 아니다).
+  agentPlace: (_r, item) => slackAgentPlace(item.meta.env, item.meta.v),
+  threadContext: (r, _item, place) => slackThread(r, place),
+  postReply: (r, channel, threadTs, text) => slackPost(r, channel, threadTs, text),
 };
+
+/** 스레드의 앞 글(최대 30 · 이 글은 뺀다) — 슬랙 사용자는 구성원 이름으로(신원 표 · 확정된 것만). 못 읽으면 빈 목록. */
+async function slackThread(r: Receiver, place: AgentPlace): Promise<string[]> {
+  const s = slackOf(r);
+  const res = await slackCall(s.botToken, "conversations.replies", { channel: place.channel, ts: place.thread_ts, limit: 30 }, { json: false }, s.deps.api);
+  if (!slackOk(res)) return [`(스레드를 읽지 못함: ${slackError(res)})`];
+  const msgs = (Array.isArray(res.body?.messages) ? res.body!.messages : []) as Array<Record<string, unknown>>;
+  const users = [...new Set(msgs.map((m) => m.user).filter((u): u is string => typeof u === "string"))];
+  const names = new Map<string, string>();
+  if (users.length) {
+    const rows = (await itemsPool.query(
+      `SELECT DISTINCT pi.external_id, COALESCE(om.display_name, om.id) AS name FROM person_identity pi
+         JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}
+        WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND pi.external_id = ANY($1::text[])`, [users]).catch(() => ({ rows: [] }))).rows as Array<{ external_id: string; name: string }>;
+    for (const x of rows) names.set(x.external_id, x.name);
+  }
+  if (s.bot.user_id) names.set(s.bot.user_id, "나(이 에이전트)");
+  let budget = 12_000;
+  const out: string[] = [];
+  for (const m of msgs) {
+    if (m.ts === place.ts) continue;
+    const who = typeof m.user === "string" ? names.get(m.user) ?? m.user : typeof m.bot_id === "string" ? `봇 ${m.bot_id}` : "?";
+    const line = `- ${who}: ${String(m.text ?? "").slice(0, 1500)}`;
+    if ((budget -= line.length) < 0) break;
+    out.push(line);
+  }
+  return out;
+}
+
+/** 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 실패하면 던진다. */
+async function slackPost(r: Receiver, channel: string, threadTs: string | null, text: string): Promise<void> {
+  const s = slackOf(r);
+  const res = await slackCall(s.botToken, "chat.postMessage", { channel, ...(threadTs ? { thread_ts: threadTs } : {}), text, unfurl_links: false, unfurl_media: false }, { json: true }, s.deps.api);
+  if (!slackOk(res)) throw new Error(`chat.postMessage 실패: ${slackError(res)}`);
+}
 
 // ── 받은 envelope ────────────────────────────────────────────────────────────────────────
 /** 받은 envelope(ack 는 소켓이 이미 보냈다) — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
@@ -227,6 +268,8 @@ export function stopSlackReceiver(r: Receiver, drop = true): void {
 
 function startSlackReceiver(row: BridgeRow, appToken: string, botToken: string, fp: string, deps: SlackBridgeDeps): Receiver {
   const r = newReceiver(row, slackHooks as BridgeTransportHooks<never>, deps);
+  //  #5827 2단계 — 에이전트 실행의 답을 보내는 훑기(멱등 · 프로세스를 붙잡지 않는다).
+  void import("../agent.js").then((m) => m.ensureAgentReplySweeper()).catch(() => {});
   const s: SlackExt = { fingerprint: fp, socket: null as unknown as SlackSocket, bot: { user_id: null, bot_id: null, team_id: null, team: null }, botToken, halted: null, deps };
   r.ext = s;
   //  봇 신원 — 봇 자신의 글을 거르는 데 꼭 필요하다(모르면 앱의 답이 다시 이벤트로 돌아와 끝없는 고리가 된다). 못 읽으면 붙지 않고 다음 연결 시도에 다시 읽는다.

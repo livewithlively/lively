@@ -229,6 +229,55 @@ function identityTile(o: J, teams: J[], after: () => void): HTMLElement {
     adminBox ? el('div', {}, el('small', { class: 'ag-mute' }, '팀(관리자) — 넣으면 그 팀이 보는 자료를 이 에이전트도 봐요'), adminBox) : null);
 }
 
+/**
+ * 바깥 앱(#5827 2단계) — 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다)와 에이전트가 글을 쓸 수 있는 채널(다리마다 고른다 — 책임자가 판정).
+ *  채널 목록은 «채널 고르기» 를 누를 때 그 다리의 봇으로 읽는다(봇이 든 채널만).
+ */
+function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
+  const routes: J[] = o.spec?.routes ?? [];
+  const bridges: J[] = o.spec?.bridges ?? [];
+  const onWord = (m: J): string => (m?.on === 'mention' ? '멘션' : m?.on === 'dm' ? 'DM' : '글');
+  const routeList = routes.length
+    ? el('div', { class: 'ag-list' }, routes.map((r) => el('div', { class: 'ag-li' }, dot(r.enabled ? 'ok' : 'off'),
+      el('span', {}, el('strong', {}, `다리 ${r.bridge_id} · ${onWord(r.match)}${r.match?.places?.length ? ` · 채널 ${r.match.places.length}개` : r.match?.on === 'dm' ? '' : ' · 어느 채널이든'}`),
+        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? '봇 글' : null,
+          r.external ? '라이블리 밖 사람의 요청도 받음' : null].filter(Boolean).join(' · ') || '요청을 받아 그 스레드에 답해요')))))
+    : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 다리가 없어요 — 관리자가 다리 설정의 «에이전트 경로» 에서 이어요.');
+  const writeBox = el('div', { class: 'ag-tool-groups' }) as HTMLElement;
+  replaceKids(writeBox, bridges.map((b) => {
+    const placesOf = (): string[] => (now.writes ?? []).find((w) => w.bridge === b.id)?.places ?? [];
+    const list = el('div', { class: 'ag-tools' }) as HTMLElement;
+    const load = el('button', { class: 'ag-btn', type: 'button' }, `채널 고르기 (${placesOf().length}개)`) as HTMLButtonElement;
+    load.addEventListener('click', async () => {
+      if (load.disabled) return;
+      load.disabled = true;
+      try {
+        const r = await api(`/api/ui/org/bridge/places?bridge=${encodeURIComponent(b.id)}&agent=${encodeURIComponent(o.agent.key)}`);
+        replaceKids(list, ((r?.places ?? []) as J[]).map((pl) => {
+          const box = el('input', { type: 'checkbox', 'aria-label': `#${pl.name}` }) as HTMLInputElement;
+          box.checked = placesOf().includes(pl.id);
+          box.addEventListener('change', () => {
+            const ws = (now.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] }));
+            let w = ws.find((x) => x.bridge === b.id);
+            if (!w) { w = { bridge: b.id, places: [] }; ws.push(w); }
+            w.places = box.checked ? [...new Set([...w.places, pl.id])] : w.places.filter((x) => x !== pl.id);
+            now.writes = ws.filter((x) => x.places.length);
+            load.textContent = `채널 고르기 (${placesOf().length}개)`;
+            dirty();
+          });
+          return el('label', { class: 'ag-tool' }, box, el('span', {}, el('strong', {}, `${pl.private ? '🔒 ' : '#'}${pl.name}`)));
+        }));
+      } catch (e) { toast(errText(e), true); }
+      finally { load.disabled = false; }
+    });
+    return el('div', { class: 'ag-tool-g' }, el('small', { class: 'ag-mute' }, `다리 ${b.id}${b.note ? ` — ${b.note}` : ''}`), load, list);
+  }));
+  return tile('', head('바깥 앱', 'link', ''),
+    el('p', { class: 'ag-mute' }, '슬랙 같은 바깥 앱에서 이 에이전트를 부르는 곳과, 에이전트가 글을 쓸 수 있는 곳이에요. 글을 쓰려면 손발에 «바깥 앱에 쓰기(bridge_post)» 도 있어야 해요.'),
+    el('div', {}, el('small', { class: 'ag-mute' }, '부르는 곳(관리자가 정해요)'), routeList),
+    bridges.length ? el('div', {}, el('small', { class: 'ag-mute' }, '쓸 수 있는 채널(다리마다 골라요 — 바꾸면 책임자가 판정해요)'), writeBox) : null);
+}
+
 /** 새 에이전트 — 이름 · 맡은 일 · 책임자만 묻는다(나머지는 만든 뒤 «설정»). 관리자가 아니면 관리자의 판정을 기다린다. */
 function newAgentDrawer(onClose: () => void): HTMLElement {
   const name = el('input', { class: 'ag-in', placeholder: '예) 전환 담당', 'aria-label': '이름', maxlength: '60' }) as HTMLInputElement;
@@ -497,8 +546,9 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
   const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, routines: routinesOf(spec.routines),
-    stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[] };
-  const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])] };
+    stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
+  const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
+    writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
   const status: Record<string, J> = Object.fromEntries((spec.routines ?? []).map((r: J) => [r.key, r.status ?? null]));
   const save = el('button', { class: 'ag-btn primary', type: 'button', disabled: 'true' }, '저장') as HTMLButtonElement;
   const changed = el('small', { class: 'ag-save-n' }, '') as HTMLElement;
@@ -596,6 +646,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
         : '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 넓히는 것은 책임자가 판정해요. 쓸 수 있는지는 아래 «권한» 이 정해요.'),
       choices.length || extra.length ? el('div', {}, toolFind, toolBox) : empty('고를 수 있는 도구가 없어요.')),
     identityTile(o, teams, redraw),
+    outsideTile(o, now, dirty),
     tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
       list,
       (now.routines ?? []).length ? null : el('p', { class: 'ag-mute' }, '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),

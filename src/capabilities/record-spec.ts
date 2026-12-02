@@ -436,6 +436,7 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       charter_md: str("맡은 역할"),
       app_id: str("없어짐 — 주면 거절한다(돌리는 앱은 없어졌다. 앱이 이 에이전트를 부르게 하려면 requesters 에 {kind:'app', id})"),
       requesters: objs("요청 관계 — 일을 맡길 수 있는 쪽 [{kind:'all'} | {kind:'member', id} | {kind:'team', id} | {kind:'app', id}](app = 그 앱이 자기 로직으로 부를 수 있다). 통째로 갈아 끼운다 · 50개까지. 책임자는 늘 요청할 수 있다. 새 에이전트의 기본은 모두"),
+      writes: objs("바깥 앱에 쓰기 범위 — [{bridge, places:[슬랙 채널 id]}] · 에이전트가 bridge_post 로 글을 쓸 수 있는 다리 · 채널. 통째로 갈아 끼운다 · [] 면 어디에도 쓰지 못한다. 책임자가 판정한다(손발과 같다). 손발에 bridge_post 가 있어야 쓴다"),
       instructions_md: str("일하는 방식 — 실행마다 지시에 실린다(12,000자까지)"),
       tools: strs("손발 — 실행이 쓸 라이블리 도구 이름(기록 도구는 늘 켜져 있어 적지 않는다 · 60개까지). [] 는 기록 도구만. 게이트웨이 도구 가운데 고르고, 앱 문맥이 있어야 도는 도구(store_* · app_notify 등) · 관리자 도구는 받지 않는다. 쓸 수 있는지는 에이전트 구성원의 권한(관리자가 정한다)이 정한다"),
       routines: objs("리듬 — 정기 실행 [{key, title, cron, task_md, enabled?}] · cron 은 조직 시간대 벽시계 5칸(평일 9시 = '0 9 * * 1-5') · task_md 는 그때 할 일(4,000자까지) · 12개까지. 목록을 통째로 갈아 끼운다"),

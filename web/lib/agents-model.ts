@@ -252,8 +252,14 @@ export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toStr
 
 /** 요청 관계 한 줄(#5827 1단계) — all = 모두 · member · team = 그 사람 · 그 팀 · app = 그 앱이 자기 로직으로 부를 수 있다. */
 export interface Requester { kind: 'all' | 'member' | 'team' | 'app'; id?: string }
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'routines', 'stage', 'sponsor_member', 'requesters'];
+/** 바깥 앱에 쓰기 범위 한 줄(#5827 2단계) — 다리 · 그 다리의 채널 id. */
+export interface WriteScope { bridge: string; places: string[] }
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
+/** 쓰기 범위를 견줄 꼴 — 다리 · 채널 차례와 무관 · 채널이 빈 다리는 뺀다. */
+export const writesNorm = (v: unknown): WriteScope[] => (Array.isArray(v) ? (v as WriteScope[]) : [])
+  .map((w) => ({ bridge: String(w?.bridge ?? ''), places: [...new Set((Array.isArray(w?.places) ? w.places : []).map(String))].sort() }))
+  .filter((w) => w.bridge && w.places.length).sort((a, b) => a.bridge.localeCompare(b.bridge));
 /** 요청 관계를 견줄 꼴 — 차례와 무관 · all 이 있으면 사람 · 팀은 뜻이 없다(서버 normalizeRequesters 와 같은 규칙). */
 export function requestersNorm(v: unknown): Requester[] | null {
   if (!Array.isArray(v)) return null;
@@ -275,6 +281,7 @@ const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (k === 'routines') return (Array.isArray(v) ? v : []).map((r: Routine) => ({ key: r.key, title: String(r.title ?? '').trim(), cron: String(r.cron ?? '').trim().replace(/\s+/g, ' '), task_md: String(r.task_md ?? '').trim(), enabled: r.enabled !== false }));
   if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
   if (k === 'requesters') return requestersNorm(v);
+  if (k === 'writes') return writesNorm(v);
   if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md') ? null : v.trim();
   return v ?? null;
 };
@@ -299,6 +306,8 @@ export interface ExposureLike {
   sources: { count: number; top: Array<{ name: string; n: number }> };
   records?: { count: number; top: Array<{ name: string; n: number }> };
   db_sources: string[]; unmask?: number; lists: number; projects?: number; db_note: boolean;
+  /** #5827 2단계 — 슬랙: 부르는 자리 · 쓰기 채널의 라이블리 밖 사람 수 · 어느 채널에서나 불리나 · 바깥 사람 요청을 켠 경로 */
+  slack?: { outside: number; anywhere: boolean; external_routes: Array<{ bridge: string; seq: number }>; errors?: string[] };
 }
 /**
  * 노출 경고의 말 — 없으면 «원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요».
@@ -319,8 +328,14 @@ export function exposureLines(x: ExposureLike | null | undefined): { tone: 'ok' 
     x.lists ? `비공개 목록 ${x.lists}개` : null,
     x.projects ? `비공개 프로젝트 ${x.projects}개` : null,
   ].filter((v): v is string => !!v);
-  const note = x.db_note ? ['바깥 데이터소스는 그쪽 설정에 따라 사람마다 따로 걸러질 수 있어요.'] : [];
-  if (!x.people) return { tone: 'ok', head: '원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요.', lines: note };
+  const sl = x.slack;
+  const note = [
+    ...(x.db_note ? ['바깥 데이터소스는 그쪽 설정에 따라 사람마다 따로 걸러질 수 있어요.'] : []),
+    ...(sl?.anywhere ? ['슬랙에서 봇이 든 어느 채널에서나 불려 답해요 — 그 채널의 사람도 답을 봐요.'] : []),
+    ...(sl?.outside ? [`슬랙 채널에 라이블리 밖 사람(봇 포함) ${n(sl.outside)}명이 있어요 — 그 사람들도 답 · 글을 봐요.`] : []),
+    ...(sl?.external_routes?.length ? [`라이블리 구성원이 아닌 사람의 요청도 받아요(다리 ${[...new Set(sl.external_routes.map((r) => r.bridge))].join(' · ')}).`] : []),
+  ];
+  if (!x.people) return { tone: sl?.outside || sl?.external_routes?.length ? 'warn' : 'ok', head: '원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 라이블리 구성원은 없어요.', lines: note };
   const about = x.capped ? '약 ' : '';
   //  두 수를 늘 함께 — 요청 관계를 좁히면 «바로 받는 사람» 이 줄고(0명도 적는다), 열린 자리의 수는 기록 · 지식의 공개범위를 좁혀야 준다(격리 리뷰 R4 F9).
   const direct = ` 그 가운데 ${about}${n(x.direct_people ?? 0)}명은 이 에이전트에게 요청해 답으로 바로 받을 수 있어요.`;

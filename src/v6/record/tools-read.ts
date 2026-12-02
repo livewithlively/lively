@@ -418,7 +418,35 @@ export function registerReads(def: Def): void {
     if (!memberId) return { ready: false, requesters: reqs };
     const everyone = await workspacePeople();
     const direct = await audienceOf(reqs, String(a.sponsor_member), everyone);
-    return { ready: true, requesters: reqs, audience: direct.length, people: everyone.length, exposure: await exposureOf(memberId, direct, everyone) };
+    //  #5827 2단계 — 슬랙: 이 에이전트를 부르는 다리의 자리(경로의 places) · 쓰기 범위의 채널에 든 사람도 바로 받는다(답 · 글이 그 채널에 올라간다).
+    //   자리를 고르지 않은 멘션 경로는 봇이 든 어느 채널에서나 불린다(anywhere). 구성원으로 맞추지 못한 사람은 따로 센다(outside).
+    const { routesOfAgent, slackChannelPeople } = await import('../../org/bridge/agent.js');
+    const routes = await routesOfAgent(String(a.key));
+    const byBridge = new Map<string, Set<string>>();
+    let anywhere = false;
+    for (const r of routes.filter((x) => x.enabled)) {
+      if (r.match.places?.length) { const set = byBridge.get(r.bridge_id) ?? new Set<string>(); for (const p of r.match.places) set.add(p); byBridge.set(r.bridge_id, set); }
+      else if (r.match.on !== 'dm') anywhere = true;
+    }
+    for (const w of Array.isArray(a.writes) ? a.writes : []) {
+      const set = byBridge.get(String(w.bridge)) ?? new Set<string>();
+      for (const p of Array.isArray(w.places) ? w.places : []) set.add(String(p));
+      byBridge.set(String(w.bridge), set);
+    }
+    let outside = 0;
+    const errors: string[] = [];
+    const channelPeople = new Set<string>();
+    for (const [bridge, places] of byBridge) {
+      const got = await slackChannelPeople(bridge, [...places]).catch((e) => ({ members: [] as string[], outside: 0, error: String((e as Error)?.message ?? e) }));
+      for (const m of got.members) channelPeople.add(m);
+      outside += got.outside;
+      if (got.error) errors.push(got.error);
+    }
+    const everyoneSet = new Set(everyone);
+    const directAll = [...new Set([...direct, ...[...channelPeople].filter((m) => everyoneSet.has(m))])];
+    const slack = { channels: [...byBridge].map(([bridge, places]) => ({ bridge, places: [...places] })), outside, anywhere,
+      external_routes: routes.filter((r) => r.enabled && r.external).map((r) => ({ bridge: r.bridge_id, seq: r.seq })), errors };
+    return { ready: true, requesters: reqs, audience: directAll.length, people: everyone.length, exposure: { ...(await exposureOf(memberId, directAll, everyone)), slack } };
   });
 
   def('agent_list', R, async (q, c) => {
@@ -691,7 +719,11 @@ export function registerReads(def: Def): void {
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
-      identity: memberId ? await identitySummary(memberId) : null };
+      identity: memberId ? await identitySummary(memberId) : null,
+      //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(책임자가 판정) · 고를 수 있는 슬랙 다리.
+      writes: Array.isArray(a.writes) ? a.writes : [],
+      routes: await (await import('../../org/bridge/agent.js')).routesOfAgent(String(a.key)),
+      bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })) };
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
