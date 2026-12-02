@@ -1,5 +1,5 @@
-// 슬랙 다리(#1782)의 워크스페이스 격리 PG 통합 시험 — **실제 Postgres(pgvector) 필요**(기본 npm test 체인 밖 · node scripts/run-tests.mjs --pg).
-//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/org/slack-bridge/slack-bridge-tenancy.pg-test.mjs
+// 다리(#1782 슬랙 다리 → 공통 다리)의 워크스페이스 격리 PG 통합 시험 — **실제 Postgres(pgvector) 필요**(기본 npm test 체인 밖 · node scripts/run-tests.mjs --pg).
+//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/org/bridge/bridge-tenancy.pg-test.mjs
 //
 // 왜 이 계층인가(격리 리뷰 막을 것 2): 다리의 이벤트 처리 · 상태 쓰기는 요청 밖(소켓 콜백)에서 돈다. 그 일이 맞추기를 돌던 워크스페이스로 가는지는
 //  슈퍼유저 · 단일 워크스페이스로는 재지 못한다. 매니지드와 같은 조건 — 비특권 앱 역할 · ensureTenantPolicies 가 건 강제 행 보안 · 워크스페이스 둘 — 에서
@@ -9,7 +9,9 @@
 //  엣지 표(spec-1782 T): T1 같은 다리 id 를 두 워크스페이스가 써도 연결이 각자 하나 · T2 같은 event_id 가 둘에 와도 작업이 각자 하나(열쇠도 워크스페이스마다)
 //   · T3 작업 · 열쇠 · 상태가 제 워크스페이스에만, primary 에는 없다 · T4 앱 호출은 제 워크스페이스의 다리 설정으로(남의 다리 채널로는 못 부른다)
 //   · T5 한쪽 다리를 지워도 다른 쪽은 산다 · T6 한 워크스페이스의 맞추기가 오래 안 온 다른 워크스페이스(매니지드의 멈춘 워크스페이스)의 연결을 내리지 않는다
-//   · T7 앱 호출의 분당 상한은 워크스페이스마다(같은 다리 id 가 서로의 상한을 깎지 않는다).
+//   · T7 앱 호출의 분당 상한은 워크스페이스마다(같은 다리 id 가 서로의 상한을 깎지 않는다)
+//   · T8 웹훅 다리(spec-bridge-unify) — 진짜 HTTP 입구(express.raw 를 거쳐도 워크스페이스 컨텍스트가 남는가) · 같은 다리 id 를 두 워크스페이스가 각자의 비밀로 ·
+//     A 의 비밀로 B 에 못 들어감 · 같은 본문(같은 열쇠)이 둘에 와도 작업이 각자 하나 · 작업 · 열쇠 · 상태가 제 워크스페이스에만 · primary 없음 · 분당 상한도 워크스페이스마다.
 import pg from "pg";
 import http from "node:http";
 import { execFileSync } from "node:child_process";
@@ -89,8 +91,12 @@ try {
   const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/member-secret-store.js`);
   const svc = await import(`${D}/apps/app-jobs.js`);
   const { appServerPolicy } = await import(`${D}/apps/app-server-store.js`);
-  mgr = await import(`${D}/org/slack-bridge/manager.js`);
-  const { setSlackApiForTest } = await import(`${D}/org/slack-bridge/slack-api.js`);
+  mgr = await import(`${D}/org/bridge/manager.js`);
+  const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
+  const { setAppCredentialFetchForTest } = await import(`${D}/apps/app-credential/call.js`);
+  const { bridgeWebhookRouter } = await import(`${D}/org/bridge/webhook/route.js`);
+  const { setWebhookRateForTest } = await import(`${D}/org/bridge/webhook/transport.js`);
+  const express = (await import("express")).default;
   const { registry } = await import(`${D}/capabilities/index.js`);
   const cap = (n) => registry.get(n);
 
@@ -131,13 +137,20 @@ try {
   const port = server.address().port;
   const api = { base: `http://127.0.0.1:${port}/api`, fetch: (u, i) => fetch(u, i) };
   setSlackApiForTest(api);
+  //  slack_bridge_call 은 앱 자격의 바깥 호출로 나간다 — slack.com 만 가짜 슬랙으로(로컬 서버는 사설 IP 라 safeFetch 가 막는다).
+  setAppCredentialFetchForTest(async (url, opts) => {
+    const u = new URL(url);
+    if (u.hostname !== "slack.com") throw new Error(`가짜 슬랙 밖: ${u.hostname}`);
+    const res = await fetch(`http://127.0.0.1:${port}${u.pathname}`, { method: opts.method, headers: opts.headers, body: opts.body });
+    return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text(), truncated: false };
+  });
   const jobDeps = {
     policy: () => appServerPolicy(),
     env: () => ({ region: "ap-northeast-2", execRoleArn: process.env.LIVELY_APP_SERVER_EXEC_ROLE, awsAccountId: "111122223333", layerArn: "x", prefix: "lvly-app-", runtime: "nodejs22.x", arch: "arm64", codeStorage: "REFERENCE" }),
     invokeAsync: async () => {}, domain: () => "lvly.test", slug: () => "ws", now: () => Date.now(),
   };
   let clockSkew = 0;
-  mgr.setSlackBridgeDepsForTest({
+  mgr.setBridgeDepsForTest({
     api, allowSocketUrl: (u) => u.startsWith(`ws://127.0.0.1:${port}/`),
     startJob: (input, user, ctx) => svc.startAppJob(input, user, ctx, jobDeps),
     readSecret: mgr.readSecretOf, now: () => Date.now() + clockSkew, holder: "pgt-rls", delayMs: () => 30,
@@ -206,10 +219,12 @@ try {
   // ── T4 앱 호출은 제 워크스페이스의 다리 설정으로 ──
   const srv = { userId: "alice-b", email: "", scopes: ["memory"], projects: ["*"], appId: "policy", appServer: true, appAddress: "pub" };
   const okB = await inT(TB, () => cap("slack_bridge_call").handler({ bridge: "ops", method: "chat.postMessage", args: { channel: CH[TB.id], text: "B 답" } }, srv));
-  const crossB = await inT(TB, () => errOf(cap("slack_bridge_call").handler({ bridge: "ops", method: "chat.postMessage", args: { channel: CH[TA.id], text: "A 채널로" } }, srv)));
-  chk("T4 B 의 앱은 B 다리(B 채널)로 답한다 · A 다리의 채널로는 못 부른다(403)", okB.ok === true && crossB?.status === 403, String(crossB?.message));
+  //  보내기는 채널을 가리지 않는다(상민 2026-12-02) — B 의 앱이 A 채널 id 로 불러도 슬랙까지 간다(그 채널에 봇이 있나는 슬랙이 판정). 격리는 «어느 워크스페이스의 다리 ·
+  //   기록으로 도나» 다: B 의 부르기는 B 의 다리 행으로 돌고 B 에 기록된다.
+  const crossB = await inT(TB, () => cap("slack_bridge_call").handler({ bridge: "ops", method: "chat.postMessage", args: { channel: CH[TA.id], text: "A 채널로" } }, srv));
+  chk("T4 B 의 앱은 B 다리로 답한다 · 채널은 가리지 않는다(슬랙까지 간다)", okB.ok === true && crossB.ok === true, J(crossB));
   const logT = await byTenant("org_slack_bridge_call");
-  chk("T4 호출 기록도 제 워크스페이스에 · primary 없음", logT[TB.id] === 1 && !logT[TA.id] && !logT[SINGLE_TENANT_ID], J(logT));
+  chk("T4 호출 기록도 제 워크스페이스에 · primary 없음", logT[TB.id] === 2 && !logT[TA.id] && !logT[SINGLE_TENANT_ID], J(logT));
 
   // ── T5 한쪽 다리를 지워도 다른 쪽은 산다 ──
   await inT(TA, () => cap("org_slack_bridge_remove").handler({ id: "ops" }, boss, {}));
@@ -222,7 +237,7 @@ try {
   await inT(TA, () => cap("org_slack_bridge_set").handler({ id: "ops", app_id: "policy", route: "/api/slack/event", app_token_ref: "slack_bridge_app:a", bot_token_ref: "slack_bridge_bot:x", channels: [CH[TA.id]] }, boss, {}));
   await until(() => sockets.some((s) => s.app_id === "A111" && !s.closed), 3000, "A 다시 연결");
   clockSkew = 6 * 60 * 60_000;    // B 만 계속 맞추고 A 는 6시간 동안 맞추기가 오지 않았다(CP 틱은 깨어 있는 워크스페이스에만)
-  for (let i = 0; i < 3; i++) await inT(TB, () => mgr.reconcileSlackBridges());
+  for (let i = 0; i < 3; i++) await inT(TB, () => mgr.reconcileBridges());
   await sleep(150);
   chk("T6 B 의 맞추기는 A 의 연결을 건드리지 않는다", sockets.some((s) => s.app_id === "A111" && !s.closed)
     && (await inT(TA, async () => mgr.liveBridgeStatus("ops")?.connected)) === true);
@@ -241,6 +256,58 @@ try {
   }
   const bOk = await inT(TB, () => errOf(cap("slack_bridge_call").handler({ bridge: "ops", method: "chat.getPermalink", args: { channel: CH[TB.id], message_ts: "1.1" } }, srv)));
   chk("T7 A 가 다리 분당 상한(120)에 걸려도 같은 이름의 B 다리는 부른다", hitA?.status === 429 && usedA === 120 && bOk === null, `${usedA} ${hitA?.status} ${bOk?.status} ${bOk?.message ?? ""}`);
+
+  // ── T8 웹훅 다리 — 진짜 HTTP 입구 · 워크스페이스마다의 비밀 · 열쇠 · 작업 · 상태 ──
+  //  입구 앞에 매니지드의 테넌트 미들웨어처럼 «머리 → withTenant(…, next)» 를 둔다(index.ts 는 테넌트 미들웨어 → /hooks/bridge → 전역 express.json 순서).
+  const SEC = { [TA.id]: ["whA", "secret", "1"].join("-"), [TB.id]: ["whB", "secret", "2"].join("-") };
+  await setMemberSecret(GATEWAY_OWNER, "bridge_webhook", "a", { secret: SEC[TA.id] }, "t");
+  await setMemberSecret(GATEWAY_OWNER, "bridge_webhook", "b", { secret: SEC[TB.id] }, "t");
+  for (const t of [TA, TB]) {
+    await inT(t, () => cap("org_bridge_set").handler({ id: "hook", transport: "webhook", app_id: "policy", route: "/api/hook", run_as: t === TB ? "alice-b" : "alice",
+      verify: { kind: "token_query", secret_ref: `bridge_webhook:${t === TA ? "a" : "b"}` }, shape: { type: "type", key: "id" } }, boss, {}));
+  }
+  const web = express();
+  web.use((req, _res, next) => { const t = req.headers["x-t"] === "A" ? TA : req.headers["x-t"] === "B" ? TB : null; if (t) withTenant(t, () => next()); else next(); });
+  web.use("/hooks/bridge", bridgeWebhookRouter());
+  web.use(express.json());
+  const hs = await new Promise((ok) => { const x = web.listen(0, "127.0.0.1", () => ok(x)); });
+  const hport = hs.address().port;
+  const post = (who, token, body = { type: "issue", id: "same-1" }) => fetch(`http://127.0.0.1:${hport}/hooks/bridge/hook?token=${encodeURIComponent(token)}`,
+    { method: "POST", headers: { "content-type": "application/json", "x-t": who }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  try {
+    const a1 = await post("A", SEC[TA.id]);
+    const b1 = await post("B", SEC[TB.id]);
+    const aWithB = await post("A", SEC[TB.id]);
+    const bWithA = await post("B", SEC[TA.id]);
+    chk("T8a 각 워크스페이스는 제 비밀로만 받는다 — 같은 본문 · 같은 열쇠라도 둘 다 202 · 남의 비밀은 401",
+      a1.status === 202 && b1.status === 202 && aWithB.status === 401 && bWithA.status === 401, J({ a1, b1, aWithB, bWithA }));
+    const hookJobs = async (t) => (await jobsIn(t)).filter((j) => j.source === "webhook-bridge");
+    await until(async () => (await hookJobs(TA)).length === 1 && (await hookJobs(TB)).length === 1, 4000, "웹훅 작업 각자 하나");
+    const [wa] = await hookJobs(TA), [wb] = await hookJobs(TB);
+    const ba = JSON.parse(wa.body), bb = JSON.parse(wb.body);   // 작업 본문 칸은 JSON 글이다
+    chk("T8b 작업 — 워크스페이스마다 하나 · 제 run_as 로 · 본문은 제 요청", wa.requester === "alice" && wb.requester === "alice-b" && ba.event_key === "k:issue:same-1" && bb.event_key === "k:issue:same-1"
+      && ba.bridge === "hook" && ba.body.id === "same-1" && ba.actor.via === "run_as" && bb.actor.member === "alice-b", J({ ba, bb }));
+    const again = await post("A", SEC[TA.id]);
+    chk("T8c 같은 열쇠를 다시 보내면 그 워크스페이스에서만 같은 이벤트(200 duplicate)", again.status === 200 && again.body.duplicate === true && (await hookJobs(TA)).length === 1, J(again));
+    const none = await post("", SEC[TA.id]);
+    chk("T8d 워크스페이스를 모르는 요청은 primary 로 가고 거기엔 웹훅 다리가 없다(404) — 남의 워크스페이스로 새지 않는다", none.status === 404, J(none));
+    await sleep(1300);   // 상태는 1초마다 한 번에 적는다
+    const hookEv = Object.fromEntries((await owner(`SELECT tenant_id::text AS t, count(*)::int AS n FROM org_slack_bridge_event WHERE bridge_id='hook' GROUP BY 1`)).map((r) => [r.t, r.n]));
+    const hookSt = Object.fromEntries((await owner(`SELECT tenant_id::text AS t, status FROM org_slack_bridge WHERE id='hook'`)).map((r) => [r.t, r.status]));
+    chk("T8e 열쇠 · 상태가 제 워크스페이스에만 · primary 없음 · 검증 실패도 제 다리에 센다",
+      hookEv[TA.id] === 1 && hookEv[TB.id] === 1 && !hookEv[SINGLE_TENANT_ID] && hookSt[TA.id]?.forwarded === 1 && hookSt[TB.id]?.forwarded === 1
+        && hookSt[TA.id]?.rejected === 1 && hookSt[TB.id]?.rejected === 1 && hookSt[TA.id]?.duplicates === 1 && !(SINGLE_TENANT_ID in hookSt), J({ hookEv, hookSt }));
+    const leaked = J(await owner(`SELECT * FROM org_slack_bridge WHERE id='hook'`)) + J(await owner(`SELECT body FROM org_app_job WHERE source='webhook-bridge'`));
+    chk("T8f 검증 비밀 값은 다리 행 · 작업 본문 어디에도 없다", !leaked.includes(SEC[TA.id]) && !leaked.includes(SEC[TB.id]));
+    setWebhookRateForTest(5);   // A 는 앞서 세 번(a1 · aWithB · again), B 는 두 번(b1 · bWithA) 보냈다
+    const burstA = [];
+    for (let i = 0; i < 4; i++) burstA.push((await post("A", SEC[TA.id], { type: "issue", id: `burst-${i}` })).status);
+    const bAfter = await post("B", SEC[TB.id], { type: "issue", id: "burst-b" });
+    chk("T8g 웹훅 분당 상한도 워크스페이스마다 — A 가 다 써도 같은 이름의 B 다리는 받는다", J(burstA) === J([202, 202, 429, 429]) && bAfter.status === 202, J({ burstA, b: bAfter.status }));
+  } finally {
+    setWebhookRateForTest(null);
+    await new Promise((ok) => hs.close(ok));
+  }
 } catch (e) {
   fail++;
   console.error("FAIL (예외)", e);
@@ -250,7 +317,7 @@ try {
     console.error("진단 org_slack_bridge_event:", JSON.stringify((await dbc.query(`SELECT tenant_id, bridge_id, event_key, outcome FROM org_slack_bridge_event`)).rows));
   } catch (d) { console.error("진단 실패", d); }
 } finally {
-  try { mgr?.stopAllSlackBridges(); mgr?.setSlackBridgeDepsForTest(null); } catch { /* */ }
+  try { mgr?.stopAllBridges(); mgr?.setBridgeDepsForTest(null); } catch { /* */ }
   for (const s of wss?.clients ?? []) s.terminate();
   if (server) await new Promise((ok) => server.close(ok));
   await itemsPool?.end().catch(() => {});

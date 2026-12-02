@@ -1,11 +1,12 @@
 // 슬랙 다리(#1782) PG 통합 시험 — **실제 Postgres 필요**(기본 npm test 체인 밖 · node scripts/run-tests.mjs --pg).
-//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/org/slack-bridge/slack-bridge.pg-test.mjs
+//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/org/bridge/slack/slack-bridge.pg-test.mjs
 //
 // 왜 이 계층인가: 한 번만 넘기기(열쇠 UNIQUE) · 신원 매핑(person_identity · 금고 · 이메일) · 동의 · 작업 행의 source/automation · 호출 기록 · 토큰이 어디에도
 //  안 남는다는 약속은 전부 DB 의 사실이다. 슬랙은 가짜(로컬 HTTP + 소켓 모드 ws 서버)고, 다리는 진짜 맞추기 · 진짜 소켓 · 진짜 startAppJob(가짜 Lambda)으로 돈다.
 //  엣지 표 N6 · N7 · I1~I11 · D1 · D5~D10 · K1~K6 · A-h · S1 (spec-1782) · I12 · I13 예전 범위 동의(#1644) · RW1~RW5 롤 창(run_as_human 칸이 아직 없을 때)
-//  · P1~P8 보내기 · 거르기 범용화(spec-bridge-egress-filter — 아무 메서드 · 막는 메서드 · "*" 로 받는 반응 · 고친 글 · 슬래시 명령 · 봇 초대).
-import "../../../scripts/test-apps-root.mjs";
+//  · P1~P8 보내기 · 거르기 범용화(spec-bridge-egress-filter — 아무 메서드 · 막는 메서드 · "*" 로 받는 반응 · 고친 글 · 슬래시 명령 · 봇 초대)
+//  · 공통 다리(spec-bridge-unify — L1~L4 낡은 슬랙 이름 · slack_bridge_call 은 앱 자격 길로 · 보내기는 채널을 가리지 않는다 · RW6~RW8 transport · config 칸이 없을 때).
+import "../../../../scripts/test-apps-root.mjs";
 import pg from "pg";
 import http from "node:http";
 import { WebSocketServer } from "ws";
@@ -23,7 +24,7 @@ process.env.ITEMS_DATABASE_URL = dsnFor(DB);
 process.env.CONNECTOR_SECRET_KEY = "1782".repeat(16);
 for (const k of ["LIVELY_APP_SERVER_POLICY", "LIVELY_APP_SERVER_TENANTS", "LIVELY_APP_SERVER_PREFIX", "LIVELY_APP_DOMAIN", "AWS_REGION", "LIVELY_APP_SERVER_REGION", "LIVELY_APP_SERVER_HOST"]) delete process.env[k];
 process.env.LIVELY_APP_SERVER_EXEC_ROLE = "arn:aws:iam::111122223333:role/lvly-app-exec";
-const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
+const D = new URL("../../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
 await initAllSchemas({ quiet: true });
 const { itemsPool } = await import(`${D}/db/client.js`);
@@ -32,9 +33,10 @@ const { setMemberSecret, GATEWAY_OWNER, memberOwner } = await import(`${D}/org/c
 const svc = await import(`${D}/apps/app-jobs.js`);
 const js = await import(`${D}/apps/app-jobs-store.js`);
 const { appServerPolicy } = await import(`${D}/apps/app-server-store.js`);
-const mgr = await import(`${D}/org/slack-bridge/manager.js`);
-const store = await import(`${D}/org/slack-bridge/store.js`);
-const { setSlackApiForTest } = await import(`${D}/org/slack-bridge/slack-api.js`);
+const mgr = await import(`${D}/org/bridge/manager.js`);
+const store = await import(`${D}/org/bridge/store.js`);
+const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
+const { setAppCredentialFetchForTest } = await import(`${D}/apps/app-credential/call.js`);
 const { registry } = await import(`${D}/capabilities/index.js`);
 
 let pass = 0, fail = 0;
@@ -117,6 +119,17 @@ await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const port = server.address().port;
 const api = { base: `http://127.0.0.1:${port}/api`, fetch: (u, i) => fetch(u, i) };
 setSlackApiForTest(api);
+//  slack_bridge_call 은 앱 자격의 바깥 호출(safeFetch)로 나간다 — 로컬 가짜 슬랙은 사설 IP 라 safeFetch 가 막으므로 그 자리만 바꿔 끼운다(slack.com → 가짜 슬랙).
+const credFetched = [];
+setAppCredentialFetchForTest(async (url, opts) => {
+  const u = new URL(url);
+  credFetched.push({ host: u.hostname, path: u.pathname, allowlist: opts.allowlist, auth: opts.headers?.Authorization ?? "" });
+  if (u.hostname !== "slack.com") throw new Error(`가짜 슬랙 밖: ${u.hostname}`);
+  const res = await fetch(`http://127.0.0.1:${port}${u.pathname}`, { method: opts.method, headers: opts.headers, body: opts.body });
+  const text = await res.text();
+  const max = opts.maxBytes ?? 262144;
+  return { status: res.status, headers: Object.fromEntries(res.headers), body: text.length > max ? text.slice(0, max) : text, truncated: text.length > max };
+});
 
 // ── 가짜 Lambda(앱 백그라운드 작업이 부르는 자리) ──
 const invokes = [];
@@ -127,7 +140,7 @@ const jobDeps = {
   domain: () => "lvly.test", slug: () => "ws", now: () => Date.now(),
 };
 let slowMs = 0, running = 0, maxRunning = 0;
-mgr.setSlackBridgeDepsForTest({
+mgr.setBridgeDepsForTest({
   api, allowSocketUrl: (u) => u.startsWith(`ws://127.0.0.1:${port}/`),
   startJob: async (input, user, ctx) => {
     running++; maxRunning = Math.max(maxRunning, running);
@@ -191,7 +204,12 @@ try {
     const off = await setBridge({ id: "later", app_id: "policy", route: "/x", app_token_ref: "slack_bridge_app:later", bot_token_ref: "slack_bridge_bot:later", enabled: false });
     chk("N7 끈 다리는 금고 칸이 비어도 저장된다", off.created === true && off.bridge.enabled === false);
     const ok = await setBridge({ id: "ops", app_id: "policy", route: "POST /api/slack/event", app_token_ref: "slack_bridge_app:ops", bot_token_ref: "slack_bridge_bot:ops", channels: [C1, C2], react: "eyes" });
-    chk("N1' 저장 — 라우트 정규화 · 경고 없음", ok.created === true && ok.bridge.route === "/api/slack/event" && ok.warnings.length === 0, JSON.stringify(ok.warnings));
+    chk("N1' 저장 — 라우트 정규화 · 경고는 «slack_bridge_call 은 낡은 이름» 하나(L1 — 앱 자격으로 옮기라)", ok.created === true && ok.bridge.route === "/api/slack/event"
+      && ok.warnings.length === 1 && /낡은 이름/.test(ok.warnings[0]) && /app_credential_call/.test(ok.warnings[0]) && ok.deprecated && JSON.stringify(ok.bridge.channels) === JSON.stringify([C1, C2]),
+      JSON.stringify(ok.warnings));
+    const gen = (await cap("org_bridges").handler({}, boss, {})).bridges.find((b) => b.id === "ops");
+    chk("L1 낡은 이름으로 만든 다리가 org_bridges 에 slack_socket 다리로 — places · bot_events 이름으로", gen?.transport === "slack_socket"
+      && JSON.stringify(gen.places) === JSON.stringify([C1, C2]) && gen.bot_events === false && gen.react === "eyes" && !("channels" in gen), JSON.stringify(gen));
     const e5 = await errOf(setBridge({ id: "ops2", app_id: "other", route: "/x", app_token_ref: "slack_bridge_app:ops", bot_token_ref: "slack_bridge_bot:ops" }));
     chk("N6e 같은 앱 수준 토큰 칸을 다른 다리가 쓰면 409", e5?.status === 409, String(e5?.message));
     const w = await setBridge({ id: "warn", app_id: "other", route: "/x", app_token_ref: "slack_bridge_app:warn", bot_token_ref: "slack_bridge_bot:ops", enabled: false, bot_messages: true });
@@ -462,8 +480,13 @@ try {
     await setBridge({ id: "ops", channels: [C1, C2, "C0NOTIN00"] });
     const rf = await call.handler({ bridge: "ops", method: "chat.postMessage", args: { channel: "C0NOTIN00", text: "x" } }, srv());
     chk("K4b 슬랙의 실패는 ok:false · error 로(던지지 않는다)", rf.ok === false && rf.error === "not_in_channel");
-    const c4 = await errOf(call.handler({ bridge: "ops", method: "chat.postMessage", args: { channel: C9, text: "x" } }, srv()));
-    chk("C4a' 다리 채널 밖 → 403 · 슬랙에 안 나감", c4?.status === 403 && !calls.some((c) => c.body.channel === C9 && c.method === "chat.postMessage"));
+    const c4 = await call.handler({ bridge: "ops", method: "chat.postMessage", args: { channel: C9, text: "x" } }, srv());
+    chk("C4a' 보내기는 채널을 가리지 않는다 — 다리 채널 밖도 슬랙까지 간다(경계는 봇 권한 · 봇이 든 채널 — 상민 2026-12-02)",
+      c4.ok === true && calls.some((c) => c.body.channel === C9 && c.method === "chat.postMessage"), JSON.stringify(c4));
+    const lastCred = credFetched.at(-1);
+    chk("L4 slack_bridge_call 은 앱 자격의 바깥 호출로 — slack.com 만 허용 · 봇 토큰은 Authorization 머리로(앱은 못 본다)",
+      lastCred?.host === "slack.com" && lastCred.path === "/api/chat.postMessage" && JSON.stringify(lastCred.allowlist) === JSON.stringify(["slack.com:443"]) && lastCred.auth === `Bearer ${BOT_TOK}`,
+      JSON.stringify({ ...lastCred, auth: lastCred?.auth ? "(있음)" : "" }));
     //  C1' 메서드 목록은 없다 — 봇 권한 밖 메서드는 슬랙까지 가서 슬랙이 거절한다(가짜 슬랙은 모르는 메서드를 ok:false 로 — 실제로는 not_allowed_token_type · missing_scope).
     const c1 = await call.handler({ bridge: "ops", method: "admin.users.remove", args: { user: "U_BOB" } }, srv());
     chk("C1' 목록에 없던 메서드도 슬랙까지 간다 — 거절은 ok:false · error 로(던지지 않는다)",
@@ -490,12 +513,12 @@ try {
   {
     const n0 = sockets.filter((s) => s.app_id === "A777").length;
     await setMemberSecret(GATEWAY_OWNER, "slack_bridge_app", "ops", { secret: APP_TOK2 }, "t");
-    const rr = await mgr.reconcileSlackBridges();
+    const rr = await mgr.reconcileBridges();
     await until(() => sockets.filter((s) => s.app_id === "A777").length === n0 + 1 && mgr.liveBridgeStatus("ops")?.connected === true, 4000, "토큰 교체 뒤 다시 붙음");
     chk("D6 금고의 토큰을 갈면 다시 붙는다(새 토큰으로)", rr.restarted >= 1 && calls.some((c) => c.method === "apps.connections.open" && c.token === APP_TOK2), JSON.stringify(rr));
-    mgr.stopAllSlackBridges();
+    mgr.stopAllBridges();
     await until(() => sockets.filter((s) => s.app_id === "A777").every((s) => s.closed), 3000, "내림");
-    await mgr.reconcileSlackBridges();
+    await mgr.reconcileBridges();
     await until(() => mgr.liveBridgeStatus("ops")?.connected === true, 4000, "재시작 뒤 붙음");
     chk("D5 게이트웨이 재시작(연결을 다 내리고 맞추기) → 다시 붙는다", sockets.filter((s) => s.app_id === "A777" && !s.closed).length === 1);
     //  재시작 뒤에도 같은 이벤트는 다시 작업이 되지 않는다(열쇠는 DB 에 있다).
@@ -503,8 +526,8 @@ try {
     const env = message("U_ALICE", "재시작 뒤 첫 글");
     await send(env);
     await until(async () => (await jobs()).length === before + 1, 3000, "작업");
-    mgr.stopAllSlackBridges();
-    await mgr.reconcileSlackBridges();
+    mgr.stopAllBridges();
+    await mgr.reconcileBridges();
     await until(() => mgr.liveBridgeStatus("ops")?.connected === true, 4000, "다시");
     await send({ ...env, envelope_id: "env-after-restart", retry_attempt: 2 });
     await sleep(200);
@@ -550,8 +573,8 @@ try {
     const rv = await errOf(call.handler({ bridge: "ops", method: "auth.revoke", args: {} }, srv()));
     const oa = await errOf(call.handler({ bridge: "ops", method: "oauth.v2.access", args: { code: "x" } }, srv()));
     chk("P2 auth.revoke · oauth.* → 400 · 슬랙에 안 나감", rv?.status === 400 && oa?.status === 400 && calls.length === n1, `${rv?.status} ${oa?.status} ${calls.length - n1}`);
-    const outCh = await errOf(call.handler({ bridge: "ops", method: "conversations.history", args: { channel: C9 } }, srv()));
-    chk("P2b 읽기 메서드도 다리 채널 밖은 403 · 슬랙에 안 나감", outCh?.status === 403 && !calls.slice(n1).some((c) => c.body.channel === C9), String(outCh?.status));
+    const outCh = await call.handler({ bridge: "ops", method: "conversations.history", args: { channel: C9 } }, srv());
+    chk("P2b 읽기 메서드도 채널을 가리지 않는다 — 슬랙까지 간다", outCh.ok === true && calls.slice(n1).some((c) => c.body.channel === C9 && c.method === "conversations.history"), JSON.stringify(outCh));
 
     //  P3~P7 — 받을 종류를 "*" 로(코어는 채널 · 봇 자신 · 신원만 본다).
     const saved = await setBridge({ id: "ops", events: ["*"] });
@@ -653,7 +676,7 @@ try {
     const rollIn = (over = {}) => ({
       id: "roll", app_id: "policy", route: "POST /api/slack/event", enabled: false,
       app_token_ref: { owner: "gateway", kind: "slack_bridge_app", scope_key: "ops" }, bot_token_ref: { owner: "gateway", kind: "slack_bridge_bot", scope_key: "ops" },
-      events: [], channels: [], bot_messages: true, bot_ids: ["BWF"], run_as: "runner", run_as_human: false, react: null, note: "앞", ...over,
+      transport: "slack_socket", webhook: null, events: [], places: [], bot_events: true, bot_ids: ["BWF"], run_as: "runner", run_as_human: false, react: null, note: "앞", ...over,
     });
     await store.upsertBridge(rollIn(), "boss");
     await dbc.query(`ALTER TABLE org_slack_bridge DROP COLUMN run_as_human`);
@@ -663,7 +686,7 @@ try {
       chk("RW1 칸이 없어도 목록 · 한 건 읽기가 돈다(run_as_human 은 false)",
         Array.isArray(list?.rows) && list.rows.some((r) => r.id === "roll" && r.run_as_human === false) && one?.row?.id === "roll" && one.row.run_as_human === false && one.row.note === "앞",
         JSON.stringify(list?.rows ?? list?.message) + " / " + JSON.stringify(one?.row ?? one?.message));
-      const rec = await errOf(mgr.reconcileSlackBridges().then((out) => { throw { out }; }));
+      const rec = await errOf(mgr.reconcileBridges().then((out) => { throw { out }; }));
       chk("RW2 칸이 없어도 맞추기가 던지지 않는다", !!rec?.out && typeof rec.out.active === "number", String(rec?.message ?? JSON.stringify(rec)));
       const saved = await errOf(store.upsertBridge(rollIn({ note: "뒤" }), "boss").then((row) => { throw { row }; }));
       chk("RW3 칸이 없어도 꺼진 값(false) 저장은 된다", saved?.row?.note === "뒤" && saved.row.run_as_human === false && (await q(`SELECT note FROM org_slack_bridge WHERE id='roll'`))[0]?.note === "뒤",
@@ -675,15 +698,40 @@ try {
     }
     const after = await store.upsertBridge(rollIn({ run_as_human: true }), "boss");
     chk("RW5 칸이 생기면 켠 값이 저장 · 읽기에 실린다", after.run_as_human === true && (await store.getBridge("roll"))?.run_as_human === true);
+    //  RW6~RW8 — 공통 다리의 칸(transport · config)이 아직 없을 때. 슬랙 다리는 그대로 읽히고 · 맞춰지고 · 저장되며, 웹훅 다리 저장만 503.
+    const hook = { id: "rollhook", transport: "webhook", app_id: "policy", route: "/api/hook", enabled: false, app_token_ref: null, bot_token_ref: null,
+      webhook: { verify: { kind: "token_query", name: "token", prefix: "", encoding: "hex", timestamp_header: null, template: "{body}", tolerance_s: 300, secret_ref: { owner: "gateway", kind: "bridge_webhook", scope_key: "x" } },
+        shape: { system: null, type: null, key: null, actor: null, actor_type: null, member_types: [], bot_types: [], place: null, ignore_actors: [] } },
+      events: ["*"], places: [], bot_events: false, bot_ids: [], run_as: "runner", run_as_human: false, react: null, note: null };
+    await dbc.query(`ALTER TABLE org_slack_bridge DROP COLUMN transport, DROP COLUMN config`);
+    try {
+      const rows = await errOf(store.listBridges().then((r) => { throw { rows: r }; }));
+      chk("RW6 transport · config 칸이 없어도 목록이 돌고 행은 slack_socket 으로 읽힌다", Array.isArray(rows?.rows) && rows.rows.some((r) => r.id === "roll" && r.transport === "slack_socket" && r.run_as_human === true),
+        JSON.stringify(rows?.rows ?? rows?.message));
+      const rec = await errOf(mgr.reconcileBridges().then((out) => { throw { out }; }));
+      chk("RW6 칸이 없어도 맞추기가 던지지 않는다", !!rec?.out && typeof rec.out.active === "number", String(rec?.message ?? JSON.stringify(rec)));
+      const w = await errOf(store.upsertBridge(hook, "boss"));
+      chk("RW7 칸이 없을 때 웹훅 다리 저장은 503 · 행이 생기지 않는다", w?.status === 503 && !(await q(`SELECT 1 FROM org_slack_bridge WHERE id='rollhook'`)).length, String(w?.status) + " " + String(w?.message));
+      const sl = await errOf(store.upsertBridge(rollIn({ note: "칸 없이" }), "boss").then((row) => { throw { row }; }));
+      chk("RW8 칸이 없을 때 슬랙 다리 저장은 된다", sl?.row?.note === "칸 없이" && sl.row.transport === "slack_socket", String(sl?.message ?? JSON.stringify(sl?.row)));
+    } finally {
+      await dbc.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS transport TEXT NOT NULL DEFAULT 'slack_socket'`);
+      await dbc.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}'::jsonb`);
+    }
+    //  칸이 생기면 저장 · 읽기는 늘 먼저 모든 칸으로 시도하므로 칸 기억(30초)을 기다리지 않는다.
+    const hk = await store.upsertBridge(hook, "boss");
+    chk("RW8' 칸이 생기면 웹훅 다리도 저장 · 읽기에 실린다", hk.transport === "webhook" && (await store.getBridge("rollhook"))?.webhook?.verify.kind === "token_query");
+    await store.removeBridge("rollhook");
     await store.removeBridge("roll");
   }
 } catch (e) {
   fail++;
   console.error("FAIL (예외)", e);
 } finally {
-  mgr.stopAllSlackBridges();
-  mgr.setSlackBridgeDepsForTest(null);
+  mgr.stopAllBridges();
+  mgr.setBridgeDepsForTest(null);
   setSlackApiForTest(null);
+  setAppCredentialFetchForTest(null);
   for (const s of wss.clients) s.terminate();
   await new Promise((ok) => server.close(ok));
   await itemsPool.end().catch(() => {});
