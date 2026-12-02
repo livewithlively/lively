@@ -20,7 +20,7 @@ import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
 import { normWebUrl } from './web-url.js';
 import { type BTab, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';
-import { dialogHeadText } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
+import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
 import { tasksPart } from './panes-tasks.js';
@@ -1039,18 +1039,17 @@ function liveWebPart(ctx: PartCtx): Part {
     dlgOk.disabled = true; dlgNo.disabled = true;
     void answerDialog(t, accept, d.kind === 'prompt' && accept ? dlgIn.value : undefined)
       .catch(() => { toast('이미 닫힌 창이에요 — AI 가 먼저 답했거나 페이지가 바뀌었어요.'); })
-      .finally(() => {
-        dlgOk.disabled = false; dlgNo.disabled = false;
-        sync();
-        if (dlgFocus && dlg.hidden) { dlgFocus = false; try { t.view.focus(); } catch { /* 탭이 닫혔다 */ } }
-      });
+      .finally(() => { dlgOk.disabled = false; dlgNo.disabled = false; sync(); });
   };
   dlgOk.onclick = () => dlgAnswer(true);
   dlgNo.onclick = () => dlgAnswer(false);
   dlgCard.onkeydown = (e: KeyboardEvent) => {
-    if (e.isComposing) return;
-    if (e.key === 'Enter') { e.preventDefault(); dlgAnswer(true); }
-    else if (e.key === 'Escape') { e.preventDefault(); dlgAnswer(getTab(key)?.dialogs[0]?.kind === 'alert'); }
+    const a = dialogKeyAction(e.key, {
+      onButton: e.target instanceof HTMLButtonElement, composing: e.isComposing, kind: getTab(key)?.dialogs[0]?.kind || 'alert',
+    });
+    if (!a) return;   // 단추 위 Enter 는 그 단추의 누르기에 맡긴다([취소]에서 Enter = 취소)
+    e.preventDefault();
+    dlgAnswer(a === 'accept');
   };
   const empty = el('div', { class: 'pn-web-empty' },
     el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
@@ -1097,7 +1096,17 @@ function liveWebPart(ctx: PartCtx): Part {
     empty.hidden = !!t.url;
     const d = t.dialogs[0];
     dlg.hidden = !d;
-    if (!d) { dlgShown = ''; return; }
+    if (!d) {
+      dlgShown = '';
+      //  대화상자가 그 탭의 초점을 가져왔었다 — 누가 답했든(사람 · AI) 닫히면 초점을 그 탭에 돌려준다. 초점이 이미 다른 데로 갔으면(사람이
+      //   다른 칸을 눌렀다) 건드리지 않는다 — 숨은 카드 · 빈 자리에 남아 있을 때만.
+      if (dlgFocus) {
+        dlgFocus = false;
+        const ae = document.activeElement;
+        if (!ae || ae === document.body || dlg.contains(ae)) { try { t.view.focus(); } catch { /* 탭이 닫혔다 */ } }
+      }
+      return;
+    }
     if (dlgShown === d.id) return;
     dlgShown = d.id;
     dlgHead.textContent = dialogHeadText(d);

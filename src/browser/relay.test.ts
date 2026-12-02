@@ -523,14 +523,19 @@ test("DR4 화면이 하나뿐이면 말이 없어도 그 화면으로(고를 것
   assert.equal(await p, 1);
 });
 
-test("DR5 세션 탭을 쥔 화면이라도 말이 없으면 다른 화면으로 — 침묵이 세션 적중보다 아래", async () => {
+test("DR5 세션 탭을 쥔 화면은 한 번의 침묵엔 그대로(살아 있어도 한 번은 걸린다) · 두 번 연달아면 다른 화면으로", async () => {
   const { relay, b } = await silentRig();
   relay.setState(K, "host-bbbb2", { sessions: [] });
-  // a 가 세션 탭을 쥐었다는 보고는 «말» 이라 침묵을 푼다 — 그래서 보고 뒤에 다시 한 번 한도를 넘긴다
+  // a 가 세션 탭을 쥐었다는 보고는 «말» 이라 침묵을 푼다 — 그래서 보고 뒤에 다시 한도를 넘긴다
   relay.setState(K, "host-aaaa1", { sessions: ["box-s-12345678"] });
   await assert.rejects(relay.call(K, { op: "read", session: "box-s-12345678" }, 1_000), isCode("timeout"));
-  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-bbbb2", "말 없는 화면이 세션 적중으로 이겼다");
+  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-aaaa1", "한 번 늦은 세션 화면을 곧바로 버렸다 — 다음 이동이 다른 컴퓨터에 갈라진 탭을 만든다");
+  assert.equal(relay.pick(K, null)?.id, "host-bbbb2", "세션 없는 명령은 한 번의 침묵에도 다른 화면으로 가야 한다");
+  await assert.rejects(relay.call(K, { op: "read", session: "box-s-12345678" }, 1_000), isCode("timeout"));
+  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-bbbb2", "두 번 연달아 말 없는 세션 화면이 여전히 이겼다");
   assert.equal(b.pushed.length, 0);
+  relay.setState(K, "host-aaaa1", { active_at: Date.now() });
+  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-aaaa1", "다시 말한 뒤에도 침묵 횟수가 남았다");
 });
 
 test("DR7·DR8 한도 안에 답하면 침묵 아님 · 다른 열쇠의 화면이 같은 id 로 답해도 침묵은 안 풀린다", async () => {

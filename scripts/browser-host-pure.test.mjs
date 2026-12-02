@@ -22,7 +22,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
 const { sessionOfKey, tabNoOfKey, keyOfTab, slotOfKey, dockScale } = await import(join(root, "public/app/v2/browser-tabs.js"));
 const { evalSource, callSource } = await import(join(root, "public/app/lib/browser-page.js"));
 const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB_MSG, missingTabMsg, shotStuckMessage,
-  dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote, dialogKeyAction } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
 
 // panes-kit 의 저장 열쇠 규칙(같은 규칙을 글로 옮긴 것 — panes-kit 은 DOM 을 끌어와 node 에서 못 부른다).
@@ -451,6 +451,15 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
   ok(de instanceof Error && de.name === "DialogBlockedError" && de.dialog.message === "m" && de.more === 1 && de.message === dialogBlockedMessage({ kind: "alert", message: "m" }, 1),
     "DK7 Error 이고 대화상자 · 줄 선 수를 싣는다");
   ok(dialogOpenedNote("누르자", { kind: "confirm", message: "m" }).startsWith("누르자 페이지가 확인 창(confirm)"), "DK7 도중에 떴을 때의 안내");
+  //  DK8 — 사람 칸 대화상자의 키(격리 리뷰: [취소]에 초점을 두고 Enter → «확인» 으로 답하던 결함)
+  const K8 = (key, onButton, kind = "confirm", composing = false) => dialogKeyAction(key, { onButton, composing, kind });
+  eq(K8("Enter", true), null, "DK8 단추 위 Enter 는 가로채지 않는다(그 단추가 눌린다 — [취소]면 취소)");
+  eq(K8("Enter", false), "accept", "DK8 단추가 아닌 자리(카드 · 입력칸)의 Enter 는 확인");
+  eq(K8("Escape", true), "dismiss", "DK8 Esc 는 어디서든 취소(confirm)");
+  eq(K8("Escape", false, "alert"), "accept", "DK8 alert 의 Esc 는 닫기(= 확인)");
+  eq(K8("Enter", false, "confirm", true), null, "DK8 한글 조합 중 Enter 는 조합 몫");
+  eq(K8("Escape", false, "confirm", true), null, "DK8 한글 조합 중 Esc 도 조합 몫");
+  eq(K8("a", false), null, "DK8 그 밖의 키는 건드리지 않는다");
 }
 
 // ── DH. 페이지 대화상자 배선(browser-host) — 페이지를 건드리는 명령은 떠 있으면 곧바로 거절 · 찍기·이동·답하기만 통과 ──────────
@@ -477,8 +486,18 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
   ok(/case 'dialog': return opDialog\(S, a\);/.test(HOST2), "DH3 dialog 명령이 이어져 있다");
   const exec = HOST2.slice(HOST2.indexOf("async function exec("), HOST2.indexOf("async function opTabs("));
   ok(/blockIfDialog\(t\);/.test(exec) && /dialogOpened\(t\)/.test(exec) && /watch\.off\(\)/.test(exec), "DH4 exec 는 떠 있으면 안 보내고, 도중에 뜨면 기다리지 않는다(듣기를 끊는다)");
-  const nav = HOST2.slice(HOST2.indexOf("async function opNavigate("), HOST2.indexOf("async function opShot("));
-  ok(nav.indexOf("dismissDialogs(t)") > 0 && nav.indexOf("dismissDialogs(t)") < nav.indexOf("loadAndWait("), "DH5 이동은 떠 있던 대화상자를 먼저 닫는다");
+  const nav = HOST2.slice(HOST2.indexOf("async function opNavigate("), HOST2.indexOf("async function loadThroughDialogs("));
+  const navLoads = (nav.match(/loadThroughDialogs\(t, /g) || []).length;
+  ok(nav.indexOf("dismissDialogs(t)") > 0 && nav.indexOf("dismissDialogs(t)") < nav.indexOf("loadThroughDialogs(") && navLoads === 4 && !/loadAndWait\(/.test(nav),
+    "DH5 이동은 떠 있던 대화상자를 먼저 닫고, 주소·뒤로·앞으로·새로고침 넷 다 «이동 중 뜬 창도 닫으며» 간다");
+  const thr = HOST2.slice(HOST2.indexOf("async function loadThroughDialogs("), HOST2.indexOf("async function opShot("));
+  ok(/round >= 5/.test(thr) && /dismissDialogs\(t\)/.test(thr) && /w\.off\(\)/.test(thr), "DH5b 이동 중 뜬 창은 닫고 계속 — 끝없이 띄우는 페이지는 5번까지만 쫓는다");
+  ok(thr.indexOf("if (committed) return;") > 0 && thr.indexOf("if (committed) return;") < thr.indexOf("closed.push(...(await dismissDialogs(t)))")
+    && /addEventListener\('did-navigate', onCommit\)/.test(thr) && /removeEventListener\('did-navigate', onCommit\)/.test(thr),
+    "DH5c 새 문서가 확정된 뒤 뜬 창(새 페이지의 것)은 닫지 않고 곧바로 돌려준다 — 닫는 것은 떠나는 페이지의 창뿐");
+  const act = HOST2.slice(HOST2.indexOf("async function opAct("), HOST2.indexOf("const UPLOAD_MAX"));
+  ok(/while \(t\.loading && !t\.dialogs\.length && Date\.now\(\) < end\) await nap\(t, 150\);/.test(act), "DH7 누른 뒤 열리는 새 페이지가 대화상자를 띄우면 열기를 더 기다리지 않는다");
+  ok(/if \(!document\.hidden \|\| t\.dialogs\.length\) \{ await sleep\(ms\); return; \}/.test(HOST2), "DH8 대화상자가 떠 있으면 숨은 창에서도 타이머로 쉰다(왕복이 곧바로 실패해 빈 고리로 돌지 않게)");
   ok(/if \(t\.dialogs\.length\) return false;/.test(HOST2.slice(HOST2.indexOf("async function ping("))), "DH6 빈 왕복은 대화상자가 떠 있으면 기다리지 않는다");
 }
 

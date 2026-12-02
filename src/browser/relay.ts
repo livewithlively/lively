@@ -98,6 +98,8 @@ interface Host {
    *  알린 채 잠든 다른 컴퓨터의 앱이 탭 없는 세션의 명령을 전부 받아 시간 초과만 되풀이했다(#5883 실측: 0.1.424 · tabs 10초).
    */
   silentSince: number;
+  /** 다시 말하기 전까지 답 없이 넘긴 명령 수 — 그 세션의 탭을 쥔 화면은 두 번째부터 뒤로 보낸다(rank). */
+  silentCount: number;
 }
 
 interface Pending {
@@ -163,7 +165,7 @@ export class BrowserRelay {
     const at = this.now();
     const host: Host = {
       id: h.id, key: h.key, push: h.push, end: h.end,
-      connectedAt: at, activeAt: at, focused: false, sessions: new Set(), info: h.info ?? {}, silentSince: 0,
+      connectedAt: at, activeAt: at, focused: false, sessions: new Set(), info: h.info ?? {}, silentSince: 0, silentCount: 0,
     };
     this.hosts.set(h.id, host);
     return () => { if (this.hosts.get(h.id) === host) this.detach(h.id, "closed"); };
@@ -188,7 +190,7 @@ export class BrowserRelay {
   setState(key: string, id: string, st: HostState): boolean {
     const h = this.hosts.get(id);
     if (!h || h.key !== key) return false;
-    h.silentSince = 0;   // 말을 했다 — 살아 있다
+    h.silentSince = 0; h.silentCount = 0;   // 말을 했다 — 살아 있다
     if (typeof st.active_at === "number" && Number.isFinite(st.active_at)) h.activeAt = Math.min(this.now(), Math.max(h.activeAt, st.active_at));
     if (typeof st.focused === "boolean") { h.focused = st.focused; if (st.focused) h.activeAt = this.now(); }
     if (Array.isArray(st.sessions)) h.sessions = new Set(st.sessions.filter((s) => typeof s === "string" && s.length <= 128).slice(0, 200));
@@ -243,7 +245,7 @@ export class BrowserRelay {
         this.pending.delete(id);
         //  답 없이 한도를 넘긴 화면은 다음 고르기에서 맨 뒤로 — 그 화면이 다시 말할 때까지(silentSince 머리말).
         const silentHost = this.hosts.get(p.host);
-        if (silentHost && !silentHost.silentSince) silentHost.silentSince = this.now();
+        if (silentHost) { if (!silentHost.silentSince) silentHost.silentSince = this.now(); silentHost.silentCount++; }
         reject(new BrowserRelayError("timeout",
           `브라우저가 ${Math.round(ms / 1000)}초 안에 답하지 않았습니다(${cmd.op}) — 페이지가 응답하지 않거나 데스크톱 앱이 멈췄습니다. 상태를 browser_screenshot 으로 확인하세요.`));
       }, ms);
@@ -269,7 +271,7 @@ export class BrowserRelay {
   reply(key: string, hostId: string, r: BrowserReply): boolean {
     //  늦은 답(이미 시간 초과로 끝난 명령)이라도 그 화면이 살아 있다는 증거다 — 침묵 표시를 지운다(내 열쇠의 화면일 때만).
     const from = this.hosts.get(hostId);
-    if (from && from.key === key) from.silentSince = 0;
+    if (from && from.key === key) { from.silentSince = 0; from.silentCount = 0; }
     const p = this.pending.get(String(r?.id || ""));
     if (!p || p.key !== key || p.host !== hostId) return false;
     clearTimeout(p.timer);
@@ -293,10 +295,12 @@ export class BrowserRelay {
   /**
    * 고르기 점수 — 큰 쪽이 이긴다. 말이 없는 화면(답 없이 한도를 넘김) ≪ 나머지 전부, 그 안에서 세션 적중 ≫ 앞에 있는 창 ≫ 최근에 만짐 ≫ 최근에 붙음.
    *  말이 없어도 하나뿐이면 그 화면이 받는다(고를 것이 없다 — 다시 말하면 표시가 풀린다).
+   *  ⚠ 그 세션의 탭을 쥔 화면은 **두 번 연달아** 말이 없어야 뒤로 보낸다 — 살아 있는 화면도 답이 한도를 아슬하게 넘기면(느린 줄 · 답 POST 가
+   *   늦음) 한 번은 걸린다. 그때 다음 명령(이동 등)이 다른 컴퓨터로 가면 사람이 보던 탭과 갈라진 탭이 생긴다(격리 리뷰). 세션 없는 명령은 한 번에 뒤로.
    */
   private rank(h: Host, session: string | null): number {
-    const quiet = h.silentSince ? -8e15 : 0;
     const hit = session && h.sessions.has(session) ? 4e15 : 0;
+    const quiet = h.silentSince && (!hit || h.silentCount >= 2) ? -8e15 : 0;
     const front = h.focused ? 2e15 : 0;
     return quiet + hit + front + h.activeAt + h.connectedAt / 1e6;
   }

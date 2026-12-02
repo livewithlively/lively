@@ -241,6 +241,22 @@ export function dialogAnswer(kind: string, action: unknown, text: unknown, defau
   return { accept, text: typeof text === 'string' ? text.slice(0, 20_000) : String(defaultText ?? '') };
 }
 
+/**
+ * 사람의 칸 대화상자에서 키 하나 → 답. Enter 는 **단추가 아닌 자리**(카드 · prompt 입력칸)에서만 «확인» 이다 — 단추에 초점이 있으면
+ *  그 단추의 기본 동작(누르기)에 맡긴다: [취소]에 초점을 두고 Enter 를 눌렀는데 «확인» 으로 답하면 «정말 삭제할까요?» 가 거꾸로 확정된다
+ *  (#5883 격리 리뷰). Esc 는 어디서든 취소(alert 은 닫기 = 확인과 같다). 한글 조합 중의 Enter · Esc 는 조합 몫이다.
+ * @returns 'accept' | 'dismiss' | null(가로채지 않는다)
+ */
+export function dialogKeyAction(key: string, o: { onButton: boolean; composing: boolean; kind: string }): 'accept' | 'dismiss' | null {
+  if (o.composing) return null;
+  if (key === 'Escape') return o.kind === 'alert' ? 'accept' : 'dismiss';
+  if (key === 'Enter' && !o.onButton) return 'accept';
+  return null;
+}
+
+/** 이동하는 새 페이지가 열리면서 대화상자를 띄웠다 — 열기는 그 창에서 멈춰 있다(답하면 이어서 열린다). */
+export const DIALOG_ON_LOAD_NOTE = '새 페이지가 열리는 중 대화상자를 띄웠습니다(답할 때까지 열기가 멈춰 있습니다) — dialog 칸을 보고 browser_dialog 로 답하면 이어서 열립니다.';
+
 /** 사람의 칸에 그리는 대화상자 머리 — 누가 묻는가(메인이 본 출처의 호스트). 다른 프레임이면 그렇다고 적는다. */
 export function dialogHeadText(d: DialogLike): string {
   let host = '';

@@ -12,13 +12,13 @@ import { currentWorkspace } from '../lib/net.js';
 import { parseSse, retryDelay, stableConnection } from './sse.js';
 import { normWebUrl } from './web-url.js';
 import {
-  type BTab, AI_WARM_MS, aiBusy, allTabs, answerDialog, blankTab, cancelHandoff, destroyTab, dialogBridge, dialogOpened, dismissDialogs, dockScale,
+  type BTab, type TabDialog, AI_WARM_MS, aiBusy, allTabs, answerDialog, blankTab, cancelHandoff, destroyTab, dialogBridge, dialogOpened, dismissDialogs, dockScale,
   ensureCapturable, ensureTab, getTab, keyOfTab, markAi, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
   tabVisible, tabsOfSession, wakeTab,
 } from './browser-tabs.js';
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
-  DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
+  DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, missingTabMsg, scrollPlan,
 } from './browser-host-kit.js';
 import { createFocusGuard } from './browser-focus-guard.js';
@@ -341,7 +341,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 async function nap(t: BTab, ms: number): Promise<void> {
   if (ms <= 0) return;
-  if (!document.hidden) { await sleep(ms); return; }
+  //  대화상자에 멈춘 페이지와는 왕복이 안 된다(ping 이 곧바로 false) — 그땐 (숨은 창에선 묶이더라도) 타이머로 쉰다.
+  //   왕복으로 재면 곧바로 끝나는 쉬기를 고리마다 되풀이해 화면 스레드를 붙잡는다(빈 고리 · #5883 격리 리뷰).
+  if (!document.hidden || t.dialogs.length) { await sleep(ms); return; }
   const end = performance.now() + ms;
   while (performance.now() < end) {
     if (!(await ping(t))) return;
@@ -441,24 +443,53 @@ async function opNavigate(S: string, a: Record<string, any>): Promise<unknown> {
   return withTab(S, a, true, async (t) => {
     const ms = Math.max(1_000, Math.min(120_000, Number(a.timeout_ms) || 30_000));
     //  대화상자에 멈춘 페이지는 다른 주소로 못 간다 — 떠 있던 것을 취소로 닫고 간다(브라우저도 이동하면 그 창을 거둔다). 무엇을 닫았는지 알린다.
-    const closed = t.dialogs.length ? await dismissDialogs(t) : [];
-    const closedNote = closed.length
-      ? { closed_dialogs: closed.map((d) => describeDialog(d)), note: `떠 있던 대화상자 ${closed.length}개를 취소로 닫고 이동했습니다.` } : {};
+    const closed: TabDialog[] = t.dialogs.length ? await dismissDialogs(t) : [];
     if (a.url) {
       const u = normWebUrl(String(a.url));
       if (!/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
-      await loadAndWait(t.view, () => t.view.loadURL(u), ms);
+      await loadThroughDialogs(t, () => t.view.loadURL(u), ms, closed);
     } else if (a.action === 'back') {
       if (!t.view.canGoBack()) throw new Error('뒤로 갈 곳이 없습니다');
-      await loadAndWait(t.view, () => t.view.goBack(), ms);
+      await loadThroughDialogs(t, () => t.view.goBack(), ms, closed);
     } else if (a.action === 'forward') {
       if (!t.view.canGoForward()) throw new Error('앞으로 갈 곳이 없습니다');
-      await loadAndWait(t.view, () => t.view.goForward(), ms);
+      await loadThroughDialogs(t, () => t.view.goForward(), ms, closed);
     } else if (a.action === 'reload') {
-      await loadAndWait(t.view, () => t.view.reload(), ms);
+      await loadThroughDialogs(t, () => t.view.reload(), ms, closed);
     }
-    return { ...summary(t), ...closedNote };
+    const notes = [
+      ...(closed.length ? [`떠나는 페이지에 떠 있던 대화상자 ${closed.length}개를 취소로 닫고 이동했습니다.`] : []),
+      ...(t.dialogs.length ? [DIALOG_ON_LOAD_NOTE] : []),
+    ];
+    return { ...summary(t), ...(closed.length ? { closed_dialogs: closed.map((d) => describeDialog(d)) } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
   }, true, true);   // 이동만 그 번호의 탭이 없으면 만든다(pickTab makeNumbered) · 대화상자가 떠 있어도 된다(위에서 닫고 간다)
+}
+
+/**
+ * 이동을 걸고 다 열릴 때까지 — 그 사이 뜬 대화상자는 **누가 띄웠나**로 가른다(떠 있으면 이동이 멈춘다 — 실측 #5883).
+ *  · 새 문서가 확정(did-navigate)되기 **전**에 뜬 것 = 떠나는 페이지가 띄운 것(취소에 «작업을 취소했습니다» 로 답하는 페이지 등) —
+ *    떠나기로 한 페이지다: 취소로 닫고 계속 간다. 끝없이 띄우면 5번까지만 쫓는다.
+ *  · 확정 **뒤**에 뜬 것 = 새 페이지가 열리며 띄운 것(«로그인이 필요합니다» · «이전 작성분을 불러올까요?») — AI 가 정할 일이다:
+ *    닫지 않고 곧바로 돌려준다(종전엔 그 창에 멈춘 열기를 한도 30~120초까지 기다리며 그 세션 명령 줄을 막았다 — 격리 리뷰).
+ */
+async function loadThroughDialogs(t: BTab, kick: () => unknown, ms: number, closed: TabDialog[]): Promise<void> {
+  let committed = false;
+  const onCommit = (e: any): void => { if (!e || e.isMainFrame !== false) committed = true; };
+  t.view.addEventListener('did-navigate', onCommit);
+  try {
+    const load = loadAndWait(t.view, kick, ms);
+    load.catch(() => { /* 대화상자로 먼저 돌아가면 이 기다림의 실패는 아무도 안 본다 */ });
+    for (let round = 0; ; round++) {
+      const w = dialogOpened(t);
+      let r: 'done' | 'dialog';
+      try { r = await Promise.race([load.then(() => 'done' as const), w.promise.then(() => 'dialog' as const)]); }
+      finally { w.off(); }
+      if (r === 'done') return;
+      if (committed) return;                  // 새 페이지의 대화상자 — 결과의 dialog 로 돌려준다
+      if (round >= 5) { await load; return; } // 떠나는 페이지가 끝없이 띄운다 — 더 쫓지 않고 이동의 끝(한도)까지
+      closed.push(...(await dismissDialogs(t)));
+    }
+  } finally { t.view.removeEventListener('did-navigate', onCommit); }
 }
 
 /** 찍기 — 대화상자가 떠 있어도 찍는다(이미 그린 화면이 온다 — 대화상자는 페이지 밖 사람의 칸에 그려지므로 사진엔 없다. 내용은 dialog 칸). */
@@ -733,7 +764,8 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
     // 누른 결과로 페이지가 바뀌는 중이면 끝날 때까지 조금 기다린다(최대 8초) — 바로 스크린샷을 찍으면 반쯤 그린 화면이다.
     if (t.loading) {
       const end = Date.now() + 8_000;
-      while (t.loading && Date.now() < end) await nap(t, 150);
+      //  새 페이지가 열리며 대화상자를 띄우면 그 열기는 멈춘다 — 더 기다리지 않고 아래에서 대화상자로 돌려준다.
+      while (t.loading && !t.dialogs.length && Date.now() < end) await nap(t, 150);
       lap('load');
     }
     //  기다리는 사이에 뜬 대화상자(누른 뒤 조금 있다 뜨는 확인 창 등) — 결과에 실리고, 찍지 않는다.
@@ -931,6 +963,9 @@ async function opDialog(S: string, a: Record<string, any>): Promise<unknown> {
  *  이제 그 탭 위에만 뜨므로 다른 세션을 보는 사람은 모를 수 있다(예: 홈택스 «세션 연장» 확인 창). AI 가 쓰는 탭이면 AI 가 답한다.
  */
 const noticed = new Set<string>();
+/** 탭마다 마지막으로 알린 시각 — 대화상자를 거듭 띄우는 페이지(setInterval 알림)가 사람 화면에 토스트를 쏟지 못하게 30초에 한 번(격리 리뷰). */
+const noticedAt = new Map<string, number>();
+const NOTICE_EVERY_MS = 30_000;
 function noticeDialog(key: string): void {
   const t = getTab(key);
   const d = t?.dialogs[0];
@@ -938,6 +973,8 @@ function noticeDialog(key: string): void {
   noticed.add(d.id);
   if (noticed.size > 200) noticed.clear();
   if (tabVisible(t) || t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < AI_WARM_MS)) return;
+  if (Date.now() - (noticedAt.get(key) || 0) < NOTICE_EVERY_MS) return;
+  noticedAt.set(key, Date.now());
   toast(`웹 칸의 페이지가 답을 기다립니다 — ${dialogHeadText(d)}. 그 세션의 [웹] 칸에서 확인해 주세요.`);
   requestReveal(t);
 }
