@@ -250,7 +250,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
       el('span', {}, el('strong', {}, `다리 ${r.bridge_id} · ${onWord(r.match)}${r.match?.places?.length ? ` · 채널 ${r.match.places.length}개` : r.match?.on === 'dm' ? '' : ' · 어느 채널이든'}`),
         el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? '봇 글' : null,
           r.external ? '라이블리 밖 사람의 요청도 받음' : null].filter(Boolean).join(' · ') || '요청을 받아 그 스레드에 답해요')))))
-    : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 다리가 없어요 — 관리자가 다리 설정의 «에이전트 경로» 에서 이어요.');
+    : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 다리가 없어요 — 관리자가 정해요(AI 에게 «org_bridge_set 의 agent_routes 로 이어 줘» 라고 하면 돼요).');
   const writeBox = el('div', { class: 'ag-tool-groups' }) as HTMLElement;
   replaceKids(writeBox, bridges.map((b) => {
     const placesOf = (): string[] => (now.writes ?? []).find((w) => w.bridge === b.id)?.places ?? [];
@@ -261,6 +261,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
       load.disabled = true;
       try {
         const r = await api(`/api/ui/org/bridge/places?bridge=${encodeURIComponent(b.id)}&agent=${encodeURIComponent(o.agent.key)}`);
+        if (r?.note) toast(String(r.note));
         replaceKids(list, ((r?.places ?? []) as J[]).map((pl) => {
           const box = el('input', { type: 'checkbox', 'aria-label': `#${pl.name}` }) as HTMLInputElement;
           box.checked = placesOf().includes(pl.id);
@@ -283,7 +284,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
   return tile('', head('바깥 앱', 'link', ''),
     el('p', { class: 'ag-mute' }, '슬랙 같은 바깥 앱에서 이 에이전트를 부르는 곳과, 에이전트가 글을 쓸 수 있는 곳이에요. 글을 쓰려면 손발에 «바깥 앱에 쓰기(bridge_post)» 도 있어야 해요.'),
     el('div', {}, el('small', { class: 'ag-mute' }, '부르는 곳(관리자가 정해요)'), routeList),
-    bridges.length ? el('div', {}, el('small', { class: 'ag-mute' }, '쓸 수 있는 채널(다리마다 골라요 — 바꾸면 책임자가 판정해요)'), writeBox) : null);
+    bridges.length ? el('div', {}, el('small', { class: 'ag-mute' }, '쓸 수 있는 채널(다리마다 골라요 — 바꾸면 관리자가 판정해요 · 비공개 채널은 관리자만 골라요)'), writeBox) : null);
 }
 
 /** 새 에이전트 — 이름 · 맡은 일 · 책임자만 묻는다(나머지는 만든 뒤 «설정»). 관리자가 아니면 관리자의 판정을 기다린다. */
@@ -551,7 +552,9 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const [people, apps, teamsRes] = await Promise.all([api('/api/ui/dash/members').catch(() => ({ members: [] })), api('/api/ui/apps').catch(() => ({ apps: [] })),
     api('/api/ui/teams').catch(() => ({ teams: [] }))]);
   const teams: J[] = teamsRes?.teams ?? [];
-  const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false }));
+  //  timeout_min(한 번 실행의 시간 상한)은 화면에서 고치지 않지만 지킨다 — 빼면 설정 저장이 그 칸을 지운다(#5827 2단계).
+  const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false,
+    ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
   const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, routines: routinesOf(spec.routines),
     stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
@@ -796,7 +799,7 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
   //   판정함 목록은 사람마다 세지 않는다(무겁다) — 카드가 그 한 장을 늦게 읽는다.
   const exp = el('div', { class: 'ag-exp ag-mute', 'aria-live': 'polite' }) as HTMLElement;
   exp.hidden = true;
-  if (x.kind === 'agent_change' && (Array.isArray(dt.patch?.requesters) || typeof dt.patch?.sponsor_member === 'string')) {
+  if (x.kind === 'agent_change' && (Array.isArray(dt.patch?.requesters) || Array.isArray(dt.patch?.writes) || typeof dt.patch?.sponsor_member === 'string')) {
     void api(`/api/ui/record/changes/${encodeURIComponent(String(x.id))}`).then((full: J) => {
       const ex = full?.detail?.exposure as ExposureLike | undefined;
       if (!ex) return;

@@ -20,7 +20,7 @@ const BASE_COLS = `id, app_id, route, enabled, app_token_ref, bot_token_ref, eve
 //   그래서 «칸 없음» 오류가 나면 실제로 있는 칸을 한 번 물어(information_schema · 30초 기억) 그 칸으로만 읽고 쓴다 — 칸이 일부만 있어도 짐작하지 않는다.
 //   없는 칸은 없는 것으로 읽는다: transport 가 없으면 그 행은 slack_socket(그 칸이 생기기 전에는 슬랙 다리뿐이었다) · run_as_human 은 false.
 //   저장은 있는 칸만으로 뜻이 같게 적을 수 있을 때만 적고, 아니면 503(몇 분 뒤 다시) — agent-jobs/store.ts SHARED_SEAT_COL 과 같은 까닭.
-const OPTIONAL_COLS = ["run_as_human", "transport", "config"] as const;
+const OPTIONAL_COLS = ["run_as_human", "transport", "config", "agent_only"] as const;
 type OptionalCol = (typeof OPTIONAL_COLS)[number];
 const FULL_COLS = `${BASE_COLS}, ${OPTIONAL_COLS.join(", ")}`;
 const undefinedColumn = (e: unknown): boolean => (e as { code?: string })?.code === "42703";
@@ -103,7 +103,7 @@ function norm(r: Record<string, unknown>): BridgeRow {
     bot_token_ref: transport === "slack_socket" ? refOf(r.bot_token_ref) : null,
     webhook: transport === "webhook" ? webhookConfigOf(r.config) : null,
     events: strs(r.events), places: strs(r.channels), bot_events: r.bot_messages === true, bot_ids: strs(r.bot_ids),
-    run_as: strOrNull(r.run_as), run_as_human: r.run_as_human === true, react: strOrNull(r.react),
+    run_as: strOrNull(r.run_as), run_as_human: r.run_as_human === true, agent_only: r.agent_only === true, react: strOrNull(r.react),
     note: strOrNull(r.note), status: (r.status && typeof r.status === "object" ? r.status : {}) as BridgeStatus,
     created_at: iso(r.created_at), updated_at: iso(r.updated_at), updated_by: strOrNull(r.updated_by),
   };
@@ -134,6 +134,7 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
     if (present.has("run_as_human")) { cols.push("run_as_human"); casts.push(""); vals.push(b.run_as_human); }
     if (present.has("transport")) { cols.push("transport"); casts.push(""); vals.push(b.transport); }
     if (present.has("config")) { cols.push("config"); casts.push("::jsonb"); vals.push(JSON.stringify(config)); }
+    if (present.has("agent_only")) { cols.push("agent_only"); casts.push(""); vals.push(b.agent_only === true); }
     const sets = cols.filter((c) => c !== "id").map((c) => `${c}=EXCLUDED.${c}`).join(", ");
     const placeholders = cols.map((_, i) => "$" + String(i + 1) + casts[i]).join(",");
     const r = await itemsPool.query(
@@ -153,6 +154,7 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
       throw new HttpError(503, "지금은 웹훅 다리를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     }
     if (b.run_as_human && !present.has("run_as_human")) throw new HttpError(503, "지금은 run_as_human 을 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
+    if (b.agent_only && !present.has("agent_only")) throw new HttpError(503, "지금은 agent_only 를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     return write(present);
   });
 }

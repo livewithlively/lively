@@ -52,7 +52,7 @@ async function viewOf(r: BridgeRow): Promise<Record<string, unknown>> {
   const st = (live ?? r.status ?? {}) as BridgeStatus;
   const base = {
     id: r.id, transport: r.transport, app_id: r.app_id, route: r.route, enabled: r.enabled,
-    events: r.events, places: r.places, bot_events: r.bot_events, bot_ids: r.bot_ids, run_as: r.run_as, run_as_human: r.run_as_human, note: r.note,
+    events: r.events, places: r.places, bot_events: r.bot_events, bot_ids: r.bot_ids, run_as: r.run_as, run_as_human: r.run_as_human, agent_only: r.agent_only, note: r.note,
     status_from: live ? "this_gateway" : "last_saved", created_at: r.created_at, updated_at: r.updated_at, updated_by: r.updated_by,
   };
   if (r.transport === "slack_socket") return { ...base, app_token_ref: r.app_token_ref, bot_token_ref: r.bot_token_ref, react: r.react, agent_routes: await agentRoutesOf(r.id), status: st };
@@ -115,6 +115,7 @@ const bridgeSetInput = {
   bot_ids: z.array(z.string().max(200)).max(BRIDGE_BOT_IDS_MAX).optional().describe("넘길 봇 — 슬랙 bot_id(B…) · 웹훅 actor 값. 비우면 bot_events 가 켜졌을 때 모든 봇"),
   run_as: z.string().max(64).nullable().optional().describe("구성원이 아닌 actor(슬랙 워크플로 · 봇, 웹훅의 바깥 사람 · 봇)를 돌릴 구성원 id. 그 작업은 자동화로 표시돼 AI 실행에 개인 구독은 못 쓰고 공용 시트나 워크스페이스 API 키를 쓴다. 기본 권한만 가진 전용 구성원을 쓴다. null 이면 지운다"),
   run_as_human: z.boolean().optional().describe("슬랙만 — run_as 로 도는 워크플로 글을 사람이 낸 질문으로 본다(자동화 표시를 달지 않는다). bot_ids 로 워크플로를 골랐을 때만 켤 수 있다"),
+  agent_only: z.boolean().optional().describe("슬랙만 — 에이전트만 받는다: agent_routes 에 맞지 않는 글은 앱 대상(app_id · route)으로 넘기지 않고 거른다. 앱이 슬랙을 더 받지 않을 때 켠다(#5827)"),
   note: z.string().max(500).nullable().optional().describe("메모"),
   app_token_ref: tokenRefSchema.optional().describe("슬랙 — 앱 수준 토큰(xapp- · connections:write)이 든 금고 칸 — \"kind:scope_key\" 또는 { kind, scope_key?, owner? }. owner 는 조직 금고(gateway, 기본) 또는 고치는 본인(member:<본인>)만"),
   bot_token_ref: tokenRefSchema.optional().describe("슬랙 — 봇 토큰(xoxb-)이 든 금고 칸. 봇 신원 · 안내 · 받음 표시가 이 토큰으로 나간다. 앱의 답은 이 칸을 묶은 앱 자격으로"),
@@ -143,7 +144,8 @@ const bridgeSetInput = {
   agent_routes: z.array(z.object({}).passthrough()).max(30).optional().describe(
     "슬랙만 — 에이전트 경로(#5827). [{ agent, match: { on: mention|dm|message, places?: [채널 id], from_bot?, top_level?, text_has? }, routine?, external?, enabled? }] — "
     + "받은 글을 앞에서부터 맞춰 처음 맞는 경로의 에이전트에게 넘긴다(앱 작업 대신 에이전트 실행 · 답은 다리의 봇으로 그 스레드에). 맞는 경로가 없으면 위 앱 · 라우트로. "
-    + "보낸 사람은 구성원으로 맞춰 그 에이전트의 요청 관계 안이어야 한다. external=true 면 구성원으로 맞추지 못한 사람 · 봇의 글도 받는다(기본 false — 켜면 바깥 사람이 회사 자료에 닿을 수 있다). "
+    + "보낸 사람은 구성원으로 맞춰 그 에이전트의 요청 관계 안이어야 한다. external=true 면 같은 슬랙의 구성원으로 맞추지 못한 사람(게스트 등)의 글도 받는다(기본 false — 켜면 바깥 사람이 회사 자료에 닿을 수 있다 · 그 에이전트의 요청 관계에 {kind:'external'} 도 있어야 한다). "
+    + "봇 글(from_bot:true — on=message 만)은 신호다(리마인더 · 워크플로가 리듬을 깨움 · 요청자 = 에이전트 구성원) — match.bots 로 그 봇(bot id)만 고른다. "
     + "routine = 그 에이전트의 리듬 key(그 리듬의 할 일로 돈다). 통째로 갈아 끼운다 · [] 면 지운다"),
 };
 type BridgeSetInput = z.infer<z.ZodObject<typeof bridgeSetInput>>;
@@ -184,14 +186,19 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
     const n = normalizeAgentRoutes(agentRoutesRaw);
     if (n.errors.length) throw new HttpError(400, `에이전트 경로를 받지 못했습니다 — ${n.errors.join(" · ")}`);
     for (const r of n.routes) {
-      const a = (await itemsPool.query(`SELECT key, stage, routines FROM agent WHERE key = $1`, [r.agent_key]).catch(() => ({ rows: [] }))).rows[0] as
-        { key: string; stage: string; routines: unknown } | undefined;
+      const a = (await itemsPool.query(`SELECT key, stage, routines, tools, instructions_md FROM agent WHERE key = $1`, [r.agent_key]).catch(() => ({ rows: [] }))).rows[0] as
+        { key: string; stage: string; routines: unknown; tools: unknown; instructions_md: string | null } | undefined;
       if (!a) throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 가 없습니다`);
       if (r.routine && !(Array.isArray(a.routines) && (a.routines as Array<{ key?: string }>).some((x) => x.key === r.routine))) {
         throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 에 리듬 '${r.routine}' 이(가) 없습니다`);
       }
       if (a.stage === "paused" || a.stage === "retired") warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 그 글은 거른다`);
-      if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 구성원이 아닌 사람의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다. 그 에이전트의 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 실제로 받습니다(에이전트 설정의 노출 경고를 보세요)`);
+      //  다리 실행은 앱 작업의 손발 선언을 쓰지 않는다 — 에이전트의 손발 · 일하는 방식이 비면 기록 도구만으로 돈다(격리 리뷰 2단계 R2 F7).
+      if (!Array.isArray(a.tools) || !(a.tools as unknown[]).length) warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 의 손발이 비어 있어 기록 도구만으로 답한다(지식 읽기 등은 손발에 넣는다)`);
+      if (!a.instructions_md || !String(a.instructions_md).trim()) warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 의 일하는 방식이 비어 있다`);
+      const rt = r.routine && Array.isArray(a.routines) ? (a.routines as Array<{ key?: string; cron?: string; enabled?: boolean }>).find((x) => x.key === r.routine) : undefined;
+      if (rt && rt.cron && rt.cron.trim() && rt.enabled !== false) warnings.push(`에이전트 경로 ${r.seq} — 리듬 '${r.routine}' 에 정해 둔 때(${rt.cron})도 있어 신호와 정기 실행이 둘 다 돈다 — 신호로만 돌리려면 그 리듬의 때를 비운다`);
+      if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 같은 슬랙 워크스페이스에서 라이블리 구성원으로 맞추지 못한 사람(게스트 · 연결하지 않은 사람)의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다. 다른 회사(슬랙 커넥트)의 글은 다리가 먼저 거릅니다. 그 에이전트의 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 실제로 받습니다(에이전트 설정의 노출 경고를 보세요)`);
       if (r.match.from_bot && !r.match.bots?.length) warnings.push(`에이전트 경로 ${r.seq} — 봇 글 경로에 bots 를 비워 두면 그 채널의 어느 봇 · 워크플로 글이든 신호가 됩니다 — 리마인더 · 워크플로의 bot id 를 적으세요`);
       if (r.match.on === "message" && !r.match.text_has && !r.match.from_bot) warnings.push(`에이전트 경로 ${r.seq} — 말(text_has) 없이 글 경로를 두면 ${r.match.places?.length ? "그 채널의" : "봇이 든 모든 채널의"} 글마다 실행이 납니다(하루 상한이 있습니다)`);
       if (r.match.on !== "dm" && !r.match.places?.length) warnings.push(`에이전트 경로 ${r.seq} — 채널(places)을 고르지 않아 봇이 든 어느 채널에서나 불립니다`);
@@ -353,6 +360,7 @@ const slackSetInput = {
   bot_ids: bridgeSetInput.bot_ids,
   run_as: bridgeSetInput.run_as,
   run_as_human: bridgeSetInput.run_as_human,
+  agent_only: bridgeSetInput.agent_only,
   react: bridgeSetInput.react,
   note: bridgeSetInput.note,
 };
@@ -565,7 +573,10 @@ const bridgePlaces: Capability = {
     let cursor = "";
     for (let page = 0; page < 10; page++) {
       const res = await slackCall(token, "users.conversations", { types: "public_channel,private_channel", exclude_archived: true, limit: 200, ...(cursor ? { cursor } : {}) }, { json: false }, liveSlackApi());
-      if (!slackOk(res)) throw new HttpError(502, `슬랙이 채널 목록을 주지 않았다: ${slackError(res)}`);
+      if (!slackOk(res)) {
+        if (slackError(res) === "missing_scope") throw new HttpError(409, "다리 봇에 채널 목록을 읽을 권한(channels:read · groups:read)이 없습니다 — 슬랙 앱의 OAuth & Permissions 에 더하고 다시 설치하세요");
+        throw new HttpError(502, `슬랙이 채널 목록을 주지 않았다: ${slackError(res)}`);
+      }
       for (const c of (Array.isArray(res.body?.channels) ? res.body!.channels : []) as Array<Record<string, unknown>>) {
         //  비공개 채널은 관리자만 본다 — 책임자가 자기가 없는 비공개 채널의 이름을 보거나 회사 봇으로 쓰게 하지 않는다(격리 리뷰 2단계 R1 F9).
         if (typeof c.id === "string" && (admin || c.is_private !== true)) places.push({ id: c.id, name: String(c.name ?? c.id), private: c.is_private === true });

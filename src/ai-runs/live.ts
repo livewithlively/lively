@@ -119,7 +119,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     agentRun: async (key, o) => {
       const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
       const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, ...(o.bridge ? { bridge: o.bridge } : {}) });
-      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null,
+      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
         feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
         //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
         memberId: p.memberId, toolFilter: p.memberId ? [...await agentToolNames(RECORD_MCP_TOOL_NAMES)] : null };

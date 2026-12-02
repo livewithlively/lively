@@ -91,6 +91,8 @@ export interface BridgeRow {
   run_as: string | null;
   /** run_as 로 도는 이벤트를 «사람이 낸 질문»으로 본다 — 자동화 표시를 달지 않는다(슬랙 · bot_ids 를 골랐을 때만) */
   run_as_human: boolean;
+  /** #5827 2단계 — 에이전트만 받는다: 에이전트 경로에 맞지 않는 글은 앱 대상으로 넘기지 않고 거른다(슬랙만) */
+  agent_only: boolean;
   /** 슬랙 — 넘긴 글에 다는 받음 표시(이모지) */
   react: string | null;
   note: string | null;
@@ -126,7 +128,7 @@ export interface BridgeInput {
   id: string; transport: BridgeTransport; app_id: string; route: string; enabled: boolean;
   app_token_ref: TokenRef | null; bot_token_ref: TokenRef | null; webhook: WebhookConfig | null;
   events: string[]; places: string[]; bot_events: boolean; bot_ids: string[];
-  run_as: string | null; run_as_human: boolean; react: string | null; note: string | null;
+  run_as: string | null; run_as_human: boolean; agent_only: boolean; react: string | null; note: string | null;
 }
 
 // ── 받은 것 하나(받는 코드 → 공통 코어) ──────────────────────────────────────────────────────

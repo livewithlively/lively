@@ -66,6 +66,12 @@ t("U1b 리듬 — cron 빈 글은 정해 둔 때 없는 리듬(바깥 앱 신호
   assert.deepEqual(r.routines.map((x) => [x.key, x.cron]), [["scrum", ""], ["measure", ""]]);
   assert.ok(normalizeRoutines([R({ cron: "매일" })], cron).errors.some((e) => e.includes("routines[0].cron")));
 });
+t("U1c 리듬 — 한 번 실행의 시간 상한(timeout_min) 1~180분 · 없으면 정책 기본 · 틀리면 거절", () => {
+  const r = normalizeRoutines([R({ timeout_min: 40 }), R({ key: "measure", title: "측정", timeout_min: 180 }), R({ key: "none1", title: "없음" })], cron);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.routines.map((x) => x.timeout_min), [40, 180, undefined]);
+  for (const bad of [0, 181, 2.5, "열"]) assert.ok(normalizeRoutines([R({ timeout_min: bad })], cron).errors.some((e) => e.includes("timeout_min")), String(bad));
+});
 t("U2 리듬 — 틀린 것은 전부 모아 돌려준다", () => {
   assert.equal(normalizeRoutines({}, cron).errors.length, 1);
   const r = normalizeRoutines([R({ key: "Scrum" }), R(), R(), R({ key: "b2", title: " " }), R({ key: "c3", cron: "x 9 * * *" }), R({ key: "d4", task_md: "" }), R({ key: "e5", enabled: "yes" }), 7], cron);

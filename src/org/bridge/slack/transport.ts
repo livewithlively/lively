@@ -21,7 +21,7 @@ import type { TenantContext } from "../../tenant-context.js";
 import * as store from "../store.js";
 import { refLabel, shortError, SLACK_BRIDGE_JOB_SOURCE, type BridgeRow } from "../plan.js";
 import type { AgentPlace, ThreadLine } from "../agent-plan.js";
-import { pickThreadLines, slackAgentPlace } from "./plan.js";
+import { ChannelTypeMemory, pickThreadLines, slackAgentPlace } from "./plan.js";
 import {
   countReceived, deleteReceiver, enqueue, filtered, newReceiver, receiverKey, receiversOfTenant, retire, scheduleFlush, setError, setReceiver, allReceivers,
   type BridgeTransportHooks, type CoreDeps, type Receiver, type WorkItem,
@@ -121,20 +121,28 @@ async function slackThread(r: Receiver, place: AgentPlace, agentKey: string): Pr
   return pickThreadLines(msgs, { placeTs: place.ts, threadTs: place.thread_ts, agentKey, botUserId: s.bot.user_id ?? null, names, replyOf, keep: THREAD_KEEP, budget: THREAD_BUDGET });
 }
 
-/** 그 자리가 비공개 채널 · DM 인가 — 이벤트가 채널 종류를 말하면 그것을, 아니면(멘션) conversations.info(10분 기억). 못 읽으면 비공개로 본다. */
-const privacyCache = new Map<string, { at: number; private: boolean }>();
+/**
+ * 그 자리가 비공개 채널 · DM 인가 — ① 이벤트가 채널 종류를 말하면 그것 ② 같은 채널의 다른 이벤트가 말해 둔 종류(받을 때마다 기억 — 멘션과 함께 오는 글 이벤트가
+ *  알려 준다) ③ conversations.info(봇에 channels:read · groups:read 가 있을 때) ④ 그래도 모르면 비공개로 본다(닫힌 쪽 · 다리 상태에 권한 안내).
+ *  봇 권한이 없으면 conversations.info 가 늘 실패해 멘션이 모두 비공개가 됐다(격리 리뷰 2단계 R2 F1).
+ */
+const channelTypes = new ChannelTypeMemory();
+function rememberChannelType(r: Receiver, env: SocketEnvelope): void {
+  channelTypes.remember(r.bridge.id, (env.payload as { event?: unknown } | undefined)?.event, Date.now());
+}
 async function slackPlacePrivate(r: Receiver, place: AgentPlace): Promise<boolean> {
   if (typeof place.private === "boolean") return place.private;
-  const key = `${r.bridge.id}:${place.channel}`;
-  const hit = privacyCache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.private;
+  const known = channelTypes.privateOf(r.bridge.id, place.channel, Date.now());
+  if (known !== null) return known;
   const s = slackOf(r);
   const res = await slackCall(s.botToken, "conversations.info", { channel: place.channel }, { json: false }, s.deps.api).catch(() => null);
-  if (!res || !slackOk(res)) return true;
+  if (!res || !slackOk(res)) {
+    if (res && slackError(res) === "missing_scope") setError(r, "채널 종류를 몰라 비공개로 봤습니다 — 다리 봇에 channels:read · groups:read 권한이 없습니다(슬랙 앱에 더하고 다시 설치)");
+    return true;
+  }
   const c = (res.body?.channel ?? {}) as Record<string, unknown>;
   const priv = c.is_private === true || c.is_im === true || c.is_mpim === true || c.is_group === true;
-  if (privacyCache.size > 500) privacyCache.clear();
-  privacyCache.set(key, { at: Date.now(), private: priv });
+  channelTypes.set(r.bridge.id, place.channel, priv, Date.now());
   return priv;
 }
 
@@ -150,6 +158,7 @@ async function slackPost(r: Receiver, channel: string, threadTs: string | null, 
 /** 받은 envelope(ack 는 소켓이 이미 보냈다) — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
 function onEnvelope(r: Receiver, env: SocketEnvelope): void {
   countReceived(r);
+  rememberChannelType(r, env);
   const v = envelopeVerdict(env, r.bridge, slackOf(r).bot);
   if (!v.forward) { filtered(r, v.reason ?? "거름"); return; }
   const item: WorkItem<SlackMeta> = { verdict: toInbound(v), kind: v.kind, meta: { env, v }, receivedAt: r.deps.now(), claimed: false };

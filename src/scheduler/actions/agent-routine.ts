@@ -39,7 +39,8 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
   const memberId = await agentRunMember(agentKey);
   const host = memberId ? AGENT_RECORD_APP_ID : runHostOf(a);
   //  앞 실행 찾기 — 구성원 갈래는 앱을 가리지 않는다(돌던 앱이 바뀌어도 같은 에이전트 · 같은 리듬이면 같은 일이다).
-  const OPEN = `SELECT id FROM org_app_ai_run WHERE job_name = $1 AND status IN ('queued','running') AND source = 'schedule'`;
+  //  출처를 가리지 않는다 — 다리(신호) · 지금 깨우기로 돈 같은 리듬이 아직이면 정기 실행도 건너뛴다(같은 일이 겹쳐 돌지 않게 · 격리 리뷰 2단계 R2 F3).
+  const OPEN = `SELECT id FROM org_app_ai_run WHERE job_name = $1 AND status IN ('queued','running')`;
   let open: { id?: string | number } | undefined;
   try {
     open = (await itemsPool.query(`${OPEN} AND record_agent = $2 ${memberId ? "" : "AND app_id = $3"} ORDER BY id DESC LIMIT 1`,

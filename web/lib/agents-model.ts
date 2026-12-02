@@ -223,7 +223,7 @@ export function mineFor<T extends InboxItem>(inbox: { to_judge?: T[] | null; oth
 
 // ── 설정 · 실행(#5827 동적 설정 — 대표 결정 2026-12-01 «앱 판을 올리지 않고 에이전트 설정을 바꾼다») ──────────────────────────
 /** 리듬 한 줄 — 서버(v6/record/agent-spec.Routine)와 같은 꼴. */
-export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean }
+export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분) */ timeout_min?: number }
 /** 고르기 쉬운 때 — 고르면 이 cron 이 들어간다. 그 밖의 cron 은 «직접» 으로 보인다. */
 export const CRON_PRESETS: ReadonlyArray<{ cron: string; label: string }> = [
   //  #5827 2단계 — 정해 둔 때 없는 리듬(바깥 앱 신호 · 지금 깨우기로만 — 슬랙 리마인더가 깨우는 스크럼).

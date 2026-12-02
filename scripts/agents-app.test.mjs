@@ -391,6 +391,9 @@ if (M) {
     ["관리자가 «권한» 에서 데이터소스를 줘야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
   ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(String\(c\.name\), spec\.identity\)/.test(UI),
     "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
+  //  X7(#5827 2단계 R2) — 쓰기 범위가 바뀌는 변경안 카드도 노출을 읽는다 · 화면 저장이 리듬의 시간 상한을 지운다면 안 된다 · 타일은 «관리자가 판정»
+  ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /바꾸면 관리자가 판정해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
+    "X7 쓰기 범위 카드의 노출 · 리듬 시간 상한 지킴 · 관리자 판정 문구");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

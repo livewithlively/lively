@@ -5,7 +5,8 @@
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
-export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean }
+export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number }
+export const ROUTINE_TIMEOUT_MAX = 180;
 
 export const ROUTINES_MAX = 12;
 export const ROUTINE_TASK_MAX = 4000;
@@ -58,7 +59,10 @@ export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean)
     if (!task) errors.push(`${at}.task_md 가 비었다(그때 할 일)`);
     else if (task.length > ROUTINE_TASK_MAX) errors.push(`${at}.task_md 는 ${ROUTINE_TASK_MAX}자까지다(${task.length}자)`);
     if (r.enabled !== undefined && typeof r.enabled !== "boolean") errors.push(`${at}.enabled 는 true · false 다`);
-    out.push({ key, title, cron, task_md: task, enabled: r.enabled !== false });
+    //  #5827 2단계 — 한 번 실행의 시간 상한(분). 앱 시절 스크럼 40분 · 측정 90분이었다(격리 리뷰 2단계 R2 F5). 없으면 정책 기본.
+    const tmo = r.timeout_min === undefined || r.timeout_min === null || r.timeout_min === "" ? undefined : Number(r.timeout_min);
+    if (tmo !== undefined && (!Number.isInteger(tmo) || tmo < 1 || tmo > ROUTINE_TIMEOUT_MAX)) errors.push(`${at}.timeout_min 은 1~${ROUTINE_TIMEOUT_MAX} 분이다`);
+    out.push({ key, title, cron, task_md: task, enabled: r.enabled !== false, ...(tmo !== undefined && Number.isInteger(tmo) && tmo >= 1 && tmo <= ROUTINE_TIMEOUT_MAX ? { timeout_min: tmo } : {}) });
   });
   return { routines: out, errors };
 }

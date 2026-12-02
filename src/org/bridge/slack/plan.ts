@@ -130,9 +130,11 @@ export function normalizeSlackInput(input: Record<string, unknown>, prev: Bridge
   if (runAsHuman && !botIds.length) {
     throw bad("run_as_human 을 켜려면 bot_ids 로 넘길 워크플로를 고르세요 — 고르지 않으면 채널의 모든 봇 글(알림 · 연동 봇 포함)을 사람의 질문으로 보게 됩니다");
   }
+  //  #5827 2단계 — 에이전트만 받는 다리(경로에 맞지 않는 글은 앱으로 넘기지 않는다).
+  const agentOnly = boolOf(input.agent_only, prev?.agent_only ?? false);
   return {
     ...c, app_token_ref: appRef, bot_token_ref: botRef, webhook: null,
-    events, places, bot_ids: botIds, run_as_human: runAsHuman, react,
+    events, places, bot_ids: botIds, run_as_human: runAsHuman, agent_only: agentOnly, react,
   };
 }
 
@@ -489,7 +491,7 @@ export function pickThreadLines(msgs: ReadonlyArray<Record<string, unknown>>, o:
     const mine = typeof m.ts === "string" ? o.replyOf.get(m.ts) : undefined;
     if (mine) return mine.key === o.agentKey ? { kind: "self", who: mine.name, text } : { kind: "agent", who: mine.name, text };
     if (typeof m.user === "string" && o.botUserId && m.user === o.botUserId) return { kind: "bot", who: "이 다리의 봇", text };
-    if (typeof m.user === "string") return o.names.has(m.user) ? { kind: "member", who: o.names.get(m.user)!, text } : { kind: "outside", who: m.user, text };
+    if (typeof m.user === "string") return o.names.has(m.user) ? { kind: "member", who: o.names.get(m.user)!, text, id: m.user } : { kind: "outside", who: m.user, text, id: m.user };
     return { kind: "bot", who: typeof m.bot_id === "string" ? m.bot_id : "?", text };
   };
   const out: import("../agent-plan.js").ThreadLine[] = [];
@@ -500,4 +502,30 @@ export function pickThreadLines(msgs: ReadonlyArray<Record<string, unknown>>, o:
     out.unshift(line);
   }
   return top ? [lineOf(top), ...out] : out;
+}
+
+/**
+ * 채널 종류 기억(#5827 2단계 · 격리 리뷰 R2 F1) — 받은 이벤트가 말한 채널 종류(channel_type)를 다리 · 채널마다 하루 기억한다. 멘션 이벤트는 종류를 말하지
+ *  않아, 같은 채널의 글 이벤트가 알려 준 것을 쓴다(봇 권한에 channels:read 가 없으면 conversations.info 로도 알 수 없다). DM(D…)은 늘 비공개.
+ */
+export class ChannelTypeMemory {
+  private readonly m = new Map<string, { at: number; private: boolean }>();
+  constructor(private readonly ttlMs = 24 * 3600_000, private readonly max = 2000) {}
+  /** 이벤트 하나에서 — channel 과 channel_type 이 다 있을 때만. */
+  remember(bridgeId: string, event: unknown, now: number): void {
+    const ev = event && typeof event === "object" ? (event as Record<string, unknown>) : null;
+    const ch = ev && typeof ev.channel === "string" ? ev.channel : null;
+    const ct = ev && typeof ev.channel_type === "string" ? ev.channel_type : null;
+    if (ch && ct) this.set(bridgeId, ch, ct !== "channel", now);
+  }
+  set(bridgeId: string, channel: string, isPrivate: boolean, now: number): void {
+    if (this.m.size >= this.max) this.m.clear();
+    this.m.set(`${bridgeId}:${channel}`, { at: now, private: isPrivate });
+  }
+  /** 아는 종류(비공개면 true) — 모르면 null. DM 채널(D…)은 늘 true. */
+  privateOf(bridgeId: string, channel: string, now: number): boolean | null {
+    if (channel.startsWith("D")) return true;
+    const hit = this.m.get(`${bridgeId}:${channel}`);
+    return hit && now - hit.at < this.ttlMs ? hit.private : null;
+  }
 }

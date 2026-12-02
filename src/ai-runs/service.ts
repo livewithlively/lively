@@ -232,6 +232,8 @@ export interface AgentRunPrep {
   memberId?: string | null;
   /** 손발로 쓸 수 있는 도구(허용 목록 — v6/record/agent-run.agentToolAllowed). 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 이 안으로 좁힌다(앱 문맥 도구는 앱 토큰이 없어 실패한다 · 격리 리뷰 R1 F9). */
   toolFilter?: string[] | null;
+  /** #5827 2단계 — 그 리듬의 한 번 실행 시간 상한(분 · 없으면 정책 기본). 입력의 timeout_min 이 먼저다. */
+  timeoutMin?: number | null;
 }
 
 export interface SubmitInput {
@@ -647,7 +649,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     try {
       const job = await d.submitJob({
         requester: who.member, accountKind: account.kind, accountMember: n.accountMember, appId, projectId, model: n.model, label: n.label ?? `AI 실행 #${row.id}`,
-        prompt: jobPrompt(row, input.files, { resumed: !!resume }), timeoutMin: typeof input.timeout_min === "number" ? input.timeout_min : null, bare: kind === "single",
+        prompt: jobPrompt(row, input.files, { resumed: !!resume }), timeoutMin: typeof input.timeout_min === "number" ? input.timeout_min : (typeof agentPrep?.timeoutMin === "number" ? agentPrep.timeoutMin : null), bare: kind === "single",
         //  #5101 — 앞 실행의 마지막 작업(형식 재시도가 있었으면 그 작업)의 대화를 갈라 잇는다(runner.claudeJobArgv --fork-session).
         resumeJobId: resume ? resume.parent.job_id : null,
         homeless, sharedSeat, appServerOwn, appInstructions: instructions, mcpOnly, toolAllowlist, effort: runEffort, recordAgent: agentPrep?.key ?? null,

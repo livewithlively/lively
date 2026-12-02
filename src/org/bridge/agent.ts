@@ -90,7 +90,7 @@ function refusalNotice(code: string | undefined, status: number | undefined, age
   if (code === "not_requester_external") return `«${agentName}» 는 라이블리 구성원이 아닌 분의 요청을 받지 않아요.`;
   if (code === "account_unavailable") return `워크스페이스 AI 키가 없어 «${agentName}» 가 일하지 못해요 — 관리자에게 알려 주세요.`;
   if (code === "bad_state") return `«${agentName}» 는 지금 멈춰 있어요.`;
-  if (status === 429) return `지금 «${agentName}» 에게 요청이 몰려 있어요 — 잠시 뒤 다시 불러 주세요.`;
+  if (status === 429) return `지금 «${agentName}» 가 일을 받지 못해요 — ${fallback}`;
   return `«${agentName}» 에게 넘기지 못했어요 — ${fallback}`;
 }
 
@@ -138,6 +138,11 @@ async function limitOf(r: Receiver, agentKey: string, agentName: string, place: 
 export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPlace, route: AgentRoute): Promise<void> {
   const v = item.verdict;
   const key = v.key!;
+  //  신호(봇 글 — 리마인더 · 워크플로)는 부른 사람이 없어 안내가 가지 않는다 — 거절 · 실패면 그 스레드에 한 줄을 단다(조용히 사라지지 않게 · 격리 리뷰 2단계 R2 F4).
+  const signalNote = async (why: string): Promise<void> => {
+    if (!(route.match.from_bot === true && place.from_bot) || !r.hooks.postReply) return;
+    await r.hooks.postReply(r, place.channel, place.thread_ts, `⚠️ ${route.agent_key}: 이번 신호를 받지 못했어요 — ${why.slice(0, 300)}`).catch(() => null);
+  };
   let agent: { key: string; name: string; stage: string; sponsor_member: string } | undefined;
   try {
     agent = (await itemsPool.query(`SELECT key, name, stage, sponsor_member FROM agent WHERE key = $1`, [route.agent_key])).rows[0] as typeof agent;
@@ -145,6 +150,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   if (!agent) { await failedAgent(r, key, `에이전트 '${route.agent_key}' 가 없습니다(경로 ${route.seq}) — 다리의 에이전트 경로를 고칩니다`); return; }
   if (agent.stage === "paused" || agent.stage === "retired") {
     await filteredAgent(r, key, `에이전트 '${agent.key}' 는 ${agent.stage === "paused" ? "멈춤" : "물러남"} 상태입니다`);
+    await signalNote(`«${agent.name}» 는 지금 ${agent.stage === "paused" ? "멈춰" : "물러나"} 있어요`);
     if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice("bad_state", undefined, agent.name, ""));
     return;
   }
@@ -172,7 +178,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   const external = kind === "outside";
   try {
     const lim = await limitOf(r, agent.key, agent.name, place, route, external);
-    if (lim) { await filteredAgent(r, key, lim.why); if (lim.notice && v.explicit) await r.hooks.notice?.(r, item as never, lim.notice); return; }
+    if (lim) { await filteredAgent(r, key, lim.why); if (lim.notice && v.explicit) await r.hooks.notice?.(r, item as never, lim.notice); await signalNote(lim.why); return; }
   } catch (e) { if (!missing(e)) { await failedAgent(r, key, `상한을 세지 못했습니다: ${shortError(e)}`); return; } }
   const { agentRunMember, agentMemberUser } = await import("../../v6/record/agent-member.js");
   const agentMember = await agentRunMember(agent.key).catch(() => null);
@@ -185,7 +191,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   if (!user) { await failedAgent(r, key, "요청자를 찾지 못했습니다"); return; }
   const priv = r.hooks.placePrivate ? await r.hooks.placePrivate(r, place).catch(() => true) : true;
   const thread = place.in_thread && r.hooks.threadContext ? await r.hooks.threadContext(r, item as never, place, agent.key).catch(() => []) : [];
-  const prompt = bridgePrompt({ agentName: agent.name, who, kind, on: place.on, text: place.text, files: place.files, thread, nowText: kstNow(r.deps.now()), routine: route.routine });
+  const prompt = bridgePrompt({ agentName: agent.name, who, whoId: place.sender, kind, on: place.on, text: place.text, files: place.files, thread, nowText: kstNow(r.deps.now()), routine: route.routine });
   let runId: number;
   try {
     const [{ submitRun }, { liveAiRunDeps }, { AGENT_RECORD_APP_ID }] = await Promise.all([
@@ -202,6 +208,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
     else await failedAgent(r, key, `에이전트 실행을 시작하지 못했습니다(${status ?? "?"}${code ? ` ${code}` : ""}): ${why}`);
     logger.warn({ bridge: r.bridge.id, agent: agent.key, status, code, err: why }, "[bridge] 에이전트 실행을 시작하지 못했다");
     if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice(code, status, agent.name, why));
+    await signalNote(why);
     return;
   }
   //  실행은 접수됐다 — 답할 자리를 적지 못해도 «넘기지 못함» 으로 남기지 않는다(실행은 돈다 · 다시 묻게 하면 겹친다 — R1 F10). 답이 안 올라갈 수 있음을 상태에 남긴다.
@@ -327,7 +334,7 @@ export async function slackChannelPeople(bridgeId: string, channels: readonly st
     let cursor = "";
     for (let page = 0; page < 5; page++) {
       const res = await slackCall(token, "conversations.members", { channel: ch, limit: 200, ...(cursor ? { cursor } : {}) }, { json: false }, liveSlackApi());
-      if (!slackOk(res)) { error = `${ch}: ${slackError(res)}`; break; }
+      if (!slackOk(res)) { error = slackError(res) === "missing_scope" ? `${ch}: 다리 봇에 채널 사람을 읽을 권한(channels:read · groups:read)이 없음` : `${ch}: ${slackError(res)}`; break; }
       for (const u of (Array.isArray(res.body?.members) ? res.body!.members : []) as unknown[]) if (typeof u === "string") users.add(u);
       cursor = String((res.body?.response_metadata as { next_cursor?: string } | undefined)?.next_cursor ?? "");
       if (!cursor) break;

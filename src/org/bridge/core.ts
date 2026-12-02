@@ -267,6 +267,12 @@ async function forwardClaimed(r: Receiver, item: WorkItem): Promise<void> {
     const route = await routeFor(r.bridge.id, place);
     if (route) { await forwardToAgent(r, item, place, route); scheduleFlush(r); return; }
   }
+  //  에이전트만 받는 다리 — 경로에 맞지 않는 글은 앱으로 넘기지 않는다(앱이 슬랙을 받지 않게 된 뒤 · 라온 이전 · 격리 리뷰 2단계 R2 F2).
+  if (r.bridge.agent_only) {
+    filtered(r, "에이전트 경로에 맞지 않는 글(에이전트만 받는 다리)");
+    await store.markBridgeEvent(r.bridge.id, v.key!, "filtered:에이전트 경로에 맞지 않는 글").catch(() => {});
+    return;
+  }
   const actor = await resolveActor(r, item);
   if ("error" in actor) {
     filtered(r, actor.error);
