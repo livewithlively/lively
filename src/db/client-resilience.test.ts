@@ -290,3 +290,43 @@ test("B5 — withTx: 성공·SQL 오류·연결 의심 오류·ROLLBACK 실패�
     assert.equal(f.releases[0][0], rb, "상태 모르는 연결은 ROLLBACK 오류로 반납해 버린다");
   }
 });
+
+test("B8 — 추적 클라이언트에 바꿔 끼운 query 를 존중하고, 그 query 가 감싼 추적판으로 의심 오류 추적은 이어진다", async () => {
+  const suspect = SUSPECT();
+  const f = fakeClient(async (q) => { if (q === "SELECT slow") throw suspect; return { rows: [] }; });
+  const t = trackClient(f.client);
+  const inner = t.query;
+  const seen: string[] = [];
+  (t as unknown as { query: unknown }).query = (q: string) => { seen.push(q); return (inner as (s: string) => Promise<unknown>).call(t, q); };
+  await t.query("SELECT 1");
+  await assert.rejects(t.query("SELECT slow"), (e) => e === suspect);
+  assert.deepEqual(seen, ["SELECT 1", "SELECT slow"], "바꿔 끼운 query 가 불려야 한다");
+  assert.deepEqual(f.sent, ["SELECT 1", "SELECT slow"]);
+  delete (t as unknown as { query?: unknown }).query;
+  await assert.rejects(t.query("SELECT 2"), (e) => e === suspect, "지운 뒤에는 추적판으로 돌아가 의심 연결을 즉시 거절한다");
+  assert.deepEqual(seen, ["SELECT 1", "SELECT slow"], "지운 뒤에는 spy 를 타지 않는다");
+  assert.deepEqual(f.sent, ["SELECT 1", "SELECT slow"], "의심 연결로 보내지 않는다");
+  t.release();
+  assert.equal(f.releases[0][0], suspect, "감싼 경로로 겪은 의심 오류도 반납 때 넘어간다");
+});
+
+test("B9 — 감시 함수를 심기 전에 꺼낸 itemsPool.connect 는 그 감시 함수로 되돌아 들어가지 않는다(인자 있는 꼴 포함)", () => {
+  // 닿지 않는 주소로 진짜 풀 경로를 탄다 — 재귀면 calls 가 늘고, 아니면 곧바로 연결 거부로 끝난다.
+  const body = `const c = await import(${JSON.stringify(CLIENT_URL)});
+    const pool = c.itemsPool; const connect = pool.connect; let calls = 0;
+    pool.connect = function (...a) { if (++calls > 5) throw new Error("recursion"); return a.length ? connect.apply(pool, a) : connect.call(pool); };
+    const promised = await pool.connect().then(() => "connected", (e) => String(e?.code ?? e?.message));
+    const promisedCalls = calls; calls = 0;
+    const viaCallback = await new Promise((res) => pool.connect((e) => res(String(e?.code ?? e?.message ?? "ok"))));
+    process.stdout.write(JSON.stringify({ promised, promisedCalls, viaCallback, callbackCalls: calls }));
+    await pool.end().catch(() => {}); process.exit(0);`;
+  const env: Record<string, string | undefined> = { ...process.env, ITEMS_DATABASE_URL: "postgres://u:p@127.0.0.1:9/db" };
+  delete env.LIVELY_TENANT_BINDING; delete env.LIVELY_TENANT_ID; // 바인딩이 켜진 경로는 다른 분기다(이 시험 밖)
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", body], { encoding: "utf8", timeout: 20_000, env: env as NodeJS.ProcessEnv });
+  assert.equal(r.status, 0, `자식 실패\n${(r.stdout ?? "") + (r.stderr ?? "")}`.slice(0, 1200));
+  const out = JSON.parse(r.stdout) as { promised: string; promisedCalls: number; viaCallback: string; callbackCalls: number };
+  assert.equal(out.promisedCalls, 1, `프라미스 꼴이 감시 함수를 ${out.promisedCalls}번 탔다(${out.promised})`);
+  assert.notEqual(out.promised, "recursion");
+  assert.equal(out.callbackCalls, 1, `콜백 꼴이 감시 함수를 ${out.callbackCalls}번 탔다(${out.viaCallback})`);
+  assert.notEqual(out.viaCallback, "recursion");
+});

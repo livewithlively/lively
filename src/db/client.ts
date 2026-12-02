@@ -136,9 +136,24 @@ export function trackClient(client: pg.PoolClient): pg.PoolClient {
     }
     return out;
   };
+  // 이 판을 받은 쪽이 `client.query = spy` 로 바꿔 끼우면 그것을 돌려준다 — spy 는 앞서 꺼낸 query(이 추적판)를 감싸므로
+  //  추적은 유지된다. 바꿔 끼운 것을 무시하면 감싸는 쪽(쿼리 기록·장애 주입)이 조용히 빠진다.
+  let replaced: unknown;
   return new Proxy(client, {
+    set(target, prop, value, recv) {
+      if (prop === "query") { replaced = value; return true; }
+      return Reflect.set(target, prop, value, recv);
+    },
+    defineProperty(target, prop, desc) {
+      if (prop === "query" && "value" in desc) { replaced = desc.value; return true; }
+      return Reflect.defineProperty(target, prop, desc);
+    },
+    deleteProperty(target, prop) {
+      if (prop === "query") { replaced = undefined; return true; }
+      return Reflect.deleteProperty(target, prop);
+    },
     get(target, prop, recv) {
-      if (prop === "query") return query;
+      if (prop === "query") return replaced ?? query;
       if (prop === "release") {
         return (err?: Error | boolean) => {
           target.removeListener("error", onError);
@@ -269,11 +284,17 @@ export const itemsPool: pg.Pool = new Proxy(rawPool, {
         }
       };
     }
-    if (prop === "connect" && (tenantBindingActive() || !Object.hasOwn(target, prop))) {
-      return async () => {
-        const tracked = trackClient(await rawPool.connect());
-        return tenantBindingActive() ? wrapClient(tracked) : tracked;
-      };
+    if (prop === "connect" && tenantBindingActive()) {
+      return async () => wrapClient(trackClient(await rawPool.connect()));
+    }
+    if (prop === "connect" && !Object.hasOwn(target, prop)) {
+      // 꺼내는 시점의 진짜 메서드를 붙잡는다 — 나중에 `itemsPool.connect = spy` 로 감싼 쪽이 이 함수를 «원래 connect» 로
+      //  부르므로, 여기서 rawPool.connect 를 다시 찾으면 그 spy 로 들어가 무한 재귀가 된다. 콜백 꼴은 그대로 넘긴다 —
+      //  pg-pool 의 pool.query 가 내부에서 this.connect(cb) 로 부르고(spy 가 심겨 있으면 그 spy 를 거쳐 여기로 온다),
+      //  그 클라이언트는 pg-pool 이 관리한다.
+      const real = Reflect.get(target, prop, recv) as pg.Pool["connect"];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return (...args: any[]) => (typeof args[0] === "function" ? (real as any).apply(target, args) : (real as () => Promise<pg.PoolClient>).call(target).then(trackClient));
     }
     const v = Reflect.get(target, prop, recv);
     return typeof v === "function" ? v.bind(target) : v;
