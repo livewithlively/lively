@@ -227,7 +227,8 @@ export interface Routine { key: string; title: string; cron: string; task_md: st
 /** 고르기 쉬운 때 — 고르면 이 cron 이 들어간다. 그 밖의 cron 은 «직접» 으로 보인다. */
 export const CRON_PRESETS: ReadonlyArray<{ cron: string; label: string }> = [
   //  #5827 2단계 — 정해 둔 때 없는 리듬(바깥 앱 신호 · 지금 깨우기로만 — 슬랙 리마인더가 깨우는 스크럼).
-  { cron: '', label: '정해 둔 때 없음(바깥 앱 신호 · 지금 깨우기로만)' },
+  //   지금 깨우기로도 돌지만 그때는 슬랙 스레드에 답하지 않는다(격리 리뷰 2단계 R3 F10) — 놓친 신호는 그 스레드에서 다시 부르는 경로로 잇는다.
+  { cron: '', label: '정해 둔 때 없음(바깥 앱 신호로 — 지금 깨우기도 된다)' },
   { cron: '0 9 * * 1-5', label: '평일 아침 9시' }, { cron: '0 9 * * *', label: '매일 아침 9시' }, { cron: '0 9 * * 1', label: '매주 월요일 아침 9시' },
   { cron: '0 17 * * 5', label: '매주 금요일 오후 5시' }, { cron: '0 * * * *', label: '매시간' },
 ];

@@ -54,8 +54,12 @@ t("N2 경로 받기 — 틀린 것을 전부 모은다", () => {
   assert.equal(normalizeAgentRoutes({}).errors.length, 1);
   const r = normalizeAgentRoutes(["x", { agent: "Bad Key", match: { on: "mention" } }, { agent: "ok-a", match: { on: "shout" } }, { agent: "ok-a", match: { on: "dm", places: ["nope"] } },
     { agent: "ok-a", match: { on: "mention", from_bot: true } }, { agent: "ok-a", match: { on: "message", text_has: "  " } }, { agent: "ok-a", match: { on: "dm" }, routine: "Bad" },
-    { agent: "ok-a", match: { on: "message", bots: ["B0REMIND1"] } }, { agent: "ok-a", match: { on: "message", from_bot: true }, external: true }]);
-  assert.equal(r.errors.length, 9);
+    { agent: "ok-a", match: { on: "message", bots: ["B0REMIND1"] } }, { agent: "ok-a", match: { on: "message", from_bot: true }, external: true },
+    { agent: "ok-a", match: { on: "message", from_bot: true, bots: ["U0APPUSER1"] } }]);
+  assert.equal(r.errors.length, 10);
+  //  봇 글 경로의 bots 는 bot_id(B…)만 — 앱의 사용자 id(U…)는 봇 글에 실리지 않는다(격리 리뷰 2단계 R3 F5).
+  assert.ok(r.errors.some((e) => /bot_id\(B…\)/.test(e) && e.includes("U0APPUSER1")), r.errors.join(" | "));
+  assert.deepEqual(normalizeAgentRoutes([{ agent: "ok-a", match: { on: "message", from_bot: true, bots: ["B0REMIND1"] } }]).errors, []);
   assert.equal(r.routes.length, 0);
 });
 

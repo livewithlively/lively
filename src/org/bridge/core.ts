@@ -269,8 +269,11 @@ async function forwardClaimed(r: Receiver, item: WorkItem): Promise<void> {
   }
   //  에이전트만 받는 다리 — 경로에 맞지 않는 글은 앱으로 넘기지 않는다(앱이 슬랙을 받지 않게 된 뒤 · 앱 → 에이전트 이전 · 격리 리뷰 2단계 R2 F2).
   if (r.bridge.agent_only) {
-    filtered(r, "에이전트 경로에 맞지 않는 글(에이전트만 받는 다리)");
-    await store.markBridgeEvent(r.bridge.id, v.key!, "filtered:에이전트 경로에 맞지 않는 글").catch(() => {});
+    //  직접 부른 글(멘션 · DM)인데 맞는 경로가 없으면 까닭을 따로 남기고 부른 사람에게 알린다 — 조용히 사라지지 않게(격리 리뷰 2단계 R3 F9).
+    const why = v.explicit ? "직접 부른 글인데 맞는 에이전트 경로가 없다" : "에이전트 경로에 맞지 않는 글";
+    filtered(r, `${why}(에이전트만 받는 다리)`);
+    await store.markBridgeEvent(r.bridge.id, v.key!, `filtered:${why}`).catch(() => {});
+    if (v.explicit) await r.hooks.notice?.(r, item as never, "이 자리에서 부를 수 있는 에이전트가 없어요 — 관리자에게 이 채널의 에이전트 경로를 물어봐 주세요.");
     return;
   }
   const actor = await resolveActor(r, item);

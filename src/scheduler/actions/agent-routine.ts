@@ -28,10 +28,17 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
     import("../../v6/record/agent-member.js"),
   ]);
   if (!(await agentRecordEnabled())) return { status: "skipped", summary: "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다" };
-  const a = (await itemsPool.query(`SELECT key, stage, app_id, sponsor_member FROM agent WHERE key = $1`, [agentKey])).rows[0] as
-    { key: string; stage: string; app_id: string | null; sponsor_member: string } | undefined;
+  const a = (await itemsPool.query(`SELECT key, stage, app_id, sponsor_member, to_jsonb(a)->'routines' AS routines FROM agent a WHERE key = $1`, [agentKey])).rows[0] as
+    { key: string; stage: string; app_id: string | null; sponsor_member: string; routines: unknown } | undefined;
   if (!a) return { status: "skipped", summary: `에이전트 '${agentKey}' 가 없습니다` };
   if (a.stage === "paused" || a.stage === "retired") return { status: "skipped", summary: `에이전트 '${agentKey}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태입니다` };
+  //  #5827 2단계 — 정해 둔 때가 없는 리듬(바깥 앱 신호로만 도는)이나 없어진 리듬의 정기 행은 돌리지 않고 끈다. 옛 판이 맞춘 행은 빈 cron 을 간격(10분)으로
+  //   읽어 하루 종일 깨운다 — 그 행이 남아도 여기서 멈춘다(격리 리뷰 2단계 R3 F1).
+  const rt = Array.isArray(a.routines) ? (a.routines as Array<{ key?: unknown; cron?: unknown }>).find((x) => x?.key === routine) : undefined;
+  if (!rt || !String(rt.cron ?? "").trim()) {
+    await itemsPool.query(`UPDATE org_cron SET enabled = false WHERE id = $1`, [job.id]).catch(() => {});
+    return { status: "skipped", summary: `리듬 '${routine}' 은 ${rt ? "정해 둔 때가 없는(바깥 앱 신호로만 도는)" : "없어진"} 리듬이라 정기로 돌리지 않는다 — 이 정기 행을 껐다` };
+  }
   //  같은 에이전트 · 같은 리듬의 앞 실행이 아직 줄에 있거나 돌고 있으면 건너뛴다(앞 실행이 길어져 쌓이지 않게).
   //   에이전트까지 본다 — 앱을 정하지 않은 에이전트는 기본 앱을 함께 쓰고 리듬 key(r1 …)가 겹친다(격리 리뷰 2026-12-01 막을 것 1).
   //   읽기가 깨지면 던진다(엔진이 고장으로 센다) — «도는 것 없음» 으로 접으면 같은 리듬이 겹쳐 돈다. 칸이 아직 없는 롤 창(42703)만 에이전트 없이 본다.

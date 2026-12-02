@@ -78,6 +78,9 @@ export function normalizeAgentRoutes(v: unknown): { routes: AgentRoute[]; errors
     }
     if (m.bots !== undefined) {
       if (!Array.isArray(m.bots) || m.bots.some((b) => typeof b !== "string" || !PLACE_RE.test(b.trim()))) { errors.push(`${at}.match.bots 는 슬랙 봇 id 배열이다`); return; }
+      //  봇 글에 실리는 것은 bot_id(B…)뿐이다 — 슬랙 화면의 앱 사용자 id(U…)를 적으면 저장은 되고 영영 맞지 않는다(격리 리뷰 2단계 R3 F5).
+      const notBot = m.bots.map((b) => String(b).trim()).filter((b) => !/^B[A-Z0-9]{2,}$/.test(b));
+      if (notBot.length) { errors.push(`${at}.match.bots 에는 봇 글의 bot_id(B…)를 적는다 — ${notBot.join(", ")} 는 봇 글에 실리지 않는다(앱의 사용자 id U… 가 아니다)`); return; }
       const bots = [...new Set(m.bots.map((b) => String(b).trim()))];
       if (bots.length) match.bots = bots;
     }

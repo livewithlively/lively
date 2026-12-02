@@ -32,6 +32,9 @@
 //   P1 비공개 자리에서 온 실행은 책임자에게 보이지 않는다(공개 자리는 보인다)
 //   C1 다리를 끄면 아직 보내지 않은 답을 닫는다
 //   G8 에이전트만 받는 다리 — 경로에 맞지 않는 글은 앱으로 넘기지 않고 거른다(앱 작업 시작 없음) · 끄면 종전대로 앱 갈래
+//   G9 에이전트만 받는 다리 — 직접 부른 글(맞는 경로 없음)은 까닭을 따로 남기고 부른 사람에게 알린다
+//   S4 정해 둔 때 없는 리듬의 정기 행(옛 판이 맞춘 것)은 돌리지 않고 끈다   S5 신호가 설정 고장(없는 에이전트)으로 실패해도 그 스레드에 한 줄
+//   R4 답 보내기 잡기는 임대 — 보내는 동안 replied_at 은 비고 임대가 앞에 있다 · 보낸 뒤 replied_at · 죽은 잡기는 임대가 끝나면 다시 보낸다
 //   S1' 리듬의 시간 상한(timeout_min)이 작업에 실린다 · S3' 신호가 거절되면 그 스레드에 한 줄
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -72,6 +75,7 @@ const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
 const store = await import(`${D}/org/bridge/store.js`);
 const { newReceiver, setReceiver, deleteReceiver, enqueue } = await import(`${D}/org/bridge/core.js`);
 const { agentRoutesOf, forwardToAgent, sweepAllReplies, stopAgentReplySweeper, setAgentBridgeDepsForTest } = await import(`${D}/org/bridge/agent.js`);
+const { runAgentRoutine } = await import(`${D}/scheduler/actions/agent-routine.js`);
 const { liveAiRunDeps } = await import(`${D}/ai-runs/live.js`);
 const { bridgeCapabilities } = await import(`${D}/capabilities/bridge.js`);
 const record = await import(`${D}/v6/record/index.js`);
@@ -166,7 +170,7 @@ try {
   await sql(`UPDATE org_slack_bridge SET enabled = true WHERE id = 'ab'`);   // 쓰기 도구는 켜진 다리만(소켓은 붙이지 않는다 — 맞추기를 부르지 않는다)
 
   // ── 가짜 받는 쪽 ──
-  const notices = [], posts = [];
+  const notices = [], posts = [], leases = [];
   let failPlan = [], threadReads = 0, threadAgent = null, postTs = 100;
   const hooks = {
     transport: "slack_socket", jobSource: "slack-bridge", identitySystem: () => "slack", jobBody: () => ({}), jobLabel: () => "x",
@@ -174,7 +178,12 @@ try {
     findMember: async (_r, item) => (item.verdict.actor.external_id === "U_GONE" ? { member: "ab-gone", via: "oauth" } : { error: "구성원 매핑 없음", notice: null }),
     threadContext: async (_r, _i, _p, agentKey) => { threadReads++; threadAgent = agentKey; return [{ kind: "member", who: "이", text: "스레드의 앞 글" }]; },
     placePrivate: async (_r, p) => p.channel.startsWith("D") || p.channel === "C0PRIV001",
-    postReply: async (_r, channel, thread, text) => { const f = failPlan.shift(); if (f) throw new Error(`chat.postMessage 실패: ${f}`); posts.push({ channel, thread, text }); return `${++postTs}.0`; },
+    postReply: async (_r, channel, thread, text) => {
+      //  보내는 순간의 답할 자리 행 — 임대(next_try_at)가 앞에 있고 replied_at 은 아직 비어 있어야 한다(R4).
+      const l = (await sql(`SELECT replied_at IS NULL AS open, next_try_at > now() AS leased FROM org_bridge_agent_run WHERE channel = $1 AND thread_ts = $2 ORDER BY run_id DESC LIMIT 1`, [channel, thread]).catch(() => []))[0];
+      if (l) leases.push({ thread, open: l.open, leased: l.leased });
+      const f = failPlan.shift(); if (f) throw new Error(`chat.postMessage 실패: ${f}`); posts.push({ channel, thread, text }); return `${++postTs}.0`;
+    },
   };
   const deps = { startJob: async () => { throw new Error("앱 작업은 이 시험에서 시작하지 않는다"); }, readSecret: async () => null, now: () => Date.now(), holder: "pgt" };
   receiver = newReceiver(await store.getBridge("ab"), hooks, deps);
@@ -276,6 +285,18 @@ try {
   const s3 = await fwd(rSignal, { kind: "bot", external_id: "B0REMIND1", type: null }, sig("70.2"), false);
   chk("S3' 신호가 거절되면(앞 실행이 도는 중) 그 스레드에 한 줄을 단다", posts.slice(postsBefore3).some((p) => p.thread === "70.2" && /이번 신호를 받지 못했어요/.test(p.text)), posts.slice(postsBefore3));
   chk("S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)", /^filtered:.*리듬 'scrum' 의 앞 실행/.test(s3 ?? "") && (await runRows()).length === runsS0 + 1, { s3 });
+  //  S4 — 옛 판이 맞춘 정기 행(빈 cron 을 10분 간격으로)이 남아도 돌리지 않고 끈다
+  await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, cron_expr, enabled, note, created_by, updated_by, last_run_at)
+             VALUES ('agent:ab-main:scrum', '가온 · 스크럼', 'agent_routine', '{"agent_key":"ab-main","routine":"scrum"}'::jsonb, 600, '', true, 'x', 'pgt', 'pgt', now())`);
+  const s4 = await runAgentRoutine({ agent_key: "ab-main", routine: "scrum" }, { id: "agent:ab-main:scrum", action: "agent_routine", interval_sec: 600 });
+  const s4row = (await sql(`SELECT enabled FROM org_cron WHERE id = 'agent:ab-main:scrum'`))[0];
+  await sql(`DELETE FROM org_cron WHERE id = 'agent:ab-main:scrum'`);
+  chk("S4 정해 둔 때 없는 리듬의 정기 행(옛 판이 맞춘 것)은 돌리지 않고 끈다", s4.status === "skipped" && /정해 둔 때가 없는/.test(String(s4.summary)) && s4row?.enabled === false && (await runRows()).length === runsS0 + 1, { s4, s4row });
+  //  S5 — 신호가 설정 고장(경로의 에이전트가 없다)으로 실패해도 그 스레드에 한 줄
+  const postsBefore5 = posts.length;
+  const ghostRoute = { seq: 99, agent_key: "ab-ghost", match: { on: "message", from_bot: true, bots: ["B0REMIND1"] }, routine: null, external: false, enabled: true };
+  const s5 = await fwd(ghostRoute, { kind: "bot", external_id: "B0REMIND1", type: null }, sig("70.9"), false);
+  chk("S5 신호가 설정 고장(없는 에이전트)으로 실패해도 그 스레드에 한 줄", /^failed:/.test(s5 ?? "") && posts.slice(postsBefore5).some((p) => p.thread === "70.9" && /ab-ghost: 이번 신호를 받지 못했어요/.test(p.text)), { s5, posts: posts.slice(postsBefore5) });
 
   // ── L1 한 사람의 한 시간 상한 ──
   const mateRuns = Number((await sql(`SELECT count(*)::int AS n FROM org_bridge_agent_run WHERE sender = 'U_MATE'`))[0].n);
@@ -307,6 +328,19 @@ try {
       && posts.some((p) => p.thread === "90.2" && /답을 준비하지 못했어요 — 키가 없습니다/.test(p.text))
       && (await tRun(busy)).replied_at === null && doneRow.reply_ts?.length === 1 && doneRow.sent_chunks === 1,
     { sent1, sent2, posts, doneRow });
+  //  R4 — 잡기는 임대: 보내는 동안 replied_at 은 비고 임대가 앞에 있다 · 보낸 뒤 replied_at · 임대가 아직이면 다른 훑기는 건드리지 않고, 끝나면 다시 보낸다
+  const lease1 = leases.find((l) => l.thread === "90.1");
+  const dead = await run("done", "ab-main", { result: { text: "죽은 잡기의 답" } });
+  await at(dead, "90.4");
+  await sql(`UPDATE org_bridge_agent_run SET next_try_at = now() + interval '2 minutes' WHERE run_id = $1`, [dead]);
+  const sentDead1 = await sweepAllReplies();
+  await sql(`UPDATE org_bridge_agent_run SET next_try_at = now() - interval '1 second' WHERE run_id = $1`, [dead]);
+  const sentDead2 = await sweepAllReplies();
+  const deadRow = await tRun(dead);
+  chk("R4 답 보내기 잡기는 임대 — 보내는 동안 replied_at 은 비고 임대가 앞에 있다 · 보낸 뒤 replied_at · 죽은 잡기는 임대가 끝나면 다시 보낸다",
+    lease1?.open === true && lease1?.leased === true && doneRow.replied_at !== null && doneRow.next_try_at === null
+      && sentDead1 === 0 && sentDead2 === 1 && deadRow.replied_at !== null && posts.filter((p) => p.thread === "90.4").length === 1,
+    { lease1, doneRow: { replied_at: doneRow.replied_at, next_try_at: doneRow.next_try_at }, sentDead1, sentDead2, deadRow });
   //  R2 — 두 조각 답의 둘째 조각에서 속도 제한 → 잡기를 풀고 기다림 · 다시 훑으면 남은 조각만. 봇 없음은 포기 · 다리 상태에 오류.
   posts.length = 0;
   const long = await run("done", "ab-main", { result: { text: `${"가".repeat(3000)}\n${"나".repeat(2000)}` } });
@@ -392,9 +426,9 @@ try {
   chk("P1 비공개 자리에서 온 실행은 책임자에게 보이지 않는다(공개 자리는 보인다)", p1.pub === SPONSOR && p1.priv === null, p1);
 
   // ── G8 에이전트만 받는 다리 ──
-  const runEvent = async (rcv, key) => {
+  const runEvent = async (rcv, key, explicit = false) => {
     await store.claimBridgeEvent("ab", key, "events_api");
-    const item = { verdict: { forward: true, reason: null, type: "message", key, alt_key: null, actor: member("U_MATE"), explicit: false }, kind: "events_api", meta: {}, receivedAt: Date.now(), claimed: true };
+    const item = { verdict: { forward: true, reason: null, type: "message", key, alt_key: null, actor: member("U_MATE"), explicit }, kind: "events_api", meta: {}, receivedAt: Date.now(), claimed: true };
     enqueue(rcv, item);
     for (let k = 0; k < 40; k++) {
       const o = (await sql(`SELECT outcome FROM org_slack_bridge_event WHERE bridge_id = 'ab' AND event_key = $1`, [key]))[0]?.outcome ?? null;
@@ -407,7 +441,11 @@ try {
   await cap("org_bridge_set").handler({ id: "ab", agent_only: true }, admin);
   const rOnly = newReceiver(await store.getBridge("ab"), hooks, deps);
   const g8on = await runEvent(rOnly, "g8:on");
+  const noticesBefore9 = notices.length;
+  const g9 = await runEvent(rOnly, "g9:dm", true);
   await cap("org_bridge_set").handler({ id: "ab", agent_only: false }, admin);
+  chk("G9 에이전트만 받는 다리 — 직접 부른 글(맞는 경로 없음)은 까닭을 따로 남기고 부른 사람에게 알린다",
+    g9 === "filtered:직접 부른 글인데 맞는 에이전트 경로가 없다" && notices.slice(noticesBefore9).some((t) => /부를 수 있는 에이전트가 없어요/.test(t)), { g9, notices: notices.slice(noticesBefore9) });
   chk("G8 에이전트만 받는 다리 — 경로에 맞지 않는 글은 앱으로 넘기지 않고 거른다 · 끄면 종전대로 앱 갈래(앱 작업 시작을 시도)",
     g8on === "filtered:에이전트 경로에 맞지 않는 글" && !!g8off && g8off !== g8on && (await store.getBridge("ab")).agent_only === false, { g8on, g8off });
 

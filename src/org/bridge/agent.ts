@@ -2,7 +2,7 @@
 //  ① 넘기기: 다리 판정을 지난 글이 에이전트 경로에 맞으면(core.forwardClaimed) 앱 작업 대신 에이전트 실행(ai-runs submitRun · 부른 자리 bridge)을 낸다.
 //     보낸 사람을 구성원으로 맞추면 그 사람이 요청자이고 에이전트의 요청 관계 안이어야 한다. 맞추지 못한 사람 · 봇은 경로의 external 이 켜졌을 때만
 //     에이전트 구성원의 이름으로 받는다. 스레드의 앞 글은 다리의 봇으로 읽어 싣는다.
-//  ② 답 보내기: 실행마다 답할 자리(채널 · 스레드)를 적어 두고, 받는 쪽이 3초마다 끝난 실행을 훑어 replied_at 을 조건부로 잡은 쪽 하나만 그 스레드에 보낸다
+//  ② 답 보내기: 실행마다 답할 자리(채널 · 스레드)를 적어 두고, 받는 쪽이 3초마다 끝난 실행을 훑어 임대(next_try_at)를 조건부로 잡은 쪽 하나만 그 스레드에 보내고 replied_at 을 적는다
 //     (실행의 끝은 다른 프로세스에서 날 수 있어 끝 갈고리 대신 훑는다 — 청/녹 두 슬롯이 함께 훑어도 잡기가 하나로 묶는다).
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
@@ -143,11 +143,17 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
     if (!(route.match.from_bot === true && place.from_bot) || !r.hooks.postReply) return;
     await r.hooks.postReply(r, place.channel, place.thread_ts, `⚠️ ${route.agent_key}: 이번 신호를 받지 못했어요 — ${why.slice(0, 300)}`).catch(() => null);
   };
+  //  설정 · 신원 · 읽기 고장 — 다리 상태에 남기고, 신호면 그 스레드에 · 직접 부른 글이면 부른 사람에게 알린다(격리 리뷰 2단계 R3 F9).
+  const failNote = async (why: string): Promise<void> => {
+    await failedAgent(r, key, why);
+    await signalNote(why);
+    if (v.explicit) await r.hooks.notice?.(r, item as never, `지금 «${route.agent_key}» 에게 일을 맡기지 못했어요 — 관리자에게 알려 주세요(다리 상태에 까닭이 남아요).`);
+  };
   let agent: { key: string; name: string; stage: string; sponsor_member: string } | undefined;
   try {
     agent = (await itemsPool.query(`SELECT key, name, stage, sponsor_member FROM agent WHERE key = $1`, [route.agent_key])).rows[0] as typeof agent;
-  } catch (e) { await failedAgent(r, key, `에이전트 '${route.agent_key}' 를 읽지 못했습니다: ${shortError(e)}`); return; }
-  if (!agent) { await failedAgent(r, key, `에이전트 '${route.agent_key}' 가 없습니다(경로 ${route.seq}) — 다리의 에이전트 경로를 고칩니다`); return; }
+  } catch (e) { await failNote(`에이전트 '${route.agent_key}' 를 읽지 못했습니다: ${shortError(e)}`); return; }
+  if (!agent) { await failNote(`에이전트 '${route.agent_key}' 가 없습니다(경로 ${route.seq}) — 다리의 에이전트 경로를 고칩니다`); return; }
   if (agent.stage === "paused" || agent.stage === "retired") {
     await filteredAgent(r, key, `에이전트 '${agent.key}' 는 ${agent.stage === "paused" ? "멈춤" : "물러남"} 상태입니다`);
     await signalNote(`«${agent.name}» 는 지금 ${agent.stage === "paused" ? "멈춰" : "물러나"} 있어요`);
@@ -179,16 +185,16 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   try {
     const lim = await limitOf(r, agent.key, agent.name, place, route, external);
     if (lim) { await filteredAgent(r, key, lim.why); if (lim.notice && v.explicit) await r.hooks.notice?.(r, item as never, lim.notice); await signalNote(lim.why); return; }
-  } catch (e) { if (!missing(e)) { await failedAgent(r, key, `상한을 세지 못했습니다: ${shortError(e)}`); return; } }
+  } catch (e) { if (!missing(e)) { await failNote(`상한을 세지 못했습니다: ${shortError(e)}`); return; } }
   const { agentRunMember, agentMemberUser } = await import("../../v6/record/agent-member.js");
   const agentMember = await agentRunMember(agent.key).catch(() => null);
-  if (!agentMember) { await failedAgent(r, key, `에이전트 '${agent.key}' 의 신원이 아직 없습니다(배포 중)`); return; }
+  if (!agentMember) { await failNote(`에이전트 '${agent.key}' 의 신원이 아직 없습니다(배포 중)`); return; }
   let user: LivelyUser | null;
   if (requester) {
     const m = await getMember(requester);
     user = m ? { userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m), ...grantsField(m), projects: ["*"] } : null;
   } else user = await agentMemberUser(agentMember);
-  if (!user) { await failedAgent(r, key, "요청자를 찾지 못했습니다"); return; }
+  if (!user) { await failNote("요청자를 찾지 못했습니다"); return; }
   const priv = r.hooks.placePrivate ? await r.hooks.placePrivate(r, place).catch(() => true) : true;
   const thread = place.in_thread && r.hooks.threadContext ? await r.hooks.threadContext(r, item as never, place, agent.key).catch(() => []) : [];
   const prompt = bridgePrompt({ agentName: agent.name, who, whoId: place.sender, kind, on: place.on, text: place.text, files: place.files, thread, nowText: kstNow(r.deps.now()), routine: route.routine });
@@ -276,11 +282,12 @@ async function sweepReceiver(r: Receiver): Promise<number> {
   let sent = 0;
   for (const x of rows) {
     //  한 번만 — 잡은 쪽만 보낸다(두 슬롯 · 두 받는 쪽이 함께 훑어도).
-    const won = (await itemsPool.query(`UPDATE ${T_RUN} SET replied_at = now() WHERE run_id = $1 AND replied_at IS NULL RETURNING run_id`, [x.run_id])).rowCount;
+    //   잡기는 임대다(2분) — 보내고 나서야 «보냄»(replied_at)을 적는다. 보내는 중에 프로세스가 죽으면(롤 · 재시작) 임대가 끝난 뒤 남은 조각부터 다시 보낸다(격리 리뷰 2단계 R3 F11).
+    const won = (await itemsPool.query(`UPDATE ${T_RUN} SET next_try_at = now() + interval '2 minutes' WHERE run_id = $1 AND replied_at IS NULL AND (next_try_at IS NULL OR next_try_at <= now()) RETURNING run_id`, [x.run_id])).rowCount;
     if (!won) continue;
     //  멈춘 · 물러난(지운) 에이전트의 답은 보내지 않는다 — 멈추기 전에 모은 자료로 만든 답이 그 뒤에 나가지 않게(R1 F13).
     if (x.stage !== "working" && x.stage !== "learning" && x.stage !== "probation") {
-      await itemsPool.query(`UPDATE ${T_RUN} SET reply_error = $2 WHERE run_id = $1`, [x.run_id, `에이전트가 ${x.stage === "paused" ? "멈춤" : x.stage === "retired" ? "물러남" : "없음"} 상태라 답을 보내지 않았습니다`]).catch(() => {});
+      await itemsPool.query(`UPDATE ${T_RUN} SET replied_at = now(), reply_error = $2 WHERE run_id = $1`, [x.run_id, `에이전트가 ${x.stage === "paused" ? "멈춤" : x.stage === "retired" ? "물러남" : "없음"} 상태라 답을 보내지 않았습니다`]).catch(() => {});
       continue;
     }
     const body = x.status === "done"
@@ -290,8 +297,13 @@ async function sweepReceiver(r: Receiver): Promise<number> {
     let done = Math.max(0, Number(x.sent_chunks) || 0);
     const ts: string[] = [];
     try {
-      for (; done < chunks.length; done++) { const t = await r.hooks.postReply!(r, x.channel, x.thread_ts, chunks[done]); if (t) ts.push(t); }
-      await itemsPool.query(`UPDATE ${T_RUN} SET sent_chunks = $2, reply_ts = reply_ts || $3::text[], reply_error = NULL WHERE run_id = $1`, [x.run_id, done, ts]).catch(() => {});
+      for (; done < chunks.length; done++) {
+        const t = await r.hooks.postReply!(r, x.channel, x.thread_ts, chunks[done]);
+        //  조각마다 보낸 수를 적는다 — 이어 보낼 때 이미 올린 조각을 다시 올리지 않게.
+        await itemsPool.query(`UPDATE ${T_RUN} SET sent_chunks = $2, reply_ts = reply_ts || $3::text[] WHERE run_id = $1`, [x.run_id, done + 1, t ? [t] : []]).catch(() => {});
+        if (t) ts.push(t);
+      }
+      await itemsPool.query(`UPDATE ${T_RUN} SET replied_at = now(), next_try_at = NULL, reply_error = NULL WHERE run_id = $1`, [x.run_id]).catch(() => {});
       sent++;
     } catch (e) {
       //  잠깐의 막힘(속도 · 슬랙 고장 · 시간 초과)이면 보낸 조각 수를 적고 잡기를 풀어 뒤에 이어 보낸다. 다시 보내도 같은 실패이거나 다섯 번째면 포기하고 다리 상태에 남긴다(R1 F7).
@@ -299,10 +311,10 @@ async function sweepReceiver(r: Receiver): Promise<number> {
       const attempts = (Number(x.attempts) || 0) + 1;
       const again = retryableReplyError(why) && attempts < REPLY_MAX_ATTEMPTS;
       await itemsPool.query(
-        `UPDATE ${T_RUN} SET attempts = $2, sent_chunks = $3, reply_ts = reply_ts || $4::text[], reply_error = $5,
-                replied_at = CASE WHEN $6::boolean THEN NULL ELSE replied_at END, next_try_at = CASE WHEN $6::boolean THEN now() + make_interval(secs => $7::int) ELSE next_try_at END
+        `UPDATE ${T_RUN} SET attempts = $2, sent_chunks = $3, reply_error = $4,
+                replied_at = CASE WHEN $5::boolean THEN NULL ELSE now() END, next_try_at = CASE WHEN $5::boolean THEN now() + make_interval(secs => $6::int) ELSE NULL END
           WHERE run_id = $1`,
-        [x.run_id, attempts, done, ts, why.slice(0, 500), again, Math.round(replyBackoffMs(attempts) / 1000)]).catch(() => {});
+        [x.run_id, attempts, done, why.slice(0, 500), again, Math.round(replyBackoffMs(attempts) / 1000)]).catch(() => {});
       if (!again) setError(r, `에이전트 '${x.agent_key}' 의 답(실행 #${x.run_id})을 스레드에 보내지 못했습니다: ${why}`);
       logger.warn({ bridge: r.bridge.id, run: Number(x.run_id), agent: x.agent_key, attempts, again, err: why }, "[bridge] 에이전트의 답을 보내지 못했다");
     }
