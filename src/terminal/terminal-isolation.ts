@@ -98,6 +98,9 @@ export interface WrapOptions {
   session?: boolean;
 }
 
+/** 메모리 캡 없이 자기 scope 만 갖게 한다 — box-cgspawn 이 «0 0» 을 받아 캡을 생략한다. */
+export const SCOPE_WITHOUT_CAPS: CgroupLimit = Object.freeze({});
+
 // cgroup 인프라 준비됨? (활성 + Linux + box-cgspawn 설치). systemd-run/cgroup2 실제 가용성은 box-cgspawn 이
 //  런타임에 재확인(부재 시 runuser 폴백)하므로 여기선 wrapper 설치 여부만 본다(BOX_SPAWN 게이트와 동형).
 //  → 미설치 박스(구버전·업데이트만 한 박스)는 false → wrapAsMember 가 종전 sudo 경로로 폴백(무회귀).
@@ -120,7 +123,7 @@ function memArg(mb?: number): string {
 //   ["sudo","-n","--",BOX_CGSPAWN, osUser, <high>, <max>, "--", BOX_SPAWN, ("--cwd",cwd)?, ...argv]
 //   → root box-cgspawn 이 systemd-run --scope 로 세션을 메모리 scope 에 가두고, uid 강하는 그 안에서 setpriv 로 한다
 //     (systemd-run --uid 는 scope 모드라 initgroups 를 안 해 멤버그룹 누락·root그룹 잔류 — box-cgspawn 헤더 참조).
-//   cg 없음(캡 미설정) 또는 인프라 미설치면 종전 sudo -u 경로 = **무회귀**(cap-gated — 운영자가 캡을 걸 때만 경유).
+//   cg 가 있으면 scope 에 넣는다 — SCOPE_WITHOUT_CAPS 는 캡 없이 scope 만(디스크 위험 동결 자리). cg 없음 또는 인프라 미설치면 sudo -u 경로.
 export function wrapAsMember(osUser: string, argv: string[], cwd?: string, cg?: CgroupLimit, opts?: WrapOptions): string[] {
   if (opts?.session && sessionSpawnPath()) return sessionSpawnArgv(osUser, argv, cwd, cg);
   if (cg && cgroupInfraReady()) return cgspawnArgv(osUser, argv, cwd, cg);

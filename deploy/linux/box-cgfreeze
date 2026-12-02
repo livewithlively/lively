@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# ─────────────────────────────────────────────────────────────────────────────
+# 세션 scope 쓰기량 조회 · 동결 · 해제 · 종료 래퍼 (root 고정 진입점).
+#
+#  왜 root 인가: 세션 scope 의 cgroup.freeze · cgroup.kill 은 root 소유라 비-root 게이트웨이가 못 쓰고, 다른 uid(box_*)
+#   프로세스의 /proc/<pid>/io 도 못 읽는다. 게이트웨이는 잠긴 sudoers 로 이 스크립트 하나만 root 로 부른다(src/ops/session-disk-freeze.ts).
+#
+#  호출:
+#     box-cgfreeze io               # 세션 scope 마다 «<unit> <쓴 바이트> <출처>» 한 줄
+#     box-cgfreeze freeze <unit>    # cgroup.freeze = 1
+#     box-cgfreeze thaw <unit>      # cgroup.freeze = 0
+#     box-cgfreeze kill <unit>      # scope 프로세스 전부 SIGKILL. 동결된 프로세스는 SIGHUP 을 thaw 전까지 받지 않아
+#                                   #  tmux kill-session 으로는 끝나지 않는다 — 동결된 판을 끝내는 길은 이것이다.
+#
+#  대상은 세션 슬라이스(box-cgspawn 의 --slice=lively-sessions.slice) 바로 아래 scope 뿐이다. unit 이름은 경로 문자(/ · ..)를
+#   못 담아 슬라이스 밖(게이트웨이 서비스 · DB 컨테이너 · 시스템 서비스)을 가리킬 수 없다.
+#  쓴 바이트: io.stat 에 wbytes 가 있으면(io 컨트롤러가 켜진 scope — 끝난 프로세스의 쓰기까지 센다) 그 합, 없으면 살아 있는
+#   프로세스의 /proc/<pid>/io write_bytes 합. ⚠ cgroupfs 파일은 크기가 0 으로 보여 `[ -s ]` 로 비었는지 가를 수 없다 — 내용으로 본다.
+#
+#  ⚠ 설치/소유 불변식: /opt/lively/libexec/box-cgfreeze, root:root 0755 — 쓰기 가능하면 이 root 진입점을 바꿔 임의 root 실행이 된다.
+#   경로는 sudoers Cmnd · 코드(ops/session-disk-freeze.ts BOX_CGFREEZE)와 문자열이 같아야 한다. install-isolation.sh 가 설치한다.
+# ─────────────────────────────────────────────────────────────────────────────
+set -euo pipefail
+
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+SLICE_DIR="/sys/fs/cgroup/lively.slice/lively-sessions.slice"
+
+die() { echo "box-cgfreeze: $*" >&2; exit 2; }
+
+unit_ok() { [[ "$1" =~ ^[A-Za-z0-9_@:.-]+\.scope$ ]] && [[ "$1" != *..* ]]; }
+
+scope_dir() {
+  unit_ok "$1" || die "invalid unit: $1"
+  local d="$SLICE_DIR/$1"
+  [ -d "$d" ] && [ ! -L "$d" ] || die "no such session scope: $1"
+  printf '%s' "$d"
+}
+
+scope_pids() { find "$1" -name cgroup.procs -exec cat {} + 2>/dev/null || true; }
+
+scope_write_bytes() {
+  local d="$1" total pid v
+  total="$(awk '{ for (i = 2; i <= NF; i++) if (index($i, "wbytes=") == 1) { s += substr($i, 8); seen = 1 } }
+                END { if (seen) printf "%.0f", s }' "$d/io.stat" 2>/dev/null || true)"
+  if [ -n "$total" ]; then echo "$total io.stat"; return; fi
+  total=0
+  while read -r pid; do
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    v="$(awk '/^write_bytes:/ { print $2 }' "/proc/$pid/io" 2>/dev/null || true)"
+    [[ "$v" =~ ^[0-9]+$ ]] && total=$((total + v))
+  done < <(scope_pids "$d")
+  echo "$total proc"
+}
+
+case "${1:-}" in
+  io)
+    [ "$#" -eq 1 ] || die "usage: box-cgfreeze io"
+    [ -d "$SLICE_DIR" ] || exit 0
+    for d in "$SLICE_DIR"/*.scope; do
+      [ -d "$d" ] && [ ! -L "$d" ] || continue
+      u="${d##*/}"
+      unit_ok "$u" || continue
+      echo "$u $(scope_write_bytes "$d")"
+    done
+    ;;
+  freeze|thaw)
+    [ "$#" -eq 2 ] || die "usage: box-cgfreeze $1 <unit>"
+    d="$(scope_dir "$2")"
+    [ -f "$d/cgroup.freeze" ] || die "cgroup.freeze missing (cgroup v2 freezer unavailable): $2"
+    if [ "$1" = freeze ]; then echo 1 > "$d/cgroup.freeze"; else echo 0 > "$d/cgroup.freeze"; fi
+    ;;
+  kill)
+    [ "$#" -eq 2 ] || die "usage: box-cgfreeze kill <unit>"
+    d="$(scope_dir "$2")"
+    if [ -f "$d/cgroup.kill" ]; then
+      echo 1 > "$d/cgroup.kill"
+    else
+      #  cgroup.kill 은 커널 5.14 부터다. 그 아래는 pid 마다 SIGKILL — 동결된 프로세스도 SIGKILL 로는 끝난다.
+      while read -r pid; do
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] && [ "$pid" != 1 ] && kill -KILL "$pid" 2>/dev/null || true
+      done < <(scope_pids "$d")
+    fi
+    ;;
+  *)
+    die "usage: box-cgfreeze io | freeze <unit> | thaw <unit> | kill <unit>"
+    ;;
+esac

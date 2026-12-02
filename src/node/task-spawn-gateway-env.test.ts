@@ -70,7 +70,14 @@ if (process.platform === "win32") {
     assert.equal(e3.LIVELY_GATEWAY_URL, undefined, "W3 위험한 주소는 싣지 않는다");
     assert.equal(e3.LVLY_TENANT_SLUG, undefined, "W3 위험한 슬러그는 싣지 않는다");
 
-    console.log("✓ task-spawn-gateway-env — 스폰이 게이트웨이·워크스페이스를 판에 싣는다 (W1~W3)");
+    await spawn({ maxFileGb: 20 });
+    assert.equal(lastNewSessionEnv().LIVELY_SESSION_MAX_FILE_GB, "20", "W4 상한이 판에 실린다");
+    await spawn({ maxFileGb: 0 });
+    assert.equal(lastNewSessionEnv().LIVELY_SESSION_MAX_FILE_GB, undefined, "W4 0 = 끔");
+    await spawn({});
+    assert.equal(lastNewSessionEnv().LIVELY_SESSION_MAX_FILE_GB, undefined, "W4 옛 게이트웨이(값 없음) 무회귀");
+
+    console.log("✓ task-spawn-gateway-env — 스폰이 게이트웨이·워크스페이스·파일 크기 상한을 판에 싣는다 (W1~W4)");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

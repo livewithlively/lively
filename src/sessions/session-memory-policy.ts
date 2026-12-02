@@ -10,11 +10,10 @@
 //  바꾼다. 관리탭에서 바꿀 수 있어야 실제로 쓰인다. 우선순위: **DB(관리탭 저장) > env 시드 > 코드 기본값.**
 //  ⚠ '이 항목을 안 건드린 저장'은 DB 원본을 그대로 둔다 — resolved 값을 되쓰면 env 시드가 DB 로 굳는다(#688 함정).
 //
-// 기본값 0 = 무제한(**무회귀**): 캡을 설정하지 않은 박스는 종전과 동일 — 세션이 box-cgspawn 을 안 거치고 sudo -u
-//  직행한다(terminal-isolation.wrapAsMember 의 cap-gated 분기). 운영자가 캡을 걸어야(예: 고객사 A 16GB → high 3072
-//  / max 4096) 그때부터 세션이 scope 격리된다. 캡 설정 = per-session 메모리 격리 + 게이트웨이 cgroup 탈출 동시 활성.
+// 기본값 0 = 무제한: 캡을 설정하지 않으면 메모리 상한이 없다. 세션이 scope 에 들어가는지는 캡만이 아니라 디스크 위험 동결
+//  정책(storage_policy.session_disk_freeze_enabled)도 정한다 — 켜져 있으면 캡 없이 scope 만 갖는다(terminal-isolation SCOPE_WITHOUT_CAPS).
 //
-// 관련: deploy/linux/box-cgspawn(root wrapper, systemd-run --scope) · terminal-isolation.wrapAsMember(cap-gated 분기) ·
+// 관련: deploy/linux/box-cgspawn(root wrapper, systemd-run --scope) · terminal-isolation.wrapAsMember ·
 //  src/org/policies/storage-policy.ts(같은 seam 의 원형).
 
 import { tenantTtlCache } from "../org/tenant-ttl-cache.js";

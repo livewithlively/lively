@@ -26,7 +26,8 @@ import { loadStoragePolicy } from "../org/policies/runtime-loaders.js"; // #1313
 import { assertDiskWritable } from "../ops/disk-guard.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 pane TZ = 조직 시간대
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
-import { wrapAsMember, memberExecConfigured, type CgroupLimit } from "./terminal-isolation.js";
+import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
+import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
@@ -918,8 +919,11 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ pane env 는 exec 시점 고정 → **새 세션**부터 적용(LANG·TZ 와 같은 성질).
   //  ⚠ 셸 rc 가 같은 변수를 다시 설정하면 rc 가 이긴다 = 고객의 명시 설정이 우선(비파괴).
   //  관리탭에서 끌 수 있다(저장소·로그 → 공유 빌드 캐시). 꺼져 있으면 빈 객체 = 아무것도 안 바꾼다(무회귀).
+  let freezableScope = false;
   try {
     const sp = await effectiveStoragePolicy(loadStoragePolicy);
+    args.push(...sessionMaxFileEnvArgs(sp.session_max_file_gb));
+    freezableScope = sp.session_disk_freeze_enabled;
     const cacheEnv = sessionCacheEnv(sharedRoot().base, {
       enabled: sp.shared_cache_enabled,
       relocateHome: sp.shared_cache_relocate_home,
@@ -937,8 +941,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   if (osUser) {
     // ⚠ tmux -c 를 안 쓴다: -c 는 게이트웨이 권한으로 chdir 해 멤버 700 홈에 못 들어간다('chdir(2) failed: Permission denied' 반복).
     //  대신 box-spawn 이 --cwd 로 멤버 uid 에서 cd 한다. cmd 빈 배열(셸)이어도 wrapper 가 로그인 셸을 띄운다.
-    // #1059 D — per-session cgroup 메모리 캡: 관리탭/env 로 캡이 설정된 경우에만 cg 를 넘긴다(→ wrapAsMember 가
-    //  box-cgspawn 경유로 systemd-run --scope 격리). 미설정(0/0)=cg undefined → 종전 sudo -u 경로(무회귀, cap-gated).
+    // #1059 D — per-session cgroup 메모리 캡: 관리탭/env 로 캡이 설정되면 cg 로 넘긴다(→ wrapAsMember 가
+    //  box-cgspawn 경유로 systemd-run --scope 격리). 캡이 없어도 디스크 위험 동결이 켜져 있으면 캡 없는 scope 로 띄운다.
     //  정책을 못 읽어도 세션 생성을 막지 않는다 — 메모리 캡은 방어책이지 세션 생성의 필수 전제가 아니다.
     let cg: CgroupLimit | undefined;
     try {
@@ -956,6 +960,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       const lim = await effectiveCollectSessionPolicy(getCollectSessionPolicy);
       cg = { highMb: 0, maxMb: lim.max_mb, requestMb: lim.request_mb };
     }
+    if (!cg && !inside && freezableScope) cg = SCOPE_WITHOUT_CAPS;
     if (inside) {
       // ── #2545 (3단계) 새 경로 — 생성 순서 역전: ① DB desired 행 → ② 브로커에 세션 컨테이너 → ③ 멤버 홈 준비 → ④ 그 안에서 tmux ──
       //  종전엔 판(pane)이 먼저 뜨고 그 안의 spawn 훅이 컨테이너를 요청했다(닭과 달걀 — PTY 두 겹·dtach·exec 한 홉의 뿌리).

@@ -1,7 +1,7 @@
 // 순수 단위 체크(node:assert) — 구성원 격리(#524) drop-priv 래핑·모드 게이트.
 // 실행: npm run build && node dist/terminal/terminal-isolation.test.js
 import assert from "node:assert/strict";
-import { osUsername, wrapAsMember, cgspawnArgv, sessionSpawnArgv, cgroupInfraReady, isolationEnabled, BOX_SPAWN, BOX_CGSPAWN, OS_USER_PREFIX } from "./terminal-isolation.js";
+import { osUsername, wrapAsMember, cgspawnArgv, sessionSpawnArgv, cgroupInfraReady, isolationEnabled, BOX_SPAWN, BOX_CGSPAWN, OS_USER_PREFIX, SCOPE_WITHOUT_CAPS } from "./terminal-isolation.js";
 import { execTopology } from "../exec-topology.js";
 
 let pass = 0;
@@ -63,6 +63,11 @@ t("cgspawnArgv: 0/미지정 한도 → '0'(무제한 — box-cgspawn 이 그 축
   assert.deepEqual(
     cgspawnArgv("box_x", [], undefined, { highMb: 0, maxMb: -5 }),
     ["sudo", "-n", "--", BOX_CGSPAWN, "box_x", "0", "0", "--", BOX_SPAWN],
+  );
+  // 캡 없이 scope 만(디스크 위험 동결 자리) — 옛 래퍼도 받는 세 값 호출 그대로다
+  assert.deepEqual(
+    cgspawnArgv("box_x", ["sh"], "/w", SCOPE_WITHOUT_CAPS),
+    ["sudo", "-n", "--", BOX_CGSPAWN, "box_x", "0", "0", "--", BOX_SPAWN, "--cwd", "/w", "sh"],
   );
 });
 

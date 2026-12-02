@@ -17,6 +17,14 @@ import { FALLBACK_THRESHOLDS } from "./ops/health.js";
 import { rotateFile, sweepLogs } from "./ops/log-janitor.js";
 import { sessionCacheEnv, sharedCacheRoot, safeCacheEnv, homeRelocateEnv, dirSize } from "./ops/build-cache.js";
 
+// ── 세션 디스크 장치: 파일 크기 상한 · 동결 — 0 · false 는 끔으로 남는다(최소값으로 끌어올리지 않는다) ──
+{
+  const off = normalizeStoragePolicy({ session_max_file_gb: 0, session_disk_freeze_enabled: false });
+  assert.equal(off.session_max_file_gb, 0, "0 = 상한 끔");
+  assert.equal(off.session_disk_freeze_enabled, false, "false = 동결 끔");
+  assert.equal(normalizeStoragePolicy({ session_max_file_gb: 5 }).session_max_file_gb, 5);
+}
+
 // ── 정책 해석 ──
 {
   // 미설정(DB 비어있음) → 기본값.
