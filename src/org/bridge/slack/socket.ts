@@ -1,4 +1,4 @@
-// 슬랙 다리(#1782) — 소켓 모드 연결 하나. 앱 수준 토큰으로 주소를 받아(apps.connections.open) wss 로 붙고, envelope 마다 먼저 ack 한 뒤 넘긴다.
+// 다리 — 슬랙 소켓 모드 연결 하나(#1782). 앱 수준 토큰으로 주소를 받아(apps.connections.open) wss 로 붙고, envelope 마다 먼저 ack 한 뒤 넘긴다.
 //
 //  슬랙 소켓 모드의 규칙(api.slack.com/apis/socket-mode):
 //   · 붙으면 { type:"hello" } 가 온다 — 그때부터 «연결됨».
@@ -8,7 +8,8 @@
 //   · 서버가 주기적으로 ping 을 보낸다 — 60초 동안 아무것도 안 오면 죽은 연결로 보고 끊고 다시 붙는다(반대쪽에서 20초마다 ping 도 보낸다).
 //  이 클래스는 슬랙 · DB 를 모른다 — 주소 받기(openUrl) · 주소 검사 · 받은 envelope · 상태 바뀜을 부르는 쪽(manager.ts)이 넣는다(시험이 바꿔 끼운다).
 import WebSocket from "ws";
-import { reconnectDelayMs, shortError, socketAppIdOf, type SocketEnvelope } from "./plan.js";
+import { shortError } from "../plan.js";
+import { reconnectDelayMs, socketAppIdOf, type SocketEnvelope } from "./plan.js";
 
 export type SocketState = "connecting" | "connected" | "waiting" | "stopped";
 

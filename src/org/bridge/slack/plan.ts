@@ -1,63 +1,19 @@
-// 슬랙 다리(#1782) — 순수 판정. 받은 envelope 중 무엇을 앱 작업으로 넘기나 · 작업 본문 · 다리 설정 검사 · 앱이 부르는 슬랙 메서드 검사.
-//  저장은 store.ts · 연결은 socket.ts · 흐름(신원 · 작업 시작 · 안내)은 manager.ts · 능력은 capabilities/slack-bridge.ts.
+// 다리 — 슬랙 소켓 모드 받는 코드의 순수 판정. 받은 envelope 중 무엇을 넘기나 · 작업 본문 · 슬랙 다리 칸 검사 · 앱이 부르는 슬랙 메서드 검사(낡은 slack_bridge_call).
+//  공통 칸 · 상태는 ../plan.ts · 연결은 socket.ts · 슬랙 Web API 는 api.ts · 받는 흐름(연결 · 신원 덧길 · 안내 · 받음 표시)은 transport.ts.
 //
-// ── 다리가 하는 일과 하지 않는 일(이슈 #1782 «정할 것» 3) ───────────────────────────────────────
-//  다리는 받기(소켓 모드) · 넘기기(앱 백그라운드 작업) · 답하기(금고의 봇 토큰으로 슬랙 부르기)만 한다.
-//  무엇에 답할지 · 답을 어떻게 꾸밀지 · «확인 중» 표시는 앱이 정한다. 다리 쪽 선택지는 «받는 즉시 반응 달기(react)» 하나뿐이다.
+// ── 슬랙 다리가 하는 일과 하지 않는 일(이슈 #1782 «정할 것» 3) ───────────────────────────────────────
+//  받기(소켓 모드) · 넘기기(공통 코어가 앱 백그라운드 작업으로)만 한다. 무엇에 답할지 · 답을 어떻게 꾸밀지는 앱이 정한다. 다리 쪽 선택지는
+//  «받는 즉시 반응 달기(react)» 하나뿐이다. 답하기(보내기)는 앱 자격(app_credential_call) 하나로 모았다(상민 2026-12-02) — slack_bridge_call 은
+//  한 릴리스 동안만 남는 얇은 층이다(capabilities/bridge.ts).
 //
-// ── 무엇을 받고 무엇을 부르나는 다리가 정하지 않는다(상민 2026-11-23 · 2026-12-01 «보내기랑 거르기까지 해») ──────────────
-//  받기: 어떤 종류를 넘길지는 다리의 events 칸(관리자 · 앱 쪽이 고른다)이 정한다 — 코어는 종류 목록을 갖지 않는다(`*` · `<type>` · `message.<subtype>`).
+// ── 무엇을 받나는 다리가 정하지 않는다(상민 2026-11-23 · 2026-12-01 «보내기랑 거르기까지 해») ──────────────
+//  어떤 종류를 넘길지는 다리의 events 칸(관리자 · 앱 쪽이 고른다)이 정한다 — 코어는 종류 목록을 갖지 않는다(`*` · `<type>` · `message.<subtype>`).
 //   코어가 계속 거르는 것은 «앱이 받으면 안 되는 것» 뿐이다: 고른 채널 밖, 이 봇 자신의 글 · 동작(답이 다시 이벤트로 돌아오는 고리), 다른 워크스페이스
 //   (Slack Connect) 사람, 고르지 않았으면 봇 · 워크플로 글(돌릴 사람 · run_as 가 없다), 누가 했는지 모르는 이벤트(돌릴 사람이 없다), 바로 답을 돌려줘야 하는 상호작용.
-//  보내기: 앱은 봇 권한(슬랙 앱의 scope — 관리자가 정한다) 안의 슬랙 메서드를 다 부른다. 코어가 막는 것은 봇 토큰을 거두거나 바꾸는 메서드뿐이다.
-import { HttpError } from "../../http-error.js";
-import { jobRouteError } from "../../apps/app-jobs-plan.js";
-
-/** 금고 칸 하나를 가리키는 참조 — 값은 여기 없다(org/credentials/member-secret-store getMemberSecret 이 읽는다). */
-export interface TokenRef { owner: string; kind: string; scope_key: string }
-
-/** 다리 한 줄(org_slack_bridge) — status 는 연결을 쥔 게이트웨이가 적는 마지막 상태. */
-export interface BridgeRow {
-  id: string;
-  app_id: string;
-  route: string;
-  enabled: boolean;
-  app_token_ref: TokenRef;
-  bot_token_ref: TokenRef;
-  events: string[];
-  channels: string[];
-  bot_messages: boolean;
-  /** 넘길 봇 · 워크플로(bot_id B…) — 비면 bot_messages 가 켜졌을 때 모든 봇 글. */
-  bot_ids: string[];
-  run_as: string | null;
-  /** run_as 로 도는 글을 «사람이 낸 질문»으로 본다 — 자동화 표시를 달지 않는다(공용 시트를 쓸 수 있다). bot_ids 를 골랐을 때만 켤 수 있다. */
-  run_as_human: boolean;
-  react: string | null;
-  note: string | null;
-  status: BridgeStatus;
-  created_at: string | null;
-  updated_at: string | null;
-  updated_by: string | null;
-}
-
-/** 연결 상태 — 사람이 «돌고 있나» 를 보는 칸(org_slack_bridges). 시각은 ISO 글. */
-export interface BridgeStatus {
-  connected?: boolean;
-  state?: string;              // connecting · connected · waiting(다시 붙기 전) · stopped · error
-  since?: string | null;       // 지금 상태가 된 시각
-  last_event_at?: string | null;
-  received?: number;           // 받은 envelope(소켓)
-  forwarded?: number;          // 작업을 시작한 수
-  filtered?: number;           // 거른 수(고른 종류 · 채널 밖 · 봇 글 · 사람 매핑 없음 …)
-  duplicates?: number;         // 같은 이벤트를 다시 받아 건너뛴 수
-  failed?: number;             // 넘기려다 실패한 수(작업 상한 · 서버 없음 …)
-  last_filtered?: string | null;
-  last_error?: string | null;
-  last_error_at?: string | null;
-  slack?: { team_id?: string | null; team?: string | null; bot_user_id?: string | null; bot_id?: string | null; app_id?: string | null };
-  holder?: string | null;      // 연결을 쥔 게이트웨이(호스트 · 프로세스)
-  updated_at?: string | null;
-}
+import {
+  BRIDGE_BOT_IDS_MAX, BRIDGE_EVENTS_MAX, BRIDGE_PLACES_MAX, bad, boolOf, foreignPersonalRef, listOf, parseTokenRef, strOf,
+  type BridgeInput, type BridgeRow, type CommonInput, type InboundVerdict, type TokenRef,
+} from "../plan.js";
 
 // ── 고를 수 있는 것 ────────────────────────────────────────────────────────────────────────
 //  events 칸의 꼴(종류 목록은 없다 — 슬랙이 보내는 것이면 무엇이든):
@@ -73,7 +29,6 @@ export const BRIDGE_EVENT_EXAMPLES = [
   "message", "app_mention", "reaction_added", "member_joined_channel", "app_home_opened", "file_shared",
   "message.message_changed", "message.message_deleted", "message.*", "block_actions", "view_submission", "shortcut", "slash_commands", "*",
 ] as const;
-export const BRIDGE_EVENTS_MAX = 50;
 /** 한 칸 — `*` 또는 소문자 종류, 그 뒤에 `.<subtype>` 이나 `.*` 하나(message 에만 붙는다 — normalizeBridgeInput). */
 const EVENT_NAME_RE = /^(?:\*|[a-z][a-z0-9_]{0,63}(?:\.(?:\*|[a-z][a-z0-9_]{0,63}))?)$/;
 /** 슬랙 앱 «이벤트 구독» 이름 — 이벤트 종류가 아니다(그 이벤트는 type "message" 로 온다). 적으면 아무것도 넘기지 않게 되므로 저장 때 고쳐 준다. */
@@ -98,16 +53,9 @@ const isBlockedMethod = (raw: string): boolean => {
 /** JSON 본문으로 보내는 메서드 — 지금까지 JSON 으로 보내던 쓰기 메서드는 그대로 둔다. 나머지는 form(슬랙의 모든 메서드가 받는 꼴 — 객체 · 배열 값은 JSON 글). */
 export const JSON_BODY_METHODS: ReadonlySet<string> = new Set(["chat.postMessage", "chat.update", "chat.delete", "chat.postEphemeral", "reactions.add", "views.open"]);
 
-export const BRIDGE_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const SLACK_CHANNEL_RE = /^[CGD][A-Z0-9]{2,30}$/;
 export const SLACK_BOT_ID_RE = /^B[A-Z0-9]{2,30}$/;
-export const BRIDGE_BOT_IDS_MAX = 20;
-const MEMBER_ID_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const EMOJI_RE = /^[a-z0-9_+'-]{1,64}$/;
-const KIND_RE = /^[a-z0-9_]{1,40}$/;              // member-secret-rules.KIND_RE 와 같은 꼴
-const SCOPE_RE = /^[A-Za-z0-9._:-]{0,120}$/;      // member-secret-rules.SCOPE_RE 와 같은 꼴
-export const BRIDGE_CHANNELS_MAX = 100;
-export const BRIDGE_NOTE_MAX = 500;
 /** 앱이 넘기는 args 의 JSON 크기 상한 — 블록 키트 메시지 · 모달 한 장이 넉넉히 들어가는 크기. */
 export const BRIDGE_CALL_ARGS_MAX = 100 * 1024;
 
@@ -116,99 +64,33 @@ export const isAppLevelToken = (t: string): boolean => /^xapp-/.test(t);
 /** 봇 토큰인가(connectors/slack.ts isSlackBotToken 과 같은 꼴 — 토큰 회전을 켠 앱의 xoxe.xoxb- 도 받는다). */
 export const isBotToken = (t: string): boolean => /^(xoxb-|xoxe\.xoxb-)/.test(t);
 
-// ── 다리 설정 검사(관리자 입력) ─────────────────────────────────────────────────────────────
-/** 다리 설정의 저장 모양(검사를 통과한 것). 생략한 칸은 기존 값 · 기본값으로 채운 뒤다. */
-export interface BridgeInput {
-  id: string; app_id: string; route: string; enabled: boolean;
-  app_token_ref: TokenRef; bot_token_ref: TokenRef;
-  events: string[]; channels: string[]; bot_messages: boolean; bot_ids: string[];
-  run_as: string | null; run_as_human: boolean; react: string | null; note: string | null;
-}
-
-const bad = (msg: string): HttpError => new HttpError(400, msg);
-const strOf = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-
+// ── 슬랙 다리 칸 검사(관리자 입력) ─────────────────────────────────────────────────────────
 /**
- * 금고 참조 — { owner?, kind, scope_key? } 또는 "kind" · "kind:scope_key" 글. owner 는 조직 금고(gateway, 기본) 또는 다리를 고치는 관리자 본인의 칸(member:<본인>)만 —
- *  남의 개인 금고를 조직 다리에 걸면 그 사람이 모르는 사이에 그 사람의 토큰으로 슬랙을 부르게 된다.
+ * 슬랙 소켓 모드 다리의 칸 — 공통 칸(../plan normalizeCommon) 위에 금고 칸 둘(앱 수준 토큰 · 봇 토큰) · 이벤트 꼴 · 채널 id · 봇 id · 받음 표시.
+ *  웹훅 칸(verify · shape)은 받지 않는다. 생략한 칸은 기존 줄(prev)의 값, 없으면 기본값. 어긋나면 400(HttpError).
+ *  토큰 칸 이름은 app_token_ref · bot_token_ref(예전 입력 app_token · bot_token 도 받는다).
  */
-export function parseTokenRef(raw: unknown, field: string, actor: string): TokenRef {
-  let owner = "gateway", kind = "", scope = "";
-  if (typeof raw === "string") {
-    const s = raw.trim();
-    const i = s.indexOf(":");
-    kind = (i < 0 ? s : s.slice(0, i)).trim().toLowerCase();
-    scope = i < 0 ? "" : s.slice(i + 1).trim();
-  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const o = raw as Record<string, unknown>;
-    owner = strOf(o.owner) || "gateway";
-    kind = strOf(o.kind).toLowerCase();
-    scope = strOf(o.scope_key);
-  } else {
-    throw bad(`${field} 는 금고 칸 참조입니다 — { kind, scope_key?, owner? } 또는 "kind:scope_key"(조직 금고 · org_credential_set 으로 넣은 칸)`);
+export function normalizeSlackInput(input: Record<string, unknown>, prev: BridgeRow | null, actor: string, c: CommonInput): BridgeInput {
+  for (const k of ["verify", "shape"] as const) {
+    if (input[k] !== undefined && input[k] !== null) throw bad(`${k} 는 웹훅 다리의 칸입니다 — 슬랙 소켓 모드 다리는 app_token_ref · bot_token_ref 로 받습니다`);
   }
-  if (!KIND_RE.test(kind)) throw bad(`${field}.kind 는 금고 칸의 종류(소문자 · 숫자 · _ 1~40자)입니다`);
-  if (!SCOPE_RE.test(scope)) throw bad(`${field}.scope_key 형식이 아닙니다(영문 · 숫자 · . _ : - 120자까지)`);
-  if (owner !== "gateway" && owner !== `member:${actor}`) {
-    throw bad(`${field}.owner 는 조직 금고(gateway) 또는 다리를 고치는 본인의 칸(member:${actor})만 가리킬 수 있습니다 — 남의 개인 금고는 그 사람 모르게 쓰이게 됩니다`);
-  }
-  return { owner, kind, scope_key: scope };
-}
-
-/** 라우트 — "POST /api/slack/event" 처럼 메서드를 앞에 붙여도 받는다(작업은 늘 POST 다). 경로 규칙은 앱 작업과 같다(jobRouteError). */
-export function normalizeRoute(raw: unknown): string {
-  let s = strOf(raw);
-  const m = /^([A-Za-z]+)\s+(\/.*)$/.exec(s);
-  if (m) {
-    if (m[1]!.toUpperCase() !== "POST") throw bad("route 는 POST 로만 부릅니다(앱 백그라운드 작업) — 메서드를 빼거나 POST 로 적으세요");
-    s = m[2]!.trim();
-  }
-  const err = jobRouteError(s);
-  if (err) throw bad(err);
-  return s;
-}
-
-function listOf(raw: unknown, field: string): string[] | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === null || raw === "") return [];
-  const arr = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,]+/) : null;
-  if (!arr) throw bad(`${field} 는 목록(배열 또는 쉼표로 나눈 글)입니다`);
-  const out: string[] = [];
-  for (const v of arr) {
-    if (typeof v !== "string") throw bad(`${field} 의 항목은 글이어야 합니다`);
-    const s = v.trim();
-    if (s && !out.includes(s)) out.push(s);
-  }
-  return out;
-}
-
-/**
- * 관리자 입력 → 저장 모양. 생략한 칸은 기존 줄(prev)의 값, 없으면 기본값. 어긋나면 400(HttpError).
- *  앱 · 구성원 · 금고 칸이 정말 있는지는 부르는 쪽(능력)이 DB 로 본다 — 여기는 모양만.
- */
-export function normalizeBridgeInput(input: Record<string, unknown>, prev: BridgeRow | null, actor: string): BridgeInput {
-  const id = strOf(input.id).toLowerCase();
-  if (!BRIDGE_ID_RE.test(id)) throw bad("id 는 소문자 · 숫자 · - 1~40자입니다(소문자 · 숫자로 시작 — 예 policy-ops)");
-  const appId = input.app_id === undefined ? prev?.app_id ?? "" : strOf(input.app_id);
-  if (!appId) throw bad("app_id(이 다리가 넘길 앱)가 필요합니다");
-  if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(appId)) throw bad("app_id 형식이 아닙니다(앱 id — 소문자 · 숫자 · -)");
-  const route = input.route === undefined ? (prev?.route ?? "") : normalizeRoute(input.route);
-  if (!route) throw bad("route(슬랙 이벤트를 받을 앱 서버 라우트 — 예 /api/slack/event)가 필요합니다");
-  const appRef = input.app_token === undefined ? prev?.app_token_ref : parseTokenRef(input.app_token, "app_token", actor);
-  if (!appRef) throw bad("app_token(앱 수준 토큰 xapp- 이 든 금고 칸 — 소켓 모드 연결용)이 필요합니다");
-  const botRef = input.bot_token === undefined ? prev?.bot_token_ref : parseTokenRef(input.bot_token, "bot_token", actor);
-  if (!botRef) throw bad("bot_token(봇 토큰 xoxb- 이 든 금고 칸 — 답하기용)이 필요합니다");
-  //  이어 쓴 참조(생략한 고치기)가 다른 관리자의 개인 칸이면 다리의 앱(app_id)은 바꾸지 못한다 — 바꾸면 그 사람의 토큰을 내가 고른 앱의 서버가 쓴다.
+  const rawApp = input.app_token_ref !== undefined ? input.app_token_ref : input.app_token;
+  const rawBot = input.bot_token_ref !== undefined ? input.bot_token_ref : input.bot_token;
+  const appRef: TokenRef | null | undefined = rawApp === undefined ? prev?.app_token_ref : parseTokenRef(rawApp, "app_token_ref", actor);
+  if (!appRef) throw bad("app_token_ref(앱 수준 토큰 xapp- 이 든 금고 칸 — 소켓 모드 연결용)가 필요합니다");
+  const botRef: TokenRef | null | undefined = rawBot === undefined ? prev?.bot_token_ref : parseTokenRef(rawBot, "bot_token_ref", actor);
+  if (!botRef) throw bad("bot_token_ref(봇 토큰 xoxb- 이 든 금고 칸 — 봇 신원 · 안내 · 받음 표시용)가 필요합니다");
+  //  이어 쓴 참조(생략한 고치기)가 다른 관리자의 개인 칸이면 다리의 앱(app_id)은 바꾸지 못한다 — 바꾸면 그 사람의 토큰을 내가 고른 앱이 쓴다.
   //   끄기 · 채널 · 메모 같은 고치기는 된다(새로 적은 참조는 parseTokenRef 가 이미 본다).
-  if (prev && appId !== prev.app_id) {
-    for (const [ref, field] of [[appRef, "app_token"], [botRef, "bot_token"]] as const) {
-      if (ref.owner !== "gateway" && ref.owner !== `member:${actor}`) {
+  if (prev && c.app_id !== prev.app_id) {
+    for (const [ref, field] of [[appRef, "app_token_ref"], [botRef, "bot_token_ref"]] as const) {
+      if (foreignPersonalRef(ref, actor)) {
         throw bad(`이 다리의 ${field} 는 다른 사람의 개인 금고 칸(${ref.owner})을 가리킵니다 — app_id 를 바꾸려면 ${field} 를 조직 금고나 본인 칸으로 다시 적으세요`);
       }
     }
   }
   if (appRef.owner === botRef.owner && appRef.kind === botRef.kind && appRef.scope_key === botRef.scope_key) {
-    throw bad("app_token 과 bot_token 이 같은 금고 칸을 가리킵니다 — 앱 수준 토큰(xapp-)과 봇 토큰(xoxb-)은 다른 칸에 넣습니다");
+    throw bad("app_token_ref 와 bot_token_ref 가 같은 금고 칸을 가리킵니다 — 앱 수준 토큰(xapp-)과 봇 토큰(xoxb-)은 다른 칸에 넣습니다");
   }
 
   const events = listOf(input.events, "events") ?? prev?.events ?? [...DEFAULT_BRIDGE_EVENTS];
@@ -226,47 +108,33 @@ export function normalizeBridgeInput(input: Record<string, unknown>, prev: Bridg
     }
   }
 
-  const channels = listOf(input.channels, "channels") ?? prev?.channels ?? [];
-  if (channels.length > BRIDGE_CHANNELS_MAX) throw bad(`channels 는 ${BRIDGE_CHANNELS_MAX}개까지입니다`);
-  const badCh = channels.filter((c) => !SLACK_CHANNEL_RE.test(c));
-  if (badCh.length) throw bad(`channels 는 슬랙 채널 id(C… · G… · D…)입니다 — 이름(#채널)이 아니라 id 를 적으세요: ${badCh.slice(0, 5).join(", ")}`);
+  const places = listOf(input.places, "places") ?? prev?.places ?? [];
+  if (places.length > BRIDGE_PLACES_MAX) throw bad(`places 는 ${BRIDGE_PLACES_MAX}개까지입니다`);
+  const badCh = places.filter((p) => !SLACK_CHANNEL_RE.test(p));
+  if (badCh.length) throw bad(`슬랙 다리의 places 는 슬랙 채널 id(C… · G… · D…)입니다 — 이름(#채널)이 아니라 id 를 적으세요: ${badCh.slice(0, 5).join(", ")}`);
 
   const botIds = listOf(input.bot_ids, "bot_ids") ?? prev?.bot_ids ?? [];
   if (botIds.length > BRIDGE_BOT_IDS_MAX) throw bad(`bot_ids 는 ${BRIDGE_BOT_IDS_MAX}개까지입니다`);
   const badBot = botIds.filter((b) => !SLACK_BOT_ID_RE.test(b));
-  if (badBot.length) throw bad(`bot_ids 는 슬랙 봇 id(B…)입니다 — 봇 이름이 아니라 메시지의 bot_id 를 적으세요: ${badBot.slice(0, 5).join(", ")}`);
+  if (badBot.length) throw bad(`슬랙 다리의 bot_ids 는 슬랙 봇 id(B…)입니다 — 봇 이름이 아니라 메시지의 bot_id 를 적으세요: ${badBot.slice(0, 5).join(", ")}`);
 
-  let runAs: string | null = prev?.run_as ?? null;
-  if (input.run_as !== undefined) {
-    const r = input.run_as === null ? "" : strOf(input.run_as).toLowerCase();
-    if (r && !MEMBER_ID_RE.test(r)) throw bad("run_as 는 구성원 id 입니다");
-    runAs = r || null;
-  }
   let react: string | null = prev?.react ?? null;
   if (input.react !== undefined) {
     const r = input.react === null ? "" : strOf(input.react).replace(/^:|:$/g, "");
     if (r && !EMOJI_RE.test(r)) throw bad("react 는 슬랙 이모지 이름입니다(예 eyes — 콜론 없이)");
     react = r || null;
   }
-  let note: string | null = prev?.note ?? null;
-  if (input.note !== undefined) {
-    const n = input.note === null ? "" : String(input.note).trim();
-    if (n.length > BRIDGE_NOTE_MAX) throw bad(`note 는 ${BRIDGE_NOTE_MAX}자까지입니다`);
-    note = n || null;
-  }
-  const enabled = input.enabled === undefined ? (prev?.enabled ?? true) : input.enabled === true || input.enabled === "true";
-  const botMessages = input.bot_messages === undefined ? (prev?.bot_messages ?? false) : input.bot_messages === true || input.bot_messages === "true";
   //  run_as 작업을 사람의 질문으로 보기 — 사람이 양식을 내고 답을 기다리는 워크플로만 고를 때 켠다. 넘길 봇을 고르지 않으면(채널의 모든 봇 글)
   //   알림 · 연동 봇의 글까지 사람의 질문으로 보게 되므로 bot_ids 가 있어야 한다.
-  const runAsHuman = input.run_as_human === undefined ? (prev?.run_as_human ?? false) : input.run_as_human === true || input.run_as_human === "true";
+  const runAsHuman = boolOf(input.run_as_human, prev?.run_as_human ?? false);
   if (runAsHuman && !botIds.length) {
     throw bad("run_as_human 을 켜려면 bot_ids 로 넘길 워크플로를 고르세요 — 고르지 않으면 채널의 모든 봇 글(알림 · 연동 봇 포함)을 사람의 질문으로 보게 됩니다");
   }
-  return { id, app_id: appId, route, enabled, app_token_ref: appRef, bot_token_ref: botRef, events, channels, bot_messages: botMessages, bot_ids: botIds, run_as: runAs, run_as_human: runAsHuman, react, note };
+  return {
+    ...c, app_token_ref: appRef, bot_token_ref: botRef, webhook: null,
+    events, places, bot_ids: botIds, run_as_human: runAsHuman, react,
+  };
 }
-
-/** 같은 금고 칸인가 — 한 슬랙 앱(앱 수준 토큰)에 다리 둘이 붙으면 슬랙이 이벤트를 둘 중 한 연결에만 줘 서로 반씩 잃는다. */
-export const sameRef = (a: TokenRef, b: TokenRef): boolean => a.owner === b.owner && a.kind === b.kind && a.scope_key === b.scope_key;
 
 // ── 받은 envelope 판정 ─────────────────────────────────────────────────────────────────────
 /** 소켓 모드 envelope(슬랙이 보낸 그대로). */
@@ -376,9 +244,9 @@ const isDmChannel = (c: string | null): boolean => !!c && c.startsWith("D");
 
 /**
  * envelope 하나를 넘기나(순수). 거르는 순서: 종류 → 고른 종류(events) → 워크스페이스 → 봇 자신 → 봇 · 워크플로 글 → 태그 글 한쪽 → 채널 → 한 사람 → 열쇠.
- *  bridge 는 거르기 칸만 본다(events · channels · bot_messages · bot_ids). 신원(구성원 매핑) · 동의는 여기서 보지 않는다 — DB 가 필요하다(manager.ts).
+ *  bridge 는 거르기 칸만 본다(events · places(채널) · bot_events · bot_ids). 신원(구성원 매핑) · 동의는 여기서 보지 않는다 — DB 가 필요하다(공통 코어 core.ts).
  */
-export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "events" | "channels" | "bot_messages"> & { bot_ids?: string[] }, bot: BotIdentity): EnvelopeVerdict {
+export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "events" | "places" | "bot_events"> & { bot_ids?: string[] }, bot: BotIdentity): EnvelopeVerdict {
   const envType = sOf(env.type);
   const payload = objOf(env.payload);
   const envelopeKey = sOf(env.envelope_id);
@@ -405,9 +273,9 @@ export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "ev
     const actor = actorOf(type, st, ev, bot);
     //  봇 자신 — 앱이 다리로 단 답 · 고친 글 · 받음 표시가 다시 이벤트로 돌아온다. 넘기면 끝없는 고리가 된다.
     if ((bot.bot_id && actor.botId === bot.bot_id) || (bot.user_id && actor.user === bot.user_id)) return drop(v, "이 봇 자신의 글 · 동작");
-    //  봇 · 워크플로가 한 일 — 종류를 가리지 않는다(워크플로가 봇을 태그한 app_mention 도 bot_id 를 싣는다). 돌릴 사람이 없어 bot_messages · bot_ids · run_as 를 따른다.
+    //  봇 · 워크플로가 한 일 — 종류를 가리지 않는다(워크플로가 봇을 태그한 app_mention 도 bot_id 를 싣는다). 돌릴 사람이 없어 bot_events · bot_ids · run_as 를 따른다.
     const botAuthored = st === "bot_message" || !!actor.botId;
-    if (botAuthored && !bridge.bot_messages) return drop({ ...v, bot_authored: true }, "봇 · 워크플로가 쓴 글(bot_messages 꺼짐)");
+    if (botAuthored && !bridge.bot_events) return drop({ ...v, bot_authored: true }, "봇 · 워크플로가 쓴 글(bot_events 꺼짐)");
     const botIds = bridge.bot_ids ?? [];
     if (botAuthored && botIds.length && (!actor.botId || !botIds.includes(actor.botId))) return drop({ ...v, bot_authored: true }, `고르지 않은 봇의 글(${actor.botId ?? "bot_id 없음"})`);
     const post = type === "message" && MESSAGE_POST_SUBTYPES.has(st) && ev.hidden !== true;
@@ -423,7 +291,7 @@ export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "ev
 
     const { channel, ts, threadTs } = placeOf(type, st, ev);
     const w: EnvelopeVerdict = { ...v, channel, ts, thread_ts: threadTs, bot_authored: botAuthored, slack_user: botAuthored ? null : actor.user };
-    if (bridge.channels.length && (!channel || !bridge.channels.includes(channel))) return drop(w, `고르지 않은 채널(${channel ?? "채널 없음"})`);
+    if (bridge.places.length && (!channel || !bridge.places.includes(channel))) return drop(w, `고르지 않은 채널(${channel ?? "채널 없음"})`);
     if (!botAuthored && !actor.user) return drop(w, `누가 했는지 알 수 없는 이벤트(${type}${st ? "." + st : ""})`);
     if (!w.key) return drop(w, "event_id 가 없습니다");
     const explicit = type === "app_mention" || (post && isDmChannel(channel));
@@ -450,7 +318,7 @@ export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "ev
     if (SYNC_INTERACTIVE_TYPES.has(type)) return drop(v, `바로 답을 돌려줘야 하는 상호작용(${type})은 넘기지 않습니다`);
     if (!wantsEvent(bridge.events, type)) return drop(v, `고르지 않은 종류(${type})`);
     if (bot.team_id && team && team !== bot.team_id) return drop(v, "다른 슬랙 워크스페이스의 상호작용");
-    if (bridge.channels.length && (!channel || !bridge.channels.includes(channel))) return drop(v, `고르지 않은 채널(${channel ?? "채널 없음 — 모달 등"})`);
+    if (bridge.places.length && (!channel || !bridge.places.includes(channel))) return drop(v, `고르지 않은 채널(${channel ?? "채널 없음 — 모달 등"})`);
     if (!user) return drop(v, "누른 사람을 알 수 없는 상호작용");
     if (!v.key) return drop(v, "trigger_id · envelope_id 가 없습니다");
     return { ...v, forward: true, explicit: true };
@@ -468,7 +336,7 @@ export function envelopeVerdict(env: SocketEnvelope, bridge: Pick<BridgeRow, "ev
     };
     if (!wantsEvent(bridge.events, "slash_commands")) return drop(v, "고르지 않은 종류(slash_commands)");
     if (bot.team_id && team && team !== bot.team_id) return drop(v, "다른 슬랙 워크스페이스의 슬래시 명령");
-    if (bridge.channels.length && (!channel || !bridge.channels.includes(channel))) return drop(v, `고르지 않은 채널(${channel ?? "채널 없음"})`);
+    if (bridge.places.length && (!channel || !bridge.places.includes(channel))) return drop(v, `고르지 않은 채널(${channel ?? "채널 없음"})`);
     if (!user) return drop(v, "명령을 친 사람을 알 수 없습니다");
     if (!v.key) return drop(v, "trigger_id · envelope_id 가 없습니다");
     return { ...v, forward: true, explicit: true };
@@ -504,13 +372,18 @@ export function bridgeJobBody(env: SocketEnvelope, v: EnvelopeVerdict, bridgeId:
 /** 작업 이름표 — 앱의 작업 목록에서 «슬랙 app_mention» 처럼 보인다. */
 export const bridgeJobLabel = (v: EnvelopeVerdict): string => `슬랙 ${v.type ?? v.kind}`;
 
-// ── 앱이 부르는 슬랙 메서드 검사 ────────────────────────────────────────────────────────────
+/** 공통 코어에 넘기는 모양 — 봇 · 워크플로 글은 bot(run_as 로), 사람은 member(구성원으로 찾는다 · 슬랙 다리에는 바깥 사람이 없다 — Slack Connect 는 거른다). */
+export function toInbound(v: EnvelopeVerdict): InboundVerdict {
+  return {
+    forward: v.forward, reason: v.reason, type: v.type ?? v.kind, key: v.key, alt_key: v.alt_key, explicit: v.explicit,
+    actor: v.bot_authored ? { kind: "bot", external_id: null, type: "bot" } : { kind: "member", external_id: v.slack_user, type: "user" },
+  };
+}
+
+// ── 앱이 부르는 슬랙 메서드 검사(낡은 slack_bridge_call — 한 릴리스 동안) ──────────────────────
 export interface CallPlan { method: string; args: Record<string, unknown>; json: boolean; channel: string | null; ts: string | null }
 
-/** DM 으로 가는 대상인가 — DM 채널(D…) 또는 사람 id(U… · W… — chat.postMessage 는 그 사람과 봇의 DM 으로 보낸다). */
-const isDmTarget = (c: string): boolean => /^D[A-Z0-9]{2,30}$/.test(c) || /^[UW][A-Z0-9]{2,30}$/.test(c);
-
-/** args 가 가리키는 채널들 — channel · channel_id(files.completeUploadExternal 등) · channels · channel_ids(canvases.access.set 등 — 쉼표 글 또는 목록). */
+/** args 가 가리키는 채널들 — channel · channel_id(files.completeUploadExternal 등) · channels · channel_ids(canvases.access.set 등 — 쉼표 글 또는 목록). 기록에만 쓴다. */
 function channelsOfArgs(a: Record<string, unknown>): string[] {
   const out: string[] = [];
   const add = (v: unknown): void => { const s = sOf(typeof v === "string" ? v.trim() : v); if (s && !out.includes(s)) out.push(s); };
@@ -524,11 +397,11 @@ function channelsOfArgs(a: Record<string, unknown>): string[] {
 }
 
 /**
- * slack_bridge_call 입력 검사(순수) — 메서드 꼴 · 막는 메서드 · args 모양 · 크기 · 채널. 어느 메서드를 부를 수 있나는 봇 권한(scope)이 정한다 —
- *  코어는 봇 토큰을 거두거나 바꾸는 메서드만 막는다(BRIDGE_CALL_BLOCKED). 다리에 채널을 골라 두었으면 채널을 가리키는 칸(channel · channel_id · channels)은
- *  그 채널(또는 DM)만 — 다리 설정이 앱이 움직이는 자리를 정한다(앱 코드가 다른 채널에 글을 뿌리지 못하게). 채널 칸이 없는 메서드(users.list 등)는 통과한다.
+ * slack_bridge_call 입력 검사(순수) — 메서드 꼴 · 막는 메서드 · args 모양 · 크기. 어느 메서드를 부를 수 있나는 봇 권한(scope)이 정한다 —
+ *  코어는 봇 토큰을 거두거나 바꾸는 메서드만 막는다(BRIDGE_CALL_BLOCKED). 어느 채널로 나가나도 가리지 않는다(상민 2026-12-02 — 보내기는 앱 자격과
+ *  같은 경계: 봇 권한과 봇이 든 채널). 다리의 places 는 받기 쪽 거르기다.
  */
-export function bridgeCallPlan(method: unknown, args: unknown, bridge: Pick<BridgeRow, "channels">): CallPlan {
+export function bridgeCallPlan(method: unknown, args: unknown): CallPlan {
   const m = typeof method === "string" ? method.trim() : "";
   if (!SLACK_METHOD_RE.test(m)) throw bad("method 는 슬랙 Web API 메서드 이름입니다(예 chat.postMessage · conversations.history · users.list)");
   if (isBlockedMethod(m)) throw bad(`${m} 은(는) 다리로 부르지 않습니다 — 봇 토큰을 거두거나 바꾸는 메서드입니다(${BRIDGE_CALL_BLOCKED.join(" · ")})`);
@@ -538,15 +411,8 @@ export function bridgeCallPlan(method: unknown, args: unknown, bridge: Pick<Brid
   let size = 0;
   try { size = Buffer.byteLength(JSON.stringify(a), "utf8"); } catch { throw bad("args 를 JSON 으로 만들 수 없습니다"); }
   if (size > BRIDGE_CALL_ARGS_MAX) throw bad(`args 가 너무 큽니다(${size}바이트 — ${BRIDGE_CALL_ARGS_MAX}바이트까지)`);
-  const targets = channelsOfArgs(a);
-  if (bridge.channels.length) {
-    const outside = targets.filter((c) => !bridge.channels.includes(c) && !isDmTarget(c));
-    if (outside.length) {
-      throw new HttpError(403, `이 다리는 고른 채널(${bridge.channels.join(", ")})과 DM 에서만 부를 수 있습니다 — ${outside.join(", ")} 은(는) 다리 설정(channels) 밖입니다`);
-    }
-  }
   const ts = sOf(a.ts) ?? sOf(a.thread_ts) ?? sOf(a.timestamp) ?? sOf(a.message_ts);
-  return { method: m, args: a, json: JSON_BODY_METHODS.has(m), channel: targets[0] ?? null, ts };
+  return { method: m, args: a, json: JSON_BODY_METHODS.has(m), channel: channelsOfArgs(a)[0] ?? null, ts };
 }
 
 /** form 본문 — 객체 · 배열 값은 JSON 글로(슬랙 form 관례 — blocks 등). */
@@ -577,10 +443,4 @@ export function isSlackSocketUrl(raw: string): boolean {
 /** 소켓 주소의 app_id(슬랙 앱) — 한 슬랙 앱에 다리 둘이 붙었는지 가르는 데 쓴다. 없으면 null. */
 export function socketAppIdOf(raw: string): string | null {
   try { return new URL(raw).searchParams.get("app_id"); } catch { return null; }
-}
-
-/** 오류 글 — 상태 칸에 남길 짧은 글(토큰 모양은 가린다 · 300자). */
-export function shortError(e: unknown): string {
-  const s = String((e as { message?: unknown })?.message ?? e ?? "오류");
-  return s.replace(/x(?:app|oxb|oxp|oxe)[-.][A-Za-z0-9.-]+/g, "[토큰]").slice(0, 300);
 }

@@ -84,7 +84,7 @@ test("A7 배선 — 주체를 만드는 자리들이 권한 칸 헬퍼를 쓴다
   assert.match(code("apps/app-jobs.ts"), /cappedGrantsField\(memberGrants\(member\), grant\.scopes, \.\.\.\(ceiling \? \[\[\.\.\.ceiling\]\] : \[\]\)\)/, "앱 작업은 작업 상한까지 좁힌다");
   assert.match(code("apps/app-server-call.ts"), /cappedGrantsField\(memberGrants\(member\), row\.scopes, grant\.scopes\)/, "앱 선언 도구 부르기는 부른 연결의 상한까지 좁힌다");
   // 구성원 행에서 «사람 본인» 주체를 만드는 자리 — 역할을 받은 구성원이면 새 권한을 싣는다
-  for (const f of ["apps/app-front-api.ts", "agent-jobs/launch.ts", "scheduler/actions/app-server-job.ts", "org/slack-bridge/manager.ts", "files/signed-routes.ts", "ai-runs/live.ts"]) {
+  for (const f of ["apps/app-front-api.ts", "agent-jobs/launch.ts", "scheduler/actions/app-server-job.ts", "org/bridge/core.ts", "files/signed-routes.ts", "ai-runs/live.ts"]) {
     assert.match(code(f), /\.\.\.grantsField\(/, `${f} — 구성원 행에서 만든 주체에 grantsField 가 없다`);
   }
   // 로그인 경로 둘

@@ -61,6 +61,7 @@ const SWEEP_PAGE_SIZE = 200, SWEEP_MAX_PAGES = 25;
  *  web(능력 REST POST /api/ui/app-jobs — 사람 토큰 · 웹 로그인) · app-server(앱 서버 코드 — SDK livelyJobs) · app-job(작업 안에서 시작한 작업) ·
  *  mcp-tool(앱이 선언한 MCP 도구에서 비롯된 작업 — 아래 MCP_TOOL_JOB_SOURCE) · person(자리를 말하지 않은 사람 호출) ·
  *  slack-bridge(#1782 슬랙 다리가 슬랙 이벤트로 시작한 작업 — 아래 SLACK_BRIDGE_JOB_SOURCE · 게이트웨이 안에서 ctx.source 로 준다) ·
+ *  webhook-bridge(웹훅 다리가 받은 HTTP 이벤트로 시작한 작업 — 아래 WEBHOOK_BRIDGE_JOB_SOURCE · 같은 방식) ·
  *  schedule(앱 v2 #121 매니페스트 정기 작업의 server 갈래 — 아래 SCHEDULE_JOB_SOURCE · 같은 방식).
  *  화면 두 자리는 apps/app-screen-sources.ts 한 벌이다. ⓘ 이것은 «어느 입구로 왔나» 다 — app-ui 다리는 REST 라 그 사람의 토큰으로도 부를 수 있다.
  */
@@ -71,8 +72,8 @@ const actorSource = (user: LivelyUser, source?: string): string =>
  *  앱 코드가 시작한 작업. 돌기 신원을 풀 때 권한 상한(scope_ceiling = 부른 연결의 권한 ∩ 동의)을 함께 본다.
  */
 export const MCP_TOOL_JOB_SOURCE = "mcp-tool";
-/** #1782 슬랙 다리가 시작한 작업의 source — 앱은 x-lively-job-source 로 «슬랙에서 온 작업» 을 가른다(org/slack-bridge/manager.ts). */
-export const SLACK_BRIDGE_JOB_SOURCE = "slack-bridge";
+/** 다리가 시작한 작업의 source — 앱은 x-lively-job-source 로 «슬랙에서 온 작업 · 웹훅에서 온 작업» 을 가른다(org/bridge/core.ts · 값의 정본은 org/bridge/plan.ts). */
+export { SLACK_BRIDGE_JOB_SOURCE, WEBHOOK_BRIDGE_JOB_SOURCE } from "../org/bridge/plan.js";
 /** 앱 v2 #121 매니페스트 정기 작업(jobs[].run.kind "server")이 시작한 작업의 source — 앱은 x-lively-job-source 로 «정기 실행» 을 가른다
  *  (scheduler/actions/app-server-job.ts · 사람 주체로 시작하므로 ctx.source 로 준다). */
 export const SCHEDULE_JOB_SOURCE = "schedule";

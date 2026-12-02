@@ -1,4 +1,4 @@
-// 슬랙 다리(#1782) — 슬랙 Web API 부르기. 주소는 https://slack.com/api/<메서드> 로 고정이고(메서드 이름만 바뀐다) 토큰은 이 함수 안에서만 산다 —
+// 다리 — 슬랙 받는 코드가 부르는 슬랙 Web API(#1782 · 봇 신원 · 소켓 주소 · 사람 정보 · 안내 · 받음 표시). 주소는 https://slack.com/api/<메서드> 로 고정이고(메서드 이름만 바뀐다) 토큰은 이 함수 안에서만 산다 —
 //  응답 · 오류 글에 토큰을 싣지 않는다. 시험은 base · fetch 를 바꿔 끼운다.
 import { SLACK_METHOD_RE, formBodyOf } from "./plan.js";
 

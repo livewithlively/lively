@@ -24,6 +24,7 @@ import { finishConsent, abandonConsent, describeMicrosoftConsentError, MICROSOFT
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
+import { bridgeWebhookRouter } from "./org/bridge/webhook/route.js";
 import { fileUrlRouter } from "./files/signed-routes.js";   // #4673 서명 주소 받는 곳
 import { appFrontServerRouter } from "./apps/app-front-routes.js";   // #4485 앱 서버 쓰기 요청(본문 날것)
 import { liveSignedRouteDeps } from "./files/files-live.js";
@@ -178,6 +179,10 @@ app.use(["/api/ui", "/ui"], compression({ filter: compressionFilter }));
 // HMAC 은 정확한 raw bytes 대상이라 JSON 파서가 스트림을 먼저 소비하면 검증이 영원히 실패한다.
 // bearer 인증 밖(구 :7700 과 동일 — HMAC 자체가 fail-closed 인증). raw 파싱은 라우터 내부 소유.
 app.use("/api/webhook", domainmapWebhookRouter());
+
+// 다리 웹훅(공통 다리 · 2026-12-02 — POST /hooks/bridge/<id>). 역시 전역 express.json() **이전**: 검증 서명은 파싱 전 바이트로 잰다.
+//  인증 미들웨어 밖이다 — 다리마다의 검증 비밀(쿼리 토큰 · 머리 토큰 · HMAC)이 자격이다. 테넌트 미들웨어 뒤라 워크스페이스 주소의 요청은 그 워크스페이스로 돈다.
+app.use("/hooks/bridge", bridgeWebhookRouter());
 
 // 서명 주소 받는 곳(#4673 — GET·HEAD·PUT /api/files/s/<토큰>). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트라
 //  앱이 `Content-Type: application/json` 으로 JSON 파일을 올리면 전역 파서가 먼저 본문을 먹어 빈 파일이 된다(다른 업로드 입구는
