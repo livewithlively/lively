@@ -8,6 +8,8 @@
 //   I1 만들기 반영 → 구성원(agent-<key> · kind agent · role member · 이름) · agent.member_id
 //   I2 같은 id 의 사람이 이미 있음 → agent-<key>-2 · 사람은 그대로
 //   I3 구성원 없는 옛 에이전트를 실행 → 구성원이 생긴다 · 두 번째는 그대로(멱등)
+//   N1 구성원 없는 에이전트를 동시에 넷이 보장 → 모두 같은 구성원 · 그 구성원은 활성(진 쪽이 이긴 쪽 구성원을 끄지 않는다)
+//   N5 이어진 구성원 행이 없어짐 → 다음 보장이 같은 id 로 다시 만든다 · 관리자 역할을 받아 있음 → 이름 바꾸기가 서고 역할은 구성원으로 내린다
 //   I4 · S10 물러남 · 멈춤 → 구성원 inactive → 그 토큰 거절 · 되살리면 active → 토큰 통과
 //   I5 이어진 구성원 — 관리자 역할 · 종류 바꾸기 · 지우기 · 사람용 토큰 발급 거절
 //   S11 팀의 access_role(admin)로 들어온 관리 권한 — 사람에게는 실리고(배선) 에이전트 작업 토큰에서는 빠진다(scope · 권한)
@@ -20,7 +22,9 @@
 //   R3 팀으로 준 관계 · 그 팀원 → 받음(신원 = 에이전트 구성원) · 책임자는 늘 받음
 //   S1 요청 관계에 팀이 있으면 팀 편집이 권한 편집이다(anyTeamGrant)
 //   S2 피드백 — 관계 밖 사람 거절 · 팀원 · 책임자 받음
+//   N7 관계를 좁힌 뒤 실행 — 관계 밖이 된 사람의 미전달 피드백은 싣지 않는다 · 책임자 것은 싣는다
 //   S4 앱 토큰(박히지 않음)의 기록 신원 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로
+//   N2 앱 토큰(박힘 — 배포 전 · 롤 창 · 옛 슬롯이 접수한 작업)의 기록 신원 — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 다른 앱에 묶인 에이전트는 거절
 //   S9 책임자 · 요청 member 에 에이전트 구성원 — 거절
 //   E1 에이전트만 팀 X · 요청 모두 → 지식 1 · 사람 = 팀 X 밖 사람 · 바로 받는 사람도 같다
 //   E3 요청 = 팀 X(미리 보기) → 바로 받는 사람 = 책임자뿐 · 열린 자리 셈은 그대로
@@ -70,6 +74,7 @@ const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
 const { planAgentRun } = await import(`${D}/v6/record/agent-run.js`);
+const { ensureAgentMember } = await import(`${D}/v6/record/agent-member.js`);
 const { anyTeamGrant } = await import(`${D}/v6/team-store.js`);
 const { setVisAxes } = await import(`${D}/v6/visibility-axes.js`);
 const { listDashMembers } = await import(`${D}/activity/store.js`);
@@ -121,6 +126,31 @@ try {
   const c1 = await planAgentRun("id-c", { trigger: "now" }), c2 = await planAgentRun("id-c", { trigger: "now" });
   chk("I3 구성원 없는 옛 에이전트를 실행하면 구성원이 생긴다 · 두 번째는 같은 구성원(멱등)",
     c1.memberId === "agent-id-c" && c2.memberId === "agent-id-c" && (await linkOf("id-c")) === "agent-id-c" && (await memberRow("agent-id-c"))?.kind === "agent", { c1: c1.memberId, c2: c2.memberId });
+
+  // ── N1 동시 보장 ──
+  await define({ key: "id-n1", name: "동시" });
+  await sql(`UPDATE agent SET member_id = NULL WHERE key = 'id-n1'`);
+  await sql(`DELETE FROM org_member WHERE id = 'agent-id-n1'`);
+  const n1a = (await sql(`SELECT id, key, name, stage FROM agent WHERE key = 'id-n1'`))[0];
+  //  경쟁 창을 넓힌다 — 그 구성원의 넣기를 0.3초 늦춰, 넷 모두 «없음» 을 보고 같은 id 를 만들게 한다(늦추지 않으면 앞 호출이 먼저 넣어 경쟁이 거의 안 난다).
+  await sql(`CREATE OR REPLACE FUNCTION pgt_slow_member() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $f$ LANGUAGE plpgsql`);
+  await sql(`CREATE TRIGGER pgt_slow_member BEFORE INSERT ON org_member FOR EACH ROW WHEN (NEW.id = 'agent-id-n1') EXECUTE FUNCTION pgt_slow_member()`);
+  const n1 = await Promise.all([1, 2, 3, 4].map(() => ensureAgentMember(n1a)));
+  await sql(`DROP TRIGGER pgt_slow_member ON org_member`);
+  const n1m = await memberRow("agent-id-n1");
+  chk("N1 동시에 넷이 보장 → 모두 같은 구성원 · 그 구성원은 활성(진 쪽이 이긴 쪽 구성원을 끄지 않는다)",
+    new Set(n1).size === 1 && n1[0] === (await linkOf("id-n1")) && (await memberRow(n1[0]))?.state === "active", { n1, state: (await memberRow(n1[0]))?.state, n1m: n1m?.state });
+
+  // ── N5 이어진 구성원이 없어짐 · 관리자 역할을 받아 있음 ──
+  await sql(`DELETE FROM org_member WHERE id = 'agent-id-c'`);
+  const n5 = await attempt(() => planAgentRun("id-c", { trigger: "now" }));
+  const n5m = await memberRow("agent-id-c");
+  await sql(`UPDATE org_member SET role = 'admin' WHERE id = 'agent-id-c'`);
+  const n5r = await attempt(() => define({ key: "id-c", name: "에이전트 다(새 이름)" }));
+  const n5m2 = await memberRow("agent-id-c");
+  chk("N5 이어진 구성원 행이 없어지면 다음 보장이 같은 id 로 다시 만든다(활성 · 종류 agent) · 관리자 역할을 받아 있으면 이름 바꾸기가 서고 역할은 구성원으로",
+    n5.out?.memberId === "agent-id-c" && n5m?.kind === "agent" && n5m?.state === "active" && !n5r.threw && n5m2?.role === "member" && n5m2?.display_name === "에이전트 다(새 이름)",
+    { n5: n5.out?.memberId ?? n5, n5m, n5r: n5r.threw ? n5r.msg : "ok", role: n5m2?.role, name: n5m2?.display_name });
 
   // ── I4 · S10 · T1(토큰) ──
   const agentTok = (await mintToken({ userId: "agent-id-a", memberId: "agent-id-a", scopes, followMemberScopes: true, toolCeiling: ["agent_brief"], label: "agent-job:0" }, "pgt")).token;
@@ -182,6 +212,15 @@ try {
   };
   chk("S2 피드백 — 관계 밖 사람 거절(forbidden) · 팀원 · 책임자는 남긴다", s2.other.code === "forbidden" && !s2.mate.threw && !s2.sponsor.threw, s2);
 
+  // ── N7 관계를 좁힌 뒤 실행 ──
+  await define({ key: "id-r", requesters: [{ kind: "member", id: OTHER }, { kind: "app", id: "agent-record" }] });
+  const n7 = await planAgentRun("id-r", { trigger: "now" });
+  await define({ key: "id-r", requesters: [{ kind: "team", id: tx }, { kind: "app", id: "agent-record" }] });
+  const n7b = await planAgentRun("id-r", { trigger: "now" });
+  chk("N7 관계를 좁힌 뒤 — 관계 밖이 된 사람의 미전달 피드백은 싣지 않는다 · 책임자 것은 싣는다 · 다시 넓히면 실린다",
+    !n7.instructions.includes("보고를 짧게") && n7.instructions.includes("숫자 먼저") && n7.feedbackIds.length === 1 && n7b.instructions.includes("보고를 짧게") && n7b.feedbackIds.length === 2,
+    { ids: n7.feedbackIds, again: n7b.feedbackIds });
+
   // ── S9 ──
   const s9 = {
     sponsor: await attempt(() => define({ key: "id-s9", name: "책임자가 에이전트", sponsor_member: "agent-id-a" })),
@@ -198,6 +237,18 @@ try {
   const deps = { sessionAllowed: async () => false };
   const s4 = { linked: await recordCtxOf(appUser("s4-app"), { source: "mcp" }, {}, deps), old: await recordCtxOf(appUser("s4-old-app"), { source: "mcp" }, {}, deps) };
   chk("S4 박히지 않은 앱 토큰 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로", s4.linked.agent === null && s4.old.agent === "id-s4-old", { linked: s4.linked.agent, old: s4.old.agent });
+
+  // ── N2 박힌 앱 토큰 작업 — 구성원이 이어진 뒤에도 ──
+  const N2_HASH = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";
+  await sql(`INSERT INTO org_agent_job(status, requester, account_kind, cwd, prompt, timeout_sec, record_agent, app_id, mcp_token_hash)
+    VALUES ('running', $1, 'api_key', '/work/apps/s4-app', 'p', 600, 'id-s4', 's4-app', $2)`, [SPONSOR, N2_HASH]);
+  const stampedUser = (appId) => ({ ...appUser(appId), tokenHashPrefix: N2_HASH.slice(0, 16) });
+  const n2 = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
+  await sql(`UPDATE agent SET app_id = 's4-moved' WHERE key = 'id-s4'`);
+  const n2moved = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
+  await sql(`UPDATE agent SET app_id = 's4-app' WHERE key = 'id-s4'`);
+  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱으로 옮겼으면 거절",
+    !!(await linkOf("id-s4")) && n2.out?.agent === "id-s4" && n2moved.code === "forbidden", { n2: n2.out?.agent ?? n2, moved: n2moved });
 
   // ── S11 팀으로 들어온 관리 권한 ──
   const tadm = (await sql(`INSERT INTO team(key, name) VALUES ('tadm', '관리 팀') RETURNING id::text AS id`))[0].id;

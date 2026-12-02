@@ -15,10 +15,12 @@
 //   A3 손발 막음(묶음 안) — 지우기 · 비우기 · 되살리기 · 공개범위 · 구성원 바꾸기 · 저장소 만들기 · 카테고리 고치기 · 공유 폴더 고치기
 //   C1 판정 한 줄 — 요청 관계 «전 → 뒤»(모두 · 사람 · 팀 이름) · 부를 수 있는 앱 +/− · 만들기에 요청 관계 · 같으면 적지 않음 · 정하기 전(null) → 무엇
 //   M1 이어진 구성원 — 종류 바꾸기 · 관리자 · 소유자 역할 · admin · runtime scope 는 거절 · 구성원 역할 · 안전 scope 는 받는다
+//   M2 구성원 id 후보 — 기본 agent-<key> · -2 … -9(아홉) · 워크스페이스 꼬리표를 주면(registry 보조 워크스페이스) agent-<key>-<꼬리표> … 로 갈린다(겹치지 않는다)
 import assert from "node:assert/strict";
 import { normalizeRequesters, effectiveRequesters, personMayRequest, appMayCall, agentChangeEffect, REQUESTERS_MAX } from "./agent-spec.js";
 import { agentToolAllowed } from "./agent-run.js";
 import { agentMemberRefusal } from "../../org/store/members.js";
+import { memberIdCandidates } from "./agent-member.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -115,6 +117,15 @@ t("M1 이어진 구성원 — 종류 · 관리자 · 소유자 · 위험 scope �
   assert.match(agentMemberRefusal({ kind: "agent", role: "owner", scopes: [] }) ?? "", /관리자 · 소유자/);
   assert.match(agentMemberRefusal({ kind: "agent", role: null, scopes: ["items", "runtime"] }) ?? "", /admin · runtime/);
   assert.equal(agentMemberRefusal({ kind: "agent", role: "member", scopes: ["items", "context", "memory", "db", "code"] }), null);
+});
+
+t("M2 구성원 id 후보 — 기본 · 워크스페이스 꼬리표", () => {
+  const plain = memberIdCandidates("raon");
+  assert.equal(plain.length, 9);
+  assert.deepEqual([plain[0], plain[1], plain[8]], ["agent-raon", "agent-raon-2", "agent-raon-9"]);
+  const ws = memberIdCandidates("raon", "b7c1d2e3");
+  assert.deepEqual([ws[0], ws[1]], ["agent-raon-b7c1d2e3", "agent-raon-b7c1d2e3-2"]);
+  assert.equal(ws.filter((x) => plain.includes(x)).length, 0, "꼬리표가 있으면 기본 후보와 겹치지 않는다");
 });
 
 console.log(`# ${pass} pass`);

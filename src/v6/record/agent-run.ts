@@ -87,6 +87,16 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   } catch (e) {
     if ((e as { code?: string })?.code !== "42P01") throw e;
   }
+  //  쓸 때만 관계를 보면 «모두» 일 때 · 배포 전 · 되돌린 판에서 쌓인 피드백이 관계를 좁힌 뒤에도 지시로 들어간다 — 실을 때 지금 관계 · 책임자로 다시 거른다.
+  //   거른 것은 전달하지 않고 남긴다(관계를 다시 넓히면 실린다 — 격리 리뷰 R3 N7).
+  if (fb.length) {
+    const reqsNow = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+    const ok = new Map<string, boolean>();
+    for (const f of fb) {
+      if (!ok.has(f.author_member)) ok.set(f.author_member, personMayRequest(reqsNow, f.author_member, await teamsOfMember(f.author_member), String(a.sponsor_member)));
+    }
+    fb = fb.filter((f) => ok.get(f.author_member));
+  }
   const now = o.now ?? new Date();
   const { text, feedbackIds } = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },

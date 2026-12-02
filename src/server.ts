@@ -23,17 +23,18 @@ type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<un
  * #5827 1단계 — 에이전트 작업 토큰(도구 상한 · 앱 없음)의 작업 번호. 감사의 actor 가 에이전트 구성원이라 «누가 시켰나» 를 작업 → 실행 → 요청자로 잇는다
  *  (격리 리뷰 R2 S8). 토큰 지문 앞자리로 찾고 작게 기억한다(한 작업의 호출은 같은 토큰). 못 찾으면 null — 관측 전용이라 호출을 막지 않는다.
  */
-const agentJobByToken = new Map<string, number | null>();
-async function agentJobOf(user: LivelyUser | null): Promise<number | null> {
+//  그 작업의 앱도 함께 준다 — 작업 토큰에는 앱이 없어 호출 기록의 앱 칸이 비면 «앱 활동» 에서 그 에이전트의 호출 · 실패가 0 으로 보인다(격리 리뷰 R3 N6).
+const agentJobByToken = new Map<string, { id: number; app: string | null } | null>();
+async function agentJobOf(user: LivelyUser | null): Promise<{ id: number; app: string | null } | null> {
   const prefix = user?.tokenHashPrefix;
   if (!user || user.appId || user.toolCeiling == null || !prefix || !/^[0-9a-f]{12,64}$/.test(prefix)) return null;
   if (agentJobByToken.has(prefix)) return agentJobByToken.get(prefix) ?? null;
   const { itemsPool } = await import("./db/client.js");
-  const row = (await itemsPool.query(`SELECT id FROM org_agent_job WHERE mcp_token_hash LIKE $1 || '%' ORDER BY id DESC LIMIT 1`, [prefix]).catch(() => ({ rows: [] }))).rows[0] as { id?: string | number } | undefined;
-  const id = row?.id != null ? Number(row.id) : null;
+  const row = (await itemsPool.query(`SELECT id, app_id FROM org_agent_job WHERE mcp_token_hash LIKE $1 || '%' ORDER BY id DESC LIMIT 1`, [prefix]).catch(() => ({ rows: [] }))).rows[0] as { id?: string | number; app_id?: string | null } | undefined;
+  const job = row?.id != null ? { id: Number(row.id), app: typeof row.app_id === "string" && row.app_id ? row.app_id : null } : null;
   if (agentJobByToken.size > 500) agentJobByToken.clear();
-  agentJobByToken.set(prefix, id);
-  return id;
+  agentJobByToken.set(prefix, job);
+  return job;
 }
 
 function instrument(name: string, handler: ToolHandler, harness?: string | null, toolApp?: string | null): ToolHandler {
@@ -46,8 +47,9 @@ function instrument(name: string, handler: ToolHandler, harness?: string | null,
     try {
       user = resolveUser(extra);
       actor = user?.userId ?? null;
-      app = user?.appId ?? app;   // #1780 D3-5 — 앱 세션/UI 의 tools/call 이면 그 앱 id 로 귀속(관측 전용)
-      agentJob = await agentJobOf(user);
+      const job = await agentJobOf(user);
+      agentJob = job?.id ?? null;
+      app = user?.appId ?? job?.app ?? app;   // #1780 D3-5 — 앱 세션/UI 의 tools/call 이면 그 앱 id 로 귀속(관측 전용) · 에이전트 작업은 그 작업의 앱
     } catch {
       // 인증 컨텍스트 해석 실패 → actor 미상으로 기록(/mcp 는 bearer 필수라 보통 도달 안 함)
     }

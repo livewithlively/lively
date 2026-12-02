@@ -72,6 +72,11 @@ async function agentKeysOfApps(appIds: string[]): Promise<string[]> {
   return rows.map((r) => r.key);
 }
 
+/** 그 에이전트가 그 앱에 묶여 있고 물러나지 않았나(구성원 연결과 무관) — 박힌 앱 토큰 작업의 확인. */
+async function agentBoundToApp(key: string, appId: string): Promise<boolean> {
+  return !!(await itemsPool.query(`SELECT 1 FROM agent a WHERE a.key = $1 AND a.app_id = $2 AND a.stage <> 'retired'`, [key, appId])).rows[0];
+}
+
 /**
  * #5827 1단계 — 에이전트 구성원의 작업 토큰(도구 상한 · 앱 없음)이면 그 구성원에 이어진 에이전트와 그 작업. 아니면 null.
  *  살아 있는 작업 행(그 에이전트가 박힌 · 이 토큰의 지문)이 있어야 받는다 — 상한 없는 토큰 · 끝난 작업의 토큰으로 «에이전트로» 적지 못하게(격리 리뷰 R1 F5).
@@ -188,7 +193,9 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
       const stamped = jobId != null ? await jobRecordAgentOf(jobId) : null;
       const keys = await agentKeysOfApps([user.appId]);
       if (stamped) {
-        if (!keys.includes(stamped)) throw new RecordError("forbidden", `이 실행은 에이전트 '${stamped}' 의 실행인데 그 에이전트가 앱 '${user.appId}' 에 없다(옮겼거나 물러났다)`);
+        //  박힌 작업은 접수 때 그 앱에 묶여 있었다는 증거다 — 그 뒤 구성원이 이어졌어도(배포 전에 구운 작업 · 롤 창 · 옛 슬롯이 접수한 작업) 끝까지 적게 둔다.
+        //   이어진 에이전트를 빼는 막기(R2 S4)는 박히지 않은 앱 토큰 · 세션 갈래에만 둔다(격리 리뷰 R3 N2). 이어진 에이전트의 새 작업은 앱 토큰을 받지 않는다(작업 토큰).
+        if (!(await agentBoundToApp(stamped, user.appId))) throw new RecordError("forbidden", `이 실행은 에이전트 '${stamped}' 의 실행인데 그 에이전트가 앱 '${user.appId}' 에 없다(옮겼거나 물러났다)`);
         if (typeof opts.askedAgent === "string" && opts.askedAgent && opts.askedAgent !== stamped)
           throw new RecordError("invalid", `이 실행은 에이전트 '${stamped}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
         agent = stamped;

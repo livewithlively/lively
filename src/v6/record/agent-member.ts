@@ -14,9 +14,30 @@ export class AgentIdentityNotReady extends Error { constructor() { super("에이
 
 const isUndefinedColumn = (e: unknown): boolean => (e as { code?: string })?.code === "42703";
 
-/** 구성원 id 후보 — agent-<key>, 겹치면 agent-<key>-2 … -9. */
-export function memberIdCandidates(key: string): string[] {
-  return [`agent-${key}`, ...Array.from({ length: 8 }, (_, i) => `agent-${key}-${i + 2}`)];
+/**
+ * 구성원 id 후보 — agent-<key>, 겹치면 agent-<key>-2 … -9. ws 를 주면(registry 모드의 보조 워크스페이스) agent-<key>-<ws> … 로 워크스페이스마다 갈린다:
+ *  registry 모드에서 구성원은 박스 전역인데 에이전트 표는 워크스페이스마다 갈려(RLS) «이어졌나» 를 그 워크스페이스 안에서만 본다 — 같은 key 를 쓰는
+ *  다른 워크스페이스의 에이전트 구성원을 «이어지지 않은 옛 구성원» 으로 보고 다시 쓰면 한 신원이 두 에이전트가 된다(격리 리뷰 R3 N4).
+ */
+export function memberIdCandidates(key: string, ws?: string | null): string[] {
+  const base = ws ? `agent-${key}-${ws}` : `agent-${key}`;
+  return [base, ...Array.from({ length: 8 }, (_, i) => `${base}-${i + 2}`)];
+}
+/** registry 모드의 보조 워크스페이스면 그 워크스페이스 id 의 앞 8자(영숫자 · 소문자). 아니면 null. */
+function workspaceTag(): string | null {
+  if (!registryModeActive()) return null;
+  const t = currentTenant();
+  if (!t || t.id === PRIMARY_TENANT_ID) return null;
+  return String(t.id).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8) || null;
+}
+/** registry 모드의 보조 워크스페이스면 그 워크스페이스의 구성원 행을 넣고 등록부 캐시를 지운다(프로세스마다 30초 캐시라 첫 실행이 403 을 받지 않게). */
+async function joinWorkspace(memberId: string): Promise<void> {
+  if (!registryModeActive()) return;
+  const t = currentTenant();
+  if (t && t.id !== PRIMARY_TENANT_ID) {
+    await addWorkspaceMember(t.id, memberId, "member");
+    invalidateRegistryCache();
+  }
 }
 
 /** 그 에이전트에 이어진 구성원 id(없으면 null). 칸이 없으면 AgentIdentityNotReady. */
@@ -66,7 +87,7 @@ export async function ensureAgentMember(agent: { id: number | string; key: strin
   }
   let chosen: string | null = null;
   let created = false;
-  for (const cand of memberIdCandidates(agent.key)) {
+  for (const cand of memberIdCandidates(agent.key, workspaceTag())) {
     const m = await getMember(cand);
     if (!m) { chosen = cand; created = true; break; }
     if (m.kind === "agent" && !(await agentOfMember(cand))) { chosen = cand; break; }
@@ -75,29 +96,40 @@ export async function ensureAgentMember(agent: { id: number | string; key: strin
   await upsertMember({ id: chosen, kind: "agent", display_name: agent.name, state: stateOf(agent.stage) }, "system", "agent-record");
   const won = (await itemsPool.query(`UPDATE agent SET member_id = $1 WHERE id = $2 AND member_id IS NULL RETURNING member_id`, [chosen, agent.id])).rows[0] as { member_id?: string } | undefined;
   if (!won) {
-    //  다른 쪽이 먼저 이었다 — 내가 새로 만든 구성원은 쓰지 않는다.
-    if (created) await upsertMember({ id: chosen, state: "inactive" }, "system", "agent-record").catch((e) => logger.warn({ err: String(e), member: chosen }, "[agent-member] 진 쪽 구성원을 끄지 못했다"));
+    //  다른 쪽이 먼저 이었다 — 내가 새로 만든 구성원은 쓰지 않는다. 단 두 쪽이 같은 후보를 골랐으면(둘 다 «없음» 을 보고 같은 id 를 만들었다) 그 구성원이 곧
+    //   이긴 쪽의 구성원이라 끄지 않는다 — 끄면 이긴 쪽 실행이 띄우기에서 실패한다(격리 리뷰 R3 N1).
     const winner = await agentMemberId(agent.id);
     if (!winner) throw new Error(`에이전트 '${agent.key}' 의 구성원을 잇지 못했습니다`);
+    if (created && chosen !== winner) await upsertMember({ id: chosen, state: "inactive" }, "system", "agent-record").catch((e) => logger.warn({ err: String(e), member: chosen }, "[agent-member] 진 쪽 구성원을 끄지 못했다"));
     return winner;
   }
-  if (registryModeActive()) {
-    const t = currentTenant();
-    if (t && t.id !== PRIMARY_TENANT_ID) {
-      await addWorkspaceMember(t.id, chosen, "member");
-      invalidateRegistryCache();
-    }
-  }
+  await joinWorkspace(chosen);
   return chosen;
 }
 
-/** 이어진 구성원의 이름 · 상태를 에이전트에 맞춘다(이름이 바뀌었거나 물러남 · 되살아남). 바뀐 것이 없으면 쓰지 않는다. */
+/**
+ * 이어진 구성원의 이름 · 상태를 에이전트에 맞춘다(이름이 바뀌었거나 물러남 · 되살아남). 바뀐 것이 없으면 쓰지 않는다.
+ *  구성원 행이 없어졌으면(되돌린 판에서 지움 등) 같은 id 로 다시 만든다 — 두면 그 에이전트는 영구히 못 돈다(격리 리뷰 R3 N5).
+ *  관리자 · 소유자 역할이나 admin · runtime 권한을 받아 있으면(가드가 없던 판에서 받음) 구성원 역할로 내린다 — 두면 이름 · 단계 변경마다 저장이 거절돼
+ *   실행 접수가 막히고 멈춤이 구성원을 끄지 못한다(R3 N5).
+ */
 export async function syncAgentMember(agent: { key: string; name: string; stage: string; member_id: string }): Promise<void> {
   const m = await getMember(agent.member_id);
-  if (!m) return;
   const want = stateOf(agent.stage);
-  if (m.display_name === agent.name && m.state === want && m.kind === "agent") return;
-  await upsertMember({ id: agent.member_id, kind: "agent", display_name: agent.name, state: want }, "system", "agent-record");
+  if (!m) {
+    logger.warn({ agent: agent.key, member: agent.member_id }, "[agent-member] 이어진 구성원이 없어 다시 만든다");
+    await upsertMember({ id: agent.member_id, kind: "agent", display_name: agent.name, state: want }, "system", "agent-record");
+    await joinWorkspace(agent.member_id);
+    return;
+  }
+  const scopes = Array.isArray(m.scopes) ? m.scopes : [];
+  const overpowered = m.role === "admin" || m.role === "owner" || scopes.some((x) => x === "admin" || x === "runtime");
+  if (!overpowered && m.display_name === agent.name && m.state === want && m.kind === "agent") return;
+  if (overpowered) logger.warn({ agent: agent.key, member: agent.member_id, role: m.role }, "[agent-member] 에이전트 구성원의 관리 권한을 걷는다");
+  await upsertMember({
+    id: agent.member_id, kind: "agent", display_name: agent.name, state: want,
+    ...(overpowered ? (m.role ? { role: "member" as const } : { scopes: scopes.filter((x) => x !== "admin" && x !== "runtime") }) : {}),
+  }, "system", "agent-record");
 }
 
 /** 에이전트 구성원의 권한 요약 — 「에이전트」 설정의 «권한» 타일(역할 · 팀 · 데이터소스). 관리자가 구성원처럼 정한다. */
