@@ -506,7 +506,10 @@ export function registerReads(def: Def): void {
 
   def('metric_get', R, async (q, c, i) => {
     const m = await metricByKey(q, i.key);
-    const defs = (await q.all(`SELECT id, kind, source, query_sql, how_md, grain, measured_by, valid_from, valid_to, change_note, audited_by FROM metric_def WHERE metric_id=$1 ORDER BY valid_from`, [m.id]))
+    //  정한 신원 · 계산법 실행기의 마지막 고장(#5827 3단계)은 칸이 없는 롤 창에도 읽히게 to_jsonb 로 꺼낸다.
+    const defs = (await q.all(`SELECT d.id, d.kind, d.source, d.query_sql, d.how_md, d.grain, d.measured_by, d.valid_from, d.valid_to, d.change_note, d.audited_by,
+                                      to_jsonb(d)->>'defined_by' AS defined_by, to_jsonb(d)->>'measure_error' AS measure_error, to_jsonb(d)->>'measure_error_at' AS measure_error_at
+                                 FROM metric_def d WHERE d.metric_id=$1 ORDER BY d.valid_from`, [m.id]))
       .map((d: V) => ({ ...d, since: day(d.valid_from), until: day(d.valid_to), valid_from: undefined, valid_to: undefined }));
     const points = (await q.all(`SELECT p.metric_def_id AS def_id, p.at, p.segment, p.value::float8 AS value, p.done, p.evidence_ref, p.variation, p.note FROM metric_point p JOIN metric_def d ON d.id=p.metric_def_id
                                   WHERE d.metric_id=$1 AND ($2::text IS NULL OR p.segment = $2) ORDER BY p.at, p.segment`, [m.id, i.segment ?? null])).map((p: V) => ({ ...p, at: day(p.at) }));

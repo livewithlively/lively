@@ -219,6 +219,9 @@ try {
   // ── C3 일반 크론 도구는 agent_routine 을 만들지 못한다 ──
   const c3 = await call("POST", "/api/ui/cron", loginO, { id: "sneaky", action: "agent_routine", params: { agent_key: "ar-solo", routine: "daily" }, cron_expr: "0 9 * * *" });
   chk("C3 cron_set 으로 agent_routine 잡을 만들면 400", c3.status === 400 && /agent_routine/.test(c3.text) && !(await itemsPool.query(`SELECT 1 FROM org_cron WHERE id='sneaky'`)).rowCount, [c3.status, c3.text]);
+  //  #5827 3단계 — 지표 계산법 실행기 잡(그 계산법을 정한 신원의 권한으로 도는 잡)도 일반 크론 도구로 만들지 못한다.
+  const c3m = await call("POST", "/api/ui/cron", loginO, { id: "sneaky-measure", action: "metric_measure", params: {}, interval_sec: 3600 });
+  chk("C3' cron_set 으로 metric_measure 잡을 만들면 400", c3m.status === 400 && /metric_measure/.test(c3m.text) && !(await itemsPool.query(`SELECT 1 FROM org_cron WHERE id='sneaky-measure'`)).rowCount, [c3m.status, c3m.text]);
 
   // ── J1 금지 도구 ──
   await record.call("right_propose", { surface: "web", member: SPONSOR }, { agent: "ar-m1", area: "refund", tier: "forbidden", limits: { tools: ["refund_issue"] }, basis_md: "환불은 재무가", reason: "시험", apply: true });

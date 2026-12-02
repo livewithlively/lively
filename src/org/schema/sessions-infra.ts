@@ -33,6 +33,7 @@ export const CRON_ACTION_ALLOWLIST = [
   "project_gc",            // 자동 생성 프로젝트 정리(방치·장기 미활동)
   "app_server_job",        // 앱 v2 #121 — 앱 매니페스트 정기 작업의 server 갈래(행은 앱 설치만 만든다 — 부팅이 시드하지 않는다: 아래 #1289 롤백 메모)
   "agent_routine",         // #5827 — 에이전트의 리듬(에이전트 기록 agent.routines). 행은 에이전트 변경안의 반영만 만든다(v6/record/agent-run.syncRoutineCrons — id agent:<key>:<리듬>).
+  "metric_measure",        // #5827 3단계 — 시스템이 재는 지표의 계산법 실행기. 행은 지표 계산법이 연다(v6/record/measure.ensureMeasureCron — id record:metric_measure).
   "derive_activity_touches", // 커밋 작업 기록 → activity_touch 유도(ontology_loops.l3_derive)
 ] as const;
 

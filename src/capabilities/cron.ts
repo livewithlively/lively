@@ -102,6 +102,10 @@ const cronSet: Capability = {
     if (input.action === "agent_routine") {
       throw new HttpError(400, "agent_routine 은 에이전트의 리듬이 만드는 잡입니다 — 「에이전트」 화면의 설정(리듬)에서 바꿉니다");
     }
+    //  #5827 3단계 — metric_measure 도 같다. 행은 지표 계산법이 연다(그 계산법을 정한 신원의 권한으로 돌리는 잡).
+    if (input.action === "metric_measure") {
+      throw new HttpError(400, "metric_measure 는 지표 계산법이 만드는 잡입니다 — 시스템이 재는 계산법을 정하면 저절로 깔립니다");
+    }
     // cron_expr: ""=명시적 비움(interval 모드 복귀), 미제공=유지(수정 시), 값=검증 후 설정.
     if (input.cron_expr != null && input.cron_expr !== "" && !isValidCron(input.cron_expr)) {
       throw new HttpError(400, "cron_expr 가 올바르지 않습니다(5필드: 분 시 일 월 요일, 예: '0 9 * * 1-5' / '*/10 * * * *')");
