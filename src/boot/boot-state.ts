@@ -35,3 +35,22 @@ export function markSchemaBoot(next: SchemaBootPhase): void {
 
 /** 테스트 전용 — 프로세스 전역 상태를 되돌린다. */
 export function _resetSchemaBootForTest(): void { phase = "pending"; changedAt = Date.now(); }
+
+// 인프로세스 스케줄러 기동 상태. 스키마가 ready 여도 스케줄러가 안 떴으면 크론(수집·증류·경보·정리)이 전부 멈춘
+//  것이라 /readyz 가 그 사실을 실어야 한다(gateBySchema).
+//   pending → started   'scheduler' 부팅 스텝이 끝났다.
+//   pending → failed    그 스텝이 던졌다.
+//   pending → off       이 프로세스는 스케줄러를 안 띄운다(LIVELY_NO_SCHEDULER · 체인 생략 · 스키마 전용 부팅).
+export type SchedulerBootPhase = "pending" | "started" | "failed" | "off";
+
+let scheduler: SchedulerBootPhase = "pending";
+
+export function schedulerBootPhase(): SchedulerBootPhase { return scheduler; }
+
+export function markSchedulerBoot(next: SchedulerBootPhase): void {
+  if (scheduler !== "pending" || next === "pending") return;
+  scheduler = next;
+}
+
+/** 테스트 전용. */
+export function _resetSchedulerBootForTest(): void { scheduler = "pending"; }

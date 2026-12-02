@@ -1,0 +1,292 @@
+// items 풀 복원력 — 풀 설정(A)과 깨진 연결을 풀로 돌려보내지 않는 규칙(B).
+//  실 Postgres 동작(유휴 끊김·문장 상한·반쯤 끊긴 TCP)은 items-pool-resilience.pg-test.mjs 가 본다.
+import { EventEmitter } from "node:events";
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type pg from "pg";
+import {
+  connectionSuspect, itemsPool, itemsPoolConfig, KEEPALIVE_INITIAL_DELAY_MS, POOL_CLIENT_WAIT_MS,
+  QUERY_TIMEOUT_MS, STATEMENT_TIMEOUT_MS, trackClient, withTx,
+} from "./client.js";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CLIENT_URL = pathToFileURL(path.join(HERE, "client.js")).href;
+const STORE_SCHEMA_URL = pathToFileURL(path.join(HERE, "..", "apps", "store-schema.js")).href;
+
+interface ChildView {
+  STATEMENT_TIMEOUT_MS: number; QUERY_TIMEOUT_MS: number; KEEPALIVE_INITIAL_DELAY_MS: number;
+  POOL_CLIENT_WAIT_MS: number; DDL_STATEMENT_MS: number;
+  cfg: Record<string, unknown>;
+}
+
+// 상수는 import 시점 env 로 정해지므로 env 를 바꾼 값은 새 프로세스에서 읽는다.
+function readInChild(env: Record<string, string | undefined>): ChildView {
+  const base: Record<string, string | undefined> = { ...process.env };
+  for (const k of ["ITEMS_DATABASE_URL", "LIVELY_DB_STATEMENT_TIMEOUT_MS", "LIVELY_DB_QUERY_TIMEOUT_MS"]) delete base[k];
+  for (const [k, v] of Object.entries(env)) { if (v === undefined) delete base[k]; else base[k] = v; }
+  const body = `const c = await import(${JSON.stringify(CLIENT_URL)});
+    const s = await import(${JSON.stringify(STORE_SCHEMA_URL)});
+    const cfg = c.itemsPoolConfig("postgres://u:p@127.0.0.1:9/db");
+    const plain = {};
+    for (const k of Object.keys(cfg)) { const v = cfg[k]; if (v === null || ["number","string","boolean","undefined"].includes(typeof v)) plain[k] = v === undefined ? "__undef__" : v; else plain[k] = "__obj__"; }
+    process.stdout.write(JSON.stringify({ STATEMENT_TIMEOUT_MS: c.STATEMENT_TIMEOUT_MS, QUERY_TIMEOUT_MS: c.QUERY_TIMEOUT_MS,
+      KEEPALIVE_INITIAL_DELAY_MS: c.KEEPALIVE_INITIAL_DELAY_MS, POOL_CLIENT_WAIT_MS: c.POOL_CLIENT_WAIT_MS,
+      DDL_STATEMENT_MS: s.DDL_STATEMENT_MS, cfg: plain }));
+    process.exit(0);`;
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", body], { encoding: "utf8", timeout: 20_000, env: base as NodeJS.ProcessEnv });
+  assert.equal(r.status, 0, `자식 실패\n${(r.stdout ?? "") + (r.stderr ?? "")}`.slice(0, 1200));
+  return JSON.parse(r.stdout) as ChildView;
+}
+
+// ── A ────────────────────────────────────────────────────────────────────────
+
+test("A1 — keepalive·연결 대기 상한·문장 상한·응답 상한을 건다(기본 120000/330000, 대기 60000)", () => {
+  const cfg = itemsPoolConfig("postgres://u:p@127.0.0.1:9/db") as pg.PoolConfig & Record<string, unknown>;
+  assert.equal(cfg.keepAlive, true);
+  assert.equal(cfg.keepAliveInitialDelayMillis, KEEPALIVE_INITIAL_DELAY_MS);
+  assert.equal(cfg.connectionTimeoutMillis, POOL_CLIENT_WAIT_MS);
+  assert.equal(POOL_CLIENT_WAIT_MS, 60_000);
+  assert.equal(cfg.statement_timeout, STATEMENT_TIMEOUT_MS);
+  assert.equal(cfg.query_timeout, QUERY_TIMEOUT_MS);
+
+  const d = readInChild({});
+  assert.equal(d.STATEMENT_TIMEOUT_MS, 120_000);
+  assert.equal(d.QUERY_TIMEOUT_MS, 330_000);
+  assert.equal(d.POOL_CLIENT_WAIT_MS, 60_000);
+  assert.equal(d.cfg.keepAlive, true);
+  assert.equal(d.cfg.keepAliveInitialDelayMillis, d.KEEPALIVE_INITIAL_DELAY_MS);
+  assert.equal(d.cfg.connectionTimeoutMillis, 60_000);
+  assert.equal(d.cfg.statement_timeout, 120_000);
+  assert.equal(d.cfg.query_timeout, 330_000);
+});
+
+test("A2 — 기본 응답 상한은 문장 상한보다, 앱 표 DDL 상한(5분)보다도 길다", () => {
+  const d = readInChild({});
+  assert.equal(d.DDL_STATEMENT_MS, 300_000);
+  assert.ok(d.QUERY_TIMEOUT_MS > d.STATEMENT_TIMEOUT_MS, `${d.QUERY_TIMEOUT_MS} <= ${d.STATEMENT_TIMEOUT_MS}`);
+  assert.ok(d.QUERY_TIMEOUT_MS > d.DDL_STATEMENT_MS, `${d.QUERY_TIMEOUT_MS} <= ${d.DDL_STATEMENT_MS}`);
+});
+
+test("A3 — env 로 바꾼다 · 0=끔 · 못 읽거나 음수=기본 · 응답 상한은 문장+15000 아래로 안 내려간다", () => {
+  const rows: Array<[string | undefined, string | undefined, number, number]> = [
+    // [문장 env, 응답 env, 기대 문장, 기대 응답]
+    [undefined, undefined, 120_000, 330_000],
+    ["500", "1000", 500, 15_500],
+    ["500", "20000", 500, 20_000],
+    ["500", "15500", 500, 15_500],
+    ["400000", undefined, 400_000, 415_000],
+    ["200000", undefined, 200_000, 330_000],
+    [undefined, "100000", 120_000, 135_000],
+    ["0", "1000", 0, 1000],
+    ["0", undefined, 0, 330_000],
+    ["500", "0", 500, 0],
+    [undefined, "0", 120_000, 0],
+    ["abc", "xyz", 120_000, 330_000],
+    ["-5", "-1", 120_000, 330_000],
+    ["", "", 120_000, 330_000],
+  ];
+  for (const [st, qt, eSt, eQt] of rows) {
+    const d = readInChild({ LIVELY_DB_STATEMENT_TIMEOUT_MS: st, LIVELY_DB_QUERY_TIMEOUT_MS: qt });
+    const label = `문장=${String(st)} 응답=${String(qt)}`;
+    assert.equal(d.STATEMENT_TIMEOUT_MS, eSt, `${label}: STATEMENT_TIMEOUT_MS`);
+    assert.equal(d.QUERY_TIMEOUT_MS, eQt, `${label}: QUERY_TIMEOUT_MS`);
+    for (const [key, want] of [["statement_timeout", eSt], ["query_timeout", eQt]] as const) {
+      const got = d.cfg[key];
+      if (want === 0) assert.ok(got === 0 || got === false || got === "__undef__" || got === undefined, `${label}: ${key} 는 꺼져야 한다(${String(got)})`);
+      else assert.equal(got, want, `${label}: cfg.${key}`);
+    }
+  }
+});
+
+test("A4 — 풀 설정은 ssl 키를 스스로 넣지 않는다(TLS 는 DSN 파라미터만 따른다)", () => {
+  for (const dsn of [
+    "postgres://u:p@127.0.0.1:9/db",
+    "postgres://u:p@db.example:5432/db?sslmode=verify-full&sslrootcert=/nonexistent/ca.pem",
+    "postgres://u:p@db.example:5432/db?sslmode=require",
+  ]) {
+    const cfg = itemsPoolConfig(dsn) as Record<string, unknown>;
+    assert.ok(!("ssl" in cfg) || cfg.ssl === undefined, `${dsn}: ssl=${JSON.stringify(cfg.ssl)}`);
+  }
+  const d = readInChild({});
+  assert.ok(!("ssl" in d.cfg) || d.cfg.ssl === "__undef__", `기본 설정에 ssl=${String(d.cfg.ssl)}`);
+  assert.equal((itemsPool as unknown as { options: Record<string, unknown> }).options.ssl, undefined, "전역 풀 options.ssl");
+});
+
+// ── B ────────────────────────────────────────────────────────────────────────
+
+const errWith = (message: string, code?: string): Error => Object.assign(new Error(message), code ? { code } : {});
+
+test("B1 — connectionSuspect: 연결을 다시 쓰면 안 되는 오류만 true", () => {
+  const yes: Array<[string, unknown]> = [
+    ["Query read timeout", errWith("Query read timeout")],
+    ["Connection terminated unexpectedly", errWith("Connection terminated unexpectedly")],
+    ["Connection terminated due to connection timeout", errWith("Connection terminated due to connection timeout")],
+    ["not queryable", errWith("Client has encountered a connection error and is not queryable")],
+    ...["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "ECONNABORTED", "EHOSTUNREACH", "ENETUNREACH"]
+      .map((c): [string, unknown] => [c, errWith(`socket ${c.toLowerCase()}`, c)]),
+    ...["08000", "08003", "08006", "08001", "08004", "08P01"].map((c): [string, unknown] => [c, errWith("connection exception", c)]),
+    ...["57P01", "57P02", "57P03"].map((c): [string, unknown] => [c, errWith("terminating connection", c)]),
+  ];
+  const no: Array<[string, unknown]> = [
+    ["57014 문장 시간 초과", errWith("canceling statement due to statement timeout", "57014")],
+    ["23505", errWith("duplicate key value violates unique constraint", "23505")],
+    ["42601", errWith("syntax error at or near \"SELEC\"", "42601")],
+    ["42P01", errWith("relation \"x\" does not exist", "42P01")],
+    ["25006 읽기 전용 트랜잭션 안의 쓰기(멀쩡한 연결)", errWith("cannot execute INSERT in a read-only transaction", "25006")],
+    ["null", null],
+    ["undefined", undefined],
+    ["문자열", "Connection terminated unexpectedly"],
+    ["숫자", 8006],
+  ];
+  for (const [label, e] of yes) assert.equal(connectionSuspect(e), true, `true 여야: ${label}`);
+  for (const [label, e] of no) assert.equal(connectionSuspect(e), false, `false 여야: ${label}`);
+});
+
+type Behavior = (sql: string) => Promise<unknown>;
+function fakeClient(behavior: Behavior = async () => ({ rows: [] })) {
+  const sent: string[] = [];
+  const releases: unknown[][] = [];
+  const client = Object.assign(new EventEmitter(), {
+    query: (q: unknown) => {
+      const sql = typeof q === "string" ? q : String((q as { text?: string })?.text ?? "");
+      sent.push(sql);
+      return behavior(sql);
+    },
+    release: (...args: unknown[]) => { releases.push(args); },
+  });
+  return { client: client as unknown as pg.PoolClient, emitter: client as EventEmitter, sent, releases };
+}
+
+const SUSPECT = (): Error => errWith("Connection terminated unexpectedly");
+const SQL_ERR = (): Error => errWith("duplicate key value violates unique constraint", "23505");
+
+async function runScript(t: pg.PoolClient, script: Array<"ok" | "suspect" | "sql">, errs: Error[]): Promise<void> {
+  for (const step of script) {
+    try { await t.query(`/*${step}*/ SELECT 1`); } catch (e) { errs.push(e as Error); }
+  }
+}
+function scriptedBehavior(errs: { suspect: Error; sql: Error }): Behavior {
+  return async (sql) => {
+    if (sql.includes("/*suspect*/")) throw errs.suspect;
+    if (sql.includes("/*sql*/")) throw errs.sql;
+    return { rows: [{ x: 1 }] };
+  };
+}
+
+test("B2 — 한 쿼리라도 연결 의심 오류로 실패했으면 인자 없는 release() 가 그 오류를 원래 release 로 넘긴다", async () => {
+  const scripts: Array<Array<"ok" | "suspect" | "sql">> = [["suspect"], ["suspect", "ok"], ["ok", "sql", "suspect"], ["suspect", "sql"]];
+  for (const script of scripts) {
+    const suspect = SUSPECT(), sql = SQL_ERR();
+    const f = fakeClient(scriptedBehavior({ suspect, sql }));
+    const t = trackClient(f.client);
+    const seen: Error[] = [];
+    await runScript(t, script, seen);
+    assert.ok(seen.includes(suspect), `${script.join(",")}: 의심 오류가 호출부로 전달돼야 한다`);
+    t.release();
+    assert.equal(f.releases.length, 1, `${script.join(",")}: release 는 한 번`);
+    assert.equal(f.releases[0][0], suspect, `${script.join(",")}: release 인자=${String(f.releases[0][0])}`);
+  }
+});
+
+test("B3 — SQL 오류만 겪었으면 release() 는 인자 없이(undefined) 원래 release 로 간다", async () => {
+  const scripts: Array<Array<"ok" | "suspect" | "sql">> = [[], ["ok"], ["sql"], ["ok", "sql", "ok"]];
+  for (const script of scripts) {
+    const f = fakeClient(scriptedBehavior({ suspect: SUSPECT(), sql: SQL_ERR() }));
+    const t = trackClient(f.client);
+    await runScript(t, script, []);
+    t.release();
+    assert.equal(f.releases.length, 1, `[${script.join(",")}]: release 는 한 번`);
+    assert.equal(f.releases[0][0], undefined, `[${script.join(",")}]: release 인자=${String(f.releases[0][0])}`);
+  }
+});
+
+test("B4 — release(err) 로 직접 넘긴 오류는 그대로 간다", async () => {
+  const scripts: Array<Array<"ok" | "suspect" | "sql">> = [[], ["sql"], ["suspect"]];
+  for (const script of scripts) {
+    const f = fakeClient(scriptedBehavior({ suspect: SUSPECT(), sql: SQL_ERR() }));
+    const t = trackClient(f.client);
+    await runScript(t, script, []);
+    const mine = new Error("caller discards");
+    t.release(mine);
+    assert.equal(f.releases.length, 1);
+    assert.equal(f.releases[0][0], mine, `[${script.join(",")}]: 호출부 오류가 그대로 가야 한다`);
+  }
+});
+
+test("B6 — 체크아웃 중 쿼리 사이에 온 연결 오류는 프로세스를 죽이지 않고, 반납 때 그 오류로 버린다", () => {
+  const f = fakeClient();
+  const t = trackClient(f.client);
+  const dead = errWith("terminating connection due to administrator command", "57P01");
+  assert.doesNotThrow(() => f.emitter.emit("error", dead), "리스너가 없으면 emit('error') 가 throw 한다");
+  t.release();
+  assert.equal(f.releases[0][0], dead);
+  assert.equal(f.emitter.listenerCount("error"), 0, "반납 뒤에는 풀의 유휴 리스너만 남아야 한다");
+});
+
+test("B7 — 의심 오류를 겪은 뒤의 쿼리는 그 연결로 보내지 않고 즉시 그 오류로 실패한다", async () => {
+  const suspect = SUSPECT();
+  const f = fakeClient(scriptedBehavior({ suspect, sql: SQL_ERR() }));
+  const t = trackClient(f.client);
+  await assert.rejects(t.query("/*suspect*/ SELECT 1"));
+  const sentBefore = f.sent.length;
+  await assert.rejects(t.query("ROLLBACK"), (e) => e === suspect);
+  assert.equal(f.sent.length, sentBefore, "막힌 연결에 문장을 더 보내면 응답 상한만큼 또 기다린다");
+  t.query({ text: "SELECT 2", callback: () => undefined } as never);
+  assert.equal(f.sent.length, sentBefore + 1, "콜백형 설정 객체는 거절을 받을 곳이 없으니 그대로 보낸다");
+});
+
+async function withFakeConnect<T>(client: pg.PoolClient, fn: () => Promise<T>): Promise<T> {
+  (itemsPool as unknown as { connect: unknown }).connect = async () => client;
+  try { return await fn(); } finally { delete (itemsPool as unknown as { connect?: unknown }).connect; }
+}
+
+test("B5 — withTx: 성공·SQL 오류·연결 의심 오류·ROLLBACK 실패에서 보내는 문장과 반납 인자", async () => {
+  // 성공
+  {
+    const f = fakeClient();
+    const out = await withFakeConnect(f.client, () => withTx(async (c) => { await c.query("SELECT 1"); await c.query("SELECT 2"); return "done"; }));
+    assert.equal(out, "done");
+    assert.deepEqual(f.sent, ["BEGIN", "SELECT 1", "SELECT 2", "COMMIT"]);
+    assert.equal(f.releases.length, 1);
+    assert.equal(f.releases[0][0], undefined, "성공은 인자 없이 반납");
+  }
+  // fn 이 SQL 오류로 던짐
+  {
+    const sql = SQL_ERR();
+    const f = fakeClient(async (q) => { if (q === "INSERT x") throw sql; return { rows: [] }; });
+    await assert.rejects(withFakeConnect(f.client, () => withTx(async (c) => { await c.query("INSERT x"); })), (e) => e === sql);
+    assert.deepEqual(f.sent, ["BEGIN", "INSERT x", "ROLLBACK"]);
+    assert.equal(f.releases.length, 1);
+    assert.equal(f.releases[0][0], undefined, "SQL 오류 뒤 연결은 재사용(인자 없이 반납)");
+  }
+  // fn 이 연결 의심 오류로 던짐 — 쿼리가 낸 것 / fn 이 직접 던진 것
+  for (const via of ["query", "throw"] as const) {
+    const suspect = errWith("Query read timeout");
+    const f = fakeClient(async (q) => { if (q === "SELECT slow") throw suspect; return { rows: [] }; });
+    await assert.rejects(
+      withFakeConnect(f.client, () => withTx(async (c) => { if (via === "query") await c.query("SELECT slow"); else throw suspect; })),
+      (e) => e === suspect,
+    );
+    assert.ok(!f.sent.includes("ROLLBACK"), `${via}: 깨진 연결에 ROLLBACK 을 보내면 안 된다 — ${f.sent.join(" · ")}`);
+    assert.equal(f.sent[0], "BEGIN");
+    assert.equal(f.releases.length, 1);
+    assert.equal(f.releases[0][0], suspect, `${via}: 그 오류로 반납해야 풀이 연결을 버린다`);
+  }
+  // ROLLBACK 자체가 실패
+  {
+    const sql = SQL_ERR();
+    const rb = errWith("rollback failed");
+    const f = fakeClient(async (q) => {
+      if (q === "INSERT x") throw sql;
+      if (q === "ROLLBACK") throw rb;
+      return { rows: [] };
+    });
+    await assert.rejects(withFakeConnect(f.client, () => withTx(async (c) => { await c.query("INSERT x"); })), (e) => e === sql);
+    assert.deepEqual(f.sent, ["BEGIN", "INSERT x", "ROLLBACK"]);
+    assert.equal(f.releases.length, 1);
+    assert.equal(f.releases[0][0], rb, "상태 모르는 연결은 ROLLBACK 오류로 반납해 버린다");
+  }
+});

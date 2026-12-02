@@ -9,7 +9,8 @@
 //    격리가 0 이 되는 유형이라, 테스트가 자리를 지켜야 한다(housekeeping-tenancy.test.ts 선례).
 import { strict as assert } from "node:assert";
 import test, { afterEach } from "node:test";
-import { readFileSync, mkdtempSync, statSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, statSync, rmSync, writeFileSync } from "node:fs";
+import { parse as parseDsn } from "pg-connection-string";
 import os from "node:os";
 import path from "node:path";
 import { clearTenantResolver, tenantBindingSql } from "../../db/client.js";
@@ -137,6 +138,29 @@ test("F2/F3 — 못 알아보는 형태는 추측하지 않고 던진다(직접 
   for (const bad of ["postgres:///lively?host=/tmp", "not-a-url", ""]) {
     assert.throws(() => buildAppDsn(bad, "r", "x"), /직접 지정|해석할 수 없습니다/, `허용되면 안 됨: ${bad}`);
   }
+});
+
+// ── F'. SSL DSN 보존 — 앱 DSN 으로 갈아탈 때 검증 TLS 가 조용히 풀리면 안 된다 ──
+
+function withCaFile<T>(fn: (caPath: string, caBody: string) => T): T {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "appdsn-ca-"));
+  const caPath = path.join(dir, "root-ca.pem");
+  const caBody = "-----BEGIN CERTIFICATE-----\nTEST-CA-BODY\n-----END CERTIFICATE-----\n";
+  writeFileSync(caPath, caBody);
+  try { return fn(caPath, caBody); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("F' (SSL) — sslmode=verify-full·sslrootcert 가 앱 DSN 에 그대로 남고, 읽으면 그 CA 로 검증한다", () => {
+  withCaFile((caPath, caBody) => {
+    const out = buildAppDsn(`postgresql://owner:old@db.local:5433/lively?sslmode=verify-full&sslrootcert=${caPath}`, "lvly_app_lively", "npw");
+    const u = new URL(out);
+    assert.equal(u.searchParams.get("sslmode"), "verify-full");
+    assert.equal(u.searchParams.get("sslrootcert"), caPath, out);
+    const ssl = parseDsn(out).ssl as { ca?: unknown; rejectUnauthorized?: unknown } | undefined;
+    assert.ok(ssl && typeof ssl === "object", `ssl=${JSON.stringify(ssl)}`);
+    assert.equal(String(ssl.ca), caBody);
+    assert.notEqual(ssl.rejectUnauthorized, false, "검증 TLS 가 꺼졌다");
+  });
 });
 
 // ── I. 앱 role 이름 — 클러스터 전역이라 DB 별로 갈라야 한다(공유 클러스터에서 비밀번호 상호 회전 사고) ──

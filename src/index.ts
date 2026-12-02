@@ -50,7 +50,7 @@ import { registerMcpTransport } from "./boot/mcp-transport.js";
 import { registerServerExecutor } from "./apps/app-mcp-server-executor.js";   // #5053 앱 선언 MCP 도구의 server 실행기
 import { runBootHousekeeping, loadStoragePolicy } from "./boot/housekeeping.js";
 import { ensureInviteOnlyColumn } from "./v6/project-invite-column.js";   // #5598 롤 창 — 새 칸이 아직 없는 DB
-import { schemaBootPhase, schemaBootChangedAt } from "./boot/boot-state.js";   // #2578 — /readyz 의 schema 신호
+import { schemaBootPhase, schemaBootChangedAt, schedulerBootPhase } from "./boot/boot-state.js";   // #2578 — /readyz 의 schema 신호
 import { loadEnterprise } from "./enterprise/load.js";
 import { logger } from "./log.js";
 import { shutdownGatewayWorkers } from "./apps/worker-service.js";
@@ -271,12 +271,12 @@ app.get("/readyz", async (_req, res) => {
       ...(sync ? { stageSync: sync } : {}),
       build: buildInfo(),
       schemaSince: new Date(schemaBootChangedAt()).toISOString(),   // «얼마나 오래 pending 인가»를 밖에서 보게
-    }, schema);
+    }, schema, schedulerBootPhase());
     res.status(gated.httpStatus).json(gated.body);
   } catch (err) {
     // 점검 자체가 터지면 '준비됨'이라 우길 근거가 없다 → fail-closed.
     logger.error({ err }, "readyz 점검 실패");
-    res.status(503).json({ ok: false, status: "down", schema });
+    res.status(503).json({ ok: false, status: "down", schema, scheduler: schedulerBootPhase() });
   }
 });
 

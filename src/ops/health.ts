@@ -196,14 +196,18 @@ export async function readyReport(opts: {
 //   · ready / skipped → 종전 그대로(200/503 은 DB·디스크가 정한다). skipped = 이 프로세스가 체인을 안 돌린다(매니지드
 //     중앙 게이트웨이 · DB 없음). **매니지드 무영향의 근거가 여기다** — 거기선 이 게이트가 응답을 바꾸지 않는다.
 //  ⚠ 200+degraded 정책은 그대로다: 디스크 경고로 503 을 내지 않는 규칙(ops/disk-guard.ts)에 새 사유를 얹지 않았다.
-//   새 503 은 «아직 못 선다(starting)»와 «스키마가 깨졌다(failed)» 뿐이고, 둘 다 트래픽을 받으면 안 되는 상태다.
+//   새 503 은 «아직 못 선다(starting)»·«스키마가 깨졌다(failed)»·«스케줄러가 못 떴다(scheduler=failed)» 다. 앞의 둘은 트래픽을
+//   받으면 안 되는 상태이고, 셋째는 배포 게이트가 그 판을 받지 않게 하고 운영 중이면 LB 경보로 드러내려는 것이다(부팅 때만 생긴다).
 //  응답에 `schema` 를 항상 싣는다(값 하나짜리 grep 으로 셸에서 판정할 수 있게 — jq 없는 박스).
-import type { SchemaBootPhase } from "../boot/boot-state.js";
+//   · scheduler=failed → 503 + status=down: 스키마는 섰는데 인프로세스 스케줄러가 못 떴다. 그대로 두면 API 는 되는데
+//     크론(수집·증류·경보·정리)이 전부 멈춘 채 초록불이다. 배포 게이트가 새 판을 받지 않고, 운영 중이면 LB 경보가 울린다.
+import type { SchedulerBootPhase, SchemaBootPhase } from "../boot/boot-state.js";
 
-export interface SchemaGated<T> { httpStatus: number; body: T & { schema: SchemaBootPhase } }
+export interface SchemaGated<T> { httpStatus: number; body: T & { schema: SchemaBootPhase; scheduler?: SchedulerBootPhase } }
 
-export function gateBySchema<T extends { ok: boolean; status: Status }>(body: T, schema: SchemaBootPhase): SchemaGated<T> {
-  const out = { ...body, schema };
+export function gateBySchema<T extends { ok: boolean; status: Status }>(body: T, schema: SchemaBootPhase, scheduler?: SchedulerBootPhase): SchemaGated<T> {
+  const out = { ...body, schema, ...(scheduler ? { scheduler } : {}) };
+  if ((schema === "ready" || schema === "skipped") && scheduler === "failed") return { httpStatus: 503, body: { ...out, ok: false, status: "down" } };
   if (schema === "ready" || schema === "skipped") return { httpStatus: body.ok ? 200 : 503, body: out };
   if (schema === "failed") return { httpStatus: 503, body: { ...out, ok: false, status: "down" } };
   return { httpStatus: 503, body: { ...out, ok: false, status: body.ok ? "starting" : body.status } };
