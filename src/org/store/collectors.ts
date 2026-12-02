@@ -100,14 +100,17 @@ export async function listCollectors(): Promise<CollectorView[]> {
     }
   } catch { /* org_cron 미생성 — 무시 */ }
 
-  // 최근 실행 — 수집기별 1건(DISTINCT ON). connector_run.collector_id 는 마이그레이션 이후 채워진다(구 행은 NULL).
+  // 최근 실행 — 수집기별 1건. 수집기마다 LIMIT 1 로 인덱스를 탄다(DISTINCT ON 은 전 실행 행을 정렬한다 — unit-store loadCollectors 와 같은 이유).
   const lastRuns = new Map<number, CollectorView["last_run"]>();
   try {
     const rr = await itemsPool.query(
-      `SELECT DISTINCT ON (collector_id) collector_id, id, status, mode, started_at, finished_at,
-              CASE WHEN status = 'error' THEN right(log, 2000) END AS log_tail
-         FROM connector_run WHERE collector_id IS NOT NULL
-        ORDER BY collector_id, started_at DESC`);
+      `SELECT c.id AS collector_id, x.id, x.status, x.mode, x.started_at, x.finished_at,
+              CASE WHEN x.status = 'error' THEN right(x.log, 2000) END AS log_tail
+         FROM unnest($1::bigint[]) AS c(id)
+         CROSS JOIN LATERAL (
+           SELECT id, status, mode, started_at, finished_at, log FROM connector_run
+            WHERE collector_id = c.id ORDER BY started_at DESC LIMIT 1) x`,
+      [r.rows.map((row: Record<string, unknown>) => Number(row.id))]);
     for (const row of rr.rows as Array<Record<string, unknown>>) {
       lastRuns.set(Number(row.collector_id), {
         id: Number(row.id), status: String(row.status), mode: String(row.mode),

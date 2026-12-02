@@ -601,9 +601,11 @@ export async function listSessionStatesForOwner(owner: string): Promise<SessionS
   return r.rows.map(rowToState);
 }
 
+//  정렬은 여기서 한다. SQL ORDER BY 로 되돌리지 마라 — 전 행(SELECT *)을 DB 가 정렬하면 work_mem 을 넘어 임시 파일을
+//   쓴다. 행은 어차피 전부 받는다.
 export async function listAllSessionStates(): Promise<SessionState[]> {
-  const r = await itemsPool.query("SELECT * FROM org_session_state WHERE superseded_by IS NULL ORDER BY COALESCE(last_busy, created, 0) DESC");
-  return r.rows.map(rowToState);
+  const r = await itemsPool.query("SELECT * FROM org_session_state WHERE superseded_by IS NULL");
+  return r.rows.map(rowToState).sort((a, b) => (b.last_busy ?? b.created ?? 0) - (a.last_busy ?? a.created ?? 0));
 }
 
 // #2544 — 세션 장부용 최소 열(브로커가 «원한다/은퇴했다» 를 가르는 데 필요한 것만). **superseded 행도 준다** —
