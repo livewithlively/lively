@@ -19,7 +19,8 @@ import {
 } from "../apps/app-folder-archive.js";   // #4778 앱 폴더 보관
 import { isBuiltinSource } from "../apps/store-ddl.js";
 import { restartWorkersForApp, stopWorkersForApp, stopWorkersForMemberApp } from "../apps/worker-service.js";
-import { editDenial, memberAppViolations } from "../apps/member-app.js";
+import { editDenial, harnessComponentsOf, memberAppViolations } from "../apps/member-app.js";
+import { permits } from "../auth/permissions.js";
 import { listAppSnapshots, restoreAppSnapshot } from "../apps/app-snapshot.js";
 import { builtinAppDir } from "../apps/builtin-root.js";
 import {
@@ -757,7 +758,8 @@ const appInstall: Capability = {
     "MCP 로는 요청 1MB 안). 매니지드에선 게이트웨이가 세션 폴더를 못 읽으므로 path 대신 inline 을 쓴다. " +
     "데이터 테이블: 새 칸은 ADD COLUMN(칸 삭제·타입 변경은 안 함 — 응답 tables.type_mismatches) · 매니페스트에서 빠진 테이블은 비었으면 삭제, " +
     "데이터가 있으면 보관 스키마로 옮기고 설치한 사람에게 알림(tables.archived) · 워크스페이스 앱 테이블이 500개를 넘게 되면 거절(409). " +
-    "저널드 2-phase — 실패 시 역순 보상. 관리자.",
+    "저널드 2-phase — 실패 시 역순 보상. 관리자. 스킬·서브에이전트·명령(skills/ · agents/ · commands/) · tools.mcp_servers · tools.http_tools 를 담은 패키지는 " +
+    "하네스 설정 고치기(옛 runtime)도 필요하다(#5806 — 따로 만들 때와 같은 권한).",
   scope: "admin",
   input: { source: z.object({
     kind: z.enum(["git", "path", "inline"]), url: z.string().optional(), ref: z.string().optional(), path: z.string().optional(),
@@ -772,6 +774,11 @@ const appInstall: Capability = {
     const staged = await stageAppSource(source);
     try {
       const loaded = await loadAppPackage(staged.dir);
+      //  #5806 — 스킬 · 외부 도구 서버 · HTTP 도구를 까는 패키지는 «하네스 설정» 고치기(옛 주체는 runtime)가 필요하다. 아무것도 쓰기 전에 본다.
+      const harnessParts = harnessComponentsOf(loaded.items);
+      if (harnessParts.length && !permits(user, "runtime", { perm: "harness", level: "write" })) {
+        throw new HttpError(403, `이 앱은 구성원 컴퓨터 · 모든 세션에 닿는 것을 깔아서 «하네스 설정» 고치기 권한이 필요합니다: ${harnessParts.slice(0, 5).join(" · ")}${harnessParts.length > 5 ? " …" : ""} — 그 권한이 있는 사람에게 설치를 부탁하세요`);
+      }
       let previousHash: string | null = null;
       const actor = actorOf(user);
       //  #4481 여러 파일 앱(web.root)은 화면 파일이 판 묶음에만 있다(설치는 매니페스트·entry HTML 만 보존한다) — 관리자 설치도 판으로 적어

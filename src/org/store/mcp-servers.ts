@@ -88,8 +88,16 @@ export interface McpServerInput {
   auth_mode?: "bearer" | "oauth" | "sigv4" | null;
 }
 
-export async function upsertMcpServer(m: McpServerInput, actor?: string, source?: string): Promise<McpServer> {
-  const before = await getMcpServer(m.name);
+/** 저장될 한 행 — 입력과 이전 행을 풀어 실제로 적히는 값(resolveMcpServerRow). 스냅샷 · 판 · 감사 칸은 없다. */
+export type McpServerRow = Pick<McpServer,
+  "name" | "transport" | "url" | "command" | "auth_env" | "note" | "enabled" | "sort" | "mode" | "scope" | "level" | "pii_scrub" | "log_args"
+  | "auth_kind" | "auth_scope_key" | "auth_mode">;
+
+/**
+ * 입력 + 이전 행 → 저장될 값(순수 — 시험 대상). 주지 않은 칸은 이전 값, 이전 행도 없으면 기본값이다.
+ *  #5806 — 저장 권한 판정(capabilities/delivery/mcp-servers.ts)이 «무엇이 바뀌는가» 를 저장과 **같은 풀이**로 재도록 떼어 냈다.
+ */
+export function resolveMcpServerRow(before: McpServer | McpServerRow | null, m: McpServerInput): McpServerRow {
   const transport = m.transport ?? before?.transport ?? "http";
   // transport 와 맞지 않는 필드는 비운다(http↔stdio 전환 시 옛 url/command 잔류로 인한 잘못된 상태 방지).
   const url = transport === "http" ? (m.url ?? before?.url ?? null) : null;
@@ -101,6 +109,34 @@ export async function upsertMcpServer(m: McpServerInput, actor?: string, source?
   const authMode = m.auth_mode !== undefined ? (m.auth_mode || null) : (before?.auth_mode ?? null);
   // auth_mode=oauth 는 auth_kind(vault 토큰 슬롯 kind) 필수(#746 리뷰 #3) — 없으면 연결/호출 시점까지 오류가 늦어진다.
   if (authMode === "oauth" && !authKind) throw new Error("auth_mode=oauth 는 auth_kind(자격 종류)가 필요합니다");
+  return {
+    name: m.name, transport, url, command, auth_env: authEnv,
+    note: m.note ?? before?.note ?? null,
+    enabled: m.enabled ?? before?.enabled ?? true,
+    sort: m.sort ?? before?.sort ?? 0,
+    mode,
+    scope: m.scope !== undefined ? m.scope : (before?.scope ?? null),
+    level: m.level !== undefined ? m.level : (before?.level ?? null),
+    pii_scrub: m.pii_scrub !== undefined ? !!m.pii_scrub : (before?.pii_scrub ?? false),
+    log_args: m.log_args !== undefined ? !!m.log_args : (before?.log_args ?? false), // #1082 — 미지정이면 기존값, 신규는 false(안전측)
+    auth_kind: authKind,
+    auth_scope_key: m.auth_scope_key !== undefined ? (m.auth_scope_key || null) : (before?.auth_scope_key ?? null),
+    auth_mode: authMode,
+  };
+}
+
+/**
+ * 저장. opts.authorize 를 주면 쓰기 **직전에** (이전 행, 저장될 값)으로 부른다 — 던지면 아무것도 쓰지 않는다.
+ *  판정과 쓰기가 같은 «이전 행» 을 본다(#5806 — 판정을 따로 읽으면 그 사이 바뀐 행을 이전 값으로 되돌리는 저장이 판정을 지나간다).
+ */
+export async function upsertMcpServer(
+  m: McpServerInput, actor?: string, source?: string,
+  opts: { authorize?: (before: McpServer | null, after: McpServerRow) => void | Promise<void> } = {},
+): Promise<McpServer> {
+  const before = await getMcpServer(m.name);
+  const row = resolveMcpServerRow(before, m);
+  if (opts.authorize) await opts.authorize(before, row);
+  const { transport, url, command, mode } = row;
   await itemsPool.query(
     `INSERT INTO org_mcp_server(name, transport, url, command, auth_env, note, enabled, sort, mode, scope, level, pii_scrub, log_args, auth_kind, auth_scope_key, auth_mode, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,1,now(),$17)
@@ -112,14 +148,14 @@ export async function upsertMcpServer(m: McpServerInput, actor?: string, source?
        auth_kind=EXCLUDED.auth_kind, auth_scope_key=EXCLUDED.auth_scope_key, auth_mode=EXCLUDED.auth_mode,
        version=org_mcp_server.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
     [m.name, transport, url, command,
-     authEnv, m.note ?? before?.note ?? null,
-     m.enabled ?? before?.enabled ?? true, m.sort ?? before?.sort ?? 0,
-     mode, m.scope !== undefined ? m.scope : (before?.scope ?? null),
-     m.level !== undefined ? m.level : (before?.level ?? null),
-     m.pii_scrub !== undefined ? !!m.pii_scrub : (before?.pii_scrub ?? false),
-     m.log_args !== undefined ? !!m.log_args : (before?.log_args ?? false), // #1082 — 미지정이면 기존값, 신규는 false(안전측)
-     authKind, m.auth_scope_key !== undefined ? (m.auth_scope_key || null) : (before?.auth_scope_key ?? null),
-     authMode,
+     row.auth_env, row.note,
+     row.enabled, row.sort,
+     mode, row.scope,
+     row.level,
+     row.pii_scrub,
+     row.log_args,
+     row.auth_kind, row.auth_scope_key,
+     row.auth_mode,
      actor ?? null],
   );
   // url/mode 변경 시 pinned tools_snapshot 무효화(#746 리뷰) — 옛 상류 기준 툴 정체성/목적지 불일치 방지.
