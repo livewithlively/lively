@@ -132,11 +132,11 @@ try {
 
   // ── 가짜 받는 쪽 ──
   const notices = [], posts = [];
-  let postFails = false;
+  let postFails = false, threadReads = 0;
   const hooks = {
     transport: "slack_socket", jobSource: "slack-bridge", identitySystem: () => "slack", jobBody: () => ({}), jobLabel: () => "x",
     notice: async (_r, _i, text) => { notices.push(text); }, forwarded: async () => {},
-    threadContext: async () => ["- 이: 스레드의 앞 글"],
+    threadContext: async () => { threadReads++; return ["- 이: 스레드의 앞 글"]; },
     postReply: async (_r, channel, thread, text) => { if (postFails) throw new Error("not_in_channel"); posts.push({ channel, thread, text }); },
   };
   const deps = { startJob: async () => { throw new Error("앱 작업은 이 시험에서 시작하지 않는다"); }, readSecret: async () => null, now: () => Date.now(), holder: "pgt" };
@@ -173,10 +173,11 @@ try {
   chk("G5 바깥 사람 요청을 켠 경로 — 요청자 = 에이전트 구성원 · 지시에 «구성원이 아닌 사람»",
     runs5.length === 2 && !!extMember && runs5[1].requester === extMember && runs5[1].record_agent === "ab-ext" && /구성원이 아닌 사람/.test(runs5[1].prompt), { g5, last: runs5[1], extMember });
   await define({ key: "ab-ext", stage: "paused" });
-  const before6 = notices.length;
+  const before6 = notices.length, reads6 = threadReads;
   const g6 = await fwd(rDm, { kind: "member", external_id: "U_MATE", type: null }, place({ on: "dm", channel: "D0DMDMDM1" }));
   await define({ key: "ab-ext", stage: "working" });
-  chk("G6 멈춘 에이전트 — 거름 · 안내", /^filtered:.*멈춤/.test(g6 ?? "") && notices.slice(before6).some((t) => /멈춰 있어요/.test(t)) && (await runRows()).length === 2, { g6 });
+  chk("G6 멈춘 에이전트 — 거름 · 안내 · 스레드를 읽지 않는다(슬랙을 부르지 않는다)",
+    /^filtered:.*멈춤/.test(g6 ?? "") && notices.slice(before6).some((t) => /멈춰 있어요/.test(t)) && (await runRows()).length === 2 && threadReads === reads6, { g6, reads: threadReads - reads6 });
 
   // ── R1 답 보내기 ──
   const run = async (status, extra = {}) => (await sql(
