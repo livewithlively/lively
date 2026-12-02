@@ -411,6 +411,37 @@ const stampSrc = 'import { writeFileSync } from "node:fs";\n'
 }
 
 {
+  // ⑥ 정규식 리터럴 안의 따옴표 — 분류가 그 따옴표를 문자열 시작으로 읽으면 뒤의 코드가 짝 안 맞는 «문자열» 로 통째로
+  //    지워져 `module.exports` 가 안 보이고, CJS 훅이 .mjs 로 가 그 줄에서 `module is not defined` 로 죽는다.
+  //    A6 과 같은 런타임 오류라 자가교정이 못 구한다. heredoc 구분자를 찾는 훅이 실제로 이 모양이었다.
+  const src = 'const HEREDOC = /<<-?\\s*[\'"]?([A-Za-z_]\\w*)[\'"]?/;\n'
+    + 'const m = HEREDOC.exec("cat <<\'EOF\'");\n'
+    + 'function reason() { return "rx:" + m[1]; }\n'
+    + 'module.exports = { reason };\n'
+    + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+    + 'permissionDecision:"deny",permissionDecisionReason:module.exports.reason()}}));\n';
+  const r = run("PreToolUse", [{ id: "regex-quote-hook", src }]);
+  answer(r)?.permissionDecisionReason === "rx:EOF"
+    ? ok("A6b 정규식 리터럴 속 따옴표가 CJS 훅을 ESM 으로 오분류하지 않는다")
+    : bad("A6b 정규식 리터럴 오분류", dbg(r));
+}
+
+{
+  // ⑦ A6b 의 반대 방향 — 나눗셈을 정규식으로 읽으면 두 `/` 사이 코드가 지워진다. 이 훅은 유일한 CJS 마커가 바로 그 사이에
+  //    있어서, 숫자·후치 증감(`n++`)·멤버 이름(`.in`) 뒤 `/` 를 정규식으로 오판하면 .mjs 로 가 `require` 에서 죽는다.
+  const src = 'let n = 4; const o = { in: 6 };\n'
+    + 'const a = n++ / require("node:path").basename("/x/ab").length / 1;\n'
+    + 'const b = o.in / require("node:path").sep.length / 2;\n'
+    + 'const c = 12 / require("node:path").sep.length / 4;\n'
+    + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+    + 'permissionDecision:"deny",permissionDecisionReason:"div:"+a+":"+b+":"+c}}));\n';
+  const r = run("PreToolUse", [{ id: "division-hook", src }]);
+  answer(r)?.permissionDecisionReason === "div:2:3:3"
+    ? ok("A6c 숫자·후치 증감·멤버 이름 뒤 나눗셈을 정규식으로 읽어 CJS 마커를 가리지 않는다")
+    : bad("A6c 나눗셈 오판", dbg(r));
+}
+
+{
   // ⑤ **자가교정이 부작용을 두 번 내면 안 된다.** 훅은 파일을 쓰거나 POST 를 한다 — 두 번 돌면 두 번 일어난다.
   //    재시도는 '파싱 실패 = 본문 미실행' 일 때만 안전한데, ESM 에 없는 `__dirname`·`module`·`require` 는
   //    파싱이 아니라 **그 줄에 도달해서** 나는 런타임 오류다(앞줄의 I/O 는 이미 끝난 뒤다).
