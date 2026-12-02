@@ -75,6 +75,7 @@ export async function listEnabledHooks(harness?: string, memberId?: string | nul
     `SELECT ${HOOK_COLS_Q} FROM org_hook h
        LEFT JOIN org_asset_pref p ON p.target_kind='org_hook' AND p.ref_id=h.id AND p.member_id=$2
       WHERE h.enabled=true
+        AND (to_jsonb(h)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 훅은 아직 돌리지 않는다(머신의 훅은 기본 에이전트의 것만)
         AND ($1::text IS NULL OR h.harness=$1 OR h.harness='all')
         AND (CASE WHEN p.member_id IS NOT NULL THEN p.state
                   ELSE (h.target_members IS NULL OR jsonb_array_length(h.target_members)=0

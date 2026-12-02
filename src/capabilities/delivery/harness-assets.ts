@@ -75,6 +75,27 @@ async function gateHarnessAssetRisk(
 
 const riskResponse = (gate: RiskGateResult) => (gate.findings.length ? { risk_findings: gate.findings, risk_acked: gate.acked } : {});
 
+/**
+ * #5827 4단계 — 하네스 자산 · 훅의 주인 에이전트를 적는다. 빈 값 · null 은 걷는다(기본 에이전트). 없는 에이전트는 400.
+ *  칸이 아직 없는 롤 창(42703)은 409 — 그 뒤에 다시 보낸다. 적은 값을 돌려준다.
+ */
+export async function setAssetOwner(table: "org_harness_asset" | "org_hook", id: string, raw: unknown): Promise<string | null> {
+  const key = raw == null ? "" : String(raw).trim();
+  if (key) {
+    const { itemsPool } = await import("../../db/client.js");
+    const a = (await itemsPool.query(`SELECT 1 FROM agent WHERE key = $1`, [key]).catch(() => ({ rows: [] }))).rows[0];
+    if (!a) throw new HttpError(400, `에이전트 '${key}' 가 없습니다`);
+  }
+  const { itemsPool } = await import("../../db/client.js");
+  try {
+    await itemsPool.query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key || null]);
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") throw new HttpError(409, "주인 에이전트 칸이 아직 없습니다(배포 중) — 잠시 뒤 다시 보내 주세요");
+    throw e;
+  }
+  return key || null;
+}
+
 export const harnessAssetsCapabilities: Capability[] = [
   // ════════ 하네스 자산 CRUD (스킬·서브에이전트·슬래시커맨드 — runtime 권한) ════════
   //  훅과 같은 runtime 자산군이나 멤버 디스크에 파일로 materialize(하네스가 스캔해야 발견). 회수=fail-OPEN(capability —
@@ -124,7 +145,9 @@ export const harnessAssetsCapabilities: Capability[] = [
         enabled,
         sort: input.sort === undefined ? undefined : Number(input.sort) || 0,
       }, wctx(user, ctx));
-      return { asset, ...seedAssetSyncWarning(id), ...riskResponse(gate) };
+      //  #5827 4단계 — 주인 에이전트(미전송 = 그대로 · null/빈 = 기본 에이전트 = 머신에 깔림). 주인이 있으면 머신에 깔지 않고 그 에이전트의 세션 · 실행에만 싣는다.
+      const owner = input.agent_key === undefined ? undefined : await setAssetOwner("org_harness_asset", id, input.agent_key);
+      return { asset: owner === undefined ? asset : { ...asset, agent_key: owner }, ...seedAssetSyncWarning(id), ...riskResponse(gate) };
     }, {
       id: z.string().describe("자산 id(슬러그) — 있으면 수정, 없으면 생성. 스킬이면 이 id 가 스킬 이름이 된다"),
       summary: z.string().optional().describe("화면에 보이는 쉬운 한 줄 설명(무슨 기능인지). 비우면 description 첫 문장으로 폴백"),
@@ -139,6 +162,7 @@ export const harnessAssetsCapabilities: Capability[] = [
       enabled: z.boolean().optional().describe("활성 여부"),
       sort: z.number().optional().describe("정렬 순서"),
       risk_ack: z.string().optional().describe("위험 패턴 차단을 넘길 사유(500자 이하). 차단이 켜진 조직에서 본문에 --privileged 같은 패턴이 있으면 이 사유가 있어야 저장되고, 사유는 감사 기록에 남는다. 경고 문장 안에서 옵션 이름만 언급한 경우 등에 쓴다"),
+      agent_key: z.string().nullable().optional().describe("주인 에이전트 key(#5827) — 주면 구성원 컴퓨터에 깔지 않고 그 에이전트를 붙인 세션 · 그 에이전트의 실행에만 싣는다(스킬). null/빈 = 기본 에이전트(전원에게 깔림). 미전송 = 그대로"),
     }),
   restRuntime("org_harness_asset_remove", "스킬·서브에이전트·커맨드 제거",
     "스킬·서브에이전트·커맨드를 제거한다 — 다음 세션부터 materializer 가 멤버 디스크에서 제거한다(미접속 머신은 직전 상태 유지).",

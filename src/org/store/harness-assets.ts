@@ -81,6 +81,7 @@ export async function listEnabledAssets(harness?: string, kind?: string, memberI
     `SELECT ${ASSET_COLS_Q} FROM org_harness_asset a
        LEFT JOIN org_asset_pref p ON p.target_kind='harness_asset' AND p.ref_id=a.id AND p.member_id=$3
       WHERE a.enabled=true
+        AND (to_jsonb(a)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 자산은 머신에 깔지 않는다(그 에이전트의 세션 · 실행에만 실린다)
         AND ($1::text IS NULL OR a.harness=$1 OR a.harness='all')
         AND ($2::text IS NULL OR a.kind=$2)
         AND (CASE WHEN p.member_id IS NOT NULL THEN p.state

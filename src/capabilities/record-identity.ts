@@ -102,15 +102,6 @@ function pickAgent(keys: string[], asked: unknown, where: string): string | null
   throw new RecordError("incomplete", `${where}에 에이전트가 둘 이상이다(${keys.join(" · ")}) — agent 로 어느 에이전트인지 준다`);
 }
 
-/** #5827 4단계 — 세션에 붙인 에이전트로 지금도 적을 수 있나 — 도는 단계이고 그 사람이 요청 관계 안이다. */
-async function sessionAgentStillOk(key: string, member: string): Promise<boolean> {
-  const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Record<string, unknown> | undefined;
-  if (!a || a.stage === "paused" || a.stage === "retired") return false;
-  const [{ effectiveRequesters, personMayRequest }, { teamsOfMember }, { AGENT_RECORD_APP_ID }] = await Promise.all([
-    import("../v6/record/agent-spec.js"), import("../v6/record/agent-run.js"), import("../v6/record/enabled.js")]);
-  return personMayRequest(effectiveRequesters(a.requesters ?? null, (a.app_id as string | null) ?? null, AGENT_RECORD_APP_ID), member, await teamsOfMember(member), String(a.sponsor_member));
-}
-
 /** 이 요청의 에이전트 작업 번호 — 작업 토큰의 지문 앞자리로 찾는다(자율 실행의 MCP 요청에는 세션 머리글이 없다). */
 async function agentJobIdOf(user: LivelyUser): Promise<number | null> {
   const prefix = user.tokenHashPrefix;
@@ -219,9 +210,9 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
     } else if (sessionId) {
       //  #5827 4단계 — 이 구성원이 이 세션에 붙인 에이전트가 있으면 그 에이전트다(세션 = 에이전트). 붙일 때 본 요청 관계를 지금도 본다 —
       //   그 사이 관계가 좁혀졌거나 에이전트가 멈췄으면 그 에이전트로 적지 않는다(사람의 기록으로 적힌다).
-      const { sessionAgentOf } = await import("../v6/record/session-agent.js");
+      const { sessionAgentOf, sessionAgentUsable } = await import("../v6/record/session-agent.js");
       const attached = await sessionAgentOf(sessionId, member);
-      if (attached && member && (await sessionAgentStillOk(attached, member))) {
+      if (attached && member && (await sessionAgentUsable(attached, member))) {
         if (typeof opts.askedAgent === "string" && opts.askedAgent && opts.askedAgent !== attached)
           throw new RecordError("invalid", `이 세션은 에이전트 '${attached}' 로 일한다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다(session_agent_attach 로 바꾼다)`);
         agent = attached;

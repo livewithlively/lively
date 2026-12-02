@@ -172,6 +172,7 @@ export async function initToolAndAssetRegistry(pool: Pool): Promise<void> {
   //  #5827 4단계 — 하네스 자산의 주인 에이전트(NULL = 기본 에이전트 = 지금처럼 구성원 컴퓨터에 깔린다). 주인이 있는 자산은 머신 동기화에서 빼고,
   //   그 에이전트를 붙인 세션 · 그 에이전트의 실행에만 싣는다(capabilities/session-agent.ts · delivery/harness-assets.ts).
   await pool.query(`ALTER TABLE org_harness_asset ADD COLUMN IF NOT EXISTS agent_key TEXT;`);
+  await pool.query(`ALTER TABLE org_hook ADD COLUMN IF NOT EXISTS agent_key TEXT;`);
 
   // ── org_asset_pref — per-member 개인 오버라이드(#699). 관리자 정책(enabled+target_members) 위에 멤버가 본인 것만 ──
   //  on(opt-in)/off(opt-out)/기본복귀(행 삭제)로 조정. harness_asset·org_hook 공통(target_kind 로 구분). 유효 가시성 =

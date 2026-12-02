@@ -13,7 +13,7 @@ import { executionSessionProject } from "../v6/execution-session-store.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "../v6/record/enabled.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
-import { agentContextMd, attachSessionAgent, detachSessionAgent, sessionAgentOf } from "../v6/record/session-agent.js";
+import { agentContextMd, attachSessionAgent, bumpSessionContext, detachSessionAgent, sessionAgentOf } from "../v6/record/session-agent.js";
 
 async function requireOn(): Promise<void> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
@@ -51,7 +51,9 @@ const sessionAgentAttach: Capability = {
       throw new HttpError(403, `에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아니라 붙이지 못한다 — 책임자에게 «요청할 수 있는 사람» 에 넣어 달라고 한다`, { body: { code: "not_requester" } });
     }
     await attachSessionAgent(session, member, key);
-    return { attached: true, session, agent: { key, name: a.name }, context_md: await agentContextMd(key, member) };
+    //  실행 세션이면 맥락 리비전을 올린다 — 긴 대화가 요약돼도 다음 턴부터 맥락 훅이 프로젝트 맥락 끝에 이 글을 다시 싣는다.
+    const reinjects = await bumpSessionContext(session, member).catch(() => false);
+    return { attached: true, session, agent: { key, name: a.name }, reinjects, context_md: await agentContextMd(key, member) };
   },
 };
 
@@ -65,7 +67,9 @@ const sessionAgentDetach: Capability = {
   handler: async (input: { session?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     await requireOn();
     const { session, member } = await sessionOf(user, ctx, input);
-    return { detached: await detachSessionAgent(session, member), session };
+    const detached = await detachSessionAgent(session, member);
+    if (detached) await bumpSessionContext(session, member).catch(() => false);
+    return { detached, session, note: "이 세션은 다시 기본 에이전트(조직 하네스 그대로)다 — 앞서 받은 에이전트의 글은 더 따르지 않는다" };
   },
 };
 

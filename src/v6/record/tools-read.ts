@@ -754,7 +754,9 @@ export function registerReads(def: Def): void {
       //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(관리자가 판정) · 고를 수 있는 슬랙 다리.
       writes: Array.isArray(a.writes) ? a.writes : [],
       routes: await (await import('../../org/bridge/agent.js')).routesOfAgent(String(a.key)),
-      bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })) };
+      bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })),
+      //  #5827 4단계 — 지금 이 에이전트가 붙은 대화 세션 수(«대화에서 쓰기» 타일).
+      sessions: await (await import('./session-agent.js')).liveSessionCount(String(a.key)) };
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));

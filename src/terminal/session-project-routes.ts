@@ -253,7 +253,11 @@ export async function sessionProjectContext(
   //  순서 목록(#4135)이 있으면 차례까지 — 조회 실패는 한 줄짜리 절로 물러난다.
   const order = task && task.project_id === project.id ? await sessionTaskList(id, me).catch(() => []) : [];
   const section = task && task.project_id === project.id ? sessionTaskSection(task, order) : "";
-  return { ...base, name: project.name, content: section ? `${content}\n\n${section}` : content };
+  //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 끝에 붙인다.
+  //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
+  const agentMd = await import("../v6/record/session-agent.js").then((m) => m.sessionAgentSection(id, me)).catch(() => "");
+  const tail = [section, agentMd].filter(Boolean).join("\n\n");
+  return { ...base, name: project.name, content: tail ? `${content}\n\n${tail}` : content };
 }
 
 /** 훅이 동적 문맥(또는 detach 무효화)을 stdout에 넘긴 뒤 보내는 전달 확인. */
