@@ -21,7 +21,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
 
 const { sessionOfKey, tabNoOfKey, keyOfTab, slotOfKey, dockScale } = await import(join(root, "public/app/v2/browser-tabs.js"));
 const { evalSource, callSource } = await import(join(root, "public/app/lib/browser-page.js"));
-const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB_MSG, missingTabMsg, shotStuckMessage } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB_MSG, missingTabMsg, shotStuckMessage,
+  dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
 
 // panes-kit 의 저장 열쇠 규칙(같은 규칙을 글로 옮긴 것 — panes-kit 은 DOM 을 끌어와 node 에서 못 부른다).
@@ -399,6 +400,86 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
     "T3 읽기·조작(withTab), 탭 생성·선택, 사람에게 넘기기만 웹 칸을 표시한다");
   ok(/hostPost\('\/api\/ui\/browser\/host\/reveal'/.test(HOST) && /if \(t\.mode !== 'docked'\) requestReveal\(t\)/.test(HOST),
     "T4 표시는 같은 창의 로컬 사건과 다른 창의 서버 사건을 함께 쓴다");
+}
+
+// ── DK. 페이지 대화상자(#5883) — 웹 판정(browser-host-kit). 사양 · 엣지 표: 스크래치패드 spec.md DK 행 ──────────────
+{
+  //  DK1 — action 은 accept · dismiss 둘뿐(모르는 값으로 «확인» 을 누르지 않는다)
+  for (const bad of [undefined, null, "", "ok", "yes", true, 1, "ACCEPT", "Accept", " accept"]) {
+    ok("error" in dialogAnswer("confirm", bad, undefined), `DK1 action ${JSON.stringify(bad)} 은 오류`);
+  }
+  //  DK2 — 종류 × action × text
+  eq(dialogAnswer("prompt", "accept", "답", "기본"), { accept: true, text: "답" }, "DK2 prompt 확인 + 글 → 그 글");
+  eq(dialogAnswer("prompt", "accept", "", "기본"), { accept: true, text: "" }, "DK2 prompt 확인 + 빈 글 → 빈 글(기본값으로 바꾸지 않는다)");
+  eq(dialogAnswer("prompt", "accept", undefined, "기본"), { accept: true, text: "기본" }, "DK2 prompt 확인 글 없음 → 기본값");
+  eq(dialogAnswer("prompt", "accept", 7, "기본"), { accept: true, text: "기본" }, "DK2 prompt 글이 문자열이 아니면 기본값");
+  eq(dialogAnswer("prompt", "dismiss", "답", "기본"), { accept: false }, "DK2 prompt 취소 → 글 없음(페이지는 null)");
+  eq(dialogAnswer("confirm", "accept", "버릴 글"), { accept: true }, "DK2 confirm 확인 → 글 버림");
+  eq(dialogAnswer("confirm", "dismiss"), { accept: false }, "DK2 confirm 취소");
+  eq(dialogAnswer("alert", "accept"), { accept: true }, "DK2 alert 확인");
+  eq(dialogAnswer("alert", "dismiss"), { accept: false }, "DK2 alert 취소(어느 쪽이든 닫힌다)");
+  //  DK3 — 글 상한 경계
+  eq(dialogAnswer("prompt", "accept", "가".repeat(20_000)).text.length, 20_000, "DK3 20000자는 그대로");
+  eq(dialogAnswer("prompt", "accept", "가".repeat(20_001)).text.length, 20_000, "DK3 20001자는 20000 으로");
+  //  DK4 — describeDialog
+  const base = { kind: "confirm", message: "정말 발급하시겠습니까?", defaultText: "x", origin: "https://www.hometax.go.kr", mainFrame: true };
+  eq(describeDialog(base), { type: "confirm", message: "정말 발급하시겠습니까?", origin: "https://www.hometax.go.kr", how: dialogHowTo("confirm") },
+    "DK4 confirm — 기본값·프레임 칸 없음");
+  eq(describeDialog({ ...base, kind: "prompt" }).default_text, "x", "DK4 prompt 만 default_text");
+  eq(describeDialog({ ...base, kind: "weird" }).type, "alert", "DK4 모르는 종류 → alert");
+  eq(describeDialog({ ...base, mainFrame: false }).frame, "iframe", "DK4 다른 프레임이 띄움");
+  ok(!("frame" in describeDialog({ ...base, mainFrame: undefined })), "DK4 프레임을 모르면 iframe 이라 적지 않는다");
+  ok(!("origin" in describeDialog({ ...base, origin: "" })), "DK4 출처가 비면 칸 없음");
+  eq(describeDialog({ ...base, message: "a".repeat(4_000) }).message.length, 4_000, "DK4 글 4000자 그대로");
+  ok(new Set(["alert", "confirm", "prompt"].map(dialogHowTo)).size === 3 && dialogHowTo("prompt").includes("기본값"), "DK4 종류마다 답하는 법이 다르다(prompt 는 기본값으로)");
+  //  DK5 — dialogBlockedMessage
+  const m300 = dialogBlockedMessage({ kind: "alert", message: "가".repeat(300) });
+  const m301 = dialogBlockedMessage({ kind: "alert", message: "가".repeat(301) });
+  ok(m300.includes("«" + "가".repeat(300) + "»"), "DK5 페이지 글 300자는 그대로 싣는다");
+  ok(m301.includes("«" + "가".repeat(300) + "…»") && !m301.includes("가".repeat(301)), "DK5 301자는 300자 + … 로 자른다");
+  ok(dialogBlockedMessage({ kind: "confirm", message: "m" }, 2).includes("2개 더"), "DK5 뒤에 줄 선 수를 알린다");
+  ok(!/개 더/.test(dialogBlockedMessage({ kind: "confirm", message: "m" }, 0)), "DK5 줄 선 것이 없으면 수를 안 적는다");
+  ok(dialogBlockedMessage({ kind: "prompt", message: "m" }).includes("browser_dialog"), "DK5 무엇을 하면 되는지(browser_dialog)까지");
+  //  DK6 — dialogHeadText
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "https://www.hometax.go.kr" }), "hometax.go.kr 의 메시지", "DK6 www 를 뗀 호스트");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "http://localhost:8080" }), "localhost:8080 의 메시지", "DK6 포트는 남긴다");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "" }), "이 페이지의 메시지", "DK6 출처 없음");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "아무말" }), "이 페이지의 메시지", "DK6 깨진 출처");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "https://pay.example.com", mainFrame: false }), "pay.example.com 의 메시지 · 페이지 안 프레임", "DK6 iframe 이면 표시");
+  //  DK7 — DialogBlockedError
+  const de = new DialogBlockedError({ kind: "alert", message: "m" }, 1);
+  ok(de instanceof Error && de.name === "DialogBlockedError" && de.dialog.message === "m" && de.more === 1 && de.message === dialogBlockedMessage({ kind: "alert", message: "m" }, 1),
+    "DK7 Error 이고 대화상자 · 줄 선 수를 싣는다");
+  ok(dialogOpenedNote("누르자", { kind: "confirm", message: "m" }).startsWith("누르자 페이지가 확인 창(confirm)"), "DK7 도중에 떴을 때의 안내");
+}
+
+// ── DH. 페이지 대화상자 배선(browser-host) — 페이지를 건드리는 명령은 떠 있으면 곧바로 거절 · 찍기·이동·답하기만 통과 ──────────
+{
+  const HOST2 = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  const sf2 = ts.createSourceFile("browser-host.ts", HOST2, ts.ScriptTarget.Latest, true);
+  //  withTab(…) 호출마다 dialogOk(6번째 인자)를 읽는다 — 어떤 명령이 대화상자 위에서도 도는지.
+  const calls = [];
+  const walk = (n, fn) => {
+    if (ts.isFunctionDeclaration(n) && n.name) fn = n.name.text;
+    if (ts.isCaseClause(n) && ts.isStringLiteral(n.expression)) fn = "case:" + n.expression.text;
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "withTab") {
+      const a = n.arguments;
+      calls.push(`${fn}:${a.length >= 6 ? a[5].getText(sf2) : "false"}`);
+    }
+    ts.forEachChild(n, (c) => walk(c, fn));
+  };
+  walk(sf2, null);
+  eq(calls.sort(), [
+    "case:eval:false", "case:fill:false", "case:read:false", "case:screenshot:true", "case:text:false", "case:upload:false",
+    "opAct:false", "opDialog:true", "opNavigate:true",
+  ], "DH1 대화상자 위에서 도는 명령은 찍기 · 이동(먼저 닫는다) · 답하기뿐이다");
+  ok(/if \(!dialogOk\) blockIfDialog\(t\);/.test(HOST2), "DH2 withTab 이 dialogOk 가 아니면 곧바로 거절한다");
+  ok(/case 'dialog': return opDialog\(S, a\);/.test(HOST2), "DH3 dialog 명령이 이어져 있다");
+  const exec = HOST2.slice(HOST2.indexOf("async function exec("), HOST2.indexOf("async function opTabs("));
+  ok(/blockIfDialog\(t\);/.test(exec) && /dialogOpened\(t\)/.test(exec) && /watch\.off\(\)/.test(exec), "DH4 exec 는 떠 있으면 안 보내고, 도중에 뜨면 기다리지 않는다(듣기를 끊는다)");
+  const nav = HOST2.slice(HOST2.indexOf("async function opNavigate("), HOST2.indexOf("async function opShot("));
+  ok(nav.indexOf("dismissDialogs(t)") > 0 && nav.indexOf("dismissDialogs(t)") < nav.indexOf("loadAndWait("), "DH5 이동은 떠 있던 대화상자를 먼저 닫는다");
+  ok(/if \(t\.dialogs\.length\) return false;/.test(HOST2.slice(HOST2.indexOf("async function ping("))), "DH6 빈 왕복은 대화상자가 떠 있으면 기다리지 않는다");
 }
 
 console.log(`\n${pass} 통과`);

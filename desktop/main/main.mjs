@@ -28,7 +28,7 @@ import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway } from 
 import { detectHarnesses, HARNESS_LABEL } from "./harness-detect.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, nodeStateOf, webUiUrl, webOrigin, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
-import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper } from "./browser-surface.mjs";
+import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
@@ -1345,6 +1345,23 @@ async function reloadInstalledExtensions(sess) {
   return alive;
 }
 
+// 웹 칸 페이지 대화상자(#5883 · browser-surface createDialogBroker) — 게스트의 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신
+//  그 게스트를 품은 웹 UI 화면으로 넘긴다. 화면이 «받는다» 고 알린 적이 없으면(구 웹 UI · 아직 안 뜬 화면) 원래 시스템 창 그대로다.
+//  화면이 다시 실리면(새로고침 · 새 판) 그 화면이 다시 알릴 때까지 받지 않은 것으로 친다 — 구 웹 UI 가 실렸으면 받을 사람이 없다.
+const dialogHosts = new WeakSet();
+const dialogHostsWatched = new WeakSet();
+const dialogBroker = createDialogBroker({
+  routeOf: (guest) => {
+    const host = guest.hostWebContents;
+    return host && !host.isDestroyed() && dialogHosts.has(host) ? host : null;
+  },
+  deliver: (host, payload) => {
+    if (!host || host.isDestroyed()) return false;
+    host.send(IPC_WEB.BROWSER_DIALOG, payload);
+    return true;
+  },
+});
+
 // 웹이 새 창을 열려 할 때(`window.open`·`target=_blank`)와 최상위 이동 — **두 규칙이 산다**:
 //  · 웹 UI(우리 페이지·자식 창): web-shell.openTargetFor — 같은 출처는 앱 안의 새 창으로(토큰이 같은 localStorage 라
 //    그대로 로그인 상태), 바깥은 시스템 브라우저로, 그 외(javascript: 등)는 열지 않는다. 자식 창에도 같은 preload·격리를 준다.
@@ -1366,6 +1383,13 @@ app.on("web-contents-created", (_e, wc) => {
   //  그걸 서피스에도 걸면 남의 사이트를 보려고 만든 화면이 첫 이동에서 통째로 시스템 브라우저로 튄다 — 기능이 죽는다.
   //  판정은 isSurfaceContents — 게스트는 `getType() === "webview"`, 팝업 창은 서피스 세션으로 갈린다.
   if (isSurfaceContents(wc)) {
+    // 페이지 대화상자(#5883) — 웹 칸 게스트만(팝업 창은 제 창에 시스템 창이 붙어 앱 창을 막지 않는다). 받을 화면이 없으면 원래 듣개로 넘긴다.
+    //  거두기(이동·닫기) · 페이지 프로세스 죽음 · 게스트 닫힘이면 기다리던 것을 거두고 화면에 알린다(콜백은 안 부른다).
+    if (wc.getType() === "webview" && installDialogInterceptor(wc, (info, cb) => dialogBroker.open(wc, info, cb).routed === "host")) {
+      wc.on(SURFACE_DIALOG_CANCEL_EVENT, () => { dialogBroker.cancel(wc, "cancelled"); });
+      wc.on("render-process-gone", () => { dialogBroker.cancel(wc, "gone"); });
+      wc.once("destroyed", () => { dialogBroker.cancel(wc, "gone"); });
+    }
     wc.setWindowOpenHandler(({ url, disposition, features }) => {
       // 스크립트가 창 기능을 주고 연 팝업은 앱 안의 작은 창으로 — opener 가 살아 팝업 로그인(구글·애플·MS)이 결과를 돌려받는다.
       //  그 밖(target=_blank 링크 · Shift+클릭 · 기능 없는 window.open)은 시스템 브라우저로. 판정 표는 surfaceWindowOpenTarget.
@@ -1973,6 +1997,21 @@ ipcMain.handle(IPC_WEB.BROWSER_KEEP_FOCUS, async (e, arg) => {
   const r = focusKeepRequest({ trusted: fromGateway(e), sender: e.sender, id: arg && arg.id, fromId: (n) => webContents.fromId(n) });
   if (!r.target) return { ok: false, error: r.error };
   return keepGuestFocus(r.target);
+});
+// 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
+ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const host = e.sender;
+  dialogHosts.add(host);
+  if (!dialogHostsWatched.has(host)) {
+    dialogHostsWatched.add(host);
+    host.on("did-navigate", () => { dialogHosts.delete(host); });   // 다시 실린 화면은 다시 알릴 때까지 받지 않는다(해시 이동은 did-navigate-in-page 라 그대로)
+  }
+  return { ok: true };
+});
+ipcMain.handle(IPC_WEB.BROWSER_DIALOG_ANSWER, (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  return dialogBroker.answer(e.sender, arg);
 });
 ipcMain.handle(IPC_WEB.LOGOUT, async (e) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };

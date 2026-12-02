@@ -19,7 +19,8 @@ import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
 import { normWebUrl } from './web-url.js';
-import { type BTab, answerHandoff, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
+import { type BTab, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';
+import { dialogHeadText } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
 import { tasksPart } from './panes-tasks.js';
@@ -984,22 +985,29 @@ function liveWebPart(ctx: PartCtx): Part {
     if (!docked || getTab(key) !== docked) adopt();
     return docked!;
   };
+  /** 대화상자에 멈춘 페이지는 다른 주소로 못 간다(실측 #5883: 이동이 멈춘 채 남는다) — 떠 있던 것을 취소로 닫고 간다(브라우저 주소줄과 같다). */
+  const thenGo = (t: BTab, fn: () => void): void => {
+    if (!t.dialogs.length) { fn(); return; }
+    void dismissDialogs(t).finally(() => { try { fn(); } catch { /* 탭이 바뀌는 중 */ } });
+  };
   const go = (raw?: string): void => {
     const u = normWebUrl(raw ?? input.value);
     if (!u) return;
     if (!EMBEDDED) rememberUrl(key, u);
     const t = tab();
     t.url = u;
-    if (t.isReady) { try { t.view.loadURL(u).catch(() => { /* 실패는 did-fail-load 가 적는다 */ }); } catch { t.view.setAttribute('src', u); } }
-    else t.view.setAttribute('src', u);
+    thenGo(t, () => {
+      if (t.isReady) { try { t.view.loadURL(u).catch(() => { /* 실패는 did-fail-load 가 적는다 */ }); } catch { t.view.setAttribute('src', u); } }
+      else t.view.setAttribute('src', u);
+    });
     sync();
   };
   input.onkeydown = (e: KeyboardEvent) => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); go(); } };
-  const reload = (): void => { const t = tab(); try { if (t.isReady) t.view.reload(); else if (t.url) t.view.setAttribute('src', t.url); } catch { /* 아직 안 붙었다 */ } };
+  const reload = (): void => { const t = tab(); thenGo(t, () => { try { if (t.isReady) t.view.reload(); else if (t.url) t.view.setAttribute('src', t.url); } catch { /* 아직 안 붙었다 */ } }); };
   const backBtn = el('button', { class: 'pn-web-btn ic back', type: 'button', 'aria-label': '뒤로', title: '앞 화면으로 돌아갑니다.',
-    onclick: () => { const t = tab(); try { if (t.view.canGoBack()) t.view.goBack(); } catch { /* noop */ } } }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
+    onclick: () => { const t = tab(); thenGo(t, () => { try { if (t.view.canGoBack()) t.view.goBack(); } catch { /* noop */ } }); } }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
   const fwdBtn = el('button', { class: 'pn-web-btn ic', type: 'button', 'aria-label': '앞으로', title: '뒤로 오기 전 화면으로 갑니다.',
-    onclick: () => { const t = tab(); try { if (t.view.canGoForward()) t.view.goForward(); } catch { /* noop */ } } }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
+    onclick: () => { const t = tab(); thenGo(t, () => { try { if (t.view.canGoForward()) t.view.goForward(); } catch { /* noop */ } }); } }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
   const openTab = el('a', { class: 'pn-web-btn ic', target: '_blank', rel: 'noopener', title: '지금 주소를 새 탭(시스템 브라우저)에서 엽니다.', 'aria-label': '새 탭에서 열기', href: '#' }, pnIcon('ext', 'pn-i sm')) as HTMLAnchorElement;
   openTab.onclick = (e: Event) => { const u = tab().url; if (!u) { e.preventDefault(); return; } openTab.href = u; };
   // AI 표시 — 이 탭을 AI 가 쓰고 있으면(최근 1분) 뜬다. 누르면 이 탭의 AI 조작을 멈추고, 다시 누르면 푼다.
@@ -1012,6 +1020,38 @@ function liveWebPart(ctx: PartCtx): Part {
     el('span', { class: 'pn-web-ho-acts' },
       el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
       el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));
+  // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
+  //  떠 있는 동안 페이지는 멈춰 있다 — 판이 탭 전체를 덮어 페이지를 누르지 못하게 한다(시스템 창과 같은 뜻). AI 도 browser_dialog 로 같은 창에 답한다.
+  const dlgHead = el('p', { class: 'pn-web-dlg-h' });
+  const dlgMsg = el('p', { class: 'pn-web-dlg-m' });
+  const dlgIn = el('input', { class: 'pn-web-dlg-in', type: 'text', 'aria-label': '페이지가 묻는 값' }) as HTMLInputElement;
+  const dlgNo = el('button', { class: 'pn-web-btn', type: 'button', text: '취소' }) as HTMLButtonElement;
+  const dlgOk = el('button', { class: 'pn-web-btn pri', type: 'button', text: '확인' }) as HTMLButtonElement;
+  const dlgCard = el('div', { class: 'pn-web-dlg-card', role: 'alertdialog', 'aria-modal': 'true' },
+    dlgHead, dlgMsg, dlgIn, el('div', { class: 'pn-web-dlg-acts' }, dlgNo, dlgOk));
+  const dlg = el('div', { class: 'pn-web-dlg', hidden: true }, dlgCard);
+  let dlgShown = '';   // 지금 그린 대화상자 id — 같은 것을 다시 그리며 사람이 고치던 입력칸을 덮지 않게
+  let dlgFocus = false;   // 대화상자가 그 탭의 초점을 가져왔다 — 답한 뒤 탭에 돌려준다(사람이 치던 페이지로)
+  const dlgAnswer = (accept: boolean): void => {
+    const t = getTab(key);
+    const d = t?.dialogs[0];
+    if (!t || !d) return;
+    dlgOk.disabled = true; dlgNo.disabled = true;
+    void answerDialog(t, accept, d.kind === 'prompt' && accept ? dlgIn.value : undefined)
+      .catch(() => { toast('이미 닫힌 창이에요 — AI 가 먼저 답했거나 페이지가 바뀌었어요.'); })
+      .finally(() => {
+        dlgOk.disabled = false; dlgNo.disabled = false;
+        sync();
+        if (dlgFocus && dlg.hidden) { dlgFocus = false; try { t.view.focus(); } catch { /* 탭이 닫혔다 */ } }
+      });
+  };
+  dlgOk.onclick = () => dlgAnswer(true);
+  dlgNo.onclick = () => dlgAnswer(false);
+  dlgCard.onkeydown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); dlgAnswer(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); dlgAnswer(getTab(key)?.dialogs[0]?.kind === 'alert'); }
+  };
   const empty = el('div', { class: 'pn-web-empty' },
     el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
     el('p', { class: 'pn-web-empty-p', text: '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
@@ -1055,6 +1095,18 @@ function liveWebPart(ctx: PartCtx): Part {
     handoffBar.hidden = !t.handoff;
     hoText.textContent = t.handoff ? t.handoff.message : '';
     empty.hidden = !!t.url;
+    const d = t.dialogs[0];
+    dlg.hidden = !d;
+    if (!d) { dlgShown = ''; return; }
+    if (dlgShown === d.id) return;
+    dlgShown = d.id;
+    dlgHead.textContent = dialogHeadText(d);
+    dlgMsg.textContent = d.message || '(페이지가 글 없이 띄운 창입니다)';
+    dlgIn.hidden = d.kind !== 'prompt';
+    dlgIn.value = d.kind === 'prompt' ? d.defaultText : '';
+    dlgNo.hidden = d.kind === 'alert';
+    //  사람이 그 페이지에서 일하던 중이면(초점이 그 탭) 대화상자로 초점을 옮긴다 — 아니면 사람이 다른 데서 치던 글을 뺏지 않는다(#5577).
+    if (document.activeElement === t.view) { dlgFocus = true; (d.kind === 'prompt' ? dlgIn : dlgOk).focus(); }
   }
   /** 이 칸이 보여 줄 탭을 지금 세션의 것으로 — 자리를 다시 쥐고, 배율 알약·빈 안내를 그 탭의 겹침 판으로 옮긴다. */
   function adopt(): void {
@@ -1067,7 +1119,7 @@ function liveWebPart(ctx: PartCtx): Part {
       release = dockTab(key, stage, () => curZ);
       docked = t;
       //  알약·안내는 webview 위에 떠야 한다 — 칸 안 요소는 층의 webview 를 이길 수 없어(쌓임 맥락이 다르다) 겹침 판에 싣는다.
-      t.overlay.append(zoom.el, empty);
+      t.overlay.append(zoom.el, empty, dlg);
       zoom.apply();
     } finally { adopting = false; }
     sync();
@@ -1108,6 +1160,7 @@ function liveWebPart(ctx: PartCtx): Part {
       zoom.destroy();
       zoom.el.remove();
       empty.remove();
+      dlg.remove();
       evtHost.removeEventListener(WEB_OPEN_EVT, onOpen);
       document.removeEventListener('pointerdown', mark, true);
       document.removeEventListener('focusin', mark, true);

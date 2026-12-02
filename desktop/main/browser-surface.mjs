@@ -370,3 +370,160 @@ export function focusKeepRequest({ trusted, sender, id, fromId } = {}) {
   if (!focusKeepTargetOk({ sender, target })) return { error: "이 화면의 웹 칸 탭이 아닙니다." };
   return { target };
 }
+
+// ── 페이지 대화상자(#5883) — alert · confirm · prompt 를 «앱 창 전체를 막는 시스템 창» 대신 웹 칸으로 넘긴다 ─────────────
+//  왜: 웹 칸 페이지가 alert() 을 부르면 Electron 은 그걸 **앱 창에 붙은 시스템 창(맥 시트)** 으로 띄운다. 그동안
+//   ① 그 페이지는 멈춰 있어 AI 의 읽기·누르기·자바스크립트가 하나도 안 돌아오고(시간 초과만 거듭된다),
+//   ② 시트가 라이블리 창 전체를 덮어 사람은 다른 세션도 못 만지며,
+//   ③ AI 는 그 창을 볼 수도 누를 수도 없다 — 사람이 직접 [OK] 를 누를 때까지 멈춘다(상민님 2026-12-02 홈택스 «작성일자는 현재일까지…»).
+//  어떻게: Electron 43 은 대화상자를 C++ 가 아니라 JS 에서 띄운다 — `WebContents::RunJavaScriptDialog` 가 사적 사건 `-run-dialog`
+//   (info = { frame, dialogType, messageText, defaultPromptText }, callback(success, userInput)) 을 내고, Electron 자신의 듣개
+//   (v43.3.0 lib/browser/api/web-contents.ts `_init`)가 dialog.showMessageBox 로 시스템 창을 띄운다. 그 듣개를 **웹 칸 게스트에서만**
+//   우리 것으로 갈아 끼운다 — 페이지 코드는 손대지 않으므로 모든 프레임(다른 출처 iframe 포함)·페이지가 미리 잡아 둔 alert 참조까지
+//   그대로 잡히고, 페이지 쪽에서 보이는 흔적(함수 바꿔치기)이 없다. 렌더러는 진짜 대화상자를 기다리는 그대로 멈춰 있다(의미 그대로).
+//  누가 답하나: 웹 UI(browser-tabs)가 받아 그 탭 위에 대화상자를 그리고(사람이 누른다), AI 의 browser_dialog 도 같은 답 통로로 답한다.
+//   먼저 답한 쪽이 이긴다. 웹 UI 가 받겠다고 한 적이 없으면(구 웹 UI · 아직 안 뜬 화면) Electron 의 원래 듣개로 넘긴다 — 종전 시스템 창 그대로.
+//  prompt: Electron 43 렌더러는 페이지가 prompt() 를 부르는 순간 «prompt() is not supported.» 를 던져 여기까지 오지 않는다(실측 43.3.0 —
+//   게스트·꼭대기 모두). 그래도 종류는 받아 둔다(Electron 이 언젠가 넘기면 기본값으로 답한다 — 콜백이 영영 안 불리는 것보다 낫다).
+//  ⚠ 사적 사건이다: 이름(`-run-dialog`)이 바뀌거나 듣개가 없어지면(Electron 업그레이드) 갈아 끼우지 않고 종전대로 둔다(installDialogInterceptor).
+//   Electron 을 올릴 땐 desktop/main/browser-surface.test.mjs 의 DL 행과 실기기 하네스로 다시 잰다.
+
+/** Electron 이 대화상자를 띄울 때 내는 사적 사건 — v43.3.0 shell/browser/api/electron_api_web_contents.cc RunJavaScriptDialog. */
+export const SURFACE_DIALOG_EVENT = "-run-dialog";
+/** Chromium 이 열린 대화상자를 거둘 때(이동·닫기) 내는 사적 사건 — 같은 파일 CancelDialogs. 이때 콜백은 부르지 않는다(Electron 도 안 부른다). */
+export const SURFACE_DIALOG_CANCEL_EVENT = "-cancel-dialogs";
+/** 대화상자 종류 — Electron 이 주는 dialogType 그대로. */
+export const SURFACE_DIALOG_KINDS = Object.freeze(["alert", "confirm", "prompt"]);
+/** 웹 UI 로 넘기는 글의 상한 — 페이지가 정하는 값이라 자른다(화면·AI 결과가 한 줄 대화상자에 수 MB 를 싣지 않게). */
+export const SURFACE_DIALOG_MESSAGE_MAX = 4_000;
+export const SURFACE_DIALOG_DEFAULT_MAX = 2_000;
+export const SURFACE_DIALOG_URL_MAX = 2_000;
+/** prompt 에 돌려줄 글의 상한(AI 의 browser_dialog text 상한과 같다). */
+export const SURFACE_DIALOG_ANSWER_MAX = 20_000;
+
+/**
+ * `-run-dialog` 의 info → 웹 UI 에 넘길 모양. 모르는 종류면 null(우리가 받지 않고 Electron 에 넘긴다).
+ *  출처·주소는 **메인이 본 프레임 값**이다 — 페이지가 고칠 수 없다. 다른 출처 iframe 이 띄운 창이면 그 iframe 의 출처가 온다
+ *  (사람이 «누가 묻는가» 를 보게 — 크롬의 «○○ 의 메시지» 와 같은 이유). main_frame = 꼭대기 프레임이 띄웠나.
+ */
+export function surfaceDialogInfo(info) {
+  const kind = info && SURFACE_DIALOG_KINDS.includes(info.dialogType) ? info.dialogType : null;
+  if (!kind) return null;
+  let origin = "";
+  let url = "";
+  let mainFrame = true;
+  try {
+    const f = info.frame;
+    if (f) {
+      origin = String(f.origin || "");
+      url = String(f.url || "");
+      mainFrame = !f.parent;
+    }
+  } catch { /* 프레임이 막 사라졌다 — 출처 없이 넘긴다(화면은 «이 페이지» 로 적는다) */ }
+  return {
+    kind,
+    message: String(info.messageText ?? "").slice(0, SURFACE_DIALOG_MESSAGE_MAX),
+    default_text: kind === "prompt" ? String(info.defaultPromptText ?? "").slice(0, SURFACE_DIALOG_DEFAULT_MAX) : "",
+    origin: origin === "null" ? "" : origin.slice(0, SURFACE_DIALOG_URL_MAX),
+    url: url.slice(0, SURFACE_DIALOG_URL_MAX),
+    main_frame: mainFrame,
+  };
+}
+
+/**
+ * 답 → Electron 콜백 인자 [success, userInput]. 페이지가 받는 값은 Chromium 이 이걸로 정한다 —
+ *  alert: 무엇이든 닫힌다(돌려주는 값 없음) · confirm: success 가 곧 true/false · prompt: success 면 글, 아니면 null.
+ *  prompt 를 확인하면서 글을 안 주면 페이지가 준 기본값이다(사람이 칸을 안 건드리고 [확인] 을 누른 것과 같다).
+ */
+export function surfaceDialogCallbackArgs(kind, answer, defaultText = "") {
+  const accept = !!(answer && answer.accept);
+  if (kind === "alert") return [true, ""];
+  if (kind === "prompt") {
+    if (!accept) return [false, ""];
+    const t = answer && typeof answer.text === "string" ? answer.text : String(defaultText ?? "");
+    return [true, t.slice(0, SURFACE_DIALOG_ANSWER_MAX)];
+  }
+  return [accept, ""];
+}
+
+/**
+ * 웹 칸 게스트의 `-run-dialog` 듣개를 갈아 끼운다. onDialog(info, callback) 가 true 를 돌려주면 우리가 맡은 것이고,
+ *  아니면(받을 화면이 없다 · 모르는 종류) Electron 의 **원래 듣개**에 그대로 넘긴다 — 종전 시스템 창.
+ *  원래 듣개가 하나도 없으면(Electron 내부가 바뀌었다) 아무것도 안 하고 false — 갈아 끼울 대상을 모른 채 덮으면
+ *  대화상자가 영영 안 닫히는(콜백이 안 불리는) 페이지가 생긴다.
+ * @returns {boolean} 갈아 끼웠나
+ */
+export function installDialogInterceptor(wc, onDialog) {
+  let originals = [];
+  try { originals = wc.listeners(SURFACE_DIALOG_EVENT); } catch { return false; }
+  if (!Array.isArray(originals) || !originals.length || typeof onDialog !== "function") return false;
+  wc.removeAllListeners(SURFACE_DIALOG_EVENT);
+  const fallback = (info, callback) => {
+    for (const fn of originals) { try { fn.call(wc, info, callback); } catch { /* Electron 듣개의 오류가 다른 듣개를 막지 않게 */ } }
+  };
+  wc.on(SURFACE_DIALOG_EVENT, (info, callback) => {
+    let mine = false;
+    try { mine = onDialog(info, callback) === true; } catch { mine = false; }
+    if (!mine) fallback(info, callback);
+  });
+  return true;
+}
+
+/**
+ * 대화상자 중개 — 게스트가 띄운 대화상자를 그 게스트를 품은 웹 UI 화면으로 넘기고, 답(사람 · AI)을 받아 콜백을 **한 번** 부른다.
+ *  Electron 없이 시험하려고 둘을 주입받는다:
+ *   - routeOf(guest) → 넘길 화면(webContents) 또는 null(받겠다고 한 화면이 없다 → 원래 시스템 창)
+ *   - deliver(host, payload) → 보냈나(false 면 그 화면이 이미 닫혔다 → 원래 시스템 창)
+ *  지키는 것:
+ *   · 답은 **그 대화상자를 받은 화면만** 할 수 있다(다른 창·다른 화면이 남의 id 를 주워 답하지 못한다).
+ *   · 콜백은 한 번 — 답한 뒤 · 거둔 뒤(cancel) · 게스트가 닫힌 뒤엔 다시 안 부른다(Electron 듣개도 거둔 뒤엔 안 부른다).
+ *   · 거두면(이동 · 닫기 · 페이지 프로세스 죽음) 화면에 «닫혔다» 를 알린다 — 화면이 떠 있지 않은 대화상자를 그리지 않게.
+ */
+export function createDialogBroker({ routeOf, deliver, newId } = {}) {
+  const pending = new Map();   // id → { guest, host, kind, defaultText, callback }
+  let seq = 0;
+  const makeId = typeof newId === "function" ? newId : () => `d${Date.now().toString(36)}${(++seq).toString(36)}`;
+  const guestGone = (g) => { try { return typeof g.isDestroyed === "function" && g.isDestroyed(); } catch { return true; } };
+  const guestId = (g) => { try { return Number(g.id) || 0; } catch { return 0; } };
+  return {
+    /** @returns {{routed: "host", id: string} | {routed: "fallback"}} */
+    open(guest, rawInfo, callback) {
+      const info = surfaceDialogInfo(rawInfo);
+      if (!info || typeof callback !== "function") return { routed: "fallback" };
+      let host = null;
+      try { host = routeOf(guest) || null; } catch { host = null; }
+      if (!host) return { routed: "fallback" };
+      const id = String(makeId());
+      pending.set(id, { guest, host, kind: info.kind, defaultText: info.default_text, callback });
+      let sent = false;
+      try { sent = deliver(host, { type: "open", id, guest: guestId(guest), ...info }) === true; } catch { sent = false; }
+      if (!sent) { pending.delete(id); return { routed: "fallback" }; }
+      return { routed: "host", id };
+    },
+    /** 화면(sender)이 보낸 답. @returns {{ok: true, kind: string} | {ok: false, error: string}} */
+    answer(sender, arg) {
+      const id = String((arg && arg.id) || "");
+      const p = pending.get(id);
+      if (!p) return { ok: false, error: "이미 닫힌 대화상자입니다." };
+      if (!sender || sender !== p.host) return { ok: false, error: "이 화면의 대화상자가 아닙니다." };
+      pending.delete(id);
+      if (guestGone(p.guest)) return { ok: false, error: "그 탭이 이미 닫혔습니다." };
+      const [success, input] = surfaceDialogCallbackArgs(p.kind, arg, p.defaultText);
+      try { p.callback(success, input); } catch { /* 콜백이 이미 무효(페이지가 막 바뀌었다) — 다시 부르지 않는다 */ }
+      return { ok: true, kind: p.kind };
+    },
+    /** 그 게스트의 대화상자를 거둔다(콜백은 안 부른다). @returns {number} 거둔 수 */
+    cancel(guest, reason = "cancelled") {
+      let n = 0;
+      for (const [id, p] of [...pending]) {
+        if (p.guest !== guest) continue;
+        pending.delete(id);
+        n++;
+        try { deliver(p.host, { type: "close", id, guest: guestId(guest), reason: String(reason) }); } catch { /* 화면도 닫혔다 */ }
+      }
+      return n;
+    },
+    /** 기다리는 대화상자 수(시험 · 진단). */
+    size() { return pending.size; },
+  };
+}

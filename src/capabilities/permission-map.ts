@@ -114,7 +114,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 브라우저 도구 — 웹 터미널 세션은 등록부 밖이다(terminal/routes)
   session: [
     "browser_status", "browser_tabs", "browser_navigate", "browser_screenshot", "browser_act", "browser_read", "browser_fill", "browser_upload",
-    "browser_text", "browser_eval", "browser_console", "browser_handoff",
+    "browser_text", "browser_eval", "browser_console", "browser_dialog", "browser_handoff",
   ],
   // 작업 위탁 · 에이전트 작업 · 프리뷰 환경 · 브로커
   run: [

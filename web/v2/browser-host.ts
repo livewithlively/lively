@@ -12,11 +12,15 @@ import { currentWorkspace } from '../lib/net.js';
 import { parseSse, retryDelay, stableConnection } from './sse.js';
 import { normWebUrl } from './web-url.js';
 import {
-  type BTab, aiBusy, allTabs, blankTab, cancelHandoff, destroyTab, dockScale, ensureCapturable, ensureTab, getTab, keyOfTab, markAi,
-  onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey, tabVisible, tabsOfSession, wakeTab,
+  type BTab, AI_WARM_MS, aiBusy, allTabs, answerDialog, blankTab, cancelHandoff, destroyTab, dialogBridge, dialogOpened, dismissDialogs, dockScale,
+  ensureCapturable, ensureTab, getTab, keyOfTab, markAi, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
+  tabVisible, tabsOfSession, wakeTab,
 } from './browser-tabs.js';
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
-import { NO_TAB_MSG, PAUSED_MSG, captureFrame, loadAndWait, missingTabMsg, scrollPlan } from './browser-host-kit.js';
+import {
+  DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
+  dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, missingTabMsg, scrollPlan,
+} from './browser-host-kit.js';
 import { createFocusGuard } from './browser-focus-guard.js';
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
@@ -48,7 +52,10 @@ export function startBrowserHost(): void {
   started = true;
   hostId = 'h' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(36).padStart(2, '0')).join('').slice(0, 20);
   void connect();
-  onTabEvent((ev) => { if (ev.type === 'tabs') scheduleState(); });
+  onTabEvent((ev) => {
+    if (ev.type === 'tabs') scheduleState();
+    else if (ev.type === 'dialog') noticeDialog(ev.key);
+  });
   window.addEventListener('focus', () => scheduleState(true));
   window.addEventListener('blur', () => scheduleState());
   document.addEventListener('visibilitychange', () => scheduleState(document.visibilityState === 'visible'));
@@ -190,11 +197,14 @@ async function handle(cmd: Cmd): Promise<unknown> {
   switch (cmd.op) {
     case 'tabs': return opTabs(S, a);
     case 'navigate': return opNavigate(S, a);
-    case 'screenshot': return withTab(S, a, false, async (t) => ({ ...summary(t), ...(await shot(t, Array.isArray(a.region) ? a.region : null)) }));
+    case 'screenshot': return withTab(S, a, false, (t) => opShot(t, a), false, true);
     case 'act': return opAct(S, a);
     case 'read': return withTab(S, a, false, async (t) => ({ tab: tabNoOfKey(t.key), ...(await exec(t, callSource(pageRead, { filter: a.filter || 'interactive', query: a.query || '', ref: a.ref || '', max: a.max_nodes || 400 }))) }));
     case 'fill': return withTab(S, a, false, async (t) => {
-      const r = await exec(t, callSource(pageFill, String(a.ref || ''), a.value));
+      let r: any;
+      //  값을 넣자(input · change) 페이지가 대화상자를 띄우면 그 자리에서 돌려준다 — 값은 들어갔고 페이지는 그 창에서 멈춰 있다.
+      try { r = await exec(t, callSource(pageFill, String(a.ref || ''), a.value)); }
+      catch (e) { if (e instanceof DialogBlockedError) return { ...summary(t), ref: a.ref, note: dialogOpenedNote('값을 넣자', e.dialog) }; throw e; }
       if (!r?.ok) throw new Error(r?.error || '값을 넣지 못했습니다');
       return { ...summary(t), ref: a.ref, value: r.value };
     });
@@ -203,6 +213,7 @@ async function handle(cmd: Cmd): Promise<unknown> {
     case 'eval': return withTab(S, a, false, (t) => opEval(t, String(a.code || '')));
     case 'console': return opConsole(S, a);
     case 'handoff': return opHandoff(S, a);
+    case 'dialog': return opDialog(S, a);
     default: throw new Error('모르는 명령입니다: ' + cmd.op + ' — 데스크톱 앱 화면을 새로고침해 최신으로 맞추세요.');
   }
 }
@@ -235,10 +246,16 @@ function pickTab(S: string, tabArg: unknown, create: boolean, makeNumbered = fal
   return t;
 }
 
-/** 탭을 골라 AI 표시를 켠 채 일을 시킨다. 사람이 [AI 멈춤]을 눌러 둔 탭이면 거절한다. */
-async function withTab<T>(S: string, a: Record<string, any>, create: boolean, fn: (t: BTab) => Promise<T>, makeNumbered = false): Promise<T> {
+/**
+ * 탭을 골라 AI 표시를 켠 채 일을 시킨다. 사람이 [AI 멈춤]을 눌러 둔 탭이면 거절한다.
+ *  페이지가 대화상자를 띄워 멈춰 있으면(#5883) 페이지를 건드리는 명령은 **곧바로** 거절한다 — 무엇이 떠 있고 어떻게 답하는지와 함께.
+ *  종전엔 멈춘 페이지에 자바스크립트를 보내 20~30초 시간 초과를 되풀이했고, 대화상자가 닫히는 순간 쌓인 명령이 한꺼번에 돌았다.
+ *  dialogOk = 대화상자가 떠 있어도 할 수 있는 명령(찍기 · 답하기 — 페이지 자바스크립트를 안 부른다).
+ */
+async function withTab<T>(S: string, a: Record<string, any>, create: boolean, fn: (t: BTab) => Promise<T>, makeNumbered = false, dialogOk = false): Promise<T> {
   const t = pickTab(S, a.tab, create, makeNumbered);
   if (t.paused) throw new Error(PAUSED_MSG);
+  if (!dialogOk) blockIfDialog(t);
   markAi(t);
   revealOnce(t);
   aiBusy(t, 1);
@@ -294,7 +311,19 @@ function summary(t: BTab): Record<string, unknown> {
     tab: tabNoOfKey(t.key), url: t.url, title: t.title, loading: t.loading,
     visible_to_human: tabVisible(t),
     ...(t.lastError ? { error: t.lastError } : {}),
+    ...dialogFields(t),
   };
+}
+
+/** 결과에 싣는 대화상자 칸 — 떠 있으면 맨 앞 것과(AI 가 다음에 답할 것) 줄 선 수. */
+function dialogFields(t: BTab): Record<string, unknown> {
+  if (!t.dialogs.length) return {};
+  return { dialog: describeDialog(t.dialogs[0]), ...(t.dialogs.length > 1 ? { dialogs_pending: t.dialogs.length } : {}) };
+}
+
+/** 대화상자가 떠 있으면 그 내용으로 곧바로 거절한다(페이지가 멈춰 있어 자바스크립트도 입력도 안 돌아온다). */
+function blockIfDialog(t: BTab): void {
+  if (t.dialogs.length) throw new DialogBlockedError(t.dialogs[0], t.dialogs.length - 1);
 }
 
 function within<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
@@ -321,6 +350,7 @@ async function nap(t: BTab, ms: number): Promise<void> {
 
 /** 게스트와의 빈 왕복 한 번 — 2초 안에 끝나면 true. 페이지가 바쁜 고리에 빠지면 executeJavaScript 가 끝나지 않으므로 한도를 둔다. */
 async function ping(t: BTab): Promise<boolean> {
+  if (t.dialogs.length) return false;   // 대화상자에 멈춘 페이지 — 왕복이 안 돌아온다(기다리지 않는다)
   const r = await Promise.race([
     Promise.resolve().then(() => t.view.executeJavaScript('0')).then(() => 'ok', () => 'err'),
     sleep(2_000).then(() => 'slow'),
@@ -328,8 +358,20 @@ async function ping(t: BTab): Promise<boolean> {
   return r === 'ok';
 }
 
+/**
+ * 페이지에서 자바스크립트 한 번 — 한도 안에서. 대화상자가 떠 있으면 보내지 않고, 도중에 뜨면 기다리지 않고 DialogBlockedError 로 끝낸다
+ *  (그 실행은 대화상자가 닫힌 뒤 마저 돈다 — 결과는 버린다). 구 앱(대화상자를 못 넘겨받는다)에서 답이 없으면 시스템 창일 수 있다고 덧붙인다.
+ */
 async function exec(t: BTab, src: string, ms = 20_000): Promise<any> {
-  return within(t.view.executeJavaScript(src, false), ms, `페이지가 ${Math.round(ms / 1000)}초 안에 답하지 않았습니다`);
+  blockIfDialog(t);
+  const watch = dialogOpened(t);
+  const stuck = `페이지가 ${Math.round(ms / 1000)}초 안에 답하지 않았습니다` + (dialogBridge() ? '' : DIALOG_STUCK_HINT);
+  try {
+    return await Promise.race([
+      within(t.view.executeJavaScript(src, false), ms, stuck),
+      watch.promise.then((d) => { throw new DialogBlockedError(d, Math.max(0, t.dialogs.length - 1)); }),
+    ]);
+  } finally { watch.off(); }
 }
 
 async function opTabs(S: string, a: Record<string, any>): Promise<unknown> {
@@ -357,6 +399,8 @@ async function opTabs(S: string, a: Record<string, any>): Promise<unknown> {
     if (!key || (!getTab(key) && !storedUrls()[key])) throw new Error('닫을 탭이 없습니다 — browser_tabs 로 탭 번호를 확인하세요.');
     const t = getTab(key);
     if (t?.paused) throw new Error(PAUSED_MSG);
+    //  떠 있던 대화상자는 취소로 닫고 닫는다(없애는 탭은 게스트가 닫히며 데스크톱이 거둔다 — 그래도 페이지에 «취소» 를 먼저 준다).
+    if (t && t.dialogs.length && !t.anchor) await dismissDialogs(t);
     let note = '';
     if (t && t.anchor) {
       //  사람의 칸이 쥔 탭 — 없애면 칸에 빈 자리만 남고, 같은 번호로 다시 연 탭이 칸에 안 붙어 사람에게 안 보인다(#4993 격리 리뷰).
@@ -383,7 +427,7 @@ function listTabs(S: string): Record<string, unknown> {
   const dormant = Object.keys(stored).filter((k) => stored[k] && sessionOfKey(k) === S && !keys.has(k));
   const cur = current.get(S) || '';
   const rows = [
-    ...live.map((t) => ({ tab: tabNoOfKey(t.key), url: t.url, title: t.title, current: t.key === cur, open: true, visible_to_human: tabVisible(t), loading: t.loading, ...(t.paused ? { paused: true } : {}), ...(t.asleep ? { asleep: true } : {}) })),
+    ...live.map((t) => ({ tab: tabNoOfKey(t.key), url: t.url, title: t.title, current: t.key === cur, open: true, visible_to_human: tabVisible(t), loading: t.loading, ...(t.paused ? { paused: true } : {}), ...(t.asleep ? { asleep: true } : {}), ...dialogFields(t) })),
     ...dormant.map((k) => ({ tab: tabNoOfKey(k), url: stored[k], title: '', current: k === cur, open: false, visible_to_human: false, loading: false })),
   ].sort((x, y) => Number(x.tab) - Number(y.tab));
   return {
@@ -396,6 +440,10 @@ function listTabs(S: string): Record<string, unknown> {
 async function opNavigate(S: string, a: Record<string, any>): Promise<unknown> {
   return withTab(S, a, true, async (t) => {
     const ms = Math.max(1_000, Math.min(120_000, Number(a.timeout_ms) || 30_000));
+    //  대화상자에 멈춘 페이지는 다른 주소로 못 간다 — 떠 있던 것을 취소로 닫고 간다(브라우저도 이동하면 그 창을 거둔다). 무엇을 닫았는지 알린다.
+    const closed = t.dialogs.length ? await dismissDialogs(t) : [];
+    const closedNote = closed.length
+      ? { closed_dialogs: closed.map((d) => describeDialog(d)), note: `떠 있던 대화상자 ${closed.length}개를 취소로 닫고 이동했습니다.` } : {};
     if (a.url) {
       const u = normWebUrl(String(a.url));
       if (!/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
@@ -409,8 +457,18 @@ async function opNavigate(S: string, a: Record<string, any>): Promise<unknown> {
     } else if (a.action === 'reload') {
       await loadAndWait(t.view, () => t.view.reload(), ms);
     }
-    return summary(t);
-  }, true);   // 이동만 그 번호의 탭이 없으면 만든다(pickTab makeNumbered)
+    return { ...summary(t), ...closedNote };
+  }, true, true);   // 이동만 그 번호의 탭이 없으면 만든다(pickTab makeNumbered) · 대화상자가 떠 있어도 된다(위에서 닫고 간다)
+}
+
+/** 찍기 — 대화상자가 떠 있어도 찍는다(이미 그린 화면이 온다 — 대화상자는 페이지 밖 사람의 칸에 그려지므로 사진엔 없다. 내용은 dialog 칸). */
+async function opShot(t: BTab, a: Record<string, any>): Promise<unknown> {
+  try { return { ...summary(t), ...(await shot(t, Array.isArray(a.region) ? a.region : null)) }; }
+  catch (e) {
+    //  멈춘 페이지가 새 화면을 못 그려 찍기가 시간을 넘겼으면, «창이 안 그려진다» 보다 대화상자가 진짜 이유다.
+    if (t.dialogs.length) throw new DialogBlockedError(t.dialogs[0], t.dialogs.length - 1);
+    throw e;
+  }
 }
 
 /**
@@ -476,10 +534,15 @@ const KEY: Record<string, string> = {
 async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
   return withTab(S, a, false, async (t) => {
     const v = t.view;
+    const act = String(a.action);
+    //  페이지 대화상자(#5883) — 입력을 하나라도 보낸 뒤에 뜨면 그 동작이 띄운 것이다: 기다리지 않고 결과로 돌려준다(AI 는 browser_dialog 로 답한다).
+    //   입력을 보내기 전에 떠 있었으면 오류다(아무것도 안 눌렀다). 떠 있는 동안 보낸 입력은 페이지에 쌓였다가 닫히는 순간 한꺼번에 들어가므로
+    //   그 뒤의 입력은 하나도 보내지 않는다(input 앞에서 막는다). 기다리기(wait)는 입력이 없어도 «기다리는 동안 떴다» 를 결과로 준다.
+    let sent = act === 'wait';
+    const input = <R>(fn: () => R): R => { blockIfDialog(t); const r = fn(); sent = true; return r; };
     // ⚠ sendInputEvent 는 메인 프로세스를 거치는 비동기 호출이다 — 결과를 안 기다리면 뒤이은 캡처(다른 통로)가 입력보다 먼저
     //  처리돼 «누르기 전/끌기 도중» 화면을 찍는다(실측 2026-10-25: 끌기 직후 스크린샷이 12단계 중 9단계 화면). 하나씩 기다린다.
-    const send = (ev: Record<string, unknown>): Promise<void> => Promise.resolve(v.sendInputEvent(ev)).catch(() => { /* 탭이 바뀌는 중 */ });
-    const act = String(a.action);
+    const send = (ev: Record<string, unknown>): Promise<void> => input(() => Promise.resolve(v.sendInputEvent(ev)).catch(() => { /* 탭이 바뀌는 중 */ }));
     const s = shotScale.get(t.key) || 1;
     const out: Record<string, unknown> = { action: act };
     // 단계별 소요(ms) — 느릴 때 어디서 느린지 결과만 보고 안다(입력 · 박자 · 안정 · 적재 대기).
@@ -515,141 +578,156 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
         }
       });
     };
-    //  누르는 동작은 자리를 잡기 **전에** 사람이 쉴 때까지 기다린다 — 기다리는 동안 페이지가 굴러가면 먼저 잡은 좌표가 낡는다(#5577).
-    if (act === 'click' || act === 'double_click' || act === 'drag' || (act === 'type' && a.ref)) {
-      const waited = await focusGuard.settle(v as HTMLElement, (ms) => nap(t, ms));
-      if (waited >= 50) out.typing_wait_ms = Math.round(waited);
-    }
     let settle = 300;
-    if (act === 'click' || act === 'double_click') {
-      const p = await point(a.ref, a.x, a.y);
-      await click(p, 'left', act === 'double_click' ? 2 : 1);
-      out.x = Math.round(p.x * s); out.y = Math.round(p.y * s);
-    } else if (act === 'right_click') {
-      // ⚠ 진짜 오른쪽 버튼을 보내지 않는다 — 데스크톱 앱이 그걸 받아 **네이티브 우클릭 메뉴**를 사람의 화면(마우스 자리)에 띄우고,
-      //  맥은 그 메뉴가 닫힐 때까지 앱의 메인 프로세스가 멈춘다(desktop/main context-menu). 마우스만 옮기고 페이지에는
-      //  contextmenu 이벤트를 그 자리 요소에 직접 일으킨다 — 사이트가 만든 우클릭 메뉴는 이걸로 뜬다.
-      const p = await point(a.ref, a.x, a.y);
-      await send({ type: 'mouseMove', x: p.x, y: p.y });
-      out.menu = await exec(t, `(() => { const el = document.elementFromPoint(${p.x}, ${p.y}); if (!el) return 'none';
-        const o = { bubbles: true, cancelable: true, composed: true, clientX: ${p.x}, clientY: ${p.y}, button: 2, buttons: 2, view: window };
-        el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));
-        el.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 })); el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
-        const shown = !el.dispatchEvent(new MouseEvent('contextmenu', o));
-        return shown ? 'page-menu' : 'no-page-menu'; })()`);
-      out.x = Math.round(p.x * s); out.y = Math.round(p.y * s);
-      if (out.menu === 'no-page-menu') out.note = '이 페이지는 자체 우클릭 메뉴가 없습니다(브라우저 기본 메뉴는 열지 않습니다).';
-    } else if (act === 'hover') {
-      const p = await point(a.ref, a.x, a.y);
-      await send({ type: 'mouseMove', x: p.x, y: p.y });
-    } else if (act === 'drag') {
-      const p = await point(a.ref, a.x, a.y);
-      const q = { x: Math.round(Number(a.to_x) / s), y: Math.round(Number(a.to_y) / s) };
-      await send({ type: 'mouseMove', x: p.x, y: p.y });
-      await pressing(async () => {
-        await send({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
-        const steps = 12;
-        for (let i = 1; i <= steps; i++) {
-          await send({ type: 'mouseMove', x: Math.round(p.x + ((q.x - p.x) * i) / steps), y: Math.round(p.y + ((q.y - p.y) * i) / steps), modifiers: ['leftButtonDown'] });
-          await nap(t, 16);
-        }
-        await send({ type: 'mouseUp', x: q.x, y: q.y, button: 'left', clickCount: 1 });
-      });
-    } else if (act === 'type') {
-      if (a.ref) {
-        const p = await point(a.ref, 0, 0);
-        await click(p, 'left', 1);
-        await nap(t, 80);
-        await exec(t, callSource(pageCaretEnd, String(a.ref)));
+    let dlgMid: DialogBlockedError | null = null;   // 동작 도중 뜬 대화상자(그 뒤 입력은 안 보냈다)
+    try {
+      //  누르는 동작은 자리를 잡기 **전에** 사람이 쉴 때까지 기다린다 — 기다리는 동안 페이지가 굴러가면 먼저 잡은 좌표가 낡는다(#5577).
+      if (act === 'click' || act === 'double_click' || act === 'drag' || (act === 'type' && a.ref)) {
+        const waited = await focusGuard.settle(v as HTMLElement, (ms) => nap(t, ms));
+        if (waited >= 50) out.typing_wait_ms = Math.round(waited);
       }
-      await v.insertText(String(a.text ?? ''));
-      settle = 150;
-    } else if (act === 'key') {
-      //  한도 — 키 글은 툴 입력에서도 100자로 막지만 화면이 한 번 더 자른다(긴 글 하나가 그 세션의 명령 줄을 몇 분 붙잡지 않게).
-      const skipped: string[] = [];
-      for (const combo of String(a.keys || '').slice(0, 200).trim().split(/\s+/).filter(Boolean).slice(0, 50)) {
-        const parts = combo.split('+').filter((x, i, arr) => x !== '' || i === arr.length - 1);
-        const raw = parts.pop() || '';
-        const mods = [...new Set(parts.map((m) => MOD[m.toLowerCase()]).filter(Boolean))];
-        const k = raw.toLowerCase();
-        const cmdLike = mods.includes('meta') || mods.includes('control');
-        // 편집 단축키는 webview 의 편집 명령으로 — 맥에서는 ⌘A·⌘C 같은 키가 앱 메뉴를 거쳐야 먹는데, 합성 키는 메뉴를 안 지난다.
-        if (cmdLike && !mods.includes('alt')) {
-          if (k === 'a') { v.selectAll(); continue; }
-          //  ⌘C·⌘V·⌘X 는 **사람의 운영체제 클립보드**를 건드린다 — 붙여넣기는 사람이 복사해 둔 것(비밀번호 · 계좌번호)을 페이지에 넣고
-          //   (페이지 지시에 속은 AI 가 그걸 보내거나 다시 읽을 수 있다), 복사·잘라내기는 사람의 클립보드를 덮어쓴다(#4993 격리 리뷰).
-          //   AI 는 쓰지 않는다 — 글은 action=type, 고른 글 읽기는 browser_eval(window.getSelection()).
-          if (k === 'c' || k === 'v' || k === 'x') { skipped.push(combo); continue; }
-          if (k === 'z') { if (mods.includes('shift')) v.redo(); else v.undo(); continue; }
+      if (act === 'click' || act === 'double_click') {
+        const p = await point(a.ref, a.x, a.y);
+        await click(p, 'left', act === 'double_click' ? 2 : 1);
+        out.x = Math.round(p.x * s); out.y = Math.round(p.y * s);
+      } else if (act === 'right_click') {
+        // ⚠ 진짜 오른쪽 버튼을 보내지 않는다 — 데스크톱 앱이 그걸 받아 **네이티브 우클릭 메뉴**를 사람의 화면(마우스 자리)에 띄우고,
+        //  맥은 그 메뉴가 닫힐 때까지 앱의 메인 프로세스가 멈춘다(desktop/main context-menu). 마우스만 옮기고 페이지에는
+        //  contextmenu 이벤트를 그 자리 요소에 직접 일으킨다 — 사이트가 만든 우클릭 메뉴는 이걸로 뜬다.
+        const p = await point(a.ref, a.x, a.y);
+        await send({ type: 'mouseMove', x: p.x, y: p.y });
+        out.menu = await exec(t, `(() => { const el = document.elementFromPoint(${p.x}, ${p.y}); if (!el) return 'none';
+          const o = { bubbles: true, cancelable: true, composed: true, clientX: ${p.x}, clientY: ${p.y}, button: 2, buttons: 2, view: window };
+          el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));
+          el.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 })); el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
+          const shown = !el.dispatchEvent(new MouseEvent('contextmenu', o));
+          return shown ? 'page-menu' : 'no-page-menu'; })()`);
+        out.x = Math.round(p.x * s); out.y = Math.round(p.y * s);
+        if (out.menu === 'no-page-menu') out.note = '이 페이지는 자체 우클릭 메뉴가 없습니다(브라우저 기본 메뉴는 열지 않습니다).';
+      } else if (act === 'hover') {
+        const p = await point(a.ref, a.x, a.y);
+        await send({ type: 'mouseMove', x: p.x, y: p.y });
+      } else if (act === 'drag') {
+        const p = await point(a.ref, a.x, a.y);
+        const q = { x: Math.round(Number(a.to_x) / s), y: Math.round(Number(a.to_y) / s) };
+        await send({ type: 'mouseMove', x: p.x, y: p.y });
+        await pressing(async () => {
+          await send({ type: 'mouseDown', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+          const steps = 12;
+          for (let i = 1; i <= steps; i++) {
+            await send({ type: 'mouseMove', x: Math.round(p.x + ((q.x - p.x) * i) / steps), y: Math.round(p.y + ((q.y - p.y) * i) / steps), modifiers: ['leftButtonDown'] });
+            await nap(t, 16);
+          }
+          await send({ type: 'mouseUp', x: q.x, y: q.y, button: 'left', clickCount: 1 });
+        });
+      } else if (act === 'type') {
+        if (a.ref) {
+          const p = await point(a.ref, 0, 0);
+          await click(p, 'left', 1);
+          await nap(t, 80);
+          await exec(t, callSource(pageCaretEnd, String(a.ref)));
         }
-        const code = KEY[k] || (raw.length === 1 ? raw.toUpperCase() : raw);
-        await send({ type: 'keyDown', keyCode: code, modifiers: mods });
-        if (!cmdLike) {
-          const ch = code === 'Enter' ? '\r' : code === 'Space' ? ' ' : raw.length === 1 ? raw : '';
-          if (ch) await send({ type: 'char', keyCode: ch, modifiers: mods });
+        await input(() => v.insertText(String(a.text ?? '')));
+        settle = 150;
+      } else if (act === 'key') {
+        //  한도 — 키 글은 툴 입력에서도 100자로 막지만 화면이 한 번 더 자른다(긴 글 하나가 그 세션의 명령 줄을 몇 분 붙잡지 않게).
+        const skipped: string[] = [];
+        for (const combo of String(a.keys || '').slice(0, 200).trim().split(/\s+/).filter(Boolean).slice(0, 50)) {
+          const parts = combo.split('+').filter((x, i, arr) => x !== '' || i === arr.length - 1);
+          const raw = parts.pop() || '';
+          const mods = [...new Set(parts.map((m) => MOD[m.toLowerCase()]).filter(Boolean))];
+          const k = raw.toLowerCase();
+          const cmdLike = mods.includes('meta') || mods.includes('control');
+          // 편집 단축키는 webview 의 편집 명령으로 — 맥에서는 ⌘A·⌘C 같은 키가 앱 메뉴를 거쳐야 먹는데, 합성 키는 메뉴를 안 지난다.
+          if (cmdLike && !mods.includes('alt')) {
+            if (k === 'a') { input(() => v.selectAll()); continue; }
+            //  ⌘C·⌘V·⌘X 는 **사람의 운영체제 클립보드**를 건드린다 — 붙여넣기는 사람이 복사해 둔 것(비밀번호 · 계좌번호)을 페이지에 넣고
+            //   (페이지 지시에 속은 AI 가 그걸 보내거나 다시 읽을 수 있다), 복사·잘라내기는 사람의 클립보드를 덮어쓴다(#4993 격리 리뷰).
+            //   AI 는 쓰지 않는다 — 글은 action=type, 고른 글 읽기는 browser_eval(window.getSelection()).
+            if (k === 'c' || k === 'v' || k === 'x') { skipped.push(combo); continue; }
+            if (k === 'z') { input(() => { if (mods.includes('shift')) v.redo(); else v.undo(); }); continue; }
+          }
+          const code = KEY[k] || (raw.length === 1 ? raw.toUpperCase() : raw);
+          await send({ type: 'keyDown', keyCode: code, modifiers: mods });
+          if (!cmdLike) {
+            const ch = code === 'Enter' ? '\r' : code === 'Space' ? ' ' : raw.length === 1 ? raw : '';
+            if (ch) await send({ type: 'char', keyCode: ch, modifiers: mods });
+          }
+          await send({ type: 'keyUp', keyCode: code, modifiers: mods });
+          await nap(t, 40);
         }
-        await send({ type: 'keyUp', keyCode: code, modifiers: mods });
-        await nap(t, 40);
-      }
-      if (skipped.length) out.note = `클립보드 단축키(${skipped.join(' ')})는 누르지 않았습니다 — 사람의 클립보드를 건드립니다. 글은 action=type, 고른 글은 browser_eval 로 읽으세요.`;
-    } else if (act === 'scroll') {
-      const p = a.ref ? await point(a.ref, 0, 0)
-        : (a.x !== undefined && a.y !== undefined ? { x: Math.round(Number(a.x) / s), y: Math.round(Number(a.y) / s) } : { x: Math.round(t.layoutW / 2), y: Math.round(t.layoutH / 2) });
-      //  보이는 창은 진짜 휠(300px 씩), 숨은 창은 페이지에서 바로 굴린다 — 숨은 창의 휠은 뒤늦게 처리돼 잰 값이 틀린다(scrollPlan 머리말).
-      //  거리 상한 20,000px 도 거기서 건다(JSON 의 1e999 는 Infinity — #4993 격리 리뷰).
-      const plan = scrollPlan(document.hidden, Number(a.amount), String(a.direction || 'down'), dockScale(t));
-      if ('page' in plan) {
-        await exec(t, callSource(pageScrollBy, p.x, p.y, plan.page.dx, plan.page.dy), 3_000);
-        try { out.scroll = await exec(t, callSource(pageScrollState, p.x, p.y), 3_000); } catch { /* 이동 중 */ }
-        out.note = '창이 화면에 그려지지 않는 동안이라 휠 대신 페이지에서 바로 굴렸습니다(휠을 가로채는 페이지 — 지도·캐러셀 — 는 휠과 다르게 움직일 수 있습니다).';
+        if (skipped.length) out.note = `클립보드 단축키(${skipped.join(' ')})는 누르지 않았습니다 — 사람의 클립보드를 건드립니다. 글은 action=type, 고른 글은 browser_eval 로 읽으세요.`;
+      } else if (act === 'scroll') {
+        const p = a.ref ? await point(a.ref, 0, 0)
+          : (a.x !== undefined && a.y !== undefined ? { x: Math.round(Number(a.x) / s), y: Math.round(Number(a.y) / s) } : { x: Math.round(t.layoutW / 2), y: Math.round(t.layoutH / 2) });
+        //  보이는 창은 진짜 휠(300px 씩), 숨은 창은 페이지에서 바로 굴린다 — 숨은 창의 휠은 뒤늦게 처리돼 잰 값이 틀린다(scrollPlan 머리말).
+        //  거리 상한 20,000px 도 거기서 건다(JSON 의 1e999 는 Infinity — #4993 격리 리뷰).
+        const plan = scrollPlan(document.hidden, Number(a.amount), String(a.direction || 'down'), dockScale(t));
+        if ('page' in plan) {
+          await exec(t, callSource(pageScrollBy, p.x, p.y, plan.page.dx, plan.page.dy), 3_000);
+          try { out.scroll = await exec(t, callSource(pageScrollState, p.x, p.y), 3_000); } catch { /* 이동 중 */ }
+          out.note = '창이 화면에 그려지지 않는 동안이라 휠 대신 페이지에서 바로 굴렸습니다(휠을 가로채는 페이지 — 지도·캐러셀 — 는 휠과 다르게 움직일 수 있습니다).';
+        } else {
+          let before = '';
+          try { before = JSON.stringify(await exec(t, callSource(pageScrollState, p.x, p.y), 3_000)); } catch { /* noop */ }
+          for (const w of plan.wheel) {
+            await send({ type: 'mouseWheel', x: p.x, y: p.y, deltaX: w.deltaX, deltaY: w.deltaY, canScroll: true });
+            await nap(t, 16);
+          }
+          //  «멈췄다» = 두 번 연달아 같고, 시작 위치에서 이미 움직였거나(굴렀다) 0.45초가 지났다(끝에 닿아 못 구른다).
+          //   시작 전 두 번이 같다고 멈춘 것으로 보면 덜 간 값을 보고한다(실측: 위로 500 이 그대로 1500).
+          let last = '';
+          const t0 = Date.now();
+          while (Date.now() - t0 < 2_000) {
+            await nap(t, 100);
+            let cur = '';
+            try { cur = JSON.stringify(await exec(t, callSource(pageScrollState, p.x, p.y), 3_000)); } catch { break; }
+            if (cur === last && (cur !== before || Date.now() - t0 > 450)) break;
+            last = cur;
+          }
+          try { out.scroll = last ? JSON.parse(last) : undefined; } catch { /* noop */ }
+        }
+        settle = 0;
+      } else if (act === 'wait') {
+        const ms = Math.max(0, Math.min(30_000, Number(a.ms) || (a.text ? 10_000 : 1_000)));
+        if (a.text) {
+          const end = Date.now() + ms;
+          let seen = false;
+          while (Date.now() < end) {
+            try { if (await exec(t, callSource(pageHasText, String(a.text)), 5_000)) { seen = true; break; } }
+            catch (e) { if (e instanceof DialogBlockedError) throw e; /* 이동 중 — 다시 */ }
+            await nap(t, 300);
+          }
+          out.found = seen;
+          if (!seen) out.warning = `${Math.round(ms / 1000)}초 안에 «${String(a.text).slice(0, 40)}» 가 나타나지 않았습니다.`;
+        } else await nap(t, ms);
+        settle = 0;
       } else {
-        let before = '';
-        try { before = JSON.stringify(await exec(t, callSource(pageScrollState, p.x, p.y), 3_000)); } catch { /* noop */ }
-        for (const w of plan.wheel) {
-          await send({ type: 'mouseWheel', x: p.x, y: p.y, deltaX: w.deltaX, deltaY: w.deltaY, canScroll: true });
-          await nap(t, 16);
-        }
-        //  «멈췄다» = 두 번 연달아 같고, 시작 위치에서 이미 움직였거나(굴렀다) 0.45초가 지났다(끝에 닿아 못 구른다).
-        //   시작 전 두 번이 같다고 멈춘 것으로 보면 덜 간 값을 보고한다(실측: 위로 500 이 그대로 1500).
-        let last = '';
-        const t0 = Date.now();
-        while (Date.now() - t0 < 2_000) {
-          await nap(t, 100);
-          let cur = '';
-          try { cur = JSON.stringify(await exec(t, callSource(pageScrollState, p.x, p.y), 3_000)); } catch { break; }
-          if (cur === last && (cur !== before || Date.now() - t0 > 450)) break;
-          last = cur;
-        }
-        try { out.scroll = last ? JSON.parse(last) : undefined; } catch { /* noop */ }
+        throw new Error('모르는 action 입니다: ' + act);
       }
-      settle = 0;
-    } else if (act === 'wait') {
-      const ms = Math.max(0, Math.min(30_000, Number(a.ms) || (a.text ? 10_000 : 1_000)));
-      if (a.text) {
-        const end = Date.now() + ms;
-        let seen = false;
-        while (Date.now() < end) {
-          try { if (await exec(t, callSource(pageHasText, String(a.text)), 5_000)) { seen = true; break; } } catch { /* 이동 중 — 다시 */ }
-          await nap(t, 300);
-        }
-        out.found = seen;
-        if (!seen) out.warning = `${Math.round(ms / 1000)}초 안에 «${String(a.text).slice(0, 40)}» 가 나타나지 않았습니다.`;
-      } else await nap(t, ms);
-      settle = 0;
-    } else {
-      throw new Error('모르는 action 입니다: ' + act);
-    }
-    // 게스트에서 그리기 두 박자 — 박자에 맞춰 처리되는 입력(mousemove 등)이 다 처리되고 한 번 그려진 뒤에 결과를 낸다.
-    //  박자가 멈춘 문서(가려진 탭)면 시간으로 끝낸다.
-    lap('input');
-    if (act !== 'wait') {
-      try {
-        //  숨은 창엔 박자가 없다 — 박자를 기다리면 시간 한도까지 간다. 빈 왕복 한 번이면 앞서 보낸 입력 작업이 처리된 뒤다.
-        if (document.hidden) await exec(t, '0', 2_000);
-        else await exec(t, 'new Promise(r=>{requestAnimationFrame(()=>requestAnimationFrame(()=>r(1)));setTimeout(()=>r(0),700)})', 2_000);
-      } catch { /* 이동 중 */ }
+      // 게스트에서 그리기 두 박자 — 박자에 맞춰 처리되는 입력(mousemove 등)이 다 처리되고 한 번 그려진 뒤에 결과를 낸다.
+      //  박자가 멈춘 문서(가려진 탭)면 시간으로 끝낸다.
+      lap('input');
+      if (act !== 'wait') {
+        try {
+          //  숨은 창엔 박자가 없다 — 박자를 기다리면 시간 한도까지 간다. 빈 왕복 한 번이면 앞서 보낸 입력 작업이 처리된 뒤다.
+          if (document.hidden) await exec(t, '0', 2_000);
+          else await exec(t, 'new Promise(r=>{requestAnimationFrame(()=>requestAnimationFrame(()=>r(1)));setTimeout(()=>r(0),700)})', 2_000);
+        } catch (e) { if (e instanceof DialogBlockedError) throw e; /* 이동 중 */ }
+      }
+    } catch (e) {
+      //  입력을 보내기 전이면(이미 떠 있었다 · 자리를 잡다가 떴다) 아무것도 안 했다 — 오류로. 보낸 뒤면 그 동작이 띄운 것 — 결과로.
+      if (!(e instanceof DialogBlockedError) || !sent) throw e;
+      dlgMid = e;
     }
     lap('frames');
+    if (dlgMid || t.dialogs.length) {
+      //  대화상자에 멈춘 페이지는 더 그리지도 옮겨 가지도 않는다 — 기다릴 것이 없다. 찍기도 하지 않는다(대화상자는 사진에 없다 — 내용은 dialog 칸).
+      const d = t.dialogs[0] || dlgMid!.dialog;
+      out.note = dialogOpenedNote(act === 'wait' ? '기다리는 동안' : '이 동작 뒤', d) + (dlgMid && act !== 'wait' ? ' 대화상자가 뜬 뒤의 입력은 보내지 않았습니다.' : '');
+      if (a.screenshot) out.screenshot_error = '페이지가 대화상자에 멈춰 있어 찍지 않았습니다 — 대화상자에 답한 뒤 다시 찍으세요.';
+      return { ...summary(t), ...out, timing };
+    }
     if (settle) await nap(t, settle);
     lap('settle');
     // 누른 결과로 페이지가 바뀌는 중이면 끝날 때까지 조금 기다린다(최대 8초) — 바로 스크린샷을 찍으면 반쯤 그린 화면이다.
@@ -657,6 +735,12 @@ async function opAct(S: string, a: Record<string, any>): Promise<unknown> {
       const end = Date.now() + 8_000;
       while (t.loading && Date.now() < end) await nap(t, 150);
       lap('load');
+    }
+    //  기다리는 사이에 뜬 대화상자(누른 뒤 조금 있다 뜨는 확인 창 등) — 결과에 실리고, 찍지 않는다.
+    if (t.dialogs.length) {
+      out.note = dialogOpenedNote('이 동작 뒤', t.dialogs[0]);
+      if (a.screenshot) out.screenshot_error = '페이지가 대화상자에 멈춰 있어 찍지 않았습니다 — 대화상자에 답한 뒤 다시 찍으세요.';
+      return { ...summary(t), ...out, timing };
     }
     //  찍기가 안 돼도 동작은 이미 했다 — 동작을 실패로 돌려주면 AI 가 같은 클릭·입력을 다시 한다. 결과에 이유만 싣는다.
     let pic: Record<string, unknown> = {};
@@ -710,13 +794,19 @@ async function opUpload(t: BTab, a: Record<string, any>): Promise<unknown> {
   //  과녁 — ref(입력칸·단추·라벨·자리) 또는 끌어 놓을 자리의 좌표(스크린샷 좌표 → 페이지 px)
   const s = shotScale.get(t.key) || 1;
   const target = a.ref ? { ref: String(a.ref) } : { x: Math.round(Number(a.x) / s), y: Math.round(Number(a.y) / s) };
-  const r = await exec(t, callSource(pageUpload, target, files), 60_000);
+  let r: any;
+  try { r = await exec(t, callSource(pageUpload, target, files), 60_000); }
+  catch (e) {
+    //  넣자(change · drop) 페이지가 대화상자를 띄웠다 — 파일은 들어갔고 페이지는 그 창에서 멈춰 있다(«파일이 너무 큽니다» 같은 검사 창이 흔하다).
+    if (e instanceof DialogBlockedError) return { ...summary(t), ...(a.ref ? { ref: a.ref } : { x: a.x, y: a.y }), note: dialogOpenedNote('파일을 넣자', e.dialog) };
+    throw e;
+  }
   if (!r?.ok) throw new Error(r?.error || '파일을 넣지 못했습니다');
   return { ...summary(t), ...(a.ref ? { ref: a.ref } : { x: a.x, y: a.y }), via: r.via, ...(r.target ? { target: r.target } : {}), files: r.files };
 }
 
 async function opEval(t: BTab, code: string): Promise<unknown> {
-  type Try = { value?: any; kind?: 'compile' | 'timeout' | 'nav' | 'other'; msg?: string; mark: number };
+  type Try = { value?: any; kind?: 'compile' | 'timeout' | 'nav' | 'dialog' | 'other'; msg?: string; mark: number };
   /**
    * 한 번 실행 — 결과 · 문법 오류(곧바로 오는 «Script failed to execute») · 시간 초과 · **페이지 이동**(코드가 다른 페이지로 보냄)을 가른다.
    *  ⚠ 이동하면 그 문서의 실행은 끝나지 않는다(답이 영영 안 온다) — 이동 시작을 함께 기다려 곧바로 돌려준다(실측: 30초를 기다렸다).
@@ -737,6 +827,8 @@ async function opEval(t: BTab, code: string): Promise<unknown> {
       const out = await Promise.race([run, nav]);
       return out === 'nav' ? { kind: 'nav', mark } : { value: out, mark };
     } catch (e) {
+      //  코드가 대화상자를 띄웠다(alert(…) · 확인 창을 띄우는 단추를 눌렀다) — 코드는 그 창에서 멈춰 있고 답하면 마저 돈다. 다시 돌리지 않는다.
+      if (e instanceof DialogBlockedError) return { kind: 'dialog', mark };
       const msg = String((e as Error)?.message || e);
       if (/Script failed to execute/i.test(msg) && performance.now() - t0 < 2_000 && t.url === url0) return { kind: 'compile', msg, mark };
       return { kind: /답하지 않았습니다/.test(msg) ? 'timeout' : 'other', msg, mark };
@@ -747,6 +839,9 @@ async function opEval(t: BTab, code: string): Promise<unknown> {
   let r = await once(true);
   if (r.kind === 'compile') r = await once(false);
   if (r.kind === 'nav') return { ...summary(t), navigated: true, note: '코드가 페이지를 이동시켜 결과를 받지 못했습니다(코드는 실행됐습니다) — 지금 페이지를 확인하세요.' };
+  if (r.kind === 'dialog' && t.dialogs.length) {
+    return { ...summary(t), note: dialogOpenedNote('코드가 도는 중', t.dialogs[0]) + ' 코드는 그 창에서 멈춰 있어 결과를 받지 못했습니다(답하면 나머지가 이어서 돕니다 — 같은 코드를 다시 보내지 마세요).' };
+  }
   if (r.kind === 'timeout') throw new Error('코드가 30초 안에 끝나지 않았습니다 — 페이지에서 아직 돌고 있을 수 있습니다(같은 코드를 다시 보내기 전에 상태를 확인하세요).');
   if (r.kind === 'compile') {
     //  원문의 문법 오류 사유는 Electron 이 주지 않는다 — **이번 시도** 뒤 페이지 콘솔에 남은 줄에서 읽는다(앞 시도의 줄이 섞이지 않게).
@@ -784,6 +879,67 @@ function opConsole(S: string, a: Record<string, any>): Record<string, unknown> {
   const out = lines.slice(-limit).map((l) => ({ level: name(l.level), message: l.message, at: new Date(l.at).toISOString(), ...(l.source ? { source: l.source.slice(0, 200) + (l.line ? ':' + l.line : '') } : {}) }));
   if (a.clear) t.console.length = 0;
   return { tab: tabNoOfKey(t.key), url: t.url, total: lines.length, lines: out };
+}
+
+/**
+ * 페이지 대화상자에 답한다(#5883 browser_dialog) — 맨 앞 것 하나. 사람이 탭 위 대화상자에서 누르는 것과 같은 길(answerDialog)이다.
+ *  답한 뒤엔 잠깐 지켜본다: 이어서 뜬 대화상자(확인 → «발급되었습니다» 알림 같은 사슬) · 페이지가 다시 도는지 · 이동(확인이 페이지를 옮기는
+ *  흔한 모양)이 끝나는지. 그래서 결과의 dialog 칸이 «다음에 답할 것» 이다.
+ */
+async function opDialog(S: string, a: Record<string, any>): Promise<unknown> {
+  if (!dialogBridge()) throw new Error(DIALOG_UNSUPPORTED_MSG);
+  return withTab(S, a, false, async (t) => {
+    const d = t.dialogs[0];
+    if (!d) throw new Error(NO_DIALOG_MSG);
+    const ans = dialogAnswer(d.kind, a.action, a.text, d.defaultText);
+    if ('error' in ans) throw new Error(ans.error);
+    const T0 = performance.now();
+    const next = dialogOpened(t);
+    try {
+      try { await answerDialog(t, ans.accept, ans.text); }
+      catch (e) { throw new Error(NO_DIALOG_MSG + ' (' + String((e as Error)?.message || e) + ')'); }
+      //  풀린 페이지가 다시 도는지(빈 왕복이 돌아온다) · 곧바로 다음 대화상자를 띄우는지 — 먼저 오는 쪽까지(최대 3초).
+      const alive = (async (): Promise<void> => {
+        const end = performance.now() + 3_000;
+        while (performance.now() < end && !t.dialogs.length) {
+          const r = await Promise.race([
+            Promise.resolve().then(() => t.view.executeJavaScript('0')).then(() => 'ok', () => 'err'),
+            sleep(1_000).then(() => 'slow'),
+          ]);
+          if (r === 'ok') return;
+          await sleep(100);
+        }
+      })();
+      await Promise.race([next.promise, alive]);
+    } finally { next.off(); }
+    //  확인이 페이지를 옮기는 중이면 다 열릴 때까지(최대 8초) — 그 사이 또 뜬 대화상자가 있으면 거기서 멈춘다.
+    if (!t.dialogs.length && t.loading) {
+      const end = Date.now() + 8_000;
+      while (t.loading && !t.dialogs.length && Date.now() < end) await nap(t, 150);
+    }
+    return {
+      ...summary(t),
+      answered: { type: d.kind, action: ans.accept ? 'accept' : 'dismiss', message: describeDialog(d).message },
+      ...(t.dialogs.length ? { note: '이어서 다음 대화상자가 떴습니다 — dialog 칸을 보고 다시 browser_dialog 로 답하세요.' } : {}),
+      timing_ms: Math.round(performance.now() - T0),
+    };
+  }, false, true);
+}
+
+/**
+ * 대화상자가 뜬 탭이 사람에게 안 보이고 AI 도 쓰고 있지 않으면 사람에게 알린다 — 종전 시스템 창은 화면 한가운데 떠서 눈에 띄었지만,
+ *  이제 그 탭 위에만 뜨므로 다른 세션을 보는 사람은 모를 수 있다(예: 홈택스 «세션 연장» 확인 창). AI 가 쓰는 탭이면 AI 가 답한다.
+ */
+const noticed = new Set<string>();
+function noticeDialog(key: string): void {
+  const t = getTab(key);
+  const d = t?.dialogs[0];
+  if (!t || !d || noticed.has(d.id)) return;
+  noticed.add(d.id);
+  if (noticed.size > 200) noticed.clear();
+  if (tabVisible(t) || t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < AI_WARM_MS)) return;
+  toast(`웹 칸의 페이지가 답을 기다립니다 — ${dialogHeadText(d)}. 그 세션의 [웹] 칸에서 확인해 주세요.`);
+  requestReveal(t);
 }
 
 async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
