@@ -39,6 +39,8 @@ export interface RecordCtx {
   agent: Row | null;
   session_id?: string | null;
   agent_job_id?: number | null;
+  /** #5827 4단계 — 사람이 대화(세션)에서 이 에이전트로 일한다(그 사람). 기록은 에이전트의 이름으로 적히지만 결정권의 바로 확정 · 판정은 쓰지 않는다. */
+  steered_by?: string | null;
   session_reads?: SessionRead[];
   /** 자료 공개범위를 거르지 않는다 — 코어의 판정이 «거를 필요 없음» 일 때(공개범위 축이 꺼졌거나 긴급 열람 중 — v6/source-store resolveSourceViewer). */
   src_all?: boolean;
@@ -154,6 +156,13 @@ export const num = (x: unknown): number | null => (x === null || x === undefined
 export const day = (x: unknown): string | null => (x ? new Date(x as string).toISOString().slice(0, 10) : null);
 export const actorOf = (c: RecordCtx): string => (c.surface === "system" ? "system" : c.agent ? `agent:${c.agent.key}` : String(c.member));
 export const viaOf = (c: RecordCtx): "system" | "agent" | "human" => (c.surface === "system" ? "system" : c.agent ? "agent" : "human");
+/**
+ * 사람이 대화에서 에이전트로 일하는 호출이면 그 사람(아니면 null). 결정권은 에이전트가 스스로 판단하라고 준 것이라 대화의 사람이 쥐지 않는다 —
+ *  바로 확정 · 판정 · 남의 초안 잇기 · 남이 낸 것 거두기를 막는다(격리 리뷰 4단계 R1 F1).
+ */
+export const steeredBy = (c: RecordCtx): string | null => (c.agent && c.steered_by ? String(c.steered_by) : null);
+/** 같은 열쇠(op_key)의 응답을 돌려줄 주체 — 대화에서 에이전트로 일하면 그 사람까지 본다(같은 에이전트를 붙인 다른 사람에게 응답이 재생되지 않게 · R1 F2). */
+const opActorOf = (c: RecordCtx): string => (steeredBy(c) ? `${actorOf(c)}~${steeredBy(c)}` : actorOf(c));
 interface Missing { field: string; why: string }
 const list = (xs: Missing[]): string => xs.map((m) => `${m.field}${m.why ? `(${m.why})` : ""}`).join(" / ");
 /** 빠진 것을 모았다가 한 번에 돌려준다 — 여섯이 빠졌으면 여섯을 한 번에. */
@@ -265,17 +274,39 @@ export interface ProposeArgs {
   kind: string; target_kind?: string | null; target_id?: unknown; payload?: Row; reason?: string | null; agent?: Row | null;
   decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
 }
+/**
+ * 뒤에 더한 칸과 함께 넣는다 — 그 칸이 아직 없는 롤 창(42703 · 칸 캐시에 없음)이면 그 칸 없이 넣고 칸 캐시를 비운다(다음 호출이 다시 읽는다).
+ *  값이 없으면(null · undefined) 그 칸을 넣지 않는다. ⚠ 기록 서비스의 트랜잭션 안에서만(SAVEPOINT).
+ */
+export async function insWithOptional(q: Q, table: string, row: Row, optional: Row): Promise<Row> {
+  const extra = Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined && v !== null));
+  if (!Object.keys(extra).length) return q.ins(table, row);
+  await q.all(`SAVEPOINT opt_ins`);
+  try {
+    const r = await q.ins(table, { ...row, ...extra });
+    await q.all(`RELEASE SAVEPOINT opt_ins`);
+    return r;
+  } catch (e) {
+    const gap = (e as { code?: string })?.code === "42703" || (e as { schemaGap?: boolean })?.schemaGap === true;
+    if (!gap) throw e;
+    await q.all(`ROLLBACK TO SAVEPOINT opt_ins`);
+    resetRecordColTypes();
+    return q.ins(table, row);
+  }
+}
+
 export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto }: ProposeArgs): Promise<Row> {
-  const via = viaOf(c), by = actorOf(c);
+  const via = viaOf(c), by = actorOf(c), steered = steeredBy(c);
   const who = agent ?? c.agent;
   let g: Gate | null = null;
   if (via === "agent" && kind !== "decision_approval" && who) {
     g = await gate(q, who, AREA_OF_KIND[kind], { change: true });
     if (g.tier === "forbidden") fail("forbidden", `이 에이전트에게 '${AREA_OF_KIND[kind]}' 유형의 변경은 금지돼 있다(결정권 ${g.right?.id}). 사람에게 넘긴다`);
   }
-  const cr = await q.ins("change_request", { kind, target_kind, target_id, payload, reason, proposed_by: by, proposed_via: via,
-    agent_id: who?.id ?? null, decision_id, review_id, task_id, created_at: c.now });
-  if (via === "agent" && !noAuto && g && g.right && (g.tier === "sole" || g.tier === "post_review")) {
+  const cr = await insWithOptional(q, "change_request", { kind, target_kind, target_id, payload, reason, proposed_by: by, proposed_via: via,
+    agent_id: who?.id ?? null, decision_id, review_id, task_id, created_at: c.now }, { steered_by: steered });
+  //  대화에서 사람이 에이전트로 낸 변경안은 결정권의 바로 확정을 타지 않는다 — 판정을 받는다(격리 리뷰 4단계 R1 F1).
+  if (via === "agent" && !noAuto && !steered && g && g.right && (g.tier === "sole" || g.tier === "post_review")) {
     const r = await review(q, c, cr, { action: "approve", by: `right:${g.right.id}`, note: g.tier === "sole" ? "단독 결정 층" : "사후 검증 층 — 감시 주체가 뒤에 본다" });
     return { change_request_id: cr.id, by_right: g.right.id, tier: g.tier, monitor: g.monitor, ...r, status: "applied" };
   }
@@ -289,7 +320,8 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     return { change_request_id: cr.id, status: "proposed", judge, note: "이 변경의 판정 주체가 아니어서 바로 확정하지 않고 판정을 기다린다" };
   }
   return { change_request_id: cr.id, status: "proposed", judge, tier: g?.tier ?? null,
-    note: g?.forced ? "이 유형은 에이전트가 스스로 확정하지 못한다 — 사람의 판정을 기다린다" : g?.defaulted ? "이 유형에 정해진 결정권이 없어 사전 승인으로 처리했다" : undefined };
+    note: steered && g?.right && (g.tier === "sole" || g.tier === "post_review") ? "대화에서 사람이 이 에이전트로 낸 변경안은 결정권의 바로 확정을 쓰지 않는다 — 판정을 기다린다"
+      : g?.forced ? "이 유형은 에이전트가 스스로 확정하지 못한다 — 사람의 판정을 기다린다" : g?.defaulted ? "이 유형에 정해진 결정권이 없어 사전 승인으로 처리했다" : undefined };
 }
 
 export interface ReviewArgs { action: "approve" | "reject"; by: string; note?: string | null; edits?: Row }
@@ -639,12 +671,12 @@ async function callOnce(t: Tool, name: string, ctx: RecordCallCtx, input: Input)
           const hit = await q.one(`SELECT tool, actor, result FROM record_op WHERE op_key=$1`, [input.op_key]);
           if (hit && hit.tool !== name) fail("op_key_reused", `열쇠 '${input.op_key}' 는 다른 도구(${hit.tool})의 호출에 이미 쓰였다`);
           //  처음의 응답은 그 호출을 낸 주체에게만 돌려준다 — 남의 열쇠를 대면 그 사람의 응답이 보이고 내 쓰기는 조용히 건너뛰게 된다.
-          if (hit && hit.actor !== actorOf(c)) fail("op_key_reused", `열쇠 '${input.op_key}' 는 다른 주체의 호출에 이미 쓰였다 — 열쇠는 호출마다 새로 짓는다`);
+          if (hit && hit.actor !== opActorOf(c)) fail("op_key_reused", `열쇠 '${input.op_key}' 는 다른 주체의 호출에 이미 쓰였다 — 열쇠는 호출마다 새로 짓는다`);
           if (hit) return { ...(hit.result as Row), replayed: true };
         }
       }
       const out = await t.fn(q, c, input);
-      if (t.kind === "write" && input.op_key) await q.ins("record_op", { op_key: input.op_key, tool: name, actor: actorOf(c), result: out, created_at: c.now });
+      if (t.kind === "write" && input.op_key) await q.ins("record_op", { op_key: input.op_key, tool: name, actor: opActorOf(c), result: out, created_at: c.now });
       return out;
     });
     for (const fn of after) await fn().catch((err: unknown) => logger.warn({ err: String(err), tool: name }, "record: 커밋 뒤 작업 실패(기록은 저장됐다)"));

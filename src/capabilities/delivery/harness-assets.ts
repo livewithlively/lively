@@ -20,6 +20,7 @@ import { workspacePersonIds } from "../../org/store/members.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
 import { effectiveAssets, isLockedSkill, lockedSkillIds, lockedSkillMessage, withLockedAssets } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
+import { audit } from "../../org/store/audit.js";
 import { HARNESS_ASSET_KINDS, HOOK_HARNESSES, HOOK_HARNESSES_MSG, assertPrefKind, parseAssetFrontmatter, parseTargetMembers, restRead, restRuntime, slug, str, wctx } from "./shared.js";
 
 // ── 시딩 스킬 편집 경고(#878) — 지식 seedSyncWarning(knowledge.ts)과 대칭. 시딩되는 스킬(org_harness_asset)을
@@ -76,24 +77,46 @@ async function gateHarnessAssetRisk(
 const riskResponse = (gate: RiskGateResult) => (gate.findings.length ? { risk_findings: gate.findings, risk_acked: gate.acked } : {});
 
 /**
- * #5827 4단계 — 하네스 자산 · 훅의 주인 에이전트를 적는다. 빈 값 · null 은 걷는다(기본 에이전트). 없는 에이전트는 400.
- *  칸이 아직 없는 롤 창(42703)은 409 — 그 뒤에 다시 보낸다. 적은 값을 돌려준다.
+ * #5827 4단계 — 하네스 자산 · 훅의 주인 에이전트를 **저장하기 전에** 본다. 저장한 뒤 오류를 돌려주면 그 자산은 주인 없이 모든 구성원의 컴퓨터에 깔린다
+ *  (격리 리뷰 4단계 R1 F7). 칸이 아직 없는 롤 창(42703)은 409 · 없는 에이전트는 400 · 스킬이 아닌 자산(서브에이전트 · 커맨드)은 400(에이전트에 아직 싣지 않는다) ·
+ *  짝훅이 있는 스킬 · 스킬의 짝훅인 훅은 400(짝훅은 구성원 컴퓨터에서 도는데 주인 있는 자산은 거기 없다 — 위험 통제가 엇갈린다). 적을 값(null = 기본 에이전트)을 돌려준다.
  */
-export async function setAssetOwner(table: "org_harness_asset" | "org_hook", id: string, raw: unknown): Promise<string | null> {
+export async function checkAssetOwner(table: "org_harness_asset" | "org_hook", id: string, raw: unknown, o: { kind?: string; paired_hook_id?: string | null } = {}): Promise<string | null> {
   const key = raw == null ? "" : String(raw).trim();
-  if (key) {
-    const { itemsPool } = await import("../../db/client.js");
-    const a = (await itemsPool.query(`SELECT 1 FROM agent WHERE key = $1`, [key]).catch(() => ({ rows: [] }))).rows[0];
-    if (!a) throw new HttpError(400, `에이전트 '${key}' 가 없습니다`);
-  }
   const { itemsPool } = await import("../../db/client.js");
+  try { await itemsPool.query(`SELECT agent_key FROM ${table} LIMIT 0`); }
+  catch (e) {
+    if ((e as { code?: string })?.code === "42703") throw new HttpError(409, "주인 에이전트 칸이 아직 없습니다(배포 중) — 잠시 뒤 다시 보내 주세요");
+    throw e;
+  }
+  if (!key) return null;
+  const a = (await itemsPool.query(`SELECT 1 FROM agent WHERE key = $1`, [key]).catch(() => ({ rows: [] }))).rows[0];
+  if (!a) throw new HttpError(400, `에이전트 '${key}' 가 없습니다`);
+  if (table === "org_harness_asset") {
+    const cur = (await itemsPool.query(`SELECT kind, paired_hook_id FROM org_harness_asset WHERE id = $1`, [id])).rows[0] as { kind?: string; paired_hook_id?: string | null } | undefined;
+    const kind = o.kind ?? cur?.kind ?? "skill";
+    if (kind !== "skill") throw new HttpError(400, `주인 에이전트는 스킬에만 준다 — '${kind}' 는 아직 에이전트의 세션 · 실행에 싣지 않아 주면 어디에도 쓰이지 않는다`);
+    const paired = o.paired_hook_id !== undefined ? o.paired_hook_id : cur?.paired_hook_id ?? null;
+    if (paired) throw new HttpError(400, `짝훅(${paired})이 있는 스킬은 주인 에이전트를 줄 수 없다 — 짝훅은 구성원 컴퓨터에서 도는데 이 스킬은 거기 깔리지 않는다`);
+  } else {
+    const users = (await itemsPool.query(`SELECT id FROM org_harness_asset WHERE paired_hook_id = $1 ORDER BY id LIMIT 3`, [id])).rows as Array<{ id: string }>;
+    if (users.length) throw new HttpError(400, `이 훅은 스킬(${users.map((u) => u.id).join(" · ")})의 짝훅이다 — 주인을 주면 구성원 컴퓨터에서 멈춰 그 스킬의 위험 통제가 꺼진다`);
+  }
+  return key;
+}
+/** 주인 에이전트를 적고 감사에 남긴다(구성원 컴퓨터에 깔리는지가 바뀐다). checkAssetOwner 가 본 값만 넘긴다. */
+export async function setAssetOwner(table: "org_harness_asset" | "org_hook", id: string, key: string | null, ctx: WriteCtx): Promise<string | null> {
+  const { itemsPool } = await import("../../db/client.js");
+  let before: string | null = null;
   try {
-    await itemsPool.query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key || null]);
+    before = ((await itemsPool.query(`SELECT agent_key FROM ${table} WHERE id = $1`, [id])).rows[0]?.agent_key as string | null | undefined) ?? null;
+    await itemsPool.query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
   } catch (e) {
     if ((e as { code?: string })?.code === "42703") throw new HttpError(409, "주인 에이전트 칸이 아직 없습니다(배포 중) — 잠시 뒤 다시 보내 주세요");
     throw e;
   }
-  return key || null;
+  if (before !== key) await audit(table, id, "agent_owner", { agent_key: before }, { agent_key: key }, ctx.actor, ctx.source, ctx).catch(() => {});
+  return key;
 }
 
 export const harnessAssetsCapabilities: Capability[] = [
@@ -137,6 +160,8 @@ export const harnessAssetsCapabilities: Capability[] = [
       const stored = enabled === true ? await getOrgHarnessAsset(id) : null;
       const enablingStored = stored && !stored.enabled ? stored : null;
       const gate = await gateHarnessAssetRisk(id, { description, body, frontmatter }, enablingStored, riskAck, wctx(user, ctx));
+      //  #5827 4단계 — 주인 에이전트는 저장 전에 본다(격리 리뷰 4단계 R1 F7). 미전송 = 그대로.
+      const ownerKey = input.agent_key === undefined ? undefined : await checkAssetOwner("org_harness_asset", id, input.agent_key, { kind, paired_hook_id: pairedHookId });
       const asset = await upsertOrgHarnessAsset({
         id, kind: kind as AssetKind | undefined,
         label: input.label == null ? undefined : str(input.label, "label", 200).trim(),
@@ -146,7 +171,7 @@ export const harnessAssetsCapabilities: Capability[] = [
         sort: input.sort === undefined ? undefined : Number(input.sort) || 0,
       }, wctx(user, ctx));
       //  #5827 4단계 — 주인 에이전트(미전송 = 그대로 · null/빈 = 기본 에이전트 = 머신에 깔림). 주인이 있으면 머신에 깔지 않고 그 에이전트의 세션 · 실행에만 싣는다.
-      const owner = input.agent_key === undefined ? undefined : await setAssetOwner("org_harness_asset", id, input.agent_key);
+      const owner = ownerKey === undefined ? undefined : await setAssetOwner("org_harness_asset", id, ownerKey, wctx(user, ctx));
       return { asset: owner === undefined ? asset : { ...asset, agent_key: owner }, ...seedAssetSyncWarning(id), ...riskResponse(gate) };
     }, {
       id: z.string().describe("자산 id(슬러그) — 있으면 수정, 없으면 생성. 스킬이면 이 id 가 스킬 이름이 된다"),

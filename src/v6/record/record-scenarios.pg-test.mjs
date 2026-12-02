@@ -179,6 +179,7 @@ try {
     : t === "metric_def" && (c === "measure_error" || c === "measure_error_at") ? "계산법 실행기가 적는 칸(scheduler/actions/metric-measure — metric-measure.pg-test 가 확인)"
     : t === "agent" && c === "member_id" ? "에이전트 구성원 — 커밋 뒤 agent-member.ensureAgentMember 가 잇는다(기록 도구 밖 · agent-identity.pg-test 가 확인)"
     : t === "agent" && c === "app_id" ? "1단계 전의 «돌리는 앱» — 롤 창 · 옛 실행 해석용으로 남긴 칸(쓰는 도구 없음 · agent_define 이 거절한다)"
+    : (t === "change_request" || t === "decision") && c === "steered_by" ? "사람이 대화 세션에서 에이전트로 부른 호출만 적는 칸(#5827 4단계 — session-agent.pg-test R1 이 확인)"
     : null;
   const uncovered = cols.filter((r) => !by[`${r.table_name}.${r.column_name}`] && !EXEMPT(r.table_name, r.column_name)).map((r) => `${r.table_name}.${r.column_name}`);
   chk(`C1 새 표 ${RECORD_TABLES.length}개의 칸 ${cols.length}개 — 도구로 닿지 않는 칸이 없다`, uncovered.length === 0, uncovered);

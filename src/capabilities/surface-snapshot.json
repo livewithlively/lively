@@ -6544,7 +6544,7 @@
   "rest": [
    "GET /api/ui/session-agent"
   ],
-  "input_hash": "e22cf53677fee8d7"
+  "input_hash": "5b2cdc8a6be71503"
  },
  {
   "name": "agent_run_now",

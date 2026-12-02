@@ -6,7 +6,7 @@
 //  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 믿음의 그때 판 · 본 지식.
 // =====================================================================
 import { fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
-  gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE,
+  gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
 import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
@@ -63,11 +63,17 @@ async function profileByKey(q: Q, key: string, now: string): Promise<Row> {
 
 // 공개범위가 members 인데 대상을 주지 않으면 만든 사람을 대상으로 둔다(대상이 비면 관리자만 보게 되므로).
 //  #5827 1단계 — 에이전트 구성원이 쓴 기록은 책임자도 대상이다. 에이전트 구성원 하나만 대상이면 사람 아무도 못 본다(격리 리뷰 R1 F4).
+//  #5827 4단계 — 사람이 대화에서 에이전트로 쓴 기록은 그 에이전트(구성원)와 책임자도 대상이다 — 그 에이전트의 실행 · 브리프에 보이게(격리 리뷰 4단계 R1 F13).
 const audienceOf = (c: RecordCtx, visibility: string | undefined, audience: Row[] | undefined): Row[] => {
   if (audience?.length) return audience;
   if (visibility !== 'members' || !c.member) return [];
-  const sponsor = c.agent && c.agent.member_id === c.member && c.agent.sponsor_member && c.agent.sponsor_member !== c.member ? [{ kind: 'member', id: c.agent.sponsor_member }] : [];
-  return [{ kind: 'member', id: c.member }, ...sponsor];
+  const ids: string[] = [String(c.member)];
+  if (c.agent && c.agent.member_id === c.member && c.agent.sponsor_member) ids.push(String(c.agent.sponsor_member));
+  if (steeredBy(c)) {
+    if (c.agent?.member_id) ids.push(String(c.agent.member_id));
+    if (c.agent?.sponsor_member) ids.push(String(c.agent.sponsor_member));
+  }
+  return [...new Set(ids)].map((id) => ({ kind: 'member', id }));
 };
 function checkMeasure(m: Miss, x: Row, at: string): void {
   const role = x.role ?? 'primary';
@@ -208,7 +214,8 @@ export function registerWrites(def: Def): void {
 
   // ---------- 피드백 — 사람이 에이전트에게 남기는 한마디(다음 실행의 지시에 실린다) ----------
   def('feedback_add', W, async (q, c, i) => {
-    if (c.agent) fail('forbidden', '피드백은 사람이 남긴다 — 에이전트는 일하며 굳어진 방식을 principle_propose 로, 돌아본 것을 review_record 로 남긴다');
+    //  대화에서 에이전트로 일하는 사람은 사람으로 남긴다(격리 리뷰 4단계 R1 F12 — 붙인 세션에서 피드백 · 회고 길이 막혔다).
+    if (c.agent && !steeredBy(c)) fail('forbidden', '피드백은 사람이 남긴다 — 에이전트는 일하며 굳어진 방식을 principle_propose 로, 돌아본 것을 review_record 로 남긴다');
     if (!c.member) fail('forbidden', '피드백은 구성원이 남긴다');
     const m = missing();
     m.req(i.agent, 'agent', '어느 에이전트에게');
@@ -415,7 +422,8 @@ export function registerWrites(def: Def): void {
     let d = i.id ? (await q.one(`SELECT * FROM decision WHERE id=$1`, [i.id])) ?? fail('not_found', `결정 ${i.id} 없음`) : null;
     if (d && d.status !== 'draft') fail('immutable', `결정 ${d.id} 는 ${d.status} 상태다. 정한 결정의 내용 · 예상은 고치지 않는다 — 진행은 decision_update, 결과는 outcome_record`);
     //  초안은 쓴 주체만 잇는다 — 사람이 에이전트의 초안을 이어서 정하면 그 결정이 결정권의 층을 타지 않는다.
-    if (d && (self ? d.agent_id !== self.id : d.actor_kind !== 'member' || (d.actor_member !== asMember && !(c.surface === 'web' && c.admin)))) fail('not_yours', `결정 ${d.id} 는 다른 주체의 것이다`);
+    //   대화에서 에이전트로 쓴 초안은 그 사람만 잇고, 에이전트가 스스로 쓴 초안은 대화에서 잇지 못한다 — 사람이 쓴 초안을 실행이 결정권으로 정하는 길도 막는다(격리 리뷰 4단계 R1 F1).
+    if (d && (self ? d.agent_id !== self.id || (d.steered_by ?? null) !== steeredBy(c) : d.actor_kind !== 'member' || (d.actor_member !== asMember && !(c.surface === 'web' && c.admin)))) fail('not_yours', `결정 ${d.id} 는 다른 주체의 것이다`);
     const final = i.state === 'final';
     const stored = d ? {
       options: await q.all(`SELECT label, description_md, chosen, rejected_reason_md FROM decision_option WHERE decision_id=$1 ORDER BY seq`, [d.id]),
@@ -486,8 +494,8 @@ export function registerWrites(def: Def): void {
     if (final) m.stop('결정을 정하려면');
 
     const row = { ...pick(v, D_FIELDS), goal_id: v.goal_id ?? null, updated_at: c.now };
-    if (!d) d = await q.ins('decision', { ...row, actor_kind: asAgent ? 'agent' : 'member', agent_id: self?.id ?? null, actor_member: asAgent ? null : asMember,
-      status: 'draft', session_id: c.session_id, agent_job_id: c.agent_job_id, created_by: actorOf(c), created_at: c.now });
+    if (!d) d = await insWithOptional(q, 'decision', { ...row, actor_kind: asAgent ? 'agent' : 'member', agent_id: self?.id ?? null, actor_member: asAgent ? null : asMember,
+      status: 'draft', session_id: c.session_id, agent_job_id: c.agent_job_id, created_by: actorOf(c), created_at: c.now }, { steered_by: steeredBy(c) });
     else d = await q.upd('decision', { id: d.id }, row);
     if (i.options) {
       await q.del('decision_option', { decision_id: d.id });
@@ -516,6 +524,8 @@ export function registerWrites(def: Def): void {
       g = await gate(q, self, v.area);
       if (g.tier === 'forbidden') fail('forbidden', `'${v.area}' 유형은 이 에이전트에게 금지된 결정이다(결정권 ${g.right?.id}: ${g.right?.basis_md}). 사람에게 넘기거나 right_propose 로 결정권을 바꾸자고 제안한다`);
       tier = g.tier; right = g.right;
+      //  대화에서 사람이 이 에이전트로 정하면 결정권의 바로 확정(단독 · 사후 검증)을 쓰지 않고 사전 승인으로 판정을 받는다(격리 리뷰 4단계 R1 F1).
+      if (steeredBy(c) && (tier === 'sole' || tier === 'post_review')) tier = 'pre_approval';
       if (tier === 'pre_approval') status = 'proposed';
     }
     // 예상은 «정하는 때의 계산법»으로 적는다(초안을 쓴 뒤 계산법이 바뀌었을 수 있다)
@@ -531,7 +541,8 @@ export function registerWrites(def: Def): void {
     // 결정할 때 본 것 — 세션의 지식 찾기 기록에서 서버가 옮긴다(넣어 준 것 · 꺼낸 것 · 검색으로 받은 것)
     for (const r of c.session_reads ?? []) await q.ins('decision_ref', { decision_id: d.id, how: r.how, ref_kind: r.ref_kind ?? 'knowledge', knowledge_name: r.knowledge_name, source_id: r.source_id, query: r.query, rank: r.rank, created_at: c.now });
     if (status === 'proposed') crOut = await propose(q, c, { kind: 'decision_approval', target_kind: 'decision', target_id: d.id, payload: { decision_id: d.id, area: v.area },
-      reason: g?.defaulted ? `'${v.area}' 유형에 정해진 결정권이 없어 사전 승인으로 처리` : `'${v.area}' 유형은 사전 승인 층`, agent: self, decision_id: d.id });
+      reason: steeredBy(c) && g?.tier !== 'pre_approval' ? `대화에서 ${steeredBy(c)} 님이 이 에이전트로 정한 결정 — 결정권의 바로 확정을 쓰지 않고 판정을 받는다`
+        : g?.defaulted ? `'${v.area}' 유형에 정해진 결정권이 없어 사전 승인으로 처리` : `'${v.area}' 유형은 사전 승인 층`, agent: self, decision_id: d.id });
 
     if (v.weight !== 'small_reversible') {
       if (!bl.length) hints.push('근거로 삼은 믿음이 없다 — 이 결정이 기대는 가정이 회사의 믿음에 있으면 가리키고, 없으면 belief_propose 로 후보를 남긴다');
@@ -550,6 +561,8 @@ export function registerWrites(def: Def): void {
   def('decision_update', W, async (q, c, i) => {
     const d = (await q.one(`SELECT * FROM decision WHERE id=$1`, [i.id])) ?? fail('not_found', `결정 ${i.id} 없음`);
     if (c.agent && d.agent_id !== c.agent.id) fail('not_yours', `결정 ${d.id} 는 다른 주체의 것이다`);
+    //  대화에서는 그 사람이 대화에서 낸 결정만 고친다 — 에이전트가 스스로 · 다른 사람이 낸 결정은 화면에서(격리 리뷰 4단계 R1 F1).
+    if (steeredBy(c) && d.steered_by !== steeredBy(c)) fail('not_yours', `결정 ${d.id} 는 대화에서 ${steeredBy(c)} 님이 낸 결정이 아니다 — 에이전트가 스스로 낸 결정은 사람이 화면에서 고친다`);
     if (!c.agent && d.agent_id && c.surface !== 'web') fail('human_only', '에이전트의 결정을 사람이 고치는 것은 화면에서 한다');
     const patch: Row = { updated_at: c.now };
     if (i.status === 'cancelled') {
@@ -873,6 +886,7 @@ export function registerWrites(def: Def): void {
     const cr = (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`);
     if (cr.status !== 'proposed') fail('bad_state', `변경안 ${cr.id} 는 ${cr.status} 상태다`);
     if (cr.proposed_by !== actorOf(c)) fail('not_yours', '낸 쪽만 거둔다');
+    if (steeredBy(c) && cr.steered_by !== steeredBy(c)) fail('not_yours', '대화에서는 그 사람이 대화에서 낸 변경안만 거둔다 — 에이전트가 스스로 · 다른 사람이 낸 것은 판정에서 반려한다');
     if (!i.note) fail('incomplete', '변경안을 거두려면 — 빠진 것 1가지: note(왜 거두나)');
     await q.upd('change_request', { id: cr.id }, { status: 'withdrawn', decision_note: i.note });
     if (cr.payload?.candidate_id) await q.upd('belief_candidate', { id: cr.payload.candidate_id }, { status: 'rejected', decided_by: actorOf(c), decided_at: c.now, decision_reason: `낸 쪽이 거둠: ${i.note}` });
@@ -886,6 +900,8 @@ export function registerWrites(def: Def): void {
     const judge = await judgeOf(q, cr), me = actorOf(c);
     if (c.surface === 'mcp') {
       if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 사람이 화면(판정함)에서 한다. 이 변경안의 판정 주체: ${judge}`);
+      //  대화에서 에이전트로 일해도 그 에이전트의 판정을 대신하지 못한다(격리 리뷰 4단계 R1 F1).
+      if (steeredBy(c)) fail('human_only', `대화에서 에이전트 ${c.agent?.key} 로 일해도 그 에이전트의 판정은 대신하지 못한다 — 판정은 판정함에서 사람이 한다`);
       if (cr.proposed_by === me) fail('self_review', '자기가 낸 변경안은 판정하지 못한다');
     } else if (!(c.admin || c.member === judge)) fail('not_judge', `이 변경안의 판정 주체는 ${judge} 다`);
     if (!['approve', 'reject'].includes(i.action)) fail('incomplete', '판정하려면 — 빠진 것 1가지: action(approve · reject)');

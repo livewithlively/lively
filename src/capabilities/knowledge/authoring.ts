@@ -657,9 +657,14 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
       const k = (out?.knowledge ?? out) as { name?: unknown; version?: unknown } | undefined;
       const name = typeof k?.name === "string" ? k.name : null;
       if (name && Number(k?.version ?? 1) === 1) {
-        const [{ agentOfMember }, { sessionAgentOf, stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
-        const owner = !user.appId && user.toolCeiling != null ? (await agentOfMember(user.userId))?.key ?? null
-          : !user.appId && ctx?.session ? await sessionAgentOf(String(ctx.session), user.userId) : null;
+        const [{ agentOfMember }, { sessionAgentOf, sessionAgentUsable, stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
+        let owner: string | null = null;
+        if (!user.appId && user.toolCeiling != null) owner = (await agentOfMember(user.userId))?.key ?? null;
+        else if (!user.appId && ctx?.session) {
+          //  붙여 둔 에이전트로 지금도 일할 수 있을 때만(기능 꺼짐 · 멈춤 · 물러남 · 요청 관계 밖이면 사람의 지식 — 기록 신원과 같은 판정 · 격리 리뷰 4단계 R1 F8).
+          const k = await sessionAgentOf(String(ctx.session), user.userId);
+          owner = k && (await sessionAgentUsable(k, user.userId)) ? k : null;
+        }
         if (owner) await stampOwnerAgent(name, owner);
       }
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }

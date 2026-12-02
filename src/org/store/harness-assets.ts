@@ -30,6 +30,8 @@ export interface OrgHarnessAsset {
   created_by: string | null;
   updated_at: string | null;
   updated_by: string | null;
+  /** #5827 4단계 — 주인 에이전트(있으면 구성원 컴퓨터에 깔지 않고 그 에이전트의 세션 · 실행에만 싣는다). 없으면 칸이 없다. */
+  agent_key?: string;
 }
 
 function mapAsset(row: Record<string, unknown>): OrgHarnessAsset {
@@ -46,6 +48,7 @@ function mapAsset(row: Record<string, unknown>): OrgHarnessAsset {
     frontmatter: fm && typeof fm === "object" && !Array.isArray(fm) ? (fm as Record<string, unknown>) : {},
     target_members: Array.isArray(tm) ? (tm as string[]) : null,
     paired_hook_id: (row.paired_hook_id as string) ?? null,
+    ...(row.agent_key ? { agent_key: String(row.agent_key) } : {}),
     enabled: row.enabled !== false,
     sort: (row.sort as number) ?? 0,
     version: (row.version as number) ?? 1,
@@ -69,7 +72,8 @@ export function assetContentHash(a: { kind: string; harness: string; description
 }
 
 export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
-  const r = await itemsPool.query(`SELECT ${ASSET_COLS} FROM org_harness_asset ORDER BY kind, sort, id`);
+  //  주인 에이전트는 to_jsonb 로 읽는다 — 칸이 아직 없는 롤 창에도 목록이 깨지지 않게(#5827 4단계 격리 리뷰 R1 F7).
+  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t ORDER BY kind, sort, id`);
   return r.rows.map(mapAsset);
 }
 
@@ -94,7 +98,7 @@ export async function listEnabledAssets(harness?: string, kind?: string, memberI
 }
 
 export async function getOrgHarnessAsset(id: string): Promise<OrgHarnessAsset | null> {
-  const r = await itemsPool.query(`SELECT ${ASSET_COLS} FROM org_harness_asset WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t WHERE id=$1`, [id]);
   return r.rows[0] ? mapAsset(r.rows[0]) : null;
 }
 

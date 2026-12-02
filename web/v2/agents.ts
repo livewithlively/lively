@@ -135,10 +135,11 @@ async function renderList(host: HTMLElement, params: URLSearchParams): Promise<v
     el('div', { class: 'ag-card-f' }, el('span', {}, '관리 ▸ 스킬 · 훅에서 정해요(관리자)')));
   replaceKids(host, top, goalsSection(goals?.goals ?? []),
     el('h2', { class: 'ag-sh' }, '에이전트', agents.length ? el('small', {}, String(agents.length)) : null),
+    //  기본 에이전트는 «늘 있음» 이다 — 만든 에이전트가 없어도 보인다(격리 리뷰 4단계 R1 F10).
     agents.length ? el('div', { class: 'ag-cards' }, base, cards)
-      : el('div', { class: 'ag-blank' }, el('span', { class: 'ag-ava big' }, icon('agent')), el('h2', {}, '아직 에이전트가 없어요'),
+      : el('div', {}, el('div', { class: 'ag-cards' }, base), el('div', { class: 'ag-blank' }, el('span', { class: 'ag-ava big' }, icon('agent')), el('h2', {}, '아직 에이전트가 없어요'),
         el('p', {}, '목표 하나를 맡길 에이전트를 만들어 보세요. 일하는 방식 · 쓸 도구 · 도는 때는 만든 뒤 «설정» 에서 언제든 바꿔요.'),
-        el('a', { class: 'ag-btn primary', href: '#/agents?new=1' }, icon('plus'), '새 에이전트')),
+        el('a', { class: 'ag-btn primary', href: '#/agents?new=1' }, icon('plus'), '새 에이전트'))),
     params.get('new') ? newAgentDrawer(() => go('#/agents')) : null);
 }
 
@@ -301,7 +302,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
 function chatTile(o: J): HTMLElement {
   const n = Number(o.spec?.sessions ?? 0);
   const may = o.viewer_may_request !== false;
-  return tile('', head('대화에서 쓰기', 'chat', '', n ? `지금 붙은 세션 ${n}개` : '붙은 세션 없음'),
+  return tile('', head('대화에서 쓰기', 'chat', '', n ? `최근 7일 이 에이전트로 일한 세션 ${n}개` : '붙은 세션 없음'),
     el('p', { class: 'ag-mute' }, '라이블리 대화 세션에서 «이 세션을 ' + String(o.agent?.name ?? '') + '(으)로 일하게 해 줘» 라고 하면 붙어요. 붙은 세션의 결정 · 결과 기록은 이 에이전트의 것으로 적히고, 맡은 역할 · 일하는 방식 · 기억이 세션에 실려요. 도구 권한은 그 사람의 것이에요.'),
     el('p', { class: 'ag-mute' }, may ? `붙이는 말: session_agent_attach — agent ${String(o.agent?.key ?? '')}` : '이 에이전트에게 일을 맡길 수 있는 사람만 붙여요 — 책임자에게 «요청할 수 있는 사람» 에 넣어 달라고 하세요.'));
 }
@@ -831,7 +832,8 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
   }
   more.push(exp);
   return el('article', { class: 'ag-judge' },
-    cardHead(x.kind_label ?? x.kind, x.agent_name ?? who(x.proposed_by), x.created),
+    //  사람이 대화에서 에이전트로 낸 변경안은 그 사람을 함께 보인다(#5827 4단계 격리 리뷰 R1 F2).
+    cardHead(x.kind_label ?? x.kind, x.agent_name ? (x.steered_by ? `${x.agent_name} — ${who(x.steered_by)} 님이 대화에서` : x.agent_name) : who(x.proposed_by), x.created),
     dt.candidate && dt.question ? el('small', {}, dt.question) : null,
     el('h3', {}, title), ...more,
     x.reason ? el('p', { class: 'ag-mute' }, `이유 — ${x.reason}`) : null,

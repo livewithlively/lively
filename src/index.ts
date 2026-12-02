@@ -126,6 +126,8 @@ console.log(`[boot] ${installTenantBinding()}`);
   //  #4684 — 세션에 붙인 앱 폴더(확보에 실을 목록 · 새 id 복원 때 넘기기).
   const { folderAppsFor, afterSessionCreate } = await import("./apps/session-app-folders.js");
   const { carrySessionApps, dropSessionApps } = await import("./apps/session-apps.js");
+  //  #5827 4단계 — 새 id 복원 때 붙인 에이전트도 넘긴다(격리 리뷰 4단계 R1 F5).
+  const { carrySessionAgents, dropSessionAgents } = await import("./v6/record/session-agent.js");
   //  #4427 — 구성원 AI 계정(Claude) 커넥터 정책(allowed 가 아니면 claude 세션에 claude.ai 커넥터를 싣지 않는다 — fail-closed).
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   registerGatewayCapabilities({ materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy,
@@ -134,7 +136,9 @@ console.log(`[boot] ${installTenantBinding()}`);
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
     assertSessionCwdVisible: (user, rootKey, subpath) => assertSessionCwdVisibleTo(viewerOf(user), rootKey, subpath),
     sessionAppFolders: {
-      listFor: (id) => folderAppsFor(id), carry: (from, to) => carrySessionApps(from, to), drop: (id) => dropSessionApps(id),
+      listFor: (id) => folderAppsFor(id),
+      carry: async (from, to) => { const n = await carrySessionApps(from, to); await carrySessionAgents(from, to).catch(() => 0); return n; },
+      drop: async (id) => { const n = await dropSessionApps(id); await dropSessionAgents(id).catch(() => 0); return n; },
       afterCreate: (id, sent, made, at) => { void afterSessionCreate(id, sent, made, at); },
     },
     kitSeedDeps: { getMember, buildBundle: async () => (await buildInstallBundle(SEED_HARNESSES)).buffer } });

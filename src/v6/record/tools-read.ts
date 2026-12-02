@@ -98,7 +98,7 @@ async function decisionView(q: Q, c: RecordCtx, d: Row, { full = true }: { full?
     SELECT s.dimension, s.rating, s.judged_score::float8 AS judged_score, s.rationale_md, s.assessor_kind, s.assessor, s.review_id, (s.review_id IS NOT NULL AND r.status <> 'held') AS provisional
       FROM assessment s LEFT JOIN review r ON r.id = s.review_id WHERE s.target_kind = 'decision' AND s.target_id = $1 ORDER BY s.id`, [d.id]);
   const agent = d.agent_id ? await q.one(`SELECT key FROM agent WHERE id=$1`, [d.agent_id]) : null;
-  const out = { id: d.id, title: d.title, area: d.area, weight: d.weight, status: d.status, actor: agent ? `agent:${agent.key}` : d.actor_member, exploratory: d.exploratory,
+  const out = { id: d.id, title: d.title, area: d.area, weight: d.weight, status: d.status, actor: agent ? `agent:${agent.key}` : d.actor_member, steered_by: d.steered_by ?? null, exploratory: d.exploratory,
     tier: d.tier_used, right_id: d.right_id, approver: d.approver, overridden: d.overridden, override_reason_md: d.override_reason_md, decided: day(d.decided_at), result_due: day(d.result_due_at),
     created: day(d.created_at), release_id: d.release_id, goal_id: d.goal_id, chosen_md: d.chosen_md, predictions, beliefs, effects, assessments };
   if (!full) return out;
@@ -191,7 +191,7 @@ async function agentExposureOf(a: Row, o: { requesters?: Requester[]; writes?: W
 async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean } = {}): Promise<Row> {
   const agent = cr.agent_id ? await q.one(`SELECT key, name FROM agent WHERE id=$1`, [cr.agent_id]) : null;
   const p = cr.payload ?? {};
-  const base = { id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], status: cr.status, agent: agent?.key ?? null, agent_name: agent?.name ?? null, proposed_by: cr.proposed_by, proposed_via: cr.proposed_via,
+  const base = { id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], status: cr.status, agent: agent?.key ?? null, agent_name: agent?.name ?? null, proposed_by: cr.proposed_by, proposed_via: cr.proposed_via, steered_by: cr.steered_by ?? null,
     reason: cr.reason, judge: cr.status === 'proposed' ? await judgeOf(q, cr) : null, reviewed_by: cr.reviewed_by, decision_note: cr.decision_note, created: day(cr.created_at), reviewed: day(cr.reviewed_at),
     decision_id: cr.decision_id, review_id: cr.review_id };
   let effect = null, detail = null;
@@ -385,7 +385,7 @@ async function dueForMember(q: Q, c: RecordCtx, member: string): Promise<Row[]> 
   const add = (kind: string, ref: string, text: string, since: unknown): number => out.push({ kind, ref, text, since: day(since) });
   for (const cr of await q.all(`SELECT * FROM change_request WHERE status='proposed' ORDER BY id`)) {
     const j = await judgeOf(q, cr);
-    if (j === member || (c.admin && member === c.member && j === 'role:admin')) add('to_judge', `change:${cr.id}`, `${KIND_LABEL[cr.kind]} — ${cr.proposed_by} 가 냈다`, cr.created_at);
+    if (j === member || (c.admin && member === c.member && j === 'role:admin')) add('to_judge', `change:${cr.id}`, `${KIND_LABEL[cr.kind]} — ${cr.proposed_by} 가 냈다${cr.steered_by ? `(${cr.steered_by} 님이 대화에서)` : ''}`, cr.created_at);
   }
   for (const d of await q.all(`SELECT d.id, d.title, d.goal_id, d.updated_at FROM decision d JOIN decision_right r ON r.id=d.right_id
                                 WHERE d.tier_used='post_review' AND r.monitor=$1 AND d.status='measured'

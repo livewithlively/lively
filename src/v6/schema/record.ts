@@ -847,6 +847,10 @@ ALTER TABLE agent ADD COLUMN IF NOT EXISTS member_id text`,
   `ALTER TABLE agent ADD COLUMN IF NOT EXISTS requesters jsonb`,
   `-- #5827 2단계 — «바깥 앱에 쓰기» 손발(bridge_post)의 범위: [{bridge, places:[채널 id]}]. 관리자가 판정한다(수집기 채널 고르기와 같다). null · [] = 어디에도 쓰지 못한다.
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS writes jsonb`,
+  `-- #5827 4단계 — 사람이 대화(세션)에서 에이전트로 일하며 낸 변경안 · 결정의 그 사람(구성원 id). 이 기록은 결정권의 바로 확정을 쓰지 않고,
+--   잇기 · 고치기 · 거두기는 그 사람만 한다(격리 리뷰 4단계 R1 F1 · F2). null = 에이전트가 스스로(실행) 냈거나 사람이 사람으로 냈다.
+ALTER TABLE change_request ADD COLUMN IF NOT EXISTS steered_by text`,
+  `ALTER TABLE decision ADD COLUMN IF NOT EXISTS steered_by text`,
   `-- 사람이 에이전트에게 남긴 말(방향 · 우선순위 · 잘한 점 · 고칠 점) — 다음 실행의 지시에 실리고, 실린 실행을 적는다(전달됨).
 --   검토(review)와 다르다: 검토는 열고 · 참여하고 · 확정하는 모임이고, 이것은 한 사람이 언제든 남기는 한마디다.
 CREATE TABLE IF NOT EXISTS agent_feedback (

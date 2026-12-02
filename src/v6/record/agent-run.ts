@@ -7,7 +7,7 @@
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
-import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, type Routine } from "./agent-spec.js";
+import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, RUN_INSTRUCTIONS_MAX, type Routine } from "./agent-spec.js";
 import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
@@ -119,7 +119,8 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   });
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다(누구의 눈으로 거를지 모른다).
-  const extra = memberId ? await (await import("./session-agent.js")).agentMemorySkillsMd(key, memberId).catch(() => "") : "";
+  //   실행 지시 상한(RUN_INSTRUCTIONS_MAX) 안에서 남은 만큼만 싣는다(격리 리뷰 4단계 R1 F9 — 상한을 계산한 뒤에 덧붙였다).
+  const extra = memberId ? await (await import("./session-agent.js")).agentMemorySkillsMd(key, memberId, { budget: RUN_INSTRUCTIONS_MAX - text.length - 2, where: "run" }).catch(() => "") : "";
   return {
     key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: extra ? `${text}\n\n${extra}` : text, memberId,
     tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, routine, feedbackIds,
