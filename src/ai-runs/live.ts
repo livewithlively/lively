@@ -117,10 +117,27 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     //  #5827 에이전트 실행 — 지시 · 도구 · 리듬은 에이전트 기록(코어)의 설정에서 짓는다(앱 판을 올리지 않는다). 기본 기록 도구는 세션에 싣는 기록 도구 전부.
     jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
     agentRun: async (key, o) => {
-      const [{ planAgentRun }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
-      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null });
+      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null });
       return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null,
-        feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions };
+        feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
+        //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
+        memberId: p.memberId, toolFilter: p.memberId ? [...await agentToolNames(RECORD_MCP_TOOL_NAMES)] : null };
+    },
+    //  #5827 1단계 — 실행에 박힌 에이전트 · 그 책임자(칸이 아직 없으면 null — 롤 창).
+    //   박힌 에이전트 읽기는 실패하면 던진다(이어받기를 막는 판정이라 못 읽은 채 열지 않는다) — 칸이 없는 롤 창은 to_jsonb 가 null 을 준다.
+    runRecordAgent: async (runId) => {
+      const { itemsPool } = await import("../db/client.js");
+      const r = (await itemsPool.query(`SELECT to_jsonb(r)->>'record_agent' AS a FROM org_app_ai_run r WHERE r.id = $1`, [runId])).rows[0] as { a?: string | null } | undefined;
+      return r?.a || null;
+    },
+    runAgentSponsor: async (runId) => {
+      try {
+        const { itemsPool } = await import("../db/client.js");
+        const r = (await itemsPool.query(
+          `SELECT a.sponsor_member AS s FROM org_app_ai_run r JOIN agent a ON a.key = to_jsonb(r)->>'record_agent' WHERE r.id = $1`, [runId])).rows[0] as { s?: string | null } | undefined;
+        return r?.s || null;
+      } catch { return null; }
     },
     agentRunStarted: async (prep, runId) => { await (await import("../v6/record/agent-run.js")).markFeedbackDelivered(prep.feedbackIds, runId); },
     //  작업 행의 도구 호출 단계 — 작업 실행 하나 보기가 싣는다.

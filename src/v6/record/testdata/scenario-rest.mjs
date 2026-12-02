@@ -14,7 +14,11 @@ export async function rest(h, ids) {
   const claimNow = async () => (await call(who.growth(T('2027-02-10', 8)), 'belief_get', { id: ids.belief1 })).current.claim;
 
   // ── 에이전트 정의 ──
-  await call(who.ceo(T('2027-02-03')), 'agent_define', { key: 'conversion', app_id: 'app-conversion', reason: '화면과 정기 작업을 담은 앱을 잇는다', apply: true });
+  //  #5827 1단계 — «돌리는 앱» 입력은 없어졌다(agent_define 이 거절한다). 앱에 묶인 옛 에이전트(1단계 전의 자료)를 그대로 심는다 —
+  //   박히지 않은 그 앱의 작업은 지금도 그 앱의 에이전트들의 금지 도구를 뺀다(denied-tools.forbiddenToolsOfApp).
+  await blocked(who.ceo(T('2027-02-03')), 'agent_define', { key: 'conversion', app_id: 'app-conversion', reason: '화면과 정기 작업을 담은 앱을 잇는다', apply: true },
+    'invalid', '«돌리는 앱»(app_id) 입력 — 앱이 부르게 하려면 요청 관계에 앱을 넣는다');
+  await h.sql(`UPDATE agent SET app_id = 'app-conversion' WHERE key = 'conversion'`);
   await call(who.ceo(T('2027-02-03', 10)), 'agent_define', { key: 'auditor', name: '근거 검토', sponsor_member: 'm-ceo', charter_md: '다른 에이전트가 낸 믿음의 후보를 근거와 견주어 판정한다', reason: '믿음 판정을 맡을 주체를 둔다', apply: true });
   r = await call(member('m-growth', T('2027-02-03', 11), 'box-m-0203'), 'agent_define', { key: 'helper', name: '도우미', sponsor_member: 'm-growth', charter_md: '시험', reason: '세션에서 에이전트를 만들자고 한다' });
   check('세션에서 낸 에이전트 정의는 변경안으로 남는다 — 확정은 사람이 화면에서', r.status === 'proposed' && r.judge === 'role:admin');

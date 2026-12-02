@@ -427,16 +427,17 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
   {
     name: "agent_define", tool: "agent_define", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/define" },
     title: "에이전트 정의",
-    description: "에이전트를 만들거나 역할 · 단계 · 책임자 · 돌리는 앱 · 설정(일하는 방식 · 손발 · 리듬)을 고치자고 낸다. 세션에서 내면 변경안으로 남고 사람이 화면에서 확정한다(손발을 넓히는 것은 권한이라 늘 사람이 판정한다). 설정은 다음 실행부터 먹는다 — 앱 판을 올리지 않는다. 단계(learning · probation · working)는 표시이고 권한은 결정권 표가 정한다. paused · retired 면 그 에이전트는 기록을 쓰지 못하고 실행되지 않는다. 한 앱이 에이전트 여럿을 돌린다.",
+    description: "에이전트를 만들거나 역할 · 단계 · 책임자 · 요청 관계 · 설정(일하는 방식 · 손발 · 리듬)을 고치자고 낸다. 에이전트는 자기 신원(워크스페이스 구성원)으로 일한다 — 책임자 · 요청자의 신원을 빌리지 않는다. 세션에서 내면 변경안으로 남고 사람이 화면에서 확정한다(손발을 넓히는 것은 권한이라 늘 사람이 판정한다). 설정은 다음 실행부터 먹는다 — 앱 판을 올리지 않는다. 단계(learning · probation · working)는 표시이고 권한은 결정권 표가 정한다. paused · retired 면 그 에이전트는 기록을 쓰지 못하고 실행되지 않는다. 한 앱이 에이전트 여럿을 돌린다.",
     input: {
       key: str("고정된 짧은 이름"),
       name: str("이름"),
       sponsor_member: str("책임지는 사람"),
       stage: str("learning | probation | working | paused | retired"),
       charter_md: str("맡은 역할"),
-      app_id: str("이 에이전트를 돌리는 앱(실행 자리 · 슬랙 같은 연결 · 동의받은 도구의 울타리)"),
+      app_id: str("없어짐 — 주면 거절한다(돌리는 앱은 없어졌다. 앱이 이 에이전트를 부르게 하려면 requesters 에 {kind:'app', id})"),
+      requesters: objs("요청 관계 — 일을 맡길 수 있는 쪽 [{kind:'all'} | {kind:'member', id} | {kind:'team', id} | {kind:'app', id}](app = 그 앱이 자기 로직으로 부를 수 있다). 통째로 갈아 끼운다 · 50개까지. 책임자는 늘 요청할 수 있다. 새 에이전트의 기본은 모두"),
       instructions_md: str("일하는 방식 — 실행마다 지시에 실린다(12,000자까지)"),
-      tools: strs("손발 — 실행이 쓸 라이블리 도구 이름(기록 도구는 늘 켜져 있어 적지 않는다 · 60개까지). [] 는 기록 도구만. 그 앱이 동의받은 도구 밖은 실행에서 빠진다"),
+      tools: strs("손발 — 실행이 쓸 라이블리 도구 이름(기록 도구는 늘 켜져 있어 적지 않는다 · 60개까지). [] 는 기록 도구만. 게이트웨이 도구 가운데 고르고, 앱 문맥이 있어야 도는 도구(store_* · app_notify 등) · 관리자 도구는 받지 않는다. 쓸 수 있는지는 에이전트 구성원의 권한(관리자가 정한다)이 정한다"),
       routines: objs("리듬 — 정기 실행 [{key, title, cron, task_md, enabled?}] · cron 은 조직 시간대 벽시계 5칸(평일 9시 = '0 9 * * 1-5') · task_md 는 그때 할 일(4,000자까지) · 12개까지. 목록을 통째로 갈아 끼운다"),
       reason: str("왜"),
       apply: bool("사람이 화면에서 바로 확정"),
@@ -490,6 +491,15 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
     input: {
       all: bool("관리자가 전부 볼 때"),
       member: str("관리자가 다른 사람의 판정함을 볼 때"),
+    },
+  },
+  {
+    name: "agent_exposure", tool: "agent_exposure", face: "human", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/exposure" },
+    title: "에이전트 노출 경고",
+    description: "이 에이전트를 통해 원래 볼 수 없는 자료가 전달될 수 있는 사람 수와 그 자료(지식 · 자료 · 기록 · 데이터소스 · DB 언마스크 · 비공개 목록)를 센다. 에이전트가 아는 것은 그 에이전트의 결과를 받는 사람 모두가 알 수 있다고 보고 둘로 센다 — 바로 받는 사람(일을 맡길 수 있는 사람 · 책임자)과 열린 자리로 받는 사람(워크스페이스 사람 전원 — 기록 · 지식의 기본 공개범위가 open 이다). requesters 를 주면 저장하기 전의 요청 관계로 센다. 책임자 · 관리자만 본다.",
+    input: {
+      agent: str("에이전트 key"),
+      requesters: str("JSON 배열 — 저장하기 전의 요청 관계로 셀 때([{kind:'all'} | {kind:'member',id} | {kind:'team',id} | {kind:'app',id}])"),
     },
   },
   {

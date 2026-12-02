@@ -725,4 +725,7 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS app_id TEXT;`);
   //  mcp_call_log.app — 호출 귀속(관측 전용, 권한 판정 불사용 — design D3-5).
   await pool.query(`ALTER TABLE mcp_call_log ADD COLUMN IF NOT EXISTS app TEXT;`);
+  //  #5827 1단계 — 에이전트 작업 토큰의 호출이면 그 작업 번호(관측 전용). 감사의 actor 가 에이전트 구성원이라, 이 칸으로 작업 → 실행 → 요청자를 잇는다
+  //   (실행 행은 지우지 않는다 · 격리 리뷰 R2 S8).
+  await pool.query(`ALTER TABLE mcp_call_log ADD COLUMN IF NOT EXISTS agent_job BIGINT;`);
 }

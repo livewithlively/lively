@@ -7,11 +7,11 @@
 //   실행 기록(«행동»)에 남의 실행이 보이거나, 띄우지 못한 실행이 피드백을 «전달됨» 으로 지운다.
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
-//   P1 실행 짓기 — 스위치 꺼짐 404 not_enabled · 없는 에이전트 404 · 멈춤 · 물러남 409 · 다른 앱의 토큰 403 not_this_app · 없는 리듬 404
-//   P2 실행 짓기 — 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱(agent-record)으로 돈다 · 그 앱의 토큰만 받는다
+//   P1 실행 짓기 — 스위치 꺼짐 404 not_enabled · 없는 에이전트 404 · 멈춤 · 물러남 409 · 부를 수 있는 앱이 아닌 앱 403 not_requester_app(#5827 1단계) · 없는 리듬 404
+//   P2 실행 짓기 — 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱(agent-record)으로 돈다 · 요청 관계에 없는 앱은 받지 않는다
 //   P3 실행 짓기 — 아직 전하지 않은 피드백만 들어온 차례로 실린다 · 리듬의 할 일 · 이름표
 //   N1 지금 깨우기 — 스위치 꺼짐 404 · 없는 에이전트 404 · 책임자도 관리자도 아님 403 · 세션 토큰(사람의 화면이 아님) 403 · 앱 토큰 403
-//   N2 지금 깨우기 — 책임자가 그 앱에 동의하지 않았으면 403 consent_required(실행 행 없음) · 동의하면 접수(실행 행) → 작업 자리 없음 501 → 실행 행 실패 · 피드백은 그대로(전달되지 않음)
+//   N2 지금 깨우기 — 앱 동의를 보지 않는다(#5827 1단계 — 에이전트는 자기 신원으로 돈다) · 접수(실행 행) → 작업 자리 없음 501 → 실행 행 실패 · 피드백은 그대로(전달되지 않음)
 //   N3 지금 깨우기 — 워크스페이스 API 키가 없으면 409(실행 행 없음)
 //   N4 지금 깨우기 — 관리자는 남의 에이전트를 깨운다(책임자가 아니어도)
 //   C2 리듬 — 잡 id 가 리듬 앵커가 아니면 error · 스위치 꺼짐 · 멈춤 · 없는 에이전트 · 책임자 비활성은 skipped · 정상이면 접수까지(작업 자리 없음 → skipped 501)
@@ -21,7 +21,7 @@
 //   H2 회사 목표 — 볼 수 있는 목적만 · 잠긴 목적은 연결(위아래)로도 드러나지 않는다
 //   K1 롤 창 — 칸 자료형을 마이그레이션 전에 읽어 둔 게이트웨이도, 마이그레이션 뒤에는 새 칸을 쓴다(한 번 다시 읽는다) · 칸이 정말 없으면 그대로 실패(되풀이하지 않는다)
 //   K2 롤 창 — 피드백 표가 아직 없어도 깨어날 때 받는 글 · 한눈에 보기 · 실행 짓기가 선다(빈 피드백) · 정기 작업 제약에 agent_routine 이 없으면 리듬 저장은 503 not_ready
-//   N4' 관리자가 깨워도 책임자의 이름으로 돈다(실행 행의 requester = 책임자 · 이름표에 깨운 사람) · 책임자가 동의하지 않았으면 403 sponsor_consent_required
+//   N4' 관리자가 깨우면 — 요청 관계 안이면 그 관리자가 요청자 · 관계 밖이면 요청자 = 에이전트 구성원(결과를 받지 않는다 · 격리 리뷰 R2 S3) · 이름표에 깨운 사람
 //   C2' 앞 실행 검사는 에이전트까지 본다 — 기본 앱을 함께 쓰는 다른 에이전트의 같은 리듬 key 가 돌고 있어도 건너뛰지 않는다
 //   S5 리듬 맞추기는 리듬 · 단계가 바뀔 때만 — 이름만 고친 저장은 운영자가 끈 행 · 멈춘 행을 건드리지 않는다 · 시각을 바꾸면 멈춘 행이 되살아난다
 import "../../../scripts/test-apps-root.mjs";
@@ -96,8 +96,10 @@ try {
   const web = { surface: "web", member: OWNER, admin: true };
   await record.call("agent_define", web, { key: "ar-solo", name: "혼자", sponsor_member: SPONSOR, charter_md: "가격을 맡는다", reason: "시험", apply: true,
     instructions_md: "숫자를 먼저 말한다", routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "어제 전환을 잰다" }] });
-  await record.call("agent_define", web, { key: "ar-m1", name: "여럿 하나", sponsor_member: SPONSOR, charter_md: "시험", app_id: "ar-app", reason: "시험", apply: true });
-  await record.call("agent_define", web, { key: "ar-m2", name: "여럿 둘", sponsor_member: SPONSOR, charter_md: "시험", app_id: "ar-app", reason: "시험", apply: true });
+  //  한 앱에 묶인 에이전트 둘(1단계 전의 자료 — «돌리는 앱» 입력은 없어졌다). 요청 관계는 정하기 전(null = 모두 + 그 앱).
+  await record.call("agent_define", web, { key: "ar-m1", name: "여럿 하나", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
+  await record.call("agent_define", web, { key: "ar-m2", name: "여럿 둘", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
+  await itemsPool.query(`UPDATE agent SET app_id = 'ar-app', requesters = NULL WHERE key IN ('ar-m1','ar-m2')`);
   await record.call("agent_define", web, { key: "ar-paused", name: "멈춤", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await record.call("agent_define", web, { key: "ar-paused", stage: "paused", reason: "멈춤", apply: true });
 
@@ -107,8 +109,8 @@ try {
   p1.push(await attempt(() => planAgentRun("ar-paused", { trigger: "now" })));
   p1.push(await attempt(() => planAgentRun("ar-m1", { appId: "ar-other-app", trigger: "app" })));
   p1.push(await attempt(() => planAgentRun("ar-solo", { routine: "weekly", trigger: "now" })));
-  chk("P1 없는 에이전트 404 · 멈춤 409 · 다른 앱의 토큰 403 not_this_app · 없는 리듬 404",
-    p1[0].status === 404 && p1[1].status === 409 && p1[2].status === 403 && p1[2].code === "not_this_app" && p1[3].status === 404 && /daily/.test(p1[3].msg), p1);
+  chk("P1 없는 에이전트 404 · 멈춤 409 · 부를 수 있는 앱이 아닌 앱 403 not_requester_app · 없는 리듬 404",
+    p1[0].status === 404 && p1[1].status === 409 && p1[2].status === 403 && p1[2].code === "not_requester_app" && p1[3].status === 404 && /daily/.test(p1[3].msg), p1);
   const solo = await planAgentRun("ar-solo", { trigger: "now" });
   const soloWrongApp = await attempt(() => planAgentRun("ar-solo", { appId: "ar-app", trigger: "app" }));
   chk("P2 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱으로 돈다 · 다른 앱의 토큰은 받지 않는다", solo.appId === "agent-record" && soloWrongApp.status === 403, { solo: solo.appId, soloWrongApp });
@@ -148,34 +150,33 @@ try {
       && n1.app.status === 403 && (n1.app.json?.code === "human_only" || /앱 권한 밖/.test(n1.app.json?.error ?? ""))
       && (await runRows()).length === 0, Object.fromEntries(Object.entries(n1).map(([k, v]) => [k, [v.status, v.json?.code]])));
 
-  // ── N2 동의 ──
-  const n2a = await wake("ar-solo", loginS);
-  chk("N2 책임자가 기본 「에이전트」 앱에 동의하지 않았으면 403 consent_required(앱 · 상태 실림) · 실행 행 없음",
-    n2a.status === 403 && n2a.json?.code === "consent_required" && n2a.json?.app_id === "agent-record" && n2a.json?.consent === "none" && (await runRows()).length === 0, [n2a.status, n2a.text]);
-  const grant = await call("POST", "/api/ui/apps/agent-record/grant", loginS, {});
-
-  // ── N3 API 키가 없으면 409 ──
+  // ── N2 · N3 앱 동의를 보지 않는다 — 키가 없으면 409 ──
   const n3 = await wake("ar-solo", loginS);
-  chk("N3 동의했어도 워크스페이스 API 키가 없으면 409 · 실행 행 없음", n3.status === 409 && /API 키/.test(n3.json?.error ?? n3.text) && (await runRows()).length === 0, [n3.status, n3.text]);
+  chk("N2 · N3 책임자의 앱 동의 없이도 깨운다(동의 표지가 아니다) — 워크스페이스 API 키가 없으면 409 · 실행 행 없음",
+    n3.status === 409 && n3.json?.code !== "consent_required" && /API 키/.test(n3.json?.error ?? n3.text) && (await runRows()).length === 0, [n3.status, n3.text]);
 
   // ── N2 접수 → 작업 자리 없음(501) ──
   await setMemberSecret(GATEWAY_OWNER, "anthropic_api_key", "", { secret: "sk-ant-pgt-not-real" }, "pgt");
   const n2b = await wake("ar-solo", loginS, { routine: "daily" });
   const rows2 = await runRows();
   const fb2 = (await itemsPool.query(`SELECT id, delivered_run FROM agent_feedback WHERE id = ANY($1::bigint[]) ORDER BY id`, [[f1.feedback_id, f2.feedback_id]])).rows;
-  chk("N2 동의하면 접수된다 — 실행 행(에이전트 · 리듬 · 기본 앱 · 누른 사람) · 작업 자리가 없어 501 · 실행 행은 실패로 닫힌다",
-    grant.status === 200 && n2b.status === 501 && rows2.length === 1 && rows2[0].record_agent === "ar-solo" && rows2[0].job_name === "daily" && rows2[0].app_id === "agent-record"
-      && rows2[0].requester === SPONSOR && rows2[0].status === "failed", { grant: grant.status, n2b: [n2b.status, n2b.text], rows2 });
+  chk("N2 접수된다 — 실행 행(에이전트 · 리듬 · 기본 앱 · 누른 사람) · 작업 자리가 없어 501 · 실행 행은 실패로 닫힌다",
+    n2b.status === 501 && rows2.length === 1 && rows2[0].record_agent === "ar-solo" && rows2[0].job_name === "daily" && rows2[0].app_id === "agent-record"
+      && rows2[0].requester === SPONSOR && rows2[0].status === "failed", { n2b: [n2b.status, n2b.text], rows2 });
   chk("N2 띄우지 못한 실행은 피드백을 «전달됨» 으로 지우지 않는다", fb2.every((f) => f.delivered_run == null), fb2);
 
-  // ── N4 관리자는 남의 에이전트를 깨운다 — 책임자의 이름으로 ──
+  // ── N4 관리자는 남의 에이전트를 깨운다 — 요청 관계 안이면 그 관리자가 요청자 · 밖이면 에이전트 구성원이 요청자 ──
   const n4b = await wake("ar-solo", loginO);
   const lastRun = (await itemsPool.query(`SELECT requester, label FROM org_app_ai_run ORDER BY id DESC LIMIT 1`)).rows[0];
-  chk("N4 관리자가 깨워도 책임자의 이름으로 돈다 — 관리자 자신의 동의는 필요 없다(책임자가 동의했다) · requester = 책임자 · 이름표에 깨운 사람",
-    n4b.status === 501 && lastRun.requester === SPONSOR && /관리자 깨움/.test(lastRun.label), { n4b: [n4b.status, n4b.text], lastRun });
-  const n4c = await wake("ar-m1", loginO);
-  chk("N4 책임자가 그 앱에 동의하지 않은 에이전트를 관리자가 깨우면 403 sponsor_consent_required(관리자가 대신 동의하지 못한다)",
-    n4c.status === 403 && n4c.json?.code === "sponsor_consent_required", [n4c.status, n4c.text]);
+  chk("N4 관리자가 깨운다(요청 관계 «모두» 안) — 앱 동의 없이 · requester = 그 관리자 · 이름표에 깨운 사람",
+    n4b.status === 501 && lastRun.requester === OWNER && /관리자 깨움/.test(lastRun.label), { n4b: [n4b.status, n4b.text], lastRun });
+  await record.call("agent_define", web, { key: "ar-narrow", name: "좁은", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,
+    requesters: [{ kind: "member", id: SPONSOR }] });
+  const n4c = await wake("ar-narrow", loginO);
+  const narrowRun = (await itemsPool.query(`SELECT requester, label FROM org_app_ai_run ORDER BY id DESC LIMIT 1`)).rows[0];
+  const narrowMember = (await itemsPool.query(`SELECT member_id FROM agent WHERE key = 'ar-narrow'`)).rows[0]?.member_id;
+  chk("N4' 요청 관계 밖 관리자가 깨우면 requester = 에이전트 구성원(관리자는 결과를 받지 않는다 — 격리 리뷰 R2 S3) · 이름표에 깨운 사람",
+    n4c.status === 501 && !!narrowMember && narrowRun.requester === narrowMember && /관리자 깨움/.test(narrowRun.label), { n4c: [n4c.status, n4c.text], narrowRun, narrowMember });
 
   // ── N6 앱 토큰 — 실행 접수 도구(app_ai_run)를 동의받지 않은 앱(빌트인 「에이전트」 앱 포함)의 토큰은 에이전트 실행을 보내지 못한다 ──
   const builtinTok = await mint(SPONSOR, "app:agent-record", scopes, { appId: "agent-record" });
@@ -211,8 +212,8 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   chk("C2 잡 id 가 리듬 앵커가 아니면 error · 없는 에이전트 · 멈춤 · 스위치 꺼짐은 skipped",
     c2.forged.status === "error" && c2.unknown.status === "skipped" && c2.paused.status === "skipped" && off.status === "skipped", { c2, off });
-  chk("C2 정상 리듬은 책임자 이름으로 접수까지 간다(실행 행 · 리듬 key · 출처 schedule) — 작업 자리가 없어 skipped(501)",
-    ok2.status === "skipped" && /501/.test(JSON.stringify(ok2.summary)) && after.length === before + 1 && after.at(-1).requester === SPONSOR && after.at(-1).job_name === "daily", { ok2, last: after.at(-1) });
+  chk("C2 정상 리듬은 에이전트 구성원의 이름으로 접수까지 간다(실행 행 · 리듬 key · 출처 schedule) — 작업 자리가 없어 skipped(501)",
+    ok2.status === "skipped" && /501/.test(JSON.stringify(ok2.summary)) && after.length === before + 1 && after.at(-1).requester === "agent-ar-solo" && after.at(-1).job_name === "daily", { ok2, last: after.at(-1) });
   chk("P1 · N1 스위치가 꺼진 워크스페이스는 실행 짓기 404 not_enabled · 지금 깨우기 404 · 금지 도구 빈 목록",
     offPlan.status === 404 && offPlan.code === "not_enabled" && offWake.status === 404 && offWake.json?.code === "not_enabled" && offDenied.length === 0, { offPlan, offWake: offWake.status, offDenied });
 
@@ -238,7 +239,8 @@ try {
     `INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent) VALUES ('done', $1, $2, 'member', 'agent', 'api_key', 'job', 'p', $3, $4)`,
     [appId, SPONSOR, label, agent]);
   await ins("ar-app", "ar-m1", "m1 의 실행"); await ins("ar-app", "ar-m2", "m2 의 실행"); await ins("ar-app", null, "옛 실행(여럿인 앱)");
-  await record.call("agent_define", web, { key: "ar-lone", name: "외톨이", sponsor_member: SPONSOR, charter_md: "시험", app_id: "ar-lone-app", reason: "시험", apply: true });
+  await record.call("agent_define", web, { key: "ar-lone", name: "외톨이", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
+  await itemsPool.query(`UPDATE agent SET app_id = 'ar-lone-app' WHERE key = 'ar-lone'`);   // 1단계 전의 자료(앱에 묶인 에이전트)
   await ins("ar-lone-app", null, "옛 실행(하나인 앱)");
   const runsOf = async (key) => (await record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: key })).runs.map((r) => r.label);
   const h1 = { m1: await runsOf("ar-m1"), lone: await runsOf("ar-lone"), solo: await runsOf("ar-solo") };
@@ -322,7 +324,7 @@ try {
   chk("V1 판정 한 줄 — 고치기는 «전 → 뒤» 와 손발 · 리듬을 사람의 말로, 만들기는 이름 · 책임자의 표시 이름으로, 판정이 끝난 것은 바뀐 뒤 값만",
     v1p.json?.status === "proposed" && v1c.json?.status === "proposed"
       && v1.pending === "에이전트를 고친다 — 단계 파악하는 중 → 멈춤 · 손발 고르지 않음 → knowledge_search · 리듬 더함 «주간 회고» / 끔 «아침 확인»"
-      && v1.create === "새 에이전트를 만든다: «새내기» — 책임자 책임자 · 단계 파악하는 중" && v1.applied === "에이전트를 고친다 — 이름 «카드2»",
+      && v1.create === "새 에이전트를 만든다: «새내기» — 책임자 책임자 · 단계 파악하는 중 · 요청 모두" && v1.applied === "에이전트를 고친다 — 이름 «카드2»",
     { v1p: [v1p.status, v1p.json?.status, v1p.json?.code], v1c: [v1c.status, v1c.json?.status], v1a: v1a.status, v1 });
 } catch (e) {
   fail++;

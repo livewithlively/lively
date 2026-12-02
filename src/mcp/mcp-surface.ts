@@ -15,6 +15,7 @@ export interface ToolCandidate {
   inputSchema?: unknown;   // MCP inputSchema(JSON Schema) — 하네스가 보는 입력 필드/타입. zod→JSON Schema 변환(SDK 와 동일 표면).
   alwaysLoadDefault?: boolean; // 코드 기본 주입모드(cap.meta 의 anthropic/alwaysLoad). 운영자 override(org_tool.always_load)가 최종 결정. 웹 토글의 '기본' 표시용(#187).
   autoApproveDefault?: boolean; // 행이 없을 때의 자동승인 기본값(builtinAutoApproveDefault). 웹 토글의 초기값 — 저장하면 이 값이 행에 실린다.
+  scope?: string | null;   // 그 능력이 요구하는 scope(capability 만 · db 는 없음) — #5827 에이전트 손발 후보가 관리자 · 실행 환경 도구를 빼는 데 쓴다(스토어 계층이 능력 등록부를 부르지 않게).
 }
 
 // 행이 없을 때도 자동승인하지 않는 builtin — NAS 파일을 지우거나 덮는 도구(FTP 에는 휴지통이 없다).

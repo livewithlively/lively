@@ -60,11 +60,33 @@ export async function isHumanSurface(user: LivelyUser | undefined, ctx: Capabili
   return isPersonalLoginToken(user);
 }
 
-/** 앱에 묶인 에이전트(물러난 것은 뺀다)의 key 목록. */
+/**
+ * 앱에 묶인 에이전트(물러난 것은 뺀다)의 key 목록 — 앱 토큰 · 세션에 붙인 앱으로 «그 에이전트로» 적는 옛 갈래가 쓴다.
+ *  #5827 1단계 — 구성원이 이어진 에이전트는 빼다: 그 에이전트는 자기 신원(작업 토큰)으로만 적는다. 남기면 요청 관계 밖 사람이 앱 토큰 · 세션으로
+ *   그 에이전트의 이름을 빌려 기록한다(격리 리뷰 R2 S4). 대화 세션을 에이전트로 쓰는 길은 4단계에서 연다. 칸이 아직 없는 롤 창은 to_jsonb 가 null 을 준다.
+ */
 async function agentKeysOfApps(appIds: string[]): Promise<string[]> {
   if (!appIds.length) return [];
-  const rows = (await itemsPool.query(`SELECT key FROM agent WHERE app_id = ANY($1) AND stage <> 'retired' ORDER BY id`, [appIds])).rows as Array<{ key: string }>;
+  const rows = (await itemsPool.query(
+    `SELECT key FROM agent a WHERE a.app_id = ANY($1) AND a.stage <> 'retired' AND to_jsonb(a)->>'member_id' IS NULL ORDER BY a.id`, [appIds])).rows as Array<{ key: string }>;
   return rows.map((r) => r.key);
+}
+
+/**
+ * #5827 1단계 — 에이전트 구성원의 작업 토큰(도구 상한 · 앱 없음)이면 그 구성원에 이어진 에이전트와 그 작업. 아니면 null.
+ *  살아 있는 작업 행(그 에이전트가 박힌 · 이 토큰의 지문)이 있어야 받는다 — 상한 없는 토큰 · 끝난 작업의 토큰으로 «에이전트로» 적지 못하게(격리 리뷰 R1 F5).
+ */
+async function agentMemberJob(user: LivelyUser): Promise<{ key: string; stage: string; jobId: number | null } | null> {
+  if (user.appId || user.toolCeiling == null || !user.userId) return null;
+  const { agentOfMember } = await import("../v6/record/agent-member.js");
+  const a = await agentOfMember(user.userId);
+  if (!a) return null;
+  const prefix = user.tokenHashPrefix;
+  if (!prefix || !/^[0-9a-f]{12,64}$/.test(prefix)) return { key: a.key, stage: a.stage, jobId: null };
+  const row = (await itemsPool.query(
+    `SELECT id FROM org_agent_job j WHERE j.status IN ('starting','running') AND j.mcp_token_hash LIKE $1 || '%' AND to_jsonb(j)->>'record_agent' = $2 ORDER BY id DESC LIMIT 1`,
+    [prefix, a.key])).rows[0] as { id?: string | number } | undefined;
+  return { key: a.key, stage: a.stage, jobId: row?.id != null ? Number(row.id) : null };
 }
 
 /** 후보가 여럿이면 입력의 agent 로 고른다. 하나면 그것, 없으면 null. */
@@ -149,7 +171,16 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const sessionId = claimed && member && (await deps.sessionAllowed(claimed, member)) ? claimed : null;
   let agent: string | null = null;
   let agentJobId: number | null = null;
-  if (surface === "mcp") {
+  const own = surface === "mcp" ? await agentMemberJob(user) : null;
+  if (own) {
+    //  #5827 1단계 — 에이전트 구성원의 작업 토큰. 그 에이전트가 신원이다(입력 agent 로 다른 에이전트를 고르지 못한다).
+    if (own.jobId == null) throw new RecordError("forbidden", `에이전트 '${own.key}' 의 작업이 끝났거나 이 토큰의 작업이 아니다 — 에이전트의 기록은 도는 작업에서만 적는다`);
+    if (own.stage === "retired") throw new RecordError("agent_stopped", `에이전트 '${own.key}' 는 물러났다`);
+    if (typeof opts.askedAgent === "string" && opts.askedAgent && opts.askedAgent !== own.key)
+      throw new RecordError("invalid", `이 실행은 에이전트 '${own.key}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
+    agent = own.key;
+    agentJobId = own.jobId;
+  } else if (surface === "mcp") {
     if (user.appId) {
       //  #5827 작업 토큰이면 그 작업에 박힌 에이전트가 신원이다 — 입력 agent 로 같은 앱의 다른 에이전트를 고르지 못한다(고르면 거절).
       //   박힌 에이전트가 이 앱의 것이 아니게 됐으면(그 사이 다른 앱으로 옮김 · 물러남) 에이전트 없이 두지 않고 거절한다(누구의 기록인지 모른 채 쓰지 않게).

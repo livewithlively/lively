@@ -508,10 +508,24 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     }
     case "agent_change": {
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
-      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines"];
+      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters"];
       let a: Row;
       if (p.create) {
-        a = await q.ins("agent", { ...pick(p.create, ["key", ...COLS]), created_by: cr.proposed_by, created_at: now, updated_at: now });
+        //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).
+        //   좁힌 요청 관계를 버리고 만들면 말없이 «모두» 로 넓어진다 — 그때는 실패로 둔다(call 이 칸 자료형을 한 번 다시 읽고 다시 부른다).
+        const row: Row = { ...pick(p.create, ["key", ...COLS]), created_by: cr.proposed_by, created_at: now, updated_at: now };
+        const onlyAll = Array.isArray(row.requesters) && row.requesters.length === 1 && row.requesters[0]?.kind === "all";
+        await q.all(`SAVEPOINT agent_create`);
+        try {
+          a = await q.ins("agent", row);
+          await q.all(`RELEASE SAVEPOINT agent_create`);
+        } catch (e) {
+          const gap = (e as { code?: string })?.code === "42703" || (e as { schemaGap?: boolean })?.schemaGap === true;
+          if (!gap || !onlyAll) throw e;
+          await q.all(`ROLLBACK TO SAVEPOINT agent_create`);
+          const { requesters: _drop, ...rest } = row as Row;
+          a = await q.ins("agent", rest);
+        }
         await q.upd("change_request", { id: cr.id }, { target_kind: "agent", target_id: a.id, agent_id: a.id });
         out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
       } else {
@@ -528,6 +542,16 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       if (p.create || (p.patch && ("routines" in p.patch || "stage" in p.patch))) {
         const { syncRoutineCrons } = await import("./agent-run.js");
         await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
+      }
+      //  에이전트 구성원(#5827 1단계) — 커밋 뒤에 만든다 · 이름 · 단계가 바뀌면 맞춘다. 기록 트랜잭션은 기록 표만 알고, 구성원 저장은 따로 커밋해서
+      //   트랜잭션 안에서 만들면 되돌려질 때 고아 구성원이 남는다(격리 리뷰 R1 F1). 실패해도 반영은 그대로다 — 첫 실행 · 보기가 다시 보장한다.
+      if (p.create || (p.patch && ("name" in p.patch || "stage" in p.patch))) {
+        const agentRow = { id: a.id, key: String(a.key), name: String(a.name), stage: String(a.stage) };
+        c.after.push(async () => {
+          const { ensureAgentMember, AgentIdentityNotReady } = await import("./agent-member.js");
+          try { await ensureAgentMember(agentRow); }
+          catch (e) { if (!(e instanceof AgentIdentityNotReady)) logger.warn({ err: String(e), agent: agentRow.key }, "[record] 에이전트 구성원을 맞추지 못했다 — 첫 실행이 다시 보장한다"); }
+        });
       }
       break;
     }

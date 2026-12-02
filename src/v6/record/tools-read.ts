@@ -9,8 +9,11 @@
 // =====================================================================
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
-import { runsOfAgent, toolChoicesOf, feedbackOf, runHostOf, consentOf, routineStatusOf, readOr } from "./agent-run.js";
-import { agentChangeEffect } from "./agent-spec.js";
+import { runsOfAgent, feedbackOf, routineStatusOf, readOr, agentToolChoices } from "./agent-run.js";
+import { agentChangeEffect, effectiveRequesters, normalizeRequesters, personMayRequest } from "./agent-spec.js";
+import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
+import { identitySummary } from "./agent-member.js";
+import { AGENT_RECORD_APP_ID } from "./enabled.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -130,7 +133,7 @@ async function beliefView(q: Q, c: RecordCtx, b: Row, { full = true }: { full?: 
 }
 
 // 변경안을 판정하는 사람이 보는 모양 — 무엇이 무엇으로 바뀌나(effect)와 근거(detail)
-async function changeView(q: Q, c: RecordCtx, cr: Row): Promise<Row> {
+async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean } = {}): Promise<Row> {
   const agent = cr.agent_id ? await q.one(`SELECT key, name FROM agent WHERE id=$1`, [cr.agent_id]) : null;
   const p = cr.payload ?? {};
   const base = { id: cr.id, kind: cr.kind, kind_label: KIND_LABEL[cr.kind], status: cr.status, agent: agent?.key ?? null, agent_name: agent?.name ?? null, proposed_by: cr.proposed_by, proposed_via: cr.proposed_via,
@@ -208,13 +211,28 @@ async function changeView(q: Q, c: RecordCtx, cr: Row): Promise<Row> {
       const before = cr.status === 'proposed' && p.agent_id ? await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id]) : null;
       const next = p.create ?? p.patch ?? {};
       const ids = (k: string): string[] => [...new Set([before?.[k], next[k]].filter((x): x is string => typeof x === 'string' && x !== ''))];
-      const names = async (name: string, sql: string, k: string): Promise<Map<string, string>> => new Map(ids(k).length
-        ? (await readOr(q, name, () => q.all(sql, [ids(k)]), () => [] as V[])).map((r: V) => [String(r.id), String(r.label ?? '')]) : []);
-      const members = await names('change_member_names', `SELECT id, display_name AS label FROM org_member WHERE id = ANY($1)`, 'sponsor_member');
-      const apps = await names('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, 'app_id');
+      //  요청 관계(#5827 1단계)의 사람 · 팀 · 앱 이름도 함께 읽는다.
+      const reqIds = (kind: string): string[] => [before?.requesters, next.requesters].flatMap((v) => Array.isArray(v) ? v : [])
+        .filter((r: V) => r?.kind === kind && r?.id != null).map((r: V) => String(r.id));
+      const byIds = async (name: string, sql: string, xs: string[]): Promise<Map<string, string>> => new Map(xs.length
+        ? (await readOr(q, name, () => q.all(sql, [[...new Set(xs)]]), () => [] as V[])).map((r: V) => [String(r.id), String(r.label ?? '')]) : []);
+      const members = await byIds('change_member_names', `SELECT id, display_name AS label FROM org_member WHERE id = ANY($1)`, [...ids('sponsor_member'), ...reqIds('member')]);
+      const apps = await byIds('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, [...ids('app_id'), ...reqIds('app')]);
+      const teams = await byIds('change_team_names', `SELECT id::text AS id, name AS label FROM team WHERE id::text = ANY($1)`, reqIds('team'));
       detail = p;
       effect = agentChangeEffect(p, before, { member: (id) => members.get(id) || id,
-        app: (id) => { const t = apps.get(id); return t && t !== id ? `«${t}»(${id})` : id; } });
+        app: (id) => { const t = apps.get(id); return t && t !== id ? `«${t}»(${id})` : id; },
+        team: (id) => teams.get(id) || id });
+      //  #5827 1단계 — 요청 관계가 바뀌는 변경안을 판정할 때 노출 경고를 함께 보인다(대표 결정 2026-12-02 — 만들기 · 고치기 때 경고).
+      //   한 장 보기(change_get)에서만 · 책임자 · 관리자에게만 센다 — 사람마다 세어 무겁고, 제한 자료의 수 · 분류 이름이 실린다.
+      if (o.exposure && before?.member_id && Array.isArray(p.patch?.requesters) && (c.admin || c.member === before.sponsor_member)) {
+        const everyone = await workspacePeople();
+        const direct = await audienceOf(normalizeRequesters(p.patch.requesters).requesters, String(before.sponsor_member), everyone);
+        const ex = await exposureOf(String(before.member_id), direct, everyone);
+        detail = { ...p, exposure: ex };
+        if (ex.people) effect += ` · 노출: 원래 못 보는 자료를 요청해 바로 받을 수 있는 사람 ${ex.direct_people}명 · 에이전트가 쓴 기록 · 지식으로 볼 수 있는 사람 ${ex.people}명`;
+        break;
+      }
       break;
     }
     default: detail = p;
@@ -369,6 +387,27 @@ async function dueDetail(q: Q, c: RecordCtx, x: Row): Promise<Row> {
 }
 
 export function registerReads(def: Def): void {
+  //  노출 경고(#5827 1단계 · 대표 결정 2026-12-02) — 이 에이전트를 통해 원래 못 보는 자료가 전달될 수 있는 사람. 실행마다 읽기를 좁히지 않는 대신 만들기 · 고치기 때 보인다.
+  //   둘로 센다: 바로 받는 사람(요청 관계 ∪ 책임자) · 열린 자리로 받는 사람(워크스페이스 사람 전원 — 기록 · 지식의 기본 공개범위가 open · 격리 리뷰 R2 S6).
+  //   requesters 를 주면 저장하기 전의 요청 관계로 센다(화면이 고르는 동안). 책임자 · 관리자만 본다(제한 자료의 수 · 카테고리 이름이 실린다).
+  def('agent_exposure', R, async (q, c, i) => {
+    const a = await agentByKey(q, i.agent);
+    if (!c.admin && c.member !== a.sponsor_member) fail('forbidden', '노출 경고는 그 에이전트의 책임자 · 관리자가 본다');
+    let reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+    if (i.requesters !== undefined && i.requesters !== null && i.requesters !== '') {
+      let raw: unknown = i.requesters;
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { fail('invalid', 'requesters 는 JSON 배열이다'); } }
+      const r = normalizeRequesters(raw);
+      if (r.errors.length) fail('invalid', r.errors.join(' · '));
+      reqs = r.requesters;
+    }
+    const memberId: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
+    if (!memberId) return { ready: false, requesters: reqs };
+    const everyone = await workspacePeople();
+    const direct = await audienceOf(reqs, String(a.sponsor_member), everyone);
+    return { ready: true, requesters: reqs, audience: direct.length, people: everyone.length, exposure: await exposureOf(memberId, direct, everyone) };
+  });
+
   def('agent_list', R, async (q, c) => {
     const out: Row[] = [];
     for (const a of await q.all(`SELECT * FROM agent ORDER BY id`)) {
@@ -466,7 +505,7 @@ export function registerReads(def: Def): void {
     return { member, to_judge: items, others };
   });
 
-  def('change_get', R, async (q, c, i) => changeView(q, c, (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`)));
+  def('change_get', R, async (q, c, i) => changeView(q, c, (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`), { exposure: true }));
 
   // 회사 목표 — 볼 수 있는 목적 전부(주인이 에이전트 · 사람 · 팀 누구든)와 대표 지표의 지금 값 · 위아래 연결. 「에이전트」 화면의 첫 판이 읽는다.
   //  status 를 안 주면 살아 있는 목적(제안 · 합의 · 진행)만, 'all' 이면 닫힌 것까지. 잠긴 목적은 볼 수 있는 사람에게만 실린다(visSql).
@@ -631,14 +670,20 @@ export function registerReads(def: Def): void {
     };
     //  설정(일하는 방식 · 손발 · 리듬) — 화면의 «설정» 이 이것을 그대로 보이고 고친다(agent_define). 고를 수 있는 손발은 그 앱의 동의 안.
     //  run_host — 실행이 도는 앱(정하지 않았으면 기본 「에이전트」 앱) · consent — 책임자가 그 앱에 동의했나(리듬은 책임자 이름으로 돈다) · routine_status — 리듬마다 다음 때 · 지난번 결과.
-    const host = runHostOf(a);
     const status = await routineStatusOf(q, String(a.key), new Date(c.now));
-    const spec = { app_id: a.app_id ?? null, run_host: host, instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
+    //  #5827 1단계 — 에이전트는 자기 신원(구성원)으로 일한다. 설정에는 요청 관계(정하기 전이면 «모두 + 돌리던 앱») · 신원의 권한 요약 · 게이트웨이 도구 전체의 손발 후보를 싣는다.
+    //   «돌리는 앱» · 책임자 동의는 없어졌다(에이전트는 책임자 이름으로 돌지 않는다).
+    const memberId: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
+    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
-      tool_choices: await toolChoicesOf(q, host), sponsor_consent: await consentOf(host, String(a.sponsor_member)),
-      viewer_consent: c.member ? await consentOf(host, String(c.member)) : null };
+      requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
+      tool_choices: await agentToolChoices(),
+      identity: memberId ? await identitySummary(memberId) : null };
+    //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
+    const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
+    const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
     return { agent: { key: a.key, name: a.name, stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
-      spec, runs: await runsOfAgent(q, a, 20), feedback: await feedbackOf(q, Number(a.id), 30) };
+      spec, runs: await runsOfAgent(q, a, 20), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
   });
 }

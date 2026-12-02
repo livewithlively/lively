@@ -73,7 +73,15 @@ export async function existingTeamIds(ids: number[]): Promise<number[]> {
 
 // 팀이 실제로 접근권한의 주체가 됐나(#1291 v2) — 팀을 대상(subject)으로 지정한 grant 가 하나라도 있으면
 //  팀 편집 = 권한 편집이다. 리스트·폴더·지식·소스·DB 소스, 그리고 팀이 구성원에게 주는 권한(#5799)을 한 번에 본다(어느 하나라도 있으면 true).
+//  #5827 1단계 — 에이전트의 요청 관계에 팀이 있어도 같다(그 팀에 들면 그 에이전트에게 일을 맡긴다 — 자기를 넣어 요청자가 되지 못하게 · 격리 리뷰 R2 S1).
+//   기록 표가 없는 배포(42P01)에서는 그 갈래만 뺀다 — 이 판정이 깨지면 팀 편집이 통째로 닫힌다(anyTeamGrantCached 는 실패를 «있음» 으로 본다).
 export async function anyTeamGrant(): Promise<boolean> {
+  try {
+    const a = await itemsPool.query(`SELECT 1 FROM agent a WHERE COALESCE(to_jsonb(a) -> 'requesters', '[]'::jsonb) @> '[{"kind":"team"}]'::jsonb LIMIT 1`);
+    if ((a.rowCount ?? 0) > 0) return true;
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "42P01") throw e;
+  }
   const r = await itemsPool.query(
     `SELECT 1 WHERE EXISTS(SELECT 1 FROM project_list_team)
                OR EXISTS(SELECT 1 FROM project_folder_member WHERE subject_kind='team')

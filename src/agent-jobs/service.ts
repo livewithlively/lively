@@ -89,6 +89,8 @@ export interface AgentJobDeps {
   /** #5827 결정권의 강제 — 그 작업의 앱에 묶인 에이전트에게 «금지» 인 결정 유형에 묶인 도구 이름(v6/record/denied-tools). 에이전트가 아닌 앱 · 묶인 도구가 없으면 빈 목록.
    *  판이 뜰 때 도구 상한에서 뺀다. 던지면 그 작업은 돌지 않는다(금지 도구를 모른 채 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
   jobDeniedTools(job: AgentJobRow): Promise<string[]>;
+  /** #5827 1단계 — 그 작업에 박힌 에이전트(record_agent · 없으면 null). 에이전트의 작업은 이어받지 않는다. 생략 = 박힌 에이전트 없음(시험 · 옛 배선). */
+  jobRecordAgent?(job: AgentJobRow): Promise<string | null>;
   /** 하네스 생각 깊이(작업 행 effort — 앱 AI 실행이 접수 때 받은 값). null = 하네스 기본. 판이 하네스 인자(`--effort`)로 싣는다.
    *  던지면 그 작업은 돌지 않는다(받은 깊이를 모른 채 기본 깊이로 띄우지 않는다). 필수다 — 배선이 빠지면 그 작업들이 말없이 기본 깊이로 돈다. */
   jobEffort(job: AgentJobRow): Promise<Effort | null>;
@@ -248,6 +250,8 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
     const prev = Number.isSafeInteger(rid) && rid > 0 ? await d.store.getAgentJob(rid) : null;
     if (!prev || prev.requester !== me || (callerApp && prev.app_id !== callerApp)) throw new HttpError(404, "이어받을 작업이 없습니다");
     if (prev.status !== "done" || !prev.conversation_id) throw new HttpError(409, "이어받을 수 있는 작업이 아닙니다(끝난 작업의 대화가 있어야 합니다)");
+    //  #5827 1단계 — 에이전트가 박힌 작업은 이어받지 않는다. 이 길로 이으면 에이전트의 대화가 이어받는 사람의 토큰 · 신원으로 이어진다(격리 리뷰 R1 F2).
+    if (d.jobRecordAgent && (await d.jobRecordAgent(prev))) throw new HttpError(409, "에이전트의 작업은 이어받지 않습니다 — 그 에이전트에게 새로 맡기세요", { body: { code: "resume_not_resumable" } });
     //  #5082 — 구독 작업의 기록 자리를 덮는 실행면(도커)은 대화가 홈에 남지 않는다 — 게이트웨이가 보관한 그 대화 기록이 있어야 잇는다. 접수 때 본다
     //   (띄운 뒤 부트에서야 실패하지 않게 · 격리 리뷰). 앱 AI 실행의 이어받기는 ai-runs resumeTargetOf 가 같은 판정을 한다.
     if (bundledTranscript("subscription", d) && (await d.store.agentJobTranscriptConv(prev.id)) !== prev.conversation_id) {

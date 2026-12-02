@@ -250,12 +250,32 @@ export function nextRoutineKey(taken: ReadonlyArray<string>): string {
 /** 새 에이전트의 key — 사람에게 묻지 않는다(주소 · 기록의 이름표에만 쓰인다). 서버 꼴: 소문자로 시작하는 2~40자. */
 export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toString(36)}`;
 
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; routines?: Routine[]; stage?: string; sponsor_member?: string; app_id?: string | null }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'routines', 'stage', 'sponsor_member', 'app_id'];
+/** 요청 관계 한 줄(#5827 1단계) — all = 모두 · member · team = 그 사람 · 그 팀 · app = 그 앱이 자기 로직으로 부를 수 있다. */
+export interface Requester { kind: 'all' | 'member' | 'team' | 'app'; id?: string }
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'routines', 'stage', 'sponsor_member', 'requesters'];
+/** 요청 관계를 견줄 꼴 — 차례와 무관 · all 이 있으면 사람 · 팀은 뜻이 없다(서버 normalizeRequesters 와 같은 규칙). */
+export function requestersNorm(v: unknown): Requester[] | null {
+  if (!Array.isArray(v)) return null;
+  const seen = new Set<string>();
+  const xs: Requester[] = [];
+  for (const r of v as Requester[]) {
+    if (!r || !['all', 'member', 'team', 'app'].includes(r.kind)) continue;
+    const id = r.kind === 'all' ? '' : String(r.id ?? '').trim();
+    if (r.kind !== 'all' && !id) continue;
+    const k = `${r.kind}:${id}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    xs.push(r.kind === 'all' ? { kind: 'all' } : { kind: r.kind, id });
+  }
+  const all = xs.some((r) => r.kind === 'all');
+  return (all ? xs.filter((r) => r.kind === 'all' || r.kind === 'app') : xs).sort((a, b) => `${a.kind}:${a.id ?? ''}`.localeCompare(`${b.kind}:${b.id ?? ''}`));
+}
 const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (k === 'routines') return (Array.isArray(v) ? v : []).map((r: Routine) => ({ key: r.key, title: String(r.title ?? '').trim(), cron: String(r.cron ?? '').trim().replace(/\s+/g, ' '), task_md: String(r.task_md ?? '').trim(), enabled: r.enabled !== false }));
   if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
-  if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md' || k === 'app_id') ? null : v.trim();
+  if (k === 'requesters') return requestersNorm(v);
+  if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md') ? null : v.trim();
   return v ?? null;
 };
 /**
@@ -270,6 +290,43 @@ export function specPatch(before: SpecLike, after: SpecLike): Partial<SpecLike> 
     if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = k === 'tools' ? (after.tools == null ? null : [...after.tools]) : a;
   }
   return out as Partial<SpecLike>;
+}
+
+/** 노출 경고(#5827 1단계)의 셈 — 서버 agent_exposure 의 exposure. */
+export interface ExposureLike {
+  people: number; direct_people?: number; checked: number; capped: boolean;
+  knowledge: { count: number; top: Array<{ name: string; n: number }> };
+  sources: { count: number; top: Array<{ name: string; n: number }> };
+  records?: { count: number; top: Array<{ name: string; n: number }> };
+  db_sources: string[]; unmask?: number; lists: number; db_note: boolean;
+}
+/**
+ * 노출 경고의 말 — 없으면 «원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요».
+ *  있으면 둘로 말한다: 에이전트가 쓴 기록 · 지식(기본 공개범위가 «모두»)으로 볼 수 있는 사람 수, 그 가운데 요청해 답으로 바로 받을 수 있는 사람 수.
+ *  그다음 무엇을(지식 · 자료 · 기록 · 데이터소스 · 가린 칸 보기 권한 · 비공개 목록 — 큰 묶음부터 셋). 센 사람이 200명에서 잘렸으면 «약».
+ *  데이터소스가 있으면 바깥 DB 는 따로 걸러질 수 있다는 말을 덧붙인다.
+ */
+export function exposureLines(x: ExposureLike | null | undefined): { tone: 'ok' | 'warn'; head: string; lines: string[] } {
+  if (!x) return { tone: 'ok', head: '', lines: [] };
+  const n = (v: number): string => v.toLocaleString('ko-KR');
+  const tops = (t: Array<{ name: string; n: number }>): string => (t.length ? ` — ${t.map((c) => `${c.name} ${c.n}건`).join(' · ')}` : '');
+  const lines = [
+    x.knowledge.count ? `지식 ${n(x.knowledge.count)}건${tops(x.knowledge.top)}` : null,
+    x.sources.count ? `자료 ${n(x.sources.count)}건${tops(x.sources.top)}` : null,
+    x.records?.count ? `기록 ${n(x.records.count)}건${tops(x.records.top)}` : null,
+    x.db_sources.length ? `데이터소스 ${x.db_sources.join(' · ')}` : null,
+    x.unmask ? `가린 칸 보기 권한 ${n(x.unmask)}개` : null,
+    x.lists ? `비공개 목록 ${x.lists}개` : null,
+  ].filter((v): v is string => !!v);
+  const note = x.db_note ? ['바깥 데이터소스는 그쪽 설정에 따라 사람마다 따로 걸러질 수 있어요.'] : [];
+  if (!x.people) return { tone: 'ok', head: '원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요.', lines: note };
+  const about = x.capped ? '약 ' : '';
+  const direct = x.direct_people ? ` 그 가운데 ${about}${n(x.direct_people)}명은 이 에이전트에게 요청해 답으로 바로 받을 수 있어요.` : '';
+  return {
+    tone: 'warn',
+    head: `${about}${n(x.people)}명이 원래 볼 수 없는 자료를 이 에이전트가 쓴 기록 · 지식으로 볼 수 있어요.${direct}`,
+    lines: [...lines, ...note],
+  };
 }
 
 export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', done: '끝남', failed: '실패', canceled: '취소함' };

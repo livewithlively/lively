@@ -92,12 +92,17 @@ try {
 
   // ── 에이전트 ──
   const admin = { surface: "web", member: OWNER, admin: true };
-  await call("agent_define", admin, { key: "rid-conv", name: "전환 담당", sponsor_member: GROWTH, charter_md: "유료 전환을 책임진다", app_id: "rid-app-conv", reason: "시험", apply: true });
-  await call("agent_define", admin, { key: "rid-old", name: "물러난 담당", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-old", reason: "시험", apply: true });
+  //  #5827 1단계 — «돌리는 앱» 입력은 없어졌고, 새 에이전트는 자기 구성원(신원)을 갖는다. 아래 A1~A8 은 앱 · 세션으로 에이전트를 고르는 옛 갈래를 잰다 —
+  //   그 갈래는 구성원이 이어지지 않은 에이전트(1단계 전의 자료)만 고른다. 그래서 만든 뒤 앱을 잇고 구성원 연결을 걷어 옛 자료로 심는다.
+  const legacy = (keys, app) => itemsPool.query(`UPDATE agent SET app_id = $2, member_id = NULL WHERE key = ANY($1::text[])`, [keys, app]);
+  await call("agent_define", admin, { key: "rid-conv", name: "전환 담당", sponsor_member: GROWTH, charter_md: "유료 전환을 책임진다", reason: "시험", apply: true });
+  await call("agent_define", admin, { key: "rid-old", name: "물러난 담당", sponsor_member: GROWTH, charter_md: "시험", reason: "시험", apply: true });
   await call("agent_define", admin, { key: "rid-old", stage: "retired", reason: "물러남", apply: true });
+  await legacy(["rid-conv"], "rid-app-conv"); await legacy(["rid-old"], "rid-app-old");
   //  #5827 한 앱이 에이전트 여럿을 돌린다(대표 결정 2026-12-01) — 같은 앱에 둘째 에이전트를 묶어도 된다. 누구의 실행인지는 실행에 박힌 에이전트가 가른다(아래 A6~A8).
-  const multiA = await attempt(() => call("agent_define", admin, { key: "rid-multi-a", name: "여럿 가", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-multi", reason: "시험", apply: true }));
-  const multiB = await attempt(() => call("agent_define", admin, { key: "rid-multi-b", name: "여럿 나", sponsor_member: GROWTH, charter_md: "시험", app_id: "rid-app-multi", reason: "시험", apply: true }));
+  const multiA = await attempt(() => call("agent_define", admin, { key: "rid-multi-a", name: "여럿 가", sponsor_member: GROWTH, charter_md: "시험", reason: "시험", apply: true }));
+  const multiB = await attempt(() => call("agent_define", admin, { key: "rid-multi-b", name: "여럿 나", sponsor_member: GROWTH, charter_md: "시험", reason: "시험", apply: true }));
+  await legacy(["rid-multi-a", "rid-multi-b"], "rid-app-multi");
   chk("S8 한 앱에 에이전트 둘을 묶는다 — 둘 다 만들어진다(종전 «에이전트 하나에 앱 하나» 409 가 없다)", !multiA.threw && !multiB.threw && multiA.out.status === "applied" && multiB.out.status === "applied", [multiA, multiB]);
 
   const allow = { sessionAllowed: async () => true }, deny = { sessionAllowed: async () => false };

@@ -361,7 +361,8 @@ if (M) {
   eq(M.goalTree([G(7, [99])]).map((x) => [x.goal.id, x.depth]), [[7, 0]], "D8 위가 안 보이면 뿌리");
   eq(M.goalTree([G(1, [2], [2]), G(2, [1], [1])]).map((x) => x.goal.id).sort(), [1, 2], "D8 고리도 빠지지 않는다");
   ok(/\{ key: 'settings', label: '설정' \}/.test(UI) && /specPatch\(before, now\)/.test(UI) && !/function specPatch/.test(UI), "S9 설정 탭 · 저장은 모듈의 바뀐 칸 셈을 쓴다(화면에 사본이 없다)");
-  ok(/consent_required/.test(UI) && /\/grant`/.test(UI) && /confirmDialog\(/.test(UI), "S9 깨우기는 동의 표지를 받으면 무엇을 허락하는지 보이고 동의한 뒤 다시 보낸다");
+  //  #5827 1단계 — 에이전트는 자기 신원으로 돈다. 깨우기는 앱 동의를 묻지 않는다(동의 표지 · 동의 창이 화면에 없다). 키가 없으면 고칠 사람과 할 일만 말한다.
+  ok(!/consent_required/.test(UI) && !/\/grant`/.test(UI) && /account_unavailable/.test(UI) && /\/run`/.test(UI), "S9 깨우기는 동의 창 없이 보낸다 — 동의 표지를 다루지 않는다 · 키가 없으면 그 말");
   ok(/newAgentDrawer\(/.test(UI) && /'\/api\/ui\/record\/goals'/.test(UI) && /goalTree\(goals\)/.test(UI), "S9 새 에이전트 서랍 · 회사 목표를 읽어 차례대로 보인다");
 }
 

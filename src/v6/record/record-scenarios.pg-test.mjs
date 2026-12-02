@@ -42,6 +42,9 @@ const { forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
 const { markFeedbackDelivered } = await import(`${D}/v6/record/agent-run.js`);
 const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
+//  #5827 1단계 — 에이전트의 책임자는 활성 사람 구성원이어야 한다(agent_define). 시나리오의 사람들을 구성원으로 심는다.
+const { upsertMember } = await import(`${D}/org/store/members.js`);
+for (const id of ["m-ceo", "m-growth", "m-sales", "m-admin2"]) await upsertMember({ id, display_name: id, state: "active" }, "pgt");
 const { main, who, T } = await import("./testdata/scenario-main.mjs");
 const { rest } = await import("./testdata/scenario-rest.mjs");
 
@@ -88,7 +91,7 @@ const h = {
 };
 
 try {
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 38, recordCapabilities.length);
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 39, recordCapabilities.length);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다
 
   // ── S1 · S2 ──
   const ids = await main(h);
@@ -138,8 +141,13 @@ try {
     chk("D5 실린 피드백은 전달됨 — 다음 글에는 없다", marked === 1 && !brief2.feedback.some((f) => f.id === f1.feedback_id), { marked, feedback: brief2.feedback });
     // D6 한눈에 보기 — 설정 · 실행 기록 · 피드백(전달됨 표시)
     const ov = await h.call(who.growth(now), "agent_overview", { agent: "dyn-cfg" });
-    chk("D6 한눈에 보기에 설정 · 피드백이 실린다 — 앱을 정하지 않은 에이전트는 기본 「에이전트」 앱으로 돈다", ov.spec?.instructions_md?.startsWith("숫자를 먼저") && ov.spec.routines?.[0]?.key === "daily"
-      && ov.spec.run_host === "agent-record" && ov.spec.app_id === null && Array.isArray(ov.runs) && ov.feedback?.[0]?.delivered === true, ov.spec);
+    //  #5827 1단계 — 노출 경고(책임자가 본다). 이 시험 자리에는 공개범위가 걸린 자료가 없어 아무도 원래 못 보는 것이 없다.
+    const ex = await h.call(who.growth(now), "agent_exposure", { agent: "dyn-cfg" });
+    chk("D6' 노출 경고 — 에이전트 구성원이 생겨 셀 수 있다 · 막힌 자료가 없으면 0명", ex.ready === true && ex.exposure?.people === 0 && ex.exposure?.direct_people === 0, ex);
+    //  #5827 1단계 — «돌리는 앱» 은 없어졌다. 설정에는 요청 관계(새 에이전트의 기본은 모두)와 손발 후보(허용 목록)가 실린다.
+    chk("D6 한눈에 보기에 설정 · 피드백이 실린다 — 요청 관계(기본 모두) · 손발 후보 · 돌리는 앱 칸 없음", ov.spec?.instructions_md?.startsWith("숫자를 먼저") && ov.spec.routines?.[0]?.key === "daily"
+      && JSON.stringify(ov.spec.requesters) === '[{"kind":"all"}]' && ov.spec.requesters_set === true && !("app_id" in ov.spec) && !("run_host" in ov.spec)
+      && Array.isArray(ov.spec.tool_choices) && Array.isArray(ov.runs) && ov.feedback?.[0]?.delivered === true && ov.viewer_may_request === true, ov.spec);
     // D7 회사 목표 — 볼 수 있는 목적 전부와 주인 · 대표 지표
     const goals = await h.call(who.growth(now), "record_goals", { status: "all" });
     const mine = goals.goals.find((g) => g.id === ids.goal);
@@ -167,6 +175,8 @@ try {
     : c === "src_key" ? "옮기기 전용 — 도구가 쓰지 않는다"
     : t === "agent_feedback" && (c === "delivered_run" || c === "delivered_at") ? "실행이 적는 칸(agent-run.markFeedbackDelivered — 실행 접수 뒤 · 위 D5 가 확인)"
     : t === "metric_def" && (c === "measure_error" || c === "measure_error_at") ? "계산법 실행기가 적는 칸(scheduler/actions/metric-measure — metric-measure.pg-test 가 확인)"
+    : t === "agent" && c === "member_id" ? "에이전트 구성원 — 커밋 뒤 agent-member.ensureAgentMember 가 잇는다(기록 도구 밖 · agent-identity.pg-test 가 확인)"
+    : t === "agent" && c === "app_id" ? "1단계 전의 «돌리는 앱» — 롤 창 · 옛 실행 해석용으로 남긴 칸(쓰는 도구 없음 · agent_define 이 거절한다)"
     : null;
   const uncovered = cols.filter((r) => !by[`${r.table_name}.${r.column_name}`] && !EXEMPT(r.table_name, r.column_name)).map((r) => `${r.table_name}.${r.column_name}`);
   chk(`C1 새 표 ${RECORD_TABLES.length}개의 칸 ${cols.length}개 — 도구로 닿지 않는 칸이 없다`, uncovered.length === 0, uncovered);

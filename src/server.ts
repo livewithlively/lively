@@ -19,16 +19,35 @@ type ToolHandler = (args: Record<string, unknown>, extra: unknown) => Promise<un
 //  · 앱: 앱 토큰이면 그 앱, 아니면 도구 정의가 단 앱 표지(#5050 앱이 선언한 도구 — _meta["lively/app"]). 관측 전용(org_app_activity).
 //  · 비침습: 적재는 fire-and-forget(logToolCall 내부에서 await 안 함) — 응답 지연 0, 적재 실패는 무시(fail-open).
 //   계측이 핸들러 결과/예외를 바꾸지 않는다(성공값 그대로 반환, 예외 그대로 재던짐).
+/**
+ * #5827 1단계 — 에이전트 작업 토큰(도구 상한 · 앱 없음)의 작업 번호. 감사의 actor 가 에이전트 구성원이라 «누가 시켰나» 를 작업 → 실행 → 요청자로 잇는다
+ *  (격리 리뷰 R2 S8). 토큰 지문 앞자리로 찾고 작게 기억한다(한 작업의 호출은 같은 토큰). 못 찾으면 null — 관측 전용이라 호출을 막지 않는다.
+ */
+const agentJobByToken = new Map<string, number | null>();
+async function agentJobOf(user: LivelyUser | null): Promise<number | null> {
+  const prefix = user?.tokenHashPrefix;
+  if (!user || user.appId || user.toolCeiling == null || !prefix || !/^[0-9a-f]{12,64}$/.test(prefix)) return null;
+  if (agentJobByToken.has(prefix)) return agentJobByToken.get(prefix) ?? null;
+  const { itemsPool } = await import("./db/client.js");
+  const row = (await itemsPool.query(`SELECT id FROM org_agent_job WHERE mcp_token_hash LIKE $1 || '%' ORDER BY id DESC LIMIT 1`, [prefix]).catch(() => ({ rows: [] }))).rows[0] as { id?: string | number } | undefined;
+  const id = row?.id != null ? Number(row.id) : null;
+  if (agentJobByToken.size > 500) agentJobByToken.clear();
+  agentJobByToken.set(prefix, id);
+  return id;
+}
+
 function instrument(name: string, handler: ToolHandler, harness?: string | null, toolApp?: string | null): ToolHandler {
   return async (args, extra) => {
     const started = Date.now();
     let actor: string | null = null;
     let app: string | null = toolApp ?? null;
     let user: LivelyUser | null = null;
+    let agentJob: number | null = null;
     try {
       user = resolveUser(extra);
       actor = user?.userId ?? null;
       app = user?.appId ?? app;   // #1780 D3-5 — 앱 세션/UI 의 tools/call 이면 그 앱 id 로 귀속(관측 전용)
+      agentJob = await agentJobOf(user);
     } catch {
       // 인증 컨텍스트 해석 실패 → actor 미상으로 기록(/mcp 는 bearer 필수라 보통 도달 안 함)
     }
@@ -38,7 +57,7 @@ function instrument(name: string, handler: ToolHandler, harness?: string | null,
       const out = await runWithAppReadScope(user, () => handler(args, extra));
       const failure = toolResultFailure(out); // 정상 반환이어도 isError:true 면 실패로 적재(#1653)
       logToolCall({
-        tool: name, harness: harness ?? null, actor, app, args,
+        tool: name, harness: harness ?? null, actor, app, args, agentJob,
         ok: failure === null, error: failure, durationMs: Date.now() - started,
       });
       return out;
@@ -49,6 +68,7 @@ function instrument(name: string, handler: ToolHandler, harness?: string | null,
         actor,
         app,
         args,
+        agentJob,
         ok: false,
         error: err instanceof Error ? err.message : String(err),
         durationMs: Date.now() - started,
