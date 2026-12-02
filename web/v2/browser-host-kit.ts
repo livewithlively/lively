@@ -254,6 +254,44 @@ export function dialogKeyAction(key: string, o: { onButton: boolean; composing: 
   return null;
 }
 
+/** loadThroughDialogs 가 쓰는 탭 쪽 — «새 대화상자가 뜨면 풀리는 약속» 과 «떠 있는 것을 전부 취소로 닫기»(browser-tabs dialogOpened · dismissDialogs). */
+export interface DialogWatch {
+  opened(): { promise: Promise<unknown>; off: () => void };
+  dismissAll(): Promise<DialogLike[]>;
+}
+/** 이동 중 떠나는 페이지의 대화상자를 몇 번까지 쫓아 닫나 — 닫자마자 또 띄우는 페이지가 이동을 끝없이 붙잡지 못하게. */
+export const NAV_DIALOG_ROUNDS = 5;
+
+/**
+ * 이동을 걸고 다 열릴 때까지 — 그 사이 뜬 대화상자는 **누가 띄웠나**로 가른다(떠 있으면 이동이 멈춘다 — 실측 #5883).
+ *  · 새 문서가 확정(did-navigate)되기 **전**에 뜬 것 = 떠나는 페이지가 띄운 것(취소에 «작업을 취소했습니다» 로 답하는 페이지 등) —
+ *    떠나기로 한 페이지다: 취소로 닫고 계속 간다. 끝없이 띄우면 NAV_DIALOG_ROUNDS 번까지만 쫓고 그 뒤엔 이동의 끝(한도)까지.
+ *  · 확정 **뒤**에 뜬 것 = 새 페이지가 열리며 띄운 것(«로그인이 필요합니다» · «이전 작성분을 불러올까요?») — AI 가 정할 일이다:
+ *    닫지 않고 곧바로 'dialog' 로 돌아간다(종전엔 그 창에 멈춘 열기를 한도 30~120초까지 기다리며 그 세션 명령 줄을 막았다 — 격리 리뷰).
+ *  webview 의 did-navigate 는 본 프레임 확정에만 온다(iframe 은 did-frame-navigate).
+ * @param closed 닫은 대화상자를 여기에 보탠다(결과의 closed_dialogs)
+ * @returns 'done'(다 열렸다 · 한도) | 'dialog'(새 페이지의 대화상자에서 멈췄다)
+ */
+export async function loadThroughDialogs(v: LoadView, kick: () => unknown, ms: number, dw: DialogWatch, closed: DialogLike[]): Promise<'done' | 'dialog'> {
+  let committed = false;
+  const onCommit = (e: any): void => { if (!e || e.isMainFrame !== false) committed = true; };
+  v.addEventListener('did-navigate', onCommit);
+  try {
+    const load = loadAndWait(v, kick, ms);
+    load.catch(() => { /* 대화상자로 먼저 돌아가면 이 기다림의 실패는 아무도 안 본다 */ });
+    for (let round = 0; ; round++) {
+      const w = dw.opened();
+      let r: 'done' | 'dialog';
+      try { r = await Promise.race([load.then(() => 'done' as const), w.promise.then(() => 'dialog' as const)]); }
+      finally { w.off(); }
+      if (r === 'done') return 'done';
+      if (committed) return 'dialog';
+      if (round >= NAV_DIALOG_ROUNDS) { await load; return 'done'; }
+      closed.push(...(await dw.dismissAll()));
+    }
+  } finally { v.removeEventListener('did-navigate', onCommit); }
+}
+
 /** 이동하는 새 페이지가 열리면서 대화상자를 띄웠다 — 열기는 그 창에서 멈춰 있다(답하면 이어서 열린다). */
 export const DIALOG_ON_LOAD_NOTE = '새 페이지가 열리는 중 대화상자를 띄웠습니다(답할 때까지 열기가 멈춰 있습니다) — dialog 칸을 보고 browser_dialog 로 답하면 이어서 열립니다.';
 

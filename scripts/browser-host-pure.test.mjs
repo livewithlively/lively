@@ -22,7 +22,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
 const { sessionOfKey, tabNoOfKey, keyOfTab, slotOfKey, dockScale } = await import(join(root, "public/app/v2/browser-tabs.js"));
 const { evalSource, callSource } = await import(join(root, "public/app/lib/browser-page.js"));
 const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB_MSG, missingTabMsg, shotStuckMessage,
-  dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote, dialogKeyAction } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote, dialogKeyAction,
+  loadThroughDialogs, NAV_DIALOG_ROUNDS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
 
 // panes-kit 의 저장 열쇠 규칙(같은 규칙을 글로 옮긴 것 — panes-kit 은 DOM 을 끌어와 node 에서 못 부른다).
@@ -486,19 +487,93 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
   ok(/case 'dialog': return opDialog\(S, a\);/.test(HOST2), "DH3 dialog 명령이 이어져 있다");
   const exec = HOST2.slice(HOST2.indexOf("async function exec("), HOST2.indexOf("async function opTabs("));
   ok(/blockIfDialog\(t\);/.test(exec) && /dialogOpened\(t\)/.test(exec) && /watch\.off\(\)/.test(exec), "DH4 exec 는 떠 있으면 안 보내고, 도중에 뜨면 기다리지 않는다(듣기를 끊는다)");
-  const nav = HOST2.slice(HOST2.indexOf("async function opNavigate("), HOST2.indexOf("async function loadThroughDialogs("));
-  const navLoads = (nav.match(/loadThroughDialogs\(t, /g) || []).length;
-  ok(nav.indexOf("dismissDialogs(t)") > 0 && nav.indexOf("dismissDialogs(t)") < nav.indexOf("loadThroughDialogs(") && navLoads === 4 && !/loadAndWait\(/.test(nav),
-    "DH5 이동은 떠 있던 대화상자를 먼저 닫고, 주소·뒤로·앞으로·새로고침 넷 다 «이동 중 뜬 창도 닫으며» 간다");
-  const thr = HOST2.slice(HOST2.indexOf("async function loadThroughDialogs("), HOST2.indexOf("async function opShot("));
-  ok(/round >= 5/.test(thr) && /dismissDialogs\(t\)/.test(thr) && /w\.off\(\)/.test(thr), "DH5b 이동 중 뜬 창은 닫고 계속 — 끝없이 띄우는 페이지는 5번까지만 쫓는다");
-  ok(thr.indexOf("if (committed) return;") > 0 && thr.indexOf("if (committed) return;") < thr.indexOf("closed.push(...(await dismissDialogs(t)))")
-    && /addEventListener\('did-navigate', onCommit\)/.test(thr) && /removeEventListener\('did-navigate', onCommit\)/.test(thr),
-    "DH5c 새 문서가 확정된 뒤 뜬 창(새 페이지의 것)은 닫지 않고 곧바로 돌려준다 — 닫는 것은 떠나는 페이지의 창뿐");
+  const nav = HOST2.slice(HOST2.indexOf("async function opNavigate("), HOST2.indexOf("function navThrough("));
+  ok(nav.indexOf("dismissDialogs(t)") > 0 && nav.indexOf("dismissDialogs(t)") < nav.indexOf("navThrough(") && (nav.match(/await navThrough\(t, /g) || []).length === 4 && !/loadAndWait\(/.test(nav),
+    "DH5 이동은 떠 있던 대화상자를 먼저 닫고, 주소·뒤로·앞으로·새로고침 넷 다 navThrough(→ kit loadThroughDialogs)로 간다");
+  ok(/loadThroughDialogs\(t\.view, kick, ms, \{ opened: \(\) => dialogOpened\(t\), dismissAll: \(\) => dismissDialogs\(t\) \}, closed\)/.test(HOST2),
+    "DH5b navThrough 가 그 탭의 «뜨면 풀리는 약속» · «전부 취소로 닫기» 를 넘긴다");
   const act = HOST2.slice(HOST2.indexOf("async function opAct("), HOST2.indexOf("const UPLOAD_MAX"));
   ok(/while \(t\.loading && !t\.dialogs\.length && Date\.now\(\) < end\) await nap\(t, 150\);/.test(act), "DH7 누른 뒤 열리는 새 페이지가 대화상자를 띄우면 열기를 더 기다리지 않는다");
   ok(/if \(!document\.hidden \|\| t\.dialogs\.length\) \{ await sleep\(ms\); return; \}/.test(HOST2), "DH8 대화상자가 떠 있으면 숨은 창에서도 타이머로 쉰다(왕복이 곧바로 실패해 빈 고리로 돌지 않게)");
   ok(/if \(t\.dialogs\.length\) return false;/.test(HOST2.slice(HOST2.indexOf("async function ping("))), "DH6 빈 왕복은 대화상자가 떠 있으면 기다리지 않는다");
+}
+
+// ── DN. 이동 중 대화상자(#5883 격리 리뷰 B2) — loadThroughDialogs 를 가짜 webview(사건 순서) · 가짜 탭 대화상자로 직접 돌린다 ─────────
+//  떠나는 페이지의 창(확정 전)은 닫고 계속 · 새 페이지의 창(확정 뒤)은 닫지 않고 곧바로 'dialog' · 끝없이 띄우면 정한 횟수까지만.
+{
+  /** 가짜 탭 대화상자 — open() 으로 띄우면 opened 약속이 풀린다. dismissAll 은 떠 있는 것을 비우고 돌려준다. */
+  const fakeDialogs = () => {
+    const shown = [];
+    let waiter = null;
+    let dismissCalls = 0;
+    return {
+      shown, get dismissCalls() { return dismissCalls; },
+      open(msg) { const d = { kind: "alert", message: msg }; shown.push(d); const w = waiter; waiter = null; if (w) w(d); },
+      watch: {
+        opened() { let off = false; const promise = new Promise((r) => { waiter = (d) => { if (!off) r(d); }; }); return { promise, off: () => { off = true; } }; },
+        async dismissAll() { dismissCalls++; return shown.splice(0); },
+      },
+    };
+  };
+  //  DN1 — 창 없이 열린다 → done · 닫은 것 없음 · 사건 듣개는 다 뗀다
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    const st = track(loadThroughDialogs(v, () => {}, 5_000, D.watch, closed));
+    v.emit("did-start-loading"); v.emit("did-navigate", MAIN); v.emit("did-stop-loading");
+    await flush(); await flush();
+    ok(st.done && !st.err && closed.length === 0 && D.dismissCalls === 0 && v.count() === 0, "DN1 창 없이 열림 → done · 닫은 것 0 · 듣개 0");
+  }
+  //  DN2 — 떠나는 페이지가 확정 전에 띄운 창 → 취소로 닫고 계속 간다 → 다 열리면 done(닫은 것 1)
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    let result = null;
+    const p = loadThroughDialogs(v, () => {}, 5_000, D.watch, closed).then((r) => { result = r; });
+    await flush();
+    D.open("작업을 취소했습니다.");                     // 확정 전 — 떠나는 페이지의 것
+    await flush(); await flush();
+    ok(D.dismissCalls === 1 && result === null, "DN2 확정 전 창은 닫고 아직 기다린다(이동을 끝내지 않았다)");
+    v.setLoading(true);
+    v.emit("did-start-loading"); v.emit("did-navigate", MAIN);
+    v.setLoading(false); v.emit("did-stop-loading");
+    await p;
+    eq([result, closed.map((d) => d.message), v.count()], ["done", ["작업을 취소했습니다."], 0], "DN2 다 열리면 done · 닫은 것을 돌려준다 · 듣개 0");
+  }
+  //  DN3 — 새 문서 확정 뒤에 뜬 창(새 페이지의 «로그인이 필요합니다») → 닫지 않고 곧바로 dialog(열기는 아직 안 끝났다)
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    let result = null;
+    const p = loadThroughDialogs(v, () => {}, 5_000, D.watch, closed).then((r) => { result = r; });
+    v.setLoading(true);                               // 실제 webview 처럼 — 확정(did-navigate) 때 아직 열리는 중이다
+    v.emit("did-start-loading"); v.emit("did-navigate", MAIN);
+    await flush();
+    ok(result === null, "DN3 확정만으로 끝내지 않는다(아직 열리는 중)");
+    D.open("로그인이 필요합니다.");
+    await p;
+    eq([result, D.dismissCalls, closed.length, D.shown.length], ["dialog", 0, 0, 1], "DN3 확정 뒤 창은 닫지 않고 곧바로 dialog 로 · 창은 그대로");
+    //  열기는 대화상자에 답한 뒤 마저 끝난다 — 그때 남은 기다림(loadAndWait)도 듣개를 다 뗀다(새는 듣개 없음)
+    v.setLoading(false); v.emit("did-stop-loading");
+    await flush(); await flush();
+    eq(v.count(), 0, "DN3 열기가 끝나면 듣개 0(확정 듣개는 돌려줄 때 이미 뗐다)");
+  }
+  //  DN4 — 떠나는 페이지가 닫자마자 또 띄운다 → 정한 횟수까지만 닫고, 그 뒤엔 이동의 끝(한도)까지 기다린다(끝없이 돌지 않는다)
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    let result = null;
+    const p = loadThroughDialogs(v, () => {}, 300, D.watch, closed).then((r) => { result = r; });
+    for (let i = 0; i < NAV_DIALOG_ROUNDS + 3; i++) { await flush(); D.open("또 " + i); await flush(); await flush(); }
+    await p;   // 한도(300ms) 뒤 loadAndWait 가 끝난다
+    eq([result, D.dismissCalls], ["done", NAV_DIALOG_ROUNDS], `DN4 ${NAV_DIALOG_ROUNDS}번까지만 닫고 그 뒤엔 한도까지 — 끝없이 쫓지 않는다`);
+  }
+  //  DN5 — 이동 자체가 실패(did-fail-load) → 그 오류로 끝난다(대화상자 판정이 실패를 삼키지 않는다) · 듣개 0
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    const st = track(loadThroughDialogs(v, () => {}, 5_000, D.watch, closed));
+    v.emit("did-start-loading");
+    v.emit("did-fail-load", { isMainFrame: true, errorCode: -105, errorDescription: "ERR_NAME_NOT_RESOLVED", validatedURL: "https://nope.test/" });
+    v.emit("did-stop-loading");
+    await flush(); await flush(); await flush();
+    ok(st.done && st.err && v.count() === 0, "DN5 이동 실패는 오류로 · 듣개 0");
+  }
 }
 
 console.log(`\n${pass} 통과`);
