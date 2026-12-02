@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { HttpError } from "../../../http-error.js";
 import {
-  normalizeShape, normalizeVerify, parseWebhookBody, readPath, safeHeadersOf, verifyWebhook, webhookJobBody, webhookUrlOf, webhookUrlTemplate, webhookVerdict,
+  MinuteCounter, normalizeShape, normalizeVerify, parseWebhookBody, readPath, safeHeadersOf, verifyWebhook, webhookJobBody, webhookUrlOf, webhookUrlTemplate, webhookVerdict,
 } from "./plan.js";
 import { normalizeBridgeInput } from "../input.js";
 import type { BridgeRow, WebhookShape, WebhookVerify } from "../plan.js";
@@ -232,6 +232,28 @@ test("주소 — 공개 주소 + /hooks/bridge/<id> · 다중 워크스페이스
   assert.equal(webhookUrlTemplate("https://x/hooks/bridge/ct", cfg), "https://x/hooks/bridge/ct?token=<금고에 넣은 값>");
   assert.equal(webhookUrlTemplate("https://x/hooks/bridge/ct?lvly_ws=s", cfg), "https://x/hooks/bridge/ct?lvly_ws=s&token=<금고에 넣은 값>");
   assert.equal(webhookUrlTemplate("https://x/hooks/bridge/ct", { verify: V({ kind: "token_header", name: "x-t" }), shape: SHAPE0 }), "https://x/hooks/bridge/ct");
+});
+
+// ── 상한 셈 ────────────────────────────────────────────────────────────────────────────────
+test("셈 — 1분 창 · 열쇠마다 따로 · 1분 지나면 다시 · 치우기는 30초에 한 번 · 표가 차면 비우고 다시 센다(알림)", () => {
+  const c = new MinuteCounter(3);
+  const t0 = 1_000_000;
+  assert.deepEqual([c.take("a", 2, t0), c.take("a", 2, t0 + 1), c.take("a", 2, t0 + 2)], [true, true, false], "상한 2");
+  assert.equal(c.take("b", 2, t0 + 3), true, "열쇠마다 따로");
+  assert.equal(c.take("a", 2, t0 + 59_999), false, "같은 창 안");
+  assert.equal(c.take("a", 2, t0 + 60_000), true, "1분 지나면 다시");
+  const c2 = new MinuteCounter(10);
+  for (let i = 0; i < 5; i++) c2.take(`k${i}`, 1, t0);
+  assert.equal(c2.size, 5);
+  c2.take("x", 1, t0 + 10_000);
+  assert.equal(c2.size, 6, "30초가 안 지났으면 치우지 않는다(요청마다 표를 훑지 않는다)");
+  c2.take("y", 1, t0 + 61_000);
+  assert.equal(c2.size, 2, "30초가 지난 첫 셈에서 1분 지난 열쇠(k0~k4)를 치운다 — 남는 것은 x 와 새 y");
+  let full = 0;
+  const c3 = new MinuteCounter(2, () => { full++; });
+  c3.take("p", 1, t0); c3.take("q", 1, t0);
+  assert.equal(c3.take("r", 1, t0), true, "표가 차면 비우고 새로 센다(막지 않는다)");
+  assert.equal(full, 1); assert.equal(c3.size, 1);
 });
 
 // ── S 칸 검사 ──────────────────────────────────────────────────────────────────────────────

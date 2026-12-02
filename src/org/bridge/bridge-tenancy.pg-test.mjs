@@ -95,7 +95,7 @@ try {
   const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
   const { setAppCredentialFetchForTest } = await import(`${D}/apps/app-credential/call.js`);
   const { bridgeWebhookRouter } = await import(`${D}/org/bridge/webhook/route.js`);
-  const { setWebhookRateForTest } = await import(`${D}/org/bridge/webhook/transport.js`);
+  const { setWebhookRateForTest, setWebhookTenantRateForTest } = await import(`${D}/org/bridge/webhook/transport.js`);
   const express = (await import("express")).default;
   const { registry } = await import(`${D}/capabilities/index.js`);
   const cap = (n) => registry.get(n);
@@ -205,7 +205,8 @@ try {
   chk("T2' 같은 이메일이라도 제 워크스페이스의 구성원으로 — A 는 alice · B 는 alice-b", ja.requester === "alice" && jb.requester === "alice-b", `${ja.requester} ${jb.requester}`);
 
   // ── T3 작업 · 열쇠 · 상태가 제 워크스페이스에만 — primary 에는 없다 ──
-  await sleep(1300);   // 상태 쓰기(1초 모아 쓰기)가 지나가게
+  //  상태 쓰기(1초 모아 쓰기)가 지나가게 — 정해진 시간을 자지 않고 적힐 때까지 기다린다(부하가 있으면 1.3초로는 모자랄 수 있다).
+  await until(async () => (await owner(`SELECT count(*)::int AS n FROM org_slack_bridge WHERE (status->>'forwarded')::int = 1`))[0].n === 2, 5000, "상태 적힘");
   const byTenant = async (table) => Object.fromEntries((await owner(`SELECT tenant_id::text AS t, count(*)::int AS n FROM ${table} GROUP BY 1`)).map((r) => [r.t, r.n]));
   const jobsT = await byTenant("org_app_job"), evT = await byTenant("org_slack_bridge_event"), brT = await byTenant("org_slack_bridge");
   chk("T3 작업 행 — 워크스페이스마다 하나 · primary 없음", jobsT[TA.id] === 1 && jobsT[TB.id] === 1 && !jobsT[SINGLE_TENANT_ID], J(jobsT));
@@ -299,13 +300,20 @@ try {
         && hookSt[TA.id]?.rejected === 1 && hookSt[TB.id]?.rejected === 1 && hookSt[TA.id]?.duplicates === 1 && !(SINGLE_TENANT_ID in hookSt), J({ hookEv, hookSt }));
     const leaked = J(await owner(`SELECT * FROM org_slack_bridge WHERE id='hook'`)) + J(await owner(`SELECT body FROM org_app_job WHERE source='webhook-bridge'`));
     chk("T8f 검증 비밀 값은 다리 행 · 작업 본문 어디에도 없다", !leaked.includes(SEC[TA.id]) && !leaked.includes(SEC[TB.id]));
-    setWebhookRateForTest(5);   // A 는 앞서 세 번(a1 · aWithB · again), B 는 두 번(b1 · bWithA) 보냈다
+    setWebhookRateForTest(5);   // 다리 몫은 검증을 통과한 요청만 센다 — A 는 앞서 둘(a1 · again), B 는 하나(b1)
     const burstA = [];
     for (let i = 0; i < 4; i++) burstA.push((await post("A", SEC[TA.id], { type: "issue", id: `burst-${i}` })).status);
     const bAfter = await post("B", SEC[TB.id], { type: "issue", id: "burst-b" });
-    chk("T8g 웹훅 분당 상한도 워크스페이스마다 — A 가 다 써도 같은 이름의 B 다리는 받는다", J(burstA) === J([202, 202, 429, 429]) && bAfter.status === 202, J({ burstA, b: bAfter.status }));
+    chk("T8g 웹훅 분당 상한도 워크스페이스마다 — A 가 다 써도 같은 이름의 B 다리는 받는다", J(burstA) === J([202, 202, 202, 429]) && bAfter.status === 202, J({ burstA, b: bAfter.status }));
+    setWebhookRateForTest(null);
+    setWebhookTenantRateForTest(2);
+    const ta = [];
+    for (let i = 0; i < 3; i++) ta.push((await post("A", SEC[TA.id], { type: "issue", id: `ten-a-${i}` })).status);
+    const tb = (await post("B", SEC[TB.id], { type: "issue", id: "ten-b-0" })).status;
+    chk("T8h 워크스페이스 분당 상한도 워크스페이스마다 — A 가 다 써도 B 는 받는다", J(ta) === J([202, 202, 429]) && tb === 202, J({ ta, tb }));
   } finally {
     setWebhookRateForTest(null);
+    setWebhookTenantRateForTest(null);
     await new Promise((ok) => hs.close(ok));
   }
 } catch (e) {

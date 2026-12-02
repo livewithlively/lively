@@ -165,7 +165,7 @@ export function rejected(r: Receiver, why: string): void {
   r.status.last_rejected = why.slice(0, 200);
   scheduleFlush(r);
 }
-function failed(r: Receiver, msg: string): void {
+export function failed(r: Receiver, msg: string): void {
   r.status.failed = (r.status.failed ?? 0) + 1;
   setError(r, msg);
 }

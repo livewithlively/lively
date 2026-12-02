@@ -36,6 +36,19 @@ async function presentOptionalCols(): Promise<ReadonlySet<OptionalCol>> {
   return cols;
 }
 const colsOf = (present: ReadonlySet<OptionalCol>): string => [BASE_COLS, ...OPTIONAL_COLS.filter((c) => present.has(c))].join(", ");
+/**
+ * 있는 칸으로 한 번 해 본다 — 기억한 칸(30초 · 롤 창 동안 요청마다 information_schema 를 묻지 않게)으로 하고, 그래도 «칸 없음» 이면 기억이 낡은 것이니
+ *  버리고 다시 물어 한 번 더 한다(그 사이 칸이 바뀌었다).
+ */
+async function withPresentCols<T>(fn: (present: ReadonlySet<OptionalCol>) => Promise<T>): Promise<T> {
+  try {
+    return await fn(await presentOptionalCols());
+  } catch (e) {
+    if (!undefinedColumn(e)) throw e;
+    colCache = null;
+    return fn(await presentOptionalCols());
+  }
+}
 
 /** 다리 행 읽기 — 뒤 칸이 아직 없으면(롤 창) 있는 칸까지만 다시 읽는다(norm 이 기본값으로 채운다). */
 async function readBridges(tail: string, params: unknown[] = []): Promise<Record<string, unknown>[]> {
@@ -44,9 +57,7 @@ async function readBridges(tail: string, params: unknown[] = []): Promise<Record
   } catch (e) {
     if (!undefinedColumn(e)) throw e;
   }
-  colCache = null;
-  const present = await presentOptionalCols();
-  return (await itemsPool.query(`SELECT ${colsOf(present)} FROM ${T_BRIDGE} ${tail}`, params)).rows as Record<string, unknown>[];
+  return withPresentCols(async (present) => (await itemsPool.query(`SELECT ${colsOf(present)} FROM ${T_BRIDGE} ${tail}`, params)).rows as Record<string, unknown>[]);
 }
 
 const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() : typeof v === "string" ? v : null);
@@ -132,14 +143,14 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
   } catch (e) {
     if (!undefinedColumn(e)) throw e;
   }
-  colCache = null;
-  const present = await presentOptionalCols();
-  //  롤 창 — 있는 칸만으로 뜻이 같게 적을 수 없으면 적지 않고 까닭을 말한다(마이그레이션이 끝나면 된다).
-  if (b.transport !== "slack_socket" && (!present.has("transport") || !present.has("config"))) {
-    throw new HttpError(503, "지금은 웹훅 다리를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
-  }
-  if (b.run_as_human && !present.has("run_as_human")) throw new HttpError(503, "지금은 run_as_human 을 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
-  return write(present);
+  return withPresentCols(async (present) => {
+    //  롤 창 — 있는 칸만으로 뜻이 같게 적을 수 없으면 적지 않고 까닭을 말한다(마이그레이션이 끝나면 된다).
+    if (b.transport !== "slack_socket" && (!present.has("transport") || !present.has("config"))) {
+      throw new HttpError(503, "지금은 웹훅 다리를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
+    }
+    if (b.run_as_human && !present.has("run_as_human")) throw new HttpError(503, "지금은 run_as_human 을 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
+    return write(present);
+  });
 }
 
 /** 지운다 — 한 번만 넘기기 열쇠도 함께(같은 id 로 새 다리를 만들면 처음부터 받는다). 호출 기록은 보존 기간까지 남긴다(누가 무엇을 불렀나). */

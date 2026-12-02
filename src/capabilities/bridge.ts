@@ -206,7 +206,7 @@ async function saveBridge(raw: Record<string, unknown>, user: LivelyUser): Promi
     if (!b.run_as && !shape.member_types.length) warnings.push("run_as 도 shape.member_types 도 없습니다 — 모든 이벤트가 구성원이 아닌 바깥 사람으로 보여 돌릴 사람이 없어 넘기지 않습니다");
     else if (!b.run_as) warnings.push("run_as 가 없습니다 — 구성원으로 찾지 못하는 actor(바깥 사람 · 봇)의 이벤트는 넘기지 않습니다");
     if (b.bot_events && !shape.bot_types.length) warnings.push("bot_events 를 켰지만 shape.bot_types 가 없습니다 — 봇으로 가를 종류가 없어 그 칸은 쓰이지 않습니다");
-    if (!shape.key) warnings.push("shape.key 가 없습니다 — 같은 이벤트를 본문 sha256 으로 가립니다(재시도 때 본문이 바뀌는 서비스면 두 번 넘어갈 수 있다)");
+    if (!shape.key) warnings.push("shape.key 가 없습니다 — 같은 이벤트를 본문 sha256 으로 가립니다. 7일 안에 바이트까지 같은 본문이 다시 오면(같은 «ping» · 버튼 누름처럼 id · 시각이 없는 이벤트) 넘기지 않고, 재시도 때 본문이 바뀌는 서비스면 두 번 넘어갈 수 있다 — 그 서비스의 이벤트 id 경로를 적으세요");
     if (!shape.actor) warnings.push("shape.actor 가 없습니다 — 누가 했는지 모르니 모든 이벤트가 run_as 로 돕니다(앱의 답이 다시 이벤트로 돌아오면 거를 수 없다 — ignore_actors 를 쓰려면 actor 경로가 필요하다)");
     if (b.enabled) {
       const ref = b.webhook!.verify.secret_ref;

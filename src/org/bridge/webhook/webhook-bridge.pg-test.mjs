@@ -4,7 +4,9 @@
 // 왜 이 계층인가: 검증 비밀이 금고에만 있고 어디에도 안 남는다 · 한 번만 넘기기(열쇠 UNIQUE) · 신원 표 매핑 · 동의 관문 · 작업 행의 source/automation ·
 //  다리 상태는 전부 DB 의 사실이다. 입구는 진짜 HTTP(express — index.ts 와 같은 순서: /hooks/bridge 다음에 전역 express.json)로 두드리고,
 //  작업은 진짜 startAppJob(가짜 Lambda)으로 돈다.
-//  엣지 표: S16 · S13 · L2 · L3 관리 / H1~H13 입구 / A1~A9 실행자 / 상태 · 지우기.
+//  엣지 표: S16 · S13 · L2 · L3 관리 / H1~H13 입구 / A1~A9 실행자 / 상태 · 지우기
+//  · 격리 리뷰 반영 — H14 검증 실패는 진짜 보낸 쪽의 몫을 깎지 않는다 · H15 워크스페이스 상한(꼴이 틀린 id 는 세지 않는다) · H16 앱 작업 본문 상한은 열쇠 전에 413 ·
+//    H4' · H9' 401 · 503 본문은 일반 글(자세한 까닭은 관리자 상태에만).
 import "../../../../scripts/test-apps-root.mjs";
 import pg from "pg";
 import crypto from "node:crypto";
@@ -32,7 +34,7 @@ const svc = await import(`${D}/apps/app-jobs.js`);
 const { appServerPolicy } = await import(`${D}/apps/app-server-store.js`);
 const mgr = await import(`${D}/org/bridge/manager.js`);
 const { bridgeWebhookRouter } = await import(`${D}/org/bridge/webhook/route.js`);
-const { setWebhookRateForTest } = await import(`${D}/org/bridge/webhook/transport.js`);
+const { setWebhookRateForTest, setWebhookTenantRateForTest } = await import(`${D}/org/bridge/webhook/transport.js`);
 const { registry } = await import(`${D}/capabilities/index.js`);
 const express = (await import("express")).default;
 
@@ -153,7 +155,9 @@ try {
     const before = (await jobs()).length;
     const h4 = await ct(ctMsg(), CT_TOKEN + "x");
     const h4b = await post("ct", ctMsg());
-    chk("H4 검증 실패 401 — 틀린 토큰 · 토큰 없음 · 작업 없음", h4.status === 401 && h4b.status === 401 && /token/.test(h4b.body.error) && (await jobs()).length === before, J([h4, h4b]));
+    chk("H4 검증 실패 401 — 틀린 토큰 · 토큰 없음 · 작업 없음", h4.status === 401 && h4b.status === 401 && (await jobs()).length === before, J([h4, h4b]));
+    chk("H4' 401 본문은 일반 글(검증 방식 · 쿼리 이름을 알려 주지 않는다) · 자세한 까닭은 관리자 상태에만",
+      h4b.body.error === "검증에 실패했습니다" && !/token/.test(J(h4b.body)) && /token/.test(mgr.liveBridgeStatus("ct")?.last_rejected ?? ""), J([h4b.body, mgr.liveBridgeStatus("ct")?.last_rejected]));
 
     const m1 = ctMsg({ id: "msg-h5" });
     const h5 = await ct(m1, CT_TOKEN, { "x-lvly-tenant-auth": TENANT_AUTH, "x-lively-session": "s1", "x-api-key": "k1", "x-channel-signature": "sig", "user-agent": "ChannelTalk-Webhook/1" });
@@ -181,7 +185,7 @@ try {
 
     await deleteMemberSecret(GATEWAY_OWNER, "bridge_webhook", "ct");
     const h9 = await ct(ctMsg());
-    chk("H9 검증 비밀이 금고에서 사라지면 503(보낸 쪽이 다시 보낸다) · 상태에 까닭", h9.status === 503 && /검증 비밀/.test(h9.body.error)
+    chk("H9 · H9' 검증 비밀이 금고에서 사라지면 503(보낸 쪽이 다시 보낸다) · 본문은 일반 글 · 까닭은 상태에만", h9.status === 503 && !/검증 비밀/.test(J(h9.body))
       && /검증 비밀이 금고 칸/.test(mgr.liveBridgeStatus("ct")?.last_error ?? ""), J([h9, mgr.liveBridgeStatus("ct")?.last_error]));
     await setMemberSecret(GATEWAY_OWNER, "bridge_webhook", "ct", { secret: CT_TOKEN }, "t");
 
@@ -195,6 +199,39 @@ try {
     } finally { setWebhookRateForTest(null); }
     await settle("ratelim", 2);   // 받은 둘의 작업이 끝난 뒤 다음 시험으로(작업 수를 세는 시험이 섞이지 않게)
     await cap("org_bridge_remove").handler({ id: "ratelim" }, boss, {});
+
+    //  H14 검증 실패는 다리 몫을 깎지 않는다 — id 를 아는 남이 틀린 토큰으로 두드려도 진짜 보낸 쪽은 429 를 받지 않는다(격리 리뷰 막을 것 1).
+    await setBridge({ id: "starve", transport: "webhook", app_id: "policy", route: "/api/ct", run_as: "runner", verify: { kind: "token_query", secret_ref: "bridge_webhook:ct" }, shape: CT_SHAPE });
+    setWebhookRateForTest(3);
+    try {
+      const st = (token, body = ctMsg()) => post(`starve?token=${encodeURIComponent(token)}`, body).then((x) => x.status);
+      const bad = [];
+      for (let i = 0; i < 10; i++) bad.push(await st("wrong-" + i));
+      const good = [await st(CT_TOKEN), await st(CT_TOKEN), await st(CT_TOKEN), await st(CT_TOKEN)];
+      chk("H14 틀린 토큰 열 번(401) 뒤에도 진짜 보낸 쪽은 다리 몫(3)만큼 받는다 — 넷째만 429", bad.every((x) => x === 401) && J(good) === J([202, 202, 202, 429]), J({ bad, good }));
+    } finally { setWebhookRateForTest(null); }
+    await settle("starve", 3);
+    await cap("org_bridge_remove").handler({ id: "starve" }, boss, {});
+
+    //  H15 워크스페이스 상한 — 본문을 읽기 전 · DB 를 보기 전. 꼴이 틀린 id 는 세지 않는다(상한 표에도 DB 에도 닿지 않는다).
+    setWebhookTenantRateForTest(3);
+    try {
+      const junk = [];
+      for (let i = 0; i < 5; i++) junk.push((await post(`BAD!id${i}?token=x`, ctMsg())).status);
+      const counted = [(await post(`nope-a?token=x`, ctMsg())).status, (await post(`nope-b?token=x`, ctMsg())).status, (await ct(ctMsg({ id: "msg-h15" }))).status];
+      const over = await ct(ctMsg());
+      chk("H15 워크스페이스 분당 상한 — 꼴이 틀린 id 다섯은 404 · 세지 않음 · 그다음 셋(없는 다리 포함)을 센 뒤 넷째는 진짜 다리도 429",
+        junk.every((x) => x === 404) && counted[0] === 404 && counted[1] === 404 && counted[2] === 202 && over.status === 429, J({ junk, counted, over: over.status }));
+    } finally { setWebhookTenantRateForTest(null); }
+    await until(async () => !!(await outcomes("ct")).find((o) => o.event_key === "k:message:msg-h15")?.outcome, 4000, "H15 작업");   // 다음 시험의 작업 수가 섞이지 않게
+
+    //  H16 앱 작업 본문 상한(기본 256KB)을 넘는 본문은 열쇠를 쥐기 전에 413 — 202 를 주고 작업 시작에서 조용히 잃지 않는다.
+    const f0 = mgr.liveBridgeStatus("ct")?.failed ?? 0;
+    const hugeId = "msg-huge";
+    const huge = await ct(ctMsg({ id: hugeId, plainText: "가".repeat(120_000) }));   // UTF-8 360KB 안팎 — 입구 상한(1MB) 안 · 작업 상한(256KB) 밖
+    chk("H16 작업 상한을 넘는 본문 — 413 · 열쇠를 쥐지 않음(다시 보내면 다시 판정) · 작업 없음 · 실패로 셈",
+      huge.status === 413 && !(await outcomes("ct")).some((o) => o.event_key === `k:message:${hugeId}`) && !(await jobs()).some((j) => j.b.event_key === `k:message:${hugeId}`)
+        && (mgr.liveBridgeStatus("ct")?.failed ?? 0) === f0 + 1 && /작업 본문 상한/.test(mgr.liveBridgeStatus("ct")?.last_error ?? ""), J({ huge, st: mgr.liveBridgeStatus("ct")?.last_error }));
   }
 
   // ── A 실행자 ──
@@ -257,7 +294,8 @@ try {
     const bad = await post("gh", raw.replace("7", "8"), { "x-hub-signature-256": sig, "x-github-event": "issues", "x-github-delivery": "d-2" });
     await until(async () => (await jobs()).length === n0 + 1, 4000, "깃허브 작업");
     const jg = (await jobs()).at(-1);
-    chk("H-HMAC 서명 맞음 202 · 본문이 바뀌면 401", ok.status === 202 && bad.status === 401 && /서명/.test(bad.body.error), J([ok, bad]));
+    chk("H-HMAC 서명 맞음 202 · 본문이 바뀌면 401(본문은 일반 글 · 까닭 «서명» 은 상태에)", ok.status === 202 && bad.status === 401 && bad.body.error === "검증에 실패했습니다"
+      && /서명이 맞지 않습니다/.test(mgr.liveBridgeStatus("gh")?.last_rejected ?? ""), J([ok, bad, mgr.liveBridgeStatus("gh")?.last_rejected]));
     chk("A-github member_types [\"*\"] + 신원(system github) → 그 구성원 · 종류 · 열쇠는 머리에서 · 서명 머리는 넘기지 않는다",
       jg.requester === "octo" && jg.b.event_type === "issues" && jg.b.event_key === "k:issues:d-1" && !("x-hub-signature-256" in jg.b.headers) && jg.b.headers["x-github-event"] === "issues", J(jg.b));
     const stranger = J({ action: "opened", sender: { login: "random-person" } });
@@ -273,7 +311,7 @@ try {
     const list = await cap("org_bridges").handler({}, boss, {});
     const v = list.bridges.find((b) => b.id === "ct");
     chk("상태 — 받은 · 넘긴 · 거른 · 같은 · 검증 실패 수가 org_bridges 에 · 받는 방식마다 만드는 순서",
-      v.status.forwarded >= 3 && v.status.filtered >= 5 && v.status.duplicates >= 1 && v.status.rejected >= 2 && v.status.received >= 8 && v.status_from === "this_gateway"
+      v.status.forwarded >= 3 && v.status.filtered >= 5 && v.status.duplicates >= 1 && v.status.rejected >= 2 && v.status.received >= 8 && v.status.failed >= 1 && v.status_from === "this_gateway"
         && Array.isArray(list.setup.webhook) && Array.isArray(list.setup.slack_socket) && list.webhook.verify_kinds.includes("hmac_sha256"), J(v.status));
     const saved = (await q(`SELECT status FROM org_slack_bridge WHERE id='ct'`))[0].status;
     chk("상태가 DB 에도 적힌다(다른 게이트웨이 · 화면이 본다)", saved.forwarded >= 3 && saved.rejected >= 2 && saved.holder === "pgt-hook", J(saved));

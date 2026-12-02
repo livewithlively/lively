@@ -40,6 +40,8 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   //   웹훅 다리는 토큰 칸이 비고 config.verify.secret_ref 가 검증 비밀 칸을 가리킨다(값은 금고에만).
   //   ★ 순서: NOT NULL 을 먼저 풀고 칸을 더한다 — 새 코드는 transport 칸이 보이면 웹훅 행(토큰 칸 빔)을 적는다. 칸이 있는데 NOT NULL 이 남은 반쪽 상태가 없게.
   //   옛 코드(셀프호스트의 옛 컨테이너가 이 사이 몇 초 서빙)는 칸 이름으로 읽고 적으므로 새 칸 · 풀린 NOT NULL 과 함께 돌아도 깨지지 않는다.
+  //   그 몇 초 사이에 웹훅 다리가 생기면 옛 맞추기는 그 행(토큰 칸 빔)을 슬랙 다리로 보고 «토큰 없음» 상태를 한 번 적는다(옛 refOf 는 null 을 빈 칸으로 읽는다) —
+  //   새 코드가 다음 이벤트 · 맞추기에서 그 상태를 덮는다. 연결 · 작업은 생기지 않는다.
   await pool.query(`ALTER TABLE org_slack_bridge ALTER COLUMN app_token_ref DROP NOT NULL;`);
   await pool.query(`ALTER TABLE org_slack_bridge ALTER COLUMN bot_token_ref DROP NOT NULL;`);
   await pool.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS transport TEXT NOT NULL DEFAULT 'slack_socket';`);

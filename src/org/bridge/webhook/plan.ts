@@ -300,6 +300,33 @@ export function webhookVerdict(
   return { ...base, forward: true };
 }
 
+/**
+ * 분 단위 셈 — 열쇠마다 «이번 1분의 시작 · 센 수» 숫자 둘(시각 배열을 쥐지 않는다). 1분 지난 열쇠는 30초에 한 번만 치운다(요청마다 표를 훑지 않는다).
+ *  열쇠는 남이 지어낼 수 없는 것만 쓴다(워크스페이스 id · 검증을 통과한 다리) — 그래도 표가 상한을 넘으면 비우고 다시 센다(막는 쪽보다 여는 쪽 — onFull 로 알린다).
+ */
+export class MinuteCounter {
+  private readonly m = new Map<string, { start: number; n: number }>();
+  private lastSweep = 0;
+  constructor(private readonly maxKeys = 10_000, private readonly onFull: (size: number) => void = () => {}) {}
+  take(key: string, limit: number, now: number): boolean {
+    if (now - this.lastSweep >= 30_000) {
+      this.lastSweep = now;
+      for (const [k, e] of this.m) if (now - e.start >= 60_000) this.m.delete(k);
+    }
+    let e = this.m.get(key);
+    if (!e || now - e.start >= 60_000) {
+      if (!e && this.m.size >= this.maxKeys) { this.onFull(this.m.size); this.m.clear(); }
+      e = { start: now, n: 0 };
+      this.m.set(key, e);
+    }
+    if (e.n >= limit) return false;
+    e.n++;
+    return true;
+  }
+  get size(): number { return this.m.size; }
+  clear(): void { this.m.clear(); this.lastSweep = 0; }
+}
+
 // ── 앱에 넘기는 것 ─────────────────────────────────────────────────────────────────────────────
 /**
  * 앱에 넘길 머리 — 자격 · 연결 · 앞단 머리는 뺀다. ★ x-lvly-*(매니지드 라우터가 붙이는 워크스페이스 머리 — x-lvly-tenant-auth 는 라우터와

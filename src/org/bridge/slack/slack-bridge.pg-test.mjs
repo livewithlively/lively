@@ -103,6 +103,7 @@ const server = http.createServer((req, res) => {
     if (method === "users.list") return out({ ok: true, members: Object.keys(SLACK_USERS).map((id) => ({ id, profile: SLACK_USERS[id].email ? { email: SLACK_USERS[id].email } : {} })), response_metadata: { next_cursor: "" } });
     if (method === "conversations.history") return out({ ok: true, messages: [{ type: "message", user: "U_ALICE", text: "채널 글", ts: "50.1" }], has_more: false, got: { channel: body.channel, limit: body.limit } });
     if (method === "chat.scheduleMessage") return out({ ok: true, channel: body.channel, scheduled_message_id: "Q1", post_at: body.post_at, got_blocks: body.blocks });
+    if (method === "echo.token") return out({ ok: true, seen: token, nested: { again: `Bearer ${token}` } });   // 받은 쪽이 토큰을 그대로 돌려주는 경우
     return out({ ok: false, error: "unknown_method" });
   });
 });
@@ -484,6 +485,9 @@ try {
     chk("C4a' 보내기는 채널을 가리지 않는다 — 다리 채널 밖도 슬랙까지 간다(경계는 봇 권한 · 봇이 든 채널 — 상민 2026-12-02)",
       c4.ok === true && calls.some((c) => c.body.channel === C9 && c.method === "chat.postMessage"), JSON.stringify(c4));
     const lastCred = credFetched.at(-1);
+    const echo = await call.handler({ bridge: "ops", method: "echo.token", args: {} }, srv());
+    chk("L5 받은 쪽이 봇 토큰을 돌려줘도 앱에 가는 응답에서는 가린다(앱 자격 길의 가림)", echo.ok === true && echo.response.seen === "[REDACTED]"
+      && echo.response.nested.again === "Bearer [REDACTED]" && !JSON.stringify(echo).includes(BOT_TOK), JSON.stringify(echo));
     chk("L4 slack_bridge_call 은 앱 자격의 바깥 호출로 — slack.com 만 허용 · 봇 토큰은 Authorization 머리로(앱은 못 본다)",
       lastCred?.host === "slack.com" && lastCred.path === "/api/chat.postMessage" && JSON.stringify(lastCred.allowlist) === JSON.stringify(["slack.com:443"]) && lastCred.auth === `Bearer ${BOT_TOK}`,
       JSON.stringify({ ...lastCred, auth: lastCred?.auth ? "(있음)" : "" }));
