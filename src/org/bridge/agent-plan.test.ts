@@ -183,8 +183,14 @@ t("C1 실행 지시 — 다리 실행의 주의", () => {
   assert.doesNotMatch(plain, /구성원이 아니다|비공개 채널|봇 글\(리마인더/);
   const all = composeRunInstructions({ ...base, trigger: "bridge", bridge: { external: true, private: true, signal: true } }).text;
   assert.match(all, /부른 사람은 라이블리 구성원이 아니다/);
-  assert.match(all, /비공개 채널 · DM 에서 왔다/);
+  //  신호 + 비공개 — 신호 글 · 스레드만 옮기지 않고 리듬의 할 일은 그대로(R3 F12)
+  assert.match(all, /이 신호는 비공개 채널에서 왔다 — |이 신호는 비공개 채널에서 왔다\. 신호 글 · 스레드의 내용은/);
+  assert.match(all, /할 일\(일지 쓰기 등\)은 그대로 한다/);
+  assert.doesNotMatch(all, /비공개 채널 · DM 에서 왔다/);
   assert.match(all, /봇 글\(리마인더 · 워크플로\)이 깨운 신호다/);
+  const privPerson = composeRunInstructions({ ...base, trigger: "bridge", bridge: { external: false, private: true, signal: false } }).text;
+  assert.match(privPerson, /비공개 채널 · DM 에서 왔다/);
+  assert.doesNotMatch(privPerson, /할 일\(일지 쓰기 등\)은 그대로 한다/);
   assert.doesNotMatch(composeRunInstructions({ ...base, trigger: "now" }).text, /슬랙에서 온 일의 주의/);
 });
 
