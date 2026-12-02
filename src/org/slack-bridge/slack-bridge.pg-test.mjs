@@ -3,7 +3,7 @@
 //
 // 왜 이 계층인가: 한 번만 넘기기(열쇠 UNIQUE) · 신원 매핑(person_identity · 금고 · 이메일) · 동의 · 작업 행의 source/automation · 호출 기록 · 토큰이 어디에도
 //  안 남는다는 약속은 전부 DB 의 사실이다. 슬랙은 가짜(로컬 HTTP + 소켓 모드 ws 서버)고, 다리는 진짜 맞추기 · 진짜 소켓 · 진짜 startAppJob(가짜 Lambda)으로 돈다.
-//  엣지 표 N6 · N7 · I1~I11 · D1 · D5~D10 · K1~K6 · A-h · S1 (spec-1782) · I12 · I13 예전 범위 동의(#1644) · RW1~RW5 롤 창(run_as_human 칸이 아직 없을 때)
+//  엣지 표 N6 · N7 · I1~I11 · D1 · D5~D10 · K1~K6 · A-h · S1 (spec-1782) · I12 · I13 예전 범위 동의(#1644) · I14 run_as 다시 동의 DM · RW1~RW5 롤 창(run_as_human 칸이 아직 없을 때)
 //  · P1~P8 보내기 · 거르기 범용화(spec-bridge-egress-filter — 아무 메서드 · 막는 메서드 · "*" 로 받는 반응 · 고친 글 · 슬래시 명령 · 봇 초대).
 import "../../../scripts/test-apps-root.mjs";
 import pg from "pg";
@@ -92,6 +92,10 @@ const server = http.createServer((req, res) => {
       const u = SLACK_USERS[body.user];
       if (!u) return out({ ok: false, error: "user_not_found" });
       return out({ ok: true, user: { id: body.user, team_id: "T1", deleted: u.deleted === true, is_bot: false, profile: u.email ? { email: u.email } : {} } });
+    }
+    if (method === "users.lookupByEmail") {
+      const id = Object.keys(SLACK_USERS).find((k) => SLACK_USERS[k].email === body.email && !SLACK_USERS[k].deleted);
+      return id ? out({ ok: true, user: { id, team_id: "T1", deleted: false, is_bot: false } }) : out({ ok: false, error: "users_not_found" });
     }
     if (method === "chat.postMessage") {
       if (body.channel === "C0NOTIN00") return out({ ok: false, error: "not_in_channel" });
@@ -364,6 +368,47 @@ try {
       chk("I13 다시 동의(선언 전체) 뒤 같은 태그가 작업을 시작한다", (await jobs()).at(-1).requester === "alice");
     } finally {
       await q(`UPDATE org_app SET manifest=$1::jsonb WHERE id='policy'`, [JSON.stringify(original)]);
+    }
+  }
+
+  // ── I14 run_as 로 대신 돌다 동의에 막히면 그 구성원에게 DM(하루 한 번) — 채널에는 남기지 않는다 ──
+  //  이게 틀리면: 봇이 올린 정기 리마인더(스크럼 등)가 run_as 구성원의 예전 범위 동의 때문에 조용히 버려지고 아무도 모른다(2026-12-02 실측).
+  {
+    const original = (await q(`SELECT manifest FROM org_app WHERE id='policy'`))[0].manifest;
+    //  앨리스의 동의(I13 뒤: TOOLS + 작업 도구 셋)엔 app_ai_run 이 없다 — 동의 뒤에 앱이 넓어진 모양.
+    await q(`UPDATE org_app SET manifest=$1::jsonb WHERE id='policy'`, [JSON.stringify({ id: "policy", title: "정책 앱", version: "1.0.0", web: { server: {} }, permissions: { tools: [...TOOLS, "app_ai_run"] } })]);
+    await setBridge({ id: "ops", bot_messages: true, run_as: "alice", bot_ids: ["BWF"] });
+    try {
+      const before = (await jobs()).length;
+      const dms = () => calls.filter((c) => c.method === "chat.postMessage" && c.body.channel === "U_ALICE");
+      const e0 = ephemerals().length, d0 = dms().length;
+      const reminder = () => message(undefined, "10:30까지 스크럼 내용을 적어주세요.", { user: undefined, bot_id: "BWF", subtype: "bot_message" });
+      await send(reminder());
+      await until(() => dms().length === d0 + 1, 3000, "run_as 구성원 DM");
+      const dm = dms().at(-1);
+      const outcome = (await q(`SELECT outcome FROM org_slack_bridge_event WHERE bridge_id='ops' AND outcome LIKE 'filtered:%' ORDER BY id DESC LIMIT 1`))[0]?.outcome ?? "";
+      chk("I14 run_as 예전 범위 동의 + 봇 글 → 작업 없음 · run_as 구성원에게 DM(다시 동의 링크) · 채널 안내 없음",
+        /예전 범위/.test(dm.body.text) && dm.body.text.includes("https://gw.test/ui/#/app-grant/policy?v=pub") && dm.token === BOT_TOK
+          && (await jobs()).length === before && ephemerals().length === e0 && /app_ai_run/.test(outcome), JSON.stringify({ text: dm.body.text, outcome }));
+      await send(reminder());
+      await sleep(250);
+      chk("I14b 같은 안내는 하루 한 번(다음 리마인더엔 DM 없음)", dms().length === d0 + 1 && (await jobs()).length === before);
+      //  I14c 새로 도입한 조회가 빈 경우 — run_as 구성원에게 확인된 슬랙 신원도 이메일도 없다(runner) → DM 없음 · 작업 없음 · 다리는 계속 돈다.
+      await setBridge({ id: "ops", run_as: "runner" });
+      const allDms = () => calls.filter((c) => c.method === "chat.postMessage" && /^U/.test(String(c.body.channel ?? ""))).length;
+      const a0 = allDms(), f0 = (await q(`SELECT count(*)::int n FROM org_slack_bridge_event WHERE bridge_id='ops' AND outcome LIKE 'filtered:%'`))[0].n;
+      await send(reminder());
+      await until(async () => (await q(`SELECT count(*)::int n FROM org_slack_bridge_event WHERE bridge_id='ops' AND outcome LIKE 'filtered:%'`))[0].n > f0, 3000, "runner 거름");
+      await sleep(150);
+      //  다리가 살아 있나 — 동의하지 않은 밥의 태그도 판정해 걸러진 까닭을 남긴다(I8 과 같은 길 · 안내는 I11 의 10분 규칙으로 안 나갈 수 있다).
+      const f1 = (await q(`SELECT count(*)::int n FROM org_slack_bridge_event WHERE bridge_id='ops' AND outcome LIKE 'filtered:%'`))[0].n;
+      await send(mention("U_BOB", { thread_ts: "62.6" }));
+      await until(async () => (await q(`SELECT count(*)::int n FROM org_slack_bridge_event WHERE bridge_id='ops' AND outcome LIKE 'filtered:%'`))[0].n > f1, 3000, "다리가 계속 돈다(다음 태그 처리)");
+      chk("I14c run_as 의 슬랙 계정을 못 찾으면 DM 없음 · 작업 없음 · 다리는 다음 이벤트를 처리한다",
+        allDms() === a0 && (await jobs()).length === before);
+    } finally {
+      await q(`UPDATE org_app SET manifest=$1::jsonb WHERE id='policy'`, [JSON.stringify(original)]);
+      await setBridge({ id: "ops", bot_messages: false, run_as: null, bot_ids: [] });
     }
   }
 

@@ -114,6 +114,15 @@ try {
       && q1.body?.consent_url === appUrl("policy") && String(q1.body?.error).endsWith(appUrl("policy"))
       && J(q1.body?.missing?.scopes) === "[]" && AI_RUN_TOOLS.every((t) => q1.body?.missing?.tools?.includes(t)) && q1.body?.missing?.tools?.length === AI_RUN_TOOLS.length,
     J(q1));
+  //  C1~C3 동의 상태(me_app_consent · 2026-12-02) — 앱을 열 때 화면이 «다시 동의» 띠를 띄울지 이걸로 정한다(403 을 기다리지 않는다).
+  const consentOf = (who, app) => cap("me_app_consent").handler({ app_id: app }, P(who), ctx);
+  const c1 = await consentOf("alice", "policy");
+  chk("C1 판 2 · 예전 범위 동의 → granted:true · covers:false · missing 에 새로 선언한 AI 실행 도구",
+    c1.granted === true && c1.covers === false && AI_RUN_TOOLS.every((t) => c1.missing?.tools?.includes(t)) && J(c1.missing?.scopes) === "[]", J(c1));
+  const c2 = await consentOf("dana", "policy");
+  chk("C2 동의가 아예 없는 사람 → granted:false · covers:false(띠가 아니라 첫 동의 창의 몫)", c2.granted === false && c2.covers === false && c2.missing === null, J(c2));
+  const c3e = await errOf(consentOf("alice", "no-such-app"));
+  chk("C3 없는(못 보는) 앱 → 404", c3e?.status === 404, String(c3e?.message));
   const q2 = await asApp("alice", "/api/ui/activity/list");
   chk("Q2 선언 밖 도구(activity_list) → 종전 «앱 권한 밖» · 표지 · 주소 없음", q2.status === 403 && /앱 권한 밖/.test(q2.body?.error ?? "") && q2.body?.code === undefined && !("consent_url" in (q2.body ?? {})), J(q2));
   const q2b = await asApp("alice", "/api/ui/v6/projects");
@@ -133,6 +142,8 @@ try {
   chk("Q3 동의를 거둔 앱 토큰 → 종전 «앱 권한 밖» · 표지 없음", q3?.status === 403 && /앱 권한 밖/.test(q3?.message ?? "") && q3?.body?.code === undefined, J({ m: q3?.message, b: q3?.body }));
 
   await grant("alice", "policy");
+  const c4 = await cap("me_app_consent").handler({ app_id: "policy" }, P("alice"), ctx);
+  chk("C4 다시 동의(선언 전체) 뒤 → covers:true · missing 없음(띠가 사라진다)", c4.granted === true && c4.covers === true && c4.missing === null, J(c4));
   fresh();
   const q1b = await asApp("alice", "/api/ui/ai-targets");
   const g2row = await grantRow("alice", "policy");

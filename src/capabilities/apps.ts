@@ -654,6 +654,37 @@ const appGrant: Capability = {
   },
 };
 
+//  2026-12-02 — 앱을 열 때 «내 동의가 이 앱의 지금 선언을 덮나» 를 미리 본다. 종전엔 화면이 하는 일이 막혀야(403) 동의 창이 떴다.
+//   화면은 예전 범위로도 다 되는데 새 권한은 슬랙 · 정기 작업에서만 쓰는 앱(라온)은 사람이 다시 동의할 자리를 영영 못 찾았다.
+//   판정은 슬랙 다리 · 앱 선언 도구와 같은 consentCoverage(구성원에게 없는 scope 는 세지 않는다 · 다시 동의로 얻을 수 있는 것만).
+const appConsent: Capability = {
+  name: "me_app_consent",
+  title: "앱 사용 동의 상태",
+  description: "이 앱에 대한 내 동의가 앱의 지금 선언을 덮는지 본다 — {granted(동의 있음), covers(지금 선언을 다 덮음), missing{scopes,tools}(덮지 못한 것 — 다시 동의하면 얻는다)}. " +
+    "granted:true · covers:false 면 앱이 동의 뒤에 권한을 넓힌 것이다 — me_app_grant(app_id 만)로 다시 동의하면 풀린다. 못 보는 앱이면 404.",
+  scope: null,
+  input: { app_id: z.string() },
+  expose: {
+    mcp: true,
+    rest: [{ method: "GET", paths: ["/api/ui/apps/:id/consent"], parse: (req) => ({ app_id: (req.params as Record<string, string>)?.id }) }],
+  },
+  handler: async (input: Record<string, unknown>, user) => {
+    const id = appId(input.app_id);
+    const who = viewerOf(user);
+    const installed = await requireVisibleApp(id, who);
+    const grant = await store.getActiveGrant(id, actorOf(user));
+    if (!grant) return { app_id: id, granted: false, covers: false, missing: null };
+    const { consentCoverage } = await import("../apps/app-consent-gap.js");
+    const cov = await consentCoverage(id, actorOf(user), { installed }).catch((e: unknown) => {
+      logger.warn({ err: e, id }, "동의 덮음 판정을 읽지 못했다 — 다시 동의 띠를 띄우지 않는다(비치명)");
+      return null;
+    });
+    //  판정을 못 하면 덮는 것으로 본다 — 안내를 위한 판정이고(띠를 띄울지) 권한의 경계는 토큰 · 도구 관문이 그대로 지킨다.
+    if (!cov || grantGapEmpty(cov.gap)) return { app_id: id, granted: true, covers: true, missing: null };
+    return { app_id: id, granted: true, covers: false, missing: cov.gap, summary: describeGrantGap(cov.gap) };
+  },
+};
+
 const appRevoke: Capability = {
   name: "me_app_revoke",
   title: "앱 사용 동의 철회",
@@ -1881,6 +1912,6 @@ const appFolderOrphansArchive: Capability = {
   },
 };
 
-export const appCapabilities: Capability[] = [appsIndex, appGet, appSetEnabled, appGrant, appRevoke, orgAppGrantSet, appInstall, appSave, appPull, appVersions, appSpec, appRevert,
+export const appCapabilities: Capability[] = [appsIndex, appGet, appSetEnabled, appGrant, appConsent, appRevoke, orgAppGrantSet, appInstall, appSave, appPull, appVersions, appSpec, appRevert,
   appEditPolicySet, appVisibilitySet, appPublishPreview, appBuildStart, appOwnerSet, appDraftRemove, appRemove, appActivityCap, appUi, appDataSnapshots, appDataRestore,
   appArchivesList, appArchiveClear, appFolderArchivesList, appFolderArchiveClear, appFolderRestore, appFolderOrphansArchive];
