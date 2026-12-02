@@ -163,7 +163,8 @@ const msg = (op, rest = {}) => ({ lv: "rv", op, ...rest });
   const e = V.indexOf("} else if (/\\.(md|markdown)$/i.test(p2)) {", s);
   assert.ok(s >= 0 && e > s, "시안 갈래를 못 찾았다");
   const page = V.slice(s, e);
-  ok(page.includes("htmlFrame(withScrollKeeper(txt),"), "25a 시안은 공용 렌더러 htmlFrame 으로 그린다(자르지 않는다 · #4523 보던 자리 스크립트를 붙여)");
+  //  #5869 — 프레임에 싣는 글은 옆 파일(상대경로 그림·css·js)을 끼워 넣은 것(page)이다. 받은 글(txt)을 자르지 않고 그 함수에 그대로 넘긴다.
+  ok(page.includes("htmlFrame(withScrollKeeper(page),") && page.includes("inlineHtmlAssets(txt, p2,"), "25a 시안은 공용 렌더러 htmlFrame 으로 그린다(자르지 않는다 · #4523 보던 자리 스크립트를 붙여 · #5869 옆 파일을 끼워 넣어)");
   ok(!page.includes("400_000") && !page.includes("sandbox: ''"), "25b 시안 갈래에 40만 자 절단과 sandbox='' 가 없다");
   ok(page.includes("attachFrameBridge(f, `${ctx.id}:${p2}`)"), "25c 프레임에 다리를 걸고 이름 공간은 프로젝트·경로다");
   ok(page.includes("unbridge();") && V.includes("let unbridge: () => void"), "25d 다른 파일을 펼 때 옛 다리를 뗀다");

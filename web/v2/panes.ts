@@ -488,9 +488,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  노드 세션은 **노드의 파일을 직접** 읽는다(세션 출처) — 게이트웨이의 프로젝트 사본은 Stop 훅(project-push)이 밀어 올릴 때까지
     //   늦고, 방금 나온 산출물은 꼭 그 사이에 있다. 노드가 꺼져 있으면(online:false) 그 사본이 유일한 길이라 아래 프로젝트 갈래로.
     const node = sessNode(sid);
-    if (node && nodeOnline(sid)) { openViewerAt({ path: rel, sid, node }); return; }
     //  프로젝트 세션의 작업 폴더는 곧 프로젝트 폴더(또는 그 하위)다 — 그러면 프로젝트 자료로 연다(고치기·기억·살아 있는 미리보기가 산다).
     const off = id > 0 ? projectOffsetOfDir(sessDir(sid), id) : null;
+    //  #5869 — 노드에서 직접 읽되, 그 파일의 프로젝트 자료 경로(alt)를 함께 보낸다. 세션이 끝났거나 다시 이어 번호가 바뀌면
+    //   세션 파일 API 는 404(session-gone)를 준다 — 종전엔 그 자리에서 «파일을 읽지 못했어요» 로 끝났다(원준 2026-12-02).
+    //   뷰어가 못 읽으면 Stop 훅이 올려 둔 프로젝트 사본으로 넘어간다.
+    if (node && nodeOnline(sid)) { openViewerAt({ path: rel, sid, node, alt: off !== null ? (off ? off + '/' + rel : rel) : null }); return; }
     if (off !== null) { openViewerAt({ path: off ? off + '/' + rel : rel }); return; }
     //  옛 배치(세션 폴더 안의 ./project 링크) — 그 아래면 역시 프로젝트 자료.
     if (id > 0 && (rel === 'project' || rel.startsWith('project/'))) { openViewerAt({ path: rel.replace(/^project\/?/, '') }); return; }
@@ -1151,7 +1154,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //  ⚠ «이미 떠 있나» 는 탭마다 적어 둔 기억(rememberedViewerPath)으로 본다 — 뷰어가 지금 무엇을 펴 놓았는지 셸이
   //   달리 알 길이 없고, 그 기억은 뷰어가 열 때마다 제 열쇠로 적는다(panes-parts viewerPart remember).
   //  sid 가 실리면 **세션 작업 폴더의 파일**이다(타임라인 산출물 · 세션 폴더 칸) — 기억하지 않으므로 늘 새 탭.
-  type ViewerOpen = { path?: string; sid?: string | null; node?: string | null };
+  type ViewerOpen = { path?: string; sid?: string | null; node?: string | null; alt?: string | null };   // alt = 그 파일의 프로젝트 자료 경로(#5869)
   function viewerTabs(): Array<{ zone: Zone; key: TabKey }> {
     const out: Array<{ zone: Zone; key: TabKey }> = [];
     for (const z of ['side', 'main', 'bottom'] as Zone[]) for (const k of lay[z]) if (tabBase(k) === 'editor') out.push({ zone: z, key: k });
@@ -1175,7 +1178,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     activate(zone, key);
     paintAll();
     //  이미 있던 탭은 이 신호로 그 파일을 편다(같은 파일이라 다시 그리지 않는다 — viewerPart open 의 첫 줄).
-    if (path) wrap.dispatchEvent(new CustomEvent(VIEWER_TO_EVT, { detail: { id, path, slot: key, sid: d?.sid || null, node: d?.node || null } }));
+    if (path) wrap.dispatchEvent(new CustomEvent(VIEWER_TO_EVT, { detail: { id, path, slot: key, sid: d?.sid || null, node: d?.node || null, alt: d?.alt || null } }));
   }
   //  #5650 지식은 **[지식] 칸**에서 편다(원준 2026-11-24 «웹칸에서 띄울게 아니라 지식 칸에서») — 답 글·터미널의 지식 이름과 #/k/ 링크.
   //   [지식] 칸이 없는 화면(프로젝트 없는 곁칸 — 그 칸을 세우지 않는다)이면 false — 부르는 쪽이 종전대로 웹 칸에 싣는다.

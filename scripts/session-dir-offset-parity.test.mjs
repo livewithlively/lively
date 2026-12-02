@@ -19,7 +19,8 @@ ok(/const sessDir = \(sid: string\): string => slash\(String\(sessRow\(sid\)\?\.
 ok(!/sessRow\([^)]*\)\s*\|\|\s*\{\}\)\.dir\b/.test(P) && !/\bconst dir = String\(\(sessRow/.test(P), "E5 목록 행의 dir 을 다시 읽는 옛 줄이 없다");
 const OUT = P.slice(P.indexOf("function openOut("), P.indexOf("async function thumbOf("));
 ok(OUT.length > 0 && !/window\.open\(apiUrl/.test(OUT) && !/window\.dispatchEvent/.test(OUT), "E6 산출물 파일은 새 탭(날 주소)·window 신호가 아니라 뷰어(openViewerAt)로 연다");
-ok(/openViewerAt\(\{ path: rel, sid, node \}\)/.test(OUT), "E7 노드 세션·프로젝트 밖 파일은 세션 출처(sid·node)로 뷰어에 연다");
+//  #5869 — 노드 갈래는 그 파일의 프로젝트 자료 경로(alt)를 함께 싣는다(세션이 끝나 못 읽으면 뷰어가 그 사본으로 넘어간다). 프로젝트 밖이면 null.
+ok(/openViewerAt\(\{ path: rel, sid, node, alt: off !== null \? \(off \? off \+ '\/' \+ rel : rel\) : null \}\)/.test(OUT), "E7 노드 세션·프로젝트 밖 파일은 세션 출처(sid·node)로 뷰어에 연다(프로젝트 안이면 사본 자리 alt 도)");
 ok(/openViewerAt\(\{ path: off \? off \+ '\/' \+ rel : rel \}\)/.test(OUT), "E8 프로젝트 폴더(또는 하위)의 세션이면 오프셋을 붙여 프로젝트 자료로 연다");
 ok(/'&node=' \+ encodeURIComponent\(node\)/.test(P), "E9 세션 파일 주소에 node= 를 싣는다(files.ts nodeQ 와 같은 규칙) — 없으면 게이트웨이 fs 에서 404");
 console.log(`\n# ${n} passed`);
