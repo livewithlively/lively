@@ -136,6 +136,11 @@ export interface NewAgentJob {
    *  판이 뜰 때 금지 도구를 그 에이전트 기준으로 빼고, 작업 토큰의 기록 신원이 된다. 생략하면 null(종전 — 사람 · 앱의 작업).
    */
   recordAgent?: string | null;
+  /**
+   * #5806 시작한 주체의 상한(auth/job-ceiling.jobCeilingOf) — 좁힌 토큰으로 시작한 작업이면 그 범위, 아니면 null · 생략.
+   *  작업의 세션 토큰이 이 범위를 넘지 않는다(live.mintMcpToken). 칸(SCOPE_CEILING_COL)은 값이 있을 때만 적는다(롤 창 — 머리말).
+   */
+  scopeCeiling?: string[] | null;
 }
 
 /**
@@ -164,14 +169,16 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     const effort = j.effort ? j.effort : null;
     const recordAgent = typeof j.recordAgent === "string" && j.recordAgent ? j.recordAgent : null;   // #5827 RECORD_AGENT_COL 머리말(롤 창)
     //  더하는 칸의 값 — 아래 VALUES 의 $1..$15 뒤에 넣는 차례대로 자리 번호를 받는다(칸 차례와 값 차례가 같게 한 자리에서).
-    const extra: string[] = [];
-    const param = (v: string): string => { extra.push(v); return `$${15 + extra.length}`; };
+    const extra: unknown[] = [];
+    const param = (v: unknown): string => { extra.push(v); return `$${15 + extra.length}`; };
     const instrRef = instr != null ? param(instr) : null;
     const toolsRef = tools != null ? param(tools) : null;
     const effortRef = effort != null ? param(effort) : null;
     const agentRef = recordAgent != null ? param(recordAgent) : null;
-    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}`;
-    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}`;
+    const ceiling = Array.isArray(j.scopeCeiling) ? j.scopeCeiling.map(String) : null;   // #5806 SCOPE_CEILING_COL 머리말(롤 창)
+    const ceilingRef = ceiling != null ? param(ceiling) : null;
+    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}`;
+    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}`;
     const rows = await q(c,
       `INSERT INTO org_agent_job(requester, account_kind, account_member, app_id, project_id, cwd, harness, model, label, prompt,
                                  resume_conversation, resume_job_id, timeout_sec, bare, homeless${extraCols})
@@ -265,6 +272,22 @@ export async function agentJobToolAllowlist(id: number): Promise<string[] | null
  *  그 깊이를 모른 채 잇지 않는다. 잘못된 id 는 null 이다(형제 함수들과 같다).
  */
 export const EFFORT_COL = "effort";
+
+/**
+ * #5806 작업의 권한 상한(org_agent_job.scope_ceiling) — 좁힌 토큰으로 시작한 작업만 적는다. COLS 에 넣지 않고 따로 읽는다(SHARED_SEAT_COL 과 같은 까닭 · 롤 창).
+ *  칸이 아직 없으면(42703) null — 칸이 없으면 상한을 단 행도 없다(그런 작업은 접수가 «없는 칸» 으로 실패한다 — 닫힌 쪽).
+ */
+export const SCOPE_CEILING_COL = "scope_ceiling";
+export async function agentJobScopeCeiling(id: number): Promise<string[] | null> {
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  try {
+    const v = (await q(itemsPool, `SELECT ${SCOPE_CEILING_COL} AS c FROM org_agent_job WHERE id=$1`, [id]))[0]?.c;
+    return Array.isArray(v) ? (v as unknown[]).map(String) : null;
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return null;   // undefined_column — 마이그레이션 전(머리말)
+    throw e;
+  }
+}
 export async function agentJobEffort(id: number): Promise<Effort | null> {
   if (!Number.isSafeInteger(id) || id < 1) return null;
   let v: unknown;

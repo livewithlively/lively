@@ -73,7 +73,12 @@ export interface AgentJobDeps {
   /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
    *  toolCeiling 은 그 작업의 도구 상한(작업 행 tool_allowlist — 앱의 ai.tools) · null 이면 상한 없음.
    *  필수 인자다 — 빠뜨리면 그 작업이 앱 동의 전체로 돈다(컴파일이 잡게). */
-  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string } | null>;
+  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null; scopeCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string } | null>;
+  /** #5806 작업의 권한 상한(작업 행 scope_ceiling — 좁힌 주체가 보낸 작업만 적힌다). null = 상한 없음(구성원을 따른다).
+   *  판이 뜰 때 작업 토큰을 이 범위로 굽는다. 던지면 그 작업은 돌지 않는다(상한을 모른 채 구성원 전체로 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
+  jobScopeCeiling(job: AgentJobRow): Promise<string[] | null>;
+  /** #5806 보낸 주체의 상한 — 그 주체가 구성원의 지금 권한보다 좁으면 그 범위, 아니면 null(auth/job-ceiling.jobCeilingOf). 접수 때 작업 행에 적는다. 필수다. */
+  callerCeiling(user: LivelyUser): Promise<string[] | null>;
   /** 하네스에 더 줄 env(#4488 — API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 없으면 빈 객체. 던지면 그 작업은 돌지 않는다.
    *  at — 판이 보는 게이트웨이 주소와 실을 워크스페이스(#5082 paneView — 프록시도 그 아래 · 그 워크스페이스로). */
   jobEnv?(job: AgentJobRow, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>>;
@@ -280,9 +285,12 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   if (appId) await d.assertAppUsable(user, appId);
   if (projectId != null) await d.assertProjectCwd(user, projectId);
   const cwd = projectId != null ? projectFolderCwd(projectId) : appFolderCwd(appId!);
+  //  #5806 — 보낸 주체가 구성원보다 좁으면(좁힌 토큰 · 소스 한정 DB 토큰) 그 범위가 작업의 상한이다(작업 토큰이 그 밖으로 넓어지지 않게).
+  const scopeCeiling = await d.callerCeiling(user);
 
   const row = await enqueueAgentJob({
     requester: me, accountKind: "subscription", accountMember: me,
+    ...(scopeCeiling ? { scopeCeiling } : {}),
     appId, projectId, cwd, harness: "claude", model, label, prompt,
     resumeConversation: resumeConv, resumeJobId,
     timeoutSec: timeoutSecOf(input.timeout_min, p),
@@ -411,7 +419,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   try {
     //  #5827 — 그 에이전트에게 금지된 결정 유형의 도구는 이 실행의 신원에서 뺀다. 상한이 없는 작업은 «빼고 남은 것» 을 적을 수 없어 돌리지 않는다(ceilingWithout 이 던진다).
     toolCeiling = ceilingWithout(await d.jobToolAllowlist(booted), await d.jobDeniedTools(booted));
-    t = await d.mintMcpToken(booted, { toolCeiling });
+    //  #5806 — 좁힌 주체가 보낸 작업은 그 범위로만 굽는다. 못 읽으면 굽지 않는다(구성원 전체로 띄우지 않는다).
+    t = await d.mintMcpToken(booted, { toolCeiling, scopeCeiling: await d.jobScopeCeiling(booted) });
   } catch (e) { why = String((e as Error)?.message ?? e); }
   if (!t) {
     logger.warn({ job: booted.id, err: why }, "[agent-job] 작업 AI 의 라이블리 신원을 못 만들었다 — 돌리지 않는다");

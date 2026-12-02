@@ -113,11 +113,19 @@ export async function appJobAutomation(id: number): Promise<boolean> {
   }
 }
 
-/** #5053 앱 선언 MCP 도구가 시작한 작업의 권한 상한(없으면 null). 칸 묶음(LIGHT) 밖이라 따로 읽는다 — 그 작업의 돌기 신원을 풀 때만. */
+/**
+ * 작업의 권한 상한(없으면 null) — #5053 앱 선언 MCP 도구가 시작한 작업 · #5806 좁힌 주체가 시작한 작업(그 안에서 시작한 작업). 칸 묶음(LIGHT) 밖이라 따로 읽는다.
+ *  칸이 아직 없으면(42703 · 롤 창) null — 칸이 없으면 상한을 단 행도 없다(상한을 달 작업은 접수가 «없는 칸» 으로 실패한다 — 닫힌 쪽). 도구 작업은 부르는 쪽이 null 을 닫힘으로 읽는다.
+ */
 export async function jobScopeCeiling(id: number): Promise<string[] | null> {
-  const r = await itemsPool.query(`SELECT scope_ceiling FROM org_app_job WHERE id=$1`, [id]);
-  const v = (r.rows[0] as { scope_ceiling?: unknown } | undefined)?.scope_ceiling;
-  return Array.isArray(v) ? v.map(String) : null;
+  try {
+    const r = await itemsPool.query(`SELECT scope_ceiling FROM org_app_job WHERE id=$1`, [id]);
+    const v = (r.rows[0] as { scope_ceiling?: unknown } | undefined)?.scope_ceiling;
+    return Array.isArray(v) ? v.map(String) : null;
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return null;
+    throw e;
+  }
 }
 
 /** 같은 이름 · 출처의 열린(줄 · 보냄 · 도는 중) 작업 하나의 번호 — 없으면 null(앱 v2 #121 정기 작업이 앞 실행이 아직 열려 있는지 본다). */
