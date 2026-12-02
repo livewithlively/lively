@@ -105,7 +105,9 @@ try {
   const mint = async (member, label, sc, extra = {}) => (await mintToken({ userId: member, memberId: member, scopes: sc, label, ...extra }, "pgt")).token;
   const loginA = await mint(OWNER, "device-cli", adminScopes), loginM = await mint(MEMBER, "device-cli", scopes);
   const appTok = await mint(OWNER, "app:sw-app", adminScopes, { appId: APP });
-  await record.call("agent_define", { surface: "web", member: OWNER, admin: true }, { key: "sw-alpha", name: "알파", sponsor_member: MEMBER, stage: "working", charter_md: "전환을 맡는다", app_id: APP, reason: "준비", apply: true });
+  await record.call("agent_define", { surface: "web", member: OWNER, admin: true }, { key: "sw-alpha", name: "알파", sponsor_member: MEMBER, stage: "working", charter_md: "전환을 맡는다", reason: "준비", apply: true });
+  //  #5827 1단계 — «돌리는 앱» 입력은 없어졌다. 앱에 묶인 옛 에이전트(1단계 전의 자료)로 심는다 — 박히지 않은 그 앱의 작업이 그 에이전트의 금지 도구를 뺀다.
+  await itemsPool.query(`UPDATE agent SET app_id = $1 WHERE key = 'sw-alpha'`, [APP]);
   const right = await record.call("right_propose", { surface: "web", member: MEMBER }, { agent: "sw-alpha", area: "refund", tier: "forbidden", limits: { tools: ["refund_issue"] }, basis_md: "환불은 재무가 정한다", reason: "준비", apply: true });
   const forbidden = await forbiddenToolsOfApp(APP);
   chk("준비 — 그 앱의 에이전트에 금지된 결정 유형이 있고 도구가 묶여 있다", JSON.stringify(forbidden) === JSON.stringify(["refund_issue"]), [right, forbidden]);
@@ -202,8 +204,8 @@ try {
   chk("W12 켜짐 — 입력이 틀린 요청은 종전처럼 거절된다(400 · 404 not_enabled 가 아니다)", badOn.every((r) => r.status === 400), badOn.map((r) => [r.status, r.json?.code ?? r.text.slice(0, 60)]));
   const t1 = await toolNames(loginA), me1 = await call("GET", "/api/ui/me", loginA), tools1 = await call("GET", "/api/ui/org/tools", loginA), auto1 = await listAutoApproveToolIds();
   const humanOnly = RECORD_TOOL_SPECS.filter((s) => s.face === "human").map((s) => s.name);
-  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(서른두 개 — #5827 동적 설정의 피드백 · 회사 목표 포함) · 사람 화면 전용 여섯은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 32 && new Set(RECORD_MCP_TOOL_NAMES).size === 32 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n)) && t1.names.length === t0.names.length + 32
-    && humanOnly.length === 6 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n))]);
+  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(서른두 개 — #5827 동적 설정의 피드백 · 회사 목표 포함) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 32 && new Set(RECORD_MCP_TOOL_NAMES).size === 32 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n)) && t1.names.length === t0.names.length + 32
+    && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n))]);
   chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && RECORD_MCP_TOOL_NAMES.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);
   chk("W12 켜짐 — 금지된 결정 유형에 묶인 도구가 자율 실행에서 빠진다", JSON.stringify(await deniedToolsOfJobApp(APP)) === JSON.stringify(["refund_issue"]) && JSON.stringify(await deniedToolsOfJobApp(null)) === "[]", await deniedToolsOfJobApp(APP));
   const seed1 = await seedBuiltinApps();
