@@ -16,6 +16,8 @@
 //   T12 diffGrants                                → 올라간 것 · 내려간 것 · 같은 것은 없음 · 권한 순서대로
 //   T13 계획의 결과는 항상 «역할 ∪ 개별 권한» 이고, 개별 권한은 역할이 주는 것보다 높은 것뿐이다(전 조합 128가지)
 //   T14 «직접 고른 권한» 과 keep 은 아무것도 잃지 않는다 · 위험 권한(관리 · 자격 · 하네스 설정)의 고치기를 새로 얻는 계획은 없다(전 조합)
+//   T16 공용 시트 계정(seats) · 사람이 아닌 계정(humanOnly)     → 시트는 늘 옮기지 않는다(skip='shared-seat') · 사람이 아닌 계정은 humanOnly 일 때만 뺀다(skip='non-human')
+//                                                     · 이미 역할이면 already-role 이 앞선다 · kind 를 모르면(null) 사람으로 본다 · planMigration 은 건너뛴 계획도 까닭과 함께 남긴다
 //   T15 selectPlans — ids 만 → 그 순서대로 · all 만 → 전원 · 둘 다 없음 / 둘 다 줌 → 거절 · 모르는 id 가 하나라도 있으면 전부 거절 · 겹친 id 는 한 번 · 빈 문자열은 없는 것
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -199,4 +201,23 @@ test("T15 selectPlans — ids 또는 all 중 하나만", () => {
   assert.throws(() => selectPlans(ps, ["", "  "], false), /하나만/, "빈 문자열뿐인 목록은 없는 것");
   assert.throws(() => selectPlans(ps, ["a", "zzz"], false), /옛 방식 구성원이 아닙니다.*zzz/);
   assert.deepEqual(selectPlans(ps, ["c"], false).map((p) => p.skip), ["no-permissions"], "옮기지 않을 구성원도 고를 수는 있다(적용이 건너뛴다)");
+});
+
+test("T16 공용 시트 계정 · 사람이 아닌 계정", () => {
+  const BASIC = ["items", "context", "memory"];
+  const seats = new Set(["s"]);
+  const seat = planMemberMigration({ id: "s", role: null, scopes: BASIC }, { sources: SOURCES, keep: true, seats });
+  assert.equal(seat.role, null);
+  assert.equal(seat.skip, "shared-seat");
+  assert.deepEqual([seat.grants, seat.gains, seat.losses, seat.dbSources], [{}, [], [], []], "옮기지 않는 계획은 비어 있다");
+  assert.equal(planMemberMigration({ id: "x", role: null, scopes: BASIC }, { sources: SOURCES, keep: true, seats }).role, "member", "시트가 아닌 같은 권한의 구성원은 옮긴다");
+  assert.equal(planMemberMigration({ id: "s", role: "guest", scopes: [] }, { seats }).skip, "already-role");
+  const agent = { id: "a", role: null, scopes: FIVE, kind: "agent" };
+  assert.equal(planMemberMigration(agent, { humanOnly: true }).skip, "non-human");
+  assert.equal(planMemberMigration({ ...agent, kind: "system" }, { humanOnly: true }).skip, "non-human");
+  assert.equal(planMemberMigration(agent, {}).role, "member", "관리자 적용(humanOnly 없음)은 옮긴다");
+  assert.equal(planMemberMigration({ ...agent, kind: "human" }, { humanOnly: true }).role, "member");
+  assert.equal(planMemberMigration({ ...agent, kind: null }, { humanOnly: true }).role, "member", "kind 를 모르면 사람으로 본다");
+  const all = planMigration([{ id: "s", role: null, scopes: BASIC }, agent, { id: "r", role: "member", scopes: [] }], { seats, humanOnly: true });
+  assert.deepEqual(all.map((p) => [p.id, p.role, p.skip]), [["s", null, "shared-seat"], ["a", null, "non-human"]]);
 });

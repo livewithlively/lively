@@ -24,6 +24,16 @@ const HARMLESS_GAINS: ReadonlyArray<readonly [Permission, Level]> = [["harness",
 
 export interface LevelChange { perm: Permission; from: Level | null; to: Level | null }
 
+/**
+ * 옮기지 않는 까닭.
+ *  · already-role — 이미 역할을 받았다.
+ *  · no-permissions — 권한이 하나도 없다(가장 낮은 역할인 게스트도 맥락 보기를 주므로 옮기면 넓어진다).
+ *  · shared-seat — 공용 시트 계정이다(#5081). 시트 판정(ai-runs/plan.seatElevated)은 그 계정의 옛 scope 이름을 기본 셋(items · context · memory)과 견준다 —
+ *    역할로 옮기면 사본에 code · db 가 생겨 시트가 꺼진다(2026-12-02 셀프호스트 사고). 관리자가 따로 정한다.
+ *  · non-human — 사람이 아닌 계정(시스템 · 에이전트). 자동화가 그 계정의 scope 에 기대고 있을 수 있어 자동 이관은 건드리지 않는다(관리자 적용은 옮긴다).
+ */
+export type MigrationSkip = "already-role" | "no-permissions" | "shared-seat" | "non-human";
+
 export interface MigrationPlan {
   id: string;
   /** 옮길 역할. null 이면 옮기지 않는다(skip 에 까닭). */
@@ -36,7 +46,7 @@ export interface MigrationPlan {
   losses: LevelChange[];
   /** 조회 대상으로 지정할 DB 소스(지금 조회하던 것이 끊기지 않게). */
   dbSources: string[];
-  skip: "already-role" | "no-permissions" | null;
+  skip: MigrationSkip | null;
 }
 
 const rank = (lv: Level | null | undefined): number => (lv === "write" ? 2 : lv === "read" ? 1 : 0);
@@ -72,11 +82,13 @@ const harmless = (c: LevelChange): boolean => HARMLESS_GAINS.some(([p, lv]) => p
  *  @param keep 역할이 낮추는 것을 개별 권한으로 남긴다
  */
 export function planMemberMigration(
-  m: { id: string; role?: Role | null; scopes?: readonly string[] | null },
-  opts: { sources?: readonly string[]; keep?: boolean } = {},
+  m: { id: string; role?: Role | null; scopes?: readonly string[] | null; kind?: string | null },
+  opts: { sources?: readonly string[]; keep?: boolean; seats?: ReadonlySet<string>; humanOnly?: boolean } = {},
 ): MigrationPlan {
   const none = { grants: {}, custom: false, gains: [], losses: [], dbSources: [] };
   if (m.role) return { id: m.id, role: null, ...none, skip: "already-role" };
+  if (opts.seats?.has(m.id)) return { id: m.id, role: null, ...none, skip: "shared-seat" };
+  if (opts.humanOnly && m.kind != null && m.kind !== "human") return { id: m.id, role: null, ...none, skip: "non-human" };
   const scopes = (m.scopes ?? []).filter((s): s is string => typeof s === "string");
   const now = legacyScopesToGrants(scopes);
   if (!Object.keys(now).length) return { id: m.id, role: null, ...none, skip: "no-permissions" };
@@ -99,8 +111,8 @@ export function planMemberMigration(
 
 /** 여러 구성원의 계획 — 옮길 사람만(이미 역할인 사람은 뺀다). 권한이 없는 구성원은 까닭과 함께 남긴다. */
 export function planMigration(
-  members: ReadonlyArray<{ id: string; role?: Role | null; scopes?: readonly string[] | null }>,
-  opts: { sources?: readonly string[]; keep?: boolean } = {},
+  members: ReadonlyArray<{ id: string; role?: Role | null; scopes?: readonly string[] | null; kind?: string | null }>,
+  opts: { sources?: readonly string[]; keep?: boolean; seats?: ReadonlySet<string>; humanOnly?: boolean } = {},
 ): MigrationPlan[] {
   return members.map((m) => planMemberMigration(m, opts)).filter((p) => p.skip !== "already-role");
 }

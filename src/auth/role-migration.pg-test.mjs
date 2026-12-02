@@ -17,6 +17,15 @@
 //   A13 옮긴 뒤에 등록한 소스                      → 옛 db 가 있던 구성원은 그것도 조회한다(«모든 소스») · db 가 없던 구성원은 못 본다
 //   A14 내장 self 소스                             → «모든 소스» 로 지정된 구성원은 조회한다(옛 db 가 self 도 열었다) · 지정 없는 구성원은 못 본다
 //   A15 자동 이관(sweepLegacyMembers)              → 잃는 것 없이(코드 고치기를 개별 권한으로 · 이전 scopes 가 전부 사본에 남는다) · 권한 없는 구성원은 그대로 · 다시 돌리면 0명 · 끄면(LIVELY_ROLE_MIGRATION=off) 0명
+//   ── U 게이트웨이를 올려도 구성원 권한은 바뀌지 않는다(2026-12-02 셀프호스트 사고 — 자동 이관이 공용 시트를 껐다) ──
+//   U1 기본(LIVELY_ROLE_MIGRATION 없음)               → 아무도 옮기지 않는다 — 공용 시트 · 사람 · 개발자 · 사람 아닌 계정 모두 역할 없음 · scopes 그대로 · 시트는 켜진 채
+//   U2 켬(auto · on)                                  → 사람 구성원만 잃는 것 없이 옮긴다 · 공용 시트 계정과 사람이 아닌 계정은 그대로
+//   U3 관리자 미리보기 · 적용                          → 공용 시트는 skip='shared-seat' 으로 보이고, id 로 골라도 옮기지 않는다(그 까닭을 돌려준다)
+//   U4 자동 이관이 옮긴 공용 시트(그 뒤로 그대로)       → 다음 정비가 이관 전 권한으로 되돌린다(역할 없음 · 옛 scopes · 높은 권한 아님) — 끔에서도
+//   U5 자동 이관 뒤 사람이 손으로 고친 공용 시트        → 건드리지 않는다(게스트 + 맥락 고치기 · 외부 앱 고치기 그대로 · 시트 켜짐)
+//   U6 관리자가 적용한 이관(행위자 = 그 사람)          → 공용 시트라도 되돌리지 않는다(되돌리기는 자동 이관이 한 것만)
+//   U7 자동 이관이 옮긴 공용 시트 아닌 구성원          → 되돌리지 않는다(이관된 채 며칠 돈 워크스페이스를 또 바꾸지 않는다)
+//   U8 다시 돌리면                                    → 되돌릴 것도 옮길 것도 없다(멱등) · 켬에서도 되돌린 시트를 다시 옮기지 않는다
 //   A16 «모든 소스» 지정 API                       → name '*' 로 읽고 쓴다(등록된 소스가 아니어도 404 가 아니다) · 모르는 소스 이름은 여전히 404
 //   A12 items·context 뿐인 구성원                  → 게스트 + 개별 권한(직접 고른 권한) · 세션 권한이 종전과 같다(수집 · 증류 · 세션 없음)
 
@@ -59,6 +68,7 @@ async function cleanup() {
 }
 
 await cleanup();
+let savedAccount;   // U 블록이 공용 시트 지정을 넣기 전의 실행 계정 설정 — 끝에 되돌린다
 try {
   const five = `${P}five`, three = `${P}three`, none = `${P}none`, keep = `${P}keep`, boss = `${P}boss`, two = `${P}two`, already = `${P}already`, other = `${P}other`;
   await store.upsertMember({ id: five, display_name: "Five", scopes: FIVE }, "pgt");
@@ -166,13 +176,13 @@ try {
   const only = (id) => id.startsWith(`${P}auto`);
   const off = await sweepLegacyMembers({ LIVELY_ROLE_MIGRATION: "off" }, { only });
   chk("A15a 끄면 옮기지 않는다", off.moved === 0 && (await row(a1)).role === null, J(off));
-  const swept = await sweepLegacyMembers({}, { only });
+  const swept = await sweepLegacyMembers({ LIVELY_ROLE_MIGRATION: "auto" }, { only });   // 2026-12-02 부터 기본 끔 — 켠 워크스페이스의 동작
   const ra1 = await row(a1), ra2 = await row(a2), ra3 = await row(a3);
   chk("A15b 자동 이관 — 잃는 것 없이(구성원 + 코드 고치기 · 관리자 + 자격 고치기)", swept.moved === 2 && ra1.role === "member" && sameObj(ra1.grants, { code: "write" })
     && ra2.role === "admin" && sameObj(ra2.grants, { secrets: "write" }), J([swept, ra1, ra2]));
   chk("A15c 이전 scopes 가 전부 사본에 남는다 · 권한 없는 구성원은 그대로", FIVE.every((x) => ra1.scopes.includes(x)) && [...FIVE, "admin"].every((x) => ra2.scopes.includes(x)) && ra3.role === null && J(ra3.scopes) === "[]", J([ra1.scopes, ra2.scopes, ra3]));
   chk("A15d 옛 db 는 «모든 소스» 로 이어진다 — 나중에 등록한 소스도 본다", (await G.dbSourceAllowed(await session(a1), SRC2)) === true, "");
-  chk("A15e 다시 돌리면 옮길 사람이 없다", (await sweepLegacyMembers({}, { only })).moved === 0, "");
+  chk("A15e 다시 돌리면 옮길 사람이 없다", (await sweepLegacyMembers({ LIVELY_ROLE_MIGRATION: "auto" }, { only })).moved === 0, "");
 
   // ── A12 직접 고른 권한 ──
   await apply({ ids: [two] });
@@ -182,9 +192,72 @@ try {
   chk("A12b 그 세션 권한 — 수집 · 증류와 세션을 새로 얻지 않는다", !!s12?.grants && s12.grants.content === "write" && !s12.grants.pipeline && !s12.grants.session && !s12.grants.db, J(s12?.grants));
   const left = mine(await plan());
   chk("A12c 남은 옛 방식 구성원은 권한 없는 구성원뿐(옮길 사람 0명)", left.every((m) => m.role === null && m.skip === "no-permissions") && sameSet(left.map((m) => m.id), [none, `${P}auto3`]), J(left.map((m) => m.id)));
+
+  // ── U 게이트웨이를 올려도 구성원 권한은 바뀌지 않는다 ──
+  const { applyMigrationPlans, AUTO_MIGRATION_ACTOR } = await import(`${DIST}/org/role-migration-apply.js`);
+  const { planMigration } = await import(`${DIST}/auth/role-migration.js`);
+  const { aiAccountRow, writeAiAccountRow } = await import(`${DIST}/ai-runs/store.js`);
+  const { seatElevated, SEAT_ROLE } = await import(`${DIST}/ai-runs/plan.js`);
+  const BASIC = ["items", "context", "memory"];
+  const u = (k) => `${P}u_${k}`;
+  const onlyU = (id) => id.startsWith(`${P}u_`);
+  const legacyOf = async (id) => { const r = await row(id); return r && r.role === null ? [...(r.scopes ?? [])].sort() : null; };
+  //  #1848 의 자동 이관을 흉내 낸다 — 공용 시트를 빼지 않던 계획(planMigration 에 seats 없이) · 같은 행위자로 저장.
+  const autoMigrateOld = async (id, actor = AUTO_MIGRATION_ACTOR) => applyMigrationPlans(planMigration([{ id, role: null, scopes: BASIC, kind: "human" }], { keep: true }), actor);
+  savedAccount = await aiAccountRow();
+  const base = savedAccount && typeof savedAccount === "object" && !Array.isArray(savedAccount) ? savedAccount : {};
+  const seatLine = { admin: { by: admin.userId, at: "2026-12-01T00:00:00.000Z" }, member: { at: "2026-12-01T00:00:00.000Z" } };
+  await writeAiAccountRow({ ...base, service_seats: { ...(base.service_seats ?? {}), ...Object.fromEntries(["seat", "seat_auto", "seat_touched", "seat_admin"].map((k) => [u(k), seatLine])) } });
+  for (const [k, kind, sc] of [["seat", "human", BASIC], ["staff", "human", BASIC], ["dev", "human", FIVE], ["bot", "agent", BASIC]]) {
+    await store.upsertMember({ id: u(k), display_name: k, kind, scopes: sc }, "pgt");
+  }
+  const before1 = await Promise.all(["seat", "staff", "dev", "bot"].map((k) => legacyOf(u(k))));
+  const s1 = await sweepLegacyMembers({}, { only: onlyU });
+  const after1 = await Promise.all(["seat", "staff", "dev", "bot"].map((k) => legacyOf(u(k))));
+  chk("U1 ★ 기본 — 아무도 옮기지 않는다 · 모두 역할 없음 · scopes 그대로 · 시트 계정은 높은 권한 아님",
+    s1.moved === 0 && before1.every(Boolean) && J(after1) === J(before1) && seatElevated(after1[0]) === false, J({ s1, before1, after1 }));
+
+  const s2 = await sweepLegacyMembers({ LIVELY_ROLE_MIGRATION: "on" }, { only: onlyU });
+  const [rSeat, rStaff, rDev, rBot] = await Promise.all(["seat", "staff", "dev", "bot"].map((k) => row(u(k))));
+  chk("U2 켬 — 사람 구성원만 옮긴다 · 공용 시트 계정 · 사람이 아닌 계정은 그대로",
+    s2.moved === 2 && rStaff.role === "member" && rDev.role === "member" && rSeat.role === null && sameSet(rSeat.scopes, BASIC) && rBot.role === null && sameSet(rBot.scopes, BASIC),
+    J({ s2, rSeat, rStaff, rDev, rBot }));
+
+  const pv = (await plan()).members.filter((m) => onlyU(m.id));
+  const picked = await apply({ ids: [u("seat")] });
+  chk("U3 관리자 미리보기 · 적용 — 공용 시트는 skip='shared-seat' · id 로 골라도 옮기지 않고 까닭을 돌려준다",
+    pv.find((m) => m.id === u("seat"))?.skip === "shared-seat" && pv.find((m) => m.id === u("seat"))?.role === null
+      && picked.moved.length === 0 && picked.skipped.some((x) => x.id === u("seat") && x.reason === "shared-seat") && (await row(u("seat"))).role === null,
+    J({ pv: pv.map((m) => [m.id, m.role, m.skip]), picked }));
+
+  for (const k of ["seat_auto", "seat_touched", "seat_admin"]) await store.upsertMember({ id: u(k), display_name: k, scopes: BASIC }, "pgt");
+  await autoMigrateOld(u("seat_auto"));
+  const hit = await row(u("seat_auto"));
+  await autoMigrateOld(u("seat_touched"));
+  await store.upsertMember({ id: u("seat_touched"), role: SEAT_ROLE.role, grants: { ...SEAT_ROLE.grants } }, admin.userId, "web");   // 사람이 손으로 살렸다
+  await autoMigrateOld(u("seat_admin"), admin.userId);   // 관리자가 적용한 이관(우리 운영의 2026-11-26 적용과 같은 행위자 모양)
+  const s4 = await sweepLegacyMembers({}, { only: onlyU });
+  const [rAuto, rTouched, rAdmin, rStaff4] = await Promise.all(["seat_auto", "seat_touched", "seat_admin", "staff"].map((k) => row(u(k))));
+  chk("U4 ★ 자동 이관이 꺼뜨린 공용 시트 — 이관 전 권한으로 되돌린다(끔에서도) · 높은 권한 아님",
+    hit.role === "member" && seatElevated(hit.scopes) === true && s4.restored === 1 && rAuto.role === null && sameSet(rAuto.scopes, BASIC) && seatElevated(rAuto.scopes) === false,
+    J({ hit, s4, rAuto }));
+  chk("U5 사람이 손으로 고친 공용 시트는 그대로 — 게스트 + 맥락 고치기 · 외부 앱 고치기 · 시트 켜짐(사본이 기본 셋)",
+    rTouched.role === "guest" && sameObj(rTouched.grants, SEAT_ROLE.grants) && sameSet(rTouched.scopes, BASIC) && seatElevated(rTouched.scopes) === false, J(rTouched));
+  chk("U6 관리자가 적용한 이관은 공용 시트라도 되돌리지 않는다", rAdmin.role === "member", J(rAdmin));
+  chk("U7 자동 이관이 옮긴 공용 시트 아닌 구성원은 되돌리지 않는다", rStaff4.role === "member", J(rStaff4));
+
+  await autoMigrateOld(u("seat_auto"));   // 다시 꺼진 상태 — 켠 워크스페이스에서도 되돌리고, 되돌린 시트를 다시 옮기지 않는다
+  const s8a = await sweepLegacyMembers({ LIVELY_ROLE_MIGRATION: "auto" }, { only: onlyU });
+  const s8b = await sweepLegacyMembers({ LIVELY_ROLE_MIGRATION: "auto" }, { only: onlyU });
+  const s8c = await sweepLegacyMembers({}, { only: onlyU });
+  const rAuto8 = await row(u("seat_auto"));
+  chk("U8 멱등 — 켬에서도 되돌리고 다시 옮기지 않는다 · 다시 돌리면 할 일이 없다",
+    s8a.restored === 1 && s8a.moved === 0 && s8b.restored === 0 && s8b.moved === 0 && s8c.restored === 0 && s8c.moved === 0 && rAuto8.role === null && sameSet(rAuto8.scopes, BASIC),
+    J({ s8a, s8b, s8c, rAuto8 }));
 } catch (e) {
   bad("예외", String(e?.stack || e));
 } finally {
+  if (savedAccount !== undefined) await (await import(`${DIST}/ai-runs/store.js`)).writeAiAccountRow(savedAccount).catch(() => {});
   await cleanup();
   await itemsPool.end().catch(() => {});
 }
