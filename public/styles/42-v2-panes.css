@@ -839,6 +839,19 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-web-ho-h { flex: none; font-weight: 800; color: var(--purple-text); }
 .pn-web-ho-t { flex: 1; min-width: 160px; word-break: keep-all; }
 .pn-web-ho-acts { flex: none; display: inline-flex; gap: 6px; }
+/* 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt. 앱 창 전체를 막는 시스템 창 대신 그 탭(겹침 판) 위에만 뜬다.
+   판이 탭 전체를 덮는다 — 떠 있는 동안 페이지는 멈춰 있어 눌러도 소용이 없다(시스템 창과 같은 뜻). 글은 페이지가 쓴 것이라 줄바꿈을 살린다. */
+.pn-web-dlg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 16px; background: rgba(var(--shadow-ink), .28); }
+.pn-web-dlg[hidden] { display: none; }
+.pn-web-dlg-card { box-sizing: border-box; width: min(420px, 100%); max-height: calc(100% - 8px); display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 16px 14px; border: 1px solid var(--line-net); border-radius: 12px; background: var(--bg); box-shadow: 0 12px 32px rgba(var(--shadow-ink), .22); }
+.pn-web-dlg-h { flex: none; margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.pn-web-dlg-m { min-height: 0; margin: 0; overflow: auto; font-size: 13.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.pn-web-dlg-in { flex: none; box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-net); border-radius: 8px;
+  background: var(--surface); font: inherit; font-size: 13px; color: var(--ink); }
+.pn-web-dlg-in[hidden] { display: none; }
+.pn-web-dlg-acts { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
+.pn-web-dlg-acts .pn-web-btn[hidden] { display: none; }
 .pn-web-note { flex: none; padding: 6px 10px 8px; border-top: 1px solid var(--line); }
 /* ── 웹 판 원격 화면(#4993 (A)) — 데스크톱 앱 탭의 스크린샷을 그리고, 누르고 쓰는 것을 그 탭으로 보낸다(web/v2/remote-web.ts) ──
    그림은 무대 안에 통째로 맞춰 넣는다(가로 · 세로 중 먼저 닿는 쪽, 가운데) — 무대가 구르지 않아야 휠이 전부 원격 페이지로 간다

@@ -74,6 +74,24 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
   //  값은 **그 탭의 webContents id 하나**다 — 메인이 «이 화면이 띄운 webview 게스트» 인지 확인한 뒤에만 건다(다른 창·앱 창 자신 거절).
   //  있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 흉내 없이 지키기만 한다.
   browserKeepFocus: boot.browserSurface ? (id) => ipcRenderer.invoke("lively-web:browser-keep-focus", { id: Number(id) || 0 }) : null,
+  // 웹 칸 페이지 대화상자(#5883) — 페이지의 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **그 탭 위에** 그리고, AI 도 답하게 한다
+  //  (web/v2/browser-tabs.ts). subscribe 가 곧 «이 화면이 받는다» 선언이다 — 부른 화면의 게스트 대화상자만 여기로 오고, 안 부른 화면(구 웹 UI)은
+  //  종전 시스템 창 그대로다. 있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 대화상자를 모른 채 종전대로 둔다.
+  //  ⚠ 답은 id · 확인 여부 · 글(prompt)뿐 — 어느 탭인지는 메인이 id 로 안다(그 대화상자를 받은 화면만 답할 수 있다).
+  browserDialogs: boot.browserSurface ? {
+    subscribe: (cb) => {
+      if (typeof cb !== "function") return () => {};
+      const h = (_e, payload) => { try { cb(payload); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } };
+      ipcRenderer.on("lively-web:browser-dialog", h);
+      ipcRenderer.invoke("lively-web:browser-dialog-ready").catch(() => { /* 구 메인 — 시스템 창 그대로 */ });
+      return () => ipcRenderer.removeListener("lively-web:browser-dialog", h);
+    },
+    answer: (arg) => ipcRenderer.invoke("lively-web:browser-dialog-answer", {
+      id: String((arg && arg.id) || ""),
+      accept: !!(arg && arg.accept),
+      ...(arg && typeof arg.text === "string" ? { text: arg.text.slice(0, 20000) } : {}),
+    }),
+  } : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱 + 새 웹이면 이 객체가 없어 웹은 아무것도 그리지 않는다(브라우저도 같다).
   //  · 값을 넣어 두지 않고 물어보게 한다(get) — preload 는 문서 시작 때 한 번 도는데, 업데이트는 그 뒤에 받아진다.

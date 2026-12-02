@@ -21,7 +21,9 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
 
 const { sessionOfKey, tabNoOfKey, keyOfTab, slotOfKey, dockScale } = await import(join(root, "public/app/v2/browser-tabs.js"));
 const { evalSource, callSource } = await import(join(root, "public/app/lib/browser-page.js"));
-const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB_MSG, missingTabMsg, shotStuckMessage } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB_MSG, missingTabMsg, shotStuckMessage,
+  dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote, dialogKeyAction,
+  loadThroughDialogs, NAV_DIALOG_ROUNDS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
 
 // panes-kit 의 저장 열쇠 규칙(같은 규칙을 글로 옮긴 것 — panes-kit 은 DOM 을 끌어와 node 에서 못 부른다).
@@ -399,6 +401,179 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
     "T3 읽기·조작(withTab), 탭 생성·선택, 사람에게 넘기기만 웹 칸을 표시한다");
   ok(/hostPost\('\/api\/ui\/browser\/host\/reveal'/.test(HOST) && /if \(t\.mode !== 'docked'\) requestReveal\(t\)/.test(HOST),
     "T4 표시는 같은 창의 로컬 사건과 다른 창의 서버 사건을 함께 쓴다");
+}
+
+// ── DK. 페이지 대화상자(#5883) — 웹 판정(browser-host-kit). 사양 · 엣지 표: 스크래치패드 spec.md DK 행 ──────────────
+{
+  //  DK1 — action 은 accept · dismiss 둘뿐(모르는 값으로 «확인» 을 누르지 않는다)
+  for (const bad of [undefined, null, "", "ok", "yes", true, 1, "ACCEPT", "Accept", " accept"]) {
+    ok("error" in dialogAnswer("confirm", bad, undefined), `DK1 action ${JSON.stringify(bad)} 은 오류`);
+  }
+  //  DK2 — 종류 × action × text
+  eq(dialogAnswer("prompt", "accept", "답", "기본"), { accept: true, text: "답" }, "DK2 prompt 확인 + 글 → 그 글");
+  eq(dialogAnswer("prompt", "accept", "", "기본"), { accept: true, text: "" }, "DK2 prompt 확인 + 빈 글 → 빈 글(기본값으로 바꾸지 않는다)");
+  eq(dialogAnswer("prompt", "accept", undefined, "기본"), { accept: true, text: "기본" }, "DK2 prompt 확인 글 없음 → 기본값");
+  eq(dialogAnswer("prompt", "accept", 7, "기본"), { accept: true, text: "기본" }, "DK2 prompt 글이 문자열이 아니면 기본값");
+  eq(dialogAnswer("prompt", "dismiss", "답", "기본"), { accept: false }, "DK2 prompt 취소 → 글 없음(페이지는 null)");
+  eq(dialogAnswer("confirm", "accept", "버릴 글"), { accept: true }, "DK2 confirm 확인 → 글 버림");
+  eq(dialogAnswer("confirm", "dismiss"), { accept: false }, "DK2 confirm 취소");
+  eq(dialogAnswer("alert", "accept"), { accept: true }, "DK2 alert 확인");
+  eq(dialogAnswer("alert", "dismiss"), { accept: false }, "DK2 alert 취소(어느 쪽이든 닫힌다)");
+  //  DK3 — 글 상한 경계
+  eq(dialogAnswer("prompt", "accept", "가".repeat(20_000)).text.length, 20_000, "DK3 20000자는 그대로");
+  eq(dialogAnswer("prompt", "accept", "가".repeat(20_001)).text.length, 20_000, "DK3 20001자는 20000 으로");
+  //  DK4 — describeDialog
+  const base = { kind: "confirm", message: "정말 발급하시겠습니까?", defaultText: "x", origin: "https://www.hometax.go.kr", mainFrame: true };
+  eq(describeDialog(base), { type: "confirm", message: "정말 발급하시겠습니까?", origin: "https://www.hometax.go.kr", how: dialogHowTo("confirm") },
+    "DK4 confirm — 기본값·프레임 칸 없음");
+  eq(describeDialog({ ...base, kind: "prompt" }).default_text, "x", "DK4 prompt 만 default_text");
+  eq(describeDialog({ ...base, kind: "weird" }).type, "alert", "DK4 모르는 종류 → alert");
+  eq(describeDialog({ ...base, mainFrame: false }).frame, "iframe", "DK4 다른 프레임이 띄움");
+  ok(!("frame" in describeDialog({ ...base, mainFrame: undefined })), "DK4 프레임을 모르면 iframe 이라 적지 않는다");
+  ok(!("origin" in describeDialog({ ...base, origin: "" })), "DK4 출처가 비면 칸 없음");
+  eq(describeDialog({ ...base, message: "a".repeat(4_000) }).message.length, 4_000, "DK4 글 4000자 그대로");
+  ok(new Set(["alert", "confirm", "prompt"].map(dialogHowTo)).size === 3 && dialogHowTo("prompt").includes("기본값"), "DK4 종류마다 답하는 법이 다르다(prompt 는 기본값으로)");
+  //  DK5 — dialogBlockedMessage
+  const m300 = dialogBlockedMessage({ kind: "alert", message: "가".repeat(300) });
+  const m301 = dialogBlockedMessage({ kind: "alert", message: "가".repeat(301) });
+  ok(m300.includes("«" + "가".repeat(300) + "»"), "DK5 페이지 글 300자는 그대로 싣는다");
+  ok(m301.includes("«" + "가".repeat(300) + "…»") && !m301.includes("가".repeat(301)), "DK5 301자는 300자 + … 로 자른다");
+  ok(dialogBlockedMessage({ kind: "confirm", message: "m" }, 2).includes("2개 더"), "DK5 뒤에 줄 선 수를 알린다");
+  ok(!/개 더/.test(dialogBlockedMessage({ kind: "confirm", message: "m" }, 0)), "DK5 줄 선 것이 없으면 수를 안 적는다");
+  ok(dialogBlockedMessage({ kind: "prompt", message: "m" }).includes("browser_dialog"), "DK5 무엇을 하면 되는지(browser_dialog)까지");
+  //  DK6 — dialogHeadText
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "https://www.hometax.go.kr" }), "hometax.go.kr 의 메시지", "DK6 www 를 뗀 호스트");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "http://localhost:8080" }), "localhost:8080 의 메시지", "DK6 포트는 남긴다");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "" }), "이 페이지의 메시지", "DK6 출처 없음");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "아무말" }), "이 페이지의 메시지", "DK6 깨진 출처");
+  eq(dialogHeadText({ kind: "alert", message: "", origin: "https://pay.example.com", mainFrame: false }), "pay.example.com 의 메시지 · 페이지 안 프레임", "DK6 iframe 이면 표시");
+  //  DK7 — DialogBlockedError
+  const de = new DialogBlockedError({ kind: "alert", message: "m" }, 1);
+  ok(de instanceof Error && de.name === "DialogBlockedError" && de.dialog.message === "m" && de.more === 1 && de.message === dialogBlockedMessage({ kind: "alert", message: "m" }, 1),
+    "DK7 Error 이고 대화상자 · 줄 선 수를 싣는다");
+  ok(dialogOpenedNote("누르자", { kind: "confirm", message: "m" }).startsWith("누르자 페이지가 확인 창(confirm)"), "DK7 도중에 떴을 때의 안내");
+  //  DK8 — 사람 칸 대화상자의 키(격리 리뷰: [취소]에 초점을 두고 Enter → «확인» 으로 답하던 결함)
+  const K8 = (key, onButton, kind = "confirm", composing = false) => dialogKeyAction(key, { onButton, composing, kind });
+  eq(K8("Enter", true), null, "DK8 단추 위 Enter 는 가로채지 않는다(그 단추가 눌린다 — [취소]면 취소)");
+  eq(K8("Enter", false), "accept", "DK8 단추가 아닌 자리(카드 · 입력칸)의 Enter 는 확인");
+  eq(K8("Escape", true), "dismiss", "DK8 Esc 는 어디서든 취소(confirm)");
+  eq(K8("Escape", false, "alert"), "accept", "DK8 alert 의 Esc 는 닫기(= 확인)");
+  eq(K8("Enter", false, "confirm", true), null, "DK8 한글 조합 중 Enter 는 조합 몫");
+  eq(K8("Escape", false, "confirm", true), null, "DK8 한글 조합 중 Esc 도 조합 몫");
+  eq(K8("a", false), null, "DK8 그 밖의 키는 건드리지 않는다");
+}
+
+// ── DH. 페이지 대화상자 배선(browser-host) — 페이지를 건드리는 명령은 떠 있으면 곧바로 거절 · 찍기·이동·답하기만 통과 ──────────
+{
+  const HOST2 = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  const sf2 = ts.createSourceFile("browser-host.ts", HOST2, ts.ScriptTarget.Latest, true);
+  //  withTab(…) 호출마다 dialogOk(6번째 인자)를 읽는다 — 어떤 명령이 대화상자 위에서도 도는지.
+  const calls = [];
+  const walk = (n, fn) => {
+    if (ts.isFunctionDeclaration(n) && n.name) fn = n.name.text;
+    if (ts.isCaseClause(n) && ts.isStringLiteral(n.expression)) fn = "case:" + n.expression.text;
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "withTab") {
+      const a = n.arguments;
+      calls.push(`${fn}:${a.length >= 6 ? a[5].getText(sf2) : "false"}`);
+    }
+    ts.forEachChild(n, (c) => walk(c, fn));
+  };
+  walk(sf2, null);
+  eq(calls.sort(), [
+    "case:eval:false", "case:fill:false", "case:read:false", "case:screenshot:true", "case:text:false", "case:upload:false",
+    "opAct:false", "opDialog:true", "opNavigate:true",
+  ], "DH1 대화상자 위에서 도는 명령은 찍기 · 이동(먼저 닫는다) · 답하기뿐이다");
+  ok(/if \(!dialogOk\) blockIfDialog\(t\);/.test(HOST2), "DH2 withTab 이 dialogOk 가 아니면 곧바로 거절한다");
+  ok(/case 'dialog': return opDialog\(S, a\);/.test(HOST2), "DH3 dialog 명령이 이어져 있다");
+  const exec = HOST2.slice(HOST2.indexOf("async function exec("), HOST2.indexOf("async function opTabs("));
+  ok(/blockIfDialog\(t\);/.test(exec) && /dialogOpened\(t\)/.test(exec) && /watch\.off\(\)/.test(exec), "DH4 exec 는 떠 있으면 안 보내고, 도중에 뜨면 기다리지 않는다(듣기를 끊는다)");
+  const nav = HOST2.slice(HOST2.indexOf("async function opNavigate("), HOST2.indexOf("function navThrough("));
+  ok(nav.indexOf("dismissDialogs(t)") > 0 && nav.indexOf("dismissDialogs(t)") < nav.indexOf("navThrough(") && (nav.match(/await navThrough\(t, /g) || []).length === 4 && !/loadAndWait\(/.test(nav),
+    "DH5 이동은 떠 있던 대화상자를 먼저 닫고, 주소·뒤로·앞으로·새로고침 넷 다 navThrough(→ kit loadThroughDialogs)로 간다");
+  ok(/loadThroughDialogs\(t\.view, kick, ms, \{ opened: \(\) => dialogOpened\(t\), dismissAll: \(\) => dismissDialogs\(t\) \}, closed\)/.test(HOST2),
+    "DH5b navThrough 가 그 탭의 «뜨면 풀리는 약속» · «전부 취소로 닫기» 를 넘긴다");
+  const act = HOST2.slice(HOST2.indexOf("async function opAct("), HOST2.indexOf("const UPLOAD_MAX"));
+  ok(/while \(t\.loading && !t\.dialogs\.length && Date\.now\(\) < end\) await nap\(t, 150\);/.test(act), "DH7 누른 뒤 열리는 새 페이지가 대화상자를 띄우면 열기를 더 기다리지 않는다");
+  ok(/if \(!document\.hidden \|\| t\.dialogs\.length\) \{ await sleep\(ms\); return; \}/.test(HOST2), "DH8 대화상자가 떠 있으면 숨은 창에서도 타이머로 쉰다(왕복이 곧바로 실패해 빈 고리로 돌지 않게)");
+  ok(/if \(t\.dialogs\.length\) return false;/.test(HOST2.slice(HOST2.indexOf("async function ping("))), "DH6 빈 왕복은 대화상자가 떠 있으면 기다리지 않는다");
+}
+
+// ── DN. 이동 중 대화상자(#5883 격리 리뷰 B2) — loadThroughDialogs 를 가짜 webview(사건 순서) · 가짜 탭 대화상자로 직접 돌린다 ─────────
+//  떠나는 페이지의 창(확정 전)은 닫고 계속 · 새 페이지의 창(확정 뒤)은 닫지 않고 곧바로 'dialog' · 끝없이 띄우면 정한 횟수까지만.
+{
+  /** 가짜 탭 대화상자 — open() 으로 띄우면 opened 약속이 풀린다. dismissAll 은 떠 있는 것을 비우고 돌려준다. */
+  const fakeDialogs = () => {
+    const shown = [];
+    let waiter = null;
+    let dismissCalls = 0;
+    return {
+      shown, get dismissCalls() { return dismissCalls; },
+      open(msg) { const d = { kind: "alert", message: msg }; shown.push(d); const w = waiter; waiter = null; if (w) w(d); },
+      watch: {
+        opened() { let off = false; const promise = new Promise((r) => { waiter = (d) => { if (!off) r(d); }; }); return { promise, off: () => { off = true; } }; },
+        async dismissAll() { dismissCalls++; return shown.splice(0); },
+      },
+    };
+  };
+  //  DN1 — 창 없이 열린다 → done · 닫은 것 없음 · 사건 듣개는 다 뗀다
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    const st = track(loadThroughDialogs(v, () => {}, 5_000, D.watch, closed));
+    v.emit("did-start-loading"); v.emit("did-navigate", MAIN); v.emit("did-stop-loading");
+    await flush(); await flush();
+    ok(st.done && !st.err && closed.length === 0 && D.dismissCalls === 0 && v.count() === 0, "DN1 창 없이 열림 → done · 닫은 것 0 · 듣개 0");
+  }
+  //  DN2 — 떠나는 페이지가 확정 전에 띄운 창 → 취소로 닫고 계속 간다 → 다 열리면 done(닫은 것 1)
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    let result = null;
+    const p = loadThroughDialogs(v, () => {}, 5_000, D.watch, closed).then((r) => { result = r; });
+    await flush();
+    D.open("작업을 취소했습니다.");                     // 확정 전 — 떠나는 페이지의 것
+    await flush(); await flush();
+    ok(D.dismissCalls === 1 && result === null, "DN2 확정 전 창은 닫고 아직 기다린다(이동을 끝내지 않았다)");
+    v.setLoading(true);
+    v.emit("did-start-loading"); v.emit("did-navigate", MAIN);
+    v.setLoading(false); v.emit("did-stop-loading");
+    await p;
+    eq([result, closed.map((d) => d.message), v.count()], ["done", ["작업을 취소했습니다."], 0], "DN2 다 열리면 done · 닫은 것을 돌려준다 · 듣개 0");
+  }
+  //  DN3 — 새 문서 확정 뒤에 뜬 창(새 페이지의 «로그인이 필요합니다») → 닫지 않고 곧바로 dialog(열기는 아직 안 끝났다)
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    let result = null;
+    const p = loadThroughDialogs(v, () => {}, 5_000, D.watch, closed).then((r) => { result = r; });
+    v.setLoading(true);                               // 실제 webview 처럼 — 확정(did-navigate) 때 아직 열리는 중이다
+    v.emit("did-start-loading"); v.emit("did-navigate", MAIN);
+    await flush();
+    ok(result === null, "DN3 확정만으로 끝내지 않는다(아직 열리는 중)");
+    D.open("로그인이 필요합니다.");
+    await p;
+    eq([result, D.dismissCalls, closed.length, D.shown.length], ["dialog", 0, 0, 1], "DN3 확정 뒤 창은 닫지 않고 곧바로 dialog 로 · 창은 그대로");
+    //  열기는 대화상자에 답한 뒤 마저 끝난다 — 그때 남은 기다림(loadAndWait)도 듣개를 다 뗀다(새는 듣개 없음)
+    v.setLoading(false); v.emit("did-stop-loading");
+    await flush(); await flush();
+    eq(v.count(), 0, "DN3 열기가 끝나면 듣개 0(확정 듣개는 돌려줄 때 이미 뗐다)");
+  }
+  //  DN4 — 떠나는 페이지가 닫자마자 또 띄운다 → 정한 횟수까지만 닫고, 그 뒤엔 이동의 끝(한도)까지 기다린다(끝없이 돌지 않는다)
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    let result = null;
+    const p = loadThroughDialogs(v, () => {}, 300, D.watch, closed).then((r) => { result = r; });
+    for (let i = 0; i < NAV_DIALOG_ROUNDS + 3; i++) { await flush(); D.open("또 " + i); await flush(); await flush(); }
+    await p;   // 한도(300ms) 뒤 loadAndWait 가 끝난다
+    eq([result, D.dismissCalls], ["done", NAV_DIALOG_ROUNDS], `DN4 ${NAV_DIALOG_ROUNDS}번까지만 닫고 그 뒤엔 한도까지 — 끝없이 쫓지 않는다`);
+  }
+  //  DN5 — 이동 자체가 실패(did-fail-load) → 그 오류로 끝난다(대화상자 판정이 실패를 삼키지 않는다) · 듣개 0
+  {
+    const v = fakeView(), D = fakeDialogs(), closed = [];
+    const st = track(loadThroughDialogs(v, () => {}, 5_000, D.watch, closed));
+    v.emit("did-start-loading");
+    v.emit("did-fail-load", { isMainFrame: true, errorCode: -105, errorDescription: "ERR_NAME_NOT_RESOLVED", validatedURL: "https://nope.test/" });
+    v.emit("did-stop-loading");
+    await flush(); await flush(); await flush();
+    ok(st.done && st.err && v.count() === 0, "DN5 이동 실패는 오류로 · 듣개 0");
+  }
 }
 
 console.log(`\n${pass} 통과`);

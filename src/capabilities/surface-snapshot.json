@@ -6467,6 +6467,16 @@
   "input_hash": "4d0e5231742bb31e"
  },
  {
+  "name": "browser_dialog",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/browser/dialog"
+  ],
+  "input_hash": "94da0d3a9a304598"
+ },
+ {
   "name": "browser_handoff",
   "scope": "memory",
   "mcp": true,
