@@ -139,9 +139,16 @@ export interface MigrationRow {
   db_sources?: string[]; app_consents?: number; skip?: string | null;
 }
 
+/** 옮기지 않는 까닭(서버 auth/role-migration.ts MigrationSkip) — 사람이 읽을 말. */
+const MIGRATION_SKIP_TEXT: Record<string, string> = {
+  'no-permissions': '옮기지 않음 (권한 없음)',
+  'shared-seat': '옮기지 않음 (공용 시트 계정 — 옮기면 시트가 꺼집니다)',
+  'non-human': '옮기지 않음 (사람이 아닌 계정)',
+};
+
 /** 이 구성원이 갈 곳 — 역할 이름 · «직접 고른 권한» · 옮기지 않음. */
 export function planTargetText(r: MigrationRow): string {
-  if (!r.role) return r.skip === 'no-permissions' ? '옮기지 않음 (권한 없음)' : '옮기지 않음';
+  if (!r.role) return MIGRATION_SKIP_TEXT[r.skip || ''] || '옮기지 않음';
   if (r.custom) return '직접 고른 권한';
   const extra = Object.keys(r.grants || {}).length;
   return (ROLE_INFO[r.role]?.label || r.role) + (extra ? ' + 개별 권한 ' + extra + '개' : '');
