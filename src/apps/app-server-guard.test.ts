@@ -336,6 +336,80 @@ test("A15 앱에 못 닿음 — 502 app-unreachable", async () => {
   } finally { g.stop(); }
 });
 
+/** 끊김을 흉내 내는 가짜 앱 — fresh: 새 연결을 받자마자 끊는(RST) 수 · reused: 한 연결의 두 번째 요청부터 답하지 않고 끊는다(앱이 이미 닫은 keep-alive 소켓을
+ *  검사 층이 다시 쓴 모양 · 얼었다 풀린 Lambda) · reusedAlso: 그 뒤의 새 연결도 끊는다. hits = 연결 수 · served = 답한 요청 수. */
+async function startFlakyApp(port: number, o: { fresh?: number; reused?: boolean; freshAfterReuse?: boolean } = {}): Promise<{ hits: () => number; served: () => number; close: () => Promise<void> }> {
+  let conns = 0, served = 0, reuseCut = false;
+  const perSock = new WeakMap<object, number>();
+  const srv = http.createServer((q, res) => {
+    const n = (perSock.get(q.socket) ?? 0) + 1;
+    perSock.set(q.socket, n);
+    if (o.reused && n >= 2) { reuseCut = true; q.socket.resetAndDestroy(); return; }
+    q.resume();
+    q.on("end", () => { served++; res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: true })); });
+  });
+  srv.keepAliveTimeout = 60_000;
+  srv.on("connection", (sock) => {
+    conns++;
+    if (conns <= (o.fresh ?? 0) || (o.freshAfterReuse && reuseCut)) sock.resetAndDestroy();
+  });
+  await new Promise<void>((r) => srv.listen(port, "127.0.0.1", () => r()));
+  return { hits: () => conns, served: () => served, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
+}
+
+test("A22 ★ 재사용한 keep-alive 소켓이 응답 전에 끊기면(앱이 이미 닫은 소켓) 새 연결로 한 번 다시 시도해 답을 넘긴다 — 502 를 내지 않는다", async () => {
+  const appPort = await freePort();
+  const app = await startFlakyApp(appPort, { reused: true });
+  const g = await startGuard(appPort);
+  try {
+    const r1 = await req(g.port, "/", { "x-lively-identity": tok() });
+    assert.equal(r1.status, 200, r1.body);
+    const r2 = await req(g.port, "/", { "x-lively-identity": tok() });
+    assert.equal(r2.status, 200, r2.body);
+    assert.equal(app.hits(), 2);      // 첫 연결(재사용하다 끊김) + 다시 시도한 새 연결
+    assert.equal(app.served(), 2);
+  } finally { g.stop(); await app.close(); }
+});
+
+test("A23 ★ 다시 시도는 한 번뿐 — 재사용 소켓이 끊기고 새 연결도 끊기면 502 app-unreachable", async () => {
+  const appPort = await freePort();
+  const app = await startFlakyApp(appPort, { reused: true, freshAfterReuse: true });
+  const g = await startGuard(appPort);
+  try {
+    assert.equal((await req(g.port, "/", { "x-lively-identity": tok() })).status, 200);
+    const r = await req(g.port, "/", { "x-lively-identity": tok() });
+    assert.equal(r.status, 502);
+    assert.equal(r.headers["x-lively-guard"], "app-unreachable");
+    assert.equal(app.hits(), 2);
+  } finally { g.stop(); await app.close(); }
+});
+
+test("A24 ★ 본문을 흘려 넘기는 사람 요청(POST)은 다시 시도하지 않는다 — 본문을 두 번 보낼 수 없다", async () => {
+  const appPort = await freePort();
+  const app = await startFlakyApp(appPort, { reused: true });
+  const g = await startGuard(appPort);
+  try {
+    assert.equal((await req(g.port, "/", { "x-lively-identity": tok() })).status, 200);
+    const r = await req(g.port, "/api/x", { "x-lively-identity": tok(), "content-type": "application/json" }, "POST", JSON.stringify({ a: 1 }));
+    assert.equal(r.status, 502);
+    assert.equal(r.headers["x-lively-guard"], "app-unreachable");
+    assert.equal(app.hits(), 1);
+    assert.equal(app.served(), 1);
+  } finally { g.stop(); await app.close(); }
+});
+
+test("A25 ★ 새 연결에서 끊긴 것(앱이 받아 처리하다 끊겼을 수 있다)은 GET 이어도 다시 시도하지 않는다 — 같은 일을 두 번 돌리지 않는다", async () => {
+  const appPort = await freePort();
+  const app = await startFlakyApp(appPort, { fresh: 1 });
+  const g = await startGuard(appPort);
+  try {
+    const r = await req(g.port, "/", { "x-lively-identity": tok() });
+    assert.equal(r.status, 502);
+    assert.equal(r.headers["x-lively-guard"], "app-unreachable");
+    assert.equal(app.hits(), 1);
+  } finally { g.stop(); await app.close(); }
+});
+
 /** 저장(압축 없음) zip 을 읽는다 — 이름 · 권한 · 내용 · CRC. */
 function readStoreZip(zip: Buffer): Array<{ name: string; mode: number; data: Buffer; crcOk: boolean }> {
   const out: Array<{ name: string; mode: number; data: Buffer; crcOk: boolean }> = [];

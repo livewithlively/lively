@@ -45,7 +45,7 @@ import { crc32 } from "../util/crc32.js";
 declare const require: (id: string) => unknown;   // guardMain 이 Lambda 안에서 CommonJS 로 돌 때의 require — 이 모듈(ESM) 자체는 부르지 않는다
 
 /** 문 판 — 레이어 설명에 들어간다(사람이 보는 표지 · 실제 같고 다름은 내용 지문으로 가른다). */
-export const GUARD_VERSION = 6;   // 2 = 구성원 id 도 퍼센트 인코딩 · 처리 전체를 감싼다 · 3 = 앱의 잘못된 응답도 502 로(#4485 격리 리뷰 · 재검토) · 4 = 백그라운드 작업 · 사람 요청 시간 끊기(#4486) · 5 = AI 도구 동기 부르기(#5053) · 6 = 작업을 시작한 자리(x-lively-job-source)
+export const GUARD_VERSION = 7;   // 7 = 앱 포트 연결 오류를 응답 전이면 한 번 다시 시도(2026-12-02) · 2 = 구성원 id 도 퍼센트 인코딩 · 처리 전체를 감싼다 · 3 = 앱의 잘못된 응답도 502 로(#4485 격리 리뷰 · 재검토) · 4 = 백그라운드 작업 · 사람 요청 시간 끊기(#4486) · 5 = AI 도구 동기 부르기(#5053) · 6 = 작업을 시작한 자리(x-lively-job-source)
 /** 문이 받는 포트(웹 어댑터 AWS_LWA_PORT) — 앱은 $PORT(8080)에서 받는다. */
 export const GUARD_PORT = 8099;
 export const APP_PORT = 8080;
@@ -152,6 +152,18 @@ function guardMain(): void {
   //  중계자가 넘기지 않는 머리글(RFC 9110 §7.6.1) — 본문 틀은 node 가 다시 정한다.
   const HOP = new Set(["connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"]);
   const agent = new http.Agent({ keepAlive: true, maxSockets: 256 });
+  //  앱 포트에 닿지 못한 오류 — 응답 앞머리 전이면 한 번 다시 시도한다(2026-12-02 실측: 동의 뒤 앱 주소로 돌아간 첫 요청이 502 app_unreachable ·
+  //   몇 분 뒤 같은 주소는 정상). 얼었다 풀린 환경에서 앱 서버가 이미 닫은 keep-alive 소켓을 이 문이 다시 쓰거나(ECONNRESET · EPIPE),
+  //   차가운 시작에 앱 포트가 잠깐 닫혀 있던(ECONNREFUSED) 경우다. 본문을 다시 보낼 수 있는 요청만 다시 시도한다(받아 둔 본문 · GET · HEAD).
+  //   ⚠ 같은 일이 두 번 돌면 안 된다(작업 · AI 도구 부르기는 부작용이 있다). ECONNREFUSED 는 앱에 요청이 닿지 않았으니 늘 안전하다.
+  //    ECONNRESET · EPIPE 는 **재사용한 keep-alive 소켓**(preq.reusedSocket)일 때만 다시 시도한다 — 앱이 이미 닫은 소켓에 쓴 것이라 앱은 요청을 받지 않았다.
+  //    새 연결에서 끊긴 것은 앱이 받아 처리하다 끊겼을 수 있어 다시 시도하지 않는다(격리 리뷰 2026-12-02).
+  const RETRY_DELAY_MS = 150;
+  const retryable = (e: unknown, r: import("node:http").ClientRequest): boolean => {
+    const code = String((e as { code?: unknown } | null)?.code ?? "");
+    if (code === "ECONNREFUSED") return true;
+    return (code === "ECONNRESET" || code === "EPIPE") && r.reusedSocket === true;
+  };
   let denials = 0, denialsAt = 0;
 
   const enc = (x: string): string => encodeURIComponent((x as string & { toWellFormed?: () => string }).toWellFormed?.() ?? x);
@@ -234,6 +246,7 @@ function guardMain(): void {
     let cut = false;
     const reqDeadline = lambdaDeadlineOf(req.headers["x-amzn-lambda-context"]);
     const cutMs = limitMs > 0 && reqDeadline ? Math.max(1, Math.min(limitMs, reqDeadline - Date.now() - REQ_MARGIN_MS)) : limitMs;
+    let preq: import("node:http").ClientRequest;
     const timer = cutMs > 0 ? setTimeout(() => {
       cut = true;
       try {
@@ -256,7 +269,10 @@ function guardMain(): void {
         } else res.destroy();
       } catch { res.destroy(); }   // 그래도 못 쓰면 끊는다 — 매달리지는 않는다
     };
-    const preq = http.request({ host: APP_HOST, port: APP_PORT, method: req.method, path: url, headers, agent }, (pres) => {
+    const replayable = body !== null || req.method === "GET" || req.method === "HEAD";
+    let tries = 0;
+    const start = (): void => {
+    preq = http.request({ host: APP_HOST, port: APP_PORT, method: req.method, path: url, headers, agent }, (pres) => {
       if (cut) { pres.destroy(); return; }
       try {
         const out: string[] = [];
@@ -275,14 +291,21 @@ function guardMain(): void {
       pres.pipe(res);
     });
     preq.on("upgrade", (_pres, socket) => { socket.destroy(); badApp("101 프로토콜 전환 — Lambda 는 연결을 넘겨받지 못한다"); });
-    preq.on("error", () => {
+    preq.on("error", (e) => {
       if (cut) return;
+      if (!res.headersSent && replayable && tries === 0 && retryable(e, preq)) {
+        tries++;
+        setTimeout(() => { if (!cut && !res.writableEnded && !res.destroyed) start(); }, RETRY_DELAY_MS);
+        return;
+      }
       if (!res.headersSent) sendJson(res, 502, "app-unreachable", { error: "app_unreachable", message: "앱 서버에 닿지 못했습니다." });
       else res.destroy();
     });
-    res.on("close", () => { if (!res.writableFinished) preq.destroy(); });
-    if (!body) { req.pipe(preq); return; }
+    if (!body) { if (tries === 0) req.pipe(preq); else preq.end(); return; }
     try { preq.end(body); } catch (e) { preq.destroy(); badApp((e as Error)?.message ?? String(e)); }
+    };
+    res.on("close", () => { if (!res.writableFinished) preq.destroy(); });
+    start();
   }
 
   // ── #4486 백그라운드 작업 ──────────────────────────────────────────────────────────────
@@ -384,7 +407,10 @@ function guardMain(): void {
     await new Promise<void>((resolve) => {
       let settled = false;
       const finish = (o: string): void => { if (settled) return; settled = true; if (!outcome) outcome = o; clearTimeout(deadline); clearInterval(tick); resolve(); };
-      const preq = http.request({ host: APP_HOST, port: APP_PORT, method: req.method, path: url, headers, agent }, (pres) => {
+      let preq: import("node:http").ClientRequest;
+      let tries = 0;
+      const start = (): void => {
+      preq = http.request({ host: APP_HOST, port: APP_PORT, method: req.method, path: url, headers, agent }, (pres) => {
         statusCode = pres.statusCode ?? null;
         const ct = pres.headers["content-type"];
         contentType = typeof ct === "string" ? ct : null;
@@ -398,8 +424,14 @@ function guardMain(): void {
         pres.on("aborted", () => finish("app_unreachable"));
         pres.on("error", () => finish("app_unreachable"));
       });
-      preq.on("error", () => finish("app_unreachable"));
+      preq.on("error", (e) => {
+        //  응답 전 연결 오류는 한 번 다시 시도한다(본문은 이미 다 받아 두었다 — 위 사람 요청 길과 같은 까닭).
+        if (!settled && statusCode === null && tries === 0 && retryable(e, preq)) { tries++; setTimeout(() => { if (!settled) start(); }, RETRY_DELAY_MS); return; }
+        finish("app_unreachable");
+      });
       preq.on("upgrade", (_r, sock) => { sock.destroy(); finish("app_bad_response"); });
+      try { preq.end(body); } catch { finish("app_bad_response"); }
+      };
       const deadline = setTimeout(() => { outcome = "timeout"; preq.destroy(); finish("timeout"); }, runMs);
       //  박동 — 게이트웨이가 취소를 알리거나(cancel) 이미 끝낸 작업이면(409 — 감시가 끝냄) 앱 요청을 끊는다.
       const tick = setInterval(() => {
@@ -407,7 +439,7 @@ function guardMain(): void {
           if ((r.status === 200 && r.json && r.json.cancel === true) || r.status === 409) { outcome = "canceled"; preq.destroy(); finish("canceled"); }
         }, () => { /* 다음 박동에 */ });
       }, tickMs);
-      try { preq.end(body); } catch { finish("app_bad_response"); }
+      start();
     });
     //  ③ 결과 보고 — 함수의 응답보다 먼저(응답을 끝내면 Lambda 가 환경을 얼린다).
     const report = {

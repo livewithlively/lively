@@ -475,10 +475,35 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     // 그 밖(ui/message 등)은 v1 에선 무시.
   };
   window.addEventListener('message', onMsg);
+
+  //  2026-12-02 «다시 동의» 띠 — 내 동의가 이 앱의 지금 선언을 덮지 못하면(앱이 동의 뒤에 권한을 넓힘) 프레임 위에 띄운다.
+  //   종전엔 화면이 하는 일이 막혀야(403) 동의 창이 떴다. 화면은 예전 범위로도 다 되는데 새 권한은 슬랙 · 정기 작업에서만 쓰는 앱(라온)은
+  //   사람이 다시 동의할 자리를 영영 못 찾았고, 그 사이 그 사람 이름으로 도는 정기 작업이 조용히 멈췄다.
+  //   판정을 못 받거나(옛 게이트웨이 404 · 네트워크) 붙기 전에 닫히면 아무것도 안 띄운다 — 안내일 뿐 권한 경계가 아니다.
+  let consentBar: HTMLElement | null = null;
+  let destroyed = false;
+  void (async () => {
+    let st: { granted?: boolean; covers?: boolean } | null = null;
+    try { st = await api('/api/ui/apps/' + encodeURIComponent(appId) + '/consent') as { granted?: boolean; covers?: boolean }; } catch (_) { return; }
+    if (!st || st.granted !== true || st.covers !== false) return;
+    for (let i = 0; i < 100 && !frame.isConnected && !destroyed; i++) await new Promise((r) => window.setTimeout(r, 100));
+    if (destroyed || !frame.isConnected) return;
+    const btn = el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '다시 동의하기' }) as HTMLButtonElement;
+    consentBar = el('div', { class: 'v2-appui-consent', role: 'status' },
+      el('span', { text: '이 앱이 새 권한을 쓰게 됐어요. 다시 동의해야 이 앱이 내 이름으로 하는 일(슬랙 답 · 정기 작업)이 멈추지 않아요.' }), btn);
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      void ensureAppGrant(appId, opts?.title || meta.title)
+        .then((ok) => { if (ok) { consentBar?.remove(); consentBar = null; handle.reload(); } else btn.disabled = false; })
+        .catch((e: any) => { btn.disabled = false; toast('동의하지 못했어요 — ' + ((e && e.message) || e), true); });
+    });
+    frame.before(consentBar as HTMLElement);
+  })();
+
   const handle: AppUiFrame = {
     //  root 는 **지금의** 프레임이다 — 앱 주소에서 srcdoc 으로 갈아 끼우면 바뀐다(같은 자리에 들어가므로 붙인 쪽은 따로 할 일이 없다).
     get root(): HTMLElement { return frame; },
-    destroy: () => { clearHello(); window.removeEventListener('message', onMsg); frame.remove(); opts?.onTyping?.(false); liveFrames.get(appId)?.delete(handle); },
+    destroy: () => { destroyed = true; consentBar?.remove(); consentBar = null; clearHello(); window.removeEventListener('message', onMsg); frame.remove(); opts?.onTyping?.(false); liveFrames.get(appId)?.delete(handle); },
     notify: (method, params) => { frame.contentWindow?.postMessage({ jsonrpc: '2.0', method, params: params ?? {} }, target()); },
     subscribed: (topic) => topics.has(topic),
     // 같은 값을 다시 넣으면 브라우저가 다시 띄우지 않을 수 있어 매번 끝에 주석 한 줄을 바꿔 단다(문서 밖 — 앱은 모른다).

@@ -5455,6 +5455,16 @@
   "input_hash": "4d69d99e554ba50f"
  },
  {
+  "name": "me_app_consent",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/apps/:id/consent"
+  ],
+  "input_hash": "eeaa30c0ba805f7f"
+ },
+ {
   "name": "me_app_revoke",
   "scope": null,
   "mcp": true,

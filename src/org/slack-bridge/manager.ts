@@ -407,7 +407,13 @@ async function forwardClaimed(c: Conn, env: SocketEnvelope, v: EnvelopeVerdict, 
   if (gate) {
     filtered(c, gate.reason);
     await store.markBridgeEvent(c.bridge.id, v.key!, `filtered:${gate.reason}`).catch(() => {});
-    if (gate.notice && actor.via !== "run_as") await notify(c, v, await gate.notice());
+    if (gate.notice) {
+      //  run_as(봇 · 워크플로가 쓴 글을 정한 구성원으로 돌림)는 채널에 남길 사람이 없다 — 글을 쓴 건 봇이다. 종전엔 아무에게도 알리지 않아
+      //   정기 리마인더가 조용히 버려졌다(2026-12-02 «스크럼 리마인더 → 라온» · 앱이 권한을 넓힌 뒤 run_as 구성원의 동의가 예전 범위).
+      //   그 구성원에게 DM 으로 다시 동의를 안내한다(같은 다리 · 구성원 · 안내는 하루 한 번).
+      if (actor.via === "run_as") await notifyRunAs(c, actor.member, await gate.notice());
+      else await notify(c, v, await gate.notice());
+    }
     return;
   }
   const member = await getMember(actor.member);
@@ -577,6 +583,48 @@ async function notify(c: Conn, v: EnvelopeVerdict, text: string): Promise<void> 
   } catch (e) { logger.warn({ bridge: c.bridge.id, err: shortError(e) }, "[slack-bridge] 안내를 남기지 못했다"); }
 }
 
+/** run_as 구성원에게 DM — 같은 (다리 · 구성원 · 안내)는 하루 한 번(리마인더는 하루 한 번 오지만 다리가 다시 붙으면 같은 글이 또 온다). */
+const runAsNoticeSeen = new Map<string, number>();
+export const RUN_AS_NOTICE_EVERY_MS = 24 * 60 * 60_000;
+
+async function notifyRunAs(c: Conn, memberId: string, text: string): Promise<void> {
+  const k = `${c.key}|${memberId}|${text}`;
+  const at = runAsNoticeSeen.get(k);
+  if (at !== undefined && c.deps.now() - at < RUN_AS_NOTICE_EVERY_MS) return;
+  runAsNoticeSeen.set(k, c.deps.now());
+  if (runAsNoticeSeen.size > 5000) runAsNoticeSeen.clear();
+  const su = await slackUserOfMember(c, memberId).catch((e: unknown) => {
+    logger.warn({ bridge: c.bridge.id, member: memberId, err: shortError(e) }, "[slack-bridge] run_as 구성원의 슬랙 계정을 찾지 못했다");
+    return null;
+  });
+  //  못 보냈으면 기억을 지운다 — 이 DM 이 유일한 안내라 일시 오류로 하루를 통째로 놓치면 안 된다(동시 이벤트의 겹침은 위 선기록이 막는다 · 격리 리뷰).
+  if (!su) {
+    runAsNoticeSeen.delete(k);
+    logger.warn({ bridge: c.bridge.id, member: memberId }, "[slack-bridge] run_as 구성원의 슬랙 계정이 없어 다시 동의 안내를 보내지 못했다");
+    return;
+  }
+  try {
+    const r = await slackCall(c.botToken, "chat.postMessage", { channel: su, text: `${text}\n(이 앱의 슬랙 일은 «${memberId}» 이름으로 돌게 설정돼 있어 이 안내를 보냅니다.)` }, { json: true }, c.deps.api);
+    if (!slackOk(r)) { runAsNoticeSeen.delete(k); logger.warn({ bridge: c.bridge.id, err: slackError(r) }, "[slack-bridge] run_as 구성원에게 안내를 보내지 못했다"); }
+  } catch (e) { runAsNoticeSeen.delete(k); logger.warn({ bridge: c.bridge.id, err: shortError(e) }, "[slack-bridge] run_as 구성원에게 안내를 보내지 못했다"); }
+}
+
+/** 구성원 → 슬랙 사람 id. ① 관리자가 확인한 슬랙 신원(하나일 때만) ② 구성원 이메일로 users.lookupByEmail(봇에 users:read.email). 못 찾으면 null. */
+async function slackUserOfMember(c: Conn, memberId: string): Promise<string | null> {
+  const pi = await itemsPool.query(
+    `SELECT DISTINCT pi.external_id FROM person_identity pi JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}
+      WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND om.id = $1 LIMIT 2`, [memberId]);
+  if (pi.rows.length === 1) return String((pi.rows[0] as { external_id: string }).external_id);
+  const m = await getMember(memberId);
+  const email = String(m?.email ?? "").trim().toLowerCase();
+  if (!email.includes("@")) return null;
+  const r = await slackCall(c.botToken, "users.lookupByEmail", { email }, { json: false }, c.deps.api);
+  if (!slackOk(r)) return null;
+  const u = (r.body?.user && typeof r.body.user === "object" ? r.body.user : {}) as Record<string, unknown>;
+  if (u.deleted === true || u.is_bot === true) return null;
+  return typeof u.id === "string" && u.id ? u.id : null;
+}
+
 async function react(c: Conn, channel: string, ts: string, name: string): Promise<void> {
   try {
     const r = await slackCall(c.botToken, "reactions.add", { channel, timestamp: ts, name }, { json: true }, c.deps.api);
@@ -599,5 +647,6 @@ export function stopAllSlackBridges(): void {
   userFactsCache.clear();
   loginProofCache.clear();
   noticeSeen.clear();
+  runAsNoticeSeen.clear();
   lastPrune.clear();
 }

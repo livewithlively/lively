@@ -1185,3 +1185,7 @@ input.pn-ffind { flex: 0 1 200px; min-width: 96px; height: 28px; padding: 0 9px;
 .pn-door-side:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .pn-door-side .pn-i { width: 18px; height: 18px; }
 .pn-door-side:not(.on) { color: var(--ink-sub); }
+
+/* 2026-12-02 «다시 동의» 띠 — 앱이 동의 뒤에 권한을 넓혔을 때 프레임 위(app-ui.ts mountAppUiFrame) */
+.v2-appui-consent { flex: none; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; background: var(--bg-note); color: var(--ink-note); border-bottom: 1px solid var(--line, rgba(21,35,59,.12)); font-size: 13px; line-height: 1.5; }
+.v2-appui-consent > span { flex: 1 1 240px; min-width: 0; }
