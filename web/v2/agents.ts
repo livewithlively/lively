@@ -144,7 +144,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
   const isAll = (): boolean => reqs.some((r) => r.kind === 'all');
   const has = (kind: string, id: string): boolean => reqs.some((r) => r.kind === kind && r.id === id);
   const emit = (): void => { reqs = requestersNorm(reqs) ?? []; onChange(reqs); };
-  const box = (kind: 'member' | 'team' | 'app', id: string, label: string): HTMLElement => {
+  const box = (kind: 'member' | 'team' | 'app' | 'external', id: string, label: string): HTMLElement => {
     const b = el('input', { type: 'checkbox', 'aria-label': label }) as HTMLInputElement;
     b.checked = has(kind, id);
     b.addEventListener('change', () => { reqs = b.checked ? [...reqs, { kind, id }] : reqs.filter((r) => !(r.kind === kind && r.id === id)); emit(); });
@@ -154,7 +154,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
   const picks = el('div', { class: 'ag-tools' }, [...people.map((m) => box('member', String(m.id), m.display_name || m.id)), ...teams.map((t) => box('team', String(t.id), `팀 «${t.name || t.key}»`))]) as HTMLElement;
   picks.hidden = isAll();
   mode.addEventListener('change', () => {
-    const apps0 = reqs.filter((r) => r.kind === 'app');
+    const apps0 = reqs.filter((r) => r.kind === 'app' || r.kind === 'external');
     reqs = mode.value === 'all' ? [{ kind: 'all' }, ...apps0] : apps0;
     picks.hidden = mode.value === 'all';
     if (mode.value !== 'all') for (const x of Array.from(picks.querySelectorAll('input'))) (x as HTMLInputElement).checked = false;
@@ -164,11 +164,17 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
     ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱 — 그 앱이 자기 로직(일정 · 받은 글)으로 이 에이전트를 부를 수 있어요'),
       el('div', { class: 'ag-tools' }, apps.map((a) => box('app', String(a.id), a.title || a.id))))
     : null;
-  return el('div', { class: 'ag-req' }, mode, el('small', { class: 'ag-mute' }, '책임자는 늘 요청할 수 있어요.'), picks, appBox);
+  //  바깥 사람(#5827 2단계) — 관리자가 슬랙 다리에서 «바깥 사람 요청» 경로를 켰을 때만 쓰인다(두 열쇠). id 가 없는 칸이라 box 의 id 비교 대신 kind 로 본다.
+  const ext = el('input', { type: 'checkbox', 'aria-label': '바깥 사람' }) as HTMLInputElement;
+  ext.checked = reqs.some((r) => r.kind === 'external');
+  ext.addEventListener('change', () => { reqs = ext.checked ? [...reqs, { kind: 'external' }] : reqs.filter((r) => r.kind !== 'external'); emit(); });
+  const extBox = el('div', {}, el('label', { class: 'ag-tool' }, ext, el('span', {}, el('strong', {}, '바깥 사람(라이블리 구성원이 아닌 사람)'),
+    el('small', {}, '관리자가 슬랙 다리에서 «바깥 사람 요청» 을 켠 곳에서만 받아요. 회사 자료가 바깥으로 나갈 수 있어요.'))));
+  return el('div', { class: 'ag-req' }, mode, el('small', { class: 'ag-mute' }, '책임자는 늘 요청할 수 있어요.'), picks, appBox, extBox);
 }
 
 /** 노출 경고 칸 — 요청 관계가 바뀌면 다시 센다(0.4초 뒤). 책임자 · 관리자만 본다(서버가 막는다 — 막히면 칸을 감춘다). */
-function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (reqs: Requester[] | null) => void } {
+function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (reqs: Requester[] | null, writes?: SpecLike['writes'] | null) => void } {
   const node = el('div', { class: 'ag-exp', 'aria-live': 'polite' }) as HTMLElement;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let seq = 0;
@@ -178,13 +184,15 @@ function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (re
     node.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
     replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', {}, l))]);
   };
-  const recount = (reqs: Requester[] | null): void => {
+  //  요청 관계 · 쓰기 범위(#5827 2단계 — 그 채널의 사람이 에이전트의 글을 받는다)를 저장 전 값으로 센다. 주지 않은 것은 저장된 값.
+  const recount = (reqs: Requester[] | null, writes?: SpecLike['writes'] | null): void => {
     if (!agentKey) { replaceKids(node, []); return; }
     if (timer) clearTimeout(timer);
     timer = setTimeout(async () => {
       const my = ++seq;
       try {
-        const qs = reqs ? `?requesters=${encodeURIComponent(JSON.stringify(reqs))}` : '';
+        const q = [reqs ? `requesters=${encodeURIComponent(JSON.stringify(reqs))}` : '', writes ? `writes=${encodeURIComponent(JSON.stringify(writes))}` : ''].filter(Boolean);
+        const qs = q.length ? `?${q.join('&')}` : '';
         const r = await api(`/api/ui/record/agents/${encodeURIComponent(agentKey)}/exposure` + qs);
         if (my !== seq) return;
         if (!r?.ready) { draw(null, '에이전트 신원이 아직 없어요 — 처음 일할 때 생기고, 그때부터 셀 수 있어요.'); return; }
@@ -227,6 +235,56 @@ function identityTile(o: J, teams: J[], after: () => void): HTMLElement {
     el('p', { class: 'ag-mute' }, '이 에이전트는 자기 신원으로 일해요(책임자 · 부른 사람의 권한을 빌리지 않아요). 볼 수 있는 자료는 이 신원의 팀 · 데이터소스가 정해요.'),
     el('p', {}, summary),
     adminBox ? el('div', {}, el('small', { class: 'ag-mute' }, '팀(관리자) — 넣으면 그 팀이 보는 자료를 이 에이전트도 봐요'), adminBox) : null);
+}
+
+/**
+ * 바깥 앱(#5827 2단계) — 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다)와 에이전트가 글을 쓸 수 있는 채널(다리마다 고른다 — 관리자가 판정).
+ *  채널 목록은 «채널 고르기» 를 누를 때 그 다리의 봇으로 읽는다(봇이 든 채널만).
+ */
+function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
+  const routes: J[] = o.spec?.routes ?? [];
+  const bridges: J[] = o.spec?.bridges ?? [];
+  const onWord = (m: J): string => (m?.on === 'mention' ? '멘션' : m?.on === 'dm' ? 'DM' : '글');
+  const routeList = routes.length
+    ? el('div', { class: 'ag-list' }, routes.map((r) => el('div', { class: 'ag-li' }, dot(r.enabled ? 'ok' : 'off'),
+      el('span', {}, el('strong', {}, `다리 ${r.bridge_id} · ${onWord(r.match)}${r.match?.places?.length ? ` · 채널 ${r.match.places.length}개` : r.match?.on === 'dm' ? '' : ' · 어느 채널이든'}`),
+        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? '봇 글' : null,
+          r.external ? '라이블리 밖 사람의 요청도 받음' : null].filter(Boolean).join(' · ') || '요청을 받아 그 스레드에 답해요')))))
+    : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 다리가 없어요 — 관리자가 정해요(AI 에게 «org_bridge_set 의 agent_routes 로 이어 줘» 라고 하면 돼요).');
+  const writeBox = el('div', { class: 'ag-tool-groups' }) as HTMLElement;
+  replaceKids(writeBox, bridges.map((b) => {
+    const placesOf = (): string[] => (now.writes ?? []).find((w) => w.bridge === b.id)?.places ?? [];
+    const list = el('div', { class: 'ag-tools' }) as HTMLElement;
+    const load = el('button', { class: 'ag-btn', type: 'button' }, `채널 고르기 (${placesOf().length}개)`) as HTMLButtonElement;
+    load.addEventListener('click', async () => {
+      if (load.disabled) return;
+      load.disabled = true;
+      try {
+        const r = await api(`/api/ui/org/bridge/places?bridge=${encodeURIComponent(b.id)}&agent=${encodeURIComponent(o.agent.key)}`);
+        if (r?.note) toast(String(r.note));
+        replaceKids(list, ((r?.places ?? []) as J[]).map((pl) => {
+          const box = el('input', { type: 'checkbox', 'aria-label': `#${pl.name}` }) as HTMLInputElement;
+          box.checked = placesOf().includes(pl.id);
+          box.addEventListener('change', () => {
+            const ws = (now.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] }));
+            let w = ws.find((x) => x.bridge === b.id);
+            if (!w) { w = { bridge: b.id, places: [] }; ws.push(w); }
+            w.places = box.checked ? [...new Set([...w.places, pl.id])] : w.places.filter((x) => x !== pl.id);
+            now.writes = ws.filter((x) => x.places.length);
+            load.textContent = `채널 고르기 (${placesOf().length}개)`;
+            dirty();
+          });
+          return el('label', { class: 'ag-tool' }, box, el('span', {}, el('strong', {}, `${pl.private ? '🔒 ' : '#'}${pl.name}`)));
+        }));
+      } catch (e) { toast(errText(e), true); }
+      finally { load.disabled = false; }
+    });
+    return el('div', { class: 'ag-tool-g' }, el('small', { class: 'ag-mute' }, `다리 ${b.id}${b.note ? ` — ${b.note}` : ''}`), load, list);
+  }));
+  return tile('', head('바깥 앱', 'link', ''),
+    el('p', { class: 'ag-mute' }, '슬랙 같은 바깥 앱에서 이 에이전트를 부르는 곳과, 에이전트가 글을 쓸 수 있는 곳이에요. 글을 쓰려면 손발에 «바깥 앱에 쓰기(bridge_post)» 도 있어야 해요.'),
+    el('div', {}, el('small', { class: 'ag-mute' }, '부르는 곳(관리자가 정해요)'), routeList),
+    bridges.length ? el('div', {}, el('small', { class: 'ag-mute' }, '쓸 수 있는 채널(다리마다 골라요 — 바꾸면 관리자가 판정해요 · 비공개 채널은 관리자만 골라요)'), writeBox) : null);
 }
 
 /** 새 에이전트 — 이름 · 맡은 일 · 책임자만 묻는다(나머지는 만든 뒤 «설정»). 관리자가 아니면 관리자의 판정을 기다린다. */
@@ -494,11 +552,14 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const [people, apps, teamsRes] = await Promise.all([api('/api/ui/dash/members').catch(() => ({ members: [] })), api('/api/ui/apps').catch(() => ({ apps: [] })),
     api('/api/ui/teams').catch(() => ({ teams: [] }))]);
   const teams: J[] = teamsRes?.teams ?? [];
-  const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false }));
+  //  timeout_min(한 번 실행의 시간 상한)은 화면에서 고치지 않지만 지킨다 — 빼면 설정 저장이 그 칸을 지운다(#5827 2단계).
+  const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false,
+    ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
   const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, routines: routinesOf(spec.routines),
-    stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[] };
-  const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])] };
+    stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
+  const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
+    writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
   const status: Record<string, J> = Object.fromEntries((spec.routines ?? []).map((r: J) => [r.key, r.status ?? null]));
   const save = el('button', { class: 'ag-btn primary', type: 'button', disabled: 'true' }, '저장') as HTMLButtonElement;
   const changed = el('small', { class: 'ag-save-n' }, '') as HTMLElement;
@@ -553,7 +614,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   // 요청할 수 있는 사람 · 노출 경고
   const exp = exposureBox(a.key);
   const runnable = ((apps?.apps ?? []) as J[]).filter((x) => x.id !== 'agent-record' && (x.manifest?.permissions?.ai_runs === true || (x.manifest?.permissions?.tools ?? []).includes('app_ai_run')));
-  const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, runnable, (next) => { now.requesters = next; dirty(); exp.recount(next); });
+  const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, runnable, (next) => { now.requesters = next; dirty(); exp.recount(next, now.writes ?? null); });
   exp.recount(null);
 
   // 리듬
@@ -596,6 +657,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
         : '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 넓히는 것은 책임자가 판정해요. 쓸 수 있는지는 아래 «권한» 이 정해요.'),
       choices.length || extra.length ? el('div', {}, toolFind, toolBox) : empty('고를 수 있는 도구가 없어요.')),
     identityTile(o, teams, redraw),
+    outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
       list,
       (now.routines ?? []).length ? null : el('p', { class: 'ag-mute' }, '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),
@@ -737,7 +799,7 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
   //   판정함 목록은 사람마다 세지 않는다(무겁다) — 카드가 그 한 장을 늦게 읽는다.
   const exp = el('div', { class: 'ag-exp ag-mute', 'aria-live': 'polite' }) as HTMLElement;
   exp.hidden = true;
-  if (x.kind === 'agent_change' && (Array.isArray(dt.patch?.requesters) || typeof dt.patch?.sponsor_member === 'string')) {
+  if (x.kind === 'agent_change' && (Array.isArray(dt.patch?.requesters) || Array.isArray(dt.patch?.writes) || typeof dt.patch?.sponsor_member === 'string')) {
     void api(`/api/ui/record/changes/${encodeURIComponent(String(x.id))}`).then((full: J) => {
       const ex = full?.detail?.exposure as ExposureLike | undefined;
       if (!ex) return;

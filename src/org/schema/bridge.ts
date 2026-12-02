@@ -36,6 +36,8 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   //  run_as_human — run_as 로 도는 워크플로 · 봇 글을 «사람이 낸 질문»으로 본다: 그 작업에 자동화 표시를 달지 않아 run_as 구성원의 요청으로
   //   공용 시트(구독)를 쓸 수 있다. 사람이 양식을 내고 답을 기다리는 워크플로를 bot_ids 로 골랐을 때만 켠다(plan.ts — bot_ids 없이 켜지 못한다).
   await pool.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS run_as_human BOOLEAN NOT NULL DEFAULT false;`);
+  //  #5827 2단계 — 에이전트만 받는 다리: 에이전트 경로에 맞지 않는 글은 앱 대상으로 넘기지 않고 거른다(앱이 슬랙을 받지 않게 된 뒤 — 앱 → 에이전트 이전).
+  await pool.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS agent_only BOOLEAN NOT NULL DEFAULT false;`);
   //  공통 다리(2026-12-02) — 받는 방식(transport: slack_socket · webhook)과 웹훅의 검증 · 모양(config). 슬랙 다리는 토큰 칸 둘을 그대로 쓰고,
   //   웹훅 다리는 토큰 칸이 비고 config.verify.secret_ref 가 검증 비밀 칸을 가리킨다(값은 금고에만).
   //   ★ 순서: NOT NULL 을 먼저 풀고 칸을 더한다 — 새 코드는 transport 칸이 보이면 웹훅 행(토큰 칸 빔)을 적는다. 칸이 있는데 NOT NULL 이 남은 반쪽 상태가 없게.
@@ -80,4 +82,52 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_slack_bridge_call_idx ON org_slack_bridge_call(bridge_id, id DESC);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_slack_bridge_call_at_idx ON org_slack_bridge_call(at);`);
+  //  #5827 2단계 — 다리의 에이전트 경로(n:m). 다리 판정을 지난 글을 앞에서부터 맞춰 처음 맞는 경로의 에이전트에게 넘긴다(org/bridge/agent-plan.ts).
+  //   맞는 경로가 없으면 종전대로 다리의 앱 대상. external = 구성원으로 맞추지 못한 사람 · 봇의 글도 받는다(기본 꺼짐).
+  //   경로는 관리자가 다리 설정(org_bridge_set agent_routes)에서 통째로 갈아 끼운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_bridge_agent_route(
+      bridge_id TEXT NOT NULL,
+      seq INT NOT NULL,
+      agent_key TEXT NOT NULL,
+      match JSONB NOT NULL DEFAULT '{}'::jsonb,
+      routine TEXT,
+      external BOOLEAN NOT NULL DEFAULT false,
+      enabled BOOLEAN NOT NULL DEFAULT true,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (bridge_id, seq)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_route_agent_idx ON org_bridge_agent_route(agent_key);`);
+  //  #5827 2단계 — 다리가 에이전트에게 넘긴 실행과 답할 자리. 실행이 끝나면 받는 쪽이 replied_at 을 조건부로 잡고(한 번만) 그 스레드에 답을 보낸다.
+  //   보내다 슬랙이 잠깐 막으면(속도 · 5xx · 시간 초과) 보낸 조각 수(sent_chunks)를 적고 잡기를 풀어 next_try_at 뒤에 이어 보낸다(attempts 다섯 번까지).
+  //   reply_ts 는 보낸 답 글의 ts — 스레드를 다시 읽을 때 어느 에이전트의 답인지 가른다. sender · route_seq 는 상한(사람마다 · 경로마다)을 센다.
+  //   private — 비공개 채널 · DM 에서 온 실행(책임자에게 원문을 보이지 않는다 · 열린 기록에 옮기지 않는다).
+  //   정비(pruneBridgeRecords)가 30일 지난 행을 지운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_bridge_agent_run(
+      run_id BIGINT PRIMARY KEY,
+      bridge_id TEXT NOT NULL,
+      agent_key TEXT NOT NULL,
+      event_key TEXT,
+      channel TEXT NOT NULL,
+      thread_ts TEXT,
+      external BOOLEAN NOT NULL DEFAULT false,
+      signal BOOLEAN NOT NULL DEFAULT false,
+      private BOOLEAN NOT NULL DEFAULT false,
+      sender TEXT,
+      route_seq INT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      replied_at TIMESTAMPTZ,
+      reply_error TEXT,
+      reply_ts TEXT[] NOT NULL DEFAULT '{}',
+      sent_chunks INT NOT NULL DEFAULT 0,
+      attempts INT NOT NULL DEFAULT 0,
+      next_try_at TIMESTAMPTZ
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_open_idx ON org_bridge_agent_run(bridge_id) WHERE replied_at IS NULL;`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_thread_idx ON org_bridge_agent_run(bridge_id, channel, thread_ts);`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_sender_idx ON org_bridge_agent_run(bridge_id, sender, created_at);`);
 }

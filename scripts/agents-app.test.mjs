@@ -339,7 +339,7 @@ if (M) {
   eq(["0 9 * * 1-5", "0 9 * * *", "0 9 * * 1"].map(M.cronLabel), ["평일 아침 9시", "매일 아침 9시", "매주 월요일 아침 9시"], "D1 고르기 쉬운 때는 그 이름");
   eq(["30 8 * * *", "0 14 * * 1-5", "15 13 * * 3", "0 * * * *", "45 * * * *"].map(M.cronLabel), ["매일 오전 8시 30분", "평일 오후 2시", "매주 수요일 오후 1시 15분", "매시간", "매시간 45분"], "D1 흔한 꼴은 말로");
   eq([M.cronLabel("0 12 * * *"), M.cronLabel("0 0 * * *"), M.cronLabel("0  9  * * 1-5")], ["매일 오후 12시", "매일 오전 12시", "평일 아침 9시"], "D1 낮 12시 · 밤 12시 · 겹빈칸");
-  eq([M.cronLabel("*/10 * * * *"), M.cronLabel("0 9 1 * *"), M.cronLabel(""), M.cronLabel(null)], ["*/10 * * * *", "0 9 1 * *", "", ""], "D1 그 밖은 cron 그대로 · 빈 값은 빈 글");
+  eq([M.cronLabel("*/10 * * * *"), M.cronLabel("0 9 1 * *"), M.cronLabel(""), M.cronLabel(null)], ["*/10 * * * *", "0 9 1 * *", "정해 둔 때 없음(바깥 앱 신호로 — 지금 깨우기도 된다)", "정해 둔 때 없음(바깥 앱 신호로 — 지금 깨우기도 된다)"], "D1 그 밖은 cron 그대로 · 빈 값은 «정해 둔 때 없음»(#5827 2단계)");
   eq([M.nextRoutineKey([]), M.nextRoutineKey(["r1", "r3"]), M.nextRoutineKey(["r2"])], ["r1", "r2", "r1"], "D2 겹치지 않는 가장 작은 r<n>");
   const key = M.newAgentKey(1764565200000);
   ok(/^[a-z][a-z0-9-]{1,39}$/.test(key) && key !== M.newAgentKey(1764565200001), "D3 새 에이전트 key 는 서버 꼴이고 때마다 다르다", key);
@@ -373,7 +373,15 @@ if (M) {
 if (M) {
   const base = { people: 0, direct_people: 0, checked: 5, capped: false, knowledge: { count: 0, top: [] }, sources: { count: 0, top: [] }, db_sources: [], lists: 0, db_note: false };
   const e0 = M.exposureLines(base);
-  eq([e0.tone, e0.head], ["ok", "원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요."], "X1 사람이 없으면 ok 한 줄");
+  eq([e0.tone, e0.head], ["ok", "원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 라이블리 구성원은 없어요."], "X1 사람이 없으면 ok 한 줄");
+  //  X6 슬랙(#5827 2단계) — 못 셈 · 어느 채널이든 · 상한은 «없음» 이 아니라 경고 · 바깥 사람은 두 열쇠(다리 경로 · 요청 관계)가 다 있어야 «받아요»
+  const sl = (o) => M.exposureLines({ ...base, slack: { outside: 0, anywhere: false, external_routes: [], ...o } });
+  const err = sl({ errors: ["C0ERR0001: not_in_channel"] });
+  ok(err.tone === "warn" && err.lines.some((l) => /다 세지 못했어요 — C0ERR0001: not_in_channel/.test(l)), "X6 못 센 채널은 경고 · 까닭", err);
+  ok(sl({ anywhere: true }).tone === "warn" && sl({ outside: 3, capped: true }).lines.some((l) => /3명 이상/.test(l)), "X6 어느 채널이든 · 상한(이상)은 경고");
+  ok(sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: false }).lines.some((l) => /«바깥 사람» 이 없어 받지 않아요/.test(l))
+    && sl({ external_routes: [], external_allowed: true }).lines.some((l) => /켠 다리가 없어 아직 받지 않아요/.test(l))
+    && sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: true }).tone === "warn", "X6 바깥 사람은 두 열쇠가 다 있어야 받는다");
   const e1 = M.exposureLines({ ...base, people: 3, direct_people: 0, knowledge: { count: 2, top: [{ name: "인사", n: 2 }] } });
   ok(e1.tone === "warn" && /3명이 원래 볼 수 없는 자료/.test(e1.head) && /그 가운데 0명은 이 에이전트에게 요청해/.test(e1.head), "X2 두 수를 늘 함께 — 바로 받는 사람 0명도 적는다", e1.head);
   ok(/약 300명/.test(M.exposureLines({ ...base, people: 300, direct_people: 7, capped: true }).head), "X2 상한이면 «약»");
@@ -383,6 +391,9 @@ if (M) {
     ["관리자가 «권한» 에서 데이터소스를 줘야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
   ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(String\(c\.name\), spec\.identity\)/.test(UI),
     "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
+  //  X7(#5827 2단계 R2) — 쓰기 범위가 바뀌는 변경안 카드도 노출을 읽는다 · 화면 저장이 리듬의 시간 상한을 지운다면 안 된다 · 타일은 «관리자가 판정»
+  ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /바꾸면 관리자가 판정해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
+    "X7 쓰기 범위 카드의 노출 · 리듬 시간 상한 지킴 · 관리자 판정 문구");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

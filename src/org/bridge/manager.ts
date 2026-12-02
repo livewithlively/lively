@@ -96,6 +96,8 @@ async function reconcileOnce(deps: BridgeDeps): Promise<ReconcileResult> {
   if (deps.now() - lp > 3_600_000) {
     lastPrune.set(tk, deps.now());
     await store.pruneBridgeRecords().catch((e) => logger.warn({ err: shortError(e) }, "[bridge] 보존 정리 실패(비치명)"));
+    //  #5827 2단계 — 에이전트 답할 자리도 30일(격리 리뷰 2단계 R1 F12).
+    await import("./agent.js").then((m) => m.pruneAgentRuns(30)).catch((e) => logger.warn({ err: shortError(e) }, "[bridge] 에이전트 답할 자리 정리 실패(비치명)"));
   }
   return out;
 }

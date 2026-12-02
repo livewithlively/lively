@@ -159,7 +159,7 @@ export interface AiRunDeps {
    * #5827 에이전트 실행을 짓는다(v6/record/agent-run.planAgentRun) — 지시 · 도구 · 리듬 · 실을 피드백. 거절은 HttpError(스위치 · 없는 에이전트 · 멈춤 · 다른 앱 · 없는 리듬).
    *  base 는 늘 켜지는 기록 도구(capabilities/record-spec 의 세션 도구). 없으면(시험 · 옛 배선) agent_key 실행을 받지 않는다.
    */
-  agentRun?(key: string, o: { appId: string; routine: string | null; trigger: AgentTrigger; wokenBy?: string | null; requester?: string | null }): Promise<AgentRunPrep>;
+  agentRun?(key: string, o: { appId: string; routine: string | null; trigger: AgentTrigger; wokenBy?: string | null; requester?: string | null; bridge?: { external: boolean; private: boolean; signal: boolean } }): Promise<AgentRunPrep>;
   /** #5827 1단계 — 실행에 박힌 에이전트(org_app_ai_run.record_agent · 없으면 null). 에이전트의 실행은 이어받지 않는다. 생략 = 박힌 에이전트 없음. */
   runRecordAgent?(runId: number): Promise<string | null>;
   /** #5827 1단계 — 실행에 박힌 에이전트의 책임자(없으면 null). 책임자도 그 실행을 본다(리듬 실행의 요청자는 에이전트 구성원이다 · 격리 리뷰 R1 F3). */
@@ -223,7 +223,8 @@ export const CONFIG_DIR_PLACEHOLDER = "{{LVLY_CONFIG_DIR}}";
 const memberOf = (u: LivelyUser | undefined): string => String(u?.userId || "");
 
 /** #5827 에이전트 실행을 부른 자리 — app(그 에이전트를 돌리는 앱의 토큰) · now(사람이 「에이전트」 화면에서) · schedule(리듬). */
-export type AgentTrigger = "app" | "now" | "schedule";
+/** #5827 2단계 — bridge(다리가 바깥 앱의 글을 에이전트에게 넘김 · 게이트웨이 안에서만 — org/bridge/agent.ts). */
+export type AgentTrigger = "app" | "now" | "schedule" | "bridge";
 /** #5827 에이전트 실행의 재료(agentRun 이 짓는다). tools 가 null 이면 그 앱 작업의 선언(ai.tools)을 쓴다 — 옮기기 전 호환. */
 export interface AgentRunPrep {
   key: string; instructions: string; tools: string[] | null; base: string[]; routine: string | null; feedbackIds: number[]; label: string; hasInstructions: boolean;
@@ -231,6 +232,8 @@ export interface AgentRunPrep {
   memberId?: string | null;
   /** 손발로 쓸 수 있는 도구(허용 목록 — v6/record/agent-run.agentToolAllowed). 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 이 안으로 좁힌다(앱 문맥 도구는 앱 토큰이 없어 실패한다 · 격리 리뷰 R1 F9). */
   toolFilter?: string[] | null;
+  /** #5827 2단계 — 그 리듬의 한 번 실행 시간 상한(분 · 없으면 정책 기본). 입력의 timeout_min 이 먼저다. */
+  timeoutMin?: number | null;
 }
 
 export interface SubmitInput {
@@ -414,7 +417,7 @@ async function resumeChainOf(parent: AiRunRow, d: Pick<AiRunDeps, "store">): Pro
  *  → 상한(429) → (이어받는 단발) 앞 대화(409) → 앱 판 지시(404 · 409 — #5082) → 행(이어받기 상한 409 · 롤 창 503) → 띄움(대기열 429 · 501 · 롤 창 503).
  *  `wait` 초를 주면 끝날 때까지(상한 WAIT_MAX_SEC) 기다렸다 답한다 — 단발은 보통 몇 초라 앱이 한 번에 받는다.
  */
-export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule"; wokenBy?: string }, d: AiRunDeps): Promise<Record<string, unknown>> {
+export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string; agentTrigger?: "now" | "schedule" | "bridge"; wokenBy?: string; bridge?: { external: boolean; private: boolean; signal: boolean } }, d: AiRunDeps): Promise<Record<string, unknown>> {
   const who = requesterOf(user);
   //  작업 AI 자신의 토큰은 거절 — 작업이 작업을 낳으면 사람 없이 끝없이 돈다(agent-jobs/service.assertMaySubmit 과 같은 규칙 · 격리 리뷰).
   if (user.tokenHashPrefix && (await d.isJobToken(user.tokenHashPrefix))) throw new HttpError(403, "작업 안에서는 새 AI 실행을 보낼 수 없습니다");
@@ -438,7 +441,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     if (input.project_id !== undefined && input.project_id !== null && input.project_id !== "") throw new HttpError(400, "에이전트 실행은 그 앱 폴더에서만 돕니다 — project_id 를 빼세요");
     if (!d.agentRun) throw new HttpError(501, "이 게이트웨이는 에이전트 실행을 받지 않습니다");
     const routineKey = typeof input.routine === "string" && input.routine.trim() ? input.routine.trim() : null;
-    agentPrep = await d.agentRun(agentKey, { appId, routine: routineKey, trigger, wokenBy: ctx.wokenBy ?? null, requester: who.member });
+    agentPrep = await d.agentRun(agentKey, { appId, routine: routineKey, trigger, wokenBy: ctx.wokenBy ?? null, requester: who.member, ...(ctx.agentTrigger === "bridge" && ctx.bridge ? { bridge: ctx.bridge } : {}) });
     if (!user.appId && !agentPrep.memberId) await d.assertAppUsable(user, appId);
   }
 
@@ -646,7 +649,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     try {
       const job = await d.submitJob({
         requester: who.member, accountKind: account.kind, accountMember: n.accountMember, appId, projectId, model: n.model, label: n.label ?? `AI 실행 #${row.id}`,
-        prompt: jobPrompt(row, input.files, { resumed: !!resume }), timeoutMin: typeof input.timeout_min === "number" ? input.timeout_min : null, bare: kind === "single",
+        prompt: jobPrompt(row, input.files, { resumed: !!resume }), timeoutMin: typeof input.timeout_min === "number" ? input.timeout_min : (typeof agentPrep?.timeoutMin === "number" ? agentPrep.timeoutMin : null), bare: kind === "single",
         //  #5101 — 앞 실행의 마지막 작업(형식 재시도가 있었으면 그 작업)의 대화를 갈라 잇는다(runner.claudeJobArgv --fork-session).
         resumeJobId: resume ? resume.parent.job_id : null,
         homeless, sharedSeat, appServerOwn, appInstructions: instructions, mcpOnly, toolAllowlist, effort: runEffort, recordAgent: agentPrep?.key ?? null,

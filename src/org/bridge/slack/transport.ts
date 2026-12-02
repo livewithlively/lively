@@ -20,6 +20,8 @@ import { getMemberSecret } from "../../credentials/member-secret-store.js";
 import type { TenantContext } from "../../tenant-context.js";
 import * as store from "../store.js";
 import { refLabel, shortError, SLACK_BRIDGE_JOB_SOURCE, type BridgeRow } from "../plan.js";
+import type { AgentPlace, ThreadLine } from "../agent-plan.js";
+import { ChannelTypeMemory, pickThreadLines, slackAgentPlace } from "./plan.js";
 import {
   countReceived, deleteReceiver, enqueue, filtered, newReceiver, receiverKey, receiversOfTenant, retire, scheduleFlush, setError, setReceiver, allReceivers,
   type BridgeTransportHooks, type CoreDeps, type Receiver, type WorkItem,
@@ -77,12 +79,86 @@ export const slackHooks: BridgeTransportHooks<SlackMeta> = {
     const v = item.meta.v;
     if (r.bridge.react && v.reactable && v.channel && v.ts) await react(r, v.channel, v.ts, r.bridge.react);
   },
+  //  #5827 2단계 — 에이전트 경로(org/bridge/agent.ts): 새 글 · 태그 · DM 만 에이전트로 넘길 수 있다(반응 · 버튼 · 고친 글은 아니다).
+  agentPlace: (_r, item) => slackAgentPlace(item.meta.env, item.meta.v),
+  threadContext: (r, _item, place, agentKey) => slackThread(r, place, agentKey),
+  placePrivate: (r, place) => slackPlacePrivate(r, place),
+  postReply: (r, channel, threadTs, text) => slackPost(r, channel, threadTs, text),
 };
+
+/**
+ * 스레드의 앞 글 — 끝 페이지까지 읽어(최대 5쪽 · 1,000개) 최근 30개와 꼭대기 글을 남긴다(이 글은 뺀다). 글자 예산은 최신부터 거꾸로 채운다.
+ *  쓴 사람: 신원 표로 맞춘 구성원 · 이 다리로 보낸 답(어느 에이전트의 답인지 org_bridge_agent_run.reply_ts 로 가른다) · 맞추지 못한 사람(바깥 사람) · 봇.
+ *  못 읽으면 그 사실 한 줄.
+ */
+const THREAD_KEEP = 30, THREAD_BUDGET = 12_000, THREAD_PAGES = 5;
+async function slackThread(r: Receiver, place: AgentPlace, agentKey: string): Promise<ThreadLine[]> {
+  const s = slackOf(r);
+  const msgs: Array<Record<string, unknown>> = [];
+  let cursor = "";
+  for (let page = 0; page < THREAD_PAGES; page++) {
+    const res = await slackCall(s.botToken, "conversations.replies", { channel: place.channel, ts: place.thread_ts, limit: 200, ...(cursor ? { cursor } : {}) }, { json: false }, s.deps.api);
+    if (!slackOk(res)) return [{ kind: "bot", who: "라이블리", text: `(스레드를 읽지 못함: ${slackError(res)})` }];
+    msgs.push(...((Array.isArray(res.body?.messages) ? res.body!.messages : []) as Array<Record<string, unknown>>));
+    cursor = String((res.body?.response_metadata as { next_cursor?: string } | undefined)?.next_cursor ?? "");
+    if (!cursor || res.body?.has_more === false) break;
+  }
+  const users = [...new Set(msgs.map((m) => m.user).filter((u): u is string => typeof u === "string"))];
+  const names = new Map<string, string>();
+  if (users.length) {
+    const rows = (await itemsPool.query(
+      `SELECT DISTINCT pi.external_id, COALESCE(om.display_name, om.id) AS name FROM person_identity pi
+         JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}
+        WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND pi.external_id = ANY($1::text[])`, [users]).catch(() => ({ rows: [] }))).rows as Array<{ external_id: string; name: string }>;
+    for (const x of rows) names.set(x.external_id, x.name);
+  }
+  //  이 다리로 보낸 답 글 → 그 에이전트(같은 봇으로 여러 에이전트가 답한다 · n:m).
+  const replyOf = new Map<string, { key: string; name: string }>();
+  const replies = (await itemsPool.query(
+    `SELECT b.agent_key, a.name, t.ts FROM org_bridge_agent_run b LEFT JOIN agent a ON a.key = b.agent_key, unnest(b.reply_ts) AS t(ts)
+      WHERE b.bridge_id = $1 AND b.channel = $2 AND b.thread_ts = $3`, [r.bridge.id, place.channel, place.thread_ts]).catch(() => ({ rows: [] }))).rows as Array<{ agent_key: string; name: string | null; ts: string }>;
+  for (const x of replies) replyOf.set(x.ts, { key: x.agent_key, name: x.name ?? x.agent_key });
+  return pickThreadLines(msgs, { placeTs: place.ts, threadTs: place.thread_ts, agentKey, botUserId: s.bot.user_id ?? null, names, replyOf, keep: THREAD_KEEP, budget: THREAD_BUDGET });
+}
+
+/**
+ * 그 자리가 비공개 채널 · DM 인가 — ① 이벤트가 채널 종류를 말하면 그것 ② 같은 채널의 다른 이벤트가 말해 둔 종류(받을 때마다 기억 — 멘션과 함께 오는 글 이벤트가
+ *  알려 준다) ③ conversations.info(봇에 channels:read · groups:read 가 있을 때) ④ 그래도 모르면 비공개로 본다(닫힌 쪽 · 다리 상태에 권한 안내).
+ *  봇 권한이 없으면 conversations.info 가 늘 실패해 멘션이 모두 비공개가 됐다(격리 리뷰 2단계 R2 F1).
+ */
+const channelTypes = new ChannelTypeMemory();
+function rememberChannelType(r: Receiver, env: SocketEnvelope): void {
+  channelTypes.remember(r.bridge.id, (env.payload as { event?: unknown } | undefined)?.event, Date.now());
+}
+async function slackPlacePrivate(r: Receiver, place: AgentPlace): Promise<boolean> {
+  if (typeof place.private === "boolean") return place.private;
+  const known = channelTypes.privateOf(r.bridge.id, place.channel, Date.now());
+  if (known !== null) return known;
+  const s = slackOf(r);
+  const res = await slackCall(s.botToken, "conversations.info", { channel: place.channel }, { json: false }, s.deps.api).catch(() => null);
+  if (!res || !slackOk(res)) {
+    if (res && slackError(res) === "missing_scope") setError(r, "채널 종류를 몰라 비공개로 봤습니다 — 다리 봇에 channels:read · groups:read 권한이 없습니다(슬랙 앱에 더하고 다시 설치)");
+    return true;
+  }
+  const c = (res.body?.channel ?? {}) as Record<string, unknown>;
+  const priv = c.is_private === true || c.is_im === true || c.is_mpim === true || c.is_group === true;
+  channelTypes.set(r.bridge.id, place.channel, priv, Date.now());
+  return priv;
+}
+
+/** 에이전트의 답을 그 스레드에 보낸다(다리의 봇). 보낸 글의 ts. 실패하면 던진다(까닭에 슬랙 오류 이름 — 다시 보낼지 가른다). */
+async function slackPost(r: Receiver, channel: string, threadTs: string | null, text: string): Promise<string | null> {
+  const s = slackOf(r);
+  const res = await slackCall(s.botToken, "chat.postMessage", { channel, ...(threadTs ? { thread_ts: threadTs } : {}), text, unfurl_links: false, unfurl_media: false }, { json: true }, s.deps.api);
+  if (!slackOk(res)) throw new Error(`chat.postMessage 실패: ${slackError(res)}`);
+  return typeof res.body?.ts === "string" ? res.body.ts : null;
+}
 
 // ── 받은 envelope ────────────────────────────────────────────────────────────────────────
 /** 받은 envelope(ack 는 소켓이 이미 보냈다) — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
 function onEnvelope(r: Receiver, env: SocketEnvelope): void {
   countReceived(r);
+  rememberChannelType(r, env);
   const v = envelopeVerdict(env, r.bridge, slackOf(r).bot);
   if (!v.forward) { filtered(r, v.reason ?? "거름"); return; }
   const item: WorkItem<SlackMeta> = { verdict: toInbound(v), kind: v.kind, meta: { env, v }, receivedAt: r.deps.now(), claimed: false };
@@ -227,6 +303,8 @@ export function stopSlackReceiver(r: Receiver, drop = true): void {
 
 function startSlackReceiver(row: BridgeRow, appToken: string, botToken: string, fp: string, deps: SlackBridgeDeps): Receiver {
   const r = newReceiver(row, slackHooks as BridgeTransportHooks<never>, deps);
+  //  #5827 2단계 — 에이전트 실행의 답을 보내는 훑기(멱등 · 프로세스를 붙잡지 않는다).
+  void import("../agent.js").then((m) => m.ensureAgentReplySweeper()).catch(() => {});
   const s: SlackExt = { fingerprint: fp, socket: null as unknown as SlackSocket, bot: { user_id: null, bot_id: null, team_id: null, team: null }, botToken, halted: null, deps };
   r.ext = s;
   //  봇 신원 — 봇 자신의 글을 거르는 데 꼭 필요하다(모르면 앱의 답이 다시 이벤트로 돌아와 끝없는 고리가 된다). 못 읽으면 붙지 않고 다음 연결 시도에 다시 읽는다.

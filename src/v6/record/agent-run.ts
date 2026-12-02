@@ -7,7 +7,7 @@
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
-import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, type Routine } from "./agent-spec.js";
+import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, type Routine } from "./agent-spec.js";
 import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
@@ -48,7 +48,7 @@ export interface AgentRunPlan {
  * 한 번의 실행을 짓는다. 거절은 HttpError 로 던진다 — 스위치 꺼짐 404 · 없는 에이전트 404 · 멈춤 · 물러남 409 · 그 앱의 에이전트가 아님 403 · 없는 리듬 404.
  *  appId 를 주면 그 에이전트를 돌리는 앱이어야 한다(앱 토큰이 다른 앱의 에이전트로 돌지 못한다). 주지 않으면 에이전트의 앱을 쓴다.
  */
-export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app"; now?: Date; wokenBy?: string | null; requester?: string | null }): Promise<AgentRunPlan> {
+export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app" | "bridge"; now?: Date; wokenBy?: string | null; requester?: string | null; bridge?: { external: boolean; private: boolean; signal: boolean } }): Promise<AgentRunPlan> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
   const key = String(agentKey ?? "").trim();
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Row | undefined;
@@ -61,6 +61,19 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   const { agentRunMember } = await import("./agent-member.js");
   const memberId = await agentRunMember(key);
   if (memberId) {
+    //  #5827 2단계 — 다리가 넘긴 글: 구성원이면 요청 관계 안이어야 한다. 바깥 사람(관리자가 다리 경로에서 켬)은 책임자가 요청 관계에 «바깥 사람» 을 넣었을 때만 받는다
+    //   (두 열쇠 — 격리 리뷰 2단계 R1 F16). 봇 글 신호(리마인더 · 워크플로가 리듬을 깨움)는 사람 판정을 하지 않는다(요청자 = 에이전트 구성원 · 관리자가 경로를 정했다).
+    if (o.trigger === "bridge") {
+      const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+      if (o.bridge?.external) {
+        if (!externalMayRequest(reqs)) throw new HttpError(403, `에이전트 '${key}' 는 라이블리 구성원이 아닌 사람의 요청을 받지 않습니다 — 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 합니다`, { body: { code: "not_requester_external" } });
+      } else if (!o.bridge?.signal) {
+        const person = o.requester ?? null;
+        if (!personMayRequest(reqs, person, person ? await teamsOfMember(person) : [], String(a.sponsor_member))) {
+          throw new HttpError(403, `${person ?? "(알 수 없음)"} 님은 에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아닙니다 — 책임자가 «요청할 수 있는 사람» 을 넓혀야 합니다`, { body: { code: "not_requester" } });
+        }
+      }
+    }
     if (o.trigger === "app") {
       const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
       if (!appMayCall(reqs, o.appId ?? null)) throw new HttpError(403, `앱 '${o.appId}' 는 에이전트 '${key}' 를 부를 수 있는 곳이 아닙니다 — 책임자가 «요청할 수 있는 사람» 의 «부를 수 있는 앱» 에 넣어야 합니다`, { body: { code: "not_requester_app" } });
@@ -69,7 +82,8 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
         throw new HttpError(403, `${person ?? "(알 수 없음)"} 님은 에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아닙니다 — 책임자가 «요청할 수 있는 사람» 을 넓혀야 합니다`, { body: { code: "not_requester" } });
       }
     }
-  } else if (o.appId && o.appId !== host) throw new HttpError(403, `에이전트 '${key}' 는 앱 '${host}' 가 돌립니다 — 앱 '${o.appId}' 는 이 에이전트로 실행하지 못합니다`, { body: { code: "not_this_app" } });
+  } else if (o.trigger === "bridge") throw new HttpError(409, `에이전트 '${key}' 의 신원이 아직 없어 다리에서 부를 수 없습니다(배포 중)`, { body: { code: "not_ready" } });
+  else if (o.appId && o.appId !== host) throw new HttpError(403, `에이전트 '${key}' 는 앱 '${host}' 가 돌립니다 — 앱 '${o.appId}' 는 이 에이전트로 실행하지 못합니다`, { body: { code: "not_this_app" } });
   const routines = Array.isArray(a.routines) ? (a.routines as Routine[]) : [];
   let routine: Routine | null = null;
   if (o.routine) {
@@ -100,7 +114,7 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   const now = o.now ?? new Date();
   const { text, feedbackIds } = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
-    sponsorName, routine, trigger: o.trigger, nowText: kst(now),
+    sponsorName, routine, trigger: o.trigger, nowText: kst(now), ...(o.trigger === "bridge" && o.bridge ? { bridge: o.bridge } : {}),
     feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member })),
   });
   return {
@@ -173,10 +187,12 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise
       throw e;
     }
   };
-  const want = new Set(routines.map((r) => routineCronId(String(agent.key), r.key)));
+  //  정해 둔 때가 없는 리듬(cron 빈 글 — 바깥 앱 신호 · 지금 깨우기로만)은 정기 작업 행을 두지 않는다(있던 행은 지운다).
+  const scheduled = routines.filter((r) => typeof r.cron === "string" && r.cron.trim() !== "");
+  const want = new Set(scheduled.map((r) => routineCronId(String(agent.key), r.key)));
   let removed = 0;
   for (const row of existing) if (!want.has(row.id)) { await q.all(`DELETE FROM org_cron WHERE id = $1`, [row.id]); removed++; }
-  for (const r of routines) {
+  for (const r of scheduled) {
     const id = routineCronId(String(agent.key), r.key);
     const prev = existing.find((x) => x.id === id);
     const params = JSON.stringify({ agent_key: agent.key, routine: r.key });
@@ -250,7 +266,7 @@ const APP_CONTEXT_TOOL_SET: ReadonlySet<string> = new Set(["app_notify", "app_cr
 /** 손발 후보의 묶음 — 화면이 묶어 보인다. */
 export function toolGroupOf(name: string): string {
   const pre: Array<[RegExp, string]> = [[/^knowledge_|^category_/, "지식"], [/^source_/, "자료"], [/^(project|task|board)_/, "프로젝트 · 태스크"],
-    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"]];
+    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"]];
   return pre.find(([re]) => re.test(name))?.[1] ?? "그 밖";
 }
 
@@ -264,7 +280,8 @@ export function toolGroupOf(name: string): string {
  *  묶음 안에서도 막는다: 지우기 · 비우기 · 되살리기(사람의 일) · 공개범위 · 구성원 바꾸기(누가 보는지를 바꾼다) · 저장소 만들기 · 이름 바꾸기 · 카테고리 고치기(조직의 틀).
  */
 const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
-const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped"]);
+//  bridge_post — 바깥 앱에 쓰기(#5827 2단계). 손발로 골라도 그 에이전트의 쓰기 범위(agent.writes) 밖에는 쓰지 못한다.
+const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post"]);
 const AGENT_TOOL_DENY: readonly RegExp[] = [
   /(_delete|_purge|_trash|_restore|_remove)(_v6)?$/,
   /^project_(set_access|set_members|list_set_members|list_set_teams|list_set_settings|list_delete|folder_delete)(_v6)?$/,

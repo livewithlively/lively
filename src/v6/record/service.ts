@@ -242,6 +242,9 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
       const cur = await rightFor(q, agent.id, cr.payload?.area);
       return humanJudge(cur?.ratifier, "authority", agent.sponsor_member);
     }
+    //  #5827 2단계 — 바깥 앱 쓰기 범위(회사 봇으로 어느 채널에 쓰나)는 관리자가 판정한다 — 수집기의 채널 고르기와 같다(대표 결정 3).
+    //   책임자 혼자 정하면 자기가 없는 비공개 채널에 회사 봇 이름으로 쓰게 할 수 있다(격리 리뷰 2단계 R1 F9).
+    if (cr.kind === "agent_change" && cr.payload?.patch && Object.prototype.hasOwnProperty.call(cr.payload.patch, "writes")) return "role:admin";
     const r = area ? await rightFor(q, agent.id, area) : null;
     return humanJudge(r?.tier === "pre_approval" ? r.ratifier : null, area, agent.sponsor_member);
   }
@@ -514,7 +517,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     }
     case "agent_change": {
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
-      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters"];
+      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters", "writes"];
       let a: Row;
       if (p.create) {
         //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).

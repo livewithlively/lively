@@ -182,7 +182,7 @@ export function normalizeWebhookInput(input: Record<string, unknown>, prev: Brid
   if (botIds.length && !shape.actor) throw bad("bot_ids 로 봇을 고르려면 shape.actor(그 봇의 id 경로)가 필요합니다");
   return {
     ...c, app_token_ref: null, bot_token_ref: null, webhook: { verify, shape },
-    events, places, bot_ids: botIds, run_as_human: false, react: null,
+    events, places, bot_ids: botIds, run_as_human: false, agent_only: false, react: null,
   };
 }
 

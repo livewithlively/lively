@@ -75,6 +75,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
     "boundary_propose", "agent_define", "change_withdraw", "change_review", "record_inbox", "agent_overview", "agent_exposure", "review_confirm", "assessment_add",
     "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
+    //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
+    "bridge_post", "bridge_places",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [

@@ -848,7 +848,7 @@ async function paintSlackBridges(box: HTMLElement): Promise<void> {
     const where = Array.isArray(b.places) && b.places.length ? `채널 ${b.places.length}곳` : '봇이 들어간 모든 채널';
     return el('div', { class: 'cn-act-row' },
       el('span', { class: 'cn-act-note', style: 'flex:1 1 100%',
-        text: `${b.id} — ${where}의 ${(b.events || []).join(' · ')} 를 앱 ${b.app_id}(${b.route})로 넘깁니다. 지금 ${now}.${last}` }),
+        text: `${b.id} — ${where}의 ${(b.events || []).join(' · ')} 를 ${(b.agent_routes || []).length ? `에이전트 경로 ${(b.agent_routes || []).length}개(${[...new Set((b.agent_routes || []).map((x: { agent_key?: string }) => x.agent_key))].join(' · ')})${b.agent_only ? '로만' : '와'} ` : ''}${b.agent_only ? '' : `앱 ${b.app_id}(${b.route})로 `}넘깁니다. 지금 ${now}.${last}` }),
       el('span', { class: 'cn-act-note', style: 'flex:1 1 100%; opacity:.8', text: counts }),
       ...(st.last_error ? [el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: `마지막 오류: ${st.last_error}` })] : []));
   }));

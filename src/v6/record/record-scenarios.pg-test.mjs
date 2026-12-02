@@ -143,6 +143,8 @@ try {
     const ov = await h.call(who.growth(now), "agent_overview", { agent: "dyn-cfg" });
     //  #5827 1단계 — 노출 경고(책임자가 본다). 이 시험 자리에는 공개범위가 걸린 자료가 없어 아무도 원래 못 보는 것이 없다.
     const ex = await h.call(who.growth(now), "agent_exposure", { agent: "dyn-cfg" });
+    //  #5827 2단계 — 바깥 앱 쓰기 범위(빈 목록 = 어디에도 쓰지 못한다). 다리 · 채널이 있는 경우는 org/bridge/agent-bridge.pg-test 가 잰다.
+    await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", writes: [], reason: "쓰기 범위 비움", apply: true });
     chk("D6' 노출 경고 — 에이전트 구성원이 생겨 셀 수 있다 · 막힌 자료가 없으면 0명", ex.ready === true && ex.exposure?.people === 0 && ex.exposure?.direct_people === 0, ex);
     //  #5827 1단계 — «돌리는 앱» 은 없어졌다. 설정에는 요청 관계(새 에이전트의 기본은 모두)와 손발 후보(허용 목록)가 실린다.
     chk("D6 한눈에 보기에 설정 · 피드백이 실린다 — 요청 관계(기본 모두) · 손발 후보 · 돌리는 앱 칸 없음", ov.spec?.instructions_md?.startsWith("숫자를 먼저") && ov.spec.routines?.[0]?.key === "daily"

@@ -204,6 +204,12 @@ try {
   chk("C2' 같은 에이전트의 앞 실행은 건너뛴다 · 다른 에이전트의 같은 리듬 key 는 막지 않는다",
     twinSkip.status === "skipped" && /앞 실행/.test(JSON.stringify(twinSkip.summary)) && !/앞 실행/.test(JSON.stringify(ok2.summary)), { twinSkip, ok2 });
   const after = await runRows();
+  //  C2'' (#5827 2단계) — 다리(신호) · 지금 깨우기로 돈 같은 리듬이 아직이어도 정기 실행은 건너뛴다(출처를 가리지 않는다)
+  const bridgeRun = (await itemsPool.query(`INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent, job_name, source)
+    VALUES ('running', 'agent-record', $1, 'member', 'agent', 'api_key', 'job', 'p', '쌍둥이 · 신호', 'ar-twin', 'daily', 'slack-bridge') RETURNING id`, [SPONSOR])).rows[0];
+  const bridgeSkip = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, job("agent:ar-twin:daily"));
+  await itemsPool.query(`UPDATE org_app_ai_run SET status='done' WHERE id=$1`, [bridgeRun.id]);
+  chk("C2'' 다리(신호)로 돈 같은 리듬이 아직이어도 정기 실행은 건너뛴다(출처를 가리지 않는다)", bridgeSkip.status === "skipped" && /앞 실행/.test(JSON.stringify(bridgeSkip.summary)), bridgeSkip);
   await setAgentRecordEnabled(false, "pgt", "pgt");
   const off = await runAgentRoutine({ agent_key: "ar-solo", routine: "daily" }, job("agent:ar-solo:daily"));
   const offPlan = await attempt(() => planAgentRun("ar-solo", { trigger: "now" }));

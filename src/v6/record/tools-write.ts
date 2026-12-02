@@ -9,7 +9,7 @@ import { fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDe
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { normalizeTools, normalizeRoutines, normalizeRequesters, effectiveRequesters, personMayRequest, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
@@ -185,10 +185,22 @@ export function registerWrites(def: Def): void {
         if (x.kind === 'app' && !(await q.one(`SELECT 1 AS ok FROM org_app WHERE id=$1`, [x.id]))) bad.push(`요청 관계의 앱 '${x.id}' 가 없다`);
       }
     }
+    //  #5827 2단계 — 바깥 앱에 쓰기 범위(bridge_post). 다리가 있고 슬랙 다리인지 본다(채널이 그 슬랙에 있는지는 쓸 때 슬랙이 답한다).
+    let writes: WriteScope[] | undefined;
+    if (i.writes !== undefined) {
+      const r = normalizeWrites(i.writes);
+      writes = r.writes; bad.push(...r.errors);
+      for (const w of writes) {
+        const br = await q.one(`SELECT to_jsonb(b)->>'transport' AS transport FROM org_slack_bridge b WHERE b.id = $1`, [w.bridge]).catch(() => null);
+        if (!br) bad.push(`쓰기 범위의 다리 '${w.bridge}' 가 없다`);
+        else if ((br.transport ?? 'slack_socket') !== 'slack_socket') bad.push(`다리 '${w.bridge}' 는 슬랙 다리가 아니다(웹훅에는 쓸 수 없다)`);
+      }
+    }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
-      ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}) };
-    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · routines · requesters 가운데 하나 이상');
+      ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
+      ...(writes !== undefined ? { writes } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · routines · requesters · writes 가운데 하나 이상');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply });
