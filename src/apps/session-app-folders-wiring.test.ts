@@ -44,7 +44,8 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.ok(after > ensure, "만든 뒤 확인은 확보가 끝난 다음이어야 한다(만드는 사이 바뀐 붙이기를 새 컨테이너에 맞춘다)");
   assert.ok(GATEWAY_CAPABILITY_NAMES.includes("sessionAppFolders"), "선언이 빠지면 배선 가드가 index.ts 등록을 요구하지 않는다");
   const idx = src("index.ts");
-  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\), carry: \(from, to\) => carrySessionApps\(from, to\), drop: \(id\) => dropSessionApps\(id\),\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*\}/);
+  //  #5827 4단계 — 새 id 복원은 붙은 앱과 함께 세션에 붙인 에이전트도 넘기고 · 걷는다(앱이 먼저 · 에이전트 넘기기 실패는 복원을 막지 않는다).
+  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: async \(from, to\) => \{ const n = await carrySessionApps\(from, to\); await carrySessionAgents\(from, to\)\.catch\(\(\) => 0\); return n; \},\s*drop: async \(id\) => \{ const n = await dropSessionApps\(id\); await dropSessionAgents\(id\)\.catch\(\(\) => 0\); return n; \},\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*\}/);
 });
 
 
