@@ -275,24 +275,13 @@ export interface ProposeArgs {
   decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
 }
 /**
- * 뒤에 더한 칸과 함께 넣는다 — 그 칸이 아직 없는 롤 창(42703 · 칸 캐시에 없음)이면 그 칸 없이 넣고 칸 캐시를 비운다(다음 호출이 다시 읽는다).
- *  값이 없으면(null · undefined) 그 칸을 넣지 않는다. ⚠ 기록 서비스의 트랜잭션 안에서만(SAVEPOINT).
+ * 뒤에 더한 칸과 함께 넣는다 — 값이 없으면(null · undefined) 그 칸을 넣지 않는다(옛 스키마에서도 그대로 넣힌다).
+ *  값이 있으면 그 칸 없이 넣지 않는다: 칸 캐시가 낡았으면(schemaGap) 그대로 던져 call() 이 캐시를 다시 읽고 한 번 더 부르게 하고, DB 에 정말 없으면(롤 창)
+ *  실패로 둔다 — 조종한 사람을 말없이 버리면 «에이전트가 스스로 낸 것» 과 구분되지 않아 결정권 막기가 그 행에서 풀린다(격리 리뷰 4단계 R2 N4).
  */
 export async function insWithOptional(q: Q, table: string, row: Row, optional: Row): Promise<Row> {
   const extra = Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined && v !== null));
-  if (!Object.keys(extra).length) return q.ins(table, row);
-  await q.all(`SAVEPOINT opt_ins`);
-  try {
-    const r = await q.ins(table, { ...row, ...extra });
-    await q.all(`RELEASE SAVEPOINT opt_ins`);
-    return r;
-  } catch (e) {
-    const gap = (e as { code?: string })?.code === "42703" || (e as { schemaGap?: boolean })?.schemaGap === true;
-    if (!gap) throw e;
-    await q.all(`ROLLBACK TO SAVEPOINT opt_ins`);
-    resetRecordColTypes();
-    return q.ins(table, row);
-  }
+  return q.ins(table, Object.keys(extra).length ? { ...row, ...extra } : row);
 }
 
 export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto }: ProposeArgs): Promise<Row> {
@@ -579,6 +568,19 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
             ? `설정을 고침 — ${what.filter((k) => ["instructions_md", "tools", "routines"].includes(k)).map((k) => ({ instructions_md: "일하는 방식", tools: "손발", routines: "리듬" } as Row)[k]).join(" · ")}`
             : p.patch.app_id ? "에이전트에 앱을 이음" : "에이전트의 역할 · 책임자를 고침";
       }
+      //  #5827 4단계 — 붙은 대화 세션에 다시 싣는다(단계 · 요청 관계 · 역할이 바뀌면 그 세션의 글도 · 일할 수 있는지도 바뀐다 · 격리 리뷰 4단계 R2 N3).
+      //   표 · 칸이 아직 없는 롤 창이면 건너뛴다(저장점 — 트랜잭션을 깨지 않는다).
+      if (p.patch) {
+        await q.all(`SAVEPOINT bump_sessions`);
+        try {
+          await q.all(`UPDATE execution_session SET desired_revision = desired_revision + 1
+                        WHERE id::text IN (SELECT session_id FROM org_session_agent WHERE agent_key = $1 AND detached_at IS NULL)`, [a.key]);
+          await q.all(`RELEASE SAVEPOINT bump_sessions`);
+        } catch (e) {
+          if (!["42P01", "42703"].includes((e as { code?: string })?.code ?? "")) throw e;
+          await q.all(`ROLLBACK TO SAVEPOINT bump_sessions`);
+        }
+      }
       //  리듬 · 단계가 바뀌었거나 새로 만들 때만 정기 작업 행을 맞춘다 — 이름 · 역할만 고친 저장이 운영자가 끈 행 · 멈춘 행을 건드리지 않게(격리 리뷰 2026-12-01).
       if (p.create || (p.patch && ("routines" in p.patch || "stage" in p.patch))) {
         const { syncRoutineCrons } = await import("./agent-run.js");
@@ -675,7 +677,13 @@ async function callOnce(t: Tool, name: string, ctx: RecordCallCtx, input: Input)
           if (hit) return { ...(hit.result as Row), replayed: true };
         }
       }
-      const out = await t.fn(q, c, input);
+      let out = await t.fn(q, c, input);
+      //  #5827 4단계 — 대화에서 에이전트로 쓴 기록은 응답에 «누구로 적혔나» 를 싣는다. /clear 로 새 대화를 열었거나 그 에이전트의 글이 흐려졌어도
+      //   세션의 AI 가 그 사실을 알게(격리 리뷰 4단계 R2 N1 · N3).
+      if (t.kind === "write" && steeredBy(c) && out && typeof out === "object" && !Array.isArray(out)) {
+        out = { ...(out as Row), recorded_as: { agent: c.agent!.key, by: steeredBy(c),
+          note: `이 세션은 에이전트 «${c.agent!.name}»(${c.agent!.key})로 적힌다 — 그 에이전트의 글은 session_agent 로 다시 읽고, 원치 않으면 session_agent_detach 로 뗀다` } };
+      }
       if (t.kind === "write" && input.op_key) await q.ins("record_op", { op_key: input.op_key, tool: name, actor: opActorOf(c), result: out, created_at: c.now });
       return out;
     });

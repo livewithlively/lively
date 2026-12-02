@@ -90,6 +90,9 @@ export async function checkAssetOwner(table: "org_harness_asset" | "org_hook", i
     throw e;
   }
   if (!key) return null;
+  //  꺼진 워크스페이스는 주인 있는 자산을 어디에도 싣지 않는다 — 꺼진 동안 주인을 주면 그 자산은 말없이 모두에게서 빠진다(격리 리뷰 4단계 R2 N5).
+  const { agentRecordEnabled } = await import("../../v6/record/enabled.js");
+  if (!(await agentRecordEnabled())) throw new HttpError(409, "에이전트 기록이 꺼져 있어 주인 에이전트를 줄 수 없다 — 켠 뒤에 준다");
   const a = (await itemsPool.query(`SELECT 1 FROM agent WHERE key = $1`, [key]).catch(() => ({ rows: [] }))).rows[0];
   if (!a) throw new HttpError(400, `에이전트 '${key}' 가 없습니다`);
   if (table === "org_harness_asset") {
@@ -160,6 +163,12 @@ export const harnessAssetsCapabilities: Capability[] = [
       const stored = enabled === true ? await getOrgHarnessAsset(id) : null;
       const enablingStored = stored && !stored.enabled ? stored : null;
       const gate = await gateHarnessAssetRisk(id, { description, body, frontmatter }, enablingStored, riskAck, wctx(user, ctx));
+      //  #5827 4단계 — 짝훅이 주인 있는 훅이면 잇지 않는다: 그 훅은 구성원 컴퓨터에서 돌지 않아 이 스킬의 위험 통제가 꺼진다(저장 순서와 무관하게 · 격리 리뷰 4단계 R2 N9).
+      if (pairedHookId) {
+        const { itemsPool } = await import("../../db/client.js");
+        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k FROM org_hook h WHERE id = $1`, [pairedHookId]).catch(() => ({ rows: [] }))).rows[0] as { k?: string | null } | undefined;
+        if (hk?.k) throw new HttpError(400, `짝훅(${pairedHookId})은 에이전트 '${hk.k}' 의 훅이라 구성원 컴퓨터에서 돌지 않는다 — 짝훅으로 쓰지 못한다`);
+      }
       //  #5827 4단계 — 주인 에이전트는 저장 전에 본다(격리 리뷰 4단계 R1 F7). 미전송 = 그대로.
       const ownerKey = input.agent_key === undefined ? undefined : await checkAssetOwner("org_harness_asset", id, input.agent_key, { kind, paired_hook_id: pairedHookId });
       const asset = await upsertOrgHarnessAsset({

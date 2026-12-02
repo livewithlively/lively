@@ -395,7 +395,7 @@ if (M) {
   ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /바꾸면 관리자가 판정해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
     "X7 쓰기 범위 카드의 노출 · 리듬 시간 상한 지킴 · 관리자 판정 문구");
   //  X8(#5827 4단계 R1) — 기본 에이전트 카드는 만든 에이전트가 없어도 보인다 · 세션 수는 최근 7일 · 판정 카드는 대화에서 낸 사람을 보인다
-  ok(/el\('div', \{\}, el\('div', \{ class: 'ag-cards' \}, base\)/.test(UI) && /최근 7일 이 에이전트로 일한 세션/.test(UI) && /님이 대화에서/.test(UI) && !/지금 붙은 세션/.test(UI),
+  ok(/el\('div', \{\}, el\('div', \{ class: 'ag-cards' \}, base\)/.test(UI) && /최근 7일 이 에이전트로 일한 세션/.test(UI) && /님의 대화 세션에서/.test(UI) && !/지금 붙은 세션/.test(UI),
     "X8 기본 에이전트 카드 늘 · 세션 수 말 · 대화에서 낸 사람");
 }
 

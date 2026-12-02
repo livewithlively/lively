@@ -833,7 +833,7 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
   more.push(exp);
   return el('article', { class: 'ag-judge' },
     //  사람이 대화에서 에이전트로 낸 변경안은 그 사람을 함께 보인다(#5827 4단계 격리 리뷰 R1 F2).
-    cardHead(x.kind_label ?? x.kind, x.agent_name ? (x.steered_by ? `${x.agent_name} — ${who(x.steered_by)} 님이 대화에서` : x.agent_name) : who(x.proposed_by), x.created),
+    cardHead(x.kind_label ?? x.kind, x.agent_name ? (x.steered_by ? `${x.agent_name} — ${who(x.steered_by)} 님의 대화 세션에서` : x.agent_name) : who(x.proposed_by), x.created),
     dt.candidate && dt.question ? el('small', {}, dt.question) : null,
     el('h3', {}, title), ...more,
     x.reason ? el('p', { class: 'ag-mute' }, `이유 — ${x.reason}`) : null,

@@ -22,6 +22,9 @@
 //     8 멈춘 에이전트 — 새 지식 주인 없음 · session_agent 정직 · 꺼진 동안에도 떼기 · 꺼지면 세 도구가 목록에서 빠짐
 //     9 긴 스킬 — 잘렸다고 밝힘 · 전문은 session_agent {skill} · 자율 실행 지시는 상한 안   10 기억 제목 한 줄 · 역할 · 방식 판정 글 · 사람 선호는 리브 프로필
 //     11 새 id 복원에 붙임이 넘어감   12 세션 수는 최근 7일   13 다른 에이전트 읽기 · 피드백은 사람으로 · 회원 공개 기록은 에이전트 · 책임자도 대상
+//   R2(격리 리뷰 4단계 R2) — 1 대화의 쓰기 응답은 누구로 적혔나(recorded_as) · 지식 응답의 주인   3 에이전트가 멈추면 «그 에이전트로 일하지 않는다» · 바뀌면 붙은 세션 리비전 +1
+//     5 꺼진 동안 주인 주기 409   6 실행은 대화의 결정 · 변경안을 접거나 거두지 못한다 · 밀린 초안에 대화의 것 없음 · 브리프에 steered_by
+//     7 한눈 요약 · 실적은 스스로 정한 결정만   9 주인 있는 훅을 짝훅으로 쓰지 못한다   4 칸 캐시가 낡아도 조종한 사람이 남는다(맨 끝 — 칸을 지웠다 되살린다)
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
 import pg from "pg";
@@ -69,6 +72,7 @@ const { sessionAgentSection, carrySessionAgents, liveSessionCount } = await impo
 const { gatedOffToolNames } = await import(`${D}/mcp/mcp-surface.js`);
 const { meSelfCapabilities } = await import(`${D}/capabilities/delivery/me-self.js`);
 const record = await import(`${D}/v6/record/index.js`);
+const { resetRecordColTypes } = await import(`${D}/v6/record/service.js`);
 setToolCandidates(buildToolCandidates());
 
 let pass = 0, fail = 0;
@@ -146,9 +150,10 @@ try {
   await define({ key: "sa-main", stage: "paused" });
   a4.paused = await ctxOf(MATE, SID);
   await define({ key: "sa-main", stage: "working" });
-  chk("A4 기록 신원 — 붙인 세션은 그 에이전트(member 는 그 사람 · 조종한 사람) · 다른 에이전트를 가리키면 사람으로 · 관계가 좁혀지거나 멈추면 사람의 기록(맥락 절도 빠진다) · 붙이지 않은 세션은 사람",
+  chk("A4 기록 신원 — 붙인 세션은 그 에이전트(member 는 그 사람 · 조종한 사람) · 다른 에이전트를 가리키면 사람으로 · 관계가 좁혀지거나 멈추면 사람의 기록(맥락 절은 «그 에이전트로 일하지 않는다» 로 바뀐다) · 붙이지 않은 세션은 사람",
     a4.attached.agent === "sa-main" && a4.attached.member === MATE && a4.attached.steered_by === MATE && a4.plain.agent === null && !a4.plain.steered_by
-      && !a4.asked.threw && a4.asked.out?.agent === null && !a4.asked.out?.steered_by && a4.narrowed.agent === null && a4.section === "" && a4.paused.agent === null,
+      && !a4.asked.threw && a4.asked.out?.agent === null && !a4.asked.out?.steered_by && a4.narrowed.agent === null
+      && /로는 지금 일하지 않는다/.test(a4.section) && /맡길 수 있는 사람에서 빠졌다/.test(a4.section) && !/고객 이탈을 줄인다/.test(a4.section) && a4.paused.agent === null,
     { attached: a4.attached.agent, plain: a4.plain.agent, asked: a4.asked, narrowed: a4.narrowed.agent, section: a4.section.slice(0, 60), paused: a4.paused.agent });
 
   // ── A5 지식 주인 ──
@@ -350,6 +355,66 @@ try {
   chk("R1-13 붙인 세션에서 다른 에이전트를 읽는다 · 피드백은 사람으로 남는다 · 회원 공개 기록은 그 에이전트(구성원) · 책임자도 대상",
     !brief.threw && !fb.threw && fbRow?.author_member === MATE && !q13.threw && [MATE, SPONSOR, mainId.member_id].every((m) => aud13.includes(m)),
     { brief: brief.threw ? brief : "ok", fb, fbRow, q13: q13.threw ? q13 : "ok", aud13 });
+
+  // ── R2(격리 리뷰 4단계 R2) ──
+  //  1 — 쓰기 응답 · 지식 응답
+  const w1 = await record.call("decision_record", mateCtx, DRAFT("응답에 누구로"));
+  const k1r2 = await save("sa-k-r2-owner", human(MATE), SID);
+  chk("R2-1 대화의 쓰기 응답은 누구로 적혔나(recorded_as) · 새 지식 응답은 주인 에이전트를 싣는다",
+    w1.recorded_as?.agent === "sa-main" && w1.recorded_as?.by === MATE && /session_agent_detach/.test(w1.recorded_as?.note ?? "") && k1r2.out?.owner_agent === "sa-main",
+    { w1: w1.recorded_as, k1: k1r2.out?.owner_agent ?? k1r2 });
+  //  3 — 바뀌면 리비전 +1 · 멈추면 «일하지 않는다»
+  const revBefore = Number((await sql(`SELECT desired_revision FROM execution_session WHERE id = $1`, [SID]))[0]?.desired_revision ?? -1);
+  await define({ key: "sa-main", stage: "paused" });
+  const revAfter = Number((await sql(`SELECT desired_revision FROM execution_session WHERE id = $1`, [SID]))[0]?.desired_revision ?? -1);
+  const sec3 = await sessionAgentSection(SID, MATE);
+  await define({ key: "sa-main", stage: "working" });
+  chk("R2-3 에이전트가 바뀌면 붙은 세션의 리비전 +1 · 멈추면 맥락 글이 «그 에이전트로 일하지 않는다(까닭)»",
+    revAfter === revBefore + 1 && /로는 지금 일하지 않는다/.test(sec3) && /멈췄다/.test(sec3), { revBefore, revAfter, sec3: sec3.slice(0, 200) });
+  //  5 — 꺼진 동안 주인 주기
+  const rev5a = Number((await sql(`SELECT desired_revision FROM execution_session WHERE id = $1`, [SID]))[0]?.desired_revision ?? -1);
+  await setAgentRecordEnabled(false, "pgt", "pgt");
+  const rev5b = Number((await sql(`SELECT desired_revision FROM execution_session WHERE id = $1`, [SID]))[0]?.desired_revision ?? -1);
+  const off5 = await attempt(() => cap("org_harness_asset_upsert").handler({ id: "sa-off-skill", kind: "skill", label: "꺼짐", description: "꺼짐", body: "본문", agent_key: "sa-main" }, admin, H));
+  await setAgentRecordEnabled(true, "pgt", "pgt");
+  const made5 = await sql(`SELECT id FROM org_harness_asset WHERE id = 'sa-off-skill'`);
+  chk("R2-5 에이전트 기록이 꺼진 동안 주인을 주지 못한다(409) · 저장되지 않는다 · 스위치를 바꾸면 붙은 세션의 리비전 +1",
+    off5.status === 409 && made5.length === 0 && rev5b === rev5a + 1, { off5, made5, rev5a, rev5b });
+  //  6 — 실행은 대화의 것을 접거나 거두지 못한다 · 밀린 초안 · 브리프
+  const dSteer6 = await record.call("decision_record", mateCtx, DEC("대화에서 정한 것 — 실행이 못 접는다"));
+  const pSteer6 = await record.call("principle_propose", mateCtx, P("대화에서 낸 원칙 — 실행이 못 거둔다"));
+  const draft6 = await record.call("decision_record", mateCtx, DRAFT("오래된 대화 초안"));
+  await sql(`UPDATE decision SET created_at = now() - interval '4 days' WHERE id = $1`, [draft6.decision_id]);
+  const cancel6 = await attempt(() => record.call("decision_update", autoMain, { id: dSteer6.decision_id, status: "cancelled", note: "실행이 접어 본다" }));
+  const withdraw6 = await attempt(() => record.call("change_withdraw", autoMain, { id: pSteer6.change_request_id, note: "실행이 거둬 본다" }));
+  const autoBrief = await record.call("agent_brief", autoMain, { agent: "sa-main" });
+  const mateDue = await record.call("record_due", mateCtx, { agent: "sa-main" });
+  const dueRefs = (autoBrief.due ?? []).map((x) => x.ref);
+  chk("R2-6 실행은 대화에서 낸 결정을 접지 · 변경안을 거두지 못한다 · 실행의 밀린 초안에 대화의 초안이 없다(대화의 사람에게는 있다) · 브리프에 steered_by",
+    cancel6.code === "not_yours" && withdraw6.code === "not_yours" && !dueRefs.includes(`decision:${draft6.decision_id}`)
+      && JSON.stringify(mateDue).includes(`decision:${draft6.decision_id}`)
+      && (autoBrief.open_decisions ?? []).some((x) => x.id === dSteer6.decision_id && x.steered_by === MATE)
+      && (autoBrief.waiting_on_humans ?? []).some((x) => x.change_request_id === pSteer6.change_request_id && x.steered_by === MATE),
+    { cancel6, withdraw6, dueRefs, open: (autoBrief.open_decisions ?? []).map((x) => [x.id, x.steered_by]), waiting: (autoBrief.waiting_on_humans ?? []).map((x) => [x.change_request_id, x.steered_by]) });
+  //  7 — 한눈 요약은 스스로 정한 결정만
+  const ov7 = await record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: "sa-main" });
+  const own7 = Number((await sql(`SELECT count(*)::int AS n FROM decision WHERE agent_id = $1 AND status NOT IN ('draft','cancelled') AND steered_by IS NULL`, [mainId.id]))[0].n);
+  const steered7 = Number((await sql(`SELECT count(*)::int AS n FROM decision WHERE agent_id = $1 AND status NOT IN ('draft','cancelled') AND steered_by IS NOT NULL`, [mainId.id]))[0].n);
+  chk("R2-7 한눈 요약의 결정 수는 에이전트가 스스로 정한 것만(대화에서 낸 것은 뺀다)", steered7 > 0 && ov7.summary?.decisions === own7, { summary: ov7.summary?.decisions, own7, steered7 });
+  //  9 — 주인 있는 훅은 짝훅이 되지 못한다
+  await cap("org_hook_upsert").handler({ id: "sa-owned-hook", event: "PreToolUse", source_code: "process.exit(0)", label: "에이전트 훅", agent_key: "sa-main" }, admin, H);
+  const pair9 = await attempt(() => cap("org_harness_asset_upsert").handler({ id: "sa-pairs-owned", kind: "skill", label: "짝", description: "짝", body: "본문", paired_hook_id: "sa-owned-hook" }, admin, H));
+  const made9 = await sql(`SELECT id FROM org_harness_asset WHERE id = 'sa-pairs-owned'`);
+  chk("R2-9 주인 있는 훅을 스킬의 짝훅으로 쓰지 못한다(저장 순서와 무관)", pair9.status === 400 && made9.length === 0, { pair9, made9 });
+  //  4 — 칸 캐시가 낡아도 조종한 사람이 남는다(칸을 지웠다 되살려 캐시만 옛것으로 둔다)
+  await sql(`ALTER TABLE decision DROP COLUMN steered_by`);
+  resetRecordColTypes();
+  await record.call("agent_list", { surface: "web", member: SPONSOR }, {});
+  await sql(`ALTER TABLE decision ADD COLUMN steered_by text`);
+  const stale4 = await attempt(() => record.call("decision_record", mateCtx, DRAFT("낡은 캐시의 초안")));
+  const row4 = stale4.out ? (await sql(`SELECT steered_by FROM decision WHERE id = $1`, [stale4.out.decision_id]))[0] : null;
+  chk("R2-4 칸 캐시가 낡았어도(새 칸을 모른다) 조종한 사람을 버리지 않는다 — 캐시를 다시 읽고 다시 부른다",
+    !stale4.threw && row4?.steered_by === MATE, { stale4: stale4.threw ? stale4 : "ok", row4 });
 } catch (e) {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);

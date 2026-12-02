@@ -90,10 +90,16 @@ async function mayRequest(a: Record<string, unknown>, member: string): Promise<b
  *  붙일 때 본 관계를 쓸 때마다 다시 본다 — 그 사이 관계가 좁혀졌거나 멈췄으면 그 에이전트로 적지 · 싣지 않는다(사람의 기록 · 기본 에이전트).
  */
 export async function sessionAgentUsable(key: string, member: string): Promise<boolean> {
-  if (!(await agentRecordEnabled())) return false;
+  return (await sessionAgentWhyNot(key, member)) === null;
+}
+/** 붙인 에이전트로 지금 일할 수 없는 까닭(일할 수 있으면 null) — 맥락 글이 «그 에이전트로 일하지 않는다» 를 말할 때 쓴다. */
+export async function sessionAgentWhyNot(key: string, member: string): Promise<string | null> {
+  if (!(await agentRecordEnabled())) return "이 워크스페이스의 에이전트 기록이 꺼졌다";
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Record<string, unknown> | undefined;
-  if (!a || a.stage === "paused" || a.stage === "retired") return false;
-  return mayRequest(a, member);
+  if (!a) return "그 에이전트가 없다";
+  if (a.stage === "paused") return "그 에이전트가 멈췄다";
+  if (a.stage === "retired") return "그 에이전트가 물러났다";
+  return (await mayRequest(a, member)) ? null : "너와 대화하는 사람이 그 에이전트에게 일을 맡길 수 있는 사람에서 빠졌다";
 }
 /** 실행 세션의 맥락 리비전을 올린다 — 다음 턴에 맥락 훅(project-agents-inject)이 프로젝트 맥락과 붙은 에이전트의 글을 다시 싣는다. 실행 세션이 아니면 false. */
 export async function bumpSessionContext(sessionId: string, owner: string): Promise<boolean> {
@@ -231,7 +237,14 @@ export async function sessionAgentSection(sessionId: string, member: string): Pr
   const ck = `${sessionId}\0${member}`;
   const hit = sectionCache.get(ck);
   if (hit && hit.ver === ver && Date.now() - hit.at < SECTION_TTL_MS) return hit.md;
-  const md = !(await sessionAgentUsable(key, member)) ? "" : await agentContextMd(key, member);
+  //  붙였지만 지금 일할 수 없으면 빈 글이 아니라 «그 에이전트로 일하지 않는다(까닭)» — 앞서 받은 글을 계속 따르지 않게(격리 리뷰 4단계 R2 N3).
+  const why = await sessionAgentWhyNot(key, member);
+  const md = why ? [
+    `# 이 세션에 붙인 에이전트 «${key}» 로는 지금 일하지 않는다`,
+    `- 까닭: ${why}.`,
+    "- 이 세션의 기록 · 지식은 너와 대화하는 사람의 것으로 적힌다. 앞서 받은 그 에이전트의 역할 · 일하는 방식은 더 따르지 않는다.",
+    "- 떼려면 session_agent_detach · 다시 그 에이전트로 일하려면 책임자에게 묻는다.",
+  ].join("\n") : await agentContextMd(key, member);
   if (sectionCache.size > 500) sectionCache.clear();
   sectionCache.set(ck, { at: Date.now(), ver, md });
   return md;

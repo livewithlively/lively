@@ -665,7 +665,8 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
           const k = await sessionAgentOf(String(ctx.session), user.userId);
           owner = k && (await sessionAgentUsable(k, user.userId)) ? k : null;
         }
-        if (owner) await stampOwnerAgent(name, owner);
+        //  주인을 찍었으면 응답에 싣는다 — 세션의 AI 가 «이 지식은 그 에이전트의 기억이 됐다» 를 알게(격리 리뷰 4단계 R2 N1).
+        if (owner && (await stampOwnerAgent(name, owner)) && out && typeof out === "object") out.owner_agent = owner;
       }
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
     return out;

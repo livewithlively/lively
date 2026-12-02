@@ -132,9 +132,9 @@ async function trackRecord(q: Q, agentId: unknown, area: unknown): Promise<Row> 
                                 count(*) FILTER (WHERE overridden)::int AS overridden_by_human,
                                 count(*) FILTER (WHERE status IN ('measured','reviewed'))::int AS measured,
                                 count(*) FILTER (WHERE exploratory)::int AS exploratory
-                           FROM decision WHERE agent_id=$1 AND area=$2`, [agentId, area]);
+                           FROM decision WHERE agent_id=$1 AND area=$2 AND (to_jsonb(decision)->>'steered_by') IS NULL`, [agentId, area]);
   const a = await q.all(`SELECT s.rating, count(*)::int AS n FROM assessment s JOIN decision d ON d.id=s.target_id LEFT JOIN review r ON r.id=s.review_id
-                          WHERE s.target_kind='decision' AND s.dimension='process' AND s.assessor_kind='member' AND d.agent_id=$1 AND d.area=$2
+                          WHERE s.target_kind='decision' AND s.dimension='process' AND s.assessor_kind='member' AND d.agent_id=$1 AND d.area=$2 AND (to_jsonb(d)->>'steered_by') IS NULL
                             AND (s.review_id IS NULL OR r.status='held') GROUP BY s.rating`, [agentId, area]);
   return { ...d, process: Object.fromEntries(a.map((x) => [x.rating, x.n])) };
 }
@@ -541,7 +541,7 @@ export function registerWrites(def: Def): void {
     // 결정할 때 본 것 — 세션의 지식 찾기 기록에서 서버가 옮긴다(넣어 준 것 · 꺼낸 것 · 검색으로 받은 것)
     for (const r of c.session_reads ?? []) await q.ins('decision_ref', { decision_id: d.id, how: r.how, ref_kind: r.ref_kind ?? 'knowledge', knowledge_name: r.knowledge_name, source_id: r.source_id, query: r.query, rank: r.rank, created_at: c.now });
     if (status === 'proposed') crOut = await propose(q, c, { kind: 'decision_approval', target_kind: 'decision', target_id: d.id, payload: { decision_id: d.id, area: v.area },
-      reason: steeredBy(c) && g?.tier !== 'pre_approval' ? `대화에서 ${steeredBy(c)} 님이 이 에이전트로 정한 결정 — 결정권의 바로 확정을 쓰지 않고 판정을 받는다`
+      reason: steeredBy(c) && g?.tier !== 'pre_approval' ? `${steeredBy(c)} 님의 대화 세션에서 이 에이전트로 정한 결정 — 결정권의 바로 확정을 쓰지 않고 판정을 받는다`
         : g?.defaulted ? `'${v.area}' 유형에 정해진 결정권이 없어 사전 승인으로 처리` : `'${v.area}' 유형은 사전 승인 층`, agent: self, decision_id: d.id });
 
     if (v.weight !== 'small_reversible') {
@@ -563,6 +563,8 @@ export function registerWrites(def: Def): void {
     if (c.agent && d.agent_id !== c.agent.id) fail('not_yours', `결정 ${d.id} 는 다른 주체의 것이다`);
     //  대화에서는 그 사람이 대화에서 낸 결정만 고친다 — 에이전트가 스스로 · 다른 사람이 낸 결정은 화면에서(격리 리뷰 4단계 R1 F1).
     if (steeredBy(c) && d.steered_by !== steeredBy(c)) fail('not_yours', `결정 ${d.id} 는 대화에서 ${steeredBy(c)} 님이 낸 결정이 아니다 — 에이전트가 스스로 낸 결정은 사람이 화면에서 고친다`);
+    //   반대 방향도 막는다 — 실행은 사람이 대화에서 낸 결정을 접거나 고치지 못한다(그 사람의 일이 알림 없이 사라지지 않게 · 격리 리뷰 4단계 R2 N6).
+    if (c.agent && !steeredBy(c) && d.steered_by) fail('not_yours', `결정 ${d.id} 는 ${d.steered_by} 님이 대화에서 낸 결정이다 — 그 사람이 대화에서 또는 화면에서 고친다`);
     if (!c.agent && d.agent_id && c.surface !== 'web') fail('human_only', '에이전트의 결정을 사람이 고치는 것은 화면에서 한다');
     const patch: Row = { updated_at: c.now };
     if (i.status === 'cancelled') {
@@ -887,6 +889,7 @@ export function registerWrites(def: Def): void {
     if (cr.status !== 'proposed') fail('bad_state', `변경안 ${cr.id} 는 ${cr.status} 상태다`);
     if (cr.proposed_by !== actorOf(c)) fail('not_yours', '낸 쪽만 거둔다');
     if (steeredBy(c) && cr.steered_by !== steeredBy(c)) fail('not_yours', '대화에서는 그 사람이 대화에서 낸 변경안만 거둔다 — 에이전트가 스스로 · 다른 사람이 낸 것은 판정에서 반려한다');
+    if (c.agent && !steeredBy(c) && cr.steered_by) fail('not_yours', `변경안 ${cr.id} 는 ${cr.steered_by} 님이 대화에서 낸 것이다 — 실행이 거두지 않는다(그 사람이나 판정에서)`);
     if (!i.note) fail('incomplete', '변경안을 거두려면 — 빠진 것 1가지: note(왜 거두나)');
     await q.upd('change_request', { id: cr.id }, { status: 'withdrawn', decision_note: i.note });
     if (cr.payload?.candidate_id) await q.upd('belief_candidate', { id: cr.payload.candidate_id }, { status: 'rejected', decided_by: actorOf(c), decided_at: c.now, decision_reason: `낸 쪽이 거둠: ${i.note}` });
