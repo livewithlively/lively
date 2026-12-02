@@ -838,6 +838,13 @@ ALTER TABLE agent ADD COLUMN IF NOT EXISTS instructions_md text`,
 ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS defined_by text`,
   `ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS measure_error text`,
   `ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS measure_error_at timestamptz`,
+  `-- 에이전트 신원(#5827 1단계 · 대표 결정 2026-12-02) — 에이전트마다 워크스페이스 구성원 하나(org_member kind 'agent')로 일한다.
+--   member_id: 이어진 구성원(커밋 뒤에 만들어 한 번만 잇는다 — v6/record/agent-member.ensureAgentMember). «에이전트 구성원» 판정은 이 연결이다(kind 가 아니라).
+--   requesters: 일을 맡길 수 있는 쪽 [{kind:'all'} | {kind:'member',id} | {kind:'team',id} | {kind:'app',id}] · null = 정하기 전(종전 — 모두 + 그 에이전트를 돌리던 앱).
+--   보기는 모두 · 고치기 제안은 누구나 · 책임자는 sponsor_member(늘 요청할 수 있다).
+ALTER TABLE agent ADD COLUMN IF NOT EXISTS member_id text`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS agent_member_uq ON agent (member_id) WHERE member_id IS NOT NULL`,
+  `ALTER TABLE agent ADD COLUMN IF NOT EXISTS requesters jsonb`,
   `-- 사람이 에이전트에게 남긴 말(방향 · 우선순위 · 잘한 점 · 고칠 점) — 다음 실행의 지시에 실리고, 실린 실행을 적는다(전달됨).
 --   검토(review)와 다르다: 검토는 열고 · 참여하고 · 확정하는 모임이고, 이것은 한 사람이 언제든 남기는 한마디다.
 CREATE TABLE IF NOT EXISTS agent_feedback (

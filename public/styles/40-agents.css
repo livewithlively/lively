@@ -257,6 +257,16 @@ select.ag-in { padding-right: 28px; }
 .ag-tool small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ag-tool.off strong { color: var(--d3-ink-4); text-decoration: line-through; }
 .ag-rts { display: flex; flex-direction: column; gap: 10px; }
+/* #5827 1단계 — 요청할 수 있는 사람 · 노출 경고 · 손발 묶음 */
+.ag-req { display: flex; flex-direction: column; gap: 8px; }
+.ag-req > select { max-width: 240px; }
+.ag-exp { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.ag-exp:empty { display: none; }
+.ag-exp.ag-mute strong { font-weight: 500; color: var(--d3-ink-3); }
+.ag-exp small { font-size: 12.5px; }
+.ag-tool-groups { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.ag-tool-g { display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 640px) { .ag-tools { grid-template-columns: minmax(0, 1fr); } }
 .ag-rt { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--d3-line); border-radius: var(--d3-r3); }
 .ag-rt.off { background: var(--d3-sunken); }
 .ag-rt.off .ag-in, .ag-rt.off .ag-why { color: var(--d3-ink-3); }

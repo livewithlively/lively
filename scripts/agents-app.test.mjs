@@ -361,8 +361,28 @@ if (M) {
   eq(M.goalTree([G(7, [99])]).map((x) => [x.goal.id, x.depth]), [[7, 0]], "D8 위가 안 보이면 뿌리");
   eq(M.goalTree([G(1, [2], [2]), G(2, [1], [1])]).map((x) => x.goal.id).sort(), [1, 2], "D8 고리도 빠지지 않는다");
   ok(/\{ key: 'settings', label: '설정' \}/.test(UI) && /specPatch\(before, now\)/.test(UI) && !/function specPatch/.test(UI), "S9 설정 탭 · 저장은 모듈의 바뀐 칸 셈을 쓴다(화면에 사본이 없다)");
-  ok(/consent_required/.test(UI) && /\/grant`/.test(UI) && /confirmDialog\(/.test(UI), "S9 깨우기는 동의 표지를 받으면 무엇을 허락하는지 보이고 동의한 뒤 다시 보낸다");
+  //  #5827 1단계 — 에이전트는 자기 신원으로 돈다. 깨우기는 앱 동의를 묻지 않는다(동의 표지 · 동의 창이 화면에 없다). 키가 없으면 고칠 사람과 할 일만 말한다.
+  ok(!/consent_required/.test(UI) && !/\/grant`/.test(UI) && /account_unavailable/.test(UI) && /\/run`/.test(UI), "S9 깨우기는 동의 창 없이 보낸다 — 동의 표지를 다루지 않는다 · 키가 없으면 그 말");
   ok(/newAgentDrawer\(/.test(UI) && /'\/api\/ui\/record\/goals'/.test(UI) && /goalTree\(goals\)/.test(UI), "S9 새 에이전트 서랍 · 회사 목표를 읽어 차례대로 보인다");
+}
+
+// ───────────────────────── X. 노출 경고의 말 · 손발 표시(#5827 1단계 · 격리 리뷰 R4) ─────────────────────────
+//   X1 사람이 없으면 ok 한 줄 · X2 두 수를 늘 함께(바로 받는 사람 0명도 적는다) · 약(상한) · X3 비공개 프로젝트 줄 · 무엇이 수를 줄이는지 한 줄
+//   X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시 · 신원이 없으면(첫 실행 전) 표시 없음 · 다른 도구는 표시 없음
+//   X5 화면 배선 — 판정 카드가 에이전트 변경안의 한 장을 읽어 노출을 붙인다 · 노출 칸이 다시 그릴 때 숨김을 푼다 · 손발 칸이 표시 셈을 모듈에서 쓴다
+if (M) {
+  const base = { people: 0, direct_people: 0, checked: 5, capped: false, knowledge: { count: 0, top: [] }, sources: { count: 0, top: [] }, db_sources: [], lists: 0, db_note: false };
+  const e0 = M.exposureLines(base);
+  eq([e0.tone, e0.head], ["ok", "원래 볼 수 없는 자료가 이 에이전트를 통해 전달될 사람은 없어요."], "X1 사람이 없으면 ok 한 줄");
+  const e1 = M.exposureLines({ ...base, people: 3, direct_people: 0, knowledge: { count: 2, top: [{ name: "인사", n: 2 }] } });
+  ok(e1.tone === "warn" && /3명이 원래 볼 수 없는 자료/.test(e1.head) && /그 가운데 0명은 이 에이전트에게 요청해/.test(e1.head), "X2 두 수를 늘 함께 — 바로 받는 사람 0명도 적는다", e1.head);
+  ok(/약 300명/.test(M.exposureLines({ ...base, people: 300, direct_people: 7, capped: true }).head), "X2 상한이면 «약»");
+  const e3 = M.exposureLines({ ...base, people: 2, direct_people: 1, projects: 4 });
+  ok(e3.lines.includes("비공개 프로젝트 4개") && e3.lines.some((l) => /요청할 수 있는 사람.*좁히면 줄고/.test(l)), "X3 비공개 프로젝트 줄 · 무엇이 수를 줄이는지 한 줄", e3.lines);
+  eq([M.toolNeedsGrant("db_query", { db_sources: [] }), M.toolNeedsGrant("db_query", { db_sources: ["crm"] }), M.toolNeedsGrant("db_query", null), M.toolNeedsGrant("knowledge_search", { db_sources: [] })],
+    ["관리자가 «권한» 에서 데이터소스를 줘야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
+  ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(String\(c\.name\), spec\.identity\)/.test(UI),
+    "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

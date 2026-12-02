@@ -7,7 +7,7 @@
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
-import { composeRunInstructions, runCeiling, type Routine } from "./agent-spec.js";
+import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, type Routine } from "./agent-spec.js";
 import { toolMeta, type Q, type Row } from "./service.js";
 import { toolCandidates } from "../../mcp/mcp-surface.js";
 
@@ -40,20 +40,36 @@ export interface AgentRunPlan {
   label: string;
   /** 일하는 방식을 적었나 — 안 적었으면(옮기기 전) 부르는 쪽이 그 앱 작업의 지시를 뒤에 붙인다. */
   hasInstructions: boolean;
+  /** #5827 1단계 — 이어진 에이전트 구성원(이 실행의 신원). null = 칸이 아직 없는 롤 창(종전 갈래 — 책임자 · 앱 동의 · 앱 토큰). */
+  memberId: string | null;
 }
 
 /**
  * 한 번의 실행을 짓는다. 거절은 HttpError 로 던진다 — 스위치 꺼짐 404 · 없는 에이전트 404 · 멈춤 · 물러남 409 · 그 앱의 에이전트가 아님 403 · 없는 리듬 404.
  *  appId 를 주면 그 에이전트를 돌리는 앱이어야 한다(앱 토큰이 다른 앱의 에이전트로 돌지 못한다). 주지 않으면 에이전트의 앱을 쓴다.
  */
-export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app"; now?: Date; wokenBy?: string | null }): Promise<AgentRunPlan> {
+export async function planAgentRun(agentKey: string, o: { appId?: string | null; routine?: string | null; trigger: "schedule" | "now" | "app"; now?: Date; wokenBy?: string | null; requester?: string | null }): Promise<AgentRunPlan> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
   const key = String(agentKey ?? "").trim();
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Row | undefined;
   if (!a) throw new HttpError(404, `에이전트 '${key}' 가 없습니다`, { body: { code: "not_found" } });
   if (!RUNS_IN.has(String(a.stage))) throw new HttpError(409, `에이전트 '${key}' 는 지금 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 돌지 않습니다`, { body: { code: "bad_state" } });
   const host = runHostOf(a);
-  if (o.appId && o.appId !== host) throw new HttpError(403, `에이전트 '${key}' 는 앱 '${host}' 가 돌립니다 — 앱 '${o.appId}' 는 이 에이전트로 실행하지 못합니다`, { body: { code: "not_this_app" } });
+  //  #5827 1단계 — 에이전트 구성원을 보장한다(구성원 없는 옛 에이전트도 첫 실행에 생긴다). 이어지면 에이전트는 그 신원으로 돈다(작업 토큰 — agent-jobs/live).
+  //   앱이 부르면: 그 앱이 «부를 수 있는 앱» 이어야 하고, 앱이 실어 보낸 사람이 요청 관계(모두 · 그 사람 · 그 사람의 팀 · 책임자) 안이어야 한다.
+  //   칸이 아직 없는 롤 창(null)은 종전 판정 그대로다(그 에이전트를 돌리는 앱만 — 격리 리뷰 R1 F8).
+  const { agentRunMember } = await import("./agent-member.js");
+  const memberId = await agentRunMember(key);
+  if (memberId) {
+    if (o.trigger === "app") {
+      const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+      if (!appMayCall(reqs, o.appId ?? null)) throw new HttpError(403, `앱 '${o.appId}' 는 에이전트 '${key}' 를 부를 수 있는 곳이 아닙니다 — 책임자가 «요청할 수 있는 사람» 의 «부를 수 있는 앱» 에 넣어야 합니다`, { body: { code: "not_requester_app" } });
+      const person = o.requester ?? null;
+      if (!personMayRequest(reqs, person, person ? await teamsOfMember(person) : [], String(a.sponsor_member))) {
+        throw new HttpError(403, `${person ?? "(알 수 없음)"} 님은 에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아닙니다 — 책임자가 «요청할 수 있는 사람» 을 넓혀야 합니다`, { body: { code: "not_requester" } });
+      }
+    }
+  } else if (o.appId && o.appId !== host) throw new HttpError(403, `에이전트 '${key}' 는 앱 '${host}' 가 돌립니다 — 앱 '${o.appId}' 는 이 에이전트로 실행하지 못합니다`, { body: { code: "not_this_app" } });
   const routines = Array.isArray(a.routines) ? (a.routines as Routine[]) : [];
   let routine: Routine | null = null;
   if (o.routine) {
@@ -71,6 +87,16 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
   } catch (e) {
     if ((e as { code?: string })?.code !== "42P01") throw e;
   }
+  //  쓸 때만 관계를 보면 «모두» 일 때 · 배포 전 · 되돌린 판에서 쌓인 피드백이 관계를 좁힌 뒤에도 지시로 들어간다 — 실을 때 지금 관계 · 책임자로 다시 거른다.
+  //   거른 것은 전달하지 않고 남긴다(관계를 다시 넓히면 실린다 — 격리 리뷰 R3 N7).
+  if (fb.length) {
+    const reqsNow = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+    const ok = new Map<string, boolean>();
+    for (const f of fb) {
+      if (!ok.has(f.author_member)) ok.set(f.author_member, personMayRequest(reqsNow, f.author_member, await teamsOfMember(f.author_member), String(a.sponsor_member)));
+    }
+    fb = fb.filter((f) => ok.get(f.author_member));
+  }
   const now = o.now ?? new Date();
   const { text, feedbackIds } = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
@@ -78,12 +104,19 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
     feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member })),
   });
   return {
-    key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: text,
+    key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: text, memberId,
     tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, routine, feedbackIds,
-    //  책임자의 이름으로 돌지만 다른 사람이 깨웠으면 그 사람을 이름표에 남긴다(실행 행의 requester 는 책임자다 — record-run 머리말).
+    //  책임자가 아닌 사람이 깨웠으면 그 사람을 이름표에 남긴다(관계 밖 관리자가 깨우면 요청자는 에이전트 구성원이라 이름표가 유일한 흔적이다 — record-run 머리말).
     label: `${a.name} · ${routine ? routine.title : o.trigger === "now" ? "지금 깨움" : "요청"}${o.wokenBy && o.wokenBy !== a.sponsor_member ? ` · ${await displayNameOf(o.wokenBy)} 깨움` : ""}`.slice(0, 120),
     hasInstructions: typeof a.instructions_md === "string" && a.instructions_md.trim() !== "",
   };
+}
+
+/** 그 사람이 든 팀(보관하지 않은 팀) — 요청 관계의 팀 판정. */
+export async function teamsOfMember(member: string): Promise<string[]> {
+  const rows = (await itemsPool.query(
+    `SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [member])).rows as Array<{ id: string }>;
+  return rows.map((r) => r.id);
 }
 
 /** 실행의 도구 상한(plan.tools 가 null 이면 그 앱 작업의 선언 manifest) — agent-spec.runCeiling 을 그대로 쓴다. */
@@ -203,19 +236,67 @@ export async function runsOfAgent(q: Q, agent: Row, limit = 20): Promise<Row[]> 
  *  기록 도구는 늘 켜져 있어(runCeiling 의 기본) 고르지 않는다. 그 앱 밖의 도구는 골라도 실행에서 빠지므로(앱 토큰) 보이지 않는다.
  *  이름 · 설명은 도구 후보(mcp-surface)에서 — 지금 이 게이트웨이에 없는 도구는 빠진다.
  */
-export async function toolChoicesOf(q: Q, appId: string | null): Promise<Array<{ name: string; title: string; description: string }>> {
-  if (!appId) return [];
-  const m = (await q.one(`SELECT manifest FROM org_app WHERE id = $1`, [appId]))?.manifest as { permissions?: { tools?: unknown } } | undefined;
-  const declared = Array.isArray(m?.permissions?.tools) ? (m!.permissions!.tools as unknown[]).filter((t): t is string => typeof t === "string") : [];
-  const known = new Map(toolCandidates().map((c) => [c.name, c]));
-  //  선언은 이름이거나 끝이 * 인 글롭(knowledge_*)이다 — 글롭은 지금 있는 도구 이름으로 펼친다(동의도 같은 규칙으로 덮는다).
-  const names = new Set<string>();
-  for (const d of declared) {
-    if (d.endsWith("*")) { const pre = d.slice(0, -1); for (const n of known.keys()) if (n.startsWith(pre)) names.add(n); }
-    else if (known.has(d)) names.add(d);
+/**
+ * 앱 문맥이 있어야 도는 도구(#5827 1단계) — 앱 토큰의 appId 로 «어느 앱의 표 · 알림 · 자격 · 작업» 인지 정한다. 에이전트는 자기 신원(구성원 토큰 · appId 없음)으로
+ *  일하므로 이 도구들은 부르면 실패한다. 손발 후보에서도, 손발을 정하지 않은 에이전트의 호환 상한(그 앱 작업의 선언)에서도 뺀다(격리 리뷰 R1 F9).
+ *  앱의 표를 에이전트가 쓰는 길(신원–앱 매핑)은 4단계에서 연다.
+ */
+export function isAppContextTool(name: string): boolean {
+  return name.startsWith("store_") || APP_CONTEXT_TOOL_SET.has(name);
+}
+const APP_CONTEXT_TOOL_SET: ReadonlySet<string> = new Set(["app_notify", "app_credential_call", "slack_bridge_call", "slack_bridge_file",
+  "app_job_start", "app_job_get", "app_jobs", "app_job_cancel", "session_app_attach", "session_app_detach", "session_apps"]);
+
+/** 손발 후보의 묶음 — 화면이 묶어 보인다. */
+export function toolGroupOf(name: string): string {
+  const pre: Array<[RegExp, string]> = [[/^knowledge_|^category_/, "지식"], [/^source_/, "자료"], [/^(project|task|board)_/, "프로젝트 · 태스크"],
+    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"]];
+  return pre.find(([re]) => re.test(name))?.[1] ?? "그 밖";
+}
+
+/**
+ * 손발로 고를 수 있는 도구인가(#5827 1단계 · 격리 리뷰 R2 S5) — **허용 목록**이다. 에이전트는 자기 신원으로 일하고, 그 신원의 권한(관리자가 정한다)이
+ *  할 수 있는 일의 끝이다. 그런데 어떤 도구는 그 끝을 넘는 일을 한다 — 그래서 묶음으로 열고, 묶음 안에서도 막는다.
+ *  연다: 라이블리 안에서 읽고 일하는 묶음(지식 · 자료 · 프로젝트 · 태스크 · 활동 · 데이터 조회 · 코드 읽기 · 팀 · 파일 주소 · 공유 폴더 읽기).
+ *  막는다(묶음 밖이라 안 열린다): 자기 계정 · 연결 · 동의(me_*) · 워크스페이스 연결 · 승격 · 초대(workspace_*) · 정기 작업(cron_*) · 실행 띄우기(agent_job_run ·
+ *   app_ai_run · delegate_* · broker_run) · 세션(session_*) · 앱 만들기 · 앱 문맥(app_* · store_* — 4단계) · 바깥 전송 · 바깥 읽기(browser_* · link_preview ·
+ *   슬랙 · 깃허브 … — 2단계에서 앱마다 범위와 함께) · 관리(org_*).
+ *  묶음 안에서도 막는다: 지우기 · 비우기 · 되살리기(사람의 일) · 공개범위 · 구성원 바꾸기(누가 보는지를 바꾼다) · 저장소 만들기 · 이름 바꾸기 · 카테고리 고치기(조직의 틀).
+ */
+const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
+const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped"]);
+const AGENT_TOOL_DENY: readonly RegExp[] = [
+  /(_delete|_purge|_trash|_restore|_remove)(_v6)?$/,
+  /^project_(set_access|set_members|list_set_members|list_set_teams|list_set_settings|list_delete|folder_delete)(_v6)?$/,
+  /^repo_(create|delete|rename|deprecate|set_source|refresh)$/,
+  /^category_(create|update|edge_set|group_upsert|set_repos)$/,
+  /^nas_manage$/, /^shared_folder_acl_set$/,
+];
+export function agentToolAllowed(name: string): boolean {
+  if (isAppContextTool(name)) return false;
+  if (!(AGENT_TOOL_SINGLES.has(name) || AGENT_TOOL_FAMILIES.some((p) => name.startsWith(p)))) return false;
+  return !AGENT_TOOL_DENY.some((re) => re.test(name));
+}
+
+/**
+ * 에이전트가 고를 수 있는 손발(#5827 1단계 · 대표 결정 2026-12-02) — 돌리는 앱의 동의 목록이 아니라 게이트웨이 도구 가운데 허용 목록(agentToolAllowed) 안에서 고른다.
+ *  빼는 것: 기록 도구(늘 켜져 있다) · 메타 도구 · 관리자 · 실행 환경 범위 도구(에이전트 구성원은 관리자가 될 수 없다).
+ */
+export async function agentToolChoices(base: readonly string[] = []): Promise<Array<{ name: string; title: string; description: string; group: string }>> {
+  const baseSet = new Set(base);
+  const out: Array<{ name: string; title: string; description: string; group: string }> = [];
+  for (const c of toolCandidates()) {
+    //  기록 도구(늘 켜짐)는 기록 서비스의 등록(toolMeta)으로 뺀다 — base 를 주면 그것도 뺀다(실행 접수는 능력 층의 이름 목록을 준다).
+    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name)) continue;
+    if (c.scope === "admin" || c.scope === "runtime") continue;
+    out.push({ name: c.name, title: c.title, description: String(c.description ?? "").split("\n")[0].slice(0, 160), group: toolGroupOf(c.name) });
   }
-  return [...names].filter((n) => !toolMeta(n)).sort()
-    .map((n) => ({ name: n, title: known.get(n)!.title, description: String(known.get(n)!.description ?? "").split("\n")[0].slice(0, 160) }));
+  return out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
+}
+
+/** 손발로 받을 수 있는 이름(agent_define 이 본다). */
+export async function agentToolNames(base: readonly string[] = []): Promise<Set<string>> {
+  return new Set((await agentToolChoices(base)).map((c) => c.name));
 }
 
 /** 그 에이전트에게 남긴 피드백(최근 것부터) — 누가 · 언제 · 전달됐나. */
@@ -229,7 +310,7 @@ export async function feedbackOf(q: Q, agentId: number, limit = 30): Promise<Row
 
 /**
  * 그 사람이 이 앱을 쓰겠다고 동의했나 — ok(지금 선언을 덮는다) · stale(예전 범위 — 다시 동의가 필요하다) · none(동의 없음).
- *  에이전트 실행의 토큰은 «부른 사람 ∩ 그 앱의 동의» 라 동의가 없으면 실행이 돌지 않는다(리듬은 책임자 이름으로 돈다). 화면이 이것으로 «동의하기» 를 보인다.
+ *  #5827 1단계 뒤로는 롤 창(에이전트 구성원이 아직 없음)의 지금 깨우기만 본다 — 그때는 종전대로 책임자 ∩ 그 앱의 동의로 돈다(capabilities/record-run).
  */
 export async function consentOf(appId: string, member: string): Promise<"ok" | "stale" | "none"> {
   const [{ consentCoverage }, { grantGapEmpty }, { getActiveGrant }] = await Promise.all([

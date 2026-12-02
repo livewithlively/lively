@@ -9,10 +9,12 @@ import { fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDe
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { normalizeTools, normalizeRoutines, INSTRUCTIONS_MAX, FEEDBACK_MAX } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, normalizeRequesters, effectiveRequesters, personMayRequest, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester } from "./agent-spec.js";
+import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
+import { agentToolNames } from "./agent-run.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -59,8 +61,14 @@ async function profileByKey(q: Q, key: string, now: string): Promise<Row> {
   return q.ins('goal_profile', { key, kinds: [], ...b, builtin: true, created_at: now });
 }
 
-// 공개범위가 members 인데 대상을 주지 않으면 만든 사람을 대상으로 둔다(대상이 비면 관리자만 보게 되므로)
-const audienceOf = (c: RecordCtx, visibility: string | undefined, audience: Row[] | undefined): Row[] => (audience?.length ? audience : visibility === 'members' && c.member ? [{ kind: 'member', id: c.member }] : []);
+// 공개범위가 members 인데 대상을 주지 않으면 만든 사람을 대상으로 둔다(대상이 비면 관리자만 보게 되므로).
+//  #5827 1단계 — 에이전트 구성원이 쓴 기록은 책임자도 대상이다. 에이전트 구성원 하나만 대상이면 사람 아무도 못 본다(격리 리뷰 R1 F4).
+const audienceOf = (c: RecordCtx, visibility: string | undefined, audience: Row[] | undefined): Row[] => {
+  if (audience?.length) return audience;
+  if (visibility !== 'members' || !c.member) return [];
+  const sponsor = c.agent && c.agent.member_id === c.member && c.agent.sponsor_member && c.agent.sponsor_member !== c.member ? [{ kind: 'member', id: c.agent.sponsor_member }] : [];
+  return [{ kind: 'member', id: c.member }, ...sponsor];
+};
 function checkMeasure(m: Miss, x: Row, at: string): void {
   const role = x.role ?? 'primary';
   m.req(x.metric, `${at}.metric`, '등록된 지표의 key');
@@ -144,6 +152,9 @@ export function registerWrites(def: Def): void {
     if (!cur) { m.req(i.name, 'name'); m.req(i.sponsor_member, 'sponsor_member', '책임지는 사람(구성원 id)'); m.req(i.charter_md, 'charter_md', '맡은 역할'); }
     m.req(i.reason, 'reason');
     m.stop('에이전트를 정의하려면');
+    //  책임자는 활성 사람 구성원이다 — 에이전트 구성원을 책임자로 두면 그 에이전트가 읽은 것이 다른 에이전트와 그 요청자에게 간다(에이전트끼리 부르기의 옆문 · 격리 리뷰 R2 S9).
+    if (i.sponsor_member !== undefined && !(await q.one(`SELECT 1 AS ok FROM org_member WHERE id=$1 AND kind='human' AND state='active'`, [i.sponsor_member])))
+      fail('invalid', `책임자 '${i.sponsor_member}' 는 활성 사람 구성원이 아니다 — 책임자는 사람이 맡는다`);
     //  key 는 화면 주소(#/agents/<key>) · REST 주소 · 부른 쪽 표기(agent:<key>)에 그대로 쓰인다 — 새로 만들 때 꼴을 정한다. 'inbox' 는 판정함의 주소다.
     if (!cur && (!/^[a-z][a-z0-9-]{1,39}$/.test(String(i.key)) || i.key === 'inbox'))
       fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 판정함의 주소라 비워 둔다`);
@@ -152,16 +163,34 @@ export function registerWrites(def: Def): void {
     //  설정(일하는 방식 · 손발 · 리듬)은 여기서 받는다 — 바꾸면 다음 실행부터 먹는다(앱 판을 올리지 않는다). 손발을 넓히는 것은 권한이라 사람이 판정한다(authority).
     const bad: string[] = [];
     let tools: string[] | undefined;
-    if (i.tools !== undefined) { const r = normalizeTools(i.tools, isBuiltinToolName); tools = r.tools; bad.push(...r.errors); }
+    //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다.
+    if (i.tools !== undefined) {
+      const allowed = await agentToolNames();
+      const r = normalizeTools(i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
+    }
     let routines: unknown[] | undefined;
     if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron); routines = r.routines; bad.push(...r.errors); }
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
       bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);
+    //  «돌리는 앱» 은 없어졌다(대표 결정 2026-12-02 — 에이전트는 자기 신원으로 게이트웨이에서 돈다). 앱이 이 에이전트를 부르게 하려면 요청 관계에 앱을 넣는다.
+    if (i.app_id !== undefined) bad.push("app_id(돌리는 앱)는 없어졌다 — 앱이 이 에이전트를 부르게 하려면 requesters 에 {kind:'app', id} 를 넣는다");
+    //  요청 관계(누가 일을 맡길 수 있나) — 사람 · 팀 · 앱이 실제로 있는지 본다(없는 이름을 «정했다» 로 남기지 않게).
+    let requesters: Requester[] | undefined;
+    if (i.requesters !== undefined) {
+      const r = normalizeRequesters(i.requesters);
+      requesters = r.requesters; bad.push(...r.errors);
+      for (const x of requesters) {
+        if (x.kind === 'member' && !(await q.one(`SELECT 1 AS ok FROM org_member WHERE id=$1 AND kind='human' AND state='active'`, [x.id]))) bad.push(`요청 관계의 구성원 '${x.id}' 가 없다`);
+        if (x.kind === 'team' && !(await q.one(`SELECT 1 AS ok FROM team WHERE id::text=$1`, [x.id]))) bad.push(`요청 관계의 팀 '${x.id}' 가 없다`);
+        if (x.kind === 'app' && !(await q.one(`SELECT 1 AS ok FROM org_app WHERE id=$1`, [x.id]))) bad.push(`요청 관계의 앱 '${x.id}' 가 없다`);
+      }
+    }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
-    const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'app_id', 'instructions_md']),
-      ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}) };
-    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · app_id · instructions_md · tools · routines 가운데 하나 이상');
-    const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', ...patch } };
+    const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
+      ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · routines · requesters 가운데 하나 이상');
+    //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
+    const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply });
   });
 
@@ -177,6 +206,12 @@ export function registerWrites(def: Def): void {
     if (body.length > FEEDBACK_MAX) fail('invalid', `피드백은 ${FEEDBACK_MAX.toLocaleString()}자까지다(${body.length.toLocaleString()}자)`);
     const a = await agentByKey(q, i.agent);
     if (a.stage === 'retired') fail('bad_state', `에이전트 ${a.key} 는 물러났다`);
+    //  #5827 1단계 — 피드백은 다음 실행의 지시에 실린다(방향 · 우선순위). 그래서 이 에이전트에게 일을 맡길 수 있는 사람(요청 관계 · 책임자)만 남긴다.
+    //   관계 밖 사람이 남기면 요청을 좁혀도 무엇을 읽고 어디에 적을지 조종된다(격리 리뷰 R2 S2). 고치자는 제안은 누구나 agent_define 으로 낸다(책임자가 판정).
+    const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+    const teams = (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id));
+    if (!personMayRequest(reqs, c.member, teams, String(a.sponsor_member)))
+      fail('forbidden', `피드백은 에이전트 ${a.key} 에게 일을 맡길 수 있는 사람이 남긴다 — 고치자는 제안은 agent_define 으로 내면 책임자가 판정한다`);
     const f = await q.ins('agent_feedback', { agent_id: a.id, author_member: c.member, body_md: body, created_at: c.now });
     return { feedback_id: f.id, agent: a.key, note: '다음 실행의 지시에 실린다(실리면 «전달됨»)' };
   });

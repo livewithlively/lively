@@ -365,6 +365,7 @@ export function buildToolCandidates(): ToolCandidate[] {
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),
+      scope: cap.scope ?? null,
     });
   }
   for (const d of DB_TOOLS) out.push({

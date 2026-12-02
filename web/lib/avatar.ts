@@ -44,7 +44,8 @@ const _peopleAvatars: Record<string, any> = {};
 let _peopleLoadP: Promise<any> | null = null;
 function loadPeopleAvatars() {
   if (_peopleLoadP) return _peopleLoadP;
-  _peopleLoadP = api('/api/ui/dash/members')
+  //  이름 맵이라 에이전트 구성원도 함께 받는다(#5827 — 작성자 · 실행 주인이 에이전트일 때 id 대신 이름).
+  _peopleLoadP = api('/api/ui/dash/members?agents=1')
     .then((d) => { for (const m of (d && d.members) || []) if (m && m.id) _peopleAvatars[String(m.id)] = m; return _peopleAvatars; })
     .catch(() => _peopleAvatars);
   return _peopleLoadP;

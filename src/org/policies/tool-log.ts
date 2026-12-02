@@ -61,6 +61,8 @@ export interface ToolCallRecord {
   error?: string | null;
   durationMs: number;
   app?: string | null;   // #1780 D3-5 — 앱 세션/UI 의 tools/call 귀속(관측 전용, 권한 판정 불사용). 없으면 null.
+  /** #5827 1단계 — 에이전트 작업 토큰의 호출이면 그 작업 번호(관측 전용). 감사의 actor(에이전트 구성원)를 작업 → 실행 → 요청자로 잇는다. */
+  agentJob?: number | null;
 }
 
 const MAX_STR = 500; // 인자 내 개별 문자열 값의 보존 상한(초과분은 절단 + 잔여 길이 표기)
@@ -277,11 +279,16 @@ export function logToolCall(rec: ToolCallRecord): void {
   }
   const error = errorForLog(rec.tool, rec.error);
   const durationMs = Number.isFinite(rec.durationMs) ? Math.round(rec.durationMs) : null;
-  itemsPool
-    .query(
-      `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`,
-      [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null],
-    )
-    .catch((err) => logger.warn({ err, tool: rec.tool }, "mcp_call_log INSERT 실패(무시)"));
+  //  작업 번호 칸은 실을 때만 적는다 — 롤 창(칸이 아직 없다)에 다른 호출 기록이 «없는 칸» 으로 깨지지 않게. 에이전트 호출의 기록은 그동안 칸 없이 다시 적는다.
+  const base = [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null];
+  const plain = (): Promise<unknown> => itemsPool.query(
+    `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`, base);
+  const write = rec.agentJob != null
+    ? itemsPool.query(
+      `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app, agent_job)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)`, [...base, rec.agentJob])
+      .catch((err) => ((err as { code?: string })?.code === "42703" ? plain() : Promise.reject(err)))
+    : plain();
+  write.catch((err) => logger.warn({ err, tool: rec.tool }, "mcp_call_log INSERT 실패(무시)"));
 }

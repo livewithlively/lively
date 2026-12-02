@@ -72,6 +72,9 @@ const sql = async (text, params = []) => (await itemsPool.query(text, params)).r
 const count = async (text, params = []) => Number((await sql(text, params))[0].n);
 
 const OWNER = "g-owner", GROWTH = "g-growth", OTHER = "g-other";
+//  #5827 1단계 — 에이전트의 책임자는 활성 사람 구성원이어야 한다(agent_define). 사람들을 구성원으로 심는다.
+const { upsertMember } = await import(`${D}/org/store/members.js`);
+for (const id of [OWNER, GROWTH, OTHER]) await upsertMember({ id, display_name: id, state: "active" }, "pgt");
 const admin = { surface: "web", member: OWNER, admin: true };
 const growthWeb = { surface: "web", member: GROWTH }, otherWeb = { surface: "web", member: OTHER };
 const jobA = { surface: "mcp", member: GROWTH, agent: "g-alpha", agent_job_id: 11 }, jobB = { surface: "mcp", member: OTHER, agent: "g-beta", agent_job_id: 12 };

@@ -931,12 +931,39 @@ export function resolveMemberAccess(
   return { role, grants: extras, scopes: mirror };
 }
 
+/**
+ * #5827 1단계 — 이 구성원이 에이전트에 이어져 있나(agent.member_id). «에이전트 구성원» 판정은 kind 가 아니라 이 연결이다(관리자가 kind 를 바꿀 수 있어서 —
+ *  격리 리뷰 R1 F5). 기록 표 · 칸이 아직 없으면(롤 창 · 그 기능이 없는 배포) false.
+ */
+export async function isAgentLinkedMember(id: string): Promise<boolean> {
+  try {
+    return ((await itemsPool.query(`SELECT 1 FROM agent WHERE member_id = $1 LIMIT 1`, [id])).rowCount ?? 0) > 0;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (code === "42703" || code === "42P01") return false;
+    throw e;
+  }
+}
+
+/** (순수) 에이전트에 이어진 구성원에게 줄 수 없는 저장 — 종류 바꾸기 · 관리자 · 소유자 역할 · 위험 scope. 맞으면 null. */
+export function agentMemberRefusal(next: { kind: string; role: Role | null; scopes: readonly string[] }): string | null {
+  if (next.kind !== "agent") return "에이전트 구성원의 종류는 바꿀 수 없습니다 — 에이전트를 물러나게 하면 그 구성원이 꺼집니다";
+  if (next.role === "admin" || next.role === "owner") return "에이전트 구성원은 관리자 · 소유자 역할을 받을 수 없습니다 — 관리자는 긴급 열람으로 모든 자료를 열 수 있습니다";
+  if (next.scopes.some((x) => x === "admin" || x === "runtime")) return "에이전트 구성원은 admin · runtime 권한을 받을 수 없습니다";
+  return null;
+}
+
 export async function upsertMember(m: MemberInput, actor?: string, source?: string): Promise<OrgMember> {
   const before = await getMember(m.id);
   const kind = m.kind ?? before?.kind ?? "human";
   const identities = m.identities ?? before?.identities ?? [];
   const access = resolveMemberAccess(before, m);
   const scopes = access.scopes;
+  //  #5827 1단계 — 에이전트에 이어진 구성원은 종류를 바꾸거나 관리 권한을 받지 못한다(권한은 관리자가 팀 · 데이터소스로 정한다).
+  if (before && (await isAgentLinkedMember(m.id))) {
+    const why = agentMemberRefusal({ kind, role: access.role, scopes });
+    if (why) throw new Error(why);
+  }
   // avatar: undefined=보존, 그 외(null/''/문자열)=그대로 적용(빈값이면 null 로 정규화 → 이니셜 폴백).
   const avatar = m.avatar === undefined ? (before?.avatar ?? null) : (m.avatar || null);
   // 커스텀 글자(최대 3자)·배경색 — undefined=보존, 그 외=정규화. 색은 클라이언트 style 에 주입되므로 #rrggbb 형식만 허용(그 외 무시=null).
@@ -988,6 +1015,8 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
 }
 
 export async function removeMember(id: string, actor?: string, source?: string): Promise<void> {
+  //  #5827 1단계 — 에이전트 구성원은 지우지 않는다(에이전트가 그 신원으로 일한다). 끄려면 에이전트를 멈추거나 물러나게 한다.
+  if (await isAgentLinkedMember(id)) throw new Error("에이전트 구성원은 지울 수 없습니다 — 「에이전트」 화면에서 그 에이전트를 멈추거나 물러나게 하면 꺼집니다");
   const before = await getMember(id);
   if (!before) return;
   await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [id]);

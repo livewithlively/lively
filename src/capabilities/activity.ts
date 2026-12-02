@@ -235,11 +235,11 @@ const dashPeopleCap: Capability = {
 const dashMembersCap: Capability = {
   name: "dash_members",
   title: "작업 현황 — 구성원 후보",
-  description: "내 목록 편집 팝업에서 고를 수 있는 활성 '사람' 구성원 전체. 웹 대시보드 전용.",
+  description: "내 목록 편집 팝업에서 고를 수 있는 활성 '사람' 구성원 전체. 웹 대시보드 전용. agents=1 이면 이름 맵을 위해 에이전트 구성원도 싣는다(kind: agent — 고르는 목록에는 쓰지 않는다).",
   scope: "memory",
-  input: {},
-  expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/dash/members"], parse: () => ({}) }] },
-  handler: async () => ({ members: await listDashMembers() }),
+  input: { agents: z.string().optional().describe("1 이면 에이전트 구성원도 싣는다(이름 맵 전용)") },
+  expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/dash/members"], parse: (req) => ({ agents: typeof req.query?.agents === "string" ? req.query.agents : undefined }) }] },
+  handler: async (input: { agents?: string }) => ({ members: await listDashMembers({ agents: input?.agents === "1" }) }),
 };
 
 // 내 목록 읽기 — 뷰어(ctx.actor)의 watch member_id 목록(나 자신 제외 — 항상 표시되므로).

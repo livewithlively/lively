@@ -2253,7 +2253,7 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
   {
     const x = agentWorld();
     const r = await submitRun({ agent_key: "raon", prompt: "슬랙에서 온 물음에 답한다" }, appUser("alice", "agents"), { source: "app-server" }, x.d);
-    assert.deepEqual(x.asked, [{ key: "raon", appId: "agents", routine: null, trigger: "app", wokenBy: null }], "앱 토큰이면 부른 자리 app · 그 앱 id 로 묻는다");
+    assert.deepEqual(x.asked, [{ key: "raon", appId: "agents", routine: null, trigger: "app", wokenBy: null, requester: "alice" }], "앱 토큰이면 부른 자리 app · 그 앱 id · 앱이 실어 보낸 사람(요청 관계 판정 — #5827 1단계)으로 묻는다");
     assert.equal(r.kind, "agent"); assert.equal(r.executor, "job"); assert.deepEqual(r.account, { kind: "api_key" });
     const j = x.w.submitted[0]!;
     assert.equal(j.homeless, true, "에이전트는 사람 홈 없는 자리");

@@ -68,6 +68,55 @@ export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean)
  *  (넓히는 것은 사람이 «손발» 에서 고른다 · 격리 리뷰 2026-12-01). 늘 목록이다(null = 좁히지 않음 은 에이전트 실행에 없다).
  *  실제로 쓸 수 있는 것은 그 앱의 동의 안이다(앱 토큰 — apps/principal.requireAppTool).
  */
+// ── 요청 관계(#5827 1단계 · 대표 결정 2026-12-02) ─────────────────────────────────────────────
+//  사람–에이전트 관계는 세 단계다: 보기(모두) · 요청 · 책임자. 고치기 제안은 누구나 한다. 이 목록은 «요청» 이다.
+//  all = 워크스페이스 사람 모두 · member · team = 그 사람 · 그 팀원 · app = 그 앱이 자기 로직으로 부를 수 있다(«부를 수 있는 곳»).
+//  책임자는 목록과 무관하게 늘 요청할 수 있다. null(정하기 전 — 옛 에이전트)은 «모두 + 그 에이전트를 돌리던 앱» 이다.
+export type RequesterKind = "all" | "member" | "team" | "app";
+export interface Requester { kind: RequesterKind; id?: string }
+export const REQUESTERS_MAX = 50;
+const REQ_KINDS: ReadonlySet<string> = new Set(["all", "member", "team", "app"]);
+
+/** (순수) 요청 관계 입력을 받는 꼴로 — 겹치면 한 번 · all 이 있으면 사람 · 팀 칸은 뺀다(앱은 사람이 아니라 남긴다). 틀린 것은 전부 모아 돌려준다. */
+export function normalizeRequesters(v: unknown): { requesters: Requester[]; errors: string[] } {
+  if (!Array.isArray(v)) return { requesters: [], errors: ["requesters 는 [{kind, id}] 배열이다"] };
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  const out: Requester[] = [];
+  v.forEach((x, n) => {
+    if (!isObj(x)) { errors.push(`requesters[${n}] 는 {kind, id} 다`); return; }
+    const kind = String(x.kind ?? "");
+    if (!REQ_KINDS.has(kind)) { errors.push(`requesters[${n}].kind 는 all · member · team · app 가운데 하나다`); return; }
+    const id = kind === "all" ? "" : typeof x.id === "string" || typeof x.id === "number" ? String(x.id).trim() : "";
+    if (kind !== "all" && !id) { errors.push(`requesters[${n}].id 가 비었다`); return; }
+    const k = `${kind}:${id}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(kind === "all" ? { kind: "all" } : { kind: kind as RequesterKind, id });
+  });
+  if (out.length > REQUESTERS_MAX) errors.push(`요청 관계는 ${REQUESTERS_MAX}개까지다(${out.length}개)`);
+  const all = out.some((r) => r.kind === "all");
+  return { requesters: all ? out.filter((r) => r.kind === "all" || r.kind === "app") : out, errors };
+}
+
+/** 정하기 전(null) 에이전트의 요청 관계 — 모두 + 그 에이전트를 돌리던 앱(기본 「에이전트」 앱이 아니면). */
+export function effectiveRequesters(requesters: unknown, legacyAppId: string | null, builtinAppId: string): Requester[] {
+  if (Array.isArray(requesters)) return normalizeRequesters(requesters).requesters;
+  return [{ kind: "all" }, ...(legacyAppId && legacyAppId !== builtinAppId ? [{ kind: "app" as const, id: legacyAppId }] : [])];
+}
+
+/** (순수) 그 사람이 요청할 수 있나 — 책임자 · 모두 · 그 사람 · 그 사람의 팀. */
+export function personMayRequest(reqs: readonly Requester[], person: string | null, teams: readonly string[], sponsor: string): boolean {
+  if (!person) return false;
+  if (person === sponsor) return true;
+  return reqs.some((r) => r.kind === "all" || (r.kind === "member" && r.id === person) || (r.kind === "team" && r.id != null && teams.includes(r.id)));
+}
+
+/** (순수) 그 앱이 이 에이전트를 부를 수 있나(«부를 수 있는 곳»). */
+export function appMayCall(reqs: readonly Requester[], appId: string | null): boolean {
+  return !!appId && reqs.some((r) => r.kind === "app" && r.id === appId);
+}
+
 export function runCeiling(agentTools: readonly string[] | null, base: readonly string[], manifest: readonly string[] | null): string[] {
   return [...new Set([...base, ...(agentTools ?? manifest ?? [])])];
 }
@@ -133,7 +182,7 @@ export function composeRunInstructions(o: ComposeInput): { text: string; feedbac
 export const STAGE_SHORT: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 
 /** 사람 · 앱을 부를 이름 — 부르는 쪽이 DB 에서 읽어 준다(모르면 id 그대로). */
-export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string }
+export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string }
 
 /** 이름은 6개까지 적고 나머지는 «외 n개». */
 const NAMES_SHOWN = 6;
@@ -177,6 +226,26 @@ function routinesChange(before: unknown, after: unknown, known: boolean): string
   return parts.length ? `리듬 ${parts.join(" / ")}` : null;
 }
 
+/** 요청 관계를 사람의 말로 — «모두» · 김하나 · 팀 «영업». 앱(부를 수 있는 곳)은 따로 적는다. */
+function requesterWords(v: unknown, names: AgentChangeNames): { people: string; apps: string[] } {
+  const reqs = Array.isArray(v) ? normalizeRequesters(v).requesters : null;
+  if (!reqs) return { people: "모두(정하기 전)", apps: [] };
+  const people = reqs.filter((r) => r.kind !== "app").map((r) => r.kind === "all" ? "모두" : r.kind === "member" ? names.member(String(r.id)) : `팀 «${names.team ? names.team(String(r.id)) : String(r.id)}»`);
+  return { people: people.length ? someOf(people, " · ") : "책임자만", apps: reqs.filter((r) => r.kind === "app").map((r) => names.app(String(r.id))) };
+}
+
+/** 요청 관계 — 사람 쪽은 «전 → 뒤», 앱은 더함(+) · 뺌(−). 같으면 null. */
+function requestersChange(before: unknown, after: unknown, known: boolean, names: AgentChangeNames): string | null {
+  const a = requesterWords(after, names);
+  if (!known) return [`요청 ${a.people}`, a.apps.length ? `부를 수 있는 앱 ${someOf(a.apps, ", ")}` : null].filter(Boolean).join(" · ");
+  const b = requesterWords(before, names);
+  const parts: string[] = [];
+  if (a.people !== b.people) parts.push(`요청 ${b.people} → ${a.people}`);
+  const add = a.apps.filter((x) => !b.apps.includes(x)).map((x) => `+${x}`), drop = b.apps.filter((x) => !a.apps.includes(x)).map((x) => `−${x}`);
+  if (add.length || drop.length) parts.push(`부를 수 있는 앱 ${[...add, ...drop].join(" ")}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /**
  * (순수) 에이전트 변경안이 무엇을 바꾸는지 — 판정함 카드의 한 줄. 판정하는 사람이 읽는 말로 쓴다(칸 이름 · 날 값 · JSON 을 쓰지 않는다).
  *  before 는 바뀌기 전 행이다 — 판정 전 변경안이면 지금 행. 없으면(판정이 끝난 변경안) 바뀐 뒤 값만 적는다.
@@ -194,6 +263,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       c.app_id ? `돌리는 앱 ${appWord(c.app_id)}` : null,
       tools ? `손발 ${tools.length ? someOf(tools, ", ") : "기록 도구만"}` : null,
       routines.length ? `리듬 ${someOf(routines.map(routineName), ", ")}` : null,
+      Array.isArray(c.requesters) ? requestersChange(null, c.requesters, false, names) : null,
     ].filter(Boolean);
     return `새 에이전트를 만든다: «${String(c.name || c.key)}» — ${parts.join(" · ")}`;
   }
@@ -212,6 +282,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
       case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
       case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
+      case "requesters": { const x = requestersChange(b.requesters, patch.requesters, known, names); if (x) parts.push(x); break; }
       default: parts.push(k);
     }
   }
