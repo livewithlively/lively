@@ -36,7 +36,7 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   //  run_as_human — run_as 로 도는 워크플로 · 봇 글을 «사람이 낸 질문»으로 본다: 그 작업에 자동화 표시를 달지 않아 run_as 구성원의 요청으로
   //   공용 시트(구독)를 쓸 수 있다. 사람이 양식을 내고 답을 기다리는 워크플로를 bot_ids 로 골랐을 때만 켠다(plan.ts — bot_ids 없이 켜지 못한다).
   await pool.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS run_as_human BOOLEAN NOT NULL DEFAULT false;`);
-  //  #5827 2단계 — 에이전트만 받는 다리: 에이전트 경로에 맞지 않는 글은 앱 대상으로 넘기지 않고 거른다(앱이 슬랙을 받지 않게 된 뒤 — 라온 이전).
+  //  #5827 2단계 — 에이전트만 받는 다리: 에이전트 경로에 맞지 않는 글은 앱 대상으로 넘기지 않고 거른다(앱이 슬랙을 받지 않게 된 뒤 — 앱 → 에이전트 이전).
   await pool.query(`ALTER TABLE org_slack_bridge ADD COLUMN IF NOT EXISTS agent_only BOOLEAN NOT NULL DEFAULT false;`);
   //  공통 다리(2026-12-02) — 받는 방식(transport: slack_socket · webhook)과 웹훅의 검증 · 모양(config). 슬랙 다리는 토큰 칸 둘을 그대로 쓰고,
   //   웹훅 다리는 토큰 칸이 비고 config.verify.secret_ref 가 검증 비밀 칸을 가리킨다(값은 금고에만).

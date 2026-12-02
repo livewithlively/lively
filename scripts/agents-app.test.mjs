@@ -379,9 +379,9 @@ if (M) {
   const err = sl({ errors: ["C0ERR0001: not_in_channel"] });
   ok(err.tone === "warn" && err.lines.some((l) => /다 세지 못했어요 — C0ERR0001: not_in_channel/.test(l)), "X6 못 센 채널은 경고 · 까닭", err);
   ok(sl({ anywhere: true }).tone === "warn" && sl({ outside: 3, capped: true }).lines.some((l) => /3명 이상/.test(l)), "X6 어느 채널이든 · 상한(이상)은 경고");
-  ok(sl({ external_routes: [{ bridge: "raon", seq: 2 }], external_allowed: false }).lines.some((l) => /«바깥 사람» 이 없어 받지 않아요/.test(l))
+  ok(sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: false }).lines.some((l) => /«바깥 사람» 이 없어 받지 않아요/.test(l))
     && sl({ external_routes: [], external_allowed: true }).lines.some((l) => /켠 다리가 없어 아직 받지 않아요/.test(l))
-    && sl({ external_routes: [{ bridge: "raon", seq: 2 }], external_allowed: true }).tone === "warn", "X6 바깥 사람은 두 열쇠가 다 있어야 받는다");
+    && sl({ external_routes: [{ bridge: "team-bot", seq: 2 }], external_allowed: true }).tone === "warn", "X6 바깥 사람은 두 열쇠가 다 있어야 받는다");
   const e1 = M.exposureLines({ ...base, people: 3, direct_people: 0, knowledge: { count: 2, top: [{ name: "인사", n: 2 }] } });
   ok(e1.tone === "warn" && /3명이 원래 볼 수 없는 자료/.test(e1.head) && /그 가운데 0명은 이 에이전트에게 요청해/.test(e1.head), "X2 두 수를 늘 함께 — 바로 받는 사람 0명도 적는다", e1.head);
   ok(/약 300명/.test(M.exposureLines({ ...base, people: 300, direct_people: 7, capped: true }).head), "X2 상한이면 «약»");
