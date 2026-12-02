@@ -834,6 +834,10 @@ CREATE TABLE IF NOT EXISTS record_op (
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS instructions_md text`,
   `ALTER TABLE agent ADD COLUMN IF NOT EXISTS tools jsonb`,
   `ALTER TABLE agent ADD COLUMN IF NOT EXISTS routines jsonb NOT NULL DEFAULT '[]'::jsonb`,
+  `-- 지표 계산법 실행기(#5827 3단계) — 계산법을 정한 신원(실행기는 그 신원의 권한으로 조회한다) · 마지막 고장(성공하면 지운다).
+ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS defined_by text`,
+  `ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS measure_error text`,
+  `ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS measure_error_at timestamptz`,
   `-- 사람이 에이전트에게 남긴 말(방향 · 우선순위 · 잘한 점 · 고칠 점) — 다음 실행의 지시에 실리고, 실린 실행을 적는다(전달됨).
 --   검토(review)와 다르다: 검토는 열고 · 참여하고 · 확정하는 모임이고, 이것은 한 사람이 언제든 남기는 한마디다.
 CREATE TABLE IF NOT EXISTS agent_feedback (

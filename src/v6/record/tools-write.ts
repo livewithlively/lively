@@ -12,6 +12,7 @@ import { limitsToolsValid } from "./denied-tools.js";
 import { normalizeTools, normalizeRoutines, INSTRUCTIONS_MAX, FEEDBACK_MAX } from "./agent-spec.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
+import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
 
@@ -248,7 +249,10 @@ export function registerWrites(def: Def): void {
     m.stop('지표를 등록하려면');
     if (metric && (await openDef(q, metric.id))) fail('exists', `지표 '${i.key}' 에는 이미 쓰는 계산법이 있다. 바꾸려면 metric_propose {intent:'def_change'}`);
     if (!metric) metric = await q.ins('metric', { key: i.key, label: i.label, concept_md: i.concept_md, unit: i.unit, class: i.class, created_by: actorOf(c), created_at: c.now });
-    const d = await q.ins('metric_def', { metric_id: metric.id, ...pick(i.def, DEF_FIELDS), valid_from: c.now, change_note: i.def.change_note ?? '처음 정함', created_at: c.now });
+    //  정한 신원(defined_by)을 남긴다 — 시스템이 재는 계산법은 실행기가 이 신원의 권한으로 돌린다(첫 판은 판정이 없어서, 시스템 권한으로 돌리면
+    //   계산법 하나로 자기가 못 보는 데이터를 지표값으로 꺼낼 수 있다 — #5827 3단계).
+    const d = await insertMetricDef(q, { metric_id: metric.id, ...pick(i.def, DEF_FIELDS), valid_from: c.now, change_note: i.def.change_note ?? '처음 정함', created_at: c.now, defined_by: actorOf(c) });
+    if ((i.def.measured_by ?? 'system') === 'system') await ensureMeasureCron(q, actorOf(c));
     return { metric_id: metric.id, metric_def_id: d.id };
   });
 

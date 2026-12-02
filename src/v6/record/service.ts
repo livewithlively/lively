@@ -23,6 +23,7 @@ import { itemsPool, withTx } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { logger } from "../../log.js";
 import { RECORD_TABLES } from "../schema/record.js";
+import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 
 /** 동적 SQL 이 돌려주는 행 · 도구가 받는 입력 — 칸 이름은 스키마(v6/schema/record.ts)와 도구 정의(spec.ts)가 정한다. 이 모듈 밖으로는 이 꼴을 내보내지 않는다. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -404,8 +405,10 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     case "metric_def_change": {
       const cur = await openDef(q, p.metric_id);
       if (cur) await q.upd("metric_def", { id: cur.id }, { valid_to: now });
-      const nd = await q.ins("metric_def", { metric_id: p.metric_id, ...pick(p.def, ["kind", "source", "query_sql", "how_md", "grain", "measured_by"]),
-        valid_from: now, change_note: p.change_note, change_request_id: cr.id, created_at: now });
+      //  정한 신원은 변경안을 낸 쪽이다 — 시스템이 재는 계산법은 실행기가 이 신원의 권한으로 돌린다(#5827 3단계).
+      const nd = await insertMetricDef(q, { metric_id: p.metric_id, ...pick(p.def, ["kind", "source", "query_sql", "how_md", "grain", "measured_by"]),
+        valid_from: now, change_note: p.change_note, change_request_id: cr.id, created_at: now, defined_by: cr.proposed_by });
+      if ((p.def?.measured_by ?? "system") === "system") await ensureMeasureCron(q, String(cr.proposed_by ?? "system"));
       await setBefore({ metric_def_id: cur?.id ?? null });
       out.metric_def_id = nd.id; msg = `지표 ${quote((await q.one(`SELECT label FROM metric WHERE id=$1`, [p.metric_id]))?.label)} 의 계산법을 바꿈`; break;
     }

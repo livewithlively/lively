@@ -17,6 +17,7 @@ import { runCanaryJob } from "./actions/canary.js"; // #1657 상류 회귀 탐�
 import { runProjectGc } from "./actions/project-gc.js";
 import { runAppServerJob } from "./actions/app-server-job.js"; // 앱 v2 #121 앱 정기 작업의 server 갈래
 import { runAgentRoutine } from "./actions/agent-routine.js"; // #5827 에이전트의 리듬
+import { runMetricMeasure } from "./actions/metric-measure.js"; // #5827 3단계 지표 계산법 실행기
 import { GC_DEFAULTS } from "./actions/project-gc-plan.js";
 import { HEADLESS_KEYS } from "../node/headless-harness.js"; // #1884 헤드리스 하네스 선택지(표에서 파생)
 
@@ -157,6 +158,8 @@ export const CRON_ACTIONS: CronActionDef[] = [
     { name: "agent_key", label: "에이전트", kind: "text", hint: "리듬 설정이 채운다." },
     { name: "routine", label: "리듬", kind: "text", hint: "리듬 설정이 채운다." },
   ], run: runAgentRoutine },
+  // #5827 3단계 — 시스템이 재는 지표의 계산법을 정해진 때 돌린다. 행은 지표 계산법이 연다(id record:metric_measure — cron_set 은 이 액션을 받지 않는다).
+  { key: "metric_measure", label: "지표 계산법 실행 (지표 계산법이 깐다)", params: [], run: runMetricMeasure },
   // #1036 프리뷰 환경 — 유휴 TTL 회수 + auto 트리거 stage 재-merge(작업 브랜치 갱신 반영). 정지된 건 안 켬(온디맨드).
   { key: "preview_reconcile", label: "프리뷰 환경 reconcile (유휴 회수 + auto stage 재-merge)", params: [], run: runPreviewReconcile },
 ];
