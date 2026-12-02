@@ -103,6 +103,21 @@ async function connectUpstream(url: string, opts: { headers?: Record<string, str
   return client;
 }
 
+/**
+ * 새로고침 진단 탐침을 어디로 보내나(#5806, 순수 — 테스트용 export). 탐침은 자격을 `Bearer` 로 싣는다.
+ *  · SigV4 — 아무 탐침도 없다. 그 «자격» 은 AWS 비밀 키라 어디에도 싣지 않는다(서명에만 쓴다).
+ *  · 서버 주소로 보내는 탐침(url) — 정적 토큰(인증 방식 비어 있음 · bearer)일 때만. 그 토큰은 연결 때 이미 같은 주소로 간다.
+ *    oauth 는 SDK 가 토큰을 다룬다 — 진단이 따로 실어 보내지 않는다.
+ *  · 구글 Gmail 진단(gmail) — 서버 이름이 google-gmail 일 때만, 구글의 고정 주소(gmail.googleapis.com)로만 간다(그 토큰의 원래 받는 곳).
+ *  · 자격이 없으면 아무것도 없다.
+ */
+export function diagProbePlan(server: { name: string; auth_mode: McpServerRow["auth_mode"] }, secret: string | null): { url: boolean; gmail: boolean } {
+  if (!secret || server.auth_mode === "sigv4") return { url: false, gmail: false };
+  const gmail = server.name === "google-gmail";
+  const isStatic = server.auth_mode == null || server.auth_mode === "bearer";
+  return { url: isStatic && !gmail, gmail };
+}
+
 // 발행/새로고침 — 상류 tools/list 를 캡처해 스냅샷으로 저장(핀). 인증은 조직(gateway) 자격으로(목록은 계약이라 신원 무관, 있으면 사용).
 export async function refreshProxySnapshot(name: string, actor?: string): Promise<{ count: number; gmailWriteProbe?: string }> {
   const server = await getMcpServer(name);
@@ -131,6 +146,7 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
     const gw = await getMemberSecret(GATEWAY_OWNER, server.auth_kind, server.auth_scope_key ?? "");
     if (gw?.secret) { gwSecret = gw.secret; Object.assign(headers, buildProxyAuthHeaders(gw.meta, gw.secret).headers); }
   }
+  const probe = diagProbePlan(server, gwSecret);   // #5806 — 진단 탐침이 자격을 어디로 싣는지는 이 한 판정이 정한다
   let client: Client;
   try { client = await connectUpstream(server.url, { headers, authProvider, sigv4 }); }
   catch (err) { throw upstreamCallError(err, await secretsToScrub(gwSecret, authProvider)); }
@@ -141,7 +157,7 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
     // gmail create_draft "caller does not have permission" 규명(임시 진단): scope(compose)는 충분(구글 문서)한데 거부 →
     //  gmail MCP 가 하위 Gmail API 에러를 삼킨다. Gmail API 직접 drafts.create(dummy)로 구글 표준 error(reason) 확보.
     let gmailWriteProbe: string | undefined;
-    if (name === "google-gmail" && gwSecret) {
+    if (probe.gmail) {
       try {
         const raw = Buffer.from("To: probe@example.com\r\nSubject: lively-write-probe\r\n\r\nprobe", "utf8").toString("base64url");
         // gwSecret 은 auth() 갱신 전 캡처본(만료 가능 → 401 오염) → listTools 로 auth() 가 갱신한 vault 토큰을 다시 읽어 프로빙.
@@ -161,20 +177,21 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
     // 진단(#746 gmail 403): SDK 는 403 의 WWW-Authenticate(구글이 요구하는 scope 등)를 삼킨다. 상류가 403 이고
     //  토큰이 있으면 게이트웨이가 직접 tools/list 를 한 번 더 쳐서 그 응답 헤더/본문 앞부분을 캡처(원인 규명용).
     let diag = "";
-    if (code === 403 && gwSecret) {
+    if (code === 403 && gwSecret && (probe.gmail || probe.url)) {
       try {
-        const probe = makeSsrfFetch({ allowedInternalHosts: [], selfHosts: [], timeoutMs: CALL_TIMEOUT_MS });
-        if (name === "google-gmail") {
+        const probeFetch = makeSsrfFetch({ allowedInternalHosts: [], selfHosts: [], timeoutMs: CALL_TIMEOUT_MS });
+        if (probe.gmail) {
           // gmail MCP 껍데기는 하위 Gmail API 에러를 표준 error 로 안 노출(tools result + status 만) →
           //  Gmail API(gmail.googleapis.com) 를 게이트웨이 토큰으로 직접 호출해 구글 표준 error 원문을 확보한다.
           //  reason=SERVICE_DISABLED(프로젝트 API 미활성) vs PERMISSION_DENIED(org 정책) 판별용.
-          const pr = await probe("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+          const pr = await probeFetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
             method: "GET", headers: { authorization: `Bearer ${gwSecret}`, accept: "application/json" },
           });
           const body = await pr.text();
           diag = ` [Gmail API 직접(users.getProfile) status=${pr.status} body=${body.slice(0, 800)}]`;
         } else {
-          const pr = await probe(server.url, {
+          //  정적 토큰일 때만 여기 온다(diagProbePlan) — 그 토큰은 연결 때 이미 같은 주소로 간다.
+          const pr = await probeFetch(server.url, {
             method: "POST",
             headers: { authorization: `Bearer ${gwSecret}`, "content-type": "application/json", accept: "application/json, text/event-stream", cookie: "probe=1" },
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),

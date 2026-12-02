@@ -8,8 +8,28 @@ import { broadcastToolListChanged } from "../../mcp-sessions.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { listMcpServers, upsertMcpServer, removeMcpServer } from "../../org/store.js";
+import type { McpServer, McpServerRow } from "../../org/store/mcp-servers.js";
 import { MCP_SERVER_PRESETS } from "../../org/delivery/mcp-server-presets.js";
+import { MCP_CONTROL_LABEL, matchingMcpPreset, mcpControlChanges } from "../../org/delivery/mcp-server-control.js";
+import { permits } from "../../auth/permissions.js";
 import { actorOf, restRead, restWork, slug, str } from "./shared.js";
+
+/**
+ * #5806 — 외부 도구 서버의 접속 · 인증 · 통제 칸을 정하거나 바꾸는 저장은 «하네스 설정» 고치기(옛 주체는 runtime)가 필요하다.
+ *  그 칸에 따라 구성원 컴퓨터에서 명령이 돌거나, 조직 · 구성원 자격이 그 주소로 가거나, 더 많은 사람이 조직 공용 자격으로 부르게 된다
+ *  (org/delivery/mcp-server-control.ts 머리말). 프리셋 그대로 · 켜기/끄기 · 설명 · 순서는 지금 권한(수집 · 증류 고치기) 그대로다.
+ *  거절은 쓰기 전이다(upsertMcpServer 가 이 판정을 쓰기 직전에 같은 이전 행으로 부른다).
+ */
+export function assertMcpControlAllowed(user: LivelyUser, before: McpServer | null, after: McpServerRow): void {
+  const changes = mcpControlChanges(before, after);
+  if (!changes.length) return;
+  if (matchingMcpPreset(after)) return;
+  if (permits(user, "runtime", { perm: "harness", level: "write" })) return;
+  throw new HttpError(403,
+    `외부 도구 서버의 ${changes.map((k) => MCP_CONTROL_LABEL[k] ?? k).join(" · ")} 을(를) 정하거나 바꾸려면 «하네스 설정» 고치기 권한이 필요합니다 — `
+    + "이 설정에 따라 구성원 컴퓨터에서 명령이 돌거나, 조직 · 구성원 자격이 그 주소로 가거나, 더 많은 사람이 조직 자격으로 부르게 됩니다. "
+    + "프리셋 그대로 등록하는 것과 켜기 · 끄기 · 설명은 지금 권한으로 됩니다. 필요하면 관리자에게 «하네스 설정» 고치기를 요청하세요.");
+}
 
 export const mcpServersCapabilities: Capability[] = [
   // ── MCP 서버 레지스트리 ──
@@ -37,7 +57,9 @@ export const mcpServersCapabilities: Capability[] = [
     [{ method: "GET", paths: ["/api/ui/org/mcp-server-presets", "/api/ui/org/connector-catalog"], parse: () => ({}) }],
     async () => ({ catalog: MCP_SERVER_PRESETS })),
   restWork("org_mcp_upsert", "MCP 서버 추가·수정",
-    "조직 MCP 서버를 저장한다. transport http(url)|stdio(command). 인증은 auth_env(환경변수 이름만 — 시크릿 금지).",
+    "조직 MCP 서버를 저장한다. transport http(url)|stdio(command). 인증은 auth_env(환경변수 이름만 — 시크릿 금지). "
+    + "접속 · 인증 · 통제 칸(transport · mode · url · command · auth_env · scope · level · pii_scrub · log_args · auth_kind · auth_scope_key · auth_mode)을 "
+    + "정하거나 바꾸려면 하네스 설정 고치기(옛 runtime)가 필요하다 — 프리셋(org_mcp_server_presets) 그대로 · enabled · note · sort 는 이 기능의 권한 그대로.",
     [{ method: "POST", paths: ["/api/ui/org/mcp-server"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const name = slug(input.name, "name");
@@ -91,7 +113,7 @@ export const mcpServersCapabilities: Capability[] = [
           if (v !== "bearer" && v !== "oauth" && v !== "sigv4") throw new HttpError(400, "auth_mode 는 bearer|oauth|sigv4 만 허용됩니다");
           return v;
         })(),
-      }, actorOf(user), "web");
+      }, actorOf(user), "web", { authorize: (before, after) => assertMcpControlAllowed(user, before, after) });
       return { server };
     }, {
       name: z.string().describe("MCP 서버 이름(slug)"),
