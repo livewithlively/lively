@@ -427,18 +427,26 @@ const stampSrc = 'import { writeFileSync } from "node:fs";\n'
 }
 
 {
-  // ⑦ A6b 의 반대 방향 — 나눗셈을 정규식으로 읽으면 두 `/` 사이 코드가 지워진다. 이 훅은 유일한 CJS 마커가 바로 그 사이에
-  //    있어서, 숫자·후치 증감(`n++`)·멤버 이름(`.in`) 뒤 `/` 를 정규식으로 오판하면 .mjs 로 가 `require` 에서 죽는다.
-  const src = 'let n = 4; const o = { in: 6 };\n'
-    + 'const a = n++ / require("node:path").basename("/x/ab").length / 1;\n'
-    + 'const b = o.in / require("node:path").sep.length / 2;\n'
-    + 'const c = 12 / require("node:path").sep.length / 4;\n'
-    + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
-    + 'permissionDecision:"deny",permissionDecisionReason:"div:"+a+":"+b+":"+c}}));\n';
-  const r = run("PreToolUse", [{ id: "division-hook", src }]);
-  answer(r)?.permissionDecisionReason === "div:2:3:3"
-    ? ok("A6c 숫자·후치 증감·멤버 이름 뒤 나눗셈을 정규식으로 읽어 CJS 마커를 가리지 않는다")
-    : bad("A6c 나눗셈 오판", dbg(r));
+  // ⑦ A6b 의 반대 방향 — 나눗셈을 정규식으로 읽으면 두 `/` 사이 코드가 지워진다. 훅마다 유일한 CJS 마커가 바로 그 사이에
+  //    있어서, 숫자·후치 증감(`n++`·`n--`)·멤버 이름(`.in`)·식별자 뒤 `/` 를 정규식으로 오판하면 .mjs 로 가 `require` 에서 죽는다.
+  //    갈래마다 훅을 따로 둔다 — 한 훅에 여러 갈래를 넣으면 그중 하나만 맞아도 마커가 보여 통과한다.
+  //    두 `/` 사이 문자열에 `/` 를 넣지 않는다 — 넣으면 오판이 문자열 판정까지 번져 갈래끼리 섞인다.
+  const forms = [
+    ["숫자", "const v = 12 / require(\"node:path\").sep.length / 4;\n", "3"],
+    ["숫자(공백 없음)", "const v = 12/require(\"node:path\").sep.length/4;\n", "3"],
+    ["후치 증가", "let n = 4; const v = n++ / require(\"node:path\").sep.length / 1;\n", "4"],
+    ["후치 감소", "let n = 4; const v = n-- / require(\"node:path\").sep.length / 1;\n", "4"],
+    ["멤버 이름(.in)", "const o = { in: 6 }; const v = o.in / require(\"node:path\").sep.length / 2;\n", "3"],
+    ["식별자", "const x = 6; const v = x / require(\"node:path\").sep.length / 2;\n", "3"],
+  ];
+  for (const [label, line, want] of forms) {
+    const src = line + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+      + 'permissionDecision:"deny",permissionDecisionReason:"div:"+v}}));\n';
+    const r = run("PreToolUse", [{ id: "division-hook", src }]);
+    answer(r)?.permissionDecisionReason === `div:${want}`
+      ? ok(`A6c ${label} 뒤 나눗셈을 정규식으로 읽어 CJS 마커를 가리지 않는다`)
+      : bad(`A6c ${label} 뒤 나눗셈 오판`, dbg(r));
+  }
 }
 
 {
