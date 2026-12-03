@@ -180,9 +180,22 @@ export function cronFailureReason(summary: unknown): string | null {
   //  error/reason 은 액션 자체의 실패, assign_code 는 배치 실패의 기계 코드다.
   //  ⚠ 이 문장은 조직 밖 웹훅으로 나간다 — 출구에서 한 번 더 가린다(#4422 규칙 한 곳). 되먹임이 넘기는 위탁 실패는 저장 때
   //   이미 가려졌지만, 일반 액션의 error(자식 프로세스 오류 원문 등)와 가림 도입 전에 쌓인 옛 org_task.error 는 아니다.
+  const clean = (v: string) => redactTaskText(v.trim().replace(/\s+/g, " ")).slice(0, 300);
   for (const k of ["task_error", "error", "reason", "assign_code"]) {
     const v = s[k];
-    if (typeof v === "string" && v.trim()) return redactTaskText(v.trim().replace(/\s+/g, " ")).slice(0, 300);
+    if (typeof v === "string" && v.trim()) return clean(v);
+  }
+  const failed = Array.isArray(s.systems)
+    ? (s.systems as unknown[]).filter((e): e is Record<string, unknown> => !!e && typeof e === "object" && (e as Record<string, unknown>).ok === false)
+    : [];
+  for (const e of failed) {
+    const who = typeof e.system === "string" && e.system ? `${e.system}: ` : "";
+    const err = typeof e.error === "string" && e.error.trim() ? e.error : "";
+    const tail = typeof e.tail === "string" && e.tail.trim() ? e.tail : "";
+    if (err || tail) return clean(who + [err, tail].filter(Boolean).join(" | "));
+    const run = e.run_id != null ? ` (run ${String(e.run_id)})` : "";
+    if (e.exit_code != null) return clean(`${who}exit=${String(e.exit_code)}${run}`);
+    if (run) return clean(`${who}비정상 종료${run}`);
   }
   return null;
 }
