@@ -188,10 +188,15 @@ async function loadCollectors(q: Q): Promise<CollectorInfo[]> {
   const ids = rows.filter((r) => r.enabled).map((r) => Number(r.id));
   if (ids.length) {
     try {
+      //  수집기마다 LIMIT 1 로 connector_run_collector_idx 를 탄다. DISTINCT ON 으로 되돌리지 마라 — 전 실행 행의
+      //   log 꼬리가 정렬에 실려 임시 파일을 쓴다.
       const runs = await q.query(
-        `SELECT DISTINCT ON (collector_id) collector_id, status, right(log, 4000) AS tail
-           FROM connector_run WHERE collector_id = ANY($1::bigint[]) AND status <> 'running'
-          ORDER BY collector_id, started_at DESC`, [ids]);
+        `SELECT c.id AS collector_id, r.status, right(r.log, 4000) AS tail
+           FROM unnest($1::bigint[]) AS c(id)
+           CROSS JOIN LATERAL (
+             SELECT status, log FROM connector_run
+              WHERE collector_id = c.id AND status <> 'running'
+              ORDER BY started_at DESC LIMIT 1) r`, [ids]);
       for (const r of runs.rows as any[]) {
         if (r.status !== "error") continue;
         if (collectorAuthFailed(`${failReason(r.tail) ?? ""}\n${String(r.tail ?? "")}`)) broken.add(Number(r.collector_id));

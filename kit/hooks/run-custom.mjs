@@ -305,28 +305,73 @@ function matches(hook, toolName) {
 //  ⚠ 주석만 지우면 안 된다: 문자열 안의 `"http://…"` 가 줄 주석으로 보여 뒷부분(진짜 require)을 통째로
 //   먹어버린다. 그래서 한 패스에서 문자열을 먼저 소비한다.
 //
-//  정규식 리터럴은 안 본다(`/\/*$/` 같은 게 블록주석 시작처럼 보여 과소비할 수 있다). **왜 그래도 되나 —
-//   오분류의 최악이 '1회 실패 보고'로 유계이기 때문**:
-//   · .cjs 로 잘못 가면 → 파일을 ESM 으로 만드는 건 전부 *문법*(static import·top-level await·import.meta)이라
-//     반드시 **파싱 단계**에서 죽는다 → 위 재시도가 .mjs 로 되살린다(파싱 실패라 부작용도 없다).
-//     ESM 전용 문법이 없는 파일이면 애초에 .cjs 로도 잘 돈다.
-//   · .mjs 로 잘못 가면 → 종전(항상 .mjs)과 **똑같이** 동작한다. 더 나빠질 수 없다.
-//   즉 어느 방향으로 틀려도 '부작용 중복'이나 '조용한 무력화'로는 번지지 않는다.
+//  정규식 리터럴도 걷어낸다. 그 안의 따옴표(`/['"]?x/`)를 문자열 시작으로 읽으면 뒤 코드가 짝 안 맞는 «문자열» 로
+//   통째로 지워져 `module.exports` 가 안 보이고, CJS 훅이 .mjs 로 가 그 줄에서 `module is not defined` 로 죽는다 —
+//   파싱이 아니라 실행 중 오류라 아래 재시도(parsesUnder)가 구하지 못한다(테스트 A6b).
+//   `/` 가 정규식 시작인지는 앞의 의미 있는 글자로 가른다: 값 뒤(식별자·숫자·`)`·`]`·문자열·후치 `++`)면 나눗셈, 연산자·여는
+//   괄호·`return` 같은 키워드 뒤면 정규식이다. 정규식은 줄을 넘지 못하므로 같은 줄에서 닫히지 않으면 나눗셈으로 되돌린다
+//   — 짐작이 빗나가도 지우는 범위가 그 줄 안이다.
+//   분류가 틀렸을 때: .cjs 로 잘못 가면 ESM 전용 문법은 전부 **파싱 단계**에서 죽으므로 재시도가 .mjs 로 되살린다(부작용 없음).
+//   .mjs 로 잘못 가면 CJS 마커가 처음 실행되는 줄에서 죽고 재시도가 없다 — 그래서 마커를 가리는 것을 걷어내는 일이 이 함수의 몫이다.
+const REGEX_AFTER_CHAR = /[(,=:[!&|?{};+\-*%<>~^]/;
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+// 같은 줄에서 정규식 리터럴이 닫히는 위치(플래그 다음) — 못 닫으면 -1.
+//  guessed 면(`}` 뒤처럼 나눗셈일 수도 있는 자리) 닫힌 자리 바로 뒤가 주석 시작일 때도 -1 이다 — 나눗셈을 정규식으로 잘못
+//  읽으면 주석의 첫 `/` 에서 닫혀 주석 본문(`// uses require(x)`)이 코드로 샌다.
+function regexEnd(s, i, guessed) {
+  let inClass = false;
+  for (let j = i + 1; j < s.length && s[j] !== "\n"; j++) {
+    if (s[j] === "\\") { if (s[j + 1] === "\n") return -1; j++; continue; }
+    if (s[j] === "[") inClass = true;
+    else if (s[j] === "]") inClass = false;
+    else if (s[j] === "/" && !inClass) {
+      if (guessed && (s[j + 1] === "/" || s[j + 1] === "*")) return -1;
+      j++; while (j < s.length && /[a-z]/i.test(s[j])) j++; return j;
+    }
+  }
+  return -1;
+}
 function stripNonCode(src) {
   const s = String(src || "");
-  let out = "", i = 0;
+  const out = [];
+  // 지금까지 남긴 코드의 꼬리 — `/` 가 정규식 시작인지 가르는 데만 쓴다. 이어붙인 out 문자열을 `/` 마다 인덱싱하면
+  //  매번 평탄화돼 큰 소스에서 느려진다(800KB 2.3초 실측) — 그래서 꼬리를 상태로 들고 다닌다.
+  let last = "", beforeLast = "", word = "", wordAfterDot = false, gap = false;
+  const emit = (t) => {
+    out.push(t);
+    for (const ch of t) {
+      if (/\s/.test(ch)) { gap = true; continue; }
+      if (/[\w$]/.test(ch)) {
+        if (!gap && /[\w$]/.test(last)) word += ch;
+        else { word = ch; wordAfterDot = last === "."; }
+      } else word = "";
+      beforeLast = gap ? "" : last;
+      last = ch; gap = false;
+    }
+  };
+  const regexStartsHere = () => {
+    if (!last) return true;
+    if ((last === "+" || last === "-") && beforeLast === last) return false; // 후치 i++ / i-- 뒤는 값이다
+    if (word) return !wordAfterDot && REGEX_AFTER_WORD.has(word);          // obj.in / x 는 속성 접근이다
+    return REGEX_AFTER_CHAR.test(last);
+  };
+  let i = 0;
   while (i < s.length) {
     const c = s[i], d = s[i + 1];
     if (c === "/" && d === "/") { while (i < s.length && s[i] !== "\n") i++; continue; }
-    if (c === "/" && d === "*") { i += 2; while (i < s.length && !(s[i] === "*" && s[i + 1] === "/")) i++; i += 2; continue; }
+    if (c === "/" && d === "*") { i += 2; while (i < s.length && !(s[i] === "*" && s[i + 1] === "/")) i++; i += 2; gap = true; continue; }
     if (c === '"' || c === "'" || c === "`") {
       const q = c; i++;
       while (i < s.length && s[i] !== q) { if (s[i] === "\\") i++; i++; }
-      i++; out += q + q; continue; // 빈 리터럴로 대체 — 위치는 보존하되 내용은 분류에서 뺀다
+      i++; emit(q + q); continue; // 빈 리터럴로 대체 — 위치는 보존하되 내용은 분류에서 뺀다
     }
-    out += c; i++;
+    if (c === "/" && regexStartsHere()) {
+      const end = regexEnd(s, i, last === "}");
+      if (end > 0) { i = end; emit("/r/"); continue; } // 문자열처럼 내용만 뺀다 — 뒤의 `/` 판정이 «값 뒤» 로 읽게 남긴다
+    }
+    emit(c); i++;
   }
-  return out;
+  return out.join("");
 }
 
 // 훅 하나를 어디서 돌리나(#5034) — 스레드 기본은 **제품 시드 훅만**(hooks[].seed — 우리가 시험하는 코드다). 직접 만든 훅은
@@ -346,7 +391,8 @@ function stripNonCode(src) {
 //  · «직접 실행일 때만» 관용구(require.main === module 등): 스레드에선 훅을 import 로 불러오므로 그 조건이 거짓이 되어
 //    본문이 한 줄도 안 돈다(R14).
 //  줄 머리의 주석만 지우고 본다(codeLines) — 줄 안의 주석·문자열·정규식은 그대로 두므로 틀리면 «프로세스로» 쪽(느려질 뿐)이다.
-//   stripNonCode 는 정규식 리터럴 안의 «/*»(예: /\/*$/)를 주석 시작으로 읽어 그 뒤 코드를 통째로 놓친다(리뷰 실측).
+//   stripNonCode 는 정규식 리터럴을 앞 글자로 짐작해 걷어내므로 짐작이 빗나가면 그 줄의 코드를 놓칠 수 있다 — 놓치면
+//   «스레드로» 쪽으로 틀리는 여기에는 쓰지 않는다.
 const PROCESS_ONLY = [
   /\bchild_process\b/,
   /["'](?:node:)?cluster["']/,
