@@ -44,7 +44,7 @@ export interface AppTableSpec {
 /** DDL 이 잠금을 기다리는 상한(ms) — 기본 10초. 시험은 짧게 준다. */
 const ddlLockMs = (): number => { const n = Number(process.env.LIVELY_APP_DDL_LOCK_MS); return Number.isFinite(n) && n >= 100 ? Math.floor(n) : 10_000; };
 /** DDL 문장 하나의 상한(ms) — 5분(큰 표의 형 바꾸기는 표를 다시 쓴다). */
-const DDL_STATEMENT_MS = 5 * 60_000;
+export const DDL_STATEMENT_MS = 5 * 60_000;
 /** 호출부가 준 상한(ms)을 SET 문에 넣을 정수로 — 없거나 이상하면 기본값. */
 const msOr = (n: number | undefined, dflt: number): number => (typeof n === "number" && Number.isFinite(n) && n >= 1 ? Math.floor(n) : dflt);
 /** 잠금 대기 초과(55P03) · 문장 시간 초과(57014) — 데이터 탓이 아니라 상한에 걸린 것. */

@@ -13,7 +13,7 @@ import { registryModeActive } from "../org/tenancy/state.js";
 import { autoActivateWorkspaceRegistry } from "../org/tenancy/activate.js";
 import { syncPrimaryWorkspaceName } from "../org/tenancy/registry.js";   // #5524 — 기본 워크스페이스 이름 맞추기
 import { getOrgProfile } from "../org/store/profile.js";
-import { itemsPool } from "../db/client.js";
+import { itemsPool, statementTimeoutFromEnv } from "../db/client.js";
 import { reapDeviceAuth } from "../org/auth/device-auth.js";
 import { reapOAuth } from "../org/store/oauth.js";
 import { reapEndedSessionTokens } from "../auth/sessions.js";
@@ -52,10 +52,11 @@ import { startBoxWatch } from "../ops/box-watch.js";
 import { startCronWatch } from "../ops/cron-watch.js";
 import { startOutboxWatch } from "../ops/outbox-watch.js";
 import { sendBoxAlert } from "../ops/alerts.js";
+import { pingDb } from "../ops/health.js";
 import { recoverOrphanConnectorRuns } from "../connectors/run-tracker.js";
 import { migrateConnectorsToCollectors } from "../org/store/collectors.js"; // #1419 T1 — 레거시 커넥터 → 수집기 승격(멱등)
 import { logger } from "../log.js";
-import { markSchemaBoot, schemaBootPhase } from "./boot-state.js";   // #2578 — /readyz 의 schema 신호(설치 스크립트 wait_ready 가 본다)
+import { markSchemaBoot, markSchedulerBoot, schemaBootPhase } from "./boot-state.js";   // #2578 — /readyz 의 schema 신호(설치 스크립트 wait_ready 가 본다)
 
 // 스케줄러 게이트 단일 판정(#1313 R17) — 종전 인라인 `process.env.LIVELY_NO_SCHEDULER !== "1"` 6곳을 한 곳으로.
 //  배경(왜 게이트인가)은 'scheduler' 스텝 원문 주석 참조.
@@ -67,10 +68,26 @@ import { appServerHostKind } from "../apps/app-server-config.js";
 //  실행한다: initAllSchemas → ensureSelfRls → ensureTenantPolicies(새 코어 릴리스의 신규 테이블도 정책을
 //  갖고 태어난다 — 이게 없으면 새 테이블은 전 워크스페이스에 보인다). stdio 상속 = 스키마 로그가 부팅
 //  로그에 그대로 실린다(종전 in-process 와 같은 가시성).
+/** 스키마 자식이 마이그레이션 한 문장에 허용하는 서버 쪽 상한(ms) — 운영자가 게이트웨이 문장 상한을 켰을 때만 쓴다. */
+export const SCHEMA_STATEMENT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * 스키마 자식의 env — 소유자 DSN 과 문장 상한.
+ *  LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS 를 0 이상의 정수로 주면 그 값이다. 안 줬으면 부모의 문장 상한(db/client 와 같은 규칙,
+ *  기본 끔)이 켜져 있을 때만 10분이고 꺼져 있으면 0 — 게이트웨이가 문장 상한을 켜지 않았으면 마이그레이션에도 새 상한을 걸지 않는다.
+ */
+export function schemaChildEnv(parent: NodeJS.ProcessEnv, ownerDsn: string): NodeJS.ProcessEnv {
+  const raw = (parent.LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS ?? "").trim();
+  const n = Number(raw);
+  const schemaMs = raw !== "" && Number.isInteger(n) && n >= 0 ? n
+    : statementTimeoutFromEnv(parent) > 0 ? SCHEMA_STATEMENT_TIMEOUT_MS : 0;
+  return { ...parent, ITEMS_DATABASE_URL: ownerDsn, LIVELY_DB_STATEMENT_TIMEOUT_MS: String(schemaMs) };
+}
+
 function runSchemaInitChild(): Promise<void> {
   const ownerDsn = (process.env.LIVELY_OWNER_DATABASE_URL || "").trim();
   if (!ownerDsn) return Promise.reject(new Error("LIVELY_OWNER_DATABASE_URL 이 없습니다 — tenancy-env 배선이 깨졌습니다"));
-  const env: NodeJS.ProcessEnv = { ...process.env, ITEMS_DATABASE_URL: ownerDsn };
+  const env = schemaChildEnv(process.env, ownerDsn);
   delete env.LIVELY_TENANT_BINDING; delete env.LIVELY_TENANCY_MODE; delete env.LIVELY_OWNER_DATABASE_URL;
   const entry = fileURLToPath(new URL("./schema-init-child.js", import.meta.url));
   return new Promise((resolve, reject) => {
@@ -180,8 +197,12 @@ export const LISTEN_STEPS: BootStep[] = [
 //  그 신호가 약속하는 것(마이그레이션 완료 · 곧 재기동하지 않음)은 이미 성립한다. 판정은 runBootHousekeeping.
 export const SCHEMA_ESTABLISHED_AFTER_STEP = "workspace-registry";
 
-// ── DB 부팅 직렬 체인(ITEMS_DATABASE_URL 필요) — 종전 .then 체인과 동일 순서. 스텝 하나가 throw 하면
-//    뒤 스텝은 돌지 않는다(runBootHousekeeping 의 단일 catch — 종전 체인 말미 .catch 와 동일 시맨틱). ──
+/** 성공·실패가 /readyz 의 scheduler 상태가 되는 스텝. */
+export const SCHEDULER_STEP = "scheduler";
+
+// ── DB 부팅 직렬 체인(ITEMS_DATABASE_URL 필요) — 종전 .then 체인과 동일 순서. 스키마가 서기 전 스텝은 실패하면
+//    다시 시도하고(runEstablishingStep), 끝내 실패하면 뒤 스텝은 돌지 않는다. 선 뒤의 스텝은 실패해도 다음 스텝으로
+//    넘어간다 — 하나가 던졌다고 스케줄러·감시가 안 뜨면 /healthz 는 초록인 채 크론이 전부 멈춘다. ──
 export const DB_BOOT_STEPS: BootStep[] = [
   // 스키마 직렬 체인(item→org→domainmap→v6) — 순서 규약·원문 주석은 boot/schemas.ts(단일 출처).
   //  ★ registry 모드(#1750 셀프호스트 다중 워크스페이스)에서는 **자식 프로세스**로 돈다: 이 프로세스는
@@ -269,7 +290,7 @@ export const DB_BOOT_STEPS: BootStep[] = [
   // 스키마 직렬 체인 완료 후 인프로세스 스케줄러 기동(org_cron 테이블 보장됨) — 서버사이드 cron 트리거.
   //  ⚠ 스케줄러는 단일 프로세스 전제(리더선출 없음) — 보조/검증 인스턴스는 LIVELY_NO_SCHEDULER=1 로 꺼서
   //   라이브 게이트웨이와 org_cron tick 이 중복(동일 잡 동시 실행)되지 않게 한다. 같은 DB 를 공유하는 스모크용.
-  { name: "scheduler", gate: "scheduler", run: () => startScheduler() },
+  { name: SCHEDULER_STEP, gate: "scheduler", run: () => startScheduler() },
   // 위탁 태스크 스케줄러(P2 #869) — org_task 큐를 노드 리소스와 대조 배치·감시·재스케줄. 같은 단일 프로세스 게이트.
   { name: "task-scheduler", gate: "scheduler", run: () => startTaskScheduler() },
   // 로그 재니터(#813 T4) — logs/ 의 로그가 상한(관리탭 저장소 정책)을 넘으면 copytruncate 로 회전한다.
@@ -579,11 +600,12 @@ export function runBootHousekeeping(ctx: BootContext): void {
   }
   // #2578 — 체인을 안 도는 프로세스는 /readyz 에 schema=skipped 로 알린다(기다릴 것이 없다 — pending 에 영영 걸리지 않게).
   //  매니지드 중앙 게이트웨이(요청별 테넌시)가 정확히 이 경로다 → 거기서 readyz 는 종전과 같은 200/503 을 낸다.
-  if (!process.env.ITEMS_DATABASE_URL) { markSchemaBoot("skipped"); return; }
+  if (!process.env.ITEMS_DATABASE_URL) { markSchemaBoot("skipped"); markSchedulerBoot("off"); return; }
   // ★★ 요청별 테넌시에서는 DB 부팅 체인을 통째로 건너뛴다(requestScopedTenancy 머리말).
   if (requestScopedTenancy()) {
     logger.info("부팅 하우스키핑 건너뜀 — 이 프로세스는 요청별로 여러 워크스페이스를 서비스한다");
     markSchemaBoot("skipped");
+    markSchedulerBoot("off");
     return;
   }
   let schemaEstablished = false;
@@ -592,7 +614,18 @@ export function runBootHousekeeping(ctx: BootContext): void {
       if (step.gate === "scheduler" && !schedulerEnabled()) continue;
       // #2578 — 첫 부팅 자가 재기동(workspace-registry)이 결정되면 뒤 스텝은 돌리지 않는다(재기동 뒤 다시 돈다).
       if (schemaBootPhase() === "restarting") break;
-      await step.run(ctx);
+      if (!schemaEstablished) {
+        await runEstablishingStep(step, ctx);
+      } else {
+        try {
+          await step.run(ctx);
+        } catch (err) {
+          logger.error({ err, step: step.name }, "부팅 스텝 실패 — 건너뛰고 다음 스텝을 돈다");
+          if (step.name === SCHEDULER_STEP) markSchedulerBoot("failed");
+          continue;
+        }
+      }
+      if (step.name === SCHEDULER_STEP) markSchedulerBoot("started");
       if (step.name === SCHEMA_ESTABLISHED_AFTER_STEP) schemaEstablished = true;
       // #4638 — 스키마 전용 부팅(공용 DB 마이그레이터)은 self-rls(완료 마커) 뒤 스텝을 돌리지 않는다.
       if (schemaOnlyBoot() && step.name === SCHEMA_ONLY_LAST_STEP) {
@@ -602,11 +635,51 @@ export function runBootHousekeeping(ctx: BootContext): void {
     }
     // restarting 이면 no-op(pending 에서만 나간다) — 다음 부팅이 ready 를 낸다.
     markSchemaBoot("ready");
+    if (schemaBootPhase() === "ready") markSchedulerBoot("off");
   })().catch((err) => {
     // ⚠ 문구 유지 — lvly-cloud/deploy/lvly-shared-migrate.sh 가 이 문자열을 체인 실패 마커로 grep 한다.
     logger.error({ err }, "schema init failed");
     // #2578 — 스키마가 서기 전(SCHEMA_ESTABLISHED_AFTER_STEP 이전)에 던졌으면 failed: 부트스트랩을 돌리면 안 되고,
-    //  설치 스크립트는 기다리지 않고 즉시 멈춘다. 그 뒤 스텝의 실패는 종전처럼 로그로만 남기고 ready — 무회귀.
+    //  설치 스크립트는 기다리지 않고 즉시 멈춘다.
     markSchemaBoot(schemaEstablished ? "ready" : "failed");
   });
+}
+
+/**
+ * 스키마가 서기 전 스텝의 재시도 — DB 가 안 닿는 동안(장애 조치·재기동)은 간격을 늘려 가며 계속 기다리고,
+ *  DB 가 닿는데도 실패하면 정해진 횟수만 더 해 본 뒤 던진다(그때는 마이그레이션 자체의 결함이라 기다려도 안 온다).
+ *  이 스텝들은 부팅마다 처음부터 다시 도는 멱등 스텝이라 같은 프로세스에서 다시 불러도 된다.
+ *  스키마 전용 부팅(공용 DB 마이그레이터)은 DB 가 안 닿아도 reachableDelaysMs 만큼(합 67초)만 기다린다 — 그 호출자는
+ *  'schema init failed' 를 실패 마커로 기다리므로, 무한히 기다리면 마이그레이터가 실패를 못 본다.
+ */
+export const bootRetry = {
+  /** DB 가 닿는데 실패했을 때 n 번째 재시도 전 대기(ms). 다 쓰면 던진다. */
+  reachableDelaysMs: [2_000, 5_000, 10_000, 20_000, 30_000],
+  /** DB 가 안 닿을 때의 대기 — 1초부터 두 배씩, 이 값에서 멈춘다. 횟수 상한은 없다. */
+  unreachableMaxDelayMs: 30_000,
+  sleep: (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)),
+  dbReachable: async (): Promise<boolean> => (await pingDb(itemsPool, 5_000)).ok,
+};
+
+async function runEstablishingStep(step: BootStep, ctx: BootContext): Promise<void> {
+  let reachableFailures = 0;
+  let unreachableDelay = 1_000;
+  for (;;) {
+    try {
+      await step.run(ctx);
+      return;
+    } catch (err) {
+      if (schemaBootPhase() === "restarting") throw err;
+      if (!schemaOnlyBoot() && !(await bootRetry.dbReachable().catch(() => false))) {
+        logger.warn({ err, step: step.name, retryInMs: unreachableDelay }, "부팅 스텝 실패 — DB 에 닿지 않아 다시 시도한다");
+        await bootRetry.sleep(unreachableDelay);
+        unreachableDelay = Math.min(unreachableDelay * 2, bootRetry.unreachableMaxDelayMs);
+        continue;
+      }
+      const delay = bootRetry.reachableDelaysMs[reachableFailures++];
+      if (delay === undefined) throw err;
+      logger.warn({ err, step: step.name, attempt: reachableFailures, retryInMs: delay }, "부팅 스텝 실패 — 다시 시도한다");
+      await bootRetry.sleep(delay);
+    }
+  }
 }

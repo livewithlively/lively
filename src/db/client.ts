@@ -12,7 +12,50 @@ import pg from "pg";
 //   워크스페이스 API 가 재기동 전까지 멈췄다 — 상한이 있으면 기다리던 쪽이 실패로 풀려나며 쥔 것을 내려놓는다.
 //   60초 = 정상 부하의 대기(밀리초)와 멀리 떨어진 값. 이만큼 못 얻으면 이미 고장이다.
 export const POOL_CLIENT_WAIT_MS = 60_000;
-const rawPool = new pg.Pool({ connectionString: process.env.ITEMS_DATABASE_URL, max: 20, connectionTimeoutMillis: POOL_CLIENT_WAIT_MS });
+
+const msFromEnv = (value: string | undefined, dflt: number): number => {
+  const raw = (value ?? "").trim();
+  if (raw === "") return dflt;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
+};
+const envMs = (name: string, dflt: number): number => msFromEnv(process.env[name], dflt);
+
+/** 문장 상한(ms)을 env 에서 읽는 규칙 — 기본 0(끔). 스키마 자식 env 를 만드는 쪽(boot/housekeeping)도 부모 env 를 이 규칙으로 읽는다. */
+export function statementTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  return msFromEnv(env.LIVELY_DB_STATEMENT_TIMEOUT_MS, 0);
+}
+
+// 서버가 한 문장을 끊는 상한. 기본은 0(끔) — 운영자가 LIVELY_DB_STATEMENT_TIMEOUT_MS 로 켜지 않으면 문장 길이에 새 상한이 없다.
+//  켰을 때 더 오래 걸려야 하는 경로는 트랜잭션 안에서 `SET LOCAL statement_timeout` 으로 올린다(그 값은 아래 QUERY_TIMEOUT_MS 보다 작아야 한다).
+export const STATEMENT_TIMEOUT_MS = statementTimeoutFromEnv();
+// 클라이언트가 응답을 기다리는 상한 — 서버가 답을 못 하는 연결(반쯤 끊긴 TCP)에서만 걸려야 한다.
+//  이 풀에서 SET LOCAL 로 올리는 가장 긴 문장 상한보다 커야 한다. 작으면 서버가 정상으로 돌리는 문장을 클라이언트가
+//  먼저 버리고, 서버 쪽 문장은 잠금을 쥔 채 계속 돈다(앱 표 DDL 상한과의 대소는 client-resilience.test 가 잡는다).
+//  문장 상한이 꺼져 있으면(기본) 문장 길이에 상한이 없으므로, 응답 상한을 따로 주지 않았으면 응답 상한도 끈다 — 안 그러면 긴
+//  문장이 330초에 클라이언트 쪽에서만 끊긴다. 문장 상한을 켜면 응답 상한 기본은 330초이고 문장 상한 + 15초 아래로 내려가지 않는다.
+export const QUERY_TIMEOUT_MS = ((): number => {
+  const q = envMs("LIVELY_DB_QUERY_TIMEOUT_MS", STATEMENT_TIMEOUT_MS === 0 ? 0 : 330_000);
+  if (q === 0 || STATEMENT_TIMEOUT_MS === 0) return q;
+  return Math.max(q, STATEMENT_TIMEOUT_MS + 15_000);
+})();
+// 유휴 TCP 의 생존 확인을 시작하기까지의 시간. 이 뒤 확인 간격·횟수는 OS·libuv 기본값을 따른다.
+export const KEEPALIVE_INITIAL_DELAY_MS = 10_000;
+
+/** items DB 풀 설정 — 게이트웨이와 그 자식 프로세스(커넥터 싱크·스키마 자식)가 이 모듈을 통해 같은 값을 쓴다. */
+export function itemsPoolConfig(connectionString: string | undefined = process.env.ITEMS_DATABASE_URL): pg.PoolConfig {
+  return {
+    connectionString,
+    max: 20,
+    connectionTimeoutMillis: POOL_CLIENT_WAIT_MS,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: KEEPALIVE_INITIAL_DELAY_MS,
+    statement_timeout: STATEMENT_TIMEOUT_MS,
+    query_timeout: QUERY_TIMEOUT_MS,
+  };
+}
+
+const rawPool = new pg.Pool(itemsPoolConfig());
 
 // 유휴 연결 오류(DB 재시작·관리자 종료·DROP DATABASE … FORCE)는 풀이 'error' 이벤트로 알린다. 리스너가 없으면
 //  Node 가 그 이벤트를 throw 로 바꿔 **프로세스가 통째로 죽는다** — 게이트웨이면 uncaughtException → 재기동(열린
@@ -54,6 +97,93 @@ const NO_DB = DB_URL === "";
 //
 // 왜 트랜잭션인가는 tenant-binding.ts 머리말 참조 — `SET LOCAL` 은 커밋/롤백에서 Postgres 가
 //  되돌리므로 **커넥션 재사용 누출이 구조적으로 불가능**하다.
+
+const BROKEN_SOCKET_CODES = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "ECONNABORTED", "EHOSTUNREACH", "ENETUNREACH"]);
+
+/**
+ * 이 오류 뒤에 그 연결을 다시 쓰면 안 되는가. 서버가 답한 SQL 오류(57014 문장 시간 초과 포함)는 연결이 멀쩡하다.
+ *  `Query read timeout` 은 pg 가 응답 없이 기다리다 포기한 것이라, 그 연결은 앞 문장이 끝나지 않은 채로 남는다.
+ */
+export function connectionSuspect(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown } | null;
+  const code = typeof err?.code === "string" ? err.code : "";
+  if (code.startsWith("08") || code === "57P01" || code === "57P02" || code === "57P03") return true;
+  if (BROKEN_SOCKET_CODES.has(code)) return true;
+  const msg = typeof err?.message === "string" ? err.message : "";
+  return /Query read timeout|Connection terminated|not queryable/i.test(msg);
+}
+
+function returnsPromise(args: unknown[]): boolean {
+  if (typeof args[args.length - 1] === "function") return false;
+  const first = args[0] as { callback?: unknown; submit?: unknown } | null | undefined;
+  if (typeof first === "string") return true;
+  return !!first && typeof first === "object" && typeof first.callback !== "function" && typeof first.submit !== "function";
+}
+
+/**
+ * 체크아웃한 클라이언트가 연결 이상을 겪었으면 반납할 때 그 오류를 넘겨 풀에서 버리게 한다.
+ *  호출부가 `release()` 만 불러도 깨진 연결이 다음 차례로 가지 않는다.
+ *  체크아웃 동안에는 pg-pool 의 유휴 리스너가 빠져 있어, 쿼리 사이에 연결이 끊기면 pg Client 의 'error' 를 받을
+ *  곳이 없고 Node 가 그걸 throw 로 바꿔 프로세스가 죽는다. 그래서 반납 때까지 여기서 받는다.
+ */
+export function trackClient(client: pg.PoolClient): pg.PoolClient {
+  let suspect: Error | undefined;
+  const onError = (err: Error & { code?: string }) => {
+    suspect ??= err;
+    console.warn(`[db] 사용 중 연결 오류 — 반납 때 그 연결을 버린다: ${err.code ?? ""} ${err.message}`.replace(/ {2,}/g, " "));
+  };
+  client.on("error", onError);
+  const origQuery = client.query.bind(client) as (...a: unknown[]) => unknown;
+  const query = (...args: unknown[]) => {
+    // 의심 연결에 보낸 쿼리는 앞 문장이 안 끝나 줄만 선 채 응답 상한을 한 번 더 기다린다.
+    //  프라미스로 결과를 받는 꼴(문자열 또는 콜백·submit 없는 설정 객체)만 즉시 실패시킨다 — 콜백형은 거절을 못 받는다.
+    if (suspect && returnsPromise(args)) return Promise.reject(suspect);
+    const out = origQuery(...args);
+    if (out && typeof (out as { then?: unknown }).then === "function") {
+      (out as Promise<unknown>).then(undefined, (e: unknown) => { if (!suspect && connectionSuspect(e)) suspect = e as Error; });
+    }
+    return out;
+  };
+  // 이 판을 받은 쪽이 `client.query = spy` 로 바꿔 끼우면 그것을 돌려준다 — spy 는 앞서 꺼낸 query(이 추적판)를 감싸므로
+  //  추적은 유지된다. 바꿔 끼운 것을 무시하면 감싸는 쪽(쿼리 기록·장애 주입)이 조용히 빠진다.
+  let replaced: unknown;
+  return new Proxy(client, {
+    set(target, prop, value, recv) {
+      if (prop === "query") { replaced = value; return true; }
+      return Reflect.set(target, prop, value, recv);
+    },
+    defineProperty(target, prop, desc) {
+      if (prop === "query" && "value" in desc) { replaced = desc.value; return true; }
+      return Reflect.defineProperty(target, prop, desc);
+    },
+    deleteProperty(target, prop) {
+      if (prop === "query") { replaced = undefined; return true; }
+      return Reflect.deleteProperty(target, prop);
+    },
+    get(target, prop, recv) {
+      if (prop === "query") return replaced ?? query;
+      if (prop === "release") {
+        return (err?: Error | boolean) => {
+          target.removeListener("error", onError);
+          return (Reflect.get(target, prop, recv) as (e?: Error | boolean) => void).call(target, err || suspect);
+        };
+      }
+      const v = Reflect.get(target, prop, recv);
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  }) as pg.PoolClient;
+}
+
+/** 트랜잭션 오류 뒤 정리 — 연결이 멀쩡하면 ROLLBACK 하고, 깨졌거나 ROLLBACK 이 실패하면 반납 때 버릴 오류를 돌려준다. */
+async function rollbackOrBreak(client: pg.PoolClient, e: unknown): Promise<Error | undefined> {
+  if (connectionSuspect(e)) return e as Error;
+  try {
+    await client.query("ROLLBACK");
+    return undefined;
+  } catch (rb) {
+    return rb as Error;
+  }
+}
 
 export function wrapClient(client: pg.PoolClient): pg.PoolClient {
   const origQuery = client.query.bind(client);
@@ -144,7 +274,8 @@ export const itemsPool: pg.Pool = new Proxy(rawPool, {
       // 단문 조회 — 바인딩을 걸려면 트랜잭션이 필요하다(SET LOCAL 은 트랜잭션 스코프).
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return async (...args: any[]) => {
-        const client = await rawPool.connect();
+        const client = trackClient(await rawPool.connect());
+        let broken: Error | undefined;
         try {
           await client.query("BEGIN");
           const bind = tenantBindingSql();
@@ -154,15 +285,24 @@ export const itemsPool: pg.Pool = new Proxy(rawPool, {
           await client.query("COMMIT");
           return r;
         } catch (e) {
-          await client.query("ROLLBACK").catch(() => { /* 커넥션이 이미 죽었으면 무의미 */ });
+          broken = await rollbackOrBreak(client, e);
           throw e;
         } finally {
-          client.release();
+          client.release(broken);
         }
       };
     }
     if (prop === "connect" && tenantBindingActive()) {
-      return async () => wrapClient(await rawPool.connect());
+      return async () => wrapClient(trackClient(await rawPool.connect()));
+    }
+    if (prop === "connect" && !Object.hasOwn(target, prop)) {
+      // 꺼내는 시점의 진짜 메서드를 붙잡는다 — 나중에 `itemsPool.connect = spy` 로 감싼 쪽이 이 함수를 «원래 connect» 로
+      //  부르므로, 여기서 rawPool.connect 를 다시 찾으면 그 spy 로 들어가 무한 재귀가 된다. 콜백 꼴은 그대로 넘긴다 —
+      //  pg-pool 의 pool.query 가 내부에서 this.connect(cb) 로 부르고(spy 가 심겨 있으면 그 spy 를 거쳐 여기로 온다),
+      //  그 클라이언트는 pg-pool 이 관리한다.
+      const real = Reflect.get(target, prop, recv) as pg.Pool["connect"];
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      return (...args: any[]) => (typeof args[0] === "function" ? (real as any).apply(target, args) : (real as () => Promise<pg.PoolClient>).call(target).then(trackClient));
     }
     const v = Reflect.get(target, prop, recv);
     return typeof v === "function" ? v.bind(target) : v;
@@ -273,16 +413,17 @@ export const one = async (db: Db, sql: string, params: unknown[] = []): Promise<
 // connect→BEGIN→COMMIT/ROLLBACK→release 패턴과 동일(중도 실패 시 전체 롤백).
 export async function withTx<T>(fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await itemsPool.connect();
+  let broken: Error | undefined;
   try {
     await client.query("BEGIN");
     const out = await fn(client);
     await client.query("COMMIT");
     return out;
   } catch (e) {
-    await client.query("ROLLBACK").catch(() => {});
+    broken = await rollbackOrBreak(client, e);
     throw e;
   } finally {
-    client.release();
+    client.release(broken);
   }
 }
 
