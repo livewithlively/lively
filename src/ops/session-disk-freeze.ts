@@ -151,8 +151,10 @@ async function reapEnded(deps: FreezeDeps): Promise<void> {
  *  멈춰도 되는 첫 scope 하나를 동결하고 알릴 내용을 돌려준다. 던지지 않는다.
  */
 export async function sessionFreezeTick(level: Level, deps: FreezeDeps): Promise<BoxAlert | null> {
-  if (!(await deps.enabled())) { prevSample = null; return null; }
+  //  거두기는 정책 확인보다 앞이다 — 정책을 끄는 것은 «새로 얼리지 않는다» 이지 이미 얼린 scope 를 버려 두라는 뜻이 아니다
+  //   (경보가 «세션 화면에서 종료해도 다음 주기에 거둔다» 고 약속했다). 얼린 것이 없으면 아무것도 부르지 않는다.
   await reapEnded(deps).catch((err) => logger.warn({ err }, "동결 scope 정리 실패"));
+  if (!(await deps.enabled())) { prevSample = null; return null; }
   const cur = await deps.sample();
   const prev = prevSample;
   prevSample = cur;

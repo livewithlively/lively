@@ -179,4 +179,55 @@ const S = (o: Record<string, number>) => new Map(Object.entries(o).map(([k, v]) 
   assert.deepEqual(f.killed, [], "풀린 scope 는 사람이 다시 맡은 것이다");
 }
 
+// T10 — 정책을 끈 뒤에도 이미 얼린 scope 는 그 세션이 끝나면 거둔다(경보의 약속) · 끈 동안 새로 얼리거나 표본을 뜨지 않는다
+{
+  resetSessionFreeze();
+  let on = true;
+  const f = fake([S({ "a.scope": 0, "b.scope": 0 }), S({ "a.scope": 50, "b.scope": 0 }), S({ "a.scope": 50, "b.scope": 80 })], {}, { enabled: () => on });
+  await sessionFreezeTick("ok", f.deps);
+  await sessionFreezeTick("critical", f.deps);
+  assert.deepEqual(f.frozen, ["a.scope"]);
+  on = false;
+  await sessionFreezeTick("critical", f.deps);
+  assert.deepEqual(f.killed, [], "E1 세션이 살아 있으면 끈 뒤에도 동결만 유지한다");
+  f.live = null;
+  await sessionFreezeTick("critical", f.deps);
+  assert.deepEqual(f.killed, [], "E3 tmux 를 못 읽었으면 끈 뒤에도 거두지 않는다");
+  f.live = new Set();
+  await sessionFreezeTick("critical", f.deps);
+  assert.deepEqual(f.killed, ["a.scope"], "E2 정책을 끈 뒤 세션이 끝나도 얼린 scope 를 거둔다");
+  assert.deepEqual(f.frozen, ["a.scope"], "E6 끈 동안 위험 단계여도 새로 얼리지 않는다");
+  assert.equal(f.samples, 2, "E6 끈 동안 표본(래퍼 io)을 뜨지 않는다");
+}
+
+// T11 — 끈 정책에서 사람이 풀었으면 장부에서 지우고 거두지 않는다 · 얼린 것이 없으면 tmux · 래퍼를 전혀 부르지 않는다
+{
+  resetSessionFreeze();
+  let on = true;
+  const thawed = new Set<string>();
+  const calls: string[] = [];
+  const f = fake([S({ "a.scope": 0 }), S({ "a.scope": 50 })], {}, { enabled: () => on });
+  const d = f.deps;
+  f.deps = {
+    ...d,
+    liveSessionIds: async () => { calls.push("tmux"); return d.liveSessionIds(); },
+    inspect: async (u) => { calls.push(`inspect ${u}`); const i = await d.inspect(u); return i && thawed.has(u) ? { ...i, frozen: false } : i; },
+    kill: async (u) => { calls.push(`kill ${u}`); return d.kill(u); },
+  };
+  await sessionFreezeTick("ok", f.deps);
+  await sessionFreezeTick("critical", f.deps);
+  assert.deepEqual(f.frozen, ["a.scope"]);
+  calls.length = 0;
+  on = false;
+  thawed.add("a.scope");
+  f.live = new Set();
+  await sessionFreezeTick("ok", f.deps);
+  assert.deepEqual(f.killed, [], "E5 풀린 scope 는 끈 정책에서도 사람이 다시 맡은 것이다");
+  assert.ok(calls.includes("inspect a.scope"), "배선 — 끈 정책에서도 장부의 scope 를 실제로 들여다봤다");
+  calls.length = 0;
+  await sessionFreezeTick("critical", f.deps);
+  assert.deepEqual(calls, [], "E4 장부가 비면 끈 정책에서 tmux · 래퍼를 부르지 않는다");
+  assert.equal(f.samples, 2, "E4 끈 동안 표본을 뜨지 않는다");
+}
+
 console.log("session-disk-freeze ok");
