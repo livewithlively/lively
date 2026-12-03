@@ -523,9 +523,17 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 
 /* ── 답 한 덩이 복사 — 코드블록 복사와 같은 문법, 자리만 다르다(#2055). ── */
 .livc-said { position: relative; }
+/* #5577 붙는 줄 — 단추가 답의 맨 위에 박혀 있으면 긴 답의 아래를 읽을 때 화면 밖이다(chat-view.ts attachSaidCopy 머리말).
+   줄은 답의 첫 자식이고 목록 칸 위 모서리에 붙는다(sticky · top 은 목록의 안쪽 여백 아래부터 잰다).
+   · 줄 높이 = 단추 높이 — 답의 끝에서 줄이 멈추는 자리는 **줄의 바깥 여백 상자**로 정해진다(크롬 실측). 줄 자신에 음수 아래 여백을
+     주면 그 상자가 0 이 되어 단추가 답 아래로 한 줄 삐져나갔다. 그래서 줄은 제 높이를 다 갖고, 글 흐름은 **다음 형제**를 그만큼 끌어올려
+     맞춘다(본문의 위 = 답의 위 — 종전 absolute 단추와 같은 그림).
+   · 사건은 단추만 받는다 — 줄은 답 폭 전체에 걸쳐 있어 그대로 두면 첫 줄 글을 고르는 손을 가로챈다. */
+.livc-said-bar { position: sticky; top: 6px; z-index: 1; height: 22px; pointer-events: none; }
+.livc-said-bar + * { margin-top: -22px; }
 .livc-said-copy { position: absolute; top: 0; right: 0; font: inherit; font-size: 11px; line-height: 1; padding: 4px 7px;
   border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink-sub); cursor: pointer;
-  opacity: 0; transition: opacity .12s; }
+  opacity: 0; transition: opacity .12s; pointer-events: auto; user-select: none; -webkit-user-select: none; }
 .livc-said:hover .livc-said-copy, .livc-said-copy:focus-visible { opacity: 1; }
 .livc-said-copy:hover { color: var(--ink); border-color: var(--line-net); }
 
