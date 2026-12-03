@@ -86,26 +86,33 @@ async function PAGE_MAIN() {
       const bar = said.querySelector(".livc-said-bar");
       const stickTop = bar ? parseFloat(getComputedStyle(bar).top) || 0 : (style === "tui" ? 19 : 6);   // 옛 코드엔 줄이 없다 — 새 코드의 값으로 기대한다
       r.stickTop = stickTop + padTop;
+      //  자리 잡기 — 대화창은 새 것이 붙거나 크기가 바뀌면 바닥을 따라간다(chat-stick-bottom). 사람의 휠 없이 자리만 옮기면 그 따라가기가
+      //   살아 있어, 부하가 걸린 병렬 실행에서 늦게 온 크기 변화가 목록을 바닥으로 되돌렸다(실측: -j 6 에서 B1 단추가 답 위에서 2251px).
+      //   그래서 사람처럼 휠을 먼저 굴려 따라가기를 풀고, 놓인 자리를 다시 재 한 번 더 맞춘다(놓인 자리는 결과에 싣고 행마다 전제로 본다).
       const place = async (saidTopFromListTop) => {
-        const now = rect(said).top - L.top;
-        list.scrollTop += now - saidTopFromListTop;
-        list.dispatchEvent(new Event("scroll"));
-        await sleep(60);
+        list.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+        for (let i = 0; i < 2; i++) {
+          const now = rect(said).top - L.top;
+          list.scrollTop += now - saidTopFromListTop;
+          list.dispatchEvent(new Event("scroll"));
+          await sleep(60);
+        }
+        return rect(said).top - L.top;
       };
       //  B1 — 답의 위가 화면 안
-      await place(80);
-      r.b1 = { btn: rect(btn).top - rect(said).top };
+      const at1 = await place(80);
+      r.b1 = { btn: rect(btn).top - rect(said).top, placed: at1 };
       //  B2 — 답의 위가 칸 위로 300px 지나감
-      await place(-300);
+      const at2 = await place(-300);
       const B = rect(btn);
       const sticky = wrap.querySelector(".tui-sticky");
       const sv = sticky && !sticky.hidden ? rect(sticky) : null;
       r.b2 = { fromListTop: B.top - L.top, inList: B.top >= L.top && B.bottom <= L.bottom, saidTop: rect(said).top - L.top,
-        stickyBottom: sv ? sv.bottom - L.top : null };
+        stickyBottom: sv ? sv.bottom - L.top : null, placed: at2 };
       //  B3 — 답의 끝만 칸 맨 위에 10px 남음
       const S0 = rect(said);
       await place(-(S0.height - 10));
-      r.b3 = { overhang: rect(btn).bottom - rect(said).bottom, saidBottom: rect(said).bottom - L.top };
+      r.b3 = { overhang: rect(btn).bottom - rect(said).bottom, saidBottom: rect(said).bottom - L.top };   // saidBottom ≈ 10 이 이 행의 전제
       //  B4 — 본문의 위 = 답의 위
       const body = said.querySelector(":scope > :not(.livc-said-bar):not(.livc-said-copy)");
       r.b4 = body ? Math.abs(rect(body).top - rect(said).top) : null;
@@ -140,6 +147,8 @@ for (const style of STYLES) {
     const r = R[k] || {};
     check(r.found === true && r.btnCount === 1 && r.longer === true, `B0 ${k} — 전제: 답 덩이에 단추 하나 · 답이 칸보다 길다`, { found: r.found, n: r.btnCount, longer: r.longer });
     if (!r.found) continue;
+    check(Math.abs(r.b1.placed - 80) <= 2 && Math.abs(r.b2.placed + 300) <= 2 && Math.abs(r.b3.saidBottom - 10) <= 2,
+      `P ${k} — 전제: 답을 놓은 자리가 그대로다(대화창의 바닥 따라가기가 되돌리지 않았다)`, { b1: r.b1.placed, b2: r.b2.placed, b3: r.b3.saidBottom });
     check(Math.abs(r.b1.btn) <= 1, `B1 ${k} — 답의 위가 화면 안이면 단추는 답의 위 모서리 그대로`, r.b1);
     check(r.b2.inList && Math.abs(r.b2.fromListTop - r.stickTop) <= 2, `B2 ${k} — 답 중간을 읽는 중에도 단추가 칸 안 위 모서리(붙는 자리 ${r.stickTop}px)에 있다`, { ...r.b2, stickTop: r.stickTop });
     if (style === "tui") {
