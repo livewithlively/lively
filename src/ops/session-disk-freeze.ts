@@ -16,12 +16,11 @@ import { effectiveStoragePolicy } from "../org/policies/storage-policy.js";
 import { loadStoragePolicy } from "../org/policies/runtime-loaders.js";
 import { readProcTable, sessionPidOwners } from "../sessions/session-rss.js";
 import { listSessionPanePids } from "../terminal/terminal-sessions.js";
+import { BOX_CGFREEZE } from "../terminal/terminal-isolation.js";   // root 래퍼 경로의 정의는 그쪽 한 곳(wrapAsMember 도 그 설치를 본다)
 import { logger } from "../log.js";
 
 const execFileAsync = promisify(execFile);
 
-/** root 래퍼 — sudoers Cmnd · install-isolation.sh 설치 경로와 문자열이 같아야 한다. */
-export const BOX_CGFREEZE = "/opt/lively/libexec/box-cgfreeze";
 /** box-cgspawn 의 --slice=lively-sessions.slice 가 놓이는 cgroup 경로(래퍼의 SLICE_DIR 과 같다). */
 export const SESSIONS_SLICE_DIR = "/sys/fs/cgroup/lively.slice/lively-sessions.slice";
 /** 한 감시 주기 동안 이보다 적게 쓴 세션은 멈추지 않는다 — 디스크를 채운 원인이 세션이 아닐 때(DB · 로그) 조용히 일하던 세션을 지킨다. */

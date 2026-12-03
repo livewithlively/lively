@@ -18,7 +18,7 @@
 #   프로세스의 /proc/<pid>/io write_bytes 합. ⚠ cgroupfs 파일은 크기가 0 으로 보여 `[ -s ]` 로 비었는지 가를 수 없다 — 내용으로 본다.
 #
 #  ⚠ 설치/소유 불변식: /opt/lively/libexec/box-cgfreeze, root:root 0755 — 쓰기 가능하면 이 root 진입점을 바꿔 임의 root 실행이 된다.
-#   경로는 sudoers Cmnd · 코드(ops/session-disk-freeze.ts BOX_CGFREEZE)와 문자열이 같아야 한다. install-isolation.sh 가 설치한다.
+#   경로는 sudoers Cmnd · 코드(terminal/terminal-isolation.ts BOX_CGFREEZE)와 문자열이 같아야 한다. install-isolation.sh 가 설치한다.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 

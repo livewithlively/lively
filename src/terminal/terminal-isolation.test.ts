@@ -1,7 +1,7 @@
 // 순수 단위 체크(node:assert) — 구성원 격리(#524) drop-priv 래핑·모드 게이트.
 // 실행: npm run build && node dist/terminal/terminal-isolation.test.js
 import assert from "node:assert/strict";
-import { osUsername, wrapAsMember, cgspawnArgv, sessionSpawnArgv, cgroupInfraReady, isolationEnabled, BOX_SPAWN, BOX_CGSPAWN, OS_USER_PREFIX, SCOPE_WITHOUT_CAPS } from "./terminal-isolation.js";
+import { osUsername, wrapAsMember, cgspawnArgv, sessionSpawnArgv, cgroupInfraReady, isolationEnabled, BOX_SPAWN, BOX_CGSPAWN, OS_USER_PREFIX, SCOPE_WITHOUT_CAPS, memberSpawnArgv, type MemberSpawnHost } from "./terminal-isolation.js";
 import { execTopology } from "../exec-topology.js";
 
 let pass = 0;
@@ -110,6 +110,50 @@ t("wrapAsMember(cg 없음): 항상 종전 sudo -u 경로 — 기존 호출부 �
     wrapAsMember("box_yoon", ["claude"], "/w"),
     ["sudo", "-n", "-u", "box_yoon", "--", BOX_SPAWN, "--cwd", "/w", "claude"],
   );
+});
+
+// ── 캡 없는 scope(디스크 위험 동결 자리)는 동결이 이 호스트에서 일어날 수 있을 때만 — 노드 아님 · cgroup 래퍼 · 동결 래퍼 ──
+//  호스트 판정을 주입받는 seam(memberSpawnArgv)으로 잰다 — 플랫폼 · /opt 파일 존재에 기대지 않는다.
+const spawnHost = (o: { node?: boolean; cgroup?: boolean; freeze?: boolean } = {}): { h: MemberSpawnHost; asked: string[] } => {
+  const asked: string[] = [];
+  const h: MemberSpawnHost = {
+    onNode: () => { asked.push("onNode"); return o.node ?? false; },
+    cgroupReady: () => { asked.push("cgroupReady"); return o.cgroup ?? true; },
+    freezeWrapper: () => { asked.push("freezeWrapper"); return o.freeze ?? true; },
+  };
+  return { h, asked };
+};
+const SUDO_U = ["sudo", "-n", "-u", "box_x", "--", BOX_SPAWN, "--cwd", "/w", "sh"];
+const CG_NO_CAPS = ["sudo", "-n", "--", BOX_CGSPAWN, "box_x", "0", "0", "--", BOX_SPAWN, "--cwd", "/w", "sh"];
+
+t("R1 캡 없는 scope · 노드 아님 · cgroup 래퍼 · 동결 래퍼 → box-cgspawn(«0» «0»)", () => {
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", SCOPE_WITHOUT_CAPS, spawnHost().h), CG_NO_CAPS);
+});
+
+t("R2 캡 없는 scope · 동결 래퍼 없음 → 종전 sudo -u(동결할 수 없는 박스는 실행 경로를 바꾸지 않는다)", () => {
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", SCOPE_WITHOUT_CAPS, spawnHost({ freeze: false }).h), SUDO_U);
+});
+
+t("R3 캡 없는 scope · 노드 → 종전 sudo -u(동결 틱은 게이트웨이에서만 돈다)", () => {
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", SCOPE_WITHOUT_CAPS, spawnHost({ node: true }).h), SUDO_U);
+});
+
+t("R4 캡 없는 scope · cgroup 래퍼 없음 → 종전 sudo -u", () => {
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", SCOPE_WITHOUT_CAPS, spawnHost({ cgroup: false }).h), SUDO_U);
+});
+
+t("R5 캡 있는 cg 는 동결 래퍼 · 노드와 무관하게 종전대로 box-cgspawn(캡 값) · cgroup 래퍼가 없으면 종전 폴백", () => {
+  const capped = { highMb: 3072, maxMb: 4096 };
+  const want = ["sudo", "-n", "--", BOX_CGSPAWN, "box_x", "3072M", "4096M", "--", BOX_SPAWN, "--cwd", "/w", "sh"];
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", capped, spawnHost({ freeze: false }).h), want);
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", capped, spawnHost({ node: true, freeze: false }).h), want);
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", capped, spawnHost({ cgroup: false }).h), SUDO_U);
+});
+
+t("R6 cg 없음 → sudo -u · 호스트 판정을 묻지도 않는다(파일 브리지 호출마다 파일 존재를 재지 않는다)", () => {
+  const { h, asked } = spawnHost();
+  assert.deepEqual(memberSpawnArgv("box_x", ["sh"], "/w", undefined, h), SUDO_U);
+  assert.deepEqual(asked, []);
 });
 
 t("isolationEnabled: 기본 활성(secure-by-default), 오직 =off 만 하드 비활성", () => {

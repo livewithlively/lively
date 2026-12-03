@@ -78,7 +78,7 @@ echo "box-spawn → /opt/lively/libexec/box-spawn (root:root 0755)"
 #     wrapper 내부가 runuser 폴백(무회귀). 파일은 어디에나 깔아도 무해 — 실제 사용은 게이트웨이 코드가 게이트.
 install -m 0755 -o root -g root "$DIR/box-cgspawn" /opt/lively/libexec/box-cgspawn
 echo "box-cgspawn → /opt/lively/libexec/box-cgspawn (root:root 0755, #1059 D per-session cgroup)"
-# ②-cf box-cgfreeze(세션 scope 쓰기량 조회 · 동결 · 해제, root:root 0755) — 코드(ops/session-disk-freeze.ts BOX_CGFREEZE)·sudoers Cmnd 와
+# ②-cf box-cgfreeze(세션 scope 쓰기량 조회 · 동결 · 해제, root:root 0755) — 코드(terminal/terminal-isolation.ts BOX_CGFREEZE)·sudoers Cmnd 와
 #     경로 일치. 디스크 위험 단계에서 가장 많이 쓴 세션 scope 하나를 동결한다(kill 아님). 대상은 세션 슬라이스 아래 scope 뿐이다.
 install -m 0755 -o root -g root "$DIR/box-cgfreeze" /opt/lively/libexec/box-cgfreeze
 echo "box-cgfreeze → /opt/lively/libexec/box-cgfreeze (root:root 0755)"

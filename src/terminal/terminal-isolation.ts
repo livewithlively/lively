@@ -13,7 +13,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { execTopology } from "../exec-topology.js";   // #2599 T2 — 배포 훅·경로·킬스위치의 단일 출처
+import { execTopology, onNode } from "../exec-topology.js";   // #2599 T2 — 배포 훅·경로·킬스위치의 단일 출처
 
 const execFileAsync = promisify(execFile);
 
@@ -45,6 +45,10 @@ export const BOX_SPAWN = execTopology().hooks.boxSpawn;
 //  --scope 로 세션을 MemoryHigh/Max scope 에 가둔다(claude 는 네이티브라 힙제한 불가 → cgroup 이 유일 수단,
 //  비-root 게이트웨이는 polkit 때문에 cgroup 불가 → root wrapper). sudoers Cmnd·설치경로와 문자열 일치(불변식).
 export const BOX_CGSPAWN = execTopology().hooks.boxCgspawn;
+
+// 세션 scope 동결 래퍼(디스크 위험 — ops/session-disk-freeze.ts 가 부른다). sudoers Cmnd · install-isolation.sh 설치 경로와 문자열 일치(불변식).
+//  여기(노드 번들에 실리는 이 파일)에 두는 이유: wrapAsMember 가 «이 호스트에서 동결이 일어날 수 있나» 를 이 래퍼의 설치로 판정한다.
+export const BOX_CGFREEZE = "/opt/lively/libexec/box-cgfreeze";
 
 // 세션을 **어디에 담아 띄울지**를 배포자가 갈아끼우는 확장점(선택). 설정되면 위 두 경로보다 우선한다.
 //
@@ -98,7 +102,7 @@ export interface WrapOptions {
   session?: boolean;
 }
 
-/** 메모리 캡 없이 자기 scope 만 갖게 한다 — box-cgspawn 이 «0 0» 을 받아 캡을 생략한다. */
+/** 메모리 캡 없이 자기 scope 만 갖게 한다 — box-cgspawn 이 «0 0» 을 받아 캡을 생략한다. 동결이 이 호스트에서 일어날 수 있을 때만 쓰인다(memberSpawnArgv). */
 export const SCOPE_WITHOUT_CAPS: CgroupLimit = Object.freeze({});
 
 // cgroup 인프라 준비됨? (활성 + Linux + box-cgspawn 설치). systemd-run/cgroup2 실제 가용성은 box-cgspawn 이
@@ -123,10 +127,30 @@ function memArg(mb?: number): string {
 //   ["sudo","-n","--",BOX_CGSPAWN, osUser, <high>, <max>, "--", BOX_SPAWN, ("--cwd",cwd)?, ...argv]
 //   → root box-cgspawn 이 systemd-run --scope 로 세션을 메모리 scope 에 가두고, uid 강하는 그 안에서 setpriv 로 한다
 //     (systemd-run --uid 는 scope 모드라 initgroups 를 안 해 멤버그룹 누락·root그룹 잔류 — box-cgspawn 헤더 참조).
-//   cg 가 있으면 scope 에 넣는다 — SCOPE_WITHOUT_CAPS 는 캡 없이 scope 만(디스크 위험 동결 자리). cg 없음 또는 인프라 미설치면 sudo -u 경로.
+//   cg 가 있으면 scope 에 넣는다 — SCOPE_WITHOUT_CAPS 는 캡 없이 scope 만(디스크 위험 동결 자리 · 동결이 일어날 수 있는 호스트에서만 — memberSpawnArgv).
+//   cg 없음 또는 인프라 미설치면 sudo -u 경로.
 export function wrapAsMember(osUser: string, argv: string[], cwd?: string, cg?: CgroupLimit, opts?: WrapOptions): string[] {
   if (opts?.session && sessionSpawnPath()) return sessionSpawnArgv(osUser, argv, cwd, cg);
-  if (cg && cgroupInfraReady()) return cgspawnArgv(osUser, argv, cwd, cg);
+  return memberSpawnArgv(osUser, argv, cwd, cg, LIVE_SPAWN_HOST);
+}
+
+/** wrapAsMember 가 묻는 이 호스트의 사정 — 시험이 플랫폼 · 파일 없이 갈아끼운다(memberSpawnArgv). */
+export interface MemberSpawnHost {
+  /** 노드 에이전트 프로세스인가 — 동결 틱(box-watch)은 게이트웨이에서만 돈다. */
+  onNode(): boolean;
+  /** cgroup 래퍼를 쓸 수 있나(cgroupInfraReady — 격리 켬 · linux · box-cgspawn 설치). */
+  cgroupReady(): boolean;
+  /** 동결 래퍼(BOX_CGFREEZE)가 설치돼 있나. */
+  freezeWrapper(): boolean;
+}
+const LIVE_SPAWN_HOST: MemberSpawnHost = { onNode: () => onNode(), cgroupReady: () => cgroupInfraReady(), freezeWrapper: () => existsSync(BOX_CGFREEZE) };
+
+// (순수 — 테스트 seam) 세션 훅이 없을 때의 멤버 argv — cgroup 래퍼 경유냐 sudo -u 직행이냐를 고른다. 호스트 판정은 host 로 받는다.
+//  캡 없는 scope(SCOPE_WITHOUT_CAPS)는 동결이 이 호스트에서 실제로 일어날 수 있을 때만 scope 로 간다 — 노드가 아니고(동결 틱은 게이트웨이
+//   box-watch 에서만 돈다) 동결 래퍼가 설치돼 있을 때. 아니면 scope 를 만들 까닭이 없으니 캡 없는 세션의 종전 경로(sudo -u)다.
+//   캡이 있는 cg(메모리 정책 · 수집 세션 · 작업 상한)는 종전 그대로 cgroup 래퍼만 본다.
+export function memberSpawnArgv(osUser: string, argv: string[], cwd: string | undefined, cg: CgroupLimit | undefined, host: MemberSpawnHost): string[] {
+  if (cg && host.cgroupReady() && (cg !== SCOPE_WITHOUT_CAPS || (!host.onNode() && host.freezeWrapper()))) return cgspawnArgv(osUser, argv, cwd, cg);
   const pre = cwd ? ["--cwd", cwd] : [];
   return ["sudo", "-n", "-u", osUser, "--", BOX_SPAWN, ...pre, ...argv];
 }
