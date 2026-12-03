@@ -159,16 +159,32 @@ test("D7' — 스키마 전용 부팅은 DB 가 안 닿아도 횟수 제한 뒤 
   assert.equal(r.schema, "failed");
 });
 
-test("D8 — 스키마 자식은 소유자 DSN 과 긴 문장 상한을 받고, 운영자가 그 상한을 바꿀 수 있다", () => {
-  const env = schemaChildEnv({ ITEMS_DATABASE_URL: "postgres://app@h/db", LIVELY_DB_STATEMENT_TIMEOUT_MS: "120000", X: "1" }, "postgres://owner@h/db");
+test("D8 — 스키마 자식은 소유자 DSN 을 받고 나머지 env 는 그대로 넘긴다 · 켜졌을 때의 상한은 10분", () => {
+  const env = schemaChildEnv({ ITEMS_DATABASE_URL: "postgres://app@h/db", X: "1" }, "postgres://owner@h/db");
   assert.equal(env.ITEMS_DATABASE_URL, "postgres://owner@h/db");
-  assert.equal(env.LIVELY_DB_STATEMENT_TIMEOUT_MS, String(SCHEMA_STATEMENT_TIMEOUT_MS));
-  assert.ok(SCHEMA_STATEMENT_TIMEOUT_MS > 120_000);
   assert.equal(env.X, "1");
-  for (const [given, want] of [["900000", "900000"], ["0", "0"], ["10m", String(SCHEMA_STATEMENT_TIMEOUT_MS)], ["-1", String(SCHEMA_STATEMENT_TIMEOUT_MS)], ["", String(SCHEMA_STATEMENT_TIMEOUT_MS)]]) {
-    assert.equal(schemaChildEnv({ LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS: given }, "o").LIVELY_DB_STATEMENT_TIMEOUT_MS, want, `입력 ${JSON.stringify(given)}`);
-  }
+  assert.equal(SCHEMA_STATEMENT_TIMEOUT_MS, 600_000);
 });
+
+// D8 — 스키마 자식의 문장 상한: 명시(0 이상 정수)하면 그 값, 안 줬으면(없음·빈 값·못 읽는 값) 부모의 문장 상한이 켜져 있을 때만
+//  10분, 꺼져 있으면(부모 기본 포함) 0. 부모 값은 게이트웨이와 같은 규칙으로 읽는다(못 읽는 값 = 기본 끔). 행마다 시험 하나.
+const D8_ROWS: Array<[string, Record<string, string>, string]> = [
+  // [이름, 부모 env, 기대 자식 LIVELY_DB_STATEMENT_TIMEOUT_MS]
+  ["S1 명시 없음 + 부모 env 없음(기본 끔) → 0", {}, "0"],
+  ["S2 명시 없음 + 부모 0 → 0", { LIVELY_DB_STATEMENT_TIMEOUT_MS: "0" }, "0"],
+  ["S3 명시 없음 + 부모 120000 → 600000", { LIVELY_DB_STATEMENT_TIMEOUT_MS: "120000" }, "600000"],
+  ["S4 경계 — 명시 없음 + 부모 1(켜진 가장 작은 값) → 600000", { LIVELY_DB_STATEMENT_TIMEOUT_MS: "1" }, "600000"],
+  ["S5 명시 없음 + 부모 못 읽는 값(부모 기본 끔) → 0", { LIVELY_DB_STATEMENT_TIMEOUT_MS: "abc" }, "0"],
+  ["S6 명시 0 + 부모 120000 → 0", { LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS: "0", LIVELY_DB_STATEMENT_TIMEOUT_MS: "120000" }, "0"],
+  ["S7 명시 900000 + 부모 없음 → 900000", { LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS: "900000" }, "900000"],
+  ["S8 명시 빈 값(안 준 것) + 부모 120000 → 600000", { LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS: "", LIVELY_DB_STATEMENT_TIMEOUT_MS: "120000" }, "600000"],
+  ["S9 명시 못 읽는 값(안 준 것) + 부모 0 → 0", { LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS: "10m", LIVELY_DB_STATEMENT_TIMEOUT_MS: "0" }, "0"],
+];
+for (const [name, parent, want] of D8_ROWS) {
+  test(`D8 ${name}`, () => {
+    assert.equal(schemaChildEnv({ ...parent }, "postgres://owner@h/db").LIVELY_DB_STATEMENT_TIMEOUT_MS, want);
+  });
+}
 
 // ── E ────────────────────────────────────────────────────────────────────────
 

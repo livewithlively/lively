@@ -43,7 +43,7 @@ function readInChild(env: Record<string, string | undefined>): ChildView {
 
 // ── A ────────────────────────────────────────────────────────────────────────
 
-test("A1 — keepalive·연결 대기 상한·문장 상한·응답 상한을 건다(기본 120000/330000, 대기 60000)", () => {
+test("A1 — keepalive·연결 대기 상한(60000)을 걸고, 풀 설정의 문장·응답 상한은 상수를 따른다", () => {
   const cfg = itemsPoolConfig("postgres://u:p@127.0.0.1:9/db") as pg.PoolConfig & Record<string, unknown>;
   assert.equal(cfg.keepAlive, true);
   assert.equal(cfg.keepAliveInitialDelayMillis, KEEPALIVE_INITIAL_DELAY_MS);
@@ -53,49 +53,49 @@ test("A1 — keepalive·연결 대기 상한·문장 상한·응답 상한을 �
   assert.equal(cfg.query_timeout, QUERY_TIMEOUT_MS);
 
   const d = readInChild({});
-  assert.equal(d.STATEMENT_TIMEOUT_MS, 120_000);
-  assert.equal(d.QUERY_TIMEOUT_MS, 330_000);
   assert.equal(d.POOL_CLIENT_WAIT_MS, 60_000);
   assert.equal(d.cfg.keepAlive, true);
   assert.equal(d.cfg.keepAliveInitialDelayMillis, d.KEEPALIVE_INITIAL_DELAY_MS);
   assert.equal(d.cfg.connectionTimeoutMillis, 60_000);
-  assert.equal(d.cfg.statement_timeout, 120_000);
-  assert.equal(d.cfg.query_timeout, 330_000);
 });
 
-test("A2 — 기본 응답 상한은 문장 상한보다, 앱 표 DDL 상한(5분)보다도 길다", () => {
-  const d = readInChild({});
-  assert.equal(d.DDL_STATEMENT_MS, 300_000);
-  assert.ok(d.QUERY_TIMEOUT_MS > d.STATEMENT_TIMEOUT_MS, `${d.QUERY_TIMEOUT_MS} <= ${d.STATEMENT_TIMEOUT_MS}`);
-  assert.ok(d.QUERY_TIMEOUT_MS > d.DDL_STATEMENT_MS, `${d.QUERY_TIMEOUT_MS} <= ${d.DDL_STATEMENT_MS}`);
+test("A2 — 문장 상한을 켜면(120000) 응답 상한 기본은 문장 상한보다, 앱 표 DDL 상한(5분)보다도 길다 · 끄면(기본) 응답 상한도 꺼진다", () => {
+  const on = readInChild({ LIVELY_DB_STATEMENT_TIMEOUT_MS: "120000" });
+  assert.equal(on.DDL_STATEMENT_MS, 300_000);
+  assert.ok(on.QUERY_TIMEOUT_MS > on.STATEMENT_TIMEOUT_MS, `${on.QUERY_TIMEOUT_MS} <= ${on.STATEMENT_TIMEOUT_MS}`);
+  assert.ok(on.QUERY_TIMEOUT_MS > on.DDL_STATEMENT_MS, `${on.QUERY_TIMEOUT_MS} <= ${on.DDL_STATEMENT_MS}`);
+  const off = readInChild({});
+  assert.equal(off.QUERY_TIMEOUT_MS, 0, "문장 상한이 꺼져 있으면 응답 상한도 꺼져 DDL(5분)을 클라이언트가 먼저 끊지 않는다");
 });
 
-test("A3 — env 로 바꾼다 · 0=끔 · 못 읽거나 음수=기본 · 응답 상한은 문장+15000 아래로 안 내려간다 · 문장 상한을 끄고 응답 상한을 안 주면 응답 상한도 끈다", () => {
-  const rows: Array<[string | undefined, string | undefined, number, number]> = [
-    // [문장 env, 응답 env, 기대 문장, 기대 응답]
-    [undefined, undefined, 120_000, 330_000],
-    ["500", "1000", 500, 15_500],
-    ["500", "20000", 500, 20_000],
-    ["500", "15500", 500, 15_500],
-    ["400000", undefined, 400_000, 415_000],
-    ["200000", undefined, 200_000, 330_000],
-    [undefined, "100000", 120_000, 135_000],
-    ["0", "1000", 0, 1000],
-    // 문장 상한을 끄면 문장 길이에 상한이 없다 — 응답 상한을 따로 안 줬으면 330초에 클라이언트가 먼저 버리면 안 된다
-    //  (서버 쪽 문장은 끝까지 돌고 자동 커밋 DDL 은 커밋된다). 스키마 자식에 LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS=0 을 준 경우가 첫 행이다.
-    ["0", undefined, 0, 0],
-    ["0", "", 0, 0],
-    ["0", "abc", 0, 0],
-    ["0", "-1", 0, 0],
-    ["0", "0", 0, 0],
-    ["1", undefined, 1, 330_000],
-    ["500", "0", 500, 0],
-    [undefined, "0", 120_000, 0],
-    ["abc", "xyz", 120_000, 330_000],
-    ["-5", "-1", 120_000, 330_000],
-    ["", "", 120_000, 330_000],
-  ];
-  for (const [st, qt, eSt, eQt] of rows) {
+// A3 — env 로 바꾼다 · 기본은 끔(0) · 0=끔 · 못 읽거나 음수=기본 · 응답 상한은 문장+15000 아래로 안 내려간다 ·
+//  문장 상한이 꺼져 있으면(기본 포함) 응답 상한을 따로 안 줬을 때 응답 상한도 끈다(서버 쪽 문장은 끝까지 돌고 자동 커밋 DDL 은 커밋되므로
+//  클라이언트가 먼저 버리면 안 된다 — 스키마 자식에 문장 상한 0 이 간 경우가 "0, 없음" 행이다). 행마다 시험 하나.
+const A3_ROWS: Array<[string, string | undefined, string | undefined, number, number]> = [
+  // [이름, 문장 env, 응답 env, 기대 문장, 기대 응답]
+  ["G1 env 없음 → 문장 0 · 응답 0(기본은 끔)", undefined, undefined, 0, 0],
+  ["G2 문장만 120000 → 응답 330000", "120000", undefined, 120_000, 330_000],
+  ["G3 문장 0 · 응답 명시 1000 → 1000", "0", "1000", 0, 1000],
+  ["문장 env 없음 · 응답 명시 100000 → 100000", undefined, "100000", 0, 100_000],
+  ["문장 env 없음 · 응답 0 → 0", undefined, "0", 0, 0],
+  ["문장·응답 빈 값 → 기본(끔)", "", "", 0, 0],
+  ["문장·응답 못 읽는 값 → 기본(끔)", "abc", "xyz", 0, 0],
+  ["문장·응답 음수 → 기본(끔)", "-5", "-1", 0, 0],
+  ["문장 0 · 응답 없음 → 0", "0", undefined, 0, 0],
+  ["문장 0 · 응답 빈 값 → 0", "0", "", 0, 0],
+  ["문장 0 · 응답 못 읽는 값 → 0", "0", "abc", 0, 0],
+  ["문장 0 · 응답 음수 → 0", "0", "-1", 0, 0],
+  ["문장 0 · 응답 0 → 0", "0", "0", 0, 0],
+  ["경계 — 문장 1(켜진 가장 작은 값) → 응답 330000", "1", undefined, 1, 330_000],
+  ["문장 200000 → 응답 330000", "200000", undefined, 200_000, 330_000],
+  ["문장 400000 → 응답은 문장+15000(415000)", "400000", undefined, 400_000, 415_000],
+  ["문장 500 · 응답 1000 → 응답은 문장+15000(15500)", "500", "1000", 500, 15_500],
+  ["문장 500 · 응답 15500 → 15500", "500", "15500", 500, 15_500],
+  ["문장 500 · 응답 20000 → 20000", "500", "20000", 500, 20_000],
+  ["문장 500 · 응답 0 → 0", "500", "0", 500, 0],
+];
+for (const [name, st, qt, eSt, eQt] of A3_ROWS) {
+  test(`A3 ${name}`, () => {
     const d = readInChild({ LIVELY_DB_STATEMENT_TIMEOUT_MS: st, LIVELY_DB_QUERY_TIMEOUT_MS: qt });
     const label = `문장=${String(st)} 응답=${String(qt)}`;
     assert.equal(d.STATEMENT_TIMEOUT_MS, eSt, `${label}: STATEMENT_TIMEOUT_MS`);
@@ -105,8 +105,8 @@ test("A3 — env 로 바꾼다 · 0=끔 · 못 읽거나 음수=기본 · 응답
       if (want === 0) assert.ok(got === 0 || got === false || got === "__undef__" || got === undefined, `${label}: ${key} 는 꺼져야 한다(${String(got)})`);
       else assert.equal(got, want, `${label}: cfg.${key}`);
     }
-  }
-});
+  });
+}
 
 test("A4 — 풀 설정은 ssl 키를 스스로 넣지 않는다(TLS 는 DSN 파라미터만 따른다)", () => {
   for (const dsn of [

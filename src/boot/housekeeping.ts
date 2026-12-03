@@ -13,7 +13,7 @@ import { registryModeActive } from "../org/tenancy/state.js";
 import { autoActivateWorkspaceRegistry } from "../org/tenancy/activate.js";
 import { syncPrimaryWorkspaceName } from "../org/tenancy/registry.js";   // #5524 — 기본 워크스페이스 이름 맞추기
 import { getOrgProfile } from "../org/store/profile.js";
-import { itemsPool } from "../db/client.js";
+import { itemsPool, statementTimeoutFromEnv } from "../db/client.js";
 import { reapDeviceAuth } from "../org/auth/device-auth.js";
 import { reapOAuth } from "../org/store/oauth.js";
 import { reapEndedSessionTokens } from "../auth/sessions.js";
@@ -68,14 +68,19 @@ import { appServerHostKind } from "../apps/app-server-config.js";
 //  실행한다: initAllSchemas → ensureSelfRls → ensureTenantPolicies(새 코어 릴리스의 신규 테이블도 정책을
 //  갖고 태어난다 — 이게 없으면 새 테이블은 전 워크스페이스에 보인다). stdio 상속 = 스키마 로그가 부팅
 //  로그에 그대로 실린다(종전 in-process 와 같은 가시성).
-/** 스키마 자식이 마이그레이션 한 문장에 허용하는 서버 쪽 상한(ms) — 게이트웨이 풀 기본(120초)보다 길다. */
+/** 스키마 자식이 마이그레이션 한 문장에 허용하는 서버 쪽 상한(ms) — 운영자가 게이트웨이 문장 상한을 켰을 때만 쓴다. */
 export const SCHEMA_STATEMENT_TIMEOUT_MS = 10 * 60_000;
 
-/** 스키마 자식의 env — 소유자 DSN, 긴 문장 상한. 운영자가 LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS 로 바꿀 수 있다. */
+/**
+ * 스키마 자식의 env — 소유자 DSN 과 문장 상한.
+ *  LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS 를 0 이상의 정수로 주면 그 값이다. 안 줬으면 부모의 문장 상한(db/client 와 같은 규칙,
+ *  기본 끔)이 켜져 있을 때만 10분이고 꺼져 있으면 0 — 게이트웨이가 문장 상한을 켜지 않았으면 마이그레이션에도 새 상한을 걸지 않는다.
+ */
 export function schemaChildEnv(parent: NodeJS.ProcessEnv, ownerDsn: string): NodeJS.ProcessEnv {
   const raw = (parent.LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS ?? "").trim();
   const n = Number(raw);
-  const schemaMs = raw !== "" && Number.isInteger(n) && n >= 0 ? n : SCHEMA_STATEMENT_TIMEOUT_MS;
+  const schemaMs = raw !== "" && Number.isInteger(n) && n >= 0 ? n
+    : statementTimeoutFromEnv(parent) > 0 ? SCHEMA_STATEMENT_TIMEOUT_MS : 0;
   return { ...parent, ITEMS_DATABASE_URL: ownerDsn, LIVELY_DB_STATEMENT_TIMEOUT_MS: String(schemaMs) };
 }
 

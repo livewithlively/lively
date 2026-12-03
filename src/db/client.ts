@@ -13,21 +13,27 @@ import pg from "pg";
 //   60초 = 정상 부하의 대기(밀리초)와 멀리 떨어진 값. 이만큼 못 얻으면 이미 고장이다.
 export const POOL_CLIENT_WAIT_MS = 60_000;
 
-const envMs = (name: string, dflt: number): number => {
-  const raw = (process.env[name] ?? "").trim();
+const msFromEnv = (value: string | undefined, dflt: number): number => {
+  const raw = (value ?? "").trim();
   if (raw === "") return dflt;
   const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
 };
+const envMs = (name: string, dflt: number): number => msFromEnv(process.env[name], dflt);
 
-// 서버가 한 문장을 끊는 상한. 0 이면 걸지 않는다. 더 오래 걸려야 하는 경로는 트랜잭션 안에서
-//  `SET LOCAL statement_timeout` 으로 올린다(그 값은 아래 QUERY_TIMEOUT_MS 보다 작아야 한다).
-export const STATEMENT_TIMEOUT_MS = envMs("LIVELY_DB_STATEMENT_TIMEOUT_MS", 120_000);
+/** 문장 상한(ms)을 env 에서 읽는 규칙 — 기본 0(끔). 스키마 자식 env 를 만드는 쪽(boot/housekeeping)도 부모 env 를 이 규칙으로 읽는다. */
+export function statementTimeoutFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  return msFromEnv(env.LIVELY_DB_STATEMENT_TIMEOUT_MS, 0);
+}
+
+// 서버가 한 문장을 끊는 상한. 기본은 0(끔) — 운영자가 LIVELY_DB_STATEMENT_TIMEOUT_MS 로 켜지 않으면 문장 길이에 새 상한이 없다.
+//  켰을 때 더 오래 걸려야 하는 경로는 트랜잭션 안에서 `SET LOCAL statement_timeout` 으로 올린다(그 값은 아래 QUERY_TIMEOUT_MS 보다 작아야 한다).
+export const STATEMENT_TIMEOUT_MS = statementTimeoutFromEnv();
 // 클라이언트가 응답을 기다리는 상한 — 서버가 답을 못 하는 연결(반쯤 끊긴 TCP)에서만 걸려야 한다.
 //  이 풀에서 SET LOCAL 로 올리는 가장 긴 문장 상한보다 커야 한다. 작으면 서버가 정상으로 돌리는 문장을 클라이언트가
 //  먼저 버리고, 서버 쪽 문장은 잠금을 쥔 채 계속 돈다(앱 표 DDL 상한과의 대소는 client-resilience.test 가 잡는다).
-//  문장 상한을 끄면(0) 문장 길이에 상한이 없으므로, 응답 상한을 따로 주지 않았으면 응답 상한도 끈다 — 안 그러면 문장 상한을
-//  끈 긴 문장(예: 스키마 자식에 LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS=0)이 330초에 클라이언트 쪽에서만 끊긴다.
+//  문장 상한이 꺼져 있으면(기본) 문장 길이에 상한이 없으므로, 응답 상한을 따로 주지 않았으면 응답 상한도 끈다 — 안 그러면 긴
+//  문장이 330초에 클라이언트 쪽에서만 끊긴다. 문장 상한을 켜면 응답 상한 기본은 330초이고 문장 상한 + 15초 아래로 내려가지 않는다.
 export const QUERY_TIMEOUT_MS = ((): number => {
   const q = envMs("LIVELY_DB_QUERY_TIMEOUT_MS", STATEMENT_TIMEOUT_MS === 0 ? 0 : 330_000);
   if (q === 0 || STATEMENT_TIMEOUT_MS === 0) return q;
