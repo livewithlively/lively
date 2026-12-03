@@ -54,6 +54,13 @@ export interface WritingFormat {
   limits: WritingFormatLimits;
   /** 본문·제목에 쓰지 않을 말(대소문자 무시 부분일치). 조직이 채운다 — 예: 작성 도구 이름, 개인 호칭. */
   forbid_terms: string[];
+  /**
+   * 형식을 적용하지 않는 지식의 이름(name 정확일치). 조직이 채운다 — 예: 용어집·참조표·코드표.
+   *  길이·구성이 곧 그 문서의 쓰임인 글이 있다(용어집은 한 문서에 다 있어야 찾는다). 그런 글에 «길면 나눠라» 를 걸면
+   *  읽기만 한 에이전트가 안내를 따라 문서를 쪼갠다(신고 2026-11-30). 여기 든 지식은 저장 판정·읽기 신호·형식 정리 저장·
+   *  자동 재작성에서 모두 빠지고, 읽기 응답과 세션 주입이 «형식을 고치거나 나누지 않는다» 를 대신 말한다(isExemptKnowledge).
+   */
+  exempt_knowledge: string[];
   /** 규칙별 수준. 없는 규칙은 default_level. */
   rules: Partial<Record<WritingRuleId, WritingRuleLevel>>;
   default_level: WritingRuleLevel;
@@ -85,6 +92,7 @@ export const DEFAULT_WRITING_FORMAT: WritingFormat = {
   apply_to: [...WRITING_SURFACES],
   limits: { title_max_chars: 60, activity_title_max_chars: 80, body_max_chars: 8000, bold_max: 10, symbol_max: 3 },
   forbid_terms: [],
+  exempt_knowledge: [],
   rules: {},
   default_level: "warn",
   guide_md: DEFAULT_WRITING_GUIDE_MD,
@@ -102,6 +110,11 @@ export const WRITING_LIMIT_BOUNDS: Readonly<Record<keyof WritingFormatLimits, re
 const FORBID_TERMS_MAX = 200;
 const FORBID_TERM_MAX_CHARS = 80;
 const GUIDE_MAX_CHARS = 8000;
+const EXEMPT_KNOWLEDGE_MAX = 500;
+//  지식 이름 상한(knowledge.name 64자)과 같다 — 더 긴 값은 어떤 지식과도 맞지 않는다.
+const EXEMPT_NAME_MAX_CHARS = 64;
+//  세션 주입에 이름을 그대로 싣는 상한 — 넘는 몫은 건수로만 적는다(읽기 응답의 style.exempt 가 문서마다 말해 준다).
+const EXEMPT_GUIDE_NAMES_MAX = 30;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -123,6 +136,22 @@ function cleanTerms(v: unknown): string[] | null {
     seen.add(key);
     out.push(s);
     if (out.length >= FORBID_TERMS_MAX) break;
+  }
+  return out;
+}
+
+/** 형식 제외 지식 이름 — 글자 그대로(대소문자 구분) 견준다. 빈 값·너무 긴 값·중복은 버린다. */
+function cleanNames(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const x of v) {
+    if (typeof x !== "string") continue;
+    const s = x.trim();
+    if (!s || s.length > EXEMPT_NAME_MAX_CHARS || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+    if (out.length >= EXEMPT_KNOWLEDGE_MAX) break;
   }
   return out;
 }
@@ -161,6 +190,7 @@ export function resolveWritingFormat(raw: unknown): WritingFormat {
     },
     // 기본값 배열을 그대로 내주지 않는다 — 받은 쪽이 고치면 제품 기본값(과 그 위에서 읽는 모든 조직)이 함께 바뀐다.
     forbid_terms: cleanTerms(r.forbid_terms) ?? [...d.forbid_terms],
+    exempt_knowledge: cleanNames(r.exempt_knowledge) ?? [...d.exempt_knowledge],
     rules: cleanRules(r.rules),
     default_level: (WRITING_RULE_LEVELS as readonly string[]).includes(r.default_level as string)
       ? (r.default_level as WritingRuleLevel) : d.default_level,
@@ -189,6 +219,7 @@ export function mergeWritingFormatRaw(currentRaw: unknown, patch: WritingFormatP
     next.limits = lim;
   }
   if (patch.forbid_terms !== undefined) next.forbid_terms = cleanTerms(patch.forbid_terms) ?? [];
+  if (patch.exempt_knowledge !== undefined) next.exempt_knowledge = cleanNames(patch.exempt_knowledge) ?? [];
   if (patch.rules !== undefined) next.rules = { ...cleanRules(cur.rules), ...cleanRules(patch.rules) };
   if (patch.default_level !== undefined && (WRITING_RULE_LEVELS as readonly string[]).includes(patch.default_level)) {
     next.default_level = patch.default_level;
@@ -211,6 +242,21 @@ export function ruleLevel(fmt: WritingFormat, id: WritingRuleId): WritingRuleLev
   return fmt.rules[id] ?? (OPT_IN_RULES.has(id) ? "off" : fmt.default_level);
 }
 
+/**
+ * 조직이 형식 적용에서 뺀 지식인가(exempt_knowledge — 이름 정확일치). 형식이 꺼졌거나 지식에 적용하지 않는 조직에선 늘 false 다
+ *  (판정 자체가 없으니 «뺐다» 고 말할 것도 없다 — 꺼진 조직의 응답은 그대로다).
+ */
+export function isExemptKnowledge(fmt: WritingFormat, name: string | null | undefined): boolean {
+  if (!fmt.enabled || !fmt.apply_to.includes("knowledge")) return false;
+  return inExemptList(fmt, name);
+}
+
+/** 형식 제외 목록에 든 이름인가 — 형식이 켜졌는지는 보지 않는다(재작성 배치는 꺼진 조직의 형식으로도 대상을 고른다). */
+export function inExemptList(fmt: WritingFormat, name: string | null | undefined): boolean {
+  const n = String(name ?? "").trim();
+  return !!n && fmt.exempt_knowledge.includes(n);
+}
+
 const LEVEL_WORD: Record<WritingRuleLevel, string> = { off: "끔", warn: "안내", reject: "저장 거부" };
 
 /**
@@ -231,5 +277,12 @@ export function buildWritingGuideBlock(fmt: WritingFormat, surface?: WritingSurf
     lines.push("", `다음 규칙에 걸리는 저장은 게이트웨이가 ${LEVEL_WORD.reject}한다(422 — 고쳐서 다시 저장): ${rejects.join(", ")}.`);
   }
   if (fmt.forbid_terms.length) lines.push("", `서술에 쓰지 않는 말: ${fmt.forbid_terms.join(", ")}.`);
+  // 형식 제외 지식 — 위 가이드가 «기존 글의 형식 위반도 함께 고친다 · 길어지면 나눈다» 를 말하므로, 빠진 글은 여기서 같이 밝힌다.
+  //  지식에 형식을 적용하는 조직에만 싣는다(isExemptKnowledge 와 같은 조건). 목록이 비면 한 글자도 더하지 않는다.
+  if (fmt.exempt_knowledge.length && fmt.apply_to.includes("knowledge")) {
+    const shown = fmt.exempt_knowledge.slice(0, EXEMPT_GUIDE_NAMES_MAX);
+    const more = fmt.exempt_knowledge.length - shown.length;
+    lines.push("", `다음 지식은 조직이 형식 적용에서 뺐다 — 길이·구성이 그 문서의 쓰임이므로 형식을 고치거나 나누지 않는다(내용 수정은 그대로 한다): ${shown.join(", ")}${more > 0 ? ` 외 ${more}건(knowledge_get 응답의 style.exempt 로 알 수 있다)` : ""}.`);
+  }
   return lines.join("\n");
 }

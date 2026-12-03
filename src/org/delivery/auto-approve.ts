@@ -4,7 +4,7 @@
 // 운영자 override 이므로, 행이 없으면 src/mcp/mcp-surface.ts 의 builtinAutoApproveDefault 를 따르고 명시 행은 그대로 존중한다.
 // lively-local 은 게이트웨이 registry 밖의 별도 stdio 서버라 여기서 이름을 함께 관리한다. 아래 목록과
 // kit/cli/lively-mcp-local.mjs 의 TOOLS 배열이 어긋나지 않는지는 계약 테스트가 막는다.
-import { toolCandidates, builtinAutoApproveDefault, type ToolCandidate } from "../../mcp/mcp-surface.js";
+import { liveToolCandidates, builtinAutoApproveDefault, type ToolCandidate } from "../../mcp/mcp-surface.js";
 import { listTools, type OrgTool } from "../store.js";
 
 export const LIVELY_LOCAL_TOOL_NAMES = [
@@ -55,5 +55,6 @@ export function resolveAutoApproveToolIds(
 }
 
 export async function listAutoApproveToolIds(): Promise<string[]> {
-  return resolveAutoApproveToolIds(toolCandidates(), await listTools());
+  //  #5827 — 이 워크스페이스에 지금 있는 도구만(live). 꺼진 스위치에 묶인 도구(에이전트 기록 — 기본 꺼짐)는 없는 도구라 자동 승인 목록에 싣지 않는다.
+  return resolveAutoApproveToolIds(await liveToolCandidates(), await listTools());
 }

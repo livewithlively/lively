@@ -1,0 +1,283 @@
+// 에이전트 기록(#5827)의 워크스페이스 스위치 — 꺼진 워크스페이스가 이 기능이 들어오기 전과 같은가, 켜면 그 워크스페이스에서만 서는가.
+//  실제 Postgres 필요(run-tests --pg 가 자동 수집).   npm run build && ITEMS_DATABASE_URL=... node src/capabilities/record-switch.pg-test.mjs
+//
+//  진짜 Express(registerWebUi · registerMcpTransport)와 진짜 토큰 검증기에 저장소가 구운 토큰으로 요청한다 — 세션의 도구 목록은 /mcp 의 tools/list 로,
+//   기록의 주소는 정의(record-spec)에 있는 주소 전부를 한 번씩 쳐서 잰다.
+//  이게 틀리면: 머지된 코드가 일일 반영으로 배포되면서 다른 워크스페이스와 셀프호스팅에 써 보지 않은 도구 서른 개와 앱이 뜬다. 또는 켠 워크스페이스에서 서지 않는다.
+//
+//  사양 엣지 표(행 = 확인 하나 이상)
+//   W1  설정 표에 칸이 없는 DB · 표가 없는 DB → 꺼짐으로 읽힌다(오류 없음) · 스키마를 다시 올리면 칸이 붙는다(옛 DB 를 올리는 길)
+//   W2  설정 행이 없는 워크스페이스 → 꺼짐 · 켜면 행이 생긴다
+//   W3  꺼짐: 기록의 주소 전부(정의에 있는 것 전부) → 404 · DB 에 쓰인 것 없음 · 입력이 틀려도(모르는 이름 · 수가 아닌 번호 · 선언에 없는 값) 404 다(켜져 있으면 400)
+//   W4  꺼짐: 세션의 도구 목록 → 기록 도구 0개 · 다른 도구는 그대로
+//   W5  꺼짐: 내 정보 → agent_record = false
+//   W6  꺼짐: 관리 화면의 도구 목록 · 자동 승인 목록 → 기록 도구 없음
+//   W7  꺼짐: 빌트인 앱 시딩 → agent-record 앱 행이 생기지 않는다 · 다른 빌트인은 깔린다
+//   W8  꺼짐: 자율 실행의 금지 도구 → 금지 결정권에 도구가 묶여 있어도 빈 목록
+//   W9  켜기: 관리자가 아닌 구성원 → 403 · 그대로 꺼짐
+//   W10 켜기: 앱의 자격(관리자 권한이 실려 있어도) → 거절 · 그대로 꺼짐
+//   W11 켜기: 관리자 → 200 · 켜짐 · 감사 기록 한 줄 · agent-record 앱 행이 생긴다
+//   W11b 켰는데 앱 패키지를 깔지 못함(패키지 폴더가 없는 배포) → 스위치는 켜지고 기록의 주소가 열린다 · 앱은 «failed» 로 답한다(«그대로» 가 아니다)
+//   W12 켜짐: 기록의 주소 · 도구 목록 · 내 정보 · 관리 화면 · 자동 승인 · 금지 도구 → 전부 선다
+//   W13 켜짐: 관리자가 기록 도구 하나를 따로 꺼 둠 → 그 도구만 목록에 없다
+//   W14 켰다가 끔 → 기록의 행 수 그대로 · 주소 404 · 도구 0개 · 다시 켜면 읽힌다
+//   W15 같은 값으로 다시 저장 → changed=false · 감사 기록이 늘지 않는다
+//   W16 enabled 가 불이 아님(문자열 · 없음) → 400 · 그대로
+//   W17 스위치 읽기 실패(칸 · 표 없음이 아닌 오류) → 읽는 함수는 던진다 · 화면용 읽기는 꺼짐으로 접는다 · 금지 도구 읽기도 던진다
+//   W21 다른 워크스페이스의 값은 읽히지 않는다 — 다른 워크스페이스가 켜져 있어도 이 워크스페이스는 꺼짐이고, 그 워크스페이스의 맥락에서는 켜짐이다
+import "../../scripts/test-apps-root.mjs";
+import "../../scripts/test-tmux-isolation.mjs";   // 터미널 모듈보다 먼저 — 시험이 실제 tmux 자리를 건드리지 않게
+import pg from "pg";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
+import express from "express";
+import { fileURLToPath } from "node:url";
+
+const BASE = process.env.ITEMS_DATABASE_URL;
+if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
+const DB = "lively_pgt_record_switch_5827";
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-5827-switch-"));
+process.env.TERMINAL_ROOT_PERSONAL = path.join(TMP, "personal");
+process.env.TERMINAL_ROOT_SHARED = path.join(TMP, "shared");
+const dsnFor = (db) => { const u = new URL(BASE); u.pathname = "/" + db; return u.toString(); };
+const su = new pg.Client({ connectionString: BASE }); await su.connect();
+await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+await su.query(`CREATE DATABASE ${DB}`);
+process.env.ITEMS_DATABASE_URL = dsnFor(DB);
+for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "MCP_SESSIONED"]) delete process.env[k];
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
+const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
+await initAllSchemas({ quiet: true });
+const { itemsPool, installTenantResolver, clearTenantResolver } = await import(`${D}/db/client.js`);
+const { upsertMember } = await import(`${D}/org/store/members.js`);
+const { mintToken } = await import(`${D}/org/store/tokens.js`);
+const { BearerVerifier } = await import(`${D}/auth/bearer.js`);
+const { bearerWithResourceMetadata } = await import(`${D}/auth/http-auth.js`);
+const { registerWebUi } = await import(`${D}/web.js`);
+const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
+const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
+const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
+const { RECORD_TOOL_SPECS, RECORD_MCP_TOOL_NAMES } = await import(`${D}/capabilities/record-spec.js`);
+const { recordSwitchCapabilities } = await import(`${D}/capabilities/record-switch.js`);
+const { agentRecordEnabled, agentRecordEnabledSafe } = await import(`${D}/v6/record/enabled.js`);
+const { deniedToolsOfJobApp, forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
+const { listAutoApproveToolIds } = await import(`${D}/org/delivery/auto-approve.js`);
+const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
+const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
+const { withTenant, currentTenant } = await import(`${D}/org/tenant-context.js`);
+const record = await import(`${D}/v6/record/index.js`);
+setToolCandidates(buildToolCandidates());   // 부팅(index.ts)이 하는 주입 — 관리 화면의 도구 목록이 이것을 읽는다
+
+let pass = 0, fail = 0;
+//  서버의 비동기 핸들러가 던지면(예: 세션의 도구 목록을 짓다가) 프로세스가 말없이 죽는다 — 무엇 때문인지 남기고 끝낸다.
+process.on("unhandledRejection", (e) => { console.error(`FAIL 처리되지 않은 거절(서버의 핸들러가 던졌다) — ${e?.message ?? e}`); process.exit(1); });
+const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : JSON.stringify(why ?? "")}`); } };
+const OWNER = "sw-owner", MEMBER = "sw-member", APP = "sw-app";
+const REC = new Set(RECORD_MCP_TOOL_NAMES);
+let server;
+
+try {
+  // ── W1 칸 · 표가 없는 DB ──
+  chk("W1 새로 올린 DB 는 꺼짐이다(기본값)", (await agentRecordEnabled()) === false);
+  await itemsPool.query(`ALTER TABLE org_runtime_config DROP COLUMN agent_record`);
+  let noColumn = null; try { noColumn = await agentRecordEnabled(); } catch (e) { noColumn = `던짐: ${e.message}`; }
+  chk("W1 설정 표에 칸이 없는 DB(이 기능이 올라오기 전)는 꺼짐으로 읽힌다 — 던지지 않는다", noColumn === false, noColumn);
+  await itemsPool.query(`ALTER TABLE org_runtime_config RENAME TO org_runtime_config_gone`);
+  let noTable = null; try { noTable = await agentRecordEnabled(); } catch (e) { noTable = `던짐: ${e.message}`; }
+  await itemsPool.query(`ALTER TABLE org_runtime_config_gone RENAME TO org_runtime_config`);
+  chk("W1 설정 표가 없는 DB 도 꺼짐으로 읽힌다 — 던지지 않는다", noTable === false, noTable);
+  await initAllSchemas({ quiet: true });
+  const col = (await itemsPool.query(`SELECT data_type, column_default, is_nullable FROM information_schema.columns WHERE table_name='org_runtime_config' AND column_name='agent_record'`)).rows[0];
+  chk("W1 스키마를 다시 올리면 칸이 붙는다 — 불 · 기본 false · 비지 않음(옛 DB 를 올리는 길)", col?.data_type === "boolean" && col?.column_default === "false" && col?.is_nullable === "NO" && (await agentRecordEnabled()) === false, col);
+
+  // ── W2 설정 행이 없는 워크스페이스 ──
+  await itemsPool.query(`DELETE FROM org_runtime_config`);
+  chk("W2 설정 행이 없는 워크스페이스는 꺼짐이다", (await agentRecordEnabled()) === false && (await itemsPool.query(`SELECT 1 FROM org_runtime_config`)).rowCount === 0);
+
+  // ── 준비 — 구성원 · 토큰 · 기록(서비스로 직접: 꺼져 있어도 표는 있다) ──
+  const scopes = ["items", "context", "memory"], adminScopes = [...scopes, "admin", "runtime"];
+  await upsertMember({ id: OWNER, display_name: "관리자", state: "active", scopes: adminScopes }, "pgt");
+  await upsertMember({ id: MEMBER, display_name: "구성원", state: "active", scopes }, "pgt");
+  const mint = async (member, label, sc, extra = {}) => (await mintToken({ userId: member, memberId: member, scopes: sc, label, ...extra }, "pgt")).token;
+  const loginA = await mint(OWNER, "device-cli", adminScopes), loginM = await mint(MEMBER, "device-cli", scopes);
+  const appTok = await mint(OWNER, "app:sw-app", adminScopes, { appId: APP });
+  await record.call("agent_define", { surface: "web", member: OWNER, admin: true }, { key: "sw-alpha", name: "알파", sponsor_member: MEMBER, stage: "working", charter_md: "전환을 맡는다", reason: "준비", apply: true });
+  //  #5827 1단계 — «돌리는 앱» 입력은 없어졌다. 앱에 묶인 옛 에이전트(1단계 전의 자료)로 심는다 — 박히지 않은 그 앱의 작업이 그 에이전트의 금지 도구를 뺀다.
+  await itemsPool.query(`UPDATE agent SET app_id = $1 WHERE key = 'sw-alpha'`, [APP]);
+  const right = await record.call("right_propose", { surface: "web", member: MEMBER }, { agent: "sw-alpha", area: "refund", tier: "forbidden", limits: { tools: ["refund_issue"] }, basis_md: "환불은 재무가 정한다", reason: "준비", apply: true });
+  const forbidden = await forbiddenToolsOfApp(APP);
+  chk("준비 — 그 앱의 에이전트에 금지된 결정 유형이 있고 도구가 묶여 있다", JSON.stringify(forbidden) === JSON.stringify(["refund_issue"]), [right, forbidden]);
+  const rowsNow = async () => (await itemsPool.query(`SELECT (SELECT count(*)::int FROM agent) AS agents, (SELECT count(*)::int FROM decision_right) AS rights, (SELECT count(*)::int FROM change_request) AS changes`)).rows[0];
+  const rows0 = await rowsNow();
+  const audits = async () => (await itemsPool.query(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND after::text LIKE '%agent_record%'`)).rows[0].n;
+
+  // ── 빌트인 앱 자리 — 실제 agent-record 패키지와 보통 빌트인 하나 ──
+  const FIX = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-5827-builtin-"));
+  fs.cpSync(path.join(REPO, "apps", "builtin", "agent-record"), path.join(FIX, "agent-record"), { recursive: true });
+  fs.mkdirSync(path.join(FIX, "sw-plain"));
+  fs.writeFileSync(path.join(FIX, "sw-plain", "lively-app.json"), JSON.stringify({ id: "sw-plain", title: "보통 앱", version: "1.0.0", permissions: { scopes: [], tools: [] } }));
+  setBuiltinAppsRootForTest(FIX);
+  const appIds = async () => (await itemsPool.query(`SELECT id FROM org_app ORDER BY id`)).rows.map((r) => r.id);
+
+  // ── 진짜 Express · 진짜 토큰 검증기 ──
+  const app = express(); app.use(express.json());
+  const verifier = new BearerVerifier();
+  registerMcpTransport(app, bearerWithResourceMetadata(verifier));
+  registerWebUi(app, verifier);
+  server = http.createServer(app); await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  const call = async (method, p, tok, body) => {
+    const headers = { ...(tok ? { authorization: `Bearer ${tok}` } : {}), "x-lively-client": "web-ui", ...(body ? { "content-type": "application/json" } : {}) };
+    const res = await fetch(`http://127.0.0.1:${port}${p}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+    const text = await res.text(); let json = null; try { json = JSON.parse(text); } catch { /* 본문이 JSON 이 아님 */ }
+    return { status: res.status, json, text: text.slice(0, 240) };
+  };
+  //  세션의 도구 목록 — /mcp 에 tools/list 를 그대로 묻는다(무상태 모드: 요청마다 새 서버).
+  const toolNames = async (tok) => {
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) });
+    const text = await res.text();
+    const line = text.split("\n").find((l) => l.startsWith("data: "));
+    let msg = null; try { msg = JSON.parse(line ? line.slice(6) : text); } catch { /* 아래에서 빈 목록으로 드러난다 */ }
+    return { status: res.status, names: (msg?.result?.tools ?? []).map((t) => t.name), raw: text.slice(0, 200) };
+  };
+  const setSwitch = (tok, body) => call("POST", "/api/ui/org/agent-record", tok, body);
+  //  정의에 있는 기록의 주소 전부 — 경로의 자리표는 값으로 채운다.
+  const routes = RECORD_TOOL_SPECS.filter((s) => s.rest).map((s) => ({ name: s.name, method: s.rest.method, path: s.rest.path.replace(/:agent\b/g, "sw-alpha").replace(/:[a-z_]+/g, "1") }));
+  //  «켜져 있지 않다» 의 404(code not_enabled)와 «그 번호의 기록이 없다» 의 404(code not_found)는 본문의 code 로 가른다.
+  const hitAll = async () => { const out = []; for (const r of routes) { const res = await call(r.method, r.path, loginA, r.method === "POST" ? {} : undefined); out.push({ ...r, status: res.status, code: res.json?.code ?? null }); } return out; };
+  const closed = (r) => r.status === 404 && r.code === "not_enabled";
+
+  // ══════════ 꺼짐(기본) ══════════
+  const off = await hitAll();
+  chk("W3 꺼짐 — 정의에 있는 기록의 주소가 전부 404 다(«켜져 있지 않다»)", routes.length === RECORD_TOOL_SPECS.length && routes.length >= 30 && off.every(closed), off.filter((r) => !closed(r)));
+  const offOne = await call("GET", "/api/ui/record/agents", loginA);
+  chk("W3 꺼짐 — 404 의 본문이 «켜져 있지 않다» 를 말한다(code not_enabled)", offOne.status === 404 && offOne.json?.code === "not_enabled", offOne);
+  chk("W3 꺼짐 — 주소를 전부 쳐도 기록에 쓰인 것이 없다", JSON.stringify(await rowsNow()) === JSON.stringify(rows0), [rows0, await rowsNow()]);
+  //  입력이 틀린 요청 셋 — 모르는 입력 이름 · 수가 아닌 번호 · 선언에 없는 값. 주소가 «있다» 고 답하지 않는다.
+  const badInputs = () => Promise.all([call("POST", "/api/ui/record/changes/1/judge", loginA, { action: "approve", foo: 1 }), call("GET", "/api/ui/record/goals/abc", loginA), call("POST", "/api/ui/record/rights/propose", loginA, { agent: "sw-alpha", area: "refund", tier: "없는 층" })]);
+  const badOff = await badInputs();
+  chk("W3 꺼짐 — 입력이 틀린 요청도 404 다(입력 꼴을 말하는 400 이 먼저 나가지 않는다)", badOff.every((r) => r.status === 404 && r.json?.code === "not_enabled"), badOff.map((r) => [r.status, r.json?.code ?? r.text.slice(0, 60)]));
+  const t0 = await toolNames(loginA);
+  chk("W4 꺼짐 — 세션의 도구 목록에 기록 도구가 하나도 없고 다른 도구는 그대로다", t0.status === 200 && t0.names.length > 50 && t0.names.includes("knowledge_search") && t0.names.includes("whoami") && !t0.names.some((n) => REC.has(n)), [t0.status, t0.names.length, t0.names.filter((n) => REC.has(n)), t0.raw]);
+  const me0 = await call("GET", "/api/ui/me", loginA);
+  chk("W5 꺼짐 — 내 정보의 agent_record 가 false 다", me0.status === 200 && me0.json?.agent_record === false, [me0.status, me0.json?.agent_record]);
+  const tools0 = await call("GET", "/api/ui/org/tools", loginA), auto0 = await listAutoApproveToolIds();
+  chk("W6 꺼짐 — 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 없다(다른 도구는 있다)", tools0.status === 200 && tools0.json?.builtins?.length > 50 && !tools0.json.builtins.some((b) => REC.has(b.name))
+    && auto0.includes("mcp__lively__knowledge_search") && !auto0.some((id) => REC.has(id.replace("mcp__lively__", ""))), [tools0.status, tools0.json?.builtins?.filter((b) => REC.has(b.name)).length, auto0.filter((id) => REC.has(id.replace("mcp__lively__", ""))).length]);
+  const seed0 = await seedBuiltinApps();
+  chk("W7 꺼짐 — 빌트인 앱 시딩이 agent-record 를 깔지 않고 다른 빌트인은 깐다", JSON.stringify(await appIds()) === JSON.stringify(["sw-plain"]) && seed0.seeded.includes("sw-plain") && seed0.skipped.includes("agent-record"), [seed0, await appIds()]);
+  chk("W8 꺼짐 — 금지 결정권에 도구가 묶여 있어도 자율 실행에서 뺄 도구는 없다(종전 그대로)", JSON.stringify(await deniedToolsOfJobApp(APP)) === "[]", await deniedToolsOfJobApp(APP));
+
+  const w9 = await setSwitch(loginM, { enabled: true });
+  chk("W9 관리자가 아닌 구성원은 켜지 못한다", w9.status === 403 && (await agentRecordEnabled()) === false, w9);
+  const w10 = await setSwitch(appTok, { enabled: true });
+  let direct = null; try { await recordSwitchCapabilities[0].handler({ enabled: true }, { userId: OWNER, scopes: adminScopes, appId: APP }, { source: "web" }); direct = "통과함"; } catch (e) { direct = e.status; }
+  chk("W10 앱의 자격으로는 관리자 권한이 실려 있어도 켜지 못한다(주소로도 · 능력을 곧장 불러도)", [401, 403].includes(w10.status) && direct === 403 && (await agentRecordEnabled()) === false, [w10, direct]);
+  const w16a = await setSwitch(loginA, { enabled: "true" }), w16b = await setSwitch(loginA, {});
+  chk("W16 enabled 가 불이 아니면(문자열 · 없음) 400 이고 그대로 꺼짐이다", w16a.status === 400 && w16b.status === 400 && (await agentRecordEnabled()) === false && (await audits()) === 0, [w16a, w16b]);
+
+  // ══════════ 켰는데 앱 패키지를 깔지 못한 경우 — 스위치와 앱 설치는 따로다 ══════════
+  const EMPTY = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-5827-empty-"));
+  setBuiltinAppsRootForTest(EMPTY);
+  const onNoPkg = await setSwitch(loginA, { enabled: true }), openNoPkg = await call("GET", "/api/ui/record/agents", loginA);
+  chk("W11b 앱 패키지를 깔지 못해도 스위치는 켜지고 기록의 주소가 열린다 — 앱은 «failed» 로 답한다", onNoPkg.status === 200 && onNoPkg.json?.enabled === true && onNoPkg.json?.changed === true && onNoPkg.json?.app === "failed"
+    && openNoPkg.status === 200 && !(await appIds()).includes("agent-record"), [onNoPkg, openNoPkg.status, await appIds()]);
+  await setSwitch(loginA, { enabled: false });
+  setBuiltinAppsRootForTest(FIX);
+  fs.rmSync(EMPTY, { recursive: true, force: true });
+  const a0 = await audits();   // 여기까지의 감사 기록(위에서 켰다 껐다 = 2)
+
+  // ══════════ 켬 ══════════
+  const on = await setSwitch(loginA, { enabled: true });
+  chk("W11 관리자가 켠다 — 켜짐 · 감사 기록 한 줄 · agent-record 앱 행이 생긴다", on.status === 200 && on.json?.enabled === true && on.json?.changed === true && on.json?.app === "installed"
+    && (await agentRecordEnabled()) === true && a0 === 2 && (await audits()) === a0 + 1 && JSON.stringify(await appIds()) === JSON.stringify(["agent-record", "sw-plain"]), [on, a0, await audits(), await appIds()]);
+  chk("W2 설정 행이 없던 워크스페이스에 행이 생겼다(다른 칸은 표의 기본값)", (await itemsPool.query(`SELECT agent_record, version FROM org_runtime_config WHERE id=1`)).rows[0]?.agent_record === true);
+  const onAll = await hitAll();
+  const agentsOn = await call("GET", "/api/ui/record/agents", loginA);
+  chk("W12 켜짐 — 기록의 주소가 전부 열린다(«켜져 있지 않다» 가 하나도 없다 · 목록에 그 에이전트가 있다)", !onAll.some(closed) && onAll.some((r) => r.status === 200) && agentsOn.status === 200 && agentsOn.json?.agents?.some((a) => a.key === "sw-alpha"), [onAll.filter(closed), agentsOn.status]);
+  const badOn = await badInputs();
+  chk("W12 켜짐 — 입력이 틀린 요청은 종전처럼 거절된다(400 · 404 not_enabled 가 아니다)", badOn.every((r) => r.status === 400), badOn.map((r) => [r.status, r.json?.code ?? r.text.slice(0, 60)]));
+  const t1 = await toolNames(loginA), me1 = await call("GET", "/api/ui/me", loginA), tools1 = await call("GET", "/api/ui/org/tools", loginA), auto1 = await listAutoApproveToolIds();
+  const humanOnly = RECORD_TOOL_SPECS.filter((s) => s.face === "human").map((s) => s.name);
+  const SESSION_AGENT_TOOLS = ["session_agent_attach", "session_agent_detach", "session_agent"];
+  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(서른두 개 — #5827 동적 설정의 피드백 · 회사 목표 포함) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 32 && new Set(RECORD_MCP_TOOL_NAMES).size === 32 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n))
+    //  #5827 4단계 — 세션에 에이전트를 붙이는 도구 셋도 같은 스위치에 묶인다(꺼진 곳의 목록에는 없다 · 격리 리뷰 4단계 R1 F6).
+    && SESSION_AGENT_TOOLS.every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + 32 + SESSION_AGENT_TOOLS.length
+    && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), SESSION_AGENT_TOOLS.filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);
+  chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && RECORD_MCP_TOOL_NAMES.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);
+  chk("W12 켜짐 — 금지된 결정 유형에 묶인 도구가 자율 실행에서 빠진다", JSON.stringify(await deniedToolsOfJobApp(APP)) === JSON.stringify(["refund_issue"]) && JSON.stringify(await deniedToolsOfJobApp(null)) === "[]", await deniedToolsOfJobApp(APP));
+  const seed1 = await seedBuiltinApps();
+  chk("W12 켜짐 — 부팅의 시딩이 agent-record 를 그대로 둔다(바뀐 것 없음 → 건너뜀 · 지우지 않는다)", seed1.skipped.includes("agent-record") && !seed1.retired.length && (await appIds()).includes("agent-record"), seed1);
+
+  const offOneTool = await call("POST", "/api/ui/org/tool", loginA, { kind: "builtin", name: "goal_get", enabled: false });
+  const t2 = await toolNames(loginA);
+  chk("W13 켜짐 — 관리자가 따로 꺼 둔 기록 도구 하나만 목록에 없다(스위치가 덮어쓰지 않는다)", offOneTool.status === 200 && !t2.names.includes("goal_get") && t2.names.includes("goal_propose") && t2.names.filter((n) => REC.has(n)).length === 31, [offOneTool, t2.names.filter((n) => REC.has(n)).length]);
+
+  const again = await setSwitch(loginA, { enabled: true });
+  chk("W15 같은 값으로 다시 저장하면 바뀐 것이 없다고 답하고 감사 기록이 늘지 않는다", again.status === 200 && again.json?.changed === false && again.json?.app === "unchanged" && (await audits()) === a0 + 1, [again, await audits()]);
+
+  // ══════════ 다른 워크스페이스 ══════════
+  //  워크스페이스 맥락을 쿼리에 거는 길을 켠다(멀티테넌트 배포의 부팅이 하는 주입 — db/client.ts). 맥락이 없으면 종전처럼 기본 워크스페이스다.
+  const OTHER_WS = "11111111-1111-4111-8111-111111111111";
+  installTenantResolver(() => currentTenant()?.id ?? null);
+  chk("W21 이 워크스페이스가 켜져 있어도 다른 워크스페이스의 맥락에서는 꺼짐이다(그 워크스페이스의 행이 없다)", (await withTenant({ id: OTHER_WS, slug: "other" }, () => agentRecordEnabled())) === false);
+
+  // ══════════ 끔 ══════════
+  const offAgain = await setSwitch(loginA, { enabled: false });
+  const offAll = await hitAll(), t3 = await toolNames(loginA), me3 = await call("GET", "/api/ui/me", loginA);
+  chk("W14 끄면 기록의 행은 그대로이고 길만 닫힌다(주소 404 · 도구 0개 · 내 정보 false · 금지 도구 빼기도 멈춘다)", offAgain.status === 200 && offAgain.json?.changed === true && offAgain.json?.app === null
+    && JSON.stringify(await rowsNow()) === JSON.stringify(rows0) && offAll.every(closed) && !t3.names.some((n) => REC.has(n)) && me3.json?.agent_record === false
+    && JSON.stringify(await deniedToolsOfJobApp(APP)) === "[]" && (await audits()) === a0 + 2, [offAgain, await rowsNow(), offAll.filter((r) => !closed(r)).length, t3.names.filter((n) => REC.has(n)).length]);
+  const seed2 = await seedBuiltinApps();
+  chk("W14 끈 워크스페이스에 이미 깔린 앱 행은 시딩이 건드리지 않는다(지우지 않는다)", seed2.skipped.includes("agent-record") && (await appIds()).includes("agent-record"), seed2);
+  //  다른 워크스페이스만 켜져 있는 꼴 — 이 워크스페이스의 행은 false, 다른 워크스페이스의 행은 true.
+  await itemsPool.query(`INSERT INTO org_runtime_config(tenant_id, id, agent_record) VALUES($1, 1, true)`, [OTHER_WS]);
+  chk("W21 다른 워크스페이스가 켜져 있어도 이 워크스페이스는 꺼짐이고, 그 워크스페이스의 맥락에서는 켜짐이다", (await agentRecordEnabled()) === false && (await withTenant({ id: OTHER_WS, slug: "other" }, () => agentRecordEnabled())) === true
+    && (await call("GET", "/api/ui/record/agents", loginA)).status === 404, [await agentRecordEnabled()]);
+  await itemsPool.query(`DELETE FROM org_runtime_config WHERE tenant_id = $1`, [OTHER_WS]);
+  clearTenantResolver();
+  const back = await setSwitch(loginA, { enabled: true });
+  const agentsBack = await call("GET", "/api/ui/record/agents", loginA);
+  chk("W14 다시 켜면 남아 있던 기록이 그대로 읽힌다", back.json?.changed === true && agentsBack.status === 200 && agentsBack.json?.agents?.some((a) => a.key === "sw-alpha"), [back, agentsBack.status]);
+
+  // ══════════ 읽기 실패 ══════════
+  const realQuery = itemsPool.query.bind(itemsPool);
+  let thrown = null, safe = null, deniedThrown = null, recordStatus = null, meFail = null, toolsFail = null, reads = 0, failFirst = 0, deniedOnce = null, readsOnce = 0;
+  itemsPool.query = async (sql, ...rest) => {
+    if (typeof sql === "string" && /SELECT agent_record FROM org_runtime_config/.test(sql)) { reads++; if (failFirst === 0 || reads <= failFirst) throw Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }); }
+    return realQuery(sql, ...rest);
+  };
+  try {
+    try { await agentRecordEnabled(); thrown = "통과함"; } catch (e) { thrown = e.code; }
+    try { safe = await agentRecordEnabledSafe(); } catch (e) { safe = `던짐: ${e.code}`; }
+    reads = 0;
+    try { await deniedToolsOfJobApp(APP); deniedThrown = "통과함"; } catch (e) { deniedThrown = e.code; }
+    const readsWhenDown = reads;
+    //  잠깐의 실패 — 첫 읽기만 실패한다. 작업의 금지 도구 읽기는 한 번 더 읽어 답을 얻는다.
+    failFirst = 1; reads = 0;
+    try { deniedOnce = await deniedToolsOfJobApp(APP); } catch (e) { deniedOnce = `던짐: ${e.code}`; }
+    readsOnce = reads; failFirst = 0; reads = readsWhenDown;
+    recordStatus = (await call("GET", "/api/ui/record/agents", loginA)).status;
+    meFail = await call("GET", "/api/ui/me", loginA);
+    toolsFail = await toolNames(loginA);
+  } finally { itemsPool.query = realQuery; }
+  chk("W17 스위치를 읽지 못하면 읽는 함수는 던지고, 금지 도구 읽기도 두 번 읽은 뒤 던진다(그 작업은 돌지 않는다) · 기록의 주소는 500 이다", thrown === "57014" && deniedThrown === "57014" && recordStatus === 500, [thrown, deniedThrown, recordStatus]);
+  chk("W17 잠깐의 읽기 실패 한 번은 작업의 금지 도구 읽기를 넘어뜨리지 않는다(한 번 더 읽어 그 답을 쓴다)", JSON.stringify(deniedOnce) === JSON.stringify(["refund_issue"]) && readsOnce === 2, [deniedOnce, readsOnce]);
+  chk("W17 스위치를 읽지 못해도 내 정보와 세션의 도구 목록은 뜬다 — 꺼짐으로 접는다", safe === false && meFail.status === 200 && meFail.json?.agent_record === false && toolsFail.status === 200 && toolsFail.names.length === t0.names.length && !toolsFail.names.some((n) => REC.has(n)), [safe, meFail.status, toolsFail.names.length]);
+  chk("W17 읽기가 돌아오면 다시 켜짐으로 읽힌다(가로챈 것을 되돌렸다)", (await agentRecordEnabled()) === true);
+  fs.rmSync(FIX, { recursive: true, force: true });
+} catch (e) {
+  fail++; console.error(`FAIL 예외 — ${e?.stack ?? e}`);
+} finally {
+  try { server?.close(); } catch { /* 이미 닫힘 */ }
+  try { const { itemsPool: p } = await import(`${D}/db/client.js`); await p.end(); } catch { /* 이미 닫힘 */ }
+  try { await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`); await su.end(); } catch { /* 정리 실패는 시험 결과와 무관 */ }
+  try { fs.rmSync(TMP, { recursive: true, force: true }); } catch { /* 정리 실패는 시험 결과와 무관 */ }
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

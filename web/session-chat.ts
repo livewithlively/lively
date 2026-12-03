@@ -735,8 +735,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     canSendEmpty: () => !!attachments.tail(),
     pathSession: () => target.id,                 // #5650 답 글 속 세션 폴더 경로(`docs/a.md`)를 이 세션 폴더에서 연다
     askHost: liveDock,                            // 승인(#2055) — 스크롤에 떠내려가지 않는 입력칸 바로 위
+    //  #5835 — 올리는 중엔 보내지 않는다(아직 안 올라간 파일이 지시에서 조용히 빠진다). 이 판정은 **입력칸을 비우기 전**에 한다 —
+    //   종전엔 onSend 안에서 돌아가, 대화창이 이미 비운 입력칸의 글이 사라졌다(상민님 2026-11-30 신고).
+    beforeSend: () => {
+      if (!attachments.busy()) return true;
+      toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요. 쓰던 글은 그대로 있어요.');
+      return false;
+    },
     onSend: async (text) => {
-      if (attachments.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
       //  #4695 T5 — 보낸 글은 더 이상 «쓰던 글» 이 아니다(세션별 기억을 비운다). 못 보내 입력칸으로 돌아오면 그때 다시 기억한다.
       window.clearTimeout(composeTimer); saveComposeDraft(target.id, '');
       //  끄기 전에 답을 기다리던 질문이 떠 있으면, 입력칸에 직접 쓴 글은 그 질문의 답이다 — AI 는 그 질문을 기억하지 못하므로 질문을 붙여 보낸다.
@@ -749,6 +755,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  누를 자리가 없는 세션이면 stopTurn 이 그 자리에서 사실대로 말한다 — 죽은 버튼보다 낫다.
     onStop: () => stopTurn(),
     escActive: () => true,
+    escPending: () => cancellable().length > 0,   // #5835 — «도는 중» 이 아니어도 아직 안 들어간 내 말이 있으면 Esc 가 거둔다
     opening: null,
   });
   //  #3891 — 전달하지 못한 글은 입력칸으로 돌아온다(opts.draft 머리말). 높이도 글에 맞춘다(입력 이벤트가 맞춘다).
@@ -1666,6 +1673,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     //  #4794 — 숨겨 붙여 둔 액자가 «하네스가 처음 그렸다» 를 알렸다 → 이제 터미널로 넘긴다(termWarm 머리말).
     if (m && m.type === 'lively-term-painted') { if (termWarm && String(m.id || '') === target.id) onWarmPainted(); return; }
+    //  #5835 — 사람이 터미널에서 Esc 를 눌렀다. 대화창에서 보낸 말이 아직 배달 중이면(쳤는데 확인 전) 그 말을 거둔다 — 안 그러면 서버의
+    //   제출 지킴이가 Esc 로 입력칸에 되돌아온 글에 Enter 를 다시 누른다. 거둘 말이 없으면 아무 요청도 안 나간다.
+    if (m && m.type === 'lively-term-esc') { if (String(m.id || '') === target.id) void cancelUndelivered('term'); return; }
     //  폰 — 터미널의 글 상자에 쓰는 중이면 아래 탭 바를 걷는다(50-mobile.css .sc-kb). 이 화면이 사라지면 표시도 같이 사라진다.
     if (m && m.type === 'lively-term-composer') { wrap.classList.toggle('sc-kb', !!m.focus); return; }
     if (!m || m.type !== 'lively-term-status') return;
@@ -1991,6 +2001,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     status?: string; err?: string | null;
     /** #4850 — 기록에 그 말이 나타날 때까지 맨 아래에 붙들렸나(view.turn pinned). 에코 없는 말(슬래시 명령·셸)은 안 붙든다. */
     pinned?: boolean;
+    /** #5835 — 아직 서버에 넣는 중인가(POST …/prompt 가 돌고 있다 · 세션을 되살리는 중이다). 이때 거두면 큐 행이 아직 없다. */
+    posting?: boolean;
+    /** #5835 — 사람이 거뒀다(Esc·멈춤). 넣는 중이던 길은 이 표식을 보고 넣지 않거나, 넣자마자 거둔다. */
+    cancelled?: boolean;
+    /** #5835 — 거두는 요청이 나가 있다(답을 기다리는 중). 그새 또 누른 Esc 가 같은 말을 두 번 거두려 들지 않게 한다. */
+    cancelling?: boolean;
+    /** #5835 — 서버 큐가 이 행을 내려놓았다(전달됨·보냄) — 더는 거둘 수 없다. 다시 보내기로 큐에 돌아오면 풀린다. */
+    settled?: boolean;
   }
   const pending: Pending[] = [];
   //  #4819 — 기록이 이미 보여 준 말의 큐 행 id(낙관 말풍선이 기록에 이어졌거나, 그려 둔 기록에 행보다 뒤에 적힌 같은 말이 있다).
@@ -2396,10 +2414,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       }
       if (!pd) pd = addPending(String(row.text), Number(row.id));
       pd.obId = Number(row.id);
-      pd.status = String(row.status ?? ''); pd.err = row.last_error ?? null;
+      pd.status = String(row.status ?? ''); pd.err = row.last_error ?? null; pd.settled = false;
       paintQState(pd, row);
     }
-    for (const pd of pending) if (pd.obId && !items.some((r) => Number(r.id) === pd.obId)) paintQState(pd, null);
+    for (const pd of pending) if (pd.obId && !items.some((r) => Number(r.id) === pd.obId)) { pd.settled = true; paintQState(pd, null); }
     if (pending.some((x) => x.obId)) watchOutbox(); else stopWatchOutbox();
   }
   function watchOutbox(): void {
@@ -2883,9 +2901,13 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     view.removeOpening(); view.list.querySelector('.sc-empty')?.remove();
     const pd = addPending(text);
     view.scrollToBottom();
+    pd.posting = true;
     try {
       const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/prompt`, { method: 'POST', body: JSON.stringify({ text }) }) as { outbox_id?: number; transport?: string; fallback?: string; steered?: boolean; queued?: boolean };
+      pd.posting = false;
       if (r?.outbox_id) pd.obId = Number(r.outbox_id);
+      //  #5835 — 넣는 사이에 사람이 거뒀다(말풍선은 이미 걷고 글은 입력칸에 돌려줬다) — 방금 생긴 큐 행을 거둔다. 첨부는 돌려준 글에 꼬리로 들어 있다.
+      if (pd.cancelled) { onSent?.(); if (r?.outbox_id) await cancelLateRow(target.id, Number(r.outbox_id)); return; }
       // #2055 — app-server 로 보내려다 실패해 종전 경로로 내려갔다. 조용히 접으면 "왜 느리지"의 원인을 아무도 모른다.
       view.setNote(r?.fallback ? `대화 통로를 못 열어 터미널 경로로 보냈어요 — ${r.fallback}` : '');
       // 도는 턴에 **얹었다**(새 턴이 아니다). 그러면 답은 하던 일에 이어 붙어 오므로, 새 턴을 기다리는 표시를
@@ -2918,6 +2940,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //  #5809 — 넘길 때 쓰는 중이라 대화창에 붙들어 둔 판이었다 — 그 글을 보냈으니 이제 터미널로(이 말이 들어간 뒤).
       else if (composeHeld) takeTermAfterHeld(pd);
     } catch (e: any) {
+      pd.posting = false;
+      if (pd.cancelled) return;   // #5835 — 이미 거둔 말이다(글은 입력칸에 있다) — 실패를 또 말하지 않는다
       //  #5620 — 서버가 «멈춘 세션이라 넣지 않았다 — 되살리면 들어간다» 고 답했다(이 화면은 아직 살아 있다고 믿던 틈). 그 자리에서
       //   되살려 **이 말을** 넣는다 — 방금 그린 말풍선을 그대로 잇는다(같은 말이 두 개 서지 않게). 이미 되살리는 중이면 아래 실패 길로.
       if (stoppedCanRevive(e) && !reviving && !destroyed) { await reviveWithPrompt(text, pd); return; }
@@ -2931,10 +2955,93 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       view.input.dispatchEvent(new Event('input'));   // #4695 — 돌려준 글도 세션별로 다시 기억한다
     }
   }
+  // ── 보낸 말 거두기(#5835) ─────────────────────────────────────────────────────────────
+  //  신고(상민님 2026-11-30): «대화창에서 프롬프트 입력하고 터미널로 넘어가기 전에 esc 로 프롬프트 취소하는 게 잘 안 먹는 것 같고, 터미널로
+  //   넘어간 뒤에 esc 눌러서 취소하려 하면 다시 자동 send 가 돼서 esc 한 3~4번 눌러야 멈춰 — 사용자가 명시적으로 esc 누르는 경우 프롬프트 안 가게».
+  //  원인 둘: ① 대화창의 Esc 는 pane 에 Escape 키만 보냈다 — 큐(아웃박스)의 행은 그대로라, 하네스가 뜨면 그 말이 들어갔다
+  //   ② 터미널에서 제출 직후(제출 훅이 도는 동안) Esc 를 누르면 Claude Code 가 그 말을 입력칸에 되돌려 놓는데, 서버의 제출 지킴이가
+  //   그것을 «미제출로 남은 글» 로 읽고 Enter 를 다시 눌렀다(행당 3번 — src/terminal/submit-check.ts).
+  //  규칙: 사람이 명시로 거둔 말은 그 뒤로 들어가지 않는다 — 서버 큐의 행을 지운다(POST …/outbox/cancel · 배달자는 행이 없는 것을 보고 손을 뗀다).
+  //   · 대화창의 Esc·멈춤('chat') — 아직 확인 안 된 내 말 전부. 아직 안 쳤으면 글을 입력칸에 돌려주고, 이미 AI 입력칸에 닿았으면(typed)
+  //     Escape 도 보낸다(그 글은 터미널 입력칸에 남는다 — 여기 또 돌려주면 다시 보낼 때 두 번 들어간다).
+  //   · 터미널에서 누른 Esc('term' — 액자가 알린다, lively-term-esc) — **이미 치기 시작한 말만**. 입력창을 기다리는 말(로그인 화면에서
+  //     메뉴를 닫으려 누른 Esc)까지 지우면 사람의 말을 잃는다. Escape 자체는 사람이 이미 눌렀다.
+  /** 아직 AI 가 받았다는 확인이 없어 거둘 수 있는 대기 말풍선. 실패·미확인 행은 제자리의 [지우기]가 맡는다. */
+  const cancellable = (): Pending[] => pending.filter((p) => !p.cancelled && !p.cancelling && (p.obId ? !p.settled && p.status !== 'failed' && p.status !== 'sent' : !!p.posting));
+  /** 넣는 사이에 거둔 말의 방금 생긴 큐 행을 거둔다 — 못 거두면 그 말은 들어간다. 조용히 넘기지 않는다(글은 이미 입력칸에 돌려줬다 — 다시 보내면 두 번 간다). */
+  async function cancelLateRow(sessionId: string, id: number): Promise<void> {
+    let ok = false;
+    try { ok = (await cancelRows(sessionId, [id])).length > 0; } catch { ok = false; }
+    if (!ok && !destroyed) toast('보내기를 취소하지 못했어요 — 이 말은 그대로 전달됩니다. 입력칸에 돌려 둔 글을 다시 보내면 두 번 들어가요.', true);
+  }
+  async function cancelRows(sessionId: string, ids: number[], typedOnly = false): Promise<Array<{ id: number; typed: boolean }>> {
+    const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(sessionId)}/outbox/cancel`,
+      { method: 'POST', body: JSON.stringify({ ids, ...(typedOnly ? { typed_only: true } : {}) }) }) as { cancelled?: Array<{ id: number; typed?: boolean }> };
+    return (r?.cancelled || []).map((c) => ({ id: Number(c.id), typed: !!c.typed }));
+  }
+  /** 거둔 말풍선을 걷는다. giveBack = 그 글을 입력칸에 돌려준다(아직 AI 입력칸에 안 닿은 말). */
+  function withdrawPending(pd: Pending, giveBack: boolean): void {
+    pd.cancelled = true;
+    //  이 말이 들어가길 기다려 터미널로 넘기려던 판이면 접는다 — 먼저 접어야 «기다릴 말이 없다» 로 읽혀 터미널로 넘어가지 않는다(deliveryPending).
+    if (warmPrompt === pd) {
+      endTermWarm(false); warmOwed = false; warmPrompt = null;
+      if (mode === 'chat') modeChosen = true;   // 돌려 둔 글이 보이는 대화창에 머문다(undeliveredInPlace 와 같다)
+    }
+    const behind = waitingBehind(pd);
+    if (!behind) { running = false; view.settle(pd.t); }
+    dropPending(pd);
+    pd.t.root.remove(); const ri = recs.findIndex((r) => r.t === pd.t); if (ri >= 0) recs.splice(ri, 1);
+    if (cur?.t === pd.t) cur = null;
+    if (!running && !pending.length) view.busy(false);
+    if (!giveBack) return;
+    const typing = view.input.value;
+    view.input.value = typing.trim() ? `${pd.text}\n${typing}` : pd.text;   // 그새 쓰던 글이 있으면 그 앞에 — 어느 쪽도 잃지 않는다
+    view.input.dispatchEvent(new Event('input'));
+  }
+  /** 아직 안 들어간 내 말을 거둔다. 돌려주는 값 = 거둔 것이 있나(있으면 대화창의 Esc 는 여기서 끝난다 — 도는 턴은 다음 Esc 가 멈춘다). */
+  async function cancelUndelivered(from: 'chat' | 'term'): Promise<boolean> {
+    if (destroyed) return false;
+    const cand = cancellable();
+    //  거두는 요청이 이미 나가 있다(Esc 를 연달아 눌렀다) — 이 Esc 도 그 거두기로 친다. 여기서 거짓을 주면 멈춤 길이 pane 에 Escape 를
+    //   보낸다 — 아직 안 친 말이었으면 뜨는 중인 하네스의 신뢰·로그인 창이 그 키에 닫힌다(격리 리뷰).
+    if (!cand.length) return from === 'chat' && pending.some((p) => p.cancelling);
+    let n = 0; let typedN = 0;
+    //  아직 서버에 넣는 중인 말(되살리는 중 · POST 중)은 큐 행이 없다 — 표식만 남기면 그 길이 넣지 않거나 넣자마자 거둔다(sendPrompt · reviveWithPrompt).
+    if (from === 'chat') for (const pd of cand) if (!pd.obId) { withdrawPending(pd, true); n++; }
+    const rows = cand.filter((p) => !!p.obId);
+    if (rows.length) {
+      let got: Array<{ id: number; typed: boolean }> = [];
+      for (const p of rows) p.cancelling = true;
+      try { got = await cancelRows(target.id, rows.map((p) => Number(p.obId)), from === 'term'); }
+      catch (e: any) { if (from === 'chat') toast(`보내기를 취소하지 못했어요. ${e?.message || ''}`.trim()); }
+      finally { for (const p of rows) p.cancelling = false; }
+      for (const c of got) {
+        const pd = rows.find((p) => p.obId === c.id);
+        if (!pd || !pending.includes(pd)) continue;
+        //  터미널에서 끊은 말·이미 AI 입력칸에 닿은 말은 여기 돌려주지 않는다 — 그 글은 터미널 입력칸에 있다.
+        withdrawPending(pd, from === 'chat' && !c.typed);
+        n++; if (c.typed) typedN++;
+      }
+      //  이미 친 말이면 Escape 도 보낸다 — 그새 제출됐으면 그 턴을 끊는다(입력칸에만 있으면 아무 일도 없다). 안 친 말엔 보내지 않는다:
+      //   뜨는 중인 하네스의 신뢰·로그인 창에 Escape 가 가면 그 창이 닫힌다.
+      if (from === 'chat' && typedN && canKeys()) await sendKey('interrupt', true);
+    }
+    if (!n) return false;
+    void syncOutbox();
+    if (from === 'chat') {
+      view.setNote(typedN ? '보내기를 멈췄어요 — 이 말은 이미 AI 입력칸에 들어가 있었어요(터미널 입력칸에 남아 있을 수 있어요).' : '보내기를 취소했어요 — 쓰던 글은 입력칸에 돌려 두었어요.');
+      window.setTimeout(() => { if (!destroyed) view.setNote(''); }, typedN ? 6000 : 3500);
+      try { view.input.focus({ preventScroll: true }); } catch { /* 가려진 입력칸 */ }
+    }
+    return true;
+  }
   /** 돌던 턴을 멈춘다. app-server 세션(#2055)은 tmux 키가 아니라 **그 런타임**에 직접 말한다 —
    *  그 세션의 pane 은 셸이라 Esc 를 받을 곳이 없다(키를 보내면 셸이 먹고 턴은 계속 돈다).
    *  런타임이 없다고 하면(이미 넘겼거나 게이트웨이가 재기동됐다) 종전 키 경로로 내려간다. */
   async function stopTurn(): Promise<void> {
+    //  #5835 — 아직 AI 에게 안 들어간 내 말이 있으면 Esc·멈춤은 **그 말을 거두는 것**이다(Claude Code 도 Esc 가 대기 중인 말부터 입력칸으로 되돌린다).
+    //   종전엔 여기서 pane 에 Escape 만 보냈다 — 하네스가 아직 뜨는 중이면 그 키는 갈 곳이 없고, 큐는 그대로라 말은 결국 들어갔다.
+    if (await cancelUndelivered('chat')) return;
     //  #2439 — 대화 런타임 세션(claude·grok…)은 **하네스 무관 통로**로 멈춘다.
     //  ⚠ interrupted:false 면 그냥 넘어간다 — 멈춘 척하지 않는다. 아래 키 경로가 이어받고,
     //   그것도 안 되면 «멈출 턴이 없어요» 로 사실을 말한다(죽은 버튼보다 낫다).
@@ -2994,13 +3101,15 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   /** #4996 같은 id 로 되살아났다 — 화면을 다시 만들지 않고 여기서 이어 간다(resumeSession stayIfSame 머리말).
    *  다시 마운트된 화면이 하던 일(#4794)을 그대로 한다: 보낸 말풍선을 «전달 대기» 로 · 그 말이 들어가야 넘긴다(warmPrompt) ·
    *  터미널은 숨긴 채 먼저 붙인다(warmOwed → applyRow 가 startTermWarm). */
-  function reviveInPlace(pd: Pending): void {
+  function reviveInPlace(pd: Pending | null): void {
     revivedAt = Date.now();
     goneByFrame = false; goneCanRestore = false; termGoneN = 0; deadFooterOn = false;
     //  죽은 박스에 붙어 있던 액자는 걷는다 — 되살린 박스엔 새 액자가 붙는다(다시 마운트된 화면과 같다).
     if (termFrame) { termFrame.remove(); termFrame = null; termReady = false; termQueue = []; emitView(); }
-    modeChosen = false;   // 말을 보냈다 = 하네스가 뜨면 터미널로(다시 마운트된 화면은 늘 이 값으로 섰다)
     composeHeld = false;
+    //  #5835 — 되살리는 사이에 사람이 그 말을 거뒀다(pd 없음): 세션은 다시 떴지만 넣을 말이 없다. 돌려 둔 글이 보이는 대화창에 머문다.
+    if (!pd) { modeChosen = true; warmPrompt = null; warmOwed = false; applyRow(aliveRow(target)); return; }
+    modeChosen = false;   // 말을 보냈다 = 하네스가 뜨면 터미널로(다시 마운트된 화면은 늘 이 값으로 섰다)
     view.setNote('');
     pd.state.textContent = QSTATE_TEXT.queued;
     warmPrompt = pd; warmTyped = false; warmOwed = true;
@@ -3026,6 +3135,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     view.removeOpening(); view.list.querySelector('.sc-empty')?.remove();
     //  #5620 — 보통 보내기가 그린 말풍선(drawn)이 있으면 그것을 잇는다 — 서버가 «멈춘 세션» 이라고 돌려보낸 말이다.
     const pd = drawn ?? addPending(text);
+    pd.posting = true;   // #5835 — 되살리는 동안 Esc 로 거둘 수 있다(아래 beforeRoute 가 그 표식을 보고 넣지 않는다)
     //  #4695 T5 — 하네스 종료 규칙이 끈 세션에 말을 걸면 여기로 온다(컨테이너 → tmux → 하네스 이어 열기 → 전달). 운영 p50 약 5초다.
     pd.state.textContent = '준비 중이에요 — AI 를 다시 띄워 이 말을 전달합니다(보통 5초 안팎 걸립니다).';
     view.scrollToBottom();
@@ -3037,18 +3147,30 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         onRetry: () => { if (!destroyed) pd.state.textContent = '연결이 잠깐 끊겨 다시 여는 중…'; },
       }, async (newId, stay) => {
         //  #4996 — 같은 id 로 되살아났으면 이 화면이 그대로 이어 간다(reviveInPlace) — 옮겨 갈 화면에 첫 지시를 맡기지 않는다.
+        //  #5835 — 되살리는 사이에 사람이 이 말을 거뒀다(Esc) — 세션은 다시 떴지만 **이 말은 넣지 않는다.** 글은 이미 입력칸에 돌려줬다
+        //   (옮겨 가는 판이면 옮겨 간 화면의 입력칸으로 — opts.draft).
+        if (pd.cancelled) { if (stay) reviveInPlace(null); else rememberUnsentDraft(newId, text); return; }
         if (stay) reviveInPlace(pd); else rememberFirstPrompt(newId, text);
         try {
           const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(newId)}/prompt`, { method: 'POST', body: JSON.stringify({ text }) }) as { outbox_id?: number };
+          pd.posting = false;
+          if (r?.outbox_id) pd.obId = Number(r.outbox_id);
+          //  #5835 — 넣는 사이에 거뒀다 — 방금 생긴 큐 행을 거둔다. 옮겨 가는 판이면 그 화면이 간 것처럼 그리지 않게 첫 지시도 걷는다.
+          if (pd.cancelled) {
+            if (!stay) { takeFirstPrompt(newId); rememberUnsentDraft(newId, text); }
+            if (r?.outbox_id) await cancelLateRow(newId, Number(r.outbox_id));
+            return;
+          }
           //  #4996 — 그 자리에서 이어 가는 화면은 이 말을 서버 큐 행에 잇고(대기·실패·다시 보내기 줄) 지켜볼 곳을 정해 읽기를 건다 —
           //   보통 보내기(sendPrompt)와 같다. 다시 마운트되던 시절엔 새 화면의 open() 이 syncOutbox 로 이 일을 했다.
           if (stay && !destroyed) {
-            if (r?.outbox_id) pd.obId = Number(r.outbox_id);
             if (!src) src = remoteNode() ? logSrc() : { kind: 'box', id: target.id };
             if (src) schedule();
             void syncOutbox();
           }
         } catch (e: any) {
+          pd.posting = false;
+          if (pd.cancelled) { if (!stay) { takeFirstPrompt(newId); rememberUnsentDraft(newId, text); } return; }   // #5835 — 이미 거둔 말
           if (stay) { undeliveredInPlace(pd, text); return; }
           takeFirstPrompt(newId);              // 안 간 말을 간 것처럼 그리지 않는다
           rememberUnsentDraft(newId, text);    // 옮겨 간 화면의 입력칸으로(opts.draft)
@@ -3056,7 +3178,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         }
       });
     } finally { reviving = false; }
+    pd.posting = false;
     if (routed || destroyed) return;
+    if (pd.cancelled) return;   // #5835 — 사람이 이미 거둔 말이다(말풍선은 걷었고 글은 입력칸에 있다)
     //  못 열었다 — 사유는 resumeSession 이 토스트로 이미 말했다. 여기서는 **그 말이 안 갔다는 사실**을 제자리에 남긴다.
     dropPending(pd);
     pd.state.remove(); running = false;

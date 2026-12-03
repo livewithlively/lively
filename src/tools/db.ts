@@ -42,6 +42,154 @@ interface DbToolDef {
   handler: ToolCallback<ZodRawShape>;
 }
 
+export interface ReadQueryResult { source: string; columns: string[]; rows: unknown[][]; rowCount: number; truncated: boolean; masked?: number }
+
+/** 읽기 전용 조회 한 번 — db_query 와 같은 길(소스 권한 · self 제한 · 언마스크 · 정책 · 안전 SELECT · 마스킹 · 접근 기록). 지표 계산법 실행기(#5827)도 이것을 부른다. */
+export async function runReadQuery(user: LivelyUser, sql: string, source: string | undefined, harness: string | null = null): Promise<ReadQueryResult> {
+  await requireDbToolForAppServer(user, "db_query");
+  await refreshSources();
+  await refreshPolicy();
+  const src = resolveSourceName(source);
+  await requireDbSourceAccess(user, src); // 방어선 0: 소스별 권한(#5799 — 역할을 받은 구성원은 소스별 지정까지)
+  await requireSelfSourceAllowed(user, src); // 방어선 0-b(#1291): self 는 잠긴 맥락이 있으면 admin 만
+  const cfg = getSourceConfig(src);
+  if (!cfg) throw new Error(`db source '${src}' 설정을 찾을 수 없습니다`); // 리프레시-삭제 경합 방어
+  // P4(#746) — raw-PII 언마스크: 요청 멤버의 유효 grant 를 해소해 마스킹 대상에서 per-user 차감.
+  //  Gate1(파생차단)·Gate2(값마스킹)·fail-closed 카운트가 요청자 기준으로 자연 정합(권한자는 그 컬럼 raw 조회).
+  const unmask = await resolveUnmaskKeys(user.userId, src);
+  const policy = getSourcePolicy(src, unmask.keys);
+  const gateOpts: SafeSelectOpts | undefined =
+    cfg.driver === "mysql" ? { dialect: "mysql", schema: cfg.database } : undefined;
+
+  // P5(#746) — 게이트1 차단·실행 실패·성공 전부 db_access_log 에 남도록 게이트1부터 try 안에서 진행한다.
+  const started = Date.now();
+  const auditBase = {
+    userId: user.userId, tokenHashPrefix: user.tokenHashPrefix ?? null, harness: harness ?? null,
+    op: "query" as const, source: src, sql,
+  };
+  let planTables: string[] = [];
+  let maskedColNames: string[] = [];
+  let unmaskedColNames: string[] = [];
+  let unmaskedGrantIds: string[] = [];
+  try {
+    // 방어선 1·2 + 게이트1(테이블 allow/deny · 마스킹-파생 차단) — mysql 은 dialect+크로스-스키마 거부(#715).
+    const plan = assertSafeSelect(sql, policy, gateOpts);
+    planTables = plan.tables ?? [];
+
+    // ── 엔진별 실행 → 엔진 중립 형태(rows + fields.srcKey)로 정규화 ──
+    interface NormResult { columns: string[]; rows: unknown[][]; rowCount: number; truncated: boolean; fields: FieldMeta[] }
+    let out: NormResult;
+    let attrStyles: Map<string, MaskStyle> | null = null;
+    if (cfg.driver === "mysql") {
+      // mysql(#715): 출처가 결과 필드(orgTable/orgName)에 직접 실려 온다 — 정책 키(table.col)와 같은 도메인.
+      const pool = (await getMysqlPool(src)) as unknown as MysqlPoolLike;
+      out = await execReadQueryMysql(pool, { timeoutMs: cfg.timeoutMs, maxRows: cfg.maxRows, database: cfg.database }, sql);
+      if (policy.hasMasks || unmask.keys.size > 0) attrStyles = getMaskStyleMap(src, unmask.keys);
+    } else {
+      const pool = await getPool(src);
+      const client = await pool.connect();
+      let r: DbQueryResult;
+      // #1291 v3 — self 는 행 단위로 거른다. 뷰어에게 안 보이는 것들의 id 를 이 커넥션에 심고(트랜잭션 **밖**:
+      //  읽기전용 안에선 INSERT 가 막힌다) 비특권 롤로 내려가 실행한다. 판정은 전부 술어 SoT 가 했다.
+      const selfRls = src === SELF_SOURCE && selfRlsReady();
+      const runCfg = selfRls ? { ...cfg, asRole: SELF_RLS_ROLE } : cfg;
+      try {
+        if (selfRls) await plantScope(client, viewerOf(user));
+        r = await execReadQuery(client, runCfg, user.userId, sql);
+      } catch (e) {
+        await client.query("ROLLBACK").catch(() => { /* 이미 실패 — 정리 시도만 */ });
+        throw e;
+      } finally {
+        if (selfRls) await clearScope(client);
+        client.release();
+      }
+      out = {
+        ...r,
+        rows: r.rows as unknown[][],
+        fields: r.fields.map((f) => ({ name: f.name, srcKey: f.tableID && f.columnID ? `${f.tableID}:${f.columnID}` : null })),
+      };
+      // 게이트2(pg) — (table,col) 정책을 소스 카탈로그의 (oid,attnum)=srcKey 로 해석.
+      if (policy.hasMasks || unmask.keys.size > 0) attrStyles = await resolveMaskedAttrs(src, pool, unmask.keys);
+    }
+
+    let masked = 0;
+    if (attrStyles) {
+      // 게이트2 — DB 가 알려주는 출처(srcKey)로 마스킹 대상 식별해 게이트웨이에서 값 마스킹(고객 DB 무수정).
+      const targets = planMaskTargets(out.fields, attrStyles);
+      // fail-closed — 게이트1 기대 마스킹 출력에 미달(뷰/무출처 등)하면 유출 대신 거부.
+      if (targets.length < plan.minMaskedOutputs || (plan.hasTopStarOverMaskedTable && targets.length === 0)) {
+        throw new Error("마스킹 검증 실패 — 개인정보 컬럼의 출처를 확인할 수 없어 쿼리를 거부합니다(컬럼을 명시하거나 관리자에게 문의)");
+      }
+      if (targets.length > 0) out = { ...out, rows: applyRowMasking(out.rows, targets) };
+      masked = targets.length;
+      maskedColNames = targets.map((t) => out.fields[t.index]?.name ?? `#${t.index}`);
+    }
+
+    // P4 — 이 쿼리 출력에 '실제로 반환된' 언마스크 컬럼만 감사에 기록(테이블 멤버십이 아니라 out.fields 기준 — 과다기록 방지).
+    //  mysql: srcKey 자체가 `table.col` / pg: 캐시된 srcKeyToCol(oid:attnum→table.col)로 되돌린다. grant_ids 는 그 컬럼을 연 grant 만.
+    if (unmask.keys.size > 0) {
+      const s2c = cfg.driver === "mysql" ? null : peekMaskedSrcKeyToCol(src);
+      const outCols = new Set<string>();
+      for (const f of out.fields) {
+        if (!f.srcKey) continue;
+        const col = cfg.driver === "mysql" ? f.srcKey : s2c?.get(f.srcKey);
+        if (col && unmask.keys.has(col)) outCols.add(col);
+      }
+      unmaskedColNames = [...outCols];
+      const gidSet = new Set<string>();
+      for (const col of outCols) for (const gid of (unmask.grantsByKey.get(col) ?? [])) gidSet.add(gid);
+      unmaskedGrantIds = [...gidSet];
+    }
+
+    // P5 — 조회 대상 식별자(subject) 수집: 지정 컬럼(org_db_subject_key)의 반환값만 상한부.
+    //  mysql=srcKey(table.col) 직접 매칭 / pg=카탈로그 해석(oid:attnum→table.col). 마스킹 적용 후 값 기준(fail-safe).
+    let subjectKeys: ReturnType<typeof collectSubjectKeys> = null;
+    const subjSet = getSubjectColSet(src);
+    if (subjSet.size > 0) {
+      if (cfg.driver === "mysql") {
+        subjectKeys = collectSubjectKeys(out.fields, out.rows, (k) => (subjSet.has(k) ? k : null));
+      } else {
+        const attrs = await resolveSubjectAttrs(src, await getPool(src));
+        subjectKeys = collectSubjectKeys(out.fields, out.rows, (k) => attrs.get(k) ?? null);
+      }
+    }
+
+    // P5 — 감사 우선(fail-closed): 기록이 성공해야 결과를 반환한다(실패 시 AuditWriteError → 아래 catch).
+    await persistAccessOrThrow({
+      ...auditBase, tables: planTables, maskedColumns: maskedColNames,
+      unmaskedColumns: unmaskedColNames, grantIds: unmaskedGrantIds.length > 0 ? unmaskedGrantIds : null,
+      rowCount: out.rowCount, durationMs: Date.now() - started, ok: true, subjectKeys,
+    });
+    auditQuery({ userId: user.userId, source: src, sql, rowCount: out.rowCount, ms: Date.now() - started, ok: true, masked });
+    return { source: src, columns: out.columns, rows: out.rows, rowCount: out.rowCount, truncated: out.truncated, ...(masked ? { masked } : {}) };
+  } catch (e) {
+    auditQuery({
+      userId: user.userId,
+      source: src,
+      sql,
+      rowCount: 0,
+      ms: Date.now() - started,
+      ok: false,
+      error: (e as Error).message,
+    });
+    // P5 — 차단(게이트1)·실행 실패도 감사에 남긴다(best-effort). 감사 실패로 인한 거부(AuditWriteError)는 재시도 무의미.
+    if (!(e instanceof AuditWriteError)) {
+      // 게이트1 차단 시 plan 이 없으므로, firewall 이 에러에 실어준 참조 테이블로 감사 행을 채운다.
+      const errTables = (e as { tables?: string[] }).tables;
+      if (planTables.length === 0 && Array.isArray(errTables)) planTables = errTables;
+      persistAccessBestEffort({
+        ...auditBase, tables: planTables, maskedColumns: maskedColNames,
+        rowCount: 0, durationMs: Date.now() - started, ok: false, error: (e as Error).message, subjectKeys: null,
+      });
+    }
+    // 감사에 원문을 남긴 뒤 사용자용 메시지만 보강한다(#1259) — 감사 문구는 분류·집계에 쓰이므로 안정되게 둔다.
+    if (e instanceof Error && !(e instanceof AuditWriteError)) {
+      throw await enrichSchemaError(e, src, planTables);
+    }
+    throw e;
+  }
+}
+
 // harness: 이 요청의 접속 신원(buildServer 가 전달) — db 접근 감사(P5, #746)의 harness 귀속에 쓴다.
 //  메타(DB_TOOLS) 파생은 harness 없이 호출한다(핸들러 미사용).
 function dbToolDefs(harness?: string | null): DbToolDef[] {
@@ -182,156 +330,8 @@ function dbToolDefs(harness?: string | null): DbToolDef[] {
         inputSchema: { type: "object", required: ["sql"], properties: { sql: { type: "string", description: "실행할 단일 SELECT 문" }, source: { type: "string", description: "데이터소스 이름(db_sources 로 확인)" } } },
       },
       handler: async ({ sql, source }, extra) => {
-        const user = resolveUser(extra);
-        await requireDbToolForAppServer(user, "db_query");
-        await refreshSources();
-        await refreshPolicy();
-        const src = resolveSourceName(source);
-        await requireDbSourceAccess(user, src); // 방어선 0: 소스별 권한(#5799 — 역할을 받은 구성원은 소스별 지정까지)
-        await requireSelfSourceAllowed(user, src); // 방어선 0-b(#1291): self 는 잠긴 맥락이 있으면 admin 만
-        const cfg = getSourceConfig(src);
-        if (!cfg) throw new Error(`db source '${src}' 설정을 찾을 수 없습니다`); // 리프레시-삭제 경합 방어
-        // P4(#746) — raw-PII 언마스크: 요청 멤버의 유효 grant 를 해소해 마스킹 대상에서 per-user 차감.
-        //  Gate1(파생차단)·Gate2(값마스킹)·fail-closed 카운트가 요청자 기준으로 자연 정합(권한자는 그 컬럼 raw 조회).
-        const unmask = await resolveUnmaskKeys(user.userId, src);
-        const policy = getSourcePolicy(src, unmask.keys);
-        const gateOpts: SafeSelectOpts | undefined =
-          cfg.driver === "mysql" ? { dialect: "mysql", schema: cfg.database } : undefined;
-
-        // P5(#746) — 게이트1 차단·실행 실패·성공 전부 db_access_log 에 남도록 게이트1부터 try 안에서 진행한다.
-        const started = Date.now();
-        const auditBase = {
-          userId: user.userId, tokenHashPrefix: user.tokenHashPrefix ?? null, harness: harness ?? null,
-          op: "query" as const, source: src, sql,
-        };
-        let planTables: string[] = [];
-        let maskedColNames: string[] = [];
-        let unmaskedColNames: string[] = [];
-        let unmaskedGrantIds: string[] = [];
-        try {
-          // 방어선 1·2 + 게이트1(테이블 allow/deny · 마스킹-파생 차단) — mysql 은 dialect+크로스-스키마 거부(#715).
-          const plan = assertSafeSelect(sql, policy, gateOpts);
-          planTables = plan.tables ?? [];
-
-          // ── 엔진별 실행 → 엔진 중립 형태(rows + fields.srcKey)로 정규화 ──
-          interface NormResult { columns: string[]; rows: unknown[][]; rowCount: number; truncated: boolean; fields: FieldMeta[] }
-          let out: NormResult;
-          let attrStyles: Map<string, MaskStyle> | null = null;
-          if (cfg.driver === "mysql") {
-            // mysql(#715): 출처가 결과 필드(orgTable/orgName)에 직접 실려 온다 — 정책 키(table.col)와 같은 도메인.
-            const pool = (await getMysqlPool(src)) as unknown as MysqlPoolLike;
-            out = await execReadQueryMysql(pool, { timeoutMs: cfg.timeoutMs, maxRows: cfg.maxRows, database: cfg.database }, sql);
-            if (policy.hasMasks || unmask.keys.size > 0) attrStyles = getMaskStyleMap(src, unmask.keys);
-          } else {
-            const pool = await getPool(src);
-            const client = await pool.connect();
-            let r: DbQueryResult;
-            // #1291 v3 — self 는 행 단위로 거른다. 뷰어에게 안 보이는 것들의 id 를 이 커넥션에 심고(트랜잭션 **밖**:
-            //  읽기전용 안에선 INSERT 가 막힌다) 비특권 롤로 내려가 실행한다. 판정은 전부 술어 SoT 가 했다.
-            const selfRls = src === SELF_SOURCE && selfRlsReady();
-            const runCfg = selfRls ? { ...cfg, asRole: SELF_RLS_ROLE } : cfg;
-            try {
-              if (selfRls) await plantScope(client, viewerOf(user));
-              r = await execReadQuery(client, runCfg, user.userId, sql);
-            } catch (e) {
-              await client.query("ROLLBACK").catch(() => { /* 이미 실패 — 정리 시도만 */ });
-              throw e;
-            } finally {
-              if (selfRls) await clearScope(client);
-              client.release();
-            }
-            out = {
-              ...r,
-              rows: r.rows as unknown[][],
-              fields: r.fields.map((f) => ({ name: f.name, srcKey: f.tableID && f.columnID ? `${f.tableID}:${f.columnID}` : null })),
-            };
-            // 게이트2(pg) — (table,col) 정책을 소스 카탈로그의 (oid,attnum)=srcKey 로 해석.
-            if (policy.hasMasks || unmask.keys.size > 0) attrStyles = await resolveMaskedAttrs(src, pool, unmask.keys);
-          }
-
-          let masked = 0;
-          if (attrStyles) {
-            // 게이트2 — DB 가 알려주는 출처(srcKey)로 마스킹 대상 식별해 게이트웨이에서 값 마스킹(고객 DB 무수정).
-            const targets = planMaskTargets(out.fields, attrStyles);
-            // fail-closed — 게이트1 기대 마스킹 출력에 미달(뷰/무출처 등)하면 유출 대신 거부.
-            if (targets.length < plan.minMaskedOutputs || (plan.hasTopStarOverMaskedTable && targets.length === 0)) {
-              throw new Error("마스킹 검증 실패 — 개인정보 컬럼의 출처를 확인할 수 없어 쿼리를 거부합니다(컬럼을 명시하거나 관리자에게 문의)");
-            }
-            if (targets.length > 0) out = { ...out, rows: applyRowMasking(out.rows, targets) };
-            masked = targets.length;
-            maskedColNames = targets.map((t) => out.fields[t.index]?.name ?? `#${t.index}`);
-          }
-
-          // P4 — 이 쿼리 출력에 '실제로 반환된' 언마스크 컬럼만 감사에 기록(테이블 멤버십이 아니라 out.fields 기준 — 과다기록 방지).
-          //  mysql: srcKey 자체가 `table.col` / pg: 캐시된 srcKeyToCol(oid:attnum→table.col)로 되돌린다. grant_ids 는 그 컬럼을 연 grant 만.
-          if (unmask.keys.size > 0) {
-            const s2c = cfg.driver === "mysql" ? null : peekMaskedSrcKeyToCol(src);
-            const outCols = new Set<string>();
-            for (const f of out.fields) {
-              if (!f.srcKey) continue;
-              const col = cfg.driver === "mysql" ? f.srcKey : s2c?.get(f.srcKey);
-              if (col && unmask.keys.has(col)) outCols.add(col);
-            }
-            unmaskedColNames = [...outCols];
-            const gidSet = new Set<string>();
-            for (const col of outCols) for (const gid of (unmask.grantsByKey.get(col) ?? [])) gidSet.add(gid);
-            unmaskedGrantIds = [...gidSet];
-          }
-
-          // P5 — 조회 대상 식별자(subject) 수집: 지정 컬럼(org_db_subject_key)의 반환값만 상한부.
-          //  mysql=srcKey(table.col) 직접 매칭 / pg=카탈로그 해석(oid:attnum→table.col). 마스킹 적용 후 값 기준(fail-safe).
-          let subjectKeys: ReturnType<typeof collectSubjectKeys> = null;
-          const subjSet = getSubjectColSet(src);
-          if (subjSet.size > 0) {
-            if (cfg.driver === "mysql") {
-              subjectKeys = collectSubjectKeys(out.fields, out.rows, (k) => (subjSet.has(k) ? k : null));
-            } else {
-              const attrs = await resolveSubjectAttrs(src, await getPool(src));
-              subjectKeys = collectSubjectKeys(out.fields, out.rows, (k) => attrs.get(k) ?? null);
-            }
-          }
-
-          // P5 — 감사 우선(fail-closed): 기록이 성공해야 결과를 반환한다(실패 시 AuditWriteError → 아래 catch).
-          await persistAccessOrThrow({
-            ...auditBase, tables: planTables, maskedColumns: maskedColNames,
-            unmaskedColumns: unmaskedColNames, grantIds: unmaskedGrantIds.length > 0 ? unmaskedGrantIds : null,
-            rowCount: out.rowCount, durationMs: Date.now() - started, ok: true, subjectKeys,
-          });
-          auditQuery({ userId: user.userId, source: src, sql, rowCount: out.rowCount, ms: Date.now() - started, ok: true, masked });
-          return {
-            content: [{
-              type: "text",
-              text: JSON.stringify(
-                { source: src, columns: out.columns, rows: out.rows, rowCount: out.rowCount, truncated: out.truncated, ...(masked ? { masked } : {}) },
-                null, 2),
-            }],
-          };
-        } catch (e) {
-          auditQuery({
-            userId: user.userId,
-            source: src,
-            sql,
-            rowCount: 0,
-            ms: Date.now() - started,
-            ok: false,
-            error: (e as Error).message,
-          });
-          // P5 — 차단(게이트1)·실행 실패도 감사에 남긴다(best-effort). 감사 실패로 인한 거부(AuditWriteError)는 재시도 무의미.
-          if (!(e instanceof AuditWriteError)) {
-            // 게이트1 차단 시 plan 이 없으므로, firewall 이 에러에 실어준 참조 테이블로 감사 행을 채운다.
-            const errTables = (e as { tables?: string[] }).tables;
-            if (planTables.length === 0 && Array.isArray(errTables)) planTables = errTables;
-            persistAccessBestEffort({
-              ...auditBase, tables: planTables, maskedColumns: maskedColNames,
-              rowCount: 0, durationMs: Date.now() - started, ok: false, error: (e as Error).message, subjectKeys: null,
-            });
-          }
-          // 감사에 원문을 남긴 뒤 사용자용 메시지만 보강한다(#1259) — 감사 문구는 분류·집계에 쓰이므로 안정되게 둔다.
-          if (e instanceof Error && !(e instanceof AuditWriteError)) {
-            throw await enrichSchemaError(e, src, planTables);
-          }
-          throw e;
-        }
+        const out = await runReadQuery(resolveUser(extra), sql, source, harness ?? null);
+        return { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] };
       },
     },
   ];

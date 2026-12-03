@@ -20,6 +20,7 @@ import { UploadBook, fmtBytes, upPercent, upStatusText } from './upload-queue.js
 import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 링크(#/f · #/k/)는 새 탭이 아니라 곁칸에서(정본 web/lib/ui-link.ts 의 사본)
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
+import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
 declare const Terminal: any;
@@ -740,6 +741,7 @@ export function __injectRefsForTest(refs: Record<string, any>): void {
   if ('statusEl' in refs) statusEl = refs.statusEl;
   if ('panesEl' in refs) panesEl = refs.panesEl;
   if ('explorerEl' in refs) explorerEl = refs.explorerEl;
+  if ('mdockEl' in refs) mdockEl = refs.mdockEl;   // #5820 입력칸 접기 시험 — 글 상자가 켜진 폰 화면으로 둔다
   if ('echoWaitMs' in refs) ECHO_WAIT_MS = refs.echoWaitMs;
   if ('uploadDoneMs' in refs) UPLOAD_DONE_MS = refs.uploadDoneMs;
 }
@@ -999,7 +1001,7 @@ function doNudge() {
   if (++nudgeTries > MAX_NUDGES) return;
   // ⚠ 넛지 직전에 fit 을 확정한다 — 폰트 정착 전 크기로 넛지하면 앱이 **다른 크기로** 전체를 그려
   //  클라 화면과 어긋난다(실측: 상단 일부가 화면 위로 벗어남). 넛지는 '지금 확정된 크기'를 기준으로만 의미가 있다.
-  try { if (fit) fit.fit(); } catch (_) { /* noop */ }
+  try { if (fit) fitTerm(); } catch (_) { /* noop */ }
   const msgs = nudgeSizes(term && term.cols, term && term.rows);
   if (!msgs || !ws || ws.readyState !== 1) return;
   dlog('nudge', '#' + nudgeTries + ' ' + msgs[1].c + 'x' + msgs[1].r);
@@ -1202,12 +1204,40 @@ export function fitMeasured(d) {
 function canReportSize() {
   try { return fitMeasured(fit && fit.proposeDimensions()); } catch (_) { return false; }
 }
+// ── 입력칸 접기(#5820, 폰) — 터미널을 접은 줄 수만큼 **더 길게** 잡는다 ────────────────────────────────
+//  원준 2026-11-29 «상태줄은 자르지 말고 그 윗부분만 딱 자르면 되잖아». 터미널은 글자를 캔버스 한 장에 그려 가운데 줄만 뺄 수 없다.
+//  그래서 PTY 를 «보이는 줄 + 접을 줄(foldRows)» 로 잡는다 — Claude Code 는 화면 맨 아래에 [입력칸][상태 줄] 을 그리므로
+//  그 둘이 보이는 칸 밖으로 밀려나고, 대화는 화면 끝까지 내려온다. 상태 줄은 같은 색으로 다시 그려 맨 아래에 얹는다(foldStatusEl).
+//  판정 · 켜고 끄기는 scanScreen 의 foldScan. 맞춤(fit)은 전부 이 함수를 지난다 — 안 지나면 접힌 줄 수를 잃고 칸이 다시 보인다.
+let foldRows = 0;
+let foldLockUntil = 0;
+let foldStatusEl: HTMLElement | null = null;
+function fitTerm(): void {
+  if (!fit || !term) return;
+  if (!foldRows) { fit.fit(); return; }
+  let d: any = null;
+  try { d = fit.proposeDimensions(); } catch (_) { d = null; }
+  if (!fitMeasured(d)) { fit.fit(); return; }
+  if (term.cols !== d.cols || term.rows !== d.rows + foldRows) term.resize(d.cols, d.rows + foldRows);
+}
+/** 오른쪽 스크롤 막대 자리를 칸으로 채운다(#5858, 상민님 2026-12-01 «웹터미널 화면 우측 가장자리에 비활성화된 스크롤바가 의미없이 자리차지하는데
+ *  이거 없애고 웹터미널 내용 화면으로 채워줘»). 막대는 terminal.html 의 CSS 가 감춘다 — 그런데 FitAddon 0.10 은 칸 수를 낼 때 늘
+ *  core.viewport.scrollBarWidth 를 뺀다(scrollback 0 일 때만 안 뺀다). 그 값은 xterm 5.5 가 open 때 **한 번** 잰 막대 폭이고, 재서 0 이면
+ *  (맥의 덮는 막대 · 막대를 감춘 지금) 덮는 막대가 캔버스 밑에 깔리지 않게 15 로 친다. 그래서 막대를 감춰도 오른쪽 15px 가 빈 채로 남는다.
+ *  xterm 안에서 이 값을 읽는 곳은 FitAddon 뿐이라(5.5.0 실측 — 생성자의 대입 둘이 전부) 0 으로 두면 칸이 오른쪽 끝까지 찬다.
+ *  ⚠ 내부 값이다 — xterm 을 올리면(6.x 는 뷰포트를 새로 짰다) 이 자리를 다시 본다. 모양이 다르면 아무것도 안 한다(종전 폭 그대로). */
+export function dropScrollbarGutter(t: any): void {
+  try {
+    const vp = t && t._core && t._core.viewport;
+    if (vp && typeof vp.scrollBarWidth === 'number') vp.scrollBarWidth = 0;
+  } catch (_) { /* noop */ }
+}
 // fit 후 '크기가 실제로 바뀐 경우에만' pty resize 전송 — 불필요한 SIGWINCH(→ 쉘 프롬프트 재출력이
 //  tmux 히스토리에 중복으로 쌓이는 원인) 제거.
 export function applyFit() {
   if (!fit || !term) return;
   if (!canReportSize()) return;   // 못 잰다 = 이 프레임은 안 보인다 — 기본값 80x24 를 통지하지 않는다(위 주석)
-  try { fit.fit(); } catch (_) { /* noop */ }
+  try { fitTerm(); } catch (_) { /* noop */ }
   if (ws && ws.readyState === 1 && (term.cols !== lastCols || term.rows !== lastRows)) {
     lastCols = term.cols; lastRows = term.rows;
     dlog('fit', term.cols + 'x' + term.rows);
@@ -1246,7 +1276,7 @@ function forceRedraw() {
   //  그대로 나간다. visibilitychange 는 display:none 인 iframe 에도 똑같이 뜨므로(문서 가시성은 최상위 탭의
   //  것이다) 창을 한 번 다녀오면 숨은 세션 프레임까지 전부 이 경로를 탄다 — canReportSize 주석의 사고 경로.
   if (!canReportSize()) return;
-  try { fit.fit(); } catch (_) { /* noop */ }
+  try { fitTerm(); } catch (_) { /* noop */ }
   if (ws && ws.readyState === 1) {
     lastCols = term.cols; lastRows = term.rows;
     try { ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows })); } catch (_) { /* noop */ }
@@ -1279,7 +1309,7 @@ function forceRedraw() {
 //  다시 수행해 페이지 새로고침에 준하는 복구를 한다(이미 검증된 자동재연결 경로 재사용, tmux 세션은 영속).
 function softReconnect() {
   if (sessionEnded) return;      // 종료된 세션엔 붙을 곳이 없다(#835) — 마지막 화면을 그대로 둔다
-  try { if (fit && term) fit.fit(); } catch (_) { /* noop */ }
+  try { if (fit && term) fitTerm(); } catch (_) { /* noop */ }
   didBackfill = false;           // 재연결 시 현재 화면 백필을 다시 받게
   reconnectDelay = 250;          // 즉시성 — onclose 자동재연결이 곧바로 붙도록 짧게
   if (ws && ws.readyState <= 1) { try { ws.close(); } catch (_) { /* noop */ } } // onclose → scheduleReconnect → connectNow
@@ -3064,6 +3094,13 @@ export function setupClipboard() {
     //  단독 탭(EMBED 아님)에서는 넘길 셸이 없다 — 그때는 가로채지 않고 그대로 흘려보낸다(공연히 키를 삼키지 않는다).
     //  #4530 — 판정은 글자가 아니라 **자판 위치까지** 본다. 한글 입력기가 켜져 있으면 ⌘K 의 e.key 가 'ㅏ' 로 오고,
     //   맥 Option+K 는 '˚' 로 온다 — 종전 `e.key === 'k'` 판정으로는 둘 다 안 넘어갔다(isTerminalOmniChord).
+    //  #5835 — 사람이 Esc 를 눌렀다는 사실을 세션 화면(부모)에 알린다. 키는 그대로 pane 으로 간다(삼키지 않는다).
+    //   대화창에서 보낸 말이 아직 배달 중이면 화면이 그 말을 거둔다(session-chat cancelUndelivered) — 안 그러면 서버의 제출 지킴이가
+    //   Esc 로 입력칸에 되돌아온 글에 Enter 를 다시 눌러, 끊은 말이 또 들어간다(상민님 2026-11-30: «esc 를 3~4번 눌러야 멈춰»).
+    //   한글 조합 중의 Esc(조합 취소)·수정자와 함께 누른 Esc 는 알리지 않는다. 단독 탭엔 알릴 화면이 없다.
+    if (EMBED && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+      try { window.parent.postMessage({ type: 'lively-term-esc', id: SESSION_ID }, location.origin); } catch (_) { /* 부모가 없다 */ }
+    }
     if (EMBED && isTerminalOmniChord(e)) {
       // #633 과 같은 이유로 preventDefault 필수 — return false 는 xterm 자체 처리만 막고 브라우저 기본동작은 안 막는다.
       e.preventDefault();
@@ -3615,7 +3652,7 @@ function screenTail(n) {
 let scanTimer = null, pickN = -1, mTouchBtn = null;
 function scanScreen() {
   scanTimer = null;
-  if (!mdockEl || mdockEl.hidden) return;
+  if (!mdockEl || mdockEl.hidden) { if (foldRows) setFold(0); return; }   // 글 상자를 껐으면 입력칸도 다시 보인다(#5820)
   const tail = screenTail(18);
   const n = detectChoiceCount(tail);
   if (n !== pickN && mpicksEl && mkeysEl && mTouchBtn) {
@@ -3631,6 +3668,89 @@ function scanScreen() {
     if (n > 0) mkeysEl.scrollLeft = 0;
   }
   if (mmodeT && TERM_UI.permModes) { const nm = modeName(detectMode(screenTail(8))) || '고르기'; if (mmodeT.textContent !== nm) mmodeT.textContent = nm; }
+  foldScan();
+}
+// ── 입력칸 접기(#5820) — 판정과 켜고 끄기 ─────────────────────────────────────────────────────
+//  접는다: 화면 맨 아래에 빈 Claude Code 입력칸이 있고(input-fold.ts findInputBox) · 고를 번호가 없고 · 맨 아래를 보고 있을 때.
+//  편다: 그 칸이 사라졌거나(권한 묻기 · 선택지가 그 자리를 쓴다) · 칸에 글이 들어갔을 때. 판은 크기를 바꾸므로 바꾼 뒤 0.7초는
+//   다시 판정하지 않는다(앱이 새 크기로 다시 그리는 동안의 중간 화면을 보고 접었다 폈다 출렁이지 않게).
+function foldScan(): void {
+  if (!term) return;
+  const b = term.buffer.active;
+  const atBottom = b.viewportY === b.baseY;
+  const lines = screenTail(term.rows);
+  //  비치는 카드(glassOn)는 바탕이 비어 다시 그린 상태 줄 밑으로 가로줄이 비친다 — 접지 않는다(카드는 넓은 화면의 사이드바라 접을 까닭도 없다).
+  const box = pickN > 0 || glassOn ? null : findInputBox(lines);
+  if (Date.now() < foldLockUntil) { scheduleScanLater(); paintFoldStatus(box, atBottom); return; }
+  const want = box ? box.bottom - box.top + 1 : 0;
+  if (box && want !== foldRows) { setFold(want); return; }
+  if (!box && foldRows) { setFold(0); return; }
+  paintFoldStatus(box, atBottom);
+}
+/** 시험 전용(#5820) — 글 상자(#mdock) 없이 판정 한 번 · 지금 접힌 줄 수 · 잠금 풀기. 브라우저 실행 경로는 scanScreen 이 부른다. */
+export function __foldForTest(): { scan: () => void; rows: () => number; unlock: () => void } {
+  return { scan: foldScan, rows: () => foldRows, unlock: () => { foldLockUntil = 0; } };
+}
+let foldLaterTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleScanLater(): void {
+  if (foldLaterTimer) return;
+  foldLaterTimer = setTimeout(() => { foldLaterTimer = null; scheduleScan(); }, Math.max(60, foldLockUntil - Date.now() + 20));
+}
+function setFold(n: number): void {
+  if (n === foldRows) return;
+  foldRows = n;
+  foldLockUntil = Date.now() + 700;
+  const host = document.getElementById('term-host');
+  if (host) host.classList.toggle('term-fold', n > 0);   // 넘치는 줄(밀려난 입력칸 · 상태 줄)을 칸 밖에서 자른다 — terminal.html
+  dlog('fold', String(n));
+  if (!n) paintFoldStatus(null, false);
+  applyFit();
+  scheduleScanLater();
+}
+/** 상태 줄을 맨 아래에 다시 그린다 — 접힌 동안 · 맨 아래를 보고 있을 때만. 칸마다 글자 폭(cellW)에 맞춰 줄을 맞춘다. */
+function paintFoldStatus(box: { bottom: number; below: number } | null, atBottom: boolean): void {
+  const host = document.getElementById('term-host');
+  const show = !!(host && box && foldRows && atBottom && box.below > 0);
+  if (!show) { if (foldStatusEl) foldStatusEl.hidden = true; return; }
+  const scr = term.element && term.element.querySelector('.xterm-screen') as HTMLElement | null;
+  if (!scr || !term.rows || !term.cols) return;
+  const sr = scr.getBoundingClientRect(), hr = host!.getBoundingClientRect();
+  const cellH = sr.height / term.rows, cellW = sr.width / term.cols;
+  if (!(cellH > 0 && cellW > 0)) return;
+  if (!foldStatusEl) { foldStatusEl = el('div', { class: 'term-fold-status', 'aria-hidden': 'true' }); host!.append(foldStatusEl); }
+  const visible = term.rows - foldRows;                    // 칸 안에 보이는 줄 수
+  const S = Math.min(box!.below, visible);
+  const theme: any = term.options.theme || {};
+  const buf = term.buffer.active;
+  const first = buf.baseY + term.rows - S;                // 버퍼 절대 줄 — 상태 줄의 첫 줄
+  const rows: HTMLElement[] = [];
+  for (let y = 0; y < S; y++) {
+    const line = buf.getLine(first + y);
+    const spans: HTMLElement[] = [];
+    if (line) {
+      let run = '', runW = 0, runKey = '', runStyle = '';
+      const flush = (): void => { if (runW) spans.push(el('span', { style: runStyle + 'width:' + (runW * cellW) + 'px', text: run })); run = ''; runW = 0; };
+      for (let x = 0; x < term.cols; x++) {
+        const c = line.getCell(x);
+        if (!c) break;
+        const w = c.getWidth();
+        if (w === 0) continue;   // 넓은 글자의 뒤 칸
+        let fg: string | null = null;
+        if (c.isFgRGB()) fg = '#' + c.getFgColor().toString(16).padStart(6, '0');
+        else if (c.isFgPalette()) fg = paletteColor(c.getFgColor(), theme);
+        const style = (fg ? 'color:' + fg + ';' : '') + (c.isBold() ? 'font-weight:700;' : '') + (c.isDim() ? 'opacity:.6;' : '') + (c.isItalic() ? 'font-style:italic;' : '');
+        if (style !== runKey) { flush(); runKey = style; runStyle = style; }
+        run += c.getChars() || ' '; runW += w;
+      }
+      flush();
+    }
+    rows.push(el('div', { class: 'term-fold-row', style: 'height:' + cellH + 'px;line-height:' + cellH + 'px' }, ...spans));
+  }
+  foldStatusEl.replaceChildren(...rows);
+  foldStatusEl.style.cssText = 'left:' + (sr.left - hr.left) + 'px;top:' + (sr.top - hr.top + (visible - S) * cellH) + 'px;width:' + sr.width + 'px;'
+    + 'font-family:' + JSON.stringify(String(term.options.fontFamily || 'monospace')).slice(1, -1) + ';font-size:' + term.options.fontSize + 'px;'
+    + 'color:' + (theme.foreground || 'inherit') + ';background:' + (theme.background || 'var(--term-bg)');
+  foldStatusEl.hidden = false;
 }
 function scheduleScan() { if (!scanTimer) scanTimer = setTimeout(scanScreen, 150); }
 //  모드 고르기 — 목록에서 고르면 그 방식이 될 때까지 Shift+Tab 을 보내며 **매번 화면으로 확인**한다.
@@ -3784,6 +3904,7 @@ export function setupMobileDock(mainEl) {
   mobileGrow(); paintSend();
   try { term.onRender(scheduleScan); } catch (_) { /* noop */ }
   try { if (term.onWriteParsed) term.onWriteParsed(scheduleScan); } catch (_) { /* noop */ }
+  try { term.onScroll(scheduleScan); } catch (_) { /* noop */ }   // #5820 위로 굴리면 다시 그린 상태 줄을 걷는다(그 자리엔 지난 대화가 보인다)
   applyMobileDock();
 }
 function mobilePasteIn() {
@@ -4885,6 +5006,7 @@ export async function boot() {
   term.open(host);
   quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
   wireLinkUnderlines();   // #5650 열리는 링크는 파란 글자 + 실선 밑줄
+  dropScrollbarGutter(term);   // #5858 — 오른쪽 막대 자리(15px)까지 칸으로 채운다. 첫 맞춤(applyFit)보다 먼저여야 한다(막대 폭은 open 때 잰다)
   wireTermCtxMenu(host);   // #3784 — 우클릭 메뉴(복사·붙여넣기·전체 선택·주소 열기·화면 지우기·글자 크기·설정)
   try { wireInputSelection(host); } catch (_) { /* noop */ } // 입력줄 선택 표시(#3778) · 입력칸 선택(#4406) · 마우스
   // 휠 폴백 래치 끊기(#1943 후속 — wheelResyncAction 머리말). 관측만 하고 이벤트는 건드리지 않는다(passive).
@@ -5420,7 +5542,7 @@ function wireTermCtxMenu(host: HTMLElement): void {
     const setFont = (n: number): void => {
       const v = Math.max(9, Math.min(30, n));
       const p = prefs(); p.fontSize = v; savePrefs(p);
-      term.options.fontSize = v; try { fit.fit(); } catch (_) { /* noop */ }
+      term.options.fontSize = v; try { fitTerm(); } catch (_) { /* noop */ }
       toast('글자 크기 ' + v);
     };
     e.preventDefault(); e.stopPropagation();

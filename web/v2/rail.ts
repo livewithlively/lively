@@ -25,7 +25,7 @@
 //   탭은 DM 에 머문다. 그래서 구역은 이 모듈의 상태이고 브라우저에 기억한다.
 import { el, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast } from '../core.js';
 import { deviceStore, shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 레일 순서는 계정, 접힘은 이 기기
-import { APPS, appHref, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, type AppDef } from './apps.js';
+import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, type AppDef } from './apps.js';
 import { icon } from './icons.js';
 import { appGlyphName } from '../lib/icon-paths.js';
 import { openMeModal } from './me-modal.js';
@@ -263,7 +263,7 @@ function recentForRail(n: number): AppDef[] {
   //  #4769 설치한 앱(구성원 앱 — 팀 채널 · 장표 수정)도 선다. 앱 표 뒤에 서고, 기록(`i:` 키)에 있는 것만 들어온다(railRecentKeys 가 거른다).
   //  #5011 독에 고정한 설치 앱은 최근 칸에 또 서지 않는다(앱 표의 앱과 같은 규칙).
   //  #5319 — 구역과 같은 문(세션 목록 · 프로젝트 · 위키)도 이제 최근 칸에 선다. (#5550 부터는 기록에 있을 때만 — 아래.)
-  const eligible = [...APPS.filter((a) => !a.hidden && !order.includes(a.key) && (!a.tab || navOn(a.tab))),
+  const eligible = [...APPS.filter((a) => appShown(a) && !order.includes(a.key)),
     ...installedAppDefs().filter((a) => !order.includes(a.key))];
   //  #5550 — 기록에 있는 앱만 선다. 기록이 모자라도 표 순서로 **채우지 않는다**(원준 «최근 앱도 처음엔 아무것도 안 뜨게») —
   //   처음 로그인한 사람의 레일엔 고정한 둘(홈 · 수집·증류)만 선다. 다른 앱은 ⊞ 앱 찾기에서 열면 그때 여기 선다.
@@ -725,7 +725,7 @@ function mainEntries(): MainEntry[] {
     const l = LINKS.find((x) => x.key === key);
     if (l) { if (!l.tab || navOn(l.tab) !== false) out.push({ key, kind: 'link', link: l }); continue; }
     const a = appOf(key);
-    if (a && !a.hidden && (!a.tab || navOn(a.tab))) out.push({ key, kind: 'app', app: a });
+    if (a && appShown(a)) out.push({ key, kind: 'app', app: a });
   }
   return out;
 }

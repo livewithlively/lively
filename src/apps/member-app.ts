@@ -23,6 +23,19 @@ import type { OrgApp } from "../org/store/apps.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { isAppOwner } from "./visibility.js";
 
+/**
+ * #5806 — 패키지가 깔 «하네스 구성 요소» 들(사람이 읽을 이름으로). 비었으면 없다. 순수.
+ *  하네스 자산(스킬 · 서브에이전트 · 명령 — 구성원 컴퓨터에 깔린다) · 외부 도구 서버 · HTTP 도구(모든 세션의 도구가 된다)는
+ *  따로 만들면 «하네스 설정» 고치기가 필요한 것들이다(org_harness_asset_upsert · org_mcp_upsert 의 통제 칸 · org_tool_upsert).
+ *  관리자 설치(org_app_install)로 깔 때도 같은 권한을 요구한다 — 앱으로 감싸면 그 검사를 지나가지 않게.
+ */
+export function harnessComponentsOf(items: ReadonlyArray<{ comp: { kind: string; orig_name?: string | null; ref?: string } }>): string[] {
+  const label: Record<string, string> = { harness_asset: "스킬·명령", mcp_server: "외부 도구 서버", tool: "HTTP 도구" };
+  return items
+    .filter((it) => Object.hasOwn(label, it.comp.kind))
+    .map((it) => `${label[it.comp.kind]} ${String(it.comp.orig_name ?? it.comp.ref ?? "")}`.trim());
+}
+
 /** 구성원 저장 앱에서 허용하지 않는 선언들 — 사람이 읽을 이름으로. 비었으면 통과. 순수. */
 export function memberAppViolations(m: LivelyAppManifest): string[] {
   const out: string[] = [];

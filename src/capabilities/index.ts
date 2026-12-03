@@ -80,7 +80,8 @@ import { awsCredentialCapabilities } from "./aws-credentials.js";
 import { nasFileCapabilities } from "./nas-files.js";
 import { oauthConnectCapabilities } from "./oauth-connect.js";
 import { slackConnectCapabilities } from "./slack-connect.js";
-import { slackBridgeCapabilities } from "./slack-bridge.js";
+import { bridgeCapabilities } from "./bridge.js";
+import { appCredentialCapabilities } from "./app-credential.js";
 import { notionConnectCapabilities } from "./notion-connect.js";
 import { githubConnectCapabilities } from "./github-connect.js";
 import { googleConnectCapabilities } from "./google-connect.js";
@@ -96,6 +97,10 @@ import { brokerCapabilities } from "./broker.js";
 import { meCapabilities, whoamiCapabilities } from "./whoami.js";
 import { browserCapabilities } from "./browser.js";
 import { transferCapabilities } from "./transfer.js";
+import { recordCapabilities } from "./record.js";   // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토
+import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이전트 기록의 워크스페이스 스위치(관리자 · REST 만)
+import { recordRunCapabilities } from "./record-run.js";
+import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
 import type { Capability, RestMount } from "./types.js";
 import { DB_TOOLS } from "../tools/db.js";
 import { builtinAutoApproveDefault, type ToolCandidate } from "../mcp/mcp-surface.js";
@@ -170,7 +175,8 @@ const all: Capability[] = [
   ...nasFileCapabilities, // NAS(FTP) 파일 도구 — 구성원 본인 FTP 자격으로만 연다(net/nas/nas-access.ts).
   ...oauthConnectCapabilities, // #746 T2: OAuth 커넥터 연결 — me_oauth_connect/disconnect(scope=null). auth_mode=oauth 프록시 MCP 에 per-user 동의. 콜백은 /oauth/callback(index.ts).
   ...slackConnectCapabilities, // #1881: "팀 자료로 모으기" — org_slack_collect(상태)/org_slack_collect_set(admin 토글). [Slack 연결] 금고를 token_source 로 가리키는 수집기 인스턴스(lively-search·lively-bot)를 만든다. 토큰 복사 0.
-  ...slackBridgeCapabilities, // #1782: 슬랙 다리 — org_slack_bridges(상태)/set/remove(admin) + slack_bridge_call(앱 서버 전용 REST). 소켓 모드 이벤트 → 앱 백그라운드 작업 · 금고 봇 토큰으로 답하기.
+  ...bridgeCapabilities, // #1782 → 공통 다리: org_bridges(상태)/set/remove(admin — 받는 방식 slack_socket · webhook) + 낡은 슬랙 이름(org_slack_bridge* · slack_bridge_call — 한 릴리스). 받은 이벤트 → 앱 백그라운드 작업 · 답은 앱 자격.
+  ...appCredentialCapabilities, // 앱 자격: org_app_credentials/set/remove(admin) + app_credential_call(앱 서버 전용 REST) — 관리자가 금고 칸을 한 앱의 서버에 빌려준다(정한 호스트로만).
   ...notionConnectCapabilities,
   ...githubConnectCapabilities, // #1881: 노션 "팀 자료로 모으기" — org_notion_collect(상태)/set(토글=동의 시작)/connect(페이지 더 고르기)/oauth_complete(CP 릴레이). 동의 화면의 페이지 선택이 곧 수집 범위, 수집기는 token_source=org 로 조직 슬롯을 가리킨다. 토큰 복사 0.
   orgAppTools, orgAppToolsSetWrite, // #2243 3차: 앱 상세가 «AI가 내 계정으로 하는 일»을 읽기/쓰기 동사로 보여 주는 창구(org_tool.level=L2 가 쓰기).
@@ -201,6 +207,10 @@ const all: Capability[] = [
   ...agentJobCapabilities, // #4490 작업 컨테이너 — agent_job_run/get/list/cancel(scope=context, 보낸 사람 본인 구독 · 앱 화면은 다리로) · agent_job_limits(보기)/_set(admin). MCP+REST(/api/ui/agent-jobs*).
   ...transferCapabilities, // #5458 워크스페이스 간 옮기기 — transfer_export_catalog(·_knowledge)·transfer_export_preview·transfer_imports·transfer_import_get·transfer_import_apply(MCP+REST) · transfer_import_undo(REST 만 · 사람만). 전부 admin. 파일이 오가는 두 경로(export·upload)는 src/transfer/routes.ts.
   ...browserCapabilities, // #4993 AI 와 사람이 같이 쓰는 브라우저 — browser_status/tabs/navigate/screenshot/act/read/fill/text/eval/console/handoff(scope=null). 게이트웨이가 데스크톱 앱 화면의 <webview> 로 중계(src/browser/relay.ts). MCP+REST(/api/ui/browser/*).
+  ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
+  ...sessionAgentCapabilities, // #5827 4단계 — 세션에 에이전트를 붙이면 그 세션의 기록은 그 에이전트로 · 맥락 글을 돌려준다(도구 권한은 사람의 것)
+  ...recordRunCapabilities, // #5827 에이전트 지금 깨우기 — 사람이 화면에서(REST 만 · /api/ui/record/agents/:agent/run). 실행은 ai-runs 의 에이전트 갈래.
+  ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.
 ];
 // MCP 표면 = expose.mcp:true 인 capability 전부(registerMcpCapabilities 자동등록) + db 직접등록 3툴(db_query·db_schema·db_sources, tools/db.ts).
 //  (하드코딩 카운트 금지 — 컷오버마다 썩는다. 실제 집합은 buildToolCandidates/isToolExposed 가 expose.mcp 로 결정.)
@@ -293,7 +303,8 @@ export function registerMcpCapabilities(
     const meta = resolveToolMeta(cap, alwaysLoadOverrides, harness);
     server.registerTool(
       cap.name,
-      { title: cap.title, description: cap.description + restEquivHint(cap), inputSchema: cap.input, ...(meta ? { _meta: meta } : {}) },
+      //  strictInput(types.ts) — 켠 도구만 모르는 입력 이름을 거절하는 스키마로 싣는다. 나머지는 종전 그대로 raw shape 다.
+      { title: cap.title, description: cap.description + restEquivHint(cap), inputSchema: cap.strictInput ? z.object(cap.input).strict() : cap.input, ...(meta ? { _meta: meta } : {}) },
       async (args: Record<string, unknown>, extra: unknown) => {
         const u = resolveUser(extra);
         // 권한 판정(#5799 capAllowed — 새 권한이 실린 주체는 영역 × 수준, 옛 scope 만 가진 주체는 종전 그대로). 거절 문구는 종전 꼴.
@@ -356,6 +367,7 @@ export function buildToolCandidates(): ToolCandidate[] {
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),
+      scope: cap.scope ?? null,
     });
   }
   for (const d of DB_TOOLS) out.push({

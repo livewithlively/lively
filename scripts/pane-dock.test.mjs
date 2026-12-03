@@ -289,7 +289,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     "W16k 독 아래 탭 줄 = 켜진 앱의 탭만(뷰어 탭은 자료 앱 몫 · 자료 칸이 켜진다) — 독엔 [뷰어] 칸이 없다 · 기본 앱(콘솔은 늘 · 사람마다 더하기)은 늘 열려 있고 × 없음 · 숨은 탭은 폭을 나눠 갖지 않는다");
   check(/\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar \{ display: flex; flex-wrap: wrap;/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar::after \{ content: ""; order: 1; flex: 0 0 100%; height: 0; \}/.test(DOCK_CSS)
-    && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-dock-slot \{ order: 0; flex: 1 1 0; min-width: 0; height: calc\(var\(--pn-bighead-h, 113px\) - 1px\); \}/.test(DOCK_CSS)
+    && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-dock-slot \{ order: 0; flex: 1 1 0; min-width: 0; height: calc\(var\(--pn-bighead-h, 52px\) - 1px\); \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tab \{[^}]*font-size: 15px;/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tabwrap\.on::after \{ content: "";/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar:not\(\.shrunk\):not\(\.has-more\) \.pn-tab-more \{ display: none; \}/.test(DOCK_CSS),
@@ -319,8 +319,8 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     "W16n 옆으로 미는 줄(독 · 독 아래 탭) — 잘린 쪽 끝은 흐리고 · 세로 휠로 밀고 · 켜진 앱은 보이는 자리로 끌어온다(반쯤 잘린 이름표가 깨진 것으로 읽히지 않게)");
 }
 //  #5319 4차(원준 2026-11-05) — 머리 줄 독 = 세션 머리줄과 같은 높이 · 이름표 · 선반 없음 · 아이콘 40~56.
-check(/\.pn-pane\.dock-top > \.pn-tabbar \{ height: var\(--pn-bighead-h, 113px\);/.test(DOCK_CSS)
-  && /\.pn-body:not\(\.cm\) \.sc-head\.sc-head--big \{ height: var\(--pn-bighead-h\);/.test(PANES_CSS) && /--pn-bighead-h: 113px;/.test(PANES_CSS),
+check(/\.pn-pane\.dock-top > \.pn-tabbar \{ height: var\(--pn-bighead-h, 52px\);/.test(DOCK_CSS)
+  && /\.pn-body:not\(\.cm\) \.sc-head\.sc-head--big \{ height: var\(--pn-bighead-h\);/.test(PANES_CSS) && /--pn-bighead-h: 52px;/.test(PANES_CSS),
   "W16f 곁칸 머리 줄 독과 세션 큰 머리가 같은 높이(--pn-bighead-h)를 읽는다 — 두 열의 아랫선이 한 줄");
 check(/\.pn-dock\[data-home="top"\] \.pn-dock-shelf \{[^}]*background: none;[^}]*box-shadow: none; \}/.test(DOCK_CSS)
   && /\.pn-dock\[data-home="top"\] \.pn-dock-lb \{ display: block;[^}]*font-size: 15px;/.test(DOCK_CSS)
@@ -363,21 +363,21 @@ check(/if \(home !== 'top'\) \{\s+if \(items\.length\) kids\.push\(sepEl\(\)\);\
     && /\.pn-dock\[data-home="top"\] \.pn-dock-lb \{ display: block;/.test(DOCK_CSS),
     "W16t #5319 A안 — 머리 줄 독 타일 44 · 이름표는 평소 숨기고 올리면 말풍선 · 독 줄 = 세션 머리줄 높이(타일 세로 가운데) · 탭 줄 53 은 그 선 아래로 · 옛 규칙은 지우지 않고 덮는다");
   const GRIP = read(path.join(root, "web/v2/head-grip.ts"));
-  check(/export const HEAD_H = \{ def: 113, min: 52, max: 150 \} as const;/.test(GRIP) && /export const ONE_ROW_BELOW = 80;/.test(GRIP)
+  check(/export const HEAD_H = \{ def: 52, min: 52, max: 150 \} as const;/.test(GRIP) && /export const ONE_ROW_BELOW = 80;/.test(GRIP)
     && /wrap\.classList\.toggle\('hd-one', \(h \?\? HEAD_H\.def\) < ONE_ROW_BELOW\);/.test(GRIP)
     && /\.pn-wrap\.hd-one \.pn-body:not\(\.cm\) \.sc-head\.sc-head--big \{ display: flex; flex-wrap: nowrap;/.test(PANES_CSS)
     && /head\.append\(runTop, headGrip\(\)\)/.test(SC) && /sidePane\.bar\.append\(subActs, headGrip\(\)\);/.test(read(path.join(root, "web/v2/panes.ts")))
     && /applyHeadH\(wrap, savedHeadH\(\)\);/.test(read(path.join(root, "web/v2/panes.ts")))
     && /\.pn-wrap \{ --hd-r: clamp\(32px, calc\(\(var\(--pn-bighead-h\) - 15px\) \/ 2\), 36px\); --hd-b: var\(--hd-r\); \}/.test(PANES_CSS)
     && /grid-template-rows: var\(--hd-r, 36px\) var\(--hd-r, 36px\);/.test(CHAT_CSS)
-    && /\.pn-wrap \.pn-pane\.dock-top\.dock-sub \{ --pn-dock-row: calc\(var\(--pn-bighead-h, 113px\) - 1px\); --pn-file-row: 53px;/.test(DOCK_CSS)
+    && /\.pn-wrap \.pn-pane\.dock-top\.dock-sub \{ --pn-dock-row: calc\(var\(--pn-bighead-h, 52px\) - 1px\); --pn-file-row: 53px;/.test(DOCK_CSS)
     && /\.pn-wrap \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-head-grip \{ bottom: auto; top: calc\(var\(--pn-dock-row\) - 5px\); \}/.test(DOCK_CSS)
     && /if \(home === 'top'\) pane\.style\.setProperty\('--pn-dk-s', size \+ 'px'\);/.test(DOCK),
-    "W16u 머리 줄 높이 손잡이(#5319) — 52~150(기본 113) 한 값(--pn-bighead-h)을 세션 큰 머리 · 곁칸 독 줄이 같이 읽는다 · 80 아래는 한 줄 머리(hd-one) · 독 줄 = H-1 · 탭 줄 53 은 선 아래 · 손잡이는 그 선 위");
+    "W16u 머리 줄 높이 손잡이(#5319) — 52~150(#5858 부터 기본 52 = 최소) 한 값(--pn-bighead-h)을 세션 큰 머리 · 곁칸 독 줄이 같이 읽는다 · 80 아래는 한 줄 머리(hd-one) · 독 줄 = H-1 · 탭 줄 53 은 선 아래 · 손잡이는 그 선 위");
   check(/export const HANG_BELOW = 105;/.test(GRIP) && /wrap\.classList\.toggle\('hd-hang', \(h \?\? HEAD_H\.def\) < HANG_BELOW\);/.test(GRIP)
-    && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub \{ --pn-file-row: 44px; --pn-tab-h: 34px; --pn-dock-row: calc\(var\(--pn-bighead-h, 113px\) - 1px - var\(--pn-file-row\)\); --pn-dk-cap: calc\(var\(--pn-dock-row\) - 8px\); \}/.test(DOCK_CSS)
+    && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub \{ --pn-file-row: 44px; --pn-tab-h: 34px; --pn-dock-row: calc\(var\(--pn-bighead-h, 52px\) - 1px - var\(--pn-file-row\)\); --pn-dk-cap: calc\(var\(--pn-dock-row\) - 8px\); \}/.test(DOCK_CSS)
     && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar \{ background-image: none; \}/.test(DOCK_CSS)
-    && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-dock-slot \{ box-sizing: border-box; padding-top: clamp\(0px, calc\(var\(--pn-bighead-h, 113px\) - 105px\), 8px\); \}/.test(DOCK_CSS)
+    && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-dock-slot \{ box-sizing: border-box; padding-top: clamp\(0px, calc\(var\(--pn-bighead-h, 52px\) - 105px\), 8px\); \}/.test(DOCK_CSS)
     && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-tabs > \.pn-tabwrap \{ margin-block: 3px 7px; \}/.test(DOCK_CSS)
     && /\.pn-wrap:not\(\.hd-hang\) \.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-head-grip \{ top: auto; bottom: 0; \}/.test(DOCK_CSS),
     "W16v ② 탭 줄을 머리 높이 안으로(#5319 원준 «세로로 너무 길다») — 105 이상이면 독 줄 68(위 8 + 타일 52 + 밑줄 8) + 탭 줄 44(탭 34) = 선 안 113 · 타일은 안 줄인다(cap = 독 줄 - 8) · 두 줄 사이 선 없음 · 손잡이는 아랫선 · 105 아래는 hd-hang 으로 옛 규칙(탭 줄이 선 아래)");

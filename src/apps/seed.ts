@@ -18,6 +18,7 @@ import { removeInstalledApp } from "./remove-run.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { isOverrideSource, seedShouldSkipOverride } from "./app-versions.js";
+import { AGENT_RECORD_APP_ID, agentRecordEnabled } from "../v6/record/enabled.js";
 
 export interface SeedBuiltinAppsResult { seeded: string[]; skipped: string[]; updated: string[]; retired: string[] }
 
@@ -33,6 +34,18 @@ export interface SeedDeps {
   persistRuntimeAsset: typeof persistRuntimeAsset;
   withAppInstallLock: typeof withAppInstallLock;
   removeInstalledApp: typeof removeInstalledApp;
+  /** 이 빌트인을 이 워크스페이스에 깔까(#5827) — 없으면 builtinAppOn(실제 스위치). 시험이 가짜를 준다. */
+  builtinAppOn?: (id: string) => Promise<boolean>;
+}
+
+// 워크스페이스 스위치에 묶인 빌트인 앱(#5827) — 스위치가 켜진 워크스페이스에만 깐다. 여기 없는 앱은 늘 깐다.
+//  · agent-record(「에이전트」) — 에이전트 기록의 스위치(v6/record/enabled.ts · 기본 꺼짐). 켜는 창구(capabilities/record-switch)가 켠 그 자리에서 이 앱만 깐다(only).
+//  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
+const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled };
+/** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
+export async function builtinAppOn(id: string): Promise<boolean> {
+  const gate = GATED_BUILTIN_APPS[id];
+  return gate ? gate() : true;
 }
 const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion, persistUiAssets, persistRuntimeAsset, withAppInstallLock, removeInstalledApp };
 
@@ -65,8 +78,9 @@ export function shouldRetireBuiltin(id: string, present: ReadonlySet<string>, ex
  * 멱등: 변경 없는 앱은 다음 호출부터 전부 skipped, 회수한 앱은 다음 호출부터 없다.
  * @param root 패키지 폴더(기본 = 이 레포의 apps/builtin). 시험이 픽스처 폴더를 심을 때만 준다.
  * @param deps 부작용(스토어·설치) — 기본은 실제. 유닛 시험만 가짜를 준다.
+ * @param opts only — 이 id 의 앱만 본다(스위치를 켠 자리에서 그 앱만 깔 때). 은퇴한 앱 회수는 하지 않는다.
  */
-export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: SeedDeps = realSeedDeps): Promise<SeedBuiltinAppsResult> {
+export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: SeedDeps = realSeedDeps, opts: { only?: readonly string[] } = {}): Promise<SeedBuiltinAppsResult> {
   const res: SeedBuiltinAppsResult = { seeded: [], skipped: [], updated: [], retired: [] };
 
   let dirents: string[];
@@ -91,6 +105,11 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
 
     const id = loaded.manifest.id;
     present.add(id);
+    if (opts.only && !opts.only.includes(id)) continue;
+    // #5827 — 워크스페이스 스위치에 묶인 빌트인은 켜진 워크스페이스에만 깐다. 스위치를 읽지 못하면 이번에는 건너뛴다(다음 시딩 · 켜는 자리가 다시 본다).
+    let on = false;
+    try { on = await (deps.builtinAppOn ?? builtinAppOn)(id); } catch (err) { logger.warn({ err, id }, "빌트인 앱의 워크스페이스 스위치 읽기 실패(이번 시딩은 건너뜀)"); }
+    if (!on) { res.skipped.push(id); continue; }
     const existing = await deps.getApp(id);
     // #4600 — 워크스페이스가 이 빌트인을 덮어썼다(app_save). 부팅 시딩이 덮으면 사람이 고친 판이 릴리스 원본으로 조용히 돌아간다.
     //  설치는 건너뛰고 폴더의 릴리스 판 번호만 적어 둔다 — 화면이 「원본에 새 판이 있다」 를 알리는 재료. 되돌아가는 길은 app_revert(원본 판).
@@ -120,7 +139,8 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
   }
 
   // 은퇴한 빌트인 앱 회수(#4554) — 제거 verb 와 같은 코어(전개물 회수 → 데이터 떠 두기 → 앱 행). 실패는 비치명(다음 시딩이 재시도).
-  for (const id of RETIRED_BUILTIN_APPS) {
+  //  한 앱만 보는 호출(only)에서는 하지 않는다 — 스위치 하나 켜는 자리에서 다른 앱을 지우지 않는다.
+  for (const id of opts.only ? [] : RETIRED_BUILTIN_APPS) {
     try {
       //  락 없이 먼저 본다(#4638) — 대부분의 워크스페이스는 이미 회수가 끝나 지울 것이 없다. 종전엔 매 시딩·매 테넌트가
       //   락부터 잡아, 회수할 것이 없는데도 모두가 한 락 앞에 줄을 섰다(2026-10-11 매니지드 전면 정지의 한 고리).

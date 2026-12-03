@@ -16,7 +16,12 @@ import {
   SURFACE_ALLOWED_PERMISSIONS, surfacePermissionAllowed,
   SURFACE_POPUP_LIMIT, SURFACE_POPUP_MIN_SIZE, SURFACE_OPEN_BURST, SURFACE_OPEN_BURST_MS, SURFACE_OPEN_PER_MINUTE,
   surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, surfaceOpenGate, createOpenLedger, surfacePopupTitle,
+  focusKeepTargetOk, focusKeepRequest, createFocusKeeper, FOCUS_EMULATION_COMMAND,
+  SURFACE_DIALOG_EVENT, SURFACE_DIALOG_CANCEL_EVENT, SURFACE_DIALOG_KINDS, SURFACE_DIALOG_MESSAGE_MAX, SURFACE_DIALOG_ANSWER_MAX,
+  surfaceDialogInfo, surfaceDialogCallbackArgs, installDialogInterceptor, createDialogBroker,
 } from "./browser-surface.mjs";
+import { EventEmitter } from "node:events";
+import { IPC_WEB } from "./ipc-contract.mjs";
 
 let pass = 0;
 const t = (n, fn) => { fn(); pass++; console.log(`ok  ${n}`); };
@@ -545,6 +550,348 @@ t("T1~T6 제목 = 실제 출처 — 빈 창은 «빈 창»(누가 썼는지 제�
   for (const [u, o] of [["::bad", "::bad"], ["", null], [null, "javascript:1"]])                                          // T6
     assert.equal(surfacePopupTitle(u, "제목", o), "빈 창 — 제목", `${u} / ${o}`);
   assert.equal(surfacePopupTitle("https://evil.com/", "x", "https://www.linkedin.com/"), "evil.com — x", "★ http(s) 창은 자기 출처를 쓴다(opener 출처로 속이지 않는다)");
+});
+
+// ── K. 웹 칸 탭 «초점 흉내» (#5577) — AI 의 클릭이 사람 초점을 안 가져가게 웹이 돌려주면, 페이지는 blur 로 목록을 닫는다.
+//    그 blur 를 없애는 게 흉내다. 위험은 «id 하나로 아무 webContents 에 디버거» — 대상 판정과 보내는 명령을 못 박는다.
+//  | K1 | 이 화면이 띄운 webview 게스트                      | 허용 |
+//  | K2 | 다른 화면의 게스트 · 앱 창 자신 · 팝업 창(window) · 닫힌 것 · 없음 · 판정이 던짐 | 거절 |
+//  | K3 | 처음 부름                                         | attach 1번 + 흉내 명령 1번(그 밖의 명령 0 — Runtime 등 안 켬) |
+//  | K4 | 다시 부름                                         | 아무것도 안 보낸다(already) |
+//  | K5 | 디버거가 떨어졌다                                  | 다음 부름에 다시 건다 |
+//  | K6 | 명령이 실패한다                                    | ok:false · 기억 안 함(다음에 다시) |
+//  | K6b| 붙이고 명령이 실패했다                            | 붙인 디버거를 뗀다(쓸모없는 디버거를 안 남긴다) |
+//  | K5b| 다른 쪽이 먼저 붙여 둔 디버거                       | 그래도 detach 듣개를 단다(떨어지면 다시 건다) · 남의 것은 안 뗀다 |
+//  | K8 | 핸들러 판정 몸통 — 출처 · id 모양 · 찾기 실패/던짐 · 대상 판정 | 순서대로 거절, 통과한 것만 target |
+//  | K7 | 배선 — 채널 · preload · 메인이 판정 몸통을 거쳐서만 건다 · 웹이 부르는 이름 |
+const fakeWc = ({ type = "webview", host = null, destroyed = false } = {}) => ({ getType: () => type, hostWebContents: host, isDestroyed: () => destroyed });
+t("K1·K2 ★ 초점 흉내는 이 화면이 띄운 webview 게스트에만 — 다른 화면·앱 창·팝업 창·닫힌 것은 거절", () => {
+  const app = { id: "app" }, other = { id: "other" };
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ host: app }) }), true);                         // K1
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ host: other }) }), false, "다른 화면의 게스트");
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ type: "window", host: app }) }), false, "팝업 창(BrowserWindow)");
+  assert.equal(focusKeepTargetOk({ sender: app, target: fakeWc({ host: app, destroyed: true }) }), false, "닫힌 게스트");
+  const selfish = fakeWc();
+  selfish.hostWebContents = selfish;   // 자기 자신을 품은 것처럼 보이는 webContents 라도
+  assert.equal(focusKeepTargetOk({ sender: selfish, target: selfish }), false, "보낸 화면 자신에는 안 건다");
+  assert.equal(focusKeepTargetOk({ sender: app, target: { ...fakeWc({ type: "window" }), hostWebContents: undefined } }), false, "앱 창(type window)");
+  assert.equal(focusKeepTargetOk({ sender: app, target: null }), false);
+  assert.equal(focusKeepTargetOk({ sender: null, target: fakeWc({ host: null }) }), false, "보낸 쪽이 없으면 host=null 과 같다고 보면 안 된다");
+  assert.equal(focusKeepTargetOk({ sender: app, target: { getType() { throw new Error("gone"); }, hostWebContents: app } }), false, "판정이 던지면 거절");
+  assert.equal(focusKeepTargetOk(), false);
+});
+const fakeDbgWc = ({ fail = false } = {}) => {
+  const dbg = new EventEmitter();
+  Object.assign(dbg, { attached: false, attaches: [], sent: [], detaches: 0,
+    isAttached() { return this.attached; },
+    attach(v) { this.attaches.push(v); this.attached = true; },
+    detach() { this.detaches++; this.attached = false; },
+    async sendCommand(m, p) { this.sent.push([m, p]); if (fail) throw new Error("명령 실패"); return {}; },
+  });
+  return { debugger: dbg };
+};
+const ta = async (n, fn) => { await fn(); pass++; console.log(`ok  ${n}`); };
+await ta("K3·K4 ★ 처음엔 attach 1번 + 흉내 명령 1번(다른 도메인은 안 켠다) · 다시 부르면 아무것도 안 보낸다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc();
+  assert.deepEqual(await keep(wc), { ok: true });
+  assert.deepEqual(wc.debugger.attaches, ["1.3"]);
+  assert.deepEqual(wc.debugger.sent, [[FOCUS_EMULATION_COMMAND, { enabled: true }]], "흉내 명령 하나만 — Runtime·Page 를 켜면 봇 검사가 본다");
+  assert.equal(FOCUS_EMULATION_COMMAND, "Emulation.setFocusEmulationEnabled");
+  assert.deepEqual(await keep(wc), { ok: true, already: true });
+  assert.equal(wc.debugger.attaches.length, 1);
+  assert.equal(wc.debugger.sent.length, 1);
+});
+await ta("K5 디버거가 떨어지면(게스트 닫힘·다른 쪽이 뗌) 다음 부름에 다시 건다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc();
+  await keep(wc);
+  wc.debugger.attached = false;
+  wc.debugger.emit("detach", {}, "target closed");
+  assert.deepEqual(await keep(wc), { ok: true });
+  assert.equal(wc.debugger.attaches.length, 2);
+  assert.equal(wc.debugger.sent.length, 2);
+});
+await ta("K6 명령이 실패하면 ok:false 이고 기억하지 않는다(다음 부름에 다시) · 던지지 않는다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc({ fail: true });
+  const r = await keep(wc);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /명령 실패/);
+  await keep(wc);
+  assert.equal(wc.debugger.sent.length, 2, "실패를 «걸었음» 으로 기억했다");
+  const noDbg = await keep({ debugger: { on() {}, isAttached() { throw new Error("no"); } } });
+  assert.equal(noDbg.ok, false);
+});
+await ta("K6b 붙이고 명령이 실패하면 붙인 디버거를 뗀다 — 쓸모없는 디버거를 남기지 않는다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc({ fail: true });
+  await keep(wc);
+  assert.equal(wc.debugger.detaches, 1);
+  assert.equal(wc.debugger.attached, false);
+  // 남이 붙여 둔 디버거는 실패해도 떼지 않는다
+  const other = fakeDbgWc({ fail: true });
+  other.debugger.attached = true;
+  await keep(other);
+  assert.equal(other.debugger.detaches, 0, "남이 붙인 디버거를 뗐다");
+});
+await ta("K5b 다른 쪽이 먼저 붙여 둔 디버거여도 detach 듣개를 달아, 떨어지면 다음 부름에 다시 건다", async () => {
+  const keep = createFocusKeeper();
+  const wc = fakeDbgWc();
+  wc.debugger.attached = true;   // 남이 먼저 붙였다
+  assert.deepEqual(await keep(wc), { ok: true });
+  assert.equal(wc.debugger.attaches.length, 0, "이미 붙은 디버거를 또 붙였다");
+  wc.debugger.attached = false;
+  wc.debugger.emit("detach", {}, "client detached");
+  assert.deepEqual(await keep(wc), { ok: true }, "떨어진 뒤 다시 안 걸었다");
+  assert.equal(wc.debugger.attaches.length, 1);
+  assert.equal(wc.debugger.listenerCount("detach"), 1, "detach 듣개가 부를 때마다 쌓인다");
+});
+t("K8 ★ 핸들러 판정 몸통 — 출처 → id 모양 → 찾기 → 대상 판정, 통과한 것만 target", () => {
+  const app = { id: "app" };
+  const guest = fakeWc({ host: app });
+  const fromId = (n) => (n === 7 ? guest : n === 9 ? (() => { throw new Error("gone"); })() : null);
+  assert.deepEqual(focusKeepRequest({ trusted: true, sender: app, id: 7, fromId }), { target: guest });
+  assert.deepEqual(focusKeepRequest({ trusted: true, sender: app, id: "7", fromId }), { target: guest }, "preload 가 숫자로 바꿔 보내지만 문자열 숫자도 같다");
+  assert.match(focusKeepRequest({ trusted: false, sender: app, id: 7, fromId }).error, /출처/, "게이트웨이 출처가 아니면 찾지도 않는다");
+  for (const id of [0, -1, 1.5, "x", null, undefined, Infinity]) assert.ok(focusKeepRequest({ trusted: true, sender: app, id, fromId }).error, `id ${id}`);
+  assert.ok(focusKeepRequest({ trusted: true, sender: app, id: 8, fromId }).error, "없는 id");
+  assert.ok(focusKeepRequest({ trusted: true, sender: app, id: 9, fromId }).error, "찾기가 던짐");
+  assert.ok(focusKeepRequest({ trusted: true, sender: { id: "other" }, id: 7, fromId }).error, "남의 화면의 게스트");
+  let looked = 0;
+  focusKeepRequest({ trusted: false, sender: app, id: 7, fromId: () => { looked++; return guest; } });
+  assert.equal(looked, 0, "출처를 보기 전에 webContents 를 찾았다");
+  assert.ok(focusKeepRequest().error);
+});
+t("K7 ★ 배선 — 채널 · preload(id 하나만) · 메인은 출처 → 대상 판정 → 걸기 순서 · 웹은 AI 탭에서 그 이름으로 부른다", () => {
+  assert.equal(IPC_WEB.BROWSER_KEEP_FOCUS, "lively-web:browser-keep-focus");
+  assert.match(PRELOAD, /browserKeepFocus: boot\.browserSurface \? \(id\) => ipcRenderer\.invoke\("lively-web:browser-keep-focus", \{ id: Number\(id\) \|\| 0 \}\) : null,/,
+    "preload 가 id 하나만 넘기는 다리를 안 준다(또는 서피스 능력 없이도 준다)");
+  const h = MAIN.slice(MAIN.indexOf("ipcMain.handle(IPC_WEB.BROWSER_KEEP_FOCUS"));
+  const body = h.slice(0, h.indexOf("\n});"));
+  assert.match(body, /const r = focusKeepRequest\(\{ trusted: fromGateway\(e\), sender: e\.sender, id: arg && arg\.id, fromId: \(n\) => webContents\.fromId\(n\) \}\);/,
+    "메인 핸들러가 판정 몸통(focusKeepRequest)에 출처·보낸 화면을 제대로 안 넘긴다");
+  assert.match(body, /if \(!r\.target\) return \{ ok: false, error: r\.error \};\s*\n\s*return keepGuestFocus\(r\.target\);/, "판정을 통과한 target 에만 걸지 않는다");
+  assert.equal((body.match(/keepGuestFocus\(/g) || []).length, 1);
+  assert.match(MAIN, /const keepGuestFocus = createFocusKeeper\(\);/);
+  const host = readFileSync(fileURLToPath(new URL("../../web/v2/browser-host.ts", import.meta.url)), "utf8");
+  assert.match(host, /livelyDesktop\?\.browserKeepFocus/, "웹이 흉내를 안 부른다");
+  assert.match(host, /keepAiFocus\(t\);\s*\n\s*return await fn\(t\);/, "AI 명령마다(withTab) 흉내를 거는 자리가 없다");
+});
+
+// ── DL. 페이지 대화상자 중개(#5883) — 시스템 창(앱 창 전체를 막는 맥 시트) 대신 그 게스트를 품은 화면으로 ─────────────────
+//  사양 · 엣지 표: 스크래치패드 spec.md 의 DL · DW 행. 가짜 Electron 듣개(원래 시스템 창)는 «불렸나» 로만 본다.
+function dialogRig({ route = true, deliverOk = true } = {}) {
+  const host = { id: "host" };
+  const delivered = [];
+  const broker = createDialogBroker({
+    routeOf: () => (route ? host : null),
+    deliver: (h, payload) => { if (deliverOk === "throw") throw new Error("화면이 닫혔다"); delivered.push([h, payload]); return deliverOk; },
+    newId: (() => { let n = 0; return () => `d${++n}`; })(),
+  });
+  return { host, delivered, broker };
+}
+const guestOf = (id = 7, extra = {}) => ({ id, isDestroyed: () => false, ...extra });
+const frame = (o = {}) => ({ origin: "https://www.hometax.go.kr", url: "https://www.hometax.go.kr/websquare/a.html?x=1", parent: null, ...o });
+const info = (dialogType, o = {}) => ({ frame: frame(), dialogType, messageText: "작성일자는 현재일까지 입력하시기 바랍니다.", defaultPromptText: "", ...o });
+/** 가짜 webContents — Electron 이 _init 에서 거는 원래 `-run-dialog` 듣개(시스템 창)를 흉내 낸다. */
+function fakeDialogWc(originals = 1) {
+  const wc = new EventEmitter();
+  wc.calls = [];
+  for (let i = 0; i < originals; i++) wc.on(SURFACE_DIALOG_EVENT, (inf, cb) => { wc.calls.push([i, inf, cb]); });
+  return wc;
+}
+
+t("DL1 ★ 받는 화면이 있으면 그 화면으로 — 원래 듣개(시스템 창)는 안 불리고, 콜백은 답 전엔 안 불린다", () => {
+  const { host, delivered, broker } = dialogRig();
+  const wc = fakeDialogWc();
+  const g = guestOf(7);
+  const cbs = [];
+  assert.equal(installDialogInterceptor(wc, (inf, cb) => broker.open(g, inf, cb).routed === "host"), true);
+  wc.emit(SURFACE_DIALOG_EVENT, info("alert"), (...a) => cbs.push(a));
+  assert.equal(wc.calls.length, 0, "원래 듣개(시스템 창)가 불렸다 — 앱 창 전체를 막는 시트가 뜬다");
+  assert.equal(delivered.length, 1);
+  const [to, p] = delivered[0];
+  assert.equal(to, host);
+  assert.deepEqual(p, { type: "open", id: "d1", guest: 7, kind: "alert", message: "작성일자는 현재일까지 입력하시기 바랍니다.", default_text: "",
+    origin: "https://www.hometax.go.kr", url: "https://www.hometax.go.kr/websquare/a.html?x=1", main_frame: true });
+  assert.equal(cbs.length, 0, "답하기 전에 콜백이 불렸다 — 페이지가 혼자 풀린다");
+  assert.equal(broker.size(), 1);
+});
+t("DL2·DL3·DL4·DL14 받는 화면이 없거나 · 넘기기 실패 · 모르는 종류 · 길 찾기가 던지면 원래 듣개(종전 시스템 창) 그대로", () => {
+  const cases = [
+    ["화면 없음", dialogRig({ route: false }), info("confirm")],
+    ["넘기기 false", dialogRig({ deliverOk: false }), info("confirm")],
+    ["넘기기 던짐", dialogRig({ deliverOk: "throw" }), info("confirm")],
+    ["모르는 종류", dialogRig(), info("beforeunload")],
+    ["종류 없음", dialogRig(), { frame: frame(), messageText: "x" }],
+  ];
+  for (const [name, rig, inf] of cases) {
+    const wc = fakeDialogWc();
+    const cb = () => {};
+    installDialogInterceptor(wc, (i, c) => rig.broker.open(guestOf(), i, c).routed === "host");
+    wc.emit(SURFACE_DIALOG_EVENT, inf, cb);
+    assert.equal(wc.calls.length, 1, `${name}: 원래 듣개로 안 넘겼다 — 대화상자가 영영 안 닫힌다`);
+    assert.equal(wc.calls[0][1], inf, `${name}: 원래 듣개에 다른 info 를 넘겼다`);
+    assert.equal(wc.calls[0][2], cb, `${name}: 원래 듣개에 다른 콜백을 넘겼다`);
+    assert.equal(rig.broker.size(), 0, `${name}: 넘기지 못한 대화상자가 대기로 남았다`);
+  }
+  //  길 찾기가 던진다 · 콜백이 없다(새로 도입한 주입값이 비었다)
+  const thrower = createDialogBroker({ routeOf: () => { throw new Error("x"); }, deliver: () => true });
+  assert.deepEqual(thrower.open(guestOf(), info("alert"), () => {}), { routed: "fallback" });
+  const ok = dialogRig();
+  assert.deepEqual(ok.broker.open(guestOf(), info("alert"), undefined), { routed: "fallback" });
+  assert.equal(ok.delivered.length, 0);
+});
+t("DL5 ★ 원래 듣개가 없으면(Electron 내부가 바뀌었다) 갈아 끼우지 않는다 — 덮으면 콜백 없는 대화상자가 생긴다", () => {
+  const wc = fakeDialogWc(0);
+  assert.equal(installDialogInterceptor(wc, () => true), false);
+  assert.equal(wc.listenerCount(SURFACE_DIALOG_EVENT), 0);
+  assert.equal(installDialogInterceptor({ listeners: () => { throw new Error("no"); } }, () => true), false, "listeners 가 던지면 손대지 않는다");
+  const two = fakeDialogWc(2);
+  assert.equal(installDialogInterceptor(two, () => false), true);
+  assert.equal(two.listenerCount(SURFACE_DIALOG_EVENT), 1, "원래 듣개를 떼지 않았다 — 시스템 창도 함께 뜬다");
+  two.emit(SURFACE_DIALOG_EVENT, info("alert"), () => {});
+  assert.deepEqual(two.calls.map((c) => c[0]), [0, 1], "넘길 때 원래 듣개를 다(차례대로) 부르지 않았다");
+});
+t("DL6·DL7 ★ 답은 그 대화상자를 받은 화면만 · 콜백은 정확히 한 번", () => {
+  const { host, broker } = dialogRig();
+  const cbs = [];
+  const r = broker.open(guestOf(), info("confirm"), (...a) => cbs.push(a));
+  assert.equal(r.routed, "host");
+  assert.match(broker.answer({ id: "other" }, { id: r.id, accept: true }).error, /이 화면/);
+  assert.match(broker.answer(undefined, { id: r.id, accept: true }).error, /이 화면/);
+  assert.equal(cbs.length, 0, "남의 화면의 답으로 콜백이 불렸다");
+  assert.equal(broker.size(), 1, "남의 화면이 답하자 대기가 사라졌다");
+  assert.deepEqual(broker.answer(host, { id: r.id, accept: true }), { ok: true, kind: "confirm" });
+  assert.deepEqual(cbs, [[true, ""]]);
+  assert.equal(broker.answer(host, { id: r.id, accept: false }).ok, false, "같은 대화상자에 두 번 답했다");
+  assert.equal(cbs.length, 1);
+  assert.equal(broker.answer(host, { id: "nope" }).ok, false);
+  assert.equal(broker.answer(host, null).ok, false);
+});
+t("DL8·DL12 거두면 콜백 없이 화면에 «닫혔다» · 그 뒤 답은 거절 · 다른 게스트는 그대로", () => {
+  const { host, delivered, broker } = dialogRig();
+  const g1 = guestOf(1), g2 = guestOf(2);
+  const c1 = [], c2 = [];
+  const a = broker.open(g1, info("alert"), (...x) => c1.push(x));
+  const b = broker.open(g2, info("prompt", { defaultPromptText: "기본" }), (...x) => c2.push(x));
+  assert.equal(broker.cancel(g1, "cancelled"), 1);
+  assert.deepEqual(delivered.at(-1), [host, { type: "close", id: a.id, guest: 1, reason: "cancelled" }]);
+  assert.equal(c1.length, 0, "거둔 대화상자의 콜백을 불렀다(Electron 도 안 부른다)");
+  assert.equal(broker.answer(host, { id: a.id, accept: true }).ok, false);
+  assert.equal(c1.length, 0);
+  assert.equal(broker.size(), 1, "다른 게스트의 대화상자까지 거뒀다");
+  assert.equal(broker.cancel(g1), 0, "두 번 거두면 아무것도 없다");
+  assert.deepEqual(broker.answer(host, { id: b.id, accept: true }), { ok: true, kind: "prompt" });
+  assert.deepEqual(c2, [[true, "기본"]]);
+});
+t("DL9·DL13 게스트가 닫힌 뒤 답하면 콜백 없이 오류 · 콜백이 던져도 중개는 죽지 않는다", () => {
+  const { host, broker } = dialogRig();
+  let gone = false;
+  const calls = [];
+  const r = broker.open(guestOf(3, { isDestroyed: () => gone }), info("confirm"), (...x) => calls.push(x));
+  gone = true;
+  assert.equal(broker.answer(host, { id: r.id, accept: true }).ok, false);
+  assert.equal(calls.length, 0, "닫힌 게스트의 콜백을 불렀다");
+  const r2 = broker.open(guestOf(4), info("alert"), () => { throw new Error("이미 무효"); });
+  assert.equal(broker.answer(host, { id: r2.id, accept: true }).ok, true);
+  assert.equal(broker.size(), 0);
+});
+t("DL10 ★ 답 → 페이지가 받는 값(콜백 인자) 표 · prompt 글 상한 경계", () => {
+  const rows = [
+    ["alert", { accept: true }, "", [true, ""]],
+    ["alert", { accept: false }, "", [true, ""]],
+    ["confirm", { accept: true }, "", [true, ""]],
+    ["confirm", { accept: false }, "", [false, ""]],
+    ["confirm", { accept: true, text: "무시" }, "", [true, ""]],
+    ["prompt", { accept: true, text: "답" }, "기본", [true, "답"]],
+    ["prompt", { accept: true, text: "" }, "기본", [true, ""]],
+    ["prompt", { accept: true }, "기본", [true, "기본"]],
+    ["prompt", { accept: false, text: "답" }, "기본", [false, ""]],
+    ["prompt", undefined, "기본", [false, ""]],
+    ["prompt", { accept: true, text: 5 }, "기본", [true, "기본"]],
+  ];
+  for (const [kind, ans, def, want] of rows) assert.deepEqual(surfaceDialogCallbackArgs(kind, ans, def), want, `${kind} ${JSON.stringify(ans)}`);
+  assert.equal(SURFACE_DIALOG_ANSWER_MAX, 20_000);
+  assert.equal(surfaceDialogCallbackArgs("prompt", { accept: true, text: "가".repeat(20_000) })[1].length, 20_000, "상한 그대로 — 잘렸다");
+  assert.equal(surfaceDialogCallbackArgs("prompt", { accept: true, text: "가".repeat(20_001) })[1].length, 20_000, "상한 + 1 이 안 잘렸다");
+});
+t("DL11 info 정규화 — 글 상한 경계 · 기본값은 prompt 만 · 출처 'null' · 프레임 판정 · 프레임이 던져도 종류는 산다", () => {
+  assert.deepEqual([...SURFACE_DIALOG_KINDS], ["alert", "confirm", "prompt"]);
+  assert.equal(SURFACE_DIALOG_MESSAGE_MAX, 4_000);
+  assert.equal(surfaceDialogInfo(info("alert", { messageText: "a".repeat(4_000) })).message.length, 4_000);
+  assert.equal(surfaceDialogInfo(info("alert", { messageText: "a".repeat(4_001) })).message.length, 4_000);
+  assert.equal(surfaceDialogInfo(info("confirm", { defaultPromptText: "x" })).default_text, "", "prompt 가 아닌데 기본값을 실었다");
+  assert.equal(surfaceDialogInfo(info("prompt", { defaultPromptText: "x" })).default_text, "x");
+  assert.equal(surfaceDialogInfo(info("alert", { frame: frame({ origin: "null" }) })).origin, "", "불투명 출처 'null' 을 출처로 적었다");
+  assert.equal(surfaceDialogInfo(info("alert", { frame: frame({ parent: {} }) })).main_frame, false, "iframe 이 띄운 걸 꼭대기로 적었다");
+  assert.equal(surfaceDialogInfo(info("alert", { frame: null })).main_frame, true);
+  const throwing = { get origin() { throw new Error("frame gone"); } };
+  const r = surfaceDialogInfo({ dialogType: "confirm", frame: throwing, messageText: "m" });
+  assert.equal(r.kind, "confirm");
+  assert.equal(r.origin, "");
+  assert.equal(surfaceDialogInfo(null), null);
+  assert.equal(surfaceDialogInfo({ dialogType: "beforeunload" }), null);
+  assert.equal(surfaceDialogInfo(info("alert", { messageText: undefined })).message, "");
+});
+t("DL15 갈아 끼운 듣개 — 원래 듣개가 던져도 다른 듣개 · 다음 대화상자가 산다", () => {
+  const wc = new EventEmitter();
+  const seen = [];
+  wc.on(SURFACE_DIALOG_EVENT, () => { throw new Error("electron 듣개 오류"); });
+  wc.on(SURFACE_DIALOG_EVENT, (inf) => seen.push(inf.dialogType));
+  installDialogInterceptor(wc, () => false);
+  assert.doesNotThrow(() => wc.emit(SURFACE_DIALOG_EVENT, info("alert"), () => {}));
+  assert.deepEqual(seen, ["alert"]);
+  installDialogInterceptor(wc, () => { throw new Error("중개 오류"); });   // 중개가 던지면 원래(지금은 위의 갈아 끼운 것)로
+  assert.doesNotThrow(() => wc.emit(SURFACE_DIALOG_EVENT, info("confirm"), () => {}));
+  assert.deepEqual(seen, ["alert", "confirm"]);
+});
+t("DW1·DW2 ★ 배선 — 서피스 분기 안 · webview 게스트만 · 조기 return 전 · 거두기 사건 셋이 cancel 로", () => {
+  assert.equal(SURFACE_DIALOG_EVENT, "-run-dialog");
+  assert.equal(SURFACE_DIALOG_CANCEL_EVENT, "-cancel-dialogs");
+  const wcc = MAIN.slice(MAIN.indexOf('app.on("web-contents-created"'));
+  const surface = wcc.slice(wcc.indexOf("if (isSurfaceContents(wc)) {"), wcc.indexOf('wc.on("will-attach-webview"'));
+  const iInstall = surface.indexOf("installDialogInterceptor(wc,");
+  assert.ok(iInstall > 0, "서피스 분기 안에서 대화상자를 갈아 끼우지 않는다");
+  assert.ok(iInstall < surface.indexOf("    return;\n  }"), "조기 return 뒤라 안 닿는다");
+  assert.match(surface, /if \(wc\.getType\(\) === "webview" && installDialogInterceptor\(wc, \(info, cb\) => dialogBroker\.open\(wc, info, cb\)\.routed === "host"\)\) \{/,
+    "webview 게스트만 · 중개가 맡았을 때만 true 로 이어져야 한다");
+  for (const ev of ["SURFACE_DIALOG_CANCEL_EVENT", '"render-process-gone"', '"destroyed"']) {
+    assert.match(surface, new RegExp(`wc\\.(on|once)\\(${ev.replace(/[.*+?^${}()|[\]\\"]/g, "\\$&")}, \\(\\) => \\{ dialogBroker\\.cancel\\(wc, "(cancelled|gone)"\\); \\}\\);`), `${ev} 를 cancel 로 잇지 않는다`);
+  }
+  //  웹 UI 규칙 쪽(분기 밖)엔 갈아 끼우기가 없다 — 우리 화면 자신의 confirm() 은 종전 시스템 창 그대로다.
+  assert.equal(MAIN.split("installDialogInterceptor(").length - 1, 1);
+});
+t("DW3·DW4 ★ 배선 — READY · ANSWER 는 출처부터 · READY 는 등록하고 다시 실리면 지운다 · 길 찾기는 등록된 화면만", () => {
+  assert.equal(IPC_WEB.BROWSER_DIALOG_READY, "lively-web:browser-dialog-ready");
+  assert.equal(IPC_WEB.BROWSER_DIALOG, "lively-web:browser-dialog");
+  assert.equal(IPC_WEB.BROWSER_DIALOG_ANSWER, "lively-web:browser-dialog-answer");
+  const seg = (name) => { const h = MAIN.slice(MAIN.indexOf(`ipcMain.handle(IPC_WEB.${name}`)); return h.slice(0, h.indexOf("\n});")); };
+  const ready = seg("BROWSER_DIALOG_READY");
+  const answer = seg("BROWSER_DIALOG_ANSWER");
+  for (const [n, b] of [["READY", ready], ["ANSWER", answer]]) {
+    assert.ok(b.length > 0, `${n} 핸들러가 없다`);
+    const g = b.indexOf("if (!fromGateway(e)) return");
+    assert.ok(g > 0, `${n} 가 출처를 안 본다`);
+  }
+  assert.ok(ready.indexOf("dialogHosts.add(host)") > ready.indexOf("fromGateway"), "출처를 보기 전에 등록한다");
+  assert.match(ready, /host\.on\("did-navigate", \(\) => \{ dialogHosts\.delete\(host\); \}\);/, "다시 실린 화면(구 웹 UI 일 수 있다)의 등록을 안 지운다");
+  assert.match(answer, /return dialogBroker\.answer\(e\.sender, arg\);/, "답을 보낸 화면(e.sender)으로 확인하지 않는다");
+  assert.ok(answer.indexOf("dialogBroker.answer") > answer.indexOf("fromGateway"));
+  assert.match(MAIN, /return host && !host\.isDestroyed\(\) && dialogHosts\.has\(host\) \? host : null;/, "길 찾기가 등록되지 않은 화면에도 넘긴다");
+  assert.match(MAIN, /host\.send\(IPC_WEB\.BROWSER_DIALOG, payload\);/);
+});
+t("DW5 ★ preload — 서피스 능력이 있을 때만 · 구독이 곧 받는다 선언(ready) · 해제 함수 · 답은 id·accept·text 만", () => {
+  const seg = PRELOAD.slice(PRELOAD.indexOf("browserDialogs:"), PRELOAD.indexOf("} : null,", PRELOAD.indexOf("browserDialogs:")) + 9);
+  assert.match(seg, /^browserDialogs: boot\.browserSurface \? \{/, "서피스 능력 없이도 다리를 준다");
+  assert.match(seg, /ipcRenderer\.on\("lively-web:browser-dialog", h\);/);
+  assert.match(seg, /ipcRenderer\.invoke\("lively-web:browser-dialog-ready"\)/, "구독해도 메인에 «받는다» 를 안 알린다 — 시스템 창이 그대로 뜬다");
+  assert.match(seg, /return \(\) => ipcRenderer\.removeListener\("lively-web:browser-dialog", h\);/, "구독 해제를 안 준다 — 듣개가 쌓인다");
+  const ans = seg.slice(seg.indexOf("answer:"));
+  assert.match(ans, /id: String\(\(arg && arg\.id\) \|\| ""\),\s*\n\s*accept: !!\(arg && arg\.accept\),/);
+  assert.match(ans, /text: arg\.text\.slice\(0, 20000\)/);
+  assert.doesNotMatch(seg, /ipcRenderer[,)]|ipcRenderer\s*\}/, "ipcRenderer 자체를 페이지에 넘긴다");
 });
 
 console.log(`\n${pass} passed`);

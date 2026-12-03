@@ -226,6 +226,10 @@ async function settleInterruptedRestore(oldId: string, st: SessionState, newId: 
 async function carryAsksToRestored(oldId: string, newId: string): Promise<void> {
   await import("../asks/store.js").then((m) => m.carrySessionAsks(oldId, newId))
     .catch((e) => logger.warn({ err: e, id: oldId, newId }, "restore: 열린 요청 승계 실패(비치명 — 요청 탭에서만 빠진다)"));
+  //  #5827 4단계 — 세션에 붙인 에이전트도 새 id 로(박스 복원 · 노드 복원 · 이어 붙이기 — 박스 복원은 sessionAppFolders.carry 도 넘기지만 두 번 불러도 한 번만 남는다).
+  //   안 넘기면 «X 로 일한다» 를 든 대화를 잇는데 기록 · 지식은 사람으로 적힌다(격리 리뷰 4단계 R2 N2). 비치명.
+  await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(oldId, newId))
+    .catch((e) => logger.warn({ err: e, id: oldId, newId }, "restore: 붙인 에이전트 승계 실패(비치명 — 그 세션은 사람으로 적힌다)"));
 }
 
 // (#3626) themeOf · prepareRemoteAppSession · relayNodeOp 는 세션 생성 관문(session-launch.ts)으로 옮겼다 —
@@ -1677,6 +1681,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const invites = nodeId ? await validateInvites(st!.invites, owner) : [];
     const session = await launchSession(actor, input, { nodeId, invites, ...(nodeId ? { nodeOp: "forkSession" as const } : {}) });
     logger.info({ from: id, to: session.id, harness: input.harness, node: nodeId || null, requester: me, owner }, "세션 복제");
+    //  #5827 4단계 — 복제본은 원래 대화를 안다(«X 로 일한다» 포함) — 붙인 에이전트도 잇는다(격리 리뷰 4단계 R2 N2). 비치명.
+    await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
+      .catch((e) => logger.warn({ err: e, from: id, to: session.id }, "세션 복제: 붙인 에이전트 승계 실패(비치명)"));
     //  초대받은 사람에게 «내 것» 으로 돌려주지 않는다 — 다음 목록 갱신 전까지 화면이 주인 전용 단추를 세우지 않게.
     res.json({ ok: true, from: id, session: owner === me ? session : { ...session, owned: false } });
   }));

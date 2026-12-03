@@ -15,6 +15,7 @@ import { getMember } from "../org/store/members.js";
 import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
 import { isScope } from "../auth/scopes.js";
 import { cappedGrantsField, memberGrants, effectiveScopes } from "../auth/permissions.js";
+import { applyJobCeiling, ceilingOfPrincipal, jobCeilingOf } from "../auth/job-ceiling.js";   // #5806 작업은 시작한 주체의 권한을 넘지 않는다
 import { tenantSlug } from "../terminal/catalog.js";
 import { AwsError } from "../net/aws/aws-json.js";
 import { addressVariantFor, addressViewFor, canSeeApp, isAdminViewer } from "./visibility.js";
@@ -61,6 +62,7 @@ const SWEEP_PAGE_SIZE = 200, SWEEP_MAX_PAGES = 25;
  *  web(능력 REST POST /api/ui/app-jobs — 사람 토큰 · 웹 로그인) · app-server(앱 서버 코드 — SDK livelyJobs) · app-job(작업 안에서 시작한 작업) ·
  *  mcp-tool(앱이 선언한 MCP 도구에서 비롯된 작업 — 아래 MCP_TOOL_JOB_SOURCE) · person(자리를 말하지 않은 사람 호출) ·
  *  slack-bridge(#1782 슬랙 다리가 슬랙 이벤트로 시작한 작업 — 아래 SLACK_BRIDGE_JOB_SOURCE · 게이트웨이 안에서 ctx.source 로 준다) ·
+ *  webhook-bridge(웹훅 다리가 받은 HTTP 이벤트로 시작한 작업 — 아래 WEBHOOK_BRIDGE_JOB_SOURCE · 같은 방식) ·
  *  schedule(앱 v2 #121 매니페스트 정기 작업의 server 갈래 — 아래 SCHEDULE_JOB_SOURCE · 같은 방식).
  *  화면 두 자리는 apps/app-screen-sources.ts 한 벌이다. ⓘ 이것은 «어느 입구로 왔나» 다 — app-ui 다리는 REST 라 그 사람의 토큰으로도 부를 수 있다.
  */
@@ -71,11 +73,17 @@ const actorSource = (user: LivelyUser, source?: string): string =>
  *  앱 코드가 시작한 작업. 돌기 신원을 풀 때 권한 상한(scope_ceiling = 부른 연결의 권한 ∩ 동의)을 함께 본다.
  */
 export const MCP_TOOL_JOB_SOURCE = "mcp-tool";
-/** #1782 슬랙 다리가 시작한 작업의 source — 앱은 x-lively-job-source 로 «슬랙에서 온 작업» 을 가른다(org/slack-bridge/manager.ts). */
-export const SLACK_BRIDGE_JOB_SOURCE = "slack-bridge";
+/** 다리가 시작한 작업의 source — 앱은 x-lively-job-source 로 «슬랙에서 온 작업 · 웹훅에서 온 작업» 을 가른다(org/bridge/core.ts · 값의 정본은 org/bridge/plan.ts). */
+export { SLACK_BRIDGE_JOB_SOURCE, WEBHOOK_BRIDGE_JOB_SOURCE } from "../org/bridge/plan.js";
 /** 앱 v2 #121 매니페스트 정기 작업(jobs[].run.kind "server")이 시작한 작업의 source — 앱은 x-lively-job-source 로 «정기 실행» 을 가른다
  *  (scheduler/actions/app-server-job.ts · 사람 주체로 시작하므로 ctx.source 로 준다). */
 export const SCHEDULE_JOB_SOURCE = "schedule";
+
+/** #5806 사람이 시작한 작업의 상한 — 그 주체가 구성원의 지금 권한보다 좁으면 그 범위, 아니면 null(auth/job-ceiling.jobCeilingOf). 구성원이 없으면 null(작업 신원이 어차피 서지 않는다). */
+async function personJobCeiling(user: LivelyUser): Promise<string[] | null> {
+  const m = await getMember(user.userId);
+  return m ? jobCeilingOf(user, effectiveScopes(m)) : null;
+}
 
 /**
  * 작업 하나를 받는다 — 앱 서버 · 앱 화면 · 사람(MCP) 공용. 줄을 세우고 곧바로 부를 수 있으면 부른다. 돌려주는 것은 작업 보기(+ wait 초 동안 끝나기를 기다림).
@@ -124,18 +132,27 @@ export async function startAppJob(input: Record<string, unknown>, user: LivelyUs
   let parentId: number | null = null;
   let depth = 0;
   let parentCapped = false;
+  let parentCeiled = false;
   if (user.appJobId) {
     const parent = await js.getAppJob(user.appJobId);
     if (!parent || parent.app_id !== appId) throw new HttpError(403, "작업 신원이 이 앱의 것이 아닙니다");
     depth = parent.depth + 1;
     parentId = parent.id;
     parentCapped = parent.source === MCP_TOOL_JOB_SOURCE;
+    //  #5806 상한이 적힌 작업(좁힌 주체가 시작한 작업)인가 — 도구 작업은 위에서 이미 갈랐다.
+    parentCeiled = parentCapped || (await js.jobScopeCeiling(parent.id)) != null;
     if (depth > JOB_DEPTH_MAX) throw new HttpError(409, `작업이 시작한 작업은 ${JOB_DEPTH_MAX}단계까지입니다 — 더 나누려면 한 작업이 여러 작업을 나란히 시작하세요`);
   }
   //  #5053 권한 상한을 물려준다 — 앱 선언 MCP 도구 부르기(돌기 신원) 안이나 상한이 있는 작업 안에서 앱이 시작한 작업도 그 주체의 권한
-  //   (부른 연결의 권한 ∩ 동의)까지만 돈다. 앱 코드가 작업 하나로 그 상한을 넘지 못하게.
-  const inherited = user.appServer === true && (user.appCallId !== undefined || parentCapped) ? [...user.scopes] : undefined;
-  const scopeCeiling = ctx.scopeCeiling ?? inherited;
+  //   (부른 연결의 권한 ∩ 동의)까지만 돈다. 앱 코드가 작업 하나로 그 상한을 넘지 못하게. 소스 한정 DB 상한도 함께 적는다(ceilingOfPrincipal).
+  const toolInherited = user.appServer === true && (user.appCallId !== undefined || parentCapped) ? ceilingOfPrincipal(user) : undefined;
+  //  #5806 좁힌 주체가 시작한 작업 안에서 앱이 시작한 작업도 그 상한을 잇는다(출처는 «작업 안» 그대로 — 도구 작업이 아니다).
+  const jobInherited = !toolInherited && user.appServer === true && parentCeiled ? ceilingOfPrincipal(user) : undefined;
+  //  #5806 사람(앱 서버가 아닌 주체)이 시작한 작업 — 그 주체가 구성원의 지금 권한보다 좁으면(좁힌 토큰 · 소스 한정 DB 토큰) 그 범위가 상한이다.
+  //   좁지 않으면(웹 로그인 · 구성원을 따르는 토큰) 상한을 싣지 않는다 — 종전처럼 «시작한 사람 ∩ 동의» 로 돈다.
+  const personCeiling = user.appServer === true ? null : await personJobCeiling(user);
+  const toolCeiling = ctx.scopeCeiling ?? toolInherited;
+  const scopeCeiling = toolCeiling ?? jobInherited ?? personCeiling ?? undefined;
   //  #1639 사람이 보지 않는 자리 — 부르는 쪽이 잰 것(도구 · 능력)이거나, 이 호출의 돌기 신원이 달고 있는 것을 물려받는다. 앱 코드가 작업 하나로 그 표시를 벗지 못하게.
   const unattended = ctx.unattended === true
     || (user.appJobId != null && await js.appJobUnattended(user.appJobId))
@@ -146,7 +163,7 @@ export async function startAppJob(input: Record<string, unknown>, user: LivelyUs
   const out = await js.insertAppJob({
     appId, requester: user.userId, variant, alias, functionName: row.function_name, lambdaVersion: version, tokenHash,
     route: String(input.route), body: enc.json, bodyBytes: enc.bytes, label: jobLabelOf(input.label), timeoutS: to.timeout,
-    source: scopeCeiling ? MCP_TOOL_JOB_SOURCE : actorSource(user, ctx.source), parentId, depth, ...(scopeCeiling ? { scopeCeiling } : {}), ...(unattended ? { unattended } : {}),
+    source: toolCeiling ? MCP_TOOL_JOB_SOURCE : actorSource(user, ctx.source), parentId, depth, ...(scopeCeiling ? { scopeCeiling } : {}), ...(unattended ? { unattended } : {}),
     ...(automation ? { automation } : {}),
   }, (have) => jobAdmissionError(policy, have)?.error ?? null);
   if ("denied" in out) throw new HttpError(429, out.denied);
@@ -381,9 +398,13 @@ export async function resolveJobRunPrincipal(user: LivelyUser, raw: string): Pro
   if (!grant) throw new HttpError(403, `작업을 시작한 사람이 앱 '${j.app_id}' 사용 동의를 거두었습니다`);
   const allowed = new Set(effectiveScopes(member).filter(isScope));   // #5799 — 팀이 준 권한까지 비춘 값
   //  #5053 앱 선언 MCP 도구가 시작한 작업은 부른 연결의 권한까지만(동기 부르기의 돌기 신원과 같은 상한). 상한을 못 찾으면 아무 권한도 주지 않는다(닫힘).
-  const ceiling = j.source === MCP_TOOL_JOB_SOURCE ? new Set((await js.jobScopeCeiling(j.id)) ?? []) : null;
+  //  #5806 그 밖의 작업도 상한이 적혀 있으면(좁힌 주체가 시작한 작업 · 그 안에서 시작한 작업) 그것으로 자른다. 없으면 종전대로 «구성원 ∩ 동의».
+  const stored = await js.jobScopeCeiling(j.id);
+  const ceiling = j.source === MCP_TOOL_JOB_SOURCE ? (stored ?? []) : stored;
+  const capped = applyJobCeiling(grant.scopes.filter((s) => isScope(s) && allowed.has(s)), ceiling);
   return {
-    userId: member.id, email: member.email ?? "", scopes: grant.scopes.filter((s) => isScope(s) && allowed.has(s) && (!ceiling || ceiling.has(s))), projects: ["*"],
+    userId: member.id, email: member.email ?? "", scopes: capped.scopes, projects: ["*"],
+    ...(capped.dbSourceCeiling ? { dbSourceCeiling: capped.dbSourceCeiling } : {}),   // 소스 한정 DB 상한 — 역할 주체는 이것으로 소스를 가른다
     ...cappedGrantsField(memberGrants(member), grant.scopes, ...(ceiling ? [[...ceiling]] : [])),   // #5799 — 새 권한 ∩ 앱 동의 ∩ (있으면) 작업 상한
     tokenSource: "db", tokenHashPrefix: user.tokenHashPrefix, appId: j.app_id, appServer: true, appAddress: j.variant, appJobId: j.id,
   };

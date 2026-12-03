@@ -61,6 +61,8 @@ export interface ToolCallRecord {
   error?: string | null;
   durationMs: number;
   app?: string | null;   // #1780 D3-5 — 앱 세션/UI 의 tools/call 귀속(관측 전용, 권한 판정 불사용). 없으면 null.
+  /** #5827 1단계 — 에이전트 작업 토큰의 호출이면 그 작업 번호(관측 전용). 감사의 actor(에이전트 구성원)를 작업 → 실행 → 요청자로 잇는다. */
+  agentJob?: number | null;
 }
 
 const MAX_STR = 500; // 인자 내 개별 문자열 값의 보존 상한(초과분은 절단 + 잔여 길이 표기)
@@ -190,6 +192,8 @@ export const SECRET_ARG_FIELDS: Readonly<Record<string, readonly string[]>> = {
   org_member_reset_password: ["password"],   // 관리자가 정한 임시 비번 — 여러 사람이 같은 값일 수 있다
   //  #1782 슬랙 다리 — 칸은 금고 «참조» 지만, 사람이 칸 대신 토큰 값(xapp- 는 redactDeep 의 모양 밖)을 붙여 넣을 수 있다.
   org_slack_bridge_set: ["app_token_ref", "bot_token_ref"],
+  //  공통 다리 — 같은 까닭 + 웹훅 검증 칸(verify.secret_ref 자리에 비밀 값을 붙여 넣을 수 있다).
+  org_bridge_set: ["app_token_ref", "bot_token_ref", "verify"],
   //  #4993 AI 브라우저 — 사람 대신 남의 사이트에 치는 글(인증 코드 · 개인정보) · 페이지에서 돌린 코드 · 올릴 파일의 받기 주소(짧은 수명 자격).
   //   설명문이 «비밀은 직접 치지 말라» 고 해도 강제가 아니다 — 기록이 그 약속에 기대면 안 된다(#4993 격리 리뷰).
   browser_act: ["text"],
@@ -275,11 +279,16 @@ export function logToolCall(rec: ToolCallRecord): void {
   }
   const error = errorForLog(rec.tool, rec.error);
   const durationMs = Number.isFinite(rec.durationMs) ? Math.round(rec.durationMs) : null;
-  itemsPool
-    .query(
-      `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`,
-      [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null],
-    )
-    .catch((err) => logger.warn({ err, tool: rec.tool }, "mcp_call_log INSERT 실패(무시)"));
+  //  작업 번호 칸은 실을 때만 적는다 — 롤 창(칸이 아직 없다)에 다른 호출 기록이 «없는 칸» 으로 깨지지 않게. 에이전트 호출의 기록은 그동안 칸 없이 다시 적는다.
+  const base = [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null];
+  const plain = (): Promise<unknown> => itemsPool.query(
+    `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`, base);
+  const write = rec.agentJob != null
+    ? itemsPool.query(
+      `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app, agent_job)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)`, [...base, rec.agentJob])
+      .catch((err) => ((err as { code?: string })?.code === "42703" ? plain() : Promise.reject(err)))
+    : plain();
+  write.catch((err) => logger.warn({ err, tool: rec.tool }, "mcp_call_log INSERT 실패(무시)"));
 }

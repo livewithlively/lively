@@ -57,6 +57,8 @@ export interface NewAiRun {
   resume?: ResumeLink | null;
   /** 하네스 생각 깊이(작업 컨테이너 실행만 — 실행에 쓰는 값은 작업 행의 것이고 이것은 기록) — 없으면 생략 · null. RUN_EFFORT_COL 머리말(롤 창). */
   effort?: Effort | null;
+  /** #5827 이 실행의 에이전트(agent.key) — 앱 실행이면 생략 · null. RUN_RECORD_AGENT_COL 머리말(롤 창). */
+  recordAgent?: string | null;
 }
 
 /** 실행 행 하나를 넣는 SQL(insertAiRun · insertResumedAiRun 이 같은 글을 쓴다). */
@@ -71,8 +73,11 @@ function insertRunSql(n: NewAiRun): { sql: string; args: unknown[] } {
   //  effort 의 자리 번호는 앞 값들 뒤다(이어받기 칸이 있으면 $20, 없으면 $16).
   if (effort != null) args.push(effort);
   const effortRef = effort != null ? `$${args.length}` : null;
-  const extraCols = `${shared ? `, ${RUN_SHARED_SEAT_COL}` : ""}${rs ? `, ${RUN_RESUME_COLS.join(", ")}` : ""}${effortRef ? `, ${RUN_EFFORT_COL}` : ""}`;
-  const extraVals = `${shared ? ", true" : ""}${rs ? ", $16, $17, $18, $19" : ""}${effortRef ? `, ${effortRef}` : ""}`;
+  const recordAgent = typeof n.recordAgent === "string" && n.recordAgent ? n.recordAgent : null;
+  if (recordAgent != null) args.push(recordAgent);
+  const agentRef = recordAgent != null ? `$${args.length}` : null;
+  const extraCols = `${shared ? `, ${RUN_SHARED_SEAT_COL}` : ""}${rs ? `, ${RUN_RESUME_COLS.join(", ")}` : ""}${effortRef ? `, ${RUN_EFFORT_COL}` : ""}${agentRef ? `, ${RUN_RECORD_AGENT_COL}` : ""}`;
+  const extraVals = `${shared ? ", true" : ""}${rs ? ", $16, $17, $18, $19" : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}`;
   return {
     sql: `INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, source, job_name, kind, account_kind, account_member, executor, model, label, prompt,
                                 system_prompt, schema, started_at${extraCols})
@@ -175,6 +180,12 @@ export async function aiRunSharedSeat(id: number): Promise<boolean> {
  *  이 칸은 보기 · 목록에 싣는 기록이다 — 하네스가 받는 값은 작업 행(agent-jobs/store.EFFORT_COL)에서 읽는다. 그래서 적힌 글을 그대로 돌려준다.
  */
 export const RUN_EFFORT_COL = "effort";
+/**
+ * #5827 이 실행의 에이전트(org_app_ai_run.record_agent)도 COLS 에 넣지 않는다 — RUN_EFFORT_COL 과 같은 까닭(롤 창). 에이전트 실행을 넣을 때만 적고,
+ *  읽는 쪽(v6/record/agent-run.runsOfAgent)은 칸이 아직 없으면(42703) 옛 실행만 본다. ★ 롤 창에 에이전트 실행을 넣으려 하면 «없는 칸» 으로 접수가 실패한다
+ *  — 부르는 쪽(service.submitRun)이 503 으로 다시 보내라고 한다(누구의 실행인지 적지 않은 채 돌리지 않는다).
+ */
+export const RUN_RECORD_AGENT_COL = "record_agent";
 export async function aiRunEffort(id: number): Promise<string | null> {
   if (!Number.isSafeInteger(id) || id < 1) return null;
   try {

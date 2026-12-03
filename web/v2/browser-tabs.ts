@@ -47,6 +47,22 @@ export type TabMode = 'docked' | 'warm' | 'cold';
 
 export interface ConsoleLine { level: number; message: string; source: string; line: number; at: number }
 
+/**
+ * 페이지가 띄운 대화상자(#5883) — alert · confirm · prompt. 데스크톱 앱이 시스템 창 대신 이 화면으로 넘긴다(desktop browser-surface
+ *  createDialogBroker). 떠 있는 동안 그 페이지는 멈춰 있다(자바스크립트·입력이 안 돌아온다) — 사람이 탭 위 대화상자에서 누르거나
+ *  AI 가 browser_dialog 로 답해야 풀린다. origin · url 은 데스크톱 메인이 본 프레임 값(페이지가 못 고친다).
+ */
+export interface TabDialog {
+  id: string;
+  kind: 'alert' | 'confirm' | 'prompt';
+  message: string;
+  defaultText: string;
+  origin: string;
+  url: string;
+  mainFrame: boolean;
+  at: number;
+}
+
 export interface BTab {
   key: string;
   view: any;                 // <webview>
@@ -78,6 +94,8 @@ export interface BTab {
   asleep: string;
   /** 사람의 칸에서 안 보이기 시작한 시각(0 = 보이는 중이거나 칸이 없다). */
   hiddenAt: number;
+  /** 페이지가 띄워 답을 기다리는 대화상자(먼저 뜬 것부터, #5883). 비어 있지 않으면 그 페이지는 멈춰 있다. */
+  dialogs: TabDialog[];
 }
 
 export type TabEvent =
@@ -85,6 +103,7 @@ export type TabEvent =
   | { type: 'nav'; key: string }
   | { type: 'ai'; key: string }
   | { type: 'handoff'; key: string }
+  | { type: 'dialog'; key: string }
   | { type: 'reveal'; key: string; session: string; slot: string };
 
 const tabs = new Map<string, BTab>();
@@ -138,6 +157,7 @@ function ensureLayer(): HTMLElement {
   document.addEventListener('pointercancel', off, true);
   window.addEventListener('blur', off);
   if (!sweeper) sweeper = window.setInterval(sweep, 5_000);
+  listenDialogs();
   return layer;
 }
 
@@ -186,7 +206,7 @@ export function ensureTab(key: string, url?: string): BTab {
     mode: 'cold', anchor: null, anchorId: 0, scale: () => 1,
     layoutW: DEFAULT_W, layoutH: DEFAULT_H, dockZ: 6,
     createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false,
-    console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0,
+    console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [],
   };
   const syncUrl = (): void => {
     try {
@@ -221,7 +241,12 @@ export function ensureTab(key: string, url?: string): BTab {
     t.console.push({ level: Number(e?.level) || 0, message: String(e?.message ?? '').slice(0, 4_000), source: String(e?.sourceId || ''), line: Number(e?.line) || 0, at: Date.now() });
     if (t.console.length > CONSOLE_MAX) t.console.splice(0, t.console.length - CONSOLE_MAX);
   });
-  view.addEventListener('render-process-gone', () => { t.lastError = '페이지 프로세스가 죽었습니다 — 다시 열어야 합니다'; t.isReady = false; emit({ type: 'nav', key }); });
+  view.addEventListener('render-process-gone', () => {
+    t.lastError = '페이지 프로세스가 죽었습니다 — 다시 열어야 합니다'; t.isReady = false;
+    //  죽은 페이지의 대화상자는 답할 곳이 없다(데스크톱도 거둔다 — 그 «닫힘» 을 기다리지 않고 여기서 먼저 지운다).
+    if (t.dialogs.length) { t.dialogs.length = 0; emit({ type: 'dialog', key }); }
+    emit({ type: 'nav', key });
+  });
   //  처음엔 «따뜻한 대기»로 붙인다 — display:none 으로 태어난 webview 가 붙기(attach)를 미루는 경우를 피한다.
   //   AI 도 자리도 안 쓰면 다음 청소(5초)에 차가운 대기로 식는다.
   applyMode(t, 'warm');
@@ -238,6 +263,7 @@ export function destroyTab(key: string, forget = false): void {
   if (!t) return;
   tabs.delete(key);
   if (t.handoff) { const h = t.handoff; t.handoff = null; h.resolve({ done: false, declined: true }); }
+  t.dialogs.length = 0;   // webview 를 내리면 게스트가 닫히고 데스크톱이 그 대화상자를 거둔다(콜백 없이) — 여기선 목록만 비운다
   try { t.view.remove(); } catch { /* noop */ }
   try { t.overlay.remove(); } catch { /* noop */ }
   if (forget) { try { const m = storedUrls(); delete m[key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); } catch { /* noop */ } }
@@ -256,8 +282,12 @@ export function blankTab(t: BTab): void {
   t.asleep = '';
   t.lastError = '';
   t.console.length = 0;
-  try { if (t.isReady) void t.view.loadURL('about:blank').catch(() => { /* noop */ }); else t.view.setAttribute('src', 'about:blank'); }
-  catch { /* noop */ }
+  const go = (): void => {
+    try { if (t.isReady) void t.view.loadURL('about:blank').catch(() => { /* noop */ }); else t.view.setAttribute('src', 'about:blank'); }
+    catch { /* noop */ }
+  };
+  //  대화상자에 멈춘 페이지는 먼저 풀어 준 뒤 비운다 — 떠 있던 것을 취소로 닫는다(멈춘 채 이동을 걸면 그 물음이 어디로 갔는지 아무도 모른다).
+  if (t.dialogs.length) void dismissDialogs(t).finally(go); else go();
   emit({ type: 'nav', key: t.key });
 }
 
@@ -339,6 +369,116 @@ export function cancelHandoff(t: BTab): void {
 /** 셸에게 «이 세션의 웹 칸을 보이게 해 달라» — 세션 화면이 떠 있는 곳(panes)이 듣는다. */
 export function requestReveal(t: BTab): void {
   emit({ type: 'reveal', key: t.key, session: sessionOfKey(t.key), slot: slotOfKey(t.key) });
+}
+
+// ── 페이지 대화상자(#5883) ──────────────────────────────────────────────────
+//  데스크톱 앱이 게스트의 alert · confirm · prompt 를 시스템 창(앱 창 전체를 막는 맥 시트) 대신 이 화면으로 넘긴다
+//  (desktop/main browser-surface createDialogBroker · preload browserDialogs). 이 화면은 그 탭의 대화상자 목록을 들고 있고,
+//  사람(웹 칸 위 대화상자 — panes-parts liveWebPart)과 AI(browser_dialog — browser-host)가 같은 answerDialog 로 답한다.
+//  ⚠ 구독이 곧 «이 화면이 받는다» 선언이다 — 층을 처음 세울 때(탭이 생길 때) 한다. 구 앱이면 다리가 없어 종전 시스템 창 그대로다.
+
+/** 데스크톱이 주는 대화상자 다리(preload web.cjs browserDialogs). */
+export interface DialogBridge {
+  subscribe(cb: (ev: unknown) => void): () => void;
+  answer(arg: { id: string; accept: boolean; text?: string }): Promise<{ ok?: boolean; error?: string } | null | undefined>;
+}
+let dialogSub: (() => void) | null = null;
+
+/** 이 앱이 대화상자를 넘겨주나 — 없으면 null(구 앱: 대화상자는 시스템 창으로 뜨고 이 화면은 모른다). */
+export function dialogBridge(): DialogBridge | null {
+  const b = (globalThis as { livelyDesktop?: { browserDialogs?: DialogBridge | null } }).livelyDesktop?.browserDialogs;
+  return b && typeof b.subscribe === 'function' && typeof b.answer === 'function' ? b : null;
+}
+
+function listenDialogs(): void {
+  if (dialogSub) return;
+  const b = dialogBridge();
+  if (!b) return;
+  dialogSub = b.subscribe((ev) => onDialogEvent(ev));
+}
+
+/** 게스트 webContents id → 탭. 아직 안 붙은 탭은 건너뛴다. */
+function tabOfGuest(guest: number): BTab | null {
+  if (!guest) return null;
+  for (const t of tabs.values()) {
+    try { if (Number(t.view.getWebContentsId()) === guest) return t; } catch { /* 아직 안 붙었다 */ }
+  }
+  return null;
+}
+
+/** 데스크톱이 보낸 대화상자 사건 — open(떴다) · close(거뒀다: 이동 · 닫기 · 프로세스 죽음). */
+function onDialogEvent(raw: unknown): void {
+  const ev = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const id = String(ev.id || '');
+  if (!id) return;
+  if (ev.type === 'open') {
+    const t = tabOfGuest(Number(ev.guest) || 0);
+    //  이 화면에 그 탭이 없다(막 닫혔다) — 답할 자리가 없으니 취소로 닫아 그 페이지를 풀어 준다(안 그러면 영영 멈춘다).
+    if (!t) { void Promise.resolve(dialogBridge()?.answer({ id, accept: false })).catch(() => { /* 이미 닫혔다 */ }); return; }
+    if (t.dialogs.some((d) => d.id === id)) return;
+    const kind = ev.kind === 'confirm' || ev.kind === 'prompt' ? ev.kind : 'alert';
+    t.dialogs.push({
+      id, kind, message: String(ev.message ?? ''), defaultText: String(ev.default_text ?? ''),
+      origin: String(ev.origin || ''), url: String(ev.url || ''), mainFrame: ev.main_frame !== false, at: Date.now(),
+    });
+    t.touchedAt = Date.now();
+    if (t.mode === 'cold') applyMode(t, 'warm');   // 누군가 답하러 올 페이지다 — 찍을 수 있게 세워 둔다
+    emit({ type: 'dialog', key: t.key });
+    return;
+  }
+  if (ev.type === 'close') {
+    for (const t of tabs.values()) {
+      const i = t.dialogs.findIndex((d) => d.id === id);
+      if (i >= 0) { t.dialogs.splice(i, 1); emit({ type: 'dialog', key: t.key }); }
+    }
+  }
+}
+
+/**
+ * 탭의 맨 앞 대화상자에 답한다 — 사람의 단추와 AI 의 browser_dialog 가 같은 길이다. 먼저 답한 쪽이 이긴다
+ *  (늦은 쪽은 «이미 닫힌 대화상자» 로 실패하고 목록에서만 빠진다).
+ * @param text prompt 에 넣을 글(확인일 때만 뜻이 있다 — 없으면 데스크톱이 페이지의 기본값을 쓴다)
+ * @returns 답한 대화상자
+ */
+export async function answerDialog(t: BTab, accept: boolean, text?: string): Promise<TabDialog> {
+  const d = t.dialogs[0];
+  if (!d) throw new Error('떠 있는 대화상자가 없습니다');
+  const b = dialogBridge();
+  if (!b) throw new Error('이 앱은 대화상자에 답하는 길이 없습니다');
+  let r: { ok?: boolean; error?: string } | null | undefined = null;
+  let err = '';
+  try { r = await b.answer({ id: d.id, accept, ...(typeof text === 'string' ? { text } : {}) }); }
+  catch (e) { err = String((e as Error)?.message || e); }
+  //  받았든 못 받았든(이미 닫혔다) 이 화면 목록에선 뺀다 — 닫힌 대화상자를 계속 그리면 사람이 누를 수 없는 단추만 남는다.
+  const i = t.dialogs.findIndex((x) => x.id === d.id);
+  if (i >= 0) { t.dialogs.splice(i, 1); emit({ type: 'dialog', key: t.key }); }
+  if (err || !r || r.ok !== true) throw new Error((r && r.error) || err || '대화상자에 답하지 못했습니다');
+  return d;
+}
+
+/** 떠 있는 대화상자를 전부 취소로 닫는다(이동 · 비우기 앞에서 — 멈춘 페이지는 다른 주소로 못 간다). @returns 닫은 것들 */
+export async function dismissDialogs(t: BTab): Promise<TabDialog[]> {
+  const out: TabDialog[] = [];
+  //  지금 떠 있는 것만 — 닫자마자 페이지가 새로 띄우는 것까지 쫓으면 끝없이 돌 수 있다.
+  for (let n = t.dialogs.length; n > 0 && t.dialogs.length; n--) {
+    const d = t.dialogs[0];
+    try { out.push(await answerDialog(t, false)); } catch { if (t.dialogs[0] === d) t.dialogs.shift(); }
+  }
+  return out;
+}
+
+/** 이 탭에 대화상자가 새로 뜨면 풀리는 약속 — 멈춘 페이지를 하염없이 기다리지 않게(browser-host). off 로 듣기를 끊는다. */
+export function dialogOpened(t: BTab): { promise: Promise<TabDialog>; off: () => void } {
+  let off: () => void = () => {};
+  const seen = new Set(t.dialogs.map((d) => d.id));
+  const promise = new Promise<TabDialog>((resolve) => {
+    off = onTabEvent((ev) => {
+      if (ev.type !== 'dialog' || ev.key !== t.key) return;
+      const d = t.dialogs.find((x) => !seen.has(x.id));
+      if (d) { off(); resolve(d); }
+    });
+  });
+  return { promise, off: () => off() };
 }
 
 /** 스크린샷이 되는 상태로 — 차가운 대기면 따뜻하게 세우고 한 박자 기다린다(합성기가 그 webview 를 다시 그리게). */
@@ -473,7 +613,8 @@ function sweep(): void {
   const now = Date.now();
   for (const t of [...tabs.values()]) {
     if (t.mode === 'docked') continue;
-    if (t.aiBusy > 0 || t.handoff) continue;
+    //  대화상자가 떠 있는 탭은 식히지도 재우지도 내리지도 않는다 — 누군가(사람 · AI) 답해야 하는 페이지다(재우면 그 물음이 사라진다).
+    if (t.aiBusy > 0 || t.handoff || t.dialogs.length) continue;
     if (t.mode === 'warm' && !(t.aiAt && now - t.aiAt < AI_WARM_MS)) applyMode(t, 'cold');
     if (t.anchor) {
       //  사람의 칸 — 내리지 않는다(칸이 그 탭을 쥐고 있다). 오래 안 보이면 재우고, 다시 보이면 frame() 이 깨운다.

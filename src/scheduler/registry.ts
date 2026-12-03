@@ -16,6 +16,8 @@ import { runAgentInject, runAgentHeadless } from "./actions/agent.js";
 import { runCanaryJob } from "./actions/canary.js"; // #1657 상류 회귀 탐지
 import { runProjectGc } from "./actions/project-gc.js";
 import { runAppServerJob } from "./actions/app-server-job.js"; // 앱 v2 #121 앱 정기 작업의 server 갈래
+import { runAgentRoutine } from "./actions/agent-routine.js"; // #5827 에이전트의 리듬
+import { runMetricMeasure } from "./actions/metric-measure.js"; // #5827 3단계 지표 계산법 실행기
 import { GC_DEFAULTS } from "./actions/project-gc-plan.js";
 import { HEADLESS_KEYS } from "../node/headless-harness.js"; // #1884 헤드리스 하네스 선택지(표에서 파생)
 
@@ -150,6 +152,14 @@ export const CRON_ACTIONS: CronActionDef[] = [
     { name: "route", label: "앱 라우트", kind: "text", hint: "앱 설치가 채운다(매니페스트 jobs[].run.route)." },
     { name: "run_as", label: "누구로 (구성원 id)", kind: "text", hint: "비우면 앱 책임자 → 설치한 사람 → 잡을 만든 사람. org_app_job_set 으로 정한다." },
   ], run: runAppServerJob },
+  // #5827 에이전트의 리듬 — 에이전트 기록 agent.routines 한 줄(행은 에이전트 변경안의 반영만 만든다 · id agent:<key>:<리듬>). 책임자 이름으로 그 에이전트의 실행을 띄운다.
+  //  누구로 도나 · skipped/error 가름은 actions/agent-routine.ts 머리말. 시각 · 할 일은 「에이전트」 화면의 설정에서 바꾼다.
+  { key: "agent_routine", label: "에이전트의 리듬 (「에이전트」 화면의 설정이 깐다)", params: [
+    { name: "agent_key", label: "에이전트", kind: "text", hint: "리듬 설정이 채운다." },
+    { name: "routine", label: "리듬", kind: "text", hint: "리듬 설정이 채운다." },
+  ], run: runAgentRoutine },
+  // #5827 3단계 — 시스템이 재는 지표의 계산법을 정해진 때 돌린다. 행은 지표 계산법이 연다(id record:metric_measure — cron_set 은 이 액션을 받지 않는다).
+  { key: "metric_measure", label: "지표 계산법 실행 (지표 계산법이 깐다)", params: [], run: runMetricMeasure },
   // #1036 프리뷰 환경 — 유휴 TTL 회수 + auto 트리거 stage 재-merge(작업 브랜치 갱신 반영). 정지된 건 안 켬(온디맨드).
   { key: "preview_reconcile", label: "프리뷰 환경 reconcile (유휴 회수 + auto stage 재-merge)", params: [], run: runPreviewReconcile },
 ];

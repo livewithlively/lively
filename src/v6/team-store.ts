@@ -44,17 +44,24 @@ const auditTeam = (entityKey: string, op: string, before: unknown, after: unknow
 export interface TeamListRow extends TeamRow { member_count: number }
 export async function listTeams(opts?: { includeArchived?: boolean }): Promise<TeamListRow[]> {
   const where = opts?.includeArchived ? "" : `WHERE state <> 'archived'`;
-  return q(itemsPool, `
+  const rows: TeamListRow[] = await q(itemsPool, `
     SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")}, ${KIND("t")},
       (SELECT COUNT(*) FROM team_member tm WHERE tm.team_id=t.id)::int AS member_count
     FROM team t ${where} ORDER BY t.sort, t.name NULLS LAST, t.key`);
+  //  #5827 1단계 — 팀 인원은 사람만: 에이전트에 이어진 구성원(«에이전트 구성원» 판정은 kind 가 아니라 agent.member_id 연결이다)을 뺀다(격리 리뷰 R4 F6).
+  //   기록 표가 없는 배포(42P01)에서는 뺄 것도 없다.
+  const agents = await q(itemsPool, `SELECT tm.team_id, count(*)::int AS n FROM team_member tm JOIN agent a ON to_jsonb(a)->>'member_id' = tm.member_id GROUP BY tm.team_id`)
+    .catch(() => []) as Array<{ team_id: number; n: number }>;
+  if (!agents.length) return rows;
+  const byTeam = new Map(agents.map((x) => [Number(x.team_id), Number(x.n)]));
+  return rows.map((r) => ({ ...r, member_count: Math.max(0, Number(r.member_count) - (byTeam.get(Number(r.id)) ?? 0)) }));
 }
 
 export async function getTeam(id: number): Promise<TeamDetail | undefined> {
   const team: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
   if (!team) return undefined;
   const members: TeamMemberRow[] = await q(itemsPool, `
-    SELECT tm.member_id, tm.role, tm.sort, m.display_name
+    SELECT tm.member_id, tm.role, tm.sort, m.display_name, COALESCE(m.kind, 'human') AS kind
     FROM team_member tm LEFT JOIN org_member m ON m.id=tm.member_id
     WHERE tm.team_id=$1 ORDER BY tm.sort, m.display_name NULLS LAST, tm.member_id`, [id]);
   return { ...team, members };
@@ -73,7 +80,17 @@ export async function existingTeamIds(ids: number[]): Promise<number[]> {
 
 // 팀이 실제로 접근권한의 주체가 됐나(#1291 v2) — 팀을 대상(subject)으로 지정한 grant 가 하나라도 있으면
 //  팀 편집 = 권한 편집이다. 리스트·폴더·지식·소스·DB 소스, 그리고 팀이 구성원에게 주는 권한(#5799)을 한 번에 본다(어느 하나라도 있으면 true).
+//  #5827 1단계 — 에이전트의 요청 관계에 팀이 있어도 같다(그 팀에 들면 그 에이전트에게 일을 맡긴다 — 자기를 넣어 요청자가 되지 못하게 · 격리 리뷰 R2 S1).
+//   기록 표가 없는 배포(42P01)에서는 그 갈래만 뺀다 — 이 판정이 깨지면 팀 편집이 통째로 닫힌다(anyTeamGrantCached 는 실패를 «있음» 으로 본다).
 export async function anyTeamGrant(): Promise<boolean> {
+  try {
+    //   기록(목적 · 믿음)을 팀 대상으로 연 것도 같다 — 그 팀에 들면 그 기록이 열린다(격리 리뷰 R4 F5).
+    const a = await itemsPool.query(`SELECT 1 WHERE EXISTS (SELECT 1 FROM agent a WHERE COALESCE(to_jsonb(a) -> 'requesters', '[]'::jsonb) @> '[{"kind":"team"}]'::jsonb)
+                                         OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.subject_kind = 'team')`);
+    if ((a.rowCount ?? 0) > 0) return true;
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "42P01") throw e;
+  }
   const r = await itemsPool.query(
     `SELECT 1 WHERE EXISTS(SELECT 1 FROM project_list_team)
                OR EXISTS(SELECT 1 FROM project_folder_member WHERE subject_kind='team')

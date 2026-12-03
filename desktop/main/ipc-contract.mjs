@@ -80,6 +80,17 @@ export const IPC_WEB = {
   UPDATE_STATE: "lively-web:update-state",
   UPDATE_APPLY: "lively-web:update-apply",
   UPDATE: "lively-web:update",
+  // 웹 칸 탭 «초점 흉내»(#5577) — AI 가 쓰는 탭이 사람이 다른 데서 글을 치는 동안에도 초점을 가진 줄 알게(browser-surface
+  //  createFocusKeeper). 인자는 그 탭의 webContents id 하나 — 메인이 «이 화면이 띄운 webview 게스트» 인지 확인한 뒤에만 건다.
+  BROWSER_KEEP_FOCUS: "lively-web:browser-keep-focus",
+  // 웹 칸 페이지 대화상자(#5883) — 페이지의 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 그 탭 위에(browser-surface
+  //  createDialogBroker). 페이지가 정하는 값은 글뿐이고, 답은 그 대화상자를 받은 화면만 한다.
+  //   BROWSER_DIALOG_READY   웹 UI 가 «이 화면이 대화상자를 받는다» 고 알린다(인자 없음). 안 알린 화면의 게스트는 종전 시스템 창.
+  //   BROWSER_DIALOG         메인 → 웹 — { type: "open", id, guest, kind, message, default_text, origin, url, main_frame } · { type: "close", id, guest, reason }
+  //   BROWSER_DIALOG_ANSWER  웹 → 메인 — { id, accept, text? } (사람이 누른 것이든 AI 의 browser_dialog 든 같은 통로)
+  BROWSER_DIALOG_READY: "lively-web:browser-dialog-ready",
+  BROWSER_DIALOG: "lively-web:browser-dialog",
+  BROWSER_DIALOG_ANSWER: "lively-web:browser-dialog-answer",
 };
 
 /** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */

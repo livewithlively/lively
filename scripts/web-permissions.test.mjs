@@ -17,7 +17,7 @@
 //   W13 accessChoices — 새 구성원 · 역할 구성원에게는 옛 방식이 없다 · 옛 구성원을 고칠 때만 옛 방식이 맨 앞에 있다 · 직접 고르기는 늘 있다
 //   W14 accessPayload — 역할 → {role, grants} · 직접 고르기 → 게스트 + 고른 권한 · 옛 방식 → null · 역할이 이미 주는 개별 권한은 버린다
 //   W15 직접 고르기로 저장한 값은 다시 열면 직접 고르기다(왕복) · 아무것도 안 고른 직접 고르기는 게스트다
-//   W16 planTargetText — 역할 이름 · 역할 + 개별 권한 n개 · 직접 고른 권한 · 옮기지 않음(권한 없음)
+//   W16 planTargetText — 역할 이름 · 역할 + 개별 권한 n개 · 직접 고른 권한 · 옮기지 않음(권한 없음 · 공용 시트 계정 · 사람이 아닌 계정 · 모르는 까닭)
 //   W17 gainText · lossText — «하네스 설정 보기» · «코드 고치기 → 보기» · 다 잃으면 «→ 없음» · DB 는 «조회» · 세션은 «있음»
 //   W18 migrationSummary — 0 인 것은 빼고 소유자 → 관리자 → 구성원 → 직접 고른 권한 → 옮기지 않음 순서 · 빈 값은 빈 줄
 //   W19 legacyCount — 역할 없고 권한이 있는 구성원 수 · 권한 없는 구성원(시스템 계정)은 세지 않는다 · 빈 목록 0
@@ -212,6 +212,10 @@ t("W16 planTargetText — 갈 곳을 사람 말로", () => {
   assert.equal(W.planTargetText({ id: "a", role: "guest", custom: true, grants: { code: "write" } }), "직접 고른 권한");
   assert.equal(W.planTargetText({ id: "a", role: null, skip: "no-permissions" }), "옮기지 않음 (권한 없음)");
   assert.equal(W.planTargetText({ id: "a", role: null }), "옮기지 않음");
+  //  2026-12-02 — 공용 시트 · 사람이 아닌 계정을 옮기지 않는 까닭도 사람 말로(모르는 까닭은 «옮기지 않음»)
+  assert.match(W.planTargetText({ id: "a", role: null, skip: "shared-seat" }), /^옮기지 않음 \(공용 시트 계정/);
+  assert.equal(W.planTargetText({ id: "a", role: null, skip: "non-human" }), "옮기지 않음 (사람이 아닌 계정)");
+  assert.equal(W.planTargetText({ id: "a", role: null, skip: "someday-new" }), "옮기지 않음");
 });
 
 t("W17 gainText · lossText — 달라지는 것을 사람 말로", () => {

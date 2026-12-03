@@ -69,6 +69,16 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "team_create", "team_update", "team_delete", "team_set_members",
     //  수집 설정 조회 — 종전 scope(context)만 가진 사람도 보던 것이라 «맥락» 보기로 둔다(«수집 · 증류» 로 올리면 그 사람이 잃는다).
     "member_ai_connectors",
+    //  에이전트 기록(#5827) — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토. 팀이 쌓는 내용이다(판정 · 확정이 사람의 화면에서만 되는 것은 권한이 아니라 표면 판정이다 — record-identity.ts).
+    "agent_brief", "record_due", "goal_get", "metric_get", "decision_get", "decision_list", "belief_find", "belief_get", "change_get", "review_get",
+    "record_resolve", "agent_list", "decision_record", "decision_update", "outcome_record", "belief_evidence_add", "belief_evidence_mark", "question_raise",
+    "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
+    "boundary_propose", "agent_define", "change_withdraw", "change_review", "record_inbox", "agent_overview", "agent_exposure", "review_confirm", "assessment_add",
+    "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
+    //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
+    "bridge_post", "bridge_places",
+    //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).
+    "session_agent_attach", "session_agent_detach", "session_agent",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [
@@ -108,7 +118,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 브라우저 도구 — 웹 터미널 세션은 등록부 밖이다(terminal/routes)
   session: [
     "browser_status", "browser_tabs", "browser_navigate", "browser_screenshot", "browser_act", "browser_read", "browser_fill", "browser_upload",
-    "browser_text", "browser_eval", "browser_console", "browser_handoff",
+    "browser_text", "browser_eval", "browser_console", "browser_dialog", "browser_handoff",
   ],
   // 작업 위탁 · 에이전트 작업 · 프리뷰 환경 · 브로커
   run: [
@@ -123,14 +133,15 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)
-    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_context_job_runner_fill",
+    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_context_job_runner_fill",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
     "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
     "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "stack_profile_set",
-    "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_app_grant_set",
+    "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_app_grant_set",
+    "org_app_credentials", "org_app_credential_set", "org_app_credential_remove",   // 앱 자격 — 금고 칸을 한 앱의 서버에 빌려준다
     "org_app_install", "app_edit_policy_set", "app_owner_set", "org_app_remove", "app_data_snapshots", "app_data_restore", "app_archives",
     "app_archive_clear", "app_folder_archives", "app_folder_archive_clear", "app_folder_restore", "app_folder_orphans_archive", "app_sql_stats",
     "app_bundle_limits_set", "app_server_limits_set", "app_folder_limits", "app_folder_usage_report", "app_ai_limits_set", "agent_job_limits_set",

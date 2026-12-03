@@ -92,6 +92,7 @@ const WRITING_FORMAT_PATCH = z.object({
     symbol_max: z.number().int().min(WRITING_LIMIT_BOUNDS.symbol_max[0]).max(WRITING_LIMIT_BOUNDS.symbol_max[1]).nullable().optional().describe("문서당 강조 기호(🔴⚠✅ 등) 상한. 기본 3"),
   }).optional(),
   forbid_terms: z.array(z.string()).optional().describe("서술에 쓰지 않을 말(대소문자 무시 부분일치) — 전체 교체. 예: 작성 도구 이름·개인 호칭"),
+  exempt_knowledge: z.array(z.string()).optional().describe("형식을 적용하지 않는 지식의 이름(name 정확일치) — 전체 교체. 용어집·참조표처럼 길이·구성이 그 문서의 쓰임인 글. 여기 든 지식은 형식 위반 안내·저장 거부·형식 정리 저장(style_fix)에서 빠지고, 읽은 에이전트에게 «형식을 고치거나 나누지 않는다» 가 대신 나간다. 최대 500개"),
   rules: z.record(z.enum(WRITING_RULE_IDS), z.enum(WRITING_RULE_LEVELS)).optional().describe("규칙별 수준 — off(끔)·warn(저장하고 안내)·reject(에이전트 저장 거부). 기존 값과 병합. 규칙 id: " + WRITING_RULE_IDS.join(", ")),
   default_level: z.enum(WRITING_RULE_LEVELS).optional().describe("rules 에 없는 규칙의 수준(off|warn|reject). 기본 warn"),
   guide_md: z.string().optional().describe("작성 AI 에게 보여 줄 문체 가이드(마크다운). 빈 문자열 = 기본 가이드로 복귀"),

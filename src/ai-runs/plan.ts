@@ -104,6 +104,13 @@ export function serviceSeatConsented(s: AiAccountSettings, member: string): bool
  *  «높은 권한» 이다(seatElevated).
  */
 export const SEAT_BASIC_SCOPES: ReadonlySet<string> = new Set(["items", "context", "memory"]);
+/**
+ * 역할로 줄 때 공용 시트가 될 수 있는 조합 — 게스트 역할 + 개별 권한 «맥락 고치기 · 외부 앱 고치기». 권한 사본이 정확히 기본 셋(items · context · memory)이다
+ *  (ai-runs/seat-role.test 가 잰다). 새 구성원은 구성원 역할로 만들어지고(#5799) 구성원 역할은 코드 · 실행 · DB 가 있어 공용 시트가 될 수 없다 —
+ *  거절 문장이 이 조합을 알려 준다(2026-12-02 셀프호스트 사고: 무엇으로 바꿔야 시트가 켜지는지 몰랐다).
+ */
+export const SEAT_ROLE = { role: "guest", grants: { content: "write", external: "write" } } as const;
+const SEAT_ROLE_HINT = "역할로 줄 때는 게스트 역할 + 개별 권한 «맥락 고치기 · 외부 앱 고치기»(role guest · grants content:write · external:write)가 그 조합입니다";
 /** (순수) 기본 권한 밖의 권한이 있나 — 공용 시트로 쓰지 않는 계정. */
 export function seatElevated(scopes: readonly string[] | null | undefined): boolean {
   return (scopes ?? []).some((s) => !SEAT_BASIC_SCOPES.has(s));
@@ -234,7 +241,7 @@ export function subscriptionRefusal(
   if (requester.automation === true) return AUTOMATION_REFUSAL;
   //  지정은 됐는데 높은 권한 때문에 공용으로 안 쓰는 계정 — 거절 문장에 까닭을 붙인다(그대로 두면 «초대받은 사람만» 으로 읽혀 무엇을 고칠지 모른다).
   const elevatedSeat = seat?.facts.consented && seat.facts.active && seat.facts.elevated
-    ? ` ${account.member}님 계정은 공용 시트로 지정됐지만 높은 권한(관리자 · 실행 · DB · 코드)이 있어 공용으로 쓰지 않습니다 — 기본 권한(items · context · memory)만 가진 전용 계정을 공용 시트로 지정하세요.` : "";
+    ? ` ${account.member}님 계정은 공용 시트로 지정됐지만 높은 권한(관리자 · 실행 · DB · 코드)이 있어 공용으로 쓰지 않습니다 — 기본 권한(items · context · memory)만 가진 전용 계정을 공용 시트로 지정하세요 — ${SEAT_ROLE_HINT}.` : "";
   if (requester.kind !== "member") {
     if (requester.member !== account.member) return `이 앱의 실행 계정은 ${account.member}님 구독입니다 — 앱 서버가 보낸 요청은 물은 사람이 그 구독의 주인 본인일 때만 쓸 수 있어요(${requester.member} 은(는) 주인이 아닙니다). 그 밖의 앱 서버 · 자동화는 워크스페이스 API 키가 필요합니다(관리자와 그 계정 본인이 공용 시트로 지정한 구독은 앱 서버가 사람 신원을 실어 보낸 요청도 받습니다).${elevatedSeat}`;
     return requester.unattended === true ? MACHINE_SESSION_REFUSAL : null;
@@ -298,7 +305,7 @@ export function serviceSeatChange(
   if (!target.exists) return { status: 404, refusal: `구성원 없음: ${target.member}` };
   if (!target.active || !target.human) return { status: 409, refusal: `${target.member} 은(는) 활성 사람 구성원이 아닙니다 — 공용 시트는 활성 사람 구성원 계정만 될 수 있습니다` };
   if (target.elevated) {
-    return { status: 409, refusal: `${target.member} 계정은 높은 권한(관리자 · 실행 · DB · 코드)이 있어 공용 시트로 지정할 수 없습니다 — 공용 시트로 도는 작업은 구성원 누구의 지시든 그 계정의 홈(로그인 · 토큰)에서 돌아, 누구나 그 권한에 닿습니다. 기본 권한(items · context · memory)만 가진 전용 계정을 지정하세요` };
+    return { status: 409, refusal: `${target.member} 계정은 높은 권한(관리자 · 실행 · DB · 코드)이 있어 공용 시트로 지정할 수 없습니다 — 공용 시트로 도는 작업은 구성원 누구의 지시든 그 계정의 홈(로그인 · 토큰)에서 돌아, 누구나 그 권한에 닿습니다. 기본 권한(items · context · memory)만 가진 전용 계정을 지정하세요 — ${SEAT_ROLE_HINT}` };
   }
   if (self) return { next: cur?.member ? cur : { ...cur, member: { at: nowIso } } };
   return { next: cur?.admin ? cur : { ...cur, admin: { by: actor.member, at: nowIso } } };

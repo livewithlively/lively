@@ -5,9 +5,11 @@
    ───────────────────────────────────────────────────────────────────────────── */
 
 /* ── 골격 ── */
-.pn-wrap { --pn-head-h: 42px; --pn-bighead-h: 113px; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.pn-wrap { --pn-head-h: 42px; --pn-bighead-h: 52px; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* #5858 기본 = 가장 얇은 한 줄 머리 52(상민님 2026-12-01 «지금 현재 최대로 줄였을때 모습이 디폴트로해주고, 드래그로 늘릴수있게 해줘») — head-grip.ts HEAD_H.def 와
+   같은 값이다(손잡이는 기본이면 값을 안 적고 이 줄에 맡긴다). 아래 · 42-v2-dock.css 주석의 «기본 113» 은 이제 사다리의 한 칸(두 줄 머리)을 말한다. */
 /* #5319 머리 줄 높이 사다리(원준 2026-11-06 «경계 드래그해서 높이 줄이거나 키울 수 있게 · 반응형으로») — 손잡이(v2/head-grip.ts)가 --pn-bighead-h 를
-   80~150 사이로 민다(기본 113). 큰 머리의 두 줄 높이(--hd-r)와 단추 높이(--hd-b)는 그 값에서 푼다:
+   52~150 사이로 민다(#5858 부터 기본 52 · 80 아래는 한 줄 머리 hd-one). 큰 머리의 두 줄 높이(--hd-r)와 단추 높이(--hd-b)는 그 값에서 푼다:
    ① 113 ↔ 150 · 97  줄 36 그대로, 위아래 공기만(28 ~ 8)   ② 97 → 89  공기 8 → 4   ③ 89 → 80  줄 · 단추 36 → 32.5(글자 15 그대로)
    곁칸 머리 줄 독의 사다리는 42-v2-dock.css(--pn-dock-row). */
 .pn-wrap { --hd-r: clamp(32px, calc((var(--pn-bighead-h) - 15px) / 2), 36px); --hd-b: var(--hd-r); }
@@ -837,6 +839,19 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-web-ho-h { flex: none; font-weight: 800; color: var(--purple-text); }
 .pn-web-ho-t { flex: 1; min-width: 160px; word-break: keep-all; }
 .pn-web-ho-acts { flex: none; display: inline-flex; gap: 6px; }
+/* 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt. 앱 창 전체를 막는 시스템 창 대신 그 탭(겹침 판) 위에만 뜬다.
+   판이 탭 전체를 덮는다 — 떠 있는 동안 페이지는 멈춰 있어 눌러도 소용이 없다(시스템 창과 같은 뜻). 글은 페이지가 쓴 것이라 줄바꿈을 살린다. */
+.pn-web-dlg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 16px; background: rgba(var(--shadow-ink), .28); }
+.pn-web-dlg[hidden] { display: none; }
+.pn-web-dlg-card { box-sizing: border-box; width: min(420px, 100%); max-height: calc(100% - 8px); display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 16px 14px; border: 1px solid var(--line-net); border-radius: 12px; background: var(--bg); box-shadow: 0 12px 32px rgba(var(--shadow-ink), .22); }
+.pn-web-dlg-h { flex: none; margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.pn-web-dlg-m { min-height: 0; margin: 0; overflow: auto; font-size: 13.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.pn-web-dlg-in { flex: none; box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-net); border-radius: 8px;
+  background: var(--surface); font: inherit; font-size: 13px; color: var(--ink); }
+.pn-web-dlg-in[hidden] { display: none; }
+.pn-web-dlg-acts { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
+.pn-web-dlg-acts .pn-web-btn[hidden] { display: none; }
 .pn-web-note { flex: none; padding: 6px 10px 8px; border-top: 1px solid var(--line); }
 /* ── 웹 판 원격 화면(#4993 (A)) — 데스크톱 앱 탭의 스크린샷을 그리고, 누르고 쓰는 것을 그 탭으로 보낸다(web/v2/remote-web.ts) ──
    그림은 무대 안에 통째로 맞춰 넣는다(가로 · 세로 중 먼저 닿는 쪽, 가운데) — 무대가 구르지 않아야 휠이 전부 원격 페이지로 간다

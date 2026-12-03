@@ -114,6 +114,35 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     jobToolAllowlist: async (jobId) => (await import("../agent-jobs/store.js")).agentJobToolAllowlist(jobId),
     //  생각 깊이(effort) — 이어받기(안 주면) · 형식 재시도는 원래 작업 행의 값(판이 하네스에 실은 그 값).
     jobEffort: async (jobId) => (await import("../agent-jobs/store.js")).agentJobEffort(jobId),
+    //  #5827 에이전트 실행 — 지시 · 도구 · 리듬은 에이전트 기록(코어)의 설정에서 짓는다(앱 판을 올리지 않는다). 기본 기록 도구는 세션에 싣는 기록 도구 전부.
+    jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
+    agentRun: async (key, o) => {
+      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, ...(o.bridge ? { bridge: o.bridge } : {}) });
+      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
+        feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
+        //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
+        memberId: p.memberId, toolFilter: p.memberId ? [...await agentToolNames(RECORD_MCP_TOOL_NAMES)] : null };
+    },
+    //  #5827 1단계 — 실행에 박힌 에이전트 · 그 책임자(칸이 아직 없으면 null — 롤 창).
+    //   박힌 에이전트 읽기는 실패하면 던진다(이어받기를 막는 판정이라 못 읽은 채 열지 않는다) — 칸이 없는 롤 창은 to_jsonb 가 null 을 준다.
+    runRecordAgent: async (runId) => {
+      const { itemsPool } = await import("../db/client.js");
+      const r = (await itemsPool.query(`SELECT to_jsonb(r)->>'record_agent' AS a FROM org_app_ai_run r WHERE r.id = $1`, [runId])).rows[0] as { a?: string | null } | undefined;
+      return r?.a || null;
+    },
+    runAgentSponsor: async (runId) => {
+      try {
+        const { itemsPool } = await import("../db/client.js");
+        const r = (await itemsPool.query(
+          `SELECT a.sponsor_member AS s FROM org_app_ai_run r JOIN agent a ON a.key = to_jsonb(r)->>'record_agent' WHERE r.id = $1`, [runId])).rows[0] as { s?: string | null } | undefined;
+        //  #5827 2단계 — 비공개 채널 · DM 에서 다리가 넘긴 실행은 그 자리의 대화(스레드 앞 글)가 지시에 실린다. 책임자가 그 자리에 없을 수 있어
+        //   원문은 요청자 · 관리자만 본다(격리 리뷰 2단계 R1 F15). 표가 아직 없으면(롤 창) 비공개 실행도 없다.
+        const priv = (await itemsPool.query(`SELECT 1 FROM org_bridge_agent_run WHERE run_id = $1 AND private`, [runId]).catch(() => ({ rows: [] }))).rows[0];
+        return priv ? null : (r?.s || null);
+      } catch { return null; }
+    },
+    agentRunStarted: async (prep, runId) => { await (await import("../v6/record/agent-run.js")).markFeedbackDelivered(prep.feedbackIds, runId); },
     //  작업 행의 도구 호출 단계 — 작업 실행 하나 보기가 싣는다.
     jobSteps: async (jobId) => (await import("../agent-jobs/store.js")).agentJobSteps(jobId),
     inflight,

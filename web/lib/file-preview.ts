@@ -30,6 +30,7 @@
 // leaf 규약: lib/ 안(dom·markdown·zip·office)만 딛는다. 페이지 모듈을 import 하지 않는다.
 import { el } from './dom.js';
 import { attachFrameBridge } from './frame-bridge.js';   // #4075 — html 격리 프레임의 저장·복사·내려받기를 셸이 대신하는 다리
+import { inlineHtmlAssets } from './html-assets.js';   // #5869 — html 의 상대경로 그림·스타일시트를 문서 안으로(격리 프레임은 옆 파일을 못 받는다)
 import { renderMarkdown } from './markdown.js';
 import type { Block, OfficeDoc, Run, SheetDoc } from './office.js';
 
@@ -637,6 +638,12 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
   const r = await readable(host.fetchView, '파일'); if (failed(r)) return r.fail;
   let text = await r.text();
   if (ext === 'json') { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* 원문 유지 */ } }
+  //  #5869 — html 이 옆 파일(상대경로 그림·css·js)을 걸면 같은 파일 API 로 받아 문서 안에 끼운다. 원문·편집 화면은 받은 글 그대로다.
+  //   파일 좌표(path)와 받는 길(fetchRel)을 아는 화면에서만 — 모르면 종전처럼 그 그림은 빠진다.
+  let viewHtml = text;
+  if (HTML_EXTS.has(ext) && host.path != null && host.fetchRel) {
+    try { viewHtml = (await inlineHtmlAssets(text, host.path, host.fetchRel)).html; } catch { viewHtml = text; }
+  }
 
   // ── md·html: 렌더가 기본, '원문'으로 토글. 텍스트·코드: 코드 표시가 기본, '편집'으로 토글. ──
   //  ⭐ save 가 있으면 **원문/편집 화면이 곧 textarea** 다 — 종전에 프로젝트 모달은 '편집' 토글,
@@ -650,7 +657,7 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
   const rendered = (): any => (isMd
     ? markdownBody(text, { imgFetch: mdImgFetch(host.path, host.fetchRel) }, 'md-rendered fp-md' + (cls.md ? ' ' + cls.md : ''))
     : isHtml
-      ? bridged(htmlFrame(text, name, cls.html))
+      ? bridged(htmlFrame(viewHtml, name, cls.html))
       : codeBlock(text, ext, cls.code));
   const rawNode = (): any => (ta || codeBlock(text, ext, cls.code));
 

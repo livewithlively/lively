@@ -244,7 +244,7 @@ export const membersCapabilities: Capability[] = [
   restOnly("org_member_role_plan", "옛 방식 구성원 이관 계획",
     "옛 방식(scope 로 권한을 받는) 구성원을 역할로 옮기면 어떻게 되는지 미리 본다 — 구성원마다 옮길 역할(role) · 얹을 개별 권한(grants) · "
     + "얻는 것(gains) · 잃는 것(losses) · 조회 대상으로 지정할 DB 소스(db_sources — '*' 는 «모든 소스»: 지금 있는 것과 앞으로 등록될 것) · 앱 동의 수(app_consents — 이관 뒤 그 앱은 context 와 memory 를 "
-    + "합친 «맥락» 단위로 읽는다). 권한이 하나도 없는 구성원은 옮기지 않는다(skip='no-permissions'). keep=1 이면 잃는 것을 개별 권한으로 남기는 계획. "
+    + "합친 «맥락» 단위로 읽는다). 권한이 하나도 없는 구성원은 옮기지 않는다(skip='no-permissions'). 공용 시트 계정도 옮기지 않는다(skip='shared-seat' — 역할의 권한 사본에 code · db 가 생겨 시트가 꺼진다. 시트로 쓸 역할 조합은 게스트 + 맥락 고치기 · 외부 앱 고치기). keep=1 이면 잃는 것을 개별 권한으로 남기는 계획. "
     + "아무것도 바꾸지 않는다 — 적용은 org_member_role_apply.",
     [{ method: "GET", paths: ["/api/ui/org/members/role-plan"], parse: (req) => ({ keep: req.query?.keep }) }],
     async (input: Record<string, unknown>) => {

@@ -25,6 +25,8 @@ export interface OrgHook {
   created_by: string | null;
   updated_at: string | null;
   updated_by: string | null;
+  /** #5827 4단계 — 주인 에이전트(있으면 구성원 컴퓨터에서 돌리지 않는다). 없으면 칸이 없다. */
+  agent_key?: string;
 }
 
 // 훅 실행 실패 1건(멤버 러너 보고, #892). 성공은 기록하지 않는다 — '조용한 죽음'만 드러내면 된다.
@@ -48,6 +50,7 @@ function mapHook(row: Record<string, unknown>): OrgHook {
     note: (row.note as string) ?? null,
     summary: (row.summary as string) ?? "",
     target_members: Array.isArray(tm) ? (tm as string[]) : null,
+    ...(row.agent_key ? { agent_key: String(row.agent_key) } : {}),
     enabled: row.enabled !== false,
     sort: (row.sort as number) ?? 0,
     version: (row.version as number) ?? 1,
@@ -64,7 +67,7 @@ const HOOK_COLS = "id, label, harness, event, matcher, source_code, timeout_sec,
 const HOOK_COLS_Q = HOOK_COLS.split(", ").map((c) => "h." + c).join(", "); // JOIN 용 정규화(updated_at/updated_by 모호성 회피, #699)
 
 export async function listOrgHooks(): Promise<OrgHook[]> {
-  const r = await itemsPool.query(`SELECT ${HOOK_COLS} FROM org_hook ORDER BY sort, id`);
+  const r = await itemsPool.query(`SELECT ${HOOK_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_hook t ORDER BY sort, id`);
   return r.rows.map(mapHook);
 }
 
@@ -75,6 +78,7 @@ export async function listEnabledHooks(harness?: string, memberId?: string | nul
     `SELECT ${HOOK_COLS_Q} FROM org_hook h
        LEFT JOIN org_asset_pref p ON p.target_kind='org_hook' AND p.ref_id=h.id AND p.member_id=$2
       WHERE h.enabled=true
+        AND (to_jsonb(h)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 훅은 아직 돌리지 않는다(머신의 훅은 기본 에이전트의 것만)
         AND ($1::text IS NULL OR h.harness=$1 OR h.harness='all')
         AND (CASE WHEN p.member_id IS NOT NULL THEN p.state
                   ELSE (h.target_members IS NULL OR jsonb_array_length(h.target_members)=0
@@ -86,7 +90,7 @@ export async function listEnabledHooks(harness?: string, memberId?: string | nul
 }
 
 export async function getOrgHook(id: string): Promise<OrgHook | null> {
-  const r = await itemsPool.query(`SELECT ${HOOK_COLS} FROM org_hook WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT ${HOOK_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_hook t WHERE id=$1`, [id]);
   return r.rows[0] ? mapHook(r.rows[0]) : null;
 }
 

@@ -470,3 +470,84 @@ test("R8 같은 화면 id 를 다른 사람이 스트림으로 열면 오류 프
     await s.close();
   }
 });
+
+// ── DR. 말이 없는 화면(#5883) — 답 없이 한도를 넘긴 화면은 다시 말할 때까지 고르기 맨 뒤로 ─────────────────────
+//  살아 있는 화면은 한도(ttl)보다 먼저 답한다(페이지가 멈춰도 «답하지 않았습니다» 오류로라도). 그러니 한도를 넘긴 침묵은 화면 쪽이 죽은 것이다
+//  (실측: 잠든 다른 컴퓨터의 앱이 «앞에 있다» 로 남아 탭 없는 세션의 명령을 전부 받아 10초 시간 초과만 냈다). 사양 · 엣지 표: spec.md DR 행.
+async function silentRig() {
+  let now = 2_000_000;
+  const relay = new BrowserRelay({ now: () => now });
+  const a = fakeHost(relay, "host-aaaa1", K);
+  now += 10;
+  const b = fakeHost(relay, "host-bbbb2", K);
+  relay.setState(K, "host-aaaa1", { focused: true });          // a 가 앞 창 — 보통이면 a 가 1순위
+  relay.setState(K, "host-bbbb2", { active_at: now });
+  await assert.rejects(relay.call(K, { op: "tabs", session: null }, 1_000), isCode("timeout"));   // a 는 답하지 않는다
+  return { relay, a, b, bump: (ms: number) => { now += ms; } };
+}
+
+test("DR1·DR6 앞 창이 답 없이 한도를 넘기면 다음 명령은 다른 화면으로 · 진단엔 silent 로 맨 뒤", async () => {
+  const { relay, a, b } = await silentRig();
+  assert.equal(a.pushed.length, 1, "첫 명령이 앞 창(a)으로 가지 않았다 — 시험 전제가 틀렸다");
+  assert.equal(relay.pick(K, null)?.id, "host-bbbb2", "말이 없는 앞 창이 여전히 1순위다");
+  const p = relay.call(K, { op: "tabs", session: null }, 5_000);
+  await tick();
+  assert.deepEqual([a.pushed.length, b.pushed.length], [1, 1], "다음 명령이 다시 말 없는 화면으로 갔다");
+  relay.reply(K, "host-bbbb2", { id: b.pushed[0].data.id, ok: true, result: { tabs: [] } });
+  await p;
+  const hs = relay.hostsFor(K);
+  assert.deepEqual(hs.map((h) => [h.id, h.silent]), [["host-bbbb2", false], ["host-aaaa1", true]]);
+});
+
+test("DR2 늦은 답(이미 끝난 명령)이라도 오면 살아 있다 — 침묵이 풀려 다시 앞 창이 1순위", async () => {
+  const { relay, a } = await silentRig();
+  assert.equal(relay.reply(K, "host-aaaa1", { id: a.pushed[0].data.id, ok: true }), false, "끝난 명령의 늦은 답을 받았다");
+  assert.equal(relay.pick(K, null)?.id, "host-aaaa1", "늦은 답이 왔는데 침묵이 안 풀렸다");
+  assert.equal(relay.hostsFor(K).find((h) => h.id === "host-aaaa1")?.silent, false);
+});
+
+test("DR3 상태 보고도 말이다 — 침묵이 풀린다", async () => {
+  const { relay } = await silentRig();
+  relay.setState(K, "host-aaaa1", { sessions: [] });
+  assert.equal(relay.pick(K, null)?.id, "host-aaaa1");
+});
+
+test("DR4 화면이 하나뿐이면 말이 없어도 그 화면으로(고를 것이 없다)", async () => {
+  const relay = new BrowserRelay();
+  const a = fakeHost(relay, "host-aaaa1", K);
+  await assert.rejects(relay.call(K, { op: "tabs", session: null }, 1_000), isCode("timeout"));
+  const p = relay.call(K, { op: "tabs", session: null }, 5_000);
+  await tick();
+  assert.equal(a.pushed.length, 2, "하나뿐인 화면에 안 밀었다");
+  relay.reply(K, "host-aaaa1", { id: a.pushed[1].data.id, ok: true, result: 1 });
+  assert.equal(await p, 1);
+});
+
+test("DR5 세션 탭을 쥔 화면은 한 번의 침묵엔 그대로(살아 있어도 한 번은 걸린다) · 두 번 연달아면 다른 화면으로", async () => {
+  const { relay, b } = await silentRig();
+  relay.setState(K, "host-bbbb2", { sessions: [] });
+  // a 가 세션 탭을 쥐었다는 보고는 «말» 이라 침묵을 푼다 — 그래서 보고 뒤에 다시 한도를 넘긴다
+  relay.setState(K, "host-aaaa1", { sessions: ["box-s-12345678"] });
+  await assert.rejects(relay.call(K, { op: "read", session: "box-s-12345678" }, 1_000), isCode("timeout"));
+  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-aaaa1", "한 번 늦은 세션 화면을 곧바로 버렸다 — 다음 이동이 다른 컴퓨터에 갈라진 탭을 만든다");
+  assert.equal(relay.pick(K, null)?.id, "host-bbbb2", "세션 없는 명령은 한 번의 침묵에도 다른 화면으로 가야 한다");
+  await assert.rejects(relay.call(K, { op: "read", session: "box-s-12345678" }, 1_000), isCode("timeout"));
+  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-bbbb2", "두 번 연달아 말 없는 세션 화면이 여전히 이겼다");
+  assert.equal(b.pushed.length, 0);
+  relay.setState(K, "host-aaaa1", { active_at: Date.now() });
+  assert.equal(relay.pick(K, "box-s-12345678")?.id, "host-aaaa1", "다시 말한 뒤에도 침묵 횟수가 남았다");
+});
+
+test("DR7·DR8 한도 안에 답하면 침묵 아님 · 다른 열쇠의 화면이 같은 id 로 답해도 침묵은 안 풀린다", async () => {
+  const relay = new BrowserRelay();
+  const a = fakeHost(relay, "host-aaaa1", K);
+  const p = relay.call(K, { op: "tabs", session: null }, 5_000);
+  await tick();
+  relay.reply(K, "host-aaaa1", { id: a.pushed[0].data.id, ok: true, result: 1 });
+  await p;
+  assert.equal(relay.hostsFor(K)[0].silent, false, "제때 답한 화면이 침묵으로 찍혔다");
+  const { relay: r2, a: a2 } = await silentRig();
+  const OTHER = relayKey("ws-b", "mallory");
+  assert.equal(r2.reply(OTHER, "host-aaaa1", { id: a2.pushed[0].data.id, ok: true }), false);
+  assert.equal(r2.pick(K, null)?.id, "host-bbbb2", "남의 열쇠로 온 답이 침묵을 풀었다");
+});

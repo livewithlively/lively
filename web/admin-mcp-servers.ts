@@ -123,6 +123,16 @@ function mcpForm(root, s, data, detail, isNew) {
     oauthHint, oauthClientBox, sigv4Hint,
     isNew ? el('div', { class: 'caption' }, ...uiText('저장 후 [발행]으로 상류 툴을 캡처하세요.')) : el('div', { class: 'admin-actions' }, refreshBtn, snapInfo));
 
+  // #5806 — 접속 · 인증 · 통제 칸(주소 · 실행 명령 · 레인 · 인증 · 호출 범위 · 등급 · 가림 · 인자 기록)은 «하네스 설정» 고치기가 있어야 바꾼다.
+  //  없는 사람에게는 있는 서버의 그 칸을 잠그고, 저장은 켜기 · 설명만 보낸다(서버도 같은 판정으로 거절한다 — capabilities/delivery/mcp-servers.ts).
+  //  새 서버는 프리셋 그대로만 그 권한 없이 등록된다 — 칸은 열어 두고(프리셋이 채운다) 안내만 단다.
+  const canControl = !!state.admin.canRuntime;
+  const controlInputs = [transSel, urlIn, cmdIn, authIn, modeSel, scopeSel, levelSel, authModeSel, authKindIn, authScopeIn, piiChk, logArgsChk];
+  if (!canControl && !isNew) for (const c of controlInputs) c.disabled = true;
+  const controlHint = canControl ? null : el('div', { class: 'admin-hint' }, ...uiText(isNew
+    ? '프리셋 그대로 등록할 수 있습니다. 프리셋과 다른 주소 · 실행 명령 · 인증 · 통제 설정은 «하네스 설정» 고치기 권한이 있어야 저장됩니다.'
+    : '주소 · 실행 명령 · 인증 · 통제 설정은 «하네스 설정» 고치기 권한이 있어야 바꿀 수 있습니다. 켜기 · 끄기와 설명은 바꿀 수 있습니다.'));
+
   const syncTransport = () => { urlField.style.display = transSel.value === 'http' ? '' : 'none'; cmdField.style.display = transSel.value === 'stdio' ? '' : 'none'; };
   const syncMode = () => {
     const proxy = modeSel.value === 'proxy';
@@ -146,7 +156,7 @@ function mcpForm(root, s, data, detail, isNew) {
     try {
       const http = transSel.value === 'http';
       const proxy = modeSel.value === 'proxy';
-      const payload = {
+      const payload = !canControl && !isNew ? { name: nameIn.value.trim(), note: noteIn.value.trim() || null, enabled: enChk.checked } : {
         name: nameIn.value.trim(), transport: transSel.value,
         url: http ? urlIn.value.trim() : null, command: http ? null : cmdIn.value.trim(),
         auth_env: proxy ? null : (authIn.value.trim() || null),
@@ -187,6 +197,7 @@ function mcpForm(root, s, data, detail, isNew) {
 
   root.replaceChildren(...[
     isNew ? presetField : null,
+    controlHint,
     field('이름', nameIn), field('방식', modeSel), field('전송 방식', transSel), urlField, cmdField,
     authEnvField, field('설명', noteIn),
     el('label', { class: 'admin-check' }, enChk, ' 활성'),

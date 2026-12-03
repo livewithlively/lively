@@ -123,11 +123,20 @@ function takeShellSwitch(): boolean {
   } catch (_) { return false; }
 }
 
+// 워크스페이스 스위치(#5827) — 이 기능이 이 워크스페이스에서 켜져 있나. 내 정보(me)의 그 이름 칸이 true 일 때만 참이다.
+//  navOn 과 기본이 반대다: 탭은 예전부터 있던 화면이라 값을 못 받으면 켜짐이고, 스위치에 묶인 것은 새로 들어오는 기능이라
+//  값을 못 받았거나(옛 서버 · 내 정보를 아직 못 받음) false 면 꺼짐이다 — «켰다» 는 답을 받았을 때만 선다.
+//  지금 있는 스위치: agent_record(에이전트 기록 · 「에이전트」 앱 — 서버 v6/record/enabled.ts).
+function featureOn(name: string): boolean {
+  return !!state.me && (state.me as any)[name] === true;
+}
+
 export type { AppState, UiMode };
 export {
   state,
   visAxisOn,
   navOn,
+  featureOn,
   uiMode,
   setUiModeOverride,
   uiModeOverride,

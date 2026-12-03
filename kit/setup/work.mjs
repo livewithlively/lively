@@ -401,6 +401,9 @@ const hcmd = [hbin, ...hargs].join(" ");
 if (!args.launch) { log(`준비 완료. 시작: cd "${projDir}" && ${hcmd}`); process.exit(0); }
 log(`${hcmd} 실행 → ${projDir}`);
 // 윈도우는 claude/codex 가 .cmd/.ps1 셰임이라 shell:true 로 실행해야 PATH·확장자 해석이 됨(node spawn 직접실행 불가).
-const child = spawn(hbin, hargs, { cwd: projDir, stdio: "inherit", shell: process.platform === "win32" });
+// LIVELY_RUN_PROJECT — 이 세션을 **어느 프로젝트에서 열겠다고 했는지**를 하네스(와 그 훅)에 싣는다. 세션의 프로젝트 소속은
+//  DB 가 정본이라(cwd 표식은 안 본다) 이 값이 없으면 첫 지시 훅(project-auto-bind)이 소속 없는 세션으로 보고 임시 프로젝트를
+//  새로 만들어 붙인다 — `lively run 123` 으로 열었는데 123 이 아닌 프로젝트에 서던 까닭이다. 훅이 이 값으로 그 프로젝트에 붙인다.
+const child = spawn(hbin, hargs, { cwd: projDir, stdio: "inherit", shell: process.platform === "win32", env: { ...process.env, LIVELY_RUN_PROJECT: projectId } });
 child.on("error", (e) => die(`${hbin} 실행 실패(${e.message}). 직접: cd "${projDir}" && ${hcmd}`));
 child.on("exit", (code) => process.exit(code ?? 0));

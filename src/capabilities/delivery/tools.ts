@@ -5,7 +5,7 @@ import { HttpError } from "../rest-util.js";
 import { assertSafeJsonSchema } from "../../mcp/dynamic-tools.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
-import { isBuiltinToolName, toolCandidates } from "../../mcp/mcp-surface.js";
+import { isBuiltinToolName, liveToolCandidates } from "../../mcp/mcp-surface.js";   // live — 이 워크스페이스에 지금 있는 도구(#5827 꺼진 스위치에 묶인 도구는 빠진다)
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
 import { getRuntimeConfig, listTools, getTool, upsertTool, removeTool, type ToolKind, type OrgToolInput } from "../../org/store.js";
 import { HTTP_TOOL_PRESETS } from "../../org/delivery/http-tool-presets.js";
@@ -24,7 +24,7 @@ export const toolsCapabilities: Capability[] = [
     async () => {
       const cfg = await getRuntimeConfig();
       return {
-        tools: await listTools(), builtins: toolCandidates(),
+        tools: await listTools(), builtins: await liveToolCandidates(),
         toolPolicy: { allowed_auth_envs: cfg.allowed_auth_envs, url_allowlist: cfg.url_allowlist },
         meaning: MEANING["tool"],
       };

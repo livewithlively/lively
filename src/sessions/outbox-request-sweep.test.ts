@@ -275,7 +275,7 @@ t("[G2] 각 정비의 주기가 원래 하우스키핑과 같은 값이다 — �
     "app-job-prune": SIX_HOURS_MS,                   // #4486 — 새 정비. 일 단위 보존(30일)이라 작업 기록 보존 정리(job-record-prune)와 같은 6시간
     "app-call-sweep": TEN_MIN_MS,                    // #5053 — 새 정비. 끝맺지 못한 부르기를 닫는 기록 정리(신원 수명은 판정이 따로 막는다)라 10분이면 넉넉하다
     "transfer-housekeeping": TEN_MIN_MS,             // #5458 — 새 정비. 옮기기 배치 정리(하루 지난 미리보기 파일 비우기 · 30분 멈춘 적용 수습)라 10분이면 넉넉하다
-    "slack-bridge": STOP_RULE_SWEEP_MS,              // #1782 — 새 정비. 슬랙 다리 맞추기 — 게이트웨이가 다시 뜬 뒤 30초 안에 소켓 모드로 다시 붙는다(작업 감시와 같은 박자)
+    "bridge": STOP_RULE_SWEEP_MS,                    // #1782 → 공통 다리 맞추기 — 게이트웨이가 다시 뜬 뒤 30초 안에 슬랙 소켓 모드로 다시 붙는다(작업 감시와 같은 박자)
     "member-role-migration": TEN_MIN_MS,             // #5799 — 새 정비. 옛 방식 구성원을 역할로 옮긴다 — 옮길 사람이 없으면 조회 한 번이라 10분이면 넉넉하다
   };
   for (const j of SWEEP_JOBS) assert.equal(j.intervalMs, want[j.key], `${j.key} 의 주기가 다르다`);
@@ -442,7 +442,7 @@ t("[I5] 테넌트가 둘이면 **각각** 시드된다 — 전역 디바운스�
 //  이 표는 셀프호스트 · registry 에서 무동작이다(maybeSweep) — 박스 위 작업(LIVELY_AGENT_JOBS=host)의 감시 · 보존 · 앱 AI 실행 정비가
 //   거기서 돌 길은 하우스키핑뿐이다(격리 리뷰 · 막을 것). 표시(housekeeping)와 하우스키핑의 배선을 함께 본다.
 t("[H1] 하우스키핑에도 거는 정비는 아홉 — 작업 감시 · 작업 기록 보존 · 앱 AI 실행 정비 · 앱 도구 부르기 정비(#5053) · 지식 낱말 색인(#5201) · 지식 조각 임베딩(#5203) · 옮기기 배치 정리(#5458) · 초안 풀기(#5522) · 슬랙 다리 맞추기(#1782 — 사내 IP 로 막힌 셀프호스트가 주 사용처)", () => {
-  assert.deepEqual(SWEEP_JOBS.filter((j) => j.housekeeping).map((j) => j.key).sort(), ["agent-job-sweep", "ai-run-sweep", "app-call-sweep", "draft-release", "job-record-prune", "knowledge-chunk-embed", "knowledge-lex", "member-role-migration", "slack-bridge", "transfer-housekeeping"]);
+  assert.deepEqual(SWEEP_JOBS.filter((j) => j.housekeeping).map((j) => j.key).sort(), ["agent-job-sweep", "ai-run-sweep", "app-call-sweep", "bridge", "draft-release", "job-record-prune", "knowledge-chunk-embed", "knowledge-lex", "member-role-migration", "transfer-housekeeping"]);
   for (const j of SWEEP_JOBS.filter((x) => x.housekeeping)) assert.equal(j.scope ?? "tenant", "tenant", `${j.key} 은 워크스페이스마다 돈다`);
 });
 
@@ -459,7 +459,7 @@ t("[H2] 하우스키핑은 표시가 붙은 정비를 그 표의 정의 · 그 �
 t("[H3] 하우스키핑에 그 넷을 따로 또 걸지 않는다 — 두 번 돌지 않는다", () => {
   const hk = readFileSync("src/boot/housekeeping.ts", "utf8");
   //  #5458 — 옮기기 배치 정리도 표의 정의로만 건다(한때 하우스키핑에 제 타이머를 따로 달았다가 표로 옮겼다 — 두 벌이면 두 번 돈다).
-  for (const k of ["agent-job-sweep", "job-record-prune", "ai-run-sweep", "app-call-sweep", "sweepAgentJobs", "pruneAgentJobRecords", "sweepAiRuns", "sweepAppCalls", "transfer-housekeeping", "transferHousekeeping", "slack-bridge", "reconcileSlackBridges"]) {
+  for (const k of ["agent-job-sweep", "job-record-prune", "ai-run-sweep", "app-call-sweep", "sweepAgentJobs", "pruneAgentJobRecords", "sweepAiRuns", "sweepAppCalls", "transfer-housekeeping", "transferHousekeeping", "bridge", "reconcileBridges", "slack-bridge", "reconcileSlackBridges"]) {
     assert.ok(!hk.includes(`"${k}"`) && !hk.includes(`.${k}(`), `하우스키핑이 ${k} 를 따로 부른다`);
   }
 });
