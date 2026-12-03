@@ -26,8 +26,10 @@ export const STATEMENT_TIMEOUT_MS = envMs("LIVELY_DB_STATEMENT_TIMEOUT_MS", 120_
 // 클라이언트가 응답을 기다리는 상한 — 서버가 답을 못 하는 연결(반쯤 끊긴 TCP)에서만 걸려야 한다.
 //  이 풀에서 SET LOCAL 로 올리는 가장 긴 문장 상한보다 커야 한다. 작으면 서버가 정상으로 돌리는 문장을 클라이언트가
 //  먼저 버리고, 서버 쪽 문장은 잠금을 쥔 채 계속 돈다(앱 표 DDL 상한과의 대소는 client-resilience.test 가 잡는다).
+//  문장 상한을 끄면(0) 문장 길이에 상한이 없으므로, 응답 상한을 따로 주지 않았으면 응답 상한도 끈다 — 안 그러면 문장 상한을
+//  끈 긴 문장(예: 스키마 자식에 LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS=0)이 330초에 클라이언트 쪽에서만 끊긴다.
 export const QUERY_TIMEOUT_MS = ((): number => {
-  const q = envMs("LIVELY_DB_QUERY_TIMEOUT_MS", 330_000);
+  const q = envMs("LIVELY_DB_QUERY_TIMEOUT_MS", STATEMENT_TIMEOUT_MS === 0 ? 0 : 330_000);
   if (q === 0 || STATEMENT_TIMEOUT_MS === 0) return q;
   return Math.max(q, STATEMENT_TIMEOUT_MS + 15_000);
 })();

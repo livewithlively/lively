@@ -70,7 +70,7 @@ test("A2 — 기본 응답 상한은 문장 상한보다, 앱 표 DDL 상한(5�
   assert.ok(d.QUERY_TIMEOUT_MS > d.DDL_STATEMENT_MS, `${d.QUERY_TIMEOUT_MS} <= ${d.DDL_STATEMENT_MS}`);
 });
 
-test("A3 — env 로 바꾼다 · 0=끔 · 못 읽거나 음수=기본 · 응답 상한은 문장+15000 아래로 안 내려간다", () => {
+test("A3 — env 로 바꾼다 · 0=끔 · 못 읽거나 음수=기본 · 응답 상한은 문장+15000 아래로 안 내려간다 · 문장 상한을 끄고 응답 상한을 안 주면 응답 상한도 끈다", () => {
   const rows: Array<[string | undefined, string | undefined, number, number]> = [
     // [문장 env, 응답 env, 기대 문장, 기대 응답]
     [undefined, undefined, 120_000, 330_000],
@@ -81,7 +81,14 @@ test("A3 — env 로 바꾼다 · 0=끔 · 못 읽거나 음수=기본 · 응답
     ["200000", undefined, 200_000, 330_000],
     [undefined, "100000", 120_000, 135_000],
     ["0", "1000", 0, 1000],
-    ["0", undefined, 0, 330_000],
+    // 문장 상한을 끄면 문장 길이에 상한이 없다 — 응답 상한을 따로 안 줬으면 330초에 클라이언트가 먼저 버리면 안 된다
+    //  (서버 쪽 문장은 끝까지 돌고 자동 커밋 DDL 은 커밋된다). 스키마 자식에 LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS=0 을 준 경우가 첫 행이다.
+    ["0", undefined, 0, 0],
+    ["0", "", 0, 0],
+    ["0", "abc", 0, 0],
+    ["0", "-1", 0, 0],
+    ["0", "0", 0, 0],
+    ["1", undefined, 1, 330_000],
     ["500", "0", 500, 0],
     [undefined, "0", 120_000, 0],
     ["abc", "xyz", 120_000, 330_000],
