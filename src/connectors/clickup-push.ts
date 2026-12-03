@@ -387,10 +387,10 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
       // 푸시하는 ours 값 → external_base 갱신(#6d 3-way 의 공통조상). 인바운드가 이 base 로 외부편집 변화를 판정.
       //  #541: **병합**(|| 연산) — 통째 교체하면 인바운드 미러가 관리하는 확장 키(status_raw/assignee/list_ext/tags)가
       //  푸시 때마다 소거되어 다음 3-way 가 base=NULL 로 동작한다. 푸시에 실리는 필드만 전진(name/desc/category/priority/dates).
-      const baseJsonOf = async (taskId: string) => JSON.stringify({
+      const baseJsonOf = (echo: string | null) => JSON.stringify({
         name: p.name, description: p.description, status_category: p.status_category,
         priority: p.priority, start_date: p.start_date, due_date: p.due_date,
-        description_echo: await descriptionEchoOf(p, taskId),
+        description_echo: echo,
       });
 
       if (willUpdate && p.external_id) {
@@ -410,7 +410,7 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
         }
         await itemsPool.query(
           `UPDATE project SET external_base = COALESCE(external_base, '{}'::jsonb) || $2::jsonb WHERE id=$1`,
-          [p.id, await baseJsonOf(extId)]);
+          [p.id, baseJsonOf(await descriptionEchoOf(p, extId))]);
         await markDone(ob.id); pushed++;
         if (ob.close_note && statusApplied) await postCloseComment(p, p.external_id, ob.close_note);
         else if (ob.close_note) logger.warn({ entity: p.id }, "닫힘 근거 코멘트 생략 — status 가 ClickUp 에 실리지 않았다(상태셋 미해소·거부·저쪽이 이미 닫힘)");
@@ -462,7 +462,17 @@ export async function pushOutbox(opts?: { limit?: number; startedAtMs?: number }
         await itemsPool.query(
           `UPDATE project SET external_system='clickup', external_instance=$2, external_id=$3, external_url=$4,
                   external_base = COALESCE(external_base, '{}'::jsonb) || $5::jsonb, updated_at=now() WHERE id=$1`,
-          [p.id, teamId, ct.id, url, await baseJsonOf(ct.id)]);
+          [p.id, teamId, ct.id, url, baseJsonOf(null)]);
+        //  메아리는 카드 좌표를 남긴 **뒤에** 조회한다 — 카드는 이미 저쪽에 있다. 좌표가 빈 동안 조회가 길어지면(재시도·레이트리밋
+        //   대기) 자식이 kill 되어 다음 틱이 같은 카드를 또 만들고, 그 사이 인바운드가 돌면 그 카드를 새 행으로 들여와 좌표 기록이
+        //   유일 인덱스에 막힌다. 좌표를 남긴 뒤 인바운드가 base 본문을 바꿨으면 짝이 아니므로 메아리를 남기지 않는다.
+        const echo = await descriptionEchoOf(p, ct.id);
+        if (echo != null) {
+          await itemsPool.query(
+            `UPDATE project SET external_base = external_base || jsonb_build_object('description_echo', $2::text)
+              WHERE id=$1 AND external_base->>'description' = $3`,
+            [p.id, echo, p.description]);
+        }
         await markDone(ob.id); pushed++;
         if (ob.close_note && statusApplied) await postCloseComment(p, ct.id, ob.close_note); // 첫 푸시 전에 이미 닫힌 경우
         else if (ob.close_note) logger.warn({ entity: p.id }, "닫힘 근거 코멘트 생략 — status 가 ClickUp 에 실리지 않았다(상태셋 미해소·거부)");
