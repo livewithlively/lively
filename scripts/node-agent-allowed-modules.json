@@ -133,6 +133,7 @@
   "dist/terminal/session-create-guards.js",
   "dist/terminal/session-env-contract.js",
   "dist/terminal/session-exec.js",
+  "dist/terminal/session-file-limit.js",
   "dist/terminal/session-first-prompt.js",
   "dist/terminal/session-host.js",
   "dist/terminal/session-id.js",

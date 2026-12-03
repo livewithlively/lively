@@ -18,6 +18,8 @@ import { sharedRoot } from "../terminal/terminal-sessions.js";
 import { effectiveDelegatePolicy, type DelegatePolicy } from "../org/policies/delegate-policy.js";
 import { getMemberSecret, memberOwner } from "../org/credentials/member-secret-store.js";
 import { getRuntimeConfig } from "../org/store.js";
+import { effectiveStoragePolicy } from "../org/policies/storage-policy.js";
+import { loadStoragePolicy } from "../org/policies/runtime-loaders.js";
 import { getMember } from "../org/store/members.js";
 import { resolveRepoInject, type RepoProvisionAuth } from "../project/project-provision.js";
 import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone } from "./registry.js";
@@ -499,6 +501,7 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       //   실패해도 배정을 막지 않는다 — 없으면 안 싣고(노드는 자기 게이트웨이로 폴백) 종전대로 간다.
       gatewayUrl: await gatewayUrl().catch(() => null),
       tenantSlug: tenantSlug(),
+      ...(await effectiveStoragePolicy(loadStoragePolicy).then((sp) => ({ maxFileGb: sp.session_max_file_gb, freezableScope: sp.session_disk_freeze_enabled }))),
     };
     let r: RunTaskResult;
     //  #4422 — 판·노드가 돌려준 오류 문장은 last_assign·위탁 응답·크론 요약·게이트웨이 로그로 나간다. 이번 위탁이 실은 값(리스·레포 자격)을

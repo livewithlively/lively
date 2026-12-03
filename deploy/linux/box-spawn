@@ -40,6 +40,15 @@ if [ "${1:-}" = "--cwd" ]; then _cwd="${2:-$HOME}"; shift 2; _session=1; fi
 if [ "$#" -eq 0 ]; then _session=1; fi   # 무인자 = 아래에서 로그인 셸을 띄우는 사람 세션
 cd "$_cwd" 2>/dev/null || cd "$HOME" 2>/dev/null || cd / || true
 
+# ── 세션 파일 크기 상한(RLIMIT_FSIZE) ──
+#  값은 게이트웨이가 저장소 정책(session_max_file_gb)에서 싣는다(src/terminal/session-file-limit.ts). soft·hard 를 함께
+#   낮춰 세션 안에서 다시 올릴 수 없고, 넘긴 쓰기는 SIGXFSZ 로 끊긴다. env 가 없거나 0 이면 걸지 않는다(옛 코어 무회귀).
+#  세션 표면에만 건다 — 파일 브리지(--cwd 없는 일회성 exec)는 업로드·복사로 큰 파일을 쓰는 게 정상이다.
+#  bash 의 ulimit -f 단위는 1024 바이트다(POSIX 모드면 512 — 이 래퍼는 POSIX 모드로 돌지 않는다).
+if [ "$_session" = 1 ] && [[ "${LIVELY_SESSION_MAX_FILE_GB:-}" =~ ^[1-9][0-9]{0,5}$ ]]; then
+  ulimit -S -H -f "$(( LIVELY_SESSION_MAX_FILE_GB * 1024 * 1024 ))" 2>/dev/null || true
+fi
+
 # ── MCP 등록 자가치유를 세션보다 **앞으로** (#3591) ───────────────────────────
 #  왜 여기인가: 되살리는 자리가 SessionStart 훅(session-preload → self-update.mjs)뿐이라 **구조적으로 한
 #   세션 늦다**. 훅은 정의상 하네스가 설정을 스냅샷한 뒤에 도니, 그 시점에 ~/.claude.json 의 mcpServers 가

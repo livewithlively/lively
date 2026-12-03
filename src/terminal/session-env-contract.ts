@@ -192,6 +192,15 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "미보존이면 격리 중앙 박스의 위탁 세션만 자기 좌표를 잃는다.",
   },
   {
+    title: "세션 파일 크기 상한",
+    names: ["LIVELY_SESSION_MAX_FILE_GB"],
+    keep: "keep",
+    why:
+      "저장소 정책 session_max_file_gb(terminal/session-file-limit.ts). box-spawn 이 세션 표면에서 이 값으로 RLIMIT_FSIZE 의 " +
+      "soft·hard 를 함께 낮춘다 — 비-root 게이트웨이는 남의 uid 에 rlimit 을 걸 수 없어 그 멤버 uid 의 래퍼가 거는 자리다. " +
+      "권한을 좁히기만 하는 값이라 보존이 안전하고, 미보존이면 격리 세션에서만 상한이 조용히 빠진다(2026-12-02 단일 파일 65GB 사고의 방어선).",
+  },
+  {
     title: "브로커 설정",
     names: [
       "LIVELY_BROKER_SOCKET",

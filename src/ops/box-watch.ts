@@ -22,6 +22,7 @@ import { readEarlyoomKills, type EarlyoomKill } from "./earlyoom-log.js"; // #12
 import { readProcTable, sessionPidOwners } from "../sessions/session-rss.js";          // #1251 — kill → 세션 되짚기
 import { listSessionPanePids, listSessionsRaw } from "../terminal/terminal-sessions.js";
 import { markSessionOomKilled } from "../sessions/session-state.js";
+import { sessionFreezeTick, liveFreezeDeps, resetSessionFreeze } from "./session-disk-freeze.js";
 import { logger } from "../log.js";
 
 /** 알림 한 건 — 채널(웹훅 등)에 실어 보낼 내용. 채널 구현은 alerts.ts 가 맡는다(여기선 '무엇을 알릴지'만). */
@@ -299,6 +300,11 @@ export interface BoxWatchDeps {
    * 시스템 전체 사용량과 대조하지 않는 이유는 ptyLeakHint 주석 참조(박스별 baseline 때문에 임계 불가).
    */
   leakProbe?: () => Promise<{ ptmxFd: number | null; attachChildren: number | null; orphanAttach: number | null }>;
+  /**
+   * 디스크 단계마다 부른다 — 위험 단계면 가장 많이 쓴 세션을 동결하고 알릴 내용을 돌려준다(ops/session-disk-freeze.ts).
+   *  생략하면 실물(래퍼 · 저장소 정책)을 쓴다. 래퍼가 없는 박스에선 아무것도 하지 않는다.
+   */
+  sessionFreeze?: (level: Level) => Promise<BoxAlert | null>;
   /** 알림 전송(채널 미설정이면 no-op). 실패해도 throw 하지 않아야 한다. */
   send: AlertSender;
   dbTimeoutMs?: number;
@@ -349,6 +355,12 @@ async function tick(deps: BoxWatchDeps): Promise<void> {
     if (a) {
       const sent = await emitAlert(a, diskProblemSent, deps.send);
       diskProblemSent = a.severity === "ok" ? false : (sent || diskProblemSent);
+    }
+    try {
+      const fa = await (deps.sessionFreeze ?? liveSessionFreeze)(st.level);
+      if (fa) await emitAlert(fa, false, deps.send);   // 전이가 아니라 사건 — earlyoom 경보와 같다
+    } catch (err) {
+      logger.warn({ err }, "박스 감시 — 세션 동결 판정 실패");
     }
   } catch (err) {
     logger.warn({ err }, "박스 감시 — 디스크 확인 실패");
@@ -479,6 +491,9 @@ async function tick(deps: BoxWatchDeps): Promise<void> {
   }
 }
 
+let liveFreeze: ReturnType<typeof liveFreezeDeps> | null = null;
+const liveSessionFreeze = (level: Level): Promise<BoxAlert | null> => sessionFreezeTick(level, (liveFreeze ??= liveFreezeDeps(CHECK_MS)));
+
 export function startBoxWatch(deps: BoxWatchDeps): void {
   if (timer) return;
   timer = setInterval(() => { void tick(deps); }, CHECK_MS);
@@ -498,6 +513,7 @@ export function stopBoxWatch(): void {
   ptyProblemSent = false;
   lastKillAt = null;   // #1240 — 다음 tick 이 커서를 다시 '지금'으로 세운다
   pidSnapshot = new Map();   // #1251
+  resetSessionFreeze();
 }
 
 /** 테스트 전용 — 한 tick 을 즉시 돌린다(주기를 기다리지 않고 전이 규칙을 검증). */

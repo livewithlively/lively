@@ -50,6 +50,16 @@ export interface StoragePolicy {
   derived_evict_enabled: boolean;
   /** #5368 — 이 기간(일) 안에 손댄 워크트리는 자동 정리에서 건너뛴다. 0 = 기간을 보지 않는다(살아 있는 세션이 쓰는 것만 건너뛴다). */
   derived_evict_idle_days: number;
+  /**
+   * 세션 프로세스 트리가 쓸 수 있는 파일 하나의 최대 크기(GB, RLIMIT_FSIZE). 넘기면 그 쓰기가 SIGXFSZ 로 끊긴다.
+   *  0 = 끔. 격리 박스의 세션 표면(box-spawn)이 건다 — 값은 env 로 sudo 를 건넌다(terminal/session-file-limit.ts).
+   */
+  session_max_file_gb: number;
+  /**
+   * 디스크가 위험 단계일 때 직전 감시 주기에 가장 많이 쓴 세션 하나를 cgroup 으로 동결한다(kill 아님 — 되돌릴 수 있다).
+   *  규칙은 ops/session-disk-freeze.ts. 켜 두면 세션 판이 동결할 자리(scope)를 갖도록 캡이 없어도 cgroup 래퍼로 띄운다.
+   */
+  session_disk_freeze_enabled: boolean;
 }
 
 export type StoragePolicyPatch = Partial<StoragePolicy>;
@@ -78,6 +88,10 @@ export const DEFAULT_STORAGE_POLICY: StoragePolicy = {
   //  그 사고를 막는 장치가 꺼진 채 나가면 정작 필요한 박스에서 돌지 않는다. 디스크가 경고 임계 아래면 아무것도 하지 않는다.
   derived_evict_enabled: true,
   derived_evict_idle_days: 3,
+  // 20GB: 한 세션이 정상 작업(레포 · 의존성 · 빌드 산출물 · 덤프)으로 만드는 파일 하나보다 크고, 폭주한 쓰기 하나가 디스크를 다 먹기 전에 멈추는 자리.
+  //  넘기면 그 프로세스가 SIGXFSZ 로 끝난다(쓰기만 실패하는 게 아니다).
+  session_max_file_gb: 20,
+  session_disk_freeze_enabled: true,
 };
 
 // 노브 선언(#1313 R47) — 범위·env 시드는 여기 표 하나가 전부다. 클램프/시드/우선순위 골격은 knob.ts 가 맡는다.
@@ -99,6 +113,8 @@ const policy = definePolicy<StoragePolicy>({
     shared_cache_relocate_home: { kind: "bool", env: "SHARED_CACHE_RELOCATE_HOME" },
     derived_evict_enabled: { kind: "bool", env: "DERIVED_EVICT" },
     derived_evict_idle_days: { env: "DERIVED_EVICT_IDLE_DAYS", min: 0, max: 365 },
+    session_max_file_gb: { env: "SESSION_MAX_FILE_GB", min: 0, max: 100_000 },
+    session_disk_freeze_enabled: { kind: "bool", env: "SESSION_DISK_FREEZE" },
   },
   // 축 사이 불변식 — 한 칸짜리 범위(min/max)로는 표현이 안 되는 것만 남긴다.
   invariant(out) {

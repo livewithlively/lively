@@ -22,6 +22,7 @@ import {
 import { HARNESSES, modeEnvArgs, themeEnvArgs, harnessThemeEnvArgs, harnessStateEnvArgs } from "./catalog.js";
 import { safeCacheEnv, homeRelocateEnv } from "../ops/build-cache.js";
 import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
+import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { SESSION_LABEL_SOURCE_ENV } from "../sessions/session-label-source.js";
 
 // 실패 메시지에 항상 붙일 «다음 행동». 선언만 고치고 생성물을 안 돌리면 sudoers 가 그대로라 사고가 남는다.
@@ -141,7 +142,9 @@ for (const argv of [
   modeEnvArgs({}), modeEnvArgs({ readOnly: true }), modeEnvArgs({ incognito: true }),
   modeEnvArgs({ readOnly: true, incognito: true }),
   themeEnvArgs("dark"), themeEnvArgs("light"), themeEnvArgs(undefined),
+  sessionMaxFileEnvArgs(20),
 ]) for (const n of namesFromDashE(argv)) pureNames.add(n);
+assert.ok(namesFromDashE(sessionMaxFileEnvArgs(20)).length > 0, "sessionMaxFileEnvArgs(20) 가 -e 인자를 안 낸다 — 파일 크기 상한 축이 헛돈다");
 // ★ 배선 — 두 함수 모두 «분기를 태운» 인자로 불러야 이름이 나온다. 0건이면 아래 완전성 검사가 공허하다.
 assert.ok(namesFromDashE(modeEnvArgs({ incognito: true })).length > 0,
   "modeEnvArgs(incognito) 가 -e 인자를 안 낸다 — 모드 축이 헛돈다(이 시험이 모드 변수를 하나도 안 보고 있다)");
