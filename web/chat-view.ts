@@ -335,9 +335,7 @@ function tuiTable(head: string[], rows: string[][], align: TuiAlign[], cols: num
 function said(text: string, render: (s: string) => HTMLElement = renderMarkdown): HTMLElement {
   const box = el('div', { class: 'livc-said' }, render(text));
   decorateCode(box);
-  // 답 한 덩이를 그대로 가져가는 자리 — 코드블록 복사와 같은 문법(손을 올려야 드러난다). 붙여넣을 것은 화면의
-  //  마크다운이 아니라 **원문**이라, 그린 결과가 아니라 받은 글자를 그대로 준다.
-  box.append(copyBtn(text, 'livc-said-copy', '답 복사'));
+  attachSaidCopy(box, text);
   // #3784 우클릭 — 답 복사 · 인용해서 묻기(입력칸에 > 로 담는다) · 코드 블록 위면 코드 복사
   bindCtx(box, (hit, ev) => {
     const pre = ev.target.closest('pre');
@@ -362,6 +360,19 @@ function quoteInto(from: HTMLElement, text: string): void {
   ta.focus();
   ta.setSelectionRange(ta.value.length, ta.value.length);
   ta.dispatchEvent(new Event('input', { bubbles: true }));
+}
+/**
+ * 답 한 덩이를 그대로 가져가는 [복사] — 코드블록 복사와 같은 문법(손을 올려야 드러난다). 붙여넣을 것은 화면의
+ *  마크다운이 아니라 **원문**이라, 그린 결과가 아니라 받은 글자를 그대로 준다.
+ *
+ *  #5577(원준 2026-12-03 «호버하면 복사 기능 뜨는거 … 어떨땐 뜨고 어떨땐 안뜨고») — 단추가 답의 **맨 위 모서리**에 박혀 있어,
+ *   긴 답의 아래쪽을 읽다가 손을 올리면 단추는 이미 화면 위로 지나가 안 보였다(짧은 답은 한 화면에 들어와 보였다).
+ *   그래서 단추를 답의 **첫 자식인 붙는 줄**(.livc-said-bar · position: sticky)에 매단다 — 답의 위가 목록 칸 위로 지나가도
+ *   단추는 칸의 위 모서리를 따라오고, 답이 끝나면 답과 함께 올라간다. ⚠ 줄은 **맨 앞**이어야 한다: sticky 는 제자리에서 출발해
+ *   아래로만 따라가므로, 종전처럼 끝에 두면 위로 올라올 수 없다. 글 흐름은 CSS 가 그대로 둔다(36-chat.css 의 줄 높이·여백).
+ */
+function attachSaidCopy(box: HTMLElement, text: string): void {
+  box.prepend(el('div', { class: 'livc-said-bar' }, copyBtn(text, 'livc-said-copy', '답 복사')));
 }
 /** 복사 버튼 하나 — 누르면 잠깐 '복사됨'으로 바뀐다(눌렸는지 알 수 없는 버튼을 만들지 않는다). */
 function copyBtn(text: string, cls: string, aria: string): HTMLElement {
@@ -1407,7 +1418,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
       const b = r.blocks.get(Number(e.index));
       if (!b) return;
       b.el.classList.remove('livc-said-live');
-      if (b.buf.trim()) { b.el.replaceChildren(renderBody(b.buf)); decorateCode(b.el); b.el.append(copyBtn(b.buf, 'livc-said-copy', '답 복사')); }
+      if (b.buf.trim()) { b.el.replaceChildren(renderBody(b.buf)); decorateCode(b.el); attachSaidCopy(b.el, b.buf); }
       else b.el.remove();
       r.blocks.delete(Number(e.index));
     }
@@ -1431,7 +1442,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   function settle(t: ChatTurn, o?: { exit?: number | null; interrupted?: boolean; cut?: boolean; durationMs?: number; turnEnd?: { uuid?: string; ts?: string; pendingBg?: number } }): void {
     for (const [i, b] of t.r.blocks) {
       b.el.classList.remove('livc-said-live');
-      if (b.buf.trim()) { b.el.replaceChildren(renderBody(b.buf)); decorateCode(b.el); b.el.append(copyBtn(b.buf, 'livc-said-copy', '답 복사')); } else b.el.remove();
+      if (b.buf.trim()) { b.el.replaceChildren(renderBody(b.buf)); decorateCode(b.el); attachSaidCopy(b.el, b.buf); } else b.el.remove();
       t.r.blocks.delete(i);
     }
     t.work.querySelectorAll('.livc-slip-run').forEach((m) => { const c = m.closest('.livc-slip'); if (c) settleCard(c as HTMLElement); });
