@@ -158,6 +158,103 @@ const st = (o: Record<string, string>): Map<string, BatchTaskState> => new Map(O
   assert.equal(cronFailureReason({ assign_code: "ASSIGN_FAIL" }), "ASSIGN_FAIL", "마지막 후보 assign_code 채택");
 }
 
+// ── cronFailureReason: 최상위 후보가 없으면 systems 의 첫 ok===false 항목 error 를 "<system>: <error>" 로 ──
+{
+  const r = cronFailureReason({ systems: [{ system: "a", ok: true }, { system: "b", ok: false, error: "연결 거부" }, { system: "c", ok: false, error: "뒤의 실패" }] });
+  assert.equal(r, "b: 연결 거부", "ok 항목은 건너뛰고 첫 실패 항목의 error 를 '<system>: <error>' 로 쓴다");
+}
+
+// ── cronFailureReason: error 가 없으면 exit_code(+run_id)로 사유를 만든다 ──
+{
+  assert.equal(
+    cronFailureReason({ systems: [{ system: "slack", ok: false, exit_code: 2, run_id: "r-77" }] }),
+    "slack: exit=2 (run r-77)",
+    "error 없고 exit_code·run_id 가 있으면 'exit=<code> (run <id>)'",
+  );
+  assert.equal(
+    cronFailureReason({ systems: [{ system: "slack", ok: false, exit_code: 2 }] }),
+    "slack: exit=2",
+    "run_id 가 없으면 run 꼬리표를 붙이지 않는다",
+  );
+  assert.equal(
+    cronFailureReason({ systems: [{ system: "slack", ok: false, error: "", exit_code: 3 }] }),
+    "slack: exit=3",
+    "빈 문자열 error 는 error 로 치지 않고 exit_code 로 간다",
+  );
+}
+
+// ── cronFailureReason: system 이름이 없으면 접두를 붙이지 않는다 ──
+{
+  assert.equal(cronFailureReason({ systems: [{ ok: false, error: "이름 없는 실패" }] }), "이름 없는 실패", "system 없으면 error 만");
+  assert.equal(cronFailureReason({ systems: [{ ok: false, exit_code: 1, run_id: "r-1" }] }), "exit=1 (run r-1)", "system 없으면 exit 사유에도 접두 없음");
+}
+
+// ── cronFailureReason: 첫 실패 항목에서 사유를 못 만들면 다음 실패 항목을 본다 ──
+{
+  const r = cronFailureReason({ systems: [{ system: "a", ok: false }, { system: "b", ok: false, error: "둘째 실패" }] });
+  assert.equal(r, "b: 둘째 실패", "첫 실패 항목이 error·exit_code 둘 다 없으면 다음 실패 항목으로 넘어간다");
+}
+
+// ── cronFailureReason: ok===true 항목(배압 skip 등)의 reason·error 는 사유가 아니다 ──
+{
+  const r = cronFailureReason({ systems: [{ system: "a", ok: true, skipped: "capacity", reason: "배압으로 건너뜀", error: "무시돼야 함" }] });
+  assert.equal(r, null, "성공 항목의 reason·error 만 있으면 사유 없음");
+  const r2 = cronFailureReason({ systems: [{ system: "a", ok: true, skipped: "capacity", reason: "배압" }, { system: "b", ok: false, error: "진짜 실패" }] });
+  assert.equal(r2, "b: 진짜 실패", "배압 skip 항목을 지나 실제 실패 항목을 쓴다");
+}
+
+// ── cronFailureReason: 최상위 후보가 있으면 systems 보다 우선 ──
+{
+  const r = cronFailureReason({ error: "최상위 사유", systems: [{ system: "a", ok: false, error: "systems 사유" }] });
+  assert.equal(r, "최상위 사유", "최상위 후보가 systems 를 이긴다");
+}
+
+// ── cronFailureReason: systems 가 배열이 아니거나 실패 항목이 없으면 사유 없음 ──
+{
+  assert.equal(cronFailureReason({ systems: "문자열" }), null, "systems 가 문자열이면 사유 없음");
+  assert.equal(cronFailureReason({ systems: { system: "a", ok: false, error: "x" } }), null, "systems 가 객체(비배열)면 사유 없음");
+  assert.equal(cronFailureReason({ systems: [] }), null, "빈 배열은 사유 없음");
+  assert.equal(cronFailureReason({ systems: [{ system: "a", ok: true }] }), null, "실패 항목이 없으면 사유 없음");
+  assert.equal(cronFailureReason({ systems: [{ system: "a", ok: false }] }), null, "실패 항목이지만 error·exit_code 가 없으면 사유 없음");
+}
+
+// ── cronFailureReason: systems 에서 뽑은 사유도 접기·300자 자르기·비밀값 가리기를 거친다 ──
+{
+  const folded = cronFailureReason({ systems: [{ system: "a", ok: false, error: "첫 줄\n\n둘째   줄" }] });
+  assert.equal(folded, "a: 첫 줄 둘째 줄", "systems 사유도 개행·연속 공백을 한 칸으로 접는다");
+  const long = cronFailureReason({ systems: [{ system: "a", ok: false, error: "가".repeat(500) }] });
+  assert.ok(long && long.length <= 300, "systems 사유도 300자 상한");
+  const secret = cronFailureReason({ systems: [{ system: "a", ok: false, error: "Command failed: CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abcdefghijklmnop" }] });
+  assert.ok(secret);
+  assert.doesNotMatch(secret!, /sk-ant-oat01-abcdefghijklmnop/, "systems 사유에도 토큰 원문이 남으면 안 된다");
+}
+
+// ── cronFailureReason: 종료 코드 없이 죽은 수집 판(시그널·기록 없이 끝남)도 run id 로 로그 위치를 알린다 ──
+{
+  assert.equal(cronFailureReason({ systems: [{ system: "clickup", ok: false, run_id: 9, exit_code: null }] }), "clickup: 비정상 종료 (run 9)");
+}
+
+// ── cronFailureReason: 반출 실패는 error 뒤에 자식 출력 꼬리(tail)를 잇는다 — 원인은 대개 tail 에 있다 ──
+{
+  const r = cronFailureReason({ systems: [{ system: "clickup", ok: false, error: "Command failed: node run-push.js clickup", tail: "ClickUp 429 rate limited\nGITLAB_TOKEN=glpat-abcdefghijklmnop" }] });
+  assert.ok(r);
+  assert.match(r!, /^clickup: Command failed: node run-push\.js clickup \| ClickUp 429 rate limited/);
+  assert.doesNotMatch(r!, /glpat-abcdefghijklmnop/, "tail 의 토큰도 가린다");
+  assert.equal(cronFailureReason({ systems: [{ system: "x", ok: false, tail: "꼬리만" }] }), "x: 꼬리만");
+}
+
+// ── cronFailureReason: 가린 뒤 자른다 — 300자 경계에 걸친 토큰의 앞조각이 새지 않는다 ──
+{
+  const r = cronFailureReason({ error: "가".repeat(290) + " CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abcdefghijklmnop" });
+  assert.ok(r);
+  assert.doesNotMatch(r!, /sk-ant/, "자른 뒤 가리면 토큰 앞조각이 패턴을 빠져나간다");
+}
+
+// ── cronFailureReason: systems 의 객체가 아닌 원소는 건너뛴다 ──
+{
+  assert.equal(cronFailureReason({ systems: [null, "x", 3, { system: "b", ok: false, error: "실패" }] }), "b: 실패");
+}
+
 // ── cronFailureReason: 공백뿐인 후보는 건너뛰고 다음 후보로 ──
 {
   assert.equal(cronFailureReason({ task_error: "   ", error: "실제 사유" }), "실제 사유", "공백뿐인 상위 후보는 건너뛴다");

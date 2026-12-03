@@ -411,6 +411,45 @@ const stampSrc = 'import { writeFileSync } from "node:fs";\n'
 }
 
 {
+  // ⑥ 정규식 리터럴 안의 따옴표 — 분류가 그 따옴표를 문자열 시작으로 읽으면 뒤의 코드가 짝 안 맞는 «문자열» 로 통째로
+  //    지워져 `module.exports` 가 안 보이고, CJS 훅이 .mjs 로 가 그 줄에서 `module is not defined` 로 죽는다.
+  //    A6 과 같은 런타임 오류라 자가교정이 못 구한다. heredoc 구분자를 찾는 훅이 실제로 이 모양이었다.
+  const src = 'const HEREDOC = /<<-?\\s*[\'"]?([A-Za-z_]\\w*)[\'"]?/;\n'
+    + 'const m = HEREDOC.exec("cat <<\'EOF\'");\n'
+    + 'function reason() { return "rx:" + m[1]; }\n'
+    + 'module.exports = { reason };\n'
+    + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+    + 'permissionDecision:"deny",permissionDecisionReason:module.exports.reason()}}));\n';
+  const r = run("PreToolUse", [{ id: "regex-quote-hook", src }]);
+  answer(r)?.permissionDecisionReason === "rx:EOF"
+    ? ok("A6b 정규식 리터럴 속 따옴표가 CJS 훅을 ESM 으로 오분류하지 않는다")
+    : bad("A6b 정규식 리터럴 오분류", dbg(r));
+}
+
+{
+  // ⑦ A6b 의 반대 방향 — 나눗셈을 정규식으로 읽으면 두 `/` 사이 코드가 지워진다. 훅마다 유일한 CJS 마커가 바로 그 사이에
+  //    있어서, 숫자·후치 증감(`n++`·`n--`)·멤버 이름(`.in`)·식별자 뒤 `/` 를 정규식으로 오판하면 .mjs 로 가 `require` 에서 죽는다.
+  //    갈래마다 훅을 따로 둔다 — 한 훅에 여러 갈래를 넣으면 그중 하나만 맞아도 마커가 보여 통과한다.
+  //    두 `/` 사이 문자열에 `/` 를 넣지 않는다 — 넣으면 오판이 문자열 판정까지 번져 갈래끼리 섞인다.
+  const forms = [
+    ["숫자", "const v = 12 / require(\"node:path\").sep.length / 4;\n", "3"],
+    ["숫자(공백 없음)", "const v = 12/require(\"node:path\").sep.length/4;\n", "3"],
+    ["후치 증가", "let n = 4; const v = n++ / require(\"node:path\").sep.length / 1;\n", "4"],
+    ["후치 감소", "let n = 4; const v = n-- / require(\"node:path\").sep.length / 1;\n", "4"],
+    ["멤버 이름(.in)", "const o = { in: 6 }; const v = o.in / require(\"node:path\").sep.length / 2;\n", "3"],
+    ["식별자", "const x = 6; const v = x / require(\"node:path\").sep.length / 2;\n", "3"],
+  ];
+  for (const [label, line, want] of forms) {
+    const src = line + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+      + 'permissionDecision:"deny",permissionDecisionReason:"div:"+v}}));\n';
+    const r = run("PreToolUse", [{ id: "division-hook", src }]);
+    answer(r)?.permissionDecisionReason === `div:${want}`
+      ? ok(`A6c ${label} 뒤 나눗셈을 정규식으로 읽어 CJS 마커를 가리지 않는다`)
+      : bad(`A6c ${label} 뒤 나눗셈 오판`, dbg(r));
+  }
+}
+
+{
   // ⑤ **자가교정이 부작용을 두 번 내면 안 된다.** 훅은 파일을 쓰거나 POST 를 한다 — 두 번 돌면 두 번 일어난다.
   //    재시도는 '파싱 실패 = 본문 미실행' 일 때만 안전한데, ESM 에 없는 `__dirname`·`module`·`require` 는
   //    파싱이 아니라 **그 줄에 도달해서** 나는 런타임 오류다(앞줄의 I/O 는 이미 끝난 뒤다).
