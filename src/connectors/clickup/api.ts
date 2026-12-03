@@ -28,6 +28,9 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let reqCount = 0;
 export const clickupReqCount = (): number => reqCount;
 
+// ClickUp 은 처리한 뒤에도 5xx 를 돌려줄 수 있다 — POST(태스크·코멘트 생성)를 여기 넣으면 중복이 생긴다.
+const RETRYABLE_ON_5XX = new Set(["GET", "PUT"]);
+
 // rate limit 을 존중하는 fetch. 429 면 retry-after 만큼 대기 후 재시도(최대 5회).
 // 남은 토큰(X-RateLimit-Remaining)이 0 이면 reset 까지 선제 대기해 429 를 줄인다.
 // 에러 메시지에 토큰을 절대 싣지 않는다(헤더 미포함 + 본문 슬라이스만).
@@ -53,8 +56,8 @@ export async function clickupFetch<T>(path: string, init?: RequestInit): Promise
         signal: AbortSignal.timeout(CLICKUP_REQUEST_TIMEOUT_MS),
       });
     } catch (err) {
-      // 멱등(GET) 요청만 재시도 — POST/PUT(createTask·createTaskComment·updateTask 등)은 타임아웃 시점에
-      //  서버가 이미 처리했을 수 있어 맹목 재시도가 중복 생성을 부른다. 쓰기는 즉시 throw(호출자/커서 동결 처리).
+      // GET 만 재시도 — POST 는 타임아웃 시점에 서버가 이미 처리했을 수 있어 중복 생성을 부르고, PUT 은 60초 상한 재시도가
+      //  반출 시간예산(push-budget.ts)을 통째로 넘긴다. 쓰기는 즉시 throw(호출자/커서 동결 처리).
       if (attempt < maxRetries && (init?.method ?? "GET") === "GET") { await sleep(Math.ceil(1000 * (attempt + 2))); continue; }
       throw new Error(`ClickUp 네트워크/타임아웃 실패(재시도 소진) ${path}: ${(err as Error)?.message ?? err}`);
     }
@@ -67,6 +70,12 @@ export async function clickupFetch<T>(path: string, init?: RequestInit): Promise
         throw new Error(`ClickUp 429 재시도 초과(${maxRetries}회): ${path}`);
       }
       await sleep(Math.ceil(retryAfterSec * 1000) + 250);
+      continue;
+    }
+
+    if (res.status >= 500 && attempt < maxRetries && RETRYABLE_ON_5XX.has(init?.method ?? "GET")) {
+      await res.body?.cancel().catch(() => {});
+      await sleep(Math.ceil(1000 * (attempt + 2)));
       continue;
     }
 

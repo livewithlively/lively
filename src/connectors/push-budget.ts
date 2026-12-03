@@ -16,7 +16,7 @@ export const PUSH_CHILD_TIMEOUT_MS = 300_000;
 //  바뀔 때 조용히 부족해진다.
 //  ⚠ 이 여유는 **통상 소요 기준**이지 최악의 보장이 아니다. clickupFetch 는 GET 타임아웃을 5회까지 재시도하고
 //   (GET 하나가 최악 6×상한+대기 ≈ 380초 — 그 자체로 PUSH_CHILD_TIMEOUT_MS 를 넘는다), 429 는 retry-after 만큼
-//   최대 5회, 성공 응답 뒤 레이트리밋 선제 대기는 최대 65초를 기다린다. 그런 장애에서는 kill 이 여전히 나고,
+//   최대 5회, 성공 응답 뒤 레이트리밋 선제 대기는 최대 65초를 기다린다. 5xx 도 GET·PUT 을 재시도한다(clickup/api.ts RETRYABLE_ON_5XX). 그런 장애에서는 kill 이 여전히 나고,
 //   그때 exit!=0 → 연속실패 브레이커가 사람을 부르는 것이 맞다(장애는 실패다). 이 예산이 없애는 것은
 //   «큐가 크다» 는 이유만으로 정상 실행이 kill 되는 경우뿐이다.
 export const CLICKUP_REQUEST_TIMEOUT_MS = 60_000;
