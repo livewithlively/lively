@@ -175,8 +175,10 @@ test("[4065-B16] ★ 시작 중 노드 행도 노드 이름을 채운다 · 라�
     row({ created: NOW_S - 3600, node_id: "n-mac" }),          // 중단됨 + 노드(종전 갈래 — 대조군)
     row({ created: NOW_S - 5 }),                               // 시작 중 · 노드 없음
   ];
+  //  목록은 최근 활동 순으로 정렬해 돌려주므로 위치가 아니라 id 로 찾는다.
+  const ids = rows.map((r) => r.id);
   const out = await listRestorableSessions(user, new Set(), { startingGraceMs: SESSION_STARTING_GRACE_MS, nowMs: NOW });
-  const [startingNode, deadNode, startingPlain] = out;
+  const [startingNode, deadNode, startingPlain] = ids.map((id) => out.find((o) => o.id === id));
   assert.equal(startingNode!.starting, true, "전제: 첫 행은 시작 중");
   assert.equal(deadNode!.restorable, true, "전제: 둘째 행은 중단됨");
   //  라이브 행(관측에서 온 행)은 보강 대상이 아니다 — 스냅샷이 이미 정확한 이름·상태를 싣는다.

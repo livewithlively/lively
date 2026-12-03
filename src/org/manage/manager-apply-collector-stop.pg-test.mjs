@@ -7,10 +7,11 @@
 //  사양 행:
 //   D1 code_drift 후보가 mapping 으로 붙은 코드유닛을 센다(unit_count 1) · 코드유닛이 없는 도메인은 후보가 아니다
 //   C1 켜진 수집기를 끄면 그 수집기의 진행 중 실행이 canceled 로 닫힌다 · 다른 수집기의 실행은 그대로
+//   L1 수집기 목록의 last_run 은 그 수집기의 가장 최근 실행이다(이전 실행이 아니다)
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { findCodeDriftCandidates } = await import(`${DIST}/org/manage/detectors.js`);
-const { upsertCollector } = await import(`${DIST}/org/store/collectors.js`);
+const { upsertCollector, listCollectors } = await import(`${DIST}/org/store/collectors.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -56,6 +57,16 @@ try {
   const st = async (id) => (await q(`SELECT status FROM connector_run WHERE id=$1`, [id])).rows[0]?.status;
   chk("C1 끈 수집기의 진행 중 실행이 canceled 로 닫힌다", (await st(runOff)) === "canceled", await st(runOff));
   chk("C1 다른 수집기의 실행은 그대로다", (await st(runOther)) === "running", await st(runOther));
+
+  // ── L1 ──
+  const hist = await mk("hist"); made.collectors.push(hist);
+  const past = async (status, ago) => Number((await q(
+    `INSERT INTO connector_run(system, collector_id, mode, trigger, status, started_at)
+     VALUES('slack', $1, 'incremental', 'cron', $2, now() - $3::interval) RETURNING id`, [hist, status, ago])).rows[0].id);
+  const older = await past("error", "2 hours"); made.runs.push(older);
+  const newer = await past("ok", "1 hour"); made.runs.push(newer);
+  const lr = (await listCollectors()).find((c) => c.id === hist)?.last_run;
+  chk("L1 last_run 은 가장 최근 실행이다", lr?.id === newer && lr?.status === "ok", JSON.stringify(lr));
 
 } catch (e) {
   bad("예외", e?.stack ?? String(e));
