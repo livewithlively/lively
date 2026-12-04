@@ -5,7 +5,7 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forkHomes, forkSourceChunks, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
+import { forkHomes, forkSourceChunks, openLocalForkSource, removeForkCopy, wholeLines, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
 import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
 import type { LivelyUser } from "../context.js";
 
@@ -79,4 +79,54 @@ test("C4 ★누른 사람의 뿌리 — createSession 이 그 사람 세션을 �
     assert.equal(forkHomes(user, null).claudeRoot, path.join(process.env.HOME || os.homedir(), ".claude"), "단일 사용자 스위치면 이 호스트 홈");
   } finally { if (prev === undefined) delete process.env.LIVELY_MULTIPROFILE; else process.env.LIVELY_MULTIPROFILE = prev; }
   assert.equal(forkHomes(user, null).codexHome, path.join(process.env.HOME || os.homedir(), ".codex"), "codex 는 CODEX_HOME 을 안 주므로 이 호스트 홈");
+});
+
+// ── #5925 격리 리뷰 — 게이트웨이 권한으로 주인 자리를 읽을 때 링크로 그 밖의 파일을 끌어오지 않는다 ──
+test("C5 ★주인 뿌리 밖을 가리키는 링크는 열지 않는다 — 파일 링크 · 폴더 링크 둘 다", async () => {
+  const d = tmpDir();
+  try {
+    const root = path.join(d, "owner", ".claude", "projects");
+    const conv = path.join(root, "-work-p");
+    fs.mkdirSync(conv, { recursive: true });
+    const secret = path.join(d, "gateway-secret.txt");
+    fs.writeFileSync(secret, "TOKEN=게이트웨이만 읽는 값\n");
+    //  정상: 뿌리 안의 일반 파일
+    fs.writeFileSync(path.join(conv, "ok.jsonl"), '{"a":1}\n');
+    const ok = await openLocalForkSource(path.join(conv, "ok.jsonl"), [root]);
+    try { assert.equal((await ok.src.read(0, ok.src.size)).toString(), '{"a":1}\n'); } finally { await ok.close(); }
+    //  🔴 파일 자체가 뿌리 밖을 가리키는 링크
+    fs.symlinkSync(secret, path.join(conv, "evil.jsonl"));
+    await assert.rejects(openLocalForkSource(path.join(conv, "evil.jsonl"), [root]), "🔴 링크를 따라 뿌리 밖 파일을 열었다");
+    //  🔴 폴더가 뿌리 밖을 가리키는 링크(마지막 마디는 일반 파일)
+    fs.mkdirSync(path.join(d, "elsewhere"));
+    fs.writeFileSync(path.join(d, "elsewhere", "x.jsonl"), "TOKEN=남의 자격\n");
+    fs.symlinkSync(path.join(d, "elsewhere"), path.join(root, "-work-q"));
+    await assert.rejects(openLocalForkSource(path.join(root, "-work-q", "x.jsonl"), [root]), /자리 밖/, "🔴 폴더 링크를 따라 뿌리 밖 파일을 열었다");
+    //  뿌리 자체가 링크를 거쳐도(맥의 /tmp → /private/tmp 같은) 실경로끼리 비교하므로 정상 파일은 열린다.
+    const viaLink = path.join(d, "owner-link");
+    fs.symlinkSync(path.join(d, "owner"), viaLink);
+    const ok2 = await openLocalForkSource(path.join(viaLink, ".claude", "projects", "-work-p", "ok.jsonl"), [path.join(viaLink, ".claude", "projects")]);
+    await ok2.close();
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("C6 ★마지막 온전한 줄까지만 — 하네스가 쓰는 중인 반쪽 줄을 옮기지 않는다", async () => {
+  const full = Buffer.from('{"a":1}\n{"b":2}\n');
+  assert.equal((await wholeLines(bufSource(full))).size, full.length, "줄바꿈으로 끝나면 그대로");
+  const half = Buffer.from('{"a":1}\n{"b":2}\n{"c":');
+  assert.equal((await wholeLines(bufSource(half))).size, 16, "🔴 반쪽 줄까지 옮긴다");
+  const none = Buffer.from('{"a":');
+  assert.equal((await wholeLines(bufSource(none))).size, none.length, "줄바꿈이 없으면 자를 곳을 모른다 — 그대로");
+  assert.equal((await wholeLines(bufSource(Buffer.alloc(0)))).size, 0);
+});
+
+test("C7 띄우지 못하면 옮겨 둔 사본을 치운다(없어도 조용히)", async () => {
+  const d = tmpDir();
+  try {
+    const file = path.join(d, "conv.jsonl");
+    fs.writeFileSync(file, "x\n");
+    await removeForkCopy({ osUser: null, file });
+    assert.equal(fs.existsSync(file), false);
+    await removeForkCopy({ osUser: null, file });   // 이미 없음 — 던지지 않는다
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });

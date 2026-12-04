@@ -174,6 +174,8 @@ export function forkInvites(f: { owner: string; me: string; invites: readonly st
 
 /** 복제 기록 크기 상한 — 이보다 크면 복사하지 않고 거절한다(게이트웨이를 거쳐 흐르는 바이트다). */
 export const FORK_COPY_MAX_BYTES = 512 * 1024 * 1024;
+/** 남의 PC(노드)에서 받아 오는 기록의 상한 — 384KB 청크 왕복이라 이보다 크면 한 요청이 너무 오래 그 PC 를 붙든다(#5925 격리 리뷰). */
+export const FORK_NODE_COPY_MAX_BYTES = 128 * 1024 * 1024;
 
 /** codex 대화 파일 이름 `rollout-<YYYY-MM-DDTHH-MM-SS>-<대화 id>.jsonl` — 하네스가 이 이름으로 대화를 찾는다(0.172 실측: 색인 없이 파일만 둬도 찾음). */
 const CODEX_ROLLOUT_RE = /^rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;

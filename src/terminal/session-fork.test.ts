@@ -240,3 +240,14 @@ test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으�
   assert.ok(other.indexOf("writeForkCopy(") > 0 && other.indexOf("writeForkCopy(") < other.indexOf("launchSession("), "기록을 옮긴 **뒤** 띄운다");
   assert.match(other, /launchSession\(user, input, \{ nodeId: "", invites: \[\] \}\)/, "누른 사람 이름으로 · 중앙에서");
 });
+
+test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치고 · 크기 상한 · 반쪽 줄 자르기 · 못 띄우면 사본 치우기", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const src = fs.readFileSync(path.join(here, "../../src/terminal/routes.ts"), "utf8");
+  const i = src.indexOf('app.post("/api/ui/terminal/sessions/:id/fork"');
+  const body = src.slice(i, src.indexOf('app.post("/api/ui/terminal/sessions/:id",', i));
+  assert.match(body, /if \(ownerOs && memberExecConfigured\(\)\) \{[\s\S]*?tfs\.read\([\s\S]*?\} else \{[\s\S]*?openLocalForkSource\(/, "🔴 게이트웨이 권한 읽기가 링크 검사를 안 거친다");
+  assert.match(body, /const cap = nodeId \? FORK_NODE_COPY_MAX_BYTES : FORK_COPY_MAX_BYTES;\s*if \(raw\.size > cap\) refuse\(\{ status: 409/, "너무 큰 기록은 409(재시도해도 안 된다)");
+  assert.match(body, /await wholeLines\(raw\)/);
+  assert.match(body, /catch \(e\) \{[\s\S]*?removeForkCopy\(\{ osUser, file: left\.file \}\);\s*throw e;/, "🔴 못 띄웠는데 사본을 남긴다");
+});
