@@ -8,7 +8,7 @@ import { SESSION_OPS } from "./session-ops.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FORK_LABEL_MAX, forkCheckFromNodeStat, forkInheritsTask, forkLabel, forkRefusal, forkSupported, sessionForkInput, shouldAskNodeForTranscript, type ForkFacts } from "./session-fork.js";
+import { FORK_LABEL_MAX, codexRolloutName, forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkLabel, forkRefusal, forkSupported, sessionForkInput, shouldAskNodeForTranscript, type ForkFacts } from "./session-fork.js";
 
 const CONV = "0199b1a2-1f3e-7c44-9c2a-3b0f5d6e7a8b";
 const st = (over: Partial<SessionState> = {}): SessionState => ({
@@ -180,4 +180,74 @@ test("F8 ★초대받은 사람에게도 나머지 거절은 그대로 — 앱 �
   assert.equal(forkRefusal(facts({ me: "yoon", invited: true, st: st({ app_id: "writer" }) }))?.status, 409);
   assert.match(forkRefusal(facts({ me: "yoon", invited: true, convId: null }))?.message || "", /아직 복제할 대화가 없습니다/);
   assert.match(forkRefusal(facts({ me: "yoon", invited: true, nodeId: "mac", nodeOnline: false, nodeCanFork: true }))?.message || "", /연결돼 있지 않아/);
+});
+
+// ── #5925 복제본은 누른 사람의 세션이다(원준 2026-12-04 «세션 복제했을 때 그거 소유를 처음에는 디폴트로 나만 보게 가능? 다른 사람이 초대한 세션이더라도») ──
+//  🔴 종전: 초대받은 사람의 복제본은 주인 이름으로 뜨고 초대 명단을 물려받았다 — 주인이 복제본을 다 보고, 누른 사람은 사람을 못 내보냈다.
+
+test("F13 ★초대 명단 — 기본은 아무도 없다 · 고르면 원래 사람들(주인 포함)에서 나만 뺀다", () => {
+  assert.deepEqual(forkInvites({ owner: "jang", me: "yoon", invites: ["yoon", "kim"], share: false }), [], "🔴 기본인데 누군가 초대됐다");
+  assert.deepEqual(forkInvites({ owner: "jang", me: "yoon", invites: ["yoon", "kim"], share: true }), ["jang", "kim"], "주인 + 다른 초대받은 사람");
+  assert.deepEqual(forkInvites({ owner: "jang", me: "jang", invites: ["yoon", "", " yoon "], share: true }), ["yoon"], "주인이 누르면 주인은 빠지고 중복·빈 값은 접는다");
+  assert.deepEqual(forkInvites({ owner: "jang", me: "jang", invites: ["yoon"], share: false }), [], "주인이 눌러도 기본은 나만");
+  assert.deepEqual(forkInvites({ owner: "jang", me: "yoon", invites: null, share: true }), ["jang"], "명단이 없어도 주인은 들어간다");
+});
+
+test("F14 ★남의 PC 세션 복제 — forkSession 이 아니라 기록 받기(chatTranscript)와 «살아 있음» 이 필요하다", () => {
+  const node = { nodeId: "mac", nodeOnline: true, st: st({ node_id: "mac" }) };
+  //  초대받은 사람: 노드가 forkSession 을 몰라도 된다(복제본은 중앙에서 뜬다).
+  assert.equal(forkRefusal(facts({ ...node, me: "yoon", invited: true, nodeCanFork: false, nodeCanRead: true, sourceLive: true })), null, "🔴 중앙에서 띄울 수 있는데 노드 op 때문에 거절했다");
+  assert.match(forkRefusal(facts({ ...node, me: "yoon", invited: true, nodeCanFork: true, nodeCanRead: false, sourceLive: true }))?.message || "", /대화 기록 보내기를 모릅니다/);
+  assert.match(forkRefusal(facts({ ...node, me: "yoon", invited: true, nodeCanFork: true, nodeCanRead: true, sourceLive: false }))?.message || "", /꺼져 있어 대화 기록을 가져올 수 없습니다/);
+  assert.match(forkRefusal(facts({ ...node, me: "yoon", invited: true, nodeOnline: false, nodeCanRead: true, sourceLive: true }))?.message || "", /연결돼 있지 않아/, "꺼진 컴퓨터가 먼저");
+  //  주인: 종전 그대로(그 PC 에서 forkSession).
+  assert.match(forkRefusal(facts({ ...node, nodeCanFork: false, nodeCanRead: true, sourceLive: true }))?.message || "", /세션 복제를 모릅니다/);
+  assert.equal(forkRefusal(facts({ ...node, nodeCanFork: true })), null);
+});
+
+test("F15 ★복사할 자리 — claude 는 누른 사람 설정 폴더의 «작업 폴더 칸», codex 는 sessions/Y/M/D", () => {
+  const base = { convId: CONV, cwd: "/work/shared/project/4135", claudeRoot: "/home/box_yoon/.claude", codexHome: "/home/box_yoon/.codex" };
+  assert.equal(forkCopyDest({ ...base, harness: "claude" }), `/home/box_yoon/.claude/projects/-work-shared-project-4135/${CONV}.jsonl`);
+  assert.equal(forkCopyDest({ ...base, harness: "claude", cwd: "/w/" + "x".repeat(300) }), null, "규약이 폴더를 못 짚으면(200자 초과) 자리를 모른다");
+  assert.equal(forkCopyDest({ ...base, harness: "claude", convId: "../../etc/passwd" }), null, "대화 id 모양이 아니면 자리를 만들지 않는다");
+  const name = `rollout-2026-11-04T16-45-04-${CONV}.jsonl`;
+  assert.equal(forkCopyDest({ ...base, harness: "codex", sourceName: name }), `/home/box_yoon/.codex/sessions/2026/11/04/${name}`);
+  assert.equal(forkCopyDest({ ...base, harness: "opencode" }), null, "복제 수단이 실증 안 된 AI");
+});
+
+test("F16 codex 파일 이름 — 원래 이름이 그 대화의 것이면 그대로 · 아니면 첫 줄 시각 · 그것도 없으면 지금", () => {
+  const name = `rollout-2026-11-04T16-45-04-${CONV}.jsonl`;
+  assert.equal(codexRolloutName(CONV, name, null), name);
+  const meta = JSON.stringify({ timestamp: "2026-12-04T09:00:00.000Z", type: "session_meta", payload: { id: CONV, timestamp: "2026-12-03T23:59:58.120Z" } });
+  assert.equal(codexRolloutName(CONV, null, meta), `rollout-2026-12-03T23-59-58-${CONV}.jsonl`, "payload 시각이 먼저");
+  assert.equal(codexRolloutName(CONV, `rollout-2026-11-04T16-45-04-other-${"0".repeat(8)}.jsonl`, "not json", new Date("2026-01-02T03:04:05Z")),
+    `rollout-2026-01-02T03-04-05-${CONV}.jsonl`, "다른 대화의 이름은 안 쓴다 · JSON 아니면 지금");
+});
+
+test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으로 띄우지 않고, 기록을 내 자리로 복사한 뒤 내 이름 · 중앙에서", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const src = fs.readFileSync(path.join(here, "../../src/terminal/routes.ts"), "utf8");
+  const i = src.indexOf('app.post("/api/ui/terminal/sessions/:id/fork"');
+  const j = src.indexOf('app.post("/api/ui/terminal/sessions/:id",', i);
+  assert.ok(i > 0 && j > i);
+  const body = src.slice(i, j);
+  assert.doesNotMatch(body, /userId:\s*owner\b/, "🔴 복제본을 주인 이름(합성 사용자)으로 띄운다");
+  assert.doesNotMatch(body, /owned:\s*false/, "🔴 복제본을 «내 것 아님» 으로 돌려준다");
+  assert.match(body, /forkInvites\(\{ owner, me, invites: st!\.invites, share: b\.share === true \}\)/, "초대는 forkInvites 로(기본 0명)");
+  const k = body.indexOf("} else {", body.indexOf("if (owner === me) {"));
+  assert.ok(k > 0, "남의 세션 갈래가 따로 있다");
+  const other = body.slice(k);
+  assert.ok(other.indexOf("writeForkCopy(") > 0 && other.indexOf("writeForkCopy(") < other.indexOf("launchSession("), "기록을 옮긴 **뒤** 띄운다");
+  assert.match(other, /launchSession\(user, input, \{ nodeId: "", invites: \[\] \}\)/, "누른 사람 이름으로 · 중앙에서");
+});
+
+test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치고 · 크기 상한 · 반쪽 줄 자르기 · 못 띄우면 사본 치우기", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const src = fs.readFileSync(path.join(here, "../../src/terminal/routes.ts"), "utf8");
+  const i = src.indexOf('app.post("/api/ui/terminal/sessions/:id/fork"');
+  const body = src.slice(i, src.indexOf('app.post("/api/ui/terminal/sessions/:id",', i));
+  assert.match(body, /if \(ownerOs && memberExecConfigured\(\)\) \{[\s\S]*?tfs\.read\([\s\S]*?\} else \{[\s\S]*?openLocalForkSource\(/, "🔴 게이트웨이 권한 읽기가 링크 검사를 안 거친다");
+  assert.match(body, /const cap = nodeId \? FORK_NODE_COPY_MAX_BYTES : FORK_COPY_MAX_BYTES;\s*if \(raw\.size > cap\) refuse\(\{ status: 409/, "너무 큰 기록은 409(재시도해도 안 된다)");
+  assert.match(body, /await wholeLines\(raw\)/);
+  assert.match(body, /catch \(e\) \{[\s\S]*?removeForkCopy\(\{ osUser, file: left\.file \}\);\s*throw e;/, "🔴 못 띄웠는데 사본을 남긴다");
 });

@@ -12,10 +12,23 @@
 //
 // ── 거절하는 경우(라우트가 이 판정을 그대로 사람 말로 돌려준다) ─────────────────
 //  모르는 채로 띄우면 «복제했다» 는 답과 함께 **아무것도 모르는 세션**이 뜬다. 그래서 확인된 것만 띄운다.
+//
+// ── 복제본은 **누른 사람의 세션**이다 (#5925, 원준 2026-12-04) ─────────────────────────────────────────
+//  «다른 사람이 나를 초대한 세션을 내가 복제하면 … 나를 초대한 사람이 같이 초대되어서 내가 그 다음에 하는 작업을 다 보게
+//   되어있던데 … 세션 복제했을 때 그거 소유를 처음에는 디폴트로 나만 보게 가능? 다른 사람이 초대한 세션이더라도»
+//  종전(#3870)엔 초대받은 사람의 복제본을 **주인 이름으로** 띄우고 초대 명단을 물려받았다 — 대화 기록이 주인의 하네스 설정 폴더에
+//   있어 누른 사람 이름으로 띄운 하네스는 그 파일을 못 읽었기 때문이다. 그래서 주인이 복제본을 다 보고, 누른 사람은 주인이 아니라
+//   사람을 내보낼 수도 없었다.
+//  지금: 대화 기록 파일을 **누른 사람의 자리로 복사한 뒤**(session-fork-copy.ts) 누른 사람 이름으로 같은 복제 수단을 쓴다.
+//   · 초대는 기본 0명(forkInvites) — 원하면 복제 창에서 «원래 함께하던 사람도 초대» 를 고른다. 주인이 복제해도 같다.
+//   · 주인의 PC(노드) 세션이면 그 PC 에서 남의 이름으로 돌릴 수 없으므로 기록을 받아 와 **중앙 컴퓨터**에서 띄운다(원준 확인).
+//   · 권한이 넓어지지 않는다: 초대받은 사람은 이미 그 대화 전문을 대화창으로 읽을 수 있다. 복사는 그것을 제 자리에 두는 것뿐이다.
+import path from "node:path";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import type { SessionState } from "../sessions/session-state.js";
 import { HARNESSES, RESUME_ID_RE, type CreateInput } from "./catalog.js";
 import type { ResumeCheck } from "./resume-plan.js";
+import { claudeProjectsDirExact, claudeProjectsDirName } from "./terminal-transcript.js";
 
 /** 복제본 이름의 꼬리 — 「이름 (복제)」 · 복제본을 또 복제하면 「이름 (복제 2)」. */
 const FORK_TAIL_RE = /\s*\(복제(?:\s+(\d+))?\)\s*$/;
@@ -49,8 +62,8 @@ export interface ForkFacts {
   me: string;
   /**
    * 요청한 사람이 이 세션에 **초대받았나**(#3870 — 원준 2026-09-30 «초대받은 사람도 세션 복제가 되게»). 생략 = 아니다.
-   *  초대받은 사람의 복제본은 **주인 이름으로** 뜬다(대화 기록이 주인 자리에 있다) — 초대 명단을 그대로 물려받아 요청한 사람도 들어간다.
-   *  권한이 넓어지지 않는다: 초대받은 사람은 이미 그 세션에 주인 이름으로 지시를 넣을 수 있다.
+   *  #5925 — 초대받은 사람의 복제본은 **그 사람의 세션**으로 뜬다(머리말 «복제본은 누른 사람의 세션이다»). 대화 기록은 그 사람 자리로 복사한다.
+   *  권한이 넓어지지 않는다: 초대받은 사람은 이미 그 대화 전문을 대화창으로 읽을 수 있다.
    */
   invited?: boolean;
   /** 원래 세션이 돌고 있는 하네스 대화 id(훅이 보고한 값). */
@@ -63,6 +76,11 @@ export interface ForkFacts {
   nodeOnline: boolean;
   /** 그 노드가 `forkSession` op 를 선언했나(nodeId 가 있을 때만 본다). */
   nodeCanFork: boolean;
+  /**
+   * 그 노드가 대화 기록을 보내 줄 수 있나(`chatTranscript` op) — **주인이 아닌 사람의 복제**만 본다(#5925).
+   *  그 복제본은 노드가 아니라 중앙 컴퓨터에서 누른 사람 이름으로 뜨므로 forkSession 대신 기록 받기가 필요하다. 생략 = 못 한다.
+   */
+  nodeCanRead?: boolean;
   /** 원래 세션이 지금 살아 있나 — 대화 파일이 없는 이유를 가른다(살아 있으면 «아직 말을 안 했다», 아니면 «기록이 없다»). 생략 = 모른다. */
   sourceLive?: boolean;
 }
@@ -109,7 +127,7 @@ export function forkRefusal(f: ForkFacts): ForkRefusal | null {
   const st = f.st;
   if (!st) return { status: 409, message: "이 세션의 실행 설정을 찾지 못해 복제할 수 없습니다 — 새 세션으로 열어 주세요." };
   //  대화 파일은 **만든 사람의 자리**(그 사람의 하네스 설정 폴더)에 있다. 다른 사람 이름으로 띄운 하네스는 그 파일을 못 읽는다.
-  //   그래서 초대받은 사람의 복제본도 주인 이름으로 뜬다(invited 머리말) — 초대받지 않은 사람만 여기서 거절한다.
+  //   그래서 초대받은 사람의 복제본은 기록을 그 사람 자리로 복사한 뒤 뜬다(#5925 머리말) — 초대받지 않은 사람만 여기서 거절한다.
   if (st.owner !== f.me && !f.invited) return { status: 403, message: "이 세션을 만든 사람이나 초대받은 사람만 복제할 수 있습니다." };
   if (st.app_id) return { status: 409, message: "앱으로 연 세션은 아직 복제할 수 없습니다." };
   const harness = HARNESSES.find((h) => h.key === String(st.harness || "claude"));
@@ -126,8 +144,82 @@ export function forkRefusal(f: ForkFacts): ForkRefusal | null {
   }
   if (f.nodeId) {
     if (!f.nodeOnline) return { status: 409, message: "그 세션이 있는 컴퓨터가 지금 연결돼 있지 않아 복제할 수 없습니다 — 컴퓨터가 켜지면 다시 시도하세요." };
+    if (st.owner !== f.me) {
+      //  #5925 — 주인이 아닌 사람의 복제본은 중앙 컴퓨터에서 뜬다. 노드는 **제 tmux 에 살아 있는 세션**의 기록만 찾아 준다(agent.ts chatTranscript).
+      if (!f.nodeCanRead) return { status: 409, message: "그 컴퓨터의 라이블리 프로그램이 아직 대화 기록 보내기를 모릅니다 — 프로그램은 스스로 갱신되니 잠시 뒤 다시 시도하세요." };
+      if (!f.sourceLive) return { status: 409, message: "원래 세션이 그 컴퓨터에서 꺼져 있어 대화 기록을 가져올 수 없습니다 — 그 세션이 켜져 있을 때 다시 복제해 주세요." };
+      return null;
+    }
     //  op 를 선언하지 않은 노드에 create 로 보내면 fork 를 모르는 번들이 **빈 새 대화**를 연다(node/protocol.ts 머리말).
     if (!f.nodeCanFork) return { status: 409, message: "그 컴퓨터의 라이블리 프로그램이 아직 세션 복제를 모릅니다 — 프로그램은 스스로 갱신되니 잠시 뒤 다시 시도하세요." };
+  }
+  return null;
+}
+
+/**
+ * 복제본의 초대 명단(#5925) — 기본은 **아무도 없다**(누른 사람만 본다).
+ *  share = 복제 창의 «원래 함께하던 사람도 초대». 그때는 원래 세션의 주인과 초대받은 사람 전부에서 누른 사람을 뺀 명단이다
+ *  (누른 사람은 복제본의 주인이다). 중복·빈 값은 접는다. 실제 구성원인지는 부르는 쪽이 validateInvites/createSession 으로 거른다.
+ */
+export function forkInvites(f: { owner: string; me: string; invites: readonly string[] | null | undefined; share: boolean }): string[] {
+  if (!f.share) return [];
+  const me = String(f.me || "").trim();
+  const out: string[] = [];
+  for (const raw of [f.owner, ...(f.invites ?? [])]) {
+    const v = String(raw || "").trim();
+    if (v && v !== me && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
+/** 복제 기록 크기 상한 — 이보다 크면 복사하지 않고 거절한다(게이트웨이를 거쳐 흐르는 바이트다). */
+export const FORK_COPY_MAX_BYTES = 512 * 1024 * 1024;
+/** 남의 PC(노드)에서 받아 오는 기록의 상한 — 384KB 청크 왕복이라 이보다 크면 한 요청이 너무 오래 그 PC 를 붙든다(#5925 격리 리뷰). */
+export const FORK_NODE_COPY_MAX_BYTES = 128 * 1024 * 1024;
+
+/** codex 대화 파일 이름 `rollout-<YYYY-MM-DDTHH-MM-SS>-<대화 id>.jsonl` — 하네스가 이 이름으로 대화를 찾는다(0.172 실측: 색인 없이 파일만 둬도 찾음). */
+const CODEX_ROLLOUT_RE = /^rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
+
+/**
+ * codex 대화 파일의 이름 — 원래 이름이 규약에 맞고 그 대화 id 로 끝나면 그대로, 아니면(노드에서 받아 이름을 모를 때) 첫 줄의
+ *  시각(session_meta.payload.timestamp · 줄 timestamp)으로 짓고, 그것도 없으면 now. 이름이 대화 id 로 끝나야 `codex fork <id>` 가 찾는다.
+ */
+export function codexRolloutName(convId: string, sourceName: string | null | undefined, firstLine: string | null | undefined, now: Date = new Date()): string {
+  const m = CODEX_ROLLOUT_RE.exec(String(sourceName || ""));
+  if (m && m[4] === convId) return String(sourceName);
+  let at: Date | null = null;
+  try {
+    const o = JSON.parse(String(firstLine || "")) as { timestamp?: unknown; payload?: { timestamp?: unknown } };
+    for (const v of [o?.payload?.timestamp, o?.timestamp]) {
+      const d = typeof v === "string" ? new Date(v) : null;
+      if (d && Number.isFinite(d.getTime())) { at = d; break; }
+    }
+  } catch { /* 첫 줄이 JSON 이 아니다 — now */ }
+  const stamp = (at ?? now).toISOString().slice(0, 19).replace(/:/g, "-");
+  return `rollout-${stamp}-${convId}.jsonl`;
+}
+
+/**
+ * 복제 기록을 둘 자리 — 누른 사람의 하네스가 `--resume <id> --fork-session` · `fork <id>` 로 **찾는 그 자리**(#5925). 못 정하면 null.
+ *  · claude: `<설정 폴더>/projects/<작업 폴더를 규약으로 바꾼 이름>/<대화 id>.jsonl` — 하네스는 지금 작업 폴더의 칸에서만 찾는다.
+ *    규약이 그 폴더를 정확히 못 짚으면(200자 초과) 둘 자리를 모른다.
+ *  · codex: `<홈>/.codex/sessions/<Y>/<M>/<D>/<rollout 이름>` — 날짜 칸은 이름의 날짜를 따른다.
+ */
+export function forkCopyDest(f: {
+  harness: string; convId: string; cwd: string; claudeRoot: string; codexHome: string;
+  sourceName?: string | null; firstLine?: string | null; now?: Date;
+}): string | null {
+  if (!RESUME_ID_RE.test(f.convId)) return null;
+  if (f.harness === "claude") {
+    if (!f.cwd || !claudeProjectsDirExact(f.cwd) || !f.claudeRoot) return null;
+    return path.join(f.claudeRoot, "projects", claudeProjectsDirName(f.cwd), `${f.convId}.jsonl`);
+  }
+  if (f.harness === "codex") {
+    if (!f.codexHome) return null;
+    const name = codexRolloutName(f.convId, f.sourceName, f.firstLine, f.now);
+    const m = CODEX_ROLLOUT_RE.exec(name);
+    if (!m) return null;
+    return path.join(f.codexHome, "sessions", m[1], m[2], m[3], name);
   }
   return null;
 }
