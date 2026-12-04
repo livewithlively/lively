@@ -5,7 +5,8 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, removeForkCopy, runForkStage, wholeLines, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
+import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, placeForkCopy, removeForkCopy, runForkStage, waitForkPlaced, wholeLines, writeForkCopy, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
+import { claudeProjectsDirName } from "./terminal-transcript.js";
 import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
 import type { LivelyUser } from "../context.js";
 
@@ -149,13 +150,14 @@ const codexMeta = (extra: Record<string, unknown> = {}) => ({
   stage: STAGE, harness: "codex", convId: CONV, rootKey: "personal", subpath: "", hostProfile: true,
   sourceName: `rollout-2026-11-04T16-45-04-${CONV}.jsonl`, firstLine: null, ...extra,
 });
-async function sendAll(home: string, data: Buffer, meta = codexMeta()): Promise<{ file?: string }> {
+async function sendAll(home: string, data: Buffer, meta: Record<string, unknown> = codexMeta()): Promise<{ file: string; created: boolean }> {
   let off = 0;
   for await (const c of forkSourceChunks({ size: data.length, read: async (a, z) => data.subarray(a, z) }, FORK_STAGE_CHUNK)) {
     await runForkStage(stageUser, { ...meta, offset: off, data: c.toString("base64") }, home);
     off += c.length;
   }
-  return runForkStage(stageUser, { ...meta, commit: true, total: data.length }, home);
+  await runForkStage(stageUser, { ...meta, commit: true, total: data.length }, home);
+  return waitForkPlaced(() => runForkStage(stageUser, { ...meta, status: true }, home), { everyMs: 5 });
 }
 
 test("C8 ★덩어리로 받아 다 받으면 그 PC 의 하네스 자리에 둔다 — 바이트 그대로 · 받던 조각은 남지 않는다", async () => {
@@ -165,10 +167,11 @@ test("C8 ★덩어리로 받아 다 받으면 그 PC 의 하네스 자리에 둔
     const r = await sendAll(home, data);
     const want = path.join(home, ".codex", "sessions", "2026", "11", "04", `rollout-2026-11-04T16-45-04-${CONV}.jsonl`);
     assert.equal(r.file, want, "자리는 그 PC 가 셈한다(그 PC 의 홈)");
+    assert.equal(r.created, true);
     assert.ok(fs.readFileSync(want).equals(data), "🔴 받은 기록이 원본과 다르다");
     assert.deepEqual(fs.readdirSync(forkStageDir(home)), [], "받던 조각이 남았다");
-    //  못 띄웠을 때 — committed 사본을 치운다.
-    await runForkStage(stageUser, { ...codexMeta(), abort: true, committed: true }, home);
+    //  못 띄웠을 때 — 이번에 새로 만든 사본을 치운다(두기가 끝난 뒤에 온 abort).
+    await runForkStage(stageUser, { ...codexMeta(), abort: true }, home);
     assert.equal(fs.existsSync(want), false, "🔴 못 띄운 복제의 사본이 남았다");
   });
 });
@@ -201,4 +204,93 @@ test("C10 받아 둘 폴더가 링크(남의 자리)면 쓰지 않는다", async
     await assert.rejects(runForkStage(stageUser, { ...codexMeta(), offset: 0, data: "YQ==" }, home), /이 프로그램의 것이 아닙니다/, "🔴 링크로 바꿔 둔 폴더에 썼다");
     assert.deepEqual(fs.readdirSync(elsewhere), []);
   });
+});
+
+test("C11 ★그 자리에 같은 대화가 이미 있으면 — 더 길거나 같으면 안 건드리고, 못 띄워도 지우지 않는다(남이 지금 쓰는 파일일 수 있다)", async () => {
+  await withHome(async (home) => {
+    const want = path.join(home, ".codex", "sessions", "2026", "11", "04", `rollout-2026-11-04T16-45-04-${CONV}.jsonl`);
+    fs.mkdirSync(path.dirname(want), { recursive: true });
+    //  ① 원래 세션이 지금 쓰는 파일(홈을 함께 쓰는 PC) — 방금 읽은 사본보다 길다.
+    const live = Buffer.from('{"a":1}\n{"b":2}\n{"c":3}\n');
+    fs.writeFileSync(want, live);
+    const snap = live.subarray(0, 16);
+    const r = await sendAll(home, Buffer.from(snap), codexMeta({ stage: "111111111111111111111111" }));
+    assert.equal(r.created, false);
+    assert.ok(fs.readFileSync(want).equals(live), "🔴 살아 있는 대화를 더 짧은 사본으로 잘랐다");
+    await runForkStage(stageUser, { ...codexMeta({ stage: "111111111111111111111111" }), abort: true }, home);
+    assert.ok(fs.existsSync(want) && fs.readFileSync(want).equals(live), "🔴 못 띄웠다고 원래 대화를 지웠다");
+    //  ② 전에 복제해 둔 더 짧은 사본 — 새 사본으로 바꾸되(최신), 못 띄워도 지우지는 않는다(전부터 있던 것).
+    const longer = Buffer.concat([live, Buffer.from('{"d":4}\n')]);
+    const r2 = await sendAll(home, longer, codexMeta({ stage: "222222222222222222222222" }));
+    assert.deepEqual([r2.created, fs.readFileSync(want).equals(longer)], [false, true]);
+    await runForkStage(stageUser, { ...codexMeta({ stage: "222222222222222222222222" }), abort: true }, home);
+    assert.ok(fs.existsSync(want), "🔴 전부터 있던 기록을 지웠다");
+  });
+  //  중앙 갈래도 같은 규칙(placeForkCopy).
+  const d = tmpDir();
+  try {
+    const file = path.join(d, "conv.jsonl");
+    fs.writeFileSync(file, "긴 원래 대화\n두 줄\n");
+    assert.deepEqual(await placeForkCopy(bufSource(Buffer.from("긴 원래 대화\n")), { osUser: null, file }), { created: false, wrote: false });
+    assert.equal(fs.readFileSync(file, "utf8"), "긴 원래 대화\n두 줄\n");
+    const fresh = path.join(d, "new.jsonl");
+    assert.deepEqual(await placeForkCopy(bufSource(Buffer.from("x\n")), { osUser: null, file: fresh }), { created: true, wrote: true });
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("C12 ★두기가 도는 중에 abort 가 와도 — 끝난 뒤 새로 만든 사본을 치운다(«실패» 라 해 놓고 사본이 남지 않는다)", async () => {
+  await withHome(async (home) => {
+    const meta = codexMeta({ stage: "333333333333333333333333" });
+    const data = Buffer.alloc(FORK_STAGE_CHUNK + 5, 0x62);
+    let off = 0;
+    for await (const c of forkSourceChunks({ size: data.length, read: async (a, z) => data.subarray(a, z) }, FORK_STAGE_CHUNK)) {
+      await runForkStage(stageUser, { ...meta, offset: off, data: c.toString("base64") }, home); off += c.length;
+    }
+    const started = await runForkStage(stageUser, { ...meta, commit: true, total: data.length }, home);
+    await runForkStage(stageUser, { ...meta, abort: true }, home);   // 게이트웨이가 기다리다 포기
+    const end = await waitForkPlaced(() => runForkStage(stageUser, { ...meta, status: true }, home), { everyMs: 5 }).catch(() => null);
+    assert.ok(started.state === "running" || started.state === "done");
+    assert.ok(end, "두기 자체는 끝난다");
+    assert.equal(fs.existsSync(end!.file), false, "🔴 포기한 복제의 사본이 남았다");
+  });
+});
+
+test("C13 이어 쓸 조각이 링크로 바뀌어 있으면 따라가지 않는다", async () => {
+  await withHome(async (home) => {
+    const meta = codexMeta({ stage: "444444444444444444444444" });
+    await runForkStage(stageUser, { ...meta, offset: 0, data: Buffer.from("ab").toString("base64") }, home);
+    const part = path.join(forkStageDir(home), "444444444444444444444444.part");
+    const victim = path.join(home, "victim.txt");
+    fs.writeFileSync(victim, "ab");
+    fs.rmSync(part);
+    fs.symlinkSync(victim, part);
+    await assert.rejects(runForkStage(stageUser, { ...meta, offset: 2, data: Buffer.from("XX").toString("base64") }, home), /순서가 어긋났습니다/);
+    assert.equal(fs.readFileSync(victim, "utf8"), "ab", "🔴 링크를 따라 다른 파일에 덧붙였다");
+  });
+});
+
+test("C14 ★claude 자리 — 그 PC 의 작업 폴더(루트 + 하위 경로) 칸 · hostProfile 이면 그 PC 홈의 .claude(createSession 과 같은 셈)", async () => {
+  await withHome(async (home) => {
+    const shared = path.join(home, "ws");
+    const prev = process.env.TERMINAL_ROOT_SHARED;
+    process.env.TERMINAL_ROOT_SHARED = shared;
+    try {
+      const meta = { stage: "555555555555555555555555", harness: "claude", convId: CONV, rootKey: "shared", subpath: "project/9999", hostProfile: true, sourceName: null, firstLine: null };
+      const r = await sendAll(home, Buffer.from('{"type":"user"}\n'), meta);
+      assert.equal(r.file, path.join(home, ".claude", "projects", claudeProjectsDirName(path.join(shared, "project", "9999")), `${CONV}.jsonl`),
+        "🔴 그 PC 의 하네스가 찾는 칸이 아니다(작업 폴더 · 설정 폴더가 createSession 과 다르다)");
+    } finally { if (prev === undefined) delete process.env.TERMINAL_ROOT_SHARED; else process.env.TERMINAL_ROOT_SHARED = prev; }
+  });
+});
+
+test("C15 기다리기 — 끝나면 자리 · 실패·모름(다시 켜짐)·끊김·시간 초과는 던진다", async () => {
+  const seq = (...rs: Array<ForkStageReply | null>) => { let i = 0; return async () => rs[Math.min(i++, rs.length - 1)]; };
+  const fast = { everyMs: 0, sleep: async () => undefined };
+  assert.deepEqual(await waitForkPlaced(seq({ ok: true, state: "running" }, { ok: true, state: "done", file: "/f", created: true }), fast), { file: "/f", created: true });
+  await assert.rejects(waitForkPlaced(seq({ ok: true, state: "error", error: "디스크 가득" }), fast), /디스크 가득/);
+  await assert.rejects(waitForkPlaced(seq({ ok: true, state: "unknown" }), fast), /멈췄습니다/);
+  await assert.rejects(waitForkPlaced(seq(null), fast), /멈췄습니다/);
+  await assert.rejects(waitForkPlaced(seq({ ok: true, state: "running" }), { ...fast, gone: () => true }), /끊겼습니다/);
+  let t = 0;
+  await assert.rejects(waitForkPlaced(seq({ ok: true, state: "running" }), { ...fast, limitMs: 10, now: () => (t += 20) }), /너무 오래/);
 });

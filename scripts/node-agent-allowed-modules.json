@@ -155,5 +155,7 @@
   "dist/v6/execution-session-store.js",
   "dist/v6/read-scope.js",
   "dist/v6/visibility-axes.js",
-  "dist/v6/visibility.js"
+  "dist/v6/visibility.js",
+  "dist/terminal/session-fork-copy.js",
+  "dist/terminal/session-fork.js"
 ]

@@ -105,10 +105,13 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
     ? el('label', { class: 'fk-share' }, share, el('span', { text: `원래 함께 보던 사람도 초대 (${others}명)` })) as HTMLElement
     : null;
   //  #5925 후속 — 띄울 컴퓨터. 원래 자리와 다르면 그 자리에만 있던 파일은 없다 — 고를 때마다 그 줄을 바꿔 말한다.
+  //   ⚠ 컴퓨터 목록이 비었으면(노드 없는 조직 · 목록을 못 받음) 칸도 안 세우고 node 도 **안 보낸다** — 서버가 종전 규칙(내 세션은 원래 자리)을 쓴다.
+  //    '' 를 보내면 «중앙을 골랐다» 가 되어, 목록을 못 받은 것만으로 내 PC 세션의 복제가 중앙으로 옮겨 간다(격리 리뷰 2차).
   const source = String(t.source || '');
   const harness = String(t.harness || 'claude');
   const nodes = Array.isArray(t.nodes) ? t.nodes : [];
-  let place = forkPlaceDefault({ nodes, source, mine: !!t.mine, pref: String(t.pref || ''), harness });
+  //  목록이 없으면 서버의 종전 규칙과 같은 자리로 말한다(내 세션 = 원래 자리 · 남의 세션 = 중앙).
+  let place = nodes.length ? forkPlaceDefault({ nodes, source, mine: !!t.mine, pref: String(t.pref || ''), harness }) : (t.mine ? source : '');
   const placeSel = el('select', { class: 'term-input ig-sel fk-place-sel', 'aria-label': '띄울 컴퓨터' },
     ...forkPlaceOptions(nodes, harness, source).map((o) => {
       const opt = el('option', { value: o.v }, o.t) as HTMLOptionElement;
@@ -150,7 +153,7 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
     goText.textContent = place === source && t.mine ? '복제하는 중…' : '대화를 옮기는 중…';
     note.hidden = true; note.classList.remove('bad');
     try {
-      const r: any = await api('/api/ui/terminal/sessions/' + encodeURIComponent(t.id) + '/fork', { method: 'POST', body: JSON.stringify({ share: others > 0 && share.checked, node: place }) });
+      const r: any = await api('/api/ui/terminal/sessions/' + encodeURIComponent(t.id) + '/fork', { method: 'POST', body: JSON.stringify({ share: others > 0 && share.checked, ...(nodes.length ? { node: place } : {}) }) });
       const id = r && r.session && r.session.id ? String(r.session.id) : '';
       if (!id) throw new Error('복제된 세션 id 를 받지 못했습니다.');
       rememberCreated(r.session);   // 노드 세션은 목록에 한 박자 늦게 뜬다 — 라우트가 이 한 장으로 먼저 그린다
