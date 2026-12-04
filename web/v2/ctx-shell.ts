@@ -70,8 +70,8 @@ export function canForkSess(s: Sess): boolean {
   const me = String((state.me && (state.me as { userId?: string }).userId) || '');
   const owner = String((s.raw && s.raw.owner) || '');
   const mine = owner && me ? owner === me : isMineSess(s);
-  //  #3870 — 초대받은 사람도 복제한다(원준 2026-09-30 «둘 다 되게»). 복제본은 **주인 이름으로** 뜨고 초대 명단을 물려받는다
-  //   (서버 session-fork ForkFacts.invited 머리말). 관리자라도 초대받지 않았으면 여전히 안 선다(owned 를 안 쓰는 이유 그대로).
+  //  #3870 — 초대받은 사람도 복제한다(원준 2026-09-30 «둘 다 되게»). #5925 — 복제본은 **누른 사람의 세션**이고 처음엔 그 사람만 본다
+  //   (서버 session-fork 머리말). 관리자라도 초대받지 않았으면 여전히 안 선다(owned 를 안 쓰는 이유 그대로).
   const invited = !mine && isInvitedSess(s);
   //  앱으로 연 세션은 서버가 거절한다 — 누르면 반드시 실패하는 단추를 세우지 않는다.
   const app = !!(s.raw && (s.raw.appId || s.raw.app_id));

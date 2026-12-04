@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import * as surface from "./browser-surface.mjs";
 import {
   BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH,
   DRM_HANDOFF_HOSTS, hostMatches, surfaceNavTarget, webviewAttachDecision,
@@ -245,7 +246,13 @@ t("F10 ★ 팝업 창은 우리가 짓는다 — spec·주인·격리·webConten
   assert.match(body, /const owner = surfaceOwnerWindow\(opener\)/, "주인 창을 안 찾는다");
   assert.match(body, /screen\.getDisplayMatching\(owner\.getBounds\(\)\)/, "주인 창이 있는 화면의 작업 영역을 안 쓴다");
   assert.match(body, /surfacePopups\.add\(win\)/, "★ 지은 창을 안 센다 — 상한이 무력");
-  assert.match(body, /win\.on\("closed", \(\) => surfacePopups\.delete\(win\)\)/, "★ 닫힌 창을 안 뺀다 — 상한이 영영 찬다");
+  const closed = body.slice(body.search(/win\.(?:once|on)\("closed"/), body.indexOf('win.webContents.on("content-bounds-updated"'));
+  assert.match(closed, /surfacePopups\.delete\(win\)/, "★ 닫힌 창을 안 뺀다 — 상한이 영영 찬다");
+  assert.match(body, /win\.on\("close", \(\) => \{ wasFocusedOnClose = win\.isFocused\(\); \}\)/,
+    "팝업이 화면에서 사라지기 전에 초점을 받았는지 기억한다");
+  assert.match(closed, /if \(!wasFocusedOnClose\) return/, "뒤에 있던 창을 닫을 때 본창을 다시 띄우지 않는다");
+  assert.match(closed, /if \(!quitting\) restoreSurfacePopupOwner\(owner, BrowserWindow\.getFocusedWindow\(\)\)/,
+    "닫는 중에 앱이 종료되거나 다른 창을 선택하는 경우를 확인한다");
   assert.match(body, /surfaceLedger\.adopt\(win\.webContents, opener\)/, "★ 팝업을 opener 가족으로 안 넣는다 — 팝업 사슬이 빈도 상한을 피한다");
   assert.match(body, /win\.webContents\.on\("content-bounds-updated", \(e\) => e\.preventDefault\(\)\)/,
     "★ 지은 뒤 페이지가 창을 옮기고 키운다(moveTo·resizeTo) — 화면 밖·1×1 창");
@@ -419,6 +426,49 @@ t("S6·S7 부재 — 영역 없거나 0 폭이면 기본 영역 · 요청 없으
   assert.equal(d.width, 800);
   assert.equal(d.height, 600);
   assert.notEqual(surfacePopupWindowSpec({}, AREA), surfacePopupWindowSpec({}, AREA), "S7 같은 객체를 돌려 쓴다");
+});
+
+t("S8 웹 팝업은 작업 영역을 꽉 채우더라도 별도 전체 화면 공간으로 들어가지 않는다", () => {
+  const spec = surfacePopupWindowSpec({ width: AREA.width, height: AREA.height, fullscreenable: true }, AREA);
+  assert.equal(spec.width, AREA.width);
+  assert.equal(spec.height, AREA.height);
+  assert.equal(spec.fullscreenable, false);
+});
+
+function popupOwner({ destroyed = false, minimized = false } = {}) {
+  const calls = [];
+  return {
+    calls,
+    isDestroyed: () => destroyed,
+    isMinimized: () => minimized,
+    restore: () => calls.push("restore"),
+    show: () => calls.push("show"),
+  };
+}
+
+t("S9 사용하던 팝업을 닫으면 보이지 않던 주인 창을 다시 보여준다", () => {
+  const owner = popupOwner();
+  surface.restoreSurfacePopupOwner(owner, null);
+  assert.deepEqual(owner.calls, ["show"]);
+});
+
+t("S10 주인 창이 최소화돼 있으면 복원하고 보여준다", () => {
+  const owner = popupOwner({ minimized: true });
+  surface.restoreSurfacePopupOwner(owner, null);
+  assert.deepEqual(owner.calls, ["restore", "show"]);
+});
+
+t("S11 다른 창이 먼저 초점을 받으면 뒤에 있는 주인 창을 띄우지 않는다", () => {
+  const owner = popupOwner();
+  surface.restoreSurfacePopupOwner(owner, {});
+  assert.deepEqual(owner.calls, []);
+});
+
+t("S12 주인 창이 사라졌거나 처음부터 없으면 복원하지 않는다", () => {
+  const owner = popupOwner({ destroyed: true });
+  surface.restoreSurfacePopupOwner(owner, null);
+  surface.restoreSurfacePopupOwner(null, null);
+  assert.deepEqual(owner.calls, []);
 });
 
 // ── W. 팝업 webContents 의 격리 ──────────────────────────────────────────────────────────

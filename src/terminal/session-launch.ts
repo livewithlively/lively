@@ -307,6 +307,11 @@ export interface LaunchOpts {
    *  ⚠ 호출자가 **그 노드가 이 op 를 선언했는지 먼저 확인**한다(session-fork.forkRefusal) — 여기는 보내기만 한다.
    */
   nodeOp?: NodeOp;
+  /**
+   * 노드 갈래의 hostProfile 을 부르는 쪽이 이미 정했으면 그 값(#5925 — 복제 기록을 그 PC 에 둘 자리와 **한 값**이어야 한다).
+   *  없으면 종전대로 여기서 정한다(nodeHostProfile).
+   */
+  hostProfile?: boolean;
 }
 
 /** 생성 응답의 세션 한 장 — 노드 세션이면 그 좌표(node)가 붙는다. */
@@ -332,7 +337,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
     await requireCreatableNode(me, nodeId);
-    const hostProfile = await getNode(nodeId).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
+    const hostProfile = opts.hostProfile ?? await getNode(nodeId).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
     const remoteInput = await prepareRemoteAppSession(input, me);
     const op: NodeOp = opts.nodeOp ?? (input.appId ? "createAppSession" : "create");
     const plan = nodeProjectCreatePlan(remoteInput, !!input.projectId && nodeSupports(nodeId, "injectFirstPrompt"));
