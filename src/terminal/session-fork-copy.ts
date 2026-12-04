@@ -8,6 +8,8 @@
 //  읽기: 중앙 세션은 대화창과 같은 관문(transcript-fs — 로컬 fs 또는 멤버 실행환경 중계), 노드 세션은 노드 op chatTranscript 청크.
 //  쓰기: 누른 사람의 OS 계정이 있으면(격리 · 매니지드) 멤버 경계(memberWriteFrom), 없으면 로컬 fs. 둘 다 **임시 파일에 쓴 뒤 옮긴다** —
 //   중간에 끊겨도 반쪽 파일이 하네스가 찾는 이름으로 남지 않는다.
+//  다른 컴퓨터(노드)에서 띄울 때(#5925 후속): 게이트웨이가 기록을 덩어리로 보내고(forkStage op) 그 PC 가 받아 두었다가, 다 받으면
+//   **같은 writeForkCopy** 로 제 하네스 자리에 둔다(runForkStage). 자리 셈도 그 PC 가 한다 — 그 PC 의 홈·작업 폴더는 그 PC 만 안다.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -16,9 +18,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LivelyUser } from "../context.js";
-import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
+import { MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath } from "./profiles.js";
 import { memberMkdir, memberMv, memberNodeJson, memberRm, memberWriteFrom } from "./terminal-member-fs.js";
-import { FORK_COPY_MAX_BYTES } from "./session-fork.js";
+import { forkCopyDest } from "./session-fork.js";
 import { fileReader } from "./harness-io/window.js";
 
 /** 복사할 원본 — 크기와 구간 읽기. 짧게 돌아온 읽기는 «거기까지» 다(ByteReader 계약). */
@@ -48,15 +50,16 @@ export async function* forkSourceChunks(src: ForkSource, chunk = COPY_CHUNK): As
  *  · 격리(OS 계정 있음 · 매니지드 포함): 그 계정 홈의 `.claude` · `.codex` (CLAUDE_CONFIG_DIR 을 주지 않는다).
  *  · 비격리: claude 는 그 사람 전용 프로필(CLAUDE_CONFIG_DIR, #1014) — 단일 사용자 스위치(LIVELY_MULTIPROFILE=0)면 이 호스트 홈.
  *    codex 는 CODEX_HOME 을 주지 않아 늘 이 호스트 홈이다.
+ *  · hostProfile(#1541 — 내 PC 노드에서 내가 여는 세션): CLAUDE_CONFIG_DIR 을 주지 않으므로 그 PC 의 홈 `.claude` 다.
  */
-export function forkHomes(user: LivelyUser, osUser: string | null): { claudeRoot: string; codexHome: string } {
+export function forkHomes(user: LivelyUser, osUser: string | null, hostProfile = false): { claudeRoot: string; codexHome: string } {
   if (osUser) {
     const home = path.join(MEMBER_HOME_BASE, osUser);
     return { claudeRoot: path.join(home, ".claude"), codexHome: path.join(home, ".codex") };
   }
   const home = process.env.HOME || os.homedir();
   return {
-    claudeRoot: process.env.LIVELY_MULTIPROFILE !== "0" ? profileConfigDir(user) : path.join(home, ".claude"),
+    claudeRoot: process.env.LIVELY_MULTIPROFILE !== "0" && !hostProfile ? profileConfigDir(user) : path.join(home, ".claude"),
     codexHome: path.join(home, ".codex"),
   };
 }
@@ -121,16 +124,15 @@ const CHMOD_600_JS = 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=
 /** 임시 파일 이름 — 하네스의 파일 규약(`*.jsonl` · `rollout-*.jsonl`)에 안 걸리게 꼬리를 바꾼다. */
 const tmpOf = (file: string): string => `${file}.lively-fork-${crypto.randomBytes(4).toString("hex")}.tmp`;
 
-/** 원본을 dest.file 로 복사한다(임시 파일 → 옮기기). 실패하면 임시 파일을 치우고 던진다. */
+/** 원본을 dest.file 로 복사한다(임시 파일 → 옮기기). 실패하면 임시 파일을 치우고 던진다. 크기로 거절하지 않는다(session-fork 의 ⚠). */
 export async function writeForkCopy(src: ForkSource, dest: { osUser: string | null; file: string }): Promise<void> {
-  if (src.size > FORK_COPY_MAX_BYTES) throw new Error(`대화 기록이 너무 큽니다(${Math.round(src.size / 1024 / 1024)}MB)`);
   const dir = path.dirname(dest.file);
   const tmp = tmpOf(dest.file);
   if (dest.osUser) {
     const osUser = dest.osUser;
     await memberMkdir(osUser, dir);
     try {
-      await memberWriteFrom(osUser, tmp, Readable.from(forkSourceChunks(src)), FORK_COPY_MAX_BYTES);
+      await memberWriteFrom(osUser, tmp, Readable.from(forkSourceChunks(src)), src.size);
       await memberNodeJson(osUser, CHMOD_600_JS, { file: tmp });
       await memberMv(osUser, tmp, dest.file);
     } catch (e) {
@@ -147,4 +149,97 @@ export async function writeForkCopy(src: ForkSource, dest: { osUser: string | nu
     await fsp.rm(tmp, { force: true }).catch(() => undefined);
     throw e;
   }
+}
+
+// ── 다른 컴퓨터에서 받기(forkStage op, #5925 후속) ─────────────────────────────────────────
+
+/** 노드로 보내는 덩어리 — base64 로 약 683KB, 게이트웨이↔노드 웹소켓 maxPayload(1MB) 아래(terminal-files NODE_FS_CHUNK 와 같은 이유). */
+export const FORK_STAGE_CHUNK = 512 * 1024;
+/** 받는 중인 기록의 표식 — 게이트웨이가 한 복제마다 새로 만든다. 이 꼴만 받는다(파일 이름이 된다). */
+export const FORK_STAGE_RE = /^[a-f0-9]{24}$/;
+/** 끝나지 못한 받기(창을 닫음 · 게이트웨이 재시작)는 이만큼 지나면 다음 받기가 치운다. */
+const STAGE_TTL_MS = 2 * 60 * 60 * 1000;
+
+/** 받는 중인 기록을 두는 곳 — 이 프로그램 계정의 홈 아래(여럿이 쓰는 /tmp 가 아니다: 남이 먼저 만든 폴더·링크에 쓰지 않게). */
+export function forkStageDir(home: string = process.env.HOME || os.homedir()): string {
+  return path.join(home, ".lively", "fork-stage");
+}
+
+async function stageDirReady(dir: string): Promise<void> {
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  const st = await fsp.lstat(dir);
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
+  if (!st.isDirectory() || (uid !== null && st.uid !== uid)) throw new Error("복제 기록 받기: 받아 둘 폴더가 이 프로그램의 것이 아닙니다");
+}
+
+async function sweepStages(dir: string, now = Date.now()): Promise<void> {
+  let names: string[] = [];
+  try { names = await fsp.readdir(dir); } catch { return; }
+  for (const n of names) {
+    if (!n.endsWith(".part")) continue;
+    const f = path.join(dir, n);
+    const st = await fsp.lstat(f).catch(() => null);
+    if (st && now - st.mtimeMs > STAGE_TTL_MS) await fsp.rm(f, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * 받은 기록을 둘 자리 — 이 컴퓨터에서 그 사람 이름으로 띄울 세션이 찾을 바로 그 자리(createSession 과 같은 셈: OS 계정 · 작업 폴더 · 설정 폴더).
+ *  게이트웨이가 경로를 보내지 않는다 — 좌표(루트·하위 경로)와 대화 id 만 받고 자리는 여기서 정한다.
+ */
+async function stageDest(user: LivelyUser, a: Record<string, unknown>): Promise<{ osUser: string | null; file: string } | null> {
+  const osUser = await ensureMemberOsUser(user);
+  const cwd = await resolveRootPath(user, String(a.rootKey || "personal"), String(a.subpath || ""), osUser).then((r) => r.abs);
+  const file = forkCopyDest({
+    harness: String(a.harness || ""), convId: String(a.convId || ""), cwd, ...forkHomes(user, osUser, a.hostProfile === true),
+    sourceName: a.sourceName ? String(a.sourceName) : null, firstLine: a.firstLine ? String(a.firstLine) : null,
+  });
+  return file ? { osUser, file } : null;
+}
+
+/**
+ * forkStage op — 게이트웨이가 보낸 복제 기록을 받아 이 컴퓨터의 그 사람 하네스 자리에 둔다.
+ *  · { offset, data } 덩어리를 차례로(0 이면 새로 · 아니면 지금까지 받은 크기와 같아야 이어 붙인다 — 순서가 어긋나면 던진다)
+ *  · { commit, total } 다 받았으면 크기를 맞춰 보고 writeForkCopy(임시 파일 → 옮기기)로 둔다. 받아 둔 조각은 지운다.
+ *  · { abort } 받던 조각을 지운다. committed 면 둔 기록도 지운다(복제본을 못 띄웠을 때).
+ */
+export async function runForkStage(user: LivelyUser, a: Record<string, unknown>, home?: string): Promise<{ ok: true; size?: number; file?: string }> {
+  const stage = String(a.stage ?? "");
+  if (!FORK_STAGE_RE.test(stage)) throw new Error("복제 기록 받기: 표식이 잘못되었습니다");
+  const dir = forkStageDir(home);
+  const part = path.join(dir, `${stage}.part`);
+  if (a.abort === true) {
+    await fsp.rm(part, { force: true }).catch(() => undefined);
+    if (a.committed === true) { const d = await stageDest(user, a).catch(() => null); if (d) await removeForkCopy(d); }
+    return { ok: true };
+  }
+  await stageDirReady(dir);
+  if (a.commit === true) {
+    const fh = await fsp.open(part, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const st = await fh.stat();
+      const total = Number(a.total);
+      if (!st.isFile() || st.size !== total) throw new Error(`복제 기록 받기: 받은 크기가 맞지 않습니다(${st.size}/${a.total})`);
+      const d = await stageDest(user, a);
+      if (!d) throw new Error("복제 기록을 둘 자리를 정하지 못했습니다 — 작업 폴더 경로가 너무 깁니다");
+      const r = fileReader(fh);
+      await writeForkCopy({ size: st.size, read: (x, y) => r.read(x, y) }, d);
+      return { ok: true, file: d.file };
+    } finally {
+      await fh.close().catch(() => undefined);
+      await fsp.rm(part, { force: true }).catch(() => undefined);
+    }
+  }
+  const offset = Number(a.offset);
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("복제 기록 받기: 위치가 잘못되었습니다");
+  const buf = Buffer.from(String(a.data ?? ""), "base64");
+  if (offset === 0) {
+    await sweepStages(dir);
+    await fsp.writeFile(part, buf, { mode: 0o600, flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0) });
+  } else {
+    const st = await fsp.lstat(part).catch(() => null);
+    if (!st || !st.isFile() || st.size !== offset) throw new Error("복제 기록 받기: 덩어리 순서가 어긋났습니다 — 다시 복제해 주세요");
+    await fsp.appendFile(part, buf);
+  }
+  return { ok: true, size: offset + buf.length };
 }

@@ -251,6 +251,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 /* #5925 — «원래 함께 보던 사람도 초대» 칸(기본 꺼짐 — 복제본은 처음엔 나만 본다) */
 .fk-share { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .fk-share input { margin: 0; flex: none; }
+.fk-place { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 12.5px; color: var(--ink); }
+.fk-place > span { flex: none; color: var(--muted-2); }
+.fk-place .fk-place-sel { flex: 1; min-width: 0; height: 28px; font-size: 12.5px; }
 .fk-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .fk-note.bad { color: var(--danger); }
 .fk-note[hidden] { display: none; }

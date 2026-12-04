@@ -721,6 +721,12 @@ export function nodeSupports(nodeId: string, op: NodeOp): boolean {
   return !!c && c.caps.has(op);
 }
 
+/** 이 노드가 보고한 하네스 목록(#1713) — 연결이 없으면 null(모른다). 복제본을 어디서 띄울지 고를 때 그 AI 가 있는지 본다(#5925). */
+export function nodeHarnessList(nodeId: string): string[] | null {
+  const c = conns.get(keyOf(nodeId));
+  return c ? [...c.harnesses] : null;
+}
+
 // 타입드 RPC — 노드에 op 실행을 위임하고 결과를 기다린다. 노드 미연결이면 즉시 실패.
 //  ★ 실패에는 **«보냈나»(`sent`)** 가 새겨져 있다 (#2600 T2 d6 · #3773). 같은 `node-offline` 이 반대 두 사실이었다 —
 //   연결이 없어 **보내지 않았다**(아래 첫 줄)와 보낸 뒤 **끊겼다**(응답 대기 중 연결 해제·노드 삭제). 다시 해도 무해한 op 면
