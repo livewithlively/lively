@@ -75,7 +75,10 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
       t.invited && t.onNode ? li('다른 사람의 컴퓨터에서 도는 세션이라, 복제본은 중앙 컴퓨터에서 뜹니다.') : null,
       li('이 세션은 그대로 남습니다.'),
       li('복제한 뒤로 두 세션은 서로의 대화를 모릅니다.'),
-      li('작업 폴더는 같습니다. 두 세션이 같은 파일을 동시에 고치지 않게 해 주세요.')),
+      //  남의 PC 세션의 복제본은 중앙에서 뜬다 — 같은 폴더가 아니다(그 PC 에만 있던 파일은 없다).
+      t.invited && t.onNode
+        ? li('그 컴퓨터에만 있던 파일은 복제본에서 볼 수 없습니다.')
+        : li('작업 폴더는 같습니다. 두 세션이 같은 파일을 동시에 고치지 않게 해 주세요.')),
     shareRow,
     note,
     el('div', { class: 'fk-act' }, cancel, go)) as HTMLElement;

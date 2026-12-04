@@ -17,8 +17,9 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LivelyUser } from "../context.js";
 import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
-import { memberMkdir, memberMv, memberRm, memberWriteFrom } from "./terminal-member-fs.js";
+import { memberMkdir, memberMv, memberNodeJson, memberRm, memberWriteFrom } from "./terminal-member-fs.js";
 import { FORK_COPY_MAX_BYTES } from "./session-fork.js";
+import { fileReader } from "./harness-io/window.js";
 
 /** 복사할 원본 — 크기와 구간 읽기. 짧게 돌아온 읽기는 «거기까지» 다(ByteReader 계약). */
 export interface ForkSource { size: number; read(start: number, end: number): Promise<Buffer> }
@@ -60,6 +61,63 @@ export function forkHomes(user: LivelyUser, osUser: string | null): { claudeRoot
   };
 }
 
+const isInside = (file: string, root: string): boolean => {
+  const rel = path.relative(root, file);
+  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+/**
+ * 게이트웨이가 **제 권한으로** 주인 자리의 대화 파일을 열 때(로컬 fs 갈래) — 링크를 따라 주인 뿌리 밖의 파일을 읽지 않는다.
+ *  왜(#5925 격리 리뷰): 주인은 제 `~/.claude/projects/…/<id>.jsonl` 을 링크로 바꿀 수 있다. 대화창은 그 파일을 JSONL 로 파싱해
+ *   알아보는 줄만 보이지만, 복제는 **바이트를 통째로** 누른 사람 자리에 옮긴다 — 게이트웨이만 읽을 수 있는 파일(비밀·남의 자격)이
+ *   그렇게 새어 나간다. 그래서 ① 마지막 마디가 링크면 열지 않고(O_NOFOLLOW) ② 일반 파일만 ③ 실제 경로가 주인 뿌리(실경로) 안이고
+ *   ④ 연 파일과 그 실제 경로가 **같은 파일**(dev·ino)일 때만 읽는다 — 확인과 열기 사이에 바꿔치기해도 연 파일이 기준이다.
+ *  멤버 중계 갈래는 읽기가 **주인 uid** 로 돈다(주인 권한 이상을 못 읽는다) — 여기를 거치지 않는다.
+ */
+export async function openLocalForkSource(file: string, roots: readonly string[]): Promise<{ src: ForkSource; close(): Promise<void> }> {
+  const fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) throw new Error("대화 기록이 일반 파일이 아닙니다");
+    const real = await fsp.realpath(file);
+    const realRoots = (await Promise.all(roots.map((r) => fsp.realpath(r).catch(() => null)))).filter((r): r is string => !!r);
+    if (!realRoots.some((r) => isInside(real, r))) throw new Error("대화 기록이 그 사람의 자리 밖을 가리킵니다");
+    const at = await fsp.stat(real);
+    if (at.dev !== st.dev || at.ino !== st.ino) throw new Error("대화 기록이 읽는 사이 바뀌었습니다");
+    const r = fileReader(fh);
+    return { src: { size: st.size, read: (a, z) => r.read(a, z) }, close: () => fh.close() };
+  } catch (e) {
+    await fh.close().catch(() => undefined);
+    throw e;
+  }
+}
+
+/** 끝을 읽는 창 — 마지막 줄 끝(줄바꿈)을 찾는 데만 쓴다. */
+const TAIL_WINDOW = 1024 * 1024;
+
+/**
+ * 원본을 **마지막 온전한 줄까지**로 자른다. 살아 있는 세션의 파일은 하네스가 지금 한 줄을 쓰는 중일 수 있다 — 크기를 재는 순간의
+ *  꼬리는 반쪽 JSON 줄이다(#5925 격리 리뷰). 끝 창(1MB)에 줄바꿈이 없으면 자를 곳을 모르므로 그대로 둔다.
+ */
+export async function wholeLines(src: ForkSource): Promise<ForkSource> {
+  if (!src.size) return src;
+  const from = Math.max(0, src.size - TAIL_WINDOW);
+  const tail = await src.read(from, src.size);
+  const nl = tail.lastIndexOf(0x0a);
+  if (nl < 0) return src;
+  const size = from + nl + 1;
+  return size === src.size ? src : { size, read: src.read };
+}
+
+/** 옮겨 둔 복제 기록을 치운다 — 복제본을 띄우지 못했을 때(쓰일 데가 없는 대화 사본을 남기지 않는다). 실패는 삼킨다. */
+export async function removeForkCopy(dest: { osUser: string | null; file: string }): Promise<void> {
+  if (dest.osUser) await memberRm(dest.osUser, dest.file).catch(() => undefined);
+  else await fsp.rm(dest.file, { force: true }).catch(() => undefined);
+}
+
+/** 멤버 경계에서 만든 파일을 그 사람만 읽게(0600) — `cat > 파일` 은 그 계정의 umask 를 따른다(#5925 격리 리뷰). 고정 스크립트, 경로는 입력으로. */
+const CHMOD_600_JS = 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{require("fs").chmodSync(JSON.parse(d).file,0o600);process.stdout.write("null")})';
+
 /** 임시 파일 이름 — 하네스의 파일 규약(`*.jsonl` · `rollout-*.jsonl`)에 안 걸리게 꼬리를 바꾼다. */
 const tmpOf = (file: string): string => `${file}.lively-fork-${crypto.randomBytes(4).toString("hex")}.tmp`;
 
@@ -73,6 +131,7 @@ export async function writeForkCopy(src: ForkSource, dest: { osUser: string | nu
     await memberMkdir(osUser, dir);
     try {
       await memberWriteFrom(osUser, tmp, Readable.from(forkSourceChunks(src)), FORK_COPY_MAX_BYTES);
+      await memberNodeJson(osUser, CHMOD_600_JS, { file: tmp });
       await memberMv(osUser, tmp, dest.file);
     } catch (e) {
       await memberRm(osUser, tmp).catch(() => undefined);

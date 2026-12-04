@@ -92,8 +92,10 @@ import { deadSessionMeta, nodeSessionMetaMode, nodeMetaRestorable, unknownStateM
 import { registerSessionTrashRoutes } from "../sessions/session-trash-routes.js";   // #1851 — 세션 휴지통
 import { trashMapFor } from "../sessions/session-trash.js";                        // #1851 — 목록 행에 휴지통 표식
 import { sessionHandoffInput } from "./session-handoff.js";
-import { forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
-import { forkHomes, writeForkCopy, type ForkSource } from "./session-fork-copy.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
+import { FORK_COPY_MAX_BYTES, FORK_NODE_COPY_MAX_BYTES, forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
+import { forkHomes, openLocalForkSource, removeForkCopy, wholeLines, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
+import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — 주인 자리 읽기가 주인 uid(중계)인지 게이트웨이 권한(로컬)인지
+import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
 import { sessionTaskOf, sessionTaskIdsFor } from "../v6/session-task.js";   // #4135 — 복제본이 물려받을 태스크
 import { resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";   // #3870 — 이어받기 인자 결정(순수·엣지 표 시험)
@@ -1677,7 +1679,15 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const cwd = await resolveRootPath(user, input.rootKey || "personal", input.subpath || "", osUser).then((r) => r.abs).catch(() => "");
       if (!cwd) refuse({ status: 409, message: "이 세션의 작업 폴더를 이 컴퓨터에서 정하지 못해 복제할 수 없습니다." }, nodeId || null);
       const homes = forkHomes(user, osUser);
-      const copyTo = async (src: ForkSource, sourceFile: string | null): Promise<void> => {
+      //  창을 닫거나 연결이 끊기면 남은 덩어리를 더 받지 않는다 — 노드 갈래는 덩어리마다 그 PC 를 왕복한다(격리 리뷰).
+      let gone = false;
+      res.on("close", () => { if (!res.writableFinished) gone = true; });
+      const copyTo = async (raw: ForkSource, sourceFile: string | null): Promise<void> => {
+        const cap = nodeId ? FORK_NODE_COPY_MAX_BYTES : FORK_COPY_MAX_BYTES;
+        if (raw.size > cap) refuse({ status: 409, message: `대화 기록이 너무 커서(${Math.round(raw.size / 1024 / 1024)}MB) 복제할 수 없습니다 — ${Math.round(cap / 1024 / 1024)}MB 까지 됩니다.` }, nodeId || null);
+        //  살아 있는 세션이면 하네스가 지금 쓰는 반쪽 줄이 끝에 있을 수 있다 — 마지막 온전한 줄까지만 옮긴다(wholeLines 머리말).
+        const whole = await wholeLines(raw);
+        const src: ForkSource = { size: whole.size, read: (a, z) => { if (gone) throw new Error("요청이 끊겼습니다"); return whole.read(a, z); } };
         if (!src.size) refuse({ status: 409, message: "이 세션에는 아직 복제할 대화가 없습니다 — 한 번이라도 말을 주고받은 뒤에 복제할 수 있어요." }, nodeId || null);
         //  codex 는 파일 이름이 대화를 찾는 열쇠다 — 노드에서 받아 이름을 모르면 첫 줄의 시각으로 짓는다(forkCopyDest 머리말).
         const head = harness === "codex" && !sourceFile ? (await src.read(0, Math.min(src.size, 64 * 1024))).toString("utf8").split("\n")[0] : null;
@@ -1699,14 +1709,32 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         if (size === null) refuse({ status: 409, message: "그 컴퓨터에서 원래 세션의 대화 기록을 받지 못했습니다 — 잠시 뒤 다시 시도해 주세요." }, nodeId);
         await copyTo({ size: size!, read: (a, z) => readNodeTranscriptRange(o, a, z) }, null);
       } else {
-        //  중앙 — 대화창과 같은 관문으로 주인 자리의 파일을 찾고 읽는다(로컬 fs 또는 멤버 실행환경 중계).
+        //  중앙 — 대화창과 같은 관문으로 주인 자리의 파일을 찾는다(로컬 fs 또는 멤버 실행환경 중계).
         const io = harnessIo(harness);
-        const tfs = transcriptFsFor(await sessionOsUser(id).catch(() => null));
+        const ownerOs = await sessionOsUser(id).catch(() => null);
+        const tfs = transcriptFsFor(ownerOs);
         const found = io ? await locateTranscript(io, { cwd: st!.dir || "", convId: String(convId), owner, reportedPath: st!.transcript_path || null }, tfs.stat).catch(() => null) : null;
         if (!found) refuse({ status: 409, message: "원래 세션의 대화 기록을 찾지 못해 복제할 수 없습니다." }, null);
-        await tfs.read(found!.file, found!.size, (r) => copyTo({ size: found!.size, read: (a, z) => r.read(a, z) }, found!.file));
+        if (ownerOs && memberExecConfigured()) {
+          //  중계: 읽기가 **주인 uid** 로 돈다 — 주인이 못 읽는 파일은 여기서도 못 읽는다.
+          await tfs.read(found!.file, found!.size, (r) => copyTo({ size: found!.size, read: (a, z) => r.read(a, z) }, found!.file));
+        } else {
+          //  로컬: 게이트웨이 권한으로 읽는다 — 링크로 주인 뿌리 밖을 가리키는 파일은 열지 않는다(openLocalForkSource 머리말).
+          const opened = await openLocalForkSource(found!.file, io!.roots(ownerHomes(owner), owner)).catch((e) => {
+            logger.warn({ err: e, id, requester: me, owner, file: found!.file }, "세션 복제: 주인 자리의 대화 기록을 열지 않음");
+            return null;
+          });
+          if (!opened) refuse({ status: 409, message: "원래 세션의 대화 기록을 읽을 수 없어 복제할 수 없습니다." }, null);
+          try { await copyTo(opened!.src, found!.file); } finally { await opened!.close(); }
+        }
       }
-      session = await launchSession(user, input, { nodeId: "", invites: [] });
+      try { session = await launchSession(user, input, { nodeId: "", invites: [] }); }
+      catch (e) {
+        //  띄우지 못했으면 옮겨 둔 대화 사본을 남기지 않는다 — 쓰일 데가 없고 크기가 클 수 있다(격리 리뷰).
+        const left = copied as { file: string } | null;
+        if (left) await removeForkCopy({ osUser, file: left.file });
+        throw e;
+      }
     }
     logger.info({ from: id, to: session.id, harness: input.harness, node: nodeId || null, requester: me, owner, invites: shareWith.length, copied }, "세션 복제");
     //  #5925 — 복제본은 언제나 누른 사람의 세션이다(owned 그대로).
