@@ -178,7 +178,7 @@ export function surfacePopupWindowSpec(requested, area) {
     focusable: true,
     minimizable: true,
     maximizable: true,
-    fullscreenable: true,
+    fullscreenable: false,
     transparent: false,
     opacity: 1,
     hasShadow: true,
@@ -187,6 +187,13 @@ export function surfacePopupWindowSpec(requested, area) {
     autoHideMenuBar: true,
     backgroundColor: "#ffffff",
   };
+}
+
+/** 팝업을 닫으면 주인 창으로 돌아간다. 이미 다른 창에 초점이 갔으면 그 창을 그대로 둔다. */
+export function restoreSurfacePopupOwner(owner, focused) {
+  if (!owner || owner.isDestroyed() || (focused && focused !== owner)) return;
+  if (owner.isMinimized()) owner.restore();
+  owner.show();
 }
 
 /**
