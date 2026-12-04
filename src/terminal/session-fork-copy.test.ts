@@ -1,0 +1,82 @@
+// 복제 기록 복사(#5925) — 원래 대화 파일을 누른 사람의 하네스 자리로 옮기는 IO. 로컬 fs 갈래를 실제 파일로 잰다.
+//  (멤버 경계 갈래는 memberWriteFrom · memberMv 를 그대로 부른다 — 업로드가 쓰는 같은 관문이라 여기서 따로 흉내 내지 않는다.)
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { forkHomes, forkSourceChunks, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
+import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
+import type { LivelyUser } from "../context.js";
+
+const bufSource = (b: Buffer, opts: { shortAt?: number } = {}): ForkSource => ({
+  size: b.length,
+  async read(start, end) {
+    if (opts.shortAt !== undefined && start >= opts.shortAt) return Buffer.alloc(0);
+    return b.subarray(start, Math.min(end, b.length));
+  },
+});
+const tmpDir = (): string => fs.mkdtempSync(path.join(os.tmpdir(), "fork-copy-"));
+
+test("C1 ★여러 덩어리로 끝까지 — 바이트가 그대로 옮겨지고 임시 파일이 남지 않는다", async () => {
+  const d = tmpDir();
+  try {
+    const data = Buffer.from(Array.from({ length: 5000 }, (_, i) => `{"n":${i},"t":"한글 줄 ${i}"}\n`).join(""));
+    const file = path.join(d, "projects", "-work-shared-project-1", "conv.jsonl");
+    await writeForkCopy(bufSource(data), { osUser: null, file });
+    assert.ok(fs.readFileSync(file).equals(data), "🔴 옮긴 내용이 원본과 다르다");
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ["conv.jsonl"], "임시 파일이 남았다");
+    //  같은 자리에 다시 복제하면 새 내용으로 바뀐다(먼저 복제해 둔 기록이 있어도).
+    const next = Buffer.concat([data, Buffer.from('{"n":"more"}\n')]);
+    await writeForkCopy(bufSource(next), { osUser: null, file });
+    assert.ok(fs.readFileSync(file).equals(next));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("C2 ★중간에 끊기면 던지고, 하네스가 찾는 이름으로 반쪽 파일을 남기지 않는다", async () => {
+  const d = tmpDir();
+  try {
+    const data = Buffer.alloc(9 * 1024 * 1024, 0x61);   // 덩어리(4MB) 셋 — 둘째 덩어리에서 끊는다
+    const file = path.join(d, "conv.jsonl");
+    await assert.rejects(writeForkCopy(bufSource(data, { shortAt: 4 * 1024 * 1024 }), { osUser: null, file }), /끝까지 읽지 못했습니다/);
+    assert.equal(fs.existsSync(file), false, "🔴 반쪽 기록이 하네스가 찾는 이름으로 남았다");
+    assert.deepEqual(fs.readdirSync(d), [], "임시 파일이 남았다");
+    //  앞서 복제해 둔 기록이 그 자리에 있으면, 실패한 복사가 그것을 자르거나 지우지 않는다(임시 파일에 쓰고 옮기는 이유).
+    fs.writeFileSync(file, "앞서 복제한 기록\n");
+    await assert.rejects(writeForkCopy(bufSource(data, { shortAt: 4 * 1024 * 1024 }), { osUser: null, file }), /끝까지 읽지 못했습니다/);
+    assert.equal(fs.existsSync(file) && fs.readFileSync(file, "utf8"), "앞서 복제한 기록\n", "🔴 실패한 복사가 있던 기록을 망가뜨렸다");
+    assert.deepEqual(fs.readdirSync(d), ["conv.jsonl"], "임시 파일이 남았다");
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test("C3 덩어리 — 크기만큼 정확히 · 넘치게 온 읽기는 자른다 · 빈 원본은 아무것도 안 낸다", async () => {
+  const data = Buffer.from("0123456789");
+  const parts: string[] = [];
+  for await (const p of forkSourceChunks(bufSource(data), 4)) parts.push(p.toString());
+  assert.deepEqual(parts, ["0123", "4567", "89"]);
+  const greedy: ForkSource = { size: 6, read: async () => Buffer.from("abcdefghij") };
+  const got: string[] = [];
+  for await (const p of forkSourceChunks(greedy, 4)) got.push(p.toString());
+  assert.equal(got.join(""), "abcdab", "넘친 읽기를 남은 크기로 자른다");
+  const none: string[] = [];
+  for await (const p of forkSourceChunks(bufSource(Buffer.alloc(0)), 4)) none.push(p.toString());
+  assert.deepEqual(none, []);
+});
+
+test("C4 ★누른 사람의 뿌리 — createSession 이 그 사람 세션을 띄우는 규칙과 같다", () => {
+  const user = { userId: "yoon-sangmin", email: "", scopes: [], projects: [] } as unknown as LivelyUser;
+  //  격리(매니지드 포함): 그 계정 홈의 .claude · .codex
+  assert.deepEqual(forkHomes(user, "box_yoon-sangmin"), {
+    claudeRoot: path.join(MEMBER_HOME_BASE, "box_yoon-sangmin", ".claude"),
+    codexHome: path.join(MEMBER_HOME_BASE, "box_yoon-sangmin", ".codex"),
+  });
+  //  비격리: claude 는 그 사람 프로필(CLAUDE_CONFIG_DIR) — 🔴 공유 홈으로 두면 하네스가 못 찾는다(남의 프로필을 보지 않는다).
+  const prev = process.env.LIVELY_MULTIPROFILE;
+  try {
+    delete process.env.LIVELY_MULTIPROFILE;
+    assert.equal(forkHomes(user, null).claudeRoot, profileConfigDir(user));
+    process.env.LIVELY_MULTIPROFILE = "0";
+    assert.equal(forkHomes(user, null).claudeRoot, path.join(process.env.HOME || os.homedir(), ".claude"), "단일 사용자 스위치면 이 호스트 홈");
+  } finally { if (prev === undefined) delete process.env.LIVELY_MULTIPROFILE; else process.env.LIVELY_MULTIPROFILE = prev; }
+  assert.equal(forkHomes(user, null).codexHome, path.join(process.env.HOME || os.homedir(), ".codex"), "codex 는 CODEX_HOME 을 안 주므로 이 호스트 홈");
+});

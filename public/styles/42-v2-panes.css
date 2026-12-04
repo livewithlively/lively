@@ -243,6 +243,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
   border-radius: 9px; background: var(--bg-tint); }
 .fk-list li { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .fk-list li .pn-i { flex: none; margin-top: 3px; color: var(--blue); }
+/* #5925 — «원래 함께 보던 사람도 초대» 칸(기본 꺼짐 — 복제본은 처음엔 나만 본다) */
+.fk-share { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12.5px; color: var(--ink); cursor: pointer; }
+.fk-share input { margin: 0; flex: none; }
 .fk-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .fk-note.bad { color: var(--danger); }
 .fk-note[hidden] { display: none; }

@@ -68,7 +68,7 @@ import { lastAsk } from './last-ask.js';   // #2016 6차 — 세션 행 둘째 �
 import { ASIDE_MSG, setAsideGuestOpener, type AsideGuest } from './aside-slot.js';
 import { takeCreated } from './created-cache.js';
 import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
-import { openForkPopover } from './session-fork.js';
+import { forkOthers, openForkPopover } from './session-fork.js';
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { createSideTruth } from '../lib/side-boot.js';   // #3870 — 목록의 정본을 다 받았을 때만 loadedAt 을 찍는다
@@ -3362,7 +3362,9 @@ function forkSession(anchor: HTMLElement, sessionId: string): void {
   const s = data.sessions.find((x) => x.id === sessionId);
   if (!s || !canForkSess(s)) return;
   const name = sessText(s, projName(data, s.projectId)).main || s.label || s.id;
-  openForkPopover(anchor, { id: s.id, name, invited: isInvitedSess(s) }, (newId) => {
+  const me = String((state.me && (state.me as { userId?: string }).userId) || '');
+  const others = forkOthers(s.raw && s.raw.owner, s.raw && s.raw.invites, me);   // #5925 — 함께 보던 사람(나 빼고)
+  openForkPopover(anchor, { id: s.id, name, invited: isInvitedSess(s), others, onNode: !!s.node }, (newId) => {
     const href = '#/s/' + encodeURIComponent(newId);
     if (tabsApi) tabsApi.add(href); else location.hash = href;
     void loadData().then(() => { drawSide(); tabsApi?.paint(); });

@@ -42,6 +42,39 @@ const asChunk = (raw: unknown): NodeRolloutChunk | null => {
   return { found: o.found, size: Math.floor(size), offset: Math.floor(offset), data: o.data, eof: o.eof === true };
 };
 
+/** 노드 대화 파일 크기(len=0 조회). 없거나 답이 어긋나면 null. */
+export async function nodeTranscriptSize(o: { nodeId: string; sessionId: string; threadId: string; rpc: TranscriptRpc }): Promise<number | null> {
+  const stat = asChunk(await o.rpc(o.nodeId, "chatTranscript", { id: o.sessionId, threadId: o.threadId, offset: 0, len: 0 }));
+  return stat?.found ? stat.size : null;
+}
+
+/**
+ * 노드 대화 파일의 [from,to) 바이트를 WS 에 안전한 청크로 나눠 받는다. 답이 어긋나면(다른 오프셋 · 빈 청크 · 넘친 청크) 거기서 멈추고
+ *  받은 만큼만 돌려준다 — 짧은 답은 «거기까지» 다(ByteReader 계약). 대화창 읽기(readNodeTranscript)와 복제 기록 복사(#5925)가 쓴다.
+ */
+export async function readNodeTranscriptRange(
+  o: { nodeId: string; sessionId: string; threadId: string; rpc: TranscriptRpc; chunkBytes?: number },
+  from: number, to: number,
+): Promise<Buffer> {
+  const chunkBytes = Math.max(1, Math.min(DEFAULT_CHUNK_BYTES, Math.floor(o.chunkBytes ?? DEFAULT_CHUNK_BYTES)));
+  const parts: Buffer[] = [];
+  let offset = from;
+  while (offset < to) {
+    const len = Math.min(chunkBytes, to - offset);
+    const part = asChunk(await o.rpc(o.nodeId, "chatTranscript", {
+      id: o.sessionId, threadId: o.threadId, offset, len,
+    }));
+    if (!part?.found || part.offset !== offset) break;
+    const buf = Buffer.from(part.data, "base64");
+    if (!buf.length || buf.length > len) break;
+    const accepted = buf.subarray(0, Math.min(buf.length, to - offset));
+    parts.push(accepted);
+    offset += accepted.length;
+    if (part.eof) break;
+  }
+  return Buffer.concat(parts);
+}
+
 export async function readNodeTranscript(o: {
   nodeId: string;
   sessionId: string;
@@ -54,29 +87,10 @@ export async function readNodeTranscript(o: {
 }): Promise<NodeTranscript | null> {
   const io = harnessIo(o.harness);
   if (!io?.parse || !/^[A-Za-z0-9._-]{8,128}$/.test(o.threadId) || (io.convIdOk && !io.convIdOk(o.threadId))) return null;
-  const chunkBytes = Math.max(1, Math.min(DEFAULT_CHUNK_BYTES, Math.floor(o.chunkBytes ?? DEFAULT_CHUNK_BYTES)));
-  const stat = asChunk(await o.rpc(o.nodeId, "chatTranscript", { id: o.sessionId, threadId: o.threadId, offset: 0, len: 0 }));
-  if (!stat?.found) return null;
-  const size = stat.size;
+  const size = await nodeTranscriptSize(o);
+  if (size === null) return null;
   const { start, end } = transcriptRange(size, o.query);
-  const reader = prefetchReader(async (from, to) => {
-    const parts: Buffer[] = [];
-    let offset = from;
-    while (offset < to) {
-      const len = Math.min(chunkBytes, to - offset);
-      const part = asChunk(await o.rpc(o.nodeId, "chatTranscript", {
-        id: o.sessionId, threadId: o.threadId, offset, len,
-      }));
-      if (!part?.found || part.offset !== offset) break;
-      const buf = Buffer.from(part.data, "base64");
-      if (!buf.length || buf.length > len) break;
-      const accepted = buf.subarray(0, Math.min(buf.length, to - offset));
-      parts.push(accepted);
-      offset += accepted.length;
-      if (part.eof) break;
-    }
-    return Buffer.concat(parts);
-  }, size);
+  const reader = prefetchReader((from, to) => readNodeTranscriptRange(o, from, to), size);
   const win = end > start
     ? await readAlignedWindow(reader, size, start, end, o.query.to !== undefined)
     : { from: start, to: start, data: Buffer.alloc(0) };
