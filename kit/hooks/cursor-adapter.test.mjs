@@ -322,12 +322,15 @@ try {
     waitCap("work-flag.mjs", 1);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
-  // [E3][E4][E5] stop — 기록 게이트는 기다려 block 을 followup_message 로 옮긴다(기록 넛지 — #5675 에서 되살림).
+  // [E3][E4][E5] stop — 기록 게이트는 기다리되 block 을 followup_message 로 내지 않는다(#5922 — Cursor 는 그것을 사용자 말풍선으로
+  //  자동 제출해 대화에 끼어든다). 넛지는 다음 질문에 숨겨 실을 CARRY 파일로 남긴다(행은 cursor-adapter-record-remind.test.mjs).
   //  조직 Stop 훅·work-flag 는 뒤에서 각 1회(게이트를 기다리는 동안 그것들까지 기다리지 않는다). 중단·오류 턴은 게이트 0회.
   {
     resetCaps();
     stub("stop-writeback-gate.mjs", JSON.stringify({ decision: "block", reason: "기록을 남기세요" }));
-    eq("R23[E3] completed + 게이트 block → followup_message", outOf(runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 })), { followup_message: "기록을 남기세요" });
+    eq("R23[E3] completed + 게이트 block → {}(followup 없음) · 넛지는 CARRY 로",
+      [outOf(runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 })), (() => { try { return readFileSync(join(TMP, "lively-hooks", "sess-1.cursor-carry"), "utf8"); } catch { return null; } })()],
+      [{}, "기록을 남기세요"]);
     eq("R23b[E3] org·work-flag 각 1회(뒤에서)", [waitCap("run-custom.mjs", 1), waitCap("work-flag.mjs", 1)], [1, 1]);
     eq("R23c[E3] 게이트 1회 · 페이로드 Stop·stop_hook_active:false · harness=cursor",
       [capOf("stop-writeback-gate.mjs").length, sentOf("stop-writeback-gate.mjs").hook_event_name, sentOf("stop-writeback-gate.mjs").stop_hook_active, capOf("stop-writeback-gate.mjs")[0]?.harness],
@@ -347,6 +350,7 @@ try {
     eq("R25[E5] loop_count 1 → 게이트·org 페이로드 stop_hook_active:true", [sentOf("stop-writeback-gate.mjs").stop_hook_active, sentOf("run-custom.mjs").stop_hook_active], [true, true]);
     waitCap("work-flag.mjs", 1);
     stub("stop-writeback-gate.mjs");
+    rmSync(join(TMP, "lively-hooks", "sess-1.cursor-carry"), { force: true });   // 다음 행의 beforeSubmitPrompt 맥락에 새지 않게
   }
   // [E6] 출력이 안 쓰이는 이벤트 — 즉시 {} · 러너는 뒤에서 각 1회.
   {
