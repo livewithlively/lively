@@ -33,12 +33,14 @@ mkdirSync(HOOKS, { recursive: true }); mkdirSync(CAP, { recursive: true }); mkdi
 // 스텁 — argv·stdin 을 캡처하고, 응답은 파일에서 읽는다(행마다 응답을 바꾸려고 스텁을 다시 쓰지 않게).
 const outFile = (name) => join(SB, `${name}.out`);
 const stub = (name) => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 let stdin = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => { stdin += c; });
 process.stdin.on("end", () => {
   appendFileSync(${JSON.stringify(join(CAP, name + ".log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + "\\n");
+  ${name === "work-flag.mjs" ? `// 진짜 work-flag 처럼 편집 뒤 .worked 를 세운다 — STUB_NO_WORK=1 이면 안 세운다(범위 밖 세션 흉내).
+  try { const sid = JSON.parse(stdin).session_id; if (sid && process.env.STUB_NO_WORK !== "1") writeFileSync(${JSON.stringify(FLAGS)} + "/" + sid + ".worked", ""); } catch {}` : ""}
   try { process.stdout.write(readFileSync(${JSON.stringify(outFile(name))}, "utf8")); } catch {}
   process.exit(0);
 });
@@ -117,6 +119,9 @@ try {
     writeFileSync(flag("s2w", "writeback"), "");
     resetCaps();
     eq("[E21] 이미 기록한 세션(.writeback) → 게이트를 띄우지 않는다", [ctxOf(edit("s2w")).startsWith(MID), gateCalls().length], [false, 0]);
+    resetCaps();
+    const noWork = runAdapter("postToolUse", { ...base("s2n"), tool_name: "Write", tool_input: { file_path: "/ws/a.py", content: "x" }, tool_output: "{}", tool_use_id: "t" }, { STUB_NO_WORK: "1" });
+    eq("[E22] 작업 표시(.worked)가 안 선 편집 → 게이트를 띄우지 않는다", [ctxOf(noWork).startsWith(MID), gateCalls().length, capOf("work-flag.mjs").length], [false, 0, 1]);
     orgSays("PostToolUse", "조직 맥락");
     const both = ctxOf(edit("s2c"));
     eq("[E19] 조직 맥락이 있어도 알림이 맨 앞", [isMid(both), both.includes("조직 맥락")], [true, true]);

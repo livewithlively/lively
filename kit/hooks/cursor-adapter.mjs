@@ -345,7 +345,8 @@ function runDeferred(event, file) {
 //  앱 3.32.25 번들 HOOK_STEPS_SUPPORTING_ADDITIONAL_CONTEXT · CLI 2026.11.22 실측: 숨긴 맥락을 모델이 답했고 대조군은 «모릅니다»).
 //   ① 턴 도중(postToolUse) — 편집·셸 뒤에 게이트가 --peek 로 «넛지할 상황»(작업했고·기록 없음·범위 안)이라 하면 «하던 일을
 //      마치고 끝내기 전에 기록» 을 붙인다. 턴당 1회 · 세션당 REMIND_MAX 회. 공식 문서에 있는 자리다(postToolUse additional_context).
-//      이미 기록한 세션(.writeback)은 게이트를 띄우지 않는다 — 편집마다 node 하나를 더 띄우는 핫패스라서(격리 리뷰).
+//      이미 기록한 세션(.writeback)·작업 표시가 없는 세션(.worked 없음)은 게이트를 띄우지 않는다 — 편집마다 node 하나를 더
+//      띄우는 핫패스라서(격리 리뷰). 두 칸 모두 게이트가 언제나 통과시키는 칸이라 판정은 같다.
 //      CLI 실측: 파일을 만든 턴 안에서 모델이 기록까지 하고 끝났고, 사용자에겐 알림이 보이지 않았다.
 //   ② 다음 턴(beforeSubmitPrompt) — ①을 넘기고 기록 없이 끝난 턴은 stop 의 게이트(세션당 1회 그대로)가 막는다. 그 넛지를
 //      followup 대신 CARRY 파일로 남겼다가 다음 질문의 맥락에 «이번 답을 마치고 기록» 으로 싣는다. ⚠ 이 자리의 맥락 주입은 공식
@@ -384,7 +385,8 @@ const endRemindTurn = (input) => { const sid = sessionIdOf(input); if (SID_OK.te
 function midTurnReminder(input, toolName) {
   const sid = sessionIdOf(input);
   if (!SID_OK.test(sid) || !REMIND_TOOLS.test(toolName)) return "";
-  if (flagExists(flagOf(sid, "cursor-remind-turn")) || flagExists(flagOf(sid, "writeback"))) return "";
+  //  게이트 결정표의 값싼 칸(.writeback 있음 · .worked 없음 → 언제나 통과)은 여기서 먼저 본다 — 편집마다 node 를 하나 더 띄우지 않게.
+  if (flagExists(flagOf(sid, "cursor-remind-turn")) || flagExists(flagOf(sid, "writeback")) || !flagExists(flagOf(sid, "worked"))) return "";
   let slot = 0;
   for (let n = 1; n <= REMIND_MAX && !slot; n++) if (!flagExists(flagOf(sid, `cursor-remind.${n}`))) slot = n;
   if (!slot) return "";
