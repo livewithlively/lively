@@ -20,8 +20,26 @@ export function forkableHarness(h: unknown): boolean {
 
 export interface ForkTarget {
   id: string; name: string;
-  /** 초대받은 사람이 누른 복제인가(#3870) — 복제본은 **만든 사람의 세션**으로 뜬다(대화 기록이 그 자리에 있다). 창이 그 사실을 먼저 말한다. */
+  /** 초대받은 사람이 누른 복제인가(#3870) — 창이 «복제본은 내 세션» 임을 먼저 말한다(#5925: 대화 기록을 내 자리로 복사해 내 이름으로 뜬다). */
   invited?: boolean;
+  /**
+   * #5925 — 이 세션을 함께 보던 사람 수(만든 사람 + 초대받은 사람, 나 빼고). 0 이면 «같이 초대» 칸을 세우지 않는다.
+   *  복제본은 기본으로 **나만** 본다. 칸을 고르면 이 사람들을 복제본에 초대한다(서버 session-fork.forkInvites).
+   */
+  others?: number;
+  /** 다른 컴퓨터(노드)에서 도는 세션인가 — 남의 PC 세션의 복제본은 중앙 컴퓨터에서 뜬다(#5925). 창이 그 사실을 말한다. */
+  onNode?: boolean;
+}
+
+/** 이 세션을 함께 보던 사람(만든 사람 + 초대받은 사람)에서 나를 뺀 수 — 서버 forkInvites 와 같은 셈(중복·빈 값 접기). */
+export function forkOthers(owner: unknown, invites: unknown, me: unknown): number {
+  const self = String(me || '').trim();
+  const seen = new Set<string>();
+  for (const raw of [owner, ...(Array.isArray(invites) ? invites : [])]) {
+    const v = String(raw || '').trim();
+    if (v && v !== self) seen.add(v);
+  }
+  return seen.size;
 }
 
 /** 실패를 사람 말로 — 서버의 거절 문장은 그대로, 요청이 서버에 닿지도 못한 경우(브라우저의 영문 오류)는 우리 말로 바꾼다. */
@@ -42,26 +60,34 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
     icon('copy', 'pn-i sm'), goText) as HTMLButtonElement;
   const cancel = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => close() }, el('span', { text: '취소' })) as HTMLButtonElement;
   const li = (text: string): HTMLElement => el('li', {}, icon('check', 'pn-i sm'), el('span', { text })) as HTMLElement;
+  //  #5925 — 복제본은 내 세션이고 처음엔 나만 본다. 함께 보던 사람이 있으면 그 사람들도 부를지 고르는 칸(기본 꺼짐).
+  const others = Math.max(0, Math.floor(Number(t.others) || 0));
+  const share = el('input', { type: 'checkbox', class: 'fk-share-cb' }) as HTMLInputElement;
+  const shareRow = others > 0
+    ? el('label', { class: 'fk-share' }, share, el('span', { text: `원래 함께 보던 사람도 초대 (${others}명)` })) as HTMLElement
+    : null;
   const panel = el('div', { class: 'fk-pop', role: 'dialog', 'aria-label': '세션 복제' },
     el('div', { class: 'fk-h' }, el('b', { text: '세션 복제' })),
     el('p', { class: 'fk-name', title: t.name, text: t.name }),
     el('p', { class: 'fk-sub', text: '지금까지의 대화를 그대로 아는 새 세션을 하나 더 만듭니다.' }),
     el('ul', { class: 'fk-list' },
-      t.invited ? li('복제본도 이 세션을 만든 사람의 세션으로 만들어지고, 나는 초대된 채 함께 들어갑니다.') : null,
+      li('복제본은 내 세션이고, 처음엔 나만 봅니다.'),
+      t.invited && t.onNode ? li('다른 사람의 컴퓨터에서 도는 세션이라, 복제본은 중앙 컴퓨터에서 뜹니다.') : null,
       li('이 세션은 그대로 남습니다.'),
       li('복제한 뒤로 두 세션은 서로의 대화를 모릅니다.'),
       li('작업 폴더는 같습니다. 두 세션이 같은 파일을 동시에 고치지 않게 해 주세요.')),
+    shareRow,
     note,
     el('div', { class: 'fk-act' }, cancel, go)) as HTMLElement;
   const close = anchoredPopover(anchor, panel);
 
   async function run(): Promise<void> {
     if (busy) return;
-    busy = true; go.disabled = true; cancel.disabled = true;
+    busy = true; go.disabled = true; cancel.disabled = true; share.disabled = true;
     goText.textContent = '복제하는 중…';
     note.hidden = true; note.classList.remove('bad');
     try {
-      const r: any = await api('/api/ui/terminal/sessions/' + encodeURIComponent(t.id) + '/fork', { method: 'POST', body: JSON.stringify({}) });
+      const r: any = await api('/api/ui/terminal/sessions/' + encodeURIComponent(t.id) + '/fork', { method: 'POST', body: JSON.stringify({ share: others > 0 && share.checked }) });
       const id = r && r.session && r.session.id ? String(r.session.id) : '';
       if (!id) throw new Error('복제된 세션 id 를 받지 못했습니다.');
       rememberCreated(r.session);   // 노드 세션은 목록에 한 박자 늦게 뜬다 — 라우트가 이 한 장으로 먼저 그린다
@@ -72,7 +98,7 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
       //  서버의 거절 문장(누구 세션인지 · 아직 대화가 없는지 · 그 컴퓨터가 꺼져 있는지)을 그대로 보여 준다 — 창은 닫지 않는다.
       note.textContent = failText(e);
       note.classList.add('bad'); note.hidden = false;
-      busy = false; go.disabled = false; cancel.disabled = false;
+      busy = false; go.disabled = false; cancel.disabled = false; share.disabled = false;
       goText.textContent = '다시 시도';
     }
   }
