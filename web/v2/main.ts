@@ -75,6 +75,7 @@ import { ASIDE_MSG, setAsideGuestOpener, type AsideGuest } from './aside-slot.js
 import { takeCreated } from './created-cache.js';
 import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
 import { forkOthers, openForkPopover } from './session-fork.js';
+import { refreshNodes, runPrefs } from './run-picker.js';
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { omniKeyHint } from '../lib/omni-chord.js';   // #5807 맨 윗줄 맨 왼쪽 단추가 검색일 때의 단축키 이름 — 검색칸 · 레일 [검색] 칸과 같은 이름
@@ -3497,13 +3498,20 @@ function openProjectPicker(anchor: HTMLElement, sessionId: string, tab: ShellTab
   openProjPickPopover(anchor, { rows: projectOrder(data), currentId: s.projectId ? Number(s.projectId) : null, onPick: (pid) => setSessionProject(sessionId, pid, tab) });
 }
 /** 세션 복제(#4135) — 확인 창을 열고, 끝나면 복제본을 **새 탭**에 연다(원래 세션의 탭은 그대로 둔다). */
-function forkSession(anchor: HTMLElement, sessionId: string): void {
+async function forkSession(anchor: HTMLElement, sessionId: string): Promise<void> {
   const s = data.sessions.find((x) => x.id === sessionId);
   if (!s || !canForkSess(s)) return;
+  //  #5925 후속 — 띄울 컴퓨터 칸의 재료. 켜짐/꺼짐은 초 단위로 변하므로 열 때 다시 읽는다(못 받으면 아는 대로 — 비면 중앙만).
+  const nodes = await refreshNodes(5000).catch(() => []);
   const name = sessText(s, projName(data, s.projectId)).main || s.label || s.id;
   const me = String((state.me && (state.me as { userId?: string }).userId) || '');
   const others = forkOthers(s.raw && s.raw.owner, s.raw && s.raw.invites, me);   // #5925 — 함께 보던 사람(나 빼고)
-  openForkPopover(anchor, { id: s.id, name, invited: isInvitedSess(s), others, onNode: !!s.node }, (newId) => {
+  const owner = String((s.raw && s.raw.owner) || '');
+  openForkPopover(anchor, {
+    id: s.id, name, invited: isInvitedSess(s), others,
+    source: s.node ? String(s.node) : '', mine: !!owner && owner === me, harness: String((s.raw && s.raw.harness) || 'claude'),
+    nodes, pref: String(runPrefs().nodeDefault || ''),
+  }, (newId) => {
     const href = '#/s/' + encodeURIComponent(newId);
     if (tabsApi) tabsApi.add(href); else location.hash = href;
     void loadData().then(() => { drawSide(); tabsApi?.paint(); });

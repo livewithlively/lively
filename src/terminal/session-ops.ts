@@ -38,7 +38,7 @@ import type { LivelyUser } from "../context.js";
  */
 export const SESSION_OPS = [
   "list", "create", "createAppSession", "kill", "edit", "gone", "label",
-  "sendKeys", "setProject", "injectFirstPrompt", "markActive", "markSeen", "outboxStep", "sessionTokens", "forkSession",
+  "sendKeys", "setProject", "injectFirstPrompt", "markActive", "markSeen", "outboxStep", "sessionTokens", "forkSession", "forkStage",
 ] as const;
 
 export type SessionOp = (typeof SESSION_OPS)[number];
@@ -118,6 +118,12 @@ export async function runSessionOp(op: SessionOp, args: Record<string, unknown>)
     // #4135 세션 복제 — 하는 일은 create 와 같다(createSession 이 input.fork 를 보고 하네스의 복제 argv 로 띄운다).
     //  op 가 따로인 이유는 node/protocol.ts 머리말. 여기서는 **fork 가 빠진 봉투를 거절**한다 — 빠진 채 create 로 흘러가면
     //  «복제» 라는 이름으로 빈 새 대화가 뜬다(그게 이 op 를 따로 둔 이유 그 자체다).
+    // #5925 후속 — 복제본을 이 호스트에서 띄우기 전, 게이트웨이가 보낸 대화 기록을 그 사람 자리에 둔다(session-fork-copy runForkStage).
+    case "forkStage": {
+      const { runForkStage } = await import("./session-fork-copy.js");
+      return runForkStage(user, args);
+    }
+
     case "forkSession":
     case "create":
     case "createAppSession": {
