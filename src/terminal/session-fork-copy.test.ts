@@ -235,6 +235,23 @@ test("C11 ★그 자리에 같은 대화가 이미 있으면 — 더 길거나 �
     assert.equal(fs.readFileSync(file, "utf8"), "긴 원래 대화\n두 줄\n");
     const fresh = path.join(d, "new.jsonl");
     assert.deepEqual(await placeForkCopy(bufSource(Buffer.from("x\n")), { osUser: null, file: fresh }), { created: true, wrote: true });
+    //  못 재면(권한 · 멤버 중계 실패) «없다» 로 읽지 않는다 — 있던 (남의) 파일을 덮고 «새로 만든 것» 이라며 지우게 된다(리뷰 2차 B).
+    const busy = path.join(d, "busy.jsonl");
+    fs.writeFileSync(busy, "남의 대화\n");
+    const flaky = async () => { throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }); };
+    await assert.rejects(placeForkCopy(bufSource(Buffer.from("x\n긴 사본\n")), { osUser: null, file: busy }, { stat: flaky }), /EACCES/, "🔴 못 잰 자리를 «없다» 로 읽고 덮었다");
+    assert.equal(fs.readFileSync(busy, "utf8"), "남의 대화\n");
+    //  실제 fs 갈래: 권한 없는 폴더(못 잼)도 던진다.
+    const locked = path.join(d, "locked");
+    fs.mkdirSync(locked);
+    fs.chmodSync(locked, 0o000);
+    try {
+      if (process.getuid?.() !== 0) await assert.rejects(placeForkCopy(bufSource(Buffer.from("x\n")), { osUser: null, file: path.join(locked, "conv.jsonl") }));
+    } finally { fs.chmodSync(locked, 0o700); }
+    //  대화 기록이 아닌 것(폴더)이 그 자리에 있으면 «이미 있다» 로 넘기지 않는다.
+    const dirAt = path.join(d, "dir.jsonl");
+    fs.mkdirSync(dirAt);
+    await assert.rejects(placeForkCopy(bufSource(Buffer.from("x\n")), { osUser: null, file: dirAt }), /대화 기록이 아닌 것/);
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
