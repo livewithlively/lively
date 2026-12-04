@@ -1731,7 +1731,13 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
           await nodeRpc(target, "forkStage", { ...meta, commit: true, total: src.size });
           const placed = await waitForkPlaced(() => nodeRpc<ForkStageReply>(target, "forkStage", { ...meta, status: true }), { gone: () => gone });
           //  못 띄웠을 때의 abort 는 그 PC 가 **이번에 새로 만든 것만** 치운다(전부터 있던 같은 대화는 남의 것일 수 있다).
-          return { file: placed.file, bytes: src.size, undo: () => nodeRpc(target, "forkStage", { ...meta, abort: true }).then(() => undefined, () => undefined) };
+          return {
+            file: placed.file, bytes: src.size,
+            undo: () => nodeRpc(target, "forkStage", { ...meta, abort: true }).then(() => undefined, (e) => {
+              //  못 치웠다 — 그 PC 에 쓰이지 않는 대화 사본이 남는다. 되짚을 수 있게 남긴다(격리 리뷰 2차 C).
+              logger.warn({ err: e, id, requester: me, target, file: placed.file }, "세션 복제: 못 띄운 복제의 사본을 그 컴퓨터에서 치우지 못함");
+            }),
+          };
         } catch (e) {
           //  받던 조각 · 이미 새로 둔 기록을 치운다. 그 PC 에 닿지 못하면 조각은 다음 받기의 청소가 치운다(sweepStages).
           await nodeRpc(target, "forkStage", { ...meta, abort: true }).catch(() => undefined);

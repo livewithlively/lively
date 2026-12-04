@@ -151,17 +151,27 @@ export async function writeForkCopy(src: ForkSource, dest: { osUser: string | nu
   }
 }
 
-/** 멤버 경계에서 그 자리의 크기를 잰다(없으면 null) — 고정 스크립트, 경로는 입력으로. */
-const STAT_JS = 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{let o=null;try{o={size:require("fs").lstatSync(JSON.parse(d).file).size}}catch{}process.stdout.write(JSON.stringify(o))})';
+/** 멤버 경계에서 그 자리를 잰다 — 없으면(ENOENT) {missing}, 그 밖의 실패는 던진다(종료코드 1). 고정 스크립트, 경로는 입력으로. */
+const STAT_JS = 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{let o;try{const s=require("fs").lstatSync(JSON.parse(d).file);o={size:s.size,file:s.isFile()}}catch(e){if(e&&e.code==="ENOENT")o={missing:true};else{process.stderr.write(String(e&&e.message||e));process.exit(1)}}process.stdout.write(JSON.stringify(o))})';
 
-/** 그 자리에 이미 있는 기록의 크기 — 없으면 null. */
-async function destSize(dest: { osUser: string | null; file: string }): Promise<number | null> {
-  if (dest.osUser) {
-    const r = await memberNodeJson<{ size?: unknown } | null>(dest.osUser, STAT_JS, { file: dest.file }).catch(() => null);
-    return r && typeof r.size === "number" ? r.size : null;
-  }
-  const st = await fsp.lstat(dest.file).catch(() => null);
-  return st ? st.size : null;
+/**
+ * 그 자리에 이미 있는 기록의 크기 — **없을 때만** null. 못 재면(권한 · 중계 실패) 던진다(격리 리뷰 2차 B):
+ *  «모른다» 를 «없다» 로 읽으면 있던 (남의) 파일을 덮고, 못 띄웠을 때 «새로 만든 것» 이라며 지운다.
+ *  파일이 아닌 것(폴더 등)이 그 자리에 있어도 던진다 — 크기로 «이미 있다» 고 넘기면 하네스가 못 읽는 자리에서 복제가 뜬다.
+ */
+type DestStat = { missing?: boolean; size?: number; file?: boolean };
+const statDest = (dest: { osUser: string | null; file: string }): Promise<DestStat> =>
+  dest.osUser
+    ? memberNodeJson<DestStat>(dest.osUser, STAT_JS, { file: dest.file })
+    : fsp.lstat(dest.file).then((s) => ({ size: s.size, file: s.isFile() }), (e: NodeJS.ErrnoException) => {
+      if (e?.code === "ENOENT") return { missing: true };
+      throw e;
+    });
+async function destSize(dest: { osUser: string | null; file: string }, stat: typeof statDest = statDest): Promise<number | null> {
+  const r = await stat(dest);
+  if (r?.missing) return null;
+  if (typeof r?.size !== "number" || !r.file) throw new Error("복제 기록을 둘 자리에 대화 기록이 아닌 것이 있습니다");
+  return r.size;
 }
 
 /**
@@ -171,8 +181,8 @@ async function destSize(dest: { osUser: string | null; file: string }): Promise<
  *   대화 id 는 대화마다 하나라 그 자리의 파일은 같은 대화이고, 하네스는 덧붙이기만 하므로 더 길거나 같으면 그쪽이 최신이다.
  *  created = 이번에 **새로 만들었나** — 치우기(못 띄웠을 때)는 이때만 한다. 전부터 있던 것은 남의 것일 수 있다.
  */
-export async function placeForkCopy(src: ForkSource, dest: { osUser: string | null; file: string }): Promise<{ created: boolean; wrote: boolean }> {
-  const have = await destSize(dest);
+export async function placeForkCopy(src: ForkSource, dest: { osUser: string | null; file: string }, o: { stat?: typeof statDest } = {}): Promise<{ created: boolean; wrote: boolean }> {
+  const have = await destSize(dest, o.stat);
   if (have !== null && have >= src.size) return { created: false, wrote: false };
   await writeForkCopy(src, dest);
   return { created: have === null, wrote: true };
