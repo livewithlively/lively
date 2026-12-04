@@ -151,6 +151,33 @@ export async function writeForkCopy(src: ForkSource, dest: { osUser: string | nu
   }
 }
 
+/** 멤버 경계에서 그 자리의 크기를 잰다(없으면 null) — 고정 스크립트, 경로는 입력으로. */
+const STAT_JS = 'let d="";process.stdin.on("data",(c)=>{d+=c}).on("end",()=>{let o=null;try{o={size:require("fs").lstatSync(JSON.parse(d).file).size}}catch{}process.stdout.write(JSON.stringify(o))})';
+
+/** 그 자리에 이미 있는 기록의 크기 — 없으면 null. */
+async function destSize(dest: { osUser: string | null; file: string }): Promise<number | null> {
+  if (dest.osUser) {
+    const r = await memberNodeJson<{ size?: unknown } | null>(dest.osUser, STAT_JS, { file: dest.file }).catch(() => null);
+    return r && typeof r.size === "number" ? r.size : null;
+  }
+  const st = await fsp.lstat(dest.file).catch(() => null);
+  return st ? st.size : null;
+}
+
+/**
+ * 복제 기록을 그 자리에 둔다 — 같은 대화의 기록이 **이미 그 자리에 있고 원본만큼 길면 건드리지 않는다**.
+ *  왜(#5925 격리 리뷰 2차): 홈을 함께 쓰는 자리(비격리 codex · 내 PC 의 hostProfile · 단일 사용자 스위치)에서는 그 자리가 **원래 세션이
+ *   지금 쓰는 파일**일 수 있다. 덮으면 조금 전에 읽은(더 짧은) 사본으로 살아 있는 대화를 자르고, 못 띄웠을 때 치우면 원래 대화를 지운다.
+ *   대화 id 는 대화마다 하나라 그 자리의 파일은 같은 대화이고, 하네스는 덧붙이기만 하므로 더 길거나 같으면 그쪽이 최신이다.
+ *  created = 이번에 **새로 만들었나** — 치우기(못 띄웠을 때)는 이때만 한다. 전부터 있던 것은 남의 것일 수 있다.
+ */
+export async function placeForkCopy(src: ForkSource, dest: { osUser: string | null; file: string }): Promise<{ created: boolean; wrote: boolean }> {
+  const have = await destSize(dest);
+  if (have !== null && have >= src.size) return { created: false, wrote: false };
+  await writeForkCopy(src, dest);
+  return { created: have === null, wrote: true };
+}
+
 // ── 다른 컴퓨터에서 받기(forkStage op, #5925 후속) ─────────────────────────────────────────
 
 /** 노드로 보내는 덩어리 — base64 로 약 683KB, 게이트웨이↔노드 웹소켓 maxPayload(1MB) 아래(terminal-files NODE_FS_CHUNK 와 같은 이유). */
@@ -170,8 +197,14 @@ async function stageDirReady(dir: string): Promise<void> {
   const st = await fsp.lstat(dir);
   const uid = typeof process.getuid === "function" ? process.getuid() : null;
   if (!st.isDirectory() || (uid !== null && st.uid !== uid)) throw new Error("복제 기록 받기: 받아 둘 폴더가 이 프로그램의 것이 아닙니다");
+  //  전에 다른 권한으로 만들어진 폴더여도 이 프로그램만 들어가게(격리 리뷰 2차).
+  if ((st.mode & 0o077) !== 0) await fsp.chmod(dir, 0o700);
 }
 
+/**
+ * 받다 만 조각을 치운다 — 게이트웨이가 보내다 실패하면 abort 를 보내지만 그 PC 에 닿지 못할 수도 있다(그 abort 는 실패를 삼킨다).
+ *  그런 조각은 다음 받기가 시작될 때 여기서 치운다(안전망).
+ */
 async function sweepStages(dir: string, now = Date.now()): Promise<void> {
   let names: string[] = [];
   try { names = await fsp.readdir(dir); } catch { return; }
@@ -198,48 +231,128 @@ async function stageDest(user: LivelyUser, a: Record<string, unknown>): Promise<
 }
 
 /**
+ * 다 받은 기록을 두는 일 — **비동기로 돈다**(격리 리뷰 2차). 큰 기록을 멤버 경계로 쓰면 노드 RPC 시간(15초)을 넘길 수 있는데, 그때
+ *  게이트웨이는 «실패» 를 사람에게 말하고 이 PC 는 계속 써서 큰 사본이 남았다. 이제 commit 은 시작만 하고, 게이트웨이가 status 로
+ *  끝을 기다린다(waitForkPlaced). abort 가 오면 끝난 뒤에라도 **이번에 새로 만든 것만** 치운다.
+ */
+interface PlaceJob { state: "running" | "done" | "error"; file: string; osUser: string | null; created: boolean; error?: string; aborted: boolean; at: number }
+const placeJobs = new Map<string, PlaceJob>();
+const jobReply = (j: PlaceJob): ForkStageReply => ({ ok: true, state: j.state, file: j.file, created: j.created, ...(j.error ? { error: j.error } : {}) });
+function sweepJobs(now = Date.now()): void {
+  for (const [k, j] of placeJobs) if (j.state !== "running" && now - j.at > STAGE_TTL_MS) placeJobs.delete(k);
+}
+
+export interface ForkStageReply { ok: true; size?: number; state?: "running" | "done" | "error" | "unknown"; file?: string; created?: boolean; error?: string }
+
+/**
  * forkStage op — 게이트웨이가 보낸 복제 기록을 받아 이 컴퓨터의 그 사람 하네스 자리에 둔다.
  *  · { offset, data } 덩어리를 차례로(0 이면 새로 · 아니면 지금까지 받은 크기와 같아야 이어 붙인다 — 순서가 어긋나면 던진다)
- *  · { commit, total } 다 받았으면 크기를 맞춰 보고 writeForkCopy(임시 파일 → 옮기기)로 둔다. 받아 둔 조각은 지운다.
- *  · { abort } 받던 조각을 지운다. committed 면 둔 기록도 지운다(복제본을 못 띄웠을 때).
+ *  · { commit, total } 다 받았으면 크기를 맞춰 보고 **두기를 시작한다**(placeForkCopy — 이미 같은 대화가 더 길게 있으면 안 건드린다)
+ *  · { status } 두기가 어떻게 됐나(running · done · error · unknown = 이 PC 가 그 사이 다시 켜졌다)
+ *  · { abort } 받던 조각을 지우고, 이번에 새로 만든 기록이 있으면(끝난 뒤에 와도) 그것도 지운다
  */
-export async function runForkStage(user: LivelyUser, a: Record<string, unknown>, home?: string): Promise<{ ok: true; size?: number; file?: string }> {
+export async function runForkStage(user: LivelyUser, a: Record<string, unknown>, home?: string): Promise<ForkStageReply> {
   const stage = String(a.stage ?? "");
   if (!FORK_STAGE_RE.test(stage)) throw new Error("복제 기록 받기: 표식이 잘못되었습니다");
   const dir = forkStageDir(home);
   const part = path.join(dir, `${stage}.part`);
   if (a.abort === true) {
+    const j = placeJobs.get(stage);
+    if (j) {
+      j.aborted = true;
+      if (j.state === "done" && j.created) { await removeForkCopy({ osUser: j.osUser, file: j.file }); j.created = false; }
+    }
     await fsp.rm(part, { force: true }).catch(() => undefined);
-    if (a.committed === true) { const d = await stageDest(user, a).catch(() => null); if (d) await removeForkCopy(d); }
     return { ok: true };
+  }
+  if (a.status === true) {
+    const j = placeJobs.get(stage);
+    return j ? jobReply(j) : { ok: true, state: "unknown" };
   }
   await stageDirReady(dir);
   if (a.commit === true) {
+    const prev = placeJobs.get(stage);
+    if (prev) return jobReply(prev);
+    sweepJobs();
     const fh = await fsp.open(part, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    let size = 0;
+    let d: { osUser: string | null; file: string } | null = null;
     try {
       const st = await fh.stat();
       const total = Number(a.total);
       if (!st.isFile() || st.size !== total) throw new Error(`복제 기록 받기: 받은 크기가 맞지 않습니다(${st.size}/${a.total})`);
-      const d = await stageDest(user, a);
+      d = await stageDest(user, a);
       if (!d) throw new Error("복제 기록을 둘 자리를 정하지 못했습니다 — 작업 폴더 경로가 너무 깁니다");
-      const r = fileReader(fh);
-      await writeForkCopy({ size: st.size, read: (x, y) => r.read(x, y) }, d);
-      return { ok: true, file: d.file };
-    } finally {
+      size = st.size;
+    } catch (e) {
       await fh.close().catch(() => undefined);
       await fsp.rm(part, { force: true }).catch(() => undefined);
+      throw e;
     }
+    const dest = d;
+    const job: PlaceJob = { state: "running", file: dest.file, osUser: dest.osUser, created: false, aborted: false, at: Date.now() };
+    placeJobs.set(stage, job);
+    const r = fileReader(fh);
+    //  ⚠ 순서: 받던 조각을 치운 **뒤에** 끝났다고 적는다 — 끝났다는 답을 받은 게이트웨이가 보는 자리에 찌꺼기가 없게.
+    //   «포기했나(aborted)» 를 보고 끝났다고 적는 사이에는 await 가 없다 — 그 틈에 온 abort 를 놓치지 않는다(놓치면 사본이 남는다).
+    const cleanup = async (): Promise<void> => {
+      await fh.close().catch(() => undefined);
+      await fsp.rm(part, { force: true }).catch(() => undefined);
+    };
+    void (async () => {
+      try {
+        const p = await placeForkCopy({ size, read: (x, y) => r.read(x, y) }, dest);
+        await cleanup();
+        //  기다리던 게이트웨이가 그 사이 포기했다(abort) — 이번에 새로 만든 것만 치운다.
+        if (job.aborted && p.created) await removeForkCopy(dest);
+        else job.created = p.created;
+        job.state = "done";
+      } catch (e) {
+        await cleanup();
+        job.error = e instanceof Error ? e.message : String(e);
+        job.state = "error";
+      } finally { job.at = Date.now(); }
+    })();
+    return jobReply(job);
   }
   const offset = Number(a.offset);
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("복제 기록 받기: 위치가 잘못되었습니다");
   const buf = Buffer.from(String(a.data ?? ""), "base64");
   if (offset === 0) {
+    //  새 받기 — 같은 표식의 지난 두기 결과를 잊는다(commit 이 그 결과를 이번 것인 양 돌려주지 않게).
+    placeJobs.delete(stage);
     await sweepStages(dir);
     await fsp.writeFile(part, buf, { mode: 0o600, flag: fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW ?? 0) });
   } else {
-    const st = await fsp.lstat(part).catch(() => null);
-    if (!st || !st.isFile() || st.size !== offset) throw new Error("복제 기록 받기: 덩어리 순서가 어긋났습니다 — 다시 복제해 주세요");
-    await fsp.appendFile(part, buf);
+    //  링크를 따라가지 않고 연 그 파일로 크기를 보고 이어 쓴다(확인과 쓰기 사이에 바꿔치기할 틈이 없다 — 격리 리뷰 2차).
+    const fh = await fsp.open(part, fs.constants.O_WRONLY | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0)).catch(() => null);
+    if (!fh) throw new Error("복제 기록 받기: 덩어리 순서가 어긋났습니다 — 다시 복제해 주세요");
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || st.size !== offset) throw new Error("복제 기록 받기: 덩어리 순서가 어긋났습니다 — 다시 복제해 주세요");
+      await fh.write(buf);
+    } finally { await fh.close().catch(() => undefined); }
   }
   return { ok: true, size: offset + buf.length };
+}
+
+/**
+ * 게이트웨이 쪽 — 그 PC 가 기록을 다 둘 때까지 기다린다(status 를 묻는다). 끊기거나(gone) · 실패하거나 · 그 PC 가 다시 켜져 모르거나(unknown)
+ *  · 너무 오래 걸리면 던진다(부르는 쪽이 abort 를 보낸다). 둔 자리와 «새로 만들었나» 를 돌려준다.
+ */
+export async function waitForkPlaced(ask: () => Promise<ForkStageReply | null | undefined>, o: {
+  gone?: () => boolean; limitMs?: number; everyMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void>;
+} = {}): Promise<{ file: string; created: boolean }> {
+  const now = o.now ?? Date.now;
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const until = now() + (o.limitMs ?? 10 * 60_000);
+  for (;;) {
+    if (o.gone?.()) throw new Error("요청이 끊겼습니다");
+    const r = await ask();
+    if (r?.state === "done") return { file: String(r.file || ""), created: r.created === true };
+    if (r?.state === "error") throw new Error(r.error || "그 컴퓨터가 기록을 두지 못했습니다");
+    if (!r || r.state !== "running") throw new Error("그 컴퓨터가 기록을 두다 멈췄습니다(다시 켜졌을 수 있습니다)");
+    if (now() > until) throw new Error("그 컴퓨터가 기록을 두는 데 너무 오래 걸립니다");
+    await sleep(o.everyMs ?? 400);
+  }
 }

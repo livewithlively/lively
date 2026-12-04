@@ -99,7 +99,7 @@ import { registerSessionTrashRoutes } from "../sessions/session-trash-routes.js"
 import { trashMapFor } from "../sessions/session-trash.js";                        // #1851 — 목록 행에 휴지통 표식
 import { sessionHandoffInput } from "./session-handoff.js";
 import { forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkPlace, forkRefusal, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
-import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, openLocalForkSource, removeForkCopy, wholeLines, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
+import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, openLocalForkSource, placeForkCopy, removeForkCopy, waitForkPlaced, wholeLines, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
 import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — 주인 자리 읽기가 주인 uid(중계)인지 게이트웨이 권한(로컬)인지
 import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
@@ -1702,6 +1702,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const user = userOf(req);
     let session: Awaited<ReturnType<typeof launchSession>>;
     let copied: { file: string; bytes: number; undo: () => Promise<void> } | null = null;
+    //  고른 PC 의 hostProfile — 기록을 둘 자리(forkStage)와 띄우기(launchSession)가 **한 값**을 쓴다(격리 리뷰 2차: 따로 셈하면 어긋날 수 있다).
+    const targetHostProfile = place.target ? await getNode(place.target).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false) : false;
     if (!place.copy) {
       //  내 세션을 원래 자리에서 — 대화 기록이 이미 내 자리에 있다. 그 자리(노드면 그 PC)에서 하네스의 복제 수단으로 연다.
       //   노드 세션의 초대는 구성원 디렉터리로 다시 걸러 넘긴다(노드는 DB 가 없다 — 새 세션과 같은 규율).
@@ -1723,20 +1725,22 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         if (!file) refuse({ status: 409, message: "복제한 대화 기록을 둘 자리를 정하지 못해 복제할 수 없습니다 — 작업 폴더 경로가 너무 깁니다." }, null);
         //  같은 홈을 함께 쓰는 배포(비격리 codex)는 원본이 곧 그 자리다 — 옮길 것이 없다.
         if (!osUser && sourceFile && path.resolve(sourceFile) === path.resolve(file!)) return null;
-        try { await writeForkCopy(src, { osUser, file: file! }); }
+        //  그 자리에 같은 대화가 이미 더 길게 있으면 건드리지 않는다 — 남이 지금 쓰는 파일일 수 있다(placeForkCopy 머리말).
+        let placed: { created: boolean };
+        try { placed = await placeForkCopy(src, { osUser, file: file! }); }
         catch (e) {
           logger.warn({ err: e, id, requester: me, owner, node: nodeId || null }, "세션 복제: 대화 기록 복사 실패");
           throw new HttpError(503, `대화 기록을 내 자리로 옮기지 못해 복제하지 못했습니다 — 잠시 뒤 다시 시도해 주세요. (${(e as Error)?.message ?? e})`);
         }
-        return { file: file!, bytes: src.size, undo: () => removeForkCopy({ osUser, file: file! }) };
+        //  못 띄웠을 때 치우는 것은 **이번에 새로 만든 것**뿐이다.
+        return { file: file!, bytes: src.size, undo: () => (placed.created ? removeForkCopy({ osUser, file: file! }) : Promise.resolve()) };
       };
       //  고른 PC 에 둔다 — 덩어리로 보내고 그 PC 가 제 자리를 셈해 둔다(forkStage · session-fork-copy runForkStage). 경로는 보내지 않는다.
       const putOnNode = async (src: ForkSource, sourceFile: string | null, firstLine: string | null): Promise<typeof copied> => {
-        //  launchSession 이 그 PC 에 실을 hostProfile 과 **같은 값**이어야 한다(내 PC 면 그 PC 의 홈 .claude, 아니면 내 프로필).
-        const hostProfile = await getNode(target).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
+        //  launchSession 에 넘기는 hostProfile 과 **같은 값**(targetHostProfile — 내 PC 면 그 PC 의 홈 .claude, 아니면 내 프로필).
         const meta = {
           user: { userId: me }, stage: crypto.randomBytes(12).toString("hex"), harness, convId: cvId,
-          rootKey: input.rootKey || "personal", subpath: input.subpath || "", hostProfile,
+          rootKey: input.rootKey || "personal", subpath: input.subpath || "", hostProfile: targetHostProfile,
           sourceName: sourceFile ? path.basename(sourceFile) : null, firstLine,
         };
         try {
@@ -1745,9 +1749,13 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
             await nodeRpc(target, "forkStage", { ...meta, offset, data: chunk.toString("base64") });
             offset += chunk.length;
           }
-          const r = await nodeRpc<{ file?: string }>(target, "forkStage", { ...meta, commit: true, total: src.size });
-          return { file: String(r?.file || ""), bytes: src.size, undo: () => nodeRpc(target, "forkStage", { ...meta, abort: true, committed: true }).then(() => undefined, () => undefined) };
+          //  두기는 그 PC 에서 비동기로 돈다 — 큰 기록이 RPC 시간을 넘겨도 «실패» 라 말해 놓고 사본이 남지 않게, 끝까지 기다린다(runForkStage 머리말).
+          await nodeRpc(target, "forkStage", { ...meta, commit: true, total: src.size });
+          const placed = await waitForkPlaced(() => nodeRpc<ForkStageReply>(target, "forkStage", { ...meta, status: true }), { gone: () => gone });
+          //  못 띄웠을 때의 abort 는 그 PC 가 **이번에 새로 만든 것만** 치운다(전부터 있던 같은 대화는 남의 것일 수 있다).
+          return { file: placed.file, bytes: src.size, undo: () => nodeRpc(target, "forkStage", { ...meta, abort: true }).then(() => undefined, () => undefined) };
         } catch (e) {
+          //  받던 조각 · 이미 새로 둔 기록을 치운다. 그 PC 에 닿지 못하면 조각은 다음 받기의 청소가 치운다(sweepStages).
           await nodeRpc(target, "forkStage", { ...meta, abort: true }).catch(() => undefined);
           logger.warn({ err: e, id, requester: me, owner, node: nodeId || null, target }, "세션 복제: 고른 컴퓨터로 대화 기록 보내기 실패");
           throw new HttpError(503, `대화 기록을 고른 컴퓨터로 옮기지 못해 복제하지 못했습니다 — 잠시 뒤 다시 시도해 주세요. (${(e as Error)?.message ?? e})`);
@@ -1791,7 +1799,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       }
       try {
         session = target
-          ? await launchSession(user, input, { nodeId: target, invites: await validateInvites(shareWith, me), nodeOp: "forkSession" })
+          ? await launchSession(user, input, { nodeId: target, invites: await validateInvites(shareWith, me), nodeOp: "forkSession", hostProfile: targetHostProfile })
           : await launchSession(user, input, { nodeId: "", invites: [] });
       } catch (e) {
         //  띄우지 못했으면 옮겨 둔 대화 사본을 남기지 않는다 — 쓰일 데가 없고 크기가 클 수 있다(격리 리뷰).

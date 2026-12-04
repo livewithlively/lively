@@ -270,15 +270,21 @@ test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으�
   const k = body.indexOf("} else {", body.indexOf("if (!place.copy) {"));
   assert.ok(k > 0, "복사 갈래가 따로 있다");
   const other = body.slice(k);
-  assert.ok(other.indexOf("writeForkCopy(") > 0 && other.indexOf("writeForkCopy(") < other.indexOf("launchSession("), "기록을 옮긴 **뒤** 띄운다(중앙)");
+  assert.ok(other.indexOf("placeForkCopy(") > 0 && other.indexOf("placeForkCopy(") < other.indexOf("launchSession("), "기록을 옮긴 **뒤** 띄운다(중앙)");
+  assert.doesNotMatch(other, /writeForkCopy\(/, "🔴 그 자리에 이미 있는 (남의) 기록을 확인 없이 덮는다 — placeForkCopy 로");
   assert.ok(other.indexOf('"forkStage"') > 0 && other.indexOf('"forkStage"') < other.indexOf("launchSession("), "기록을 보낸 **뒤** 띄운다(고른 PC)");
-  assert.match(other, /launchSession\(user, input, \{ nodeId: target, invites: await validateInvites\(shareWith, me\), nodeOp: "forkSession" \}\)/, "🔴 고른 PC 에서 내 이름으로 · forkSession");
+  assert.match(other, /launchSession\(user, input, \{ nodeId: target, invites: await validateInvites\(shareWith, me\), nodeOp: "forkSession", hostProfile: targetHostProfile \}\)/, "🔴 고른 PC 에서 내 이름으로 · forkSession · 기록을 둔 자리와 같은 hostProfile");
   assert.match(other, /launchSession\(user, input, \{ nodeId: "", invites: \[\] \}\)/, "중앙이면 누른 사람 이름으로 중앙에서");
   //  고른 컴퓨터의 접근·연결·받을 줄 아는지는 기록을 옮기기 **전에** 본다.
   assert.ok(body.indexOf("requireCreatableNode(me, place.target)") > 0 && body.indexOf("requireCreatableNode(me, place.target)") < body.indexOf("copyFrom("), "🔴 못 쓰는 컴퓨터로 기록부터 옮긴다");
   assert.ok(body.indexOf("forkTargetRefusal(") > 0 && body.indexOf("forkTargetRefusal(") < body.indexOf("copyFrom("));
   //  노드로 보낼 hostProfile 은 launchSession 이 그 PC 에 실을 값과 같은 셈이어야 한다(다르면 그 PC 의 하네스가 다른 설정 폴더를 본다).
-  assert.match(other, /hostProfile = await getNode\(target\)\.then\(\(n\) => !!n && nodeHostProfile\(n, me\)\)/);
+  assert.match(body, /const targetHostProfile = place\.target \? await getNode\(place\.target\)\.then\(\(n\) => !!n && nodeHostProfile\(n, me\)\)/);
+  assert.match(other, /hostProfile: targetHostProfile,/, "🔴 기록을 둘 자리와 띄울 자리의 hostProfile 을 따로 셈한다");
+  const launch = fs.readFileSync(path.join(here, "../../src/terminal/session-launch.ts"), "utf8");
+  assert.match(launch, /const hostProfile = opts\.hostProfile \?\? await getNode\(nodeId\)/, "🔴 launchSession 이 넘겨받은 hostProfile 을 무시하고 다시 셈한다");
+  //  그 PC 의 두기는 비동기 — commit 뒤 끝까지 기다린다(15초 RPC 를 넘겨도 «실패» 해 놓고 사본이 남지 않게).
+  assert.ok(other.indexOf("waitForkPlaced(") > other.indexOf("commit: true"), "🔴 commit 의 끝을 기다리지 않는다");
 });
 
 test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치고 · 크기로 거절하지 않음 · 반쪽 줄 자르기 · 못 띄우면 사본 치우기", () => {
@@ -290,7 +296,8 @@ test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치
   assert.doesNotMatch(body, /너무 커서|MAX_BYTES/, "🔴 긴 대화를 크기로 거절한다(원준: «대화 기록이 크다고 왜 거절해??»)");
   assert.match(body, /await wholeLines\(raw\)/);
   assert.match(body, /catch \(e\) \{[\s\S]*?if \(left\) await left\.undo\(\);\s*throw e;/, "🔴 못 띄웠는데 사본을 남긴다");
-  assert.match(body, /undo: \(\) => removeForkCopy\(\{ osUser, file: file! \}\)/, "중앙 사본 치우기");
-  assert.match(body, /undo: \(\) => nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true, committed: true \}\)/, "고른 PC 의 사본 치우기");
-  assert.match(body, /catch \(e\) \{\s*await nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "보내다 실패하면 받던 조각 치우기");
+  assert.match(body, /undo: \(\) => \(placed\.created \? removeForkCopy\(\{ osUser, file: file! \}\) : Promise\.resolve\(\)\)/, "🔴 중앙: 전부터 있던 (남의) 기록까지 치운다");
+  assert.match(body, /undo: \(\) => nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "고른 PC 의 사본 치우기(새로 만든 것만 — 그 PC 가 가린다)");
+  assert.doesNotMatch(body, /committed: true/, "🔴 «이미 뒀다» 를 게이트웨이가 우겨 그 PC 가 전부터 있던 파일을 지운다");
+  assert.match(body, /\} catch \(e\) \{(?:\s*\/\/[^\n]*)*\s*await nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "보내다 실패하면 받던 조각 치우기");
 });
