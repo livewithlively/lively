@@ -21,8 +21,13 @@
 //   사람을 내보낼 수도 없었다.
 //  지금: 대화 기록 파일을 **누른 사람의 자리로 복사한 뒤**(session-fork-copy.ts) 누른 사람 이름으로 같은 복제 수단을 쓴다.
 //   · 초대는 기본 0명(forkInvites) — 원하면 복제 창에서 «원래 함께하던 사람도 초대» 를 고른다. 주인이 복제해도 같다.
-//   · 주인의 PC(노드) 세션이면 그 PC 에서 남의 이름으로 돌릴 수 없으므로 기록을 받아 와 **중앙 컴퓨터**에서 띄운다(원준 확인).
 //   · 권한이 넓어지지 않는다: 초대받은 사람은 이미 그 대화 전문을 대화창으로 읽을 수 있다. 복사는 그것을 제 자리에 두는 것뿐이다.
+//
+// ── 어디서 띄우나 (#5925 후속, 원준 2026-12-04) ─────────────────────────────────────────
+//  «복제본은 중앙 컴퓨터에서 뜹니다 -> 이러면 안될거같은데. 각자 노드에서 뜨게해야할거같은데 … 어디에서 띄울지 사용자가 중간에 선택하는 과정»
+//  복제 창이 **띄울 컴퓨터**를 묻는다(요청의 node — '' = 중앙 · 그 밖 = 노드 id). 고른 곳이 원래 세션이 있는 바로 그 자리이고
+//  내 세션이면 종전대로 그 자리에서 하네스의 복제 수단으로 연다(forkPlace.copy=false). 그 밖은 전부 «기록을 고른 컴퓨터의 내 자리로
+//  복사한 뒤 그 컴퓨터에서 내 이름으로» 다 — 중앙이면 게이트웨이가 쓰고(writeForkCopy), 노드면 덩어리로 보내 그 PC 가 쓴다(forkStage op).
 import path from "node:path";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import type { SessionState } from "../sessions/session-state.js";
@@ -77,10 +82,14 @@ export interface ForkFacts {
   /** 그 노드가 `forkSession` op 를 선언했나(nodeId 가 있을 때만 본다). */
   nodeCanFork: boolean;
   /**
-   * 그 노드가 대화 기록을 보내 줄 수 있나(`chatTranscript` op) — **주인이 아닌 사람의 복제**만 본다(#5925).
-   *  그 복제본은 노드가 아니라 중앙 컴퓨터에서 누른 사람 이름으로 뜨므로 forkSession 대신 기록 받기가 필요하다. 생략 = 못 한다.
+   * 그 노드가 대화 기록을 보내 줄 수 있나(`chatTranscript` op) — **기록을 복사하는 복제**만 본다(#5925). 생략 = 못 한다.
    */
   nodeCanRead?: boolean;
+  /**
+   * 기록을 복사해 다른 자리에서 띄우나(forkPlace.copy) — 남의 세션이거나, 내 세션을 다른 컴퓨터에서 띄울 때.
+   *  복사하는 복제는 원래 자리의 forkSession 이 아니라 기록 읽기(chatTranscript)가 필요하다. 생략 = 남의 세션이면 복사.
+   */
+  copy?: boolean;
   /** 원래 세션이 지금 살아 있나 — 대화 파일이 없는 이유를 가른다(살아 있으면 «아직 말을 안 했다», 아니면 «기록이 없다»). 생략 = 모른다. */
   sourceLive?: boolean;
 }
@@ -144,8 +153,8 @@ export function forkRefusal(f: ForkFacts): ForkRefusal | null {
   }
   if (f.nodeId) {
     if (!f.nodeOnline) return { status: 409, message: "그 세션이 있는 컴퓨터가 지금 연결돼 있지 않아 복제할 수 없습니다 — 컴퓨터가 켜지면 다시 시도하세요." };
-    if (st.owner !== f.me) {
-      //  #5925 — 주인이 아닌 사람의 복제본은 중앙 컴퓨터에서 뜬다. 노드는 **제 tmux 에 살아 있는 세션**의 기록만 찾아 준다(agent.ts chatTranscript).
+    if (f.copy ?? st.owner !== f.me) {
+      //  #5925 — 기록을 복사하는 복제. 노드는 **제 tmux 에 살아 있는 세션**의 기록만 찾아 준다(agent.ts chatTranscript).
       if (!f.nodeCanRead) return { status: 409, message: "그 컴퓨터의 라이블리 프로그램이 아직 대화 기록 보내기를 모릅니다 — 프로그램은 스스로 갱신되니 잠시 뒤 다시 시도하세요." };
       if (!f.sourceLive) return { status: 409, message: "원래 세션이 그 컴퓨터에서 꺼져 있어 대화 기록을 가져올 수 없습니다 — 그 세션이 켜져 있을 때 다시 복제해 주세요." };
       return null;
@@ -172,10 +181,32 @@ export function forkInvites(f: { owner: string; me: string; invites: readonly st
   return out;
 }
 
-/** 복제 기록 크기 상한 — 이보다 크면 복사하지 않고 거절한다(게이트웨이를 거쳐 흐르는 바이트다). */
-export const FORK_COPY_MAX_BYTES = 512 * 1024 * 1024;
-/** 남의 PC(노드)에서 받아 오는 기록의 상한 — 384KB 청크 왕복이라 이보다 크면 한 요청이 너무 오래 그 PC 를 붙든다(#5925 격리 리뷰). */
-export const FORK_NODE_COPY_MAX_BYTES = 128 * 1024 * 1024;
+//  ⚠ 크기로 거절하지 않는다(원준 2026-12-04 «대화 기록이 크다고 왜 거절해??»). 한때 512MB(노드 128MB) 상한을 뒀는데, 이 맥의 실제 기록
+//   1001개 중 가장 큰 것이 175MB 였다 — 노드 상한은 **긴 대화일수록 복제가 안 되는** 꼴이었다. 복사는 덩어리로 흘러 메모리에 다 들지 않는다.
+
+/**
+ * 복제본을 어디서 띄우고, 기록을 복사해야 하나.
+ *  requested = 복제 창이 보낸 «띄울 컴퓨터»('' = 중앙 · 노드 id). 안 보냈으면(옛 화면) 종전 규칙 — 내 세션은 원래 자리, 남의 세션은 중앙.
+ *  copy = false 는 **내 세션을 원래 자리에서** 복제할 때뿐이다(그때만 대화 파일이 이미 내 자리에 있다).
+ */
+export function forkPlace(f: { owner: string; me: string; source: string; requested: unknown }): { target: string; copy: boolean } {
+  const target = typeof f.requested === "string" ? f.requested.trim() : (f.owner === f.me ? f.source : "");
+  return { target, copy: !(f.owner === f.me && target === f.source) };
+}
+
+/**
+ * 고른 컴퓨터(노드)로 기록을 보내 띄울 수 있나 — 못 하면 그 이유(접근·연결은 launchSession 의 requireCreatableNode 가 따로 본다).
+ *  · 받는 쪽이 `forkStage` 를 모르면(옛 번들) 기록을 둘 수 없다 · `forkSession` 을 모르면 fork 를 무시하고 빈 대화를 연다(protocol 머리말).
+ *  · 그 PC 가 보고한 하네스 목록에 이 AI 가 없으면 못 띄운다(미보고 = 제한 없음 — 새 세션 피커와 같은 규칙).
+ */
+export function forkTargetRefusal(f: { harness: string; canStage: boolean; canFork: boolean; harnesses: readonly string[] | null | undefined }): ForkRefusal | null {
+  if (!f.canStage || !f.canFork) return { status: 409, message: "고른 컴퓨터의 라이블리 프로그램이 아직 복제본 받기를 모릅니다 — 프로그램은 스스로 갱신되니 잠시 뒤 다시 시도하거나 다른 컴퓨터를 고르세요." };
+  if (Array.isArray(f.harnesses) && f.harnesses.length && !f.harnesses.includes(f.harness)) {
+    const label = HARNESSES.find((h) => h.key === f.harness)?.label || f.harness;
+    return { status: 409, message: `고른 컴퓨터에 ${label} 가 설치돼 있지 않아 거기서 띄울 수 없습니다 — 다른 컴퓨터를 고르세요.` };
+  }
+  return null;
+}
 
 /** codex 대화 파일 이름 `rollout-<YYYY-MM-DDTHH-MM-SS>-<대화 id>.jsonl` — 하네스가 이 이름으로 대화를 찾는다(0.172 실측: 색인 없이 파일만 둬도 찾음). */
 const CODEX_ROLLOUT_RE = /^rollout-(\d{4})-(\d{2})-(\d{2})T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;

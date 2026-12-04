@@ -5,7 +5,7 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forkHomes, forkSourceChunks, openLocalForkSource, removeForkCopy, wholeLines, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
+import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, forkStageDir, openLocalForkSource, removeForkCopy, runForkStage, wholeLines, writeForkCopy, type ForkSource } from "./session-fork-copy.js";
 import { MEMBER_HOME_BASE, profileConfigDir } from "./profiles.js";
 import type { LivelyUser } from "../context.js";
 
@@ -77,6 +77,10 @@ test("C4 ★누른 사람의 뿌리 — createSession 이 그 사람 세션을 �
     assert.equal(forkHomes(user, null).claudeRoot, profileConfigDir(user));
     process.env.LIVELY_MULTIPROFILE = "0";
     assert.equal(forkHomes(user, null).claudeRoot, path.join(process.env.HOME || os.homedir(), ".claude"), "단일 사용자 스위치면 이 호스트 홈");
+    delete process.env.LIVELY_MULTIPROFILE;
+    //  #1541 내 PC 노드에서 내가 여는 세션(hostProfile) — CLAUDE_CONFIG_DIR 을 안 주므로 그 PC 의 홈 .claude(🔴 프로필로 두면 하네스가 못 찾는다).
+    assert.equal(forkHomes(user, null, true).claudeRoot, path.join(process.env.HOME || os.homedir(), ".claude"), "🔴 hostProfile 인데 멤버 프로필에 둔다");
+    assert.equal(forkHomes(user, "box_yoon-sangmin", true).claudeRoot, path.join(MEMBER_HOME_BASE, "box_yoon-sangmin", ".claude"), "격리면 hostProfile 과 무관하게 멤버 홈");
   } finally { if (prev === undefined) delete process.env.LIVELY_MULTIPROFILE; else process.env.LIVELY_MULTIPROFILE = prev; }
   assert.equal(forkHomes(user, null).codexHome, path.join(process.env.HOME || os.homedir(), ".codex"), "codex 는 CODEX_HOME 을 안 주므로 이 호스트 홈");
 });
@@ -129,4 +133,72 @@ test("C7 띄우지 못하면 옮겨 둔 사본을 치운다(없어도 조용히)
     assert.equal(fs.existsSync(file), false);
     await removeForkCopy({ osUser: null, file });   // 이미 없음 — 던지지 않는다
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+// ── #5925 후속 — 다른 컴퓨터(노드)에서 띄울 때 그 PC 가 기록을 받아 두는 op ──
+const CONV = "0199b1a2-1f3e-7c44-9c2a-3b0f5d6e7a8b";
+const STAGE = "0123456789abcdef01234567";
+async function withHome<T>(fn: (home: string) => Promise<T>): Promise<T> {
+  const home = tmpDir();
+  const prev = process.env.HOME;
+  process.env.HOME = home;
+  try { return await fn(home); } finally { if (prev === undefined) delete process.env.HOME; else process.env.HOME = prev; fs.rmSync(home, { recursive: true, force: true }); }
+}
+const stageUser = { userId: "yoon-sangmin", email: "", scopes: [], projects: [] } as unknown as LivelyUser;
+const codexMeta = (extra: Record<string, unknown> = {}) => ({
+  stage: STAGE, harness: "codex", convId: CONV, rootKey: "personal", subpath: "", hostProfile: true,
+  sourceName: `rollout-2026-11-04T16-45-04-${CONV}.jsonl`, firstLine: null, ...extra,
+});
+async function sendAll(home: string, data: Buffer, meta = codexMeta()): Promise<{ file?: string }> {
+  let off = 0;
+  for await (const c of forkSourceChunks({ size: data.length, read: async (a, z) => data.subarray(a, z) }, FORK_STAGE_CHUNK)) {
+    await runForkStage(stageUser, { ...meta, offset: off, data: c.toString("base64") }, home);
+    off += c.length;
+  }
+  return runForkStage(stageUser, { ...meta, commit: true, total: data.length }, home);
+}
+
+test("C8 ★덩어리로 받아 다 받으면 그 PC 의 하네스 자리에 둔다 — 바이트 그대로 · 받던 조각은 남지 않는다", async () => {
+  await withHome(async (home) => {
+    const data = Buffer.from(Array.from({ length: 40000 }, (_, i) => `{"n":${i},"t":"한글 ${i}"}\n`).join(""));
+    assert.ok(data.length > 2 * FORK_STAGE_CHUNK, "덩어리 셋 이상");
+    const r = await sendAll(home, data);
+    const want = path.join(home, ".codex", "sessions", "2026", "11", "04", `rollout-2026-11-04T16-45-04-${CONV}.jsonl`);
+    assert.equal(r.file, want, "자리는 그 PC 가 셈한다(그 PC 의 홈)");
+    assert.ok(fs.readFileSync(want).equals(data), "🔴 받은 기록이 원본과 다르다");
+    assert.deepEqual(fs.readdirSync(forkStageDir(home)), [], "받던 조각이 남았다");
+    //  못 띄웠을 때 — committed 사본을 치운다.
+    await runForkStage(stageUser, { ...codexMeta(), abort: true, committed: true }, home);
+    assert.equal(fs.existsSync(want), false, "🔴 못 띄운 복제의 사본이 남았다");
+  });
+});
+
+test("C9 ★순서가 어긋나거나 덜 받으면 두지 않는다 · 표식 모양이 아니면 받지 않는다", async () => {
+  await withHome(async (home) => {
+    const data = Buffer.alloc(FORK_STAGE_CHUNK * 2 + 10, 0x61);
+    const first = data.subarray(0, FORK_STAGE_CHUNK).toString("base64");
+    await runForkStage(stageUser, { ...codexMeta(), offset: 0, data: first }, home);
+    await assert.rejects(runForkStage(stageUser, { ...codexMeta(), offset: FORK_STAGE_CHUNK * 2, data: first }, home), /순서가 어긋났습니다/, "🔴 건너뛴 덩어리를 이어 붙였다");
+    await assert.rejects(runForkStage(stageUser, { ...codexMeta(), commit: true, total: data.length }, home), /크기가 맞지 않습니다/, "🔴 덜 받은 기록을 하네스 자리에 뒀다");
+    assert.equal(fs.existsSync(path.join(home, ".codex")), false, "하네스 자리에 아무것도 안 생긴다");
+    //  표식이 파일 이름이 된다 — 경로 조각 · 다른 모양은 받지 않는다.
+    for (const bad of ["../../x", "", "ABCDEF0123456789abcdef01", "0123"]) {
+      await assert.rejects(runForkStage(stageUser, { ...codexMeta({ stage: bad }), offset: 0, data: first }, home), /표식이 잘못되었습니다/, `🔴 표식 ${JSON.stringify(bad)} 을 받았다`);
+    }
+    //  받다 만 조각은 abort 가 치운다.
+    await runForkStage(stageUser, { ...codexMeta(), offset: 0, data: first }, home);
+    await runForkStage(stageUser, { ...codexMeta(), abort: true }, home);
+    assert.deepEqual(fs.readdirSync(forkStageDir(home)), []);
+  });
+});
+
+test("C10 받아 둘 폴더가 링크(남의 자리)면 쓰지 않는다", async () => {
+  await withHome(async (home) => {
+    const elsewhere = path.join(home, "elsewhere");
+    fs.mkdirSync(elsewhere);
+    fs.mkdirSync(path.join(home, ".lively"), { recursive: true });
+    fs.symlinkSync(elsewhere, forkStageDir(home));
+    await assert.rejects(runForkStage(stageUser, { ...codexMeta(), offset: 0, data: "YQ==" }, home), /이 프로그램의 것이 아닙니다/, "🔴 링크로 바꿔 둔 폴더에 썼다");
+    assert.deepEqual(fs.readdirSync(elsewhere), []);
+  });
 });
