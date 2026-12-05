@@ -12,6 +12,8 @@
 import { api, el, featureOn, loadPeopleAvatars, personDisplayName, relTime, replaceKids, secretInput, toast } from '../core.js';
 import { confirmDialog, copyText } from '../ui-primitives.js';
 import { icon } from './icons.js';
+import { applyDesktopUpdate, desktopUpdateState } from '../desktop-update.js';
+import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
 
 type Field = 'username' | 'password' | 'otp';
 type Policy = 'always' | 'ask' | 'never';
@@ -43,6 +45,36 @@ interface BrowserVault {
 }
 const vaultBridge = (): BrowserVault | null =>
   ((window as unknown as { livelyDesktop?: { browserVault?: BrowserVault | null } }).livelyDesktop?.browserVault) || null;
+/** 이 화면이 라이블리 데스크톱 앱 안인가 — 다리 객체가 있으면 앱이다(판이 낡아 browserVault 가 없어도). */
+const inDesktopApp = (): boolean => !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop;
+
+/** 이 컴퓨터를 AI 가 값을 넣을 곳으로 쓸 수 있나 — 판정은 lib/vault-connect(순수). 여기서는 화면의 사실만 모아 넘긴다. */
+function connectState(st: VState): ConnectState {
+  return connectStateOf({ bridge: !!vaultBridge(), inDesktop: inDesktopApp(), thisDevice: !!st.this_device, active: st.devices.filter((d) => !d.revoked_at).length });
+}
+
+/** 구 데스크톱 앱 — 받아 둔 새 버전이 있으면 그 자리에서 다시 시작하는 버튼, 아직이면 언제 받는지 한 줄.
+ *  side = 왼쪽 아래 작은 칸(보조 버튼 — 채운 버튼은 화면에 하나만: [연결된 컴퓨터] 의 알림 칸이 갖는다). */
+function updateAction(side: boolean): HTMLElement {
+  const wrap = el('div', { class: 'pw-upd' }, el('span', { class: 'pw-muted', text: '새 버전을 확인하는 중…' }));
+  void desktopUpdateState().then((s) => {
+    if (s?.ready) {
+      const b = el('button', { type: 'button', class: side ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm', text: '다시 시작하여 업데이트', disabled: s.busy || null,
+        onclick: () => { b.disabled = true; void applyDesktopUpdate(); } }) as HTMLButtonElement;
+      replaceKids(wrap, b, el('span', { class: 'pw-muted', text: s.busy ? '지금 도는 작업이 끝나면 바꿀 수 있습니다.' : `새 버전${s.version ? '(' + s.version + ')' : ''}을 받아 두었습니다.` }));
+    } else {
+      replaceKids(wrap, el('span', { class: 'pw-muted', text: '앱은 켤 때와 6시간마다 새 버전을 스스로 받습니다. 받으면 여기에 [다시 시작] 버튼이 생깁니다 — 바로 받으려면 앱을 껐다 켜세요.' }));
+    }
+  });
+  return wrap;
+}
+
+function connectActionEl(st: VState, a: ConnectAction, side = false): HTMLElement | null {
+  if (a === 'register') return registerButton(st.me, reload, '이 컴퓨터 연결하기');
+  if (a === 'update') return updateAction(side);
+  if (a === 'download') return el('a', { class: 'btn btn-ghost btn-sm', href: 'https://github.com/livewithlively/lively/releases/latest', target: '_blank', rel: 'noopener', text: '데스크톱 앱 받기' });
+  return null;
+}
 
 async function sha256Hex(text: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -187,16 +219,9 @@ function navPane(st: VState): HTMLElement {
 
 /** 왼쪽 아래 — AI 가 값을 넣을 컴퓨터가 있는가. 없으면 무엇을 해야 하는지 한 줄. */
 function deviceStatus(st: VState): HTMLElement {
-  const active = st.devices.filter((d) => !d.revoked_at);
-  const box = (tone: string, title: string, sub: string, more?: HTMLElement | null): HTMLElement =>
-    el('div', { class: 'pw-devstat pw-tone-' + tone }, el('div', { class: 'pw-devstat-t' }, el('span', { class: 'pw-dot' }), el('span', { text: title })),
-      el('div', { class: 'pw-devstat-s', text: sub }), more || null);
-  if (vaultBridge()) {
-    if (st.this_device) return box('ok', '이 컴퓨터 연결됨', 'AI 가 이 컴퓨터의 브라우저에서 로그인 값을 넣을 수 있습니다.');
-    return box('warn', '이 컴퓨터는 연결 전', '연결해야 AI 가 여기서 로그인 값을 넣습니다.', registerButton(st.me, reload, '이 컴퓨터 연결하기'));
-  }
-  if (active.length) return box('ok', `연결된 컴퓨터 ${active.length}대`, 'AI 는 그 컴퓨터의 데스크톱 앱에서 값을 넣습니다.');
-  return box('warn', '연결된 컴퓨터 없음', '라이블리 데스크톱 앱에서 이 화면을 열고 [이 컴퓨터 연결하기]를 누르세요.');
+  const c = connectState(st);
+  return el('div', { class: 'pw-devstat pw-tone-' + c.tone }, el('div', { class: 'pw-devstat-t' }, el('span', { class: 'pw-dot' }), el('span', { text: c.title })),
+    el('div', { class: 'pw-devstat-s', text: c.sub }), connectActionEl(st, c.action, true));
 }
 
 function registerButton(me: string | null, again: () => void, label = '이 컴퓨터 연결하기'): HTMLElement {
@@ -688,11 +713,11 @@ function renderDevices(main: HTMLElement, st: VState): void {
         el('span', { class: 'pw-use-s', text: [`연결 ${d.created_at ? relTime(d.created_at) : ''}`, d.last_seen_at ? `마지막 사용 ${relTime(d.last_seen_at)}` : '', d.revoked_at ? `끊음 ${relTime(d.revoked_at)}` : ''].filter(Boolean).join(' · ') })),
       cut);
   };
-  const connect = vaultBridge() && !st.this_device
-    ? el('div', { class: 'pw-callout' }, el('div', {}, el('b', { text: '이 컴퓨터는 아직 연결 전입니다' }), el('p', { class: 'pw-muted', text: '연결하면 AI 가 이 컴퓨터의 라이블리 브라우저에서 로그인 값을 넣을 수 있습니다.' })), registerButton(st.me, reload))
-    : !vaultBridge() && !active.length
-      ? el('div', { class: 'pw-callout' }, el('div', {}, el('b', { text: '연결된 컴퓨터가 없습니다' }), el('p', { class: 'pw-muted', text: '라이블리 데스크톱 앱을 열고 [암호 관리] ▸ [이 컴퓨터 연결하기]를 누르세요. 웹 화면에서는 연결할 수 없습니다(열쇠가 그 컴퓨터 안에 있어야 합니다).' })))
-      : null;
+  //  왼쪽 아래 상태와 같은 판정(connectState) — 할 일이 있을 때(warn)만 위에 띄운다.
+  const cs = connectState(st);
+  const connect = cs.tone === 'warn'
+    ? el('div', { class: 'pw-callout' }, el('div', {}, el('b', { text: cs.title }), el('p', { class: 'pw-muted', text: cs.sub })), connectActionEl(st, cs.action))
+    : null;
   replaceKids(main, el('div', { class: 'pw-wide' },
     el('header', { class: 'pw-wide-head' }, el('h2', { text: '연결된 컴퓨터' }),
       el('p', { class: 'pw-muted', text: 'AI 가 로그인 값을 넣는 곳은 라이블리 데스크톱 앱이 깔린 컴퓨터입니다. 값은 여기 있는 컴퓨터 앞으로만 잠가 보내고, 열쇠는 각 컴퓨터의 키체인에 있습니다. 모르는 컴퓨터가 보이면 바로 끊으세요.' })),
