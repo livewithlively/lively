@@ -353,16 +353,23 @@ try {
     rmSync(join(TMP, "lively-hooks", "sess-1.cursor-carry"), { force: true });   // 다음 행의 beforeSubmitPrompt 맥락에 새지 않게
   }
   // [E6] 출력이 안 쓰이는 이벤트 — 즉시 {} · 러너는 뒤에서 각 1회.
+  //  세 이벤트를 **다른 세션**으로 먼저 다 보내고 뒤 작업을 한꺼번에 기다린다. 뒤 작업은 세션마다 차례로 돌아(R45) 같은 세션이면
+  //  이벤트마다 느린 러너 둘(3초+3초)을 따로 기다려 18초가 든다 — 이 파일이 CI 파일 예산(45s) 끝에 걸려 있던 몫이다(#5922).
   {
-    for (const [ev, claudeEv] of [["sessionEnd", "SessionEnd"], ["subagentStop", "SubagentStop"], ["preCompact", "PreCompact"]]) {
-      resetCaps();
-      slowStub("run-custom.mjs", 3000); slowStub("work-flag.mjs", 3000);
+    resetCaps();
+    slowStub("run-custom.mjs", 3000); slowStub("work-flag.mjs", 3000);
+    const evs = [["sessionEnd", "SessionEnd"], ["subagentStop", "SubagentStop"], ["preCompact", "PreCompact"]];
+    const sidOf = (ev) => `e6-${ev}`;
+    for (const [ev] of evs) {
       const t0 = Date.now();
-      const r = runAdapter(ev, { ...BASE });
+      const r = runAdapter(ev, { ...BASE, conversation_id: sidOf(ev), session_id: sidOf(ev) });
       const took = Date.now() - t0;
       eq(`R42[E6] ${ev} → {} · ${took < 2500 ? "즉시" : took + "ms"}`, [outOf(r), took < 2500], [{}, true]);
-      eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [waitCap("run-custom.mjs", 1), waitCap("work-flag.mjs", 1), capOf("run-custom.mjs")[0]?.argv?.[0]], [1, 1, claudeEv]);
     }
+    waitCap("run-custom.mjs", evs.length); waitCap("work-flag.mjs", evs.length);
+    const of = (name, ev) => capOf(name).filter((c) => { try { return JSON.parse(c.stdin).session_id === sidOf(ev); } catch { return false; } });
+    for (const [ev, claudeEv] of evs)
+      eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [of("run-custom.mjs", ev).length, of("work-flag.mjs", ev).length, of("run-custom.mjs", ev)[0]?.argv?.[0]], [1, 1, claudeEv]);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
   // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 work-flag 가 느려도(2초) 바로 뒤 stop 의 보고가 먼저 도착하지 않는다.
