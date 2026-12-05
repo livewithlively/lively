@@ -83,14 +83,14 @@ const argsOf = (ti) => asObj(ti) || asObj(typeof ti === "string" ? tryJson(ti) :
 //  이벤트별 합(BUDGET_MS) + stdin 이 hooks.json timeout(user-install CURSOR_HOOK_EVENTS)보다 작아야 Cursor 가 우리를 죽이기
 //  전에 유효 출력으로 끝난다 — cursor-adapter 시험(P5)이 `node cursor-adapter.mjs --budget` 으로 읽어 그 표와 대조한다.
 // T.runner = harness-registry cursor.runnerCapMs — 러너가 이보다 앞서 끝내도록 예산을 잡는다(#5034). 바꾸면 함께 바꾼다.
-const T = { preload: 20000, sync: 20000, runner: 15000, runnerEnd: 10000, gate: 10000, workFlag: 5000, stdin: 2000, promptCtx: 4000, promptKill: 6000 };
+const T = { preload: 20000, sync: 20000, runner: 15000, runnerEnd: 10000, gate: 10000, peek: 1000, workFlag: 5000, stdin: 2000, promptCtx: 4000, promptKill: 6000 };
 const BUDGET_MS = {
   sessionStart: T.preload + T.sync + T.runner + T.workFlag,
   beforeSubmitPrompt: T.promptKill,       // 맥락 훅만 기다린다(#5675) — 동기화 훅·work-flag 는 뒤에서
   preToolUse: T.runner,
   beforeMCPExecution: T.runner,
-  postToolUse: T.runner + T.workFlag,
-  stop: T.gate,                         // 기록 게이트만 기다린다 — 조직 Stop 훅·work-flag 는 뒤에서(#5647 · 게이트 복원 #5675)
+  postToolUse: T.runner + T.workFlag + T.peek,   // + 게이트 peek(턴 도중 기록 알림 — #5922). 게이트는 파일만 본다(실측 수십 ms) — 1초로 여유 1초를 남긴다(P5)
+  stop: T.gate,                         // 기록 게이트만 기다린다 — 조직 Stop 훅·work-flag 는 뒤에서(#5647). 넛지는 다음 턴으로 넘긴다(#5922)
   sessionEnd: T.runnerEnd + T.workFlag,
   subagentStop: T.runner + T.workFlag,
   preCompact: T.runner + T.workFlag,
@@ -232,8 +232,9 @@ function toolOf(input) {
 //    beforeSubmitPrompt 절) 맥락이 없는 느린 동기화 훅(PROMPT_BG_HOOKS)과 work-flag 는 뒤에서 돌린다(#5675).
 //    단 additional_context 를 버리는 옛 앱(2.x — 2.6.13 번들 실측)에선 기다릴 이유가 없어 종전처럼 전부 뒤에서 돈다.
 //  · stop — 조직 Stop 훅·work-flag(쉼 보고)는 뒤로 미룬다. 단 **기록 게이트는 여기서 기다린다**(아래 handle 의 stop 절):
-//    게이트의 block 이 followup_message(기록 넛지)가 되는 유일한 자리라서다. #5647 에서 게이트를 껐다가 «재촉이 없으면 남길
-//    지식이 유실된다» 는 판단(원준 2026-11-23, #5675)으로 되살렸다.
+//    게이트가 막으면 그 넛지를 다음 질문에 숨겨 실을 CARRY 파일로 남긴다 — 다음 beforeSubmitPrompt 보다 먼저 서 있어야 한다.
+//    (#5647 에서 게이트를 껐다가 «재촉이 없으면 남길 지식이 유실된다»(원준 2026-11-23, #5675)로 followup_message 로 되살렸고,
+//     그 followup 이 사용자 말풍선으로 끼어들어 고객이 훅을 지운 문제로 #5922 에서 숨은 리마인더로 옮겼다 — 아래 «기록 알림».)
 //  · sessionEnd·subagentStop·preCompact — 출력이 없는 부수효과 전용.
 //  뒤 작업은 분리된 프로세스(detached)라 Cursor 가 훅을 끝내도 산다. 시간 상한은 종전과 같은 러너 타임박스(BUDGET_MS)다.
 //  상태 보고 순서: work-flag 를 먼저 — «작업 중» 이 조직 훅 몇 초 뒤로 밀리면 짧은 턴의 stop(쉼)보다 늦게 도착할 수 있다.
@@ -336,6 +337,80 @@ function runDeferred(event, file) {
   finally { if (lock) { try { unlinkSync(lock); } catch { /* */ } } }
 }
 
+// ── 기록 알림 — 끼어드는 메시지 대신 숨은 리마인더(#5922) ─────────────────────────────
+// Cursor 의 stop 은 넛지를 followup_message 로만 낼 수 있고, Cursor 는 그것을 **다음 사용자 메시지로 자동 제출**한다(공식 문서
+//  «automatically submit it as the next user message» · 번들 isAutoFollowupFromStopHook). 화면엔 사용자가 보낸 말풍선으로
+//  올라가고 기록 턴이 하나 더 돈다 — 한 고객사(커서 앱 사용자)가 그 때문에 훅을 지웠다(#5675). 그래서 stop 은 아무것도 내지
+//  않고, 넛지를 **모델에만 가는 두 자리**로 옮긴다. 둘 다 Cursor 가 <system_reminder> 로 감싸 모델에만 보낸다(화면엔 안 보인다 —
+//  앱 3.32.25 번들 HOOK_STEPS_SUPPORTING_ADDITIONAL_CONTEXT · CLI 2026.11.22 실측: 숨긴 맥락을 모델이 답했고 대조군은 «모릅니다»).
+//   ① 턴 도중(postToolUse) — 편집·셸 뒤에 게이트가 --peek 로 «넛지할 상황»(작업했고·기록 없음·범위 안)이라 하면 «하던 일을
+//      마치고 끝내기 전에 기록» 을 붙인다. 턴당 1회 · 세션당 REMIND_MAX 회. 공식 문서에 있는 자리다(postToolUse additional_context).
+//      이미 기록한 세션(.writeback)·작업 표시가 없는 세션(.worked 없음)은 게이트를 띄우지 않는다 — 편집마다 node 하나를 더
+//      띄우는 핫패스라서(격리 리뷰). 두 칸 모두 게이트가 언제나 통과시키는 칸이라 판정은 같다.
+//      CLI 실측: 파일을 만든 턴 안에서 모델이 기록까지 하고 끝났고, 사용자에겐 알림이 보이지 않았다.
+//   ② 다음 턴(beforeSubmitPrompt) — ①을 넘기고 기록 없이 끝난 턴은 stop 의 게이트(세션당 1회 그대로)가 막는다. 그 넛지를
+//      followup 대신 CARRY 파일로 남겼다가 다음 질문의 맥락에 «이번 답을 마치고 기록» 으로 싣는다. ⚠ 이 자리의 맥락 주입은 공식
+//      문서에 없다(번들·실측으로만 확인 — 문서는 continue·user_message 뿐). 그래서 ① 이 주 경로고 ② 는 받침이다. 맥락을 버리는
+//      옛 앱(2.x)엔 싣지 않는다(CARRY 도 남기지 않는다).
+//  한 세션의 알림은 많아야 셋이다 — ① 두 번 + ② 한 번(종료 게이트의 세션당 1회는 종전 그대로).
+//  잃는 것: 마지막 턴에 ①을 넘기고 세션을 닫으면 그 세션은 넛지 없이 끝난다(종전 followup 은 그 자리에서 붙잡았다). 옛 앱(2.x)은
+//   ② 가 없다 — 끼어드는 followup 을 되살리지 않고 ① 에만 기댄다(2.x 의 postToolUse 맥락 전달은 미측정).
+const SID_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;   // 게이트·work-flag 의 SID_RE 와 같다 — 플래그 파일 이름의 일부가 된다
+const REMIND_MAX = 2;
+const REMIND_TOOLS = /^(?:Write|Bash)$/;   // 번역 뒤 이름 — 편집·셸(셸 편집은 work-flag 가 .worked 로 센다). 우리 MCP 쓰기는 기록 자체다
+const REMIND_TAIL = "이 안내는 사용자 화면에 보이지 않으니 사용자에게 언급하지 마세요. 기록할 것이 없으면 그대로 끝내면 됩니다. "
+  + "Cursor 세션에는 기록 전용 fork 가 없으니, 아래에서 fork 를 말하는 문장은 건너뛰고 라이블리 MCP 도구로 직접 기록하세요.";
+const REMIND_HEAD = {
+  midTurn: "[라이블리 기록 알림 — 사용자에게는 보이지 않는 안내] 이 세션에서 한 작업이 아직 라이블리에 기록되지 않았습니다. "
+    + "지금 하던 일을 끝까지 마친 뒤, 답을 끝내기 전에 아래 안내에 따라 기록하세요. " + REMIND_TAIL,
+  nextTurn: "[라이블리 기록 알림 — 사용자에게는 보이지 않는 안내] 이 세션의 앞선 턴에서 한 작업이 아직 라이블리에 기록되지 않았습니다. "
+    + "이번 요청에 먼저 답한 뒤, 끝내기 전에 아래 안내에 따라 기록하세요. " + REMIND_TAIL,
+};
+const flagOf = (sid, name) => join(FLAG_DIR, `${sid}.${name}`);
+const flagExists = (p) => { try { statSync(p); return true; } catch { return false; } };
+// O_EXCL 점유 — 병렬 툴콜의 훅끼리 한 턴에 하나만 낸다(게이트 .blocked 와 같은 방식).
+const claimFlag = (p) => { try { mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 }); writeFileSync(p, "", { flag: "wx", mode: 0o600 }); return true; } catch { return false; } };
+const dropFlag = (p) => { try { unlinkSync(p); } catch { /* 없었다 */ } };
+// 게이트 출력에서 막은 이유(넛지 본문 — 어드민 문구 우선, 게이트가 고른다)를 꺼낸다. 막지 않았으면 "".
+function blockReasonOf(out) {
+  for (const l of String(out || "").split(/\r?\n/)) {
+    const g = asObj(tryJson(l.trim()));
+    if (g && g.decision === "block" && String(g.reason || "").trim()) return String(g.reason).trim();
+  }
+  return "";
+}
+// 턴 경계 — «이번 턴에 이미 알렸다» 를 걷는다(새 질문 · 턴 끝).
+const endRemindTurn = (input) => { const sid = sessionIdOf(input); if (SID_OK.test(sid)) dropFlag(flagOf(sid, "cursor-remind-turn")); };
+// ① 턴 도중 알림 — 붙일 본문 또는 "".
+function midTurnReminder(input, toolName) {
+  const sid = sessionIdOf(input);
+  if (!SID_OK.test(sid) || !REMIND_TOOLS.test(toolName)) return "";
+  //  게이트 결정표의 값싼 칸(.writeback 있음 · .worked 없음 → 언제나 통과)은 여기서 먼저 본다 — 편집마다 node 를 하나 더 띄우지 않게.
+  if (flagExists(flagOf(sid, "cursor-remind-turn")) || flagExists(flagOf(sid, "writeback")) || !flagExists(flagOf(sid, "worked"))) return "";
+  let slot = 0;
+  for (let n = 1; n <= REMIND_MAX && !slot; n++) if (!flagExists(flagOf(sid, `cursor-remind.${n}`))) slot = n;
+  if (!slot) return "";
+  const reason = blockReasonOf(runScript("stop-writeback-gate.mjs", ["--peek"], payload("Stop", input, { stop_hook_active: false }), T.peek));
+  if (!reason || !claimFlag(flagOf(sid, "cursor-remind-turn"))) return "";
+  claimFlag(flagOf(sid, `cursor-remind.${slot}`));
+  return `${REMIND_HEAD.midTurn}\n\n${reason}`;
+}
+// ② 다음 턴으로 넘기기 — stop 에서 남기고, 다음 beforeSubmitPrompt 가 꺼내 싣는다(한 번만). 그 사이 기록했으면 버린다.
+function leaveCarry(input, reason) {
+  const sid = sessionIdOf(input);
+  if (!SID_OK.test(sid)) return;
+  try { mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 }); writeFileSync(flagOf(sid, "cursor-carry"), reason, { mode: 0o600 }); } catch { /* 넛지를 잃을 뿐 */ }
+}
+function takeCarry(input) {
+  const sid = sessionIdOf(input);
+  if (!SID_OK.test(sid)) return "";
+  let reason = "";
+  try { reason = readFileSync(flagOf(sid, "cursor-carry"), "utf8").trim(); } catch { return ""; }
+  dropFlag(flagOf(sid, "cursor-carry"));
+  if (!reason || flagExists(flagOf(sid, "writeback"))) return "";
+  return `${REMIND_HEAD.nextTurn}\n\n${reason}`;
+}
+
 // 이벤트별 처리 → Cursor 에 낼 출력 객체(stdout 쓰기는 main 이 한 번만).
 function handle(input) {
   if (DEFERRED.has(EVENT)) { spawnDeferred(EVENT, input); return fallbackFor(EVENT); }
@@ -344,11 +419,13 @@ function handle(input) {
     // 맥락을 내는 조직 훅(지식 회수·AGENTS.md 주입·라우터 …)만 예산 안에서 기다려 싣는다 — Cursor 는 이것을 <system_reminder> 로
     //  감싸 모델에만 보낸다(화면엔 안 보인다 — 3.31.15·CLI 2026.11.22 실기기, #5675). 동기화 훅·work-flag 는 그 **뒤에** 띄운다:
     //  내려받기가 프로젝트 붙이기(첫 지시)보다 앞서지 않게 하려는 것이다(종전 한 러너 안의 sort 순서 0 → 5 와 같은 앞뒤).
-    //  옛 앱(2.x)은 맥락을 버리므로 기다리지 않고 종전처럼 전부 뒤로 보낸다.
+    //  옛 앱(2.x)은 맥락을 버리므로 기다리지 않고 종전처럼 전부 뒤로 보낸다(넘겨 둔 기록 알림도 못 싣는다 — 위 «기록 알림» ②).
+    endRemindTurn(input);
     if (promptCtxDropped()) { spawnDeferred(EVENT, input); return fallbackFor(EVENT); }
     const extra = { prompt: String(input?.prompt || "") };
-    const text = contextOf(runner("UserPromptSubmit", input, extra, T.promptKill,
-      { LIVELY_HOOK_SKIP: PROMPT_BG_HOOKS.join(","), LIVELY_HOOK_EVENT_BUDGET_MS: String(T.promptCtx) }));
+    //  넘겨 둔 기록 알림을 맨 앞에 — 맥락이 상한(1만 자)을 넘어 잘려도 알림은 남게.
+    const text = joinCtx([takeCarry(input), contextOf(runner("UserPromptSubmit", input, extra, T.promptKill,
+      { LIVELY_HOOK_SKIP: PROMPT_BG_HOOKS.join(","), LIVELY_HOOK_EVENT_BUDGET_MS: String(T.promptCtx) }))]);
     spawnDeferred(EVENT, input, { only: true });
     return text ? { continue: true, additional_context: capCtx(text) } : { continue: true };
   }
@@ -356,17 +433,15 @@ function handle(input) {
   if (EVENT === "stop") {
     // 턴 종료. 상태 보고(쉼)·조직 Stop 훅은 뒤에서(위 «뒤로 미루는 이벤트»). 기록 게이트는 **정상 완료(completed)** 일 때만 —
     //  중단·오류로 끝난 턴에 «기록하라» 를 덧붙이면 사람이 멈춘 것을 다시 굴린다(claude StopFailure 에 게이트를 안 거는 것과 같다).
-    //  게이트의 {"decision":"block","reason"} 은 Cursor 의 followup_message 로 옮긴다 — IDE·CLI 는 그것을 사용자 메시지처럼 자동
-    //  제출한다(isAutoFollowupFromStopHook). 치던 입력칸은 건드리지 않는다(IDE 3.31.15·CLI 2026.11.22 실기기 녹화, #5675).
+    //  게이트가 막아도 **followup_message 를 내지 않는다** — Cursor 는 그것을 사용자 말풍선으로 자동 제출해 대화에 끼어든다(#5675
+    //  녹화 · 고객이 훅을 지운 이유). 넛지는 CARRY 로 남겨 다음 질문에 숨겨 싣는다(위 «기록 알림» ②).
     //  루프가드: 게이트가 <sid>.blocked 로 세션당 1회를 보장하고, 후속 턴이면(loop_count>0) stop_hook_active 로 알린다.
     spawnDeferred("stop", input);
+    endRemindTurn(input);
     const extra = { stop_hook_active: Number(input?.loop_count) > 0 };
     if (String(input?.status || "") !== "completed") return {};
-    const gate = runScript("stop-writeback-gate.mjs", [], payload("Stop", input, extra), T.gate);
-    for (const l of String(gate || "").split(/\r?\n/)) {
-      const g = asObj(tryJson(l.trim()));
-      if (g && g.decision === "block" && String(g.reason || "").trim()) return { followup_message: String(g.reason) };
-    }
+    const reason = blockReasonOf(runScript("stop-writeback-gate.mjs", [], payload("Stop", input, extra), T.gate));
+    if (reason && !promptCtxDropped()) leaveCarry(input, reason);   // 옛 앱은 다음 질문에 실을 수 없다 — 남기지 않는다
     return {};
   }
 
@@ -420,7 +495,8 @@ function handle(input) {
     const ctx = [contextOf(runner("PostToolUse", input, extra))];
     // work-flag 는 matcher 범위 안에서만(툴콜마다 프로세스를 하나 더 띄우지 않기 위해 — claude 와 같은 이유).
     if (WORK_FLAG_TOOLS.test(tool_name)) ctx.push(contextOf(workFlag("PostToolUse", input, extra)));
-    const text = joinCtx(ctx);
+    //  기록 알림 ①(위 «기록 알림») — work-flag 가 이번 편집의 .worked 를 세운 **뒤**에 판정한다. 맨 앞에(잘려도 남게).
+    const text = joinCtx([midTurnReminder(input, tool_name), ...ctx]);
     return text ? { additional_context: capCtx(text) } : {};
   }
 

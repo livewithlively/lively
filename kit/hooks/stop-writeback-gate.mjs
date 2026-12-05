@@ -19,6 +19,9 @@
 //      평소처럼 1회 넛지한다.
 //   그 외                        → .blocked 를 O_EXCL 원자 생성(병렬 중복 등록 대비) + {"decision":"block",…} 출력, exit 0
 // 페일오픈: 어떤 실패든 무출력 exit 0. 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — alias)
+// --peek(#5922): 같은 결정표로 «지금 넛지할 상황인가» 만 답한다 — .blocked 를 보지도 쓰지도 않는다. Cursor 어댑터가 턴 도중
+//  숨은 리마인더(postToolUse additional_context)를 붙일지 정하는 데 쓴다. Cursor 의 stop 은 넛지를 사용자 메시지로만 낼 수
+//  있어서(followup_message — 공식 문서·번들 실측) 넛지를 종료 시점이 아니라 턴 도중·다음 턴으로 옮겼다.
 import { existsSync, mkdirSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, resolve, sep, delimiter } from "node:path";
@@ -32,6 +35,7 @@ import { inScopeNow, workRootsOf, effectiveSettings, sessionModeNow } from "./re
 if (isForeignGrokInvocation() || isForeignCursorInvocation()) process.exit(0);
 
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PEEK = process.argv.includes("--peek");
 const FLAG_DIR = join(tmpdir(), "lively-hooks"); // 전 플랫폼 per-user tmp(work-flag.mjs 와 동일) — 공유 /tmp 미사용
 // 기록 fork 표시의 유효기간 — 정본은 harness-registry.RECORD_PENDING_TTL_MS(기록 넛지 #4219 도 같은 값으로 읽는다).
 const PENDING_TTL_MS = RECORD_PENDING_TTL_MS;
@@ -143,9 +147,14 @@ try {
 
   if (existsSync(flag("writeback"))) process.exit(0); // 이미 기록함
   if (!existsSync(flag("worked"))) process.exit(0);   // 의미있는 작업 없음
-  if (existsSync(flag("blocked"))) process.exit(0);   // 이미 1회 너지함(순차 fast-path)
+  if (!PEEK && existsSync(flag("blocked"))) process.exit(0);   // 이미 1회 너지함(순차 fast-path) — peek 는 세션당 1회와 무관
   // 기록 fork 가 쓰는 중 — 통과하되 .blocked 는 남기지 않는다(fork 가 기록 없이 끝나면 다음 Stop 에서 1회 넛지).
   if (recordForkInFlight(input, sid)) process.exit(0);
+  // peek — 판정만 낸다(.blocked 점유 없음 · 세션당 1회는 부르는 쪽이 따로 센다).
+  if (PEEK) {
+    process.stdout.write(JSON.stringify({ decision: "block", reason: readHooksConfig()?.writeback_notice || REASON }) + "\n");
+    process.exit(0);
+  }
 
   mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
   // 세션당 1회 '원자적' 점유 — 같은 Stop 이벤트에 이 훅이 여러 settings(유저 ~/.claude + 프로젝트

@@ -322,12 +322,15 @@ try {
     waitCap("work-flag.mjs", 1);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
-  // [E3][E4][E5] stop — 기록 게이트는 기다려 block 을 followup_message 로 옮긴다(기록 넛지 — #5675 에서 되살림).
+  // [E3][E4][E5] stop — 기록 게이트는 기다리되 block 을 followup_message 로 내지 않는다(#5922 — Cursor 는 그것을 사용자 말풍선으로
+  //  자동 제출해 대화에 끼어든다). 넛지는 다음 질문에 숨겨 실을 CARRY 파일로 남긴다(행은 cursor-adapter-record-remind.test.mjs).
   //  조직 Stop 훅·work-flag 는 뒤에서 각 1회(게이트를 기다리는 동안 그것들까지 기다리지 않는다). 중단·오류 턴은 게이트 0회.
   {
     resetCaps();
     stub("stop-writeback-gate.mjs", JSON.stringify({ decision: "block", reason: "기록을 남기세요" }));
-    eq("R23[E3] completed + 게이트 block → followup_message", outOf(runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 })), { followup_message: "기록을 남기세요" });
+    eq("R23[E3] completed + 게이트 block → {}(followup 없음) · 넛지는 CARRY 로",
+      [outOf(runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 })), (() => { try { return readFileSync(join(TMP, "lively-hooks", "sess-1.cursor-carry"), "utf8"); } catch { return null; } })()],
+      [{}, "기록을 남기세요"]);
     eq("R23b[E3] org·work-flag 각 1회(뒤에서)", [waitCap("run-custom.mjs", 1), waitCap("work-flag.mjs", 1)], [1, 1]);
     eq("R23c[E3] 게이트 1회 · 페이로드 Stop·stop_hook_active:false · harness=cursor",
       [capOf("stop-writeback-gate.mjs").length, sentOf("stop-writeback-gate.mjs").hook_event_name, sentOf("stop-writeback-gate.mjs").stop_hook_active, capOf("stop-writeback-gate.mjs")[0]?.harness],
@@ -347,18 +350,26 @@ try {
     eq("R25[E5] loop_count 1 → 게이트·org 페이로드 stop_hook_active:true", [sentOf("stop-writeback-gate.mjs").stop_hook_active, sentOf("run-custom.mjs").stop_hook_active], [true, true]);
     waitCap("work-flag.mjs", 1);
     stub("stop-writeback-gate.mjs");
+    rmSync(join(TMP, "lively-hooks", "sess-1.cursor-carry"), { force: true });   // 다음 행의 beforeSubmitPrompt 맥락에 새지 않게
   }
   // [E6] 출력이 안 쓰이는 이벤트 — 즉시 {} · 러너는 뒤에서 각 1회.
+  //  세 이벤트를 **다른 세션**으로 먼저 다 보내고 뒤 작업을 한꺼번에 기다린다. 뒤 작업은 세션마다 차례로 돌아(R45) 같은 세션이면
+  //  이벤트마다 느린 러너 둘(3초+3초)을 따로 기다려 18초가 든다 — 이 파일이 CI 파일 예산(45s) 끝에 걸려 있던 몫이다(#5922).
   {
-    for (const [ev, claudeEv] of [["sessionEnd", "SessionEnd"], ["subagentStop", "SubagentStop"], ["preCompact", "PreCompact"]]) {
-      resetCaps();
-      slowStub("run-custom.mjs", 3000); slowStub("work-flag.mjs", 3000);
+    resetCaps();
+    slowStub("run-custom.mjs", 3000); slowStub("work-flag.mjs", 3000);
+    const evs = [["sessionEnd", "SessionEnd"], ["subagentStop", "SubagentStop"], ["preCompact", "PreCompact"]];
+    const sidOf = (ev) => `e6-${ev}`;
+    for (const [ev] of evs) {
       const t0 = Date.now();
-      const r = runAdapter(ev, { ...BASE });
+      const r = runAdapter(ev, { ...BASE, conversation_id: sidOf(ev), session_id: sidOf(ev) });
       const took = Date.now() - t0;
       eq(`R42[E6] ${ev} → {} · ${took < 2500 ? "즉시" : took + "ms"}`, [outOf(r), took < 2500], [{}, true]);
-      eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [waitCap("run-custom.mjs", 1), waitCap("work-flag.mjs", 1), capOf("run-custom.mjs")[0]?.argv?.[0]], [1, 1, claudeEv]);
     }
+    waitCap("run-custom.mjs", evs.length); waitCap("work-flag.mjs", evs.length);
+    const of = (name, ev) => capOf(name).filter((c) => { try { return JSON.parse(c.stdin).session_id === sidOf(ev); } catch { return false; } });
+    for (const [ev, claudeEv] of evs)
+      eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [of("run-custom.mjs", ev).length, of("work-flag.mjs", ev).length, of("run-custom.mjs", ev)[0]?.argv?.[0]], [1, 1, claudeEv]);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
   // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 work-flag 가 느려도(2초) 바로 뒤 stop 의 보고가 먼저 도착하지 않는다.
