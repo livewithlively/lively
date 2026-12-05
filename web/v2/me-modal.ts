@@ -479,7 +479,7 @@ function accountPane(data: any, logins: any, close: () => void): HTMLElement {
   if (logins && logins.oidcAvailable) kids.push(field('회사 계정 로그인', companyLoginRow(logins)));
   //  사이트 로그인(#5918) — 값과 설정은 [암호 관리] 앱 한 곳에 있다. 이 창은 그리로 잇기만 한다(사본을 두지 않는다).
   kids.push(el('div', { class: 'v2me-more-k', text: '사이트 로그인' }),
-    moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 일회용 번호) · 이 컴퓨터 등록', close));
+    moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 2단계 인증) · 이 컴퓨터 연결', close));
   kids.push(selfUpdateField());
   //  [AI 계정 연결]은 이 창의 화면이 됐다(#1898) — 더는 밖으로 내보내지 않는다.
   //  [내 스킬 · 훅]으로 건너가던 '더 자세한 설정' 줄도 뺐다(원준 지시 2026-08-27): 이 칸은

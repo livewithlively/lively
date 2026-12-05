@@ -68,7 +68,7 @@ const vaultList: Capability = {
       })),
       devices,
       note: devices === 0
-        ? "값을 받을 기기가 아직 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [기기]에서 이 컴퓨터를 등록해야 browser_fill_secret 이 됩니다."
+        ? "값을 받을 기기가 아직 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 browser_fill_secret 이 됩니다."
         : "값은 보이지 않습니다. browser_fill_secret { item, field, ref } 로 넣으세요.",
     };
   },
@@ -117,7 +117,7 @@ const browserFillSecret: Capability = {
     }
     const devices = await listDevices(member, { active: true });
     if (!devices.length) {
-      await refuse(409, "no_device", "값을 받을 기기가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [기기]에서 이 컴퓨터를 등록해야 합니다. 등록 전에는 browser_handoff 로 사람에게 입력을 부탁하세요.");
+      await refuse(409, "no_device", "값을 받을 기기가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 합니다. 등록 전에는 browser_handoff 로 사람에게 입력을 부탁하세요.");
     }
     const value = await itemValue(item.id, field);
     if (value === null) throw new HttpError(400, `«${item.title}» 칸의 ${FIELD_LABEL[field]}을(를) 만들지 못했습니다 — 사람에게 칸을 확인해 달라고 하세요`);

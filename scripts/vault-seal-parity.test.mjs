@@ -137,8 +137,22 @@ assert.ok(/if \(!d\.ok \|\| moved \|\| !c\?\.ok\) return/.test(fill) && fill.las
 ok("W4 메인 — 치기 바로 앞에서 주소 · 칸 · 이동을 다시 본다");
 const pwUi = readFileSync(join(root, "web/v2/passwords.ts"), "utf8");
 //  DOM append · replaceChildren 은 null 을 글자 «null» 로 넣는다 — 빌 수 있는 자리가 든 호출은 kids() 로 거른다(화면에 «null» 이 뜨던 것).
-for (const call of ["page.append(...kids(head(), deviceBanner(", "lines.append(...kids(", "body.replaceChildren(...kids("]) assert.ok(pwUi.includes(call), call);
-assert.ok(!/\.(append|replaceChildren)\([^()]*\? [^()]*: null/.test(pwUi), "삼항 null 을 DOM 에 바로 넣지 않는다");
+//  2026-12-05 v2 화면: 빌 수 있는 자리는 el() · replaceKids() 의 자식으로만 넣는다(둘 다 null 을 건너뛴다).
+//   DOM 의 append · replaceChildren 을 직접 부를 땐 맨 바깥 인자에 «… ? … : null» · «&& …» 가 없어야 한다(괄호 깊이를 세어 맨 바깥만 본다).
+const domCalls = [];
+for (const m of pwUi.matchAll(/\.(append|replaceChildren)\(/g)) {
+  let depth = 1, i = m.index + m[0].length, top = "";
+  for (; i < pwUi.length && depth > 0; i++) {
+    const c = pwUi[i];
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    if (depth === 1 && c !== ")") top += c;
+  }
+  domCalls.push(top);
+}
+assert.ok(domCalls.length >= 3, "DOM 직접 호출을 찾았다");
+for (const top of domCalls) assert.ok(!/\?[^?]*:\s*null|&&/.test(top), "맨 바깥 인자에 빈 자리: " + top.slice(0, 80));
+assert.ok(/replaceKids\(/.test(pwUi), "빌 수 있는 자리는 replaceKids 로 넣는다");
 ok("W5 화면 — 빈 자리(null)가 글자로 뜨지 않는다");
 
 console.log(`\nvault-seal-parity: ${pass} 단언 통과`);

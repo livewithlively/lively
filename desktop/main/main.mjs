@@ -2043,7 +2043,7 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
   let keys, me;
   try { keys = vaultKeysOf(); me = keys.identity(); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
   const box = arg && arg.sealed && typeof arg.sealed === "object" ? arg.sealed[me.key_id] : null;
-  if (!box) return { outcome: "refused", reason: "이 컴퓨터 앞으로 잠긴 값이 없습니다 — [암호 관리] ▸ [기기]에서 이 컴퓨터가 등록돼 있는지 보세요." };
+  if (!box) return { outcome: "refused", reason: "이 컴퓨터 앞으로 잠긴 값이 없습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터가 연결돼 있는지 보세요." };
   let p;
   try { p = keys.open(box); } catch (err) { return { outcome: "refused", reason: String(err?.message || err) }; }
   const check = (phase) => wc.executeJavaScriptInIsolatedWorld(VAULT_WORLD, [{ code: elementCheckSource(p.field, phase) }]).catch(() => null);
