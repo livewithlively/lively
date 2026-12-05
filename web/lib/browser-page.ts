@@ -12,7 +12,8 @@
 //  ref 표는 **문서마다** 산다 — 새 페이지로 가면 window 가 새로 생겨 저절로 비워진다(SPA 안 이동은 그대로 이어진다).
 'use strict';
 
-export interface ReadOpts { filter: 'interactive' | 'all'; query?: string; ref?: string; max: number }
+/** hideValues(#5918) — 암호 관리 값을 넣은 탭: 입력칸 · 글 편집 칸의 값을 싣지 않고, query 도 값을 뒤지지 않는다(넣은 값을 되읽지 못하게). */
+export interface ReadOpts { filter: 'interactive' | 'all'; query?: string; ref?: string; max: number; hideValues?: boolean }
 export interface ReadOut {
   url: string; title: string; count: number; truncated: boolean; tree: string;
   viewport: { width: number; height: number; scroll_x: number; scroll_y: number; page_height: number };
@@ -38,6 +39,7 @@ export function pageRead(opts: ReadOpts): ReadOut {
     return t.length > max ? t.slice(0, max - 1) + '…' : t;
   };
   const q = String(opts.query || '').toLowerCase();
+  const hide = !!opts.hideValues;
   const all = opts.filter === 'all';
   const max = Math.max(10, Math.min(2000, opts.max | 0 || 400));
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -136,8 +138,9 @@ export function pageRead(opts: ReadOpts): ReadOut {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
       const ty = (h.type || '').toLowerCase();
       if (ty === 'checkbox' || ty === 'radio') parts.push(h.checked ? 'checked' : 'unchecked');
-      else if (ty === 'password') parts.push('value=' + (h.value ? '"' + '•'.repeat(Math.min(h.value.length, 8)) + '"' : '""') + ' (password)');
-      else if (ty !== 'button' && ty !== 'submit' && ty !== 'reset') parts.push('value=' + JSON.stringify(clean(h.value, 120)));
+      //  비밀번호 칸은 «들어 있나» 만 — 점 개수로 길이를 흘리지 않는다(#5918). 값을 넣은 탭(hide)은 모든 칸의 값을 가린다.
+      else if (ty === 'password') parts.push('value=' + (h.value ? '"••••••••"' : '""') + ' (password)');
+      else if (ty !== 'button' && ty !== 'submit' && ty !== 'reset') parts.push('value=' + (hide ? (h.value ? '(가림)' : '""') : JSON.stringify(clean(h.value, 120))));
       if (ty && !['text', 'textarea', 'checkbox', 'radio', 'password', 'submit', 'button'].includes(ty)) parts.push('type=' + ty);
     } else if (el.tagName === 'SELECT') {
       const s = el as HTMLSelectElement;
@@ -146,7 +149,7 @@ export function pageRead(opts: ReadOpts): ReadOut {
       const opts = [...s.options].slice(0, 12).map((o) => clean(o.text, 40)).filter(Boolean);
       if (opts.length) parts.push('options=' + JSON.stringify(opts) + (s.options.length > 12 ? '…' : ''));
     } else if ((el as HTMLElement).isContentEditable && role === 'textbox') {
-      parts.push('value=' + JSON.stringify(textOf(el)));
+      parts.push('value=' + (hide ? '(가림)' : JSON.stringify(textOf(el))));
     }
     if (role === 'link') {
       const href = el.getAttribute('href') || '';
@@ -167,7 +170,9 @@ export function pageRead(opts: ReadOpts): ReadOut {
   };
   const matches = (el: Element, role: string): boolean => {
     if (!q) return true;
-    const hay = (nameOf(el, role) + ' ' + (el.getAttribute('href') || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + ((el as HTMLInputElement).value || '') + ' ' + (el.id || '')).toLowerCase();
+    //  찾기는 비밀번호 칸의 값 · 가린 탭의 값을 뒤지지 않는다(#5918 — 한 글자씩 맞춰 보며 값을 알아내는 길).
+    const secretish = hide || String((el as HTMLInputElement).type || '').toLowerCase() === 'password';
+    const hay = (nameOf(el, role) + ' ' + (el.getAttribute('href') || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + (secretish ? '' : ((el as HTMLInputElement).value || '')) + ' ' + (el.id || '')).toLowerCase();
     return hay.includes(q);
   };
 
@@ -286,6 +291,21 @@ export function pageCaretEnd(ref: string): { ok: boolean; focused: string } {
 }
 
 /** 양식 값 넣기 — 값 설정 + input·change 이벤트(리액트의 제어 입력도 따라오게 원형의 setter 로). 게스트 안에서 돈다. */
+/**
+ * 암호 관리(#5918) — ref 의 입력칸에 초점만 준다(값은 데스크톱 앱 메인이 친다). 칸 종류를 돌려준다(값은 읽지 않는다).
+ *  메인은 격리된 세계에서 document.activeElement 를 다시 본다 — 여기 답을 믿지 않는다.
+ */
+export function pageFocus(ref: string): { ok: boolean; type?: string; error?: string } {
+  const st = (window as any).__livelyRefs;
+  const el = st && st.doc === document ? st.byId.get(ref)?.deref() as HTMLInputElement | undefined : undefined;
+  if (!el || !el.isConnected) return { ok: false, error: 'ref ' + ref + ' 를 찾지 못했습니다 — browser_read 로 다시 읽으세요.' };
+  if (el.tagName !== 'INPUT') return { ok: false, error: '입력칸(input)이 아닙니다(' + el.tagName.toLowerCase() + ').' };
+  try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch { /* noop */ }
+  try { el.focus({ preventScroll: true }); } catch { /* noop */ }
+  if (document.activeElement !== el) return { ok: false, error: '입력칸에 초점을 주지 못했습니다 — 페이지가 막고 있을 수 있습니다.' };
+  return { ok: true, type: String(el.getAttribute('type') || 'text').toLowerCase() };
+}
+
 export function pageFill(ref: string, value: string | boolean | number): { ok: boolean; value?: unknown; error?: string } {
   const st = (window as any).__livelyRefs;
   const wr = st && st.doc === document ? st.byId.get(ref) : null;

@@ -6507,6 +6507,26 @@
   "input_hash": "9eb9ca6bc939c6d4"
  },
  {
+  "name": "vault_list",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/vault-ai/list"
+  ],
+  "input_hash": "b2943c4cb678f8b1"
+ },
+ {
+  "name": "browser_fill_secret",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/browser/fill_secret"
+  ],
+  "input_hash": "c3bf4c43fc59f534"
+ },
+ {
   "name": "org_agent_record_set",
   "scope": "admin",
   "mcp": false,

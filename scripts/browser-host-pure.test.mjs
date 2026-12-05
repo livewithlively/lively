@@ -480,7 +480,7 @@ const settle = async (p) => { const t0 = Date.now(); try { return { v: await p, 
   };
   walk(sf2, null);
   eq(calls.sort(), [
-    "case:eval:false", "case:fill:false", "case:read:false", "case:screenshot:true", "case:text:false", "case:upload:false",
+    "case:eval:false", "case:fill:false", "case:fill_secret:false", "case:read:false", "case:screenshot:true", "case:text:false", "case:upload:false",   // fill_secret(#5918)도 대화상자 위에선 거절
     "opAct:false", "opDialog:true", "opNavigate:true",
   ], "DH1 대화상자 위에서 도는 명령은 찍기 · 이동(먼저 닫는다) · 답하기뿐이다");
   ok(/if \(!dialogOk\) blockIfDialog\(t\);/.test(HOST2), "DH2 withTab 이 dialogOk 가 아니면 곧바로 거절한다");

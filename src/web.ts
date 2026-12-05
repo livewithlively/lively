@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
 import { registerNotifyRoutes } from "./v6/notify-routes.js";
 import { registerBrowserRoutes } from "./browser/routes.js";   // #4993 AI·사람 공용 브라우저 — 화면 쪽 스트림·답
+import { registerVaultRoutes } from "./vault/routes.js";   // #5918 암호 관리 — 사람만 여는 칸 · 기기 · 기록
 import { resolveNotifyRoutes } from "./v6/notify-scope.js";
 import type { LivelyUser } from "./context.js";
 import { restMounts, isReadOnlyBlocked, capAllowed, capDenialText } from "./capabilities/index.js";
@@ -532,6 +533,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   // ── AI 와 사람이 같이 쓰는 브라우저(#4993) — 데스크톱 앱 화면이 명령을 받는 스트림(SSE) + 답·상태 자리. ──
   //  AI 쪽 표면은 capability(browser_*), 이건 화면 쪽 배관이다(src/browser/routes.ts 머리말).
   registerBrowserRoutes(app, mw("memory", { perm: "session", level: "write" }), (req) => userOf(req));   // #4993 — 툴과 같은 문(memory · 알림 스트림과 같다)
+  registerVaultRoutes(app, mw("memory"), (req) => userOf(req));   // #5918 — 사람 문(gate.ts)이 따로 있다: 쿠키 세션 또는 등록된 기기 서명만
 
   // ── 정적 프론트 — dist/web.js 기준 레포루트/public. 해시 라우팅이라 서버 폴백 불필요. ──
   const publicDir = fileURLToPath(new URL("../public", import.meta.url));

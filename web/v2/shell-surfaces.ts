@@ -59,6 +59,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   //   셋을 한 앱(보관함)으로 묶지 않았다 — 사람이 찾는 이름이 셋이고(지난 세션 · 휴지통 · 외부 앱 연결) 주소도 이미 셋이다. 화면은 종전 그대로 셸이 직접 그린다(bins.ts · connect.ts).
   archive: { kind: "app", appId: "archive", note: "지난 세션(#1851 → #3778) — 멈춘 세션과 목록에서 치운 세션을 프로젝트로 묶어 보고 그대로 이어서 연다. project=global·single 빌트인. 딥링크 #/archive 가 정본이다." },
   trash: { kind: "app", appId: "trash", note: "휴지통(#1851 → #3778) — 버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지운다. project=global·single 빌트인. 딥링크 #/trash 가 정본이다. ⚠ 클래식 표에도 'trash' 가 있어 라우터에서 이 분기가 먼저 서야 한다(WIKI 옛 휴지통과 다르다)." },
+  passwords: { kind: "app", appId: "passwords", note: "암호 관리(#5918) — 사이트 로그인 칸(아이디 · 비밀번호 · 일회용 번호)을 두고 AI 는 이름으로만 넣어 달라고 한다(값은 등록한 컴퓨터 안에서만 열린다). 내 칸 · 팀 칸 · AI 가 쓴 기록 · 기기. project=global·single 빌트인. 딥링크 #/passwords 가 정본이다. [나] 창 · 세션 카드는 여기로 잇기만 한다." },
   connect: { kind: "app", appId: "connect", note: "외부 앱 연결 — 슬랙 · 노션 · 드라이브 같은 바깥 서비스를 잇는 현황판과 앱마다의 연결 화면. project=global·single 빌트인. 딥링크 #/connect · 앱 하나 #/connect/<앱> · 코드와 데이터 #/connect/_git · #/connect/_db 가 정본이다(서버가 만드는 연결 주소도 이 꼴 — capabilities/connect-status). 자격 · 권한 중개 자체는 서버(OS) 몫이고, 앱인 것은 그 화면이다." },
 };
 
@@ -81,5 +82,5 @@ export function activeNavKey(page: string, id?: string): string {
   const s = SHELL_SURFACES[page];
   if (!s) return "";
   // OS 표면·앱화 대상 중 사이드바 도크에 자리가 있는 것만 활성 표시를 갖는다.
-  return ["inbox", "sources", "taxonomy", "agents", "learn", "builder", "connect", "archive", "trash", "liv"].includes(page) ? page : "";
+  return ["inbox", "sources", "taxonomy", "agents", "learn", "builder", "connect", "archive", "trash", "passwords", "liv"].includes(page) ? page : "";
 }

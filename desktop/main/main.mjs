@@ -11,7 +11,7 @@
 //  ③ 렌더러는 신뢰하지 않는다 — contextIsolation·sandbox 켜고, argv 는 메인이 만든다(ipc-contract).
 //  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 설치·로그인·키트가 갖춰지면 창에 게이트웨이의 /ui/ 를 싣는다.
 //     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱). 마법사(renderer/)는 갖춰지기 전과 노드·점검 설정에만 쓴다.
-import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, autoUpdater as nativeAutoUpdater } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
 import { join, dirname } from "node:path";
@@ -31,6 +31,7 @@ import { appReady, nodeStateOf, webUiUrl, webOrigin, openTargetFor, workspaceDri
 import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
+import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
 import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
@@ -2006,6 +2007,80 @@ ipcMain.handle(IPC_WEB.BROWSER_KEEP_FOCUS, async (e, arg) => {
   const r = focusKeepRequest({ trusted: fromGateway(e), sender: e.sender, id: arg && arg.id, fromId: (n) => webContents.fromId(n) });
   if (!r.target) return { ok: false, error: r.error };
   return keepGuestFocus(r.target);
+});
+// 암호 관리(#5918) — 이 컴퓨터의 열쇠로 잠긴 값을 열어 웹 칸 탭에 **메인이 직접** 친다. 값은 화면(렌더러)에도 · AI 에게도 가지 않는다.
+//  순서: 게이트웨이 화면인가 → 이 화면이 띄운 탭인가(focusKeepRequest) → 이 기기 앞으로 잠긴 상자를 연다(만료 · 모양) →
+//   탭의 실제 주소가 상자 안 사이트(https)인가 → 격리된 세계에서 초점 칸 종류 · 보임 확인 → «매번 묻기» 면 앱 창에 묻는다(기본 = 거절) →
+//   묻는 동안 페이지가 바뀌었을 수 있어 주소 · 칸을 다시 본다 → insertText(사람이 치는 것과 같은 입력 사건) → 글이 들어갔나(길이만) 확인.
+const VAULT_WORLD = 5918;
+let vaultKeys = null;
+const vaultKeysOf = () => vaultKeys || (vaultKeys = createVaultKeys({
+  read: () => { try { return readFileSync(join(app.getPath("userData"), VAULT_KEY_FILE), "utf8"); } catch { return null; } },
+  write: (text) => { mkdirSync(app.getPath("userData"), { recursive: true }); writeFileSync(join(app.getPath("userData"), VAULT_KEY_FILE), text, { mode: 0o600 }); },
+  encrypt: (text) => safeStorage.encryptString(text),
+  decrypt: (buf) => safeStorage.decryptString(buf),
+  available: () => safeStorage.isEncryptionAvailable(),
+}));
+let vaultAsk = Promise.resolve();
+ipcMain.handle(IPC_WEB.VAULT_IDENTITY, (e) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  try { return { ok: true, ...vaultKeysOf().identity(), label: deviceLabel(hostname()).replace(/^lively-desktop@/, "") }; }
+  catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
+ipcMain.handle(IPC_WEB.VAULT_SIGN, (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  try {
+    const keys = vaultKeysOf();
+    const sig = arg?.kind === "register" ? keys.signRegister({ member: arg.member, ts: arg.ts })
+      : keys.signRequest({ method: arg?.method, path: arg?.path, ts: arg?.ts, body_sha: arg?.body_sha });
+    return { ok: true, sig, key_id: keys.identity().key_id };
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
+ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
+  const r = focusKeepRequest({ trusted: fromGateway(e), sender: e.sender, id: arg && arg.id, fromId: (n) => webContents.fromId(n) });
+  if (!r.target) return { outcome: "refused", reason: r.error };
+  const wc = r.target;
+  let keys, me;
+  try { keys = vaultKeysOf(); me = keys.identity(); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
+  const box = arg && arg.sealed && typeof arg.sealed === "object" ? arg.sealed[me.key_id] : null;
+  if (!box) return { outcome: "refused", reason: "이 컴퓨터 앞으로 잠긴 값이 없습니다 — [암호 관리] ▸ [기기]에서 이 컴퓨터가 등록돼 있는지 보세요." };
+  let p;
+  try { p = keys.open(box); } catch (err) { return { outcome: "refused", reason: String(err?.message || err) }; }
+  const check = (phase) => wc.executeJavaScriptInIsolatedWorld(VAULT_WORLD, [{ code: elementCheckSource(p.field, phase) }]).catch(() => null);
+  //  확인과 치기 사이에 페이지가 떠나면(이동 시작) 치지 않는다 — 다른 사이트의 자동 초점 칸이 값을 받는 틈(격리 리뷰 2026-12-05 3번).
+  let moved = false;
+  const onNav = (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame !== false && !isInPlace) moved = true; };
+  wc.on("did-start-navigation", onNav);
+  try {
+    let d = fillUrlDecision(wc.getURL(), p.hosts);
+    if (!d.ok) return { outcome: "refused", reason: d.reason, host: d.host };
+    let c = await check("before");
+    if (!c?.ok) return { outcome: "refused", reason: c?.reason || "입력칸을 확인하지 못했습니다.", host: d.host };
+    if (p.policy !== "always") {
+      const parent = appWin && !appWin.isDestroyed() ? appWin : null;
+      if (parent && !parent.isVisible()) parent.show();
+      const spec = askDialogSpec(p, d.host);
+      const ask = vaultAsk.catch(() => null).then(() => (parent ? dialog.showMessageBox(parent, spec) : dialog.showMessageBox(spec)));
+      vaultAsk = ask;
+      const ans = await ask;
+      if (ans?.response !== 0) return { outcome: "declined", reason: "사람이 거절했습니다.", host: d.host };
+      d = fillUrlDecision(wc.getURL(), p.hosts);
+      if (!d.ok) return { outcome: "refused", reason: "묻는 동안 페이지가 바뀌었습니다 — " + d.reason, host: d.host };
+      c = await check("before");
+      if (!c?.ok) return { outcome: "refused", reason: "묻는 동안 입력칸이 바뀌었습니다 — " + (c?.reason || ""), host: d.host };
+    }
+    //  치기 바로 앞에서 한 번 더 — 주소 · 칸 · 이동 여부.
+    d = fillUrlDecision(wc.getURL(), p.hosts);
+    c = d.ok && !moved ? await check("before") : null;
+    if (!d.ok || moved || !c?.ok) return { outcome: "refused", reason: "넣기 직전에 페이지 · 입력칸이 바뀌었습니다 — 다시 읽고(browser_read) 다시 부탁하세요.", host: d.host };
+    await wc.insertText(p.value);
+    let after = await check("after");
+    if (!after?.ok) {
+      for (const ch of p.value) wc.sendInputEvent({ type: "char", keyCode: ch });
+      after = await check("after");
+    }
+    return after?.ok ? { outcome: "filled", host: d.host } : { outcome: "failed", reason: "값이 입력칸에 들어가지 않았습니다 — browser_handoff 로 사람에게 넘기세요.", host: d.host };
+  } finally { wc.removeListener("did-start-navigation", onNav); }
 });
 // 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
 ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {

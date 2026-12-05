@@ -91,6 +91,13 @@ export const IPC_WEB = {
   BROWSER_DIALOG_READY: "lively-web:browser-dialog-ready",
   BROWSER_DIALOG: "lively-web:browser-dialog",
   BROWSER_DIALOG_ANSWER: "lively-web:browser-dialog-answer",
+  // 암호 관리(#5918) — 이 컴퓨터의 열쇠(desktop/main/vault-device.mjs). 게이트웨이 화면만 부른다.
+  //   VAULT_IDENTITY  { key_id, enc_pub, sign_pub, label } — 공개 열쇠만(등록할 때 화면이 서버에 올린다)
+  //   VAULT_SIGN      { kind: "request", method, path, ts, body_sha } | { kind: "register", member, ts } → { sig } — 정해진 두 꼴에만 서명한다
+  //   VAULT_FILL      { id: 탭 webContents id, sealed: { <key_id>: 상자 } } → { outcome, reason?, host? } — 값은 돌려주지 않는다
+  VAULT_IDENTITY: "lively-web:vault-identity",
+  VAULT_SIGN: "lively-web:vault-sign",
+  VAULT_FILL: "lively-web:vault-fill",
 };
 
 /** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */

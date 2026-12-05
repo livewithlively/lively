@@ -92,6 +92,18 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
       ...(arg && typeof arg.text === "string" ? { text: arg.text.slice(0, 20000) } : {}),
     }),
   } : null,
+  // 암호 관리(#5918) — 이 컴퓨터의 열쇠(메인 desktop/main/vault-device.mjs). 화면은 공개 열쇠 · 서명 · «넣어라» 만 받는다.
+  //  ⚠ 값은 이 다리를 지나지 않는다 — fill 은 잠긴 상자를 메인에 넘기고 결과(넣음 · 거절 · 이유)만 받는다. 개인 열쇠는 메인 밖으로 나오지 않는다.
+  //  있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 [이 컴퓨터 등록]을 그리지 않고, AI 의 넣기는 «앱을 업데이트하세요» 로 거절한다.
+  browserVault: boot.browserSurface ? {
+    identity: () => ipcRenderer.invoke("lively-web:vault-identity"),
+    sign: (arg) => ipcRenderer.invoke("lively-web:vault-sign", {
+      kind: arg && arg.kind === "register" ? "register" : "request",
+      method: String((arg && arg.method) || ""), path: String((arg && arg.path) || ""), body_sha: String((arg && arg.body_sha) || ""),
+      member: String((arg && arg.member) || ""), ts: Number(arg && arg.ts) || 0,
+    }),
+    fill: (arg) => ipcRenderer.invoke("lively-web:vault-fill", { id: Number(arg && arg.id) || 0, sealed: (arg && arg.sealed) || null }),
+  } : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱 + 새 웹이면 이 객체가 없어 웹은 아무것도 그리지 않는다(브라우저도 같다).
   //  · 값을 넣어 두지 않고 물어보게 한다(get) — preload 는 문서 시작 때 한 번 도는데, 업데이트는 그 뒤에 받아진다.
