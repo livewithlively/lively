@@ -53,6 +53,7 @@ import { renderWikiMain } from './wiki-main.js';   // #4233 [위키] 본문 목�
 import { wikiScopeOf } from '../lib/wiki-list.js';
 import { EMPTY_BOOK, closeSlot, closeTabGuests, openGuest, shownSlot, type GuestBook } from '../lib/aside-guests.js';   // #4233 손님 화면 장부(미리보기 = 연 탭 · 고정 문서 = 셸에 하나)
 import { renderConnect, renderConnectApp, renderConnectData } from './connect.js';
+import { renderPasswords } from './passwords.js';   // #5918 암호 관리
 import { mountPanes } from './panes.js';   // 프로젝트 = 세션 화면(#1719 원준 2026-08-20) — 칸으로 나뉜 도킹 화면 하나뿐이다.
 import { refreshDocks } from './pane-dock.js';   // #4443 — 곁칸 독의 설정·고정도 사람이 고른 것(서버 정본)이다
 import { setViewers, activeNow, noteActivity, forgetHeard, SESSION_VIEW_EVENT } from './presence.js';   // #2116 — 열람 도장의 응답에 실려 오는 '지금 보고 있는 사람'
@@ -1449,7 +1450,8 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') return { title: guideTabTitle(parseGuideRoute(segs, parseRoute(route).params)), noAside: true };
   if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
-  if (p === 'trash') return { title: '휴지통', noAside: true };   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
+  if (p === 'trash') return { title: '휴지통', noAside: true };
+  if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
   if (p === 'connect') return { title: !segs[1] ? '외부 앱 연결' : segs[1] === '_git' ? '코드 저장소' : segs[1] === '_db' ? '데이터베이스' : '앱 연결', noAside: true };
   if (p === 'full') return { title: parseRoute(route).params.get('t') || '앱', noAside: true };   // 새 탭으로 연 앱(크게 보기)
   if (p === 'app-open') return { title: '앱 여는 중', noAside: true };   // #4480 앱 주소로 직접 들어온 사람을 앱 주소로 돌려보내는 자리
@@ -1852,6 +1854,16 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       void ensureSingletonAppInstance(page, page === 'archive' ? '지난 세션' : '휴지통')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
+    } else if (page === 'passwords') {
+      //  암호 관리(#5918) — 셸이 직접 그리는 내장 앱. [나] 창 · 세션 카드는 여기로 잇기만 한다.
+      markActive('passwords');
+      noteAppUse('passwords');
+      tab.aside.replaceChildren();
+      void ensureSingletonAppInstance('passwords', '암호 관리')
+        .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
+        .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
+      await renderPasswords(tab.center);
+      if (seq !== tab.seq) return;
     } else if (page === 'connect') {
       markActive('connect');
       noteAppUse('connect');   // #5568 — 외부 앱 연결도 앱이다(위 지난 세션 · 휴지통과 같은 이유)
@@ -2405,6 +2417,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
   else if (page === 'connect') { icon = 'link'; meta = '외부 앱 연결'; }
+  else if (page === 'passwords') { icon = 'lock'; meta = '사이트 로그인 · AI 가 값을 보지 않고 넣기'; }
   //  치워 둔 곳(#1851)은 클래식 지식 앱으로 접히므로(CLASSIC_PAGES) 여기서 먼저 가른다 — 아니면 '지식 트리…'가 붙는다.
   else if (page === 'archive') { icon = 'archive'; meta = '멈춘 세션 · 치운 세션'; }
   else if (page === 'trash') { icon = 'trash'; meta = '버린 세션과 프로젝트'; }

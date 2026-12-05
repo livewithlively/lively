@@ -41,7 +41,7 @@ import { RecordError, type RecordCallCtx, type SessionRead, type Surface } from 
 const HUMAN_LOGIN_LABELS: ReadonlySet<string> = new Set(["device-cli", "라이블리 데스크톱"]);
 
 /** 이 토큰이 사람이 자기 컴퓨터를 연결해 받은 로그인 토큰인가 — 지문 앞자리로 토큰 행을 찾아 이름표를 본다(판정 요청에서만 부른다). */
-async function isPersonalLoginToken(user: LivelyUser): Promise<boolean> {
+export async function isPersonalLoginToken(user: LivelyUser): Promise<boolean> {
   const prefix = user.tokenHashPrefix;
   if (!prefix || !/^[0-9a-f]{12,64}$/.test(prefix)) return false;
   const rows = (await itemsPool.query(

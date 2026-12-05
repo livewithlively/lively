@@ -84,6 +84,11 @@ export interface BTab {
   aiAt: number;              // AI 가 마지막으로 쓴 시각(0 = 쓴 적 없음)
   aiBusy: number;
   paused: boolean;           // 사람이 [AI 멈춤] — 이 탭의 AI 명령을 거절한다
+  /** 암호 관리(#5918) — AI 가 이 탭에서 browser_eval 을 돌린 시각(0 = 없음). 탭이 닫힐 때까지 남는다 — 이 탭에는 값을 넣지 않는다
+   *  (eval 이 심어 둔 코드 · 열어 둔 같은 출처 창이 페이지가 바뀐 뒤에도 남아 넣은 값을 읽을 수 있다). */
+  aiEvalAt: number;
+  /** 암호 관리(#5918) — 값을 넣은 시각(0 = 없음). 페이지가 바뀔 때(did-navigate)까지 eval · console 을 막고 읽기는 값 없이. */
+  secretAt: number;
   console: ConsoleLine[];
   lastError: string;
   handoff: { message: string; resolve: (r: { done: boolean; declined?: boolean }) => void } | null;
@@ -205,7 +210,7 @@ export function ensureTab(key: string, url?: string): BTab {
     ready: new Promise<void>((r) => { markReady = r; }),
     mode: 'cold', anchor: null, anchorId: 0, scale: () => 1,
     layoutW: DEFAULT_W, layoutH: DEFAULT_H, dockZ: 6,
-    createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false,
+    createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false, aiEvalAt: 0, secretAt: 0,
     console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [],
   };
   const syncUrl = (): void => {
@@ -226,7 +231,7 @@ export function ensureTab(key: string, url?: string): BTab {
   });
   view.addEventListener('did-start-loading', () => { t.loading = true; t.lastError = ''; emit({ type: 'nav', key }); });
   view.addEventListener('did-stop-loading', () => { t.loading = false; syncUrl(); });
-  view.addEventListener('did-navigate', () => { zoomOne(); syncUrl(); });
+  view.addEventListener('did-navigate', () => { t.secretAt = 0; zoomOne(); syncUrl(); });   // #5918 넣은 값이 있던 문서는 떠났다 — 읽기 잠금을 푼다(eval 표시는 남는다)
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
   view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
   view.addEventListener('did-fail-load', (e: any) => {

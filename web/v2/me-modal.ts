@@ -178,7 +178,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
 
     const saved = (): void => { paintHead(); opts.onSaved?.(); };
     panes.set('profile', profilePane(data, saved));
-    panes.set('account', accountPane(data, logins));
+    panes.set('account', accountPane(data, logins, close));
     panes.set('look', lookPane(close));
     panes.set('notify', notifyPane());
     const acct = aiAccountPane();  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
@@ -465,7 +465,7 @@ function lookPane(close: () => void): HTMLElement {
 }
 
 // ── ⑥ 계정 · 보안 — 어떻게 들어오는가. 프로필(누구로 보이는가)과 축이 달라 따로 둔다. ──
-function accountPane(data: any, logins: any): HTMLElement {
+function accountPane(data: any, logins: any, close: () => void): HTMLElement {
   const kids: any[] = [];
   //  이메일(로그인 아이디)은 [프로필]에서 옮겨 왔다(원준 2026-09-28) — '어떻게 들어오나'의 일부다.
   if (data.email) {
@@ -477,6 +477,9 @@ function accountPane(data: any, logins: any): HTMLElement {
       el('p', { class: 'prof-hint', style: 'margin:0' }, ...uiText('현재 비밀번호를 확인한 뒤 새 비밀번호로 변경합니다.')))));
   }
   if (logins && logins.oidcAvailable) kids.push(field('회사 계정 로그인', companyLoginRow(logins)));
+  //  사이트 로그인(#5918) — 값과 설정은 [암호 관리] 앱 한 곳에 있다. 이 창은 그리로 잇기만 한다(사본을 두지 않는다).
+  kids.push(el('div', { class: 'v2me-more-k', text: '사이트 로그인' }),
+    moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 일회용 번호) · 이 컴퓨터 등록', close));
   kids.push(selfUpdateField());
   //  [AI 계정 연결]은 이 창의 화면이 됐다(#1898) — 더는 밖으로 내보내지 않는다.
   //  [내 스킬 · 훅]으로 건너가던 '더 자세한 설정' 줄도 뺐다(원준 지시 2026-08-27): 이 칸은

@@ -22,7 +22,7 @@ let bad = all([["home"], ["s:box-1"], ["p:3"]], "section");
 check(bad.length === 0, "A1 홈 · 세션 · 프로젝트는 구역 목록(구역은 세션을 여는 자리)", bad);
 //  #5568(상민님 2026-11-16 «지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 셋 다 앱이 됐다. 앱의 기본은 «사이드바 없음» 이다.
 //   종전엔 지난 세션 · 휴지통이 구역 발치 도크가 여는 화면이라 구역 목록(대개 홈)이 그대로 섰다.
-bad = all([["archive"], ["trash"], ["connect"]], "none");
+bad = all([["archive"], ["trash"], ["connect"], ["passwords"]], "none");
 check(bad.length === 0, "A2 지난 세션 · 휴지통 · 외부 앱 연결은 앱 — 사이드바 없음(구역 목록이 남지 않는다)", bad);
 bad = all([["app:terminal"], ["app:projects2"], ["app:knowledge"]], "section");
 check(bad.length === 0, "A3 구역과 같은 문(세션 목록 · 프로젝트 · 위키 화면)은 구역 목록", bad);
@@ -64,6 +64,7 @@ check(sh("builder", "wiki") === "wiki" && sh("", "sess") === "sess", "B5 앱 화
       ask: "section",   // #5713 요청 주소(그 세션 화면으로 넘기는 경유지 · 못 찾으면 요청 카드) — 구역 사이드바 그대로
       i: "none", full: "none", app: "none", learn: "none", inbox: "none", liv: "none", connect: "none", archive: "none", trash: "none",   // #5568 지난 세션 · 휴지통도 앱
       agents: "none",   // #5827 에이전트 앱 — 화면 가득(목록 · 한 에이전트 · 판정함을 제 화면 안에서 오간다)
+      passwords: "none",   // #5918 암호 관리 — 화면 가득(칸 · 기록 · 기기를 제 화면 안의 보기로 오간다)
       taxonomy: "taxonomy", sources: "sources", f: "sources", builder: "builder",
     };
     const unknown = Object.keys(SHELL_SURFACES).filter((k) => !(k in EXPECT));

@@ -16,7 +16,7 @@ import {
   ensureCapturable, ensureTab, getTab, keyOfTab, markAi, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
   tabVisible, tabsOfSession, wakeTab,
 } from './browser-tabs.js';
-import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
+import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan,
@@ -199,7 +199,7 @@ async function handle(cmd: Cmd): Promise<unknown> {
     case 'navigate': return opNavigate(S, a);
     case 'screenshot': return withTab(S, a, false, (t) => opShot(t, a), false, true);
     case 'act': return opAct(S, a);
-    case 'read': return withTab(S, a, false, async (t) => ({ tab: tabNoOfKey(t.key), ...(await exec(t, callSource(pageRead, { filter: a.filter || 'interactive', query: a.query || '', ref: a.ref || '', max: a.max_nodes || 400 }))) }));
+    case 'read': return withTab(S, a, false, async (t) => ({ tab: tabNoOfKey(t.key), ...(t.secretAt ? { note: SECRET_READ_NOTE } : {}), ...(await exec(t, callSource(pageRead, { filter: a.filter || 'interactive', query: a.query || '', ref: a.ref || '', max: a.max_nodes || 400, hideValues: !!t.secretAt }))) }));
     case 'fill': return withTab(S, a, false, async (t) => {
       let r: any;
       //  값을 넣자(input · change) 페이지가 대화상자를 띄우면 그 자리에서 돌려준다 — 값은 들어갔고 페이지는 그 창에서 멈춰 있다.
@@ -210,12 +210,56 @@ async function handle(cmd: Cmd): Promise<unknown> {
     });
     case 'text': return withTab(S, a, false, async (t) => ({ tab: tabNoOfKey(t.key), ...(await exec(t, callSource(pageText, a.max_chars || 40_000))) }));
     case 'upload': return withTab(S, a, false, (t) => opUpload(t, a));
-    case 'eval': return withTab(S, a, false, (t) => opEval(t, String(a.code || '')));
-    case 'console': return opConsole(S, a);
+    case 'eval': return withTab(S, a, false, (t) => {
+      if (t.secretAt) throw new Error(SECRET_LOCK_MSG);
+      //  표시는 실행 전에 — 돌다 실패해도 페이지엔 이미 무언가 심겼을 수 있다(#5918).
+      t.aiEvalAt = Date.now();
+      try { evalOrigins.add(new URL(t.url).origin); } catch { /* about:blank 등 */ }
+      return opEval(t, String(a.code || ''));
+    });
+    case 'console': {
+      const ct = pickTab(S, a.tab, false);
+      if (ct.secretAt) throw new Error(SECRET_LOCK_MSG);
+      return opConsole(S, a);
+    }
+    case 'fill_secret': return withTab(S, a, false, (t) => opFillSecret(t, a));
     case 'handoff': return opHandoff(S, a);
     case 'dialog': return opDialog(S, a);
     default: throw new Error('모르는 명령입니다: ' + cmd.op + ' — 데스크톱 앱 화면을 새로고침해 최신으로 맞추세요.');
   }
+}
+
+// ── 암호 관리(#5918) ─────────────────────────────────────────────────────────────
+//  값은 이 화면을 지나지 않는다 — 게이트웨이가 이 사람의 기기 열쇠로 잠근 상자(sealed)를 데스크톱 앱 메인에 넘기고, 메인이 열어 탭에 친다.
+//  여기서 하는 일: ① AI 가 eval 을 돌린 탭 · 출처에는 넣지 않는다 ② ref 칸에 초점만 준다 ③ 넣은 탭은 페이지가 바뀔 때까지 읽기 잠금.
+const SECRET_LOCK_MSG = '이 탭에는 방금 암호 관리 값을 넣었습니다 — 페이지가 바뀔 때까지 browser_eval · browser_console 은 막혀 있습니다. 받아 둔 ref 로 [로그인]을 누르세요.';
+const SECRET_READ_NOTE = '암호 관리 값을 넣은 탭이라 입력칸 값은 가려 읽었습니다(페이지가 바뀌면 풀립니다).';
+/** AI 가 eval 을 돌린 출처 — 이 화면이 떠 있는 동안. 같은 출처의 다른 탭에도 넣지 않는다(같은 출처 저장소 · 서비스 워커로 이어질 수 있다). */
+const evalOrigins = new Set<string>();
+
+async function opFillSecret(t: BTab, a: Record<string, any>): Promise<Record<string, unknown>> {
+  const base = { tab: tabNoOfKey(t.key), ref: String(a.ref || '') };
+  const vault = (window as unknown as { livelyDesktop?: { browserVault?: { fill?: (x: unknown) => Promise<any> } } }).livelyDesktop?.browserVault;
+  if (!vault?.fill) throw new Error('이 화면은 암호 관리 값을 넣지 못합니다 — 라이블리 데스크톱 앱(최신)의 웹 칸에서만 넣습니다. 앱을 업데이트하거나 browser_handoff 로 사람에게 넘기세요.');
+  let origin = '';
+  try { origin = new URL(t.url).origin; } catch { /* noop */ }
+  if (t.aiEvalAt || (origin && evalOrigins.has(origin))) {
+    return { ...base, outcome: 'refused', reason: 'AI 가 이 탭(또는 같은 사이트)에서 browser_eval 을 돌렸습니다 — 그 코드가 넣은 값을 읽을 수 있어 넣지 않습니다. 사람에게 넘기거나(browser_handoff), 사람이 앱을 다시 연 뒤 새 탭에서 하세요.' };
+  }
+  const f = await exec(t, callSource(pageFocus, base.ref));
+  if (!f?.ok) return { ...base, outcome: 'refused', reason: f?.error || '입력칸에 초점을 주지 못했습니다.' };
+  let id = 0;
+  try { id = Number(t.view.getWebContentsId()); } catch { /* 아직 안 붙은 탭 */ }
+  if (!id) return { ...base, outcome: 'failed', reason: '탭이 아직 준비되지 않았습니다 — 잠시 뒤 다시 하세요.' };
+  //  잠금은 넣기 **전에** 건다 — 메인이 치는 동안 · 친 뒤에 들어오는 읽기 명령이 값을 보지 못하게. 넣지 않았으면(거절 · 막힘) 되돌린다.
+  const was = t.secretAt;
+  t.secretAt = Date.now();
+  let r: any = null;
+  try { r = await vault.fill({ id, sealed: a.sealed || null }); }
+  catch (e) { r = { outcome: 'failed', reason: (e as Error)?.message || String(e) }; }
+  const outcome = String(r?.outcome || 'failed');
+  if ((outcome === 'refused' || outcome === 'declined') && !was) t.secretAt = 0;
+  return { ...base, outcome, reason: r?.reason || null, host: r?.host || null };
 }
 
 /** 이 세션의 탭을 고른다 — tab 을 주면 그 번호, 아니면 AI 가 지금 쓰는 탭 → 사람에게 보이는 탭 → 아무 탭 → 저장된 주소(dormant). */

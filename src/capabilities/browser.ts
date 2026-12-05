@@ -33,7 +33,7 @@ function guard(user: LivelyUser): string {
 }
 
 /** 중계 오류 → HTTP 상태(REST)와 그대로의 문구(MCP isError). 문구가 곧 AI 의 다음 행동이라 고치지 않는다. */
-async function run(user: LivelyUser, ctx: CapabilityCtx | undefined, op: string, args: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+export async function run(user: LivelyUser, ctx: CapabilityCtx | undefined, op: string, args: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
   const key = guard(user);
   try {
     return await browserRelay.call(key, { op, session: ctx?.session ?? null, args }, timeoutMs);
