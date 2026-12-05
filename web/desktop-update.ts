@@ -33,6 +33,16 @@ const bridge = (): UpdateBridge | null => {
 /** 이 화면이 데스크톱 앱 안이고, 그 앱이 업데이트를 스스로 받아 두는 판인가. */
 export function hasDesktopUpdate(): boolean { return !!bridge(); }
 
+/** 받아 둔 업데이트의 지금 상태 — 데스크톱 앱 밖 · 이 다리가 없는 구 앱 · 묻지 못함이면 null.
+ *  암호 관리(#5918)가 «앱을 새 버전으로 바꾸세요» 자리에서 그 자리의 버튼을 켤지 정할 때 쓴다(발치 띠와 같은 값). */
+export async function desktopUpdateState(): Promise<UpdateState | null> {
+  const b = bridge();
+  if (!b) return null;
+  try { return norm(await b.get()); } catch (_) { return null; }
+}
+/** 받아 둔 업데이트를 지금 반영한다 — 발치 띠의 [다시 시작하여 반영하기]와 같은 길(앱이 닫히고 새 판으로 다시 뜬다). */
+export function applyDesktopUpdate(): Promise<void> { return apply(); }
+
 type Variant = 'bar' | 'row';
 interface Slot { variant: Variant; seen: boolean }   // seen = 한 번이라도 문서에 붙은 적이 있다(아래 정리 규칙)
 const hosts = new Map<HTMLElement, Slot>();
