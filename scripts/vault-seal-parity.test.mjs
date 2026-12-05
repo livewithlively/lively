@@ -135,5 +135,10 @@ const fill = main.slice(main.indexOf("ipcMain.handle(IPC_WEB.VAULT_FILL"), main.
 assert.ok(fill.indexOf("did-start-navigation") > 0 && fill.indexOf("moved") < fill.indexOf("await wc.insertText"));
 assert.ok(/if \(!d\.ok \|\| moved \|\| !c\?\.ok\) return/.test(fill) && fill.lastIndexOf("fillUrlDecision") < fill.indexOf("await wc.insertText"));
 ok("W4 메인 — 치기 바로 앞에서 주소 · 칸 · 이동을 다시 본다");
+const pwUi = readFileSync(join(root, "web/v2/passwords.ts"), "utf8");
+//  DOM append · replaceChildren 은 null 을 글자 «null» 로 넣는다 — 빌 수 있는 자리가 든 호출은 kids() 로 거른다(화면에 «null» 이 뜨던 것).
+for (const call of ["page.append(...kids(head(), deviceBanner(", "lines.append(...kids(", "body.replaceChildren(...kids("]) assert.ok(pwUi.includes(call), call);
+assert.ok(!/\.(append|replaceChildren)\([^()]*\? [^()]*: null/.test(pwUi), "삼항 null 을 DOM 에 바로 넣지 않는다");
+ok("W5 화면 — 빈 자리(null)가 글자로 뜨지 않는다");
 
 console.log(`\nvault-seal-parity: ${pass} 단언 통과`);

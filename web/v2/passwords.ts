@@ -57,6 +57,10 @@ async function vapi(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown
 
 const ui = { view: 'items' as 'items' | 'uses' | 'devices', q: '' };
 
+/** DOM 의 append · replaceChildren 은 null 을 글자 «null» 로 넣는다(el() 과 달리) — 빈 자리는 여기서 뺀다. */
+const kids = (...xs: Array<Node | string | null | undefined | false>): Array<Node | string> =>
+  xs.filter((x): x is Node | string => x !== null && x !== undefined && x !== false);
+
 export async function renderPasswords(host: HTMLElement): Promise<void> {
   host.replaceChildren(el('div', { class: 'pw-page' }, el('p', { class: 'pw-muted', text: '불러오는 중…' })));
   let st: VState;
@@ -79,7 +83,7 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
     b.addEventListener('click', () => { ui.view = k; void renderPasswords(host); });
     tabs.append(b);
   }
-  page.append(head(), deviceBanner(st, () => renderPasswords(host)), tabs, body);
+  page.append(...kids(head(), deviceBanner(st, () => renderPasswords(host)), tabs, body));
   host.replaceChildren(page);
   const again = () => renderPasswords(host);
   if (ui.view === 'items') renderItems(body, st, again);
@@ -181,11 +185,18 @@ function openDetail(it: Item, st: VState, again: () => void): void {
       try { const r = await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/reveal`, 'POST', { field: f }); return String(r?.value ?? ''); }
       catch (e) { toast((e as Error)?.message || String(e), true); return null; }
     };
+    const showLabel = f === 'otp' ? '지금 번호' : '보기';
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const mask = (): void => {
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+      out.textContent = '••••••••'; show.textContent = showLabel;
+    };
     show.addEventListener('click', async () => {
+      if (hideTimer) { mask(); return; }   // 보이는 중이면 [가리기]
       const v = await reveal();
       if (v === null) return;
-      out.textContent = v;
-      setTimeout(() => { if (out.isConnected) out.textContent = f === 'username' ? (it.username || '') : '••••••••'; }, 20_000);
+      out.textContent = v; show.textContent = '가리기';
+      hideTimer = setTimeout(() => { if (out.isConnected) mask(); }, 20_000);   // 20초 뒤 저절로 가린다
     });
     copy.addEventListener('click', async () => {
       const v = f === 'username' && it.username ? it.username : await reveal();
@@ -195,13 +206,13 @@ function openDetail(it: Item, st: VState, again: () => void): void {
     return el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: FIELD_LABEL[f] }), out, f === 'username' ? null : show, copy);
   };
   const owner = it.owner.startsWith('team:') ? `팀 ${st.teams.find((t) => `team:${t.id}` === it.owner)?.name || it.owner}` : '나';
-  lines.append(
+  lines.append(...kids(
     el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: '사이트' }), el('span', { text: it.hosts.join(' · ') })),
     el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: '누구 것' }), el('span', { text: owner })),
     el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: 'AI 규칙' }), el('span', { text: `${POLICY_LABEL[it.ai_policy]} — ${POLICY_HELP[it.ai_policy]}` })),
     ...it.fields.map(valueLine),
     it.note ? el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: '메모' }), el('span', { text: it.note })) : null,
-    el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: '고친 때' }), el('span', { text: it.updated_at ? `${relTime(it.updated_at)} · ${personDisplayName(it.updated_by || '') || it.updated_by || ''}` : '' })));
+    el('div', { class: 'pw-kv' }, el('span', { class: 'pw-k', text: '고친 때' }), el('span', { text: it.updated_at ? `${relTime(it.updated_at)} · ${personDisplayName(it.updated_by || '') || it.updated_by || ''}` : '' }))));
   const edit = el('button', { class: 'btn btn-primary btn-sm', text: '고치기' });
   const del = el('button', { class: 'btn btn-ghost btn-sm pw-danger', text: '지우기' });
   const ov = overlay(it.title, lines, el('div', { class: 'pw-actions' }, edit, del));
@@ -299,8 +310,8 @@ function renderDevices(body: HTMLElement, st: VState, again: () => void): void {
         el('span', { class: 'pw-row-sub', text: `등록 ${d.created_at ? relTime(d.created_at) : ''}` + (d.last_seen_at ? ` · 마지막 ${relTime(d.last_seen_at)}` : '') + (d.revoked_at ? ` · 끊음 ${relTime(d.revoked_at)}` : '') })),
       d.revoked_at ? null : cut);
   });
-  body.replaceChildren(
+  body.replaceChildren(...kids(
     el('p', { class: 'pw-muted', text: '값은 여기 있는 컴퓨터 앞으로만 잠가 보냅니다. 열쇠는 각 컴퓨터의 키체인에 있습니다. 모르는 컴퓨터가 보이면 바로 끊으세요.' }),
     vaultBridge() && !st.this_device ? el('div', { class: 'pw-tools' }, registerButton(st.me, again)) : null,
-    rows.length ? el('div', { class: 'pw-list' }, ...rows) : el('div', { class: 'pw-empty' }, el('p', { text: '등록한 컴퓨터가 없습니다.' })));
+    rows.length ? el('div', { class: 'pw-list' }, ...rows) : el('div', { class: 'pw-empty' }, el('p', { text: '등록한 컴퓨터가 없습니다.' }))));
 }
