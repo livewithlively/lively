@@ -170,6 +170,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     -- #5827 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
     --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT false;
+    -- #5918 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
+    --  꺼진 워크스페이스에는 주소 · 도구 · 앱이 없다(저장한 칸은 남는다). 읽기 · 쓰기는 vault/enabled.ts 가 따로 한다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT false;
     -- #1291 맥락 유형별 공개범위 켜기/끄기. 키가 없으면 '켜짐'(현행 동작) — 새 축이 추가돼도 자동으로 켜진 채 시작한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS visibility_axes JSONB NOT NULL DEFAULT '{}'::jsonb;
     -- #5598 새 프로젝트 공개 방식 — 'invite'(초대제: 만든 사람과 초대한 사람만) | 'open'(전체 공개: 초안만 닫혔다가 풀리면 전원).

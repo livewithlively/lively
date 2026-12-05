@@ -46,7 +46,7 @@ export interface AppDef {
   hidden?: boolean;
   /** 워크스페이스 스위치(#5827) — 그 스위치가 켜진 워크스페이스에서만 선다(lib/state featureOn — 내 정보의 그 이름 칸이 true 일 때).
    *  꺼진 워크스페이스에서는 앱 찾기 · 최근 · 고정 · 통합검색 어디에도 서지 않는다. 주소로 들어오면 그 화면이 «켜져 있지 않다» 고 말한다. */
-  needs?: 'agent_record';
+  needs?: 'agent_record' | 'vault';
   /** 화면에 안 보이는 검색어(#4233). 이름을 바꾼 앱이 옛 이름으로도 찾히게 한다(lib/app-match.ts). */
   aka?: readonly string[];
   /** 앱 찾기에서 서는 묶음(#4554). 없으면 'base'(기본 앱) — 아래 PAD_GROUPS. */
@@ -99,7 +99,8 @@ export const APPS: AppDef[] = [
   { key: 'archive', title: '지난 세션', desc: '멈춘 세션과 목록에서 치운 세션 · 그대로 이어서 열기', route: 'archive', tab: null, icon: 'archive', kind: 'native', aka: ['아카이브', '보관함', '치운 세션'] },
   { key: 'trash', title: '휴지통', desc: '버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지우기', route: 'trash', tab: null, icon: 'trash', kind: 'native', aka: ['삭제한 것', '지운 것'] },
   //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 셸이 직접 그린다(passwords.ts).
-  { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디 · 비밀번호 · 일회용 번호)을 두고 AI 가 값을 보지 않고 넣게', route: 'passwords', tab: null, icon: 'lock', kind: 'native', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
+  //   암호 관리가 켜진 워크스페이스에서만 선다(needs — 기본 꺼짐 · 서버 vault/enabled.ts). 원준 2026-12-06 «위험하니까 거기까지 닫진 않았으면» — 구축형에 딸려 가도 안 보이게.
+  { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디 · 비밀번호 · 2단계 인증)을 저장해 두고 AI 가 값을 보지 않고 넣게', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
   //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨고 기본 앱에서 뺐다 — 앱 찾기의 「워크스페이스 앱」 묶음에 선다.
   //   표의 맨 끝에 둔다: 최근 연 앱이 모자랄 때 채우는 순서가 표 순서라(recentApps · 레일), 맨 앞에 두면 처음 온 사람의
   //   최근 줄 첫 칸이 기본 앱이 아닌 이 앱이 된다. 옛 이름은 검색어(aka)로만 남는다. 키 · 주소(#/app/dashboard)는 그대로다.

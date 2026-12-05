@@ -8,11 +8,13 @@
 //
 // 왜 capability 가 아니라 라우트인가: 이 길들은 AI 표면에 두면 안 된다(사람만). MCP 에 없고, REST 어댑터의 공통 문(토큰이면 통과)을 타지 않는다.
 //  AI 가 쓰는 것은 capabilities/vault.ts 의 vault_list · browser_fill_secret 둘뿐이다(값을 보지 않는다).
+// 모든 길은 암호 관리가 켜진 워크스페이스에서만 열린다(vault/enabled.ts · 기본 꺼짐) — 꺼진 곳에서는 404 { code: not_enabled }.
 import type express from "express";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../capabilities/rest-util.js";
 import { logger } from "../log.js";
 import { REGISTER_NEEDS_SESSION, requireVaultHuman } from "./gate.js";
+import { VAULT_OFF, vaultEnabled } from "./enabled.js";
 import { normalizeItemInput, ownerOfScope, VAULT_FIELDS, type VaultField } from "./plan.js";
 import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import {
@@ -30,7 +32,8 @@ function send(fn: H): express.RequestHandler {
     fn(req, res).then((out) => { if (!res.headersSent) res.json(out); }).catch((e: unknown) => {
       const status = e instanceof HttpError ? e.status : 500;
       if (status >= 500) logger.error({ err: String((e as Error)?.stack || e) }, "[vault] 처리 실패");
-      if (!res.headersSent) res.status(status).json({ error: status >= 500 ? "암호 관리 처리에 실패했습니다" : (e as Error).message });
+      const code = e instanceof HttpError ? e.body?.code : undefined;
+      if (!res.headersSent) res.status(status).json({ error: status >= 500 ? "암호 관리 처리에 실패했습니다" : (e as Error).message, ...(code ? { code } : {}) });
     });
   };
 }
@@ -48,7 +51,11 @@ export function registerVaultRoutes(
   mw: express.RequestHandler[],
   userOf: (req: express.Request) => LivelyUser | undefined,
 ): void {
-  const human = (req: express.Request) => requireVaultHuman(req, userOf(req));
+  //  켜져 있는지를 사람 문보다 먼저 본다 — 꺼진 워크스페이스에서는 누가 와도 같은 404 다(이 기능이 없는 것과 같다).
+  const human = async (req: express.Request) => {
+    if (!(await vaultEnabled())) throw new HttpError(404, VAULT_OFF, { body: { code: "not_enabled" } });
+    return requireVaultHuman(req, userOf(req));
+  };
 
   app.get("/api/ui/vault/state", ...mw, send(async (req) => {
     const h = await human(req);

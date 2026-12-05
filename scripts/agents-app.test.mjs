@@ -309,7 +309,8 @@ if (M) {
   const APPS = code(read("web/v2/apps.ts")), RAIL = code(read("web/v2/rail.ts")), MAIN = code(read("web/v2/main.ts")), UI2 = code(read("web/v2/agents.ts")), STATE = code(read("web/lib/state.ts"));
   const row = (APPS.match(/\{ key: 'agents',[^\n]*\}/) || [""])[0];
   ok(/needs: 'agent_record'/.test(row), "A1 앱 표의 에이전트 줄이 스위치(agent_record)에 묶여 있다", row.slice(0, 160));
-  ok((APPS.match(/needs: '/g) || []).length === 1, "A6 스위치에 묶인 줄은 에이전트 하나다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
+  //  #5918 — 암호 관리(vault)도 스위치에 묶였다(scripts/vault-switch.test.mjs). 그 밖의 줄은 종전 그대로다.
+  ok(isDeepStrictEqual((APPS.match(/needs: '[a-z_]+'/g) || []), ["needs: 'agent_record'", "needs: 'vault'"]), "A6 스위치에 묶인 줄은 에이전트 · 암호 관리 둘이다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
   ok(/export function appShown\(a: AppDef\): boolean \{ return appShownBy\(a, navOn, featureOn\); \}/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{ return APPS\.filter\(appShown\); \}/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
   ok(/!shadowedByNative\(a, natives\)/.test(APPS) && /const natives = APPS\.filter\(\(x\) => x\.kind === 'native'\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
   ok((RAIL.match(/appShown\(a\)/g) || []).length === 2 && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);

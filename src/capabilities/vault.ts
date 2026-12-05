@@ -6,6 +6,8 @@
 //     메인이 ① 그 탭의 실제 주소가 칸의 사이트(https)인지 ② «매번 묻기» 면 사람이 [넣기]를 눌렀는지 ③ 입력칸이 그 종류인지 본 뒤 직접 친다.
 //     결과에는 값이 없다. 넣은 탭은 페이지가 바뀔 때까지 eval · console 이 막히고 읽기는 값 없이 된다(web/v2/browser-host.ts).
 //  칸을 만들고 고치는 길은 AI 에게 없다(사람 화면 · vault/routes.ts). ai_policy=never 칸은 이 툴로 쓸 수 없다.
+//  두 툴은 암호 관리가 켜진 워크스페이스에만 있다(vault/enabled.ts · 기본 꺼짐) — 꺼진 곳에서는 도구 목록에 없고 불러도 404 다.
+//  org_vault_set — 그 스위치를 바꾸는 관리자 창구(REST 만 · 세션의 도구 목록에는 싣지 않는다).
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
@@ -15,8 +17,16 @@ import { run as browserRun } from "./browser.js";
 import { AI_POLICY_LABEL, FIELD_LABEL, VAULT_FIELDS, urlAllowed, type VaultField } from "../vault/plan.js";
 import { sealFill, type FillPayload } from "../vault/seal.js";
 import { finishUse, itemValue, listDevices, listItems, logUse, ownerKeysOf, touchItem, type VaultItem } from "../vault/store.js";
+import { setVaultEnabled, VAULT_APP_ID, VAULT_MCP_TOOL_NAMES, VAULT_OFF, vaultEnabled } from "../vault/enabled.js";
+import { addToolGate } from "../mcp/mcp-surface.js";
+import { logger } from "../log.js";
 
 const FILL_TTL_MS = 60_000;
+
+/** 꺼진 워크스페이스에서는 이 기능이 없는 것과 같다(404). */
+async function requireVaultOn(): Promise<void> {
+  if (!(await vaultEnabled())) throw new HttpError(404, VAULT_OFF, { body: { code: "not_enabled" } });
+}
 
 function memberOf(user: LivelyUser): string {
   if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
@@ -51,6 +61,7 @@ const vaultList: Capability = {
   input: listInput,
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/vault-ai/list"], parse: (req) => ({ site: typeof req.query.site === "string" ? req.query.site : undefined }) }] },
   handler: async (input: z.infer<z.ZodObject<typeof listInput>>, user: LivelyUser) => {
+    await requireVaultOn();
     const member = memberOf(user);
     const { owners, teams } = await ownerKeysOf(member);
     let items = await listItems(owners);
@@ -68,7 +79,7 @@ const vaultList: Capability = {
       })),
       devices,
       note: devices === 0
-        ? "값을 받을 기기가 아직 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [기기]에서 이 컴퓨터를 등록해야 browser_fill_secret 이 됩니다."
+        ? "값을 받을 기기가 아직 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 browser_fill_secret 이 됩니다."
         : "값은 보이지 않습니다. browser_fill_secret { item, field, ref } 로 넣으세요.",
     };
   },
@@ -102,6 +113,7 @@ const browserFillSecret: Capability = {
     return r.data as Record<string, unknown>;
   } }] },
   handler: async (input: FillInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    await requireVaultOn();
     const member = memberOf(user);
     const field = input.field as VaultField;
     const { owners } = await ownerKeysOf(member);
@@ -117,7 +129,7 @@ const browserFillSecret: Capability = {
     }
     const devices = await listDevices(member, { active: true });
     if (!devices.length) {
-      await refuse(409, "no_device", "값을 받을 기기가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [기기]에서 이 컴퓨터를 등록해야 합니다. 등록 전에는 browser_handoff 로 사람에게 입력을 부탁하세요.");
+      await refuse(409, "no_device", "값을 받을 기기가 없습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 합니다. 등록 전에는 browser_handoff 로 사람에게 입력을 부탁하세요.");
     }
     const value = await itemValue(item.id, field);
     if (value === null) throw new HttpError(400, `«${item.title}» 칸의 ${FIELD_LABEL[field]}을(를) 만들지 못했습니다 — 사람에게 칸을 확인해 달라고 하세요`);
@@ -150,4 +162,39 @@ const browserFillSecret: Capability = {
   },
 };
 
-export const vaultCapabilities: Capability[] = [vaultList, browserFillSecret];
+// ── org_vault_set — 워크스페이스 스위치 ─────────────────────────────────────
+const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
+
+const vaultSet: Capability = {
+  name: "org_vault_set",
+  title: "암호 관리 켜기/끄기",
+  description: "이 워크스페이스에서 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret)를 켜거나 끈다. 기본은 꺼짐. "
+    + "켜면 /api/ui/vault/* 가 열리고 앱 찾기 · [나] 창에 「암호 관리」 가 서고(화면을 새로 고친 뒤) 세션의 도구 목록에 두 도구가 실린다(새로 붙는 세션부터). "
+    + "끄면 저장한 칸 · 기기 · 기록은 그대로 남고 길만 닫힌다. 관리자만 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 vault.",
+  scope: "admin",
+  mutates: true,
+  input: { enabled: z.boolean().describe("true = 켠다 · false = 끈다(저장한 칸은 남는다)") },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/vault"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
+    if (user?.appId) throw new HttpError(403, "앱의 자격으로는 암호 관리를 켜거나 끌 수 없습니다 — 관리자가 바꿉니다");
+    if (typeof input?.enabled !== "boolean") throw new HttpError(400, "enabled 는 true · false 형식이어야 합니다");
+    const out = await setVaultEnabled(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
+    //  켰으면 「암호 관리」 앱의 빌트인 패키지를 지금 깐다(부팅의 시딩은 꺼진 워크스페이스를 건너뛰었다). 못 깔아도 스위치는 켜진 채다 —
+    //   화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다.
+    let app: "installed" | "unchanged" | "failed" | null = null;
+    if (out.enabled) {
+      try {
+        const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
+        const r = await seedBuiltinApps(undefined, undefined, { only: [VAULT_APP_ID] });
+        const { getApp } = await import("../org/store/apps.js");
+        app = r.seeded.includes(VAULT_APP_ID) || r.updated.includes(VAULT_APP_ID) ? "installed" : (await getApp(VAULT_APP_ID)) ? "unchanged" : "failed";
+      } catch (err) { logger.warn({ err }, "암호 관리 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
+    }
+    return { ...out, app };
+  },
+};
+
+export const vaultCapabilities: Capability[] = [vaultList, browserFillSecret, vaultSet];
+
+//  세션에 싣는 두 도구는 암호 관리가 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
+addToolGate(VAULT_MCP_TOOL_NAMES, vaultEnabled);

@@ -42,7 +42,7 @@ export function createVaultKeys(io) {
     if (raw) {
       let j;
       try { j = JSON.parse(raw); } catch { j = null; }
-      if (!j || j.v !== 1 || !RAW_RE.test(j.enc_pub || "") || !RAW_RE.test(j.sign_pub || "")) throw new Error("암호 관리 열쇠 파일이 깨졌습니다 — [암호 관리] ▸ [기기]에서 이 기기를 끊고 다시 등록하세요.");
+      if (!j || j.v !== 1 || !RAW_RE.test(j.enc_pub || "") || !RAW_RE.test(j.sign_pub || "")) throw new Error("암호 관리 열쇠 파일이 깨졌습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터 연결을 끊고 다시 연결하세요.");
       //  ⚠ 못 열면 새로 만들지 않는다 — 키체인이 잠시 잠겼을 뿐인데 열쇠를 갈아엎으면 등록이 통째로 끊긴다.
       const encD = io.decrypt(Buffer.from(j.enc_priv, "base64"));
       const signD = io.decrypt(Buffer.from(j.sign_priv, "base64"));
