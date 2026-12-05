@@ -6527,6 +6527,16 @@
   "input_hash": "c3bf4c43fc59f534"
  },
  {
+  "name": "org_vault_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/vault"
+  ],
+  "input_hash": "3124a7931e5f17d6"
+ },
+ {
   "name": "org_agent_record_set",
   "scope": "admin",
   "mcp": false,

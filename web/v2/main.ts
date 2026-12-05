@@ -1856,12 +1856,15 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
     } else if (page === 'passwords') {
       //  암호 관리(#5918) — 셸이 직접 그리는 내장 앱. [나] 창 · 세션 카드는 여기로 잇기만 한다.
+      //  암호 관리가 꺼진 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다(passwords.ts).
       markActive('passwords');
-      noteAppUse('passwords');
       tab.aside.replaceChildren();
-      void ensureSingletonAppInstance('passwords', '암호 관리')
-        .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
-        .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
+      if (featureOn('vault')) {
+        noteAppUse('passwords');
+        void ensureSingletonAppInstance('passwords', '암호 관리')
+          .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
+          .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
+      }
       await renderPasswords(tab.center);
       if (seq !== tab.seq) return;
     } else if (page === 'connect') {
