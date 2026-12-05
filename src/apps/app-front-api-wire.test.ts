@@ -28,6 +28,7 @@ const api: AppFrontApiDeps = {
   runTool: async (_who, _app, name, args) => { calls.push({ name, args }); return { ran: name, args }; },
   prefsGet: async () => ({ prefs: {} }), prefsSet: async (_w, _a, patch) => ({ prefs: patch }),
   gatewayBase: async () => "https://lively-46e3.app.lvly.io",
+  people: async () => [],
 };
 const member = { id: "alice", kind: "human", display_name: "앨리스", nickname: null, use_nickname: false, email: "a@x.io", identities: [], body_md: "",
   avatar: null, avatar_char: null, avatar_color: null, state: "active", scopes: ["memory"], sort: 0, version: 1, updated_at: null, updated_by: null } as unknown as OrgMember;

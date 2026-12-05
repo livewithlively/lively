@@ -28,6 +28,7 @@
 //     스트림을 유지할 이유가 없고, 돌아오는 순간 visibilitychange 가 한 판 당긴다(main.ts).
 import { TOKEN_KEY, apiUrl } from '../core.js';
 import { parseSse, retryDelay, stableConnection } from './sse.js';
+import { refreshPeopleAvatars } from '../lib/avatar.js';
 import { setViewers, type Viewer } from './presence.js';
 import { BrowserRevealHub, type BrowserRevealEvent } from '../lib/browser-reveal.js';
 
@@ -170,6 +171,10 @@ async function connect(onChange: () => void): Promise<void> {
         } else if (ev && ev.type === 'presence') {
           const p = ev as unknown as { session?: string; viewers?: Viewer[] };
           if (p.session) setViewers(p.session, p.viewers);
+        } else if (ev && (ev as { type?: string }).type === 'people') {
+          //  #5918 누군가의 얼굴(이름 · 사진 · 글자 · 색)이 바뀌었다 — 명부를 다시 읽어 떠 있는 얼굴과 앱 화면(lively.people)에 넘긴다.
+          //   사이드바 목록을 다시 읽을 일은 아니다(얼굴은 명부에서 다시 칠한다).
+          void refreshPeopleAvatars();
         } else rest++;
       }
       if (rest) onChange();

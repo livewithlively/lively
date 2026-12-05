@@ -43,8 +43,13 @@
 //    lively.ui.insets / lively.ui.onInsets(cb) → 호스트가 이 화면의 가장자리를 가리는 폭(px) { top, right, bottom, left } (#4592 — 곁칸의 독).
 //                                                같은 값이 CSS 변수 --lively-inset-top/right/bottom/left 로도 심긴다(없으면 0px 로 쓰면 된다) —
 //                                                바닥에 붙인 단추와 스크롤의 끝을 그만큼 올리면 가려지지 않는다.
-//    await lively.me()                       → { member:{ id, name, email }, workspace:{ slug }, app:{ id, variant }, session } — 보는 사람(#4482).
+//    await lively.me()                       → { member:{ id, name, email, face }, workspace:{ slug }, app:{ id, variant }, session } — 보는 사람(#4482).
 //                                                도구 선언 없이 쓴다. session 은 세션에 붙은 앱 칸에서 연 화면만(새 탭 · 폰은 늘 null).
+//    await lively.people()                   → [{ id, name, image, char, color, kind? }] — 워크스페이스의 얼굴 명부(#5918). 워크스페이스가 그리는
+//                                                얼굴과 **같은 값**이다: image(사진 data URL)가 있으면 그것을, 없으면 char(글자)를 color(배경색) 위에
+//                                                동그라미로. 앱이 제 색 목록 · 이름 해시로 얼굴을 짓지 않는다(도구 선언 없이 쓴다). me().member.face 도 같은 꼴.
+//    lively.onPeopleChange(function (people) { … }) → 누가 프로필(이름 · 사진 · 글자 · 색)을 고쳤다 — 새 명부가 온다. 그 자리에서 다시 칠한다.
+//                                                돌려주는 함수를 부르면 끊는다. 맨몸(새 탭 · 폰)에선 화면이 다시 보일 때 한 번 다시 읽어 온다.
 //    await lively.requestConsent()           → 이 앱 사용 동의를 청한다(#4482 — 앱이 /_lively/* 를 fetch 로 직접 부르다 403 consent_required 를
 //                                                받았을 때). 라이블리 안이면 그 자리 동의 창(사람이 누른 동작 안에서만) → { granted }, 새 탭이면 라이블리의
 //                                                동의 화면으로 갔다가 이 화면으로 돌아온다.
@@ -185,10 +190,11 @@ export const APP_RUNTIME_JS = `
         var page = null;
         try { page = new URLSearchParams(location.search).get('page'); } catch (_) { page = null; }
         return { host: null, app: (me && me.app && me.app.id) || null, instance: null, state: null, page: page, session: null, standalone: true,
-          capabilities: { tools: true, menu: false, chrome: false, expand: false, files_all: false, chat: false, me: true, grant: true, standalone: true } };
+          capabilities: { tools: true, menu: false, chrome: false, expand: false, files_all: false, chat: false, me: true, people: true, grant: true, standalone: true } };
       });
     }
     if (method === 'ui/me') return http('GET', '/me').then(function (me) { if (me) me.session = null; return me; });
+    if (method === 'ui/people') return http('GET', '/people');
     if (method === 'tools/call') return http('POST', '/tools/' + encodeURIComponent(String(p.name || '')), p.arguments || {});
     if (method === 'prefs/get') return http('GET', '/prefs');
     if (method === 'prefs/set') return http('POST', '/prefs', { patch: p.patch || {} });
@@ -230,6 +236,7 @@ export const APP_RUNTIME_JS = `
       else if (m.method === 'ui/notifications/prefs-open') fire('prefs-open', m.params || {});
       else if (m.method === 'ui/notifications/state') { api.state = (m.params && m.params.state && typeof m.params.state === 'object') ? m.params.state : null; fire('state', m.params || {}); }   // #4769 호스트가 새 state 를 밀었다(알림을 눌러 그 자리로)
       else if (m.method === 'ui/notifications/insets') applyInsets(m.params || {});
+      else if (m.method === 'ui/notifications/people') fire('people', (m.params && m.params.people) || []);   // #5918 얼굴 명부가 바뀌었다
       return;
     }
     var p = pend[m.id];
@@ -310,6 +317,15 @@ export const APP_RUNTIME_JS = `
       return post('ui/me', {}).then(function (m) { if (m && !standalone && api.session && !m.session) m.session = api.session; return m; });
     },
     requestConsent: function () { return post('ui/grant', {}); },
+    people: function () { return post('ui/people', {}).then(function (r) { return (r && r.people) || []; }); },
+    onPeopleChange: function (cb) {
+      var off = subscribe('people', cb);
+      if (!alone || typeof cb !== 'function' || typeof document === 'undefined') return off;
+      //  맨몸(새 탭 · 폰)엔 밀어 줄 라이블리 화면이 없다 — 화면이 다시 보일 때 명부를 다시 읽어 넘긴다.
+      var onVis = function () { if (document.visibilityState === 'visible') api.people().then(function (p) { cb(p); }, function () {}); };
+      document.addEventListener('visibilitychange', onVis);
+      return function () { off(); document.removeEventListener('visibilitychange', onVis); };
+    },
     tools: {
       call: function (name, args) { return post('tools/call', { name: String(name), arguments: args || {} }); }
     },

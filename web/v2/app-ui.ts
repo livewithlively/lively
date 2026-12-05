@@ -26,6 +26,7 @@ import { putIntoSession } from './sess-input.js';   // #4594 멈춘 세션에 �
 //   앱 화면 묶음이 커지고, 창이 없는 곳에서 이 모듈을 실으면 그 묶음이 터진다(scripts/session-app-pane.test.mjs 가 잡았다).
 //   대신 셸이 듣는 같은 오리진 신호(OMNI_MSG, 가벼운 lib/omni-chord.ts 에 한 벌)를 이 창에 보낸다 — 셸의 bindOmniKey 가 받아 연다.
 import { OMNI_MSG } from '../lib/omni-chord.js';
+import { faceFor, loadPeopleAvatars, onPeopleChanged, peopleFaces } from '../lib/avatar.js';   // #5918 앱에 주는 얼굴 = 워크스페이스 얼굴(lively.people)
 let lastOmniAsk = 0;   // 앱이 보낸 «통합검색 열기» 의 마지막 때(1초에 한 번)
 
 /**
@@ -162,6 +163,17 @@ export function pushAppState(appId: string, state: Record<string, unknown>): num
   liveFrames.get(appId)?.forEach((f) => { if (f.root.isConnected) { f.notify('ui/notifications/state', { state }); n++; } });
   return n;
 }
+/**
+ * #5918 얼굴 명부가 새로 읽혔다(누군가 프로필을 고쳤다 — live-sync 의 people 사건) — lively.onPeopleChange 를 건 앱 화면에 새 명부를 민다.
+ *  앱마다 따로 색 목록을 두지 않고 이 값으로만 그리면, 프로필을 고친 순간 모든 앱의 얼굴이 워크스페이스와 함께 바뀐다(원준 2026-12-04).
+ */
+export function pushPeople(): Promise<number> {
+  const frames: AppUiFrame[] = [];
+  liveFrames.forEach((set) => set.forEach((f) => { if (f.root.isConnected && f.subscribed('people')) frames.push(f); }));
+  if (!frames.length) return Promise.resolve(0);
+  return peopleFaces().then((people) => { for (const f of frames) f.notify('ui/notifications/people', { people }); return frames.length; });
+}
+onPeopleChanged(() => { void pushPeople(); });
 /** 검토 막대가 따라가는 프레임(only)이 탐침 없이 떠 있으면 그것만 다시 띄운다(점검 3-1 · markReviewProbe(…, true) 뒤).
  *  검토하지 않는 동안(막대를 닫고 앱빌더로 돌아온 사이) 새 판이 와 다시 띄운 프레임은 탐침이 빠져 있다 — 그 화면을 그대로 쓰면
  *  「선택」 이 아무 답도 못 받아 위치 없는 핀만 꽂혔다. 표시(data-probe)는 띄울 때마다(reload 포함) 그때의 검토 상태로 다시 적는다. */
@@ -327,7 +339,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     if (msg.method === 'ui/initialize') {
       relaunches = 0;   // 앱 문서가 제대로 떴다 — 다음에 쿠키가 만료돼 로그인 신호가 오면 다시 한 번 새 코드로 띄울 수 있다
       greeted = true; clearHello();   // 인사 감시 끝 — 이 문서는 살아 있다
-      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { host: 'lively', app: appId, instance: opts?.instanceId ?? null, state: opts?.state ?? null, page: meta.page_key ?? null, session: opts?.sessionId ?? null, capabilities: { tools: true, menu: !!opts?.onMenu, chrome: !!opts?.onChrome, expand: !!opts?.onExpand, files_all: !!opts?.sessionId, chat: !!opts?.sessionId, me: true, grant: true, standalone: false } } });
+      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { host: 'lively', app: appId, instance: opts?.instanceId ?? null, state: opts?.state ?? null, page: meta.page_key ?? null, session: opts?.sessionId ?? null, capabilities: { tools: true, menu: !!opts?.onMenu, chrome: !!opts?.onChrome, expand: !!opts?.onExpand, files_all: !!opts?.sessionId, chat: !!opts?.sessionId, me: true, people: true, grant: true, standalone: false } } });
       opts?.onChrome?.({ head: true, init: true });   // 새 문서 — 머리줄을 접어 달라는 말은 이 문서가 다시 해야 한다
       opts?.onTyping?.(false);                        // 새 문서엔 초점 든 글 상자가 없다(옛 문서가 쓰던 중이었어도)
       //  새 문서(처음 · 다시 불러옴)는 가려진 폭을 모른다 — 인사 뒤에 한 번 알린다(가리는 것이 없으면 보내지 않는다).
@@ -448,12 +460,19 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
       // #4482 — 보는 사람 · 워크스페이스 · 이 앱 · 붙은 세션(lively.me). 앱 주소의 /_lively/me 와 같은 꼴 — srcdoc 길에는 같은 주소 API 가 없어
       //  호스트가 답한다. 세션은 이 프레임을 띄운 쪽이 안다(앱 주소의 /_lively/me 는 쿠키가 여러 프레임에 같아 세션을 모른다).
       const me = (state.me || {}) as { userId?: string; email?: string; display_name?: string; workspace_registry?: { current?: string } };
-      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: {
-        member: { id: me.userId || '', name: me.display_name || me.userId || '', email: me.email || null },
+      //  #5918 face — 이 사람의 워크스페이스 얼굴(사진 · 글자 · 색). 명부를 읽은 뒤에 답한다(안 읽고 주면 프로필 글자 · 색이 빠진 얼굴이 간다).
+      void loadPeopleAvatars().then(() => reply({ jsonrpc: '2.0', id: msg.id ?? null, result: {
+        member: { id: me.userId || '', name: me.display_name || me.userId || '', email: me.email || null, face: faceFor(me.userId || '', me.display_name) },
         workspace: { slug: me.workspace_registry?.current || null },
         app: { id: appId, variant: appVariant },
         session: opts?.sessionId ?? null,
-      } });
+      } }));
+    } else if (msg.method === 'ui/people') {
+      // #5918 워크스페이스의 얼굴 명부(lively.people) — [{ id, name, image, char, color, kind? }]. 워크스페이스가 그리는 얼굴과 같은 값이다.
+      //  도구 선언 · 동의 없이 쓴다(lively.me 와 같다 — 이 사람이 라이블리 화면에서 이미 보는 명부다).
+      void peopleFaces()
+        .then((people) => reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { people } }))
+        .catch((e: any) => reply({ jsonrpc: '2.0', id: msg.id ?? null, error: rpcFailure(e, -32000) }));
     } else if (msg.method === 'ui/grant') {
       // #4482 — 앱이 동의를 청한다(lively.requestConsent — 앱이 /_lively/* 를 fetch 로 직접 부르다 403 consent_required 를 받았을 때).
       //  사람이 누른 동작 안에서만 창을 띄운다(앱 혼자 창을 거듭 띄워 사람을 괴롭히지 못하게 — chat/send 와 같은 판정).

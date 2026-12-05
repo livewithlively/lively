@@ -52,6 +52,8 @@ import { APP_SERVER_BODY_LIMIT, serveAppServer, type AppServerFrontDeps, type Se
 import { PROBE_PATH, SDK_PATH, scriptVersion } from "./app-server-page.js";   // #4485 후속 — 서버 화면용 같은 주소 파일
 import { parseBundle, type AppBundle, type BundleEntry } from "./app-bundle.js";
 import { BLOB_CACHE_ENTRY_MAX, getBlob, streamBlob, type BlobStoreKind } from "./app-blob-store.js";
+import { listDashMembers } from "../activity/store.js";
+import { faceOf } from "../org/face.js";
 import {
   cacheControlFor, compressible, contentTypeFor, etagMatches, indexUnderRoot, isHtmlPath, parseFrontUrl, resolveFrontPath, REVALIDATE,
 } from "./app-front-files.js";
@@ -96,6 +98,7 @@ const liveApiDeps: AppFrontApiDeps = {
   prefsGet: (member, appId) => prefsCap("app_prefs_get").handler({ app_id: appId }, member, { source: "app-front", actor: member.userId, viewer: viewerOf(member) }),
   prefsSet: (member, appId, patch) => prefsCap("app_prefs_set").handler({ app_id: appId, patch }, member, { source: "app-front", actor: member.userId, viewer: viewerOf(member) }),
   gatewayBase: () => gatewayUrl(),
+  people: async () => (await listDashMembers({ agents: true })).map(faceOf),
 };
 const liveDeps = (): AppFrontDeps => ({
   env: process.env,
