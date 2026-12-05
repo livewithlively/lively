@@ -169,6 +169,7 @@ function deps(over: Partial<AppFrontDeps> = {}) {
     runTool: async (who, _app, name, _args, address) => { ran.push({ name, who: who.userId, address }); return { ok: name }; },
     prefsGet: async () => ({ prefs: {} }), prefsSet: async () => ({ prefs: {} }),
     gatewayBase: async () => "https://lively-46e3.app.lvly.io",
+    people: async () => [],
   };
   const { d } = deps({ api });
   const r = await appFrontLively(actH(), "POST", "/store/notes/query", { match: {} }, d);

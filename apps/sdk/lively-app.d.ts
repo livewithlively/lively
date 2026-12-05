@@ -9,6 +9,9 @@ declare global {
   interface Window { lively: LivelyApp }
 }
 
+/** #5918 워크스페이스 얼굴 — 사진(image)이 있으면 그것을, 없으면 글자(char)를 배경색(color) 동그라미에. kind 'agent' = 에이전트 구성원. */
+export interface LivelyFace { id: string; name: string; image: string | null; char: string; color: string; kind?: "agent" }
+
 /**
  * SDK 가 reject 하는 실패(모든 호출 공통). 앱은 글(message)이 아니라 `reason` 으로 가른다.
  *  #4848 — 라이블리 안(다리) · 맨몸(새 탭 · 폰 — 같은 주소 `/_lively/*`) 어디서든 같은 모양이다.
@@ -46,7 +49,7 @@ export interface LivelyApp {
   readonly session: string | null;
   /** 핸드셰이크 완료 — 앱 시작 시 한 번 await 하면 app/page/session 이 채워져 있다. 맨몸(standalone)이면 host 는 null · session 은 늘 null. */
   readonly ready: Promise<{ host: string | null; app: string; instance: string | null; page: string | null; session: string | null; standalone?: boolean;
-    capabilities: { tools: boolean; menu?: boolean; chrome?: boolean; expand?: boolean; files_all?: boolean; chat?: boolean; me?: boolean; grant?: boolean; standalone?: boolean } }>;
+    capabilities: { tools: boolean; menu?: boolean; chrome?: boolean; expand?: boolean; files_all?: boolean; chat?: boolean; me?: boolean; people?: boolean; grant?: boolean; standalone?: boolean } }>;
   /**
    * #4482 라이블리 화면 밖(앱 주소를 새 탭 · 폰 홈 화면으로 연 맨몸)인가. 맨몸이면 SDK 가 같은 주소의 `/_lively/*` 로 돈다 —
    *  표(store) · 도구(tools) · 개인 설정(prefs) · 앱 폴더(files.url) · me 는 그대로 되고, 세션에 붙는 기능(chat.send · files.list/read ·
@@ -58,7 +61,15 @@ export interface LivelyApp {
    * #4482 보는 사람 · 워크스페이스 · 이 앱 · 붙은 세션. 도구 선언 없이 쓴다. 세션은 세션에 붙은 앱 칸에서 연 화면만(새 탭 · 폰은 늘 null).
    *  같은 내용을 SDK 없이 받으려면 `fetch('/_lively/me')`(앱 주소에서만 — 이때 session 은 늘 null).
    */
-  me(): Promise<{ member: { id: string; name: string; email: string | null }; workspace: { slug: string | null }; app: { id: string; variant: "pub" | "draft" | null }; session: string | null }>;
+  me(): Promise<{ member: { id: string; name: string; email: string | null; face?: LivelyFace }; workspace: { slug: string | null }; app: { id: string; variant: "pub" | "draft" | null }; session: string | null }>;
+  /**
+   * #5918 워크스페이스의 얼굴 명부 — 사람(과 에이전트) 하나마다 워크스페이스가 그리는 얼굴과 **같은 값**. 도구 선언 없이 쓴다.
+   *  사람을 그릴 땐 이것만 쓴다: `image` 가 있으면 사진, 없으면 `char` 를 `color` 배경의 동그라미에. 앱이 제 색 목록 · 이름 해시로 얼굴을 짓거나
+   *  한때의 값을 앱 표에 베껴 두지 않는다 — 그러면 프로필을 고쳐도 앱이 안 따라온다. 맨몸이면 `GET /_lively/people` 과 같다.
+   */
+  people(): Promise<LivelyFace[]>;
+  /** #5918 누가 프로필(이름 · 사진 · 글자 · 색)을 고쳤다 — 새 명부를 받는다. 돌려주는 함수로 끊는다. 맨몸이면 화면이 다시 보일 때 한 번 다시 읽어 준다. */
+  onPeopleChange(cb: (people: LivelyFace[]) => void): () => void;
   /**
    * #4482 이 앱 사용 동의를 청한다 — SDK 의 도구 호출은 동의가 없으면 저절로 묻지만, `/_lively/*` 를 fetch 로 직접 부르다 403 `consent_required` 를
    *  받았을 때 쓴다. 라이블리 안이면 그 자리 동의 창(사람이 누른 동작 안에서만 — 아니면 -32001) → `{ granted }`. 맨몸이면 라이블리의 동의 화면으로

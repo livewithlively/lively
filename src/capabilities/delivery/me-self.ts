@@ -12,6 +12,7 @@ import {
 } from "../../org/store.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
 import { effectiveAsset, effectiveAssets, isLockedSkill, lockedSkillMessage } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
+import { announcePeopleChanged, touchesFace } from "../../org/people-notify.js";
 import { HARNESS_ASSET_KINDS, HOOK_HARNESSES, HOOK_HARNESSES_MSG, actorOf, assertPrefKind, parseAssetFrontmatter, restRead, str, wctx } from "./shared.js";
 
 export const meProfileCapabilities: Capability[] = [
@@ -61,6 +62,8 @@ export const meProfileCapabilities: Capability[] = [
       const avatarColor = input.avatar_color === undefined ? undefined : (input.avatar_color === null ? null : str(input.avatar_color, "avatar_color", 32).trim());
       // id 만 principal 로 강제 — 그 외(권한·이메일·상태·신원·kind)는 넘기지 않아 upsertMember 가 전부 보존.
       const member = await upsertMember({ id: userId, display_name: displayName, nickname, use_nickname: useNickname, body_md: memberBody, avatar, avatar_char: avatarChar, avatar_color: avatarColor }, actorOf(user), "web-self");
+      //  #5918 얼굴(이름 · 사진 · 글자 · 색)을 고쳤으면 다른 사람의 화면과 그 안의 앱도 바로 따라오게 알린다.
+      if (touchesFace(input)) void announcePeopleChanged("me_profile_update");
       return { member: { id: member.id, display_name: member.display_name, nickname: member.nickname, use_nickname: member.use_nickname, email: member.email, body_md: member.body_md, avatar: member.avatar, avatar_char: member.avatar_char, avatar_color: member.avatar_color } };
     }),
 ];

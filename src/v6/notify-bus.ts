@@ -139,8 +139,21 @@ export interface NotifyAskEvent {
   ws?: NotifyWorkspace;
 }
 
+/**
+ * 사람 얼굴 사건(#5918) — 누군가의 이름 · 사진 · 얼굴 글자 · 색이 바뀌었다(내 프로필 저장 · 관리자의 구성원 수정 · 제거).
+ *  워크스페이스의 **모든 활성 구성원**에게 민다(src/org/people-notify.ts). 화면은 얼굴 명부를 다시 읽고 떠 있는 얼굴과
+ *  앱 화면(lively.people)에 새 얼굴을 넘긴다(web/v2/live-sync.ts). 내용(누가 무엇으로)은 싣지 않는다 — «다시 읽어라» 뿐이다.
+ *  배너 사건이 아니다 — 데스크톱 앱은 `type !== "session"` 을 거른다.
+ */
+export interface NotifyPeopleEvent {
+  type: "people";
+  key: string;
+  ts: number;
+  ws?: NotifyWorkspace;
+}
+
 /** 버스가 싣는 사건 — 종류(type)로 가른다. SSE 이벤트 이름도 이 값이다(notify-routes.ts). */
-export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent;
+export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent | NotifyPeopleEvent;
 
 /**
  * 구독 하나가 받는 자리 — «이 워크스페이스에서 난, 이 조건에 맞는 사건».

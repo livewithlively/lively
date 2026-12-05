@@ -34,6 +34,7 @@ function deps(o: Partial<AppFrontApiDeps> & { tool?: (c: Call) => unknown } = {}
     prefsGet: async (who) => { prefs.push({ op: "get", who }); return { prefs: { a: 1 } }; },
     prefsSet: async (who, _app, patch) => { prefs.push({ op: "set", patch, who }); return { prefs: patch }; },
     gatewayBase: async () => "https://lively-46e3.app.lvly.io",
+    people: async () => [{ id: "alice", name: "앨리스", image: null, char: "앨", color: "hsl(1, 50%, 60%)" }],
     ...o,
   };
   return { d, calls, prefs };
@@ -213,6 +214,18 @@ const run = (d: AppFrontApiDeps, method: string, path: unknown, body?: unknown, 
   const { d } = deps({ tool: () => { throw new HttpError(403, "x", { body: { code: CONSENT_REQUIRED } }); } });
   assert.ok("consent_url" in ((await run(d, "POST", "/store/sql", {})).json as object), "그 표지면 동의 자리가 붙는다");
   ok("세 자리 consent_required 일치");
+}
+
+// #5918 GET /people — 워크스페이스 얼굴 명부(lively.people 의 맨몸 길). 도구가 아니라 명부를 그대로 · GET 만 · 도구 실행 없이.
+{
+  const { d, calls } = deps();
+  const r = await run(d, "GET", "/people");
+  assert.equal(r.status, 200, "P1 /people 은 200");
+  assert.deepEqual(r.json, { people: [{ id: "alice", name: "앨리스", image: null, char: "앨", color: "hsl(1, 50%, 60%)" }] }, "P1 다 계산한 얼굴 그대로");
+  assert.equal(calls.length, 0, "P1 도구를 부르지 않는다(동의 · 도구 선언 없이)");
+  assert.equal((await run(d, "POST", "/people", {})).status, 405, "P2 GET 만");
+  assert.equal((routeAppFrontApi("GET", "/people", null) as { kind: string }).kind, "people", "P3 경로 표");
+  ok("P1~P3 /people 얼굴 명부");
 }
 
 console.log(`\n${pass} passed`);

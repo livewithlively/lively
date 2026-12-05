@@ -18,6 +18,7 @@ import { generateInitialPassword, setMemberPassword, hasCredential, membersWithC
 import { chooseTempPassword } from "../../auth/temp-password.js";
 // #697 매핑 소급 — 관리탭 멤버 매핑(person_identity) 변경을 이미 미러된 데이터에 즉시 재해소.
 import { reresolveMirrorMembers } from "../../v6/connector-mirror.js";
+import { announcePeopleChanged, touchesFace } from "../../org/people-notify.js";
 import { logger } from "../../log.js";
 import { actorOf, assertEmail, restOnly, restRead, slug, str } from "./shared.js";
 import { selectPlans, type MigrationPlan } from "../../auth/role-migration.js";
@@ -174,6 +175,8 @@ export const membersCapabilities: Capability[] = [
         grants,
         sort: input.sort === undefined ? undefined : Number(input.sort) || 0,
       }, actorOf(user), "web");
+      //  #5918 이름 · 상태(활성/비활성)가 바뀌면 모두의 얼굴 명부가 달라진다 — «다시 읽어라» 만 민다(실패해도 저장은 성립).
+      if (!existed || touchesFace(input) || input.state !== undefined) void announcePeopleChanged("org_member_upsert");
       // 신원 '해제' 동기(#541) — identities 에서 뺀 행은 person_identity 에서도 지워야 커넥터 액터/어사이니
       //  해소(person_identity JOIN org_member)에 실제 반영된다. 삭제 가드(소유·origin)와 해제 감사는 store 소관.
       if (existed && input.identities !== undefined) {
@@ -279,6 +282,7 @@ export const membersCapabilities: Capability[] = [
     [{ method: "POST", paths: ["/api/ui/org/member/remove"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       await removeMember(slug(input.id, "id"), actorOf(user), "web");
+      void announcePeopleChanged("org_member_remove");   // #5918 명부에서 빠진 얼굴을 모두의 화면이 다시 읽게
       return { ok: true };
     }, {
       id: z.string().describe("제거할 구성원 id(불변 내부키) — person 행은 참조무결성 위해 보존된다"),

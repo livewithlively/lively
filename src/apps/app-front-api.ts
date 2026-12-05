@@ -18,6 +18,7 @@
 //   GET    /ai/runs?status&limit                 → app_ai_runs           GET /ai/runs/<id> → app_ai_run_get · POST /ai/runs/<id>/cancel → app_ai_run_cancel
 //   POST   /jobs               {route, body, …}  → app_job_start         (#4486 앱 v2-7 — 이 앱 서버의 라우트를 뒤에서 · 15분)
 //   GET    /jobs?status&limit                    → app_jobs              GET /jobs/<id>?wait → app_job_get · POST /jobs/<id>/cancel → app_job_cancel
+//   GET    /people                               → 워크스페이스 얼굴 명부(#5918 — lively.people · 도구 선언 · 동의 없이. /me 와 같다)
 //   (GET /me 는 앞단이 /api/app-front/me 로 따로 넘긴다 — app-front-routes.ts appFrontMe)
 //  답: 성공은 그 도구의 결과 JSON 그대로. 실패는 `{error, code?, consent_url?}` + 상태 코드.
 //   · 403 + code "consent_required" — 이 사람이 이 앱에 아직 동의하지 않았거나 예전 범위다. consent_url(라이블리 화면의 동의 자리)로
@@ -37,6 +38,7 @@ import { addressViewFor } from "./visibility.js";
 import { appDomain, appHost, type AppVariant } from "./app-address.js";
 import type { AppFrontAct } from "./app-front-auth.js";
 import { CONSENT_REQUIRED } from "./app-consent.js";
+import type { Face } from "../org/face.js";
 
 /** 앞단이 넘기는 본문 상한과 같다(게이트웨이 REST 전역 상한 1MB — 앱 서버가 /api/ui/store/* 로 보낼 수 있는 만큼). */
 export const APP_FRONT_API_BODY_LIMIT = "1mb";
@@ -52,6 +54,8 @@ export interface AppFrontApiDeps {
   prefsSet: (member: LivelyUser, appId: string, patch: unknown) => Promise<unknown>;
   /** 라이블리 화면의 공개 주소(동의 자리를 가리킬 때) — org 프로필 > PUBLIC_URL. 없으면 consent_url 을 싣지 않는다. */
   gatewayBase: () => Promise<string | null>;
+  /** #5918 워크스페이스 얼굴 명부(src/org/face.ts faceOf 로 다 계산한 얼굴). */
+  people: () => Promise<Face[]>;
 }
 
 export interface ApiReply { status: number; json: unknown }
@@ -74,6 +78,7 @@ const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object"
 /** 경로 → 무엇을 할지(순수 — 시험 대상). 못 알아들으면 null(404) · 그 경로에 없는 메서드면 "method"(405). */
 export type ApiRoute =
   | { kind: "tool"; name: string; args: Record<string, unknown> }
+  | { kind: "people" }
   | { kind: "prefs-get" }
   | { kind: "prefs-set"; patch: unknown };
 export function routeAppFrontApi(method: string, path: string, body: unknown, query: Record<string, string> = {}): ApiRoute | "method" | null {
@@ -117,6 +122,7 @@ export function routeAppFrontApi(method: string, path: string, body: unknown, qu
   }
   const t = TOOL_RE.exec(path);
   if (t) return m === "POST" ? { kind: "tool", name: t[1] as string, args: b } : "method";
+  if (path === "/people") return m === "GET" || m === "HEAD" ? { kind: "people" } : "method";
   if (path === "/prefs") {
     if (m === "GET" || m === "HEAD") return { kind: "prefs-get" };
     if (m === "POST" || m === "PATCH") return { kind: "prefs-set", patch: b.patch };
@@ -200,7 +206,7 @@ export async function handleAppFrontApi(
   const path = apiPathOf(input.rawPath);
   if (!path) return { status: 400, json: { error: "앱 주소 안 경로를 읽지 못했습니다" } };
   const route = routeAppFrontApi(input.method, path, input.body, apiQueryOf(input.rawPath));
-  if (route === null) return { status: 404, json: { error: `'/_lively${path}' 은(는) 없는 API 입니다 — store · tools · prefs · ai · me 를 쓰세요`, code: "not_found" } };
+  if (route === null) return { status: 404, json: { error: `'/_lively${path}' 은(는) 없는 API 입니다 — store · tools · prefs · ai · me · people 을 쓰세요`, code: "not_found" } };
   if (route === "method") return { status: 405, json: { error: `'/_lively${path}' 은(는) ${input.method.toUpperCase()} 로 부를 수 없습니다`, code: "method_not_allowed" } };
   if (!(await d.workspaceAccess(member.id).catch(() => false))) return { status: 403, json: { error: "이 워크스페이스의 구성원만 앱을 쓸 수 있습니다" } };
   if (app.status !== "active" || !app.enabled) return { status: 409, json: { error: `앱 '${app.id}' 이(가) 지금 활성 상태가 아닙니다` } };
@@ -212,6 +218,7 @@ export async function handleAppFrontApi(
   try {
     let out: unknown;
     if (route.kind === "tool") out = await d.runTool(who, app.id, route.name, route.args, act.var);
+    else if (route.kind === "people") out = { people: await d.people() };
     else if (route.kind === "prefs-get") out = await d.prefsGet(who, app.id);
     else out = await d.prefsSet(who, app.id, route.patch);
     return { status: 200, json: out ?? null };

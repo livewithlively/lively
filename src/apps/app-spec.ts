@@ -39,16 +39,17 @@ const PERM_LABEL: Record<string, string> = {
   project_files: "세션 프로젝트 자료 읽기",
   workspace_files: "모든 프로젝트 자료 읽기",
 };
-//  같은 주소 API 의 첫 마디 → 쉬운 이름(app-front-api.ts — store · tools · prefs · ai · me).
+//  같은 주소 API 의 첫 마디 → 쉬운 이름(app-front-api.ts — store · tools · prefs · ai · me · people).
 const LIVELY_LABEL: Record<string, string> = {
   "ai/runs": "AI 실행 요청과 결과 받기", ai: "AI 실행", store: "앱 표 읽고 쓰기", tools: "라이블리 도구 부르기", prefs: "보는 사람의 표시 설정",
-  me: "보는 사람과 붙은 세션 정보", jobs: "백그라운드 작업", sdk: "화면 SDK 불러오기",
+  me: "보는 사람과 붙은 세션 정보", people: "워크스페이스 얼굴 명부", jobs: "백그라운드 작업", sdk: "화면 SDK 불러오기",
 };
 const SDK_LABEL: Record<string, string> = {
   "store.query": "앱 표 읽기", "store.insert": "앱 표에 행 더하기", "store.update": "앱 표 행 고치기", "store.delete": "앱 표 행 지우기",
   "store.sql": "앱 표에 SQL 보내기", "store.onChange": "앱 표가 바뀌면 다시 읽기", "chat.send": "붙은 세션에 글 보내기",
   "files.list": "프로젝트 자료 목록 읽기", "files.read": "프로젝트 자료 내용 읽기", "prefs.get": "표시 설정 읽기", "prefs.set": "표시 설정 저장",
   "ai.run": "AI 실행", "tools.call": "라이블리 도구 부르기", "requestConsent": "동의 창 띄우기",
+  people: "워크스페이스 얼굴 명부 읽기", onPeopleChange: "얼굴이 바뀌면 다시 칠하기",
 };
 //  표준 이름공간 · 문서 주소 — 앱이 실제로 부르는 곳이 아니다.
 const HOST_IGNORE = /(^|\.)(w3\.org|xmlsoap\.org|schemas\.microsoft\.com|purl\.org|ogp\.me|schema\.org|example\.com|example\.org)$/i;
@@ -119,6 +120,7 @@ function scanText(file: string, text: string, hit: (kind: SpecCall["kind"], name
       if (SDK_LABEL[name]) hit("sdk", name, SDK_LABEL[name], file, at);
     }
     for (const x of ln.matchAll(/\.requestConsent\s*\(/g)) { void x; hit("sdk", "requestConsent", SDK_LABEL.requestConsent, file, at); }
+    for (const x of ln.matchAll(/\blively\s*\.\s*(people|onPeopleChange)\s*\(/g)) hit("sdk", x[1] as string, SDK_LABEL[x[1] as string] as string, file, at);   // #5918
     for (const x of ln.matchAll(/tools\s*\.\s*call\s*\(\s*['"`]([a-z][a-z0-9_]*)['"`]/g)) hit("tool", x[1], "라이블리 도구", file, at);
     for (const x of ln.matchAll(/\b(claude-[a-z0-9][a-z0-9.-]*[a-z0-9]|gpt-[0-9][a-z0-9.-]*|whisper(?:-[a-z0-9.-]+)?|gemini-[0-9][a-z0-9.-]*)\b/gi)) {
       hit("model", x[1].toLowerCase(), "AI 모델 이름", file, at);
