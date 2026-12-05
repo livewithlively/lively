@@ -92,7 +92,7 @@ const browserFillSecret: Capability = {
     "암호 관리 칸의 아이디 · 비밀번호 · 일회용 번호를 브라우저 탭 입력칸에 넣는다. 값은 AI 에게 오지 않는다. 데스크톱 앱이 그 사람의 기기 안에서 직접 친다. " +
     "칸에 적힌 사이트(https)가 아닌 탭에는 넣지 않는다. 규칙이 «매번 묻기» 면 사람이 앱에서 [넣기]를 누를 때까지 기다린다. " +
     "순서: browser_read 로 아이디 · 비밀번호 칸과 [로그인] 버튼 ref 를 **먼저 받아 둔다** → field=username, field=password 로 넣는다 → 받아 둔 ref 로 browser_act click. " +
-    "값을 넣은 탭은 페이지가 바뀔 때까지 browser_eval · browser_console 이 막히고, browser_read 는 입력칸 값 없이 읽힌다. " +
+    "값을 넣은 탭은 페이지가 바뀔 때까지 browser_eval · browser_console · browser_screenshot 이 막히고, browser_read 는 입력칸 값 없이 읽힌다. " +
     "AI 가 browser_eval 을 돌린 탭에는 넣지 않는다 — 페이지를 다시 연(browser_navigate) 뒤에 넣는다.",
   scope: "memory",
   input: fillInput,
@@ -126,14 +126,14 @@ const browserFillSecret: Capability = {
       v: 1, value, field, hosts: item.hosts, item: item.title, policy: item.ai_policy === "always" ? "always" : "ask", use, exp: Date.now() + FILL_TTL_MS,
     };
     const sealed = Object.fromEntries(devices.map((d) => [d.key_id, sealFill(d, payload)]));
-    payload.value = "";
     let out: Record<string, unknown>;
     try {
       out = (await browserRun(user, ctx, "fill_secret", {
         item: item.title, field, ref: input.ref, ...(input.tab ? { tab: input.tab } : {}), hosts: item.hosts, policy: payload.policy, use, sealed,
       }, payload.policy === "ask" ? 150_000 : 40_000)) as Record<string, unknown>;
     } catch (e) {
-      await finishUse(use, "failed", String((e as Error)?.message || e).slice(0, 300), null);
+      //  시간이 넘어도 기기는 아직 사람의 답을 기다리다 나중에 넣을 수 있다 — 기록에 그렇게 적는다(«안 넣었다» 로 단정하지 않는다).
+      await finishUse(use, "failed", ("답을 받지 못했습니다(기기가 나중에 넣었을 수 있음) — " + String((e as Error)?.message || e)).slice(0, 300), null);
       throw e;
     }
     const outcome = OUTCOMES.has(String(out?.outcome)) ? String(out.outcome) as "filled" | "declined" | "refused" | "failed" : "failed";
@@ -143,7 +143,7 @@ const browserFillSecret: Capability = {
     if (outcome === "filled") await touchItem(item.id);
     const base = { item: item.title, field, ref: input.ref, tab: out?.tab ?? null, outcome };
     if (outcome === "filled") {
-      return { ...base, ok: true, note: "넣었습니다(값은 기기 안에서만 다뤘습니다). 이 탭은 페이지가 바뀔 때까지 eval · console 이 막히고 읽기는 값 없이 됩니다 — 받아 둔 ref 로 [로그인]을 누르세요." };
+      return { ...base, ok: true, note: "넣었습니다(값은 기기 안에서만 다뤘습니다). 이 탭은 페이지가 바뀔 때까지 eval · console · 화면 찍기가 막히고 읽기는 값 없이 됩니다 — 받아 둔 ref 로 [로그인]을 누르세요." };
     }
     if (outcome === "declined") return { ...base, ok: false, note: "사람이 [거절]했습니다 — 같은 값을 다시 부탁하지 말고 무엇을 하려던 건지 사람에게 물으세요." };
     return { ...base, ok: false, note: reason || "넣지 못했습니다" };

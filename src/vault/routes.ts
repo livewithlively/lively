@@ -12,7 +12,7 @@ import type express from "express";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../capabilities/rest-util.js";
 import { logger } from "../log.js";
-import { requireVaultHuman } from "./gate.js";
+import { REGISTER_NEEDS_SESSION, requireVaultHuman } from "./gate.js";
 import { normalizeItemInput, ownerOfScope, VAULT_FIELDS, type VaultField } from "./plan.js";
 import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import {
@@ -110,10 +110,7 @@ export function registerVaultRoutes(
   }));
 
   app.post("/api/ui/vault/devices", ...mw, send(async (req) => {
-    const u = userOf(req);
-    const h = await requireVaultHuman(req, u, {
-      firstDevice: { hasActive: async () => (await listDevices(String(u?.userId || ""), { active: true })).length > 0 },
-    });
+    const h = await human(req);
     const b = (req.body ?? {}) as Record<string, unknown>;
     const label = String(b.label ?? "").trim().slice(0, 80) || "데스크톱 앱";
     if (!validPublicKey("X25519", b.enc_pub) || !validPublicKey("Ed25519", b.sign_pub)) throw new HttpError(400, "기기 공개 열쇠의 모양이 맞지 않습니다");
@@ -125,6 +122,8 @@ export function registerVaultRoutes(
     const active = await listDevices(h.member, { active: true });
     const same = active.find((d) => d.key_id === keyId);
     if (same) return { device: { id: same.id, key_id: same.key_id, label: same.label }, existed: true };
+    //  새 열쇠는 웹 로그인 세션에서만 — 기기 서명으로 들어온 요청(②)은 이미 등록된 그 열쇠만 다시 올릴 수 있다(gate.ts 머리말).
+    if (h.via !== "session") throw new HttpError(403, REGISTER_NEEDS_SESSION);
     if (active.length >= MAX_DEVICES) throw new HttpError(409, `기기는 ${MAX_DEVICES}대까지입니다 — 안 쓰는 기기를 먼저 끊으세요`);
     const d = await addDevice({ member_id: h.member, key_id: keyId, label, enc_pub: b.enc_pub, sign_pub: b.sign_pub });
     return { device: { id: d.id, key_id: d.key_id, label: d.label }, existed: false };

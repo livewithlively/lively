@@ -86,9 +86,12 @@ export function createVaultKeys(io) {
       const epk = { kty: "OKP", crv: "X25519", x: box.epk };
       const shared = diffieHellman({ privateKey: x.enc, publicKey: publicOf(epk) });
       const key = Buffer.from(hkdfSync("sha256", shared, Buffer.concat([unb64u(box.epk), unb64u(x.encPub)]), SEAL_INFO, 32));
-      const d = createDecipheriv("aes-256-gcm", key, unb64u(box.iv));
+      const iv = unb64u(box.iv), tag = unb64u(box.tag);
+      //  꼬리표는 16바이트만 — Node 는 짧은 꼬리표도 받아 위조가 싸진다(격리 리뷰 2026-12-05 5번).
+      if (iv.length !== 12 || tag.length !== 16) throw new Error("잠긴 값의 모양이 맞지 않습니다.");
+      const d = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
       d.setAAD(Buffer.from(`${SEAL_INFO}:${keyIdOf(x.signPub)}`, "utf8"));
-      d.setAuthTag(unb64u(box.tag));
+      d.setAuthTag(tag);
       const p = JSON.parse(Buffer.concat([d.update(unb64u(box.ct)), d.final()]).toString("utf8"));
       if (!p || p.v !== 1 || typeof p.value !== "string" || !VAULT_FIELDS.includes(p.field) || !Array.isArray(p.hosts) || !p.hosts.length) throw new Error("잠긴 값의 내용이 맞지 않습니다.");
       if (!(Number(p.exp) > now)) throw new Error("값의 유효 시간이 지났습니다 — 다시 부탁하세요.");
@@ -110,6 +113,7 @@ export function fillUrlDecision(url, hosts) {
   let u;
   try { u = new URL(String(url)); } catch { return { ok: false, reason: "탭 주소를 읽지 못했습니다." }; }
   if (u.protocol !== "https:") return { ok: false, host: u.hostname, reason: `https 주소가 아닙니다(${u.protocol.replace(":", "")}) — 로그인 값은 https 사이트에만 넣습니다.` };
+  if (u.port !== "") return { ok: false, host: u.host, reason: `기본 포트가 아닙니다(${u.host}) — 같은 호스트의 다른 서비스일 수 있어 넣지 않습니다.` };
   if (!hostAllowed(u.hostname, hosts)) return { ok: false, host: u.hostname, reason: `이 칸의 사이트가 아닙니다(${u.hostname}) — 칸에 적힌 사이트: ${hosts.join(", ")}` };
   return { ok: true, host: u.hostname };
 }

@@ -175,10 +175,13 @@ export interface VaultUse {
   field: VaultField; host: string | null; outcome: UseOutcome; reason: string | null; at: string | null;
 }
 
+let lastSweep = 0;
 export async function logUse(u: { item_id: string; member_id: string; session_id: string | null; field: VaultField; outcome: UseOutcome; reason?: string | null; host?: string | null }): Promise<number> {
   const r = await itemsPool.query(
     `INSERT INTO vault_use(item_id, member_id, session_id, field, outcome, reason, host) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
     [u.item_id, u.member_id, u.session_id, u.field, u.outcome, u.reason ?? null, u.host ?? null]);
+  //  90일 지난 기록은 한 시간에 한 번 치운다(쓰는 길에서 — 읽기 길이 지우지 않게).
+  if (Date.now() - lastSweep > 3_600_000) { lastSweep = Date.now(); await itemsPool.query(`DELETE FROM vault_use WHERE at < now() - interval '90 days'`).catch(() => {}); }
   return Number((r.rows[0] as { id: unknown }).id);
 }
 
@@ -189,7 +192,6 @@ export async function finishUse(id: number, outcome: UseOutcome, reason: string 
 /** 기록 — 볼 수 있는 칸들의 것(팀 칸은 팀원 누구의 AI 가 썼는지까지 보인다). 90일이 지난 것은 지운다. */
 export async function listUses(itemIds: readonly string[], limit = 200): Promise<VaultUse[]> {
   if (!itemIds.length) return [];
-  await itemsPool.query(`DELETE FROM vault_use WHERE at < now() - interval '90 days'`);
   const r = await itemsPool.query(
     `SELECT u.id, u.item_id, i.title AS item_title, u.member_id, u.session_id, u.field, u.host, u.outcome, u.reason, u.at
        FROM vault_use u LEFT JOIN vault_item i ON i.id=u.item_id

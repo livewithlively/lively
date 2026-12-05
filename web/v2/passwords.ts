@@ -244,7 +244,7 @@ function openEditor(st: VState, it: Item | null, again: () => void): void {
     field('아이디', user), field('비밀번호', pass), it?.fields.includes('password') ? clearPass : null,
     field('일회용 번호 씨앗', otp), it?.fields.includes('otp') ? clearOtp : null,
     field('AI 규칙', pol), field('메모', note),
-    el('p', { class: 'pw-muted', text: '사이트는 https 주소에서만 넣습니다. 앞에 점(.)을 붙이면 그 아래 주소까지(예: .google.com → accounts.google.com).' }),
+    el('p', { class: 'pw-muted', text: '사이트는 https 주소(기본 포트)에서만 넣습니다. 앞에 점(.)을 붙이면 그 아래 주소까지 넣습니다(예: .google.com → accounts.google.com). 그 아래에 누구나 글 · 페이지를 올리는 주소가 있는 사이트라면 점 없이 로그인 주소를 정확히 적으세요.' }),
     el('div', { class: 'pw-actions' }, save));
   save.addEventListener('click', async () => {
     const b: Record<string, unknown> = { title: title.value, hosts: hosts.value, username: user.value, note: note.value, ai_policy: policy };

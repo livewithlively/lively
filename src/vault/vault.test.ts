@@ -46,6 +46,7 @@ assert.equal(urlAllowed("http://github.com/login", ["github.com"]), false);
 assert.equal(urlAllowed("https://evil-github.com/", ["github.com"]), false);
 assert.equal(urlAllowed("https://accounts.google.com/", [".google.com"]), true);
 assert.equal(urlAllowed("https://google.com.evil.io/", [".google.com"]), false);
+assert.equal(urlAllowed("https://github.com:8443/login", ["github.com"]), false);
 ok("P13 탭 주소 — https 이고 칸의 사이트일 때만(이름 끝이 같아도 다른 사이트는 아니다)");
 
 // ── T 일회용 번호 — RFC 6238 부록 B(SHA1 · 8자리) ──
@@ -81,6 +82,9 @@ const req = (headers: Record<string, string> = {}): express.Request =>
   ok("G3 앱 주체 · OAuth 클라이언트 · 신원 없음은 세션이어도 거절");
   await assert.rejects(requireVaultHuman(req({ "x-lively-vault-sig": "zz.1.x" }), { userId: "alice", tokenSource: "static" } as LivelyUser), (e: Error) => e.message === HUMAN_ONLY);
   ok("G4 모양이 틀린 서명 머리글은 DB 를 보지 않고 버린다");
+  //  기기 로그인 토큰(이름표)만으로는 사람이 아니다 — AI 가 device_approve 로 그 이름표의 토큰을 만들 수 있다(격리 리뷰 2026-12-05 1번).
+  await assert.rejects(requireVaultHuman(req(), { userId: "alice", tokenSource: "db", tokenHashPrefix: "abcdef012345" } as LivelyUser), (e: Error) => e.message === HUMAN_ONLY);
+  ok("G6 서명 없는 DB 토큰(기기 로그인 토큰 포함)은 거절 — 첫 기기 예외는 없다");
   assert.equal(bodyTextOf({ method: "GET", body: { a: 1 } }), "");
   assert.equal(bodyTextOf({ method: "POST", body: { b: 2, a: [1] } }), '{"b":2,"a":[1]}');
   assert.equal(bodyTextOf({ method: "POST" }), "{}");

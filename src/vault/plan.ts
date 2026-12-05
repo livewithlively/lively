@@ -96,5 +96,5 @@ export function ownerOfScope(scope: unknown, memberId: string, teamIds: readonly
 export function urlAllowed(url: string, hosts: readonly string[]): boolean {
   let u: URL;
   try { u = new URL(url); } catch { return false; }
-  return u.protocol === "https:" && hostAllowed(u.hostname, hosts);
+  return u.protocol === "https:" && u.port === "" && hostAllowed(u.hostname, hosts);   // 다른 포트는 같은 호스트의 다른 서비스다
 }

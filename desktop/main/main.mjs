@@ -2047,6 +2047,10 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
   let p;
   try { p = keys.open(box); } catch (err) { return { outcome: "refused", reason: String(err?.message || err) }; }
   const check = (phase) => wc.executeJavaScriptInIsolatedWorld(VAULT_WORLD, [{ code: elementCheckSource(p.field, phase) }]).catch(() => null);
+  //  확인과 치기 사이에 페이지가 떠나면(이동 시작) 치지 않는다 — 다른 사이트의 자동 초점 칸이 값을 받는 틈(격리 리뷰 2026-12-05 3번).
+  let moved = false;
+  const onNav = (_e, _url, isInPlace, isMainFrame) => { if (isMainFrame !== false && !isInPlace) moved = true; };
+  wc.on("did-start-navigation", onNav);
   try {
     let d = fillUrlDecision(wc.getURL(), p.hosts);
     if (!d.ok) return { outcome: "refused", reason: d.reason, host: d.host };
@@ -2065,6 +2069,10 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
       c = await check("before");
       if (!c?.ok) return { outcome: "refused", reason: "묻는 동안 입력칸이 바뀌었습니다 — " + (c?.reason || ""), host: d.host };
     }
+    //  치기 바로 앞에서 한 번 더 — 주소 · 칸 · 이동 여부.
+    d = fillUrlDecision(wc.getURL(), p.hosts);
+    c = d.ok && !moved ? await check("before") : null;
+    if (!d.ok || moved || !c?.ok) return { outcome: "refused", reason: "넣기 직전에 페이지 · 입력칸이 바뀌었습니다 — 다시 읽고(browser_read) 다시 부탁하세요.", host: d.host };
     await wc.insertText(p.value);
     let after = await check("after");
     if (!after?.ok) {
@@ -2072,7 +2080,7 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
       after = await check("after");
     }
     return after?.ok ? { outcome: "filled", host: d.host } : { outcome: "failed", reason: "값이 입력칸에 들어가지 않았습니다 — browser_handoff 로 사람에게 넘기세요.", host: d.host };
-  } finally { p.value = ""; }
+  } finally { wc.removeListener("did-start-navigation", onNav); }
 });
 // 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
 ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {

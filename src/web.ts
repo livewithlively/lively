@@ -22,8 +22,8 @@ import { stateDir } from "./ops/state-dir.js";
 import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
 import { registerNotifyRoutes } from "./v6/notify-routes.js";
-import { registerBrowserRoutes } from "./browser/routes.js";
-import { registerVaultRoutes } from "./vault/routes.js";   // #5918 암호 관리 — 사람만 여는 칸 · 기기 · 기록   // #4993 AI·사람 공용 브라우저 — 화면 쪽 스트림·답
+import { registerBrowserRoutes } from "./browser/routes.js";   // #4993 AI·사람 공용 브라우저 — 화면 쪽 스트림·답
+import { registerVaultRoutes } from "./vault/routes.js";   // #5918 암호 관리 — 사람만 여는 칸 · 기기 · 기록
 import { resolveNotifyRoutes } from "./v6/notify-scope.js";
 import type { LivelyUser } from "./context.js";
 import { restMounts, isReadOnlyBlocked, capAllowed, capDenialText } from "./capabilities/index.js";

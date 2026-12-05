@@ -197,7 +197,11 @@ async function handle(cmd: Cmd): Promise<unknown> {
   switch (cmd.op) {
     case 'tabs': return opTabs(S, a);
     case 'navigate': return opNavigate(S, a);
-    case 'screenshot': return withTab(S, a, false, (t) => opShot(t, a), false, true);
+    case 'screenshot': return withTab(S, a, false, (t) => {
+      //  값을 넣은 탭은 찍지 않는다 — 아이디 · 일회용 번호는 글자 그대로 보이고, 사이트의 [비밀번호 보기]를 누르면 비밀번호도 보인다(#5918).
+      if (t.secretAt) throw new Error(SECRET_LOCK_MSG);
+      return opShot(t, a);
+    }, false, true);
     case 'act': return opAct(S, a);
     case 'read': return withTab(S, a, false, async (t) => ({ tab: tabNoOfKey(t.key), ...(t.secretAt ? { note: SECRET_READ_NOTE } : {}), ...(await exec(t, callSource(pageRead, { filter: a.filter || 'interactive', query: a.query || '', ref: a.ref || '', max: a.max_nodes || 400, hideValues: !!t.secretAt }))) }));
     case 'fill': return withTab(S, a, false, async (t) => {
@@ -214,7 +218,7 @@ async function handle(cmd: Cmd): Promise<unknown> {
       if (t.secretAt) throw new Error(SECRET_LOCK_MSG);
       //  표시는 실행 전에 — 돌다 실패해도 페이지엔 이미 무언가 심겼을 수 있다(#5918).
       t.aiEvalAt = Date.now();
-      try { evalOrigins.add(new URL(t.url).origin); } catch { /* about:blank 등 */ }
+      try { noteEvalOrigin(new URL(t.url).origin); } catch { /* about:blank 등 */ }
       return opEval(t, String(a.code || ''));
     });
     case 'console': {
@@ -232,10 +236,16 @@ async function handle(cmd: Cmd): Promise<unknown> {
 // ── 암호 관리(#5918) ─────────────────────────────────────────────────────────────
 //  값은 이 화면을 지나지 않는다 — 게이트웨이가 이 사람의 기기 열쇠로 잠근 상자(sealed)를 데스크톱 앱 메인에 넘기고, 메인이 열어 탭에 친다.
 //  여기서 하는 일: ① AI 가 eval 을 돌린 탭 · 출처에는 넣지 않는다 ② ref 칸에 초점만 준다 ③ 넣은 탭은 페이지가 바뀔 때까지 읽기 잠금.
-const SECRET_LOCK_MSG = '이 탭에는 방금 암호 관리 값을 넣었습니다 — 페이지가 바뀔 때까지 browser_eval · browser_console 은 막혀 있습니다. 받아 둔 ref 로 [로그인]을 누르세요.';
+const SECRET_LOCK_MSG = '이 탭에는 방금 암호 관리 값을 넣었습니다 — 페이지가 바뀔 때까지 browser_eval · browser_console · browser_screenshot 은 막혀 있습니다(browser_read 는 값 없이 됩니다). 받아 둔 ref 로 [로그인]을 누르세요. 로그인 뒤에도 페이지가 그대로면 browser_navigate 로 같은 주소를 다시 여세요.';
 const SECRET_READ_NOTE = '암호 관리 값을 넣은 탭이라 입력칸 값은 가려 읽었습니다(페이지가 바뀌면 풀립니다).';
-/** AI 가 eval 을 돌린 출처 — 이 화면이 떠 있는 동안. 같은 출처의 다른 탭에도 넣지 않는다(같은 출처 저장소 · 서비스 워커로 이어질 수 있다). */
-const evalOrigins = new Set<string>();
+/** AI 가 eval 을 돌린 출처 — 같은 출처의 다른 탭에도 넣지 않는다(같은 출처 저장소 · 서비스 워커로 이어질 수 있다).
+ *  화면을 새로고침해도 남게 sessionStorage 에 둔다(앱을 다시 켜면 지워진다 — 격리 리뷰 2026-12-05 6번). */
+const EVAL_ORIGINS_KEY = 'lively.browser.evalOrigins';
+const evalOrigins = new Set<string>((() => { try { return JSON.parse(sessionStorage.getItem(EVAL_ORIGINS_KEY) || '[]') as string[]; } catch { return []; } })());
+function noteEvalOrigin(origin: string): void {
+  evalOrigins.add(origin);
+  try { sessionStorage.setItem(EVAL_ORIGINS_KEY, JSON.stringify([...evalOrigins].slice(-200))); } catch { /* 프라이빗 모드 */ }
+}
 
 async function opFillSecret(t: BTab, a: Record<string, any>): Promise<Record<string, unknown>> {
   const base = { tab: tabNoOfKey(t.key), ref: String(a.ref || '') };

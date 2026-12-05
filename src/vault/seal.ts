@@ -6,7 +6,10 @@
 //
 //  잠금 방식(ECIES): 일회용 X25519 열쇠쌍 → 공유 비밀 → HKDF-SHA256(salt = 일회용 공개 ‖ 받는 공개, info = SEAL_INFO) → AES-256-GCM.
 //   AAD = "lively-vault-fill-v1:<key_id>" — 다른 기기 앞으로 잠근 상자를 이 기기 상자로 바꿔 끼우지 못한다.
-//   상자 안(평문 JSON)에 값과 함께 «넣어도 되는 호스트 · 칸 · 만료 · 기록 번호» 를 싣는다 — 기기는 상자 안의 호스트만 믿는다(중계가 바꿀 수 없다).
+//   상자 안(평문 JSON)에 값과 함께 «넣어도 되는 호스트 · 칸 · 만료 · 기록 번호» 를 싣는다 — 기기는 상자 안의 호스트만 믿는다.
+//   ⚠ 상자는 «누가 잠갔나» 를 증명하지 않는다(일회용 열쇠 ECIES) — 기기 공개 열쇠를 아는 쪽은 상자를 만들 수 있다. 그래도 상자를 기기에
+//    넣는 길은 게이트웨이의 browser_fill_secret 하나뿐이라(중계 명령은 서버만 만든다) 지금은 성립한다. 공개 열쇠는 API 로 내보내지 않는다
+//    (routes.ts /state 가 뺀다 · 표는 db_query 에서 막힘). 상자를 다른 길로 받게 되면 서버 서명을 더한다(격리 리뷰 2026-12-05 4번).
 //  ⚠ 데스크톱 쪽(desktop/main/vault-device.mjs)이 같은 규칙으로 연다 — 한쪽만 바꾸면 열리지 않는다(scripts/vault-seal-parity.test.mjs 가 맞춰 본다).
 import {
   createCipheriv, createHash, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, verify as edVerify, type KeyObject,

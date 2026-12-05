@@ -5,8 +5,11 @@
 //   ① 웹 로그인 세션(쿠키 · tokenSource "session") — 브라우저나 데스크톱 앱 화면에 사람이 로그인한 것.
 //   ② 사람의 기기 로그인 토큰(device-cli · 라이블리 데스크톱)으로 온 요청 + **등록된 기기의 서명**(x-lively-vault-sig).
 //      서명 열쇠는 그 기기의 키체인(safeStorage)에 잠겨 있어 같은 컴퓨터의 AI 도 꺼내지 못한다 — 데스크톱 앱 메인만 서명한다.
-//  기기 등록은 ②의 서명이 아직 없으니 하나 더: ③ 기기 로그인 토큰이고 이 사람에게 등록된 기기가 하나도 없을 때(처음 한 대).
-//   ③은 같은 컴퓨터의 AI 가 디스크에서 그 토큰을 읽어 먼저 등록하는 길이 남는다 — 화면의 [기기] 목록에 낯선 기기가 보이면 끊는다(남는 위험으로 적어 둔다).
+//  기기 등록은 ①(웹 로그인 세션)에서만 한다 — 이미 등록된 기기의 서명(②)으로 제 열쇠를 다시 올리는 것은 받는다(같은 열쇠면 그대로).
+//   ⚠ «기기 로그인 토큰 이름표» 를 사람의 증거로 쓰지 않는다 — 기기 로그인 승인(device_approve)은 일반 구성원 토큰으로도 되므로
+//    AI 가 제 토큰으로 승인해 그 이름표의 토큰을 만들 수 있다(격리 리뷰 2026-12-05). 그래서 종전 초안의 «등록된 기기가 없으면 기기
+//    로그인 토큰으로 첫 기기 등록» 은 뺐다. ②도 토큰 이름표가 아니라 **기기 서명**이 증거다(열쇠는 키체인에 있고 등록은 ①로만 된다).
+//   ⚠ 관리 권한 토큰은 org_session_mint 로 웹 세션을 만들 수 있다 — 관리자 AI 는 이 문을 지날 수 있다(제품 전체의 «사람만» 문과 같은 한계).
 import type express from "express";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../capabilities/rest-util.js";
@@ -21,7 +24,7 @@ const SKEW_MS = 120_000;
 export const HUMAN_ONLY =
   "암호 관리는 사람만 열고 고칠 수 있습니다 — 웹에 로그인한 화면이나 등록된 데스크톱 앱에서 하세요(AI · 토큰 경로는 막혀 있습니다).";
 
-export interface VaultHuman { member: string; via: "session" | "device" | "first-device"; device: VaultDevice | null }
+export interface VaultHuman { member: string; via: "session" | "device"; device: VaultDevice | null }
 
 /** 서명 글에 넣는 본문 — GET 은 빈 글, 그 밖은 받은 JSON 을 다시 글로(화면도 같은 규칙으로 서명한다). */
 export function bodyTextOf(req: { method: string; body?: unknown }): string {
@@ -49,19 +52,14 @@ function plainMember(user: LivelyUser | undefined): string {
   return user.userId;
 }
 
-/**
- * 사람 문. firstDevice 는 기기 등록 길에서만 — 등록된 기기가 하나도 없을 때 기기 로그인 토큰을 받는다(③).
- *  hasDevice 는 시험 seam(운영은 store).
- */
-export async function requireVaultHuman(
-  req: express.Request, user: LivelyUser | undefined, opts: { firstDevice?: { hasActive: () => Promise<boolean> } } = {},
-): Promise<VaultHuman> {
+/** 사람 문 — 웹 로그인 세션, 또는 사람의 기기 로그인 토큰 + 등록된 기기의 서명. */
+export async function requireVaultHuman(req: express.Request, user: LivelyUser | undefined): Promise<VaultHuman> {
   const member = plainMember(user);
   const device = await signedDevice(req, member);
   if (user?.tokenSource === "session") return { member, via: "session", device };
-  if (user?.tokenSource === "db" && await isPersonalLoginToken(user as LivelyUser)) {
-    if (device) return { member, via: "device", device };
-    if (opts.firstDevice && !(await opts.firstDevice.hasActive())) return { member, via: "first-device", device: null };
-  }
+  if (device && user?.tokenSource === "db" && await isPersonalLoginToken(user as LivelyUser)) return { member, via: "device", device };
   throw new HttpError(403, HUMAN_ONLY);
 }
+
+export const REGISTER_NEEDS_SESSION =
+  "새 컴퓨터 등록은 웹에 로그인한 화면에서만 합니다 — 데스크톱 앱이 토큰으로 로그인돼 있으면 계정(이메일)으로 다시 로그인한 뒤 [이 컴퓨터 등록]을 누르세요.";

@@ -55,6 +55,9 @@ ok("S2d 상자를 고치면 못 연다(GCM 꼬리표)");
 const old = S.sealFill({ key_id: idA.key_id, enc_pub: idA.enc_pub }, { ...payload, exp: Date.now() - 1 });
 assert.throws(() => A.open(old), /유효 시간/);
 ok("S2e 만료된 상자는 열지 않는다(되풀이 막기)");
+const shortTag = { ...boxA, tag: boxA.tag.slice(0, 6) };
+assert.throws(() => A.open(shortTag), /모양/);
+ok("S2f 짧은 꼬리표는 받지 않는다(16바이트 고정)");
 
 // ── S3 ──
 const ts = Date.now();
@@ -96,6 +99,7 @@ assert.equal(D.fillUrlDecision("http://github.com/login", ["github.com"]).ok, fa
 assert.equal(D.fillUrlDecision("https://github.com.evil.io/", ["github.com"]).ok, false);
 assert.equal(D.fillUrlDecision("https://accounts.google.com/", [".google.com"]).ok, true);
 assert.equal(D.fillUrlDecision("about:blank", ["github.com"]).ok, false);
+assert.equal(D.fillUrlDecision("https://github.com:8443/", ["github.com"]).ok, false);
 ok("D1 탭의 실제 주소 — https · 칸의 사이트만(서버 urlAllowed 와 같은 규칙)");
 const spec = D.askDialogSpec(payload, "github.com");
 assert.deepEqual([spec.buttons, spec.defaultId, spec.cancelId], [["넣기", "거절"], 1, 1]);
@@ -118,6 +122,18 @@ ok("W1 읽기 — 비밀번호 길이 · 찾기로 값 맞추기 · 넣은 탭 �
 const host = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
 assert.match(host, /case 'eval': return withTab\(S, a, false, \(t\) => \{\n\s+if \(t\.secretAt\) throw new Error\(SECRET_LOCK_MSG\);/);
 assert.match(host, /t\.aiEvalAt \|\| \(origin && evalOrigins\.has\(origin\)\)/);
-ok("W2 화면 — 넣은 탭의 eval 막기 · eval 한 탭 · 출처에는 넣지 않기");
+assert.match(host, /case 'screenshot': return withTab\(S, a, false, \(t\) => \{\n[^\n]*\n\s+if \(t\.secretAt\) throw new Error\(SECRET_LOCK_MSG\);/);
+assert.match(host, /sessionStorage\.setItem\(EVAL_ORIGINS_KEY/);
+ok("W2 화면 — 넣은 탭의 eval · 화면 찍기 막기 · eval 한 탭 · 출처(새로고침 뒤에도)에는 넣지 않기");
+const gate = readFileSync(join(root, "src/vault/gate.ts"), "utf8");
+const routes = readFileSync(join(root, "src/vault/routes.ts"), "utf8");
+assert.ok(!/firstDevice|first-device/.test(gate + routes), "첫 기기 예외가 없다");
+assert.match(routes, /if \(h\.via !== "session"\) throw new HttpError\(403, REGISTER_NEEDS_SESSION\);/);
+ok("W3 새 열쇠 등록은 웹 로그인 세션에서만(토큰 이름표 · 기기 서명으로는 새 열쇠를 못 올린다)");
+const main = readFileSync(join(root, "desktop/main/main.mjs"), "utf8");
+const fill = main.slice(main.indexOf("ipcMain.handle(IPC_WEB.VAULT_FILL"), main.indexOf("// 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만"));
+assert.ok(fill.indexOf("did-start-navigation") > 0 && fill.indexOf("moved") < fill.indexOf("await wc.insertText"));
+assert.ok(/if \(!d\.ok \|\| moved \|\| !c\?\.ok\) return/.test(fill) && fill.lastIndexOf("fillUrlDecision") < fill.indexOf("await wc.insertText"));
+ok("W4 메인 — 치기 바로 앞에서 주소 · 칸 · 이동을 다시 본다");
 
 console.log(`\nvault-seal-parity: ${pass} 단언 통과`);
