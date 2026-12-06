@@ -96,9 +96,9 @@ check(/page = \(await inlineHtmlAssets\(txt, p2, \(p\) => fetch\(fileUrl\(p\), f
   && (PP.match(/if \(!r \|\| !r\.ok\) \{ if \(!viaAlt\(r\)\) showFail\(r, p2\); return; \}/g) || []).length === 2
   && /fetchView: async \(\) => \{ const r = await fetch\(fileUrl\(p2\), fetchOpts\); if \(viaAlt\(r\)\) throw new Error\('sess-alt'\); return r; \}/.test(PP)
   && /if \(swapped\) return;/.test(PP) && /alt: d\.alt \? String\(d\.alt\) : null/.test(PP)
-  && /sessFallbackPath\(\{ ok: !!r && r\.ok, alt: src \? src\.alt : null, projectId: ctx\.id \}\)/.test(PP) && /viewerFailText\(\{ status: r \? r\.status : 0, session: true \}\)/.test(PP),
+  && /sessFallbackPath\(\{ ok: !!r && r\.ok, alt: src \? src\.alt : null, projectId: ctx\.id \}\)/.test(PP) && /viewerFailText\(\{ status: r \? r\.status : 0, session: !src\.root \}\)/.test(PP),
   "W2 panes-parts — 시안은 끼워 넣은 글로 · fetch 세 자리가 viaAlt 를 지난다 · 신호의 alt 를 받는다 · 못 읽은 사연을 말한다");
-check(/openViewerAt\(\{ path: rel, sid, node, alt: off !== null \? \(off \? off \+ '\/' \+ rel : rel\) : null \}\)/.test(PN) && /alt: d\?\.alt \|\| null \} \}\)\);/.test(PN)
+check(/openViewerAt\(\{ path: rel, sid, node, alt: off !== null \? \(off \? off \+ '\/' \+ rel : rel\) : null \}\)/.test(PN) && /alt: d\?\.alt \|\| null, root: d\?\.root \|\| null \} \}\)\);/.test(PN)
   && PN.indexOf("const off = id > 0 ? projectOffsetOfDir(sessDir(sid), id) : null;") > 0
   && PN.indexOf("const off = id > 0 ? projectOffsetOfDir(sessDir(sid), id) : null;") < PN.indexOf("openViewerAt({ path: rel, sid, node, alt:"),
   "W3 panes — openOut 이 노드 갈래에 프로젝트 자료 경로(alt)를 싣고 신호로 넘긴다");
