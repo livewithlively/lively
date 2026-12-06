@@ -4,7 +4,7 @@
 //  하는 일(값은 메인에만 보낸다 — 저장할지는 메인이 앱 창으로 사람에게 묻는다 · desktop/main/vault-autosave.mjs):
 //   · 사람이 직접 한 [제출] · [로그인]/[다음] 누르기 · Enter 때 — 비밀번호 칸에 값이 있으면 아이디 · 비밀번호(login),
 //     비밀번호 칸이 없는 첫 화면(구글 · 마이크로소프트)이면 아이디만(user).
-//   · 페이지 글이 다 읽히면(DOMContentLoaded — load 를 기다리지 않는다) 비밀번호 칸이 있는지(page) — 로그인 뒤 다른 페이지로 갔을 때
+//   · 페이지 글이 다 읽히면(DOMContentLoaded — 무거운 페이지의 load 를 끝까지 기다리지 않는다) 비밀번호 칸이 있는지(page) — 로그인 뒤 다른 페이지로 갔을 때
 //     «같은 로그인 화면이 다시 떴나(= 실패)» 를 메인이 가른다.
 //   · 보낸 뒤 비밀번호 칸이 **화면에서 아예** 사라지면(gone) — 주소를 바꾸지 않는 한 화면 앱의 로그인 성공. 틀려서 칸만 비운 것은 아니다.
 //  ⚠ 사람이 한 것만 — 페이지 스크립트가 만든 가짜 사건(isTrusted=false)은 무시한다. 남의 사이트가 저장 창을 띄우지 못하게.
@@ -123,14 +123,20 @@ window.addEventListener("keydown", (e) => {
 //  새 페이지에 비밀번호 칸이 있는지만 알린다(값은 보내지 않는다) — 메인이 «로그인 뒤 다른 페이지로 갔다» 를 이걸로 가른다.
 //  ⚠ load 를 기다리지 않는다 — 지메일처럼 무거운 페이지는 load 가 몇 초 · 십몇 초 뒤라 «저장할까요?» 가 한참 늦었다
 //   (원준 2026-12-07 «팝업이 바로 안뜸. 딜레이 너무 심함»). 글(DOM)이 다 읽힌 때(DOMContentLoaded) 본다:
-//   · 비밀번호 칸이 보이면 곧바로 «있음»(실패 — 같은 로그인 화면) · 안 보이면 PAGE_SETTLE_MS 뒤 한 번 더 본다 —
-//     스크립트가 조금 늦게 그리는 로그인 화면(실패 뒤 다시 뜬 한 화면 앱)을 «없음» 으로 잘못 알리지 않게.
-const PAGE_SETTLE_MS = 600;
+//   · 비밀번호 칸이 보이면 곧바로 «있음»(실패 — 같은 로그인 화면).
+//   · 안 보이면 load(+LOAD_GRACE_MS) 와 PAGE_SETTLE_MS 중 **먼저 오는 때** 한 번 더 보고 알린다 — 스크립트가 늦게 그리는 로그인
+//     화면(실패 뒤 다시 뜬 한 화면 앱)을 «없음» 으로 잘못 알려 틀린 비밀번호를 묻지 않게. 가벼운 페이지는 load 가 먼저라 빠르고,
+//     지메일처럼 load 가 몇 초 뒤인 페이지도 PAGE_SETTLE_MS 를 넘기지 않는다. 한 페이지에 한 번만 알린다.
+const PAGE_SETTLE_MS = 1200;
+const LOAD_GRACE_MS = 150;
 function reportPage() {
   const has = () => visiblePasswords(document).length > 0;
-  const tell = (password) => { try { ipcRenderer.send(CHANNEL, { step: "page", password }); } catch { /* noop */ } };
+  let told = false;
+  const tell = (password) => { if (told) return; told = true; try { ipcRenderer.send(CHANNEL, { step: "page", password }); } catch { /* noop */ } };
   if (has()) { tell(true); return; }
-  setTimeout(() => { tell(has()); }, PAGE_SETTLE_MS);
+  const settle = () => { tell(has()); };
+  window.addEventListener("load", () => { setTimeout(settle, LOAD_GRACE_MS); }, { once: true });
+  setTimeout(settle, PAGE_SETTLE_MS);
 }
 if (document.readyState && document.readyState !== "loading") reportPage();
 else document.addEventListener("DOMContentLoaded", reportPage, { once: true });

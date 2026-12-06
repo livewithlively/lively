@@ -431,7 +431,15 @@ function listenTabOpens(): void {
   if (!b) return;
   tabOpenSub = b.subscribe((ev) => { void Promise.resolve(b.answer(openTabFrom(ev))).catch(() => { /* 메인이 기다리다 밖으로 연다 */ }); });
 }
-/** 데스크톱이 넘긴 새 탭을 연다 — { id, opened }. http(s) 만 · 보낸 탭을 알 때만. */
+/** 페이지가 연 새 탭으로 한 세션에 둘 수 있는 웹 칸 탭 번호의 끝 — 넘으면 «못 열었다» 고 답해 데스크톱이 시스템 브라우저로 연다.
+ *  페이지는 사람이 누르지 않아도(창에 초점만 있으면) window.open 을 부를 수 있다 — 빈도 문(데스크톱 surfaceOpenGate)과 함께 탭이 끝없이 쌓이지 않게. */
+export const MAX_PAGE_TABS = 8;
+/** 이 세션에 페이지가 새 탭을 더 열 자리가 있나 — 다음 빈 번호가 끝을 넘지 않을 때. */
+export function pageTabRoom(session: string): boolean {
+  return Number(tabNoOfKey(nextTabKey(session))) <= MAX_PAGE_TABS;
+}
+/** 데스크톱이 넘긴 새 탭을 연다 — { id, opened }. http(s) 만 · 보낸 탭을 알 때만 · 자리가 있을 때만.
+ *  뒤 탭(background)이어도 칸을 켠다 — 켜지 않으면 사람의 곁칸에 그 탭이 생기지 않아(AI 가 쓴 탭만 나중에 들인다) 볼 길이 없다. */
 export function openTabFrom(ev: unknown): { id: string; opened: boolean } {
   const e = (ev || {}) as { id?: unknown; guest?: unknown; url?: unknown };
   const id = String(e.id || '');
@@ -439,7 +447,9 @@ export function openTabFrom(ev: unknown): { id: string; opened: boolean } {
   if (!id || !/^https?:\/\//i.test(url)) return { id, opened: false };
   const from = tabOfGuest(Number(e.guest) || 0);
   if (!from) return { id, opened: false };
-  const t = ensureTab(nextTabKey(sessionOfKey(from.key)), url);
+  const session = sessionOfKey(from.key);
+  if (!pageTabRoom(session)) return { id, opened: false };
+  const t = ensureTab(nextTabKey(session), url);
   requestReveal(t);
   return { id, opened: true };
 }
