@@ -89,7 +89,7 @@
 | `sources` | 어느 파일이 어느 판인가(doc · ver · fp · path · bytes · mtime · session). fp = 판의 지문(안이 아닌 행의 글을 이어 센 SHA-256 · `deck-push` 의 `fpOf`). 앱은 자료의 파일을 읽어 이 값과 견줘 「앱에 있음 · 판 N」 「판 N+1 로 올리기」 를 가린다(경로 · 파일 시각으로 가리지 않는다 — 다시 조립하면 시각만 바뀌고, 사본은 경로가 다르다). path 가 빈 행은 판의 지문만, path 가 있는 행은 «그 파일(크기 · 시각)이 그 판과 같았다» 는 기록이다 |
 | `projects` | 프로젝트 번호 → 이름(pid · name). 세션 없이 연 앱의 홈이 문서를 프로젝트 이름으로 묶는 데만 쓴다(그 화면은 프로젝트를 읽을 길이 없다). `deck-push` 가 올릴 때 · 세션에 붙은 화면이 전체 자료 목록을 읽을 때 적고, 이름이 바뀌었으면 고친다 |
 | `versions` | 판 = 머리 1행(kind head · seq 0) + 장 N행(kind slide · seq 1… · slide_id · variant) + 꼬리 1행(kind tail). 머리의 큰 data: 자원은 `__ASSET:<sha256>__` 자리표 |
-| `assets` | 글꼴 · 그림. sha256 키, 990,000자 이하 조각(seq) |
+| `assets` | 글꼴 · 그림 · 큰 스타일 · 스크립트 · SVG · 상한을 넘는 행 통째. sha256 키, 조각(seq)마다 990,000B 이하이고 JSON 에 실어도 1,040,000B 이하 |
 | `comments` | 고친 글(edited)과 의견(note)을 한 행에. scope = unit(글 줄) · slide(장 전체) · doc(문서 전체) · spot(자리 — unit_key 가 `obj:x,y,w,h`(고른 개체) · `pin:x,y` · `box:x,y,w,h`, orig 가 그 자리의 설명) · order(장 순서 — unit_key 가 `order:` + 장 id 의 새 순서) · del(장 지우기 — slide_id 의 장을 통째로) · pick(앞 판의 안 고르기 — unit_key 가 `pick:<판>:<안 이름>`). unit 의 orig 는 그 고침의 **바탕 글**(앞서 보낸 고친 글 위에 덧고쳤으면 그 글). orig · edited 안의 `==말==` 은 색 강조, `**말**` 은 굵게. bundle = 보낸 묶음 번호. status = draft · sent · applied · declined · options. reply = AI 의 답 |
 | `picks` | 장마다 고른 안(variant) |
 | `pins` | AI 가 특정 글(match 가 든 글)에 붙인 메모 |
@@ -107,7 +107,7 @@ node bin/deck-push.mjs --doc <문서이름> [--ver <판>] --pdf <pdf>           
 
 PDF(2.2)는 base64 로 `assets` 에 조각내 한 번만 올리고(sha 로 중복 제거 · 40MB 까지) `versions` 에 kind `pdf` 행 하나(`__ASSET:<sha>__`)를 둔다 — 앱의 ↓ 가 HTML 과 함께 바로 받는다. 판의 지문(fpOf)은 이 행을 세지 않는다.
 
-세션 안에서 돌리면 토큰(`~/.lively/token`) · 게이트웨이(`~/.lively/gateway-url`) · 세션(`LIVELY_SESSION_ID`)을 알아서 씁니다. HTML 을 머리 · 장 · 꼬리로 나누고(섹션 `section.page` 바깥 것만 장 · 없으면 문서 전체가 장 하나), 큰 data: 자원은 조각으로 한 번만 올리고, 문서가 쓰는 글꼴 이름 가운데 `@font-face` 가 없는 것은 첫 글꼴 자원으로 별칭을 겁니다(앱 안은 네트워크가 막혀 CDN 글꼴이 조용히 깨지기 때문). 외부 참조(link · @import · url(http))는 경고로 알립니다. 스크립트가 없는 세션은 `app_pull deck-edit` 로 받습니다.
+세션 안에서 돌리면 토큰(`~/.lively/token`) · 게이트웨이(`~/.lively/gateway-url`) · 세션(`LIVELY_SESSION_ID`)을 알아서 씁니다. HTML 을 머리 · 장 · 꼬리로 나누고(섹션 `section.page` 바깥 것만 장 · 없으면 문서 전체가 장 하나), 큰 data: 자원은 조각으로 한 번만 올리고, 문서가 쓰는 글꼴 이름 가운데 `@font-face` 가 없는 것은 첫 글꼴 자원으로 별칭을 겁니다(앱 안은 네트워크가 막혀 CDN 글꼴이 조용히 깨지기 때문). 외부 참조(link · @import · url(http))는 경고로 알립니다. 한 행(머리 · 장 · 꼬리)이 요청 상한(1MiB)에 걸리면 큰 data: 그림 · `<style>` · `<script>` · 인라인 `<svg>` 를 큰 것부터 자원으로 덜고, 그래도 크면 그 행 글을 통째로 자원 하나로 옮깁니다 — 장 하나가 수십 MB 여도 올라가고, 앱 · deck-pull · deck-export 가 자리표를 메워 원본과 글자까지 같게 잇습니다(2.2.1). 스크립트가 없는 세션은 `app_pull deck-edit` 로 받습니다.
 
 나누는 함수들(`⟦deck-split⟧` 블록)은 앱 화면(`ui/index.html`)에도 **같은 글로** 들어 있습니다. 사람이 앱에서 자료의 HTML 을 눌러 바로 올릴 때 쓰기 때문입니다. 한쪽을 고치면 다른 쪽도 같이 고칩니다(시험이 두 블록이 같은지 봅니다).
 
