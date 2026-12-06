@@ -1467,12 +1467,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     for (const pane of panes.values()) dropPartFrom(pane, key);
     tabTitles.delete(key);
     tabFaces.delete(key);
-    //  켜진 탭을 닫았으면 **가장 최근에 보던 탭**으로 — 기록이 없으면 오른쪽 이웃(크롬), 그것도 없으면 왼쪽(lib/pane-tabs).
-    //   종전엔 늘 왼쪽 이웃이었다: 자료에서 파일을 열어 보고 닫으면 자료가 아니라 그 앞에 열어 둔 다른 파일이 켜졌다.
+    //  켜진 탭을 닫았으면 **오른쪽 이웃**(크롬 — 맨 끝이면 왼쪽). 뷰어는 가까운 다른 뷰어 → 자료가 먼저다(lib/pane-tabs ①).
+    //   «가장 최근에 보던 탭» 은 걷었다(원준 2026-12-06 — 뷰어를 닫는 사이 웹 칸으로 넘어갔다).
     //  ⚠ 여기서 saveAct 를 부르지 않는다 — dropTab 은 세션을 갈아 끼울 때도 불린다(syncSessApps 가 옛 세션의 앱 탭을 걷는다).
     //   그 순간 actKey() 는 이미 **새 세션**이라, 여기서 적으면 새 세션이 기억하던 탭을 덮어쓴다(격리 리뷰 지적). lay.act 는 saveLayout 이 남긴다.
-    if (lay.act[real] === key) lay.act[real] = landingAfterClose(before, key, recent[real]);
-    if (sideActNarrow === key) sideActNarrow = drawn ? landingAfterClose(drawn, key, recent.side) : null;
+    const kin = isFileTab(key) ? [isFileTab, (k: TabKey) => tabBase(k) === 'files'] : [];   // 뷰어 → 다른 뷰어 → 자료
+    if (lay.act[real] === key) lay.act[real] = landingAfterClose(before, key, kin);
+    if (sideActNarrow === key) sideActNarrow = drawn ? landingAfterClose(drawn, key, kin) : null;
     for (const z of ['main', 'side', 'bottom'] as Zone[]) recent[z] = recent[z].filter((k) => k !== key);
     saveLayout();
     if (o?.paint !== false) paintAll();

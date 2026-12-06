@@ -28,3 +28,14 @@ export function normWebUrl(v: string, origin: string = selfOrigin()): string {
   } catch (_) { /* 파싱이 안 되면 손대지 않는다 — 있는 그대로 싣는다(예외로 칸을 죽이지 않는다) */ }
   return u;
 }
+
+/** 웹 칸 탭 이름 — 크롬·사파리처럼 **페이지 제목**을 쓴다(원준 2026-12-06 «탭에 url 주소가 나오는데 다른 크롬이나 사파리처럼 탭 이름이 나오면»).
+ *  제목을 아직 모르거나(불러오는 중 · 빈 문서) 읽을 수 없는 판(남의 사이트를 끼운 iframe)이면 종전대로 사이트 이름(www. 뺀 host).
+ *  제목도 주소도 없으면 null — 탭은 종류 이름(웹)으로 선다. 제목은 한 줄로 접고 80자에서 자른다(탭 폭은 띠가 따로 줄인다). */
+export function webTabName(title: string | null | undefined, url: string | null | undefined): string | null {
+  const t = String(title || '').replace(/\s+/g, ' ').trim();
+  if (t) return t.length > 80 ? t.slice(0, 79) + '…' : t;
+  const u = String(url || '').trim();
+  if (!u) return null;
+  try { return new URL(u).host.replace(/^www\./, '') || null; } catch (_) { return null; }
+}

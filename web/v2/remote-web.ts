@@ -13,7 +13,7 @@
 import { api, el, toast } from '../core.js';
 import { WEB_OPEN_EVT, pnIcon } from './panes-kit.js';
 import { sessionOfKey, tabNoOfKey } from './browser-tabs.js';
-import { normWebUrl } from './web-url.js';
+import { normWebUrl, webTabName } from './web-url.js';
 import { hostErrorKind } from './browser-host-kit.js';
 import { type InputItem, nextDelay, pushInput, remoteKeyAction, toShotPoint, wheelToScroll } from './remote-web-kit.js';
 import type { Part, PartCtx } from './panes-parts.js';
@@ -169,6 +169,7 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
   let lastData = '';
   let shotW = 0, shotH = 0, shotScale = 1;
   let curUrl = '';
+  let curTitle = '';   // 탭 이름에 쓰는 페이지 제목(webTabName)
   const qKey = sessId + '#' + tabNo;               // 원격 일의 줄 — 이 탭의 것(QUEUES)
   let queued = 0;                                  // 이 화면이 줄에 세운 원격 동작 수 — 스크린샷은 줄의 마지막 것만 받는다
   let lastShotAt = 0;                              // 마지막으로 그림을 받은 때 — 줄이 길어도 1초마다는 받는다
@@ -210,9 +211,11 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
   function syncAddr(r: any): void {
     const u = String(r?.url || '');
     if (!u) return;
+    //  페이지 제목(브라우저 호스트가 같이 보낸다) — 제목을 안 실은 응답(콘솔 읽기 등)은 같은 주소면 앞 제목을 지킨다(탭 이름이 깜빡이지 않게).
+    if (typeof r?.title === 'string') curTitle = r.title; else if (u !== curUrl) curTitle = '';
     curUrl = u;
     if (document.activeElement !== input) input.value = u;
-    try { ctx.setTabTitle?.(new URL(u).host.replace(/^www\./, '')); } catch { /* noop */ }
+    ctx.setTabTitle?.(webTabName(curTitle, u));
   }
   /** 받은 응답을 반영한다 — 앞 번호(늦게 온 옛 응답)는 버리고, 그림이 있으면 화면을 갈아 끼운다. 바뀌었는지를 돌려준다. */
   function paint(r: any, seq: number): boolean {

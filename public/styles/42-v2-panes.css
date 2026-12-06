@@ -237,7 +237,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-door { container-type: inline-size; container-name: pndoor; }
 @container pndoor (max-width: 820px) { .pn-move { padding: 0 6px; } .pn-move .pn-move-t { display: none; } }
 /* 확인 창 — anchoredPopover 는 자리만 잡는다(배경·테두리·그림자는 패널이 갖는다, 45-v2-side-swap.css .sw-pop 과 같은 규약). */
-.fk-pop { width: 340px; padding: 16px 16px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+.fk-pop { width: 380px; padding: 16px 16px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 12px 32px rgba(var(--shadow-ink), .16);
   /* 한글은 낱말 단위로 줄을 바꾼다 — 글자 단위면 «만듭니/다.» 처럼 끝 글자 하나가 다음 줄로 떨어진다(스테이지 실측). */
   word-break: keep-all; overflow-wrap: anywhere; }
@@ -251,9 +251,14 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 /* #5925 — «원래 함께 보던 사람도 초대» 칸(기본 꺼짐 — 복제본은 처음엔 나만 본다) */
 .fk-share { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12.5px; color: var(--ink); cursor: pointer; }
 .fk-share input { margin: 0; flex: none; }
-.fk-place { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; font-size: 12.5px; color: var(--ink); }
-.fk-place > span { flex: none; color: var(--muted-2); }
-.fk-place .fk-place-sel { flex: 1; min-width: 0; height: 28px; font-size: 12.5px; }
+/* 띄울 컴퓨터 — 이름표는 위, 칸은 대화창 폭 전체. 컴퓨터 이름(«laibeulliui-Macmini.local (공유) · 원래 세션이 있는 곳»)이 길어
+    옆에 두면 칸이 좁아 끝이 잘렸고, 높이를 28px 로 묶은 채 기본 select 의 위아래 여백(7px)이 남아 글자가 위아래로 잘렸다
+    (원준 2026-12-06 스크린샷). 높이는 글자에 맡기고 여백을 칸 안에서 다시 준다 · 오른쪽은 펼침 화살표 자리. */
+.fk-place { display: grid; gap: 5px; margin: 12px 0 2px; font-size: 12.5px; color: var(--ink); }
+.fk-place > span { color: var(--muted-2); }
+.fk-place .fk-place-sel { width: 100%; min-width: 0; box-sizing: border-box; height: auto; min-height: 34px;
+  padding: 7px 30px 7px 10px; font-size: 13px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fk-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .fk-note.bad { color: var(--danger); }
 .fk-note[hidden] { display: none; }
@@ -261,7 +266,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .fk-go { gap: 6px; }
 .fk-go .pn-i { color: currentColor; }
 .fk-go[disabled], .fk-act .btn[disabled] { opacity: .6; cursor: default; }
-@media (max-width: 600px) { .fk-pop { width: min(340px, calc(100vw - 24px)); } }
+@media (max-width: 600px) { .fk-pop { width: min(380px, calc(100vw - 24px)); } }
 .pn-title { margin: 0; min-width: 0; font-size: 25px; font-weight: 800; letter-spacing: -.022em; line-height: 1.22; }
 /* 제목이 다시 왼쪽 끝이다(원준 2026-09-03, 순서 = 이름 › 번호 › 상태) — 링크 판의 좌측 패딩 8px 만큼
    당겨 **글자**가 문패 왼쪽에 딱 맞게 선다(패딩까지 맞추면 글자가 8px 안쪽으로 들어가 보인다). */
