@@ -1,5 +1,7 @@
 // 암호 관리(#5918) — 행 읽고 쓰기만 한다. 판정은 plan.ts · 사람 길은 routes.ts · AI 도구는 capabilities/vault.ts.
-//  ⚠ 값(아이디 · 비밀번호 · 씨앗)은 늘 secret-box 로 잠가 둔다(_enc). 이 파일 밖으로 평문이 나가는 길은 둘뿐이다:
+//  두 가지 칸이 있다 — store = server(팀 공용 · 옛 개인 칸: 값을 secret-box 로 잠가 _enc 칸에) | device(개인 칸: 값은 그 컴퓨터에만 — local.ts).
+//   device 칸은 _enc 칸이 늘 비었고, 서버는 그 값을 꺼낼 길이 없다(itemValue 가 null).
+//  ⚠ server 칸의 값(아이디 · 비밀번호 · 씨앗)은 늘 secret-box 로 잠가 둔다(_enc). 이 파일 밖으로 평문이 나가는 길은 둘뿐이다:
 //   ① revealItemValue — 사람 화면이 [보기]·[복사] 를 눌렀을 때(routes.ts 의 사람 문을 지난 뒤)
 //   ② fillValue — AI 가 넣기를 부탁했을 때, 곧바로 기기 열쇠로 잠근다(capabilities/vault.ts).
 //  모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다. 표 셋은 db_query 에서 막혀 있다(db/firewall.ts DENIED_TABLES).
@@ -20,6 +22,8 @@ export interface VaultItem {
   ai_policy: AiPolicy;
   note: string | null;
   fields: VaultField[];          // 들어 있는 칸
+  store: "server" | "device";    // 값이 있는 곳 — device = 그 컴퓨터에만(서버에는 값이 없다)
+  device_key: string | null;     // store=device 일 때 값을 가진 컴퓨터(vault_device.key_id)
   created_by: string | null;
   updated_by: string | null;
   created_at: string | null;
@@ -27,19 +31,28 @@ export interface VaultItem {
   last_used_at: string | null;
 }
 
-const ITEM_COLS = `id, owner, title, hosts, ai_policy, note, created_by, updated_by, created_at, updated_at, last_used_at,
+const ITEM_COLS = `id, owner, title, hosts, ai_policy, note, created_by, updated_by, created_at, updated_at, last_used_at, store, device_key, device_fields,
   (username_enc IS NOT NULL) AS has_username, (password_enc IS NOT NULL) AS has_password, (otp_enc IS NOT NULL) AS has_otp`;
 
-function itemOf(r: Record<string, unknown>): VaultItem {
+/** DB 행 → 칸(시험이 device 행의 칸 종류 규칙을 직접 본다). */
+export function itemOf(r: Record<string, unknown>): VaultItem {
+  //  device 칸의 칸 종류는 컴퓨터가 알려 준 목록(device_fields)이다 — _enc 칸은 비어 있으니 거기서 읽으면 «아무것도 없다» 가 된다.
+  const device = r.store === "device";
   const fields: VaultField[] = [];
-  if (r.has_username) fields.push("username");
-  if (r.has_password) fields.push("password");
-  if (r.has_otp) fields.push("otp");
+  if (device) {
+    const df = Array.isArray(r.device_fields) ? (r.device_fields as unknown[]).map(String) : [];
+    for (const f of ["username", "password", "otp"] as const) if (df.includes(f)) fields.push(f);
+  } else {
+    if (r.has_username) fields.push("username");
+    if (r.has_password) fields.push("password");
+    if (r.has_otp) fields.push("otp");
+  }
   return {
     id: String(r.id), owner: String(r.owner), title: String(r.title),
     hosts: Array.isArray(r.hosts) ? (r.hosts as unknown[]).map(String) : [],
     ai_policy: (["always", "ask", "never"].includes(String(r.ai_policy)) ? r.ai_policy : "ask") as AiPolicy,
     note: (r.note as string | null) ?? null, fields,
+    store: device ? "device" : "server", device_key: device ? ((r.device_key as string | null) ?? null) : null,
     created_by: (r.created_by as string | null) ?? null, updated_by: (r.updated_by as string | null) ?? null,
     created_at: iso(r.created_at), updated_at: iso(r.updated_at), last_used_at: iso(r.last_used_at),
   };
@@ -53,13 +66,52 @@ export async function ownerKeysOf(memberId: string): Promise<{ owners: string[];
 
 export async function listItems(owners: readonly string[]): Promise<VaultItem[]> {
   if (!owners.length) return [];
-  const r = await itemsPool.query(`SELECT ${ITEM_COLS} FROM vault_item WHERE owner = ANY($1::text[]) ORDER BY lower(title), id`, [owners]);
+  const r = await itemsPool.query(`SELECT ${ITEM_COLS} FROM vault_item WHERE owner = ANY($1::text[]) AND deleted_at IS NULL ORDER BY lower(title), id`, [owners]);
   return (r.rows as Record<string, unknown>[]).map(itemOf);
 }
 
 export async function getItem(id: string): Promise<VaultItem | null> {
-  const row = (await itemsPool.query(`SELECT ${ITEM_COLS} FROM vault_item WHERE id=$1`, [id])).rows[0] as Record<string, unknown> | undefined;
+  const row = (await itemsPool.query(`SELECT ${ITEM_COLS} FROM vault_item WHERE id=$1 AND deleted_at IS NULL`, [id])).rows[0] as Record<string, unknown> | undefined;
   return row ? itemOf(row) : null;
+}
+
+/** 컴퓨터 보관 칸의 메타를 만들거나 고친다(값 없음 — local.ts 의 서명 판정을 지난 것만). 무덤표 · 남의 칸 · 서버 칸 · 다른 컴퓨터 칸이면 «conflict». */
+export async function putDeviceItem(owner: string, m: { id: string; key_id: string; ts: number; title: string; hosts: string[]; fields: VaultField[]; ai_policy: AiPolicy }, by: string): Promise<{ item: VaultItem; created: boolean; stale?: boolean } | { conflict: string }> {
+  //  화면(앱이 돌려준 메타)과 AI 도구(vault_save_ask)가 같은 메타를 거의 동시에 올린다 — 넣기는 ON CONFLICT 로 한 번만, 고치기는 서명 시각(ts)이
+  //   지금 것보다 이르면 하지 않는다(±5분 안의 옛 서명을 되풀이해 권한 · 이름을 되돌리지 못하게). 같은 ts 는 같은 메타라 다시 써도 같다.
+  //   ⚠ 충돌 대상을 적지 않는다 — 멀티테넌트 배포에서 PK 가 (tenant_id, id) 로 바뀌어 `ON CONFLICT (id)` 는 맞는 제약이 없다(db/tenant-column.ts · CI pg 잡이 잡았다).
+  const ins = await itemsPool.query(
+    `INSERT INTO vault_item(id, owner, title, hosts, ai_policy, store, device_key, device_fields, device_ts, created_by, updated_by)
+     VALUES ($1,$2,$3,$4::text[],$5,'device',$6,$7::text[],$8,$9,$9) ON CONFLICT DO NOTHING`,
+    [m.id, owner, m.title, m.hosts, m.ai_policy, m.key_id, m.fields, m.ts, by]);
+  if ((ins.rowCount ?? 0) > 0) return { item: (await getItem(m.id)) as VaultItem, created: true };
+  const cur = (await itemsPool.query(`SELECT owner, store, device_key, deleted_at FROM vault_item WHERE id=$1`, [m.id])).rows[0] as
+    { owner: string; store: string; device_key: string | null; deleted_at: unknown } | undefined;
+  if (!cur) return { conflict: "로그인을 저장하지 못했습니다 — 다시 하세요" };
+  if (cur.deleted_at) return { conflict: "지운 로그인입니다 — 이 컴퓨터에서도 지우거나 새로 저장하세요" };
+  if (cur.owner !== owner || cur.store !== "device" || cur.device_key !== m.key_id) return { conflict: "같은 번호의 다른 로그인이 있습니다" };
+  const up = await itemsPool.query(
+    `UPDATE vault_item SET title=$2, hosts=$3::text[], device_fields=$4::text[], ai_policy=$5, device_ts=$6, updated_by=$7, updated_at=now()
+      WHERE id=$1 AND deleted_at IS NULL AND (device_ts IS NULL OR device_ts <= $6)`,
+    [m.id, m.title, m.hosts, m.fields, m.ai_policy, m.ts, by]);
+  //  stale = 이미 더 나중 서명이 있어 이번 것은 쓰지 않았다(컴퓨터 시계가 뒤로 갔을 때 등) — 돌려주는 item 은 서버에 있는 지금 것이다.
+  return { item: (await getItem(m.id)) as VaultItem, created: false, ...((up.rowCount ?? 0) === 0 ? { stale: true } : {}) };
+}
+
+/** 컴퓨터 보관 칸 지우기 = 무덤표(행은 남긴다 — 기록의 이름이 남고, 그 컴퓨터의 동기화가 되살리지 않게). 값은 원래 서버에 없다. */
+export async function tombstoneItem(id: string, by: string): Promise<boolean> {
+  const r = await itemsPool.query(
+    //  사이트 · 칸 종류는 비운다(지운 개인 로그인의 «어느 사이트» 가 서버에 남지 않게 — 격리 리뷰 3번). 이름은 AI 사용 기록이 읽을 수 있게 남긴다.
+    `UPDATE vault_item SET deleted_at=now(), updated_by=$2, hosts='{}'::text[], device_fields='{}'::text[] WHERE id=$1 AND store='device' AND deleted_at IS NULL`, [id, by]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** 이 사람의 이 컴퓨터 칸 중 지워진 것(무덤표) — 그 컴퓨터가 제 파일에서도 지우게(90일까지). */
+export async function tombstonesFor(owner: string, keyId: string): Promise<string[]> {
+  const r = await itemsPool.query(
+    `SELECT id FROM vault_item WHERE owner=$1 AND store='device' AND device_key=$2 AND deleted_at IS NOT NULL AND deleted_at > now() - interval '90 days' ORDER BY deleted_at DESC LIMIT 500`,
+    [owner, keyId]);
+  return (r.rows as Array<{ id: string }>).map((x) => String(x.id));
 }
 
 const enc = (v: string | null | undefined): string | null | undefined => (v === undefined ? undefined : v === null ? null : encryptSecret(v));
@@ -98,7 +150,8 @@ export async function deleteItem(id: string): Promise<boolean> {
 /** 칸의 평문 하나(사람 화면의 [보기]·[복사] 또는 기기 앞으로 잠그기 직전). otp 는 씨앗이 아니라 지금의 번호. */
 export async function itemValue(id: string, field: VaultField): Promise<string | null> {
   const col = field === "username" ? "username_enc" : field === "password" ? "password_enc" : "otp_enc";
-  const row = (await itemsPool.query(`SELECT ${col} AS v FROM vault_item WHERE id=$1`, [id])).rows[0] as { v: string | null } | undefined;
+  //  컴퓨터 보관 칸은 서버에 값이 없다 — 늘 null(그 칸의 _enc 가 비어 있지만, 행 종류로도 한 번 더 막는다).
+  const row = (await itemsPool.query(`SELECT ${col} AS v FROM vault_item WHERE id=$1 AND store <> 'device' AND deleted_at IS NULL`, [id])).rows[0] as { v: string | null } | undefined;
   if (!row?.v) return null;
   const plain = tryDecryptSecret(row.v);
   if (plain === null) throw new Error("저장된 값을 풀지 못했습니다(게이트웨이 비밀 열쇠가 바뀌었을 수 있습니다) — 값을 다시 넣어 주세요");

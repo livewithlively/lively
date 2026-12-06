@@ -17,6 +17,9 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { browserRelay, relayKey, BrowserRelayError, NO_HOST_MESSAGE, APP_PRINCIPAL_REFUSAL, isAppPrincipal } from "../browser/relay.js";
+import { vaultEnabledSafe } from "../vault/enabled.js";
+import { listItems, ownerKeysOf } from "../vault/store.js";
+import { urlAllowed } from "../vault/plan.js";
 
 const tabField = z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭");
 
@@ -405,9 +408,32 @@ const browserHandoff: Capability = {
     //  세션 밖 호출의 탭('mcp')은 어느 화면에도 안 붙는다 — 사람이 그 탭을 보지도 [완료]를 누르지도 못한 채 AI 만 기다리다 끝난다.
     if (!ctx?.session) throw new HttpError(400, "browser_handoff 는 세션 안에서만 부를 수 있습니다 — 사람이 [완료]를 누를 자리가 그 세션 화면입니다.");
     const w = input.wait_seconds ?? 300;
-    return run(user, ctx, "handoff", args({ ...input, wait_seconds: w }), (w + 20) * 1_000);
+    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w }), (w + 20) * 1_000);
+    const hint = await saveHintAfterHandoff(out, user);
+    return hint ? { ...(out as Record<string, unknown>), save_hint: hint } : out;
   },
 };
+
+/**
+ * 암호 관리(#5918) — 사람이 handoff 로 일을 끝냈는데(done) 그 탭 사이트(https)의 로그인이 암호 관리에 없으면, AI 에게 저장을 물어보라고 한 줄 붙인다.
+ *  사람이 방금 로그인했다면 다음에 다시 치지 않게 — 값은 사람이 데스크톱 앱 창에 직접 넣는다(vault_save_ask). 꺼진 워크스페이스 · 읽기 실패는 붙이지 않는다.
+ */
+export interface SaveHintDeps { enabled: () => Promise<boolean>; hostsOf: (member: string) => Promise<string[][]> }
+const SAVE_HINT_DEPS: SaveHintDeps = {
+  enabled: vaultEnabledSafe,
+  hostsOf: async (member) => (await listItems((await ownerKeysOf(member)).owners)).map((i) => i.hosts),
+};
+export async function saveHintAfterHandoff(out: unknown, user: LivelyUser, deps: SaveHintDeps = SAVE_HINT_DEPS): Promise<string | null> {
+  const o = out as { done?: unknown; url?: unknown } | null;
+  if (!o || o.done !== true || typeof o.url !== "string" || !user?.userId) return null;
+  try {
+    const u = new URL(o.url);
+    if (u.protocol !== "https:" || u.port !== "") return null;
+    if (!(await deps.enabled())) return null;
+    if ((await deps.hostsOf(user.userId)).some((hosts) => urlAllowed(u.href, hosts))) return null;
+    return `이 사이트(${u.hostname})의 로그인이 암호 관리에 없습니다 — 사람이 방금 로그인했다면, 다음에 다시 치지 않게 vault_save_ask 로 저장할지 물어보세요(사람이 데스크톱 앱 창에 직접 넣습니다 · 값은 AI 와 서버에 오지 않습니다). 사람이 원하지 않으면 묻지 마세요.`;
+  } catch { return null; }
+}
 
 export const browserCapabilities: Capability[] = [
   browserStatus, browserTabs, browserNavigate, browserScreenshot, browserAct,

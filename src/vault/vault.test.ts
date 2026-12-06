@@ -94,7 +94,7 @@ const req = (headers: Record<string, string> = {}): express.Request =>
 // ── K 칸 고르기 ──
 {
   const it = (id: string, title: string): VaultItem => ({ id, owner: "member:a", title, hosts: ["x.com"], ai_policy: "ask", note: null, fields: ["password"],
-    created_by: null, updated_by: null, created_at: null, updated_at: null, last_used_at: null });
+    created_by: null, updated_by: null, created_at: null, updated_at: null, last_used_at: null, store: "server", device_key: null });
   const items = [it("vi_1", "깃허브"), it("vi_2", "GitHub 회사"), it("vi_3", "github 회사")];
   assert.equal(pickItem(items, "vi_2").id, "vi_2");
   assert.equal(pickItem(items, " 깃허브 ").id, "vi_1");

@@ -22,6 +22,7 @@ import {
   dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan,
 } from './browser-host-kit.js';
 import { createFocusGuard } from './browser-focus-guard.js';
+import { localVault, registerLocalMeta } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -166,11 +167,12 @@ async function reply(id: string, ok: boolean, payload: unknown): Promise<void> {
 }
 
 /** 세션마다 명령을 한 줄로 — 같은 탭에 클릭과 스크린샷이 겹치면 순서가 뒤엉킨다.
- *  사람에게 넘기기(handoff)만 줄 밖이다 — 몇 분을 기다리는 명령이 그 세션의 다른 명령(상태 보기 등)을 막으면 안 된다. */
+ *  사람에게 넘기기(handoff) · 로그인 저장 부탁(save_login)만 줄 밖이다 — 몇 분을 기다리는 명령이 그 세션의 다른 명령(상태 보기 등)을 막으면 안 된다. */
 const queues = new Map<string, Promise<unknown>>();
+const UNQUEUED = new Set(['handoff', 'save_login']);
 async function run(cmd: Cmd): Promise<void> {
   const qk = cmd.session || SESSIONLESS;
-  const prev = cmd.op === 'handoff' ? Promise.resolve() : (queues.get(qk) || Promise.resolve());
+  const prev = UNQUEUED.has(cmd.op) ? Promise.resolve() : (queues.get(qk) || Promise.resolve());
   //  시간 한도(ttl_ms — 게이트웨이가 이 명령을 기다리는 길이)를 **받은 때부터** 잰다(두 기계의 시계를 맞출 필요가 없다).
   //   ① 앞 명령 때문에 한도를 넘긴 명령은 실행하지 않는다 — AI 는 이미 시간 초과로 들었고 다시 보냈을 수 있어, 늦게 실행하면 두 번 누른다.
   //   ② 한도를 넘겨도 안 끝나는 일은 줄에서 놓아준다 — 페이지가 멈춰 한 명령이 안 끝나면 그 세션의 뒤 명령이 영영 막혔다(#4993 격리 리뷰).
@@ -183,7 +185,7 @@ async function run(cmd: Cmd): Promise<void> {
     if (left <= 0) throw new Error('앞 명령이 오래 걸려 시간 한도가 지났습니다 — 이 명령은 실행하지 않았습니다. 상태를 확인하고 다시 시도하세요.');
     return within(handle(cmd), left, '시간 한도를 넘겼습니다 — 페이지가 아직 처리 중일 수 있습니다. 같은 동작을 다시 보내기 전에 화면을 확인하세요.');
   });
-  if (cmd.op !== 'handoff') queues.set(qk, job);
+  if (!UNQUEUED.has(cmd.op)) queues.set(qk, job);
   try { await reply(cmd.id, true, await job); }
   catch (e) { await reply(cmd.id, false, (e as Error)?.message || String(e)); }
   finally { if (queues.get(qk) === job) queues.delete(qk); }
@@ -228,6 +230,7 @@ async function handle(cmd: Cmd): Promise<unknown> {
     }
     case 'fill_secret': return withTab(S, a, false, (t) => opFillSecret(t, a));
     case 'handoff': return opHandoff(S, a);
+    case 'save_login': return opSaveLogin(S, a);
     case 'dialog': return opDialog(S, a);
     default: throw new Error('모르는 명령입니다: ' + cmd.op + ' — 데스크톱 앱 화면을 새로고침해 최신으로 맞추세요.');
   }
@@ -265,11 +268,59 @@ async function opFillSecret(t: BTab, a: Record<string, any>): Promise<Record<str
   const was = t.secretAt;
   t.secretAt = Date.now();
   let r: any = null;
-  try { r = await vault.fill({ id, sealed: a.sealed || null }); }
+  //  local = 이 컴퓨터에만 둔 개인 로그인 — 상자 없이 칸 번호만 온다. 메인이 제 파일에서 값을 골라 친다(사이트 · 권한도 그 파일 기준 + 더 엄한 쪽).
+  const local = a.local && typeof a.local === 'object' ? { ...a.local, ws: currentWorkspace() } : null;
+  try { r = await vault.fill({ id, sealed: local ? null : (a.sealed || null), ...(local ? { local } : {}) }); }
   catch (e) { r = { outcome: 'failed', reason: (e as Error)?.message || String(e) }; }
   const outcome = String(r?.outcome || 'failed');
   if ((outcome === 'refused' || outcome === 'declined') && !was) t.secretAt = 0;
   return { ...base, outcome, reason: r?.reason || null, host: r?.host || null };
+}
+
+/**
+ * AI 의 «이 로그인 저장할까요?»(vault_save_ask) — 데스크톱 앱이 직접 저장 창을 띄운다. 사람이 값을 그 창에 넣는다 — 이 화면 · 서버 · AI 는 값을 보지 않는다.
+ *  사이트는 탭의 실제 주소(메인이 그 탭에서 읽는다 — AI 가 고르지 않는다). 돌아오는 것은 앱이 서명한 메타(값 없음)와 «어디에 저장됐나».
+ *  메타는 여기서도 바로 올린다(서버 도구도 같은 것을 올린다 — 같은 서명이라 한 번만 생긴다). AI 쪽이 시간 초과로 끊겨도 목록에 남게.
+ */
+//  사람이 [저장 안 함]을 고른 뒤 같은 세션 · 같은 사이트로 다시 묻지 않는다(10분) — AI 가 같은 창을 되풀이해 띄워 앱을 막지 못하게(격리 리뷰 2026-12-06 2번).
+const SAVE_DECLINE_HOLD_MS = 10 * 60_000;
+const saveDeclinedAt = new Map<string, number>();
+async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<string, unknown>> {
+  if (S === SESSIONLESS) throw new Error('vault_save_ask 는 세션 안에서만 부를 수 있습니다.');
+  const v = localVault();
+  if (!v?.save) {
+    return { outcome: 'refused', reason: '이 데스크톱 앱은 «이 컴퓨터에 로그인 저장» 이 들어가기 전 판입니다 — 사람에게 앱을 새 버전으로 다시 시작해 달라고 하거나, browser_handoff 로 직접 로그인을 부탁하세요.' };
+  }
+  //  이 컴퓨터가 [암호 관리]에 연결돼 있어야 한다 — 아니면 사람은 «저장했습니다» 를 보는데 서버는 그 서명을 받지 않는다(격리 리뷰 1번).
+  const keys: string[] = Array.isArray(a.keys) ? a.keys.map(String) : [];
+  const me = await v.identity().catch(() => null);
+  if (!me?.ok || !me.key_id || !keys.includes(me.key_id)) {
+    return { outcome: 'refused', reason: '지금 이 컴퓨터는 [암호 관리]에 연결돼 있지 않습니다 — 사람이 데스크톱 앱의 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해야 저장할 수 있습니다. 그 전에는 browser_handoff.' };
+  }
+  const t = pickTab(S, a.tab, false);
+  let site = '';
+  try { site = new URL(t.url).host; } catch { /* about:blank — 메인이 거절한다 */ }
+  const hold = `${S}|${site}`;
+  const last = saveDeclinedAt.get(hold) || 0;
+  if (Date.now() - last < SAVE_DECLINE_HOLD_MS) {
+    return { outcome: 'declined', reason: '사람이 방금 이 사이트의 로그인을 [저장 안 함]으로 골랐습니다 — 다시 묻지 마세요. 로그인이 필요하면 browser_handoff.' };
+  }
+  markAi(t);
+  reveal(t);
+  let id = 0;
+  try { id = Number(t.view.getWebContentsId()); } catch { /* 아직 안 붙은 탭 */ }
+  if (!id) return { outcome: 'failed', reason: '탭이 아직 준비되지 않았습니다 — 잠시 뒤 다시 하세요.' };
+  const message = String(a.message || '').slice(0, 400);
+  notifyHuman(S, message || 'AI 가 이 사이트의 로그인을 저장할지 묻습니다');
+  let r: Awaited<ReturnType<NonNullable<typeof v.save>>>;
+  try { r = await v.save({ id, member: String(a.member || ''), title: String(a.title || '').slice(0, 120), message }); }
+  catch (e) { return { outcome: 'failed', reason: (e as Error)?.message || String(e) }; }
+  if (r?.outcome === 'declined') saveDeclinedAt.set(hold, Date.now());
+  if (r?.outcome !== 'saved' || !r.meta || !r.sig) return { outcome: r?.outcome || 'failed', reason: r?.reason || null };
+  try { await registerLocalMeta(r.meta, r.sig); } catch { /* 서버 도구가 다시 올린다 · 암호 관리 화면을 열면 다시 올린다 */ }
+  toast(r.where ? `저장했습니다 — ${r.where}` : '로그인을 저장했습니다');
+  //  값은 없다 — 메타 · 서명 · 그 컴퓨터 이름만 서버 도구로 돌려보낸다(도구가 서명을 다시 확인한다).
+  return { outcome: 'saved', meta: r.meta, sig: r.sig, label: r.label || null, tab: tabNoOfKey(t.key) };
 }
 
 /** 이 세션의 탭을 고른다 — tab 을 주면 그 번호, 아니면 AI 가 지금 쓰는 탭 → 사람에게 보이는 탭 → 아무 탭 → 저장된 주소(dormant). */

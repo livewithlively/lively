@@ -6,7 +6,7 @@
 //   S1  새 워크스페이스(값을 정한 적 없음) → 꺼짐 · S2a 저장 값이 정확히 true → 켜짐 · S2b 칸/표가 없는 옛 DB(새로 들인 칸의 부재) → 꺼짐(오류 아님)
 //   S2c 그 밖의 읽기 실패 → 주소 · 도구는 실패로 답하고, 보여 주기만 하는 자리는 꺼짐으로 접는다
 //   S3  꺼진 채 사람 주소(/api/ui/vault/* 전부) → 사람 확인보다 먼저 404 not_enabled
-//   S4  꺼진 채 AI 도구 둘 → 첫 줄에서 404 · 세션의 도구 목록에서도 빠짐 · 묶음의 이름 = 실제 MCP 도구 이름
+//   S4  꺼진 채 AI 도구 셋(vault_list · browser_fill_secret · vault_save_ask) → 첫 줄에서 404 · 세션의 도구 목록에서도 빠짐 · 묶음의 이름 = 실제 MCP 도구 이름
 //   S5  스위치 바꾸기: 관리자만 · 앱 자격 403 · enabled 가 불린이 아니면 400 · MCP 에 없음 · 켜면 그 앱만 깐다
 //   S6  내 정보: 로그인 전 false · 읽기 실패 false · true 면 true
 //   S7  부팅 시딩: 스위치에 묶인다 · 앱 id = 패키지 id
@@ -62,11 +62,12 @@ ok(/\.\.\.\(code \? \{ code \} : \{\}\)/.test(ROUTES), "S3 404 응답에 code(no
 const handlerHead = (name) => ((CAP.match(new RegExp(`name: "${name}",[\\s\\S]*?handler: async \\([^)]*\\) => \\{\\n([^\\n]*)`)) || [, ""])[1]).trim();
 ok(handlerHead("vault_list") === "await requireVaultOn();", "S4 vault_list 는 핸들러 첫 줄에서 스위치를 본다", handlerHead("vault_list"));
 ok(handlerHead("browser_fill_secret") === "await requireVaultOn();", "S4 browser_fill_secret 은 핸들러 첫 줄에서 스위치를 본다", handlerHead("browser_fill_secret"));
+ok(handlerHead("vault_save_ask") === "await requireVaultOn();", "S4 vault_save_ask 는 핸들러 첫 줄에서 스위치를 본다", handlerHead("vault_save_ask"));
 ok(/async function requireVaultOn\(\): Promise<void> \{\s*if \(!\(await vaultEnabled\(\)\)\) throw new HttpError\(404, VAULT_OFF, \{ body: \{ code: "not_enabled" \} \}\);/.test(CAP), "S4 꺼졌으면 404 not_enabled");
 ok(/addToolGate\(VAULT_MCP_TOOL_NAMES, vaultEnabled\);/.test(CAP), "S4 두 도구는 세션의 도구 목록에서도 스위치에 묶인다(addToolGate)");
 const mcpTools = [...CAP.matchAll(/name: "([a-z_]+)",[\s\S]*?expose: \{ mcp: (true|false)/g)].filter((m) => m[2] === "true").map((m) => m[1]).sort();
 const gatedNames = (((EN.match(/VAULT_MCP_TOOL_NAMES: readonly string\[\] = \[([^\]]*)\]/) || [, ""])[1]).match(/"([a-z_]+)"/g) || []).map((s) => s.replaceAll('"', "")).sort();
-ok(mcpTools.length === 2 && isDeepStrictEqual(mcpTools, gatedNames), "S4 묶음의 이름이 이 파일의 MCP 도구 이름과 같다(새 도구가 묶음 밖으로 새지 않는다)", { mcpTools, gatedNames });
+ok(mcpTools.length === 3 && isDeepStrictEqual(mcpTools, gatedNames), "S4 묶음의 이름이 이 파일의 MCP 도구 이름과 같다(새 도구가 묶음 밖으로 새지 않는다)", { mcpTools, gatedNames });
 
 // S5
 const setBlk = (CAP.match(/name: "org_vault_set",[\s\S]*?\n\};/) || [""])[0];
