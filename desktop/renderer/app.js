@@ -4,6 +4,9 @@
 // 화면은 두 갈래다.
 //  · 새 시작 흐름(#5650): 시작 → (회사 서버 주소) → 승인 대기 → 이 컴퓨터 설정 → 설정 중 → 완료 / 일부 실패.
 //    메인이 setup 상태(screen·rows·account·found)를 보내고, 여기는 그걸 그린다. 로그인 버튼은 로그인만 한다.
+//  · 앱 첫 화면(#5965): 시작(초대 링크·코드) → 초대 확인 → 가입 | 로그인 → 최초 승인 → 준비 → 이 컴퓨터 설정.
+//    초대 확인부터 [승인하고 계속] 까지 이 창에서 한다. 메인이 setup.screen 으로 화면을 고르고 setup.af 로 내용을 준다
+//    (표 · 세션은 오지 않는다). 여기서 메인으로 가는 것은 동작 이름과 그 화면의 입력값뿐이다(window.lively.appFirst).
 //  · 평상시(설치 끝)와 «고쳐야 할 때»(구 CLI·토큰 거부): 종전 카드들(라이블리 화면·노드·점검·로그).
 "use strict";
 
@@ -18,6 +21,11 @@ const picked = new Set();
 const seenFound = new Set();
 // 이미 답한 프롬프트 id — **다시 그리지 않는다**(답한 카드가 경쟁으로 되살아나는 걸 막는다). 새 실행이 시작되면 비운다.
 const answeredPrompts = new Set();
+// 앱 첫 화면(#5965)의 화면 이름 — 메인(app-first.mjs AF_SCREENS)과 같은 목록이다.
+const AF = ["invite", "signup", "login", "forgot", "sent", "reset", "approve", "prep", "blocked"];
+let shownScreen = null;          // 직전에 그린 화면 — 화면에 **들어올 때만** 입력칸을 채우거나 비운다(다시 그릴 때 치던 글을 지우지 않는다)
+let afBusy = false;              // 서버 답을 기다리는 중 — 단추를 잠근다(두 번 눌러 두 번 가지 않게)
+const af = () => setup.af || {};
 
 const TOOLS = [
   { id: "claude", label: "Claude Code" },
@@ -35,7 +43,8 @@ function currentScreen() {
   const v = setup.screen;
   if (v === "running") return "running";
   if ((v === "done" || v === "partial") && !doneDismissed) return v;
-  if (v === "wait" || v === "setup") return v;
+  // 앱 첫 화면(#5965)은 이미 설정을 마친 컴퓨터에서도 뜬다 — 새 팀의 초대 링크를 앱으로 받았을 때.
+  if (v === "wait" || v === "setup" || AF.includes(v)) return v;
   if (state.ready) return "home";
   if (needsFix || state.busy) return "home";       // 고쳐야 할 때·종전 흐름 진행은 평상시 카드 자리에서
   if (localScreen === "server" || v === "server") return "server";
@@ -44,9 +53,14 @@ function currentScreen() {
 
 function render() {
   const scr = currentScreen();
-  for (const id of ["start", "server", "wait", "setup", "running", "done", "partial", "home"]) show($("scr-" + id), scr === id);
+  const entered = scr !== shownScreen;
+  shownScreen = scr;
+  // 화면을 떠나면 비밀번호 칸을 비운다 — 숨은 화면에 비밀번호가 남아 있지 않게.
+  if (entered) for (const el of document.querySelectorAll('input[type="password"]')) el.value = "";
+  for (const id of ["start", "server", "wait", ...AF, "setup", "running", "done", "partial", "home"]) show($("scr-" + id), scr === id);
   renderSide(scr);
-  if (scr === "start") renderStart();
+  if (scr === "start") renderStart(entered);
+  if (AF.includes(scr)) renderAf(scr, entered);
   if (scr === "server") $("gw-err").textContent = setup.screen === "server" ? (setup.error || "") : $("gw-err").textContent;
   if (scr === "wait") $("wait-code").textContent = setup.code || "";
   if (scr === "setup") renderSetup();
@@ -57,7 +71,8 @@ function render() {
 }
 
 function renderSide(scr) {
-  const step = { start: 1, server: 1, wait: 1, setup: 2, running: 2, partial: 2, done: 3, home: 4 }[scr] || 1;
+  const step = { start: 1, server: 1, invite: 1, signup: 1, login: 1, forgot: 1, sent: 1, reset: 1, blocked: 1,
+    wait: 2, approve: 2, prep: 2, setup: 3, running: 3, partial: 3, done: 4, home: 5 }[scr] || 1;
   for (const li of $("vsteps").children) {
     const n = Number(li.dataset.step);
     li.className = n < step ? "done" : n === step ? "on" : "";
@@ -78,10 +93,143 @@ function renderSide(scr) {
 }
 const hostOf = (u) => { try { return new URL(u).host; } catch { return u || ""; } };
 
-function renderStart() {
+function renderStart(entered) {
   $("start-err").textContent = setup.screen === "start" ? (setup.error || "") : $("start-err").textContent;
-  $("go-cloud").disabled = !!state.busy;
-  $("go-server").disabled = !!state.busy;
+  $("start-note").textContent = af().notice || "";
+  // 확인하던 초대가 있으면(승인을 취소하고 돌아왔다) 칸을 채워 둔다 — 사람이 치던 글은 덮지 않는다.
+  if (entered && af().code && !$("inv").value) $("inv").value = af().code;
+  $("inv-go").disabled = !!state.busy || afBusy;
+  $("go-cloud").disabled = !!state.busy || afBusy;
+  $("go-server").disabled = !!state.busy || afBusy;
+}
+
+// ── 앱 첫 화면(#5965) ────────────────────────────────────────────────────────
+const kvRow = (k, v, sub) => {
+  const d = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
+  dt.textContent = k; dd.textContent = v || "";
+  if (sub) { const sm = document.createElement("small"); sm.textContent = sub; dd.append(sm); }
+  d.append(dt, dd);
+  return d;
+};
+// 막힘 화면의 다음 걸음 — 이름은 메인이 주고(app-first.mjs blockFor), 글자만 여기서 붙인다.
+const ACTION_LABEL = { back: "처음으로", "to-login": "기존 계정으로 로그인", "switch-account": "다른 계정으로 로그인", restart: "다시 시작", "to-forgot": "재설정 메일 다시 받기" };
+const pwHint = (a) => `${(a.caps && a.caps.passwordMin) || 8}자 이상으로 정하세요.`;
+
+function renderAf(scr, entered) {
+  const a = af(), err = setup.error || "";
+  const lock = (ids) => { for (const id of ids) $(id).disabled = afBusy || !!state.busy; };
+  if (scr === "invite") {
+    const inv = a.invite || {};
+    $("invite-sub").textContent = inv.workspace ? "초대받은 팀과 이메일이 맞는지 확인하세요." : "라이블리 가입 초대입니다. 이메일이 맞는지 확인하세요.";
+    const rows = [];
+    if (inv.workspace) rows.push(kvRow("팀", inv.workspace, inv.coAdmin ? "공동 관리자로 초대받았습니다." : ""));
+    if (inv.inviter) rows.push(kvRow("보낸 사람", inv.inviter));
+    if (inv.emailFixed && inv.email) rows.push(kvRow("초대받은 이메일", inv.email, a.next === "login" ? "이 이메일의 계정이 있습니다. 다음 화면에서 로그인합니다." : "이 이메일이 라이블리 아이디가 됩니다."));
+    if (!rows.length) rows.push(kvRow("초대", "라이블리 가입 초대"));
+    $("invite-kv").replaceChildren(...rows);
+    show($("invite-email-wrap"), !inv.emailFixed);
+    if (entered) $("invite-email").value = inv.emailFixed ? "" : (a.email || "");
+    $("invite-err").textContent = err;
+    lock(["invite-go"]);
+  }
+  if (scr === "signup") {
+    $("signup-email").textContent = a.email || "";
+    $("signup-pw-hint").textContent = pwHint(a);
+    if (entered) $("signup-agree").checked = false;
+    const caps = a.caps || {};
+    for (const [id, url] of [["signup-consent", caps.consentUrl], ["signup-terms", caps.termsUrl], ["signup-privacy", caps.privacyUrl]]) { show($(id), !!url); $(id).dataset.url = url || ""; }
+    $("signup-err").textContent = err;
+    lock(["signup-go"]);
+  }
+  if (scr === "login") {
+    const inv = a.invite;
+    $("login-sub").textContent = inv && inv.workspace ? `로그인하면 «${inv.workspace}» 팀 초대를 이어서 확인합니다.` : "쓰던 라이블리 계정으로 로그인합니다.";
+    if (entered) $("login-email").value = a.email || "";
+    $("login-err").textContent = err;
+    lock(["login-go"]);
+  }
+  if (scr === "forgot") {
+    if (entered) $("forgot-email").value = a.email || $("login-email").value || "";
+    show($("forgot-nomail"), !!a.caps && a.caps.resetMail === false);
+    $("forgot-err").textContent = err;
+    lock(["forgot-go"]);
+  }
+  if (scr === "sent") {
+    const st = a.sent || {};
+    $("sent-sub").textContent = st.sent === false
+      ? "이 서버는 지금 재설정 메일을 보낼 수 없습니다. 팀 관리자에게 문의해 주세요."
+      : `${st.email || "입력한 이메일"} 주소로 재설정 링크를 보냈습니다. 링크는 ${st.minutes || 30}분 동안 쓸 수 있습니다.`;
+  }
+  if (scr === "reset") {
+    $("reset-pw-hint").textContent = pwHint(a);
+    $("reset-err").textContent = err;
+    lock(["reset-go"]);
+  }
+  if (scr === "approve") {
+    const t = a.target, acc = a.account || {}, list = a.workspaces || [];
+    const rows = [kvRow("계정", acc.email || "", acc.name || "")];
+    if (t && t.mode === "join") rows.push(kvRow("합류할 팀", t.workspace || "", [t.inviter ? `${t.inviter} 님의 초대` : "", t.coAdmin ? "공동 관리자" : ""].filter(Boolean).join(" · ")));
+    else if (t && t.mode === "create") rows.push(kvRow("새 워크스페이스", t.workspace || "내 워크스페이스", "승인하면 내 공간을 새로 만듭니다."));
+    else if (t && t.mode === "pick") { const w = list.find((x) => x.id === a.picked); rows.push(kvRow("워크스페이스", w ? w.name : "아래에서 고르세요", w ? w.role : "")); }
+    rows.push(kvRow("이 컴퓨터", String(a.device || "").replace(/^lively-desktop@/, "") || "이 컴퓨터", "승인하면 이 컴퓨터가 이 계정으로 연결됩니다."));
+    $("approve-kv").replaceChildren(...rows);
+    const many = !!t && t.mode === "pick" && list.length > 1;
+    show($("approve-pick-wrap"), many);
+    $("approve-pick").replaceChildren(...(many ? list : []).map((w) => {
+      const el = document.createElement("label"); el.className = "pick" + (w.id === a.picked ? " on" : "");
+      const rb = document.createElement("input"); rb.type = "radio"; rb.name = "approve-ws"; rb.checked = w.id === a.picked; rb.disabled = afBusy;
+      rb.addEventListener("change", () => { if (rb.checked) void afCall("pick", { workspace_id: w.id }); });
+      const pn = document.createElement("span"); pn.className = "pn"; pn.textContent = w.name;
+      const pr = document.createElement("span"); pr.className = "pr"; pr.textContent = w.role || "";
+      el.append(rb, pn, pr);
+      return el;
+    }));
+    show($("approve-admin-wrap"), !!a.canAdmin);
+    if (entered || !a.canAdmin) $("approve-admin").checked = false;
+    show($("approve-reload"), !t);
+    show($("approve-go"), !!t);
+    $("approve-err").textContent = err;
+    lock(["approve-go", "approve-no", "approve-switch", "approve-reload"]);
+  }
+  if (scr === "prep") {
+    const p = setup.prep || {}, failed = p.status === "failed";
+    $("prep-title").textContent = !failed ? "워크스페이스를 준비하고 있습니다" : p.reason === "slow" ? "준비가 늦어지고 있습니다" : "워크스페이스를 열지 못했습니다";
+    $("prep-sub").textContent = failed
+      ? "승인은 끝났습니다. 앱을 닫아도 다시 열면 여기서 이어 갑니다."
+      : `${p.name ? `«${p.name}» 워크스페이스를 여는 중입니다. ` : ""}새 공간은 1~3분 걸릴 수 있습니다.`;
+    show($("prep-wait"), !failed);
+    $("prep-note").textContent = p.status === "provisioning" ? "워크스페이스를 만들고 있습니다" : p.status === "retry" ? "서버 응답을 기다리고 있습니다" : "잠시만 기다려 주세요";
+    $("prep-err").textContent = failed ? (p.error || "") : "";
+    show($("prep-retry"), failed);
+    $("prep-retry").disabled = afBusy;
+  }
+  if (scr === "blocked") {
+    const b = a.block || {};
+    $("block-title").textContent = b.title || "진행할 수 없습니다";
+    $("block-msg").textContent = b.message || "";
+    $("block-hint").textContent = b.hint || "";
+    const acts = Array.isArray(b.actions) && b.actions.length ? b.actions : ["back"];
+    //  첫 걸음이 주 단추다. 화면에는 뒤집어 놓는다 — 주 단추가 오른쪽 끝에 온다(다른 화면과 같은 자리).
+    $("block-actions").replaceChildren(...acts.map((op, i) => {
+      const btn = document.createElement("button"); btn.className = "btn " + (i === 0 ? "pri" : "sec");
+      btn.textContent = ACTION_LABEL[op] || ACTION_LABEL.back; btn.disabled = afBusy;
+      btn.addEventListener("click", () => void afCall(ACTION_LABEL[op] ? op : "back"));
+      return btn;
+    }).reverse());
+  }
+}
+
+/** 앱 첫 화면의 동작 하나를 메인에 넘긴다. 화면과 사유는 메인이 보낸다(onSetup) — 화면이 안 바뀐 실패만 여기서 적는다. */
+const AF_ERR = { start: "start-err", invite: "invite-err", signup: "signup-err", login: "login-err", forgot: "forgot-err", reset: "reset-err", approve: "approve-err", prep: "prep-err" };
+async function afCall(op, args) {
+  if (afBusy) return;
+  afBusy = true; render();
+  let r = null;
+  try { r = await window.lively.appFirst(op, args); }
+  catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+  finally { afBusy = false; render(); }
+  const el = $(AF_ERR[currentScreen()] || "");
+  if (r && !r.ok && r.error && el && !el.textContent) el.textContent = r.error;
 }
 
 function renderSetup() {
@@ -262,7 +410,31 @@ async function call(p, errEl) {
   if (r && !r.ok && r.error) { if (errEl) errEl.textContent = r.error; log("✗ " + r.error); }
   return r;
 }
+// [이미 계정이 있습니다] — 로그인만 한다. 메인이 이 앱 안의 로그인 화면으로 보낸다(#5965 · 옛 계정 서버만 브라우저 로그인).
 $("go-cloud").addEventListener("click", () => { localScreen = null; void call(window.lively.loginStart("cloud"), $("start-err")); });
+// 앱 첫 화면(#5965) — 초대 확인 · 가입 · 로그인 · 최초 승인. 값은 그 화면의 입력칸에서만 읽는다.
+const onEnter = (id, btn) => $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $(btn).click(); });
+$("inv-go").addEventListener("click", () => void afCall("invite", { invite: $("inv").value }));
+onEnter("inv", "inv-go");
+$("invite-go").addEventListener("click", () => void afCall("continue", { email: $("invite-email").value }));
+onEnter("invite-email", "invite-go");
+for (const id of ["invite-back", "signup-back", "login-back", "reset-back"]) $(id).addEventListener("click", () => void afCall("back"));
+$("signup-go").addEventListener("click", () => void afCall("signup", { password: $("signup-pw").value, password2: $("signup-pw2").value, agree: $("signup-agree").checked }));
+onEnter("signup-pw2", "signup-go");
+for (const id of ["signup-consent", "signup-terms", "signup-privacy"]) $(id).addEventListener("click", (e) => { const u = e.currentTarget.dataset.url; if (u) window.lively.openExternal(u); });
+$("login-go").addEventListener("click", () => void afCall("login", { email: $("login-email").value, password: $("login-pw").value }));
+onEnter("login-email", "login-go"); onEnter("login-pw", "login-go");
+$("login-forgot").addEventListener("click", () => void afCall("to-forgot"));
+$("forgot-go").addEventListener("click", () => void afCall("forgot", { email: $("forgot-email").value }));
+onEnter("forgot-email", "forgot-go");
+for (const id of ["forgot-back", "sent-login"]) $(id).addEventListener("click", () => void afCall("to-login"));
+$("reset-go").addEventListener("click", () => void afCall("reset", { password: $("reset-pw").value, password2: $("reset-pw2").value }));
+onEnter("reset-pw2", "reset-go");
+$("approve-go").addEventListener("click", () => void afCall("approve", { include_admin: $("approve-admin").checked }));
+$("approve-no").addEventListener("click", () => void afCall("decline"));
+$("approve-switch").addEventListener("click", () => void afCall("switch-account"));
+$("approve-reload").addEventListener("click", () => void afCall("refresh"));
+$("prep-retry").addEventListener("click", () => void afCall("retry-prep"));
 $("go-server").addEventListener("click", () => { localScreen = "server"; $("gw-err").textContent = ""; render(); $("gw").focus(); });
 $("server-back").addEventListener("click", () => { localScreen = null; setup = { ...setup, screen: null, error: null }; render(); });
 // 입력 중 되비추기(#2044) — 정규화·판정은 메인이 한다. 오류는 막지 않고 알려 준다.

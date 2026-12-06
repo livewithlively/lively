@@ -2277,7 +2277,8 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const boot = main.slice(main.indexOf("app.whenReady"), main.indexOf("app.whenReady") + 2500);
     assert.match(boot, /startupWindow\(\{ ready: state\.ready, startedHidden \}\)/, "시작 경로가 startupWindow 를 안 쓴다");
     assert.match(boot, /if \(first === "setup"\) showMain\(\); else if \(first === "app"\) showApp\(\);/, "계정 연결 기회를 주지 않는다");
-    assert.match(main, /app\.on\("second-instance", \(\) => showMain\(\)\)/, "두 번째 실행이 갖춰진 뒤에도 마법사를 연다");
+    //  #5965 — 앱 주소(lively://)를 들고 온 두 번째 실행만 그 화면으로 가고, 그 밖엔 종전대로 showMain 이다.
+    assert.match(main, /app\.on\("second-instance", \(_e, argv\) => \{ const link = deepLinkFromArgv\(argv\); if \(link\) void routeDeepLink\(link\); else showMain\(\); \}\)/, "두 번째 실행이 갖춰진 뒤에도 마법사를 연다");
     assert.match(main, /app\.on\("activate", \(\) => showMain\(\)\)/, "dock 클릭이 갖춰진 뒤에도 마법사를 연다");
   });
 

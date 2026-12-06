@@ -103,6 +103,27 @@ code { font: 0.92em/1 ui-monospace, SFMono-Regular, Menlo, monospace; background
 .choice:disabled { opacity: .5; cursor: default; }
 .cic { width: 40px; height: 40px; border-radius: 10px; background: var(--tint-2); display: flex; align-items: center; justify-content: center; flex: none; }
 
+/* 앱 첫 화면(#5965) — 초대 확인 · 가입 · 로그인 · 최초 승인 */
+.row.tight { flex-wrap: nowrap; margin: 8px 0 6px; }
+.row.tight .input { flex: 1; min-width: 0; }
+.row.tight .btn { height: 44px; flex: none; }
+.note { margin: 0; padding: 10px 14px; border: 1px solid var(--line-note); border-radius: 10px; background: var(--sel); color: var(--ink); font-size: 12.5px; }
+.note:empty { display: none; }
+.field { display: flex; flex-direction: column; gap: 6px; max-width: 460px; }
+.kv { margin: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.kv > div { display: flex; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--line-row); }
+.kv > div:last-child { border-bottom: none; }
+.kv dt { width: 96px; flex: none; color: var(--muted); font-size: 12.5px; padding-top: 1px; }
+.kv dd { margin: 0; flex: 1; min-width: 0; font-weight: 600; word-break: break-all; }
+.kv dd small { display: block; font-weight: 400; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.picks { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.pick { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; }
+.pick.on { border-color: var(--blue-fill); background: var(--sel); }
+.pick input { accent-color: var(--blue-fill); margin: 0; }
+.pick .pn { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick .pr { font-size: 12px; color: var(--muted); flex: none; }
+#prep-wait { margin-top: 0; }
+
 /* 승인 대기 */
 .codechip { padding: 18px 32px; border: 1px solid var(--line-note); background: var(--sel); border-radius: 14px; }
 .codechip .k { font-size: 12px; color: var(--muted); }

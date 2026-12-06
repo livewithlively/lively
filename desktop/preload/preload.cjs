@@ -30,6 +30,7 @@ const IPC = {
   APPLY_SETUP: "lively:apply-setup",
   SKIP_SETUP: "lively:skip-setup",
   SETUP: "lively:setup",
+  APP_FIRST: "lively:app-first",
   STATE: "lively:state",
   PROGRESS: "lively:progress",
   LOG: "lively:log",
@@ -62,6 +63,8 @@ contextBridge.exposeInMainWorld("lively", {
   pickFolder: () => ipcRenderer.invoke(IPC.PICK_FOLDER),
   applySetup: (sel) => ipcRenderer.invoke(IPC.APPLY_SETUP, sel),
   skipSetup: () => ipcRenderer.invoke(IPC.SKIP_SETUP),
+  // 앱 첫 화면(#5965) — 동작 이름과 그 화면의 입력값만 넘긴다. 무엇을 할지(주소 · 표 · 세션)는 메인이 정한다.
+  appFirst: (op, args) => ipcRenderer.invoke(IPC.APP_FIRST, { op, args }),
   onSetup: (cb) => ipcRenderer.on(IPC.SETUP, (_e, v) => cb(v)),
   onState: (cb) => ipcRenderer.on(IPC.STATE, (_e, s) => cb(s)),
   onProgress: (cb) => ipcRenderer.on(IPC.PROGRESS, (_e, p) => cb(p)),

@@ -639,6 +639,11 @@ export const welcomeCapabilities: Capability[] = [
       //  ⚠ 비치명: 못 지워도 끝난 것은 끝난 것이다(GET 이 done 일 때 progress 를 내주지 않는다).
       const { setLivWelcomeProgress } = await import("../../org/store.js");
       await setLivWelcomeProgress(userId, null).catch(() => { /* 비치명 */ });
+      //  (#5965) 매니지드면 계정 서버에 «이 워크스페이스에서 처음 설정을 마쳤다» 를 알린다 — 앱에서 처음 승인한 멤버십의 문이 닫혀
+      //   이제 일반 브라우저로도 들어올 수 있다(managed-cp.ts signalAppOnboarded). 완료 표식을 찍은 **뒤**에 부른다.
+      //  ⚠ 부수효과다 — **기다리지 않는다**(계정 서버가 느리면 «끝냈다» 는 답이 그만큼 늦는다). 던지지 않고, 유실되면 다음 부팅(me)이
+      //   다시 보낸다. 처음 설정은 이미 끝난 것이다.
+      void import("./managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(user)).catch(() => { /* 부수효과 */ });
       //  (#4970) 리브 킥오프는 없다 — 처음 설정이 끝나며 리브 세션을 저절로 열던 길(#1631 → #4213 T13)을 걷었다.
       //   외부 앱 연결은 사람이 [연결할게요]를 눌렀을 때 me_liv_open 이 리브 세션에 맡긴다(없으면 로그인한 AI 로 연다 — #4970 «리브 = 세션 하나»).
       //  flow(#5060) — 정리 지시(리브 2턴)가 어느 갈래로 오는가. 화면은 이 값으로만 «리브가 정리해 둘게요» 를 말한다(약속을 지어내지 않게).

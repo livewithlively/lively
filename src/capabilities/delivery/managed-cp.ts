@@ -109,6 +109,74 @@ export async function callCpBestEffort(t: CpTarget | null, path: string, body: R
   catch (err) { logger.warn({ err, path }, "CP 부수호출 실패(무시)"); }
 }
 
+// ── 앱 필수 온보딩(#5965) — «이 워크스페이스에서 처음 설정을 마쳤다» 를 계정 서버에 알린다 ──────────
+//
+//  앱에서 처음 승인한 멤버십은 계정 서버에 «앱에서 처음 설정을 마치기 전»(app_gate=pending)으로 남아, 일반 브라우저로는
+//   그 워크스페이스에 못 들어온다. 처음 설정이 끝나면 여기서 알리고, 계정 서버가 그 문을 닫는다(pending → done — 이후 웹도 열린다).
+//  ⚠ 이 신호를 믿어도 되는 이유: pending 인 사람은 앱 세션으로만 이 워크스페이스에 들어올 수 있다. 그러니
+//   «여기서 처음 설정을 마쳤다» 는 곧 «앱에서 마쳤다» 다. 화면이 보낸 표식은 근거로 쓰지 않는다 — 서버가 아는 사실(onboarded_at)만.
+//  ⚠ 한 번 놓치면 그 사람은 웹에서 영영 «앱에서 이어 하기» 만 본다. 그래서 두 자리에서 알린다 — 처음 설정을 끝내는 순간과,
+//   그 뒤의 부팅(me). 이미 알린 사람은 프로세스 안에서 다시 묻지 않고, 실패하면 잠시 뒤 다시 한다. 대상이 아닌 멤버십에는
+//   계정 서버가 아무것도 바꾸지 않는다(pending 인 행만 닫는다) — 여러 번 가도 안전하다.
+
+/** 실패한 신호를 다시 보내기까지 — 계정 서버가 죽어 있을 때 부팅마다 두드리지 않게. */
+export const APP_ONBOARDED_RETRY_MS = 5 * 60 * 1000;
+/** «알릴 곳이 없다» 를 다시 확인하기까지 — 계정 연결은 나중에 생길 수 있다(영영 안 묻으면 그 사람의 문이 재시작까지 안 닫힌다). */
+export const APP_ONBOARDED_NONE_RETRY_MS = 30 * 60 * 1000;
+/** 기억하는 (워크스페이스 · 사람) 수의 상한 — 넘으면 비운다(다시 한 번씩 알릴 뿐이다). */
+export const APP_ONBOARDED_KEYS_MAX = 20_000;
+
+export type OnceSignalResult = "sent" | "none" | "skipped" | "failed";
+
+/**
+ * **순수** — «키마다 성공할 때까지, 실패하면 간격을 두고» 한 번만 보내는 문.
+ *  send 가 true = 보냈다(다시 안 보낸다) · false = 보낼 곳이 없다(noneRetryMs 뒤 다시 확인) · 던짐 = 실패(retryMs 뒤 다시).
+ *  같은 키가 도는 중에 또 오면 건너뛴다(겹쳐 보내지 않는다).
+ */
+export function createOnceSignal<A>(o: { send: (key: string, arg: A) => Promise<boolean>; now?: () => number; retryMs?: number; noneRetryMs?: number; max?: number }) {
+  const now = o.now ?? Date.now;
+  const retryMs = o.retryMs ?? APP_ONBOARDED_RETRY_MS;
+  const noneRetryMs = o.noneRetryMs ?? APP_ONBOARDED_NONE_RETRY_MS;
+  const max = o.max ?? APP_ONBOARDED_KEYS_MAX;
+  const until = new Map<string, number>();   // 이 시각 전에는 다시 보내지 않는다(Infinity = 끝남 · 도는 중)
+  return {
+    async signal(key: string, arg: A): Promise<OnceSignalResult> {
+      if (!key) return "skipped";
+      if (now() < (until.get(key) ?? 0)) return "skipped";
+      if (until.size >= max && !until.has(key)) until.clear();
+      until.set(key, Infinity);
+      try {
+        if (await o.send(key, arg)) return "sent";
+        until.set(key, now() + noneRetryMs);
+        return "none";
+      } catch { until.set(key, now() + retryMs); return "failed"; }
+    },
+    size: () => until.size,
+  };
+}
+
+const appOnboardedGate = createOnceSignal<LivelyUser>({
+  async send(_key, user) {
+    const t = await resolveCpTarget(user, { optional: true });
+    if (!t) return false;   // 셀프호스트 · 계정과 안 이어진 구성원 — 알릴 곳이 없다
+    await callCp(t, "/api/tenant/app-onboarded", {}, { timeoutMs: 8_000 });
+    return true;
+  },
+});
+
+/**
+ * 이 사람이 이 워크스페이스에서 처음 설정을 마쳤다고 계정 서버에 알린다. **던지지 않는다** — 실패해도 하던 일은 그대로다.
+ *  부르는 쪽이 «마쳤다»(onboarded_at)를 확인하고 부른다. 키는 (워크스페이스 · 사람)이다 — 한 프로세스가 여러 워크스페이스를 받는다.
+ */
+export async function signalAppOnboarded(user: LivelyUser): Promise<OnceSignalResult> {
+  const userId = user?.userId;
+  if (!userId) return "skipped";
+  const key = `${currentTenant()?.slug ?? ""}\n${userId}`;
+  const r = await appOnboardedGate.signal(key, user);
+  if (r === "failed") logger.warn({ userId }, "CP 앱 온보딩 완료 신호 실패 — 다음 부팅에서 다시 보낸다");
+  return r;
+}
+
 // ── CP 응답 모양(코어가 그대로 화면에 넘기는 것) ─────────────────────────────
 export interface CpWorkspace {
   id: string; name: string; slug: string;

@@ -41,6 +41,11 @@ export const IPC = {
   APPLY_SETUP: "lively:apply-setup",
   SKIP_SETUP: "lively:skip-setup",
   SETUP: "lively:setup",               // 메인 → 렌더러: 새 시작 흐름의 화면 상태(setupView)
+  // ── 앱 첫 화면(#5965) — 초대 확인 · 가입 · 로그인 · 최초 승인을 이 앱 안에서 ──
+  //  APP_FIRST  { op, args } — op 는 허용 목록(app-first.mjs AF_OPS) + "retry-prep". 채널 하나에 동작 이름을 싣는 이유:
+  //   화면이 열 개 가까이라 채널을 동작마다 두면 preload·계약·메인 세 곳의 목록이 함께 불어난다. 대신 이름을 메인이 거른다.
+  //  결과는 { ok, error } 뿐이다 — 화면은 SETUP 으로 온다(setupView.screen · setupView.af). 표 · 세션은 렌더러로 오지 않는다.
+  APP_FIRST: "lively:app-first",
 
   // 메인 → 렌더러 (send, 단방향)
   STATE: "lively:state",               // 상태 스냅샷 갱신
