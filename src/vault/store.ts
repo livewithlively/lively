@@ -6,7 +6,8 @@
 //   ② fillValue — AI 가 넣기를 부탁했을 때, 곧바로 기기 열쇠로 잠근다(capabilities/vault.ts).
 //  모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다. 표 셋은 db_query 에서 막혀 있다(db/firewall.ts DENIED_TABLES).
 import { randomUUID } from "node:crypto";
-import { itemsPool } from "../db/client.js";
+import type pg from "pg";
+import { itemsPool, withTx } from "../db/client.js";
 import { encryptSecret, tryDecryptSecret } from "../org/credentials/secret-box.js";
 import { memberTeams } from "../v6/team-store.js";
 import type { AiPolicy, ItemPatch, VaultField } from "./plan.js";
@@ -16,7 +17,7 @@ const iso = (v: unknown): string | null => (v instanceof Date ? v.toISOString() 
 
 export interface VaultItem {
   id: string;
-  owner: string;                 // member:<id> | team:<id>
+  owner: string;                 // member:<id> | group:<id>(공유 그룹) | team:<id>(옛 팀 공유 칸)
   title: string;
   hosts: string[];
   ai_policy: AiPolicy;
@@ -58,10 +59,80 @@ export function itemOf(r: Record<string, unknown>): VaultItem {
   };
 }
 
-/** 이 사람이 볼 수 있는 칸의 주인 열쇠 — 자기 것 + 속한 팀(활성) 것. */
-export async function ownerKeysOf(memberId: string): Promise<{ owners: string[]; teams: Array<{ id: number; name: string }> }> {
-  const teams = (await memberTeams(memberId)).map((t) => ({ id: Number(t.id), name: String(t.name || t.key) }));
-  return { owners: [`member:${memberId}`, ...teams.map((t) => `team:${t.id}`)], teams };
+/** 이 사람이 볼 수 있는 칸의 주인 열쇠 — 자기 것 + 속한 공유 그룹 것 + 속한 조직 팀(옛 팀 공유 칸 — 2026-12-06 전에 만든 것) 것. */
+export async function ownerKeysOf(memberId: string): Promise<{ owners: string[]; teams: Array<{ id: number; name: string }>; groups: VaultGroup[] }> {
+  const [teamRows, groups] = await Promise.all([memberTeams(memberId), groupsOf(memberId)]);
+  const teams = teamRows.map((t) => ({ id: Number(t.id), name: String(t.name || t.key) }));
+  return { owners: [`member:${memberId}`, ...groups.map((g) => `group:${g.id}`), ...teams.map((t) => `team:${t.id}`)], teams, groups };
+}
+
+// ── 공유 그룹 ──────────────────────────────────────────────────────────────────────────────────
+//  사람이 직접 만들고 이름 짓고 사람을 고른다(조직 팀에서 저절로 생기지 않는다 — 원준 2026-12-06 «누구 맘대로 근로팀 금고»).
+//  그룹 사람이면 누구나 이름 · 사람을 고친다. 그룹의 로그인 값은 팀 공유 칸처럼 서버에 잠가 둔다(store = server).
+export interface VaultGroup { id: string; name: string; members: string[]; created_by: string | null; created_at: string | null }
+
+const GROUP_SELECT = `SELECT g.id, g.name, g.created_by, g.created_at,
+    (SELECT array_agg(gm.member_id ORDER BY gm.added_at, gm.member_id) FROM vault_group_member gm WHERE gm.group_id = g.id) AS members
+  FROM vault_group g`;
+const groupOf = (r: Record<string, unknown>): VaultGroup => ({
+  id: String(r.id), name: String(r.name), members: Array.isArray(r.members) ? (r.members as unknown[]).map(String) : [],
+  created_by: (r.created_by as string | null) ?? null, created_at: iso(r.created_at),
+});
+
+/** 이 사람이 든 공유 그룹(이름 순). */
+export async function groupsOf(memberId: string): Promise<VaultGroup[]> {
+  const r = await itemsPool.query(`${GROUP_SELECT} WHERE EXISTS (SELECT 1 FROM vault_group_member m WHERE m.group_id = g.id AND m.member_id = $1) ORDER BY lower(g.name), g.id`, [memberId]);
+  return (r.rows as Record<string, unknown>[]).map(groupOf);
+}
+export async function getGroup(id: string): Promise<VaultGroup | null> {
+  const row = (await itemsPool.query(`${GROUP_SELECT} WHERE g.id = $1`, [id])).rows[0] as Record<string, unknown> | undefined;
+  return row ? groupOf(row) : null;
+}
+/** 주어진 id 중 그룹에 넣을 수 있는 사람(활성 · 사람 구성원 — AI 구성원은 넣지 않는다). */
+export async function humanMemberIdsAmong(ids: readonly string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const r = await itemsPool.query<{ id: string }>(`SELECT id FROM org_member WHERE id = ANY($1::text[]) AND state = 'active' AND kind = 'human'`, [ids]);
+  return r.rows.map((x) => String(x.id));
+}
+async function putMembers(c: pg.PoolClient, groupId: string, members: readonly string[], by: string): Promise<void> {
+  await c.query(`DELETE FROM vault_group_member WHERE group_id = $1 AND NOT (member_id = ANY($2::text[]))`, [groupId, members]);
+  for (const m of members) await c.query(`INSERT INTO vault_group_member(group_id, member_id, added_by) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [groupId, m, by]);
+}
+export async function createGroup(name: string, members: readonly string[], by: string): Promise<VaultGroup> {
+  const id = `vg_${randomUUID()}`;
+  await withTx(async (c) => {
+    await c.query(`INSERT INTO vault_group(id, name, created_by, updated_by) VALUES ($1,$2,$3,$3)`, [id, name, by]);
+    await putMembers(c, id, members, by);
+  });
+  return (await getGroup(id))!;
+}
+/** 이름 · 사람 고치기(준 것만). 사람은 통째로 바꾼다. */
+export async function updateGroup(id: string, p: { name?: string; members?: readonly string[] }, by: string): Promise<VaultGroup | null> {
+  await withTx(async (c) => {
+    await c.query(`UPDATE vault_group SET name = COALESCE($2, name), updated_by = $3, updated_at = now() WHERE id = $1`, [id, p.name ?? null, by]);
+    if (p.members) await putMembers(c, id, p.members, by);
+  });
+  return getGroup(id);
+}
+/** 그룹에 든 로그인 수(지운 것 빼고). */
+export async function groupItemCount(id: string): Promise<number> {
+  return Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_item WHERE owner = $1 AND deleted_at IS NULL`, [`group:${id}`])).rows[0]?.n ?? 0);
+}
+export async function deleteGroup(id: string): Promise<boolean> {
+  return withTx(async (c) => {
+    await c.query(`DELETE FROM vault_group_member WHERE group_id = $1`, [id]);
+    return ((await c.query(`DELETE FROM vault_group WHERE id = $1`, [id])).rowCount ?? 0) > 0;
+  });
+}
+/** 옛 팀 공유 칸을 새 공유 그룹으로 옮긴다 — 사람이 [공유 그룹으로 옮기기]를 눌렀을 때만(저절로 하지 않는다). */
+export async function moveTeamItemsToGroup(teamId: number, name: string, members: readonly string[], by: string): Promise<{ group: VaultGroup; moved: number }> {
+  const id = `vg_${randomUUID()}`;
+  const moved = await withTx(async (c) => {
+    await c.query(`INSERT INTO vault_group(id, name, created_by, updated_by) VALUES ($1,$2,$3,$3)`, [id, name, by]);
+    await putMembers(c, id, members, by);
+    return (await c.query(`UPDATE vault_item SET owner = $2, updated_by = $3, updated_at = now() WHERE owner = $1 AND deleted_at IS NULL`, [`team:${teamId}`, `group:${id}`, by])).rowCount ?? 0;
+  });
+  return { group: (await getGroup(id))!, moved };
 }
 
 export async function listItems(owners: readonly string[]): Promise<VaultItem[]> {

@@ -1,7 +1,7 @@
 // 암호 관리(#5918) — **이 컴퓨터에만 두는 개인 로그인**의 서버 쪽. 서버는 값을 받지 않는다(평문도, 열 수 있는 암호문도).
 //
 //  원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식으로 잘 해. 너도 못봐야함.»
-//   개인 로그인(내 금고)의 아이디 · 비밀번호 · 2단계 인증 키는 그 사람의 데스크톱 앱이 키체인으로 잠근 파일에만 있다(desktop/main/vault-local.mjs).
+//   개인 로그인(내 로그인)의 아이디 · 비밀번호 · 2단계 인증 키는 그 사람의 데스크톱 앱이 키체인으로 잠근 파일에만 있다(desktop/main/vault-local.mjs).
 //   사람은 값을 데스크톱 앱이 직접 띄우는 창에서만 넣고 본다 — 게이트웨이가 준 웹 화면도 값을 보지 않는다.
 //   서버가 아는 것은 메타 — 이름 · 사이트 · 칸 종류 · AI 권한 · 어느 컴퓨터(열쇠 번호)인지 — 뿐이다. AI 의 vault_list 와 [암호 관리] 목록이 이것을 쓴다.
 //  메타는 그 컴퓨터의 서명 열쇠(Ed25519 — 키체인 안)로 서명돼 온다. 서명 글은 데스크톱 localMetaMessage 와 같다(scripts/vault-local-parity.test.mjs).
@@ -75,7 +75,7 @@ export function localMetaVerdict(
 
 /** AI 와 사람에게 줄 «어디에 저장됐나» — 서버가 만든 문장(AI 가 제 말로 지어내지 않게). */
 export function whereSentence(title: string, deviceLabel: string, aiPolicyLabel: string, hosts: readonly string[]): string {
-  return `«${title}» 로그인을 ${deviceLabel} 컴퓨터의 [암호 관리] ▸ 내 금고에 저장했습니다. ` +
+  return `«${title}» 로그인을 ${deviceLabel} 컴퓨터의 [암호 관리] ▸ 내 로그인에 저장했습니다. ` +
     `아이디 · 비밀번호 · 2단계 인증 키는 그 컴퓨터의 키체인에만 있고 라이블리 서버와 AI 에게는 가지 않았습니다. ` +
     `넣는 사이트: ${hosts.map((h) => h.replace(/^\./, "")).join(", ")}(https 로그인 화면만) · AI 사용 권한: ${aiPolicyLabel}.`;
 }
