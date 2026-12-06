@@ -1401,8 +1401,8 @@ app.on("web-contents-created", (_e, wc) => {
   if (isSurfaceContents(wc)) {
     // 사람이 직접 로그인했나(#5918) — 비밀번호를 본 탭이 다른 주소로 가면 «저장할까요?» 를 판정한다(vault-autosave.mjs).
     if (wc.getType() === "webview") {
-      wc.on("did-navigate", () => { vaultAutosaveReady(wc, "navigated"); });
-      wc.on("did-navigate-in-page", (_e, _url, isMainFrame) => { if (isMainFrame) vaultAutosaveReady(wc, "navigated"); });
+      //  다른 페이지로 갔다는 것만 적는다 — 묻는 것은 새 페이지가 «비밀번호 칸 없음» 을 알려 온 뒤(page). 같은 페이지 안 주소 바꾸기는 보지 않는다(한 화면 앱은 gone).
+      wc.on("did-navigate", () => { loginWatch.navigated(wc.id); });
       wc.once("destroyed", () => { loginWatch.forget(wc.id); });
     }
     // 페이지 대화상자(#5883) — 웹 칸 게스트만(팝업 창은 제 창에 시스템 창이 붙어 앱 창을 막지 않는다). 받을 화면이 없으면 원래 듣개로 넘긴다.
@@ -2322,26 +2322,36 @@ ipcMain.handle(IPC_WEB.VAULT_CONTEXT, (e, arg) => {
   vaultContexts.set(id, { member, ws: String((arg && arg.ws) || "").toLowerCase().slice(0, 64) });
   return { ok: true, on: true };
 });
-//  preload 가 보낸 것 — 웹 칸 게스트(webview)에서 온 것만. 사이트는 메인이 그 탭의 **실제 주소**로 정한다(페이지가 정하지 않는다).
-ipcMain.on("lively-surface:login-seen", (e, raw) => {
-  const wc = e.sender;
-  let isGuest = false;
-  try { isGuest = wc.getType() === "webview"; } catch { isGuest = false; }
-  if (!isGuest) return;
-  const p = normalizeSeen(raw);
-  if (!p) return;
-  if (p.step === "gone") { vaultAutosaveReady(wc, "gone"); return; }
-  const site = siteOfTabUrl(wc.getURL());
-  loginWatch.seen(wc.id, site.ok ? site.host : "", p);
-});
-function vaultAutosaveReady(wc, why) {
-  const cand = loginWatch.ready(wc.id, why);
-  if (!cand) return;
+//  들고 있는 비밀번호는 오래 두지 않는다 — 15초마다 시간이 지난 것을 지운다(탭을 열어 둔 채 떠나도 남지 않게).
+setInterval(() => { loginWatch.sweep(); }, 15_000).unref?.();
+//  이 게스트 탭을 띄운 게이트웨이 화면이 «암호 관리 켜짐» 을 알렸나 — 아니면 null(값을 들지도 묻지도 않는다).
+function autosaveContextOf(wc) {
   let host = null;
   try { host = wc.hostWebContents; } catch { host = null; }
   const ctx = host && !host.isDestroyed() ? vaultContexts.get(host.id) : null;
-  if (!ctx) return;                                   // 암호 관리가 꺼진 워크스페이스 · 구 화면 — 묻지 않는다
-  if (vaultSave) return;                              // 저장 창은 한 번에 하나
+  return ctx ? { host, ctx } : null;
+}
+//  preload 가 보낸 것 — 웹 칸 게스트(webview)의 **맨 위 프레임**에서 온 것만. 사이트는 메인이 그 탭의 실제 주소로 정한다(페이지가 정하지 않는다).
+ipcMain.on("lively-surface:login-seen", (e, raw) => {
+  const wc = e.sender;
+  let isGuest = false;
+  try { isGuest = wc.getType() === "webview"; } catch { isGuest = false; }   // 웹 칸 게스트는 모두 서피스 파티션(will-attach-webview 가 강제)
+  if (!isGuest) return;
+  const frame = e.senderFrame;
+  if (!frame || frame.parent) return;
+  const p = normalizeSeen(raw);
+  if (!p) return;
+  const on = autosaveContextOf(wc);
+  if (!on) { loginWatch.forget(wc.id); return; }   // 암호 관리가 꺼진 워크스페이스 · 구 화면 — 값을 들지 않는다
+  const canAsk = !vaultSave;                        // 다른 저장 창이 떠 있으면 꺼내지 않고 둔다(시간이 지나면 버려진다)
+  if (p.step === "gone") { vaultAutosaveAsk(on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
+  if (p.step === "page") { vaultAutosaveAsk(on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
+  const site = siteOfTabUrl(wc.getURL());
+  loginWatch.seen(wc.id, site.ok ? site.host : "", p);
+});
+function vaultAutosaveAsk(on, cand) {
+  if (!cand || vaultSave) return;
+  const { host, ctx } = on;
   const who = { origin: gatewayOriginNow(), member: ctx.member, ws: ctx.ws };
   let lv, d;
   try {
@@ -2361,6 +2371,7 @@ function vaultAutosaveReady(wc, why) {
       ? lv.update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who)
       : lv.create(input, who)),
   ).then((out) => {
+    if (out.outcome === "declined") loginWatch.snooze(cand.host);   // [저장 안 함] · 창 닫기 — 그 사이트는 하루 동안 다시 묻지 않는다
     if (out.outcome !== "saved" || !host || host.isDestroyed()) return;
     //  서명한 메타(값 없음)를 그 게이트웨이 화면에 — 화면이 서버에 올린다(AI 의 vault_list 에 보이게). 못 올리면 [암호 관리]를 열 때 올라간다.
     try { host.send(IPC_WEB.VAULT_SAVED, { ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title) }); } catch { /* 화면이 닫혔다 */ }

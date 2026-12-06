@@ -1,17 +1,22 @@
 // 암호 관리(#5918) — 라이블리 브라우저 탭(웹 칸 `<webview>` 게스트)에서 **사람이 로그인하는 순간**을 알아채는 preload.
 //  원준 2026-12-06 «방금 로그인 했는데 왜 암호 관리 관련한거 안띄워?» — 크롬의 «비밀번호를 저장할까요?» 자리.
 //
-//  하는 일은 하나: 비밀번호 칸에 값이 든 채로 [제출] · [로그인] 누르기 · Enter 가 일어나면 그 아이디 · 비밀번호를 **메인에만** 보낸다.
-//   · 저장할지는 메인이 앱 창으로 사람에게 묻는다(desktop/main/vault-autosave.mjs) — 값은 그 컴퓨터의 키체인에만 간다. 서버 · AI 로 가지 않는다.
-//   · 구글처럼 아이디와 비밀번호를 두 화면으로 나눠 받는 곳은 첫 화면의 아이디를 따로 보낸다(step: "user") — 메인이 탭마다 잠시 기억한다.
-//   · 비밀번호를 보낸 뒤 그 칸이 사라지면(한 화면 앱의 로그인 성공) "gone" 을 보낸다 — 메인은 이동(did-navigate)이나 이것을 보고 묻는다.
-//  ⚠ 페이지에 아무것도 내놓지 않는다(contextBridge 없음 · 격리된 세계) — 남의 사이트 스크립트는 이 파일의 변수 · ipcRenderer 를 못 본다.
+//  하는 일(값은 메인에만 보낸다 — 저장할지는 메인이 앱 창으로 사람에게 묻는다 · desktop/main/vault-autosave.mjs):
+//   · 사람이 직접 한 [제출] · [로그인]/[다음] 누르기 · Enter 때 — 비밀번호 칸에 값이 있으면 아이디 · 비밀번호(login),
+//     비밀번호 칸이 없는 첫 화면(구글 · 마이크로소프트)이면 아이디만(user).
+//   · 페이지가 뜨면 비밀번호 칸이 있는지(page) — 로그인 뒤 다른 페이지로 갔을 때 «같은 로그인 화면이 다시 떴나(= 실패)» 를 메인이 가른다.
+//   · 보낸 뒤 비밀번호 칸이 **화면에서 아예** 사라지면(gone) — 주소를 바꾸지 않는 한 화면 앱의 로그인 성공. 틀려서 칸만 비운 것은 아니다.
+//  ⚠ 사람이 한 것만 — 페이지 스크립트가 만든 가짜 사건(isTrusted=false)은 무시한다. 남의 사이트가 저장 창을 띄우지 못하게.
+//  ⚠ 페이지에 아무것도 내놓지 않는다(격리된 세계 · 전역 없음) — 남의 사이트 스크립트는 이 파일의 변수 · ipcRenderer 를 못 본다.
 //  ⚠ sandbox preload 는 CommonJS 로만 로드되고 다른 파일을 require 하지 못한다 — 판정은 이 파일 안에 둔다(시험: desktop/main/vault-autosave.test.mjs 가 vm 으로 돌린다).
 "use strict";
 const { ipcRenderer } = require("electron");
 
 const CHANNEL = "lively-surface:login-seen";
 const USER_HINT = /user|login|email|e-?mail|identifier|account|^id$|_id$|userid|아이디|이메일|phone|tel/i;
+//  로그인을 보내는 단추로 읽히는 말 — 이것 말고 type=button 단추(비밀번호 보기 눈 · 비밀번호 찾기 등)는 보내지 않는다.
+const GO_WORD = /^(로그인|로그인하기|다음|계속|확인|sign ?in|log ?in|login|next|continue|submit|verify|done)$/i;
+const TOGGLE_WORD = /show|hide|reveal|toggle|보기|표시|숨기|가리기/i;
 const MAX = 1000;
 
 function shown(el) {
@@ -22,13 +27,26 @@ function shown(el) {
   } catch { return false; }
 }
 const val = (el) => (el && typeof el.value === "string" ? el.value : "");
+const attr = (el, k) => String((el && (el[k] || (typeof el.getAttribute === "function" && el.getAttribute(k)))) || "");
+const isPassword = (el) => String((el && el.type) || "").toLowerCase() === "password";
 const isUserField = (el) => {
   const t = String(el.type || "text").toLowerCase();
   if (!["text", "email", "tel", ""].includes(t)) return false;
-  const ac = String(el.autocomplete || el.getAttribute?.("autocomplete") || "").toLowerCase();
-  if (/username|email/.test(ac)) return true;
-  return USER_HINT.test(`${el.name || ""} ${el.id || ""} ${el.getAttribute?.("aria-label") || ""} ${el.placeholder || ""}`) || t === "email";
+  if (/username|email/i.test(attr(el, "autocomplete"))) return true;
+  return USER_HINT.test(`${el.name || ""} ${el.id || ""} ${attr(el, "aria-label")} ${el.placeholder || ""}`) || t === "email";
 };
+const visiblePasswords = (doc) => Array.from(doc.querySelectorAll("input")).filter((i) => isPassword(i) && shown(i));
+
+/** 비밀번호 칸이 여럿일 때(가입 · 비밀번호 바꾸기) 저장할 것 — new-password 표시 › 두 번 넣은 값(새 비밀번호 + 확인) › 마지막 칸. */
+function choosePassword(pws) {
+  if (pws.length === 1) return pws[0];
+  const marked = pws.find((i) => /new-password/i.test(attr(i, "autocomplete")));
+  if (marked) return marked;
+  const twice = pws.find((i, k) => pws.some((j, m) => m !== k && val(j) === val(i)));
+  if (twice) return twice;
+  const notCurrent = pws.filter((i) => !/current-password/i.test(attr(i, "autocomplete")));
+  return (notCurrent.length ? notCurrent : pws)[(notCurrent.length ? notCurrent : pws).length - 1];
+}
 
 /** 지금 화면에서 보낼 것을 고른다 — { step: "login", username, password } | { step: "user", username } | null. */
 function pick(doc, target) {
@@ -36,19 +54,30 @@ function pick(doc, target) {
   const form = target && typeof target.closest === "function" ? target.closest("form") : null;
   const scope = form ? all.filter((i) => i.form === form || (typeof form.contains === "function" && form.contains(i))) : all;
   const pool = scope.length ? scope : all;
-  const pws = pool.filter((i) => String(i.type).toLowerCase() === "password" && val(i) && shown(i));
+  const pws = pool.filter((i) => isPassword(i) && val(i) && shown(i));
   if (pws.length) {
-    //  새 비밀번호 칸이 있으면(가입 · 비밀번호 바꾸기) 그것을 — 아니면 첫 칸.
-    const pw = pws.find((i) => /new-password/i.test(String(i.autocomplete || i.getAttribute?.("autocomplete") || ""))) || pws[0];
-    const before = pool.slice(0, pool.indexOf(pw)).filter((i) => isUserField(i) && val(i).trim() && shown(i));
-    const named = pool.filter((i) => isUserField(i) && val(i).trim() && /username|email/i.test(String(i.autocomplete || "")));
-    const user = (named[0] || before[before.length - 1] || null);
+    const pw = choosePassword(pws);
+    const first = pws[0];
+    const before = pool.slice(0, pool.indexOf(first)).filter((i) => isUserField(i) && val(i).trim() && shown(i));
+    const named = pool.filter((i) => isUserField(i) && val(i).trim() && /username|email/i.test(attr(i, "autocomplete")));
+    const user = named[0] || before[before.length - 1] || null;
     return { step: "login", username: user ? val(user).trim().slice(0, 200) : "", password: val(pw).slice(0, MAX) };
   }
   //  비밀번호 칸이 없는 첫 화면(구글 · 마이크로소프트 등) — 아이디만.
   const users = pool.filter((i) => isUserField(i) && val(i).trim() && shown(i));
   if (users.length === 1) return { step: "user", username: val(users[0]).trim().slice(0, 200) };
   return null;
+}
+
+/** 누른 것이 로그인을 보내는 단추인가 — 제출 단추이거나, 글이 «로그인 · 다음» 같은 단추. 비밀번호 보기 눈 · 링크는 아니다. */
+function isGoButton(el) {
+  const tag = String(el.tagName || "").toUpperCase();
+  const type = String(el.type || attr(el, "type") || "").toLowerCase();
+  const words = `${attr(el, "aria-label")} ${el.textContent || ""} ${tag === "INPUT" ? val(el) : ""}`.replace(/\s+/g, " ").trim();
+  if (TOGGLE_WORD.test(words)) return false;
+  if (tag === "INPUT") return type === "submit" || type === "image";
+  if (tag === "BUTTON" && (type === "submit" || (!type && typeof el.closest === "function" && el.closest("form")))) return true;
+  return GO_WORD.test(words);
 }
 
 let last = { key: "", at: 0 };
@@ -59,18 +88,16 @@ function send(p) {
   if (key === last.key && now - last.at < 3000) return;
   last = { key, at: now };
   try { ipcRenderer.send(CHANNEL, p); } catch { /* 메인이 듣지 않는 판 */ }
-  if (p.step === "login") watchGone(p.password);
+  if (p.step === "login") watchGone();
 }
-//  비밀번호를 보낸 뒤 그 값이 든 칸이 화면에서 사라지면 — 한 화면 앱이 주소를 바꾸지 않고 로그인을 끝낸 것.
-function watchGone(pw) {
+//  보낸 뒤 비밀번호 칸이 화면에서 아예 없어지면 — 한 화면 앱이 주소를 바꾸지 않고 로그인을 끝낸 것.
+function watchGone() {
   if (watching) clearTimeout(watching);
   let tries = 0;
   const check = () => {
     tries += 1;
-    const still = Array.from(document.querySelectorAll("input")).some((i) => String(i.type).toLowerCase() === "password" && val(i) === pw && shown(i));
-    if (!still) { try { ipcRenderer.send(CHANNEL, { step: "gone" }); } catch { /* noop */ } watching = null; return; }
-    if (tries < 6) watching = setTimeout(check, 1500);
-    else watching = null;
+    if (!visiblePasswords(document).length) { try { ipcRenderer.send(CHANNEL, { step: "gone" }); } catch { /* noop */ } watching = null; return; }
+    watching = tries < 6 ? setTimeout(check, 1500) : null;
   };
   watching = setTimeout(check, 1500);
 }
@@ -79,14 +106,20 @@ function onAction(target) {
   try { p = pick(document, target); } catch { p = null; }
   if (p) send(p);
 }
-const BUTTONISH = 'button, input[type="submit"], input[type="button"], input[type="image"], [role="button"], a[href="#"]';
-window.addEventListener("submit", (e) => onAction(e.target), true);
+const BUTTONISH = 'button, input[type="submit"], input[type="image"], [role="button"]';
+window.addEventListener("submit", (e) => { if (e.isTrusted) onAction(e.target); }, true);
 window.addEventListener("click", (e) => {
+  if (!e.isTrusted) return;
   const t = e.target && typeof e.target.closest === "function" ? e.target.closest(BUTTONISH) : null;
-  if (t) onAction(t);
+  if (t && isGoButton(t)) onAction(t);
 }, true);
 window.addEventListener("keydown", (e) => {
-  if (e.key !== "Enter" || e.isComposing) return;
+  if (!e.isTrusted || e.key !== "Enter" || e.isComposing) return;
   const t = e.target;
   if (t && String(t.tagName || "").toUpperCase() === "INPUT") onAction(t);
 }, true);
+//  페이지가 다 뜨고 조금 뒤 — 비밀번호 칸이 있는지만(값은 보내지 않는다).
+//  ⚠ 캡처로 듣지 않는다 — 창의 캡처 단계에는 그림 · 스크립트마다의 load 도 온다. 페이지 자신의 load 한 번만.
+window.addEventListener("load", () => {
+  setTimeout(() => { try { ipcRenderer.send(CHANNEL, { step: "page", password: visiblePasswords(document).length > 0 }); } catch { /* noop */ } }, 1000);
+}, { once: true });
