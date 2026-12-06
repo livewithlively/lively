@@ -30,10 +30,12 @@ const EX_DIR = path.join(here, "..", "kit", "hooks", "examples");
 //   SessionStart·UserPromptSubmit 만으로는 턴 내내 새 자료를 못 받는다). 그 판은 최소 간격을 탄다.
 //   훅 본문이 stdin 의 hook_event_name 으로 두 판을 구분한다(PostToolUse 판은 변경 선검사·자기제한을 탄다).
 //  session-log-capture-end: 같은 대화 캡처를 SessionEnd 에서도 돈다(#5611 — Stop 이 안 뜬 턴 끝을 세션이 내려갈 때 올린다).
+//  file-link-guard-ask: 파일 웹 주소 막기(Stop)의 지시 판 — 사람이 이번 지시에서 링크 · URL 을 달라고 했나를 적어 둔다(원준 2026-12-06).
 const SOURCE_ALIAS = {
   "project-push-tool": "project-push", "project-push-turn": "project-push", "project-push-start": "project-push",
   "project-pull-tool": "project-pull-turn",
   "session-log-capture-end": "session-log-capture",
+  "file-link-guard-ask": "file-link-guard",
 };
 
 // 예제 파일이 있는 훅만 대상 — 없는 훅(delegate-router 등)은 DB 캡처본을 그대로 둔다.

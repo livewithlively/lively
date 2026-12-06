@@ -49,6 +49,72 @@ export function uiPaneLink(href: string, here: string): UiPaneLink | null {
 }
 
 /**
+ * 우리 화면 링크를 곁칸에서 **어디로** 열지 — 웹 칸에는 절대 싣지 않는다(원준 2026-12-06).
+ *  «파일을 링크로 주는데 이거 누르면 우측 곁칸에 웹 브라우저에 내 앱이 또 뜨거든? 그럼 앱 안 앱이 뜸 … 반드시 자료나 지식이나 뭐 암튼
+ *   그런식으로 곁칸에 띄우게». 종전엔 이 곁칸이 못 여는 자료(남의 프로젝트 파일 · 폴더 · 개인 · 공유 폴더)와 프로젝트 없는 화면의 지식이
+ *   웹 칸에 `/ui/#/f…`·`/ui/#/k/…` 를 실었다 — 웹 칸 안에 라이블리가 통째로 한 겹 더 뜬다.
+ *  돌려주는 것(null = 우리 화면이 아니다 — 부르는 쪽의 종전 길):
+ *   · project-file — 이 곁칸 프로젝트의 파일 → [자료] + 뷰어 탭(경로 링크와 같은 길 · 고치기 됨).
+ *   · file         — 그 밖의 파일(남의 프로젝트 · 공유 폴더 · 개인 · 앱 폴더) → 뷰어 탭이 그 자리를 직접 읽는다(보기 · 내려받기).
+ *   · folder       — 이 곁칸 프로젝트의 폴더 → [자료] 칸을 그 폴더로.
+ *   · knowledge    — 지식 문서 → [지식] 칸.
+ *   · shell        — 그 밖의 우리 화면(프로젝트 · 세션 · 관리 · 다른 프로젝트 폴더 …) → 셸 안에서 옮겨 간다(곁칸 웹 칸 아님).
+ *   · away         — 다른 워크스페이스의 라이블리 화면(같은 상위 도메인의 `/ui/`) → 새 창. 이 곁칸이 그 자리를 읽을 수 없다.
+ *  미리보기(`/preview/<id>/ui/`)는 우리 화면이 아니라 **고치는 중인 화면**이라 여기 몫이 아니다(웹 칸에 싣는 게 맞다 — 2026-08-21).
+ *  projectId = 이 곁칸의 프로젝트(없는 화면이면 0).
+ */
+export type OurLinkPlan =
+  | { kind: 'project-file'; rel: string }
+  | { kind: 'file'; root: string; path: string }
+  | { kind: 'folder'; rel: string }
+  | { kind: 'knowledge'; name: string }
+  | { kind: 'shell'; hash: string }
+  | { kind: 'away'; url: string };
+
+/** 같은 상위 도메인의 다른 라이블리인가 — `a.app.lvly.io` ↔ `b.app.lvly.io` · `dev.lvly.io` ↔ `olddev.lvly.io`. localhost · 맨 도메인은 아니다. */
+function siblingHost(a: string, b: string): boolean {
+  const parent = (x: string): string => x.split('.').slice(1).join('.');
+  const p = parent(b);
+  return !!p && p.includes('.') && a !== b && parent(a) === p;
+}
+
+export function ourLinkPlan(href: string, here: string, projectId: number): OurLinkPlan | null {
+  let u: URL, h: URL;
+  try { u = new URL(String(href || ''), here); h = new URL(here); } catch (_) { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const dir = h.pathname.replace(/[^/]*$/, '');
+  const isUi = (p: string, d: string): boolean => p === d || p === d + 'index.html';
+  if (u.origin !== h.origin) {
+    return siblingHost(u.hostname, h.hostname) && isUi(u.pathname, '/ui/') ? { kind: 'away', url: u.href } : null;
+  }
+  if (!isUi(u.pathname, dir)) return null;
+  const m = /^#\/([^?#]*)(?:\?([^#]*))?/.exec(u.hash);
+  if (!m) return { kind: 'shell', hash: u.hash && u.hash !== '#' ? u.hash : '#/' };
+  const seg = m[1];
+  if (seg === 'f') {
+    const q = new URLSearchParams(m[2] || '');
+    const root = q.get('root') || '', path = (q.get('path') || '').replace(/^\/+|\/+$/g, '');
+    const parts = path ? path.split('/') : [];
+    if (!/^[a-z]+$/.test(root) || parts.some((x) => x === '' || x === '.' || x === '..')) return { kind: 'shell', hash: u.hash };
+    const isFile = parts.length > 0 && FILE_END.test(parts[parts.length - 1]);
+    const pm = root === 'shared' ? /^project\/(\d+)(?:\/(.*))?$/.exec(path) : null;
+    if (pm && projectId > 0 && Number(pm[1]) === projectId) {
+      return isFile && pm[2] ? { kind: 'project-file', rel: pm[2] } : { kind: 'folder', rel: pm[2] || '' };
+    }
+    if (isFile) return { kind: 'file', root, path };
+    return { kind: 'shell', hash: u.hash };
+  }
+  //  지식 이름 — lib/kn-links knNameOfHref 와 같은 규칙(이름 속 `/` 도 이름이다 · 인코딩이 깨졌으면 셸이 그 화면에서 답한다).
+  const k = /^#\/k\/([^?#]+)/.exec(u.hash);
+  if (k) {
+    let name = '';
+    try { name = decodeURIComponent(k[1]); } catch (_) { name = ''; }
+    return name ? { kind: 'knowledge', name } : { kind: 'shell', hash: u.hash };
+  }
+  return { kind: 'shell', hash: u.hash };
+}
+
+/**
  * (#5699) 대화창의 **남의 사이트**·미리보기 링크 → 곁칸 웹 칸 후보. 터미널(linkOpenTarget)과 같은 규칙을 대화창에도 —
  *  원준 2026-11-22 «url 누르면 우측 곁칸 웹 브라우저에서». Codex 대화창(app-server)과 Claude 대화창이 같은 판정을 탄다.
  *  남의 사이트를 칸에 넣을 수 있나(데스크톱 앱의 webview)는 **곁칸이 정한다**(panes onPaneLink) — 못 넣으면 받지 않아 종전 이동 그대로.

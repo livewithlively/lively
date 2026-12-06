@@ -5552,9 +5552,16 @@ function wireTermCtxMenu(host: HTMLElement): void {
     //  'pane' 은 셸의 [웹] 탭으로 간다. 그 탭은 곁칸(자리바꿈으로 왼쪽에 설 수 있다) · 가운데 · 아래 칸 어디에도 있을 수 있고
     //   이 번들(셸 밖 iframe)은 그 자리를 모른다. 그래서 자리를 말하지 않고 탭 이름으로 적는다(#4233).
     //  파일 경로(#4562)는 셸의 [뷰어] 탭으로 간다 — 웹 칸과 같은 이유로 자리 대신 탭 이름.
-    //  #5583 우리 화면의 자료 링크는 열기(openLinkFromTerminal)와 같은 판정 — 프로젝트 자료 파일은 뷰어 탭, 그 밖의 자료·지식은 웹 탭.
+    //  #5583 우리 화면의 자료 링크는 열기(openLinkFromTerminal)와 같은 판정 — 파일은 뷰어 탭, 지식은 지식 탭, 폴더는 자료 칸.
+    //   2026-12-06 우리 화면은 웹 칸에 싣지 않는다(셸 panes ourLinkRun — 남의 프로젝트 · 개인 폴더 파일도 뷰어가 직접 읽는다). 웹 탭은 남의 사이트만.
     const paneOf = url ? uiPaneLink(url, location.href) : null;
-    const openHint = { shell: '이 창', pane: '웹 탭', tab: inDesktopApp() ? '새 창' : '새 탭', file: '뷰어 탭' }[!url ? 'tab' : isKnowledgeLink(url) ? 'pane' : isPathLink(url) ? 'file' : paneOf ? (paneOf.kind === 'file' && pathLinkTarget(paneOf.path) ? 'file' : 'pane') : linkTargetHere(url)];
+    //  (stage) 이 판엔 [지식] 칸에서 문서를 펴는 길이 없다 — 지식 링크는 셸이 지식 화면으로 옮겨 간다(panes ourLinkRun).
+    const fileOrFolder = (u: string): 'file' | 'folder' => {
+      let p = '';
+      try { p = new URLSearchParams((new URL(u).hash.split('?')[1]) || '').get('path') || ''; } catch (_) { p = ''; }
+      return /\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(p) ? 'file' : 'folder';
+    };
+    const openHint = { shell: '이 창', pane: '웹 탭', tab: inDesktopApp() ? '새 창' : '새 탭', file: '뷰어 탭', kn: inDesktopApp() ? '이 창' : '새 탭', folder: '자료 칸' }[!url ? 'tab' : isKnowledgeLink(url) ? 'kn' : isPathLink(url) ? 'file' : paneOf ? (/#\/k\//.test(paneOf.url) ? 'kn' : paneOf.kind === 'file' ? 'file' : fileOrFolder(paneOf.url)) : linkTargetHere(url)];
     const secure = !!(navigator.clipboard && navigator.clipboard.readText && window.isSecureContext);
     const fs = Number(term.options.fontSize) || 14;
     const setFont = (n: number): void => {

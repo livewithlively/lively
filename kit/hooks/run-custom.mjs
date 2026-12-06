@@ -735,6 +735,18 @@ function mergePreToolUse(outputs, relay) {
   return out;
 }
 
+// Stop 훅들의 «막기» 를 하나로 — 이유는 이어 붙인다(하네스는 이 턴을 끝내지 않고 그 이유를 AI 에게 준다).
+//  claude · codex 의 Stop 계약이 같다(`{"decision":"block","reason":"…"}` — stop-writeback-gate 가 두 하네스에 같은 꼴로 낸다).
+//  JSON 이 아니거나 이유가 빈 막기는 버린다 — 이유 없는 막기는 AI 가 무엇을 고칠지 모른 채 턴만 늘린다.
+function mergeStop(outputs) {
+  const reasons = [];
+  for (const raw of outputs) {
+    let j; try { j = JSON.parse(raw); } catch { continue; }
+    if (j && j.decision === "block" && typeof j.reason === "string" && j.reason.trim()) reasons.push(j.reason.trim());
+  }
+  return reasons.length ? { decision: "block", reason: reasons.join("\n\n") } : null;
+}
+
 // 세션 중간 연결(#5016) — 작업 폴더 밖으로 시작한 세션(시작 훅이 표식을 남김)에서 이 폴더가 방금 등록됐으면,
 //  시작 때 빠진 회사 맥락을 이번 지시에 한 번 넣는다. 표식은 먼저 걷는다 — 못 받아 와도 지시마다 다시 왕복하지 않게.
 async function lateOrgContext(input) {
@@ -824,11 +836,20 @@ async function main() {
     if (decision || notable.length) process.stdout.write(JSON.stringify(payload) + "\n");
     return;
   }
+  // Stop 은 «막기»(decision:block — 이 턴을 끝내지 말고 이유를 읽고 이어 가라) 하나만 전파한다(원준 2026-12-06 «파일은 경로로 —
+  //  요청하지 않는 한 url 로 주지 않게 하드하게»: 시드 훅 file-link-guard). 그 밖의 출력은 종전대로 버린다(부수효과 훅).
+  //  ⚠ 하네스가 이미 Stop 훅으로 한 번 이어 가게 한 턴(stop_hook_active)이면 전파하지 않는다 — 조직 훅 하나가 턴을 끝없이
+  //   붙잡아 토큰을 태우지 못하게 러너가 한 번 더 거른다(훅이 스스로 거르는 것과 별개).
+  if (EVENT === "Stop") {
+    const block = input.stop_hook_active === true || input.stopHookActive === true ? null : mergeStop(outputs);
+    if (block) process.stdout.write(JSON.stringify(block) + "\n");
+    return;
+  }
   // SessionStart·UserPromptSubmit 의 stdout 은 컨텍스트로 주입(둘 다 Claude 가 raw stdout 을 additionalContext 로 받는 안전 이벤트).
   //  UserPromptSubmit 주입 = #172 관련지식 자동회수(knowledge-recall) + #637 도메인 라우팅(domain-recall).
   //  PostToolUse 도 주입(#637 Stage2): 코드파일 Read 즉시 leaf 주입(domain-recall-action). emitContext 가 이벤트별 포맷
   //   (PostToolUse 는 hookSpecificOutput.additionalContext JSON — Claude Code 계약, 담당자 검증). 실행결과 없으면 no-op.
-  //  나머지 이벤트(Stop·SessionEnd 등)는 여전히 부수효과만(stdout 미전파).
+  //  나머지 이벤트(SessionEnd 등)는 여전히 부수효과만(stdout 미전파) — Stop 은 위에서 «막기» 만 전파한다.
   if ((EVENT === "SessionStart" || EVENT === "UserPromptSubmit" || EVENT === "PostToolUse") && (outputs.length || late)) emitContext([late, ...outputs.map((o) => unwrapContext(o).trim())].filter(Boolean).join("\n\n"));
 }
 
