@@ -301,14 +301,17 @@ export const HARNESSES: Harness[] = [
     //  ⚠ 낡은 문자열에 사용자가 묶이는 것은 여전히 막는다 — 화면은 이 값을 **기억에 저장하지 않는다**(사람이
     //   직접 고른 값만 저장). 그래서 codex 가 기본을 올려 이 줄을 고치면, 손대지 않은 사람은 그대로 따라온다.
     flags: [
-      // 중앙 세션 이미지와 함께 갱신한다 — codex-cli 0.172.0 `codex debug models` 실측(2026-11-24).
-      // 자동화·새 세션 기본 모델은 유지하고, 지원하는 6.1 두 모델을 명시적으로 고를 수 있게 한다.
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"], default: "gpt-6-sol" },
+      // 중앙 세션 이미지와 함께 갱신한다 — codex-cli 0.172.0 `codex debug models` 실측(2026-11-24 · 2026-12-06 gpt-6.2-sol).
+      //  ⚠ 모델은 codex 를 올리지 않아도 OpenAI 서버가 새로 내려준다(0.172.0 그대로 6.2-sol 이 생겼다 — 맥미니 models_cache.json 실측).
+      //   이 줄은 손으로 적는 표라 새 모델이 나올 때마다 뒤처진다(11-04 6.1 추가 → 11-06 중앙 0.157.1 이 몰라 뺌 → 11-24 다시 넣음 → 12-06 6.2).
+      // 자동화·새 세션 기본 모델은 유지하고, 지원하는 6.x 모델을 명시적으로 고를 수 있게 한다.
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"], default: "gpt-6-sol" },
       // Codex CLI는 현재 launch-time reasoning effort를 config로 받는다. 일반 --effort 플래그가 아니라
       // session 생성기에서 별도 argv로 정규화한다. UI 계약은 다른 하네스와 동일하게 유지한다.
       { name: "--effort", label: "추론강도(effort)", desc: "", type: "select", choices: ["", "low", "medium", "high", "xhigh", "max", "ultra"], default: "medium" },
     ],
     effortsByModel: {   // codex-cli 0.172.0 `codex debug models` 의 supported_reasoning_levels
+      "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6.1-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
