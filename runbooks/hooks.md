@@ -93,6 +93,14 @@ The **phase itself** is now sent over the same path (`POST …/active`) that #10
   `"idle <epoch seconds> bg=<n>"` (old parsers read only the first two tokens) and does **not** carry a previous bg over a report that has
   none (a hook that could not count must not inherit an old 0). The session list drops the screen's «… · 1 shell still running» (#4502 background) from the sidebar dot when the
   last report is idle with `bg=0` — the screen counter can disagree with what the AI is actually waiting for. No count → no `bg` → the screen is trusted as before.
+- #5964 — **the «finished» banner fires only when the turn really ended.** The gateway (`src/terminal/turn-done-notify.ts`) keeps a separate
+  «notification level» next to the stored phase: an idle with `bg>0` or a future `wake` is still working (a completion notice will wake the AI —
+  after 30 minutes unchanged it is pushed as finished anyway). A finish (busy→idle) is pushed after a 6-second settle. When another Stop hook
+  blocks the same stop (writeback gate · org Stop hooks — `decision:block`) it posts `{"state":"busy","hold":true}` (`kit/hooks/stop-hold.mjs`)
+  and the gateway drops that idle whichever arrives first. The end of the continued turn (Stop with `stop_hook_active`) bypasses work-flag's
+  throttle. The pushed event keeps its old shape, so desktop apps already installed follow without an update.
+  A hold only feeds the notification decision — the stored phase, `bg` and schedule are untouched. ⚠ `bg` is counted from Claude Code
+  transcripts only — Codex and others report no `bg` (unknown), so their turn ends with background jobs still notify as before.
 - #4695 — the same idle reports also carry **scheduled wake-ups**: `wake=<epoch seconds>` (the next ScheduleWakeup — `toolUseResult.scheduledFor`
   of the latest result, cleared by a `stop:true` wake; 0 = none or already past) and `cron=<n>` (open CronCreate jobs younger than 7 days, closed by
   CronDelete or by the fire of a one-shot job). Written as `"idle <epoch seconds> bg=<n> wake=<epoch seconds> cron=<n>"` — `bg` keeps the third token

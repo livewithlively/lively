@@ -91,6 +91,13 @@
   게이트웨이는 `"idle <epoch초> bg=<n>"` 으로 새기고(옛 파서는 앞 두 토큰만 읽는다). bg 없는 idle 에 직전 bg 를 **잇지 않는다**(못 센 훅이 옛 0 을 물려받으면 안 된다).
   목록은 마지막 보고가 idle·`bg=0` 이면 화면의 «… · 1 shell still running»(#4502 background)을 사이드바 점에 싣지 않는다 — 화면 숫자가
   AI 가 기다리는 작업과 어긋나 끝난 세션이 몇 시간씩 «작업 중» 으로 깜빡였다. 못 세면 bg 를 안 싣고 종전대로 화면을 믿는다.
+- #5964 — **«작업을 마쳤어요» 알림은 정말 끝났을 때만** 나간다. 게이트웨이(`src/terminal/turn-done-notify.ts`)가 저장된 단계와 따로 «알림 축» 을 쥔다:
+  idle 인데 `bg>0` 이거나 앞으로 올 `wake` 가 있으면 아직 일하는 중(작업 완료 알림이 AI 를 다시 깨운다 — 30분 넘게 그대로면 끝으로 민다).
+  끝(busy→idle)은 6초 가라앉힌 뒤 민다. 같은 Stop 에서 다른 훅이 턴을 막으면(기록 게이트 · 조직 Stop 훅 — `decision:block`) 그 훅이
+  `{"state":"busy","hold":true}` 를 보내고(`kit/hooks/stop-hold.mjs`) 게이트웨이는 그 idle 을 버린다(앞에 오든 뒤에 오든). 이어 간 턴의 끝(Stop ·
+  `stop_hook_active`)은 work-flag 가 스로틀 없이 다시 보낸다. 미는 사건의 모양은 종전 그대로라 이미 깔린 데스크톱 앱이 따라온다.
+  «이어 간다» 는 알림 판정에만 쓴다 — 저장된 단계·bg·예약은 건드리지 않는다. ⚠ `bg` 는 Claude Code 대화 기록으로만 센다 — 코덱스 등은 `bg` 가
+  없어(모름) 백그라운드 작업이 남은 턴 끝도 종전대로 끝으로 민다.
 - #4695 — 같은 idle 보고에 **예약 깨움**도 싣는다: `wake=<epoch초>`(다음 ScheduleWakeup — 가장 나중 결과의 `toolUseResult.scheduledFor`, `stop:true` 깨움이
   지운다 · 0 = 없음 또는 이미 지남) · `cron=<n>`(7일 안에 만든 열린 CronCreate 예약 수 — CronDelete · 한 번짜리 예약의 발화가 닫는다).
   `"idle <epoch초> bg=<n> wake=<epoch초> cron=<n>"` 으로 새긴다 — bg 는 세 번째 토큰 자리를 지켜 옛 파서는 그대로다. **둘은 함께 오거나 안 온다**:
