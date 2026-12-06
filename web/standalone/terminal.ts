@@ -66,6 +66,8 @@ export function pathMatches(text: string): { start: number; end: number; url: st
 }
 export { pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches };
 const pathAltsMemo = new Map<string, string[]>();
+// 화면 끝에서 잘린 경로에는 원래 빈칸이 있었는지 알 수 없다. 여는 순간 실제 파일로 확인한다.
+const wrappedPathAlts = new Map<string, string[]>();
 function rememberPathAlts(p: string, alts: string[]): void {
   if (pathAltsMemo.size > 64) pathAltsMemo.clear();
   pathAltsMemo.set(p, alts);
@@ -205,7 +207,7 @@ function linkTargetHere(uri: string): 'shell' | 'pane' | 'tab' {
 //    ① 앞 행이 **시작이 분명한 경로의 앞부분**(`/…` · `~/…` · `project/<번호>/…`)으로 끝났다(확장자로 끝났어도 무해하다 —
 //       뒤에 붙은 낱말은 pathMatches 가 확장자에서 끊거나 따로 읽는다)
 //    ② 다음 행 첫 낱말(들여쓰기 ≤ 8칸 뒤)이 앞 행에 안 들어갔을 만큼 길다 — 낱말 줄바꿈이 일어난 자리다.
-export function joinRows(rows: string[], soft: boolean[], row: number, cols: number): { text: string; segs: { row: number; at: number; cut: number; len: number }[] } {
+export function joinRows(rows: string[], soft: boolean[], row: number, cols: number): { text: string; segs: { row: number; at: number; cut: number; len: number }[]; seams: number[] } {
   const URLCH = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/;
   const trimEnd = (s: string): string => (s || '').replace(/ +$/, '');
   const joinKind = (i: number): 'soft' | 'hard' | 'space' | null => {   // i 행이 i-1 행에 이어지나
@@ -229,12 +231,15 @@ export function joinRows(rows: string[], soft: boolean[], row: number, cols: num
     const tok = /\S*$/.exec(a)![0];
     //  URL 이 든 낱말(`https://…` 의 `:` 뒤도 `/` 로 시작한다)은 URL 이음(urlJoin)의 몫이다.
     if (!head || tok.includes('://') || !nw) return null;   // ① (`/clear` 같은 명령 뒤에 이어 붙어도 pathMatches 가 경로로 안 읽는다)
-    if (a.length >= cols - 1 && tok.length + nw[2].length > cols - nw[1].length) return 'hard';         // 낱말 하나가 폭보다 길다
+    // Codex는 경로 자체가 한 행보다 짧아도, 앞의 설명 뒤 남은 폭에서 경로를 자른다.
+    const complete = pathLinkTarget(head.replace(/\u0000/g, ''));
+    if (a.length >= cols - 1 && (!complete || /^[A-Za-z0-9]{1,9}[)\],;!?]?$/.test(nw[2]))) return 'hard';
     return a.length + 1 + nw[2].length > cols - 1 ? 'space' : null;                                     // ② 낱말 줄바꿈
   };
   let top = row;
   for (let g = 0; g < 12 && joinKind(top); g++) top--;
   let text = '';
+  const seams: number[] = [];
   const segs: { row: number; at: number; cut: number; len: number }[] = [];
   for (let i = top; i < rows.length && i - top < 24; i++) {
     const kind = i === top ? 'first' : joinKind(i);
@@ -243,21 +248,48 @@ export function joinRows(rows: string[], soft: boolean[], row: number, cols: num
     let cut = 0;
     if (kind === 'hard' || kind === 'space') { cut = r.length - r.replace(/^ +/, '').length; r = r.slice(cut); }
     if (kind === 'space') text += ' ';   // 끊긴 자리의 빈칸 — 어느 행의 칸도 아니다(segs 밖)
+    if (kind === 'hard' && pathJoin(i) === 'hard' && !urlJoin(i)) seams.push(text.length);
     // soft 로 이어지는 행은 폭까지 채운다(빈 칸도 그 줄의 글이다) — hard 조각은 사이에 빈칸 없이 붙는다.
     const piece = joinKind(i + 1) === 'soft' ? r.padEnd(cols - cut) : r;
     segs.push({ row: i, at: text.length, cut, len: piece.length });
     text += piece;
   }
-  return { text, segs };
+  return { text, segs, seams };
+}
+
+/** 줄 경계에서만 빈칸 후보를 만든다. 파일 이름에 실제로 적힌 빈칸은 건드리지 않는다. */
+function rowLinkMatches(text: string, seams: number[]): ReturnType<typeof linkMatches> {
+  const links = linkMatches(text);
+  for (const m of links) {
+    const target = pathLinkTarget(m.url);
+    if (target?.kind !== 'project') continue;
+    const cuts = seams.filter((s) => s > m.start && s < m.end);
+    if (!cuts.length) { wrappedPathAlts.delete(m.url); continue; }
+    // 3개 경계까지 모든 조합(최대 8개). 더 길어 판별할 수 없으면 추측해서 열지 않는다.
+    const positions = cuts.map((s) => text.slice(m.start, s).replace(/\u0000/g, '').length);
+    let alts = [m.url];
+    if (positions.length <= 3) {
+      for (const at of positions.reverse()) {
+        alts = alts.flatMap((p) => [p, p.slice(0, at) + ' ' + p.slice(at)]);
+        // .m|d처럼 확장자 안에서 끊겼을 수도, 완성된 파일 뒤의 새 문장일 수도 있다.
+        const prefix = m.url.slice(0, at);
+        if (pathLinkTarget(prefix)) alts.push(prefix);
+      }
+      alts = alts.filter((p) => pathLinkTarget(p)?.kind === 'project');
+    } else alts = [];
+    if (wrappedPathAlts.size > 64) wrappedPathAlts.clear();
+    wrappedPathAlts.set(m.url, alts);
+  }
+  return links;
 }
 
 // (순수 — 테스트 대상) 화면의 (row, col) 칸에 걸친 URL. 없으면 null.
 export function urlAtCell(rows: string[], soft: boolean[], row: number, col: number, cols: number): string | null {
-  const { text, segs } = joinRows(rows, soft, row, cols);
+  const { text, segs, seams } = joinRows(rows, soft, row, cols);
   const seg = segs.find((g) => g.row === row);
   if (!seg || col < seg.cut) return null;
   const at = seg.at + col - seg.cut;
-  const m = linkMatches(text.padEnd(at + 1)).find((x) => at >= x.start && at < x.end);
+  const m = rowLinkMatches(text.padEnd(at + 1), seams).find((x) => at >= x.start && at < x.end);
   return m ? m.url : null;
 }
 
@@ -265,13 +297,13 @@ export function urlAtCell(rows: string[], soft: boolean[], row: number, col: num
 //  xterm 의 web-links 애드온은 한 행씩(그리고 isWrapped 만) 보므로 쪼개진 링크의 첫 조각에만 밑줄이 그어졌다.
 //  칸 범위는 [startCol, endCol) — 행이 다르면 여러 행에 걸친 한 링크다.
 export function urlSpansAt(rows: string[], soft: boolean[], row: number, cols: number): { url: string; startRow: number; startCol: number; endRow: number; endCol: number }[] {
-  const { text, segs } = joinRows(rows, soft, row, cols);
+  const { text, segs, seams } = joinRows(rows, soft, row, cols);
   const back = (idx: number): { row: number; col: number } | null => {
     const g = segs.find((x) => idx >= x.at && idx < x.at + x.len);
     return g ? { row: g.row, col: idx - g.at + g.cut } : null;
   };
   const out: { url: string; startRow: number; startCol: number; endRow: number; endCol: number }[] = [];
-  for (const m of linkMatches(text)) {
+  for (const m of rowLinkMatches(text, seams)) {
     const s = back(m.start), e = back(m.end - 1);
     if (!s || !e) continue;
     if (row < s.row || row > e.row) continue;            // 이 행에 안 걸치면 이 행의 링크가 아니다
@@ -333,7 +365,52 @@ export function bareClickLink(link: string | null, modifier: boolean): string | 
 }
 //  같은 경로를 연달아 누르면(더블클릭) 답을 기다리는 동안 두 번째는 버린다 — 둘 다 폴백하면 새 탭이 둘 뜬다(리뷰 지적).
 const pathOpening = new Set<string>();
+let pathOpenGeneration = 0;
 export function openPathFromTerminal(p: string): void {
+  if (pathOpening.has(p)) return;
+  const generation = ++pathOpenGeneration;
+  const alts = wrappedPathAlts.get(p);
+  if (alts) {
+    pathOpening.add(p);
+    void resolveWrappedPath(alts).then((found) => {
+      pathOpening.delete(p);
+      if (generation !== pathOpenGeneration) return;
+      if (found) openExactPathFromTerminal(found);
+      else toast('파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
+    });
+    return;
+  }
+  openExactPathFromTerminal(p);
+}
+
+/** 후보가 하나만 실제로 존재할 때 연다. 권한 거절·통신 실패·동명이면 다른 파일을 추측하지 않는다. */
+export async function resolveWrappedPath(alts: string[]): Promise<string | null> {
+  if (!alts.length || alts.length > 8) return null;
+  const candidates = new Map<string, { p: string; id: number; rel: string }>();
+  for (const p of alts) {
+    const t = pathLinkTarget(p);
+    if (t?.kind !== 'project') return null;
+    // 노드의 절대 경로 앞부분이 달라도 프로젝트 번호와 상대 경로가 같으면 같은 파일이다.
+    const key = JSON.stringify([t.id, t.rel]);
+    if (!candidates.has(key)) candidates.set(key, { p, id: t.id, rel: t.rel });
+  }
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 2000);
+  try {
+    const found = await Promise.all([...candidates.values()].map(async ({ p, id, rel }) => {
+      try {
+        const r = await fetchAuth('/api/ui/v6/projects/' + id + '/file?path=' + encodeURIComponent(rel) + '&download=1', { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
+        return { p, status: r.status };
+      } catch (_) { return { p, status: 0 }; }
+    }));
+    // 확인 못 한 후보가 남으면 유일하다고 말할 수 없다.
+    if (found.some((r) => r.status !== 200 && r.status !== 404)) return null;
+    const hits = found.filter((r) => r.status === 200);
+    return hits.length === 1 ? hits[0].p : null;
+  } finally { window.clearTimeout(timer); }
+}
+
+function openExactPathFromTerminal(p: string): void {
   const t = pathLinkTarget(p);
   if (!t || pathOpening.has(p)) return;
   //  #5583 — 셸이 못 여는 프로젝트 자료(이 곁칸의 프로젝트가 아님)는 새 탭이 아니라 **곁칸 웹 칸**에 자료 보기(#/f)를 싣는다.
