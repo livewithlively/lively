@@ -123,7 +123,7 @@ ok(/if \(featureOn\('vault'\)\) kids\.push\([^\n]*\n\s*moreLink\('#\/passwords'/
 
 // W5
 const AS = code(read("web/v2/vault-autosave.ts"));
-const ctxFn = (AS.match(/export function autosaveContext[\s\S]*?\n\}/) || [""])[0];
+const ctxFn = (code(read("web/v2/vault-context.ts")).match(/export function autosaveContext[\s\S]*?\n\}/) || [""])[0];
 ok(/return vaultOn && member \? \{ on: true, member, ws \} : \{ on: false, member: '', ws: '' \};/.test(ctxFn), "W5 스위치가 꺼졌거나 누구인지 모르면 앱에 on:false", ctxFn.slice(0, 200));
 ok(/autosaveContext\([^\n]*featureOn\('vault'\)/.test(AS), "W5 화면이 앱에 알리는 값은 스위치(vault)를 본다");
 ok(/startVaultAutosave\(\);/.test(MAIN) && /hasBrowserSurface\(\)\) startVaultAutosave\(\)/.test(MAIN), "W5 웹 칸이 있는 앱 창에서만 시작한다");
