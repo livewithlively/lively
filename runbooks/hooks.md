@@ -99,6 +99,8 @@ The **phase itself** is now sent over the same path (`POST …/active`) that #10
   blocks the same stop (writeback gate · org Stop hooks — `decision:block`) it posts `{"state":"busy","hold":true}` (`kit/hooks/stop-hold.mjs`)
   and the gateway drops that idle whichever arrives first. The end of the continued turn (Stop with `stop_hook_active`) bypasses work-flag's
   throttle. The pushed event keeps its old shape, so desktop apps already installed follow without an update.
+  A hold only feeds the notification decision — the stored phase, `bg` and schedule are untouched. ⚠ `bg` is counted from Claude Code
+  transcripts only — Codex and others report no `bg` (unknown), so their turn ends with background jobs still notify as before.
 - #4695 — the same idle reports also carry **scheduled wake-ups**: `wake=<epoch seconds>` (the next ScheduleWakeup — `toolUseResult.scheduledFor`
   of the latest result, cleared by a `stop:true` wake; 0 = none or already past) and `cron=<n>` (open CronCreate jobs younger than 7 days, closed by
   CronDelete or by the fire of a one-shot job). Written as `"idle <epoch seconds> bg=<n> wake=<epoch seconds> cron=<n>"` — `bg` keeps the third token

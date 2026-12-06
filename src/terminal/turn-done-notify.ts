@@ -62,6 +62,8 @@ interface SessionTurn {
   holdUntil: number;
   /** 백그라운드 작업이 남은 idle 의 상한 타이머 */
   late: unknown | null;
+  /** 이번 턴 끝의 idle 이 온 시각(ms · 0 = 아직) — 다시 일하거나 물으면 0. 두 번째 «이어 간다» 가 걸 것이 없음을 안다 */
+  idleAt: number;
 }
 
 export interface TurnNotifier {
@@ -87,7 +89,7 @@ export function makeTurnNotifier(o: TurnNotifierOpts = {}): TurnNotifier {
   const touch = (id: string): SessionTurn => {
     let s = turns.get(id);
     if (s) turns.delete(id);
-    else s = { level: null, pending: null, holdUntil: 0, late: null };
+    else s = { level: null, pending: null, holdUntil: 0, late: null, idleAt: 0 };
     turns.set(id, s);
     while (turns.size > max) {
       const [oldId, old] = turns.entries().next().value as [string, SessionTurn];
@@ -107,13 +109,16 @@ export function makeTurnNotifier(o: TurnNotifierOpts = {}): TurnNotifier {
       if (r.hold) {
         if (s.pending) { clearTimer(s.pending); s.pending = null; }   // 가라앉히던 idle 은 끝이 아니었다
         else if (s.level === "idle") s.level = "busy";                 // 늦게 왔다 — 끝은 이미 나갔다. 다음 끝을 다시 알린다
+        //  이 턴 끝의 idle 은 이미 왔고 앞선 «이어 간다» 가 버렸다(막은 훅이 둘 — 나란히 돈다). 여기서 또 걸면 이어 간 턴의 진짜 끝을 삼킨다(리뷰 지적).
+        else if (s.idleAt && t - s.idleAt < holdMs) { /* 걸 것이 없다 */ }
         else s.holdUntil = t + holdMs;                                 // idle 보다 먼저 왔다 — 곧 올 idle 하나를 버린다
-      }
+      } else if (r.phase !== "idle") s.idleAt = 0;                     // 다시 일하거나 묻는다 — 새 턴
+      if (r.phase === "idle") s.idleAt = t;
       let lvl = notifyLevel(r.phase, r.bg, r.wake, Math.floor(t / 1000));
       const byWork = r.phase === "idle" && lvl !== "idle";
       if (r.phase === "idle" && s.holdUntil > t) { s.holdUntil = 0; lvl = "busy"; }   // 막힌 턴 끝의 idle — AI 가 이어 간다
       //  사람이나 AI 가 다시 움직였다(일하거나 묻는다) — 남은 작업 상한 타이머는 더 볼 것이 없다.
-      if (r.phase !== "idle" && s.late) { clearTimer(s.late); s.late = null; }
+      if (r.phase !== "idle" && !r.hold && s.late) { clearTimer(s.late); s.late = null; }
       const prev = s.level ?? (r.raw ? r.raw.prev : null);
 
       if (lvl === "idle") {
@@ -135,7 +140,8 @@ export function makeTurnNotifier(o: TurnNotifierOpts = {}): TurnNotifier {
       if (s.pending) { clearTimer(s.pending); s.pending = null; }
       const changed = lvl !== prev;
       s.level = lvl;
-      if (byWork && prev === "busy" && !s.late) {
+      //  직전이 묻는 중(waiting)이었거나 게이트웨이가 막 켜져 모를 때도 건다 — 안 걸면 그 작업이 깨움 없이 끝날 때 끝이 영영 안 나간다(리뷰 지적).
+      if (byWork && !s.late) {
         s.late = setTimer(() => {
           s.late = null;
           if (s.level !== "busy") return;

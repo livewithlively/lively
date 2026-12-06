@@ -7,6 +7,8 @@
 //   H1 «이어 간다» 가 idle 뒤에 왔다 — 가라앉히던 끝을 버린다 · 이어 간 턴의 끝은 민다
 //   H2 «이어 간다» 가 idle 앞에 왔다 — 곧 온 idle 하나를 버린다 · 그다음 idle 은 끝
 //   H3 «이어 간다» 가 끝이 나간 뒤 왔다 — 다음 끝을 다시 민다 · 묵은 hold 는 저절로 사라진다
+//   H4 막은 훅이 둘(«이어 간다» 두 번) — idle 앞뒤 어느 순서든 이어 간 턴의 끝(몇 초 뒤 · 말만)은 민다
+//   W2 묻다가(waiting) · 게이트웨이가 막 켜져 모를 때 남은 작업을 두고 끝낸 턴도 상한을 건다
 //   W1 남은 작업 상한 — 30분 넘게 그대로면 끝으로 민다 · 그 사이 움직이면 상한을 걷는다
 //   C1 게이트웨이가 막 켜졌다 — 알림 축을 모르면 저장된 전이의 prev 를 쓴다 · 첫 보고가 idle 이면 끝이 아니다
 //   L1 기억 상한 — 넘치면 가장 오래 안 본 세션을 타이머째 잊는다
@@ -139,6 +141,23 @@ test("[H3] «이어 간다» 가 끝이 나간 뒤 왔다 — 다음 끝을 다�
   assert.equal(r.dones().length, 2, "이어 간 턴의 진짜 끝도 알린다(묻히지 않게)");
 });
 
+test("[H4] 막은 훅이 둘 — 어느 순서든 이어 간 턴의 끝은 민다", () => {
+  for (const order of [["idle", "hold", "hold"], ["hold", "idle", "hold"], ["hold", "hold", "idle"]]) {
+    const r = rig();
+    r.rep("s", "busy");
+    for (const step of order) {
+      if (step === "idle") r.rep("s", "idle", { bg: 0 });
+      else r.n.report("s", { phase: "busy", hold: true, bg: null, wake: null, at: r.sec(), raw: null }, (c) => r.out.push({ id: "s", ...c }));
+      r.advance(400);
+    }
+    r.advance(2_000);
+    r.rep("s", "idle", { bg: 0 });               // 이어 간 턴의 끝 — 몇 초 만에 · 사이 busy 없음
+    const at = r.sec();
+    r.advance(60_000);
+    assert.deepEqual(r.dones().map((e) => e.at), [at], `순서 ${order.join("→")}`);
+  }
+});
+
 test("[W1] 남은 작업이 30분 넘게 그대로면 끝으로 민다 · 그 사이 움직이면 상한을 걷는다", () => {
   const r = rig();
   r.rep("s", "busy"); r.rep("s", "idle", { bg: 1 });   // 띄워 두고 잊은 서버
@@ -151,6 +170,18 @@ test("[W1] 남은 작업이 30분 넘게 그대로면 끝으로 민다 · 그 �
   r.rep("s", "busy"); r.advance(25 * 60_000);
   assert.equal(r.dones().length, 1, "움직였으니 그 상한은 없다");
   assert.equal(r.n.levelOf("s"), "busy");
+});
+
+test("[W2] 묻다가 · 모를 때 남은 작업을 두고 끝낸 턴도 30분 상한을 건다", () => {
+  const r = rig();
+  r.rep("s", "waiting");                                 // 승인을 물었다 — 승인 뒤 busy 보고 없이 곧 턴이 끝났다
+  r.rep("s", "idle", { bg: 1 });
+  r.advance(30 * 60_000 + 1);
+  assert.equal(r.dones().length, 1, "묻던 세션도 상한에 끝");
+  //  게이트웨이가 막 켜져 이 세션을 모른다 — 저장된 전이 없이 남은 작업이 있는 idle
+  r.n.report("u", { phase: "idle", bg: 2, wake: null, at: r.sec(), raw: null }, (c) => r.out.push({ id: "u", ...c }));
+  r.advance(30 * 60_000 + 1);
+  assert.equal(r.dones().filter((e) => e.id === "u").length, 1, "모를 때도 상한에 끝");
 });
 
 test("[C1] 게이트웨이가 막 켜졌다 — 저장된 전이의 prev 를 쓴다 · 첫 idle 은 끝이 아니다", () => {
@@ -189,8 +220,9 @@ test("[G1] 배선 — 활동 보고의 두 갈래가 turnNotify 를 거쳐서만
   const i = src.indexOf('app.post("/api/ui/terminal/sessions/:id/active"');
   const blk = src.slice(i, src.indexOf("\n  }));", i));
   assert.ok(i > 0 && blk.length > 0, "활동 보고 라우트를 찾지 못했다");
-  assert.equal((blk.match(/turnNotify\.report\(/g) || []).length, 2, "중앙·노드 두 갈래");
-  assert.equal((blk.match(/notifyPhaseChange\(/g) || []).length, 2, "사건은 turnNotify 의 emit 안에서만 민다");
+  assert.equal((blk.match(/turnNotify\.report\(/g) || []).length, 4, "중앙·노드 두 갈래 × (이어 간다 · 보고)");
+  assert.equal((blk.match(/notifyPhaseChange\(/g) || []).length, 4, "사건은 turnNotify 의 emit 안에서만 민다");
+  assert.ok(blk.indexOf("if (hold) {") < blk.indexOf("reportSessionActivity("), "«이어 간다» 는 단계를 새기기 전에 돌아간다(저장된 단계를 안 건드린다)");
   assert.ok(!/if \(change\) void notifyPhaseChange/.test(blk), "전이를 곧장 미는 옛 길이 남아 있지 않다");
   assert.ok(/body\.hold === true/.test(blk), "«이어 간다» 를 받는다");
 });

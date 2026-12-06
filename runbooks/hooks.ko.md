@@ -96,6 +96,8 @@
   끝(busy→idle)은 6초 가라앉힌 뒤 민다. 같은 Stop 에서 다른 훅이 턴을 막으면(기록 게이트 · 조직 Stop 훅 — `decision:block`) 그 훅이
   `{"state":"busy","hold":true}` 를 보내고(`kit/hooks/stop-hold.mjs`) 게이트웨이는 그 idle 을 버린다(앞에 오든 뒤에 오든). 이어 간 턴의 끝(Stop ·
   `stop_hook_active`)은 work-flag 가 스로틀 없이 다시 보낸다. 미는 사건의 모양은 종전 그대로라 이미 깔린 데스크톱 앱이 따라온다.
+  «이어 간다» 는 알림 판정에만 쓴다 — 저장된 단계·bg·예약은 건드리지 않는다. ⚠ `bg` 는 Claude Code 대화 기록으로만 센다 — 코덱스 등은 `bg` 가
+  없어(모름) 백그라운드 작업이 남은 턴 끝도 종전대로 끝으로 민다.
 - #4695 — 같은 idle 보고에 **예약 깨움**도 싣는다: `wake=<epoch초>`(다음 ScheduleWakeup — 가장 나중 결과의 `toolUseResult.scheduledFor`, `stop:true` 깨움이
   지운다 · 0 = 없음 또는 이미 지남) · `cron=<n>`(7일 안에 만든 열린 CronCreate 예약 수 — CronDelete · 한 번짜리 예약의 발화가 닫는다).
   `"idle <epoch초> bg=<n> wake=<epoch초> cron=<n>"` 으로 새긴다 — bg 는 세 번째 토큰 자리를 지켜 옛 파서는 그대로다. **둘은 함께 오거나 안 온다**:
