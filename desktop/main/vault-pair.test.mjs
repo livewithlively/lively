@@ -10,8 +10,9 @@
 //   K1 이 컴퓨터 열쇠는 우편 머리가 아닌 글에 서명하지 않는다(화면이 아무 글이나 서명받지 못하게)
 //   F1 틀린 번호 세기 — 한 시간 5번이면 막고, 한 시간 지나면 풀린다(경계)
 //   L1 믿는 컴퓨터 더하기 — 모양 · 나 자신 · 중복 · 20대 · 사람 칸마다 따로   L2(M3) 서버가 연결 끊은 컴퓨터는 믿는 목록에서 빠진다
-//   L3 보낼 바뀜 — 믿는 컴퓨터가 있을 때만 쌓임 · 보낸 뒤 다시 바뀐 것은 남는다
+//   L3 보낼 바뀜 — 믿는 컴퓨터가 있을 때만 쌓임 · 보낸 뒤 다시 바뀐 것은 남는다(지우기 · 같은 종류의 또 고침 모두)
 //   L4 받은 저장 — 새것만 · 같은 때/옛것 무시 · 5분 넘는 미래 거절 · 받은 것은 되보내지 않음 · 모양 틀림 · 남의 칸 안 건드림
+//   L7 고친 때는 앞으로만 — 같은 때(1/1000초)에 두 번 고쳐도 뒤의 것이 더 나중이고, 받는 쪽이 받는다
 //   L5(M4) 받은 지우기 — 내 것이 더 나중이면 안 지움 · 지운 표가 더 옛 저장을 되살리지 않음   L6 꾸러미 → 다른 컴퓨터에서 같은 칸
 import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
@@ -170,14 +171,19 @@ const run = (codeA, codeB, ciA = ci, ciB = ci, sid = "vp_1") => {
   lone.create(input("혼자", "p"), who);
   assert.deepEqual(lone.takePending(who), [], "믿는 컴퓨터가 없으면 쌓지 않는다");
   const it = V.create(input("깃허브", "p1"), who);
-  assert.deepEqual(V.takePending(who), [{ id: it.id, kind: "put" }]);
+  const ik = (v) => v.takePending(who).map(({ id, kind }) => ({ id, kind }));
+  assert.deepEqual(ik(V), [{ id: it.id, kind: "put" }]);
   V.clearPending(V.takePending(who), who);
   V.update(it.id, { title: "깃허브2" }, who);
-  assert.deepEqual(V.takePending(who), [{ id: it.id, kind: "put" }], "★ 고친 것도 보낼 바뀜에 쌓인다");
+  assert.deepEqual(ik(V), [{ id: it.id, kind: "put" }], "★ 고친 것도 보낼 바뀜에 쌓인다");
+  const sentPut = V.takePending(who);
+  V.update(it.id, { title: "깃허브3" }, who);
+  V.clearPending(sentPut, who);
+  assert.deepEqual(ik(V), [{ id: it.id, kind: "put" }], "★ 보낸 뒤 또 고친 것(같은 종류)도 남는다");
   const sent = V.takePending(who);
   V.remove(it.id, who);
   V.clearPending(sent, who);
-  assert.deepEqual(V.takePending(who), [{ id: it.id, kind: "del" }], "★ 보낸 뒤 지운 것은 남는다");
+  assert.deepEqual(ik(V), [{ id: it.id, kind: "del" }], "★ 보낸 뒤 지운 것은 남는다");
   V.clearPending(V.takePending(who), who);
   assert.deepEqual(V.takePending(who), []);
   ok("L3 보낼 바뀜 — 믿는 컴퓨터 있을 때만 · 보낸 뒤 바뀐 것은 남음");
@@ -222,5 +228,19 @@ const run = (codeA, codeB, ciA = ci, ciB = ci, sid = "vp_1") => {
   assert.equal(dst.get(a2.id, who).values.otp, "JBSWY3DPEHPK3PXP");
   assert.equal(dst.list(who).length, 2);
   ok("L6 꾸러미 — 이 사람 칸만 · 다른 컴퓨터에서 같은 칸");
+}
+// L7
+{
+  const who = { origin: "https://g.example", member: "alice", ws: "" };
+  const X = createLocalVault(memIo()), Y = createLocalVault(memIo());
+  const t = Date.now() + 1000;   // 만든 때보다 뒤 — 같은 t 로 두 번 고친다
+  const it = X.create({ title: "깃", hosts: ["github.com"], values: { username: "a", password: "p1" }, ai_policy: "ask" }, who);
+  const u1 = X.update(it.id, { title: "깃1" }, who, t);
+  const u2 = X.update(it.id, { title: "깃2" }, who, t);
+  assert.ok(Date.parse(u2.updated_at) > Date.parse(u1.updated_at), "★ 같은 때에 두 번 고쳐도 뒤의 것이 더 나중");
+  const u3 = X.update(it.id, { title: "깃3" }, who, t - 60_000);
+  assert.ok(Date.parse(u3.updated_at) > Date.parse(u2.updated_at), "시계가 뒤로 가도 앞으로만");
+  assert.equal(Y.applyRemote({ op: "put", item: X.transferable(it.id, who) }, who).applied, "put", "받는 쪽이 받는다");
+  ok("L7 고친 때는 앞으로만");
 }
 console.log(`\nvault-pair: ${pass} 묶음 통과`);

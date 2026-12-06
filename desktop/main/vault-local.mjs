@@ -196,9 +196,11 @@ export function createLocalVault(io) {
   let never = {};
   //  다른 컴퓨터 승인 뒤 동기화(#5918 — vault-pair.mjs) — 모두 { whoKey: … } 로 사람 칸마다:
   //   peers   믿는 컴퓨터 [{ key_id, enc_pub, sign_pub, label }] — 더하기는 승인 · 믿는 컴퓨터의 서명 우편으로만, 빼기는 서버의 «연결 끊김» 으로도
-  //   pending 아직 믿는 컴퓨터들에 보내지 않은 이 컴퓨터의 바뀜 { id: "put" | "del" }
+  //   pending 아직 믿는 컴퓨터들에 보내지 않은 이 컴퓨터의 바뀜 { id: "put:<n>" | "del:<n>" } — n 은 바뀔 때마다 커지는 번호
+  //           (보낸 뒤 같은 칸을 또 고치면 종류는 같아도 번호가 달라 sent 가 지우지 않는다)
   //   tombs   지운 칸 { id: 지운 때(ms) } — 더 옛 저장이 우편으로 와도 되살리지 않게(90일)
   let peers = {}, pending = {}, tombs = {};
+  let markSeq = 0;
   function load() {
     if (cache) return cache;
     if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 암호 관리 로그인을 저장 · 사용할 수 없습니다.");
@@ -225,7 +227,8 @@ export function createLocalVault(io) {
   const markPending = (who, id, kind) => {
     const k = whoKey(who);
     if (!(peers[k] || []).length) return;
-    pending = { ...pending, [k]: { ...(pending[k] || {}), [id]: kind } };
+    markSeq = Math.max(markSeq + 1, Date.now());
+    pending = { ...pending, [k]: { ...(pending[k] || {}), [id]: `${kind}:${markSeq}` } };
   };
   //  칸은 (게이트웨이 출처 · 워크스페이스 · 사람)마다 따로다 — 한 게이트웨이가 여러 워크스페이스를 서비스하면(워크스페이스 머리말),
   //   한 워크스페이스의 개인 로그인 메타가 다른 워크스페이스 서버로 올라가지 않게(격리 리뷰 2026-12-06 6번). ws '' = 기본 워크스페이스.
@@ -262,7 +265,9 @@ export function createLocalVault(io) {
       if (!cur) throw bad("이 컴퓨터에 그 로그인이 없습니다");
       const items = { ...load() };
       const next = { ...cur, ...("title" in patch ? { title: patch.title } : {}), ...("hosts" in patch ? { hosts: patch.hosts } : {}),
-        ...("values" in patch ? { values: patch.values } : {}), ...("ai_policy" in patch ? { ai_policy: patch.ai_policy } : {}), updated_at: new Date(now).toISOString() };
+        ...("values" in patch ? { values: patch.values } : {}), ...("ai_policy" in patch ? { ai_policy: patch.ai_policy } : {}),
+        //  고친 때는 앞으로만 — 같은 1/1000초에 두 번 고쳐도 믿는 컴퓨터가 뒤의 것을 «옛것» 으로 버리지 않게(나중 것만 받는다 · applyRemote).
+        updated_at: new Date(Math.max(now, (Date.parse(cur.updated_at) || 0) + 1)).toISOString() };
       if (!fieldsOf(next.values).length) throw bad("아이디 · 비밀번호 · 2단계 인증 키를 모두 비울 수는 없습니다");
       items[id] = next;
       markPending(who, id, "put");
@@ -327,20 +332,29 @@ export function createLocalVault(io) {
       flush(items);
       return list.length - keep.length;
     },
-    /** 아직 보내지 않은 바뀜 [{ id, kind }] — 믿는 컴퓨터가 없으면 쌓지 않는다(비운다). */
+    /** 아직 보내지 않은 바뀜 [{ id, kind, mark }] — 믿는 컴퓨터가 없으면 쌓지 않는다. clearPending 에는 받은 그대로 돌려준다. */
     takePending(who) {
       if (!whoOk(who)) return [];
       load();
-      return Object.entries(pending[whoKey(who)] || {}).map(([id, kind]) => ({ id, kind }));
+      return Object.entries(pending[whoKey(who)] || {}).map(([id, mark]) => ({ id, kind: String(mark).split(":")[0], mark: String(mark) }));
     },
-    /** 보낸 바뀜을 지운다 — 보낸 뒤 다시 바뀐 것(kind 가 달라진 것)은 남긴다. */
+    /** 보낸 바뀜을 지운다 — 보낸 뒤 다시 바뀐 것(번호가 달라진 것)은 남긴다. */
     clearPending(sent, who) {
       if (!whoOk(who) || !Array.isArray(sent)) return;
       const items = load();
       const cur = { ...(pending[whoKey(who)] || {}) };
-      for (const x of sent) if (x && cur[x.id] === x.kind) delete cur[x.id];
+      for (const x of sent) if (x && cur[x.id] === x.mark) delete cur[x.id];
       pending = { ...pending, [whoKey(who)]: cur };
       flush(items);
+    },
+    /** 보낼 바뀜을 우편 내용으로 — [{ id, kind, op }]. op = put {item(값 포함)} · del {id, at(지운 때)}. 그사이 없어진 칸은 op = null(보내지 않고 지운다). */
+    pendingOps(who) {
+      const t = (whoOk(who) && tombs[whoKey(who)]) || {};
+      return this.takePending(who).map(({ id, kind, mark }) => {
+        if (kind === "del") return { id, kind, mark, op: { op: "del", id, at: Number(t[id]) || Date.now() } };
+        const item = this.transferable(id, who);
+        return { id, kind, mark, op: item ? { op: "put", item } : null };
+      });
     },
     /** 우편으로 보낼 칸(값 포함 — 메인 안에서 잠가 보낸다). */
     transferable(id, who) {
@@ -411,7 +425,9 @@ export const WS_RE = /^[a-z0-9._-]{0,64}$/;
  */
 export function localFillFor(vault, L, meKeyId, origin, nowMs = Date.now()) {
   if (!L || typeof L !== "object") return { ok: false, reason: "넣을 로그인이 지정되지 않았습니다." };
-  if (!meKeyId || String(L.key || "") !== meKeyId) return { ok: false, reason: "이 로그인은 다른 컴퓨터에 저장돼 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱에서만 넣습니다." };
+  //  값을 가진 컴퓨터 — keys(다른 컴퓨터 승인으로 여러 대) 또는 옛 서버의 key 한 대.
+  const holders = Array.isArray(L.keys) && L.keys.length ? L.keys.map(String) : [String(L.key || "")];
+  if (!meKeyId || !holders.includes(meKeyId)) return { ok: false, reason: "이 로그인은 다른 컴퓨터에 저장돼 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱에서만 넣습니다(다른 컴퓨터 승인을 하면 이 컴퓨터에서도 넣습니다)." };
   const item = vault.get(String(L.item || ""), { origin, member: String(L.member || ""), ws: String(L.ws || "") });
   return localFillPayload(item, String(L.field || ""), String(L.policy || "never"), nowMs);
 }
