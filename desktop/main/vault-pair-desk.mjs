@@ -14,6 +14,8 @@ import { peerOf } from "./vault-local.mjs";
 const PAIR_ID_RE = /^vp_[0-9a-f-]{36}$/;
 const MAIL_ID_RE = /^vm_[0-9a-f-]{36}$/;
 const MAX_INBOX = 200;
+//  열지 못한 채 남겨 두는 우편(아직 모르는 컴퓨터가 보낸 것 · 시계가 앞선 것)은 이만큼 지나면 치운다 — 우편함 앞자리를 영영 막지 않게.
+export const MAIL_KEEP_MS = 7 * 24 * 3600_000;
 const MAX_BUNDLE_ITEMS = 2000;
 
 /**
@@ -62,9 +64,14 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
       const others = local.peers(st.who).filter((x) => x.key_id !== st.peer.key_id);
       const bundle = sealBundle(k.bundleKey, id, { v: 1, items: b.items, tombs: b.tombs, peers: [{ ...me, label: label() }, ...others] });
       local.addPeer(st.peer, st.who, me.key_id);
+      //  다른 믿는 컴퓨터들에게 «새 컴퓨터» 알림 — 바로 올릴 것(announce)을 주되, 보낼 바뀜에도 남긴다: 올리다 실패하면 다음 동기화가 다시 보낸다
+      //   (알림이 빠지면 그 컴퓨터들이 새 컴퓨터의 우편을 영영 열지 않는다 — 격리 리뷰 2026-12-06). 화면이 올린 뒤 sent(announce_token).
       const f = from();
       const announce = others.map((o) => sealMail(o, f, { op: "peer", peer: st.peer }));
-      return { ok: true, bundle, announce, count: b.items.length, peer: st.peer };
+      const mark = others.length ? local.markPeer(st.peer.key_id, st.who) : null;
+      const announce_token = randomUUID();
+      outbox.set(announce_token, { who: st.who, sent: mark ? [mark] : [], at: now() });
+      return { ok: true, bundle, announce, announce_token, count: b.items.length, peer: st.peer };
     },
     /** B — 사람이 앱 창에 넣은 번호로 Y_b · 확인값. 승인 한 건에 한 번만. */
     enter({ pair_id, peer, y_a, code, who }) {
@@ -115,6 +122,7 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
      *  ① 연결이 끊긴 컴퓨터는 믿는 목록에서 뺀다(내 열쇠가 그 목록에 있을 때만 — 빈 목록으로 다 지우지 못하게).
      *  ② 믿는 컴퓨터가 보낸 우편만 연다(서명 확인) — peer 알림은 그 컴퓨터를 믿는 목록에 더하고, 그 뒤 그 컴퓨터의 우편도 연다.
      *     모르는 컴퓨터(연결은 돼 있음)가 보낸 것은 남겨 둔다(알림이 늦게 올 수 있다) · 끊긴 컴퓨터 · 서명 틀림은 버린다.
+     *     시계가 앞선 바뀜도 남겨 둔다. 남겨 둔 것은 서버 시각(m.at)으로 7일이 지나면 치운다.
      *  ③ 보낼 바뀜을 믿는 컴퓨터마다 잠근다 — 화면이 올린 뒤 sent(token) 으로 지운다.
      * @returns {{ done: string[], outbox: object[], token: string, applied: object[], removed: string[], peers_added: string[] }}
      */
@@ -124,6 +132,7 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
       const act = Array.isArray(active) && active.map(String).includes(me.key_id) ? active.map(String) : null;
       if (act) local.prunePeers(act, who);
       const opener = { key_id: me.key_id, openMail: (box, aad) => keys.openMail(box, aad) };
+      const stale = (m) => { const t = Date.parse(String(m.at || "")); return Number.isFinite(t) && now() - t > MAIL_KEEP_MS; };
       const done = [], applied = [], removed = [], added = [];
       let rest = (Array.isArray(inbox) ? inbox : []).slice(0, MAX_INBOX).filter((m) => m && MAIL_ID_RE.test(String(m.id || "")) && m.box && typeof m.box === "object");
       for (let pass = 0; pass < 2 && rest.length; pass++) {
@@ -133,19 +142,22 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
         for (const m of rest) {
           const sender = String(m.box.from || "");
           if (!trusted.some((p) => p.key_id === sender)) {
-            if (act && !act.includes(sender)) done.push(m.id); else next.push(m);
+            if ((act && !act.includes(sender)) || stale(m)) done.push(m.id); else next.push(m);
             continue;
           }
           let payload = null;
           try { payload = openMail(opener, trusted, m.box); } catch { payload = null; }
-          done.push(m.id);
-          if (!payload || typeof payload !== "object") continue;
+          if (!payload || typeof payload !== "object") { done.push(m.id); continue; }
           if (payload.op === "peer") {
+            done.push(m.id);
             const p = peerOf(payload.peer);
             if (p && (!act || act.includes(p.key_id))) { try { if (local.addPeer(p, who, me.key_id)) added.push(p.key_id); } catch { /* 20대 넘음 */ } }
             continue;
           }
           const r = local.applyRemote(payload, who, now());
+          //  보낸 컴퓨터의 시계가 앞섰다 — 지우지 않고 남겨 두면 이 컴퓨터 시계가 따라온 뒤 적용된다(보낸 쪽은 이미 보낸 것으로 지웠다).
+          if (r.why === "future" && !stale(m)) continue;
+          done.push(m.id);
           if (r.applied === "put") applied.push(r.item); else if (r.applied === "del") removed.push(r.id);
         }
         rest = next;
@@ -155,7 +167,10 @@ export function createPairDesk({ keys, local, label, fails = createFailCounter()
       const ops = local.pendingOps(who);
       const f = from();
       const boxes = [];
-      if (peers.length) for (const o of ops) if (o.op) for (const p of peers) boxes.push(sealMail(p, f, o.op));
+      if (peers.length) for (const o of ops) if (o.op) for (const p of peers) {
+        if (o.op.op === "peer" && o.op.peer.key_id === p.key_id) continue;   // 알림의 주인공에게는 알리지 않는다
+        boxes.push(sealMail(p, f, o.op));
+      }
       const token = randomUUID();
       outbox.set(token, { who, sent: ops.map(({ id, kind, mark }) => ({ id, kind, mark })), at: now() });
       return { done, outbox: boxes, token, applied, removed, peers_added: added };

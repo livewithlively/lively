@@ -2403,7 +2403,7 @@ ipcMain.handle(IPC_WEB.VAULT_PAIR, async (e, arg) => {
     if (op === "answer") {
       const r = pairDeskOf().answer({ pair_id: pairId, y_b: arg && arg.y_b, mac_b: arg && arg.mac_b });
       if (!r.ok) { if (mine) pairStatus("wrong", "새 컴퓨터에서 넣은 번호가 이 창의 번호와 달랐습니다. 내 로그인은 보내지 않았습니다. 내가 한 것이 아니면 [연결된 컴퓨터]에서 그 컴퓨터의 연결을 끊으세요."); return { ok: false, wrong: true }; }
-      return { ok: true, bundle: r.bundle, announce: r.announce, count: r.count };
+      return { ok: true, bundle: r.bundle, announce: r.announce, announce_token: r.announce_token, count: r.count };
     }
     if (op === "enter") {
       if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }

@@ -93,12 +93,17 @@ export function pairAsNew(member: string, onStep: (s: PairStep) => void): { canc
         return endOf(fin);
       }
       const got = await v.pair({ op: 'receive', pair_id: id, member, bundle: fin.bundle });
-      if (!got?.ok) return { ok: false, why: 'error', error: got?.error };
+      //  못 넣었어도 서버의 꾸러미는 지운다(잠겨 있지만 남겨 둘 까닭이 없다 — 다시 하려면 처음부터).
+      if (!got?.ok) { await vapi(path(id, '/finish'), 'POST', {}).catch(() => undefined); return { ok: false, why: 'error', error: got?.error }; }
       await registerAll(got.metas || []);
       await vapi(path(id, '/finish'), 'POST', {}).catch(() => undefined);
       return { ok: true, count: Number(got.count) || 0 };
     } catch (err) {
-      if (id && !stopped) { await abort(id, '새 컴퓨터에서 오류'); void v.pair({ op: 'status', pair_id: id, code: 'failed' }); }
+      if (id && !stopped) {
+        await abort(id, '새 컴퓨터에서 오류');
+        await vapi(path(id, '/finish'), 'POST', {}).catch(() => undefined);   // 꾸러미까지 왔다면 서버에서 지운다
+        void v.pair({ op: 'status', pair_id: id, code: 'failed' });
+      }
       return errOf(err);
     }
   })();
@@ -126,7 +131,10 @@ export async function approveAsOld(member: string, pair: PairView, onStep: (s: P
     if (!r?.ok) { await abort(pair.id, '원래 컴퓨터에서 오류'); return { ok: false, why: 'error', error: r?.error }; }
     onStep({ kind: 'sending' });
     await vapi(path(pair.id, '/bundle'), 'POST', { bundle: r.bundle });
-    if (Array.isArray(r.announce) && r.announce.length) await postMail(r.announce).catch(() => undefined);
+    //  다른 믿는 컴퓨터들에게 «새 컴퓨터» 알림 — 올린 뒤에만 앱의 «보낼 것» 에서 지운다. 실패하면 남아 다음 동기화(syncVaultMail)가 다시 보낸다.
+    if (Array.isArray(r.announce) && r.announce.length) {
+      try { await postMail(r.announce); await v.sync?.({ op: 'sent', token: r.announce_token }); } catch { /* 다음 동기화에 다시 */ }
+    }
     void v.pair({ op: 'status', pair_id: pair.id, code: 'sent' });
     return { ok: true, count: Number(r.count) || 0 };
   } catch (err) {
@@ -140,17 +148,18 @@ export async function approveAsOld(member: string, pair: PairView, onStep: (s: P
 export const declinePair = (id: string): Promise<unknown> => abort(id, '원래 컴퓨터에서 [아니요]');
 
 export interface SyncResult { applied: number; removed: number; peers: number; waiting: Array<{ id: string; label: string }> }
-let syncing: Promise<SyncResult | null> | null = null;
+const syncing = new Map<string, Promise<SyncResult | null>>();   // 사람마다 한 번에 하나
 /**
  * 믿는 컴퓨터끼리 한 번 주고받는다 — 받은 우편 → 앱(열고 나중 것만 적용 · 보낼 것 잠그기) → 보낼 우편 올리기 → 받은 우편 지우기 → 받은 칸의 메타 올리기.
  *  이 컴퓨터가 연결돼 있지 않거나(403) 꺼진 워크스페이스(404)면 null. 한 번에 하나만 돈다.
  */
 export function syncVaultMail(member: string): Promise<SyncResult | null> {
-  if (syncing) return syncing;
+  const running = syncing.get(member);
+  if (running) return running;
   const v = localVault();
   if (!v?.sync || !member) return Promise.resolve(null);
-  syncing = (async (): Promise<SyncResult | null> => {
-    let box: { mail: Array<{ id: string; box: unknown }>; active_keys: string[]; waiting?: Array<{ id: string; label: string }> };
+  const job = (async (): Promise<SyncResult | null> => {
+    let box: { mail: Array<{ id: string; box: unknown; at?: string }>; active_keys: string[]; waiting?: Array<{ id: string; label: string }> };
     try { box = await vapi('/api/ui/vault/mail'); } catch { return null; }
     const r = await v.sync!({ op: 'sync', member, inbox: box.mail || [], active: box.active_keys || [] });
     if (!r?.ok) return null;
@@ -164,6 +173,7 @@ export function syncVaultMail(member: string): Promise<SyncResult | null> {
     }
     const applied = await registerAll(Array.isArray(r.metas) ? r.metas : []);
     return { applied, removed: Array.isArray(r.removed) ? r.removed.length : 0, peers: Number(r.peers_added) || 0, waiting: Array.isArray(box.waiting) ? box.waiting : [] };
-  })().finally(() => { syncing = null; });
-  return syncing;
+  })().finally(() => { syncing.delete(member); });
+  syncing.set(member, job);
+  return job;
 }

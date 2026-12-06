@@ -8,6 +8,7 @@
 //   P4 [아니요](abort) 뒤 · 만료 뒤 · 상대 컴퓨터 연결 끊김 뒤에는 더 나아가지 않는다(410) · 같은 단계를 두 번 못 한다
 //   P5 한 시간 10번까지 부탁(11번째 429) · 새 부탁은 같은 컴퓨터의 열린 요청을 끝낸다
 //   M1 우편 — 연결된 컴퓨터 앞으로만 쌓인다(끊긴 컴퓨터 앞은 버림) · 보낸 컴퓨터 = 서명한 컴퓨터 · 내 앞으로 온 것만 읽고 지운다
+//   M2 꽉 찬 컴퓨터(5000) 앞 것만 빼고 나머지는 쌓인다 · 우편에 서버가 받은 때(at) · 30일 지난 우편은 읽을 때 지운다
 import pg from "pg";
 import express from "express";
 import { createHash } from "node:crypto";
@@ -172,6 +173,18 @@ try {
   ok((await call(B, "/api/ui/vault/mail/ack", { ids: [mid] })).j.acked === 0, "M1 남의 우편은 지우지 못한다");
   ok((await call(C, "/api/ui/vault/mail/ack", { ids: [mid] })).j.acked === 1, "M1 받은 컴퓨터가 지운다");
   ok((await call(C, "/api/ui/vault/mail/ack", { ids: ["vm_bad"] })).status === 400, "M1 우편 번호 모양");
+
+  // ── M2 ──
+  const Dd = await computer("alice", "앨리스 노트북");
+  await itemsPool.query(`INSERT INTO vault_mail(id, member_id, to_key, from_key, box) SELECT 'vm_fill_' || g, 'alice', $1, $2, '{}'::jsonb FROM generate_series(1, 5000) g`, [C.id.key_id, B.id.key_id]);
+  await itemsPool.query(`INSERT INTO vault_mail(id, member_id, to_key, from_key, box, created_at) VALUES ('vm_old_ttl', 'alice', $1, $2, '{}'::jsonb, now() - interval '31 days')`, [Dd.id.key_id, B.id.key_id]);
+  const pm2 = await call(B, "/api/ui/vault/mail", { boxes: [VP.sealMail(C.id, from(B), { op: "put" }), VP.sealMail(Dd.id, from(B), { op: "put" })] });
+  ok(pm2.status === 200 && pm2.j.posted === 1 && pm2.j.skipped === 1, "M2 꽉 찬 컴퓨터 앞 것만 빼고 나머지는 쌓인다(한 대 때문에 다 막히지 않는다)", pm2);
+  const rd = await call(Dd, "/api/ui/vault/mail");
+  const at0 = Date.parse(String(rd.j.mail?.[0]?.at));
+  ok(rd.status === 200 && rd.j.mail.length === 1 && Math.abs(Date.now() - at0) < 120_000, "M2 우편에 서버가 받은 때(at)", rd.j);
+  const left = Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_mail WHERE id='vm_old_ttl'`)).rows[0].n);
+  ok(left === 0, "M2 30일 지난 우편은 읽을 때 지운다");
 } catch (err) {
   fail++;
   console.error(err);

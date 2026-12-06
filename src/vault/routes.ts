@@ -331,7 +331,7 @@ export function registerVaultRoutes(
   app.post("/api/ui/vault/mail", ...mw, send(async (req) => {
     const h = await human(req);
     const d = withDevice(h);
-    return { posted: await postMail(d.member, d.me, (req.body as Record<string, unknown> | undefined)?.boxes) };
+    return await postMail(d.member, d.me, (req.body as Record<string, unknown> | undefined)?.boxes);
   }));
   app.post("/api/ui/vault/mail/ack", ...mw, send(async (req) => {
     const h = await human(req);

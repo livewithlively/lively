@@ -7,21 +7,23 @@
 //   D4 동기화 — A 가 고치면 B 에 간다 · 받은 것은 되보내지 않는다 · 보낸 뒤 sent 로 지운다(모르는 표는 false) · 보낸 뒤 바뀐 것은 남는다 · 지우기도 간다
 //   D5 우편 거르기 — 끊긴 컴퓨터가 보낸 것은 버린다 · 모르는(연결된) 컴퓨터 것은 남긴다 · 알림이 같은 묶음에 있으면 그 뒤에 연다 · 서명 틀림은 버리고 적용 안 함
 //   D6 연결 끊김 — 서버 목록에 내 열쇠가 없으면 아무것도 빼지 않는다 · 있으면 없는 컴퓨터를 뺀다
+//   D7 알림이 빠지지 않는다 — 바로 올리기가 실패해도 다음 동기화가 다시 보낸다(주인공에게는 안 감) · 올린 뒤(sent) 지운다 · 첫 짝은 남길 것 없음
+//   D8 남겨 두는 우편 — 시계가 앞선 바뀜은 버리지 않고 남겼다가 시계가 따라오면 적용 · 모르는 컴퓨터 것 · 앞선 것 모두 7일(서버 시각) 지나면 치운다
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createVaultKeys } from "./vault-device.mjs";
 import { createLocalVault } from "./vault-local.mjs";
-import { createPairDesk } from "./vault-pair-desk.mjs";
-import { createFailCounter, PAIR_FAIL_LIMIT, PairError } from "./vault-pair.mjs";
+import { createPairDesk, MAIL_KEEP_MS } from "./vault-pair-desk.mjs";
+import { createFailCounter, PAIR_FAIL_LIMIT, PairError, sealMail } from "./vault-pair.mjs";
 
 let pass = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
 const memIo = () => { let f = null; return { read: () => f, write: (s) => { f = s; }, encrypt: (s) => Buffer.from(s, "utf8"), decrypt: (b) => b.toString("utf8"), available: () => true }; };
 const who = { origin: "https://g.example", member: "alice", ws: "" };
-const computer = (name) => {
+const computer = (name, now) => {
   const keys = createVaultKeys(memIo()), local = createLocalVault(memIo());
   const fails = createFailCounter();
-  return { name, keys, local, fails, id: keys.identity(), desk: createPairDesk({ keys, local, label: () => name, fails }) };
+  return { name, keys, local, fails, id: keys.identity(), desk: createPairDesk({ keys, local, label: () => name, fails, ...(now ? { now } : {}) }) };
 };
 const pid = () => `vp_${randomUUID()}`;
 const pub = (c) => ({ ...c.id, label: c.name });
@@ -221,5 +223,66 @@ function syncOnce(c, pb, active) {
   B.desk.sync({ who, inbox: [], active: [B.id.key_id, A.id.key_id] });
   assert.deepEqual(keysOf(B), [A.id.key_id], "목록에 없는 컴퓨터를 뺀다");
   ok("D6 연결 끊김 — 내 열쇠 없는 목록은 무시 · 있으면 뺀다");
+}
+// D7
+{
+  const A = computer("맥북"), B = computer("사무실 PC"), C = computer("집 PC");
+  A.local.create(input("깃허브", "pw"), who);
+  const pc = pairUp(A, C); C.desk.receive({ pair_id: pc.id, bundle: pc.r.bundle });
+  assert.equal(A.local.takePending(who).filter((x) => x.kind === "peer").length, 0, "첫 짝 — 알릴 다른 컴퓨터가 없으니 남길 것도 없다");
+  assert.equal(A.desk.sent(pc.r.announce_token), true, "빈 알림 표도 한 번은 받는다");
+  const pb = postbox();
+  const active = [A.id.key_id, B.id.key_id, C.id.key_id];
+  const { id, r } = pairUp(A, B); B.desk.receive({ pair_id: id, bundle: r.bundle });
+  //  바로 올리기가 실패했다 — announce 를 올리지 못했고 sent(announce_token) 도 부르지 않았다
+  const as = syncOnce(A, pb, active);
+  const toC = as.outbox.filter((b) => b.to === C.id.key_id), toB = as.outbox.filter((b) => b.to === B.id.key_id);
+  assert.equal(toC.length, 1, "★ 다음 동기화가 C 에게 알림을 다시 보낸다");
+  assert.equal(toB.length, 0, "알림의 주인공(B)에게는 보내지 않는다");
+  const cs = syncOnce(C, pb, active);
+  assert.deepEqual(cs.peers_added, [B.id.key_id], "★ C 가 B 를 믿게 된다");
+  assert.equal(A.local.takePending(who).length, 0, "올린 뒤(sent) 지운다");
+  assert.equal(A.desk.sync({ who, inbox: [], active }).outbox.length, 0, "다시 보내지 않는다");
+  //  바로 올리기가 성공한 경우 — sent(announce_token) 뒤에는 남지 않는다
+  const D = computer("노트북");
+  const pd = pairUp(A, D); D.desk.receive({ pair_id: pd.id, bundle: pd.r.bundle });
+  assert.equal(pd.r.announce.length, 2, "B · C 에게 바로 올릴 알림");
+  pb.post(pd.r.announce);
+  assert.equal(A.desk.sent(pd.r.announce_token), true);
+  assert.equal(A.local.takePending(who).length, 0, "★ 올린 알림은 다시 보내지 않는다");
+  ok("D7 알림이 빠지지 않는다 — 실패하면 다음 동기화에 다시 · 주인공 빼고 · 올린 뒤 지운다");
+}
+
+// D8
+{
+  let clock = Date.now();
+  const A = computer("맥북"), B = computer("사무실 PC", () => clock), S = computer("남");
+  const g = A.local.create(input("깃허브", "v1"), who);
+  const p = pairUp(A, B); B.desk.receive({ pair_id: p.id, bundle: p.r.bundle });
+  const active = [A.id.key_id, B.id.key_id, S.id.key_id];
+  const fromA = { key_id: A.id.key_id, signText: (t) => A.keys.signMail(t) };
+  const ahead = new Date(clock + 60 * 60_000).toISOString();   // A 의 시계가 한 시간 앞섰다
+  const box = sealMail(pub(B), fromA, { op: "put", item: { ...A.local.transferable(g.id, who), title: "깃허브 앞선 시계", updated_at: ahead } });
+  const m = { id: `vm_${randomUUID()}`, box: JSON.parse(JSON.stringify(box)), at: new Date(clock).toISOString() };
+  const r1 = B.desk.sync({ who, inbox: [m], active });
+  assert.ok(!r1.done.includes(m.id), "★ 시계가 앞선 바뀜은 버리지 않고 남긴다");
+  assert.equal(B.local.get(g.id, who).title, "깃허브", "아직 적용하지 않는다");
+  clock += 61 * 60_000;
+  const r2 = B.desk.sync({ who, inbox: [m], active });
+  assert.ok(r2.done.includes(m.id), "시계가 따라오면 연다");
+  assert.equal(B.local.get(g.id, who).title, "깃허브 앞선 시계", "★ 그때 적용한다");
+  //  모르는(연결된) 컴퓨터가 보낸 것 — 7일 안은 남기고, 지나면 치운다
+  const fromS = { key_id: S.id.key_id, signText: (t) => S.keys.signMail(t) };
+  const sm = (at) => ({ id: `vm_${randomUUID()}`, box: JSON.parse(JSON.stringify(sealMail(pub(B), fromS, { op: "del", id: g.id, at: clock }))), at });
+  const fresh = sm(new Date(clock - MAIL_KEEP_MS + 60_000).toISOString()), old = sm(new Date(clock - MAIL_KEEP_MS - 60_000).toISOString()), noAt = sm(undefined);
+  const r3 = B.desk.sync({ who, inbox: [fresh, old, noAt], active });
+  assert.ok(!r3.done.includes(fresh.id) && !r3.done.includes(noAt.id), "7일 안(또는 때를 모름)은 남긴다");
+  assert.ok(r3.done.includes(old.id), "★ 7일 지난 모르는 컴퓨터 우편은 치운다");
+  assert.ok(B.local.get(g.id, who), "모르는 컴퓨터 것은 적용하지 않는다");
+  //  앞선 바뀜도 7일 지나면 치운다(시계가 영영 앞선 컴퓨터가 우편함 앞자리를 막지 않게)
+  const far = sealMail(pub(B), fromA, { op: "put", item: { ...A.local.transferable(g.id, who), updated_at: new Date(clock + 30 * 24 * 3600_000).toISOString() } });
+  const fm = { id: `vm_${randomUUID()}`, box: JSON.parse(JSON.stringify(far)), at: new Date(clock - MAIL_KEEP_MS - 1).toISOString() };
+  assert.ok(B.desk.sync({ who, inbox: [fm], active }).done.includes(fm.id), "★ 오래 남은 앞선 바뀜은 치운다");
+  ok("D8 남겨 두는 우편 — 앞선 시계는 기다렸다 적용 · 모르는 · 앞선 것 7일 뒤 치움");
 }
 console.log(`\nvault-pair-desk: ${pass} 묶음 통과`);

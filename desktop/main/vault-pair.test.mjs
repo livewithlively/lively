@@ -11,11 +11,11 @@
 //   F1 틀린 번호 세기 — 한 시간 5번이면 막고, 한 시간 지나면 풀린다(경계)
 //   L1 믿는 컴퓨터 더하기 — 모양 · 나 자신 · 중복 · 20대 · 사람 칸마다 따로   L2(M3) 서버가 연결 끊은 컴퓨터는 믿는 목록에서 빠진다
 //   L3 보낼 바뀜 — 믿는 컴퓨터가 있을 때만 쌓임 · 보낸 뒤 다시 바뀐 것은 남는다(지우기 · 같은 종류의 또 고침 모두)
-//   L4 받은 저장 — 새것만 · 같은 때/옛것 무시 · 5분 넘는 미래 거절 · 받은 것은 되보내지 않음 · 모양 틀림 · 남의 칸 안 건드림
+//   L4 받은 저장 — 새것만 · 같은 때/옛것 무시 · 5분 넘는 미래는 아직(future) · 딱 5분은 받음 · 받은 것은 되보내지 않음 · 모양 틀림 · 남의 칸 안 건드림
 //   L7 고친 때는 앞으로만 — 같은 때(1/1000초)에 두 번 고쳐도 뒤의 것이 더 나중이고, 받는 쪽이 받는다
 //   L5(M4) 받은 지우기 — 내 것이 더 나중이면 안 지움 · 지운 표가 더 옛 저장을 되살리지 않음   L6 꾸러미 → 다른 컴퓨터에서 같은 칸
 import assert from "node:assert/strict";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
   PairError, channelInfo, cpace, createFailCounter, elligator2, generator, newCode, normalizeCode, openBundle, openMail, sealBundle, sealMail,
   PAIR_FAIL_LIMIT, PAIR_FAIL_WINDOW_MS,
@@ -201,7 +201,10 @@ const run = (codeA, codeB, ciA = ci, ciB = ci, sid = "vp_1") => {
   assert.equal(R.applyRemote(put("same", t), who, t).why, "older", "같은 때 무시");
   assert.equal(R.applyRemote(put("v2", t + 1000), who, t).applied, "put");
   assert.equal(R.get(id, who).values.password, "v2");
-  assert.equal(R.applyRemote(put("future", t + 5 * 60_000 + 1), who, t).why, "shape", "5분 넘는 미래는 거절");
+  assert.equal(R.applyRemote(put("future", t + 5 * 60_000 + 1), who, t).why, "future", "5분 넘는 미래는 아직 적용하지 않는다(우편은 남겨 기다린다 — D8)");
+  assert.equal(R.get(id, who).values.password, "v2", "미래 것은 칸을 바꾸지 않는다");
+  const edge = `vi_${randomUUID()}`;   // 다른 칸으로 — 아래 시험이 쓰는 칸의 고친 때를 바꾸지 않게
+  assert.equal(R.applyRemote(put("v3", t + 5 * 60_000, { id: edge }), who, t).applied, "put", "경계 — 딱 5분 앞선 것은 받는다");
   assert.equal(R.applyRemote(put("x", t + 2000, { hosts: ["http://"] }), who, t).why, "shape", "사이트 모양 틀림");
   assert.equal(R.applyRemote(put("x", t + 2000, { ai_policy: "yolo" }), who, t).why, "shape");
   assert.equal(R.applyRemote({ op: "put", item: { id: "vi_bad", updated_at: new Date(t).toISOString() } }, who, t).why, "shape");

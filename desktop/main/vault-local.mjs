@@ -20,6 +20,8 @@ const MEMBER_RE = /^[A-Za-z0-9._@-]{1,128}$/;
 const MAX_LOCAL_ITEMS = 2000;
 //  믿는 컴퓨터(다른 컴퓨터 승인 · desktop/main/vault-pair.mjs) — 한 사람 칸마다 20대까지.
 const MAX_PEERS = 20;
+//  믿는 컴퓨터의 시계가 이만큼까지 앞선 것은 받는다 — 그보다 앞선 것은 시계가 따라올 때까지 기다린다(먼 미래 시각 하나로 칸을 영영 못 고치게 막지 않게).
+export const FUTURE_SKEW_MS = 5 * 60_000;
 const PEER_KEY_RE = /^[0-9a-f]{24}$/;
 const RAW32_RE = /^[A-Za-z0-9_-]{43}$/;
 const TOMB_KEEP_MS = 90 * 24 * 60 * 60_000;
@@ -197,6 +199,7 @@ export function createLocalVault(io) {
   //  다른 컴퓨터 승인 뒤 동기화(#5918 — vault-pair.mjs) — 모두 { whoKey: … } 로 사람 칸마다:
   //   peers   믿는 컴퓨터 [{ key_id, enc_pub, sign_pub, label }] — 더하기는 승인 · 믿는 컴퓨터의 서명 우편으로만, 빼기는 서버의 «연결 끊김» 으로도
   //   pending 아직 믿는 컴퓨터들에 보내지 않은 이 컴퓨터의 바뀜 { id: "put:<n>" | "del:<n>" } — n 은 바뀔 때마다 커지는 번호
+  //           («peer:<열쇠>» = 새로 믿게 된 컴퓨터를 다른 믿는 컴퓨터들에게 알리기 — 올리다 실패해도 다음 동기화에 다시 간다)
   //           (보낸 뒤 같은 칸을 또 고치면 종류는 같아도 번호가 달라 sent 가 지우지 않는다)
   //   tombs   지운 칸 { id: 지운 때(ms) } — 더 옛 저장이 우편으로 와도 되살리지 않게(90일)
   let peers = {}, pending = {}, tombs = {};
@@ -332,6 +335,17 @@ export function createLocalVault(io) {
       flush(items);
       return list.length - keep.length;
     },
+    /** 새로 믿게 된 컴퓨터를 다른 믿는 컴퓨터들에게 알릴 것으로 남긴다 — 보낸 뒤 clearPending 으로 지운다. 남긴 표({ id, kind, mark }) 또는 null. */
+    markPeer(keyId, who) {
+      if (!whoOk(who)) return null;
+      const items = load();
+      const id = `peer:${String(keyId || "")}`;
+      markPending(who, id, "peer");
+      const mark = (pending[whoKey(who)] || {})[id];
+      if (!mark) return null;
+      flush(items);
+      return { id, kind: "peer", mark };
+    },
     /** 아직 보내지 않은 바뀜 [{ id, kind, mark }] — 믿는 컴퓨터가 없으면 쌓지 않는다. clearPending 에는 받은 그대로 돌려준다. */
     takePending(who) {
       if (!whoOk(who)) return [];
@@ -352,6 +366,11 @@ export function createLocalVault(io) {
       const t = (whoOk(who) && tombs[whoKey(who)]) || {};
       return this.takePending(who).map(({ id, kind, mark }) => {
         if (kind === "del") return { id, kind, mark, op: { op: "del", id, at: Number(t[id]) || Date.now() } };
+        if (kind === "peer") {
+          //  그사이 연결이 끊겨 믿는 목록에서 빠졌으면 알리지 않는다(op = null → 보내지 않고 지운다).
+          const p = (peers[whoKey(who)] || []).find((x) => `peer:${x.key_id}` === id);
+          return { id, kind, mark, op: p ? { op: "peer", peer: { ...p } } : null };
+        }
         const item = this.transferable(id, who);
         return { id, kind, mark, op: item ? { op: "put", item } : null };
       });
@@ -362,6 +381,7 @@ export function createLocalVault(io) {
       return it ? { id: it.id, title: it.title, hosts: it.hosts, values: it.values, ai_policy: it.ai_policy, updated_at: it.updated_at, created_at: it.created_at } : null;
     },
     /** 믿는 컴퓨터에서 온 바뀜을 적용한다 — 나중 것만(updated_at · 지운 때) · 이 컴퓨터의 pending 에는 넣지 않는다(되돌려 보내지 않게).
+     *  이 컴퓨터 시계보다 5분 넘게 앞선 것은 why "future" — 버리지 않고(보낸 쪽은 이미 보냈다) 우편을 남겨 두었다가 시계가 따라오면 적용한다(vault-pair-desk sync).
      *  @returns {{ applied: "put", item } | { applied: "del", id } | { applied: null, why }} */
     applyRemote(op, who, now = Date.now()) {
       if (!whoOk(who) || !op || typeof op !== "object") return { applied: null, why: "shape" };
@@ -370,7 +390,8 @@ export function createLocalVault(io) {
       const myTombs = { ...(tombs[k] || {}) };
       if (op.op === "del") {
         const id = String(op.id || ""), at = Number(op.at);
-        if (!ITEM_ID_RE.test(id) || !Number.isFinite(at) || at > now + 5 * 60_000) return { applied: null, why: "shape" };
+        if (!ITEM_ID_RE.test(id) || !Number.isFinite(at)) return { applied: null, why: "shape" };
+        if (at > now + FUTURE_SKEW_MS) return { applied: null, why: "future" };
         const cur = items[id];
         if (cur && !mine(cur, who)) return { applied: null, why: "other" };
         if (cur && Date.parse(cur.updated_at) > at) return { applied: null, why: "older" };
@@ -383,7 +404,8 @@ export function createLocalVault(io) {
       }
       if (op.op !== "put" || !op.item || typeof op.item !== "object") return { applied: null, why: "shape" };
       const r = op.item, id = String(r.id || ""), at = Date.parse(String(r.updated_at || ""));
-      if (!ITEM_ID_RE.test(id) || !Number.isFinite(at) || at > now + 5 * 60_000) return { applied: null, why: "shape" };
+      if (!ITEM_ID_RE.test(id) || !Number.isFinite(at)) return { applied: null, why: "shape" };
+      if (at > now + FUTURE_SKEW_MS) return { applied: null, why: "future" };
       let input;
       try { input = normalizeSaveInput({ title: r.title, hosts: r.hosts, ai_policy: r.ai_policy, username: r.values?.username ?? null, password: r.values?.password ?? null, otp: r.values?.otp ?? null }); }
       catch { return { applied: null, why: "shape" }; }

@@ -15,6 +15,8 @@ export const MAX_BUNDLE_BYTES = 2 * 1024 * 1024;
 export const MAX_MAIL_BYTES = 256 * 1024;
 export const MAX_MAIL_PENDING = 5000;
 export const MAX_MAIL_PER_CALL = 200;
+/** 받는 컴퓨터가 이만큼 열지 않은 우편은 지운다 — 오래 꺼 둔 컴퓨터 앞에 끝없이 쌓이지 않게(그 컴퓨터는 다시 승인받으면 꾸러미로 따라잡는다). */
+export const MAIL_TTL_DAYS = 30;
 
 const B64U_RE = /^[A-Za-z0-9_-]+$/;
 const RAW32_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -121,8 +123,9 @@ export async function readPair(member: string, id: string, me: string) {
 }
 
 // ── 우편 ───────────────────────────────────────────────────────────────────────────────
-/** 믿는 컴퓨터에게 보내는 잠긴 우편 — 받는 컴퓨터는 이 사람의 연결된 기기여야 한다. 서버는 열지 못한다. */
-export async function postMail(member: string, me: string, boxes: unknown) {
+/** 믿는 컴퓨터에게 보내는 잠긴 우편 — 받는 컴퓨터는 이 사람의 연결된 기기여야 한다. 서버는 열지 못한다.
+ *  받는 컴퓨터 앞에 이미 너무 많이 쌓였으면 그 컴퓨터 앞 것만 빼고 나머지는 쌓는다(한 대 때문에 다른 컴퓨터로 가는 우편까지 막히지 않게). */
+export async function postMail(member: string, me: string, boxes: unknown): Promise<{ posted: number; skipped: number }> {
   if (!Array.isArray(boxes) || boxes.length > MAX_MAIL_PER_CALL) throw new HttpError(400, `우편은 한 번에 ${MAX_MAIL_PER_CALL}개까지입니다`);
   const active = new Set((await listDevices(member, { active: true })).map((d) => d.key_id));
   const rows: Array<[string, string, string]> = [];
@@ -135,18 +138,24 @@ export async function postMail(member: string, me: string, boxes: unknown) {
     if (!active.has(b.to)) continue;   // 연결이 끊긴 컴퓨터 앞 우편은 버린다(받을 곳이 없다)
     rows.push([`vm_${randomUUID()}`, b.to, text]);
   }
+  const full = new Set<string>();
   for (const to of new Set(rows.map((r) => r[1]))) {
     const n = Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_mail WHERE member_id=$1 AND to_key=$2`, [member, to])).rows[0]?.n ?? 0);
-    if (n + rows.filter((r) => r[1] === to).length > MAX_MAIL_PENDING) throw new HttpError(409, "받는 컴퓨터에 쌓인 우편이 너무 많습니다 — 그 컴퓨터의 데스크톱 앱을 한 번 켜 주세요");
+    if (n + rows.filter((r) => r[1] === to).length > MAX_MAIL_PENDING) full.add(to);
   }
+  let posted = 0;
   for (const [id, to, text] of rows) {
+    if (full.has(to)) continue;
     await itemsPool.query(`INSERT INTO vault_mail(id, member_id, to_key, from_key, box) VALUES ($1,$2,$3,$4,$5::jsonb)`, [id, member, to, me, text]);
+    posted++;
   }
-  return rows.length;
+  return { posted, skipped: rows.length - posted };
 }
+/** 이 컴퓨터 앞 우편(오래된 것부터 200개) — at = 서버가 받은 때(열지 못한 채 남겨 둔 것을 7일 뒤 치우는 데 쓴다). */
 export async function readMail(member: string, me: string) {
-  const r = await itemsPool.query(`SELECT id, box FROM vault_mail WHERE member_id=$1 AND to_key=$2 ORDER BY created_at, id LIMIT ${MAX_MAIL_PER_CALL}`, [member, me]);
-  return (r.rows as Array<{ id: string; box: unknown }>).map((x) => ({ id: x.id, box: x.box }));
+  await itemsPool.query(`DELETE FROM vault_mail WHERE member_id=$1 AND to_key=$2 AND created_at < now() - interval '${MAIL_TTL_DAYS} days'`, [member, me]);
+  const r = await itemsPool.query(`SELECT id, box, created_at FROM vault_mail WHERE member_id=$1 AND to_key=$2 ORDER BY created_at, id LIMIT ${MAX_MAIL_PER_CALL}`, [member, me]);
+  return (r.rows as Array<{ id: string; box: unknown; created_at: Date | string }>).map((x) => ({ id: x.id, box: x.box, at: new Date(x.created_at).toISOString() }));
 }
 export async function ackMail(member: string, me: string, ids: unknown) {
   if (!Array.isArray(ids) || ids.length > MAX_MAIL_PER_CALL || !ids.every((x) => typeof x === "string" && /^vm_[0-9a-f-]{36}$/.test(x))) throw new HttpError(400, "받은 우편 번호가 맞지 않습니다");
