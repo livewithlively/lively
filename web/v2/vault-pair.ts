@@ -96,8 +96,9 @@ export function pairAsNew(member: string, onStep: (s: PairStep) => void): { canc
       //  못 넣었어도 서버의 꾸러미는 지운다(잠겨 있지만 남겨 둘 까닭이 없다 — 다시 하려면 처음부터).
       if (!got?.ok) { await vapi(path(id, '/finish'), 'POST', {}).catch(() => undefined); return { ok: false, why: 'error', error: got?.error }; }
       await registerAll(got.metas || []);
-      //  received — 끝난 승인의 꾸러미를 넣었다: 서버가 «이 컴퓨터가 우편을 놓쳤다» 표시를 지운다(꾸러미로 따라잡았다).
-      await vapi(path(id, '/finish'), 'POST', { received: true }).catch(() => undefined);
+      //  received — 끝난 승인의 꾸러미를 다 넣었다: 서버가 «이 컴퓨터가 우편을 놓쳤다» 표시를 지운다(꾸러미로 따라잡았다).
+      //  못 넣은 칸이 있으면(이 컴퓨터가 꽉 참 · 시계가 앞선 것 등) 표시를 남긴다 — 다시 가져오기를 계속 권한다.
+      await vapi(path(id, '/finish'), 'POST', { received: !(Number(got.skipped) > 0) }).catch(() => undefined);
       return { ok: true, count: Number(got.count) || 0 };
     } catch (err) {
       if (id && !stopped) {

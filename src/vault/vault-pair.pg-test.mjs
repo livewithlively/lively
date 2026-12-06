@@ -10,6 +10,7 @@
 //   M1 우편 — 연결된 컴퓨터 앞으로만 쌓인다(끊긴 컴퓨터 앞은 버림) · 보낸 컴퓨터 = 서명한 컴퓨터 · 내 앞으로 온 것만 읽고 지운다
 //   M2 꽉 찬 컴퓨터(5000) 앞 것만 빼고 나머지는 쌓인다 · 우편에 서버가 받은 때(at) · 30일 지난 우편은 읽을 때 지운다
 //      · 건너뛴 · 지운 컴퓨터는 «우편을 놓침»(/mail behind · /state mail_behind) — 새 컴퓨터로서 꾸러미를 넣으면(finish received) 지운다
+//        (꾸러미가 올라온 뒤에 놓친 것은 남긴다) · 연결을 끊으면 그 컴퓨터 앞 우편 · 표시를 지운다
 import pg from "pg";
 import express from "express";
 import { createHash } from "node:crypto";
@@ -205,6 +206,11 @@ try {
   await call(B, `/api/ui/vault/pair/${g1}/bundle`, { bundle: VP.sealBundle(gkA.bundleKey, g1, { v: 1, items: [], tombs: {}, peers: [] }) });
   ok((await call(Dd, `/api/ui/vault/pair/${g1}/finish`, {})).status === 200 && (await call(Dd, "/api/ui/vault/mail")).j.behind === true, "M2 received 없이 끝내면(못 넣음) 지우지 않는다");
   ok((await call(Dd, `/api/ui/vault/pair/${g1}/finish`, { received: true })).status === 200 && (await call(Dd, "/api/ui/vault/mail")).j.behind === false, "M2 꾸러미를 넣으면(finish received) «우편을 놓침» 을 지운다");
+  await itemsPool.query(`INSERT INTO vault_mail_gap(member_id, to_key, since) VALUES ('alice', $1, now() + interval '1 minute')`, [Dd.id.key_id]);
+  ok((await call(Dd, `/api/ui/vault/pair/${g1}/finish`, { received: true })).status === 200 && (await call(Dd, "/api/ui/vault/mail")).j.behind === true, "M2 꾸러미가 올라온 뒤에 놓친 것은 그 꾸러미로 지우지 않는다");
+  await S.revokeDevice("alice", C.dev.id, "alice");
+  const cLeft = (await itemsPool.query(`SELECT (SELECT count(*)::int FROM vault_mail WHERE member_id='alice' AND to_key=$1) AS m, (SELECT count(*)::int FROM vault_mail_gap WHERE member_id='alice' AND to_key=$1) AS g`, [C.id.key_id])).rows[0];
+  ok(cLeft.m === 0 && cLeft.g === 0, "M2 연결을 끊으면 그 컴퓨터 앞 우편 · 표시를 지운다", cLeft);
 } catch (err) {
   fail++;
   console.error(err);

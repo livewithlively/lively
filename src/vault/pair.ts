@@ -26,7 +26,7 @@ const KEY_ID_RE = /^[0-9a-f]{24}$/;
 export type PairState = "waiting" | "offered" | "answered" | "done" | "aborted" | "expired";
 interface PairRow {
   id: string; member_id: string; new_key: string; old_key: string | null; state: PairState;
-  y_a: string | null; y_b: string | null; mac_b: string | null; bundle: unknown; reason: string | null; expires_at: Date;
+  y_a: string | null; y_b: string | null; mac_b: string | null; bundle: unknown; reason: string | null; expires_at: Date; updated_at: Date;
 }
 
 const devView = (d: VaultDevice | undefined) => (d ? { key_id: d.key_id, label: d.label, enc_pub: d.enc_pub, sign_pub: d.sign_pub } : null);
@@ -45,7 +45,7 @@ export function pairView(p: PairRow, me: string, devices: VaultDevice[], now = D
   };
 }
 
-const PAIR_COLS = "id, member_id, new_key, old_key, state, y_a, y_b, mac_b, bundle, reason, expires_at";
+const PAIR_COLS = "id, member_id, new_key, old_key, state, y_a, y_b, mac_b, bundle, reason, expires_at, updated_at";
 async function pairOf(member: string, id: string): Promise<PairRow | null> {
   if (!PAIR_ID_RE.test(id)) return null;
   return ((await itemsPool.query(`SELECT ${PAIR_COLS} FROM vault_pair WHERE id=$1 AND member_id=$2`, [id, member])).rows[0] as PairRow | undefined) ?? null;
@@ -115,7 +115,8 @@ export async function finishPair(member: string, id: string, me: string, receive
   const p = await pairOf(member, id);
   if (!p || me !== p.new_key) throw notFound();
   await itemsPool.query(`UPDATE vault_pair SET bundle=NULL, updated_at=now() WHERE id=$1 AND member_id=$2`, [id, member]);
-  if (received && p.state === "done") await itemsPool.query(`DELETE FROM vault_mail_gap WHERE member_id=$1 AND to_key=$2`, [member, me]);
+  //  꾸러미가 올라온 뒤(done 이 된 때 = updated_at) 새로 놓친 우편은 꾸러미에 없으니 그 표시는 남긴다.
+  if (received && p.state === "done") await itemsPool.query(`DELETE FROM vault_mail_gap WHERE member_id=$1 AND to_key=$2 AND since <= $3`, [member, me, p.updated_at]);
 }
 export async function readPair(member: string, id: string, me: string) {
   const p = await pairOf(member, id);

@@ -331,7 +331,13 @@ export async function addDevice(d: { member_id: string; key_id: string; label: s
 }
 
 export async function revokeDevice(memberId: string, id: string, by: string): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE vault_device SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND member_id=$2 AND revoked_at IS NULL`, [id, memberId, by]);
+  const r = await itemsPool.query(`UPDATE vault_device SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND member_id=$2 AND revoked_at IS NULL RETURNING key_id`, [id, memberId, by]);
+  const key = (r.rows[0] as { key_id?: string } | undefined)?.key_id;
+  //  끊긴 컴퓨터 앞 우편 · «우편을 놓침» 표시는 받을 곳이 없다 — 남기지 않는다(다시 연결하면 승인으로 꾸러미부터 받는다).
+  if (key) {
+    await itemsPool.query(`DELETE FROM vault_mail WHERE member_id=$1 AND to_key=$2`, [memberId, key]);
+    await itemsPool.query(`DELETE FROM vault_mail_gap WHERE member_id=$1 AND to_key=$2`, [memberId, key]);
+  }
   return (r.rowCount ?? 0) > 0;
 }
 
