@@ -39,7 +39,9 @@ import os from "node:os";
 import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo } from "./harness-trust.js";
-import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
+import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";
+import { MENU_HARNESSES, modelAllowed, modelEfforts as effortsFor } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
+import { memberModelMenus } from "./member-model-menus.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
 import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitSafeDirectory } from "../org/credentials/git-credential-materialize.js";
@@ -703,7 +705,13 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     // API 직접 호출·오래 열린 브라우저도 있으므로 서버가 마지막 경계다(예: Luna + Ultra 는 Codex 카탈로그상 불가).
     const selectedModel = String(input.flags?.["--model"] ?? "");
     const selectedEffort = String(input.flags?.["--effort"] ?? "");
-    const modelEfforts = selectedModel ? harness.effortsByModel?.[selectedModel] : undefined;
+    //  #5962 — 이 세션이 뜰 홈(격리 멤버 홈 · 노드면 그 PC)의 codex 가 받아 둔 모델 목록. 카탈로그는 손으로 적는 표라 새 모델
+    //   (gpt-6.2-sol)이 늘 늦었다 — 그 컴퓨터의 codex 가 아는 모델이면 받는다. 카탈로그에 없는 모델이면 기억을 건너뛰고 다시 읽는다.
+    const catalogModels = harness.flags.find((f) => f.name === "--model")?.choices;
+    const menu = selectedModel && MENU_HARNESSES.includes(harness.key)
+      ? (await memberModelMenus(osUser, { fresh: !catalogModels?.includes(selectedModel) }).catch(() => null))?.[harness.key] ?? null
+      : null;
+    const modelEfforts = selectedModel ? effortsFor(harness.effortsByModel, menu, selectedModel) : undefined;
     if (selectedEffort && modelEfforts && !modelEfforts.includes(selectedEffort)) {
       throw new HttpError(400, `${selectedModel} 모델은 ${selectedEffort} 추론강도를 지원하지 않습니다`);
     }
@@ -739,7 +747,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       if (def.type === "bool") { if (raw) { cmd.push(def.name); appliedFlags[def.name] = "1"; } continue; }
       const v = String(raw);
       if (def.type === "select") {
-        if (!def.choices?.includes(v)) throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
+        const ok = def.name === "--model" ? modelAllowed(def.choices, menu, v) : !!def.choices?.includes(v);
+        if (!ok) throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
         // Codex는 추론강도를 일반 CLI 플래그로 받지 않는다. CLI 0.149.1이 보장하는
         // `--config key=value` 경로로 바꾸되, 화면·저장 상태는 다른 하네스와 같은
         // --effort 키를 유지한다. 따라서 생성폼/상단 제어가 하네스별 argv 문법을 알 필요가 없다.
