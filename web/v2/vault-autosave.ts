@@ -8,15 +8,12 @@ import { currentWorkspace } from '../lib/net.js';
 import { toast } from '../core.js';
 import { registerLocalMeta, vaultBridge, type LocalMeta } from './vault-api.js';
 import { syncVaultMail } from './vault-pair.js';
+import { autosaveContext, type MeLike } from './vault-context.js';
 
 let started = false;
 let lastKey = '';
 
-/** 지금 알릴 것 — 켜져 있고 누구인지 알 때만 on. 순수 판정(시험 · 화면 없이). */
-export function autosaveContext(me: { member_id?: unknown; vault?: unknown } | null, vaultOn: boolean, ws: string): { on: boolean; member: string; ws: string } {
-  const member = me && typeof me.member_id === 'string' ? me.member_id : '';
-  return vaultOn && member ? { on: true, member, ws } : { on: false, member: '', ws: '' };
-}
+export { autosaveContext };
 
 export function startVaultAutosave(): void {
   const v = vaultBridge();
@@ -26,7 +23,7 @@ export function startVaultAutosave(): void {
     if (p && p.meta && typeof p.sig === 'string') void registerLocalMeta(p.meta, p.sig).catch(() => undefined);
   });
   const sync = (): void => {
-    const c = autosaveContext(state.me as { member_id?: unknown } | null, featureOn('vault'), currentWorkspace());
+    const c = autosaveContext(state.me as MeLike | null, featureOn('vault'), currentWorkspace());
     const key = c.on ? `${c.member}|${c.ws}` : 'off';
     if (key === lastKey) return;
     lastKey = key;
@@ -54,7 +51,7 @@ function startMailLoop(): void {
     if (mailBusy) return;   // 창에 돌아온 것(focus)과 시간이 겹치면 한 번만 — 타이머가 둘로 갈라지지 않게
     mailBusy = true;
     window.clearTimeout(mailTimer);
-    const c = autosaveContext(state.me as { member_id?: unknown } | null, featureOn('vault'), currentWorkspace());
+    const c = autosaveContext(state.me as MeLike | null, featureOn('vault'), currentWorkspace());
     let wait = MAIL_EVERY_MS;
     if (!c.on) wait = MAIL_IDLE_MS;
     else {
