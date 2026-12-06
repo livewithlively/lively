@@ -544,6 +544,8 @@ export interface SessionInfo {
   invites: string[]; // 초대된 멤버 id(@box_invites). 빈 배열 = 비공개(소유자만 보기·열기).
   flags: Record<string, string>; // 생성 시 적용된 하네스 플래그(@box_flags, 예: {"--model":"opus"}). 수정 팝업의 비활성 표시용.
   projectId?: number; // 프로젝트 세션이면 그 프로젝트 id(@box_project). 보드의 '내 세션' 칼럼 활성 판단용.
+  /** 프로젝트가 없는 세션의 안내에 쓸 라이블리 실행 모드. DB에 기록된 생성 모드를 따른다. */
+  livelyMode?: "normal" | "readonly" | "incognito";
   appId?: string; // 이 세션을 실행한 AppPackage. 일반 AI 세션은 undefined이고 셸이 ai-session builtin으로 해석한다.
   // #2170 — 이 세션을 **상시세션 keep-alive 가 만들었으면** 그 상시세션 id(@box_managed). 사람이 연 세션은 undefined.
   //  왜 있어야 하나(2026-08-27, 상민님 지적): 정리기(classifyManagedLive)가 "내가 만든 세션"을 **작업 폴더 문자열
