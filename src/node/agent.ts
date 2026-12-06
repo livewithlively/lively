@@ -33,6 +33,7 @@ import {
 } from "./protocol.js";
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
+import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
 import { sampleResources, detectDocker, detectHarnesses, spawnTaskSession, checkTask, tailTask, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
@@ -468,6 +469,7 @@ function connect(): void {
   const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${TOKEN}` }, handshakeTimeout: 10_000 });
   const chans = new Map<number, ChanSocket>();
   let pusher: NodeJS.Timeout | null = null;
+  let modelsWatch: NodeJS.Timeout | null = null;   // #5962 — 모델 목록 파일이 바뀌면 다시 보고한다
   let lastPushed = "";
   // 링크 생존 감시(#1541 · link-liveness.ts 머리말) — 게이트웨이는 10초마다 ping 한다. 그게(또는 어떤 메시지든) LINK_STALE_MS
   //  동안 안 오면 **우리가 먼저 끊는다**(terminate → close → 아래 teardown 의 재연결). 안 그러면 PC 절전 뒤 소켓이
@@ -573,6 +575,12 @@ function connect(): void {
     void (async () => {
       const hasDocker = await detectDocker();
       const harnesses = await detectHarnesses();   // #1713 — 이 PC 에 실제로 있는 하네스(폼이 이걸로 선택지를 거른다)
+      //  #5962 — 이 PC 의 codex 가 서버에서 받아 둔 모델 목록(models_cache.json). 새 모델은 codex 를 올리지 않아도 생기므로
+      //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
+      const modelsFile = codexModelsCacheFile();
+      const statMs = (): number => { try { return fs.statSync(modelsFile).mtimeMs; } catch { return 0; } };
+      let modelsAt = statMs();
+      const models = await readModelMenus((f) => fsp.readFile(f, "utf8"));
       ws.send(JSON.stringify({
         t: "hello", ver: PROTO_VER, node: NODE_ID, platform: process.platform, host: os.hostname(), hasDocker,
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
@@ -580,7 +588,23 @@ function connect(): void {
         ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...NODE_OPS], harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
+        ...(models ? { models } : {}),
       } satisfies NodeToGwMsg));
+      //  codex 는 켤 때마다 목록을 새로 받는다(etag) — 파일이 바뀌면 그 목록을 다시 보낸다. 1분에 stat 한 번이라 값싸다.
+      //  ⚠ 링크가 이미 닫혔으면 걸지 않는다 — teardown 이 먼저 돌았으면 아무도 이 타이머를 걷지 않는다.
+      if (modelsWatch) clearInterval(modelsWatch);
+      if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        const at = statMs();
+        if (at === modelsAt) return;
+        void readModelMenus((f) => fsp.readFile(f, "utf8")).then((m) => {
+          //  codex 가 쓰는 도중에 읽었으면(반쪽 JSON) 이번 판을 넘긴다 — mtime 을 안 옮겨 다음 틱에 다시 읽는다.
+          //   종전 판은 «못 읽음» 을 보내 게이트웨이가 카탈로그로 물러났고, 파일이 또 바뀔 때까지 그대로였다(리뷰 지적).
+          if (!m && at) return;
+          modelsAt = at;
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: m ?? {} } satisfies NodeToGwMsg));
+        });
+      }, 60_000);
       await pushState(true);
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
     })();
@@ -630,6 +654,7 @@ function connect(): void {
     if (workerStateSocket === ws) workerStateSocket = null;
     if (chatEventSocket === ws) chatEventSocket = null;
     if (pusher) { clearInterval(pusher); pusher = null; }
+    if (modelsWatch) { clearInterval(modelsWatch); modelsWatch = null; }
     if (watch) { clearInterval(watch); watch = null; }
     for (const sock of chans.values()) sock.feedClose(); // attach pty 정리(#687 — 고아 방지)
     chans.clear();

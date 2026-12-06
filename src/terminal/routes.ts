@@ -27,6 +27,8 @@ import { carrySessionDismissals, closeSessionAppInstances } from "../org/store/a
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
 import { hereSlug, notifyAccountOf } from "../v6/notify-scope.js";
 import { harnessInstalled } from "./harness-installed.js";   // #4970 — 설치 여부(게이트웨이 전용 — 노드 번들 밖)
+import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts, type ModelMenu, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 codex 모델 목록
+import { memberModelMenus } from "./member-model-menus.js";
 import { prepareMemberSeat, awaitMemberSeat } from "./login-seat-prep.js";   // #4970 — 로그인 전 서버 계정(게이트웨이 전용)
 import { roots, HARNESSES, listSessions, listRestorableSessions, createSession, killSession, editSession, applyValidatedInvites, canAttach, isReportedPhase, isBgCount, isReportedSched, getSessionLabel, getSessionProject, sessionDir, sessionGone, sessionGoneVerdict, profileStatus, profileStatusFor, provisionProfile, provisionMemberOs, memberOsStatus, aiAccountStatus, aiAccountLogout, aiLoginCheck, ensureMemberOsUser, memberOsState, memberProvisioning, clearProvisionFailure, sessionOsUser, harnessHasCredential, validateInvites, type SessionInfo, type CreateInput } from "./terminal-sessions.js";
 import { SESSION_STARTING_GRACE_MS } from "./sessions.js";   // #4065 — 갓 만든 세션을 «중단됨» 으로 내지 않는 창(배럴 비노출 — 모듈에서 직접)
@@ -324,7 +326,7 @@ export function registerTerminal(app: express.Express, server: Server, verifier:
  */
 async function runNodesFor(me: string): Promise<Array<{
   id: string; name: string; kind: string; shared: boolean; mine: boolean;
-  online: boolean; connectedAt: number | null; sessions: number; harnesses: string[];
+  online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
 }>> {
   const live = new Map(liveNodes().map((n) => [n.id, n]));
   return (await listNodes().catch(() => []))
@@ -334,11 +336,39 @@ async function runNodesFor(me: string): Promise<Array<{
       online: live.get(n.id)?.online ?? false, connectedAt: live.get(n.id)?.connectedAt ?? null,
       sessions: live.get(n.id)?.sessions ?? 0,
       harnesses: nodeHarnesses(n.agent_harnesses),
+      //  #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(hello 보고). null 이면 화면은 카탈로그(구 번들 · 꺼진 노드).
+      models: live.get(n.id)?.models ?? null,
     }));
+}
+
+/**
+ * #5962 떠 있는 세션이 도는 컴퓨터의 그 하네스 모델 목록 — 노드면 그 노드의 보고, 중앙이면 세션 주인 홈의 codex 캐시.
+ *  목록을 읽을 줄 모르는 하네스면 null(카탈로그 그대로). fresh = 기억을 건너뛴다(카탈로그에 없는 모델을 검사할 때).
+ */
+async function sessionModelMenu(harnessKey: string, nodeId: string, owner: string | null | undefined, fresh: boolean): Promise<ModelMenu | null> {
+  if (!MENU_HARNESSES.includes(harnessKey)) return null;
+  if (nodeId) {
+    const { nodeModelMenus } = await import("../node/registry.js");
+    return nodeModelMenus(nodeId)?.[harnessKey] ?? null;
+  }
+  if (!owner) return null;
+  const { resolveMemberOsUser } = await import("./terminal-isolation.js");
+  const { userSlug } = await import("./profiles.js");
+  const osUser = await resolveMemberOsUser(userSlug({ userId: owner } as LivelyUser)).catch(() => null);
+  return (await memberModelMenus(osUser, { fresh }))?.[harnessKey] ?? null;
 }
 
 // ── ① 티켓 발급 + 생성폼 설정 + AI 계정(#1085) + 프로필/OS 프로비저닝(#442·#524) ──
 //  WS 자체(upgrade 핸들러)는 라우트가 아니라 setupPtyUpgrade(registerTerminal 말미)가 붙인다 — 여기는 그 티켓 발급만.
+/** #5962 생성폼의 중앙 모델 목록 — 내 격리 계정 홈(없으면 이 호스트 홈)의 codex 캐시. 실패는 null(화면은 카탈로그). */
+async function centralModelsFor(req: express.Request): Promise<ModelMenus | null> {
+  try {
+    const { resolveMemberOsUser } = await import("./terminal-isolation.js");
+    const { userSlug } = await import("./profiles.js");
+    return await memberModelMenus(await resolveMemberOsUser(userSlug(userOf(req))));
+  } catch { return null; }
+}
+
 function registerTicketProfileRoutes(app: express.Express, auth: express.RequestHandler): void {
   // 티켓 발급 — WS 가 쓸 HttpOnly 쿠키(userId 바인딩).
   app.post("/api/ui/terminal/ticket", auth, (req, res) => {
@@ -357,13 +387,17 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     //  전체 config 를 다시 부르면 구성원 목록·프로필·OS 프로비저닝 조회까지 따라와 비싸므로 이 축만 준다.
     if (String(req.query.only ?? "") === "nodes") {
       res.setHeader("Cache-Control", "no-store");
-      res.json({ nodes: await runNodesFor(idOf(userOf(req))) });
+      //  #5962 중앙 모델 목록도 함께 — 탭을 오래 열어 둬도 새 모델이 따라온다(기억이 있으면 왕복 없이 바로 준다).
+      const [nodes, central] = await Promise.all([runNodesFor(idOf(userOf(req))), centralModelsFor(req)]);
+      res.json({ nodes, central: { models: central } });
       return;
     }
     // 초대 후보 = 활성 구성원(시스템 계정 제외). 세션 owner id = org_member.id 라 그대로 매칭됨.
     const members = (await listMembers().catch(() => []))
       .filter((m) => m.state !== "inactive" && m.kind !== "system")
       .map((m) => ({ id: m.id, name: m.display_name || m.id, kind: m.kind }));
+    //  노드 목록과 중앙 모델 목록은 함께 받는다(멤버 홈 읽기는 기억이 비었을 때만 기다린다 — harness-models makeMenuMemo).
+    const [nodes, centralModels] = await Promise.all([runNodesFor(idOf(userOf(req))), centralModelsFor(req)]);
     res.setHeader("Cache-Control", "no-store");
     res.json({
       //  세션 만들기 폼의 자리 고르기 — 세션을 열지 않는 자리(#4673 apps)는 싣지 않는다(골라도 #4687 판정이 400 으로 막는다).
@@ -396,7 +430,9 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       //  아래 requireCreatableNode 와 **같은 술어**를 쓴다 — 목록과 게이트가 갈리면 고른 뒤 403 이 난다.
       //  admin 예외는 두지 않는다(남의 개인 PC 가 관리자에게 선택지로 보이면 그게 이 정책의 구멍이다).
       //  online 이어야 실제 생성 가능(폼이 비활성 표시).
-      nodes: await runNodesFor(idOf(userOf(req))),
+      nodes,
+      //  #5962 중앙 컴퓨터에서 열 때의 모델 목록 — 내 홈의 codex 가 받아 둔 것(없으면 null → 화면은 카탈로그). 노드는 nodes[].models.
+      central: { models: centralModels },
     });
   }));
 
@@ -1370,12 +1406,19 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       || "";
     const h = HARNESSES.find((x) => x.key === key);
     if (!h) throw new HttpError(409, "이 세션이 어떤 AI 로 떴는지 알 수 없어 여기서는 못 바꿉니다 — 터미널에서 바꿔 주세요.");
+    //  #5962 — 그 세션이 도는 컴퓨터의 모델 목록(노드 = hello 보고 · 중앙 = 세션 주인 홈의 codex 캐시). 카탈로그에 없는 새 모델
+    //   (gpt-6.2-sol)도 그 컴퓨터의 codex 가 안다면 받는다. 카탈로그에 없는 값이면 기억을 건너뛰고 다시 읽는다.
+    const wantModel = want.find((w) => w.axis === "model")?.v ?? "";
+    const catalogModels = h.flags.find((f) => f.name === "--model")?.choices;
+    const menu = await sessionModelMenu(h.key, nodeId, st?.owner, !!wantModel && !catalogModels?.includes(wantModel));
     const cmds: string[] = [];
     for (const w of want) {
       const make = h.runtimeCmd?.[w.axis];
       if (!make) throw new HttpError(409, `${h.label} 세션은 여기서 ${w.ko}를 바꿀 수 없습니다 — 터미널에서 바꿔 주세요.`);
       const choices = (h.flags.find((f) => f.name === w.flag)?.choices ?? []).filter(Boolean);
-      if (!choices.includes(w.v)) throw new HttpError(400, `${h.label} 가 아는 ${w.ko}가 아닙니다: ${w.v}`);
+      const known = w.axis === "model" ? modelAllowed(choices, menu, w.v)
+        : effortAllowed(choices, menu, wantModel || String(st?.flags?.["--model"] ?? ""), w.v);
+      if (!known) throw new HttpError(400, `${h.label} 가 아는 ${w.ko}가 아닙니다: ${w.v}`);
       cmds.push(make(w.v));
     }
     //  #5332 — 두 축을 한 줄로 바꾸는 명령이 있으면(codex `/model <모델> --reasoning=<강도>`) 그 한 줄만 친다. 명령이 하나면
@@ -1383,7 +1426,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const both = h.runtimeCmd?.both;
     const wm = want.find((w) => w.axis === "model")?.v, we = want.find((w) => w.axis === "effort")?.v;
     if (both && wm && we) {
-      const ok = h.effortsByModel?.[wm];
+      const ok = modelEfforts(h.effortsByModel, menu, wm);
       if (ok && !ok.includes(we)) throw new HttpError(400, `${wm} 모델은 ${we} 추론강도를 지원하지 않습니다`);
       cmds.splice(0, cmds.length, both(wm, we));
     }
@@ -1399,7 +1442,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (wm) f["--model"] = wm;
       if (we) f["--effort"] = we;
       //  모델만 바꿨는데 지금 강도를 새 모델이 안 받으면 강도를 접는다(그 모델의 기본으로 뜬다 — Sol Ultra → Luna).
-      const okE = f["--model"] ? h.effortsByModel?.[f["--model"]] : undefined;
+      const okE = f["--model"] ? modelEfforts(h.effortsByModel, menu, f["--model"]) : undefined;
       if (f["--effort"] && okE && !okE.includes(f["--effort"])) delete f["--effort"];
       return f;
     })() : null;

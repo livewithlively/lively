@@ -24,6 +24,8 @@ export interface RunNode {
   mine?: boolean; connectedAt?: number | null;
   // #3833 — 그 노드에서 **지금 돌고 있는 세션 수**. 내 컴퓨터끼리 동률일 때 «내가 실제로 쓰는 곳» 을 고르는 축.
   sessions?: number;
+  // #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(하네스 키 → 목록 · 강도). 없으면 카탈로그(lib/model-menu).
+  models?: Record<string, { models: string[]; efforts: Record<string, string[]> }> | null;
 }
 
 /** 내 소유인가 — 구 게이트웨이(mine 미보고)면 '공유가 아니면 내 것'으로 본다(서버가 내 소유 ∪ 공유만 주므로 정확한 폴백). */
