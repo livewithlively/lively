@@ -173,15 +173,24 @@ t("A2 ★짧게 붙고 **짧게** 비면 churn — 잠자기가 아니다(재기
   assert.equal(d.medianGapSec, 5);
 });
 
-t("A1 긴 공백이 둘 이상이면 여전히 sleep — 감시자는 초 단위로 되살리므로 재기동으로 설명되지 않는다", () => {
+t("A1 긴 공백이 과반이면 sleep — 감시자는 초 단위로 되살리므로 재기동으로 설명되지 않는다", () => {
   const d = diagnoseLink(timeline([[s(60), m(60)], [s(60), m(60)], [s(60), m(60)]]), NOW);
   assert.equal(d.suspected, "sleep", "종전 판정을 churn 이 가로채면 안 된다");
 });
 
-// 섞인 경우 — 긴 공백이 2회 이상이면 sleep 이 이긴다(우선순위 고정).
-t("A1b 짧은 공백이 섞여 있어도 긴 공백 2회면 sleep", () => {
-  const d = diagnoseLink(timeline([[s(60), m(60)], [s(60), s(5)], [s(60), m(60)], [s(60), s(5)]]), NOW);
-  assert.equal(d.suspected, "sleep");
+t("A1c 긴 공백 2회가 있어도 24회 중 대다수가 36초 만에 재연결되면 잠자기가 아니다", () => {
+  const intervals = Array.from({ length: 24 }, (_, i): [number, number] => [s(65), i < 2 ? m(60) : s(36)]);
+  const d = diagnoseLink(timeline(intervals), NOW);
+  assert.equal(d.cycles, 24);
+  assert.equal(d.medianUpSec, 65);
+  assert.equal(d.medianGapSec, 36);
+  assert.equal(d.suspected, "churn");
+});
+
+// 섞인 경우 — 어느 쪽도 과반이 아니면 원인을 단정하지 않는다.
+t("A1b 긴 공백과 짧은 공백이 반반이면 판정하지 않는다", () => {
+  const d = diagnoseLink(timeline([[s(60), m(60)], [s(60), s(5)], [s(60), m(60)], [s(60), s(5)], [s(60), m(60)]]), NOW);
+  assert.equal(d.suspected, null);
 });
 
 t("A3 길게 붙어 있으면 아무 판정도 안 한다 — 건강한 노드에 경고를 달지 않는다", () => {

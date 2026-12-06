@@ -47,22 +47,20 @@ t("A5 ★판정이 없으면 아무 말도 하지 않는다 — 근거 없이 �
   assert.equal(linkDiagMessage(null), null);
   assert.equal(linkDiagMessage(undefined), null);
 });
-t("A6 잠자기 추정 문장 = 근거 + 추정 + 억제상태 + 조치. 넷이 다 있어야 사람이 움직인다", () => {
+t("A6 잠자기 추정 문장은 짧은 원인 설명과 행동 안내로 끝난다", () => {
   const msg = linkDiagMessage(sleepDiag, { platform: "darwin", keepAwake: { active: true, method: "caffeinate", gaps: ["clamshell"] } });
   assert.ok(msg);
-  assert.ok(msg.includes("4번"), "근거(횟수)");
-  assert.ok(msg.includes("60초") && msg.includes("60분"), "근거(지속·공백)");
-  assert.ok(msg.includes("보입니다"), "단정이 아니라 추정으로 말한다");
-  assert.ok(msg.includes("pmset"), "조치(맥)");
+  assert.ok(msg.includes("잠자기 때문일 수 있습니다"), "단정하지 않는다");
+  assert.ok(msg.includes("전원을 연결하고 덮개를 열어"), "맥에서 할 수 있는 조치");
+  assert.ok(!msg.includes("pmset") && !msg.includes("24시간"), "화면에 명령과 진단 수치를 쏟아내지 않는다");
+  assert.ok(msg.length < 110, "화면 안내는 한눈에 읽혀야 한다");
   assert.ok(wellFormed(msg), msg);
-  // 명령 뒤 조사 — 백틱 명령이 숫자/영문으로 끝나 "…1 를" 같은 어색한 문장이 나왔었다(e2e 가 잡음).
-  assert.ok(!/`\s*를 /.test(msg) && !/`\s*을 /.test(msg), `명령 바로 뒤에 조사를 붙이지 않는다: ${msg}`);
 });
-t("A7 플랫폼별로 조치가 다르다 — 맥에 powercfg 를 시키면 안 된다", () => {
+t("A7 플랫폼별로 쉬운 조치가 다르다 — 명령어는 노출하지 않는다", () => {
   const mac = linkDiagMessage(sleepDiag, { platform: "darwin" }) ?? "";
   const win = linkDiagMessage(sleepDiag, { platform: "win32" }) ?? "";
-  assert.ok(mac.includes("pmset") && !mac.includes("powercfg"));
-  assert.ok(win.includes("powercfg") && !win.includes("pmset"));
+  assert.ok(mac.includes("덮개") && !mac.includes("powercfg") && !mac.includes("pmset"));
+  assert.ok(win.includes("절전 설정") && !win.includes("powercfg") && !win.includes("pmset"));
   assert.equal(forceAwakeCommand("linux"), "", "모르는 OS 엔 명령을 지어내지 않는다");
 });
 t("A8 플랫폼을 모르면 조치를 지어내지 않고 일반 안내로 끝낸다", () => {
@@ -96,20 +94,21 @@ t("A10 ★좁은 자리용 요약 — 짧고, 판정이 없으면 null(전문과
 //  에이전트가 죽고 있었다. 그래서 '무엇을 말하나'보다 **'무엇을 말하면 안 되나'**를 먼저 못박는다.
 const churnDiag: LinkDiagnosis = { suspected: "churn", cycles: 9, medianUpSec: 2, medianGapSec: 5 };
 
-t("B1 ★churn 은 잠자기 조치를 말하지 않는다 — 대신 노드 재등록을 말한다", () => {
+t("B1 ★churn 은 잠자기 조치를 말하지 않는다 — 인터넷과 라이블리 연결을 확인하게 한다", () => {
   const msg = linkDiagMessage(churnDiag, { platform: "win32" }) ?? "";
   assert.ok(msg.length > 0, "판정이 있으면 침묵하지 않는다");
   assert.ok(!msg.includes("powercfg") && !msg.includes("pmset") && !msg.includes("뚜껑"),
     `잠자기 조치가 섞이면 반대 방향으로 보낸다: ${msg}`);
-  assert.ok(msg.includes("lively node --daemon"), "가장 먼저 할 수 있는 조치를 말해야 한다");
-  assert.ok(msg.includes("네트워크"), "★원인을 하나로 단정하지 않는다 — 이 패턴은 네트워크 플랩으로도 생긴다");
-  assert.ok(msg.includes("9") && msg.includes("2초") && msg.includes("5초"), "근거 수치를 함께 낸다");
+  assert.ok(msg.includes("라이블리 연결을 다시 시작"), "계속 끊길 때의 조치를 말한다");
+  assert.ok(msg.includes("인터넷 연결"), "원인을 하나로 단정하지 않는다");
+  assert.ok(!msg.includes("9번") && !msg.includes("24시간"), "진단 수치가 본문을 가리지 않는다");
+  assert.ok(msg.length < 110);
   assert.ok(wellFormed(msg));
 });
 
-t("B2 sleep 문구는 종전 그대로 — churn 축이 기존 안내를 갉아먹지 않는다", () => {
+t("B2 sleep 문구는 잠자기 추정과 조치를 말한다", () => {
   const msg = linkDiagMessage(sleepDiag, { platform: "darwin" }) ?? "";
-  assert.ok(msg.includes("pmset"), "맥 잠자기 조치가 그대로 나와야 한다");
+  assert.ok(msg.includes("덮개"), "맥 잠자기 조치가 있어야 한다");
   assert.ok(msg.includes("잠자기"));
 });
 

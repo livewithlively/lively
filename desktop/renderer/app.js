@@ -198,9 +198,13 @@ function renderHome() {
   const sleepEl = $("node-sleep");
   sleepEl.textContent = s.nodeSleepNote || "";
   sleepEl.classList.toggle("hidden", !s.nodeSleepNote);
-  $("node-start").textContent = zombie ? "다시 켜기" : "켜기";
-  $("node-start").disabled = !!s.busy || (running && !zombie);
-  $("node-stop").disabled = !!s.busy || stopped || !s.nodeRegistered;
+  // 현재 상태에서 할 수 있는 동작만 보여 준다. 켜진 상태의 회색 '켜기'는 고장처럼 보인다.
+  const startBtn = $("node-start"), stopBtn = $("node-stop");
+  startBtn.textContent = zombie ? "다시 연결하기" : "연결 켜기";
+  show(startBtn, !running || zombie);
+  startBtn.disabled = !!s.busy;
+  show(stopBtn, !stopped && !!s.nodeRegistered);
+  stopBtn.disabled = !!s.busy;
   const al = $("app-autolaunch");
   al.closest("label").classList.toggle("hidden", s.appAutoLaunch === null || s.appAutoLaunch === undefined);
   al.checked = !!s.appAutoLaunch; al.disabled = !!s.busy;

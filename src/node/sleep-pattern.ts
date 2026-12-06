@@ -147,8 +147,9 @@ export function diagnoseLink(events: readonly LinkEvent[], now: number): LinkDia
   // 과반 = 절반 초과(정확히 절반은 아니다 — 반반이면 그건 패턴이 아니라 잡음이다).
   if (shortUps * 2 > ups.length) {
     // 공백의 길이가 두 원인을 가른다 — **자리를 비웠나(길다), 곧바로 되살아났나(짧다).**
-    //  sleep 을 먼저 본다: 긴 공백이 둘 이상이면 그건 초 단위 재기동으로 설명되지 않는다.
-    if (longGaps >= 2) out.suspected = "sleep";
+    // 드문 긴 공백 두 번이 짧은 공백 다수를 덮지 않게 한다. 잠자기는 긴 공백이 과반일 때만 추정한다.
+    // 예: 24회 연결 중 대부분 36초 만에 재연결되면 컴퓨터는 깨어 있었다.
+    if (longGaps * 2 > gaps.length) out.suspected = "sleep";
     else if (shortGaps * 2 > gaps.length) out.suspected = "churn";
   }
   return out;
