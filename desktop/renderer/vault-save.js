@@ -24,7 +24,7 @@
     if (!init) { setErr("이 창을 열 수 없습니다 — 닫고 다시 하세요."); return; }
     mode = init.mode;
     $("head-title").textContent = mode === "edit" ? "로그인 보기 · 고치기" : "로그인 저장";
-    $("head-sub").textContent = `이 컴퓨터(${init.label || "데스크톱 앱"})의 암호 관리 ▸ 내 금고`;
+    $("head-sub").textContent = `이 컴퓨터(${init.label || "데스크톱 앱"})의 암호 관리 ▸ 내 로그인`;
     if (init.message) { $("ask-text").textContent = init.message; $("ask").classList.remove("hidden"); }
     $("hosts").value = (init.hosts || []).join(", ");
     if (init.from_tab) $("hosts-hint").textContent = "AI 가 연 탭의 주소입니다. 이 주소(https)의 로그인 화면에만 넣습니다 — 처음 보는 주소면 저장하지 마세요.";

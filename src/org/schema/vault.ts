@@ -1,5 +1,5 @@
-// 암호 관리(#5918) — 사이트 로그인 칸(vault_item) · 값을 받을 기기(vault_device) · 쓴 기록(vault_use).
-//  ⚠ 값은 secret-box 로 잠근 _enc 칸에만 있다. 세 표 모두 db_query 에서 막는다(db/firewall.ts DENIED_TABLES).
+// 암호 관리(#5918) — 사이트 로그인 칸(vault_item) · 값을 받을 기기(vault_device) · 쓴 기록(vault_use) · 공유 그룹(vault_group · vault_group_member).
+//  ⚠ 값은 secret-box 로 잠근 _enc 칸에만 있다. 다섯 표 모두 db_query 에서 막는다(db/firewall.ts DENIED_TABLES).
 //  tenant_id 는 다른 표처럼 ensureTenantColumn 이 붙인다(이 DDL 엔 적지 않는다).
 import type pg from "pg";
 
@@ -65,4 +65,27 @@ ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_ts BIGINT;`);
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_use_item_idx ON vault_use(item_id, id DESC);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_use_at_idx ON vault_use(at);`);
+  //  vault_group — 공유 그룹(2026-12-06 원준 «누구 맘대로 근로팀 금고라고 돼있어?»). 사람이 직접 만들고 이름 짓고 사람을 고른다 —
+  //   조직 팀에서 저절로 생기지 않는다. 그룹의 로그인은 owner = group:<id>. 그룹 사람이면 누구나 이름 · 사람을 고친다(공유 폴더처럼).
+  //   ⚠ 충돌 대상을 적지 않는다(ON CONFLICT DO NOTHING) — 멀티테넌트 배포에서 PK 가 (tenant_id, …) 로 바뀐다(db/tenant-column.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vault_group(
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_by TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vault_group_member(
+      group_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      added_by TEXT,
+      added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (group_id, member_id)
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS vault_group_member_member_idx ON vault_group_member(member_id);`);
 }

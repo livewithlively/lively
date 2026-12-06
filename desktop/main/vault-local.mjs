@@ -1,7 +1,7 @@
 // 암호 관리(#5918) — **이 컴퓨터에만 두는 개인 로그인**. 메인 프로세스만 쓴다(웹 화면 · 페이지 · AI 는 값을 받지 못한다).
 //
 //  원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식으로 잘 해. 너도 못봐야함.»
-//   개인 로그인(내 금고)의 값 — 아이디 · 비밀번호 · 2단계 인증 키 — 은 라이블리 서버에 가지 않는다(평문도, 서버가 열 수 있는 암호문도).
+//   개인 로그인(내 로그인)의 값 — 아이디 · 비밀번호 · 2단계 인증 키 — 은 라이블리 서버에 가지 않는다(평문도, 서버가 열 수 있는 암호문도).
 //   값은 Electron safeStorage(맥 = 키체인)로 잠근 파일 userData/vault-local.json 에만 있다. 사람이 값을 넣고 보는 곳은
 //   데스크톱 앱이 직접 띄우는 창(renderer/vault-save.html — 앱에 든 파일)뿐이다. 게이트웨이가 준 웹 화면은 값을 보지 않는다.
 //  서버는 이름 · 사이트 · 칸 종류 · AI 권한 · 어느 컴퓨터인지(메타)만 안다. 메타는 이 컴퓨터의 서명 열쇠(vault-device.mjs)로 서명해 올린다 —
@@ -177,11 +177,11 @@ export function localMetaMessage(m) {
 
 /** 사람에게 보일 «어디에 저장했나» — 창이 그대로 보인다. */
 export function whereText(label, title) {
-  return `이 컴퓨터(${label || "데스크톱 앱"}) ▸ 암호 관리 ▸ 내 금고 ▸ «${title}»`;
+  return `이 컴퓨터(${label || "데스크톱 앱"}) ▸ 암호 관리 ▸ 내 로그인 ▸ «${title}»`;
 }
 
 /**
- * 컴퓨터 금고. 저장 · 잠금은 주입받는다(운영: fs + safeStorage · 시험: 메모리) — vault-device.mjs createVaultKeys 와 같은 모양.
+ * 이 컴퓨터의 로그인 보관. 저장 · 잠금은 주입받는다(운영: fs + safeStorage · 시험: 메모리) — vault-device.mjs createVaultKeys 와 같은 모양.
  *  파일 = { v: 1, blob: base64(safeStorage 로 잠근 JSON { items: { <id>: 칸 } }) } — 이름 · 사이트까지 통째로 잠근다.
  *  @param {{ read: () => string|null, write: (s: string) => void, encrypt: (s: string) => Buffer, decrypt: (b: Buffer) => string, available: () => boolean }} io
  */
@@ -195,7 +195,7 @@ export function createLocalVault(io) {
     let j;
     try { j = JSON.parse(raw); } catch { j = null; }
     if (!j || j.v !== 1 || typeof j.blob !== "string") throw new Error("이 컴퓨터의 암호 관리 파일이 깨졌습니다 — 덮어쓰지 않았습니다. 라이블리 팀에 알려 주세요.");
-    //  ⚠ 못 열면(키체인이 잠시 잠김 등) 새로 만들지 않고 던진다 — 빈 금고로 덮어쓰면 저장한 로그인이 통째로 사라진다.
+    //  ⚠ 못 열면(키체인이 잠시 잠김 등) 새로 만들지 않고 던진다 — 빈 파일로 덮어쓰면 저장한 로그인이 통째로 사라진다.
     const items = JSON.parse(io.decrypt(Buffer.from(j.blob, "base64"))).items;
     cache = items && typeof items === "object" ? items : {};
     return cache;

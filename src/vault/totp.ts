@@ -1,4 +1,4 @@
-// 암호 관리(#5918) — 일회용 번호(TOTP, RFC 6238). 씨앗은 금고에만 있고, 번호는 넣는 그 순간 서버가 만들어 기기 앞으로 잠가 보낸다.
+// 암호 관리(#5918) — 일회용 번호(TOTP, RFC 6238). 씨앗은 암호 관리 칸에만 있고, 번호는 넣는 그 순간 서버가 만들어 기기 앞으로 잠가 보낸다.
 //  씨앗은 base32 글(JBSW Y3DP …) 또는 otpauth://totp/…?secret=…&digits=…&period=…&algorithm=… 둘 다 받는다.
 import { createHmac } from "node:crypto";
 

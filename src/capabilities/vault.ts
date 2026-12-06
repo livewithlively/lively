@@ -69,21 +69,22 @@ const vaultList: Capability = {
   handler: async (input: z.infer<z.ZodObject<typeof listInput>>, user: LivelyUser) => {
     await requireVaultOn();
     const member = memberOf(user);
-    const { owners, teams } = await ownerKeysOf(member);
+    const { owners, teams, groups } = await ownerKeysOf(member);
     let items = await listItems(owners);
     const site = String(input.site || "").trim();
     if (site) {
       const url = /^https?:\/\//i.test(site) ? site : `https://${site.replace(/\/.*$/, "")}/`;
       items = items.filter((i) => urlAllowed(url.replace(/^http:/i, "https:"), i.hosts));
     }
-    const teamName = new Map(teams.map((t) => [`team:${t.id}`, t.name]));
+    //  누구와 함께 쓰나 — 공유 그룹 이름 · 옛 팀 공유 칸은 팀 이름.
+    const shareName = new Map<string, string>([...groups.map((g) => [`group:${g.id}`, `공유 그룹 «${g.name}»`] as [string, string]), ...teams.map((t) => [`team:${t.id}`, `팀 ${t.name}(예전 팀 공유)`] as [string, string])]);
     const all = await listDevices(member);
     const devices = all.filter((d) => !d.revoked_at).length;
     const labelOf = new Map(all.map((d) => [d.key_id, d.label]));
     return {
       items: items.map((i) => ({
         id: i.id, title: i.title, hosts: i.hosts, fields: i.fields, ai: i.ai_policy, ai_label: AI_POLICY_LABEL[i.ai_policy],
-        shared: i.owner.startsWith("team:") ? `팀 ${teamName.get(i.owner) ?? i.owner}` : "나",
+        shared: i.owner.startsWith("member:") ? "나" : shareName.get(i.owner) ?? i.owner,
         stored: i.store === "device" ? `${(i.device_key && labelOf.get(i.device_key)) || "어느"} 컴퓨터에만(그 컴퓨터에서만 넣는다)` : "라이블리 서버",
       })),
       devices,

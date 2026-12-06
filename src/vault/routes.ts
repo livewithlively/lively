@@ -1,14 +1,17 @@
 // 암호 관리(#5918) — 사람 화면(web/v2/passwords.ts)이 부르는 길. 모든 길이 사람 문(gate.ts requireVaultHuman)을 지난다.
 //
-//  · GET  /api/ui/vault/state                  내 칸 · 팀 칸(아이디까지 — 비밀번호 · 씨앗은 없다) · 내 기기 · 속한 팀
-//  · POST /api/ui/vault/items                  칸 만들기 { scope: me | team:<id>, title, hosts, username?, password?, otp?, note?, ai_policy? }
+//  · GET  /api/ui/vault/state                  내 칸 · 공유 그룹 칸(아이디까지 — 비밀번호 · 씨앗은 없다) · 내 기기 · 든 공유 그룹 · 속한 팀(옛 팀 공유 칸 이름)
+//  · POST /api/ui/vault/items                  칸 만들기 { scope: group:<id>, title, hosts, username?, password?, otp?, note?, ai_policy? } — 개인(me)은 컴퓨터에
+//  · POST /api/ui/vault/groups                 공유 그룹 만들기 { name, members } · /groups/:id 고치기(준 것만) · /groups/:id/delete(빈 그룹만)
+//  · POST /api/ui/vault/teams/:id/move         옛 팀 공유 칸을 새 공유 그룹으로 옮기기 { name, members } — 사람이 눌렀을 때만
 //  · POST /api/ui/vault/items/:id              칸 고치기(준 것만) · /delete 지우기 · /reveal { field } 값 보기(일회용 번호는 지금 번호)
 //  · GET  /api/ui/vault/uses?item=<id>         AI 가 쓴 기록(볼 수 있는 칸들 — 값은 없다)
 //  · POST /api/ui/vault/devices                이 기기 등록 { label, enc_pub, sign_pub, ts, proof } · /devices/:id/revoke 끊기
 //  · POST /api/ui/vault/local-items            이 컴퓨터에 둔 개인 로그인의 메타 { meta, sig } — 값은 없다. 그 컴퓨터의 서명일 때만(local.ts)
 //
 // 개인 로그인(scope me)은 서버에 값을 두지 않는다(원준 2026-12-06) — 데스크톱 앱이 제 컴퓨터에 저장하고 메타만 올린다.
-//  그래서 /items 로 개인 칸을 새로 만드는 길은 막았다(personal_on_device). 팀 공용 칸은 종전대로 서버(secret-box)다.
+//  그래서 /items 로 개인 칸을 새로 만드는 길은 막았다(personal_on_device). 공유 그룹 칸은 종전 팀 공용 칸처럼 서버(secret-box)다.
+// 공유 그룹은 사람이 직접 만든다(원준 2026-12-06 «누구 맘대로 근로팀 금고라고 돼있어?») — 조직 팀에서 저절로 생기지 않는다.
 //  컴퓨터 보관 칸은 reveal · 값 고치기가 없다(서버에 값이 없다) — 그 컴퓨터의 데스크톱 앱 창에서 보고 고친다. 지우기는 무덤표다.
 //
 // 왜 capability 가 아니라 라우트인가: 이 길들은 AI 표면에 두면 안 된다(사람만). MCP 에 없고, REST 어댑터의 공통 문(토큰이면 통과)을 타지 않는다.
@@ -20,12 +23,13 @@ import { HttpError } from "../capabilities/rest-util.js";
 import { logger } from "../log.js";
 import { REGISTER_NEEDS_SESSION, requireVaultHuman } from "./gate.js";
 import { VAULT_OFF, vaultEnabled } from "./enabled.js";
-import { MAX_ITEMS, normalizeItemInput, ownerOfScope, VAULT_FIELDS, type VaultField } from "./plan.js";
+import { MAX_ITEMS, normalizeGroupInput, normalizeItemInput, ownerOfScope, VAULT_FIELDS, type VaultField } from "./plan.js";
 import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import { localMetaVerdict, parseLocalMeta } from "./local.js";
+import { getTeam } from "../v6/team-store.js";
 import {
-  addDevice, createItem, deleteItem, deviceByKey, getItem, itemValue, listDevices, listItems, listUses, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice,
-  tombstoneItem, tombstonesFor, updateItem, type VaultItem,
+  addDevice, createGroup, createGroupItem, createItem, deleteEmptyGroup, deleteItem, deviceByKey, editGroup, getGroup, getItem, humanMemberIdsAmong, itemValue, listDevices, listItems,
+  listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, tombstoneItem, tombstonesFor, updateItem, type VaultGroup, type VaultItem,
 } from "./store.js";
 
 const MAX_DEVICES = 10;
@@ -34,7 +38,7 @@ const MAX_DEVICES = 10;
 export const LEGACY_PERSONAL_VALUE =
   "라이블리 서버에 저장된 옛 개인 로그인에는 새 값을 넣지 않습니다 — 개인 비밀번호는 이제 각자 컴퓨터의 키체인에만 둡니다. 데스크톱 앱 [암호 관리]에서 이 로그인을 [이 컴퓨터에 다시 저장]한 뒤 옛 것을 지우세요.";
 export const PERSONAL_ON_DEVICE =
-  "개인 로그인은 라이블리 서버에 두지 않습니다 — 라이블리 데스크톱 앱의 [암호 관리]에서 [새 로그인]을 누르면 그 컴퓨터에만 저장합니다(값이 서버와 AI 에게 가지 않습니다). 팀 금고의 공용 로그인만 여기서 저장합니다.";
+  "개인 로그인은 라이블리 서버에 두지 않습니다 — 라이블리 데스크톱 앱의 [암호 관리]에서 [새 로그인]을 누르면 그 컴퓨터에만 저장합니다(값이 서버와 AI 에게 가지 않습니다). 여기서는 공유 그룹의 로그인만 저장합니다.";
 /** 컴퓨터 보관 칸 — 서버에는 값이 없다. */
 const deviceItemRefusal = (it: VaultItem, label: string | null): HttpError =>
   new HttpError(400, `«${it.title}» 의 값은 ${label ? `${label} 컴퓨터` : "그 컴퓨터"}에만 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 [보기 · 고치기]로 보고 고칩니다.`, { body: { code: "device_item" } });
@@ -59,6 +63,20 @@ async function deviceLabelOf(member: string, it: VaultItem): Promise<string | nu
   return (await listDevices(member)).find((d) => d.key_id === it.device_key)?.label ?? null;
 }
 
+/** 그룹 사람 판정 — 넣을 수 있는 사람(활성 · 사람 구성원)만. 없는 id 가 섞이면 거절한다(오타로 아무도 못 보는 그룹이 되지 않게). */
+async function checkedMembers(ids: string[]): Promise<string[]> {
+  const ok = new Set(await humanMemberIdsAmong(ids));
+  const unknown = ids.filter((x) => !ok.has(x));
+  if (unknown.length) throw new HttpError(400, `넣을 수 없는 사람이 있습니다(없는 구성원 · 비활성 · AI 구성원): ${unknown.slice(0, 5).join(", ")}`);
+  return ids;
+}
+/** 내가 든 공유 그룹 — 아니면 없는 것과 같다(404). */
+async function myGroup(member: string, id: string): Promise<VaultGroup> {
+  const g = await getGroup(id);
+  if (!g || !g.members.includes(member)) throw new HttpError(404, "그런 공유 그룹이 없습니다");
+  return g;
+}
+
 /** 이 사람이 볼 수 있는 칸인가 — 아니면 없는 것과 같다(404). */
 async function visibleItem(member: string, id: string) {
   const { owners } = await ownerKeysOf(member);
@@ -80,7 +98,7 @@ export function registerVaultRoutes(
 
   app.get("/api/ui/vault/state", ...mw, send(async (req) => {
     const h = await human(req);
-    const { owners, teams } = await ownerKeysOf(h.member);
+    const { owners, teams, groups } = await ownerKeysOf(h.member);
     const items = await listItems(owners);
     const allDevices = await listDevices(h.member);
     const labelOf = new Map(allDevices.map((d) => [d.key_id, d.label]));
@@ -93,17 +111,26 @@ export function registerVaultRoutes(
     const devices = allDevices.map(({ enc_pub: _e, sign_pub: _s, ...d }) => d);
     //  이 컴퓨터(서명한 기기)의 칸 중 다른 곳에서 지운 것 — 화면이 데스크톱 앱에 넘겨 그 컴퓨터의 파일에서도 지우게 한다.
     const tombstones = h.device ? await tombstonesFor(`member:${h.member}`, h.device.key_id) : [];
-    return { me: h.member, via: h.via, this_device: h.device?.key_id ?? null, teams, items: withUser, devices, tombstones };
+    //  옛 팀 공유 칸이 남은 팀 — [공유 그룹으로 옮기기]의 사람 기본값(그 칸을 지금 보는 사람 = 팀 사람)을 같이 준다.
+    const legacyTeams = await Promise.all(teams.filter((t) => items.some((i) => i.owner === `team:${t.id}`)).map(async (t) => ({
+      id: t.id, name: t.name, members: ((await getTeam(t.id))?.members ?? []).filter((m) => ((m as { kind?: string }).kind ?? "human") === "human").map((m) => String(m.member_id)),
+    })));
+    return { me: h.member, via: h.via, this_device: h.device?.key_id ?? null, groups, legacy_teams: legacyTeams, items: withUser, devices, tombstones };
   }));
 
   app.post("/api/ui/vault/items", ...mw, send(async (req) => {
     const h = await human(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const { owners, teams } = await ownerKeysOf(h.member);
-    const owner = ownerOfScope(body.scope, h.member, teams.map((t) => t.id));
+    const { owners, groups } = await ownerKeysOf(h.member);
+    const owner = ownerOfScope(body.scope, h.member, groups.map((g) => g.id));
     if (owner === `member:${h.member}`) throw new HttpError(400, PERSONAL_ON_DEVICE, { body: { code: "personal_on_device" } });
     if ((await listItems(owners)).length >= MAX_ITEMS) throw new HttpError(409, `칸은 ${MAX_ITEMS}개까지입니다`);
     const p = normalizeItemInput(body, true);
+    if (owner.startsWith("group:")) {
+      const item = await createGroupItem(owner.slice("group:".length), p, h.member);
+      if (!item) throw new HttpError(403, "내가 든 공유 그룹에만 저장할 수 있습니다");
+      return { item };
+    }
     return { item: await createItem(owner, p, h.member) };
   }));
 
@@ -183,6 +210,52 @@ export function registerVaultRoutes(
     const r = await putDeviceItem(owner, m, h.member);
     if ("conflict" in r) throw new HttpError(409, r.conflict);
     return { item: r.item, created: r.created };
+  }));
+
+  // ── 공유 그룹 ────────────────────────────────────────────────────────────────────────────────
+  app.post("/api/ui/vault/groups", ...mw, send(async (req) => {
+    const h = await human(req);
+    const p = normalizeGroupInput(req.body, h.member, true);
+    return { group: await createGroup(p.name!, await checkedMembers(p.members!), h.member) };
+  }));
+
+  app.post("/api/ui/vault/groups/:id", ...mw, send(async (req) => {
+    const h = await human(req);
+    const g = await myGroup(h.member, String(req.params.id));
+    const p = normalizeGroupInput(req.body, h.member, false);
+    //  고치는 사람은 늘 남는다(normalizeGroupInput) — 그룹에서 나가려면 [이 그룹에서 나가기](members 에서 나를 빼는 것)를 따로 둔다.
+    const leaving = (req.body as Record<string, unknown> | undefined)?.leave === true;
+    const asked = p.members ? await checkedMembers(p.members) : undefined;
+    //  나가기는 잠근 뒤의 지금 사람에서 나를 뺀다 — 화면이 본 옛 목록으로 덮어 다른 사람이 막 넣은 사람을 지우지 않게.
+    const out = await editGroup(g.id, h.member, (now) => {
+      if (!leaving) return { name: p.name, members: asked };
+      const members = (asked ?? now.members).filter((x) => x !== h.member);
+      if (!members.length) throw new HttpError(400, "마지막 사람은 나갈 수 없습니다 — 그룹을 지우세요(로그인을 먼저 옮기거나 지운 뒤)");
+      return { name: p.name, members };
+    });
+    if (!out) throw new HttpError(404, "그런 공유 그룹이 없습니다");
+    return { group: out };
+  }));
+
+  app.post("/api/ui/vault/groups/:id/delete", ...mw, send(async (req) => {
+    const h = await human(req);
+    const g = await myGroup(h.member, String(req.params.id));
+    const r = await deleteEmptyGroup(g.id, h.member);
+    if (!r) throw new HttpError(404, "그런 공유 그룹이 없습니다");
+    if ("left" in r) throw new HttpError(409, `«${r.name}» 에 로그인이 ${r.left}개 남아 있습니다 — 먼저 지우세요`);
+    return { ok: true };
+  }));
+
+  //  옛 팀 공유 칸 → 새 공유 그룹(사람이 [공유 그룹으로 옮기기]를 눌렀을 때만). 그 팀에 든 사람만 옮긴다.
+  app.post("/api/ui/vault/teams/:id/move", ...mw, send(async (req) => {
+    const h = await human(req);
+    const teamId = Number(req.params.id);
+    const { teams } = await ownerKeysOf(h.member);
+    if (!Number.isInteger(teamId) || !teams.some((t) => t.id === teamId)) throw new HttpError(404, "그런 팀이 없습니다");
+    const p = normalizeGroupInput(req.body, h.member, true);
+    const r = await moveTeamItemsToGroup(teamId, p.name!, await checkedMembers(p.members!), h.member);
+    if (!r) throw new HttpError(409, "옮길 로그인이 없습니다 — 다른 팀 사람이 먼저 옮겼을 수 있습니다. 화면을 새로 고쳐 보세요.");
+    return { group: r.group, moved: r.moved };
   }));
 
   app.post("/api/ui/vault/devices/:id/revoke", ...mw, send(async (req) => {
