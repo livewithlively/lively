@@ -128,8 +128,8 @@ async function used(sql: string, params: unknown[]): Promise<boolean> {
 }
 
 /** 지금 이 사람의 처음 설정 상태. 실패는 전부 '보여주지 않음'으로 접는다. */
-export async function memberWelcomeState(memberId: string): Promise<{ firstRun: boolean; pending: boolean; lockSession: string | null }> {
-  if (!memberId) return { firstRun: false, pending: false, lockSession: null };
+export async function memberWelcomeState(memberId: string): Promise<{ firstRun: boolean; pending: boolean; lockSession: string | null; onboarded: boolean }> {
+  if (!memberId) return { firstRun: false, pending: false, lockSession: null, onboarded: false };
   const [profile, everCalledMcp, everHadSession] = await Promise.all([
     getLivProfile(memberId).catch(() => ({} as { onboarded_at?: string | null; welcome_shown_at?: string | null; welcome_deferred_at?: string | null; welcome_progress?: unknown })),
     used("SELECT 1 FROM mcp_call_log WHERE actor=$1 AND ok LIMIT 1", [memberId]),
@@ -143,7 +143,11 @@ export async function memberWelcomeState(memberId: string): Promise<{ firstRun: 
     everCalledMcp, everHadSession,
     now: Date.now(),
   };
-  return { firstRun: isFirstRun(facts), pending: isWelcomePending(facts), lockSession: onboardingLockSession(profile as OnboardingLockFacts, Date.now()) };
+  return {
+    firstRun: isFirstRun(facts), pending: isWelcomePending(facts), lockSession: onboardingLockSession(profile as OnboardingLockFacts, Date.now()),
+    //  (#5965) 처음 설정을 끝냈다는 **서버의 사실**. 못 읽었으면 false 다(모르면 «끝냈다» 고 하지 않는다 — 계정 서버에 알리는 근거로 쓴다).
+    onboarded: !!facts.onboardedAt,
+  };
 }
 
 /** 지금 이 사람에게 처음 설정을 보여줄까. 실패는 전부 '아니오'로 접는다. */
