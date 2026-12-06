@@ -72,6 +72,7 @@ import { openMeModal } from './me-modal.js';   // 발치 [나] 행이 여는 내
 import { mountDesktopUpdate } from '../desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 있을 때만 발치에 뜬다(#1838)
 import { omniKeyHint } from '../lib/omni-chord.js';   // #4530 단축키 이름 한 벌(우클릭 메뉴와 같은 이름)
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';
+import { sessionLivelyMode, unassignedSessionCopy, type SessionLivelyMode } from '../lib/session-project-copy.js';
 import { DRAFT_HINT, DRAFT_LABEL, DRAFTS_SHOWN_KEY, draftsShown, isDraftProj } from '../lib/proj-draft.js';   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
 import { LIV_BUCKET_NAME, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -337,6 +338,8 @@ export interface SideInstance {
   meta?: string;
   /** 소속 프로젝트 — 이름 하나만. 스페이스 › 리스트 계층은 좁은 줄에서 읽히지 않아 걷었다(#1954). self=이 화면이 그 프로젝트다. */
   project?: { id: number; name: string; self?: boolean } | null;
+  /** 프로젝트가 없는 세션의 소속 줄에 표시할 실행 모드. */
+  livelyMode?: SessionLivelyMode;
   /** 이 행이 속한 묶음의 이름 — '지금 볼 것' 또는 날짜(오늘·어제·M월 D일). 목록은 이 순서로 나뉜다(#1954). */
   group?: string;
   /** 상태 점(#1954) — busy·waiting·done 만. 없으면 조용한 행이다. */
@@ -538,9 +541,9 @@ function instanceIcon(inst: SideInstance): SVGElement {
  *  마지막 말은 버리지 않고 툴팁으로 내린다. 단추가 아니다 — 행 전체가 세션을 연다. */
 function projLineEl(inst: SideInstance): HTMLElement {
   const has = !!(inst.project && !inst.project.self);
-  const name = has ? inst.project!.name : '';
-  return el('span', { class: 'v2-app-inst-meta v2-app-inst-pj', title: (name || NO_PROJECT_NAME) + (inst.ask ? '\n내가 마지막으로 한 말 — ' + inst.ask : '') },
-    glyph(has ? projGlyph(11) : 'projNone', 'v2-app-inst-ask-ic'), el('span', { class: 'v2-app-inst-askt', text: name || NO_PROJECT_NAME })) as HTMLElement;
+  const name = has ? inst.project!.name : inst.livelyMode && inst.livelyMode !== 'normal' ? unassignedSessionCopy(inst.livelyMode).title : NO_PROJECT_NAME;
+  return el('span', { class: 'v2-app-inst-meta v2-app-inst-pj', title: name + (inst.ask ? '\n내가 마지막으로 한 말 — ' + inst.ask : '') },
+    glyph(has ? projGlyph(11) : 'projNone', 'v2-app-inst-ask-ic'), el('span', { class: 'v2-app-inst-askt', text: name })) as HTMLElement;
 }
 
 /** 열린 앱 한 줄. 목록을 그리는 두 자리(첫 렌더 · 검색 중 부분 갱신)가 같은 붓을 쓴다.
@@ -649,6 +652,8 @@ interface ProjGrp { key: string;
   pkey: string; now: boolean; fold: boolean;
   /** 「리브가 한 일」 묶음인가(#4551) — 프로젝트가 아니라 id 는 0 이다(압정 · ＋ · [→] 가 없다). */
   liv: boolean;
+  /** 프로젝트 없는 세션 카드는 실행 모드별로 갈라 표시한다. */
+  looseMode?: SessionLivelyMode;
   id: number; name: string; bucket: string; rows: SideInstance[]; open: boolean; active: boolean; pinned: boolean; counts: Record<string, number>;
   /** 아직 안 끝난 줄 수 · 끝난 줄 수(#3778). 머리글이 «이 카드는 통째로 지난 것»을 말할 수 있어야 한다. */
   live: number; past: number;
@@ -703,11 +708,26 @@ const PINNED_BUCKET = '고정';
 function projGroups(rest: SideInstance[], searching: boolean, hold = true): ProjGrp[] {
   const groups: ProjGrp[] = [];
   const byKey = new Map<string, ProjGrp>();
-  for (const c of planNowCards(rest, projPinnedId, PRIORITY_GROUP)) {
+  const plans = planNowCards(rest, projPinnedId, PRIORITY_GROUP).flatMap((c) => {
+    if (c.id || c.liv) return [{ ...c, looseMode: undefined as SessionLivelyMode | undefined }];
+    const byMode = new Map<SessionLivelyMode, SideInstance[]>();
+    for (const r of c.rows) {
+      const mode = r.livelyMode || 'normal';
+      if (!byMode.has(mode)) byMode.set(mode, []);
+      byMode.get(mode)!.push(r);
+    }
+    return [...byMode].map(([mode, rows]) => ({ ...c, key: `${c.key}:${mode}`, pkey: `p:0:${mode}`, rows, looseMode: mode }));
+  });
+  const keys = new Set(plans.map((c) => c.key));
+  for (const c of plans) {
+    if (c.now) c.fold = !keys.has(c.pkey);
+  }
+  for (const c of plans) {
     //  묶음 이름 = **첫 행의 묶음**. 목록이 이미 정렬돼 있으므로 첫 행이 곧 그 카드의 가장 급한 행이다.
     const first = c.rows[0];
-    const g: ProjGrp = { key: c.key, pkey: c.pkey, now: c.now, fold: c.fold, liv: c.liv, id: c.id,
-      name: c.id ? (first.project as { name: string }).name : c.liv ? LIV_BUCKET_NAME : NO_PROJECT_NAME,
+    const g: ProjGrp = { key: c.key, pkey: c.pkey, now: c.now, fold: c.fold, liv: c.liv, id: c.id, looseMode: c.looseMode,
+      name: c.id ? (first.project as { name: string }).name : c.liv ? LIV_BUCKET_NAME
+        : c.looseMode && c.looseMode !== 'normal' ? unassignedSessionCopy(c.looseMode).title : NO_PROJECT_NAME,
       //  압정은 트리와 **같은 통**(PIN_KEY · 'p:<id>')을 본다 — 한 프로젝트에 압정 하나(#3778).
       bucket: first.group || '', rows: c.rows, open: false, active: false, pinned: !!c.id && isPinned(c.pkey), counts: {}, live: 0, past: 0,
       rank: first.rank ?? QUIET_RANK, at: first.at || 0 };
@@ -1004,7 +1024,7 @@ function projGrpCard(g: ProjGrp, o: RowOpts, searching = false, standingSess?: R
     //  프로젝트에 안 붙은 세션은 둘로 갈린다 — 위탁 워커는 「리브가 한 일」 카드가, 나머지는 「기타 (미분류)」 카드가 든다.
     //  #5579 — 끝난 AI · 예약 작업 세션은 「지난 세션」 접힘에도 안 든다(홈 사이드바는 그 세션을 스스로 세우지 않는다 — main.ts ① 머리말).
     //   사람이 한 번 연 워커는 ① 줄(«목록에 둠»)로 이 카드에 그대로 선다(리브가 한 일 카드 · 시킨 프로젝트 카드).
-    : projectPastRows(last?.data.sessions?.filter((s) => !isMachineOpened(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv);
+    : projectPastRows(last?.data.sessions?.filter((s) => !isMachineOpened(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv && (g.liv || sessionLivelyMode(s.raw) === g.looseMode));
   const extraRows = extra.rows.map((s) => sessAsInst(s as unknown as Sess, true, ''));
   const folded = [...fold.folded, ...extraRows];
   //  ★ **앞면이 하나도 없으면 접힘을 펴 둔다**(#3778 5판) — foldCardRows 의 "본문이 없으면 덮을 것이 없다" 와
@@ -1675,6 +1695,7 @@ function sessAsInst(s: Sess, pastRow: boolean, group: string): SideInstance {
     meta: bld ? '앱빌딩 세션' + (t.sub ? ' · ' + t.sub : '') : (t.sub || when(s.lastSeen)),
     ask: mark ? livWorkNote(mark) : lastAsk(s),   // 둘째 줄 = 내 마지막 말(#2016 6차) — 홈 행과 같은 붓(appRowEl)이 그린다
     project: p ? { id: p.id, name: p.name } : null,
+    livelyMode: sessionLivelyMode(s.raw),
     liv: isLooseLivWork(s),
     group,
     status: st ? { key: st, label: stLabel(st) } : null,

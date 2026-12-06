@@ -953,6 +953,16 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         applyTaskMarks(merged as Array<(typeof merged)[number] & OriginRowLike>, origins, visibleOriginStates(states, viewer), viewer);
       }
     } catch (e) { logger.warn({ err: e }, "세션 목록 위탁 표식 실패 — 표식 없이 나간다(비치명)"); }
+    // 프로젝트가 없는 세션에는 이유를 표시한다. 노드·중단된 세션도 DB의 생성 모드를
+    // 한 번에 읽어야 현재 세션과 사이드바가 같은 말을 한다. 조회 실패 시 기존 표시로 남긴다.
+    try {
+      const withoutProject = merged.filter((s) => !s.projectId);
+      const modes = await getSessionStates(withoutProject.map((s) => s.id));
+      for (const s of withoutProject) {
+        const st = modes.get(s.id);
+        if (st) s.livelyMode = st.incognito ? "incognito" : st.read_only ? "readonly" : "normal";
+      }
+    } catch (e) { logger.warn({ err: e }, "세션 실행 모드 조회 실패 — 기본 문구로 표시"); }
     res.json({ sessions: merged });
   }));
   // 세션 종료 확인창이 '대화 기록이 남는지'를 **사실대로** 말하기 위한 최소 정책 조회(#1582).

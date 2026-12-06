@@ -64,6 +64,7 @@ import { isAbs, pathOpenPlans, pickTailHit, slash, type PathOpenPlan } from '../
 import { PANE_LINK_EVENT, ourLinkPlan, type UiPaneLink } from '../lib/ui-link.js';   // #5583 대화창의 자료 링크(#/f · #/k/)를 곁칸에서
 import { type Sess, type V2Data } from './views.js';
 import { doorProjectName } from '../lib/door-name.js';   // #2579 — 문패 이름은 셸 목록이 정본(판이 든 사본은 안 늙는다)
+import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { editHold } from '../lib/edit-hold.js';   // #3870 — 이름 칸이 열린 동안 문패를 다시 그리지 않는다
 import { appGlyphName, glyphAt } from '../lib/icon-paths.js';
 import { applyHeadH, headGrip, savedHeadH } from './head-grip.js';   // #5319 — 머리 줄 높이(세션 큰 머리 · 곁칸 독 줄이 같이 읽는 --pn-bighead-h)   // #4233 «프로젝트» 부품 그림을 그 자리 크기에 맞춘다(13px 이하 = 작은 과녁)
@@ -417,8 +418,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   `detail` 은 이 탭을 열 때 한 번 읽고 마는데(refreshDetail 은 마운트와 「프로젝트 상세」 변경에서만 돈다),
   //   이름은 다른 화면에서도 바뀐다 — 프로젝트 탭 상세, 사이드바 줄 더블클릭. 그래서 종전엔 이 문패만
   //   **탭을 닫았다 열기 전까지 옛 이름을 들고 있었다**(8초 틱은 옛 값으로 다시 그릴 뿐이다).
+  const looseCopy = () => {
+    const sid = curSession();
+    const row = sid ? opts.data().sessions.find((s) => s.id === sid || s.altIds?.includes(sid)) : null;
+    return unassignedSessionCopy(sessionLivelyMode(row?.raw));
+  };
   const pj = (): any => {
-    if (loose) return { id: 0, name: '프로젝트 없는 세션' };
+    if (loose) return { id: 0, name: looseCopy().title };
     const base = (detail && detail.project) || { id, name: '프로젝트 #' + id };
     const name = doorProjectName(opts.data().projects as any, id, String(base.name || ''));
     return name === base.name ? base : { ...base, name };
@@ -1972,7 +1978,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         //  좌표·상태는 그 뒤 꼬리표로 붙인다(같은 줄인 것은 그대로 — 문패는 한 줄이라는 결정은 유효하다).
         titleNode(String(p.name || '프로젝트 #' + id)),
         el('div', { class: 'pn-eyebrow' },
-          loose ? el('span', { text: '아직 어느 프로젝트에도 붙지 않았어요.' }) : el('span', { class: 'mono', text: '#' + p.id }),
+          loose ? el('span', { text: looseCopy().detail }) : el('span', { class: 'mono', text: '#' + p.id }),
           loose ? null : el('span', { class: 'sep', text: '·' }),
           loose ? null : el('span', { class: 'pn-state ' + st.c, text: st.t }))),
       el('div', { class: 'pn-door-r' },
