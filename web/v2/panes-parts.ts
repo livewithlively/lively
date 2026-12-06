@@ -18,7 +18,7 @@ import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
-import { normWebUrl } from './web-url.js';
+import { normWebUrl, webTabName } from './web-url.js';
 import { type BTab, answerHandoff, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
@@ -747,8 +747,9 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
   const load = (u: string, record: boolean): void => {
     asleep = '';                                 // 사람이 새 주소로 갔다 — 재우기 전 주소로 되돌릴 이유가 없어졌다
     input.value = u;
-    //  탭 이름 = 지금 보는 사이트(#762) — 웹 칸도 여럿 뜰 수 있으므로 「웹」 「웹」 이 되지 않게.
-    try { ctx.setTabTitle?.(u ? new URL(u).host.replace(/^www\./, '') : null); } catch (_) { ctx.setTabTitle?.(null); }
+    //  탭 이름 = 지금 보는 사이트(#762) — 웹 칸도 여럿 뜰 수 있으므로 「웹」 「웹」 이 되지 않게. 남의 사이트를 끼운 iframe 은 제목을
+    //   읽을 수 없어 사이트 이름이다(데스크톱 앱 · 원격 브라우저 칸은 페이지 제목 — webTabName).
+    ctx.setTabTitle?.(webTabName(null, u));
     frame.setAttribute('src', u);
     if (record) pushTrail(u);
     syncNav();
@@ -1040,7 +1041,7 @@ function liveWebPart(ctx: PartCtx): Part {
     const t = getTab(key);
     if (!t) return;
     if (document.activeElement !== input) input.value = t.url || '';
-    try { ctx.setTabTitle?.(t.url ? new URL(t.url).host.replace(/^www\./, '') : null); } catch (_) { ctx.setTabTitle?.(null); }
+    ctx.setTabTitle?.(webTabName(t.title, t.url));   // 페이지 제목(page-title-updated) — 모르면 사이트 이름
     try { backBtn.disabled = !t.view.canGoBack(); fwdBtn.disabled = !t.view.canGoForward(); } catch (_) { backBtn.disabled = true; fwdBtn.disabled = true; }
     const aiRecent = t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < 60_000);
     aiChip.hidden = !aiRecent && !t.paused;
