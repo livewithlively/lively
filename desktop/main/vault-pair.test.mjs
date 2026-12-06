@@ -9,6 +9,10 @@
 //   M1 믿는 컴퓨터의 서명 우편 → 연다    M2 믿지 않는 열쇠 · 서명 틀림 · 내용 바뀜 · 남 앞 우편 → 버린다
 //   K1 이 컴퓨터 열쇠는 우편 머리가 아닌 글에 서명하지 않는다(화면이 아무 글이나 서명받지 못하게)
 //   F1 틀린 번호 세기 — 한 시간 5번이면 막고, 한 시간 지나면 풀린다(경계)
+//   L1 믿는 컴퓨터 더하기 — 모양 · 나 자신 · 중복 · 20대 · 사람 칸마다 따로   L2(M3) 서버가 연결 끊은 컴퓨터는 믿는 목록에서 빠진다
+//   L3 보낼 바뀜 — 믿는 컴퓨터가 있을 때만 쌓임 · 보낸 뒤 다시 바뀐 것은 남는다
+//   L4 받은 저장 — 새것만 · 같은 때/옛것 무시 · 5분 넘는 미래 거절 · 받은 것은 되보내지 않음 · 모양 틀림 · 남의 칸 안 건드림
+//   L5(M4) 받은 지우기 — 내 것이 더 나중이면 안 지움 · 지운 표가 더 옛 저장을 되살리지 않음   L6 꾸러미 → 다른 컴퓨터에서 같은 칸
 import assert from "node:assert/strict";
 import { randomInt } from "node:crypto";
 import {
@@ -16,6 +20,7 @@ import {
   PAIR_FAIL_LIMIT, PAIR_FAIL_WINDOW_MS,
 } from "./vault-pair.mjs";
 import { createVaultKeys } from "./vault-device.mjs";
+import { createLocalVault } from "./vault-local.mjs";
 
 let pass = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -131,5 +136,91 @@ const run = (codeA, codeB, ciA = ci, ciB = ci, sid = "vp_1") => {
   assert.equal(F.blocked(t0 + PAIR_FAIL_WINDOW_MS - 1), true, "한 시간 안은 계속 막는다");
   assert.equal(F.blocked(t0 + PAIR_FAIL_WINDOW_MS + 10), false, "한 시간 지나면 풀린다");
   ok("F1 틀린 번호 — 한 시간 5번 · 경계");
+}
+// ── L 이 컴퓨터 파일의 믿는 컴퓨터 · 동기화 ──
+{
+  const who = { origin: "https://g.example", member: "alice", ws: "" };
+  const bob = { origin: "https://g.example", member: "bob", ws: "" };
+  const input = (title, password) => ({ title, hosts: ["github.com"], values: { username: "a", password }, ai_policy: "ask" });
+  const peer = (d, label = "맥북") => ({ ...d.id, label });
+
+  // L1
+  const V = createLocalVault(memIo());
+  assert.equal(V.addPeer(peer(B), who, A.id.key_id), true);
+  assert.equal(V.addPeer(peer(B), who, A.id.key_id), false, "중복");
+  assert.equal(V.addPeer(peer(A), who, A.id.key_id), false, "나 자신은 더하지 않는다");
+  assert.throws(() => V.addPeer({ ...peer(S), enc_pub: "short" }, who), /모양/);
+  assert.throws(() => V.addPeer({ ...peer(S), key_id: "ZZ" + S.id.key_id.slice(2) }, who), /모양/);
+  assert.deepEqual(V.peers(bob), [], "사람 칸마다 따로");
+  assert.equal(V.addPeer({ ...peer(S), label: "a\u0000b" + "x".repeat(200) }, who), true);
+  assert.equal(V.peers(who).find((p) => p.key_id === S.id.key_id).label.length, 80, "이름은 80자 · 제어 문자 없음");
+  const W = createLocalVault(memIo());
+  for (let i = 0; i < 20; i++) W.addPeer({ key_id: i.toString(16).padStart(24, "0"), enc_pub: B.id.enc_pub, sign_pub: B.id.sign_pub }, who);
+  assert.throws(() => W.addPeer(peer(S), who), /20대/, "20대까지");
+  ok("L1 믿는 컴퓨터 — 모양 · 나 자신 · 중복 · 사람마다 · 이름 · 20대");
+
+  // L2
+  assert.equal(V.prunePeers([B.id.key_id], who), 1);
+  assert.deepEqual(V.peers(who).map((p) => p.key_id), [B.id.key_id], "★ 서버가 연결 끊은 컴퓨터는 믿는 목록에서 빠진다");
+  assert.equal(V.prunePeers([B.id.key_id], who), 0);
+  ok("L2(M3) 연결 끊긴 컴퓨터는 빠진다");
+
+  // L3
+  const lone = createLocalVault(memIo());
+  lone.create(input("혼자", "p"), who);
+  assert.deepEqual(lone.takePending(who), [], "믿는 컴퓨터가 없으면 쌓지 않는다");
+  const it = V.create(input("깃허브", "p1"), who);
+  assert.deepEqual(V.takePending(who), [{ id: it.id, kind: "put" }]);
+  V.clearPending(V.takePending(who), who);
+  V.update(it.id, { title: "깃허브2" }, who);
+  assert.deepEqual(V.takePending(who), [{ id: it.id, kind: "put" }], "★ 고친 것도 보낼 바뀜에 쌓인다");
+  const sent = V.takePending(who);
+  V.remove(it.id, who);
+  V.clearPending(sent, who);
+  assert.deepEqual(V.takePending(who), [{ id: it.id, kind: "del" }], "★ 보낸 뒤 지운 것은 남는다");
+  V.clearPending(V.takePending(who), who);
+  assert.deepEqual(V.takePending(who), []);
+  ok("L3 보낼 바뀜 — 믿는 컴퓨터 있을 때만 · 보낸 뒤 바뀐 것은 남음");
+
+  // L4 · L5
+  const R = createLocalVault(memIo());
+  R.addPeer(peer(A), who);
+  const t = Date.parse("2026-12-06T10:00:00Z");
+  const id = "vi_11111111-2222-4333-8444-555555555555";
+  const put = (pw, at, extra = {}) => ({ op: "put", item: { id, title: "노션", hosts: ["notion.so"], values: { username: "u", password: pw }, ai_policy: "ask", updated_at: new Date(at).toISOString(), ...extra } });
+  assert.equal(R.applyRemote(put("v1", t), who, t).applied, "put");
+  assert.equal(R.get(id, who).values.password, "v1");
+  assert.deepEqual(R.takePending(who), [], "★ 받은 것은 되보내지 않는다");
+  assert.equal(R.applyRemote(put("old", t - 1), who, t).why, "older", "옛것 무시");
+  assert.equal(R.applyRemote(put("same", t), who, t).why, "older", "같은 때 무시");
+  assert.equal(R.applyRemote(put("v2", t + 1000), who, t).applied, "put");
+  assert.equal(R.get(id, who).values.password, "v2");
+  assert.equal(R.applyRemote(put("future", t + 5 * 60_000 + 1), who, t).why, "shape", "5분 넘는 미래는 거절");
+  assert.equal(R.applyRemote(put("x", t + 2000, { hosts: ["http://"] }), who, t).why, "shape", "사이트 모양 틀림");
+  assert.equal(R.applyRemote(put("x", t + 2000, { ai_policy: "yolo" }), who, t).why, "shape");
+  assert.equal(R.applyRemote({ op: "put", item: { id: "vi_bad", updated_at: new Date(t).toISOString() } }, who, t).why, "shape");
+  assert.equal(R.applyRemote(put("bob", t + 3000), bob, t).why, "other", "★ 남의 칸(같은 번호)은 건드리지 않는다");
+  assert.equal(R.get(id, who).values.password, "v2");
+  //  L5
+  assert.equal(R.applyRemote({ op: "del", id, at: t + 500 }, who, t).why, "older", "★ 내 것이 더 나중이면 지우지 않는다");
+  assert.ok(R.get(id, who));
+  assert.equal(R.applyRemote({ op: "del", id, at: t + 5000 }, who, t).applied, "del");
+  assert.equal(R.get(id, who), null);
+  assert.equal(R.applyRemote(put("v3", t + 4000), who, t).why, "deleted", "★ 지운 표가 더 옛 저장을 되살리지 않는다");
+  assert.equal(R.applyRemote(put("v4", t + 6000), who, t).applied, "put", "지운 뒤 새로 저장한 것은 받는다");
+  ok("L4 · L5(M4) 받은 저장 · 지우기 — 새것만 · 미래 · 모양 · 남의 칸 · 지운 표");
+
+  // L6
+  const src = createLocalVault(memIo());
+  const a1 = src.create(input("하나", "p1"), who), a2 = src.create({ ...input("둘", "p2"), values: { otp: "JBSWY3DPEHPK3PXP" } }, who);
+  src.create(input("밥", "pb"), bob);
+  const b = src.bundle(who);
+  assert.equal(b.items.length, 2, "이 사람 칸만");
+  const dst = createLocalVault(memIo());
+  for (const item of b.items) assert.equal(dst.applyRemote({ op: "put", item }, who).applied, "put");
+  assert.equal(dst.get(a1.id, who).values.password, "p1");
+  assert.equal(dst.get(a2.id, who).values.otp, "JBSWY3DPEHPK3PXP");
+  assert.equal(dst.list(who).length, 2);
+  ok("L6 꾸러미 — 이 사람 칸만 · 다른 컴퓨터에서 같은 칸");
 }
 console.log(`\nvault-pair: ${pass} 묶음 통과`);
