@@ -79,9 +79,10 @@ export async function getItem(id: string): Promise<VaultItem | null> {
 export async function putDeviceItem(owner: string, m: { id: string; key_id: string; ts: number; title: string; hosts: string[]; fields: VaultField[]; ai_policy: AiPolicy }, by: string): Promise<{ item: VaultItem; created: boolean; stale?: boolean } | { conflict: string }> {
   //  화면(앱이 돌려준 메타)과 AI 도구(vault_save_ask)가 같은 메타를 거의 동시에 올린다 — 넣기는 ON CONFLICT 로 한 번만, 고치기는 서명 시각(ts)이
   //   지금 것보다 이르면 하지 않는다(±5분 안의 옛 서명을 되풀이해 권한 · 이름을 되돌리지 못하게). 같은 ts 는 같은 메타라 다시 써도 같다.
+  //   ⚠ 충돌 대상을 적지 않는다 — 멀티테넌트 배포에서 PK 가 (tenant_id, id) 로 바뀌어 `ON CONFLICT (id)` 는 맞는 제약이 없다(db/tenant-column.ts · CI pg 잡이 잡았다).
   const ins = await itemsPool.query(
     `INSERT INTO vault_item(id, owner, title, hosts, ai_policy, store, device_key, device_fields, device_ts, created_by, updated_by)
-     VALUES ($1,$2,$3,$4::text[],$5,'device',$6,$7::text[],$8,$9,$9) ON CONFLICT (id) DO NOTHING`,
+     VALUES ($1,$2,$3,$4::text[],$5,'device',$6,$7::text[],$8,$9,$9) ON CONFLICT DO NOTHING`,
     [m.id, owner, m.title, m.hosts, m.ai_policy, m.key_id, m.fields, m.ts, by]);
   if ((ins.rowCount ?? 0) > 0) return { item: (await getItem(m.id)) as VaultItem, created: true };
   const cur = (await itemsPool.query(`SELECT owner, store, device_key, deleted_at FROM vault_item WHERE id=$1`, [m.id])).rows[0] as
