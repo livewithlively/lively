@@ -15,7 +15,8 @@ test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그�
   //  #5332 — 0.166.0 `codex debug models` 실측: 6.1-sol·6-sol·6-luna 가 생기고 5.5·5.4·5.4-mini 는 빠졌다(고르면 «unavailable»).
   assert.ok(models.includes("gpt-6-sol") && models.includes("gpt-6-luna"));
   // 중앙 이미지 0.172.0과 같은 모델·강도 계약을 새 세션 및 기존 세션 선택기에 제공한다.
-  for (const model of ["gpt-6.1-sol", "gpt-6.1-terra"]) {
+  //  2026-12-06 — 서버가 0.172.0 에 gpt-6.2-sol 을 새로 내려줬다(맥미니 models_cache.json). 원준 «맥미니 기준 또 안뜬다 6.2sol».
+  for (const model of ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]) {
     assert.ok(models.includes(model), model);
     assert.deepEqual(c.effortsByModel?.[model], ["low", "medium", "high", "xhigh", "max", "ultra"]);
     assert.equal(c.runtimeCmd?.both?.(model, "ultra"), `/model ${model} --reasoning=ultra`);
