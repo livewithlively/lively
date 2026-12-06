@@ -32,6 +32,7 @@ import { api, el, toast } from '../core.js';
 import { isAiHarness, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
+import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
 export { defaultNodeId, nodeCanRunAi, runPrefs, saveRunPrefs, type RunNode, type RunPrefs } from './run-prefs.js';
 
@@ -68,7 +69,7 @@ export const providerLabel = (h: RunHarness | null | undefined): string =>
 
 // ── 카탈로그 — /terminal/config 를 한 번만 받아 세션 내내 나눠 쓴다(홈·프로젝트·대화창·@초대가 각자 부른다) ──
 //  하네스·노드·구성원을 같은 응답에서 얻으므로 원문 config 를 캐시하고 셋을 파생한다(runCatalog 시그니처는 그대로).
-interface RunConfig { harnesses: RunHarness[]; nodes: RunNode[]; members: MentionMember[] }
+interface RunConfig { harnesses: RunHarness[]; nodes: RunNode[]; members: MentionMember[]; central: ModelMenus | null }
 let cached: RunConfig | null = null;
 let inflight: Promise<RunConfig> | null = null;
 function loadConfig(): Promise<RunConfig> {
@@ -80,11 +81,13 @@ function loadConfig(): Promise<RunConfig> {
           harnesses: Array.isArray(cfg && cfg.harnesses) ? cfg.harnesses : [],
           nodes: Array.isArray(cfg && cfg.nodes) ? cfg.nodes : [],
           members: Array.isArray(cfg && cfg.members) ? cfg.members : [],
+          //  #5962 중앙에서 열 때의 모델 목록(내 홈의 codex 캐시) — 구 게이트웨이는 안 준다 → 카탈로그.
+          central: cfg && cfg.central && cfg.central.models && typeof cfg.central.models === 'object' ? cfg.central.models : null,
         };
         nodesAt = Date.now();
         return cached;
       })
-      .catch(() => ({ harnesses: [] as RunHarness[], nodes: [] as RunNode[], members: [] as MentionMember[] }))   // 못 받으면 빈 목록 — 부르는 쪽이 칸을 안 그리고 지난번 설정 그대로 연다
+      .catch(() => ({ harnesses: [] as RunHarness[], nodes: [] as RunNode[], members: [] as MentionMember[], central: null }))   // 못 받으면 빈 목록 — 부르는 쪽이 칸을 안 그리고 지난번 설정 그대로 연다
       .finally(() => { inflight = null; });
   }
   return inflight;
@@ -118,6 +121,15 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
   return nodesInflight;
 }
 export function runCatalog(): Promise<RunHarness[]> { return loadConfig().then((c) => c.harnesses); }
+/**
+ * #5962 그 컴퓨터(노드 id · '' = 중앙)에서 고를 수 있는 모델을 입힌 카탈로그 — 떠 있는 세션의 모델 칸이 쓴다(그 세션이 도는 컴퓨터).
+ *  원준 «맥미니 기준 또 안뜬다 6.2sol» — 카탈로그(손으로 적는 표)엔 새 모델이 늦게 들어온다. 목록이 없으면 카탈로그 그대로.
+ */
+export function runCatalogAt(nodeId: string): Promise<RunHarness[]> {
+  return loadConfig().then((c) => c.harnesses.map((h) => withModelMenu(h, menuAt(c.nodes, c.central, nodeId, h.key))));
+}
+/** #5962 중앙 컴퓨터의 모델 목록(캐시된 config) — 새 세션 칸이 «중앙에서 열 때» 쓴다. */
+const centralMenus = (): ModelMenus | null => (cached ? cached.central : null);
 /** 실행 노드 목록(#1744) — 내가 세션을 만들 수 있는 노드(서버가 소유·공유로 이미 필터). 온라인만 실제 생성 가능(폼이 게이트). */
 export function runNodes(): Promise<RunNode[]> { return loadConfig().then((c) => c.nodes); }
 /** 초대 후보(#3778 @이름) — 활성 구성원(시스템 계정 제외). 서버가 세션 생성 때 다시 검증한다(validInvites). */
@@ -202,7 +214,12 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   });
   const paintGear = (): void => { gear.title = '새 세션 기본값 — ' + defaultsSummary(sessionDefaults()); };
 
-  const cur = (): RunHarness | null => findHarness(harnesses, harnessKey);
+  //  #5962 — 고른 컴퓨터의 AI 가 실제로 고를 수 있는 모델을 입힌다(노드 = 그 PC 의 보고 · 중앙 = 내 홈의 codex 캐시 · 없으면 카탈로그).
+  //   컴퓨터를 바꾸면 paint() 가 다시 부르므로 모델 칸도 그 컴퓨터의 목록으로 바뀐다.
+  const cur = (): RunHarness | null => {
+    const h = findHarness(harnesses, harnessKey);
+    return h ? withModelMenu(h, menuAt(nodes, centralMenus(), nodeKey(), h.key)) : null;
+  };
   /** 실행 노드 — 규칙(#2172)이거나 사람이 칸에서 고른 것. 꺼졌으면 규칙으로. */
   const nodeKey = (): string => resolveNodeDefault(nodes, nodePref());
   // 이 노드가 띄울 수 있는 하네스 키 집합(없거나 미보고면 null = 제한 없음 — 클래식 폼과 같은 규칙).

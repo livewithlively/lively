@@ -75,11 +75,17 @@ export interface NodeResources {
 //            에이전트가 스스로 억제를 걸고 그 결과를 여기로 보고한다 — 자동으로 못 막는 구멍(gaps: 뚜껑 닫기·
 //            배터리·modern standby)까지 함께 보내야 화면이 "왜 아직 끊기는지"와 "무엇을 더 해야 하는지"를 말한다.
 //            구 번들은 이 필드를 안 보낸다 → '모름'(undefined)이지 '안 걸림'이 아니다(그 구분은 UI 가 해야 한다).
+//  models = **이 PC 의 AI 가 실제로 고를 수 있는 모델**(#5962) — 하네스 키 → { models, efforts }. codex 가 서버에서 받아 둔
+//            models_cache.json 에서 읽는다(harness-models.ts). 새 모델은 CLI 를 올리지 않아도 생겨 손으로 적는 카탈로그가 뒤처졌다.
+//            구 번들은 안 보낸다 → 게이트웨이·화면은 카탈로그(무회귀). 바뀌면 ModelsMsg 로 다시 온다.
 export interface HelloMsg {
   t: "hello"; ver: number; node: string; platform: string;
   agentVer?: string; caps?: string[]; harnesses?: string[]; host?: string; hasDocker?: boolean;
   keepAwake?: KeepAwakeStatus;
+  models?: Record<string, { models: string[]; efforts: Record<string, string[]> }>;
 }
+/** #5962 모델 목록이 바뀌었다(codex 가 새 목록을 받았다) — hello.models 와 같은 꼴. 빈 객체 = 이제 못 읽는다(카탈로그로). */
+export interface ModelsMsg { t: "models"; models: Record<string, { models: string[]; efforts: Record<string, string[]> }> }
 export interface StateMsg { t: "state"; sessions: SessionInfo[]; res?: NodeResources }
 /**
  * 내용 없는 박동 — «봤는데 지난번 그대로다» (#2600 T2 d6).
@@ -234,7 +240,7 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = HelloMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg;
+export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg;
 export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg;
 
 export function parseMsg<T>(raw: unknown): T | null {

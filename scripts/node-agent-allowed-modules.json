@@ -157,5 +157,7 @@
   "dist/v6/visibility-axes.js",
   "dist/v6/visibility.js",
   "dist/terminal/session-fork-copy.js",
-  "dist/terminal/session-fork.js"
+  "dist/terminal/session-fork.js",
+  "dist/terminal/harness-models.js",
+  "dist/terminal/member-model-menus.js"
 ]
