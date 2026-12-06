@@ -81,12 +81,11 @@ function renderState(s) {
   // 실행 여부를 **모를 때**(측정 실패)는 버튼을 잠그지 않는다 — 모른다고 사용자를 가두면 안 된다.
   // 판정은 메인 한 자리(state.nodeState) — 여기선 문구만 고른다(#2215).
   const ns = s?.nodeState, zombie = ns === "zombie", running = ns === "running", stopped = ns === "stopped";
-  $("node-state").textContent = ns === "unregistered" ? "아직 이 PC 는 노드로 등록되지 않았습니다."
-    : zombie ? `노드 ${s?.nodeId || ""} — 프로세스는 돌지만 게이트웨이에 연결돼 있지 않습니다. 다시 시작하세요.`
-      : running ? `노드 ${s?.nodeId || ""} 실행 중${s?.nodeDaemon ? " · PC 켤 때 자동 시작" : " · 이 세션만"}`
-          + (s?.nodeRunning === true ? "" : " (게이트웨이 기준)")
-        : ns === "unknown" ? `노드 ${s?.nodeId || ""} — 실행 여부를 확인하지 못했습니다.`
-          : `노드 ${s?.nodeId || ""} 정지됨`;
+  $("node-state").textContent = ns === "unregistered" ? "아직 연결하지 않았습니다."
+    : zombie ? "실행 중이지만 웹에 연결되지 않았습니다. 다시 연결해 주세요."
+      : running ? `연결돼 있습니다${s?.nodeDaemon ? " · 컴퓨터를 켜면 자동 시작" : ""}`
+        : ns === "unknown" ? "연결 상태를 확인하지 못했습니다."
+          : "연결이 꺼져 있습니다.";
   // #1849 — 잠자기로 추정되면 원인·조치를 그대로 띄운다(서버가 만든 문구). 재시작 버튼만 있으면
   //  사용자는 자는 PC 를 계속 재시작하게 된다 — 그건 고쳐지지 않는다.
   const sleepEl = $("node-sleep");
@@ -94,9 +93,13 @@ function renderState(s) {
     sleepEl.textContent = s?.nodeSleepNote || "";
     sleepEl.classList.toggle("hidden", !s?.nodeSleepNote);
   }
-  $("node-start").textContent = zombie ? "노드 다시 시작" : "노드 시작";
-  $("node-start").disabled = !!s?.busy || (running && !zombie);
-  $("node-stop").disabled = !!s?.busy || stopped || !s?.nodeRegistered;
+  // 현재 상태에서 할 수 있는 동작만 보여 준다. 켜진 상태의 회색 '켜기'는 고장처럼 보인다.
+  const startBtn = $("node-start"), stopBtn = $("node-stop");
+  startBtn.textContent = zombie ? "다시 연결하기" : "연결 켜기";
+  show(startBtn, !running || zombie);
+  startBtn.disabled = !!s?.busy;
+  show(stopBtn, !stopped && !!s?.nodeRegistered);
+  stopBtn.disabled = !!s?.busy;
   const al = $("app-autolaunch");
   al.closest("label").classList.toggle("hidden", s?.appAutoLaunch === null || s?.appAutoLaunch === undefined);
   al.checked = !!s?.appAutoLaunch; al.disabled = !!s?.busy;

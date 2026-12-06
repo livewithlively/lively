@@ -120,15 +120,14 @@
 
     <!-- 노드 -->
     <section id="node-card" class="card hidden">
-      <h2>이 PC 를 노드로</h2>
-      <p class="hint">웹에서 이 PC 의 터미널을 열고, 무거운 작업을 여기로 위탁할 수 있습니다.
-        노드는 앱을 꺼도 계속 실행됩니다(PC 를 켜면 자동 시작).</p>
+      <h2>이 컴퓨터를 워크스페이스에 연결</h2>
+      <p class="hint">이 워크스페이스의 웹에서 내 컴퓨터로 AI 작업을 시작할 수 있습니다. 팀원도 쓰게 하려면 웹의 「내 컴퓨터」에서 따로 공유해야 합니다.</p>
       <p class="hint" id="node-state"></p>
       <!-- #1849 — 노드가 잠자기로 끊길 때 원인·조치(서버가 만든 문구). 평소엔 숨는다. -->
       <p class="hint warn hidden" id="node-sleep"></p>
       <div class="row">
-        <button id="node-start" class="primary">노드 시작</button>
-        <button id="node-stop" class="ghost">노드 정지</button>
+        <button id="node-start" class="primary">연결 켜기</button>
+        <button id="node-stop" class="ghost">연결 끄기</button>
       </div>
       <label class="check"><input type="checkbox" id="app-autolaunch" /> 이 앱도 로그인할 때 시작
         <span class="hint">(노드는 앱과 무관하게 계속 실행됩니다)</span></label>
