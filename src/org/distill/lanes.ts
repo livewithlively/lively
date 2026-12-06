@@ -104,3 +104,33 @@ function carriesValue(v: unknown): boolean {
   if (typeof v === "object") return Object.keys(v as Record<string, unknown>).length > 0;
   return true;
 }
+
+export interface LaneError { distiller: string; error: string }
+
+/**
+ * 레인마다 배치를 준비한다 — 한 레인의 실패가 다른 레인을 세우지 않는다.
+ *  allFailed 는 준비를 시도한 레인이 전부 실패했을 때만 참이다. 그때만 DB 장애 같은 공통 원인으로 보고 잡 실패로 올린다.
+ */
+export async function collectLaneBatches<L, B>(
+  lanes: readonly L[], keyOf: (l: L) => string, build: (l: L) => Promise<B | null>,
+  opt: { one: boolean; onError?: (l: L, error: string) => Promise<void> },
+): Promise<{ batches: B[]; laneErrors: LaneError[]; allFailed: boolean }> {
+  const batches: B[] = [];
+  const laneErrors: LaneError[] = [];
+  let tried = 0;
+  for (const l of lanes) {
+    tried++;
+    let b: B | null;
+    try { b = await build(l); }
+    catch (e) {
+      const error = (e as Error)?.message ?? String(e);
+      laneErrors.push({ distiller: keyOf(l), error });
+      if (opt.onError) await opt.onError(l, error).catch(() => undefined);
+      continue;
+    }
+    if (b == null) continue;
+    batches.push(b);
+    if (opt.one) break;
+  }
+  return { batches, laneErrors, allFailed: tried > 0 && laneErrors.length === tried };
+}
