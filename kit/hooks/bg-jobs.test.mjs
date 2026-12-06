@@ -248,7 +248,8 @@ t("W1 work-flag 배선 — idle 보고(Stop · idle_prompt) · claude 에서만 
   //   (work-flag-lifecycle.test.mjs E18 bg · E19 예약) — 여기선 «claude 의 idle 보고에서만 센다» 는 배선만 못박는다.
   assert.match(src, /import \{ openWork \} from "\.\/bg-jobs\.mjs";/);
   assert.match(src, /const work = phase === "idle" && HARNESS === "claude" && typeof input\?\.transcript_path === "string"\s*\? openWork\(input\.transcript_path, join\(FLAG_DIR, `\$\{sid\}\.bg-jobs\.json`\)\) : null;/);
-  assert.match(src, /if \(last !== key \|\| !cooling\(stateFile, 60_000\)\) \{[\s\S]{0,200}writeFileSync\(stateFile, key\);\s*jobs\.push\(post\("\/active", report\)\);/);
+  //  #5964 — 이어 간 턴의 끝(continued)도 스로틀을 뚫는다(사이 보고는 work-flag-lifecycle E14b 가 실제로 잰다).
+  assert.match(src, /if \(last !== key \|\| (?:continued \|\| )?!cooling\(stateFile, 60_000\)\) \{[\s\S]{0,200}writeFileSync\(stateFile, key\);\s*jobs\.push\(post\("\/active", report\)\);/);
   const manifest = readFileSync(join(HERE, "..", "setup", "kit-manifest.mjs"), "utf8");
   assert.match(manifest, /"bg-jobs\.mjs",/, "훅 디렉터리에 평평하게 같이 깔린다(빠지면 work-flag 가 import 로 죽는다)");
 });

@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 
@@ -43,3 +44,7 @@ export async function reportStopHold({ env = process.env, home = homedir(), fetc
     } finally { clearTimeout(to); }
   } catch { return false; }
 }
+
+//  직접 실행(`node stop-hold.mjs`) — 진단용이자, 자격 우선순위 시험(hook-credential-precedence)이 이 모듈의 자격·주소 고르기를
+//   실제 프로세스로 잰다. 훅이 import 할 때는 argv[1] 이 그 훅이라 돌지 않는다.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await reportStopHold();

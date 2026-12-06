@@ -50,6 +50,8 @@ const HOOK_CASES = [
   { hook: "work-flag.mjs", args: [], stdin: { session_id: SID, hook_event_name: "SessionEnd", reason: "prompt_input_exit" },
     path: "/exited", rule: "pane", boxOnly: true },
   { hook: "self-update.mjs", args: [], stdin: null, path: "/api/ui/org/runtime-config", rule: "file" },
+  //  #5964 — 턴 끝을 막은 훅의 «이어 간다»(기록 게이트 · run-custom 이 import). work-flag 의 보고와 같은 규칙 · box 세션에서만.
+  { hook: "stop-hold.mjs", args: [], stdin: null, path: "/active", rule: "pane", boxOnly: true },
 ];
 
 // ⓪ 자격 파일(token)을 읽는 훅은 전부 표에 있어야 한다.

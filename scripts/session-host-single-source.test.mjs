@@ -426,7 +426,8 @@ t("[S18] /active 는 reportSessionActivity 로 맡기고 알림 이름은 st.lab
     `/active 가 reportSessionActivity 를 안 부른다 — 세션 호스트가 서 있어도 게이트웨이가 tmux 를 세 번 친다`);
   assert.ok(!body.some((l) => /\bmarkSessionActive\s*\(/.test(l)),
     `/active 가 markSessionActive 를 직접 부른다 — 맡길 곳 판정을 건너뛴다`);
-  assert.ok(body.some((l) => /notifyPhaseChange\s*\(\s*id\s*,\s*me\s*,\s*change\s*,\s*st\.label/.test(l)),
+  //  #5964 — 전이는 turn-done-notify 가 고른 사건(c)으로 민다(무엇을 밀지는 그 모듈 · 이름은 여전히 st.label).
+  assert.ok(body.some((l) => /notifyPhaseChange\s*\(\s*id\s*,\s*me\s*,\s*(?:change|c)\s*,\s*st\.label/.test(l)),
     `/active 중앙 갈래의 전이 알림이 st.label 을 이름으로 안 준다 — 전이마다 tmux 로 라벨을 다시 읽는다`);
 
   const reaper = codeLines(REAPER);
