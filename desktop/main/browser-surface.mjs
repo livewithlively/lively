@@ -122,13 +122,15 @@ export const SURFACE_POPUP_LIMIT = 4;
  * 웹 칸 안에서 **새 창**(window.open · target=_blank)을 어디서 열지 (#5025).
  *   - "popup"    앱 안의 작은 창으로 연다 — **opener 관계가 산다**. 구글·애플·마이크로소프트의 «팝업 로그인» 은 그 창이
  *                로그인 결과를 opener 로 돌려준다(postMessage). 시스템 브라우저로 넘기면 결과가 돌아올 길이 없다.
- *   - "external" 시스템 브라우저로 넘긴다
+ *   - "tab"      라이블리 웹 칸의 **새 탭**으로 연다(그 세션의 둘째 · 셋째 웹 칸 — web/v2/browser-tabs.ts). 화면이 못 받으면 메인이 밖으로.
+ *   - "external" 시스템 브라우저로 넘긴다(mailto · tel · DRM)
  *   - "deny"     열지 않는다
  *
- * 앱 안으로 들이는 건 **스크립트가 창 기능을 주고 연 팝업**뿐이다 — disposition "new-window" 에 기능 문자열이 있을 때.
- *  Shift+클릭도 "new-window" 지만 기능이 비어 있고 opener 도 없어서(OpenURLFromTab) 앱 안에 열면 주소줄 없는 창만 남는다.
- *  탭 성격(target=_blank 링크 · 기능 없는 window.open = "foreground-tab"/"background-tab")과 함께 시스템 브라우저로 보낸다
- *  (웹 칸엔 탭 줄이 없다 — 웹 칸의 새 탭으로 받는 건 별건, #4993). 열지 말지의 빈도·포커스 판정은 surfaceOpenGate.
+ * 작은 창으로 들이는 건 **스크립트가 창 기능을 주고 연 팝업**뿐이다 — disposition "new-window" 에 기능 문자열이 있을 때.
+ *  탭 성격(target=_blank 링크 · 기능 없는 window.open = "foreground-tab"/"background-tab")과 Shift+클릭("new-window" 인데 기능이
+ *  비어 있다 — opener 없음)은 웹 칸의 새 탭이다. 원준 2026-12-07 «새 탭이 우리 앱 안에서 떠야하는데 그게 밖에서 뜬다»(구글 계정
+ *  고르기의 [로그인]). 예전엔 «웹 칸엔 탭 줄이 없다» 며 밖으로 보냈다 — 이제 AI 와 같이 쓰는 웹 칸이 세션마다 여러 탭이다(#4993).
+ *  disposition 이 없거나 낯선 값(save-to-disk 등)은 그대로 밖이다. 열지 말지의 빈도·포커스 판정은 surfaceOpenGate.
  *  disposition 문자열은 Electron 이 준다(v43.3.0 electron_api_web_contents.cc — NEW_POPUP·NEW_WINDOW → "new-window").
  *  빈 주소(about:blank)는 «창을 먼저 열고 주소는 나중에 넣는» 흔한 모양이라 팝업으로는 받고, 시스템 브라우저로는 안 보낸다.
  */
@@ -140,7 +142,54 @@ export function surfaceWindowOpenTarget({ url, disposition, features, openPopups
     if (t !== "allow") return t;
     return openPopups >= SURFACE_POPUP_LIMIT ? "deny" : "popup";
   }
-  return surfaceNavTarget(raw) === "deny" ? "deny" : "external";
+  const nav = surfaceNavTarget(raw);
+  if (nav !== "allow") return nav === "deny" ? "deny" : "external";
+  return SURFACE_TAB_DISPOSITIONS.has(disposition) ? "tab" : "external";
+}
+/** 웹 칸의 새 탭으로 받는 새 창 성격 — target=_blank · 기능 없는 window.open · Shift+클릭(기능 없는 new-window). */
+const SURFACE_TAB_DISPOSITIONS = new Set(["foreground-tab", "background-tab", "new-window"]);
+
+/** 화면이 «새 탭 열었다/못 열었다» 를 답하기를 기다리는 시간 — 넘으면 시스템 브라우저로 연다(클릭이 사라지지 않게). */
+export const SURFACE_TAB_ANSWER_MS = 4000;
+
+/**
+ * 웹 칸 새 탭 중계(#5918 · 원준 2026-12-07 «새 탭이 우리 앱 안에서 떠야하는데 밖에서 뜬다»). target=_blank 를 그 게스트를 품은
+ *  웹 UI 화면에 넘기고(같은 세션의 다음 웹 칸 탭 — web/v2/browser-tabs.ts openTabFrom), 화면이 못 받으면 시스템 브라우저로.
+ *   · route(guest, url, disposition) — 받을 화면(ready)이 있으면 넘기고 true. 없으면 false(부른 쪽이 밖으로 연다).
+ *   · answer(sender, { id, opened }) — 넘긴 그 화면의 답만 받는다. opened 가 아니면 밖으로. 답이 없으면 waitMs 뒤 밖으로.
+ *   · ready(host) / unready(host) — 화면이 «받는다» 고 알렸다 / 다시 실렸다(다시 알릴 때까지 안 받는다).
+ * @param {{ hostOf: (guest:any)=>any, send: (host:any, payload:object)=>void, openExternal: (url:string)=>void, newId: ()=>string,
+ *           setTimer?: Function, clearTimer?: Function, waitMs?: number }} deps
+ */
+export function createTabRouter({ hostOf, send, openExternal, newId, setTimer = setTimeout, clearTimer = clearTimeout, waitMs = SURFACE_TAB_ANSWER_MS }) {
+  const ready = new WeakSet();
+  const pending = new Map();
+  return {
+    ready(host) { if (host) ready.add(host); },
+    unready(host) { if (host) ready.delete(host); },
+    route(guest, url, disposition) {
+      let host = null;
+      try { host = hostOf(guest); } catch { host = null; }
+      if (!host || !ready.has(host)) return false;
+      const id = String(newId());
+      const timer = setTimer(() => { if (pending.delete(id)) openExternal(url); }, waitMs);
+      try { timer?.unref?.(); } catch { /* 시험 시계 */ }
+      pending.set(id, { host, url, timer });
+      try { send(host, { id, guest: guest && guest.id, url, background: disposition === "background-tab" }); }
+      catch { clearTimer(timer); pending.delete(id); return false; }
+      return true;
+    },
+    answer(sender, arg) {
+      const id = String((arg && arg.id) || "");
+      const p = pending.get(id);
+      if (!p || p.host !== sender) return false;
+      pending.delete(id);
+      clearTimer(p.timer);
+      if (!(arg && arg.opened === true)) openExternal(p.url);
+      return true;
+    },
+    pendingCount() { return pending.size; },
+  };
 }
 
 /** 팝업 창의 최소 크기 — 이보다 작으면 사람이 못 보고 못 닫는다(1×1 창 같은 속임수). */

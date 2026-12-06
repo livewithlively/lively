@@ -133,6 +133,14 @@ export function keyOfTab(session: string, tabNo: string | number | null | undefi
   const n = Math.max(1, Math.floor(Number(tabNo) || 1));
   return n >= 2 ? session + '#' + n : session;
 }
+/** 그 세션의 다음 빈 탭 열쇠 — 떠 있는 탭과 주소만 기억된 탭(잠든 칸)의 번호를 다 피한다. */
+export function nextTabKey(session: string): string {
+  const nos = new Set<number>([...tabsOfSession(session).map((t) => Number(tabNoOfKey(t.key))),
+    ...Object.keys(storedUrls()).filter((k) => sessionOfKey(k) === session).map((k) => Number(tabNoOfKey(k)))]);
+  let n = 1;
+  while (nos.has(n)) n++;
+  return keyOfTab(session, n);
+}
 /** 탭 열쇠 → 곁칸 탭 열쇠(panes 의 TabKey) — 첫 웹 칸은 'web', 둘째부터 'web#N'. */
 export function slotOfKey(key: string): string {
   const n = tabNoOfKey(key);
@@ -163,6 +171,7 @@ function ensureLayer(): HTMLElement {
   window.addEventListener('blur', off);
   if (!sweeper) sweeper = window.setInterval(sweep, 5_000);
   listenDialogs();
+  listenTabOpens();
   return layer;
 }
 
@@ -402,6 +411,37 @@ function listenDialogs(): void {
   const b = dialogBridge();
   if (!b) return;
   dialogSub = b.subscribe((ev) => onDialogEvent(ev));
+}
+
+// ── 웹 칸 새 탭(#5918 · 원준 2026-12-07 «새 탭이 우리 앱 안에서 떠야하는데 그게 밖에서 뜬다») ──────────────
+//  웹 칸 페이지의 target=_blank · 기능 없는 window.open 을 데스크톱이 시스템 브라우저 대신 여기로 넘긴다(desktop/main openInSurfaceTab).
+//  보낸 탭의 세션에 다음 번호 탭을 사람의 탭으로 열고 그 웹 칸을 보인다. 그 탭을 모르면 «못 열었다» 고 답해 데스크톱이 밖으로 연다.
+export interface TabOpenBridge {
+  subscribe(cb: (ev: unknown) => void): () => void;
+  answer(arg: { id: string; opened: boolean }): Promise<unknown>;
+}
+let tabOpenSub: (() => void) | null = null;
+export function tabOpenBridge(): TabOpenBridge | null {
+  const b = (globalThis as { livelyDesktop?: { browserTabs?: TabOpenBridge | null } }).livelyDesktop?.browserTabs;
+  return b && typeof b.subscribe === 'function' && typeof b.answer === 'function' ? b : null;
+}
+function listenTabOpens(): void {
+  if (tabOpenSub) return;
+  const b = tabOpenBridge();
+  if (!b) return;
+  tabOpenSub = b.subscribe((ev) => { void Promise.resolve(b.answer(openTabFrom(ev))).catch(() => { /* 메인이 기다리다 밖으로 연다 */ }); });
+}
+/** 데스크톱이 넘긴 새 탭을 연다 — { id, opened }. http(s) 만 · 보낸 탭을 알 때만. */
+export function openTabFrom(ev: unknown): { id: string; opened: boolean } {
+  const e = (ev || {}) as { id?: unknown; guest?: unknown; url?: unknown };
+  const id = String(e.id || '');
+  const url = String(e.url || '');
+  if (!id || !/^https?:\/\//i.test(url)) return { id, opened: false };
+  const from = tabOfGuest(Number(e.guest) || 0);
+  if (!from) return { id, opened: false };
+  const t = ensureTab(nextTabKey(sessionOfKey(from.key)), url);
+  requestReveal(t);
+  return { id, opened: true };
 }
 
 /** 게스트 webContents id → 탭. 아직 안 붙은 탭은 건너뛴다. */

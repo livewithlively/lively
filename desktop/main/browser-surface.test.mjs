@@ -19,7 +19,7 @@ import {
   surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, surfaceOpenGate, createOpenLedger, surfacePopupTitle,
   focusKeepTargetOk, focusKeepRequest, createFocusKeeper, FOCUS_EMULATION_COMMAND,
   SURFACE_DIALOG_EVENT, SURFACE_DIALOG_CANCEL_EVENT, SURFACE_DIALOG_KINDS, SURFACE_DIALOG_MESSAGE_MAX, SURFACE_DIALOG_ANSWER_MAX,
-  surfaceDialogInfo, surfaceDialogCallbackArgs, installDialogInterceptor, createDialogBroker,
+  surfaceDialogInfo, surfaceDialogCallbackArgs, installDialogInterceptor, createDialogBroker, createTabRouter, SURFACE_TAB_ANSWER_MS,
 } from "./browser-surface.mjs";
 import { EventEmitter } from "node:events";
 import { IPC_WEB } from "./ipc-contract.mjs";
@@ -338,15 +338,18 @@ t("H7·H21 ★ 열린 팝업 상한 — 정책값 4 · 바로 아래는 열고 �
   assert.equal(open({ url: "about:blank", openPopups: SURFACE_POPUP_LIMIT }), "deny", "빈 창도 상한");
 });
 
-t("H8~H10 탭 성격은 시스템 브라우저 — 빈 창·열 수 없는 건 거부", () => {
+t("H8~H10 ★ 탭 성격은 웹 칸의 새 탭(원준 2026-12-07 «새 탭이 우리 앱 안에서 떠야») — 빈 창·열 수 없는 건 거부 · mailto 는 OS", () => {
   for (const d of ["foreground-tab", "background-tab"])
-    assert.equal(surfaceWindowOpenTarget({ url: "https://github.com/", disposition: d, features: "" }), "external", d); // H8
+    assert.equal(surfaceWindowOpenTarget({ url: "https://github.com/", disposition: d, features: "" }), "tab", d);      // H8
+  assert.equal(surfaceWindowOpenTarget({ url: "https://accounts.google.com/AccountChooser?continue=x", disposition: "foreground-tab" }), "tab", "구글 계정 고르기 [로그인]");
+  assert.equal(surfaceWindowOpenTarget({ url: "http://localhost:3000/", disposition: "background-tab" }), "tab");
+  assert.equal(surfaceWindowOpenTarget({ url: "https://www.netflix.com/", disposition: "foreground-tab" }), "external", "DRM 은 새 탭이어도 밖으로");
   for (const url of ["about:blank", "", null])
     assert.equal(surfaceWindowOpenTarget({ url, disposition: "foreground-tab" }), "deny", String(url));                  // H9
   assert.equal(surfaceWindowOpenTarget({ url: "mailto:a@b.c", disposition: "foreground-tab" }), "external");              // H10
   assert.equal(surfaceWindowOpenTarget({ url: "javascript:1", disposition: "foreground-tab" }), "deny");
-  // 탭 성격은 기능 문자열이 있어도 앱 안으로 안 들인다 — 앱 안은 «팝업» 일 때만
-  assert.equal(surfaceWindowOpenTarget({ url: GSI, disposition: "foreground-tab", features: FEAT }), "external");
+  // 탭 성격은 기능 문자열이 있어도 작은 창이 아니라 새 탭 — 작은 창은 «팝업»(new-window + 기능) 일 때만
+  assert.equal(surfaceWindowOpenTarget({ url: GSI, disposition: "foreground-tab", features: FEAT }), "tab");
 });
 
 t("H11 ★ 앱 안으로는 명시적 팝업만 — disposition 이 없거나 낯설면 밖으로", () => {
@@ -361,9 +364,9 @@ t("H12·H13 인자 부재 — 죽지 않고 거부 / 열린 수 부재·NaN 은 
   assert.equal(open({ url: GSI, openPopups: NaN }), "popup");
 });
 
-t("H20 ★ Shift+클릭(«new-window» 인데 기능 문자열 없음 — opener 없음)은 앱 안 창이 아니라 밖으로", () => {
+t("H20 ★ Shift+클릭(«new-window» 인데 기능 문자열 없음 — opener 없음)은 작은 창이 아니라 웹 칸의 새 탭", () => {
   for (const features of ["", "  ", null, undefined]) {
-    assert.equal(surfaceWindowOpenTarget({ url: GSI, disposition: POP, features }), "external", String(features));
+    assert.equal(surfaceWindowOpenTarget({ url: GSI, disposition: POP, features }), "tab", String(features));
     assert.equal(surfaceWindowOpenTarget({ url: "javascript:1", disposition: POP, features }), "deny", String(features));
     assert.equal(surfaceWindowOpenTarget({ url: "about:blank", disposition: POP, features }), "deny", String(features));
   }
@@ -942,6 +945,102 @@ t("DW5 ★ preload — 서피스 능력이 있을 때만 · 구독이 곧 받는
   assert.match(ans, /id: String\(\(arg && arg\.id\) \|\| ""\),\s*\n\s*accept: !!\(arg && arg\.accept\),/);
   assert.match(ans, /text: arg\.text\.slice\(0, 20000\)/);
   assert.doesNotMatch(seg, /ipcRenderer[,)]|ipcRenderer\s*\}/, "ipcRenderer 자체를 페이지에 넘긴다");
+});
+
+// ── NT. 웹 칸 새 탭 중계 (#5918 · 원준 2026-12-07 «새 탭이 우리 앱 안에서 떠야하는데 그게 밖에서 뜬다») ──────────
+//  표: 받을 화면 있음 → 화면으로(밖으로 안 연다) · 화면이 못 열었다 → 밖 · 답 없음(시간 넘음) → 밖 · 다른 화면의 답 → 무시 ·
+//      받는다고 안 알린 화면(구 웹 UI) · 품은 화면 없음(팝업 창) → false(부른 쪽이 밖) · 다시 실린 화면 → 안 받음 · 보내다 터짐 → false
+function tabRig() {
+  const sent = [], ext = [], timers = new Map();
+  let seq = 0, tid = 0;
+  const hostA = { name: "A" }, hostB = { name: "B" };
+  const guests = { g1: { id: 11, host: hostA }, g2: { id: 12, host: null }, g3: { id: 13, host: hostB } };
+  const R = createTabRouter({
+    hostOf: (g) => g.host,
+    send: (h, p) => { if (h.broken) throw new Error("destroyed"); sent.push([h.name, p]); },
+    openExternal: (u) => ext.push(u),
+    newId: () => "id" + (++seq),
+    setTimer: (fn, ms) => { const k = ++tid; timers.set(k, { fn, ms }); return k; },
+    clearTimer: (k) => timers.delete(k),
+  });
+  return { R, sent, ext, timers, hostA, hostB, guests, fire: () => { for (const [k, v] of [...timers]) { timers.delete(k); v.fn(); } } };
+}
+t("NT1 ★ 받을 화면이 있으면 화면으로 넘기고 밖으로 열지 않는다 — 열었다는 답이 오면 끝", () => {
+  const X = tabRig();
+  X.R.ready(X.hostA);
+  assert.equal(X.R.route(X.guests.g1, "https://accounts.google.com/AccountChooser", "foreground-tab"), true);
+  assert.deepEqual(X.sent, [["A", { id: "id1", guest: 11, url: "https://accounts.google.com/AccountChooser", background: false }]]);
+  assert.equal(X.R.answer(X.hostA, { id: "id1", opened: true }), true);
+  assert.equal(X.timers.size, 0, "답을 받으면 기다리던 시계를 거둔다");
+  X.fire();
+  assert.deepEqual(X.ext, [], "★ 열었으면 시스템 브라우저로 안 연다(시계도 거뒀다)");
+  assert.equal(X.R.pendingCount(), 0);
+});
+t("NT2 화면이 «못 열었다»(그 탭을 모른다) → 밖으로 · 답을 두 번 받지 않는다", () => {
+  const X = tabRig();
+  X.R.ready(X.hostA);
+  X.R.route(X.guests.g1, "https://x.com/a", "background-tab");
+  assert.equal(X.sent[0][1].background, true, "뒤 탭 성격은 그대로 알린다");
+  assert.equal(X.R.answer(X.hostA, { id: "id1", opened: false }), true);
+  assert.deepEqual(X.ext, ["https://x.com/a"]);
+  assert.equal(X.R.answer(X.hostA, { id: "id1", opened: false }), false, "이미 끝난 id");
+  assert.deepEqual(X.ext, ["https://x.com/a"], "두 번 열지 않는다");
+});
+t("NT3 ★ 답이 없으면 시간 뒤 밖으로 — 클릭이 사라지지 않는다 · 시간은 정책값", () => {
+  const X = tabRig();
+  X.R.ready(X.hostA);
+  X.R.route(X.guests.g1, "https://x.com/b", "foreground-tab");
+  assert.equal([...X.timers.values()][0].ms, SURFACE_TAB_ANSWER_MS);
+  assert.equal(SURFACE_TAB_ANSWER_MS, 4000);
+  X.fire();
+  assert.deepEqual(X.ext, ["https://x.com/b"]);
+  assert.equal(X.R.answer(X.hostA, { id: "id1", opened: true }), false, "늦게 온 답은 무시(이미 밖으로 열었다)");
+});
+t("NT4 ★ 다른 화면의 답 · 모르는 id · opened 가 true 가 아닌 값 — 넘긴 그 화면의 답만", () => {
+  const X = tabRig();
+  X.R.ready(X.hostA); X.R.ready(X.hostB);
+  X.R.route(X.guests.g1, "https://x.com/c", "foreground-tab");
+  assert.equal(X.R.answer(X.hostB, { id: "id1", opened: true }), false, "★ 다른 화면이 대신 답하지 못한다");
+  assert.equal(X.R.answer(X.hostA, { id: "nope", opened: true }), false);
+  assert.equal(X.R.answer(X.hostA, null), false);
+  assert.equal(X.R.pendingCount(), 1, "엉뚱한 답에 거두지 않는다");
+  X.R.answer(X.hostA, { id: "id1", opened: "yes" });
+  assert.deepEqual(X.ext, ["https://x.com/c"], "opened 는 true 만 참");
+});
+t("NT5 받는다고 안 알린 화면(구 웹 UI) · 품은 화면 없음(팝업 창) · 다시 실린 화면 → false(부른 쪽이 밖으로)", () => {
+  const X = tabRig();
+  assert.equal(X.R.route(X.guests.g1, "https://x.com/d", "foreground-tab"), false, "알린 적 없는 화면");
+  assert.equal(X.R.route(X.guests.g2, "https://x.com/d", "foreground-tab"), false, "품은 화면이 없다(팝업 창)");
+  X.R.ready(X.hostA);
+  X.R.unready(X.hostA);
+  assert.equal(X.R.route(X.guests.g1, "https://x.com/d", "foreground-tab"), false, "다시 실린 화면은 다시 알릴 때까지 안 받는다");
+  assert.deepEqual(X.sent, []);
+  assert.deepEqual(X.ext, [], "밖으로 여는 것은 부른 쪽 몫(두 번 열지 않게)");
+  const Y = tabRig();
+  Y.hostA.broken = true;
+  Y.R.ready(Y.hostA);
+  assert.equal(Y.R.route(Y.guests.g1, "https://x.com/e", "foreground-tab"), false, "보내다 터지면 false");
+  assert.equal(Y.R.pendingCount(), 0);
+  assert.equal(Y.timers.size, 0, "시계도 거둔다");
+  const Z = tabRig();
+  Z.R.ready(Z.hostA);
+  assert.equal(createTabRouter({ hostOf: () => { throw new Error("x"); }, send: () => {}, openExternal: () => {}, newId: () => "i" }).route({}, "https://x", "foreground-tab"), false, "품은 화면을 못 읽어도 죽지 않는다");
+});
+t("NT6 ★ 배선 — 새 창 처리기가 tab 을 중계에 먼저 넘기고 못 넘기면 밖 · 답은 게이트웨이 화면만 · preload 통로 이름 = 계약", () => {
+  const hook = MAIN.indexOf('app.on("web-contents-created"');
+  const seg = MAIN.slice(hook);
+  const at = seg.indexOf("if (isSurfaceContents(wc))");
+  const branch = seg.slice(at, seg.indexOf("\n  }\n", at) + 5);
+  const route = branch.indexOf('if (t === "tab" && tabRouter.route(wc, url, disposition)) return { action: "deny" };');
+  const gate = branch.indexOf("surfaceLedger.check(wc");
+  assert.ok(route > 0, "★ tab 을 중계에 넘기지 않는다 — 새 탭이 계속 밖에서 뜬다");
+  assert.ok(gate > 0 && gate < route, "빈도 문(팝업 차단 대신)을 지난 뒤에 넘긴다");
+  assert.ok(branch.indexOf("shell.openExternal(url);", route) > route, "못 넘기면 그 뒤에 밖으로");
+  assert.match(MAIN, /ipcMain\.handle\(IPC_WEB\.BROWSER_OPEN_TAB_ANSWER, \(e, arg\) => \{\n  if \(!fromGateway\(e\)\) return/, "답은 게이트웨이 화면만");
+  assert.match(MAIN, /ipcMain\.handle\(IPC_WEB\.BROWSER_TAB_READY, \(e\) => \{\n  if \(!fromGateway\(e\)\) return/, "받는다 선언도 게이트웨이 화면만");
+  assert.match(MAIN, /host\.on\("did-navigate", \(\) => \{ tabRouter\.unready\(host\); \}\)/, "다시 실린 화면은 안 받는다");
+  for (const k of ["BROWSER_TAB_READY", "BROWSER_OPEN_TAB", "BROWSER_OPEN_TAB_ANSWER"])
+    assert.ok(PRELOAD.includes(`"${IPC_WEB[k]}"`), `preload 가 ${k}(${IPC_WEB[k]}) 를 안 쓴다`);
 });
 
 console.log(`\n${pass} passed`);

@@ -28,7 +28,7 @@ import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway } from 
 import { detectHarnesses, HARNESS_LABEL } from "./harness-detect.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, nodeStateOf, webUiUrl, webOrigin, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
-import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
+import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker, createTabRouter } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
@@ -36,6 +36,7 @@ import {
   VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
 } from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
 import { normalizeSeen, decide as autosaveDecide, createLoginWatch, askMessage as autosaveMessage } from "./vault-autosave.mjs";
+import { saveWindowHeight } from "./vault-save-fit.mjs";
 import { createPairDesk } from "./vault-pair-desk.mjs";   // #5918 다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화
 import { PAIR_TTL_MS, PairError } from "./vault-pair.mjs";   // #5918 사람이 직접 로그인하면 «저장할까요?»
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
@@ -1368,6 +1369,20 @@ async function reloadInstalledExtensions(sess) {
 //  화면이 다시 실리면(새로고침 · 새 판) 그 화면이 다시 알릴 때까지 받지 않은 것으로 친다 — 구 웹 UI 가 실렸으면 받을 사람이 없다.
 const dialogHosts = new WeakSet();
 const dialogHostsWatched = new WeakSet();
+// 웹 칸 새 탭(#5918 · 원준 2026-12-07 «새 탭이 우리 앱 안에서 떠야하는데 밖에서 뜬다») — target=_blank · 기능 없는 window.open 을
+//  그 게스트를 품은 웹 UI 화면에 넘겨 같은 세션의 다음 웹 칸 탭으로 연다(web/v2/browser-tabs.ts). 대화상자와 같은 규약:
+//  화면이 «받는다» 고 알린 적이 없거나(구 웹 UI · 팝업 창의 링크) 화면이 못 열었다고 답하거나 답이 없으면 종전대로 시스템 브라우저.
+const tabHostsWatched = new WeakSet();
+const tabRouter = createTabRouter({
+  //  웹 칸 게스트(webview)만 — 팝업 창의 링크는 품은 화면이 없어 종전대로 밖이다.
+  hostOf: (guest) => {
+    const host = guest && guest.getType() === "webview" ? guest.hostWebContents : null;
+    return host && !host.isDestroyed() ? host : null;
+  },
+  send: (host, payload) => { host.send(IPC_WEB.BROWSER_OPEN_TAB, payload); },
+  openExternal: (url) => { shell.openExternal(url); },
+  newId: () => randomBytes(9).toString("base64url"),
+});
 const dialogBroker = createDialogBroker({
   routeOf: (guest) => {
     const host = guest.hostWebContents;
@@ -1429,6 +1444,8 @@ app.on("web-contents-created", (_e, wc) => {
           createWindow: (options) => createSurfacePopup(wc, url, options),
         };
       }
+      //  웹 칸의 새 탭 — 화면이 받으면 그 세션의 다음 웹 칸 탭으로, 못 받으면(구 웹 UI · 팝업 창) 종전대로 시스템 브라우저.
+      if (t === "tab" && tabRouter.route(wc, url, disposition)) return { action: "deny" };
       shell.openExternal(url);
       return { action: "deny" };
     });
@@ -2146,9 +2163,11 @@ let vaultSave = null;
 function openVaultSaveWindow(init, onSubmit) {
   return new Promise((resolve) => {
     const parent = vaultParent();
+    //  높이는 창이 내용을 재서 알려 온다(lively-vault-save:fit · vault-save-fit.mjs) — 그 크기로 맞춘 뒤에 보인다(쓸데없는 창 안 스크롤이 없게).
+    //   사람이 직접 로그인해서 뜬 묻기(auto)는 작은 카드라 폭도 좁다.
+    const width = init.auto ? 420 : 460;
     const w = new BrowserWindow({
-      //  내용 높이 기준(제목 줄 빼고) — 2단계 인증 키를 펼치면 더 길어지니 늘릴 수 있고, 넘치면 창 안에서 내려 본다.
-      width: 480, height: 720, useContentSize: true, minWidth: 420, minHeight: 480, resizable: true, minimizable: false, maximizable: false, fullscreenable: false, show: false,
+      width, height: 420, useContentSize: true, minWidth: width, minHeight: 200, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, show: false,
       title: init.mode === "edit" ? "암호 관리 — 로그인 보기 · 고치기" : init.autoMode === "update" ? "암호 관리 — 비밀번호 바꾸기" : "암호 관리 — 로그인 저장",
       ...(parent ? { parent, modal: true } : {}),
       backgroundColor: osThemeBg(), autoHideMenuBar: true,
@@ -2162,9 +2181,10 @@ function openVaultSaveWindow(init, onSubmit) {
     w.webContents.on("will-navigate", (ev) => ev.preventDefault());
     w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     let settled = false;
-    const st = { win: w, init, saved: false, onSubmit, finish: (r) => { if (!settled) { settled = true; resolve(r); } } };
+    const st = { win: w, init, saved: false, shown: false, onSubmit, finish: (r) => { if (!settled) { settled = true; resolve(r); } } };
     vaultSave = st;
-    w.once("ready-to-show", () => { w.show(); w.focus(); });
+    //  보통은 첫 fit 에서 보인다. 창이 높이를 못 알려 와도(그림이 늦다 · 오류) 잠깐 뒤 그대로 보인다 — 묻는 창이 안 뜨는 일은 없게.
+    w.once("ready-to-show", () => { setTimeout(() => { if (!st.shown && !w.isDestroyed()) { st.shown = true; w.show(); w.focus(); } }, 400); });
     w.on("closed", () => { if (vaultSave === st) vaultSave = null; st.finish({ outcome: "declined", reason: "사람이 저장하지 않고 창을 닫았습니다." }); });
     w.loadFile(join(HERE, "..", "renderer", "vault-save.html"));
   });
@@ -2208,6 +2228,20 @@ ipcMain.handle("lively-vault-save:close", (e) => {
   if (!fromSaveWin(e)) return { ok: false };
   vaultSave.win.close();
   return { ok: true };
+});
+//  창 높이를 내용에 맞춘다 — 창이 잰 내용 높이(숫자 하나)를 화면 작업영역 안으로 잘라 쓴다. 폭은 그대로. 첫 맞춤 뒤에 보인다.
+ipcMain.handle("lively-vault-save:fit", (e, h) => {
+  if (!fromSaveWin(e)) return { ok: false };
+  const st = vaultSave;
+  const w = st.win;
+  let area = 0;
+  try { area = screen.getDisplayMatching(w.getBounds()).workArea.height; } catch { area = 0; }
+  const height = saveWindowHeight(h, area);
+  if (height == null) return { ok: false };
+  const [cw] = w.getContentSize();
+  w.setContentSize(cw, height);
+  if (!st.shown) { st.shown = true; w.show(); w.focus(); }
+  return { ok: true, height };
 });
 
 //  새 로그인 — 탭(id)을 주면 그 탭의 **실제 주소**(메인이 직접 읽는다)로 사이트를 채운다. AI 가 부탁한 이름 · 말은 창에 글로만 보인다.
@@ -2516,6 +2550,21 @@ function vaultAutosaveAsk(tab, on, cand) {
   });
 }
 // 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
+// 웹 칸 새 탭 — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 요청을 받은 화면만(id 로 확인).
+ipcMain.handle(IPC_WEB.BROWSER_TAB_READY, (e) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const host = e.sender;
+  tabRouter.ready(host);
+  if (!tabHostsWatched.has(host)) {
+    tabHostsWatched.add(host);
+    host.on("did-navigate", () => { tabRouter.unready(host); });   // 다시 실린 화면은 다시 알릴 때까지 받지 않는다
+  }
+  return { ok: true };
+});
+ipcMain.handle(IPC_WEB.BROWSER_OPEN_TAB_ANSWER, (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  return { ok: tabRouter.answer(e.sender, arg) };
+});
 ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
   const host = e.sender;

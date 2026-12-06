@@ -13,7 +13,7 @@ import { parseSse, retryDelay, stableConnection } from './sse.js';
 import { normWebUrl } from './web-url.js';
 import {
   type BTab, type TabDialog, AI_WARM_MS, aiBusy, allTabs, answerDialog, blankTab, cancelHandoff, destroyTab, dialogBridge, dialogOpened, dismissDialogs, dockScale,
-  ensureCapturable, ensureTab, getTab, keyOfTab, markAi, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
+  ensureCapturable, ensureTab, getTab, keyOfTab, markAi, nextTabKey, onTabEvent, requestHandoff, requestReveal, sessionOfKey, storedUrls, tabNoOfKey,
   tabVisible, tabsOfSession, wakeTab,
 } from './browser-tabs.js';
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
@@ -484,11 +484,7 @@ async function exec(t: BTab, src: string, ms = 20_000): Promise<any> {
 async function opTabs(S: string, a: Record<string, any>): Promise<unknown> {
   const action = String(a.action || 'list');
   if (action === 'new') {
-    const nos = new Set<number>([...tabsOfSession(S).map((t) => Number(tabNoOfKey(t.key))),
-      ...Object.keys(storedUrls()).filter((k) => sessionOfKey(k) === S).map((k) => Number(tabNoOfKey(k)))]);
-    let n = 1;
-    while (nos.has(n)) n++;
-    const key = keyOfTab(S, n);
+    const key = nextTabKey(S);
     //  주소를 먼저 검사한다 — 정규화는 지금 http(s) 아니면 검색어로 바꾸지만, 그 불변식을 여기서도 못 박는다(file: · javascript: 를 싣지 않게).
     const u = a.url ? normWebUrl(String(a.url)) : '';
     if (a.url && !/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
