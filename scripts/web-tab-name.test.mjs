@@ -33,6 +33,6 @@ ok(/if \(typeof r\?\.title === 'string'\) curTitle = r\.title; else if \(u !== c
 ok(/ctx\.setTabTitle\?\.\(webTabName\(null, u\)\)/.test(parts), "W3 iframe 칸은 사이트 이름");
 ok(!/setTabTitle\?\.\([^)]*new URL\([^)]*\)\.host/.test(parts + remote), "W4 host 를 손으로 잘라 이름 짓던 옛 길은 남지 않았다");
 const btabs = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
-ok(/addEventListener\('did-navigate', \(\) => \{ t\.secretAt = 0; t\.title = '';/.test(btabs), "W5 데스크톱 webview 는 새 문서로 가면 앞 제목을 버린다 — 새 주소 옆에 옛 제목이 남지 않게");
+ok(/addEventListener\('did-navigate', \(\) => \{[^}]*\bt\.title = '';/.test(btabs), "W5 데스크톱 webview 는 새 문서로 가면 앞 제목을 버린다 — 새 주소 옆에 옛 제목이 남지 않게");
 
 console.log(`\n# ${pass} passed`);
