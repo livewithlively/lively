@@ -354,7 +354,10 @@ try {
       const key = [phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : [])].join(" ");
       const stateFile = join(FLAG_DIR, `${boxId}.state`);
       let last = ""; try { last = readFileSync(stateFile, "utf8").trim(); } catch { /* 첫 보고 */ }
-      if (last !== key || !cooling(stateFile, 60_000)) {
+      //  #5964 — 다른 훅이 막아 이어 간 턴의 끝(Stop · stop_hook_active)은 스로틀을 뚫는다. 막힌 첫 Stop 이 이미 같은 idle 을 보냈고
+      //   (게이트웨이는 그 idle 을 «이어 간다» 로 버렸다), 이어 간 말에 도구가 없으면 사이에 busy 도 없다 — 거르면 진짜 끝이 안 간다.
+      const continued = event === "Stop" && (input?.stop_hook_active === true || input?.stopHookActive === true);
+      if (last !== key || continued || !cooling(stateFile, 60_000)) {
         mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
         writeFileSync(stateFile, key);
         jobs.push(post("/active", report));
