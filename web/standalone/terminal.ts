@@ -363,7 +363,8 @@ export function joinRows(rows: string[], soft: boolean[], row: number, cols: num
     //  URL 이 든 낱말(`https://…` 의 `:` 뒤도 `/` 로 시작한다)은 URL 이음(urlJoin)의 몫이다.
     if (!head || tok.includes('://') || !nw) return null;   // ① (`/clear` 같은 명령 뒤에 이어 붙어도 pathMatches 가 경로로 안 읽는다)
     // Codex는 경로 자체가 한 행보다 짧아도, 앞의 설명 뒤 남은 폭에서 경로를 자른다.
-    if (a.length >= cols - 1 && !pathLinkTarget(head.replace(/\u0000/g, ''))) return 'hard';
+    const complete = pathLinkTarget(head.replace(/\u0000/g, ''));
+    if (a.length >= cols - 1 && (!complete || /^[A-Za-z0-9]{1,9}[)\],;!?]?$/.test(nw[2]))) return 'hard';
     return a.length + 1 + nw[2].length > cols - 1 ? 'space' : null;                                     // ② 낱말 줄바꿈
   };
   let top = row;
@@ -399,7 +400,13 @@ function rowLinkMatches(text: string, seams: number[]): ReturnType<typeof linkMa
     const positions = cuts.map((s) => text.slice(m.start, s).replace(/\u0000/g, '').length);
     let alts = [m.url];
     if (positions.length <= 3) {
-      for (const at of positions.reverse()) alts = alts.flatMap((p) => [p, p.slice(0, at) + ' ' + p.slice(at)]);
+      for (const at of positions.reverse()) {
+        alts = alts.flatMap((p) => [p, p.slice(0, at) + ' ' + p.slice(at)]);
+        // .m|d처럼 확장자 안에서 끊겼을 수도, 완성된 파일 뒤의 새 문장일 수도 있다.
+        const prefix = m.url.slice(0, at);
+        if (pathLinkTarget(prefix)) alts.push(prefix);
+      }
+      alts = alts.filter((p) => pathLinkTarget(p)?.kind === 'project');
     } else alts = [];
     if (wrappedPathAlts.size > 64) wrappedPathAlts.clear();
     wrappedPathAlts.set(m.url, alts);
@@ -510,14 +517,20 @@ export function openPathFromTerminal(p: string): void {
 /** 후보가 하나만 실제로 존재할 때 연다. 권한 거절·통신 실패·동명이면 다른 파일을 추측하지 않는다. */
 export async function resolveWrappedPath(alts: string[]): Promise<string | null> {
   if (!alts.length || alts.length > 8) return null;
+  const candidates = new Map<string, { p: string; id: number; rel: string }>();
+  for (const p of alts) {
+    const t = pathLinkTarget(p);
+    if (t?.kind !== 'project') return null;
+    // 노드의 절대 경로 앞부분이 달라도 프로젝트 번호와 상대 경로가 같으면 같은 파일이다.
+    const key = JSON.stringify([t.id, t.rel]);
+    if (!candidates.has(key)) candidates.set(key, { p, id: t.id, rel: t.rel });
+  }
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), 2000);
   try {
-    const found = await Promise.all([...new Set(alts)].map(async (p) => {
-      const t = pathLinkTarget(p);
-      if (t?.kind !== 'project') return { p, status: 0 };
+    const found = await Promise.all([...candidates.values()].map(async ({ p, id, rel }) => {
       try {
-        const r = await fetchAuth('/api/ui/v6/projects/' + t.id + '/file?path=' + encodeURIComponent(t.rel) + '&download=1', { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
+        const r = await fetchAuth('/api/ui/v6/projects/' + id + '/file?path=' + encodeURIComponent(rel) + '&download=1', { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
         return { p, status: r.status };
       } catch (_) { return { p, status: 0 }; }
     }));

@@ -16,11 +16,11 @@ await t('E1 설명 뒤에서 잘린 경로 — 자체 길이가 창보다 짧아
 });
 
 await t('E2 한글·밑줄·영문 경계와 오른쪽 한 칸 여백 — 클릭과 밑줄 모두 원래 경로', () => {
-  for (const cut of [target.indexOf('장'), target.indexOf('_v1'), target.indexOf('v1')]) {
+  for (let cut = 1; cut < target.length; cut++) {
     for (const margin of [0, 1]) {
       const rows = [cells('  파일 (' + target.slice(0, cut)), cells('  ' + target.slice(cut) + ')')];
       const cols = rows[0].length + margin;
-      assert.equal(m.urlAtCell(rows, [false, false], 1, 3, cols), target);
+      assert.equal(m.urlAtCell(rows, [false, false], 1, 2, cols), target);
       assert.equal(m.urlSpansAt(rows, [false, false], 1, cols)[0].url, target);
     }
   }
@@ -94,6 +94,11 @@ try {
     assert.equal(await m.resolveWrappedPath(['docs/a.md', '/w/project/5918/../a.md']), null);
     assert.equal(asks.length, 0);
   });
+  await t('E12b 절대 경로 앞부분이 달라도 같은 프로젝트 파일은 한 번만 확인한다', async () => {
+    mockFetch(() => 200);
+    assert.equal(await m.resolveWrappedPath([a, a.replace('/w/', '/other/'), a]), a);
+    assert.equal(asks.length, 1);
+  });
   await t('E13 요청이 멎어도 중단되어 끝난다', async () => {
     const set = window.setTimeout, clear = window.clearTimeout;
     let timeout;
@@ -123,6 +128,23 @@ try {
       assert.equal(asks.length, 2);
       assert.equal(opened.length, 1);
       assert.equal(new URLSearchParams(new URL(opened[0]).hash.split('?')[1]).get('path'), 'project/5918/초안 _v1.md');
+    } finally { window.parent = oldParent; window.open = oldOpen; }
+  });
+  await t('E15 확장자를 포함한 모든 글자 경계에서 실제 파일 확인 후 같은 뷰어 주소를 연다', async () => {
+    const oldParent = window.parent, oldOpen = window.open;
+    let opened;
+    window.parent = window;
+    window.open = (url) => { opened = url; };
+    mockFetch((p) => p === target.split('/').pop() ? 200 : 404);
+    try {
+      for (let cut = 1; cut < target.length; cut++) {
+        opened = undefined;
+        const rows = [cells('  설명 (' + target.slice(0, cut)), cells('  ' + target.slice(cut) + ')')];
+        m.openPathFromTerminal(m.urlAtCell(rows, [false, false], 1, 2, rows[0].length));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.ok(opened, 'cut=' + cut);
+        assert.equal(new URLSearchParams(new URL(opened).hash.split('?')[1]).get('path'), 'project/5918/' + target.split('/').pop());
+      }
     } finally { window.parent = oldParent; window.open = oldOpen; }
   });
 } finally { globalThis.fetch = originalFetch; }
