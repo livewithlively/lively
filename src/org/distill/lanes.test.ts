@@ -2,11 +2,12 @@
 //  실행: npm run build && node dist/org/distill/lanes.test.js
 //  사양의 엣지 표 한 행 = 테스트 하나(행 번호를 이름 앞에 둔다). 사양: 프로젝트 #4194 검토 지식 · 이 파일 머리의 표.
 import assert from "node:assert/strict";
-import { assertLaneFields, isActiveLane, isClaimingLane, isAutoDisabledLane, AUTO_DISABLED_MARK, laneMarker, KNOWLEDGE_ONLY_FIELDS, SOURCE_ONLY_FIELDS } from "./lanes.js";
+import { assertLaneFields, isActiveLane, isClaimingLane, isAutoDisabledLane, AUTO_DISABLED_MARK, laneMarker, KNOWLEDGE_ONLY_FIELDS, SOURCE_ONLY_FIELDS, collectLaneBatches } from "./lanes.js";
 import { isAutoDisabledLane as distillerIsAuto } from "./distiller.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
+const ta = async (name: string, fn: () => Promise<void>): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
 
 // ══ 레인이 실제로 일하나(isActiveLane) — 크론 대상·커버리지·파이프라인 «켜진 수» 가 이 한 판정을 쓴다 ══
 //  (행 1~4 의 laneInputOf 는 적대검증 뒤 폐기 — 쓰기 op 를 이름으로 갈라 input 파라미터가 없어졌다.)
@@ -105,6 +106,55 @@ t("[17] confidence_below(재분류 문턱)도 폐지된 설정 — 카테고리 
 // ══ 두 목록은 서로 겹치지 않는다 — 겹치면 그 필드는 어느 쪽에서도 저장 못 한다 ══
 t("[16] 자료 전용·카테고리 붙이기 전용 필드 목록은 서로소", () => {
   assert.deepEqual(SOURCE_ONLY_FIELDS.filter((f) => KNOWLEDGE_ONLY_FIELDS.includes(f)), []);
+});
+
+// ══ 레인별 배치 준비(collectLaneBatches) — 한 레인의 실패가 잡 전체를 세우지 않는다 ══
+type Lane = { key: string; fail?: string; empty?: boolean };
+const buildLane = async (l: Lane): Promise<string | null> => {
+  if (l.fail) throw new Error(l.fail);
+  return l.empty ? null : `batch:${l.key}`;
+};
+const keyOf = (l: Lane): string => l.key;
+
+await ta("[L1] 가운데 레인이 실패해도 앞뒤 레인 배치는 나오고, 실패는 그 레인 이름·메시지로 남는다", async () => {
+  const calls: Array<[string, string]> = [];
+  const r = await collectLaneBatches([{ key: "a" }, { key: "b", fail: "statement timeout" }, { key: "c" }], keyOf, buildLane, {
+    one: false, onError: async (l, error) => { calls.push([l.key, error]); },
+  });
+  assert.deepEqual(r.batches, ["batch:a", "batch:c"]);
+  assert.deepEqual(r.laneErrors, [{ distiller: "b", error: "statement timeout" }]);
+  assert.equal(r.allFailed, false, "일부 실패를 잡 실패로 올리면 브레이커가 멀쩡한 레인까지 끈다");
+  assert.deepEqual(calls, [["b", "statement timeout"]]);
+});
+await ta("[L2] 시도한 레인이 전부 실패하면 allFailed — DB 장애 같은 공통 원인은 잡 실패로 올린다", async () => {
+  const r = await collectLaneBatches([{ key: "a", fail: "x" }, { key: "b", fail: "y" }], keyOf, buildLane, { one: false });
+  assert.deepEqual(r.batches, []);
+  assert.deepEqual(r.laneErrors.map((e) => e.distiller), ["a", "b"]);
+  assert.equal(r.allFailed, true);
+});
+await ta("[L3] 인박스가 전부 비었으면(build 가 null) 실패가 아니다", async () => {
+  const r = await collectLaneBatches([{ key: "a", empty: true }, { key: "b", empty: true }], keyOf, buildLane, { one: false });
+  assert.deepEqual(r.batches, []);
+  assert.deepEqual(r.laneErrors, []);
+  assert.equal(r.allFailed, false);
+});
+await ta("[L4] 레인이 하나도 없으면 실패가 아니다", async () => {
+  const r = await collectLaneBatches<Lane, string>([], keyOf, buildLane, { one: false });
+  assert.deepEqual(r, { batches: [], laneErrors: [], allFailed: false });
+});
+await ta("[L5] one=true 에서 첫 레인이 실패하면 다음 레인 배치 하나만 내고 멈춘다", async () => {
+  const built: string[] = [];
+  const r = await collectLaneBatches([{ key: "a", fail: "x" }, { key: "b" }, { key: "c" }], keyOf, async (l) => { built.push(l.key); return buildLane(l); }, { one: true });
+  assert.deepEqual(r.batches, ["batch:b"]);
+  assert.deepEqual(built, ["a", "b"], "배치를 하나 냈으면 뒤 레인은 조회하지 않는다");
+  assert.equal(r.allFailed, false);
+});
+await ta("[L6] 실패 기록(onError)이 reject 해도 배치 준비는 끝까지 간다", async () => {
+  const r = await collectLaneBatches([{ key: "a", fail: "x" }, { key: "b" }], keyOf, buildLane, {
+    one: false, onError: async () => { throw new Error("record failed"); },
+  });
+  assert.deepEqual(r.batches, ["batch:b"]);
+  assert.deepEqual(r.laneErrors, [{ distiller: "a", error: "x" }]);
 });
 
 console.log(`\n${pass} passed`);

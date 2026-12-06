@@ -5,6 +5,7 @@ import { resolveSessionTmux, injectToSession, resolveJobRunner, explicitRunner, 
 import { logger } from "../../log.js";
 import { BINARY_TRIAGE_RULE } from "../../org/distill/binary-triage.js";
 import type { DistillerRow } from "../../org/distill/distiller.js";
+import type { LaneError } from "../../org/distill/lanes.js";
 
 // 자료 distill 주입(#541) — map_unmapped 의 자료판. 미증류 source 가 있을 때만 상시세션에 distill 프롬프트 주입.
 //  fire-and-forget(주입까지가 잡 책임 — 증류는 세션이 수 분에 걸쳐 knowledge_save+source_link_knowledge 로 수행).
@@ -27,8 +28,9 @@ async function injectBatch(params: Record<string, unknown>): Promise<{ status: s
   // #1289 증류기 해소. 세션은 한 번에 한 작업이라 **매 틱 하나만** 주입한다(N개 동시 주입은 세션에 쌓이기만 한다).
   const pick = await pickDistillerBatch(params, { one: true });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
-  if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, session: sessionRef } };
-  if (!pick.batches.length) return idleSummary(pick.considered, { session: sessionRef });
+  const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
+  if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, session: sessionRef, ...laneErrors } };
+  if (!pick.batches.length) return idleSummary(pick.considered, { session: sessionRef, ...laneErrors });
   const b = pick.batches[0];
 
   let tmuxSession: string;
@@ -62,8 +64,9 @@ export async function runDistillHeadless(params: Record<string, unknown>, jobId:
 async function enqueueBatches(params: Record<string, unknown>, jobId: string, createdBy: string | null): Promise<{ status: string; summary: unknown }> {
   const pick = await pickDistillerBatch(params, { one: false });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
-  if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped } };
-  if (!pick.batches.length) return idleSummary(pick.considered, {});
+  const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
+  if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, ...laneErrors } };
+  if (!pick.batches.length) return idleSummary(pick.considered, laneErrors);
   const { laneMarker } = await import("../../org/distill/lanes.js");
   const jobs = await distillJobIdsSafe();
   const out: unknown[] = [];
@@ -109,7 +112,7 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
     else if (acceptedId != null) await markStrandedSeenSafe(b.ids, acceptedId);
     out.push({ distiller: b.key, status: r.status, ...(r.summary as Record<string, unknown>) });
   }
-  return { status: "ok", summary: { batches: out, ...(params.lanes_only === true ? { lanes_only: true } : {}) } };
+  return { status: "ok", summary: { batches: out, ...laneErrors, ...(params.lanes_only === true ? { lanes_only: true } : {}) } };
 }
 
 /** 증류 잡의 액션 — 이 파일이 그 실행을 정의한다. */
@@ -121,6 +124,8 @@ export interface DistillRunPlan {
   /** sources = 이번 기본 기준 배치 · total = 앞으로 그 배치들이 집을 전체. */
   unassigned: { sources: number; total: number } | null;
   notice: string | null; skipped: string | null; error: string | null;
+  /** 배치 준비에 실패해 이번 실행에서 빠질 레인. 나머지 레인은 그대로 나간다. */
+  lane_errors: LaneError[];
 }
 
 /**
@@ -146,7 +151,7 @@ export async function planDistillRun(action: string, params: Record<string, unkn
     unassigned = { sources: fallback.ids.length, total };
     notice = `맡은 증류기가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류기 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
   }
-  return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null };
+  return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null, lane_errors: pick.laneErrors ?? [] };
 }
 
 interface DistillBatch {
@@ -184,7 +189,7 @@ async function onboardingHoldsDistill(): Promise<boolean> {
 //  · 미지정 → enabled 증류기 전부(배정 순서). one=true 면 그중 잔량 있는 첫 하나만.
 //  · 증류기가 하나도 등록 안 됐으면 **구 전역 동작으로 폴백**(기존 잡 무중단 + 증류기 설정 전에도 바로 쓸 수 있게).
 async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: boolean }):
-  Promise<{ batches: DistillBatch[]; considered: number; error?: string; skipped?: string; claiming?: DistillerRow[] }> {
+  Promise<{ batches: DistillBatch[]; considered: number; error?: string; skipped?: string; claiming?: DistillerRow[]; laneErrors?: LaneError[] }> {
   //  (#5167) 처음 설정을 막 끝낸 사람이 있고 리브가 아직 정리 지시를 안 받았으면 쉰다 — 기본 증류가 올린 파일을 카테고리 없이 먼저
   //   집으면 리브가 세울 레인이 빈손이 된다(org/liv/setup-status.ts 머리말). 리브가 지시를 받거나(distill_at) 하루가 지나면 풀린다.
   //   레인을 이름으로 부른 잡(params.distiller)은 쉬지 않는다 — 그런 잡은 사람이나 리브가 그 레인을 골라 세운 것이다.
@@ -251,20 +256,28 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   //   (그 레인 자료를 «방치» 로 세거나, 켜진 레인이 전부 전용이라고 전역 폴백으로 떨어지면 다시 두 번 나간다).
   const { servedDistillers } = await import("../../org/distill/ensure-job.js");
   const serve = servedDistillers(enabled, await dedicatedDistillersSafe());
-  const batches: DistillBatch[] = [];
-  for (const d of serve) {
+  const { collectLaneBatches } = await import("../../org/distill/lanes.js");
+  const { batches, laneErrors, allFailed } = await collectLaneBatches<DistillerRow, DistillBatch>(serve, (d) => d.key, async (d) => {
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));   // #4824 같은 대상끼리
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
     const threadKn = await listThreadKnowledge(inbox);
-    if (!inbox.length) continue;
+    if (!inbox.length) return null;
     const ids = inbox.map((s) => Number(s.id));
-    batches.push({
+    return {
       distillerId: d.id, key: d.key, ids, backlog: await countDistillerBacklog(d, all),
       prompt: buildDistillerPrompt({ distiller: d, rows: inbox, policySummary, threadKnowledge: threadKn, writingFormat, lockEnforced }),
       targeting: buildDistillerTargeting(d, inbox, threadKn, lockEnforced),
       requester: d.requester, harness: d.harness, model: d.model, effort: d.effort,
-    });
-    if (opt.one) break;   // 세션 주입판 — 매 틱 하나만.
+    };
+  }, {
+    one: opt.one,   // 세션 주입판 — 매 틱 하나만.
+    onError: async (d, error) => {
+      logger.warn(`distill: 레인 '${d.key}' 배치 준비 실패 — 이 레인만 건너뛴다: ${error}`);
+      await recordDistillerRunSafe(d.id, "error", { error });
+    },
+  });
+  if (allFailed) {
+    return { batches: [], considered: enabled.length, error: "켜진 증류기 전부 배치 준비 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · ") };
   }
 
   //  ── 아무도 안 집는 자료를 폴백이 받는다(#1631, 원준님 2026-08-31) ──
@@ -296,8 +309,9 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
     }
   }
   //  (#5235) 여기서 idleSummary 로 넘기면 «stranded: 0» 이라고 말하게 된다 — 뺀 것이지 없는 것이 아니다.
-  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: "켜진 증류기 몫에 새로 낼 자료가 없습니다 — 맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다" };
-  return { batches, considered: enabled.length, claiming };
+  const failed = laneErrors.length ? { laneErrors } : {};
+  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: "켜진 증류기 몫에 새로 낼 자료가 없습니다 — 맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
+  return { batches, considered: enabled.length, claiming, ...failed };
 }
 
 //  «할 일 없음» 을 말하기 전에 **실제로 센다**(#1631, 원준님 2026-08-31).

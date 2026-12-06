@@ -192,7 +192,7 @@ const cronRunPlan: Capability = {
   name: "cron_run_plan",
   title: "증류 잡 실행 계획",
   description: "증류 잡(distill_sources·distill_sources_headless)을 지금 돌리면 무엇이 나갈지만 돌려준다 — 접수하지 않고 AI 도 안 부르며 잡 기록도 안 바뀐다. " +
-    "plan.lanes = 레인별 이번 배치 · plan.unassigned = 맡은 레인이 없어 기본 기준으로 나갈 자료(sources 이번 · total 앞으로 나갈 전체, 없으면 null) · plan.notice · plan.skipped(안 도는 이유). " +
+    "plan.lanes = 레인별 이번 배치 · plan.unassigned = 맡은 레인이 없어 기본 기준으로 나갈 자료(sources 이번 · total 앞으로 나갈 전체, 없으면 null) · plan.notice · plan.skipped(안 도는 이유) · plan.lane_errors(배치 준비에 실패해 이번에 빠질 레인 — 나머지 레인은 그대로 나간다). " +
     "판정은 실행과 같은 코드다. 증류가 아닌 잡이면 400, 없는 잡이면 404.",
   scope: "memory",
   input: {

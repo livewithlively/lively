@@ -100,8 +100,8 @@ const pick = (() => {
 
 test("W1 ★ 전체 잡 경로는 전용 잡이 켜진 증류기를 배치에서 뺀다(판정은 위 S·D 의 순수 함수)", () => {
   assert.match(pick, /const serve = servedDistillers\(enabled, await dedicatedDistillersSafe\(\)\);/);
-  assert.match(pick, /for \(const d of serve\) \{/, "배치는 serve 로 만든다");
-  assert.ok(!/for \(const d of enabled\) \{/.test(pick), "켜진 증류기 전부로 배치를 만들던 옛 루프가 남지 않는다");
+  assert.match(pick, /collectLaneBatches<DistillerRow, DistillBatch>\(serve,/, "배치는 serve 로 만든다");
+  assert.ok(!/collectLaneBatches<DistillerRow, DistillBatch>\(enabled,/.test(pick) && !/for \(const d of enabled\) \{/.test(pick), "켜진 증류기 전부로 배치를 만들던 옛 경로가 남지 않는다");
 });
 test("W2 ★ 폴백 판정은 켜진 증류기 전부로 — 켜진 레인이 모두 전용이어도 전역 폴백으로 떨어지지 않는다", () => {
   //  claiming = 켜진 레인 전부 + 자동 정지 레인(isAutoDisabledLane) — enabled 의 상위집합이라 이 계약을 그대로 지킨다.
