@@ -32,8 +32,8 @@ import { api, el, toast } from '../core.js';
 import { isAiHarness, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
-import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';
-import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
+import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
+import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
 export { defaultNodeId, nodeCanRunAi, runPrefs, saveRunPrefs, type RunNode, type RunPrefs } from './run-prefs.js';
 
@@ -113,6 +113,8 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
         cached.nodes = ns;
+        //  #5962 중앙 모델 목록도 같은 답에 온다 — 탭을 오래 열어 둬도 새 모델이 따라온다(구 게이트웨이는 안 준다 → 그대로).
+        if (out && out.central && typeof out.central === 'object') cached.central = out.central.models && typeof out.central.models === 'object' ? out.central.models : null;
         return ns;
       })
       // 못 받으면 **지금 아는 대로** 간다 — 여기서 빈 목록을 내면 «노드가 하나도 없다» 로 읽혀 중앙으로 폴백한다.

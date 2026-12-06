@@ -26,9 +26,9 @@ import { logger } from "../log.js";
 import { carrySessionDismissals, closeSessionAppInstances } from "../org/store/app-instances.js";   // 세션의 앱 인스턴스 정체성(#1954)
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
 import { hereSlug, notifyAccountOf } from "../v6/notify-scope.js";
-import { harnessInstalled } from "./harness-installed.js";
-import { MENU_HARNESSES, modelAllowed, modelEfforts, type ModelMenu, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 codex 모델 목록
-import { memberModelMenus } from "./member-model-menus.js";   // #4970 — 설치 여부(게이트웨이 전용 — 노드 번들 밖)
+import { harnessInstalled } from "./harness-installed.js";   // #4970 — 설치 여부(게이트웨이 전용 — 노드 번들 밖)
+import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts, type ModelMenu, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 codex 모델 목록
+import { memberModelMenus } from "./member-model-menus.js";
 import { prepareMemberSeat, awaitMemberSeat } from "./login-seat-prep.js";   // #4970 — 로그인 전 서버 계정(게이트웨이 전용)
 import { roots, HARNESSES, listSessions, listRestorableSessions, createSession, killSession, editSession, applyValidatedInvites, canAttach, isReportedPhase, isBgCount, isReportedSched, getSessionLabel, getSessionProject, sessionDir, sessionGone, sessionGoneVerdict, profileStatus, profileStatusFor, provisionProfile, provisionMemberOs, memberOsStatus, aiAccountStatus, aiAccountLogout, aiLoginCheck, ensureMemberOsUser, memberOsState, memberProvisioning, clearProvisionFailure, sessionOsUser, harnessHasCredential, validateInvites, type SessionInfo, type CreateInput } from "./terminal-sessions.js";
 import { SESSION_STARTING_GRACE_MS } from "./sessions.js";   // #4065 — 갓 만든 세션을 «중단됨» 으로 내지 않는 창(배럴 비노출 — 모듈에서 직접)
@@ -387,13 +387,17 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     //  전체 config 를 다시 부르면 구성원 목록·프로필·OS 프로비저닝 조회까지 따라와 비싸므로 이 축만 준다.
     if (String(req.query.only ?? "") === "nodes") {
       res.setHeader("Cache-Control", "no-store");
-      res.json({ nodes: await runNodesFor(idOf(userOf(req))) });
+      //  #5962 중앙 모델 목록도 함께 — 탭을 오래 열어 둬도 새 모델이 따라온다(기억이 있으면 왕복 없이 바로 준다).
+      const [nodes, central] = await Promise.all([runNodesFor(idOf(userOf(req))), centralModelsFor(req)]);
+      res.json({ nodes, central: { models: central } });
       return;
     }
     // 초대 후보 = 활성 구성원(시스템 계정 제외). 세션 owner id = org_member.id 라 그대로 매칭됨.
     const members = (await listMembers().catch(() => []))
       .filter((m) => m.state !== "inactive" && m.kind !== "system")
       .map((m) => ({ id: m.id, name: m.display_name || m.id, kind: m.kind }));
+    //  노드 목록과 중앙 모델 목록은 함께 받는다(멤버 홈 읽기는 기억이 비었을 때만 기다린다 — harness-models makeMenuMemo).
+    const [nodes, centralModels] = await Promise.all([runNodesFor(idOf(userOf(req))), centralModelsFor(req)]);
     res.setHeader("Cache-Control", "no-store");
     res.json({
       //  세션 만들기 폼의 자리 고르기 — 세션을 열지 않는 자리(#4673 apps)는 싣지 않는다(골라도 #4687 판정이 400 으로 막는다).
@@ -426,9 +430,9 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       //  아래 requireCreatableNode 와 **같은 술어**를 쓴다 — 목록과 게이트가 갈리면 고른 뒤 403 이 난다.
       //  admin 예외는 두지 않는다(남의 개인 PC 가 관리자에게 선택지로 보이면 그게 이 정책의 구멍이다).
       //  online 이어야 실제 생성 가능(폼이 비활성 표시).
-      nodes: await runNodesFor(idOf(userOf(req))),
+      nodes,
       //  #5962 중앙 컴퓨터에서 열 때의 모델 목록 — 내 홈의 codex 가 받아 둔 것(없으면 null → 화면은 카탈로그). 노드는 nodes[].models.
-      central: { models: await centralModelsFor(req) },
+      central: { models: centralModels },
     });
   }));
 
@@ -1412,7 +1416,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const make = h.runtimeCmd?.[w.axis];
       if (!make) throw new HttpError(409, `${h.label} 세션은 여기서 ${w.ko}를 바꿀 수 없습니다 — 터미널에서 바꿔 주세요.`);
       const choices = (h.flags.find((f) => f.name === w.flag)?.choices ?? []).filter(Boolean);
-      const known = w.axis === "model" ? modelAllowed(choices, menu, w.v) : choices.includes(w.v);
+      const known = w.axis === "model" ? modelAllowed(choices, menu, w.v)
+        : effortAllowed(choices, menu, wantModel || String(st?.flags?.["--model"] ?? ""), w.v);
       if (!known) throw new HttpError(400, `${h.label} 가 아는 ${w.ko}가 아닙니다: ${w.v}`);
       cmds.push(make(w.v));
     }

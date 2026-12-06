@@ -15,14 +15,16 @@
 //   W1 메뉴 입히기 — `--model` 선택지는 '' + 그 목록(카탈로그 바꿈) · 강도는 덮기 · 다른 플래그 그대로 · 메뉴 없음/빈 메뉴 → 같은 객체
 //   A1 서버 검사 — 카탈로그 ∪ 그 컴퓨터 · 둘 다 없음 → 거절 · 강도는 그 컴퓨터가 먼저
 //   F1 자리 — 홈을 주면 `<홈>/.codex/models_cache.json` · 안 주면 CODEX_HOME → HOME
+//   A2 강도 값 — 카탈로그 강도 ∪ 그 컴퓨터가 그 모델에 말한 강도(모델을 모르면 카탈로그만)
 //   R1 읽기 — read 가 던져도 null · 메뉴는 codex 키로
-//   G1~G4 배선 — 세션 만들기 · 떠 있는 세션 전환 · 노드 보고 · 게이트웨이 저장이 이 판정을 탄다
+//   M1~M7 기억(makeMenuMemo) — 첫 읽기 · 기억 · 오래되면 지난 값을 주며 갱신 · 겹친 읽기 하나 · fresh · 늦으면 지난 값+잠깐 기억 · 던지면 null
+//   G1 배선 — 세션 만들기 · 떠 있는 세션 전환 · 노드 · 게이트웨이가 이 판정·기억을 부른다(부른다는 사실만 — 식은 위 표가 잰다)
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  cleanModelMenu, cleanModelMenus, codexModelsCacheFile, modelAllowed, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
+  cleanModelMenu, cleanModelMenus, codexModelsCacheFile, effortAllowed, makeMenuMemo, modelAllowed, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
 } from "./harness-models.js";
 
 const ALL = ["low", "medium", "high", "xhigh", "max", "ultra"];
@@ -121,6 +123,16 @@ test("[A1] 서버 검사 — 카탈로그 ∪ 그 컴퓨터, 강도는 그 컴�
   assert.equal(modelEfforts(CODEX.effortsByModel, menu, "gpt-9"), undefined, "둘 다 모르면 거르지 않는다");
 });
 
+test("[A2] 강도 값 — 카탈로그 강도 ∪ 그 컴퓨터가 그 모델에 말한 강도", () => {
+  const menu = { models: ["gpt-7"], efforts: { "gpt-7": ["low", "hyper"] } };
+  const cat = CODEX.flags[1].choices;
+  assert.equal(effortAllowed(cat, menu, "gpt-7", "hyper"), true, "새 강도 이름도 그 컴퓨터가 말하면 받는다");
+  assert.equal(effortAllowed(cat, menu, "gpt-6-sol", "hyper"), false, "다른 모델의 강도로는 안 받는다");
+  assert.equal(effortAllowed(cat, menu, undefined, "hyper"), false, "모델을 모르면 카탈로그만");
+  assert.equal(effortAllowed(cat, null, "gpt-7", "high"), true);
+  assert.equal(effortAllowed(cat, null, "gpt-7", "rm -rf"), false);
+});
+
 test("[F1] 목록 파일 자리 — 세션이 쓰는 홈과 같은 규칙", () => {
   assert.equal(codexModelsCacheFile("/home/box_a"), path.join("/home/box_a", ".codex", "models_cache.json"));
   assert.equal(codexModelsCacheFile(undefined, { CODEX_HOME: "/c", HOME: "/h" }), path.join("/c", "models_cache.json"));
@@ -136,37 +148,62 @@ test("[R1] 읽기 — 그 홈의 파일을 codex 키로 · 못 읽으면 null", 
   assert.equal(await readModelMenus(async () => null, "/h"), null);
 });
 
+
+//  기억 시험 — 시계는 손으로 돌리고, 읽기는 손으로 끝낸다(deferred).
+const deferred = <T,>() => { let res!: (v: T) => void, rej!: (e: unknown) => void; const p = new Promise<T>((a, b) => { res = a; rej = b; }); return { p, res, rej }; };
+const tick = () => new Promise((r) => setImmediate(r));
+const A = { codex: { models: ["gpt-6.1-sol"], efforts: {} } }, B = { codex: { models: ["gpt-6.2-sol"], efforts: {} } };
+
+test("[M1~M3] 첫 읽기는 기다리고 · 기억은 바로 · 오래되면 지난 값을 주며 뒤에서 하나만 다시 읽는다", async () => {
+  let t = 0; const calls: string[] = []; let next = deferred<typeof A | null>();
+  const memo = makeMenuMemo((k) => { calls.push(k); return next.p; }, { now: () => t, ttlMs: 100, timeoutMs: 1000 });
+  const first = memo("box_a"); next.res(A);
+  assert.deepEqual(await first, A); assert.deepEqual(calls, ["box_a"]);
+  t = 50; assert.deepEqual(await memo("box_a"), A); assert.equal(calls.length, 1, "M1 ttl 안에서는 안 읽는다");
+  t = 150; next = deferred();
+  assert.deepEqual(await memo("box_a"), A, "M2 오래되면 지난 값을 바로 준다");
+  assert.deepEqual(await memo("box_a"), A); assert.equal(calls.length, 2, "M3 겹친 갱신은 하나만 돈다");
+  next.res(B); await tick(); await tick();
+  assert.deepEqual(await memo("box_a"), B, "갱신이 끝나면 새 값");
+  //  기억이 없을 때 겹친 첫 읽기도 하나
+  next = deferred(); const x = memo("box_b"), y = memo("box_b"); next.res(B);
+  assert.deepEqual([await x, await y], [B, B]); assert.deepEqual(calls.slice(2), ["box_b"], "키마다 따로 · 겹친 첫 읽기는 하나");
+});
+
+test("[M4] fresh 는 기억을 건너뛰고 새로 읽는다(카탈로그에 없는 모델 검사)", async () => {
+  let n = 0; const memo = makeMenuMemo(async () => (++n === 1 ? A : B), { now: () => 0, ttlMs: 1e9 });
+  assert.deepEqual(await memo("k"), A);
+  assert.deepEqual(await memo("k", { fresh: true }), B);
+  assert.deepEqual(await memo("k"), B, "새로 읽은 값이 기억된다");
+});
+
+test("[M5] 늦으면 지난 값(없으면 null)을 주고 잠깐 기억 — 느린 동안 부를 때마다 기다리지 않는다", async () => {
+  let t = 0; let calls = 0; const d = deferred<typeof A | null>();
+  const memo = makeMenuMemo(() => { calls++; return d.p; }, { now: () => t, ttlMs: 100, timeoutMs: 20, retryMs: 50 });
+  const t0 = Date.now();
+  assert.equal(await memo("slow"), null);
+  assert.ok(Date.now() - t0 < 1000);
+  const t1 = Date.now();
+  assert.equal(await memo("slow"), null, "두 번째는 기다리지 않고 바로");
+  assert.ok(Date.now() - t1 < 15, "timeout 을 다시 치르지 않는다");
+  assert.equal(calls, 1, "읽기는 하나만 계속 돈다");
+  d.res(A); await tick(); await tick();
+  assert.deepEqual(await memo("slow"), A, "늦게 끝난 읽기가 기억을 갈아 끼운다");
+});
+
+test("[M6~M7] 읽기가 던지면 null 을 기억 · 키끼리 안 섞인다", async () => {
+  const memo = makeMenuMemo(async (k) => { if (k === "bad") throw new Error("EACCES"); return k === "a" ? A : B; }, { now: () => 0 });
+  assert.equal(await memo("bad"), null);
+  assert.deepEqual(await memo("a"), A);
+  assert.deepEqual(await memo("b"), B);
+});
+
 const src = (p: string): string => readFileSync(path.join(process.cwd(), p), "utf8");
 
-test("[G1] 세션 만들기 — 모델 검사가 그 홈의 목록을 받는다(카탈로그에 없을 때만 다시 읽는다)", () => {
-  const s = src("src/terminal/sessions.ts");
-  assert.match(s, /await memberModelMenus\(osUser, \{ fresh: !catalogModels\?\.includes\(selectedModel\) \}\)/);
-  assert.match(s, /const modelEfforts = selectedModel \? effortsFor\(harness\.effortsByModel, menu, selectedModel\) : undefined;/);
-  assert.match(s, /const ok = def\.name === "--model" \? modelAllowed\(def\.choices, menu, v\) : !!def\.choices\?\.includes\(v\);/);
-});
-
-test("[G2] 떠 있는 세션 전환 — 노드면 그 노드의 보고, 중앙이면 주인 홈 · 강도 두 자리도 같은 표", () => {
-  const r = src("src/terminal/routes.ts");
-  assert.match(r, /const menu = await sessionModelMenu\(h\.key, nodeId, st\?\.owner, !!wantModel && !catalogModels\?\.includes\(wantModel\)\);/);
-  assert.match(r, /const known = w\.axis === "model" \? modelAllowed\(choices, menu, w\.v\) : choices\.includes\(w\.v\);/);
-  assert.match(r, /const ok = modelEfforts\(h\.effortsByModel, menu, wm\);/);
-  assert.match(r, /const okE = f\["--model"\] \? modelEfforts\(h\.effortsByModel, menu, f\["--model"\]\) : undefined;/);
-  assert.match(r, /return nodeModelMenus\(nodeId\)\?\.\[harnessKey\] \?\? null;/);
-  //  생성폼 — 노드마다 · 중앙
-  assert.match(r, /models: live\.get\(n\.id\)\?\.models \?\? null,/);
-  assert.match(r, /central: \{ models: await centralModelsFor\(req\) \},/);
-});
-
-test("[G3] 노드 — hello 에 싣고, 파일이 바뀌면 다시 보낸다 · 끊기면 멈춘다", () => {
-  const a = src("src/node/agent.ts");
-  assert.match(a, /\.\.\.\(models \? \{ models \} : \{\}\),\n\s+\} satisfies NodeToGwMsg\)\);/);
-  assert.match(a, /ws\.send\(JSON\.stringify\(\{ t: "models", models: m \?\? \{\} \} satisfies NodeToGwMsg\)\);/);
-  assert.match(a, /if \(modelsWatch\) \{ clearInterval\(modelsWatch\); modelsWatch = null; \}/);
-});
-
-test("[G4] 게이트웨이 — hello · models 둘 다 거른 값으로 덮는다 · 새 연결은 모른다(null)에서 시작", () => {
-  const g = src("src/node/registry.ts");
-  assert.match(g, /c\.harnesses = nodeHarnesses\(m\.harnesses\);\n\s+c\.models = cleanModelMenus\(m\.models\);/);
-  assert.match(g, /if \(m\.t === "models"\) \{\n\s+c\.models = cleanModelMenus\(m\.models\);\n\s+return;\n\s+\}/);
-  assert.match(g, /harnesses: \[\.\.\.NODE_BASELINE_HARNESSES\], models: null,/);
+test("[G1] 배선 — 네 자리가 이 판정·기억을 부른다", () => {
+  const s = src("src/terminal/sessions.ts"), r = src("src/terminal/routes.ts"), a = src("src/node/agent.ts"), g = src("src/node/registry.ts");
+  for (const f of ["memberModelMenus(", "modelAllowed(", "effortAllowed(", "effortsFor("]) assert.ok(s.includes(f), `세션 만들기 — ${f}`);
+  for (const f of ["sessionModelMenu(", "modelAllowed(", "effortAllowed(", "modelEfforts(", "nodeModelMenus(", "centralModelsFor("]) assert.ok(r.includes(f), `전환·config — ${f}`);
+  for (const f of ["readModelMenus(", 't: "models"']) assert.ok(a.includes(f), `노드 — ${f}`);
+  assert.equal((g.match(/cleanModelMenus\(m\.models\)/g) || []).length, 2, "게이트웨이 — hello · models 둘 다 거른다");
 });

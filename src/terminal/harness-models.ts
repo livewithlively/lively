@@ -116,7 +116,54 @@ export function modelAllowed(catalogChoices: readonly string[] | undefined, menu
   return !!catalogChoices?.includes(v) || !!menu?.models.includes(v);
 }
 
+/** 서버 검사용 — 강도 값 자체를 아나: 카탈로그의 강도 선택지이거나, 그 컴퓨터의 목록이 그 모델에 대해 말한 강도(순수). */
+export function effortAllowed(catalogChoices: readonly string[] | undefined, menu: ModelMenu | null | undefined, model: string | undefined, v: string): boolean {
+  return !!catalogChoices?.includes(v) || (!!model && !!menu?.efforts[model]?.includes(v));
+}
+
 /** 그 모델이 받는 강도 — 그 컴퓨터의 목록이 알면 그것(withModelMenu 와 같은 우선), 아니면 카탈로그(순수). 둘 다 모르면 undefined(거르지 않는다). */
 export function modelEfforts(catalog: Record<string, string[]> | undefined, menu: ModelMenu | null | undefined, model: string): string[] | undefined {
   return menu?.efforts[model] ?? catalog?.[model];
+}
+
+/**
+ * 목록 읽기 기억(순수 — 읽기·시계는 부르는 쪽이 준다). 격리 멤버 홈 읽기는 멤버 경계 왕복이라(0.5~1초) 생성폼·세션 만들기를 붙잡지 않게:
+ *  · 기억이 있으면 **바로 준다**. 오래됐으면(ttl) 뒤에서 새로 읽는다(지난 값을 주며 갱신).
+ *  · 같은 키의 읽기는 하나만 돈다 — 탭 여럿 · 노드 축 재조회가 겹쳐도 왕복은 한 번.
+ *  · 기억이 없거나 fresh(카탈로그에 없는 모델을 검사할 때)면 기다리되 timeout 까지만 — 넘으면 지난 값(없으면 null)을 주고,
+ *    그 값을 retryMs 동안 기억해 둔다(느린 동안 부를 때마다 timeout 을 다시 치르지 않게). 읽기는 계속 돌고 끝나면 기억을 갈아 끼운다.
+ *  · 읽기가 던지면 null(카탈로그로)을 기억한다.
+ */
+export function makeMenuMemo(
+  load: (key: string) => Promise<ModelMenus | null>,
+  o: { now?: () => number; ttlMs?: number; timeoutMs?: number; retryMs?: number } = {},
+): (key: string, opts?: { fresh?: boolean }) => Promise<ModelMenus | null> {
+  const now = o.now ?? Date.now;
+  const ttl = o.ttlMs ?? 5 * 60_000, timeout = o.timeoutMs ?? 3_000, retry = o.retryMs ?? 30_000;
+  const memo = new Map<string, { at: number; v: ModelMenus | null }>();
+  const inflight = new Map<string, Promise<ModelMenus | null>>();
+  const refresh = (key: string): Promise<ModelMenus | null> => {
+    let p = inflight.get(key);
+    if (!p) {
+      p = load(key).catch(() => null)
+        .then((v) => { memo.set(key, { at: now(), v }); return v; })
+        .finally(() => { inflight.delete(key); });
+      inflight.set(key, p);
+    }
+    return p;
+  };
+  return async (key, opts = {}) => {
+    const hit = memo.get(key);
+    if (hit && !opts.fresh) {
+      if (now() - hit.at >= ttl) void refresh(key);
+      return hit.v;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), timeout); });
+    const v = await Promise.race([refresh(key), late]).finally(() => clearTimeout(timer));
+    if (v !== "timeout") return v;
+    const stale = hit?.v ?? null;
+    if (inflight.has(key)) memo.set(key, { at: now() - ttl + retry, v: stale });
+    return stale;
+  };
 }
