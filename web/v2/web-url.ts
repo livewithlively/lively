@@ -30,12 +30,15 @@ export function normWebUrl(v: string, origin: string = selfOrigin()): string {
 }
 
 /** 웹 칸 탭 이름 — 크롬·사파리처럼 **페이지 제목**을 쓴다(원준 2026-12-06 «탭에 url 주소가 나오는데 다른 크롬이나 사파리처럼 탭 이름이 나오면»).
- *  제목을 아직 모르거나(불러오는 중 · 빈 문서) 읽을 수 없는 판(남의 사이트를 끼운 iframe)이면 종전대로 사이트 이름(www. 뺀 host).
+ *  제목을 아직 모르거나(불러오는 중 · 빈 문서 · 제목 자리에 주소가 온 것) 읽을 수 없는 판(남의 사이트를 끼운 iframe)이면 종전대로 사이트 이름(www. 뺀 host).
  *  제목도 주소도 없으면 null — 탭은 종류 이름(웹)으로 선다. 제목은 한 줄로 접고 80자에서 자른다(탭 폭은 띠가 따로 줄인다). */
 export function webTabName(title: string | null | undefined, url: string | null | undefined): string | null {
-  const t = String(title || '').replace(/\s+/g, ' ').trim();
-  if (t) return t.length > 80 ? t.slice(0, 79) + '…' : t;
   const u = String(url || '').trim();
+  let t = String(title || '').replace(/\s+/g, ' ').trim();
+  //  제목이 아직 없는 문서는 webview 의 getTitle() 이 **주소를** 돌려준다(크로미움의 표시용 제목) — 그건 제목이 아니다.
+  const bare = (s: string): string => s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+  if (t && u && bare(t) === bare(u)) t = '';
+  if (t) return t.length > 80 ? t.slice(0, 79) + '…' : t;
   if (!u) return null;
   try { return new URL(u).host.replace(/^www\./, '') || null; } catch (_) { return null; }
 }

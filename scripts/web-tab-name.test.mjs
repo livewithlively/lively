@@ -22,6 +22,8 @@ ok(webTabName("  첫 줄\n  둘째\t줄 ", "https://a.b/") === "첫 줄 둘째 �
 const long = "가".repeat(120);
 ok(webTabName(long, "https://a.b/").length === 80 && webTabName(long, "https://a.b/").endsWith("…"), "T5 긴 제목은 80자에서 자른다");
 ok(webTabName("", "not a url") === null, "T6 주소가 깨졌으면 null");
+ok(webTabName("https://slow.example.com/a/", "https://slow.example.com/a") === "slow.example.com"
+  && webTabName("slow.example.com/a", "https://slow.example.com/a") === "slow.example.com", "T7 제목 자리에 주소가 왔으면(제목 없는 문서의 getTitle) 제목이 아니다 — 사이트 이름");
 
 const parts = readFileSync(join(root, "web/v2/panes-parts.ts"), "utf8");
 const remote = readFileSync(join(root, "web/v2/remote-web.ts"), "utf8");
@@ -30,5 +32,7 @@ ok(/if \(typeof r\?\.title === 'string'\) curTitle = r\.title; else if \(u !== c
   && /ctx\.setTabTitle\?\.\(webTabName\(curTitle, u\)\)/.test(remote), "W2 원격 칸은 응답의 title — 제목 없는 응답은 같은 주소면 앞 제목");
 ok(/ctx\.setTabTitle\?\.\(webTabName\(null, u\)\)/.test(parts), "W3 iframe 칸은 사이트 이름");
 ok(!/setTabTitle\?\.\([^)]*new URL\([^)]*\)\.host/.test(parts + remote), "W4 host 를 손으로 잘라 이름 짓던 옛 길은 남지 않았다");
+const btabs = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
+ok(/addEventListener\('did-navigate', \(\) => \{[^}]*\bt\.title = '';/.test(btabs), "W5 데스크톱 webview 는 새 문서로 가면 앞 제목을 버린다 — 새 주소 옆에 옛 제목이 남지 않게");
 
 console.log(`\n# ${pass} passed`);

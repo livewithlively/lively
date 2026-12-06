@@ -206,7 +206,9 @@ export function ensureTab(key: string, url?: string): BTab {
   });
   view.addEventListener('did-start-loading', () => { t.loading = true; t.lastError = ''; emit({ type: 'nav', key }); });
   view.addEventListener('did-stop-loading', () => { t.loading = false; syncUrl(); });
-  view.addEventListener('did-navigate', () => { zoomOne(); syncUrl(); });
+  //  앞 문서의 제목을 버린다 — 새 문서의 제목(page-title-updated)이 오기 전까지 새 주소 옆에 옛 제목이 탭 이름으로 남았다(격리 리뷰).
+  //   그사이 탭 이름은 사이트 이름이다(webTabName).
+  view.addEventListener('did-navigate', () => { t.title = ''; zoomOne(); syncUrl(); });
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
   view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
   view.addEventListener('did-fail-load', (e: any) => {
