@@ -73,8 +73,6 @@ export function createLoginWatch() {
     if (now - t.askedAt < ASK_GAP_MS || now - lastAskAt < GLOBAL_GAP_MS) return null;
     if ((snoozed.get(c.host) ?? -Infinity) > now) return null;
     t.user = null;
-    t.askedAt = now;
-    lastAskAt = now;
     return { host: c.host, username: c.username, password: c.password, why };
   }
   return {
@@ -105,6 +103,8 @@ export function createLoginWatch() {
       if (!t || !t.cand || t.cand.navAt != null) return null;
       return take(t, "gone", now, canAsk);
     },
+    /** 실제로 물었다(창을 띄웠다) — 간격은 여기서부터 센다. «이미 같은 값» 처럼 조용히 끝난 것은 간격을 쓰지 않는다. */
+    asked(tab, now = Date.now()) { of(tab).askedAt = now; lastAskAt = now; },
     /** 사람이 [저장 안 함] — 그 사이트는 하루 동안 다시 묻지 않는다(앱을 다시 켜면 풀린다). */
     snooze(host, now = Date.now()) { if (host) snoozed.set(host, now + DECLINE_SNOOZE_MS); },
     /** 오래된 값을 지운다 — 메인이 주기적으로 부른다. */

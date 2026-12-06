@@ -113,9 +113,12 @@ ok("A1 preload 가 보낸 것 — login · user · gone 만 · 빈 · 1000자 �
     //  간격 — 한 탭 30초 · 앱 전체 10초 · [저장 안 함] 한 사이트는 하루
     const W = createLoginWatch();
     login(W, 1, "a.com", "p"); assert.ok(W.gone(1, t0 + 1));
-    login(W, 1, "a.com", "p2", "me", t0 + 2); assert.equal(W.gone(1, t0 + ASK_GAP_MS), null, "한 탭 30초 안 두 번째");
-    login(W, 2, "b.com", "p", "me", t0 + 3); assert.equal(W.gone(2, t0 + GLOBAL_GAP_MS), null, "★ 다른 탭이어도 10초 안 두 번째는 묻지 않는다");
-    login(W, 3, "c.com", "p", "me", t0 + GLOBAL_GAP_MS + 1); assert.ok(W.gone(3, t0 + GLOBAL_GAP_MS + 1), "10초 지나면 다른 탭은 묻는다");
+    login(W, 1, "a.com", "p1", "me", t0 + 2); assert.ok(W.gone(1, t0 + 2), "★ 꺼냈지만 묻지 않은 것(이미 같은 값 등)은 간격을 쓰지 않는다");
+    W.asked(1, t0 + 3);
+    login(W, 1, "a.com", "p2", "me", t0 + 4); assert.equal(W.gone(1, t0 + 2 + ASK_GAP_MS), null, "한 탭 30초 안 두 번째");
+    login(W, 2, "b.com", "p", "me", t0 + 5); assert.equal(W.gone(2, t0 + 2 + GLOBAL_GAP_MS), null, "★ 다른 탭이어도 10초 안 두 번째는 묻지 않는다");
+    login(W, 3, "c.com", "p", "me", t0 + GLOBAL_GAP_MS + 3); assert.ok(W.gone(3, t0 + GLOBAL_GAP_MS + 3), "10초 지나면 다른 탭은 묻는다");
+    W.asked(3, t0 + GLOBAL_GAP_MS + 3);
     W.snooze("c.com", t0 + GLOBAL_GAP_MS + 2);
     login(W, 4, "c.com", "p9", "me", t0 + 200_000); assert.equal(W.gone(4, t0 + 200_000), null, "★ [저장 안 함] 한 사이트는 다시 묻지 않는다");
     const later = t0 + GLOBAL_GAP_MS + 2 + DECLINE_SNOOZE_MS;
@@ -252,6 +255,11 @@ const T = (o) => ({ isTrusted: true, ...o });
   Q.listeners.keydown(T({ key: "a", isComposing: false, target: id2 }));
   Q.listeners.keydown(T({ key: "Enter", isComposing: true, target: id2 }));
   assert.equal(Q.sent.length, 2, "Enter 아닌 키 · 한글 조합 중 Enter 는 무시");
+  const search = Q.el({ type: "search", name: "q", value: "날씨", tagName: "INPUT" });
+  Q.doc.inputs = [search, Q.el({ type: "password", value: "elsewhere" })];
+  Q.listeners.keydown(T({ key: "Enter", isComposing: false, target: search }));
+  assert.equal(Q.sent.length, 2, "★ 검색창 Enter 는 다른 곳에 든 비밀번호를 보내지 않는다");
+  Q.doc.inputs = [id2];
   Q.listeners.keydown(T({ key: "Enter", isComposing: false, target: id2 }));
   assert.deepEqual(Q.sent[2], ["lively-surface:login-seen", { step: "user", username: "other@x.com" }], "조합이 끝난 Enter 는 보낸다");
   //  페이지가 뜨면 비밀번호 칸이 있는지만 — 값은 보내지 않는다
@@ -314,6 +322,7 @@ const T = (o) => ({ isTrusted: true, ...o });
     "★ 다른 저장 창이 떠 있으면 꺼내지 않는다(잃지 않는다) · 로그인 됨은 gone · page 로만");
   const ask = main.slice(main.indexOf("function vaultAutosaveAsk("), main.indexOf("\n}\n", main.indexOf("function vaultAutosaveAsk(")));
   assert.ok(before(ask, "if (!cand || vaultSave) return;", "openVaultSaveWindow("), "저장 창은 한 번에 하나");
+  assert.ok(before(ask, "if (!d.ask) return;", "loginWatch.asked(tab);") && before(ask, "loginWatch.asked(tab);", "openVaultSaveWindow("), "★ 간격은 실제로 묻는 때만 센다");
   assert.match(ask, /if \(out\.outcome === "declined"\) loginWatch\.snooze\(cand\.host\);/, "★ [저장 안 함] 한 사이트는 하루 묻지 않는다");
   const surf = main.slice(main.indexOf("if (isSurfaceContents(wc)) {"), main.indexOf("wc.setWindowOpenHandler(", main.indexOf("if (isSurfaceContents(wc)) {")));
   assert.match(surf, /wc\.on\("did-navigate", \(\) => \{ loginWatch\.navigated\(wc\.id\); \}\);/, "다른 페이지로 간 것은 적기만 한다(묻는 것은 page 뒤)");

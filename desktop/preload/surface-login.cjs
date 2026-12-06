@@ -116,7 +116,8 @@ window.addEventListener("click", (e) => {
 window.addEventListener("keydown", (e) => {
   if (!e.isTrusted || e.key !== "Enter" || e.isComposing) return;
   const t = e.target;
-  if (t && String(t.tagName || "").toUpperCase() === "INPUT") onAction(t);
+  //  비밀번호 · 아이디 칸에서 친 Enter 만 — 검색창 Enter 가 다른 곳에 든 비밀번호를 보내지 않게.
+  if (t && String(t.tagName || "").toUpperCase() === "INPUT" && (isPassword(t) || isUserField(t))) onAction(t);
 }, true);
 //  페이지가 다 뜨고 조금 뒤 — 비밀번호 칸이 있는지만(값은 보내지 않는다).
 //  ⚠ 캡처로 듣지 않는다 — 창의 캡처 단계에는 그림 · 스크립트마다의 load 도 온다. 페이지 자신의 load 한 번만.

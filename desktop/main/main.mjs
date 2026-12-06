@@ -2344,12 +2344,12 @@ ipcMain.on("lively-surface:login-seen", (e, raw) => {
   const on = autosaveContextOf(wc);
   if (!on) { loginWatch.forget(wc.id); return; }   // 암호 관리가 꺼진 워크스페이스 · 구 화면 — 값을 들지 않는다
   const canAsk = !vaultSave;                        // 다른 저장 창이 떠 있으면 꺼내지 않고 둔다(시간이 지나면 버려진다)
-  if (p.step === "gone") { vaultAutosaveAsk(on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
-  if (p.step === "page") { vaultAutosaveAsk(on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
+  if (p.step === "gone") { vaultAutosaveAsk(wc.id, on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
+  if (p.step === "page") { vaultAutosaveAsk(wc.id, on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
   const site = siteOfTabUrl(wc.getURL());
   loginWatch.seen(wc.id, site.ok ? site.host : "", p);
 });
-function vaultAutosaveAsk(on, cand) {
+function vaultAutosaveAsk(tab, on, cand) {
   if (!cand || vaultSave) return;
   const { host, ctx } = on;
   const who = { origin: gatewayOriginNow(), member: ctx.member, ws: ctx.ws };
@@ -2360,6 +2360,7 @@ function vaultAutosaveAsk(on, cand) {
   } catch (err) { console.warn(`[vault-autosave] 판정 실패: ${String(err?.message || err)}`); return; }
   if (!d.ask) return;
   const item = d.mode === "update" ? d.item : null;
+  loginWatch.asked(tab);                            // 실제로 묻는 때부터 간격을 센다
   void openVaultSaveWindow(
     {
       mode: "new", auto: true, autoMode: d.mode, autoHost: cand.host, who, hosts: item ? item.hosts : [cand.host], title: item ? item.title : cand.host,
