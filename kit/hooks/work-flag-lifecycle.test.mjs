@@ -270,6 +270,21 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
     : bad("E14 전이", `busy=${JSON.stringify(s1)} idle=${JSON.stringify(s2)}`);
 }
 
+// ── E14b(#5964): 다른 훅이 막아 이어 간 턴의 끝(stop_hook_active)은 **같은 idle 이어도** 다시 보낸다 ────────────────
+//  막힌 첫 Stop 이 idle 을 보냈고 게이트웨이는 그걸 «이어 간다» 로 버린다. 이어 간 말에 도구가 없으면 사이 busy 가 없어, 스로틀이
+//   두 번째 idle 을 삼키면 그 턴의 «작업 끝» 이 영영 안 나간다. 이어 간 턴이 아닌 같은 idle 반복은 종전대로 스로틀한다(대조).
+{
+  fresh();
+  await runHook({ session_id: `ph${++n}`, hook_event_name: "PostToolUse", tool_name: "Edit" });
+  const r1 = await runHook({ session_id: `ph${n}`, hook_event_name: "Stop", stop_hook_active: false });
+  const r2 = await runHook({ session_id: `ph${n}`, hook_event_name: "Stop", stop_hook_active: true });
+  const r3 = await runHook({ session_id: `ph${n}`, hook_event_name: "Stop", stop_hook_active: false });
+  const s1 = states(r1), s2 = states(r2), s3 = states(r3);
+  s1[0] === "idle" && s2.length === 1 && s2[0] === "idle" && s3.length === 0
+    ? ok("E14b 이어 간 턴의 끝(stop_hook_active)은 스로틀을 뚫는다 · 그 밖의 같은 idle 은 스로틀")
+    : bad("E14b 이어 간 턴 끝", `첫=${JSON.stringify(s1)} 이어간=${JSON.stringify(s2)} 반복=${JSON.stringify(s3)}`);
+}
+
 // ── E15: 승인 대기(Notification) → waiting. 신·구 페이로드 형식 둘 다 ──────────────────
 // notification_type 은 비교적 최근 Claude Code 만 준다 — 구버전은 message 문구뿐이다. 한쪽만 보면 그 버전에서
 //  '확인 필요'가 통째로 사라진다(가장 행동을 요하는 상태다).

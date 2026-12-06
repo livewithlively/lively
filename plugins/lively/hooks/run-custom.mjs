@@ -38,6 +38,7 @@ import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTok
 import { hostEffects } from "./host-effects-port.mjs";
 import { inScopeNow, startedOutside, clearStartedOutside } from "./record-scope.mjs";
 import { isInjectedPrompt } from "./prompt-origin.mjs";
+import { reportStopHold } from "./stop-hold.mjs";
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
 const spawn = (...args) => hostEffects.spawn(...args);
@@ -842,7 +843,11 @@ async function main() {
   //   붙잡아 토큰을 태우지 못하게 러너가 한 번 더 거른다(훅이 스스로 거르는 것과 별개).
   if (EVENT === "Stop") {
     const block = input.stop_hook_active === true || input.stopHookActive === true ? null : mergeStop(outputs);
-    if (block) process.stdout.write(JSON.stringify(block) + "\n");
+    if (block) {
+      process.stdout.write(JSON.stringify(block) + "\n");
+      //  #5964 — 조직 훅이 이 턴을 이어 가게 했다. work-flag 가 같은 Stop 에 보낸 idle 을 게이트웨이가 «작업 끝» 으로 밀지 않게(stop-hold.mjs).
+      await reportStopHold();
+    }
     return;
   }
   // SessionStart·UserPromptSubmit 의 stdout 은 컨텍스트로 주입(둘 다 Claude 가 raw stdout 을 additionalContext 로 받는 안전 이벤트).

@@ -25,6 +25,7 @@ import { join, resolve, sep, delimiter } from "node:path";
 // harness-registry 는 훅과 같은 디렉터리로 설치된다(HOOK_SCRIPTS — sync-harness-assets 의 import 와 같은 계약).
 import { isForeignGrokInvocation, isForeignCursorInvocation, isRecordForkLabel, recordPendingPrefix, RECORD_PENDING_TTL_MS } from "./harness-registry.mjs";
 import { inScopeNow, workRootsOf, effectiveSettings } from "./record-scope.mjs";
+import { reportStopHold } from "./stop-hold.mjs";
 
 // grok compat 이중발화 가드(#1701) — grok 이 ~/.claude/settings.json 의 우리 훅을 그대로 실행한 사본이면
 //  비켜선다(정본은 grok-adapter 경유 — 사본이 돌면 종료 게이트가 camelCase 페이로드를 오파싱해 오판한다).
@@ -154,5 +155,7 @@ try {
   catch { process.exit(0); } // 이미 누군가 점유(EEXIST) — 중복 너지 금지
   const reason = readHooksConfig()?.writeback_notice || REASON; // 어드민 커스텀 너지 우선
   process.stdout.write(JSON.stringify({ decision: "block", reason }) + "\n");
+  //  #5964 — 이 턴은 끝나지 않는다(AI 가 기록하러 이어 간다). work-flag 가 같은 Stop 에 보낸 idle 을 게이트웨이가 «작업 끝» 으로 밀지 않게.
+  await reportStopHold();
 } catch { /* fail-open */ }
 process.exit(0);
