@@ -136,7 +136,6 @@ export interface DistillRunPlan {
  *   붙어 나가 손으로 취소했다. 판정은 실행과 같은 pickDistillerBatch 하나다. 안내용 판정을 따로 두면 말과 실행이 갈린다.
  */
 export async function planDistillRun(action: string, params: Record<string, unknown>): Promise<DistillRunPlan> {
-  //  미리보기는 읽기만 한다 — 레인 실행 이력을 쓰면 «마지막 실행 실패» 시각이 실행 없이 바뀐다.
   const pick = await pickDistillerBatch(params, { one: action === "distill_sources", record: false });
   const lanes = pick.batches.filter((b) => b.key).map((b) => ({ distiller: String(b.key), sources: b.ids.length, backlog: b.backlog }));
   const fallback = pick.batches.find((b) => !b.key);
@@ -311,7 +310,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   }
   //  (#5235) 여기서 idleSummary 로 넘기면 «stranded: 0» 이라고 말하게 된다 — 뺀 것이지 없는 것이 아니다.
   const failed = laneErrors.length ? { laneErrors } : {};
-  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: "켜진 증류기 몫에 새로 낼 자료가 없습니다 — 맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
+  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: laneErrors.length ? `레인 ${laneErrors.length}개 배치 준비 실패 — 나머지 레인 몫에 새로 낼 자료가 없습니다(맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다)` : "켜진 증류기 몫에 새로 낼 자료가 없습니다 — 맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
   return { batches, considered: enabled.length, claiming, ...failed };
 }
 
@@ -329,7 +328,7 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
     return { status: "error", summary: { error: "미증류 자료 수를 세지 못했습니다 — «없음» 인지 «못 봄» 인지 구분할 수 없어 정상으로 보고하지 않습니다.", distillers: considered, ...extra } };
   }
   //  남아 있는데 배치가 안 나왔다 = 켜진 레인들이 이미 판정했고 처리 중이라는 뜻이다(방치는 위에서 폴백이 가져간다).
-  //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다. 준비에 실패한 레인이 있으면 «처리 중» 이 아니라 «못 봤다» 다.
+  //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다.
   const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
   return { status: "ok", summary: {
     skipped: failed
