@@ -1,14 +1,20 @@
-/* 암호 관리(#5918) 로그인 저장 창 — 데스크톱 마법사(style.css)와 같은 색 축. 다크는 OS 설정을 따른다. */
+/* 암호 관리(#5918) 로그인 저장 창 — 웹 앱(public/styles 01-base · 90-dark)과 같은 색 축. 다크는 OS 설정을 따른다.
+ *  ⚠ 다른 컴퓨터 승인 창(vault-pair.html)도 이 파일을 쓴다 — .vs · .vs-head · .vs-lock · .vs-sub · .vs-err · .vs-btn(s) · .vs-primary · 색 이름은 그대로 둔다.
+ *  그림(.vs-art)은 온보딩 그림(public/media/welcome-*-poster · 41-onboarding.css .ob-in-*)의 결 — 옅은 그라데이션 판 · 흰 타일 · 선 아이콘 · 민트 확인. */
 :root {
-  --blue: #2263EF; --blue-fill: #2D6BF0; --ink: #15233B; --muted: #576889; --line: #E6ECF5;
-  --bg: #FFFFFF; --tint: #F6FAFF; --field: #FFFFFF; --bad-ink: #B3261E; --bad-bg: #FDECEC;
-  --ok: #0FA37E; --ok-bg: #E8F8F2; --ask-bg: #FFF7E8; --ask-line: #F3D9A6; --ask-ink: #7A4B12;
+  --blue: #2263EF; --blue-fill: #2D6BF0; --ink: #15233B; --ink-sub: #3B4658; --muted: #5F6B7E; --line: #E5E7EC; --line-2: #D3D8E0;
+  --bg: #FFFFFF; --surface: #FFFFFF; --tint: #F6F7F9; --field: #FFFFFF; --bad-ink: #B3261E; --bad-bg: #FDECEC;
+  --ok: #0C8265; --ok-fill: #0FA37E; --ok-bg: #EAF8F2; --ok-ring: #CDEFE3; --ask-bg: #FFF7E8; --ask-line: #F3D9A6; --ask-ink: #7A4B12;
+  --art-a: #EEF1FF; --art-b: #F4F0FF; --art-c: #E6F7EF; --art-line: #E2E5F6; --tile-shadow: 0 6px 16px rgba(34, 52, 110, .10), 0 1px 2px rgba(34, 52, 110, .06);
+  --dot: #C9D0DC; --pw-dot: #8E9AB2; --focus: color-mix(in srgb, var(--blue) 20%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #EAF0FA; --muted: #A5B3CC; --line: #2B3850; --bg: #111726; --tint: #161F31; --field: #0D1320;
-    --blue: #6E9AF8; --bad-ink: #F07E7E; --bad-bg: #3A1A1D; --ok: #5FD3B1; --ok-bg: #12302A;
+    --ink: #EEF1F6; --ink-sub: #C4CBD8; --muted: #9BA5B6; --line: #2A3344; --line-2: #3A4458; --bg: #111726; --surface: #1B2231; --tint: #182033; --field: #151C2B;
+    --blue: #7CA3FA; --bad-ink: #F07E7E; --bad-bg: #3A1A1D; --ok: #5FD3B1; --ok-fill: #0FA37E; --ok-bg: #12302A; --ok-ring: rgba(61, 189, 151, .38);
     --ask-bg: #2C2414; --ask-line: #5A4520; --ask-ink: #F0C27B;
+    --art-a: #1A2040; --art-b: #1E1B38; --art-c: #10302A; --art-line: #283152; --tile-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+    --dot: #3A4458; --pw-dot: #7B879E;
   }
 }
 * { box-sizing: border-box; }
@@ -16,58 +22,130 @@ html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg); color: var(--ink);
   font: 14px/1.5 Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: antialiased; word-break: keep-all; overflow-wrap: anywhere;
 }
+/* 저장 창은 메인이 창 높이를 내용에 맞춘다(lively-vault-save:fit) — 몸이 창보다 커지지 않게 높이를 내용대로 둔다. */
+body.vs-save { height: auto; min-height: 100%; }
 .hidden { display: none !important; }
-.vs { padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 14px; }
+.vs { padding: 20px 22px 18px; display: flex; flex-direction: column; gap: 14px; }
+
+/* ── 머리 ── */
 .vs-head { display: flex; gap: 12px; align-items: center; }
-.vs-lock { width: 36px; height: 36px; border-radius: 10px; background: var(--tint); border: 1px solid var(--line); color: var(--blue); display: flex; align-items: center; justify-content: center; flex: none; }
-h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
-.vs-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
-.vs-ask { background: var(--ask-bg); border: 1px solid var(--ask-line); border-radius: 10px; padding: 10px 12px; color: var(--ask-ink); }
+.vs-lock { width: 36px; height: 36px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line); color: var(--blue); display: flex; align-items: center; justify-content: center; flex: none; box-shadow: var(--tile-shadow); }
+.vs-head-t { min-width: 0; }
+h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.015em; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere; }
+.vs-sub { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.vs-has-art .vs-lock { display: none; }
+
+/* ── 그림: 방금 로그인한 사이트 → 이 컴퓨터 열쇠고리 ── */
+.vs-art {
+  display: flex; align-items: center; justify-content: center; gap: 4px; padding: 18px 18px 14px; border-radius: 16px;
+  background: linear-gradient(135deg, var(--art-a) 0%, var(--art-b) 48%, var(--art-c) 100%); border: 1px solid var(--art-line);
+}
+.vs-art-page { flex: 0 1 auto; width: auto; min-width: 138px; max-width: 200px; padding: 8px 10px 10px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--tile-shadow); }
+.vs-art-bar { display: flex; gap: 4px; margin-bottom: 8px; }
+.vs-art-bar i { width: 5px; height: 5px; border-radius: 50%; background: var(--dot); }
+.vs-art-site { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.vs-fav { flex: none; width: 18px; height: 18px; border-radius: 6px; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; color: #fff; background: var(--fav, #2D6BF0); }
+.vs-art-host { min-width: 0; font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vs-art-pw { display: flex; gap: 4px; margin-top: 8px; padding: 6px 8px; border-radius: 7px; background: var(--tint); border: 1px solid var(--line); }
+.vs-art-pw i { width: 5px; height: 5px; border-radius: 50%; background: var(--pw-dot); }
+.vs-art-wire { position: relative; flex: 1; min-width: 30px; max-width: 86px; height: 18px; overflow: hidden; }
+.vs-art-wire::before { content: ""; position: absolute; left: 6px; right: 8px; top: 50%; border-top: 1.5px dashed var(--line-2); }
+.vs-art-wire::after { content: ""; position: absolute; right: 8px; top: 50%; width: 7px; height: 7px; border-top: 1.5px solid var(--line-2); border-right: 1.5px solid var(--line-2); transform: translateY(-50%) rotate(45deg); }
+.vs-art-run { position: absolute; left: 6px; right: 16px; top: 50%; height: 0; }
+.vs-art-run i { position: absolute; left: 0; top: -3.5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok-fill); opacity: 0; animation: vs-run 1.4s .35s ease-in-out 1 both; }
+@keyframes vs-run { 0% { left: 0; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+.vs-art-to { flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.vs-art-tile { position: relative; width: 54px; height: 54px; border-radius: 15px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--tile-shadow); color: var(--blue); display: grid; place-items: center; }
+.vs-art-tile > svg { width: 26px; height: 26px; }
+.vs-art-ok { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ok-fill); color: #fff; box-shadow: 0 0 0 2px var(--surface); transform: scale(.4); opacity: 0; animation: vs-pop .32s 1.55s cubic-bezier(.2, 1.4, .5, 1) 1 both; }
+.vs-art-ok svg { width: 11px; height: 11px; }
+@keyframes vs-pop { to { transform: scale(1); opacity: 1; } }
+.vs-art-cap { font-size: 11.5px; font-weight: 700; color: var(--ink-sub); }
+@media (prefers-reduced-motion: reduce) { .vs-art-run i { animation: none; } .vs-art-ok { animation: none; transform: none; opacity: 1; } }
+
+/* ── AI 의 부탁 ── */
+.vs-ask { background: var(--ask-bg); border: 1px solid var(--ask-line); border-radius: 12px; padding: 10px 12px; color: var(--ask-ink); }
 .vs-ask-l { font-size: 11.5px; font-weight: 700; margin-bottom: 2px; }
 .vs-ask p { margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+
+/* ── 양식: 한 판에 줄로 ── */
 form { display: flex; flex-direction: column; gap: 12px; }
-.vs-f { display: flex; flex-direction: column; gap: 5px; margin: 0; border: 0; padding: 0; min-width: 0; }
-.vs-l { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0; }
-input[type="text"], input[type="password"] {
-  width: 100%; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); color: var(--ink);
-  font: inherit; outline: none;
-}
-input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent); }
+.vs-group { border: 1px solid var(--line); border-radius: 12px; background: var(--field); overflow: hidden; transition: border-color .12s, box-shadow .12s; }
+.vs-group:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px var(--focus); }
+.vs-row { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 44px; padding: 0 6px 0 14px; cursor: text; }
+.vs-row + .vs-row { border-top: 1px solid var(--line); }
+.vs-k { font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; cursor: text; }
+.vs-row input { width: 100%; height: 42px; padding: 0 4px 0 0; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none; min-width: 0; }
+.vs-row input::placeholder { color: color-mix(in srgb, var(--muted) 70%, transparent); }
+#password { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13.5px; letter-spacing: .02em; }
 #hosts { font-weight: 600; }
-.vs-hint { font-size: 12px; color: var(--muted); line-height: 1.45; }
-.vs-pass { display: flex; gap: 6px; }
-.vs-pass input { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-.vs-mini { height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--tint); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
-.vs-mini:hover { border-color: var(--blue); }
-.vs-otp summary { font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
-.vs-otp[open] summary { margin-bottom: 5px; }
-.vs-otp input { font-family: ui-monospace, "SF Mono", Menlo, monospace; margin-bottom: 4px; }
-.vs-opt { font-weight: 400; }
-.vs-pol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.vs-pol legend { grid-column: 1 / -1; margin-bottom: 5px; }
-.vs-pc { position: relative; display: block; cursor: pointer; }
-.vs-pc input { position: absolute; opacity: 0; pointer-events: none; }
-.vs-pc span { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); height: 100%; }
-.vs-pc b { font-size: 13px; }
-.vs-pc small { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
-.vs-pc input:checked + span { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); background: var(--tint); }
-.vs-pc input:focus-visible + span { box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 25%, transparent); }
-.vs-err { margin: 0; padding: 8px 11px; border-radius: 9px; background: var(--bad-bg); color: var(--bad-ink); font-size: 12.5px; }
-.vs-safe { display: flex; gap: 7px; align-items: flex-start; margin: 0; font-size: 12px; color: var(--ok); line-height: 1.45; }
-.vs-safe svg { flex: none; margin-top: 1px; }
-.vs-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
-.vs-btn { height: 36px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
-.vs-btn:hover { border-color: var(--blue); }
-.vs-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: #fff; }
-.vs-primary:hover { filter: brightness(1.06); }
+#hosts::placeholder { font-weight: 400; }
+.vs-row-act { display: flex; gap: 2px; }
+.vs-ic-btn { width: 30px; height: 30px; border-radius: 8px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; padding: 0; }
+.vs-ic-btn svg { width: 17px; height: 17px; }
+.vs-ic-btn:hover { background: var(--tint); color: var(--ink); }
+.vs-ic-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.vs-ic-btn .ic-eye-off { display: none; }
+.vs-ic-btn[aria-pressed="true"] .ic-eye { display: none; }
+.vs-ic-btn[aria-pressed="true"] .ic-eye-off { display: block; }
+.vs-hint { display: block; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.vs-block { display: flex; flex-direction: column; gap: 6px; }
+.vs-l { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0; }
+
+/* ── 자세히(자동 묻기에서만 접는다) ── */
+.vs-more { border-radius: 12px; }
+.vs-more > summary { list-style: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px; cursor: pointer; border-radius: 9px; color: var(--ink-sub); user-select: none; }
+.vs-more > summary::-webkit-details-marker { display: none; }
+.vs-more > summary:hover { background: var(--tint); }
+.vs-more > summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.vs-more-t { font-size: 13px; font-weight: 600; }
+.vs-more-sum { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vs-chev { width: 15px; height: 15px; flex: none; color: var(--muted); transition: transform .15s; }
+.vs-more[open] > summary .vs-chev { transform: rotate(90deg); }
+.vs-more-body { display: flex; flex-direction: column; gap: 12px; padding-top: 8px; }
+/* 새 로그인 · 고치기 — 다 펼친 채 접는 줄 없이 */
+.vs-flat > summary { display: none; }
+.vs-flat > .vs-more-body { padding-top: 0; }
+
+.vs-otp > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.vs-otp > summary::-webkit-details-marker { display: none; }
+.vs-otp > summary::before { content: "+"; display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 5px; border: 1px solid var(--line-2); font-size: 12px; line-height: 1; }
+.vs-otp[open] > summary::before { content: "–"; }
+.vs-otp[open] > summary { margin-bottom: 6px; }
+.vs-opt { font-weight: 500; font-size: 11.5px; color: var(--muted); padding: 1px 6px; border-radius: 999px; background: var(--tint); border: 1px solid var(--line); }
+.vs-otp input { width: 100%; height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--field); color: var(--ink); font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; outline: none; margin-bottom: 5px; }
+.vs-otp input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px var(--focus); }
+
+.vs-pol { margin: 0; border: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.vs-pol legend { margin-bottom: 6px; }
+.vs-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 3px; border-radius: 11px; background: var(--tint); border: 1px solid var(--line); }
+.vs-seg label { position: relative; cursor: pointer; }
+.vs-seg input { position: absolute; opacity: 0; pointer-events: none; }
+.vs-seg span { display: grid; place-items: center; height: 30px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; transition: background .12s, color .12s; }
+.vs-seg label:hover span { color: var(--ink); }
+.vs-seg input:checked + span { background: var(--surface); color: var(--blue); box-shadow: 0 1px 3px rgba(21, 35, 59, .12), 0 0 0 1px var(--line); }
+.vs-seg input:focus-visible + span { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+/* ── 알림 · 안전 · 단추 ── */
+.vs-err { margin: 0; padding: 8px 11px; border-radius: 10px; background: var(--bad-bg); color: var(--bad-ink); font-size: 12.5px; }
+.vs-safe { display: flex; gap: 7px; align-items: flex-start; margin: 0; font-size: 12px; color: var(--ok); line-height: 1.5; }
+.vs-safe svg { flex: none; margin-top: 1.5px; }
+.vs-btns { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 2px; }
+.vs-btn { height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.vs-btn:hover { border-color: var(--line-2); background: var(--tint); }
+.vs-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--blue) 45%, transparent); outline-offset: 2px; }
+.vs-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: #fff; min-width: 72px; }
+.vs-primary:hover { background: var(--blue-fill); border-color: var(--blue-fill); filter: brightness(1.07); }
 .vs-btn:disabled { opacity: .55; cursor: default; }
-/* 사람이 직접 로그인했을 때 묻는 창(#5918 자동 저장 묻기) — «이 사이트는 묻지 않기» 는 왼쪽에 조용히 */
+/* «이 사이트는 묻지 않기» — 왼쪽에 조용히(애플 «이 웹 사이트에서는 안 함» · 크롬 «사용 안함» 자리) */
 .vs-quiet { margin-right: auto; border-color: transparent; background: none; color: var(--muted); font-weight: 500; padding: 0 6px; }
-.vs-quiet:hover { color: var(--ink); border-color: transparent; text-decoration: underline; }
-.vs-done { align-items: center; text-align: center; padding-top: 48px; gap: 12px; }
-.vs-check { width: 56px; height: 56px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: flex; align-items: center; justify-content: center; }
+.vs-quiet:hover { color: var(--ink); border-color: transparent; background: none; text-decoration: underline; }
+
+/* ── 끝 ── */
+.vs-done { align-items: center; text-align: center; padding-top: 30px; gap: 12px; }
+.vs-check { width: 58px; height: 58px; border-radius: 17px; background: var(--ok-bg); border: 1px solid var(--ok-ring); color: var(--ok); display: grid; place-items: center; }
 .vs-where { width: 100%; background: var(--tint); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; text-align: left; }
 .vs-where p { margin: 3px 0 0; font-size: 14px; font-weight: 600; word-break: break-word; }
 .vs-safe-c { justify-content: center; text-align: center; }

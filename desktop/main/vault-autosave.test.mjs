@@ -158,12 +158,17 @@ ok("A1 preload 가 보낸 것 — login · user · gone 만 · 빈 · 1000자 �
 }
 
 // ── A4 탭 preload — 실제 파일을 vm 으로 돌린다(가짜 DOM) ──
-function runPreload() {
+function runPreload({ readyState = "loading", inputs = [] } = {}) {
   const sent = [];
   const listeners = {};
+  const docListeners = {};
   const timers = [];
   const el = (props) => ({ disabled: false, offsetWidth: 100, offsetHeight: 20, form: null, getAttribute: () => null, closest: () => null, ...props });
-  const doc = { inputs: [], querySelectorAll: (sel) => (sel === "input" ? doc.inputs : []) };
+  const doc = { inputs, readyState, querySelectorAll: (sel) => (sel === "input" ? doc.inputs : []),
+    addEventListener: (ev, fn, opt) => {
+      assert.deepEqual(JSON.parse(JSON.stringify(opt)), { once: true }, "문서 사건은 한 번만");
+      docListeners[ev] = fn;
+    } };
   const ctx = {
     require: (m) => { assert.equal(m, "electron", "preload 는 electron 말고 아무것도 불러오지 않는다"); return { ipcRenderer: { send: (ch, p) => sent.push(JSON.parse(JSON.stringify([ch, p]))) } }; },
     window: { addEventListener: (ev, fn, opt) => {
@@ -175,7 +180,7 @@ function runPreload() {
   };
   vm.runInNewContext(read("preload/surface-login.cjs"), ctx, { filename: "surface-login.cjs" });
   const btn = (props) => { const b = el({ tagName: "BUTTON", ...props }); b.closest = (sel) => (/button/.test(sel) ? b : props.form && sel === "form" ? props.form : null); return b; };
-  return { sent, listeners, doc, el, timers, btn };
+  return { sent, listeners, docListeners, doc, el, timers, btn };
 }
 const T = (o) => ({ isTrusted: true, ...o });
 {
@@ -263,15 +268,62 @@ const T = (o) => ({ isTrusted: true, ...o });
   Q.listeners.keydown(T({ key: "Enter", isComposing: false, target: id2 }));
   assert.deepEqual(Q.sent[2], ["lively-surface:login-seen", { step: "user", username: "other@x.com" }], "조합이 끝난 Enter 는 보낸다");
   //  페이지가 뜨면 비밀번호 칸이 있는지만 — 값은 보내지 않는다
-  const n = Q.timers.length;
   Q.doc.inputs = [Q.el({ type: "password", value: "typed-secret" })];
-  Q.listeners.load({});
-  Q.timers[n]();
+  Q.docListeners.DOMContentLoaded({});
   assert.deepEqual(Q.sent[3], ["lively-surface:login-seen", { step: "page", password: true }], "★ page 는 칸 유무만(값 없음)");
-  const R = runPreload();
-  R.listeners.load({}); R.timers[0]();
-  assert.deepEqual(R.sent[0], ["lively-surface:login-seen", { step: "page", password: false }]);
   ok("A4d preload — 첫 화면 아이디 · 숨은 칸 · Enter 만 · 조합 중 아님 · page 는 칸 유무만");
+}
+{
+  //  A4f 새 페이지의 «비밀번호 칸 있음/없음» 은 무거운 페이지의 load 를 끝까지 기다리지 않는다(원준 2026-12-07 «팝업이 바로 안뜸»).
+  //   표: 글이 다 읽힌 때(DOMContentLoaded) 칸 있음 → 곧바로 있음 · 없음 → load(+150ms) 와 1200ms 중 먼저 오는 때 다시 봐서 알림 ·
+  //       그 사이 늦게 그린 로그인 화면(실패 뒤 다시 뜸)은 있음 → 묻지 않는다 · 한 페이지에 한 번 · 이미 읽힌 문서는 곧바로 · 시작할 땐 load 안 들음
+  const pw = (P) => P.el({ type: "password", value: "" });
+  const A = runPreload();
+  assert.equal(A.listeners.load, undefined, "★ 시작할 땐 load 를 듣지 않는다 — 판정은 글이 다 읽힌 때 시작한다");
+  assert.equal(typeof A.docListeners.DOMContentLoaded, "function", "★ 글이 다 읽힌 때(DOMContentLoaded) 본다");
+  A.doc.inputs = [pw(A)];
+  const ta = A.timers.length;
+  A.docListeners.DOMContentLoaded({});
+  assert.deepEqual(A.sent, [["lively-surface:login-seen", { step: "page", password: true }]], "칸이 보이면 기다리지 않고 «있음»");
+  assert.equal(A.timers.length, ta, "«있음» 은 다시 볼 것이 없다");
+  //  가벼운 페이지 — load 가 먼저 온다: load + 150ms 에 «없음», 뒤늦은 1200ms 시계는 두 번 보내지 않는다
+  const B = runPreload();
+  B.docListeners.DOMContentLoaded({});
+  assert.equal(B.sent.length, 0, "칸이 안 보이면 곧바로 «없음» 이라 하지 않는다(스크립트가 그리는 중일 수 있다)");
+  assert.equal(typeof B.listeners.load, "function", "그때부터 load 를 기다린다");
+  assert.equal(B.timers.length, 1, "1200ms 시계 하나");
+  B.listeners.load({});
+  assert.equal(B.timers.length, 2, "load 뒤 150ms 시계");
+  B.timers[1]();
+  assert.deepEqual(B.sent, [["lively-surface:login-seen", { step: "page", password: false }]], "load 뒤에도 없으면 «없음» — 로그인 뒤 다른 페이지");
+  B.timers[0]();
+  assert.equal(B.sent.length, 1, "★ 한 페이지에 한 번만 알린다");
+  //  무거운 페이지(지메일) — load 가 안 와도 1200ms 에 알린다
+  const G = runPreload();
+  G.docListeners.DOMContentLoaded({});
+  G.timers[0]();
+  assert.deepEqual(G.sent, [["lively-surface:login-seen", { step: "page", password: false }]], "★ load 가 늦어도 1200ms 에 «없음»");
+  //  실패 뒤 다시 뜬 한 화면 앱 — 칸을 800ms 쯤 늦게 그린다(1200ms 전) → «있음» 이라 묻지 않는다
+  const C = runPreload();
+  C.docListeners.DOMContentLoaded({});
+  C.doc.inputs = [pw(C)];
+  C.timers[0]();
+  assert.deepEqual(C.sent, [["lively-surface:login-seen", { step: "page", password: true }]], "★ 늦게 그린 로그인 화면은 «있음» — 틀린 비밀번호를 묻지 않는다");
+  //  load 뒤 곧바로 그리는 앱 — load 시계(150ms) 전에 칸이 생기면 «있음»
+  const H = runPreload();
+  H.docListeners.DOMContentLoaded({});
+  H.listeners.load({});
+  H.doc.inputs = [pw(H)];
+  H.timers[1]();
+  assert.deepEqual(H.sent, [["lively-surface:login-seen", { step: "page", password: true }]], "load 직후 그린 칸도 «있음»");
+  const D = runPreload({ readyState: "interactive" });
+  assert.equal(D.docListeners.DOMContentLoaded, undefined, "이미 읽힌 문서면 사건을 기다리지 않는다");
+  assert.equal(D.timers.length, 1, "이미 읽힌 문서 — 곧바로 판정을 시작한다");
+  D.timers[0]();
+  assert.deepEqual(D.sent, [["lively-surface:login-seen", { step: "page", password: false }]]);
+  const F = runPreload({ readyState: "complete", inputs: [{ type: "password", value: "", disabled: false, offsetWidth: 100, offsetHeight: 20, getAttribute: () => null, closest: () => null }] });
+  assert.deepEqual(F.sent, [["lively-surface:login-seen", { step: "page", password: true }]], "다 읽힌 문서에 칸이 있으면 곧바로 «있음»");
+  ok("A4f preload — page 는 DOMContentLoaded 에 · 없으면 load+150ms 와 1200ms 중 먼저 · 늦게 그린 칸은 있음 · 한 번만 · load 를 끝까지 안 기다림");
 }
 {
   //  주석은 빼고 본다(주석에 «contextBridge 없음» 같은 설명이 있다).

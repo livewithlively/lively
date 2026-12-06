@@ -92,6 +92,22 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
       ...(arg && typeof arg.text === "string" ? { text: arg.text.slice(0, 20000) } : {}),
     }),
   } : null,
+  // 웹 칸 새 탭(#5918 · 원준 2026-12-07) — 웹 칸 페이지의 target=_blank · 기능 없는 window.open 을 시스템 브라우저 대신 같은 세션의
+  //  다음 웹 칸 탭으로(web/v2/browser-tabs.ts). subscribe 가 곧 «이 화면이 받는다» 선언 — 안 부른 화면(구 웹 UI)은 종전대로 밖이다.
+  //  ⚠ 답은 id · 열었나뿐 — 주소는 메인이 들고 있다(못 열었으면 메인이 그 주소를 시스템 브라우저로 연다).
+  browserTabs: boot.browserSurface ? {
+    subscribe: (cb) => {
+      if (typeof cb !== "function") return () => {};
+      const h = (_e, payload) => { try { cb(payload); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } };
+      ipcRenderer.on("lively-web:browser-open-tab", h);
+      ipcRenderer.invoke("lively-web:browser-tab-ready").catch(() => { /* 구 메인 — 종전대로 밖 */ });
+      return () => ipcRenderer.removeListener("lively-web:browser-open-tab", h);
+    },
+    answer: (arg) => ipcRenderer.invoke("lively-web:browser-open-tab-answer", {
+      id: String((arg && arg.id) || ""),
+      opened: !!(arg && arg.opened),
+    }),
+  } : null,
   // 암호 관리(#5918) — 이 컴퓨터의 열쇠(메인 desktop/main/vault-device.mjs). 화면은 공개 열쇠 · 서명 · «넣어라» 만 받는다.
   //  ⚠ 값은 이 다리를 지나지 않는다 — fill 은 잠긴 상자를 메인에 넘기고 결과(넣음 · 거절 · 이유)만 받는다. 개인 열쇠는 메인 밖으로 나오지 않는다.
   //  있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 [이 컴퓨터 등록]을 그리지 않고, AI 의 넣기는 «앱을 업데이트하세요» 로 거절한다.

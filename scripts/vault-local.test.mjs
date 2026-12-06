@@ -241,7 +241,12 @@ const rejected = (why, msg) => assert.ok(typeof why === "string" && why.length >
   assert.match(win, /will-navigate/); assert.match(win, /setWindowOpenHandler\(\(\) => \(\{ action: "deny" \}\)\)/);
   assert.match(win, /"closed"[\s\S]{0,300}outcome: "declined"/, "창을 닫으면 declined");
   assert.match(main, /const fromSaveWin = \(e\) =>/);
-  for (const ch of ["init", "submit", "cancel", "close"]) assert.match(main, new RegExp(`ipcMain\\.handle\\("lively-vault-save:${ch}", [^\\n]*\\{\\n\\s*if \\(!fromSaveWin\\(e\\)\\)`), `저장 창 ${ch} 은 그 창에서 온 것만`);
+  for (const ch of ["init", "submit", "cancel", "never", "close", "fit"]) assert.match(main, new RegExp(`ipcMain\\.handle\\("lively-vault-save:${ch}", [^\\n]*\\{\\n\\s*if \\(!fromSaveWin\\(e\\)\\)`), `저장 창 ${ch} 은 그 창에서 온 것만`);
+  //  창 높이 맞추기(#5918 «팝업에서 개쪼금 스크롤») — 창이 잰 높이는 saveWindowHeight 를 지나(화면 안 · 최소) 내용 크기로만 쓴다. 폭은 그대로.
+  const fitB = main.slice(main.indexOf('ipcMain.handle("lively-vault-save:fit"'), main.indexOf("\n});", main.indexOf('ipcMain.handle("lively-vault-save:fit"')));
+  assert.match(fitB, /saveWindowHeight\(/, "fit 은 saveWindowHeight 를 지난다");
+  assert.match(fitB, /setContentSize\(\w+, \w+\)/, "fit 은 내용 크기를 바꾼다");
+  assert.match(pre, /fit: \(h\) => ipcRenderer\.invoke\("lively-vault-save:fit", Number\(h\) \|\| 0\)/, "창이 보내는 것은 숫자 하나");
   assert.match(html, /connect-src 'none'/); assert.match(html, /default-src 'none'/); assert.match(html, /form-action 'none'/);
   assert.ok(!/<script>[\s\S]*?<\/script>/.test(html.replace(/<script src="[^"]+"><\/script>/g, "")), "인라인 스크립트가 없다");
   assert.match(pre, /contextBridge\.exposeInMainWorld\("vaultSave"/);
