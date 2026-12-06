@@ -137,11 +137,11 @@ check(R.axisOn === true && (R.proj || []).map((g) => g.label).join("|") === `${N
   "W1 프로젝트별 축 — 묶음 이름표 둘(지금 볼 것 · 날짜)이 서고 줄이 화면까지 간다", j((R.proj || []).map((g) => [g.label, g.cards.length])));
 check(j(sorted(rowsOf(now))) === j(HOT),
   "R1 ★★ 「지금 볼 것」 아래엔 볼 일 있는 다섯 줄만 선다 — 조용한 줄은 한 줄도 없다", j(rowsOf(now)));
-check(j(now.cards.map((c) => [c.anch, c.rows])) === j([["now:p:1", ["ROW-w1", "ROW-b1"]], ["now:p:2", ["ROW-w2"]], ["now:p:0", ["ROW-w0"]], ["now:p:4", ["ROW-b4"]]]),
+check(j(now.cards.map((c) => [c.anch, c.rows])) === j([["now:p:1", ["ROW-w1", "ROW-b1"]], ["now:p:2", ["ROW-w2"]], ["now:p:0:normal", ["ROW-w0"]], ["now:p:4", ["ROW-b4"]]]),
   "R2 ★ 같은 프로젝트의 볼 일 둘은 한 카드에 묶인다 — 조각 카드는 프로젝트마다 하나 · 순서는 가장 급한 줄 순서", j(now.cards.map((c) => [c.anch, c.rows])));
 check(now.cards.length === 4 && now.cards.every((c) => c.open) && now.cards[0].name === "PROJ-1",
   "R3 조각 카드는 기본이 펴짐 — 올라온 줄이 그대로 보인다(작업 중뿐인 카드도)", j(now.cards.map((c) => [c.anch, c.open, c.name])));
-check(j(day.cards.map((c) => [c.anch, c.cnt])) === j([["p:1", "4"], ["p:2", null], ["p:3", "2"], ["p:0", null]]),
+check(j(day.cards.map((c) => [c.anch, c.cnt])) === j([["p:1", "4"], ["p:2", null], ["p:3", "2"], ["p:0:normal", null]]),
   "R4 ★★ 그 프로젝트의 나머지 줄은 날짜 묶음 아래 제 카드에 남는다(프로젝트 1 = 4줄 · 프로젝트 2 = 1줄)", j(day.cards.map((c) => [c.anch, c.cnt])));
 check(day.cards.length > 0 && day.cards.every((c) => !c.chip),
   "R4b #5522 카드 머리 끝에 세션 수 칩이 없다(수는 머리 툴팁에만)", j(day.cards.map((c) => [c.anch, c.chip])));
@@ -166,7 +166,7 @@ check(all(R.sess).length > 0 && all(R.sess).every((c) => !String(c.anch).startsW
   "R8 세션별 축엔 조각 카드가 없다(날짜 카드만) — 두 축의 「지금 볼 것」이 같은 줄 집합이다", j((R.sess || []).map((g) => [g.label, g.cards.map((c) => c.anch)])));
 
 check(!!card(R.proj, "now:p:4") && !card(R.proj, "p:4"), "R9 경계 — 줄이 전부 볼 일인 프로젝트는 날짜 아래 카드가 없다(빈 카드를 만들지 않는다)", j(all(R.proj).map((c) => c.anch)));
-const n0 = card(R.proj, "now:p:0"), d0 = card(R.proj, "p:0"), n1 = card(R.proj, "now:p:1");
+const n0 = card(R.proj, "now:p:0:normal"), d0 = card(R.proj, "p:0:normal"), n1 = card(R.proj, "now:p:1");
 check(!!n0 && !!d0 && j(n0.rows) === j(["ROW-w0"]) && n0.pin === false && !!n1 && n1.pin === true,
   "R10 경계 — 「프로젝트 없음」도 같은 규칙으로 나뉘고, 그 조각 카드엔 압정이 없다(프로젝트 조각 카드엔 있다)", j([n0, d0 && d0.anch, n1 && n1.pin]));
 

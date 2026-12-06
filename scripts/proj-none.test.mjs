@@ -78,9 +78,10 @@ ok(/&& !isCollectSessRow\(s\.raw\)/.test(LISTS_SESS), "W1c #4213 같은 목록�
 ok(/async function primeBootSession\([\s\S]*?if \(!s \|\| !listsSess\(s\)\) return false;/.test(MAIN),
   "W1d #4989 세션 행 하나로 먼저 그리는 부팅도 같은 잣대를 쓴다(목록에 안 서는 세션을 그 판에만 세우지 않게)");
 ok(/if \(!id\) return NO_PROJECT_NAME;/.test(code(read("web/v2/views.ts"))), "W2 이름 풀이(projName)가 그 이름을 쓴다");
-ok(/name: c\.id \? \(first\.project as \{ name: string \}\)\.name : c\.liv \? LIV_BUCKET_NAME : NO_PROJECT_NAME,/.test(code(read("web/v2/side.ts")))
+ok(/name: c\.id \? \(first\.project as \{ name: string \}\)\.name : c\.liv \? LIV_BUCKET_NAME/.test(code(read("web/v2/side.ts")))
+  && /c\.looseMode && c\.looseMode !== 'normal' \? unassignedSessionCopy\(c\.looseMode\)\.title : NO_PROJECT_NAME/.test(code(read("web/v2/side.ts")))
   && /text: NO_PROJECT_NAME \}\), cnt\(plan\.noneN\)/.test(code(read("web/v2/side.ts"))),
-  "W3 ★ 홈 카드와 [프로젝트] 사이드바의 리스트 없는 묶음이 **같은 이름 값**을 쓴다");
+  "W3 ★ 일반 미소속 카드와 [프로젝트]의 리스트 없는 묶음은 같은 이름을 쓰고, 실행 모드가 있으면 별도 이름을 쓴다");
 //  옛 이름이 화면 코드 어디에도 글자로 남아 있지 않다 — 한 곳이라도 남으면 같은 묶음이 두 이름으로 불린다.
 const walk = (dir) => readdirSync(path.join(root, dir)).flatMap((f) => { const p = dir + "/" + f; return statSync(path.join(root, p)).isDirectory() ? walk(p) : (/\.ts$/.test(f) ? [p] : []); });
 const left = walk("web").filter((p) => /프로젝트 없음/.test(code(read(p))));

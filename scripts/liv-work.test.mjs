@@ -142,7 +142,7 @@ ok(/if \(s && s\.task\) \{ icon = 'liv'; ask = livWorkNote\(s\.task\); livTitle 
 ok(/const sid = sideProjectId\(s\);\s*const p = sid \? last!\.data\.projects\.find\(\(x\) => x\.id === sid\) : null;/.test(SIDE) && /title: mark \? livWorkName\(s\.label, mark\) : t\.main,/.test(SIDE) && /icon: mark \? 'liv' : (bld \? 'buildsess' : )?'chat',/.test(SIDE) && /liv: isLooseLivWork\(s\),/.test(SIDE),
   "W3 카드 접힘 안의 줄(sessAsInst)도 같은 얼굴이다 — 홈 줄과 접힌 줄이 다른 말을 하지 않는다");
 //  #5522(상민 2026-11-16) — 카드 머리 그림을 걷었다(«프로젝트 아이콘 빼. 너무 공간차지해»). 리브 묶음은 이름이 말한다.
-ok(/c\.liv \? LIV_BUCKET_NAME : NO_PROJECT_NAME/.test(SIDE) && /g\.id \? undefined : \(s\) => isLooseLivWork\(s\) === g\.liv\)/.test(SIDE) && !/'v2-pg-ic'/.test(SIDE),
+ok(/c\.liv \? LIV_BUCKET_NAME/.test(SIDE) && /isLooseLivWork\(s\) === g\.liv/.test(SIDE) && !/'v2-pg-ic'/.test(SIDE),
   "W4 ★ 카드 — 리브 묶음 이름 · 접힘 재료를 둘로 가른다(프로젝트 카드는 거르지 않는다) · 카드 머리엔 그림이 없다(#5522)");
 
 // ───────────────────────── R. 런타임 — 실제 side.ts 를 크롬에서 ─────────────────────────
@@ -172,11 +172,11 @@ else {
     //  main.ts sideRowFace 가 만드는 줄 모양 그대로 — 워커 줄은 icon 'liv' · liv 표식.
     const row = (id, o) => Object.assign({ id: 'sess:' + id, title: 'ROW-' + id, active: false, icon: 'chat', meta: 'AI', project: null, owner: null, ask: null,
       pinned: false, past: false, status: null, group: 'TODAY-GROUP', rank: 9, at: t-- }, o || {});
-    const rows = [row('h1'), row('w1', { icon: 'liv', liv: true }), row('w5', { icon: 'liv', project: { id: 5, name: 'PROJ-5' } }), row('s5', { project: { id: 5, name: 'PROJ-5' } })];
+    const rows = [row('h1'), row('hR', { livelyMode: 'readonly' }), row('hI', { livelyMode: 'incognito' }), row('w1', { icon: 'liv', liv: true }), row('w5', { icon: 'liv', project: { id: 5, name: 'PROJ-5' } }), row('s5', { project: { id: 5, name: 'PROJ-5' }, livelyMode: 'readonly' })];
     const mark = { id: 9, originSession: null, originLabel: null, originProject: null, cron: 'weekly' };
     const sess = (id, o) => Object.assign({ id, label: 'PAST-' + id, projectId: null, node: null, live: false, alive: false, owned: true, stateKey: 'offline', stateLabel: 'x', lastSeen: 1600000000000, raw: {} }, o || {});
     const data = { projects: [{ id: 5, name: 'PROJ-5' }], lists: [], folders: [], loadedAt: 1700000000000,
-      sessions: [sess('pw1', { task: mark, label: '위탁 #9' }), sess('pw2', { task: mark, label: '위탁 #9' }), sess('ph1'), sess('ph2', { projectId: 5 }), sess('pw5', { task: mark, projectId: 5, label: '위탁 #9' })] };   // worker default label
+      sessions: [sess('pw1', { task: mark, label: '위탁 #9' }), sess('pw2', { task: mark, label: '위탁 #9' }), sess('ph1'), sess('phR', { raw: { livelyMode: 'readonly' } }), sess('phI', { raw: { livelyMode: 'incognito' } }), sess('ph2', { projectId: 5 }), sess('pw5', { task: mark, projectId: 5, label: '위탁 #9' })] };   // worker default label
     const hooks = { section: () => 'home', instances: () => rows, navHost: () => null, railHidden: () => false };
     Side.drawSide(host, data, () => '', hooks); await sleep(40);
     const axis = host.querySelector('.v2-axisbtn'); if (!axis) throw new Error('no axis button');
@@ -184,12 +184,12 @@ else {
     const card = (anch) => host.querySelector('.v2-pg[data-anch="' + anch + '"]');
     const open = async (anch) => { const c = card(anch); if (c && !c.classList.contains('open')) { c.querySelector('.v2-pg-t').click(); await sleep(40); } };
     const past = async (anch) => { const b = card(anch) && card(anch).querySelector('.v2-pg-past'); if (b && !b.classList.contains('open')) { b.click(); await sleep(40); } };
-    for (const a of ['liv', 'p:0', 'p:5']) { await open(a); await past(a); }
+    for (const a of ['liv', 'p:0:normal', 'p:0:readonly', 'p:0:incognito', 'p:5']) { await open(a); await past(a); }
     const snap = (anch) => { const c = card(anch); if (!c) return null;
       const d = (n) => { const p = n && n.querySelector('path'); return p ? p.getAttribute('d') : null; };
       return { name: (c.querySelector('.v2-pg-row .n') || {}).textContent || '', pin: !!c.querySelector('.v2-pg-row .v2-pinb'), plus: !!c.querySelector('.v2-pg-row .v2-newb:not(.v2-openb)'), go: !!c.querySelector('.v2-pg-row .v2-openb'),
         headIc: d(c.querySelector('.v2-pg-row .v2-pg-ic')), rows: Array.from(c.querySelectorAll('.v2-app-inst')).map((n) => [(n.querySelector('.v2-app-inst-title') || {}).textContent, d(n.querySelector('.v2-app-inst-open'))]) }; };
-    R.liv = snap('liv'); R.none = snap('p:0'); R.p5 = snap('p:5');
+    R.liv = snap('liv'); R.none = snap('p:0:normal'); R.readonly = snap('p:0:readonly'); R.incognito = snap('p:0:incognito'); R.p5 = snap('p:5');
     R.anchors = Array.from(host.querySelectorAll('.v2-pg[data-anch]')).map((n) => n.getAttribute('data-anch'));
   } catch (e) { R.error = String((e && e.stack) || e).slice(0, 600); }
   document.getElementById('out').textContent = 'RESULT' + JSON.stringify(R) + 'ENDRESULT';
@@ -205,6 +205,10 @@ else {
     ok(!!R.liv && R.liv.name === "리브가 한 일" && names(R.liv).includes("ROW-w1") && !names(R.liv).includes("ROW-h1")
       && !!R.none && R.none.name === "기타 (미분류)" && names(R.none).includes("ROW-h1") && !names(R.none).includes("ROW-w1"),
       "R1 ★★ 프로젝트 없는 워커는 「리브가 한 일」 카드에, 사람 세션은 「기타 (미분류)」 카드에 선다", JSON.stringify([R.liv, R.none]));
+    ok(!!R.readonly && R.readonly.name === '읽기 전용 세션' && names(R.readonly).includes('ROW-hR') && names(R.readonly).includes('PAST-phR')
+      && !!R.incognito && R.incognito.name === '인코그니토 세션' && names(R.incognito).includes('ROW-hI') && names(R.incognito).includes('PAST-phI')
+      && !names(R.none).some((n) => /hR|hI|phR|phI/.test(n)) && !names(R.readonly).some((n) => /hI|phI/.test(n)) && !names(R.incognito).some((n) => /hR|phR/.test(n)),
+      'R1b 읽기 전용·인코그니토·일반 세션은 사이드바에서 이름과 지난 세션까지 각각 구분된다', JSON.stringify([R.none, R.readonly, R.incognito]));
     ok(!!R.liv && R.liv.pin === false && R.liv.plus === false && R.liv.go === false && !!R.p5 && R.p5.pin === true && R.p5.go === true,
       "R2 리브 카드엔 압정 · ＋ · [→] 가 없다(프로젝트 카드엔 있다)", JSON.stringify([R.liv && [R.liv.pin, R.liv.plus, R.liv.go], R.p5 && [R.p5.pin, R.p5.go]]));
     const w1 = R.liv && R.liv.rows.find((r) => r[0] === "ROW-w1"), h1 = R.none && R.none.rows.find((r) => r[0] === "ROW-h1");
