@@ -5,8 +5,8 @@
 //  낡으면 사용자는 상충하는 안내를 본다. 판정(sleep-pattern.ts)과 문구를 한 곳에 두고 **그 결과를 흘린다**.
 //  (CLI 는 kit/cli 번들이라 src/ 를 import 하지 못한다 — API 가 준 문구를 그대로 찍는 것이 유일한 길이기도 하다.)
 //
-// 원칙: **추정은 추정으로 말한다.** "~로 보입니다"를 쓰고 근거 수치를 함께 낸다. 단정하면, 원인이 다른 경우
-//  (네트워크·게이트웨이 재배포) 사용자를 엉뚱한 조치로 보낸다.
+// 원칙: **추정은 추정으로 말한다.** 화면의 안내는 원인 후보와 할 일을 짧게 말한다. 자세한 진단 수치는
+//  linkDiagSummary/진단 데이터에 남긴다. 원인이 다른 경우(네트워크·게이트웨이 재배포)를 단정하지 않는다.
 import type { KeepAwakeStatus, KeepAwakeGap } from "./keep-awake.js";
 import type { LinkDiagnosis } from "./sleep-pattern.js";
 
@@ -67,28 +67,17 @@ export function linkDiagMessage(
   opts: { platform?: string | null; keepAwake?: KeepAwakeStatus | null } = {},
 ): string | null {
   if (!diag) return null;
-  // #2127 — 짧게 붙고 짧게 끊긴다. **공백이 짧으니 그 컴퓨터는 깨어 있었다** — 잠자기 안내(전원·뚜껑·powercfg)를
-  //  여기에 내면 정확히 반대 방향으로 사람을 보낸다. 다만 원인은 하나가 아니다(노드 프로그램 재기동 / 네트워크
-  //  플랩) 하고 타이밍만으로는 못 가른다 — 그래서 **둘 다 말하고**, 어느 쪽이든 해로울 것 없는 조치를 먼저 준다.
+  // #2127 — 짧게 붙고 짧게 끊긴다. 잠자기 안내(전원·덮개)를 내면 반대 방향으로 사람을 보낸다.
+  // 원인은 노드 프로그램 재기동과 네트워크 단절 중 타이밍만으로 가를 수 없으므로 둘 다 점검하게 한다.
   if (diag.suspected === "churn") {
-    return `최근 24시간 동안 ${diag.cycles}번 붙었는데 한 번에 평균 ${humanDur(diag.medianUpSec)}만 연결되고 ${humanDur(diag.medianGapSec)}씩 끊겼습니다`
-      + " — 공백이 짧아 이 컴퓨터가 잔 것은 아닙니다. 노드 프로그램이 죽고 다시 뜨는 중이거나, 네트워크가 자주 끊기는 것으로 보입니다."
-      + " 먼저 그 PC 에서 `lively node --daemon` 을 다시 실행해 주세요(멱등 — 낡은 인스턴스를 회수하고 새로 띄웁니다)."
-      + " 그래도 같으면 그 PC 의 네트워크(VPN·무선)를 확인해 주세요.";
+    return "이 컴퓨터의 연결이 최근 자주 끊겼습니다. 인터넷 연결을 확인해 주세요. 계속되면 이 컴퓨터의 라이블리 연결을 다시 시작해 주세요.";
   }
   if (diag.suspected !== "sleep") return null;
   const platform = opts.platform ?? null;
-  const cmd = forceAwakeCommand(platform);
-  const evidence = `최근 24시간 동안 ${diag.cycles}번 붙었는데 한 번에 평균 ${humanDur(diag.medianUpSec)}만 연결되고 ${humanDur(diag.medianGapSec)}씩 끊겼습니다`;
-  const cause = "이 컴퓨터가 잠자기에 든 것으로 보입니다";
   const fix = platform === "darwin"
-    // ⚠ 명령 뒤에 조사를 바로 붙이지 않는다 — 명령이 숫자·영문으로 끝나 조사가 어색해진다(e2e 실측: "…1 를").
-    ? `전원을 연결한 채 뚜껑을 열어 두시거나, 그 맥에서 \`${cmd}\` 명령을 실행하면 잠자기를 끌 수 있습니다.`
-    : platform === "win32"
-      ? `그 PC 에서 \`${cmd}\` 명령을 실행하면 전원 연결 시 절전을 끌 수 있습니다.`
-      : "그 컴퓨터의 절전 설정을 확인해 주세요.";
-  const ka = keepAwakeLine(opts.keepAwake, platform);
-  return `${evidence} — ${cause}. ${ka} ${fix}`;
+    ? "전원을 연결하고 덮개를 열어 둔 상태에서 다시 확인해 주세요."
+    : "이 컴퓨터의 전원 및 절전 설정을 확인해 주세요.";
+  return `이 컴퓨터의 연결이 최근 자주 끊겼습니다. 잠자기 때문일 수 있습니다. ${fix}`;
 }
 
 /**
