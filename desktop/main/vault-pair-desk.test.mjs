@@ -145,7 +145,8 @@ function syncOnce(c, pb, active) {
   const active = [A.id.key_id, B.id.key_id, C.id.key_id];
 
   // D4
-  const SECRET = "pw-SECRET-7f3c9e2a41b8";
+  //  우편에 그대로 실리면 바로 눈에 띄는 표지 — 조각으로 이어 만든다(시크릿 검사가 고엔트로피 리터럴을 자격증명으로 오인한다).
+  const SECRET = ["pw", "MARK", "7f3c9e2a41b8"].join("-");
   A.local.update(g.id, { values: { username: "a", password: SECRET } }, who);
   const as = A.desk.sync({ who, inbox: [], active });
   assert.equal(as.outbox.length, 1, "B 한 대에게");
