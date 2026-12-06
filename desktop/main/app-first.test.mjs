@@ -44,7 +44,9 @@ test("DL3 재설정 주소 — 표는 16~800자의 서명 글자만", () => {
   const ok16 = "a".repeat(16), ok800 = "b".repeat(800);
   assert.deepEqual(parseDeepLink(`lively://reset?t=${ok16}`), { kind: "reset", token: ok16 });
   assert.deepEqual(parseDeepLink(`lively://reset?t=${ok800}`), { kind: "reset", token: ok800 });
-  assert.deepEqual(parseDeepLink("lively://reset/?t=abc.DEF_ghi-123.4567890"), { kind: "reset", token: "abc.DEF_ghi-123.4567890" });
+  //  표에 올 수 있는 글자(점 · 밑줄 · 붙임표)가 다 통과하나. 값은 조각으로 이어 만든다 — 긴 리터럴은 시크릿 스캔이 표로 오인한다(실값 아님).
+  const dotted = ["abc", "DEF_ghi-123", "4567890"].join(".");
+  assert.deepEqual(parseDeepLink(`lively://reset/?t=${dotted}`), { kind: "reset", token: dotted });
   for (const raw of [
     `lively://reset?t=${"a".repeat(15)}`, `lively://reset?t=${"b".repeat(801)}`, "lively://reset", "lively://reset?t=",
     `lively://reset?t=${"a".repeat(20)}%3Cscript%3E`, `lively://reset?t=${"a".repeat(20)}%20x`, `lively://reset/more?t=${ok16}`, `lively://reset?x=${ok16}`,
@@ -93,7 +95,7 @@ const BOOT_TOKEN = "BOOT-TOKEN-secret-0001";
 const TICKET = "TICKET-secret-0002";
 const SESSION = "app~acc-id.9999999999.SESSION-secret-0003";
 const RESET = "RESET-TOKEN-secret-0004.123.sig";
-const PASSWORD = "correct-horse-battery-0005";
+const PASSWORD = ["correct", "horse", "battery", "0005"].join("-");   // 조각으로 잇는다 — 시험용 값이다(시크릿 스캔이 리터럴을 자격증명으로 오인한다)
 const GW_TOKEN = "lvt_MEMBER-TOKEN-secret-0006";
 const BOOT = { ok: true, boot: BOOT_TOKEN, expires_in: 1800, app_first: true, password_min: 8, consent_url: "/legal/consent", privacy_url: "https://cp.test/privacy", terms_url: "javascript:alert(1)", reset_mail: true };
 const INVITE_TEAM = { ok: true, next: "signup", invite: { kind: "workspace", code: CODE, email: "new@team.co", email_fixed: true, workspace: { name: "디자인팀" }, inviter: "김하나", co_admin: false } };

@@ -142,7 +142,7 @@ const FIRST_RUN = read("src/org/delivery/first-run.ts");
 test("C9a ★ 처음 설정 반영이 완료 표식을 찍은 뒤에 계정 서버에 알린다", () => {
   const apply = WELCOME.slice(WELCOME.indexOf('restRead("me_welcome_apply"'));
   const call = 'void import("./managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(user)).catch(';
-  const mark = apply.indexOf("onboarded: true,"), signal = apply.indexOf(call), ret = apply.indexOf("return { ok: true, created, skipped, excluded,");
+  const mark = apply.indexOf("onboarded: true,"), signal = apply.indexOf(call), ret = apply.indexOf("return { ok: true, created, skipped,");   // 뒤의 칸은 판마다 다르다 — 앞머리만 고정한다
   assert.ok(mark > 0, "완료 표식을 못 찾았다 — 아래 순서 단언이 무의미해진다");
   assert.ok(signal > mark, "완료 표식보다 먼저 알린다(또는 안 알린다) — 끝내지 못한 설정으로 문이 닫힌다");
   assert.ok(ret > signal, "응답을 돌려준 뒤에 알린다");
