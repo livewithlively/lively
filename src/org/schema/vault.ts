@@ -88,4 +88,48 @@ ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_ts BIGINT;`);
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_group_member_member_idx ON vault_group_member(member_id);`);
+  //  다른 컴퓨터 승인(src/vault/pair.ts) — 2026-12-06 원준 «다른 컴퓨터 접근 … 코드 보고 확인 가능한 방식으로».
+  //   서버는 나르기만 한다: 두 컴퓨터의 CPace 값(y_a · y_b · mac_b)과 잠긴 꾸러미(bundle). 번호 · 값은 오지 않는다. 10분 뒤 끝 · 하루 뒤 지운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vault_pair(
+      id TEXT PRIMARY KEY,
+      member_id TEXT NOT NULL,
+      new_key TEXT NOT NULL,
+      old_key TEXT,
+      state TEXT NOT NULL,
+      y_a TEXT,
+      y_b TEXT,
+      mac_b TEXT,
+      bundle JSONB,
+      reason TEXT,
+      expires_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS vault_pair_member_idx ON vault_pair(member_id, created_at DESC);`);
+  //  믿는 컴퓨터끼리의 잠긴 우편 — 받는 컴퓨터의 열쇠로 잠기고 보낸 컴퓨터가 서명했다(서버는 열지 못한다). 받은 컴퓨터가 지운다(ack).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vault_mail(
+      id TEXT PRIMARY KEY,
+      member_id TEXT NOT NULL,
+      to_key TEXT NOT NULL,
+      from_key TEXT NOT NULL,
+      box JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS vault_mail_to_idx ON vault_mail(member_id, to_key, created_at);`);
+  //  우편을 놓친 컴퓨터 — 받는 컴퓨터 앞이 꽉 차 건너뛰었거나 30일 지나 지운 적이 있다. 그 컴퓨터 화면에 «다시 가져오기» 를 띄우고,
+  //   새 컴퓨터로서 꾸러미를 받아 넣으면(finish received) 지운다. 값 · 우편 내용은 없다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vault_mail_gap(
+      member_id TEXT NOT NULL,
+      to_key TEXT NOT NULL,
+      since TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(member_id, to_key)
+    );
+  `);
+  //  승인으로 값을 받은 다른 컴퓨터들(값 없음 — 그 컴퓨터가 서명한 메타로만 더해진다). device_key 는 처음 저장한 컴퓨터.
+  await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_keys TEXT[] NOT NULL DEFAULT '{}'::text[];`);
 }

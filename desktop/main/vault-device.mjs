@@ -10,6 +10,8 @@ import {
 
 export const VAULT_KEY_FILE = "vault-device.json";
 export const SEAL_INFO = "lively-vault-fill-v1";
+//  믿는 컴퓨터끼리의 우편(desktop/main/vault-pair.mjs sealMail · mailMessage 와 같은 머리).
+export const MAIL_INFO = "lively-vault-mail-v1";
 export const VAULT_FIELDS = ["username", "password", "otp"];
 export const FIELD_LABEL = { username: "아이디", password: "비밀번호", otp: "일회용 번호" };
 
@@ -79,6 +81,24 @@ export function createVaultKeys(io) {
     signLocalMeta(message) {
       if (!String(message).startsWith("lively-vault-local-v1\n")) throw new Error("서명할 수 없는 글입니다.");
       return signText(String(message));
+    },
+    /** 믿는 컴퓨터에게 보내는 우편의 서명 — vault-pair.mjs mailMessage 꼴(첫 줄이 우편 머리)만. 메인이 스스로 부른다(화면이 부르는 길은 없다). */
+    signMail(message) {
+      if (!String(message).startsWith(`${MAIL_INFO}\n`)) throw new Error("서명할 수 없는 글입니다.");
+      return signText(String(message));
+    },
+    /** 이 컴퓨터 앞으로 잠긴 우편을 연다(서명 확인은 vault-pair.mjs openMail 이 먼저 한다). */
+    openMail(box, aad) {
+      const x = load();
+      if (!box || box.v !== 1 || !RAW_RE.test(box.epk || "")) throw new Error("우편의 모양이 맞지 않습니다.");
+      const shared = diffieHellman({ privateKey: x.enc, publicKey: publicOf({ kty: "OKP", crv: "X25519", x: box.epk }) });
+      const key = Buffer.from(hkdfSync("sha256", shared, Buffer.concat([unb64u(box.epk), unb64u(x.encPub)]), MAIL_INFO, 32));
+      const iv = unb64u(box.iv), tag = unb64u(box.tag);
+      if (iv.length !== 12 || tag.length !== 16) throw new Error("우편의 모양이 맞지 않습니다.");
+      const d = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 });
+      d.setAAD(Buffer.from(String(aad), "utf8"));
+      d.setAuthTag(tag);
+      return Buffer.concat([d.update(unb64u(box.ct)), d.final()]);
     },
     signRegister({ member, ts }) {
       if (!/^[A-Za-z0-9._@-]{1,128}$/.test(String(member))) throw new Error("서명할 수 없는 등록입니다.");

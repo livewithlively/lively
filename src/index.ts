@@ -226,6 +226,11 @@ app.use("/api/ui/browser/host/reply",
 app.use("/api/ui/transfer/export",
   (req, res, next) => { if (/^Bearer\s+\S/i.test(String(req.headers.authorization || "")) || req.headers.cookie) next(); else res.status(401).json({ error: "unauthenticated" }); },
   express.json({ limit: "4mb" }));
+//  #5918 다른 컴퓨터 승인 — 원래 컴퓨터가 잠긴 꾸러미(내 로그인 전부)를 올린다(상한 2MB · src/vault/pair.ts MAX_BUNDLE_BYTES).
+//   데스크톱 앱의 서명 머리글(x-lively-vault-sig)이 없는 요청은 **읽기 전에** 돌려보낸다(위 transfer/export 와 같은 문 — 서명 검사는 라우트가 한다).
+app.use("/api/ui/vault/pair",
+  (req, res, next) => { if (req.method !== "POST" || /^[0-9a-f]{24}\.\d+\.[A-Za-z0-9_-]+$/.test(String(req.headers["x-lively-vault-sig"] || ""))) next(); else res.status(401).json({ error: "이 일은 라이블리 데스크톱 앱의 [암호 관리]에서만 합니다" }); },
+  express.json({ limit: "3mb" }));
 app.use(express.json({ limit: "1mb" }));
 
 //  #4488 LLM 프록시 — 실행 토큰 · 앱 서버 토큰(고급 길)으로 Anthropic Messages API 를 흘려 보낸다(ai-runs/routes.ts).

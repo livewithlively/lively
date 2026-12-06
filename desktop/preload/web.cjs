@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
       id: Number(arg && arg.id) || 0, sealed: (arg && arg.sealed) || null,
       ...(arg && arg.local && typeof arg.local === "object" ? { local: {
         item: String(arg.local.item || ""), key: String(arg.local.key || ""), member: String(arg.local.member || ""),
+        keys: Array.isArray(arg.local.keys) ? arg.local.keys.slice(0, 20).map((k) => String(k || "").slice(0, 64)) : [],
         field: String(arg.local.field || ""), policy: String(arg.local.policy || ""), ws: String(arg.local.ws || "").slice(0, 64),
       } } : {}),
     }),
@@ -133,6 +134,28 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
       const h = (_e, p) => { try { cb(p); } catch { /* noop */ } };
       ipcRenderer.on("lively-web:vault-saved", h);
       return () => ipcRenderer.removeListener("lively-web:vault-saved", h);
+    },
+    //  다른 컴퓨터 승인 — 번호는 앱 창에만(이 화면에는 오지 않는다). 화면이 나르는 것은 Y · 확인값 · 잠긴 꾸러미 · 컴퓨터 공개 열쇠뿐이다.
+    pair: (arg) => {
+      const a = arg && typeof arg === "object" ? arg : {};
+      const key = (d) => (d && typeof d === "object" ? {
+        key_id: String(d.key_id || "").slice(0, 64), enc_pub: String(d.enc_pub || "").slice(0, 64), sign_pub: String(d.sign_pub || "").slice(0, 64), label: String(d.label || "").slice(0, 120),
+      } : null);
+      return ipcRenderer.invoke("lively-web:vault-pair", {
+        op: String(a.op || "").slice(0, 16), pair_id: String(a.pair_id || "").slice(0, 64), member: String(a.member || ""), ws: String(a.ws || "").slice(0, 64),
+        expires_at: String(a.expires_at || "").slice(0, 40), code: String(a.code || "").slice(0, 16),
+        peer: key(a.peer), y_a: String(a.y_a || "").slice(0, 64), y_b: String(a.y_b || "").slice(0, 64), mac_b: String(a.mac_b || "").slice(0, 64),
+        bundle: a.bundle && typeof a.bundle === "object" ? a.bundle : null,
+      });
+    },
+    //  믿는 컴퓨터끼리의 잠긴 우편 — 서버가 준 우편(inbox)과 연결된 컴퓨터 목록(active)을 넘기면 열 것 · 보낼 것을 돌려준다.
+    sync: (arg) => {
+      const a = arg && typeof arg === "object" ? arg : {};
+      if (a.op === "sent") return ipcRenderer.invoke("lively-web:vault-sync", { op: "sent", token: String(a.token || "").slice(0, 64) });
+      return ipcRenderer.invoke("lively-web:vault-sync", {
+        op: "sync", member: String(a.member || ""), ws: String(a.ws || "").slice(0, 64),
+        inbox: Array.isArray(a.inbox) ? a.inbox.slice(0, 200) : [], active: Array.isArray(a.active) ? a.active.slice(0, 100).map((k) => String(k || "").slice(0, 64)) : [],
+      });
     },
   } : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.

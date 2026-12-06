@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <!-- 암호 관리(#5918) 다른 컴퓨터 승인 창 — 앱에 든 파일만. 번호는 이 창에만 보이고(원래 컴퓨터) · 이 창에만 넣는다(새 컴퓨터).
+       게이트웨이 화면 · 서버 · AI 로 번호가 가지 않는다. 바깥 연결 · 인라인 스크립트 금지. -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none';" />
+  <title>암호 관리 — 다른 컴퓨터 승인</title>
+  <link rel="stylesheet" href="vault-save.css" />
+  <link rel="stylesheet" href="vault-pair.css" />
+</head>
+<body>
+<main class="vs vp">
+  <header class="vs-head">
+    <div class="vs-lock" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+    </div>
+    <div>
+      <h1 id="title">다른 컴퓨터 승인</h1>
+      <p class="vs-sub" id="sub"></p>
+    </div>
+  </header>
+
+  <!-- 원래 컴퓨터: 번호 보이기 -->
+  <section class="vp-show hidden" id="show">
+    <p class="vp-lead" id="show-lead"></p>
+    <div class="vp-code" id="code" aria-label="승인 번호"></div>
+    <p class="vp-hint">이 번호는 이 창에만 보입니다. 라이블리 서버와 AI 에게는 가지 않습니다.<br />번호를 다른 사람에게 알려 주지 마세요.</p>
+  </section>
+
+  <!-- 새 컴퓨터: 번호 넣기 -->
+  <form class="vp-enter hidden" id="enter" autocomplete="off" novalidate>
+    <p class="vp-lead" id="enter-lead"></p>
+    <input id="code-in" class="vp-code-in" inputmode="numeric" maxlength="7" placeholder="000000" aria-label="승인 번호 6자리" spellcheck="false" autocapitalize="off" />
+    <p class="vs-err hidden" id="err" role="alert"></p>
+    <div class="vs-btns">
+      <button type="button" class="vs-btn" id="cancel-enter">그만두기</button>
+      <button type="submit" class="vs-btn vs-primary" id="go">확인</button>
+    </div>
+  </form>
+
+  <!-- 진행 · 끝 -->
+  <section class="vp-status hidden" id="status">
+    <div class="vp-dot" id="dot" aria-hidden="true"></div>
+    <p class="vp-status-t" id="status-t"></p>
+    <p class="vp-hint" id="status-d"></p>
+  </section>
+
+  <p class="vp-time" id="time"></p>
+  <div class="vs-btns vs-btns-c" id="foot">
+    <button type="button" class="vs-btn" id="cancel">그만두기</button>
+    <button type="button" class="vs-btn vs-primary hidden" id="ok">확인</button>
+  </div>
+</main>
+<script src="vault-pair.js"></script>
+</body>
+</html>

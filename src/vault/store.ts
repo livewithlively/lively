@@ -24,7 +24,8 @@ export interface VaultItem {
   note: string | null;
   fields: VaultField[];          // 들어 있는 칸
   store: "server" | "device";    // 값이 있는 곳 — device = 그 컴퓨터에만(서버에는 값이 없다)
-  device_key: string | null;     // store=device 일 때 값을 가진 컴퓨터(vault_device.key_id)
+  device_key: string | null;     // store=device 일 때 값을 가진 컴퓨터(vault_device.key_id) — 처음 저장한 컴퓨터
+  holders: string[];             // store=device 일 때 값을 가진 컴퓨터 전부(처음 컴퓨터 + 다른 컴퓨터 승인으로 받은 컴퓨터) — 값은 없다
   created_by: string | null;
   updated_by: string | null;
   created_at: string | null;
@@ -32,7 +33,7 @@ export interface VaultItem {
   last_used_at: string | null;
 }
 
-const ITEM_COLS = `id, owner, title, hosts, ai_policy, note, created_by, updated_by, created_at, updated_at, last_used_at, store, device_key, device_fields,
+const ITEM_COLS = `id, owner, title, hosts, ai_policy, note, created_by, updated_by, created_at, updated_at, last_used_at, store, device_key, device_fields, device_keys,
   (username_enc IS NOT NULL) AS has_username, (password_enc IS NOT NULL) AS has_password, (otp_enc IS NOT NULL) AS has_otp`;
 
 /** DB 행 → 칸(시험이 device 행의 칸 종류 규칙을 직접 본다). */
@@ -54,6 +55,7 @@ export function itemOf(r: Record<string, unknown>): VaultItem {
     ai_policy: (["always", "ask", "never"].includes(String(r.ai_policy)) ? r.ai_policy : "ask") as AiPolicy,
     note: (r.note as string | null) ?? null, fields,
     store: device ? "device" : "server", device_key: device ? ((r.device_key as string | null) ?? null) : null,
+    holders: device ? [...new Set([r.device_key, ...(Array.isArray(r.device_keys) ? (r.device_keys as unknown[]) : [])].filter((x): x is string => typeof x === "string" && !!x))] : [],
     created_by: (r.created_by as string | null) ?? null, updated_by: (r.updated_by as string | null) ?? null,
     created_at: iso(r.created_at), updated_at: iso(r.updated_at), last_used_at: iso(r.last_used_at),
   };
@@ -191,7 +193,12 @@ export async function putDeviceItem(owner: string, m: { id: string; key_id: stri
     { owner: string; store: string; device_key: string | null; deleted_at: unknown } | undefined;
   if (!cur) return { conflict: "로그인을 저장하지 못했습니다 — 다시 하세요" };
   if (cur.deleted_at) return { conflict: "지운 로그인입니다 — 이 컴퓨터에서도 지우거나 새로 저장하세요" };
-  if (cur.owner !== owner || cur.store !== "device" || cur.device_key !== m.key_id) return { conflict: "같은 번호의 다른 로그인이 있습니다" };
+  if (cur.owner !== owner || cur.store !== "device") return { conflict: "같은 번호의 다른 로그인이 있습니다" };
+  //  같은 사람의 다른 컴퓨터(다른 컴퓨터 승인으로 값을 받은 곳)가 같은 칸의 메타를 올렸다 — 값을 가진 컴퓨터에 더한다.
+  //   부르는 쪽(routes)이 이미 «이 사람의 연결된 컴퓨터가 서명한 메타» 인지 확인했다(localMetaVerdict). 주인(owner)이 같아야 한다 — 남의 칸에 끼지 못한다.
+  if (cur.device_key !== m.key_id) {
+    await itemsPool.query(`UPDATE vault_item SET device_keys = array_append(device_keys, $2) WHERE id=$1 AND NOT ($2 = ANY(device_keys))`, [m.id, m.key_id]);
+  }
   const up = await itemsPool.query(
     `UPDATE vault_item SET title=$2, hosts=$3::text[], device_fields=$4::text[], ai_policy=$5, device_ts=$6, updated_by=$7, updated_at=now()
       WHERE id=$1 AND deleted_at IS NULL AND (device_ts IS NULL OR device_ts <= $6)`,
@@ -211,7 +218,7 @@ export async function tombstoneItem(id: string, by: string): Promise<boolean> {
 /** 이 사람의 이 컴퓨터 칸 중 지워진 것(무덤표) — 그 컴퓨터가 제 파일에서도 지우게(90일까지). */
 export async function tombstonesFor(owner: string, keyId: string): Promise<string[]> {
   const r = await itemsPool.query(
-    `SELECT id FROM vault_item WHERE owner=$1 AND store='device' AND device_key=$2 AND deleted_at IS NOT NULL AND deleted_at > now() - interval '90 days' ORDER BY deleted_at DESC LIMIT 500`,
+    `SELECT id FROM vault_item WHERE owner=$1 AND store='device' AND (device_key=$2 OR $2 = ANY(device_keys)) AND deleted_at IS NOT NULL AND deleted_at > now() - interval '90 days' ORDER BY deleted_at DESC LIMIT 500`,
     [owner, keyId]);
   return (r.rows as Array<{ id: string }>).map((x) => String(x.id));
 }
@@ -324,7 +331,13 @@ export async function addDevice(d: { member_id: string; key_id: string; label: s
 }
 
 export async function revokeDevice(memberId: string, id: string, by: string): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE vault_device SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND member_id=$2 AND revoked_at IS NULL`, [id, memberId, by]);
+  const r = await itemsPool.query(`UPDATE vault_device SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND member_id=$2 AND revoked_at IS NULL RETURNING key_id`, [id, memberId, by]);
+  const key = (r.rows[0] as { key_id?: string } | undefined)?.key_id;
+  //  끊긴 컴퓨터 앞 우편 · «우편을 놓침» 표시는 받을 곳이 없다 — 남기지 않는다(다시 연결하면 승인으로 꾸러미부터 받는다).
+  if (key) {
+    await itemsPool.query(`DELETE FROM vault_mail WHERE member_id=$1 AND to_key=$2`, [memberId, key]);
+    await itemsPool.query(`DELETE FROM vault_mail_gap WHERE member_id=$1 AND to_key=$2`, [memberId, key]);
+  }
   return (r.rowCount ?? 0) > 0;
 }
 

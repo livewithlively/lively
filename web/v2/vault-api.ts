@@ -25,6 +25,9 @@ export interface BrowserVault {
   //  사람이 웹 칸에서 직접 로그인하면 앱이 묻는다(web/v2/vault-autosave.ts) — 새 앱부터.
   context?: (a: { on: boolean; member: string; ws: string }) => Promise<{ ok: boolean; on?: boolean; error?: string }>;
   onSaved?: (cb: (p: { meta: LocalMeta; sig: string; where?: string }) => void) => () => void;
+  //  다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화(web/v2/vault-pair.ts) — 새 앱부터. 번호는 앱 창에만 — 여기로 오지 않는다.
+  pair?: (a: Record<string, unknown>) => Promise<any>;
+  sync?: (a: Record<string, unknown>) => Promise<any>;
 }
 
 export const vaultBridge = (): BrowserVault | null =>
@@ -43,6 +46,8 @@ export function localVault(): BrowserVault | null {
     ...(v.local ? { local: (a: Parameters<NonNullable<BrowserVault['local']>>[0]) => v.local!(add(a)) } : {}),
     ...(v.remove ? { remove: (a: Parameters<NonNullable<BrowserVault['remove']>>[0]) => v.remove!(add(a)) } : {}),
     ...(v.policy ? { policy: (a: Parameters<NonNullable<BrowserVault['policy']>>[0]) => v.policy!(add(a)) } : {}),
+    ...(v.pair ? { pair: (a: Record<string, unknown>) => v.pair!(add(a)) } : {}),
+    ...(v.sync ? { sync: (a: Record<string, unknown>) => v.sync!(add(a)) } : {}),
   };
 }
 

@@ -18,6 +18,13 @@ export const LOCAL_META_INFO = "lively-vault-local-v1";
 const ITEM_ID_RE = /^vi_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MEMBER_RE = /^[A-Za-z0-9._@-]{1,128}$/;
 const MAX_LOCAL_ITEMS = 2000;
+//  믿는 컴퓨터(다른 컴퓨터 승인 · desktop/main/vault-pair.mjs) — 한 사람 칸마다 20대까지.
+const MAX_PEERS = 20;
+//  믿는 컴퓨터의 시계가 이만큼까지 앞선 것은 받는다 — 그보다 앞선 것은 시계가 따라올 때까지 기다린다(먼 미래 시각 하나로 칸을 영영 못 고치게 막지 않게).
+export const FUTURE_SKEW_MS = 5 * 60_000;
+const PEER_KEY_RE = /^[0-9a-f]{24}$/;
+const RAW32_RE = /^[A-Za-z0-9_-]{43}$/;
+const TOMB_KEEP_MS = 90 * 24 * 60 * 60_000;
 
 // ── 사이트 규칙 — 서버 apps/app-credential/plan.ts normalizeHost 와 같다 ───────────────────────────
 const SHARED_SUFFIXES = new Set([
@@ -189,6 +196,14 @@ export function createLocalVault(io) {
   let cache = null;
   //  «이 사이트는 묻지 않기»(자동 저장 묻기 — vault-autosave.mjs) — { "<출처>|<워크스페이스>|<사람>": [호스트] }. 칸과 같은 파일 · 같은 잠금.
   let never = {};
+  //  다른 컴퓨터 승인 뒤 동기화(#5918 — vault-pair.mjs) — 모두 { whoKey: … } 로 사람 칸마다:
+  //   peers   믿는 컴퓨터 [{ key_id, enc_pub, sign_pub, label }] — 더하기는 승인 · 믿는 컴퓨터의 서명 우편으로만, 빼기는 서버의 «연결 끊김» 으로도
+  //   pending 아직 믿는 컴퓨터들에 보내지 않은 이 컴퓨터의 바뀜 { id: "put:<n>" | "del:<n>" } — n 은 바뀔 때마다 커지는 번호
+  //           («peer:<열쇠>» = 새로 믿게 된 컴퓨터를 다른 믿는 컴퓨터들에게 알리기 — 올리다 실패해도 다음 동기화에 다시 간다)
+  //           (보낸 뒤 같은 칸을 또 고치면 종류는 같아도 번호가 달라 sent 가 지우지 않는다)
+  //   tombs   지운 칸 { id: 지운 때(ms) } — 더 옛 저장이 우편으로 와도 되살리지 않게(90일)
+  let peers = {}, pending = {}, tombs = {};
+  let markSeq = 0;
   function load() {
     if (cache) return cache;
     if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 암호 관리 로그인을 저장 · 사용할 수 없습니다.");
@@ -201,14 +216,23 @@ export function createLocalVault(io) {
     const inner = JSON.parse(io.decrypt(Buffer.from(j.blob, "base64")));
     const items = inner.items;
     never = inner.never && typeof inner.never === "object" ? inner.never : {};
+    const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+    peers = obj(inner.peers); pending = obj(inner.pending); tombs = obj(inner.tombs);
     cache = items && typeof items === "object" ? items : {};
     return cache;
   }
   function flush(items) {
-    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never })).toString("base64"), updated_at: new Date().toISOString() }));
+    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never, peers, pending, tombs })).toString("base64"), updated_at: new Date().toISOString() }));
     cache = items;
   }
   const whoKey = (who) => `${who.origin}|${String(who.ws || "")}|${who.member}`;
+  //  믿는 컴퓨터가 있을 때만 쌓는다 — 혼자 쓰는 컴퓨터의 파일이 바뀜 기록으로 커지지 않게.
+  const markPending = (who, id, kind) => {
+    const k = whoKey(who);
+    if (!(peers[k] || []).length) return;
+    markSeq = Math.max(markSeq + 1, Date.now());
+    pending = { ...pending, [k]: { ...(pending[k] || {}), [id]: `${kind}:${markSeq}` } };
+  };
   //  칸은 (게이트웨이 출처 · 워크스페이스 · 사람)마다 따로다 — 한 게이트웨이가 여러 워크스페이스를 서비스하면(워크스페이스 머리말),
   //   한 워크스페이스의 개인 로그인 메타가 다른 워크스페이스 서버로 올라가지 않게(격리 리뷰 2026-12-06 6번). ws '' = 기본 워크스페이스.
   const wsOf = (v) => String(v || "");
@@ -234,6 +258,7 @@ export function createLocalVault(io) {
       const id = `vi_${randomUUID()}`;
       const at = new Date(now).toISOString();
       items[id] = { id, origin: who.origin, ws: wsOf(who.ws), member: who.member, title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy, created_at: at, updated_at: at };
+      markPending(who, id, "put");
       flush(items);
       return JSON.parse(JSON.stringify(items[id]));
     },
@@ -243,9 +268,12 @@ export function createLocalVault(io) {
       if (!cur) throw bad("이 컴퓨터에 그 로그인이 없습니다");
       const items = { ...load() };
       const next = { ...cur, ...("title" in patch ? { title: patch.title } : {}), ...("hosts" in patch ? { hosts: patch.hosts } : {}),
-        ...("values" in patch ? { values: patch.values } : {}), ...("ai_policy" in patch ? { ai_policy: patch.ai_policy } : {}), updated_at: new Date(now).toISOString() };
+        ...("values" in patch ? { values: patch.values } : {}), ...("ai_policy" in patch ? { ai_policy: patch.ai_policy } : {}),
+        //  고친 때는 앞으로만 — 같은 1/1000초에 두 번 고쳐도 믿는 컴퓨터가 뒤의 것을 «옛것» 으로 버리지 않게(나중 것만 받는다 · applyRemote).
+        updated_at: new Date(Math.max(now, (Date.parse(cur.updated_at) || 0) + 1)).toISOString() };
       if (!fieldsOf(next.values).length) throw bad("아이디 · 비밀번호 · 2단계 인증 키를 모두 비울 수는 없습니다");
       items[id] = next;
+      markPending(who, id, "put");
       flush(items);
       return JSON.parse(JSON.stringify(next));
     },
@@ -274,11 +302,141 @@ export function createLocalVault(io) {
       if (!cur) return false;
       const items = { ...load() };
       delete items[id];
+      markPending(who, id, "del");
+      tombs = { ...tombs, [whoKey(who)]: { ...(tombs[whoKey(who)] || {}), [id]: Date.now() } };
       flush(items);
       return true;
     },
+    // ── 믿는 컴퓨터 · 동기화(다른 컴퓨터 승인 뒤) ─────────────────────────────────────────────
+    /** 믿는 컴퓨터 목록(복사). */
+    peers(who) { if (!whoOk(who)) return []; load(); return (peers[whoKey(who)] || []).map((x) => ({ ...x })); },
+    /** 믿는 컴퓨터를 더한다 — 승인이 끝났을 때 · 믿는 컴퓨터의 서명 우편(peer)으로만. 이미 있으면 그대로. */
+    addPeer(peer, who, selfKey) {
+      if (!whoOk(who)) throw new Error("누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요.");
+      const p = peerOf(peer);
+      if (!p) throw bad("컴퓨터 열쇠의 모양이 맞지 않습니다");
+      if (selfKey && p.key_id === selfKey) return false;
+      const items = load();
+      const list = peers[whoKey(who)] || [];
+      if (list.some((x) => x.key_id === p.key_id)) return false;
+      if (list.length >= MAX_PEERS) throw bad(`믿는 컴퓨터는 ${MAX_PEERS}대까지입니다`);
+      peers = { ...peers, [whoKey(who)]: [...list, p] };
+      flush(items);
+      return true;
+    },
+    /** 서버가 «연결된 컴퓨터» 로 알려 준 것에 없는 믿는 컴퓨터를 뺀다(서버는 빼기만 할 수 있다). 뺀 수. */
+    prunePeers(activeKeys, who) {
+      if (!whoOk(who) || !Array.isArray(activeKeys)) return 0;
+      const items = load();
+      const list = peers[whoKey(who)] || [];
+      const keep = list.filter((x) => activeKeys.includes(x.key_id));
+      if (keep.length === list.length) return 0;
+      peers = { ...peers, [whoKey(who)]: keep };
+      flush(items);
+      return list.length - keep.length;
+    },
+    /** 새로 믿게 된 컴퓨터를 다른 믿는 컴퓨터들에게 알릴 것으로 남긴다 — 보낸 뒤 clearPending 으로 지운다. 남긴 표({ id, kind, mark }) 또는 null. */
+    markPeer(keyId, who) {
+      if (!whoOk(who)) return null;
+      const items = load();
+      const id = `peer:${String(keyId || "")}`;
+      markPending(who, id, "peer");
+      const mark = (pending[whoKey(who)] || {})[id];
+      if (!mark) return null;
+      flush(items);
+      return { id, kind: "peer", mark };
+    },
+    /** 아직 보내지 않은 바뀜 [{ id, kind, mark }] — 믿는 컴퓨터가 없으면 쌓지 않는다. clearPending 에는 받은 그대로 돌려준다. */
+    takePending(who) {
+      if (!whoOk(who)) return [];
+      load();
+      return Object.entries(pending[whoKey(who)] || {}).map(([id, mark]) => ({ id, kind: String(mark).split(":")[0], mark: String(mark) }));
+    },
+    /** 보낸 바뀜을 지운다 — 보낸 뒤 다시 바뀐 것(번호가 달라진 것)은 남긴다. */
+    clearPending(sent, who) {
+      if (!whoOk(who) || !Array.isArray(sent)) return;
+      const items = load();
+      const cur = { ...(pending[whoKey(who)] || {}) };
+      for (const x of sent) if (x && cur[x.id] === x.mark) delete cur[x.id];
+      pending = { ...pending, [whoKey(who)]: cur };
+      flush(items);
+    },
+    /** 보낼 바뀜을 우편 내용으로 — [{ id, kind, op }]. op = put {item(값 포함)} · del {id, at(지운 때)}. 그사이 없어진 칸은 op = null(보내지 않고 지운다). */
+    pendingOps(who) {
+      const t = (whoOk(who) && tombs[whoKey(who)]) || {};
+      return this.takePending(who).map(({ id, kind, mark }) => {
+        if (kind === "del") return { id, kind, mark, op: { op: "del", id, at: Number(t[id]) || Date.now() } };
+        if (kind === "peer") {
+          //  그사이 연결이 끊겨 믿는 목록에서 빠졌으면 알리지 않는다(op = null → 보내지 않고 지운다).
+          const p = (peers[whoKey(who)] || []).find((x) => `peer:${x.key_id}` === id);
+          return { id, kind, mark, op: p ? { op: "peer", peer: { ...p } } : null };
+        }
+        const item = this.transferable(id, who);
+        return { id, kind, mark, op: item ? { op: "put", item } : null };
+      });
+    },
+    /** 우편으로 보낼 칸(값 포함 — 메인 안에서 잠가 보낸다). */
+    transferable(id, who) {
+      const it = this.get(id, who);
+      return it ? { id: it.id, title: it.title, hosts: it.hosts, values: it.values, ai_policy: it.ai_policy, updated_at: it.updated_at, created_at: it.created_at } : null;
+    },
+    /** 믿는 컴퓨터에서 온 바뀜을 적용한다 — 나중 것만(updated_at · 지운 때) · 이 컴퓨터의 pending 에는 넣지 않는다(되돌려 보내지 않게).
+     *  이 컴퓨터 시계보다 5분 넘게 앞선 것은 why "future" — 버리지 않고(보낸 쪽은 이미 보냈다) 우편을 남겨 두었다가 시계가 따라오면 적용한다(vault-pair-desk sync).
+     *  @returns {{ applied: "put", item } | { applied: "del", id } | { applied: null, why }} */
+    applyRemote(op, who, now = Date.now()) {
+      if (!whoOk(who) || !op || typeof op !== "object") return { applied: null, why: "shape" };
+      const k = whoKey(who);
+      const items = { ...load() };
+      const myTombs = { ...(tombs[k] || {}) };
+      if (op.op === "del") {
+        const id = String(op.id || ""), at = Number(op.at);
+        if (!ITEM_ID_RE.test(id) || !Number.isFinite(at)) return { applied: null, why: "shape" };
+        if (at > now + FUTURE_SKEW_MS) return { applied: null, why: "future" };
+        const cur = items[id];
+        if (cur && !mine(cur, who)) return { applied: null, why: "other" };
+        if (cur && Date.parse(cur.updated_at) > at) return { applied: null, why: "older" };
+        myTombs[id] = Math.max(at, Number(myTombs[id]) || 0);
+        tombs = { ...tombs, [k]: prune(myTombs, now) };
+        if (!cur) { flush(items); return { applied: null, why: "absent" }; }
+        delete items[id];
+        flush(items);
+        return { applied: "del", id };
+      }
+      if (op.op !== "put" || !op.item || typeof op.item !== "object") return { applied: null, why: "shape" };
+      const r = op.item, id = String(r.id || ""), at = Date.parse(String(r.updated_at || ""));
+      if (!ITEM_ID_RE.test(id) || !Number.isFinite(at)) return { applied: null, why: "shape" };
+      if (at > now + FUTURE_SKEW_MS) return { applied: null, why: "future" };
+      let input;
+      try { input = normalizeSaveInput({ title: r.title, hosts: r.hosts, ai_policy: r.ai_policy, username: r.values?.username ?? null, password: r.values?.password ?? null, otp: r.values?.otp ?? null }); }
+      catch { return { applied: null, why: "shape" }; }
+      const cur = items[id];
+      if (cur && !mine(cur, who)) return { applied: null, why: "other" };
+      if ((Number(myTombs[id]) || 0) >= at) return { applied: null, why: "deleted" };
+      if (cur && Date.parse(cur.updated_at) >= at) return { applied: null, why: "older" };
+      if (!cur && Object.keys(items).length >= MAX_LOCAL_ITEMS) return { applied: null, why: "full" };
+      const iso = new Date(at).toISOString();
+      items[id] = { id, origin: who.origin, ws: wsOf(who.ws), member: who.member, ...input, created_at: cur?.created_at || String(r.created_at || iso), updated_at: iso };
+      flush(items);
+      return { applied: "put", item: JSON.parse(JSON.stringify(items[id])) };
+    },
+    /** 승인 끝에 새 컴퓨터로 보낼 것 — 이 사람 칸 전부(값 포함)와 지운 표. */
+    bundle(who) {
+      if (!whoOk(who)) return { items: [], tombs: {} };
+      load();
+      return { items: Object.values(cache).filter((it) => mine(it, who)).map((it) => this.transferable(it.id, who)), tombs: { ...(tombs[whoKey(who)] || {}) } };
+    },
   };
 }
+
+/** 믿는 컴퓨터 한 대의 모양 — 아니면 null. */
+export function peerOf(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const key_id = String(raw.key_id || ""), enc_pub = String(raw.enc_pub || ""), sign_pub = String(raw.sign_pub || "");
+  if (!PEER_KEY_RE.test(key_id) || !RAW32_RE.test(enc_pub) || !RAW32_RE.test(sign_pub)) return null;
+  const label = String(raw.label || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80) || "다른 컴퓨터";
+  return { key_id, enc_pub, sign_pub, label };
+}
+function prune(t, now) { const out = {}; for (const [id, at] of Object.entries(t)) if (now - Number(at) < TOMB_KEEP_MS) out[id] = Number(at); return out; }
 
 /** 워크스페이스 이름(게이트웨이가 x-lively-workspace 로 쓰는 것) — 비면 기본 워크스페이스. */
 export const WS_RE = /^[a-z0-9._-]{0,64}$/;
@@ -289,7 +447,9 @@ export const WS_RE = /^[a-z0-9._-]{0,64}$/;
  */
 export function localFillFor(vault, L, meKeyId, origin, nowMs = Date.now()) {
   if (!L || typeof L !== "object") return { ok: false, reason: "넣을 로그인이 지정되지 않았습니다." };
-  if (!meKeyId || String(L.key || "") !== meKeyId) return { ok: false, reason: "이 로그인은 다른 컴퓨터에 저장돼 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱에서만 넣습니다." };
+  //  값을 가진 컴퓨터 — keys(다른 컴퓨터 승인으로 여러 대) 또는 옛 서버의 key 한 대.
+  const holders = Array.isArray(L.keys) && L.keys.length ? L.keys.map(String) : [String(L.key || "")];
+  if (!meKeyId || !holders.includes(meKeyId)) return { ok: false, reason: "이 로그인은 다른 컴퓨터에 저장돼 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱에서만 넣습니다(다른 컴퓨터 승인을 하면 이 컴퓨터에서도 넣습니다)." };
   const item = vault.get(String(L.item || ""), { origin, member: String(L.member || ""), ws: String(L.ws || "") });
   return localFillPayload(item, String(L.field || ""), String(L.policy || "never"), nowMs);
 }
