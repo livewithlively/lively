@@ -57,7 +57,8 @@ export function forkPlaceDefault(f: { nodes: RunNode[]; source: string; mine: bo
 
 /** «띄울 컴퓨터» 칸의 선택지 — 중앙 + 내가 쓸 수 있는 컴퓨터. 지금 못 쓰는 곳은 잠그고 이유를 괄호로 붙인다(실행 컴퓨터 칸과 같은 말). */
 export function forkPlaceOptions(nodes: RunNode[], harness: string, source: string): Array<{ v: string; t: string; off: boolean }> {
-  const here = (id: string) => (id === source ? ' · 원래 세션이 있는 곳' : '');
+  //  «원래 자리» — 길게 쓰면(«원래 세션이 있는 곳») 공유 컴퓨터 이름 뒤에서 칸 밖으로 잘렸다(원준 2026-12-06 스크린샷).
+  const here = (id: string) => (id === source ? ' · 원래 자리' : '');
   return [
     { v: '', t: '중앙 컴퓨터' + here(''), off: false },
     ...nodes.map((n) => ({

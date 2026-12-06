@@ -12,15 +12,15 @@
 //  · 폭은 «전부 펴거나 전부 접거나» 둘 중 하나라, 곁칸을 넓혀도 켜진 탭 하나 빼고 전부 아이콘이었다.
 //
 // ── 이 파일이 정하는 것 — 브라우저 탭 문법 ─────────────────────────────────────
-//  ① landingAfterClose — 켜진 탭을 닫으면 **가장 최근에 보던 탭**으로(VS Code·크롬의 opener 규칙과 같은 효과: 자료에서 파일을
-//     열어 보고 닫으면 자료로 돌아간다). 본 기록이 없으면 오른쪽 이웃(크롬), 그것도 없으면 왼쪽.
+//  ① landingAfterClose — 켜진 탭을 닫으면 **오른쪽 이웃**(닫힌 자리로 미끄러져 오는 탭 — 크롬), 맨 끝이면 왼쪽. 뷰어(파일 탭)는
+//     **가까운 다른 뷰어 → 자료** 를 먼저 본다(크롬의 opener·형제 규칙과 같은 효과). 2026-12-06 까지는 «가장 최근에 보던 탭» 이었다.
 //  ② bulkTargets — 다른 탭 닫기 · 오른쪽 탭 닫기 · 파일 탭 모두 닫기(크롬·사파리 우클릭 메뉴). 고정 탭과
 //     «닫으면 다른 일이 생기는 탭»(붙은 앱 = 떼기)은 한꺼번에 닫기에서 빠진다.
 //  ③ placeKey · dragSlot · dropSlot — 끌어 옮기기. 고정 탭은 고정 탭끼리, 나머지는 고정 탭 뒤에서만(크롬).
 //  ④ planTabs — 폭. 들어가면 이름을 다 편다 → 모자라면 **긴 이름부터** 줄인다 → 그래도 모자라면 켜진 탭만 이름을 남기고
 //     아이콘으로 접는다 → 그래도 넘치면 가로로 미끄러진다(⌄ 목록이 나머지를 말한다).
 //  ⑤ pushClosed · popClosed — 닫은 탭 다시 열기. 한꺼번에 닫은 것은 한꺼번에 되살린다(크롬).
-//  ⑥ touchRecent — 최근에 본 순서.
+//  ⑥ touchRecent — 최근에 본 순서(독이 «최근에 쓴 것» 을 보여 줄 때 쓴다 — 닫은 뒤 켤 탭은 2026-12-06 부터 이것을 안 본다).
 
 export type Key = string;
 
@@ -32,18 +32,29 @@ export function touchRecent(recent: readonly Key[], key: Key, cap = 40): Key[] {
 }
 
 // ── ① 닫은 뒤 켤 탭 ──────────────────────────────────────────────────────────
+//  왜 «최근에 보던 탭» 을 걷었나(원준 2026-12-06 «자료 앱에서 뷰어랑 자료칸이랑 막 떠있어서 X로 쭉 눌러보면 갑자기 다 삭제도 안됐는데
+//   웹 브라우저 탭으로 자동으로 옮겨짐»): 최근 기록은 사람 눈에 안 보이는 순서다. 웹 칸을 잠깐 봤거나 AI 가 웹 칸을 켰으면 그게 맨 앞이라,
+//   뷰어를 닫는 사이 곁칸이 엉뚱하게 웹으로 넘어갔다. 크롬·사파리는 탭 줄의 **자리**로 정한다 — 사람이 보는 그대로다.
+//   다만 크롬도 «같은 곳에서 연 탭(형제) → 연 탭(opener)» 을 먼저 본다. 곁칸에서 그 짝은 뷰어와 자료다(자료에서 파일을 열어 보고
+//   닫으면 다른 뷰어, 다 닫으면 자료로 돌아간다 — 사이에 웹 칸이 끼어 있어도).
 /**
  * 켜진 탭 `closed` 를 닫은 뒤 켤 탭.
- * @param list  닫기 **전**의 그 칸 탭 순서(closed 를 포함한다).
- * @param recent 최근에 본 순서(앞이 가장 최근). closed 가 들어 있어도 된다.
+ * @param list 닫기 **전**의 그 칸 탭 순서(closed 를 포함한다).
+ * @param kin  닫힌 탭의 식구 — 먼저 볼 것부터(뷰어 → [다른 뷰어(형제), 자료(연 탭)]). 단계마다 가장 가까운 것 — 같은 거리면 오른쪽(미끄러져 오는 쪽).
  * @returns 켤 탭. 칸이 비면 null.
  */
-export function landingAfterClose(list: readonly Key[], closed: Key, recent: readonly Key[]): Key | null {
+export function landingAfterClose(list: readonly Key[], closed: Key, kin: ReadonlyArray<(k: Key) => boolean> = []): Key | null {
   const rest = list.filter((k) => k !== closed);
   if (!rest.length) return null;
-  for (const k of recent) if (k !== closed && rest.includes(k)) return k;
   const i = list.indexOf(closed);
   if (i < 0) return rest[0];
+  for (const is of kin) {
+    for (let d = 0; d < rest.length; d++) {
+      const r = rest[i + d], l = rest[i - 1 - d];
+      if (r !== undefined && is(r)) return r;
+      if (l !== undefined && is(l)) return l;
+    }
+  }
   //  오른쪽 이웃 — 닫힌 자리로 미끄러져 들어오는 탭(크롬). 맨 끝이었으면 왼쪽.
   return i < rest.length ? rest[i] : rest[rest.length - 1];
 }
