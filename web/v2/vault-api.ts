@@ -22,6 +22,9 @@ export interface BrowserVault {
   local?: (a: { member: string; drop?: string[] }) => Promise<{ ok: boolean; items?: Array<{ meta: LocalMeta; sig: string }>; error?: string }>;
   remove?: (a: { item: string; member: string }) => Promise<{ ok: boolean; removed?: boolean; declined?: boolean; error?: string }>;
   policy?: (a: { item: string; member: string; ai_policy: string }) => Promise<LocalSaveResult>;
+  //  사람이 웹 칸에서 직접 로그인하면 앱이 묻는다(web/v2/vault-autosave.ts) — 새 앱부터.
+  context?: (a: { on: boolean; member: string; ws: string }) => Promise<{ ok: boolean; on?: boolean; error?: string }>;
+  onSaved?: (cb: (p: { meta: LocalMeta; sig: string; where?: string }) => void) => () => void;
 }
 
 export const vaultBridge = (): BrowserVault | null =>

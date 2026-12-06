@@ -63,6 +63,9 @@ input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb
 .vs-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: #fff; }
 .vs-primary:hover { filter: brightness(1.06); }
 .vs-btn:disabled { opacity: .55; cursor: default; }
+/* 사람이 직접 로그인했을 때 묻는 창(#5918 자동 저장 묻기) — «이 사이트는 묻지 않기» 는 왼쪽에 조용히 */
+.vs-quiet { margin-right: auto; border-color: transparent; background: none; color: var(--muted); font-weight: 500; padding: 0 6px; }
+.vs-quiet:hover { color: var(--ink); border-color: transparent; text-decoration: underline; }
 .vs-done { align-items: center; text-align: center; padding-top: 48px; gap: 12px; }
 .vs-check { width: 56px; height: 56px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: flex; align-items: center; justify-content: center; }
 .vs-where { width: 100%; background: var(--tint); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; text-align: left; }

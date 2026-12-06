@@ -110,6 +110,11 @@ export const IPC_WEB = {
   VAULT_LOCAL: "lively-web:vault-local",
   VAULT_REMOVE: "lively-web:vault-remove",
   VAULT_POLICY: "lively-web:vault-policy",
+  //  사람이 웹 칸에서 직접 로그인하면 «저장할까요?»(desktop/main/vault-autosave.mjs):
+  //   VAULT_CONTEXT  { on, member, ws } → { ok, on } — 화면이 «이 사람 · 이 워크스페이스는 암호 관리가 켜져 있다» 를 알린다(꺼지면 on:false)
+  //   VAULT_SAVED    메인 → 화면 이벤트 { meta, sig, where } — 저장 뒤 화면이 서버에 메타(값 없음)를 올린다
+  VAULT_CONTEXT: "lively-web:vault-context",
+  VAULT_SAVED: "lively-web:vault-saved",
 };
 
 /** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */
