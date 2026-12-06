@@ -9,6 +9,7 @@
 //   P5 한 시간 10번까지 부탁(11번째 429) · 새 부탁은 같은 컴퓨터의 열린 요청을 끝낸다
 //   M1 우편 — 연결된 컴퓨터 앞으로만 쌓인다(끊긴 컴퓨터 앞은 버림) · 보낸 컴퓨터 = 서명한 컴퓨터 · 내 앞으로 온 것만 읽고 지운다
 //   M2 꽉 찬 컴퓨터(5000) 앞 것만 빼고 나머지는 쌓인다 · 우편에 서버가 받은 때(at) · 30일 지난 우편은 읽을 때 지운다
+//      · 건너뛴 · 지운 컴퓨터는 «우편을 놓침»(/mail behind · /state mail_behind) — 새 컴퓨터로서 꾸러미를 넣으면(finish received) 지운다
 import pg from "pg";
 import express from "express";
 import { createHash } from "node:crypto";
@@ -185,6 +186,25 @@ try {
   ok(rd.status === 200 && rd.j.mail.length === 1 && Math.abs(Date.now() - at0) < 120_000, "M2 우편에 서버가 받은 때(at)", rd.j);
   const left = Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_mail WHERE id='vm_old_ttl'`)).rows[0].n);
   ok(left === 0, "M2 30일 지난 우편은 읽을 때 지운다");
+  ok(rd.j.behind === true, "M2 30일 지나 지운 컴퓨터는 «우편을 놓침»", rd.j.behind);
+  const rcFull = await call(C, "/api/ui/vault/mail");
+  ok(rcFull.j.behind === true && (await call(C, "/api/ui/vault/state")).j.mail_behind === true, "M2 건너뛴 컴퓨터는 «우편을 놓침»(/mail · /state)", rcFull.j.behind);
+  ok((await call(B, "/api/ui/vault/mail")).j.behind === false && (await call(B, "/api/ui/vault/state")).j.mail_behind === false, "M2 놓치지 않은 컴퓨터는 아니다");
+  ok((await call(null, "/api/ui/vault/state")).j.mail_behind === false, "M2 웹 브라우저(서명 없음)에는 없다");
+  //  Dd 가 새 컴퓨터로서 B 의 승인을 끝까지 받으면 지운다 — 꾸러미 없이 finish 만(received)으로는 지우지 않는다
+  await itemsPool.query(`UPDATE vault_pair SET created_at = now() - interval '2 hours' WHERE member_id='alice'`);   // P5 가 채운 한 시간 10번을 비운다
+  const g1 = (await call(Dd, "/api/ui/vault/pair/start", {})).j.pair.id;
+  ok((await call(Dd, `/api/ui/vault/pair/${g1}/finish`, { received: true })).status === 200 && (await call(Dd, "/api/ui/vault/mail")).j.behind === true, "M2 끝나지 않은 승인의 finish 로는 지우지 않는다");
+  const gc = VP.newCode();
+  const gA = VP.cpace("A", gc, VP.channelInfo(B.id, Dd.id), g1);
+  await call(B, `/api/ui/vault/pair/${g1}/offer`, { y_a: gA.Y });
+  const gB = VP.cpace("B", gc, VP.channelInfo(B.id, Dd.id), g1);
+  const gk = gB.finish(gA.Y);
+  await call(Dd, `/api/ui/vault/pair/${g1}/answer`, { y_b: gB.Y, mac_b: gk.macB() });
+  const gkA = gA.finish(gB.Y);
+  await call(B, `/api/ui/vault/pair/${g1}/bundle`, { bundle: VP.sealBundle(gkA.bundleKey, g1, { v: 1, items: [], tombs: {}, peers: [] }) });
+  ok((await call(Dd, `/api/ui/vault/pair/${g1}/finish`, {})).status === 200 && (await call(Dd, "/api/ui/vault/mail")).j.behind === true, "M2 received 없이 끝내면(못 넣음) 지우지 않는다");
+  ok((await call(Dd, `/api/ui/vault/pair/${g1}/finish`, { received: true })).status === 200 && (await call(Dd, "/api/ui/vault/mail")).j.behind === false, "M2 꾸러미를 넣으면(finish received) «우편을 놓침» 을 지운다");
 } catch (err) {
   fail++;
   console.error(err);

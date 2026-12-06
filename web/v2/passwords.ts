@@ -36,7 +36,7 @@ interface Device { id: string; key_id: string; label: string; created_at: string
 /** 공유 그룹 — 사람이 만든 것. 옛 팀(legacy_teams)은 2026-12-06 전에 조직 팀으로 공유한 로그인이 남은 팀만(옮기기 안내용). */
 interface Group { id: string; name: string; members: string[]; created_by: string | null }
 interface LegacyTeam { id: number; name: string; members: string[] }
-interface VState { me: string; via: string; this_device: string | null; groups: Group[]; legacy_teams?: LegacyTeam[]; items: Item[]; devices: Device[]; tombstones?: string[]; waiting_pairs?: PairView[] }
+interface VState { me: string; via: string; this_device: string | null; groups: Group[]; legacy_teams?: LegacyTeam[]; items: Item[]; devices: Device[]; tombstones?: string[]; waiting_pairs?: PairView[]; mail_behind?: boolean }
 interface Use { id: number; item_id: string; item_title: string | null; member_id: string; session_id: string | null; field: Field; host: string | null; outcome: string; reason: string | null; at: string | null }
 
 const POLICIES: Policy[] = ['always', 'ask', 'never'];
@@ -145,7 +145,14 @@ function pairPanel(st: VState): HTMLElement | null {
   }
   if (!st.this_device) return null;
   const w = (st.waiting_pairs || []).find((p) => !declined.has(p.id) && p.state === 'waiting');
-  if (!w) return null;
+  if (!w) {
+    //  이 컴퓨터가 믿는 컴퓨터의 우편을 놓쳤다(오래 꺼져 있어 쌓인 우편이 넘쳤거나 30일이 지나 지워졌다) — 다시 가져오면 꾸러미로 따라잡는다.
+    if (!st.mail_behind || !canImport(st)) return null;
+    return el('div', { class: 'pw-callout pw-pair', role: 'status' },
+      el('div', {}, el('b', { text: '다른 컴퓨터에서 바뀐 로그인 일부를 받지 못했습니다' }),
+        el('p', { class: 'pw-muted', text: '이 컴퓨터가 오래 꺼져 있던 사이에 다른 컴퓨터에서 고친 것이 다 오지 않았습니다. 원래 쓰던 컴퓨터에서 한 번 더 승인받으면 빠진 것을 채웁니다.' })),
+      importButton(st, 'btn btn-primary btn-sm', '다른 컴퓨터에서 다시 가져오기'));
+  }
   const label = w.new_device?.label || '새 컴퓨터';
   const n = heldHereCount(st);
   const yes = el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '네, 저예요', onclick: () => approve(st, w) });
@@ -995,7 +1002,7 @@ function renderDevices(main: HTMLElement, st: VState): void {
       el('p', { class: 'pw-muted', text: 'AI 가 로그인 값을 넣는 곳은 라이블리 데스크톱 앱이 깔린 컴퓨터입니다. 값은 여기 있는 컴퓨터 앞으로만 잠가 보내고, 열쇠는 각 컴퓨터의 키체인에 있습니다. 모르는 컴퓨터가 보이면 바로 끊으세요.' })),
     connect,
     pairPanel(st),
-    canImport(st) && !pairRun ? el('section', { class: 'pw-card pw-card-pad pw-import' },
+    canImport(st) && !pairRun && !st.mail_behind ? el('section', { class: 'pw-card pw-card-pad pw-import' },   // 놓친 바뀜이 있으면 위 알림의 [다시 가져오기] 하나만
       el('div', {}, el('h3', { class: 'pw-card-h', text: '다른 컴퓨터에서 내 로그인 가져오기' }),
         el('p', { class: 'pw-muted', text: `원래 쓰던 컴퓨터가 승인하면, 그 컴퓨터의 내 로그인이 이 컴퓨터로 잠겨서 옵니다. 두 컴퓨터의 앱 창에 같은 번호가 맞아야 하고, 값은 라이블리 서버와 AI 에게 보이지 않습니다.${elsewhereCount(st) ? ` 지금 다른 컴퓨터에만 있는 내 로그인: ${elsewhereCount(st)}개.` : ''}` })),
       importButton(st, 'btn btn-primary btn-sm')) : null,

@@ -27,7 +27,7 @@ import { MAX_ITEMS, normalizeGroupInput, normalizeItemInput, ownerOfScope, VAULT
 import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import { localMetaVerdict, parseLocalMeta } from "./local.js";
 import { getTeam } from "../v6/team-store.js";
-import { abortPair, ackMail, answerPair, bundlePair, finishPair, offerPair, pairView, postMail, readMail, readPair, startPair, waitingPairsFor } from "./pair.js";
+import { abortPair, ackMail, answerPair, bundlePair, finishPair, mailBehind, offerPair, pairView, postMail, readMail, readPair, startPair, waitingPairsFor } from "./pair.js";
 import {
   addDevice, createGroup, createGroupItem, createItem, deleteEmptyGroup, deleteItem, deviceByKey, editGroup, getGroup, getItem, humanMemberIdsAmong, itemValue, listDevices, listItems,
   listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, tombstoneItem, tombstonesFor, updateItem, type VaultGroup, type VaultItem,
@@ -121,7 +121,9 @@ export function registerVaultRoutes(
     //  다른 컴퓨터가 «내 로그인을 가져오게 해 달라» 고 기다리는 것 — 이 컴퓨터(데스크톱 앱)에서만 보인다(승인은 앱 창에서 한다).
     const activeAll = allDevices.filter((d) => !d.revoked_at);
     const waitingPairs = h.device ? (await waitingPairsFor(h.member, h.device.key_id)).map((p) => pairView(p, h.device!.key_id, activeAll)) : [];
-    return { me: h.member, via: h.via, this_device: h.device?.key_id ?? null, groups, legacy_teams: legacyTeams, items: withUser, devices, tombstones, waiting_pairs: waitingPairs };
+    //  이 컴퓨터가 믿는 컴퓨터의 우편을 놓친 적이 있다 — 화면이 «다른 컴퓨터에서 다시 가져오기» 를 권한다.
+    const mailBehindHere = h.device ? await mailBehind(h.member, h.device.key_id) : false;
+    return { me: h.member, via: h.via, this_device: h.device?.key_id ?? null, groups, legacy_teams: legacyTeams, items: withUser, devices, tombstones, waiting_pairs: waitingPairs, mail_behind: mailBehindHere };
   }));
 
   app.post("/api/ui/vault/items", ...mw, send(async (req) => {
@@ -316,7 +318,7 @@ export function registerVaultRoutes(
   app.post("/api/ui/vault/pair/:id/finish", ...mw, send(async (req) => {
     const h = await human(req);
     const d = withDevice(h);
-    await finishPair(d.member, String(req.params.id), d.me);
+    await finishPair(d.member, String(req.params.id), d.me, (req.body as Record<string, unknown> | undefined)?.received === true);
     return { ok: true };
   }));
   app.get("/api/ui/vault/mail", ...mw, send(async (req) => {
@@ -326,7 +328,8 @@ export function registerVaultRoutes(
     //  waiting — 다른 컴퓨터가 기다리는 승인(이 컴퓨터 말고 · 아직 아무도 받지 않은 것) — 앱이 화면 어디에 있든 «새 컴퓨터가 …» 를 알린다.
     const active = await listDevices(d.member, { active: true });
     const waiting = (await waitingPairsFor(d.member, d.me)).map((p) => ({ id: p.id, label: active.find((x) => x.key_id === p.new_key)?.label ?? "새 컴퓨터" }));
-    return { mail: await readMail(d.member, d.me), active_keys: active.map((x) => x.key_id), waiting };
+    const mail = await readMail(d.member, d.me);
+    return { mail, active_keys: active.map((x) => x.key_id), waiting, behind: await mailBehind(d.member, d.me) };
   }));
   app.post("/api/ui/vault/mail", ...mw, send(async (req) => {
     const h = await human(req);

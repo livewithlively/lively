@@ -120,6 +120,16 @@ ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_ts BIGINT;`);
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_mail_to_idx ON vault_mail(member_id, to_key, created_at);`);
+  //  우편을 놓친 컴퓨터 — 받는 컴퓨터 앞이 꽉 차 건너뛰었거나 30일 지나 지운 적이 있다. 그 컴퓨터 화면에 «다시 가져오기» 를 띄우고,
+  //   새 컴퓨터로서 꾸러미를 받아 넣으면(finish received) 지운다. 값 · 우편 내용은 없다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS vault_mail_gap(
+      member_id TEXT NOT NULL,
+      to_key TEXT NOT NULL,
+      since TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(member_id, to_key)
+    );
+  `);
   //  승인으로 값을 받은 다른 컴퓨터들(값 없음 — 그 컴퓨터가 서명한 메타로만 더해진다). device_key 는 처음 저장한 컴퓨터.
   await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_keys TEXT[] NOT NULL DEFAULT '{}'::text[];`);
 }

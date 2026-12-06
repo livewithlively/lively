@@ -110,11 +110,12 @@ export async function abortPair(member: string, id: string, me: string, reason: 
   await itemsPool.query(`UPDATE vault_pair SET state='aborted', reason=$3, updated_at=now() WHERE id=$1 AND member_id=$2 AND state IN ('waiting','offered','answered')`,
     [id, member, String(typeof reason === "string" ? reason : "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200) || null]);
 }
-/** 새 컴퓨터가 꾸러미를 받은 뒤 — 서버에 남기지 않는다. */
-export async function finishPair(member: string, id: string, me: string) {
+/** 새 컴퓨터가 꾸러미를 받은 뒤(또는 못 넣고 그만둘 때) — 서버에 남기지 않는다. received = 끝난 승인의 꾸러미를 넣었다 → 놓친 우편 표시를 지운다. */
+export async function finishPair(member: string, id: string, me: string, received = false) {
   const p = await pairOf(member, id);
   if (!p || me !== p.new_key) throw notFound();
   await itemsPool.query(`UPDATE vault_pair SET bundle=NULL, updated_at=now() WHERE id=$1 AND member_id=$2`, [id, member]);
+  if (received && p.state === "done") await itemsPool.query(`DELETE FROM vault_mail_gap WHERE member_id=$1 AND to_key=$2`, [member, me]);
 }
 export async function readPair(member: string, id: string, me: string) {
   const p = await pairOf(member, id);
@@ -138,11 +139,12 @@ export async function postMail(member: string, me: string, boxes: unknown): Prom
     if (!active.has(b.to)) continue;   // 연결이 끊긴 컴퓨터 앞 우편은 버린다(받을 곳이 없다)
     rows.push([`vm_${randomUUID()}`, b.to, text]);
   }
-  const full = new Set<string>();
+  const full = new Set<string>();   // 건너뛴 컴퓨터는 «우편을 놓쳤다» 로 적는다 — 그 컴퓨터 화면이 다시 가져오기를 권한다
   for (const to of new Set(rows.map((r) => r[1]))) {
     const n = Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_mail WHERE member_id=$1 AND to_key=$2`, [member, to])).rows[0]?.n ?? 0);
     if (n + rows.filter((r) => r[1] === to).length > MAX_MAIL_PENDING) full.add(to);
   }
+  for (const to of full) await markGap(member, to);
   let posted = 0;
   for (const [id, to, text] of rows) {
     if (full.has(to)) continue;
@@ -153,9 +155,17 @@ export async function postMail(member: string, me: string, boxes: unknown): Prom
 }
 /** 이 컴퓨터 앞 우편(오래된 것부터 200개) — at = 서버가 받은 때(열지 못한 채 남겨 둔 것을 7일 뒤 치우는 데 쓴다). */
 export async function readMail(member: string, me: string) {
-  await itemsPool.query(`DELETE FROM vault_mail WHERE member_id=$1 AND to_key=$2 AND created_at < now() - interval '${MAIL_TTL_DAYS} days'`, [member, me]);
+  const old = await itemsPool.query(`DELETE FROM vault_mail WHERE member_id=$1 AND to_key=$2 AND created_at < now() - interval '${MAIL_TTL_DAYS} days'`, [member, me]);
+  if ((old.rowCount ?? 0) > 0) await markGap(member, me);
   const r = await itemsPool.query(`SELECT id, box, created_at FROM vault_mail WHERE member_id=$1 AND to_key=$2 ORDER BY created_at, id LIMIT ${MAX_MAIL_PER_CALL}`, [member, me]);
   return (r.rows as Array<{ id: string; box: unknown; created_at: Date | string }>).map((x) => ({ id: x.id, box: x.box, at: new Date(x.created_at).toISOString() }));
+}
+/** 이 컴퓨터가 우편을 놓친 적이 있나(꽉 차 건너뜀 · 30일 지나 지움) — 다시 승인받아 꾸러미를 넣을 때까지. */
+async function markGap(member: string, to: string) {
+  await itemsPool.query(`INSERT INTO vault_mail_gap(member_id, to_key) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [member, to]);
+}
+export async function mailBehind(member: string, me: string): Promise<boolean> {
+  return ((await itemsPool.query(`SELECT 1 FROM vault_mail_gap WHERE member_id=$1 AND to_key=$2`, [member, me])).rowCount ?? 0) > 0;
 }
 export async function ackMail(member: string, me: string, ids: unknown) {
   if (!Array.isArray(ids) || ids.length > MAX_MAIL_PER_CALL || !ids.every((x) => typeof x === "string" && /^vm_[0-9a-f-]{36}$/.test(x))) throw new HttpError(400, "받은 우편 번호가 맞지 않습니다");

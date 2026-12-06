@@ -46,6 +46,7 @@ const MAIL_IDLE_MS = 5 * 60_000;
 const told = new Set<string>();
 let mailTimer = 0;
 let mailBusy = false;
+let toldBehind = false;
 function startMailLoop(): void {
   const v = vaultBridge();
   if (!v || typeof v.sync !== 'function' || mailTimer) return;   // 구 앱 — 동기화 없는 판
@@ -63,7 +64,11 @@ function startMailLoop(): void {
         const fresh = r.waiting.filter((w) => !told.has(w.id));
         fresh.forEach((w) => told.add(w.id));
         if (fresh.length && !location.hash.startsWith('#/passwords')) toast(`«${fresh[0].label}» 에서 내 로그인을 가져오려고 합니다 — [암호 관리]에서 확인하세요`);
-        if (fresh.length || r.applied || r.removed || r.peers) window.dispatchEvent(new CustomEvent('lively:vault-changed'));
+        //  우편을 놓쳤다는 표시가 처음 보이면 한 번 알린다(암호 관리 화면이 «다시 가져오기» 를 띄운다).
+        const newlyBehind = r.behind && !toldBehind;
+        toldBehind = r.behind;
+        if (newlyBehind && !location.hash.startsWith('#/passwords')) toast('이 컴퓨터가 다른 컴퓨터에서 바뀐 로그인 일부를 받지 못했습니다 — [암호 관리]에서 다시 가져오세요');
+        if (fresh.length || r.applied || r.removed || r.peers || newlyBehind) window.dispatchEvent(new CustomEvent('lively:vault-changed'));
       }
     }
     mailBusy = false;

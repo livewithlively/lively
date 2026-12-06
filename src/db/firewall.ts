@@ -150,7 +150,7 @@ const DENIED_TABLES = new Set([
   "collect_run",           // #4213 T11 수집 실행 기록 — 계획(plan)에 구성원별로 읽은 단위 ref(비공개 채널·DM·메일함)가 남는다. 조회는 관리자 지표 표면으로만
   "collect_proof",         // #4213 T11 확인 대기 — '누가 어떤 비공개 대화에 들어가려 하나' 는 collect_unit_member 와 같은 급의 사생활
   "collect_link",          // #4744 수집한 글 속 앱 링크 — 비공개 채널·DM 글에 있던 주소가 남는다. 밖으로는 앱별 개수만(collect_units 의 link_suggestions)
-  "vault_item", "vault_device", "vault_use", "vault_group", "vault_group_member", "vault_pair", "vault_mail", // #5918 암호 관리 — 잠근 로그인 값 · 기기 공개 열쇠 · 쓴 기록 · 공유 그룹(조회는 사람 화면 · vault_list 로만)
+  "vault_item", "vault_device", "vault_use", "vault_group", "vault_group_member", "vault_pair", "vault_mail", "vault_mail_gap", // #5918 암호 관리 — 잠근 로그인 값 · 기기 공개 열쇠 · 쓴 기록 · 공유 그룹(조회는 사람 화면 · vault_list 로만)
   "file_move",             // #4688 옛 경로 → 새 경로 — 잠긴 폴더·가려진 프로젝트 안의 파일 이름이 남는다. 읽기는 판정을 거치는 탐색기 «옛 링크 풀기» 로만
 ]);
 

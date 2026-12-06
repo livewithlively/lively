@@ -96,7 +96,8 @@ export function pairAsNew(member: string, onStep: (s: PairStep) => void): { canc
       //  못 넣었어도 서버의 꾸러미는 지운다(잠겨 있지만 남겨 둘 까닭이 없다 — 다시 하려면 처음부터).
       if (!got?.ok) { await vapi(path(id, '/finish'), 'POST', {}).catch(() => undefined); return { ok: false, why: 'error', error: got?.error }; }
       await registerAll(got.metas || []);
-      await vapi(path(id, '/finish'), 'POST', {}).catch(() => undefined);
+      //  received — 끝난 승인의 꾸러미를 넣었다: 서버가 «이 컴퓨터가 우편을 놓쳤다» 표시를 지운다(꾸러미로 따라잡았다).
+      await vapi(path(id, '/finish'), 'POST', { received: true }).catch(() => undefined);
       return { ok: true, count: Number(got.count) || 0 };
     } catch (err) {
       if (id && !stopped) {
@@ -147,7 +148,7 @@ export async function approveAsOld(member: string, pair: PairView, onStep: (s: P
 /** A — 사람이 [아니요]. 새 컴퓨터는 «승인이 멈췄습니다» 를 본다. */
 export const declinePair = (id: string): Promise<unknown> => abort(id, '원래 컴퓨터에서 [아니요]');
 
-export interface SyncResult { applied: number; removed: number; peers: number; waiting: Array<{ id: string; label: string }> }
+export interface SyncResult { applied: number; removed: number; peers: number; waiting: Array<{ id: string; label: string }>; behind: boolean }
 const syncing = new Map<string, Promise<SyncResult | null>>();   // 사람마다 한 번에 하나
 /**
  * 믿는 컴퓨터끼리 한 번 주고받는다 — 받은 우편 → 앱(열고 나중 것만 적용 · 보낼 것 잠그기) → 보낼 우편 올리기 → 받은 우편 지우기 → 받은 칸의 메타 올리기.
@@ -159,7 +160,7 @@ export function syncVaultMail(member: string): Promise<SyncResult | null> {
   const v = localVault();
   if (!v?.sync || !member) return Promise.resolve(null);
   const job = (async (): Promise<SyncResult | null> => {
-    let box: { mail: Array<{ id: string; box: unknown; at?: string }>; active_keys: string[]; waiting?: Array<{ id: string; label: string }> };
+    let box: { mail: Array<{ id: string; box: unknown; at?: string }>; active_keys: string[]; waiting?: Array<{ id: string; label: string }>; behind?: boolean };
     try { box = await vapi('/api/ui/vault/mail'); } catch { return null; }
     const r = await v.sync!({ op: 'sync', member, inbox: box.mail || [], active: box.active_keys || [] });
     if (!r?.ok) return null;
@@ -172,7 +173,7 @@ export function syncVaultMail(member: string): Promise<SyncResult | null> {
       for (let i = 0; i < r.done.length; i += 200) await vapi('/api/ui/vault/mail/ack', 'POST', { ids: r.done.slice(i, i + 200) }).catch(() => undefined);
     }
     const applied = await registerAll(Array.isArray(r.metas) ? r.metas : []);
-    return { applied, removed: Array.isArray(r.removed) ? r.removed.length : 0, peers: Number(r.peers_added) || 0, waiting: Array.isArray(box.waiting) ? box.waiting : [] };
+    return { applied, removed: Array.isArray(r.removed) ? r.removed.length : 0, peers: Number(r.peers_added) || 0, waiting: Array.isArray(box.waiting) ? box.waiting : [], behind: box.behind === true };
   })().finally(() => { syncing.delete(member); });
   syncing.set(member, job);
   return job;
