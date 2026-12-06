@@ -26,6 +26,19 @@
     $("head-title").textContent = mode === "edit" ? "로그인 보기 · 고치기" : "로그인 저장";
     $("head-sub").textContent = `이 컴퓨터(${init.label || "데스크톱 앱"})의 암호 관리 ▸ 내 로그인`;
     if (init.message) { $("ask-text").textContent = init.message; $("ask").classList.remove("hidden"); }
+    //  사람이 라이블리 브라우저에서 직접 로그인해서 연 창(자동 저장 묻기) — AI 의 부탁이 아니다.
+    if (init.auto) {
+      $("ask-l").textContent = "방금 한 로그인";
+      $("never").classList.remove("hidden");
+      if (init.auto_mode === "update") {
+        //  이미 저장해 둔 로그인의 비밀번호만 달라졌다 — 같은 칸을 바꾼다.
+        $("head-title").textContent = "비밀번호 바꾸기";
+        $("save").textContent = "바꾸기";
+        $("hosts-hint").textContent = "저장해 둔 로그인의 사이트입니다. 이 주소(https)의 로그인 화면에만 넣습니다.";
+      } else {
+        $("hosts-hint").textContent = "방금 로그인한 탭의 주소입니다. 이 주소(https)의 로그인 화면에만 넣습니다.";
+      }
+    }
     $("hosts").value = (init.hosts || []).join(", ");
     if (init.from_tab) $("hosts-hint").textContent = "AI 가 연 탭의 주소입니다. 이 주소(https)의 로그인 화면에만 넣습니다 — 처음 보는 주소면 저장하지 마세요.";
     $("title").value = init.title || "";
@@ -37,7 +50,8 @@
     const pol = document.querySelector(`input[name="pol"][value="${["always", "ask", "never"].includes(init.ai_policy) ? init.ai_policy : "ask"}"]`);
     if (pol) pol.checked = true;
     $("cancel").textContent = mode === "edit" ? "닫기" : "저장 안 함";
-    (mode === "edit" || $("title").value ? $(v.username || mode === "edit" ? "password" : "username") : $("title")).focus();
+    if (init.auto) $("save").focus();
+    else (mode === "edit" || $("title").value ? $(v.username || mode === "edit" ? "password" : "username") : $("title")).focus();
   }
 
   $("pw-show").addEventListener("click", () => {
@@ -53,6 +67,7 @@
     $("pw-show").textContent = "가리기";
   });
   $("cancel").addEventListener("click", () => { void api.cancel(); });
+  $("never").addEventListener("click", () => { if (typeof api.never === "function") void api.never(); else void api.cancel(); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("form-view").classList.contains("hidden")) { e.preventDefault(); void api.cancel(); } });
 
   $("f").addEventListener("submit", async (e) => {
@@ -68,7 +83,7 @@
       if (!r || !r.ok) { setErr((r && r.error) || "저장하지 못했습니다."); btn.disabled = false; return; }
       //  저장했다 — 값 칸을 비우고 «어디에» 를 보인다.
       for (const id of ["username", "password", "otp"]) $(id).value = "";
-      $("done-title").textContent = mode === "edit" ? "고쳤습니다" : "저장했습니다";
+      $("done-title").textContent = mode === "edit" ? "고쳤습니다" : $("save").textContent === "바꾸기" ? "바꿨습니다" : "저장했습니다";
       $("where").textContent = r.where || "";
       $("form-view").classList.add("hidden");
       $("done-view").classList.remove("hidden");

@@ -187,6 +187,8 @@ export function whereText(label, title) {
  */
 export function createLocalVault(io) {
   let cache = null;
+  //  «이 사이트는 묻지 않기»(자동 저장 묻기 — vault-autosave.mjs) — { "<출처>|<워크스페이스>|<사람>": [호스트] }. 칸과 같은 파일 · 같은 잠금.
+  let never = {};
   function load() {
     if (cache) return cache;
     if (!io.available()) throw new Error("이 컴퓨터의 키체인을 쓸 수 없어 암호 관리 로그인을 저장 · 사용할 수 없습니다.");
@@ -196,14 +198,17 @@ export function createLocalVault(io) {
     try { j = JSON.parse(raw); } catch { j = null; }
     if (!j || j.v !== 1 || typeof j.blob !== "string") throw new Error("이 컴퓨터의 암호 관리 파일이 깨졌습니다 — 덮어쓰지 않았습니다. 라이블리 팀에 알려 주세요.");
     //  ⚠ 못 열면(키체인이 잠시 잠김 등) 새로 만들지 않고 던진다 — 빈 파일로 덮어쓰면 저장한 로그인이 통째로 사라진다.
-    const items = JSON.parse(io.decrypt(Buffer.from(j.blob, "base64"))).items;
+    const inner = JSON.parse(io.decrypt(Buffer.from(j.blob, "base64")));
+    const items = inner.items;
+    never = inner.never && typeof inner.never === "object" ? inner.never : {};
     cache = items && typeof items === "object" ? items : {};
     return cache;
   }
   function flush(items) {
-    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items })).toString("base64"), updated_at: new Date().toISOString() }));
+    io.write(JSON.stringify({ v: 1, blob: io.encrypt(JSON.stringify({ items, never })).toString("base64"), updated_at: new Date().toISOString() }));
     cache = items;
   }
+  const whoKey = (who) => `${who.origin}|${String(who.ws || "")}|${who.member}`;
   //  칸은 (게이트웨이 출처 · 워크스페이스 · 사람)마다 따로다 — 한 게이트웨이가 여러 워크스페이스를 서비스하면(워크스페이스 머리말),
   //   한 워크스페이스의 개인 로그인 메타가 다른 워크스페이스 서버로 올라가지 않게(격리 리뷰 2026-12-06 6번). ws '' = 기본 워크스페이스.
   const wsOf = (v) => String(v || "");
@@ -243,6 +248,26 @@ export function createLocalVault(io) {
       items[id] = next;
       flush(items);
       return JSON.parse(JSON.stringify(next));
+    },
+    /** 이 출처 · 사람의 칸 — 값 포함(메인 안에서만 — 자동 저장 묻기의 «이미 같은 값이 있나» 판정). */
+    entries(who) {
+      if (!whoOk(who)) return [];
+      return Object.values(load()).filter((it) => mine(it, who)).map((it) => JSON.parse(JSON.stringify(it)));
+    },
+    /** «이 사이트는 묻지 않기» 호스트 목록. */
+    neverHosts(who) {
+      if (!whoOk(who)) return [];
+      load();
+      return Array.isArray(never[whoKey(who)]) ? [...never[whoKey(who)]] : [];
+    },
+    addNever(host, who) {
+      if (!whoOk(who)) throw new Error("누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요.");
+      const items = load();
+      const k = whoKey(who);
+      const h = normalizeHost(host);
+      const list = Array.isArray(never[k]) ? never[k] : [];
+      if (!list.includes(h)) never = { ...never, [k]: [...list, h].slice(-500) };
+      flush(items);
     },
     remove(id, who) {
       const cur = this.get(id, who);

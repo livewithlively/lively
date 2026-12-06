@@ -35,6 +35,7 @@ import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elemen
 import {
   VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
 } from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
+import { normalizeSeen, decide as autosaveDecide, createLoginWatch, askMessage as autosaveMessage } from "./vault-autosave.mjs";   // #5918 사람이 직접 로그인하면 «저장할까요?»
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
 import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
@@ -53,6 +54,8 @@ const BOUNDS_FILE = join(LIVELY_DIR, "desktop-window.json");
 const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 웹 UI 창은 마법사와 크기·자리가 다르다 — 따로 기억
 const MAC_UPDATE_HANDOFF_FILE = join(LIVELY_DIR, "desktop-update-handoff.json");
 const WEB_PRELOAD = join(HERE, "..", "preload", "web.cjs");
+//  웹 칸 탭(남의 사이트)에 붙이는 **유일한** preload — 로그인 순간만 메인에 알린다(페이지에 아무것도 내놓지 않는다 · #5918).
+const SURFACE_LOGIN_PRELOAD = join(HERE, "..", "preload", "surface-login.cjs");
 
 let tray = null, win = null, quitting = false;
 let appWin = null;                  // 웹 UI 창(게이트웨이 /ui/) — web-shell.mjs. 마법사 창(win)과 preload·채널이 다르다
@@ -1396,6 +1399,12 @@ app.on("web-contents-created", (_e, wc) => {
   //  그걸 서피스에도 걸면 남의 사이트를 보려고 만든 화면이 첫 이동에서 통째로 시스템 브라우저로 튄다 — 기능이 죽는다.
   //  판정은 isSurfaceContents — 게스트는 `getType() === "webview"`, 팝업 창은 서피스 세션으로 갈린다.
   if (isSurfaceContents(wc)) {
+    // 사람이 직접 로그인했나(#5918) — 비밀번호를 본 탭이 다른 주소로 가면 «저장할까요?» 를 판정한다(vault-autosave.mjs).
+    if (wc.getType() === "webview") {
+      //  다른 페이지로 갔다는 것만 적는다 — 묻는 것은 새 페이지가 «비밀번호 칸 없음» 을 알려 온 뒤(page). 같은 페이지 안 주소 바꾸기는 보지 않는다(한 화면 앱은 gone).
+      wc.on("did-navigate", () => { loginWatch.navigated(wc.id); });
+      wc.once("destroyed", () => { loginWatch.forget(wc.id); });
+    }
     // 페이지 대화상자(#5883) — 웹 칸 게스트만(팝업 창은 제 창에 시스템 창이 붙어 앱 창을 막지 않는다). 받을 화면이 없으면 원래 듣개로 넘긴다.
     //  거두기(이동·닫기) · 페이지 프로세스 죽음 · 게스트 닫힘이면 기다리던 것을 거두고 화면에 알린다(콜백은 안 부른다).
     if (wc.getType() === "webview" && installDialogInterceptor(wc, (info, cb) => dialogBroker.open(wc, info, cb).routed === "host")) {
@@ -1441,6 +1450,8 @@ app.on("web-contents-created", (_e, wc) => {
     }
     for (const k of WEBVIEW_DROPPED_PREFS) delete webPreferences[k];   // 토큰 주입 preload 를 남의 사이트에서 돌리지 않는다
     Object.assign(webPreferences, WEBVIEW_FORCED_PREFS);
+    //  그 대신 앱에 든 로그인 감지 preload 하나만(#5918 — 사람이 로그인하면 «저장할까요?»). 페이지가 준 preload 는 위에서 지웠다.
+    webPreferences.preload = SURFACE_LOGIN_PRELOAD;
     browserSurfaceSession();                                           // UA·권한 정책이 붙은 세션을 준비해 두고
     // ⚠ **`webPreferences.partition` 이어야 한다. `params.partition` 은 Electron 이 무시한다.**
     //  실측(43.4.1): `params.partition` 에 넣으면 값은 바뀌는데 게스트는 페이지가 적은 파티션에 그대로 붙는다
@@ -2091,6 +2102,7 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
       for (const ch of p.value) wc.sendInputEvent({ type: "char", keyCode: ch });
       after = await check("after");
     }
+    if (after?.ok) noteVaultFill(d.host);
     return after?.ok ? { outcome: "filled", host: d.host } : { outcome: "failed", reason: "값이 입력칸에 들어가지 않았습니다 — browser_handoff 로 사람에게 넘기세요.", host: d.host };
   } finally { wc.removeListener("did-start-navigation", onNav); }
 });
@@ -2135,7 +2147,7 @@ function openVaultSaveWindow(init, onSubmit) {
     const w = new BrowserWindow({
       //  내용 높이 기준(제목 줄 빼고) — 2단계 인증 키를 펼치면 더 길어지니 늘릴 수 있고, 넘치면 창 안에서 내려 본다.
       width: 480, height: 720, useContentSize: true, minWidth: 420, minHeight: 480, resizable: true, minimizable: false, maximizable: false, fullscreenable: false, show: false,
-      title: init.mode === "edit" ? "암호 관리 — 로그인 보기 · 고치기" : "암호 관리 — 로그인 저장",
+      title: init.mode === "edit" ? "암호 관리 — 로그인 보기 · 고치기" : init.autoMode === "update" ? "암호 관리 — 비밀번호 바꾸기" : "암호 관리 — 로그인 저장",
       ...(parent ? { parent, modal: true } : {}),
       backgroundColor: osThemeBg(), autoHideMenuBar: true,
       webPreferences: {
@@ -2159,7 +2171,7 @@ const fromSaveWin = (e) => !!vaultSave && !vaultSave.win.isDestroyed() && e.send
 ipcMain.handle("lively-vault-save:init", (e) => {
   if (!fromSaveWin(e)) return null;
   const i = vaultSave.init;
-  return { mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, label: i.label, from_tab: !!i.fromTab, policy_label: POLICY_LABEL };
+  return { mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, label: i.label, from_tab: !!i.fromTab, auto: !!i.auto, auto_mode: i.auto ? (i.autoMode === "update" ? "update" : "new") : "", policy_label: POLICY_LABEL };
 });
 ipcMain.handle("lively-vault-save:submit", async (e, raw) => {
   if (!fromSaveWin(e)) return { ok: false, error: "허용되지 않은 창입니다." };
@@ -2177,6 +2189,16 @@ ipcMain.handle("lively-vault-save:cancel", (e) => {
   if (!fromSaveWin(e)) return { ok: false };
   const st = vaultSave;
   st.finish({ outcome: "declined", reason: "사람이 [저장 안 함]을 골랐습니다." });
+  st.win.close();
+  return { ok: true };
+});
+//  «이 사이트는 묻지 않기» — 사람이 직접 로그인해서 연 창(auto)에서만. 사이트는 메인이 정해 둔 것(창이 고르지 않는다).
+ipcMain.handle("lively-vault-save:never", (e) => {
+  if (!fromSaveWin(e)) return { ok: false };
+  const st = vaultSave;
+  if (!st.init.auto || !st.init.autoHost || !st.init.who) return { ok: false };
+  try { vaultLocalOf().addNever(st.init.autoHost, st.init.who); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  st.finish({ outcome: "declined", reason: "사람이 이 사이트는 묻지 않기를 골랐습니다." });
   st.win.close();
   return { ok: true };
 });
@@ -2280,6 +2302,82 @@ ipcMain.handle(IPC_WEB.VAULT_POLICY, async (e, arg) => {
   const next = vaultLocalOf().update(item.id, { ai_policy: to }, who);
   return { outcome: "saved", ...signedLocalMeta(next) };
 });
+// ── 사람이 직접 로그인하면 «이 컴퓨터에 저장할까요?»(#5918 · vault-autosave.mjs) ─────────────────────────────
+//  원준 2026-12-06 «방금 로그인 했는데 왜 암호 관리 관련한거 안띄워?». 웹 칸 탭의 preload(surface-login.cjs)가 [로그인] 순간
+//   아이디 · 비밀번호를 여기로만 보낸다 → 그 탭이 다른 주소로 가거나 비밀번호 칸이 사라지면 묻는다. 값은 메인 메모리 → 앱 창 → 키체인 파일.
+//  누구의 칸인지(사람 · 워크스페이스)와 암호 관리가 켜졌는지는 게이트웨이 화면이 알려 준다(VAULT_CONTEXT) — 모르면 묻지 않는다.
+const loginWatch = createLoginWatch();
+const vaultContexts = new Map();        // 게이트웨이 화면 webContents id → { member, ws }
+let recentVaultFills = [];              // 암호 관리가 방금 넣은 사이트 — 그 로그인은 묻지 않는다
+function noteVaultFill(host) {
+  const now = Date.now();
+  recentVaultFills = [...recentVaultFills.filter((f) => now - f.at < 5 * 60_000), { host, at: now }].slice(-50);
+}
+ipcMain.handle(IPC_WEB.VAULT_CONTEXT, (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const id = e.sender.id;
+  const member = String((arg && arg.member) || "");
+  if (!(arg && arg.on) || !VAULT_MEMBER_RE.test(member)) { vaultContexts.delete(id); return { ok: true, on: false }; }
+  if (!vaultContexts.has(id)) e.sender.once("destroyed", () => { vaultContexts.delete(id); });
+  vaultContexts.set(id, { member, ws: String((arg && arg.ws) || "").toLowerCase().slice(0, 64) });
+  return { ok: true, on: true };
+});
+//  들고 있는 비밀번호는 오래 두지 않는다 — 15초마다 시간이 지난 것을 지운다(탭을 열어 둔 채 떠나도 남지 않게).
+setInterval(() => { loginWatch.sweep(); }, 15_000).unref?.();
+//  이 게스트 탭을 띄운 게이트웨이 화면이 «암호 관리 켜짐» 을 알렸나 — 아니면 null(값을 들지도 묻지도 않는다).
+function autosaveContextOf(wc) {
+  let host = null;
+  try { host = wc.hostWebContents; } catch { host = null; }
+  const ctx = host && !host.isDestroyed() ? vaultContexts.get(host.id) : null;
+  return ctx ? { host, ctx } : null;
+}
+//  preload 가 보낸 것 — 웹 칸 게스트(webview)의 **맨 위 프레임**에서 온 것만. 사이트는 메인이 그 탭의 실제 주소로 정한다(페이지가 정하지 않는다).
+ipcMain.on("lively-surface:login-seen", (e, raw) => {
+  const wc = e.sender;
+  let isGuest = false;
+  try { isGuest = wc.getType() === "webview"; } catch { isGuest = false; }   // 웹 칸 게스트는 모두 서피스 파티션(will-attach-webview 가 강제)
+  if (!isGuest) return;
+  const frame = e.senderFrame;
+  if (!frame || frame.parent) return;
+  const p = normalizeSeen(raw);
+  if (!p) return;
+  const on = autosaveContextOf(wc);
+  if (!on) { loginWatch.forget(wc.id); return; }   // 암호 관리가 꺼진 워크스페이스 · 구 화면 — 값을 들지 않는다
+  const canAsk = !vaultSave;                        // 다른 저장 창이 떠 있으면 꺼내지 않고 둔다(시간이 지나면 버려진다)
+  if (p.step === "gone") { vaultAutosaveAsk(wc.id, on, loginWatch.gone(wc.id, Date.now(), canAsk)); return; }
+  if (p.step === "page") { vaultAutosaveAsk(wc.id, on, loginWatch.page(wc.id, p.password, Date.now(), canAsk)); return; }
+  const site = siteOfTabUrl(wc.getURL());
+  loginWatch.seen(wc.id, site.ok ? site.host : "", p);
+});
+function vaultAutosaveAsk(tab, on, cand) {
+  if (!cand || vaultSave) return;
+  const { host, ctx } = on;
+  const who = { origin: gatewayOriginNow(), member: ctx.member, ws: ctx.ws };
+  let lv, d;
+  try {
+    lv = vaultLocalOf();
+    d = autosaveDecide({ host: cand.host, username: cand.username, password: cand.password, items: lv.entries(who), never: lv.neverHosts(who), recentFill: recentVaultFills });
+  } catch (err) { console.warn(`[vault-autosave] 판정 실패: ${String(err?.message || err)}`); return; }
+  if (!d.ask) return;
+  const item = d.mode === "update" ? d.item : null;
+  loginWatch.asked(tab);                            // 실제로 묻는 때부터 간격을 센다
+  void openVaultSaveWindow(
+    {
+      mode: "new", auto: true, autoMode: d.mode, autoHost: cand.host, who, hosts: item ? item.hosts : [cand.host], title: item ? item.title : cand.host,
+      message: autosaveMessage(d.mode, cand.host, cand.username),
+      values: { ...(item ? item.values : {}), username: cand.username || item?.values?.username || "", password: cand.password },
+      ai_policy: item ? item.ai_policy : "ask", label: thisComputerLabel(), fromTab: false,
+    },
+    (input) => (item
+      ? lv.update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who)
+      : lv.create(input, who)),
+  ).then((out) => {
+    if (out.outcome === "declined") loginWatch.snooze(cand.host);   // [저장 안 함] · 창 닫기 — 그 사이트는 하루 동안 다시 묻지 않는다
+    if (out.outcome !== "saved" || !host || host.isDestroyed()) return;
+    //  서명한 메타(값 없음)를 그 게이트웨이 화면에 — 화면이 서버에 올린다(AI 의 vault_list 에 보이게). 못 올리면 [암호 관리]를 열 때 올라간다.
+    try { host.send(IPC_WEB.VAULT_SAVED, { ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title) }); } catch { /* 화면이 닫혔다 */ }
+  });
+}
 // 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
 ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };

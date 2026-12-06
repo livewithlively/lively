@@ -125,6 +125,15 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     policy: (arg) => ipcRenderer.invoke("lively-web:vault-policy", {
       item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), ai_policy: String((arg && arg.ai_policy) || ""),
     }),
+    //  사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?» 를 묻는다 — 화면은 누구의 칸인지만 알리고(context) 저장 뒤 메타를 받는다(onSaved).
+    context: (arg) => ipcRenderer.invoke("lively-web:vault-context", {
+      on: !!(arg && arg.on), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64),
+    }),
+    onSaved: (cb) => {
+      const h = (_e, p) => { try { cb(p); } catch { /* noop */ } };
+      ipcRenderer.on("lively-web:vault-saved", h);
+      return () => ipcRenderer.removeListener("lively-web:vault-saved", h);
+    },
   } : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱 + 새 웹이면 이 객체가 없어 웹은 아무것도 그리지 않는다(브라우저도 같다).
