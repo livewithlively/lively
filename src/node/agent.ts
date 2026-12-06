@@ -591,13 +591,17 @@ function connect(): void {
         ...(models ? { models } : {}),
       } satisfies NodeToGwMsg));
       //  codex 는 켤 때마다 목록을 새로 받는다(etag) — 파일이 바뀌면 그 목록을 다시 보낸다. 1분에 stat 한 번이라 값싸다.
+      //  ⚠ 링크가 이미 닫혔으면 걸지 않는다 — teardown 이 먼저 돌았으면 아무도 이 타이머를 걷지 않는다.
       if (modelsWatch) clearInterval(modelsWatch);
-      modelsWatch = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
         if (ws.readyState !== WebSocket.OPEN) return;
         const at = statMs();
         if (at === modelsAt) return;
-        modelsAt = at;
         void readModelMenus((f) => fsp.readFile(f, "utf8")).then((m) => {
+          //  codex 가 쓰는 도중에 읽었으면(반쪽 JSON) 이번 판을 넘긴다 — mtime 을 안 옮겨 다음 틱에 다시 읽는다.
+          //   종전 판은 «못 읽음» 을 보내 게이트웨이가 카탈로그로 물러났고, 파일이 또 바뀔 때까지 그대로였다(리뷰 지적).
+          if (!m && at) return;
+          modelsAt = at;
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: m ?? {} } satisfies NodeToGwMsg));
         });
       }, 60_000);

@@ -112,6 +112,8 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
         cached.nodes = ns;
+        //  #5962 중앙 모델 목록도 같은 답에 온다 — 탭을 오래 열어 둬도 새 모델이 따라온다(구 게이트웨이는 안 준다 → 그대로).
+        if (out && out.central && typeof out.central === 'object') cached.central = out.central.models && typeof out.central.models === 'object' ? out.central.models : null;
         return ns;
       })
       // 못 받으면 **지금 아는 대로** 간다 — 여기서 빈 목록을 내면 «노드가 하나도 없다» 로 읽혀 중앙으로 폴백한다.
