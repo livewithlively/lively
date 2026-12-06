@@ -45,13 +45,14 @@ const me: Capability = {
           getOrgProfile().catch(() => null),     // 상단 워드마크 태그라인('for <조직명>') — 미설정이면 태그라인 자체를 숨긴다
           getUiSurface(),                        // #1454 S2~S5 — 매니지드 표면 노브 4종(자체 fail-open: 실패=기본값)
           // #2039·#2171 — 아래 first_run·welcome_pending. 모르면 홈(둘 다 false)
-          memberWelcomeState(memberId).catch(() => ({ firstRun: false, pending: false, lockSession: null, onboarded: false })),
+          memberWelcomeState(memberId).catch(() => ({ firstRun: false, pending: false, lockSession: null })),
           agentRecordEnabledSafe(),              // #5827 — 에이전트 기록의 워크스페이스 스위치(읽지 못하면 꺼짐)
           vaultEnabledSafe(),                    // #5918 — 암호 관리의 워크스페이스 스위치(읽지 못하면 꺼짐)
         ])
-      : [[], null, null, null, { firstRun: false, pending: false, lockSession: null, onboarded: false }, false, false];
+      : [[], null, null, null, { firstRun: false, pending: false, lockSession: null }, false, false];
     //  (#5965) 처음 설정을 끝낸 사람이면 계정 서버에 알린다 — 끝내던 순간의 신호가 유실됐어도 다음 부팅에 문이 닫힌다(managed-cp.ts).
     //   기다리지 않는다(부팅을 늦추지 않는다) · 이미 알린 사람은 프로세스 안에서 다시 묻지 않는다 · 셀프호스트에선 아무 일도 없다.
+    //   모를 때의 폴백(위 두 줄)은 onboarded 를 싣지 않는다 — «모름» 은 «끝냈다» 가 아니다(=== true 만 알린다).
     if (memberId && (welcome as { onboarded?: boolean }).onboarded === true) {
       void import("./delivery/managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(u as LivelyUser)).catch(() => { /* 부수효과 */ });
     }

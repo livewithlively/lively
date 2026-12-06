@@ -121,6 +121,8 @@ export async function callCpBestEffort(t: CpTarget | null, path: string, body: R
 
 /** 실패한 신호를 다시 보내기까지 — 계정 서버가 죽어 있을 때 부팅마다 두드리지 않게. */
 export const APP_ONBOARDED_RETRY_MS = 5 * 60 * 1000;
+/** «알릴 곳이 없다» 를 다시 확인하기까지 — 계정 연결은 나중에 생길 수 있다(영영 안 묻으면 그 사람의 문이 재시작까지 안 닫힌다). */
+export const APP_ONBOARDED_NONE_RETRY_MS = 30 * 60 * 1000;
 /** 기억하는 (워크스페이스 · 사람) 수의 상한 — 넘으면 비운다(다시 한 번씩 알릴 뿐이다). */
 export const APP_ONBOARDED_KEYS_MAX = 20_000;
 
@@ -128,12 +130,13 @@ export type OnceSignalResult = "sent" | "none" | "skipped" | "failed";
 
 /**
  * **순수** — «키마다 성공할 때까지, 실패하면 간격을 두고» 한 번만 보내는 문.
- *  send 가 true = 보냈다 · false = 보낼 곳이 없다(다시 묻지 않는다) · 던짐 = 실패(retryMs 뒤 다시).
+ *  send 가 true = 보냈다(다시 안 보낸다) · false = 보낼 곳이 없다(noneRetryMs 뒤 다시 확인) · 던짐 = 실패(retryMs 뒤 다시).
  *  같은 키가 도는 중에 또 오면 건너뛴다(겹쳐 보내지 않는다).
  */
-export function createOnceSignal<A>(o: { send: (key: string, arg: A) => Promise<boolean>; now?: () => number; retryMs?: number; max?: number }) {
+export function createOnceSignal<A>(o: { send: (key: string, arg: A) => Promise<boolean>; now?: () => number; retryMs?: number; noneRetryMs?: number; max?: number }) {
   const now = o.now ?? Date.now;
   const retryMs = o.retryMs ?? APP_ONBOARDED_RETRY_MS;
+  const noneRetryMs = o.noneRetryMs ?? APP_ONBOARDED_NONE_RETRY_MS;
   const max = o.max ?? APP_ONBOARDED_KEYS_MAX;
   const until = new Map<string, number>();   // 이 시각 전에는 다시 보내지 않는다(Infinity = 끝남 · 도는 중)
   return {
@@ -142,8 +145,11 @@ export function createOnceSignal<A>(o: { send: (key: string, arg: A) => Promise<
       if (now() < (until.get(key) ?? 0)) return "skipped";
       if (until.size >= max && !until.has(key)) until.clear();
       until.set(key, Infinity);
-      try { return (await o.send(key, arg)) ? "sent" : "none"; }
-      catch { until.set(key, now() + retryMs); return "failed"; }
+      try {
+        if (await o.send(key, arg)) return "sent";
+        until.set(key, now() + noneRetryMs);
+        return "none";
+      } catch { until.set(key, now() + retryMs); return "failed"; }
     },
     size: () => until.size,
   };

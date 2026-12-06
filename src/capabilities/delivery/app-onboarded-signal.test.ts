@@ -8,19 +8,19 @@
 // ── 엣지 표 ──────────────────────────────────────────────────────────────────
 //   C1 처음 보냄 · 성공                      → 1회
 //   C2 같은 키 다시                          → 추가로 보내지 않는다
-//   C3 보낼 곳 없음                          → 한 번 물은 뒤 다시 묻지 않는다
+//   C3 보낼 곳 없음 → 간격-1ms / 간격 정각   → 안 물음 / 다시 확인(그새 이어졌으면 보낸다 · 보낸 뒤엔 끝)
 //   C4 실패 → 간격-1ms / 간격 정각           → 안 보냄 / 다시 보냄
 //   C5 도는 중 같은 키                       → 겹쳐 보내지 않는다
 //   C6 다른 사람 · 다른 워크스페이스         → 각각 1회
 //   C7 빈 키                                 → 보내지 않는다
 //   C8 기억 상한 직전 / 도달                 → 안 비움 / 비우고 새 키를 보낸다
-//   C9 배선                                  → 완료 표식 뒤 · 부팅은 «끝냈다» 일 때만 · 기다리지 않는다
+//   C9 배선                                  → 완료 표식 뒤 · 부팅은 «끝냈다» 일 때만 · 두 자리 모두 기다리지 않는다 · 폴백은 «끝냈다» 가 아니다
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createOnceSignal, APP_ONBOARDED_RETRY_MS, APP_ONBOARDED_KEYS_MAX } from "./managed-cp.js";
+import { createOnceSignal, APP_ONBOARDED_RETRY_MS, APP_ONBOARDED_NONE_RETRY_MS, APP_ONBOARDED_KEYS_MAX } from "./managed-cp.js";
 
 function mk(o: { answer?: (key: string, n: number) => boolean | Error; retryMs?: number; max?: number } = {}) {
   let clock = 1_000_000;
@@ -45,12 +45,22 @@ test("C1·C2 처음엔 보내고, 보낸 사람은 다시 묻지 않는다", asy
   assert.equal(sent.length, 1, "이미 알린 사람을 다시 보냈다");
 });
 
-test("C3 보낼 곳이 없으면(셀프호스트 · 계정 미연결) 한 번 물은 뒤 다시 묻지 않는다", async () => {
-  const { gate, sent, advance } = mk({ answer: () => false });
+test("C3 ★ 보낼 곳이 없으면(셀프호스트 · 계정 미연결) 간격 동안은 다시 묻지 않고, 간격이 지나면 다시 확인한다", async () => {
+  //  1·2번째 확인은 «없음», 3번째에는 계정이 이어져 있다 — 영영 안 물으면 그 사람의 문은 재시작까지 안 닫힌다.
+  const { gate, sent, advance } = mk({ answer: (_k, n) => n >= 3 });
   assert.equal(await gate.signal("ws\nkim", "u"), "none");
-  advance(APP_ONBOARDED_RETRY_MS * 10);
-  assert.equal(await gate.signal("ws\nkim", "u"), "skipped");
+  advance(APP_ONBOARDED_NONE_RETRY_MS - 1);
+  assert.equal(await gate.signal("ws\nkim", "u"), "skipped", "간격 전에 다시 물었다 — 셀프호스트가 부팅마다 조회한다");
   assert.equal(sent.length, 1);
+  advance(1);
+  assert.equal(await gate.signal("ws\nkim", "u"), "none", "간격이 지나도 다시 확인하지 않는다");
+  assert.equal(sent.length, 2);
+  advance(APP_ONBOARDED_NONE_RETRY_MS);
+  assert.equal(await gate.signal("ws\nkim", "u"), "sent", "그새 이어진 계정에 알리지 못했다");
+  advance(APP_ONBOARDED_NONE_RETRY_MS * 10);
+  assert.equal(await gate.signal("ws\nkim", "u"), "skipped", "알린 뒤에도 다시 보낸다");
+  assert.equal(sent.length, 3);
+  assert.ok(APP_ONBOARDED_NONE_RETRY_MS > APP_ONBOARDED_RETRY_MS, "«없음» 을 실패보다 자주 확인한다");
 });
 
 test("C4 ★ 실패하면 간격을 두고 다시 보낸다 — 간격 전에는 두드리지 않고, 정각에는 다시 간다", async () => {
@@ -131,11 +141,12 @@ const FIRST_RUN = read("src/org/delivery/first-run.ts");
 
 test("C9a ★ 처음 설정 반영이 완료 표식을 찍은 뒤에 계정 서버에 알린다", () => {
   const apply = WELCOME.slice(WELCOME.indexOf('restRead("me_welcome_apply"'));
-  const mark = apply.indexOf("onboarded: true,"), signal = apply.indexOf("await signalAppOnboarded(user);"), ret = apply.indexOf("return { ok: true, created, skipped, excluded,");
+  const call = 'void import("./managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(user)).catch(';
+  const mark = apply.indexOf("onboarded: true,"), signal = apply.indexOf(call), ret = apply.indexOf("return { ok: true, created, skipped, excluded,");
   assert.ok(mark > 0, "완료 표식을 못 찾았다 — 아래 순서 단언이 무의미해진다");
   assert.ok(signal > mark, "완료 표식보다 먼저 알린다(또는 안 알린다) — 끝내지 못한 설정으로 문이 닫힌다");
   assert.ok(ret > signal, "응답을 돌려준 뒤에 알린다");
-  assert.match(apply.slice(mark, ret), /const \{ signalAppOnboarded \} = await import\("\.\/managed-cp\.js"\);/);
+  assert.doesNotMatch(apply.slice(mark, ret), /await [^\n]*signalAppOnboarded/, "처음 설정의 «끝냈다» 답이 계정 서버를 기다린다");
 });
 
 test("C9b 부팅(me)은 «끝냈다» 는 서버의 사실이 있을 때만, 기다리지 않고 알린다", () => {
@@ -143,7 +154,7 @@ test("C9b 부팅(me)은 «끝냈다» 는 서버의 사실이 있을 때만, 기
     "부팅이 신호를 다시 보내지 않는다 — 끝내던 순간의 신호가 유실되면 그 사람은 웹에 영영 못 들어온다");
   assert.doesNotMatch(WHOAMI, /await [^\n]*signalAppOnboarded/, "부팅이 계정 서버를 기다린다");
   // 못 읽었을 때의 폴백은 «끝냈다» 가 아니다
-  for (const m of WHOAMI.matchAll(/\{ firstRun: false, pending: false, lockSession: null([^}]*)\}/g)) assert.match(m[1], /onboarded: false/, "폴백이 끝냄 여부를 안 싣는다");
+  for (const m of WHOAMI.matchAll(/\{ firstRun: false, pending: false, lockSession: null([^}]*)\}/g)) assert.doesNotMatch(m[1], /onboarded: true/, "모를 때의 폴백이 «끝냈다» 고 말한다");
   assert.equal([...WHOAMI.matchAll(/\{ firstRun: false, pending: false, lockSession: null/g)].length, 2);
   assert.match(FIRST_RUN, /onboarded: !!facts\.onboardedAt,/);
   assert.match(FIRST_RUN, /if \(!memberId\) return \{ firstRun: false, pending: false, lockSession: null, onboarded: false \};/);

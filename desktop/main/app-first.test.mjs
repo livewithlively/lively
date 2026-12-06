@@ -3,11 +3,19 @@
 //
 //  사양 · 엣지 표의 행 번호(DL · F · G · V · O · R)가 테스트 이름 앞에 있다. 네트워크 · 시계 · 난수는 전부 주입한다.
 //  단언은 «서버로 무엇이 나갔나(경로 · 본문 · 쿠키 헤더) · 몇 번 나갔나 · 화면이 어디로 갔나» 로 한다.
+//
+//  ── 격리 리뷰 뒤에 더한 행(2026-12-06) ──
+//   X1 도는 동작 중에 계정을 놓음(clear)      → 결과를 버린다(화면 안 바꿈) · 써 넣은 본인 확인 · 세션이 남지 않는다 · 다음 동작은 돈다
+//   X2 토큰을 기다리는 중에 계정을 놓음        → "cancelled" · 더 두드리지 않는다 / 성공 답이 와도 토큰을 돌려주지 않는다 / 부른 쪽 세대(o.cancelled)
+//   X3 도는 동작 중에 온 재설정 링크           → 상태를 바꾸지 않는다 / 도는 동작이 없으면 받는다
+//   X4 쿠키 수명 — 양수 / 0 · 없음 · 음수 · NaN · 무한 / 상한 정확히 · 상한+1 / 1초 · 소수
+//   X5 이어 가기 표식 — 표식 있고 세션 없음 / 표식 있고 세션 있음 / 표식 없음
+//   W8 배선 — 세대 · 승인 직후 잠금 · 입장 중 가로채기 금지 · [다시 시도] 가 세션을 다시 심음 · 이어 가던 공간이 남의 것이면 처음으로
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash, randomBytes } from "node:crypto";
 import { parseDeepLink, deepLinkFromArgv, parseInviteInput, DEEP_LINK_SCHEME } from "./deep-link.mjs";
-import { createAppFirstFlow, blockFor, resumePlan, parseMark, AF_OPS, AF_SCREENS, GRANT_POLL_MS, GRANT_WAIT_MS, GRANT_GLITCH_MAX } from "./app-first.mjs";
+import { createAppFirstFlow, blockFor, resumePlan, parseMark, markIsStale, sessionCookieExpiry, AF_OPS, AF_SCREENS, GRANT_POLL_MS, GRANT_WAIT_MS, GRANT_GLITCH_MAX, SESSION_FALLBACK_S, SESSION_MAX_S } from "./app-first.mjs";
 import { s256 } from "./device-login.mjs";
 
 const CODE = "lvi-abcd-efgh-jkmn-pqrs";
@@ -461,8 +469,10 @@ test("F19 ★ 관리 기능은 사람이 골랐고 · 내가 관리자인 대상
     return x.sv.last("/app/v1/grant").body;
   };
   const routes = { "/app/v1/approve": [200, APPROVED], "/app/v1/grant": [200, GRANTED] };
-  // 새 공간 + 체크 → 요청(표와 시작 세션을 함께)
-  assert.deepEqual(await grantBody(await loginTo(CTX_CREATE, routes), true), { workspace_id: WS, include_admin: true, boot: BOOT_TOKEN, ticket: TICKET });
+  // 새 공간 + 체크 → 요청(시작 세션 · 그 주인임을 보이는 앱의 비밀 · 확인 표를 함께 — 표만 새어 나가서는 관리 기능을 못 받는다)
+  const admin = await loginTo(CTX_CREATE, routes);
+  assert.deepEqual(await grantBody(admin, true), { workspace_id: WS, include_admin: true, boot: BOOT_TOKEN, verifier: admin.verifier(), ticket: TICKET });
+  assert.ok(admin.verifier() && admin.verifier().length >= 16, "앱의 비밀이 비어 있다 — 위 단언이 무의미해진다");
   // 내가 관리자인 공간 + 체크 → 요청
   assert.equal((await grantBody(await loginTo(CTX_PICK1, routes), true)).include_admin, true);
   // 합류(구성원) + 체크 → 요청 안 함
@@ -657,6 +667,83 @@ test("R1 승인은 했고 이 컴퓨터 설정은 아직일 때만 이어 간다
   for (const bad of ["", null, "not json", "[]", "{}", JSON.stringify({ workspace_id: 3 }), JSON.stringify({ workspace_id: "../x" })]) assert.equal(parseMark(bad), null, String(bad));
 });
 
+// ── X. 기다리는 사이 계정을 놓았을 때 · 쿠키 수명 · 낡은 표식 ───────────────────
+
+test("X1 ★ 도는 동작 중에 계정을 놓으면(clear) 그 결과를 버린다 — 화면을 안 바꾸고, 써 넣은 본인 확인 · 세션이 남지 않는다", async () => {
+  // 로그인 답이 오는 사이에 «다른 계정» · 로그아웃
+  let x;
+  x = mk({ "/app/v1/login": () => { x.flow.clear(); return [200, { ...IDENT, account: { email: "me@x.co", name: "나" } }]; }, "/app/v1/context": [200, CTX_CREATE] });
+  assert.equal((await x.flow.run("to-login")).screen, "login");
+  assert.deepEqual(await x.flow.run("login", { email: "me@x.co", password: PASSWORD }), { ok: false, cancelled: true });
+  assert.equal(x.flow.account(), null, "놓은 계정의 본인 확인이 남았다");
+  assert.equal(x.flow.view().account, null); assert.equal(x.flow.view().target, null);
+  assert.equal((await x.flow.run("to-login")).screen, "login", "그 뒤의 동작이 안 돈다(잠금이 안 풀렸다)");
+  // 승인 답이 오는 사이에 놓았다 — approved 가 없어야 메인이 세션을 심지 않는다
+  let y;
+  y = await loginTo(CTX_CREATE, { "/app/v1/approve": () => { y.flow.clear(); return [200, APPROVED]; } });
+  assert.deepEqual(await y.flow.run("approve", {}), { ok: false, cancelled: true });
+  assert.equal(y.flow.session(), null, "놓은 계정의 앱 세션이 남았다");
+  assert.equal(y.flow.workspace(), null);
+  // 놓지 않았으면 그대로 승인된다(취소 판정이 늘 참이 아니다)
+  const z = await loginTo(CTX_CREATE, { "/app/v1/approve": [200, APPROVED] });
+  assert.equal((await z.flow.run("approve", {})).approved, true);
+  assert.equal(z.flow.session().value, SESSION);
+});
+
+test("X2 ★ 토큰을 기다리는 중에 계정을 놓으면 멈춘다 — 더 두드리지 않고, 뒤늦게 온 토큰도 돌려주지 않는다", async () => {
+  const wait = [503, { ok: false, reason: "provisioning" }];
+  // (a) 기다리는 중(잠든 사이)에 놓았다 — 깨어나서 다시 두드리지 않는다
+  const a = await approved({ "/app/v1/grant": wait });
+  assert.deepEqual(await a.flow.grant({ onWait: () => a.flow.clear() }), { ok: false, reason: "cancelled", error: "" });
+  assert.equal(a.sv.of("/app/v1/grant").length, 1, "놓은 뒤에도 계속 두드렸다");
+  // (b) 답이 오는 바로 그 사이에 놓았다 — 성공 답이어도 토큰을 돌려주지 않는다
+  let b;
+  b = await approved({ "/app/v1/grant": () => { b.flow.clear(); return [200, GRANTED]; } });
+  const gb = await b.flow.grant({});
+  assert.equal(gb.ok, false); assert.equal(gb.reason, "cancelled");
+  assert.equal(JSON.stringify(gb).includes(GW_TOKEN), false, "놓은 계정의 토큰을 돌려줬다");
+  // (c) 부른 쪽의 세대(o.cancelled) — 앱을 다시 켠 뒤 이어 가기(세션 지정)도 같다
+  let dropped = false;
+  const c = mk({ "/app/v1/grant": () => { dropped = true; return [200, GRANTED]; } });
+  const gc = await c.flow.grant({ session: { name: "lvly_sid", value: "COOKIE" }, workspaceId: WS, cancelled: () => dropped });
+  assert.equal(gc.reason, "cancelled"); assert.equal(c.sv.of("/app/v1/grant").length, 1);
+  // (d) 놓지 않았으면 기다렸다가 그대로 받는다
+  const d = await approved({ "/app/v1/grant": [wait, [200, GRANTED]] });
+  assert.equal((await d.flow.grant({ cancelled: () => false })).token, GW_TOKEN);
+  assert.equal((await (await approved({ "/app/v1/grant": [wait, [200, GRANTED]] })).flow.grant({ cancelled: () => "yes" })).ok, true, "true 가 아닌 값으로 멈췄다");
+});
+
+test("X3 도는 동작 중에 온 재설정 링크는 상태를 바꾸지 않는다 — 도는 동작이 없으면 받는다", async () => {
+  let x, got;
+  x = mk({ "/app/v1/login": () => { got = x.flow.openReset(RESET); return [401, { ok: false, reason: "credentials", message: "틀림" }]; } });
+  await x.flow.run("to-login");
+  await x.flow.run("login", { email: "me@x.co", password: PASSWORD });
+  assert.deepEqual(got, { ok: false, busy: true, error: "이미 진행 중입니다." });
+  assert.equal(x.flow.view().hasReset, false, "도는 동작의 상태에 재설정 표가 끼어들었다");
+  assert.deepEqual(x.flow.openReset(RESET), { ok: true, screen: "reset" });
+  assert.equal(x.flow.view().hasReset, true);
+});
+
+test("X4 앱 세션 쿠키의 수명은 언제나 유한하다 — 서버가 말한 만큼, 말하지 않았으면 30일, 상한은 400일", () => {
+  const now = 1_700_000_000_500, base = 1_700_000_000;   // 밀리초 → 초(내림)
+  assert.equal(sessionCookieExpiry(2592000, now), base + 2592000);
+  assert.equal(sessionCookieExpiry(1, now), base + 1);
+  assert.equal(sessionCookieExpiry(90.9, now), base + 90);
+  for (const none of [0, -1, undefined, null, NaN, Infinity, "3600"]) assert.equal(sessionCookieExpiry(none, now), base + SESSION_FALLBACK_S, `수명 없음(${String(none)})`);
+  assert.equal(sessionCookieExpiry(SESSION_MAX_S, now), base + SESSION_MAX_S);
+  assert.equal(sessionCookieExpiry(SESSION_MAX_S + 1, now), base + SESSION_MAX_S, "상한을 넘겼다");
+  assert.equal(SESSION_FALLBACK_S, 30 * 24 * 3600);
+  assert.equal(SESSION_MAX_S, 400 * 24 * 3600);
+});
+
+test("X5 이어 가기 표식 — 계정 세션이 없으면 낡은 것이다(다음 계정이 앞사람의 공간을 이어 가지 않게)", () => {
+  const mark = { workspace_id: WS, name: "디자인팀" };
+  assert.equal(markIsStale({ mark, accountLoggedIn: false }), true);
+  assert.equal(markIsStale({ mark, accountLoggedIn: true }), false, "로그인해 있는 사람의 표식을 버린다 — 이어 가기가 깨진다");
+  assert.equal(markIsStale({ mark: null, accountLoggedIn: false }), false);
+  assert.equal(markIsStale({ mark: null, accountLoggedIn: true }), false);
+});
+
 // ── W. 배선 — 순수 모듈이 실제로 앱에 물려 있나 ──────────────────────────────
 //  Electron 은 여기서 못 띄운다. 그래서 «판단은 위의 순수 모듈에 있고, main.mjs · preload · 렌더러는 그것을 부르기만 한다» 를 글로 고정한다.
 
@@ -725,15 +812,18 @@ test("W3 ★ [이미 계정이 있습니다] — 앱 안 로그인을 먼저 타
   const run = fnBody("afRun");
   assert.match(run, /return \{ ok: false, unsupported: true, error: r\.error \|\| null \};/);
   assert.match(run, /if \(r\.approved\) void afAfterApprove\(\);/, "승인 뒤 걸음이 안 물려 있다");
-  assert.match(run, /if \(running \|\| loginAbort \|\| afPreparing\) return \{ ok: false/, "설치 · 로그인 중에도 흐름이 돈다");
+  assert.match(run, /if \(running \|\| loginAbort \|\| afPreparing \|\| afApproving\) return \{ ok: false/, "설치 · 로그인 · 승인 뒤처리 중에도 흐름이 돈다");
 });
 
 test("W4 ★ 앱 세션 — 승인 뒤 걸음에서만 이 앱의 쿠키로 심고(httpOnly), 화면으로는 view() 만 간다", () => {
   assert.equal(MAIN.split("cookies.set(").length - 1, 1, "쿠키를 심는 자리가 하나가 아니다");
+  const plant = fnBody("afPlantSession");
+  assert.match(plant, /url: cloud, name: ses\.name, value: ses\.value, path: "\/", httpOnly: true, secure: cloud\.startsWith\("https:"\), sameSite: "lax"/);
+  assert.match(plant, /expirationDate: sessionCookieExpiry\(ses\.expiresIn, Date\.now\(\)\),/, "수명 없는 쿠키로 심는다 — 앱을 끄면 사라져 이어 가기가 깨진다");
+  assert.equal(MAIN.split("afPlantSession(").length - 1, 3, "세션을 심는 길은 승인 뒤 걸음과 [다시 시도] 둘뿐이다(+ 선언)");
   const after = fnBody("afAfterApprove");
-  const set = after.indexOf("cookies.set("), prep = after.indexOf("await afPrepare("), enter = after.indexOf("await openLively()");
+  const set = after.indexOf("await afPlantSession(ses)"), prep = after.indexOf("await afPrepare("), enter = after.indexOf("await openLively()");
   assert.ok(set > 0 && prep > set && enter > set, "세션을 심기 전에 워크스페이스를 연다");
-  assert.match(after, /name: ses\.name, value: ses\.value, path: "\/", httpOnly: true, secure: cloud\.startsWith\("https:"\), sameSite: "lax"/);
   assert.match(after, /if \(!ses \|\| !ws\) return;/);
   // 세션 값은 그 함수와 «다시 켰을 때 이어 가기» 밖으로 나가지 않는다
   for (const name of ["afShow", "afRun", "afPrepare", "resumeAppFirst", "routeDeepLink", "setupPayload", "writeAppFirstMark"]) {
@@ -755,7 +845,7 @@ test("W5 앱 주소 — 설치본만 등록하고, 받은 주소는 읽기 모�
   const route = fnBody("routeDeepLink");
   assert.match(route, /if \(!started\) \{ pendingLink = link; return; \}/, "앱이 다 뜨기 전에 온 주소를 버린다");
   assert.match(route, /await afRun\("invite", \{ invite: link\.code \}\)/);
-  assert.match(route, /afShow\(flow\.openReset\(link\.token\)\)/);
+  assert.match(route, /const r = flow\.openReset\(link\.token\);\s*\n\s*if \(!r\.busy\) afShow\(r\);/);
   assert.doesNotMatch(route, /"approve"|afAfterApprove|cookies\.|afPrepare/, "주소 하나로 승인 · 세션까지 간다");
   assert.match(route, /if \(setupView\.screen === "running"\) return;/, "설치 중에 화면을 바꾼다");
   const pkg = JSON.parse(src("../package.json"));
@@ -778,16 +868,57 @@ test("W6 계정 서버가 만드는 주소 꼴(appLink)을 그대로 읽는다 �
 test("W7 다시 켰을 때 · 계정을 바꿀 때 — 이어 가기를 묻고, 놓을 것은 다 놓는다", () => {
   assert.match(MAIN, /ipcMain\.handle\(IPC\.GET_STATE, async \(\) => \{ const st = await refreshState\(\); resumeFromWebOnly\(\); resumeAppFirst\(\);/);
   const resume = fnBody("resumeAppFirst");
-  assert.match(resume, /resumePlan\(\{ mark: readAppFirstMark\(\), accountLoggedIn: !!state\.accountLoggedIn, ready: !!state\.ready, webOnly: !!state\.webOnly, hasLogin: !!login, screen: setupView\.screen \}\)/);
-  assert.match(resume, /if \(!plan \|\| afPreparing\) return;/);
+  assert.match(resume, /resumePlan\(\{ mark, accountLoggedIn: !!state\.accountLoggedIn, ready: !!state\.ready, webOnly: !!state\.webOnly, hasLogin: !!login, screen: setupView\.screen \}\)/);
+  assert.match(resume, /if \(afPreparing \|\| afApproving\) return;/);
+  assert.match(resume, /if \(!afWorkspace && markIsStale\(\{ mark, accountLoggedIn: !!state\.accountLoggedIn \}\)\) \{ forgetAppFirstMark\(\); return; \}/, "낡은 표식을 안 버린다");
+  assert.ok(resume.indexOf("markIsStale(") < resume.indexOf("resumePlan("), "낡은 표식으로 먼저 이어 간다");
   const reset = MAIN.slice(MAIN.indexOf("ipcMain.handle(IPC.LOGIN_RESET"), MAIN.indexOf("ipcMain.handle(IPC.LOGIN_RESET") + 900);
-  assert.match(reset, /afFlow\?\.clear\(\); afWorkspace = null; forgetAppFirstMark\(\); void dropAccountSession\(\)/, "«다른 계정» 을 골라도 앞 계정이 남는다");
+  assert.match(reset, /afDrop\(\); void dropAccountSession\(\)/, "«다른 계정» 을 골라도 앞 계정이 남는다");
+  assert.match(fnBody("afDrop"), /afEpoch\+\+; afFlow\?\.clear\(\); afWorkspace = null; forgetAppFirstMark\(\);/, "놓을 것을 다 놓지 않는다(세대 · 흐름 · 승인한 워크스페이스 · 표식)");
   // 준비에서 세션이 죽었으면 쿠키 · 표식을 지우고 처음으로
   const prep = fnBody("afPrepare");
-  assert.match(prep, /if \(g\.reason === "session"\) \{[\s\S]*await dropAccountSession\(\); forgetAppFirstMark\(\); afWorkspace = null; flow\.clear\(\);/);
+  assert.match(prep, /if \(g\.reason === "session"\) \{[^}]*afDrop\(\); await dropAccountSession\(\);/);
   assert.match(prep, /login = \{ cloud: true, gateway: g\.gateway, token: g\.token,/);
   assert.match(prep, /setView\(\{ screen: "setup", error: null, rows: null, af: null, prep: null \}\);/, "토큰을 받고도 «이 컴퓨터 설정» 으로 안 간다");
   // 설정을 마치면(또는 건너뛰면) 승인한 워크스페이스로 들어간다
-  assert.match(fnBody("showApp"), /if \(afWorkspace && !afOpening\) \{ void openLively\(\); return \{ ok: true \}; \}/);
+  assert.match(fnBody("showApp"), /if \(afWorkspace && !entering && \(state\.ready \|\| state\.webOnly\)\) \{ void openLively\(\); return \{ ok: true \}; \}/,
+    "설정 도중의 [열기] 가 마법사를 두고 가거나, 다른 워크스페이스로 가는 입장을 가로챈다");
   assert.match(fnBody("openLively"), /afOpening = enterWorkspaceInApp\(ws\.id\)/);
+});
+
+test("W8 ★ 기다리는 사이 계정을 놓으면 앞 계정을 되살리지 않는다 — 세대 · 승인 직후 잠금 · 입장 중 가로채기 금지 · [다시 시도]", () => {
+  const GONE = "if (epoch !== afEpoch) return { ok: false };";
+  // 준비 — 토큰을 받은 뒤 · 로그인을 쥐기 전에 세대를 본다(사람 정보를 읽은 뒤에도)
+  const prep = fnBody("afPrepare");
+  const grant = prep.indexOf("await flow.grant("), check = prep.indexOf(GONE), prof = prep.indexOf("await fetchProfile("), hold = prep.indexOf("login = { cloud: true");
+  assert.ok(grant > 0 && check > grant && prof > check && hold > prof, "토큰을 받고 세대를 안 본다 — 놓은 계정으로 «이 컴퓨터 설정» 에 간다");
+  const check2 = prep.indexOf(GONE, prof);
+  assert.ok(check2 > prof && check2 < hold, "사람 정보를 읽는 사이 놓은 계정을 되살린다");
+  assert.match(prep, /cancelled: \(\) => epoch !== afEpoch/, "놓은 뒤에도 토큰 창구를 계속 두드린다");
+  // 다시 켜서 이어 가려던 공간이 지금 계정 것이 아니면 — 막다른 실패 화면이 아니라 처음으로
+  assert.match(prep, /if \(o\.resumed && g\.reason === "workspace"\) \{[^}]*forgetAppFirstMark\(\); afWorkspace = null; flow\.clear\(\);\s*\n\s*setView\(\{ screen: "start"/);
+  // 웹의 로그아웃도 세대를 올린다
+  const at = MAIN.indexOf("ipcMain.handle(IPC_WEB.LOGOUT");
+  assert.match(MAIN.slice(at, at + 1400), /\n  afDrop\(\);/, "로그아웃이 세대를 안 올린다");
+  // 승인 직후 — 잠그고 · 워크스페이스를 먼저 잡고 · 심은 뒤 세대가 바뀌었으면 심은 것도 지운다
+  const after = fnBody("afAfterApprove");
+  let last = -1;
+  for (const n of ["afApproving = true;", "afWorkspace = { id: ws.id, name: ws.name };", "await afPlantSession(ses)", "if (epoch !== afEpoch) { await dropAccountSession(); return; }", "await refreshState();", "writeAppFirstMark(ws);", "} finally { afApproving = false; }", "await afPrepare({});"]) {
+    const i = after.indexOf(n);
+    assert.ok(i > last, `승인 뒤 걸음의 순서가 어긋났다: ${n}`);
+    last = i;
+  }
+  // 놓는 사이에 끝난 동작은 화면을 바꾸지 않는다
+  const run = fnBody("afRun");
+  const cancelled = run.indexOf("if (r.cancelled) return { ok: false, error: null };");
+  assert.ok(cancelled > 0 && cancelled < run.indexOf("afShow(r);") && cancelled < run.indexOf("if (r.approved)"), "놓은 계정의 결과로 화면을 바꾼다");
+  // 입장이 도는 동안에는 showApp 이 가로채지 않는다
+  assert.match(MAIN, /async function enterWorkspaceInApp\(workspaceId, hash = null\) \{\n  entering\+\+;\n  try \{ return await enterWorkspaceNow\(workspaceId, hash\); \} finally \{ entering--; \}\n\}/);
+  // [다시 시도] — 방금 승인한 실행이면 세션을 다시 심고 나서 연다
+  const retry = fnBody("afResumePrepare");
+  const again = retry.indexOf("await afPlantSession(fresh)"), open = retry.indexOf("await openLively()"), resume = retry.indexOf("resumed: true");
+  assert.ok(again > 0 && open > again && resume > open, "[다시 시도] 가 세션을 다시 심지 않는다 — 승인 직후 쿠키를 못 심으면 나갈 길이 없다");
+  assert.match(retry, /if \(afPreparing \|\| afApproving\) return \{ ok: false/);
+  // 앱 주소 — 방금 승인한 그 워크스페이스면 «열기» 와 같은 길로
+  assert.match(fnBody("routeDeepLink"), /if \(afWorkspace && afWorkspace\.id === link\.ws && \(state\.ready \|\| state\.webOnly\)\) \{ await openLively\(\); return; \}/);
 });

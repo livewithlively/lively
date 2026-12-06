@@ -25,7 +25,7 @@ import { trayMenuModel } from "./tray-menu.mjs";
 import { contextMenuModel, runContextMenuAction } from "./context-menu.mjs";
 import { IPC, IPC_WEB, RUN_KINDS, RETRYABLE_KINDS, INTERNAL_KINDS, argvFor, cloudUrl, DEFAULT_CLOUD_URL, harnessList } from "./ipc-contract.mjs";
 import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway } from "./device-login.mjs";
-import { createAppFirstFlow, AF_OPS, resumePlan, parseMark } from "./app-first.mjs";   // #5965 앱 첫 화면 — 초대 · 가입 · 로그인 · 최초 승인
+import { createAppFirstFlow, AF_OPS, resumePlan, parseMark, markIsStale, sessionCookieExpiry } from "./app-first.mjs";   // #5965 앱 첫 화면 — 초대 · 가입 · 로그인 · 최초 승인
 import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
 import { detectHarnesses, HARNESS_LABEL } from "./harness-detect.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
@@ -104,6 +104,9 @@ let setupView = { screen: null };   // 렌더러가 그릴 새 흐름 화면(set
 let afFlow = null;                  // createAppFirstFlow — 앱 실행 한 번에 하나
 let afWorkspace = null;             // 앱에서 승인한 워크스페이스 { id, name } — 설정 뒤 «라이블리 열기» 가 그리로 들어간다
 let afPreparing = false;            // 준비(토큰 받기)를 기다리는 중 — 두 번 돌지 않게
+let afApproving = false;            // 승인 직후(세션 심기 · 상태 읽기) — 그 사이 다른 동작 · 앱 주소가 화면을 바꾸지 못하게
+let afEpoch = 0;                    // 계정을 놓을 때마다 오른다 — 기다리던 준비 · 승인 뒤처리가 돌아왔을 때 다르면 그 결과를 버린다
+let entering = 0;                   // 워크스페이스 입장이 도는 중 — 그 안의 showApp 은 «방금 승인한 워크스페이스» 로 가로채지 않는다
 let afOpening = null;               // 승인한 워크스페이스로 들어가는 중 — 자동 열기와 [라이블리 열기] 가 겹쳐도 입장은 한 번
 let pendingLink = null;             // 앱이 다 뜨기 전에 온 lively:// (macOS open-url 은 ready 보다 먼저 올 수 있다)
 let started = false;                // 첫 창을 정했나 — 그 전에 온 앱 주소는 pendingLink 에 둔다
@@ -777,6 +780,10 @@ async function accountCookie(cloud) {
 }
 
 async function enterWorkspaceInApp(workspaceId, hash = null) {
+  entering++;
+  try { return await enterWorkspaceNow(workspaceId, hash); } finally { entering--; }
+}
+async function enterWorkspaceNow(workspaceId, hash = null) {
   const cloud = cloudUrl();
   const sid = await accountCookie(cloud);
   if (!sid) {
@@ -989,9 +996,11 @@ function showMain() {
   return showWindow();
 }
 function showApp() {
-  // #5965 — 앱에서 방금 승인한 워크스페이스가 있으면 계정 홈이 아니라 그리로 들어간다. 들어가는 중(afOpening)의 호출은
-  //  아래로 흘려보낸다 — 입장(enterWorkspaceInApp)이 창을 만들려고 이 함수를 부른다.
-  if (afWorkspace && !afOpening) { void openLively(); return { ok: true }; }
+  // #5965 — 앱에서 방금 승인한 워크스페이스가 있으면 계정 홈이 아니라 그리로 들어간다.
+  //  · 이 컴퓨터 설정을 마친 뒤에만(ready · webOnly) — 준비 · 설정 화면 도중의 호출(트레이 «열기» 등)이 마법사를 두고 가지 않게.
+  //  · 입장이 도는 중(entering)의 호출은 아래로 흘려보낸다 — 입장(enterWorkspaceInApp)이 창을 만들려고 이 함수를 부르고,
+  //    사람이 **다른** 워크스페이스를 고른 입장을 승인한 워크스페이스로 바꿔치지 않는다.
+  if (afWorkspace && !entering && (state.ready || state.webOnly)) { void openLively(); return { ok: true }; }
   if (!state.ready && !state.webOnly && selectedGatewayUrl !== cloudUrl()) return { ok: false, error: "아직 설치·로그인이 끝나지 않았습니다." };
   const displayGateway = selectedGatewayUrl || state.gatewayUrl;
   const url = selectedGatewayUrl === cloudUrl() ? `${cloudUrl()}${state.accountLoggedIn ? "/home" : "/login"}` : webUiUrl(displayGateway);
@@ -1935,10 +1944,11 @@ function afShow(r) {
 }
 /** 화면의 동작 하나 — 초대 확인 · 가입 · 로그인 · 승인 · 취소 …(app-first.mjs AF_OPS). */
 async function afRun(op, args) {
-  if (running || loginAbort || afPreparing) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
+  if (running || loginAbort || afPreparing || afApproving) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
   let flow;
   try { flow = afFlowOf(); } catch (e) { return { ok: false, error: e.message }; }
   const r = await flow.run(op, args);
+  if (r.cancelled) return { ok: false, error: null };   // 도는 사이에 계정을 놓았다 — 그 결과로 화면을 바꾸지 않는다
   if (r.unsupported) {
     // 앱 창구를 모르는 옛 계정 서버 — 초대는 종전 웹 화면으로 넘긴다(로그인은 부른 쪽이 브라우저 로그인으로 넘어간다).
     if (op === "invite" && r.code) {
@@ -1971,31 +1981,45 @@ async function dropAccountSession() {
   } catch { /* 지울 것이 없다 */ }
   if (selectedGatewayUrl === cloudUrl()) selectedGatewayUrl = null;
 }
+/** 앱 첫 화면의 계정을 놓는다 — 세대를 올려, 기다리던 준비 · 승인 뒤처리가 돌아와도 앞 계정의 로그인을 되살리지 못하게 한다. */
+function afDrop() { afEpoch++; afFlow?.clear(); afWorkspace = null; forgetAppFirstMark(); }
+/** 승인으로 받은 앱 세션을 이 앱의 쿠키로 심는다 — 계정 서버 주소에만, httpOnly 로, 언제나 유한한 수명으로. 화면(렌더러)은 이 값을 못 본다. */
+async function afPlantSession(ses) {
+  const cloud = cloudUrl();
+  await session.defaultSession.cookies.set({
+    url: cloud, name: ses.name, value: ses.value, path: "/", httpOnly: true, secure: cloud.startsWith("https:"), sameSite: "lax",
+    expirationDate: sessionCookieExpiry(ses.expiresIn, Date.now()),
+  });
+}
 /**
  * ★ 승인이 끝났다 — 서버가 준 앱 세션을 이 앱의 쿠키로 심는다(그 세션이 있어야 새 멤버십의 워크스페이스가 열린다).
  *  이미 이 컴퓨터를 설정한 사람(새 팀에 합류)은 설정 화면 없이 그 팀을 열고, 처음인 사람은 준비 → «이 컴퓨터 설정» 으로 간다.
+ *  ⚠ 기다리는 걸음마다 세대(afEpoch)를 본다 — 그 사이 «다른 계정» · 로그아웃이 있었으면 여기서 멈춘다(앞 계정을 되살리지 않는다).
  */
 async function afAfterApprove() {
   const flow = afFlow, ses = flow && flow.session(), ws = flow && flow.workspace();
   if (!ses || !ws) return;
-  const prep = (p) => setView({ screen: "prep", error: null, af: flow.view(), prep: { name: ws.name, ...p } });
-  prep({ status: "wait" });
+  const epoch = afEpoch;
+  const prep = (p) => { if (epoch === afEpoch) setView({ screen: "prep", error: null, af: flow.view(), prep: { name: ws.name, ...p } }); };
+  afApproving = true;
   try {
-    const cloud = cloudUrl();
-    await session.defaultSession.cookies.set({
-      url: cloud, name: ses.name, value: ses.value, path: "/", httpOnly: true, secure: cloud.startsWith("https:"), sameSite: "lax",
-      ...(ses.expiresIn > 0 ? { expirationDate: Math.floor(Date.now() / 1000) + ses.expiresIn } : {}),
-    });
-  } catch (e) { prep({ status: "failed", error: `로그인 정보를 이 앱에 저장하지 못했습니다. (${e?.message || e})` }); return; }
-  afWorkspace = { id: ws.id, name: ws.name };
-  await refreshState();
-  if (state.ready || state.webOnly) {
-    const r = await openLively();
-    if (r.ok) { flow.clear(); setView({ screen: null, af: null, prep: null }); if (win && !win.isDestroyed()) hideWindow(win); }
-    else prep({ status: "failed", error: r.error || "워크스페이스를 열지 못했습니다." });
-    return;
-  }
-  writeAppFirstMark(ws);
+    prep({ status: "wait" });
+    //  승인은 서버에서 이미 끝났다 — 워크스페이스를 먼저 잡아 둔다. 쿠키를 못 심어도 [다시 시도] 가 여기서부터 이어 간다.
+    afWorkspace = { id: ws.id, name: ws.name };
+    try { await afPlantSession(ses); }
+    catch (e) { prep({ status: "failed", error: `로그인 정보를 이 앱에 저장하지 못했습니다. (${e?.message || e})` }); return; }
+    if (epoch !== afEpoch) { await dropAccountSession(); return; }   // 심는 사이에 계정을 놓았다 — 방금 심은 것도 지운다
+    await refreshState();
+    if (epoch !== afEpoch) return;
+    if (state.ready || state.webOnly) {
+      const r = await openLively();
+      if (epoch !== afEpoch) return;
+      if (r.ok) { flow.clear(); setView({ screen: null, af: null, prep: null }); if (win && !win.isDestroyed()) hideWindow(win); }
+      else prep({ status: "failed", error: r.error || "워크스페이스를 열지 못했습니다." });
+      return;
+    }
+    writeAppFirstMark(ws);
+  } finally { afApproving = false; }
   await afPrepare({});
 }
 /** 그 워크스페이스의 주소와 토큰을 받아 «이 컴퓨터 설정» 으로 — 새 공간이면 준비가 끝날 때까지 기다린다. */
@@ -2003,27 +2027,38 @@ async function afPrepare(o) {
   if (afPreparing || !afWorkspace) return { ok: false };
   let flow;
   try { flow = afFlowOf(); } catch (e) { return { ok: false, error: e.message }; }
+  const epoch = afEpoch;
   const name = afWorkspace.name || "";
-  const prep = (p) => setView({ screen: "prep", error: null, af: flow.view(), prep: { name, ...p } });
+  const prep = (p) => { if (epoch === afEpoch) setView({ screen: "prep", error: null, af: flow.view(), prep: { name, ...p } }); };
   afPreparing = true;
   prep({ status: "wait" });
   showWindow();
   let g;
-  try { g = await flow.grant({ ...o, onWait: (why) => prep({ status: why }) }); }
+  try { g = await flow.grant({ ...o, cancelled: () => epoch !== afEpoch, onWait: (why) => prep({ status: why }) }); }
   catch (e) { g = { ok: false, reason: "network", error: String(e?.message || e) }; }
   finally { afPreparing = false; }
+  //  기다리는 사이 계정을 놓았다(«다른 계정» · 로그아웃) — 받은 토큰을 버린다. 앞 계정의 로그인으로 «이 컴퓨터 설정» 에 가지 않는다.
+  if (epoch !== afEpoch) return { ok: false };
   if (!g.ok) {
     if (g.reason === "session") {
       // 앱 세션이 죽었다 — 이어 갈 수 없다. 처음 화면에서 다시 로그인한다(승인한 팀은 서버에 남아 있다).
-      await dropAccountSession(); forgetAppFirstMark(); afWorkspace = null; flow.clear();
+      afDrop(); await dropAccountSession();
       setView({ screen: "start", error: "로그인이 만료됐습니다. 다시 로그인해 주세요.", af: flow.view(), prep: null });
       void refreshState();
+      return { ok: false, error: g.error };
+    }
+    if (o.resumed && g.reason === "workspace") {
+      // 다시 켜서 이어 가려던 공간이 지금 이 앱의 계정 것이 아니다(계정이 바뀌었거나 그 팀에서 빠졌다) — 낡은 표식을 버리고 처음으로.
+      //  [다시 시도] 만 있는 실패 화면에 세워 두면 나갈 길이 없다. 계정 세션은 그대로 둔다(그 계정은 멀쩡하다).
+      forgetAppFirstMark(); afWorkspace = null; flow.clear();
+      setView({ screen: "start", error: "이어 가려던 워크스페이스를 열 수 없습니다. 다시 로그인해 주세요.", af: flow.view(), prep: null });
       return { ok: false, error: g.error };
     }
     prep({ status: "failed", reason: g.reason, error: g.error });
     return { ok: false, error: g.error };
   }
   const prof = await fetchProfile({ gateway: g.gateway, token: g.token, fetchImpl: fetch });
+  if (epoch !== afEpoch) return { ok: false };
   if (!prof.ok && prof.rejected) { prep({ status: "failed", error: prof.error }); return { ok: false, error: prof.error }; }
   const acc = flow.account();
   login = { cloud: true, gateway: g.gateway, token: g.token, email: prof.email || (acc && acc.email) || null, name: prof.name || (acc && acc.name) || null, workspace: g.workspace || hostOf(g.gateway) };
@@ -2034,21 +2069,42 @@ async function afPrepare(o) {
 /** 준비가 늦거나 실패했을 때의 [다시 시도] · 앱을 다시 켰을 때의 이어 가기 — 표가 없으면 이 앱의 계정 세션으로 받는다. */
 async function afResumePrepare() {
   if (!afWorkspace) return { ok: false, error: "이어 갈 워크스페이스가 없습니다." };
+  if (afPreparing || afApproving) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
+  const epoch = afEpoch, ws = afWorkspace;
+  const failed = (error) => {
+    setView({ screen: "prep", error: null, af: afFlow ? afFlow.view() : null, prep: { name: ws.name || "", status: "failed", error } });
+    return { ok: false, error };
+  };
+  //  방금 승인한 실행이면 그 세션을 (다시) 심는다 — 승인 직후 쿠키를 못 심었던 경우의 [다시 시도] 가 여기서 풀린다.
+  const fresh = afFlow ? afFlow.session() : null;
+  if (fresh) {
+    try { await afPlantSession(fresh); }
+    catch (e) { return epoch === afEpoch ? failed(`로그인 정보를 이 앱에 저장하지 못했습니다. (${e?.message || e})`) : { ok: false }; }
+    if (epoch !== afEpoch) { await dropAccountSession(); return { ok: false }; }
+    await refreshState();
+    if (epoch !== afEpoch) return { ok: false };
+  }
   if (state.ready || state.webOnly) {
     const r = await openLively();
-    if (r.ok) { setView({ screen: null, af: null, prep: null }); if (win && !win.isDestroyed()) hideWindow(win); }
-    else setView({ screen: "prep", af: afFlow ? afFlow.view() : null, prep: { name: afWorkspace?.name || "", status: "failed", error: r.error || "워크스페이스를 열지 못했습니다." } });
+    if (epoch !== afEpoch) return { ok: false };
+    if (!r.ok) return failed(r.error || "워크스페이스를 열지 못했습니다.");
+    afFlow?.clear(); setView({ screen: null, af: null, prep: null }); if (win && !win.isDestroyed()) hideWindow(win);
     return r;
   }
-  if (afFlow && afFlow.session()) return afPrepare({});
+  if (fresh) { writeAppFirstMark(ws); return afPrepare({}); }
   let sid = null;
   try { sid = (await session.defaultSession.cookies.get({ url: cloudUrl(), name: "lvly_sid" })).find((c) => c.name === "lvly_sid")?.value || null; } catch { sid = null; }
-  return afPrepare({ session: { name: "lvly_sid", value: sid }, workspaceId: afWorkspace.id, includeAdmin: false });
+  if (epoch !== afEpoch) return { ok: false };
+  return afPrepare({ session: { name: "lvly_sid", value: sid }, workspaceId: ws.id, includeAdmin: false, resumed: true });
 }
 /** 앱을 다시 켰다 — 승인까지 마치고 이 컴퓨터 설정 전에 닫았으면 거기서 이어 간다(app-first.resumePlan). */
 function resumeAppFirst() {
-  const plan = resumePlan({ mark: readAppFirstMark(), accountLoggedIn: !!state.accountLoggedIn, ready: !!state.ready, webOnly: !!state.webOnly, hasLogin: !!login, screen: setupView.screen });
-  if (!plan || afPreparing) return;
+  if (afPreparing || afApproving) return;
+  const mark = readAppFirstMark();
+  //  표식은 있는데 이 앱에 계정 세션이 없다(로그아웃 · 만료) — 낡은 표식을 버린다. 다음에 로그인한 다른 계정이 앞사람의 공간을 이어 가지 않게.
+  if (!afWorkspace && markIsStale({ mark, accountLoggedIn: !!state.accountLoggedIn })) { forgetAppFirstMark(); return; }
+  const plan = resumePlan({ mark, accountLoggedIn: !!state.accountLoggedIn, ready: !!state.ready, webOnly: !!state.webOnly, hasLogin: !!login, screen: setupView.screen });
+  if (!plan) return;
   afWorkspace = { id: plan.workspaceId, name: plan.name };
   void afResumePrepare();
 }
@@ -2068,17 +2124,29 @@ async function routeDeepLink(link) {
   if (!link) return;
   if (!started) { pendingLink = link; return; }
   if (link.kind === "open") {
-    if (link.ws && state.accountLoggedIn) { try { await enterWorkspaceInApp(link.ws); } catch (e) { void enterFailed(e, null); } return; }
+    if (link.ws && state.accountLoggedIn) {
+      //  방금 승인한 바로 그 워크스페이스면 «라이블리 열기» 와 같은 길로(들어가면 승인 흔적을 놓는다). 다른 곳이면 그곳으로 —
+      //   입장 중에는 showApp 이 승인한 워크스페이스로 가로채지 않는다(entering).
+      if (afWorkspace && afWorkspace.id === link.ws && (state.ready || state.webOnly)) { await openLively(); return; }
+      try { await enterWorkspaceInApp(link.ws); } catch (e) { void enterFailed(e, null); }
+      return;
+    }
     showMain();
     return;
   }
   showWindow();
   if (setupView.screen === "running") return;   // 설치 중에는 화면을 바꾸지 않는다
-  if (link.kind === "invite") { await afRun("invite", { invite: link.code }); return; }
-  if (running || loginAbort || afPreparing) return;
+  if (link.kind === "invite") {
+    const r = await afRun("invite", { invite: link.code });
+    //  다른 일이 도는 중이라 못 열었다 — 조용히 삼키지 않는다. 지금 화면에 사유를 적는다(링크를 다시 누르면 된다).
+    if (!r.ok && r.error && !r.unsupported && (running || loginAbort || afPreparing || afApproving)) setView({ error: `${r.error} 끝난 뒤 초대 링크를 다시 눌러 주세요.` });
+    return;
+  }
+  if (running || loginAbort || afPreparing || afApproving) return;
   let flow;
   try { flow = afFlowOf(); } catch { return; }
-  afShow(flow.openReset(link.token));
+  const r = flow.openReset(link.token);
+  if (!r.busy) afShow(r);
 }
 
 async function pickFolder() {
@@ -2106,7 +2174,7 @@ ipcMain.handle(IPC.LOGIN_RESET, () => {
   if (running) return { ok: false, error: "설정이 진행 중입니다." };
   loginAbort?.abort(); login = null; lastSetup = null;
   // #5965 — 앱에서 승인한 계정도 함께 놓는다(안 놓으면 «다른 계정» 을 골라도 앞 계정의 세션이 남는다).
-  afFlow?.clear(); afWorkspace = null; forgetAppFirstMark(); void dropAccountSession().then(() => refreshState());
+  afDrop(); void dropAccountSession().then(() => refreshState());
   setView({ screen: "start", error: null, rows: null, af: null, prep: null });
   return { ok: true };
 });
@@ -2731,7 +2799,7 @@ ipcMain.handle(IPC_WEB.LOGOUT, async (e) => {
     await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${host}${c.path || "/"}`, c.name);
   }
   selectedGatewayUrl = null;
-  afFlow?.clear(); afWorkspace = null; forgetAppFirstMark();   // #5965 — 앱에서 승인한 흔적도 함께
+  afDrop();   // #5965 — 앱에서 승인한 흔적도 함께. 기다리던 준비가 돌아와도 이 계정을 되살리지 않는다(세대)
   await refreshState();
   if (!state.cliPath && !locateCli(existsSync)) return { ok: true };
   // 웹의 '로그아웃' 은 데스크톱 로그인(CLI 토큰)까지 끝낸다 — 안 그러면 다음 창 열기에서 토큰이 다시 들어가 '로그아웃이 안 된다'.

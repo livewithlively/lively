@@ -34,6 +34,18 @@ export const AF_OPS = ["invite", "continue", "signup", "to-login", "login", "to-
 export const GRANT_POLL_MS = 4000;
 export const GRANT_WAIT_MS = 8 * 60 * 1000;   // 새 워크스페이스 준비는 보통 1~3분 — 그보다 넉넉히 기다리고, 넘으면 [다시 시도] 를 준다
 export const GRANT_GLITCH_MAX = 5;            // 준비 중이 아닌 실패(끊김 · 5xx)를 연달아 이만큼 넘기면 멈춘다
+/** 서버가 앱 세션의 수명을 말하지 않았을 때 쿠키에 줄 수명 — 수명 없는 쿠키는 앱을 끄면 사라져 «다시 켜서 이어 가기» 가 깨진다. */
+export const SESSION_FALLBACK_S = 30 * 24 * 3600;
+export const SESSION_MAX_S = 400 * 24 * 3600;  // 브라우저 엔진의 쿠키 수명 상한
+
+/**
+ * **순수** — 앱 세션 쿠키의 만료 시각(초). 언제나 유한하다(세션 쿠키로 심지 않는다).
+ *  수명의 진짜 판정은 서버의 서명이 한다 — 여기 값은 «이 앱이 쿠키를 언제까지 들고 있나» 일 뿐이다.
+ */
+export function sessionCookieExpiry(expiresIn, nowMs) {
+  const ttl = Number.isFinite(expiresIn) && expiresIn > 0 ? Math.min(Math.floor(expiresIn), SESSION_MAX_S) : SESSION_FALLBACK_S;
+  return Math.floor(nowMs / 1000) + ttl;
+}
 const PASSWORD_MIN_DEFAULT = 8;
 const NET = "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 시도하세요.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -87,6 +99,7 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
   const root = String(base || "").replace(/\/+$/, "");
   const device = str(deviceName, 80);
   let busy = false;
+  let gen = 0;   // clear() 마다 오른다 — 도는 중이던 동작 · 토큰 받기가 돌아왔을 때 세대가 다르면 그 결과를 버린다
   let s = blank();
 
   function blank() {
@@ -373,11 +386,18 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
     busy = true;
     const from = s.block ? s.block.reason : null;   // 어느 막힘 화면에서 눌렀나 — 동작이 초대를 들고 갈지 정한다
     s.block = null; s.notice = null;
-    try { return await OPS[op](args && typeof args === "object" ? args : {}, from); } finally { busy = false; }
+    const g = gen;
+    try {
+      const r = await OPS[op](args && typeof args === "object" ? args : {}, from);
+      //  도는 사이에 계정을 놓았다(clear) — 이 동작이 새 상태에 써 넣은 것(표 · 계정 · 세션)을 지우고, 화면도 바꾸지 않는다.
+      if (g !== gen) { s = blank(); return { ok: false, cancelled: true }; }
+      return r;
+    } finally { busy = false; }
   }
 
   /** 메일의 재설정 링크가 앱으로 왔다 — 새 비밀번호 화면으로. 표는 여기(메인)에만 둔다. */
   function openReset(token) {
+    if (busy) return { ok: false, busy: true, error: "이미 진행 중입니다." };   // 도는 동작의 상태를 중간에 바꾸지 않는다 — 링크를 다시 누르면 된다
     if (typeof token !== "string" || !token) return blocked("stale");
     forgetIdentity(); s.block = null; s.notice = null;
     s.resetToken = token;
@@ -387,9 +407,13 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
   /**
    * 그 워크스페이스의 게이트웨이 주소와 멤버 토큰을 받는다(앱 세션 쿠키로). 준비 중이면 기다린다.
    *  o.session · o.workspaceId 를 주면 그것으로(앱을 다시 켠 뒤 이어 가기 — 표가 없으므로 관리자 기능은 싣지 않는다).
+   *  기다리는 사이 계정을 놓으면(clear · o.cancelled) reason "cancelled" 로 멈춘다 — 받은 토큰을 돌려주지 않는다.
    * @returns {Promise<{ok:true, gateway:string, token:string, workspace:string, includeAdmin:boolean} | {ok:false, reason:string, error:string}>}
    */
   async function grant(o = {}) {
+    const g = gen;
+    const dead = () => g !== gen || (typeof o.cancelled === "function" && o.cancelled() === true);
+    const CANCELLED = { ok: false, reason: "cancelled", error: "" };
     const ses = o.session || s.session;
     const wsId = str(o.workspaceId || (s.workspace && s.workspace.id), 64);
     if (!ses || !ses.value || !UUID.test(wsId)) return { ok: false, reason: "session", error: "앱에서 다시 로그인해 주세요." };
@@ -398,8 +422,9 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
     let glitches = 0;
     for (;;) {
       const r = await call("/app/v1/grant",
-        { workspace_id: wsId, ...(admin ? { include_admin: true, boot: s.boot, ticket: s.ticket } : {}) },
+        { workspace_id: wsId, ...(admin ? { include_admin: true, boot: s.boot, verifier: s.verifier, ticket: s.ticket } : {}) },
         { cookie: `${ses.name || "lvly_sid"}=${ses.value}` });
+      if (dead()) return CANCELLED;
       if (okBody(r)) {
         const gateway = normGateway(str(r.body.gateway_url, 400));
         if (!/^https?:\/\/[^\s"'`;|&$()<>\\]+$/i.test(gateway) || typeof r.body.token !== "string" || !r.body.token)
@@ -417,6 +442,7 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
       if (now() >= deadline) return { ok: false, reason: "slow", error: "워크스페이스 준비가 예상보다 오래 걸립니다. 승인은 끝났으니 잠시 뒤 다시 시도해 주세요." };
       if (typeof o.onWait === "function") o.onWait(waiting ? "provisioning" : "retry");
       await sleep(GRANT_POLL_MS);
+      if (dead()) return CANCELLED;
     }
   }
 
@@ -441,7 +467,7 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
     session: () => (s.session ? { ...s.session } : null),
     workspace: () => (s.workspace ? { ...s.workspace } : null),
     account: () => (s.account ? { ...s.account } : null),
-    clear() { s = blank(); },
+    clear() { gen++; s = blank(); },
   };
 }
 
@@ -450,6 +476,14 @@ export function createAppFirstFlow({ base, fetchImpl, randomBytes, createHash, s
  *  앱에서 승인까지 마쳤는데(표식 + 앱 세션) 이 컴퓨터 설정은 아직이면 «준비 → 이 컴퓨터 설정» 부터 이어 간다.
  *  이미 설정했거나(ready · webOnly) · 진행 중인 화면이 있거나 · 세션이 없으면 아무것도 하지 않는다.
  */
+/**
+ * **순수** — 이어 가기 표식이 낡았나. 표식은 있는데 이 앱에 계정 세션이 없으면(로그아웃 · 세션 만료) 버린다 —
+ *  남겨 두면 다음에 로그인한 **다른 계정**이 앞사람의 워크스페이스를 이어 가려다 막다른 화면에 선다.
+ */
+export function markIsStale({ mark, accountLoggedIn }) {
+  return !!mark && !accountLoggedIn;
+}
+
 export function resumePlan({ mark, accountLoggedIn, ready, webOnly, hasLogin, screen }) {
   if (!mark || !UUID.test(str(mark.workspace_id, 64))) return null;
   if (!accountLoggedIn || ready || webOnly || hasLogin || screen) return null;
