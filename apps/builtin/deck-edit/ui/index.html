@@ -1952,7 +1952,30 @@
     main.sort((a, b) => ((rank[a[0]] ?? 3) - (rank[b[0]] ?? 3)) || (a[1] - b[1]) || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0));
     return sha256(JSON.stringify(main));
   }
-  // ⟦/deck-split⟧
+  /**
+   * 자원 조각을 올린다 — 같은 sha 가 **끝 조각까지** 이미 들어 있으면 건너뛴다(글꼴 · 그림은 처음 한 번만 든다).
+   *  끝 조각이 없거나 크기가 다르면(올리다 끊긴 자원 · 예전 조각 나누기로 든 것) 그 sha 의 조각을 지우고 새로 올린다 —
+   *  «하나라도 있다» 만 보고 건너뛰면 그 자원을 부르는 장이 늘 비거나 잘린다(행을 통째로 옮긴 장이면 장 전체가 빈다).
+   *  조각은 순서대로 올리므로 끝 조각이 있으면 앞 조각도 다 있다. io = { q(table, match, limit), ins(table, row), del(table, match), tick?() }.
+   *  돌려주는 값: 새로 올린 자원 수.
+   */
+  async function uploadAssets(assets, io) {
+    const shas = [...new Set(assets.map((r) => r.sha))];
+    let fresh = 0;
+    for (const sha of shas) {
+      const parts = assets.filter((r) => r.sha === sha);
+      const last = parts[parts.length - 1];
+      const tail = await io.q("assets", { sha, seq: last.seq }, 1);
+      const whole = tail.length > 0 && Number(tail[0].bytes) === last.bytes;
+      if (!whole) {
+        if ((await io.q("assets", { sha }, 1)).length) await io.del("assets", { sha });
+        fresh++;
+      }
+      for (const r of parts) { if (!whole) await io.ins("assets", r); if (io.tick) io.tick(); }
+    }
+    return fresh;
+  }
+// ⟦/deck-split⟧
 
   /* ───────────── 자식과 주고받기 ───────────── */
   var frame = null, waits = {}, mseq = 1, helloRes = null;
@@ -2715,14 +2738,10 @@
         }
       }
       var doc = ex ? ex.doc : freeDocId(src.name), ver = ex ? (Number(ex.latest_ver) || 0) + 1 : 1;
-      var shas = []; p.assets.forEach(function (a) { if (shas.indexOf(a.sha) < 0) shas.push(a.sha); });
       var done = 0, all = p.assets.length + p.rows.length, tick = function () { done++; note('올리는 중 · ' + done + ' / ' + all, all ? done / all : 1); };
       note('올리는 중 · 0 / ' + all, 0);
-      for (var i = 0; i < shas.length; i++) {
-        var parts = p.assets.filter(function (a) { return a.sha === shas[i]; });
-        var have = await q('assets', { sha: shas[i] }, 1);       // 같은 글꼴 · 그림은 한 번만 든다
-        for (var j = 0; j < parts.length; j++) { if (!have.length) await sdk.store.insert('assets', parts[j]); tick(); }
-      }
+      //  같은 글꼴 · 그림은 한 번만 든다 — 올리다 끊긴 자원은 다시 올린다(deck-split 블록의 uploadAssets · deck-push 와 같은 글).
+      await uploadAssets(p.assets, { q: q, ins: function (t, r) { return sdk.store.insert(t, r); }, del: function (t, m) { return sdk.store['delete'](t, m); }, tick: tick });
       await sdk.store['delete']('versions', { doc: doc, ver: ver });   // 올리다 만 행이 남아 있으면 치운다(다시 누른 경우)
       for (var k = 0; k < p.rows.length; k++) { await sdk.store.insert('versions', Object.assign({ doc: doc, ver: ver, session: L.session || '' }, p.rows[k])); tick(); }
       //  문서의 원본 경로(AI 가 고치는 소스)는 처음 적힌 것을 지킨다 — 어느 파일이 어느 버전인지는 sources 표가 안다.

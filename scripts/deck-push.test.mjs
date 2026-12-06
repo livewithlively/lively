@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { assembleHtml } from "../apps/builtin/deck-edit/bin/deck-pull.mjs";
-import { splitHtml, assetize, fontAlias, checkExternal, chunk, plan, usedFamilies, fpOf, CHUNK, WIRE_MAX, wireLen } from "../apps/builtin/deck-edit/bin/deck-push.mjs";
+import { splitHtml, assetize, fontAlias, checkExternal, chunk, plan, usedFamilies, fpOf, CHUNK, WIRE_MAX, wireLen, uploadAssets } from "../apps/builtin/deck-edit/bin/deck-push.mjs";
 
 let pass = 0;
 const ok = (c, name, detail = "") => { assert.ok(c, detail ? `${name}\n${detail}` : name); pass++; console.log(`ok  ${name}`); };
@@ -134,6 +134,51 @@ const deck = `<!doctype html><html><head><meta charset="utf-8"><title>덱</title
   //  ⑥ 상한 안의 판은 예전과 같은 행 · 자원 — 이미 올린 판의 지문이 바뀌지 않는다
   const small = plan(deck);
   ok(small.rows.every((r) => !r.body.startsWith("__ASSET:")) && small.assets.length === 1, "S7f 상한 안의 판은 손대지 않는다(행을 옮기지 않는다)");
+}
+
+// ── U 자원 올리기(uploadAssets) — 올리다 끊긴 자원을 «있다» 로 건너뛰지 않는다(2.2.1) ──
+//  틀렸을 때 나는 일: 큰 장을 통째로 옮긴 자원이 올리다 끊기면 앞 조각만 남고, 다음 올리기가 «있다» 로 건너뛰어
+//   그 장이 영영 비거나 잘린다(화면 fill 은 없는 자원을 '' 로, deck-pull 은 잘린 글로 잇는다). 다시 올려도 안 고쳐진다.
+//  가짜 표: (sha, seq) 유일 — 실제 표의 유일 색인과 같다. 같은 칸에 두 번 넣으면 던진다.
+{
+  const mkStore = (rows = []) => {
+    const t = rows.slice();
+    const match = (r, m) => Object.entries(m).every(([k, v]) => String(r[k]) === String(v));
+    const io = {
+      log: [],
+      q: async (table, m, limit) => t.filter((r) => match(r, m)).slice(-limit).reverse(),
+      ins: async (table, r) => { if (t.some((x) => x.sha === r.sha && Number(x.seq) === Number(r.seq))) throw new Error(`유일 색인 (sha, seq) 위반 ${r.seq}`); t.push({ ...r }); io.log.push("ins"); },
+      del: async (table, m) => { for (let i = t.length - 1; i >= 0; i--) if (match(t[i], m)) t.splice(i, 1); io.log.push("del"); },
+    };
+    return { t, io, joined: (sha) => t.filter((r) => r.sha === sha).sort((a, b) => a.seq - b.seq).map((r) => r.body).join("") };
+  };
+  const big = "가".repeat(700_000) + "x".repeat(900_000);              // 한글이 섞여 조각이 여럿
+  const p = plan(`<!doctype html><html><head></head><body><p>${big}</p></body></html>`);
+  const sha = p.assets[0].sha, parts = p.assets.filter((r) => r.sha === sha), whole = parts.map((r) => r.body).join("");
+  ok(parts.length >= 3, "(전제) 자원 하나가 조각 여럿", String(parts.length));
+  {
+    const s = mkStore(); const n = await uploadAssets(p.assets, s.io);
+    ok(n === 1 && s.joined(sha) === whole, "U1 처음이면 다 올린다");
+    const again = await uploadAssets(p.assets, s.io);
+    ok(again === 0 && s.io.log.filter((x) => x === "ins").length === parts.length, "U2 끝 조각까지 있으면 건너뛴다(같은 글꼴 · 그림을 두 번 넣지 않는다)");
+  }
+  {
+    const s = mkStore(parts.slice(0, 2).map((r) => ({ ...r })));    // 올리다 끊김 — 앞 두 조각만
+    const n = await uploadAssets(p.assets, s.io);
+    ok(n === 1 && s.io.log[0] === "del" && s.joined(sha) === whole, "U3 ★올리다 끊긴 자원(끝 조각 없음)은 지우고 다시 올린다 — 유일 색인에 걸리지 않고 원본과 같아진다");
+  }
+  {
+    const old = chunk(whole, Math.floor(CHUNK * 1.4)).map((b, i) => ({ sha, seq: i, body: b, bytes: Buffer.byteLength(b), mime: "text/html" }));
+    ok(old.length < parts.length && old.map((r) => r.body).join("") === whole, "(전제) 예전 나누기로 든 같은 자원 — 조각 수가 다르다");
+    const s = mkStore(old);
+    await uploadAssets(p.assets, s.io);
+    ok(s.joined(sha) === whole && s.t.filter((r) => r.sha === sha).length === parts.length, "U4 예전 조각 나누기로 다 든 자원은 지금 나누기로 다시 든다(섞이지 않는다)");
+  }
+  {
+    const s = mkStore(parts.map((r, i) => (i === parts.length - 1 ? { ...r, body: r.body.slice(0, 10), bytes: 10 } : { ...r })));
+    await uploadAssets(p.assets, s.io);
+    ok(s.joined(sha) === whole, "U5 끝 조각의 크기가 다르면(잘린 조각) 다시 올린다");
+  }
 }
 
 // ── #4592 앱 화면도 같은 나누기를 쓴다(사람이 폴더의 HTML 을 눌러 바로 올린다) ──
