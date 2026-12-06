@@ -12,7 +12,7 @@
 //  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 설치·로그인·키트가 갖춰지면 창에 게이트웨이의 /ui/ 를 싣는다.
 //     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱). 마법사(renderer/)는 갖춰지기 전과 노드·점검 설정에만 쓴다.
 import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, renameSync } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,9 @@ import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREF
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
+import {
+  VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
+} from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
 import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
@@ -2042,10 +2045,19 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
   const wc = r.target;
   let keys, me;
   try { keys = vaultKeysOf(); me = keys.identity(); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
-  const box = arg && arg.sealed && typeof arg.sealed === "object" ? arg.sealed[me.key_id] : null;
-  if (!box) return { outcome: "refused", reason: "이 컴퓨터 앞으로 잠긴 값이 없습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터가 연결돼 있는지 보세요." };
   let p;
-  try { p = keys.open(box); } catch (err) { return { outcome: "refused", reason: String(err?.message || err) }; }
+  if (arg && arg.local && typeof arg.local === "object") {
+    //  이 컴퓨터에만 둔 개인 로그인 — 서버는 칸 번호 · 칸 종류 · 서버 쪽 권한만 보냈다. 값 · 사이트 · 이 컴퓨터 쪽 권한은 여기 파일에서 고른다.
+    let d0;
+    try { d0 = localFillFor(vaultLocalOf(), arg.local, me.key_id, gatewayOriginNow()); }
+    catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
+    if (!d0.ok) return { outcome: "refused", reason: d0.reason };
+    p = d0.p;
+  } else {
+    const box = arg && arg.sealed && typeof arg.sealed === "object" ? arg.sealed[me.key_id] : null;
+    if (!box) return { outcome: "refused", reason: "이 컴퓨터 앞으로 잠긴 값이 없습니다 — [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터가 연결돼 있는지 보세요." };
+    try { p = keys.open(box); } catch (err) { return { outcome: "refused", reason: String(err?.message || err) }; }
+  }
   const check = (phase) => wc.executeJavaScriptInIsolatedWorld(VAULT_WORLD, [{ code: elementCheckSource(p.field, phase) }]).catch(() => null);
   //  확인과 치기 사이에 페이지가 떠나면(이동 시작) 치지 않는다 — 다른 사이트의 자동 초점 칸이 값을 받는 틈(격리 리뷰 2026-12-05 3번).
   let moved = false;
@@ -2081,6 +2093,192 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
     }
     return after?.ok ? { outcome: "filled", host: d.host } : { outcome: "failed", reason: "값이 입력칸에 들어가지 않았습니다 — browser_handoff 로 사람에게 넘기세요.", host: d.host };
   } finally { wc.removeListener("did-start-navigation", onNav); }
+});
+// 암호 관리(#5918) — **이 컴퓨터에만 두는 개인 로그인**(desktop/main/vault-local.mjs). 원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함».
+//  값을 넣고 보는 곳은 이 앱이 직접 띄우는 창(renderer/vault-save.html — 앱에 든 파일, 화면 찍기에서 빠진다)뿐이다.
+//  게이트웨이가 준 웹 화면도 · AI 도 · 서버도 값을 받지 않는다 — 화면이 받는 것은 메타(이름 · 사이트 · 칸 종류 · AI 권한)와 이 컴퓨터의 서명뿐이고,
+//  서버는 그 서명이 등록된 기기의 것일 때만 메타를 만든다(src/vault/local.ts). 칸은 출처(게이트웨이) · 사람(member)마다 따로다.
+const gatewayOriginNow = () => webOrigin(selectedGatewayUrl || state.gatewayUrl);
+const VAULT_MEMBER_RE = /^[A-Za-z0-9._@-]{1,128}$/;
+let vaultLocal = null;
+const vaultLocalOf = () => vaultLocal || (vaultLocal = createLocalVault({
+  read: () => { try { return readFileSync(join(app.getPath("userData"), VAULT_LOCAL_FILE), "utf8"); } catch { return null; } },
+  //  통째로 바꿔 쓴다(임시 파일 → 이름 바꾸기) — 쓰다 꺼져도 반쯤 쓴 파일이 남아 로그인이 통째로 사라지지 않게.
+  write: (text) => {
+    const dir = app.getPath("userData");
+    mkdirSync(dir, { recursive: true });
+    const tmp = join(dir, `${VAULT_LOCAL_FILE}.tmp`);
+    writeFileSync(tmp, text, { mode: 0o600 });
+    renameSync(tmp, join(dir, VAULT_LOCAL_FILE));
+  },
+  encrypt: (text) => safeStorage.encryptString(text),
+  decrypt: (buf) => safeStorage.decryptString(buf),
+  available: () => safeStorage.isEncryptionAvailable(),
+}));
+const thisComputerLabel = () => deviceLabel(hostname()).replace(/^lively-desktop@/, "");
+const vaultWho = (arg) => ({ origin: gatewayOriginNow(), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").toLowerCase() });
+const shortText = (v, max) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
+/** 메타(값 없음) + 이 컴퓨터의 서명 — 화면이 서버에 그대로 올린다. */
+function signedLocalMeta(item) {
+  const keys = vaultKeysOf();
+  const meta = metaOf(item, keys.identity().key_id, "put");
+  return { meta, sig: keys.signLocalMeta(localMetaMessage(meta)) };
+}
+const vaultParent = () => { const w = appWin && !appWin.isDestroyed() ? appWin : null; if (w && !w.isVisible()) w.show(); return w; };
+
+//  저장 창 — 한 번에 하나. 창의 IPC 는 그 창(webContents)이 보낸 것만 받는다. 저장(onSubmit)이 끝나면 곧바로 답하고,
+//   창은 «어디에 저장했나» 를 보인 채 사람이 [확인]을 누를 때까지 남는다.
+let vaultSave = null;
+function openVaultSaveWindow(init, onSubmit) {
+  return new Promise((resolve) => {
+    const parent = vaultParent();
+    const w = new BrowserWindow({
+      //  내용 높이 기준(제목 줄 빼고) — 2단계 인증 키를 펼치면 더 길어지니 늘릴 수 있고, 넘치면 창 안에서 내려 본다.
+      width: 480, height: 720, useContentSize: true, minWidth: 420, minHeight: 480, resizable: true, minimizable: false, maximizable: false, fullscreenable: false, show: false,
+      title: init.mode === "edit" ? "암호 관리 — 로그인 보기 · 고치기" : "암호 관리 — 로그인 저장",
+      ...(parent ? { parent, modal: true } : {}),
+      backgroundColor: osThemeBg(), autoHideMenuBar: true,
+      webPreferences: {
+        preload: join(HERE, "..", "preload", "vault-save.cjs"),
+        contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, devTools: !app.isPackaged,
+      },
+    });
+    //  화면 찍기 · 화면 공유에서 빠진다(맥 · 윈도) — 같은 컴퓨터에서 화면을 보는 AI(컴퓨터 조작)도 값을 보지 못하게.
+    try { w.setContentProtection(true); } catch { /* 지원하지 않는 OS */ }
+    w.webContents.on("will-navigate", (ev) => ev.preventDefault());
+    w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    let settled = false;
+    const st = { win: w, init, saved: false, onSubmit, finish: (r) => { if (!settled) { settled = true; resolve(r); } } };
+    vaultSave = st;
+    w.once("ready-to-show", () => { w.show(); w.focus(); });
+    w.on("closed", () => { if (vaultSave === st) vaultSave = null; st.finish({ outcome: "declined", reason: "사람이 저장하지 않고 창을 닫았습니다." }); });
+    w.loadFile(join(HERE, "..", "renderer", "vault-save.html"));
+  });
+}
+const fromSaveWin = (e) => !!vaultSave && !vaultSave.win.isDestroyed() && e.sender === vaultSave.win.webContents;
+ipcMain.handle("lively-vault-save:init", (e) => {
+  if (!fromSaveWin(e)) return null;
+  const i = vaultSave.init;
+  return { mode: i.mode, hosts: i.hosts, title: i.title, message: i.message || "", values: i.values || {}, ai_policy: i.ai_policy, label: i.label, from_tab: !!i.fromTab, policy_label: POLICY_LABEL };
+});
+ipcMain.handle("lively-vault-save:submit", async (e, raw) => {
+  if (!fromSaveWin(e)) return { ok: false, error: "허용되지 않은 창입니다." };
+  const st = vaultSave;
+  if (st.saved) return { ok: false, error: "이미 저장했습니다." };
+  let input;
+  try { input = normalizeSaveInput(raw); } catch (err) { return { ok: false, error: err instanceof LocalInputError ? err.message : "입력을 읽지 못했습니다." }; }
+  let item;
+  try { item = await st.onSubmit(input); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  st.saved = true;
+  st.finish({ outcome: "saved", item });
+  return { ok: true, where: whereText(thisComputerLabel(), item.title) };
+});
+ipcMain.handle("lively-vault-save:cancel", (e) => {
+  if (!fromSaveWin(e)) return { ok: false };
+  const st = vaultSave;
+  st.finish({ outcome: "declined", reason: "사람이 [저장 안 함]을 골랐습니다." });
+  st.win.close();
+  return { ok: true };
+});
+ipcMain.handle("lively-vault-save:close", (e) => {
+  if (!fromSaveWin(e)) return { ok: false };
+  vaultSave.win.close();
+  return { ok: true };
+});
+
+//  새 로그인 — 탭(id)을 주면 그 탭의 **실제 주소**(메인이 직접 읽는다)로 사이트를 채운다. AI 가 부탁한 이름 · 말은 창에 글로만 보인다.
+ipcMain.handle(IPC_WEB.VAULT_SAVE, async (e, arg) => {
+  if (!fromGateway(e)) return { outcome: "refused", reason: "허용되지 않은 출처입니다." };
+  const who = vaultWho(arg);
+  if (!VAULT_MEMBER_RE.test(who.member)) return { outcome: "refused", reason: "누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요." };
+  if (vaultSave) { try { vaultSave.win.focus(); } catch { /* noop */ } return { outcome: "refused", reason: "저장 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+  const tabId = Number(arg && arg.id) || 0;
+  let hosts = [];
+  if (tabId) {
+    const r = focusKeepRequest({ trusted: true, sender: e.sender, id: tabId, fromId: (n) => webContents.fromId(n) });
+    if (!r.target) return { outcome: "refused", reason: r.error };
+    const site = siteOfTabUrl(r.target.getURL());
+    if (!site.ok) return { outcome: "refused", reason: site.reason };
+    hosts = [site.host];
+  } else if (Array.isArray(arg && arg.hosts)) {
+    //  탭 없이 연 창(화면의 [새 로그인] · 옛 서버 보관 로그인 옮기기) — 미리 채울 뿐, 사람이 창에서 보고 고친다. 정리 규칙을 못 지나면 비운다.
+    try { hosts = normalizeHosts(arg.hosts.slice(0, 20)); } catch { hosts = []; }
+  }
+  try { vaultKeysOf().identity(); vaultLocalOf().list(who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
+  const out = await openVaultSaveWindow(
+    { mode: "new", hosts, title: shortText(arg && arg.title, 120) || hosts[0] || "", message: shortText(arg && arg.message, 500), ai_policy: "ask", label: thisComputerLabel(), fromTab: !!tabId },
+    (input) => vaultLocalOf().create(input, who));
+  if (out.outcome !== "saved") return out;
+  return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title), label: thisComputerLabel() };
+});
+//  보기 · 고치기 — 값은 이 창에서만 보인다.
+ipcMain.handle(IPC_WEB.VAULT_EDIT, async (e, arg) => {
+  if (!fromGateway(e)) return { outcome: "refused", reason: "허용되지 않은 출처입니다." };
+  const who = vaultWho(arg);
+  if (vaultSave) { try { vaultSave.win.focus(); } catch { /* noop */ } return { outcome: "refused", reason: "저장 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+  let item;
+  try { item = vaultLocalOf().get(String((arg && arg.item) || ""), who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
+  if (!item) return { outcome: "refused", reason: "이 컴퓨터에 그 로그인이 없습니다." };
+  const out = await openVaultSaveWindow(
+    { mode: "edit", hosts: item.hosts, title: item.title, values: item.values, ai_policy: item.ai_policy, label: thisComputerLabel() },
+    (input) => vaultLocalOf().update(item.id, { title: input.title, hosts: input.hosts, values: input.values, ai_policy: input.ai_policy }, who));
+  if (out.outcome !== "saved") return out;
+  return { outcome: "saved", ...signedLocalMeta(out.item), where: whereText(thisComputerLabel(), out.item.title), label: thisComputerLabel() };
+});
+//  이 컴퓨터의 칸 목록(값 없음) + 서명 — 화면이 서버에 아직 없는 메타를 올린다(저장 중 끊겼을 때 · 다른 길로 저장했을 때).
+//   drop = 서버에서 지워진(무덤표) 칸 — 사람에게 한 번 묻고 이 컴퓨터에서도 지운다.
+ipcMain.handle(IPC_WEB.VAULT_LOCAL, async (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const who = vaultWho(arg);
+  try {
+    const lv = vaultLocalOf();
+    const drop = (Array.isArray(arg && arg.drop) ? arg.drop : []).map((id) => lv.get(String(id), who)).filter(Boolean);
+    if (drop.length) {
+      const ans = await dialog.showMessageBox(vaultParent() || undefined, {
+        type: "question", buttons: ["이 컴퓨터에서도 지우기", "남겨 두기"], defaultId: 1, cancelId: 1, noLink: true,
+        message: `다른 곳에서 지운 로그인 ${drop.length}개가 이 컴퓨터에 남아 있습니다`,
+        detail: drop.slice(0, 8).map((it) => `· ${it.title}`).join("\n") + (drop.length > 8 ? `\n… 외 ${drop.length - 8}개` : "") + "\n\n남겨 두면 AI 는 쓰지 못하고, 이 컴퓨터의 파일에만 남습니다.",
+      });
+      if (ans.response === 0) for (const it of drop) lv.remove(it.id, who);
+    }
+    return { ok: true, items: lv.list(who).map((it) => signedLocalMeta(it)) };
+  } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+});
+//  지우기 — 앱이 직접 묻는다(기본 = 취소).
+ipcMain.handle(IPC_WEB.VAULT_REMOVE, async (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const who = vaultWho(arg);
+  let item;
+  try { item = vaultLocalOf().get(String((arg && arg.item) || ""), who); } catch (err) { return { ok: false, error: String(err?.message || err) }; }
+  if (!item) return { ok: true, removed: false };
+  const ans = await dialog.showMessageBox(vaultParent() || undefined, {
+    type: "warning", buttons: ["지우기", "취소"], defaultId: 1, cancelId: 1, noLink: true,
+    message: `이 컴퓨터에서 «${item.title}» 로그인을 지울까요?`,
+    detail: "아이디 · 비밀번호 · 2단계 인증 키가 이 컴퓨터에서 지워집니다. 되돌릴 수 없습니다.",
+  });
+  if (ans.response !== 0) return { ok: false, declined: true };
+  vaultLocalOf().remove(item.id, who);
+  return { ok: true, removed: true };
+});
+//  AI 사용 권한 — 느슨하게 바꿀 때(매번 묻기 → 바로 넣기 등)는 앱이 한 번 더 묻는다.
+ipcMain.handle(IPC_WEB.VAULT_POLICY, async (e, arg) => {
+  if (!fromGateway(e)) return { outcome: "refused", reason: "허용되지 않은 출처입니다." };
+  const to = String((arg && arg.ai_policy) || "");
+  if (!AI_POLICIES.includes(to)) return { outcome: "refused", reason: "AI 사용 권한이 맞지 않습니다." };
+  const who = vaultWho(arg);
+  let item;
+  try { item = vaultLocalOf().get(String((arg && arg.item) || ""), who); } catch (err) { return { outcome: "failed", reason: String(err?.message || err) }; }
+  if (!item) return { outcome: "refused", reason: "이 컴퓨터에 그 로그인이 없습니다." };
+  if (loosens(item.ai_policy, to)) {
+    const ans = await dialog.showMessageBox(vaultParent() || undefined, {
+      type: "question", buttons: ["바꾸기", "취소"], defaultId: 1, cancelId: 1, noLink: true,
+      message: `«${item.title}» 의 AI 사용 권한을 «${POLICY_LABEL[to]}»(으)로 바꿀까요?`,
+      detail: to === "always" ? "AI 가 부탁하면 묻지 않고 넣습니다(저장한 사이트의 https 로그인 화면에서만)." : "AI 가 부탁하면 넣기 전에 이 앱이 묻습니다.",
+    });
+    if (ans.response !== 0) return { outcome: "declined", reason: "사람이 바꾸지 않았습니다." };
+  }
+  const next = vaultLocalOf().update(item.id, { ai_policy: to }, who);
+  return { outcome: "saved", ...signedLocalMeta(next) };
 });
 // 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만 «받는다» 를 알리고 답한다. 답은 그 대화상자를 받은 화면만(중개가 id 로 확인한다).
 ipcMain.handle(IPC_WEB.BROWSER_DIALOG_READY, (e) => {

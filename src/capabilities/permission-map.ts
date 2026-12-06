@@ -119,7 +119,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   session: [
     "browser_status", "browser_tabs", "browser_navigate", "browser_screenshot", "browser_act", "browser_read", "browser_fill", "browser_upload",
     "browser_text", "browser_eval", "browser_console", "browser_dialog", "browser_handoff",
-    "vault_list", "browser_fill_secret",   // #5918 암호 관리 — 값은 AI 에게 오지 않는다
+    "vault_list", "browser_fill_secret", "vault_save_ask",   // #5918 암호 관리 — 값은 AI 에게 오지 않는다(저장도 사람이 데스크톱 앱 창에 넣는다)
   ],
   // 작업 위탁 · 에이전트 작업 · 프리뷰 환경 · 브로커
   run: [

@@ -2248,7 +2248,10 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     // ⚠ 앵커는 **웹 UI 쪽** 핸들러다. #1829 로 같은 훅 안에 브라우저 서피스(webview 게스트)용 핸들러가
     //  하나 더 생겼고 그게 먼저 온다(게스트를 먼저 갈라 조기 return 해야 서피스가 안 죽는다 — browser-surface.test.mjs F1).
     //  indexOf 로 잡으면 게스트 쪽이 잡혀 여기 단언이 통째로 엉뚱한 코드를 본다 → 마지막 것을 잡는다.
-    const seg = main.slice(main.lastIndexOf("setWindowOpenHandler"), main.lastIndexOf('wc.on("will-navigate"'));
+    //  끝은 웹 UI 의 최상위 이동 훅, 시작은 그 **앞의** 마지막 setWindowOpenHandler — 파일 뒤쪽의 따로 지은 창(#5918 암호 관리 저장 창 등)이
+    //   제 창에 거는 핸들러가 잡히지 않게 범위를 묶는다.
+    const navAt = main.lastIndexOf('wc.on("will-navigate"');
+    const seg = main.slice(main.lastIndexOf("setWindowOpenHandler", navAt), navAt);
     assert.match(seg, /openTargetFor\(url, selectedGatewayUrl \|\| state\.gatewayUrl\)/, "핸들러가 현재 앱 창의 출처를 쓰지 않는다");
     assert.match(seg, /shell\.openExternal\(url\); return \{ action: "deny" \}/, "외부 링크를 브라우저로 넘긴 뒤 거부하지 않는다");
     assert.match(seg, /preload: WEB_PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: true/, "자식 창에 같은 preload·격리를 안 준다");

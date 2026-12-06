@@ -74,6 +74,12 @@ export function createVaultKeys(io) {
       if (!/^(GET|POST)$/i.test(String(method)) || !/^\/api\/ui\/vault\//.test(String(path)) || !/^[0-9a-f]{64}$/.test(String(body_sha))) throw new Error("서명할 수 없는 요청입니다.");
       return signText(requestMessage(method, path, Number(ts), body_sha));
     },
+    /** 이 컴퓨터에 둔 로그인의 메타(값 없음)에 서명한다 — 메인이 저장 · 고치기 · 지우기를 끝낸 뒤 **스스로** 부른다(화면이 부르는 길은 없다).
+     *  글은 vault-local.mjs localMetaMessage 가 만든 것만 — 첫 줄이 정해진 머리여야 한다. */
+    signLocalMeta(message) {
+      if (!String(message).startsWith("lively-vault-local-v1\n")) throw new Error("서명할 수 없는 글입니다.");
+      return signText(String(message));
+    },
     signRegister({ member, ts }) {
       if (!/^[A-Za-z0-9._@-]{1,128}$/.test(String(member))) throw new Error("서명할 수 없는 등록입니다.");
       const x = load();

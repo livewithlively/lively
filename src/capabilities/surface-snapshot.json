@@ -6527,6 +6527,16 @@
   "input_hash": "c3bf4c43fc59f534"
  },
  {
+  "name": "vault_save_ask",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/vault-ai/save-ask"
+  ],
+  "input_hash": "c46bec9118f192c1"
+ },
+ {
   "name": "org_vault_set",
   "scope": "admin",
   "mcp": false,

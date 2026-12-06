@@ -98,6 +98,18 @@ export const IPC_WEB = {
   VAULT_IDENTITY: "lively-web:vault-identity",
   VAULT_SIGN: "lively-web:vault-sign",
   VAULT_FILL: "lively-web:vault-fill",
+  //   이 컴퓨터에만 두는 개인 로그인(desktop/main/vault-local.mjs) — 값은 앱이 직접 띄우는 창에서만 넣고 본다. 화면은 메타(값 없음) + 이 컴퓨터의 서명만 받는다.
+  //   VAULT_SAVE      { id?: 탭 webContents id, member, title?, message? } → { outcome: saved|declined|refused|failed, meta?, sig?, where?, label?, reason? }
+  //   VAULT_EDIT      { item, member } → 같은 꼴(보기 · 고치기 창)
+  //   VAULT_LOCAL     { member, drop?: [item] } → { ok, items: [{ meta, sig }] } — drop 은 서버에서 지워진 칸(앱이 사람에게 묻고 지운다)
+  //   VAULT_REMOVE    { item, member } → { ok, removed?, declined? } — 앱이 사람에게 묻는다
+  //   VAULT_POLICY    { item, member, ai_policy } → { outcome, meta?, sig? } — 느슨하게 바꾸면 앱이 묻는다
+  //   VAULT_FILL 에 { local: { item, key, member, field, policy } } 를 주면 이 컴퓨터의 칸에서 값을 고른다(잠긴 상자 대신)
+  VAULT_SAVE: "lively-web:vault-save",
+  VAULT_EDIT: "lively-web:vault-edit",
+  VAULT_LOCAL: "lively-web:vault-local",
+  VAULT_REMOVE: "lively-web:vault-remove",
+  VAULT_POLICY: "lively-web:vault-policy",
 };
 
 /** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */

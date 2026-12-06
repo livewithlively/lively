@@ -13,7 +13,10 @@ export type AiPolicy = (typeof AI_POLICIES)[number];
 export const VAULT_FIELDS = ["username", "password", "otp"] as const;
 export type VaultField = (typeof VAULT_FIELDS)[number];
 
-export const AI_POLICY_LABEL: Record<AiPolicy, string> = { always: "항상", ask: "매번 묻기", never: "안 됨" };
+//  화면(web/v2/passwords.ts POLICY_LABEL) · 데스크톱 저장 창과 같은 말.
+/** 한 사람이 볼 수 있는 칸(내 것 + 팀 것) 수의 한도 — 서버 길 · 컴퓨터 보관 메타 · AI 저장 부탁이 같이 쓴다. */
+export const MAX_ITEMS = 2000;
+export const AI_POLICY_LABEL: Record<AiPolicy, string> = { always: "바로 넣기", ask: "매번 묻기", never: "쓰지 않음" };
 export const FIELD_LABEL: Record<VaultField, string> = { username: "아이디", password: "비밀번호", otp: "일회용 번호" };
 
 /** 고칠 것 — undefined 는 그대로, null 은 비운다(값 칸). */

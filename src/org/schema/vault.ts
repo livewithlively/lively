@@ -24,6 +24,14 @@ export async function initVault(pool: pg.Pool): Promise<void> {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_item_owner_idx ON vault_item(owner);`);
+  //  이 컴퓨터에만 두는 개인 로그인(2026-12-06 · src/vault/local.ts) — store = server(값이 _enc 칸에) | device(값은 그 컴퓨터에만 · _enc 칸은 늘 비었다).
+  //   device_key = 값을 가진 컴퓨터의 열쇠 번호(vault_device.key_id) · device_fields = 그 컴퓨터가 알려 준 칸 종류(값 없음).
+  //   deleted_at = 무덤표 — 컴퓨터 보관 칸을 지우면 행을 남겨 그 컴퓨터의 동기화가 되살리지 않게 한다(목록 · 넣기에는 안 나온다).
+  await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS store TEXT NOT NULL DEFAULT 'server';`);
+  await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_key TEXT;`);
+  await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_fields TEXT[] NOT NULL DEFAULT '{}'::text[];`);
+  await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_ts BIGINT;`);
   //  vault_device — 구성원의 데스크톱 앱 하나. 공개 열쇠 둘(값 받기 X25519 · 서명 Ed25519)만 — 개인 열쇠는 그 기기의 키체인에만 있다.
   //   key_id = 서명 공개 열쇠 지문 앞 24자(기기도 같은 식으로 제 번호를 안다).
   await pool.query(`

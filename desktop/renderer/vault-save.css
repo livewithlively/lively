@@ -1,0 +1,71 @@
+/* 암호 관리(#5918) 로그인 저장 창 — 데스크톱 마법사(style.css)와 같은 색 축. 다크는 OS 설정을 따른다. */
+:root {
+  --blue: #2263EF; --blue-fill: #2D6BF0; --ink: #15233B; --muted: #576889; --line: #E6ECF5;
+  --bg: #FFFFFF; --tint: #F6FAFF; --field: #FFFFFF; --bad-ink: #B3261E; --bad-bg: #FDECEC;
+  --ok: #0FA37E; --ok-bg: #E8F8F2; --ask-bg: #FFF7E8; --ask-line: #F3D9A6; --ask-ink: #7A4B12;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #EAF0FA; --muted: #A5B3CC; --line: #2B3850; --bg: #111726; --tint: #161F31; --field: #0D1320;
+    --blue: #6E9AF8; --bad-ink: #F07E7E; --bad-bg: #3A1A1D; --ok: #5FD3B1; --ok-bg: #12302A;
+    --ask-bg: #2C2414; --ask-line: #5A4520; --ask-ink: #F0C27B;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 14px/1.5 Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.hidden { display: none !important; }
+.vs { padding: 22px 24px 20px; display: flex; flex-direction: column; gap: 14px; }
+.vs-head { display: flex; gap: 12px; align-items: center; }
+.vs-lock { width: 36px; height: 36px; border-radius: 10px; background: var(--tint); border: 1px solid var(--line); color: var(--blue); display: flex; align-items: center; justify-content: center; flex: none; }
+h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.vs-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.vs-ask { background: var(--ask-bg); border: 1px solid var(--ask-line); border-radius: 10px; padding: 10px 12px; color: var(--ask-ink); }
+.vs-ask-l { font-size: 11.5px; font-weight: 700; margin-bottom: 2px; }
+.vs-ask p { margin: 0; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+form { display: flex; flex-direction: column; gap: 12px; }
+.vs-f { display: flex; flex-direction: column; gap: 5px; margin: 0; border: 0; padding: 0; min-width: 0; }
+.vs-l { font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0; }
+input[type="text"], input[type="password"] {
+  width: 100%; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--field); color: var(--ink);
+  font: inherit; outline: none;
+}
+input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent); }
+#hosts { font-weight: 600; }
+.vs-hint { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.vs-pass { display: flex; gap: 6px; }
+.vs-pass input { flex: 1; min-width: 0; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.vs-mini { height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--tint); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.vs-mini:hover { border-color: var(--blue); }
+.vs-otp summary { font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.vs-otp[open] summary { margin-bottom: 5px; }
+.vs-otp input { font-family: ui-monospace, "SF Mono", Menlo, monospace; margin-bottom: 4px; }
+.vs-opt { font-weight: 400; }
+.vs-pol { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.vs-pol legend { grid-column: 1 / -1; margin-bottom: 5px; }
+.vs-pc { position: relative; display: block; cursor: pointer; }
+.vs-pc input { position: absolute; opacity: 0; pointer-events: none; }
+.vs-pc span { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); height: 100%; }
+.vs-pc b { font-size: 13px; }
+.vs-pc small { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.vs-pc input:checked + span { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); background: var(--tint); }
+.vs-pc input:focus-visible + span { box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 25%, transparent); }
+.vs-err { margin: 0; padding: 8px 11px; border-radius: 9px; background: var(--bad-bg); color: var(--bad-ink); font-size: 12.5px; }
+.vs-safe { display: flex; gap: 7px; align-items: flex-start; margin: 0; font-size: 12px; color: var(--ok); line-height: 1.45; }
+.vs-safe svg { flex: none; margin-top: 1px; }
+.vs-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.vs-btn { height: 36px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.vs-btn:hover { border-color: var(--blue); }
+.vs-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: #fff; }
+.vs-primary:hover { filter: brightness(1.06); }
+.vs-btn:disabled { opacity: .55; cursor: default; }
+.vs-done { align-items: center; text-align: center; padding-top: 48px; gap: 12px; }
+.vs-check { width: 56px; height: 56px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: flex; align-items: center; justify-content: center; }
+.vs-where { width: 100%; background: var(--tint); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; text-align: left; }
+.vs-where p { margin: 3px 0 0; font-size: 14px; font-weight: 600; word-break: break-word; }
+.vs-safe-c { justify-content: center; text-align: center; }
+.vs-btns-c { justify-content: center; }

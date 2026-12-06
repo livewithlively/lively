@@ -102,7 +102,29 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
       method: String((arg && arg.method) || ""), path: String((arg && arg.path) || ""), body_sha: String((arg && arg.body_sha) || ""),
       member: String((arg && arg.member) || ""), ts: Number(arg && arg.ts) || 0,
     }),
-    fill: (arg) => ipcRenderer.invoke("lively-web:vault-fill", { id: Number(arg && arg.id) || 0, sealed: (arg && arg.sealed) || null }),
+    fill: (arg) => ipcRenderer.invoke("lively-web:vault-fill", {
+      id: Number(arg && arg.id) || 0, sealed: (arg && arg.sealed) || null,
+      ...(arg && arg.local && typeof arg.local === "object" ? { local: {
+        item: String(arg.local.item || ""), key: String(arg.local.key || ""), member: String(arg.local.member || ""),
+        field: String(arg.local.field || ""), policy: String(arg.local.policy || ""), ws: String(arg.local.ws || "").slice(0, 64),
+      } } : {}),
+    }),
+    //  이 컴퓨터에만 두는 개인 로그인 — 값은 앱이 직접 띄우는 창에서만 넣고 본다. 여기로 돌아오는 것은 메타(값 없음) · 서명 · 결과뿐이다.
+    //  ws = 화면이 지금 보는 워크스페이스(비면 기본) — 칸은 워크스페이스마다 따로다.
+    save: (arg) => ipcRenderer.invoke("lively-web:vault-save", {
+      id: Number(arg && arg.id) || 0, member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64),
+      title: String((arg && arg.title) || "").slice(0, 200), message: String((arg && arg.message) || "").slice(0, 600),
+      //  미리 채울 사이트(탭이 없을 때만 쓴다 — 사람이 창에서 보고 고친다).
+      hosts: Array.isArray(arg && arg.hosts) ? arg.hosts.slice(0, 20).map((h) => String(h).slice(0, 260)) : [],
+    }),
+    edit: (arg) => ipcRenderer.invoke("lively-web:vault-edit", { item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64) }),
+    local: (arg) => ipcRenderer.invoke("lively-web:vault-local", {
+      member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), drop: Array.isArray(arg && arg.drop) ? arg.drop.slice(0, 200).map(String) : [],
+    }),
+    remove: (arg) => ipcRenderer.invoke("lively-web:vault-remove", { item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64) }),
+    policy: (arg) => ipcRenderer.invoke("lively-web:vault-policy", {
+      item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), ai_policy: String((arg && arg.ai_policy) || ""),
+    }),
   } : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱 + 새 웹이면 이 객체가 없어 웹은 아무것도 그리지 않는다(브라우저도 같다).

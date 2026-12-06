@@ -1,5 +1,9 @@
 // 암호 관리(#5918) — 셸이 직접 그리는 내장 앱(#/passwords). 사이트 로그인(아이디 · 비밀번호 · 2단계 인증 키)을 두고,
 //  AI 는 이름만 보고 «넣어 줘» 를 부탁한다(vault_list · browser_fill_secret). 값은 연결한 컴퓨터의 열쇠로만 열린다(desktop/main/vault-device.mjs).
+//  개인 로그인(내 금고)은 서버에 값을 두지 않는다(원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함») —
+//   저장 · 보기 · 고치기는 데스크톱 앱이 직접 띄우는 창에서 하고, 값은 그 컴퓨터의 키체인에만 있다(desktop/main/vault-local.mjs).
+//   이 화면은 그 로그인의 메타(이름 · 사이트 · 칸 종류 · 권한 · 어느 컴퓨터)만 보고, 앱이 서명한 메타를 서버에 올린다(vault-api.ts registerLocalMeta).
+//   팀 금고의 공용 로그인만 종전대로 이 화면의 양식으로 서버에 저장한다.
 //
 //  화면(2026-12-05 v2 — 원준 «UI 가 너무 심각하게 안 좋다 … 비슷한 앱 참고해서»): 1Password · Apple 암호 · Bitwarden 의 3단 문법.
 //   왼쪽 = 금고(모두 · 내 금고 · 팀 금고) · 모아 보기(2단계 인증 · AI 권한) · 관리(AI 사용 기록 · 연결된 컴퓨터 · 사용 방법) · 이 컴퓨터 상태
@@ -13,17 +17,20 @@ import { api, el, featureOn, loadPeopleAvatars, personDisplayName, relTime, repl
 import { confirmDialog, copyText } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { applyDesktopUpdate, desktopUpdateState } from '../desktop-update.js';
-import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
+import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';
+import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './vault-api.js';   // 사람 문 요청 · 데스크톱 앱 다리(browser-host 와 같이 쓴다)   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
 
 type Field = 'username' | 'password' | 'otp';
 type Policy = 'always' | 'ask' | 'never';
 interface Item {
   id: string; owner: string; title: string; hosts: string[]; ai_policy: Policy; note: string | null; fields: Field[];
   username: string | null; updated_at: string | null; last_used_at: string | null; updated_by: string | null;
+  //  store = device — 값은 device_key 컴퓨터에만(서버 · 이 화면에는 값이 없다). server — 팀 공용 · 옛 개인 로그인.
+  store?: 'server' | 'device'; device_key?: string | null; device_label?: string | null;
 }
 interface Device { id: string; key_id: string; label: string; created_at: string | null; last_seen_at: string | null; revoked_at: string | null }
 interface Team { id: number; name: string }
-interface VState { me: string; via: string; this_device: string | null; teams: Team[]; items: Item[]; devices: Device[] }
+interface VState { me: string; via: string; this_device: string | null; teams: Team[]; items: Item[]; devices: Device[]; tombstones?: string[] }
 interface Use { id: number; item_id: string; item_title: string | null; member_id: string; session_id: string | null; field: Field; host: string | null; outcome: string; reason: string | null; at: string | null }
 
 const POLICIES: Policy[] = ['always', 'ask', 'never'];
@@ -39,12 +46,6 @@ const OUTCOME_TONE: Record<string, string> = { sent: 'wait', filled: 'ok', decli
 /** 서버가 기록에 남기는 이유 코드(src/capabilities/vault.ts) — 데스크톱 앱이 남기는 이유는 이미 문장이다. */
 const REASON_LABEL: Record<string, string> = { policy_never: '«쓰지 않음» 으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 넣지 못했습니다.' };
 
-interface BrowserVault {
-  identity: () => Promise<{ ok: boolean; key_id?: string; enc_pub?: string; sign_pub?: string; label?: string; error?: string }>;
-  sign: (a: Record<string, unknown>) => Promise<{ ok: boolean; sig?: string; key_id?: string; error?: string }>;
-}
-const vaultBridge = (): BrowserVault | null =>
-  ((window as unknown as { livelyDesktop?: { browserVault?: BrowserVault | null } }).livelyDesktop?.browserVault) || null;
 /** 이 화면이 라이블리 데스크톱 앱 안인가 — 다리 객체가 있으면 앱이다(판이 낡아 browserVault 가 없어도). */
 const inDesktopApp = (): boolean => !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop;
 
@@ -76,24 +77,93 @@ function connectActionEl(st: VState, a: ConnectAction, side = false): HTMLElemen
   return null;
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+// ── 이 컴퓨터에 두는 개인 로그인 ────────────────────────────────────────────────────
+//  값은 데스크톱 앱의 창에서만 넣고 본다. 이 화면이 하는 일: 앱에 창을 열어 달라고 하고, 앱이 서명한 메타를 서버에 올린다.
+
+/** 그 로그인의 값을 이 컴퓨터가 갖고 있고, 이 앱이 저장 창을 띄울 수 있나. */
+const onThisComputer = (st: VState, it: Item): boolean => it.store === 'device' && !!it.device_key && it.device_key === st.this_device && !!localVault();
+function computerName(st: VState, it: Item): string {
+  if (it.device_key && it.device_key === st.this_device) return `이 컴퓨터(${it.device_label || '데스크톱 앱'})`;
+  return `${it.device_label || '다른'} 컴퓨터`;
+}
+/** 앱 창의 결과 — 저장했으면 메타를 올리고 그 로그인을 연다. */
+async function afterLocalSave(st: VState, r: LocalSaveResult, verb: string): Promise<boolean> {
+  if (r.outcome === 'saved' && r.meta && r.sig) {
+    try { await registerLocalMeta(r.meta, r.sig); }
+    catch (e) { toast(`이 컴퓨터에는 ${verb}지만 목록에 올리지 못했습니다 — 다음에 이 화면을 열면 다시 올립니다. (${errMsg(e)})`, true); }
+    toast(r.where ? `${verb} — ${r.where}` : verb);
+    ui.view = 'items'; ui.mode = 'view'; ui.sel = r.meta.id; ui.q = '';
+    if (!inScope({ owner: ownerKey(st), fields: r.meta.fields, ai_policy: r.meta.ai_policy } as unknown as Item, st, ui.scope)) ui.scope = 'all';
+    reload();
+    return true;
+  }
+  if (r.outcome === 'refused' || r.outcome === 'failed') toast(r.reason || '하지 못했습니다', true);
+  return false;
+}
+/** 새 개인 로그인 — 앱이 저장 창을 띄운다. hosts · title 은 미리 채울 뿐(사람이 고친다). */
+async function saveOnThisComputer(st: VState, prefill: { title?: string; hosts?: string[] } = {}): Promise<boolean> {
+  const v = localVault();
+  if (!v?.save) return false;
+  try { return await afterLocalSave(st, await v.save({ member: st.me, title: prefill.title, ...(prefill.hosts ? { hosts: prefill.hosts } : {}) }), '저장했습니다'); }
+  catch (e) { toast(errMsg(e), true); return false; }
+}
+async function editOnThisComputer(st: VState, it: Item): Promise<void> {
+  const v = localVault();
+  if (!v?.edit) return;
+  try { await afterLocalSave(st, await v.edit({ item: it.id, member: st.me }), '고쳤습니다'); }
+  catch (e) { toast(errMsg(e), true); }
+}
+/** 옛 개인 로그인 — 2026-12-06 전에 라이블리 서버에 저장한 내 금고 칸. 새 값은 넣지 못하고(서버가 거절) 옮기거나 지운다. */
+const legacyPersonal = (st: VState, it: Item): boolean => it.store !== 'device' && it.owner === ownerKey(st);
+/** 지우기 — 이 컴퓨터의 것이면 앱이 묻고 지운 뒤 서버 메타를 무덤표로. 다른 컴퓨터의 것이면 서버 메타만(그 컴퓨터가 다음에 묻는다).
+ *  옛 개인 로그인(서버 보관)은 서버에서 지운다. */
+async function removeDeviceItem(st: VState, it: Item): Promise<void> {
+  if (legacyPersonal(st, it)) {
+    if (!(await confirmDialog({ title: `«${it.title}» 로그인을 지울까요?`, message: '라이블리 서버에 저장된 값을 지웁니다. 되돌릴 수 없습니다. AI 사용 기록은 남습니다.', confirmText: '지우기', danger: true }))) return;
+  } else if (onThisComputer(st, it)) {
+    const r = await localVault()!.remove!({ item: it.id, member: st.me }).catch((e: unknown) => ({ ok: false, error: errMsg(e) } as { ok: boolean; declined?: boolean; error?: string }));
+    if (!r.ok) { if (!r.declined) toast(r.error || '지우지 못했습니다', true); return; }
+  } else if (!(await confirmDialog({ title: `«${it.title}» 로그인을 지울까요?`, message: `값은 ${computerName(st, it)}에만 있습니다. 그 컴퓨터에서 암호 관리를 열면 그 컴퓨터에서도 지울지 묻습니다.`, confirmText: '지우기', danger: true }))) return;
+  try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('지웠습니다'); ui.sel = null; ui.mode = 'view'; reload(); }
+  catch (e) { toast(errMsg(e), true); }
+}
+/** 새 로그인 — 팀 금고를 보고 있으면 팀 양식, 아니면 개인(이 컴퓨터) — 앱이 없으면 왜 안 되는지 보이는 자리. */
+function startNew(): void {
+  if (!ctx) return;
+  const st = ctx.st;
+  if (ui.scope.startsWith('team:')) { go({ view: 'items', mode: 'new', sel: null }); return; }
+  if (localVault() && st.this_device) { void saveOnThisComputer(st); return; }
+  go({ view: 'items', mode: 'new', sel: null });
 }
 
-/** 사람 문을 지나는 요청 — 데스크톱 앱이면 이 컴퓨터의 서명을 싣는다(경로는 쿼리 없이 · 본문은 보내는 글 그대로). */
-async function vapi(path: string, method: 'GET' | 'POST' = 'GET', body?: unknown): Promise<any> {
-  const text = method === 'GET' ? '' : JSON.stringify(body ?? {});
-  const headers: Record<string, string> = {};
-  const v = vaultBridge();
-  if (v) {
-    try {
-      const ts = Date.now();
-      const r = await v.sign({ kind: 'request', method, path: path.replace(/\?.*$/, ''), ts, body_sha: await sha256Hex(text) });
-      if (r?.ok && r.sig && r.key_id) headers['x-lively-vault-sig'] = `${r.key_id}.${ts}.${r.sig}`;
-    } catch { /* 서명 없이 — 웹 로그인 세션이면 그대로 지난다 */ }
+//  이 컴퓨터의 칸 중 서버 목록에 없는(또는 다른) 것을 올리고, 다른 곳에서 지운 것은 앱에 넘긴다(앱이 사람에게 묻는다).
+//   한 화면에서 같은 것을 두 번 하지 않는다 — 올려도 목록이 다르게 보이면(정리 규칙 차이) 끝없이 다시 그리지 않게.
+const syncTried = new Set<string>();
+//  다른 곳에서 지운 칸을 사람이 [남겨 두기]로 고른 것 — 이 컴퓨터에 기억해 두고 다시 묻거나 올리지 않는다(격리 리뷰 4번).
+const KEPT_KEY = 'lively.vault.keptDrops';
+const keptDrops = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(KEPT_KEY) || '[]') as string[]); } catch { return new Set(); } };
+async function syncLocal(st: VState): Promise<void> {
+  const v = localVault();
+  if (!v?.local || !st.this_device) return;
+  const kept = keptDrops();
+  const drop = (st.tombstones || []).filter((id) => !kept.has(id));
+  const r = await v.local({ member: st.me, drop }).catch(() => null);
+  if (!r?.ok || !r.items) return;
+  //  물어본 칸 중 이 컴퓨터에 남아 있는 것 = [남겨 두기].
+  const left = new Set(r.items.map((x) => x.meta.id));
+  const keptNow = drop.filter((id) => left.has(id));
+  if (keptNow.length) { keptNow.forEach((id) => kept.add(id)); try { localStorage.setItem(KEPT_KEY, JSON.stringify([...kept].slice(-500))); } catch { /* 프라이빗 모드 */ } }
+  const byId = new Map(st.items.map((i) => [i.id, i]));
+  let changed = 0;
+  for (const { meta, sig } of r.items) {
+    const cur = byId.get(meta.id);
+    const key = `${meta.id}|${meta.title}|${meta.hosts.join(',')}|${meta.fields.join(',')}|${meta.ai_policy}`;
+    const same = !!cur && cur.store === 'device' && `${cur.id}|${cur.title}|${cur.hosts.join(',')}|${cur.fields.join(',')}|${cur.ai_policy}` === key;
+    if (same || syncTried.has(key) || kept.has(meta.id) || (st.tombstones || []).includes(meta.id)) continue;
+    syncTried.add(key);
+    try { await registerLocalMeta(meta, sig); changed++; } catch { /* 다음 화면에서 */ }
   }
-  return api(path, method === 'GET' ? { headers } : { method, headers, body: text });
+  if (changed && ctx?.st === st) reload();
 }
 
 const errMsg = (e: unknown): string => (e as Error)?.message || String(e);
@@ -129,10 +199,15 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
     return;
   }
   void loadPeopleAvatars();
+  //  #/passwords?item=<id> — AI 가 저장한 뒤 준 주소 · 알림의 [보기]. 한 번만 따른다.
+  const want = new URLSearchParams(location.hash.split('?')[1] || '').get('item');
+  if (want && want !== lastWanted) { lastWanted = want; if (st.items.some((i) => i.id === want)) { ui.view = 'items'; ui.sel = want; ui.mode = 'view'; ui.scope = 'all'; ui.q = ''; } }
   if (ui.sel && !st.items.some((i) => i.id === ui.sel)) { ui.sel = null; if (ui.mode === 'edit') ui.mode = 'view'; }
   ctx = { host, st, app: el('div', { class: 'pw-app' }), detail: null, list: null };
   paint();
+  void syncLocal(st);
 }
+let lastWanted: string | null = null;
 
 const reload = (): void => { if (ctx) void renderPasswords(ctx.host); };
 const go = (patch: Partial<typeof ui>): void => { Object.assign(ui, patch); paint(); };
@@ -189,7 +264,7 @@ function ownerName(st: VState, owner: string): string {
 
 function navPane(st: VState): HTMLElement {
   const nav = el('nav', { class: 'pw-col pw-nav', 'aria-label': '암호 관리 메뉴' });
-  const add = el('button', { type: 'button', class: 'pw-new', onclick: () => go({ view: 'items', mode: 'new', sel: null }) }, icon('plus', 'pw-ic'), el('span', { text: '새 로그인' }));
+  const add = el('button', { type: 'button', class: 'pw-new', onclick: () => startNew() }, icon('plus', 'pw-ic'), el('span', { text: '새 로그인' }));
   const navBtn = (label: string, ic: string, on: boolean, count: number | null, act: () => void): HTMLElement =>
     el('button', { type: 'button', class: 'pw-nav-i' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null, onclick: act },
       icon(ic, 'pw-ic'), el('span', { class: 'pw-nav-l', text: label }), count == null ? null : el('span', { class: 'pw-nav-n', text: String(count) }));
@@ -341,7 +416,7 @@ function paintDetail(): void {
   if (!ctx?.detail) return;
   const { st, detail } = ctx;
   detail.scrollTop = 0;
-  if (ui.mode === 'new') { replaceKids(detail, editor(st, null)); return; }
+  if (ui.mode === 'new') { replaceKids(detail, ui.scope.startsWith('team:') ? editor(st, null) : personalNew(st)); return; }
   const it = ui.sel ? st.items.find((i) => i.id === ui.sel) : null;
   if (it && ui.mode === 'edit') { replaceKids(detail, editor(st, it)); return; }
   if (it) { replaceKids(detail, itemView(st, it)); return; }
@@ -424,11 +499,39 @@ function itemView(st: VState, it: Item): HTMLElement {
       el('span', { text: bare }), h.startsWith('.') ? el('span', { class: 'pw-site-sub', text: '하위 주소까지' }) : null, icon('ext', 'pw-ic-xs'));
   }));
 
-  const card = el('section', { class: 'pw-card' },
-    it.fields.includes('username') ? fieldRow('아이디', el('span', { class: 'pw-fr-v', text: it.username || '' }), iconBtn('copy', '아이디 복사', () => void copyField(it, 'username'))) : null,
-    it.fields.includes('password') ? passRow() : null,
-    it.fields.includes('otp') ? otpRow() : null,
-    fieldRow('웹사이트', sites));
+  const device = it.store === 'device';
+  const here = onThisComputer(st, it);
+  //  컴퓨터 보관 — 이 화면에는 값이 없다. 무엇이 들어 있나 · 어디 있나만 보이고, 보기 · 고치기는 앱 창에서.
+  const card = device
+    ? el('section', { class: 'pw-card' },
+      fieldRow('저장한 값', el('span', { class: 'pw-fr-v pw-fieldchips' }, ...(['username', 'password', 'otp'] as Field[]).filter((f) => it.fields.includes(f))
+        .map((f) => el('span', { class: 'pw-chip', text: f === 'otp' ? '2단계 인증 키' : FIELD_LABEL[f] })))),
+      fieldRow('보관 위치', el('span', { class: 'pw-fr-v pw-fr-text' }, el('span', {}, el('b', { text: computerName(st, it) }), el('span', { class: 'pw-fr-note', text: '의 키체인 — 라이블리 서버와 AI 에게는 값이 없습니다' })))),
+      fieldRow('웹사이트', sites),
+      el('div', { class: 'pw-card-foot' }, here
+        ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => void editOnThisComputer(st, it) }, icon('eye', 'pw-ic'), el('span', { text: '보기 · 고치기' }))
+        : el('p', { class: 'pw-muted', text: it.device_key === st.this_device && !localVault()
+          ? '데스크톱 앱을 새 버전으로 바꾸면 여기서 보고 고칠 수 있습니다.'
+          : `값은 ${computerName(st, it)}에만 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 보고 고칩니다.` })))
+    : el('section', { class: 'pw-card' },
+      it.fields.includes('username') ? fieldRow('아이디', el('span', { class: 'pw-fr-v', text: it.username || '' }), iconBtn('copy', '아이디 복사', () => void copyField(it, 'username'))) : null,
+      it.fields.includes('password') ? passRow() : null,
+      it.fields.includes('otp') ? otpRow() : null,
+      fieldRow('웹사이트', sites));
+  //  옛 개인 로그인(서버 보관) — 이제 개인 값은 서버에 두지 않는다. 이 컴퓨터에 다시 저장하고 이것을 지우게 한다.
+  const legacy = !device && it.owner === ownerKey(st)
+    ? el('section', { class: 'pw-callout pw-legacy' },
+      el('div', {}, el('b', { text: '라이블리 서버에 저장된 옛 개인 로그인입니다' }),
+        el('p', { class: 'pw-muted', text: '개인 비밀번호는 이제 서버에 두지 않고 각자 컴퓨터의 키체인에만 둡니다. 이 컴퓨터에 다시 저장한 뒤 이 로그인을 지우세요.' })),
+      localVault() && st.this_device
+        ? el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '이 컴퓨터에 다시 저장', onclick: async () => {
+          if (!(await saveOnThisComputer(st, { title: it.title, hosts: it.hosts }))) return;
+          if (await confirmDialog({ title: `서버에 있던 «${it.title}» 를 지울까요?`, message: '이 컴퓨터에 새로 저장했습니다. 서버에 남은 옛 로그인은 지우는 것이 안전합니다.', confirmText: '지우기', danger: true })) {
+            try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}/delete`, 'POST', {}); toast('서버의 옛 로그인을 지웠습니다'); reload(); } catch (e) { toast(errMsg(e), true); }
+          }
+        } })
+        : null)
+    : null;
 
   return el('div', { class: 'pw-det' },
     backBtn(),
@@ -437,11 +540,14 @@ function itemView(st: VState, it: Item): HTMLElement {
       el('div', { class: 'pw-det-ttl' }, el('h2', { text: it.title }),
         el('div', { class: 'pw-det-sub' }, el('span', { class: 'pw-chip' }, icon(it.owner === ownerKey(st) ? 'person' : 'people', 'pw-ic-xs'), el('span', { text: ownerName(st, it.owner) })),
           el('span', { text: it.last_used_at ? `AI 마지막 사용 ${relTime(it.last_used_at)}` : 'AI 가 아직 쓰지 않음' }))),
-      el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit', onclick: () => { ui.mode = 'edit'; paintDetail(); } }, icon('pen', 'pw-ic'), el('span', { text: '고치기' }))),
+      device || legacyPersonal(st, it)
+        ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit pw-danger', onclick: () => void removeDeviceItem(st, it) }, icon('trash', 'pw-ic'), el('span', { text: '지우기' }))
+        : el('button', { type: 'button', class: 'btn btn-ghost btn-sm pw-edit', onclick: () => { ui.mode = 'edit'; paintDetail(); } }, icon('pen', 'pw-ic'), el('span', { text: '고치기' }))),
+    legacy,
     card,
     policyCard(st, it),
     usesCard(st, it),
-    it.note ? el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '메모' }), el('p', { class: 'pw-note', text: it.note })) : null,
+    it.note && !device ? el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '메모' }), el('p', { class: 'pw-note', text: it.note })) : null,
     el('p', { class: 'pw-meta', text: it.updated_at ? `${relTime(it.updated_at)} · ${personDisplayName(it.updated_by || '') || it.updated_by || ''} 님이 고침` : '' }));
 }
 
@@ -456,8 +562,18 @@ function policyCard(st: VState, it: Item): HTMLElement {
     }, el('span', { class: 'pw-dot' }), el('span', { text: POLICY_LABEL[p] }))));
     help.textContent = POLICY_HELP[it.ai_policy];
   };
+  const device = it.store === 'device';
   const setPolicy = async (p: Policy): Promise<void> => {
     if (p === it.ai_policy) return;
+    //  컴퓨터 보관 — 권한도 그 컴퓨터가 쥔다(넣을 때 컴퓨터 쪽 · 서버 쪽 중 더 엄한 것을 따른다). 앱이 바꾸고(느슨해지면 묻는다) 서명한 메타를 올린다.
+    if (device) {
+      if (!onThisComputer(st, it)) { toast(`이 로그인의 권한은 ${computerName(st, it)}의 데스크톱 앱에서 바꿉니다`, true); return; }
+      const r = await localVault()!.policy!({ item: it.id, member: st.me, ai_policy: p }).catch((e: unknown): LocalSaveResult => ({ outcome: 'failed', reason: errMsg(e) }));
+      if (r.outcome !== 'saved' || !r.meta || !r.sig) { if (r.outcome !== 'declined') toast(r.reason || '바꾸지 못했습니다', true); return; }
+      try { await registerLocalMeta(r.meta, r.sig); } catch (e) { toast(errMsg(e), true); }
+      it.ai_policy = p; paintSeg(); toast(`AI 사용 권한을 «${POLICY_LABEL[p]}»(으)로 바꿨습니다`); paintListQuiet();
+      return;
+    }
     const before = it.ai_policy;
     it.ai_policy = p; paintSeg();
     try { await vapi(`/api/ui/vault/items/${encodeURIComponent(it.id)}`, 'POST', { ai_policy: p }); toast(`AI 사용 권한을 «${POLICY_LABEL[p]}»(으)로 바꿨습니다`); paintListQuiet(); }
@@ -470,7 +586,7 @@ function policyCard(st: VState, it: Item): HTMLElement {
     seg, help,
     el('dl', { class: 'pw-facts' },
       el('dt', { text: '넣는 곳' }), el('dd', { text: `${where} 의 로그인 화면(https)만` }),
-      el('dt', { text: '넣는 컴퓨터' }), el('dd', { text: '연결된 컴퓨터의 라이블리 데스크톱 앱' }),
+      el('dt', { text: '넣는 컴퓨터' }), el('dd', { text: device ? `${computerName(st, it)}의 라이블리 데스크톱 앱만` : '연결된 컴퓨터의 라이블리 데스크톱 앱' }),
       el('dt', { text: '쓰는 AI' }), el('dd', { text: it.owner === ownerKey(st) ? '내 세션의 AI' : '이 팀 사람들의 세션 AI(각자 자기 컴퓨터에서)' })));
 }
 
@@ -558,12 +674,12 @@ function editor(st: VState, it: Item | null): HTMLElement {
   };
   paintPol();
 
-  //  저장할 금고(새로 만들 때만) — 지금 보고 있는 팀 금고가 있으면 그것을 먼저 고른다.
-  let scope = ui.scope.startsWith('team:') ? ui.scope : 'me';
+  //  저장할 금고(새로 만들 때만) — 이 양식은 팀 금고만 만든다(개인 로그인은 데스크톱 앱 창에서 그 컴퓨터에 — personalNew).
+  let scope = ui.scope.startsWith('team:') ? ui.scope : (st.teams[0] ? `team:${st.teams[0].id}` : '');
   const scopes = el('div', { class: 'pw-opts pw-opts-2', role: 'radiogroup', 'aria-label': '저장할 금고' });
   const paintScopes = (): void => {
-    const opts: Array<[string, string, string, string]> = [['me', '내 금고', '나만 봅니다. 내 세션의 AI 만 씁니다.', 'person'],
-      ...st.teams.map((t): [string, string, string, string] => [`team:${t.id}`, teamVault(st, `team:${t.id}`), '팀원 모두가 봅니다. 팀원 각자의 AI 도 쓸 수 있습니다.', 'people'])];
+    const opts: Array<[string, string, string, string]> =
+      st.teams.map((t): [string, string, string, string] => [`team:${t.id}`, teamVault(st, `team:${t.id}`), '팀원 모두가 봅니다. 팀원 각자의 AI 도 쓸 수 있습니다. 값은 라이블리 서버에 잠가 둡니다.', 'people']);
     replaceKids(scopes, ...opts.map(([k, label, d, ic]) => el('button', {
       type: 'button', class: 'pw-opt' + (k === scope ? ' on' : ''), role: 'radio', 'aria-checked': String(k === scope), onclick: () => { scope = k; paintScopes(); },
     }, el('span', { class: 'pw-opt-t' }, icon(ic, 'pw-ic'), el('b', { text: label })), el('span', { class: 'pw-opt-d', text: d }))));
@@ -609,7 +725,7 @@ function editor(st: VState, it: Item | null): HTMLElement {
     el('header', { class: 'pw-det-head' },
       it ? siteTile(it.title, it.hosts, 'lg') : el('span', { class: 'pw-tile pw-tile-lg pw-tile-new', 'aria-hidden': 'true' }, icon('plus', 'pw-ic')),
       el('div', { class: 'pw-det-ttl' }, el('h2', { text: it ? `${it.title} 고치기` : '새 로그인' }),
-        el('div', { class: 'pw-det-sub', text: it ? ownerName(st, it.owner) : '사이트 로그인 정보를 저장하면, AI 가 로그인 화면에서 이 이름으로 넣어 달라고 부탁합니다.' }))),
+        el('div', { class: 'pw-det-sub', text: it ? ownerName(st, it.owner) : '팀원이 같이 쓰는 로그인을 팀 금고에 저장합니다. 개인 로그인은 데스크톱 앱에서 [새 로그인]을 누르면 그 컴퓨터에만 저장합니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '사이트' }),
       fld('이름', title, 'AI 가 이 이름으로 부탁합니다. 알아보기 쉽게 적으세요.'),
@@ -640,9 +756,32 @@ function welcome(): HTMLElement {
   return el('div', { class: 'pw-welcome' },
     el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
     el('h2', { text: 'AI 가 대신 로그인하게 하세요' }),
-    el('p', { class: 'pw-muted', text: '로그인 정보를 저장해 두면, AI 가 로그인 화면에서 이름으로 넣어 달라고 부탁합니다. 값은 라이블리 데스크톱 앱이 화면에 직접 넣고, AI 는 보지 못합니다.' }),
+    el('p', { class: 'pw-muted', text: '로그인 정보를 저장해 두면, AI 가 로그인 화면에서 이름으로 넣어 달라고 부탁합니다. 개인 로그인은 이 컴퓨터의 키체인에만 저장되고, 라이블리 서버와 AI 는 값을 보지 못합니다.' }),
     steps(),
-    el('button', { type: 'button', class: 'btn btn-primary', text: '첫 로그인 저장하기', onclick: () => go({ view: 'items', mode: 'new', sel: null }) }));
+    el('button', { type: 'button', class: 'btn btn-primary', text: '첫 로그인 저장하기', onclick: () => startNew() }));
+}
+
+/** 개인 로그인을 새로 저장하려는데 이 화면에서 앱 창을 띄울 수 없을 때 — 왜인지와 할 일. 팀이 있으면 팀 금고 양식으로 가는 길도. */
+function personalNew(st: VState): HTMLElement {
+  const c = connectState(st);
+  const why = !inDesktopApp()
+    ? '지금은 웹 브라우저로 보고 있습니다. 개인 로그인은 값이 라이블리 서버에 가지 않도록, 라이블리 데스크톱 앱이 그 컴퓨터의 키체인에만 저장합니다. 데스크톱 앱에서 [새 로그인]을 누르세요.'
+    : !localVault()
+      ? '지금 데스크톱 앱은 «이 컴퓨터에 저장» 이 들어가기 전 판입니다. 새 버전으로 다시 시작하면 [새 로그인]이 저장 창을 띄웁니다.'
+      : '먼저 이 컴퓨터를 연결하세요. 연결하면 [새 로그인]이 저장 창을 띄우고, 값은 이 컴퓨터의 키체인에만 저장됩니다.';
+  return el('div', { class: 'pw-det pw-form' },
+    backBtn(),
+    el('header', { class: 'pw-det-head' },
+      el('span', { class: 'pw-tile pw-tile-lg pw-tile-new', 'aria-hidden': 'true' }, icon('plus', 'pw-ic')),
+      el('div', { class: 'pw-det-ttl' }, el('h2', { text: '새 로그인' }), el('div', { class: 'pw-det-sub', text: '내 금고 — 저장한 컴퓨터에만 둡니다' }))),
+    el('section', { class: 'pw-callout' }, el('div', {}, el('b', { text: '개인 로그인은 데스크톱 앱에서 저장합니다' }), el('p', { class: 'pw-muted', text: why })),
+      connectActionEl(st, c.action)),
+    st.teams.length
+      ? el('section', { class: 'pw-card pw-card-pad' }, el('h3', { class: 'pw-card-h', text: '팀원과 같이 쓰는 로그인이면' }),
+        el('p', { class: 'pw-muted', text: '팀 금고에 저장합니다. 팀 금고의 값은 라이블리 서버에 잠가 두고, 팀원 각자의 컴퓨터로 보냅니다.' }),
+        el('div', { class: 'pw-chips' }, ...st.teams.map((t) => el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: `${teamVault(st, `team:${t.id}`)}에 저장`,
+          onclick: () => go({ view: 'items', scope: `team:${t.id}`, mode: 'new', sel: null }) }))))
+      : null);
 }
 
 function steps(): HTMLElement {
@@ -650,9 +789,9 @@ function steps(): HTMLElement {
     el('li', { class: 'pw-step' }, el('span', { class: 'pw-step-top' }, el('span', { class: 'pw-step-n', text: n }), el('span', { class: 'pw-step-ic' }, icon(ic, 'pw-ic'))),
       el('b', { text: t }), el('span', { text: d }));
   return el('ol', { class: 'pw-steps' },
-    s('1', 'plus', '로그인 저장', '사이트 주소 · 아이디 · 비밀번호를 저장합니다. 2단계 인증 키도 넣으면 인증 번호까지 넣습니다.'),
-    s('2', 'window', '컴퓨터 연결', '라이블리 데스크톱 앱에서 [이 컴퓨터 연결하기]를 한 번 누릅니다. 값은 연결한 컴퓨터에서만 풀립니다.'),
-    s('3', 'chat', 'AI 에게 부탁', '세션에서 «깃허브에 로그인해 줘» 라고 하면, AI 가 이름으로 넣어 달라고 하고 데스크톱 앱이 넣습니다.'));
+    s('1', 'window', '컴퓨터 연결', '라이블리 데스크톱 앱에서 [이 컴퓨터 연결하기]를 한 번 누릅니다.'),
+    s('2', 'plus', '로그인 저장', '[새 로그인]을 누르면 데스크톱 앱이 저장 창을 띄웁니다. 값은 이 컴퓨터의 키체인에만 저장되고 서버에는 가지 않습니다.'),
+    s('3', 'chat', 'AI 에게 부탁', '«깃허브에 로그인해 줘» 라고 하면 AI 가 이름으로 넣어 달라고 합니다. 저장된 게 없으면 AI 가 저장할지 먼저 묻습니다.'));
 }
 
 // ── AI 사용 기록 ───────────────────────────────────────────────────────────────────
@@ -743,10 +882,12 @@ function renderHelp(main: HTMLElement, st: VState): void {
         el('div', { class: 'pw-bub ai', text: '로그인됐습니다. 저장소를 만들겠습니다.' }))),
     el('section', { class: 'pw-card pw-card-pad' },
       el('h3', { class: 'pw-card-h', text: '자주 묻는 것' }),
-      qa('AI 가 내 비밀번호를 볼 수 있나요?', '아니요. AI 는 로그인 이름(예: «GitHub»)만 봅니다. 값은 서버가 연결한 컴퓨터 앞으로 잠가 보내고, 그 컴퓨터의 데스크톱 앱이 열어 화면의 입력칸에 직접 넣습니다. 넣는 동안에는 AI 의 화면 캡처도 막습니다.'),
+      qa('AI 가 내 비밀번호를 볼 수 있나요?', '아니요. AI 는 로그인 이름(예: «GitHub»)만 봅니다. 개인 로그인의 값은 저장한 컴퓨터의 키체인에만 있고, 그 컴퓨터의 데스크톱 앱이 화면의 입력칸에 직접 넣습니다. 넣는 동안에는 AI 의 화면 캡처도 막습니다.'),
+      qa('내 비밀번호가 라이블리 서버에 저장되나요?', '개인 로그인(내 금고)은 아니요. 데스크톱 앱이 직접 띄우는 창에서 넣고, 그 컴퓨터의 키체인에만 저장합니다. 서버는 이름 · 사이트 · AI 사용 권한 · 어느 컴퓨터인지만 압니다. 그래서 다른 컴퓨터에서는 넣을 수 없습니다 — 그 컴퓨터에도 저장하세요. 팀 금고의 공용 로그인은 팀원이 같이 쓰도록 서버에 잠가 둡니다.'),
+      qa('AI 가 «로그인을 저장할까요?» 라고 물으면?', '데스크톱 앱이 저장 창을 띄웁니다. 웹사이트 주소(AI 가 연 탭의 실제 주소)를 확인하고 아이디 · 비밀번호를 넣은 뒤 [저장]을 누르세요. 원하지 않으면 [저장 안 함]. 저장하면 창과 AI 가 어디에 저장됐는지 알려 줍니다.'),
       qa('엉뚱한 사이트에 넣지는 않나요?', '저장한 웹사이트 주소의 https 로그인 화면에서만 넣습니다. 넣기 직전에 주소를 다시 확인하고, 그사이 페이지가 바뀌면 넣지 않습니다.'),
       qa('팀과 함께 쓰려면?', `[새 로그인]에서 «저장할 금고» 를 팀 금고로 고르세요. 팀원 모두가 보고, 팀원 각자의 AI 도 자기 컴퓨터에서 쓸 수 있습니다.${st.teams.length ? '' : ' (지금은 속한 팀이 없습니다.)'}`),
       qa('«바로 넣기» · «매번 묻기» · «쓰지 않음» 은 무엇이 다른가요?', '«매번 묻기» 는 넣기 전에 데스크톱 앱이 물어보고 [넣기]를 눌러야 넣습니다. «바로 넣기» 는 묻지 않고 넣습니다. «쓰지 않음» 은 AI 가 쓸 수 없고 사람이 직접 입력합니다.'),
       qa('누가 언제 썼는지 볼 수 있나요?', '왼쪽 [AI 사용 기록]에 AI 가 넣으려 한 때 · 로그인 · 사이트 · 결과가 남습니다. 로그인 상세 화면 아래에도 최근 기록이 있습니다.'),
-      qa('웹 화면에서도 AI 가 넣나요?', '값을 넣는 일은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 합니다. 웹 화면에서는 로그인을 저장 · 수정하고 기록을 볼 수 있습니다.'))));
+      qa('웹 화면에서도 AI 가 넣나요?', '값을 넣는 일은 라이블리 데스크톱 앱이 깔린 컴퓨터에서만 합니다. 웹 화면에서는 목록 · 권한 · 기록을 보고, 팀 금고 로그인을 저장 · 수정합니다. 개인 로그인 저장은 데스크톱 앱에서 합니다.'))));
 }

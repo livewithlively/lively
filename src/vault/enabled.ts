@@ -1,4 +1,4 @@
-// 암호 관리의 워크스페이스 스위치(#5918) — 기본은 꺼짐이다. 켠 워크스페이스에서만 「암호 관리」 앱 · 그 주소(/api/ui/vault/*) · AI 도구(vault_list · browser_fill_secret)가 선다.
+// 암호 관리의 워크스페이스 스위치(#5918) — 기본은 꺼짐이다. 켠 워크스페이스에서만 「암호 관리」 앱 · 그 주소(/api/ui/vault/*) · AI 도구(vault_list · browser_fill_secret · vault_save_ask)가 선다.
 //  왜: 사이트 비밀번호를 맡는 기능이라 우리 워크스페이스에서 먼저 써 본 뒤 넓힌다(원준 2026-12-06 «위험하니까 거기까지 닫진 않았으면»).
 //   main 에 머지된 코드는 매니지드 반영 · 구축형(어니스트 · 고위드)의 다음 배포에 함께 실려 나가므로, 켜는 시점은 워크스페이스가 정한다
 //   (에이전트 기록 스위치 v6/record/enabled.ts 와 같은 방식).
@@ -15,7 +15,7 @@ import { audit } from "../org/store/audit.js";
 export const VAULT_APP_ID = "passwords";
 
 /** 스위치에 묶인 AI 도구 — 꺼진 워크스페이스의 세션 도구 목록에 없다(capabilities/vault.ts 가 건다). */
-export const VAULT_MCP_TOOL_NAMES: readonly string[] = ["vault_list", "browser_fill_secret"];
+export const VAULT_MCP_TOOL_NAMES: readonly string[] = ["vault_list", "browser_fill_secret", "vault_save_ask"];
 
 /** 꺼진 워크스페이스에서 주소 · 도구가 돌려주는 말. */
 export const VAULT_OFF = "이 워크스페이스에는 암호 관리가 켜져 있지 않습니다";
