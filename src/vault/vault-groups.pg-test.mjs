@@ -7,9 +7,10 @@
 //   G2 보이기 — 든 사람의 /state 에만 그룹이 있다
 //   G3 그룹 칸 — 든 사람은 보고 값을 열고, 안 든 사람에게는 없는 것(404)
 //   G4 조직 팀으로 새로 공유하는 길은 400
-//   G5 고치기 — 든 사람 누구나 이름 · 사람을 고친다 · 안 든 사람은 404 · 같은 사람을 다시 넣어도 된다(멀티테넌트 PK)
-//   G6 뺀 사람은 곧바로 못 본다 · G7 나가기(마지막 사람은 못 나간다) · G8 지우기는 빈 그룹만
-//   G9 옛 팀 공유 칸 → 공유 그룹으로 옮기기(그 팀 사람만 · 옮긴 뒤 팀 열쇠로는 안 보인다)
+//   G5 고치기 — 든 사람 누구나 이름 · 사람을 고친다 · 안 든 사람은 404 · 같은 사람을 다시 넣어도 된다
+//      (이 시험은 단일 테넌트다 — (tenant_id, …) PK 함정은 vault.test D1 이 글로 막는다)
+//   G6 뺀 사람은 곧바로 못 본다(목록 · 값 · 고치기 · 지우기) · G7 나가기(마지막 사람은 못 나간다 · 둘이 동시에 나가도 한 사람은 남는다) · G8 지우기는 빈 그룹만
+//   G9 옛 팀 공유 칸 → 공유 그룹으로 옮기기(그 팀 사람만 · /state 의 legacy_teams · 옮길 것이 없으면 409 이고 그룹도 안 생긴다)
 import pg from "pg";
 import express from "express";
 import { join } from "node:path";
@@ -96,7 +97,7 @@ try {
   ok(e1.status === 200 && e1.j?.group?.name === "브랜드 계정" && e1.j?.group?.members.includes("carol"), "G5 든 사람(bob)이 이름 · 사람을 고친다", e1);
   ok((await itemsSeen("carol")).includes(itemId), "G5 넣은 사람(carol)은 곧바로 그룹 칸을 본다");
   const e2 = await call(`/api/ui/vault/groups/${g.id}`, { members: ["alice", "bob", "carol", "carol"] });
-  ok(e2.status === 200 && e2.j?.group?.members.length === 3, "G5 같은 사람을 다시 넣어도 된다(중복 없이 — 멀티테넌트 PK 에서도)", e2);
+  ok(e2.status === 200 && e2.j?.group?.members.length === 3, "G5 같은 사람을 다시 넣어도 된다(중복 없이)", e2);
   const e3 = await call(`/api/ui/vault/groups/${g.id}`, { name: "가로채기" }, "dave");
   ok(e3.status === 404 && (await S.getGroup(g.id)).name === "브랜드 계정", "G5 안 든 사람(dave)은 404 — 이름 그대로", e3);
 
@@ -104,12 +105,23 @@ try {
   const e4 = await call(`/api/ui/vault/groups/${g.id}`, { members: ["alice", "bob"] });
   ok(e4.status === 200 && !(await itemsSeen("carol")).includes(itemId) && (await call(`/api/ui/vault/items/${itemId}/reveal`, { field: "password" }, "carol")).status === 404,
     "G6 뺀 사람(carol)은 곧바로 그룹 칸을 못 본다", e4);
+  const ce = await call(`/api/ui/vault/items/${itemId}`, { title: "가로채기" }, "carol");
+  const cd = await call(`/api/ui/vault/items/${itemId}/delete`, {}, "carol");
+  const still = await S.getItem(itemId);
+  ok(ce.status === 404 && cd.status === 404 && still?.title === "인스타그램" && !still?.deleted_at, "G6 뺀 사람(carol)은 고치지도 지우지도 못한다(404)", { ce: ce.status, cd: cd.status });
+  const cv = await call(`/api/ui/vault/groups/${g.id}`, { name: "가로채기" }, "carol");
+  ok(cv.status === 404, "G6 뺀 사람(carol)은 그룹도 못 고친다(404)", cv);
 
   // ── G7 나가기 ──
   const lv = await call(`/api/ui/vault/groups/${g.id}`, { leave: true }, "bob");
   ok(lv.status === 200 && JSON.stringify(lv.j?.group?.members) === '["alice"]' && !(await itemsSeen("bob")).includes(itemId), "G7 나가기 — bob 이 빠지고 칸을 못 본다", lv);
   const last = await call(`/api/ui/vault/groups/${g.id}`, { leave: true });
   ok(last.status === 400 && (await S.getGroup(g.id)).members.includes("alice"), "G7 마지막 사람은 나가지 못한다(400)", last);
+  //  둘만 든 그룹에서 둘이 동시에 나가면 — 그룹 줄 잠금으로 한 줄로 서서, 한 사람은 나가고 남은 사람은 «마지막 사람» 이 된다.
+  const pair = (await call("/api/ui/vault/groups", { name: "둘", members: ["bob"] })).j?.group;
+  const both = await Promise.all([call(`/api/ui/vault/groups/${pair.id}`, { leave: true }, "alice"), call(`/api/ui/vault/groups/${pair.id}`, { leave: true }, "bob")]);
+  const after = await S.getGroup(pair.id);
+  ok(both.map((r) => r.status).sort().join(",") === "200,400" && after?.members.length === 1, "G7 둘이 동시에 나가도 한 사람은 남는다(빈 그룹이 되지 않는다)", { st: both.map((r) => r.status), after: after?.members });
 
   // ── G8 지우기 ──
   const d1 = await call(`/api/ui/vault/groups/${g.id}/delete`, {});
@@ -124,12 +136,20 @@ try {
   await itemsPool.query(`INSERT INTO team_member(team_id, member_id) VALUES ($1,'alice'), ($1,'bob')`, [t]);
   const old = await S.createItem(`team:${t}`, { title: "옛 팀 칸", hosts: ["old.com"], password: "old-pw", ai_policy: "ask" }, "alice");
   ok((await itemsSeen("bob")).includes(old.id), "G9 옮기기 전 — 팀 사람(bob)은 옛 팀 칸을 본다");
+  const lt = (await call("/api/ui/vault/state")).j?.legacy_teams ?? [];
+  ok(lt.length === 1 && lt[0].id === t && lt[0].name === "근로팀" && JSON.stringify([...lt[0].members].sort()) === '["alice","bob"]',
+    "G9 /state 의 legacy_teams — 옛 칸이 남은 팀 · 이름 · 그 팀 사람", lt);
   const mvx = await call(`/api/ui/vault/teams/${t}/move`, { name: "x", members: ["carol"] }, "carol");
   ok(mvx.status === 404 && (await S.getItem(old.id)).owner === `team:${t}`, "G9 그 팀이 아닌 사람(carol)은 옮기지 못한다(404)", mvx);
   const mv = await call(`/api/ui/vault/teams/${t}/move`, { name: "근로팀 공유", members: ["bob"] });
   const moved = await S.getItem(old.id);
   ok(mv.status === 200 && mv.j?.moved === 1 && moved.owner === `group:${mv.j?.group?.id}`, "G9 옮기기 — 칸이 새 공유 그룹으로 간다", mv);
   ok((await S.itemValue(old.id, "password")) === "old-pw", "G9 옮겨도 값은 그대로");
+  const groupsBefore = Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_group`)).rows[0].n);
+  const again = await call(`/api/ui/vault/teams/${t}/move`, { name: "또", members: [] }, "bob");
+  const groupsAfter = Number((await itemsPool.query(`SELECT count(*)::int AS n FROM vault_group`)).rows[0].n);
+  ok(again.status === 409 && groupsAfter === groupsBefore, "G9 옮길 칸이 없으면 409 — 빈 그룹을 만들지 않는다", { again, groupsBefore, groupsAfter });
+  ok(((await call("/api/ui/vault/state")).j?.legacy_teams ?? []).length === 0, "G9 옮긴 뒤 legacy_teams 는 비어 있다");
   await itemsPool.query(`DELETE FROM team_member WHERE member_id='bob'`);
   ok((await itemsSeen("bob")).includes(old.id), "G9 옮긴 뒤에는 팀이 아니라 그룹으로 본다(팀에서 빠져도 그룹 사람이면 본다)");
   const { owners } = await S.ownerKeysOf("alice");

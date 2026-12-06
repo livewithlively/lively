@@ -28,8 +28,8 @@ import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import { localMetaVerdict, parseLocalMeta } from "./local.js";
 import { getTeam } from "../v6/team-store.js";
 import {
-  addDevice, createGroup, createItem, deleteGroup, deleteItem, deviceByKey, getGroup, getItem, groupItemCount, humanMemberIdsAmong, itemValue, listDevices, listItems,
-  listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, tombstoneItem, tombstonesFor, updateGroup, updateItem, type VaultGroup, type VaultItem,
+  addDevice, createGroup, createGroupItem, createItem, deleteEmptyGroup, deleteItem, deviceByKey, editGroup, getGroup, getItem, humanMemberIdsAmong, itemValue, listDevices, listItems,
+  listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, tombstoneItem, tombstonesFor, updateItem, type VaultGroup, type VaultItem,
 } from "./store.js";
 
 const MAX_DEVICES = 10;
@@ -126,6 +126,11 @@ export function registerVaultRoutes(
     if (owner === `member:${h.member}`) throw new HttpError(400, PERSONAL_ON_DEVICE, { body: { code: "personal_on_device" } });
     if ((await listItems(owners)).length >= MAX_ITEMS) throw new HttpError(409, `칸은 ${MAX_ITEMS}개까지입니다`);
     const p = normalizeItemInput(body, true);
+    if (owner.startsWith("group:")) {
+      const item = await createGroupItem(owner.slice("group:".length), p, h.member);
+      if (!item) throw new HttpError(403, "내가 든 공유 그룹에만 저장할 수 있습니다");
+      return { item };
+    }
     return { item: await createItem(owner, p, h.member) };
   }));
 
@@ -220,20 +225,25 @@ export function registerVaultRoutes(
     const p = normalizeGroupInput(req.body, h.member, false);
     //  고치는 사람은 늘 남는다(normalizeGroupInput) — 그룹에서 나가려면 [이 그룹에서 나가기](members 에서 나를 빼는 것)를 따로 둔다.
     const leaving = (req.body as Record<string, unknown> | undefined)?.leave === true;
-    let members = p.members ? await checkedMembers(p.members) : undefined;
-    if (leaving) {
-      members = (members ?? g.members).filter((x) => x !== h.member);
+    const asked = p.members ? await checkedMembers(p.members) : undefined;
+    //  나가기는 잠근 뒤의 지금 사람에서 나를 뺀다 — 화면이 본 옛 목록으로 덮어 다른 사람이 막 넣은 사람을 지우지 않게.
+    const out = await editGroup(g.id, h.member, (now) => {
+      if (!leaving) return { name: p.name, members: asked };
+      const members = (asked ?? now.members).filter((x) => x !== h.member);
       if (!members.length) throw new HttpError(400, "마지막 사람은 나갈 수 없습니다 — 그룹을 지우세요(로그인을 먼저 옮기거나 지운 뒤)");
-    }
-    return { group: await updateGroup(g.id, { name: p.name, members }, h.member) };
+      return { name: p.name, members };
+    });
+    if (!out) throw new HttpError(404, "그런 공유 그룹이 없습니다");
+    return { group: out };
   }));
 
   app.post("/api/ui/vault/groups/:id/delete", ...mw, send(async (req) => {
     const h = await human(req);
     const g = await myGroup(h.member, String(req.params.id));
-    const n = await groupItemCount(g.id);
-    if (n > 0) throw new HttpError(409, `«${g.name}» 에 로그인이 ${n}개 남아 있습니다 — 먼저 지우세요`);
-    return { ok: await deleteGroup(g.id) };
+    const r = await deleteEmptyGroup(g.id, h.member);
+    if (!r) throw new HttpError(404, "그런 공유 그룹이 없습니다");
+    if ("left" in r) throw new HttpError(409, `«${r.name}» 에 로그인이 ${r.left}개 남아 있습니다 — 먼저 지우세요`);
+    return { ok: true };
   }));
 
   //  옛 팀 공유 칸 → 새 공유 그룹(사람이 [공유 그룹으로 옮기기]를 눌렀을 때만). 그 팀에 든 사람만 옮긴다.
@@ -244,6 +254,7 @@ export function registerVaultRoutes(
     if (!Number.isInteger(teamId) || !teams.some((t) => t.id === teamId)) throw new HttpError(404, "그런 팀이 없습니다");
     const p = normalizeGroupInput(req.body, h.member, true);
     const r = await moveTeamItemsToGroup(teamId, p.name!, await checkedMembers(p.members!), h.member);
+    if (!r) throw new HttpError(409, "옮길 로그인이 없습니다 — 다른 팀 사람이 먼저 옮겼을 수 있습니다. 화면을 새로 고쳐 보세요.");
     return { group: r.group, moved: r.moved };
   }));
 

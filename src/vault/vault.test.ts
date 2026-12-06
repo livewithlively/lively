@@ -122,4 +122,21 @@ const req = (headers: Record<string, string> = {}): express.Request =>
   ok("K1 id 그대로 · 이름(대소문자 무시)이 하나일 때만 · 겹치면 id 로 짚으라고");
 }
 
+// ── D 멀티테넌트 PK 함정(글 검사) ──
+//  멀티테넌트 배포에서는 PK 가 (tenant_id, …) 로 바뀐다 — `ON CONFLICT (id)` 처럼 tenant_id 없이 충돌 대상을 적으면 맞는 제약이 없어 쓰기가 깨진다
+//  (2026-12-06 CI pg 잡이 잡은 사고 · 63f0a7002). pg 시험은 단일 테넌트라 이 갈래를 못 본다 — 그래서 글로 막는다.
+{
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  //  주석(// · /* */)은 뺀다 — 함정을 설명하는 주석의 «ON CONFLICT (id)» 는 SQL 이 아니다.
+  const src = (rel: string): string => readFileSync(fileURLToPath(new URL(`../../src/${rel}`, import.meta.url)), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const bad = (text: string): string[] => [...text.matchAll(/ON\s+CONFLICT\s*\(([^)]*)\)/gi)].map((m) => m[1]).filter((cols) => !/\btenant_id\b/.test(cols));
+  for (const rel of ["vault/store.ts", "org/schema/vault.ts", "vault/routes.ts"]) assert.deepEqual(bad(src(rel)), [], `${rel} 에 tenant_id 없는 ON CONFLICT 대상`);
+  assert.deepEqual(bad("INSERT … ON CONFLICT (group_id, member_id) DO NOTHING"), ["group_id, member_id"]);
+  assert.deepEqual(bad("INSERT … ON CONFLICT (tenant_id, id) DO UPDATE"), []);
+  assert.deepEqual(bad(src("vault/enabled.ts")), []);   // tenant_id 를 적은 대상은 통과(실제 파일)
+  ok("D1 암호 관리 SQL 에 tenant_id 없는 ON CONFLICT 대상이 없다(검사기 자신도 잡고 · 통과시키는지 확인)");
+}
+
 console.log(`\nvault: ${pass} 단언 통과`);
