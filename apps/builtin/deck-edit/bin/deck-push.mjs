@@ -30,14 +30,33 @@ const byteLen = (s) => Buffer.byteLength(s);
 //  바깥에서 주는 것: sha256(문자열 → 16진수) · byteLen(문자열 → UTF-8 바이트 수). 여기를 고치면 두 파일을 함께 고친다.
 const CHUNK = 990_000;          // 조각 상한 — 요청 본문 1,048,576B 아래에 JSON 포장 여유를 둔 값
 const ASSET_MIN = 20_000;       // 이보다 큰 data: URL 만 자원으로 뺀다(작은 아이콘은 그 자리에 둔다)
+const BLOCK_MIN = 50_000;       // 행이 상한을 넘을 때만, 안쪽 글이 이보다 큰 <style>·<script>·인라인 <svg> 를 큰 것부터 자원으로 뺀다
+const WIRE_MAX = 1_040_000;     // 한 행 글을 JSON 에 실었을 때의 상한 — 따옴표 · 역슬래시 · 줄바꿈은 두 바이트가 되므로 날 바이트(CHUNK)와 따로 잰다
+/** JSON 문자열로 실을 때의 바이트(앞뒤 따옴표 뺌). 글자마다 따로 바뀌므로 이어 붙이면 더해진다. */
+function wireLen(s) { return byteLen(JSON.stringify(String(s))) - 2; }
+/** 한 행에 담기에 큰가 — 날 바이트와 JSON 바이트 둘 다 본다. */
+function tooBig(s) { return byteLen(s) > CHUNK || wireLen(s) > WIRE_MAX; }
 const GENERIC_FONTS = new Set(["sans-serif", "serif", "monospace", "system-ui", "-apple-system", "blinkmacsystemfont", "ui-monospace",
   "ui-sans-serif", "ui-serif", "apple sd gothic neo", "segoe ui", "roboto", "helvetica", "helvetica neue", "arial", "noto sans kr",
   "malgun gothic", "sfmono-regular", "menlo", "monaco", "consolas", "courier new", "cursive", "fantasy", "inherit", "initial", "unset"]);
 
-/** 문자열을 n 글자 조각으로. 조각은 UTF-16 코드 단위 기준이라 바이트는 그보다 클 수 있다 — data: URL 은 ASCII 라 같다. */
+/** 문자열을 조각으로 — 어느 조각도 날 바이트 n 과 JSON 바이트 상한(따옴표 · 줄바꿈은 두 바이트)을 넘지 않는다.
+ *  ASCII 만이고 이스케이프할 글자가 없으면(data: URL) n 글자씩 — 예전과 같은 조각이다. 한글이 있으면 n/3 글자에서, 그래도 넘치면 줄여서 자른다.
+ *  서로게이트 쌍은 가르지 않는다. */
 function chunk(s, n = CHUNK) {
-  const out = [];
-  for (let i = 0; i < s.length; i += n) out.push(s.slice(i, i + n));
+  const out = [], wmax = Math.floor(WIRE_MAX * n / CHUNK);
+  const step = /[^\x00-\x7f]/.test(s) ? Math.floor(n / 3) : n;
+  for (let i = 0; i < s.length;) {
+    let j = Math.min(i + step, s.length);
+    for (;;) {
+      if (j < s.length) { const c = s.charCodeAt(j - 1); if (c >= 0xd800 && c <= 0xdbff) j--; }
+      const piece = s.slice(i, j), b = byteLen(piece), w = wireLen(piece);
+      if ((b <= n && w <= wmax) || j - i <= 2) break;
+      j = i + Math.max(2, Math.floor((j - i) * Math.min(n / b, wmax / w) * 0.98));
+    }
+    out.push(s.slice(i, j));
+    i = j;
+  }
   return out.length ? out : [""];
 }
 
@@ -172,6 +191,51 @@ function checkExternal(html) {
 }
 
 /**
+ * 한 행 상한을 넘는 글을 자원으로 덜어 낸다 — 상한 안의 행은 건드리지 않는다(예전 판과 지문이 같게). 상한은 날 바이트(CHUNK)와 JSON 바이트(WIRE_MAX) 둘 다.
+ *  ① 큰 data: URL — url("…") · url('…') · url(…) 안, src · href · xlink:href · poster · srcset 값(따옴표 안이면 그 따옴표까지 — 괄호 · 다른 따옴표가 든 svg+xml 도)
+ *  ② 안쪽 글이 BLOCK_MIN 보다 큰 <style>·<script>, ③ BLOCK_MIN 보다 큰 인라인 <svg> 통째 — ②③ 은 큰 것부터, 서로 겹치는 블록은 건너뛰고, 행이 상한 안에 들 때까지
+ *  ④ 그래도 크면 행 글 전체를 자원 하나로 — 메우기는 글자 그대로 되돌리므로 어떤 HTML 이든 올라간다(장 하나가 수십 MB 여도).
+ *  뺀 자리에는 `__ASSET:<sha>__` 자리표가 들어가고, 앱 · deck-pull · deck-export 는 자리표를 자원 글로 메운다(이으면 원본과 글자 하나 다르지 않다).
+ *  자원으로 뺄 글 안에 이미 자리표가 있으면 그 자원 글로 되돌려 넣고 뺀다(자리표 안에 자리표가 생기지 않게 — 메우기는 한 번이면 된다).
+ *  store: sha → 자원(assetize 와 같은 꼴). 같은 글은 한 번만. 그 뒤 쓰이지 않게 된 자원은 plan 이 올리지 않는다.
+ */
+function spill(body, store, min = ASSET_MIN) {
+  if (!tooBig(body)) return body;
+  const take = (text, mime) => {
+    const sha = sha256(text);
+    if (!store.has(sha)) store.set(sha, { sha, body: text, bytes: byteLen(text), mime });
+    return `__ASSET:${sha}__`;
+  };
+  const back = (text) => text.replace(/__ASSET:([0-9a-f]{64})__/g, (m, sha) => (store.has(sha) ? store.get(sha).body : m));
+  const du = (all, pre, q, url) => (url.length < min ? all : `${pre}${q}${take(url, mimeOf(url))}${q}`);
+  let out = body
+    .replace(/(url\(\s*)(["'])(data:[\s\S]*?)\2/gi, du)
+    .replace(/(url\(\s*)()(data:[^\s"')]+)/gi, du)
+    .replace(/(\s(?:src|href|xlink:href|poster|srcset)\s*=\s*)(["'])(data:[\s\S]*?)\2/gi, du);
+  const blocks = [];
+  out.replace(/<(style|script)\b[^>]*>([\s\S]*?)<\/\1>/gi, (all, tag, inner, at) => {
+    if (inner.length >= BLOCK_MIN && !/^\s*__ASSET:[0-9a-f]{64}__\s*$/.test(inner)) blocks.push({ mime: tag.toLowerCase() === "style" ? "text/css" : "text/javascript", inner, at: at + all.indexOf(inner, tag.length + 1) });
+    return all;
+  });
+  out.replace(/<svg\b[\s\S]*?<\/svg>/gi, (all, at) => { if (all.length >= BLOCK_MIN) blocks.push({ mime: "image/svg+xml", inner: all, at }); return all; });
+  blocks.sort((a, b) => b.inner.length - a.inner.length);
+  const cuts = [];
+  let size = byteLen(out), wire = wireLen(out);
+  for (const b of blocks) {
+    if (size <= CHUNK && wire <= WIRE_MAX) break;
+    if (cuts.some((c) => b.at < c.at + c.len && c.at < b.at + b.inner.length)) continue;   // 겹치는 블록(svg 안의 style 등)은 건너뛴다
+    const ph = take(back(b.inner), b.mime);
+    cuts.push({ at: b.at, len: b.inner.length, ph });
+    size += byteLen(ph) - byteLen(b.inner);
+    wire += wireLen(ph) - wireLen(b.inner);
+  }
+  cuts.sort((a, b) => b.at - a.at);
+  for (const c of cuts) out = out.slice(0, c.at) + c.ph + out.slice(c.at + c.len);
+  if (tooBig(out)) out = take(back(out), "text/html");
+  return out;
+}
+
+/**
  * 올릴 행을 짠다. 반환 { mode, rows, assets, warnings, slides }.
  *  rows: versions 표 행(kind head|slide|tail · seq · slide_id · variant · body · summary) — 자리표가 든 머리, 장들, 꼬리.
  *  assets: assets 표 행(sha · seq · body · bytes · mime) — 조각으로 나눈 것.
@@ -190,10 +254,15 @@ function plan(html, opts = {}) {
     rows.push({ kind: "slide", seq: s.no, slide_id: s.slide_id, variant, body: s.body, summary: s.summary || "" });
   });
   if (!variant) rows.push({ kind: "tail", seq: sp.slides.length + 1, slide_id: "", variant: "", body: sp.tail, summary: "" });
+  const store = new Map(assets.map((a) => [a.sha, a]));
+  for (const r of rows) if (tooBig(r.body)) r.body = spill(r.body, store, opts.assetMin);   // 머리 · 장 · 꼬리 모두
+  //  올릴 자원 — 행(과 그 행이 부르는 자원 안)에서 실제로 부르는 것만. 통째로 옮겨 쓰이지 않게 된 것은 올리지 않는다.
+  const used = new Set(), todo = rows.map((r) => r.body);
+  while (todo.length) for (const m of String(todo.pop()).matchAll(/__ASSET:([0-9a-f]{64})__/g)) if (!used.has(m[1]) && store.has(m[1])) { used.add(m[1]); todo.push(store.get(m[1]).body); }
   const assetRows = [];
-  for (const a of assets) chunk(a.body).forEach((part, i) => assetRows.push({ sha: a.sha, seq: i, body: part, bytes: byteLen(part), mime: a.mime }));
+  for (const a of store.values()) if (used.has(a.sha)) chunk(a.body).forEach((part, i) => assetRows.push({ sha: a.sha, seq: i, body: part, bytes: byteLen(part), mime: a.mime }));
   const warnings = checkExternal(html).map((e) => `외부 참조 ${e.kind} ${e.url} — 앱 안에서는 막힙니다(네트워크 0). 파일 안에 넣어 두세요.`);
-  const big = rows.filter((r) => byteLen(r.body) > CHUNK).map((r) => `${r.kind} ${r.slide_id || r.seq} 가 ${byteLen(r.body)}B 로 한 행 상한(${CHUNK}B)을 넘습니다 — 장 안의 큰 data: 그림을 파일 밖으로 빼거나 장을 나누세요.`);
+  const big = rows.filter((r) => tooBig(r.body)).map((r) => `${r.kind} ${r.slide_id || r.seq} 가 자원으로 덜고도 ${byteLen(r.body)}B(JSON ${wireLen(r.body)}B)로 한 행 상한을 넘습니다.`);
   return { mode: sp.mode, rows, assets: assetRows, warnings: warnings.concat(big), slides: sp.slides.map((s) => ({ slide_id: s.slide_id, no: s.no, summary: s.summary })), fonts, alias: !!alias };
 }
 /** 판의 지문 — 안(variant)이 아닌 행(머리 · 장 · 꼬리)의 글을 순서대로 이어 센 SHA-256. 같은 HTML 은 어디서 나눠도(세션 스크립트 · 앱 화면 · 표에 든 행) 같은 값이다.
@@ -206,7 +275,7 @@ function fpOf(rows) {
 }
 // ⟦/deck-split⟧
 
-export { CHUNK, ASSET_MIN, chunk, splitHtml, assetize, usedFamilies, fontAlias, checkExternal, plan, fpOf };
+export { CHUNK, ASSET_MIN, BLOCK_MIN, WIRE_MAX, wireLen, tooBig, chunk, splitHtml, assetize, spill, usedFamilies, fontAlias, checkExternal, plan, fpOf };
 
 /** 판에 PDF 를 붙인다(#4770 2.2 — 앱의 ↓ 가 세션을 거치지 않고 HTML + PDF 를 바로 받는다). PDF 는 base64 로 assets 에 조각내 한 번만 올리고(sha 로 중복 제거),
  *  versions 에 kind 'pdf' 행 하나(body '__ASSET:<sha>__' · summary '<파일 이름> · <바이트>')를 둔다 — 그 판에 이미 있으면 바꾼다.

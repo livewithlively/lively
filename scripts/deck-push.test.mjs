@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { assembleHtml } from "../apps/builtin/deck-edit/bin/deck-pull.mjs";
-import { splitHtml, assetize, fontAlias, checkExternal, chunk, plan, usedFamilies, fpOf, CHUNK } from "../apps/builtin/deck-edit/bin/deck-push.mjs";
+import { splitHtml, assetize, fontAlias, checkExternal, chunk, plan, usedFamilies, fpOf, CHUNK, WIRE_MAX, wireLen } from "../apps/builtin/deck-edit/bin/deck-push.mjs";
 
 let pass = 0;
 const ok = (c, name, detail = "") => { assert.ok(c, detail ? `${name}\n${detail}` : name); pass++; console.log(`ok  ${name}`); };
@@ -90,8 +90,50 @@ const deck = `<!doctype html><html><head><meta charset="utf-8"><title>덱</title
   ok(p.rows[1].slide_id === "s1" && p.rows[1].variant === "" && p.rows[2].summary === "둘째 장", "S6b 장 행에 slide_id · variant · summary");
   const v = plan(deck, { variant: "2안", slides: "s2" });
   ok(v.rows.length === 1 && v.rows[0].kind === "slide" && v.rows[0].slide_id === "s2" && v.rows[0].variant === "2안", "S6c 안(variant)은 고른 장 행만, 머리·꼬리 없이");
-  const huge = deck.replace("<p>글</p>", `<p><img src="data:image/png;base64,${"B".repeat(CHUNK + 10)}"></p>`);
-  ok(plan(huge).warnings.some((w) => w.includes("한 행 상한")), "S6d 장 하나가 상한을 넘으면 경고");
+}
+
+// ── S7 ★한 행 상한(요청 본문 1MiB)을 넘는 판도 올라간다 — 거절하지 않고 자원으로 덜어 낸다(2.2.1) ──
+//  틀렸을 때 나는 일: 「slide doc 가 1016589B 로 한 행 상한(990000B)을 넘습니다 — … 장을 나누세요」 로 불러오기가 막힌다
+//   (원준 2026-12-06 · 경영전략 팀플 워크스페이스 · 6.5MB 장표). 그 고침(워크스페이스 판 38)이 코드에 없어 다른 워크스페이스는 전부 막혀 있었다.
+//  보는 것: ① 상한 경고 0 ② 모든 행 · 자원 조각이 날 바이트 ≤ CHUNK 이고 JSON 바이트 ≤ WIRE_MAX(요청 본문 1,048,576B 아래) ③ 올림 → 받음 = 원본.
+{
+  const MIB = 1_048_576;
+  const roundTrip = (html) => {
+    const p = plan(html);
+    const assets = new Map(); for (const r of p.assets) assets.set(r.sha, (assets.get(r.sha) || "") + r.body);
+    return { p, back: assembleHtml(p.rows, assets) };
+  };
+  const fits = (r) => Buffer.byteLength(r.body) <= CHUNK && wireLen(r.body) <= WIRE_MAX && Buffer.byteLength(JSON.stringify(r)) < MIB;
+  const check = (html, name) => {
+    const { p, back } = roundTrip(html);
+    const hard = p.warnings.filter((w) => w.includes("한 행 상한"));
+    ok(hard.length === 0, `${name} — 상한 경고 없음`, hard.join("\n"));
+    const over = [...p.rows, ...p.assets].filter((r) => !fits(r));
+    ok(over.length === 0, `${name} — 모든 행 · 자원 조각이 요청 상한 아래`, over.map((r) => `${r.kind || "asset"} ${Buffer.byteLength(r.body)}B / JSON ${wireLen(r.body)}B`).join("\n"));
+    ok(back === html, `${name} — 올림 → 받음 = 원본(글자까지)`);
+    return p;
+  };
+  const b64 = (n, ch = "B") => ch.repeat(n);
+  //  ① 장 안의 큰 그림 하나
+  check(deck.replace("<p>글</p>", `<p><img src="data:image/png;base64,${b64(CHUNK + 10)}"></p>`), "S7a 장 안 큰 그림");
+  //  ② ★실제 실패 모양 — section.page 가 없는 문서(장 하나 = slide doc)에 자원 기준(20,000자)보다 작은 그림이 많아 1,016,589B
+  const smalls = Array.from({ length: 60 }, (_, i) => `<img alt="${i}" src="data:image/png;base64,${b64(16_900, String.fromCharCode(65 + (i % 26)))}">`).join("\n");
+  const docHtml = `<!doctype html><html><head><meta charset="utf-8"><title>OpenAI vs Anthropic</title></head><body><h1>장표</h1>\n${smalls}\n</body></html>`;
+  const pd = check(docHtml, "S7b ★문서 하나가 장 하나(slide doc) · 작은 그림이 많아 1MB 를 넘는다");
+  ok(pd.rows.some((r) => r.kind === "slide" && r.slide_id === "doc" && /^__ASSET:[0-9a-f]{64}__$/.test(r.body)), "S7b' 덜어 낼 큰 덩이가 없으면 장 글을 통째로 자원 하나로 옮긴다");
+  //  ③ 큰 <style> · 큰 인라인 <svg> · 꼬리의 큰 <script>
+  const css = `.a{color:red}\n`.repeat(80_000), svg = `<svg xmlns="http://www.w3.org/2000/svg">${'<rect width="1" height="1"/>'.repeat(40_000)}</svg>`;
+  check(deck.replace("</head>", `<style>${css}</style></head>`).replace("<p>글</p>", `<p>${svg}</p>`).replace("</body>", `<script>var x=${JSON.stringify("y".repeat(1_200_000))};</script></body>`),
+    "S7c 머리 큰 스타일 · 장 안 큰 SVG · 꼬리 큰 스크립트");
+  //  ④ 따옴표 · 줄바꿈이 많은 글 — 날 바이트는 상한 안인데 JSON 에 실으면 넘는다
+  const quoted = `<p>${'"\\\n'.repeat(320_000)}</p>`;
+  ok(Buffer.byteLength(quoted) < CHUNK && wireLen(quoted) > WIRE_MAX, "(전제) 날 바이트는 상한 안 · JSON 바이트는 상한 밖");
+  check(deck.replace("<p>글</p>", quoted), "S7d JSON 으로 부푸는 글");
+  //  ⑤ 한글만 3MB 인 장(덜어 낼 블록 없음)
+  check(deck.replace("<p>글</p>", `<p>${"가나다라마바사 ".repeat(140_000)}</p>`), "S7e 한글 글이 3MB 인 장");
+  //  ⑥ 상한 안의 판은 예전과 같은 행 · 자원 — 이미 올린 판의 지문이 바뀌지 않는다
+  const small = plan(deck);
+  ok(small.rows.every((r) => !r.body.startsWith("__ASSET:")) && small.assets.length === 1, "S7f 상한 안의 판은 손대지 않는다(행을 옮기지 않는다)");
 }
 
 // ── #4592 앱 화면도 같은 나누기를 쓴다(사람이 폴더의 HTML 을 눌러 바로 올린다) ──
@@ -131,6 +173,11 @@ const deck = `<!doctype html><html><head><meta charset="utf-8"><title>덱</title
   ok(p.alias === true && p.rows[0].body.includes('data-deck-edit="alias"') && !assembleHtml(p.rows, assets).includes('data-deck-edit="alias"'), "L1b 시험 덱은 별칭이 걸리는 덱이고, 받은 파일에는 별칭이 없다");
   const shuffled = p.rows.slice().reverse();
   ok(assembleHtml(shuffled, assets) === deck, "L2 행 순서가 뒤섞여 와도(seq 로 다시 세운다) 같다");
+  //  자원 안에 자리표가 또 있는 판(옛 판 · 통째로 옮긴 장 안의 자원)도 끝까지 메운다 — 한 번만 메우면 장 안에 «__ASSET:…__» 글이 그대로 보인다.
+  const inner = "f".repeat(64), outer = "e".repeat(64);
+  const nested = assembleHtml([{ kind: "head", seq: 0, body: "<head>" }, { kind: "slide", seq: 1, slide_id: "doc", variant: "", body: `__ASSET:${outer}__` }, { kind: "tail", seq: 2, body: "</html>" }],
+    new Map([[outer, `<p>장 <img src="__ASSET:${inner}__"></p>`], [inner, "data:image/png;base64,QQ=="]]));
+  ok(nested === `<head><p>장 <img src="data:image/png;base64,QQ=="></p></html>`, "L2b 자원 안의 자리표까지 메운다", nested);
   const first = p.rows.find((r) => r.kind === "slide");
   const alt = { ...first, variant: "2안", body: first.body.replace(/<h[12][^>]*>/, (m) => m + "[2안] ") };
   ok(alt.body !== first.body, "(전제) 안의 본문이 기본과 다르다");
