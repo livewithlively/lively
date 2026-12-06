@@ -44,6 +44,12 @@ const me: Capability = {
           memberWelcomeState(memberId).catch(() => ({ firstRun: false, pending: false, lockSession: null })),
         ])
       : [[], null, null, null, { firstRun: false, pending: false, lockSession: null }];
+    //  (#5965) 처음 설정을 끝낸 사람이면 계정 서버에 알린다 — 끝내던 순간의 신호가 유실됐어도 다음 부팅에 문이 닫힌다(managed-cp.ts).
+    //   기다리지 않는다(부팅을 늦추지 않는다) · 이미 알린 사람은 프로세스 안에서 다시 묻지 않는다 · 셀프호스트에선 아무 일도 없다.
+    //   모를 때의 폴백(위 두 줄)은 onboarded 를 싣지 않는다 — «모름» 은 «끝냈다» 가 아니다(=== true 만 알린다).
+    if (memberId && (welcome as { onboarded?: boolean }).onboarded === true) {
+      void import("./delivery/managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(u as LivelyUser)).catch(() => { /* 부수효과 */ });
+    }
     return {
       userId: u.userId ?? null, email: u.email ?? null, scopes: u.scopes ?? [],
       display_name: member?.display_name ?? null,
