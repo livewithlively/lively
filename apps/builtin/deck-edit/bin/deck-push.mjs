@@ -273,9 +273,32 @@ function fpOf(rows) {
   main.sort((a, b) => ((rank[a[0]] ?? 3) - (rank[b[0]] ?? 3)) || (a[1] - b[1]) || (a[2] < b[2] ? -1 : a[2] > b[2] ? 1 : 0));
   return sha256(JSON.stringify(main));
 }
+/**
+ * 자원 조각을 올린다 — 같은 sha 가 **끝 조각까지** 이미 들어 있으면 건너뛴다(글꼴 · 그림은 처음 한 번만 든다).
+ *  끝 조각이 없거나 크기가 다르면(올리다 끊긴 자원 · 예전 조각 나누기로 든 것) 그 sha 의 조각을 지우고 새로 올린다 —
+ *  «하나라도 있다» 만 보고 건너뛰면 그 자원을 부르는 장이 늘 비거나 잘린다(행을 통째로 옮긴 장이면 장 전체가 빈다).
+ *  조각은 순서대로 올리므로 끝 조각이 있으면 앞 조각도 다 있다. io = { q(table, match, limit), ins(table, row), del(table, match), tick?() }.
+ *  돌려주는 값: 새로 올린 자원 수.
+ */
+async function uploadAssets(assets, io) {
+  const shas = [...new Set(assets.map((r) => r.sha))];
+  let fresh = 0;
+  for (const sha of shas) {
+    const parts = assets.filter((r) => r.sha === sha);
+    const last = parts[parts.length - 1];
+    const tail = await io.q("assets", { sha, seq: last.seq }, 1);
+    const whole = tail.length > 0 && Number(tail[0].bytes) === last.bytes;
+    if (!whole) {
+      if ((await io.q("assets", { sha }, 1)).length) await io.del("assets", { sha });
+      fresh++;
+    }
+    for (const r of parts) { if (!whole) await io.ins("assets", r); if (io.tick) io.tick(); }
+  }
+  return fresh;
+}
 // ⟦/deck-split⟧
 
-export { CHUNK, ASSET_MIN, BLOCK_MIN, WIRE_MAX, wireLen, tooBig, chunk, splitHtml, assetize, spill, usedFamilies, fontAlias, checkExternal, plan, fpOf };
+export { CHUNK, ASSET_MIN, BLOCK_MIN, WIRE_MAX, wireLen, tooBig, chunk, splitHtml, assetize, spill, usedFamilies, fontAlias, checkExternal, plan, fpOf, uploadAssets };
 
 /** 판에 PDF 를 붙인다(#4770 2.2 — 앱의 ↓ 가 세션을 거치지 않고 HTML + PDF 를 바로 받는다). PDF 는 base64 로 assets 에 조각내 한 번만 올리고(sha 로 중복 제거),
  *  versions 에 kind 'pdf' 행 하나(body '__ASSET:<sha>__' · summary '<파일 이름> · <바이트>')를 둔다 — 그 판에 이미 있으면 바꾼다.
@@ -362,15 +385,8 @@ async function main() {
   const ver = a.variant ? (latest || 1) : latest + 1;
   if (a.variant && !latest) console.error("⚠ 아직 판이 없는 문서에 안(variant)을 올립니다 — 판 1 로 올립니다. 먼저 variant 없이 한 번 올리는 것이 맞습니다.");
 
-  // 자원: 있는 sha 는 건너뛴다(글꼴은 처음 한 번만 든다).
-  let newAssets = 0;
-  const shas = [...new Set(p.assets.map((r) => r.sha))];
-  for (const sha of shas) {
-    const have = await q("assets", { sha }, 1);
-    if (have.length) continue;
-    for (const r of p.assets.filter((x) => x.sha === sha)) await ins("assets", r);
-    newAssets++;
-  }
+  // 자원: 끝 조각까지 든 sha 는 건너뛰고(글꼴은 처음 한 번만 든다), 올리다 끊긴 것은 다시 올린다(uploadAssets).
+  const newAssets = await uploadAssets(p.assets, { q, ins, del: (table, match) => call(table, "delete", { match }) });
   // 판 행.
   for (const r of p.rows) await ins("versions", { doc: a.doc, ver, ...r, session: sid });   // created_at 은 시스템 칸(저절로 붙는다) — 적지 않는다
   // 문서 행.
