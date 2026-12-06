@@ -26,7 +26,7 @@ async function injectBatch(params: Record<string, unknown>): Promise<{ status: s
   if (!sessionRef) return { status: "error", summary: { error: "타깃 상시 세션 미설정 — 관리탭 스케줄러에서 상시 세션을 선택하세요." } };
 
   // #1289 증류기 해소. 세션은 한 번에 한 작업이라 **매 틱 하나만** 주입한다(N개 동시 주입은 세션에 쌓이기만 한다).
-  const pick = await pickDistillerBatch(params, { one: true });
+  const pick = await pickDistillerBatch(params, { one: true, record: true });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
   const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
   if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, session: sessionRef, ...laneErrors } };
@@ -62,7 +62,7 @@ export async function runDistillHeadless(params: Record<string, unknown>, jobId:
 }
 
 async function enqueueBatches(params: Record<string, unknown>, jobId: string, createdBy: string | null): Promise<{ status: string; summary: unknown }> {
-  const pick = await pickDistillerBatch(params, { one: false });
+  const pick = await pickDistillerBatch(params, { one: false, record: true });
   if (pick.error) return { status: "error", summary: { error: pick.error } };
   const laneErrors = pick.laneErrors?.length ? { lane_errors: pick.laneErrors } : {};
   if (pick.skipped) return { status: "ok", summary: { skipped: pick.skipped, ...laneErrors } };
@@ -136,7 +136,8 @@ export interface DistillRunPlan {
  *   붙어 나가 손으로 취소했다. 판정은 실행과 같은 pickDistillerBatch 하나다. 안내용 판정을 따로 두면 말과 실행이 갈린다.
  */
 export async function planDistillRun(action: string, params: Record<string, unknown>): Promise<DistillRunPlan> {
-  const pick = await pickDistillerBatch(params, { one: action === "distill_sources" });
+  //  미리보기는 읽기만 한다 — 레인 실행 이력을 쓰면 «마지막 실행 실패» 시각이 실행 없이 바뀐다.
+  const pick = await pickDistillerBatch(params, { one: action === "distill_sources", record: false });
   const lanes = pick.batches.filter((b) => b.key).map((b) => ({ distiller: String(b.key), sources: b.ids.length, backlog: b.backlog }));
   const fallback = pick.batches.find((b) => !b.key);
   let unassigned: DistillRunPlan["unassigned"] = null;
@@ -188,7 +189,7 @@ async function onboardingHoldsDistill(): Promise<boolean> {
 //  · params.distiller 지정 → 그 하나(없으면 error — 오타를 조용히 삼키지 않는다).
 //  · 미지정 → enabled 증류기 전부(배정 순서). one=true 면 그중 잔량 있는 첫 하나만.
 //  · 증류기가 하나도 등록 안 됐으면 **구 전역 동작으로 폴백**(기존 잡 무중단 + 증류기 설정 전에도 바로 쓸 수 있게).
-async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: boolean }):
+async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: boolean; record: boolean }):
   Promise<{ batches: DistillBatch[]; considered: number; error?: string; skipped?: string; claiming?: DistillerRow[]; laneErrors?: LaneError[] }> {
   //  (#5167) 처음 설정을 막 끝낸 사람이 있고 리브가 아직 정리 지시를 안 받았으면 쉰다 — 기본 증류가 올린 파일을 카테고리 없이 먼저
   //   집으면 리브가 세울 레인이 빈손이 된다(org/liv/setup-status.ts 머리말). 리브가 지시를 받거나(distill_at) 하루가 지나면 풀린다.
@@ -271,13 +272,13 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
     };
   }, {
     one: opt.one,   // 세션 주입판 — 매 틱 하나만.
-    onError: async (d, error) => {
+    onError: opt.record ? async (d, error) => {
       logger.warn(`distill: 레인 '${d.key}' 배치 준비 실패 — 이 레인만 건너뛴다: ${error}`);
       await recordDistillerRunSafe(d.id, "error", { error });
-    },
+    } : undefined,
   });
   if (allFailed) {
-    return { batches: [], considered: enabled.length, error: "켜진 증류기 전부 배치 준비 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · ") };
+    return { batches: [], considered: enabled.length, error: "배치를 준비한 증류기 전부 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "), laneErrors };
   }
 
   //  ── 아무도 안 집는 자료를 폴백이 받는다(#1631, 원준님 2026-08-31) ──
@@ -328,9 +329,12 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
     return { status: "error", summary: { error: "미증류 자료 수를 세지 못했습니다 — «없음» 인지 «못 봄» 인지 구분할 수 없어 정상으로 보고하지 않습니다.", distillers: considered, ...extra } };
   }
   //  남아 있는데 배치가 안 나왔다 = 켜진 레인들이 이미 판정했고 처리 중이라는 뜻이다(방치는 위에서 폴백이 가져간다).
-  //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다.
+  //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다. 준비에 실패한 레인이 있으면 «처리 중» 이 아니라 «못 봤다» 다.
+  const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
   return { status: "ok", summary: {
-    skipped: "켜진 증류기가 이미 판정함(처리 중) — 새로 낼 배치 없음",
+    skipped: failed
+      ? `레인 ${failed}개 배치 준비 실패 — 나머지 레인은 새로 낼 배치 없음`
+      : "켜진 증류기가 이미 판정함(처리 중) — 새로 낼 배치 없음",
     undistilled, stranded: 0, distillers: considered, ...extra } };
 }
 

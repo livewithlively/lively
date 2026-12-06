@@ -109,10 +109,7 @@ export interface LaneError { distiller: string; error: string }
 
 /**
  * 레인마다 배치를 준비한다 — 한 레인의 실패가 다른 레인을 세우지 않는다.
- *  실패를 밖으로 던지면 크론 브레이커가 잡 전체의 연속 실패로 세어 잡을 끄고, 멀쩡한 레인까지 멈춘다
- *  (실측: 레인 하나의 인박스 조회가 statement timeout 을 내자 전체 잡이 5회 연속 실패로 자동 정지돼 나머지 레인 8개가 2.5일 멈췄다).
- *  allFailed 는 준비를 시도한 레인이 하나 이상이고 **전부** 실패했을 때만 참이다 — 그때는 DB 장애 같은 공통 원인일 수 있어 잡 실패로 올린다.
- *  build 가 null 을 주면 그 레인은 낼 것이 없는 것이다(실패 아님). one=true 면 첫 배치에서 멈춘다.
+ *  allFailed 는 준비를 시도한 레인이 전부 실패했을 때만 참이다. 그때만 DB 장애 같은 공통 원인으로 보고 잡 실패로 올린다.
  */
 export async function collectLaneBatches<L, B>(
   lanes: readonly L[], keyOf: (l: L) => string, build: (l: L) => Promise<B | null>,
