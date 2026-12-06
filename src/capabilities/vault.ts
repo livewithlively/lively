@@ -85,7 +85,7 @@ const vaultList: Capability = {
       items: items.map((i) => ({
         id: i.id, title: i.title, hosts: i.hosts, fields: i.fields, ai: i.ai_policy, ai_label: AI_POLICY_LABEL[i.ai_policy],
         shared: i.owner.startsWith("member:") ? "나" : shareName.get(i.owner) ?? i.owner,
-        stored: i.store === "device" ? `${(i.device_key && labelOf.get(i.device_key)) || "어느"} 컴퓨터에만(그 컴퓨터에서만 넣는다)` : "라이블리 서버",
+        stored: i.store === "device" ? `${i.holders.map((k) => labelOf.get(k)).filter(Boolean).join(" · ") || "어느"} 컴퓨터에만(그 컴퓨터에서만 넣는다)` : "라이블리 서버",
       })),
       devices,
       note: devices === 0
@@ -147,14 +147,17 @@ const browserFillSecret: Capability = {
     let waitMs: number;
     if (item.store === "device") {
       //  값은 그 컴퓨터에만 있다 — 서버는 칸 번호 · 칸 종류 · 서버 쪽 권한만 보낸다. 컴퓨터가 제 파일의 사이트 · 권한(더 엄한 쪽)으로 판정해 친다.
-      const holder = item.device_key ? devices.find((d) => d.key_id === item.device_key) : undefined;
+      //  값을 가진 컴퓨터 중 연결된 것 — 처음 저장한 컴퓨터 + 다른 컴퓨터 승인으로 받은 컴퓨터. 세션의 앱이 그중 하나여야 넣는다(앱이 판정).
+      const holders = item.holders.filter((k) => devices.some((d) => d.key_id === k));
+      const holder = holders.length ? devices.find((d) => d.key_id === holders[0]) : undefined;
       if (!holder) {
         await refuse(409, "device_gone", `«${item.title}» 은(는) 연결이 끊긴 컴퓨터에 저장된 로그인입니다 — 그 컴퓨터를 다시 연결하거나, 사람이 이 컴퓨터에 새로 저장해야 합니다(vault_save_ask). 그 전에는 browser_handoff.`);
       }
       const use = await logUse({ item_id: item.id, member_id: member, session_id: session, field, outcome: "sent" });
       relayArgs = {
         item: item.title, field, ref: input.ref, ...(input.tab ? { tab: input.tab } : {}), hosts: item.hosts, policy: item.ai_policy, use,
-        local: { item: item.id, key: (holder as { key_id: string }).key_id, member, field, policy: item.ai_policy },
+        //  key = 옛 앱(한 컴퓨터만 보던 판)이 읽는 자리 · keys = 값을 가진 연결된 컴퓨터 전부(새 앱).
+        local: { item: item.id, key: (holder as { key_id: string }).key_id, keys: holders, member, field, policy: item.ai_policy },
       };
       waitMs = 150_000;
     } else {

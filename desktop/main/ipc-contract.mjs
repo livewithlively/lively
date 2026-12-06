@@ -115,6 +115,12 @@ export const IPC_WEB = {
   //   VAULT_SAVED    메인 → 화면 이벤트 { meta, sig, where } — 저장 뒤 화면이 서버에 메타(값 없음)를 올린다
   VAULT_CONTEXT: "lively-web:vault-context",
   VAULT_SAVED: "lively-web:vault-saved",
+  //   VAULT_PAIR     { op, pair_id, member, ws, … } — 다른 컴퓨터 승인(vault-pair-desk.mjs). 번호는 앱 창에만 — 화면에는 Y · 확인값 · 잠긴 꾸러미만 온다.
+  //                    op = approve(A: 번호 창 → { y_a }) · answer(A: { y_b, mac_b } → { bundle, announce } | { wrong }) ·
+  //                         enter(B: 번호 넣는 창 → 사람이 넣으면 { y_b, mac_b }) · receive(B: { bundle } → { metas, count }) · status · alive · cancel
+  //   VAULT_SYNC     { op: "sync", member, ws, inbox, active } → { done, outbox, token, metas, removed } · { op: "sent", token } — 믿는 컴퓨터끼리의 잠긴 우편
+  VAULT_PAIR: "lively-web:vault-pair",
+  VAULT_SYNC: "lively-web:vault-sync",
 };
 
 /** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */

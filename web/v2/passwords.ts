@@ -21,7 +21,8 @@ import { confirmDialog, copyText } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { applyDesktopUpdate, desktopUpdateState } from '../desktop-update.js';
 import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';
-import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './vault-api.js';   // 사람 문 요청 · 데스크톱 앱 다리(browser-host 와 같이 쓴다)   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
+import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './vault-api.js';
+import { approveAsOld, canPair, declinePair, pairAsNew, type PairResult, type PairStep, type PairView } from './vault-pair.js';   // 다른 컴퓨터 승인 — 번호는 앱 창에만   // 사람 문 요청 · 데스크톱 앱 다리(browser-host 와 같이 쓴다)   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
 
 type Field = 'username' | 'password' | 'otp';
 type Policy = 'always' | 'ask' | 'never';
@@ -29,13 +30,13 @@ interface Item {
   id: string; owner: string; title: string; hosts: string[]; ai_policy: Policy; note: string | null; fields: Field[];
   username: string | null; updated_at: string | null; last_used_at: string | null; updated_by: string | null;
   //  store = device — 값은 device_key 컴퓨터에만(서버 · 이 화면에는 값이 없다). server — 공유 그룹 · 옛 팀 공유 · 옛 개인 로그인.
-  store?: 'server' | 'device'; device_key?: string | null; device_label?: string | null;
+  store?: 'server' | 'device'; device_key?: string | null; device_label?: string | null; holders?: string[];
 }
 interface Device { id: string; key_id: string; label: string; created_at: string | null; last_seen_at: string | null; revoked_at: string | null }
 /** 공유 그룹 — 사람이 만든 것. 옛 팀(legacy_teams)은 2026-12-06 전에 조직 팀으로 공유한 로그인이 남은 팀만(옮기기 안내용). */
 interface Group { id: string; name: string; members: string[]; created_by: string | null }
 interface LegacyTeam { id: number; name: string; members: string[] }
-interface VState { me: string; via: string; this_device: string | null; groups: Group[]; legacy_teams?: LegacyTeam[]; items: Item[]; devices: Device[]; tombstones?: string[] }
+interface VState { me: string; via: string; this_device: string | null; groups: Group[]; legacy_teams?: LegacyTeam[]; items: Item[]; devices: Device[]; tombstones?: string[]; waiting_pairs?: PairView[] }
 interface Use { id: number; item_id: string; item_title: string | null; member_id: string; session_id: string | null; field: Field; host: string | null; outcome: string; reason: string | null; at: string | null }
 
 const POLICIES: Policy[] = ['always', 'ask', 'never'];
@@ -82,13 +83,97 @@ function connectActionEl(st: VState, a: ConnectAction, side = false): HTMLElemen
   return null;
 }
 
+// ── 다른 컴퓨터 승인(#5918 · web/v2/vault-pair.ts) ──────────────────────────────────────────
+//  원준 2026-12-06 «다른 컴퓨터 접근 … 계정은 ㅇㅇ 코드 보고 확인 가능한 방식으로». 새 컴퓨터(B)가 부탁하면 원래 컴퓨터(A) 화면에
+//   «이 컴퓨터가 맞나요?» 가 뜨고, [네, 저예요] → A 앱 창에 번호 → B 앱 창에 그 번호 → 맞으면 A 의 내 로그인이 잠겨서 B 로 간다.
+//  화면은 진행만 보인다(번호 · 값은 앱 창에만). 한 번에 하나 — pairRun 이 있는 동안 다른 승인을 시작하지 않는다.
+let pairRun: { kind: 'new' | 'old'; label: string; step: PairStep | null; cancel?: () => void } | null = null;
+const declined = new Set<string>();
+const otherComputers = (st: VState): Device[] => st.devices.filter((d) => !d.revoked_at && d.key_id !== st.this_device);
+const elsewhereCount = (st: VState): number => st.items.filter((i) => i.store === 'device' && i.owner === ownerKey(st) && !heldHere(st, i)).length;
+const canImport = (st: VState): boolean => !!st.this_device && canPair() && otherComputers(st).length > 0;
+const heldHereCount = (st: VState): number => st.items.filter((i) => i.store === 'device' && i.owner === ownerKey(st) && heldHere(st, i)).length;
+
+function stepText(r: NonNullable<typeof pairRun>): [string, string] {
+  switch (r.step?.kind) {
+    case 'wait_old': return ['원래 쓰던 컴퓨터에서 승인하세요', '원래 쓰던 컴퓨터에서 라이블리 데스크톱 앱 ▸ 암호 관리를 여세요. «새 컴퓨터에서 내 로그인을 가져오려고 합니다» 가 뜨면 [네, 저예요]를 누르세요. 10분 안에 끝내야 합니다.'];
+    case 'enter': return ['번호를 넣으세요', '이 컴퓨터에 뜬 창에, 원래 컴퓨터의 창에 보이는 번호 6자리를 넣으세요.'];
+    case 'wait_bundle': return ['원래 컴퓨터가 번호를 확인하는 중', '번호가 맞으면 내 로그인이 잠겨서 옵니다.'];
+    case 'show': return ['번호 창을 띄웠습니다', `«${r.label}» 의 라이블리 앱 창에, 이 컴퓨터의 창에 보이는 번호 6자리를 넣으세요.`];
+    case 'sending': return ['번호가 맞았습니다', '내 로그인을 잠가 보내는 중입니다.'];
+    default: return ['준비하는 중', ''];
+  }
+}
+function pairToast(r: PairResult, kind: 'new' | 'old', label: string): void {
+  if (r.ok) { toast(kind === 'new' ? `내 로그인 ${r.count}개를 이 컴퓨터로 가져왔습니다` : `«${label}» 로 내 로그인 ${r.count}개를 잠가 보냈습니다`); return; }
+  const msg: Record<string, string> = {
+    wrong: '번호가 맞지 않아 멈췄습니다 — 새 컴퓨터에서 처음부터 다시 하세요',
+    expired: '10분이 지나 멈췄습니다 — 새 컴퓨터에서 처음부터 다시 하세요',
+    aborted: kind === 'new' ? '원래 컴퓨터에서 승인을 멈췄습니다' : '새 컴퓨터에서 승인을 멈췄습니다',
+    declined: '승인을 그만두었습니다',
+  };
+  toast(r.why === 'error' ? (r.error || '승인을 끝내지 못했습니다') : msg[r.why], r.why !== 'declined');
+}
+/** 새 컴퓨터 — [다른 컴퓨터에서 가져오기]. */
+function startImport(st: VState): void {
+  if (pairRun) return;
+  const run = pairAsNew(st.me, (s) => { if (pairRun) { pairRun.step = s; paint(); } });
+  pairRun = { kind: 'new', label: '', step: null, cancel: run.cancel };
+  paint();
+  void run.done.then((r) => { pairRun = null; pairToast(r, 'new', ''); reload(); });
+}
+function importButton(st: VState, cls: string, text = '다른 컴퓨터에서 가져오기'): HTMLElement {
+  return el('button', { type: 'button', class: `${cls} pw-btn-ic`, disabled: pairRun ? true : null, onclick: () => startImport(st) }, icon('window', 'pw-ic'), el('span', { text }));
+}
+/** 원래 컴퓨터 — [네, 저예요]. */
+function approve(st: VState, p: PairView): void {
+  if (pairRun) return;
+  const label = p.new_device?.label || '새 컴퓨터';
+  //  [그만두기] = 앱의 번호 창을 닫는다 — 승인 흐름이 창이 닫힌 것을 보고(alive) 서버의 요청을 끝낸다.
+  pairRun = { kind: 'old', label, step: null, cancel: () => { void localVault()?.pair?.({ op: 'cancel', pair_id: p.id }); } };
+  paint();
+  void approveAsOld(st.me, p, (s) => { if (pairRun) { pairRun.step = s; paint(); } }).then((r) => { pairRun = null; declined.add(p.id); pairToast(r, 'old', label); reload(); });
+}
+/** 진행 중인 승인 · 기다리는 승인 — 목록 위(로그인 화면)와 [연결된 컴퓨터] 위에 같은 칸. */
+function pairPanel(st: VState): HTMLElement | null {
+  if (pairRun) {
+    const [t, d] = stepText(pairRun);
+    const run = pairRun;
+    return el('div', { class: 'pw-callout pw-pair', role: 'status', 'aria-live': 'polite' },
+      el('div', {}, el('b', { text: t }), d ? el('p', { class: 'pw-muted', text: d }) : null),
+      run.cancel ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '그만두기', onclick: () => run.cancel?.() }) : null);
+  }
+  if (!st.this_device) return null;
+  const w = (st.waiting_pairs || []).find((p) => !declined.has(p.id) && p.state === 'waiting');
+  if (!w) return null;
+  const label = w.new_device?.label || '새 컴퓨터';
+  const n = heldHereCount(st);
+  const yes = el('button', { type: 'button', class: 'btn btn-primary btn-sm', text: '네, 저예요', onclick: () => approve(st, w) });
+  const no = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '아니요', onclick: async () => {
+    declined.add(w.id); paint();
+    await declinePair(w.id);
+    toast('승인하지 않았습니다 — 모르는 컴퓨터라면 [연결된 컴퓨터]에서 연결을 끊으세요');
+  } });
+  return el('div', { class: 'pw-callout pw-pair pw-pair-ask', role: 'alert' },
+    el('div', {}, el('b', { text: `«${label}» 에서 내 로그인을 가져오려고 합니다` }),
+      el('p', { class: 'pw-muted', text: canPair()
+        ? `지금 그 컴퓨터에서 직접 [다른 컴퓨터에서 가져오기]를 눌렀다면 [네, 저예요]를 누르세요. 이 컴퓨터에 번호 창이 뜨고, 그 번호를 새 컴퓨터에 넣으면 이 컴퓨터의 내 로그인 ${n}개가 잠겨서 갑니다. 내가 한 것이 아니면 [아니요].`
+        : '이 데스크톱 앱은 다른 컴퓨터 승인이 들어가기 전 판입니다. 새 버전으로 다시 시작한 뒤 승인하세요.' })),
+    canPair() ? el('div', { class: 'pw-pair-btns' }, yes, no) : updateAction(false));
+}
+//  다른 곳(앱의 주기 동기화 — vault-autosave.ts)에서 새 승인 요청 · 받은 바뀜을 알리면 화면을 새로 그린다(진행 중이 아닐 때만).
+window.addEventListener('lively:vault-changed', () => { if (ctx && !pairRun && document.contains(ctx.host)) reload(); });
+
 // ── 이 컴퓨터에 두는 개인 로그인 ────────────────────────────────────────────────────
 //  값은 데스크톱 앱의 창에서만 넣고 본다. 이 화면이 하는 일: 앱에 창을 열어 달라고 하고, 앱이 서명한 메타를 서버에 올린다.
 
 /** 그 로그인의 값을 이 컴퓨터가 갖고 있고, 이 앱이 저장 창을 띄울 수 있나. */
-const onThisComputer = (st: VState, it: Item): boolean => it.store === 'device' && !!it.device_key && it.device_key === st.this_device && !!localVault();
+//  값을 가진 컴퓨터 — 처음 저장한 컴퓨터 + 다른 컴퓨터 승인으로 받은 컴퓨터(holders). 옛 서버는 holders 가 없어 device_key 만 본다.
+const holdersOf = (it: Item): string[] => (Array.isArray(it.holders) && it.holders.length ? it.holders : it.device_key ? [it.device_key] : []);
+const heldHere = (st: VState, it: Item): boolean => !!st.this_device && holdersOf(it).includes(st.this_device);
+const onThisComputer = (st: VState, it: Item): boolean => it.store === 'device' && heldHere(st, it) && !!localVault();
 function computerName(st: VState, it: Item): string {
-  if (it.device_key && it.device_key === st.this_device) return `이 컴퓨터(${it.device_label || '데스크톱 앱'})`;
+  if (heldHere(st, it)) return `이 컴퓨터(${it.device_label || '데스크톱 앱'})`;
   return `${it.device_label || '다른'} 컴퓨터`;
 }
 /** 앱 창의 결과 — 저장했으면 메타를 올리고 그 로그인을 연다. */
@@ -368,6 +453,7 @@ function paintList(): void {
     count.textContent = `${items.length}개`;
     if (!st.items.length) {
       replaceKids(rows, el('div', { class: 'pw-list-empty' }, el('p', { text: '아직 저장한 로그인이 없습니다.' }),
+        canImport(st) ? importButton(st, 'btn btn-ghost btn-sm') : null,
         el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '사용 방법 보기', onclick: () => go({ view: 'help' }) })));
       return;
     }
@@ -394,6 +480,7 @@ function paintList(): void {
   });
   replaceKids(list,
     el('div', { class: 'pw-list-head' },
+      pairPanel(st),
       el('div', { class: 'pw-list-title' }, el('h2', { text: scopeTitle(st, ui.scope) }), count, groupManageBtn(st)),
       shareHead(st),
       el('label', { class: 'pw-search' }, icon('search', 'pw-ic'), search)),
@@ -465,7 +552,7 @@ function paintDetail(): void {
   //  아무것도 안 골랐다 — 넓은 화면이면 목록의 첫 로그인을 연다(다른 암호 관리 앱처럼). 없으면 첫걸음 안내.
   const first = filtered(st)[0];
   if (first && window.matchMedia('(min-width: 901px)').matches) { select(first.id); return; }
-  replaceKids(detail, st.items.length ? el('div', { class: 'pw-det-empty' }, el('p', { text: '목록에서 로그인을 고르세요.' })) : welcome());
+  replaceKids(detail, st.items.length ? el('div', { class: 'pw-det-empty' }, el('p', { text: '목록에서 로그인을 고르세요.' })) : welcome(st));
 }
 
 const backBtn = (): HTMLElement => el('button', { type: 'button', class: 'pw-back', onclick: () => { ui.sel = null; ui.mode = 'view'; ctx?.app.classList.remove('has-sel'); } },
@@ -552,9 +639,10 @@ function itemView(st: VState, it: Item): HTMLElement {
       fieldRow('웹사이트', sites),
       el('div', { class: 'pw-card-foot' }, here
         ? el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => void editOnThisComputer(st, it) }, icon('eye', 'pw-ic'), el('span', { text: '보기 · 고치기' }))
-        : el('p', { class: 'pw-muted', text: it.device_key === st.this_device && !localVault()
+        : el('p', { class: 'pw-muted', text: heldHere(st, it) && !localVault()
           ? '데스크톱 앱을 새 버전으로 바꾸면 여기서 보고 고칠 수 있습니다.'
-          : `값은 ${computerName(st, it)}에만 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 보고 고칩니다.` })))
+          : `값은 ${computerName(st, it)}에만 있습니다 — 그 컴퓨터의 라이블리 데스크톱 앱 [암호 관리]에서 보고 고칩니다.` }),
+        !here && !heldHere(st, it) && it.owner === ownerKey(st) && canImport(st) ? importButton(st, 'btn btn-ghost btn-sm', '이 컴퓨터로도 가져오기') : null))
     : el('section', { class: 'pw-card' },
       it.fields.includes('username') ? fieldRow('아이디', el('span', { class: 'pw-fr-v', text: it.username || '' }), iconBtn('copy', '아이디 복사', () => void copyField(it, 'username'))) : null,
       it.fields.includes('password') ? passRow() : null,
@@ -796,13 +884,15 @@ function editor(st: VState, it: Item | null): HTMLElement {
 }
 
 /** 로그인이 하나도 없을 때 — 무엇을 하는 앱이고 어떻게 시작하는지. */
-function welcome(): HTMLElement {
+function welcome(st?: VState): HTMLElement {
   return el('div', { class: 'pw-welcome' },
     el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),
     el('h2', { text: 'AI 가 대신 로그인하게 하세요' }),
     el('p', { class: 'pw-muted', text: '로그인 정보를 저장해 두면, AI 가 로그인 화면에서 이름으로 넣어 달라고 부탁합니다. 개인 로그인은 이 컴퓨터의 키체인에만 저장되고, 라이블리 서버와 AI 는 값을 보지 못합니다.' }),
     steps(),
-    el('button', { type: 'button', class: 'btn btn-primary', text: '첫 로그인 저장하기', onclick: () => startNew() }));
+    el('div', { class: 'pw-welcome-btns' },
+      el('button', { type: 'button', class: 'btn btn-primary', text: '첫 로그인 저장하기', onclick: () => startNew() }),
+      st && canImport(st) ? importButton(st, 'btn btn-ghost') : null));
 }
 
 /** 개인 로그인을 새로 저장하려는데 이 화면에서 앱 창을 띄울 수 없을 때 — 왜인지와 할 일. 여럿이 쓰는 로그인이면 공유 그룹으로 가는 길도. */
@@ -904,6 +994,11 @@ function renderDevices(main: HTMLElement, st: VState): void {
     el('header', { class: 'pw-wide-head' }, el('h2', { text: '연결된 컴퓨터' }),
       el('p', { class: 'pw-muted', text: 'AI 가 로그인 값을 넣는 곳은 라이블리 데스크톱 앱이 깔린 컴퓨터입니다. 값은 여기 있는 컴퓨터 앞으로만 잠가 보내고, 열쇠는 각 컴퓨터의 키체인에 있습니다. 모르는 컴퓨터가 보이면 바로 끊으세요.' })),
     connect,
+    pairPanel(st),
+    canImport(st) && !pairRun ? el('section', { class: 'pw-card pw-card-pad pw-import' },
+      el('div', {}, el('h3', { class: 'pw-card-h', text: '다른 컴퓨터에서 내 로그인 가져오기' }),
+        el('p', { class: 'pw-muted', text: `원래 쓰던 컴퓨터가 승인하면, 그 컴퓨터의 내 로그인이 이 컴퓨터로 잠겨서 옵니다. 두 컴퓨터의 앱 창에 같은 번호가 맞아야 하고, 값은 라이블리 서버와 AI 에게 보이지 않습니다.${elsewhereCount(st) ? ` 지금 다른 컴퓨터에만 있는 내 로그인: ${elsewhereCount(st)}개.` : ''}` })),
+      importButton(st, 'btn btn-primary btn-sm')) : null,
     active.length ? el('div', { class: 'pw-card' }, ...active.map(card)) : null,
     old.length ? el('details', { class: 'pw-old' }, el('summary', { text: `연결을 끊은 컴퓨터 ${old.length}대` }), el('div', { class: 'pw-card' }, ...old.map(card))) : null));
 }

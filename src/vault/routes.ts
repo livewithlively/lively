@@ -27,6 +27,7 @@ import { MAX_ITEMS, normalizeGroupInput, normalizeItemInput, ownerOfScope, VAULT
 import { keyIdOf, registerMessage, validPublicKey, verifySig } from "./seal.js";
 import { localMetaVerdict, parseLocalMeta } from "./local.js";
 import { getTeam } from "../v6/team-store.js";
+import { abortPair, ackMail, answerPair, bundlePair, finishPair, offerPair, pairView, postMail, readMail, readPair, startPair, waitingPairsFor } from "./pair.js";
 import {
   addDevice, createGroup, createGroupItem, createItem, deleteEmptyGroup, deleteItem, deviceByKey, editGroup, getGroup, getItem, humanMemberIdsAmong, itemValue, listDevices, listItems,
   listUses, moveTeamItemsToGroup, otpPeriod, ownerKeysOf, putDeviceItem, revokeDevice, tombstoneItem, tombstonesFor, updateItem, type VaultGroup, type VaultItem,
@@ -59,8 +60,9 @@ function send(fn: H): express.RequestHandler {
 
 /** 컴퓨터 보관 칸의 컴퓨터 이름(끊긴 기기 포함). */
 async function deviceLabelOf(member: string, it: VaultItem): Promise<string | null> {
-  if (!it.device_key) return null;
-  return (await listDevices(member)).find((d) => d.key_id === it.device_key)?.label ?? null;
+  if (!it.holders.length) return null;
+  const all = await listDevices(member);
+  return it.holders.map((k) => all.find((d) => d.key_id === k)?.label).filter(Boolean).join(" · ") || null;
 }
 
 /** 그룹 사람 판정 — 넣을 수 있는 사람(활성 · 사람 구성원)만. 없는 id 가 섞이면 거절한다(오타로 아무도 못 보는 그룹이 되지 않게). */
@@ -106,7 +108,8 @@ export function registerVaultRoutes(
     const withUser = await Promise.all(items.map(async (it) => ({
       ...it,
       username: it.store === "server" && it.fields.includes("username") ? await itemValue(it.id, "username").catch(() => null) : null,
-      device_label: it.store === "device" && it.device_key ? labelOf.get(it.device_key) ?? null : null,
+      //  값을 가진 컴퓨터 이름 — 다른 컴퓨터 승인으로 여러 대가 가질 수 있다(«맥북 · 사무실 PC»).
+      device_label: it.store === "device" && it.holders.length ? it.holders.map((k) => labelOf.get(k)).filter(Boolean).join(" · ") || null : null,
     })));
     const devices = allDevices.map(({ enc_pub: _e, sign_pub: _s, ...d }) => d);
     //  이 컴퓨터(서명한 기기)의 칸 중 다른 곳에서 지운 것 — 화면이 데스크톱 앱에 넘겨 그 컴퓨터의 파일에서도 지우게 한다.
@@ -115,7 +118,10 @@ export function registerVaultRoutes(
     const legacyTeams = await Promise.all(teams.filter((t) => items.some((i) => i.owner === `team:${t.id}`)).map(async (t) => ({
       id: t.id, name: t.name, members: ((await getTeam(t.id))?.members ?? []).filter((m) => ((m as { kind?: string }).kind ?? "human") === "human").map((m) => String(m.member_id)),
     })));
-    return { me: h.member, via: h.via, this_device: h.device?.key_id ?? null, groups, legacy_teams: legacyTeams, items: withUser, devices, tombstones };
+    //  다른 컴퓨터가 «내 로그인을 가져오게 해 달라» 고 기다리는 것 — 이 컴퓨터(데스크톱 앱)에서만 보인다(승인은 앱 창에서 한다).
+    const activeAll = allDevices.filter((d) => !d.revoked_at);
+    const waitingPairs = h.device ? (await waitingPairsFor(h.member, h.device.key_id)).map((p) => pairView(p, h.device!.key_id, activeAll)) : [];
+    return { me: h.member, via: h.via, this_device: h.device?.key_id ?? null, groups, legacy_teams: legacyTeams, items: withUser, devices, tombstones, waiting_pairs: waitingPairs };
   }));
 
   app.post("/api/ui/vault/items", ...mw, send(async (req) => {
@@ -262,5 +268,74 @@ export function registerVaultRoutes(
     const h = await human(req);
     if (!(await revokeDevice(h.member, String(req.params.id), h.member))) throw new HttpError(404, "그런 기기가 없습니다");
     return { ok: true };
+  }));
+
+  // ── 다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 우편(src/vault/pair.ts) ─────────────────────────────
+  //  모두 그 컴퓨터의 서명(h.device)이 있어야 한다 — 데스크톱 앱 밖(웹 브라우저)에서는 승인도 우편도 없다.
+  //  각 길은 맨 먼저 human(req)(꺼짐 404 · 사람 문) — 그다음 이 컴퓨터의 서명을 본다(scripts/vault-switch.test.mjs S3).
+  const withDevice = (h: Awaited<ReturnType<typeof human>>) => {
+    if (!h.device) throw new HttpError(403, "이 일은 라이블리 데스크톱 앱의 [암호 관리]에서만 합니다 — 이 컴퓨터를 먼저 연결하세요");
+    return { member: h.member, me: h.device.key_id };
+  };
+  app.post("/api/ui/vault/pair/start", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    const p = await startPair(d.member, d.me);
+    return { pair: pairView(p, d.me, await listDevices(d.member, { active: true })) };
+  }));
+  app.get("/api/ui/vault/pair/:id", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    return { pair: await readPair(d.member, String(req.params.id), d.me) };
+  }));
+  app.post("/api/ui/vault/pair/:id/offer", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    await offerPair(d.member, String(req.params.id), d.me, (req.body as Record<string, unknown> | undefined)?.y_a);
+    return { pair: await readPair(d.member, String(req.params.id), d.me) };
+  }));
+  app.post("/api/ui/vault/pair/:id/answer", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    await answerPair(d.member, String(req.params.id), d.me, b.y_b, b.mac_b);
+    return { pair: await readPair(d.member, String(req.params.id), d.me) };
+  }));
+  app.post("/api/ui/vault/pair/:id/bundle", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    await bundlePair(d.member, String(req.params.id), d.me, (req.body as Record<string, unknown> | undefined)?.bundle);
+    return { ok: true };
+  }));
+  app.post("/api/ui/vault/pair/:id/abort", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    await abortPair(d.member, String(req.params.id), d.me, (req.body as Record<string, unknown> | undefined)?.reason);
+    return { ok: true };
+  }));
+  app.post("/api/ui/vault/pair/:id/finish", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    await finishPair(d.member, String(req.params.id), d.me);
+    return { ok: true };
+  }));
+  app.get("/api/ui/vault/mail", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    //  active_keys — 이 사람의 연결된 컴퓨터. 앱은 믿는 목록에서 여기 없는 것을 뺀다(서버는 빼기만 할 수 있다 · 더하기는 승인과 서명 우편으로만).
+    //  waiting — 다른 컴퓨터가 기다리는 승인(이 컴퓨터 말고 · 아직 아무도 받지 않은 것) — 앱이 화면 어디에 있든 «새 컴퓨터가 …» 를 알린다.
+    const active = await listDevices(d.member, { active: true });
+    const waiting = (await waitingPairsFor(d.member, d.me)).map((p) => ({ id: p.id, label: active.find((x) => x.key_id === p.new_key)?.label ?? "새 컴퓨터" }));
+    return { mail: await readMail(d.member, d.me), active_keys: active.map((x) => x.key_id), waiting };
+  }));
+  app.post("/api/ui/vault/mail", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    return { posted: await postMail(d.member, d.me, (req.body as Record<string, unknown> | undefined)?.boxes) };
+  }));
+  app.post("/api/ui/vault/mail/ack", ...mw, send(async (req) => {
+    const h = await human(req);
+    const d = withDevice(h);
+    return { acked: await ackMail(d.member, d.me, (req.body as Record<string, unknown> | undefined)?.ids) };
   }));
 }

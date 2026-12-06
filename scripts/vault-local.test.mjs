@@ -274,7 +274,8 @@ const rejected = (why, msg) => assert.ok(typeof why === "string" && why.length >
 {
   const cap = read("src/capabilities/vault.ts");
   const store = read("src/vault/store.ts");
-  assert.match(cap, /if \(item\.store === "device"\) \{[\s\S]{0,400}const holder = item\.device_key \? devices\.find\(\(d\) => d\.key_id === item\.device_key\) : undefined;\s*if \(!holder\) \{\s*await refuse\(409, "device_gone"/);
+  //  값을 가진 컴퓨터(holders — 처음 저장한 컴퓨터 + 다른 컴퓨터 승인으로 받은 컴퓨터) 중 연결된 것이 없으면 거절.
+  assert.match(cap, /if \(item\.store === "device"\) \{[\s\S]{0,600}const holders = item\.holders\.filter\(\(k\) => devices\.some\(\(d\) => d\.key_id === k\)\);\s*const holder = holders\.length \? devices\.find\(\(d\) => d\.key_id === holders\[0\]\) : undefined;\s*if \(!holder\) \{\s*await refuse\(409, "device_gone"/);
   const devBranch = cap.slice(cap.indexOf('if (item.store === "device") {'), cap.indexOf("} else {", cap.indexOf('if (item.store === "device") {')));
   assert.ok(!/itemValue|sealFill/.test(devBranch), "컴퓨터 보관 칸은 서버 값 길을 타지 않는다");
   assert.match(store, /export async function itemValue[\s\S]{0,600}store <> 'device' AND deleted_at IS NULL/);
@@ -284,6 +285,12 @@ const rejected = (why, msg) => assert.ok(typeof why === "string" && why.length >
   assert.deepEqual(SS.itemOf({ ...row, device_fields: null }).fields, []);
   assert.deepEqual(SS.itemOf({ ...row, device_fields: ["otp", "password", "bogus"] }).fields, ["password", "otp"]);
   assert.deepEqual(SS.itemOf({ ...row, store: "server", device_fields: ["otp"], has_password: true }).fields, ["password"], "서버 행은 device_fields 를 보지 않는다");
+  //  holders — 새로 도입한 칸이 비었을 때(device_keys 없음 · null · device_key 없음) · 겹침 · 서버 행
+  assert.deepEqual(SS.itemOf({ ...row, device_key: "k1" }).holders, ["k1"], "device_keys 가 없는 옛 행");
+  assert.deepEqual(SS.itemOf({ ...row, device_key: "k1", device_keys: null }).holders, ["k1"]);
+  assert.deepEqual(SS.itemOf({ ...row, device_key: "k1", device_keys: ["k2", "k1", "", 7] }).holders, ["k1", "k2"], "겹침 · 빈 값 · 글이 아닌 값은 뺀다");
+  assert.deepEqual(SS.itemOf({ ...row, device_keys: ["k2"] }).holders, ["k2"], "device_key 가 없어도 받은 컴퓨터는 남는다");
+  assert.deepEqual(SS.itemOf({ ...row, store: "server", device_key: "k1", device_keys: ["k2"] }).holders, [], "서버 행은 holders 가 없다");
   ok("E11 device 행 — device_key 가 없거나 끊긴 컴퓨터면 넣기 거절(device_gone) · 서버 값 길(itemValue · 상자)에 들어가지 않는다 · 칸 종류는 device_fields 에서");
 }
 

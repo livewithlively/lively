@@ -81,7 +81,11 @@ try {
   ok(both.every((x) => !("conflict" in x)) && both.filter((x) => x.created).length === 1 && cnt === 1, "E5 화면 · AI 도구가 동시에 올려도 하나만 생기고 둘 다 성공", both);
 
   ok("conflict" in (await S.putDeviceItem("member:bob", { ...m1, ts: m1.ts + 5000 }, "bob")), "E5 다른 사람이 같은 id → 충돌");
-  ok("conflict" in (await S.putDeviceItem("member:alice", { ...m1, key_id: idB.key_id, ts: m1.ts + 5000 }, "alice")), "E5 다른 컴퓨터가 같은 id → 충돌");
+  //  같은 사람의 다른 컴퓨터(다른 컴퓨터 승인으로 값을 받은 곳)가 같은 id 를 올리면 — 충돌이 아니라 값을 가진 컴퓨터(holders)에 더한다(#5918 승인).
+  const viaB = await S.putDeviceItem("member:alice", { ...m1, key_id: idB.key_id, ts: m1.ts + 5000 }, "alice");
+  ok(!("conflict" in viaB) && viaB.item.device_key === idA.key_id && JSON.stringify(viaB.item.holders) === JSON.stringify([idA.key_id, idB.key_id]), "E5 같은 사람의 다른 컴퓨터가 같은 id → 값을 가진 컴퓨터에 더한다(처음 컴퓨터는 그대로)", viaB);
+  await S.putDeviceItem("member:alice", { ...m1, key_id: idB.key_id, ts: m1.ts + 6000 }, "alice");
+  ok(JSON.stringify((await S.getItem(id1)).holders) === JSON.stringify([idA.key_id, idB.key_id]), "E5 다시 올려도 겹쳐 더하지 않는다");
   const team = await S.createItem("team:1", { title: "팀 공용", hosts: ["x.com"], password: "team-pw", ai_policy: "ask" }, "alice");
   ok("conflict" in (await S.putDeviceItem("member:alice", meta(team.id), "alice")), "E5 서버 보관 칸의 id → 충돌");
   ok((await S.itemValue(team.id, "password")) === "team-pw", "E5 팀 공용(서버 보관)은 종전대로 값을 읽는다");

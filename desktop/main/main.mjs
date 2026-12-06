@@ -35,7 +35,9 @@ import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elemen
 import {
   VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
 } from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
-import { normalizeSeen, decide as autosaveDecide, createLoginWatch, askMessage as autosaveMessage } from "./vault-autosave.mjs";   // #5918 사람이 직접 로그인하면 «저장할까요?»
+import { normalizeSeen, decide as autosaveDecide, createLoginWatch, askMessage as autosaveMessage } from "./vault-autosave.mjs";
+import { createPairDesk } from "./vault-pair-desk.mjs";   // #5918 다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화
+import { PAIR_TTL_MS, PairError } from "./vault-pair.mjs";   // #5918 사람이 직접 로그인하면 «저장할까요?»
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
 import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
@@ -2302,6 +2304,141 @@ ipcMain.handle(IPC_WEB.VAULT_POLICY, async (e, arg) => {
   const next = vaultLocalOf().update(item.id, { ai_policy: to }, who);
   return { outcome: "saved", ...signedLocalMeta(next) };
 });
+// ── 다른 컴퓨터 승인 · 동기화(#5918 · vault-pair-desk.mjs) ─────────────────────────────────────────────
+//  원준 2026-12-06 «다른 컴퓨터 접근 … 계정은 ㅇㅇ 코드 보고 확인 가능한 방식으로». 나르기는 게이트웨이 화면이(서버 /api/ui/vault/pair · /mail),
+//   번호 · 계산 · 잠그기는 여기서. 번호는 이 앱 창(renderer/vault-pair.html)에만 보이고(A) · 그 창에만 들어온다(B) — 화면 · 서버 · AI 는 못 본다.
+let pairDesk = null;
+const pairDeskOf = () => pairDesk || (pairDesk = createPairDesk({ keys: vaultKeysOf(), local: vaultLocalOf(), label: thisComputerLabel }));
+const PAIR_STATUS = {
+  sent: ["ok", "승인했습니다", "새 컴퓨터가 내 로그인을 받습니다. 이 창을 닫아도 됩니다."],
+  wrong: ["bad", "번호가 맞지 않았습니다", "원래 컴퓨터의 창에 보이던 번호와 달랐습니다. 새 컴퓨터에서 처음부터 다시 하세요."],
+  aborted: ["bad", "승인이 멈췄습니다", "다른 컴퓨터에서 그만두었거나 [아니요]를 눌렀습니다."],
+  expired: ["bad", "시간이 지났습니다", "10분 안에 끝내지 못했습니다. 새 컴퓨터에서 처음부터 다시 하세요."],
+  failed: ["bad", "승인을 끝내지 못했습니다", "인터넷 연결을 확인하고 새 컴퓨터에서 처음부터 다시 하세요."],
+};
+//  승인 창 — 한 번에 하나. 창의 IPC 는 그 창(webContents)이 보낸 것만 받는다.
+let vaultPair = null;   // { win, pair_id, init, onCode?: (code) => object, resolve, closedByUser }
+function openVaultPairWindow(init) {
+  const parent = vaultParent();
+  const w = new BrowserWindow({
+    width: 440, height: 400, useContentSize: true, minWidth: 380, minHeight: 360, resizable: true, minimizable: false, maximizable: false, fullscreenable: false, show: false,
+    title: init.mode === "show" ? "암호 관리 — 새 컴퓨터 승인" : "암호 관리 — 내 로그인 가져오기",
+    ...(parent ? { parent } : {}),
+    backgroundColor: osThemeBg(), autoHideMenuBar: true,
+    webPreferences: {
+      preload: join(HERE, "..", "preload", "vault-pair.cjs"),
+      contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, devTools: !app.isPackaged,
+    },
+  });
+  //  번호가 보이는 창 — 화면 찍기 · 화면 공유에서 빠진다(같은 컴퓨터에서 화면을 보는 AI 도 번호를 보지 못하게).
+  try { w.setContentProtection(true); } catch { /* 지원하지 않는 OS */ }
+  w.webContents.on("will-navigate", (ev) => ev.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const st = { win: w, pair_id: init.pair_id, init, onCode: null, resolve: null, closed: false };
+  vaultPair = st;
+  w.once("ready-to-show", () => { w.show(); w.focus(); });
+  w.on("closed", () => {
+    st.closed = true;
+    if (vaultPair === st) vaultPair = null;
+    //  번호를 넣기 전에 닫았다 — 기다리는 화면에 «그만둠» 을 돌려준다. 이 컴퓨터가 들고 있던 승인 계산도 버린다.
+    if (st.resolve) { st.resolve({ ok: false, declined: true }); st.resolve = null; }
+    try { pairDeskOf().forget(st.pair_id); } catch { /* noop */ }
+  });
+  w.loadFile(join(HERE, "..", "renderer", "vault-pair.html"));
+  return st;
+}
+const fromPairWin = (e) => !!vaultPair && !vaultPair.win.isDestroyed() && e.sender === vaultPair.win.webContents;
+function pairStatus(code, extra) {
+  const st = vaultPair;
+  if (!st || st.win.isDestroyed()) return;
+  const s = PAIR_STATUS[code];
+  if (!s) return;
+  try { st.win.webContents.send("lively-vault-pair:status", { kind: s[0], title: s[1], detail: extra || s[2] }); } catch { /* 창이 닫혔다 */ }
+}
+ipcMain.handle("lively-vault-pair:init", (e) => {
+  if (!fromPairWin(e)) return null;
+  const i = vaultPair.init;
+  return { mode: i.mode, code: i.mode === "show" ? i.code : "", peer_label: i.peer_label, label: thisComputerLabel(), deadline: i.deadline };
+});
+ipcMain.handle("lively-vault-pair:submit", async (e, raw) => {
+  if (!fromPairWin(e)) return { ok: false, error: "허용되지 않은 창입니다." };
+  const st = vaultPair;
+  if (st.init.mode !== "enter" || !st.onCode || !st.resolve) return { ok: false, error: "이미 번호를 넣었습니다." };
+  let out;
+  try { out = st.onCode(String(raw || "")); } catch (err) { return { ok: false, error: err instanceof PairError ? err.message : "번호를 확인하지 못했습니다." }; }
+  st.onCode = null;
+  st.resolve({ ok: true, ...out });
+  st.resolve = null;
+  return { ok: true };
+});
+ipcMain.handle("lively-vault-pair:cancel", (e) => {
+  if (!fromPairWin(e)) return { ok: false };
+  vaultPair.win.close();
+  return { ok: true };
+});
+ipcMain.handle("lively-vault-pair:close", (e) => {
+  if (!fromPairWin(e)) return { ok: false };
+  vaultPair.win.close();
+  return { ok: true };
+});
+const pairDeadline = (arg) => { const t = Date.parse(String((arg && arg.expires_at) || "")); return Math.min(Number.isFinite(t) ? t : Infinity, Date.now() + PAIR_TTL_MS); };
+const pairErr = (err) => ({ ok: false, error: err instanceof PairError || err instanceof LocalInputError ? err.message : String(err?.message || err) });
+ipcMain.handle(IPC_WEB.VAULT_PAIR, async (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  const op = String((arg && arg.op) || "");
+  const pairId = String((arg && arg.pair_id) || "");
+  const mine = !!vaultPair && vaultPair.pair_id === pairId && !vaultPair.closed;
+  if (op === "alive") return { ok: true, open: mine };
+  if (op === "status") { if (mine) pairStatus(String((arg && arg.code) || "")); return { ok: true }; }
+  if (op === "cancel") { if (mine) vaultPair.win.close(); try { pairDeskOf().forget(pairId); } catch { /* noop */ } return { ok: true }; }
+  const who = vaultWho(arg);
+  if (!VAULT_MEMBER_RE.test(who.member)) return { ok: false, error: "누구의 로그인인지 모릅니다 — 화면을 새로 고친 뒤 다시 하세요." };
+  try {
+    if (op === "approve") {
+      if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+      const r = pairDeskOf().approve({ pair_id: pairId, peer: arg && arg.peer, who });
+      openVaultPairWindow({ mode: "show", pair_id: pairId, code: r.code, peer_label: r.peer.label, deadline: pairDeadline(arg) });
+      return { ok: true, y_a: r.y_a };
+    }
+    if (op === "answer") {
+      const r = pairDeskOf().answer({ pair_id: pairId, y_b: arg && arg.y_b, mac_b: arg && arg.mac_b });
+      if (!r.ok) { if (mine) pairStatus("wrong", "새 컴퓨터에서 넣은 번호가 이 창의 번호와 달랐습니다. 내 로그인은 보내지 않았습니다. 내가 한 것이 아니면 [연결된 컴퓨터]에서 그 컴퓨터의 연결을 끊으세요."); return { ok: false, wrong: true }; }
+      return { ok: true, bundle: r.bundle, announce: r.announce, count: r.count };
+    }
+    if (op === "enter") {
+      if (vaultPair) { try { vaultPair.win.focus(); } catch { /* noop */ } return { ok: false, error: "승인 창이 이미 열려 있습니다 — 그 창을 먼저 끝내 주세요." }; }
+      const peer = arg && arg.peer;
+      const yA = String((arg && arg.y_a) || "");
+      vaultLocalOf().peers(who);   // 파일을 열 수 있는지 먼저(못 열면 창을 띄우지 않는다)
+      const st = openVaultPairWindow({ mode: "enter", pair_id: pairId, peer_label: String((peer && peer.label) || "원래 컴퓨터").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 80), deadline: pairDeadline(arg) });
+      st.onCode = (code) => pairDeskOf().enter({ pair_id: pairId, peer, y_a: yA, code, who });
+      return await new Promise((resolve) => { st.resolve = resolve; });
+    }
+    if (op === "receive") {
+      const r = pairDeskOf().receive({ pair_id: pairId, bundle: arg && arg.bundle });
+      if (mine) {
+        const s = vaultPair;
+        try { s.win.webContents.send("lively-vault-pair:status", { kind: "ok", title: "내 로그인을 가져왔습니다", detail: `«${r.peer.label}» 의 로그인 ${r.items.length}개를 이 컴퓨터에 넣었습니다. 이제 이 컴퓨터에서도 AI 가 대신 로그인할 수 있습니다.` }); } catch { /* noop */ }
+      }
+      return { ok: true, count: r.items.length, skipped: r.skipped, metas: r.items.map((it) => signedLocalMeta(it)) };
+    }
+  } catch (err) {
+    if (mine && (op === "receive" || op === "answer")) pairStatus("failed");
+    return pairErr(err);
+  }
+  return { ok: false, error: "알 수 없는 요청입니다." };
+});
+ipcMain.handle(IPC_WEB.VAULT_SYNC, (e, arg) => {
+  if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
+  if (arg && arg.op === "sent") { try { return { ok: true, cleared: pairDeskOf().sent(String(arg.token || "")) }; } catch (err) { return pairErr(err); } }
+  const who = vaultWho(arg);
+  if (!VAULT_MEMBER_RE.test(who.member)) return { ok: false, error: "누구의 로그인인지 모릅니다." };
+  try {
+    const r = pairDeskOf().sync({ who, inbox: arg && arg.inbox, active: arg && arg.active });
+    return { ok: true, done: r.done, outbox: r.outbox, token: r.token, removed: r.removed, peers_added: r.peers_added.length, metas: r.applied.map((it) => signedLocalMeta(it)) };
+  } catch (err) { return pairErr(err); }
+});
+
 // ── 사람이 직접 로그인하면 «이 컴퓨터에 저장할까요?»(#5918 · vault-autosave.mjs) ─────────────────────────────
 //  원준 2026-12-06 «방금 로그인 했는데 왜 암호 관리 관련한거 안띄워?». 웹 칸 탭의 preload(surface-login.cjs)가 [로그인] 순간
 //   아이디 · 비밀번호를 여기로만 보낸다 → 그 탭이 다른 주소로 가거나 비밀번호 칸이 사라지면 묻는다. 값은 메인 메모리 → 앱 창 → 키체인 파일.
