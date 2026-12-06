@@ -14,7 +14,7 @@ import { api, apiUrl, el, relTime, toast } from '../core.js';
 import { fmtSize } from '../projects/files.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { authDownload, upDirSupported, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
-import { openInViewerPart, FV_NOTE, FV_SIZE, FV_SORT, FV_VIEW, ICON_STEPS, MACHINE_FILES, NOISE_RE, SORT_LABEL, TRASH_DIR, attachName, authHeaders, ctxMenu, folderIcon, freeName, kindOf, lsGet, lsSet, pnIcon, stamp, type FileItem, type SortKey } from './panes-kit.js';
+import { openInViewerPart, FILES_TO_EVT, filesPending, FV_NOTE, FV_SIZE, FV_SORT, FV_VIEW, ICON_STEPS, MACHINE_FILES, NOISE_RE, SORT_LABEL, TRASH_DIR, attachName, authHeaders, ctxMenu, folderIcon, freeName, kindOf, lsGet, lsSet, pnIcon, stamp, type FileItem, type SortKey } from './panes-kit.js';
 import { findMatcher } from '../lib/find.js';
 import { copyName, finderKey, isMacPlatform, keyHint, navIndex, typeChar, typeSelect, type FinderAction } from '../lib/finder-keys.js';
 import { createPreviewKit } from './file-preview.js';
@@ -1066,6 +1066,19 @@ export function filesPart(ctx: FilesCtx): Part {
     void upload(list.map((u) => ({ file: u.file, rel: rel(u.rel) })), emptyDirs.map((d) => rel(d)));
   });
 
+  //  셸이 «이 폴더로» 를 보냈다(FILES_TO_EVT — 이 곁칸 프로젝트의 폴더 링크, 원준 2026-12-06 «앱 안 앱»). 곁칸 안에 선 칸만 듣는다
+  //   (프로젝트 화면의 공유 폴더 모달은 paneRoot 가 없다). 칸이 막 생겼으면 신호보다 먼저 적힌 대기표(filesPending)로 그 폴더에서 시작한다.
+  const pr = ctx.paneRoot ? ctx.paneRoot() : null;
+  const onFilesTo = (e: Event): void => {
+    if (pr) filesPending.delete(pr);
+    const dir = String((e as CustomEvent).detail?.dir ?? '').replace(/^\/+|\/+$/g, '');
+    if (dir !== cwd) goto(dir);
+  };
+  if (pr) {
+    pr.addEventListener(FILES_TO_EVT, onFilesTo);
+    const pending = filesPending.get(pr);
+    if (pending !== undefined) { filesPending.delete(pr); cwd = pending.replace(/^\/+|\/+$/g, ''); }
+  }
   void load();
   return {
     root,
@@ -1075,6 +1088,7 @@ export function filesPart(ctx: FilesCtx): Part {
     //   빵부스러기 «자료» 를 누른 것과 같아 «뒤로» 로 돌아갈 수 있다. 이미 맨 위면 목록만 맨 위로 올린다.
     reselect: () => { if (cwd) goto(''); else body.scrollTop = 0; },
     destroy: () => {
+      if (pr) pr.removeEventListener(FILES_TO_EVT, onFilesTo);
       pv.destroy();
       toolsRO?.disconnect();
       cancelSlowRename();

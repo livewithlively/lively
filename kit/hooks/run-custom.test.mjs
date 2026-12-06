@@ -12,7 +12,8 @@
 //  ⚠ 사양은 훅↔러너 사이의 payload 전달 규약을 정하지 않는다 → 여기 테스트 훅들은 stdin 을 읽지 않는다
 //    (미규정 규약에 테스트가 기대면, 사양이 아니라 구현을 고정하는 테스트가 된다).
 import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   SANDBOX, HOME, ok, bad, finish, sha256, run, answer, decisionOf, dbg, decide,
   UPS, wDir, sleepSrc, sayHook, meet, logHook, readLog, before,
@@ -922,6 +923,51 @@ const graceHook = (id) => ({ id, src: decide({ decision: "deny", reason: id }) }
     && [only, skip, all].every((r) => r.status === 0)
     ? ok("Q1 LIVELY_HOOK_ONLY 는 그 훅만 · LIVELY_HOOK_SKIP 은 그 훅을 빼고 · 둘 다 없으면 전부")
     : bad("Q1 훅 고르기", JSON.stringify({ only: only.stdout, skip: skip.stdout, all: all.stdout }));
+}
+
+// ── §S Stop 의 «막기» 전파(원준 2026-12-06 — 시드 훅 file-link-guard: 파일을 웹 주소로 준 턴을 한 번 되돌린다) ──
+//  새면: 훅은 막았는데 러너가 삼켜서 AI 는 웹 주소를 준 채 턴을 끝낸다(#892 와 같은 무음 무력화).
+//  거꾸로 새면: 하네스가 이미 이어 가게 한 턴(stop_hook_active)에도 막아 조직 훅 하나가 턴을 끝없이 붙잡는다.
+{
+  const block = (reason) => `process.stdout.write(JSON.stringify({decision:"block",reason:${JSON.stringify(reason)}}) + "\\n");\n`;
+  const payload = { session_id: "s-stop", hook_event_name: "Stop", stop_hook_active: false };
+  const one = run("Stop", [{ id: "s1-block", src: block("경로로 다시") }], { payload });
+  let j = null; try { j = JSON.parse(one.stdout.trim()); } catch { /* 아래에서 실패로 */ }
+  one.status === 0 && j?.decision === "block" && j?.reason === "경로로 다시"
+    ? ok("S1 Stop 훅의 막기(decision:block)는 러너가 하네스로 그대로 전파한다")
+    : bad("S1 Stop 막기 전파", dbg(one));
+
+  const two = run("Stop", [
+    { id: "s2-a", src: block("첫째 이유"), sort: 0 },
+    { id: "s2-quiet", src: 'process.stdout.write("그냥 글\\n");\n', sort: 1 },
+    { id: "s2-b", src: block("둘째 이유"), sort: 2 },
+  ], { payload });
+  let j2 = null; try { j2 = JSON.parse(two.stdout.trim()); } catch { /* */ }
+  two.status === 0 && j2?.decision === "block" && j2?.reason === "첫째 이유\n\n둘째 이유" && Object.keys(j2).length === 2
+    ? ok("S2 막기가 여럿이면 이유를 이어 붙인 막기 하나 · JSON 아닌 출력은 버린다")
+    : bad("S2 Stop 막기 병합", dbg(two));
+
+  const again = run("Stop", [{ id: "s3-block", src: block("또") }], { payload: { ...payload, stop_hook_active: true } });
+  again.status === 0 && again.stdout.trim() === ""
+    ? ok("S3 이미 Stop 훅으로 이어 간 턴(stop_hook_active)이면 막기를 전파하지 않는다(끝없는 붙잡기 방지)")
+    : bad("S3 stop_hook_active 거름", dbg(again));
+
+  const noReason = run("Stop", [{ id: "s4-empty", src: 'process.stdout.write(JSON.stringify({decision:"block",reason:"  "}));\n' },
+    { id: "s4-text", src: 'process.stdout.write("완료\\n");\n' }], { payload });
+  noReason.status === 0 && noReason.stdout.trim() === ""
+    ? ok("S4 이유가 빈 막기 · 그냥 글은 전파하지 않는다(종전처럼 부수효과만)")
+    : bad("S4 빈 막기", dbg(noReason));
+
+  //  S5 — 실제 시드 훅 소스(file-link-guard)를 시드로(seed:true → 스레드 경로) 러너에 태운다. 훅 · 러너 · 스레드 흉내(stdin · exit)가
+  //   한 줄로 이어져야 하네스가 막기를 받는다 — 셋 중 하나만 어긋나도 S1 은 초록인데 실제 세션에선 아무 일도 없다.
+  const flg = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "examples", "file-link-guard.org-hook.mjs"), "utf8");
+  const reply = "시안: https://ws.app.lvly.io/ui/#/f?root=shared&path=project%2F12%2Fa.html";
+  const real = run("Stop", [{ id: "file-link-guard", src: flg, seed: true }],
+    { payload: { session_id: "s-flg-" + process.pid, hook_event_name: "Stop", stop_hook_active: false, cwd: "/work/shared/project/12", last_assistant_message: reply } });
+  let j5 = null; try { j5 = JSON.parse(real.stdout.trim()); } catch { /* */ }
+  real.status === 0 && j5?.decision === "block" && /\/work\/shared\/project\/12\/a\.html/.test(j5?.reason || "")
+    ? ok("S5 시드 훅 file-link-guard 를 러너에 태우면(스레드) 파일 웹 주소를 준 턴을 막고 경로를 돌려준다")
+    : bad("S5 file-link-guard 실제 소스", dbg(real));
 }
 
 finish("run-custom");

@@ -1287,9 +1287,12 @@ function viewerPart(ctx: PartCtx): Part {
   //   (세션 API 엔 도장 헤더가 없고 HEAD 가 몸통까지 흘린다). 기억(remember)도 안 한다 — 다시 열면 자료 경로로 읽혀 «못 읽었어요» 가 된다.
   //  alt = 그 파일의 **프로젝트 자료 경로**(세션 폴더가 이 프로젝트 폴더 안일 때 — 셸 openOut 이 실어 보낸다, #5869).
   //   세션 폴더를 못 읽으면(세션이 끝났다 · 다시 이어 번호가 바뀌었다 · 노드가 답이 없다) 그 사본으로 넘어간다.
-  type SessSrc = { sid: string; node: string | null; alt?: string | null };
+  //  root = 이 곁칸 프로젝트 밖의 파일(남의 프로젝트 · 공유 폴더 · 개인 · 앱 폴더)을 그 자리에서 직접 읽는다 — 자료 보기 화면(#/f)과 같은
+  //   브라우즈 API · 같은 판정(원준 2026-12-06 «앱 안 앱»: 종전엔 웹 칸에 자료 보기 화면을 통째로 실었다). 그때 sid 는 비고 path 는 root 기준이다.
+  //   세션 파일과 같이 **보기 · 내려받기만** 하고 기억하지 않는다.
+  type SessSrc = { sid: string; node: string | null; alt?: string | null; root?: string | null };
   let src: SessSrc | null = null;
-  const srcKey = (): string => (src ? 'sess:' + src.sid : 'p' + ctx.id);
+  const srcKey = (): string => (src ? (src.root ? 'f:' + src.root : 'sess:' + src.sid) : 'p' + ctx.id);
   let shownSrc = '';            // 지금 그려 둔 것의 출처 — 같은 경로라도 출처가 다르면 다시 그린다
   const canEdit = (p2: string): boolean => { if (src) return false; const k = kindOf(p2).kind; return k === 'text' || k === 'page'; };
   //  mark = **막대에 지금 그려 둔** 저장 상태. 이 값을 안 두고 «바뀌었나»만 보면, 저장한 뒤 다시 고칠 때
@@ -1299,7 +1302,9 @@ function viewerPart(ctx: PartCtx): Part {
   //  덮어쓰기 판정에 쓰는 **실제로 있는 것 전부**(list 는 휴지통·잡동사니를 걸러 낸 화면용이라 이름 자리를 놓친다).
   let taken = new Set<string>();
   const urls: string[] = [];
-  const fileUrl = (p2: string): string => (src
+  const fileUrl = (p2: string): string => (src && src.root
+    ? apiUrl('/api/ui/terminal/browse/file?root=' + encodeURIComponent(src.root) + '&path=' + encodeURIComponent(p2))
+    : src
     ? apiUrl('/api/ui/terminal/sessions/' + encodeURIComponent(src.sid) + '/file?path=' + encodeURIComponent(p2) + (src.node ? '&node=' + encodeURIComponent(src.node) : ''))
     : apiUrl('/api/ui/v6/projects/' + ctx.id + '/file?path=' + encodeURIComponent(p2)));
   // 무엇을 열어 두었나도 **세션마다** 따로 — 자료(파일 자체)는 프로젝트 공용이지만, '내가 지금 뭘 펴 놨나'는 내 세션의 것이다.
@@ -1513,7 +1518,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  #5869 — 세션 폴더의 파일을 못 읽었다. 종전엔 사연 없이 «파일을 읽지 못했어요» 한 줄이었다(원준 2026-12-02 «왜이러냐»):
     //   끝났거나 다시 이어 번호가 바뀐 세션의 파일 API 는 404(session-gone)를 준다. 프로젝트 사본이 있으면 open 이 이미 그리로
     //   넘어갔으므로(viaAlt), 여기 왔다는 것은 넘어갈 자리가 없다는 뜻이다 — 왜 못 읽는지와 다음 할 일을 말한다.
-    if (src) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: true }) })); return; }
+    if (src) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: !src.root }) })); return; }
     if (r && r.status === 413) {
       showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '미리보기엔 너무 큰 파일이에요.' }),
         el('p', { class: 'pn-fine', text: '내려받아서 보세요.' }),
@@ -1583,7 +1588,8 @@ function viewerPart(ctx: PartCtx): Part {
         const f = htmlFrame(withScrollKeeper(page), base(p2), 'pn-ed-pv full') as HTMLIFrameElement;
         f.tabIndex = -1;
         //  이름 공간은 프로젝트·경로(frame-bridge 25c 가드) — 세션 폴더의 파일은 세션 id 로 갈라 다른 세션의 같은 경로와 안 섞인다.
-        unbridge = src ? attachFrameBridge(f, `sess:${src.sid}:${p2}`) : attachFrameBridge(f, `${ctx.id}:${p2}`);
+        //   직접 읽는 자리(root)는 자료 보기 화면(filepage bridgeNs)과 같은 이름 공간 — 같은 문서에 남긴 메모가 두 화면에서 같다.
+        unbridge = src ? attachFrameBridge(f, src.root ? `f:${src.root}:${p2}` : `sess:${src.sid}:${p2}`) : attachFrameBridge(f, `${ctx.id}:${p2}`);
         show(f, 'scale', () => PAGE_BASE);
       } else if (/\.(md|markdown)$/i.test(p2)) {
         //  글은 제 폭이 없다(칸에 맞춰 스스로 흐른다) — 맞춤 = 100%. 단추를 누르면 글자가 커진다.
@@ -1673,11 +1679,12 @@ function viewerPart(ctx: PartCtx): Part {
 
   // 자료 칸에서 [뷰어에서 보기] 로 보낸 파일 — 이 칸이 받아 연다.
   const onSend = (e: Event): void => {
-    const d = (e as CustomEvent).detail as { id: number; path: string; slot?: string; sid?: string | null; node?: string | null; alt?: string | null } | undefined;
+    const d = (e as CustomEvent).detail as { id: number; path: string; slot?: string; sid?: string | null; node?: string | null; alt?: string | null; root?: string | null } | undefined;
     if (!d || Number(d.id) !== ctx.id || !d.path) return;
     //  ⚠ 뷰어가 여럿 뜰 수 있다(#762) — **내 앞으로 온 것만** 받는다. 셸이 어느 탭에 펼지 정해 slot 을 적어 보낸다.
     //   slot 이 없는 옛 신호는 첫 뷰어가 받는다(그 판엔 뷰어가 하나뿐이었다).
     if (d.slot ? d.slot !== ctx.slot : ctx.slot !== 'editor') return;
+    if (d.root) { void go(d.path, { sid: '', node: null, root: String(d.root) }); return; }   // 이 곁칸 프로젝트 밖의 파일 — 그 자리에서 직접
     if (d.sid) { void go(d.path, { sid: String(d.sid), node: d.node ? String(d.node) : null, alt: d.alt ? String(d.alt) : null }); return; }   // 세션 폴더의 파일
     void go(d.path);
   };

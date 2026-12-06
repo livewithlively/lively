@@ -51,7 +51,7 @@ t("W2 대화창 클릭 — 경로 링크는 곁칸에 kind 'path' 로 묻고, �
 });
 t("W3 세션 화면은 세션 id 를 준다 · 곁칸은 경로를 planPathOpen 으로", () => {
   assert.match(src("web/session-chat.ts"), /pathSession: \(\) => target\.id,/);
-  assert.match(src("web/v2/panes.ts"), /if \(link\.kind === 'path'\) \{\n\s+const run = planPathOpen\(\{ path: link\.path, target: link\.target, sid: link\.sid, cands: link\.cands \}\);/);
+  assert.match(src("web/v2/panes.ts"), /if \(link\.kind === 'path'\) \{\n\s+const run = planPathOpen\(\{ path: link\.path, target: link\.target, sid: link\.sid, cands: link\.cands \}\)\n/);
 });
 t("W4 터미널 — 열면 밑줄 배선을 건다 · 밑줄 칸 꾸밈이 있다", () => {
   assert.match(src("web/standalone/terminal.ts"), /term\.open\(host\);\n\s+quietXtermLinkUnderlines\(term\);[^\n]*\n\s+wireLinkUnderlines\(\);/);
@@ -115,8 +115,11 @@ t("U6 하네스 코드 색(256색 105·153) → 파랑이 아닌 코드 색 · �
 });
 t("W5 지식은 [지식] 칸에서 — 곁칸이 답 글·터미널의 지식 주소를 openKnowledgeAt 으로, [지식] 칸이 신호를 듣는다", () => {
   const pn = src("web/v2/panes.ts");
-  assert.match(pn, /const kn = link\.kind === 'web' \? knNameOfUrl\(link\.url\) : null;\n\s+if \(kn && openKnowledgeAt\(kn\)\) \{ d\.handled = true; return; \}/);
-  assert.match(pn, /const kn = knNameOfUrl\(d\.url\);\n\s+if \(kn && !loose\) \{/);
+  //  2026-12-06 우리 화면 링크는 한 판정(ourLinkRun)을 탄다 — 지식은 [지식] 칸, 못 열면(프로젝트 없는 화면) 셸로(웹 칸 아님).
+  //   칸까지 이어졌는지는 pane-our-link-runtime L4 가 셸을 세워 본다.
+  assert.match(pn, /case 'knowledge': return \(\) => \{ if \(!openKnowledgeAt\(plan\.name\)\) shellGo\(abs, '#\/k\/' \+ encodeURIComponent\(plan\.name\)\); \};/);
+  assert.match(pn, /const ours = ourLinkRun\(d\.url\);\n\s+if \(ours\) \{ ack\(\); window\.setTimeout\(ours, 0\); return; \}/);
+  assert.match(pn, /const ours = ourLinkRun\(link\.url\);\n\s+if \(ours\) \{ d\.handled = true; window\.setTimeout\(ours, 0\); return; \}/);
   const pk = src("web/v2/panes-knowledge.ts");
   assert.match(pk, /ctx\.paneRoot\(\)\.addEventListener\(KN_OPEN_EVT, onKnOpen\);/);
   assert.match(pk, /const pending = knPending\.get\(ctx\.paneRoot\(\)\);/);

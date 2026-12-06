@@ -212,6 +212,11 @@ export const WEB_OPEN_EVT = 'pn:open-web';
  *  같은 이름을 knPending 에도 적어 둔다(칸이 생길 때 읽고 지운다). */
 export const KN_OPEN_EVT = 'pn-kn-open';
 export const knPending = new WeakMap<HTMLElement, string>();
+/** «[자료] 칸을 이 폴더로» — 셸(panes.ts ourLinkRun)이 이 곁칸 프로젝트의 폴더 링크를 받으면 칸을 세운 뒤 곁칸 한 벌 안에서 쏜다
+ *  (원준 2026-12-06 «앱 안 앱» — 종전엔 웹 칸에 자료 보기 화면을 실었다). detail = { dir: 프로젝트 루트 기준 폴더('' = 맨 위) }.
+ *  칸이 막 생겼으면 신호보다 늦게 들을 수 있어 filesPending 에도 적어 둔다(KN_OPEN_EVT · knPending 과 같은 꼴). */
+export const FILES_TO_EVT = 'pn-files-to';
+export const filesPending = new WeakMap<HTMLElement, string>();
 /** 어떤 파일을 펴 두었나 — 세션마다 따로(곁칸 부품은 그 세션의 것). */
 export const ED_PATH_KEY = 'pn_ed_path';
 /** 그 부품 인스턴스의 저장 열쇠 — 첫 탭은 세션 열쇠 **그대로**(옛 기억을 그대로 물려받는다),

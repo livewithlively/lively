@@ -41,8 +41,7 @@ import { listSessionApps } from './app-session.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { appGlassIcon, installedAppFace } from './glass-icon.js';
 import { appColor } from '../lib/pane-dock.js';                              // #4443 앱마다 한 색 — 탭과 독이 같은 앱으로 읽히게
-import { KN_OPEN_EVT, VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, knPending, pnIconName, rememberViewerPath, rememberedViewerPath, slotStoreKey } from './panes-kit.js';
-import { knNameOfHref } from '../lib/kn-links.js';
+import { FILES_TO_EVT, KN_OPEN_EVT, VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, knPending, pnIconName, rememberViewerPath, rememberedViewerPath, slotStoreKey } from './panes-kit.js';
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
@@ -64,7 +63,7 @@ import { loadSessionActivities } from '../timeline-sources.js';
 import { loadThinTrail } from '../session-trail.js';
 import type { TlOut } from '../timeline.js';
 import { isAbs, pathOpenPlans, pickTailHit, slash, type PathOpenPlan } from '../lib/path-open.js';
-import { PANE_LINK_EVENT, type UiPaneLink } from '../lib/ui-link.js';   // #5583 대화창의 자료 링크(#/f · #/k/)를 곁칸에서
+import { PANE_LINK_EVENT, ourLinkPlan, type UiPaneLink } from '../lib/ui-link.js';   // #5583 대화창의 자료 링크(#/f · #/k/)를 곁칸에서
 import { type Sess, type V2Data } from './views.js';
 import { doorProjectName } from '../lib/door-name.js';   // #2579 — 문패 이름은 셸 목록이 정본(판이 든 사본은 안 늙는다)
 import { openProjectSharePopover, projAccessTag, setAccessConfig } from '../projects/access-ui.js';   // #5598 문패의 «누가 보나» 꼬리표 · 프로젝트 [공유] 창
@@ -1154,15 +1153,22 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //  ⚠ «이미 떠 있나» 는 탭마다 적어 둔 기억(rememberedViewerPath)으로 본다 — 뷰어가 지금 무엇을 펴 놓았는지 셸이
   //   달리 알 길이 없고, 그 기억은 뷰어가 열 때마다 제 열쇠로 적는다(panes-parts viewerPart remember).
   //  sid 가 실리면 **세션 작업 폴더의 파일**이다(타임라인 산출물 · 세션 폴더 칸) — 기억하지 않으므로 늘 새 탭.
-  type ViewerOpen = { path?: string; sid?: string | null; node?: string | null; alt?: string | null };   // alt = 그 파일의 프로젝트 자료 경로(#5869)
+  //  alt = 그 파일의 프로젝트 자료 경로(#5869) · root = 이 곁칸 프로젝트 밖의 파일(남의 프로젝트 · 공유 폴더 · 개인)을 그 자리에서 직접 읽는다
+  //   (원준 2026-12-06 «앱 안 앱» — 종전엔 웹 칸에 자료 보기 화면을 실었다). path 는 그때 root 기준 경로다.
+  type ViewerOpen = { path?: string; sid?: string | null; node?: string | null; alt?: string | null; root?: string | null };
   function viewerTabs(): Array<{ zone: Zone; key: TabKey }> {
     const out: Array<{ zone: Zone; key: TabKey }> = [];
     for (const z of ['side', 'main', 'bottom'] as Zone[]) for (const k of lay[z]) if (tabBase(k) === 'editor') out.push({ zone: z, key: k });
     return out;
   }
+  //  직접 읽는 자리(root)의 뷰어 탭 — 기억(remember)을 안 하니 «이미 열린 그 파일» 을 여기서 안다(같은 링크를 세 번 누르면 탭 셋이 서던 것).
+  //   그 탭이 닫혔으면 다음에 새로 세운다. 화면을 다시 열면 비는 표다(뷰어도 그 파일을 기억하지 않는다).
+  const rootViewers = new Map<string, string>();
   function openViewerAt(d: ViewerOpen | undefined): void {
     const path = String(d?.path || '');
-    const found = path && !d?.sid ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === path) ?? null : null;
+    const rootKey = path && d?.root ? d.root + ':' + path : '';
+    const found = rootKey ? viewerTabs().find((t) => t.key === rootViewers.get(rootKey)) ?? null
+      : path && !d?.sid ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === path) ?? null : null;
     //  새 탭은 **이미 뷰어가 사는 칸**에 나란히 세운다(뷰어가 하나도 없으면 곁칸) — 단 아래 칸에는 새로 세우지 않는다
     //   (lib/pane-tabs landZone · 원준 10-05 «아래칸에 여는거 우리 안하기로»). 그 파일의 뷰어가 이미 있으면 그 탭을 켠다 —
     //   열린 아래 칸에 있으면 거기서, 닫힌 아래 칸이면 펼치지 않고 곁칸으로 데려온다(원준 10-01 «밑에서 나오는거 없게» · showZone).
@@ -1171,14 +1177,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //   한 번 그렸다가 신호를 받고 다시 그린다(화면이 깜빡인다).
     const key = found ? found.key : nextTabKey('editor', allKeys());
     //  세션 폴더의 파일(sid)은 기억하지 않는다 — 다시 열 때 프로젝트 자료 경로로 읽혀 «못 읽었어요» 가 된다.
-    if (d?.path && !d?.sid) rememberViewerPath(ctx.memKey(), key, d.path);
+    if (d?.path && !d?.sid && !d?.root) rememberViewerPath(ctx.memKey(), key, d.path);
+    if (rootKey) rootViewers.set(rootKey, key);
     if (!found) addTab(zone, key);
     else if (found.zone !== zone) moveTab(key, found.zone, zone);   // 닫힌 아래 칸에 살던 그 파일의 뷰어 — 곁칸으로 데려온다
     revealZone(zone);
     activate(zone, key);
     paintAll();
     //  이미 있던 탭은 이 신호로 그 파일을 편다(같은 파일이라 다시 그리지 않는다 — viewerPart open 의 첫 줄).
-    if (path) wrap.dispatchEvent(new CustomEvent(VIEWER_TO_EVT, { detail: { id, path, slot: key, sid: d?.sid || null, node: d?.node || null, alt: d?.alt || null } }));
+    if (path) wrap.dispatchEvent(new CustomEvent(VIEWER_TO_EVT, { detail: { id, path, slot: key, sid: d?.sid || null, node: d?.node || null, alt: d?.alt || null, root: d?.root || null } }));
   }
   //  #5650 지식은 **[지식] 칸**에서 편다(원준 2026-11-24 «웹칸에서 띄울게 아니라 지식 칸에서») — 답 글·터미널의 지식 이름과 #/k/ 링크.
   //   [지식] 칸이 없는 화면(프로젝트 없는 곁칸 — 그 칸을 세우지 않는다)이면 false — 부르는 쪽이 종전대로 웹 칸에 싣는다.
@@ -1194,14 +1201,44 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     wrap.dispatchEvent(new CustomEvent(KN_OPEN_EVT, { detail: { name } }));
     return true;
   }
-  /** 우리 화면의 지식 주소(`<같은 출처>/ui/#/k/<이름>` · `#/k/<이름>`)면 그 이름. */
-  function knNameOfUrl(url: string): string | null {
-    try {
-      const u = new URL(url, location.href);
-      const dir = location.pathname.replace(/[^/]*$/, '');
-      if (u.origin !== location.origin || (u.pathname !== dir && u.pathname !== dir + 'index.html')) return null;
-      return knNameOfHref(u.hash);
-    } catch (_) { return null; }
+  //  ── 우리 화면 링크는 웹 칸에 싣지 않는다(원준 2026-12-06 «링크 누르면 곁칸 웹 브라우저에 내 앱이 또 뜬다 — 앱 안 앱 … 반드시 자료나
+  //   지식이나 그런 식으로 곁칸에»). 판정은 lib/ui-link ourLinkPlan(순수 — 시험 대상). 터미널 알림 · 대화창 링크 · 경로를 못 연 폴백이 다 이 길을 탄다.
+  //   열 수 있나는 곧바로 정하고 일은 미뤄서 돌려준다(planPathOpen 과 같은 규약 — 터미널에 답을 먼저 보낸다). 우리 화면이 아니면 null.
+  /** 이 곁칸 프로젝트의 [자료] 칸을 그 폴더로 — 칸이 없으면 세운다. */
+  function openFilesAt(rel: string): void {
+    const hit = findTab('files');
+    const zone: Zone = hit ? showZone(hit.zone, { bottomOn: lay.bottomOn, narrow: narrow() }) : landZone('side');
+    //  대기표는 칸을 **새로 세울 때만** — 새 칸은 처음 그려질 때(좁은 폭이면 서랍을 열 때) 그것을 읽고 지운다. 이미 있는 칸은 아래 신호로
+    //   옮긴다(있는 칸에 대기표를 남기면 나중에 손으로 연 [자료] 가 엉뚱한 폴더에서 열린다).
+    if (!hit) filesPending.set(wrap, rel);
+    const key = hit ? hit.key : addPart(zone, 'files');
+    revealZone(zone);
+    activate(zone, key);
+    paintAll();
+    if (hit) wrap.dispatchEvent(new CustomEvent(FILES_TO_EVT, { detail: { dir: rel } }));
+  }
+  /** 곁칸에 못 싣는 우리 화면(다른 프로젝트의 폴더 · 프로젝트 없는 화면의 지식) — 데스크톱 앱은 셸 안에서 옮겨 가고, 브라우저는 새 탭(#4083 의 규칙). */
+  function shellGo(url: string, hash: string): void {
+    if (hasBrowserSurface()) location.hash = hash;
+    else window.open(url, '_blank', 'noopener');
+  }
+  function ourLinkRun(url: string): (() => void) | null {
+    const plan = ourLinkPlan(url, location.href, loose ? 0 : id);
+    if (!plan) return null;
+    let abs = url;
+    try { abs = new URL(url, location.href).href; } catch (_) { /* 판정이 이미 통과했다 — 글자 그대로 */ }
+    switch (plan.kind) {
+      case 'project-file': {
+        const path = 'project/' + id + '/' + plan.rel;
+        return planPathOpen({ path, target: { kind: 'project', id, rel: plan.rel } }) || (() => openViewerAt({ path, root: 'shared' }));
+      }
+      case 'file': return () => openViewerAt({ path: plan.path, root: plan.root });
+      case 'folder': return () => openFilesAt(plan.rel);
+      case 'knowledge': return () => { if (!openKnowledgeAt(plan.name)) shellGo(abs, '#/k/' + encodeURIComponent(plan.name)); };
+      case 'shell': return () => shellGo(abs, plan.hash);
+      case 'away': return () => { window.open(plan.url, '_blank', 'noopener'); };
+    }
+    return null;
   }
   const onOpenViewer = (e: Event): void => openViewerAt((e as CustomEvent).detail as ViewerOpen | undefined);
   wrap.addEventListener(VIEWER_EVT, onOpenViewer);
@@ -1301,25 +1338,29 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       return Array.isArray(j?.items) && j.items.some((x: any) => x && x.type !== 'dir' && String(x.name || '').normalize('NFC') === name);
     } catch (_) { return false; }
   }
+  //  남의 프로젝트 자료 경로(이 곁칸이 프로젝트 자료로 못 읽는다) — 뷰어가 공유 폴더 자리에서 직접 읽는다(원준 2026-12-06 «앱 안 앱»).
+  //   종전엔 못 연다고 답해 터미널이 웹 칸에 자료 보기 화면(#/f)을 실었다. 세션 폴더 경로는 여기 몫이 아니다(터미널이 안내한다).
+  const otherProjectRun = (t: any): (() => void) | null => {
+    const pid = Number(t && t.kind === 'project' ? t.id : 0), rel = String((t && t.rel) || '');
+    if (!(pid > 0) || !rel || rel.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+    return () => openViewerAt({ path: 'project/' + pid + '/' + rel, root: 'shared' });
+  };
   const onMsg = (e: MessageEvent): void => {
     if (e.origin !== location.origin) return;
     const d: any = e.data;
     if (d && d.type === 'lively:open-file-in-pane' && typeof d.path === 'string') {
       if (!ownsFrame(e.source)) return;         // 남의 탭 터미널 — 그 탭의 곁칸이 받는다
-      const run = planPathOpen(d);
+      const run = planPathOpen(d) || otherProjectRun(d.target);
       try { (e.source as Window | null)?.postMessage({ type: 'lively:open-file-in-pane:ok', path: d.path, handled: !!run }, e.origin); } catch (_) { /* 이미 닫힘 */ }
       if (run) window.setTimeout(run, 0);   // 답을 먼저 — 위 머리말
       return;
     }
     if (!d || d.type !== 'lively:open-in-pane' || typeof d.url !== 'string') return;
     if (!ownsFrame(e.source)) return;           // 남의 탭 터미널이 보낸 것 — 그 탭의 곁칸이 받는다
-    //  #5650 지식 주소는 [지식] 칸으로(답을 먼저 — 칸 세우기는 미룬다).
-    const kn = knNameOfUrl(d.url);
-    if (kn && !loose) {
-      try { (e.source as Window | null)?.postMessage({ type: 'lively:open-in-pane:ok' }, e.origin); } catch (_) { /* 이미 닫힘 */ }
-      window.setTimeout(() => { if (!openKnowledgeAt(kn)) { openInWebPart(ctx, d.url); addTab('side', 'web'); } }, 0);
-      return;
-    }
+    const ack = (): void => { try { (e.source as Window | null)?.postMessage({ type: 'lively:open-in-pane:ok' }, e.origin); } catch (_) { /* 이미 닫힘 */ } };
+    //  우리 화면(자료 · 지식 · 그 밖의 화면)은 웹 칸에 싣지 않는다 — ourLinkRun(위). #5650 지식 주소의 [지식] 칸도 이 길이다.
+    const ours = ourLinkRun(d.url);
+    if (ours) { ack(); window.setTimeout(ours, 0); return; }   // 답을 먼저 — 칸 세우기는 미룬다
     // 남의 사이트(claude.ai 아티팩트 등)는 **앱에서만** 칸에 들어간다 — 브라우저 iframe 은 상대가 막는다
     //  (CSP frame-ancestors). 막힐 걸 알면서 칸에 넣으면 빈 화면만 남으므로 그때는 새 탭으로 연다.
     let cross = false;
@@ -1327,41 +1368,34 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (cross && !hasBrowserSurface()) window.open(d.url, '_blank', 'noopener');
     else { openInWebPart(ctx, d.url); addTab('side', 'web'); }
     // 어느 쪽이든 받았다고 답한다 — 안 그러면 터미널이 잠시 뒤 새 탭을 한 번 더 연다.
-    try { (e.source as Window | null)?.postMessage({ type: 'lively:open-in-pane:ok' }, e.origin); } catch (_) { /* 이미 닫힘 */ }
+    ack();
   };
   window.addEventListener('message', onMsg);
   //  #5583 대화창(같은 문서 — 터미널은 iframe 이라 위 postMessage)의 **자료 링크**(원준 2026-11-22 «경로로 주는 것 눌렀을 때처럼 곁칸에서»).
-  //   터미널의 두 알림과 같은 일을 한다 — 프로젝트 자료 파일은 [자료] + 뷰어 탭(planPathOpen), 이 곁칸이 못 여는 파일(남의 프로젝트)과
-  //   그 밖의 자료 보기·지식은 웹 칸에 그 화면을. 받으면 handled 를 켠다 — 대화창은 그걸 보고서야 링크의 기본 이동(셸 해시 → 셸 탭 하나 더)을
-  //   막는다. 곁칸이 없는 화면이면 아무도 안 켜서 종전대로 간다. 이 곁칸 안(wrap)에서 올라온 것만 받는다 — 남의 탭 대화창은 그 탭의 곁칸 몫.
+  //   터미널의 두 알림과 같은 일을 한다 — 프로젝트 자료 파일은 [자료] + 뷰어 탭(planPathOpen), 그 밖의 우리 화면은 ourLinkRun
+  //   (남의 프로젝트 파일 = 뷰어 · 폴더 = [자료] 칸 · 지식 = [지식] 칸 — 웹 칸에 앱을 싣지 않는다, 원준 2026-12-06).
+  //   받으면 handled 를 켠다 — 대화창은 그걸 보고서야 링크의 기본 이동(셸 해시 → 셸 탭 하나 더)을 막는다. 곁칸이 없는 화면이면 아무도
+  //   안 켜서 종전대로 간다. 이 곁칸 안(wrap)에서 올라온 것만 받는다 — 남의 탭 대화창은 그 탭의 곁칸 몫.
   const onPaneLink = (e: Event): void => {
     const d = (e as CustomEvent).detail as { link?: UiPaneLink; handled?: boolean } | null;
     const link = d && d.link;
     if (!d || d.handled || !link) return;
-    //  #5650 답 글 속 파일 경로 — 터미널 경로와 같은 길(planPathOpen). 못 열면: 프로젝트 자료는 웹 칸에 자료 보기, 세션 폴더 경로는
+    //  #5650 답 글 속 파일 경로 — 터미널 경로와 같은 길(planPathOpen). 못 열면 남의 프로젝트 자료는 뷰어가 직접 읽고, 세션 폴더 경로는
     //   받지 않는다(대화창이 안내한다).
     if (link.kind === 'path') {
-      const run = planPathOpen({ path: link.path, target: link.target, sid: link.sid, cands: link.cands });
-      if (run) { d.handled = true; window.setTimeout(run, 0); return; }
-      if (!link.url) return;
-      d.handled = true;
-      openInWebPart(ctx, link.url); addTab('side', 'web');
+      const run = planPathOpen({ path: link.path, target: link.target, sid: link.sid, cands: link.cands })
+        || otherProjectRun(link.target) || (link.url ? ourLinkRun(link.url) : null);
+      if (run) { d.handled = true; window.setTimeout(run, 0); }
       return;
     }
-    //  #5650 지식은 [지식] 칸에서.
-    const kn = link.kind === 'web' ? knNameOfUrl(link.url) : null;
-    if (kn && openKnowledgeAt(kn)) { d.handled = true; return; }
+    const ours = ourLinkRun(link.url);
+    if (ours) { d.handled = true; window.setTimeout(ours, 0); return; }
     //  #5699 남의 사이트는 칸에 넣을 수 있을 때(데스크톱 앱의 webview)만 받는다 — 브라우저 iframe 은 상대가 막아 빈 칸만 남는다.
     //   안 받으면 대화창이 기본 이동을 그대로 둔다(종전).
     let cross = false;
     try { cross = new URL(link.url, location.href).origin !== location.origin; } catch (_) { /* 파싱 실패 — 같은 곳으로 본다 */ }
     if (cross && !hasBrowserSurface()) return;
     d.handled = true;
-    if (link.kind === 'file') {
-      const m = /^project\/(\d+)\/(.+)$/.exec(link.path);
-      const run = m ? planPathOpen({ path: link.path, target: { kind: 'project', id: Number(m[1]), rel: m[2] } }) : null;
-      if (run) { window.setTimeout(run, 0); return; }
-    }
     openInWebPart(ctx, link.url); addTab('side', 'web');
   };
   wrap.addEventListener(PANE_LINK_EVENT, onPaneLink);
