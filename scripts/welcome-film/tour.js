@@ -65,7 +65,7 @@ function sw(el, steps, apply) {
   F(el, steps.map(([t, v]) => [t, v, 'hold']), (node, v) => { const on = v > 0.5; if (node.__sw !== on) { node.__sw = on; apply(node, on); } });
 }
 const CAPS = [];
-const cap = (id, t0, t1) => { CAPS.push({ id: id.slice(1), t0, t1, text: $(id).textContent }); rise(id, t0, { dur: 0.7, dy: 16, blur: 6 }); leave(id, t1, { dur: 0.4, dy: -10, blur: 4 }); };
+const cap = (id, t0, t1) => { CAPS.push({ id: id.slice(1), t0, t1, text: $(id).textContent }); rise(id, t0, { dur: 0.5, dy: 12, blur: 4 }); leave(id, t1, { dur: 0.4, dy: -8, blur: 4 }); };
 const appear = (el, t, dy = 6) => { tw(el, t, 0.45, { o: 0 }, { o: 1 }, 'soft'); tw(el, t, 0.6, { y: dy }, { y: 0 }, 'out'); };
 /** 입력칸(input)에 글을 친다 — 자모가 모여 글자가 되는 차례 그대로. */
 function typeValue(input, text, t0, t1, clearAt) {
@@ -119,11 +119,13 @@ const HX = 8, HY = 5;                                  // 화살 끝이 그림�
 const hand = { x: [], y: [], s: [] };
 let handAt = null;
 function handStart(t, x, y) { hand.x.push([t, x - HX, 'hold']); hand.y.push([t, y - HY, 'hold']); handAt = { t, x, y }; tw('#cursor', t, 0.35, { o: 0 }, { o: 1 }, 'soft'); }
-/** t0 에 떠나 t1 에 (x, y) 에 닿는다. */
-function handTo(t0, t1, x, y) {
-  hand.x.push([t0, handAt.x - HX, 'hold'], [t1, x - HX, 'inOut']);
-  hand.y.push([t0, handAt.y - HY, 'hold'], [t1, y - HY, 'inOut']);
+/** t0 에 떠나 (x, y) 에 닿는다. 걸리는 시간은 거리에 비례한다(0.35 ~ 0.9초 — Emil 레퍼런스 안 17). 닿는 시각을 돌려준다. */
+function handTo(t0, x, y) {
+  const t1 = t0 + Math.max(0.35, Math.min(0.9, 0.3 + Math.hypot(x - handAt.x, y - handAt.y) / 1800));
+  hand.x.push([t0, handAt.x - HX, 'hold'], [t1, x - HX, 'eio']);
+  hand.y.push([t0, handAt.y - HY, 'hold'], [t1, y - HY, 'eio']);
   handAt = { t: t1, x, y };
+  return t1;
 }
 /** 지금 자리에서 누른다 — 손이 살짝 눌리고 물결이 퍼진다. */
 let clickN = 0;
@@ -131,10 +133,10 @@ function press(t) {
   hand.s.push([t - 0.02, 1, 'hold'], [t + 0.09, 0.86, 'out'], [t + 0.3, 1, 'out']);
   const ring = $('#click').cloneNode(); ring.id = 'click' + (clickN++); $('#click').after(ring);
   K(ring, { x: [[0, handAt.x]], y: [[0, handAt.y]], o: [[0, 0]] });
-  tw(ring, t + 0.03, 0.55, { s: 0.3, o: 1 }, { s: 1, o: 0 }, 'out');
+  tw(ring, t + 0.03, 0.3, { s: 0.9, o: 0.7 }, { s: 1, o: 0 }, 'eo');
 }
-/** (go0 ~ go1) 동안 가서 누른다. 누른 시각을 돌려준다. */
-function clickAt(go0, go1, x, y) { handTo(go0, go1, x, y); press(go1 + 0.15); return go1 + 0.15; }
+/** go0 에 떠나 가서 누른다(가는 시간은 handTo 가 거리로 정한다). 누른 시각을 돌려준다. */
+function clickAt(go0, x, y) { const t = handTo(go0, x, y) + 0.15; press(t); return t; }
 
 // ════════════════════════════════════════════════════════════════════════════
 //  시간표 — 장면마다 «시작 시각» 만 정하고 나머지는 그 안에서 센다
@@ -203,31 +205,31 @@ let PAGE_SESS, CLICK_IN;
   // 프로젝트 — 비워 둬도 된다(시킨 말로 이름이 지어져 저절로 생긴다)
   const c6a = [PAGE_HOME + 0.3, PAGE_HOME + 5.0];
   cap('#c6a', c6a[0], c6a[1]);
-  handTo(PAGE_HOME + 0.4, PAGE_HOME + 1.2, rProj.x + 300, rProj.y + rProj.h + 150);
+  handTo(PAGE_HOME + 0.4, rProj.x + 300, rProj.y + rProj.h + 150);
   point('#ringProj', '#tipProj', rProj, PAGE_HOME + 0.6, c6a[1] - 0.15, 'below', 4);
   // 선행 — 몇 글자 치면 목록이 뜨고, 거기서 고른다
   const c6b = [c6a[1] + 0.45, c6a[1] + 6.4];
   cap('#c6b', c6b[0], c6b[1]);
-  const qIn = clickAt(c6b[0] + 0.1, c6b[0] + 0.8, rPre.x + 200, rPre.cy + 2);
+  const qIn = clickAt(c6b[0] + 0.1, rPre.x + 200, rPre.cy + 2);
   typeValue(a('dPre'), '영업', qIn + 0.25, qIn + 0.75, qIn + 2.05);
-  const pick = clickAt(qIn + 1.0, qIn + 1.75, rRow1.x + 120, rRow1.cy + 2);
+  const pick = clickAt(qIn + 1.0, rRow1.x + 120, rRow1.cy + 2);
   sw(a('prePop'), [[0, 0], [qIn + 0.3, 1], [pick + 0.08, 0]], (n, on) => { n.hidden = !on; });
   tw(a('prePop'), qIn + 0.3, 0.2, { o: 0 }, { o: 1 }, 'soft');
   sw(a('preRow1'), [[0, 0], [qIn + 1.6, 1], [pick + 0.08, 0]], (n, on) => n.classList.toggle('tf-hov', on));
   sw(a('dPre'), [[0, 0], [pick + 0.08, 1], [PAGE_HOME2, 0]], (n, on) => { n.style.display = on ? 'none' : ''; });
   sw(a('preChip'), [[0, 0], [pick + 0.08, 1], [PAGE_HOME2, 0]], (n, on) => { n.style.display = on ? '' : 'none'; });
-  handTo(pick + 0.3, pick + 1.0, rPre.x + 330, rPre.y + rPre.h + 150);
+  handTo(pick + 0.3, rPre.x + 330, rPre.y + rPre.h + 150);
   point('#ringPre', '#tipPre', rPre, pick + 0.3, c6b[1] - 0.15, 'below', 4);
   // 시키기
   const c6 = [c6b[1] + 0.45, c6b[1] + 6.4];
   cap('#c6', c6[0], c6[1]);
-  CLICK_IN = clickAt(c6[0] + 0.1, c6[0] + 0.8, rIn.x + 150, rIn.y + 30);
+  CLICK_IN = clickAt(c6[0] + 0.1, rIn.x + 150, rIn.y + 30);
   const ty = [CLICK_IN + 0.4, CLICK_IN + 3.05];
-  handTo(CLICK_IN + 0.3, ty[0] + 0.5, rIn.x + 700, rIn.y + 46);   // 치는 글을 가리지 않게 비켜 선다
+  handTo(CLICK_IN + 0.3, rIn.x + 700, rIn.y + 46);   // 치는 글을 가리지 않게 비켜 선다
   sw(a('launchPh'), [[0, 1], [ty[0], 0], [PAGE_HOME2, 1]], (n, on) => { n.style.display = on ? '' : 'none'; });
   type(a('launchIn'), ASK, ty[0], ty[1], { clearAt: PAGE_HOME2 });
-  const SEND = clickAt(ty[1] + 0.25, ty[1] + 0.95, rSend.cx + 2, rSend.cy + 2);
-  K(a('send'), { s: [[SEND - 0.02, 1, 'hold'], [SEND + 0.08, 0.95, 'out'], [SEND + 0.28, 1, 'out']] });
+  const SEND = clickAt(ty[1] + 0.25, rSend.cx + 2, rSend.cy + 2);
+  K(a('send'), { s: [[SEND - 0.02, 1, 'hold'], [SEND + 0.10, 0.97, 'eo'], [SEND + 0.28, 1, 'eo']] });
   PAGE_SESS = SEND + 0.12;
   //  막대 — 칸을 누른 뒤부터 보인다. 치는 동안은 켜져 있고, 쉴 때만 깜빡인다.
   F(a('caret'), [[0, 0, 'hold'], [CLICK_IN + 0.05, 1, 'hold'], [PAGE_SESS, 0, 'hold']], (n, v, t) => {
@@ -239,8 +241,8 @@ let PAGE_SESS, CLICK_IN;
 // ── 세션 — 지식을 읽고 답한다 ──
 {
   const t = PAGE_SESS;
-  handTo(t + 0.5, t + 1.5, 1300, 820);
-  tw(panes.sess, t, 0.3, { o: 0 }, { o: 1 }, 'soft');
+  handTo(t + 0.5, 1300, 820);
+  tw(panes.sess, t, 0.2, { o: 0, b: 2 }, { o: 1, b: 0 }, 'eo');   // 앞 화면 위로 새 본문이 올라온다 — 빈 창이 끼지 않게
   const line = (n, at) => { K(a(n), { o: [[0, 0]] }); appear(a(n), at, 4); };
   sw(a('lw'), [[0, 0], [t + 0.5, 1], [t + 1.7, 0]], (n, on) => { n.style.display = on ? '' : 'none'; });
   const read = t + 1.7;
@@ -252,12 +254,12 @@ let PAGE_SESS, CLICK_IN;
 
 // ── 곁칸 — 프로젝트 · 자료 · 웹 ──
 {
-  const open = clickAt(T.side2, T.side2 + 0.9, rSideBtn.cx, rSideBtn.cy);
+  const open = clickAt(T.side2, rSideBtn.cx, rSideBtn.cy);
   sw(a('sideBtn'), [[0, 0], [open + 0.05, 1]], (n, on) => n.classList.toggle('on', on));
   K(a('aside'), { w: [[0, 0], [open + 0.05, 0, 'hold'], [open + 0.65, ASIDE_W, 'out']] });
   const c9 = [open + 0.3, open + 3.6];
   cap('#c9', c9[0], c9[1]);
-  handTo(open + 0.4, open + 1.3, rDk.proj.cx - 30, rDk.proj.y + rDk.proj.h + 120);
+  handTo(open + 0.4, rDk.proj.cx - 30, rDk.proj.y + rDk.proj.h + 120);
 
   //  탭 바꾸기 — 독의 칸이 눌리면 그 칸만 보인다
   const tabs = { proj: [a('dkProj'), a('aProj')], files: [a('dkFiles'), a('aFiles')], web: [a('dkWeb'), a('aWeb')] };
@@ -282,35 +284,35 @@ let PAGE_SESS, CLICK_IN;
   sw(a('t3Meta'), [[0, 0], [DONE2 + 0.5, 1]], (n, on) => { n.className = on ? 'pp-now' : 'pp-mute'; n.textContent = on ? '지금 하는 일' : '다음 차례'; });
   sw(a('tkCount'), [[0, 0], [DONE2, 1]], (n, on) => { n.textContent = on ? '2/3 끝냄' : '1/3 끝냄'; });
   F(a('tkBar'), [[0, 33.3, 'hold'], [DONE2, 33.3, 'hold'], [DONE2 + 0.5, 66.7, 'out']], (n, v) => { n.style.width = v.toFixed(2) + '%'; });
-  handTo(c10[0] + 0.6, DONE2 - 0.3, rT2.x + 40, rT2.cy + 6);
-  handTo(DONE2 + 0.6, DONE2 + 1.4, rT2.x + 220, rT2.cy + 160);
+  handTo(c10[0] + 0.6, rT2.x + 40, rT2.cy + 6);
+  handTo(DONE2 + 0.6, rT2.x + 220, rT2.cy + 160);
 
   // ② 자료 — 프로젝트 공유 폴더, 방금 만든 파일이 올라온다
-  const FILES = clickAt(c10[1] - 0.3, c10[1] + 0.45, rDk.files.cx, rDk.files.cy);
+  const FILES = clickAt(c10[1] - 0.3, rDk.files.cx, rDk.files.cy);
   const c11 = [FILES + 0.15, FILES + 4.8];
   cap('#c11', c11[0], c11[1]);
   point('#ringDock', '#tipDkFiles', rDk.files, FILES + 0.1, c11[1] - 0.2, 'below', 3, true);
   K(a('f4'), { o: [[0, 0]] });
   pop(a('f4'), FILES + 1.4, { dur: 0.55, from: 0.92, dy: -8 });
-  handTo(FILES + 0.4, FILES + 1.2, rDk.files.cx - 120, rDk.files.cy + 260);
+  handTo(FILES + 0.4, rDk.files.cx - 120, rDk.files.cy + 260);
 
   // ③ 웹 — AI 가 페이지를 읽고, 시키면 메일도 써서 보낸다
-  const WEB = clickAt(c11[1] - 0.2, c11[1] + 0.5, rDk.web.cx, rDk.web.cy);
+  const WEB = clickAt(c11[1] - 0.2, rDk.web.cx, rDk.web.cy);
   const c12 = [WEB + 0.15, WEB + 4.6];
   cap('#c12', c12[0], c12[1]);
   point('#ringDock', '#tipDkWeb', rDk.web, WEB + 0.1, c12[1] - 0.2, 'below', 3, true);
   tw(a('page'), WEB + 1.75, 0.45, { o: 0 }, { o: 1 }, 'soft');
   appear(a('webAi'), WEB + 2.6);
-  handTo(WEB + 0.4, WEB + 1.3, rDk.web.cx + 260, rDk.web.cy + 420);
+  handTo(WEB + 0.4, rDk.web.cx + 260, rDk.web.cy + 420);
 
   //  세션 입력칸에 둘째 지시
-  const CL = clickAt(WEB + 4.9, WEB + 5.6, rLbox.x + 120, rLbox.cy + 2);
+  const CL = clickAt(WEB + 4.9, rLbox.x + 120, rLbox.cy + 2);
   const c14 = [CL + 0.1, CL + 3.4];
   cap('#c14', c14[0], c14[1]);
   const ASK2 = '김 팀장님께 제안서_v4 메일로 보내 줘';
   const SUB = CL + 2.75;
   type(a('lbox'), ASK2, CL + 0.35, CL + 2.35, { clearAt: SUB });
-  handTo(CL + 0.3, CL + 1.0, rLbox.x + 640, rLbox.cy - 30);
+  handTo(CL + 0.3, rLbox.x + 640, rLbox.cy - 30);
   F(a('bcaret'), [[0, 0, 'hold'], [CL + 0.05, 1, 'hold'], [SUB, 0, 'hold']], (n, v, t) => {
     const typing = t >= CL + 0.35 && t <= CL + 2.6;
     n.style.opacity = v > 0.5 && (typing || ((t - CL) % 1.06) < 0.58) ? '1' : '0';
@@ -378,7 +380,7 @@ let PAGE_SESS, CLICK_IN;
 }
 
 // ── 앱 찾기 ──
-const PAD_OPEN = clickAt(T.apps, T.apps + 1.0, rApps.cx + 4, rApps.cy - 6) + 0.1;
+const PAD_OPEN = clickAt(T.apps, rApps.cx + 4, rApps.cy - 6) + 0.1;
 {
   const pad = a('pad');
   sw(pad, [[0, 0], [PAD_OPEN, 1]], (n, on) => { n.hidden = !on; });
@@ -391,8 +393,8 @@ const PAD_OPEN = clickAt(T.apps, T.apps + 1.0, rApps.cx + 4, rApps.cy - 6) + 0.1
 
 K('#cursor', hand);
 
-// ── 쪽 바꾸기 — 제품처럼 누르면 바로 바뀐다 ──
-sw(panes.home, [[0, 1], [PAGE_SESS, 0], [PAGE_HOME2, 1]], (n, on) => { n.hidden = !on; });
+// ── 쪽 바꾸기 — 제품처럼 누르면 바로 바뀐다. 앞 화면은 새 화면이 다 올라온 뒤(0.2초)에 걷는다 — 그 사이 빈 창이 끼지 않게 ──
+sw(panes.home, [[0, 1], [PAGE_SESS + 0.2, 0], [PAGE_HOME2, 1]], (n, on) => { n.hidden = !on; });
 sw(panes.sess, [[0, 0], [PAGE_SESS, 1], [PAGE_HOME2, 0]], (n, on) => { n.hidden = !on; });
 
 // ── 맺음 ──
