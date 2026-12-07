@@ -35,6 +35,7 @@ import { openProjPickModal, openProjPickPopover } from './proj-pick.js';   // �
 import { readListFavMsg } from '../lib/list-fav.js';   // #3870 — 액자가 알려 온 리스트 즐겨찾기 변경
 import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';   // #3870 — 홈 「초대받은 세션」·「초대한 세션」 층
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
+import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
 import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
 import { mergeLogRows } from './log-rows.js';     // #2022 후속 — 기록 목록 두 겹(얕은 판 + 깊은 캐시) 합치기(순수)
@@ -86,6 +87,7 @@ import { createSideTruth } from '../lib/side-boot.js';   // #3870 — 목록의 
 import { createWriteHolds } from '../lib/write-hold.js'; // #3870 — 방금 치운 · 버린 줄을 떠 있던 읽기가 되세우지 않게
 import { markTrashed, stampTrashedRows, trashedTabKeys, unmarkTrashed } from './trash-hold.js';   // #3870 — 휴지통 표식을 목록 재료에 비추기(순수)
 import { projectPageHref, projectPageId } from '../lib/proj-page.js';   // #3870 프로젝트 화면 주소 한 벌(사이드바 [→]·통합검색)
+import { mountTips } from './tip.js';   // #5869 안 06 — 아이콘 단추의 이름표
 import { mountCtxMenus } from './ctx-registry.js';   // #3784 우클릭 메뉴 배선(표 data-ctx 를 읽는다)
 import { mountCtxShell } from './ctx-shell.js';     // #3784 셸이 아는 것(세션·프로젝트·앱·알림)의 메뉴   // 통합검색(⌘K) — 지식·프로젝트·자료·세션·세션이력 한 칸
 import { homeRowExcluded, instBrowserHost, rowStands, type InstFacts } from '../lib/row-stands.js';
@@ -632,7 +634,7 @@ export async function bootV2(): Promise<void> {
       if (e.shiftKey && !e.altKey && k === 's') { e.preventDefault(); toggleDock(); return; }
       if (e.shiftKey || window.matchMedia(MOBILE_MQ).matches) return;
       //  ⌥ 를 누르면 맥은 key 를 다른 글자(∫)로 바꾼다 — 글쇠 자리(code)로 본다.
-      if (code === 'KeyB' || k === 'b') { e.preventDefault(); if (e.altKey) toggleRightSide(); else toggleSideBar(); return; }
+      if (code === 'KeyB' || k === 'b') { e.preventDefault(); if (e.altKey) toggleRightSide(); else toggleSideBar(true); return; }
       if (!e.altKey && (code === 'Backslash' || k === '\\')) { e.preventDefault(); toggleBothSides(); }
     });
     //  즐겨찾기는 [프로젝트] 착지를 정하는 재료다(#2061) — 구역에 들어간 뒤 당기면 첫 진입이 답을 못 기다린다. 미리 당겨 둔다.
@@ -910,6 +912,7 @@ export async function bootV2(): Promise<void> {
   //   떨어진다**(원준님 실측 2026-09-12, 스크린샷의 macOS 메뉴). 표면 표도 같은 이유로 body 에 단다.
   document.body.dataset.ctxSurface = 'shell';
   mountCtxMenus(document.body, { longPress: true, menuKey: true });
+  mountTips();   // 레일 · 맨 윗줄 · 사이드바 머리줄 아이콘 단추의 이름표(v2/tip.ts, #5869 안 06)
   mountCtxShell({
     data: () => data,
     openRoute: (href, newTab) => {
@@ -3152,11 +3155,13 @@ function toggleDock(): void {
 /** #5319 ☰ · ⌘B — 왼쪽 사이드바를 접고 편다. 레일까지 숨어 있으면 펼 때 레일은 그대로 둔다(사이드바 머리의 구역 드롭다운이 레일을 되살린다). */
 /** 지금 화면에 접고 펼 왼쪽 사이드바가 있나 — 사이드바가 없는 앱(app-ctx)의 넓은 폭엔 없다(#5568). 좁은 폭은 서랍이라 이 물음 밖이다. */
 function hasSideToFold(): boolean { return !(root?.classList.contains('app-ctx') && !window.matchMedia(MOBILE_MQ).matches); }
-function toggleSideBar(): void {
+function toggleSideBar(viaKey = false): void {
   //  #5568 — 사이드바가 없는 앱(app-ctx)에는 접고 펼 사이드바가 없다. 종전엔 여기서도 «닫힘» 기억을 뒤집어, 화면은 맨 윗줄만 바뀌고
   //   홈으로 돌아가면 사이드바가 닫혀 있었다. 이제 그 화면에선 ☰ 가 사이드바 단추로 서지 않고(47-v2-rail.css — 브라우저에선 그 자리가 검색 단추다 #5807 · 데스크톱 앱에선 감춘다) 단축키(⌘B)도 같은 답을 한다.
   //   레일까지 숨겨 둔 사람에겐 ☰ 가 남는다(다른 데로 가는 길이 그것뿐이다) — 그 ☰ 는 레일을 되살린다.
   if (!hasSideToFold()) { if (railIsHidden()) { toggleRail(); syncRailBtn(); } return; }
+  //  키보드로 일으킨 동작은 애니메이션하지 않는다 — 그 한 번만 전환을 끈다(마우스로 누르면 다시 켜진다). (Emil 레퍼런스 안 02)
+  root?.classList.toggle('kbd-instant', viaKey);
   setSideClosed(!sideIsClosed());
 }
 /** #5319 ⌘⌥B — 지금 탭의 우측 사이드바(칸 셸 곁칸)를 접고 편다. 칸 셸이 아닌 화면(홈 · 앱)엔 곁칸이 없어 아무 일도 안 한다. */
@@ -3282,7 +3287,15 @@ function newSessionFor(projectId: number): void {
 //  손님 화면(#1719 미리보기 · #4233 우측 사이드바에 고정)은 이 판 **옆**, 우패널 기둥(asideEl)에 산다 — 아래 guestBook.
 type AsideHost = HTMLElement & {
   __trail?: { id: string; w: TimelineHandle }; __files?: { id: string; h: FilesHandle }; __filesOn?: boolean;
+  /** 곁칸 상태 줄에 직전에 그린 상태(Emil 안 14 — 바뀐 판에만 이전 글자를 한 겹 남기려고). */
+  __stWas?: { id: string; k: string; label: string };
 };
+/** 곁칸 상태 줄의 직전 상태 — 같은 세션이고 상태가 바뀌었을 때만 돌려준다. 이번 상태를 적어 둔다. */
+function factsWas(host: AsideHost, s: Sess): { k: string; label: string } | null {
+  const prev = host.__stWas;
+  host.__stWas = { id: s.id, k: s.stateKey, label: s.stateLabel };
+  return prev && prev.id === s.id && prev.k !== s.stateKey ? prev : null;
+}
 /** 손님 화면(같은 오리진 iframe, v2/aside-slot.ts). 무엇을 걷고 · 다시 쓰고 · 보일지는 장부(lib/aside-guests.ts)가 정한다:
  *   · 미리보기(프로젝트 상세 · 관리탭 · 타임라인 산출물 링크) — 연 탭의 것. 그 탭이 보일 때만 보이고 탭을 닫으면 걷힌다.
  *   · 고정 문서(위키 덧창의 [우측 사이드바에 고정]) — 셸에 하나. 화면을 옮겨도 · 탭을 닫아도 남고, 클래식 앱 액자 화면에서는 물러난다.
@@ -3399,7 +3412,7 @@ function drawAsideSession(tab: ShellTab, s: Sess | null): TimelineHandle | null 
   const looseMode = sessionLivelyMode(raw);
   const looseName = looseMode === 'normal' ? NO_PROJECT_NAME : unassignedSessionCopy(looseMode).title;
   const factsEl = el('div', { class: 'v2-sfacts' },
-    el('span', { class: 'v2-dot ' + dotCls(s.stateKey), 'aria-hidden': 'true' }), el('span', { text: s.stateLabel }),
+    el('span', { class: 'v2-dot ' + dotCls(s.stateKey), 'aria-hidden': 'true' }), stateText(s.stateLabel, factsWas(host, s)),
     el('span', { class: 'sep', text: '·' }), s.projectId ? el('a', { href: '#/p/' + s.projectId, text: projName(data, s.projectId) }) : el('span', { text: looseName }),
     raw.harness ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'mono', text: String(raw.harness) })] : null,
     s.node ? [el('span', { class: 'sep', text: '·' }), el('span', { text: String(s.node) })] : null,

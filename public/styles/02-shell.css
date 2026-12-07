@@ -17,15 +17,20 @@
 .pulse-dot {
   width: 7px; height: 7px; border-radius: 50%; background: var(--mint);
   align-self: center;
-  box-shadow: 0 0 0 3px rgba(22, 199, 154, .16);
-  animation: breathe 2.8s ease-in-out infinite;
+  position: relative;
 }
-/* Lively · (초록 점) · for <조직명> 사이 여백 정돈: gap 을 10px 로 키우고, 숨쉬는 후광의 peak 를 5px 로 줄여
-   pulse 가 커질 때 후광이 'Lively'·'for <조직명>' 글자에 부딪히지 않게(=여백이 부자연스럽던 원인 제거). */
-@keyframes breathe {
-  0%, 100% { box-shadow: 0 0 0 3px rgba(22, 199, 154, .18); }
-  50%      { box-shadow: 0 0 0 5px rgba(22, 199, 154, .07); }
+/* 로고의 움직임(Emil 레퍼런스 안 16) — 옅은 원은 그림자가 아니라 겹친 원(지름 13px · 농도 .18). 기본은 가만히 있다.
+   움직이는 곳은 부팅 화면 하나다(index.html 의 #boot-splash — 기다리는 동안에만). 넓어지는 끝은 지름 17px 로 종전과 같아서
+   'Lively' · 'for <조직명>' 글자에 닿지 않는다. 움직일 때 transform · opacity 만 써서 다시 칠하지 않는다. */
+.pulse-dot::after {
+  content: ''; position: absolute; inset: -3px; border-radius: 50%;
+  background: rgba(22, 199, 154, .18); pointer-events: none;
 }
+@keyframes lively-wait { to { transform: scale(1.31); opacity: .39; } }
+/* 로그인 문이 뜰 때 워드마크가 한 번 — 95% 에서 제 크기로. 끝나면 다시 움직이지 않는다. */
+.gate-mark { transform-origin: 0 50%; animation: lively-in var(--dur-3) var(--ease-out) both; }
+@keyframes lively-in { from { opacity: 0; transform: scale(.95); } }
+@media (prefers-reduced-motion: reduce) { .gate-mark { animation: none; } }
 /* #req 좁아지면(반쪽 창) 탭 라벨이 글자 단위로 세로로 접히던 문제 — 탭은 안 찌그러지게(flex:none) + 라벨 nowrap,
    다 못 담으면 네비 자체가 가로 스크롤(스크롤바 숨김). 워드마크·우측은 안 밀리게 flex:none. */
 .tabs { display: flex; gap: 4px; height: 100%; margin: 0 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }

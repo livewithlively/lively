@@ -73,6 +73,8 @@ ${LINKS}
 <style>
 ${FREEZE}
 ${SHELL_CSS}
+/* 홈 → 세션 — 새 칸이 앞 칸 위에 겹쳐 0.2초 동안 올라온 뒤 앞 칸을 걷는다(tour.js 쪽 바꾸기). 겹치려면 같은 자리에 놓여야 한다. */
+.v2-main > .v2-tabpane[data-f="pSess"] { position: absolute; inset: 0; }
 </style>
 </head>
 <body>

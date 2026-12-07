@@ -28,7 +28,7 @@
 //   ai-accounts·sessions 까지 부르면 안 볼 수도 있는 화면 때문에 창이 늦게 뜨고, 그러면 '잠깐 들르는 창'이
 //   아니게 된다.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, el, errorNote, featureOn, logout, markShellSwitch, personName, profileAvatar, setUiModeOverride, state, sv, toast, uiText } from '../core.js';
+import { api, closeOverlay, el, errorNote, featureOn, logout, markShellSwitch, openOverlay, personName, profileAvatar, setUiModeOverride, state, sv, toast, uiText } from '../core.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { field, skeleton } from '../ui-primitives.js';
 import { listSessionApps, type SessionApp } from './app-session.js';   // #4769 [알림] 의 앱 줄 — 알림을 보내는 앱마다 on/off
@@ -98,7 +98,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   const close = (): void => {
     if (!openBack) return;
     openBack = null;
-    back.remove();
+    closeOverlay(back);
     document.removeEventListener('keydown', onKey, true);
     if (opener && document.contains(opener)) opener.focus();
   };
@@ -159,6 +159,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
 
   panel.append(head, el('div', { class: 'v2me-body' }, navEl, contEl));
   back.append(panel);
+  openOverlay(back);
   document.body.append(back);
   openBack = back;
   // 초점을 창 안으로 — 첫 항목(프로필)에 둔다. 키보드만 쓰는 사람이 Tab 한 번에 목록을 훑을 수 있는 자리다.

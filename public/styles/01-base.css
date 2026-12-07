@@ -4,13 +4,13 @@
 :root {
   /* 베이스 */
   --bg:            #FFFFFF;
-  --bg-tint:       #F6FAFF;
-  --bg-tint-2:     #EEF5FF;
+  --bg-tint:       #F5F6F8;   /* hover · 얕은 면 — 쉬는 면은 무채에 가깝게(색상 220° · 채도 16~18%) — Emil 레퍼런스 안 18 */
+  --bg-tint-2:     #EEF0F3;
   --bg-punch:      #EEF4FF;
   --bg-note:       #F0F5FF;
   --bg-success:    #F3FBF8;
-  --bg-sel:        #F4F8FF;  /* 선택/키보드 커서 행 배경 (가이드 §4 강조 열) */
-  --canvas:        #E6EBF3;
+  --bg-sel:        #EAF1FE;  /* 선택/키보드 커서 행 배경 — 파란 면은 선택에만. 흰 카드 대비 1.13 (가이드 §4 강조 열 · 안 18) */
+  --canvas:        #E9EBEF;
 
   /* 브랜드 */
   --blue:          #2263EF;   /* 5.12 — 글자·라인용. 채움은 --blue-fill(#2D6BF0) 이 따로 유지한다 */
@@ -30,18 +30,18 @@
      실선·면에 쓰던 옅은 값은 --muted-3-line 으로 갈라 두었다(아래). ── */
   --ink-sub:       #49566B;   /* 7.43 */
   --ink-note:      #2D4A7A;   /* 8.85 */
-  --muted-head:    #535F78;   /* 6.41 — 섹션 머리 라벨 */
-  --muted:         #576889;   /* 5.61 — 보조 본문(가장 많이 쓰는 흐린 글자) */
-  --muted-2:       #5D7197;   /* 4.91 — 3차 글자·자리표시자 */
-  --muted-3:       #5D77A5;   /* 4.52 — 가장 옅은 글자(메타·크기·출처) */
+  --muted-head:    #565E6C;   /* 6.54 — 섹션 머리 라벨 */
+  --muted:         #5B6474;   /* 5.97 — 보조 본문(가장 많이 쓰는 흐린 글자) */
+  --muted-2:       #616A7B;   /* 5.45 — 3차 글자·자리표시자 */
+  --muted-3:       #636C7E;   /* 5.28 — 가장 옅은 글자(메타·크기·출처). 사이드바 판 · 선택 줄 위에서도 4.5 이상 */
 
   /* 라인/보더 */
   --muted-3-line:  #C2CCDD;   /* 옛 --muted-3 값 그대로 — 실선·작은 면 전용(글자 아님). 갈라 두지 않으면
                                  글자를 AA 로 올릴 때 머리카락 선까지 같이 굵어 보인다. */
-  --line:          #E6ECF5;
-  --line-row:      #EDF1F8;
-  --line-net:      #DCE6F5;
-  --line-net-2:    #CFE0F7;
+  --line:          #E7E9EE;
+  --line-row:      #EEF0F3;
+  --line-net:      #DFE2E8;
+  --line-net-2:    #D2D6DE;
   --line-note:     #D6E4FF;
 
   /* 네트워크 보조 노드 */
@@ -85,8 +85,8 @@
   --gray-muted:    #AAB1BD;
   --gray-line:     #D9DEE6;
   --gray-line-2:   #D5DDEA;
-  --gray-bg:       #F4F7FC;
-  --gray-bg-2:     #F1F5FC;
+  --gray-bg:       #F6F7F9;
+  --gray-bg-2:     #F4F5F7;   /* 사이드바 판 */
   --purple:        #8B7BD8;
   --purple-text:   #6C6483;
   --teal-deep:     #12797B;
@@ -163,6 +163,15 @@
      크기 토큰이라 테마와 무관(theme-invariant) — 36-chat.css 가 var(--hd-r, 36px) 로 읽는다. */
   --hd-r:          36px;   /* (theme-invariant) 큰 머리 한 줄 높이 */
   --hd-b:          36px;   /* (theme-invariant) 큰 머리 단추 높이 */
+  /* ── 모션 ── 길이 네 단 · 곡선 셋(#5869 Emil Kowalski 레퍼런스). 새 전환은 이 이름만 쓴다. (theme-invariant) */
+  --ease-out:      cubic-bezier(.23, 1, .32, 1);     /* (theme-invariant) 들어오고 나가는 것 — 기본 */
+  --ease-in-out:   cubic-bezier(.77, 0, .175, 1);    /* (theme-invariant) 화면 안에서 자리를 옮기는 것 */
+  --ease-sheet:    cubic-bezier(.32, .72, 0, 1);     /* (theme-invariant) 서랍 · 시트(Vaul) */
+  --dur-1:         120ms;   /* (theme-invariant) 누름 · 작은 상태 */
+  --dur-2:         180ms;   /* (theme-invariant) 메뉴 · 툴팁 · 팝오버 */
+  --dur-3:         240ms;   /* (theme-invariant) 모달 · 큰 판 */
+  --dur-3-out:     190ms;   /* (theme-invariant) 모달 · 큰 판이 나갈 때 — 들어올 때보다 20% 빠르게(안 10) */
+  --dur-4:         500ms;   /* (theme-invariant) 서랍 전용 */
 }
 
 /* ── §2 베이스 타이포 ── */

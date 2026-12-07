@@ -180,6 +180,19 @@
 /* 미리보기/명령 오버레이 */
 .ov-back { position: fixed; inset: 0; background: rgba(var(--shadow-ink), .42); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 20px; z-index: 200; overflow: auto; }
 .ov-box { background: var(--bg); border-radius: 16px; box-shadow: 0 24px 64px rgba(var(--shadow-ink), .28); max-width: 760px; width: 100%; padding: 22px 24px; }
+/* ── 모달이 들어오고 나가는 법(Emil 레퍼런스 안 10 — lib/overlay openOverlay · closeOverlay) ──
+   가림막은 opacity 만, 창은 크기만(창은 가림막의 자식이라 opacity 를 함께 받는다). 원점은 창이 서는 자리 = 화면 가운데.
+   키프레임이 아니라 transition 이다 — 여는 도중에 닫아도 그 순간의 값에서 이어진다.
+   움직임 줄이기는 04-domain-curation.css 의 전역 규칙이 끈다. */
+.ov-back, .v2me-back { transition: opacity var(--dur-3) var(--ease-out); }
+.ov-box, .v2me { transform-origin: center; transition: transform var(--dur-3) var(--ease-out); }
+@starting-style {
+  .ov-back, .v2me-back { opacity: 0; }
+  .ov-box, .v2me { transform: scale(.96); }
+}
+.ov-back.closing, .v2me-back.closing { opacity: 0; pointer-events: none; transition-duration: var(--dur-3-out); }
+.ov-back.closing > .ov-box, .v2me-back.closing > .v2me { transform: scale(.96); transition-duration: var(--dur-3-out); }
+.ov-back.ov-instant, .v2me-back.ov-instant, .ov-instant > .ov-box, .ov-instant > .v2me { transition: none; }   /* 키보드로 연 창 */
 .ov-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .ov-head h3 { margin: 0; font-size: 17px; font-weight: 800; color: var(--ink); }
 /* 확인 다이얼로그(#1062) — 브라우저 confirm 대체. 짧은 팝업이라 화면 중앙, 좁게, 액션은 우하단.

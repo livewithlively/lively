@@ -22,7 +22,10 @@
 #v2-root.rail-mode.no-aside { grid-template-columns: var(--v2-rail-w) var(--v2-side-w) 6px minmax(0, 1fr) 0 0; }
 #v2-root.rail-mode.solo { grid-template-columns: minmax(0, 1fr) 6px var(--v2-aside-w); }
 #v2-root.rail-mode.solo.no-aside { grid-template-columns: minmax(0, 1fr) 0 0; }
-@media (prefers-reduced-motion: no-preference) { #v2-root { transition: grid-template-columns 160ms ease; } }
+@media (prefers-reduced-motion: no-preference) {
+  #v2-root { transition: grid-template-columns 160ms var(--ease-out); }
+  #v2-root.kbd-instant { transition: none; }   /* 키보드(⌘B)로 일으킨 접기 · 펴기는 전환 없이 (Emil 레퍼런스 안 02) */
+}
 
 /* #5319 — 레일 면은 네이비(--rail-bg), 그 위 글자·아이콘·선은 전부 --rail-* 토큰(01-base). --ink · --muted 계열을 쓰면 라이트에서 네이비 위 네이비로 묻힌다. */
 .v2-rail { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--rail-bg); border-right: 1px solid var(--rail-bg); user-select: none; color: var(--rail-fg); }
@@ -515,6 +518,18 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-st.wait { background: var(--warn-bg); color: var(--warn-ink); box-shadow: inset 0 0 0 1px var(--warn-line); }
 .v2-sa-st.done { background: var(--ok-bg); color: var(--ok-ink); }
 .v2-sa-st.quiet { padding: 0; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.v2-sa-st .v2-dot.busy { animation: none; }   /* 칩은 글자가 말한다(Emil 안 14) */
+/* 상태 글자가 바뀐 판에만(Emil 안 14) — 이전 글자(.was)가 같은 자리에서 흐려지며 나가고 새 글자(.in)가 풀리며 들어온다. 점 · 바탕색은 즉시. */
+.v2-st { position: relative; display: inline-block; }
+.v2-st > .was { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; animation: v2-st-out var(--dur-2) var(--ease-out) both; }
+.v2-st.chg > .in { display: inline-block; animation: v2-st-in var(--dur-2) var(--ease-out) both; }
+.v2-st > .was[data-was="busy"] { color: var(--blue); }
+.v2-st > .was[data-was="waiting"] { color: var(--warn-ink); }
+.v2-st > .was[data-was="done"] { color: var(--ok-ink); }
+.v2-sfacts .v2-st > .was { color: inherit; }
+@keyframes v2-st-in { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
+@keyframes v2-st-out { from { opacity: 1; filter: blur(0); } to { opacity: 0; filter: blur(2px); } }
+@media (prefers-reduced-motion: reduce) { .v2-st > .was { display: none; } .v2-st.chg > .in { animation: none; } }
 /* 묶음 머리 + 행 */
 .v2-sa-list { padding: 0 20px; }
 .v2-sa-head, .v2-sa-gh, .v2-sa-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px 112px 44px 92px 96px 32px; align-items: center; }
@@ -1030,3 +1045,16 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2xfer .v2-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 .v2xfer .v2xfer-h-ic .v2-ic { width: 20px; height: 20px; }
 .v2xfer .v2xfer-drop-ic .v2-ic { width: 20px; height: 20px; }
+/* 아이콘 단추의 이름표(v2/tip.ts, #5869 안 06). 겉모습은 독 이름표(.pn-dock-tip, 42-v2-dock.css:119)의 값 그대로 — 화면에 툴팁이 두 가지 생김새가 되지 않게. */
+.v2-tip { position: fixed; z-index: 1700; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; gap: 2px; width: max-content; max-width: 280px;
+  padding: 5px 10px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 86%, transparent); color: var(--bg);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4);
+  font-size: 12.5px; font-weight: 600; line-height: 1.3; letter-spacing: -.005em; box-shadow: 0 6px 18px rgba(var(--shadow-ink), .22);
+  opacity: 0; transform: scale(.97); transition: transform .125s ease-out, opacity .125s ease-out; }
+.v2-tip[data-open] { opacity: 1; transform: none; }
+.v2-tip[data-instant] { transition-duration: 0ms; }   /* 이어서 뜨는 것 · 키보드 포커스 · 눌러서 사라지는 것 */
+.v2-tip-n { display: flex; align-items: baseline; gap: 8px; }
+.v2-tip-k { margin-left: auto; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--bg) 18%, transparent);
+  font-family: var(--mono, ui-monospace, monospace); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: .02em; }
+.v2-tip-d { font-weight: 400; opacity: .78; white-space: normal; line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) { .v2-tip { transition: none; transform: none; } }

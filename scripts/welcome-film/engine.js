@@ -25,6 +25,8 @@ export const EASE = {
   soft: bez(0.4, 0, 0.2, 1),
   in: bez(0.6, 0, 0.85, 0.2),       // 퇴장
   back: bez(0.3, 1.5, 0.5, 1),      // 살짝 넘쳤다 앉는다(점 · 타일)
+  eo: bez(0.23, 1, 0.32, 1),        // 들어오고 나가는 것 — 제품 토큰 --ease-out 과 같은 곡선(Emil 레퍼런스 안 17)
+  eio: bez(0.77, 0, 0.175, 1),      // 화면 안에서 자리를 옮기는 것 — --ease-in-out
 };
 
 // ── 트랙 ────────────────────────────────────────────────────────────────────
@@ -109,31 +111,28 @@ export function seek(t) {
 }
 
 // ── 자주 쓰는 움직임 ─────────────────────────────────────────────────────────
-/** 아래에서 떠오르며 또렷해진다. */
-export function rise(target, t, { dur = 0.9, dy = 28, blur = 10, stagger = 0, ease = 'out' } = {}) {
+/** 아래에서 떠오르며 또렷해진다 — 투명도 · 올라옴 · 흐림을 한 곡선(ease-out) · 한 길이로. */
+export function rise(target, t, { dur = 0.9, dy = 28, blur = 10, stagger = 0, ease = 'eo' } = {}) {
   $all(target).forEach((el, i) => {
     const at = t + i * stagger;
-    tw(el, at, dur * 0.7, { o: 0 }, { o: 1 }, 'soft');
-    tw(el, at, dur, { y: dy }, { y: 0 }, ease);
-    if (blur) tw(el, at, dur * 0.8, { b: blur }, { b: 0 }, 'soft');
+    tw(el, at, dur, { o: 0, y: dy }, { o: 1, y: 0 }, ease);
+    if (blur) tw(el, at, dur, { b: blur }, { b: 0 }, ease);
   });
 }
-/** 위로 물러나며 흐려진다. */
+/** 위로 물러나며 흐려진다 — 나가는 것도 ease-out. */
 export function leave(target, t, { dur = 0.5, dy = -18, blur = 8, stagger = 0 } = {}) {
   $all(target).forEach((el, i) => {
     const at = t + i * stagger;
-    tw(el, at, dur, null, { o: 0 }, 'soft');
-    tw(el, at, dur, null, { y: dy }, 'in');
-    if (blur) tw(el, at, dur, null, { b: blur }, 'soft');
+    tw(el, at, dur, null, { o: 0, y: dy }, 'eo');
+    if (blur) tw(el, at, dur, null, { b: blur }, 'eo');
   });
 }
-/** 작게 있다가 톡 튀어나온다(타일 · 칩 · 말풍선). */
-export function pop(target, t, { dur = 0.6, from = 0.86, stagger = 0, dy = 10 } = {}) {
+/** 조금 작게 있다가 제 크기로 선다(타일 · 칩 · 말풍선) — 0.9 아래에서 시작하지 않고, 넘쳤다 앉지 않는다. */
+export function pop(target, t, { dur = 0.3, from = 0.93, stagger = 0, dy = 10 } = {}) {
   $all(target).forEach((el, i) => {
     const at = t + i * stagger;
-    tw(el, at, dur * 0.5, { o: 0 }, { o: 1 }, 'soft');
-    tw(el, at, dur, { s: from }, { s: 1 }, 'back');
-    if (dy) tw(el, at, dur, { y: dy }, { y: 0 }, 'out');
+    tw(el, at, dur, { o: 0, s: Math.max(0.9, from) }, { o: 1, s: 1 }, 'eo');
+    if (dy) tw(el, at, dur, { y: dy }, { y: 0 }, 'eo');
   });
 }
 export function fade(target, t, dur, to, from) { tw(target, t, dur, from === undefined ? null : { o: from }, { o: to }, 'soft'); }
