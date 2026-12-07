@@ -372,11 +372,13 @@ export function openPathFromTerminal(p: string): void {
   const alts = wrappedPathAlts.get(p);
   if (alts) {
     pathOpening.add(p);
-    void resolveWrappedPath(alts).then((found) => {
+    void probeWrappedPath(alts).then(({ path: found, verdict }) => {
       pathOpening.delete(p);
       if (generation !== pathOpenGeneration) return;
       if (found) openExactPathFromTerminal(found);
-      else toast('파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
+      //  후보가 **전부 없다**는 «어느 것인지 모르겠다» 가 아니라 «서버에 아직 없다» 다(#5952 — 세션이 만든 파일이 올라오지 않은
+      //   것을 «하나로 확인하지 못했어요» 로 알려 사람이 까닭을 알 수 없었다).
+      else toast(verdict === 'none' ? '이 파일은 아직 서버에 올라오지 않았어요. AI 의 답이 끝난 뒤 다시 눌러 주세요.' : '파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
     });
     return;
   }
@@ -385,11 +387,17 @@ export function openPathFromTerminal(p: string): void {
 
 /** 후보가 하나만 실제로 존재할 때 연다. 권한 거절·통신 실패·동명이면 다른 파일을 추측하지 않는다. */
 export async function resolveWrappedPath(alts: string[]): Promise<string | null> {
-  if (!alts.length || alts.length > 8) return null;
+  return (await probeWrappedPath(alts)).path;
+}
+/** 후보들을 서버에 물어 본 결론 — one(하나만 있다 → path) · none(전부 없다 = 서버에 아직 없는 파일) · many(여럿 있다) ·
+ *  unknown(확인하지 못한 후보가 있다 · 물어볼 수 없는 후보다). path 는 one 일 때만 찬다. */
+export async function probeWrappedPath(alts: string[]): Promise<{ path: string | null; verdict: 'one' | 'none' | 'many' | 'unknown' }> {
+  const unknown = { path: null, verdict: 'unknown' as const };
+  if (!alts.length || alts.length > 8) return unknown;
   const candidates = new Map<string, { p: string; id: number; rel: string }>();
   for (const p of alts) {
     const t = pathLinkTarget(p);
-    if (t?.kind !== 'project') return null;
+    if (t?.kind !== 'project') return unknown;
     // 노드의 절대 경로 앞부분이 달라도 프로젝트 번호와 상대 경로가 같으면 같은 파일이다.
     const key = JSON.stringify([t.id, t.rel]);
     if (!candidates.has(key)) candidates.set(key, { p, id: t.id, rel: t.rel });
@@ -404,9 +412,10 @@ export async function resolveWrappedPath(alts: string[]): Promise<string | null>
       } catch (_) { return { p, status: 0 }; }
     }));
     // 확인 못 한 후보가 남으면 유일하다고 말할 수 없다.
-    if (found.some((r) => r.status !== 200 && r.status !== 404)) return null;
+    if (found.some((r) => r.status !== 200 && r.status !== 404)) return unknown;
     const hits = found.filter((r) => r.status === 200);
-    return hits.length === 1 ? hits[0].p : null;
+    if (hits.length === 1) return { path: hits[0].p, verdict: 'one' };
+    return { path: null, verdict: hits.length ? 'many' : 'none' };
   } finally { window.clearTimeout(timer); }
 }
 
