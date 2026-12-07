@@ -334,7 +334,8 @@
                 "connect",
                 "archive",
                 "trash",
-                "agents"
+                "agents",
+                "passwords"
               ]
             },
             "route": {

@@ -12,6 +12,8 @@ import { audit } from "../../org/store/audit.js";
 
 /** 「에이전트」 앱의 빌트인 패키지 id(apps/builtin/agent-record) — 스위치가 켜진 워크스페이스에만 깔린다(apps/seed). */
 export const AGENT_RECORD_APP_ID = "agent-record";
+/** 「애자일」 앱의 빌트인 패키지 id(apps/builtin/agile · #5975) — 계획의 기록이 에이전트 기록과 같은 스위치 아래 있어 함께 깔린다. */
+export const AGILE_APP_ID = "agile";
 
 /** Postgres: 없는 칸(42703) · 없는 표(42P01) — 이 기능이 올라오기 전의 DB. */
 const NOT_INSTALLED: ReadonlySet<string> = new Set(["42703", "42P01"]);

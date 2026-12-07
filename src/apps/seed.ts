@@ -18,7 +18,7 @@ import { removeInstalledApp } from "./remove-run.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { isOverrideSource, seedShouldSkipOverride } from "./app-versions.js";
-import { AGENT_RECORD_APP_ID, agentRecordEnabled } from "../v6/record/enabled.js";
+import { AGENT_RECORD_APP_ID, AGILE_APP_ID, agentRecordEnabled } from "../v6/record/enabled.js";
 import { VAULT_APP_ID, vaultEnabled } from "../vault/enabled.js";
 
 export interface SeedBuiltinAppsResult { seeded: string[]; skipped: string[]; updated: string[]; retired: string[] }
@@ -41,9 +41,10 @@ export interface SeedDeps {
 
 // 워크스페이스 스위치에 묶인 빌트인 앱(#5827) — 스위치가 켜진 워크스페이스에만 깐다. 여기 없는 앱은 늘 깐다.
 //  · agent-record(「에이전트」) — 에이전트 기록의 스위치(v6/record/enabled.ts · 기본 꺼짐). 켜는 창구(capabilities/record-switch)가 켠 그 자리에서 이 앱만 깐다(only).
+//  · agile(「애자일」 #5975) — 같은 스위치. 계획의 기록(주기 · 계획 항목 · 스크럼 · 회고)이 에이전트 기록과 한 묶음이라 함께 깐다.
 //  · passwords(「암호 관리」 #5918) — 암호 관리의 스위치(vault/enabled.ts · 기본 꺼짐). 켜는 창구(capabilities/vault.ts org_vault_set)가 이 앱만 깐다.
 //  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
-const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [VAULT_APP_ID]: vaultEnabled };
+const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agentRecordEnabled, [VAULT_APP_ID]: vaultEnabled };
 /** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
 export async function builtinAppOn(id: string): Promise<boolean> {
   const gate = GATED_BUILTIN_APPS[id];
