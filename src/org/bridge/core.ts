@@ -14,12 +14,10 @@
 //  bot · external — 다리의 run_as 구성원으로 돌린다. 그 작업은 «자동화» 표시를 단다(개인 구독은 못 쓰고 공용 시트 · 워크스페이스 API 키만).
 //   슬랙 다리가 run_as_human 을 켰으면(사람이 양식을 내는 워크플로만 골랐다) 사람의 질문으로 본다.
 import { grantsField, effectiveScopes } from "../../auth/permissions.js";
-import { itemsPool } from "../../db/client.js";
-import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { logger } from "../../log.js";
 import type { LivelyUser } from "../../context.js";
 import { currentTenant, withTenant, type TenantContext } from "../tenant-context.js";
-import { getMember } from "../store/members.js";
+import { getMember, membersByIdentity } from "../store/members.js";
 import { getApp, getActiveGrant } from "../store/apps.js";
 import { workspaceAccessAllowed } from "../tenancy/gate.js";
 import { canSeeApp } from "../../apps/visibility.js";
@@ -319,12 +317,8 @@ async function forwardClaimed(r: Receiver, item: WorkItem): Promise<void> {
 // ── 실행자 ──────────────────────────────────────────────────────────────────────────────────
 /** 그 서비스의 사람 → 구성원(신원 표 · 관리자가 확인한 것만 · 지금 워크스페이스의 활성 구성원 · 하나일 때만). */
 async function memberByIdentity(system: string, externalId: string): Promise<string | null> {
-  //  구성원 행은 지금 워크스페이스의 것만 — getMember 와 같은 조건(매니지드는 구성원 행이 워크스페이스마다 따로다. 접기가 남긴 짝이 있으면
-  //   조건 없는 조회는 남의 워크스페이스 행을 집는다 · 워크스페이스 둘 시험이 잡았다).
-  const pi = await itemsPool.query(
-    `SELECT DISTINCT om.id FROM person_identity pi JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}
-      WHERE pi.system = $1 AND pi.external_id = $2 AND pi.state = 'confirmed' AND om.state = 'active' LIMIT 2`, [system, externalId]);
-  return pi.rows.length === 1 ? String((pi.rows[0] as { id: string }).id) : null;
+  //  질의는 store/members.ts membersByIdentity 하나다(능력 org_member_by_identity 와 같은 규칙 — 지금 워크스페이스의 구성원 행만 본다).
+  return (await membersByIdentity(system, [externalId])).get(externalId)?.id ?? null;
 }
 
 export async function resolveActor(r: Receiver, item: WorkItem): Promise<ResolvedActor | { error: string; notice: string | null }> {
