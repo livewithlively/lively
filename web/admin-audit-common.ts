@@ -102,23 +102,26 @@ function audPeriodField(opts: Array<[string, string]>, st: any, key: string, onc
 //  응답으로 흘려보내는 방식(/api/ui/audit-export.csv)으로 바꿔 상한을 없앴다 — 사연은 src/audit-export-routes.ts.
 async function audExportCsv(kind: string, filters: URLSearchParams) {
   const q = new URLSearchParams(filters); q.set('kind', kind);
-  toast('CSV 준비 중…');
+  const busy = toast('CSV 준비 중…', { loading: true });   // 기다림과 결과를 한 장에서 — 결과가 오면 같은 토스트가 바뀐다
   let plan: any;
   try { plan = await api('/api/ui/audit-export/plan?' + q.toString()); }
-  catch (e: any) { toast('CSV 준비 실패 — ' + e.message, true); return; }
+  catch (e: any) { busy.fail('CSV 준비 실패 — ' + e.message); return; }
   const total = plan.total || 0;
-  if (!total) { toast('이 조건으로 내려받을 기록이 없습니다'); return; }
+  if (!total) { busy.done('이 조건으로 내려받을 기록이 없습니다'); return; }
   const parts = plan.parts || 1;
   const base = String(plan.filename || 'audit-export.csv').replace(/\.csv$/, '');
   if (parts > 1 && !confirm(total.toLocaleString() + '행입니다 — 엑셀 한 시트에 담기지 않아 파일 ' + parts + '개로 나눠 받습니다.\n'
-      + '브라우저가 「여러 파일 다운로드」를 물으면 허용해 주세요. 계속할까요?')) return;
+      + '브라우저가 「여러 파일 다운로드」를 물으면 허용해 주세요. 계속할까요?')) { busy.dismiss(); return; }
   if (plan.snapshot_id) q.set('snapshot_id', String(plan.snapshot_id));
-  for (let p = 1; p <= parts; p++) {
-    const q2 = new URLSearchParams(q); q2.set('part', String(p));
-    await audDownload('/api/ui/audit-export.csv?' + q2.toString(), base + (parts > 1 ? '-part' + p + 'of' + parts : '') + '.csv');
-    if (p < parts) await new Promise((r) => setTimeout(r, 800)); // 연속 트리거를 브라우저가 묶어 취소하지 않게 간격
-  }
-  toast(total.toLocaleString() + '행 내려받는 중' + (parts > 1 ? ' · 파일 ' + parts + '개' : ''));
+  //  기다리는 토스트는 스스로 사라지지 않는다 — 내려받다 예외가 나도 결과로 바꿔 둔다(돌기만 하는 토스트가 남지 않게).
+  try {
+    for (let p = 1; p <= parts; p++) {
+      const q2 = new URLSearchParams(q); q2.set('part', String(p));
+      await audDownload('/api/ui/audit-export.csv?' + q2.toString(), base + (parts > 1 ? '-part' + p + 'of' + parts : '') + '.csv');
+      if (p < parts) await new Promise((r) => setTimeout(r, 800)); // 연속 트리거를 브라우저가 묶어 취소하지 않게 간격
+    }
+  } catch (e: any) { busy.fail('다운로드 실패 — ' + (e?.message || e)); return; }
+  busy.done(total.toLocaleString() + '행 내려받는 중' + (parts > 1 ? ' · 파일 ' + parts + '개' : ''));
 }
 
 // 인증 다운로드. 세션 쿠키 로그인이면 <a href> 로 브라우저가 응답을 **디스크에 바로 흘려** 받는다(탭 메모리 0) —

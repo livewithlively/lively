@@ -25,8 +25,14 @@
   /* 세션·프로젝트 화면의 **곁칸**(타임라인·자료·지식 — 42-v2-panes.css 가 좁은 폭에서 display:none 으로 접는다)은
      [타임라인] 단추가 여는 **오른쪽 서랍**으로 산다(#4088 — 종전엔 폰·태블릿에서 닿을 길이 없었다). 셸의 빈 우패널
      (.v2-aside — 칸 셸은 맥락을 곁칸에 두므로 늘 비어 있다)은 서랍으로 서지 않는다(안 그러면 빈 흰 판이 곁칸을 덮는다). */
-  #v2-root.m-aside .v2-main .pn-pane[data-zone="side"] { display: flex; position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
-    width: min(92vw, 420px); border-left: 1px solid var(--line); background: var(--bg); box-shadow: 0 0 0 1px var(--line), 0 18px 48px rgba(var(--shadow-ink), .24); }
+  /* 닫힌 동안에도 제자리(화면 오른쪽 밖)에 서 있다가 밀려 들어온다(안 12) — 종전엔 display:none ↔ flex 라 전환을 걸 수 없었다.
+     자리(top · width …)는 닫힌 상태 선택자에 둔다: .m-aside 에만 두면 닫히는 도중에 크기가 바뀐다.
+     시험 세션(.v2-try — 곁칸을 세션 아래에 쌓아 늘 보인다, 40-v2.css)은 서랍이 아니라서 뺀다(:where 라 특이도는 그대로). */
+  #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { display: flex; position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
+    width: min(92vw, 420px); border-left: 1px solid var(--line); background: var(--bg);
+    transform: translateX(100%); visibility: hidden; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); touch-action: pan-y; }
+  #v2-root.m-aside .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { transform: none; visibility: visible; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s;
+    box-shadow: 0 0 0 1px var(--line), 0 18px 48px rgba(var(--shadow-ink), .24); }
   .v2-aside:has(> .v2-aside-pane:not([hidden]):empty):not(:has(> .v2-guest:not([hidden]))) { display: none !important; }   /* ⚠ 탭마다 판이 하나씩(tabs.ts) — 안 보이는 탭의 빈 판에 걸리지 않게 [hidden] 을 뺀다 · #4233 이 탭에 보일 손님이 있으면 판이 비어도 선다 */
   /* 태블릿의 넓은 표(WIKI 목록·보드) — 카드 안에서 가로로 굴린다(액자 밖으로 새지 않게). */
   .wk-board { overflow-x: auto; }   /* 프로젝트 보드의 가로 스크롤 상자(.pjv-board-scroll)는 원래부터 auto 다 */
@@ -62,7 +68,8 @@
   #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { box-shadow: none; border-top: 1px solid var(--line); }
   .v2-aside { width: min(100vw, 100%); }
   /* 세션 화면의 곁칸(타임라인·자료·지식) 서랍도 같은 자리·같은 폭 */
-  #v2-root.m-aside .v2-main .pn-pane[data-zone="side"] { top: calc(var(--v2-tb-h, 48px) + env(safe-area-inset-top, 0px)); bottom: var(--v2-mtabs-h); width: 100vw; box-shadow: none; border-left: 0; border-top: 1px solid var(--line); }
+  #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { top: calc(var(--v2-tb-h, 48px) + env(safe-area-inset-top, 0px)); bottom: var(--v2-mtabs-h); width: 100vw; border-left: 0; border-top: 1px solid var(--line); }
+  #v2-root.m-aside .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { box-shadow: none; }
   /* 서랍 안 목록 줄 — 손가락 크기(44px) 그대로, 글자 15px. */
   .v2-side-sec { padding: 14px 16px 6px 18px; }
 
@@ -108,14 +115,21 @@
   .v2-msheet-wsface { width: 28px; height: 28px; flex: none; border-radius: 8px; font-size: 13px; }
   .v2-msheet-bd { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--warn-deep); color: var(--on-fill);
     font-size: 11px; font-weight: 800; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
-  .v2-msheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 43; max-height: min(72vh, 560px); overflow: auto;
+  /* 아래에서 올라온다(안 12, Vaul 수치 — 0.5s · cubic-bezier(.32,.72,0,1)). 스크롤은 안쪽 목록이 맡는다 — 판 전체가 끌 수 있는 면이 되게.
+     닫힌 동안에도 제자리(화면 아래 밖)에 서 있다 — 전역 [hidden]{display:none!important} 를 이기고, 숨김은 visibility 가 맡는다. */
+  .v2-msheet, .v2-msheet[hidden] { display: flex !important; flex-direction: column; }
+  .v2-msheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 43; max-height: min(72vh, 560px); overflow: hidden; touch-action: none;
     background: var(--bg); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
-    box-shadow: 0 -12px 40px rgba(var(--shadow-ink), .18); overscroll-behavior: contain; }
-  .v2-msheet[hidden] { display: none; }
-  .v2-msheet-h { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: 12px 8px 8px 18px; background: var(--bg); }
+    box-shadow: 0 -12px 40px rgba(var(--shadow-ink), .18);
+    transform: none; visibility: visible; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s; will-change: transform; }
+  .v2-msheet[hidden] { transform: translateY(100%); visibility: hidden; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); }
+  .v2-msheet-h { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 20px 8px 8px 18px; background: var(--bg);
+    cursor: grab; -webkit-user-select: none; user-select: none; }
+  /* 손잡이 — 32×5(Vaul). 머리줄과 판 전체가 끌리므로 터치 영역은 따로 두지 않는다. */
+  .v2-msheet-h::before { content: ""; position: absolute; left: 50%; top: 8px; width: 32px; height: 5px; margin-left: -16px; border-radius: 1rem; background: var(--line-net-2); opacity: .7; }
   .v2-msheet-ht { font-size: 15px; font-weight: 800; color: var(--ink); }
   .v2-msheet-x { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
-  .v2-msheet-list { display: flex; flex-direction: column; padding: 0 8px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .v2-msheet-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: flex; flex-direction: column; padding: 0 8px calc(10px + env(safe-area-inset-bottom, 0px)); }
   .v2-msheet-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 10px; border: 0; border-radius: 10px; background: none;
     color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; text-decoration: none; text-align: left; cursor: pointer; }
   .v2-msheet-row:active { background: var(--bg-tint); }
@@ -527,4 +541,10 @@
   .v2-appui { width: 100%; height: 100%; max-width: none; border: 0; border-radius: 0; box-shadow: none;
     padding-bottom: env(safe-area-inset-bottom, 0px); box-sizing: border-box; }
   .v2-appui-h { padding-top: calc(8px + env(safe-area-inset-top, 0px)); padding-bottom: 8px; }
+}
+/* 움직임 줄이기 — 곁칸 서랍 · [나] 판도 전환 없이 서고 사라진다(안 12). 끌기와 닫힘 판정은 그대로.
+   (40-v2.css 의 같은 블록은 이 파일의 규칙보다 앞에 실려 같은 특이도에서 지므로 여기 둔다.) */
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)), #v2-root.m-aside .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)),
+  .v2-msheet, .v2-msheet[hidden] { transition: none; }
 }
