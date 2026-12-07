@@ -28,3 +28,47 @@ export function accountHomeNavigation(raw, cloudOrigin) {
     return u.origin === cloudOrigin && !u.username && !u.password && u.pathname === "/home";
   } catch { return false; }
 }
+
+/**
+ * 워크스페이스 창이 **계정 서버의 로그인 화면**에 다다랐나 — 계정 세션이 죽었다는 신호다(만료 · 웹에서 로그아웃).
+ *  앱에는 그 화면을 쓰지 않는다(로그인은 브라우저에서 한다 — #5965 2026-12-07). main 은 이걸 보고 세션을 다시 확인한 뒤 로그인 창으로 바꾼다.
+ */
+export function accountLoginNavigation(raw, cloudOrigin) {
+  try {
+    const u = new URL(String(raw || ""));
+    return u.origin === cloudOrigin && !u.username && !u.password && u.pathname === "/login";
+  } catch { return false; }
+}
+
+const WS_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const wsId = (v) => (typeof v === "string" && WS_ID.test(v) ? v.toLowerCase() : null);
+
+/**
+ * **순수** — 로그인 뒤 어느 워크스페이스를 열지. 차례: 지정한 곳(wanted) → 지난번에 쓰던 곳(last) → 하나뿐인 곳 → 없음(null = 계정 홈에서 고른다).
+ *
+ *  · list 는 계정 서버가 준 내 워크스페이스 목록이다. **모르면 null**(못 물었다) — 그땐 지난번 곳을 그대로 믿는다(틀렸으면 입장이 거절하고 홈으로 간다).
+ *  · 목록을 아는데 지난번 곳이 거기 없으면(그 팀에서 빠졌다 · 다른 계정으로 바꿨다) 지난번 곳을 쓰지 않는다 — 남의 워크스페이스를 두드리지 않는다.
+ *  · 꼴이 UUID 가 아닌 값은 없는 것으로 친다(파일 · 서버 응답이 깨졌어도 주소에 아무 글이나 싣지 않는다).
+ * @param {{ wanted?:string|null, last?:string|null, list?:Array<{id:string}>|null }} o
+ * @returns {{ id:string, from:"wanted"|"last"|"only" } | null}
+ */
+export function pickWorkspace({ wanted = null, last = null, list = null } = {}) {
+  const w = wsId(wanted);
+  if (w) return { id: w, from: "wanted" };
+  const ids = Array.isArray(list) ? [...new Set(list.map((x) => wsId(x && x.id)).filter(Boolean))] : null;
+  const l = wsId(last);
+  if (l && (!ids || ids.includes(l))) return { id: l, from: "last" };
+  if (ids && ids.length === 1) return { id: ids[0], from: "only" };
+  return null;
+}
+
+/** 지난번에 쓰던 워크스페이스 파일의 글 → { id, gateway } 또는 null. 손상된 파일은 «없음» 이다(비밀 없음 — id 와 주소뿐). */
+export function parseLastWorkspace(text) {
+  try {
+    const j = JSON.parse(String(text || ""));
+    const id = wsId(j && j.id);
+    if (!id) return null;
+    const gw = typeof j.gateway === "string" && /^https?:\/\/[^\s"'`;|&$()<>\\]+$/i.test(j.gateway) ? j.gateway.replace(/\/+$/, "") : null;
+    return { id, gateway: gw };
+  } catch { return null; }
+}

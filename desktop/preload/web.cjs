@@ -5,9 +5,13 @@
 //     ⚠ **출처가 게이트웨이일 때만** 넣는다. preload 는 이 창이 무엇을 싣든 돌므로(리다이렉트·외부 IdP 등)
 //      출처를 안 보면 남의 사이트에 우리 토큰을 흘린다. 문서 시작 시점(페이지 스크립트보다 먼저)에 동기로 받는다 —
 //      비동기면 웹의 boot() 가 토큰 없이 /api/ui/me 를 쳐서 로그인 화면이 한 번 깜빡인다.
-//  ② `window.livelyDesktop` — 웹이 '데스크톱 안' 임을 알고, 앱만 할 수 있는 일(로그아웃·서피스·**앱 업데이트 적용**)을
-//     넘기게 하는 최소 다리. 전부 **인자 없는 단일 동작**이거나 메인이 형태를 강제하는 값이다.
-//     설치·노드를 움직이는 채널(preload.cjs 의 것)은 **여기 없다** — 원격 페이지에 CLI 실행 통로를 주지 않는다.
+//  ② `window.livelyDesktop` — 웹이 '데스크톱 안' 임을 알고, 앱만 할 수 있는 일(로그아웃·서피스·**앱 업데이트 적용**·
+//     **이 컴퓨터 설정**)을 넘기게 하는 최소 다리. 전부 **인자 없는 단일 동작**이거나 메인이 형태를 강제하는 값이다.
+//     ★ 종전 문장은 «설치·노드를 움직이는 채널은 여기 없다» 였다. 2026-12-07 결정 «창은 하나»(#5965)로 따로 뜨던 설치 창이
+//       없어져, 그 일이 이 화면의 설정 칸으로 왔다(아래 `computer`). 그래도 **CLI 를 마음대로 돌리는 통로는 여전히 없다** —
+//       `computer` 의 함수는 하나하나가 이름 붙은 고정 동작이고, 종류 · 인자 · 경로 · 명령을 페이지가 정하지 못한다.
+//       무언가를 까는 동작과 이 컴퓨터를 웹에서 쓰게 여는 동작은 메인이 네이티브 확인 창을 띄워 사람이 눌러야만 한다
+//       (규약 전문: main/ipc-contract.mjs IPC_WEB 머리말 · 판단: main/computer-bridge.mjs).
 //  ③ 커스텀 타이틀바: 창이 frameless 라(웹셸 규약 web-shell.frameOptions) 페이지 위 36px 스트립을 **preload 가** 그린다.
 //     웹(게이트웨이)이 아니라 여기가 소유하는 이유 — 타이틀바는 frameless 와 한 몸이라 **앱과 함께** 배포돼야 한다.
 //     웹이 그리면 구 게이트웨이에 새 앱이 붙는 순간 '끌 수 없는 창'이 된다(드래그 영역이 없다). 색은 페이지의 실제
@@ -20,7 +24,7 @@
 //     메인만 바꿀 수 있고, 그 관찰을 두 곳이 나눠 가지면 어느 쪽이 정본인지 흐려진다.
 //
 // ⚠ CommonJS(.cjs): sandbox preload 는 CJS 만 로드된다. 채널 문자열은 ipc-contract.mjs 의 IPC_WEB 과 같아야 하며
-//  desktop-core.test.mjs 가 두 곳을 맞춘다(마법사 preload 와 같은 방식).
+//  desktop-core.test.mjs 가 두 곳을 맞춘다(로그인 창 preload 와 같은 방식).
 const { contextBridge, ipcRenderer } = require("electron");
 
 const TOKEN_KEY = "lively_ui_token";   // web/lib/net.ts 의 TOKEN_KEY 와 같은 값 — 웹이 보는 유일한 로그인 키
@@ -39,6 +43,28 @@ try {
 
 // 웹이 타이틀바를 가져갈 때 preload 가 실행할 인수인계 — ③ 블록이 mount 뒤에 채워 넣는다(그 전엔 '못 가져감').
 let handOver = null;
+
+/** 메인 → 웹 알림의 구독 한 벌 — 구독 해제 함수를 돌려준다(화면이 다시 그려질 때 해제하지 않으면 리스너가 쌓인다). */
+const subscribe = (channel, cb) => {
+  if (typeof cb !== "function") return () => {};
+  const h = (_e, payload) => { try { cb(payload); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } };
+  ipcRenderer.on(channel, h);
+  return () => ipcRenderer.removeListener(channel, h);
+};
+
+// 트레이의 «이 컴퓨터 설정…» — 메인이 `{ section: "computer" }` 를 보낸다. 웹의 화면 코드는 문서가 뜬 **뒤에** 구독하므로,
+//  그 사이에 온 알림 하나는 여기서 들고 있다가 첫 구독자에게 건넨다(안 그러면 «눌렀는데 아무 일도 없다» 가 된다).
+//  값은 메인이 정한 고정 꼴만 통과시킨다 — 다른 section 을 여는 통로로 쓰이지 않게.
+const settingsSubs = new Set();
+let pendingSettings = null;
+const settingsOf = (p) => (p && p.section === "computer" ? { section: "computer" } : null);
+ipcRenderer.on("lively-web:open-settings", (_e, payload) => {
+  const v = settingsOf(payload);
+  if (!v) return;
+  if (!settingsSubs.size) { pendingSettings = v; return; }
+  for (const cb of [...settingsSubs]) { try { cb(v); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } }
+});
+
 contextBridge.exposeInMainWorld("livelyDesktop", {
   platform: boot.platform || null,
   appVersion: boot.appVersion || null,
@@ -52,8 +78,45 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     const sel = opts && typeof opts.selector === "string" ? opts.selector : "";
     return handOver(sel);
   },
-  // 웹의 logout() 이 데스크톱 안이면 이걸 부른다(web/core.ts) — 메인이 CLI 로그아웃을 돌리고 창을 마법사로 바꾼다.
+  // 웹의 logout() 이 데스크톱 안이면 이걸 부른다(web/core.ts) — 메인이 계정 세션과 CLI 로그인을 지우고 창을 로그인 창으로 바꾼다.
   logout: () => ipcRenderer.invoke("lively-web:logout"),
+  // 이 컴퓨터 설정(#5965 2026-12-07 «창은 하나») — 종전 설치 창이 하던 일을 워크스페이스 화면의 설정 칸이 하게 하는 다리.
+  //  · 있고 없음이 곧 능력 선언이다: 구 앱이면 이 객체가 없어 웹은 설정 칸을 그리지 않는다(브라우저에서 연 웹 UI 도 같다).
+  //  · 함수 하나 = 고정 동작 하나. 페이지가 주는 값은 둘뿐이다 — setAutolaunch 의 켬/끔 · setupApply 의 도구 id 목록.
+  //    둘 다 메인이 다시 본다(boolean 이 아니면 거절 · 허용 목록에 없는 id 가 하나라도 있으면 통째로 거절).
+  //    여기서는 **그 칸만** 골라 넘긴다 — 페이지가 얹은 다른 칸(경로 · 주소 · 명령)은 메인까지 가지도 않는다.
+  //  · setupApply · kitUpdate · nodeStart 는 메인이 네이티브 확인 창을 띄운다 — 사람이 [취소] 하면 아무것도 하지 않는다.
+  //  · 답에는 토큰 · 세션 · 파일 경로가 없다(ComputerState — main/computer-bridge.mjs computerStateOf).
+  //  · 게이트웨이 출처가 아닌 화면이 부르면 전부 거절된다(메인이 보낸 프레임의 출처를 본다 — 여기서 판단하지 않는다).
+  computer: {
+    state: () => ipcRenderer.invoke("lively-web:computer:state"),
+    nodeStart: () => ipcRenderer.invoke("lively-web:computer:node-start"),
+    nodeStop: () => ipcRenderer.invoke("lively-web:computer:node-stop"),
+    //  값을 고쳐 읽지 않는다 — "false" 같은 글을 여기서 참으로 바꾸면 메인의 거절이 뜻을 잃는다. boolean 이 아니면 null 로 보내 거절되게 한다.
+    setAutolaunch: (on) => ipcRenderer.invoke("lively-web:computer:set-autolaunch", { on: typeof on === "boolean" ? on : null }),
+    setupApply: (opts) => ipcRenderer.invoke("lively-web:computer:setup-apply", {
+      tools: opts && Array.isArray(opts.tools) ? opts.tools.slice(0, 32).map((t) => (typeof t === "string" ? t.slice(0, 64) : "")) : null,
+    }),
+    setupSkip: () => ipcRenderer.invoke("lively-web:computer:setup-skip"),
+    doctor: () => ipcRenderer.invoke("lively-web:computer:doctor"),
+    kitUpdate: () => ipcRenderer.invoke("lively-web:computer:kit-update"),
+    checkUpdate: () => ipcRenderer.invoke("lively-web:computer:check-update"),
+    logTail: () => ipcRenderer.invoke("lively-web:computer:log-tail"),
+    onChange: (cb) => subscribe("lively-web:computer:change", cb),
+    onProgress: (cb) => subscribe("lively-web:computer:progress", cb),
+  },
+  // 트레이의 «이 컴퓨터 설정…» 을 누르면 `{ section: "computer" }` 가 온다 — 웹은 그 설정 칸을 연다. 구독 해제 함수를 돌려준다.
+  onOpenSettings: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    settingsSubs.add(cb);
+    if (pendingSettings) {
+      const v = pendingSettings;
+      pendingSettings = null;
+      //  구독하는 그 자리에서 곧장 부르지 않는다 — 부른 쪽이 돌려받을 해제 함수를 아직 못 받은 때다.
+      Promise.resolve().then(() => { if (settingsSubs.has(cb)) { try { cb(v); } catch { /* noop */ } } });
+    }
+    return () => { settingsSubs.delete(cb); };
+  },
   // 브라우저 서피스(#1829) — **능력 선언**이다. 웹은 이게 있으면 `<webview>` 로 남의 사이트를 앱 안에 띄우고,
   //  없으면(=브라우저에서 연 웹 UI) '새 탭으로 열기' 폴백을 그린다(web/v2/browser-surface.ts).
   //  값은 메인이 준다 — preload 가 스스로 "된다" 고 말하면 게이트웨이 출처가 아닐 때도 능력이 새어 나간다.

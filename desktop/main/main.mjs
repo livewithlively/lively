@@ -9,8 +9,12 @@
 //  ② **상시성의 주체는 앱이 아니라 OS 데몬**이다(launchd·systemd·작업 스케줄러). 앱을 꺼도 노드는 산다.
 //     그래서 창을 닫아도 앱이 안 죽고(트레이 상주), 앱을 종료해도 노드는 그대로다.
 //  ③ 렌더러는 신뢰하지 않는다 — contextIsolation·sandbox 켜고, argv 는 메인이 만든다(ipc-contract).
-//  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 설치·로그인·키트가 갖춰지면 창에 게이트웨이의 /ui/ 를 싣는다.
-//     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱). 마법사(renderer/)는 갖춰지기 전과 노드·점검 설정에만 쓴다.
+//  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 로그인돼 있으면 창에 게이트웨이의 /ui/ 를 싣는다.
+//     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱).
+//  ⑤ **창은 하나다**(#5965 2026-12-07 결정) — 로그인된 사람은 워크스페이스 창만 본다. 종전의 설치 창(마법사)은 없앴다:
+//     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 둘(브라우저에서 로그인 · 회사 서버 주소로 연결).
+//     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
+//     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
 import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, renameSync } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
@@ -20,16 +24,21 @@ import { homedir, hostname } from "node:os";
 import { randomBytes, createHash } from "node:crypto";
 import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
-import { runCli, reduceProgress, cliContractVerdict } from "./cli-runner.mjs";
+import { runCli, cliContractVerdict } from "./cli-runner.mjs";
 import { trayMenuModel } from "./tray-menu.mjs";
 import { contextMenuModel, runContextMenuAction } from "./context-menu.mjs";
-import { IPC, IPC_WEB, RUN_KINDS, RETRYABLE_KINDS, INTERNAL_KINDS, argvFor, cloudUrl, DEFAULT_CLOUD_URL, harnessList } from "./ipc-contract.mjs";
-import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway } from "./device-login.mjs";
-import { createAppFirstFlow, AF_OPS, resumePlan, parseMark, markIsStale, sessionCookieExpiry } from "./app-first.mjs";   // #5965 앱 첫 화면 — 초대 · 가입 · 로그인 · 최초 승인
-import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
-import { detectHarnesses, HARNESS_LABEL } from "./harness-detect.mjs";
+import { IPC, IPC_WEB, RUN_KINDS, INTERNAL_KINDS, argvFor, cloudUrl, DEFAULT_CLOUD_URL } from "./ipc-contract.mjs";
+import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway, DESKTOP_ACCOUNT_PURPOSE } from "./device-login.mjs";
+import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE } from "./app-first.mjs";   // #5965 계정 서버의 앱 창구 — 로그인 넘겨받기 · 워크스페이스 토큰 받기
+import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
+import { detectHarnesses } from "./harness-detect.mjs";
 import { gatewayAdvice } from "./gateway-input.mjs";
-import { appReady, nodeStateOf, webUiUrl, webOrigin, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
+import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
+import {
+  computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec,
+  cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus,
+  computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY,
+} from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
 import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
@@ -43,34 +52,33 @@ import { PAIR_TTL_MS, PairError } from "./vault-pair.mjs";   // #5918 사람이 
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
 import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
-import { LOG_VIEWS, resolveLogPath, tailText } from "./log-view.mjs";
+import { resolveLogPath, tailText } from "./log-view.mjs";
 import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, staleCleanupPs, staleInstallNote } from "./win-stale-install.mjs";
 import { APP_ID } from "./win-stale-install.mjs";
 import { NOTIFY_DEFAULTS, snapshotSessions, diffSessions, planBanners, bannerFor, pickPersonEvents, planPersonBanners, rememberSeen, streamEvent, parseSse, reconnectDelay, stableStream, SEEN_MAX, keepBanner, wsLabelOf, clickTarget, bannerHome, shouldFollowGateway, sessionHash, personLink, streamUrl, READ_WEB_WORKSPACE_JS } from "./notify.mjs";
 import { enrichPathFromLoginShell } from "./login-path.mjs";
-import { workspaceEnterRequest, workspaceExchange, accountHomeNavigation } from "./account-workspace.mjs";
+import { workspaceEnterRequest, workspaceExchange, accountHomeNavigation, accountLoginNavigation, pickWorkspace, parseLastWorkspace } from "./account-workspace.mjs";
 import { execFileSync } from "node:child_process";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively");
 
-const BOUNDS_FILE = join(LIVELY_DIR, "desktop-window.json");
-const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 웹 UI 창은 마법사와 크기·자리가 다르다 — 따로 기억
+const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 워크스페이스 창의 크기·자리(로그인 창은 작고 고정이라 기억하지 않는다)
 const MAC_UPDATE_HANDOFF_FILE = join(LIVELY_DIR, "desktop-update-handoff.json");
 const WEB_PRELOAD = join(HERE, "..", "preload", "web.cjs");
 //  웹 칸 탭(남의 사이트)에 붙이는 **유일한** preload — 로그인 순간만 메인에 알린다(페이지에 아무것도 내놓지 않는다 · #5918).
 const SURFACE_LOGIN_PRELOAD = join(HERE, "..", "preload", "surface-login.cjs");
 
-let tray = null, win = null, quitting = false;
-let appWin = null;                  // 웹 UI 창(게이트웨이 /ui/) — web-shell.mjs. 마법사 창(win)과 preload·채널이 다르다
+let tray = null, win = null, quitting = false;   // win = 로그인 창(renderer/) — 로그인 안 된 사람만 본다
+let appWin = null;                  // 워크스페이스 창(게이트웨이 /ui/) — web-shell.mjs. 로그인 창(win)과 preload·채널이 다르다
 let appLoaded = { url: null, token: null };   // 웹 창에 마지막으로 실은 주소·토큰 — 달라졌으면 다시 싣는다(재로그인 뒤 옛 토큰으로 401 나는 걸 막는다)
-let selectedGatewayUrl = null;      // 앱 화면의 워크스페이스. CLI·노드의 바인딩과 별개다.
-let pendingWorkspace = null;        // 앱 안 계정 로그인 뒤 이어서 열 워크스페이스
+let selectedGatewayUrl = null;      // 계정으로 들어온 판에서 앱 화면이 보는 곳(계정 홈 또는 워크스페이스). CLI·노드의 바인딩과 별개다. null = 회사 서버에 직접 로그인한 판(토큰)
+let pendingWorkspace = null;        // 로그인 뒤 이어서 열 워크스페이스 { id, hash } — 로그인 전에 «그 워크스페이스 열기» 가 왔을 때
 let rejectedToken = null;           // 게이트웨이가 401 로 거부한 토큰(문자열) — 파일의 토큰이 바뀌면(재로그인) 저절로 풀린다
-let webError = null;                // 웹 창을 못 실었을 때의 사유(사람용 한 줄) — 마법사의 '라이블리 열기' 카드가 보여준다
-let startedHidden = false;          // 로그인 때 자동으로(숨겨) 떴나 — 그러면 갖춰져 있어도 창을 안 띄운다
+let startedHidden = false;          // 로그인 때 자동으로(숨겨) 떴나 — 그러면 로그인돼 있어도 창을 안 띄운다
 let running = null;                 // { kind, handle } — 지금 도는 CLI(동시 1개)
-let lastRun = null;                 // 마지막으로 시도한 { kind, opts } — '다시 시도' 가 이걸 그대로 다시 돈다
+let computerBusy = null;            // 워크스페이스 화면의 «이 컴퓨터 설정» 이 돌리는 동작 이름(ComputerState.busy) — 한 번에 하나
+let promptsOpen = 0;                // CLI 가 사람에게 물은 확인 창이 떠 있는 수 — 그 사이엔 업데이트를 자동 적용하지 않는다
 let updateNote = null;              // 업데이트 확인 결과 한 줄(사람용)
 let updateReady = null;             // **지금 누르면 재시작되는** 새 버전 — 있을 때만 배너·트레이 항목이 뜬다
 let updateDownloaded = null;        // 우리가 zip 을 받아 둔 버전. mac 은 여기서 updateReady 까지 한 단계 더 간다(#2203)
@@ -82,37 +90,30 @@ let updateVersion = "";             // 지금 받는 중인 새 버전(진행률
 let updateCheckFailures = 0;         // 연속 확인 실패 — 5→15→60분 백오프. 성공하면 0으로 돌아간다.
 let updateCheckTimer = null;         // 결과 기반 다음 확인 예약(setInterval 이면 백오프를 표현하지 못한다)
 let updateAttemptHadError = false;   // error 이벤트 + checkForUpdates reject 가 같은 실패를 두 번 세지 않게 한다
-let staleInstalls = [];             // Windows: 다른 자리에 남은 옛 설치본(win-stale-install.mjs) — 있으면 정리 카드가 뜬다
+let staleInstalls = [];             // Windows: 다른 자리에 남은 옛 설치본(win-stale-install.mjs) — 있으면 트레이에 정리 항목이 뜬다
 let staleCheckedAt = 0;
-let state = {                       // 트레이·렌더러가 함께 보는 스냅샷
+let state = {                       // 트레이·창 선택·«이 컴퓨터 설정» 이 함께 보는 스냅샷
   cliPath: null, cliFound: false, gatewayUrl: null, loggedIn: false, kitInstalled: false,
   nodeRegistered: false, nodeDaemon: false, nodeRunning: false, busy: false,
 };
-let progress = null;
-const pendingPrompts = new Map();
-// ── 새 시작 흐름(#5650) ── 로그인 버튼은 로그인만, 설치는 «이 컴퓨터 설정» 에서 고른 것만.
-//  login 은 **메모리에만** 있다(토큰 포함) — 사람이 [설정하고 시작] 을 누르기 전엔 이 PC 에 아무것도 쓰지 않는다.
-//  ⚠ login.token 은 렌더러로 보내지 않는다(setupPayload 가 걸러 낸다).
-let login = null;                   // { cloud, gateway, token, email, name, workspace }
+// ── 로그인 창(#5965 2026-12-07 «창은 하나») ── 로그인만 한다. 이 컴퓨터에 아무것도 깔지 않는다(그건 워크스페이스 화면의 설정 칸이 한다).
+//  ⚠ 계정 세션 · 토큰 · 승인 주소는 화면으로 보내지 않는다 — signinView 에는 화면 이름 · 사유 · 연결 코드(사람이 견줘 보는 값)뿐이다.
+let signinView = { screen: "start", error: null, code: "", cloud: true };
+let signingIn = false;              // 로그인 흐름이 도는 중(시작 → 승인 대기 → 세션 심기 → 워크스페이스 열기) — 두 번 돌지 않게, 그 사이 창 맞춤이 따로 창을 열지 않게
 let loginAbort = null;              // 기다리는 승인 폴 루프의 AbortController
-let loginUrl = null;                // 승인 주소 — [브라우저 다시 열기] 가 이걸 연다(렌더러가 URL 을 넘기지 않는다)
-let workRoot = join(homedir(), "workspace");   // 작업 폴더 — 네이티브 선택창으로만 바뀐다
-let lastSetup = null;               // 마지막 [설정하고 시작] 의 선택 — 실패한 항목 다시 시도에 쓴다
-let setupView = { screen: null };   // 렌더러가 그릴 새 흐름 화면(setupPayload 로 보낸다)
-// ── 앱 첫 화면(#5965) ── 초대 확인부터 [승인하고 계속] 까지 이 앱 안에서. 판정은 app-first.mjs(순수)에 있고 여기는 배선이다.
-//  ⚠ 시작 세션 · 확인 표 · 앱 세션은 afFlow 안(메모리)에만 있다 — 렌더러로 가는 것은 afFlow.view() 뿐이다.
-let afFlow = null;                  // createAppFirstFlow — 앱 실행 한 번에 하나
-let afWorkspace = null;             // 앱에서 승인한 워크스페이스 { id, name } — 설정 뒤 «라이블리 열기» 가 그리로 들어간다
-let afPreparing = false;            // 준비(토큰 받기)를 기다리는 중 — 두 번 돌지 않게
-let afApproving = false;            // 승인 직후(세션 심기 · 상태 읽기) — 그 사이 다른 동작 · 앱 주소가 화면을 바꾸지 못하게
-let afEpoch = 0;                    // 계정을 놓을 때마다 오른다 — 기다리던 준비 · 승인 뒤처리가 돌아왔을 때 다르면 그 결과를 버린다
-let entering = 0;                   // 워크스페이스 입장이 도는 중 — 그 안의 showApp 은 «방금 승인한 워크스페이스» 로 가로채지 않는다
-let afOpening = null;               // 승인한 워크스페이스로 들어가는 중 — 자동 열기와 [라이블리 열기] 가 겹쳐도 입장은 한 번
+let loginUrl = null;                // 승인 주소 — [브라우저 다시 열기] 가 이걸 연다(화면이 URL 을 넘기지 않는다)
+let linkBusy = false;               // 앱 주소(lively://open)를 처리하는 중 — 넘겨받기 코드는 한 번만 쓰이고, 그 사이 창 맞춤이 따로 창을 열지 않는다
+let accountEmail = null;            // 계정 세션의 이메일 — «이 컴퓨터 설정» 이 누구로 로그인했는지 보여 준다(계정 서버 /api/me · 넘겨받기 응답)
+let accountEmailFor = null;         // 그 이메일을 받아 온 세션 값 — 세션이 바뀌면 다시 묻는다
+let opening = null;                 // 로그인된 사람의 첫 화면을 여는 중(openSignedIn) — 겹쳐 불려도 입장은 한 번
+const WORK_ROOT = join(homedir(), "workspace");   // 작업 폴더 — 고정이다. 웹 화면이 경로를 정하지 못한다(다리에 경로 인자가 없다)
+const enteredWorkspaces = new Map();   // 게이트웨이 주소 → 워크스페이스 id — 계정으로 들어간 곳. «이 컴퓨터 설정» 이 그 워크스페이스의 토큰을 받을 때 쓴다
+let pendingSettings = null;         // 트레이의 «이 컴퓨터 설정…» — 워크스페이스 화면이 다 실리면 보낸다 { at }
 let pendingLink = null;             // 앱이 다 뜨기 전에 온 lively:// (macOS open-url 은 ready 보다 먼저 올 수 있다)
 let started = false;                // 첫 창을 정했나 — 그 전에 온 앱 주소는 pendingLink 에 둔다
-//  앱에서 승인은 했는데 이 컴퓨터 설정을 마치기 전에 앱을 닫았을 때 이어 갈 자리(워크스페이스 id · 이름만 — 비밀 없음).
-const APP_FIRST_FILE = join(LIVELY_DIR, "desktop-app-first.json");
-const WEB_ONLY_FILE = join(LIVELY_DIR, "desktop-web-only");   // [건너뛰기] 로 웹 화면만 쓰기로 한 표시   // prompt id → resolve (렌더러의 답을 기다린다)
+//  «이 컴퓨터 설정» 을 나중으로 미룬 표시 — 파일 이름은 종전 [건너뛰기](웹 화면만 쓰기)의 것 그대로라, 그때 건너뛴 사람도 이어진다.
+const SETUP_SKIPPED_FILE = join(LIVELY_DIR, "desktop-web-only");
+const LAST_WORKSPACE_FILE = join(LIVELY_DIR, "desktop-last-workspace.json");   // 지난번에 쓰던 워크스페이스 { id, gateway } — 비밀 없음
 
 // ── 상태 ────────────────────────────────────────────────────────────────────
 // 파일 존재는 **싸고 즉시** 알 수 있는 축이라 먼저 채운다(창을 여는 판단이 여기 달렸다).
@@ -121,7 +122,7 @@ const WEB_ONLY_FILE = join(LIVELY_DIR, "desktop-web-only");   // [건너뛰기] 
 // 워크스페이스 어긋남을 이미 물어본 곳(#2215) — 선언이 refreshState 보다 앞이어야 한다(그 함수가 clear 한다).
 const driftAsked = new Set();
 async function refreshState({ deep = false } = {}) {
-  const wasReady = appReady(state);
+  const wasSignedIn = signedInOf(state);
   const cliPath = locateCli(existsSync);
   const next = { ...state, cliPath, cliFound: !!cliPath };
   next.gatewayUrl = readTrim(join(LIVELY_DIR, "gateway-url"));
@@ -134,15 +135,16 @@ async function refreshState({ deep = false } = {}) {
     if (state.gatewayUrl) resetNotifyBinding();
   }
   next.loggedIn = existsSync(join(LIVELY_DIR, "token"));
-  next.accountLoggedIn = (await session.defaultSession.cookies.get({ url: cloudUrl(), name: "lvly_sid" })).some((c) => c.name === "lvly_sid");
+  next.accountLoggedIn = (await session.defaultSession.cookies.get({ url: cloudUrl(), name: ACCOUNT_COOKIE })).some((c) => c.name === ACCOUNT_COOKIE);
   if (next.accountLoggedIn && !selectedGatewayUrl) selectedGatewayUrl = cloudUrl();
+  // 계정 세션이 사라졌다(만료 · 로그아웃) — 계정으로 보던 판을 끝낸다. 회사 서버 로그인(토큰)이 남아 있으면 그 판으로 돌아가고, 없으면 로그인 창이다.
+  if (!next.accountLoggedIn && selectedGatewayUrl) { selectedGatewayUrl = null; accountEmail = null; accountEmailFor = null; enteredWorkspaces.clear(); }
   // 토큰이 **있다**와 **먹힌다**는 다르다 — 게이트웨이가 401 로 거부한 그 토큰이 그대로면 로그인이 필요한 상태다.
   //  파일의 토큰이 바뀌면(다시 로그인) 저절로 풀린다 — 따로 초기화할 자리가 없어 빠뜨릴 일이 없다.
   next.tokenRejected = !!(rejectedToken && readTrim(join(LIVELY_DIR, "token")) === rejectedToken);
-  next.webError = webError;
   next.kitInstalled = existsSync(join(LIVELY_DIR, "kit-version"));
-  // [건너뛰기] 로 웹 화면만 쓰기로 했나(#5650) — 로그인은 돼 있고 설치는 안 한 상태. 설치가 끝나면 표시를 지운다.
-  next.webOnly = !!(next.loggedIn && next.gatewayUrl && existsSync(WEB_ONLY_FILE));
+  // «이 컴퓨터 설정» 을 나중으로 미뤘나 — 창을 고르지 않는다(로그인된 사람은 어차피 워크스페이스 화면이다). 설정 칸이 다시 권할지에만 쓴다.
+  next.setupSkipped = existsSync(SETUP_SKIPPED_FILE);
   next.nodeRegistered = existsSync(join(LIVELY_DIR, "node-agent.env"));
   next.appAutoLaunch = appAutoLaunchEnabled();
   // 버전 — 제보·지원에서 가장 먼저 묻는 값인데 화면 어디에도 없었다. 두 축을 따로 보여준다:
@@ -152,35 +154,41 @@ async function refreshState({ deep = false } = {}) {
   next.updateNote = updateNote;
   next.updateReady = updateReady;
   next.staleVersions = staleInstalls.length ? staleInstalls.map((e) => e.version).filter(Boolean).join(", ") || "이전 버전" : null;
-  next.staleInstall = staleInstallNote(staleInstalls);
-  // 재시도는 **실패한 게 있고 그게 안전한 작업일 때만** 제안한다(렌더러가 판단하지 않는다).
-  next.retryable = !!(lastRun && RETRYABLE_KINDS.includes(lastRun.kind));
-  next.logViews = LOG_VIEWS.map((v) => ({ id: v.id, label: v.label }));
-  // '다 갖춰졌다' 는 **한 자리**(web-shell.appReady)에서만 판정한다 — 트레이·마법사·창 선택이 전부 이 값을 본다.
+  // «이 컴퓨터 설정» 이 '다 갖춰졌다' 는 **한 자리**(web-shell.appReady)에서만 판정한다 — 트레이·설정 칸이 전부 이 값을 본다.
+  //  ⚠ 창을 고르는 값이 아니다(그건 signedInOf) — 로그인된 사람은 설정 전에도 워크스페이스 화면을 본다.
   next.ready = appReady(next);
   next.nodeState = nodeStateOf(next);   // #2215 — patchState 를 안 거치는 경로라 여기서도 채운다(빠뜨리면 옛 판정이 남는다)
   state = next;
-  renderTray(); send(IPC.STATE, state); pushWebUpdate();
+  publishState();
   if (deep && cliPath && !running) await refreshNodeStatus(cliPath);
-  syncWindows(wasReady);
+  syncWindows(wasSignedIn);
+  if (next.accountLoggedIn) void refreshAccountEmail();
   return state;
 }
+/** 상태가 바뀌었다 — 트레이를 다시 그리고, 워크스페이스 화면에 업데이트 · «이 컴퓨터 설정» 의 새 값을 민다(바뀐 것만). */
+function publishState() { renderTray(); pushWebUpdate(); pushComputerChange(); }
 
 /**
- * 준비 상태가 **바뀌었을 때** 창을 맞춘다 — 갖춰졌다가 무너지면(로그아웃·토큰 거부·CLI 고장) 웹 창을 내리고 마법사를,
- *  마법사에서 갖춰지면(설치·로그인 완료) 웹 창을 연다. 바뀐 게 없으면 아무 창도 건드리지 않는다(사람이 닫아 둔 창을 되살리지 않는다).
+ * 로그인 상태가 **바뀌었을 때** 창을 맞춘다 — 판정은 web-shell.windowSyncPlan(순수 · 표로 못박음).
+ *  로그인이 풀리면(로그아웃·토큰 거부·세션 만료) 워크스페이스 창을 내리고 로그인 창을, 로그인 창을 보는 사이 밖에서 로그인되면 워크스페이스 창을 연다.
+ *  바뀐 게 없으면 아무 창도 건드리지 않는다(사람이 닫아 둔 창을 되살리지 않는다).
  */
-function syncWindows(wasReady) {
-  const ready = appReady(state);
-  if (wasReady && !ready) {
-    if (appWin && !appWin.isDestroyed() && appWin.isVisible()) { hideWindow(appWin); showWindow(); }
-    return;
-  }
-  if (!wasReady && ready && win && !win.isDestroyed() && win.isVisible()) {
-    // 마법사를 보며 로그인·설치를 마친 사람에게 결과(라이블리 화면)를 바로 준다. 마법사는 닫지 않는다 — 완료 카드(다음 할 일)가
-    //  거기 있고, 창이 저절로 사라지는 건 사람을 놀라게 한다. 앞에 뜬 라이블리 창을 쓰다가 마법사는 스스로 닫는다.
-    showApp();
-  }
+function syncWindows(wasSignedIn) {
+  const now = signedInOf(state);
+  const plan = windowSyncPlan({ was: wasSignedIn, now, appVisible: appWinVisible(), signinVisible: signinVisible(), flowBusy: signingIn || linkBusy });
+  // 로그인이 풀렸으면 실려 있던 화면은 **보이든 말든** 내린다 — 로그인 없는 화면을 숨긴 창에 살려 두지 않는다(그 화면도 다리를 부를 수 있다).
+  if (wasSignedIn && !now) dropAppPage();
+  if (plan === "to-signin") { showSignIn(); return; }
+  if (plan === "to-app") { showMain(); hideSignIn(); }
+}
+/** 워크스페이스 창에 실린 화면을 내린다(창은 남긴다 — 다음에 열 때 새로 싣는다). 전체화면이면 풀고 숨긴다(#5791). */
+function dropAppPage() {
+  appLoaded = { url: null, token: null };
+  pendingSettings = null;
+  hashNav.failed();
+  if (!appWin || appWin.isDestroyed()) return;
+  if (appWin.isVisible()) hideWindow(appWin);
+  appWin.loadURL("about:blank").catch(() => { /* 창이 사라졌으면 그만 */ });
 }
 
 /** `lively status --json` 의 node 축을 읽어 실제 상태로 덮는다(폴링·작업 직후). */
@@ -196,9 +204,13 @@ async function refreshNodeStatus(cli) {
     patchState({ cliOutdated: verdict === "too-old", cliBroken: verdict === "unusable" ? (r.error || "CLI 를 실행하지 못했습니다.") : null });
   }
   // 이 CLI 가 새 시작 흐름의 작업을 아나(#5650) — 모르는 구 CLI 면 applySetup 이 종전 명령으로 내려간다.
-  if (r.ok && r.result) patchState({ cliCaps: Array.isArray(r.result.caps) ? r.result.caps.map(String) : [] });
+  //  같은 답에 AI 도구마다의 연결 여부(harness.<id>.wired)와 CLI 가 로그인한 사람도 있다 — «이 컴퓨터 설정» 이 그대로 보여 준다(추측하지 않는다).
+  if (r.ok && r.result) {
+    const acc = r.result.account && r.result.account.authenticated ? String(r.result.account.name || r.result.account.id || "") : "";
+    patchState({ cliCaps: Array.isArray(r.result.caps) ? r.result.caps.map(String) : [], harnessWired: harnessWiredFrom(r.result), cliAccount: acc || null });
+  }
   const n = r.result?.node;
-  if (!r.ok || !n) { renderTray(); send(IPC.STATE, state); return; }   // 못 읽었으면 **건드리지 않는다**(옛 값이 추측보다 낫다)
+  if (!r.ok || !n) { publishState(); return; }   // 못 읽었으면 **건드리지 않는다**(옛 값이 추측보다 낫다)
   // nodeConnected: 게이트웨이가 보는 연결 여부(true/false/null=모름). running 과 다른 축 — 프로세스가 돌아도 안 붙어 있을 수 있다.
   // nodeSleepNote(#1849): 게이트웨이가 연결 이력으로 판정한 "왜 안 붙어 있나"(잠자기 추정). 없으면 null(모름).
   //  ⚠ 문구는 서버가 만든다 — 앱이 지으면 웹·CLI 와 다른 말을 하게 된다.
@@ -207,7 +219,7 @@ async function refreshNodeStatus(cli) {
     // #2592 — 이 컴퓨터가 게이트웨이 박스인가(확답일 때만 true). nextAfterSetup 이 이 값으로 노드 자동 시작을 건너뛴다.
     nodeSelfBox: typeof n.selfBox === "boolean" ? n.selfBox : null,
     nodeSleepNote: (n.sleep && typeof n.sleep.note === "string" && n.sleep.note) ? n.sleep.note : null });
-  renderTray(); send(IPC.STATE, state);
+  publishState();
 }
 /** 상태 일부를 바꾸면 `ready`·`nodeState` 도 같이 다시 잰다 — 이걸 빼먹은 자리가 하나라도 있으면 트레이·창이 옛 판정으로 움직인다. */
 function patchState(patch) {
@@ -226,7 +238,7 @@ function launchSpecFor(cli, args) {
 }
 /** 개발 실행(electron .)에서는 Electron 자신의 버전이 나온다 — 그래도 없는 척하지 않고 그대로 보여준다. */
 function safeAppVersion() { try { return app.getVersion(); } catch { return null; } }
-/** OS 다크모드 — frameless 창의 초기 타이틀바 색(마법사는 이 값이 전부, 웹 창은 페이지 보고가 곧 덮는다). */
+/** OS 다크모드 — frameless 창의 초기 타이틀바 색(로그인 창은 이 값이 전부, 웹 창은 페이지 보고가 곧 덮는다). */
 function osTheme() { try { return nativeTheme.shouldUseDarkColors ? "dark" : "light"; } catch { return "light"; } }
 // ── 창 배경색(#1683 다크모드) ────────────────────────────────────────────────
 // 왜 필요한가: 창은 첫 그림보다 **먼저** 뜬다. 배경색을 안 주면 Electron 기본이 흰색이라, 다크로 보는 사람은
@@ -249,7 +261,7 @@ function saveWebBg(bg) {
   try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(WEBBG_FILE, JSON.stringify({ bg })); }
   catch { /* 저장 실패는 치명이 아니다 — 다음 실행이 OS 설정으로 시작할 뿐 */ }
 }
-// OS 테마가 바뀌면(라이트↔다크) 마법사 창의 Windows 창 버튼 색을 따라 바꾼다 — 마법사 CSS 는 prefers-color-scheme 로
+// OS 테마가 바뀌면(라이트↔다크) 로그인 창의 Windows 창 버튼 색을 따라 바꾼다 — 그 창의 CSS 는 prefers-color-scheme 로
 //  이미 스스로 바뀌므로, 안 맞추면 버튼 자리만 옛 색으로 남는다. 웹 창은 페이지가 관찰·보고하므로 여기서 안 건드린다.
 try {
   nativeTheme.on("updated", () => {
@@ -260,23 +272,9 @@ try {
 } catch { /* 테스트 스텁 등 nativeTheme 없음 */ }
 
 // ── 창 배치 기억 ────────────────────────────────────────────────────────────
-// 판단(화면 밖 좌표 버리기·최소 크기)은 window-bounds.mjs 가 하고 여기선 읽고 쓰기만 한다.
-function loadBounds() {
-  try { return normalizeBounds(JSON.parse(readFileSync(BOUNDS_FILE, "utf8")), workAreas()); }
-  catch { return normalizeBounds(null, workAreas()); }
-}
+// 판단(화면 밖 좌표 버리기·최소 크기)은 window-bounds.mjs 가 하고 여기선 읽고 쓰기만 한다(워크스페이스 창 — loadAppBounds).
 function workAreas() {
   try { return screen.getAllDisplays().map((d) => d.workArea); } catch { return []; }
-}
-function saveBounds() {
-  // 최소화·전체화면 상태의 좌표를 저장하면 다음 실행이 그 이상한 자리에서 뜬다 — 정상 상태일 때만 남긴다.
-  try {
-    if (!win || win.isDestroyed() || win.isMinimized() || win.isFullScreen()) return;
-    const b = pickBounds(win.getNormalBounds ? win.getNormalBounds() : win.getBounds());
-    if (!b) return;
-    mkdirSync(LIVELY_DIR, { recursive: true });
-    writeFileSync(BOUNDS_FILE, JSON.stringify(b));
-  } catch { /* 저장 실패는 치명이 아니다 — 다음에 기본 위치로 뜰 뿐 */ }
 }
 
 // ── 트레이 ──────────────────────────────────────────────────────────────────
@@ -299,19 +297,48 @@ function renderTray() {
   tray.setContextMenu(Menu.buildFromTemplate(model.map(toTemplate)));
 }
 function onMenu(id) {
-  if (id === "open") return showMain();          // 갖춰졌으면 라이블리 화면, 아니면 마법사
-  if (id === "settings") return showWindow();    // 마법사(설치·노드·점검) — 갖춰진 뒤에도 트레이에서 언제든
+  if (id === "open") return showMain();          // 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
+  //  로그인 안 된 사람의 유일한 할 일. showMain 이 로그인 여부를 다시 보고 고른다 — 메뉴는 그려 둔 뒤에 눌리므로(그 사이 앱 주소로 로그인됐을 수 있다)
+  //   이 항목이 곧장 로그인 창을 열면 로그인된 사람 앞에 로그인 창이 뜬다.
+  if (id === "signin") return showMain();
+  // «설치·노드 설정…» · «이 컴퓨터 설정…» — 따로 뜨는 설정 창은 없다. 워크스페이스 화면을 열고 그 안의 «이 컴퓨터 설정» 칸을 펴게 한다.
+  //  트레이가 곧장 설치를 돌리지 않는다 — 무엇을 깔지는 그 칸에서 사람이 고르고, 깔기 전에 네이티브 확인을 받는다.
+  if (id === "settings" || id === "setup") return openComputerSettings();
   if (id === "quit") { quitting = true; return app.quit(); }
   if (id === "apply-update") return applyUpdate();
   if (id === "cleanup-stale") return cleanupStaleInstall();
   if (id === "logs") return shell.openPath(join(LIVELY_DIR, "logs"));
   if (id === "open-web") return state.gatewayUrl && shell.openExternal(state.gatewayUrl);
-  if (id === "setup") { showWindow(); return start("setup", {}); }
   if (id === "node-start") return start("node-start", {});
   if (id === "node-stop") return start("node-stop", {});
   // 노드의 자동 시작 = OS 데몬 등록. `node --daemon` 이 켜고 `node stop` 이 끈다(등록·번들은 남는다).
   if (id === "node-autostart") return start(state.nodeDaemon ? "node-stop" : "node-start", {});
   if (id === "app-autolaunch") return setAppAutoLaunch(!state.appAutoLaunch);
+}
+/**
+ * 워크스페이스 화면의 «이 컴퓨터 설정» 칸을 연다 — 그 화면에 `lively-web:open-settings { section: "computer" }` 를 보낸다.
+ *  화면이 아직 실리는 중이면 다 실린 뒤에 보낸다(flushSettings — 판정은 computer-bridge.openSettingsPlan).
+ *  로그인 안 된 사람에게는 그 화면이 없다 — 로그인 창을 보인다.
+ */
+function openComputerSettings() {
+  if (!signedInOf(state)) return showSignIn();
+  pendingSettings = { at: Date.now() };
+  showMain();
+  flushSettings();
+}
+function flushSettings() {
+  if (!pendingSettings) return;
+  const wc = appWin && !appWin.isDestroyed() ? appWin.webContents : null;
+  let cloud = null;
+  try { cloud = cloudUrl(); } catch { /* 개발용 덮어쓰기가 형식 오류 */ }
+  const plan = openSettingsPlan({
+    pendingAt: pendingSettings.at, now: Date.now(), loading: !wc || wc.isLoadingMainFrame(),
+    pageUrl: wc ? wc.getURL() : null, gatewayOrigin: webOrigin(selectedGatewayUrl || state.gatewayUrl),
+    onAccountHome: !!selectedGatewayUrl && selectedGatewayUrl === cloud,
+  });
+  if (plan === "wait") return;
+  pendingSettings = null;
+  if (plan === "send") { try { wc.send(IPC_WEB.OPEN_SETTINGS, SETTINGS_COMPUTER); } catch { /* 그 사이 사라진 창 */ } }
 }
 
 // ── 앱 자동 시작 (#1541 T4) ─────────────────────────────────────────────────
@@ -329,18 +356,19 @@ function setAppAutoLaunch(on) {
     //  이제 앱 창 = 라이블리 화면이라 더 그렇다(startupWindow 가 이 신호를 보고 트레이만 남긴다).
     app.setLoginItemSettings({ openAtLogin: !!on, openAsHidden: true, args: AUTOLAUNCH_ARGS });
   } catch { /* 미지원 플랫폼 */ }
-  void refreshState();
+  return refreshState();   // 실제로 켜졌는지를 다시 읽는다(트레이 · «이 컴퓨터 설정» 이 그 값을 본다)
 }
 
 // ── 자동 업데이트 (#1541 T6) ─────────────────────────────────────────────────
 // ⚠ **앱 자신의 갱신**이다 — 키트 자동 업데이트(#858)와 다른 축이다(그건 CLI 가 자기 키트를 갱신한다).
 // 실패는 치명이 아니다(앱은 그대로 쓴다) → 오류 팝업을 띄우지 않고 로그·상태로만 남긴다. 순간 장애 한 번이
 //  앱 재시작까지 업데이트를 영구 정지시키면 보안 픽스도 막히므로 5→15→60분으로 백오프해 다시 확인한다.
+/** @returns {Promise<{enabled:boolean, failed:boolean}>} 이 빌드가 업데이트를 받는가 · 이번 확인이 실패했나(«이 컴퓨터 설정» 의 [업데이트 확인] 이 쓴다) */
 async function checkUpdates() {
   // 받아 둔 버전이 있으면 적용만 남았다. 5분마다 같은 릴리스 메타데이터를 다시 읽을 이유가 없다.
   //  ⚠ 기준은 updateReady 가 아니라 **updateDownloaded** 다 — mac 은 받은 뒤에도 설치기 인계가 남아
   //   updateReady 가 몇 분 늦게 선다. updateReady 로 재면 그 사이 확인이 또 돌아 프록시 서버를 겹쳐 만든다(#2203).
-  if (updateDownloaded) return null;
+  if (updateDownloaded) return { enabled: true, failed: false };
   const verdict = shouldCheckForUpdates({
     packaged: app.isPackaged, platform: process.platform,
     // 빌드에 배포처가 **실제로** 박혔나. ⚠ 상수 true 로 두면 안 된다 — 설치기 없이 만든 빌드(`--dir`,
@@ -354,7 +382,7 @@ async function checkUpdates() {
   });
   // 왜 안 하는지도 **화면에** 남긴다 — 로그에만 적으면 사용자는 '업데이트가 되는 앱인지'조차 모른다.
   updateNote = updateStatusNote(verdict.reason);
-  if (!verdict.ok) { send(IPC.LOG, { stream: "raw", line: updateNote }); void refreshState(); return; }
+  if (!verdict.ok) { logLine({ stream: "raw", line: updateNote }); void refreshState(); return { enabled: false, failed: false }; }
   updateAttemptHadError = false;
   try {
     const u = await getUpdater();
@@ -366,12 +394,13 @@ async function checkUpdates() {
     if (!updateAttemptHadError) updateCheckFailures = 0;
   } catch (e) { recordUpdateError(e); }
   void refreshState();
+  return { enabled: true, failed: updateAttemptHadError };
 }
 function recordUpdateError(e) {
   // electron-updater 는 같은 실패를 error 이벤트로 내고 promise 도 reject 할 수 있다. 한 시도에 한 번만 센다.
   if (!updateAttemptHadError) { updateAttemptHadError = true; updateCheckFailures += 1; }
   updateNote = updateFailureNote(e);
-  send(IPC.LOG, { stream: "raw", line: updateNote });
+  logLine({ stream: "raw", line: updateNote });
   void refreshState();
 }
 function scheduleNextUpdateCheck() {
@@ -402,12 +431,12 @@ async function getUpdater() {
     const size = i?.files?.[0]?.size;
     updateVersion = String(i?.version || "");
     updateNote = downloadProgressNote(i?.version, { percent: 0, transferred: 0, total: size });
-    send(IPC.LOG, { stream: "raw", line: `새 버전 ${i?.version || ""} 발견 — 받는 중${size ? ` (${(size / 1048576).toFixed(0)}MB)` : ""}` });
+    logLine({ stream: "raw", line: `새 버전 ${i?.version || ""} 발견 — 받는 중${size ? ` (${(size / 1048576).toFixed(0)}MB)` : ""}` });
     progressNoteAt = 0; void refreshState();
   });
   autoUpdater.on("download-progress", (p) => {
     const now = Date.now();
-    if (now - progressNoteAt < PROGRESS_NOTE_MIN_MS) return;   // 초당 수십 번 온다 — 트레이·렌더러를 그 속도로 그리지 않는다
+    if (now - progressNoteAt < PROGRESS_NOTE_MIN_MS) return;   // 초당 수십 번 온다 — 트레이·화면을 그 속도로 그리지 않는다
     progressNoteAt = now;
     updateNote = downloadProgressNote(updateVersion, p);
     void refreshState();
@@ -423,27 +452,27 @@ async function getUpdater() {
   if (process.platform === "darwin") {
     try {
       nativeAutoUpdater.on("update-downloaded", () => { squirrelReady = true; settleUpdateReady(); });
-    } catch (e) { send(IPC.LOG, { stream: "raw", line: `설치기 준비 신호를 못 듣습니다: ${String(e?.message || e).slice(0, 120)}` }); }
+    } catch (e) { logLine({ stream: "raw", line: `설치기 준비 신호를 못 듣습니다: ${String(e?.message || e).slice(0, 120)}` }); }
   }
   updater = autoUpdater;
   return updater;
 }
 /**
  * '받았다' 를 '누르면 된다' 로 승격할 수 있으면 승격한다 — 판정은 순수함수(updateApplyReady).
- *  아직이면 배너를 띄우지 않고(사람이 할 일이 없다) 트레이·마법사에만 '설치 준비 중' 을 적는다.
+ *  아직이면 배너를 띄우지 않고(사람이 할 일이 없다) 트레이·로그에만 '설치 준비 중' 을 적는다.
  */
 function settleUpdateReady() {
   const ready = updateApplyReady({ downloadedVersion: updateDownloaded, squirrelReady, platform: process.platform });
   if (!ready) {
     updateNote = updateStagingNote(updateDownloaded);
-    send(IPC.LOG, { stream: "raw", line: updateNote });
+    logLine({ stream: "raw", line: updateNote });
     void refreshState();
     return;
   }
   if (updateReady === updateDownloaded) return;   // 같은 사실을 두 번 알리지 않는다(두 이벤트가 겹쳐 올 수 있다)
   updateReady = updateDownloaded;
   updateNote = updateReadyNote(updateReady);
-  send(IPC.LOG, { stream: "raw", line: updateNote });
+  logLine({ stream: "raw", line: updateNote });
   void refreshState();
   scheduleAutoApply();
 }
@@ -458,13 +487,14 @@ async function applyUpdate() {
     if (updateDownloaded) return { ok: false, error: updateNotStagedNote(updateDownloaded) };
     return { ok: false, error: "받아 둔 업데이트가 없습니다." };
   }
-  if (running) return { ok: false, error: "작업이 끝난 뒤에 적용합니다." };
+  if (running || computerBusy) return { ok: false, error: "작업이 끝난 뒤에 적용합니다." };
   try {
     const u = await getUpdater();
-    // 창을 보고 있던 사람이 적용을 눌렀으면 재시작 뒤 **그 창을 다시 연다**(#1541 실측: 트레이에만 떠서 손으로 열었다).
-    //  마커 내용 = 어느 창이었나("app" 라이블리 화면 / "setup" 마법사). 자동 적용(창 숨김)은 마커를 안 쓴다 — 안 보는데 창이 튀면 안 된다.
+    // 창을 보고 있던 사람이 적용을 눌렀으면 재시작 뒤 **창을 다시 연다**(#1541 실측: 트레이에만 떠서 손으로 열었다).
+    //  마커 내용 = 어느 창이었나("app" 워크스페이스 화면 / "signin" 로그인 창) — 다시 뜰 때는 그때의 로그인 여부로 창을 고른다(창은 하나다).
+    //  자동 적용(창 숨김)은 마커를 안 쓴다 — 안 보는데 창이 튀면 안 된다.
     try {
-      const which = appWinVisible() ? "app" : (win && win.isVisible()) ? "setup" : null;
+      const which = appWinVisible() ? "app" : signinVisible() ? "signin" : null;
       if (which) writeFileSync(join(LIVELY_DIR, "desktop-reopen"), which);
     } catch { /* 마커 실패는 비치명 */ }
     if (process.platform === "darwin") {
@@ -474,7 +504,7 @@ async function applyUpdate() {
       } catch { /* 쓰지 못해도 설치기는 시도한다 */ }
     }
     quitting = true;                                   // 창 close 핸들러가 숨기기 대신 닫게
-    send(IPC.LOG, { stream: "raw", line: `업데이트 적용 — 앱을 다시 시작합니다 (${updateReady})…` });
+    logLine({ stream: "raw", line: `업데이트 적용 — 앱을 다시 시작합니다 (${updateReady})…` });
     u.quitAndInstall(true, true);                      // Windows: 설치기 /S --force-run · Linux AppImage: 교체 후 재실행
     // macOS 에서 앱이 5초 뒤에도 살아 있으면 강제 종료해 ShipIt 이 기존 앱을 교체할 수 있게 한다.
     // 다른 OS 는 종전처럼 quit 플래그를 되돌려 창 닫기 규약을 지킨다.
@@ -488,7 +518,7 @@ async function applyUpdate() {
     if (process.platform === "darwin") rmSync(MAC_UPDATE_HANDOFF_FILE, { force: true });
     quitting = false;
     const line = `업데이트 적용 실패: ${String(e?.message || e).slice(0, 200)}`;
-    send(IPC.LOG, { stream: "raw", line }); updateNote = line; void refreshState();
+    logLine({ stream: "raw", line }); updateNote = line; void refreshState();
     return { ok: false, error: line };
   }
 }
@@ -496,16 +526,17 @@ async function applyUpdate() {
 function scheduleAutoApply() {
   if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
   // '보고 있나' 는 두 창 다 본다 — 라이블리 화면을 보는 중에 앱이 스스로 재시작하면 안 된다.
-  const ok = shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running, windowVisible: anyWindowVisible(), promptsPending: pendingPrompts.size });
+  const ok = shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy, windowVisible: anyWindowVisible(), promptsPending: promptsOpen });
   if (!ok) return;
   autoApplyTimer = setTimeout(() => {
     autoApplyTimer = null;
     // 예약 뒤 상황이 바뀌었을 수 있다(창을 열었다·작업을 시작했다) — 다시 판정한다.
-    if (shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running, windowVisible: anyWindowVisible(), promptsPending: pendingPrompts.size })) void applyUpdate();
+    if (shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy, windowVisible: anyWindowVisible(), promptsPending: promptsOpen })) void applyUpdate();
   }, AUTO_APPLY_DELAY_MS);
 }
 const appWinVisible = () => !!(appWin && !appWin.isDestroyed() && appWin.isVisible());
-const anyWindowVisible = () => !!(win && !win.isDestroyed() && win.isVisible()) || appWinVisible();
+const signinVisible = () => !!(win && !win.isDestroyed() && win.isVisible());
+const anyWindowVisible = () => signinVisible() || appWinVisible();
 // ── Windows: 다른 자리에 남은 옛 설치본 (#1541 · win-stale-install.mjs 머리말) ────────────────
 /** 감지 — 패키지된 Windows 앱에서만. 실패는 '없음' 으로(감지 못 한다고 앱을 막지 않는다). 5분에 한 번이면 충분하다. */
 async function detectStaleInstall({ force = false } = {}) {
@@ -519,7 +550,7 @@ async function detectStaleInstall({ force = false } = {}) {
     } catch { resolve(""); }
   });
   staleInstalls = pickStaleInstalls(parseStaleQuery(out), process.execPath);
-  if (staleInstalls.length) send(IPC.LOG, { stream: "raw", line: staleInstallNote(staleInstalls) });
+  if (staleInstalls.length) logLine({ stream: "raw", line: staleInstallNote(staleInstalls) });
   void refreshState();
 }
 /** 우리 exe 로 바탕화면 바로가기·로그인 자동시작을 잇는다 — 옛 설치본을 지우면 그쪽 바로가기는 사라진다. */
@@ -548,11 +579,11 @@ async function cleanupStaleInstall() {
   if (!staleInstalls.length) return { ok: false, error: "정리할 옛 설치본이 없습니다." };
   if (running) return { ok: false, error: "작업이 끝난 뒤에 정리합니다." };
   const notes = repointToSelf();
-  for (const n of notes) send(IPC.LOG, { stream: "raw", line: n });
+  for (const n of notes) logLine({ stream: "raw", line: n });
   const script = staleCleanupPs({ stale: staleInstalls, ownExe: process.execPath });
   const b64 = Buffer.from(script, "utf16le").toString("base64");
   try {
-    send(IPC.LOG, { stream: "raw", line: `이전 버전(${staleInstalls.map((e) => e.version).join(", ")}) 제거 — 화면이 어두워지며 관리자 확인 창이 뜹니다(안 보이면 작업 표시줄의 방패 아이콘). 끝나면 앱이 다시 열립니다.` });
+    logLine({ stream: "raw", line: `이전 버전(${staleInstalls.map((e) => e.version).join(", ")}) 제거 — 화면이 어두워지며 관리자 확인 창이 뜹니다(안 보이면 작업 표시줄의 방패 아이콘). 끝나면 앱이 다시 열립니다.` });
     quitting = true;   // 언인스톨러가 우리를 닫는다 — 창 close 가 숨기기로 가로채지 않게
     // ⚠ 숨김(-WindowStyle Hidden·windowsHide·detached)으로 띄우지 않는다 — 백그라운드 프로세스의 승격 요청은
     //  작업 표시줄에 최소화돼 사람이 못 본다(실기기: UAC 를 5분 뒤에야 발견). 보이는 콘솔이 포그라운드를 가져야
@@ -563,7 +594,7 @@ async function cleanupStaleInstall() {
   } catch (e) {
     quitting = false;
     const line = `정리 실패: ${String(e?.message || e).slice(0, 200)}`;
-    send(IPC.LOG, { stream: "raw", line });
+    logLine({ stream: "raw", line });
     return { ok: false, error: line };
   }
 }
@@ -575,55 +606,62 @@ function isMacSigned() {
 }
 
 // ── 창 ──────────────────────────────────────────────────────────────────────
-function showWindow() {
-  void detectStaleInstall();   // 5분 스로틀 — 정리 뒤 다시 열렸을 때 카드가 사라지게(강제 아님)
-  if (win) { win.show(); win.focus(); return win; }
-  // 지난번 자리·크기로 연다. 모니터를 뺐거나 해상도가 바뀌었으면 좌표를 버린다(window-bounds.mjs) —
-  //  안 그러면 창이 보이지 않는 곳에 떠서 사용자에겐 "앱이 안 열린다" 로 보인다.
-  const b = loadBounds();
+// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 단추 둘(브라우저에서 로그인 · 회사 서버 주소로 연결)뿐이라
+//  작고 크기를 바꾸지 않는다. 로그인된 사람에게는 띄우지 않는다 — 그 사람의 창은 워크스페이스 화면이다(showMain 이 고른다).
+function showSignIn() {
+  if (win && !win.isDestroyed()) { win.show(); win.focus(); return win; }
   win = new BrowserWindow({
-    ...b, ...frameOptions(process.platform, osTheme()), minWidth: 860, minHeight: 600, title: "라이블리", show: false,
-    backgroundColor: osThemeBg(),   // #1683 — 첫 그림 전 흰 번쩍임 방지(마법사는 OS 설정을 따른다)
+    ...frameOptions(process.platform, osTheme()), width: SIGNIN_WINDOW.width, height: SIGNIN_WINDOW.height,
+    resizable: false, maximizable: false, fullscreenable: false, center: true, title: "라이블리", show: false,
+    backgroundColor: osThemeBg(),   // #1683 — 첫 그림 전 흰 번쩍임 방지(로그인 창은 OS 설정을 따른다)
     autoHideMenuBar: true,   // frameless 에서 메뉴 막대가 남으면 그게 곧 '이상한 바' 다 — Alt 로는 나온다
     webPreferences: {
       preload: join(HERE, "..", "preload", "preload.cjs"),
-      contextIsolation: true, nodeIntegration: false, sandbox: true,   // 렌더러는 신뢰하지 않는다
+      contextIsolation: true, nodeIntegration: false, sandbox: true,   // 화면은 신뢰하지 않는다
     },
   });
   win.once("ready-to-show", () => win.show());
-  // 창을 닫아도 앱은 트레이에 남는다 — 노드 리모컨이 사라지면 안 된다.
-  //  ⚠ 자리는 **숨기기 직전에** 저장한다. 'closed' 는 트레이 상주라 앱 종료 때까지 안 올 수도 있다.
-  win.on("close", (e) => { saveBounds(); if (!quitting) { e.preventDefault(); hideWindow(win); } });
+  // 창을 닫아도 앱은 트레이에 남는다 — 기다리던 브라우저 로그인이 끝나면 워크스페이스 화면이 열린다.
+  win.on("close", (e) => { if (!quitting) { e.preventDefault(); hideWindow(win); } });
   // 업데이트 자동 적용은 '사람이 안 보고 있을 때'만 — 창을 숨기면 예약하고, 다시 보이면 취소한다.
   win.on("hide", () => scheduleAutoApply());
   win.on("show", () => { if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; } });
   win.on("closed", () => { win = null; });
-  win.on("moved", saveBounds);
-  win.on("resized", saveBounds);
   win.loadFile(join(HERE, "..", "renderer", "index.html"));
   return win;
 }
+function hideSignIn() { if (win && !win.isDestroyed() && win.isVisible()) hideWindow(win); }
 const send = (ch, payload) => { try { win?.webContents.send(ch, payload); } catch { /* 창 없음 */ } };
+/** 로그인 창이 그릴 것 — 화면 이름 · 사유 · 연결 코드 · 버전뿐이다(세션 · 토큰 · 승인 주소는 싣지 않는다). */
+const signinPayload = () => ({ ...signinView, appVersion: safeAppVersion(), platform: process.platform });
+function setSignin(patch) { signinView = { ...signinView, ...patch }; send(IPC.SIGNIN, signinPayload()); }
 
 // ── 웹 UI 창들에 밀기 (#1838) ───────────────────────────────────────────────
-// 마법사(send)와 달리 창이 여럿이다 — 라이블리 화면 + 거기서 연 자식 창(터미널 새 창 등). **게이트웨이 출처를
+// 로그인 창(send)과 달리 창이 여럿이다 — 라이블리 화면 + 거기서 연 자식 창(터미널 새 창 등). **게이트웨이 출처를
 //  실은 창에만** 보낸다: 창이 잠깐 다른 사이트(IdP·외부 문서)를 싣고 있을 수 있고, 그 페이지에 우리 신호를 줄
 //  이유가 없다. 창 목록을 따로 들고 다니지 않는 이유 — 자식 창은 setWindowOpenHandler 가 만들어 우리가 참조를
 //  못 받고, 들고 다니면 닫힌 창을 지우는 자리가 또 생긴다(그게 실제 누수의 흔한 자리다).
+/** 계정 서버 주소 — 개발용 덮어쓰기가 형식 오류면 null(그 조건만 빼고 본다). */
+const cloudOrNull = () => { try { return cloudUrl(); } catch { return null; } };
+const COMPUTER_PUSH = new Set([IPC_WEB.COMPUTER_CHANGE, IPC_WEB.COMPUTER_PROGRESS]);
 function sendWeb(ch, payload) {
-  const origin = webOrigin(state.gatewayUrl);
+  // «지금 화면이 보는 곳» 의 출처다 — 계정으로 들어온 판은 그 워크스페이스(selectedGatewayUrl), 아니면 이 컴퓨터가 매인 곳(fromGateway 와 같은 식).
+  //  종전엔 매인 곳만 봐서, 계정으로 들어온 화면에는 업데이트 알림도 가지 않았다.
+  const origin = webOrigin(selectedGatewayUrl || state.gatewayUrl);
   if (!origin) return;
   for (const w of BrowserWindow.getAllWindows()) {
     try {
       if (w.isDestroyed()) continue;
       const u = w.webContents.getURL();
       if (!u || new URL(u).origin !== origin) continue;
+      //  «이 컴퓨터» 의 상태 · 진행은 워크스페이스 화면에만 — 계정 홈을 보이는 동안엔 «지금 보는 곳» 이 계정 서버다(받는 쪽도 computerSenderOk 와 같은 규칙).
+      if (COMPUTER_PUSH.has(ch) && !computerSenderOk({ sender: u, gateway: selectedGatewayUrl || state.gatewayUrl, cloud: cloudOrNull() })) continue;
       w.webContents.send(ch, payload);
     } catch { /* 그 사이 사라진 창 — 다음 창으로 */ }
   }
 }
-/** 지금의 업데이트 상태(웹용). 트레이·마법사가 보는 것과 **같은 사실**을 세 값으로 줄인 것이다. */
-const webUpdate = () => webUpdateState({ ready: !!updateReady, version: updateReady, busy: !!running });
+/** 지금의 업데이트 상태(웹용). 트레이가 보는 것과 **같은 사실**을 세 값으로 줄인 것이다. */
+const webUpdate = () => webUpdateState({ ready: !!updateReady, version: updateReady, busy: !!running || !!computerBusy });
 /** 바뀌었을 때만 민다 — refreshState 는 30초 폴링·CLI 이벤트마다 돌지만 이 값은 거의 안 바뀐다. */
 let webUpdateSent = "";
 function pushWebUpdate() {
@@ -633,6 +671,24 @@ function pushWebUpdate() {
   webUpdateSent = key;
   sendWeb(IPC_WEB.UPDATE, payload);
 }
+// ── «이 컴퓨터 설정» 을 웹에 밀기 (#5965 2026-12-07) ─────────────────────────
+/** 웹이 받는 이 컴퓨터의 상태 — 모양은 computer-bridge.computerStateOf 가 정한다(토큰 · 경로 없음). */
+const computerState = () => computerStateOf({
+  state, detected: detectNow(), busy: computerBusy || (running ? running.kind : null),
+  // 누구로 로그인했나 — 계정으로 들어온 판은 계정 이메일, 회사 서버에 직접 로그인한 판은 CLI 가 아는 사람.
+  account: selectedGatewayUrl ? accountEmail : (state.cliAccount || null),
+});
+let computerSent = "";
+function pushComputerChange() {
+  const payload = computerState();
+  const key = JSON.stringify(payload);
+  if (key === computerSent) return;   // 바뀌었을 때만 — 30초 폴링마다 같은 값을 보내지 않는다
+  computerSent = key;
+  sendWeb(IPC_WEB.COMPUTER_CHANGE, payload);
+}
+/** 도는 작업의 단계 · 로그 한 줄을 웹에 — `{ step, text }`. 종전엔 설치 창의 진행 목록 · 로그 칸으로 갔다. */
+const webProgress = (p) => { if (p) sendWeb(IPC_WEB.COMPUTER_PROGRESS, p); };
+const logLine = (l) => webProgress(progressOfLog(l));
 
 // ── 앱 알림 (#1842) ─────────────────────────────────────────────────────────
 // 트레이 상주 앱만이 **창 없이도** 살아 있다(window-all-closed = noop). 그래서 "화면을 안 보고 있을 때 부르는"
@@ -736,8 +792,8 @@ function cpOrigins() {
 /** #5701 다른 워크스페이스 입장 실패를 사람에게 — 사유를 보이고, 브라우저로 갈 길이 있으면 단추로 준다. */
 async function enterFailed(err, browserUrl) {
   const msg = String((err && err.message) || err || "");
-  //  싣기가 다른 싣기에 밀린 것(ERR_ABORTED, -3)은 실패가 아니다 — 뒤의 싣기가 이어 간다(did-fail-load 와 같은 규약).
-  if (/ERR_ABORTED|\(-3\)/.test(msg)) return;
+  //  싣기가 다른 싣기에 밀린 것(ERR_ABORTED, -3)은 실패가 아니다 — 뒤의 싣기가 이어 간다(did-fail-load 와 같은 규약). 입장이 뒤의 입장에 밀린 것도 같다.
+  if ((err && err.code === "superseded") || /ERR_ABORTED|\(-3\)/.test(msg)) return;
   //  숨었거나 내려간 창에는 붙이지 않는다 — macOS 는 숨은 창의 시트를 안 보여 줘서 다시 «눌러도 아무 일 없음» 이 된다(리뷰 #2).
   const parent = appWin && !appWin.isDestroyed() && appWin.isVisible() && !appWin.isMinimized() ? appWin : null;
   const opts = {
@@ -767,61 +823,166 @@ async function loadGatewayInApp(gw, url) {
   resetNotifyBinding();
 }
 
+/** 계정 세션 값 — 계정 서버가 아직 받아 주는 것만(죽었으면 null). 서버에 못 닿으면 던진다(code "network"). */
 async function accountCookie(cloud) {
-  const cookies = await session.defaultSession.cookies.get({ url: cloud, name: "lvly_sid" });
-  const value = cookies.find((c) => c.name === "lvly_sid")?.value;
+  const cookies = await session.defaultSession.cookies.get({ url: cloud, name: ACCOUNT_COOKIE });
+  const value = cookies.find((c) => c.name === ACCOUNT_COOKIE)?.value;
   if (!value) return null;
   try {
-    const res = await fetch(`${cloud}/api/me`, { headers: { Cookie: `lvly_sid=${value}` }, signal: AbortSignal.timeout(10_000) });
+    const res = await fetch(`${cloud}/api/me`, { headers: { Cookie: `${ACCOUNT_COOKIE}=${value}` }, signal: AbortSignal.timeout(10_000) });
     if (res.ok) return value;
     if (res.status !== 401) throw new Error("계정 서버에 연결하지 못했습니다.");
-  } catch { throw new Error("계정 서버에 연결하지 못했습니다."); }
+  } catch { throw enterError("network", "계정 서버에 연결하지 못했습니다."); }
   return null;
 }
+/** 입장 실패 — 부른 쪽이 사유의 갈래로 다음 일을 정한다: network(다시 하면 된다) · refused(그 워크스페이스에 못 들어간다) · session(다시 로그인) · superseded(뒤의 입장이 이어 간다 — 실패가 아니다). */
+function enterError(code, message) { const e = new Error(message); e.code = code; return e; }
 
-async function enterWorkspaceInApp(workspaceId, hash = null) {
-  entering++;
-  try { return await enterWorkspaceNow(workspaceId, hash); } finally { entering--; }
+// ── 지난번에 쓰던 워크스페이스 — 다시 켰을 때 계정 홈이 아니라 그리로 곧장 들어간다(account-workspace.pickWorkspace) ──
+function readLastWorkspace() { return parseLastWorkspace(readTrim(LAST_WORKSPACE_FILE)); }
+function rememberWorkspace(id, gateway) {
+  enteredWorkspaces.set(gateway, id);
+  try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(LAST_WORKSPACE_FILE, JSON.stringify({ id, gateway }) + "\n"); }
+  catch { /* 못 적으면 다음에 계정 홈에서 고를 뿐이다 */ }
 }
-async function enterWorkspaceNow(workspaceId, hash = null) {
+function forgetLastWorkspace() { try { rmSync(LAST_WORKSPACE_FILE, { force: true }); } catch { /* 없음 */ } }
+/** 그 게이트웨이가 어느 워크스페이스인가 — 이번 실행에서 들어간 곳, 없으면 지난번 기록. 모르면 null(«이 컴퓨터 설정» 은 그때 걸지 않는다). */
+function workspaceIdFor(gateway) {
+  if (!gateway) return null;
+  const known = enteredWorkspaces.get(gateway);
+  if (known) return known;
+  const last = readLastWorkspace();
+  return last && last.gateway === gateway ? last.id : null;
+}
+
+/**
+ * 계정으로 그 워크스페이스에 들어간다 — 계정 서버에 입장을 청하고(깨우는 중이면 기다린다) 받은 교환 주소를 워크스페이스 창에 싣는다.
+ *  ★ 겹쳐 불리면 **마지막 것이 이긴다**(enterSeq): 지난번 곳을 여는 사이 앱 주소(lively://open)가 다른 곳을 청하면, 먼저 것은
+ *   창을 건드리지 않고 물러난다(code "superseded" — 실패가 아니다). 안 그러면 늦게 끝난 쪽이 창을 차지해 누른 곳과 다른 곳이 열린다.
+ */
+let enterSeq = 0;
+async function enterWorkspaceInApp(workspaceId, hash = null) {
+  const seq = ++enterSeq;
+  const superseded = () => seq !== enterSeq;
   const cloud = cloudUrl();
   const sid = await accountCookie(cloud);
+  if (superseded()) throw enterError("superseded", "다른 워크스페이스를 여는 중입니다.");
   if (!sid) {
+    // 계정 세션이 죽었다(만료 · 웹에서 로그아웃) — 앱 안에는 로그인 화면이 없다. 세션을 지우고 로그인 창으로 간다.
+    //  로그인하면 이 워크스페이스를 이어 연다(pendingWorkspace → openSignedIn). 회사 서버 로그인이 남아 있는 사람은 그 화면에 그대로 둔다.
     pendingWorkspace = { id: workspaceId, hash };
-    selectedGatewayUrl = cloud;
-    const opened = showApp();
-    if (!opened.ok) throw new Error(opened.error || "계정 로그인 화면을 열지 못했습니다.");
-    return;
+    await dropAccountSession();
+    await refreshState();
+    if (!signedInOf(state)) showSignIn();
+    throw enterError("session", "계정 로그인이 만료됐습니다. 다시 로그인해 주세요.");
   }
   pendingWorkspace = null;
   for (let attempt = 0; attempt < 31; attempt++) {
     const path = `${cloud}/api/workspaces/${encodeURIComponent(workspaceId)}/enter${hash ? `?to=${encodeURIComponent(hash)}` : ""}`;
-    const res = await fetch(path, {
-      headers: { Cookie: `lvly_sid=${sid}` }, signal: AbortSignal.timeout(15_000),
-    });
-    const result = await res.json().catch(() => ({}));
+    let res, result;
+    try {
+      res = await fetch(path, { headers: { Cookie: `${ACCOUNT_COOKIE}=${sid}` }, signal: AbortSignal.timeout(15_000) });
+      result = await res.json().catch(() => ({}));
+    } catch { throw enterError("network", "계정 서버에 연결하지 못했습니다."); }
+    if (superseded()) throw enterError("superseded", "다른 워크스페이스를 여는 중입니다.");
     if (res.status === 503 && (result.status === "waking" || result.status === "provisioning")) {
       await new Promise((resolve) => setTimeout(resolve, 4000));
+      if (superseded()) throw enterError("superseded", "다른 워크스페이스를 여는 중입니다.");
       continue;
     }
-    if (!res.ok || result.status !== "redirect") throw new Error(result.message || "접근 권한 또는 워크스페이스 상태를 확인해 주세요.");
+    if (!res.ok || result.status !== "redirect") throw enterError(res.status >= 500 ? "network" : "refused", result.message || "접근 권한 또는 워크스페이스 상태를 확인해 주세요.");
     const target = workspaceExchange(result.url, webOrigin(cloud));
-    if (!target) throw new Error("워크스페이스 입장 주소가 올바르지 않습니다.");
+    if (!target) throw enterError("refused", "워크스페이스 입장 주소가 올바르지 않습니다.");
     const exchange = new URL(target.exchangeUrl);
     if (hash) { exchange.searchParams.set("to", hash); exchange.hash = hash; }
-    if (!appWin || appWin.isDestroyed()) {
-      const r = showApp();
-      if (!r.ok) throw new Error(r.error || "앱 창을 열지 못했습니다.");
-    }
+    // 보는 곳을 **먼저** 옮겨 적는다 — 창을 만드는 showApp 이 계정 홈이 아니라 이 워크스페이스를 기준으로 삼게.
     selectedGatewayUrl = target.gatewayUrl;
     lastGen = null;
     appLoaded = { url: target.uiUrl, token: null };
+    if (!appWin || appWin.isDestroyed()) {
+      const r = createAppWindow();
+      if (!r.ok) throw enterError("network", r.error || "앱 창을 열지 못했습니다.");
+    }
+    rememberWorkspace(String(workspaceId).toLowerCase(), target.gatewayUrl);
     await appWin.loadURL(exchange.href);
     resetNotifyBinding();
     appWin.show(); appWin.focus();
     return;
   }
-  throw new Error("워크스페이스가 아직 준비되지 않았습니다. 잠시 뒤 다시 시도해 주세요.");
+  throw enterError("network", "워크스페이스가 아직 준비되지 않았습니다. 잠시 뒤 다시 시도해 주세요.");
+}
+/** 그 워크스페이스를 연다 — 이미 그곳을 보고 있으면 창만 앞으로(다시 싣지 않는다 — 보던 화면이 날아간다). */
+async function openWorkspace(workspaceId, hash = null) {
+  const here = selectedGatewayUrl && enteredWorkspaces.get(selectedGatewayUrl) === String(workspaceId).toLowerCase();
+  if (here && !hash && appWin && !appWin.isDestroyed() && appLoaded.url === webUiUrl(selectedGatewayUrl)) { appWin.show(); appWin.focus(); return; }
+  await enterWorkspaceInApp(workspaceId, hash);
+}
+/** 계정 홈(워크스페이스 고르기 — 계정 서버의 웹 화면)을 워크스페이스 창에 싣는다. */
+function showAccountHome() {
+  const cloud = cloudUrl();
+  if (selectedGatewayUrl !== cloud) { selectedGatewayUrl = cloud; lastGen = null; resetNotifyBinding(); }
+  return showApp();
+}
+/** 내 워크스페이스 목록(계정 서버) — 못 물으면 null(«모른다» — 목록이 비었다는 뜻이 아니다). */
+async function fetchWorkspaces() {
+  try {
+    const cloud = cloudUrl();
+    const sid = (await session.defaultSession.cookies.get({ url: cloud, name: ACCOUNT_COOKIE })).find((c) => c.name === ACCOUNT_COOKIE)?.value;
+    if (!sid) return null;
+    const res = await fetch(`${cloud}/api/workspaces`, { headers: { Cookie: `${ACCOUNT_COOKIE}=${sid}` }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const j = await res.json();
+    return Array.isArray(j && j.workspaces) ? j.workspaces : null;
+  } catch { return null; }
+}
+/** 계정 세션의 이메일 — 세션이 바뀌었을 때만 묻는다. 못 물어도 로그인은 유효하다(칸이 빌 뿐이다). */
+async function refreshAccountEmail() {
+  try {
+    const cloud = cloudUrl();
+    const sid = (await session.defaultSession.cookies.get({ url: cloud, name: ACCOUNT_COOKIE })).find((c) => c.name === ACCOUNT_COOKIE)?.value || null;
+    if (!sid || sid === accountEmailFor) return;
+    accountEmailFor = sid;
+    const res = await fetch(`${cloud}/api/me`, { headers: { Cookie: `${ACCOUNT_COOKIE}=${sid}` }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) { accountEmailFor = null; return; }
+    const j = await res.json();
+    const email = j && j.account && typeof j.account.email === "string" ? j.account.email.slice(0, 320) : null;
+    if (accountEmailFor === sid) { accountEmail = email; pushComputerChange(); }
+  } catch { accountEmailFor = null; /* 다음 갱신에서 다시 묻는다 */ }
+}
+/**
+ * 로그인된 사람의 첫 화면을 연다 — 곧장 워크스페이스로(#5965 2026-12-07 «창은 하나»). 차례는 account-workspace.pickWorkspace:
+ *  지정한 곳(로그인 전에 온 «그 워크스페이스 열기») → 지난번에 쓰던 곳 → 하나뿐인 곳 → 계정 홈(거기서 고른다).
+ *  회사 서버에 직접 로그인한 판(토큰)은 그 서버 하나뿐이다.
+ * @param {{ wanted?:string|null, hash?:string|null, list?:Array<{id:string}>|null }} [o]  list = 이미 아는 내 워크스페이스 목록(넘겨받기 응답)
+ */
+function openSignedIn(o = {}) {
+  if (opening) return opening;
+  opening = openSignedInNow(o).finally(() => { opening = null; });
+  return opening;
+}
+async function openSignedInNow({ wanted = null, hash = null, list = null } = {}) {
+  if (!signedInOf(state)) { showSignIn(); return { ok: false, error: "로그인이 필요합니다." }; }
+  if (!selectedGatewayUrl) return showApp();
+  const pending = pendingWorkspace;
+  pendingWorkspace = null;
+  const want = wanted || (pending && pending.id) || null;
+  const last = readLastWorkspace();
+  //  지난번 곳이 있으면 목록을 묻지 않는다(켤 때마다 한 번 더 기다리지 않는다) — 틀렸으면 입장이 거절하고 계정 홈으로 간다.
+  const known = list || (!want && !last ? await fetchWorkspaces() : null);
+  const pick = pickWorkspace({ wanted: want, last: last && last.id, list: known });
+  if (!pick) return showAccountHome();
+  try {
+    await openWorkspace(pick.id, hash || (pending && pending.hash) || null);
+    return { ok: true };
+  } catch (e) {
+    if (e && e.code === "superseded") return { ok: true };                    // 뒤에 온 입장(앱 주소 등)이 창을 이어 간다
+    if (e && e.code === "session") return { ok: false, error: e.message };   // 로그인 창으로 갔다 — 계정 홈을 싣지 않는다
+    // 그 워크스페이스에 못 들어간다(그 팀에서 빠졌다 · 계정이 바뀌었다) — 기록을 버리고 계정 홈에서 고르게 한다.
+    if (pick.from === "last" && e && e.code === "refused") forgetLastWorkspace();
+    const r = showAccountHome();
+    if (pick.from === "wanted") void enterFailed(e, null);   // 사람이 지정한 곳이면 왜 못 열었는지 말한다
+    return r;
+  }
 }
 /** 알림 클릭 → 앱 창을 띄우고 그 화면으로. 이미 실려 있으면 해시만 바꾼다(전체 리로드는 보던 화면을 날린다). */
 function openHashInApp(hash) {
@@ -859,7 +1020,8 @@ async function notifyConnection() {
     const sid = cookies.find((c) => c.name === "lively_sess")?.value;
     return sid ? { gw: selectedGatewayUrl, headers: { Cookie: `lively_sess=${sid}` } } : null;
   }
-  const token = state.ready ? readTrim(join(LIVELY_DIR, "token")) : "";
+  // 회사 서버에 직접 로그인한 판 — 로그인돼 있으면 알림을 받는다(이 컴퓨터 설정을 마쳤는지와 무관하다 — 워크스페이스 화면을 쓰는 사람이다).
+  const token = signedInOf(state) ? readTrim(join(LIVELY_DIR, "token")) : "";
   return token && state.gatewayUrl ? { gw: state.gatewayUrl, headers: { Authorization: `Bearer ${token}` } } : null;
 }
 
@@ -986,28 +1148,24 @@ async function pollPersonFeed(gw, headers, gen) {
 
 // ── 라이블리 화면 = 웹 UI 창 (web-shell.mjs) ────────────────────────────────
 // 게이트웨이가 서빙하는 /ui/ 를 **그대로** 싣는다 — 화면 코드를 앱에 두지 않는다. 앱이 보태는 건 토큰 주입(preload/web.cjs)·
-//  창 열기 규칙(같은 출처=앱 안 새 창, 바깥=브라우저)·401 감지(토큰 거부→마법사) 셋뿐이다.
-/** 사람이 '창 열기' 를 눌렀을 때 — 갖춰졌으면 라이블리 화면, 아니면 마법사(할 일이 있다). */
-//  ★ 준비 전이면 **마법사의 시작 카드**다(#5520). #5430 이 여기서 곧장 클라우드 계정 로그인 화면을 띄웠더니
-//   시작 카드의 «회사에 직접 설치했어요 — 주소 입력» 갈래가 화면에서 사라져 셀프호스팅 사용자가 로그인할 길이 없어졌다.
-//   시작 카드의 [라이블리 클라우드로 로그인]은 설치 흐름(setup-cloud → onboardCloud)이다(#5650) — 두 갈래를 나란히 둔다.
+//  창 열기 규칙(같은 출처=앱 안 새 창, 바깥=브라우저)·401 감지(토큰 거부→로그인 창)·«이 컴퓨터 설정» 다리(livelyDesktop.computer)다.
+/**
+ * 사람이 '창 열기' 를 눌렀을 때(트레이 · dock · 두 번째 실행) — **창은 하나다**(#5965 2026-12-07):
+ *  로그인됐으면 워크스페이스 화면, 아니면 로그인 창. 이 컴퓨터 설정이 끝났는지는 보지 않는다(그건 그 화면 안의 설정 칸이다).
+ *  ★ 로그인된 사람에게 로그인 창을 띄우는 길은 없다 — 워크스페이스 화면을 못 열면 그 사유를 그 창이 말한다(did-fail-load).
+ */
 function showMain() {
-  if (state.ready || state.webOnly) return showApp().ok ? appWin : showWindow();
-  return showWindow();
+  if (!signedInOf(state)) return showSignIn();
+  // 계정으로 로그인했고 아직 아무것도 싣지 않았다 — 계정 홈이 아니라 워크스페이스로 곧장 들어간다(지난번 곳 → 하나뿐인 곳 → 홈).
+  //  앱 주소(lively://open)를 처리하는 중이면 그 길이 창을 연다 — 여기서 또 열면 지난번 곳과 누른 곳이 겹친다.
+  if (selectedGatewayUrl && !appLoaded.url) { if (!linkBusy) void openSignedIn().catch(() => { /* 사유는 그 창이 말한다 */ }); return appWin; }
+  showApp();
+  return appWin;
 }
-function showApp() {
-  // #5965 — 앱에서 방금 승인한 워크스페이스가 있으면 계정 홈이 아니라 그리로 들어간다.
-  //  · 이 컴퓨터 설정을 마친 뒤에만(ready · webOnly) — 준비 · 설정 화면 도중의 호출(트레이 «열기» 등)이 마법사를 두고 가지 않게.
-  //  · 입장이 도는 중(entering)의 호출은 아래로 흘려보낸다 — 입장(enterWorkspaceInApp)이 창을 만들려고 이 함수를 부르고,
-  //    사람이 **다른** 워크스페이스를 고른 입장을 승인한 워크스페이스로 바꿔치지 않는다.
-  if (afWorkspace && !entering && (state.ready || state.webOnly)) { void openLively(); return { ok: true }; }
-  if (!state.ready && !state.webOnly && selectedGatewayUrl !== cloudUrl()) return { ok: false, error: "아직 설치·로그인이 끝나지 않았습니다." };
-  const displayGateway = selectedGatewayUrl || state.gatewayUrl;
-  const url = selectedGatewayUrl === cloudUrl() ? `${cloudUrl()}${state.accountLoggedIn ? "/home" : "/login"}` : webUiUrl(displayGateway);
-  if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };
-  const token = selectedGatewayUrl ? null : readTrim(join(LIVELY_DIR, "token"));
-  if (token) watchTokenRejection(state.gatewayUrl);
-  if (!appWin || appWin.isDestroyed()) {
+/** 워크스페이스 창을 만든다(싣지는 않는다 — 무엇을 실을지는 부른 쪽이 정한다). */
+function createAppWindow() {
+  if (appWin && !appWin.isDestroyed()) return { ok: true };
+  {
     const b = loadAppBounds();
     appWin = new BrowserWindow({
       ...b, ...frameOptions(process.platform, osTheme()), minWidth: APP_WINDOW_MIN.width, minHeight: APP_WINDOW_MIN.height, title: "라이블리", show: false,
@@ -1015,7 +1173,7 @@ function showApp() {
       autoHideMenuBar: true,   // Windows·Linux: 메뉴 막대를 숨긴다(Alt 로 나온다) — 웹 화면 위에 File/Edit 줄이 얹히면 웹이 아니다
       webPreferences: {
         preload: WEB_PRELOAD,
-        contextIsolation: true, nodeIntegration: false, sandbox: true,   // 원격 페이지다 — 마법사보다 더 믿지 않는다
+        contextIsolation: true, nodeIntegration: false, sandbox: true,   // 원격 페이지다 — 로그인 창보다 더 믿지 않는다
         // 브라우저 서피스(#1829) — 웹 UI 가 `<webview>` 로 남의 사이트를 앱 안에 띄울 수 있게 한다(iframe 은 XFO 에 막힌다).
         //  ⚠ 켠다고 페이지가 마음대로 하는 게 아니다 — 붙는 순간 will-attach-webview 가 preload 를 떼고 node·격리·파티션을
         //   강제한다(browser-surface.mjs). 그 훅이 없으면 이 한 줄은 XSS→RCE 승격 통로가 된다.
@@ -1025,7 +1183,7 @@ function showApp() {
     // 첫 그림이 준비되면 보인다. 게이트웨이가 느리면 1.5초 뒤엔 빈 창이라도 띄운다(아무것도 안 뜨면 "안 열린다" 로 보인다).
     const fallback = setTimeout(() => { if (appWin && !appWin.isDestroyed() && !appWin.isVisible()) appWin.show(); }, 1500);
     appWin.once("ready-to-show", () => { clearTimeout(fallback); if (appWin && !appWin.isDestroyed()) appWin.show(); });
-    // 마법사 창과 같은 수명 규약 — 닫아도 앱은 트레이에 남는다(노드 리모컨이 사라지면 안 된다).
+    // 로그인 창과 같은 수명 규약 — 닫아도 앱은 트레이에 남는다(노드 리모컨이 사라지면 안 된다).
     //  ⌘W(기본 메뉴 Window ▸ Close)도 여기로 온다. 전체화면이면 풀고 숨긴다(#5791 — 안 풀면 까만 화면만 남았다).
     appWin.on("close", (e) => { saveAppBounds(); if (!quitting) { e.preventDefault(); hideWindow(appWin); } });
     appWin.on("hide", () => scheduleAutoApply());
@@ -1036,48 +1194,85 @@ function showApp() {
     appWin.on("closed", () => { appWin = null; appLoaded = { url: null, token: null }; hashNav.failed(); });
     appWin.on("moved", saveAppBounds);
     appWin.on("resized", saveAppBounds);
-    // 못 실었으면(게이트웨이 다운·주소 오류·오프라인) 빈 창을 두지 않는다 — 마법사의 '라이블리 열기' 카드에 사유를 적고 거기서 다시 시도한다.
+    // 못 실었으면(게이트웨이 다운·주소 오류·오프라인) 그 사유를 **이 창에서** 말한다 — 종전엔 설치 창의 카드로 돌아갔는데 그 창은 이제 없다.
     //  -3(ERR_ABORTED)은 리다이렉트·중복 로드의 부수 신호라 오류가 아니다.
     appWin.webContents.on("did-fail-load", (_e, code, desc, failedUrl, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
       hashNav.failed();   // 못 실은 창으로 가려던 알림 클릭은 버린다 — 나중에 성공한 로드가 그 옛 클릭으로 끌고 가지 않게(#3896)
-      webError = `라이블리 화면을 열지 못했습니다 — ${desc || code} (${failedUrl || url})`;
+      //  주소는 출처 + 경로만 싣는다(web-shell.shownUrl) — 세션 교환 주소의 일회용 코드가 대화상자 · 기록 · 화면으로 새지 않게.
+      const line = `라이블리 화면을 열지 못했습니다 — ${desc || code} (${shownUrl(failedUrl || appLoaded.url)})`;
       appLoaded = { url: null, token: null };
-      send(IPC.LOG, { stream: "raw", line: webError });
-      if (appWin && !appWin.isDestroyed()) hideWindow(appWin);
-      showWindow(); void refreshState();
+      logLine({ stream: "raw", line });
+      void loadFailed(line);
     });
     appWin.webContents.on("did-finish-load", () => {
       if (appWin && !appWin.isDestroyed()) hashNav.loaded(appWin.webContents);   // 싣는 도중 누른 알림 — 다 실린 지금 그 화면으로(#3896)
-      if (webError) { webError = null; void refreshState(); }
     });
     // #4054 — did-finish-load 시점엔 isLoadingMainFrame() 이 **아직 참**이다(실측 43.3.0: finish 에서 참 → 곧이은 did-stop-loading 에서 거짓).
     //  그 틈에 누른 클릭은 대기로 가는데 그 대기를 풀 did-finish-load 는 다시 오지 않는다 — 멈춘 순간에도 한 번 더 푼다(loaded 는 기다리는 것이 있을 때만 움직인다).
     //  실패한 로드는 did-fail-load 가 먼저 대기를 버리므로 여기서 엉뚱한 화면으로 가지 않는다.
     appWin.webContents.on("did-stop-loading", () => {
       if (appWin && !appWin.isDestroyed()) hashNav.loaded(appWin.webContents);
+      flushSettings();   // 트레이의 «이 컴퓨터 설정…» — 화면이 다 실린 지금 그 칸을 펴게 한다
     });
     // 사람이 웹에서 **다른 워크스페이스로 옮겨 갔나**(#2215) — 웹뷰만 옮겨가고 이 PC 의 로컬(토큰·노드·MCP)은
     //  그대로라 조용히 어긋난다. 해시 라우팅이라 in-page 도 함께 듣는다(둘 다 같은 자리로 보낸다).
     appWin.webContents.on("did-navigate", (_e, navUrl) => {
       void offerWorkspaceRebind(navUrl);
+      // 이 창이 계정 서버의 **로그인 화면**에 다다랐다 — 계정 세션이 죽었다는 신호다. 앱은 그 화면을 쓰지 않는다(로그인은 브라우저에서 한다).
+      if (accountLoginNavigation(navUrl, webOrigin(cloudUrl()))) { void accountSessionLost(); return; }
       if (!pendingWorkspace || !accountHomeNavigation(navUrl, webOrigin(cloudUrl()))) return;
       const next = pendingWorkspace;
       pendingWorkspace = null;
-      void enterWorkspaceInApp(next.id, next.hash).catch((err) => {
-        void dialog.showMessageBox({ type: "error", message: "워크스페이스를 열지 못했습니다.", detail: String(err?.message || err) });
-      });
+      void enterWorkspaceInApp(next.id, next.hash).catch((err) => enterFailed(err, null));
     });
     appWin.webContents.on("did-navigate-in-page", (_e, navUrl, isMainFrame) => {
       if (isMainFrame) void offerWorkspaceRebind(navUrl);
     });
   }
+  return { ok: true };
+}
+/**
+ * 워크스페이스 창을 보인다 — **로그인된 사람만**(web-shell.signedInOf). 이 컴퓨터 설정(CLI · 키트 · 노드)이 끝났는지는 보지 않는다.
+ *  계정으로 들어온 판은 보던 곳(계정 홈 또는 워크스페이스)을, 회사 서버에 직접 로그인한 판은 그 서버를 그 토큰으로 싣는다.
+ */
+function showApp() {
+  if (!signedInOf(state)) return { ok: false, error: "로그인이 필요합니다." };
+  const displayGateway = selectedGatewayUrl || state.gatewayUrl;
+  const url = selectedGatewayUrl === cloudUrl() ? `${cloudUrl()}/home` : webUiUrl(displayGateway);
+  if (!url) return { ok: false, error: "게이트웨이 주소가 없습니다." };
+  const token = selectedGatewayUrl ? null : readTrim(join(LIVELY_DIR, "token"));
+  if (token) watchTokenRejection(state.gatewayUrl);
+  const made = createAppWindow();
+  if (!made.ok) return made;
   // 주소나 토큰이 바뀌었으면(다른 게이트웨이·다시 로그인) 다시 싣는다 — preload 가 문서 시작 때 새 토큰을 넣는다.
   //  ⚠ loadURL 의 거절을 받아 둔다 — 안 받으면 게이트웨이가 꺼져 있을 때 unhandled rejection 이 uncaughtException 으로 올라가
-  //   오류 대화상자가 뜬다. 실패의 처리는 위 did-fail-load 한 곳이 한다(마법사 카드에 사유 + 다시 시도).
+  //   오류 대화상자가 뜬다. 실패의 처리는 did-fail-load 한 곳이 한다(사유 + 다시 시도).
   if (appLoaded.url !== url || appLoaded.token !== token) { appLoaded = { url, token }; appWin.loadURL(url).catch(() => { /* did-fail-load 가 처리 */ }); }
   appWin.show(); appWin.focus();
   return { ok: true };
+}
+/** 워크스페이스 화면을 못 실었다 — 그 창 위에 사유를 보이고 [다시 시도] 를 준다. 겹쳐 뜨지 않는다(싣기가 여러 번 실패해도 창은 하나). */
+let loadFailAsking = false;
+async function loadFailed(line) {
+  if (loadFailAsking) return;
+  loadFailAsking = true;
+  try {
+    const parent = appWinVisible() && !appWin.isMinimized() ? appWin : null;
+    const opts = { type: "error", message: "라이블리 화면을 열지 못했습니다.", detail: `${line}\n\n네트워크와 서버 상태를 확인한 뒤 다시 시도하세요.`, buttons: ["다시 시도", "닫기"], defaultId: 0, cancelId: 1, noLink: true };
+    const r = await (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)).catch(() => ({ response: 1 }));
+    if (r.response === 0) showMain();
+    else if (appWin && !appWin.isDestroyed() && !appLoaded.url) hideWindow(appWin);   // 빈 창을 세워 두지 않는다 — 트레이의 «라이블리 열기» 가 다시 싣는다
+  } finally { loadFailAsking = false; }
+}
+/** 워크스페이스 창이 계정 서버의 로그인 화면에 다다랐다 — 세션이 정말 죽었는지 확인하고, 죽었으면 지우고 로그인 창으로 간다. */
+async function accountSessionLost() {
+  let alive = null;
+  try { alive = await accountCookie(cloudUrl()); } catch { return; }   // 못 물었다(네트워크) — 판정하지 않는다
+  if (alive) return;                                                    // 세션은 멀쩡하다 — 그 화면은 다른 사정이다
+  await dropAccountSession();
+  await refreshState();                                                 // → 로그인이 풀렸으면 syncWindows 가 화면을 내리고 로그인 창을 띄운다
+  if (!signedInOf(state)) showSignIn();
 }
 /**
  * 낡은 화면 자가복구 (#1841) — 창이 다시 보일 때 게이트웨이 자산 세대가 바뀌었으면 다시 싣는다.
@@ -1129,7 +1324,7 @@ function saveAppBounds() {
   } catch { /* 저장 실패는 치명이 아니다 */ }
 }
 /**
- * 게이트웨이가 우리 토큰을 거부하면(회수·만료 — `/api/ui/*` 401) 마법사로 돌아가 다시 로그인하게 한다.
+ * 게이트웨이가 우리 토큰을 거부하면(회수·만료 — `/api/ui/*` 401) 로그인 창으로 돌아가 다시 로그인하게 한다.
  *  응답을 바꾸지 않고 **보기만** 한다. 게이트웨이 주소마다 한 번 건다(같은 세션에 다시 걸면 교체된다).
  */
 let watchingGateway = null;
@@ -1144,7 +1339,7 @@ function watchTokenRejection(gatewayUrl) {
     // ⚠ 401 을 그대로 믿지 않는다(#1541 실측: 원준님 맥 — 유효한 토큰인데 어떤 웹 요청 하나의 401 로 '만료' 오판
     //  → 재로그인은 CLI 가 "이미 로그인됨"으로 즉시 끝나 파일이 안 바뀌고 → 오판 플래그가 영영 안 풀리는 루프).
     //  onHeadersReceived 는 그 요청이 bearer 를 실었는지도 모른다(무인증 요청의 401 일 수 있다). 그래서 감지는
-    //  후보일 뿐이고, **메인이 파일 토큰으로 /api/ui/me 를 직접 쳐서** 진짜 거부일 때만 마법사로 보낸다.
+    //  후보일 뿐이고, **메인이 파일 토큰으로 /api/ui/me 를 직접 쳐서** 진짜 거부일 때만 로그인 창으로 보낸다.
     void verifyTokenAfter401(gatewayUrl);
   });
 }
@@ -1159,8 +1354,8 @@ async function verifyTokenAfter401(gatewayUrl) {
     });
     if (res.status !== 401) return;   // 우리 토큰은 멀쩡하다 — 그 401 은 다른 요청의 사정(무인증·전용 게이트 등)
     rejectedToken = tok;
-    send(IPC.LOG, { stream: "raw", line: "게이트웨이가 로그인 토큰을 거부했습니다(만료 또는 회수) — 다시 로그인이 필요합니다." });
-    void refreshState();   // → ready=false → syncWindows 가 웹 창을 내리고 마법사를 띄운다
+    logLine({ stream: "raw", line: "게이트웨이가 로그인 토큰을 거부했습니다(만료 또는 회수) — 다시 로그인이 필요합니다." });
+    void refreshState();   // → 로그인이 풀린다(계정 세션이 없으면) → syncWindows 가 웹 창을 내리고 로그인 창을 띄운다
   } catch { /* 네트워크 실패 = 판정 불가 — 거짓 '만료'가 판정 불가보다 나쁘다. 다음 401 에서 다시 검증한다. */ }
   finally { verifyingToken = false; }
 }
@@ -1281,7 +1476,7 @@ async function loadExtensionInto(sess, dir) {
       if (!on.length) throw new Error("활성화 후에도 켜진 룰셋이 없습니다");
     } catch (e) {
       // ⚠ 조용히 넘기면 안 된다 — 사용자 눈엔 "설치됨" 인데 아무것도 안 막히는 상태가 된다.
-      send(IPC.LOG, { stream: "raw", line: `확장 '${ext.name}' 의 차단 규칙을 켜지 못했습니다 — ${e && e.message ? e.message : e}` });
+      logLine({ stream: "raw", line: `확장 '${ext.name}' 의 차단 규칙을 켜지 못했습니다 — ${e && e.message ? e.message : e}` });
     }
   }
   return ext;
@@ -1350,7 +1545,7 @@ async function installExtensionInteractive() {
     mkdirSync(dir, { recursive: true });
     const stats = unpackExtension(readFileSync(file), dir);
     if (!stats.written) throw new Error("압축 안에 파일이 없습니다");
-    if (stats.dropped) send(IPC.LOG, { stream: "raw", line: `확장 압축에서 안전하지 않은 경로 ${stats.dropped}건을 버렸습니다.` });
+    if (stats.dropped) logLine({ stream: "raw", line: `확장 압축에서 안전하지 않은 경로 ${stats.dropped}건을 버렸습니다.` });
     const ext = await loadExtensionInto(sess, dir);
     const list = readInstalledExtensions().filter((it) => it.id !== ext.id);
     list.push({ id: ext.id, dir, name: ext.name, version: ext.version || "" });
@@ -1381,7 +1576,7 @@ async function reloadInstalledExtensions(sess) {
   for (const it of list) {
     if (!existsSync(it.dir)) continue;                     // 지워진 건 조용히 뺀다 — 죽은 항목이 부팅을 막으면 안 된다
     try { await loadExtensionInto(sess, it.dir); alive.push(it); }
-    catch (e) { send(IPC.LOG, { stream: "raw", line: `확장 '${it.name || it.id}' 을 불러오지 못했습니다 — ${e && e.message ? e.message : e}` }); }
+    catch (e) { logLine({ stream: "raw", line: `확장 '${it.name || it.id}' 을 불러오지 못했습니다 — ${e && e.message ? e.message : e}` }); }
   }
   if (alive.length !== list.length) writeInstalledExtensions(alive);
   return alive;
@@ -1538,7 +1733,9 @@ app.on("web-contents-created", (_e, wc) => {
 //     노드·MCP 를 그리로 따라오게 한다(kit/cli/lively.mjs). 앱이 따로 노드를 만지지 않는다 — 정본은 CLI 다.
 async function offerWorkspaceRebind(navUrl) {
   if (selectedGatewayUrl) return; // 계정 앱의 화면 선택은 CLI·노드 바인딩을 바꾸지 않는다.
-  if (running) return;
+  if (running || computerBusy) return;
+  // 이 컴퓨터를 설정한 사람에게만 묻는다 — 로그인만 한 사람(CLI·노드 없음)에겐 옮길 «연결» 이 없다(물어 봐야 CLI 없음으로 조용히 끝난다).
+  if (!appReady(state)) return;
   const drift = workspaceDriftFrom(navUrl, state.gatewayUrl);
   if (!drift || driftAsked.has(drift.to)) return;
   driftAsked.add(drift.to);
@@ -1557,27 +1754,24 @@ async function offerWorkspaceRebind(navUrl) {
 
 async function start(kind, opts, { internal = false, env = {}, onStep = null } = {}) {
   if (running) return { ok: false, error: "이미 실행 중인 작업이 있습니다." };
-  // 내부 작업(#5650 applySetup)은 렌더러의 RUN 으로는 못 온다 — IPC.RUN 핸들러는 internal 을 넘기지 않는다.
+  // 내부 작업(#5650 applySetup)은 그 함수만 부른다 — 트레이 · 다리의 고정 동작은 internal 을 넘기지 않는다.
   if (!RUN_KINDS.includes(kind) && !(internal && INTERNAL_KINDS.includes(kind))) return { ok: false, error: `알 수 없는 작업: ${kind}` };
   const cli = state.cliPath || locateCli(existsSync);
   if (!cli) return { ok: false, error: cliMissingHelp(state.gatewayUrl) };
   let args;
   try { args = argvFor(kind, opts); } catch (e) { return { ok: false, error: e.message }; }
 
-  if (!internal) lastRun = { kind, opts: opts || {} };   // '다시 시도' 가 쓸 값 — 렌더러가 argv 를 다시 만들지 않게 메인이 기억한다
-  state = { ...state, busy: true }; renderTray(); send(IPC.STATE, state);
-  // ★ 비운 것을 **화면에도 알린다** — 렌더러가 «새 실행» 을 알아야 지난 실행에서 답한 질문 id 기억을 비운다.
-  //  안 보내면 그 기억이 창이 살아 있는 내내 남아, 같은 id 로 오는 다음 실행의 질문 카드를 숨긴다(renderer answeredPrompts).
-  progress = null; send(IPC.PROGRESS, progress);
+  state = { ...state, busy: true };
   running = { kind, handle: null };
-  pushWebUpdate();   // '작업 중' 은 웹의 [다시 시작하여 반영하기] 도 잠근다 — 눌러 놓고 거절당하지 않게(#1838)
+  publishState();   // '작업 중' 은 웹의 [다시 시작하여 반영하기] 도 잠근다 — 눌러 놓고 거절당하지 않게(#1838). «이 컴퓨터 설정» 의 busy 도 여기서 선다
   const r = await runCli({
     cli, launch: launchSpecFor(cli, args),
     env: { ...process.env, ...env },
     onHandle: (h) => { if (running) running.handle = h; },
-    onEvent: (e) => { progress = reduceProgress(progress, e); send(IPC.PROGRESS, progress); if (onStep && e?.t === "step") onStep(e); },
-    onStderr: (line) => send(IPC.LOG, { stream: "stderr", line }),
-    // 프롬프트는 **사람에게** 넘긴다. 창이 없으면 띄운다 — 답할 사람이 없으면 CLI 가 매달린다.
+    // 단계 · 알림은 워크스페이스 화면의 «이 컴퓨터 설정» 으로 흘린다(`lively-web:computer:progress`) — 종전엔 설치 창의 진행 목록이었다.
+    onEvent: (e) => { webProgress(progressOfCliEvent(e)); if (onStep && e?.t === "step") onStep(e); },
+    onStderr: (line) => logLine({ stream: "stderr", line }),
+    // 프롬프트는 **사람에게** 넘긴다 — 답할 사람이 없으면 CLI 가 매달린다.
     onPrompt: (p) => askUser(p),
   });
   running = null;
@@ -1587,8 +1781,6 @@ async function start(kind, opts, { internal = false, env = {}, onStep = null } =
   if (r.ok && (kind === "setup" || kind === "login" || kind === "login-token")) rejectedToken = null;
   state = { ...state, busy: false };
   await refreshState({ deep: true });          // 방금 바꾼 상태를 **실측으로** 되읽는다(추측으로 그리지 않는다)
-  renderTray(); send(IPC.STATE, state);
-  send(IPC.PROGRESS, progress);
   return { ok: r.ok, error: r.error, result: r.result };
 }
 
@@ -1618,12 +1810,10 @@ async function ensureCli(src) {
   const label = !existing ? "라이블리 CLI 설치 중"
     : state.cliBroken ? "라이블리 CLI 다시 설치 중(설치된 CLI 를 실행할 수 없습니다)"
       : "라이블리 CLI 업데이트 중(설치된 버전이 오래됐습니다)";
-  state = { ...state, busy: true }; renderTray(); send(IPC.STATE, state);
-  progress = reduceProgress(null, { t: "start", cmd: "bootstrap" });
-  progress = reduceProgress(progress, { t: "step", id: "bootstrap", label, status: "start", i: 1, n: 2 });
-  send(IPC.PROGRESS, progress);
-  send(IPC.LOG, { stream: "raw", line: `$ ${bootstrapPreview(src.url) || ""}` });   // 무엇을 실행하는지 숨기지 않는다
-  const b = await runBootstrap({ gatewayUrl: src.url, onLine: (line) => send(IPC.LOG, { stream: "stderr", line }), timeoutMs: 15 * 60_000 });
+  state = { ...state, busy: true }; publishState();
+  webProgress({ step: "bootstrap", text: `${label}…` });
+  logLine({ stream: "raw", line: `$ ${bootstrapPreview(src.url) || ""}` });   // 무엇을 실행하는지 숨기지 않는다
+  const b = await runBootstrap({ gatewayUrl: src.url, onLine: (line) => logLine({ stream: "stderr", line }), timeoutMs: 15 * 60_000 });
   // ★ 종료코드가 아니라 **CLI 가 실제로 생겼는지**로 판정한다 — `curl | sh` 는 curl 이 404 를 받아도 0 으로 끝난다.
   const cli = locateCli(existsSync);
   // ★ 업그레이드였다면 **실제로 말이 통하게 됐는지 다시 잰다.** 파일이 있다는 것만으로 넘어가면,
@@ -1631,16 +1821,12 @@ async function ensureCli(src) {
   if (cli && existing) { state = { ...state, cliOutdated: undefined, cliBroken: null }; await refreshNodeStatus(cli); }
   const stillBad = !cli || (existing && (state.cliOutdated || state.cliBroken));
   if (stillBad) {
-    progress = reduceProgress(progress, { t: "step", id: "bootstrap", label, status: "fail", i: 1, n: 2 });
-    progress = reduceProgress(progress, { t: "end", ok: false, code: 1 });
-    state = { ...state, busy: false }; renderTray(); send(IPC.STATE, state); send(IPC.PROGRESS, progress);
+    state = { ...state, busy: false }; publishState();
     // CLI 가 아예 안 생겼으면(윈도우) 손으로 하는 한 줄을 붙인다 — 회사 정책·사내 프록시에 막힌 PC 의 출구다(bootstrap.mjs 머리 주석).
     const note = b.error || bootstrapFailNote(src, cli);
     const manual = cli ? null : bootstrapManualHint(src.url);
     return { ok: false, error: manual ? `${note}\n${manual}` : note };
   }
-  progress = reduceProgress(progress, { t: "step", id: "bootstrap", label, status: "done", i: 1, n: 2 });
-  send(IPC.PROGRESS, progress);
   state = { ...state, busy: false, cliPath: cli, cliFound: true };
   await refreshState();
   return { ok: true, cli };
@@ -1657,7 +1843,7 @@ function bootstrapFailNote(src, cli) {
   if (src.cloud) {
     return `라이블리 클라우드에서 라이블리 CLI 를 받지 못했습니다: ${src.url}\n`
       + "네트워크(사내 프록시·방화벽)가 이 주소를 막고 있지 않은지 확인한 뒤 다시 시도하세요. "
-      + "회사에 직접 설치한 라이블리라면 아래 «회사에 직접 설치했어요» 에 그 주소를 넣으세요.";
+      + "회사에 직접 설치한 라이블리라면 로그아웃한 뒤 «회사 서버 주소로 연결» 로 로그인하세요.";
   }
   // ★ 여기서 "주소가 맞는지 확인하세요" 로 끝내면 사람은 **맞는 주소를 어디서 보는지**를 모른다(#2044).
   //  매니지드에서 가장 흔한 원인이 그것이라(로그인 주소를 넣음) 다음 행동을 같이 준다.
@@ -1667,170 +1853,293 @@ function bootstrapFailNote(src, cli) {
 }
 
 /**
- * 온보딩 (#1541 T3) — 주소 입력 한 번으로 **끝까지** 간다: (없으면) CLI 부트스트랩 → `lively setup`.
- *
- * `setup` 은 CLI 안에서 로그인 + 설치를 순서대로 한다. 앱이 login·install 을 따로 부르지 않는 이유가 그거다 —
- *  그 순서·조건(이미 로그인돼 있으면 설치만 등)은 CLI 가 이미 알고 있고, 앱이 다시 판단하면 규약이 둘로 갈린다.
+ * CLI 가 사람에게 묻는다 — 종전엔 설치 창의 카드였다. 그 창이 없으므로 네이티브 창으로 묻는다(답의 꼴은 computer-bridge 가 정한다).
+ *  · device-code(통지형): 브라우저를 열 뿐 답하지 않는다(undefined).
+ *  · confirm: 예/아니오 — 워크스페이스 창 위에(안 보이면 홀로) 띄운다.
+ *  · 그 밖(secret — 토큰 받아 적기 등): 앱에는 글을 받아 적을 자리가 없다. 빈 답을 돌려줘 CLI 가 매달리지 않고 사유를 말하며 끝나게 한다.
  */
-async function onboard(url) {
-  if (running) return { ok: false, error: "이미 실행 중인 작업이 있습니다." };
-  // 입력 해석 + 진행을 막아야 하는 사유(라이블리 클라우드 로그인 주소를 넣은 경우 등)를 **먼저** 본다 —
-  //  그냥 진행하면 부트스트랩이 404 를 받고 "CLI 설치가 끝났는데 실행파일이 없습니다" 라는 엉뚱한 진단이 남는다(#2044).
-  const advice = gatewayAdvice(url);
-  if (advice.error) return { ok: false, error: advice.error };
-  try { argvFor("login", { gateway: advice.url }); } catch (e) { return { ok: false, error: e.message }; }  // 형식 검사(한 자)
-  const gw = advice.url;
-  // 셀프호스팅 갈래를 골랐다 — 앞서 클라우드 갈래를 눌러 봤어도 앱 창은 이 게이트웨이를 싣는다(#5520).
-  //  안 지우면 설치를 마친 뒤 '라이블리 열기' 가 이 회사 주소가 아니라 클라우드 로그인 화면을 연다.
-  //  (클라우드 계정에 이미 로그인돼 있으면 refreshState 가 종전대로 계정 화면을 다시 고른다.)
-  if (selectedGatewayUrl === cloudUrl() && !state.accountLoggedIn) selectedGatewayUrl = null;
-
-  const c = await ensureCli({ url: gw, cloud: false });
-  if (!c.ok) return c;
-  // 로그인 + 키트 설치는 CLI 의 setup 이 통째로 한다(순서·조건은 거기가 정본).
-  const r = await start("setup", { gateway: gw });
-  if (!r.ok) return r;
-  // 설치의 끝은 노드까지(web-shell.nextAfterSetup) — start() 끝의 deep refresh 가 nodeRunning 을 실측으로
-  //  되읽은 뒤라 이 판정은 현재 상태 기준이다. 노드 시작이 실패하면 그 실패를 흐름의 결과로 돌려준다 —
-  //  진행 UI 가 실패(예: tmux 안내)를 보여주고 '다시 시도'는 node-start 를 재시도한다(lastRun).
-  if (nextAfterSetup(state)) return start("node-start", {});
-  return r;
-}
-
-/**
- * 클라우드 시작 (#2044 의 나머지 반쪽 — #3968) — **주소를 묻지 않는 경로도 CLI 가 없는 PC 에서 시작돼야 한다.**
- *
- * ★ 종전엔 이 버튼이 곧장 `start("setup-cloud")` 로 갔고, 거기 CLI 가드가
- *   «라이블리 CLI 를 찾지 못했습니다. 먼저 게이트웨이 주소를 입력하면 앱이 설치를 진행합니다.»
- *  로 튕겼다. 그 문장은 이 버튼을 누른 사람에게 **알 수 없는 주소를 물어보는 것**이라, #2044 §0 이 없앤
- *  닭-달걀(주소를 보려면 로그인해야 하고, 로그인하려면 주소가 필요하다)이 그대로 돌아온다.
- *  매니지드 신규 설치는 **언제나 CLI 가 없는 PC** 라 이 경로는 첫 사용자에게 사실상 늘 막혀 있었다.
- *
- * ★ 설치의 끝은 주소 경로와 **같아야 한다**(노드까지) — 같은 앱에서 어떻게 시작했느냐로 결과가 갈리면 안 된다.
- */
-async function onboardCloud(opts) {
-  if (running) return { ok: false, error: "이미 실행 중인 작업이 있습니다." };
-  let url;
-  try { url = cloudUrl(); } catch (e) { return { ok: false, error: e.message }; }   // 개발용 덮어쓰기(env)의 형식 오류
-  const c = await ensureCli({ url, cloud: true });
-  if (!c.ok) return c;
-  const r = await start("setup-cloud", opts || {});
-  if (!r.ok) return r;
-  return nextAfterSetup(state) ? start("node-start", {}) : r;
-}
-
-/** prompt → 렌더러로 넘기고 답을 기다린다. device-code 는 통지형이라 답하지 않는다(undefined). */
-function askUser(p) {
+async function askUser(p) {
   if (p.kind === "device-code") {
-    showWindow();
     if (p.verification_uri_complete || p.verification_uri) shell.openExternal(p.verification_uri_complete || p.verification_uri);
     return undefined;
   }
-  showWindow();
-  return new Promise((resolve) => { pendingPrompts.set(p.id, resolve); });
+  if (p.kind !== "confirm") return promptFallback(p);
+  promptsOpen++;
+  try { return await askNative(cliPromptSpec(p)); } finally { promptsOpen--; scheduleAutoApply(); }
+}
+/** 네이티브 예/아니오 — 워크스페이스 창이 보이면 그 위에, 아니면 홀로. 첫 단추(0)를 눌렀을 때만 참이다. */
+async function askNative(spec) {
+  const parent = appWinVisible() && !appWin.isMinimized() ? appWin : null;
+  const r = await (parent ? dialog.showMessageBox(parent, spec) : dialog.showMessageBox(spec)).catch(() => ({ response: -1 }));
+  return r.response === 0;
+}
+/**
+ * ★ 워크스페이스 화면(원격 페이지)이 청한 일을 **사람에게 확인**한다 — `dialog.showMessageBox` 를 워크스페이스 창에 붙여 띄운다.
+ *  네이티브 창이라 페이지의 스크립트가 대신 누를 수 없다. 그 창이 안 보이면(숨김 · 최소화) 묻지도 않고 거절한다 —
+ *  사람이 보고 있지 않은 화면이 설치를 청한 것이고, 어느 화면의 요청인지 알 수 없는 확인 창을 띄우지 않는다.
+ */
+async function confirmOnApp(spec) {
+  if (!appWinVisible() || appWin.isMinimized()) return false;
+  const r = await dialog.showMessageBox(appWin, spec).catch(() => ({ response: -1 }));
+  return r.response === 0;
 }
 
-// ── 새 시작 흐름(#5650) ─────────────────────────────────────────────────────
-//  ① 로그인(앱이 직접, 아무것도 안 깐다) → ② «이 컴퓨터 설정»(고른 것만) → ③ 설정 중 → ④ 완료 / 일부 실패.
-//  종전 흐름(onboard·onboardCloud — CLI 가 로그인과 설치를 한꺼번에)은 브라우저 로그인을 모르는 구 게이트웨이와
-//  «고쳐야 할 때»(구 CLI·토큰 거부) 화면이 계속 쓴다.
+// ── 로그인(#5650 → #5965 2026-12-07 «창은 하나») ─────────────────────────────
+//  로그인 창의 단추 둘이 여기로 온다. 로그인은 로그인만 한다 — 이 컴퓨터에 아무것도 깔지 않는다.
+//  설치(명령어 · AI 도구 연결 · 노드)는 로그인 뒤 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다(applySetup).
 const tildePath = (p) => { const h = homedir(); return p && p.startsWith(h) ? "~" + p.slice(h.length) : p; };
 const hostOf = (u) => { try { return new URL(u).host; } catch { return u || ""; } };
 function detectNow() { return detectHarnesses({ exists: existsSync, env: process.env, home: homedir() }); }
 
-/** 렌더러로 보낼 화면 상태 — **토큰은 절대 싣지 않는다.** */
-function setupPayload() {
-  return {
-    ...setupView,
-    account: login ? { email: login.email, name: login.name, workspace: login.workspace, gateway: login.gateway } : null,
-    found: detectNow(),
-    workRoot: tildePath(workRoot),
-    platform: process.platform,
-  };
-}
-function setView(patch) {
-  setupView = { ...setupView, ...patch };
-  send(IPC.SETUP, setupPayload());
-}
-function markRow(id, status, extra) {
-  const rows = (setupView.rows || []).map((r) => (r.id === id ? { ...r, status, ...(extra || {}) } : r));
-  setView({ rows });
-}
-
+/**
+ * 로그인 — 앱이 디바이스 코드 로그인을 직접 한다(device-login.mjs). 브라우저가 저절로 열리고 사람은 거기서 승인만 한다(앱에는 아무것도 치지 않는다).
+ *  · cloud   [브라우저에서 로그인] — 계정 서버에 **계정 세션**을 청한다(purpose "desktop_account"). 받은 세션을 이 앱의 쿠키로 심고 워크스페이스 화면을 연다.
+ *  · gateway [회사 서버 주소로 연결] — 그 서버의 토큰을 받아 이 컴퓨터에 저장한다. 워크스페이스 화면이 그 토큰으로 열린다.
+ *  끝은 언제나 워크스페이스 화면이다(openSignedIn) — 로그인 창은 내린다.
+ */
 async function loginStart({ mode, url } = {}) {
-  if (running || loginAbort) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
+  if (running || signingIn || linkBusy) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
+  //  이미 로그인돼 있다(로그인 창이 늦게 눌렸다 — 그 사이 앱 주소 · 터미널로 로그인됐다) — 로그인 창을 다시 띄우지 않고 워크스페이스 화면으로 간다.
+  if (signedInOf(state)) { hideSignIn(); showMain(); return { ok: true }; }
   const cloud = mode !== "gateway";
-  let base;
-  if (cloud) {
-    // #5965 — 클라우드 로그인은 이 앱 안에서 한다(브라우저의 기기 코드 승인 없이). 앱 창구를 모르는 옛 계정 서버만 아래 종전 흐름으로.
-    const af = await afRun("to-login");
-    if (!af.unsupported) return af;
-    try { base = cloudUrl(); } catch (e) { return { ok: false, error: e.message }; }
-  } else {
-    const advice = gatewayAdvice(url);
-    if (advice.error) return { ok: false, error: advice.error };
-    try { argvFor("login", { gateway: advice.url }); } catch (e) { return { ok: false, error: e.message }; }
-    base = advice.url;
-  }
-  const s0 = await deviceStart({ base, label: deviceLabel(hostname()), fetchImpl: fetch, randomBytes, createHash });
-  if (!s0.ok) {
-    // 브라우저 로그인을 모르는 구 게이트웨이 — 종전 흐름(CLI 가 로그인과 설치를 한꺼번에)으로 간다.
-    if (s0.unsupported && !cloud) { setView({ screen: null }); return onboard(base); }
-    return { ok: false, error: s0.error };
-  }
-  loginUrl = s0.start.verification_uri_complete || s0.start.verification_uri || null;
-  setView({ screen: "wait", code: s0.start.user_code || "", cloud, error: null });
-  showWindow();
-  if (loginUrl) shell.openExternal(loginUrl);
-  const ctl = new AbortController();
-  loginAbort = ctl;
-  const r = await devicePoll({ base, start: s0.start, verifier: s0.verifier, fetchImpl: fetch,
-    // 취소하면 기다리던 간격을 끊고 바로 돌아온다(안 끊으면 [취소] 뒤 몇 초 동안 화면이 그대로다).
-    sleep: (ms) => new Promise((res) => { const tm = setTimeout(res, ms); ctl.signal.addEventListener("abort", () => { clearTimeout(tm); res(); }, { once: true }); }),
-    signal: ctl.signal });
-  loginAbort = null; loginUrl = null;
   const back = cloud ? "start" : "server";
-  if (!r.ok) { setView({ screen: back, error: r.cancelled ? null : r.error }); return { ok: false, error: r.error }; }
-  const gw = normGateway(cloud ? r.gateway : base);
-  if (!gw) { setView({ screen: back, error: "로그인은 됐지만 워크스페이스 주소를 받지 못했습니다. 다시 시도하세요." }); return { ok: false }; }
-  const prof = await fetchProfile({ gateway: gw, token: r.token, fetchImpl: fetch });
-  if (!prof.ok && prof.rejected) { setView({ screen: back, error: prof.error }); return { ok: false, error: prof.error }; }
-  login = { cloud, gateway: gw, token: r.token, email: prof.email || null, name: prof.name || null, workspace: r.workspace || hostOf(gw) };
-  setView({ screen: "setup", error: null, rows: null });
-  showWindow();
+  //  실패는 그 단추가 있던 화면으로 되돌리고 사유를 적는다(취소는 사유 없이).
+  const fail = (error) => { setSignin({ screen: back, error: error || null, code: "" }); return { ok: false, error: error || null }; };
+  signingIn = true;
+  try {
+    let base;
+    if (cloud) {
+      try { base = cloudUrl(); } catch (e) { return fail(e.message); }
+    } else {
+      const advice = gatewayAdvice(url);
+      if (advice.error) return fail(advice.error);
+      try { argvFor("login", { gateway: advice.url }); } catch (e) { return fail(e.message); }   // 형식 검사(한 자)
+      base = advice.url;
+    }
+    const s0 = await deviceStart({ base, label: deviceLabel(hostname()), purpose: cloud ? DESKTOP_ACCOUNT_PURPOSE : undefined, fetchImpl: fetch, randomBytes, createHash });
+    //  브라우저 로그인을 모르는 구 서버 — 종전엔 CLI 가 토큰을 받아 적는 설치 흐름으로 넘겼다. 이 창에는 그 화면이 없다: 무엇을 해야 하는지 말한다.
+    if (!s0.ok) return fail(s0.unsupported && !cloud ? `${s0.error}\n서버를 최신 버전으로 올려 달라고 관리자에게 요청하세요.` : s0.error);
+    loginUrl = s0.start.verification_uri_complete || s0.start.verification_uri || null;
+    setSignin({ screen: "wait", code: String(s0.start.user_code || ""), cloud, error: null });
+    showSignIn();
+    if (loginUrl) shell.openExternal(loginUrl);
+    const ctl = new AbortController();
+    loginAbort = ctl;
+    let r;
+    try {
+      r = await devicePoll({ base, start: s0.start, verifier: s0.verifier, fetchImpl: fetch,
+        // 취소하면 기다리던 간격을 끊고 바로 돌아온다(안 끊으면 [취소] 뒤 몇 초 동안 화면이 그대로다).
+        sleep: (ms) => new Promise((res) => { const tm = setTimeout(res, ms); ctl.signal.addEventListener("abort", () => { clearTimeout(tm); res(); }, { once: true }); }),
+        signal: ctl.signal });
+    } finally { loginAbort = null; loginUrl = null; }
+    if (!r.ok) return fail(r.cancelled ? null : r.error);
+    if (r.accountSession) {
+      //  계정 세션은 **계정 서버에 청했을 때만** 받는다 — 회사 서버가 이 칸을 실어 보내면 그 값이 계정 서버 쿠키로 심겨
+      //   남의 계정으로 로그인된 앱이 된다(세션 고정). 회사 서버의 답은 토큰뿐이어야 한다.
+      if (!cloud) return fail("이 서버의 응답이 올바르지 않습니다. 관리자에게 문의하세요.");
+      // 계정 세션 — 이 앱의 쿠키로 심는다. 화면(로그인 창 · 웹 페이지의 스크립트)은 이 값을 못 본다(httpOnly).
+      //  바꿔 심는다(switchAccountSession) — 만료된 앞 계정으로 들어가 둔 워크스페이스의 웹 세션이 남아 있으면 새 계정의 화면에 앞사람의 것이 열린다.
+      //  실패 사유는 로그인 창에 적히므로 예외 문장을 싣지 않는다(쿠키 값이 섞일 수 있는 자리다).
+      try { await switchAccountSession({ value: r.accountSession, expiresIn: null }); }
+      catch { return fail("로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요."); }
+      await refreshState();
+      if (!state.accountLoggedIn) return fail("로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요.");
+    } else {
+      // 워크스페이스 토큰 — 회사 서버, 또는 계정 로그인을 모르는 옛 계정 서버가 준 답. 이 컴퓨터에 저장하면 그 토큰으로 화면이 열린다.
+      const gw = normGateway(cloud ? r.gateway : base);
+      if (!r.token || !gw) return fail("로그인은 됐지만 워크스페이스 주소를 받지 못했습니다. 다시 시도하세요.");
+      const prof = await fetchProfile({ gateway: gw, token: r.token, fetchImpl: fetch });
+      if (!prof.ok && prof.rejected) return fail(prof.error);
+      const saved = saveGatewayLogin(gw, r.token);
+      if (!saved.ok) return fail(saved.error);
+      await refreshState();
+    }
+    const opened = await openSignedIn();
+    if (!opened || opened.ok === false) return fail((opened && opened.error) || "라이블리 화면을 열지 못했습니다.");
+    setSignin({ screen: "start", error: null, code: "" });
+    hideSignIn();
+    return { ok: true };
+  } finally { signingIn = false; }
+}
+/** 회사 서버 로그인을 이 컴퓨터에 저장한다 — CLI 가 쓰는 자리와 같다(`~/.lively/token` 0600 · `gateway-url`). 나중에 CLI 를 깔면 그대로 이어 쓴다. */
+function saveGatewayLogin(gateway, token) {
+  try {
+    mkdirSync(LIVELY_DIR, { recursive: true });
+    writeFileSync(join(LIVELY_DIR, "token"), token + "\n", { mode: 0o600 });
+    writeFileSync(join(LIVELY_DIR, "gateway-url"), gateway + "\n");
+  } catch (e) { return { ok: false, error: `로그인 정보를 저장하지 못했습니다. (${e.message})` }; }
+  rejectedToken = null;
   return { ok: true };
 }
 
-/** 고른 것을 설치한다. 각 항목의 결과를 줄마다 보여 주고, 한 항목이 실패해도 나머지는 계속한다(명령어 설치 실패만 멈춘다). */
-async function applySetup(sel = {}) {
-  if (!login) return { ok: false, error: "먼저 로그인하세요." };
-  if (running) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
-  let list;
-  try { list = harnessList(sel.harnesses); } catch (e) { return { ok: false, error: e.message }; }
-  if (!list.length) return { ok: false, error: "연결할 AI 도구를 하나 이상 고르세요." };
-  const want = { harnesses: list, workRoot: !!sel.workRoot, node: !!sel.node };
-  lastSetup = want;
-  const before = detectNow();
-  const label = (h) => HARNESS_LABEL[h] || h;
-  const rows = [
-    { id: "cli", label: "라이블리 명령어 설치", status: "wait" },
-    ...list.filter((h) => !before.includes(h)).map((h) => ({ id: `install:${h}`, label: `${label(h)} 설치`, status: "wait", harness: h })),
-    { id: "connect", label: `AI 도구 연결 · ${list.map(label).join(", ")}`, status: "wait" },
-    ...(want.workRoot ? [{ id: "workroot", label: `작업 폴더 등록 · ${tildePath(workRoot)}`, status: "wait" }] : []),
-    ...(want.node ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
-  ];
-  setView({ screen: "running", rows, error: null, startedAt: Date.now() });
+// ── 계정 세션(이 앱의 쿠키) ──────────────────────────────────────────────────
+/**
+ * 계정 세션을 이 앱의 쿠키로 심는다 — 계정 서버 주소에만, httpOnly 로, 언제나 유한한 수명으로. 화면(로그인 창 · 웹 페이지의 스크립트)은 이 값을 못 본다.
+ *  값의 꼴을 한 번 더 본다 — 쿠키 구분자가 섞인 값을 심지 않는다(서버 응답이 깨졌거나 누가 끼어들었을 때).
+ */
+async function plantAccountSession(ses) {
+  const cloud = cloudUrl();
+  if (!ses || typeof ses.value !== "string" || !/^[^\s;,]{8,4000}$/.test(ses.value)) throw new Error("세션 값이 올바르지 않습니다.");
+  await session.defaultSession.cookies.set({
+    url: cloud, name: ACCOUNT_COOKIE, value: ses.value, path: "/", httpOnly: true, secure: cloud.startsWith("https:"), sameSite: "lax",
+    expirationDate: sessionCookieExpiry(ses.expiresIn, Date.now()),
+  });
+}
+/** 계정 서버와 그 아래 워크스페이스들의 쿠키 중 이름이 맞는 것을 지운다(다른 사이트의 쿠키는 건드리지 않는다). */
+async function dropCloudCookies(names) {
+  try {
+    const cloud = new URL(cloudUrl());
+    for (const c of await session.defaultSession.cookies.get({})) {
+      if (!names.includes(c.name)) continue;
+      const host = c.domain.replace(/^\./, "");
+      if (host !== cloud.hostname && !host.endsWith(`.${cloud.hostname}`)) continue;
+      await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${host}${c.path || "/"}`, c.name);
+    }
+  } catch { /* 지울 것이 없다 */ }
+}
+/** 이 앱의 계정 세션 쿠키를 지운다 — 세션이 만료됐거나 다른 계정으로 바꿀 때. */
+async function dropAccountSession() {
+  await dropCloudCookies([ACCOUNT_COOKIE]);
+  if (selectedGatewayUrl === cloudUrl()) selectedGatewayUrl = null;
+}
+/**
+ * 계정을 **바꿔 심는다**(넘겨받기) — 앞 계정으로 들어가 둔 워크스페이스들의 웹 세션(lively_sess)을 먼저 지운다.
+ *  안 지우면 새 계정으로 로그인한 뒤에도 앞사람의 워크스페이스 화면이 그 세션으로 열린다(같이 쓰는 컴퓨터).
+ *  들어가 있던 곳의 기록도 버린다 — 다음 입장이 새 계정으로 다시 세션을 만든다.
+ */
+async function switchAccountSession(ses) {
+  await dropCloudCookies(["lively_sess"]);
+  enteredWorkspaces.clear();
+  appLoaded = { url: null, token: null };
+  accountEmail = null; accountEmailFor = null;
+  await plantAccountSession(ses);
+}
+
+// ── 앱 주소(lively://) ───────────────────────────────────────────────────────
+/**
+ * `lively://…` 을 받았다(#5965). 할 일은 순수 함수가 정한다 — deep-link.externalLinkUrl · openLinkPlan(표로 못박음).
+ *  · 초대 · 재설정: 앱에는 그 화면이 없다 — 브라우저의 웹으로 넘긴다.
+ *  · 열기 + 넘겨받기 코드: 브라우저의 로그인을 이 앱이 넘겨받는다(계정 서버 /app/v1/exchange) → 세션을 심고 그 워크스페이스로.
+ *    코드가 죽었으면(이미 씀 · 기한 지남): 로그인돼 있으면 그냥 열고, 아니면 로그인 창을 띄우고 브라우저 로그인을 바로 시작한다.
+ *  · 열기(코드 없음): 종전 그대로.
+ *  ⚠ 코드는 기록하지도 화면에 보이지도 않는다 — 여기서 계정 서버로 한 번 보내고 버린다(오류 문장 · 대화상자에도 싣지 않는다).
+ */
+async function routeDeepLink(link) {
+  if (!link) return;
+  if (!started) { pendingLink = link; return; }
+  if (link.kind !== "open") {
+    let url = null;
+    try { url = externalLinkUrl(link, cloudUrl()); } catch { /* 개발용 덮어쓰기가 형식 오류 */ }
+    if (url) await shell.openExternal(url).catch(() => { /* 브라우저가 없다 */ });
+    return;
+  }
+  if (linkBusy) return;   // 같은 주소가 겹쳐 왔다(두 번 누름) — 코드는 한 번만 쓰인다. 앞의 것이 끝까지 간다
+  let plan;
+  linkBusy = true;
+  try {
+    let exchanged = false, list = null, declined = false;
+    if (link.code) {
+      let x = { ok: false };
+      try { x = await exchangeCode({ base: cloudUrl(), code: link.code, fetchImpl: fetch }); } catch { /* 주소 형식 오류 등 — 넘겨받지 못한 것으로 친다 */ }
+      //  ★ 다른 계정으로 바뀌는 링크는 사람에게 묻는다(로그인 고정 — deep-link.accountSwitchPlan). 지금 계정을 모르면 먼저 물어 본다.
+      if (x.ok && state.accountLoggedIn && !accountEmail) await refreshAccountEmail();
+      if (x.ok && accountSwitchPlan({ signedIn: !!state.accountLoggedIn, current: accountEmail, next: x.account.email }) === "ask"
+        && !(await confirmLink(accountSwitchConfirmSpec({ current: accountEmail, next: x.account.email })))) { x = { ok: false }; declined = true; }
+      if (x.ok) {
+        try {
+          await switchAccountSession(x.session);
+          await refreshState();
+          exchanged = !!state.accountLoggedIn;
+        } catch { exchanged = false; }
+        if (exchanged) {
+          list = x.workspaces;
+          accountEmail = x.account.email; accountEmailFor = x.session.value;
+          loginAbort?.abort();   // 기다리던 브라우저 로그인이 있었으면 끝낸다 — 방금 이 길로 로그인됐다
+        }
+      }
+    }
+    const pick = exchanged && !link.ws ? pickWorkspace({ last: (readLastWorkspace() || {}).id, list }) : null;
+    //  계정 바꾸기를 [취소] 했으면 링크의 워크스페이스는 버린다 — 지금 계정으로 남의 워크스페이스를 두드리지 않는다.
+    plan = openLinkPlan({ hasCode: !!link.code, exchanged, ws: declined ? null : link.ws, account: !!state.accountLoggedIn, signedIn: signedInOf(state), pick });
+    if (plan.do === "enter") {
+      try { await openWorkspace(plan.id); hideSignIn(); }
+      catch (e) {
+        // 못 들어갔다 — 사유를 말한다. 방금 넘겨받은 계정이면 계정 홈을 보인다(거기서 고른다). 뒤의 입장에 밀렸으면 그쪽이 이어 간다.
+        if (exchanged && !(e && (e.code === "session" || e.code === "superseded"))) { showAccountHome(); hideSignIn(); }
+        void enterFailed(e, null);
+      }
+    } else if (plan.do === "home") { showAccountHome(); hideSignIn(); }
+  } finally { linkBusy = false; }
+  //  코드 없는 열기(종전 그대로) — 창만 연다. linkBusy 를 내린 뒤에 부른다(showMain 은 그 사이엔 첫 화면을 열지 않는다).
+  if (plan && plan.do === "main") showMain();
+  if (plan && plan.do === "signin") {
+    // 로그인 안 된 사람 — 로그인 창을 띄우고 브라우저 로그인을 바로 시작한다. 그 워크스페이스는 로그인 뒤에 연다.
+    if (plan.ws) pendingWorkspace = { id: plan.ws, hash: null };
+    showSignIn();
+    if (plan.auto) void loginStart({ mode: "cloud" }).catch(() => { /* 사유는 로그인 창이 말한다 */ });
+  }
+}
+
+/** 앱 주소를 받는 자리(시작 · 두 번째 실행 · macOS open-url)가 부른다 — 처리 중의 예외가 앱 전체의 오류 창으로 올라가지 않게 여기서 받는다. */
+//  처리 중에 던졌으면 첫 화면을 연다 — 링크로 시작한 실행은 기본 창을 띄우지 않으므로(linkDecides), 그대로 두면 트레이만 남는다.
+function openLink(link) { void routeDeepLink(link).catch(() => { try { showMain(); } catch { /* 창을 못 연다 — 트레이가 남는다 */ } }); }
+/**
+ * 앱 주소가 청한 일을 사람에게 묻는다 — 네이티브 창이라 링크를 만든 쪽이 대신 누를 수 없다. 기본은 [취소].
+ *  confirmOnApp 과 달리 워크스페이스 창이 안 보여도 묻는다(링크로 막 켠 앱은 아직 창이 없다) — 그땐 앱을 앞으로 올리고 부모 없이 띄운다.
+ */
+async function confirmLink(spec) {
+  const parent = appWinVisible() && !appWin.isMinimized() ? appWin : null;
+  try { if (!parent) app.focus({ steal: true }); } catch { /* 앞으로 못 올려도 묻는다 */ }
+  const r = await (parent ? dialog.showMessageBox(parent, spec) : dialog.showMessageBox(spec)).catch(() => ({ response: -1 }));
+  return r.response === 0;
+}
+
+// ── 이 컴퓨터 설정(#5650 → #5965 2026-12-07 «창은 하나») ─────────────────────
+/**
+ * 고른 AI 도구를 이 컴퓨터에 설치 · 연결한다 — 워크스페이스 화면의 설정 칸이 부른다(livelyDesktop.computer.setupApply → computerSetupApply).
+ *  걸음: 명령어 확보 · 로그인 저장 → 도구 설치 · 연결 → 작업 폴더 → 노드. 각 줄의 결과를 진행 알림으로 보내고,
+ *  한 줄이 실패해도 나머지는 계속한다(명령어 · 로그인 실패만 멈춘다).
+ *  ⚠ 이 함수는 **묻지 않는다** — 부르기 전에 네이티브 확인을 받았어야 한다(computerSetupApply). 줄 목록은 확인 창에 적은 그것이다.
+ * @param {{ tools:string[], target:{mode:"account", gateway:string, workspaceId:string}|{mode:"token", gateway:string}, rows:object[] }} o
+ * @returns {Promise<{ok:boolean, error?:string}>}
+ */
+async function applySetup({ tools, target, rows: rows0 }) {
+  let rows = rows0;
+  const markRow = (id, status, extra) => {
+    rows = rows.map((r) => (r.id === id ? { ...r, status, ...(extra || {}) } : r));
+    webProgress(progressOfRow(rows.find((r) => r.id === id)));
+  };
   const finish = () => {
-    const failed = (setupView.rows || []).filter((r) => r.status === "fail");
-    if (!failed.length) { try { rmSync(WEB_ONLY_FILE, { force: true }); } catch { /* 없음 */ } forgetAppFirstMark(); }
-    setView({ screen: failed.length ? "partial" : "done", installed: list.filter((h) => detectNow().includes(h)).map(label) });
-    void refreshState({ deep: true });
-    showWindow();
-    return { ok: !failed.length };
+    const res = setupResultOf(rows);
+    if (res.ok) { try { rmSync(SETUP_SKIPPED_FILE, { force: true }); } catch { /* 없음 */ } }
+    return res;
   };
 
-  // ① 명령어 — 클라우드는 클라우드에서, 회사 서버는 그 서버에서 받는다(ensureCli 머리말).
+  // ① 로그인 — 이 워크스페이스의 주소와 토큰. 계정으로 들어온 판은 계정 세션으로 받는다(새 워크스페이스가 준비 중이면 기다린다).
+  //  토큰은 메인 밖으로 나가지 않는다 — 화면에도, 진행 알림에도, 로그에도 싣지 않는다.
   markRow("cli", "run");
+  let login;
+  if (target.mode === "account") {
+    let cloud, sid = null;
+    try { cloud = cloudUrl(); sid = (await session.defaultSession.cookies.get({ url: cloud, name: ACCOUNT_COOKIE })).find((c) => c.name === ACCOUNT_COOKIE)?.value || null; }
+    catch { sid = null; }
+    const g = await grantToken({
+      base: cloud, session: { name: ACCOUNT_COOKIE, value: sid }, workspaceId: target.workspaceId, fetchImpl: fetch,
+      sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+      cancelled: () => !state.accountLoggedIn,   // 기다리는 사이 로그아웃했다 — 받은 토큰을 쓰지 않는다
+      onWait: (why) => webProgress({ step: "cli", text: why === "provisioning" ? "워크스페이스를 준비하는 중입니다…" : "서버 응답을 다시 기다리는 중입니다…" }),
+    });
+    if (!g.ok) { markRow("cli", "fail", { reason: g.error || "로그인 정보를 받지 못했습니다." }); return finish(); }
+    //  확인 창에 적은 워크스페이스와 서버가 답한 곳이 다르면 걸지 않는다 — 사람이 승인한 것만 한다.
+    if (normGateway(g.gateway) !== normGateway(target.gateway)) { markRow("cli", "fail", { reason: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." }); return finish(); }
+    login = { cloud: true, gateway: g.gateway, token: g.token };
+  } else {
+    const token = readTrim(join(LIVELY_DIR, "token"));
+    if (!token) { markRow("cli", "fail", { reason: "로그인 정보가 없습니다. 다시 로그인하세요." }); return finish(); }
+    login = { cloud: false, gateway: target.gateway, token };
+  }
+
+  // ② 명령어 — 클라우드는 클라우드에서, 회사 서버는 그 서버에서 받는다(ensureCli 머리말).
   let c;
   try { c = await ensureCli({ url: login.cloud ? cloudUrl() : login.gateway, cloud: login.cloud }); } catch (e) { c = { ok: false, error: e.message }; }
   if (!c.ok) { markRow("cli", "fail", { reason: c.error }); return finish(); }
@@ -1839,20 +2148,20 @@ async function applySetup(sel = {}) {
   if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }
   markRow("cli", "done");
 
-  // ② AI 도구 설치·연결 — 여러 개를 한 번에(새 CLI). 구 CLI 면 첫 도구만 종전 명령으로.
+  // ③ AI 도구 설치·연결 — 여러 개를 한 번에(새 CLI). 구 CLI 면 첫 도구만 종전 명령으로.
   markRow("connect", "run");
   const multi = (state.cliCaps || []).includes("install-multi");
   const onStep = (e) => {
     const m = /^harness-install:(.+)$/.exec(String(e.id || ""));
     if (!m) return;
     const st = e.status === "start" ? "run" : e.status === "done" ? "done" : e.status === "fail" ? "fail" : null;
-    if (st) markRow(`install:${m[1]}`, st, st === "fail" ? { reason: e.reason || e.extra?.reason || null, docs: e.docs || e.extra?.docs || null } : undefined);
+    if (st) markRow(`install:${m[1]}`, st, st === "fail" ? { reason: e.reason || e.extra?.reason || null } : undefined);
   };
   const ir = multi
-    ? await start("install-multi", { harnesses: list }, { internal: true, onStep })
-    : await start("install", { harness: list[0] });
+    ? await start("install-multi", { harnesses: tools }, { internal: true, onStep })
+    : await start("install", { harness: tools[0] });
   const after = detectNow();
-  for (const r of setupView.rows || []) {
+  for (const r of [...rows]) {
     if (!r.id.startsWith("install:") || r.status === "fail") continue;
     if (!after.includes(r.harness)) markRow(r.id, "fail", { reason: r.reason || "설치를 마쳤지만 실행 파일을 찾지 못했습니다." });
     else markRow(r.id, "done");
@@ -1860,372 +2169,148 @@ async function applySetup(sel = {}) {
   if (ir.ok) markRow("connect", "done");
   else markRow("connect", "fail", { reason: ir.error || "AI 도구를 연결하지 못했습니다." });
 
-  // ③ 작업 폴더
-  if (want.workRoot) {
-    markRow("workroot", "run");
-    try { mkdirSync(workRoot, { recursive: true }); } catch { /* CLI 가 사유를 말한다 */ }
-    const wr = (state.cliCaps || []).includes("work-root-add")
-      ? await start("work-root-add", { path: workRoot }, { internal: true })
-      : { ok: false, error: "이 라이블리 명령어 버전은 작업 폴더 등록을 지원하지 않습니다." };
-    markRow("workroot", wr.ok ? "done" : "fail", wr.ok ? undefined : { reason: wr.error || "작업 폴더를 등록하지 못했습니다." });
-  }
+  // ④ 작업 폴더 — 고정 자리(~/workspace)다. 웹 화면이 경로를 정하지 못한다.
+  markRow("workroot", "run");
+  try { mkdirSync(WORK_ROOT, { recursive: true }); } catch { /* CLI 가 사유를 말한다 */ }
+  const wr = (state.cliCaps || []).includes("work-root-add")
+    ? await start("work-root-add", { path: WORK_ROOT }, { internal: true })
+    : { ok: false, error: "이 라이블리 명령어 버전은 작업 폴더 등록을 지원하지 않습니다." };
+  markRow("workroot", wr.ok ? "done" : "fail", wr.ok ? undefined : { reason: wr.error || "작업 폴더를 등록하지 못했습니다." });
 
-  // ④ 웹에서 이 컴퓨터 쓰기(노드)
-  if (want.node) {
-    markRow("node", "run");
-    if (!nextAfterSetup(state)) markRow("node", "done");
-    else {
-      const nr = await start("node-start", {});
-      markRow("node", nr.ok ? "done" : "fail", nr.ok ? undefined : { reason: nr.error || "켜지 못했습니다." });
-    }
+  // ⑤ 웹에서 이 컴퓨터 쓰기(노드) — 이미 돌거나 이 컴퓨터가 게이트웨이 박스면 건너뛴다(web-shell.nextAfterSetup).
+  markRow("node", "run");
+  if (!nextAfterSetup(state)) markRow("node", "done");
+  else {
+    const nr = await start("node-start", {});
+    markRow("node", nr.ok ? "done" : "fail", nr.ok ? undefined : { reason: nr.error || "켜지 못했습니다." });
   }
   return finish();
 }
 
-/** 실패한 항목만 다시 — 고른 것 중 실패한 도구·폴더·노드만 다시 돈다(나머지는 그대로 둔다). */
-async function retrySetup() {
-  if (!lastSetup) return { ok: false, error: "다시 시도할 설정이 없습니다." };
-  const rows = setupView.rows || [];
-  const failed = new Set(rows.filter((r) => r.status === "fail").map((r) => r.id));
-  if (failed.has("cli") || failed.has("connect")) return applySetup(lastSetup);
-  const tools = rows.filter((r) => failed.has(r.id) && r.harness).map((r) => r.harness);
-  return applySetup({
-    harnesses: tools.length ? tools : lastSetup.harnesses,
-    workRoot: failed.has("workroot"),
-    node: failed.has("node"),
-  });
-}
-
-/** [건너뛰기] — 설치 없이 웹 화면만. 로그인 정보는 이 PC 에 저장한다(웹 창이 그 토큰으로 열린다). */
-function skipSetup() {
-  if (!login) return { ok: false, error: "먼저 로그인하세요." };
-  try {
-    mkdirSync(LIVELY_DIR, { recursive: true });
-    writeFileSync(join(LIVELY_DIR, "token"), login.token + "\n", { mode: 0o600 });
-    writeFileSync(join(LIVELY_DIR, "gateway-url"), login.gateway + "\n");
-    writeFileSync(WEB_ONLY_FILE, new Date().toISOString() + "\n");
-  } catch (e) { return { ok: false, error: `로그인 정보를 저장하지 못했습니다. (${e.message})` }; }
-  rejectedToken = null;
-  forgetAppFirstMark();
-  setView({ screen: null });
-  return refreshState().then(async () => {
-    const r = await openLively();
-    if (r.ok && win && !win.isDestroyed()) hideWindow(win);
-    return r;
-  });
-}
-
-/** 웹 화면만 쓰던 사람이 설정 창을 다시 열면 — 저장된 로그인으로 «이 컴퓨터 설정» 을 다시 보여 준다. */
-function resumeFromWebOnly() {
-  if (login || !state.webOnly || state.ready) return;
-  const tok = readTrim(join(LIVELY_DIR, "token")), gw = readTrim(join(LIVELY_DIR, "gateway-url"));
-  if (!tok || !gw) return;
-  login = { cloud: false, gateway: normGateway(gw), token: tok, email: null, name: null, workspace: hostOf(gw) };
-  setupView = { screen: "setup" };
-  void fetchProfile({ gateway: login.gateway, token: tok, fetchImpl: fetch }).then((p) => {
-    if (p.ok && login) { login = { ...login, email: p.email, name: p.name }; send(IPC.SETUP, setupPayload()); }
-  });
-}
-
-// ── 앱 첫 화면(#5965) — 배선 ─────────────────────────────────────────────────
-function afFlowOf() {
-  if (afFlow) return afFlow;
-  afFlow = createAppFirstFlow({
-    base: cloudUrl(), fetchImpl: fetch, randomBytes, createHash, deviceName: deviceLabel(hostname()),
-    sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
-  });
-  return afFlow;
-}
-/** 흐름의 결과를 화면에 — screen 이 있으면 그 화면으로, 없으면 지금 화면에 사유만. */
-function afShow(r) {
-  const af = afFlow ? afFlow.view() : null;
-  if (r && r.screen) setView({ screen: r.screen, error: r.error || null, af, prep: null });
-  else setView({ error: (r && r.error) || null, af });
-}
-/** 화면의 동작 하나 — 초대 확인 · 가입 · 로그인 · 승인 · 취소 …(app-first.mjs AF_OPS). */
-async function afRun(op, args) {
-  if (running || loginAbort || afPreparing || afApproving) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
-  let flow;
-  try { flow = afFlowOf(); } catch (e) { return { ok: false, error: e.message }; }
-  const r = await flow.run(op, args);
-  if (r.cancelled) return { ok: false, error: null };   // 도는 사이에 계정을 놓았다 — 그 결과로 화면을 바꾸지 않는다
-  if (r.unsupported) {
-    // 앱 창구를 모르는 옛 계정 서버 — 초대는 종전 웹 화면으로 넘긴다(로그인은 부른 쪽이 브라우저 로그인으로 넘어간다).
-    if (op === "invite" && r.code) {
-      void shell.openExternal(`${cloudUrl()}/invite/${r.code}`);
-      setView({ screen: "start", error: "이 서버는 앱 안 가입을 지원하지 않아 브라우저에서 초대를 열었습니다.", af: flow.view() });
-    }
-    return { ok: false, unsupported: true, error: r.error || null };
-  }
-  if (r.busy) return { ok: false, error: r.error };
-  afShow(r);
-  if (r.screen && AF_OPS.includes(op)) showWindow();
-  if (r.approved) void afAfterApprove();
-  return { ok: !!r.ok, error: r.error || null };
-}
-function readAppFirstMark() { return parseMark(readTrim(APP_FIRST_FILE)); }
-function writeAppFirstMark(ws) {
-  try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(APP_FIRST_FILE, JSON.stringify({ workspace_id: ws.id, name: ws.name || "", at: new Date().toISOString() }) + "\n"); }
-  catch { /* 못 적으면 다시 켰을 때 이어 가지 못할 뿐이다 — 승인 자체는 서버에 남아 있다 */ }
-}
-function forgetAppFirstMark() { try { rmSync(APP_FIRST_FILE, { force: true }); } catch { /* 없음 */ } }
-/** 이 앱의 계정 세션 쿠키를 지운다 — 다른 계정으로 바꾸거나 세션이 만료됐을 때. */
-async function dropAccountSession() {
-  try {
-    const cloud = new URL(cloudUrl());
-    for (const c of await session.defaultSession.cookies.get({ name: "lvly_sid" })) {
-      const host = c.domain.replace(/^\./, "");
-      if (host !== cloud.hostname && !host.endsWith(`.${cloud.hostname}`)) continue;
-      await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${host}${c.path || "/"}`, c.name);
-    }
-  } catch { /* 지울 것이 없다 */ }
-  if (selectedGatewayUrl === cloudUrl()) selectedGatewayUrl = null;
-}
-/** 앱 첫 화면의 계정을 놓는다 — 세대를 올려, 기다리던 준비 · 승인 뒤처리가 돌아와도 앞 계정의 로그인을 되살리지 못하게 한다. */
-function afDrop() { afEpoch++; afFlow?.clear(); afWorkspace = null; forgetAppFirstMark(); }
-/** 승인으로 받은 앱 세션을 이 앱의 쿠키로 심는다 — 계정 서버 주소에만, httpOnly 로, 언제나 유한한 수명으로. 화면(렌더러)은 이 값을 못 본다. */
-async function afPlantSession(ses) {
-  const cloud = cloudUrl();
-  await session.defaultSession.cookies.set({
-    url: cloud, name: ses.name, value: ses.value, path: "/", httpOnly: true, secure: cloud.startsWith("https:"), sameSite: "lax",
-    expirationDate: sessionCookieExpiry(ses.expiresIn, Date.now()),
-  });
-}
 /**
- * ★ 승인이 끝났다 — 서버가 준 앱 세션을 이 앱의 쿠키로 심는다(그 세션이 있어야 새 멤버십의 워크스페이스가 열린다).
- *  이미 이 컴퓨터를 설정한 사람(새 팀에 합류)은 설정 화면 없이 그 팀을 열고, 처음인 사람은 준비 → «이 컴퓨터 설정» 으로 간다.
- *  ⚠ 기다리는 걸음마다 세대(afEpoch)를 본다 — 그 사이 «다른 계정» · 로그아웃이 있었으면 여기서 멈춘다(앞 계정을 되살리지 않는다).
+ * livelyDesktop.computer.setupApply — 입력을 거르고(허용 목록) · 어디에 걸지 정하고 · **네이티브 확인을 받은 뒤에만** 설치한다.
+ *  답은 `{ ok, error?, state }` 다. 거절(입력 오류 · 걸 곳 없음 · 사람이 취소)도 이 꼴로 답한다 — 아무것도 깔지 않았다는 뜻이다.
  */
-async function afAfterApprove() {
-  const flow = afFlow, ses = flow && flow.session(), ws = flow && flow.workspace();
-  if (!ses || !ws) return;
-  const epoch = afEpoch;
-  const prep = (p) => { if (epoch === afEpoch) setView({ screen: "prep", error: null, af: flow.view(), prep: { name: ws.name, ...p } }); };
-  afApproving = true;
-  try {
-    prep({ status: "wait" });
-    //  승인은 서버에서 이미 끝났다 — 워크스페이스를 먼저 잡아 둔다. 쿠키를 못 심어도 [다시 시도] 가 여기서부터 이어 간다.
-    afWorkspace = { id: ws.id, name: ws.name };
-    try { await afPlantSession(ses); }
-    catch (e) { prep({ status: "failed", error: `로그인 정보를 이 앱에 저장하지 못했습니다. (${e?.message || e})` }); return; }
-    if (epoch !== afEpoch) { await dropAccountSession(); return; }   // 심는 사이에 계정을 놓았다 — 방금 심은 것도 지운다
-    await refreshState();
-    if (epoch !== afEpoch) return;
-    if (state.ready || state.webOnly) {
-      const r = await openLively();
-      if (epoch !== afEpoch) return;
-      if (r.ok) { flow.clear(); setView({ screen: null, af: null, prep: null }); if (win && !win.isDestroyed()) hideWindow(win); }
-      else prep({ status: "failed", error: r.error || "워크스페이스를 열지 못했습니다." });
-      return;
-    }
-    writeAppFirstMark(ws);
-  } finally { afApproving = false; }
-  await afPrepare({});
-}
-/** 그 워크스페이스의 주소와 토큰을 받아 «이 컴퓨터 설정» 으로 — 새 공간이면 준비가 끝날 때까지 기다린다. */
-async function afPrepare(o) {
-  if (afPreparing || !afWorkspace) return { ok: false };
-  let flow;
-  try { flow = afFlowOf(); } catch (e) { return { ok: false, error: e.message }; }
-  const epoch = afEpoch;
-  const name = afWorkspace.name || "";
-  const prep = (p) => { if (epoch === afEpoch) setView({ screen: "prep", error: null, af: flow.view(), prep: { name, ...p } }); };
-  afPreparing = true;
-  prep({ status: "wait" });
-  showWindow();
-  let g;
-  try { g = await flow.grant({ ...o, cancelled: () => epoch !== afEpoch, onWait: (why) => prep({ status: why }) }); }
-  catch (e) { g = { ok: false, reason: "network", error: String(e?.message || e) }; }
-  finally { afPreparing = false; }
-  //  기다리는 사이 계정을 놓았다(«다른 계정» · 로그아웃) — 받은 토큰을 버린다. 앞 계정의 로그인으로 «이 컴퓨터 설정» 에 가지 않는다.
-  if (epoch !== afEpoch) return { ok: false };
-  if (!g.ok) {
-    if (g.reason === "session") {
-      // 앱 세션이 죽었다 — 이어 갈 수 없다. 처음 화면에서 다시 로그인한다(승인한 팀은 서버에 남아 있다).
-      afDrop(); await dropAccountSession();
-      setView({ screen: "start", error: "로그인이 만료됐습니다. 다시 로그인해 주세요.", af: flow.view(), prep: null });
-      void refreshState();
-      return { ok: false, error: g.error };
-    }
-    if (o.resumed && g.reason === "workspace") {
-      // 다시 켜서 이어 가려던 공간이 지금 이 앱의 계정 것이 아니다(계정이 바뀌었거나 그 팀에서 빠졌다) — 낡은 표식을 버리고 처음으로.
-      //  [다시 시도] 만 있는 실패 화면에 세워 두면 나갈 길이 없다. 계정 세션은 그대로 둔다(그 계정은 멀쩡하다).
-      forgetAppFirstMark(); afWorkspace = null; flow.clear();
-      setView({ screen: "start", error: "이어 가려던 워크스페이스를 열 수 없습니다. 다시 로그인해 주세요.", af: flow.view(), prep: null });
-      return { ok: false, error: g.error };
-    }
-    prep({ status: "failed", reason: g.reason, error: g.error });
-    return { ok: false, error: g.error };
-  }
-  const prof = await fetchProfile({ gateway: g.gateway, token: g.token, fetchImpl: fetch });
-  if (epoch !== afEpoch) return { ok: false };
-  if (!prof.ok && prof.rejected) { prep({ status: "failed", error: prof.error }); return { ok: false, error: prof.error }; }
-  const acc = flow.account();
-  login = { cloud: true, gateway: g.gateway, token: g.token, email: prof.email || (acc && acc.email) || null, name: prof.name || (acc && acc.name) || null, workspace: g.workspace || hostOf(g.gateway) };
-  setView({ screen: "setup", error: null, rows: null, af: null, prep: null });
-  showWindow();
-  return { ok: true };
-}
-/** 준비가 늦거나 실패했을 때의 [다시 시도] · 앱을 다시 켰을 때의 이어 가기 — 표가 없으면 이 앱의 계정 세션으로 받는다. */
-async function afResumePrepare() {
-  if (!afWorkspace) return { ok: false, error: "이어 갈 워크스페이스가 없습니다." };
-  if (afPreparing || afApproving) return { ok: false, error: "이미 진행 중인 작업이 있습니다." };
-  const epoch = afEpoch, ws = afWorkspace;
-  const failed = (error) => {
-    setView({ screen: "prep", error: null, af: afFlow ? afFlow.view() : null, prep: { name: ws.name || "", status: "failed", error } });
-    return { ok: false, error };
-  };
-  //  방금 승인한 실행이면 그 세션을 (다시) 심는다 — 승인 직후 쿠키를 못 심었던 경우의 [다시 시도] 가 여기서 풀린다.
-  const fresh = afFlow ? afFlow.session() : null;
-  if (fresh) {
-    try { await afPlantSession(fresh); }
-    catch (e) { return epoch === afEpoch ? failed(`로그인 정보를 이 앱에 저장하지 못했습니다. (${e?.message || e})`) : { ok: false }; }
-    if (epoch !== afEpoch) { await dropAccountSession(); return { ok: false }; }
-    await refreshState();
-    if (epoch !== afEpoch) return { ok: false };
-  }
-  if (state.ready || state.webOnly) {
-    const r = await openLively();
-    if (epoch !== afEpoch) return { ok: false };
-    if (!r.ok) return failed(r.error || "워크스페이스를 열지 못했습니다.");
-    afFlow?.clear(); setView({ screen: null, af: null, prep: null }); if (win && !win.isDestroyed()) hideWindow(win);
-    return r;
-  }
-  if (fresh) { writeAppFirstMark(ws); return afPrepare({}); }
-  let sid = null;
-  try { sid = (await session.defaultSession.cookies.get({ url: cloudUrl(), name: "lvly_sid" })).find((c) => c.name === "lvly_sid")?.value || null; } catch { sid = null; }
-  if (epoch !== afEpoch) return { ok: false };
-  return afPrepare({ session: { name: "lvly_sid", value: sid }, workspaceId: ws.id, includeAdmin: false, resumed: true });
-}
-/** 앱을 다시 켰다 — 승인까지 마치고 이 컴퓨터 설정 전에 닫았으면 거기서 이어 간다(app-first.resumePlan). */
-function resumeAppFirst() {
-  if (afPreparing || afApproving) return;
-  const mark = readAppFirstMark();
-  //  표식은 있는데 이 앱에 계정 세션이 없다(로그아웃 · 만료) — 낡은 표식을 버린다. 다음에 로그인한 다른 계정이 앞사람의 공간을 이어 가지 않게.
-  if (!afWorkspace && markIsStale({ mark, accountLoggedIn: !!state.accountLoggedIn })) { forgetAppFirstMark(); return; }
-  const plan = resumePlan({ mark, accountLoggedIn: !!state.accountLoggedIn, ready: !!state.ready, webOnly: !!state.webOnly, hasLogin: !!login, screen: setupView.screen });
-  if (!plan) return;
-  afWorkspace = { id: plan.workspaceId, name: plan.name };
-  void afResumePrepare();
-}
-/** 라이블리 화면을 연다 — 방금 앱에서 승인한 워크스페이스가 있으면 그리로 들어간다(계정 홈을 거치지 않는다). */
-function openLively() {
-  if (!afWorkspace) return Promise.resolve(showApp());
-  if (afOpening) return afOpening;
-  const ws = afWorkspace;
-  afOpening = enterWorkspaceInApp(ws.id)
-    .then(() => { if (afWorkspace === ws) afWorkspace = null; return { ok: true }; })
-    .catch((e) => { const error = String(e?.message || e); webError = error; void refreshState(); return { ok: false, error }; })
-    .finally(() => { afOpening = null; });
-  return afOpening;
-}
-/** `lively://…` 을 받았다 — 초대는 확인 화면으로, 재설정은 새 비밀번호 화면으로, 열기는 그 워크스페이스(또는 앱만). */
-async function routeDeepLink(link) {
-  if (!link) return;
-  if (!started) { pendingLink = link; return; }
-  if (link.kind === "open") {
-    if (link.ws && state.accountLoggedIn) {
-      //  방금 승인한 바로 그 워크스페이스면 «라이블리 열기» 와 같은 길로(들어가면 승인 흔적을 놓는다). 다른 곳이면 그곳으로 —
-      //   입장 중에는 showApp 이 승인한 워크스페이스로 가로채지 않는다(entering).
-      if (afWorkspace && afWorkspace.id === link.ws && (state.ready || state.webOnly)) { await openLively(); return; }
-      try { await enterWorkspaceInApp(link.ws); } catch (e) { void enterFailed(e, null); }
-      return;
-    }
-    showMain();
-    return;
-  }
-  showWindow();
-  if (setupView.screen === "running") return;   // 설치 중에는 화면을 바꾸지 않는다
-  if (link.kind === "invite") {
-    const r = await afRun("invite", { invite: link.code });
-    //  다른 일이 도는 중이라 못 열었다 — 조용히 삼키지 않는다. 지금 화면에 사유를 적는다(링크를 다시 누르면 된다).
-    if (!r.ok && r.error && !r.unsupported && (running || loginAbort || afPreparing || afApproving)) setView({ error: `${r.error} 끝난 뒤 초대 링크를 다시 눌러 주세요.` });
-    return;
-  }
-  if (running || loginAbort || afPreparing || afApproving) return;
-  let flow;
-  try { flow = afFlowOf(); } catch { return; }
-  const r = flow.openReset(link.token);
-  if (!r.busy) afShow(r);
-}
-
-async function pickFolder() {
-  const r = await dialog.showOpenDialog(win && !win.isDestroyed() ? win : undefined, {
-    title: "작업 폴더 고르기", defaultPath: workRoot, properties: ["openDirectory", "createDirectory"],
+async function computerSetupApply(arg) {
+  const fail = (error) => ({ ok: false, error, state: computerState() });
+  const v = parseSetupTools(arg);
+  if (!v.ok) return fail(v.error);
+  if (running || computerBusy || signingIn) return fail(COMPUTER_BUSY);
+  let cloud;
+  try { cloud = cloudUrl(); } catch (e) { return fail(e.message); }
+  const target = setupTargetOf({
+    account: !!state.accountLoggedIn, selected: selectedGatewayUrl, cloud, workspaceId: workspaceIdFor(selectedGatewayUrl),
+    gatewayUrl: state.gatewayUrl, hasToken: !!state.loggedIn && !state.tokenRejected,
   });
-  if (!r.canceled && r.filePaths?.[0]) workRoot = r.filePaths[0];
-  send(IPC.SETUP, setupPayload());
-  return { ok: true, workRoot: tildePath(workRoot) };
+  if (target.error) return fail(target.error);
+  const rows = setupRows({
+    tools: v.tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),
+    workRoot: tildePath(WORK_ROOT), node: true,
+  });
+  let out;
+  computerBusy = "setup"; pushComputerChange();   // 확인 창이 떠 있는 동안에도 «작업 중» 이다 — 겹쳐 부르면 창이 또 뜨지 않게
+  try {
+    // ★ 깔기 전에 사람에게 묻는다 — 무엇을 까는지 전부 적는다(줄 목록 = 실제로 밟을 걸음). [취소] 가 기본 단추다.
+    //  [취소] 는 실패가 아니다 — cancelled 를 실어 화면이 오류로 알리지 않게 한다(web/lib/computer-rules.ts actionResult).
+    if (!(await confirmOnApp(setupConfirmSpec({ rows, target: hostOf(target.gateway) })))) out = { ok: false, cancelled: true, error: "취소했습니다." };
+    else out = await applySetup({ tools: v.tools, target, rows });
+  } catch (e) { out = { ok: false, error: String(e?.message || e) }; }
+  finally { computerBusy = null; }
+  await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다(도구 연결 · 노드) — 바뀐 값이 화면으로도 간다
+  return { ...out, state: computerState() };
+}
+/** 다리의 한 번에 하나짜리 동작 — 도는 중이면 거절하고, 도는 동안 busy 를 세운다. 실패는 진행 알림(step "error")으로 말한다. */
+async function computerRun(name, fn) {
+  if (running || computerBusy) { webProgress(progressOfError(COMPUTER_BUSY)); return; }
+  computerBusy = name; pushComputerChange();
+  try {
+    const r = await fn();
+    //  사유는 CLI 가 만든 글이다 — 원격 페이지로 가므로 진행 줄과 같은 규칙(토큰 꼴 가림)을 거친다(computer-bridge.progressOfError).
+    if (r && r.ok === false && r.error) webProgress(progressOfError(String(r.error)));
+  } catch (e) { webProgress(progressOfError(e)); }
+  finally { computerBusy = null; pushComputerChange(); }
 }
 
 // ── IPC ─────────────────────────────────────────────────────────────────────
-ipcMain.handle(IPC.GET_STATE, async () => { const st = await refreshState(); resumeFromWebOnly(); resumeAppFirst(); return { state: st, progress, setup: setupPayload() }; });
-// 앱 첫 화면(#5965) — 동작 이름은 허용 목록만. 비밀번호는 여기를 지나 계정 서버로만 간다(기록하지 않는다).
-ipcMain.handle(IPC.APP_FIRST, (_e, a) => {
-  const op = String((a && a.op) || "");
-  if (op === "retry-prep") return afResumePrepare();
-  if (!AF_OPS.includes(op)) return { ok: false, error: "알 수 없는 동작입니다." };
-  return afRun(op, a && a.args);
-});
+// ── 로그인 창 채널(IPC) — 로그인만. CLI 를 돌리는 통로가 하나도 없다(종전 RUN · ANSWER · APPLY_SETUP … 은 없앴다).
+ipcMain.handle(IPC.GET_STATE, () => ({ signin: signinPayload() }));
 ipcMain.handle(IPC.LOGIN_START, (_e, a) => loginStart(a || {}));
 ipcMain.handle(IPC.LOGIN_CANCEL, () => { loginAbort?.abort(); return { ok: true }; });
 ipcMain.handle(IPC.LOGIN_REOPEN, () => { if (loginUrl) shell.openExternal(loginUrl); return { ok: !!loginUrl }; });
-ipcMain.handle(IPC.LOGIN_RESET, () => {
-  if (running) return { ok: false, error: "설정이 진행 중입니다." };
-  loginAbort?.abort(); login = null; lastSetup = null;
-  // #5965 — 앱에서 승인한 계정도 함께 놓는다(안 놓으면 «다른 계정» 을 골라도 앞 계정의 세션이 남는다).
-  afDrop(); void dropAccountSession().then(() => refreshState());
-  setView({ screen: "start", error: null, rows: null, af: null, prep: null });
-  return { ok: true };
-});
-ipcMain.handle(IPC.REDETECT, () => { send(IPC.SETUP, setupPayload()); return { ok: true }; });
-ipcMain.handle(IPC.PICK_FOLDER, () => pickFolder());
-ipcMain.handle(IPC.APPLY_SETUP, (_e, sel) => (sel && sel.retry ? retrySetup() : applySetup(sel || {})));
-ipcMain.handle(IPC.SKIP_SETUP, () => skipSetup());
-ipcMain.handle(IPC.RUN, async (_e, { kind, opts }) => {
-  // 클라우드 설치(#2044·#3968)는 **온보딩과 같은 흐름**이다: (없으면) CLI 부트스트랩 → setup → 노드까지.
-  //  주소 경로(onboard)가 그렇게 하는데 이쪽만 안 하면, 같은 앱에서 어떻게 시작했느냐로 결과가 갈린다.
-  if (kind === "setup-cloud") return onboardCloud(opts);
-  return start(kind, opts || {});
-});
-ipcMain.handle(IPC.CANCEL, () => { running?.handle?.cancel(); return { ok: true }; });
-ipcMain.handle(IPC.ANSWER, (_e, { id, value }) => {
-  const r = pendingPrompts.get(id);
-  if (!r) return { ok: false };
-  pendingPrompts.delete(id); r(value);
-  // ★ 답한 프롬프트는 진행 상태에서도 지운다. 안 지우면 다음 step 이벤트가 올 때 리듀서의 옛 prompt 로
-  //  **카드가 다시 뜬다** — 사용자는 방금 누른 확인을 또 보게 되고, 어느 게 유효한지 알 수 없다
-  //  (실측: 맥 풀 플로우에서 '예' 를 세 번 누르게 됐다).
-  progress = progress ? { ...progress, prompt: null } : progress;
-  send(IPC.PROGRESS, progress);
-  return { ok: true };
-});
-ipcMain.handle(IPC.SET_GATEWAY, (_e, { url }) => onboard(url));
 // 타이핑 중 되비추기(#2044) — 아무것도 실행하지 않는다(문자열 → 문자열). 정규화·판정의 정본은 여기다.
 ipcMain.handle(IPC.GATEWAY_ADVICE, (_e, { url }) => gatewayAdvice(url));
-// 다시 시도 — **렌더러가 무엇을 재시도할지 정하지 않는다.** 메인이 기억한 마지막 작업을 그대로 돌린다
-//  (렌더러가 kind 를 보내면 '실패한 것'과 '보내고 싶은 것'이 갈라져 임의 작업 실행 통로가 된다).
-ipcMain.handle(IPC.RETRY, () => {
-  if (!lastRun) return { ok: false, error: "다시 시도할 작업이 없습니다." };
-  if (!RETRYABLE_KINDS.includes(lastRun.kind)) return { ok: false, error: "이 작업은 자동으로 다시 시도하지 않습니다." };
-  return start(lastRun.kind, lastRun.opts);
-});
-// 로그 꼬리 — id 는 화이트리스트(log-view.mjs). 경로를 렌더러가 정할 수 없다.
-ipcMain.handle(IPC.READ_LOG, (_e, { id }) => {
-  const p = resolveLogPath(join, LIVELY_DIR, id);
-  if (!p) return { ok: false, error: "알 수 없는 로그입니다." };
-  if (!existsSync(p)) return { ok: true, text: "", missing: true, path: p };
-  try { return { ok: true, ...tailText(readFileSync(p, "utf8")), path: p }; }
-  catch (e) { return { ok: false, error: String(e?.message || e) }; }
-});
-ipcMain.handle(IPC.CHECK_UPDATE, async () => { await checkUpdates(); return { ok: true, note: updateNote }; });
-ipcMain.handle(IPC.APPLY_UPDATE, async () => applyUpdate());
-ipcMain.handle(IPC.CLEANUP_STALE, async () => cleanupStaleInstall());
-ipcMain.handle(IPC.OPEN_APP, () => showApp());
-ipcMain.handle(IPC.SET_APP_AUTOLAUNCH, (_e, { on }) => { setAppAutoLaunch(!!on); return { ok: true, on: appAutoLaunchEnabled() }; });
 // ── 웹 UI 창 채널(IPC_WEB) — 원격 페이지 쪽 다리. 보내는 프레임이 **게이트웨이 출처**일 때만 답한다(다른 사이트가 이 창에
 //  실렸다면 토큰도, 로그아웃도 주지 않는다). preload/web.cjs 도 출처를 한 번 더 본다(양쪽 방어).
 const fromGateway = (e) => { const o = webOrigin(selectedGatewayUrl || state.gatewayUrl); try { return !!o && new URL(e.senderFrame?.url || e.sender.getURL()).origin === o; } catch { return false; } };
+// ── 이 컴퓨터 설정(#5965 2026-12-07 «창은 하나») — 웹의 `livelyDesktop.computer` ────────────────
+//  종전 설치 창이 하던 일(설치 · 노드 · 점검 · 로그 · 업데이트 확인)을 워크스페이스 화면의 설정 칸이 하게 하는 다리다.
+//  규약(ipc-contract IPC_WEB 머리말의 ★ 절)을 여기서 배선한다:
+//   · 채널마다 **고정 동작 하나** — 종류 · 경로 · 명령을 페이지가 정하지 못한다. 등록은 전부 onComputer 를 거친다.
+//   · onComputer = computer-bridge.computerHandler: 보낸 프레임이 워크스페이스 화면이 아니면 **동작을 부르기도 전에** 거절한다(상태도 주지 않는다).
+//     워크스페이스 화면 = 지금 보는 게이트웨이 출처이고 계정 서버가 아닌 것(computerSenderOk) — 계정 홈을 보이는 동안엔 계정 서버 페이지도
+//     «지금 보는 곳» 이라 fromGateway 만으로는 그 페이지가 이 컴퓨터를 다룰 수 있었다.
+//   · 페이지가 주는 값은 둘 — 자동 시작의 켬/끔(parseAutolaunch) · 도구 id 목록(parseSetupTools). 꼴이 아니면 거절한다.
+//   · 무언가를 까는 동작(SETUP_APPLY · KIT_UPDATE)과 이 컴퓨터를 웹에서 쓰게 여는 동작(NODE_START)은 네이티브 확인(confirmOnApp)을 받은 뒤에만 한다.
+const fromWorkspace = (e) => {
+  const cloud = cloudOrNull();
+  let sender = ""; try { sender = e.senderFrame?.url || e.sender.getURL(); } catch { /* 떨어진 프레임 — 빈 출처는 거절된다 */ }
+  return computerSenderOk({ sender, gateway: selectedGatewayUrl || state.gatewayUrl, cloud });
+};
+const onComputer = (channel, fn) => ipcMain.handle(channel, computerHandler(fromWorkspace, fn));
+onComputer(IPC_WEB.COMPUTER_STATE, async () => { await refreshState(); return computerState(); });
+onComputer(IPC_WEB.COMPUTER_NODE_START, async () => {
+  await computerRun("node-start", async () => {
+    // 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다 — 페이지의 스크립트가 조용히 켜지 못하게 사람에게 묻는다.
+    if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };
+    return start("node-start", {});
+  });
+  return computerState();
+});
+//  끄는 쪽은 묻지 않는다 — 이 컴퓨터로 들어오는 길을 좁히는 동작이다.
+onComputer(IPC_WEB.COMPUTER_NODE_STOP, async () => { await computerRun("node-stop", () => start("node-stop", {})); return computerState(); });
+onComputer(IPC_WEB.COMPUTER_SET_AUTOLAUNCH, async (arg) => {
+  const v = parseAutolaunch(arg);
+  if (!v.ok) throw new Error(v.error);   // boolean 이 아니면 아무것도 바꾸지 않는다
+  await setAppAutoLaunch(v.on);
+  return computerState();
+});
+onComputer(IPC_WEB.COMPUTER_SETUP_APPLY, (arg) => computerSetupApply(arg));
+onComputer(IPC_WEB.COMPUTER_SETUP_SKIP, async () => {
+  // «나중에» — 표시만 남긴다(아무것도 깔지 않는다). 설정 칸이 다시 권할지에만 쓰인다.
+  try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(SETUP_SKIPPED_FILE, new Date().toISOString() + "\n"); }
+  catch { /* 못 적으면 다음에 다시 권할 뿐이다 */ }
+  await refreshState();
+  return computerState();
+});
+onComputer(IPC_WEB.COMPUTER_DOCTOR, async () => {
+  if (running || computerBusy) return { ok: false, text: COMPUTER_BUSY };
+  computerBusy = "doctor"; pushComputerChange();
+  try { return doctorReport(await start("doctor", {})); }
+  finally { computerBusy = null; pushComputerChange(); }
+});
+onComputer(IPC_WEB.COMPUTER_KIT_UPDATE, async () => {
+  if (running || computerBusy) return { ok: false, text: COMPUTER_BUSY };
+  if (!state.cliFound) return { ok: false, text: "라이블리 명령어가 아직 없습니다. 먼저 이 컴퓨터를 설정하세요." };
+  computerBusy = "kit-update"; pushComputerChange();
+  try {
+    // ★ 깔린 키트(명령어 · 훅 · AI 도구 연결)를 바꾸는 일이다 — 사람에게 묻는다.
+    if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion })))) return { ok: false, cancelled: true, text: "취소했습니다." };
+    const r = await start("update", {});
+    return kitUpdateReport(r, state.kitVersion);
+  } finally { computerBusy = null; pushComputerChange(); }
+});
+//  앱 업데이트 **확인**까지다 — 적용은 종전 다리(livelyDesktop.update.apply)가 한다.
+onComputer(IPC_WEB.COMPUTER_CHECK_UPDATE, async () => {
+  const r = await checkUpdates();
+  return updateCheckStatus({ enabled: !!(r && r.enabled), failed: !!(r && r.failed), ready: updateReady, downloaded: updateDownloaded });
+});
+//  노드 로그의 꼬리 — 파일은 메인이 정한다(log-view.mjs 의 고정 id). 경로를 받지 않는다.
+//   원격 페이지로 가는 글이라 진행 줄과 같은 규칙으로 토큰 꼴을 가린다(computer-bridge.logTailOf).
+onComputer(IPC_WEB.COMPUTER_LOG_TAIL, () => {
+  const p = resolveLogPath(join, LIVELY_DIR, "node");
+  if (!p || !existsSync(p)) return "";
+  try { return logTailOf(tailText(readFileSync(p, "utf8")).text); } catch { return ""; }
+});
 ipcMain.on(IPC_WEB.BOOT, (e) => {
   const ok = fromGateway(e);
   // frameless 는 출처와 무관하다 — 이 창이 frameless 로 떠 있다는 사실이므로, 어떤 페이지가 실렸든 타이틀바는 있어야 창을 끈다.
@@ -2791,24 +2876,24 @@ ipcMain.handle(IPC_WEB.BROWSER_DIALOG_ANSWER, (e, arg) => {
 });
 ipcMain.handle(IPC_WEB.LOGOUT, async (e) => {
   if (!fromGateway(e)) return { ok: false, error: "허용되지 않은 출처입니다." };
-  const cookies = await session.defaultSession.cookies.get({});
-  for (const c of cookies) {
-    if (c.name !== "lvly_sid" && c.name !== "lively_sess") continue;
-    const host = c.domain.replace(/^\./, "");
-    if (host !== new URL(cloudUrl()).hostname && !host.endsWith(`.${new URL(cloudUrl()).hostname}`)) continue;
-    await session.defaultSession.cookies.remove(`${c.secure ? "https" : "http"}://${host}${c.path || "/"}`, c.name);
-  }
-  selectedGatewayUrl = null;
-  afDrop();   // #5965 — 앱에서 승인한 흔적도 함께. 기다리던 준비가 돌아와도 이 계정을 되살리지 않는다(세대)
-  await refreshState();
-  if (!state.cliPath && !locateCli(existsSync)) return { ok: true };
+  loginAbort?.abort();
+  // 계정 세션과, 그 계정으로 들어가 둔 워크스페이스들의 웹 세션을 지운다. 지난번 워크스페이스 기록도 — 다음에 로그인하는 사람이 앞사람의 곳을 두드리지 않게.
+  await dropCloudCookies([ACCOUNT_COOKIE, "lively_sess"]);
+  selectedGatewayUrl = null; pendingWorkspace = null; pendingSettings = null;
+  enteredWorkspaces.clear(); accountEmail = null; accountEmailFor = null;
+  forgetLastWorkspace();
+  let r = { ok: true };
   // 웹의 '로그아웃' 은 데스크톱 로그인(CLI 토큰)까지 끝낸다 — 안 그러면 다음 창 열기에서 토큰이 다시 들어가 '로그아웃이 안 된다'.
-  return start("logout", {});
-});
-// 외부 링크는 메인만 연다 — 렌더러에 shell 을 노출하면 임의 URL·파일 열기가 된다.
-ipcMain.handle(IPC.OPEN_EXTERNAL, (_e, { url }) => {
-  if (!/^https?:\/\//i.test(String(url || ""))) return { ok: false };
-  shell.openExternal(url); return { ok: true };
+  if (state.cliPath || locateCli(existsSync)) r = await start("logout", {});
+  else {
+    // CLI 없이 앱만으로 회사 서버에 로그인한 사람 — 그 토큰은 앱이 적은 것이다. 앱이 지운다(안 지우면 로그아웃이 안 된다).
+    try { rmSync(join(LIVELY_DIR, "token"), { force: true }); } catch { /* 없음 */ }
+  }
+  await refreshState();
+  // ★ 로그아웃의 끝은 로그인 창이다(#5965 2026-12-07) — 실려 있던 화면을 내리고 로그인 창을 띄운다.
+  //  로그인이 남아 있으면(CLI 로그아웃이 실패했다) 창을 바꾸지 않고 그 사유를 답으로 돌려준다.
+  if (!signedInOf(state)) { dropAppPage(); showSignIn(); }
+  return r;
 });
 
 // ── 수명 ────────────────────────────────────────────────────────────────────
@@ -2828,10 +2913,10 @@ function macUpdateStillInstalling() {
 if (macUpdateStillInstalling()) app.exit(0);
 else if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  // 두 번째 실행 — 앱 주소(lively://, Windows·Linux 는 인자로 온다)를 들고 왔으면 그 화면으로, 아니면 창만 띄운다.
-  app.on("second-instance", (_e, argv) => { const link = deepLinkFromArgv(argv); if (link) void routeDeepLink(link); else showMain(); });
+  // 두 번째 실행 — 앱 주소(lively://, Windows·Linux 는 인자로 온다)를 들고 왔으면 그 일을, 아니면 창만 띄운다(로그인됐으면 워크스페이스 화면).
+  app.on("second-instance", (_e, argv) => { const link = deepLinkFromArgv(argv); if (link) openLink(link); else showMain(); });
   // macOS 는 앱 주소를 이 이벤트로 준다(앱이 다 뜨기 전에도 온다 — 그땐 routeDeepLink 가 잡아 둔다).
-  app.on("open-url", (e, url) => { e.preventDefault(); const link = parseDeepLink(url); if (link) void routeDeepLink(link); });
+  app.on("open-url", (e, url) => { e.preventDefault(); const link = parseDeepLink(url); if (link) openLink(link); });
   app.whenReady().then(async () => {
     // ★ 로그인 셸 PATH 보강(#1541, login-path.mjs 머리말) — 이 아래의 **모든** CLI 실행(status·setup·node)이
     //  이 PATH 를 물려받는다. 실측: GUI 최소 PATH 로 노드를 재시작해 pane 이 claude 를 못 찾았다(#216은 kit 쪽 방어,
@@ -2845,25 +2930,30 @@ else {
     tray.on("click", () => showMain());            // Windows·Linux 는 좌클릭이 자연스럽다
     try { startedHidden = startedHiddenFrom({ platform: process.platform, argv: process.argv, loginItem: app.getLoginItemSettings({ args: AUTOLAUNCH_ARGS }) }); } catch { startedHidden = false; }
     await refreshState({ deep: true });
-    // 어느 창을 띄울지는 web-shell.startupWindow 하나가 정한다:
-    //  · 할 일이 있으면(CLI 없음·구 CLI·로그인·키트) 마법사 — 로그인 자동시작으로 숨겨 떴어도. ⚠ `cliOutdated` 를 빼먹으면
-    //    **가장 나쁜 조합**이 된다 — 구 CLI 인 PC 는 파일이 다 있어 '완료' 로 판정되니 창이 아예 안 뜨고, 트레이 앱은 조용히
-    //    앉아 아무것도 안 한다(실측: 이 검증 하네스가 그 상태를 그대로 잡았다). 그래서 판정은 appReady 한 자리다.
-    //  · 갖춰졌고 사람이 켰으면 라이블리 화면(웹 UI). 로그인 때 자동으로 숨겨 떴으면 트레이만.
-    const first = startupWindow({ ready: state.ready, startedHidden });
-    if (first === "setup") showMain(); else if (first === "app") showApp();
-    // 업데이트 적용 재시작 — 창에서 적용을 눌렀던 사람에게 **그 창**을 되돌려준다(마커는 applyUpdate 가 창이 보일 때만 남긴다).
-    try { const m = join(LIVELY_DIR, "desktop-reopen"); if (existsSync(m)) { const which = readTrim(m); rmSync(m, { force: true }); if (which === "app") showApp(); else showWindow(); } } catch { /* noop */ }
+    // 어느 창을 띄울지는 web-shell.startupWindow 하나가 정한다 — **로그인 여부만** 본다(#5965 2026-12-07 «창은 하나»):
+    //  · 로그인 안 됐으면 로그인 창 — 로그인 자동시작으로 숨겨 떴어도(안 뜨면 "앱이 안 켜진다" 로 보인다).
+    //  · 로그인됐고 사람이 켰으면 워크스페이스 화면. 로그인 때 자동으로 숨겨 떴으면 트레이만.
+    //  이 컴퓨터 설정(CLI·키트·노드)이 끝났는지 · 건너뛰었는지는 창을 고르지 않는다 — 그 화면 안의 «이 컴퓨터 설정» 칸이 말한다.
+    //  (종전엔 구 CLI · 키트 없음이면 설치 창이 떴다. 이제 그런 사람도 워크스페이스 화면을 보고, 트레이가 «이 컴퓨터 설정…» 을 권한다.)
+    const first = startupWindow({ signedIn: signedInOf(state), startedHidden });
+    // 업데이트 적용 재시작 — 창에서 적용을 눌렀던 사람에게 창을 되돌려준다(마커는 applyUpdate 가 창이 보일 때만 남긴다). 숨겨 떴어도 연다.
+    let reopen = false;
+    try { const m = join(LIVELY_DIR, "desktop-reopen"); if (existsSync(m)) { rmSync(m, { force: true }); reopen = true; } } catch { /* noop */ }
+    //  앱 주소(lively://open)를 들고 떴으면 창은 그 길이 정한다(routeDeepLink — 그 워크스페이스 · 계정 홈 · 로그인 창) — 여기서 먼저 열면 지난번 곳과 겹친다.
+    const link0 = pendingLink || deepLinkFromArgv(process.argv);
+    pendingLink = null;
+    const linkDecides = !!(link0 && link0.kind === "open");
+    if (!linkDecides) { if (first === "signin") showSignIn(); else if (first === "app" || reopen) showMain(); }
     // #5965 — 웹의 «앱에서 열기»(lively://)를 이 앱이 받는다. 개발 실행(electron .)은 등록하지 않는다(설치된 앱의 등록을 가로챈다).
-    try { if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME); } catch { /* 비치명 — 초대 코드는 손으로도 넣을 수 있다 */ }
+    try { if (app.isPackaged) app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME); } catch { /* 비치명 — 앱에서 [브라우저에서 로그인] 으로도 들어올 수 있다 */ }
     started = true;
-    { const link = pendingLink || deepLinkFromArgv(process.argv); pendingLink = null; if (link) void routeDeepLink(link); }
+    if (link0) openLink(link0);
     // 노드는 앱 밖에서도 죽고 살아난다(OS 데몬·사용자의 `lively node stop`). 주기적으로 되읽지 않으면
     //  트레이가 옛 상태를 계속 보여준다. 30초 — 사람이 느끼기엔 실시간이고 `status` 호출은 가볍다.
-    const poll = setInterval(() => { if (!running) void refreshState({ deep: true }); }, 30_000);
+    const poll = setInterval(() => { if (!running && !computerBusy) void refreshState({ deep: true }); }, 30_000);
     if (poll.unref) poll.unref();
     void startUpdateCheckLoop();
-    // Windows: 다른 자리에 옛 설치본이 남아 있나 — 있으면 정리 카드·트레이 항목이 뜬다(옛 바로가기가 옛 버전을 여는 것의 뿌리).
+    // Windows: 다른 자리에 옛 설치본이 남아 있나 — 있으면 트레이에 정리 항목이 뜬다(옛 바로가기가 옛 버전을 여는 것의 뿌리).
     void detectStaleInstall({ force: true });
     // 앱 알림(#1842) — 첫 폴은 기준선만 잡는다(콜드스타트). 이후 30초마다 '지금 사람을 불러야 할 사건'만 배너로.
     void pollNotifications();
@@ -2875,7 +2965,7 @@ else {
   // ★ 창을 다 닫아도 종료하지 않는다(트레이 상주). 기본 동작(win/linux 종료)을 반드시 덮어야 한다.
   app.on("window-all-closed", () => { /* noop — 트레이로 산다 */ });
   app.on("before-quit", () => { quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); });
-  app.on("activate", () => showMain());            // macOS dock 클릭 — 갖춰졌으면 라이블리 화면
+  app.on("activate", () => showMain());            // macOS dock 클릭 — 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   process.on("uncaughtException", (e) => {
     try { dialog.showErrorBox("라이블리", String(e?.stack || e)); } catch { /* 다이얼로그도 못 뜨는 상황 */ }
   });

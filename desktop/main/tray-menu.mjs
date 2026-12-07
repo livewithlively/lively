@@ -5,23 +5,27 @@
 //
 // ⚠ 이 앱은 **상시성의 주체가 아니다.** 노드를 살려 두는 건 OS 데몬(launchd·systemd·작업 스케줄러)이고
 //  앱은 그 데몬을 켜고 끄는 리모컨이다 — 그래서 '앱 종료' 가 노드를 끄지 않는다는 걸 메뉴가 말해 준다.
-import { appReady, nodeStateOf } from "./web-shell.mjs";
+import { appReady, nodeStateOf, signedInOf } from "./web-shell.mjs";
 
-/** 상태 뱃지 문구 — 사람이 한 줄로 이해하는 축은 '노드가 지금 도는가' 다. */
+/**
+ * 상태 뱃지 문구 — 가장 급한 것부터: 로그인 → 이 컴퓨터 설정(CLI·키트) → 노드.
+ *  ★ 로그인과 이 컴퓨터 설정은 **다른 축**이다(#5965 2026-12-07 «창은 하나»). 계정으로 로그인한 사람은 CLI 가 없어도
+ *   로그인된 사람이다 — 그 사람에게 «로그인 필요» · «CLI 없음» 이라 말하지 않고 «이 컴퓨터 설정 전» 이라 말한다.
+ */
 export function statusLabel(st) {
   // 판정은 web-shell.nodeStateOf 한 자리(#2215). 호출부(main)가 state.nodeState 를 채워 주지만,
   //  안 채워도 **같은 함수로 파생**한다 — 두 벌이 될 수 없게 하면서 호출부 순서에 기대지 않는다.
   const s0 = st || {}, s = { ...s0, nodeState: s0.nodeState || nodeStateOf(s0) };
-  if (!s.cliFound) return "라이블리 CLI 없음";
+  // 로그인이 먼저다 — 토큰이 있어도 게이트웨이가 거부했으면(만료·회수) 로그인이 필요한 상태다. '실행 중' 뒤에 숨기면 화면이 거짓말한다.
+  if (!signedInOf(s)) return s.tokenRejected ? "로그인 만료 — 다시 로그인 필요" : "로그인 필요";
   // ⚠ '있다'와 '쓸 수 있다'는 다르다. 앱보다 먼저 깔아 둔 구 CLI 는 `--json-events` 를 조용히 무시해
   //  앱이 아무 말도 못 듣는다 — 그걸 '설치 완료' 로 그리면 화면이 거짓말을 한다.
-  if (s.cliOutdated) return "라이블리 CLI 업데이트 필요";
+  if (s.cliFound && s.cliOutdated) return "라이블리 CLI 업데이트 필요";
   // 못 띄우는 CLI 는 **없는 것보다 나쁘다** — 있는 줄 알고 화면이 아무 말도 안 하게 된다.
-  if (s.cliBroken) return "라이블리 CLI 를 실행할 수 없음";
-  if (!s.loggedIn) return "로그인 필요";
-  // 토큰이 있어도 게이트웨이가 거부했으면(만료·회수) 로그인이 필요한 상태다 — '실행 중' 뒤에 숨기면 화면이 거짓말한다.
-  if (s.tokenRejected) return "로그인 만료 — 다시 로그인 필요";
-  if (!s.kitInstalled) return "키트 설치 필요";
+  if (s.cliFound && s.cliBroken) return "라이블리 CLI 를 실행할 수 없음";
+  // 계정으로는 로그인돼 있는데 이 컴퓨터의 연결(토큰)이 거부됐다 — 설정을 다시 하면 풀린다.
+  if (s.tokenRejected) return "이 컴퓨터 연결 만료 — 다시 설정 필요";
+  if (!s.cliFound || !s.loggedIn || !s.kitInstalled) return "이 컴퓨터 설정 전";
   // 프로세스는 도는데 게이트웨이엔 안 붙어 있음(#1541 실측: 절전 뒤 좀비 3시간·나흘) — '실행 중' 이라 하면 거짓말이다.
   // #1849 — **원인을 아는 끊김**은 "다시 시작 필요" 라고 하면 안 된다: 자는 PC 는 재시작해도 또 잔다.
   //  잠자기로 추정되면 그 사실을 먼저 말한다(자세한 문구는 창에서).
@@ -61,15 +65,20 @@ export function trayMenuModel(st) {
     items.push({ type: "separator" });
   }
 
-  const ready = appReady(s);   // 갖춰졌나 — 판정은 web-shell.appReady 한 자리(여기서 식을 다시 적지 않는다)
-  if (!ready) {
+  const signedIn = signedInOf(s);   // 로그인됐나 — 판정은 web-shell.signedInOf 한 자리
+  const ready = appReady(s);       // 이 컴퓨터 설정이 갖춰졌나 — 판정은 web-shell.appReady 한 자리(여기서 식을 다시 적지 않는다)
+  if (!signedIn) {
+    // 로그인 안 된 사람이 할 일은 하나다 — 로그인 창(main 이 연다). 설치·노드 항목은 로그인 뒤에 뜻이 생긴다.
+    items.push({ id: "signin", label: s.tokenRejected ? "다시 로그인…" : "로그인…", enabled: !busy });
+  } else if (!ready) {
     items.push({
       id: "setup",
       // 문구가 곧 진단이다 — '오래됨'과 '못 띄움'은 사람이 할 일이 다르다(전자는 갱신, 후자는 재설치).
+      //  누르면 워크스페이스 화면의 «이 컴퓨터 설정» 칸이 열린다(main onMenu) — 트레이가 곧장 설치를 돌리지 않는다.
       label: s.cliBroken ? "라이블리 다시 설치…"
         : s.cliOutdated ? "라이블리 업데이트…"
-          : s.tokenRejected ? "다시 로그인…"
-            : s.cliFound ? "설치 계속하기…" : "라이블리 설치…",
+          : s.tokenRejected ? "이 컴퓨터 다시 연결…"
+            : "이 컴퓨터 설정…",
       enabled: !busy,
     });
   } else if (s.nodeState === "zombie") {
@@ -89,10 +98,11 @@ export function trayMenuModel(st) {
     items.push({ id: "app-autolaunch", label: "이 앱도 로그인할 때 시작", type: "checkbox", checked: !!s.appAutoLaunch, enabled: !busy });
   }
   items.push({ type: "separator" });
-  // 창은 둘이다 — '라이블리 열기' 는 갖춰졌으면 웹 UI 화면(web-shell), 아니면 마법사(할 일이 있다). '설치·노드 설정' 은
-  //  갖춰진 뒤에도 마법사(노드·점검·로그아웃)로 가는 문 — 웹 화면 안에는 이 PC 의 노드를 켜고 끄는 자리가 없다.
-  items.push({ id: "open", label: ready ? "라이블리 열기" : "창 열기" });
-  if (ready) items.push({ id: "settings", label: "설치·노드 설정…" });
+  // 창은 하나다 — 로그인됐으면 워크스페이스 화면(web-shell), 아니면 로그인 창. '설치·노드 설정' 은 그 화면의
+  //  «이 컴퓨터 설정» 칸(노드·점검·도구 연결)을 여는 문이다 — 따로 뜨는 설정 창은 없다(#5965 2026-12-07).
+  //  설정 전이면 위의 '이 컴퓨터 설정…' 이 같은 칸을 열므로 여기엔 갖춰진 뒤에만 둔다(같은 문을 두 번 그리지 않는다).
+  items.push({ id: "open", label: signedIn ? "라이블리 열기" : "창 열기" });
+  if (signedIn && ready) items.push({ id: "settings", label: "설치·노드 설정…" });
   items.push({ id: "open-web", label: "브라우저에서 열기", enabled: !!s.gatewayUrl });
   items.push({ id: "logs", label: "로그 폴더 열기" });
   items.push({ type: "separator" });
