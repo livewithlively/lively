@@ -18,7 +18,7 @@
 //   · 공개 상태(#4667) — 새 앱은 나만 보는 초안, ④ 「누가 쓰나」 → 「이대로 넣기」 가 공개한다. 공개한 앱을 고친 판은 고친 사람의 초안(머리줄 「공개하기」).
 //   · 찍어서 의견 = 실제 화면의 앱 프레임(app-ui 가 검토 중인 앱의 문서에 탐침을 넣는다)에게 비율 좌표의 요소(태그 · 글)를 묻는다 — app-review.ts.
 //   · 사본 = /apps/:id/pull → id · 이름을 바꿔 /apps/save {origin_app_id} — 원본 · 만든 사람은 서버 기록(#4667). 판 = fetchAppVersions · revertApp.
-import { api, apiUrl, el, toast, TOKEN_KEY } from '../core.js';
+import { api, apiUrl, el, spin12, toast, TOKEN_KEY } from '../core.js';
 import { isCreatingQuickSession, spawnSession } from './quick-session.js';
 import { memberName } from './member-names.js';   // ⑤ 「이렇게 시작했어요」 의 만든 사람 — 계정 아이디가 아니라 표시 이름(점검 6-5 · 명부는 앱빌더 목록이 받아 둔다)
 import { takeCreated } from './created-cache.js';
@@ -414,7 +414,7 @@ export function openAppStudio(resume?: StudioResume | null, opts?: StudioMountOp
 export async function openAppStudioFor(app: { id: string; title: string; by: string; place?: StudioPlace }, how: 'copy' | 'edit', opts?: StudioMountOpts): Promise<void> {
   const r = mountRoot(opts);
   r.replaceChildren(el('div', { class: 'v2-studio-top' }, crumb(), el('b', { class: 'v2-studio-name', text: app.title || NEW_APP_NAME }), el('span', { class: 'v2-studio-sp' })),
-    el('div', { class: 'v2-studio-wait v2-studio-wait--page' }, el('span', { class: 'v2-studio-spin', 'aria-hidden': 'true' }), el('b', { text: how === 'copy' ? '사본을 만드는 중이에요' : '수정할 준비를 하는 중이에요' })));
+    el('div', { class: 'v2-studio-wait v2-studio-wait--page' }, spin12(34, 'v2-studio-spin'), el('b', { text: how === 'copy' ? '사본을 만드는 중이에요' : '수정할 준비를 하는 중이에요' })));
   const place: StudioPlace = app.place || 'both';
   try {
     //  감사 1-4 — 이 원본으로 뜬 내 사본이 이미 있으면 덮지 않고 묻는다: 그 사본을 이어서 고치기 · 새 사본(«… 2»).
@@ -1184,7 +1184,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
   window.addEventListener('resize', onWinResize);
   const appHost = (): HTMLElement => { const h0 = appBox.querySelector('.v2-studio-app-body') as HTMLElement | null; if (h0) return h0; const h = el('div', { class: 'v2-studio-app-body' }); appBox.replaceChildren(h); return h; };
   const waiting = (title: string, sub: string, steps?: HTMLElement, still = false): void => {
-    appHost().replaceChildren(el('div', { class: 'v2-studio-wait' + (still ? ' v2-studio-wait--still' : '') }, ...(still ? [] : [el('span', { class: 'v2-studio-spin', 'aria-hidden': 'true' })]), el('b', { text: title }), ...(steps ? [steps] : []), ...sub.split('\n').map((t) => el('p', { text: t }))));
+    appHost().replaceChildren(el('div', { class: 'v2-studio-wait' + (still ? ' v2-studio-wait--still' : '') }, ...(still ? [] : [spin12(34, 'v2-studio-spin')]), el('b', { text: title }), ...(steps ? [steps] : []), ...sub.split('\n').map((t) => el('p', { text: t }))));
   };
 
   // ── ③ 실제 화면으로 — 코멘트 층과 함께 시험 세션(세션 위젯) · 앱 화면(#/i)으로 ──
@@ -1345,7 +1345,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       //  고치는 중에도 실제 화면으로 간다(원준 2026-10-28 «하나 치고 나서는 다 적용될 때까지 다른 코멘트를 남기는 게 비활성화») — 기다림(또는 멈춤) 줄은 단추 위에.
       //   멈춤 줄은 까닭에 맞춘다 — AI 가 확인을 기다리면 이어서 수정할 일이 아니라 답할 일이다(점검 3-7).
       ...(S.waiting ? [S.stall ? el('div', { class: 'v2-studio-hub-wait' }, el('span', { text: S.stall === 'ask' ? 'AI가 확인을 기다리고 있어요. 위 「AI 세션 보기」를 눌러 답해 주세요.' : (stallInfo() || { resume: false }).resume ? '위 막대에서 까닭을 보고 이어서 수정할 수 있어요.' : '위 막대에서 까닭을 확인해 주세요.' }))
-        : el('div', { class: 'v2-studio-hub-wait' }, el('span', { class: 'v2-studio-spin', 'aria-hidden': 'true' }), el('span', { text: '다음 버전이 나오면 화면이 바뀌어요. 그동안 다음 코멘트를 남겨 둘 수 있어요.' }))] : []), go,
+        : el('div', { class: 'v2-studio-hub-wait' }, spin12(34, 'v2-studio-spin'), el('span', { text: '다음 버전이 나오면 화면이 바뀌어요. 그동안 다음 코멘트를 남겨 둘 수 있어요.' }))] : []), go,
       el('button', { class: 'v2-studio-wf-btn', type: 'button', onclick: () => { void openWireframe(); } }, el('b', { text: '와이어프레임(화면 흐름) 보기' }), el('small', { text: '화면에서 무엇을 누르면 다른 어느 화면으로 이어지는지 보여 줘요.' })),
       tray));
     paintTray(keep); syncFixIn();
@@ -1470,7 +1470,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     //   그사이 「완료」 를 누르면 고치기 전 카드로 초안이 나갔다. 멈추면 위 줄이 까닭과 「이어서 만들기」 를 말한다.
     if (rec.cardFix) {
       h.replaceChildren(cardView(rec.card, null), el('div', { class: 'v2-studio-ask v2-studio-ask--wait', role: 'status' },
-        ...(S.stall ? [] : [el('span', { class: 'v2-studio-spin', 'aria-hidden': 'true' })]),
+        ...(S.stall ? [] : [spin12(34, 'v2-studio-spin')]),
         el('span', { text: S.stall ? 'AI가 카드를 고치다 멈췄어요. 위 줄에서 까닭을 볼 수 있어요.' : 'AI가 카드를 고치고 있어요. 고친 카드가 오면 여기 바뀌어요.' }),
         el('span', { class: 'v2-studio-sp' }),
         el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '그만 기다리기', title: '지금 카드로 계속해요. 나중에 고친 카드가 오면 그걸로 바뀌어요.', onclick: () => { delete rec.cardFix; saveRec(rec); paintPlan(); paintNow(); } })));
@@ -1745,7 +1745,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       //  기다리는 동안 — 흐른 시간 · 보통 걸리는 때 · 어디서 보나 · 그만 기다리기(원준 2026-10-28 «언제까지 기다려야하는지 감이 안오는데»).
       S.iconWait
         ? el('div', { class: 'v2-studio-ico-wait' + (stall ? ' stalled' : ''), role: 'status', 'aria-live': 'polite' },
-          el('span', { class: 'v2-studio-ico-spin', 'aria-hidden': 'true' }),
+          spin12(16, 'v2-studio-ico-spin'),
           el('div', {}, el('b', {}, 'AI가 아이콘을 그리고 있어요 ', el('span', { class: 'v2-studio-ico-waitclock', text: mmss(Date.now() - S.iconT0) })),
             el('small', { class: stall ? 'warn' : '', text: stall ? stall.text : '보통 1분 안에 끝나요. 진행은 위 「AI 세션 보기」에서 볼 수 있어요.' })),
           ...(stall && stall.resume ? [el('button', { type: 'button', class: 'v2-studio-go sm', 'data-ico-k': 'resume', text: stall.go, onclick: () => { void resumeRun(); } })] : []),

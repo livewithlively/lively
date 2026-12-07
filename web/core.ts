@@ -22,6 +22,7 @@
 import { cacheClear } from './lib/idb-cache.js';   // #4865 — 로그아웃 때 화면 보관함(지난 판)도 비운다
 import { TOKEN_KEY, apiUrl } from './lib/net.js';
 import { state } from './lib/state.js';
+import { el } from './lib/dom.js';   // spin12() 가 쓴다(아래 배럴로도 다시 내보낸다)
 import { logoutRedirectTarget, ssoLogoutTarget } from './lib/logout-target.js';   // #2536 — 매니지드 로그아웃은 CP 세션까지 끝내야 한다
 
 // ── 매니지드 배포의 CP 주소(auth-config.login_redirect_url) — 없으면(셀프호스팅) null, 같은 호스트면 null(자기에게 튕기는 루프 방지).
@@ -108,6 +109,13 @@ export { hideGate, logout, showGate };
 export { TOKEN_KEY, api, apiUrl, appUrl, currentWorkspace, setCurrentWorkspace, wsKey } from './lib/net.js';
 //  DOM 프리미티브 — el/sv 로만 화면을 짓는다(innerHTML 금지 불변식의 물리적 근거).
 export { $view, applyReveal, el, interleave, reducedMotion, replaceKids, sv } from './lib/dom.js';
+/** 12막대 스피너(.spin12 — 03-components.css, Emil 안 15). 크기는 px, 색은 놓인 자리의 글자색.
+ *  cls — 자리 표시용 클래스(그 자리의 여백 · 멈춤 규칙과 시험이 이 이름으로 찾는다). */
+export function spin12(size?: number, cls?: string): HTMLElement {
+  const s: HTMLElement = el('span', { class: 'spin12' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true', style: size ? `--size:${size}px` : null });
+  for (let i = 0; i < 12; i++) s.append(el('i'));
+  return s;
+}
 //  제자리 갱신이 스크롤을 옮기지 않게(#1635) — busy(비우는 동안 높이 예약) · keepSideScroll(사이드바 자체 스크롤).
 export { busy, keepSideScroll } from './lib/inplace.js';
 //  전역 상태 싱글턴 + 그 위의 판정 헬퍼.

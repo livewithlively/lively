@@ -694,9 +694,14 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-empty p { margin: 0 0 4px; }
 /* #3870 — 목록의 정본(세션 · 프로젝트)을 받기 전 자리. 줄 · 숫자 · «없어요» 안내는 받은 뒤에만 그린다(web/lib/side-boot.ts).
    막대는 이름처럼 보이지 않게 글자 없이, 목록 카드와 같은 그릇(흰 바탕 · 테두리)에 담는다. */
-.v2-side-boot { display: flex; flex-direction: column; gap: 22px; margin: 2px 2px 0; padding: 16px 12px; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px; }
-.v2-side-boot > i { display: block; height: 10px; border-radius: 5px; background: var(--line-net); animation: v2pulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .v2-side-boot > i { animation: none; } }
+/* Emil 안 15 — 깜빡이지 않고(정적인 면), 150ms 뒤에 서고(그 안에 목록이 오면 한 번도 안 보인다), 실제 줄과 같은 자리에.
+   치수는 실제 목록을 잰 값: 묶음 이름 한 줄 28.5px · 카드 좌우 4px · 줄 간격 54px · 제목 x 44 · 둘째 줄 x 60 */
+.v2-side-boot { display: flex; flex-direction: column; gap: 0; margin: 28.5px 4px 0; padding: 4px 0; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px;
+  animation: v2-boot-in var(--dur-1) var(--ease-out) 150ms both; }
+@keyframes v2-boot-in { from { opacity: 0; } }
+.v2-side-boot > i { position: relative; display: block; height: 10px; margin: 11px 0 33px 37px; max-width: calc(100% - 60px); border-radius: 5px; background: var(--line-net); }
+.v2-side-boot > i::after { content: ''; position: absolute; left: 16px; top: 23px; width: 64%; height: 8px; border-radius: 4px; background: inherit; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .v2-side-boot { animation: none; } }
 .v2-side-boot-note { margin: 8px 6px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 
 .v2-side-foot--apps { gap: 7px; padding: 8px 10px 10px; background: var(--gray-bg-2); }
@@ -1828,8 +1833,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-wait b { color: var(--ink); font-size: 16px; }
 .v2-studio-wait p { margin: 0; max-width: 340px; font-size: 13.5px; line-height: 1.6; }
 .v2-studio-wait p + p { margin-top: -6px; }
-.v2-studio-spin { display: block; flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(123, 97, 224, .2); border-top-color: var(--purple, #7B61E0); animation: v2-studio-spin .9s linear infinite; }
-@keyframes v2-studio-spin { to { transform: rotate(360deg); } }
 .v2-studio-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); overflow: hidden; }
 .v2-studio-chat > * { flex: 1; min-height: 0; }
 /* ── 여섯 단계(#4592 원준 2026-10-11) — 단계 바 · 지금 할 일 · 자리에 맞는 틀 · 의견 칸 · 말풍선 · 처음 안내 ── */
@@ -2016,12 +2019,10 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-ico-wait b { font-size: 13px; }
 .v2-studio-ico-wait small { font-size: 12px; color: var(--ink-sub); }
 .v2-studio-ico-wait small.warn { color: var(--warn-text, #9A5B2E); }
-.v2-studio-ico-wait.stalled .v2-studio-ico-spin { animation: none; border-top-color: var(--warn-text, #9A5B2E); }
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin { color: var(--warn-text, #9A5B2E); }   /* 멈춘 판 — 12막대(spin12)가 서고 경고색으로 */
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin > i { animation: none; }
 .v2-studio-ico-wait { flex-wrap: wrap; }
 .v2-studio-ico-waitclock { font-variant-numeric: tabular-nums; color: var(--purple-text, #5B3FD0); }
-.v2-studio-ico-spin { width: 16px; height: 16px; flex: none; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--purple, #7B61E0) 25%, transparent); border-top-color: var(--purple, #7B61E0); animation: v2-studio-ico-spin .9s linear infinite; }
-@keyframes v2-studio-ico-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .v2-studio-ico-spin { animation: none; } }
 .v2-studio-ico-ed > small.warn { color: var(--warn-text, #9A5B2E); }
 .v2-studio-ico-ask .v2-studio-name-in { flex: 1 1 160px; min-width: 0; }
 .v2-studio-name-in { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 9px; font: inherit; font-size: 13.5px; background: var(--bg); color: var(--ink); min-width: 180px; }
@@ -2338,8 +2339,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-spec-state.ok { border-color: rgba(76, 187, 108, .45); }
 .v2-spec-state.wait { border-color: rgba(123, 97, 224, .35); background: rgba(123, 97, 224, .06); }
 .v2-spec-state.warn { border-color: rgba(242, 184, 75, .6); background: rgba(242, 184, 75, .10); }
-.v2-spec-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(123, 97, 224, .25); border-top-color: var(--purple, #7B61E0); animation: v2-spec-spin 1s linear infinite; }
-@keyframes v2-spec-spin { to { transform: rotate(360deg); } }
 .v2-spec-sec { display: grid; gap: 8px; min-width: 0; }
 .v2-spec-sec h2, .v2-spec-div { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .v2-spec-sec h2 small, .v2-spec-div small { font-size: 12px; font-weight: 600; color: var(--muted); }

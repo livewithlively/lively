@@ -284,9 +284,9 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .sc-older.sc-older-fail { opacity: 1; animation: none; }
 @keyframes sc-older-reveal { to { opacity: 1; } }
 .sc-older-t { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
-.sc-older-spin { flex: none; width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box;
-  border: 2px solid var(--line-net); border-top-color: var(--muted); animation: sc-liv-boot-spin 1s linear infinite; }
-@media (prefers-reduced-motion: reduce) { .sc-older-spin { animation: none; } .sc-older { animation-duration: 0s; } }
+/* 스피너는 12막대 한 벌(.sc-older-spin = spin12(12) — 03-components.css .spin12, Emil 안 15). 색은 둘레 글자색. */
+.sc-older-spin { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .sc-older { animation-duration: 0s; } }
 .sc-empty p { font-size: 13.5px; line-height: 1.7; color: var(--ink-sub); margin: 0 0 10px; }
 
 .sc-idx { width: 340px; max-height: 60vh; overflow: auto; padding: 6px; }
@@ -660,10 +660,8 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 /* #1631 (원준 2026-09-15) — 리브 킥오프 세션의 로딩. 서버가 넣은 첫 지시는 숨기고, 리브가 워크스페이스를 맞추는 동안 이 줄이 대신 뜬다. */
 .sc-liv-boot { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; margin: 2px 0 6px;
   border: 1px solid var(--line-net); border-radius: 12px; background: var(--bg-tint); color: var(--ink-sub); font-size: 13.5px; line-height: 1.6; }
-.sc-liv-boot-spin { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%;
-  border: 2px solid var(--line-net); border-top-color: var(--ink); animation: sc-liv-boot-spin 1s linear infinite; }
-@keyframes sc-liv-boot-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .sc-liv-boot-spin { animation: none; border-top-color: var(--line-net); } }
+/* 스피너는 12막대 한 벌(spin12(16) — 03-components.css .spin12, Emil 안 15). 여기서는 첫 글줄에 맞추는 자리만. */
+.sc-liv-boot-spin { margin-top: 1px; }
 
 /* 세션 이름 뒤의 번호(#nnnn — 이 세션이 맡은 태스크 번호, 원준 2026-10-10). 프로젝트 문패의 번호(.pn-eyebrow .mono)와 같은 무게다. */
 .sc-title-no { flex: none; margin-left: 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }

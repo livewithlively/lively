@@ -482,6 +482,24 @@ a.wikicat-owner:hover { text-decoration: underline; }
 /* ── 스켈레톤(정적 — 쉬머 금지) ── */
 .skel { background: var(--bg-tint); border: 1px solid var(--line); border-radius: 12px; min-height: 88px; }
 .skel-stack { display: flex; flex-direction: column; gap: 12px; }
+/* 12막대 스피너(Emil 안 15) — 화면 안의 고리 스피너 여러 벌을 이 한 벌로. Sonner 의 .sonner-loading-bar 를 크기만 변수로(--size), 색은 currentColor.
+   web/core.ts spin12() 가 짓는다. 스플래시(index.html)는 같은 마크업을 손으로 적는다. */
+.spin12 { --size: 16px; position: relative; display: inline-block; flex: none; width: var(--size); height: var(--size); }
+.spin12 > i { position: absolute; left: 40%; top: 46.1%; width: 24%; height: 8%; border-radius: 6px; background: currentColor; animation: spin12 1.2s linear infinite; }
+.spin12 > i:nth-child(1)  { animation-delay: -1.2s; transform: rotate(.0001deg) translate(146%); }
+.spin12 > i:nth-child(2)  { animation-delay: -1.1s; transform: rotate(30deg) translate(146%); }
+.spin12 > i:nth-child(3)  { animation-delay: -1s;   transform: rotate(60deg) translate(146%); }
+.spin12 > i:nth-child(4)  { animation-delay: -.9s;  transform: rotate(90deg) translate(146%); }
+.spin12 > i:nth-child(5)  { animation-delay: -.8s;  transform: rotate(120deg) translate(146%); }
+.spin12 > i:nth-child(6)  { animation-delay: -.7s;  transform: rotate(150deg) translate(146%); }
+.spin12 > i:nth-child(7)  { animation-delay: -.6s;  transform: rotate(180deg) translate(146%); }
+.spin12 > i:nth-child(8)  { animation-delay: -.5s;  transform: rotate(210deg) translate(146%); }
+.spin12 > i:nth-child(9)  { animation-delay: -.4s;  transform: rotate(240deg) translate(146%); }
+.spin12 > i:nth-child(10) { animation-delay: -.3s;  transform: rotate(270deg) translate(146%); }
+.spin12 > i:nth-child(11) { animation-delay: -.2s;  transform: rotate(300deg) translate(146%); }
+.spin12 > i:nth-child(12) { animation-delay: -.1s;  transform: rotate(330deg) translate(146%); }
+@keyframes spin12 { 0% { opacity: 1; } 100% { opacity: .15; } }
+@media (prefers-reduced-motion: reduce) { .spin12 > i { animation: none; } }
 .loading-caption { font-size: 13px; font-weight: 600; color: var(--muted-2); margin: 10px 0; }
 
 /* ── 빈 상태 ── */

@@ -18,7 +18,7 @@
 //
 //  ── 안 하는 것 ──
 //   대화 uuid 를 추측하지 않는다(서버 원칙) — 매핑이 없으면 '기록 아직 없음'으로 말하고 터미널을 권한다.
-import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, state, sv, toast, TOKEN_KEY } from './core.js';
+import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
@@ -2144,7 +2144,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       kickoffOpened = true;
       cur = newRec(null, o.timestamp); running = true; view.running(cur.t);
       cur.t.work.append(el('div', { class: 'sc-liv-boot', role: 'status', 'aria-live': 'polite' },
-        el('span', { class: 'sc-liv-boot-spin', 'aria-hidden': 'true' }),
+        spin12(16, 'sc-liv-boot-spin'),   // 고리 → 12막대 한 벌(Emil 안 15)
         el('span', { text: '리브가 워크스페이스를 맞추고 있어요 — 답하신 내용과 올려 주신 자료를 읽는 중이에요.' })));
       return;
     }
@@ -2596,7 +2596,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   let olderGen = 0;       // clearAll 마다 +1 — 비우기 전에 떠난 요청이 새 목록에 옛 대화를 끼우지 않게
   const olderAuto = olderLoader(view.list, () => loadOlder());
   function olderBusyKids(): Node[] {
-    return [el('span', { class: 'sc-older-spin', 'aria-hidden': 'true' }),
+    return [spin12(12, 'sc-older-spin'),
       el('span', { class: 'sc-older-t', text: loadedFrom > 0 ? '이전 대화 불러오는 중…' : '압축 전 대화 불러오는 중…' })];
   }
   // ── tui 환영 상자(#4707) — Claude Code 가 세션을 열 때 그리는 첫 화면. **대화의 맨 처음**을 읽었을 때만 맨 위에 선다 ──
