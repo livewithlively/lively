@@ -3053,6 +3053,15 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-trash-segb .n { font-size: 12.5px; font-weight: 600; opacity: .8; font-variant-numeric: tabular-nums; }
 .v2-trash-segb:hover { background: var(--bg); }
 .v2-trash-segb.on { background: var(--chip-dark); color: var(--on-fill); }
+/* 켜진 알약이 옮겨 간다(lib/slide-mark, #5869 안 07) — 켜진 모습의 사본을 겹치고 clip-path 만 옮긴다(글자색이 알약의 경계에서 갈린다). 사본은 옮겨 가는 동안만 있다. */
+.v2-trash-seg { position: relative; }
+.v2-trash-seg-hl { position: absolute; left: 0; top: 0; display: inline-flex; gap: 6px; padding: 4px; background: var(--chip-dark); pointer-events: none;
+  transition: clip-path var(--dur-2) var(--ease-out); }
+.v2-trash-seg-hl > .v2-trash-segb { background: none; color: var(--on-fill); }
+.v2-trash-seg.sliding > .v2-trash-segb.on { background: none; color: var(--ink-note); }
+@media (prefers-reduced-motion: reduce) {
+  .pn-dock[data-home="top"] .pn-dock-shelf.mk-on::after, .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.mk-on::after, .v2-trash-seg-hl { transition: none; }
+}
 .v2-trash-segb:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .v2-trash .v2-bin-selbar { margin-top: 12px; }
 .v2-trash .v2-bin-selbar[hidden] { display: none; }

@@ -38,6 +38,7 @@ import { ctxIsOpen, type CtxRow } from './ctx-menu.js';
 import { bindCtx, type CtxResult } from './ctx-registry.js';
 import { appGlyphName, iconPath } from '../lib/icon-paths.js';
 import { appMatches, appRank } from '../lib/app-match.js';
+import { slideMark } from '../lib/slide-mark.js';   // #5869 안 07 — 머리 줄 독의 밑줄이 옮겨 간다
 import { openLaunchpad } from './apps.js';
 import { appGlassIcon, installedAppFace } from './glass-icon.js';
 import { listSessionApps, type SessionApp } from './app-session.js';
@@ -347,6 +348,7 @@ export function mountDock(host: DockHost): DockHandle {
       kids.push(mb); btns.push(mb);
     }
     shelf.replaceChildren(...kids);
+    if (home === 'top') slideMark(shelf, btns, (b) => b.dataset.type || '');   // #5869 안 07 — 전 앱 자리에서 새 앱 자리로 밑줄이 옮겨 간다
     //  키보드 — 독은 탭 순서에 한 칸(roving tabindex). 켜진 앱이 그 칸이다(초점을 돌려받는 단추가 있으면 그 단추).
     const same = refocus ? btns.findIndex((b) => b.dataset.type === refocus) : -1;
     //  #4443 재검증: 메뉴 키로 «독에서 빼기» 를 고르면 그 단추가 사라져 초점이 body 로 떨어졌다 — 이웃(같은 자리, 없으면 마지막)으로.

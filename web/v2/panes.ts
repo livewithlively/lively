@@ -29,6 +29,7 @@ import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
 import { mountSideSwap, type SideSwapHandle } from './side-swap.js';   // 곁칸이 절반을 넘으면 자리를 바꾼다(#1819)
 import { mountSideCard, type SideCardHandle } from './side-card.js';   // #3870: 사이드바가 화면을 다 차지하면 세션이 카드가 된다
+import { slideMark } from '../lib/slide-mark.js';   // #5869 안 07 — 독 아래 탭 줄의 밑줄이 옮겨 간다
 import { SIDE_DEF } from '../lib/side-card-geom.js';   // 곁칸 기본 폭 — 카드를 제자리로 돌릴 때도 이 폭으로 물러난다(한 값)
 import { sideLabels } from '../lib/side-label.js';   // 곁칸의 화면 이름. 자리바꿈으로 왼쪽에 서면 «우측» 이라 부르지 않는다(#4233)
 import { HANDSET_MQ, MOBILE_MQ } from './mobile.js';   // 좁은 폭(≤900)의 접힌 배치 — side-swap 과 같은 문턱을 읽는다(#4088 후속) · 폰 · 눕힌 폰(#4443 독을 안 세운다)
@@ -1895,6 +1896,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     }
     //  마우스로 막 닫은 줄이면 얼려 둔 폭 그대로(다음 × 가 커서 밑에 남는다), 아니면 새로 잰다.
     if (pane.frozen) applyFreeze(pane); else fit(pane);
+    //  #5869 안 07 — 독 아래 탭 줄의 밑줄은 폭을 다시 잰 뒤(켜진 탭은 × 자리만큼 넓다) 같은 앱의 탭 사이에서만 옮겨 간다
+    //   (앱이 바뀌면 전에 켜져 있던 탭이 이 줄에 없어 바로 선다).
+    if (zone === 'side' && sub) slideMark(pane.tabs, wrapsOf(pane), (w) => w.dataset.tab || '');
     // 켜진 탭이 띠 밖으로 밀려 있으면 끌어온다(셸 탭 줄과 같은 문법 — tabs.ts). 'nearest' 라 이미 보이면 안 움직인다.
     const onTab = pane.tabs.querySelector('.pn-tabwrap.on') as HTMLElement | null;
     if (onTab && (pane.tabs.scrollWidth > pane.tabs.clientWidth + 1 || pane.tabs.scrollHeight > pane.tabs.clientHeight + 1)) onTab.scrollIntoView({ inline: 'nearest', block: 'nearest' });   // 큰 탭 줄은 세 줄 넘으면 세로로 민다
@@ -1944,6 +1948,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       wrapEl.classList.toggle('on', key === act);
     }
     fit(pane);
+    if (zone === 'side' && pane.root.classList.contains('dock-sub')) slideMark(pane.tabs, wrapsOf(pane), (w) => w.dataset.tab || '');   // #5869 안 07
   }
 
   /** #5319 우측 사이드바 접기 · 펴기 — 문패 단추 · ⌘⌥B. 칸 머리의 접기(sideHide)와 같은 일을 양방향으로 한다. */
