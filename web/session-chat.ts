@@ -203,6 +203,9 @@ export interface SessionChatOpts {
   terminalSrc?: ((s: SessionChatTarget) => string | null) | null;
   openHref?: string | null;
   firstPrompt?: string | null;
+  /** 이 화면이 방금 새로 만든 세션인가(v2/quick-session takeJustSpawned) — 기록이 없다는 것을 이미 안다. 그러면 첫 지시(firstPrompt)를
+   *  기록 읽기가 403/404 로 돌아오기를 기다리지 않고 화면을 세우는 그 프레임에 그린다(Emil 안 13). 되살린 세션은 false. */
+  fresh?: boolean;
   /** #3891 — 사람이 친 글인데 **전달하지 못한 것**. 입력칸에 되돌려 둔다(보낸 척 그리지 않는다 — firstPrompt 와 반대).
    *  멈춘 세션에서 보내 되살렸는데 말 전달만 실패한 경우, 옮겨 간 이 화면이 그 글을 받는다(reviveWithPrompt). */
   draft?: string | null;
@@ -2021,6 +2024,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const saidIds = new Set<string>();
   let outboxTimer: number | null = null;
   let firstPrompt: string | null = opts.firstPrompt && !isHiddenBrief(String(opts.firstPrompt)) ? String(opts.firstPrompt) : null;   // 홈 입력창의 첫 지시(한 번만 그린다 · 시험 세션의 첫 지시는 안 그린다)
+  //  Emil 안 13 — 방금 만든 세션(opts.fresh)의 첫 지시를 기록 읽기 전에 미리 그린 말풍선. firstPrompt 는 그대로 두어(첫 읽기가 끝날 때까지
+  //   «들어갔나»(deliveryPending) · 터미널 예열 판정이 종전대로 그 글을 본다) 첫 읽기의 갈래가 이 말풍선을 이어받는다.
+  let firstDrawn: Pending | null = null;
   //  #1631 (원준 2026-09-15) — 리브 킥오프 세션은 서버가 첫 지시를 넣는다. 그 지시는 사람이 쓴 게 아니라 화면에 안 보이게 하고(사람 말풍선·발자취 모두), 답만 보인다.
   let kickoffOpened = false;
   let pollTimer: number | null = null;
@@ -2440,6 +2446,15 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     return n;
   }
 
+  /** 미리 그린 첫 지시 말풍선을 걷는다(Emil 안 13 — 기록이 이미 있는 판). 걷는 방식은 outboxAct 의 discard 와 같다. */
+  function unDrawFirst(): void {
+    const pd = firstDrawn; firstDrawn = null;
+    if (!pd) return;
+    dropPending(pd);
+    pd.t.root.remove(); const ri = recs.findIndex((r) => r.t === pd.t); if (ri >= 0) recs.splice(ri, 1);
+    if (cur?.t === pd.t) { cur = null; running = false; }
+    if (warmPrompt === pd) warmPrompt = null;
+  }
   /** 첫 로드 — 어디서 읽을지 정하고 꼬리 창을 그린다. (뒤늦게 대화 uuid 를 알게 되면 update() 가 다시 부른다 — 노드 세션 #1744) */
   let opening = false;
   async function open(): Promise<void> {
@@ -2488,7 +2503,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       const watch = (): Source | null => src ?? (remoteNode() ? logSrc() : { kind: 'box', id: target.id });
       // 홈 입력창이 방금 연 세션 — 첫 지시는 서버(또는 노드)가 넣는 중이다. '아직 없음' 대신 그 턴을 도는 모양으로 먼저 그린다.
       if (notYet && firstPrompt && canType()) {
-        const pd = addPending(firstPrompt); firstPrompt = null;   // 박스면 서버 큐가 obId 를 붙인다(syncOutbox); 노드면 큐 없이 로컬 주입
+        const pd = firstDrawn ?? addPending(firstPrompt); firstPrompt = null; firstDrawn = null;   // 박스면 서버 큐가 obId 를 붙인다(syncOutbox); 노드면 큐 없이 로컬 주입 · 미리 그렸으면 그것을 잇는다(Emil 안 13)
         warmPrompt = pd;                                           // #4794 — 이 말이 들어가야 터미널로 넘긴다(termWarm 머리말)
         if (remoteNode()) pd.state.textContent = '그 컴퓨터로 전달했어요 — 답은 턴이 끝나면 중앙 기록으로 여기 보여요.';
         view.scrollToBottom();
@@ -2532,6 +2547,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       void syncOutbox();   // ⚠ 기록이 아직 없어도 큐엔 내 말이 있을 수 있다(다른 탭에서 보냄·막힌 세션) — 대기 말풍선을 되살린다
       return;
     }
+    unDrawFirst();   // 미리 그린 첫 지시(Emil 안 13)는 기록이 없다는 판단 위에 섰다 — 기록이 있으면 걷고 아래 종전 갈래가 정한다
     loadedFrom = chunk.from; loadedTo = chunk.to;      // 서버가 줄 경계로 맞춘 창 — 첫 줄 버리기·조각 이어붙이기가 필요 없다(#1746 window.ts)
     curUuid = chunk.uuid || null; oldestUuid = curUuid; oldestPrev = chunk.from === 0 ? (chunk.prev || null) : null;
     if (chunk.from === 0) noteBannerFrom(chunk.text);
@@ -3509,8 +3525,13 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   setMode(chatFirstView || warmFirst ? 'chat' : 'term');
   if (warmFirst) { warmOwed = true; startTermWarm(); }   // 터미널이 아직 없으면 그냥 돌아온다 — update() 가 생길 때 건다
 
+  //  Emil 안 13 — 홈 입력창이 방금 만든 세션(opts.fresh)은 기록이 없다는 것을 이미 안다. 기록 읽기가 403/404 로 돌아오기를 기다리지 않고
+  //   내 첫 지시 말풍선을 화면을 세우는 이 프레임에 세운다. 첫 읽기의 «아직 없음» 갈래가 이 말풍선을 이어받는다(firstDrawn).
+  //   ⚠ 위 warmFirst 판정 뒤에 둔다 — 그 판정이 firstPrompt 를 본다(그래서 firstPrompt 는 비우지 않는다).
+  if (firstPrompt && opts.fresh && canType()) { firstDrawn = addPending(firstPrompt); warmPrompt = firstDrawn; }
   void open();
   //  open() 은 시작하자마자 안내를 비운다 — 그 뒤에 적어야 남는다.
+  if (firstDrawn) view.setNote('세션을 여는 중이에요 — AI 가 뜨면 첫 지시가 들어갑니다.');
   if (draftBack) view.setNote('보내지 못한 말을 입력칸에 돌려 두었어요 — 보내면 이 세션에 들어갑니다.');
   //  비켜 선다는 안내도 open() 이 안내를 비운 뒤에 적어야 남는다 — 그래서 막 온 얼굴 줄의 판정은 여기서 한다.
   if (holdForViewers && viewersFresh(target.id)) settleTermHold();

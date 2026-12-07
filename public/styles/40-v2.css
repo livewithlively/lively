@@ -864,7 +864,23 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 /* ctl 이 좁아 두 줄로 접힐 때도 [＋] 는 [시키기]와 같은 아랫줄에 — 둘 다 줄의 고정 모서리다. */
 .v2-launch-row > .v2-launch-att { align-self: flex-end; }
 .v2-launch.drop-active { outline: 2px dashed var(--blue); outline-offset: -6px; }
-.v2-launch-send { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+.v2-launch-send { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+/* 보내는 중(Emil 안 13) — 글자는 자리를 지킨 채 흐려지고 그 위에 스피너가 선다(폭 불변). 꺼진 버튼처럼 흐리지 않는다 — 일하는 중이지 못 쓰는 것이 아니다. */
+.v2-launch-send > .v2-send-t { transition: opacity var(--dur-1) var(--ease-out), filter var(--dur-1) var(--ease-out); }
+.v2-launch-send > .spin12 { --size: 14px; position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -7px; opacity: 0; transform: scale(.8);
+  transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.v2-launch-send:not([aria-busy="true"]) > .spin12 > i { animation-play-state: paused; }
+.v2-launch-send[aria-busy="true"]:disabled { opacity: 1; cursor: progress; background: var(--blue-fill-deep); }
+.v2-launch-send[aria-busy="true"] > .v2-send-t { opacity: 0; filter: blur(2px); }
+.v2-launch-send[aria-busy="true"] > .spin12 { opacity: 1; transform: none; }
+/* Enter 로 보냈으면 같은 상태로 전환 없이 — 키보드로 일으킨 동작은 애니메이션하지 않는다 */
+.v2-launch.kbd .v2-launch-send, .v2-launch.kbd .v2-launch-send > .v2-send-t, .v2-launch.kbd .v2-launch-send > .spin12 { transition: none; }
+/* 내가 쓴 글은 보내는 동안 흐려지지 않는다(readOnly — disabled 가 아니다). 커서만 감춘다 */
+.v2-launch.sending .v2-launch-in { caret-color: transparent; cursor: progress; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-launch-send > .v2-send-t, .v2-launch-send > .spin12 { transition: none; }
+  .v2-launch-send[aria-busy="true"] > .v2-send-t { filter: none; }
+}
 .v2-launch-send kbd { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; opacity: .7; font-weight: 400; }
 .v2-launch-hint { display: none; }   /* Enter 안내 줄 폐지 — placeholder 와 관례가 이미 말한다(#1756) */
 

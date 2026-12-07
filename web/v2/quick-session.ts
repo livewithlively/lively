@@ -25,6 +25,10 @@ export function takeFirstPrompt(sessionId: string): string | null {
   firstPrompts.delete(sessionId);
   return t;
 }
+/** 이 화면이 **방금 새로 만든** 세션(spawnSession) — 기록이 아직 없다는 것을 이미 안다. 되살린 세션(같은 첫 지시 규약을 쓰지만
+ *  기록이 있다)과 가르려고 따로 든다. 세션 화면이 기록 읽기를 기다리지 않고 첫 지시를 먼저 세운다(Emil 안 13, session-chat opts.fresh). 일회용. */
+const spawned = new Set<string>();
+export function takeJustSpawned(sessionId: string): boolean { return spawned.delete(sessionId); }
 
 /**
  * #3891 — 사람이 친 글인데 **그 세션에 전달하지 못한 것** — 그 세션 화면이 뜰 때 입력칸에 되돌려 둔다.
@@ -121,6 +125,7 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
     //   «다 쳤다» · 에코 맞추기가 빗나가고, 비었으면 숨겨 붙이기를 못 타 빈 터미널부터 보였다(#4794 §10-2). 옛 서버(필드 없음)면 종전대로 친 글.
     const sent = typeof out.initialPrompt === 'string' && out.initialPrompt.trim() ? out.initialPrompt : t;
     if (sent) firstPrompts.set(id, sent);
+    spawned.add(id);
     await linkPredecessor(out.session, pid, opts && opts.predecessorId);
     return { id, session: out.session };
   } catch (e: any) {
