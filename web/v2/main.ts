@@ -35,6 +35,7 @@ import { openProjPickModal, openProjPickPopover } from './proj-pick.js';   // �
 import { readListFavMsg } from '../lib/list-fav.js';   // #3870 — 액자가 알려 온 리스트 즐겨찾기 변경
 import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';   // #3870 — 홈 「초대받은 세션」·「초대한 세션」 층
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
+import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
 import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
 import { mergeLogRows } from './log-rows.js';     // #2022 후속 — 기록 목록 두 겹(얕은 판 + 깊은 캐시) 합치기(순수)
@@ -3266,7 +3267,15 @@ function newSessionFor(projectId: number): void {
 //  손님 화면(#1719 미리보기 · #4233 우측 사이드바에 고정)은 이 판 **옆**, 우패널 기둥(asideEl)에 산다 — 아래 guestBook.
 type AsideHost = HTMLElement & {
   __trail?: { id: string; w: TimelineHandle }; __files?: { id: string; h: FilesHandle }; __filesOn?: boolean;
+  /** 곁칸 상태 줄에 직전에 그린 상태(Emil 안 14 — 바뀐 판에만 이전 글자를 한 겹 남기려고). */
+  __stWas?: { id: string; k: string; label: string };
 };
+/** 곁칸 상태 줄의 직전 상태 — 같은 세션이고 상태가 바뀌었을 때만 돌려준다. 이번 상태를 적어 둔다. */
+function factsWas(host: AsideHost, s: Sess): { k: string; label: string } | null {
+  const prev = host.__stWas;
+  host.__stWas = { id: s.id, k: s.stateKey, label: s.stateLabel };
+  return prev && prev.id === s.id && prev.k !== s.stateKey ? prev : null;
+}
 /** 손님 화면(같은 오리진 iframe, v2/aside-slot.ts). 무엇을 걷고 · 다시 쓰고 · 보일지는 장부(lib/aside-guests.ts)가 정한다:
  *   · 미리보기(프로젝트 상세 · 관리탭 · 타임라인 산출물 링크) — 연 탭의 것. 그 탭이 보일 때만 보이고 탭을 닫으면 걷힌다.
  *   · 고정 문서(위키 덧창의 [우측 사이드바에 고정]) — 셸에 하나. 화면을 옮겨도 · 탭을 닫아도 남고, 클래식 앱 액자 화면에서는 물러난다.
@@ -3383,7 +3392,7 @@ function drawAsideSession(tab: ShellTab, s: Sess | null): TimelineHandle | null 
   const looseMode = sessionLivelyMode(raw);
   const looseName = looseMode === 'normal' ? NO_PROJECT_NAME : unassignedSessionCopy(looseMode).title;
   const factsEl = el('div', { class: 'v2-sfacts' },
-    el('span', { class: 'v2-dot ' + dotCls(s.stateKey), 'aria-hidden': 'true' }), el('span', { text: s.stateLabel }),
+    el('span', { class: 'v2-dot ' + dotCls(s.stateKey), 'aria-hidden': 'true' }), stateText(s.stateLabel, factsWas(host, s)),
     el('span', { class: 'sep', text: '·' }), s.projectId ? el('a', { href: '#/p/' + s.projectId, text: projName(data, s.projectId) }) : el('span', { text: looseName }),
     raw.harness ? [el('span', { class: 'sep', text: '·' }), el('span', { class: 'mono', text: String(raw.harness) })] : null,
     s.node ? [el('span', { class: 'sep', text: '·' }), el('span', { text: String(s.node) })] : null,

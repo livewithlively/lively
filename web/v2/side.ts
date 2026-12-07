@@ -28,7 +28,7 @@
 //  ⚠ #2460 — 그중 **사람이 고른 것**(고정·접힘·묶는 축)은 서버가 정본이고 브라우저는 첫 페인트용
 //   캐시다(shell-prefs.ts). 선언 한 줄이 어느 쪽인지 말한다 — shellPrefStore = 계정 · deviceStore = 이 기기.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, el, hasScope, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, relTime, state, sv, toast } from '../core.js';
+import { api, el, hasScope, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, state, sv, toast } from '../core.js';
 import { planWikiCards, allocWikiRows } from './wiki-cards.js';
 import { newItemPlan, newRowSlot, planProjCards, type ProjCard } from './proj-cards.js';   // #4233 안 1 — [프로젝트] 사이드바 카드 계획(순수)
 import { hiddenCardsLabel, planSideCards, projectLines, SESS_GROUP_BYS, settleScope, sideCards, withGroupBy, type SessScope, type SideCardProj } from '../lib/sess-all.js';   // #4158 · #4233 2안 — [AI 세션] 사이드바 카드 · 묶기 기준(순수)
@@ -1172,7 +1172,7 @@ const listBound = new WeakSet<HTMLElement>();      // scroll 리스너를 이미
 //   에서 프로젝트 카드를 접거나 펴면 목록이 통째로 **홈의 것으로 갈아끼워졌다**(원준 2026-09-01
 //   "갑자기 세션 단위로 쪼개진다").
 let listPaint: (() => void) | null = null;
-type ListKeep = { a: Anchor | null; prev: number };
+type ListKeep = { a: Anchor | null; prev: number; tops: Map<string, number> | null };
 let freshT = 0;                                    // listAfter 의 「방금 그림」(.is-fresh) 떼기 타이머
 
 function listAnchorRead(): Anchor | null {
@@ -1206,7 +1206,9 @@ function listBefore(): ListKeep {
   const sec = hooks.section?.() || 'home';
   const same = !!appListEl && appListEl.isConnected && listSec === sec;
   if (same && appListEl) listScroll[sec] = appListEl.scrollTop;
-  return { a: same ? listAnchorRead() : null, prev: listScroll[sec] || 0 };
+  //  Emil 안 14 — 줄의 옛 자리(자리가 바뀐 줄을 옮겨 보이려고). 사람이 일으킨 판(userPaint) · 움직임 줄이기 · 구역이 바뀐 판은 안 잰다.
+  const tops = same && appListEl && !userPaint() && !reducedMotion() ? rowTops(appListEl) : null;
+  return { a: same ? listAnchorRead() : null, prev: listScroll[sec] || 0, tops };
 }
 
 /** 다시 그린 **뒤** — 보던 것을 같은 자리에 도로 앉힌다. 호출부가 appListEl 을 먼저 새 노드로 바꿔 둔다. */
@@ -1223,6 +1225,33 @@ function listAfter(keep: ListKeep): void {
   listScroll[sec] = node.scrollTop;
   if (!listBound.has(node)) { listBound.add(node); node.addEventListener('scroll', () => { listScroll[sec] = node.scrollTop; }, { passive: true }); }
   sideScrollbar(node);   // #5858 — 네이티브 막대는 #5568 이 폭째 걷었다. 손을 얹으면 사이드바 오른쪽 여백에 겹쳐 뜬다(v2/side-scrollbar.ts)
+  //  Emil 안 14 — 자리 재기는 스크롤을 도로 앉힌 **뒤**에(스크롤 보정과 겹치지 않게). 그다음 펄스 박자를 맞춘다.
+  if (keep.tops) flipRows(node, keep.tops);
+  syncPulse(node);
+}
+
+//  ── 상태가 바뀌는 순간(Emil 안 14) ──────────────────────────────────────────
+//  목록은 다시 그릴 때마다 모든 줄이 새 노드다 — 그래서 상태가 바뀌어 줄이 자리를 옮기면 순간 이동하고, 「작업 중」 펄스는 매번 0 에서 다시 선다.
+//  «사람이 일으킨 판»(userPaint) — 정렬 · 거르기 · 검색 · 접고 펴기 · 압정처럼 사람이 방금 누르거나 친 뒤의 다시 그리기. 그 변화는 자기가
+//   일으킨 것이라 따라갈 필요가 없어 줄을 움직이지 않는다. 부르는 자리가 수십 곳이라 깃발을 일일이 넘기지 않고 «방금 입력이 있었나» 로 가른다.
+let lastInputAt = -Infinity;
+for (const t of ['pointerdown', 'keydown', 'input'] as const) document.addEventListener(t, () => { lastInputAt = performance.now(); }, { capture: true, passive: true });
+const userPaint = (): boolean => performance.now() - lastInputAt < 400;
+const rowTops = (host: HTMLElement): Map<string, number> =>
+  new Map([...host.querySelectorAll<HTMLElement>('[data-anch]')].map((n) => [n.dataset.anch!, n.getBoundingClientRect().top] as const));
+/** 자리가 바뀐 줄만 옛 자리에서 새 자리로(FLIP) 240ms ease-in-out. 새로 들어온 줄(옛 자리 없음)은 그냥 선다. 올라가는 줄은 다른 줄 위를 지나간다. */
+function flipRows(host: HTMLElement, was: Map<string, number>): void {
+  for (const n of host.querySelectorAll<HTMLElement>('.v2-app-inst[data-anch]')) {
+    const old = was.get(n.dataset.anch!); if (old == null) continue;
+    const dy = old - n.getBoundingClientRect().top; if (Math.abs(dy) < 1) continue;
+    const an = n.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.77, 0, .175, 1)' });   // --dur-3 · --ease-in-out
+    if (dy > 0) { n.classList.add('v2-moving'); an.onfinish = an.oncancel = () => n.classList.remove('v2-moving'); }
+  }
+}
+/** 「작업 중」 점의 펄스를 문서 시계의 0 에 맞춘다 — 노드를 새로 만들어도 박자가 이어지고 화면의 점이 모두 같은 박자다. */
+function syncPulse(root: ParentNode): void {
+  for (const n of root.querySelectorAll<HTMLElement>('.v2-app-inst-st[data-st="busy"], .v2-dot.busy'))
+    for (const a of n.getAnimations()) if ((a as CSSAnimation).animationName) a.startTime = 0;
 }
 
 /**
