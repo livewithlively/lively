@@ -2,14 +2,18 @@
 //
 //  한 줄: 가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다.
 //   · 브라우저 — 아직 앱을 거치지 않은 멤버십(state='pending')이면 홈 위에 모달을 띄우고 뒤 화면을 잠근다:
-//       동료 초대(관리자만 · 건너뛸 수 있다) → 앱 받기(받기를 눌러야 넘어간다) → 소개(마지막에 [온보딩 이어서 하기]) → 앱에서 이어 하기
-//   · 앱 — 처음 설정이 안 끝났고 소개를 아직 안 넘겼으면 홈 위에 소개 모달을 띄운다(웹에서 보던 장부터). 넘기면 처음 설정의 다음 장면으로 간다.
-//  판정 재료는 서버가 준다 — 문 상태(GET /api/ui/me/app-gate), 하다 만 자리(GET /api/ui/me/welcome 의 progress.state.gate),
-//   소개를 넘겼나(리브 프로필의 share_guide_seen_at). 이 브라우저에만 남는 표식으로는 판정하지 않는다(다른 기기 · 앱에서 이어야 한다).
+//       동료 초대(관리자만 · 건너뛸 수 있다) → 앱 받기(받기를 눌러야 넘어간다) → 설치 안내(이제 할 일 · [온보딩 이어서 하기]) → 앱에서 이어 하기
+//   · 앱 — 처음 설정이 안 끝났고 웹에서 [온보딩 이어서 하기] 를 아직 안 눌렀으면 홈 위에 환영 모달(앱에서 이어서 정할 것)을 띄운다.
+//     넘기면 처음 설정의 다음 장면으로 간다.
+//  판정 재료는 서버가 준다 — 문 상태(GET /api/ui/me/app-gate), 하다 만 자리(GET /api/ui/me/welcome 의 progress.state.gate).
+//   이 브라우저에만 남는 표식으로는 판정하지 않는다(다른 기기 · 앱에서 이어야 한다).
+//  ⚠ 2026-12-08 원준: «환영합니다 다음에 나오는 건 이 다음에 뭘 해야 하는지여야지 라이블리 설명일 수 없다» — 다섯 장 소개 카드(share-guide)를
+//   이 모달에서 뺐다. 그래서 «소개를 넘겼나(share_guide_seen_at)» 는 더 판정 재료가 아니다 — 다른 곳에서 안내 카드를 본 사람도 설치 안내는 봐야 한다.
+//   저장 꼴의 slide 는 옛 진행과 맞추려 남겨 둔 칸이다(늘 0 으로 쓰고, 읽어도 쓰지 않는다).
 
 /** 문 상태 — null = 대상 아님(셀프호스트 · 이 정책 전의 멤버십 · 스위치 꺼짐 · 못 읽음). */
 export type GateState = 'pending' | 'done' | null;
-/** 웹 모달의 장면. handoff = [온보딩 이어서 하기] 를 누른 뒤 — 앱에서 이어 하라고 서 있는 장면. */
+/** 웹 모달의 장면. intro = 설치 안내(이제 할 일) · handoff = [온보딩 이어서 하기] 를 누른 뒤 — 앱에서 이어 하라고 서 있는 장면. */
 export type GateStep = 'invite' | 'get' | 'intro' | 'handoff';
 export const GATE_STEPS: readonly GateStep[] = ['invite', 'get', 'intro', 'handoff'];
 
@@ -24,15 +28,11 @@ export interface GateFacts {
   canInvite: boolean;
   /** 서버에 남은 하다 만 자리. 없으면 null. */
   saved: GateSaved | null;
-  /** 소개 카드를 끝까지 넘긴 적이 있나. */
-  introSeen: boolean;
-  /** 소개 카드 장 수. */
-  slides: number;
 }
 export type GatePlan =
   | { mode: 'none' }
-  | { mode: 'web-lock'; step: GateStep; slide: number }
-  | { mode: 'app-intro'; slide: number };
+  | { mode: 'web-lock'; step: GateStep }
+  | { mode: 'app-intro' };
 
 /** 저장된 자리를 읽는다 — 모르는 장면 · 숫자가 아닌 장 번호는 버린다(없던 것으로). */
 export function readGateSaved(raw: unknown): GateSaved | null {
@@ -43,30 +43,25 @@ export function readGateSaved(raw: unknown): GateSaved | null {
   return { step: o.step as GateStep, slide: n < 0 ? 0 : n };
 }
 
-/** 장 번호를 범위 안으로 — 카드가 줄었거나 값이 깨졌으면 첫 장. */
-export function clampSlide(n: number, slides: number): number {
-  return Number.isInteger(n) && n >= 0 && n < slides ? n : 0;
-}
-
 /**
  * 무엇을 띄울까.
  *  · 대상이 아니면(state=null) 아무것도 — 종전 흐름(#/welcome) 그대로다.
  *  · 브라우저 + pending → 잠근다. 설 장면은 저장된 자리, 없으면 관리자는 초대 · 아니면 앱 받기.
- *      저장된 자리가 «초대» 인데 지금은 초대할 수 없으면 앱 받기로. 소개를 이미 넘겼으면(다른 기기에서) 앱에서 이어 하기로.
+ *      저장된 자리가 «초대» 인데 지금은 초대할 수 없으면 앱 받기로. [온보딩 이어서 하기] 를 이미 눌렀으면 앱에서 이어 하기로.
  *  · 브라우저 + done → 아무것도(앱을 거쳤다 — 웹도 쓴다).
- *  · 앱 + 처음 설정 대상 + 소개를 아직 안 넘김 → 소개 모달(웹에서 보던 장부터). 웹에서 [온보딩 이어서 하기] 까지 눌렀으면 띄우지 않는다.
+ *  · 앱 + 처음 설정 대상 → 환영 모달. 웹에서 [온보딩 이어서 하기] 까지 눌렀으면 띄우지 않는다(그 사람은 곧장 처음 설정으로).
  */
 export function gatePlan(f: GateFacts): GatePlan {
   if (f.state == null) return { mode: 'none' };
   if (!f.inDesktop) {
     if (f.state !== 'pending') return { mode: 'none' };
-    if (f.introSeen || f.saved?.step === 'handoff') return { mode: 'web-lock', step: 'handoff', slide: 0 };
+    if (f.saved?.step === 'handoff') return { mode: 'web-lock', step: 'handoff' };
     const first: GateStep = f.canInvite ? 'invite' : 'get';
     const step = !f.saved ? first : f.saved.step === 'invite' && !f.canInvite ? 'get' : f.saved.step;
-    return { mode: 'web-lock', step, slide: step === 'intro' ? clampSlide(f.saved?.slide ?? 0, f.slides) : 0 };
+    return { mode: 'web-lock', step };
   }
-  if (!f.firstRun || f.introSeen || f.saved?.step === 'handoff') return { mode: 'none' };
-  return { mode: 'app-intro', slide: f.saved?.step === 'intro' ? clampSlide(f.saved.slide, f.slides) : 0 };
+  if (!f.firstRun || f.saved?.step === 'handoff') return { mode: 'none' };
+  return { mode: 'app-intro' };
 }
 
 /** 다음 장면 — 웹 모달에서 한 걸음. 끝(handoff)에서는 그대로다. */
@@ -88,12 +83,12 @@ export function readPrior(raw: unknown): PriorProgress | null {
 
 /**
  * 서버에 남길 «하다 만 자리». 처음 설정(#/welcome)의 진행 저장과 같은 칸을 쓴다 — 앱에서 처음 설정을 열면 그 장면부터 선다.
- *  소개까지는 인사 장면(intro), [온보딩 이어서 하기] 를 누른 뒤는 그다음 장면(name)이다.
+ *  설치 안내까지는 인사 장면(intro), [온보딩 이어서 하기] 를 누른 뒤는 그다음 장면(name)이다.
  *  ⚠ 이미 처음 설정을 **더 나아간** 사람(prior 가 파일 올리기 · AI 연결 …)의 자리는 건드리지 않는다 — 문 자리(gate)만 얹는다.
  *   덮어쓰면 그 사람은 앱에서 이름부터 다시 묻는다.
  */
-export function gateProgress(step: GateStep, slide: number, prior?: PriorProgress | null): { scene: string; state: Record<string, unknown> } {
-  const gate = { step, slide };
+export function gateProgress(step: GateStep, prior?: PriorProgress | null): { scene: string; state: Record<string, unknown> } {
+  const gate = { step, slide: 0 };
   if (prior && !BEFORE_ANSWER.includes(prior.scene)) return { scene: prior.scene, state: { ...prior.state, gate } };
   const scene = step === 'handoff' ? 'name' : 'intro';
   return { scene, state: { ...(prior?.state ?? {}), scene, gate } };

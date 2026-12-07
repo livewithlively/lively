@@ -9,17 +9,18 @@
 //   M2  초대 [건너뛰기] → 앱 받기 · 그 자리를 서버에 남긴다(gate.step=get)
 //   M3  초대 보내기 — 모양이 아닌 주소가 섞이면 한 건도 보내지 않는다 / 고치면 주소마다 초대 요청 1회(워크스페이스 id · 구성원 역할)
 //   M3b 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그만두면 보내지 않는다
-//   M4  [앱 받기] 를 눌러야 소개로 간다 — 누르기 전에는 소개 카드가 없다 · 누르면 받기 주소가 한 번 열린다
-//   M5  소개 마지막 단추 → 확인 표식 · 자리 저장(handoff · 장면 name) · «앱에서 열기» 주소로 보낸다(그 전에는 보내지 않는다)
-//   M6  저장된 장(3장)에서 시작한다 · 장을 넘기면 그 장을 남긴다
-//   M7  앱 소개 모달 — 진행 줄이 없다 · 마지막 단추 → 걷힌다 · 잠금을 푼다 · 다음 걸음 콜백 1회 · 주소는 옮기지 않는다
+//   M4  [앱 받기] 를 눌러야 설치 안내로 간다 — 누르면 받기 주소가 한 번 열린다. 설치 안내는 «이제 할 일» 3줄 · 단추 2개([다시 받기] · [온보딩 이어서 하기])
+//       ★ 한 겹: 소개 카드(share-guide)가 없고, 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달) · 둘째 줄이 워크스페이스 이름을 말한다
+//   M5  [온보딩 이어서 하기] → 자리 저장(handoff · 장면 name) · «앱에서 열기» 주소로 보낸다 · 안내 카드 확인 표식은 남기지 않는다
+//   M6  [다시 받기] → 받기 주소를 한 번 더 연다 · 장면은 그대로 · 자리를 다시 남기지 않는다
+//   M7  앱 환영 모달 — 진행 줄이 없다 · «이어서 정할 것» 3줄 · 단추 1개 → 걷힌다 · 잠금을 푼다 · 다음 걸음 콜백 1회 · 주소는 옮기지 않는다
 //   M8  문이 닫힌 걸 보면(다시 물어) 스스로 풀린다 — 아직 대기면 그대로
 //   M9  초대할 수 없는 사람 — 진행 줄 3걸음(초대 없음)
 //   M10 처음 설정을 더 나아간 사람의 자리 위에 얹는다(덮어쓰지 않는다)
 //   P1  계정 체계가 없는 워크스페이스 — 문 상태를 묻지 않는다 → 없음
 //   P2  브라우저 · 대기 · 관리자 → 잠금 · 초대
 //   P3  문 상태 조회 실패 → 없음(잠그지 않는다)
-//   P4  앱 · 처음 · 웹에서 소개 2장 → 소개 2장부터
+//   P4  앱 · 처음 · 웹에서 설치 안내까지 옴(옛 장 번호 2) → 환영 모달
 //   P5  앱 · 처음 아님 → 없음(진행 · 프로필을 더 묻지 않는다)
 //  크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
@@ -94,7 +95,7 @@ async function PAGE_MAIN() {
   const acts = () => Array.from(document.querySelectorAll(".apg-acts > *"));
 
   // M1
-  let log = start({ mode: "web-lock", step: "invite", slide: 0 });
+  let log = start({ mode: "web-lock", step: "invite" });
   await sleep(20);
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   back().dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); back().click();
@@ -107,7 +108,7 @@ async function PAGE_MAIN() {
   R.m2 = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n2) };
 
   // M3 — 초대 보내기(둘째 단추)
-  log = start({ mode: "web-lock", step: "invite", slide: 0 }); await sleep(20);
+  log = start({ mode: "web-lock", step: "invite" }); await sleep(20);
   const box = () => document.querySelector(".apg-emails");
   box().value = "a@example.test, 김하나, b@example.test";
   acts()[1].click(); await sleep(40);
@@ -121,7 +122,7 @@ async function PAGE_MAIN() {
 
   // M3b — 개인 워크스페이스: 확인창 → 그만두기
   srv.kind = "personal";
-  log = start({ mode: "web-lock", step: "invite", slide: 0 }); await sleep(20);
+  log = start({ mode: "web-lock", step: "invite" }); await sleep(20);
   const n3b = posts("/api/ui/me/workspaces/invite").length;
   box().value = "c@example.test";
   acts()[1].click(); await sleep(60);
@@ -132,43 +133,48 @@ async function PAGE_MAIN() {
   R.m3b.step = step(); R.m3b.confirmGone = !document.querySelector(".ov-confirm");
   srv.kind = "team";
 
-  // M4 — 앱 받기
-  log = start({ mode: "web-lock", step: "get", slide: 0 }); await sleep(30);
+  // M4 — 앱 받기 → 설치 안내
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
   opened = 0;
-  R.m4 = { before: { step: step(), guide: !!document.querySelector(".apg-card .sg-root"), buttons: acts().length } };
+  const items = () => Array.from(document.querySelectorAll(".apg-card .apg-next > li"));
+  //  «모달 안의 모달» — 줄(li)과 그 안의 글 상자가 자기 테두리 · 그림자 · 바탕을 가지면 카드다(번호 동그라미는 뺀다).
+  const boxed = () => Array.from(document.querySelectorAll(".apg-card .apg-next li, .apg-card .apg-next li > div")).filter((x) => {
+    const c = getComputedStyle(x);
+    return c.boxShadow !== "none" || parseFloat(c.borderTopWidth) > 0 || parseFloat(c.borderLeftWidth) > 0 || (c.backgroundColor !== "rgba(0, 0, 0, 0)" && c.backgroundColor !== "transparent");
+  }).length;
+  R.m4 = { before: { step: step(), guide: !!document.querySelector(".apg-card .sg-root"), items: items().length, buttons: acts().length } };
   const n4 = posts("/api/ui/me/welcome/progress").length;
   acts()[0].click(); await sleep(40);
-  R.m4.after = { step: step(), guide: !!document.querySelector(".apg-card .sg-root"), opened, saved: posts("/api/ui/me/welcome/progress").slice(n4) };
+  R.m4.after = { step: step(), guide: !!document.querySelector(".apg-card .sg-root"), items: items().length, buttons: acts().length, boxed: boxed(),
+    wsNamed: !!(items()[1] && items()[1].textContent.includes(WS.name)), focus: document.activeElement && document.activeElement.classList.contains("btn-primary"),
+    opened, saved: posts("/api/ui/me/welcome/progress").slice(n4) };
 
-  // M5 — 소개를 끝까지
-  const next = () => document.querySelector('.apg-card [data-sg="next"]');
+  // M5 — [온보딩 이어서 하기](둘째 단추)
   const n5 = posts("/api/ui/me/welcome/progress").length, l5 = posts("/api/ui/me/liv-profile").length;
-  for (let i = 0; i < 4; i++) { next().click(); await sleep(15); }
-  R.m5 = { mid: { go: log.go.slice(), step: step(), marks: posts("/api/ui/me/liv-profile").slice(l5), slides: posts("/api/ui/me/welcome/progress").slice(n5).map((b) => b.state.gate) } };
-  next().click(); await sleep(80);
-  R.m5.end = { go: log.go.slice(), step: step(), marks: posts("/api/ui/me/liv-profile").slice(l5), last: posts("/api/ui/me/welcome/progress").slice(-1)[0],
+  R.m5 = { mid: { go: log.go.slice() } };
+  acts()[1].click(); await sleep(80);
+  R.m5.end = { go: log.go.slice(), step: step(), marks: posts("/api/ui/me/liv-profile").slice(l5), saved: posts("/api/ui/me/welcome/progress").slice(n5),
     link: (document.querySelector(".apg-acts a") || {}).href, modal: !!back(), lock: log.lock.slice() };
 
-  // M6 — 저장된 장에서 시작
+  // M6 — [다시 받기](첫째 단추) — 저장된 설치 안내에서 시작(옛 장 번호가 실려 와도)
   log = start({ mode: "web-lock", step: "intro", slide: 3 }); await sleep(30);
-  const dotAt = () => Array.from(document.querySelectorAll('.apg-card [data-sg="dots"] button')).findIndex((b) => b.getAttribute("aria-current") === "step");
+  opened = 0;
   const n6 = posts("/api/ui/me/welcome/progress").length;
-  R.m6 = { at: dotAt() };
-  next().click(); await sleep(30);
-  R.m6.after = dotAt(); R.m6.saved = posts("/api/ui/me/welcome/progress").slice(n6).map((b) => b.state.gate);
+  R.m6 = { step0: step(), items: items().length };
+  acts()[0].click(); await sleep(30);
+  R.m6.after = { step: step(), opened, saved: posts("/api/ui/me/welcome/progress").length - n6, go: log.go.slice() };
 
-  // M7 — 앱 소개 모달
-  log = start({ mode: "app-intro", slide: 0 }); await sleep(30);
-  const n7 = posts("/api/ui/me/welcome/progress").length;
-  R.m7 = { cls: back().className, where: back().dataset.in, steps: stepNames(), lock0: log.lock.slice() };
-  for (let i = 0; i < 5; i++) { next().click(); await sleep(20); }
-  await sleep(60);
-  R.m7.end = { modal: !!back(), lock: log.lock.slice(), appDone: log.appDone, go: log.go.slice(), last: posts("/api/ui/me/welcome/progress").slice(n7).slice(-1)[0] };
+  // M7 — 앱 환영 모달
+  log = start({ mode: "app-intro" }); await sleep(30);
+  const n7 = posts("/api/ui/me/welcome/progress").length, l7 = posts("/api/ui/me/liv-profile").length;
+  R.m7 = { cls: back().className, where: back().dataset.in, steps: stepNames(), lock0: log.lock.slice(), items: items().length, buttons: acts().length, boxed: boxed(), guide: !!document.querySelector(".apg-card .sg-root") };
+  acts()[0].click(); await sleep(80);
+  R.m7.end = { modal: !!back(), lock: log.lock.slice(), appDone: log.appDone, go: log.go.slice(), marks: posts("/api/ui/me/liv-profile").length - l7, last: posts("/api/ui/me/welcome/progress").slice(n7).slice(-1)[0] };
   cur = null;
 
   // M8 — 다시 물어 닫힌 걸 보면 풀린다
   srv.gate = gate();
-  log = start({ mode: "web-lock", step: "handoff", slide: 0 }); await sleep(30);
+  log = start({ mode: "web-lock", step: "handoff" }); await sleep(30);
   const g8 = gets("/api/ui/me/app-gate");
   await sleep(9000);
   R.m8 = { asked: gets("/api/ui/me/app-gate") - g8, stillLocked: !!back(), unlock0: log.unlock };
@@ -178,7 +184,7 @@ async function PAGE_MAIN() {
   cur = null; srv.gate = gate();
 
   // M9 — 초대할 수 없는 사람
-  log = start({ mode: "web-lock", step: "get", slide: 0 }, { gate: { can_invite: false } }); await sleep(20);
+  log = start({ mode: "web-lock", step: "get" }, { gate: { can_invite: false } }); await sleep(20);
   R.m9 = { steps: stepNames(), step: step() };
 
   // M10 — 더 나아간 진행 위에 얹는다(planAppGate 가 읽은 진행을 쓴다)
@@ -259,38 +265,44 @@ t("M3b ★ 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그�
   assert.equal(R.m3b.sent, 0, "★ 그만뒀는데 보냈다");
   assert.equal(R.m3b.step, "invite"); assert.equal(R.m3b.confirmGone, true);
 });
-t("M4 ★ [앱 받기] 를 눌러야 소개로 간다 — 누르기 전에는 소개가 없고 다른 길(건너뛰기)도 없다 · 누르면 받기 주소가 한 번 열린다", () => {
-  assert.deepEqual(R.m4.before, { step: "get", guide: false, buttons: 1 });
+t("M4 ★ [앱 받기] 를 눌러야 설치 안내로 간다 — 누르면 받기 주소가 한 번 열리고, «이제 할 일» 3줄과 단추 둘이 선다", () => {
+  assert.deepEqual(R.m4.before, { step: "get", guide: false, items: 0, buttons: 1 });
   assert.equal(R.m4.after.step, "intro");
-  assert.equal(R.m4.after.guide, true, "소개 카드가 서지 않았다");
+  assert.equal(R.m4.after.items, 3, `«이제 할 일» 줄 수: ${R.m4.after.items}`);
+  assert.equal(R.m4.after.buttons, 2, "[다시 받기] · [온보딩 이어서 하기] 가 아니다");
+  assert.equal(R.m4.after.focus, true, "초점이 [온보딩 이어서 하기] 에 있지 않다");
+  assert.equal(R.m4.after.wsNamed, true, "둘째 줄이 들어갈 워크스페이스를 말하지 않는다");
   assert.equal(R.m4.after.opened, 1, `받기 주소가 열린 횟수: ${R.m4.after.opened}`);
   assert.deepEqual(R.m4.after.saved.map((b) => b.state.gate), [{ step: "intro", slide: 0 }]);
 });
-t("M5 ★ 소개 마지막 단추 → 확인 표식 · 자리(앱에서 이어 하기) 저장 · «앱에서 열기» 로 보낸다. 그 전에는 보내지 않는다", () => {
-  assert.deepEqual(R.m5.mid.go, [], "★ 마지막 장 전에 이미 보냈다");
-  assert.equal(R.m5.mid.step, "intro");
-  assert.deepEqual(R.m5.mid.marks, [], "마지막 장 전에 확인 표식을 남겼다");
-  assert.deepEqual(R.m5.mid.slides, [1, 2, 3, 4].map((slide) => ({ step: "intro", slide })), "넘긴 장을 남기지 않는다");
+t("M4b ★ 한 겹 — 설치 안내에 소개 카드(share-guide)가 없고, 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달이 아니다)", () => {
+  assert.equal(R.m4.after.guide, false, "★ 라이블리 소개 카드가 아직 모달 안에 선다");
+  assert.equal(R.m4.after.boxed, 0, `★ 테두리 · 그림자 · 바탕을 가진 줄: ${R.m4.after.boxed}`);
+});
+t("M5 ★ [온보딩 이어서 하기] → 자리(앱에서 이어 하기) 저장 · «앱에서 열기» 로 보낸다 · 안내 카드 확인 표식은 남기지 않는다", () => {
+  assert.deepEqual(R.m5.mid.go, [], "★ 누르기 전에 이미 보냈다");
   assert.deepEqual(R.m5.end.go, [OPEN], "★ «앱에서 열기» 주소로 보내지 않았다");
-  assert.equal(R.m5.end.marks.length, 1);
-  assert.equal(R.m5.end.marks[0].share_guide_seen, true);
-  assert.equal(R.m5.end.last.scene, "name");
-  assert.deepEqual(R.m5.end.last.state.gate, { step: "handoff", slide: 0 });
+  assert.deepEqual(R.m5.end.marks, [], "보지 않은 안내 카드를 봤다고 적는다");
+  assert.equal(R.m5.end.saved.length, 1);
+  assert.equal(R.m5.end.saved[0].scene, "name");
+  assert.deepEqual(R.m5.end.saved[0].state.gate, { step: "handoff", slide: 0 });
   assert.equal(R.m5.end.step, "handoff");
   assert.equal(R.m5.end.link, OPEN, "돌아온 사람이 누를 [앱 열기] 가 그 주소가 아니다");
   assert.equal(R.m5.end.modal, true, "보낸 뒤 잠금이 풀렸다 — 앱을 거치기 전이다");
   assert.deepEqual(R.m5.end.lock, [true]);
 });
-t("M6 ★ 저장된 장에서 시작하고, 넘긴 장을 남긴다", () => {
-  assert.equal(R.m6.at, 3, `시작한 장: ${R.m6.at}`);
-  assert.equal(R.m6.after, 4);
-  assert.deepEqual(R.m6.saved, [{ step: "intro", slide: 4 }]);
+t("M6 [다시 받기] → 받기 주소를 한 번 더 연다 · 설치 안내에 그대로 · 자리를 다시 남기지 않는다(옛 장 번호가 실려 와도 같은 화면)", () => {
+  assert.equal(R.m6.step0, "intro"); assert.equal(R.m6.items, 3);
+  assert.deepEqual(R.m6.after, { step: "intro", opened: 1, saved: 0, go: [] });
 });
-t("M7 ★ 앱 소개 모달 — 진행 줄이 없고, 마지막 단추에서 걷히며 잠금을 풀고 다음 걸음을 부른다. 주소는 옮기지 않는다", () => {
+t("M7 ★ 앱 환영 모달 — 진행 줄이 없고 «이어서 정할 것» 3줄 · 단추 하나. 누르면 걷히며 잠금을 풀고 다음 걸음을 부른다. 주소는 옮기지 않는다", () => {
   assert.equal(R.m7.where, "app", "앱 안의 모달이 제 자리(앱)를 표시하지 않는다");
   assert.equal(R.m7.steps, 0);
+  assert.equal(R.m7.items, 3); assert.equal(R.m7.buttons, 1);
+  assert.equal(R.m7.guide, false, "★ 라이블리 소개 카드가 앱 모달에 선다"); assert.equal(R.m7.boxed, 0);
   assert.deepEqual(R.m7.lock0, [true]);
-  assert.equal(R.m7.end.modal, false, "★ 소개를 넘겼는데 모달이 남아 있다");
+  assert.equal(R.m7.end.marks, 0, "보지 않은 안내 카드를 봤다고 적는다");
+  assert.equal(R.m7.end.modal, false, "★ 넘겼는데 모달이 남아 있다");
   assert.deepEqual(R.m7.end.lock, [true, false], "★ 잠금을 풀지 않았다");
   assert.equal(R.m7.end.appDone, 1);
   assert.deepEqual(R.m7.end.go, [], "앱에서 «앱에서 열기» 로 보낸다");
@@ -308,7 +320,7 @@ t("M9 초대할 수 없는 사람의 진행 줄에는 초대가 없다(3걸음)"
   assert.equal(R.m9.steps, 3); assert.equal(R.m9.step, "get");
 });
 t("M10 ★ 처음 설정을 더 나아간 사람의 자리는 덮어쓰지 않는다 — 문 자리만 얹는다", () => {
-  assert.deepEqual(R.m10.plan, { mode: "web-lock", step: "invite", slide: 0 });
+  assert.deepEqual(R.m10.plan, { mode: "web-lock", step: "invite" });
   assert.equal(R.m10.saved.length, 1);
   assert.equal(R.m10.saved[0].scene, "upload", "★ 파일 올리기까지 간 사람의 자리를 인사 장면으로 되돌렸다");
   assert.deepEqual(R.m10.saved[0].state, { scene: "upload", name: "김하나", nameSet: true, uploaded: 2, gate: { step: "get", slide: 0 } });
@@ -316,9 +328,9 @@ t("M10 ★ 처음 설정을 더 나아간 사람의 자리는 덮어쓰지 않�
 t("P1 ★ 계정 체계가 없는 워크스페이스 — 문 상태를 묻지도 않는다", () => {
   assert.deepEqual(R.p1.plan, { mode: "none" }); assert.equal(R.p1.asked, 0);
 });
-t("P2 브라우저 · 대기 · 관리자 → 잠금 · 초대부터", () => assert.deepEqual(R.p2.plan, { mode: "web-lock", step: "invite", slide: 0 }));
+t("P2 브라우저 · 대기 · 관리자 → 잠금 · 초대부터", () => assert.deepEqual(R.p2.plan, { mode: "web-lock", step: "invite" }));
 t("P3 ★ 문 상태를 못 읽으면 잠그지 않는다", () => assert.deepEqual(R.p3.plan, { mode: "none" }));
-t("P4 ★ 앱 · 처음 오는 사람 · 웹에서 소개 2장까지 봤다 → 소개 2장부터", () => assert.deepEqual(R.p4.plan, { mode: "app-intro", slide: 2 }));
+t("P4 ★ 앱 · 처음 오는 사람 · 웹에서 설치 안내까지 왔다(옛 장 번호 2) → 환영 모달", () => assert.deepEqual(R.p4.plan, { mode: "app-intro" }));
 t("P5 앱 · 처음 설정 대상이 아니다 → 띄우지 않고 진행 · 프로필을 더 묻지 않는다", () => {
   assert.deepEqual(R.p5.plan, { mode: "none" }); assert.equal(R.p5.more, 0);
 });
