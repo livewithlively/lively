@@ -142,7 +142,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   let sheetSec: RailSection | null = null;   // 탭 바로 연 구역 목록 — 서랍을 닫거나 ☰ 로 열면 지운다
   let sideOn = true;   // 지금 화면(앱)에 사이드바가 있나(setSide) — 없으면 좁은 폭의 ☰ 를 걷는다
   const sheetEndFns = new Set<() => void>();
-  const paint = (): void => {
+  const paint = (byKey = false): void => {
+    root.classList.toggle('m-key', byKey);   // Esc 로 닫았을 때만 — 그때는 전환 없이 닫는다(안 12)
     root.classList.toggle('m-side', open === 'side');
     root.classList.toggle('m-aside', open === 'aside');
     root.classList.toggle('m-sheet', sheetOpen);
@@ -158,7 +159,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     const was = open;
     const wasSheet = sheetOpen;
     const hadSheet = !!sheetSec;
-    open = null; sheetOpen = false; sheetSec = null; paint();
+    open = null; sheetOpen = false; sheetSec = null; paint(returnFocus);
     if (hadSheet) for (const f of sheetEndFns) { try { f(); } catch (_) { /* 다시 그리기가 깨져도 닫기는 끝난다 */ } }
     //  [나] 판도 같은 규칙 — Esc 로 닫았으면 초점을 연 단추([나])로 돌려준다(판이 hidden 이 되면 초점이 body 로 떨어진다).
     if (!was) { if (wasSheet && returnFocus) appsBtn.focus({ preventScroll: true }); return; }
@@ -185,6 +186,58 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   asideBtn.addEventListener('click', () => (open === 'aside' ? closeAll() : openOne('aside')));
   scrim.addEventListener('click', () => closeAll());
   document.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && (open || sheetOpen)) { e.stopPropagation(); closeAll(true); } }, true);
+
+  // ── 끌어서 닫기(Emil 레퍼런스 안 12) — 판정은 Vaul(emilkowalski/vaul src/constants.ts · index.tsx) 그대로 ──
+  //  속도 > 0.4px/ms 또는 끈 거리 ≥ 크기의 25% 면 닫는다 · 여는 쪽으로는 로그 감쇠 · 스크롤 뒤 100ms 잠금.
+  //  끄는 동안에는 CSS 변수가 아니라 transform 을 직접 쓴다(변수는 자식 전부의 스타일을 다시 계산시킨다).
+  //  여닫는 상태(open · sheetOpen)는 건드리지 않는다 — 닫힘 판정이 서면 closeAll() 을 부를 뿐이다.
+  const VELOCITY_THRESHOLD = 0.4, CLOSE_THRESHOLD = 0.25, SCROLL_LOCK_TIMEOUT = 100, DRAG_SLOP = 6;
+  const dampen = (v: number): number => 8 * (Math.log(v + 1) - 2);
+  const dragBound = new WeakSet<HTMLElement>();
+  /** panel 을 axis('y' = 아래로 · 'x' = sign 쪽으로) 끌어 닫는다. scroller = 그 안에서 세로로 스크롤되는 상자(없으면 null). */
+  function bindDrag(panel: HTMLElement, axis: 'x' | 'y', sign: 1 | -1, scroller: () => HTMLElement | null, isOpen: () => boolean): void {
+    if (dragBound.has(panel)) return; dragBound.add(panel);
+    let start: { x: number; y: number; id: number } | null = null, t0 = 0, dragging = false, d = 0, size = 0, lastScroll = 0;
+    panel.addEventListener('scroll', () => { lastScroll = performance.now(); }, { capture: true, passive: true });
+    const set = (px: number): void => { panel.style.transform = axis === 'y' ? `translate3d(0,${px}px,0)` : `translate3d(${px * sign}px,0,0)`; };
+    panel.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (!isOpen() || e.button > 0) return;
+      if ((e.target as Element).closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (String(window.getSelection() || '').length > 0) return;   // 글자를 고르는 중이면 끌지 않는다
+      start = { x: e.clientX, y: e.clientY, id: e.pointerId }; t0 = performance.now(); dragging = false; d = 0;
+    });
+    panel.addEventListener('pointermove', (e: PointerEvent) => {
+      if (!start) return;
+      const dx = (e.clientX - start.x) * (axis === 'x' ? sign : 1), dy = e.clientY - start.y;
+      const main = axis === 'y' ? dy : dx, cross = axis === 'y' ? dx : dy;
+      if (!dragging) {
+        if (Math.abs(cross) > DRAG_SLOP && Math.abs(cross) >= Math.abs(main)) { start = null; return; }   // 다른 방향 — 스크롤에 넘긴다
+        if (Math.abs(main) < DRAG_SLOP) return;
+        const sc = axis === 'y' ? scroller() : null;
+        if (sc && sc.contains(e.target as Node) && (sc.scrollTop !== 0 || performance.now() - lastScroll < SCROLL_LOCK_TIMEOUT || main < 0)) { start = null; return; }
+        dragging = true; size = axis === 'y' ? panel.offsetHeight : panel.offsetWidth;
+        try { panel.setPointerCapture(start.id); } catch (_) { /* 이미 놓인 포인터 */ }
+        panel.setAttribute('data-dragging', ''); root.classList.add('m-dragging');
+      }
+      d = main;
+      set(d >= 0 ? d : Math.min(dampen(-d) * -1, 0));
+      scrim.style.opacity = String(1 - Math.max(0, d) / size);
+    });
+    const end = (): void => {
+      if (!start) return;
+      const was = dragging, v = Math.abs(d) / Math.max(1, performance.now() - t0);
+      start = null; dragging = false;
+      if (!was) return;
+      const swallow = (ev: Event): void => { ev.stopPropagation(); ev.preventDefault(); };   // 끈 손을 뗀 것이 누름이 되지 않게
+      panel.addEventListener('click', swallow, true); setTimeout(() => panel.removeEventListener('click', swallow, true), 50);
+      panel.removeAttribute('data-dragging'); root.classList.remove('m-dragging');
+      panel.style.transform = ''; scrim.style.opacity = '';   // 손을 뗀 자리에서 CSS 전환(0.5s)이 이어받는다
+      if (d > 0 && (v > VELOCITY_THRESHOLD || d >= size * CLOSE_THRESHOLD)) closeAll();
+    };
+    panel.addEventListener('pointerup', end); panel.addEventListener('pointercancel', end);
+  }
+  bindDrag(side, 'x', -1, () => null, () => open === 'side');
+  bindDrag(aside, 'x', 1, () => null, () => open === 'aside' && !asideTarget);
   // 서랍 안에서 어디로든 가면 닫는다 — 링크(프로젝트·세션·리브·앱)와 런치패드 버튼. 펼침 화살표·필터·돋보기는 stopPropagation 이라 안 닫힌다.
   //  같은 곳을 다시 누르면 hashchange 가 없으므로 클릭에서도 닫아야 한다.
   side.addEventListener('click', (e: Event) => {
@@ -204,6 +257,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   //  ⚠ .v2-mtabs 는 남는다 — [나] 판을 얹는 높이 0 의 받침이다(50-mobile.css). main.ts 잠금(#5058)도 이 이름을 읽는다.
   const tabs = el('div', { class: 'v2-mtabs' }) as HTMLElement;
   const sheet = el('div', { class: 'v2-msheet', hidden: true, role: 'dialog', 'aria-label': '나' }) as HTMLElement;
+  bindDrag(sheet, 'y', 1, () => sheet.querySelector('.v2-msheet-list'), () => sheetOpen);
   tabs.append(sheet);
   function onSectionTap(sec: RailSection): void {
     if (!isPhone()) return;
@@ -325,7 +379,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       asideBtn.setAttribute('aria-label', panes ? '자료·우측 사이드바 열기' : '타임라인 열기');
       asideBtn.title = panes ? '이 세션의 자료·지식·타임라인' : '이 화면의 타임라인';
     },
-    setAsideTarget(target: HTMLElement | null): void { asideTarget = target; },
+    setAsideTarget(target: HTMLElement | null): void { asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target); },
     onChange(fn: () => void): () => void { changeFns.add(fn); return () => { changeFns.delete(fn); }; },
     syncTabs(): void { paintTabs(); },   // 구역 칸은 앱 찾기를 열 때마다 새로 짓는다(#5820) — 여기선 [나] 판만 맞춘다
     menuBtn, asideBtn, wsBtn, bellBtn, appsBtn,

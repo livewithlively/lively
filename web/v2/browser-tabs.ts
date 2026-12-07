@@ -69,6 +69,8 @@ export interface BTab {
   overlay: HTMLElement;      // webview 위에 같은 자리로 겹쳐 그리는 판(배율 알약·AI 표시) — 층 밖 요소는 webview 를 못 이긴다
   url: string;
   title: string;
+  /** 페이지가 알린 파비콘(page-favicon-updated)과 그것을 알린 페이지 주소 — 탭 아이콘은 지금 주소와 같은 사이트의 것만 쓴다(webTabIcon). */
+  favicon: { href: string; page: string } | null;
   loading: boolean;
   isReady: boolean;
   ready: Promise<void>;
@@ -210,7 +212,7 @@ export function ensureTab(key: string, url?: string): BTab {
     ready: new Promise<void>((r) => { markReady = r; }),
     mode: 'cold', anchor: null, anchorId: 0, scale: () => 1,
     layoutW: DEFAULT_W, layoutH: DEFAULT_H, dockZ: 6,
-    createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false, aiEvalAt: 0, secretAt: 0,
+    createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false, aiEvalAt: 0, secretAt: 0, favicon: null,
     console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [],
   };
   const syncUrl = (): void => {
@@ -236,6 +238,14 @@ export function ensureTab(key: string, url?: string): BTab {
   view.addEventListener('did-navigate', () => { t.secretAt = 0; t.title = ''; zoomOne(); syncUrl(); });
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
   view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
+  //  탭 아이콘 = 그 사이트의 파비콘(원준 2026-12-07). 알린 페이지의 주소를 같이 적는다 — 다른 사이트로 옮겨 간 뒤엔 쓰지 않는다(webTabIcon).
+  view.addEventListener('page-favicon-updated', (e: any) => {
+    const href = String((Array.isArray(e?.favicons) && e.favicons[0]) || '');
+    let page = t.url;
+    try { page = String(view.getURL() || t.url); } catch (_) { /* 아직 붙지 않은 webview — 알던 주소로 */ }
+    t.favicon = href ? { href, page } : null;
+    emit({ type: 'nav', key });
+  });
   view.addEventListener('did-fail-load', (e: any) => {
     // -3(ERR_ABORTED) 는 리다이렉트·중복 적재의 부수 신호라 오류가 아니다(데스크톱 main.mjs 와 같은 판정).
     if (!e || e.isMainFrame === false || e.errorCode === -3) return;

@@ -273,8 +273,10 @@ if (!existsSync(built)) {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
   const winListeners = [];
   const mkEl = (tag) => {
-    const n = { tagName: String(tag).toUpperCase(), nodeType: 1, style: {}, attrs: {}, children: [], classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    const n = { tagName: String(tag).toUpperCase(), nodeType: 1, style: { setProperty() {} }, attrs: {}, children: [], classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
       setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; }, hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
+      //  토스트(lib/overlay toast — 안 08)가 쓰는 것: 상태 속성 토글 · 키 재기 · 시작 상태 계산
+      toggleAttribute(k, on) { if (on) this.attrs[k] = ""; else delete this.attrs[k]; return !!on; }, getBoundingClientRect: () => ({}), offsetHeight: 0, matches: () => false,
       append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); return c; }, prepend() {}, remove() {}, replaceChildren() {},
       addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [], focus() {}, closest: () => null };
     if (tag === "iframe") {
@@ -290,7 +292,7 @@ if (!existsSync(built)) {
   const toastsEl = mkEl("div");   // toast() 가 붙는 자리
   globalThis.document = {
     hidden: false, addEventListener() {}, removeEventListener() {},
-    createElement: mkEl, createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    createElement: mkEl, createElementNS: (_ns, tag) => mkEl(tag), createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
     body: Object.assign(mkEl("body"), {}), documentElement: Object.assign(mkEl("html"), {}), head: mkEl("head"),
     querySelector: () => null, querySelectorAll: () => [], getElementById: (id) => (id === "toasts" ? toastsEl : null), contains: () => true,
   };

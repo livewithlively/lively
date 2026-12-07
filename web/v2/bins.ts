@@ -15,6 +15,7 @@
 import { api, el, relTime, renderMarkdown, replaceKids, state, sv, toast } from '../core.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 — 프로젝트 = 과녁
 import { confirmDialog } from '../ui-primitives.js';
+import { holdButton } from '../lib/hold-run.js';   // 안 11 — 기록 없는 세션 하나의 완전 삭제는 꾹 누르기
 import { fmtSize } from '../projects/files-format.js';
 import { confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, purgeSessionRecord, purgedToast, sessionNames, sessionTrashOp, setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow, eulReul } from '../session-actions.js';
 import { sessText, sidePeople } from './side.js';
@@ -28,6 +29,7 @@ import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort 
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
 import { sessFilterPicks, sessTable, svgI, IC_SEARCH, IC_PLUS } from './sess-table.js';   // #4865 — 세션 표 한 벌(프로젝트 보드 「리스트」 뷰와 같이 쓴다)
 import { verdictStands, type SessRowVerdict } from './sess-visibility.js';   // #4158 — 홈 목록에서의 자리(판정은 셸이 홈과 같은 재료로 넘긴다)
+import { fillSlide, fillWhere } from '../lib/slide-mark.js';   // #5869 안 07 — 종류 탭의 켜진 알약이 옮겨 간다
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
 export interface BinHooks { onChanged?: () => void }
@@ -250,13 +252,22 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
         toast(purgedToast(r));
       } else {
         if (!await confirmSessionPurgeLocal({ title: `「${name}」${eulReul(name)} 완전히 지울까요?` })) return;
-        const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
-        if (!m.ok.length) { toast('지우지 못했어요 — ' + m.why, true); return; }
-        toast('완전히 지웠어요.');
+        await purgeLocal(s); return;
       }
       refresh();
     } catch (e: any) { toast('지우지 못했어요 — ' + (e?.message || e), true); }
   });
+  //  중앙 기록이 없는 세션의 «지우기» 를 확인창과 떼어 낸다 — 꾹 누르기가 확인창 없이 부른다(purgeLocalNow).
+  //   purgeSession 은 이미 guard 안이라 안쪽 몸통(purgeLocal)을 직접 부른다(guard 를 겹치면 안쪽이 바쁨에 막혀 아무것도 안 한다).
+  const purgeLocal = async (s: Sess): Promise<void> => {
+    try {
+      const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
+      if (!m.ok.length) { toast('지우지 못했어요 — ' + m.why, true); refresh(); return; }
+      toast('완전히 지웠어요.');   // 되돌리기 단추는 없다 — 되돌릴 수 없는 일에 되돌리는 길을 말하지 않는다
+      refresh();
+    } catch (e: any) { toast('지우지 못했어요 — ' + (e?.message || e), true); refresh(); }
+  };
+  const purgeLocalNow = (s: Sess): Promise<void> => guard(() => purgeLocal(s));
 
   // ── 되살리기 · 완전 삭제(지식 · 자료 · 옛 길로 지운 프로젝트) — 감사 스냅샷 휴지통과 파일 보관 두 출처를 한 모양으로. ──
   type Loose = { key: string; label: string; restore: () => Promise<unknown>; purge: () => Promise<unknown> };
@@ -332,6 +343,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
   // ── 조립 ──
   const body = el('div', { class: 'v2-trash-body' });
   const barEl = el('div', { class: 'v2-bin-selbar' });
+  const segFrom = fillWhere(host.querySelector('.v2-trash-seg') as HTMLElement | null);   // 화면을 통째로 다시 짓기 전에, 지금 알약이 보이는 자리를 적어 둔다
   const segEl = el('div', { class: 'v2-trash-seg', role: 'tablist', 'aria-label': '휴지통 종류' });
   const emptyBtn = el('button', { class: 'btn btn-ghost btn-sm v2-bin-emptyb', type: 'button' }) as HTMLButtonElement;
   const search = el('input', { type: 'search', id: 'v2-trash-q', class: 'v2-bin-search', placeholder: '이 탭에서 이름으로 찾기', 'aria-label': '휴지통에서 이름으로 찾기' }) as HTMLInputElement;
@@ -387,7 +399,10 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
         el('a', { class: 't', href: '#/s/' + encodeURIComponent(s.id), text: sessName(s), title: (s.label || '') + '\n세션 대화를 엽니다' }),
         el('span', { class: 'chip', text: logSid(s) ? '대화 기록 있음' : '기록 없음' }),
         el('span', { class: 'sp' }),
-        acts(tx('되돌리기', '지난 세션으로 되돌립니다', () => void restoreItems([sessItem(s)])), tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeSession(s), true)),
+        acts(tx('되돌리기', '지난 세션으로 되돌립니다', () => void restoreItems([sessItem(s)])),
+          //  기록 없는 세션 하나 = 되돌릴 수 없다 · 하나다 · 고를 것이 없다 → 꾹 누르기(안 11). 대화 기록이 있는 세션은 함께 지울 것을 고르므로 확인창 그대로.
+          logSid(s) ? tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeSession(s), true)
+            : holdButton({ text: '완전 삭제', title: '되살릴 수 없게 지웁니다', run: () => void purgeLocalNow(s), ask: () => void purgeSession(s) })),
         el('span', { class: 'w' }, whenCell(s.trashedAt)))))),
       ...[more(visSess.length)].filter(Boolean) as HTMLElement[]);
   };
@@ -523,6 +538,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
       el('a', { class: 'btn-text', href: location.pathname + '?ui=classic#/trash', target: '_blank', rel: 'noopener', text: '열기 ↗' }))));
   if (tab === 'sess') paintSess(); else if (tab === 'proj') paintProj(); else if (tab === 'src') paintSrc(); else paintKnow();
   paintBar();
+  fillSlide(segEl as HTMLElement, segFrom);   // 수(…→3)가 채워져 다시 그릴 때는 켜진 탭이 같아 아무 일도 하지 않는다
   if (aside) replaceKids(aside);   // 안 D 는 곁칸을 쓰지 않는다(main.ts titleFor noAside) — 옛 탭 복원이 곁칸을 물고 와도 비워 둔다
   ensureExtras(() => { if (host.isConnected && host.querySelector('.v2-trash')) renderTrash(host, data, hooks, aside); });
   if (hadFocus) { search.focus(); const n = search.value.length; try { search.setSelectionRange(n, n); } catch { /* 일부 브라우저는 search 타입에 거부 */ } }

@@ -164,9 +164,12 @@ let pjv = null, dash = null;
   { const i = KIT.indexOf("const PN_NAME"), j = KIT.indexOf("\n", KIT.indexOf("export const pnIconName", i));
     try { if (i >= 0 && j > i) pnIconName = new Function(transpile(KIT.slice(i, j + 1).replace("export const pnIconName", "const pnIconName")) + "\nreturn pnIconName;")(); } catch { /* 빨간불 */ } }
   ok(typeof pnIconName === "function" && pnIconName("proj") === "proj" && pnIconName("projMini") === "projMini" && has("proj") && has("projMini"), "Q4 우측 사이드바 이름 proj · projMini 가 표의 그 그림으로 닿는다");
-  const lead = PANES.split("\n").filter((l) => l.includes("'pn-tab-lead'") || l.includes("lead.replaceChildren("));
-  ok(lead.length === 2 && lead.every((l) => /pnIcon\(glyphAt\(ic, 14\), 'pn-i sm'\)/.test(l)), "Q4 탭 머리(그릴 때 · 다시 그릴 때) = glyphAt(ic, 14)", lead.map((l) => l.trim().slice(0, 60)).join(" | "));
-  ok(/pnIcon\(glyphAt\(tabIcon\(t\), 13\), 'pn-i sm'\)/.test(PANES), "Q4 탭 목록 줄(13px) = glyphAt(tabIcon(t), 13)");
+  //  #5982 — 탭 아이콘 자리는 leadArt(key, 크기) 가 그린다(웹 칸은 그 사이트의 파비콘, 못 받으면 종류 아이콘). 크기 규칙은 그 안의 glyphAt(ic, px) 하나.
+  const art = cut(PANES, "  function leadArt(key: TabKey, px: number, lead?: HTMLElement): Node {", "\n  }\n");
+  const artOk = /const ic = tabIcon\(key\);/.test(art) && (art.match(/pnIcon\(glyphAt\(ic, px\), 'pn-i sm'\)/g) || []).length === 2;
+  const lead = PANES.split("\n").filter((l) => l.includes("lead.append(") || l.includes("lead.replaceChildren("));
+  ok(artOk && lead.length === 2 && lead.every((l) => /leadArt\(key, 14, lead\)/.test(l)), "Q4 탭 머리(그릴 때 · 다시 그릴 때) = glyphAt(ic, 14)", lead.map((l) => l.trim().slice(0, 60)).join(" | "));
+  ok(artOk && /leadArt\(t, 13\)/.test(PANES), "Q4 탭 목록 줄(13px) = glyphAt(tabIcon(t), 13)");
   //  #4443(원준 10-05 «① 앱 서랍 + ② 의 키보드»): [＋] 는 13px 줄이 아니라 독 ⊞ 와 같은 타일 격자 — 독과 같은 큰 과녁.
   ok(/more: has\(d\.type\), ic: \(\) => dockTile\(d\.icon, d\.type\)/.test(PANES), "Q4 ＋ 앱 서랍 = 독과 같은 타일 — 부품 표의 이름(proj)을 64 칸 타일로(큰 과녁)");
   const adds = cut(PANES, "const adds: CtxRow[] = PART_DEFS", "}));");

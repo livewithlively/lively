@@ -79,7 +79,7 @@ export function activeKeyOfRoute(route: string): string {
   const s0 = segs[0];
   if (s0 === 'p') return 'p:' + segs[1];
   if (s0 === 's') return 's:' + safeDecode(segs[1] || '');
-  if (s0 === 'liv' || s0 === 'inbox' || s0 === 'taxonomy' || s0 === 'agents' || s0 === 'learn' || s0 === 'builder' || s0 === 'connect' || s0 === 'archive' || s0 === 'trash' || s0 === 'passwords') return s0;
+  if (s0 === 'liv' || s0 === 'inbox' || s0 === 'taxonomy' || s0 === 'agents' || s0 === 'learn' || s0 === 'builder' || s0 === 'connect' || s0 === 'archive' || s0 === 'trash' || s0 === 'passwords' || s0 === 'agile') return s0;
   if (s0 === 'sources' || s0 === 'f') return 'sources';
   if (!s0 || s0 === 'dashboard') return 'home';
   if (s0 === 'app') return 'app:' + segs[1];

@@ -57,7 +57,8 @@ body.v2-splitting-x iframe, body.v2-splitting-y iframe { pointer-events: none; }
 .v2-k { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .v2-dot { width: 6px; height: 6px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted-2); flex: none; display: inline-block; box-sizing: border-box; }
 /* 상태점 어휘(web/v2/views.ts dotCls) — 색은 넷뿐: 작업 중·확인 필요·작업 완료·오류(#4783, 꺼진 세션만). 나머지 살아 있는 것은 회색, 끝난 것은 빈 점(기본). */
-.v2-dot.busy { background: var(--blue-fill); box-shadow: none; animation: v2pulse 1.1s ease-in-out infinite; }
+.v2-dot.busy { background: var(--blue-fill); box-shadow: none; animation: v2-app-pulse 1.4s ease-in-out infinite; }   /* 「작업 중」 펄스는 사이드바 줄과 한 벌(Emil 안 14) */
+@media (prefers-reduced-motion: reduce) { .v2-dot.busy { animation: none; } }
 .v2-dot.wait { background: var(--warn-deep); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--warn-deep) 22%, transparent); }
 .v2-dot.done { background: var(--mint-deep); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--mint-deep) 22%, transparent); }
 /* #4783 오류 — 비정상적으로 끝난 세션(크래시·기동 실패·노드 고장). «확인 필요»(앰버 원)와 **색도 모양도 다르게** 마름모로 둔다 —
@@ -502,9 +503,13 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
     안 보이는 동안에도 폭을 먹어 점이 오른쪽 끝에 못 붙었다(#1954 3차). 가운데 칸은 **고정된 행에서만** 차오른다
     (아래 .v2-app-inst-pin.on) — 비어 있으면 auto 라 폭이 0 이므로 점은 여전히 오른쪽 끝에 붙는다. */
 .v2-app-inst { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(32px, auto) auto;
-  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub); }
+  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub);
+  transition: transform var(--dur-1) var(--ease-out); }   /* 배경은 일부러 뺐다 — 손 얹음은 전환 없이(Emil 안 04) */
 .v2-app-inst + .v2-app-inst { margin-top: 2px; }
 .v2-app-inst:hover { background: var(--bg); color: var(--ink); }
+/* 눌림 — 줄을 누르는 동안만(Emil 안 04). 줄 안의 단추를 누를 때는 줄이 눌리지 않는다.
+   폭 275px 줄에 버튼의 scale(.97) 을 쓰면 양쪽이 4px 씩 줄어 글자가 흔들려 1.5% 로 줄였다. */
+.v2-app-inst:active:not(:has(:is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-project):active)) { transform: scale(.985); background: var(--bg-tint-2); }
 .v2-app-inst.on { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-net); color: var(--ink); }
 .v2-app-inst.on::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 999px; background: var(--blue); }
 .v2-app-inst-open { grid-column: 1; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none;
@@ -561,6 +566,26 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-inst.on:not(:hover) .v2-app-inst-open { padding-right: 24px; }
 .v2-app-inst:hover .v2-app-inst-close, .v2-app-inst.on .v2-app-inst-close, .v2-app-inst-close:focus-visible,
 .v2-app-inst:hover .v2-app-inst-pin, .v2-app-inst-pin:focus-visible, .v2-app-inst-pin.on { display: inline-grid; }
+/* 손을 얹으면 나타나는 것들 — 지나가는 동안에는 배경만 바뀌고, 70ms 머물면 단추가 선다(Emil 안 04). display 로 숨는 방식은 그대로다:
+   @starting-style 이 display:none → grid 의 첫 프레임을 준다(못 읽는 브라우저에서는 지금처럼 바로 선다).
+   말줄임 · 상태 점 · 얼굴 · 고정 압정의 자리 옮김도 같은 70ms 뒤에 한 번에(길이 0 의 전환이라 계단처럼 바뀐다). 떠날 때는 0ms.
+   .is-fresh = 목록을 막 다시 그린 250ms(side.ts listAfter) — 커서 밑의 줄이 새 노드로 바뀐 것이라 늦추지 않는다.
+   터치(hover:none · pointer:coarse)는 단추가 늘 보이므로 이 규칙 밖이다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { transition: opacity var(--dur-1) var(--ease-out) 70ms, visibility 0s 70ms; }
+  @starting-style { .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { opacity: 0; visibility: hidden; } }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover .v2-app-inst-open { transition: padding-right 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-st, .v2-app-inst-face1) { transition: visibility 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst--acts:hover .v2-app-inst-pin.on { transition: position 0s 70ms allow-discrete, right 0s 70ms, margin-right 0s 70ms; }
+}
+/* 고정 · 해제로 옮겨 가는 줄 — 지나가는 줄 위에 서도록 바탕과 차례만(움직임은 side.ts flipList) */
+.v2-app-inst.is-moving { z-index: 2; background: var(--bg); box-shadow: 0 4px 12px rgba(var(--shadow-ink), .1); }
+.v2-pg.has-moving { position: relative; z-index: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-app-inst { transition: none; }
+  .v2-app-inst:active { transform: none !important; }
+  .v2-app-list .v2-app-inst:hover :is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-open, .v2-app-inst-st, .v2-app-inst-face1) { transition: none !important; }
+}
 /*  고정된 행의 압정은 **늘 보이므로 겹쳐 뜨면 안 된다** — 절대위치로 두면 제목 꼬리를 27px 덮어 썼다
     (#2061 실측: 제목 칸이 349px 에서 끝나는데 압정이 322px 에 떠서 마지막 글자와 …을 가렸다).
     그래서 고정된 행에서만 압정을 가운데 칸에 세워 **자리를 실제로 차지하게** 한다 — 제목은 그만큼 먼저 줄고,
@@ -627,6 +652,8 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 @media (prefers-reduced-motion: reduce) { .v2-app-inst-st[data-st="busy"] { animation: none; } }
 /*  호버로 닫기 × 가 뜨면 점은 자리를 내준다 — 그 순간 사람이 보는 건 '닫을까'지 상태가 아니다. */
 .v2-app-inst:hover .v2-app-inst-st, .v2-app-inst.on .v2-app-inst-st { visibility: hidden; }
+/* 자리를 옮기는 동안 올라가는 줄이 다른 줄 위를 지나간다(side.ts flipRows, Emil 안 14) */
+.v2-app-inst.v2-moving { z-index: 1; background: var(--bg); }
 
 /* ★한 줄 모드(프로젝트 카드 안)의 주인 얼굴 (#3778) — 둘째 줄이 없으므로 첫 줄 오른쪽에 **제 칸**을 준다.
    ⚠ 절대위치로 겹쳐 띄우지 않는다: 그러면 제목 꼬리를 덮는다(#2061 이 고정 압정에서 이미 밟은 자리).
@@ -670,9 +697,14 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-empty p { margin: 0 0 4px; }
 /* #3870 — 목록의 정본(세션 · 프로젝트)을 받기 전 자리. 줄 · 숫자 · «없어요» 안내는 받은 뒤에만 그린다(web/lib/side-boot.ts).
    막대는 이름처럼 보이지 않게 글자 없이, 목록 카드와 같은 그릇(흰 바탕 · 테두리)에 담는다. */
-.v2-side-boot { display: flex; flex-direction: column; gap: 22px; margin: 2px 2px 0; padding: 16px 12px; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px; }
-.v2-side-boot > i { display: block; height: 10px; border-radius: 5px; background: var(--line-net); animation: v2pulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .v2-side-boot > i { animation: none; } }
+/* Emil 안 15 — 깜빡이지 않고(정적인 면), 150ms 뒤에 서고(그 안에 목록이 오면 한 번도 안 보인다), 실제 줄과 같은 자리에.
+   치수는 실제 목록을 잰 값: 묶음 이름 한 줄 28.5px · 카드 좌우 4px · 줄 간격 54px · 제목 x 44 · 둘째 줄 x 60 */
+.v2-side-boot { display: flex; flex-direction: column; gap: 0; margin: 28.5px 4px 0; padding: 4px 0; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px;
+  animation: v2-boot-in var(--dur-1) var(--ease-out) 150ms both; }
+@keyframes v2-boot-in { from { opacity: 0; } }
+.v2-side-boot > i { position: relative; display: block; height: 10px; margin: 11px 0 33px 37px; max-width: calc(100% - 60px); border-radius: 5px; background: var(--line-net); }
+.v2-side-boot > i::after { content: ''; position: absolute; left: 16px; top: 23px; width: 64%; height: 8px; border-radius: 4px; background: inherit; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .v2-side-boot { animation: none; } }
 .v2-side-boot-note { margin: 8px 6px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 
 .v2-side-foot--apps { gap: 7px; padding: 8px 10px 10px; background: var(--gray-bg-2); }
@@ -835,7 +867,23 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 /* ctl 이 좁아 두 줄로 접힐 때도 [＋] 는 [시키기]와 같은 아랫줄에 — 둘 다 줄의 고정 모서리다. */
 .v2-launch-row > .v2-launch-att { align-self: flex-end; }
 .v2-launch.drop-active { outline: 2px dashed var(--blue); outline-offset: -6px; }
-.v2-launch-send { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+.v2-launch-send { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+/* 보내는 중(Emil 안 13) — 글자는 자리를 지킨 채 흐려지고 그 위에 스피너가 선다(폭 불변). 꺼진 버튼처럼 흐리지 않는다 — 일하는 중이지 못 쓰는 것이 아니다. */
+.v2-launch-send > .v2-send-t { transition: opacity var(--dur-1) var(--ease-out), filter var(--dur-1) var(--ease-out); }
+.v2-launch-send > .spin12 { --size: 14px; position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -7px; opacity: 0; transform: scale(.8);
+  transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.v2-launch-send:not([aria-busy="true"]) > .spin12 > i { animation-play-state: paused; }
+.v2-launch-send[aria-busy="true"]:disabled { opacity: 1; cursor: progress; background: var(--blue-fill-deep); }
+.v2-launch-send[aria-busy="true"] > .v2-send-t { opacity: 0; filter: blur(2px); }
+.v2-launch-send[aria-busy="true"] > .spin12 { opacity: 1; transform: none; }
+/* Enter 로 보냈으면 같은 상태로 전환 없이 — 키보드로 일으킨 동작은 애니메이션하지 않는다 */
+.v2-launch.kbd .v2-launch-send, .v2-launch.kbd .v2-launch-send > .v2-send-t, .v2-launch.kbd .v2-launch-send > .spin12 { transition: none; }
+/* 내가 쓴 글은 보내는 동안 흐려지지 않는다(readOnly — disabled 가 아니다). 커서만 감춘다 */
+.v2-launch.sending .v2-launch-in { caret-color: transparent; cursor: progress; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-launch-send > .v2-send-t, .v2-launch-send > .spin12 { transition: none; }
+  .v2-launch-send[aria-busy="true"] > .v2-send-t { filter: none; }
+}
 .v2-launch-send kbd { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; opacity: .7; font-weight: 400; }
 .v2-launch-hint { display: none; }   /* Enter 안내 줄 폐지 — placeholder 와 관례가 이미 말한다(#1756) */
 
@@ -1608,6 +1656,14 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 
 /* ── 런치패드 ── */
 .v2-pad { position: fixed; inset: 0; z-index: 900; background: rgba(var(--tint-ink), .28); backdrop-filter: blur(11px); display: flex; flex-direction: column; align-items: center; padding: 48px 24px; overflow: auto; }
+/* 여는 전환(#5869 안 09) — **마우스로 열었을 때만**(data-by="pointer", apps.ts) 덮개 전체가 150ms 로 떠오른다. opacity 하나만 움직인다.
+   키보드로 열면 즉시, 터치 화면도 즉시(폰에서는 이 덮개가 구역을 오가는 길이라 자주 연다). 닫힘은 언제나 즉시.
+   ⚠ blur 반지름을 전환하지 않는다(화면 전체를 매 프레임 다시 흐린다) · 타일을 따로 움직이지 않는다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-pad[data-by="pointer"] { animation: v2-pad-in 150ms var(--ease-out, cubic-bezier(.23, 1, .32, 1)); }
+}
+@keyframes v2-pad-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .v2-pad[data-by="pointer"] { animation: none; } }
 /* 스포트라이트식 검색 한 칸(#1841) — 제목·설명 줄·닫기 버튼을 걷어내고 칸 하나만 남긴다.
    흰 판이 아니라 뒤가 비치는 유리 — 흐린 배경 위에 얹힌 한 겹이라 아이콘들과 같은 언어를 쓴다. */
 /* 칸 + [취소] 한 줄. [취소] 는 터치 화면에서만 선다(아래) — 데스크톱은 칸 하나가 줄 전부라 그림이 종전 그대로다. */
@@ -1804,8 +1860,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-wait b { color: var(--ink); font-size: 16px; }
 .v2-studio-wait p { margin: 0; max-width: 340px; font-size: 13.5px; line-height: 1.6; }
 .v2-studio-wait p + p { margin-top: -6px; }
-.v2-studio-spin { display: block; flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(123, 97, 224, .2); border-top-color: var(--purple, #7B61E0); animation: v2-studio-spin .9s linear infinite; }
-@keyframes v2-studio-spin { to { transform: rotate(360deg); } }
 .v2-studio-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); overflow: hidden; }
 .v2-studio-chat > * { flex: 1; min-height: 0; }
 /* ── 여섯 단계(#4592 원준 2026-10-11) — 단계 바 · 지금 할 일 · 자리에 맞는 틀 · 의견 칸 · 말풍선 · 처음 안내 ── */
@@ -1992,12 +2046,10 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-ico-wait b { font-size: 13px; }
 .v2-studio-ico-wait small { font-size: 12px; color: var(--ink-sub); }
 .v2-studio-ico-wait small.warn { color: var(--warn-text, #9A5B2E); }
-.v2-studio-ico-wait.stalled .v2-studio-ico-spin { animation: none; border-top-color: var(--warn-text, #9A5B2E); }
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin { color: var(--warn-text, #9A5B2E); }   /* 멈춘 판 — 12막대(spin12)가 서고 경고색으로 */
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin > i { animation: none; }
 .v2-studio-ico-wait { flex-wrap: wrap; }
 .v2-studio-ico-waitclock { font-variant-numeric: tabular-nums; color: var(--purple-text, #5B3FD0); }
-.v2-studio-ico-spin { width: 16px; height: 16px; flex: none; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--purple, #7B61E0) 25%, transparent); border-top-color: var(--purple, #7B61E0); animation: v2-studio-ico-spin .9s linear infinite; }
-@keyframes v2-studio-ico-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .v2-studio-ico-spin { animation: none; } }
 .v2-studio-ico-ed > small.warn { color: var(--warn-text, #9A5B2E); }
 .v2-studio-ico-ask .v2-studio-name-in { flex: 1 1 160px; min-width: 0; }
 .v2-studio-name-in { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 9px; font: inherit; font-size: 13.5px; background: var(--bg); color: var(--ink); min-width: 180px; }
@@ -2314,8 +2366,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-spec-state.ok { border-color: rgba(76, 187, 108, .45); }
 .v2-spec-state.wait { border-color: rgba(123, 97, 224, .35); background: rgba(123, 97, 224, .06); }
 .v2-spec-state.warn { border-color: rgba(242, 184, 75, .6); background: rgba(242, 184, 75, .10); }
-.v2-spec-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(123, 97, 224, .25); border-top-color: var(--purple, #7B61E0); animation: v2-spec-spin 1s linear infinite; }
-@keyframes v2-spec-spin { to { transform: rotate(360deg); } }
 .v2-spec-sec { display: grid; gap: 8px; min-width: 0; }
 .v2-spec-sec h2, .v2-spec-div { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .v2-spec-sec h2 small, .v2-spec-div small { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -2478,13 +2528,21 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-mbar .v2-tab-add { width: 32px; height: 32px; }
   /* 배경막 */
   .v2-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(var(--shadow-ink), .42); }
-  .v2-scrim[hidden] { display: none; }
+  /* display 로 끊지 않고 opacity 로 잇는다(Emil 레퍼런스 안 12) — 판 · 서랍과 같은 곡선 · 같은 길이. 전역 [hidden]{display:none!important}(01-base)을 이긴다.
+     숨김은 visibility · pointer-events 가 맡는다. */
+  #v2-root > .v2-scrim, #v2-root > .v2-scrim[hidden] { display: block !important; }
+  #v2-root > .v2-scrim { opacity: 1; visibility: visible; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s; }
+  #v2-root > .v2-scrim[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); }
+  #v2-root.m-dragging > .v2-scrim { transition: none; }
   /* 서랍 — 사이드바(왼쪽)·우패널(오른쪽). 닫힘 = 화면 밖 + visibility:hidden(초점·스크린리더에서도 빠진다).
      900px 규칙이 우패널을 display:none 으로 껐던 것을 되살린다. no-aside 도 되살린다 — 홈이 no-aside 가 되면서(#1719
      바탕화면 1차) 모바일 홈 타임라인은 이 서랍으로만 열리기 때문(버튼 유무는 main.ts setAside 가 라우트별로 쥔다). */
   #v2-root.no-aside .v2-aside { display: flex; }
   .v2-side, .v2-aside { position: fixed; top: 0; bottom: 0; z-index: 40; width: min(86vw, 336px); max-width: 100vw; visibility: hidden;
-    transition: transform .22s ease, visibility 0s linear .22s; overscroll-behavior: contain; }
+    overscroll-behavior: contain; touch-action: pan-y; }   /* 세로는 스크롤, 가로는 끌어서 닫기(mobile.ts bindDrag) */
+  /* 열고 닫기 0.5s · 시트 곡선(안 12, Vaul 수치). ⚠ 41-onboarding.css 의 `.v2-side { transition: filter, opacity }` 가 뒤에서 같은 특이도로
+     덮어써 닫힘 전환이 사라졌었다(폰 실측: 닫는 순간 −100%). #v2-root 로 특이도를 올리고 네 속성을 함께 적는다. */
+  #v2-root .v2-side, #v2-root .v2-aside { transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4), filter .28s ease, opacity .28s ease; }
   .v2-side { left: 0; transform: translateX(-100%); border-right: 0; padding-top: env(safe-area-inset-top, 0px); }
   /* ⚠ 위 서랍 규칙은 파일 뒤쪽의 .stu-side(같은 특정도, position: relative)에 뒤늦게 덮인다 —
      미디어쿼리는 특정도를 올리지 않으므로 '나중에 쓴 쪽'이 이긴다. position 이 relative 로 돌아가면
@@ -2493,7 +2551,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
      클래스를 둘 겹쳐 되찾는다 — .stu-side 를 미디어쿼리 위로 옮기면 스튜디오 레이아웃이 깨진다. */
   .v2-side.stu-side { position: fixed; }
   .v2-aside { display: flex; right: 0; transform: translateX(100%); border-left: 0; padding-top: env(safe-area-inset-top, 0px); }
-  #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transform: none; visibility: visible; transition: transform .22s ease, visibility 0s;
+  #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transform: none; visibility: visible; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s, filter .28s ease, opacity .28s ease;
     box-shadow: 0 0 0 1px var(--line), 0 18px 48px rgba(var(--shadow-ink), .24); }
   .v2-side:focus, .v2-aside:focus { outline: none; }   /* 서랍 컨테이너의 프로그램 포커스(tabindex=-1)엔 링을 안 그린다 — 안의 첫 항목부터가 조작면이다 */
   .v2-side-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
@@ -2560,8 +2618,12 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-split { display: none; }
 }
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) {
-  .v2-side, .v2-aside, #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transition: none; }
+  #v2-root > .v2-scrim, #v2-root > .v2-scrim[hidden], #v2-root .v2-side, #v2-root .v2-aside, #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transition: none; }
 }
+/* 끄는 동안 — 전환을 끄고 손가락을 그대로 따른다(mobile.ts bindDrag 가 transform 을 직접 쓴다). */
+#v2-root [data-dragging] { transition: none !important; -webkit-user-select: none; user-select: none; cursor: grabbing; }
+/* 키보드(Esc)로 닫을 때는 움직이지 않는다 */
+#v2-root.m-key > .v2-scrim, #v2-root.m-key .v2-side, #v2-root.m-key .v2-aside, #v2-root.m-key .v2-main .pn-pane[data-zone="side"], #v2-root.m-key .v2-msheet { transition: none; }
 /* 터치 화면(호버 없음) — 탭 닫기 ×·세션 행의 가는 길은 호버 없이도 보인다(태블릿 가로도 여기 든다). */
 @media (hover: none) {
   .v2-tab .x { visibility: visible; }
@@ -2937,6 +2999,8 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
     카드 머리의 «작업 중» 점은 서 있기만 한다. 깜빡임은 세션 줄(.v2-app-inst-st)의 몫이다: 카드를 펴면 같은 일을 두 점이
     함께 깜빡였고, 조각 카드(「지금 볼 것」)는 늘 펴져 있어 늘 그랬다. 점 자체는 남긴다 — 접힌 카드에선 그게 유일한 표식이다. */
 .v2-pg-row .v2-dot.busy { animation: none; }
+/*  Emil 안 14 — 묶음 개수 옆 · 곁칸 상태 줄의 점도 서 있는다(거기서는 글자가 말한다). 움직이는 것은 사이드바 줄의 점과 대화의 도는 줄뿐. */
+.v2-sum .v2-dot.busy, .v2-sfacts .v2-dot.busy { animation: none; }
 /*  ⚠ ＋ 는 **머리글 흐름 밖(절대위치)** 에 띄우고 안 보일 땐 display:none 이라 자리도 안 먹는다.
     opacity:0 로 숨기면 안 보이는데도 폭(18+2px)을 그대로 차지해 **상태 점·개수가 오른쪽 끝에 못 붙는다** —
     #1954 ⓑ 가 앱 행에서 이미 밟은 함정이고, 이 머리글에서 그대로 재발했다(상민님 2026-08-26 재지적).
@@ -2986,7 +3050,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-pg-past .v2-cnt { flex: none; margin-left: -4px; }
 /* 카드 안에서는 hover·선택 배경이 카드와 같은 --bg 라 안 읽힌다 — 트리 세션 행과 같은 틴트로 바꾼다. */
 .v2-pg.open .v2-app-inst:hover { background: var(--bg-tint); }
-.v2-pg.open .v2-app-inst.on { background: var(--bg-tint); box-shadow: none; }
+.v2-pg.open .v2-app-inst.on { background: var(--bg-sel); box-shadow: none; }   /* hover = 무채 틴트 · 선택 = 파란 면으로 가른다(안 18) */
 .v2-pg.open .v2-app-inst.on::before { left: -2px; }
 
 /* ── 휴지통·아카이브 안 A「원장 표」(#1850, 원준 2026-08-27 확정) ──
@@ -3053,6 +3117,15 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-trash-segb .n { font-size: 12.5px; font-weight: 600; opacity: .8; font-variant-numeric: tabular-nums; }
 .v2-trash-segb:hover { background: var(--bg); }
 .v2-trash-segb.on { background: var(--chip-dark); color: var(--on-fill); }
+/* 켜진 알약이 옮겨 간다(lib/slide-mark, #5869 안 07) — 켜진 모습의 사본을 겹치고 clip-path 만 옮긴다(글자색이 알약의 경계에서 갈린다). 사본은 옮겨 가는 동안만 있다. */
+.v2-trash-seg { position: relative; }
+.v2-trash-seg-hl { position: absolute; left: 0; top: 0; display: inline-flex; gap: 6px; padding: 4px; background: var(--chip-dark); pointer-events: none;
+  transition: clip-path var(--dur-2) var(--ease-out); }
+.v2-trash-seg-hl > .v2-trash-segb { background: none; color: var(--on-fill); }
+.v2-trash-seg.sliding > .v2-trash-segb.on { background: none; color: var(--ink-note); }
+@media (prefers-reduced-motion: reduce) {
+  .pn-dock[data-home="top"] .pn-dock-shelf.mk-on::after, .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.mk-on::after, .v2-trash-seg-hl { transition: none; }
+}
 .v2-trash-segb:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .v2-trash .v2-bin-selbar { margin-top: 12px; }
 .v2-trash .v2-bin-selbar[hidden] { display: none; }
@@ -3605,4 +3678,17 @@ html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 640px) {
   .v2-pv-id { display: none; }
   .v2-pv-back { margin-left: auto; }
+}
+
+/* 버튼 눌림(Emil 레퍼런스 안 03) — 컴포저의 아이콘 단추 · [모든 앱 보기] 도 .btn 처럼 누르는 순간 3% 줄어든다.
+   앱 타일은 아이콘만 줄인다 — 이름 글자가 함께 흔들리지 않게(부모가 아니라 자식을 움직인다). */
+.v2-launch-gear, .v2-launch-att, .v2-home-apps-all { transition: background-color 150ms ease, transform 140ms var(--ease-out); }
+.v2-launch-gear:active:not(:disabled), .v2-launch-att:active, .v2-home-apps-all:active { transform: scale(.97); }
+.v2-home-app-ico { transition: transform 140ms var(--ease-out); }
+.v2-home-app:active .v2-home-app-ico { transform: scale(.94); }
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: background-color 150ms ease, border-color 150ms ease; }
+  .v2-launch-gear, .v2-launch-att, .v2-home-apps-all { transition: background-color 150ms ease; }
+  .v2-home-app-ico { transition: none; }
+  .btn:active, .v2-launch-gear:active, .v2-launch-att:active, .v2-home-apps-all:active, .v2-home-app:active .v2-home-app-ico { transform: none; }
 }

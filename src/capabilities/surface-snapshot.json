@@ -6995,5 +6995,115 @@
    "POST /api/ui/record/metric-defs/:metric_def_id/audit"
   ],
   "input_hash": "3cf0231479294798"
+ },
+ {
+  "name": "plan_board",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/plan"
+  ],
+  "input_hash": "d204b4f812655acf"
+ },
+ {
+  "name": "plan_item_get",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/plan/items/:id"
+  ],
+  "input_hash": "ee73f5aade98d4a3"
+ },
+ {
+  "name": "plan_unlinked",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/plan/unlinked"
+  ],
+  "input_hash": "449973a4d8067738"
+ },
+ {
+  "name": "scrum_get",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/scrum"
+  ],
+  "input_hash": "3b0c3d2798e44d32"
+ },
+ {
+  "name": "retro_get",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/retro"
+  ],
+  "input_hash": "38cb8c766c109d2c"
+ },
+ {
+  "name": "plan_cycle_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/plan/cycles"
+  ],
+  "input_hash": "0ff757be54e86360"
+ },
+ {
+  "name": "plan_item_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/plan/items"
+  ],
+  "input_hash": "9d41fb172ac84b07"
+ },
+ {
+  "name": "plan_item_link",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/plan/items/:id/links"
+  ],
+  "input_hash": "e8830f15ccfae0c0"
+ },
+ {
+  "name": "scrum_write",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/scrum"
+  ],
+  "input_hash": "371c30ffee0ecb97"
+ },
+ {
+  "name": "retro_write",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/retro"
+  ],
+  "input_hash": "fc6bcf055f1ee337"
+ },
+ {
+  "name": "plan_import",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/plan/import"
+  ],
+  "input_hash": "2a893c5bdbefc895"
  }
 ]

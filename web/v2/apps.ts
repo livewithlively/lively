@@ -31,7 +31,7 @@ export interface AppDef {
   desc: string;       // 한 줄
   route: string;      // 클래식 해시(#/ 뒤) — iframe 에 실릴 경로
   tab: string | null; // navOn 게이팅에 쓸 클래식 탭 키(없으면 항상 노출)
-  icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'archive' | 'trash' | 'agent' | 'lock';
+  icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'archive' | 'trash' | 'agent' | 'lock' | 'agile';
   // 무엇으로 그리는가. 없으면 'classic'(같은 index.html 을 ?embed=1 로 iframe).
   //  'browser' = 브라우저 서피스(#1829) — 우리 화면이 아니라 **남의 웹**이라 iframe 이 아니라 `<webview>` 로 띄운다
   //   (사이트가 X-Frame-Options 로 프레임 삽입을 막기 때문 — web/v2/browser-surface.ts 머리말).
@@ -79,6 +79,9 @@ export const APPS: AppDef[] = [
   //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸이 직접 그리는 native 앱(web/v2/agents.ts).
   //   에이전트 기록이 켜진 워크스페이스에서만 선다(needs — 기본 꺼짐). 빌트인 패키지의 id 는 agent-record 다(같은 id 의 워크스페이스 앱과 겹치지 않게 — 앱 찾기는 정본 주소로 같은 문임을 안다).
   { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트 · 무엇을 정했고 무엇이 나왔나 · 판정함', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '판정함', '목표', 'KPI'] },
+  //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 셸이 직접 그리는 native 앱(web/v2/agile.ts).
+  //   목표가 에이전트 기록에 있어 같은 스위치 아래 선다(needs).
+  { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agent_record', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
   { key: 'taxonomy', title: '분류체계', desc: '분류와 묶음 · 분류마다 붙은 지식과 프로젝트 · 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native' },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES },
@@ -280,6 +283,7 @@ const ICON_PATHS: Record<AppDef['icon'], string> = {
   link: ICONS.link, archive: ICONS.archive, trash: ICONS.trash,   // #5568 외부 앱 연결 · 지난 세션 · 휴지통
   agent: ICONS.agent,   // #5827 에이전트
   lock: ICONS.lock,     // #5918 암호 관리
+  agile: ICONS.agile,   // #5975 애자일
 };
 /** 옛 주소 → 새 셸의 정본 주소(#4233). 분류체계는 맥락 관리의 탭(`#/categories` · 그 전의 `#/domainmap`)이었다가 앱이 됐다.
  *  클래식 액자로 싣지 않고 셸이 바로 넘긴다(액자를 싣고 그 안에서 다시 넘기면 한 박자 빈 화면이 선다). */
@@ -339,6 +343,11 @@ function myBuildSession(a: SessionApp): string {
   const p = s.projectId ? ctx.projects.find((x) => x.id === s.projectId) : null;
   return isBuilderSession(s.label, p ? p.name : '') ? s.id : '';
 }
+// 마지막 입력이 손(포인터)이었나 키보드였나 — 앱 찾기를 여는 전환을 가른다(#5869 안 09: 키보드로 일으킨 동작은 움직이지 않는다).
+//  openLaunchpad() 를 부르는 곳이 여러 군데라(레일 · 사이드바 · 홈 · 우클릭 메뉴 · 폰 맨 윗줄 …) 부르는 쪽에서 넘기지 않고 여기서 본다.
+let lastInput: 'pointer' | 'key' = 'key';
+document.addEventListener('pointerdown', () => { lastInput = 'pointer'; }, true);
+document.addEventListener('keydown', () => { lastInput = 'key'; }, true);
 export function openLaunchpad(): void {
   closeLaunchpad();
   const apps = visibleApps();
@@ -483,7 +492,7 @@ export function openLaunchpad(): void {
   //  ⚠ 폰·태블릿엔 Esc 가 없고 격자가 화면을 거의 다 덮어 «배경» 을 누를 자리도 없다 — 나갈 길이 없었다(#4230).
   //   그래서 칸 오른쪽에 [취소](아이폰 스포트라이트와 같은 자리)를 두고, 터치 화면에서만 세운다(40-v2.css).
   //   격자의 빈칸(항목 사이·마지막 줄 뒤 · 묶음 사이)을 누르는 것도 배경을 누른 것으로 친다 — 앱 칸 · 검색 줄 · 묶음 제목만 뺀다.
-  padEl = el('div', { class: 'v2-pad', role: 'dialog', 'aria-label': '앱 찾기',
+  padEl = el('div', { class: 'v2-pad', role: 'dialog', 'aria-label': '앱 찾기', 'data-by': lastInput,
     onclick: (e) => { if (!(e.target as Element).closest('.v2-pad-item, .v2-pad-top, .v2-pad-sec-h, .v2-pad-hid-note, .pn-ctx')) closeLaunchpad(); } },
     el('div', { class: 'v2-pad-top' },
       el('div', { class: 'v2-pad-field' },

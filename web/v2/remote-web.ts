@@ -13,7 +13,7 @@
 import { api, el, toast } from '../core.js';
 import { WEB_OPEN_EVT, pnIcon } from './panes-kit.js';
 import { sessionOfKey, tabNoOfKey } from './browser-tabs.js';
-import { normWebUrl, webTabName } from './web-url.js';
+import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
 import { hostErrorKind } from './browser-host-kit.js';
 import { type InputItem, nextDelay, pushInput, remoteKeyAction, toShotPoint, wheelToScroll } from './remote-web-kit.js';
 import type { Part, PartCtx } from './panes-parts.js';
@@ -216,6 +216,8 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
     curUrl = u;
     if (document.activeElement !== input) input.value = u;
     ctx.setTabTitle?.(webTabName(curTitle, u));
+    //  파비콘은 응답에 싣지 않는다(같은 응답이 AI 의 브라우저 툴 결과다 — 사람 화면용 칸을 AI 에게 늘리지 않는다). 그 사이트의 /favicon.ico.
+    ctx.setTabFavicon?.(webTabIcon(u));
   }
   /** 받은 응답을 반영한다 — 앞 번호(늦게 온 옛 응답)는 버리고, 그림이 있으면 화면을 갈아 끼운다. 바뀌었는지를 돌려준다. */
   function paint(r: any, seq: number): boolean {
