@@ -378,7 +378,7 @@ export function openPathFromTerminal(p: string): void {
       if (found) openExactPathFromTerminal(found);
       //  후보가 **전부 없다**는 «어느 것인지 모르겠다» 가 아니라 «서버에 아직 없다» 다(#5952 — 세션이 만든 파일이 올라오지 않은
       //   것을 «하나로 확인하지 못했어요» 로 알려 사람이 까닭을 알 수 없었다).
-      else toast(verdict === 'none' ? '이 파일은 아직 서버에 올라오지 않았어요. AI 의 답이 끝난 뒤 다시 눌러 주세요.' : '파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
+      else toast(verdict === 'none' ? '이 파일은 서버에 올라와 있지 않아요. AI 의 답이 끝난 뒤에도 열리지 않으면 AI 에게 파일이 올라갔는지 물어보세요.' : '파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
     });
     return;
   }

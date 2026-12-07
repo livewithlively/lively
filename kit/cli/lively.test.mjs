@@ -863,7 +863,7 @@ try {
   check("보류 없음 → 줄 없음", plain({ pushed: 3, held: 0, truncated: null, bulk: [], unopenable: [] }).length === 0, "보류가 없는데 줄을 냈다");
   check("구 기록(새 필드 없음) · 기록 없음 → 줄 없음", plain({ pushed: 0, conflicts: [] }).length === 0 && plain(null).length === 0, "구 기록에서 throw 또는 줄을 냈다");
   const held = plain({ held: 12, truncated: { local: true, server: false }, bulk: [], unopenable: [] });
-  check("보류 → 몇 개를 왜 안 올렸는지", held.some((l) => l.includes("새 파일 12개") && l.includes("이 폴더의 파일이") && l.includes("5,000")), JSON.stringify(held));
+  check("보류 → 몇 개를 왜 안 올렸는지", held.some((l) => l.includes("새 파일 12개") && l.includes("이 폴더를 끝까지") && l.includes("5,000")), JSON.stringify(held));
   const srv = plain({ held: 2, truncated: { local: false, server: true } });
   check("서버 목록이 잘린 보류 → 서버 쪽이라고 말한다", srv.some((l) => l.includes("서버의 파일 목록이")), JSON.stringify(srv));
   const bulk = plain({ held: 0, bulk: [{ path: "영상/frames", files: 4986 }] });
