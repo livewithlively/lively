@@ -190,8 +190,10 @@ function importedMark(from: string | null | undefined, what: string): HTMLElemen
 async function openItemSession(b: HTMLButtonElement, x: J): Promise<void> {
   if (b.disabled) return;
   b.disabled = true;
-  const made = await spawnSession(sessionPromptFor(x), { projectName: x.statement });
-  if (!made) { b.disabled = false; return; }   // 까닭은 spawnSession 이 이미 말했다
+  let made: Awaited<ReturnType<typeof spawnSession>> = null;
+  try { made = await spawnSession(sessionPromptFor(x), { projectName: x.statement }); }
+  catch (e) { toast(errText(e), true); }
+  if (!made) { b.disabled = false; return; }   // 까닭은 spawnSession(또는 위)이 이미 말했다
   const pid = Number(made.session?.projectId) || 0;
   if (pid) await post(`/api/ui/record/plan/items/${x.id}/links`, { add_project_ids: [pid], via: 'session' })
     .catch((e) => toast(`세션은 열었지만 이 항목에 잇지 못했어요. 서랍에서 찾아 이어 주세요. ${errText(e)}`, true));

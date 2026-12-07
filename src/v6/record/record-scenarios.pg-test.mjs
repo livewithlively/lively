@@ -408,6 +408,48 @@ try {
         rim.retro.created === 1 && rim.retro.skipped.length === 1 && rim.retro.skipped[0].why === "own" && salesR?.imported_from === URL2 && rrow?.imported_by === "m-ceo"
         && iso(rrow.created_at) === "2027-05-14T05:00:00.000Z" && salesR.problem.map((l) => l.depth).join() === "0,1" && salesR.tries[0]?.done === true
         && growthR?.imported_from === null && !growthR.keep.some((l) => l.body === "덮으려는 회고"), { rim, salesR, growthR, rrow });
+
+      //  옮겨 온 것을 주인이 손대면(끝냄 표시 · 줄 고치기) 주인의 것이 된다 — 그 뒤의 replace 가 주인의 손질을 덮지 않는다(격리 검토 2026-12-07)
+      const salesAt = who.sales(T("2027-05-21"));
+      const s10b = (await h.call(salesAt, "scrum_get", { from: "2027-05-10", to: "2027-05-10", owner: "me" })).entries[0];
+      await h.call(salesAt, "scrum_write", { check: [{ id: s10b.plan[0].id, done: true }] });
+      const touched = await h.call(adm, "plan_import", { source: SRC, replace: true, scrum: [{ owner: { member: "m-sales" }, day: "2027-05-10", ref: URL1, plan: [{ body: "주인의 끝냄을 덮으려는 줄" }] }] });
+      const s10c = (await h.call(salesAt, "scrum_get", { from: "2027-05-10", to: "2027-05-10", owner: "me" })).entries[0];
+      const viaWrite = await h.call(adm, "plan_import", { source: SRC, scrum: [{ owner: { agent: "dyn-cfg" }, day: "2027-05-13", plan: [{ body: "옮겨 온 줄" }] }] });
+      await h.call(job, "scrum_write", { day: "2027-05-13", plan: [{ body: "에이전트가 고친 줄" }] });
+      const touched2 = await h.call(adm, "plan_import", { source: SRC, replace: true, scrum: [{ owner: { agent: "dyn-cfg" }, day: "2027-05-13", plan: [{ body: "다시 덮으려는 줄" }] }] });
+      const a13 = (await h.call(job, "scrum_get", { from: "2027-05-13", to: "2027-05-13", owner: "me" })).entries[0];
+      chk("P9 옮겨 온 스크럼을 주인이 손대면(끝냄 표시 · 줄 고치기) 주인의 것 — replace 여도 건너뛰고(own) 손질이 남는다 · «옮겨 옴» 표가 떨어진다",
+        touched.scrum.replaced === 0 && touched.scrum.skipped[0]?.why === "own" && s10c.plan[0].done === true && s10c.plan[0].body === "다시 옮긴 한 줄" && s10c.imported_from === null
+        && viaWrite.scrum.created === 1 && touched2.scrum.skipped[0]?.why === "own" && a13.plan.map((l) => l.body).join() === "에이전트가 고친 줄" && a13.imported_from === null, { touched, s10c, touched2, a13 });
+      const salesTry = rr.authors.find((a) => a.author.id === "m-sales").tries[0];
+      await h.call(salesAt, "retro_write", { check: [{ id: salesTry.id, done: false }] });
+      const rtouched = await h.call(adm, "plan_import", { source: SRC, replace: true, retro: [{ author: { member: "m-sales" }, on: "2027-05-14", keep: [{ body: "덮으려는 회고" }] }] });
+      const salesR2 = (await h.call(salesAt, "retro_get", { on: "2027-05-14" })).authors.find((a) => a.author.id === "m-sales");
+      chk("P9 옮겨 온 회고의 Try 를 주인이 표시하면 주인의 것 — replace 여도 건너뛴다(own) · 표시가 남는다",
+        rtouched.retro.skipped[0]?.why === "own" && rtouched.retro.replaced === 0 && salesR2.tries[0].done === false && salesR2.keep[0].body === "견적을 빨리 보냈다", { rtouched, salesR2 });
+      //  회고 줄을 제자리에서(번호를 실어) 고쳐도 주인의 것 — 새 줄을 더하지 않아도
+      const g21 = who.growth(T("2027-05-21"));
+      const im21 = await h.call(adm, "plan_import", { source: SRC, retro: [{ author: { member: "m-growth" }, on: "2027-05-21", keep: [{ body: "옮겨 온 Keep" }] }] });
+      const k21 = (await h.call(g21, "retro_get", { on: "2027-05-21" })).authors.find((a) => a.author.id === "m-growth").keep[0];
+      await h.call(g21, "retro_write", { on: "2027-05-21", keep: [{ id: k21.id, body: "제자리에서 고친 Keep" }] });
+      const r21 = await h.call(adm, "plan_import", { source: SRC, replace: true, retro: [{ author: { member: "m-growth" }, on: "2027-05-21", keep: [{ body: "덮으려는 Keep" }] }] });
+      const k21b = (await h.call(g21, "retro_get", { on: "2027-05-21" })).authors.find((a) => a.author.id === "m-growth");
+      chk("P9 옮겨 온 회고 줄을 주인이 제자리에서 고쳐도 주인의 것 — replace 여도 건너뛰고(own) 고친 글이 남는다", im21.retro.created === 1 && r21.retro.skipped[0]?.why === "own"
+        && k21b.keep.map((l) => l.body).join() === "제자리에서 고친 Keep" && k21b.imported_from === null, { r21, k21b });
+
+      //  들어오는 값 — 달력에 없는 날 · 번호가 아닌 번호 · 목록인 주인 · 빈 회고 · 같은 날 두 번 · 줄 상한 · 메모 상한 — DB 오류가 아니라 까닭으로 막힌다
+      const bad = await h.blocked(adm, "plan_import", { source: SRC,
+        scrum: [{ owner: [{ member: "m-sales" }], day: "2027-02-30", written_at: "2027-02-30T01:00:00Z", plan: [{ body: "x", first_day: "2027-02-29", plan_item_id: "abc" }], note_md: "가".repeat(8001) },
+          { owner: { member: "m-sales" }, day: "2027-05-18", plan: [] }],
+        retro: [{ author: { member: "m-sales" }, cycle_id: "주기", keep: [], problem: [], tries: [] }] }, "incomplete", "P9 달력에 없는 날 · 번호가 아닌 번호 · 목록인 주인 · 빈 내용 · 긴 메모");
+      const bf = (bad.extra?.missing ?? []).map((x) => x.field);
+      const wantBad = ["scrum[0].owner", "scrum[0].day", "scrum[0].written_at", "scrum[0].plan[0].first_day", "scrum[0].plan[0].plan_item_id", "scrum[0].note_md", "scrum[1].plan | extra | note_md", "retro[0].cycle_id | on", "retro[0].keep | problem | tries"];
+      chk("P9 잘못 든 값은 한 번에 까닭으로 — 2/30 · 없는 시각 · 없는 처음 날 · 번호가 아닌 계획 항목 · 목록인 주인 · 빈 스크럼 · 빈 회고 · 번호가 아닌 주기 · 긴 메모", wantBad.every((f) => bf.includes(f)), { missing: bf, lacking: wantBad.filter((f) => !bf.includes(f)) });
+      await h.blocked(adm, "plan_import", { source: SRC, scrum: [{ owner: { member: "m-sales" }, day: "2027-05-18", plan: [{ body: "가" }] }, { owner: { member: "m-sales" }, day: "2027-05-18", plan: [{ body: "나" }] }] }, "invalid", "P9 같은 사람의 같은 날이 한 번에 두 번 온다");
+      //  서로 다른 51일 × 200줄 = 10,200줄 — 상한이 없으면 그대로 다 적히는 묶음이라 막는 까닭이 상한뿐이다
+      await h.blocked(adm, "plan_import", { source: SRC, scrum: Array.from({ length: 51 }, (_, n) => ({ owner: { member: "m-sales" }, day: new Date(Date.UTC(2027, 5, 1 + n)).toISOString().slice(0, 10), plan: Array.from({ length: 200 }, (_, k) => ({ body: `줄 ${k}` })) })) }, "incomplete", "P9 한 번에 10,000줄을 넘긴다(51일 × 200줄)");
+      chk("P9 막힌 값의 호출은 아무것도 남기지 않는다", (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE day IN ('2027-05-18') OR day >= '2027-06-01'`)).rows[0].n === 0, "");
     }
   }
   chk(`S1 · S2 — 호출 ${calls.length}번이 성공했고 막혀야 하는 호출 ${blocks.length}번이 그 까닭으로 막혔다`, calls.length >= 150 && blocks.length >= 20, { calls: calls.length, blocks: blocks.length });
