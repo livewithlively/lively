@@ -15,6 +15,8 @@
 //  R5 ★ 세션 폴더의 파일(프로젝트 사본 alt 있음)을 두 번 열면 탭 하나 · 다시 열어도(새로고침) 그 탭이 그 파일로 선다
 //  R6 사본 없는 세션 파일을 두 번 열면 탭 하나 · 다시 열면 걷힌다(빈 뷰어로 남지 않는다)
 //  R7 남의 프로젝트 파일(root)을 두 번 열면 탭 하나(종전 규칙 그대로)
+//  R8 ★ 펴 둔 파일을 모르는 뷰어(사본 없는 세션 파일)를 닫고 [닫은 탭 다시 열기] → 빈 «뷰어» 가 서지 않는다(격리 리뷰)
+//  R9 ★ 세션이 바뀌어 같은 번호의 탭이 새 세션의 파일을 펴면, 옛 세션의 링크를 다시 눌러도 그 탭을 갈아입히지 않는다(새 탭) — 격리 리뷰
 //  W  페이지 오류 0 · 장면이 던지지 않았다
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -79,6 +81,10 @@ async function PAGE_MAIN() {
   const stored = (id = 7) => (JSON.parse(localStorage.getItem(LAYOUT) || "null")?.p || {})[id]?.side || null;
   const ed = () => JSON.parse(localStorage.getItem("pn_ed_path") || "{}");
   const open = async (detail) => { $("#app .pn-wrap").dispatchEvent(new CustomEvent("pn-viewer-open", { detail })); await sleep(250); };
+  const popClose = () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); $$(".dash-pop").forEach((n) => n.remove()); };
+  const wrapOf = (k) => $(`#app .pn-pane[data-zone="side"] .pn-tabwrap[data-tab="${k}"]`);
+  const menuOf = async (k) => { popClose(); wrapOf(k).querySelector(".pn-tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 60 })); await sleep(80); return $$(".pn-ctx .pn-ctx-i, .pn-ctx button").filter((x) => x.textContent.trim()); };
+  const pick = async (k, re) => { const it = (await menuOf(k)).find((x) => re.test(x.textContent.trim())); if (it) { it.click(); await sleep(200); } else popClose(); return !!it; };
   const fresh = () => { for (const k of [LAYOUT, "pn_view_by_sess", "pn_act_by_sess", "pn_ed_path", "pn_ed_tabs"]) localStorage.removeItem(k); };
   const plant = (lay, edMem, id = 7, extra = {}) => {
     fresh();
@@ -130,6 +136,25 @@ async function PAGE_MAIN() {
     const s7 = { path: "project/9/x.md", root: "shared" };
     await open(s7); await open(s7);
     R.r7 = { viewers: viewers() };
+    // R8 — 기억 못 하는 뷰어를 닫고 되살린다
+    plant(LAY(["console", "files"], "files"), {});
+    await mount(7, "sA");
+    await open({ path: "scratch/b.txt", sid: "sA", node: null });
+    const k8 = viewers()[0]; R.r8a = { viewers: viewers() };
+    if (k8) { wrapOf(k8).querySelector(".pn-tab-x").click(); await sleep(200); }
+    R.r8b = { viewers: viewers() };
+    R.r8picked = await pick("files", /^닫은 탭 다시 열기/);
+    R.r8c = { viewers: viewers(), labels: viewers().map(label) };
+    // R9 — sY 에서 사본 없는 세션 파일을 «editor» 에 열고, 새 세션 자리(p7 — 같은 번호에 readme.md 를 기억)로 간 뒤 같은 링크를 다시 연다
+    plant(LAY(["console", "files"], "files"), { p7: "readme.md" });
+    await mount(7, "sY");
+    const s9 = { path: "scratch/c.txt", sid: "sY", node: null };
+    await open(s9);
+    R.r9a = { viewers: viewers() };
+    handle.newSession(); await sleep(300);
+    R.r9b = { viewers: viewers(), label: label("editor") };
+    await open(s9);
+    R.r9c = { viewers: viewers(), mem: ed().p7 || null, labelEditor: label("editor") };
   } catch (e) { R.err = String(e && e.stack || e); }
 
   R.pageErrors = pageErrors;
@@ -163,6 +188,10 @@ check(r5a.viewers?.length === 1 && J(r5a.mem) === J(["readme.md"]) && (r5a.sessF
 check(r5b.viewers?.length === 1 && J(r5b.labels) === J(["readme.md"]), "R5 다시 열어도 그 탭이 그 파일로 선다(빈 뷰어가 아니다)", r5b);
 check(r6a.viewers?.length === 1 && J(r6b.viewers) === "[]" && r6b.all.includes("files"), "R6 사본 없는 세션 파일 — 두 번 열어도 탭 하나 · 다시 열면 걷힌다(빈 뷰어로 안 남는다)", { r6a, r6b });
 check(r7.viewers?.length === 1, "R7 남의 프로젝트 파일을 두 번 열어도 탭 하나", r7);
+const r8a = R.r8a || {}, r8b = R.r8b || {}, r8c = R.r8c || {}, r9a = R.r9a || {}, r9b = R.r9b || {}, r9c = R.r9c || {};
+check(r8a.viewers?.length === 1 && J(r8b.viewers) === "[]" && J(r8c.viewers) === "[]", "R8 ★ 펴 둔 파일을 모르는 뷰어는 닫은 뒤 되살려도 빈 «뷰어» 로 서지 않는다", { r8a, r8b, picked: R.r8picked, r8c });
+check(J(r9a.viewers) === J(["editor"]) && J(r9b.viewers) === J(["editor"]) && r9b.label === "readme.md" && r9c.viewers?.length === 2 && r9c.mem === "readme.md" && r9c.labelEditor === "readme.md",
+  "R9 ★ 세션이 바뀐 뒤 옛 세션의 링크는 새 탭에 — 새 세션이 펴 둔 뷰어(readme.md)를 갈아입히지 않는다", { r9a, r9b, r9c });
 check(!R.err && !R.fatal && !(R.pageErrors || []).length, "W 페이지 오류 0 · 장면이 안 던졌다", { err: R.err, fatal: R.fatal, pageErrors: R.pageErrors });
 
 console.log(`\n${pass} ok · ${fail} 실패`);

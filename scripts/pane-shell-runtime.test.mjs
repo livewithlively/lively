@@ -118,6 +118,8 @@ async function PAGE_MAIN() {
     if (sa && !sa[2]) return J({ apps: [] });
     const mm = /\/projects\/(\d+)(\/.*)?$/.exec(u.pathname);
     if (mm && mm[2] === "/files") { const q = u.searchParams.get("path") || ""; return J({ items: kids(q).map((p) => { const e = FS.get(p); return { name: p.split("/").pop(), type: e.type, size: e.size, mtime: e.mtime }; }) }); }
+    //  #5577 파일 몸통도 — 안 주면 뷰어가 404 를 받아 기억을 지우고(showFail), 펴 둔 파일을 모르는 뷰어는 «닫은 탭» 더미에 안 쌓인다(B4b).
+    if (mm && mm[2] === "/file") { const e = FS.get(u.searchParams.get("path") || ""); return e && e.type === "file" ? new Response("x".repeat(e.size || 1), { status: 200, headers: { "content-type": "text/plain" } }) : J({ error: "no" }, 404); }
     if (mm && !mm[2]) return J({ project: { id: Number(mm[1]), name: "P", status_category: "started", ...(window.__kn ? { knowledge: window.__kn } : {}) } });
     if (u.pathname === "/api/ui/knowledge") { window.__knColl = (window.__knColl || 0) + 1; return J({ entries: [] }); }   // 본문 :::collection 의 목록 조회 — 그려졌는지 센다
     const kd = /^\/api\/ui\/knowledge\/([^/]+)$/.exec(u.pathname);
@@ -176,7 +178,7 @@ async function PAGE_MAIN() {
   };
   const goBack = (root) => root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 3 }));   // 마우스 옆 단추(뒤로)
   const clk = async (el) => { el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); await sleep(150); };
-  const fresh = () => { for (const k of [LAYOUT, VIEW, "pn_act_by_sess", "pn_ed_path"]) localStorage.removeItem(k); seedFs(); };   // 장면끼리 기억을 물려주지 않는다
+  const fresh = () => { for (const k of [LAYOUT, VIEW, "pn_act_by_sess", "pn_ed_path", "pn_ed_tabs"]) localStorage.removeItem(k); seedFs(); };   // 장면끼리 기억을 물려주지 않는다
 
   // ── A — 처음 쓰는 브라우저 · 아래 칸에는 새로 열지 않는다 ──
   try {

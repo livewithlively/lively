@@ -124,7 +124,13 @@ check(/if \(memPath\) rememberViewerPath\(ctx\.memKey\(\), key, memPath\);[\s\S]
 check(/memPath \? viewerTabs\(\)\.find\(\(t\) => rememberedViewerPath\(ctx\.memKey\(\), t\.key\) === memPath\)/.test(ov) && /liveKey \? viewerTabs\(\)\.find\(\(t\) => t\.key === liveViewers\.get\(liveKey\)\)/.test(ov),
   "W4 ★ 같은 파일은 같은 탭 — 기억하는 파일은 기억으로, 기억 못 하는 파일(사본 없는 세션 파일 · 남의 프로젝트)은 이 화면의 짝(liveViewers)으로");
 const drop = slice(PANES, "function dropTab(", "\n  }");
-check(/forgetLiveViewer\(key\)/.test(drop) && /forgetLiveViewer\(k\)/.test(sync), "W5 탭을 닫거나 걷으면 그 탭을 가리키던 «같은 파일» 짝도 지운다");
+check(/liveViewers\.clear\(\)/.test(sync), "W5 ★ 세션이 바뀌면 «같은 파일 = 같은 탭» 짝을 비운다 — 옛 세션의 링크가 새 세션의 뷰어를 갈아입히지 않게(격리 리뷰)");
+check(/if \(!found\) forgetLiveViewer\(key\);\s*\n\s*if \(liveKey\) liveViewers\.set\(liveKey, key\);/.test(ov) && !/forgetLiveViewer/.test(drop),
+  "W5 ★ 짝은 탭 번호가 새로 쓰일 때 지운다 — 걷을 때(dropTab) 지우면 옮기기(moveTab)가 짝을 잃어 같은 파일이 또 새 탭으로 선다(격리 리뷰)");
+const reopen = slice(PANES, "const key = allKeys().includes(t.key) ? nextTabKey(base, allKeys()) : t.key;", "\n      if (t.pinned");
+check(/forgetLiveViewer\(key\)/.test(reopen), "W5 되살린 탭도 그 번호의 옛 짝을 지운다");
+const rec = slice(PANES, "function recordClosed(keys: TabKey[]): void {", "\n  }");
+check(/if \(isFileTab\(k\) && !path\) continue;/.test(rec), "W6 ★ 펴 둔 파일을 모르는 뷰어는 «닫은 탭» 더미에 안 쌓는다 — 되살리면 빈 «뷰어» 가 선다(격리 리뷰)");
 check(/export function noteViewerTabs\(mem: string, keys: readonly TabKey\[\]\): void \{\s*\n\s*if \(EMBEDDED\)/.test(KIT),
   "W5 끼워 넣은 판은 목록을 이 판 안에서만 기억한다(바깥 사람의 목록을 덮어쓰지 않는다)");
 
