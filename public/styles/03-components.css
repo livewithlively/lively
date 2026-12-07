@@ -92,8 +92,11 @@
      '<a class=btn>' 와 '<button class=btn>' 의 높이 불일치(선택 27px vs 추가/휴지통 32px)를 제거. */
   display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; line-height: 1.15;
   border: 1px solid transparent; cursor: pointer; font-weight: 700; border-radius: 11px; text-decoration: none;
-  padding: 9px 18px; font-size: 14px; white-space: nowrap; transition: background-color 150ms ease, border-color 150ms ease;
+  padding: 9px 18px; font-size: 14px; white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 140ms var(--ease-out);
 }
+/* 눌림 — 누르는 순간 3% 줄었다가 떼면 돌아온다(hover 엔 움직임 없음 · 반동 없음). 움직임 줄이기는 40-v2.css 끝. (Emil 레퍼런스 안 03) */
+.btn:active:not(:disabled) { transform: scale(.97); }
 /* §0.5 예산: 채운 블루 primary 는 화면당 1개만 — 나머지는 전부 btn-ghost(화이트+헤어라인+잉크) */
 .btn-primary { background: var(--blue-fill); color: var(--on-fill); }
 .btn-primary:hover { background: var(--blue-fill-deep); }
