@@ -131,6 +131,8 @@
 .pn-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; border-radius: 6px; }
 .pn-tab-lead { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 7px; background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac, var(--muted-2)) 26%, var(--line)); color: var(--ac, var(--muted-2)); }
 .pn-tab-lead .pn-i.sm { width: 14px; height: 14px; }
+/* 웹 칸 탭 = 그 사이트의 파비콘(원준 2026-12-07) — 아이콘과 같은 자리 · 같은 크기. 작은 칩 안에서 제 비율로. */
+.pn-tab-lead .pn-tab-fav { display: block; width: 14px; height: 14px; object-fit: contain; border-radius: 3px; }
 .pn-tab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pn-tab-x { position: absolute; left: 7px; top: 50%; margin-top: -10px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-2); cursor: pointer; opacity: 0; pointer-events: none; }
 .pn-tab-x:hover { background: var(--line); color: var(--ink); }
@@ -344,6 +346,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-pop-row .n { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pn-pop-row .n b { font-size: 12.5px; }
 .pn-pop-row svg { margin-top: 2px; color: var(--muted-head); }
+.pn-pop-row .pn-tab-fav { flex: none; width: 13px; height: 13px; margin-top: 3px; object-fit: contain; border-radius: 3px; }
 /* [모두 보기]의 한 줄 = **고르기(행) + 빼기(×)**. 띠에서 손이 안 닿는 탭도 여기선 늘 닿는다. */
 .pn-pop-line { display: flex; align-items: stretch; gap: 2px; border-radius: 8px; }
 .pn-pop-line.on { background: var(--bg-tint); }

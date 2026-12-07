@@ -18,7 +18,7 @@ import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
-import { normWebUrl, webTabName } from './web-url.js';
+import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
 import { type BTab, answerHandoff, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
@@ -109,6 +109,8 @@ export interface PartCtx {
   /** 탭에 걸릴 이름을 부품이 정한다(null = 부품 기본 이름). 뷰어는 파일 이름, 웹 칸은 사이트 이름을 건다 —
    *  같은 종류가 둘 이상 뜨는 순간 「뷰어」 「뷰어」 로는 어느 것이 무엇인지 알 수 없다. */
   setTabTitle?: (t: string | null) => void;
+  /** 탭 아이콘 자리에 그릴 그림 주소(null = 종류 아이콘). 웹 칸이 그 사이트의 파비콘을 건다(webTabIcon) — 크롬·사파리처럼 탭만 보고 어느 사이트인지 안다. */
+  setTabFavicon?: (href: string | null) => void;
   /** 이 탭의 얼굴 — 앱 아이콘 이름(glass-icon APP_ICON_NAMES: 그림과 색이 한 이름). null 이면 종류의 기본 그림으로 돌아간다.
    *  붙은 앱 탭이 쓴다(#4592): 종전엔 어느 앱이 붙든 탭 · 독이 «앱» 의 네모 넷이라 무슨 앱인지 그림으로는 알 수 없었다. */
   setTabFace?: (icon: string | null) => void;
@@ -750,6 +752,7 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
     //  탭 이름 = 지금 보는 사이트(#762) — 웹 칸도 여럿 뜰 수 있으므로 「웹」 「웹」 이 되지 않게. 남의 사이트를 끼운 iframe 은 제목을
     //   읽을 수 없어 사이트 이름이다(데스크톱 앱 · 원격 브라우저 칸은 페이지 제목 — webTabName).
     ctx.setTabTitle?.(webTabName(null, u));
+    ctx.setTabFavicon?.(webTabIcon(u));            // 남의 사이트 iframe 은 파비콘도 못 읽는다 — 그 사이트의 /favicon.ico
     frame.setAttribute('src', u);
     if (record) pushTrail(u);
     syncNav();
@@ -1042,6 +1045,7 @@ function liveWebPart(ctx: PartCtx): Part {
     if (!t) return;
     if (document.activeElement !== input) input.value = t.url || '';
     ctx.setTabTitle?.(webTabName(t.title, t.url));   // 페이지 제목(page-title-updated) — 모르면 사이트 이름
+    ctx.setTabFavicon?.(webTabIcon(t.url, t.favicon));   // 페이지가 알린 파비콘(page-favicon-updated) — 모르면 사이트의 /favicon.ico
     try { backBtn.disabled = !t.view.canGoBack(); fwdBtn.disabled = !t.view.canGoForward(); } catch (_) { backBtn.disabled = true; fwdBtn.disabled = true; }
     const aiRecent = t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < 60_000);
     aiChip.hidden = !aiRecent && !t.paused;
