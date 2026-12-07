@@ -101,6 +101,21 @@
 .btn-ghost:hover { border-color: var(--blue); }
 .btn-sm { padding: 5px 13px; font-size: 13px; border-radius: 9px; }
 .btn-text { background: none; border: none; color: var(--ink-sub); font-weight: 600; font-size: 13px; cursor: pointer; padding: 4px 6px; }
+/* ── 꾹 누르기 단추(lib/hold-run — Emil 레퍼런스 안 11) — 되돌릴 수 없고, 하나이고, 고를 것이 없는 동작에만 쓴다(기준은 hold-run.ts 머리말).
+   누르는 2초 동안 채움이 일정한 속도로 차오르고, 떼면 찬 만큼에 비례해 최대 200ms 에 되돌아간다. ── */
+.btn-text.hold { position: relative; display: inline-grid; align-items: center; justify-items: center; border-radius: 6px;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation;
+  transition: transform 140ms var(--ease-out); }
+.hold > .hold-l, .hold > .hold-h { grid-area: 1 / 1; }   /* 이름과 안내를 같은 칸에 — 안내로 바뀌어도 폭이 그대로다 */
+.hold > .hold-h { visibility: hidden; }
+.hold.hint > .hold-l { visibility: hidden; }
+.hold.hint > .hold-h { visibility: visible; }
+.hold > .hold-fill { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: var(--coral-fill); color: var(--on-fill);
+  pointer-events: none; clip-path: inset(0 100% 0 0); transition: clip-path 200ms var(--ease-out); }
+.hold.holding { transform: scale(.97); }
+.hold.holding > .hold-fill { clip-path: inset(0 0 0 0); transition: clip-path 2s linear; }
+@media (pointer: coarse) { .btn-text.hold::before { content: ""; position: absolute; inset: -9px -4px; } }   /* 손가락이 닿는 자리 = 줄 높이 */
+@media (prefers-reduced-motion: reduce) { .hold > .hold-fill { display: none; } .hold.holding { transform: none; } }
 .btn-text:hover { color: var(--blue); }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
 
