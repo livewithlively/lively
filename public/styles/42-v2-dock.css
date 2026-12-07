@@ -320,6 +320,7 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-pane.dock-top.dock-sub .pn-tabwrap.pinned .pn-tab-t { display: block; }
 .pn-pane.dock-top.dock-sub .pn-tab-lead { width: 26px; height: 26px; border-radius: 8px; }
 .pn-pane.dock-top.dock-sub .pn-tab-lead .pn-i.sm { width: 18px; height: 18px; }
+.pn-pane.dock-top.dock-sub .pn-tab-lead .pn-tab-fav { width: 18px; height: 18px; }
 .pn-pane.dock-top.dock-sub .pn-tab-x { left: auto; right: 8px; margin-top: -13px; width: 26px; height: 26px; border-radius: 7px; }
 .pn-pane.dock-top.dock-sub .pn-tab-x .pn-i { width: 14px; height: 14px; }
 .pn-dock[data-home="top"] .pn-dock-shelf:empty { display: none; }
