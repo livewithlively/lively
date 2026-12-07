@@ -2986,7 +2986,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-pg-past .v2-cnt { flex: none; margin-left: -4px; }
 /* 카드 안에서는 hover·선택 배경이 카드와 같은 --bg 라 안 읽힌다 — 트리 세션 행과 같은 틴트로 바꾼다. */
 .v2-pg.open .v2-app-inst:hover { background: var(--bg-tint); }
-.v2-pg.open .v2-app-inst.on { background: var(--bg-tint); box-shadow: none; }
+.v2-pg.open .v2-app-inst.on { background: var(--bg-sel); box-shadow: none; }   /* hover = 무채 틴트 · 선택 = 파란 면으로 가른다(안 18) */
 .v2-pg.open .v2-app-inst.on::before { left: -2px; }
 
 /* ── 휴지통·아카이브 안 A「원장 표」(#1850, 원준 2026-08-27 확정) ──
