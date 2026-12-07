@@ -45,6 +45,7 @@ import { renderSourcesApp, renderSourceDetail } from './sources.js';   // #2423 
 import { renderFileView } from '../filepage.js';   // #4672 자료 보기 — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로(클래식과 같은 코드)
 import { shareRootLabel } from '../lib/sharelink.js';
 import { renderAgentsApp } from './agents.js';   // #5827 에이전트 앱
+import { renderAgileApp } from './agile.js';   // #5975 애자일 앱
 import { renderTaxonomyApp } from './taxonomy.js';   // #4233 분류체계 앱(사이드바 갈래는 side.ts renderTaxonomySection)
 import { builderTabTitleFor, renderBuilderApp } from './builder.js';   // #4632 앱빌더(셸이 직접 그린다 · 앱 만들기 여섯 단계가 이 안에 선다)
 import { isBuilderProjectName, isBuilderSession, isTrySessionRow } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
@@ -1449,6 +1450,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   }
   if (p === 'taxonomy') return { title: '분류체계', noAside: true };
   if (p === 'agents') return { title: segs[1] === 'inbox' ? '판정함' : '에이전트', noAside: true };   // #5827
+  if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : '애자일', noAside: true };   // #5975
   if (p === 'builder') return { title: builderTabTitleFor(segs, parseRoute(route).params), noAside: true };   // #4632 앱빌더
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') return { title: guideTabTitle(parseGuideRoute(segs, parseRoute(route).params)), noAside: true };
@@ -1817,6 +1819,19 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
       await renderAgentsApp(tab.center, segs, params);
+      if (seq !== tab.seq) return;
+    } else if (page === 'agile') {
+      // #5975 애자일 앱. builtin(project=global·single). 주소가 정본: `#/agile` 계획 · `#/agile/scrum` 스크럼 · `#/agile/retro` 회고.
+      //  계획의 기록은 에이전트 기록과 같은 스위치 아래 있다 — 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.
+      markActive('agile');
+      tab.aside.replaceChildren();
+      if (featureOn('agent_record')) {
+        noteAppUse('agile');
+        void ensureSingletonAppInstance('agile', '애자일')
+          .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
+          .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
+      }
+      await renderAgileApp(tab.center, segs, params);
       if (seq !== tab.seq) return;
     } else if (page === 'builder') {
       // #4632 앱빌더. 셸이 직접 그린다. 주소가 정본: `#/builder` = 목록 · `#/builder/new` = 새 앱 · `#/builder/s/<세션>` = 이어서 · `#/builder/app/<앱>` = 고치기.
@@ -2422,6 +2437,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'sources') { icon = 'src'; meta = '모아 둔 원본 자료'; }
   else if (page === 'taxonomy') { icon = 'tags'; meta = '분류와 묶음'; }
   else if (page === 'agents') { icon = 'agent'; meta = '목표를 맡은 에이전트'; }
+  else if (page === 'agile') { icon = 'agile'; meta = '계획 · 스크럼 · 회고'; }
   else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
   else if (page === 'connect') { icon = 'link'; meta = '외부 앱 연결'; }
@@ -2639,7 +2655,7 @@ function pinnedAt(key: string, group: string, at: number): number {
  *  묶음: 사람이 볼 일 있는 것(작업 중·확인 필요·완료 미확인)이 맨 위, 나머지는 마지막 작업 날짜별로.
  */
 /** 정본 주소를 갖는 단일 인스턴스 빌트인 — 좌측 목록에서 인스턴스 행과 창 행이 한 줄로 접힌다(#2423). */
-const CANON_ROUTE_APP: Record<string, string> = { inbox: '#/inbox', sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents' };
+const CANON_ROUTE_APP: Record<string, string> = { inbox: '#/inbox', sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
 
 /**
  * ③(열린 창)이 세우려는 화면을 **서버가 아직 아는가** (#2460).

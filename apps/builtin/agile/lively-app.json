@@ -1,0 +1,40 @@
+{
+  "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
+  "id": "agile",
+  "title": "애자일",
+  "version": "0.1.0",
+  "publisher": {
+    "name": "Lively"
+  },
+  "instances": {
+    "project": "global",
+    "multiplicity": "single"
+  },
+  "system": {
+    "renderer": "agile",
+    "route": "#/agile"
+  },
+  "permissions": {
+    "scopes": [
+      "memory",
+      "context",
+      "items"
+    ],
+    "tools": [
+      "plan_board",
+      "plan_item_get",
+      "plan_unlinked",
+      "scrum_get",
+      "retro_get",
+      "plan_cycle_set",
+      "plan_item_set",
+      "plan_item_link",
+      "scrum_write",
+      "retro_write",
+      "record_goals",
+      "goal_get",
+      "project_get_v6",
+      "project_search"
+    ]
+  }
+}

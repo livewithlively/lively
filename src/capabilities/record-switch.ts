@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
-import { AGENT_RECORD_APP_ID, setAgentRecordEnabled } from "../v6/record/enabled.js";
+import { AGENT_RECORD_APP_ID, AGILE_APP_ID, setAgentRecordEnabled } from "../v6/record/enabled.js";
 import { logger } from "../log.js";
 
 const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
@@ -30,7 +30,7 @@ const agentRecordSet: Capability = {
     if (out.enabled) {
       try {
         const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
-        const r = await seedBuiltinApps(undefined, undefined, { only: [AGENT_RECORD_APP_ID] });
+        const r = await seedBuiltinApps(undefined, undefined, { only: [AGENT_RECORD_APP_ID, AGILE_APP_ID] });   // 「애자일」(#5975)도 같은 스위치 아래 선다
         //  건너뛴 것(skipped)에는 «이미 깔려 있다» 와 «이번에 깔지 못했다(스위치를 다시 읽지 못함)» 가 섞여 있다 — 앱 행이 실제로 있는지로 가른다.
         const { getApp } = await import("../org/store/apps.js");
         app = r.seeded.includes(AGENT_RECORD_APP_ID) || r.updated.includes(AGENT_RECORD_APP_ID) ? "installed" : (await getApp(AGENT_RECORD_APP_ID)) ? "unchanged" : "failed";

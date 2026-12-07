@@ -48,6 +48,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   // ── 앱화 대상 — 줄어들기만 한다 ──
   app: { kind: "todo", plan: "클래식 화면 iframe(#/app/<key>). APPS 표의 항목을 하나씩 builtin AppPackage(system.renderer)로 옮기고, 표가 비면 이 라우트도 없앤다." },
   agents: { kind: "app", appId: "agent-record", note: "에이전트(#5827) — 사업 목표를 맡은 에이전트의 목적 · 결정 · 믿음 · 성장을 보고, 변경안을 판정한다. project=global·single 빌트인. 딥링크 #/agents(목록) · #/agents/<key>(한 에이전트 · ?tab= · ?d=결정 · ?b=믿음) · #/agents/inbox(판정함). 화면은 web/v2/agents.ts, 재료는 에이전트 기록의 읽기(/api/ui/record/*)." },
+  agile: { kind: "app", appId: "agile", note: "애자일(#5975) — 목표 → 계획 → 실행 가운데 계획 층. 주기(스프린트)의 계획 항목 · 날마다의 스크럼 · 주기 끝의 회고를 사람과 에이전트가 같이 적는다. project=global·single 빌트인. 딥링크 #/agile(계획 · ?c=주기 · ?v=보기 방식 · ?i=항목) · #/agile/scrum(스크럼) · #/agile/retro(회고). 화면은 web/v2/agile.ts, 재료는 코어 기록의 계획 도구(/api/ui/record/plan · scrum · retro)." },
   taxonomy: { kind: "app", appId: "taxonomy", note: "분류체계(#4233). 옛 카테고리 탭을 앱으로 뺐다. 전체 지도(묶음 칸 · 분류마다 지식 수와 프로젝트 수) · 손볼 것 · 분류 상세(연결 그림 + 지식 · 프로젝트 목록). project=global·single 빌트인. 딥링크 #/taxonomy 와 분류 하나 #/taxonomy/<id> 가 정본이다." },
   sources: { kind: "app", appId: "sources", note: "자료(#2423) — 라이블리가 가진 원본을 출처별로 훑고 하나를 열어 원문을 본다. project=global·single 빌트인. 딥링크 #/sources 와 자료 하나 #/sources/<id> 가 정본이다." },
   f: { kind: "app", appId: "sources", note: "자료 보기(#4672) — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로 연다: 미리보기 · 정보(종류 · 크기 · 위치 · 주소 · 볼 수 있는 사람 · 올린 사람 · 여기서 나온 지식) · 속한 프로젝트 · 앱으로 가는 문 · 내려받기. 화면 코드는 web/filepage.ts 한 벌(클래식 셸도 같은 코드). 링크 주소는 #1436 그대로 정본이다(서버 자료 링크 · file_address 가 이 꼴을 준다)." },
@@ -82,5 +83,5 @@ export function activeNavKey(page: string, id?: string): string {
   const s = SHELL_SURFACES[page];
   if (!s) return "";
   // OS 표면·앱화 대상 중 사이드바 도크에 자리가 있는 것만 활성 표시를 갖는다.
-  return ["inbox", "sources", "taxonomy", "agents", "learn", "builder", "connect", "archive", "trash", "passwords", "liv"].includes(page) ? page : "";
+  return ["inbox", "sources", "taxonomy", "agents", "agile", "learn", "builder", "connect", "archive", "trash", "passwords", "liv"].includes(page) ? page : "";
 }
