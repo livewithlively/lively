@@ -7085,5 +7085,15 @@
    "POST /api/ui/record/retro"
   ],
   "input_hash": "fc6bcf055f1ee337"
+ },
+ {
+  "name": "plan_import",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/plan/import"
+  ],
+  "input_hash": "2a893c5bdbefc895"
  }
 ]

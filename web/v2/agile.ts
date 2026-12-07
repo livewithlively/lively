@@ -13,9 +13,10 @@
 import { api, el, featureOn, personFace, replaceKids, state, toast } from '../core.js';
 import { peopleFaces } from '../lib/avatar.js';
 import { icon } from './icons.js';
+import { spawnSession } from './quick-session.js';
 import {
   CYCLE_STATUS_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
-  addDays, boardGroups, carried, carryCandidates, cleanLines, cycleProgress, dayLabel, doneRatio, goalGroups, mondayOf, peopleGroups, periodLabel, prevBusinessDay, progressText, shortDay, statusTone, weekDays,
+  addDays, boardGroups, carried, carryCandidates, cleanLines, cycleProgress, dayLabel, doneRatio, goalGroups, importedLink, mondayOf, peopleGroups, periodLabel, prevBusinessDay, progressText, sessionPromptFor, shortDay, statusTone, weekDays,
   type Cycle, type Line, type Owner, type PlanItem,
 } from '../lib/agile-model.js';
 
@@ -177,6 +178,29 @@ function autosave(run: () => Promise<unknown>, status: HTMLElement): () => void 
   };
   return () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { timer = null; void fire(); }, 600); };
 }
+/** 옮겨 온 기록(관리자가 슬랙 스레드 등에서 옮겨 적은 것)의 표 — 원문 주소면 그리로 간다. */
+function importedMark(from: string | null | undefined, what: string): HTMLElement | null {
+  const l = importedLink(from);
+  if (!l) return null;
+  const title = `${what} — ${l.label} 에서 옮겨 온 기록이에요`;
+  return l.href ? el('a', { class: 'aj-imp', href: l.href, target: '_blank', rel: 'noopener noreferrer', title }, '옮겨 옴')
+    : el('span', { class: 'aj-imp', title }, '옮겨 옴');
+}
+/** 계획 항목에서 세션을 연다 — 그 항목의 이름으로 프로젝트를 만들어 세션을 띄우고, 그 프로젝트를 이 항목의 실행으로 잇는다(via session). */
+async function openItemSession(b: HTMLButtonElement, x: J): Promise<void> {
+  if (b.disabled) return;
+  b.disabled = true;
+  let made: Awaited<ReturnType<typeof spawnSession>> = null;
+  try { made = await spawnSession(sessionPromptFor(x), { projectName: x.statement }); }
+  catch (e) { toast(errText(e), true); }
+  if (!made) { b.disabled = false; return; }   // 까닭은 spawnSession(또는 위)이 이미 말했다
+  const pid = Number(made.session?.projectId) || 0;
+  if (pid) await post(`/api/ui/record/plan/items/${x.id}/links`, { add_project_ids: [pid], via: 'session' })
+    .catch((e) => toast(`세션은 열었지만 이 항목에 잇지 못했어요. 서랍에서 찾아 이어 주세요. ${errText(e)}`, true));
+  else toast('세션은 열었어요. 프로젝트가 생기면 서랍에서 찾아 이어 주세요.');
+  location.hash = '#/s/' + encodeURIComponent(made.id);
+}
+
 const readLines = (lines: readonly Line[], check: boolean): HTMLElement =>
   el('ul', { class: 'aj-read' }, lines.map((l) => el('li', { class: `${l.depth ? 'd1' : ''}${l.done ? ' done' : ''}` },
     check ? el('i', { class: `aj-mark${l.done ? ' on' : ''}`, 'aria-label': l.done ? '끝냄' : '안 끝냄' }, l.done ? icon('check') : null) : null,
@@ -349,7 +373,10 @@ async function itemDrawer(id: number, cycles: Cycle[], goals: J[]): Promise<HTML
           el('a', { class: 'aj-row-t', href: `#/projects/${p.level === 'project' ? p.id : p.parent_id ?? p.id}` }, el('strong', {}, p.name), el('small', {}, [p.parent_name, VIA[p.linked_via] ?? '', p.status_category === 'done' ? '끝남' : ''].filter(Boolean).join(' · '))),
           el('button', { type: 'button', class: 'ag-x', 'aria-label': '이 실행을 떼기', title: '떼기', onclick: () => { void send(null, () => post(`/api/ui/record/plan/items/${id}/links`, { remove_project_ids: [p.id] }), '뗐어요'); } }, icon('x'))))))
         : el('p', { class: 'ag-mute' }, '붙은 실행이 없어요. 세션 없이 하는 일이면 없는 것이 맞아요.'),
-      search, found),
+      search, found,
+      ['proposed', 'planned', 'active'].includes(x.status) ? el('div', { class: 'aj-sess' },
+        btn('이 항목으로 세션 열기', (e) => { void openItemSession(e.currentTarget as HTMLButtonElement, x); }, '', 'plus'),
+        el('small', { class: 'ag-mute' }, '항목 이름으로 프로젝트를 만들어 세션을 열고, 그 프로젝트를 이 항목의 실행으로 이어요.')) : null),
     (x.scrum_lines as J[]).length ? el('div', { class: 'ag-sec' }, el('h4', {}, '스크럼에 적힌 줄'),
       el('div', { class: 'aj-rows' }, (x.scrum_lines as J[]).map((l) => el('div', { class: 'aj-row' }, face(l.owner), el('strong', {}, l.body), el('span', { class: 'aj-row-r' }, shortDay(l.day), l.done ? ' · 끝냄' : ''))))) : null,
     (x.carried_chain as J[]).length ? el('p', { class: 'ag-mute' }, `이 일은 ${(x.carried_chain as J[]).length + 1}주기째예요(${(x.carried_chain as J[]).map((c) => c.cycle_title).filter(Boolean).reverse().join(' → ')}).`) : null,
@@ -482,7 +509,8 @@ async function renderScrum(stage: HTMLElement, params: URLSearchParams): Promise
           const ratio = e ? doneRatio(e.plan) : null;
           return el('div', { class: `aj-cell${d === today ? ' today' : ''}${e ? '' : ' none'}` },
             e ? [ratio != null ? el('i', { class: 'ag-bar', title: `${Math.round(ratio * 100)}% 끝냄` }, el('i', { class: 'ag-bar-v', style: `width:${Math.round(ratio * 100)}%` })) : null,
-              readLines(e.plan, true), e.extra.length ? el('div', { class: 'aj-extra' }, readLines(e.extra, false)) : null, e.note_md ? el('p', { class: 'aj-note' }, e.note_md) : null]
+              readLines(e.plan, true), e.extra.length ? el('div', { class: 'aj-extra' }, readLines(e.extra, false)) : null, e.note_md ? el('p', { class: 'aj-note' }, e.note_md) : null,
+              importedMark(e.imported_from, `${o.name}의 ${dayLabel(d)} 스크럼`)]
               : el('small', {}, d > today ? '' : d === today ? '아직 쓰지 않았어요.' : '쓰지 않았어요.'),
             o.id === me && d <= today ? el('button', { type: 'button', class: 'aj-link aj-cell-e', onclick: () => go(href({ d })) }, e ? '고치기' : '쓰기') : null);
         }))))
@@ -539,7 +567,7 @@ async function renderRetro(stage: HTMLElement, params: URLSearchParams): Promise
         el('div', { class: 'aj-kpt' }, KPT.map((k) => el('section', { class: 'aj-pane' }, el('h3', {}, k.label, el('small', {}, k.hint)), eds[k.key].node)))),
       el('section', { class: 'ag-sect' }, el('h2', { class: 'ag-sh' }, '팀 회고', el('small', {}, `${authors.length}명이 썼어요`)),
         authors.length ? el('div', { class: 'aj-kpt' }, KPT.map((k) => el('section', { class: 'ag-tile aj-kcol' }, el('h3', {}, k.label, el('small', {}, k.hint)),
-          authors.filter((a) => (a[k.key] ?? []).length).map((a) => el('div', { class: 'aj-prev' }, el('span', { class: 'aj-who' }, face(a.author), a.author?.name), readLines(a[k.key], false))))))
+          authors.filter((a) => (a[k.key] ?? []).length).map((a) => el('div', { class: 'aj-prev' }, el('span', { class: 'aj-who' }, face(a.author), a.author?.name, importedMark(a.imported_from, `${a.author?.name ?? ''}의 회고`)), readLines(a[k.key], false))))))
           : el('div', { class: 'ag-tile' }, empty('이 주기에는 아직 아무도 회고를 쓰지 않았어요.')))),
     side));
   replaceKids(stage, ...kids);

@@ -30,9 +30,24 @@ const ITEM_CLEARABLE = ['detail_md', 'goal_id', 'measure_id', 'priority', 'due_o
  *  «제안 → 버림 → 계획» 처럼 돌아가는 길로 자기 제안을 스스로 계획으로 만들지 못하게, 막을 것을 적지 않고 되는 것만 적는다(격리 검토 2026-12-07). */
 const AGENT_MOVES: Readonly<Record<string, readonly string[]>> = { proposed: ['dropped'], planned: ['active', 'done', 'dropped', 'carried_over'], active: ['done', 'dropped', 'carried_over'] };
 const LINES_MAX = 200, LINE_BODY_MAX = 2000;
+/** 옮겨 적기 한 번에 받는 스크럼 · 회고의 수 — 넉 달 치 한 팀(사람 다섯 × 영업일 90)이 한 번에 들어간다. */
+const IMPORT_MAX = 500;
+/** 옮겨 적기 한 번의 줄 수 · 메모 길이 — 한 트랜잭션이 잠금을 오래 쥐지 않게(넉 달 치 한 팀이 수천 줄이다). */
+const IMPORT_LINES_MAX = 10_000, IMPORT_NOTE_MAX = 8_000;
 
 // ---------- 날짜 — 'YYYY-MM-DD' 글자로 다룬다(시간대와 무관한 달력 날짜) ----------
-const isDay = (x: unknown): x is string => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(`${x}T00:00:00Z`));
+/** 'YYYY-MM-DD' 이고 달력에 있는 날 — Date.parse 는 2/30 을 3/2 로 굴려 받으므로 되돌려 같은지 본다(없는 날이 DB 오류로 가지 않게). */
+const isDay = (x: unknown): x is string => {
+  if (typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x)) return false;
+  const t = Date.parse(`${x}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === x;
+};
+/** 시각(ISO) — 옮겨 온 글을 처음 쓴 때. */
+const isTime = (x: unknown): x is string => typeof x === 'string' && isDay(x.slice(0, 10)) && x[10] === 'T' && !Number.isNaN(Date.parse(x));
+/** 번호(양의 정수) — 글자 · 객체가 bigint 칸까지 가서 DB 오류가 되지 않게. */
+const isId = (x: unknown): boolean => (typeof x === 'number' || (typeof x === 'string' && /^\d+$/.test(x))) && Number.isSafeInteger(Number(x)) && Number(x) > 0;
+/** 주인의 꼴 — {member} · {agent}(목록 · none 은 주인이 아니다). */
+const isOwnerArg = (x: unknown): boolean => !!x && typeof x === 'object' && !Array.isArray(x) && !(x as V).none && (typeof (x as V).member === 'string' || typeof (x as V).agent === 'string');
 const addDays = (d: string, n: number): string => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string): number => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
 /** 그 날이 든 주의 월요일. */
@@ -293,7 +308,9 @@ export function registerPlan(def: Def): void {
     for (const e of entries) {
       const of = (section: string): Row[] => lines.filter((l: V) => Number(l.entry_id) === Number(e.id) && l.section === section)
         .map((l: V) => ({ ...lineView(l), first_day: day(l.first_day), plan_item_id: l.plan_item_id, plan_item_statement: l.plan_item_statement }));
-      out.push({ id: e.id, owner: await face(q, e.owner, faces), day: day(e.day), note_md: e.note_md, written_at: e.written_at, plan: of('plan'), extra: of('extra') });
+      out.push({ id: e.id, owner: await face(q, e.owner, faces), day: day(e.day), note_md: e.note_md, written_at: e.written_at, plan: of('plan'), extra: of('extra'),
+        //  옮겨 온 것(슬랙 스레드 등에서 관리자가 옮겨 적은 것)이면 어디서 · 누가 — 화면이 «옮겨 옴» 으로 원문을 가리킨다.
+        imported_from: e.imported_from ?? null, imported_by: e.imported_by ?? null });
     }
     return { as_of: today, from, to, me: actorOf(c), entries: out };
   });
@@ -306,8 +323,9 @@ export function registerPlan(def: Def): void {
     const group = async (notes: Row[]): Promise<Row[]> => {
       const by = new Map<string, Row>();
       for (const n of notes) {
-        const a = by.get(n.author) ?? { author: await face(q, n.author, faces), keep: [], problem: [], tries: [] };
+        const a = by.get(n.author) ?? { author: await face(q, n.author, faces), keep: [], problem: [], tries: [], imported_from: null };
         by.set(n.author, a);
+        if (n.imported_from && !a.imported_from) a.imported_from = n.imported_from;   // 옮겨 온 회고면 어디서(원문)
         a[n.kind === 'try' ? 'tries' : n.kind].push({ ...lineView(n), carried_from_id: n.carried_from_id });
       }
       return [...by.values()];
@@ -527,9 +545,14 @@ export function registerPlan(def: Def): void {
     //  끝냄 표시만 — 날을 가리지 않는다(직전 영업일의 줄을 오늘 체크한다). 자기 줄만.
     const checked: number[] = [];
     for (const x of i.check ?? []) {
-      const l = (await q.one(`SELECT l.id, l.done, e.owner FROM scrum_line l JOIN scrum_entry e ON e.id = l.entry_id WHERE l.id=$1`, [x.id])) ?? fail('not_found', `스크럼 줄 ${x.id} 없음`);
+      const l = (await q.one(`SELECT l.id, l.done, l.entry_id, e.owner, e.imported_from FROM scrum_line l JOIN scrum_entry e ON e.id = l.entry_id WHERE l.id=$1`, [x.id])) ?? fail('not_found', `스크럼 줄 ${x.id} 없음`);
       if (l.owner !== me) fail('not_yours', `스크럼 줄 ${x.id} 는 ${l.owner} 의 것이다 — 자기 줄만 고친다`);
-      if (l.done !== x.done) { await q.upd('scrum_line', { id: l.id }, { done: x.done, done_at: x.done ? c.now : null }); checked.push(Number(l.id)); }
+      if (l.done !== x.done) {
+        await q.upd('scrum_line', { id: l.id }, { done: x.done, done_at: x.done ? c.now : null });
+        //  옮겨 온 하루를 주인이 고쳤다 — 이제 주인의 것이다(옮겨 적기의 replace 가 이 표시를 덮지 않게 옮겨 온 표를 뗀다).
+        if (l.imported_from) await q.upd('scrum_entry', { id: l.entry_id }, { imported_from: null, imported_by: null, updated_at: c.now });
+        checked.push(Number(l.id));
+      }
     }
     if (checked.length) out.checked = checked;
     if (i.plan === undefined && i.extra === undefined && i.note_md === undefined && !(i.clear ?? []).length) return out;
@@ -539,7 +562,8 @@ export function registerPlan(def: Def): void {
     for (const x of [...(i.plan ?? []), ...(i.extra ?? [])]) if (x.first_day != null && !isDay(x.first_day)) fail('invalid', 'first_day 는 YYYY-MM-DD 다');
     await serialize(q, `scrum:${me}:${d}`);
     let e = await q.one(`SELECT * FROM scrum_entry WHERE owner=$1 AND day=$2::date`, [me, d]);
-    const epatch: Row = { updated_at: c.now };
+    //  주인이 적으면 옮겨 온 표를 뗀다 — 옮겨 온 그대로인 것만 «옮겨 온 것» 이다(옮겨 적기가 주인의 손질을 덮지 않게).
+    const epatch: Row = { updated_at: c.now, imported_from: null, imported_by: null };
     if (i.note_md !== undefined) epatch.note_md = i.note_md;
     if ((i.clear ?? []).includes('note_md')) epatch.note_md = null;
     if (!e?.written_at && (i.plan ?? []).length) epatch.written_at = c.now;
@@ -573,7 +597,7 @@ export function registerPlan(def: Def): void {
       const n = (await q.one(`SELECT id, author, kind, done FROM retro_note WHERE id=$1`, [x.id])) ?? fail('not_found', `회고 줄 ${x.id} 없음`);
       if (n.author !== me) fail('not_yours', `회고 줄 ${x.id} 는 ${n.author} 의 것이다 — 자기 줄만 고친다`);
       if (n.kind !== 'try') fail('invalid', `회고 줄 ${x.id} 는 Try 가 아니다 — 지켰다 표시는 Try 에만 단다`);
-      if (n.done !== x.done) { await q.upd('retro_note', { id: n.id }, { done: x.done, done_at: x.done ? c.now : null }); checked.push(Number(n.id)); }
+      if (n.done !== x.done) { await q.upd('retro_note', { id: n.id }, { done: x.done, done_at: x.done ? c.now : null, imported_from: null, imported_by: null }); checked.push(Number(n.id)); }
     }
     if (checked.length) out.checked = checked;
     if (i.keep === undefined && i.problem === undefined && i.tries === undefined) return out;
@@ -585,10 +609,119 @@ export function registerPlan(def: Def): void {
       if (incoming === undefined) continue;
       const existing = await q.all(`SELECT * FROM retro_note WHERE cycle_id=$1 AND author=$2 AND kind=$3`, [cy.id, me, kind]);
       lineIds[kind === 'try' ? 'tries' : kind] = await syncLines(q, 'retro_note', { cycle_id: cy.id, author: me, kind }, existing, incoming, c.now,
-        (x, old) => (kind === 'try' ? { carried_from_id: x.carried_from_id === undefined ? old?.carried_from_id ?? null : x.carried_from_id } : {}));
+        (x, old) => ({ imported_from: null, imported_by: null, ...(kind === 'try' ? { carried_from_id: x.carried_from_id === undefined ? old?.carried_from_id ?? null : x.carried_from_id } : {}) }));
     }
     const n = await q.one(`SELECT count(*) FILTER (WHERE kind='keep')::int AS keep, count(*) FILTER (WHERE kind='problem')::int AS problem, count(*) FILTER (WHERE kind='try')::int AS tries
                              FROM retro_note WHERE cycle_id=$1 AND author=$2`, [cy.id, me]);
     return { ...out, cycle_id: cy.id, keep: n.keep, problem: n.problem, tries: n.tries, line_ids: lineIds };
+  });
+
+  // 옮겨 적기 — 다른 곳(슬랙 스레드 · 시트)에 적어 온 스크럼 · 회고를 그 주인의 것으로 옮긴다. 남의 기록을 적는 길이라 관리자만 한다
+  //  (관리자의 신원으로 — 관리자가 시킨 대화 세션 포함). 에이전트는 못 한다(관리자의 신원으로 돌아도).
+  //  주인의 것은 덮지 않는다 — 주인이 이 앱에서 직접 적었거나, 옮겨 온 것을 주인이 손댔으면(스크럼 · 회고 쓰기가 옮겨 온 표를 뗀다) 건너뛰고 까닭을 돌려준다.
+  //  옮겨 온 그대로인 것만 replace 로 갈아 끼운다 — 같은 것을 두 번 옮겨도 겹치지 않는다.
+  //  어디서(imported_from — 원문 주소 · 출처) · 누가(imported_by) 옮겼는지 남기고, 화면은 그 줄을 «옮겨 옴» 으로 보인다.
+  def('plan_import', W, async (q, c, i) => {
+    if (c.agent) fail('forbidden', '옮겨 적기는 관리자가 한다 — 에이전트는 자기 스크럼 · 회고만 적는다(scrum_write · retro_write)');
+    if (!c.admin) fail('forbidden', '옮겨 적기는 관리자만 한다 — 남의 스크럼 · 회고를 그 사람의 것으로 적는 길이다');
+    const scrum: V[] | undefined = i.scrum, retro: V[] | undefined = i.retro;
+    const m = missing();
+    m.req(typeof i.source === 'string' && i.source.trim() && i.source.length <= 500, 'source', '어디서 옮기나(예: 슬랙 #애자일 · 500자까지)');
+    m.req(scrum !== undefined || retro !== undefined, 'scrum | retro', '옮길 스크럼 · 회고');
+    if (scrum !== undefined) m.req(Array.isArray(scrum) && scrum.length <= IMPORT_MAX, 'scrum', `스크럼 목록(${IMPORT_MAX}개까지)`);
+    if (retro !== undefined) m.req(Array.isArray(retro) && retro.length <= IMPORT_MAX, 'retro', `회고 목록(${IMPORT_MAX}개까지)`);
+    const S: V[] = Array.isArray(scrum) ? scrum : [], RT: V[] = Array.isArray(retro) ? retro : [];
+    const count = (xs: V): number => (Array.isArray(xs) ? xs.length : 0);
+    const total = S.reduce((n, x) => n + count(x?.plan) + count(x?.extra), 0) + RT.reduce((n, x) => n + count(x?.keep) + count(x?.problem) + count(x?.tries), 0);
+    m.req(total <= IMPORT_LINES_MAX, 'scrum · retro 의 줄', `한 번에 ${IMPORT_LINES_MAX.toLocaleString()}줄까지(${total.toLocaleString()}줄) — 나눠서 옮긴다`);
+    const ref = (x: V, at: string): void => { if (x?.ref !== undefined) m.req(typeof x.ref === 'string' && x.ref.trim() && x.ref.length <= 500, `${at}.ref`, '원문 주소 · 출처(500자까지)'); };
+    const when = (x: V, at: string): void => { if (x?.written_at !== undefined) m.req(isTime(x.written_at), `${at}.written_at`, '처음 쓴 시각(ISO)'); };
+    const lineFields = (xs: V, at: string): void => {
+      for (const [n, l] of (Array.isArray(xs) ? xs : []).entries()) {
+        if (l?.done_at !== undefined) m.req(isTime(l.done_at), `${at}[${n}].done_at`, '끝낸 시각(ISO)');
+        if (l?.first_day !== undefined && l.first_day !== null) m.req(isDay(l.first_day), `${at}[${n}].first_day`, 'YYYY-MM-DD');
+        if (l?.plan_item_id !== undefined && l.plan_item_id !== null) m.req(isId(l.plan_item_id), `${at}[${n}].plan_item_id`, '계획 항목 번호');
+      }
+    };
+    for (const [n, x] of S.entries()) {
+      const at = `scrum[${n}]`;
+      m.req(isOwnerArg(x?.owner), `${at}.owner`, '{member} · {agent} — 누구의 스크럼인가');
+      m.req(isDay(x?.day), `${at}.day`, '달력에 있는 날 YYYY-MM-DD');
+      checkLines(m, x?.plan, `${at}.plan`); checkLines(m, x?.extra, `${at}.extra`);
+      lineFields(x?.plan, `${at}.plan`); lineFields(x?.extra, `${at}.extra`);
+      if (x?.note_md !== undefined) m.req(typeof x.note_md === 'string' && x.note_md.length <= IMPORT_NOTE_MAX, `${at}.note_md`, `메모(${IMPORT_NOTE_MAX.toLocaleString()}자까지)`);
+      m.req(count(x?.plan) || count(x?.extra) || (typeof x?.note_md === 'string' && x.note_md.trim()), `${at}.plan | extra | note_md`, '옮길 내용(줄 하나 이상 또는 메모)');
+      when(x, at); ref(x, at);
+    }
+    for (const [n, x] of RT.entries()) {
+      const at = `retro[${n}]`;
+      m.req(isOwnerArg(x?.author), `${at}.author`, '{member} · {agent} — 누구의 회고인가');
+      m.req(x?.cycle_id != null ? isId(x.cycle_id) : isDay(x?.on), `${at}.cycle_id | on`, '주기 번호 또는 그 주기에 든 날(YYYY-MM-DD)');
+      for (const k of ['keep', 'problem', 'tries']) { checkLines(m, x?.[k], `${at}.${k}`); lineFields(x?.[k], `${at}.${k}`); }
+      m.req(count(x?.keep) + count(x?.problem) + count(x?.tries) > 0, `${at}.keep | problem | tries`, '옮길 줄 하나 이상');
+      when(x, at); ref(x, at);
+    }
+    m.stop('옮겨 적으려면');
+    const me = actorOf(c), source = String(i.source).trim(), dry = !!i.dry_run, replace = !!i.replace;
+    const lineRow = (l: V, n: number, at: string): Row => {
+      const done = !!l.done;
+      return { seq: n, body: String(l.body).trim(), depth: n > 0 && l.depth ? 1 : 0, done, done_at: done ? (l.done_at ?? at) : null };
+    };
+    const out: Row = { dry_run: dry, scrum: { created: 0, replaced: 0, skipped: [] as Row[] }, retro: { created: 0, replaced: 0, skipped: [] as Row[] } };
+    //  주인 · 주기를 먼저 풀고(같은 사람의 같은 날이 두 번 오면 거절 — 뒤의 것이 앞의 것을 «옮겨 온 것» 으로 읽어 셈이 어긋난다),
+    //  잠금 열쇠 차례로 적는다(옮겨 적기 둘이 동시에 돌아도 서로 다른 차례로 잠가 교착하지 않게).
+    const seen = new Set<string>();
+    const scrumJobs: Array<{ x: V; owner: string }> = [];
+    for (const x of S) {
+      const owner = (await ownerOf(q, x.owner)) as string;
+      if (seen.has(`s|${owner}|${x.day}`)) fail('invalid', `${owner} 의 ${x.day} 스크럼이 두 번 왔다 — 한 날은 한 번만 옮긴다`);
+      seen.add(`s|${owner}|${x.day}`);
+      scrumJobs.push({ x, owner });
+    }
+    const retroJobs: Array<{ x: V; author: string; cy: Row }> = [];
+    for (const x of RT) {
+      const author = (await ownerOf(q, x.author)) as string;
+      const cy = (await cycleFor(q, c, x.cycle_id ?? null, x.cycle_id != null ? null : x.on)) ?? fail('not_found', `${x.on} 을 품은 주기가 없다 — plan_cycle_set {period_start} 로 주기를 먼저 만든다`);
+      if (seen.has(`r|${cy.id}|${author}`)) fail('invalid', `${author} 의 주기 «${cy.title}» 회고가 두 번 왔다 — 한 주기는 한 번만 옮긴다`);
+      seen.add(`r|${cy.id}|${author}`);
+      retroJobs.push({ x, author, cy });
+    }
+    scrumJobs.sort((a, b) => `${a.owner}:${a.x.day}`.localeCompare(`${b.owner}:${b.x.day}`));
+    retroJobs.sort((a, b) => Number(a.cy.id) - Number(b.cy.id) || a.author.localeCompare(b.author));
+
+    for (const { x, owner } of scrumJobs) {
+      const lines = [...(x.plan ?? []), ...(x.extra ?? [])];
+      for (const id of new Set(lines.map((l: V) => l.plan_item_id).filter((v: V) => v != null).map(Number)))
+        if (!(await q.one(`SELECT 1 AS x FROM plan_item WHERE id=$1`, [id]))) fail('not_found', `계획 항목 ${id} 없음`);
+      await serialize(q, `scrum:${owner}:${x.day}`);
+      const e = await q.one(`SELECT * FROM scrum_entry WHERE owner=$1 AND day=$2::date`, [owner, x.day]);
+      if (e && !e.imported_from) { out.scrum.skipped.push({ owner, day: x.day, why: 'own', note: '주인이 이 앱에서 적었거나 손댄 스크럼이다 — 덮지 않는다' }); continue; }
+      if (e && !replace) { out.scrum.skipped.push({ owner, day: x.day, why: 'imported', note: '이미 옮겨 온 것이 있다 — 갈아 끼우려면 replace:true' }); continue; }
+      out.scrum[e ? 'replaced' : 'created'] += 1;
+      if (dry) continue;
+      const at = x.written_at ?? c.now;
+      const row: Row = { note_md: typeof x.note_md === 'string' && x.note_md.trim() ? x.note_md : null, written_at: at, imported_from: x.ref?.trim() || source, imported_by: me, updated_at: c.now };
+      const entry = e ? await q.upd('scrum_entry', { id: e.id }, row) : await q.ins('scrum_entry', { owner, day: x.day, ...row, created_at: c.now });
+      if (e) await q.del('scrum_line', { entry_id: e.id });
+      for (const section of ['plan', 'extra'] as const)
+        for (const [n, l] of ((x[section] ?? []) as V[]).entries())
+          await q.ins('scrum_line', { entry_id: entry.id, section, ...lineRow(l, n, at), first_day: l.first_day ?? null, plan_item_id: l.plan_item_id ?? null, created_at: c.now });
+    }
+
+    for (const { x, author, cy } of retroJobs) {
+      await serialize(q, `retro:${cy.id}:${author}`);
+      const ex = await q.all(`SELECT id, imported_from FROM retro_note WHERE cycle_id=$1 AND author=$2`, [cy.id, author]);
+      if (ex.some((r: V) => !r.imported_from)) { out.retro.skipped.push({ author, cycle_id: cy.id, why: 'own', note: '주인이 이 앱에서 적었거나 손댄 회고가 있다 — 덮지 않는다' }); continue; }
+      if (ex.length && !replace) { out.retro.skipped.push({ author, cycle_id: cy.id, why: 'imported', note: '이미 옮겨 온 것이 있다 — 갈아 끼우려면 replace:true' }); continue; }
+      out.retro[ex.length ? 'replaced' : 'created'] += 1;
+      if (dry) continue;
+      const at = x.written_at ?? c.now;
+      for (const r of ex) await q.del('retro_note', { id: r.id });
+      for (const [kind, xs] of [['keep', x.keep], ['problem', x.problem], ['try', x.tries]] as Array<[string, V[] | undefined]>)
+        for (const [n, l] of (xs ?? []).entries())
+          await q.ins('retro_note', { cycle_id: cy.id, author, kind, ...lineRow(l, n, at), imported_from: x.ref?.trim() || source, imported_by: me, created_at: at });
+    }
+    if (dry) out.note = '세어 보기만 했다 — 아무것도 적지 않았다(dry_run)';
+    return out;
   });
 }

@@ -698,6 +698,19 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
     },
   },
+  {
+    name: "plan_import", tool: "plan_import", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/plan/import" },
+    title: "스크럼 · 회고 옮겨 적기",
+    description: "다른 곳(슬랙 스레드 · 시트)에 적어 온 스크럼 · 회고를 그 주인의 것으로 옮겨 적는다 — 관리자만(관리자가 시킨 대화 세션 포함) · 에이전트는 못 한다. 주인의 것은 덮지 않고 건너뛴다(skipped · why 'own') — 주인이 이 앱에서 적었거나, 옮겨 온 것을 주인이 손댄 것(끝냄 표시 포함). 옮겨 온 그대로인 것은 replace:true 일 때만 갈아 끼운다(같은 것을 두 번 옮겨도 겹치지 않는다). 한 사람의 같은 날(회고는 같은 주기)은 한 번에 한 번만 · 한 번에 500개 · 10,000줄까지. 어디서(ref · 없으면 source) · 누가 옮겼는지 남고, 화면은 «옮겨 옴» 으로 원문을 가리킨다. 회고는 그 주기가 먼저 있어야 한다(plan_cycle_set). dry_run 이면 세어 보기만 한다.",
+    input: {
+      source: str("어디서 옮기나 — 출처 이름(예: 슬랙 #애자일)"),
+      scrum: objs("스크럼 [{owner:{member}|{agent}, day, plan?:[{body, depth?, done?, done_at?, first_day?, plan_item_id?}], extra?:[같은 꼴], note_md?, written_at?(처음 쓴 시각 ISO), ref?(원문 주소)}]"),
+      retro: objs("회고 [{author:{member}|{agent}, cycle_id? | on?(그 주기에 든 날), keep?:[{body, depth?}], problem?:[같은 꼴], tries?:[{body, depth?, done?}], written_at?, ref?}]"),
+      replace: bool("이미 옮겨 온 것을 갈아 끼운다(주인이 직접 적은 것은 이래도 덮지 않는다)"),
+      dry_run: bool("세어 보기만 하고 적지 않는다"),
+      op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
+    },
+  },
 ];
 
 /** 세션(MCP)에 싣는 기록 도구의 이름 — 에이전트 기록이 꺼진 워크스페이스(기본)에서는 싣지 않는다(record.ts 가 mcp-surface 에 건다). 사람 화면 전용은 여기 없다. */
