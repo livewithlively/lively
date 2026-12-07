@@ -1025,6 +1025,41 @@ export async function removeMember(id: string, actor?: string, source?: string):
   // person 행은 보존(아이템 actor 참조 무결성) — 멤버 제거는 org_member 에서만. 신원 정리는 별도 큐레이션.
 }
 
+/** 바깥 서비스의 사람에 이어진 구성원 — id 와 표시 이름뿐이다(이메일 · 다른 신원 · 권한은 싣지 않는다). */
+export interface IdentityMember { id: string; display_name: string | null }
+
+/**
+ * 바깥 서비스의 사람(system · external_id) → 구성원. 신원 표(person_identity)에서 관리자가 확인한(confirmed) 것만 · 지금 워크스페이스의
+ *  활성 구성원만 · 그 바깥 id 에 구성원이 **정확히 한 명**일 때만 싣는다(둘 이상이면 싣지 않는다 — 누구인지 고르지 않는다).
+ *  다리의 실행자 찾기(org/bridge/core.ts memberByIdentity)와 능력 org_member_by_identity 가 이 질의 하나를 같이 쓴다.
+ *  instance — 주면 그 instance 로 적힌 신원과 instance 가 안 적힌 신원만 본다. 신원의 열쇠는 (system, external_id)이고 instance 는
+ *   덧붙은 표시라(관리자가 손으로 이은 신원은 대개 비어 있다) 안 적힌 행은 버리지 않는다.
+ */
+export async function membersByIdentity(
+  system: string, externalIds: readonly string[], opts: { instance?: string | null } = {},
+): Promise<Map<string, IdentityMember>> {
+  const out = new Map<string, IdentityMember>();
+  const ids = [...new Set(externalIds)];
+  if (!ids.length) return out;
+  //  구성원 행은 지금 워크스페이스의 것만 — getMember 와 같은 조건(매니지드는 구성원 행이 워크스페이스마다 따로다. 접기가 남긴 짝이 있으면
+  //   조건 없는 조회는 남의 워크스페이스 행을 집는다 · 워크스페이스 둘 시험이 잡았다).
+  const rows = (await itemsPool.query(
+    `SELECT DISTINCT pi.external_id, om.id, om.display_name FROM person_identity pi
+       JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}
+      WHERE pi.system = $1 AND pi.external_id = ANY($2::text[]) AND pi.state = 'confirmed' AND om.state = 'active'
+        AND ($3::text IS NULL OR pi.instance IS NULL OR pi.instance = $3::text)`,
+    [system, ids, opts.instance || null])).rows as Array<{ external_id: string; id: string; display_name: string | null }>;
+  const dup = new Set<string>();
+  for (const r of rows) {
+    const ext = String(r.external_id);
+    const hit = out.get(ext);
+    if (dup.has(ext)) continue;
+    if (hit && hit.id !== String(r.id)) { out.delete(ext); dup.add(ext); continue; }
+    out.set(ext, { id: String(r.id), display_name: r.display_name ?? null });
+  }
+  return out;
+}
+
 // 신원 '해제' 동기(#541) — identities 에서 뺀 행은 person_identity 에서도 지워야 커넥터 액터/어사이니
 //  해소(person_identity JOIN org_member)에 실제 반영된다(syncMemberToPerson 은 upsert-only 라 잔존).
 //  가드: 이 멤버 소유(person_id=id) + origin IN (manual, email-join) — 수동 매핑과 그로부터 파생된 이메일
