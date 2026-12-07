@@ -11,6 +11,8 @@
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
 import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.js'; // #/welcome 처음 설정(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
+import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
+import { planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기까지, 앱에서는 소개부터
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
@@ -821,7 +823,14 @@ export async function bootV2(): Promise<void> {
   //   (원준님 신고 2026-08-27 — 데스크톱 앱에서 워크스페이스 전환 중). 전환은 처음 오는 것이 아니라
   //   있던 곳으로 가는 것이다 — 그 자리는 홈이어야 한다. 필요한 사람에겐 홈의 «이어서 하기»가 남는다.
   //  (전환 표식 wsSwitched 는 부팅 맨 앞에서 한 번 읽어 둔다 — 이 함수 머리 참조.)
-  if (!boot && !wsSwitched && state.me && state.me.first_run === true && !onboardingDone()) {
+  //  ★ #5965 — 앱 문. 가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다(v2/app-gate.ts).
+  //   · 브라우저 + 아직 앱을 거치지 않은 사람 → 처음 설정으로 보내지 않고 **홈에 세운 뒤** 그 위에 모달을 띄워 잠근다.
+  //   · 앱 + 소개를 아직 안 넘긴 처음 오는 사람 → 홈 위에 소개 모달, 넘기면 처음 설정의 다음 장면으로.
+  //   문 상태는 계정 서버가 준다 — 한도(3.5초) 안에 못 읽으면 종전대로 간다(잠그지 않는다). 계정 체계가 없는 워크스페이스는 묻지 않는다.
+  const gateBoot = await planAppGate();
+  const gateMode = wsSwitched && gateBoot.plan.mode === 'app-intro' ? 'none' : gateBoot.plan.mode;   // 전환해 온 부팅은 «처음» 이 아니다(#2171)
+  if (gateMode !== 'none') { if (boot && routeKey(boot) === 'raw:welcome') boot = null; }
+  else if (!boot && !wsSwitched && state.me && state.me.first_run === true && !onboardingDone()) {
     boot = '#/welcome';
     markWelcomeSeen();
   }
@@ -887,9 +896,21 @@ export async function bootV2(): Promise<void> {
     const back = tabsApi.active().route || '#/';
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
     openWelcomeFilm(openFilm);
-  } else {
+  } else if (gateMode === 'none') {
     // #5598 — 아직 확인하지 않은 사람에게 한 번. 처음 설정 · 앱 전체 화면 같은 지나가는 자리에선 셸로 돌아올 때까지 미룬다(share-guide.ts).
     void maybeShowShareGuide();
+  }
+  //  #5965 «창은 하나» — 앱의 «이 컴퓨터 설정…»(트레이 · 메뉴)은 설정 창의 «이 컴퓨터» 를 연다. 다리가 없으면(브라우저 · 구 앱) 아무 일도 없다.
+  onOpenComputerSettings(() => openMeModal({ tab: 'computer' }));
+  //  #5965 — 앱 문 모달. 셸이 다 선 뒤에 그 위로 띄운다(뒤 화면은 보이되 조작할 수 없다). 같은 안내 카드가 모달 안에 있으니 위의 자동 안내는 건너뛴다.
+  if (gateMode !== 'none') {
+    startAppGate({
+      gate: gateBoot.gate, plan: gateBoot.plan,
+      shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
+      //  앱에서 소개를 넘겼다 → 처음 설정의 다음 장면으로(이름 → 파일 → AI 연결 → 외부 앱 연결). resume=1 은 «사람이 연 것» 으로 통과시키는 표식이다(#2171).
+      onAppIntroDone: () => { location.hash = '#/welcome?resume=1'; },
+      onUnlock: () => { void maybeShowShareGuide(); },
+    });
   }
 
   window.addEventListener('hashchange', () => { histStamp(); void onHash(); });

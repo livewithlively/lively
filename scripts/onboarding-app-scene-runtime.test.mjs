@@ -9,6 +9,11 @@
 //   A8 desktop_seen_at 이 누르기 전(옛 값) → 접지 않는다           A9 [웹에서 계속] → 파일 올리기 · 떠난 뒤 묻기 0
 //   A9′ 기다리는 중 [← 이전]으로 떠나도 묻기 0(감시를 직접 멈추지 않는 길 — 장면 검사가 지킨다)
 //   A10 앱 안 대기열은 beforeunload 를 걸지 않는다
+//   (#5965 앱 문 — 홈 위 모달이 이미 «앱 받기» 를 거치게 한 사람. 서버의 남은 자리에 문 자리(state.gate)가 있다)
+//   A11 브라우저·맥 · 남은 자리 = 이름 · 문 자리 있음 → 이름 다음 = 파일 올리기(앱 장면을 다시 묻지 않는다)
+//   A12 그 뒤 저장하는 진행에도 문 자리가 그대로 남는다(지우면 다음에 열 때 다시 묻고, 앱의 소개 판정도 잃는다)
+//   A13 브라우저·맥 · 남은 자리 = 앱 장면 · 문 자리 있음 → 파일 올리기부터
+//   A14 문 자리가 깨짐(모르는 걸음) → 없는 것으로 · 종전대로 앱 장면
 //  단언은 부작용으로 — 보낸 요청(경로·몸)·내려받기 앵커 클릭(누른 그 순간인가)·그려진 장면(그 장면에만 있는 요소)·beforeunload 건 횟수.
 //  fail-first(2026-10-28 · 신규 장면이라 mutation 8발 — 각각 그 행만 빨갛다): 앱 안에서도 앱 장면 → A4·A5 · 리눅스에도 → A3 ·
 //   이어 열 때 landOn 빼기 → A5 · 접힘에서 시각 비교 빼기 → A8 · 떠나도 묻기 → A9′ · desktop_seen 안 보냄 → A4 ·
@@ -134,6 +139,31 @@ async function PAGE_MAIN() {
   await walkToAfterName(host);
   R.a3 = { scene: sceneOf(host) };
 
+  //  A11·A12 — 앱 문을 거친 사람이 브라우저로 왔다(남은 자리 = 이름 · 문 자리 handoff)
+  PROGRESS = { at: new Date().toISOString(), scene: "name", state: { scene: "name", gate: { step: "handoff", slide: 0 } } };
+  host = mount({ os: MAC });
+  await sleep(3500);
+  R.a11pre = { scene: sceneOf(host) };
+  reqs.length = 0;
+  { const n = host.querySelector("#nameIn"); if (n) n.value = "민"; host.querySelector("#nameGo")?.click(); }
+  await sleep(1500);
+  R.a11 = { scene: sceneOf(host), btn: host.querySelector("#appGet")?.textContent || "" };
+  const prog12 = reqs.filter((r) => r.path === "/api/ui/me/welcome/progress").pop();
+  R.a12 = { posted: !!prog12, gate: prog12 && prog12.body && prog12.body.state ? prog12.body.state.gate : undefined };
+  //  A13 — 남은 자리가 앱 장면인데 문 자리가 있다
+  PROGRESS = { at: new Date().toISOString(), scene: "desktop", state: { scene: "desktop", name: "민", nameSet: true, trail: ["intro", "name"], gate: { step: "handoff", slide: 0 } } };
+  host = mount({ os: MAC });
+  await sleep(3500);
+  R.a13 = { scene: sceneOf(host) };
+  //  A14 — 문 자리가 깨짐
+  PROGRESS = { at: new Date().toISOString(), scene: "name", state: { scene: "name", gate: { step: "nope", slide: 0 } } };
+  host = mount({ os: MAC });
+  await sleep(3500);
+  { const n = host.querySelector("#nameIn"); if (n) n.value = "민"; host.querySelector("#nameGo")?.click(); }
+  await sleep(400);
+  R.a14 = { scene: sceneOf(host) };
+  PROGRESS = null;
+
   //  A4 — 앱 안(처음부터)
   reqs.length = 0;
   host = mount({ os: MAC, desktop: true });
@@ -211,6 +241,16 @@ t("A9′ 기다리는 중 [← 이전]으로 떠나도 묻기 0", () => {
 t("A10 앱 안 대기열은 탭 닫기 경고를 걸지 않는다", () => {
   assert.equal(R.a10.guards, 0, "★ Electron 에서 닫기·종료가 조용히 막힌다");
 });
+t("A11 앱 문을 거친 사람 — 이름 다음은 파일 올리기(«앱 받기» 를 다시 묻지 않는다)", () => {
+  assert.equal(R.a11pre.scene, "name", `배선 — 남은 자리(이름)에서 열리지 않았다: ${R.a11pre.scene}`);
+  assert.equal(R.a11.scene, "upload", `★ 이미 앱을 거친 사람에게 다시 앱을 받으라고 한다: ${R.a11.scene} ${R.a11.btn}`);
+});
+t("A12 처음 설정이 저장해도 문 자리가 남는다", () => {
+  assert.equal(R.a12.posted, true, "배선 — 진행 저장이 나가지 않았다");
+  assert.deepEqual(R.a12.gate, { step: "handoff", slide: 0 }, `★ 저장하면서 문 자리를 지운다: ${JSON.stringify(R.a12.gate)}`);
+});
+t("A13 남은 자리 = 앱 장면 · 문 자리 있음 → 파일 올리기부터", () => { assert.equal(R.a13.scene, "upload", `★ 이어 연 자리: ${R.a13.scene}`); });
+t("A14 깨진 문 자리는 없는 것으로 — 종전대로 앱 장면", () => { assert.equal(R.a14.scene, "desktop", `깨진 값에 장면이 바뀌었다: ${R.a14.scene}`); });
 t("화면 오류 0", () => { assert.deepEqual(R.errors, []); });
 console.log(`onboarding-app-scene-runtime.test: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

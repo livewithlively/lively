@@ -445,6 +445,19 @@ export const welcomeCapabilities: Capability[] = [
       clear: z.boolean().optional().describe("true 면 저장된 진행을 지운다(처음부터 다시)"),
     }),
 
+  // ── ③′ 앱 문 상태(#5965) ──────────────────────────────────────────────────
+  //  웹 화면이 부팅 때 한 번 묻는다 — pending 이면 홈 위에 «동료 초대 → 앱 받기 → 소개» 모달을 띄우고 뒤 화면을 잠근다(web/v2/app-gate.ts).
+  //  판정은 계정 서버가 한다(멤버십의 app_gate). 여기는 읽어서 화면에 줄 모양으로만 고른다 — 못 읽으면 잠그지 않는다.
+  restRead("me_app_gate", "앱 문 상태",
+    "이 워크스페이스에서 내가 **데스크톱 앱을 한 번 거쳤는지**를 준다. state: pending(아직 — 웹 화면이 앱 받기 안내로 잠긴다) · " +
+    "done(거쳤다) · null(대상 아님 — 셀프호스트이거나 이 정책 전에 들어온 구성원). open_url 은 «앱에서 열기» 화면 주소다.",
+    [{ method: "GET", paths: ["/api/ui/me/app-gate"], parse: () => ({}) }],
+    async (_input: Record<string, unknown>, user: LivelyUser) => {
+      if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+      const { readAppGate } = await import("./managed-cp.js");
+      return readAppGate(user);
+    }, false, {}),
+
   // ── ④ 반영 ───────────────────────────────────────────────────────────────
   restRead("me_welcome_apply", "처음 설정 결과 반영",
     "처음 설정에서 사람이 정한 것을 **실제로 반영한다** — 부를 이름, 자료함 갈래 생성, 업무 방식과 결정 기록, " +
