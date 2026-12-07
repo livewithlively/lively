@@ -997,6 +997,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const tabTitles = new Map<TabKey, string>();
   //  탭이 스스로 단 얼굴(#4592) — 앱 아이콘 이름 하나가 그림과 색을 함께 정한다. 붙은 앱 탭이 쓴다(setTabFace). 없으면 종류의 기본.
   const tabFaces = new Map<TabKey, string>();
+  //  탭이 단 그림(웹 칸 = 그 사이트의 파비콘 · 원준 2026-12-07) — 열쇠마다 하나. 부품이 setTabFavicon 으로 적는다.
+  const tabFavs = new Map<TabKey, string>();
+  //  받지 못한 그림 주소 — 다시 그릴 때마다 같은 404 를 다시 부르지 않고 곧바로 종류 아이콘으로 선다.
+  const badFavs = new Set<string>();
   /** 그 탭 앞으로 만든 ctx — 셸이 쥔 한 벌에 **이 탭의 정체**만 얹는다. */
   function ctxFor(slot: TabKey): PartCtx {
     return {
@@ -1009,6 +1013,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         if (cur === next) return;                       // 같은 이름을 다시 적었다 — 띠를 다시 그릴 이유가 없다
         if (next) tabTitles.set(slot, next); else tabTitles.delete(slot);
         //  띠만 다시 그린다 — paintAll 이면 부품이 통째로 다시 서서 보던 자리가 튄다.
+        for (const z of ['main', 'side', 'bottom'] as Zone[]) if (zoneTabs(z).includes(slot)) paintTabs(z);
+      },
+      setTabFavicon: (href: string | null) => {
+        const next = String(href || '');
+        if ((tabFavs.get(slot) || '') === next) return;
+        if (next) tabFavs.set(slot, next); else tabFavs.delete(slot);
         for (const z of ['main', 'side', 'bottom'] as Zone[]) if (zoneTabs(z).includes(slot)) paintTabs(z);
       },
       setTabFace: (icon: string | null) => {
@@ -1583,6 +1593,28 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //   눈(뷰어)이었다가 이름이 서면 바뀌어 같은 탭이 모양을 갈아입었다. 종류는 이름의 확장자가 이미 말한다.
     return tabBase(key) === 'editor' ? 'doc' : d.icon;
   }
+  /** 탭 아이콘 자리의 그림 주소 — 붙은 앱 얼굴이 먼저, 그다음 부품이 단 그림(파비콘). 받지 못한 그림이면 없다(종류 아이콘). */
+  function tabFav(key: TabKey): string {
+    if (tabFaces.get(key)) return '';
+    const f = tabFavs.get(key) || '';
+    return f && !badFavs.has(f) ? f : '';
+  }
+  /** 아이콘 자리의 내용 — 파비콘이 있으면 그 그림, 없으면 종류 아이콘. 그림을 못 받으면(404 · 막힘) 그 자리에서 종류 아이콘으로 바꾼다.
+   *  lead 는 그 자리(띠의 pn-tab-lead) — 바꿀 때 data-ic 도 맞춰 paintTabs 가 같은 그림을 다시 부르지 않게 한다. */
+  function leadArt(key: TabKey, px: number, lead?: HTMLElement): Node {
+    const ic = tabIcon(key);
+    const fav = tabFav(key);
+    if (!fav) return pnIcon(glyphAt(ic, px), 'pn-i sm');
+    const img = el('img', { class: 'pn-tab-fav', src: fav, alt: '', referrerpolicy: 'no-referrer', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
+    img.addEventListener('error', () => {
+      badFavs.add(fav);
+      img.replaceWith(pnIcon(glyphAt(ic, px), 'pn-i sm'));
+      if (lead) lead.dataset.ic = ic;
+    }, { once: true });
+    return img;
+  }
+  /** 띠의 아이콘 자리를 가리는 열쇠 — 그림이면 «fav:주소», 아니면 아이콘 이름. 같으면 다시 그리지 않는다. */
+  const leadKey = (key: TabKey): string => { const f = tabFav(key); return f ? 'fav:' + f : tabIcon(key); };
   /** 탭의 색 토큰 이름(--gi-c-<이름>) — 탭이 단 얼굴이 있으면 그 앱의 색, 없으면 종류의 색(lib/pane-dock appColor). */
   const tabColor = (key: TabKey): string => tabFaces.get(key) || appColor(tabBase(key));
   /** 탭 툴팁 — 이름이 줄어 있거나 아이콘만 남았을 때 여기서 온전한 이름을 읽는다. */
@@ -1595,7 +1627,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function tabEl(zone: Zone, key: TabKey, on: boolean): HTMLElement {
     const nm = tabName(key);
     const pinned = isPinned(key);
-    const ic = tabIcon(key);
+    const lk = leadKey(key);
+    const lead = el('span', { class: 'pn-tab-lead', 'data-ic': lk }) as HTMLElement;
+    lead.append(leadArt(key, 14, lead));
     const b = el('button', {
       class: 'pn-tab', type: 'button', role: 'tab', tabindex: on ? '0' : '-1',
       'aria-selected': String(on), title: tabTip(key), 'aria-label': nm,
@@ -1603,7 +1637,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       onclick: () => { if (consumeDragClick()) return; if (reselect(zone, key)) return; activate(zone, key); },
       //  우클릭 = 이 탭을 어떻게 할까(#762 · #3870) — 닫기 · 한꺼번에 닫기 · 고정 · 다른 칸으로 보내기 · 다시 열기.
       oncontextmenu: (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, zone, key); },
-    }, el('span', { class: 'pn-tab-lead', 'data-ic': ic }, pnIcon(glyphAt(ic, 14), 'pn-i sm')), el('span', { class: 'pn-tab-t', text: nm })) as HTMLElement;
+    }, lead, el('span', { class: 'pn-tab-t', text: nm })) as HTMLElement;
     const detachX = tabBase(key) === SESSAPP_TAB;   // #4225 붙은 앱 탭의 × 는 «닫기» 가 아니라 «이 세션에서 떼기»
     //  × 는 아이콘 자리에 겹쳐 선다(CSS: 마우스를 올리면 아이콘이 × 로 바뀐다). 고정 탭은 × 가 없다(크롬) — 메뉴로 닫는다.
     //  tabindex -1: 키보드는 탭 위에서 Delete 로 닫는다(× 마다 초점이 서면 탭 사이를 옮겨 다니기가 두 배로 길어진다).
@@ -1703,7 +1737,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
           const pinned = isPinned(t);
           return el('div', { class: 'pn-pop-line' + (act === t ? ' on' : '') },
             el('button', { class: 'pn-pop-row', type: 'button', title: nm, onclick: () => { close(); activate(zone, t); } },
-              pnIcon(glyphAt(tabIcon(t), 13), 'pn-i sm'),
+              leadArt(t, 13),
               el('span', { class: 'n' }, el('b', { text: nm }), el('span', { class: 'pn-fine', text: isDefaultApp(t) ? '기본 앱 — 늘 열려 있어요' : pinned ? '고정한 탭' : nm === d.name ? d.hint : d.name }))),
             pinned ? null : el('button', {
               class: 'pn-pop-x', type: 'button', title: `${nm} 탭 닫기`, 'aria-label': `${nm} 닫기`,
@@ -1935,9 +1969,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (span && (span.dataset.full ?? span.textContent) !== nm) { span.textContent = nm; delete span.dataset.full; }
       if (b) { b.setAttribute('aria-label', nm); b.title = tabTip(key); }
       //  뷰어는 파일 이름이 서야 종류(그림·문서…)를 안다 — 이름이 바뀌면 아이콘도 갈아 낀다.
+      //  웹 칸은 사이트가 바뀌면 파비콘도 갈아 낀다.
       const lead = b?.querySelector('.pn-tab-lead') as HTMLElement | null;
-      const ic = tabIcon(key);
-      if (lead && lead.dataset.ic !== ic) { lead.dataset.ic = ic; lead.replaceChildren(pnIcon(glyphAt(ic, 14), 'pn-i sm')); }
+      const lk = leadKey(key);
+      if (lead && lead.dataset.ic !== lk) { lead.dataset.ic = lk; lead.replaceChildren(leadArt(key, 14, lead)); }
       //  얼굴이 바뀌면 색도 같이 바뀐다(붙은 앱이 바뀌었다) — 단추와 감싼 칸 둘 다(끌 때 뜨는 조각은 단추만 복제한다).
       const ac = `--ac: var(--gi-c-${tabColor(key)})`;
       if (b && b.getAttribute('style') !== ac) { b.setAttribute('style', ac); wrapEl.style.setProperty('--ac', `var(--gi-c-${tabColor(key)})`); }
