@@ -2315,7 +2315,33 @@ function renderProjectStatus(p) {
       say(`                ${dim("충돌은 양쪽 다 바뀐 것 — 자동으로 못 합칩니다. 로컬본을 덮으면 남의 작업이 사라집니다.")}`);
       say(`                ${dim("푸는 법: `mv <파일> <파일>.mine` → 다음 턴에 서버본이 내려옵니다 → 합친 뒤 .mine 삭제.")}`);
     }
+    // 올리지 않고 둔 것(#5952) — 종전엔 «올린 변경 0개» 만 보여 «올릴 것이 없다» 와 구분되지 않았다. 실측: 영상 프레임
+    //  약 1만 장이 든 프로젝트에서 그 뒤로 만든 결과물이 하나도 안 올라갔는데 이 화면은 아무 말도 하지 않았다.
+    for (const line of upHoldLines(p.up)) say(line);
   }
+}
+
+/** (순수 — 테스트 대상) 올리기 훅이 **올리지 않고 둔 것**을 사람 말로 — sync-up.json 의 held · truncated · bulk · unopenable.
+ *  아무것도 없으면 빈 배열. 색은 호출자가 아니라 여기서 입힌다(다른 줄과 같은 들여쓰기). */
+export function upHoldLines(up) {
+  const out = [];
+  if (!up) return out;
+  const held = Number(up.held) || 0;
+  if (held > 0) {
+    const t = up.truncated || {};
+    const what = t.local && t.server ? "이 폴더의 파일과 서버 목록이 모두" : t.server ? "서버의 파일 목록이" : "이 폴더의 파일이";
+    out.push(`                ${yellow(`⚠ 새 파일 ${held}개를 올리지 않고 두었습니다`)} ${dim(`— ${what} 상한(5,000개)을 넘어 전체를 보지 못했습니다.`)}`);
+    out.push(`                ${dim(t.server && !t.local
+      ? "서버의 프로젝트 파일 수를 줄여야(자료에서 쓰지 않는 파일 정리) 다시 올라갑니다."
+      : "프레임 · 캡처 · 캐시 같은 생성물 더미를 프로젝트 폴더 밖으로 옮기면 다음 턴부터 다시 올라갑니다.")}`);
+  }
+  for (const b of (Array.isArray(up.bulk) ? up.bulk : []).slice(0, 5)) {
+    out.push(`                ${yellow("⚠ 올리지 않는 폴더")} ${b.path} ${dim(`— 파일 ${b.files}개. 전체가 상한(5,000개)을 넘어 이 폴더를 통째로 뺐습니다.`)}`);
+  }
+  for (const x of (Array.isArray(up.unopenable) ? up.unopenable : []).slice(0, 5)) {
+    out.push(`      ${red("✗")} ${x.path} ${dim("— 답에 적었지만 지금 내용이 서버에 없음: " + x.why)}`);
+  }
+  return out;
 }
 
 async function cmdStatus(opts) {

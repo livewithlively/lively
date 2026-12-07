@@ -30,7 +30,7 @@ const { buildKitBundle } = await import(pathToFileURL(join(KIT, "generator", "bu
 const { CLI_SHIM, CLI_SHIM_CMD } = await import(pathToFileURL(join(KIT, "setup", "user-install.mjs")));
 // 순수함수 — 실행 경로로는 못 태우는 분기라 직접 검증한다: winArg 는 POSIX CI 에서 안 돌고(WIN=false),
 //  loginEscapeToken 은 제어단말(/dev/tty)이 있어야 밟히는 분기를 담는다(#916).
-const { winArg, loginEscapeToken, claudeMcpTargets, mcpCoverage, isLegacyLivelyMcp } = await import(pathToFileURL(CLI));
+const { winArg, loginEscapeToken, claudeMcpTargets, mcpCoverage, isLegacyLivelyMcp, upHoldLines, stripAnsi } = await import(pathToFileURL(CLI));
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -820,6 +820,22 @@ try {
     isLegacyLivelyMcp("lively", { url: "https://dev.lvly.io/mcp" }, GW) === false, "현역 이름을 잔재로 봤다");
   for (const bad2 of [null, {}, { url: "" }, { url: "not a url" }])
     check(`잔재: 망가진 항목(${JSON.stringify(bad2)})에 throw 없음`, isLegacyLivelyMcp("lively-store", bad2, GW) === false, "throw 또는 오판");
+}
+
+// ── status 의 «올리지 않고 둔 것»(#5952) — 올리기 훅이 새 파일을 보류했거나 폴더를 통째로 뺐으면 **보여야 한다** ──
+//  종전 화면은 «올린 변경 0개» 한 줄뿐이라 «올릴 것이 없다» 와 구분되지 않았다(새 결과물이 안 올라가는데 아무도 몰랐다).
+{
+  const plain = (up) => upHoldLines(up).map((l) => stripAnsi(l).trim());
+  check("보류 없음 → 줄 없음", plain({ pushed: 3, held: 0, truncated: null, bulk: [], unopenable: [] }).length === 0, "보류가 없는데 줄을 냈다");
+  check("구 기록(새 필드 없음) · 기록 없음 → 줄 없음", plain({ pushed: 0, conflicts: [] }).length === 0 && plain(null).length === 0, "구 기록에서 throw 또는 줄을 냈다");
+  const held = plain({ held: 12, truncated: { local: true, server: false }, bulk: [], unopenable: [] });
+  check("보류 → 몇 개를 왜 안 올렸는지", held.some((l) => l.includes("새 파일 12개") && l.includes("이 폴더의 파일이") && l.includes("5,000")), JSON.stringify(held));
+  const srv = plain({ held: 2, truncated: { local: false, server: true } });
+  check("서버 목록이 잘린 보류 → 서버 쪽이라고 말한다", srv.some((l) => l.includes("서버의 파일 목록이")), JSON.stringify(srv));
+  const bulk = plain({ held: 0, bulk: [{ path: "영상/frames", files: 4986 }] });
+  check("뺀 폴더 → 이름과 파일 수", bulk.length === 1 && bulk[0].includes("영상/frames") && bulk[0].includes("4986"), JSON.stringify(bulk));
+  const dead = plain({ unopenable: [{ path: "소개 영상.mp4", why: "25MiB 를 넘는 파일이라 올리지 않음(31.0MiB)" }] });
+  check("답에 적었지만 서버에 없는 파일 → 경로와 까닭", dead.length === 1 && dead[0].includes("소개 영상.mp4") && dead[0].includes("25MiB") && dead[0].includes("서버에 없음"), JSON.stringify(dead));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

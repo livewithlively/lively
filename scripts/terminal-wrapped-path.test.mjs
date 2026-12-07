@@ -64,10 +64,20 @@ try {
   await t('E7 둘 다 존재하면 다른 파일을 추측해서 열지 않는다', async () => {
     mockFetch(() => 200);
     assert.equal(await m.resolveWrappedPath([a, b]), null);
+    assert.deepEqual(await m.probeWrappedPath([a, b]), { path: null, verdict: 'many' });
   });
-  await t('E8 후보가 모두 없으면 열지 않는다', async () => {
+  await t('E8 후보가 모두 없으면 열지 않는다 — «서버에 아직 없다» 로 가른다(어느 것인지 모르는 것과 다르다)', async () => {
     mockFetch(() => 404);
     assert.equal(await m.resolveWrappedPath([a, b]), null);
+    assert.deepEqual(await m.probeWrappedPath([a, b]), { path: null, verdict: 'none' });
+  });
+  await t('E8b 확인하지 못한 후보가 있으면(403 · 통신 실패) «서버에 없다» 고 말하지 않는다', async () => {
+    mockFetch((p) => p === '초안_v1.md' ? 403 : 404);
+    assert.deepEqual(await m.probeWrappedPath([a, b]), { path: null, verdict: 'unknown' });
+    mockFetch(() => new Error('offline'));
+    assert.deepEqual(await m.probeWrappedPath([a, b]), { path: null, verdict: 'unknown' });
+    mockFetch((p) => p === '초안_v1.md' ? 200 : 404);
+    assert.deepEqual(await m.probeWrappedPath([a, b]), { path: a, verdict: 'one' });
   });
   await t('E9 빈 후보는 요청하지 않는다', async () => {
     mockFetch(() => 200);
