@@ -34,6 +34,8 @@
 .aj-in { height: 36px; min-width: 0; padding: 0 12px; border: 1px solid var(--d3-line-2); border-radius: var(--d3-r2); background: var(--d3-surface); font: inherit; font-size: 14px; color: var(--d3-ink); }
 select.aj-in { max-width: 100%; padding-right: 8px; text-overflow: ellipsis; }
 .aj-add { width: 100%; border-style: dashed; background: none; }
+.aj-wrap > .aj-add { margin-bottom: 14px; }
+.ag-drawer .aj-in[type="search"] { width: 100%; margin-top: 8px; }
 .aj-add:focus { border-style: solid; background: var(--d3-surface); }
 .aj-field { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; }
 .aj-field > span { font-size: 12.5px; font-weight: 600; color: var(--d3-ink-3); }
@@ -73,7 +75,7 @@ select.aj-in { max-width: 100%; padding-right: 8px; text-overflow: ellipsis; }
 /* 묶어 보기(사람별 · 목적별) · 줄 목록 */
 .aj-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 14px; margin-bottom: 14px; }
 .aj-group > h3 { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; }
-.aj-group > h3 > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aj-group > h3 > .aj-group-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #v2-root .aj-group > h3 > svg { flex: none; width: 18px; height: 18px; color: var(--d3-mint-ink); }
 .aj-rows { display: flex; flex-direction: column; margin: 0 -8px; }
 .aj-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 8px; border: 0; border-radius: var(--d3-r2); background: none; font: inherit; color: inherit; text-align: left; text-decoration: none; }
@@ -93,9 +95,10 @@ a.aj-row:hover, button.aj-row:hover { background: var(--d3-fill); }
 .aj-lines { display: flex; flex-direction: column; }
 .aj-line { display: flex; align-items: center; gap: 8px; min-height: 34px; }
 .aj-line.d1 { padding-left: 26px; }
-.aj-line-in { flex: 1; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 15px; color: var(--d3-ink); }
-.aj-line-in:hover { background: var(--d3-fill); }
-.aj-line-in:focus { outline: 0; background: var(--d3-sunken); }
+/* 셸의 입력 기본 모양(테두리 · 그림자)보다 앞서야 한다 — 줄은 종이에 쓰듯 테두리 없이 */
+#v2-root .aj-line-in { flex: 1; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-radius: 6px; background: none; box-shadow: none; font: inherit; font-size: 15px; color: var(--d3-ink); }
+#v2-root .aj-line-in:hover { background: var(--d3-fill); }
+#v2-root .aj-line-in:focus { outline: 0; background: var(--d3-sunken); }
 .aj-line.done > .aj-line-in { color: var(--d3-ink-3); }
 .aj-line > select.aj-in { flex: none; width: 150px; height: 28px; padding: 0 6px; font-size: 12.5px; color: var(--d3-ink-3); }
 .aj-check { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--d3-mint); }
@@ -153,5 +156,6 @@ a.aj-row:hover, button.aj-row:hover { background: var(--d3-fill); }
   .aj-groups { grid-template-columns: minmax(0, 1fr); }
   .aj-wk-h { display: none; }
   .aj-wk-r { grid-template-columns: minmax(0, 1fr); }
+  .aj-line > select.aj-in { width: 92px; }
 }
-@media (pointer: coarse) { .aj-in, .aj-line-in { font-size: 16px; } }
+@media (pointer: coarse) { .aj-in, #v2-root .aj-line-in { font-size: 16px; } }

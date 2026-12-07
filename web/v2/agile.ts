@@ -241,7 +241,7 @@ function tableView(items: PlanItem[]): HTMLElement {
 function groupedView(groups: ReadonlyArray<{ key: string; label: string; items: PlanItem[]; owner?: Owner | null }>, withFace: boolean): HTMLElement {
   if (!groups.length) return empty('아직 계획 항목이 없어요.');
   return el('div', { class: 'aj-groups' }, groups.map((g) => el('section', { class: 'ag-tile aj-group' },
-    el('h3', {}, withFace ? face(g.owner ?? null) : icon('spark'), el('span', {}, g.label), el('small', {}, cycleProgress(g.items.length, g.items.filter((x) => x.status === 'done').length))),
+    el('h3', {}, withFace ? face(g.owner ?? null) : icon('spark'), el('span', { class: 'aj-group-t' }, g.label), el('small', {}, cycleProgress(g.items.length, g.items.filter((x) => x.status === 'done').length))),
     el('div', { class: 'aj-rows' }, g.items.map((x) => el('a', { class: `aj-row s-${x.status}`, href: href({ i: String(x.id) }) },
       dot(statusTone(x.status)), withFace ? null : face(x.owner), el('strong', {}, x.statement), el('span', { class: 'aj-row-r' }, ITEM_STATUS_LABEL[x.status] ?? x.status, ' · ', progressText(x))))))));
 }
