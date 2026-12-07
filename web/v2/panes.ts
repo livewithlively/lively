@@ -991,8 +991,17 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const tabFaces = new Map<TabKey, string>();
   //  탭이 단 그림(웹 칸 = 그 사이트의 파비콘 · 원준 2026-12-07) — 열쇠마다 하나. 부품이 setTabFavicon 으로 적는다.
   const tabFavs = new Map<TabKey, string>();
-  //  받지 못한 그림 주소 — 다시 그릴 때마다 같은 404 를 다시 부르지 않고 곧바로 종류 아이콘으로 선다.
-  const badFavs = new Set<string>();
+  //  받지 못한 그림 주소 → 그 시각 — 다시 그릴 때마다 같은 404 를 다시 부르지 않고 곧바로 종류 아이콘으로 선다.
+  //   잠깐 끊긴 것(오프라인 · VPN · 5xx)이 영영 막히지 않게 BAD_FAV_MS 뒤엔 다시 시도한다(격리 리뷰).
+  const badFavs = new Map<string, number>();
+  const BAD_FAV_MS = 10 * 60_000;
+  const isBadFav = (f: string): boolean => {
+    const at = badFavs.get(f);
+    if (at === undefined) return false;
+    if (Date.now() - at < BAD_FAV_MS) return true;
+    badFavs.delete(f);
+    return false;
+  };
   /** 그 탭 앞으로 만든 ctx — 셸이 쥔 한 벌에 **이 탭의 정체**만 얹는다. */
   function ctxFor(slot: TabKey): PartCtx {
     return {
@@ -1448,6 +1457,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     for (const pane of panes.values()) dropPartFrom(pane, key);
     tabTitles.delete(key);
     tabFaces.delete(key);
+    tabFavs.delete(key);                         // 다시 연 빈 웹 칸에 앞 사이트의 파비콘이 남지 않게(격리 리뷰)
     //  켜진 탭을 닫았으면 **오른쪽 이웃**(크롬 — 맨 끝이면 왼쪽). 뷰어는 가까운 다른 뷰어 → 자료가 먼저다(lib/pane-tabs ①).
     //   «가장 최근에 보던 탭» 은 걷었다(원준 2026-12-06 — 뷰어를 닫는 사이 웹 칸으로 넘어갔다).
     //  ⚠ 여기서 saveAct 를 부르지 않는다 — dropTab 은 세션을 갈아 끼울 때도 불린다(syncSessApps 가 옛 세션의 앱 탭을 걷는다).
@@ -1568,7 +1578,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function tabFav(key: TabKey): string {
     if (tabFaces.get(key)) return '';
     const f = tabFavs.get(key) || '';
-    return f && !badFavs.has(f) ? f : '';
+    return f && !isBadFav(f) ? f : '';
   }
   /** 아이콘 자리의 내용 — 파비콘이 있으면 그 그림, 없으면 종류 아이콘. 그림을 못 받으면(404 · 막힘) 그 자리에서 종류 아이콘으로 바꾼다.
    *  lead 는 그 자리(띠의 pn-tab-lead) — 바꿀 때 data-ic 도 맞춰 paintTabs 가 같은 그림을 다시 부르지 않게 한다. */
@@ -1578,7 +1588,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (!fav) return pnIcon(glyphAt(ic, px), 'pn-i sm');
     const img = el('img', { class: 'pn-tab-fav', src: fav, alt: '', referrerpolicy: 'no-referrer', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
     img.addEventListener('error', () => {
-      badFavs.add(fav);
+      badFavs.set(fav, Date.now());
+      //  그사이 그 자리가 다른 그림으로 갈렸으면(늦게 온 오류) 손대지 않는다 — 새 그림의 표시(data-ic)를 덮으면 한 번 더 그린다(격리 리뷰).
+      if (!img.parentNode) return;
       img.replaceWith(pnIcon(glyphAt(ic, px), 'pn-i sm'));
       if (lead) lead.dataset.ic = ic;
     }, { once: true });
