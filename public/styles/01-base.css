@@ -162,6 +162,14 @@
      크기 토큰이라 테마와 무관(theme-invariant) — 36-chat.css 가 var(--hd-r, 36px) 로 읽는다. */
   --hd-r:          36px;   /* (theme-invariant) 큰 머리 한 줄 높이 */
   --hd-b:          36px;   /* (theme-invariant) 큰 머리 단추 높이 */
+  /* ── 모션 ── 길이 네 단 · 곡선 셋(#5869 Emil Kowalski 레퍼런스). 새 전환은 이 이름만 쓴다. (theme-invariant) */
+  --ease-out:      cubic-bezier(.23, 1, .32, 1);     /* (theme-invariant) 들어오고 나가는 것 — 기본 */
+  --ease-in-out:   cubic-bezier(.77, 0, .175, 1);    /* (theme-invariant) 화면 안에서 자리를 옮기는 것 */
+  --ease-sheet:    cubic-bezier(.32, .72, 0, 1);     /* (theme-invariant) 서랍 · 시트(Vaul) */
+  --dur-1:         120ms;   /* (theme-invariant) 누름 · 작은 상태 */
+  --dur-2:         180ms;   /* (theme-invariant) 메뉴 · 툴팁 · 팝오버 */
+  --dur-3:         240ms;   /* (theme-invariant) 모달 · 큰 판 */
+  --dur-4:         500ms;   /* (theme-invariant) 서랍 전용 */
 }
 
 /* ── §2 베이스 타이포 ── */
