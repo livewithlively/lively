@@ -169,6 +169,7 @@
   --dur-1:         120ms;   /* (theme-invariant) 누름 · 작은 상태 */
   --dur-2:         180ms;   /* (theme-invariant) 메뉴 · 툴팁 · 팝오버 */
   --dur-3:         240ms;   /* (theme-invariant) 모달 · 큰 판 */
+  --dur-3-out:     190ms;   /* (theme-invariant) 모달 · 큰 판이 나갈 때 — 들어올 때보다 20% 빠르게(안 10) */
   --dur-4:         500ms;   /* (theme-invariant) 서랍 전용 */
 }
 

@@ -242,10 +242,35 @@ function focusMovedIntoFrame(): boolean {
   return tag === 'IFRAME' || tag === 'WEBVIEW';
 }
 
+// ── 모달이 들어오고 나가는 법(Emil 레퍼런스 안 10) ─────────────────────────────────────────
+//  CSS(05-admin.css)가 들어올 때 240ms · 나갈 때 190ms 의 opacity/scale 전환을 맡고, 여기 두 함수는 «언제 붙이고 언제 떼나» 만 정한다.
+//  방금 한 조작이 키보드였나 — 키보드로 열고 닫는 창은 전환 없이 서고 사라진다(Esc 를 누른 손은 이미 다음 일을 한다).
+let keyed = false;
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('keydown', () => { keyed = true; }, true);
+  window.addEventListener('pointerdown', () => { keyed = false; }, true);
+}
+/** document.body.append(back) **직전에** 부른다. 초점은 지금처럼 붙인 그 틱에 준다 — 전환이 끝나기를 기다리지 않는다. */
+function openOverlay(back: HTMLElement): void { if (keyed) back.classList.add('ov-instant'); }
+/** back.remove() **대신** 부른다 — 마우스로 닫으면 190ms 에 걸쳐 나가고, 키보드로 닫으면 바로 뗀다.
+ *  나가는 동안 그 창은 누름도 초점도 받지 않는다(inert · pointer-events: none) — 뒤 화면은 닫는 그 순간부터 쓸 수 있다. */
+function closeOverlay(back: HTMLElement): void {
+  if (keyed || !back.isConnected) { back.remove(); return; }
+  back.classList.remove('ov-instant');
+  back.classList.add('closing');
+  back.inert = true;
+  if (!(parseFloat(getComputedStyle(back).transitionDuration) > 0)) { back.remove(); return; }   // 전환이 꺼져 있다(움직임 줄이기) → 바로
+  const done = (): void => { clearTimeout(t); back.remove(); };
+  const t = window.setTimeout(done, 260);   // transitionend 를 못 받았을 때의 안전장치
+  back.addEventListener('transitionend', (e) => { if (e.target === back && e.propertyName === 'opacity') done(); });
+}
+
 export {
   anchoredPopover,
+  closeOverlay,
   focusMovedIntoFrame,
   infoPop,
+  openOverlay,
   toast,
   withTip,
 };

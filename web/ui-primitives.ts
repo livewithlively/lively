@@ -3,7 +3,7 @@
 //  왜: 이 조각들은 관리·가이드 화면의 것이 아니라 **앱 전역의 것**인데 두 페이지 파일이 소유하고 있어서
 //   29개 파일이 페이지 모듈을 역방향으로 import 했고, admin↔learn 상호 import(순환)까지 만들었다.
 //  계약: admin.ts·learn.ts 가 이 심볼들을 **그대로 재수출**한다 — 기존 호출부의 import 문은 무변경.
-import { el, toast, uiText } from './core.js';
+import { closeOverlay, el, openOverlay, toast, uiText } from './core.js';
 
 // ── 필드(라벨 + 컨트롤) ──
 export function field(label, control) {
@@ -52,9 +52,10 @@ function overlayShell(title, content: any[], closeClass: string) {
   const close = el('button', { class: closeClass, text: '닫기' });
   const box = el('div', { class: 'ov-box' }, el('div', { class: 'ov-head' }, el('h3', { text: title }), close), ...content);
   const back = el('div', { class: 'ov-back' }, box);
-  close.addEventListener('click', () => back.remove());
-  back.addEventListener('click', (e) => { if (e.target === back) back.remove(); });
-  document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { back.remove(); document.removeEventListener('keydown', esc); } });
+  close.addEventListener('click', () => closeOverlay(back));
+  back.addEventListener('click', (e) => { if (e.target === back) closeOverlay(back); });
+  document.addEventListener('keydown', function esc(ev) { if (ev.key === 'Escape') { closeOverlay(back); document.removeEventListener('keydown', esc); } });
+  openOverlay(back);
   document.body.append(back);
   return back;
 }
@@ -79,7 +80,14 @@ export function confirmDialog(opts: {
 }): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (v: boolean) => { if (done) return; done = true; back.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
+    //  닫으면 초점은 부른 자리로 돌아간다(안 그러면 body 로 떨어져 Tab 이 화면 맨 앞부터 다시 돈다 — 프로필 창은 이미 이렇게 한다, me-modal.ts).
+    const opener = document.activeElement as HTMLElement | null;
+    const finish = (v: boolean) => {
+      if (done) return; done = true;
+      closeOverlay(back); document.removeEventListener('keydown', onKey);
+      if (opener && document.contains(opener)) opener.focus();
+      resolve(v);   // 답은 닫는 그 순간에 돌려준다 — 나가는 190ms 를 기다리지 않는다
+    };
     const body = el('div', { class: 'ov-confirm-body' });
     if (opts.message) body.append(el('p', { class: 'ov-confirm-msg', text: opts.message }));
     for (const l of opts.lines || []) body.append(el('p', { class: 'ov-confirm-line', text: l }));
@@ -98,8 +106,9 @@ export function confirmDialog(opts: {
       if (ev.key === 'Enter' && document.activeElement === ok) finish(true);
     };
     document.addEventListener('keydown', onKey);
+    openOverlay(back);
     document.body.append(back);
-    cancel.focus();
+    cancel.focus();   // 붙인 그 틱에 초점 — 전환이 끝나기를 기다리지 않는다
   });
 }
 
