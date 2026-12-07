@@ -2478,13 +2478,21 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-mbar .v2-tab-add { width: 32px; height: 32px; }
   /* 배경막 */
   .v2-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(var(--shadow-ink), .42); }
-  .v2-scrim[hidden] { display: none; }
+  /* display 로 끊지 않고 opacity 로 잇는다(Emil 레퍼런스 안 12) — 판 · 서랍과 같은 곡선 · 같은 길이. 전역 [hidden]{display:none!important}(01-base)을 이긴다.
+     숨김은 visibility · pointer-events 가 맡는다. */
+  #v2-root > .v2-scrim, #v2-root > .v2-scrim[hidden] { display: block !important; }
+  #v2-root > .v2-scrim { opacity: 1; visibility: visible; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s; }
+  #v2-root > .v2-scrim[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); }
+  #v2-root.m-dragging > .v2-scrim { transition: none; }
   /* 서랍 — 사이드바(왼쪽)·우패널(오른쪽). 닫힘 = 화면 밖 + visibility:hidden(초점·스크린리더에서도 빠진다).
      900px 규칙이 우패널을 display:none 으로 껐던 것을 되살린다. no-aside 도 되살린다 — 홈이 no-aside 가 되면서(#1719
      바탕화면 1차) 모바일 홈 타임라인은 이 서랍으로만 열리기 때문(버튼 유무는 main.ts setAside 가 라우트별로 쥔다). */
   #v2-root.no-aside .v2-aside { display: flex; }
   .v2-side, .v2-aside { position: fixed; top: 0; bottom: 0; z-index: 40; width: min(86vw, 336px); max-width: 100vw; visibility: hidden;
-    transition: transform .22s ease, visibility 0s linear .22s; overscroll-behavior: contain; }
+    overscroll-behavior: contain; touch-action: pan-y; }   /* 세로는 스크롤, 가로는 끌어서 닫기(mobile.ts bindDrag) */
+  /* 열고 닫기 0.5s · 시트 곡선(안 12, Vaul 수치). ⚠ 41-onboarding.css 의 `.v2-side { transition: filter, opacity }` 가 뒤에서 같은 특이도로
+     덮어써 닫힘 전환이 사라졌었다(폰 실측: 닫는 순간 −100%). #v2-root 로 특이도를 올리고 네 속성을 함께 적는다. */
+  #v2-root .v2-side, #v2-root .v2-aside { transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4), filter .28s ease, opacity .28s ease; }
   .v2-side { left: 0; transform: translateX(-100%); border-right: 0; padding-top: env(safe-area-inset-top, 0px); }
   /* ⚠ 위 서랍 규칙은 파일 뒤쪽의 .stu-side(같은 특정도, position: relative)에 뒤늦게 덮인다 —
      미디어쿼리는 특정도를 올리지 않으므로 '나중에 쓴 쪽'이 이긴다. position 이 relative 로 돌아가면
@@ -2493,7 +2501,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
      클래스를 둘 겹쳐 되찾는다 — .stu-side 를 미디어쿼리 위로 옮기면 스튜디오 레이아웃이 깨진다. */
   .v2-side.stu-side { position: fixed; }
   .v2-aside { display: flex; right: 0; transform: translateX(100%); border-left: 0; padding-top: env(safe-area-inset-top, 0px); }
-  #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transform: none; visibility: visible; transition: transform .22s ease, visibility 0s;
+  #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transform: none; visibility: visible; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s, filter .28s ease, opacity .28s ease;
     box-shadow: 0 0 0 1px var(--line), 0 18px 48px rgba(var(--shadow-ink), .24); }
   .v2-side:focus, .v2-aside:focus { outline: none; }   /* 서랍 컨테이너의 프로그램 포커스(tabindex=-1)엔 링을 안 그린다 — 안의 첫 항목부터가 조작면이다 */
   .v2-side-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
@@ -2560,8 +2568,12 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-split { display: none; }
 }
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) {
-  .v2-side, .v2-aside, #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transition: none; }
+  #v2-root > .v2-scrim, #v2-root > .v2-scrim[hidden], #v2-root .v2-side, #v2-root .v2-aside, #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transition: none; }
 }
+/* 끄는 동안 — 전환을 끄고 손가락을 그대로 따른다(mobile.ts bindDrag 가 transform 을 직접 쓴다). */
+#v2-root [data-dragging] { transition: none !important; -webkit-user-select: none; user-select: none; cursor: grabbing; }
+/* 키보드(Esc)로 닫을 때는 움직이지 않는다 */
+#v2-root.m-key > .v2-scrim, #v2-root.m-key .v2-side, #v2-root.m-key .v2-aside, #v2-root.m-key .v2-main .pn-pane[data-zone="side"], #v2-root.m-key .v2-msheet { transition: none; }
 /* 터치 화면(호버 없음) — 탭 닫기 ×·세션 행의 가는 길은 호버 없이도 보인다(태블릿 가로도 여기 든다). */
 @media (hover: none) {
   .v2-tab .x { visibility: visible; }
