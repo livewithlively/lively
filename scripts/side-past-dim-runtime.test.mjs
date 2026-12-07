@@ -38,7 +38,7 @@ for (const f of CSS) if (!existsSync(f)) { console.error(`FAIL  스타일시트 
 
 const MIN_DL = 15, MIN_CONTRAST = 2.5, MAX_ON_DL = 2;
 // 배선 — 스타일시트가 실제로 물렸는지는 토큰이 풀리는 값으로 본다(안 물리면 전부 기본색이라 «살아 있는 줄 안 흐림» 류가 공짜로 초록이 된다).
-const CANVAS = { light: "#E6EBF3", dark: "#0C111D" };
+const CANVAS = { light: "#E9EBEF", dark: "#0C111D" };
 
 // 행 모양은 web/v2/side.ts 의 appRowEl · sessRow 가 만드는 그대로다(클래스·자식 순서).
 const icon = '<svg class="v2-app-inst-ic" viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg>';
