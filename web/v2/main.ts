@@ -85,6 +85,7 @@ import { createSideTruth } from '../lib/side-boot.js';   // #3870 — 목록의 
 import { createWriteHolds } from '../lib/write-hold.js'; // #3870 — 방금 치운 · 버린 줄을 떠 있던 읽기가 되세우지 않게
 import { markTrashed, stampTrashedRows, trashedTabKeys, unmarkTrashed } from './trash-hold.js';   // #3870 — 휴지통 표식을 목록 재료에 비추기(순수)
 import { projectPageHref, projectPageId } from '../lib/proj-page.js';   // #3870 프로젝트 화면 주소 한 벌(사이드바 [→]·통합검색)
+import { mountTips } from './tip.js';   // #5869 안 06 — 아이콘 단추의 이름표
 import { mountCtxMenus } from './ctx-registry.js';   // #3784 우클릭 메뉴 배선(표 data-ctx 를 읽는다)
 import { mountCtxShell } from './ctx-shell.js';     // #3784 셸이 아는 것(세션·프로젝트·앱·알림)의 메뉴   // 통합검색(⌘K) — 지식·프로젝트·자료·세션·세션이력 한 칸
 import { homeRowExcluded, instBrowserHost, rowStands, type InstFacts } from '../lib/row-stands.js';
@@ -909,6 +910,7 @@ export async function bootV2(): Promise<void> {
   //   떨어진다**(원준님 실측 2026-09-12, 스크린샷의 macOS 메뉴). 표면 표도 같은 이유로 body 에 단다.
   document.body.dataset.ctxSurface = 'shell';
   mountCtxMenus(document.body, { longPress: true, menuKey: true });
+  mountTips();   // 레일 · 맨 윗줄 · 사이드바 머리줄 아이콘 단추의 이름표(v2/tip.ts, #5869 안 06)
   mountCtxShell({
     data: () => data,
     openRoute: (href, newTab) => {

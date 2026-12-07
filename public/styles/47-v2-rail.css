@@ -1030,3 +1030,16 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2xfer .v2-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
 .v2xfer .v2xfer-h-ic .v2-ic { width: 20px; height: 20px; }
 .v2xfer .v2xfer-drop-ic .v2-ic { width: 20px; height: 20px; }
+/* 아이콘 단추의 이름표(v2/tip.ts, #5869 안 06). 겉모습은 독 이름표(.pn-dock-tip, 42-v2-dock.css:119)의 값 그대로 — 화면에 툴팁이 두 가지 생김새가 되지 않게. */
+.v2-tip { position: fixed; z-index: 1700; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; gap: 2px; width: max-content; max-width: 280px;
+  padding: 5px 10px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 86%, transparent); color: var(--bg);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4);
+  font-size: 12.5px; font-weight: 600; line-height: 1.3; letter-spacing: -.005em; box-shadow: 0 6px 18px rgba(var(--shadow-ink), .22);
+  opacity: 0; transform: scale(.97); transition: transform .125s ease-out, opacity .125s ease-out; }
+.v2-tip[data-open] { opacity: 1; transform: none; }
+.v2-tip[data-instant] { transition-duration: 0ms; }   /* 이어서 뜨는 것 · 키보드 포커스 · 눌러서 사라지는 것 */
+.v2-tip-n { display: flex; align-items: baseline; gap: 8px; }
+.v2-tip-k { margin-left: auto; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--bg) 18%, transparent);
+  font-family: var(--mono, ui-monospace, monospace); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: .02em; }
+.v2-tip-d { font-weight: 400; opacity: .78; white-space: normal; line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) { .v2-tip { transition: none; transform: none; } }
