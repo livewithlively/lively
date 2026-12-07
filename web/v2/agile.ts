@@ -103,7 +103,8 @@ function cycleNav(cycle: Cycle | null, cycles: Cycle[], param: string): HTMLElem
 // ── 줄 편집기 — 스크럼(그날 할 일 · 계획 밖에 한 일)과 회고(Keep · Problem · Try)가 같이 쓴다 ─────────────────────────
 //  한 줄이 칸 하나다. Enter 다음 줄 · 빈 줄에서 Backspace 로 지우기 · Tab / Shift+Tab 으로 세부 항목(한 단계) · 위아래 화살표로 줄 옮기기.
 //  한글을 조합하는 중의 Enter 는 글자를 확정하는 것이라 줄을 만들지 않는다.
-interface LineEditor { node: HTMLElement; get: () => Line[]; add: (l: Line) => void }
+/** snapshot — 지금 줄을 저장할 꼴로 뜨고, 저장 뒤 서버가 준 줄 번호를 그 줄들에 적는다(다음 저장이 같은 줄을 제자리에서 고치게). */
+interface LineEditor { node: HTMLElement; get: () => Line[]; add: (l: Line) => void; snapshot: () => { lines: Line[]; adopt: (ids: readonly number[]) => void } }
 function lineEditor(initial: readonly Line[], opt: { check?: boolean; items?: PlanItem[]; placeholder: string; label: string; onChange: () => void }): LineEditor {
   type Row = Line & { input: HTMLInputElement; node: HTMLElement };
   const rows: Row[] = [];
@@ -151,9 +152,15 @@ function lineEditor(initial: readonly Line[], opt: { check?: boolean; items?: Pl
   const ensureTail = (): void => { if (!rows.length || rows[rows.length - 1].body.trim() !== '') insert(rows.length, { body: '' }); };
   for (const l of initial) insert(rows.length, l);
   ensureTail();
+  const plain = (rs: readonly Row[]): Line[] => cleanLines(rs.map(({ id, body, depth, done, first_day, plan_item_id, carried_from_id }) => ({ id, body, depth, done, first_day, plan_item_id, carried_from_id })));
   return {
     node: box,
-    get: () => cleanLines(rows.map(({ id, body, depth, done, first_day, plan_item_id, carried_from_id }) => ({ id, body, depth, done, first_day, plan_item_id, carried_from_id }))),
+    get: () => plain(rows),
+    snapshot: () => {
+      //  빈 줄은 저장에서 빠진다(cleanLines) — 같은 줄만 남겨 두어야 돌려받은 번호의 차례가 맞는다.
+      const live = rows.filter((r) => r.body.trim() !== '');
+      return { lines: plain(live), adopt: (ids) => { live.forEach((r, n) => { if (ids[n] != null) r.id = ids[n]; }); } };
+    },
     add: (l) => { const last = rows[rows.length - 1]; insert(last && last.body.trim() === '' ? rows.length - 1 : rows.length, l); opt.onChange(); },
   };
 }
@@ -200,7 +207,7 @@ function quickAdd(cycleId: number | null, placeholder: string): HTMLElement {
     if (!statement || input.disabled) return;
     input.disabled = true;
     post('/api/ui/record/plan/items', { statement, ...(cycleId != null ? { cycle_id: cycleId } : {}) })
-      .then(() => redraw(), (err) => { input.disabled = false; toast(errText(err), true); });
+      .then(() => { input.value = ''; redraw(); }, (err) => { input.disabled = false; toast(errText(err), true); });
   });
   return input;
 }
@@ -400,14 +407,14 @@ async function renderPlan(stage: HTMLElement, params: URLSearchParams): Promise<
 async function renderScrum(stage: HTMLElement, params: URLSearchParams): Promise<void> {
   const on = params.get('on') || '';
   //  직전 영업일(월요일이면 지난 금요일)까지 함께 읽는다 — 내 하루 쓰기의 왼쪽 칸이 그 날의 줄이다.
-  const probe = await api('/api/ui/record/scrum' + (on ? `?on=${on}` : ''));
+  const probe = await api('/api/ui/record/scrum' + (on ? `?on=${encodeURIComponent(on)}` : ''));
   const today: string = probe.as_of, monday: string = probe.from, me = meId();
   const edit = params.get('d') || (today >= monday && today <= addDays(monday, 6) ? today : '');
   const prevDay = edit ? prevBusinessDay(edit) : '';
   const r = prevDay && prevDay < monday ? await api(`/api/ui/record/scrum?from=${prevDay}&to=${addDays(monday, 6)}`) : probe;
   const entries: J[] = r.entries ?? [];
   const mine = (d: string): J | undefined => entries.find((e) => e.day === d && e.owner?.id === me);
-  const board = edit ? await api(`/api/ui/record/plan?on=${edit}&owner=me`).catch(() => ({ items: [] })) : { items: [] };
+  const board = edit ? await api(`/api/ui/record/plan?on=${encodeURIComponent(edit)}&owner=me`).catch(() => ({ items: [] })) : { items: [] };
   const myItems: PlanItem[] = (board.items ?? []).filter((x: PlanItem) => ['planned', 'active', 'done'].includes(x.status));
 
   const kids: unknown[] = [top('scrum'),
@@ -425,7 +432,9 @@ async function renderScrum(stage: HTMLElement, params: URLSearchParams): Promise
     let plan: LineEditor, extra: LineEditor;
     const save = autosave(async () => {
       const text = note.value.trim();
-      await post('/api/ui/record/scrum', { day: edit, plan: plan.get(), extra: extra.get(), ...(text ? { note_md: text } : { clear: ['note_md'] }) });
+      const a = plan.snapshot(), b = extra.snapshot();
+      const saved = await post('/api/ui/record/scrum', { day: edit, plan: a.lines, extra: b.lines, ...(text ? { note_md: text } : { clear: ['note_md'] }) });
+      a.adopt(saved?.line_ids?.plan ?? []); b.adopt(saved?.line_ids?.extra ?? []);
     }, status);
     plan = lineEditor(e?.plan ?? [], { check: true, items: myItems, placeholder: '할 일을 적고 Enter', label: '그날 할 일', onChange: save });
     extra = lineEditor(e?.extra ?? [], { check: true, placeholder: '계획에 없이 한 일을 적고 Enter', label: '계획 밖에 한 일', onChange: save });
@@ -485,7 +494,7 @@ async function renderScrum(stage: HTMLElement, params: URLSearchParams): Promise
 const KPT: ReadonlyArray<{ key: 'keep' | 'problem' | 'tries'; label: string; hint: string }> = [
   { key: 'keep', label: 'Keep', hint: '계속 유지할 것' }, { key: 'problem', label: 'Problem', hint: '아쉬웠거나 막혔던 것' }, { key: 'tries', label: 'Try', hint: '다음에 시도할 것' }];
 async function renderRetro(stage: HTMLElement, params: URLSearchParams): Promise<void> {
-  const r = await api('/api/ui/record/retro' + (params.get('c') ? `?cycle_id=${params.get('c')}` : ''));
+  const r = await api('/api/ui/record/retro' + (params.get('c') ? `?cycle_id=${encodeURIComponent(String(params.get('c')))}` : ''));
   const cycles: Cycle[] = r.cycles ?? (await api('/api/ui/record/plan').catch(() => ({ cycles: [] }))).cycles ?? [];
   const kids: unknown[] = [top('retro'), cycleNav(r.cycle, cycles, 'c')];
   if (!r.cycle) {
@@ -498,7 +507,11 @@ async function renderRetro(stage: HTMLElement, params: URLSearchParams): Promise
   const mineNow = authors.find((a) => a.author?.id === me) ?? { keep: [], problem: [], tries: [] };
   const status = el('small', { class: 'aj-save', 'aria-live': 'polite' }) as HTMLElement;
   const eds: Record<string, LineEditor> = {};
-  const save = autosave(() => post('/api/ui/record/retro', { cycle_id: cid, keep: eds.keep.get(), problem: eds.problem.get(), tries: eds.tries.get() }), status);
+  const save = autosave(async () => {
+    const snap = { keep: eds.keep.snapshot(), problem: eds.problem.snapshot(), tries: eds.tries.snapshot() };
+    const saved = await post('/api/ui/record/retro', { cycle_id: cid, keep: snap.keep.lines, problem: snap.problem.lines, tries: snap.tries.lines });
+    for (const k of ['keep', 'problem', 'tries'] as const) snap[k].adopt(saved?.line_ids?.[k] ?? []);
+  }, status);
   for (const k of KPT) eds[k.key] = lineEditor(mineNow[k.key] ?? [], { placeholder: `${k.hint}을 적고 Enter`, label: `${k.label} — ${k.hint}`, onChange: save });
   // 곁 — 앞 회고의 Try(내 것은 지켰는지 표시 · 못 지킨 것은 이어 적기)와 이 주기에 끝낸 일.
   const prevMine: J[] = r.previous?.authors?.find((a: J) => a.author?.id === me)?.tries ?? [];
@@ -557,6 +570,20 @@ export async function renderAgileApp(center: HTMLElement, segs: string[], params
     replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '불러오지 못했어요'), el('p', {}, errText(e)), el('a', { class: 'ag-btn', href: '#/agile' }, '계획으로')));
   }
   if (mine !== seq) return;
+  //  다시 그려도 하던 자리를 잃지 않게 — 서랍의 스크롤과 초점(같은 이름의 칸), 적다 만 «한 줄 더하기» 의 글을 새 화면에 옮긴다.
+  const was = page.querySelector('.ag-drawer') as HTMLElement | null;
+  const act = document.activeElement as HTMLElement | null;
+  const keep = was ? { top: (was.querySelector('.ag-drawer-b') as HTMLElement | null)?.scrollTop ?? 0, label: act && was.contains(act) ? act.getAttribute('aria-label') ?? '' : '' } : null;
+  const drafts = new Map<string, string>();
+  for (const inp of Array.from(page.querySelectorAll('input.aj-add')) as HTMLInputElement[]) if (inp.value) drafts.set(inp.placeholder, inp.value);
   replaceKids(page, stage);
-  (page.querySelector('.ag-drawer') as HTMLElement | null)?.focus({ preventScroll: true });
+  for (const inp of Array.from(page.querySelectorAll('input.aj-add')) as HTMLInputElement[]) { const v = drafts.get(inp.placeholder); if (v) inp.value = v; }
+  const now = page.querySelector('.ag-drawer') as HTMLElement | null;
+  if (now) {
+    const body = now.querySelector('.ag-drawer-b') as HTMLElement | null;
+    if (body && keep) body.scrollTop = keep.top;
+    const again = keep?.label ? (Array.from(now.querySelectorAll('[aria-label]')) as HTMLElement[]).find((e) => e.getAttribute('aria-label') === keep.label) : null;
+    //  서랍이 열려 있으면 초점을 서랍에 둔다 — Esc 가 바로 닫고, 화면 낭독기가 서랍부터 읽는다(붙은 뒤라야 초점이 간다).
+    (again ?? now).focus({ preventScroll: true });
+  }
 }

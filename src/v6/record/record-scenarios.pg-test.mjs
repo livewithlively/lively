@@ -183,7 +183,17 @@ try {
     await h.blocked(job, "plan_item_set", { id: i3.item_id, status: "planned" }, "forbidden", "P2 에이전트가 자기 제안을 계획으로 받는다");
     await h.blocked(job, "plan_item_set", { id: i1.item_id, statement: "남의 항목" }, "not_yours", "P2 에이전트가 남의 계획 항목을 고친다");
     await h.blocked(g, "plan_item_set", { id: i1.item_id, goal_id: 999999 }, "not_found", "P2 없는 목적에 잇는다");
+    //  돌아가는 길 — 제안을 거뒀다가(버림) 계획으로 되살리면 사람의 승인 없이 계획이 된다. 에이전트가 옮기는 길은 정해 둔 것뿐이다(격리 검토 2026-12-07).
+    const loop = await h.call(job, "plan_item_set", { cycle_id: CY, statement: "돌아가는 길로 스스로 받으려는 제안" });
+    await h.call(job, "plan_item_set", { id: loop.item_id, status: "dropped", close_note: "거둔다" });
+    await h.blocked(job, "plan_item_set", { id: loop.item_id, status: "planned" }, "forbidden", "P2 에이전트가 거둔 제안을 계획으로 되살린다(제안 → 버림 → 계획)");
+    await h.blocked(job, "plan_item_set", { id: loop.item_id, status: "active" }, "forbidden", "P2 에이전트가 거둔 제안을 진행으로 되살린다");
+    await h.blocked(job, "plan_item_set", { id: loop.item_id, status: "carried_over", carry_to: CY }, "forbidden", "P2 에이전트가 거둔 제안을 다음 주기로 넘겨 계획으로 만든다");
+    const loopRow = (await itemsPool.query(`SELECT status, (SELECT count(*)::int FROM plan_item WHERE carried_from_id = $1) AS next FROM plan_item WHERE id=$1`, [loop.item_id])).rows[0];
+    chk("P2 막힌 뒤에도 그 제안은 버림 그대로이고 넘겨 만든 항목이 없다", loopRow.status === "dropped" && loopRow.next === 0, loopRow);
+    await itemsPool.query(`DELETE FROM plan_item WHERE id=$1`, [loop.item_id]);   // 뒤의 수 세기(항목 셋)에 섞이지 않게 걷는다
     await h.call(g, "plan_item_set", { id: i3.item_id, status: "planned" });
+    await h.blocked(job, "plan_item_set", { id: i3.item_id, status: "proposed" }, "forbidden", "P2 에이전트가 받은 계획을 제안으로 되돌린다");
     const i3b = await h.call(job, "plan_item_set", { id: i3.item_id, status: "active" });
     chk("P2 사람이 제안을 받으면 계획 · 그 뒤 에이전트가 자기 항목을 진행으로 옮긴다", i3b.status === "active", i3b);
     const i1m = await h.call(g, "plan_item_set", { id: i1.item_id, measure_id: goal.measures[0].id, clear: ["due_on"] });
@@ -226,6 +236,31 @@ try {
     chk("P5 이어지지 않은 실행 — 윗 프로젝트가 붙은 태스크는 빼고 · 이을 후보(그 주기의 항목)와 함께 · 만든 쪽으로 거른다",
       un.rows.map((r) => r.id).join() === "110" && un.candidates.length === 3 && un.from === "2027-05-03" && un.to === "2027-05-09" && unMine.rows.length === 0 && /plan_item_link/.test(un.next), { rows: un.rows, mine: unMine.rows });
 
+    // P5' 공개범위 — 볼 수 없는 프로젝트는 «있다» 만(이름 없음) · 볼 수 없는 목적은 글 없이 · 그것으로 거르거나 이을 수 없다
+    await h.sql(`INSERT INTO project (id, level, name, draft, created_by, created_at) VALUES (120, 'project', '대표만 보는 인수 검토', true, 'm-ceo', '2027-05-04T03:00:00Z');
+                 SELECT setval(pg_get_serial_sequence('project','id'), (SELECT max(id) FROM project));`);
+    await h.call(ceo, "plan_item_link", { id: i2.item_id, add_project_ids: [120] });
+    const seenByCeo = (await h.call(ceo, "plan_board", { cycle_id: CY })).items.find((x) => x.id === i2.item_id).projects[0];
+    const seenByGrowth = (await h.call(g, "plan_board", { cycle_id: CY })).items.find((x) => x.id === i2.item_id).projects[0];
+    const oneByGrowth = (await h.call(g, "plan_item_get", { id: i2.item_id })).projects[0];
+    const unGrowth = await h.call(g, "plan_unlinked", { from: "2027-05-03", to: "2027-05-09" });
+    await h.sql(`INSERT INTO project (id, level, name, draft, created_by, created_at) VALUES (121, 'project', '대표만 보는 다른 초안', true, 'm-ceo', '2027-05-04T03:00:00Z');
+                 SELECT setval(pg_get_serial_sequence('project','id'), (SELECT max(id) FROM project));`);
+    const unGrowth2 = await h.call(g, "plan_unlinked", { from: "2027-05-03", to: "2027-05-09" }), unCeo2 = await h.call(ceo, "plan_unlinked", { from: "2027-05-03", to: "2027-05-09" });
+    chk("P5' 볼 수 없는 프로젝트 — 만든 사람에게는 이름이, 다른 사람에게는 «있다» 만 간다(주기의 계획 · 항목 하나) · 이어지지 않은 실행에도 남의 비공개는 안 실린다",
+      seenByCeo.name === "대표만 보는 인수 검토" && seenByGrowth.hidden === true && seenByGrowth.id === 120 && !("name" in seenByGrowth) && !("parent_name" in seenByGrowth) && oneByGrowth.hidden === true && !("name" in oneByGrowth)
+      && !JSON.stringify(unGrowth).includes("인수 검토") && !unGrowth2.rows.some((r) => r.id === 121) && unCeo2.rows.some((r) => r.id === 121), { seenByGrowth, oneByGrowth, growth: unGrowth2.rows.map((r) => r.id), ceo: unCeo2.rows.map((r) => r.id) });
+    await h.blocked(g, "plan_item_link", { id: i1.item_id, add_project_ids: [121] }, "not_found", "P5' 볼 수 없는 프로젝트를 잇는다");
+    await h.sql(`DELETE FROM project WHERE id = 121`);
+    const secret = await h.call(ceo, "goal_propose", { statement: "내년 가격을 올린다", criteria_md: "이사회 승인", owner: { member: "m-ceo" }, visibility: "members", reason: "대표만 아는 목적", apply: true });
+    const hid = await h.call(ceo, "plan_item_set", { statement: "가격 인상안을 쓴다", goal_id: secret.goal_id, owner: { member: "m-ceo" } });
+    const blCeo = (await h.call(ceo, "plan_board", { cycle_id: CY, backlog: true })).backlog.find((x) => x.id === hid.item_id);
+    const blGrowth = (await h.call(g, "plan_board", { cycle_id: CY, backlog: true })).backlog.find((x) => x.id === hid.item_id);
+    chk("P5' 볼 수 없는 목적 — 볼 수 있는 사람에게는 목적의 글이, 다른 사람에게는 글 없이 «있다» 만 간다", blCeo.goal?.statement === "내년 가격을 올린다" && blGrowth.goal?.hidden === true && !("statement" in blGrowth.goal) && !JSON.stringify(blGrowth).includes("가격을 올린다"), { blCeo: blCeo.goal, blGrowth: blGrowth.goal });
+    await h.blocked(g, "plan_board", { cycle_id: CY, goal_id: secret.goal_id }, "not_found", "P5' 볼 수 없는 목적으로 계획을 거른다");
+    await h.blocked(g, "plan_item_set", { id: i1.item_id, goal_id: secret.goal_id }, "not_found", "P5' 볼 수 없는 목적에 잇는다");
+    await h.call(ceo, "plan_item_set", { id: hid.item_id, status: "dropped", close_note: "시험 자료를 걷는다" });
+
     // P6 스크럼 — 자기 하루만 · 번호가 같은 줄은 제자리에서 · 끝냄 표시는 날을 가리지 않는다
     const s1 = await h.call(g, "scrum_write", { day: "2027-05-03", plan: [{ body: "(업무) 실험 결과 표를 정리한다", plan_item_id: i1.item_id }, { body: "표 검산", depth: 1 }, { body: "세금계산서 확인" }], note_md: "막힌 것 없음" });
     await h.call(job, "scrum_write", { day: "2027-05-03", plan: [{ body: "가격 실험 초안을 쓴다", plan_item_id: i3.item_id }] });
@@ -243,10 +278,23 @@ try {
     await h.blocked(g2, "scrum_write", { day: "2027-05-04", plan: [{ body: "  " }] }, "incomplete", "P6 빈 줄");
     //  고치기 — 첫 줄은 번호를 실어 제자리에서(끝냄과 그때가 남는다), 세부 항목은 빼고, 메모는 비운다
     await h.call(g2, "scrum_write", { day: "2027-05-03", plan: [{ id: mine0.plan[0].id, body: "(업무) 실험 결과 표를 정리했다" }, { id: mine0.plan[2].id, body: "세금계산서 확인" }], clear: ["note_md"] });
-    const wk2 = await h.call(g2, "scrum_get", { from: "2027-05-03", to: "2027-05-04", owner: "me" });
+    const wk2 = await h.call(g2, "scrum_get", { from: "2027-05-03", to: "2027-05-04", owner: "me" });   // 내 것만 — 다른 사람의 줄은 섞이지 않는다
     const d3 = wk2.entries.find((e) => e.day === "2027-05-03"), d4 = wk2.entries.find((e) => e.day === "2027-05-04");
     chk("P6 끝냄 표시 · 제자리 고치기 · 넘겨 온 일 · 계획 밖에 한 일", ck.checked?.length === 1 && d3.plan.length === 2 && d3.plan[0].id === mine0.plan[0].id && d3.plan[0].done === true && d3.plan[0].done_at != null
       && /정리했다/.test(d3.plan[0].body) && d3.note_md === null && d4.plan[0].first_day === "2027-05-03" && d4.extra.length === 1 && d4.extra[0].done === true && wk2.entries.length === 2, { d3, d4 });
+    chk("P6 적은 줄의 번호를 차례대로 돌려준다(화면이 받아 두어 다음 저장이 제자리에서 고친다)", JSON.stringify(s1.line_ids?.plan) === JSON.stringify(mine0.plan.map((l) => l.id)), { got: s1.line_ids, read: mine0.plan.map((l) => l.id) });
+    //  같은 열쇠로 다시 부르면 처음의 응답을 돌려주고 다시 쓰지 않는다 · 같은 번호가 두 번 오면 뒤의 것은 새 줄이다(앞 줄을 덮어쓰지 않는다)
+    const sal = who.sales(T("2027-05-04"));
+    const k1 = await h.call(sal, "scrum_write", { day: "2027-05-04", plan: [{ body: "견적서를 보낸다" }], op_key: "p6-sales-1" });
+    const k2 = await h.call(sal, "scrum_write", { day: "2027-05-04", plan: [{ body: "견적서를 보낸다" }], op_key: "p6-sales-1" });
+    const dup = await h.call(sal, "scrum_write", { day: "2027-05-04", plan: [{ id: k1.line_ids.plan[0], body: "견적서를 보냈다", done: true }, { id: k1.line_ids.plan[0], body: "같은 번호를 단 둘째 줄" }] });
+    const salDay = (await h.call(sal, "scrum_get", { from: "2027-05-04", to: "2027-05-04", owner: "me" })).entries[0];
+    chk("P6 같은 열쇠의 재시도는 줄을 다시 넣지 않는다 · 같은 번호를 두 번 실으면 앞 줄은 제자리에서, 뒤 줄은 새 줄로", k2.replayed === true && k2.entry_id === k1.entry_id && dup.line_ids.plan[0] === k1.line_ids.plan[0] && dup.line_ids.plan[1] !== k1.line_ids.plan[0]
+      && salDay.plan.length === 2 && salDay.plan[0].body === "견적서를 보냈다" && salDay.plan[0].done === true && salDay.plan[1].body === "같은 번호를 단 둘째 줄", { k2, dup, plan: salDay.plan });
+    //  같은 사람이 같은 날을 동시에 처음 쓴다(탭 둘 · 화면과 세션) — 둘 다 되고 그날은 하나다
+    const both = await Promise.allSettled([call("scrum_write", who.sales(T("2027-05-05")), { day: "2027-05-05", plan: [{ body: "동시에 쓴 첫째" }] }), call("scrum_write", who.sales(T("2027-05-05")), { day: "2027-05-05", plan: [{ body: "동시에 쓴 둘째" }] })]);
+    const dayRows = (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE owner='m-sales' AND day='2027-05-05'`)).rows[0];
+    chk("P6 같은 날을 동시에 처음 써도 둘 다 되고 그날의 스크럼은 하나다(유일 제약에 걸려 실패하지 않는다)", both.every((r) => r.status === "fulfilled") && dayRows.n === 1, { both: both.map((r) => r.status === "fulfilled" ? "ok" : String(r.reason?.message).slice(0, 80)), dayRows });
     const late = await h.call(who.growth(T("2027-05-05", 20)), "scrum_write", { plan: [{ body: "날을 주지 않은 스크럼" }] });
     chk("P6 날을 안 주면 워크스페이스 시간대의 오늘이다(UTC 5일 20시 = 서울 6일)", late.day === "2027-05-06", late);
     const one = await h.call(g, "plan_item_get", { id: i1.item_id });
@@ -272,6 +320,8 @@ try {
     chk("P7 에이전트는 계획 중인 주기를 만들어 둘 수 있다 · 항목 하나만 넘기면 내력이 이어진다(두 주기째)", c3.status === "planned" && moved.status === "carried_over" && moved.carried_to?.cycle_id === c3.cycle_id
       && chain.carried_chain.length === 2 && chain.carried_chain[1].id === i3.item_id && chain.projects?.[0]?.id === 101, { moved, chain: chain.carried_chain });
     await h.blocked(g, "plan_item_set", { id: i2.item_id, status: "carried_over" }, "incomplete", "P7 넘겨받을 주기 없이 넘긴다");
+    //  끝낸 항목은 넘기지 못한다 — 넘기면 끝낸 일이 다음 주기의 계획으로 다시 선다(넘겨받을 주기는 열려 있는 다른 주기다 — 막는 까닭이 상태뿐이게).
+    await h.blocked(g, "plan_item_set", { id: i1.item_id, status: "carried_over", carry_to: c3.cycle_id }, "bad_state", "P7 끝낸 항목을 다음 주기로 넘긴다(계획 · 진행인 항목만 넘긴다)");
 
     // P8 다음 회고 — 앞 회고의 Try 를 곁에 두고 지켰는지 적는다 · 못 지킨 것은 이어 적는다
     const g3 = who.growth(T("2027-05-14"));

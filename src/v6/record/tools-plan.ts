@@ -26,6 +26,9 @@ const ITEM_LIVE = ['proposed', 'planned', 'active'];
 const TRACKS = ['sprint', 'fundamental'];
 const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const ITEM_CLEARABLE = ['detail_md', 'goal_id', 'measure_id', 'priority', 'due_on', 'cycle_id', 'owner'];
+/** 에이전트가 스스로 옮길 수 있는 길 — 출발 상태 → 도착 상태. 제안은 거둘 수만 있고(사람이 받는다), 닫힌 항목을 다시 여는 것 · 계획으로 받는 것은 사람의 일이다.
+ *  «제안 → 버림 → 계획» 처럼 돌아가는 길로 자기 제안을 스스로 계획으로 만들지 못하게, 막을 것을 적지 않고 되는 것만 적는다(격리 검토 2026-12-07). */
+const AGENT_MOVES: Readonly<Record<string, readonly string[]>> = { proposed: ['dropped'], planned: ['active', 'done', 'dropped', 'carried_over'], active: ['done', 'dropped', 'carried_over'] };
 const LINES_MAX = 200, LINE_BODY_MAX = 2000;
 
 // ---------- 날짜 — 'YYYY-MM-DD' 글자로 다룬다(시간대와 무관한 달력 날짜) ----------
@@ -164,18 +167,25 @@ function checkLines(m: ReturnType<typeof missing>, xs: V, at: string): void {
   if (!Array.isArray(xs)) return;
   xs.forEach((x: V, n: number) => m.req(x && typeof x.body === 'string' && x.body.trim() && x.body.length <= LINE_BODY_MAX, `${at}[${n}].body`, `글(${LINE_BODY_MAX.toLocaleString()}자까지)`));
 }
-async function syncLines(q: Q, table: 'scrum_line' | 'retro_note', scope: Row, existing: Row[], incoming: V[], now: string, extra: (x: V, old: Row | undefined) => Row): Promise<void> {
+/** 맞춘 뒤의 줄 번호를 입력의 차례대로 돌려준다 — 화면이 새 줄의 번호를 받아 두어야 다음 저장이 그 줄을 제자리에서 고친다(안 그러면 저장마다 줄을 새로 넣는다). */
+async function syncLines(q: Q, table: 'scrum_line' | 'retro_note', scope: Row, existing: Row[], incoming: V[], now: string, extra: (x: V, old: Row | undefined) => Row): Promise<number[]> {
   const byId = new Map(existing.map((r) => [Number(r.id), r]));
   const kept = new Set<number>();
+  const ids: number[] = [];
   for (const [n, x] of incoming.entries()) {
-    const old = x.id != null ? byId.get(Number(x.id)) : undefined;
+    //  같은 번호가 두 번 오면 뒤의 것은 새 줄이다(앞 줄을 덮어쓰지 않는다). 이 묶음의 것이 아닌 번호도 새 줄이다(남의 줄을 가리켜도 그 줄은 그대로다).
+    const hit = x.id != null ? byId.get(Number(x.id)) : undefined;
+    const old = hit && !kept.has(Number(hit.id)) ? hit : undefined;
     const done = x.done === undefined ? !!old?.done : !!x.done;
     const row: Row = { seq: n, body: String(x.body).trim(), depth: x.depth ? 1 : 0, done, done_at: done ? (old?.done ? old.done_at : now) : null, ...extra(x, old) };
-    if (old) { kept.add(Number(old.id)); await q.upd(table, { id: old.id }, row); }
-    else await q.ins(table, { ...scope, ...row, created_at: now });
+    if (old) { kept.add(Number(old.id)); await q.upd(table, { id: old.id }, row); ids.push(Number(old.id)); }
+    else ids.push(Number((await q.ins(table, { ...scope, ...row, created_at: now })).id));
   }
   for (const r of existing) if (!kept.has(Number(r.id))) await q.del(table, { id: r.id });
+  return ids;
 }
+/** 같은 열쇠의 쓰기를 한 줄로 세운다(트랜잭션이 끝나면 풀린다) — «읽고 없으면 넣는다» 가 동시에 둘 들어와 유일 제약에 걸리지 않게. ON CONFLICT (자연키) 는 쓰지 않는다(스키마 머리말). */
+const serialize = (q: Q, key: string): Promise<unknown> => q.all(`SELECT pg_advisory_xact_lock(hashtext($1))`, [key]);
 const lineView = (l: Row): Row => ({ id: l.id, body: l.body, depth: l.depth, done: l.done, done_at: l.done_at });
 
 export function registerPlan(def: Def): void {
@@ -191,7 +201,11 @@ export function registerPlan(def: Def): void {
     const conds: string[] = [], p: unknown[] = [];
     const owner = whoFilter(c, i.owner);
     if (owner) { p.push(owner); conds.push(`pi.owner = $${p.length}`); }
-    if (i.goal_id != null) { p.push(i.goal_id); conds.push(`pi.goal_id = $${p.length}`); }
+    if (i.goal_id != null) {
+      //  볼 수 없는 목적으로는 거르지 못한다 — 그 목적에 어떤 일이 걸려 있는지가 드러난다.
+      if (!(await canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [i.goal_id])))) fail('not_found', `목적 ${i.goal_id} 없음`);
+      p.push(i.goal_id); conds.push(`pi.goal_id = $${p.length}`);
+    }
     if (i.track != null) { if (!TRACKS.includes(i.track)) fail('invalid', `track 은 ${TRACKS.join(' · ')}`); p.push(i.track); conds.push(`pi.track = $${p.length}`); }
     if (i.status != null) { if (!ITEM_STATUS.includes(i.status)) fail('invalid', `status 는 ${ITEM_STATUS.join(' · ')}`); p.push(i.status); conds.push(`pi.status = $${p.length}`); }
     const where = conds.length ? ` AND ${conds.join(' AND ')}` : '';
@@ -236,6 +250,7 @@ export function registerPlan(def: Def): void {
     const to = i.to ?? (cy ? day(cy.period_end) : addDays(mondayOf(today), 6));
     if (!isDay(from) || !isDay(to) || to < from) fail('invalid', 'from · to 는 YYYY-MM-DD 이고 to 가 from 보다 앞서지 않는다');
     const vis = await projectVisFor(c.member);
+    if (i.limit != null && !Number.isInteger(Number(i.limit))) fail('invalid', 'limit 은 정수다(1~300)');
     const limit = Math.min(Math.max(Number(i.limit ?? 100), 1), 300);
     const who = whoFilter(c, i.owner);
     const tz = await orgTimezone();
@@ -328,6 +343,7 @@ export function registerPlan(def: Def): void {
     if (i.title !== undefined) m.req(typeof i.title === 'string' && i.title.trim(), 'title', '주기의 이름');
     if (i.carry_unfinished || i.carry_to != null) m.req(i.status === 'closed', 'status', '못 끝낸 항목을 넘기는 것은 주기를 닫을 때(status closed) 한다');
     m.stop(cur ? '주기를 고치려면' : '주기를 만들려면');
+    await serialize(q, 'plan_cycle');   // 기간이 겹치는지는 읽고 판단한다 — 동시에 둘이 만들면 서로를 못 본다
     if (!cur) {
       const start = String(i.period_start), end = i.period_end ?? addDays(start, 6);
       if (end < start) fail('invalid', '주기의 끝날이 첫날보다 앞선다');
@@ -418,7 +434,7 @@ export function registerPlan(def: Def): void {
     if (i.measure_id != null) {
       const gm = (await q.one(`SELECT id, goal_id FROM goal_measure WHERE id=$1 AND status='active'`, [i.measure_id])) ?? fail('not_found', `지표(goal_measure) ${i.measure_id} 없음`);
       const gid = patch.goal_id ?? (clear.includes('goal_id') ? null : it?.goal_id);
-      if (gid != null && Number(gid) !== Number(gm.goal_id)) fail('invalid', `지표 ${gm.id} 는 목적 ${gid} 의 것이 아니다`);
+      if (gid != null && Number(gid) !== Number(gm.goal_id)) fail('invalid', `지표 ${gm.id} 는 이 항목에 이어진 목적의 것이 아니다`);
       if (gid == null) {
         if (!(await canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [gm.goal_id])))) fail('not_found', `지표(goal_measure) ${i.measure_id} 없음`);
         patch.goal_id = gm.goal_id;
@@ -440,9 +456,11 @@ export function registerPlan(def: Def): void {
     }
 
     const moving = i.status !== undefined && i.status !== it.status;
-    if (moving && agent && it.status === 'proposed' && i.status !== 'dropped') fail('forbidden', '제안을 계획으로 받는 것은 사람이 한다 — 에이전트는 자기 제안을 거둘(dropped) 수만 있다');
-    if (moving && agent && i.status === 'proposed') fail('forbidden', '받은 계획을 제안으로 되돌리는 것은 사람이 한다');
+    if (moving && agent && !(AGENT_MOVES[it.status] ?? []).includes(i.status)) fail('forbidden', it.status === 'proposed'
+      ? '제안을 계획으로 받는 것은 사람이 한다 — 에이전트는 자기 제안을 거둘(dropped) 수만 있다'
+      : `에이전트는 ${it.status} 인 항목을 ${i.status} 로 옮기지 못한다 — 계획으로 받는 것 · 닫힌 항목을 다시 여는 것은 사람이 한다(에이전트가 옮기는 길: 계획 → 진행 · 끝냄 · 버림 · 넘김, 진행 → 끝냄 · 버림 · 넘김)`);
     const carrying = moving && i.status === 'carried_over';
+    if (carrying && !['planned', 'active'].includes(it.status)) fail('bad_state', `${it.status} 인 항목은 다음 주기로 넘기지 못한다 — 계획 · 진행인 항목만 넘긴다`);
     if (moving && !carrying) {
       patch.status = i.status;
       if (ITEM_CLOSED.includes(i.status)) { patch.closed_at = c.now; patch.close_note = i.close_note ?? null; }
@@ -519,21 +537,23 @@ export function registerPlan(def: Def): void {
     const itemIds = [...new Set([...(i.plan ?? []), ...(i.extra ?? [])].map((x: V) => x.plan_item_id).filter((x: V) => x != null).map(Number))];
     for (const id of itemIds) if (!(await q.one(`SELECT 1 AS x FROM plan_item WHERE id=$1`, [id]))) fail('not_found', `계획 항목 ${id} 없음`);
     for (const x of [...(i.plan ?? []), ...(i.extra ?? [])]) if (x.first_day != null && !isDay(x.first_day)) fail('invalid', 'first_day 는 YYYY-MM-DD 다');
+    await serialize(q, `scrum:${me}:${d}`);
     let e = await q.one(`SELECT * FROM scrum_entry WHERE owner=$1 AND day=$2::date`, [me, d]);
     const epatch: Row = { updated_at: c.now };
     if (i.note_md !== undefined) epatch.note_md = i.note_md;
     if ((i.clear ?? []).includes('note_md')) epatch.note_md = null;
     if (!e?.written_at && (i.plan ?? []).length) epatch.written_at = c.now;
     e = e ? await q.upd('scrum_entry', { id: e.id }, epatch) : await q.ins('scrum_entry', { owner: me, day: d, ...epatch, created_at: c.now });
+    const lineIds: Record<string, number[]> = {};
     for (const section of ['plan', 'extra'] as const) {
       const incoming: V[] | undefined = section === 'plan' ? i.plan : i.extra;
       if (incoming === undefined) continue;
       const existing = await q.all(`SELECT * FROM scrum_line WHERE entry_id=$1 AND section=$2`, [e.id, section]);
-      await syncLines(q, 'scrum_line', { entry_id: e.id, section }, existing, incoming, c.now,
+      lineIds[section] = await syncLines(q, 'scrum_line', { entry_id: e.id, section }, existing, incoming, c.now,
         (x, old) => ({ first_day: x.first_day === undefined ? old?.first_day ?? null : x.first_day, plan_item_id: x.plan_item_id === undefined ? old?.plan_item_id ?? null : x.plan_item_id }));
     }
     const n = await q.one(`SELECT count(*) FILTER (WHERE section='plan')::int AS plan, count(*) FILTER (WHERE section='extra')::int AS extra, count(*) FILTER (WHERE done)::int AS done FROM scrum_line WHERE entry_id=$1`, [e.id]);
-    return { ...out, entry_id: e.id, day: day(e.day), plan: n.plan, extra: n.extra, done: n.done };
+    return { ...out, entry_id: e.id, day: day(e.day), plan: n.plan, extra: n.extra, done: n.done, line_ids: lineIds };
   });
 
   // 회고 — 부른 쪽의 Keep · Problem · Try 를 적는다(남의 것은 적지 못한다). 닫힌 주기에도 적는다(회고는 주기가 끝난 뒤에 쓴다).
@@ -559,14 +579,16 @@ export function registerPlan(def: Def): void {
     if (i.keep === undefined && i.problem === undefined && i.tries === undefined) return out;
     const cy = (await cycleFor(q, c, i.cycle_id, i.on)) ?? fail('not_found', '그 날을 품은 주기가 없다 — plan_cycle_set {period_start} 로 주기를 먼저 만든다');
     for (const x of i.tries ?? []) if (x.carried_from_id != null && !(await q.one(`SELECT 1 AS x FROM retro_note WHERE id=$1 AND kind='try'`, [x.carried_from_id]))) fail('not_found', `이어 온 Try ${x.carried_from_id} 없음`);
+    await serialize(q, `retro:${cy.id}:${me}`);
+    const lineIds: Record<string, number[]> = {};
     for (const [kind, incoming] of [['keep', i.keep], ['problem', i.problem], ['try', i.tries]] as Array<[string, V[] | undefined]>) {
       if (incoming === undefined) continue;
       const existing = await q.all(`SELECT * FROM retro_note WHERE cycle_id=$1 AND author=$2 AND kind=$3`, [cy.id, me, kind]);
-      await syncLines(q, 'retro_note', { cycle_id: cy.id, author: me, kind }, existing, incoming, c.now,
+      lineIds[kind === 'try' ? 'tries' : kind] = await syncLines(q, 'retro_note', { cycle_id: cy.id, author: me, kind }, existing, incoming, c.now,
         (x, old) => (kind === 'try' ? { carried_from_id: x.carried_from_id === undefined ? old?.carried_from_id ?? null : x.carried_from_id } : {}));
     }
     const n = await q.one(`SELECT count(*) FILTER (WHERE kind='keep')::int AS keep, count(*) FILTER (WHERE kind='problem')::int AS problem, count(*) FILTER (WHERE kind='try')::int AS tries
                              FROM retro_note WHERE cycle_id=$1 AND author=$2`, [cy.id, me]);
-    return { ...out, cycle_id: cy.id, keep: n.keep, problem: n.problem, tries: n.tries };
+    return { ...out, cycle_id: cy.id, keep: n.keep, problem: n.problem, tries: n.tries, line_ids: lineIds };
   });
 }
