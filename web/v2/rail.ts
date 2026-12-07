@@ -27,6 +27,7 @@ import { el, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast
 import { deviceStore, shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 레일 순서는 계정, 접힘은 이 기기
 import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, type AppDef } from './apps.js';
 import { icon } from './icons.js';
+import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 메뉴의 등장 · 퇴장
 import { appGlyphName } from '../lib/icon-paths.js';
 import { openMeModal } from './me-modal.js';
 import { ctxMenu } from './panes-kit.js';   // 우클릭 메뉴 — 곁칸·프로젝트 행과 같은 부품
@@ -316,7 +317,8 @@ export function stackTile(opts?: { small?: boolean; label?: boolean }): HTMLElem
 let popEl: HTMLElement | null = null;
 function closePopover(): void {
   if (!popEl) return;
-  popEl.remove(); popEl = null;
+  const pe = popEl; popEl = null;
+  popOut(pe, () => pe.remove());   // #5869 안 05 — 포인터로 연 메뉴만 140ms 에 닫힌다
   document.removeEventListener('mousedown', onDocDown, true);
   document.removeEventListener('keydown', onDocKey, true);
   window.removeEventListener('blur', onWinBlur);
@@ -335,6 +337,7 @@ function place(pop: HTMLElement, anchor: HTMLElement, below: boolean): void {
   pop.style.top = Math.round(below ? r.bottom + 6 : Math.max(8, r.top)) + 'px';
   document.body.append(pop);
   popEl = pop;
+  popIn(pop);   // #5869 안 05 — 누른 자리에서 자라난다(키보드로 열면 그대로 선다)
   window.setTimeout(() => {
     document.addEventListener('mousedown', onDocDown, true); document.addEventListener('keydown', onDocKey, true);
     window.addEventListener('blur', onWinBlur);

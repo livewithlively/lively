@@ -15,6 +15,7 @@
 //  ⚠ 메뉴는 늘 하나만 산다 — 새로 띄우면 앞 것을 지운다. body 에 붙으므로 곁칸 격리(#1819)와 무관하다(값도 신호도 안 만진다).
 import { el } from '../lib/dom.js';
 import { icon as lineIcon } from './icons.js';
+import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 단추로 연 메뉴만 누른 자리에서 자라난다
 
 export interface CtxRow {
   label: string;
@@ -86,7 +87,7 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
   const close = (): void => {
     if (openRoot !== root) return;
     closeSubsFrom(0);
-    root.remove();
+    popOut(root, () => root.remove());   // 포인터로 열고 포인터로 닫을 때만 140ms — 그동안 pointer-events: none
     openRoot = null; openClose = null;
     document.removeEventListener('pointerdown', away, true);
     document.removeEventListener('keydown', onKey, true);
@@ -205,6 +206,7 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
   const r = root.getBoundingClientRect();
   root.style.left = Math.max(MARGIN, Math.min(x, window.innerWidth - r.width - MARGIN)) + 'px';
   root.style.top = Math.max(MARGIN, Math.min(y, window.innerHeight - r.height - MARGIN)) + 'px';
+  popIn(root);   // 단추로 연 드롭다운(showCtxMenu(r.left, r.bottom + 4, …) 꼴)은 누른 자리에서 자라나고, contextmenu 로 연 메뉴는 그대로 선다
   wireKeys(root, btns, 0);
   root.focus({ preventScroll: true });
   // ⚠ 우클릭을 만든 그 pointerdown 이 아직 흐르는 중일 수 있다 — 한 박자 뒤에 듣기 시작한다.
