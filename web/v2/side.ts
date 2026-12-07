@@ -606,7 +606,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
     !canPin ? null : el('button', { class: 'v2-app-inst-pin' + (inst.pinned ? ' on' : ''), type: 'button', 'aria-pressed': String(!!inst.pinned),
       'aria-label': inst.pinned ? `「${inst.title}」 고정 해제` : `「${inst.title}」 위에 고정`,
       title: inst.pinned ? '고정 해제' : '위에 고정 — 맨 위로 올려 둡니다',
-      onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); toggleAppPin(inst.id); } },
+      onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); toggleAppPin(inst.id, e); } },   // 사건을 넘긴다 — 포인터인지 키보드인지 가르려고(Emil 안 04)
       sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: PIN_NEEDLE }), sv('path', { d: PIN_BODY }))),
     //  × 는 **이 목록 안에서는** 어느 행에나 있고 뜻도 하나다 — 목록에서 치우기(#1954).
     //  ⚠ 그 '하나의 뜻'은 **목록마다** 다르다(#3568): 홈은 열린 목록에서 치우기지만, [AI 세션]은 전수 명부라
@@ -1173,6 +1173,7 @@ const listBound = new WeakSet<HTMLElement>();      // scroll 리스너를 이미
 //   "갑자기 세션 단위로 쪼개진다").
 let listPaint: (() => void) | null = null;
 type ListKeep = { a: Anchor | null; prev: number };
+let freshT = 0;                                    // listAfter 의 「방금 그림」(.is-fresh) 떼기 타이머
 
 function listAnchorRead(): Anchor | null {
   if (!appListEl || !appListEl.isConnected) return null;
@@ -1212,12 +1213,54 @@ function listBefore(): ListKeep {
 function listAfter(keep: ListKeep): void {
   const node = appListEl;
   if (!node) return;
+  //  막 다시 그린 목록은 커서 밑의 줄도 새 노드다 — 그 줄의 단추를 70ms 늦추면(40-v2 .is-fresh) 8초 틱마다 단추가 사라졌다 다시 선다(Emil 안 04).
+  node.classList.add('is-fresh');
+  window.clearTimeout(freshT);
+  freshT = window.setTimeout(() => node.classList.remove('is-fresh'), 250);
   const sec = hooks.section?.() || 'home';
   listSec = sec;
   if (!listAnchorApply(keep.a)) node.scrollTop = keep.prev;
   listScroll[sec] = node.scrollTop;
   if (!listBound.has(node)) { listBound.add(node); node.addEventListener('scroll', () => { listScroll[sec] = node.scrollTop; }, { passive: true }); }
   sideScrollbar(node);   // #5858 — 네이티브 막대는 #5568 이 폭째 걷었다. 손을 얹으면 사이드바 오른쪽 여백에 겹쳐 뜬다(v2/side-scrollbar.ts)
+}
+
+/**
+ * 다시 그리되, 줄 · 이름표 · 카드가 옛 자리에서 새 자리로 옮겨 가는 것을 보여 준다(FLIP — transform 만 움직인다, Emil 안 04).
+ *  고정 · 해제처럼 **사람이 포인터로 일으켰고 줄이 묶음 사이를 건너는** 다시 그리기에만 쓴다. 틱 · 선택 · 키보드에는 쓰지 않는다.
+ *  노드는 통째로 새것이므로 자리는 data-anch(줄 · 카드)와 이름표 글자로 잇는다. 도중에 또 부르면 그때의 화면 자리가 「옛 자리」가 된다.
+ */
+function flipList(paint: () => void, movedId: string): void {
+  const keyOf = (n: HTMLElement): string => n.dataset.anch || 'g:' + n.textContent;
+  const before = new Map<string, DOMRect>();
+  appListEl?.querySelectorAll<HTMLElement>('[data-anch], .v2-app-group').forEach((n) => before.set(keyOf(n), n.getBoundingClientRect()));
+  paint();
+  const host = appListEl;
+  if (!host || !before.size) return;
+  //  새 자리를 먼저 다 잰 뒤 움직인다 — 카드를 먼저 움직이면 그 안 줄의 자리에 카드의 이동이 섞여 든다.
+  const nodes = Array.from(host.querySelectorAll<HTMLElement>('.v2-app-group, .v2-pg[data-anch], .v2-app-inst'));
+  const after = new Map(nodes.map((n) => [n, n.getBoundingClientRect()] as const));
+  const t = { duration: 240, easing: 'cubic-bezier(.77, 0, .175, 1)' };   // --dur-3 · --ease-in-out(화면 안에서 자리를 옮기는 것)
+  const dyOf = (n: HTMLElement | null): number => { const a = n && before.get(keyOf(n)); return a && n ? a.top - after.get(n)!.top : 0; };
+  for (const n of nodes) {
+    const a = before.get(keyOf(n)), b = after.get(n)!, isRow = n.classList.contains('v2-app-inst');
+    //  새로 생긴 이름표는 opacity 로, 새로 생긴 카드는 바탕 · 테두리 색으로 — 카드에 opacity 를 걸면 그 안으로 옮겨 오는 줄까지 흐려진다.
+    if (!a) { n.animate(n.classList.contains('v2-pg') ? [{ backgroundColor: 'transparent', borderColor: 'transparent' }, {}] : [{ opacity: 0 }, { opacity: 1 }], t); continue; }
+    const dy = dyOf(n) - (isRow ? dyOf(n.closest<HTMLElement>('.v2-pg')) : 0);   // 줄: 카드가 이미 옮겨 주는 몫은 뺀다
+    const dh = isRow ? 0 : b.height - a.height;
+    const kf: Keyframe[] = [{ transform: `translateY(${dy}px)` }, { transform: 'none' }];
+    //  카드의 키가 달라졌으면 흰 판도 옛 키에서 새 키로 — 레이아웃은 건드리지 않는다(커질 때 = 바탕 그림 크기, 줄 때 = 아래로 내린 그림자).
+    //   clip-path 는 못 쓴다 — 카드 밖에서 들어오는 줄까지 잘린다.
+    if (dh > 0) kf.forEach((k, i) => Object.assign(k, { backgroundColor: 'transparent', backgroundImage: 'linear-gradient(var(--bg), var(--bg))', backgroundRepeat: 'no-repeat', backgroundSize: `100% ${i ? b.height : a.height}px` }));
+    if (dh < 0) { kf[0].boxShadow = `0 ${-dh}px 0 0 var(--bg), 0 ${-dh}px 0 1px var(--line-net)`; kf[1].boxShadow = '0 0 0 0 var(--bg), 0 0 0 1px var(--line-net)'; kf[0].borderBottomColor = kf[1].borderBottomColor = 'transparent'; }
+    if (!dy && !dh) continue;
+    const an = n.animate(kf, t);
+    if (n.dataset.instance === movedId) {
+      const pg = n.closest('.v2-pg');
+      n.classList.add('is-moving'); pg?.classList.add('has-moving');
+      void an.finished.then(() => { n.classList.remove('is-moving'); pg?.classList.remove('has-moving'); }, () => { /* 다시 그려져 끊겼다 */ });
+    }
+  }
 }
 
 /** 목록만 갈아 끼운다 — 검색칸·머리글은 손대지 않는다(살아 있는 노드 = 살아 있는 IME 조합, #1958).
@@ -3531,11 +3574,15 @@ export function movePinnedSession(oldId: string, newId: string): boolean {
 
 /** 문패 카드가 쓰는 사람 지도 — side.ts 가 이미 한 번 당겨 둔 것을 레일도 함께 쓴다(두 번 당기지 않는다). */
 export function sidePeople(): Record<string, any> { return people; }
-function toggleAppPin(key: string): void {
+function toggleAppPin(key: string, ev?: Event): void {
   if (appPinned.has(key)) appPinned.delete(key); else appPinned.add(key);
   saveSet(APP_PIN_STORE, appPinned);
   hooks.onPinChanged?.();
-  redraw();
+  //  자리 이동은 **포인터로 압정을 눌렀을 때만** 보여 준다(Emil 안 04). 키보드(Enter · Space 의 click 은 detail 0) ·
+  //   사건 없이 부른 자리 · 움직임 줄이기는 지금처럼 바로 다시 그린다.
+  const byPointer = !!ev && (ev as MouseEvent).detail > 0;
+  if (byPointer && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) flipList(redraw, key);
+  else redraw();
 }
 
 function pinBtn(pk: string, offTip = '위에 고정 — 맨 위로 올려 둡니다'): HTMLElement {

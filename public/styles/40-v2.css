@@ -502,9 +502,13 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
     안 보이는 동안에도 폭을 먹어 점이 오른쪽 끝에 못 붙었다(#1954 3차). 가운데 칸은 **고정된 행에서만** 차오른다
     (아래 .v2-app-inst-pin.on) — 비어 있으면 auto 라 폭이 0 이므로 점은 여전히 오른쪽 끝에 붙는다. */
 .v2-app-inst { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(32px, auto) auto;
-  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub); }
+  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub);
+  transition: transform var(--dur-1) var(--ease-out); }   /* 배경은 일부러 뺐다 — 손 얹음은 전환 없이(Emil 안 04) */
 .v2-app-inst + .v2-app-inst { margin-top: 2px; }
 .v2-app-inst:hover { background: var(--bg); color: var(--ink); }
+/* 눌림 — 줄을 누르는 동안만(Emil 안 04). 줄 안의 단추를 누를 때는 줄이 눌리지 않는다.
+   폭 275px 줄에 버튼의 scale(.97) 을 쓰면 양쪽이 4px 씩 줄어 글자가 흔들려 1.5% 로 줄였다. */
+.v2-app-inst:active:not(:has(:is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-project):active)) { transform: scale(.985); background: var(--bg-tint-2); }
 .v2-app-inst.on { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-net); color: var(--ink); }
 .v2-app-inst.on::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 999px; background: var(--blue); }
 .v2-app-inst-open { grid-column: 1; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none;
@@ -561,6 +565,26 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-inst.on:not(:hover) .v2-app-inst-open { padding-right: 24px; }
 .v2-app-inst:hover .v2-app-inst-close, .v2-app-inst.on .v2-app-inst-close, .v2-app-inst-close:focus-visible,
 .v2-app-inst:hover .v2-app-inst-pin, .v2-app-inst-pin:focus-visible, .v2-app-inst-pin.on { display: inline-grid; }
+/* 손을 얹으면 나타나는 것들 — 지나가는 동안에는 배경만 바뀌고, 70ms 머물면 단추가 선다(Emil 안 04). display 로 숨는 방식은 그대로다:
+   @starting-style 이 display:none → grid 의 첫 프레임을 준다(못 읽는 브라우저에서는 지금처럼 바로 선다).
+   말줄임 · 상태 점 · 얼굴 · 고정 압정의 자리 옮김도 같은 70ms 뒤에 한 번에(길이 0 의 전환이라 계단처럼 바뀐다). 떠날 때는 0ms.
+   .is-fresh = 목록을 막 다시 그린 250ms(side.ts listAfter) — 커서 밑의 줄이 새 노드로 바뀐 것이라 늦추지 않는다.
+   터치(hover:none · pointer:coarse)는 단추가 늘 보이므로 이 규칙 밖이다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { transition: opacity var(--dur-1) var(--ease-out) 70ms, visibility 0s 70ms; }
+  @starting-style { .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { opacity: 0; visibility: hidden; } }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover .v2-app-inst-open { transition: padding-right 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-st, .v2-app-inst-face1) { transition: visibility 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst--acts:hover .v2-app-inst-pin.on { transition: position 0s 70ms allow-discrete, right 0s 70ms, margin-right 0s 70ms; }
+}
+/* 고정 · 해제로 옮겨 가는 줄 — 지나가는 줄 위에 서도록 바탕과 차례만(움직임은 side.ts flipList) */
+.v2-app-inst.is-moving { z-index: 2; background: var(--bg); box-shadow: 0 4px 12px rgba(var(--shadow-ink), .1); }
+.v2-pg.has-moving { position: relative; z-index: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-app-inst { transition: none; }
+  .v2-app-inst:active { transform: none !important; }
+  .v2-app-list .v2-app-inst:hover :is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-open, .v2-app-inst-st, .v2-app-inst-face1) { transition: none !important; }
+}
 /*  고정된 행의 압정은 **늘 보이므로 겹쳐 뜨면 안 된다** — 절대위치로 두면 제목 꼬리를 27px 덮어 썼다
     (#2061 실측: 제목 칸이 349px 에서 끝나는데 압정이 322px 에 떠서 마지막 글자와 …을 가렸다).
     그래서 고정된 행에서만 압정을 가운데 칸에 세워 **자리를 실제로 차지하게** 한다 — 제목은 그만큼 먼저 줄고,
