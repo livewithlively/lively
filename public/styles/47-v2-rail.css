@@ -518,6 +518,18 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-st.wait { background: var(--warn-bg); color: var(--warn-ink); box-shadow: inset 0 0 0 1px var(--warn-line); }
 .v2-sa-st.done { background: var(--ok-bg); color: var(--ok-ink); }
 .v2-sa-st.quiet { padding: 0; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.v2-sa-st .v2-dot.busy { animation: none; }   /* 칩은 글자가 말한다(Emil 안 14) */
+/* 상태 글자가 바뀐 판에만(Emil 안 14) — 이전 글자(.was)가 같은 자리에서 흐려지며 나가고 새 글자(.in)가 풀리며 들어온다. 점 · 바탕색은 즉시. */
+.v2-st { position: relative; display: inline-block; }
+.v2-st > .was { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; animation: v2-st-out var(--dur-2) var(--ease-out) both; }
+.v2-st.chg > .in { display: inline-block; animation: v2-st-in var(--dur-2) var(--ease-out) both; }
+.v2-st > .was[data-was="busy"] { color: var(--blue); }
+.v2-st > .was[data-was="waiting"] { color: var(--warn-ink); }
+.v2-st > .was[data-was="done"] { color: var(--ok-ink); }
+.v2-sfacts .v2-st > .was { color: inherit; }
+@keyframes v2-st-in { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
+@keyframes v2-st-out { from { opacity: 1; filter: blur(0); } to { opacity: 0; filter: blur(2px); } }
+@media (prefers-reduced-motion: reduce) { .v2-st > .was { display: none; } .v2-st.chg > .in { animation: none; } }
 /* 묶음 머리 + 행 */
 .v2-sa-list { padding: 0 20px; }
 .v2-sa-head, .v2-sa-gh, .v2-sa-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px 112px 44px 92px 96px 32px; align-items: center; }

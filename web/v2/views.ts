@@ -2,12 +2,12 @@
 //  홈은 **입력창 하나**(claude.ai 홈처럼 — Enter 로 프로젝트 없는 세션이 열린다, v2/quick-session.ts)이고,
 //  프로젝트는 v2/panes.ts(칸 셸 — main.ts mountProjectShell 이 그걸 마운트한다), 세션은 그 세션 자체(대화창 — 라이브 또는 중앙 기록)를 실는다. 리브 대화는 #/liv 와 칸 「리브」(panes-parts.ts)에 있다.
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
-import { el, personName, state, sv, toast } from '../core.js';
+import { el, personName, spin12, state, sv, toast } from '../core.js';
 import { composerAttach } from './compose-attach.js';
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
-import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeUnsentDraft } from './quick-session.js';
+import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
 import { createRunPicker } from './run-picker.js';
 import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
@@ -266,7 +266,9 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     onPick: () => destPre.lock(destMain.get().kind === 'proj' ? '프로젝트 상세에서 바꿔요' : null) });
   const destWrap = el('div', { class: 'v2-dest-grid' }, destMain.wrap, destPre.wrap);
   const dest = (): Dest => destMain.get();
-  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요' }, el('span', { text: '시키기' })) as HTMLButtonElement;
+  //  버튼은 글자와 스피너를 처음부터 함께 갖는다(Emil 안 13) — 보내는 동안 글자를 갈아 끼우면 폭이 바뀌어 옆 단추가 밀린다.
+  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요' },
+    el('span', { class: 'v2-send-t', text: '시키기' }), spin12()) as HTMLButtonElement;
   // [시키기] 왼쪽 네 칸 — 실행 컴퓨터·제공자(어느 회사 모델)·모델·추론강도(#1758·#3778). 기본은 내가 지난번에 고른 값이고,
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
   const runPicker = createRunPicker();
@@ -291,13 +293,21 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   att.wireDrop(card, card);
 
   const grow = (): void => { ta.style.height = 'auto'; ta.style.height = Math.min(220, ta.scrollHeight) + 'px'; };
-  const submit = async (): Promise<void> => {
+  /** 보내는 중 켜고 끄기(Emil 안 13). viaKey — Enter 로 보냈나. 그때는 버튼 상태를 전환 없이 바꾼다(.kbd). */
+  const sending = (on: boolean, viaKey = false): void => {
+    card.classList.toggle('sending', on); card.classList.toggle('kbd', on && viaKey);
+    send.disabled = on; runPicker.disable(on);
+    //  ⚠ 글 칸은 disabled 가 아니라 readOnly — 꺼진 칸은 opacity .55(40-v2.css .v2-launch-in:disabled)라 방금 쓴 글이 흐려진다.
+    ta.readOnly = on;
+    if (on) { send.setAttribute('aria-busy', 'true'); send.setAttribute('aria-label', '세션을 여는 중'); }
+    else { send.removeAttribute('aria-busy'); send.removeAttribute('aria-label'); }
+  };
+  const submit = async (viaKey = false): Promise<void> => {
     const text = ta.value.trim();
     if (!text || isCreatingQuickSession()) return;
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 조용히 빠진다.
     if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
-    send.disabled = true; ta.disabled = true; runPicker.disable(true);
-    send.replaceChildren(el('span', { text: '여는 중…' }));
+    sending(true, viaKey);
     // ⚠ 초안은 **보내기 전에** 비운다. 이 글은 이제 세션의 것이고, 홈 탭이 그대로 그 세션 화면이 되어야 하기
     //  때문이다 — 초안이 남아 있으면 라우터가 '쓰던 홈'으로 보고 세션을 새 탭에 연다(main.ts onHash).
     draft?.onChange('');
@@ -310,13 +320,13 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       invites: mention.invites(),
       predecessorId: pre.kind === 'proj' ? pre.id : null,
     });
-    if (!ok) { draft?.onChange(ta.value); send.disabled = false; ta.disabled = false; runPicker.disable(false); send.replaceChildren(el('span', { text: '시키기' })); ta.focus(); }
+    if (!ok) { draft?.onChange(ta.value); sending(false); ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
   };
-  send.onclick = () => { void submit(); };
+  send.onclick = () => { void submit(false); };
   //  ⚠ 값만 밖으로 넘긴다 — 이 칸을 다시 그리지 않는다(한글 조합이 흩어진다, [[ime-safe-search-input-no-full-rerender]]).
   ta.addEventListener('input', () => { grow(); draft?.onChange(ta.value); });
   ta.addEventListener('keydown', (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(true); }
   });
 
   host.replaceChildren(
@@ -501,6 +511,7 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     openHref: vopts.solo ? location.pathname + '#/s/' + encodeURIComponent(s.id) : soloSessionUrl(s.id),
     // 홈 입력창이 방금 연 세션이면 그 첫 지시를 낙관적으로 먼저 그린다(서버가 하네스 입력창이 뜬 뒤 실제로 넣는다).
     firstPrompt: takeFirstPrompt(s.id),
+    fresh: takeJustSpawned(s.id),   // 방금 새로 만든 세션인가 — 그러면 첫 지시를 화면을 세우는 그 프레임에 그린다(Emil 안 13)
     // #3891 — 멈춘 세션에서 보내 되살렸는데 말 전달만 실패했으면, 그 글이 이 화면의 입력칸으로 돌아온다(보낸 척 그리지 않는다).
     draft: takeUnsentDraft(s.id),
     trail: vopts.trail || null,

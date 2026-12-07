@@ -57,7 +57,8 @@ body.v2-splitting-x iframe, body.v2-splitting-y iframe { pointer-events: none; }
 .v2-k { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .v2-dot { width: 6px; height: 6px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted-2); flex: none; display: inline-block; box-sizing: border-box; }
 /* 상태점 어휘(web/v2/views.ts dotCls) — 색은 넷뿐: 작업 중·확인 필요·작업 완료·오류(#4783, 꺼진 세션만). 나머지 살아 있는 것은 회색, 끝난 것은 빈 점(기본). */
-.v2-dot.busy { background: var(--blue-fill); box-shadow: none; animation: v2pulse 1.1s ease-in-out infinite; }
+.v2-dot.busy { background: var(--blue-fill); box-shadow: none; animation: v2-app-pulse 1.4s ease-in-out infinite; }   /* 「작업 중」 펄스는 사이드바 줄과 한 벌(Emil 안 14) */
+@media (prefers-reduced-motion: reduce) { .v2-dot.busy { animation: none; } }
 .v2-dot.wait { background: var(--warn-deep); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--warn-deep) 22%, transparent); }
 .v2-dot.done { background: var(--mint-deep); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--mint-deep) 22%, transparent); }
 /* #4783 오류 — 비정상적으로 끝난 세션(크래시·기동 실패·노드 고장). «확인 필요»(앰버 원)와 **색도 모양도 다르게** 마름모로 둔다 —
@@ -502,9 +503,13 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
     안 보이는 동안에도 폭을 먹어 점이 오른쪽 끝에 못 붙었다(#1954 3차). 가운데 칸은 **고정된 행에서만** 차오른다
     (아래 .v2-app-inst-pin.on) — 비어 있으면 auto 라 폭이 0 이므로 점은 여전히 오른쪽 끝에 붙는다. */
 .v2-app-inst { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(32px, auto) auto;
-  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub); }
+  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub);
+  transition: transform var(--dur-1) var(--ease-out); }   /* 배경은 일부러 뺐다 — 손 얹음은 전환 없이(Emil 안 04) */
 .v2-app-inst + .v2-app-inst { margin-top: 2px; }
 .v2-app-inst:hover { background: var(--bg); color: var(--ink); }
+/* 눌림 — 줄을 누르는 동안만(Emil 안 04). 줄 안의 단추를 누를 때는 줄이 눌리지 않는다.
+   폭 275px 줄에 버튼의 scale(.97) 을 쓰면 양쪽이 4px 씩 줄어 글자가 흔들려 1.5% 로 줄였다. */
+.v2-app-inst:active:not(:has(:is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-project):active)) { transform: scale(.985); background: var(--bg-tint-2); }
 .v2-app-inst.on { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-net); color: var(--ink); }
 .v2-app-inst.on::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 999px; background: var(--blue); }
 .v2-app-inst-open { grid-column: 1; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none;
@@ -561,6 +566,26 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-inst.on:not(:hover) .v2-app-inst-open { padding-right: 24px; }
 .v2-app-inst:hover .v2-app-inst-close, .v2-app-inst.on .v2-app-inst-close, .v2-app-inst-close:focus-visible,
 .v2-app-inst:hover .v2-app-inst-pin, .v2-app-inst-pin:focus-visible, .v2-app-inst-pin.on { display: inline-grid; }
+/* 손을 얹으면 나타나는 것들 — 지나가는 동안에는 배경만 바뀌고, 70ms 머물면 단추가 선다(Emil 안 04). display 로 숨는 방식은 그대로다:
+   @starting-style 이 display:none → grid 의 첫 프레임을 준다(못 읽는 브라우저에서는 지금처럼 바로 선다).
+   말줄임 · 상태 점 · 얼굴 · 고정 압정의 자리 옮김도 같은 70ms 뒤에 한 번에(길이 0 의 전환이라 계단처럼 바뀐다). 떠날 때는 0ms.
+   .is-fresh = 목록을 막 다시 그린 250ms(side.ts listAfter) — 커서 밑의 줄이 새 노드로 바뀐 것이라 늦추지 않는다.
+   터치(hover:none · pointer:coarse)는 단추가 늘 보이므로 이 규칙 밖이다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { transition: opacity var(--dur-1) var(--ease-out) 70ms, visibility 0s 70ms; }
+  @starting-style { .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { opacity: 0; visibility: hidden; } }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover .v2-app-inst-open { transition: padding-right 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-st, .v2-app-inst-face1) { transition: visibility 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst--acts:hover .v2-app-inst-pin.on { transition: position 0s 70ms allow-discrete, right 0s 70ms, margin-right 0s 70ms; }
+}
+/* 고정 · 해제로 옮겨 가는 줄 — 지나가는 줄 위에 서도록 바탕과 차례만(움직임은 side.ts flipList) */
+.v2-app-inst.is-moving { z-index: 2; background: var(--bg); box-shadow: 0 4px 12px rgba(var(--shadow-ink), .1); }
+.v2-pg.has-moving { position: relative; z-index: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-app-inst { transition: none; }
+  .v2-app-inst:active { transform: none !important; }
+  .v2-app-list .v2-app-inst:hover :is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-open, .v2-app-inst-st, .v2-app-inst-face1) { transition: none !important; }
+}
 /*  고정된 행의 압정은 **늘 보이므로 겹쳐 뜨면 안 된다** — 절대위치로 두면 제목 꼬리를 27px 덮어 썼다
     (#2061 실측: 제목 칸이 349px 에서 끝나는데 압정이 322px 에 떠서 마지막 글자와 …을 가렸다).
     그래서 고정된 행에서만 압정을 가운데 칸에 세워 **자리를 실제로 차지하게** 한다 — 제목은 그만큼 먼저 줄고,
@@ -627,6 +652,8 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 @media (prefers-reduced-motion: reduce) { .v2-app-inst-st[data-st="busy"] { animation: none; } }
 /*  호버로 닫기 × 가 뜨면 점은 자리를 내준다 — 그 순간 사람이 보는 건 '닫을까'지 상태가 아니다. */
 .v2-app-inst:hover .v2-app-inst-st, .v2-app-inst.on .v2-app-inst-st { visibility: hidden; }
+/* 자리를 옮기는 동안 올라가는 줄이 다른 줄 위를 지나간다(side.ts flipRows, Emil 안 14) */
+.v2-app-inst.v2-moving { z-index: 1; background: var(--bg); }
 
 /* ★한 줄 모드(프로젝트 카드 안)의 주인 얼굴 (#3778) — 둘째 줄이 없으므로 첫 줄 오른쪽에 **제 칸**을 준다.
    ⚠ 절대위치로 겹쳐 띄우지 않는다: 그러면 제목 꼬리를 덮는다(#2061 이 고정 압정에서 이미 밟은 자리).
@@ -670,9 +697,14 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-empty p { margin: 0 0 4px; }
 /* #3870 — 목록의 정본(세션 · 프로젝트)을 받기 전 자리. 줄 · 숫자 · «없어요» 안내는 받은 뒤에만 그린다(web/lib/side-boot.ts).
    막대는 이름처럼 보이지 않게 글자 없이, 목록 카드와 같은 그릇(흰 바탕 · 테두리)에 담는다. */
-.v2-side-boot { display: flex; flex-direction: column; gap: 22px; margin: 2px 2px 0; padding: 16px 12px; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px; }
-.v2-side-boot > i { display: block; height: 10px; border-radius: 5px; background: var(--line-net); animation: v2pulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .v2-side-boot > i { animation: none; } }
+/* Emil 안 15 — 깜빡이지 않고(정적인 면), 150ms 뒤에 서고(그 안에 목록이 오면 한 번도 안 보인다), 실제 줄과 같은 자리에.
+   치수는 실제 목록을 잰 값: 묶음 이름 한 줄 28.5px · 카드 좌우 4px · 줄 간격 54px · 제목 x 44 · 둘째 줄 x 60 */
+.v2-side-boot { display: flex; flex-direction: column; gap: 0; margin: 28.5px 4px 0; padding: 4px 0; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px;
+  animation: v2-boot-in var(--dur-1) var(--ease-out) 150ms both; }
+@keyframes v2-boot-in { from { opacity: 0; } }
+.v2-side-boot > i { position: relative; display: block; height: 10px; margin: 11px 0 33px 37px; max-width: calc(100% - 60px); border-radius: 5px; background: var(--line-net); }
+.v2-side-boot > i::after { content: ''; position: absolute; left: 16px; top: 23px; width: 64%; height: 8px; border-radius: 4px; background: inherit; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .v2-side-boot { animation: none; } }
 .v2-side-boot-note { margin: 8px 6px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 
 .v2-side-foot--apps { gap: 7px; padding: 8px 10px 10px; background: var(--gray-bg-2); }
@@ -835,7 +867,23 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 /* ctl 이 좁아 두 줄로 접힐 때도 [＋] 는 [시키기]와 같은 아랫줄에 — 둘 다 줄의 고정 모서리다. */
 .v2-launch-row > .v2-launch-att { align-self: flex-end; }
 .v2-launch.drop-active { outline: 2px dashed var(--blue); outline-offset: -6px; }
-.v2-launch-send { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+.v2-launch-send { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+/* 보내는 중(Emil 안 13) — 글자는 자리를 지킨 채 흐려지고 그 위에 스피너가 선다(폭 불변). 꺼진 버튼처럼 흐리지 않는다 — 일하는 중이지 못 쓰는 것이 아니다. */
+.v2-launch-send > .v2-send-t { transition: opacity var(--dur-1) var(--ease-out), filter var(--dur-1) var(--ease-out); }
+.v2-launch-send > .spin12 { --size: 14px; position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -7px; opacity: 0; transform: scale(.8);
+  transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.v2-launch-send:not([aria-busy="true"]) > .spin12 > i { animation-play-state: paused; }
+.v2-launch-send[aria-busy="true"]:disabled { opacity: 1; cursor: progress; background: var(--blue-fill-deep); }
+.v2-launch-send[aria-busy="true"] > .v2-send-t { opacity: 0; filter: blur(2px); }
+.v2-launch-send[aria-busy="true"] > .spin12 { opacity: 1; transform: none; }
+/* Enter 로 보냈으면 같은 상태로 전환 없이 — 키보드로 일으킨 동작은 애니메이션하지 않는다 */
+.v2-launch.kbd .v2-launch-send, .v2-launch.kbd .v2-launch-send > .v2-send-t, .v2-launch.kbd .v2-launch-send > .spin12 { transition: none; }
+/* 내가 쓴 글은 보내는 동안 흐려지지 않는다(readOnly — disabled 가 아니다). 커서만 감춘다 */
+.v2-launch.sending .v2-launch-in { caret-color: transparent; cursor: progress; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-launch-send > .v2-send-t, .v2-launch-send > .spin12 { transition: none; }
+  .v2-launch-send[aria-busy="true"] > .v2-send-t { filter: none; }
+}
 .v2-launch-send kbd { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; opacity: .7; font-weight: 400; }
 .v2-launch-hint { display: none; }   /* Enter 안내 줄 폐지 — placeholder 와 관례가 이미 말한다(#1756) */
 
@@ -1812,8 +1860,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-wait b { color: var(--ink); font-size: 16px; }
 .v2-studio-wait p { margin: 0; max-width: 340px; font-size: 13.5px; line-height: 1.6; }
 .v2-studio-wait p + p { margin-top: -6px; }
-.v2-studio-spin { display: block; flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(123, 97, 224, .2); border-top-color: var(--purple, #7B61E0); animation: v2-studio-spin .9s linear infinite; }
-@keyframes v2-studio-spin { to { transform: rotate(360deg); } }
 .v2-studio-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); overflow: hidden; }
 .v2-studio-chat > * { flex: 1; min-height: 0; }
 /* ── 여섯 단계(#4592 원준 2026-10-11) — 단계 바 · 지금 할 일 · 자리에 맞는 틀 · 의견 칸 · 말풍선 · 처음 안내 ── */
@@ -2000,12 +2046,10 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-ico-wait b { font-size: 13px; }
 .v2-studio-ico-wait small { font-size: 12px; color: var(--ink-sub); }
 .v2-studio-ico-wait small.warn { color: var(--warn-text, #9A5B2E); }
-.v2-studio-ico-wait.stalled .v2-studio-ico-spin { animation: none; border-top-color: var(--warn-text, #9A5B2E); }
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin { color: var(--warn-text, #9A5B2E); }   /* 멈춘 판 — 12막대(spin12)가 서고 경고색으로 */
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin > i { animation: none; }
 .v2-studio-ico-wait { flex-wrap: wrap; }
 .v2-studio-ico-waitclock { font-variant-numeric: tabular-nums; color: var(--purple-text, #5B3FD0); }
-.v2-studio-ico-spin { width: 16px; height: 16px; flex: none; border-radius: 999px; border: 2px solid color-mix(in srgb, var(--purple, #7B61E0) 25%, transparent); border-top-color: var(--purple, #7B61E0); animation: v2-studio-ico-spin .9s linear infinite; }
-@keyframes v2-studio-ico-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .v2-studio-ico-spin { animation: none; } }
 .v2-studio-ico-ed > small.warn { color: var(--warn-text, #9A5B2E); }
 .v2-studio-ico-ask .v2-studio-name-in { flex: 1 1 160px; min-width: 0; }
 .v2-studio-name-in { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 9px; font: inherit; font-size: 13.5px; background: var(--bg); color: var(--ink); min-width: 180px; }
@@ -2322,8 +2366,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-spec-state.ok { border-color: rgba(76, 187, 108, .45); }
 .v2-spec-state.wait { border-color: rgba(123, 97, 224, .35); background: rgba(123, 97, 224, .06); }
 .v2-spec-state.warn { border-color: rgba(242, 184, 75, .6); background: rgba(242, 184, 75, .10); }
-.v2-spec-spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(123, 97, 224, .25); border-top-color: var(--purple, #7B61E0); animation: v2-spec-spin 1s linear infinite; }
-@keyframes v2-spec-spin { to { transform: rotate(360deg); } }
 .v2-spec-sec { display: grid; gap: 8px; min-width: 0; }
 .v2-spec-sec h2, .v2-spec-div { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .v2-spec-sec h2 small, .v2-spec-div small { font-size: 12px; font-weight: 600; color: var(--muted); }
@@ -2957,6 +2999,8 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
     카드 머리의 «작업 중» 점은 서 있기만 한다. 깜빡임은 세션 줄(.v2-app-inst-st)의 몫이다: 카드를 펴면 같은 일을 두 점이
     함께 깜빡였고, 조각 카드(「지금 볼 것」)는 늘 펴져 있어 늘 그랬다. 점 자체는 남긴다 — 접힌 카드에선 그게 유일한 표식이다. */
 .v2-pg-row .v2-dot.busy { animation: none; }
+/*  Emil 안 14 — 묶음 개수 옆 · 곁칸 상태 줄의 점도 서 있는다(거기서는 글자가 말한다). 움직이는 것은 사이드바 줄의 점과 대화의 도는 줄뿐. */
+.v2-sum .v2-dot.busy, .v2-sfacts .v2-dot.busy { animation: none; }
 /*  ⚠ ＋ 는 **머리글 흐름 밖(절대위치)** 에 띄우고 안 보일 땐 display:none 이라 자리도 안 먹는다.
     opacity:0 로 숨기면 안 보이는데도 폭(18+2px)을 그대로 차지해 **상태 점·개수가 오른쪽 끝에 못 붙는다** —
     #1954 ⓑ 가 앱 행에서 이미 밟은 함정이고, 이 머리글에서 그대로 재발했다(상민님 2026-08-26 재지적).

@@ -4,7 +4,7 @@
 //   · 위: AI 가 쓴 쉬운 말 설명(한눈에 · 달라진 점 · 바깥 서비스와 API · 기능 · 화면 · 저장하는 정보 · 권한 · 한계)
 //   · 아래: 코드에서 바로 읽은 것(호출과 그 자리 · 표와 칸 · 권한 · 파일) — 열 때마다 코드에서 읽으니 늘 맞다.
 //  설명을 쓰는 중이면 6초마다 다시 묻는다(창이 붙어 있는 동안만).
-import { api, el, toast } from '../core.js';
+import { api, el, spin12, toast } from '../core.js';
 import { icon } from './icons.js';
 import { callKindLabel, isCurrentSpec, mergeTables, regenToast, sizeText, specShouldPoll, specStateLine, whereText, type SpecResponse } from '../lib/app-spec-view.js';
 
@@ -67,7 +67,7 @@ export function renderAppSpec(host: HTMLElement, appId: string, back: () => void
       el('span', { class: 'v2-studio-sp' }),
       r.spec_state === 'failed' ? el('button', { class: 'v2-bld-pri sm', type: 'button', text: '다시 만들기', onclick: () => { polls = 0; void load('POST'); } }) : null,
       gaveUp ? el('button', { class: 'v2-bld-pri sm', type: 'button', text: '다시 불러오기', onclick: () => { polls = 0; fails = 0; void load(); } }) : null]));
-    const state = el('div', { class: 'v2-spec-state ' + line.tone }, !gaveUp && specShouldPoll(r.spec_state) ? el('span', { class: 'v2-spec-spin', 'aria-hidden': 'true' }) : null, el('span', { text: line.text }));
+    const state = el('div', { class: 'v2-spec-state ' + line.tone }, !gaveUp && specShouldPoll(r.spec_state) ? spin12(14, 'v2-spec-spin') : null, el('span', { text: line.text }));
     const tables = mergeTables(f.tables, doc);
     const aiOnly = (t: string): HTMLElement => el('p', { class: 'v2-bld-mini', text: t });
     const waitNote = doc ? null : aiOnly(specShouldPoll(r.spec_state) && !gaveUp ? 'AI 설명을 쓰는 중이에요.' : '설명이 없어 이 칸은 비어 있어요.');

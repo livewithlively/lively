@@ -42,10 +42,22 @@ export const harnessName = (s: Sess): string => {
 };
 export const stateRank = (k: string): number => (SESS_STATES[k] ? SESS_STATES[k].rank : 99);
 /** 상태 표시 — 눈에 띄어야 할 셋(확인 필요 · 작업 완료 · 작업 중)은 알약, 나머지는 점 + 흐린 글. */
-function stateCell(s: Sess): HTMLElement { return stateFace(s.stateKey, s.stateLabel || '지난 세션'); }
-function stateFace(k: string, label: string): HTMLElement {
-  if (k === 'waiting' || k === 'done' || k === 'busy') return el('span', { class: 'v2-sa-st ' + dotCls(k) }, dot(k), el('span', { text: label }));
-  return el('span', { class: 'v2-sa-st quiet' }, dot(k), el('span', { text: label }));
+//  Emil 안 14 — 직전에 그린 상태를 세션마다 기억해, 바뀐 판에만 이전 글자를 한 겹 남긴다(표는 통째로 새로 그리므로 노드가 기억하지 못한다).
+const shownState = new Map<string, { k: string; label: string }>();
+function stateCell(s: Sess): HTMLElement {
+  const label = s.stateLabel || '지난 세션'; const prev = shownState.get(s.id);
+  shownState.set(s.id, { k: s.stateKey, label });
+  return stateFace(s.stateKey, label, prev && prev.k !== s.stateKey ? prev : null);
+}
+/** 상태 글자 — was 가 있으면(방금 바뀜) 이전 글자를 같은 자리에 한 겹 두었다가 다 나가면 뗀다(Emil 안 14, 47-v2-rail .v2-st). */
+export function stateText(label: string, was: { k: string; label: string } | null): HTMLElement {
+  const ghost = was ? el('span', { class: 'was', 'data-was': was.k, 'aria-hidden': 'true', text: was.label }) as HTMLElement : null;
+  ghost?.addEventListener('animationend', () => ghost.remove());
+  return el('span', { class: 'v2-st' + (was ? ' chg' : '') }, ghost, el('span', { class: 'in', text: label }));
+}
+function stateFace(k: string, label: string, was: { k: string; label: string } | null = null): HTMLElement {
+  if (k === 'waiting' || k === 'done' || k === 'busy') return el('span', { class: 'v2-sa-st ' + dotCls(k) }, dot(k), stateText(label, was));
+  return el('span', { class: 'v2-sa-st quiet' }, dot(k), stateText(label, was));
 }
 /** 「만든 때」 칸 — 오늘 것은 시:분, 그 밖은 월/일 시:분. **마지막 활동(상대 표기)과 눈으로 갈리게** 절대 시각으로 적는다
  *  (#4233, 원준 2026-09-26 «기존의 시각은 구분되게 이름 변경»). 모르면 빈 칸으로 둔다 — 「방금」 으로 꾸미지 않는다. */
