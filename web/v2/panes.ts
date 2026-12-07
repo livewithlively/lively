@@ -1179,7 +1179,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   파일 이름을 바꾸면 옛 이름을 기억한 탭은 404 를 받아 빈 화면으로 돌아가고(viewerPart showFail), 새 이름은 새 탭.
   //  ⚠ «이미 떠 있나» 는 탭마다 적어 둔 기억(rememberedViewerPath)으로 본다 — 뷰어가 지금 무엇을 펴 놓았는지 셸이
   //   달리 알 길이 없고, 그 기억은 뷰어가 열 때마다 제 열쇠로 적는다(panes-parts viewerPart remember).
-  //  sid 가 실리면 **세션 작업 폴더의 파일**이다(타임라인 산출물 · 세션 폴더 칸) — 기억하지 않으므로 늘 새 탭.
+  //  sid 가 실리면 **세션 작업 폴더의 파일**이다(타임라인 산출물 · 세션 폴더 칸 · AI 답의 경로) — 그 프로젝트 사본(alt)이 있으면 그 경로로
+  //   기억하고(다시 열어도 그 파일 · 같은 파일은 같은 탭), 없으면 기억하지 않고 이 화면이 사는 동안만 같은 탭을 찾는다(#5577 · 아래 memPath).
   //  alt = 그 파일의 프로젝트 자료 경로(#5869) · root = 이 곁칸 프로젝트 밖의 파일(남의 프로젝트 · 공유 폴더 · 개인)을 그 자리에서 직접 읽는다
   //   (원준 2026-12-06 «앱 안 앱» — 종전엔 웹 칸에 자료 보기 화면을 실었다). path 는 그때 root 기준 경로다.
   type ViewerOpen = { path?: string; sid?: string | null; node?: string | null; alt?: string | null; root?: string | null };
@@ -1205,8 +1206,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  ⚠ **열쇠를 먼저 잡고 기억을 적은 뒤에** 탭을 만든다 — 순서가 뒤면 갓 만들어진 뷰어가 빈 화면을
     //   한 번 그렸다가 신호를 받고 다시 그린다(화면이 깜빡인다).
     const key = found ? found.key : nextTabKey('editor', allKeys());
-    if (memPath) rememberViewerPath(ctx.memKey(), key, memPath);
+    //  새로 서는 탭의 번호가 앞서 닫힌 탭의 것이면, 그 번호를 가리키던 «같은 파일» 짝은 이제 남의 것이다 — 먼저 지운다.
+    //   (탭을 걷을 때 지우지 않는 까닭: 옮기기(moveTab)도 걷고 다시 세우는 길이라 그때 지우면 같은 파일이 또 새 탭으로 선다 — 격리 리뷰)
+    if (!found) forgetLiveViewer(key);
     if (liveKey) liveViewers.set(liveKey, key);
+    if (memPath) rememberViewerPath(ctx.memKey(), key, memPath);
     if (!found) addTab(zone, key);
     else if (found.zone !== zone) moveTab(key, found.zone, zone);   // 닫힌 아래 칸에 살던 그 파일의 뷰어 — 곁칸으로 데려온다
     revealZone(zone);
@@ -1451,6 +1455,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const z = zoneOf(k);
       if (!z) continue;
       const path = isFileTab(k) ? rememberedViewerPath(ctx.memKey(), k) : '';
+      //  #5577 펴 둔 파일을 모르는 뷰어(기억 못 하는 세션 파일 · 남의 프로젝트 파일)는 되살릴 것이 없다 — 쌓으면 [닫은 탭 다시 열기] 가
+      //   빈 «뷰어» 를 세운다(격리 리뷰).
+      if (isFileTab(k) && !path) continue;
       batch.push({ key: k, zone: z, at: lay[z].indexOf(k), ...(path ? { path } : {}), ...(isPinned(k) ? { pinned: true } : {}) });
     }
     closedStack = pushClosed(closedStack, batch);
@@ -1469,7 +1476,6 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     tabTitles.delete(key);
     tabFaces.delete(key);
     tabFavs.delete(key);                         // 다시 연 빈 웹 칸에 앞 사이트의 파비콘이 남지 않게(격리 리뷰)
-    forgetLiveViewer(key);
     //  켜진 탭을 닫았으면 **오른쪽 이웃**(크롬 — 맨 끝이면 왼쪽). 뷰어는 가까운 다른 뷰어 → 자료가 먼저다(lib/pane-tabs ①).
     //   «가장 최근에 보던 탭» 은 걷었다(원준 2026-12-06 — 뷰어를 닫는 사이 웹 칸으로 넘어갔다).
     //  ⚠ 여기서 saveAct 를 부르지 않는다 — dropTab 은 세션을 갈아 끼울 때도 불린다(syncSessApps 가 옛 세션의 앱 탭을 걷는다).
@@ -1544,6 +1550,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (open) { last = open; continue; }
       //  열쇠 번호는 그 사이 다른 탭이 가져갔을 수 있다 — 그러면 새 번호로(뷰어는 파일 경로를 다시 적는다).
       const key = allKeys().includes(t.key) ? nextTabKey(base, allKeys()) : t.key;
+      forgetLiveViewer(key);   // 되살린 탭은 기억한 파일을 편다 — 그 번호를 가리키던 «같은 파일» 짝은 남의 것(openViewerAt 과 같은 까닭)
       if (t.path) rememberViewerPath(ctx.memKey(), key, t.path);
       if (t.pinned && !isPinned(key)) lay.pin = [...lay.pin, key];   // 고정했던 탭은 고정한 채로 돌아온다
       //  그 자리 숫자는 닫은 칸 줄의 것이다 — 다른 칸(아래 칸)에서 닫은 탭은 곁칸 맨 끝에(«곁칸으로 보내기» 와 같다).
@@ -2171,13 +2178,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const mem = curSession() || 'p' + id;
     if (mem === viewerMem) return;
     viewerMem = mem;
+    //  «같은 파일 = 같은 탭» 짝(liveViewers)은 한 세션 안에서만 뜻이 있다 — 세션이 바뀌면 그 탭은 걷히거나(새 세션이 펴 둔 것이 없다)
+    //   새 세션이 기억한 **다른 파일**을 편다. 남겨 두면 옛 세션의 링크를 눌렀을 때 새 세션의 뷰어를 갈아입힌다(격리 리뷰).
+    liveViewers.clear();
     const r = viewerTabsFor(lay, { isViewer: isFileTab, want: viewerTabsOf(mem), has: (k) => !!rememberedViewerPath(mem, k), kin: [isFileTab, (k) => tabBase(k) === 'files'] });
     if (!r.removed.length && !r.added.length) { if (!loose) noteViewerTabs(mem, viewerTabs().map((t) => t.key)); return; }
     lay = r.lay;
     for (const k of r.removed) {
       for (const pane of panes.values()) dropPartFrom(pane, k);
       tabTitles.delete(k); tabFaces.delete(k); tabFavs.delete(k);
-      forgetLiveViewer(k);
       for (const z of ['main', 'side', 'bottom'] as Zone[]) recent[z] = recent[z].filter((x) => x !== k);
       if (sideActNarrow === k) sideActNarrow = lay.act.side;
     }
