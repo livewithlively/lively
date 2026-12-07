@@ -91,7 +91,7 @@ const h = {
 };
 
 try {
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 49, recordCapabilities.length);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*)
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 50, recordCapabilities.length);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*) · 옮겨 적기(plan_import)
 
   // ── S1 · S2 ──
   const ids = await main(h);
@@ -337,6 +337,78 @@ try {
       rg.cycle?.title === "5/10 ~ 5/16" && rg.previous?.cycle?.id === CY && tryId != null && r2.tries === 1 && firstRetro.authors.length === 2 && meIn.keep.length === 1 && meIn.problem.length === 2 && meIn.problem[1].depth === 1
       && meIn.tries[0].done === true && firstRetro.done_items.length === 1 && firstRetro.done_items[0].id === i1.item_id && firstRetro.previous === null
       && rg2.authors[0].tries[0].carried_from_id === tryId && (await h.call(g3, "retro_get", { on: "2028-01-05" })).cycle === null, { rg: rg.previous, firstRetro, rg2: rg2.authors });
+
+    // P9 옮겨 적기(plan_import) — 관리자가 다른 곳(슬랙 스레드)에 적던 스크럼 · 회고를 그 주인의 것으로 옮긴다.
+    //  주인이 직접 적은 것은 덮지 않는다 · 옮겨 온 것은 replace 로만 갈아 끼운다 · 어디서 · 누가 옮겼는지와 처음 쓴 때가 남는다.
+    {
+      const adm = who.ceo(T("2027-05-20"));
+      const SRC = "슬랙 #애자일", URL1 = "https://example.slack.com/archives/C1/p1000", URL2 = "https://example.slack.com/archives/C1/p2000";
+      const W1 = "2027-05-10T01:20:00.000Z";
+      const iso = (x) => (x == null ? null : new Date(x).toISOString());
+      //  빠진 것은 한 번에 — 출처 · 주인(none 은 주인이 아니다) · 날 형식
+      const miss = await h.blocked(adm, "plan_import", { scrum: [{ owner: { none: true }, day: "5월 10일", plan: [{ body: "x" }] }] }, "incomplete", "P9 출처 · 주인 · 날 형식이 빠진 옮겨 적기");
+      const mf = (miss.extra?.missing ?? []).map((x) => x.field);
+      chk("P9 빠진 것을 한 번에 돌려준다 — 출처 · 주인 · 날", ["source", "scrum[0].owner", "scrum[0].day"].every((f) => mf.includes(f)), mf);
+      await h.blocked(adm, "plan_import", { source: SRC }, "incomplete", "P9 옮길 스크럼도 회고도 없다");
+      await h.blocked(adm, "plan_import", { source: SRC, scrum: Array.from({ length: 501 }, (_, n) => ({ owner: { member: "m-sales" }, day: "2027-05-10", note_md: `${n}` })) }, "incomplete", "P9 한 번에 501개를 옮긴다(500개까지)");
+      //  관리자가 아니면 · 에이전트면(관리자가 붙인 실행이어도) 막힌다 — 아무것도 적히지 않는다
+      const one = { source: SRC, scrum: [{ owner: { member: "m-sales" }, day: "2027-05-10", plan: [{ body: "견적서를 보낸다" }] }] };
+      await h.blocked(who.growth(T("2027-05-20")), "plan_import", one, "forbidden", "P9 관리자가 아닌 사람이 남의 스크럼을 옮겨 적는다");
+      await h.blocked({ surface: "mcp", member: "m-ceo", admin: true, agent: "dyn-cfg", agent_job_id: 9003, now: T("2027-05-20") }, "plan_import", one, "forbidden", "P9 에이전트가 옮겨 적는다(관리자의 신원으로 돌아도)");
+      chk("P9 막힌 옮겨 적기는 아무것도 남기지 않는다", (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE day='2027-05-10'`)).rows[0].n === 0, "");
+      //  주인이 이 앱에서 직접 적은 날(5/11) — 옮겨 오는 것이 그 날을 덮지 않는다(replace 여도)
+      await h.call(who.sales(T("2027-05-11")), "scrum_write", { day: "2027-05-11", plan: [{ body: "직접 적은 줄" }] });
+      const batch = { source: SRC, scrum: [
+        { owner: { member: "m-sales" }, day: "2027-05-10", written_at: W1, ref: URL1, note_md: "막힌 것 없음",
+          plan: [{ body: "견적서를 보낸다", depth: 1, done: true, done_at: "2027-05-11T01:00:00.000Z" }, { body: "세부", depth: 1, done: true }, { body: "계약서 검토", first_day: "2027-05-07" }],
+          extra: [{ body: "고객 전화에 답했다", done: true }] },
+        { owner: { agent: "dyn-cfg" }, day: "2027-05-10", plan: [{ body: "가격 실험 표" }] },
+        { owner: { member: "m-sales" }, day: "2027-05-11", plan: [{ body: "옮겨 온 줄" }] },
+      ] };
+      const dry = await h.call(adm, "plan_import", { ...batch, dry_run: true });
+      const after0 = (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE imported_from IS NOT NULL`)).rows[0].n;
+      chk("P9 dry_run 은 세기만 한다 — 새로 둘 · 주인이 직접 적은 날은 건너뜀 · 적힌 것 없음", dry.dry_run === true && dry.scrum.created === 2 && dry.scrum.skipped.length === 1 && dry.scrum.skipped[0].why === "own" && after0 === 0, { dry, after0 });
+      const im = await h.call(adm, "plan_import", batch);
+      const wk = await h.call(who.growth(T("2027-05-20")), "scrum_get", { from: "2027-05-10", to: "2027-05-11" });
+      const s10 = wk.entries.find((e) => e.owner.id === "m-sales" && e.day === "2027-05-10");
+      const a10 = wk.entries.find((e) => e.owner.kind === "agent" && e.day === "2027-05-10");
+      const s11 = wk.entries.find((e) => e.owner.id === "m-sales" && e.day === "2027-05-11");
+      const row10 = (await itemsPool.query(`SELECT written_at, imported_by FROM scrum_entry WHERE owner='m-sales' AND day='2027-05-10'`)).rows[0];
+      chk("P9 옮긴 스크럼은 주인의 것 — 처음 쓴 때 · 원문 · 옮긴 사람이 남고 줄(끝냄 · 끝낸 때 · 처음 계획한 날 · 계획 밖)이 그대로 · 맨 앞 줄은 세부 항목이 아니다 · 끝낸 때가 없으면 처음 쓴 때",
+        im.scrum.created === 2 && s10?.imported_from === URL1 && row10?.imported_by === "m-ceo" && iso(row10.written_at) === W1 && s10.note_md === "막힌 것 없음"
+        && s10.plan.map((l) => l.depth).join() === "0,1,0" && s10.plan[0].done === true && iso(s10.plan[0].done_at) === "2027-05-11T01:00:00.000Z"
+        && iso(s10.plan[1].done_at) === W1 && s10.plan[2].done === false && s10.plan[2].first_day === "2027-05-07" && s10.extra[0]?.done === true
+        && a10?.owner.key === "dyn-cfg" && a10.imported_from === SRC, { im, s10, a10, row10 });
+      chk("P9 주인이 직접 적은 날은 덮지 않는다 — 건너뛰고 까닭(own) · 그 날의 줄은 주인의 것 그대로", im.scrum.skipped.length === 1 && im.scrum.skipped[0].why === "own" && im.scrum.skipped[0].day === "2027-05-11"
+        && s11?.plan.length === 1 && s11.plan[0].body === "직접 적은 줄" && s11.imported_from === null, { skipped: im.scrum.skipped, s11 });
+      //  같은 것을 다시 옮긴다 — replace 없이는 건너뛰고, replace 면 옮겨 온 것만 갈아 끼운다(줄이 겹치지 않는다)
+      const again = await h.call(adm, "plan_import", batch);
+      const swap = await h.call(adm, "plan_import", { source: SRC, replace: true, scrum: [{ owner: { member: "m-sales" }, day: "2027-05-10", ref: URL1, plan: [{ body: "다시 옮긴 한 줄" }] },
+        { owner: { member: "m-sales" }, day: "2027-05-11", plan: [{ body: "덮으려는 줄" }] }] });
+      const bodies = async (d) => (await itemsPool.query(`SELECT l.body FROM scrum_line l JOIN scrum_entry e ON e.id = l.entry_id WHERE e.owner='m-sales' AND e.day=$1 ORDER BY l.section, l.seq`, [d])).rows.map((r) => r.body);
+      const b10 = await bodies("2027-05-10"), b11 = await bodies("2027-05-11");
+      chk("P9 다시 옮기면 — replace 없이는 건너뜀(imported) · replace 면 갈아 끼움(겹치지 않음) · 주인이 직접 적은 것은 replace 여도 그대로",
+        again.scrum.created === 0 && again.scrum.replaced === 0 && again.scrum.skipped.filter((x) => x.why === "imported").length === 2 && again.scrum.skipped.filter((x) => x.why === "own").length === 1
+        && swap.scrum.replaced === 1 && swap.scrum.skipped[0]?.why === "own" && b10.join() === "다시 옮긴 한 줄" && b11.join() === "직접 적은 줄", { again, swap, b10, b11 });
+      //  하나라도 잘못이면 앞의 것도 적히지 않는다 — 없는 구성원 · 없는 계획 항목을 가리키는 줄
+      await h.blocked(adm, "plan_import", { source: SRC, scrum: [{ owner: { member: "m-growth" }, day: "2027-05-12", plan: [{ body: "앞 것" }] }, { owner: { member: "m-nobody" }, day: "2027-05-12", plan: [{ body: "없는 사람" }] }] }, "not_found", "P9 없는 구성원의 스크럼을 옮긴다");
+      await h.blocked(adm, "plan_import", { source: SRC, scrum: [{ owner: { member: "m-growth" }, day: "2027-05-12", plan: [{ body: "없는 항목", plan_item_id: 999999 }] }] }, "not_found", "P9 없는 계획 항목을 가리키는 줄을 옮긴다");
+      chk("P9 막힌 호출은 앞의 것도 남기지 않는다(호출 하나 = 트랜잭션 하나)", (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE day='2027-05-12'`)).rows[0].n === 0, "");
+      //  회고 — 그 날을 품은 주기로 옮긴다 · 그 주기에 주인이 직접 쓴 회고가 있으면 건너뛴다(5/10~5/16 에는 m-growth 가 직접 쓴 Try 가 있다 — P8)
+      const rim = await h.call(adm, "plan_import", { source: SRC, replace: true, retro: [
+        { author: { member: "m-sales" }, on: "2027-05-14", written_at: "2027-05-14T05:00:00.000Z", ref: URL2, keep: [{ body: "견적을 빨리 보냈다" }],
+          problem: [{ body: "문의가 밀렸다" }, { body: "금요일", depth: 1 }], tries: [{ body: "문의는 그날 답한다", done: true }] },
+        { author: { member: "m-growth" }, on: "2027-05-14", keep: [{ body: "덮으려는 회고" }] },
+      ] });
+      await h.blocked(adm, "plan_import", { source: SRC, retro: [{ author: { member: "m-sales" }, on: "2028-01-05", keep: [{ body: "주기 없는 날" }] }] }, "not_found", "P9 주기가 없는 날의 회고를 옮긴다");
+      const rr = await h.call(who.sales(T("2027-05-20")), "retro_get", { on: "2027-05-14" });
+      const salesR = rr.authors.find((a) => a.author.id === "m-sales"), growthR = rr.authors.find((a) => a.author.id === "m-growth");
+      const rrow = (await itemsPool.query(`SELECT created_at, imported_by FROM retro_note WHERE author='m-sales' AND kind='keep'`)).rows[0];
+      chk("P9 옮긴 회고 — 그 주기에 주인의 것으로 · 원문 · 옮긴 사람 · 처음 쓴 때 · 세부 항목 · Try 의 지켰음이 남는다 / 주인이 직접 쓴 회고는 건너뛴다",
+        rim.retro.created === 1 && rim.retro.skipped.length === 1 && rim.retro.skipped[0].why === "own" && salesR?.imported_from === URL2 && rrow?.imported_by === "m-ceo"
+        && iso(rrow.created_at) === "2027-05-14T05:00:00.000Z" && salesR.problem.map((l) => l.depth).join() === "0,1" && salesR.tries[0]?.done === true
+        && growthR?.imported_from === null && !growthR.keep.some((l) => l.body === "덮으려는 회고"), { rim, salesR, growthR, rrow });
+    }
   }
   chk(`S1 · S2 — 호출 ${calls.length}번이 성공했고 막혀야 하는 호출 ${blocks.length}번이 그 까닭으로 막혔다`, calls.length >= 150 && blocks.length >= 20, { calls: calls.length, blocks: blocks.length });
 

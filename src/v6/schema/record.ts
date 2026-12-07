@@ -1025,6 +1025,12 @@ CREATE TABLE IF NOT EXISTS retro_note (
   `COMMENT ON TABLE scrum_entry IS '스크럼 — 한 주체의 하루'`,
   `COMMENT ON TABLE scrum_line IS '스크럼 줄 — 그날 할 일 · 계획 밖에 한 일. 계획 항목을 가리킬 수 있다'`,
   `COMMENT ON TABLE retro_note IS '회고 — 주기마다 주체별 Keep · Problem · Try'`,
+  `-- 옮겨 온 스크럼 · 회고(#5975 · plan_import) — 다른 곳(슬랙 스레드 · 시트)에 적던 것을 관리자가 그 주인의 것으로 옮겨 적었다.
+--   imported_from: 어디서(원문 주소 · 출처 이름) · imported_by: 옮긴 사람. 둘 다 null = 주인이 이 앱에서 직접 적었다 — 옮겨 적기는 그것을 덮지 않는다.
+ALTER TABLE scrum_entry ADD COLUMN IF NOT EXISTS imported_from text`,
+  `ALTER TABLE scrum_entry ADD COLUMN IF NOT EXISTS imported_by text`,
+  `ALTER TABLE retro_note ADD COLUMN IF NOT EXISTS imported_from text`,
+  `ALTER TABLE retro_note ADD COLUMN IF NOT EXISTS imported_by text`,
 ];
 
 /** 표 이름 — 시험과 칸 자료형 읽기가 쓴다. */

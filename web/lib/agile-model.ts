@@ -106,6 +106,20 @@ export function carryCandidates(prev: readonly Line[], today: readonly Line[]): 
 }
 /** 넘겨 올 줄 — 처음 계획한 날을 남긴다(앞 줄에 있으면 그 날, 없으면 그 줄을 쓴 날). 번호는 떼어 새 줄로 넣는다. */
 export const carried = (l: Line, fromDay: string): Line => ({ body: l.body, depth: 0, done: false, first_day: l.first_day ?? fromDay, plan_item_id: l.plan_item_id ?? null });
+// ── 계획 항목에서 세션 열기 ────────────────────────────────────────────────────────────────────
+/** 계획 항목에서 연 세션의 첫 지시 — 무슨 일인지(결과 한 줄 · 자세한 내용 · 기한)와, 그 세션의 프로젝트가 이 항목에 이어져 있다는 것. */
+export function sessionPromptFor(x: Pick<PlanItem, 'id' | 'statement'> & { detail_md?: string | null; due_on?: string | null }): string {
+  return [
+    `계획 항목 #${x.id} «${x.statement.trim()}» 의 일을 진행해.`,
+    x.detail_md && x.detail_md.trim() ? `\n자세한 내용:\n${x.detail_md.trim()}` : '',
+    x.due_on ? `\n기한: ${x.due_on}` : '',
+    `\n이 세션의 프로젝트는 이 계획 항목에 이어져 있다 — 목적 · 붙은 실행 · 스크럼에 적힌 줄은 plan_item_get {id:${x.id}} 로 본다.`,
+  ].join('');
+}
+/** 옮겨 온 기록의 원문 — 주소면 누를 수 있게(https 만), 아니면 출처 이름. */
+export const importedLink = (from: string | null | undefined): { href: string | null; label: string } | null =>
+  (from && from.trim() ? { href: /^https:\/\//.test(from.trim()) ? from.trim() : null, label: from.trim() } : null);
+
 /** 한 날의 끝낸 비율(윗줄만 센다 — 세부 항목은 그 일을 쪼갠 것이다). 줄이 없으면 null. */
 export function doneRatio(lines: readonly Line[]): number | null {
   const tops = lines.filter((l) => !l.depth);

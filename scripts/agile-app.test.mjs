@@ -29,7 +29,7 @@ const SRC = read("web/lib/agile-model.ts"), UI = code(read("web/v2/agile.ts"));
 if (M) {
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
   ok(exported.length >= 20 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 빌드 산출물에 전부 있다(낡은 빌드가 아니다)", exported.filter((n) => !(n in M)));
-  const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "cleanLines", "carryCandidates", "carried", "doneRatio", "mondayOf", "addDays", "statusTone"];
+  const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "cleanLines", "carryCandidates", "carried", "doneRatio", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "importedLink"];
   const imp = (UI.match(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/) || [, ""])[1];
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
   ok(!used.some((n) => new RegExp(`(?:function|const|let) ${n}\\b`).test(UI)), "W0 화면에 같은 이름의 사본이 없다", used.filter((n) => new RegExp(`(?:function|const|let) ${n}\\b`).test(UI)));
@@ -84,6 +84,17 @@ if (M) {
   eq(M.carried(prev[4], "2026-12-04"), { body: "라", depth: 0, done: false, first_day: "2026-12-01", plan_item_id: 7 }, "L3 이미 넘겨 온 줄은 처음 날을 잇고 계획 항목도 따라간다");
   eq([M.doneRatio([]), M.doneRatio([{ body: "세부만", depth: 1, done: true }]), M.doneRatio([{ body: "가", done: true }, { body: "세부", depth: 1 }, { body: "나" }]), M.doneRatio([{ body: "가", done: true }, { body: "나", done: true }, { body: "세부", depth: 1 }])],
     [null, null, 0.5, 1], "L4 끝낸 비율 — 줄이 없거나 세부 항목뿐이면 «없음»(0 이 아니다) · 세부 항목은 세지 않는다 · 윗줄을 전부 끝내면 1(경계)");
+
+  // X — 계획 항목에서 연 세션의 첫 지시 · 옮겨 온 기록의 원문
+  const full = M.sessionPromptFor({ id: 42, statement: " 셀프서브 온보딩 흐름을 만든다 ", detail_md: "웹에서 시작해 앱에서 잇는다", due_on: "2026-12-11" });
+  ok(/#42\b/.test(full) && full.includes("«셀프서브 온보딩 흐름을 만든다»") && full.includes("웹에서 시작해 앱에서 잇는다") && full.includes("2026-12-11") && full.includes("plan_item_get {id:42}"),
+    "X1 첫 지시 — 항목 번호 · 다듬은 결과 한 줄 · 자세한 내용 · 기한 · 항목을 읽는 길", full);
+  const bare = [M.sessionPromptFor({ id: 7, statement: "가" }), M.sessionPromptFor({ id: 7, statement: "가", detail_md: "   ", due_on: null })];
+  ok(bare.every((t) => !/자세한 내용|기한/.test(t) && t.includes("plan_item_get {id:7}")), "X2 자세한 내용 · 기한이 없거나 빈 글이면 그 줄을 넣지 않는다", bare);
+  eq(M.importedLink(" https://lively.slack.com/archives/C1/p1 "), { href: "https://lively.slack.com/archives/C1/p1", label: "https://lively.slack.com/archives/C1/p1" }, "X3 https 원문은 누를 수 있다(앞뒤 빈칸은 뗀다)");
+  eq(M.importedLink("슬랙 #애자일"), { href: null, label: "슬랙 #애자일" }, "X4 출처 이름(주소가 아님)은 글로만");
+  eq([M.importedLink("javascript:alert(1)")?.href, M.importedLink("http://plain.example/x")?.href], [null, null], "X5 https 가 아닌 주소(javascript: · http:)는 누르지 못한다");
+  eq([M.importedLink(null), M.importedLink(""), M.importedLink("   "), M.importedLink(undefined)], [null, null, null, null], "X6 출처가 없으면 표도 없다");
 }
 
 // ───────────────────────── S. 셸 배선 ─────────────────────────
@@ -122,6 +133,12 @@ if (M) {
   ok(need.every((c) => calls.includes(c)), "S8 화면이 읽기 여섯과 쓰기 다섯을 전부 부른다", need.filter((c) => !calls.includes(c)));
   const planTools = ["plan_board", "plan_item_get", "plan_unlinked", "scrum_get", "retro_get", "plan_cycle_set", "plan_item_set", "plan_item_link", "scrum_write", "retro_write"];
   ok(!!pkg && planTools.every((t) => pkg.permissions?.tools?.includes(t)), "S9 빌트인 패키지의 도구 목록에 계획 도구 열이 다 있다", pkg && planTools.filter((t) => !pkg.permissions?.tools?.includes(t)));
+  //  계획 항목에서 세션 열기 — 세션은 홈 입력창과 같은 길(spawnSession)로 열고, 그 프로젝트를 «이 항목에서 연 세션» 으로 잇는다.
+  const sess = (UI.match(/async function openItemSession[\s\S]*?\n\}/) || [""])[0];
+  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '\.\/quick-session\.js'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement \}\)/.test(sess)
+    && /\/links`, \{ add_project_ids: \[pid\], via: 'session' \}/.test(sess) && /location\.hash = '#\/s\/'/.test(sess) && /openItemSession\(/.test(UI.replace(sess, "")),
+    "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
+  ok((UI.match(/importedMark\(/g) || []).length >= 3 && /importedMark\(e\.imported_from/.test(UI) && /importedMark\(a\.imported_from/.test(UI), "S11 옮겨 온 스크럼(한 주) · 회고(팀 회고)에 «옮겨 옴» 표가 선다", (UI.match(/importedMark\([^)]*/g) || []));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
