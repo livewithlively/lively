@@ -205,7 +205,7 @@ try {
   const t1 = await toolNames(loginA), me1 = await call("GET", "/api/ui/me", loginA), tools1 = await call("GET", "/api/ui/org/tools", loginA), auto1 = await listAutoApproveToolIds();
   const humanOnly = RECORD_TOOL_SPECS.filter((s) => s.face === "human").map((s) => s.name);
   const SESSION_AGENT_TOOLS = ["session_agent_attach", "session_agent_detach", "session_agent"];
-  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(서른두 개 — #5827 동적 설정의 피드백 · 회사 목표 포함) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 32 && new Set(RECORD_MCP_TOOL_NAMES).size === 32 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n))
+  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 전부 선다(마흔두 개 — #5827 동적 설정의 피드백 · 회사 목표 · #5975 계획 도구 열 포함) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 42 && new Set(RECORD_MCP_TOOL_NAMES).size === 32 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n))
     //  #5827 4단계 — 세션에 에이전트를 붙이는 도구 셋도 같은 스위치에 묶인다(꺼진 곳의 목록에는 없다 · 격리 리뷰 4단계 R1 F6).
     && SESSION_AGENT_TOOLS.every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + 32 + SESSION_AGENT_TOOLS.length
     && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), SESSION_AGENT_TOOLS.filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);

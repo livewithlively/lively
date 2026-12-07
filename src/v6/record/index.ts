@@ -4,10 +4,12 @@ import { def } from "./service.js";
 import { registerWrites } from "./tools-write.js";
 import { registerReads } from "./tools-read.js";
 import { registerDraw } from "./draw.js";
+import { registerPlan } from "./tools-plan.js";
 
 registerWrites(def);
 registerReads(def);
 registerDraw(def);
+registerPlan(def);
 
 export { call, allowInputs, toolNames, toolMeta, toolSource, traceRecordWrites, resetRecordColTypes, RecordError } from "./service.js";
 export { READS_BY_LIST } from "./tools-write.js";
