@@ -5,6 +5,7 @@
 import { el, personName, state, sv, toast } from '../core.js';
 import { composerAttach } from './compose-attach.js';
 import { projMatches } from '../lib/proj-match.js';
+import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
 import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeUnsentDraft } from './quick-session.js';
 import { createRunPicker } from './run-picker.js';
@@ -180,7 +181,8 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     const pop = el('div', { class: 'v2-dest-pop', hidden: true }, hd, list);
     const box = el('div', { class: 'v2-dest' }, el('span', { class: 'v2-dest-lbl', text: o.label }), input, slot);
     const wrap = el('div', { class: 'v2-dest-wrap' }, box, pop);
-    const close = (): void => { pop.hidden = true; };
+    //  #5869 안 05 — 포인터로 연 목록만 140ms 에 닫힌다(Esc · Enter 로 고르기는 바로). 닫히는 중엔 다시 부르지 않는다.
+    const close = (): void => { if (!pop.hidden && !pop.classList.contains('pop-out')) popOut(pop, () => { pop.hidden = true; }); };
     function set(next: Dest): void {
       dest = next;
       close();
@@ -220,7 +222,9 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
         onclick: () => set(q ? { kind: 'new', name: q } : { kind: 'none' }) },
         el('span', { class: 'n', text: q ? `「${q}」 이름으로 새 프로젝트 만들기` : '＋ 이름 없이 새 프로젝트로 열기' })));
       list.replaceChildren(...kids.filter(Boolean) as HTMLElement[]);
+      const was = pop.hidden || pop.classList.contains('pop-out');
       pop.hidden = false;
+      if (was) popIn(pop);   // 글자를 칠 때마다 오는 paint 에는 부르지 않는다 — 닫혀 있다가 열릴 때만
     }
     input.addEventListener('focus', paint);
     input.addEventListener('input', paint);

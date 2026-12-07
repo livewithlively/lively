@@ -313,6 +313,18 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-pane.dock-top.dock-sub .pn-tabwrap.on { background: none; box-shadow: none; }
 .pn-pane.dock-top.dock-sub .pn-tabwrap.on::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -6px; height: 3px;
   border-radius: 2px 2px 0 0; background: var(--ink); pointer-events: none; }
+/* ── 켜진 표시가 옮겨 간다(lib/slide-mark, #5869 안 07) — 옮겨 가는 180ms 동안만 줄에 표시 하나가 서고, 탭 자신의 밑줄은 그동안 감춘다.
+   치수(--mk-*)는 slideMark 가 위 두 규칙의 ::after 에서 읽어 넘긴다 — 여기에 숫자를 다시 적지 않는다. ── */
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs { position: relative; }
+.pn-dock[data-home="top"] .pn-dock-shelf.mk-on::after,
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.mk-on::after { content: ""; position: absolute; left: 0; top: 0; width: var(--mk-w, 100%); height: 100%;
+  background: var(--ink); pointer-events: none;
+  clip-path: inset(var(--mk-t, 0px) var(--mk-r, 0px) var(--mk-b, 0px) var(--mk-l, 0px) round 2px 2px 0 0);
+  transition: clip-path var(--dur-2) var(--ease-out); }
+.pn-dock[data-home="top"] .pn-dock-shelf.mk-jump::after,
+.pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.mk-jump::after { transition: none; }
+.pn-dock[data-home="top"] .pn-dock-shelf.mk-on > .pn-dock-it.on::after,
+.pn-pane.dock-top.dock-sub .pn-tabs.mk-on > .pn-tabwrap.on::after { visibility: hidden; }
 .pn-pane.dock-top.dock-sub .pn-tab { gap: 8px; padding: 0 40px 0 10px; font-size: 15px; font-weight: 500; line-height: 1.5; color: var(--ink-sub); }
 .pn-pane.dock-top.dock-sub .pn-tabwrap:hover .pn-tab { color: var(--ink); }
 .pn-pane.dock-top.dock-sub .pn-tabwrap.on .pn-tab { font-weight: 700; color: var(--ink); }

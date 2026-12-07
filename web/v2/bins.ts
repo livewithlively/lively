@@ -28,6 +28,7 @@ import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort 
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
 import { sessFilterPicks, sessTable, svgI, IC_SEARCH, IC_PLUS } from './sess-table.js';   // #4865 — 세션 표 한 벌(프로젝트 보드 「리스트」 뷰와 같이 쓴다)
 import { verdictStands, type SessRowVerdict } from './sess-visibility.js';   // #4158 — 홈 목록에서의 자리(판정은 셸이 홈과 같은 재료로 넘긴다)
+import { fillSlide, fillWhere } from '../lib/slide-mark.js';   // #5869 안 07 — 종류 탭의 켜진 알약이 옮겨 간다
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
 export interface BinHooks { onChanged?: () => void }
@@ -332,6 +333,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
   // ── 조립 ──
   const body = el('div', { class: 'v2-trash-body' });
   const barEl = el('div', { class: 'v2-bin-selbar' });
+  const segFrom = fillWhere(host.querySelector('.v2-trash-seg') as HTMLElement | null);   // 화면을 통째로 다시 짓기 전에, 지금 알약이 보이는 자리를 적어 둔다
   const segEl = el('div', { class: 'v2-trash-seg', role: 'tablist', 'aria-label': '휴지통 종류' });
   const emptyBtn = el('button', { class: 'btn btn-ghost btn-sm v2-bin-emptyb', type: 'button' }) as HTMLButtonElement;
   const search = el('input', { type: 'search', id: 'v2-trash-q', class: 'v2-bin-search', placeholder: '이 탭에서 이름으로 찾기', 'aria-label': '휴지통에서 이름으로 찾기' }) as HTMLInputElement;
@@ -523,6 +525,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
       el('a', { class: 'btn-text', href: location.pathname + '?ui=classic#/trash', target: '_blank', rel: 'noopener', text: '열기 ↗' }))));
   if (tab === 'sess') paintSess(); else if (tab === 'proj') paintProj(); else if (tab === 'src') paintSrc(); else paintKnow();
   paintBar();
+  fillSlide(segEl as HTMLElement, segFrom);   // 수(…→3)가 채워져 다시 그릴 때는 켜진 탭이 같아 아무 일도 하지 않는다
   if (aside) replaceKids(aside);   // 안 D 는 곁칸을 쓰지 않는다(main.ts titleFor noAside) — 옛 탭 복원이 곁칸을 물고 와도 비워 둔다
   ensureExtras(() => { if (host.isConnected && host.querySelector('.v2-trash')) renderTrash(host, data, hooks, aside); });
   if (hadFocus) { search.focus(); const n = search.value.length; try { search.setSelectionRange(n, n); } catch { /* 일부 브라우저는 search 타입에 거부 */ } }

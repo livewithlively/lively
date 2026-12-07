@@ -216,6 +216,9 @@
    크기 — 폭 980px(좁은 창에선 스스로 준다) · 높이는 고정(min(680px, 창 안)) — 결과 수에 따라 카드가 출렁이면 미리보기 칸이 같이 흔들린다.
    겹침 순서 1550(#4530): 런치패드(900)·[나] 창·확인 창(.ov-back 1450) 위, 기간 메뉴(ctx-menu 1600)·토스트(2000) 아래.
    창 맨 윗줄의 «끌기» 영역(데스크톱 42px)이 덮개를 이기지 않게 no-drag. */
+/* ⚠ 이 창(.v2-omni · .v2-omni-card · .v2-omni-row)에는 transition · animation 을 더하지 않는다(#5869 안 09).
+   하루에 수백 번, 대부분 ⌘K 로 여는 창이다 — 여는 것 · 닫는 것 · 고른 줄이 옮겨 가는 것 전부 한 프레임에 끝나야 한다.
+   검색칸을 마우스로 눌러 열 때도 같다(여는 방법에 따라 다르게 움직이지 않는다). */
 .v2-omni { position: fixed; inset: 0; z-index: 1550; display: flex; justify-content: center; align-items: flex-start;
   padding: clamp(18px, 8vh, 96px) 16px 24px; background: rgba(var(--shadow-ink), .34); -webkit-app-region: no-drag; }
 .v2-omni-card { width: 980px; max-width: 100%; height: min(680px, 100%); display: flex; flex-direction: column; position: relative;
@@ -239,6 +242,8 @@
   animation: v2-omni-bar 1.1s ease-in-out infinite; }
 @keyframes v2-omni-bar { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
 @media (prefers-reduced-motion: reduce) { .v2-omni-bar.on::after { animation: none; width: 100%; opacity: .5; } }
+/* 막대도 목록 흐림과 같이 150ms 뒤부터 돈다(#5869 안 09) — backwards 라 기다리는 동안은 0% 자리(칸 밖)에 있다. */
+@media (prefers-reduced-motion: no-preference) { .v2-omni-bar.on::after { animation: v2-omni-bar 1.1s ease-in-out 150ms infinite backwards; } }
 
 /* 탭 줄 — 왼쪽 종류(전체·세션·프로젝트·지식·자료 + 숫자), 오른쪽 기간·정렬. 켜진 탭 하나가 «지금 무엇을 보고 있나» 를 말한다. */
 .v2-omni-filters { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border-bottom: 1px solid var(--line); flex: none; }
@@ -265,7 +270,10 @@
 .v2-omni-body { flex: 1; min-height: 0; display: flex; position: relative; }
 .v2-omni-col { flex: 0 0 41%; min-width: 300px; max-width: 420px; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
 .v2-omni-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px 8px; }
-.v2-omni-list.stale { opacity: .55; transition: opacity .12s; }
+/* 150ms 를 기다렸다가 흐려진다(#5869 안 09) — 응답이 그 안에 오면 목록은 한 번도 흐려지지 않고 내용만 바뀐다(빠른 응답의 깜빡임 제거).
+   돌아올 때는 종전대로 전환이 없다(.stale 이 빠지면 transition 도 같이 빠진다). */
+.v2-omni-list.stale { opacity: .55; transition: opacity 120ms ease-out 150ms; }
+@media (prefers-reduced-motion: reduce) { .v2-omni-list.stale { transition: none; } }
 .v2-omni-gh { padding: 12px 10px 4px; font-size: 11.5px; font-weight: 700; color: var(--muted-head); }
 /* 빈 칸 맨 위의 «최근 검색» — 한 줄의 칩(#4530, 원준 2026-10-05 «최근 검색 기록이 차지하는 부분이 너무 많다»). 종전엔 검색어마다 한 줄이라
    목록을 다 차지했다. 넘치면 옆으로 민다(막대는 숨긴다) — 고른 칩은 scrollIntoView 가 데려온다. */
