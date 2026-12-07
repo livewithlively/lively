@@ -634,11 +634,15 @@ try {
     // 폴더 밖을 가리키는 링크(파일 · 폴더) — 따라가면 프로젝트 밖의 파일이 올라간다.
     await fsp.mkdir(path.join(root, "answer-not-docs-outside"), { recursive: true });
     await fsp.writeFile(path.join(root, "answer-not-docs-outside", "밖문서.md"), "프로젝트 밖");
-    await fsp.symlink(path.join(root, "answer-not-docs-outside", "밖문서.md"), path.join(dir, "링크문서.md"));
-    await fsp.symlink(path.join(root, "answer-not-docs-outside"), path.join(dir, "링크폴더"));
+    let links = "";
+    try {
+      await fsp.symlink(path.join(root, "answer-not-docs-outside", "밖문서.md"), path.join(dir, "링크문서.md"));
+      await fsp.symlink(path.join(root, "answer-not-docs-outside"), path.join(dir, "링크폴더"));
+      links = ` 링크 ${dir}/링크문서.md, ${dir}/링크폴더/밖문서.md 도 있습니다.`;
+    } catch { /* 링크를 만들 권한이 없는 환경(일부 Windows) — 링크 부분만 뺀다 */ }
     // `agents.md` — 대소문자를 가리지 않는 파일시스템(macOS 기본)에서는 이 철자로도 AGENTS.md 가 잡힌다(서버 생성물이라 올리면 안 된다).
     const out = await runHook(dir, null, stopWith(
-      `고친 곳은 ${dir}/repoA/src/code.ts:12 이고, 설정은 ${dir}/.env, 규칙은 ${dir}/AGENTS.md(${dir}/agents.md), 아직 없는 파일은 ${dir}/없는파일.md 입니다. 바깥 경로 ${dir}/../밖.md 와 링크 ${dir}/링크문서.md, ${dir}/링크폴더/밖문서.md 도 있습니다.`));
+      `고친 곳은 ${dir}/repoA/src/code.ts:12 이고, 설정은 ${dir}/.env, 규칙은 ${dir}/AGENTS.md(${dir}/agents.md), 아직 없는 파일은 ${dir}/없는파일.md 입니다. 바깥 경로 ${dir}/../밖.md 도 있습니다.${links}`));
     assert.equal(puts.length, 0, `🔴 올리면 안 되는 것을 올렸다: ${JSON.stringify(puts.map((x) => x.path))}`);
     assert.equal(heads.length, 0, "대상이 아닌 경로를 서버에 물었다");
     assert.equal(out.trim(), "", "대상이 아닌 경로 때문에 턴을 붙잡았다");

@@ -677,19 +677,20 @@ function blockReason(list, projDir) {
       const listed = !!s;
       if (!listed) {
         let status = 0, stamp = null;
+        const num = (v) => (v == null || String(v).trim() === "" ? NaN : Number(v));   // 머리가 없거나 비었으면 «모른다»(Number("") 는 0 이다)
         try {
           const r = await jfetch(`/api/ui/v6/projects/${projectId}/file?path=${encodeURIComponent(m.key)}&download=1`, { method: "HEAD" });
           status = r.status === 200 && r.headers.get("x-file-moved-to") ? 404 : r.status;
-          if (status === 200) stamp = { size: Number(r.headers.get("x-file-size") ?? NaN), mtime: Number(r.headers.get("x-file-mtime") ?? NaN) };
+          if (status === 200) stamp = { size: num(r.headers.get("x-file-size")), mtime: num(r.headers.get("x-file-mtime")) };
         } catch { status = 0; }
         if (!(status === 404 || (status === 200 && Number.isFinite(stamp.size) && Number.isFinite(stamp.mtime)))) {
-          // 모른다 — 있는지(권한 · 서버 오류 · 통신 실패 · 시간 부족), 또는 어느 판인지(크기 · 시각을 주지 않는 옛 게이트웨이).
+          // 모른다 — 있는지(권한 · 서버 오류 · 그 이름의 폴더(400) · 통신 실패 · 시간 부족), 또는 어느 판인지(크기 · 시각을 주지 않는 옛 게이트웨이).
           //  조용히 넘어가면 사람은 열리지 않거나 옛 판이 열리는 경로를 받는다. 받은 그대로인 파일(원장 기준선과 같음)만 넘어간다.
           const b = ledger[m.key];
           const asReceived = !!b && f.size === b.size && f.mtime === b.mtime;
           if (status === 200) { if (!asReceived) unopenable.push({ path: m.path, why: "서버에 있는 판이 지금 내용과 같은지 확인하지 못함(서버가 크기 · 시각을 주지 않음)" }); }
           else if (!manifest.truncated) unopenable.push({ path: m.path, why: "서버에 없는데 " + UNFINISHED });   // 목록이 온전하면 «목록에 없음» 이 곧 «서버에 없음»
-          else if (!asReceived) unopenable.push({ path: m.path, why: "서버에 올라가 있는지 확인하지 못함(통신 실패 또는 시간 부족 — 다음 턴에 다시 시도)" });
+          else if (!asReceived) unopenable.push({ path: m.path, why: `서버에 올라가 있는지 확인하지 못함(${status ? "서버 응답 " + status : "통신 실패 또는 시간 부족"} — 다음 턴에 다시 시도)` });
           continue;
         }
         s = status === 200 ? stamp : null;
@@ -736,6 +737,8 @@ function blockReason(list, projDir) {
   //    (여기까지 왔다는 건 판정을 끝냈다는 뜻 — 그때의 결론이 곧 현재 상태다).
   //    unopenable 은 **지난 답**에 대한 기록이다 — 답을 판정한 판(Stop + 마지막 답)이 새로 쓴다. 그 밖의 판(PostToolUse 등)이
   //    빈 값으로 덮으면 서버에 여전히 없는데 `lively status` 가 깨끗해 보이므로, 아직 풀리지 않은 것은 이어 적는다.
+  //    기록에서 빠지는 때: 올라갔을 때 · 로컬에서 없어졌을 때 · 서버에 같은 판이 생겼을 때 · **다음 답을 판정했을 때**(그 답에
+  //    다시 적히지 않았으면 풀리지 않았어도 빠진다 — 그 턴에 이미 한 번 붙잡아 사람에게 알렸다).
   let unopenableKept = unopenable;
   if (!(stopEvent && typeof reply === "string" && reply.trim())) {
     try {
