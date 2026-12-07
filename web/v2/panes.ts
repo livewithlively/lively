@@ -42,13 +42,13 @@ import { listSessionApps } from './app-session.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { appGlassIcon, installedAppFace } from './glass-icon.js';
 import { appColor } from '../lib/pane-dock.js';                              // #4443 앱마다 한 색 — 탭과 독이 같은 앱으로 읽히게
-import { FILES_TO_EVT, KN_OPEN_EVT, VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, knPending, pnIconName, rememberViewerPath, rememberedViewerPath, slotStoreKey } from './panes-kit.js';
+import { FILES_TO_EVT, KN_OPEN_EVT, VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, knPending, noteViewerTabs, pnIconName, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, foldBottom, landZone, landingAfterClose, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, foldBottom, landZone, landingAfterClose, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
@@ -264,6 +264,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   ⚠ 여기(함수 맨 앞)에 둔다 — 마운트 중 첫 paintAll 이 이 값들을 읽는다(위 panes 와 같은 TDZ 이유).
   const recent: Record<Zone, TabKey[]> = { main: [], side: [], bottom: [] };
   let closedStack: ClosedTab[][] = [];
+  //  #5577 뷰어 탭은 그 세션 것만 — 지금 배치의 뷰어 탭이 **어느 세션 것으로 맞춰져 있나**(syncSessViewers). 맞추기 전(마운트 중 ·
+  //   세션을 갈아 끼우는 도중)엔 배치의 뷰어가 아직 옛 세션 것이라, 그동안 saveLayout 이 그 목록을 새 세션 이름으로 적지 않게 한다.
+  let viewerMem: string | null = null;
+  //  기억하지 않는 파일(세션 폴더의 파일 중 프로젝트 사본이 없는 것 · 남의 프로젝트 파일)의 뷰어 탭 — «이미 열린 그 파일» 을 여기서 안다
+  //   (같은 링크를 세 번 누르면 탭 셋이 서던 것 · #5875). 탭을 걷으면 그 짝도 지운다(번호가 다시 쓰이면 엉뚱한 탭을 갈아입힌다).
+  const liveViewers = new Map<string, TabKey>();
   //  #4443 곁칸 독 — paintPane('side') 가 부른다. 세우는 것은 첫 그림 직전(아래 applyView 옆) — 여기엔 자리만(같은 TDZ 이유).
   let dock: DockHandle | null = null;
   function isPinned(k: TabKey): boolean { return lay.pin.includes(k) || isDefaultApp(k); }   // #5319 기본 앱은 고정 탭처럼(× 없음 · 묶어 닫기에서 빠진다)
@@ -308,6 +314,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
 
   function saveLayout(): void {
     if (loose) return;                          // 자투리 화면의 임시 배치를 정본으로 굳히지 않는다
+    //  #5577 이 세션이 열어 둔 뷰어 탭 — 배치가 이 세션 것으로 맞춰진 뒤에만 적는다(viewerMem). 세션을 다시 열면 이 목록으로 돌아온다.
+    if (viewerMem !== null && viewerMem === (curSession() || 'p' + id)) noteViewerTabs(viewerMem, viewerTabs().map((t) => t.key));
     if (EMBEDDED) return;                       // 끼워 넣은 판(미리보기 프레임 안) — 바깥 사람의 배치를 덮어쓰지 않는다
     try {
       const st = layoutStore();
@@ -565,6 +573,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     return sp && sp.currentSession ? sp.currentSession() : (opts.sessionId || null);
   }
   function announceSession(sid: string | null): void {
+    //  #5577 뷰어 탭부터 그 세션 것으로 — 부품에게 알리기 **전에**. 걷힐 뷰어가 먼저 알림을 받으면 빈 안내를 한 번 그린다.
+    syncSessViewers();
     for (const fn of [...sessSubs]) { try { fn(sid); } catch (_) { /* 한 칸이 넘어져도 나머지는 간다 */ } }
     syncSessApps();
     syncSessAsks();
@@ -1187,14 +1197,16 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     for (const z of ['side', 'main', 'bottom'] as Zone[]) for (const k of lay[z]) if (tabBase(k) === 'editor') out.push({ zone: z, key: k });
     return out;
   }
-  //  직접 읽는 자리(root)의 뷰어 탭 — 기억(remember)을 안 하니 «이미 열린 그 파일» 을 여기서 안다(같은 링크를 세 번 누르면 탭 셋이 서던 것).
-  //   그 탭이 닫혔으면 다음에 새로 세운다. 화면을 다시 열면 비는 표다(뷰어도 그 파일을 기억하지 않는다).
-  const rootViewers = new Map<string, string>();
   function openViewerAt(d: ViewerOpen | undefined): void {
     const path = String(d?.path || '');
-    const rootKey = path && d?.root ? d.root + ':' + path : '';
-    const found = rootKey ? viewerTabs().find((t) => t.key === rootViewers.get(rootKey)) ?? null
-      : path && !d?.sid ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === path) ?? null : null;
+    //  기억할 경로 = 이 곁칸이 **프로젝트 자료로 다시 펼 수 있는 것**(#5577). 세션 폴더의 파일은 그 프로젝트 사본(alt)이 있으면 그 경로로 —
+    //   종전엔 세션 파일을 아예 기억하지 않아, 새로고침 · 세션 갈아타기 뒤 그 탭이 빈 «뷰어» 로 남았고 같은 파일도 누를 때마다 새 탭이었다.
+    //   남의 프로젝트(root) · 사본이 없는 세션 파일은 기억하지 않는다(다시 열면 이 프로젝트 자료 경로로 읽혀 «못 읽었어요» 가 된다) —
+    //   그 탭은 이 화면이 사는 동안 liveViewers 로 찾고, 다시 열면 걷힌다(syncSessViewers — 빈 탭으로 남지 않는다).
+    const memPath = !path || d?.root ? '' : d?.sid ? String(d?.alt || '') : path;
+    const liveKey = path && !memPath ? (d?.root ? 'f:' + d.root : 'sess:' + String(d?.sid || '')) + ':' + path : '';
+    const found = liveKey ? viewerTabs().find((t) => t.key === liveViewers.get(liveKey)) ?? null
+      : memPath ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === memPath) ?? null : null;
     //  새 탭은 **이미 뷰어가 사는 칸**에 나란히 세운다(뷰어가 하나도 없으면 곁칸) — 단 아래 칸에는 새로 세우지 않는다
     //   (lib/pane-tabs landZone · 원준 10-05 «아래칸에 여는거 우리 안하기로»). 그 파일의 뷰어가 이미 있으면 그 탭을 켠다 —
     //   열린 아래 칸에 있으면 거기서, 닫힌 아래 칸이면 펼치지 않고 곁칸으로 데려온다(원준 10-01 «밑에서 나오는거 없게» · showZone).
@@ -1202,9 +1214,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  ⚠ **열쇠를 먼저 잡고 기억을 적은 뒤에** 탭을 만든다 — 순서가 뒤면 갓 만들어진 뷰어가 빈 화면을
     //   한 번 그렸다가 신호를 받고 다시 그린다(화면이 깜빡인다).
     const key = found ? found.key : nextTabKey('editor', allKeys());
-    //  세션 폴더의 파일(sid)은 기억하지 않는다 — 다시 열 때 프로젝트 자료 경로로 읽혀 «못 읽었어요» 가 된다.
-    if (d?.path && !d?.sid && !d?.root) rememberViewerPath(ctx.memKey(), key, d.path);
-    if (rootKey) rootViewers.set(rootKey, key);
+    if (memPath) rememberViewerPath(ctx.memKey(), key, memPath);
+    if (liveKey) liveViewers.set(liveKey, key);
     if (!found) addTab(zone, key);
     else if (found.zone !== zone) moveTab(key, found.zone, zone);   // 닫힌 아래 칸에 살던 그 파일의 뷰어 — 곁칸으로 데려온다
     revealZone(zone);
@@ -1488,6 +1499,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     tabTitles.delete(key);
     tabFaces.delete(key);
     tabFavs.delete(key);                         // 다시 연 빈 웹 칸에 앞 사이트의 파비콘이 남지 않게(격리 리뷰)
+    forgetLiveViewer(key);
     //  켜진 탭을 닫았으면 **오른쪽 이웃**(크롬 — 맨 끝이면 왼쪽). 뷰어는 가까운 다른 뷰어 → 자료가 먼저다(lib/pane-tabs ①).
     //   «가장 최근에 보던 탭» 은 걷었다(원준 2026-12-06 — 뷰어를 닫는 사이 웹 칸으로 넘어갔다).
     //  ⚠ 여기서 saveAct 를 부르지 않는다 — dropTab 은 세션을 갈아 끼울 때도 불린다(syncSessApps 가 옛 세션의 앱 탭을 걷는다).
@@ -2203,6 +2215,30 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //  «새로 붙음»(목록에 없던 앱이 생겼다 — 사람이 [앱]에서 붙였거나 AI 가 붙였다)이면 곁칸을 펴고(폰은 서랍) 그 탭을 켠다.
   //  세션을 갈아 끼워 원래 붙어 있던 앱이 보이는 것은 새로 붙은 게 아니다 — 탭만 세우고, 이 세션에서 마지막에 그 탭을
   //  보고 있었으면 그때만 켠다(sessionAct 규칙과 같다). 목록은 탭 부품과 한 벌을 나눠 본다(watchSessionApps).
+  // ── #5577 뷰어 탭은 그 세션 것만(원준 2026-12-08 «뷰어가 12개씩 열려 있고 … 원하는 탭에 가려면 하나씩 다 삭제») ──────────
+  //  배치는 프로젝트마다 한 벌인데 뷰어가 펴 둔 파일은 세션마다라, 다른 세션 · 물려받은 배치의 뷰어가 빈 탭으로 섰다(lib/pane-tabs ⑦).
+  //  보는 세션이 바뀔 때마다(그리고 첫 그림 전에 한 번) 그 세션이 펴 둔 파일이 있는 뷰어만 남기고, 그 세션이 열어 두었던 뷰어를 되살린다.
+  //  걷는 것은 «닫기» 가 아니다 — 닫은 탭 더미에 안 쌓고, 기억(그 세션의 것)도 안 지운다.
+  function syncSessViewers(): void {
+    if (dead) return;
+    const mem = curSession() || 'p' + id;
+    if (mem === viewerMem) return;
+    viewerMem = mem;
+    const r = viewerTabsFor(lay, { isViewer: isFileTab, want: viewerTabsOf(mem), has: (k) => !!rememberedViewerPath(mem, k), kin: [isFileTab, (k) => tabBase(k) === 'files'] });
+    if (!r.removed.length && !r.added.length) { if (!loose) noteViewerTabs(mem, viewerTabs().map((t) => t.key)); return; }
+    lay = r.lay;
+    for (const k of r.removed) {
+      for (const pane of panes.values()) dropPartFrom(pane, k);
+      tabTitles.delete(k); tabFaces.delete(k); tabFavs.delete(k);
+      forgetLiveViewer(k);
+      for (const z of ['main', 'side', 'bottom'] as Zone[]) recent[z] = recent[z].filter((x) => x !== k);
+      if (sideActNarrow === k) sideActNarrow = lay.act.side;
+    }
+    //  돌아온 뷰어가 이 세션이 마지막으로 보던 탭이면 켠다(applySessionAct 는 칸에 있는 탭만 되살린다 — 돌아오기 전엔 없었다).
+    if (r.added.length) { const mine = readActs()[actKey()]; for (const z of ['main', 'side', 'bottom'] as Zone[]) { const t = mine?.[z]; if (t && r.added.includes(t) && lay[z].includes(t)) lay.act[z] = t; } }
+    saveLayout();
+  }
+  function forgetLiveViewer(key: TabKey): void { for (const [k, v] of liveViewers) if (v === key) liveViewers.delete(k); }
   function syncSessApps(): void {
     if (dead) return;
     const sid = curSession();
@@ -2341,6 +2377,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     top: () => (dockTop() ? dockSlot : null),
   });
 
+  syncSessViewers();    // #5577 첫 그림 전에 뷰어 탭을 이 세션 것으로 — 물려받은 배치 · 다른 세션의 뷰어가 빈 탭으로 서지 않게
   applyView();          // 첫 그림 전에 이 세션의 폭·높이·접힘을 입힌다(swap 이 선 뒤라 상한 판정이 산다)
   paintAll();
   syncSessApps();       // #4225 — 이 세션에 붙은 앱이 있으면 곁칸에 그 탭을 세운다(목록이 오면)

@@ -157,7 +157,8 @@ ok(isEmbedded("?embed=0") === false && isEmbedded("?embed=x") === false && isEmb
     "E29 ★ 뷰어는 **자기 앞으로 온 신호만** 받는다(slot 이 제 것이 아니면 무시)");
   ok(/VIEWER_TO_EVT/.test(PANES) && /VIEWER_EVT/.test(PANES) && !/dispatchEvent\(new CustomEvent\(VIEWER_EVT/.test(PANES),
     "E29 요청(VIEWER_EVT)과 배달(VIEWER_TO_EVT)이 다른 이름이다 — 같으면 셸이 자기 신호를 되받아 무한고리");
-  ok(/rememberViewerPath\(ctx\.memKey\(\), key, d\.path\)[\s\S]{0,80}if \(!found\) addTab\(zone, key\)/.test(PANES),
+  //  #5577 — 기억하는 경로는 memPath(자료 경로 · 세션 파일이면 그 프로젝트 사본)다. 순서 규칙은 그대로.
+  ok(/rememberViewerPath\(ctx\.memKey\(\), key, memPath\)[\s\S]{0,80}if \(!found\) addTab\(zone, key\)/.test(PANES),
     "E30 ★ 열쇠를 먼저 잡고 **기억을 적은 뒤** 탭을 만든다 — 순서가 뒤면 갓 만든 뷰어가 빈 화면을 한 번 그린다");
   ok(/slotStoreKey\s*=\s*\(mem: string, slot: TabKey\)[^\n]*tabNum\(slot\) >= 2 \? mem \+ '#' \+ tabNum\(slot\) : mem/.test(KIT),
     "E30 첫 탭의 저장 열쇠는 **종전 그대로**다 — 바뀌면 사람들이 펴 두었던 파일·주소·배율이 한 번 리셋된다");
@@ -187,7 +188,7 @@ ok(isEmbedded("?embed=0") === false && isEmbedded("?embed=x") === false && isEmb
     "E32 ★ 받는 중(opening)인 같은 파일은 다시 받지 않는다 — 기억과 셸 신호가 같은 틱에 와도 fetch 는 한 번");
   ok(/function showFail\(r: Response \| null, p2: string\): void \{\s*\n\s*if \(path !== p2\) return;/.test(viewer),
     "E32 ★ showFail 은 그 사이 다른 파일로 넘어갔으면 아무것도 지우지 않는다(404 분기가 path·기억을 비우기 전에)");
-  ok(/rememberedViewerPath\(ctx\.memKey\(\), t\.key\) === path/.test(PANES),
+  ok(/rememberedViewerPath\(ctx\.memKey\(\), t\.key\) === memPath/.test(PANES),
     "E33 ★ 셸은 «이미 떠 있는 탭» 을 탭마다 적어 둔 기억으로 찾는다 — 파일마다 뷰어 하나, 보던 뷰어는 갈아입지 않는다");
 }
 

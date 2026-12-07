@@ -5,6 +5,7 @@ import { showCtxMenu, type CtxOpts, type CtxRow } from './ctx-menu.js';   // #37
 import { TOKEN_KEY, el, sv } from '../core.js';
 import { EMBEDDED } from './embed.js';
 import { tabNum, type TabKey } from '../lib/tab-key.js';
+import { noteViewerList, viewerListOf } from '../lib/pane-tabs.js';   // #5577 세션마다 열어 둔 뷰어 탭의 저장 꼴
 import { iconPath } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { plainMd } from '../lib/kn-links.js';         // #4443 지식 제목의 마크다운 강조 표식 떼기
 
@@ -236,6 +237,23 @@ export function rememberViewerPath(mem: string, slot: TabKey, path: string): voi
     m[k] = String(path || '');
     localStorage.setItem(ED_PATH_KEY, JSON.stringify(m));
   } catch (_) { /* 저장이 막혀도 알림으로 지금 떠 있는 칸은 바뀐다 */ }
+}
+
+/** 세션마다 열어 둔 뷰어 탭(#5577) — 세션을 갈아 끼우면 그 세션이 열어 두었던 뷰어 탭이 돌아온다(lib/pane-tabs viewerTabsFor).
+ *  끼워 넣은 판은 이 판 안에서만 기억한다(바깥 사람의 목록을 덮어쓰지 않는다 — rememberViewerPath 와 같은 이유). */
+export const ED_TABS_KEY = 'pn_ed_tabs';
+let embeddedViewerLists: Record<string, TabKey[]> = {};
+export function viewerTabsOf(mem: string): TabKey[] | null {
+  if (EMBEDDED) return viewerListOf(embeddedViewerLists, mem);
+  try { return viewerListOf(JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'), mem); } catch (_) { return null; }
+}
+export function noteViewerTabs(mem: string, keys: readonly TabKey[]): void {
+  if (EMBEDDED) { embeddedViewerLists = noteViewerList(embeddedViewerLists, mem, keys); return; }
+  try {
+    let st: any = null;
+    try { st = JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'); } catch (_) { st = null; }   // 망가진 값은 새로 시작한다
+    localStorage.setItem(ED_TABS_KEY, JSON.stringify(noteViewerList(st, mem, keys)));
+  } catch (_) { /* 저장이 막혀도 이번 화면의 탭은 그대로다 */ }
 }
 
 /** 그 탭이 펴 두었던 파일 — 셸이 «이 파일이 이미 어느 뷰어에 떠 있나» 를 볼 때(#4135). 없으면 ''. */
