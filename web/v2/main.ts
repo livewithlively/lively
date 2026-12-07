@@ -631,7 +631,7 @@ export async function bootV2(): Promise<void> {
       if (e.shiftKey && !e.altKey && k === 's') { e.preventDefault(); toggleDock(); return; }
       if (e.shiftKey || window.matchMedia(MOBILE_MQ).matches) return;
       //  ⌥ 를 누르면 맥은 key 를 다른 글자(∫)로 바꾼다 — 글쇠 자리(code)로 본다.
-      if (code === 'KeyB' || k === 'b') { e.preventDefault(); if (e.altKey) toggleRightSide(); else toggleSideBar(); return; }
+      if (code === 'KeyB' || k === 'b') { e.preventDefault(); if (e.altKey) toggleRightSide(); else toggleSideBar(true); return; }
       if (!e.altKey && (code === 'Backslash' || k === '\\')) { e.preventDefault(); toggleBothSides(); }
     });
     //  즐겨찾기는 [프로젝트] 착지를 정하는 재료다(#2061) — 구역에 들어간 뒤 당기면 첫 진입이 답을 못 기다린다. 미리 당겨 둔다.
@@ -3136,11 +3136,13 @@ function toggleDock(): void {
 /** #5319 ☰ · ⌘B — 왼쪽 사이드바를 접고 편다. 레일까지 숨어 있으면 펼 때 레일은 그대로 둔다(사이드바 머리의 구역 드롭다운이 레일을 되살린다). */
 /** 지금 화면에 접고 펼 왼쪽 사이드바가 있나 — 사이드바가 없는 앱(app-ctx)의 넓은 폭엔 없다(#5568). 좁은 폭은 서랍이라 이 물음 밖이다. */
 function hasSideToFold(): boolean { return !(root?.classList.contains('app-ctx') && !window.matchMedia(MOBILE_MQ).matches); }
-function toggleSideBar(): void {
+function toggleSideBar(viaKey = false): void {
   //  #5568 — 사이드바가 없는 앱(app-ctx)에는 접고 펼 사이드바가 없다. 종전엔 여기서도 «닫힘» 기억을 뒤집어, 화면은 맨 윗줄만 바뀌고
   //   홈으로 돌아가면 사이드바가 닫혀 있었다. 이제 그 화면에선 ☰ 가 사이드바 단추로 서지 않고(47-v2-rail.css — 브라우저에선 그 자리가 검색 단추다 #5807 · 데스크톱 앱에선 감춘다) 단축키(⌘B)도 같은 답을 한다.
   //   레일까지 숨겨 둔 사람에겐 ☰ 가 남는다(다른 데로 가는 길이 그것뿐이다) — 그 ☰ 는 레일을 되살린다.
   if (!hasSideToFold()) { if (railIsHidden()) { toggleRail(); syncRailBtn(); } return; }
+  //  키보드로 일으킨 동작은 애니메이션하지 않는다 — 그 한 번만 전환을 끈다(마우스로 누르면 다시 켜진다). (Emil 레퍼런스 안 02)
+  root?.classList.toggle('kbd-instant', viaKey);
   setSideClosed(!sideIsClosed());
 }
 /** #5319 ⌘⌥B — 지금 탭의 우측 사이드바(칸 셸 곁칸)를 접고 편다. 칸 셸이 아닌 화면(홈 · 앱)엔 곁칸이 없어 아무 일도 안 한다. */

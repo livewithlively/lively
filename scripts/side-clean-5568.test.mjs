@@ -96,7 +96,7 @@ const THREE = [["connect", "외부 앱 연결", "link"], ["archive", "지난 세
     && /ensureSingletonAppInstance\(page, page === 'archive' \? '지난 세션' : '휴지통'\)/.test(main) && /ensureSingletonAppInstance\('connect', '외부 앱 연결'\)/.test(main),
   "D1b 라우터가 셋을 «연 앱» 으로 적고 인스턴스를 확보한다(최근 연 앱 줄에 선다)");
   //  잣대는 한 자리(hasSideToFold — app-ctx 이고 넓은 폭이면 접을 사이드바가 없다)이고, 기억을 뒤집는 두 길(☰ · ⌘B / ⌘\)이 둘 다 그것을 먼저 본다.
-  const body = (name) => (new RegExp(`function ${name}\\(\\): \\w+ \\{[\\s\\S]*?\\n\\}`).exec(main) || [""])[0];
+  const body = (name) => (new RegExp(`function ${name}\\([^)]*\\): \\w+ \\{[\\s\\S]*?\\n\\}`).exec(main) || [""])[0];
   const gate = body("hasSideToFold"), fn = body("toggleSideBar"), both = body("toggleBothSides");
   check(/classList\.contains\('app-ctx'\)/.test(gate) && /matchMedia\(MOBILE_MQ\)/.test(gate), "D2a 접을 사이드바가 있나 — 사이드바 없는 앱의 넓은 폭이면 없다(좁은 폭 서랍은 그대로)", gate.slice(0, 200) || "함수를 못 찾았다");
   check(/hasSideToFold\(\)/.test(fn) && fn.indexOf("return;") > 0 && fn.indexOf("return;") < fn.indexOf("setSideClosed("),

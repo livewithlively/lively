@@ -2986,7 +2986,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-pg-past .v2-cnt { flex: none; margin-left: -4px; }
 /* 카드 안에서는 hover·선택 배경이 카드와 같은 --bg 라 안 읽힌다 — 트리 세션 행과 같은 틴트로 바꾼다. */
 .v2-pg.open .v2-app-inst:hover { background: var(--bg-tint); }
-.v2-pg.open .v2-app-inst.on { background: var(--bg-tint); box-shadow: none; }
+.v2-pg.open .v2-app-inst.on { background: var(--bg-sel); box-shadow: none; }   /* hover = 무채 틴트 · 선택 = 파란 면으로 가른다(안 18) */
 .v2-pg.open .v2-app-inst.on::before { left: -2px; }
 
 /* ── 휴지통·아카이브 안 A「원장 표」(#1850, 원준 2026-08-27 확정) ──
@@ -3605,4 +3605,17 @@ html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 640px) {
   .v2-pv-id { display: none; }
   .v2-pv-back { margin-left: auto; }
+}
+
+/* 버튼 눌림(Emil 레퍼런스 안 03) — 컴포저의 아이콘 단추 · [모든 앱 보기] 도 .btn 처럼 누르는 순간 3% 줄어든다.
+   앱 타일은 아이콘만 줄인다 — 이름 글자가 함께 흔들리지 않게(부모가 아니라 자식을 움직인다). */
+.v2-launch-gear, .v2-launch-att, .v2-home-apps-all { transition: background-color 150ms ease, transform 140ms var(--ease-out); }
+.v2-launch-gear:active:not(:disabled), .v2-launch-att:active, .v2-home-apps-all:active { transform: scale(.97); }
+.v2-home-app-ico { transition: transform 140ms var(--ease-out); }
+.v2-home-app:active .v2-home-app-ico { transform: scale(.94); }
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: background-color 150ms ease, border-color 150ms ease; }
+  .v2-launch-gear, .v2-launch-att, .v2-home-apps-all { transition: background-color 150ms ease; }
+  .v2-home-app-ico { transition: none; }
+  .btn:active, .v2-launch-gear:active, .v2-launch-att:active, .v2-home-apps-all:active, .v2-home-app:active .v2-home-app-ico { transform: none; }
 }

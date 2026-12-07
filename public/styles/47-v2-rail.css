@@ -22,7 +22,10 @@
 #v2-root.rail-mode.no-aside { grid-template-columns: var(--v2-rail-w) var(--v2-side-w) 6px minmax(0, 1fr) 0 0; }
 #v2-root.rail-mode.solo { grid-template-columns: minmax(0, 1fr) 6px var(--v2-aside-w); }
 #v2-root.rail-mode.solo.no-aside { grid-template-columns: minmax(0, 1fr) 0 0; }
-@media (prefers-reduced-motion: no-preference) { #v2-root { transition: grid-template-columns 160ms ease; } }
+@media (prefers-reduced-motion: no-preference) {
+  #v2-root { transition: grid-template-columns 160ms var(--ease-out); }
+  #v2-root.kbd-instant { transition: none; }   /* 키보드(⌘B)로 일으킨 접기 · 펴기는 전환 없이 (Emil 레퍼런스 안 02) */
+}
 
 /* #5319 — 레일 면은 네이비(--rail-bg), 그 위 글자·아이콘·선은 전부 --rail-* 토큰(01-base). --ink · --muted 계열을 쓰면 라이트에서 네이비 위 네이비로 묻힌다. */
 .v2-rail { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--rail-bg); border-right: 1px solid var(--rail-bg); user-select: none; color: var(--rail-fg); }
