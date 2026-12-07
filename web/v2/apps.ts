@@ -339,6 +339,11 @@ function myBuildSession(a: SessionApp): string {
   const p = s.projectId ? ctx.projects.find((x) => x.id === s.projectId) : null;
   return isBuilderSession(s.label, p ? p.name : '') ? s.id : '';
 }
+// 마지막 입력이 손(포인터)이었나 키보드였나 — 앱 찾기를 여는 전환을 가른다(#5869 안 09: 키보드로 일으킨 동작은 움직이지 않는다).
+//  openLaunchpad() 를 부르는 곳이 여러 군데라(레일 · 사이드바 · 홈 · 우클릭 메뉴 · 폰 맨 윗줄 …) 부르는 쪽에서 넘기지 않고 여기서 본다.
+let lastInput: 'pointer' | 'key' = 'key';
+document.addEventListener('pointerdown', () => { lastInput = 'pointer'; }, true);
+document.addEventListener('keydown', () => { lastInput = 'key'; }, true);
 export function openLaunchpad(): void {
   closeLaunchpad();
   const apps = visibleApps();
@@ -483,7 +488,7 @@ export function openLaunchpad(): void {
   //  ⚠ 폰·태블릿엔 Esc 가 없고 격자가 화면을 거의 다 덮어 «배경» 을 누를 자리도 없다 — 나갈 길이 없었다(#4230).
   //   그래서 칸 오른쪽에 [취소](아이폰 스포트라이트와 같은 자리)를 두고, 터치 화면에서만 세운다(40-v2.css).
   //   격자의 빈칸(항목 사이·마지막 줄 뒤 · 묶음 사이)을 누르는 것도 배경을 누른 것으로 친다 — 앱 칸 · 검색 줄 · 묶음 제목만 뺀다.
-  padEl = el('div', { class: 'v2-pad', role: 'dialog', 'aria-label': '앱 찾기',
+  padEl = el('div', { class: 'v2-pad', role: 'dialog', 'aria-label': '앱 찾기', 'data-by': lastInput,
     onclick: (e) => { if (!(e.target as Element).closest('.v2-pad-item, .v2-pad-top, .v2-pad-sec-h, .v2-pad-hid-note, .pn-ctx')) closeLaunchpad(); } },
     el('div', { class: 'v2-pad-top' },
       el('div', { class: 'v2-pad-field' },

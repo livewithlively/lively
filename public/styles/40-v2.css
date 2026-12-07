@@ -1608,6 +1608,14 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 
 /* ── 런치패드 ── */
 .v2-pad { position: fixed; inset: 0; z-index: 900; background: rgba(var(--tint-ink), .28); backdrop-filter: blur(11px); display: flex; flex-direction: column; align-items: center; padding: 48px 24px; overflow: auto; }
+/* 여는 전환(#5869 안 09) — **마우스로 열었을 때만**(data-by="pointer", apps.ts) 덮개 전체가 150ms 로 떠오른다. opacity 하나만 움직인다.
+   키보드로 열면 즉시, 터치 화면도 즉시(폰에서는 이 덮개가 구역을 오가는 길이라 자주 연다). 닫힘은 언제나 즉시.
+   ⚠ blur 반지름을 전환하지 않는다(화면 전체를 매 프레임 다시 흐린다) · 타일을 따로 움직이지 않는다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-pad[data-by="pointer"] { animation: v2-pad-in 150ms var(--ease-out, cubic-bezier(.23, 1, .32, 1)); }
+}
+@keyframes v2-pad-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .v2-pad[data-by="pointer"] { animation: none; } }
 /* 스포트라이트식 검색 한 칸(#1841) — 제목·설명 줄·닫기 버튼을 걷어내고 칸 하나만 남긴다.
    흰 판이 아니라 뒤가 비치는 유리 — 흐린 배경 위에 얹힌 한 겹이라 아이콘들과 같은 언어를 쓴다. */
 /* 칸 + [취소] 한 줄. [취소] 는 터치 화면에서만 선다(아래) — 데스크톱은 칸 하나가 줄 전부라 그림이 종전 그대로다. */
