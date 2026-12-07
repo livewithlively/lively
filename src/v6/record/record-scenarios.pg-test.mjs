@@ -350,7 +350,8 @@ try {
       const mf = (miss.extra?.missing ?? []).map((x) => x.field);
       chk("P9 빠진 것을 한 번에 돌려준다 — 출처 · 주인 · 날", ["source", "scrum[0].owner", "scrum[0].day"].every((f) => mf.includes(f)), mf);
       await h.blocked(adm, "plan_import", { source: SRC }, "incomplete", "P9 옮길 스크럼도 회고도 없다");
-      await h.blocked(adm, "plan_import", { source: SRC, scrum: Array.from({ length: 501 }, (_, n) => ({ owner: { member: "m-sales" }, day: "2027-05-10", note_md: `${n}` })) }, "incomplete", "P9 한 번에 501개를 옮긴다(500개까지)");
+      //  서로 다른 501일 — 상한이 없으면 그대로 다 적히는 묶음이라 막는 까닭이 상한뿐이다
+      await h.blocked(adm, "plan_import", { source: SRC, scrum: Array.from({ length: 501 }, (_, n) => ({ owner: { member: "m-sales" }, day: new Date(Date.UTC(2028, 0, 1 + n)).toISOString().slice(0, 10), note_md: `${n}` })) }, "incomplete", "P9 한 번에 501개를 옮긴다(500개까지)");
       //  관리자가 아니면 · 에이전트면(관리자가 붙인 실행이어도) 막힌다 — 아무것도 적히지 않는다
       const one = { source: SRC, scrum: [{ owner: { member: "m-sales" }, day: "2027-05-10", plan: [{ body: "견적서를 보낸다" }] }] };
       await h.blocked(who.growth(T("2027-05-20")), "plan_import", one, "forbidden", "P9 관리자가 아닌 사람이 남의 스크럼을 옮겨 적는다");
