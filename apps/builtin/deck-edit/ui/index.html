@@ -1646,11 +1646,46 @@
         + ' .pk>section.page{transform:none!important;margin:0!important;box-shadow:none!important;border-radius:0!important;position:relative!important;left:0!important;top:0!important}'
         + ' .note,.counter,.hint,.ncopy,.pnav{display:none!important} *{animation:none!important;transition:none!important}';
       document.head.appendChild(css);
-      secs.forEach(function (sc) { var p = sc.parentElement; if (!p || !p.classList.contains('pw')) { var w = document.createElement('div'); p.insertBefore(w, sc); w.appendChild(sc); p = w; } p.classList.add('pk'); });
+      //  감쌀 때 본 화면(AGENT)과 같은 표식 de-pw 를 붙인다 — 문서가 앱 안에서 쓰라고 넣은 CSS(html:has(.de-pw) …)가 견주기 칸에도 똑같이 먹게.
+      secs.forEach(function (sc) { var p = sc.parentElement; if (!p || !p.classList.contains('pw')) { var w = document.createElement('div'); w.className = 'de-pw'; p.insertBefore(w, sc); w.appendChild(sc); p = w; } p.classList.add('pk'); });
+      //  옛 판(한 장씩 넘기는 발표기 형식)은 문서가 장을 숨겨 둔다(.slide{display:none} · 스크립트가 넣은 style · 숨긴 무대). 그대로 재면 크기가 0 이라
+      //  있는 장이 «앞 버전에는 없던 장입니다» 로 떴다(원준 2026-12-08 — 종이 형식으로 바꾼 판 5 를 판 4 와 견주자 모든 장이 그랬다).
+      //  달라는 장을 세울 때 숨김을 풀고, 다음 장을 세우기 전에 되돌린다:
+      //   ① 문서가 «보이는 장» 에 붙이는 표식(.on · .active 같은 — 지금 보이는 장에는 있고 이 장에는 없는 class 를 하나씩 붙여 보아 보이게 되는 것만 남긴다)
+      //      — 장 안 배치(flex 등)가 문서 그대로 선다 ② 그래도 숨으면 display · visibility · opacity 를 덮는다
+      //   ③ 감싼 무대(조상)가 숨었거나 transform 이면 푼다 — position:fixed 인 .pk 가 무대 기준으로 밀리거나 안 그려지지 않게.
+      var undo = [];
+      function hid(s) { var c = getComputedStyle(s); return c.display === 'none' || c.visibility !== 'visible' || Number(c.opacity) === 0; }
+      function setImp(el, prop, val) { undo.push({ el: el, prop: prop, v: el.style.getPropertyValue(prop), pr: el.style.getPropertyPriority(prop) }); el.style.setProperty(prop, val, 'important'); }
+      function restore() {
+        undo.reverse().forEach(function (u) { if (u.cls) u.el.classList.remove(u.cls); else if (u.v) u.el.style.setProperty(u.prop, u.v, u.pr); else u.el.style.removeProperty(u.prop); });
+        undo = [];
+      }
+      function reveal(sc) {
+        if (hid(sc)) {
+          var shown = secs.filter(function (s) { return s !== sc && !hid(s); })[0];
+          var marks = shown ? [].slice.call(shown.classList).filter(function (c) { return !sc.classList.contains(c); }) : [];
+          for (var i = 0; i < marks.length && hid(sc); i++) {
+            sc.classList.add(marks[i]);
+            if (hid(sc)) sc.classList.remove(marks[i]); else undo.push({ el: sc, cls: marks[i] });
+          }
+          var cs = getComputedStyle(sc);
+          if (cs.display === 'none') setImp(sc, 'display', 'block');
+          if (cs.visibility !== 'visible') setImp(sc, 'visibility', 'visible');
+          if (Number(cs.opacity) === 0) setImp(sc, 'opacity', '1');
+        }
+        for (var a = sc.parentElement && sc.parentElement.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+          var ac = getComputedStyle(a);
+          if (ac.display === 'none') setImp(a, 'display', 'block');
+          if (ac.transform !== 'none') setImp(a, 'transform', 'none');
+        }
+      }
       function norm(t) { return String(t || '').replace(/\s+/g, ''); }
       addEventListener('message', function (ev) {
         var m = ev.data; if (!m || m.__pk !== 1) return;
+        restore();
         var idx = -1; secs.forEach(function (sc, i) { var on = (sc.id || ('s' + (i + 1))) === m.sid; sc.parentElement.classList.toggle('on', on); if (on) idx = i; });
+        if (idx >= 0) reveal(secs[idx]);
         var done = function () {
           var sc = secs[idx], r = { __pk: 1, id: m.id, w: 0, h: 0, rects: [] };
           if (sc) {
@@ -1666,7 +1701,10 @@
           parent.postMessage(r, '*');
         };
         var f = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-        Promise.race([f, new Promise(function (z) { setTimeout(z, 1500); })]).then(function () { requestAnimationFrame(done); });
+        //  그리기 한 번(rAF)을 기다리되, 가려진 칸(앞 장이 «없던 장» 이라 display:none 이 된 칸)은 그리지 않아 rAF 가 영영 안 온다 —
+        //   그러면 부모가 8초 뒤 크기 0 으로 끝내 그 뒤 장이 전부 «없던 장» 이 됐다. 잠깐 기다려 rAF 가 없으면 그냥 잰다(크기는 그리지 않아도 잰다).
+        var fired = false, fire = function () { if (!fired) { fired = true; done(); } };
+        Promise.race([f, new Promise(function (z) { setTimeout(z, 1500); })]).then(function () { requestAnimationFrame(fire); setTimeout(fire, 150); });
       });
       parent.postMessage({ __pk: 1, hello: 1 }, '*');
     }
@@ -4745,8 +4783,10 @@
   function pkPaint(side, r, label) {
     var host = side.host, W = host.clientWidth || 300;
     [].slice.call(host.querySelectorAll('.cmpMark,.none')).forEach(function (n) { n.remove(); });
-    if (!r || !r.w) { side.f.style.display = 'none'; host.style.height = ''; host.appendChild(el('div', 'none', label)); return; }
-    var k = W / r.w; side.f.style.display = ''; side.f.style.width = r.w + 'px'; side.f.style.height = r.h + 'px'; side.f.style.transform = 'scale(' + k + ')'; host.style.height = Math.round(r.h * k) + 'px';
+    //  없는 장이면 칸을 가리되 display:none 이 아니라 visibility 로 — display:none 인 틀 안에서는 장 크기가 0 으로 재지고 그리기(rAF)도 멈춰,
+    //   다음 장을 물어도 0 이 돌아와 그 뒤 장이 전부 «앞 버전에는 없던 장» 이 됐다(원준 2026-12-08 · 판 5 의 새 장 뒤로 전부).
+    if (!r || !r.w) { side.f.style.visibility = 'hidden'; host.style.height = ''; host.appendChild(el('div', 'none', label)); return; }
+    var k = W / r.w; side.f.style.visibility = ''; side.f.style.width = r.w + 'px'; side.f.style.height = r.h + 'px'; side.f.style.transform = 'scale(' + k + ')'; host.style.height = Math.round(r.h * k) + 'px';
     (r.rects || []).forEach(function (q) { if (!q) return; var d = el('div', 'cmpMark'); d.style.left = (q.l * k - 3) + 'px'; d.style.top = (q.t * k - 3) + 'px'; d.style.width = (q.w * k + 6) + 'px'; d.style.height = (q.h * k + 6) + 'px'; host.appendChild(d); });
     side.last = r;
   }
