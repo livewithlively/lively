@@ -37,6 +37,7 @@ import { mountAiList } from './onboarding-ai.js';
 //  (#5060) 처음 설정에서 고른 파일 — 다른 화면으로 옮겨 가도 계속 올라간다.
 import { bgUploadAdd, bgUploadOnChange, bgUploadState, uploadVerdict } from './bg-upload.js';
 import { startSetupWatch } from './setup-watch.js';
+import { readGateSaved, type GateSaved } from '../lib/app-gate-rules.js';   // #5965 — 앱 문이 이미 앱을 받게 했으면 «앱으로 이어 하기» 를 다시 묻지 않는다
 //  (#5598, 상민 2026-11-24) 인사 장면의 안내 카드 5장 — 종전엔 이 자리에 소개 영상(#5550)이 있었다. 개념(AI 세션 · 프로젝트 · 자료 ·
 //   지식 · 누가 보나)은 화면을 보기 전인 여기서, 화면 둘러보기 영상은 셸에 돌아온 뒤 창으로 한 번(share-guide.ts maybeShowShareGuide).
 //   카드를 못 세우면 종전 그림(introArt)과 [계속하기]가 선다.
@@ -139,7 +140,8 @@ type Ctx = { onBare?: (bare: boolean) => void; onGhost?: (on: boolean) => void; 
 /** uploaded — (#5060) 이 처음 설정에서 고른 파일 수(새로 줄 선 것 + 이미 올려 건너뛴 것). 0 이면 올린 것이 없다(반영에 upload 를 싣지 않는다).
  *  serverAi — AI 연결 장면에서 서버 AI 가 하나라도 연결돼 있었나(안내 문구를 사실대로 가른다). */
 /** appAt — (#5060) [앱 받기]를 누른 시각(ISO). 이 뒤에 앱 안에서 처음 설정이 열렸으면(desktop_seen_at) 이 탭은 접힌다. */
-interface ObState { scene: string; name: string; nameSet: boolean; trail: string[]; viaPc: boolean; uploaded: number; serverAi: boolean; appAt: string | null }
+/** gate — (#5965) 앱 문(홈 위 모달)이 남긴 자리. 있으면 이 사람은 이미 «앱 받기» 를 거쳤다 — 처음 설정이 저장할 때도 지우지 않는다(앱의 소개 판정이 읽는다). */
+interface ObState { scene: string; name: string; nameSet: boolean; trail: string[]; viaPc: boolean; uploaded: number; serverAi: boolean; appAt: string | null; gate: GateSaved | null }
 
 export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy(): void } {
   host.className = 'ob-root';
@@ -184,7 +186,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   const RESUME_WAIT_MS = 2500;
   /** 기다리는 말을 띄우기 전에 조용히 기다리는 시간 — 금방 답이 오면 그 말은 아예 안 보인다(#1631). */
   const RESUME_HINT_MS = 600;
-  const fresh = (): ObState => ({ scene: 'intro', name: '', nameSet: false, trail: [], viaPc: false, uploaded: 0, serverAi: false, appAt: null });
+  const fresh = (): ObState => ({ scene: 'intro', name: '', nameSet: false, trail: [], viaPc: false, uploaded: 0, serverAi: false, appAt: null, gate: null });
   let S: ObState = fresh();
   /** 아직 **아무것도 답하지 않은** 장면 — 인사(intro)·이름(name). 여기 머문 것은 «하다 만 것» 이 아니다(이름을 적었으면 nameSet 이 말한다).
    *  ⚠ 마운트하는 동안 읽힌다 — 그래서 여기(hadLocal 보다 앞)에 둔다(뒤에 두면 선언 전 참조로 화면이 통째로 죽는다). */
@@ -207,6 +209,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
       uploaded: typeof v.uploaded === 'number' && v.uploaded > 0 ? Math.floor(v.uploaded) : 0,
       serverAi: v.serverAi === true,
       appAt: typeof v.appAt === 'string' ? v.appAt : null,
+      gate: readGateSaved(v.gate),
     };
   }
 
@@ -249,8 +252,9 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   /* ══════════════ 장면 차례 ══════════════ */
   const ORDER = ['intro', 'name', 'desktop', 'upload', 'ai', 'connect-ask'];
   const STEP_OF: Record<string, number> = Object.fromEntries(ORDER.map((k, i) => [k, i]));
-  /** 이 장면을 지금 보여 주나(#5060) — 앱 장면은 브라우저 · 윈도우/맥에서만(앱 안이면 이미 앱이다 · 그 밖은 받을 앱이 없다). */
-  const appliesScene = (k: string): boolean => k !== 'desktop' || (!inDesktopApp() && (desktopOs() === 'win' || desktopOs() === 'mac'));
+  /** 이 장면을 지금 보여 주나(#5060) — 앱 장면은 브라우저 · 윈도우/맥에서만(앱 안이면 이미 앱이다 · 그 밖은 받을 앱이 없다).
+   *  (#5965) 앱 문이 이미 앱을 받게 했으면(S.gate) 브라우저에서도 다시 묻지 않는다 — 앱을 거친 뒤 [브라우저에서 계속]으로 온 사람이다. */
+  const appliesScene = (k: string): boolean => k !== 'desktop' || (!inDesktopApp() && !S.gate && (desktopOs() === 'win' || desktopOs() === 'mac'));
   /** 지금 차례표에서 이 장면 **다음**(보여 주지 않는 장면은 건너뛴다). 끝이면 null. */
   const nextScene = (cur: string): string | null => {
     for (let i = ORDER.indexOf(cur) + 1; i > 0 && i < ORDER.length; i++) if (appliesScene(ORDER[i]!)) return ORDER[i]!;
@@ -691,9 +695,11 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     clearTimeout(waitT);
     if (destroyed) return;                 // 기다리는 사이에 화면을 떠났다 — 없는 화면에 그리지 않는다
     const p = got && (got as any).progress;
-    const scene = p && p.state && typeof p.state === 'object' ? landOn(fitScene(p.scene)) : null;
+    const prior = p && p.state && typeof p.state === 'object' ? pickState(p.state) : null;
+    if (prior && prior.gate) S.gate = prior.gate;   // 장면을 고르기 **전에** — 앱 문이 이미 앱을 받게 했으면 앱 장면에 서지 않는다(landOn 이 S.gate 를 본다)
+    const scene = prior ? landOn(fitScene(p.scene)) : null;
     if (scene) {
-      S = Object.assign(fresh(), pickState(p.state), { scene });
+      S = Object.assign(fresh(), prior, { scene });
       saveLocal();          // 이 탭에도 얹어 둔다 — 이제부터는 이 탭이 정본이다(서버로 다시 밀지 않는다)
       goScene(S.scene);
       toast('지난번에 하시던 자리에서 이어 갑니다.');

@@ -9,6 +9,11 @@
 //  같은 모양(POST /cli/device/start · /cli/device/poll, 202 대기 · 429 천천히 · 403 거부 · 410/401 만료)을 쓴다.
 //  차이는 클라우드 응답에만 gateway_url·workspace 가 실려 온다는 것 하나다.
 //
+// ★ 계정 로그인(#5965 2026-12-07 «창은 하나») — 앱의 [브라우저에서 로그인] 은 워크스페이스 토큰이 아니라 **계정 세션**을 받는다.
+//  시작 요청에 `purpose: "desktop_account"` 를 실으면 계정 서버(lvly-cloud devicelinkroutes.ts)는 승인 뒤
+//  `{ account_session }` 만 돌려준다(토큰 · 워크스페이스 없음). 앱은 그것을 계정 서버 쿠키로 심고 워크스페이스 화면을 연다.
+//  이 컴퓨터에 깔 것(CLI · 토큰)은 그 화면의 «이 컴퓨터 설정» 이 따로 받는다(app-first.grantToken).
+//
 // ⚠ 순수 모듈이다(fetch·sleep·crypto 를 주입받는다) — 폴 루프의 분기를 네트워크 없이 표로 시험한다(desktop-core.test.mjs).
 // ⚠ device_code·토큰·verifier 는 렌더러로 보내지 않는다. 렌더러가 받는 건 사람에게 보여 줄 코드와 주소뿐이다.
 
@@ -23,17 +28,20 @@ export function deviceLabel(host) {
   return `lively-desktop@${h || "PC"}`;
 }
 
+/** 계정 로그인을 청하는 값 — 계정 서버가 아는 유일한 purpose 다(다른 값은 400). 게이트웨이에는 싣지 않는다. */
+export const DESKTOP_ACCOUNT_PURPOSE = "desktop_account";
+
 /**
- * ① 시작 — 코드와 주소를 받는다.
+ * ① 시작 — 코드와 주소를 받는다. purpose 를 주면 그대로 싣는다(계정 로그인 — 위 머리말).
  * @returns {Promise<{ok:true, start:object, verifier:string} | {ok:false, unsupported?:boolean, error:string}>}
  */
-export async function deviceStart({ base, label, fetchImpl, randomBytes, createHash }) {
+export async function deviceStart({ base, label, purpose, fetchImpl, randomBytes, createHash }) {
   const verifier = randomBytes(32).toString("base64url");
   let res, text;
   try {
     res = await fetchImpl(base + "/cli/device/start", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code_challenge: s256(verifier, createHash), label }),
+      body: JSON.stringify({ code_challenge: s256(verifier, createHash), label, ...(purpose ? { purpose } : {}) }),
     });
     text = await res.text();
   } catch (e) {
@@ -50,7 +58,9 @@ export async function deviceStart({ base, label, fetchImpl, randomBytes, createH
 
 /**
  * ② 승인 대기 — 승인·거부·만료·취소 중 하나로 끝난다. 전송 오류는 일시 오류로 보고 계속한다(게이트웨이 재시작 중일 수 있다).
- * @returns {Promise<{ok:true, token:string, gateway:string|null, workspace:string|null} | {ok:false, error:string, cancelled?:boolean}>}
+ *  승인의 답은 둘 중 하나다: 워크스페이스 토큰(종전 — 게이트웨이 · CLI 로그인) 또는 계정 세션(purpose "desktop_account").
+ *  ⚠ 둘을 한 답으로 섞지 않는다 — 계정 세션이 왔으면 그것만 돌려준다(부른 쪽이 무엇을 청했는지에 맞춰 본다).
+ * @returns {Promise<{ok:true, token:string, gateway:string|null, workspace:string|null} | {ok:true, accountSession:string} | {ok:false, error:string, cancelled?:boolean}>}
  */
 export async function devicePoll({ base, start, verifier, fetchImpl, sleep, now = Date.now, signal }) {
   let interval = Math.max(2, Number(start.interval) || 5);
@@ -69,6 +79,9 @@ export async function devicePoll({ base, start, verifier, fetchImpl, sleep, now 
       try { body = JSON.parse(await res.text()); } catch { body = null; }
     } catch { status = 0; body = null; }
     if (signal?.aborted) return { ok: false, cancelled: true, error: "로그인을 취소했습니다." };
+    if (status === 200 && typeof body?.account_session === "string" && body.account_session) {
+      return { ok: true, accountSession: body.account_session };
+    }
     if (status === 200 && body?.token) {
       return { ok: true, token: String(body.token), gateway: body.gateway_url ? String(body.gateway_url) : null, workspace: body.workspace ? String(body.workspace) : null };
     }

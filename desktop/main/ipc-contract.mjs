@@ -1,63 +1,45 @@
-// 메인↔렌더러 IPC 채널 (#1541 T2) — **이름의 단일 출처**. 양쪽이 문자열을 따로 적으면 오타가 조용한 무동작이 된다
-//  (렌더러는 아무 일도 안 일어난 것처럼 보이고, 메인은 아무 요청도 못 받은 것처럼 보인다).
+// 메인↔화면 IPC 채널 (#1541 T2) — **이름의 단일 출처**. 양쪽이 문자열을 따로 적으면 오타가 조용한 무동작이 된다
+//  (화면은 아무 일도 안 일어난 것처럼 보이고, 메인은 아무 요청도 못 받은 것처럼 보인다).
 import { normalizeGatewayInput } from "./gateway-input.mjs";
 
 export const IPC = {
+  // ── 로그인 창(renderer/ · preload/preload.cjs) ↔ 메인 ──
+  //  #5965 2026-12-07 «창은 하나»: 이 창은 **로그인만** 한다. 종전에 여기 있던 설치 · 노드 · 점검 · 로그 · 업데이트 채널
+  //   (RUN · ANSWER · APPLY_SETUP · APP_FIRST …)은 전부 없앴다 — 그 일은 워크스페이스 화면의 «이 컴퓨터 설정» 이
+  //   IPC_WEB 의 computer 동작으로 한다. 이 창에는 CLI 를 돌리는 통로가 하나도 없다.
   // 렌더러 → 메인 (invoke, 응답 있음)
-  GET_STATE: "lively:get-state",       // 현재 앱 상태 스냅샷
-  RUN: "lively:run",                   // { kind: "setup"|"login"|"install"|"node-start"|"node-stop", opts }
-  CANCEL: "lively:cancel",             // 진행 중인 CLI 취소
-  ANSWER: "lively:answer",             // { id, value } — prompt 에 대한 사람의 답
-  SET_GATEWAY: "lively:set-gateway",   // { url }
-  OPEN_EXTERNAL: "lively:open-external", // { url } — 브라우저로 (렌더러에 shell 을 노출하지 않기 위해 메인 경유)
-  SET_APP_AUTOLAUNCH: "lively:set-app-autolaunch", // { on } — 앱(리모컨)을 로그인 때 띄울지. 노드 자동시작과 별개 축.
-  RETRY: "lively:retry",               // 방금 실패한 작업을 **그대로** 다시 — kind·opts 는 메인이 기억한다
-  READ_LOG: "lively:read-log",         // { id } — 화이트리스트된 로그의 꼬리(log-view.mjs)
-  CHECK_UPDATE: "lively:check-update", // 사람이 누른 '지금 확인' — 자동 6시간 주기와 같은 판정을 쓴다
-  APPLY_UPDATE: "lively:apply-update", // 받아 둔 업데이트를 지금 적용 — 앱이 스스로 닫고·설치하고·다시 뜬다(update-policy 머리말)
-  CLEANUP_STALE: "lively:cleanup-stale", // Windows: 다른 자리에 남은 옛 설치본 제거 + 바로가기·자동시작을 이 버전으로(win-stale-install.mjs)
-  OPEN_APP: "lively:open-app",         // 라이블리 화면(웹 UI 창)을 연다 — 마법사의 '라이블리 열기'. 준비 안 됐으면 메인이 거절한다
-  // 시작 카드의 [라이블리 클라우드로 로그인](#5430·#5520) — 앱 창에 계정 로그인 화면을 싣는다. 인자 없음.
-  //  셀프호스팅 갈래(SET_GATEWAY)와 나란히 있어야 한다: 시작하자마자 클라우드 로그인으로 직행하면 주소 입력 입구가 사라진다.
+  GET_STATE: "lively:get-state",       // 창이 뜰 때 한 번 — { signin, appVersion }
+  //  LOGIN_START   { mode:"cloud"|"gateway", url? } — 앱이 디바이스 코드 로그인을 직접 한다(device-login.mjs). 아무것도 안 깐다.
+  //                 cloud = [브라우저에서 로그인](계정 세션을 받는다) · gateway = [회사 서버 주소로 연결](그 서버의 토큰을 받는다)
+  //  LOGIN_CANCEL  기다리던 로그인을 멈춘다
+  //  LOGIN_REOPEN  승인 주소를 브라우저로 다시 연다(주소는 메인이 기억한다 — 렌더러가 URL 을 넘기지 않는다)
+  LOGIN_START: "lively:login-start",
+  LOGIN_CANCEL: "lively:login-cancel",
+  LOGIN_REOPEN: "lively:login-reopen",
   // 주소칸을 **타이핑하는 동안** 메인이 되비쳐 주는 값(#2044) — { url, cmd, error, hint }. 문자열 하나를 받아
   //  문자열들을 돌려줄 뿐 아무것도 실행하지 않는다. 렌더러가 정규화 규칙을 따로 적으면 정본이 둘이 되고,
   //  그 순간 "미리보기엔 되는데 [연결]은 안 되는" 상태가 생긴다 — 판단은 메인에만 둔다.
   GATEWAY_ADVICE: "lively:gateway-advice",
-  // ── 새 시작 흐름(#5650) — 로그인 버튼은 로그인만, 설치는 «이 컴퓨터 설정» 에서 고른 것만 ──
-  //  LOGIN_START   { mode:"cloud"|"gateway", url? } — 앱이 디바이스 코드 로그인을 직접 한다(device-login.mjs). 아무것도 안 깐다.
-  //  LOGIN_CANCEL  기다리던 로그인을 멈춘다
-  //  LOGIN_REOPEN  승인 주소를 브라우저로 다시 연다(주소는 메인이 기억한다 — 렌더러가 URL 을 넘기지 않는다)
-  //  LOGIN_RESET   «다른 계정으로 로그인» — 메모리의 로그인을 버리고 처음 화면으로
-  //  REDETECT      AI 도구를 다시 찾는다(«다시 찾기»)
-  //  PICK_FOLDER   작업 폴더 고르기 — **경로는 메인이 네이티브 창으로 받는다**(렌더러가 경로를 정하지 않는다)
-  //  APPLY_SETUP   { harnesses:[id], workRoot:boolean, node:boolean } — 고른 것을 설치한다. 폴더는 메인이 들고 있는 값
-  //  SKIP_SETUP    설치 없이 웹 화면만 쓴다
-  LOGIN_START: "lively:login-start",
-  LOGIN_CANCEL: "lively:login-cancel",
-  LOGIN_REOPEN: "lively:login-reopen",
-  LOGIN_RESET: "lively:login-reset",
-  REDETECT: "lively:redetect",
-  PICK_FOLDER: "lively:pick-folder",
-  APPLY_SETUP: "lively:apply-setup",
-  SKIP_SETUP: "lively:skip-setup",
-  SETUP: "lively:setup",               // 메인 → 렌더러: 새 시작 흐름의 화면 상태(setupView)
-  // ── 앱 첫 화면(#5965) — 초대 확인 · 가입 · 로그인 · 최초 승인을 이 앱 안에서 ──
-  //  APP_FIRST  { op, args } — op 는 허용 목록(app-first.mjs AF_OPS) + "retry-prep". 채널 하나에 동작 이름을 싣는 이유:
-  //   화면이 열 개 가까이라 채널을 동작마다 두면 preload·계약·메인 세 곳의 목록이 함께 불어난다. 대신 이름을 메인이 거른다.
-  //  결과는 { ok, error } 뿐이다 — 화면은 SETUP 으로 온다(setupView.screen · setupView.af). 표 · 세션은 렌더러로 오지 않는다.
-  APP_FIRST: "lively:app-first",
 
   // 메인 → 렌더러 (send, 단방향)
-  STATE: "lively:state",               // 상태 스냅샷 갱신
-  PROGRESS: "lively:progress",         // reduceProgress 결과
-  LOG: "lively:log",                   // { stream:"stderr"|"raw", line }
+  SIGNIN: "lively:signin",             // 로그인 창의 화면 상태 — { screen:"start"|"server"|"wait", error, code, cloud } (비밀 없음)
 };
 
 /**
  * 웹 UI 창(게이트웨이의 /ui/ 를 싣는 창) ↔ 메인 채널 (#1541 · web-shell.mjs).
- *  ⚠ 마법사 채널(IPC)과 **다른 preload·다른 접두(`lively-web:`)** 다 — 원격 페이지(웹 UI)에는 설치·노드를 움직이는
- *  IPC 를 절대 노출하지 않는다(웹 UI 의 XSS 한 방이 이 PC 의 CLI 실행으로 승격되면 안 된다). 원격 페이지에 주는
+ *  ⚠ 로그인 창 채널(IPC)과 **다른 preload·다른 접두(`lively-web:`)** 다 — 원격 페이지(웹 UI)에는 **CLI 를 마음대로 돌리는
+ *  통로**를 절대 노출하지 않는다(웹 UI 의 XSS 한 방이 이 PC 의 임의 명령 실행으로 승격되면 안 된다). 원격 페이지에 주는
  *  다리는 아래 것들뿐이고, 하나같이 **인자 없는 단일 동작**이거나 메인이 형태를 강제하는 값이다:
+ *
+ *  ★ 2026-12-07 결정 «창은 하나»(#5965)로 이 원칙의 **글자**를 일부러 바꿨다 — 종전 문장은 «설치·노드를 움직이는 IPC 를
+ *   절대 노출하지 않는다» 였고, 그 일은 따로 뜨는 마법사 창이 했다. 이제 그 창이 없다: 로그인된 사람은 워크스페이스 창만 보고,
+ *   «이 컴퓨터 설정» 은 그 화면의 설정 칸이다. 그래서 아래 COMPUTER_* 를 연다. 원칙의 **뜻**은 그대로 지킨다:
+ *    · 채널마다 **이름 붙은 고정 동작 하나**다. 종류 · 인자 · 경로 · 명령을 페이지가 정하지 못한다(종전 마법사의 `RUN { kind, opts }`
+ *      같은 범용 통로는 여기에 없다 — desktop-core.test.mjs H7 이 못박는다). argv 는 여전히 argvFor 한 자리가 만든다.
+ *    · 페이지가 주는 값은 둘뿐이고 메인이 꼴을 강제한다: 자동 시작의 켬/끔(boolean) · 연결할 AI 도구 id 목록(HARNESS_IDS 허용 목록).
+ *    · **이 컴퓨터에 무언가를 까는 동작**(SETUP_APPLY · KIT_UPDATE)과 이 컴퓨터를 웹에서 쓰게 여는 동작(NODE_START)은
+ *      메인이 **네이티브 확인 창**을 띄워 사람이 눌러야만 한다 — 페이지의 스크립트가 조용히 깔거나 열 수 없다(computer-bridge.mjs).
+ *    · 모든 동작은 보낸 프레임이 게이트웨이 출처일 때만 받는다(다른 채널과 같다).
  *   BOOT   preload 가 문서 시작 시점에 동기로 받는 값 — { origin, token, appVersion, platform } (web-shell.webBootPayload)
  *   LOGOUT 웹 UI 의 '로그아웃' 이 데스크톱 로그인(CLI 토큰)까지 끝내도록 — 안 이으면 웹은 localStorage 만 지우고
  *          다음 창 열기에서 토큰이 다시 주입돼 '로그아웃이 안 된다' 로 보인다
@@ -126,17 +108,44 @@ export const IPC_WEB = {
   //   VAULT_SYNC     { op: "sync", member, ws, inbox, active } → { done, outbox, token, metas, removed } · { op: "sent", token } — 믿는 컴퓨터끼리의 잠긴 우편
   VAULT_PAIR: "lively-web:vault-pair",
   VAULT_SYNC: "lively-web:vault-sync",
+  // ── 이 컴퓨터 설정(#5965 2026-12-07 «창은 하나») — 웹의 `livelyDesktop.computer`. 위 머리말의 ★ 절이 이 채널들의 규약이다. ──
+  //   COMPUTER_STATE           → ComputerState (computer-bridge.computerStateOf — 토큰 · 경로 없음)
+  //   COMPUTER_NODE_START      → ComputerState — 네이티브 확인 뒤 `lively node --daemon`
+  //   COMPUTER_NODE_STOP       → ComputerState — `lively node stop`
+  //   COMPUTER_SET_AUTOLAUNCH  { on: boolean } → ComputerState — 앱(이 창)을 로그인할 때 띄울지. boolean 이 아니면 거절
+  //   COMPUTER_SETUP_APPLY     { tools: [id] } → { ok, error?, cancelled?, state } — 네이티브 확인 뒤 CLI 확보 → 로그인 저장 → 도구 설치·연결 → 작업 폴더 → 노드
+  //   COMPUTER_SETUP_SKIP      → ComputerState — «나중에» 표시만 남긴다(아무것도 깔지 않는다)
+  //   COMPUTER_DOCTOR          → { ok, text } — `lively doctor --json` 의 점검 결과를 글로
+  //   COMPUTER_KIT_UPDATE      → { ok, text, cancelled? } — 네이티브 확인 뒤 `lively update`
+  //   (cancelled: true = 사람이 확인 창에서 [취소] 했다 — 실패가 아니다. 화면은 오류로 알리지 않는다)
+  //   COMPUTER_CHECK_UPDATE    → { status, version? } — 앱 업데이트 확인(적용은 종전 UPDATE_APPLY)
+  //   COMPUTER_LOG_TAIL        → string — 노드 로그의 꼬리(파일은 메인이 정한다 — 경로를 받지 않는다)
+  //   COMPUTER_CHANGE          메인 → 웹, ComputerState 가 바뀔 때마다
+  //   COMPUTER_PROGRESS        메인 → 웹, { step, text } — 도는 작업의 단계와 로그 줄
+  //   OPEN_SETTINGS            메인 → 웹, { section: "computer" } — 트레이의 «이 컴퓨터 설정…» 이 그 설정 칸을 열게 한다
+  COMPUTER_STATE: "lively-web:computer:state",
+  COMPUTER_NODE_START: "lively-web:computer:node-start",
+  COMPUTER_NODE_STOP: "lively-web:computer:node-stop",
+  COMPUTER_SET_AUTOLAUNCH: "lively-web:computer:set-autolaunch",
+  COMPUTER_SETUP_APPLY: "lively-web:computer:setup-apply",
+  COMPUTER_SETUP_SKIP: "lively-web:computer:setup-skip",
+  COMPUTER_DOCTOR: "lively-web:computer:doctor",
+  COMPUTER_KIT_UPDATE: "lively-web:computer:kit-update",
+  COMPUTER_CHECK_UPDATE: "lively-web:computer:check-update",
+  COMPUTER_LOG_TAIL: "lively-web:computer:log-tail",
+  COMPUTER_CHANGE: "lively-web:computer:change",
+  COMPUTER_PROGRESS: "lively-web:computer:progress",
+  OPEN_SETTINGS: "lively-web:open-settings",
 };
 
-/** 렌더러가 요청할 수 있는 작업 — 화이트리스트. 임의 argv 를 렌더러가 만들지 못하게 한다. */
+/**
+ * 앱이 돌릴 수 있는 CLI 작업 — 화이트리스트. 종류를 **화면이 넘기는 길은 없다**(종전 마법사의 RUN 채널은 없앴다) —
+ *  메인의 고정 동작(트레이 · livelyDesktop.computer 의 이름 붙은 채널)만 이 이름으로 start() 를 부른다.
+ */
 export const RUN_KINDS = ["setup", "login", "logout", "install", "update", "node-start", "node-stop", "status", "doctor", "setup-cloud"];
 
-/** 다시 시도해도 **안전한** 작업인가 — 재시도 버튼은 이 목록에만 붙는다.
- *  로그아웃·정지처럼 상태를 되돌리는 것은 실패해도 자동 재시도를 권하지 않는다(사람이 다시 판단해야 한다). */
-/** 메인만 부르는 작업(#5650 applySetup) — 렌더러의 RUN 화이트리스트(RUN_KINDS)와 **섞지 않는다**. */
+/** «이 컴퓨터 설정»(applySetup)만 부르는 작업(#5650) — 토큰을 env 로 받거나 도구를 까는 것이라 RUN_KINDS 와 **섞지 않는다**. */
 export const INTERNAL_KINDS = ["login-token", "install-multi", "work-root-add"];
-
-export const RETRYABLE_KINDS = ["setup", "login", "install", "update", "node-start", "status", "doctor", "setup-cloud"];
 
 /**
  * 작업 종류 → CLI argv (순수). `--json-events` 는 runCli 가 붙인다.

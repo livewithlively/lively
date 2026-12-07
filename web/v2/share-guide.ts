@@ -42,6 +42,10 @@ interface Opts {
   /** 다시 보기 창이면 닫기(✕ · Esc · 바깥)가 있다. 첫 안내는 끝까지 넘기게 한다(점으로 건너뛸 수는 있다). */
   closable?: boolean;
   onClose?: () => void;
+  /** (#5965) 처음 설 장 — 다른 화면(브라우저)에서 보던 장부터 잇는다. 범위를 벗어나면 첫 장. */
+  startStep?: number;
+  /** (#5965) 장이 바뀔 때 — 부르는 쪽이 «어디까지 봤나» 를 서버에 남긴다. */
+  onStep?: (i: number) => void;
 }
 export interface ShareGuide { el: HTMLElement; destroy(): void }
 
@@ -75,7 +79,8 @@ export function mountShareGuide(host: HTMLElement, opts: Opts = {}): ShareGuide 
   card.setAttribute('aria-labelledby', titleId);
   if (!opts.closable) { card.removeAttribute('role'); card.removeAttribute('aria-modal'); }
   let mode: ProjMode = 'invite';
-  let step = 0; let popMode: keyof typeof POP = 'ro'; let popWhere: 'app' | 'term' = 'app';
+  let step = Number.isInteger(opts.startStep) && opts.startStep! > 0 && opts.startStep! < SG_STEPS.length ? opts.startStep! : 0;
+  let popMode: keyof typeof POP = 'ro'; let popWhere: 'app' | 'term' = 'app';
 
   const play = (node: HTMLElement): void => { node.classList.remove('sg-play'); void node.offsetWidth; node.classList.add('sg-play'); };
   const showScene = (id: string): void => {
@@ -150,7 +155,7 @@ export function mountShareGuide(host: HTMLElement, opts: Opts = {}): ShareGuide 
     q('next').textContent = last ? (opts.finishLabel || '확인했어요') : '다음';
     q('dots').innerHTML = SG_STEPS.map((_, i) => `<button type="button" role="tab" aria-label="${i + 1}단계" aria-selected="${i === step}" ${i === step ? 'aria-current="step"' : ''} data-i="${i}"></button>`).join('');
   };
-  const go = (i: number): void => { if (i < 0 || i >= SG_STEPS.length) return; step = i; render(); q('title').focus({ preventScroll: true }); };
+  const go = (i: number): void => { if (i < 0 || i >= SG_STEPS.length) return; step = i; render(); q('title').focus({ preventScroll: true }); opts.onStep?.(step); };
 
   q('prev').addEventListener('click', () => go(step - 1));
   q('next').addEventListener('click', () => { if (step < SG_STEPS.length - 1) go(step + 1); else opts.onFinish?.(); });

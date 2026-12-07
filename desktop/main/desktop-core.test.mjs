@@ -28,9 +28,10 @@ import { hideWindow, LEAVE_FULLSCREEN_TIMEOUT_MS } from "./window-hide.mjs";
 import { LOG_VIEWS, resolveLogPath, tailText } from "./log-view.mjs";
 import { manifestRefs, manifestProblems, GITHUB_SAFE } from "../verify-update-manifest.mjs";
 import { versionLabel } from "./tray-menu.mjs";
-import { RETRYABLE_KINDS } from "./ipc-contract.mjs";
 import { NOTIFY, snapshotSessions, diffSessions, bannerFor, planBanners, sessionHash, pickPersonEvents, rememberSeen, personLink, planPersonBanners, SEEN_MAX, phaseEventKind, streamEvent, parseSse, reconnectDelay, stableStream, keepBanner, BANNER_KEEP_MAX, wsLabelOf, digestFor, clickTarget, bannerHome, shouldFollowGateway, enterUrlWith, tenantUrlWith, streamUrl, WEB_WORKSPACE_KEY, READ_WEB_WORKSPACE_JS, WS_NAME_MAX } from "./notify.mjs";
 import { createHashNav } from "./web-shell.mjs";
+import { computerHandler, computerSenderOk, accountSwitchConfirmSpec, NOT_GATEWAY, COMPUTER_BUSY, SETTINGS_WAIT_MS, openSettingsPlan, computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec, promptFallback, cliPromptSpec, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus } from "./computer-bridge.mjs";
+import { DESKTOP_ACCOUNT_PURPOSE } from "./device-login.mjs";
 import { updateStatusNote } from "./update-policy.mjs";
 import { posix as pposix } from "node:path";
 
@@ -591,39 +592,68 @@ t("E4 IPC 채널 이름은 유일하다(오타·중복이 조용한 무동작을
 // ── F. 트레이 메뉴 모델 ──────────────────────────────────────────────────────
 const ids = (m) => m.filter((x) => x.id).map((x) => x.id);
 const find = (m, id) => m.find((x) => x.id === id);
+// 이 컴퓨터 설정까지 끝난 사람(회사 서버에 직접 로그인 — 토큰 + 주소). #5965 2026-12-07 «창은 하나» 부터 트레이는 **로그인 여부**를
+//  먼저 본다(web-shell.signedInOf) — 주소 없는 토큰은 쓸 수 있는 로그인이 아니라서, 종전 픽스처(주소 없음)는 «로그인 필요» 로 읽힌다.
+const SET_UP = { cliFound: true, loggedIn: true, kitInstalled: true, gatewayUrl: "https://gw.example" };
+// 계정으로만 로그인한 사람 — 이 컴퓨터엔 아직 아무것도 없다(CLI·토큰·키트).
+const ACCOUNT_ONLY = { accountLoggedIn: true, cliFound: false, loggedIn: false, kitInstalled: false };
 
-t("F1 설치 전에는 '설치' 만 — 노드 제어를 보여주지 않는다", () => {
+t("F1 로그인 안 된 사람에겐 «로그인…» 하나 — 설치·노드 제어를 보여주지 않는다", () => {
   const m = trayMenuModel({ cliFound: false });
-  assert.ok(ids(m).includes("setup"));
+  assert.ok(ids(m).includes("signin"), "로그인 항목이 없다 — 로그인 안 된 사람이 할 일은 그것 하나다");
+  assert.ok(!ids(m).includes("setup"), "로그인 전에 «이 컴퓨터 설정» 을 권한다 — 그 칸은 워크스페이스 화면 안에 있다");
   assert.ok(!ids(m).includes("node-start") && !ids(m).includes("node-stop"));
-  assert.equal(find(m, "status").label, "라이블리 CLI 없음");
+  assert.ok(!ids(m).includes("settings"), "로그인 전엔 «설치·노드 설정…» 이 열 화면이 없다");
+  assert.equal(find(m, "status").label, "로그인 필요");
+  assert.equal(find(m, "signin").label, "로그인…");
+  assert.equal(find(m, "open").label, "창 열기");
+  // CLI 까지 다 깔려 있어도 로그인이 없으면(토큰 없음) 같은 메뉴다 — 로그인이 먼저다.
+  const m2 = trayMenuModel({ cliFound: true, kitInstalled: true, gatewayUrl: "https://gw.example", loggedIn: false });
+  assert.ok(ids(m2).includes("signin") && !ids(m2).includes("setup") && !ids(m2).includes("node-start"));
+});
+
+t("F1b ★ 로그인은 됐는데 이 컴퓨터 설정 전 — «이 컴퓨터 설정…» 을 권하고, «로그인 필요» · «CLI 없음» 이라 말하지 않는다", () => {
+  const m = trayMenuModel(ACCOUNT_ONLY);
+  assert.equal(find(m, "status").label, "이 컴퓨터 설정 전");
+  assert.ok(!ids(m).includes("signin"), "로그인된 사람에게 로그인을 권한다");
+  assert.equal(find(m, "setup").label, "이 컴퓨터 설정…");
+  assert.ok(!ids(m).includes("node-start") && !ids(m).includes("node-stop"), "설정 전엔 켤 노드가 없다");
+  assert.equal(find(m, "open").label, "라이블리 열기");
+  // 같은 문(«이 컴퓨터 설정» 칸)을 두 번 그리지 않는다 — «설치·노드 설정…» 은 갖춰진 뒤에만.
+  assert.ok(!ids(m).includes("settings"));
+  assert.ok(ids(trayMenuModel(SET_UP)).includes("settings"), "갖춰진 사람에게 «설치·노드 설정…» 이 없다");
+  assert.ok(!ids(trayMenuModel(SET_UP)).includes("setup"));
+  // 작업 중엔 잠근다 — 설치 도중 또 누르면 겹친다.
+  assert.equal(find(trayMenuModel({ ...ACCOUNT_ONLY, busy: true }), "setup").enabled, false);
 });
 
 t("F2 ★ 노드가 도는 중이면 '시작' 이 아니라 '정지' 가 보인다", () => {
-  const on = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true });
+  const on = trayMenuModel({ ...SET_UP, nodeRegistered: true, nodeRunning: true });
   assert.ok(ids(on).includes("node-stop") && !ids(on).includes("node-start"));
-  const off = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: false });
+  const off = trayMenuModel({ ...SET_UP, nodeRegistered: true, nodeRunning: false });
   assert.ok(ids(off).includes("node-start") && !ids(off).includes("node-stop"));
 });
 
 t("F3 자동 시작 체크박스는 등록된 뒤에만 켤 수 있다", () => {
-  const m = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: false });
+  const m = trayMenuModel({ ...SET_UP, nodeRegistered: false });
   assert.equal(find(m, "node-autostart").enabled, false, "등록 전엔 켤 대상이 없다");
-  const m2 = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeDaemon: true });
+  const m2 = trayMenuModel({ ...SET_UP, nodeRegistered: true, nodeDaemon: true });
   assert.equal(find(m2, "node-autostart").enabled, true);
   assert.equal(find(m2, "node-autostart").checked, true);
 });
 
 t("F4 실행 중(busy)이면 상태를 바꾸는 항목을 전부 잠근다", () => {
-  const m = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true, busy: true });
+  const m = trayMenuModel({ ...SET_UP, nodeRegistered: true, nodeRunning: true, busy: true });
   for (const id of ["node-stop", "node-autostart"]) assert.equal(find(m, id).enabled, false, id);
   // 반대로 '창 열기'·'종료' 는 언제나 눌린다 — 잠그면 사용자가 갇힌다.
   assert.notEqual(find(m, "open").enabled, false);
   assert.notEqual(find(m, "quit").enabled, false);
+  // 로그인 안 된 사람의 «로그인…» 도 작업 중엔 잠근다(로그인 흐름이 두 번 돌지 않게).
+  assert.equal(find(trayMenuModel({ busy: true }), "signin").enabled, false);
 });
 
 t("F7 ★ 노드 자동시작과 앱 자동시작은 **다른 축**이다(문구·상태가 안 섞인다)", () => {
-  const base = { cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true };
+  const base = { ...SET_UP, nodeRegistered: true };
   const m = trayMenuModel({ ...base, nodeDaemon: true, appAutoLaunch: false });
   assert.equal(find(m, "node-autostart").checked, true, "노드 데몬은 켜짐");
   assert.equal(find(m, "app-autolaunch").checked, false, "앱 자동시작은 꺼짐 — 두 축이 섞이면 안 된다");
@@ -632,30 +662,39 @@ t("F7 ★ 노드 자동시작과 앱 자동시작은 **다른 축**이다(문구
 
 t("F8 앱 자동시작을 지원 못 하는 플랫폼(null)이면 항목 자체를 안 보여준다", () => {
   // Electron 의 로그인 항목은 Linux 미지원이다. 눌러도 아무 일 없는 체크박스를 보여주면 그건 거짓말이다.
-  const m = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, appAutoLaunch: null });
+  const m = trayMenuModel({ ...SET_UP, nodeRegistered: true, appAutoLaunch: null });
   assert.equal(find(m, "app-autolaunch"), undefined);
 });
 
 t("F5 앱 종료 문구가 '노드는 계속 실행' 을 말한다(상시성의 주체는 OS 데몬)", () => {
-  assert.match(find(trayMenuModel({ nodeDaemon: true, cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true }), "quit").label, /노드는 계속 실행/);
+  assert.match(find(trayMenuModel({ ...SET_UP, nodeDaemon: true, nodeRegistered: true }), "quit").label, /노드는 계속 실행/);
   assert.equal(find(trayMenuModel({ cliFound: false }), "quit").label, "앱 종료");
 });
 
-t("F6 상태 문구는 가장 급한 것부터(CLI→로그인→키트→노드)", () => {
-  assert.equal(statusLabel({ cliFound: false, loggedIn: true, kitInstalled: true }), "라이블리 CLI 없음");
+t("F6 상태 문구는 가장 급한 것부터(로그인→이 컴퓨터 설정→노드)", () => {
+  // ① 로그인 — 가장 먼저. 토큰이 거부됐으면(만료·회수) 그 사실을 말한다.
   assert.equal(statusLabel({ cliFound: true, loggedIn: false }), "로그인 필요");
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: false }), "키트 설치 필요");
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true, nodeDaemon: true }), "노드 실행 중 (자동 시작 켜짐)");
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true }), "노드 실행 중 (이 세션만)");
+  assert.equal(statusLabel({ cliFound: true, kitInstalled: true, gatewayUrl: "https://gw.example", loggedIn: false }), "로그인 필요");
+  assert.equal(statusLabel({ ...SET_UP, tokenRejected: true }), "로그인 만료 — 다시 로그인 필요");
+  // ② 이 컴퓨터 설정 — 로그인된 사람에게만 말한다. CLI 없음 · 키트 없음은 한 문구다(사람이 할 일이 같다: 설정 칸에서 [설정하기]).
+  //  종전의 «라이블리 CLI 없음» · «키트 설치 필요» 는 설치 창의 단계 이름이었다 — 그 창이 없어져 사라진 문구다.
+  assert.equal(statusLabel(ACCOUNT_ONLY), "이 컴퓨터 설정 전");
+  assert.equal(statusLabel({ ...SET_UP, kitInstalled: false }), "이 컴퓨터 설정 전");
+  assert.equal(statusLabel({ ...ACCOUNT_ONLY, cliFound: true, kitInstalled: true }), "이 컴퓨터 설정 전", "계정으로 로그인했지만 이 컴퓨터의 연결(토큰)이 없다");
+  //  계정 세션은 살아 있는데 이 컴퓨터의 토큰만 거부됐다 — 로그인이 아니라 «연결» 을 다시 해야 한다.
+  assert.equal(statusLabel({ ...SET_UP, accountLoggedIn: true, tokenRejected: true }), "이 컴퓨터 연결 만료 — 다시 설정 필요");
+  // ③ 노드
+  assert.equal(statusLabel({ ...SET_UP, nodeRegistered: true, nodeRunning: true, nodeDaemon: true }), "노드 실행 중 (자동 시작 켜짐)");
+  assert.equal(statusLabel({ ...SET_UP, nodeRegistered: true, nodeRunning: true }), "노드 실행 중 (이 세션만)");
   // #2215 — 실행 여부를 **모를 때**(nodeRunning 미측정)는 «정지됨» 이라 말하지 않는다. 종전엔 이 줄이
   //  "노드 정지됨" 을 계약으로 박고 있었고, 그게 곧 화면의 거짓말이었다(실측: 게이트웨이엔 붙어 있는데 «정지됨»).
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true }), "노드 상태 확인 중");
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: false }), "노드 정지됨",
+  assert.equal(statusLabel({ ...SET_UP, nodeRegistered: true }), "노드 상태 확인 중");
+  assert.equal(statusLabel({ ...SET_UP, nodeRegistered: true, nodeRunning: false }), "노드 정지됨",
     "0 개라는 확답일 때만 «정지됨»");
   // ★ 프로브가 «없다» 해도 게이트웨이가 «연결됨» 이면 실행 중이다 — 그쪽이 더 강한 증거다.
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: false, nodeConnected: true }),
+  assert.equal(statusLabel({ ...SET_UP, nodeRegistered: true, nodeRunning: false, nodeConnected: true }),
     "노드 실행 중 (이 세션만)");
-  assert.equal(statusLabel({ cliFound: true, loggedIn: true, kitInstalled: true }), "노드 미등록");
+  assert.equal(statusLabel(SET_UP), "노드 미등록");
 });
 
 // ── G. 구조 가드 — 검증 가능성이 설계다 ─────────────────────────────────────
@@ -830,7 +869,7 @@ t('U10 자동 적용 판정 — 엣지 표(창이 안 보일 때만 · 작업 �
 });
 
 t('U11 트레이 — 받아 둔 업데이트가 있으면 적용 항목이 **가장 위**에, 작업 중엔 잠긴다', () => {
-  const base = { cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true };
+  const base = { ...SET_UP, nodeRegistered: true, nodeRunning: true };
   const none = trayMenuModel(base);
   assert.ok(!none.some((m) => m.id === 'apply-update'), '받은 게 없으면 항목이 없어야 한다');
   const m = trayMenuModel({ ...base, updateReady: '0.1.325' });
@@ -840,6 +879,9 @@ t('U11 트레이 — 받아 둔 업데이트가 있으면 적용 항목이 **가
   assert.match(m[i].label, /0\.1\.325/, '어느 버전인지 적는다');
   assert.notEqual(m[i].enabled, false);
   assert.equal(trayMenuModel({ ...base, updateReady: '0.1.325', busy: true })[i].enabled, false, '작업 중엔 잠근다');
+  // 로그인 안 된 사람에게도 가장 위다 — 로그인 창만 띄워 둔 앱도 업데이트는 받는다.
+  const out = trayMenuModel({ updateReady: '0.1.325' });
+  assert.ok(out.findIndex((x) => x.id === 'apply-update') < out.findIndex((x) => x.id === 'signin'), '로그인 항목보다 위여야 한다');
 });
 
 t('U12 ★ 배선 — 적용은 quitAndInstall(조용히+다시 띄우기)이고, "종료하면 설치" OS 알림은 쓰지 않는다', () => {
@@ -853,19 +895,18 @@ t('U12 ★ 배선 — 적용은 quitAndInstall(조용히+다시 띄우기)이고
   const onCount = (main.match(/autoUpdater\.on\("update-downloaded"/g) || []).length;
   assert.equal(onCount, 1, `update-downloaded 리스너 등록이 ${onCount}곳`);
   assert.ok(/updater\s*=\s*autoUpdater/.test(main) && /if \(updater\) return updater/.test(main), '업데이터 인스턴스를 재사용하지 않는다');
-  // 창 숨김 → 자동 적용 예약 · 창 표시 → 취소 (사람이 보고 있으면 사라지지 않는다)
-  assert.match(main, /win\.on\("hide",\s*\(\)\s*=>\s*scheduleAutoApply\(\)\)/, '창을 숨길 때 자동 적용을 예약하지 않는다');
-  assert.match(main, /win\.on\("show"/, '창을 다시 열 때 예약을 취소하지 않는다');
-  // IPC·preload·렌더러가 같은 채널을 본다
-  assert.equal(IPC.APPLY_UPDATE, 'lively:apply-update');
-  assert.match(main, /ipcMain\.handle\(IPC\.APPLY_UPDATE/, '메인에 APPLY_UPDATE 핸들러가 없다');
+  // 창 숨김 → 자동 적용 예약 · 창 표시 → 취소 (사람이 보고 있으면 사라지지 않는다) — 두 창(로그인 창 · 워크스페이스 창) 다
+  assert.match(main, /\bwin\.on\("hide",\s*\(\)\s*=>\s*scheduleAutoApply\(\)\)/, '로그인 창을 숨길 때 자동 적용을 예약하지 않는다');
+  assert.match(main, /\bwin\.on\("show"/, '로그인 창을 다시 열 때 예약을 취소하지 않는다');
+  assert.match(main, /appWin\.on\("hide",\s*\(\)\s*=>\s*scheduleAutoApply\(\)\)/, '워크스페이스 창을 숨길 때 자동 적용을 예약하지 않는다');
+  assert.match(main, /appWin\.on\("show", \(\) => \{\s*\n\s*if \(autoApplyTimer\) \{ clearTimeout\(autoApplyTimer\)/, '워크스페이스 창을 다시 열 때 예약을 취소하지 않는다');
+  // 적용의 입구 — 트레이 항목과 워크스페이스 화면의 다리(U15) 둘이 같은 applyUpdate 로 간다.
+  //  #5965 2026-12-07 «창은 하나»: 설치 창의 [업데이트 적용] 단추(IPC.APPLY_UPDATE · preload applyUpdate)는 그 창과 함께 없앴다 —
+  //  로그인 창에는 업데이트 통로가 없다.
+  assert.match(main, /if \(id === "apply-update"\) return applyUpdate\(\);/, '트레이의 적용 항목이 applyUpdate 로 안 간다');
+  assert.equal(IPC.APPLY_UPDATE, undefined, '로그인 창 계약에 업데이트 적용 채널이 남아 있다');
   const preload = readFileSync(fileURLToPath(new URL('../preload/preload.cjs', import.meta.url)), 'utf8');
-  assert.match(preload, /applyUpdate:/, 'preload 가 applyUpdate 를 노출하지 않는다');
-  const html = readFileSync(fileURLToPath(new URL('../renderer/index.html', import.meta.url)), 'utf8');
-  const js = readFileSync(fileURLToPath(new URL('../renderer/app.js', import.meta.url)), 'utf8');
-  assert.match(html, /id="apply-update"/, '렌더러에 적용 버튼이 없다');
-  assert.match(js, /window\.lively\.applyUpdate\(\)/, '버튼이 applyUpdate 를 부르지 않는다');
-  assert.match(js, /updateReady/, '렌더러가 updateReady 로 버튼을 보이지 않는다');
+  assert.doesNotMatch(preload, /applyUpdate/, '로그인 창 preload 가 업데이트 적용을 노출한다');
 });
 
 t('U13 받는 동안의 문구 — 확인이 끝난 뒤 침묵하지 않는다(진행률·양·속도)', () => {
@@ -883,13 +924,13 @@ t('U13 받는 동안의 문구 — 확인이 끝난 뒤 침묵하지 않는다(�
   assert.match(updateStatusNote('ok'), /확인 중/);
   assert.ok(!/확인합니다\./.test(updateStatusNote('ok')));
   assert.ok(PROGRESS_NOTE_MIN_MS >= 200 && PROGRESS_NOTE_MIN_MS <= 2000, '스로틀이 비상식적');
-  // 배선: 메인이 download-progress·update-available·checking-for-update 를 다 듣고, 렌더러는 IPC 응답으로 문구를 덮지 않는다
+  // 배선: 메인이 download-progress·update-available·checking-for-update 를 다 듣는다
   const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
   for (const ev of ['checking-for-update', 'update-available', 'download-progress']) assert.match(main, new RegExp(`autoUpdater\\.on\\("${ev}"`), `${ev} 리스너가 없다`);
   assert.match(main, /PROGRESS_NOTE_MIN_MS/, '진행률 스로틀이 없다(초당 수십 번 다시 그린다)');
-  const js = readFileSync(fileURLToPath(new URL('../renderer/app.js', import.meta.url)), 'utf8');
-  const seg = js.slice(js.indexOf('$("check-update").addEventListener'), js.indexOf('// ── 로그 두 축'));
-  assert.ok(!/upd-note"\)\.textContent = r\.note/.test(seg), '렌더러가 IPC 응답 문구로 진행률 문구를 덮는다');
+  //  #5965 2026-12-07: 설치 창의 [업데이트 확인] 단추와 그 문구 칸(upd-note)은 창과 함께 없앴다 — 확인은 워크스페이스 화면의
+  //   «이 컴퓨터 설정» 이 다리(computer.checkUpdate)로 하고, 답은 문구가 아니라 상태({ status, version })다(CB 절 updateCheckStatus).
+  //   종전 단언(렌더러가 IPC 응답 문구로 진행 문구를 덮지 않는다)은 그 단추가 없어져 빈 글을 보며 늘 통과하고 있었다 — 지웠다.
 });
 
 // ── U14~U15. 받아 둔 업데이트를 **메인 화면(웹 UI)에서** 알리고 반영한다 (#1838) ────────────────
@@ -919,7 +960,11 @@ t('U15 ★ 배선 — 웹 창이 상태를 받고(밀기+물어보기) 그 자�
   assert.match(st, /if \(!fromGateway\(e\)\) return \{ ok: false/, 'UPDATE_APPLY 가 출처를 안 본다');
   assert.match(st, /return applyUpdate\(\)/, '웹의 적용이 트레이와 다른 경로를 탄다 — quitAndInstall 한 자리(U12)로 모아야 한다');
   // 밀기: 상태가 바뀔 때마다(refreshState) 웹 창들에 보내고, **게이트웨이 출처를 실은 창에만** 보낸다
-  assert.match(main, /renderTray\(\); send\(IPC\.STATE, state\); pushWebUpdate\(\);/, 'refreshState 가 웹에 밀지 않는다');
+  //  #5965 2026-12-07: 밀기는 publishState 한 자리다(트레이 · 업데이트 · «이 컴퓨터 설정»). 설치 창으로 보내던 IPC.STATE 는 창과 함께 없앴다.
+  assert.match(main, /function publishState\(\) \{ renderTray\(\); pushWebUpdate\(\); pushComputerChange\(\); \}/, '상태 밀기가 트레이 · 웹 업데이트 · 이 컴퓨터 설정 중 하나를 빠뜨린다');
+  const rs = main.slice(main.indexOf('async function refreshState('), main.indexOf('function publishState()'));
+  assert.ok(rs.length > 0 && /\n  publishState\(\);\n/.test(rs), 'refreshState 가 웹에 밀지 않는다');
+  assert.equal(IPC.STATE, undefined, '로그인 창 계약에 설치 창의 상태 채널이 남아 있다');
   const sw = main.slice(main.indexOf('function sendWeb'), main.indexOf('function sendWeb') + 900);
   assert.match(sw, /new URL\(u\)\.origin !== origin/, 'sendWeb 이 창의 출처를 안 본다');
   assert.match(main, /webUpdateSent/, '같은 값을 반복해 밀고 있다(30초 폴링마다 재렌더)');
@@ -1027,8 +1072,11 @@ t('U16 ★ 배선 — 인계 신호를 직접 듣고, 아직인 요청에 성공
   //  안 되돌리면 그 뒤 사람이 창을 닫을 때 트레이로 숨는 대신 창이 진짜 닫히고, 창 숨김에 달린 자동 적용까지 사라진다.
   assert.match(ap, /quitting = false/, 'quitting 안전망이 없다 — 실패 뒤 창 닫기가 트레이 상주를 깬다');
   // W5 — 재확인 억제 기준은 '준비됨' 이 아니라 '받았음' 이다(인계를 기다리는 몇 분 사이 확인이 또 돌면 프록시가 겹친다)
-  const ck = main.slice(main.indexOf('async function checkUpdates'), main.indexOf('async function checkUpdates') + 900);
-  assert.match(ck, /if \(updateDownloaded\) return null;/, '재확인 억제 기준이 준비됨이다 — 인계 대기 중 확인이 또 돈다');
+  //  #5965: checkUpdates 는 이제 결과({ enabled, failed })를 돌려준다(«이 컴퓨터 설정» 의 [업데이트 확인] 이 쓴다) — 억제의 기준은 그대로 updateDownloaded 다.
+  const ck = main.slice(main.indexOf('async function checkUpdates'), main.indexOf('function recordUpdateError'));
+  assert.match(ck, /if \(updateDownloaded\) return \{ enabled: true, failed: false \};/, '재확인 억제 기준이 준비됨이다 — 인계 대기 중 확인이 또 돈다');
+  assert.ok(ck.indexOf('checkForUpdates()') > 0, 'checkUpdates 본문을 못 찾았다');
+  assert.ok(ck.indexOf('if (updateDownloaded)') < ck.indexOf('checkForUpdates()'), '받아 둔 뒤에도 확인을 먼저 돌린다');
 });
 
 t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 만료 뒤에는 연다', () => {
@@ -1115,7 +1163,7 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     assert.ok(!/\$\{/.test(STALE_QUERY_PS), '쿼리에 JS 보간 흔적이 있다(GUID 는 이미 치환된 hex 상수여야 한다)');
     assert.match(STALE_QUERY_PS, /ConvertTo-Json/);
   });
-  t('S3 배선 — 시작 때 감지·카드·트레이 항목·IPC·preload, 정리는 사람이 누를 때만', () => {
+  t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
     assert.match(main, /detectStaleInstall\(\{ force: true \}\)/, '시작 때 감지하지 않는다');
     assert.match(main, /platform !== "win32" \|\| !app\.isPackaged\) return/, 'Windows 패키지 앱에서만 감지해야 한다');
@@ -1129,14 +1177,12 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     assert.match(main, /shell\.writeShortcutLink/, '바탕화면 바로가기를 이 버전으로 잇지 않는다');
     assert.match(main, /setLoginItemSettings\(\{ openAtLogin: true/, '로그인 자동 시작을 이 버전으로 잇지 않는다');
     assert.ok(!/void cleanupStaleInstall\(\)/.test(main), '정리를 자동으로 돌리면 UAC 창이 느닷없이 뜬다 — 사람이 눌러야 한다');
-    assert.match(main, /ipcMain\.handle\(IPC\.CLEANUP_STALE/);
-    assert.equal(IPC.CLEANUP_STALE, 'lively:cleanup-stale');
+    //  누르는 자리는 트레이 항목 하나다. #5965 2026-12-07: 설치 창의 «이전 버전» 카드(IPC.CLEANUP_STALE · preload cleanupStale ·
+    //   stale-card)는 그 창과 함께 없앴다 — 로그인 창에는 이 통로가 없다.
+    assert.match(main, /if \(id === "cleanup-stale"\) return cleanupStaleInstall\(\);/, '트레이의 정리 항목이 정리로 안 간다');
+    assert.equal(IPC.CLEANUP_STALE, undefined, '로그인 창 계약에 정리 채널이 남아 있다');
     const preload = readFileSync(fileURLToPath(new URL('../preload/preload.cjs', import.meta.url)), 'utf8');
-    assert.match(preload, /cleanupStale:/);
-    const html = readFileSync(fileURLToPath(new URL('../renderer/index.html', import.meta.url)), 'utf8');
-    assert.match(html, /id="stale-card"/); assert.match(html, /id="stale-clean"/);
-    const js = readFileSync(fileURLToPath(new URL('../renderer/app.js', import.meta.url)), 'utf8');
-    assert.match(js, /window\.lively\.cleanupStale\(\)/); assert.match(js, /staleInstall/);
+    assert.doesNotMatch(preload, /cleanupStale/, '로그인 창 preload 가 정리를 노출한다');
     const m = trayMenuModel({ cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true, staleVersions: "0.1.320" });
     const i = m.findIndex((x) => x.id === 'cleanup-stale');
     assert.ok(i >= 0, '트레이에 정리 항목이 없다'); assert.match(m[i].label, /0\.1\.320/);
@@ -1149,7 +1195,7 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
 
 // ── N. 노드 '붙어 있는가' 축 — 프로세스는 도는데 게이트웨이엔 안 붙은 좀비를 '실행 중' 이라 그리지 않는다 (#1541) ──
 t('N1 트레이 — running 인데 connected=false 면 "연결 끊김" + 다시 시작 항목, 모름(null)이면 종전대로 실행 중', () => {
-  const base = { cliFound: true, loggedIn: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true, nodeDaemon: true };
+  const base = { ...SET_UP, nodeRegistered: true, nodeRunning: true, nodeDaemon: true };
   assert.match(statusLabel({ ...base, nodeConnected: false }), /연결 끊김/);
   assert.match(statusLabel({ ...base, nodeConnected: true }), /실행 중/);
   assert.match(statusLabel({ ...base, nodeConnected: null }), /실행 중/, '모름은 종전대로 — 게이트웨이에 못 물었다고 끊김이라 하면 거짓말');
@@ -1164,17 +1210,17 @@ t('N1 트레이 — running 인데 connected=false 면 "연결 끊김" + 다시 
   assert.ok(i >= 0 && /다시 시작/.test(z[i].label), '좀비면 다시 시작 항목이 있어야 한다');
   assert.ok(z.some((m) => m.id === 'node-stop'), '정지도 남긴다');
   assert.ok(!trayMenuModel({ ...base, nodeConnected: true }).some((m) => m.id === 'node-start'), '정상 실행 중엔 시작 항목이 없다');
-  // 배선: 메인이 status 의 connected 를 상태로 옮기고(boolean 만), 렌더러가 그걸로 문구·버튼을 바꾼다
+  // 배선: 메인이 status 의 connected 를 상태로 옮기고(boolean 만), 잠자기 원인 문구도 옮긴다(#1849 — 위의 트레이 문구가 쓴다)
   const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
   assert.match(main, /nodeConnected: typeof n\.connected === "boolean" \? n\.connected : null/, 'connected 를 boolean 일 때만 옮기지 않는다');
-  const js = readFileSync(fileURLToPath(new URL('../renderer/app.js', import.meta.url)), 'utf8');
-  // #2215 — 판정이 web-shell.nodeStateOf 한 자리로 옮겨갔다(종전엔 렌더러가 `nodeConnected === false` 식을
-  //  직접 적었다). 계약의 대상은 «렌더러가 좀비를 구분하는가» 이지 그 식의 모양이 아니다.
-  assert.match(js, /nodeState === "zombie"|nodeConnected === false/, '렌더러가 좀비를 구분하지 않는다');
-  assert.match(js, /nodeSleepNote/, '렌더러가 잠자기 원인 문구를 띄우지 않는다(#1849)');
   assert.match(main, /nodeSleepNote:/, 'main 이 status 의 sleep.note 를 앱 상태로 옮기지 않는다(#1849)');
-  assert.match(js, /연결돼 있지 않습니다/, '렌더러 문구가 없다');
-  assert.match(js, /zombie \? "다시 연결하기"/, '좀비면 버튼이 다시 연결하기여야 한다');
+  // #5965 2026-12-07 «창은 하나»: 설치 창(renderer)의 좀비 문구 · [다시 연결하기] 단추 · 잠자기 문구는 그 창과 함께 없앴다.
+  //  워크스페이스 화면의 «이 컴퓨터 설정» 이 같은 사실을 ComputerState.node 로 받는다 — 좀비는 running:true · connected:false 로 갈린다
+  //  (웹이 «연결 끊김» 을 그린다). 잠자기 원인 문구는 ComputerState 에 칸이 없다 — 트레이만 말한다(보고서의 열린 결정).
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: false } }).node, { running: true, connected: false }, '좀비를 «연결됨» 으로 보낸다');
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: true } }).node, { running: true, connected: true });
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: null } }).node, { running: true, connected: null }, '모름(null)을 끊김으로 보낸다');
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: 'false' } }).node.connected, null, 'boolean 이 아닌 값을 그대로 넘긴다');
 });
 
 t('U14 업데이트 적용 재시작 후 창 복원 — 창에서 눌렀을 때만 마커, 시작 때 마커 소비 후 창 (#1541 실측: 트레이에만 떠 손으로 열었다)', () => {
@@ -1189,43 +1235,26 @@ t('U14 업데이트 적용 재시작 후 창 복원 — 창에서 눌렀을 때�
   assert.ok(qi > 0, 'applyUpdate 슬라이스가 quitAndInstall 호출을 못 담았다 — 아래 순서 단언이 무의미해진다');
   const mk = ap.indexOf('desktop-reopen');
   assert.ok(mk >= 0, 'applyUpdate 가 재열기 마커를 안 남긴다');
-  assert.match(ap.slice(Math.max(0, mk - 200), mk), /win\.isVisible\(\)/, '창 표시 여부 확인 없이 마커를 남긴다');
+  //  #5965 2026-12-07 «창은 하나»: 창이 둘(워크스페이스 창 · 로그인 창)이다 — **어느 쪽이든** 보고 있었으면 남긴다(종전엔 설치 창 win 하나만 봤다).
+  //   워크스페이스 화면에서 [업데이트 적용](livelyDesktop.update.apply)을 누른 사람이 가장 흔한데, 그 창을 안 보면 재시작 뒤 트레이에만 뜬다.
+  const near = ap.slice(Math.max(0, mk - 200), mk + 60);
+  assert.match(near, /const which = appWinVisible\(\) \? "app" : signinVisible\(\) \? "signin" : null;/, '창 표시 여부 확인 없이(또는 한 창만 보고) 마커를 남긴다');
+  assert.match(near, /if \(which\) writeFileSync\(join\(LIVELY_DIR, "desktop-reopen"\), which\)/, '안 보고 있었는데도 마커를 남긴다 — 자동 적용 뒤 창이 튀어나온다');
   assert.ok(mk < qi, '마커는 quitAndInstall 전에 남겨야 한다(후엔 프로세스가 죽는다)');
-  // 시작: 마커가 있으면 지우고 창을 연다(지우지 않으면 다음 시작마다 창이 뜬다)
-  const boot = main.slice(main.indexOf('app.whenReady'), main.indexOf('app.whenReady') + 2000);
+  // 시작: 마커가 있으면 지우고 창을 연다(지우지 않으면 다음 시작마다 창이 뜬다). 어느 창인지는 그때의 로그인 여부가 정한다(showMain).
+  const bootAt = main.indexOf('app.whenReady');
+  const boot = main.slice(bootAt, main.indexOf('started = true;', bootAt));
   const bm = boot.indexOf('desktop-reopen');
   assert.ok(bm >= 0, '시작 경로가 마커를 확인하지 않는다');
   const after = boot.slice(bm, bm + 200);
-  assert.match(after, /rmSync/, '마커를 지우지 않는다 — 다음 시작마다 창이 뜬다');
-  assert.match(after, /showWindow\(\)/, '마커를 보고도 창을 안 연다');
+  assert.match(after, /rmSync\(m, \{ force: true \}\); reopen = true;/, '마커를 지우지 않는다 — 다음 시작마다 창이 뜬다');
+  assert.match(boot, /else if \(first === "app" \|\| reopen\) showMain\(\);/, '마커를 보고도 창을 안 연다(숨겨 떴을 때)');
 });
 
-t('D6 ★ 답한 프롬프트는 다시 뜨지 않는다(리듀서가 옛 prompt 를 물고 있으면 안 된다)', () => {
-  // 실측(맥 풀 플로우): '예' 를 누르고 나서도 다음 step 이벤트마다 확인 카드가 되살아나 세 번 눌러야 했다.
-  //  리듀서는 prompt 를 end 까지 들고 있으므로, **답한 순간** 메인이 그 자리를 비워 줘야 한다.
-  let s2 = reduceProgress(undefined, { t: 'prompt', id: 'confirm-1', kind: 'confirm', label: '계속?' });
-  assert.ok(s2.prompt, '프롬프트가 상태에 들어와야 화면이 그린다');
-  s2 = { ...s2, prompt: null };                       // 메인이 답 직후 하는 일
-  s2 = reduceProgress(s2, { t: 'step', id: 'kit', label: '설치 중', status: 'start' });
-  assert.equal(s2.prompt, null, '답한 뒤 step 이 오면 카드가 되살아난다');
-  // 배선 확인 — 메인의 ANSWER 핸들러가 실제로 그렇게 하는가.
-  const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
-  const seg = main.slice(main.indexOf('IPC.ANSWER'), main.indexOf('IPC.SET_GATEWAY'));
-  assert.ok(/prompt:\s*null/.test(seg), '답 처리에서 progress.prompt 를 비우지 않는다');
-  assert.ok(/send\(IPC\.PROGRESS/.test(seg), '비운 상태를 렌더러에 안 보내면 화면은 그대로다');
-});
-
-t('D6b ★ 새 실행이 시작되면 답한 질문 기억을 비운다 — 안 비우면 다음 실행의 같은 id 질문이 안 뜬다', () => {
-  // 실측(2026-11-16): 앱을 켠 채 로그아웃 → 다시 로그인. 브라우저 승인·토큰 발급은 끝났는데 «…로 로그인됩니다. 계속할까요?»
-  //  카드가 안 떠 CLI 가 답을 기다리며 멈췄다. 그때 CLI 는 실행마다 confirm-1 부터 붙였고, 렌더러는 답한 id 를
-  //  창이 살아 있는 내내 기억했다. 그 기억은 한 실행 안의 경쟁(D6)만 막으면 된다.
-  const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
-  const startSeg = main.slice(main.indexOf('async function start(kind, opts'), main.indexOf('await runCli({', main.indexOf('async function start(kind, opts')));
-  assert.ok(/progress = null;\s*send\(IPC\.PROGRESS, progress\)/.test(startSeg), '메인이 새 실행의 시작(빈 진행 상태)을 렌더러에 안 알린다');
-  const js = readFileSync(fileURLToPath(new URL('../renderer/app.js', import.meta.url)), 'utf8');
-  const rp = js.slice(js.indexOf('function renderProgress(p)'), js.indexOf('function renderPrompt(p)'));
-  assert.ok(/if \(!p\) \{[^}]*answeredPrompts\.clear\(\)/.test(rp), '렌더러가 새 실행에서 답한 id 기억을 안 비운다');
-});
+// D6 · D6b 는 지웠다(#5965 2026-12-07 «창은 하나») — 설치 창의 질문 카드가 그 창과 함께 없어졌다
+//  (IPC.ANSWER · IPC.PROGRESS · 렌더러의 answeredPrompts). 카드가 되살아나거나(D6) 답한 id 기억이 다음 실행까지 남는(D6b) 문제는
+//  생길 자리가 없다: CLI 의 질문은 이제 질문마다 네이티브 창 하나로 묻고(main askUser → askNative), 그 답이 곧 CLI 의 답이다.
+//  그 창의 꼴과 배선은 CB11 이 본다.
 
 // ── J. 어떻게 띄우나 — Windows `.cmd` 는 그대로 spawn 하면 EINVAL (#1541 실기기) ──
 // 실측: Windows 심은 `lively.cmd` 배치인데 Node 는 CVE-2024-27980 이후 shell 없는 배치 실행을 거부한다.
@@ -1292,7 +1321,7 @@ t('D6b ★ 새 실행이 시작되면 답한 질문 기억을 비운다 — 안 
   });
 
   t("J7 못 띄운 CLI 는 '멀쩡함' 이 아니다 — 화면이 그 사실을 말해야 한다", () => {
-    const st = { cliFound: true, cliBroken: "CLI 를 실행하지 못했습니다: spawn EINVAL", loggedIn: true, kitInstalled: true };
+    const st = { ...SET_UP, cliBroken: "CLI 를 실행하지 못했습니다: spawn EINVAL" };
     assert.match(statusLabel(st), /실행할 수 없음/);
     const setup = trayMenuModel(st).find((m) => m.id === "setup");
     assert.ok(setup, "다시 설치로 이끄는 항목이 없다 — 사용자는 빠져나갈 길이 없다");
@@ -1382,7 +1411,7 @@ t("K5 입력이 없거나 망가져도 throw 하지 않는다", () => {
 });
 
 t("K6 ★ 구 CLI 는 화면이 '설치 완료' 라고 말하면 안 된다", () => {
-  const st = { cliFound: true, cliOutdated: true, loggedIn: true, kitInstalled: true };
+  const st = { ...SET_UP, cliOutdated: true };
   assert.match(statusLabel(st), /업데이트/);
   const model = trayMenuModel(st);
   const setup = model.find((m) => m.id === "setup");
@@ -1514,12 +1543,8 @@ t("V2 트레이에 버전 줄이 있고 **누를 수 없다**(정보 항목)", (
   assert.match(item.label, /1\.2\.3/);
 });
 
-t("V3 ★ 재시도 대상은 RUN_KINDS 의 부분집합이고, 되돌리는 작업은 빠져 있다", () => {
-  for (const k of RETRYABLE_KINDS) assert.ok(RUN_KINDS.includes(k), `RUN_KINDS 에 없는 재시도 대상: ${k}`);
-  for (const k of ["logout", "node-stop"]) {
-    assert.ok(!RETRYABLE_KINDS.includes(k), `${k} 는 자동 재시도 대상이면 안 된다(사람이 다시 판단해야 한다)`);
-  }
-});
+// V3 는 지웠다(#5965 2026-12-07 «창은 하나») — 재시도 목록(RETRYABLE_KINDS)은 설치 창의 [다시 시도] 단추를 위한 것이었고 그 창과 함께 없어졌다.
+//  실패한 작업은 워크스페이스 화면의 «이 컴퓨터 설정» 에서 사람이 같은 단추를 다시 누른다(채널마다 고정 동작 하나 — CB13).
 
 t("V4 로그아웃·키트 업데이트 argv — 로그아웃은 게이트웨이 인자를 받지 않는다", () => {
   assert.deepEqual(argvFor("logout", { gateway: "https://x.example" }), ["logout"]);
@@ -2091,7 +2116,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
 
 // ── H. 웹 UI 셸 (#1541 · web-shell.mjs) — 앱 창에 게이트웨이의 /ui/ 를 그대로 싣는다(화면 코드 두 벌 금지) ─────────
 {
-  const { appReady, nodeStateOf, webUiUrl, webOrigin, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN } = await import("./web-shell.mjs");
+  const { appReady, nodeStateOf, webUiUrl, webOrigin, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, signedInOf, windowSyncPlan, shownUrl } = await import("./web-shell.mjs");
   const { IPC_WEB } = await import("./ipc-contract.mjs");
   const GW = "https://dev.lvly.io";
   const okState = { cliFound: true, cliOutdated: false, cliBroken: null, loggedIn: true, kitInstalled: true };
@@ -2106,7 +2131,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.equal(appReady({ accountLoggedIn: true }), false, "계정 로그인만으로 준비됐다고 한다 — 이 PC 에 CLI·키트가 없는데 마법사가 안 뜬다");
     assert.equal(appReady({ ...okState, accountLoggedIn: true }), true, "로컬이 갖춰졌는데 계정 로그인 때문에 준비가 아니라고 한다");
     assert.equal(appReady(null), false); assert.equal(appReady({}), false);
-    // ★ 세 곳(메인·트레이·렌더러)이 각자 식을 적지 않는다 — 트레이는 appReady 를 import 하고, 렌더러는 state.ready 를 받는다
+    // ★ 세 곳(메인·트레이·«이 컴퓨터 설정»)이 각자 식을 적지 않는다 — 트레이와 설정 칸의 다리는 appReady 를 import 한다
     const tray = readFileSync(fileURLToPath(new URL("./tray-menu.mjs", import.meta.url)), "utf8");
     // import 목록은 늘어난다(#2215 에 nodeStateOf 가 붙었다) — 계약은 «appReady 를 web-shell 에서 가져오는가» 다.
     assert.match(tray, /import \{[^}]*\bappReady\b[^}]*\} from "\.\/web-shell\.mjs"/, "트레이가 appReady 를 안 쓴다");
@@ -2114,8 +2139,13 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     assert.match(main, /next\.ready = appReady\(next\)/, "메인이 state.ready 를 안 채운다");
     assert.ok(!/if \(!state\.cliFound \|\| state\.cliOutdated \|\| state\.cliBroken \|\| !state\.loggedIn \|\| !state\.kitInstalled\) showWindow\(\)/.test(main), "메인 시작 경로에 옛 준비 식이 남아 있다");
-    const js = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-    assert.match(js, /const ready = !!s\?\.ready;/, "렌더러가 state.ready 대신 자기 식을 쓴다");
+    //  #5965 2026-12-07 «창은 하나»: 종전 셋째 자리(설치 창 렌더러의 state.ready)는 창과 함께 없어졌다. 그 자리를 이제
+    //   워크스페이스 화면의 «이 컴퓨터 설정» 이 받는다(ComputerState.setup.done) — 그 값도 같은 판정이어야 한다(식을 다시 적지 않는다).
+    const cb = readFileSync(fileURLToPath(new URL("./computer-bridge.mjs", import.meta.url)), "utf8");
+    assert.match(cb, /import \{[^}]*\bappReady\b[^}]*\} from "\.\/web-shell\.mjs"/, "설정 칸의 다리가 appReady 를 안 쓴다");
+    for (const s of [okState, { ...okState, cliOutdated: true }, { ...okState, cliBroken: "x" }, { ...okState, tokenRejected: true }, { ...okState, kitInstalled: false }, { accountLoggedIn: true }, {}]) {
+      assert.equal(computerStateOf({ state: s }).setup.done, appReady(s), `설정 칸의 «끝났다» 가 판정과 다르다: ${JSON.stringify(s)}`);
+    }
   });
 
   // ── 노드 상태 판정 한 자리(#2215) ─────────────────────────────────────────
@@ -2164,10 +2194,17 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const tray = readFileSync(fileURLToPath(new URL("./tray-menu.mjs", import.meta.url)), "utf8");
     assert.match(tray, /s\.nodeState === "running"/, "트레이가 nodeState 를 안 쓴다");
     assert.ok(!/if \(s\.nodeRunning\) return s\.nodeDaemon/.test(tray), "트레이에 옛 판정 식이 남아 있다");
-    const js = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-    assert.match(js, /s\.nodeState === "running"/, "렌더러 배지가 nodeState 를 안 쓴다");
-    assert.ok(!/s\.nodeRunning \? "노드 실행 중" : s\.nodeRegistered \? "노드 정지됨"/.test(js),
-      "렌더러 배지에 옛 식이 남아 있다 — 못 잰 것을 «정지됨» 으로 그린다");
+    //  #5965 2026-12-07 «창은 하나»: 설치 창의 배지는 그 창과 함께 없어졌다. 그 자리의 «이 컴퓨터 설정»(ComputerState.node)도
+    //   같은 한 자리에서 나와야 한다 — 다리가 프로브 값(nodeRunning)을 직접 읽어 자기 식을 적지 않는다.
+    const cb = readFileSync(fileURLToPath(new URL("./computer-bridge.mjs", import.meta.url)), "utf8");
+    assert.match(cb, /const ns = nodeStateOf\(st\);/, "설정 칸이 nodeStateOf 를 안 쓴다");
+    assert.ok(!/st\.nodeRunning/.test(cb), "설정 칸이 프로브 값으로 자기 식을 적는다");
+    //  행동으로도: B4 · B5(게이트웨이가 «연결됨»)면 프로브가 못 봐도 실행 중, B7 만 정지다.
+    const nodeOf = (s) => computerStateOf({ state: { nodeRegistered: true, ...s } }).node.running;
+    assert.equal(nodeOf({ nodeRunning: false, nodeConnected: true }), true, "B4 — 붙어 있는 노드를 정지로 보낸다");
+    assert.equal(nodeOf({ nodeRunning: null, nodeConnected: true }), true, "B5 — 못 잰 노드를 정지로 보낸다");
+    assert.equal(nodeOf({ nodeRunning: false, nodeConnected: false }), false, "B7 — 정지를 실행 중으로 보낸다");
+    //  ⚠ B6(unknown)은 ComputerState 에 «모름» 칸이 없어 running:false 로 간다 — 열린 결정(보고서). 여기서 못박지 않는다.
   });
 
   t("H2 웹 UI 주소·출처 — 뒤 슬래시 정리·경로 접두 보존·형식 아니면 null", () => {
@@ -2257,11 +2294,15 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.match(seg, /preload: WEB_PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: true/, "자식 창에 같은 preload·격리를 안 준다");
   });
 
-  t("H4 시작 창 — 할 일 있으면 마법사(숨겨 떴어도), 갖춰졌으면 사람이 켰을 때만 라이블리 화면", () => {
-    assert.equal(startupWindow({ ready: false, startedHidden: false }), "setup");
-    assert.equal(startupWindow({ ready: false, startedHidden: true }), "setup", "할 일이 있는데 숨겨 뜨면 '앱이 안 켜진다' 로 보인다");
-    assert.equal(startupWindow({ ready: true, startedHidden: false }), "app");
-    assert.equal(startupWindow({ ready: true, startedHidden: true }), "none", "로그인 자동시작마다 창이 뜨면 방해다");
+  //  #5965 2026-12-07 «창은 하나»: 시작 창은 **로그인 여부만** 본다(종전 ready — 이 컴퓨터 설정이 끝났나 — 는 창을 고르지 않는다).
+  //   로그인된 사람은 설정 전에도 워크스페이스 화면을 보고, 설치 창(setup)은 없다.
+  t("H4 시작 창 — 로그인 안 됐으면 로그인 창(숨겨 떴어도), 로그인됐으면 사람이 켰을 때만 워크스페이스 화면", () => {
+    assert.equal(startupWindow({ signedIn: false, startedHidden: false }), "signin");
+    assert.equal(startupWindow({ signedIn: false, startedHidden: true }), "signin", "로그인할 사람이 숨겨 뜨면 '앱이 안 켜진다' 로 보인다");
+    assert.equal(startupWindow({ signedIn: true, startedHidden: false }), "app");
+    assert.equal(startupWindow({ signedIn: true, startedHidden: true }), "none", "로그인 자동시작마다 창이 뜨면 방해다");
+    //  설정이 끝났다는 값이 와도 창은 로그인 여부로만 고른다 — 로그인 안 된 사람에게 워크스페이스 창을 열지 않는다.
+    assert.equal(startupWindow({ signedIn: false, startedHidden: false, ready: true }), "signin", "설정 상태가 창을 고른다");
     // 숨겨 떴나 — Windows 는 우리가 넣은 --hidden, macOS 는 로그인 항목 신호. 못 재면 false(창을 띄우는 쪽이 안전)
     assert.equal(startedHiddenFrom({ platform: "win32", argv: ["Lively.exe", "--hidden"] }), true);
     assert.equal(startedHiddenFrom({ platform: "win32", argv: ["Lively.exe"] }), false);
@@ -2274,12 +2315,97 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     assert.match(main, /setLoginItemSettings\(\{ openAtLogin: !!on, openAsHidden: true, args: AUTOLAUNCH_ARGS \}\)/, "등록에 --hidden 이 없다");
     assert.match(main, /getLoginItemSettings\(\{ args: AUTOLAUNCH_ARGS \}\)\.openAtLogin/, "조회에 args 를 안 준다(Windows 에서 항상 꺼짐으로 읽힌다)");
-    const boot = main.slice(main.indexOf("app.whenReady"), main.indexOf("app.whenReady") + 2500);
-    assert.match(boot, /startupWindow\(\{ ready: state\.ready, startedHidden \}\)/, "시작 경로가 startupWindow 를 안 쓴다");
-    assert.match(boot, /if \(first === "setup"\) showMain\(\); else if \(first === "app"\) showApp\(\);/, "계정 연결 기회를 주지 않는다");
-    //  #5965 — 앱 주소(lively://)를 들고 온 두 번째 실행만 그 화면으로 가고, 그 밖엔 종전대로 showMain 이다.
-    assert.match(main, /app\.on\("second-instance", \(_e, argv\) => \{ const link = deepLinkFromArgv\(argv\); if \(link\) void routeDeepLink\(link\); else showMain\(\); \}\)/, "두 번째 실행이 갖춰진 뒤에도 마법사를 연다");
-    assert.match(main, /app\.on\("activate", \(\) => showMain\(\)\)/, "dock 클릭이 갖춰진 뒤에도 마법사를 연다");
+    const bootAt = main.indexOf("app.whenReady");
+    const boot = main.slice(bootAt, main.indexOf("started = true;", bootAt));
+    assert.match(boot, /const first = startupWindow\(\{ signedIn: signedInOf\(state\), startedHidden \}\);/, "시작 경로가 로그인 여부로 창을 고르지 않는다");
+    assert.match(boot, /if \(first === "signin"\) showSignIn\(\); else if \(first === "app" \|\| reopen\) showMain\(\);/, "시작 창 판정을 따르지 않는다");
+    //  #5965 — 앱 주소(lively://)를 들고 온 두 번째 실행만 그 길로 가고(openLink), 그 밖엔 showMain(로그인 여부로 창을 고른다)이다.
+    assert.match(main, /app\.on\("second-instance", \(_e, argv\) => \{ const link = deepLinkFromArgv\(argv\); if \(link\) openLink\(link\); else showMain\(\); \}\)/, "두 번째 실행이 창을 고르는 한 자리(showMain)를 안 거친다");
+    assert.match(main, /app\.on\("activate", \(\) => showMain\(\)\)/, "dock 클릭이 창을 고르는 한 자리(showMain)를 안 거친다");
+    assert.match(main, /tray\.on\("click", \(\) => showMain\(\)\)/, "트레이 클릭이 창을 고르는 한 자리(showMain)를 안 거친다");
+  });
+
+  // ── WS. 로그인 여부와 창(#5965 2026-12-07 «창은 하나») — web-shell.signedInOf · windowSyncPlan ───────────
+  //  | #   | 상태                                                   | signedInOf |
+  //  | WS1 | 계정 세션(lvly_sid) 있음 — 토큰이 거부됐어도               | true  |
+  //  |     | 이 컴퓨터의 토큰 + 주소 · 거부 안 됨                      | true  |
+  //  |     | 토큰만(주소 없음) · 토큰 + 주소인데 거부됨 · 설치만 됨 · 빈 | false |
+  t("WS1 ★ 로그인됐나 — 계정 세션이거나, 거부되지 않은 이 컴퓨터의 로그인(토큰 + 주소)일 때만. 설치 여부는 보지 않는다", () => {
+    assert.equal(signedInOf({ accountLoggedIn: true }), true, "계정으로 로그인한 사람(CLI 없음)을 로그인 안 됐다고 본다 — 로그인 창에 갇힌다");
+    assert.equal(signedInOf({ accountLoggedIn: true, tokenRejected: true }), true, "이 컴퓨터의 토큰 거부가 계정 로그인까지 지운다");
+    assert.equal(signedInOf({ loggedIn: true, gatewayUrl: GW }), true);
+    assert.equal(signedInOf({ loggedIn: true, gatewayUrl: GW, tokenRejected: true }), false, "거부된 토큰으로 워크스페이스 창을 연다 — 401 화면만 남는다");
+    assert.equal(signedInOf({ loggedIn: true }), false, "주소 없는 토큰으로 로그인됐다고 본다 — 열 화면이 없다");
+    assert.equal(signedInOf({ gatewayUrl: GW }), false);
+    assert.equal(signedInOf({ ...okState, nodeRegistered: true, nodeRunning: true, loggedIn: false }), false, "설치 · 노드가 있다고 로그인됐다고 본다");
+    for (const none of [{}, null, undefined]) assert.equal(signedInOf(none), false);
+  });
+
+  //  windowSyncPlan — 바뀌었을 때만 움직인다. 아래 둘 말고는 전부 "none"(사람이 닫아 둔 창을 되살리지 않는다).
+  //  | #   | was → now | 보고 있는 창 · 흐름                  | 기대 |
+  //  | WS2 | 참 → 거짓 | 워크스페이스 창이 보인다              | to-signin |
+  //  | WS2 | 참 → 거짓 | 워크스페이스 창이 안 보인다           | none(트레이 — 로그인 창을 느닷없이 띄우지 않는다) |
+  //  | WS3 | 거짓 → 참 | 로그인 창이 보이고 앱의 로그인 흐름이 아니다 | to-app |
+  //  | WS3 | 거짓 → 참 | 로그인 창이 안 보이거나 · 흐름이 도는 중 | none(흐름이 직접 연다) |
+  //  | WS4 | 그대로     | 무엇이든                             | none |
+  const sync = (was, now, appVisible, signinVisible, flowBusy) => windowSyncPlan({ was, now, appVisible, signinVisible, flowBusy });
+  const B = [false, true];
+  t("WS2 로그인이 풀렸다 — 워크스페이스 창을 보고 있었을 때만 로그인 창으로(안 보고 있었으면 아무 창도 안 띄운다)", () => {
+    for (const sv of B) for (const fb of B) {
+      assert.equal(sync(true, false, true, sv, fb), "to-signin", `signin=${sv} flow=${fb}`);
+      assert.equal(sync(true, false, false, sv, fb), "none", `안 보던 사람 앞에 로그인 창을 띄운다(signin=${sv} flow=${fb})`);
+    }
+  });
+  t("WS3 ★ 밖에서 로그인됐다 — 로그인 창을 보고 있고 앱의 로그인 흐름이 아닐 때만 워크스페이스로(흐름이 돌면 그 흐름이 연다)", () => {
+    for (const av of B) {
+      assert.equal(sync(false, true, av, true, false), "to-app", `app=${av}`);
+      assert.equal(sync(false, true, av, true, true), "none", `흐름이 도는데 또 연다 — 계정 홈과 워크스페이스가 겹쳐 실린다(app=${av})`);
+      assert.equal(sync(false, true, av, false, false), "none", `안 보던 사람 앞에 창을 띄운다(app=${av})`);
+      assert.equal(sync(false, true, av, false, true), "none");
+    }
+  });
+  t("WS4 바뀐 게 없으면 아무 창도 건드리지 않는다(16 조합 전부)", () => {
+    for (const v of B) for (const av of B) for (const sv of B) for (const fb of B) assert.equal(sync(v, v, av, sv, fb), "none", `${v} ${av} ${sv} ${fb}`);
+  });
+  //  WS5 배선 — 로그인 창을 여는 자리는 전부 «로그인 안 됨» 을 확인한 뒤다. 로그인된 사람 앞에 로그인 창이 뜨는 길이 없다.
+  t("WS5 ★ 배선 — showSignIn 을 부르는 자리는 하나하나가 로그인 여부를 본 뒤이고, 옛 설치 창(showWindow)은 없다", () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    assert.ok(!/\bshowWindow\(/.test(main), "설치 창을 여는 자리가 남아 있다");
+    const lines = main.split("\n");
+    const sites = [];
+    lines.forEach((ln, i) => { if (ln.includes("showSignIn()") && !/^function showSignIn\(\)/.test(ln)) sites.push(i); });
+    //  허용하는 판정(그 줄이나 바로 위 세 줄): 로그인 안 됨 · 창 맞추기의 to-signin · 시작 창 signin · 앱 주소 판정 signin.
+    const GUARD = /!signedInOf\(state\)|plan === "to-signin"|first === "signin"|plan\.do === "signin"/;
+    for (const i of sites) {
+      const ctx = lines.slice(Math.max(0, i - 3), i + 1).join("\n");
+      if (GUARD.test(ctx)) continue;
+      //  그 밖은 loginStart 안(브라우저 승인을 기다리는 화면)뿐이고, 그 함수는 맨 앞에서 로그인된 사람을 돌려보낸다.
+      const fnAt = main.lastIndexOf("\nasync function ", main.split("\n").slice(0, i).join("\n").length);
+      const fnName = /^\nasync function (\w+)/.exec(main.slice(fnAt))?.[1];
+      assert.equal(fnName, "loginStart", `로그인 여부를 안 보고 로그인 창을 연다: ${i + 1}행 ${lines[i].trim()}`);
+      const body = main.slice(fnAt, main.indexOf("\n}\n", fnAt));
+      const guardAt = body.indexOf("if (signedInOf(state)) { hideSignIn(); showMain(); return { ok: true }; }");
+      assert.ok(guardAt > 0 && guardAt < body.indexOf("showSignIn()"), "loginStart 가 로그인된 사람에게 로그인 창을 띄운다");
+    }
+    assert.ok(sites.length >= 8, `showSignIn 자리를 못 셌다(${sites.length}) — 위 판정이 공허해진다`);
+    //  트레이의 «로그인…» 도 곧장 로그인 창을 열지 않는다 — 메뉴는 그려 둔 뒤에 눌린다(그 사이 로그인됐을 수 있다).
+    assert.match(main, /if \(id === "signin"\) return showMain\(\);/, "트레이의 로그인 항목이 로그인 여부를 다시 안 본다");
+    //  showMain 이 그 한 자리다 — 맨 앞에서 로그인 여부로 가른다.
+    assert.match(main, /function showMain\(\) \{\n  if \(!signedInOf\(state\)\) return showSignIn\(\);/);
+  });
+
+  t("WS6 ★ 못 실은 주소는 출처 + 경로만 보인다 — 세션 교환 주소의 일회용 코드가 대화상자 · 기록 · 화면으로 새지 않는다", () => {
+    const EXCH = ["https://acme.app.lvly.io/api/ui/session/exchange?code=", "Zx9", "-secret-one-time"].join("");
+    assert.equal(shownUrl(EXCH), "https://acme.app.lvly.io/api/ui/session/exchange");
+    assert.equal(shownUrl("https://acme.app.lvly.io/ui/#token=abc&x=1"), "https://acme.app.lvly.io/ui/", "# 뒤를 싣는다");
+    assert.equal(shownUrl("http://127.0.0.1:9001/ui/?a=1"), "http://127.0.0.1:9001/ui/");
+    assert.equal(shownUrl("https://user:pw@acme.app.lvly.io/ui/"), "https://acme.app.lvly.io/ui/", "주소에 박힌 계정정보를 싣는다");
+    for (const bad of ["", null, undefined, "not a url", "javascript:alert(1)", "file:///etc/passwd", "lively://open?code=x"]) assert.equal(shownUrl(bad), "", String(bad));
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    const fl = main.slice(main.indexOf('appWin.webContents.on("did-fail-load"'), main.indexOf("void loadFailed(line);"));
+    assert.ok(fl.length > 0, "못 실은 창의 처리를 못 찾았다");
+    assert.match(fl, /const line = `라이블리 화면을 열지 못했습니다 — \$\{desc \|\| code\} \(\$\{shownUrl\(failedUrl \|\| appLoaded\.url\)\}\)`;/, "못 실은 주소를 그대로 대화상자 · 기록에 싣는다");
+    assert.ok(!/\$\{failedUrl/.test(fl), "못 실은 주소를 가리지 않고 쓰는 자리가 있다");
   });
 
   t("H5 ★ 토큰 거부 감지 — 그 게이트웨이의 /api/ui/* 401 만, /api/ui/login 은 제외, 다른 출처는 무시", () => {
@@ -2308,11 +2434,16 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     // 회복: 재로그인(setup·login) 성공 시 해제 — CLI 는 토큰이 먹히면 재발급 없이 끝나(파일 불변) 파일 비교만으론 안 풀린다
     assert.match(main, /if \(r\.ok && \(kind === "setup" \|\| kind === "login"( \|\| kind === "login-token")?\)\) rejectedToken = null;/, "재로그인 성공이 오판 플래그를 안 푼다(만료 화면 무한 루프)");
     assert.match(main, /next\.tokenRejected = !!\(rejectedToken && readTrim\(join\(LIVELY_DIR, "token"\)\) === rejectedToken\)/, "파일 토큰과 비교하지 않는다(재로그인해도 안 풀린다)");
-    // 트레이·마법사 문구
-    assert.match(statusLabel({ ...okState, tokenRejected: true }), /다시 로그인/);
-    assert.ok(trayMenuModel({ ...okState, tokenRejected: true }).some((m) => m.id === "setup" && /다시 로그인/.test(m.label)), "트레이에 '다시 로그인…' 이 없다");
-    const js = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-    assert.match(js, /tokenRejected \? "로그인이 만료되었습니다/, "마법사가 만료를 '로그인 필요' 와 구분하지 않는다");
+    // 트레이 문구 — 만료를 '로그인 필요' 와 구분한다. #5965 2026-12-07 «창은 하나»: 거부된 토큰만 가진 사람은 로그인 안 된 사람이라
+    //  트레이의 할 일이 «다시 로그인…»(signin — 로그인 창) 하나다. 종전 설치 창의 만료 문구(renderer)는 그 창과 함께 없앴다.
+    const rejected = { ...okState, gatewayUrl: GW, tokenRejected: true };
+    assert.match(statusLabel(rejected), /로그인 만료 — 다시 로그인/);
+    assert.ok(trayMenuModel(rejected).some((m) => m.id === "signin" && m.label === "다시 로그인…"), "트레이에 '다시 로그인…' 이 없다");
+    assert.ok(!trayMenuModel(rejected).some((m) => m.id === "setup"), "로그인이 만료된 사람에게 설치를 권한다");
+    //  계정으로는 로그인돼 있고 이 컴퓨터의 토큰만 거부됐으면 — 로그인은 살아 있다. 할 일은 이 컴퓨터를 다시 잇는 것이다.
+    const acct = { ...rejected, accountLoggedIn: true };
+    assert.match(statusLabel(acct), /이 컴퓨터 연결 만료/);
+    assert.ok(trayMenuModel(acct).some((m) => m.id === "setup" && m.label === "이 컴퓨터 다시 연결…"), "계정 로그인이 살아 있는 사람에게 다시 로그인을 시킨다");
   });
 
   t("H6 preload 부팅 값 — 출처·토큰(공백은 없음으로)·버전·플랫폼. 토큰은 출처와 함께 가야 남의 사이트에 안 샌다", () => {
@@ -2321,9 +2452,10 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.deepEqual(webBootPayload({}), { origin: null, token: null, appVersion: null, platform: null });
   });
 
-  t("H7 ★ 웹 preload — 채널이 IPC_WEB 과 정확히 같고, 마법사 채널(CLI 실행 통로)은 하나도 없다, ipcRenderer 를 안 넘긴다, 출처를 본다", () => {
+  t("H7 ★ 웹 preload — 채널이 IPC_WEB 과 정확히 같고, 로그인 창 채널 · 날 채널(CLI 실행 통로)은 하나도 없다, ipcRenderer 를 안 넘긴다, 출처를 본다", () => {
     const src = readFileSync(fileURLToPath(new URL("../preload/web.cjs", import.meta.url)), "utf8");
-    const found = new Set((src.match(/"lively-web:[a-z-]+"/g) || []).map((s) => s.slice(1, -1)));
+    //  #5965 — 채널 이름에 쌍점이 하나 더 들어간다(lively-web:computer:state). 종전 정규식은 그 채널을 못 봐 «없는 채널» 로 셌다.
+    const found = new Set((src.match(/"lively-web:[a-z:-]+"/g) || []).map((s) => s.slice(1, -1)));
     for (const ch of Object.values(IPC_WEB)) assert.ok(found.has(ch), `web preload 에 없는 채널: ${ch}`);
     for (const ch of found) assert.ok(Object.values(IPC_WEB).includes(ch), `contract 에 없는 채널: ${ch}`);
     assert.ok(!/"lively:[a-z-]+"/.test(src), "웹 preload 에 마법사 채널이 있다 — 원격 페이지가 CLI 를 돌릴 수 있게 된다");
@@ -2331,16 +2463,40 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.match(src, /window\.location\.origin === boot\.origin/, "출처를 안 보고 토큰을 넣는다");
     assert.match(src, /localStorage\.setItem\(TOKEN_KEY, boot\.token\)/, "토큰을 localStorage 에 안 넣는다");
     assert.match(src, /"lively_ui_token"/, "웹이 보는 키(web/lib/net.ts TOKEN_KEY)와 다르다");
-    // 두 접두는 서로 겹치지 않는다(마법사 preload 계약 검사 G2 가 웹 채널을 오인하지 않게)
+    // 두 접두는 서로 겹치지 않는다(로그인 창 preload 계약 검사 G2 가 웹 채널을 오인하지 않게)
     for (const ch of Object.values(IPC_WEB)) assert.ok(ch.startsWith("lively-web:") && !Object.values(IPC).includes(ch));
+    //  ★ 모든 invoke · send · sendSync 의 채널은 **글자 그대로**다 — 페이지가 채널 이름을 넘겨 아무 처리기나 부르는 함수가 없다.
+    const calls = [...src.matchAll(/ipcRenderer\.(invoke|send|sendSync)\(\s*([^,)]+)/g)];
+    assert.ok(calls.length >= 20, `부르는 자리를 못 셌다(${calls.length})`);
+    for (const m of calls) assert.match(m[2].trim(), /^"lively-web:[a-z:-]+"$/, `채널이 글자가 아니다(날 채널): ${m[0]}`);
+    //  «이 컴퓨터 설정»(livelyDesktop.computer) — 계약의 함수 그대로, 더도 덜도 없이(함수 하나 = 고정 동작 하나).
+    const cAt = src.indexOf("  computer: {");
+    assert.ok(cAt > 0, "웹 preload 에 computer 다리가 없다");
+    const comp = src.slice(cAt, src.indexOf("\n  },", cAt));
+    assert.deepEqual([...comp.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]).sort(),
+      ["checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
+      "computer 다리의 함수가 계약과 다르다");
+    //  페이지가 주는 값은 그 칸만 골라 넘긴다 — 켬/끔은 boolean 이 아니면 null(메인이 거절), 도구는 id 글자 목록만.
+    assert.match(comp, /setAutolaunch: \(on\) => ipcRenderer\.invoke\("lively-web:computer:set-autolaunch", \{ on: typeof on === "boolean" \? on : null \}\)/);
+    assert.match(comp, /setupApply: \(opts\) => ipcRenderer\.invoke\("lively-web:computer:setup-apply", \{\s*tools: opts && Array\.isArray\(opts\.tools\) \? opts\.tools\.slice\(0, 32\)\.map\(\(t\) => \(typeof t === "string" \? t\.slice\(0, 64\) : ""\)\) : null,\s*\}\)/, "setupApply 가 도구 목록 말고 다른 칸도 넘긴다");
+    //  트레이의 «이 컴퓨터 설정…» — 고정 꼴만 통과시킨다(다른 section 을 여는 통로가 아니다).
+    assert.match(src, /const settingsOf = \(p\) => \(p && p\.section === "computer" \? \{ section: "computer" \} : null\);/, "설정 열기 알림이 아무 값이나 통과시킨다");
+    assert.match(src, /onOpenSettings: \(cb\) => \{/, "설정 열기 구독이 없다");
     // 메인: BOOT 는 동기 응답, LOGOUT 은 CLI logout, 둘 다 게이트웨이 출처에서 온 요청에만
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     assert.match(main, /ipcMain\.on\(IPC_WEB\.BOOT, \(e\) => \{[\s\S]*?e\.returnValue = \{\s*\.\.\.webBootPayload\(/, "BOOT 가 동기 응답이 아니다(비동기면 웹이 토큰 없이 부팅해 로그인 화면이 깜빡인다)");
     assert.match(main, /frameless: framelessOn\(process\.platform\)/, "BOOT 가 frameless 를 안 준다 — preload 가 타이틀바를 언제 그릴지 모른다");
     const bootSeg = main.slice(main.indexOf("ipcMain.on(IPC_WEB.BOOT"), main.indexOf("ipcMain.handle(IPC_WEB.LOGOUT"));
     assert.match(bootSeg, /fromGateway\(e\)/, "BOOT 가 보내는 프레임의 출처를 안 본다");
-    const lo = main.slice(main.indexOf("ipcMain.handle(IPC_WEB.LOGOUT"), main.indexOf("// 외부 링크는 메인만 연다"));
+    const loAt = main.indexOf("ipcMain.handle(IPC_WEB.LOGOUT");
+    const lo = main.slice(loAt, main.indexOf("\n});\n", loAt));
+    assert.ok(loAt > 0 && lo.length > 200, "로그아웃 처리기를 못 잘랐다");
     assert.match(lo, /fromGateway\(e\)/); assert.match(lo, /start\("logout", \{\}\)/, "웹 로그아웃이 CLI 로그아웃으로 안 이어진다");
+    //  #5965 2026-12-07 «창은 하나»: 계정 세션 · 워크스페이스 웹 세션 · 지난번 곳 기록을 지우고, 끝은 로그인 창이다(실려 있던 화면은 내린다).
+    assert.match(lo, /await dropCloudCookies\(\[ACCOUNT_COOKIE, "lively_sess"\]\);/, "로그아웃이 계정 · 워크스페이스 세션을 남긴다");
+    assert.match(lo, /forgetLastWorkspace\(\);/, "다음 사람이 앞사람의 지난번 워크스페이스를 두드린다");
+    assert.match(lo, /if \(!signedInOf\(state\)\) \{ dropAppPage\(\); showSignIn\(\); \}/, "로그아웃의 끝이 로그인 창이 아니다(또는 로그인 없는 화면을 숨긴 창에 남긴다)");
+    assert.ok(lo.indexOf("await refreshState();") < lo.indexOf("if (!signedInOf(state))"), "로그인 여부를 되읽기 전에 창을 고른다");
     // 웹 쪽 다리: core.ts logout 이 데스크톱 안이면 먼저 앱을 부른다(브라우저에선 없는 다리 — 그대로 지나간다)
     const core = readFileSync(fileURLToPath(new URL("../../web/core.ts", import.meta.url)), "utf8");
     assert.match(core, /window as any\)\.livelyDesktop/, "web/core.ts 가 데스크톱 다리를 모른다");
@@ -2348,47 +2504,63 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.match(src, /logout: \(\) => ipcRenderer\.invoke\("lively-web:logout"\)/, "preload 가 logout 다리를 안 준다");
   });
 
-  t("H8 웹 창 배선 — 준비됐을 때만·/ui/·전용 preload·격리·주소/토큰 바뀌면 다시 싣기·실패는 마법사 카드로·닫아도 트레이", () => {
+  //  #5965 2026-12-07 «창은 하나»: 워크스페이스 창은 **로그인된 사람**에게 열린다(종전: 이 컴퓨터 설정이 끝났을 때만 · 아니면 설치 창).
+  //   못 실었을 때의 사유는 설치 창의 카드(webError · IPC.OPEN_APP)가 아니라 이 창 위의 대화상자(loadFailed)가 말한다.
+  t("H8 웹 창 배선 — 로그인됐을 때만·/ui/·전용 preload·격리·주소/토큰 바뀌면 다시 싣기·실패는 그 창에서·닫아도 트레이", () => {
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
-    const a = main.slice(main.indexOf("function showApp"), main.indexOf("function loadAppBounds"));
-    assert.match(a, /if \(!state\.ready && !state\.webOnly && selectedGatewayUrl !== cloudUrl\(\)\) return \{ ok: false/, "계정 로그인 화면·웹 화면만 쓰기(#5650 건너뛰기) 이외의 미준비 웹 창을 연다");
+    const a = main.slice(main.indexOf("function showApp"), main.indexOf("async function loadFailed"));
+    assert.ok(a.length > 200, "showApp 을 못 잘랐다");
+    assert.match(a, /^function showApp\(\) \{\n  if \(!signedInOf\(state\)\) return \{ ok: false, error: "로그인이 필요합니다\." \};/, "로그인 안 된 사람에게 워크스페이스 창을 연다");
+    assert.ok(!/state\.ready|appReady|webOnly/.test(a), "워크스페이스 창이 이 컴퓨터 설정에 묶여 있다 — 로그인된 사람이 설정 전에 화면을 못 본다");
     assert.match(a, /webUiUrl\(displayGateway\)/, "선택한 워크스페이스 주소를 webUiUrl 로 안 만든다");
-    assert.match(a, /preload: WEB_PRELOAD/, "웹 창이 마법사 preload 를 쓴다(원격 페이지에 CLI 통로가 열린다)");
-    assert.match(a, /contextIsolation: true, nodeIntegration: false, sandbox: true/, "웹 창 격리가 빠졌다");
     assert.match(a, /if \(appLoaded\.url !== url \|\| appLoaded\.token !== token\)/, "재로그인·다른 게이트웨이에서 다시 싣지 않는다");
-    assert.match(a, /appWin\.webContents\.on\("did-fail-load"/, "못 실었을 때를 다루지 않는다(빈 창이 남는다)");
-    assert.match(a, /code === -3\) return/, "ERR_ABORTED 를 실패로 오인한다");
-    assert.match(a, /appWin\.on\("close", \(e\) => \{ saveAppBounds\(\); if \(!quitting\) \{ e\.preventDefault\(\); hideWindow\(appWin\); \} \}\)/, "웹 창을 닫으면 앱이 죽거나 자리를 잃는다(숨기기는 hideWindow — #5791 전체화면)");
-    assert.match(a, /watchTokenRejection\(state\.gatewayUrl\)/, "401 감시를 안 건다");
+    assert.match(a, /if \(token\) watchTokenRejection\(state\.gatewayUrl\)/, "401 감시를 안 건다");
+    const cw = main.slice(main.indexOf("function createAppWindow"), main.indexOf("function showApp"));
+    assert.match(cw, /preload: WEB_PRELOAD/, "웹 창이 로그인 창 preload 를 쓴다");
+    assert.match(cw, /contextIsolation: true, nodeIntegration: false, sandbox: true/, "웹 창 격리가 빠졌다");
+    assert.match(cw, /appWin\.webContents\.on\("did-fail-load"/, "못 실었을 때를 다루지 않는다(빈 창이 남는다)");
+    assert.match(cw, /if \(!isMainFrame \|\| code === -3\) return;/, "ERR_ABORTED(또는 하위 프레임)를 실패로 오인한다");
+    assert.match(cw, /void loadFailed\(line\);/, "못 실은 사유를 그 창에서 말하지 않는다");
+    assert.match(cw, /appWin\.on\("close", \(e\) => \{ saveAppBounds\(\); if \(!quitting\) \{ e\.preventDefault\(\); hideWindow\(appWin\); \} \}\)/, "웹 창을 닫으면 앱이 죽거나 자리를 잃는다(숨기기는 hideWindow — #5791 전체화면)");
+    assert.match(cw, /appWin\.webContents\.on\("did-stop-loading", \(\) => \{[\s\S]*?flushSettings\(\);/, "다 실린 뒤 «이 컴퓨터 설정» 칸을 펴지 않는다");
+    assert.match(cw, /if \(accountLoginNavigation\(navUrl, webOrigin\(cloudUrl\(\)\)\)\) \{ void accountSessionLost\(\); return; \}/, "계정 세션이 죽었다는 신호(로그인 화면 도착)를 못 듣는다");
+    const lf = main.slice(main.indexOf("async function loadFailed"), main.indexOf("async function accountSessionLost"));
+    assert.match(lf, /if \(loadFailAsking\) return;/, "싣기가 여러 번 실패하면 대화상자가 겹쳐 뜬다");
+    assert.match(lf, /if \(r\.response === 0\) showMain\(\);/, "[다시 시도] 가 창을 고르는 한 자리를 안 거친다");
     assert.match(main, /const WEB_PRELOAD = join\(HERE, "\.\.", "preload", "web\.cjs"\)/);
-    // 마법사 창과 자리를 따로 기억하고, 크기 기본이 웹 셸에 맞다
+    // 로그인 창과 자리를 따로 기억하고(로그인 창은 크기가 고정이라 기억하지 않는다), 크기 기본이 웹 셸에 맞다
     assert.match(main, /APP_BOUNDS_FILE = join\(LIVELY_DIR, "desktop-app-window\.json"\)/);
     assert.ok(APP_WINDOW_DEFAULT.width >= 1200 && APP_WINDOW_MIN.width >= 800, "웹 3열 셸이 접히는 크기다");
     const nb = normalizeBounds(null, [{ x: 0, y: 0, width: 1920, height: 1080 }], { defaultSize: APP_WINDOW_DEFAULT, minSize: APP_WINDOW_MIN });
     assert.deepEqual(nb, { width: 1280, height: 840 });
     assert.deepEqual(normalizeBounds({ width: 100, height: 100 }, [], { defaultSize: APP_WINDOW_DEFAULT, minSize: APP_WINDOW_MIN }), { width: 900, height: 600 }, "웹 창 최소치가 안 먹는다");
     assert.deepEqual(normalizeBounds(null, []), { width: DEFAULT_SIZE.width, height: DEFAULT_SIZE.height }, "옵션 없으면 마법사 기본 그대로");
-    // 준비 상태 전이 → 창 전환(syncWindows): 무너지면 웹 창 내리고 마법사, 마법사에서 갖춰지면 웹 창
-    const sy = main.slice(main.indexOf("function syncWindows"), main.indexOf("function syncWindows") + 900);
-    assert.match(sy, /if \(wasReady && !ready\)/); assert.match(sy, /hideWindow\(appWin\); showWindow\(\);/);
-    assert.match(sy, /if \(!wasReady && ready && win/); assert.match(sy, /showApp\(\)/);
-    assert.match(main, /syncWindows\(wasReady\)/, "refreshState 가 전이를 안 본다");
+    // 로그인 상태 전이 → 창 전환(syncWindows): 판정은 windowSyncPlan(WS2~WS4), 여기는 배선. 로그인이 풀리면 실린 화면을 **보이든 말든** 내린다.
+    const sy = main.slice(main.indexOf("function syncWindows"), main.indexOf("function dropAppPage"));
+    assert.match(sy, /const plan = windowSyncPlan\(\{ was: wasSignedIn, now, appVisible: appWinVisible\(\), signinVisible: signinVisible\(\), flowBusy: signingIn \|\| linkBusy \}\);/, "창 맞추기가 판정 함수를 안 쓴다");
+    assert.match(sy, /if \(wasSignedIn && !now\) dropAppPage\(\);/, "로그인 없는 화면을 숨긴 창에 살려 둔다(그 화면도 다리를 부를 수 있다)");
+    assert.match(sy, /if \(plan === "to-signin"\) \{ showSignIn\(\); return; \}/);
+    assert.match(sy, /if \(plan === "to-app"\) \{ showMain\(\); hideSignIn\(\); \}/);
+    assert.match(main, /const wasSignedIn = signedInOf\(state\);/); assert.match(main, /syncWindows\(wasSignedIn\);/, "refreshState 가 전이를 안 본다");
+    const dp = main.slice(main.indexOf("function dropAppPage"), main.indexOf("async function refreshNodeStatus"));
+    assert.match(dp, /appLoaded = \{ url: null, token: null \};/); assert.match(dp, /pendingSettings = null;/);
+    assert.match(dp, /appWin\.loadURL\("about:blank"\)/, "내린 화면이 창에 그대로 남는다");
     // 업데이트 자동 적용의 '보고 있나' 는 두 창 다
     assert.match(main, /windowVisible: anyWindowVisible\(\)/, "웹 창을 보는 중에도 자동 적용된다");
-    // 마법사: 카드·버튼·IPC
-    const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
-    const js = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-    assert.match(html, /id="app-card"/); assert.match(html, /id="app-open"/); assert.match(html, /id="done-open"/);
-    assert.match(js, /window\.lively\.openApp\(\)/, "마법사 버튼이 openApp 을 안 부른다");
-    assert.match(js, /s\?\.webError/, "마법사가 못 실은 사유를 안 보여준다");
-    assert.match(main, /ipcMain\.handle\(IPC\.OPEN_APP, \(\) => showApp\(\)\)/);
-    // 트레이: 갖춰지면 '라이블리 열기' + '설치·노드 설정…'
+    assert.match(main, /const anyWindowVisible = \(\) => signinVisible\(\) \|\| appWinVisible\(\);/);
+    // 설치 창의 카드 · 단추(app-card · openApp · webError · IPC.OPEN_APP)는 그 창과 함께 없앴다.
+    assert.equal(IPC.OPEN_APP, undefined, "로그인 창 계약에 워크스페이스 창을 여는 채널이 남아 있다");
+    assert.ok(!/webError/.test(main), "없앤 카드의 상태(webError)가 남아 있다");
+    // 트레이: 로그인 + 설정까지 끝났으면 '라이블리 열기' + '설치·노드 설정…'(→ 워크스페이스 화면의 «이 컴퓨터 설정» 칸)
     const ready = trayMenuModel({ ...okState, nodeRunning: true, nodeRegistered: true, gatewayUrl: GW });
     assert.ok(ready.some((m) => m.id === "open" && m.label === "라이블리 열기"));
-    assert.ok(ready.some((m) => m.id === "settings"), "갖춰진 뒤 마법사로 가는 문이 없다");
+    assert.ok(ready.some((m) => m.id === "settings"), "갖춰진 뒤 설정 칸으로 가는 문이 없다");
     const not = trayMenuModel({ ...okState, loggedIn: false });
     assert.ok(not.some((m) => m.id === "open" && m.label === "창 열기") && !not.some((m) => m.id === "settings"));
-    assert.match(main, /if \(id === "settings"\) return showWindow\(\)/);
+    assert.match(main, /if \(id === "settings" \|\| id === "setup"\) return openComputerSettings\(\);/, "트레이의 설정 항목이 설정 칸으로 안 간다");
+    const oc = main.slice(main.indexOf("function openComputerSettings"), main.indexOf("function flushSettings"));
+    assert.match(oc, /if \(!signedInOf\(state\)\) return showSignIn\(\);/, "로그인 안 된 사람에게 워크스페이스 화면을 연다");
+    assert.ok(oc.indexOf("pendingSettings = { at: Date.now() };") < oc.indexOf("showMain();") && oc.indexOf("showMain();") < oc.indexOf("flushSettings();"), "설정 칸 알림을 들고 화면을 연 뒤 보내는 순서가 아니다");
   });
 }
 
@@ -2495,17 +2667,21 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const body = fn.slice(0, fn.indexOf("\n}") + 2);
     assert.ok(!/managed|lvly\.io|tenant|gatewayUrl/i.test(body), "배포 모양을 보고 갈라진다: " + body);
   });
-  t("N2 배선 — onboard 가 setup **성공 후에만** node-start 를 잇고, 실패면 setup 결과를 그대로 돌려준다", () => {
+  //  #5965 2026-12-07 «창은 하나»: 설치는 설치 창의 onboard(`setup`)가 아니라 «이 컴퓨터 설정» 의 applySetup 이 한다. 규약은 같다 —
+  //   명령어 확보 · 로그인 저장이 실패하면 그 자리에서 결과를 돌려주고, 노드는 그 둘이 성공한 뒤에만 판정(nextAfterSetup) · 시작한다.
+  t("N2 배선 — applySetup 이 명령어 · 로그인 저장 **성공 후에만** node-start 를 잇고, 실패면 그 자리에서 결과를 돌려준다", () => {
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
-    const fn = main.slice(main.indexOf("async function onboard("), main.indexOf("function askUser("));
-    const setupAt = fn.indexOf('await start("setup"');
-    assert.ok(setupAt >= 0, "onboard 가 setup 을 부르지 않는다");
-    const rest = fn.slice(setupAt);
-    assert.ok(/if\s*\(!r\.ok\)\s*return r;/.test(rest), "setup 실패에서 멈추지 않는다 — 실패한 설치 위에 노드를 올리면 안 된다");
-    const chainAt = rest.indexOf("nextAfterSetup");
-    assert.ok(chainAt >= 0, "노드 자동 시작 판정(nextAfterSetup)이 배선되지 않았다");
-    assert.ok(rest.slice(chainAt).includes('start("node-start"'), "판정이 참일 때 node-start 를 잇지 않는다");
-    assert.ok(rest.indexOf("!r.ok") < chainAt, "실패 가드보다 먼저 노드를 시작하려 한다");
+    const fn = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function computerSetupApply("));
+    assert.ok(fn.length > 500, "applySetup 을 못 잘랐다");
+    const at = (k) => { const i = fn.indexOf(k); assert.ok(i >= 0, `applySetup 에 없다: ${k}`); return i; };
+    const grantFail = at('if (!g.ok) { markRow("cli", "fail", { reason: g.error || "로그인 정보를 받지 못했습니다." }); return finish(); }');
+    const gwFail = at('if (normGateway(g.gateway) !== normGateway(target.gateway)) { markRow("cli", "fail", { reason: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." }); return finish(); }');
+    const cliFail = at('if (!c.ok) { markRow("cli", "fail", { reason: c.error }); return finish(); }');
+    const loginFail = at('if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }');
+    const chainAt = at("if (!nextAfterSetup(state))");
+    const nodeAt = at('await start("node-start", {})');
+    assert.ok(grantFail < gwFail && gwFail < cliFail && cliFail < loginFail, "멈추는 자리의 순서가 틀렸다");
+    assert.ok(loginFail < chainAt && chainAt < nodeAt, "실패 가드보다 먼저 노드를 시작하려 한다");
   });
 }
 
@@ -3126,7 +3302,8 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.ok(/try \{ await enterWorkspaceInApp\(enter\.id, hash\); \}\s*catch \(err\) \{ await enterFailed\(err, t\.how === "external" \? t\.url : null\); \}/.test(open), "앱 안 입장 실패를 삼킨다(눌러도 아무 일 없음)");
     const fail = main.slice(main.indexOf("async function enterFailed("), main.indexOf("async function hasGatewaySession("));
     assert.ok(!/계정 연결을 취소/.test(fail), "아무도 던지지 않는 문구로 실패를 거른다(리뷰 #1)");
-    assert.ok(/if \(\/ERR_ABORTED\|\\\(-3\\\)\/\.test\(msg\)\) return;/.test(fail), "밀린 싣기(-3)까지 실패로 띄운다");
+    //  #5965 — 뒤의 입장에 밀린 입장(code "superseded" — 앱 주소 · 지난번 곳 · 배너가 겹칠 때)도 실패가 아니다. 띄우면 성공한 화면 위에 오류 창이 뜬다.
+    assert.ok(/if \(\(err && err\.code === "superseded"\) \|\| \/ERR_ABORTED\|\\\(-3\\\)\/\.test\(msg\)\) return;/.test(fail), "밀린 싣기(-3) · 밀린 입장까지 실패로 띄운다");
     assert.ok(/appWin\.isVisible\(\) && !appWin\.isMinimized\(\) \? appWin : null/.test(fail), "숨은 창에 대화상자를 붙인다(macOS 에서 안 보인다, 리뷰 #2)");
     assert.ok(/dialog\.showMessageBox\(/.test(fail) && /브라우저에서 열기/.test(fail) && /shell\.openExternal\(browserUrl\)/.test(fail), "실패 사유·브라우저 길을 안 준다");
     const go = main.slice(main.indexOf("async function loadGatewayInApp("), main.indexOf("async function accountCookie("));
@@ -3240,11 +3417,18 @@ t("GW15 배선 — 메인·preload·렌더러가 같은 채널을 보고, 렌더
   const preload = readFileSync(fileURLToPath(new URL("../preload/preload.cjs", import.meta.url)), "utf8");
   assert.match(preload, /gatewayAdvice:/, "preload 가 노출하지 않는다");
   const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-  assert.match(app, /window\.lively\.gatewayAdvice\(/, "렌더러가 메인에 묻지 않는다");
+  //  #5965 — 로그인 창 렌더러는 다리를 `api` 로 묶어 부른다(const api = window.lively). 부르는 것이 그 다리인지까지 본다.
+  assert.match(app, /const api = window\.lively;/, "렌더러의 다리가 window.lively 가 아니다");
+  assert.match(app, /\bapi\.gatewayAdvice\(\$\("gw"\)\.value\)/, "렌더러가 주소칸의 값을 메인에 묻지 않는다");
   assert.ok(!/\^https\?:\\\/\\\//.test(app), "렌더러가 주소 형식을 자기 정규식으로 다시 판정한다(정본이 둘)");
-  // 온보딩이 그 판정을 실제로 쓰는가 — 안 쓰면 [연결]은 종전처럼 부트스트랩부터 돌아 404 를 만난다.
-  assert.match(main, /const advice = gatewayAdvice\(url\)/, "onboard 가 판정을 안 쓴다");
-  assert.match(main, /if \(advice\.error\) return/, "판정 결과로 막지 않는다");
+  // 로그인이 그 판정을 실제로 쓰는가 — #5965 2026-12-07: [회사 서버 주소로 연결] 은 onboard(설치) 가 아니라 loginStart(로그인만)로 간다.
+  //  판정이 틀렸으면 그 서버에 묻지도 않고 주소칸 화면으로 사유를 돌려보낸다. 물을 곳도 판정이 정규화한 주소다.
+  const ls = main.slice(main.indexOf("async function loginStart("), main.indexOf("function saveGatewayLogin("));
+  const adv = ls.indexOf("const advice = gatewayAdvice(url);");
+  assert.ok(adv > 0, "로그인이 판정을 안 쓴다");
+  assert.match(ls, /if \(advice\.error\) return fail\(advice\.error\);/, "판정 결과로 막지 않는다");
+  assert.match(ls, /base = advice\.url;/, "판정이 정규화한 주소가 아니라 사람이 친 글을 그대로 쓴다");
+  assert.ok(adv < ls.indexOf("deviceStart("), "판정보다 먼저 서버에 묻는다");
 });
 
 
@@ -3273,18 +3457,24 @@ t("CL2 개발용 덮어쓰기는 env 로만 — 그리고 그 값도 형식을 �
   } finally { if (prev === undefined) delete process.env.LIVELY_CLOUD_URL; else process.env.LIVELY_CLOUD_URL = prev; }
 });
 
-t("CL3 클라우드 설치는 화이트리스트·재시도 목록에 있다(버튼이 조용히 무동작이 되지 않게)", () => {
-  assert.ok(RUN_KINDS.includes("setup-cloud"), "렌더러가 요청해도 메인이 거절한다");
-  assert.ok(RETRYABLE_KINDS.includes("setup-cloud"), "실패해도 '다시 시도' 가 안 붙는다 — 안전한 작업이다");
+//  #5965 2026-12-07: 재시도 목록(RETRYABLE_KINDS)은 설치 창의 [다시 시도] 와 함께 없앴다(V3 자리의 주석). 남은 계약은 화이트리스트다 —
+//   클라우드 설치를 부르는 자리(워크스페이스 옮기기 offerWorkspaceRebind)가 메인 안에 아직 있다.
+t("CL3 클라우드 설치는 화이트리스트에 있다(워크스페이스 옮기기가 조용히 무동작이 되지 않게)", () => {
+  assert.ok(RUN_KINDS.includes("setup-cloud"), "메인이 자기 요청을 거절한다");
+  const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+  const rb = main.slice(main.indexOf("async function offerWorkspaceRebind("), main.indexOf("async function start(kind"));
+  assert.match(rb, /if \(response === 0\) await start\("setup-cloud", \{\}\);/, "워크스페이스 옮기기가 클라우드 설치를 안 부른다");
 });
 
-t("CL4 ★ 화면은 배타다 — 처음이면 시작(클라우드 우선·회사 서버), 고칠 땐 주소칸만(#5650)", () => {
+t("CL4 ★ 화면은 배타다 — 로그인 창은 시작(클라우드 우선 · 회사 서버) · 주소칸 · 승인 대기 셋 중 하나만", () => {
   const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-  // 화면 이름은 한 함수(currentScreen)가 정하고, render 가 그 하나만 보인다.
-  assert.match(app, /function currentScreen\(\)/, "화면을 한 자리에서 고르지 않는다");
-  assert.match(app, /show\(\$\("scr-" \+ id\), scr === id\)/, "여러 화면이 동시에 보일 수 있다");
-  assert.match(app, /show\(\$\("gw-card"\), !ready && !s\.busy && !!needsFix\)/, "고치기 카드 조건이 없다");
+  //  #5965 2026-12-07 «창은 하나»: 화면 이름은 메인이 정해 준다(IPC.SIGNIN 의 screen) — 렌더러는 그 하나만 보이고, 모르는 이름이면 시작이다.
+  //   종전 설치 창의 «고치기 카드»(gw-card)와 설치 · 진행 · 완료 화면은 그 창과 함께 없앴다.
+  assert.match(app, /const SCREENS = \["start", "server", "wait"\];/, "로그인 창의 화면이 셋이 아니다");
+  assert.match(app, /const scr = SCREENS\.includes\(view\.screen\) \? view\.screen : "start";/, "모르는 화면 이름을 그대로 쓴다");
+  assert.match(app, /for \(const s of SCREENS\) \$\(`scr-\$\{s\}`\)\.classList\.toggle\("hidden", s !== scr\);/, "여러 화면이 동시에 보일 수 있다");
   const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
+  for (const s of ["start", "server", "wait"]) assert.match(html, new RegExp(`class="screen hidden" id="scr-${s}"`), `${s} 화면이 처음부터 보인다(그리기 전에 두 화면이 겹친다)`);
   assert.match(html, /id="go-cloud"/, "클라우드 버튼이 없다");
   // 셀프호스팅 경로가 사라지면 안 된다 — 그쪽엔 클라우드가 없다.
   assert.match(html, /id="go-server"/, "회사 서버 입구가 없다");
@@ -3293,33 +3483,44 @@ t("CL4 ★ 화면은 배타다 — 처음이면 시작(클라우드 우선·회�
 
 // ── #5520 — 준비 전 첫 화면이 클라우드 로그인으로 직행해 셀프호스팅 입구(주소 입력)가 사라졌던 것 ──────────
 // 실측(2026-11-11): #5430 뒤 앱을 처음 켜면 곧장 app.lvly.io/login 이 떴다 — «회사에 직접 설치했어요» 를 누를 화면이 없다.
-t("CL12 ★ 준비 전엔 두 갈래 시작 카드 — 클라우드 버튼은 설치 흐름(#5650), 셀프호스팅 주소 입력은 그대로", () => {
+//  #5965 2026-12-07 «창은 하나»: «준비 전 = 설치 창» 이 «로그인 전 = 로그인 창» 으로 바뀌었다. 두 갈래(클라우드 · 회사 서버)는 그 창에 그대로 있다(CL4).
+//   지운 것: onboard 의 셀프호스팅 갈래(앞서 눌러 본 클라우드 선택을 지우던 줄) — 회사 서버 연결은 이제 loginStart 가 하고, 계정 선택
+//   (selectedGatewayUrl)은 계정 세션이 있을 때만 refreshState 가 세운다(세션이 없으면 거기서 지운다).
+t("CL12 ★ 로그인 전엔 로그인 창 — showMain 은 로그인 여부로만 가르고 클라우드로 직행하지 않는다, 셀프호스팅 입구는 그대로", () => {
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
-  // [1·2] 준비 전 = 마법사, 준비됨 = 웹 창. 클라우드 선택을 여기서 하지 않는다.
   const smAt = main.indexOf("function showMain()");
   assert.ok(smAt >= 0, "showMain 이 없다");
   const sm = main.slice(smAt, main.indexOf("\n}\n", smAt));
-  assert.ok(!/selectedGatewayUrl\s*=/.test(sm), "준비 전 showMain 이 클라우드 로그인으로 직행한다 — 셀프호스팅 입구가 사라진다");
-  assert.match(sm, /if \(state\.ready \|\| state\.webOnly\) return showApp\(\)\.ok \? appWin : showWindow\(\);\s*return showWindow\(\);/, "준비 전에 마법사를 안 연다");
-  // [3·6] 클라우드 버튼 → 설치 흐름(#5650). 앱 안 계정 로그인(웹 화면만)으로 가면 이 PC 에 아무것도 안 깔린다.
+  assert.ok(!/selectedGatewayUrl\s*=[^=]/.test(sm), "showMain 이 클라우드 로그인으로 직행한다 — 셀프호스팅 입구가 사라진다");
+  assert.match(sm, /^function showMain\(\) \{\n  if \(!signedInOf\(state\)\) return showSignIn\(\);/, "로그인 전에 로그인 창을 안 연다");
+  assert.ok(!/state\.ready|webOnly|appReady/.test(sm), "showMain 이 이 컴퓨터 설정 상태로 창을 고른다");
+  // 앱 안에서 계정 로그인 화면만 여는 길(웹 화면 로그인)은 없다 — 로그인은 브라우저에서 한다.
   assert.ok(main.indexOf("function openAccountLogin()") < 0, "클라우드 버튼이 다시 웹 화면 로그인만 하는 길이 남아 있다");
   assert.ok(!/IPC\.ACCOUNT_LOGIN/.test(main), "계정 로그인만 하는 IPC 가 남아 있다");
   assert.equal(IPC.ACCOUNT_LOGIN, undefined);
-  // [4·5] 셀프호스팅 갈래 — 계정 미로그인일 때만 앞서 눌러 본 클라우드 선택을 지운다.
-  const obAt = main.indexOf("async function onboard(url)");
-  const ob = main.slice(obAt, main.indexOf("const c = await ensureCli", obAt));
-  assert.match(ob, /if \(selectedGatewayUrl === cloudUrl\(\) && !state\.accountLoggedIn\) selectedGatewayUrl = null;/, "셀프호스팅 설치 뒤에도 클라우드 로그인 화면이 열린다");
+  // 계정 선택은 계정 세션에 묶인다 — 세션이 없으면 지운다(회사 서버로 로그인한 사람의 화면이 계정 홈으로 바뀌지 않는다).
+  assert.match(main, /if \(!next\.accountLoggedIn && selectedGatewayUrl\) \{ selectedGatewayUrl = null;/, "계정 세션이 없어도 계정 선택이 남는다");
 });
 
-t("CL5 ★ 배선 — 로그인 버튼은 로그인만, 설치는 «이 컴퓨터 설정» 의 [설정하고 시작] 에서만(#5650)", () => {
+//  #5965 2026-12-07 «창은 하나»: [설정하고 시작] 은 설치 창이 아니라 워크스페이스 화면의 «이 컴퓨터 설정»(livelyDesktop.computer.setupApply)에 있다.
+//   지운 것: 설치 창의 화면 상태(setupPayload) · 날 실행 통로(IPC.RUN — onboardCloud) · 구 게이트웨이를 CLI 설치 흐름(onboard)으로 넘기던 갈래
+//   (브라우저 로그인을 모르는 옛 회사 서버는 이제 앱으로 로그인할 수 없다 — 서버를 올리라고 말한다. 보고서의 열린 결정).
+t("CL5 ★ 배선 — 로그인 단추는 로그인만, 설치는 «이 컴퓨터 설정» 의 setupApply 에서만(#5650)", () => {
   const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
-  // ★ 0.1.414~0.1.423 은 로그인 버튼이 웹 화면 로그인만 해서 PC 에 아무것도 안 깔렸다. 이제 로그인 → 설정 화면 → 고른 것 설치.
+  // ★ 0.1.414~0.1.423 은 로그인 버튼이 웹 화면 로그인만 해서 PC 에 아무것도 안 깔렸다. 이제 로그인 → 워크스페이스 화면 → 설정 칸에서 고른 것 설치.
   const cg = app.slice(app.indexOf('$("go-cloud").addEventListener'), app.indexOf("\n", app.indexOf('$("go-cloud").addEventListener')));
-  assert.match(cg, /window\.lively\.loginStart\("cloud"\)/, "클라우드 버튼이 로그인을 안 부른다");
-  assert.ok(!/accountLogin|run\(/.test(cg), "클라우드 버튼이 로그인 말고 다른 일을 한다");
-  assert.match(app, /window\.lively\.applySetup\(\{ harnesses:/, "[설정하고 시작] 이 고른 도구를 안 넘긴다");
+  assert.match(cg, /\(\) => login\("cloud"\)\);$/, "클라우드 단추가 로그인을 안 부른다");
+  assert.match(app, /const r = await api\.loginStart\(mode, url\);/, "로그인 함수가 메인의 로그인을 안 부른다");
+  assert.ok(!/applySetup|install|run\(/.test(app), "로그인 창이 설치를 부른다");
+  const pre = readFileSync(fileURLToPath(new URL("../preload/preload.cjs", import.meta.url)), "utf8");
+  assert.ok(!/applySetup|"lively:run"|skipSetup/.test(pre), "로그인 창 preload 에 설치 통로가 남아 있다");
+  assert.equal(IPC.RUN, undefined, "로그인 창 계약에 날 실행 통로가 남아 있다");
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
-  const ap = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function retrySetup("));
+  // 로그인은 아무것도 깔지 않는다 — 명령어 확보 · 설치 · 클라우드 설치를 부르지 않는다. 브라우저 로그인을 모르는 옛 서버는 사유를 말하고 끝낸다.
+  const ls = main.slice(main.indexOf("async function loginStart("), main.indexOf("function saveGatewayLogin("));
+  assert.ok(!/ensureCli\(|start\("|onboard/.test(ls), "로그인 단추가 설치를 돌린다");
+  assert.match(ls, /if \(!s0\.ok\) return fail\(s0\.unsupported && !cloud \? `\$\{s0\.error\}\\n서버를 최신 버전으로 올려 달라고 관리자에게 요청하세요\.` : s0\.error\);/, "옛 서버에 무엇을 해야 하는지 말하지 않는다");
+  const ap = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function computerSetupApply("));
   // 순서: 명령어 확보 → 로그인 저장(토큰은 env) → 도구 설치·연결 → 작업 폴더 → 노드
   const at = (k) => { const i = ap.indexOf(k); assert.ok(i >= 0, `applySetup 에 ${k} 가 없다`); return i; };
   assert.ok(at("ensureCli(") < at('start("login-token"'), "명령어보다 로그인 저장을 먼저 한다");
@@ -3329,20 +3530,9 @@ t("CL5 ★ 배선 — 로그인 버튼은 로그인만, 설치는 «이 컴퓨�
   assert.match(ap, /env: \{ LIVELY_TOKEN: login\.token \}/, "토큰을 env 로 넘기지 않는다");
   assert.ok(!/argv.*login\.token|login\.token.*argv/.test(ap), "토큰이 argv 로 샌다");
   assert.match(ap, /if \(!c\.ok\) \{ markRow\("cli", "fail"/, "명령어 확보 실패에서 멈추지 않는다");
-  // 렌더러로 가는 화면 상태엔 토큰이 없다
-  const sp = main.slice(main.indexOf("function setupPayload()"), main.indexOf("function setView("));
-  assert.ok(!/token/.test(sp), "화면 상태에 토큰을 싣는다");
-  // 구 게이트웨이(브라우저 로그인 미지원)는 종전 흐름으로 — 셀프호스팅 무회귀
-  const ls = main.slice(main.indexOf("async function loginStart("), main.indexOf("async function applySetup("));
-  assert.match(ls, /if \(s0\.unsupported && !cloud\) \{.*return onboard\(base\);/, "구 게이트웨이를 종전 흐름으로 안 보낸다");
-  // 종전 클라우드 흐름(onboardCloud)은 «고쳐야 할 때» 와 트레이가 계속 쓴다 — 노드까지 서야 한다.
-  const h = main.slice(main.indexOf("ipcMain.handle(IPC.RUN"));
-  const seg = h.slice(0, h.indexOf("ipcMain.handle(IPC.CANCEL"));
-  assert.ok(seg.includes('"setup-cloud"') && seg.includes("onboardCloud"), "메인이 클라우드 경로를 따로 몰지 않는다");
-  const fn = cloudFlow(main);
-  const guardAt = fn.indexOf("if (!r.ok) return r;");
-  assert.ok(guardAt >= 0, "설치 실패 가드가 없다 — 실패한 설치 위에 노드를 올린다");
-  assert.ok(guardAt < fn.indexOf("nextAfterSetup"), "실패했는데 노드를 세우려 한다");
+  // 웹(원격 페이지)으로 가는 진행 줄엔 토큰이 없다 — 줄은 setupRows 의 글과 사유뿐이고, 토큰은 env 로만 간다.
+  assert.ok(!/webProgress\([^\n]*token|markRow\([^\n]*token/.test(ap), "진행 줄에 토큰을 싣는다");
+  assert.equal(ap.split("login.token").length - 1, 1, "토큰이 env 말고 다른 데로도 간다");
 });
 
 // ── #3968 — 클라우드 경로가 **CLI 없는 PC** 에서 시작될 수 있어야 한다 ────────────
@@ -3352,35 +3542,37 @@ t("CL5 ★ 배선 — 로그인 버튼은 로그인만, 설치는 «이 컴퓨�
 //  #2044 가 없앤 닭-달걀(주소는 로그인해야 보이고, 로그인하려면 앱이 설치돼 있어야 한다)이 그대로 돌아온 자리다.
 //  ⚠ main.mjs 는 Electron 을 import 해 실행할 수 없다 — 이 파일 머리말의 원칙대로 **배선은 소스 구조로** 단언한다
 //   (기존 CL5·N2·GW15 와 같은 방식). 판단이 순수 모듈에 있는 축(E8~E12)은 아래에서 실제로 호출해 잰다.
-function cloudFlow(main) {
-  const at = main.indexOf("async function onboardCloud(");
-  assert.ok(at >= 0, "클라우드 흐름(onboardCloud)이 없다 — 버튼이 곧장 start() 로 가면 CLI 가드에 걸린다");
-  const end = main.indexOf("function askUser(", at);
+//  #5965 2026-12-07 «창은 하나»: 클라우드 흐름(onboardCloud)과 주소 흐름(onboard)은 설치 창과 함께 없어졌고, 설치는 «이 컴퓨터 설정» 의
+//   applySetup 한 곳이 한다(계정으로 들어온 워크스페이스 = 클라우드 · 회사 서버에 직접 로그인 = 그 서버). 지키는 것은 같다 —
+//   CLI 없는 PC 에서도 시작되고(CLI 가 필요한 어떤 start 보다 확보가 먼저), 받아 오는 곳은 경로가 정한다(새 PC 엔 저장된 주소가 없다).
+function setupFlow(main) {
+  const at = main.indexOf("async function applySetup(");
+  assert.ok(at >= 0, "설치 흐름(applySetup)이 없다");
+  const end = main.indexOf("async function computerSetupApply(", at);
   assert.ok(end > at, "흐름의 끝을 못 찾았다(테스트가 보는 경계가 깨졌다)");
   return main.slice(at, end);
 }
 
-t("CL6 ★ 클라우드 경로는 setup 전에 CLI 를 확보한다 — 주소를 묻는 막다른 길로 끝나지 않게 [E1·E4]", () => {
+t("CL6 ★ 설치는 CLI 가 필요한 어떤 작업보다 먼저 CLI 를 확보한다 — CLI 없는 PC 의 막다른 길이 없게 [E1·E4]", () => {
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
-  const fn = cloudFlow(main);
+  const fn = setupFlow(main);
   const ensureAt = fn.indexOf("ensureCli(");
-  const startAt = fn.indexOf('start("setup-cloud"');
-  assert.ok(ensureAt >= 0, "CLI 확보 단계가 없다 — CLI 없는 PC(=모든 최초 설치)에서 이 버튼은 무조건 실패한다");
-  assert.ok(startAt >= 0, "클라우드 설치를 부르지 않는다");
-  assert.ok(ensureAt < startAt, "setup 을 먼저 몬다 — 그러면 CLI 가드가 먼저 튕긴다");
-  assert.match(fn, /if \(!c\.ok\) return c;/, "CLI 확보 실패에서 멈추지 않는다 — 없는 CLI 위에 setup 을 올린다");
+  const firstStart = fn.search(/\bstart\("/);
+  assert.ok(ensureAt >= 0, "CLI 확보 단계가 없다 — CLI 없는 PC(=모든 최초 설치)에서 설치는 무조건 실패한다");
+  assert.ok(firstStart >= 0, "설치가 CLI 를 부르지 않는다");
+  assert.ok(ensureAt < firstStart, "CLI 작업을 먼저 몬다 — 그러면 start() 의 CLI 가드가 먼저 튕긴다");
+  assert.match(fn, /if \(!c\.ok\) \{ markRow\("cli", "fail", \{ reason: c\.error \}\); return finish\(\); \}/, "CLI 확보 실패에서 멈추지 않는다 — 없는 CLI 위에 설치를 올린다");
 });
 
-t("CL7 ★ 클라우드 부트스트랩 출처는 클라우드다 — 새 PC 엔 저장된 게이트웨이 주소가 없다 [E1·E3]", () => {
+t("CL7 ★ 부트스트랩 출처는 경로가 정한다 — 계정(클라우드)이면 클라우드, 회사 서버면 그 서버. 저장된 게이트웨이 주소를 보지 않는다 [E1·E3]", () => {
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
-  const fn = cloudFlow(main);
-  assert.match(fn, /cloudUrl\(\)/, "클라우드 주소를 안 쓴다");
-  assert.match(fn, /ensureCli\(\{\s*url,\s*cloud:\s*true\s*\}\)/, "클라우드 출처가 명시되지 않았다");
+  const fn = setupFlow(main);
+  assert.match(fn, /ensureCli\(\{ url: login\.cloud \? cloudUrl\(\) : login\.gateway, cloud: login\.cloud \}\)/, "클라우드 경로가 클라우드에서 받지 않는다(또는 출처를 명시하지 않는다)");
+  assert.match(fn, /login = \{ cloud: true, gateway: g\.gateway, token: g\.token \};/, "계정 경로를 클라우드로 표시하지 않는다");
+  assert.match(fn, /login = \{ cloud: false, gateway: target\.gateway, token \};/, "회사 서버 경로가 그 서버 주소를 안 쓴다 [E5]");
   assert.ok(!/state\.gatewayUrl/.test(fn), "저장된 게이트웨이 주소를 본다 — 새 PC 엔 그 값이 null 이라 제자리다");
-  // 확보 단계는 **한 벌**이어야 한다(두 벌이 되면 한쪽만 낡는다). 주소 경로도 같은 함수를 쓴다.
-  const on = main.slice(main.indexOf("async function onboard("), main.indexOf("async function onboardCloud("));
-  assert.ok(on.includes("ensureCli("), "주소 경로가 CLI 확보를 따로 구현한다 — 단계가 두 벌이 됐다");
-  assert.match(on, /ensureCli\(\{ url: gw, cloud: false \}\)/, "주소 경로가 사람이 넣은 주소를 안 쓴다 [E5]");
+  // 확보 단계는 **한 벌**이어야 한다(두 벌이 되면 한쪽만 낡는다) — 부르는 자리도 설치 흐름 하나뿐이다.
+  assert.equal(main.split("ensureCli(").length - 1, 2, "CLI 확보를 부르는 자리가 둘 이상이다(선언 + 설치 흐름 하나여야 한다)");
   // '쓸 수 있는 CLI' 판정(P2)은 확보 단계 안에 한 자리로 있어야 한다.
   //  ⚠ 함수 전체에서 낱말만 찾으면 **공허하다** — `cliOutdated` 는 라벨 계산·재측정에도 나온다(실측 mutation M3:
   //   건너뛰기 조건을 `if (existing)` 으로 깎았는데 GREEN 이었다). 건너뛰는 **그 조건식**만 본다.
@@ -3523,19 +3715,34 @@ t("SU6 ★ 내부 작업은 렌더러가 못 부른다 · 도구 목록은 허�
   assert.match(main, /if \(!RUN_KINDS\.includes\(kind\) && !\(internal && INTERNAL_KINDS\.includes\(kind\)\)\) return \{ ok: false/, "start() 가 내부 작업을 외부 요청에서 막지 않는다");
 });
 
-t("SU7 배선 — 새 채널이 메인·preload·렌더러에 다 있다", () => {
+//  #5965 2026-12-07 «창은 하나»: 로그인 창에 남은 채널은 로그인뿐이다. 설치 화면의 채널(LOGIN_RESET · REDETECT · PICK_FOLDER ·
+//   APPLY_SETUP · SKIP_SETUP · SETUP)과 화면(scr-setup · running · done · partial · home) · 도구 로고는 그 화면과 함께 없앴다 —
+//   도구를 고르는 일은 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다(웹 쪽 자산).
+t("SU7 ★ 배선 — 로그인 창의 채널은 로그인뿐이고, 메인 · preload · 렌더러가 같은 것을 본다(설치 화면의 채널 · 함수는 없다)", () => {
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
   const pre = readFileSync(fileURLToPath(new URL("../preload/preload.cjs", import.meta.url)), "utf8");
-  for (const k of ["LOGIN_START", "LOGIN_CANCEL", "LOGIN_REOPEN", "LOGIN_RESET", "REDETECT", "PICK_FOLDER", "APPLY_SETUP", "SKIP_SETUP"]) {
-    assert.match(main, new RegExp(`ipcMain\\.handle\\(IPC\\.${k},`), `메인에 ${k} 핸들러가 없다`);
-    assert.ok(pre.includes(`"${IPC[k]}"`), `preload 에 ${k} 채널이 없다`);
+  const SIGNIN = ["GATEWAY_ADVICE", "GET_STATE", "LOGIN_CANCEL", "LOGIN_REOPEN", "LOGIN_START", "SIGNIN"];
+  assert.deepEqual(Object.keys(IPC).sort(), SIGNIN, "로그인 창 계약에 로그인 말고 다른 채널이 있다");
+  for (const k of SIGNIN) {
+    assert.ok(pre.includes(`${k}: "${IPC[k]}"`), `preload 에 ${k} 채널이 없다(또는 값이 계약과 다르다)`);
+    if (k === "SIGNIN") assert.match(main, /send\(IPC\.SIGNIN, signinPayload\(\)\)/, "메인이 로그인 창에 화면 상태를 안 민다");
+    else assert.match(main, new RegExp(`ipcMain\\.handle\\(IPC\\.${k},`), `메인에 ${k} 핸들러가 없다`);
   }
-  assert.ok(pre.includes(`"${IPC.SETUP}"`), "preload 가 설정 화면 상태를 안 받는다");
+  //  노출 함수는 정확히 여섯 — 하나라도 늘면 이 창(로컬 화면이지만)에서 CLI 로 가는 길이 생길 수 있다.
+  const exp = pre.slice(pre.indexOf('exposeInMainWorld("lively"'));
+  assert.deepEqual([...exp.matchAll(/^ {2}(\w+): /gm)].map((m) => m[1]).sort(),
+    ["gatewayAdvice", "getState", "loginCancel", "loginReopen", "loginStart", "onSignin"], "로그인 창 preload 의 함수가 계약과 다르다");
+  for (const k of ["LOGIN_RESET", "REDETECT", "PICK_FOLDER", "APPLY_SETUP", "SKIP_SETUP", "SETUP", "RUN", "ANSWER", "STATE", "OPEN_APP", "APPLY_UPDATE", "CLEANUP_STALE"]) {
+    assert.ok(!new RegExp(`\\bIPC\\.${k}\\b`).test(main), `메인에 없앤 채널 IPC.${k} 가 남아 있다`);
+  }
+  //  렌더러가 찾는 요소는 전부 html 에 있다 — 없으면 그 줄에서 던져 로그인 창이 빈 화면이 된다.
   const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
-  for (const id of HARNESS_ORDER) assert.ok(existsSyncReal(fileURLToPath(new URL(`../renderer/logos/${id}.svg`, import.meta.url))), `${id} 로고가 없다`);
-  for (const id of ["scr-start", "scr-server", "scr-wait", "scr-setup", "scr-running", "scr-done", "scr-partial", "scr-home"]) assert.match(html, new RegExp(`id="${id}"`), `${id} 화면이 없다`);
-  // 로고 SVG 에 스크립트가 없다(img 로 싣지만 파일 자체도 깨끗해야 한다)
-  for (const id of HARNESS_ORDER) assert.ok(!/<script|on\w+=/i.test(readFileSync(fileURLToPath(new URL(`../renderer/logos/${id}.svg`, import.meta.url)), "utf8")), `${id} 로고에 스크립트`);
+  const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
+  const ids = new Set([...app.matchAll(/\$\("([\w-]+)"\)/g)].map((m) => m[1]));
+  for (const s of ["start", "server", "wait"]) ids.add(`scr-${s}`);
+  assert.ok(ids.size >= 15, `렌더러가 찾는 요소를 못 셌다(${ids.size})`);
+  for (const id of ids) assert.match(html, new RegExp(`id="${id}"`), `로그인 창 html 에 ${id} 가 없다`);
+  assert.ok(!existsSyncReal(fileURLToPath(new URL("../renderer/logos", import.meta.url))), "없앤 설치 화면의 도구 로고가 남아 있다");
 });
 
 // ── 창 숨기기 (#5791) — ⌘W 로 닫으면 까만 화면만 남던 것 ──────────────────────────────
@@ -3613,14 +3820,444 @@ t("WH5 없는 창 · 전환 중에 없어진 창은 건드리지 않는다", () 
   assert.equal(w.hides, 0, "없어진 창에 hide — Electron 은 여기서 던진다");
 });
 
-t("WH6 배선 — 앱 창 · 마법사 창 숨기기가 전부 hideWindow 를 거친다(⌘W 의 close 포함)", () => {
+//  #5965 2026-12-07 «창은 하나»: 설치 창(마법사)이 로그인 창으로 바뀌었다. 로그인 창은 크기를 바꾸지 않는 작은 창이라 자리를 기억하지 않는다
+//   (saveBounds 를 뺐다 — 없앤 동작). 숨기기 규약은 그대로다.
+t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hideWindow 를 거친다(⌘W 의 close 포함)", () => {
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
   assert.match(main, /import \{ hideWindow \} from "\.\/window-hide\.mjs";/);
   assert.doesNotMatch(main, /\b(win|appWin)\.hide\(\)/, "전체화면을 안 풀고 바로 숨기는 자리가 남았다");
   assert.match(main, /appWin\.on\("close", \(e\) => \{ saveAppBounds\(\); if \(!quitting\) \{ e\.preventDefault\(\); hideWindow\(appWin\); \} \}\);/,
-    "앱 창 close(⌘W)가 hideWindow 를 안 거친다");
-  assert.match(main, /win\.on\("close", \(e\) => \{ saveBounds\(\); if \(!quitting\) \{ e\.preventDefault\(\); hideWindow\(win\); \} \}\);/,
-    "마법사 창 close 가 hideWindow 를 안 거친다");
+    "워크스페이스 창 close(⌘W)가 hideWindow 를 안 거친다");
+  assert.match(main, /\bwin\.on\("close", \(e\) => \{ if \(!quitting\) \{ e\.preventDefault\(\); hideWindow\(win\); \} \}\);/,
+    "로그인 창 close 가 hideWindow 를 안 거친다");
+  assert.match(main, /function hideSignIn\(\) \{ if \(win && !win\.isDestroyed\(\) && win\.isVisible\(\)\) hideWindow\(win\); \}/, "로그인 창을 내리는 자리가 hideWindow 를 안 거친다");
+});
+
+// ── TM. 트레이 — 로그인 축 × 이 컴퓨터 설정 축 (#5965 2026-12-07 «창은 하나») ─────────────────────
+//  두 축을 섞지 않는다: 로그인 안 된 사람의 할 일은 로그인 하나, 로그인된 사람은 설정 → 노드.
+//  | #   | 상태                                                    | 할 일 항목                         | open        | settings |
+//  | TM1 | 로그인 안 됨(빈 · 설치만 됨 · 노드가 돈다 · 주소 없는 토큰) | signin «로그인…»                   | 창 열기      | 없음 |
+//  | TM2 | 로그인 안 됨 · 이 컴퓨터의 토큰이 거부됨                    | signin «다시 로그인…»              | 창 열기      | 없음 |
+//  | TM3 | 로그인됨 · 설정 전 / 구 CLI / 못 띄우는 CLI / 연결 거부      | setup(문구가 진단)                  | 라이블리 열기 | 없음 |
+//  | TM4 | 로그인됨 · 설정 끝 · 노드 실행 / 정지 / 좀비                 | node-stop / node-start / 다시 시작+정지 | 라이블리 열기 | 있음 |
+//  | TM5 | 작업 중                                                  | 할 일 항목이 전부 잠긴다              |             |      |
+{
+  const ACTIONS = ["signin", "setup", "node-start", "node-stop"];
+  const acts = (m) => m.filter((x) => ACTIONS.includes(x.id)).map((x) => x.id);
+  const item = (m, id) => m.find((x) => x.id === id);
+  const GWX = "https://acme.app.lvly.io";
+  const READY = { accountLoggedIn: true, cliFound: true, loggedIn: true, kitInstalled: true, gatewayUrl: GWX, nodeRegistered: true };
+  const SIGNED_OUT = [{}, { cliFound: true, kitInstalled: true }, { cliFound: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true, nodeConnected: true, nodeDaemon: true }, { loggedIn: true, cliFound: true, kitInstalled: true }];
+  const NOT_READY = [
+    [{ accountLoggedIn: true }, "이 컴퓨터 설정…", "이 컴퓨터 설정 전"],
+    [{ loggedIn: true, gatewayUrl: GWX }, "이 컴퓨터 설정…", "이 컴퓨터 설정 전"],
+    [{ accountLoggedIn: true, cliFound: true, cliOutdated: true }, "라이블리 업데이트…", "라이블리 CLI 업데이트 필요"],
+    [{ accountLoggedIn: true, cliFound: true, cliBroken: "spawn EINVAL" }, "라이블리 다시 설치…", "라이블리 CLI 를 실행할 수 없음"],
+    [{ ...READY, tokenRejected: true }, "이 컴퓨터 다시 연결…", "이 컴퓨터 연결 만료 — 다시 설정 필요"],
+  ];
+  const READY_ROWS = [
+    [{ ...READY, nodeRunning: true, nodeConnected: true }, ["node-stop"], null],
+    [{ ...READY, accountLoggedIn: false, nodeRunning: true, nodeConnected: true }, ["node-stop"], null],
+    [{ ...READY, nodeRunning: false, nodeConnected: false }, ["node-start"], "노드 시작"],
+    [{ ...READY, nodeRunning: true, nodeConnected: false }, ["node-start", "node-stop"], "노드 다시 시작"],
+  ];
+
+  t("TM1 ★ 로그인 안 된 사람 — 할 일은 «로그인…» 하나뿐이다(설치 · 노드 · 설정 칸 문이 없다), 이 PC 에 무엇이 깔려 있든", () => {
+    for (const s of SIGNED_OUT) {
+      const m = trayMenuModel(s);
+      assert.deepEqual(acts(m), ["signin"], JSON.stringify(s));
+      assert.equal(item(m, "signin").label, "로그인…");
+      assert.equal(item(m, "open").label, "창 열기");
+      assert.ok(!item(m, "settings"), `로그인 안 된 사람에게 설정 칸 문을 준다: ${JSON.stringify(s)}`);
+      assert.equal(m[0].label, "로그인 필요", JSON.stringify(s));
+    }
+  });
+
+  t("TM2 거부된 토큰만 가진 사람 — «다시 로그인…» 이고 상태는 만료라고 말한다", () => {
+    const m = trayMenuModel({ loggedIn: true, gatewayUrl: GWX, tokenRejected: true, cliFound: true, kitInstalled: true, nodeRegistered: true, nodeRunning: true });
+    assert.deepEqual(acts(m), ["signin"]);
+    assert.equal(item(m, "signin").label, "다시 로그인…");
+    assert.equal(m[0].label, "로그인 만료 — 다시 로그인 필요");
+    assert.ok(!item(m, "settings"));
+  });
+
+  t("TM3 ★ 로그인됐지만 이 컴퓨터 설정 전 — 할 일은 설정 하나(문구가 곧 진단), 로그인을 다시 시키지 않는다", () => {
+    for (const [s, label, status] of NOT_READY) {
+      const m = trayMenuModel(s);
+      assert.deepEqual(acts(m), ["setup"], JSON.stringify(s));
+      assert.equal(item(m, "setup").label, label, JSON.stringify(s));
+      assert.equal(m[0].label, status, JSON.stringify(s));
+      assert.equal(item(m, "open").label, "라이블리 열기", "로그인된 사람에게 '창 열기'(로그인 창)라고 한다");
+      assert.ok(!item(m, "settings"), "같은 문(설정 칸)을 두 번 그린다 — 설정 전엔 위의 할 일 항목이 그 문이다");
+    }
+  });
+
+  t("TM4 로그인 · 설정 끝 — 노드 항목(실행 / 정지 / 좀비) + 설정 칸 문, 로그인 · 설치 항목은 없다", () => {
+    for (const [s, want, startLabel] of READY_ROWS) {
+      const m = trayMenuModel(s);
+      assert.deepEqual(acts(m), want, JSON.stringify(s));
+      if (startLabel) assert.equal(item(m, "node-start").label, startLabel);
+      assert.equal(item(m, "settings")?.label, "설치·노드 설정…", "갖춰진 뒤 설정 칸으로 가는 문이 없다");
+      assert.equal(item(m, "open").label, "라이블리 열기");
+    }
+  });
+
+  t("TM5 작업 중엔 할 일 항목이 전부 잠긴다(어느 칸이든) — 설치 도중 또 누르면 CLI 두 개가 겹친다", () => {
+    for (const s of [...SIGNED_OUT, ...NOT_READY.map((r) => r[0]), ...READY_ROWS.map((r) => r[0])]) {
+      const m = trayMenuModel({ ...s, busy: true });
+      for (const x of m.filter((y) => ACTIONS.includes(y.id))) assert.equal(x.enabled, false, `${x.id} 가 작업 중에 눌린다: ${JSON.stringify(s)}`);
+      for (const x of trayMenuModel(s).filter((y) => ACTIONS.includes(y.id))) assert.equal(x.enabled, true, `${x.id} 가 평소에 잠겨 있다`);
+    }
+  });
+}
+
+// ── CB. «이 컴퓨터 설정» 다리 (#5965 2026-12-07 «창은 하나» · computer-bridge.mjs) ─────────────────
+//  원격 페이지(워크스페이스 화면)에 이 컴퓨터를 움직이는 다리를 준다 — 규칙은 셋: ① 출처가 먼저 ② 페이지가 주는 값은 둘뿐이고 꼴을 강제
+//  ③ 까는 동작 · 여는 동작은 네이티브 확인([취소] 가 기본) ④ 돌려주는 글에 토큰 · 세션 · 경로가 없다.
+{
+  const GWX = "https://acme.app.lvly.io";
+  const TOK = ["lvt", "ABCDEFGHIJKLmnop_1234"].join("_");   // 토큰 꼴(시험값 — 조각으로 이어 시크릿 스캔의 오인을 피한다)
+  const MASK = "lv…(가림)";
+
+  await ta("CB1 ★ 출처 확인이 먼저다 — 게이트웨이 출처가 아니면(참이 아닌 값 · 판정 예외 포함) 동작을 부르기도 전에 거절한다", async () => {
+    let calls = 0;
+    const fn = (a) => { calls++; return { got: a }; };
+    for (const verdict of [false, undefined, null, 1, "true", {}]) {
+      const seen = [];
+      const h = computerHandler((e) => { seen.push(e); return verdict; }, fn);
+      await assert.rejects(() => h({ sender: "x" }, { tools: ["claude"] }), (e) => e.message === NOT_GATEWAY, String(verdict));
+      assert.deepEqual(seen, [{ sender: "x" }], "보낸 프레임으로 판정하지 않는다");
+    }
+    await assert.rejects(() => computerHandler(() => { throw new Error("boom"); }, fn)({}, null));
+    assert.equal(calls, 0, "출처가 아닌데 동작을 불렀다");
+    assert.deepEqual(await computerHandler(() => true, fn)({}, { on: true }), { got: { on: true } });
+    assert.equal(calls, 1);
+  });
+
+  t("CB2 ★ 설정할 도구 목록 — 허용 목록만. 모르는 id 가 하나라도 있으면 통째로 거절, 32개 초과 · 글자 아님 · 빈 목록도 거절, 순서는 화면 순서", () => {
+    assert.deepEqual(parseSetupTools({ tools: ["codex", "claude", "claude"] }), { ok: true, tools: ["claude", "codex"] });
+    assert.deepEqual(parseSetupTools({ tools: [...HARNESS_ORDER].reverse() }), { ok: true, tools: [...HARNESS_ORDER] });
+    const r = parseSetupTools({ tools: ["claude", "rm -rf /"] });
+    assert.equal(r.ok, false); assert.ok(!("tools" in r), "모르는 id 를 빼고 나머지를 통과시켰다");
+    assert.match(r.error, /알 수 없는 AI/);
+    assert.equal(parseSetupTools({ tools: ["claude", ""] }).ok, false, "preload 가 글자 아닌 값을 바꾼 빈 글을 빼고 통과시켰다");
+    for (const bad of [{ tools: Array(33).fill("claude") }, { tools: ["claude", 1] }, { tools: ["claude", null] }, { tools: [["claude"]] }, { tools: "claude" }, { tools: null }, {}, null, undefined, "claude", ["claude"], 42]) {
+      assert.deepEqual(parseSetupTools(bad), { ok: false, error: "연결할 AI 도구 목록이 올바르지 않습니다." }, JSON.stringify(bad));
+    }
+    assert.deepEqual(parseSetupTools({ tools: Array(32).fill("claude") }), { ok: true, tools: ["claude"] }, "32개(경계)를 거절했다");
+    assert.deepEqual(parseSetupTools({ tools: [] }), { ok: false, error: "연결할 AI 도구를 하나 이상 고르세요." });
+    assert.deepEqual(parseSetupTools({ tools: ["claude"], path: "/etc", cmd: "rm" }), { ok: true, tools: ["claude"] }, "다른 칸을 읽었다");
+  });
+
+  t("CB3 ★ 자동 시작 값 — boolean 그 값만. \"false\" · 1 · null 을 참 · 거짓으로 읽지 않는다", () => {
+    assert.deepEqual(parseAutolaunch({ on: true }), { ok: true, on: true });
+    assert.deepEqual(parseAutolaunch({ on: false }), { ok: true, on: false });
+    for (const bad of [{ on: "false" }, { on: "true" }, { on: 1 }, { on: 0 }, { on: null }, {}, null, undefined, true, "true", [true], { on: [true] }]) {
+      assert.equal(parseAutolaunch(bad).ok, false, JSON.stringify(bad));
+    }
+  });
+
+  t("CB4 ★ 페이지로 가는 상태(ComputerState) — 계약의 칸뿐이고 토큰 · 세션 · 파일 경로가 없다", () => {
+    const st = {
+      cliPath: "/Users/someone/.lively/bin/lively", cliFound: true, cliBroken: "spawn /Users/someone/.lively/bin/lively EINVAL", loggedIn: true, kitInstalled: true,
+      gatewayUrl: GWX, token: TOK, accountSession: "SESSION-SECRET-0002", appVersion: "0.1.500", kitVersion: "1.2.3",
+      harnessWired: { claude: true, codex: "yes", evil: true }, nodeRegistered: true, nodeRunning: true, nodeConnected: true, appAutoLaunch: true, setupSkipped: true, cliAccount: "x",
+    };
+    const cs = computerStateOf({ state: st, detected: ["claude", "cursor", "evil"], busy: "setup", account: "me@x.co" });
+    assert.deepEqual(Object.keys(cs).sort(), ["account", "appVersion", "autolaunch", "busy", "cli", "gatewayUrl", "kitVersion", "node", "setup", "tools"]);
+    const json = JSON.stringify(cs);
+    for (const secret of [TOK, "SESSION-SECRET", "/Users/someone", ".lively"]) assert.ok(!json.includes(secret), `상태에 실렸다: ${secret}`);
+    assert.deepEqual(cs.cli, { found: true, outdated: false, broken: true }, "못 띄우는 CLI 의 사유(경로가 든 글)를 그대로 싣는다");
+    assert.deepEqual(cs.setup, { done: false, skipped: true });
+    assert.deepEqual(cs.tools.map((x) => x.id), HARNESS_ORDER, "모르는 도구가 끼었다(또는 화면 순서가 아니다)");
+    assert.deepEqual(cs.tools.find((x) => x.id === "claude"), { id: "claude", label: HARNESS_LABEL.claude, detected: true, installed: true });
+    assert.deepEqual(cs.tools.find((x) => x.id === "codex"), { id: "codex", label: HARNESS_LABEL.codex, detected: false, installed: false }, "참이 아닌 연결을 연결됐다고 한다");
+    assert.equal(cs.tools.find((x) => x.id === "cursor").detected, true);
+    assert.deepEqual([cs.gatewayUrl, cs.account, cs.busy, cs.autolaunch, cs.appVersion, cs.kitVersion], [GWX, "me@x.co", "setup", true, "0.1.500", "1.2.3"]);
+    //  끝났으면 «건너뜀» 이 아니다 · 모르는 값은 지어내지 않는다
+    assert.deepEqual(computerStateOf({ state: { ...st, cliBroken: null } }).setup, { done: true, skipped: false });
+    assert.deepEqual(computerStateOf({ state: {} }), {
+      appVersion: "", kitVersion: null, cli: { found: false, outdated: false, broken: false }, setup: { done: false, skipped: false },
+      tools: HARNESS_ORDER.map((id) => ({ id, label: HARNESS_LABEL[id], detected: false, installed: false })),
+      node: { running: false, connected: null }, autolaunch: false, gatewayUrl: null, account: null, busy: null,
+    });
+  });
+
+  t("CB5 ★ 네이티브 확인 창 — 셋 다 기본 단추는 [취소], 설정 창은 밟을 걸음을 전부 적는다(페이지가 준 글은 없다)", () => {
+    const rows = setupRows({ tools: ["claude", "codex"], detected: ["claude"], cliUsable: false, workRoot: "~/workspace", node: true });
+    const specs = [setupConfirmSpec({ rows, target: "acme.app.lvly.io" }), kitUpdateConfirmSpec({ kitVersion: "1.2.3" }), nodeStartConfirmSpec({ target: "acme.app.lvly.io" })];
+    for (const s of specs) {
+      assert.equal(s.type, "question"); assert.equal(s.buttons.length, 2);
+      assert.equal(s.buttons[1], "취소"); assert.equal(s.defaultId, 1, "엔터 한 번으로 설치가 시작된다"); assert.equal(s.cancelId, 1);
+      assert.match(s.detail, /직접 누른 것이 아니라면 \[취소\] 를 누르세요\.$/, "페이지가 청한 일이라는 말이 없다");
+    }
+    for (const r of rows) assert.ok(specs[0].detail.includes(`· ${r.label}`), `확인 창에 안 적은 걸음: ${r.label}`);
+    assert.match(specs[0].detail, /^연결할 워크스페이스: acme\.app\.lvly\.io\n/);
+    assert.match(specs[1].detail, /지금 버전: 1\.2\.3/); assert.doesNotMatch(kitUpdateConfirmSpec({ kitVersion: null }).detail, /지금 버전/);
+    assert.match(specs[2].detail, /acme\.app\.lvly\.io 워크스페이스에서 이 컴퓨터로 세션을 열고/);
+    assert.match(nodeStartConfirmSpec({ target: "" }).detail, /연결된 워크스페이스에서/);
+  });
+
+  t("CB6 설정의 걸음(setupRows) — 없는 도구만 설치 줄, 연결 · 작업 폴더 · (노드) 순, 처음엔 전부 대기", () => {
+    const rows = setupRows({ tools: ["claude", "codex", "cursor"], detected: ["codex"], cliUsable: true, workRoot: "~/workspace", node: true });
+    assert.deepEqual(rows.map((r) => r.id), ["cli", "install:claude", "install:cursor", "connect", "workroot", "node"]);
+    assert.ok(rows.every((r) => r.status === "wait"));
+    assert.equal(rows[0].label, "라이블리 명령어 확인 · 로그인 저장");
+    assert.equal(setupRows({ tools: ["claude"], detected: [], cliUsable: false, workRoot: "~/w", node: false })[0].label, "라이블리 명령어 설치 · 로그인 저장");
+    assert.deepEqual(rows.filter((r) => r.harness).map((r) => r.harness), ["claude", "cursor"]);
+    assert.equal(rows.find((r) => r.id === "connect").label, `AI 도구 연결 · ${["claude", "codex", "cursor"].map((h) => HARNESS_LABEL[h]).join(", ")}`);
+    assert.equal(rows.find((r) => r.id === "workroot").label, "작업 폴더 등록 · ~/workspace");
+    assert.deepEqual(setupRows({ tools: ["claude"], detected: ["claude"], cliUsable: true, workRoot: "~/w", node: false }).map((r) => r.id), ["cli", "connect", "workroot"], "노드를 안 켜는데 노드 줄을 그린다");
+  });
+
+  t("CB7 ★ 웹으로 가는 글은 전부 토큰 꼴을 가린다 — 진행 줄 · 걸음 사유 · 로그 · 실패 사유 · 결과 · 로그 꼬리", () => {
+    const step = progressOfCliEvent({ t: "step", id: "login", label: `토큰 ${TOK} 저장`, status: "done" });
+    assert.deepEqual(step, { step: "login", text: `토큰 ${MASK} 저장 — 완료` });
+    assert.deepEqual(progressOfCliEvent({ t: "notice", message: `x ${TOK}` }), { step: "notice", text: `x ${MASK}` });
+    for (const e of [{ t: "prompt", id: "p" }, { t: "start" }, { t: "end", ok: true }, { t: "result", result: { token: TOK } }, { t: "notice" }, null, "x"]) assert.equal(progressOfCliEvent(e), null, JSON.stringify(e));
+    assert.equal(progressOfCliEvent({ t: "step", id: "x".repeat(200) }).step.length, 80);
+    assert.deepEqual(progressOfRow({ id: "cli", label: "명령어", status: "fail", reason: `401 ${TOK}` }), { step: "cli", text: `명령어 — 실패: 401 ${MASK}` });
+    assert.deepEqual(progressOfRow({ id: "cli", label: "명령어", status: "done", reason: TOK }), { step: "cli", text: "명령어 — 완료" }, "실패가 아닌 줄에 사유를 싣는다");
+    for (const r of [null, { label: "x" }]) assert.equal(progressOfRow(r), null);
+    assert.deepEqual(progressOfLog({ line: `Bearer ${TOK}` }), { step: "log", text: `Bearer ${MASK}` });
+    assert.deepEqual(progressOfLog(TOK), { step: "log", text: MASK });
+    for (const l of ["  ", "", null, { line: 3 }]) assert.equal(progressOfLog(l), null);
+    assert.equal(progressOfLog("xy ".repeat(1700)).text.length, 2000, "한 줄의 길이를 안 줄인다");   // 띄어 쓴 긴 줄(한 덩어리면 비밀 꼴로 가려진다 — 아래)
+    assert.equal(progressOfLog("lv_short is fine").text, "lv_short is fine", "토큰이 아닌 짧은 글까지 가린다");
+    assert.deepEqual(progressOfError(`login failed ${TOK}`), { step: "error", text: `login failed ${MASK}` });
+    assert.deepEqual(progressOfError(new Error(`boom ${TOK}`)), { step: "error", text: `boom ${MASK}` });
+    assert.deepEqual(progressOfError(COMPUTER_BUSY), { step: "error", text: COMPUTER_BUSY });
+    //  접두 없는 긴 비밀(계정 세션 서명 · 1회용 넘김 코드 = base64url 43자 이상) — 가린다. 43자 미만(커밋 40자 · uuid)은 그대로.
+    const LONG = ["Q2xhdWRl", "U2Vzc2lvbl9zaWduYXR1cmVf", "MTIzNDU2Nzg5MA_-x"].join("");   // 49자(시험값 — 조각으로 이어 시크릿 스캔 오인을 피한다)
+    assert.equal(LONG.length, 49);
+    assert.equal(progressOfLog(`exchange failed code=${LONG} end`).text, "exchange failed code=(가림) end");
+    assert.equal(progressOfError(`sid ${LONG.slice(0, 43)}`).text, "sid (가림)");
+    const SHA = "0123456789abcdef0123456789abcdef01234567", UUID = "b86cf057-e355-4f3d-b3e0-59fed04e883d";
+    assert.equal(progressOfLog(`commit ${SHA} ws ${UUID}`).text, `commit ${SHA} ws ${UUID}`, "짧은 식별자까지 가린다");
+    assert.equal(progressOfLog(`x ${LONG.slice(0, 42)}`).text, `x ${LONG.slice(0, 42)}`, "42자를 가린다(경계)");
+    for (const e of ["", "  ", null, undefined, {}]) assert.equal(progressOfError(e), null, String(e));
+    assert.deepEqual(setupResultOf([{ label: "A", status: "fail", reason: `x ${TOK}` }, { label: "B", status: "fail" }, { label: "C", status: "done" }]), { ok: false, error: `A: x ${MASK}\nB: 실패했습니다.` });
+    assert.deepEqual(setupResultOf([{ status: "done" }, { status: "skip" }]), { ok: true });
+    const tail = `line1\nauth ${TOK}\n${"y ".repeat(1500)}`;   // 띄어 쓴 긴 꼬리(한 덩어리면 비밀 꼴로 가려진다)
+    assert.equal(logTailOf(tail), `line1\nauth ${MASK}\n${"y ".repeat(1500)}`, "로그 꼬리의 토큰을 안 가리거나 · 꼬리를 또 자른다");
+    assert.equal(logTailOf(null), "");
+  });
+
+  t("CB8 점검 · 키트 업데이트 결과 — 권고는 실패가 아니다, CLI 가 실패라 하면 실패, 사유는 가린다", () => {
+    const r = { ok: true, result: { checks: [{ name: "CLI", pass: true }, { name: "PATH", pass: false, advisory: true, detail: "d", fix: "f" }, null] } };
+    assert.deepEqual(doctorReport(r), { ok: true, text: "✓ CLI\n! PATH — d\n    → f" });
+    const bad = doctorReport({ ok: true, result: { checks: [{ name: "노드", pass: false, fix: `lively login ${TOK}` }] } });
+    assert.equal(bad.ok, false); assert.equal(bad.text, `✗ 노드\n    → lively login ${MASK}`);
+    assert.equal(doctorReport({ ok: false, result: { checks: [{ name: "a", pass: true }] } }).ok, false, "CLI 가 실패라 했는데 통과로 그린다");
+    assert.deepEqual(doctorReport({ ok: false, error: `x ${TOK}` }), { ok: false, text: `x ${MASK}` });
+    assert.deepEqual(doctorReport(null), { ok: false, text: "점검 결과를 읽지 못했습니다." });
+    assert.deepEqual(kitUpdateReport({ ok: true }, "1.2.3"), { ok: true, text: "키트를 업데이트했습니다. (버전 1.2.3)" });
+    assert.deepEqual(kitUpdateReport({ ok: true }, null), { ok: true, text: "키트를 업데이트했습니다." });
+    assert.deepEqual(kitUpdateReport({ ok: false, error: `x ${TOK}` }, "1.2.3"), { ok: false, text: `x ${MASK}` });
+    assert.deepEqual(kitUpdateReport(null), { ok: false, text: "키트를 업데이트하지 못했습니다." });
+  });
+
+  t("CB9 앱 업데이트 확인의 답 — 받아 둠(ready) > 설치 준비 중(staging) > 끔(disabled) > 실패(error) / 최신(latest)", () => {
+    assert.deepEqual(updateCheckStatus({ enabled: true, ready: "0.1.9", downloaded: "0.1.9", failed: true }), { status: "ready", version: "0.1.9" });
+    assert.deepEqual(updateCheckStatus({ enabled: false, ready: "0.1.9" }), { status: "ready", version: "0.1.9" }, "받아 둔 것이 있는데 끔이라고 한다");
+    assert.deepEqual(updateCheckStatus({ enabled: true, ready: null, downloaded: "0.2.0", failed: true }), { status: "staging", version: "0.2.0" });
+    assert.deepEqual(updateCheckStatus({ enabled: false, failed: true }), { status: "disabled" });
+    assert.deepEqual(updateCheckStatus({ enabled: true, failed: true }), { status: "error" });
+    assert.deepEqual(updateCheckStatus({ enabled: true, failed: false }), { status: "latest" });
+    assert.deepEqual(updateCheckStatus({}), { status: "disabled" });
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    assert.match(main, /updateCheckStatus\(\{ enabled: !!\(r && r\.enabled\), failed: !!\(r && r\.failed\), ready: updateReady, downloaded: updateDownloaded \}\)/, "확인 결과를 판정에 그대로 안 넘긴다");
+  });
+
+  t("CB10 트레이의 «이 컴퓨터 설정…» 알림 — 그 워크스페이스 화면이 다 실렸을 때만 보내고, 오래된 알림은 버린다", () => {
+    const base = { pendingAt: 1000, now: 2000, loading: false, pageUrl: `${GWX}/ui/#/home`, gatewayOrigin: GWX, onAccountHome: false };
+    assert.equal(openSettingsPlan(base), "send");
+    assert.equal(openSettingsPlan({ ...base, now: 1000 + SETTINGS_WAIT_MS }), "send", "경계(정확히 기다린 시간)에서 버렸다");
+    for (const [o, why] of [[{ loading: true }, "싣는 중"], [{ onAccountHome: true }, "계정 홈 — 설정 칸이 없다"], [{ gatewayOrigin: null }, "출처를 모른다"],
+      [{ pageUrl: "https://evil.example/ui/" }, "다른 사이트"], [{ pageUrl: "http://acme.app.lvly.io/ui/" }, "스킴이 다르다"], [{ pageUrl: "not a url" }, "주소 아님"], [{ pageUrl: "" }, "빈 주소"]]) {
+      assert.equal(openSettingsPlan({ ...base, ...o }), "wait", why);
+    }
+    for (const o of [{ now: 1000 + SETTINGS_WAIT_MS + 1 }, { pendingAt: NaN }, { pendingAt: null }, { pendingAt: undefined }, { now: undefined }, { now: 1000 + SETTINGS_WAIT_MS + 1, loading: true }]) {
+      assert.equal(openSettingsPlan({ ...base, ...o }), "drop", JSON.stringify(o));
+    }
+  });
+
+  t("CB11 ★ CLI 의 질문 — 네이티브 예/아니오(기본은 CLI 가 말한 쪽), 물을 수 없는 종류는 아니오 · 빈 글로 답해 CLI 가 매달리지 않는다", () => {
+    const yes = cliPromptSpec({ kind: "confirm", label: "계속할까요?", default: true });
+    assert.deepEqual(yes, { type: "question", buttons: ["예", "아니오"], defaultId: 0, cancelId: 1, noLink: true, message: "계속할까요?" });
+    assert.equal(cliPromptSpec({ kind: "confirm", label: "x" }).defaultId, 1, "기본값을 안 준 질문에 «예» 가 기본이다");
+    assert.equal(cliPromptSpec({ kind: "confirm", label: "x", default: false }).defaultId, 1);
+    assert.equal(cliPromptSpec({}).message, "계속할까요?");
+    assert.equal(cliPromptSpec({ label: "가".repeat(700) }).message.length, 600);
+    assert.equal(promptFallback({ kind: "secret" }), "");
+    for (const p of [{ kind: "confirm" }, { kind: "choice" }, {}, null]) assert.equal(promptFallback(p), false, JSON.stringify(p));
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    const au = main.slice(main.indexOf("async function askUser("), main.indexOf("async function confirmOnApp("));
+    assert.match(au, /if \(p\.kind === "device-code"\) \{[\s\S]*?shell\.openExternal\([\s\S]*?return undefined;/, "통지형 질문(브라우저 열기)에 답한다");
+    assert.match(au, /if \(p\.kind !== "confirm"\) return promptFallback\(p\);/, "물을 수 없는 질문에 답하지 않아 CLI 가 매달린다");
+    assert.match(au, /promptsOpen\+\+;\s*\n\s*try \{ return await askNative\(cliPromptSpec\(p\)\); \} finally \{ promptsOpen--; scheduleAutoApply\(\); \}/, "질문이 떠 있는 동안 자동 업데이트를 막지 않는다");
+    assert.match(au, /return r\.response === 0;/, "첫 단추가 아닌 답을 «예» 로 읽는다");
+    assert.match(main, /onPrompt: \(p\) => askUser\(p\),/);
+  });
+
+  t("CB12 설정을 어디에 걸지 — 계정으로 연 워크스페이스는 계정 세션으로, 회사 서버 로그인은 그 토큰으로, 모르면 걸지 않는다", () => {
+    const C = "https://app.lvly.io", ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const o = { account: true, selected: GWX, cloud: C, workspaceId: ID, gatewayUrl: "https://other.example", hasToken: true };
+    assert.deepEqual(setupTargetOf(o), { mode: "account", gateway: GWX, workspaceId: ID }, "화면이 보는 워크스페이스가 아니라 이 PC 가 매인 곳에 건다");
+    assert.deepEqual(setupTargetOf({ ...o, selected: C }), { error: "워크스페이스를 먼저 연 뒤에 설정하세요." }, "계정 홈에서 엉뚱한 곳에 건다");
+    assert.deepEqual(setupTargetOf({ ...o, account: false }), { error: "다시 로그인한 뒤에 설정하세요." });
+    assert.deepEqual(setupTargetOf({ ...o, workspaceId: null }), { error: "이 워크스페이스를 다시 연 뒤에 설정하세요." });
+    assert.deepEqual(setupTargetOf({ ...o, selected: null, account: false }), { mode: "token", gateway: "https://other.example" });
+    assert.deepEqual(setupTargetOf({ ...o, selected: null, hasToken: false }), { error: "먼저 로그인하세요." });
+    assert.deepEqual(setupTargetOf({ ...o, selected: null, gatewayUrl: null }), { error: "먼저 로그인하세요." });
+  });
+
+  t("CB13 ★ 배선 — computer 채널은 **전부** onComputer(출처 먼저)로 등록하고, 날 등록 · 날 채널 글자는 없다", () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    assert.match(main, /const onComputer = \(channel, fn\) => ipcMain\.handle\(channel, computerHandler\(fromWorkspace, fn\)\);/);
+    //  CB17 — computer 채널의 출처는 «워크스페이스 화면» 판정(computerSenderOk)이다. 지금 보는 곳 · 계정 서버 주소를 그대로 넘긴다.
+    const fw = main.slice(main.indexOf("const fromWorkspace = (e) => {"), main.indexOf("const onComputer ="));
+    assert.ok(fw.length > 0, "fromWorkspace 가 onComputer 앞에 없다");
+    assert.match(fw, /return computerSenderOk\(\{ sender, gateway: selectedGatewayUrl \|\| state\.gatewayUrl, cloud \}\);/, "출처 판정에 지금 보는 곳 · 계정 서버 주소를 넘기지 않는다");
+    assert.match(fw, /const cloud = cloudOrNull\(\);/, "계정 서버 주소를 판정에 넣지 않는다");
+    assert.match(main, /const cloudOrNull = \(\) => \{ try \{ return cloudUrl\(\); \} catch \{ return null; \} \};/, "계정 서버 주소를 읽는 자리가 바뀌었다");
+    assert.match(main, /const fromGateway = \(e\) => \{ const o = webOrigin\(selectedGatewayUrl \|\| state\.gatewayUrl\); try \{ return !!o && new URL\(e\.senderFrame\?\.url \|\| e\.sender\.getURL\(\)\)\.origin === o; \} catch \{ return false; \} \};/, "출처 판정이 보낸 프레임 · 지금 화면의 출처를 안 본다");
+    assert.ok(main.indexOf("const fromGateway =") < main.indexOf("const onComputer ="), "판정이 선언되기 전에 등록한다");
+    const PUSH = ["COMPUTER_CHANGE", "COMPUTER_PROGRESS"];
+    const invoke = Object.keys(IPC_WEB).filter((k) => k.startsWith("COMPUTER_") && !PUSH.includes(k));
+    assert.equal(invoke.length, 10, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);
+    for (const k of invoke) {
+      assert.equal(main.split(`onComputer(IPC_WEB.${k},`).length - 1, 1, `${k} 가 onComputer 로 한 번 등록되지 않았다`);
+      assert.ok(!new RegExp(`ipcMain\\.(handle|on|once|handleOnce)\\(IPC_WEB\\.${k}\\b`).test(main), `${k} 를 출처 확인 없이 등록했다`);
+    }
+    for (const k of PUSH) assert.ok(!new RegExp(`ipcMain\\.\\w+\\(IPC_WEB\\.${k}\\b`).test(main), `알림 채널 ${k} 에 처리기가 있다`);
+    assert.ok(!/ipcMain\.\w+\(\s*["'`]lively-web:computer/.test(main), "computer 채널을 글자로 따로 등록했다");
+  });
+
+  t("CB14 ★ 배선 — 까는 동작(setupApply · kitUpdate)과 여는 동작(nodeStart)은 네이티브 확인 뒤에만, [취소] 는 계약대로 답한다", () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    const handler = (k) => { const at = main.indexOf(`onComputer(IPC_WEB.${k},`); assert.ok(at > 0, k); return main.slice(at, main.indexOf("\n});", at) + 4); };
+    const order = (src, a, b, why) => { const i = src.indexOf(a), j = src.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
+    const ns = handler("COMPUTER_NODE_START");
+    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };", 'return start("node-start", {});', "노드를 확인 없이 켠다");
+    const ku = handler("COMPUTER_KIT_UPDATE");
+    order(ku, 'if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion })))) return { ok: false, cancelled: true, text: "취소했습니다." };', 'await start("update", {})', "키트를 확인 없이 바꾼다(또는 [취소] 의 답이 계약과 다르다)");
+    assert.match(main, /onComputer\(IPC_WEB\.COMPUTER_SETUP_APPLY, \(arg\) => computerSetupApply\(arg\)\);/);
+    const sa = main.slice(main.indexOf("async function computerSetupApply("), main.indexOf("async function computerRun("));
+    order(sa, "const v = parseSetupTools(arg);", "if (running || computerBusy || signingIn) return fail(COMPUTER_BUSY);", "입력을 거르기 전에 다른 판단을 한다");
+    order(sa, "const target = setupTargetOf({", "await confirmOnApp(setupConfirmSpec({ rows, target: hostOf(target.gateway) }))", "걸 곳을 정하기 전에 묻는다");
+    order(sa, 'out = { ok: false, cancelled: true, error: "취소했습니다." };', "else out = await applySetup({ tools: v.tools, target, rows });", "설치를 확인 없이 한다(또는 [취소] 의 답이 계약과 다르다)");
+    assert.match(sa, /return \{ \.\.\.out, state: computerState\(\) \};/, "답에 새 상태를 안 싣는다");
+    //  그 동작들을 부르는 다른 길이 없다 — 설치는 확인 뒤 한 곳, 키트 업데이트는 다리 한 곳.
+    assert.equal(main.split("applySetup(").length - 1, 2, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 한 곳이어야 한다)");
+    assert.equal(main.split('start("update"').length - 1, 1, "키트 업데이트를 부르는 자리가 다리 말고도 있다");
+    //  노드 시작은 세 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
+    //  자리마다 그 줄을 품은 최상위 구문(0열에서 시작하는 주석 아닌 줄)을 찾아 이름을 댄다.
+    const lines = main.split("\n");
+    const owner = (lineNo) => { for (let j = lineNo; j >= 0; j--) if (/^\S/.test(lines[j]) && !/^(\/\/|\/\*|\*)/.test(lines[j])) return lines[j]; return ""; };
+    const where = lines.flatMap((ln, i) => (ln.includes('start("node-start"') ? [owner(i)] : [])).map((h) =>
+      /^function onMenu\(/.test(h) ? "tray" : /^onComputer\(IPC_WEB\.COMPUTER_NODE_START,/.test(h) ? "bridge" : /^async function applySetup\(/.test(h) ? "setup" : h.slice(0, 60));
+    assert.deepEqual(where.sort(), ["bridge", "setup", "tray"], `노드를 켜는 자리가 셋(트레이 · 다리 · 설치의 끝)이 아니다: ${where}`);
+    //  확인은 사람이 보고 있는 워크스페이스 창에 붙여서만 — 숨겼거나 내렸으면 묻지도 않고 거절한다(첫 단추만 «예»).
+    const co = main.slice(main.indexOf("async function confirmOnApp("), main.indexOf("// ── 로그인(#5650"));
+    assert.match(co, /if \(!appWinVisible\(\) \|\| appWin\.isMinimized\(\)\) return false;/, "아무도 안 보는 화면의 요청에 확인 창을 띄운다");
+    assert.match(co, /dialog\.showMessageBox\(appWin, spec\)/); assert.match(co, /return r\.response === 0;/);
+  });
+
+  t("CB15 ★ 배선 — 상태 변화 · 진행 줄은 지금 화면(워크스페이스 창)의 출처로만 가고, 진행 줄은 전부 가림 규칙을 거친다", () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+    assert.match(main, /function publishState\(\) \{ renderTray\(\); pushWebUpdate\(\); pushComputerChange\(\); \}/);
+    assert.match(main, /if \(key === computerSent\) return;[^\n]*\n\s*computerSent = key;\s*\n\s*sendWeb\(IPC_WEB\.COMPUTER_CHANGE, payload\);/, "상태 변화를 웹에 안 민다");
+    assert.match(main, /const webProgress = \(p\) => \{ if \(p\) sendWeb\(IPC_WEB\.COMPUTER_PROGRESS, p\); \};/);
+    assert.match(main, /const logLine = \(l\) => webProgress\(progressOfLog\(l\)\);/);
+    //  두 채널 이름은 보내는 자리 하나 + «워크스페이스 화면에만» 거르는 목록(COMPUTER_PUSH) 하나에만 나온다.
+    assert.match(main, /const COMPUTER_PUSH = new Set\(\[IPC_WEB\.COMPUTER_CHANGE, IPC_WEB\.COMPUTER_PROGRESS\]\);/);
+    assert.equal(main.split("IPC_WEB.COMPUTER_PROGRESS").length - 1, 2, "진행 줄을 webProgress 말고도 보낸다");
+    assert.equal(main.split("IPC_WEB.COMPUTER_CHANGE").length - 1, 2, "상태 변화를 pushComputerChange 말고도 보낸다");
+    const sw = main.slice(main.indexOf("function sendWeb("), main.indexOf("const webUpdate ="));
+    assert.match(sw, /const origin = webOrigin\(selectedGatewayUrl \|\| state\.gatewayUrl\);/, "지금 화면의 출처로 보내지 않는다");
+    assert.match(sw, /if \(!u \|\| new URL\(u\)\.origin !== origin\) continue;/, "다른 사이트를 실은 창에도 보낸다");
+    //  ★ 이 컴퓨터의 상태 · 진행은 계정 서버 화면(계정 홈)에 보내지 않는다 — 받는 쪽(computerSenderOk)과 같은 규칙.
+    assert.match(sw, /if \(COMPUTER_PUSH\.has\(ch\) && !computerSenderOk\(\{ sender: u, gateway: selectedGatewayUrl \|\| state\.gatewayUrl, cloud: cloudOrNull\(\) \}\)\) continue;/, "계정 서버 화면에도 이 컴퓨터의 상태를 보낸다");
+    assert.ok(sw.indexOf("COMPUTER_PUSH.has(ch)") < sw.indexOf("w.webContents.send(ch, payload)"), "거르기 전에 보낸다");
+    //  진행 줄의 재료는 가림 규칙을 거친 것이거나, 메인이 지은 고정 글뿐이다.
+    //  인자는 괄호 짝으로 자른다(한 줄에 끝나지 않거나 뒤에 다른 호출이 붙은 자리도 있다).
+    const args = [];
+    for (let i = main.indexOf("webProgress("); i >= 0; i = main.indexOf("webProgress(", i + 1)) {
+      let d = 0, j = i + "webProgress".length;
+      for (; j < main.length; j++) { if (main[j] === "(") d++; else if (main[j] === ")" && --d === 0) break; }
+      args.push(main.slice(i + "webProgress(".length, j));
+    }
+    assert.ok(args.length >= 7, `webProgress 자리를 못 셌다(${args.length})`);
+    for (const a of args) {
+      assert.ok(/^progressOf(CliEvent|Row|Log|Error)\(/.test(a) || /^\{ step: "(bootstrap|cli)", text: (`\$\{label\}…`|why === "provisioning" \? "[^"]+" : "[^"]+") \}/.test(a),
+        `가림 규칙을 안 거친 진행 줄: webProgress(${a})`);
+    }
+    assert.match(main, /onEvent: \(e\) => \{ webProgress\(progressOfCliEvent\(e\)\);/, "CLI 이벤트가 웹으로 안 간다");
+    assert.match(main, /onStderr: \(line\) => logLine\(\{ stream: "stderr", line \}\),/);
+    assert.match(main, /return logTailOf\(tailText\(readFileSync\(p, "utf8"\)\)\.text\);/, "로그 꼬리를 가리지 않고 보낸다");
+  });
+
+  t("CB16 «연결됐나» 는 status 의 wired 가 참일 때만 — 아는 도구만, 모르면 전부 거짓", () => {
+    assert.deepEqual(harnessWiredFrom({ harness: { claude: { wired: true }, codex: { wired: "yes" }, evil: { wired: true } } }),
+      Object.fromEntries(HARNESS_ORDER.map((id) => [id, id === "claude"])));
+    for (const r of [null, {}, { harness: null }, { harness: "x" }]) assert.deepEqual(harnessWiredFrom(r), Object.fromEntries(HARNESS_ORDER.map((id) => [id, false])));
+  });
+
+  t("CB18 ★ 앱 주소로 다른 계정이 들어올 때의 확인 창 — 기본은 [취소], 새 계정 이메일을 보이고, 지금 계정을 모르면 «다른 계정»", () => {
+    const s = accountSwitchConfirmSpec({ current: "victim@x.com", next: "attacker@x.com" });
+    assert.equal(s.type, "question"); assert.equal(s.buttons.length, 2); assert.equal(s.buttons[1], "취소");
+    assert.equal(s.defaultId, 1, "엔터 한 번으로 계정이 바뀐다"); assert.equal(s.cancelId, 1);
+    assert.match(s.message, /attacker@x\.com/, "바뀔 계정을 말하지 않는다"); assert.match(s.detail, /victim@x\.com/, "지금 계정을 말하지 않는다");
+    const u = accountSwitchConfirmSpec({ current: null, next: "a@x.com" });
+    assert.match(u.detail, /다른 계정/); assert.doesNotMatch(u.detail, /null|undefined/);
+    assert.doesNotMatch(accountSwitchConfirmSpec({ current: "a@x.com", next: undefined }).message, /undefined/);
+    assert.ok(accountSwitchConfirmSpec({ current: "a@x.com", next: "b".repeat(1000) }).message.length < 400, "새 계정 글을 자르지 않는다");
+  });
+
+  //  CB17 표 — 보낸 화면(sender) × 지금 보는 곳(gateway) × 계정 서버(cloud)
+  //   1 워크스페이스 화면 · 경로가 달라도 같은 출처            → 참
+  //   2 ★ 계정 홈을 보이는 중(gateway = 계정 서버) · 계정 서버 화면 → 거짓
+  //   3 워크스페이스를 보는 중인데 계정 서버 화면이 보냄       → 거짓
+  //   4 다른 사이트 · 포트만 다름 · 스킴만 다름                 → 거짓
+  //   5 빈 값 · 깨진 주소 · http(s) 아님(file: · data:)        → 거짓
+  //   6 계정 서버 주소를 모름(null · 깨짐) · 회사 서버 직접 로그인 → 같은 출처면 참
+  t("CB17 ★ computer 다리는 워크스페이스 화면만 — 계정 서버 화면(계정 홈)은 지금 보는 곳이어도 거절한다", () => {
+    const WS = "https://acme.app.lvly.io", CLOUD = "https://app.lvly.io";
+    assert.equal(computerSenderOk({ sender: WS + "/ui/#/me", gateway: WS + "/", cloud: CLOUD }), true, "1 워크스페이스 화면");
+    assert.equal(computerSenderOk({ sender: CLOUD + "/home", gateway: CLOUD, cloud: CLOUD }), false, "2 ★ 계정 홈의 계정 서버 페이지가 이 컴퓨터를 다룬다");
+    assert.equal(computerSenderOk({ sender: CLOUD + "/home", gateway: WS, cloud: CLOUD }), false, "3 계정 서버 화면");
+    for (const sender of ["https://evil.example/ui/", "https://acme.app.lvly.io:8443/ui/", "http://acme.app.lvly.io/ui/"])
+      assert.equal(computerSenderOk({ sender, gateway: WS, cloud: CLOUD }), false, `4 ${sender}`);
+    for (const [sender, gateway] of [["", WS], [WS, ""], [WS, null], ["::", WS], [WS, "::"], ["file:///x/index.html", "file:///x/"], ["data:text/html,x", "data:text/html,x"]])
+      assert.equal(computerSenderOk({ sender, gateway, cloud: CLOUD }), false, `5 ${sender} · ${gateway}`);
+    assert.equal(computerSenderOk(), false, "5 인자 없음");
+    for (const cloud of [null, undefined, "", "::"]) assert.equal(computerSenderOk({ sender: "https://lively.corp.example/ui/", gateway: "https://lively.corp.example", cloud }), true, `6 계정 서버 모름: ${cloud}`);
+    assert.equal(computerSenderOk({ sender: "http://127.0.0.1:18086/ui/", gateway: "http://127.0.0.1:18086", cloud: "http://127.0.0.1:9599" }), true, "6 개발 — 같은 호스트의 다른 포트");
+  });
+}
+
+// ── DLG. 디바이스 로그인의 계정 갈래 (#5965 · device-login.mjs) ─────────────────────────────
+await ta("DLG1 ★ 계정 로그인 청하기 — purpose 를 준 그대로 싣고, 안 주면 그 칸 자체가 없다(회사 서버는 그 값을 모른다)", async () => {
+  const sent = [];
+  const fetchImpl = async (_u, o) => { sent.push(JSON.parse(o.body)); return jres(200, { device_code: "d", user_code: "ABCD-EFGH", verification_uri: "https://g/activate", interval: 5, expires_in: 900 }); };
+  assert.equal(DESKTOP_ACCOUNT_PURPOSE, "desktop_account");
+  await deviceStart({ base: "https://g", label: "x", purpose: DESKTOP_ACCOUNT_PURPOSE, fetchImpl, randomBytes, createHash });
+  for (const purpose of [undefined, "", null]) await deviceStart({ base: "https://g", label: "x", purpose, fetchImpl, randomBytes, createHash });
+  await deviceStart({ base: "https://g", label: "x", fetchImpl, randomBytes, createHash });
+  assert.deepEqual(Object.keys(sent[0]).sort(), ["code_challenge", "label", "purpose"]);
+  assert.equal(sent[0].purpose, "desktop_account");
+  for (const b of sent.slice(1)) assert.ok(!("purpose" in b), `청하지 않은 계정 로그인을 실었다: ${JSON.stringify(b)}`);
+});
+
+await ta("DLG2 ★ 승인 답이 계정 세션이면 그것만 돌려준다 — 토큰과 섞지 않는다, 빈 값 · 글 아님 · 200 이 아닌 답의 세션은 받지 않는다", async () => {
+  const seq = (list) => { let i = 0; return async () => { const x = list[Math.min(i++, list.length - 1)]; if (x instanceof Error) throw x; return jres(x[0], x[1]); }; };
+  const base = { base: "https://g", start: { device_code: "d", interval: 2, expires_in: 900 }, verifier: "v", sleep: async () => {} };
+  assert.deepEqual(await devicePoll({ ...base, fetchImpl: seq([[202, {}], [200, { account_session: "SES-1", token: "T", gateway_url: "https://ws" }]]) }), { ok: true, accountSession: "SES-1" });
+  assert.deepEqual(await devicePoll({ ...base, fetchImpl: seq([[200, { account_session: "", token: "T" }]]) }), { ok: true, token: "T", gateway: null, workspace: null }, "빈 세션을 계정 세션으로 받았다");
+  assert.deepEqual(await devicePoll({ ...base, fetchImpl: seq([[200, { account_session: 42, token: "T" }]]) }), { ok: true, token: "T", gateway: null, workspace: null }, "글이 아닌 세션을 받았다");
+  const early = await devicePoll({ ...base, fetchImpl: seq([[202, { account_session: "SES-EARLY" }], [403, {}]]) });
+  assert.equal(early.ok, false); assert.ok(!JSON.stringify(early).includes("SES-EARLY"), "승인 전 답(202)에 실린 세션을 받았다");
 });
 
 console.log(`\n${pass} passed`);

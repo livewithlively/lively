@@ -2,426 +2,68 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
-  <!-- CSP: 인라인 스크립트 금지·외부 로드 금지. 렌더러가 원격 코드를 실행할 길을 아예 없앤다. 로고는 같은 폴더의 SVG 파일이다. -->
+  <!-- CSP: 인라인 스크립트 금지·외부 로드 금지. 이 창이 원격 코드를 실행할 길을 아예 없앤다. -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self';" />
   <title>라이블리</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<!-- #5650 가로 두 칸: 왼쪽 = 단계·계정, 오른쪽 = 지금 할 일 한 가지.
-     로그인 버튼은 로그인만 한다(앱이 직접 — device-login.mjs). 설치는 «이 컴퓨터 설정» 에서 고른 것만(main.mjs applySetup).
-     #5965 초대 확인 · 가입 · 로그인 · 최초 승인도 이 창에서 한다(app-first.mjs) — 브라우저의 기기 코드 승인은 회사 서버 갈래에만 남는다. -->
-<div class="shell">
-  <aside class="side">
-    <div class="drag"></div>
-    <div class="brand">
-      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#16C79A"></rect><circle cx="14" cy="14" r="6.6" fill="none" stroke="#FFFFFF" stroke-width="3.5"></circle></svg>
-      <span>라이블리</span>
-    </div>
-    <ol class="vsteps" id="vsteps">
-      <li data-step="1"><i>1</i><span>초대 · 로그인</span></li>
-      <li data-step="2"><i>2</i><span>승인</span></li>
-      <li data-step="3"><i>3</i><span>이 컴퓨터 설정</span></li>
-      <li data-step="4"><i>4</i><span>완료</span></li>
-    </ol>
-    <div class="sidefoot">
-      <div class="acct hidden" id="acct">
-        <div class="av"><span id="acct-av"></span></div>
-        <div class="acct-t"><div class="em" id="acct-email"></div><div class="wsn" id="acct-ws"></div></div>
-      </div>
-      <button class="linkbtn hidden" id="notme">다른 계정으로 로그인</button>
-      <div class="ver"><span id="ver"></span></div>
-      <div class="upd"><span id="upd-note"></span>
-        <button id="apply-update" class="linkbtn hidden">지금 다시 시작해서 적용</button>
-        <button id="check-update" class="linkbtn">업데이트 확인</button></div>
-    </div>
-  </aside>
-
-  <main class="main">
-    <div class="drag-main"></div>
-
-    <!-- 1 시작 — 초대 링크·코드 · 기존 계정 로그인 · 회사 서버(#5965) -->
-    <section class="screen hidden" id="scr-start">
-      <div class="mhead"><h1>라이블리 시작하기</h1><p class="p">초대받은 링크나 코드를 붙여 넣으세요. 쓰던 계정이 있으면 바로 로그인합니다.</p></div>
-      <div class="mbody scroll">
-        <div class="cardx">
-          <label class="lbl" for="inv">초대 링크 또는 코드</label>
-          <div class="row tight">
-            <input id="inv" class="input" type="text" placeholder="예: https://app.lvly.io/invite/lvi-…" spellcheck="false" autocapitalize="off" autocorrect="off" />
-            <button class="btn pri" id="inv-go">초대 확인</button>
-          </div>
-          <p class="hint">초대 메일의 링크를 그대로 붙여 넣으면 됩니다. 메일에서 [앱에서 열기] 를 누르면 이 칸이 채워집니다.</p>
-        </div>
-        <p class="note" id="start-note"></p>
-        <p class="err" id="start-err"></p>
-        <div class="choices">
-          <button class="choice" id="go-cloud">
-            <span class="cic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.2 9.1 4.5 4.5 0 0 0 7 18z" fill="none" stroke="#2D6BF0" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
-            <span class="ct"><b>이미 계정이 있습니다</b><span>쓰던 라이블리 계정으로 이 앱에서 로그인합니다.</span></span><em>›</em>
-          </button>
-          <button class="choice" id="go-server">
-            <span class="cic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="1.5" fill="none" stroke="#2D6BF0" stroke-width="1.8"/><rect x="4" y="14" width="16" height="6" rx="1.5" fill="none" stroke="#2D6BF0" stroke-width="1.8"/><circle cx="8" cy="7" r="1" fill="#2D6BF0"/><circle cx="8" cy="17" r="1" fill="#2D6BF0"/></svg></span>
-            <span class="ct"><b>회사 서버 주소로 연결</b><span>회사에 라이블리를 직접 설치한 경우 선택합니다. 관리자에게 받은 주소가 필요합니다.</span></span><em>›</em>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 1b 회사 서버 주소 -->
-    <section class="screen hidden" id="scr-server">
-      <div class="mhead"><h1>회사 서버 주소로 연결</h1><p class="p">관리자에게 받은 라이블리 주소를 입력하세요.</p></div>
-      <div class="mbody">
-        <label class="lbl" for="gw">라이블리 주소</label>
-        <input id="gw" class="input" type="text" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
-        <p class="hint">https:// 는 생략해도 됩니다.</p>
-        <p class="err" id="gw-err"></p>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="server-back">‹ 처음으로</button><span class="grow"></span>
-        <button class="btn pri" id="gw-go">다음</button>
-      </div>
-    </section>
-
-    <!-- 2 승인 대기 -->
-    <section class="screen hidden" id="scr-wait">
-      <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p">브라우저가 열렸습니다. 아래 코드가 브라우저 화면의 코드와 같은지 확인한 뒤 승인하세요.</p></div>
-      <div class="mbody center">
-        <div class="codechip"><div class="k">연결 코드</div><div class="c" id="wait-code"></div></div>
-        <div class="waiting"><span class="spin"></span>승인을 기다리는 중입니다</div>
-        <p class="hint">15분 안에 승인하지 않으면 코드가 만료됩니다.</p>
-      </div>
-      <div class="mfoot">
-        <span class="grow"></span>
-        <button class="btn sec" id="wait-cancel">취소</button>
-        <button class="btn pri" id="wait-reopen">브라우저 다시 열기</button>
-      </div>
-    </section>
-
-    <!-- ── 앱 첫 화면(#5965) — 초대 확인 → 가입·로그인 → 최초 승인 → 준비 ── -->
-    <!-- 초대 확인 -->
-    <section class="screen hidden" id="scr-invite">
-      <div class="mhead"><h1>초대를 확인했습니다</h1><p class="p" id="invite-sub"></p></div>
-      <div class="mbody scroll">
-        <dl class="kv" id="invite-kv"></dl>
-        <div id="invite-email-wrap" class="field hidden">
-          <label class="lbl" for="invite-email">초대받은 이메일</label>
-          <input id="invite-email" class="input" type="email" placeholder="name@company.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
-          <p class="hint">이 주소가 라이블리 아이디가 됩니다.</p>
-        </div>
-        <p class="err" id="invite-err"></p>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="invite-back">‹ 처음으로</button><span class="grow"></span>
-        <button class="btn pri" id="invite-go">계속</button>
-      </div>
-    </section>
-
-    <!-- 신규 — 앱에서 회원가입 -->
-    <section class="screen hidden" id="scr-signup">
-      <div class="mhead"><h1>비밀번호를 정하세요</h1><p class="p"><b id="signup-email"></b> 계정을 만듭니다. 이름은 처음 설정에서 묻습니다.</p></div>
-      <div class="mbody scroll">
-        <div class="field">
-          <label class="lbl" for="signup-pw">비밀번호</label>
-          <input id="signup-pw" class="input" type="password" autocomplete="new-password" />
-          <p class="hint" id="signup-pw-hint"></p>
-        </div>
-        <div class="field">
-          <label class="lbl" for="signup-pw2">비밀번호 확인</label>
-          <input id="signup-pw2" class="input" type="password" autocomplete="new-password" />
-        </div>
-        <label class="check"><input type="checkbox" id="signup-agree" /> <span>개인정보 수집·이용에 동의합니다. <button class="linkbtn" id="signup-consent" type="button">내용 보기</button></span></label>
-        <p class="hint"><button class="linkbtn" id="signup-terms" type="button">이용약관</button> · <button class="linkbtn" id="signup-privacy" type="button">개인정보 처리방침</button></p>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="signup-back">‹ 처음으로</button><span class="grow"></span>
-        <span class="err inline" id="signup-err"></span>
-        <button class="btn pri" id="signup-go">가입하고 계속</button>
-      </div>
-    </section>
-
-    <!-- 기존 계정 — 앱에서 로그인 -->
-    <section class="screen hidden" id="scr-login">
-      <div class="mhead"><h1>로그인</h1><p class="p" id="login-sub"></p></div>
-      <div class="mbody scroll">
-        <div class="field">
-          <label class="lbl" for="login-email">이메일</label>
-          <input id="login-email" class="input" type="email" autocomplete="username" spellcheck="false" autocapitalize="off" autocorrect="off" />
-        </div>
-        <div class="field">
-          <label class="lbl" for="login-pw">비밀번호</label>
-          <input id="login-pw" class="input" type="password" autocomplete="current-password" />
-        </div>
-        <p class="hint"><button class="linkbtn" id="login-forgot" type="button">비밀번호를 잊었습니다</button></p>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="login-back">‹ 처음으로</button><span class="grow"></span>
-        <span class="err inline" id="login-err"></span>
-        <button class="btn pri" id="login-go">로그인</button>
-      </div>
-    </section>
-
-    <!-- 비밀번호 재설정 요청 -->
-    <section class="screen hidden" id="scr-forgot">
-      <div class="mhead"><h1>비밀번호 재설정</h1><p class="p">가입한 이메일로 재설정 링크를 보냅니다. 메일의 링크를 누르면 이 앱으로 돌아옵니다.</p></div>
-      <div class="mbody scroll">
-        <div class="field">
-          <label class="lbl" for="forgot-email">이메일</label>
-          <input id="forgot-email" class="input" type="email" spellcheck="false" autocapitalize="off" autocorrect="off" />
-        </div>
-        <p class="hint warn hidden" id="forgot-nomail">이 서버는 지금 재설정 메일을 보낼 수 없습니다. 팀 관리자에게 문의해 주세요.</p>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="forgot-back">‹ 로그인으로</button><span class="grow"></span>
-        <span class="err inline" id="forgot-err"></span>
-        <button class="btn pri" id="forgot-go">재설정 메일 보내기</button>
-      </div>
-    </section>
-
-    <!-- 재설정 메일 보냄 -->
-    <section class="screen hidden" id="scr-sent">
-      <div class="mhead"><h1>메일을 확인하세요</h1><p class="p" id="sent-sub"></p></div>
-      <div class="mbody scroll">
-        <ol class="carry-s">
-          <li>받은 메일에서 재설정 링크를 누르세요.</li>
-          <li>브라우저가 열리면 [앱에서 열기] 를 누르세요. 이 앱에 새 비밀번호 화면이 열립니다.</li>
-        </ol>
-        <p class="hint">메일이 안 보이면 스팸함을 확인하세요. 가입하지 않은 이메일로는 메일이 가지 않습니다.</p>
-      </div>
-      <div class="mfoot"><span class="grow"></span><button class="btn sec" id="sent-login">로그인 화면으로</button></div>
-    </section>
-
-    <!-- 새 비밀번호(메일 링크가 앱으로 돌아온 자리) -->
-    <section class="screen hidden" id="scr-reset">
-      <div class="mhead"><h1>새 비밀번호</h1><p class="p">새 비밀번호를 정하면 바로 이어서 진행합니다.</p></div>
-      <div class="mbody scroll">
-        <div class="field">
-          <label class="lbl" for="reset-pw">새 비밀번호</label>
-          <input id="reset-pw" class="input" type="password" autocomplete="new-password" />
-          <p class="hint" id="reset-pw-hint"></p>
-        </div>
-        <div class="field">
-          <label class="lbl" for="reset-pw2">새 비밀번호 확인</label>
-          <input id="reset-pw2" class="input" type="password" autocomplete="new-password" />
-        </div>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="reset-back">‹ 처음으로</button><span class="grow"></span>
-        <span class="err inline" id="reset-err"></span>
-        <button class="btn pri" id="reset-go">비밀번호 바꾸고 계속</button>
-      </div>
-    </section>
-
-    <!-- ★ 최초 승인 — 계정 · 팀 · 이 컴퓨터 -->
-    <section class="screen hidden" id="scr-approve">
-      <div class="mhead"><h1>이 컴퓨터에서 시작할까요?</h1><p class="p">계정과 팀이 맞는지 확인하세요. 승인하기 전에는 팀에도 이 컴퓨터에도 권한이 생기지 않습니다.</p></div>
-      <div class="mbody scroll">
-        <dl class="kv" id="approve-kv"></dl>
-        <div id="approve-pick-wrap" class="hidden">
-          <div class="lbl">열 워크스페이스</div>
-          <div class="picks" id="approve-pick"></div>
-        </div>
-        <label class="check hidden" id="approve-admin-wrap"><input type="checkbox" id="approve-admin" /> <span>이 컴퓨터의 AI 도구에서 워크스페이스 관리 기능도 쓰기 <span class="opt">선택</span></span></label>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="approve-no">취소</button>
-        <button class="btn gh" id="approve-switch">다른 계정으로</button>
-        <span class="grow"></span>
-        <span class="err inline" id="approve-err"></span>
-        <button class="btn sec hidden" id="approve-reload">다시 불러오기</button>
-        <button class="btn pri" id="approve-go">승인하고 계속</button>
-      </div>
-    </section>
-
-    <!-- 공간 준비 -->
-    <section class="screen hidden" id="scr-prep">
-      <div class="mhead"><h1 id="prep-title">워크스페이스를 준비하고 있습니다</h1><p class="p" id="prep-sub"></p></div>
-      <div class="mbody center">
-        <div class="waiting" id="prep-wait"><span class="spin"></span><span id="prep-note">잠시만 기다려 주세요</span></div>
-        <p class="err" id="prep-err"></p>
-      </div>
-      <div class="mfoot"><span class="grow"></span><button class="btn pri hidden" id="prep-retry">다시 시도</button></div>
-    </section>
-
-    <!-- 막힘 — 초대 없음 · 만료 · 취소 · 다른 이메일 · 세션 만료 -->
-    <section class="screen hidden" id="scr-blocked">
-      <div class="mhead"><h1 id="block-title"></h1><p class="p" id="block-msg"></p></div>
-      <div class="mbody scroll"><p class="hint" id="block-hint"></p></div>
-      <div class="mfoot"><span class="grow"></span><span class="row" id="block-actions"></span></div>
-    </section>
-
-    <!-- 4 이 컴퓨터 설정 -->
-    <section class="screen hidden" id="scr-setup">
-      <div class="mhead"><h1>이 컴퓨터 설정</h1><p class="p">선택한 항목을 이 컴퓨터에 설치합니다.</p></div>
-      <div class="mbody scroll">
-        <div class="cardx">
-          <div class="t">AI 도구 연결</div>
-          <div class="d"><span id="tools-desc"></span> <button class="linkbtn" id="redetect">다시 찾기</button></div>
-          <div class="tools6" id="tools"></div>
-        </div>
-        <div class="rows">
-          <label class="rw fixed">
-            <input type="checkbox" checked disabled />
-            <span class="rt"><span class="t">라이블리 명령어 <span class="opt">필수</span></span><span class="d">터미널에서 <code>lively</code> 명령을 쓸 수 있게 합니다. ~/.lively 에 설치됩니다.</span></span>
-          </label>
-          <label class="rw">
-            <input type="checkbox" id="opt-workroot" checked />
-            <span class="rt"><span class="t">작업 폴더</span><span class="d">이 폴더 아래에서 실행한 AI 도구에만 라이블리가 연결됩니다.</span></span>
-            <span class="rc"><span class="fpath" id="wr-path"></span><button class="btn sec sm" id="wr-pick" type="button">바꾸기</button></span>
-          </label>
-          <label class="rw">
-            <input type="checkbox" id="opt-node" checked />
-            <span class="rt"><span class="t">이 컴퓨터를 워크스페이스에 연결</span><span class="d">이 워크스페이스의 웹에서 내 컴퓨터로 AI 작업을 시작할 수 있습니다. 팀원과 공유하려면 나중에 따로 설정합니다.</span>
-              <span class="d warnline hidden" id="node-note">설치하면 macOS 가 «백그라운드 항목이 추가됨» 알림을 띄웁니다.</span></span>
-          </label>
-        </div>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="setup-skip">건너뛰기</button>
-        <span class="grow"></span>
-        <span class="err inline" id="setup-err"></span>
-        <button class="btn pri" id="setup-go">설정하고 시작</button>
-      </div>
-    </section>
-
-    <!-- 5 설정 중 -->
-    <section class="screen hidden" id="scr-running">
-      <div class="mhead"><h1>이 컴퓨터를 설정하는 중입니다</h1><p class="p">1분 정도 걸립니다. 창을 닫아도 설정은 계속 진행됩니다.</p></div>
-      <div class="mbody scroll">
-        <div class="prog"><i id="run-bar"></i></div>
-        <div class="stlist" id="run-rows"></div>
-        <pre class="runlog hidden" id="run-log"></pre>
-      </div>
-      <div class="mfoot">
-        <button class="btn gh" id="run-detail">자세히 보기</button><span class="grow"></span>
-        <button class="btn sec" id="run-cancel">취소</button>
-      </div>
-    </section>
-
-    <!-- 6 완료 -->
-    <section class="screen hidden" id="scr-done">
-      <div class="mbody scroll">
-        <div class="donehead">
-          <span class="bigcheck"><svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          <h1>설정을 마쳤습니다</h1>
-        </div>
-        <div class="chips" id="done-chips"></div>
-        <div class="carry">
-          <div class="carry-h">직접 만든 AI 설정을 회사 워크스페이스에 올리기 <span class="opt">선택</span></div>
-          <div class="carry-d">이 컴퓨터의 AI 도구에 직접 만들어 둔 설정 파일이 있으면 회사 워크스페이스에 올려 동료도 쓰게 할 수 있습니다. 찾는 파일은 다음과 같습니다.</div>
-          <ul class="carry-l">
-            <li>지시 파일: CLAUDE.md, AGENTS.md, Cursor 규칙</li>
-            <li>직접 만든 스킬과 슬래시 명령</li>
-            <li>AI 도구가 저장한 메모리 파일</li>
-          </ul>
-          <ol class="carry-s">
-            <li>Claude Code, Cursor 같은 AI 도구를 여세요.</li>
-            <li>AI 와 대화하는 입력 칸에 아래 문장을 붙여 넣고 보내세요. 터미널 명령어가 아니라 AI 에게 보내는 메시지입니다.</li>
-            <li>AI 가 찾은 파일을 하나씩 보여 주고 올릴지 묻습니다. 올릴 것만 고르세요. 원래 파일은 바뀌지 않습니다.</li>
-          </ol>
-          <div class="sayrow"><button class="say" id="onboard-say" title="눌러서 복사">온보딩 도와줘</button><span class="hint" id="onboard-copied">누르면 복사됩니다</span></div>
-          <div class="carry-n">직접 만든 설정이 없으면 이 단계는 하지 않아도 됩니다.</div>
-        </div>
-      </div>
-      <div class="mfoot"><span class="grow"></span><button class="btn pri" id="done-open">라이블리 열기</button></div>
-    </section>
-
-    <!-- 7 일부 실패 -->
-    <section class="screen hidden" id="scr-partial">
-      <div class="mhead"><h1>일부 항목을 설정하지 못했습니다</h1><p class="p">완료된 항목은 그대로 두고, 실패한 항목만 다시 시도할 수 있습니다.</p></div>
-      <div class="mbody scroll"><div class="stlist" id="partial-rows"></div></div>
-      <div class="mfoot">
-        <button class="btn gh" id="partial-skip">실패한 항목 건너뛰고 완료</button><span class="grow"></span>
-        <button class="btn pri" id="partial-retry">실패한 항목 다시 시도</button>
-      </div>
-    </section>
-
-    <!-- 평상시(설치 끝) · 고쳐야 할 때(구 CLI·토큰 거부) -->
-    <section class="screen hidden" id="scr-home">
-      <div class="mhead"><h1 id="status">확인 중</h1><p class="p" id="sub"></p></div>
-      <div class="mbody scroll homecards">
-        <!-- 고쳐야 할 때 — 주소를 이미 알고 있으므로 주소칸만 -->
-        <div id="gw-card" class="card hidden">
-          <h2 id="gw-title">워크스페이스 주소</h2>
-          <p class="hint" id="gw-fix-hint"></p>
-          <div class="row">
-            <input id="gw-fix" class="input" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" />
-            <button id="gw-fix-go" class="btn pri">연결</button>
-          </div>
-          <p class="hint mono" id="gw-fix-preview"></p>
-          <p class="err" id="gw-fix-err"></p>
-        </div>
-
-        <div id="app-card" class="card hidden">
-          <h2>라이블리 화면</h2>
-          <p class="hint" id="app-note">웹과 같은 화면을 이 앱 안에서 씁니다.</p>
-          <div class="row"><button id="app-open" class="btn pri">라이블리 열기</button><button id="app-web" class="btn sec">브라우저에서 열기</button></div>
-        </div>
-
-        <!-- 종전 흐름(구 게이트웨이·노드·진단)의 진행 -->
-        <div id="progress-card" class="card hidden">
-          <h2 id="progress-title">진행 중</h2>
-          <div class="prog"><i id="bar-fill"></i></div>
-          <ul id="steps"></ul>
-          <div class="row"><button id="cancel" class="btn sec">취소</button><button id="retry" class="btn pri hidden">다시 시도</button></div>
-        </div>
-
-        <div id="node-card" class="card hidden">
-          <h2>이 컴퓨터를 워크스페이스에 연결</h2>
-          <p class="hint">이 워크스페이스의 웹에서 내 컴퓨터로 AI 작업을 시작할 수 있습니다. 팀원도 쓰게 하려면 웹의 「내 컴퓨터」에서 따로 공유해야 합니다.</p>
-          <p class="hint" id="node-state"></p>
-          <p class="hint warn hidden" id="node-sleep"></p>
-          <div class="row"><button id="node-start" class="btn pri">연결 켜기</button><button id="node-stop" class="btn sec">연결 끄기</button></div>
-          <label class="check"><input type="checkbox" id="app-autolaunch" /> 컴퓨터에 로그인할 때 이 앱도 시작</label>
-        </div>
-
-        <div id="stale-card" class="card hidden">
-          <h2>이전 버전이 남아 있습니다</h2>
-          <p class="hint" id="stale-note"></p>
-          <div class="row"><button id="stale-clean" class="btn pri">이전 버전 정리</button></div>
-        </div>
-
-        <div id="tools-card" class="card hidden">
-          <h2>점검과 계정</h2>
-          <div class="row">
-            <button id="doctor" class="btn sec">진단 실행</button>
-            <button id="kit-update" class="btn sec">키트 업데이트</button>
-            <button id="logout" class="btn sec danger">로그아웃</button>
-          </div>
-        </div>
-
-        <details id="log-wrap">
-          <summary>자세히</summary>
-          <div class="row tabs">
-            <button id="tab-run" class="tab on">이번 작업</button>
-            <button id="tab-file" class="tab">노드 로그</button>
-            <button id="log-reload" class="btn sec sm hidden">새로고침</button>
-          </div>
-          <pre id="log"></pre>
-          <pre id="filelog" class="hidden"></pre>
-          <p class="hint" id="filelog-note"></p>
-        </details>
-      </div>
-    </section>
-  </main>
-</div>
-
-<!-- 사람 확인(종전 흐름의 CLI 질문) — 어느 화면 위에서든 뜬다 -->
-<div id="prompt-card" class="modal hidden">
-  <div class="mcard">
-    <h2 id="prompt-label"></h2>
-    <div id="prompt-device" class="hidden">
-      <p class="hint">브라우저에서 아래 코드를 확인하고 승인하세요.</p>
-      <p class="code" id="device-code"></p>
-      <button class="linkbtn" id="device-link"></button>
-    </div>
-    <div id="prompt-confirm" class="row hidden">
-      <button id="prompt-no" class="btn sec">아니오</button>
-      <button id="prompt-yes" class="btn pri">예</button>
-    </div>
+<!-- 로그인 창(#5965 2026-12-07 «창은 하나») — 로그인 안 된 사람만 본다. 하는 일은 로그인 하나다.
+     · [브라우저에서 로그인]      브라우저가 열리고 거기서 승인한다(앱에는 아무것도 치지 않는다 — main.mjs loginStart "cloud").
+     · [회사 서버 주소로 연결]    회사에 라이블리를 직접 설치한 경우 — 그 주소만 넣는다(loginStart "gateway").
+     가입 · 초대 · 비밀번호는 브라우저의 웹이 하고, 설치 · 노드 · 점검은 로그인 뒤 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다.
+     그래서 이 창에는 그 화면들이 없다(종전의 초대 확인 · 가입 · 승인 · 설정 · 완료 · 상태 화면을 없앴다). -->
+<div class="drag"></div>
+<main class="signin">
+  <div class="brand">
+    <svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#16C79A"></rect><circle cx="14" cy="14" r="6.6" fill="none" stroke="#FFFFFF" stroke-width="3.5"></circle></svg>
+    <span>라이블리</span>
   </div>
-</div>
 
+  <!-- 1 시작 — 단추 둘 -->
+  <section class="screen hidden" id="scr-start">
+    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저가 열리면 거기서 로그인하세요. 끝나면 이 앱에 워크스페이스가 열립니다.</p></div>
+    <div class="mbody">
+      <button class="btn pri wide" id="go-cloud">브라우저에서 로그인</button>
+      <button class="btn sec wide" id="go-server">회사 서버 주소로 연결</button>
+      <p class="err" id="start-err"></p>
+      <p class="hint">계정이 없으면 브라우저에서 바로 만들 수 있습니다.</p>
+    </div>
+  </section>
+
+  <!-- 1b 회사 서버 주소 -->
+  <section class="screen hidden" id="scr-server">
+    <div class="mhead"><h1>회사 서버 주소로 연결</h1><p class="p">관리자에게 받은 라이블리 주소를 입력하세요.</p></div>
+    <div class="mbody">
+      <label class="lbl" for="gw">라이블리 주소</label>
+      <input id="gw" class="input" type="text" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
+      <p class="hint" id="gw-hint">https:// 는 생략해도 됩니다.</p>
+      <p class="err" id="gw-err"></p>
+    </div>
+    <div class="mfoot">
+      <button class="btn gh" id="server-back">‹ 처음으로</button><span class="grow"></span>
+      <button class="btn pri" id="gw-go">다음</button>
+    </div>
+  </section>
+
+  <!-- 2 승인 대기 -->
+  <section class="screen hidden" id="scr-wait">
+    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저가 열렸습니다. 거기서 로그인을 마치면 이 창은 저절로 닫힙니다.</p></div>
+    <div class="mbody center">
+      <div class="codechip hidden" id="wait-chip"><div class="k">연결 코드</div><div class="c" id="wait-code"></div></div>
+      <div class="waiting"><span class="spin"></span>승인을 기다리는 중입니다</div>
+      <p class="hint">15분 안에 승인하지 않으면 다시 시작해야 합니다.</p>
+    </div>
+    <div class="mfoot">
+      <span class="grow"></span>
+      <button class="btn sec" id="wait-cancel">취소</button>
+      <button class="btn pri" id="wait-reopen">브라우저 다시 열기</button>
+    </div>
+  </section>
+
+  <div class="ver"><span id="ver"></span></div>
+</main>
 <script src="app.js"></script>
 </body>
 </html>

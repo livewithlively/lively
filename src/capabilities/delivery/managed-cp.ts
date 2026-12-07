@@ -111,13 +111,13 @@ export async function callCpBestEffort(t: CpTarget | null, path: string, body: R
 
 // ── 앱 필수 온보딩(#5965) — «이 워크스페이스에서 처음 설정을 마쳤다» 를 계정 서버에 알린다 ──────────
 //
-//  앱에서 처음 승인한 멤버십은 계정 서버에 «앱에서 처음 설정을 마치기 전»(app_gate=pending)으로 남아, 일반 브라우저로는
-//   그 워크스페이스에 못 들어온다. 처음 설정이 끝나면 여기서 알리고, 계정 서버가 그 문을 닫는다(pending → done — 이후 웹도 열린다).
-//  ⚠ 이 신호를 믿어도 되는 이유: pending 인 사람은 앱 세션으로만 이 워크스페이스에 들어올 수 있다. 그러니
+//  새 멤버십은 계정 서버에 «아직 앱을 거치지 않음»(app_gate=pending)으로 태어나고, 그동안 웹 화면은 홈 위 모달로 잠긴다(아래 «앱 문»).
+//   문이 닫히는 정본 자리는 **앱 세션의 첫 입장**이다(계정 서버). 여기서 보내는 신호는 그 뒤에 오는 두 번째 자리다 —
+//   입장 때 닫기가 실패했던 멤버십을 처음 설정이 끝나는 순간 마저 닫는다(pending → done).
+//  ⚠ 이 신호를 믿어도 되는 이유: pending 인 사람의 웹 화면은 처음 설정에 닿지 못한다(모달이 막는다). 그러니
 //   «여기서 처음 설정을 마쳤다» 는 곧 «앱에서 마쳤다» 다. 화면이 보낸 표식은 근거로 쓰지 않는다 — 서버가 아는 사실(onboarded_at)만.
-//  ⚠ 한 번 놓치면 그 사람은 웹에서 영영 «앱에서 이어 하기» 만 본다. 그래서 두 자리에서 알린다 — 처음 설정을 끝내는 순간과,
-//   그 뒤의 부팅(me). 이미 알린 사람은 프로세스 안에서 다시 묻지 않고, 실패하면 잠시 뒤 다시 한다. 대상이 아닌 멤버십에는
-//   계정 서버가 아무것도 바꾸지 않는다(pending 인 행만 닫는다) — 여러 번 가도 안전하다.
+//  ⚠ 두 자리에서 알린다 — 처음 설정을 끝내는 순간과, 그 뒤의 부팅(me). 이미 알린 사람은 프로세스 안에서 다시 묻지 않고,
+//   실패하면 잠시 뒤 다시 한다. 대상이 아닌 멤버십에는 계정 서버가 아무것도 바꾸지 않는다(pending 인 행만 닫는다) — 여러 번 가도 안전하다.
 
 /** 실패한 신호를 다시 보내기까지 — 계정 서버가 죽어 있을 때 부팅마다 두드리지 않게. */
 export const APP_ONBOARDED_RETRY_MS = 5 * 60 * 1000;
@@ -175,6 +175,56 @@ export async function signalAppOnboarded(user: LivelyUser): Promise<OnceSignalRe
   const r = await appOnboardedGate.signal(key, user);
   if (r === "failed") logger.warn({ userId }, "CP 앱 온보딩 완료 신호 실패 — 다음 부팅에서 다시 보낸다");
   return r;
+}
+
+// ── 앱 문(#5965 · 2026-12-07 셀프서브 온보딩) — «이 멤버십이 아직 앱을 거치지 않았나» 를 계정 서버에서 읽는다 ──────────
+//
+//  가입과 워크스페이스 만들기는 웹에서 한다. 새 멤버십은 계정 서버에 app_gate='pending' 으로 태어나고, **웹 화면이 그 값을 보고
+//   스스로 잠근다** — 홈 위에 «동료 초대 → 앱 받기 → 소개» 모달을 띄운다(web/v2/app-gate.ts). 앱 세션으로 한 번 들어오면 done.
+//  계정 서버는 웹 입장을 막지 않는다. 그래서 이 값은 «앱을 쓰게 이끄는» 표식이지 접근 통제가 아니다.
+//  ⚠ 못 읽으면 **잠그지 않는다**(state=null). 계정 서버가 잠깐 죽었다고 워크스페이스 화면이 통째로 막히면 안 된다.
+
+/** 화면에 주는 앱 문 상태. state=null = 대상 아님(셀프호스트 · 이 정책 전의 멤버십 · 스위치 꺼짐 · 못 읽음). */
+export interface AppGateView {
+  state: "pending" | "done" | null;
+  /** «앱에서 열기» 화면(계정 서버). 모달의 [온보딩 이어서 하기] 가 이리로 간다. 대상이 아니면 null. */
+  open_url: string | null;
+  /** 이 워크스페이스(계정 서버의 id · 이름) — 모달이 초대 API 에 넘기고 제목에 쓴다. */
+  workspace: { id: string; name: string } | null;
+  /** 동료 초대 장면을 보여 줄까 — 관리자만 초대할 수 있다. */
+  can_invite: boolean;
+}
+export const NO_APP_GATE: AppGateView = { state: null, open_url: null, workspace: null, can_invite: false };
+
+/**
+ * **순수** — 계정 서버의 합류 정보(POST /api/tenant/membership 의 답)에서 화면에 줄 것만 고른다.
+ *  · 모르는 상태 값은 «대상 아님» 으로 접는다.
+ *  · 여는 주소는 **그 계정 서버의 주소일 때만** 쓴다 — 아니면 버리고 기본 주소(`<base>/get-app`)를 쓴다.
+ *    (화면이 이 주소로 사람을 보낸다. 답이 오염됐다고 다른 사이트로 보내는 통로가 되면 안 된다.)
+ */
+export function appGateView(r: unknown, base: string): AppGateView {
+  if (!r || typeof r !== "object") return NO_APP_GATE;
+  const o = r as Record<string, unknown>;
+  const state = o.app_gate === "pending" || o.app_gate === "done" ? o.app_gate : null;
+  if (!state) return NO_APP_GATE;
+  const origin = String(base || "").replace(/\/+$/, "");
+  const given = typeof o.app_open_url === "string" ? o.app_open_url : "";
+  const open_url = origin && (given === `${origin}/get-app` || given.startsWith(`${origin}/get-app?`)) ? given : origin ? `${origin}/get-app` : null;
+  const w = o.workspace && typeof o.workspace === "object" ? (o.workspace as Record<string, unknown>) : null;
+  const workspace = w && typeof w.id === "string" && w.id && typeof w.name === "string" ? { id: w.id, name: w.name } : null;
+  return { state, open_url, workspace, can_invite: o.role === "owner" };
+}
+
+/** 이 사람의 앱 문 상태. **던지지 않는다** — 알릴 곳이 없거나(셀프호스트) 못 읽으면 «대상 아님» 이다. */
+export async function readAppGate(user: LivelyUser): Promise<AppGateView> {
+  try {
+    const t = await resolveCpTarget(user, { optional: true });
+    if (!t) return NO_APP_GATE;
+    return appGateView(await callCp<unknown>(t, "/api/tenant/membership", {}, { timeoutMs: 6_000 }), t.base);
+  } catch (err) {
+    logger.warn({ err }, "CP 앱 문 상태 조회 실패 — 잠그지 않고 연다");
+    return NO_APP_GATE;
+  }
 }
 
 // ── CP 응답 모양(코어가 그대로 화면에 넘기는 것) ─────────────────────────────

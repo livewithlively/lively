@@ -353,3 +353,21 @@
 .v2a-st::before { display: none; }
 .v2a-st.off { border-color: var(--line); }
 .v2a-more .btn-text { color: var(--blue); padding-left: 0; }
+
+/* ── 이 컴퓨터(#5965 «창은 하나») — 데스크톱 앱이 따로 띄우던 창의 일을 이 칸이 한다(web/v2/me-computer.ts) ── */
+.v2mc-none { margin: 0; font-size: 13.5px; color: var(--ink-sub); }
+.v2mc-head { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); margin-bottom: 22px; }
+.v2mc-head-t { flex: 1; min-width: 0; }
+.v2mc-head-t b { display: block; font-size: 14.5px; font-weight: 700; color: var(--ink); }
+.v2mc-head-t p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-sub); }
+.v2mc-head > .btn { flex: none; }
+.v2mc-ok { border-color: var(--ok-line, var(--line)); background: var(--ok-bg, var(--surface-2)); }
+.v2mc-warn { border-color: transparent; background: var(--warn-bg, var(--surface-2)); }
+.v2mc-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 12px; }
+.v2mc-tool { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.v2mc-tool-in { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+.v2mc-tool-l { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2mc-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.v2mc-acts + .v2me-sw { margin-top: 12px; }
+.v2mc-log, .v2mc-report { margin: 12px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--ink-sub); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

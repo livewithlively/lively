@@ -1,0 +1,52 @@
+/* 56-app-gate.css — 앱 문(#5965): 워크스페이스 홈 위의 모달(web/v2/app-gate.ts).
+   뒤 화면(홈)은 보이되 조작할 수 없다 — 셸에 inert 를 걸고 이 층이 화면을 덮는다.
+   색·모양은 제품 토큰(--surface · --ink · --ink-sub · --muted · --line · --blue)을 그대로 쓴다.
+   z-index: 셸의 창들(.v2me-back 70 · 100) 위, 확인창(.ov-back 200) 아래 — 초대 확인창이 이 위에 떠야 한다. */
+.apg-back { position: fixed; inset: 0; z-index: 150; background: rgba(var(--shadow-ink), .46); overflow: auto;
+  display: flex; flex-direction: column; align-items: center;
+  padding-block: calc(24px + var(--v2-desk-tb, 0px) + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-bottom, 0px));
+  padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+.apg-card { width: min(640px, 100%); margin-block: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+  padding: 26px 28px 24px; box-shadow: 0 18px 48px rgba(var(--shadow-ink), .24); }
+
+/* 진행 줄 — 지금 어디인지, 몇 걸음 남았는지 */
+.apg-steps { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 18px; padding: 0; list-style: none; font-size: 12.5px; color: var(--muted); }
+.apg-steps li { display: inline-flex; align-items: center; gap: 6px; }
+.apg-steps .apg-n { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%;
+  border: 1px solid var(--line); font-size: 11px; font-weight: 700; }
+.apg-steps .apg-on { color: var(--ink); font-weight: 700; }
+.apg-steps .apg-on .apg-n { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-fill); }
+.apg-steps .apg-done .apg-n { background: var(--surface-2); color: var(--ink-sub); }
+
+.apg-title { margin: 0; font-size: 21px; line-height: 1.35; font-weight: 800; color: var(--ink); letter-spacing: -.01em; }
+.apg-body { margin: 10px 0 0; font-size: 14.5px; line-height: 1.65; color: var(--ink-sub); }
+.apg-note { margin: 10px 0 0; min-height: 1.2em; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.apg-warn { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13.5px; line-height: 1.6; color: var(--ink); }
+
+.apg-emails { display: block; width: 100%; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; line-height: 1.55; resize: vertical; }
+.apg-emails:focus { outline: 2px solid var(--blue); outline-offset: 1px; border-color: transparent; }
+.apg-sent { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.7; color: var(--ink-sub); }
+.apg-sent b { color: var(--ink); font-weight: 600; }
+.apg-link { display: block; margin-top: 2px; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+
+.apg-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.apg-acts .btn { min-height: 38px; padding-inline: 18px; }
+.apg-get { min-width: 200px; }
+.apg-acts a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.apg-acts a.btn[aria-disabled="true"] { pointer-events: none; opacity: .55; }
+
+/* 이제 할 일 — 환영 인사 다음의 번호 목록. 모달은 한 겹이다: 줄마다 테두리 · 그림자 · 바탕을 두지 않는다(모달 안의 모달처럼 보였다 — 2026-12-08). */
+.apg-next { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+.apg-next li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; align-items: start; }
+.apg-next-n { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--blue-fill); color: var(--on-fill); font-size: 13px; font-weight: 800; }
+.apg-next-t { display: block; font-size: 15px; line-height: 26px; font-weight: 700; color: var(--ink); }
+.apg-next-d { margin: 2px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-sub); }
+
+@media (max-width: 640px) {
+  .apg-back { padding: 0; }
+  .apg-card { width: 100%; min-height: 100%; margin: 0; border: 0; border-radius: 0; padding: calc(20px + env(safe-area-inset-top, 0px)) 18px 20px; }
+  .apg-acts { justify-content: stretch; }
+  .apg-acts .btn { flex: 1 1 auto; }
+}

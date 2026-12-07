@@ -42,6 +42,7 @@ import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] �
 //  #2199 — [고급 설정]은 설정 화면의 정보구조(그룹 · 섹션 · 권한 숨김)를 **그쪽 표 그대로** 읽는다(사본 없음).
 import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
 import { loadAdmin } from '../admin-rerender.js';
+import { computerBridge, computerPane } from './me-computer.js';   // #5965 «이 컴퓨터» — 데스크톱 앱이 따로 띄우던 창의 일을 이 설정 칸이 한다
 
 export interface MeModalOpts {
   /** 저장으로 이름·프사가 바뀌었다 — 사이드바(와 부른 쪽)가 다시 그리도록. */
@@ -50,7 +51,7 @@ export interface MeModalOpts {
   tab?: SecKey;
 }
 
-type SecKey = 'profile' | 'account' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'advanced';
+type SecKey = 'profile' | 'account' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'computer' | 'advanced';
 interface Sec { key: SecKey; label: string; icon: string[] }
 
 // 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 그 너머로 가는 문이다
@@ -80,7 +81,19 @@ const SECS: Sec[] = [
   { key: 'advanced', label: '고급 설정', icon: ['M20.5 5h-6', 'M10.5 5h-7', 'M20.5 12h-8', 'M8.5 12h-5', 'M20.5 19h-4', 'M12.5 19h-9', 'M14.5 3v4', 'M8.5 10v4', 'M16.5 17v4'] },
 ];
 
+//  ④ 이 컴퓨터(#5965 «창은 하나») — 데스크톱 앱 안에서만 선다. 앱이 따로 띄우던 창(AI 도구 연결 · 웹에서 이 컴퓨터 쓰기 · 점검)의 자리다.
+//   '나' 도 '내 AI' 도 아닌 **이 기기**의 것이라 그 둘 뒤, 고급 설정(그 너머로 가는 문) 앞에 둔다.
+const COMPUTER_SEC: Sec = { key: 'computer', label: '이 컴퓨터', icon: ['M4 5.5h16v10.5H4z', 'M2.5 19.5h19', 'M9.5 16v3.5', 'M14.5 16v3.5'] };
+/** 지금 그릴 목록 — 앱이 다리를 내어 줬을 때만 «이 컴퓨터» 가 낀다(브라우저 · 구 앱에는 없다). */
+function secList(): Sec[] {
+  if (!computerBridge()) return SECS;
+  const at = SECS.findIndex((x) => x.key === 'advanced');
+  return [...SECS.slice(0, at), COMPUTER_SEC, ...SECS.slice(at)];
+}
+
 let openBack: HTMLElement | null = null;   // 열려 있는 창 — 두 번 눌러 두 장이 겹치지 않게
+/** 열려 있는 창의 «이 항목 펴기» — 창이 떠 있는 채로 다른 항목을 지목받으면(앱 메뉴의 «이 컴퓨터 설정…») 그 항목으로 옮긴다. */
+let showOpen: ((k: SecKey) => void) | null = null;
 
 function ic(paths: string[], cls: string): SVGElement {
   return sv('svg', { viewBox: '0 0 24 24', class: cls, 'aria-hidden': 'true' }, ...paths.map((d) => sv('path', { d })));
@@ -88,8 +101,10 @@ function ic(paths: string[], cls: string): SVGElement {
 
 /** 내 프로필 · 환경설정 창을 연다. 이미 열려 있으면 그 창을 그대로 둔다. */
 export function openMeModal(opts: MeModalOpts = {}): void {
-  if (openBack) return;
-  let cur: SecKey = opts.tab || 'profile';
+  if (openBack) { if (opts.tab && showOpen) showOpen(opts.tab); return; }
+  const secs = secList();
+  //  없는 항목을 지목받으면(브라우저에서 «이 컴퓨터») 첫 항목으로 — 빈 창을 띄우지 않는다.
+  let cur: SecKey = opts.tab && secs.some((x) => x.key === opts.tab) ? opts.tab : 'profile';
   // 창을 닫으면 키보드 초점은 **부른 자리**로 돌아가야 한다(안 그러면 <body> 로 떨어져 Tab 이 화면 맨 앞부터 다시 돈다).
   const opener = document.activeElement as HTMLElement | null;
 
@@ -97,7 +112,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   const panel = el('section', { class: 'v2me', role: 'dialog', 'aria-modal': 'true', 'aria-label': '내 프로필 · 환경설정' });
   const close = (): void => {
     if (!openBack) return;
-    openBack = null;
+    openBack = null; showOpen = null;
     closeOverlay(back);
     document.removeEventListener('keydown', onKey, true);
     if (opener && document.contains(opener)) opener.focus();
@@ -146,7 +161,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     if (first) { lazy.delete(k); first(); }
     contEl.scrollTop = 0;
   };
-  SECS.forEach((s) => {
+  secs.forEach((s) => {
     const b = el('button', { class: 'v2me-nav-b', type: 'button', onclick: () => show(s.key) },
       ic(s.icon, 'v2me-nav-ic'), el('span', { text: s.label }));
     navBtns.set(s.key, b);
@@ -185,9 +200,11 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     const acct = aiAccountPane();  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
     const auto = autoPane({ close, pane });  panes.set('auto', auto.node); lazy.set('auto', auto.init);
+    if (secs.includes(COMPUTER_SEC)) { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 앱에 상태를 묻는 일은 처음 펼 때
     const adv = advancedPane(close); panes.set('advanced', adv.node); lazy.set('advanced', adv.init);   // #2199 — 권한 데이터를 더 부르므로 처음 펼 때
     contEl.replaceChildren(...panes.values());
     show(cur);
+    showOpen = (k) => { if (panes.has(k)) show(k); };
   })();
 }
 

@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+// #5965 셀프서브 온보딩 — **배선**. 판정(app-gate-rules) · 모달(app-gate-modal) · «이 컴퓨터» 칸(me-computer)은 각자의 시험이 재고,
+//  여기는 그것들이 «제자리에 꽂혔는가» 만 잰다 — 화면 · DB 없이 소스에서(scripts/vault-switch.test.mjs 와 같은 방식).
+//  왜 따로: 조각이 다 옳아도 부팅이 묻는 순서가 하나 바뀌면(처음 설정 진입이 문 판정보다 앞이면) 브라우저에서 처음 설정이 그대로 뜬다 —
+//   합의한 흐름(«웹에서는 홈 위 모달로 앱 받기까지»)이 조용히 사라지고, 조각의 시험은 전부 초록이다.
+//
+// ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
+//  W1  부팅은 문 상태를 **처음 설정 자동 진입 판정보다 먼저** 읽는다 · 문이 서면 자동 진입 가지는 타지 않는다(같은 if 사슬)
+//  W2  문이 서는 부팅이 처음 설정 주소(#/welcome)로 왔으면 그 주소를 버린다(홈 위에 모달)
+//  W3  워크스페이스를 전환해 온 부팅 — 앱 소개는 띄우지 않는다. 브라우저의 잠금(web-lock)은 전환이어도 선다
+//  W4  문이 서 있는 동안 자동 안내 카드 팝업은 건너뛴다 · 문이 풀리면 그때 띄운다
+//  W5  모달은 문이 설 때만 연다 · 잠금은 셸 뿌리의 inert 를 켜고 끈다(같은 값으로)
+//  W6  앱에서 소개를 넘기면 처음 설정을 «사람이 연 것» 으로(#/welcome?resume=1) 잇는다
+//  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
+//  M1  설정 목록 — 다리가 있을 때만 «이 컴퓨터» 가 끼고, 고급 설정 바로 앞이다. 없으면 종전 목록 그대로
+//  M2  그 칸은 처음 펼 때 앱에 묻는다(창을 열 때 묻지 않는다)
+//  M3  창이 이미 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다 · 닫으면 그 손잡이를 놓는다 · 목록에 없는 칸을 지목받으면 프로필
+//  H1  화면이 문 모달의 스타일을 싣는다
+//  H2  문 모달의 클래스를 다른 스타일시트가 쓰지 않는다 · 화면 코드가 붙이는 모달 클래스는 모두 그 시트에 있다
+//  (코어 창구 me_app_gate 와 계정 서버 읽기의 배선은 src/capabilities/delivery/app-gate-view.test.ts 의 K11 · K11b 가 잰다 — 여기서 다시 재지 않는다.)
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = process.env.SRC_ROOT || join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
+const code = (src) => src.split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).map((l) => l.replace(/\s+\/\/ .*$/, "")).join("\n");
+
+let pass = 0, fail = 0;
+const ok = (cond, name, got) => { if (cond) { pass++; console.log(`ok  ${name}`); } else { fail++; console.log(`FAIL ${name}${got === undefined ? "" : `\n     ${String(got).slice(0, 300)}`}`); } };
+
+const MAIN = code(read("web/v2/main.ts"));
+const ME = code(read("web/v2/me-modal.ts"));
+const HTML = read("public/index.html");
+ok(MAIN.length > 1000 && ME.length > 1000 && HTML.length > 1000, "W0 재는 소스를 읽었다(빈 글에 대고 통과하지 않는다)");
+
+// ── 부팅 ──
+const iPlan = MAIN.indexOf("await planAppGate()");
+const iAuto = MAIN.indexOf("boot = '#/welcome'");
+ok(iPlan > 0 && iAuto > 0 && iPlan < iAuto, "W1 ★ 문 상태를 처음 설정 자동 진입보다 먼저 읽는다", `plan@${iPlan} auto@${iAuto}`);
+ok(/if \(gateMode !== 'none'\) \{[^\n]*\}\s*\n\s*else if \([^\n]*first_run === true[^\n]*\) \{\s*\n\s*boot = '#\/welcome';/.test(MAIN),
+  "W1 ★ 문이 서면 처음 설정 자동 진입 가지를 타지 않는다(같은 if 사슬의 else)");
+ok(/if \(gateMode !== 'none'\) \{ if \(boot && routeKey\(boot\) === 'raw:welcome'\) boot = null; \}/.test(MAIN),
+  "W2 문이 서는 부팅이 처음 설정 주소로 왔으면 그 주소를 버린다");
+ok(/const gateMode = wsSwitched && gateBoot\.plan\.mode === 'app-intro' \? 'none' : gateBoot\.plan\.mode;/.test(MAIN),
+  "W3 ★ 전환해 온 부팅에는 앱 소개만 건너뛴다 — 브라우저 잠금은 전환이어도 선다");
+ok(/\} else if \(gateMode === 'none'\) \{\s*\n\s*void maybeShowShareGuide\(\);/.test(MAIN), "W4 ★ 문이 서 있으면 자동 안내 카드 팝업을 건너뛴다");
+const call = (MAIN.match(/if \(gateMode !== 'none'\) \{\s*\n\s*startAppGate\(\{[\s\S]*?\n\s*\}\);\s*\n\s*\}/) || [""])[0];
+ok(call.length > 0 && (MAIN.match(/startAppGate\(/g) || []).length === 1, "W5 ★ 모달은 문이 설 때만 — 한 자리에서만 연다", (MAIN.match(/startAppGate\(/g) || []).length);
+ok(/gate: gateBoot\.gate, plan: gateBoot\.plan,/.test(call), "W5 모달은 부팅이 읽은 그 상태 · 그 계획으로 선다");
+ok(/lock: \(on\) => \{ root\?\.toggleAttribute\('inert', on\); root\?\.classList\.toggle\('apg-locked', on\); \}/.test(call), "W5 ★ 잠금은 셸 뿌리의 inert 를 같은 값으로 켜고 끈다");
+ok(/onUnlock: \(\) => \{ void maybeShowShareGuide\(\); \}/.test(call), "W4 문이 풀리면 미뤄 둔 안내 카드를 띄운다");
+ok(/onAppIntroDone: \(\) => \{ location\.hash = '#\/welcome\?resume=1'; \}/.test(call), "W6 ★ 앱에서 소개를 넘기면 처음 설정을 «사람이 연 것» 으로 잇는다");
+ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");
+
+// ── 설정 창 ──
+const secFn = (ME.match(/function secList\(\): Sec\[\] \{[\s\S]*?\n\}/) || [""])[0];
+ok(/if \(!computerBridge\(\)\) return SECS;/.test(secFn), "M1 ★ 다리가 없으면 종전 목록 그대로(«이 컴퓨터» 가 없다)");
+ok(/const at = SECS\.findIndex\(\(x\) => x\.key === 'advanced'\);\s*\n\s*return \[\.\.\.SECS\.slice\(0, at\), COMPUTER_SEC, \.\.\.SECS\.slice\(at\)\];/.test(secFn), "M1 «이 컴퓨터» 는 고급 설정 바로 앞에 낀다");
+ok(!/key: 'computer'/.test((ME.match(/const SECS: Sec\[\] = \[[\s\S]*?\n\];/) || [""])[0]) && /const SECS: Sec\[\] = \[/.test(ME), "M1 ★ 늘 서는 목록(SECS)에는 «이 컴퓨터» 가 없다");
+ok(/const secs = secList\(\);/.test(ME) && !/\bSECS\.forEach\(/.test(ME), "M1 창은 그 목록(secList)으로 그린다");
+ok(/if \(secs\.includes\(COMPUTER_SEC\)\) \{ const pc = computerPane\(pane\); panes\.set\('computer', pc\.node\); lazy\.set\('computer', pc\.init\); \}/.test(ME),
+  "M2 ★ 그 칸은 처음 펼 때 앱에 묻는다(lazy) — 목록에 있을 때만 만든다");
+ok(/if \(openBack\) \{ if \(opts\.tab && showOpen\) showOpen\(opts\.tab\); return; \}/.test(ME), "M3 ★ 창이 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다(두 장을 띄우지 않는다)");
+ok(/showOpen = \(k\) => \{ if \(panes\.has\(k\)\) show\(k\); \};/.test(ME), "M3 없는 칸으로는 옮기지 않는다");
+ok(/openBack = null; showOpen = null;/.test(ME), "M3 닫으면 그 손잡이를 놓는다(닫힌 창을 움직이지 않는다)");
+ok(/secs\.some\(\(x\) => x\.key === opts\.tab\) \? opts\.tab : 'profile'|secs\.find\(\(x\) => x\.key === opts\.tab\)[^\n]*'profile'/.test(ME), "M3 목록에 없는 칸을 지목받으면 프로필에서 연다");
+
+// ── 화면 ──
+ok(/<link rel="stylesheet" href="\.\/styles\/56-app-gate\.css">/.test(HTML), "H1 화면이 문 모달의 스타일을 싣는다");
+//  H2 — 모든 스타일시트는 한 화면에 같이 실린다. 문 모달의 클래스를 다른 시트가 쓰면 규칙이 서로 샌다
+//   (실측 2026-12-07: 에이전트 화면의 `.ag-back{width:32px;height:32px}` 를 받아 모달 뿌리가 32×48 로 쪼그라들고, 뒤 화면만 잠겨 아무것도 못 눌렀다).
+{
+  //  모달이 «자기 것» 으로 쓰는 이름 = 시트 첫 규칙(뿌리 · 덮개)의 접두사로 시작하는 클래스. .btn 처럼 남의 부품을 꾸미는 합성 선택자는 제외한다.
+  const GATE_CSS = read("public/styles/56-app-gate.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rootCls = (GATE_CSS.match(/^\s*\.([a-zA-Z][\w]*-)[\w-]*\s*\{/m) || [])[1] || "";
+  const classes = rootCls ? [...new Set([...GATE_CSS.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]))].filter((c) => c.startsWith(rootCls)) : [];
+  let others = [];
+  try { others = readdirSync(join(root, "public/styles")).filter((f) => f.endsWith(".css") && f !== "56-app-gate.css"); } catch { /* */ }
+  const clash = [];
+  for (const f of others) {
+    const src = read(`public/styles/${f}`);
+    for (const c of classes) if (new RegExp(`\\.${c.replace(/-/g, "\\-")}(?![\\w-])`).test(src)) clash.push(`${c}@${f}`);
+  }
+  ok(classes.length >= 5 && others.length >= 10, "H2 재는 시트를 읽었다(빈 목록에 대고 통과하지 않는다)", `${classes.length} classes · ${others.length} sheets`);
+  ok(clash.length === 0, "H2 ★ 문 모달의 클래스를 다른 스타일시트가 쓰지 않는다(규칙이 서로 새지 않는다)", clash.join(", "));
+  //  화면 코드가 붙이는 클래스는 그 시트에 있는 이름이다(이름만 바꾸고 한쪽을 빠뜨리면 모달이 맨몸으로 뜬다).
+  const GATE_TS = code(read("web/v2/app-gate.ts"));
+  const used = rootCls ? [...new Set([...GATE_TS.matchAll(/[\s'"`.]([a-zA-Z][\w]*-[\w-]+)/g)].map((m) => m[1]).filter((c) => c.startsWith(rootCls)))] : [];
+  const missing = used.filter((c) => !classes.includes(c));
+  ok(used.length >= 5 && missing.length === 0, "H2 화면 코드가 붙이는 모달 클래스는 모두 그 시트에 있다", `used=${used.length} missing=${missing.join(",")}`);
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
