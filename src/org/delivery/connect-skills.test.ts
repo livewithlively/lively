@@ -287,6 +287,42 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok(`S1~S7 사람 몫은 로그인뿐 — 자료 정리 승인 · 슬랙 이메일 로그인 · 토큰 앱 ${tokenApps.length}개 저장 도구 · 사람에게 건네는 줄 ${asks}줄 전부 브라우저 없는 갈래`);
 }
 
+// ── S8 (#5965 2026-12-09 원준 «로그인 말고는 시키지 마라») 모을 범위는 AI 가 고르고 알린다 ──
+//  처음 설정은 한 앱이 연결되면 곧바로 다음 앱 말이 들어간다 — «이 세 채널로 켤까요?» 에 답할 틈이 없다(가짜 도구 시험에서 슬랙 뒤 실제로 이렇게 물었다).
+//  S8a 공통 «지키는 것» 에 그 규칙 — 앱 절차의 «제안하고 확인받는다 · 이대로 모을까요?» 도 묻지 않는다 · 묻는 것은 셋(비공개 전부 · 남는 흔적 · 계정 여럿)
+//  S8b «브라우저로 대신 한다» 3 이 더는 «제안한 뒤 확인만 받는다» 라고 하지 않는다
+//  S8c «하지 말 것» 에 범위를 사람에게 고르게 하는 것
+//  S8d 공통이 앱 절차보다 먼저다(머리말) · 모든 앱 스킬 본문 끝에 이 규칙이 붙는다
+{
+  const common = connectSource(CONNECT_COMMON_SOURCE);
+  const lines = common.split("\n");
+  const at = lines.findIndex((l) => /^9\. \*\*모을 범위는 당신이 고르고 알린다\.\*\*/.test(l));
+  assert.ok(at >= 0, "★ S8a 공통 «지키는 것» 에 «모을 범위는 당신이 고르고 알린다» 가 없다 — AI 가 범위를 사람에게 묻는다");
+  const rule = lines[at]!;
+  assert.match(rule, /당신이 골라 켠다/, "S8a 고른 뒤 켠다");
+  assert.match(rule, /고른 것 · 뺀 것과 이유/, "S8a 한 줄로 고른 것 · 뺀 것을 알린다");
+  assert.match(rule, /«제안하고 확인받는다» · «이대로 모을까요\?»/, "S8a 앱 절차의 확인 문구도 묻지 않는다고 짚는다");
+  const asks: string[] = [];
+  for (let i = at + 1; i < lines.length && /^ {3}- /.test(lines[i]!); i++) asks.push(lines[i]!);
+  assert.equal(asks.length, 3, `★ S8a 묻는 경우는 셋이다 — ${asks.length}`);
+  assert.ok(asks.some((l) => /비공개까지 전부/.test(l)) && asks.some((l) => /봇 초대/.test(l)) && asks.some((l) => /여럿인데 어느 것인지 알 수 없을 때/.test(l)), "S8a 셋 — 비공개 전부 · 흔적 · 계정 여럿");
+  const sect = common.slice(common.indexOf("### 브라우저로 대신 한다"), common.indexOf("### 지키는 것"));
+  assert.ok(sect.length > 0, "S8b 절을 찾았다(배선)");
+  assert.doesNotMatch(sect, /제안한 뒤 확인만 받는다/, "★ S8b «브라우저로 대신 한다» 가 아직 고를 것을 확인받게 한다");
+  assert.match(sect, /고를 것도 당신이 고른다/, "S8b 고를 것도 AI 가 고른다");
+  const dont = common.slice(common.indexOf("### 하지 말 것"));
+  assert.match(dont, /^- 모을 범위를 사람에게 고르게 하는 것/m, "★ S8c «하지 말 것» 에 범위를 사람에게 고르게 하는 것이 없다");
+  assert.match(common, /앱 절차와 부딪히면 이 규칙이 먼저다/, "S8d 공통이 앱 절차보다 먼저다");
+  let apps = 0;
+  for (const spec of CONNECT_SKILL_SPECS) {
+    if (!/^liv-connect-/.test(spec.id)) continue;
+    apps++;
+    assert.ok(assembleConnectBody(spec).includes(rule), `★ S8d '${spec.id}' 본문에 범위 규칙이 붙지 않는다`);
+  }
+  assert.ok(apps >= 9, `S8d 앱 스킬을 셌다(배선) — ${apps}`);
+  ok(`S8 모을 범위는 AI 가 고르고 알린다 — 묻는 경우 셋 · 앱 스킬 ${apps}개 본문에 붙음`);
+}
+
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──
 {
   for (const spec of CONNECT_SKILL_SPECS) {
