@@ -15,6 +15,7 @@ import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration
 import { DEFAULT_SKILLS } from "./default-content.js";
 import { assetContentHash } from "../store/harness-assets.js";
 import { registry } from "../../capabilities/index.js";
+import { CAPTURE_TARGET_NAMES } from "../../capabilities/browser-capture.js";
 
 // dist/org/delivery → ../../.. → repoRoot → src/org/delivery/connect-skills (seed-content.test.ts 와 같은 길)
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -176,6 +177,114 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(common, /6\. \*\*비밀 값\(Client Secret·토큰·키\)은 화면에서 받는다\.\*\*/, "B7 종전 규칙 6 이 그대로 있다");
   assert.match(common, /브라우저를 쓸 수 있는데 링크를 건네고/, "B7 «하지 말 것» 에 링크 건네기가 있다");
   ok(`B1~B7 브라우저로 대신 한다 — 머리 한 줄 13종 · 공통 절 · 도구 ${named.size}개 · 링크 문장 ${handed}곳 · 비밀 값`);
+}
+
+// ── S1~S7 (#5965) 사람 몫은 로그인뿐 — 자료 정리 승인 · 로그인 아닌 화면 · 토큰은 보지 않고 저장 · [허용] 뒤 ──
+//  S1 입구 스킬이 «자료 정리 승인» 을 알아듣고(설명 · 첫 문단) 그 절차를 갖는다 — state → start → 브라우저 → paste → state
+//  S2 그 절차가 «비밀 값은 읽지 않는다» 의 예외인 까닭(일회용 · 서버만 가진 검증값 · 몇 분)을 말하고, 예외를 그 절차에만 묶는다
+//  S3 공통 규칙 — 사람 몫은 로그인뿐 · 로그인이 아닌 화면은 넘기지 않는다 · «하지 말 것» 에 로그인 아닌 일 넘기기
+//  S4 슬랙 — 워크스페이스 주소를 묻는 화면은 로그인이 아니다 → 이메일 로그인 화면(slack.com/signin)에서 로그인만 넘긴다
+//  S5 토큰 앱 다섯 — browser_capture_secret 으로 저장(등록부 · 칸 허용 목록과 같은 이름) · 사람에게 시키는 줄은 «브라우저가 없으면» 아래에만
+//  S6 사람에게 링크 · 단추를 건네는 줄은 모두 브라우저가 없을 때의 갈래다(브라우저가 있으면 링크를 대화에 붙이지 않는다)
+//  S7 [허용] 뒤 — 상태 도구로 확인하고 about:blank · 라이블리 로그인 화면이 보여도 로그인을 부탁하지 않는다
+{
+  const srcOf = (k: string) => connectSource(k);
+  const router = srcOf("_router");
+  const common = srcOf("_common");
+  // S1
+  const routerSpec = CONNECT_SKILL_SPECS.find((sp) => sp.id === "liv-connect")!;
+  assert.match(routerSpec.description, /자료 정리 승인/, "★ S1 입구 스킬 설명이 «자료 정리 승인» 을 모른다 — 그 요청이 이 스킬로 오지 않는다");
+  const firstPara = router.split("\n\n")[1] ?? "";
+  assert.match(firstPara, /`자료 정리 승인`/, "S1 첫 문단이 «자료 정리 승인» 요청을 그 절로 보낸다");
+  const seatAt = router.indexOf("## 자료 정리 승인");
+  assert.ok(seatAt >= 0, "★ S1 입구 스킬에 «자료 정리 승인» 절이 없다");
+  const seat = router.slice(seatAt, router.indexOf("\n## ", seatAt + 5));
+  const order = ['me_headless_login { action:"state"', "browser_status", 'me_headless_login { action:"start"', "browser_navigate", "browser_handoff", "browser_act", 'me_headless_login { action:"paste"', "about:blank"];
+  let last = -1;
+  for (const step of order) {
+    const i = seat.indexOf(step, last + 1);
+    assert.ok(i > last, `★ S1 자료 정리 승인 절차 순서가 어긋났다 — ${step}`);
+    last = i;
+  }
+  assert.ok(registry.get("me_headless_login")?.expose.mcp, "S1 me_headless_login 이 MCP 로 등록돼 있다");
+  assert.match(seat, /인증 코드 · 다음 내용을 Claude Code 앱에 붙여넣으세요/, "S1 결과 화면을 알아볼 글");
+  assert.match(seat, /코드를 대화에 쓰지 않는다/, "S1 코드는 대화에 쓰지 않는다");
+  assert.match(seat, /브라우저가 없으면/, "S1 브라우저가 없을 때의 길");
+  // S2
+  assert.match(seat, /비밀 값은 읽지 않는다.{0,20}유일한 예외/, "★ S2 왜 이 코드만 읽어도 되는지(공통 규칙의 예외)를 말하지 않는다");
+  for (const why of [/한 번만 쓰이/, /라이블리 서버만 가진 검증값/, /다른 곳에서는 쓸 수 없/, /몇 분 안에 만료/]) assert.match(seat, why, `S2 예외의 까닭 ${why}`);
+  assert.match(seat, /이 절차 밖의 토큰 · 키에는 이 예외를 쓰지 않는다/, "S2 예외는 이 절차에만");
+  assert.match(common, /예외는 하나뿐이다 — `liv-connect` 의 «자료 정리 승인»/, "S2 공통 규칙 쪽도 예외가 하나뿐이라고 말한다");
+  // S3
+  const sect = common.slice(common.indexOf("### 브라우저로 대신 한다"), common.indexOf("### 지키는 것"));
+  assert.match(sect, /사람 몫은 로그인뿐이다/, "★ S3 공통 규칙이 «사람 몫은 로그인뿐» 을 말하지 않는다");
+  assert.match(sect, /넘기기 전에 정말 로그인 화면인지 본다/, "S3 넘기기 전에 로그인 화면인지 본다");
+  assert.match(sect, /워크스페이스 주소/, "S3 로그인이 아닌 화면의 예(워크스페이스 주소)");
+  assert.match(common, /로그인이 아닌 일\(워크스페이스 주소 넣기 · 토큰 만들기와 복사/, "S3 «하지 말 것» 에 로그인 아닌 일 넘기기");
+  //  옛 문장 — 사람에게 로그인이 아닌 일을 넘기던 자리. 다시 들어오면 빨간불.
+  const removed: Array<[string, string]> = [
+    ["_common", "값을 복사해 라이블리에 넣는 것만 사람에게 넘긴다"],
+    ["_common", "그래도 안 되면 지금 화면을 한 줄로 말하고 `browser_handoff` 로 넘긴다"],
+    ["_router", "사람의 몫은 키를 발급해 화면에 넣는 것뿐이다"],
+    ["slack", "비공개 채널은 목록에 없으니 사람이 이름을 말해야 한다"],
+    ["outlook", "계정 종류를 묻는다"],
+    ["figma", "사람에게 모을 파일의 링크를 받는다"],
+    ["zotero", "그 8자(또는 주소 그대로)를 받는다"],
+    ["google", "폴더 id 는 드라이브 폴더 주소 `…/folders/<id>` 의 끝부분이다."],
+  ];
+  for (const [k, text] of removed) assert.ok(!srcOf(k).includes(text), `★ S3 '${k}' 에 사람에게 로그인 아닌 일을 넘기던 문장이 남았다: ${text}`);
+  // S4
+  const slackSrc = srcOf("slack");
+  assert.match(slackSrc, /워크스페이스의 Slack URL을 입력하세요/, "S4 슬랙이 띄우는 그 화면을 알아본다");
+  assert.match(slackSrc, /이것은 로그인이 아니다 — 사람에게 넘기지 않는다/, "★ S4 워크스페이스 주소 화면을 사람에게 넘긴다");
+  assert.match(slackSrc, /browser_navigate \{ url:"https:\/\/slack\.com\/signin" \}/, "★ S4 이메일 로그인 화면(slack.com/signin)을 열지 않는다");
+  assert.ok(slackSrc.indexOf("slack.com/signin") < slackSrc.indexOf("`authorization_url` 로 돌아간다"), "S4 로그인 뒤 허용 주소로 돌아간다");
+  assert.match(slackSrc, /워크스페이스는 당신이 고른다/, "S4 워크스페이스는 AI 가 고른다");
+  // S5
+  const tokenApps: Array<[string, string]> = [["clickup", "clickup_token"], ["figma", "figma_token"], ["gitlab", "gitlab_pat"], ["zotero", "zotero_token"], ["github", "github_pat"]];
+  const cap = registry.get("browser_capture_secret");
+  assert.ok(cap?.expose.mcp, "★ S5 browser_capture_secret 이 MCP 로 등록돼 있지 않다");
+  assert.match(sect, /`browser_capture_secret \{ target \}`/, "S5 공통 규칙이 토큰 저장 도구를 말한다");
+  for (const [app, kind] of tokenApps) {
+    const src = srcOf(app);
+    const named = `browser_capture_secret { target:"${kind}" }`;
+    assert.ok(src.includes(named), `★ S5 '${app}' 가 ${named} 로 저장하지 않는다`);
+    assert.ok((CAPTURE_TARGET_NAMES as readonly string[]).includes(kind), `S5 '${kind}' 가 저장 도구의 칸 허용 목록에 없다`);
+    const ask = src.indexOf("사람에게: «");
+    if (ask >= 0) {
+      const noBrowser = src.lastIndexOf("브라우저가 없으면", ask);
+      assert.ok(noBrowser >= 0 && noBrowser > src.lastIndexOf("브라우저가 있으면", ask), `★ S5 '${app}' 가 브라우저 갈래 밖에서 사람에게 토큰을 만들라고 한다`);
+    }
+    assert.ok(src.indexOf(named) < (ask >= 0 ? ask : Infinity), `S5 '${app}' 저장 도구 갈래가 사람 갈래보다 먼저`);
+  }
+  // S6
+  const askRe = /«[^»]*(열어 주세요|눌러 주세요|만들어 주세요|붙여 넣어 주세요|붙여 주세요)/;
+  let asks = 0;
+  for (const spec of CONNECT_SKILL_SPECS) {
+    let branch: "has" | "none" | null = null;
+    for (const line of srcOf(spec.source).split("\n")) {
+      if (/^#/.test(line)) { branch = null; continue; }
+      const m = askRe.exec(line);
+      if (!m) {
+        if (/^(- )?브라우저가 있으면/.test(line)) branch = "has";
+        else if (/브라우저가 없(으면|을 때)/.test(line)) branch = "none";
+        continue;
+      }
+      if (line.includes("browser_handoff")) continue;   // 로그인만 넘기는 한 줄 — 사람 몫
+      asks++;
+      const sameLineNone = Math.max(line.indexOf("없으면"), line.indexOf("브라우저가 없")) ;
+      const fine = branch === "none" || (sameLineNone >= 0 && sameLineNone < m.index);
+      assert.ok(fine, `★ S6 '${spec.id}' 가 브라우저 갈래 밖에서 사람에게 링크 · 단추를 건넨다: ${line.slice(0, 90)}`);
+    }
+  }
+  assert.ok(asks >= 10, `S6 사람에게 건네는 줄을 찾았다(배선) — ${asks}줄`);
+  // S7
+  const after = sect.split("\n").find((l) => l.startsWith("5. **잰 뒤에 말한다.**")) ?? "";
+  assert.match(after, /상태 도구로 확인한 뒤에만 연결됐다고 한다/, "S7 [허용] 뒤 상태 도구로 확인");
+  assert.match(after, /라이블리 로그인 화면이 보여도 사람에게 로그인을 부탁하지 않는다/, "★ S7 [허용] 뒤 라이블리 로그인 화면을 사람에게 넘긴다");
+  const blank = after.indexOf('browser_navigate { url:"about:blank" }');
+  assert.ok(blank > after.indexOf("상태 도구로 확인"), "★ S7 [허용] 뒤 확인하고 about:blank 로 비우지 않는다");
+  ok(`S1~S7 사람 몫은 로그인뿐 — 자료 정리 승인 · 슬랙 이메일 로그인 · 토큰 앱 ${tokenApps.length}개 저장 도구 · 사람에게 건네는 줄 ${asks}줄 전부 브라우저 없는 갈래`);
 }
 
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──

@@ -6517,6 +6517,22 @@
   "input_hash": "9eb9ca6bc939c6d4"
  },
  {
+  "name": "browser_capture_secret",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [],
+  "input_hash": "c2c1db2aaa654b94"
+ },
+ {
+  "name": "me_headless_login",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [],
+  "input_hash": "157dcbc507cd8f0f"
+ },
+ {
   "name": "vault_list",
   "scope": "memory",
   "mcp": true,

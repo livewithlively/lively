@@ -200,6 +200,8 @@ export const SECRET_ARG_FIELDS: Readonly<Record<string, readonly string[]>> = {
   browser_fill: ["value"],
   browser_eval: ["code"],
   browser_upload: ["urls"],
+  //  #5965 자료 정리 승인 — 승인 결과 화면의 일회용 인증 코드(받은 서버의 검증값 없이는 못 쓰지만, 기록에 남길 까닭이 없다).
+  me_headless_login: ["code"],
 };
 
 /**

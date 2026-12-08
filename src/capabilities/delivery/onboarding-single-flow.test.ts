@@ -250,10 +250,14 @@ await t("F8·G2 격리 박스 — 로그인 전에 그 사람 서버 계정을 �
   const start = R.slice(R.indexOf('app.post("/api/ui/me/ai-login/start"'), R.indexOf('app.get("/api/ui/me/ai-login/state"'));
   const w = start.indexOf("await awaitMemberSeat(seatDeps(req));"), seat = start.indexOf("const seat = await loginSeat(req);");
   assert.ok(w > 0 && seat > w, "★ 로그인 자리를 정한 뒤에 계정을 기다린다 — 첫 로그인이 공용 자리로 간다");
-  assert.match(R, /const seatDeps = [\s\S]*?inflight: \(\) => memberProvisioning\(u\)/, "진행 중인 만들기를 안 본다 — 계정만 생긴 순간 넘어간다");
-  const hl = R.slice(R.indexOf('app.post("/api/ui/me/headless-login/start"'), R.indexOf('app.get("/api/ui/me/headless-login/state"'));
+  //  (#5965) 자리 준비 · 헤드리스 시작 본문은 화면 경로와 AI 도구(me_headless_login)가 함께 쓰는 서비스로 옮겼다.
+  const SVC = code(readFileSync(new URL("../../terminal/headless-login-service.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
+  assert.match(R, /const seatDeps = \(req: express\.Request\) => seatDepsOf\(userOf\(req\)\);/, "경로의 자리 준비가 서비스 한 벌을 안 쓴다");
+  assert.match(SVC, /function seatDepsOf\(u[^)]*\)[^{]*\{\s*return \{[^}]*inflight: \(\) => memberProvisioning\(u\)/, "진행 중인 만들기를 안 본다 — 계정만 생긴 순간 넘어간다");
+  assert.ok(R.slice(R.indexOf('app.post("/api/ui/me/headless-login/start"'), R.indexOf('app.get("/api/ui/me/headless-login/state"')).includes("headlessLoginStart("), "헤드리스 시작 경로가 서비스를 안 부른다");
+  const hl = SVC.slice(SVC.indexOf("export async function headlessLoginStart("), SVC.indexOf("export async function headlessLoginState("));
   assert.ok(hl.length > 100, "헤드리스 로그인 시작을 못 찾았다 — 검사가 헛돈다");
-  const hw = hl.indexOf("await awaitMemberSeat(seatDeps(req));"), hs = hl.indexOf("const seat = await loginSeat(req);");
+  const hw = hl.indexOf("await awaitMemberSeat(seatDepsOf(u));"), hs = hl.indexOf("const seat = await loginSeatOf(u);");
   assert.ok(hw > 0 && hs > hw, "★ 헤드리스 로그인 시작이 계정 준비를 안 기다린다 — 같은 틈");
   assert.match(prep, /if \(state === 'preparing' \|\| \(!state && sawPreparing\)\) \{\s*sawPreparing = true;/, "★ «준비하는 중» 뒤 한 번 못 물으면 목록을 그린다(거짓 «공용 계정» 이 되살아난다)");
 });

@@ -1,0 +1,162 @@
+// 브라우저 화면의 토큰을 **AI 가 보지 않고** 그 앱의 자격 칸에 바로 저장한다 (#5965 · 원준 2026-12-09 «로그인 말고는 사람이 하지 않게»).
+//
+//  클릭업 · 피그마 · 깃랩 · Zotero · 깃허브(개인 토큰 길)는 앱 등록 없이 각자의 토큰으로 연결한다. 종전엔 사람이 토큰 화면을 찾아가
+//   만들고 복사해 라이블리 칸에 붙여 넣었다. 이제 AI 가 데스크톱 앱 브라우저로 토큰 화면을 열고(로그인만 사람에게) 만들기를 누른 뒤,
+//   이 도구가 **서버에서** 그 탭의 값을 읽어(브라우저 중계의 eval — 코드는 서버가 짓는다) 곧바로 본인 금고에 넣는다(saveOwnCredential —
+//   me_credential_set 과 같은 유일한 저장 길). AI 에게 돌아가는 것은 saved:true 와 칸 이름뿐이다.
+//
+//  ⚠ 막는 것
+//   · 값은 결과 · 오류 문장 · 호출 기록 어디에도 없다 — 오류는 «몇 개 찾았나» 같은 셈만 말한다. 인자(target · ref · selector)에는 값이 없다.
+//   · 저장할 수 있는 칸은 아래 표(CAPTURE_TARGETS)뿐이다. 표 밖의 칸(워크스페이스 LLM 키 · AWS 역할 · AI 로그인 자격 …)은 이 길로 못 넣는다.
+//   · 그 앱의 사이트(https)에서 읽은 값만 받는다 — 깃랩은 회사 깃랩이 있어 사이트를 정해 둘 수 없으니, 읽은 사이트가 곧 저장 칸의 구분값(호스트)이다
+//     (토큰은 그 토큰을 만든 사이트로만 실려 간다).
+//   · 값이 그 앱 토큰 모양이 아니면 저장하지 않는다(엉뚱한 글을 금고에 넣지 않는다). 여러 개면 고르지 않고 ref 를 달라고 한다.
+//  알아 둘 것: 데스크톱 앱은 AI 가 eval 을 돌린 탭 · 사이트에 암호 관리 값을 넣지 않는다(browser-host opFillSecret) — 이 도구도 eval 길을 쓰므로
+//   같은 사이트에 암호 관리 로그인을 넣어야 하면 그 전에 한다(로그인은 토큰을 만들기 전 단계라 보통 순서가 맞다).
+import { z } from "zod";
+import type { Capability, CapabilityCtx } from "./types.js";
+import type { LivelyUser } from "../context.js";
+import { HttpError } from "./rest-util.js";
+import { APP_PRINCIPAL_REFUSAL, isAppPrincipal } from "../browser/relay.js";
+
+export interface CaptureTarget {
+  /** 본인 금고의 칸 종류 — me_credential_set 의 kind 와 같다. */
+  kind: string;
+  label: string;
+  /** 읽어도 되는 사이트(호스트). null = 아무 https 사이트(깃랩 — 그 호스트가 칸의 구분값). */
+  hosts: readonly string[] | null;
+  /** 화면 전체에서 찾는 모양(정규식 원문). */
+  scan: string;
+  /** 짚은 요소(ref · selector)의 값 전체가 이 모양이면 그대로 받는다. */
+  shape: RegExp;
+  /** 저장할 비밀 아닌 부속(연결 스킬이 me_credential_set 에 주던 값 그대로). */
+  meta: Readonly<Record<string, string>>;
+  /** 칸의 구분값 — "host" 면 읽은 사이트의 호스트. */
+  scope: "" | "host";
+  /** 저장 뒤 확인할 도구 한 줄(연결 스킬의 확인 단계와 같다). */
+  verify: string;
+}
+
+/** 저장할 수 있는 칸 — 이 표가 전부다(시험이 이 목록을 못박는다). */
+export const CAPTURE_TARGETS: Readonly<Record<string, CaptureTarget>> = Object.freeze({
+  clickup_token: { kind: "clickup_token", label: "클릭업 API 토큰", hosts: ["app.clickup.com"], scan: "pk_\\d+_[A-Za-z0-9]{20,}", shape: /^pk_\d+_[A-Za-z0-9]{20,}$/, meta: { token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"clickup_token" }' },
+  figma_token: { kind: "figma_token", label: "피그마 개인 액세스 토큰", hosts: ["www.figma.com", "figma.com"], scan: "figd_[A-Za-z0-9_-]{20,}", shape: /^figd_[A-Za-z0-9_-]{20,}$/, meta: { auth_header: "X-Figma-Token", token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"figma_token" }' },
+  gitlab_pat: { kind: "gitlab_pat", label: "깃랩 개인 액세스 토큰", hosts: null, scan: "glpat-[A-Za-z0-9_.-]{20,}", shape: /^[A-Za-z0-9_][A-Za-z0-9_.-]{19,}$/, meta: { auth_header: "PRIVATE-TOKEN", token_prefix: "" }, scope: "host", verify: "org_gitlab_collect 의 me_connected" },
+  zotero_token: { kind: "zotero_token", label: "Zotero API 키", hosts: ["www.zotero.org", "zotero.org"], scan: "\\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{24}\\b", shape: /^(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9]{24}$/, meta: { auth_header: "Zotero-API-Key", token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"zotero_token" }' },
+  github_pat: { kind: "github_pat", label: "깃허브 개인 토큰", hosts: ["github.com"], scan: "github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36}", shape: /^(github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36})$/, meta: { auth_header: "Authorization", token_prefix: "Bearer " }, scope: "", verify: "org_github_collect 의 me_connected" },
+});
+export const CAPTURE_TARGET_NAMES = Object.keys(CAPTURE_TARGETS) as [string, ...string[]];
+
+/** 페이지에서 돌 코드 — 서버가 짓는다(AI 가 준 글은 JSON 으로만 끼운다). eval · new Function 없이(사이트 CSP). 값은 서버로만 돌아온다. */
+export function captureSource(o: { ref?: string; selector?: string; scan: string }): string {
+  return `(() => {
+  const out = { href: location.href, host: location.host, protocol: location.protocol, values: [], miss: '' };
+  const REF = ${JSON.stringify(o.ref ?? "")}, SEL = ${JSON.stringify(o.selector ?? "")};
+  const valOf = (el) => { const t = el && el.tagName; if (t === 'INPUT' || t === 'TEXTAREA') return String(el.value || ''); return String((el && (el.innerText || el.textContent)) || ''); };
+  if (REF) {
+    const st = window.__livelyRefs;
+    const w = st && st.doc === document ? st.byId.get(REF) : null;
+    const el = w && w.deref ? w.deref() : null;
+    if (!el) { out.miss = 'ref'; return out; }
+    out.values = [valOf(el).trim()];
+    return out;
+  }
+  if (SEL) {
+    let els = [];
+    try { els = Array.from(document.querySelectorAll(SEL)).slice(0, 20); } catch (e) { out.miss = 'selector'; return out; }
+    out.values = els.map((el) => valOf(el).trim()).filter(Boolean);
+    return out;
+  }
+  const re = new RegExp(${JSON.stringify(o.scan)}, 'g');
+  const found = new Set();
+  const texts = [];
+  for (const el of document.querySelectorAll('input, textarea')) { if (el.type !== 'hidden' && el.value) texts.push(el.value); }
+  texts.push(document.body ? String(document.body.innerText || '') : '');
+  for (const t of texts) { for (const m of t.matchAll(re)) { found.add(m[0]); if (found.size > 10) break; } }
+  out.values = Array.from(found);
+  return out;
+})()`;
+}
+
+/** (순수) 페이지가 준 후보 → 저장할 값 하나. 값 자체는 결과로 내지 않는다 — 고른 값만 저장에 쓴다. */
+export function pickCaptured(t: CaptureTarget, values: readonly unknown[]): { ok: true; value: string } | { ok: false; found: number; why: "none" | "many" } {
+  const re = new RegExp(t.scan, "g");
+  const got = new Set<string>();
+  for (const raw of values) {
+    const v = String(raw ?? "").trim();
+    if (!v) continue;
+    if (t.shape.test(v)) { got.add(v); continue; }
+    for (const m of v.matchAll(re)) got.add(m[0]);
+  }
+  if (got.size === 1) return { ok: true, value: [...got][0]! };
+  return { ok: false, found: got.size, why: got.size === 0 ? "none" : "many" };
+}
+
+/** (순수) 읽은 사이트가 그 칸이 받는 사이트인가 → 칸의 구분값. 아니면 null. */
+export function siteScope(t: CaptureTarget, page: { protocol?: unknown; host?: unknown }): { ok: true; scope_key: string; host: string } | { ok: false } {
+  const host = String(page.host ?? "").toLowerCase();
+  if (String(page.protocol ?? "") !== "https:" || !host || host.includes(":")) return { ok: false };
+  if (t.hosts && !t.hosts.includes(host)) return { ok: false };
+  return { ok: true, scope_key: t.scope === "host" ? host : "", host };
+}
+
+export interface CaptureDeps {
+  /** 이 세션의 탭에서 서버가 지은 코드를 돌린다(브라우저 중계 eval). 결과의 value 가 페이지 코드의 반환값이다. */
+  evalInTab: (user: LivelyUser, ctx: CapabilityCtx | undefined, code: string, tab?: string) => Promise<unknown>;
+  /** 본인 금고에 넣는다 — saveOwnCredential(me_credential_set 과 같은 길). */
+  save: (memberId: string, i: { kind: string; scope_key: string; secret: string; meta: Record<string, unknown>; label: string | null }) => Promise<unknown>;
+}
+
+const REAL_DEPS: CaptureDeps = {
+  evalInTab: async (user, ctx, code, tab) => (await import("./browser.js")).run(user, ctx, "eval", { code, ...(tab ? { tab } : {}) }, 35_000),
+  save: async (memberId, i) => (await import("./member-secret.js")).saveOwnCredential(memberId, i),
+};
+
+const INPUT = {
+  target: z.enum(CAPTURE_TARGET_NAMES).describe("저장할 칸 — clickup_token · figma_token · gitlab_pat · zotero_token · github_pat(이 밖은 받지 않는다)"),
+  ref: z.string().max(16).optional().describe("토큰이 든 요소의 ref(값이 화면에 나오기 **전에** browser_read 로 받아 둔 것). 생략하면 화면 전체에서 그 앱 토큰 모양을 찾는다"),
+  selector: z.string().max(300).optional().describe("ref 대신 CSS 선택자(그 요소의 값 · 글을 읽는다)"),
+  tab: z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭"),
+};
+type Input = z.infer<z.ZodObject<typeof INPUT>>;
+
+export function makeBrowserCaptureCapability(deps: CaptureDeps = REAL_DEPS): Capability {
+  return {
+    name: "browser_capture_secret",
+    title: "브라우저의 토큰을 보지 않고 저장",
+    description:
+      "브라우저 탭에 보이는 앱 토큰(클릭업 API 토큰 · 피그마 · 깃랩 · 깃허브 개인 토큰 · Zotero 키)을 **읽어 오지 않고** 내 자격 칸(me_credential_set 과 같은 칸)에 바로 저장한다. " +
+      "값은 서버에서만 다루고 결과에는 saved 와 칸 이름만 온다. 토큰이 화면에 나온 뒤에는 browser_read · browser_text · browser_screenshot 을 부르지 말고 곧바로 이것을 부른다. " +
+      "ref · selector 를 안 주면 화면 전체에서 그 앱 토큰 모양을 찾는다(하나일 때만 저장). 그 앱 사이트(https)에서만 된다 — 깃랩은 읽은 사이트가 칸의 호스트가 된다. 저장 뒤 결과의 next 대로 확인한다.",
+    scope: "memory",
+    input: INPUT,
+    expose: { mcp: true, rest: false },
+    handler: async (input: Input, user: LivelyUser, ctx?: CapabilityCtx) => {
+      if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+      if (isAppPrincipal(user)) throw new HttpError(403, APP_PRINCIPAL_REFUSAL);
+      const name = String(input?.target ?? "");
+      const t = Object.prototype.hasOwnProperty.call(CAPTURE_TARGETS, name) ? CAPTURE_TARGETS[name] : undefined;
+      if (!t) throw new HttpError(400, `이 칸은 저장할 수 없습니다 — ${CAPTURE_TARGET_NAMES.join(" · ")} 만 됩니다`);
+      const out = (await deps.evalInTab(user, ctx, captureSource({ ref: input.ref, selector: input.selector, scan: t.scan }), input.tab)) as { value?: unknown } | null;
+      const page = (out?.value ?? null) as { host?: unknown; protocol?: unknown; values?: unknown; miss?: unknown } | null;
+      if (!page || typeof page !== "object") throw new HttpError(502, "탭에서 값을 찾지 못했습니다 — 페이지가 바뀌었는지 browser_navigate 결과를 확인하세요");
+      if (page.miss === "ref") throw new HttpError(404, "ref 가 가리키던 요소가 이 페이지에 없습니다 — ref 없이 다시 부르면 화면 전체에서 찾습니다");
+      if (page.miss === "selector") throw new HttpError(400, "selector 가 올바르지 않습니다");
+      const site = siteScope(t, page);
+      if (!site.ok) throw new HttpError(403, `${t.label}은(는) 그 앱 사이트(https${t.hosts ? " · " + t.hosts.join(" · ") : ""})에서만 저장합니다 — 지금 탭은 다른 사이트입니다`);
+      const pick = pickCaptured(t, Array.isArray(page.values) ? page.values : []);
+      if (!pick.ok) {
+        throw new HttpError(pick.why === "none" ? 404 : 409, pick.why === "none"
+          ? `${t.label} 모양의 값을 화면에서 찾지 못했습니다 — 토큰을 만든 직후 화면인지 보고, 가려져 있으면 [보기]를 누른 뒤 다시 부르세요`
+          : `${t.label} 모양의 값이 ${pick.found}개 보입니다 — 새로 만든 토큰이 든 요소의 ref 를 주세요(값은 읽지 말고, 값이 나오기 전에 받아 둔 ref)`);
+      }
+      await deps.save(user.userId, { kind: t.kind, scope_key: site.scope_key, secret: pick.value, meta: { ...t.meta }, label: null });
+      return {
+        saved: true, target: name, kind: t.kind, scope_key: site.scope_key, site: site.host,
+        next: `${t.verify} 로 통하는지 확인하고, 토큰 화면은 browser_navigate 로 벗어나세요(about:blank).`,
+      };
+    },
+  };
+}
+
+export const browserCaptureCapabilities: Capability[] = [makeBrowserCaptureCapability()];

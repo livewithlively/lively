@@ -47,7 +47,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     id: "liv-connect", source: "_router", label: "외부 앱 연결",
     summary: "외부 앱의 연결 상태를 한 번에 보여 주고, 고른 앱을 연결합니다.",
     description: "외부 앱 연결의 입구 — 앱을 정하지 않고 «외부 앱 연결 도와줘»·«무슨 앱을 연결할 수 있어»·«연결 상태 봐줘» 라고 할 때 쓴다. "
-      + "앱마다 준비·연결·수집 상태를 한 번에 보여 주고(org_connect_status) 고른 앱의 liv-connect-<앱> 스킬로 넘긴다. 처음 설정의 외부 앱 연결도 여기서 시작한다.",
+      + "앱마다 준비·연결·수집 상태를 한 번에 보여 주고(org_connect_status) 고른 앱의 liv-connect-<앱> 스킬로 넘긴다. 처음 설정의 외부 앱 연결도 여기서 시작한다. «자료 정리 승인» 도 여기서 한다.",
   },
   {
     id: "liv-connect-slack", source: "slack", label: "슬랙 연결",

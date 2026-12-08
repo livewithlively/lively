@@ -31,6 +31,7 @@ import { changePasswordModal, openMyProfileModal, renderSystem } from './admin.j
 import { endTour } from './tour.js';
 import { installGlobalUndo } from './undo.js';
 import { setUnauthorizedHandler } from './lib/net.js';
+import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';   // #5965 [허용] 뒤 돌아온 탭 — 로그인 없이 결과 한 장
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
@@ -47,8 +48,17 @@ import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitl
 //  종전 core.ts api() 안에 박혀 있던 부수효과(state.me 비우기 + 게이트)와 순서·문구까지 동일하다.
 setUnauthorizedHandler(() => {
   state.me = null;
-  showGate('세션이 만료되었습니다. 다시 로그인하세요.');
+  gateOrRelayLanding('세션이 만료되었습니다. 다시 로그인하세요.');
 });
+
+// #5965 — 외부 앱 [허용] 뒤 CP 중계가 돌려보낸 탭(`?slack=ok` · `?notion_error=…` 등)에 라이블리 로그인이 없으면
+//  게이트(→ CP 로그인)로 보내지 않고 결과 한 장만 보인다. 데스크톱 앱의 AI 브라우저가 그렇다 — 연결은 끝났는데
+//  «로그인하라» 가 남았다. 표지가 없으면 종전 게이트 그대로다(예외는 그 표지 하나에만 걸린다 — lib/relay-return.ts).
+function gateOrRelayLanding(message?: string): void {
+  const relay = relayReturnOf(location.search);
+  if (relay) { renderPublicRelayLanding(document, relay); return; }
+  showGate(message);
+}
 
 // ── 테마(#1683) — 로그인 게이트까지 포함해 문서 전체에 적용되므로 인증과 무관하게 여기서 배선한다. ──
 //  pre-paint(index.html)가 이미 첫 페인트 전에 data-theme 을 찍었고, 여기는 런타임 전환·다른 탭 동기화 담당.
@@ -310,7 +320,7 @@ async function boot() {
     showGate('서버에 연결하지 못했습니다 — ' + e.message);
     return;
   }
-  if (!state.me || !state.me.userId) { showGate(); return; }
+  if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }
   //  ★ #2460 — 이 브라우저에 남은 기억이 **누구 것인가**. 로그아웃은 토큰만 지우므로(core.ts logout),
   //   같은 브라우저에서 계정이 바뀌면 앞사람의 열린 창·세션 이름 캐시가 그대로 사이드바에 섰다.
   //   주인이 바뀌었으면 겉모습(테마·글꼴·폭)만 남기고 비운 뒤 **새로고침**한다 — 워크스페이스별 키는
