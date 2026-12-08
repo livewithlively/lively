@@ -50,8 +50,8 @@
 .apg-art-win { fill: var(--bg-tint); stroke: var(--line-net); }
 .apg-art-dot { fill: var(--line-net-2); }
 .apg-art-cap { font-size: 11px; font-weight: 600; fill: var(--muted); }
-.apg-art-app { fill: var(--blue-fill); }
-.apg-art-l { font-size: 34px; font-weight: 800; fill: var(--on-fill); }
+.apg-art-app { fill: var(--mint); }
+.apg-art-ring { fill: none; stroke: var(--on-fill); stroke-width: 8; }
 .apg-art-arrow { fill: none; stroke: var(--muted-3-line); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .apg-art-dir { fill: var(--node-blue-soft); }
 .apg-art-name { font-size: 12.5px; font-weight: 600; fill: var(--ink); }

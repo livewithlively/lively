@@ -11,7 +11,8 @@
 <body>
 <!-- 로그인 창(#5965 2026-12-07 «창은 하나») — 로그인 안 된 사람만 본다. 하는 일은 로그인 하나다.
      · [브라우저에서 로그인]      브라우저가 열리고 거기서 승인한다(앱에는 아무것도 치지 않는다 — main.mjs loginStart "cloud").
-     · [회사 서버 주소로 연결]    회사에 라이블리를 직접 설치한 경우 — 그 주소만 넣는다(loginStart "gateway").
+     · [서버 주소로 연결]         회사가 라이블리를 자체 서버에 설치한 경우 — 그 주소만 넣는다(loginStart "gateway").
+                                  흔한 길이 아니라 단추가 아닌 맨 아래 작은 글 링크로 둔다(2026-12-08 원준 — 헷갈리는 사람이 누르지 않게).
      가입 · 초대 · 비밀번호는 브라우저의 웹이 하고, 설치 · 노드 · 점검은 로그인 뒤 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다.
      그래서 이 창에는 그 화면들이 없다(종전의 초대 확인 · 가입 · 승인 · 설정 · 완료 · 상태 화면을 없앴다). -->
 <div class="drag"></div>
@@ -21,20 +22,20 @@
     <span>라이블리</span>
   </div>
 
-  <!-- 1 시작 — 단추 둘 -->
+  <!-- 1 시작 — 단추 하나 · 맨 아래에 자체 서버 링크 -->
   <section class="screen hidden" id="scr-start">
     <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저가 열리면 거기서 로그인하세요. 끝나면 이 앱에 워크스페이스가 열립니다.</p></div>
     <div class="mbody">
       <button class="btn pri wide" id="go-cloud">브라우저에서 로그인</button>
-      <button class="btn sec wide" id="go-server">회사 서버 주소로 연결</button>
       <p class="err" id="start-err"></p>
       <p class="hint">계정이 없으면 브라우저에서 바로 만들 수 있습니다.</p>
     </div>
+    <p class="alt">회사 자체 서버를 쓰나요? <button class="lnk" id="go-server" type="button">서버 주소로 연결</button></p>
   </section>
 
   <!-- 1b 회사 서버 주소 -->
   <section class="screen hidden" id="scr-server">
-    <div class="mhead"><h1>회사 서버 주소로 연결</h1><p class="p">관리자에게 받은 라이블리 주소를 입력하세요.</p></div>
+    <div class="mhead"><h1>서버 주소로 연결</h1><p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 씁니다. 관리자에게 받은 주소를 입력하세요.</p></div>
     <div class="mbody">
       <label class="lbl" for="gw">라이블리 주소</label>
       <input id="gw" class="input" type="text" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />

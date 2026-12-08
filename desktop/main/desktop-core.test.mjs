@@ -3481,6 +3481,34 @@ t("CL4 ★ 화면은 배타다 — 로그인 창은 시작(클라우드 우선 �
   assert.match(html, /id="gw"[^>]*>/, "회사 서버 주소칸이 없다");
 });
 
+// #5965 2026-12-08 원준 «회사 서버 주소로 연결하는 건 일반적인 경우가 아닌데, 헷갈려하는 사람을 위해서» — 시작 화면의 두 갈래가 같은 무게의
+//  단추 둘로 서 있어, 클라우드로 가입한 사람이 «회사 서버 주소» 를 눌러 주소칸 앞에서 멈췄다. 자체 서버 입구는 남기되(CL4) 단추가 아닌 작은 글로 내린다.
+//   D1  시작 화면의 넓은 단추는 [브라우저에서 로그인] 하나뿐이다
+//   D2  자체 서버 입구는 «누구를 위한 것인지» 글이 붙은 링크 꼴 단추다(.lnk) — 단추 꼴(.btn)이 아니다. 옛 글은 어디에도 남지 않는다
+//   D3  링크 꼴이어도 단추다 — 누르면 주소칸 화면으로 가고, 바쁜 동안 같이 막힌다. 그 꼴(.lnk · .alt)의 스타일이 있다
+//   D4  주소칸 화면이 «자체 서버에 설치한 경우에만» 임을 말한다
+t("CL4b ★ 로그인 창 시작 화면 — 주 단추는 하나. 자체 서버 입구는 작은 글 링크로 내려가 있고 그 길은 살아 있다", () => {
+  const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
+  const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
+  const css = readFileSync(fileURLToPath(new URL("../renderer/style.css", import.meta.url)), "utf8");
+  const a = html.indexOf('id="scr-start"'), b = html.indexOf('id="scr-server"'), c = html.indexOf('id="scr-wait"');
+  assert.ok(a > 0 && b > a && c > b, "전제: 화면 셋이 시작 · 주소칸 · 대기 차례로 있다");
+  const start = html.slice(a, b), server = html.slice(b, c);
+  // D1
+  assert.deepEqual(start.match(/<button class="btn[^"]*"[^>]*>/g), ['<button class="btn pri wide" id="go-cloud">'], "★ 시작 화면의 단추 꼴이 [브라우저에서 로그인] 하나가 아니다 — 두 갈래가 같은 무게로 보인다");
+  // D2
+  assert.match(start, /<p class="alt">회사 자체 서버를 쓰나요\? <button class="lnk" id="go-server" type="button">서버 주소로 연결<\/button><\/p>/, "★ 자체 서버 입구가 «누구를 위한 것인지» 글이 붙은 작은 링크가 아니다");
+  assert.doesNotMatch(html, /회사 서버 주소로 연결/, "옛 단추 글이 남아 있다");
+  // D3
+  assert.match(app, /\$\("go-server"\)\.addEventListener\("click", \(\) => \{ apply\(\{ screen: "server", error: null \}\); \$\("gw"\)\.focus\(\); \}\);/, "링크를 눌러도 주소칸 화면으로 가지 않는다");
+  assert.match(app, /for \(const id of \["go-cloud", "go-server", "gw-go"\]\) \$\(id\)\.disabled = busy;/, "바쁜 동안 자체 서버 링크가 눌린다");
+  assert.match(css, /\n\.lnk \{[^}]*background: none;[^}]*cursor: pointer;[^}]*\}/, "링크 꼴 스타일이 없다 — 기본 단추 꼴로 보인다");
+  assert.match(css, /\n\.lnk:disabled \{[^}]*\}/, "막힌 링크가 눌릴 것처럼 보인다");
+  assert.match(css, /\n\.alt \{[^}]*font-size: 12\.5px;[^}]*\}/, "자체 서버 줄이 본문 크기다 — 작은 글이 아니다");
+  // D4
+  assert.match(server, /<h1>서버 주소로 연결<\/h1><p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 씁니다\./, "주소칸 화면이 누구를 위한 것인지 말하지 않는다");
+});
+
 // ── #5520 — 준비 전 첫 화면이 클라우드 로그인으로 직행해 셀프호스팅 입구(주소 입력)가 사라졌던 것 ──────────
 // 실측(2026-11-11): #5430 뒤 앱을 처음 켜면 곧장 app.lvly.io/login 이 떴다 — «회사에 직접 설치했어요» 를 누를 화면이 없다.
 //  #5965 2026-12-07 «창은 하나»: «준비 전 = 설치 창» 이 «로그인 전 = 로그인 창» 으로 바뀌었다. 두 갈래(클라우드 · 회사 서버)는 그 창에 그대로 있다(CL4).
