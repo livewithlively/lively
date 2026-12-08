@@ -12,7 +12,8 @@
 //   M3b 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그만두면 보내지 않는다
 //   M4  [앱 받기] 를 눌러야 받는 중으로 간다 — 누르면 중계 주소(<받기 주소>/<os>?pid=<번호>)로 받기가 한 번 시작되고 자리(recv)가 남는다.
 //       받는 중: 받은 양 고리 + 파일 올리기 칸. 받은 양을 읽는 주소는 <진행 주소>?pid=<같은 번호>
-//   M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트 · 받은 양/전체가 보인다. 다 받으면 스스로 설치 안내로 가고 그 자리를 남긴다
+//   M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트 · 받은 양/전체가 보인다. 다 받아도 스스로 넘어가지 않는다(올리던 사람을 끊지 않는다 — 2026-12-09 원준)
+//       — [설치 방법 보기] 가 앞에 서고, 누르면 설치 안내로 가서 그 자리를 남긴다
 //   M4o 옛 계정 서버(중계 주소 없음) — 종전 받기 주소가 한 번 열린다 · 받은 양을 묻지 않는다 · «모름» 얼굴 · [다 받았어요] 가 앞에 선다 → 누르면 설치 안내
 //   M4s 받다가 끊김 — «멈춤» 얼굴 · [다시 받기] 가 앞에 선다 → 누르면 새 번호로 받기를 다시 시작한다
 //   M4u ★ 받는 동안 파일 올리기 — 고르면 올리기 요청이 나가고, 고른 수를 자리에 남긴다. 다 올라가면 «끝» 을 자리와 프로필에 남긴다
@@ -25,7 +26,9 @@
 //   M6  앱에서 이어 하기 — [다시 열기] 는 한 번 더 보낸다 · [설치 방법 다시 보기] 는 설치 안내로 되돌아간다
 //   M7  받는 중에 나갔다가 다른 탭에서 이어 열었다(이 탭이 시작한 받기가 없다) — 설치 안내부터 선다
 //   M8  ★ 앱으로 들어온 것을 보면 «앱에서 열렸어요» 로 바뀐다 — 스스로 풀리지 않는다(앱에서 쓰게 한다). [브라우저에서 계속 쓰기] 를 눌러야 풀린다
-//       아직 대기면 그대로
+//       아직 대기면 그대로 · 열린 얼굴에는 [탭 닫기] 와 [브라우저에서 계속 사용] 둘
+//   M8c ★ 열린 뒤 아무것도 안 누르면 정한 시간 뒤 이 탭을 닫는다(window.close 1회) — 브라우저가 막아 남아 있으면 [탭 닫기] 가 꺼진다
+//   M8u ★ 올리는 중에 열렸다 — 세지 않고 닫지 않는다([탭 닫기] 꺼짐) · 다 올라가면 그때부터 세서 닫는다
 //   M9  초대할 수 없는 사람 — 걸음 점 3개(초대 없음)
 //   M11 ★ 앱 받기 얼굴의 [브라우저에서 사용] — 모달이 사라지고 잠금이 풀린다 · 풀림 콜백 1회(까닭 web) · 이 탭에 표식 · 받기 0회 · 진행 저장 0회 · 어디로도 보내지 않는다
 //   M11b 표식을 남길 수 없는 창(저장소가 던진다) — 그래도 풀린다(던지지 않는다)
@@ -104,6 +107,8 @@ async function PAGE_MAIN() {
   //  받기 — 새 창을 여는 것과 링크를 누르는 것 둘 다 «받기 주소가 열렸다» 로 센다(실제로 받지는 않는다).
   let opened = 0;
   window.open = () => { opened++; return null; };
+  let closeCalls = 0;
+  window.close = () => { closeCalls++; };   // 닫지 않는다 — 브라우저가 막은 경우와 같다
   const oClick = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () { if (!this.isConnected || !this.closest(".apg-back")) { opened++; return; } return oClick.call(this); };
   const AG = (new Function(document.getElementById("src").textContent + "\n;return AG;"))();
@@ -129,6 +134,8 @@ async function PAGE_MAIN() {
       download: (u) => log.dl.push(u),
       readProgress: async (u) => { log.asked.push(u); return dlAnswer; },
       progressEveryMs: 50,
+      closeAfterMs: 600000,
+      ...((o && o.opts) || {}),
       onUnlock: (why) => { log.unlock++; log.why.push(why); },
     }));
     return log;
@@ -215,6 +222,8 @@ async function PAGE_MAIN() {
   await sleep(120);
   R.m4r.doneFace = step() === "recv" ? face() : null;
   await sleep(900);
+  R.m4r.stay = { step: step(), primary: primaryAct(), saved: posts("/api/ui/me/welcome/progress").slice(n4r).length };
+  { const nx = act("next"); if (nx) nx.click(); } await sleep(40);
   const askedAtInstall = log.asked.length;
   await sleep(300);
   R.m4r.end = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n4r).map((b) => b.state.gate), stillAsking: log.asked.length - askedAtInstall };
@@ -379,13 +388,40 @@ async function PAGE_MAIN() {
   srv.gate = gate({ state: "done" });
   await sleep(9000);
   keep("opened");
-  R.m8.seen = { step: step(), modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, webLinks: document.querySelectorAll('.apg-card [data-act="web"]').length, others: document.querySelectorAll(".apg-card [data-act]").length, doneSteps: document.querySelectorAll(".apg-dots .apg-done").length, steps: stepNames() };
+  R.m8.seen = { step: step(), modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, webLinks: document.querySelectorAll('.apg-card [data-act="web"]').length, others: document.querySelectorAll(".apg-card [data-act]").length, close: !!document.querySelector('.apg-card [data-act="close"]'), doneSteps: document.querySelectorAll(".apg-dots .apg-done").length, steps: stepNames() };
   const g8b = gets("/api/ui/me/app-gate");
   await sleep(9000);
   R.m8.quiet = gets("/api/ui/me/app-gate") - g8b;
   { const w = act("web"); if (w) w.click(); } await sleep(40);   // 단추가 없으면(스스로 걷혔다) 아래 행이 말한다
   R.m8.end = { modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, why: log.why.slice(), mark: sessionStorage.getItem("lively-apg-web") };
   cur = null; srv.gate = gate();
+
+  // M8c — 열린 뒤 아무것도 안 누르면 닫는다(브라우저가 막으면 단추가 꺼진다)
+  srv.gate = gate({ state: "done" });
+  closeCalls = 0;
+  log = start({ mode: "web-lock", step: "handoff" }, { opts: { closeAfterMs: 2000, closeTickMs: 300 } }); await sleep(8400);
+  const closeBtn = () => document.querySelector('.apg-card [data-act="close"]');
+  R.m8c = { step: step(), before: closeCalls, enabled: !!closeBtn() && !closeBtn().disabled };
+  await sleep(1200);
+  R.m8c.after = { calls: closeCalls, disabled: !!closeBtn() && closeBtn().disabled, modal: !!back() };
+  if (cur) { cur.destroy(); cur = null; }
+  // M8u — 올리는 중에 열렸다
+  srv.gate = gate();
+  sessionStorage.clear();
+  dlAnswer = { state: "sending", sent: 10, total: 100 };
+  closeCalls = 0; putDelay = 10500;
+  log = start({ mode: "web-lock", step: "get" }, { opts: { closeAfterMs: 1200, closeTickMs: 300 } }); await sleep(30);
+  acts()[0].click(); await sleep(80);
+  document.querySelector('.apg-card [data-up="files"]').click(); await sleep(20);
+  { const inp8 = Array.from(document.querySelectorAll('body > input[type="file"]')).pop(); const dt8 = new DataTransfer();
+    dt8.items.add(new File(["가"], "a.txt", { type: "text/plain" })); if (inp8) { inp8.files = dt8.files; inp8.dispatchEvent(new Event("change")); } }
+  srv.gate = gate({ state: "done" });
+  await sleep(8600);
+  R.m8u = { step: step(), calls: closeCalls, disabled: !!closeBtn() && closeBtn().disabled };
+  await sleep(3600);
+  R.m8u.after = { calls: closeCalls };
+  if (cur) { cur.destroy(); cur = null; }
+  putDelay = 30; srv.gate = gate(); closeCalls = 0;
 
   // M9 — 초대할 수 없는 사람
   log = start({ mode: "web-lock", step: "get" }, { gate: { can_invite: false } }); await sleep(20);
@@ -498,13 +534,16 @@ t("M4 ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 중계 주소�
   assert.deepEqual(R.m4.after.sceneSaved, ["name"]);
   assert.equal(R.m4.after.face0.kind, "progress"); assert.equal(R.m4.after.face0.now, "0");
 });
-t("M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트와 받은 양/전체가 보이고, 다 받으면 스스로 설치 안내로 간다", () => {
+t("M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트와 받은 양/전체가 보이고, 다 받아도 스스로 넘어가지 않는다 — [설치 방법 보기] 로 간다", () => {
   assert.equal(R.m4r.stepMid, "recv");
   assert.equal(R.m4r.mid.kind, "progress");
   assert.equal(R.m4r.mid.now, "37", `퍼센트: ${R.m4r.mid.now}`);
   assert.match(R.m4r.mid.text, /37%/); assert.match(R.m4r.mid.text, /78 MB \/ 210 MB/);
   assert.ok(R.m4r.doneFace === null || R.m4r.doneFace.now === "100", "다 받았는데 100 이 아니다");
-  assert.equal(R.m4r.end.step, "install", "★ 다 받았는데 설치 안내로 넘어가지 않는다");
+  assert.equal(R.m4r.stay.step, "recv", "★ 다 받자마자 스스로 넘어갔다(파일을 고르던 사람이 끊긴다)");
+  assert.equal(R.m4r.stay.primary, "next", "다 받았는데 [설치 방법 보기] 가 앞에 서지 않는다");
+  assert.equal(R.m4r.stay.saved, 0, "누르기 전에 자리를 옮겨 남겼다");
+  assert.equal(R.m4r.end.step, "install", "[설치 방법 보기] 를 눌렀는데 설치 안내로 가지 않는다");
   assert.deepEqual(R.m4r.end.saved, [{ step: "install", slide: 0 }]);
   assert.equal(R.m4r.end.stillAsking, 0, "설치 안내로 간 뒤에도 받은 양을 계속 묻는다");
 });
@@ -591,13 +630,26 @@ t("M8 ★ 앱으로 들어온 것을 보면 «앱에서 열렸습니다» 로 �
   assert.equal(R.m8.seen.step, "opened", "★ 문이 닫혔는데 그대로 기다리고 있다");
   assert.equal(R.m8.seen.modal, true, "★ 앱에서 열리자마자 브라우저 화면을 내줬다(앱에서 쓰게 하지 않는다)");
   assert.deepEqual(R.m8.seen.lock, [true]); assert.equal(R.m8.seen.unlock, 0);
-  assert.equal(R.m8.seen.webLinks, 1); assert.equal(R.m8.seen.others, 1, "열린 뒤 얼굴에 다른 단추가 남아 있다");
+  assert.equal(R.m8.seen.webLinks, 1); assert.equal(R.m8.seen.others, 2, "열린 얼굴의 단추는 [탭 닫기] · [브라우저에서 계속 사용] 둘이어야 한다");
+  assert.equal(R.m8.seen.close, true, "★ 열린 얼굴에 [탭 닫기] 가 없다");
   assert.equal(R.m8.seen.doneSteps, R.m8.seen.steps, "진행 줄이 다 끝난 것으로 보이지 않는다");
   assert.equal(R.m8.quiet, 0, "열린 것을 본 뒤에도 문 상태를 계속 묻는다");
   assert.equal(R.m8.end.modal, false, "★ 눌렀는데 잠금이 남아 있다");
   assert.deepEqual(R.m8.end.lock, [true, false]); assert.equal(R.m8.end.unlock, 1);
   assert.deepEqual(R.m8.end.why, ["opened"], "앱을 거친 뒤 푼 것인데 까닭이 다르다(처음 설정으로 잘못 보낸다)");
   assert.equal(R.m8.end.mark, null, "앱을 거친 사람에게 «브라우저에서 사용» 표식을 남겼다");
+});
+t("M8c ★ 열린 뒤 아무것도 안 누르면 정한 시간 뒤 이 탭을 닫는다 — 브라우저가 막아 남으면 [탭 닫기] 가 꺼진다", () => {
+  assert.equal(R.m8c.step, "opened", "열린 얼굴로 바뀌지 않았다");
+  assert.equal(R.m8c.before, 0, "세기도 전에 닫았다"); assert.equal(R.m8c.enabled, true, "[탭 닫기] 가 꺼져 있다");
+  assert.equal(R.m8c.after.calls, 1, `★ 정한 시간이 지났는데 탭을 닫지 않았다(닫기 ${R.m8c.after.calls}회)`);
+  assert.equal(R.m8c.after.disabled, true, "브라우저가 막아 탭이 남았는데 [탭 닫기] 가 그대로 켜져 있다");
+});
+t("M8u ★ 올리는 중에 열렸다 — 세지 않고 닫지 않는다 · 다 올라가면 그때부터 세서 닫는다", () => {
+  assert.equal(R.m8u.step, "opened");
+  assert.equal(R.m8u.calls, 0, "★ 올리는 중인데 탭을 닫았다(올리기가 끊긴다)");
+  assert.equal(R.m8u.disabled, true, "올리는 중인데 [탭 닫기] 가 켜져 있다");
+  assert.equal(R.m8u.after.calls, 1, "다 올라갔는데 세서 닫지 않는다");
 });
 t("M9 초대할 수 없는 사람의 걸음 점에는 초대가 없다(3개)", () => {
   assert.equal(R.m9.steps, 3); assert.equal(R.m9.step, "get");

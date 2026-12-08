@@ -7,6 +7,7 @@
 import { api, currentWorkspace, el, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
 import { inboxSection, peopleSection, type InviteForMe } from './ws-people.js';   // #1875 구성원·초대
 import { currentRowSlug } from '../lib/ws-status.js';
+import { personalTileName } from '../lib/person-name.js';
 
 let openPanel: HTMLElement | null = null;
 function closeMenu(): void { if (openPanel) { openPanel.remove(); openPanel = null; document.removeEventListener('mousedown', onDoc, true); document.removeEventListener('keydown', onKey, true); window.removeEventListener('blur', onBlur); } }
@@ -272,7 +273,9 @@ export function workspaceFace(w: { name: string; kind: string; slug?: string; fa
       text: f.char || (w.name || '?').trim().slice(0, 1) });
   }
   const me: any = (state && state.me) || {};
-  if (w.kind === 'personal') return profileAvatar(me.avatar, w.name, me.userId, cls + ' round', { char: me.avatar_char, color: me.avatar_color });
+  //  개인 워크스페이스 = 내 얼굴. 글자도 워크스페이스 이름이 아니라 내 이름에서 딴다 — «lively.agent.3의 워크스페이스» 가 «L워» 로 그려졌다
+  //   (2026-12-09 원준 · 레일 아래 내 아바타와 같은 글자여야 한다).
+  if (w.kind === 'personal') return profileAvatar(me.avatar, personalTileName(me, w.name), me.userId, cls + ' round', { char: me.avatar_char, color: me.avatar_color });
   return el('span', { class: cls, text: (w.name || '?').trim().slice(0, 1) });
 }
 

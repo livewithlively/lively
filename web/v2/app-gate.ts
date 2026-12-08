@@ -4,7 +4,8 @@
 //   브라우저에서 — 아직 앱을 거치지 않은 사람에게 홈 위로 모달을 띄우고 뒤 화면을 잠근다(2026-12-08 원준 — 걸음을 다시 짰다):
 //     ① 동료 초대(관리자만 · 건너뛸 수 있다)
 //     ② 앱 받기(받기를 눌러야 넘어간다)
-//     ③ 받는 중 — 왼쪽에 받은 양(퍼센트 고리), 오른쪽에 그동안 파일 올리기. 다 받으면 저절로 ④로.
+//     ③ 받는 중 — 왼쪽에 받은 양(퍼센트 고리), 오른쪽에 그동안 파일 올리기. 다 받아도 저절로 넘어가지 않는다 — [설치 방법 보기] 가 앞에 선다
+//        (2026-12-09 원준 «파일 올리려고 찾고 있는데 다운이 끝나면 페이지가 넘어가 버림»).
 //     ④ 설치 안내(맥 · 윈도우가 다르다) + [라이블리 열기] — 누르면 **계정 서버 화면을 거치지 않고** 앱이 로그인된 채 열린다.
 //     ⑤ 앱에서 이어 하기 — 앱이 열리기를 기다린다. 열린 것을 보면 «앱에서 열렸습니다 · 브라우저에서 계속 사용» 으로 바뀐다(슬랙처럼).
 //   ★ 얼굴(2026-12-08 원준 — «글이 너무 많다 · 슬랙과 똑같이»): 슬랙의 앱 열기 화면 꼴이다. 워크스페이스 타일 · 큰 제목 · 한두 줄 · 단추 하나 · 작은 링크.
@@ -70,6 +71,7 @@ export const AG_COPY = {
   recvStopped: '내려받기가 멈췄습니다. 다시 받아 주세요.',
   recvDone: '완료', recvCounting: '받는 중',
   recvAgain: '다시 받기', recvNext: '설치 방법 보기',
+  recvReady: '다 받았어요. 올리기를 마치고 설치 방법을 보세요.',
   upTitle: '받는 동안 회사 자료 올리기', upOptional: '선택',
   upBody: '올린 자료는 AI가 지식으로 정리합니다.',
   upDrop: '파일이나 폴더를 끌어다 놓으세요',
@@ -79,6 +81,10 @@ export const AG_COPY = {
   handTrouble: '작동하지 않나요? ', handOpen: '다시 열기', handBack: '설치 방법 보기', handWeb: '브라우저에서 사용',
   openedTitle: '앱에서 열렸습니다',
   openedBody: '이 탭은 닫아도 됩니다.',
+  openedClose: '탭 닫기',
+  openedCount: (s: number) => `${s}초 뒤에 이 탭을 닫아요`,
+  openedWaitUp: '올리는 중이에요. 다 올리면 이 탭을 닫아요.',
+  openedCant: (mac: boolean) => `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'} 로 닫아 주세요.`,
   openedWeb: '브라우저에서 계속 사용',
 } as const;
 
@@ -182,6 +188,9 @@ export interface AppGateOpts {
   readProgress?: (url: string) => Promise<DlProgress | null>;
   /** 받은 양을 다시 읽는 간격(ms). */
   progressEveryMs?: number;
+  /** 열린 뒤 탭을 닫기까지(기본 10초) · 한 번 세는 간격(기본 1초) — 시험이 줄인다. */
+  closeAfterMs?: number;
+  closeTickMs?: number;
 }
 
 //  이 프레임은 모달이 사라져도 남는다 — 받고 있던 파일은 끝까지 받아야 한다.
@@ -247,6 +256,9 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   let pollT: ReturnType<typeof setTimeout> | null = null;
   let fastUntil = 0;
   let dlT: ReturnType<typeof setInterval> | null = null;
+  /** 열린 뒤 «N초 뒤에 닫아요» 를 세는 타이머. */
+  let countT: ReturnType<typeof setInterval> | null = null;
+  const stopCount = (): void => { if (countT) clearInterval(countT); countT = null; };
   let gone = false;
   const legacyGet = desktopDownloader();   // 받기 주소를 지금 물어 둔다 — 누른 순간에 물으면 사용자 제스처가 풀려 막힌다
   /** 이 탭이 시작한 받기(번호 · 누른 시각). 새로고침해도 같은 탭이면 이어 본다. */
@@ -286,7 +298,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   const destroy = (): void => {
     if (gone) return; gone = true;
     if (pollT) clearTimeout(pollT);
-    stopDl(); offUploads();
+    stopDl(); stopCount(); offUploads();
     //  올리던 것이 남았으면 «다 올렸다» 는 모달이 사라진 뒤에도 남긴다 — 정리(리브)와 앱의 연결 화면이 그 신호를 기다린다. 화면은 더 건드리지 않는다.
     if (pageUploads > 0 && !up.uploadDone) {
       const off = bgUploadOnChange(() => { if (up.uploadDone || uploadVerdict(bgUploadState(), pageUploads) !== 'done') return; off(); markUploaded(); });
@@ -439,11 +451,11 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     let lastKind = '';
     const show = (face: DlFace): void => {
       ring.set(face);
-      say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStopped : '';
+      say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStopped : face.kind === 'done' ? AG_COPY.recvReady : '';
       if (face.kind === lastKind) return;
       lastKind = face.kind;
-      //  받은 양을 모르는 동안에는 [설치 방법 보기] 가 앞에 선다 — 사람이 직접 넘어가야 한다. 멈췄으면 [다시 받기] 가 앞에 선다.
-      next.className = face.kind === 'blind' ? 'btn btn-primary' : 'btn btn-ghost';
+      //  받은 양을 모르거나 다 받았으면 [설치 방법 보기] 가 앞에 선다 — 사람이 직접 넘어간다(올리던 사람을 끊지 않는다). 멈췄으면 [다시 받기] 가 앞에 선다.
+      next.className = face.kind === 'blind' || face.kind === 'done' ? 'btn btn-primary' : 'btn btn-ghost';
       again.className = face.kind === 'stopped' ? 'btn btn-primary' : 'btn btn-ghost';
     };
     const tick = async (): Promise<void> => {
@@ -454,7 +466,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       if (gone || step !== 'recv' || dl !== mark) return;
       const face = dlFace(p, Date.now() - mark.at);
       show(face);
-      if (face.kind === 'done') { stopDl(); setTimeout(() => { if (!gone && step === 'recv') go('install'); }, 700); }
+      if (face.kind === 'done') stopDl();
       else if (face.kind === 'blind' || face.kind === 'stopped') stopDl();
     };
     const watch = (): void => { stopDl(); lastKind = ''; show(dl && o.gate.download ? { kind: 'waiting' } : { kind: 'blind' }); dlT = setInterval(() => { void tick(); }, o.progressEveryMs ?? 700); void tick(); };
@@ -519,14 +531,41 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   }
 
   /** 앱으로 들어온 것을 봤다 — 앱에서 이어 쓰라고 말하고, 브라우저에서 계속 쓰는 길은 작게 둔다. 누르면 풀린다. */
+  //  2026-12-09 원준 «닫기 버튼 만들어 주고, 아무것도 안 누르면 10초 뒤에 자동으로 닫기 · 카운트다운 · 그 브라우저 탭만».
+  //   window.close() 는 이 탭만 닫는다. 브라우저는 스크립트가 연 탭이거나 기록이 한 칸인 탭만 닫게 해 준다 — 못 닫았으면 단축키를 알려 준다.
+  //   올리는 중이면 세지 않는다(닫으면 올리기가 끊긴다) — 다 올라가면 그때부터 센다.
   function paintOpened(): HTMLElement[] {
     upStat = el('p', { class: 'apg-note apg-up-stat', 'aria-live': 'polite', text: upLine() }) as HTMLElement;
-    return [tile(), title(AG_COPY.openedTitle), line('apg-body', AG_COPY.openedBody),
+    const say = el('p', { class: 'apg-body apg-count', 'aria-live': 'polite' }) as HTMLElement;
+    const close = el('button', { class: 'btn btn-primary', type: 'button', text: AG_COPY.openedClose, 'data-act': 'close' }) as HTMLButtonElement;
+    const uploading = (): boolean => pageUploads > 0 && !up.uploadDone;
+    const tryClose = (): void => {
+      stopCount();
+      try { window.close(); } catch (_) { /* 막힌 문맥 */ }
+      //  닫혔으면 이 줄은 돌지 않는다. 남아 있으면 브라우저가 막은 것이다.
+      setTimeout(() => { if (gone || window.closed) return; say.textContent = AG_COPY.openedCant(desktopOs() !== 'win'); close.disabled = true; }, 400);
+    };
+    const count = (): void => {
+      stopCount();
+      if (uploading()) { say.textContent = AG_COPY.openedWaitUp; close.disabled = true; countT = setInterval(() => { if (!uploading()) count(); }, 1000); return; }
+      close.disabled = false;
+      let left = Math.max(1, Math.round((o.closeAfterMs ?? 10_000) / 1000));
+      say.textContent = AG_COPY.openedCount(left);
+      countT = setInterval(() => {
+        left -= 1;
+        if (left <= 0) { tryClose(); return; }
+        say.textContent = AG_COPY.openedCount(left);
+      }, o.closeTickMs ?? 1000);
+    };
+    close.onclick = () => tryClose();
+    count();
+    return [tile(), title(AG_COPY.openedTitle), say, el('div', { class: 'apg-acts' }, close) as HTMLElement,
       line('apg-sub', link(AG_COPY.openedWeb, 'web', () => { destroy(); o.onUnlock?.('opened'); })), upStat];
   }
 
   function paint(): void {
     if (step !== 'recv') stopDl();
+    stopCount();
     upStat = null;
     card.replaceChildren();
     card.dataset.step = opened ? 'opened' : step;
