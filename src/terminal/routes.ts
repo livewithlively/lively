@@ -18,10 +18,11 @@ import { retireSessionTokens, resolveRootPath } from "./profiles.js";           
 import { wrap, HttpError } from "../http/rest-util.js";
 import { aiLoginStep, isAiLoginHarness, parseAiLogin, type AiLoginHarness } from "./ai-login-flow.js";   // #2055 터미널 없는 AI 로그인
 import { cancelAiLogin, dropLoginSession, pasteAiLogin, readAiLogin, startAiLogin, touchHarnessSeat } from "./ai-login-run.js";
-import { headlessStateOf, isHeadlessLoginHarness, type HeadlessLoginHarness } from "./headless-login-flow.js";   // #4051 사람 없이 도는 작업의 자격을 화면에서
-import {
-  cancelHeadlessLogin, headlessSeatKey, markHeadlessStored, pasteHeadlessLogin, readHeadlessLogin, startHeadlessLogin,
-} from "./headless-login-run.js";
+import { isHeadlessLoginHarness, type HeadlessLoginHarness } from "./headless-login-flow.js";   // #4051 사람 없이 도는 작업의 자격을 화면에서
+import {   // #5965 — 헤드리스 발급 · 판 위임 · 로그인 자리 한 벌(AI 도구 me_headless_login 과 같이 쓴다)
+  headlessLoginCancel, headlessLoginPaste, headlessLoginStart, headlessLoginState, headlessMemberOf, headlessStatusOf,
+  loginJobCancelFor, loginJobPasteFor, loginJobStartFor, loginSeatOf, seatDepsOf, type LoginPurpose,
+} from "./headless-login-service.js";
 import { logger } from "../log.js";
 import { carrySessionDismissals, closeSessionAppInstances } from "../org/store/app-instances.js";   // 세션의 앱 인스턴스 정체성(#1954)
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
@@ -32,7 +33,7 @@ import { memberModelMenus } from "./member-model-menus.js";
 import { makeTurnNotifier } from "./turn-done-notify.js";   // #5964 — «작업 끝» 을 정말 끝났을 때만
 import type { SessionPhaseChange } from "./phase.js";
 import { prepareMemberSeat, awaitMemberSeat } from "./login-seat-prep.js";   // #4970 — 로그인 전 서버 계정(게이트웨이 전용)
-import { roots, HARNESSES, listSessions, listRestorableSessions, createSession, killSession, editSession, applyValidatedInvites, canAttach, isReportedPhase, isBgCount, isReportedSched, getSessionLabel, getSessionProject, sessionDir, sessionGone, sessionGoneVerdict, profileStatus, profileStatusFor, provisionProfile, provisionMemberOs, memberOsStatus, aiAccountStatus, aiAccountLogout, aiLoginCheck, ensureMemberOsUser, memberOsState, memberProvisioning, clearProvisionFailure, sessionOsUser, harnessHasCredential, validateInvites, type SessionInfo, type CreateInput } from "./terminal-sessions.js";
+import { roots, HARNESSES, listSessions, listRestorableSessions, createSession, killSession, editSession, applyValidatedInvites, canAttach, isReportedPhase, isBgCount, isReportedSched, getSessionLabel, getSessionProject, sessionDir, sessionGone, sessionGoneVerdict, profileStatus, profileStatusFor, provisionProfile, provisionMemberOs, memberOsStatus, aiAccountStatus, aiAccountLogout, aiLoginCheck, ensureMemberOsUser, sessionOsUser, harnessHasCredential, validateInvites, type SessionInfo, type CreateInput } from "./terminal-sessions.js";
 import { SESSION_STARTING_GRACE_MS } from "./sessions.js";   // #4065 — 갓 만든 세션을 «중단됨» 으로 내지 않는 창(배럴 비노출 — 모듈에서 직접)
 import { locateTranscript } from "./harness-io/locate.js";              // #1437 ② — 복원 정밀재개의 대화 존재 확인을 소유자 실행환경(중계)에서
 import { sessionPromptsFromTranscript } from "./session-prompts.js";   // #4135 — 💬 질문 목록의 비-claude 갈래
@@ -453,11 +454,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //  하네스별 차이는 ai-login-flow.ts 머리말이 정본이다(codex=코드를 보여준다 · claude=코드를 되받는다).
   //  ⚠ 대상은 codex·claude 뿐이다. agy 는 로그인 서브커맨드가 없고 grok·opencode 는 비대화형 한 줄이
   //   아니라(catalog.harnessLoginArgv 머리말), 그 둘은 종전 안내(터미널)로 간다 — 지어내지 않는다.
-  const loginSeat = async (req: express.Request): Promise<string | null> => {
-    const { resolveMemberOsUser } = await import("./terminal-isolation.js");
-    const { userSlug } = await import("./profiles.js");
-    return resolveMemberOsUser(userSlug(userOf(req)));
-  };
+  const loginSeat = (req: express.Request): Promise<string | null> => loginSeatOf(userOf(req));
   const loginHarnessOf = (req: express.Request): AiLoginHarness => {
     const h = String(((req.body ?? {}) as Record<string, unknown>).harness ?? (req.query.harness ?? "")).trim();
     if (!isAiLoginHarness(h)) throw new HttpError(400, "이 AI 는 화면에서 바로 로그인할 수 없습니다 — 터미널 안내를 따라 주세요.");
@@ -467,32 +464,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //  아래 네 경로(대화형·헤드리스 × 시작·상태·붙여넣기·취소)는 **판으로 먼저** 묻고, 판이 못 받으면 종전 경로다.
   //  시작은 판을 쓸 수 있나로, 나머지는 «지금 시도 작업 행이 있나» 로 가른다(login-job.ts 머리말 — 청/녹 두 슬롯이
   //  같은 답을 봐야 한다). 사람 신원(userId)이 없는 토큰은 종전 경로다 — 작업 행의 주인이 될 수 없다.
+  //  판 위임은 헤드리스 발급과 한 벌이다(headless-login-service.ts — 화면과 AI 도구 me_headless_login 이 같이 부른다).
+  const restartOf = (req: express.Request): boolean => ((req.body ?? {}) as Record<string, unknown>).restart === true;
   const loginJobMember = (req: express.Request): string | null => userOf(req).userId || null;
-  const loginJobStart = async (req: express.Request, purpose: "login" | "headless", h: string): Promise<boolean> => {
-    const me = loginJobMember(req);
-    if (!me) return false;
-    const { startLoginJob } = await import("./login-job.js");
-    const { headlessAdminBasis } = await import("../org/credentials/headless-connect.js");
-    const r = await startLoginJob({
-      memberId: me, purpose, harness: h,
-      restart: ((req.body ?? {}) as Record<string, unknown>).restart === true,
-      //  헤드리스 결과는 토큰 없이 도착한다 — 관리자 판정의 근거를 지금 적어 둔다(대화형 로그인은 쓰지 않는다).
-      adminBasis: purpose === "headless" ? headlessAdminBasis(userOf(req)) : "none",
-    });
-    return r.mode === "job";
-  };
-  const loginJobPaste = async (req: express.Request, purpose: "login" | "headless", h: string, code: string): Promise<boolean> => {
-    const me = loginJobMember(req);
-    if (!me) return false;
-    const { pasteLoginJob } = await import("./login-job.js");
-    return pasteLoginJob({ memberId: me, purpose, harness: h, code });
-  };
-  const loginJobCancel = async (req: express.Request, purpose: "login" | "headless", h: string): Promise<boolean> => {
-    const me = loginJobMember(req);
-    if (!me) return false;
-    const { cancelLoginJob } = await import("./login-job.js");
-    return cancelLoginJob({ memberId: me, purpose, harness: h });
-  };
+  const loginJobStart = (req: express.Request, purpose: LoginPurpose, h: string): Promise<boolean> => loginJobStartFor(userOf(req), purpose, h, restartOf(req));
+  const loginJobPaste = (req: express.Request, purpose: LoginPurpose, h: string, code: string): Promise<boolean> => loginJobPasteFor(userOf(req), purpose, h, code);
+  const loginJobCancel = (req: express.Request, purpose: LoginPurpose, h: string): Promise<boolean> => loginJobCancelFor(userOf(req), purpose, h);
   //  판의 콜백 — **사용자 인증이 아니다.** 판이 받은 작업별 일회용 비밀(Bearer)로 그 작업 하나만 연다.
   //   테넌트는 앞단(CP 라우터)이 호스트로 정해 서명한 컨텍스트이고, 작업 행은 RLS 로 그 워크스페이스 것만 보인다.
   const loginJobIdOf = (req: express.Request): number => {
@@ -521,10 +498,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //   처음 설정 «AI 연결» 장면이 열 때 묻기만(start:false) 하고 — 만드는 중(preparing)이면 몇 초마다 다시 물어 다 되면(ready) 그린다 —
   //   사람이 서버 AI 의 [연결]을 누를 때 만들기를 시작한다(#5031 — 종전엔 인사·이름 장면에서 미리 시작했다).
   //   격리 박스가 아니면 «none» — 아무것도 안 한다.
-  const seatDeps = (req: express.Request) => {
-    const u = userOf(req);
-    return { state: () => memberOsState(u), inflight: () => memberProvisioning(u), ensure: () => ensureMemberOsUser(u), clearFailure: () => clearProvisionFailure(u) };
-  };
+  const seatDeps = (req: express.Request) => seatDepsOf(userOf(req));
   app.post("/api/ui/me/ai-login/prepare", auth, wrap(async (req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     //  start:false = 묻기만(#5031 — 처음 설정 AI 장면이 열 때). 생략은 종전대로 «없으면 시작».
@@ -615,111 +589,38 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     if (!isHeadlessLoginHarness(h)) throw new HttpError(400, "이 AI 는 사람 없이 도는 작업의 자격을 화면에서 연결할 수 없습니다(claude·codex 만).");
     return h;
   };
-  const headlessMemberOf = (req: express.Request): string => {
-    //  자격의 주인은 me_credential_set 과 **같은 id**(userId)여야 한다 — 판이 `member:<실행 멤버 id>` 로 찾는다.
-    const id = userOf(req).userId;
-    if (!id) throw new HttpError(401, "인증이 필요합니다");
-    return id;
-  };
+  //  본문은 headless-login-service.ts 한 벌이다 — AI 도구(me_headless_login)가 같은 함수를 부른다(#5965).
   app.post("/api/ui/me/headless-login/start", auth, wrap(async (req, res) => {
-    const h = headlessHarnessOf(req);
-    headlessMemberOf(req);
-    if (await loginJobStart(req, "headless", h)) {
-      res.setHeader("Cache-Control", "no-store");
-      res.json({ ok: true });
-      return;
-    }
-    //  저장할 수 없는 배포면 **시작하지 않는다** — 사람이 브라우저에서 승인까지 한 뒤에 «저장 못 함» 을 보면 헛수고다.
-    const { secretsEnabled } = await import("../org/credentials/secret-box.js");
-    if (!secretsEnabled()) throw new HttpError(400, "이 서버에는 자격을 암호화해 둘 키가 없어 연결할 수 없습니다 — 관리자에게 CONNECTOR_SECRET_KEY 설정을 요청해 주세요.");
-    //  (#4970) 대화형 로그인과 같은 틈 — 격리 박스에서 계정이 아직 없거나 만드는 중이면 그 사람 자리가 아니라 공용 자리로 갔다.
-    await awaitMemberSeat(seatDeps(req));
-    const seat = await loginSeat(req);
-    //  다시 시작은 **새로** 띄운다 — 대화형 로그인과 같은 이유(지난 시도의 주소·코드는 이미 죽었다, #2232).
-    if (((req.body ?? {}) as Record<string, unknown>).restart === true) {
-      await cancelHeadlessLogin(seat, h);
-      await dropLoginSession(userOf(req), headlessSeatKey(h));
-    }
-    await startHeadlessLogin(seat, h, userOf(req));
-    await touchHarnessSeat(userOf(req), headlessSeatKey(h));
+    const r = await headlessLoginStart(userOf(req), headlessHarnessOf(req), { restart: restartOf(req) });
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true });
+    res.json(r);
   }));
-  //  화면이 폴링하는 자리 — 주소·코드·다음 단계. 러너가 자격을 잡았으면 **여기서** 저장한다(요청 문맥 = 이 워크스페이스).
+  //  화면이 폴링하는 자리 — 주소·코드·다음 단계. 러너가 자격을 잡았으면 서비스가 **여기서** 저장한다(요청 문맥 = 이 워크스페이스).
   app.get("/api/ui/me/headless-login/state", auth, wrap(async (req, res) => {
-    const h = headlessHarnessOf(req);
-    {
-      //  판이 받은 시도면 저장은 판의 결과 콜백이 이미 했다 — 여기서는 행을 읽기만 한다.
-      const { loginJobHeadlessState } = await import("./login-job.js");
-      const st = await loginJobHeadlessState({ memberId: headlessMemberOf(req), harness: h });
-      if (st) {
-        res.setHeader("Cache-Control", "no-store");
-        res.json(st);
-        return;
-      }
-    }
-    const user = userOf(req);
-    const seat = await loginSeat(req);
-    const got = await readHeadlessLogin(seat, h);
-    await touchHarnessSeat(user, headlessSeatKey(h));
-    let stored = got.stored;
-    let storeError: string | null = null;
-    let runner: string | null = null;
-    if (!stored && got.captured) {
-      const { storeHeadlessCredential, headlessAdminFor } = await import("../org/credentials/headless-connect.js");
-      const me = headlessMemberOf(req);
-      //  관리자 판정은 헤드리스 경로의 한 벌이다 — 데스크톱 앱의 기기 로그인 토큰엔 admin 이 없어도 구성원 역할이
-      //   관리자면 관리자다(memberIsAdminNow 머리말). 정적·앱 토큰은 안 된다(headlessAdminFor 머리말).
-      const r = await storeHeadlessCredential({
-        memberId: me, harness: h, secret: got.captured, actor: me, isAdmin: await headlessAdminFor(user, me),
-      });
-      //  실행 멤버 판정 결과는 응답 밖에서는 안 보인다 — 조용히 빠지면 원인을 못 찾는다(실측 2026-09-17). 비밀은 없다.
-      logger.info({ member: me, harness: h, stored: r.ok, runner: r.ok ? r.runner : null }, "headless: 화면 연결 저장");
-      if (r.ok) {
-        await markHeadlessStored(seat, h).catch(() => { /* 다음 조회가 다시 저장한다(같은 값 — 무해) */ });
-        //  자리(세션 컨테이너)도 치운다 — 발급은 끝났다. 안 치우면 연결마다 컨테이너가 남는다.
-        await dropLoginSession(user, headlessSeatKey(h));
-        stored = true;
-        runner = r.runner;
-      } else {
-        storeError = r.error;
-      }
-    }
-    //  비밀 값은 넘기지 않는다 — «거둘 자격이 있었나» 만(headlessStateOf 머리말: 그러면 끝남으로 안 본다).
-    const st = headlessStateOf(h, { log: got.log, ended: got.ended, hasCaptured: !!got.captured }, { stored, storeError });
+    const st = await headlessLoginState(userOf(req), headlessHarnessOf(req));
     res.setHeader("Cache-Control", "no-store");
-    res.json({ ...st, ...(runner ? { runner } : {}) });
+    res.json(st);
   }));
   app.post("/api/ui/me/headless-login/paste", auth, wrap(async (req, res) => {
     const h = headlessHarnessOf(req);
     const code = String(((req.body ?? {}) as Record<string, unknown>).code ?? "");
-    if (await loginJobPaste(req, "headless", h, code)) { res.json({ ok: true }); return; }
-    await pasteHeadlessLogin(await loginSeat(req), h, code);
-    await touchHarnessSeat(userOf(req), headlessSeatKey(h));
-    res.json({ ok: true });
+    res.json(await headlessLoginPaste(userOf(req), h, code));
   }));
   app.post("/api/ui/me/headless-login/cancel", auth, wrap(async (req, res) => {
-    const h = headlessHarnessOf(req);
-    if (await loginJobCancel(req, "headless", h)) { res.json({ ok: true }); return; }
-    await cancelHeadlessLogin(await loginSeat(req), h);
-    await dropLoginSession(userOf(req), headlessSeatKey(h));
-    res.json({ ok: true });
+    res.json(await headlessLoginCancel(userOf(req), headlessHarnessOf(req)));
   }));
   //  [내 AI 계정] «사람 없이 도는 작업» 행 — 연결 여부 · 연결 뒤에 난 실패 · 워크스페이스 실행 멤버.
+  //  «정할 수 있나» 도 저장과 같은 판정이다 — 데스크톱의 관리자에게도 버튼·안내가 맞게 나온다.
+  //  needed(#5167) — 이 서버의 자동 정리가 따로 받은 자격으로만 도나. 처음 설정 AI 연결 화면이 이 값이 참일 때만 그 자격을 함께 받는다.
   app.get("/api/ui/me/headless", auth, wrap(async (req, res) => {
-    const me = headlessMemberOf(req);
-    const { headlessStatusFor, headlessAdminFor } = await import("../org/credentials/headless-connect.js");
+    const st = await headlessStatusOf(userOf(req));
     res.setHeader("Cache-Control", "no-store");
-    //  «정할 수 있나» 도 저장과 같은 판정이다 — 데스크톱의 관리자에게도 버튼·안내가 맞게 나온다.
-    //  needed(#5167) — 이 서버의 자동 정리가 **따로 받은 자격으로만** 도나(매니지드 중앙 샌드박스). 처음 설정 AI 연결 화면이
-    //   이 값이 참일 때만 그 자격을 함께 받는다 — 자체호스팅은 노드의 로그인 프로필로 돌아 따로 받을 것이 없다.
-    const { sandboxAvailable } = await import("../node/sandbox-task.js");
-    res.json({ ...(await headlessStatusFor({ memberId: me, isAdmin: await headlessAdminFor(userOf(req), me) })), needed: sandboxAvailable() });
+    res.json(st);
   }));
   //  [이 워크스페이스의 실행 멤버로 정하기] — 연결은 됐는데 실행 멤버가 비어 있을 때 사람이 스스로 마무리한다.
   //   대상은 언제나 요청한 본인이다(몸통의 멤버 id 를 읽지 않는다 — claimRunnerFromScreen 머리말).
   app.post("/api/ui/me/headless/runner", auth, wrap(async (req, res) => {
-    const me = headlessMemberOf(req);
+    const me = headlessMemberOf(userOf(req));
     const { claimRunnerFromScreen, headlessAdminFor } = await import("../org/credentials/headless-connect.js");
     const out = await claimRunnerFromScreen({ memberId: me, actor: me, isAdmin: await headlessAdminFor(userOf(req), me) });
     logger.info({ member: me, ok: out.ok, runner: out.ok ? out.runner : null }, "headless: 실행 멤버 화면 지정");

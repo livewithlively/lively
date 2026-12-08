@@ -330,11 +330,13 @@ await t("★ 배선 M1·M5·M10·M12 — 헤드리스 경로 셋이 판정 한 �
   const from = r.indexOf('"/api/ui/me/headless-login/start"');
   const to = r.indexOf('app.post("/api/ui/me/ai-accounts/logout"');
   assert.ok(from > 0 && to > from, "헤드리스 경로 묶음을 찾았다");
-  const block = r.slice(from, to);
-  assert.equal((block.match(/await headlessAdminFor\((user|userOf\(req\)), me\)/g) || []).length, 3, "저장 · 상태 · 정하기 세 자리 모두 한 벌");
+  //  (#5965) 저장 · 상태 본문은 화면 경로와 AI 도구(me_headless_login)가 함께 쓰는 서비스로 옮겼다 — 경로 묶음 + 서비스가 한 벌.
+  const block = r.slice(from, to) + "\n" + code(src("../../terminal/headless-login-service.ts"));
+  assert.ok(block.includes("headlessLoginState(") && block.includes("headlessStatusOf("), "경로가 서비스 한 벌을 부른다");
+  assert.equal((block.match(/await headlessAdminFor\((u|user|userOf\(req\)), me\)/g) || []).length, 3, "저장 · 상태 · 정하기 세 자리 모두 한 벌");
   assert.ok(!/isAdmin\(|\.scopes\b|memberIsAdminNow\(/.test(block), "헤드리스 경로가 판정을 따로 만들지 않는다(토큰 권한·구성원 조회 직접 사용 금지)");
-  assert.match(block, /secret: got\.captured, actor: me, isAdmin: await headlessAdminFor\(user, me\)/, "M1 저장");
-  assert.match(block, /headlessStatusFor\(\{ memberId: me, isAdmin: await headlessAdminFor\(userOf\(req\), me\) \}\)/, "M5 상태");
+  assert.match(block, /secret: got\.captured, actor: me, isAdmin: await headlessAdminFor\((?:u|user), me\)/, "M1 저장");
+  assert.match(block, /headlessStatusFor\(\{ memberId: me, isAdmin: await headlessAdminFor\((?:u|userOf\(req\)), me\) \}\)/, "M5 상태");
   const at = block.indexOf('app.post("/api/ui/me/headless/runner"');
   assert.ok(at > 0, "정하기 경로가 있다");
   const claim = block.slice(at, block.indexOf("}));", at));

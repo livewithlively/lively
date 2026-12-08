@@ -1,0 +1,73 @@
+// 외부 앱 [허용] 뒤 돌아온 탭 — 라이블리 로그인이 없을 때의 결과 한 장(#5965).
+//
+//  CP 의 OAuth 중계는 [허용] 뒤 테넌트로 `/ui/?<앱>=ok#/connect/<앱>`(실패면 `?<앱>_error=<사유>`)를 돌려준다.
+//  로그인돼 있는 탭이면 새 셸(v2/main.ts bootV2)이 결과 화면을 그린다. 그런데 데스크톱 앱의 AI 브라우저처럼
+//  라이블리 세션이 없는 탭이면 게이트가 CP 로그인(`…/login?to=…`)으로 튕겨, 연결은 끝났는데 사람 눈엔
+//  «로그인하라» 가 남았다. 그 탭에만 로그인 없이 결과 한 장을 보인다.
+//
+//  ★ 좁은 예외다 — 아래 여섯 앱의 결과 표지(`<앱>=ok` · `<앱>_error=`)가 주소에 있을 때만. 이 화면은 아무것도
+//   불러오지 않고(API 없음) 주소의 표지만 글자로 옮긴다. 실패 사유는 textContent 로만 넣고 120자에서 자른다.
+//  ⚠ import 없는 순수 모듈 — 노드 테스트가 이 파일을 그대로 실어 잰다(src/auth/web-relay-landing.test.ts).
+
+export interface RelayReturn { app: string; label: string; ok: boolean; err: string }
+
+/** CP 중계가 돌려보내는 앱(lvly-cloud control 의 *-relay) — 표지 이름과 화면 이름. */
+export const RELAY_RETURN_APPS: ReadonlyArray<readonly [string, string]> = [
+  ['slack', '슬랙'], ['notion', '노션'], ['outlook', '아웃룩'],
+  ['google', '구글'], ['github', '깃허브'], ['linear', '리니어'],
+];
+
+const ERR_MAX = 120;
+
+/** 주소의 쿼리에서 중계 결과 표지를 읽는다. 없으면 null — 그때는 종전 게이트 그대로다. */
+export function relayReturnOf(search: string): RelayReturn | null {
+  let q: URLSearchParams;
+  try { q = new URLSearchParams(search); } catch { return null; }
+  for (const [app, label] of RELAY_RETURN_APPS) {
+    const err = q.get(`${app}_error`);
+    if (err != null) return { app, label, ok: false, err: err.trim().slice(0, ERR_MAX) };
+    if (q.get(app) === 'ok') return { app, label, ok: true, err: '' };
+  }
+  return null;
+}
+
+/** 결과 한 장의 글 — 짧게. 다음 한 걸음은 «라이블리 앱으로 돌아가기» 하나뿐이다. */
+export function relayLandingCopy(r: RelayReturn): { title: string; sub: string; err: string } {
+  return {
+    title: r.ok ? `${r.label} 연결이 끝났어요` : `${r.label} 연결을 마치지 못했어요`,
+    sub: '라이블리 앱으로 돌아가세요',
+    err: r.ok ? '' : r.err,
+  };
+}
+
+const MARK_OK = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+const MARK_ERR = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6.5v7"/><path d="M12 17.5v.01"/></svg>';
+
+/** 로그인 게이트 대신 결과 한 장을 그린다(새 셸의 결과 화면과 같은 틀 · 40-v2.css .v2-relay-*). */
+export function renderPublicRelayLanding(doc: Document, r: RelayReturn): void {
+  const c = relayLandingCopy(r);
+  const gate = doc.getElementById('gate'); if (gate) gate.hidden = true;
+  const app = doc.getElementById('app');
+  const root = doc.getElementById('v2-root');
+  if (!app || !root) return;
+  doc.body.dataset.ui = 'v2';   // 클래식 크롬(상단바 · 푸터)을 걷는다 — 새 셸과 같은 스위치
+  const node = (tag: string, cls: string, text?: string): HTMLElement => {
+    const n = doc.createElement(tag); n.className = cls; if (text != null) n.textContent = text; return n;
+  };
+  const mark = node('div', 'v2-relay-mark' + (r.ok ? '' : ' is-err'));
+  mark.setAttribute('aria-hidden', 'true');
+  mark.innerHTML = r.ok ? MARK_OK : MARK_ERR;   // 고정 그림 — 주소의 값은 여기 들어가지 않는다
+  const card = node('div', 'v2-relay-card');
+  card.setAttribute('role', 'status');
+  card.append(mark, node('h1', 'v2-relay-title', c.title), node('p', 'v2-relay-sub', c.sub));
+  if (c.err) card.append(node('p', 'v2-relay-err', c.err));
+  const page = node('div', 'v2-relay-page');
+  page.append(card);
+  root.className = 'v2-relay-landing';
+  root.replaceChildren(page);
+  root.hidden = false;
+  app.hidden = false;
+  doc.title = c.title;
+  //  같은 브라우저의 원래 탭이 로그인돼 있으면 «연결됨» 으로 바로 바뀌게 — 새 셸의 결과 화면과 같은 신호.
+  if (r.ok) { try { const bc = new BroadcastChannel('lively-connect'); bc.postMessage({ app: r.app, ok: true }); bc.close(); } catch { /* 미지원 */ } }
+}

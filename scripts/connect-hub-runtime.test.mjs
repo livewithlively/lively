@@ -48,6 +48,21 @@
 //   C13  ★ 세션 화면을 이 안에 못 세웠다 → 평상시는 그 세션 화면(#/s/<id>)으로 / 처음 설정은 떠나지 않고 이유 한 줄
 //   C14  머리의 [연결 도와줘] · 브라우저 있음 → 앱을 정하지 않은 일감으로 맡기고 연결하는 중
 //
+//  ── 2026-12-09 원준(고르기 · 창 · 하나씩 차례로 · 연결됨이 앞선다 · AI 칸) ──
+//   G1   ★ 깃허브 · 깃랩은 코드 저장소에만 — 외부 앱 묶음에 없다 · 깃허브 줄 [연결] → 세션(깃허브 말) · 다른 Git 서버 [연결] → 등록 화면(맡기기 0)
+//   G2   처음 설정 고르기 — 깃허브 줄은 고르는 칸 · 다른 Git 서버 · 데이터베이스는 고르는 칸이 아니다(누르면 상세)
+//   P1   ★ 고르기 — 아래 띠 · 머리 단추 숨김 · [다음] 0 이면 못 누름 · 누르면 체크 · 다시 누르면 풂 · 연결됨 · 확인 필요(연결 끝) · 준비 필요는 고르는 칸 아님
+//   P2   ★ [다음] → 창이 먼저(맡기기 0) · 번호 셋(승인 · AI 가 움직임 · 로그인 요청) · [취소] → 아무것도 안 함 · [시작하기] → 첫 말 = 자료 정리 승인
+//        · 연결하는 중 · 왼쪽은 차례만(승인 → 고른 앱) · 머리 «3개 중 0개 완료»
+//   P3   ★ 한 번에 하나 — 승인이 끝나기 전엔 다음 말이 없다 · 승인 끝 → ✓ · 알림 «Claude 승인 끝 · 다음은 슬랙» · 같은 세션에 슬랙 말
+//   P4   ★ 실서비스 버그 — 슬랙이 set_scope(확인 필요)가 되면 끝 · 줄은 연결 중이 아니다 · 다음 말(노션)
+//   P5   [건너뛰기] → 다음 칸 · 전부 끝 → «모두 끝났어요» + [라이블리 시작하기] · 읽기 멈춤 · 끝내기 → 평상시 화면에 연결 중이 남지 않는다
+//   P6   승인이 필요 없으면 창은 두 줄 · 차례에 승인 칸 없음 · 첫 말 = 첫 앱
+//   P7   ★ 지난 화면의 차례 — 세션이 사라졌으면(exists false) 걷고, 모르면(null) 남긴다
+//   P8   AI 0 에서 [다음] → 창 없이 AI 계정으로
+//   N1   (개편) 평상시 AI 계정 — 접지 않고 AI 마다 칸(외부 앱 칸 모양 · 3열) · «다른 AI 연결» 줄 없음 · 연결 전은 [연결]
+//   N2   승인이 저장된 AI 에만 «자료 정리» 표
+//
 //  크롬이 없는 면에서는 건너뛴다(app-gate-modal.test.mjs 와 같은 규약).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -63,7 +78,7 @@ const t = (name, fn) => {
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
-const CSS = ["01-base.css", "03-components.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+const CSS = ["01-base.css", "03-components.css", "34-service-logins.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U0 web/v2/connect-hub.ts 가 없다 — 연결 화면이 없다\n\n0 passed, 1 failed"); process.exit(1); }
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
@@ -83,6 +98,7 @@ async function PAGE_MAIN() {
     repos: [{ name: "web", clone_url: "https://github.com/acme/web.git" }, { name: "ops", clone_url: "git@git.acme.test:ops/infra.git" }],
     dbs: [{ name: "main", driver: "postgres", host: "db.internal.example.test" }, { name: "ro", driver: "mysql", host: "ro.cluster-ro-abc123.ap-northeast-2.rds.amazonaws.com" }],
     progress: null, welcomeGetFail: false, finishFail: false,
+    hl: { needed: false, harnesses: [] },
   });
   let srv = base();
   const W = "/api/ui/me/welcome", ST = "/api/ui/org/connect-status";
@@ -96,6 +112,7 @@ async function PAGE_MAIN() {
     if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
+    if (p === "/api/ui/me/headless") return J(srv.hl);
     if (p === W && !post) return srv.welcomeGetFail ? J({ error: "x" }, 500) : J({ done: false, progress: srv.progress });
     if (p === W && post) return srv.finishFail ? J({ error: "서버가 바빠요" }, 500) : J({ ok: true });
     return J({ ok: true });
@@ -110,11 +127,12 @@ async function PAGE_MAIN() {
   document.addEventListener("click", (e) => { const a = e.target && e.target.closest && e.target.closest("a[href]"); if (!a) return; lastPrevented = e.defaultPrevented; e.preventDefault(); });
   //  셸이 주는 것(세션 화면 · 브라우저)의 가짜 — 몇 번 · 무엇으로 불렸나를 적는다.
   const mkDrive = (mode) => {
-    const D = { start: [], session: [], browser: [], sDestroy: 0, bDestroy: 0, handoff: null, mode: mode || "ok", sid: "box-1" };
+    const D = { start: [], session: [], browser: [], sDestroy: 0, bDestroy: 0, handoff: null, mode: mode || "ok", sid: "box-1", exists: undefined };
     D.api = {
       start: async (text, o) => { D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); await sleep(20); if (D.mode === "throw") throw new Error("서버가 바빠요"); if (D.mode === "noai") return { ai: false }; return { ai: true, sessionId: D.sid }; },
       session: (h, sid) => { D.session.push(sid); if (D.mode === "nosession") throw new Error("세션 화면 고장"); const n = document.createElement("div"); n.className = "stub-term"; n.dataset.sid = sid; h.replaceChildren(n); return { destroy() { D.sDestroy++; } }; },
       browser: (h, sid, handoff) => { D.browser.push(sid); const n = document.createElement("div"); n.className = "stub-web"; h.replaceChildren(n); D.handoff = handoff; return { destroy() { D.bDestroy++; } }; },
+      exists: () => D.exists,
     };
     return D;
   };
@@ -122,7 +140,7 @@ async function PAGE_MAIN() {
   const mount = async (mode, o) => {
     o = o || {};
     if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } if (host) host.remove();
-    if (HUB.resetHubRun) HUB.resetHubRun();
+    if (HUB.resetHubRun && !o.keepRun) HUB.resetHubRun();
     try { localStorage.removeItem("lively_ob_done"); } catch (_) { /* */ }
     document.getElementById("toasts").replaceChildren();
     me(!!o.admin); location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
@@ -156,11 +174,21 @@ async function PAGE_MAIN() {
       term: q(".stub-term") ? q(".stub-term").dataset.sid : null, web: !!q(".stub-web"),
       ai: Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).map((i) => ({ ok: !!i.querySelector(".ob-ai-ok"), shown: getComputedStyle(i).display !== "none" })),
       more: more ? { hidden: more.hidden, text: more.textContent } : null,
+      picks: Array.from(host.querySelectorAll(".cnh-row-pick")).map((r) => ({ key: r.dataset.key, on: r.dataset.picked === "true", aria: r.querySelector(".cnh-row-main").getAttribute("aria-checked"), shown: !r.closest("[hidden]") })),
+      bar: (() => { const b = q(".cnh-pickbar"); return b ? { hidden: b.hidden, n: q(".cnh-pick-n").textContent, next: !q(".cnh-pick-next").disabled } : null; })(),
+      plan: (() => { const p = q(".cnh-plan"); if (!p || p.hidden) return null; const n = p.querySelector(".cnh-plan-note"), e = p.querySelector(".cnh-plan-end");
+        return { text: p.innerText, head: p.querySelector(".cnh-plan-t").textContent, note: n ? n.textContent : null, end: e ? e.querySelector(".cnh-plan-end-t").textContent : null, fin: !!(e && e.querySelector(".cnh-plan-fin")),
+          steps: Array.from(p.querySelectorAll(".cnh-plan-i")).map((i) => [i.dataset.key, i.dataset.state, i.querySelector(".cnh-plan-nm").textContent, i.querySelector(".cnh-plan-sub").textContent, !!i.querySelector(".cnh-plan-skip")]) }; })(),
+      groupsShown: ["apps", "code", "db"].map((k) => { const x = q('.cnh-sec[data-sec="' + k + '"]'); return !!x && !x.hidden; }),
     };
   };
   const curKeys = (s) => s.rows.filter((x) => x.cur).map((x) => x.key);
   const face = (s, k) => { const x = s.rows.find((y) => y.key === k); return x ? (x.run ? "run:" + x.run : x.ok ? "ok" : x.go ? "go:" + x.go : "none") : "없음"; };
   const toasts = () => document.getElementById("toasts").textContent;
+  const modal = () => { const m = document.querySelector(".ov-back:not(.closing) > .cnh-modal"); if (!m) return null; return { title: m.querySelector(".cnh-modal-t").textContent,
+    pts: Array.from(m.querySelectorAll(".cnh-pt")).map((x) => [x.querySelector(".cnh-pt-n").textContent, x.querySelector(".cnh-pt-t").textContent, x.querySelector(".cnh-pt-d").textContent]),
+    logos: m.querySelectorAll(".cnh-modal-logos .svc-tile").length, text: m.innerText, bg: getComputedStyle(m).backgroundColor, go: m.querySelector(".cnh-m-go").textContent, cancel: m.querySelector(".cnh-m-cancel").textContent }; };
+  const pickTile = (k) => q('.cnh-row-pick[data-key="' + k + '"] .cnh-row-main');
   const confirmBox = () => document.querySelector(".ov-confirm");
   const link = (href, target) => { const a = document.createElement("a"); a.setAttribute("href", href); if (target) a.target = target; a.textContent = "x"; q(".cnh-col").append(a); lastPrevented = null; a.click(); const r = lastPrevented; a.remove(); return r; };
   const done = () => localStorage.getItem("lively_ob_done");
@@ -253,13 +281,16 @@ async function PAGE_MAIN() {
     await mount("normal", { pane: "_git" }); const g = snap();
     return { ai: { view: a.view, detail: a.detail, aiShown: a.secs[0][1] }, git: { view: g.view, detail: g.detail, cur: curKeys(g), back: g.back, help: g.help } };
   });
+  const aiTiles = () => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).map((i) => { const c = i.querySelector(".ob-ai-card"), ic = i.querySelector(".ob-oc-ic"), d = i.querySelector(".ob-oc-d");
+    return { key: i.dataset.key || null, shown: getComputedStyle(i).display !== "none", ok: !!i.querySelector(".ob-ai-ok"), go: !!i.querySelector(".ob-ai-go"), chip: (i.querySelector(".cnh-ai-chip") || {}).textContent || null,
+      h: Math.round(c.getBoundingClientRect().height), r: getComputedStyle(c).borderTopLeftRadius, icW: Math.round(ic.getBoundingClientRect().width), sub: d ? getComputedStyle(d).display : null }; });
   await step("n1", async () => {
-    await mount("normal"); const a = snap();
-    await press(q(".cnh-ai-more")); const b = snap();
-    return { a: { ai: a.ai, more: a.more }, b: { ai: b.ai, more: b.more }, want: HUB.HUB_COPY.moreAi };
+    srv = base(); srv.hl = { needed: true, harnesses: [{ key: "claude", label: "Claude", connected: true }] };
+    await mount("normal"); await sleep(200); const s = snap();
+    const g = q("#cnhAiList"); const cols = getComputedStyle(g).gridTemplateColumns.trim().split(/\s+/).length;
+    return { tiles: aiTiles(), more: !!q(".cnh-ai-more"), cols, text: q('.cnh-sec[data-sec="ai"]').innerText, rowH: Math.round(q(".cnh-row").getBoundingClientRect().height) };
   });
-  await step("n2", async () => { srv = base(); srv.claude = false; await mount("normal"); const s = snap(); return { ai: s.ai, more: s.more }; });
-  await step("n3", async () => { srv = base(); srv.codex = true; await mount("normal"); const s = snap(); return { ai: s.ai, more: s.more }; });
+  await step("n2", async () => { srv = base(); srv.hl = { needed: true, harnesses: [{ key: "claude", label: "Claude", connected: false }] }; await mount("normal"); await sleep(200); return { tiles: aiTiles() }; });
 
   /* ── 연결은 세션이 한다 ── */
   const LIV = "/api/ui/me/liv/open";
@@ -284,7 +315,7 @@ async function PAGE_MAIN() {
     const term0 = q(".stub-term");
     srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
     window.dispatchEvent(new Event("focus")); await sleep(180); const s = snap();
-    return { slack: face(s, "app:slack"), notion: face(s, "app:notion"), sameTerm: !!term0 && term0 === q(".stub-term"), session: D.session.length, cur: curKeys(s) };
+    return { slack: face(s, "app:slack"), notion: face(s, "app:notion"), sameTerm: !!term0 && term0 === q(".stub-term"), session: D.session.length, cur: curKeys(s), start: D.start.slice() };
   });
   await step("c8", async () => {
     D.handoff(true); await sleep(40); const a = face(snap(), "app:notion");
@@ -319,7 +350,7 @@ async function PAGE_MAIN() {
   await step("c11", async () => {
     srv = base(); await mount("normal", { drive: D });
     const b = row("app:slack").querySelector(".cnh-row-go"); b.click(); b.click();
-    const mid = row("app:slack").querySelector(".cnh-row-go"); const midOff = mid ? mid.disabled : null;
+    const mid = row("app:slack").querySelector(".cnh-row-go"); const midOff = mid ? mid.disabled : face(snap(), "app:slack");
     await sleep(160);
     return { start: D.start.length, midOff, view: snap().view };
   });
@@ -344,8 +375,8 @@ async function PAGE_MAIN() {
   await step("c2o", async () => {
     srv = base(); srv.claude = false; await mount("onboarding", { drive: D });
     await press(q(".cnh-act")); const st = snap().stage;
-    await press(row("app:slack").querySelector(".cnh-row-go"), 120); const s = snap();
-    return { st, start: D.start.length, stage: s.stage, view: s.view, toast: toasts(), want: HUB.HUB_COPY.needAi, hash: location.hash };
+    await press(pickTile("app:slack"), 40); await press(q(".cnh-pick-next"), 120); const s = snap();
+    return { st, start: D.start.length, stage: s.stage, view: s.view, toast: toasts(), want: HUB.HUB_COPY.needAi, hash: location.hash, modal: !!modal() };
   });
   D = mkDrive("noai");
   await step("c4", async () => {
@@ -359,11 +390,11 @@ async function PAGE_MAIN() {
     await press(row("app:slack").querySelector(".cnh-row-go"), 140); const s = snap();
     return { start: D.start.length, view: s.view, session: D.session.length, toast: toasts(), want: HUB.HUB_COPY.openFail, slack: face(s, "app:slack"), goOff: s.rows.find((x) => x.key === "app:slack").goOff, runs: s.rows.filter((x) => x.run).length };
   });
+  const pickStart = async (keys) => { await press(q(".cnh-act")); for (const k of keys) await press(pickTile(k), 40); await press(q(".cnh-pick-next"), 60); await press(document.querySelector(".cnh-m-go"), 160); };
   D = mkDrive();
   await step("c1b", async () => {
     srv = base(); await mount("onboarding", { drive: D });
-    await press(q(".cnh-act"));
-    await press(row("app:slack").querySelector(".cnh-row-go"), 140); const s = snap();
+    await pickStart(["app:slack"]); const s = snap();
     return { start: D.start.slice(), view: s.view, stage: s.stage, steps: s.steps.length, act: s.act, term: s.term, web: s.web, slack: face(s, "app:slack"), hash: location.hash };
   });
   D = mkDrive("nosession");
@@ -375,9 +406,84 @@ async function PAGE_MAIN() {
   D = mkDrive("nosession");
   await step("c13o", async () => {
     srv = base(); await mount("onboarding", { drive: D });
-    await press(q(".cnh-act"));
-    await press(row("app:slack").querySelector(".cnh-row-go"), 180); const s = snap();
+    await pickStart(["app:slack"]); await sleep(60); const s = snap();
     return { start: D.start.length, hash: location.hash, view: s.view, stage: s.stage, run: s.run, toast: toasts(), want: HUB.HUB_COPY.openFail };
+  });
+
+  /* ── 2026-12-09 — 깃허브 · 깃랩 · 고르기 · 창 · 차례 ── */
+  const GHAPPS = () => [...base().apps, APP("github", "깃허브", "connect"), { app: "gitlab", label: "깃랩", app_ready: null, routes: [{ kind: "token", state: "connect" }], recommended: 0, blocked_before: [] }];
+  D = mkDrive();
+  await step("g1", async () => {
+    srv = base(); srv.apps = GHAPPS(); srv.repos = []; await mount("normal", { drive: D }); const s = snap();
+    const gh = s.rows.find((x) => x.key === "code:github");
+    await press(row("code:other").querySelector(".cnh-row-go"), 120); const o = snap();
+    const r = { apps: s.rows.filter((x) => x.key.startsWith("app:")).map((x) => x.key), code: s.rows.filter((x) => x.key.startsWith("code:")).map((x) => [x.key, x.tag, x.href, x.go]), ghLogo: gh.logo, otherStart: D.start.length, other: { view: o.view, detail: o.detail, hash: location.hash } };
+    await mount("normal", { drive: D }); await press(row("code:github").querySelector(".cnh-row-go"), 160); const g = snap();
+    r.gh = { start: D.start.slice(), view: g.view, plan: g.plan };
+    return r;
+  });
+  await step("g2", async () => {
+    srv = base(); srv.apps = GHAPPS(); srv.repos = []; await mount("onboarding", { drive: mkDrive(), admin: true });
+    await press(q(".cnh-act")); const s = snap();
+    await press(row("code:other").querySelector(".cnh-row-main"), 120); const d = snap();
+    return { picks: s.picks.map((x) => x.key), otherTag: s.rows.find((x) => x.key === "code:other").tag, db: s.rows.filter((x) => x.key.startsWith("db:")).length, d: { view: d.view, detail: d.detail, cur: curKeys(d) } };
+  });
+  const SEAT_HL = () => ({ needed: true, harnesses: [{ key: "claude", label: "Claude", connected: false }, { key: "codex", label: "Codex", connected: false }] });
+  D = mkDrive();
+  await step("p1", async () => {
+    srv = base(); srv.hl = SEAT_HL(); await mount("onboarding", { drive: D });
+    await press(q(".cnh-act")); const a = snap();
+    await press(pickTile("app:slack"), 40); const b = snap();
+    await press(pickTile("app:notion"), 40); const c = snap();
+    await press(pickTile("app:notion"), 40); const d = snap();
+    return { a: { stage: a.stage, act: a.act, bar: a.bar, picks: a.picks.map((x) => [x.key, x.on]), faces: ["app:clickup", "app:google", "app:linear"].map((k) => face(a, k)) },
+      b: { bar: b.bar, slack: b.picks.find((x) => x.key === "app:slack") }, c: c.bar, d: { bar: d.bar, notion: d.picks.find((x) => x.key === "app:notion") }, start: D.start.length };
+  });
+  await step("p2", async () => {
+    await press(pickTile("app:notion"), 40);                         // 슬랙 · 노션을 고른 채
+    await press(q(".cnh-pick-next"), 80);
+    const m1 = modal(); const r = { m1, startAtModal: D.start.length, view1: snap().view };
+    await press(document.querySelector(".cnh-m-cancel"), 120);
+    const s = snap(); r.cancel = { modal: !!modal(), start: D.start.length, view: s.view, picks: s.picks.filter((x) => x.on).map((x) => x.key), bar: s.bar };
+    await press(q(".cnh-pick-next"), 80); await press(document.querySelector(".cnh-m-go"), 180);
+    const g = snap(); r.go = { modal: !!modal(), start: D.start.slice(), view: g.view, stage: g.stage, plan: g.plan, groups: g.groupsShown, term: g.term, web: g.web, act: g.act, bar: g.bar };
+    return r;
+  });
+  await step("p3", async () => {
+    window.dispatchEvent(new Event("focus")); await sleep(200);
+    const a = { start: D.start.length, plan: snap().plan };
+    srv.hl = { needed: true, harnesses: [{ key: "claude", label: "Claude", connected: true }] };
+    window.dispatchEvent(new Event("focus")); await sleep(240); const s = snap();
+    return { a, start: D.start.slice(), plan: s.plan, sameSession: D.session.length, slack: face(s, "app:slack") };
+  });
+  await step("p4", async () => {
+    srv.apps = srv.apps.map((x) => (x.app === "slack" ? APP("slack", "슬랙", "set_scope") : x));
+    window.dispatchEvent(new Event("focus")); await sleep(240); const s = snap();
+    const slackRow = s.rows.find((x) => x.key === "app:slack");
+    return { start: D.start.slice(), plan: s.plan, slack: face(s, "app:slack"), slackSub: row("app:slack").querySelector(".cnh-row-sub") ? row("app:slack").querySelector(".cnh-row-sub").textContent : null, tone: slackRow.tone };
+  });
+  await step("p5", async () => {
+    await press(q(".cnh-plan-skip"), 160); const s = snap();
+    const a = gets(ST); await sleep(HUB.HUB_POLL_MS * 2 + 400); const after = gets(ST) - a;
+    const n = posts(W).length;
+    await press(q(".cnh-plan-fin"), 320);
+    const fin = { sent: posts(W).length - n, hash: location.hash };
+    await mount("normal", { drive: mkDrive(), keepRun: true }); const m = snap();
+    return { start: D.start.length, plan: s.plan, after, fin, normal: { slack: face(m, "app:slack"), notion: face(m, "app:notion"), runs: m.rows.filter((x) => x.run).length } };
+  });
+  D = mkDrive();
+  await step("p6", async () => {
+    srv = base(); srv.hl = { needed: false, harnesses: [] }; await mount("onboarding", { drive: D });
+    await press(q(".cnh-act")); await press(pickTile("app:notion"), 40); await press(pickTile("app:slack"), 40); await press(q(".cnh-pick-next"), 80);
+    const m = modal(); await press(document.querySelector(".cnh-m-go"), 180); const s = snap();
+    return { m, start: D.start.slice(), plan: s.plan };
+  });
+  await step("p7", async () => {
+    srv = base(); const A = mkDrive(); await mount("normal", { drive: A });
+    await press(row("app:slack").querySelector(".cnh-row-go"), 140);
+    const B = mkDrive(); B.exists = null; await mount("normal", { drive: B, keepRun: true }); const kept = face(snap(), "app:slack");
+    const C = mkDrive(); C.exists = false; await mount("normal", { drive: C, keepRun: true }); const gone = face(snap(), "app:slack");
+    return { kept, gone };
   });
 
   // U9 — 걷은 뒤에는 읽지 않는다
@@ -538,17 +644,99 @@ t("S1 ★ 묶음은 AI 계정 · 외부 앱 · 코드 저장소 · 데이터베�
 t("S2 ★ 코드 저장소 줄의 [연결] 은 세션에 맡기지 않고 등록 화면을 연다 — 지금 줄은 누른 줄 하나다", () => {
   assert.deepEqual(got("s2"), { start: 0, view: "detail", detail: true, cur: ["code:gitlab"], hash: "#/connect/_git" });
 });
-t("N1 평상시 AI 계정 — 연결된 것만 보이고 나머지는 «다른 AI 연결» 뒤에 접힌다. 누르면 전부 보인다", () => {
+t("N1 ★ 평상시 AI 계정 — 접지 않고 AI 마다 칸 하나(외부 앱 칸과 같은 모양 · 한 줄에 셋). 연결 전은 [연결], «다른 AI 연결» 글줄이 없다", () => {
   const r = got("n1");
-  assert.deepEqual(r.a.ai, [{ ok: true, shown: true }, { ok: false, shown: false }]);
-  assert.equal(r.a.more.hidden, false); assert.ok(r.a.more.text.startsWith(r.want + " · "), r.a.more.text);
-  assert.deepEqual(r.b.ai.map((x) => x.shown), [true, true]); assert.equal(r.b.more.hidden, true);
+  assert.deepEqual(r.tiles.map((x) => [x.key, x.shown, x.ok, x.go]), [["ai:claude", true, true, false], ["ai:codex", true, false, true]]);
+  assert.equal(r.more, false, "접는 글줄이 남았다"); assert.equal(r.cols, 3, "AI 칸이 한 줄에 셋이 아니다");
+  for (const x of r.tiles) {
+    assert.equal(x.r, "12px", "칸 모서리가 앱 칸과 다르다"); assert.equal(x.icW, 40, "로고 칸이 앱 칸(40)과 다르다"); assert.equal(x.sub, "none", "하네스 이름 줄이 남았다");
+    assert.ok(Math.abs(x.h - r.rowH) <= 2, `AI 칸 높이(${x.h})가 앱 칸(${r.rowH})과 다르다`);
+  }
+  assert.doesNotMatch(r.text, /자리에 없을 때 파일 정리도/, "긴 초록 글이 남았다"); assert.doesNotMatch(r.text, /[«»]/);
 });
-t("N2 ★ 연결된 AI 가 0 이면 접지 않는다 — 연결할 것이 보여야 한다", () => {
-  const r = got("n2"); assert.deepEqual(r.ai.map((x) => x.shown), [true, true]); assert.equal(r.more.hidden, true);
+t("N2 ★ 자료 정리 승인이 저장된 AI 에만 작은 표 «자료 정리» — 저장 안 됐으면 없다", () => {
+  assert.deepEqual(got("n1").tiles.map((x) => x.chip), ["자료 정리", null]);
+  assert.deepEqual(got("n2").tiles.map((x) => x.chip), [null, null]);
 });
-t("N3 전부 연결됐으면 접는 줄이 없다", () => {
-  const r = got("n3"); assert.deepEqual(r.ai, [{ ok: true, shown: true }, { ok: true, shown: true }]); assert.equal(r.more.hidden, true);
+
+const SEAT = "라이블리 liv-connect 스킬로 Claude 자료 정리 승인을 해 줘. 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+t("G1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 깃허브 줄 [연결] 은 세션에 맡기고(깃허브 말), 다른 Git 서버 [연결] 은 등록 화면이다", () => {
+  const r = got("g1");
+  assert.deepEqual(r.apps.filter((k) => /github|gitlab/.test(k)), [], "★ 외부 앱 묶음에 깃허브 · 깃랩이 또 선다");
+  assert.deepEqual(r.code, [["code:github", "A", "#/connect/github", "연결"], ["code:gitlab", "A", "#/connect/gitlab", "연결"], ["code:other", "A", "#/connect/_git", "연결"]]);
+  assert.equal(r.ghLogo, true);
+  assert.deepEqual({ start: r.otherStart, ...r.other }, { start: 0, view: "detail", detail: true, hash: "#/connect/_git" });
+  assert.deepEqual(r.gh.start, [{ text: "라이블리 liv-connect 스킬로 깃허브 연결해 줘." + HOW, fromWelcome: false }]);
+  assert.equal(r.gh.view, "run"); assert.deepEqual(r.gh.plan.steps.map((x) => x[0]), ["code:github"]);
+});
+t("G2 처음 설정 고르기 — 깃허브 · 깃랩 줄은 고르는 칸, 다른 Git 서버 · 데이터베이스는 아니다(누르면 그 상세)", () => {
+  const r = got("g2");
+  assert.ok(r.picks.includes("code:github") && r.picks.includes("code:gitlab"), r.picks.join());
+  assert.ok(!r.picks.some((k) => k === "code:other" || k.startsWith("db:")), r.picks.join());
+  assert.equal(r.otherTag, "BUTTON"); assert.ok(r.db > 0);
+  assert.deepEqual(r.d, { view: "detail", detail: true, cur: ["code:other"] });
+});
+t("P1 ★ 고르기 — 아래 띠가 서고 머리 단추는 숨는다. [다음] 은 0 이면 못 누르고, 누르면 체크 · 다시 누르면 풀린다. 연결된 줄은 고르는 칸이 아니다", () => {
+  const r = got("p1");
+  assert.equal(r.a.stage, "apps"); assert.equal(r.a.act.hidden, true, "고르는 화면에 머리 단추가 남았다");
+  assert.deepEqual(r.a.bar, { hidden: false, n: "연결할 앱을 골라 주세요", next: false }, "★ 0개인데 [다음] 이 눌린다");
+  assert.deepEqual(r.a.picks, [["app:slack", false], ["app:notion", false]], "고르는 칸이 연결 전 앱 둘이 아니다");
+  assert.deepEqual(r.a.faces, ["ok", "warn", "none"].map((x, i) => (i === 0 ? "ok" : i === 1 ? "go:확인 필요" : "none")), "연결됨 · 확인 필요(연결 끝) · 준비 필요 줄의 얼굴이 다르다");
+  assert.deepEqual(r.b.slack, { key: "app:slack", on: true, aria: "true", shown: true }); assert.deepEqual(r.b.bar, { hidden: false, n: "1개 골랐어요", next: true });
+  assert.deepEqual(r.c, { hidden: false, n: "2개 골랐어요", next: true });
+  assert.deepEqual(r.d.notion, { key: "app:notion", on: false, aria: "false", shown: true }); assert.equal(r.d.bar.n, "1개 골랐어요");
+  assert.equal(r.start, 0, "고르기만 했는데 맡겼다");
+});
+t("P2 ★ [다음] → 창이 먼저 뜨고 그때까지 맡기지 않는다 · [취소] 는 아무것도 안 한다 · [시작하기] → 첫 말은 자료 정리 승인, 왼쪽은 차례만", () => {
+  const r = got("p2");
+  assert.ok(r.m1, "★ 창 없이 시작한다"); assert.equal(r.startAtModal, 0, "★ 창이 떠 있는데 맡겼다"); assert.equal(r.view1, "list");
+  assert.equal(r.m1.title, "3개를 차례로 연결해요");
+  assert.deepEqual(r.m1.pts.map((x) => [x[0], x[1]]), [["1", "Claude에 한 번 더 로그인해요"], ["2", "AI가 오른쪽 브라우저를 움직여요"], ["3", "로그인할 때만 손이 필요해요"]]);
+  assert.match(r.m1.pts[0][2], /오른쪽 브라우저/); assert.match(r.m1.pts[0][2], /자리에 없을 때/); assert.match(r.m1.pts[2][2], /위쪽에 요청/);
+  assert.deepEqual([r.m1.go, r.m1.cancel, r.m1.logos], ["시작하기", "취소", 3]);
+  assert.doesNotMatch(r.m1.text, /[«»]/, "창에 겹화살괄호");
+  for (const p of r.m1.pts) assert.ok(p[2].length <= 40, "창의 설명이 길다: " + p[2]);
+  assert.deepEqual(r.cancel, { modal: false, start: 0, view: "list", picks: ["app:slack", "app:notion"], bar: { hidden: false, n: "2개 골랐어요", next: true } });
+  assert.equal(r.go.modal, false);
+  assert.deepEqual(r.go.start, [{ text: SEAT, fromWelcome: true }], "★ 첫 말이 자료 정리 승인이 아니다");
+  assert.deepEqual({ view: r.go.view, stage: r.go.stage, term: r.go.term, web: r.go.web }, { view: "run", stage: "apps", term: "box-1", web: true });
+  assert.deepEqual(r.go.groups, [false, false, false], "★ 연결하는 중 왼쪽에 앱 전부가 선다");
+  assert.equal(r.go.plan.head, "3개 중 0개 완료"); assert.doesNotMatch(r.go.plan.text, /null|undefined/, "차례에 «null» 글자가 선다");
+  assert.deepEqual(r.go.plan.steps, [["seat:claude", "doing", "Claude", "자료 정리 승인 · 연결 중", true], ["app:slack", "wait", "슬랙", "대기", false], ["app:notion", "wait", "노션", "대기", false]]);
+  assert.equal(r.go.bar.hidden, true); assert.equal(r.go.act.hidden, false);
+});
+t("P3 ★ 한 번에 하나 — 승인이 끝나기 전엔 다음 말이 없고, 끝나면 ✓ · 알림 한 줄 · 같은 세션에 슬랙 말", () => {
+  const r = got("p3");
+  assert.equal(r.a.start, 1, "★ 승인이 안 끝났는데 다음 말을 넣었다"); assert.equal(r.a.plan.steps[0][1], "doing");
+  assert.deepEqual(r.start.map((x) => x.text), [SEAT, SLACK]);
+  assert.equal(r.sameSession, 1, "세션 화면을 다시 세웠다");
+  assert.equal(r.plan.head, "3개 중 1개 완료"); assert.equal(r.plan.note, "Claude 승인 끝 · 다음은 슬랙");
+  assert.deepEqual(r.plan.steps.map((x) => x[1]), ["done", "doing", "wait"]); assert.equal(r.slack, "run:doing");
+});
+t("P4 ★ 실서비스 버그 — 슬랙 OAuth 가 끝나 무엇을 모을지만 남으면(set_scope) 그 칸은 끝이다. 줄은 «연결 중» 이 아니라 자기 상태를 말한다", () => {
+  const r = got("p4");
+  assert.deepEqual(r.plan.steps.map((x) => x[1]), ["done", "done", "doing"], "★ 연결이 끝났는데 차례가 안 넘어간다");
+  assert.notEqual(r.slack.slice(0, 4), "run:", "★ 연결된 줄이 아직 연결 중이다");
+  assert.equal(r.slack, "go:확인 필요"); assert.match(r.slackSub, /^연결됨/);
+  assert.deepEqual(r.start.map((x) => x.text), [SEAT, SLACK, NOTION]); assert.equal(r.plan.note, "슬랙 연결 끝 · 다음은 노션");
+});
+t("P5 [건너뛰기] → 다음 칸으로 · 다 끝나면 끝 표시와 [라이블리 시작하기] · 읽기를 멈춘다. 끝낸 뒤 평상시 화면에 «연결 중» 이 남지 않는다", () => {
+  const r = got("p5");
+  assert.equal(r.start, 3, "건너뛰었는데 말을 더 넣었다");
+  assert.deepEqual(r.plan.steps.map((x) => x[1]), ["done", "done", "skip"]); assert.equal(r.plan.head, "3개 중 3개 완료");
+  assert.equal(r.plan.end, "모두 끝났어요"); assert.equal(r.plan.fin, true); assert.equal(r.plan.note, null);
+  assert.equal(r.after, 0, "다 끝났는데 계속 읽는다");
+  assert.deepEqual(r.fin, { sent: 1, hash: "#/" });
+  assert.equal(r.normal.runs, 0, "★ 처음 설정에서 남은 차례가 평상시 화면에 «연결 중» 으로 남았다");
+});
+t("P6 승인이 필요 없으면 창은 두 줄 · 차례에 승인 칸이 없고 첫 말은 처음 고른 앱이다", () => {
+  const r = got("p6");
+  assert.deepEqual(r.m.pts.map((x) => [x[0], x[1]]), [["1", "AI가 오른쪽 브라우저를 움직여요"], ["2", "로그인할 때만 손이 필요해요"]]);
+  assert.equal(r.m.title, "2개를 차례로 연결해요");
+  assert.deepEqual(r.start.map((x) => x.text), [NOTION]); assert.deepEqual(r.plan.steps.map((x) => [x[0], x[1]]), [["app:notion", "doing"], ["app:slack", "wait"]]);
+});
+t("P7 ★ 지난 화면이 남긴 차례 — 세션이 사라졌으면 걷고(줄은 다시 [연결]), 모르면 남긴다", () => {
+  assert.deepEqual(got("p7"), { kept: "run:doing", gone: "go:연결" });
 });
 
 t("C1 ★ [연결] — 그 앱을 연결 세션에 맡기고 화면은 연결하는 중이 된다(세션 · 브라우저를 한 번씩 세운다)", () => {
@@ -563,12 +751,13 @@ t("C1b 처음 설정에서 맡기면 처음 설정에서 왔다고 싣고, 머�
   const r = got("c1b");
   assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: true }]);
   assert.deepEqual({ view: r.view, stage: r.stage, steps: r.steps, term: r.term, web: r.web, slack: r.slack, hash: r.hash }, { view: "run", stage: "apps", steps: 2, term: "box-1", web: true, slack: "run:doing", hash: "#/welcome" });
+  assert.equal(r.act.hidden, false);
   assert.deepEqual({ kind: r.act.kind, hidden: r.act.hidden }, { kind: "finish", hidden: false }, "★ 연결하는 중에 끝내기 단추가 사라졌다 — 사람이 갇힌다");
 });
 t("C2 ★ 연결된 AI 가 없으면 세션을 열지 않는다 — 처음 설정은 1단계로, 평상시는 목록에서 이유를 말한다", () => {
   const n = got("c2n"), o = got("c2o");
   assert.deepEqual({ start: n.start, view: n.view, session: n.session, slack: n.slack }, { start: 0, view: "list", session: 0, slack: "go:연결" }); assert.ok(n.toast.includes(n.want), n.toast);
-  assert.equal(o.st, "apps"); assert.deepEqual({ start: o.start, stage: o.stage, view: o.view, hash: o.hash }, { start: 0, stage: "ai", view: "list", hash: "#/welcome" }); assert.ok(o.toast.includes(o.want), o.toast);
+  assert.equal(o.st, "apps"); assert.deepEqual({ start: o.start, stage: o.stage, view: o.view, hash: o.hash, modal: o.modal }, { start: 0, stage: "ai", view: "list", hash: "#/welcome", modal: false }, "P8 AI 0 인데 창이 뜨거나 맡긴다"); assert.ok(o.toast.includes(o.want), o.toast);
 });
 t("C3 ★ AI 가 조작할 브라우저가 없는 화면(브라우저로 연 웹)에서는 [연결] 이 그 앱의 상세를 연다", () => {
   assert.deepEqual(got("c3"), { livOpen: 0, view: "detail", detail: true, cur: ["app:slack"], hash: "#/connect/slack", back: true, help: false });
@@ -583,13 +772,15 @@ t("C5 맡기기가 실패하면 화면은 그대로이고 차례에도 넣지 �
   assert.deepEqual({ start: r.start, view: r.view, session: r.session, slack: r.slack, goOff: r.goOff, runs: r.runs }, { start: 1, view: "list", session: 0, slack: "go:연결", goOff: false, runs: 0 });
   assert.ok(r.toast.includes(r.want) && r.toast.includes("서버가 바빠요"), r.toast);
 });
-t("C6 ★ 연결하는 중에 둘째 줄을 맡기면 같은 세션에 말만 더 넣는다 — 세션 · 브라우저는 다시 세우지 않고 둘째 줄은 다음 차례다", () => {
+t("C6 ★ 연결하는 중에 둘째 줄을 맡기면 차례 뒤에 붙는다 — 앞 줄이 끝나기 전엔 말을 넣지 않는다(한 번에 하나). 세션 · 브라우저는 다시 세우지 않는다", () => {
   const r = got("c6");
-  assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: false }, { text: NOTION, fromWelcome: false }]);
+  assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: false }], "★ 앞 줄이 안 끝났는데 둘째 말을 넣는다");
   assert.deepEqual({ session: r.session, browser: r.browser, sameTerm: r.sameTerm, slack: r.slack, notion: r.notion, view: r.view }, { session: 1, browser: 1, sameTerm: true, slack: "run:doing", notion: "run:next", view: "run" });
 });
-t("C7 앞 줄이 연결되면 그 줄은 ✓ 가 되고 다음 줄이 연결 중이 된다 — 세션 화면은 그대로다", () => {
-  assert.deepEqual(got("c7"), { slack: "ok", notion: "run:doing", sameTerm: true, session: 1, cur: ["app:notion"] });
+t("C7 앞 줄이 연결되면 그 줄은 ✓ 가 되고 다음 줄이 연결 중이 된다 — 그때 같은 세션에 다음 말을 넣는다 · 세션 화면은 그대로다", () => {
+  const r = got("c7");
+  assert.deepEqual({ slack: r.slack, notion: r.notion, sameTerm: r.sameTerm, session: r.session, cur: r.cur }, { slack: "ok", notion: "run:doing", sameTerm: true, session: 1, cur: ["app:notion"] });
+  assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: false }, { text: NOTION, fromWelcome: false }]);
 });
 t("C8 브라우저가 사람에게 넘긴 동안 그 줄은 내 차례다 — 넘김이 끝나면 다시 연결 중", () => assert.deepEqual(got("c8"), { on: "run:turn", off: "run:doing" }));
 t("C9 [목록으로] — 목록으로 가도 그 줄은 연결 중으로 남고, 그 줄을 누르면 다시 연결하는 중이다(다시 맡기지 않는다)", () => {
@@ -601,7 +792,7 @@ t("C10 주소 #/connect/<앱> 은 상세다 — 주소를 여는 것만으로 �
   assert.deepEqual(got("c10"), { start: 0, view: "detail", detail: true, cur: ["app:slack"], session: 0 });
 });
 t("C11 ★ 같은 줄의 [연결] 을 두 번 빠르게 눌러도 한 번만 맡긴다", () => {
-  const r = got("c11"); assert.equal(r.start, 1); assert.equal(r.midOff, true, "맡기는 동안 단추가 살아 있다"); assert.equal(r.view, "run");
+  const r = got("c11"); assert.equal(r.start, 1); assert.ok(r.midOff === true || r.midOff === "run:doing", "맡기는 동안 단추가 살아 있다 — " + r.midOff); assert.equal(r.view, "run");
 });
 t("C12 맡겨 둔 동안에는 묻지 않아도 줄 상태를 다시 읽는다 — 차례가 비면 멈춘다", () => {
   const r = got("c12");

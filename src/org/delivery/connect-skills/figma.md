@@ -11,16 +11,24 @@
 
 ## 연결 — 개인 액세스 토큰
 
-1. 사람에게: «피그마에서 Settings ▸ Security ▸ Personal access tokens 로 가서 새 토큰을 만들어 주세요. 만료는 길게 잡아 주세요.»
-2. 허용 범위는 이것들을 켜게 한다(나중에 바꿀 수 없어 빠지면 토큰을 새로 만들어야 한다): `file_comments:read` · `file_content:read` · `file_metadata:read` · `current_user:read` · 팀 전체를 훑으려면 `folders:read`.
-3. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"figma_token", scope_key:"", secret:"figd_…", meta:{ auth_header:"X-Figma-Token", token_prefix:"" } }`.
-4. `me_credential_verify { kind:"figma_token" }` 로 확인한다. 빠진 허용 범위가 있으면 그 이름이 돌아온다 — 그대로 전하고 1부터 새 토큰을 만들게 한다.
+허용 범위는 이것들을 켠다(나중에 바꿀 수 없어 빠지면 토큰을 새로 만들어야 한다): `file_comments:read` · `file_content:read` · `file_metadata:read` · `current_user:read` · 팀 전체를 훑으려면 `folders:read`. 만료는 가장 길게 잡는다.
+
+브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐):
+1. `browser_navigate { url:"https://www.figma.com/settings" }` 로 열고 Security ▸ Personal access tokens 의 [Generate new token]을 누른다. 로그인 화면이면 로그인만 `browser_handoff` 로 넘긴다.
+2. 이름(예: Lively) · 만료 · 위 허용 범위를 당신이 채우고 [Generate token]을 누른다. 토큰이 나오면 읽지 말고 곧바로 `browser_capture_secret { target:"figma_token" }`.
+3. 아래 4로 확인하고 `browser_navigate { url:"about:blank" }`.
+
+브라우저가 없으면:
+1. 사람에게: «피그마에서 Settings ▸ Security ▸ Personal access tokens 로 가서 새 토큰을 만들어 주세요. 만료는 길게 잡아 주세요.» 위 허용 범위를 켜게 한다.
+2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"figma_token", scope_key:"", secret:"figd_…", meta:{ auth_header:"X-Figma-Token", token_prefix:"" } }`.
+
+4. `me_credential_verify { kind:"figma_token" }` 로 확인한다. 빠진 허용 범위가 있으면 그 이름이 돌아온다 — 그대로 전하고 새 토큰을 만든다(브라우저가 있으면 당신이).
 
 ## 모을 파일
 
 - 피그마는 범위가 **꼭 있어야** 켜진다(비우면 `needs_scope` 로 켜지지 않는다). 둘 중 하나로 정한다:
-  - 파일 링크: 사람에게 모을 파일의 링크를 받는다.
-  - 팀 전체: 팀 id 는 피그마가 목록으로 주지 않는다. 팀 페이지 주소 `figma.com/files/team/<숫자>/…` 의 숫자를 받는다. 팀 id 가 있으면 `org_collect_scope_options { system:"figma", team_id:"<숫자>" }` 로 그 팀 파일 목록을 보고 고를 수 있다.
+  - 팀 전체: 팀 id 는 피그마가 목록으로 주지 않는다. 브라우저가 있으면 당신이 `https://www.figma.com/files` 를 열어 팀 페이지 주소 `figma.com/files/team/<숫자>/…` 의 숫자를 읽는다(없으면 사람에게 그 주소를 묻는다). 팀 id 가 있으면 `org_collect_scope_options { system:"figma", team_id:"<숫자>" }` 로 그 팀 파일 목록을 보고 고를 수 있다.
+  - 파일 몇 개만: 위 팀 파일 목록에서 당신이 제안하고 고르게 한다. 목록이 없을 때만 사람에게 파일 링크를 받는다.
 - 켜기: `org_figma_collect_set { enabled:true, scope:{ file_keys:"<링크 또는 키, 공백 구분>" } }` 또는 `scope:{ team_ids:"<숫자>" }`.
   - ⚠ `_set {enabled:true}` 는 수집을 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
 - 팀이 여럿이면 첫 팀만 한 수집기로 묶인다 — 팀마다 따로 모으려면 사람에게 그 사실을 말한다.

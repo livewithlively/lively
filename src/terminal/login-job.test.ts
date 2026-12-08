@@ -1000,11 +1000,32 @@ await t("★ 배선 — 네 화면 경로 × 두 용도가 판을 **먼저** 묻
     ["get", "/api/ui/me/ai-login/state", /loginJobLoginState\(/],
     ["post", "/api/ui/me/ai-login/paste", /await loginJobPaste\(req, "login", h, code\)/],
     ["post", "/api/ui/me/ai-login/cancel", /await loginJobCancel\(req, "login", h\)/],
-    ["post", "/api/ui/me/headless-login/start", /await loginJobStart\(req, "headless", h\)/],
-    ["get", "/api/ui/me/headless-login/state", /loginJobHeadlessState\(/],
-    ["post", "/api/ui/me/headless-login/paste", /await loginJobPaste\(req, "headless", h, code\)/],
-    ["post", "/api/ui/me/headless-login/cancel", /await loginJobCancel\(req, "headless", h\)/],
   ];
+  //  (#5965) 헤드리스 넷은 화면 경로와 AI 도구(me_headless_login)가 같은 서비스 함수를 부른다 — 경로는 그 함수를, 함수는 판을 먼저.
+  const SVC = readFileSync(new URL("./headless-login-service.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
+  const svcFn = (name: string): string => {
+    const at = SVC.indexOf(`export async function ${name}(`);
+    assert.ok(at >= 0, `서비스에 ${name} 가 없다`);
+    const next = SVC.indexOf("\nexport ", at + 10);
+    return SVC.slice(at, next > 0 ? next : undefined).split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
+  };
+  const svcCases: Array<[string, string, string, RegExp]> = [
+    ["post", "/api/ui/me/headless-login/start", "headlessLoginStart", /await loginJobStartFor\(u, "headless", h, /],
+    ["get", "/api/ui/me/headless-login/state", "headlessLoginState", /loginJobHeadlessState\(/],
+    ["post", "/api/ui/me/headless-login/paste", "headlessLoginPaste", /await loginJobPasteFor\(u, "headless", h, code\)/],
+    ["post", "/api/ui/me/headless-login/cancel", "headlessLoginCancel", /await loginJobCancelFor\(u, "headless", h\)/],
+  ];
+  for (const [m, p, fn, job] of svcCases) {
+    const route = handler(m, p);
+    assert.ok(route.includes(`${fn}(`), `${p}: 서비스 ${fn} 를 부르지 않는다`);
+    assert.doesNotMatch(route, legacyCalls, `${p}: 경로가 종전 길을 따로 부른다 — 두 벌이 된다`);
+    const body = svcFn(fn);
+    const jobAt = body.search(job);
+    assert.ok(jobAt > 0, `${fn}: 판을 묻지 않는다`);
+    const legacyAt = body.search(/loginSeatOf\(|startHeadlessLogin|readHeadlessLogin|pasteHeadlessLogin|cancelHeadlessLogin|dropLoginSession|touchHarnessSeat/);
+    assert.ok(legacyAt > jobAt, `${fn}: 종전 경로(세션 자리)가 판보다 먼저다`);
+    assert.match(body.slice(jobAt, legacyAt), /return\b/, `${fn}: 판이 받으면 거기서 끝나야 한다`);
+  }
   for (const [m, p, job] of cases) {
     const body = handler(m, p);
     const jobAt = body.search(job);

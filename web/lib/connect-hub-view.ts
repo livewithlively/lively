@@ -23,10 +23,13 @@ export interface HubTile {
   tone: HubTone;
   /** 누르면 오른쪽에 열리는 것 — `_ai`(AI 계정 전부) · `_git` · `_db` · 앱 키. 주소(#/connect/<pane>)와 같은 글자다. */
   pane: string;
+  /** (앱 줄만) 이미 연결됐다 — 무엇을 모을지 정하는 일만 남았어도 연결은 끝났다(appLinked). 연결 중 표시보다 늘 앞선다. */
+  linked?: boolean;
 }
 
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null }
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string }
+/** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. */
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -64,6 +67,19 @@ export function hubApps(status: readonly HubAppIn[] | null, mine: readonly MyApp
   return mine.map((m) => ({ app: m.key, label: m.label, bucket: (m.connected ? 'on' : 'off') as RowBucket, word: m.connected ? '내 계정으로 연결됨' : '눌러서 연결 상태 보기' }));
 }
 
+/**
+ * 앱 하나가 **연결을 마쳤나** — 연결 세션이 그 앱을 «끝» 으로 치는 잣대(#5965 · 2026-12-09 원준 «슬랙 OAuth 가 끝났는데 계속 연결 중»).
+ *  서버의 길(src/org/connect-routes.ts) 중 하나라도 이미 이어져 있으면 끝이다 — 모으는 중(collecting · 멈췄어도) · Claude 커넥터 연결됨(connected) ·
+ *  무엇을 모을지만 남음(set_scope) · 연결은 됐고 수집은 관리자가 켬(ask_admin — 앱 길은 앱이 준비됐을 때만, 토큰 길은 늘).
+ *  다시 로그인이 필요함(reconnect) · 연결 전 · 준비 중 · 못 읽음은 끝이 아니다.
+ *  ⚠ 목록 묶음(bucket)으로 가르지 않는다 — set_scope 는 «확인 필요»(half)라 그것으로 가르면 연결을 마친 앱이 영영 «연결 중» 으로 남는다.
+ */
+export function appLinked(a: { routes?: ReadonlyArray<{ kind: string; state: string }> | null; app_ready?: boolean | null; error?: string | null } | null | undefined): boolean {
+  if (!a || a.error || !Array.isArray(a.routes)) return false;
+  return a.routes.some((r) => !!r && (r.state === 'collecting' || r.state === 'connected' || r.state === 'set_scope'
+    || (r.state === 'ask_admin' && (r.kind === 'token' || (r.kind === 'app' && a.app_ready !== false)))));
+}
+
 export const PANE_AI = '_ai';
 export const PANE_GIT = '_git';
 export const PANE_DB = '_db';
@@ -85,6 +101,11 @@ export const CODE_HOSTS: ReadonlyArray<{ id: string; icon: string; label: string
   { id: 'gitlab', icon: 'gitlab', label: '깃랩' },
   { id: 'other', icon: 'git', label: '다른 Git 서버' },
 ];
+/**
+ * 코드 저장소 묶음에만 서는 앱 — 깃허브 · 깃랩(2026-12-09 원준 «외부 앱과 코드 저장소에 두 번 나온다»). 앱 연결 상태가 있으면 그 줄은
+ *  앱 줄처럼 군다(연결 세션에 맡긴다 · 고를 수 있다 · 상세는 그 앱의 상세). 없으면(상태를 못 읽음) 종전처럼 저장소 등록 줄이다.
+ */
+export const CODE_APPS: ReadonlySet<string> = new Set(['github', 'gitlab']);
 /** 저장소 주소 → 어느 줄인가. https · ssh(git@host:…) 둘 다 읽는다. 못 읽으면 other. */
 export function codeHostOf(url: string | null | undefined): string {
   const s = String(url ?? '').trim().toLowerCase();
@@ -136,15 +157,26 @@ export function hubTiles(i: HubIn): HubGroups {
       word: a.loggedIn === true ? '연결됨' : a.loggedIn === false ? '연결 전' : '눌러서 확인',
       tone: (a.loggedIn === true ? 'on' : a.loggedIn === false ? 'off' : 'unknown') as HubTone,
     }));
+  const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
+  //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
+  const codeApp = new Map((i.apps ?? []).filter((a) => CODE_APPS.has(a.app)).map((a) => [a.app, a] as const));
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
-    : i.apps.map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app }));
+    : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
+  //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
+  const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
+    const a = codeApp.get(h.id);
+    if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
+    const has = (n ?? 0) > 0;
+    return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
+      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a) };
+  };
   const code: HubTile[] = i.repos == null
-    ? [{ key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소', word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT }]
-    : CODE_HOSTS.map((h) => ({ key: 'code:' + h.id, kind: 'data' as const, icon: h.icon, label: h.label, pane: PANE_GIT,
-      ...count(i.repos!.filter((u) => codeHostOf(u) === h.id).length, '개') }));
+    ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
+      { key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소', word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT }]
+    : CODE_HOSTS.map((h) => codeTile(h, i.repos!.filter((u) => codeHostOf(u) === h.id).length)!);
   //  데이터베이스는 등록할 수 있는 사람(관리자)에게만 보인다. 모르는 드라이버로 등록된 것은 어느 줄에도 세지 않는다(dbKindOf).
   const dbAt = i.dbs == null ? [] : i.dbs.map((d) => dbKindOf(d?.driver, d?.host));
   const db: HubTile[] = !i.canDb ? []
@@ -173,7 +205,7 @@ export function hubPane(pane: string | null | undefined, g: HubGroups): string |
   if (p === PANE_DB) return g.db.length ? PANE_DB : null;
   if (p.startsWith('_')) return null;
   const unread = g.apps.length === 1 && g.apps[0]!.key === 'app:_';
-  return unread || g.apps.some((t) => t.pane === p) ? p : null;
+  return unread || g.apps.some((t) => t.pane === p) || g.code.some((t) => t.pane === p) ? p : null;
 }
 
 /** 처음 설정의 단계 — ① AI 계정 · ② 외부 앱(코드 저장소 · 데이터베이스 포함). 차례가 곧 뜻이다(AI 가 먼저). */
@@ -272,26 +304,117 @@ export function connectSay(label: string): string {
 }
 
 /**
- * 맡긴 차례 → 줄마다 무엇을 보일까.
- *  · 차례의 맨 앞(아직 연결되지 않은 것)이 «연결 중»(doing), 그 뒤는 «다음 차례»(next).
- *  · 브라우저가 사람에게 넘긴 동안에는 맨 앞이 «내 차례»(turn).
- *  · 연결된 줄 · 목록에 없는 줄은 차례에서 빠진다(돌려주는 queue 가 정리된 차례다).
+ * 자료 정리 승인을 맡기는 말(#5965 · 2026-12-09) — «자료 정리 승인» 이라는 말을 그대로 싣는다(연결 스킬이 이 말로 승인 길을 고른다).
+ *  brand 는 사람이 아는 AI 이름(Claude · ChatGPT).
  */
-export type RunFace = 'doing' | 'next' | 'turn';
-export function runFaces(queue: readonly string[], tiles: readonly HubTile[], handoff: boolean): { queue: string[]; faces: Record<string, RunFace> } {
-  const tone = new Map(tiles.map((t) => [t.key, t.tone] as const));
-  const left = [...new Set(queue)].filter((k) => tone.has(k) && tone.get(k) !== 'on');
-  const faces: Record<string, RunFace> = {};
-  left.forEach((k, i) => { faces[k] = i === 0 ? (handoff ? 'turn' : 'doing') : 'next'; });
-  return { queue: left, faces };
+export function connectSaySeat(brand: string): string {
+  const name = String(brand ?? '').trim() || 'AI';
+  return `라이블리 liv-connect 스킬로 ${name} 자료 정리 승인을 해 줘. 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.`;
+}
+
+// ── 고르기 · 차례(2026-12-09 원준 «처음 설정 2단계는 골라서 [다음] · 하나씩 차례로») ─────────────────────────────
+
+/**
+ * 처음 설정 2단계에서 고를 수 있는 줄인가 — 연결 세션이 맡을 수 있는 앱 줄(깃허브 · 깃랩 줄 포함)이고 아직 연결 전인 것.
+ *  이미 연결됨(linked · on) · 준비 필요(soon) · 못 읽음(err) · 누를 곳 없음 · 데이터베이스 · 다른 Git 서버는 고르지 않는다.
+ *  «확인 필요»(half)라도 연결이 끝나지 않았으면(다시 로그인 필요) 고를 수 있다.
+ */
+export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>): boolean {
+  return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
+}
+
+/** 차례 한 칸 — 자료 정리 승인(seat) 또는 연결할 줄(app — 열쇠는 그 줄의 열쇠). */
+export interface PlanItem { key: string; kind: 'seat' | 'app'; label: string; icon: string }
+/** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
+export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
+/** 자료 정리 승인 칸의 아랫줄. */
+export const SEAT_SUB = '자료 정리 승인';
+
+/**
+ * 차례 맨 앞에 자료 정리 승인을 둘까 — 둔다면 어느 AI 인가.
+ *  · 서버가 그 자격을 따로 요구하고(needed) · 로그인을 마친 AI 중 화면에서 승인할 수 있는 것(inline — 클로드 · 코덱스)이 있고
+ *    · 그런 AI 중 하나도 승인을 받아 두지 않았을 때만 — 그 첫 AI(목록 차례).
+ *  · 현황을 모르면(hl null) 두지 않는다(처음 설정을 막지 않는다).
+ *  ai 는 연결 화면의 AI 줄(icon = 하네스 키 · label = 사람이 아는 이름 · tone on = 로그인됨).
+ */
+export function seatFor(ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'tone'>>, hl: { needed: boolean; ok: readonly string[] } | null,
+  inline: Readonly<Record<string, boolean | undefined>>): { harness: string; label: string } | null {
+  if (!hl || hl.needed !== true) return null;
+  const on = ai.filter((a) => a.tone === 'on' && inline[a.icon] === true);
+  if (!on.length || on.some((a) => hl.ok.includes(a.icon))) return null;
+  return { harness: on[0]!.icon, label: on[0]!.label };
+}
+
+/** 차례를 짠다 — 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
+export function runPlan(seat: { harness: string; label: string } | null, picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'>>): PlanItem[] {
+  const out: PlanItem[] = seat ? [{ key: 'seat:' + seat.harness, kind: 'seat', label: seat.label, icon: seat.harness }] : [];
+  for (const t of picked) if (!out.some((x) => x.key === t.key)) out.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon });
+  return out;
+}
+
+/** 차례 칸에 넣을 말. */
+export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
+  return it.kind === 'seat' ? connectSaySeat(it.label) : connectSay(it.label);
 }
 
 /**
- * 평상시의 AI 계정 묶음 — 연결된 것만 줄로 보이고 나머지는 한 줄 뒤에 접는다.
- *  연결된 것이 없으면 접지 않는다(연결할 것이 안 보이면 안 된다). 전부 연결됐으면 접을 것이 없다.
+ * 차례가 끝났나 — 칸 하나를 «끝» 으로 치는 잣대.
+ *  · 승인 칸: 그 AI 의 승인이 저장됐다(ok) · 또는 서버가 더는 요구하지 않는다(needed 거짓).
+ *  · 앱 칸: 그 줄이 연결됐다(linked 또는 on). 줄이 목록에서 사라졌으면 끝이 아니다(사람이 건너뛸 수 있다).
  */
-export function aiFold(ai: readonly HubTile[]): { fold: boolean; rest: string[] } {
-  const rest = ai.filter((t) => t.tone !== 'on' && t.tone !== 'err').map((t) => t.label);
-  const on = ai.filter((t) => t.tone === 'on').length;
-  return on >= 1 && rest.length >= 1 ? { fold: true, rest } : { fold: false, rest: [] };
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+  if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
+  const t = tiles.find((x) => x.key === it.key);
+  return !!t && (t.linked === true || t.tone === 'on');
+}
+
+/**
+ * 차례의 지금 모습 — 한 번에 하나만 맡긴다.
+ *  over(key) — 그 칸이 끝났거나 건너뛰었나. sent — 마지막으로 말을 넣은 칸.
+ *  · cur: 아직 안 끝난 맨 앞 칸 · send: 지금 말을 넣을 칸(cur 가 마지막으로 말을 넣은 칸이 아닐 때만 — 앞 칸이 끝나야 다음 말이 간다)
+ *  · prev: 마지막으로 말을 넣은 칸이 방금 끝났다(알림 한 줄의 재료) · finished: 칸이 있고 전부 끝났다.
+ *  · steps: 칸마다 얼굴 — 끝 ✓ · 건너뜀 · 맨 앞은 연결 중(넘김 중이면 내 차례) · 그 뒤는 대기.
+ */
+export function runBoard(plan: readonly PlanItem[], o: { done: (key: string) => boolean; skipped: (key: string) => boolean; sent: string | null; handoff: boolean }): {
+  steps: Array<{ item: PlanItem; state: StepState }>; cur: PlanItem | null; send: PlanItem | null; prev: PlanItem | null; finished: boolean; doneN: number; total: number;
+} {
+  let cur: PlanItem | null = null;
+  const steps = plan.map((item) => {
+    let state: StepState;
+    if (o.done(item.key)) state = 'done';
+    else if (o.skipped(item.key)) state = 'skip';
+    else if (!cur) { cur = item; state = o.handoff ? 'turn' : 'doing'; } else state = 'wait';
+    return { item, state };
+  });
+  const c = cur as PlanItem | null;
+  const was = o.sent ? plan.find((x) => x.key === o.sent) ?? null : null;
+  const prev = was && (o.done(was.key) || o.skipped(was.key)) ? was : null;
+  return {
+    steps, cur: c, send: c && c.key !== o.sent ? c : null, prev,
+    finished: plan.length > 0 && !c, doneN: steps.filter((s) => s.state === 'done' || s.state === 'skip').length, total: plan.length,
+  };
+}
+
+/** 차례 머리 한 줄. */
+export function runHead(doneN: number, total: number): string { return `${total}개 중 ${doneN}개 완료`; }
+/** 한 칸이 끝나고 다음 칸으로 넘어갈 때 보일 한 줄 — «Claude 승인 끝 · 다음은 슬랙». 다음이 없으면 앞 말만. */
+export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'>, skipped: boolean, next: Pick<PlanItem, 'label'> | null): string {
+  const a = skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
+  return next ? `${a} · 다음은 ${next.label}` : a;
+}
+
+/**
+ * 목록의 줄마다 차례 얼굴 — 맨 앞 = 연결 중(넘김 중이면 내 차례) · 그 뒤 = 다음 차례.
+ *  ★ 연결된 줄(linked · on)에는 얼굴을 달지 않는다 — 연결됨이 늘 앞선다(2026-12-09 원준 «연결됐는데 계속 연결 중»).
+ */
+export type RunFace = 'doing' | 'next' | 'turn';
+export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepState }>, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'>>): Record<string, RunFace> {
+  const linked = new Set(tiles.filter((t) => t.linked === true || t.tone === 'on').map((t) => t.key));
+  const faces: Record<string, RunFace> = {};
+  for (const s of steps) {
+    if (s.item.kind !== 'app' || linked.has(s.item.key)) continue;
+    if (s.state === 'doing' || s.state === 'turn') faces[s.item.key] = s.state;
+    else if (s.state === 'wait') faces[s.item.key] = 'next';
+  }
+  return faces;
 }
