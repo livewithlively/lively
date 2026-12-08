@@ -117,7 +117,7 @@ async function loadAll(): Promise<Loaded> {
     loadMyApps(),
     api('/api/ui/repos').then((r: any) => (Array.isArray(r?.repos) ? (r.repos as any[]).map((x) => String(x?.clone_url ?? '')) : null)).catch(() => null),
     hasScope('admin')
-      ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => String(x?.driver ?? '')) : null)).catch(() => null)
+      ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
   ]);
   return {
@@ -177,15 +177,19 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  «쓰는 AI 에서 하기» 가 펼쳐지는 자리 — 세션에 맡길 길이 없는 화면(브라우저로 연 웹)에서 [연결 도와줘] 를 눌렀는데 로그인한 AI 가 없을 때.
   const ownAi = el('div', { class: 'cnh-ownai' }) as HTMLElement;
   ownAi.hidden = true;
+  //  처음 설정 2단계의 머리 — 묶음 셋(외부 앱 · 코드 저장소 · 데이터베이스) 위에 따로 선다. 묶음 머리는 두 모드가 같다
+  //  (2026-12-08 원준 «왜 외부 앱이라는 카테고리가 없냐 — 우리 카테고리는 외부 앱 / 코드 저장소 / 데이터베이스 3개»).
+  const stageHead = onb ? head(HUB_COPY.appsTitle, HUB_COPY.appsHelp, true) : null;
+  if (stageHead) { stageHead.classList.add('cnh-stage-h'); stageHead.hidden = true; }
   const secApps = el('section', { class: 'cnh-sec', 'data-sec': 'apps' },
-    head(onb ? HUB_COPY.appsTitle : HUB_COPY.sApps, onb ? HUB_COPY.appsHelp : null, onb),
+    head(HUB_COPY.sApps, null, false),
     onb ? null : ownAi,
     appRows,
     onb ? null : el('p', { class: 'cnh-other', text: HUB_COPY.otherApps })) as HTMLElement;
   const secCode = el('section', { class: 'cnh-sec', 'data-sec': 'code' }, head(HUB_COPY.sCode, null, false), codeRows) as HTMLElement;
   const secDb = el('section', { class: 'cnh-sec', 'data-sec': 'db' }, head(HUB_COPY.sDb, null, false), dbRows) as HTMLElement;
   const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('연결 상태를 불러오는 중')) as HTMLElement;
-  const listHost = el('div', { class: 'cnh-list' }, el('div', { class: 'cnh-col' }, loading, secAi, secApps, secCode, secDb)) as HTMLElement;
+  const listHost = el('div', { class: 'cnh-list' }, el('div', { class: 'cnh-col' }, loading, secAi, stageHead, secApps, secCode, secDb)) as HTMLElement;
   secAi.hidden = true; secApps.hidden = true; secCode.hidden = true; secDb.hidden = true;
   const detailHost = el('div', { class: 'cnh-detail-wrap' }) as HTMLElement;
   const termHost = el('div', { class: 'cnh-term' }) as HTMLElement;
@@ -355,6 +359,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     root.dataset.stage = stage; root.dataset.view = view;
     //  띠(상세 · 연결하는 중)에는 앱 · 데이터 묶음만 선다. 처음 설정의 띠는 늘 둘째 단계다.
     secAi.hidden = side || (onb && stage !== 'ai');
+    if (stageHead) stageHead.hidden = side || stage !== 'apps';   // 띠(상세 · 연결하는 중)에서는 묶음 머리만 남긴다
     secApps.hidden = onb && stage !== 'apps';
     secCode.hidden = onb && stage !== 'apps';
     secDb.hidden = (onb && stage !== 'apps') || !groups.db.length;
@@ -373,7 +378,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     paint();
     if (!moved) return;
     listHost.scrollTop = 0;
-    const t = (next === 'ai' ? secAi : secApps).querySelector<HTMLElement>('.cnh-sec-t');
+    const t = (next === 'ai' ? secAi : (stageHead ?? secApps)).querySelector<HTMLElement>('.cnh-sec-t');
     try { t?.focus({ preventScroll: true }); } catch (_) { /* 비치명 */ }
   }
 

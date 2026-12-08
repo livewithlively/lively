@@ -27,6 +27,8 @@ export interface HubTile {
 
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null }
 export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string }
+/** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
+export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
   /** 이 서버에서 쓸 수 있는 AI — null 이면 못 읽었다. */
   ai: readonly HubAiIn[] | null;
@@ -34,8 +36,8 @@ export interface HubIn {
   apps: readonly HubAppIn[] | null;
   /** 등록된 코드 저장소마다 그 주소(clone_url — 없으면 빈 글) — null 이면 못 읽었다. */
   repos: readonly string[] | null;
-  /** 등록된 데이터베이스마다 그 드라이버(postgres · mysql) — null 이면 못 읽었다. */
-  dbs: readonly string[] | null;
+  /** 등록된 데이터베이스마다 그 드라이버와 주소의 호스트 — null 이면 못 읽었다. */
+  dbs: readonly HubDbIn[] | null;
   /** 데이터베이스를 등록할 수 있는 사람인가(관리자). 아니면 그 칸을 보이지 않는다. */
   canDb: boolean;
 }
@@ -92,11 +94,38 @@ export function codeHostOf(url: string | null | undefined): string {
   if (/(^|[.-])gitlab([.-]|$)/.test(host)) return 'gitlab';
   return 'other';
 }
-/** 데이터베이스 종류 — 등록 화면이 받는 드라이버 그대로다(src/db/sources.ts driver). 줄 하나가 한 종류다. */
+/**
+ * 데이터베이스 줄 — 지금 붙는 곳만 세운다(2026-12-08 원준 «포스트그레랑 MySQL 말고도 좀 더»).
+ *  접속 엔진은 둘이다(src/db/sources.ts driver = postgres | mysql). 앞의 두 줄이 그 엔진이고, 뒤의 넷은 그 엔진을 그대로 내주는
+ *  관리형 서비스다 — 등록 화면도 연결 방식도 같고, 사람이 «우리 DB 가 여기 있나» 를 로고로 찾게 하려고 줄을 따로 준다.
+ *  ⚠ MariaDB 는 여기 없다 — mysql 엔진이 쿼리마다 먼저 보내는 `SET SESSION max_execution_time` 을 MariaDB 가 모른다(11.8 실측 ERROR 1193).
+ */
 export const DB_KINDS: ReadonlyArray<{ id: string; icon: string; label: string }> = [
   { id: 'postgres', icon: 'postgresql', label: 'PostgreSQL' },
   { id: 'mysql', icon: 'mysql', label: 'MySQL' },
+  { id: 'rds', icon: 'aws', label: 'Amazon RDS · Aurora' },
+  { id: 'supabase', icon: 'supabase', label: 'Supabase' },
+  { id: 'neon', icon: 'neon', label: 'Neon' },
+  { id: 'gcloud', icon: 'google-cloud', label: 'Google Cloud SQL' },
 ];
+/** 관리형 서비스는 주소의 호스트 꼬리로 알아본다(그 회사가 내주는 주소 꼴). 꼬리는 점 경계로만 맞춘다 — 비슷한 이름의 남의 도메인을 그 줄에 세지 않는다. */
+const DB_HOSTED: ReadonlyArray<{ id: string; tails: readonly string[] }> = [
+  { id: 'rds', tails: ['rds.amazonaws.com', 'rds.cn-north-1.amazonaws.com.cn', 'rds.cn-northwest-1.amazonaws.com.cn'] },
+  { id: 'supabase', tails: ['supabase.co', 'supabase.com'] },
+  { id: 'neon', tails: ['neon.tech'] },
+  { id: 'gcloud', tails: ['sql.goog'] },
+];
+/**
+ * 등록된 데이터베이스 한 곳이 어느 줄인가 — 호스트가 관리형 서비스의 주소면 그 줄, 아니면 드라이버 줄. 한 곳은 한 줄에만 센다.
+ *  모르는 드라이버는 어느 줄도 아니다(null) — 서버도 그런 행은 쓰지 않는다. 호스트가 없으면(주소 없이 등록) 드라이버 줄이다.
+ */
+export function dbKindOf(driver: string | null | undefined, host?: string | null): string | null {
+  const d = String(driver ?? '').trim().toLowerCase();
+  if (d !== 'postgres' && d !== 'mysql') return null;
+  const h = String(host ?? '').trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  for (const k of DB_HOSTED) if (k.tails.some((t) => h === t || h.endsWith('.' + t))) return k.id;
+  return d;
+}
 
 /** 읽어 온 것 → 화면의 칸. 못 읽은 묶음은 빈 묶음이 아니라 «못 읽음» 칸 하나로 남긴다(거짓 «연결 전» 을 만들지 않는다). */
 export function hubTiles(i: HubIn): HubGroups {
@@ -116,12 +145,13 @@ export function hubTiles(i: HubIn): HubGroups {
     ? [{ key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소', word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT }]
     : CODE_HOSTS.map((h) => ({ key: 'code:' + h.id, kind: 'data' as const, icon: h.icon, label: h.label, pane: PANE_GIT,
       ...count(i.repos!.filter((u) => codeHostOf(u) === h.id).length, '개') }));
-  //  데이터베이스는 등록할 수 있는 사람(관리자)에게만 보인다. 모르는 드라이버로 등록된 것은 어느 줄에도 세지 않는다.
+  //  데이터베이스는 등록할 수 있는 사람(관리자)에게만 보인다. 모르는 드라이버로 등록된 것은 어느 줄에도 세지 않는다(dbKindOf).
+  const dbAt = i.dbs == null ? [] : i.dbs.map((d) => dbKindOf(d?.driver, d?.host));
   const db: HubTile[] = !i.canDb ? []
     : i.dbs == null
       ? [{ key: 'db:_', kind: 'data', icon: 'postgresql', label: '데이터베이스', word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_DB }]
       : DB_KINDS.map((k) => ({ key: 'db:' + k.id, kind: 'data' as const, icon: k.icon, label: k.label, pane: PANE_DB,
-        ...count(i.dbs!.filter((d) => String(d ?? '').toLowerCase() === k.id).length, '곳') }));
+        ...count(dbAt.filter((x) => x === k.id).length, '곳') }));
   return { ai, apps, code, db };
 }
 

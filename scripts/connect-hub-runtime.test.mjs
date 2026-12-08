@@ -19,12 +19,17 @@
 //   U11  단계 표시 누르기 — 2 → 외부 앱 · 1 → AI 계정
 //   U14  ★ 앱 0개 · AI 0개 — 화면이 서고 단계 단추가 눌린다
 //   S4   2단계 · 관리자 — 외부 앱 · 코드 저장소 · 데이터베이스가 보이고 AI 계정은 안 보인다
+//   S5   (6판) ★ 2단계 — 단계 머리(h1) 하나 + 묶음 머리(h2) 셋이 차례로 외부 앱 · 코드 저장소 · 데이터베이스
+//   S6   (6판) 1단계 — 2단계 머리는 숨는다   S7 (6판) 2단계 상세(띠) — 단계 머리는 숨고 묶음 머리 «외부 앱» 은 남는다
 //  평상시
 //   U7   단계 표시 · 끝내기 단추 없음 · 줄은 주소를 가진 링크 · 다른 주소 안 막음 · [연결 도와줘] 있음
 //   U9   창 focus → 다시 읽음 · 걷은 뒤엔 안 읽음
 //   U12  주소 _ai → 목록(상세 없음) / S3 주소 _git → 상세 · 지금 줄 = 코드 저장소 첫 줄 하나
 //   U13  화면 글 — 겹화살괄호 0 · «쓰던 앱» 0 · «데이터 · 코드» 0
-//   S1   ★ 묶음 = AI 계정 · 외부 앱 · 코드 저장소(3줄) [· 데이터베이스(2줄 — 관리자만)] · 줄마다 로고(첫 글자 타일 아님) · 등록된 것은 그 줄에 센다
+//   S1   ★ 묶음 = AI 계정 · 외부 앱 · 코드 저장소(3줄) [· 데이터베이스(6줄 — 관리자만)] · 줄마다 로고(첫 글자 타일 아님) · 등록된 것은 그 줄에 센다
+//   S8   (6판) 관리형 주소(rds)로 등록된 곳은 Amazon RDS · Aurora 줄에 선다 — 드라이버 줄(MySQL)에 세지 않는다
+//   S9   (6판) 넓은 화면의 목록은 한 줄에 세 칸 · 띠에서는 한 칸
+//   S10  (6판) 평상시에는 단계 머리가 없다
 //   S2   ★ 브라우저 있음 · 깃랩 줄 [연결] → 맡기기 0번 · 상세 _git · 지금 줄 = 깃랩 하나
 //   N1   AI 2개 중 1개 연결 → 연결된 1개만 보임 · «다른 AI 연결» 줄 · 누르면 전부   N2 ★ 0개 연결 → 접지 않는다   N3 전부 연결 → 접는 줄 없음
 //  연결은 세션이 한다
@@ -76,7 +81,7 @@ async function PAGE_MAIN() {
     claude: true, codex: false, noAi: false,
     apps: [APP("slack", "슬랙", "connect"), APP("notion", "노션", "connect"), APP("google", "구글", "set_scope"), APP("clickup", "클릭업", "collecting"), APP("linear", "리니어", "ask_admin", false)],
     repos: [{ name: "web", clone_url: "https://github.com/acme/web.git" }, { name: "ops", clone_url: "git@git.acme.test:ops/infra.git" }],
-    dbs: [{ name: "main", driver: "postgres" }],
+    dbs: [{ name: "main", driver: "postgres", host: "db.internal.example.test" }, { name: "ro", driver: "mysql", host: "ro.cluster-ro-abc123.ap-northeast-2.rds.amazonaws.com" }],
     progress: null, welcomeGetFail: false, finishFail: false,
   });
   let srv = base();
@@ -135,6 +140,10 @@ async function PAGE_MAIN() {
     const act = q(".cnh-act"), help = q(".cnh-help"), back = q(".cnh-backtop"), more = q(".cnh-ai-more"), wrap = q(".cnh-detail-wrap"), run = q(".cnh-run");
     return {
       mode: root.dataset.mode, view: root.dataset.view, stage: root.dataset.stage || null,
+      stageH: (() => { const h = q(".cnh-stage-h"); const tt = h && h.querySelector(".cnh-sec-t"); return h ? { hidden: h.hidden, tag: tt ? tt.tagName : null, text: tt ? tt.textContent : null } : null; })(),
+      heads: ["apps", "code", "db"].map((k) => { const s = q('.cnh-sec[data-sec="' + k + '"]'); const tt = s && s.querySelector(".cnh-sec-t"); return [k, tt ? tt.tagName : null, tt ? tt.textContent : null]; }),
+      cols: (() => { const g = q('.cnh-sec[data-sec="apps"] .cnh-rows'); if (!g) return null; const v = getComputedStyle(g).gridTemplateColumns; return v && v !== "none" ? v.trim().split(/\s+/).length : 0; })(),
+      colW: Math.round(q(".cnh").getBoundingClientRect().width),
       secs: ["ai", "apps", "code", "db"].map((k) => { const s = q('.cnh-sec[data-sec="' + k + '"]'); return [k, s ? !s.hidden : null, s ? s.querySelector(".cnh-sec-t").textContent : null]; }),
       rows: Array.from(host.querySelectorAll(".cnh-row")).map((r) => { const m = r.querySelector(".cnh-row-main"), go = r.querySelector(".cnh-row-go"), rn = r.querySelector(".cnh-row-run"), ok = r.querySelector(".cnh-row-ok"); return {
         key: r.dataset.key, tone: r.dataset.tone, cur: r.getAttribute("aria-current") === "true", tag: m.tagName, href: m.getAttribute("href"),
@@ -184,6 +193,12 @@ async function PAGE_MAIN() {
     r.clear = link("#/connect"); await sleep(80); s = snap(); r.afterClear = { view: s.view, stage: s.stage, cur: curKeys(s), hash: location.hash };
     r.outside = link("https://example.test/oauth", "_blank");
     return r;
+  });
+  await step("s5", async () => {
+    await mount("onboarding", { admin: true }); const a = snap();
+    await press(q(".cnh-act")); const b = snap();
+    await press(row("app:slack").querySelector(".cnh-row-main"), 200); const c = snap();
+    return { a, b, c };
   });
   await step("s4", async () => { await mount("onboarding", { admin: true }); await press(q(".cnh-act")); return snap(); });
   await step("u1b", async () => { srv.claude = false; await mount("onboarding"); return snap(); });
@@ -462,6 +477,26 @@ t("S4 처음 설정 2단계 — 외부 앱 · 코드 저장소 · 데이터베�
   assert.equal(s.steps[1].text, "외부 앱"); assert.equal(sec(s, "code")[2], "코드 저장소"); assert.equal(sec(s, "db")[2], "데이터베이스");
 });
 
+t("S5 ★ 처음 설정 2단계 — 단계 머리(h1) 하나 아래에 묶음 머리(h2) 셋이 차례로 선다: 외부 앱 · 코드 저장소 · 데이터베이스", () => {
+  const { b } = got("s5");
+  assert.equal(b.stage, "apps"); assert.equal(b.view, "list");
+  assert.deepEqual(b.stageH, { hidden: false, tag: "H1", text: "외부 앱을 연결해 주세요" }, "2단계의 머리가 묶음 위에 따로 서지 않는다");
+  assert.deepEqual(b.heads, [["apps", "H2", "외부 앱"], ["code", "H2", "코드 저장소"], ["db", "H2", "데이터베이스"]], "★ 묶음 머리 셋이 같은 꼴이 아니다(외부 앱 묶음에 머리가 없다)");
+  assert.deepEqual(b.secs.map((x) => [x[0], x[1]]), [["ai", false], ["apps", true], ["code", true], ["db", true]]);
+});
+t("S6 처음 설정 1단계 — 2단계 머리는 숨는다 · S7 2단계에서 줄 이름을 눌러 상세를 열면 단계 머리는 숨고 묶음 머리 «외부 앱» 은 남는다", () => {
+  const { a, c } = got("s5");
+  assert.equal(a.stage, "ai"); assert.equal(a.stageH && a.stageH.hidden, true, "1단계에 2단계 머리가 보인다");
+  assert.equal(c.view, "detail"); assert.equal(c.stageH && c.stageH.hidden, true, "띠에 큰 단계 머리가 남는다");
+  assert.deepEqual(c.heads[0], ["apps", "H2", "외부 앱"]);
+});
+t("S9 ★ 넓은 화면(1280)의 목록은 한 줄에 세 칸이다 — 띠(상세)에서는 한 칸", () => {
+  const { b, c } = got("s5"); const n = got("s1");
+  assert.ok(b.colW >= 1101, `시험 창이 좁다(${b.colW}px) — 세 칸을 잴 수 없다`);
+  assert.equal(b.cols, 3, "처음 설정 2단계 목록이 세 칸이 아니다"); assert.equal(n.cols, 3, "평상시 목록이 세 칸이 아니다");
+  assert.equal(c.cols, 1, "띠의 줄이 한 칸이 아니다");
+});
+t("S10 평상시에는 단계 머리가 없다", () => { assert.equal(got("s1").stageH, null); assert.equal(got("u7").s.stageH, null); });
 t("U7 평상시 — 단계 표시 · 끝내기 단추가 없고, 줄은 주소를 가진 링크다. 다른 주소 링크를 막지 않고 [연결 도와줘] 가 있다", () => {
   const { s, elsewhere } = got("u7");
   assert.equal(s.mode, "normal"); assert.deepEqual(s.steps, []); assert.equal(s.act, null, "평상시 화면에 끝내기 단추가 있다");
@@ -490,9 +525,11 @@ t("S1 ★ 묶음은 AI 계정 · 외부 앱 · 코드 저장소 · 데이터베�
   assert.deepEqual(m.secs, [["ai", true, "AI 계정"], ["apps", true, "외부 앱"], ["code", true, "코드 저장소"], ["db", false, "데이터베이스"]], "관리자가 아닌데 데이터베이스 묶음이 보인다(또는 묶음 이름이 다르다)");
   assert.deepEqual(a.secs.map((x) => x[1]), [true, true, true, true]);
   assert.deepEqual(keys(m, "code:"), ["code:github", "code:gitlab", "code:other"]); assert.deepEqual(keys(m, "db:"), []);
-  assert.deepEqual(keys(a, "db:"), ["db:postgres", "db:mysql"]);
+  assert.deepEqual(keys(a, "db:"), ["db:postgres", "db:mysql", "db:rds", "db:supabase", "db:neon", "db:gcloud"]);
   assert.deepEqual(m.rows.filter((x) => x.key.startsWith("code:")).map((x) => [x.nm, x.ok, x.go]), [["깃허브", "✓ 1개 연결됨", null], ["깃랩", null, "연결"], ["다른 Git 서버", "✓ 1개 연결됨", null]]);
-  assert.deepEqual(a.rows.filter((x) => x.key.startsWith("db:")).map((x) => [x.nm, x.ok, x.go]), [["PostgreSQL", "✓ 1곳 연결됨", null], ["MySQL", null, "연결"]]);
+  //  S8 — 관리형 주소(…rds.amazonaws.com)로 등록된 mysql 한 곳은 Amazon RDS · Aurora 줄에 선다. MySQL 줄은 그대로 [연결] 이다.
+  assert.deepEqual(a.rows.filter((x) => x.key.startsWith("db:")).map((x) => [x.nm, x.ok, x.go]), [["PostgreSQL", "✓ 1곳 연결됨", null], ["MySQL", null, "연결"],
+    ["Amazon RDS · Aurora", "✓ 1곳 연결됨", null], ["Supabase", null, "연결"], ["Neon", null, "연결"], ["Google Cloud SQL", null, "연결"]]);
   for (const x of a.rows.filter((y) => /^(code|db):/.test(y.key))) assert.deepEqual([x.logo, x.ini], [true, false], `${x.key} — 로고가 아니라 첫 글자 타일이다`);
   assert.deepEqual(keys(m, "app:"), ["app:google", "app:clickup", "app:slack", "app:notion", "app:linear"], "앱 차례 — 확인 필요 → 연결됨 → 연결 전 → 준비 필요");
 });

@@ -15,9 +15,11 @@
 //   G1  코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 서버), 등록된 저장소는 주소의 호스트로 센다
 //   G2  ★ 저장소 0개 → 세 줄 전부 연결 전 / 못 읽음 → 못 읽음 줄 하나(_git 는 열린다)
 //   G3  ★ 경계 — 호스트 판정(ssh 주소 · 회사 깃허브 · 비슷한 이름 · 경로에만 있는 이름 · 대문자 · 계정 정보 · 포트 · 빈 값)
-//   D1  데이터베이스 — 종류마다 줄 하나(PostgreSQL · MySQL), 등록된 것은 드라이버로 센다
-//   D2  ★ 관리자 아님 → 묶음 없음 / 0개 → 두 줄 연결 전 / 못 읽음 → 못 읽음 줄 하나
-//   D3  ★ 경계 — 모르는 드라이버 · 빈 글은 세지 않는다 · 대문자는 센다
+//   DK  등록된 한 곳이 어느 줄인가(6판) — DK1 회사 pg  DK2 mysql · IP  DK3 rds(두 드라이버 · 중국 리전)  DK4 supabase  DK5 neon  DK6 cloud sql
+//       DK7 ★ 호스트 없음 → 드라이버 줄  DK8 ★ 꼬리만 닮은 남의 도메인 → 드라이버 줄  DK9 ★ 대문자 · 끝 점 · 포트  DK10 ★ 모르는 드라이버 → 어느 줄도 아님
+//       DK11 드라이버 대문자 · 빈칸  DK12 ★ 경계 — 꼬리와 정확히 같은 호스트
+//   DT  데이터베이스 묶음(6판) — DT1 ★ 0곳 → 줄 6개 정해진 차례 · 모두 연결 전  DT2 섞어 4곳 → 한 곳은 한 줄에만(합 4)  DT3 ★ 모르는 드라이버만
+//       DT4 ★ 못 읽음 → 못 읽음 줄 하나  DT5 관리자 아님 → 묶음 없음
 //   H7  ★ 같은 모양 — 묶음이 달라도 줄은 같은 일곱 칸 · 열쇠가 겹치지 않는다
 //   C   연결된 수 — on 만 센다. 코드 저장소 + 데이터베이스가 data 한 수다
 //  P. 주소의 칸 이름 → 열 것 (P1 _ai · _git 늘 / _db 는 묶음이 있을 때만  P2 앱은 목록에 있을 때만  P3 못 읽었으면 이름을 믿는다  P4 빈 값)
@@ -122,33 +124,91 @@ t("G3 ★ 경계 — 주소의 호스트로 가른다(경로 · 비슷한 이름
   ];
   for (const [url, host] of want) assert.equal(h(url), host, String(url));
 });
-t("D1 ★ 데이터베이스 — 등록할 수 있는 종류마다 줄 하나(PostgreSQL · MySQL). 등록된 것은 드라이버로 센다", () => {
-  assert.deepEqual(need().hubTiles(IN({ dbs: ["postgres", "mysql", "postgres"], canDb: true })).db, [
-    { key: "db:postgres", kind: "data", icon: "postgresql", label: "PostgreSQL", pane: "_db", word: "2곳 연결됨", tone: "on" },
-    { key: "db:mysql", kind: "data", icon: "mysql", label: "MySQL", pane: "_db", word: "1곳 연결됨", tone: "on" },
+const DB = (driver, host) => ({ driver, host });
+const DB_KEYS = ["db:postgres", "db:mysql", "db:rds", "db:supabase", "db:neon", "db:gcloud"];
+const kind = (driver, host) => { const f = need().dbKindOf; assert.equal(typeof f, "function", "dbKindOf 가 없다 — 등록된 데이터베이스를 줄에 가르는 판정이 없다"); return f(driver, host); };
+t("DK1 · DK2 회사 서버 이름 · IP 는 드라이버 줄이다", () => {
+  assert.equal(kind("postgres", "db.internal.example.com"), "postgres");
+  assert.equal(kind("mysql", "10.0.0.5"), "mysql");
+});
+t("DK3 Amazon RDS · Aurora 의 주소는 드라이버와 상관없이 그 줄이다 — 클러스터 · 인스턴스 · 중국 리전", () => {
+  assert.equal(kind("mysql", "prod.cluster-ro-abc123.ap-northeast-2.rds.amazonaws.com"), "rds");
+  assert.equal(kind("postgres", "pg1.abc123.us-east-1.rds.amazonaws.com"), "rds");
+  assert.equal(kind("mysql", "m1.abc123.rds.cn-north-1.amazonaws.com.cn"), "rds");
+  assert.equal(kind("postgres", "p1.abc123.rds.cn-northwest-1.amazonaws.com.cn"), "rds");
+});
+t("DK4 · DK5 · DK6 Supabase · Neon · Google Cloud SQL 의 주소는 그 줄이다", () => {
+  assert.equal(kind("postgres", "db.abcdefgh.supabase.co"), "supabase");
+  assert.equal(kind("postgres", "aws-0-ap-northeast-2.pooler.supabase.com"), "supabase");
+  assert.equal(kind("postgres", "ep-cool-rain-1234.ap-southeast-1.aws.neon.tech"), "neon");
+  assert.equal(kind("postgres", "abc123.asia-northeast3.sql.goog"), "gcloud");
+});
+t("DK7 ★ 호스트가 없으면(null · 빈 글 · 안 줌) 드라이버 줄이다", () => {
+  for (const h of [null, undefined, "", "   "]) { assert.equal(kind("postgres", h), "postgres", String(h)); assert.equal(kind("mysql", h), "mysql", String(h)); }
+  assert.equal(need().dbKindOf("postgres"), "postgres");
+});
+t("DK8 ★ 꼬리만 닮은 남의 도메인은 관리형 줄에 세지 않는다 — 점 경계로만 맞춘다", () => {
+  for (const h of ["rds.amazonaws.com.evil.example", "notsupabase.co", "supabase.co.kr", "myneon.tech", "xsql.goog", "fakerds.amazonaws.com", "supabase.co.evil.example"]) {
+    assert.equal(kind("postgres", h), "postgres", h);
+  }
+});
+t("DK9 ★ 대문자 · 끝 점 · 포트가 붙어도 정리해서 맞춘다", () => {
+  assert.equal(kind("postgres", "DB.ABCD.SUPABASE.CO"), "supabase");
+  assert.equal(kind("postgres", "db.abcd.supabase.co."), "supabase");
+  assert.equal(kind("mysql", "prod.abc.ap-northeast-2.rds.amazonaws.com:3306"), "rds");
+  assert.equal(kind("postgres", "  ep-x.aws.neon.tech  "), "neon");
+});
+t("DK10 ★ 모르는 드라이버 · 드라이버 없음은 어느 줄도 아니다 — 호스트가 관리형이어도", () => {
+  for (const d of ["oracle", "sqlite", "", null, undefined, "postgresql"]) assert.equal(kind(d, "x.abc.ap-northeast-2.rds.amazonaws.com"), null, String(d));
+  assert.equal(kind("mssql", null), null);
+});
+t("DK11 드라이버의 대문자 · 앞뒤 빈칸은 정리한다", () => {
+  assert.equal(kind("POSTGRES", "db.example.com"), "postgres");
+  assert.equal(kind(" MySQL ", null), "mysql");
+});
+t("DK12 ★ 경계 — 꼬리와 정확히 같은 호스트는 그 줄이다", () => {
+  assert.equal(kind("postgres", "supabase.co"), "supabase");
+  assert.equal(kind("postgres", "neon.tech"), "neon");
+  assert.equal(kind("mysql", "rds.amazonaws.com"), "rds");
+});
+t("DT1 ★ 등록 0곳 — 줄 6개가 정해진 차례로 서고 모두 연결 전이다", () => {
+  assert.deepEqual(need().hubTiles(IN({ dbs: [], canDb: true })).db, [
+    { key: "db:postgres", kind: "data", icon: "postgresql", label: "PostgreSQL", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:mysql", kind: "data", icon: "mysql", label: "MySQL", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:rds", kind: "data", icon: "aws", label: "Amazon RDS · Aurora", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:supabase", kind: "data", icon: "supabase", label: "Supabase", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:neon", kind: "data", icon: "neon", label: "Neon", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:gcloud", kind: "data", icon: "google-cloud", label: "Google Cloud SQL", pane: "_db", word: "연결 전", tone: "off" },
   ]);
 });
-t("D2 ★ 관리자가 아니면 데이터베이스 묶음이 없다 — 0개면 두 줄 연결 전, 못 읽었으면 못 읽음 줄 하나", () => {
-  assert.deepEqual(need().hubTiles(IN({ dbs: ["postgres"], canDb: false })).db, [], "등록할 수 없는 사람에게 데이터베이스 줄이 선다");
-  assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: false })).db, []);
-  assert.deepEqual(need().hubTiles(IN({ dbs: [], canDb: true })).db.map((x) => [x.key, x.tone, x.word]), [["db:postgres", "off", "연결 전"], ["db:mysql", "off", "연결 전"]]);
-  assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: true })).db.map((x) => [x.key, x.tone, x.pane]), [["db:_", "err", "_db"]]);
+t("DT2 섞어 4곳 — 한 곳은 한 줄에만 센다(관리형 주소면 그 줄 · 아니면 드라이버 줄). 센 합이 등록 수와 같다", () => {
+  const d = need().hubTiles(IN({ canDb: true, dbs: [DB("postgres", "db.internal.example.com"), DB("postgres", "pg.abc.ap-northeast-2.rds.amazonaws.com"),
+    DB("mysql", "my.cluster-abc.ap-northeast-2.rds.amazonaws.com"), DB("postgres", "db.abcd.supabase.co")] })).db;
+  assert.deepEqual(d.map((x) => [x.key, x.tone, x.word]), [
+    ["db:postgres", "on", "1곳 연결됨"], ["db:mysql", "off", "연결 전"], ["db:rds", "on", "2곳 연결됨"],
+    ["db:supabase", "on", "1곳 연결됨"], ["db:neon", "off", "연결 전"], ["db:gcloud", "off", "연결 전"]]);
+  assert.equal(d.reduce((n, x) => n + (Number.parseInt(x.word, 10) || 0), 0), 4, "한 곳을 두 줄에 셌거나 빠뜨렸다");
 });
-t("D3 ★ 경계 — 모르는 드라이버 · 빈 글은 어느 줄에도 세지 않는다. 대문자는 센다. 정확히 1 은 연결됨이다", () => {
-  const d = need().hubTiles(IN({ dbs: ["oracle", "", "POSTGRES"], canDb: true })).db;
-  assert.deepEqual(d.map((x) => [x.key, x.tone, x.word]), [["db:postgres", "on", "1곳 연결됨"], ["db:mysql", "off", "연결 전"]]);
+t("DT3 ★ 모르는 드라이버 · 빈 행만 있으면 모두 연결 전이다 — 예외도 없다", () => {
+  const d = need().hubTiles(IN({ canDb: true, dbs: [DB("oracle", "x.rds.amazonaws.com"), DB("", null), {}, null] })).db;
+  assert.deepEqual(d.map((x) => [x.key, x.tone]), DB_KEYS.map((k) => [k, "off"]));
+});
+t("DT4 · DT5 ★ 못 읽었으면 못 읽음 줄 하나 · 관리자가 아니면 묶음이 없다", () => {
+  assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: true })).db.map((x) => [x.key, x.tone, x.pane]), [["db:_", "err", "_db"]]);
+  assert.deepEqual(need().hubTiles(IN({ dbs: [DB("postgres", null)], canDb: false })).db, [], "등록할 수 없는 사람에게 데이터베이스 줄이 선다");
+  assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: false })).db, []);
 });
 t("H7 ★ 같은 모양 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스의 줄이 전부 같은 일곱 칸이고 열쇠가 겹치지 않는다", () => {
-  const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: ["mysql"], canDb: true }));
+  const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
   assert.deepEqual(Object.keys(g).sort(), ["ai", "apps", "code", "db"]);
   const all = [...g.ai, ...g.apps, ...g.code, ...g.db];
-  assert.equal(all.length, 3 + 7 + 3 + 2);
+  assert.equal(all.length, 3 + 7 + 3 + 6);
   for (const x of all) assert.deepEqual(Object.keys(x).sort(), ["icon", "key", "kind", "label", "pane", "tone", "word"], x.key);
   assert.equal(new Set(all.map((x) => x.key)).size, all.length, "줄의 열쇠가 겹친다");
   for (const x of [...g.code, ...g.db]) assert.ok(x.icon && x.icon !== "repo" && x.icon !== "db", `${x.key} — 그 서비스의 로고가 아니다`);
 });
 t("C 연결된 수 — 연결됨(on)만 센다. 코드 저장소와 데이터베이스는 한 수(data)다", () => {
-  const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: ["mysql"], canDb: true }));
+  const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
   assert.deepEqual(need().hubCounts(g), { ai: 1, apps: 2, data: 4 });
   assert.deepEqual(need().hubCounts(need().hubTiles(IN({ ai: null, apps: null, repos: null, dbs: null, canDb: true }))), { ai: 0, apps: 0, data: 0 });
 });
@@ -238,7 +298,7 @@ t("R5 못 읽음 — 오른쪽 없이 그 말만(누를 곳이 없는 연결 전
   assert.deepEqual(need().rowFace(tile({ tone: "off", word: "연결 전", pane: "" })), { act: "", kind: "none", sub: "연결 전" });
 });
 t("R6 코드 저장소 · 데이터베이스의 연결됨은 수가 곧 상태다", () => {
-  const g = need().hubTiles(IN({ repos: REPOS, dbs: ["mysql"], canDb: true }));
+  const g = need().hubTiles(IN({ repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
   assert.deepEqual(need().rowFace(g.code[2]), { act: "2개 연결됨", kind: "ok", sub: "" });
   assert.deepEqual(need().rowFace(g.db[1]), { act: "1곳 연결됨", kind: "ok", sub: "" });
 });
