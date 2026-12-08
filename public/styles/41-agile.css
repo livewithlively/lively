@@ -39,6 +39,9 @@
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; -webkit-tap-highlight-color: transparent;
 }
 .aj-page h1, .aj-page h2, .aj-page h3, .aj-page h4, .aj-page p { margin: 0; }
+/* 셸이 맨 요소에 거는 것을 푼다 — main 의 1200px 가운데 정렬(02-shell), b · strong 의 글자색(01-base) */
+.aj-page main.aj-scroll { max-width: none; margin: 0; }
+.aj-page b, .aj-page strong { color: inherit; }
 
 /* ── 얼굴 · 옮겨 온 표 · 계획 항목 표 — 셸에서 더한 것 ── */
 .aj-page .aj-av img, .aj-menu .aj-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -331,11 +334,11 @@
 @container aj (max-width:999px){.aj-page .aj-kboard{grid-template-columns:minmax(0,1fr)}}
 @container aj (max-width:899px){
   .aj-page .aj-scroll{padding:18px 18px calc(40px + var(--ib) + env(safe-area-inset-bottom,0px) + var(--kb,0px))}
-  .aj-page .aj-top{padding:0 14px}
+  .aj-page .aj-top{padding:0 18px}   /* 탭 글자(−12 + 12)가 본문 18px 줄에 선다 */
   .aj-page .aj-compose{padding:22px 20px 18px}
 }
 @container aj (max-width:599px){
-  .aj-page .aj-top{padding:0 8px;padding-top:env(safe-area-inset-top,0px);min-height:52px;gap:6px}
+  .aj-page .aj-top{padding:0 14px;padding-top:env(safe-area-inset-top,0px);min-height:52px;gap:6px}   /* 탭 글자(−12 + 10)가 본문 12px 줄에 선다 */
   .aj-page .aj-tabs button{font-size:17px;padding:0 10px}
   .aj-page .aj-nudge{top:14px}
   .aj-page .aj-savestate{min-width:0}
@@ -658,7 +661,7 @@
 .aj-page .aj-pl-addrow { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px dashed var(--line); border-radius: var(--r2); color: var(--faint); transition: border-color .12s; }
 .aj-page .aj-pl-addrow:focus-within { border-style: solid; border-color: var(--mint); }
 .aj-page .aj-pl-addrow svg { flex: none; width: 15px; height: 15px; }
-.aj-page .aj-pl-add { flex: 1; min-width: 0; min-height: 42px; border: 0; background: transparent; color: var(--ink); font-size: var(--fs-in); outline: 0; }
+.aj-page .aj-pl-add { flex: 1; min-width: 0; min-height: 42px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: var(--fs-in); outline: 0; }
 .aj-page .aj-pl-add::placeholder { color: var(--faint); }
 .aj-page .aj-pl-add:focus-visible { outline: 0; }
 .aj-page .aj-pl-addcard { padding: 10px; }
