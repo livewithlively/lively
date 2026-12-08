@@ -240,14 +240,14 @@ t("A1 ★ 로그인 끝 → ✓ 연결됨 · 승인 칸 없음 · 자동 정리 
   assert.equal(a.guide, false, "연결됐는데 안내가 남았다");
   assert.equal(a.hl, false, "★ 승인 칸(.ob-ai-hl)을 그렸다");
   assert.doesNotMatch(a.text, /자리에 없을 때|승인하기|토큰을 직접/, `★ 자리에 없을 때 승인 안내가 남았다: ${a.text}`);
-  assert.equal(a.headless, 0, `★ 처음 설정이 자동 정리 자격 현황을 물었다(${a.headless}번)`);
+  //  자동 정리 자격 현황은 2단계 외부 앱 화면(connect-hub)이 «자료 정리 승인» 줄을 세울지 정하려고 읽는다 — 1단계 AI 줄은 그 칸을 그리지 않는다(hl).
   assert.equal(a.just, true, "막 연결한 줄을 표시하지 않았다");
   assert.equal(a.stage, "ai", "★ «연결됨» 을 보이기도 전에 넘어갔다");
 });
 t("A2 ★ 잠깐 뒤 2단계로 넘어간다", () => {
   const a = ok("a2");
   assert.equal(a.stage, "apps", `★ AI 를 연결했는데 다음 단계로 안 넘어간다: ${a.stage}`);
-  assert.equal(a.headless, 0);
+
 });
 t("A3 ★ 단계 표시로 1단계에 돌아와 둘째 AI 를 이어도 다시 밀지 않는다(한 번만)", () => {
   const a = ok("a3");

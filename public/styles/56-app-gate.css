@@ -101,3 +101,6 @@
   .apg-two { grid-template-columns: minmax(0, 1fr); gap: 20px 0; }
   .apg-up { padding-left: 0; padding-top: 18px; border-left: 0; border-top: 1px solid var(--line); }
 }
+
+/* 열린 뒤 «N초 뒤에 이 탭을 닫아요» — 숫자가 바뀌어도 줄이 흔들리지 않게(2026-12-09 원준 · 카운트다운). */
+.apg-count { font-variant-numeric: tabular-nums; }
