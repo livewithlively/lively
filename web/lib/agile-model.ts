@@ -125,3 +125,139 @@ export function doneRatio(lines: readonly Line[]): number | null {
   const tops = lines.filter((l) => !l.depth);
   return tops.length ? tops.filter((l) => l.done).length / tops.length : null;
 }
+
+// ═══ 스크럼 · 회고 화면의 셈(#5918 — 원준이 만든 «스크럼 · 회고» 앱의 화면을 이 앱으로 옮기며 같이 왔다) ══════════════════
+//  화면은 한 줄을 «항목» 으로 다룬다 — t 글 · l 들여쓰기(0 · 1) · d 끝냄 · c 처음 계획한 날. 저장할 때만 코어 기록의 줄(Line)로 바꾼다.
+//  id(기록의 줄 번호) · pi(계획 항목) · cf(이어 온 Try) 는 그대로 실어 나르고, k 는 화면 안에서만 쓰는 열쇠다(저장 뒤 받은 번호를 그 줄에 단다).
+export interface Item { t: string; l: number; d: boolean; c: string | null; id?: number | null; pi?: number | null; cf?: number | null; k?: string }
+export const itemOfLine = (x: Line): Item => ({ t: String(x.body ?? ''), l: x.depth ? 1 : 0, d: !!x.done, c: x.first_day ?? null, id: x.id ?? null, pi: x.plan_item_id ?? null, cf: x.carried_from_id ?? null, k: x.id != null ? `i${x.id}` : undefined });
+/** 저장할 줄 — 빈 글은 빼고(cleanLines) 기록이 받는 칸만 싣는다. */
+export const linesOfItems = (items: readonly Item[]): Line[] => cleanLines(items.filter((x) => String(x.t || '').trim()).map((x) => ({
+  ...(x.id != null ? { id: x.id } : {}), body: x.t, depth: x.l ? 1 : 0, done: !!x.d, first_day: x.c ?? null, plan_item_id: x.pi ?? null, ...(x.cf != null ? { carried_from_id: x.cf } : {}),
+})));
+
+// ── 같은 일 알아보기(규칙 — AI 를 쓰지 않는다) ──
+//  넘겨 온 날짜(c) · 같은 글 · 비슷한 글(글자 두 개씩 겹침이 SIM 이상이거나, 한쪽이 다른 쪽을 품음). 원준 2026-12-05 «룰베이스로 이어서».
+export const SIM = 0.6;
+/** 넘겨 온 날짜가 맞으면 이만큼만 닮아도 같은 일로 본다(날짜만으로는 그날의 어느 일인지 모른다). */
+export const C_SIM = 0.3;
+/** 견줄 알맹이 — 맨 앞 (태그) · 끝의 (w/ 사람) · 끝의 (덧말) · 주소 · 빈칸과 문장부호를 뺀다. */
+export function coreText(t: string): string {
+  let s = String(t || '');
+  s = s.replace(/^\s*(?:[(\[][^()\[\]]{1,12}[)\]]\s*)+/, '');
+  s = s.replace(/\s*,?\s*(?:\(\s*w\/[^()]*\)|\bw\/\s*\S+)\s*$/i, '');
+  for (let k = 0; k < 3; k++) { const s2 = s.replace(/\s*\([^()]*\)\s*$/, ''); if (s2 === s || s2.trim().length < 2) break; s = s2; }
+  return s.toLowerCase().replace(/https?:\/\/\S+/g, '').replace(/[\s.,·:;!?~"'“”‘’()\[\]\-_/]+/g, '');
+}
+function bigrams(s: string): { g: Record<string, number>; n: number } {
+  const g: Record<string, number> = {};
+  let n = 0;
+  for (let i = 0; i < s.length - 1; i++) { const k = s.substr(i, 2); g[k] = (g[k] || 0) + 1; n++; }
+  return { g, n };
+}
+/** 두 글이 같은 일인 정도(0~1) — 알맹이가 같으면 1, 네 글자 이상이 다른 쪽에 들어 있으면 0.9, 아니면 두 글자씩 겹친 비율. */
+export function simText(a: string, b: string): number {
+  const x = coreText(a), y = coreText(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  const s = x.length <= y.length ? x : y, l = s === x ? y : x;
+  if (s.length >= 4 && l.indexOf(s) >= 0) return 0.9;
+  const A = bigrams(x), B = bigrams(y);
+  if (!A.n || !B.n) return 0;
+  let inter = 0;
+  for (const k of Object.keys(A.g)) if (B.g[k]) inter += Math.min(A.g[k], B.g[k]);
+  return 2 * inter / (A.n + B.n);
+}
+/** a 다음 날부터 b 까지의 영업일 수(a < b). */
+export function bizBetween(a: string, b: string): number {
+  let n = 0, x = a;
+  while (x < b) { x = addDays(x, 1); const w = weekdayOf(x); if (w >= 1 && w <= 5) n++; }
+  return n;
+}
+
+// ── 붙여 넣은 글 읽기 — 슬랙의 • ◦ - 1. [ ] 와 «직전 영업일 한 일» 같은 제목을 알아본다 ──
+const HEADS: ReadonlyArray<[RegExp, string]> = [
+  [/^(직[전접]\s*영업일\s*(에\s*)?한\s*일|어제\s*한\s*일|지난\s*영업일\s*한\s*일)\s*:?$/, 'done'],
+  [/^(오늘\s*(의\s*)?할\s*일|금일\s*할\s*일)\s*:?$/, 'plan'],
+  [/^(메모|막힌\s*것|공유)\s*:?$/, 'note'],
+  [/^keep(\s*[—–-].*)?\s*:?$/i, 'keep'],
+  [/^problem(\s*[—–-].*)?\s*:?$/i, 'problem'],
+  [/^try(\s*[—–-].*)?\s*:?$/i, 'try'],
+];
+const headOf = (s: string): string | null => { const t = s.replace(/[*_~`]/g, '').trim(); for (const [re, k] of HEADS) if (re.test(t)) return k; return null; };
+/** 슬랙 글에서 복사하면 딸려 오는 *굵게* _기울임_ ~취소~ 표시와 줄 끝 쉼표를 걷는다. */
+export function cleanSlack(s: string): string {
+  const B = '(^|[\\s(\\[])', E = '(?=$|[\\s)\\].,:;!?])';
+  for (const m of ['\\*', '_', '~']) s = s.replace(new RegExp(`${B}${m}(?=\\S)([^\\n]*?\\S)${m}${E}`, 'g'), '$1$2');
+  return s.replace(/\s*[,，]\s*$/, '');
+}
+export interface Pasted { t: string; l: number; d: boolean; head: string | null }
+/** 붙여 넣은 여러 줄 → 항목(제목 줄은 head 로 표시해 두고, 부르는 쪽이 칸을 나눈다). */
+export function parseLines(text: string): Pasted[] {
+  const out: Pasted[] = [];
+  for (const raw of String(text).replace(/\r\n?/g, '\n').split('\n')) {
+    if (!raw.trim()) continue;
+    const ind = (/^[ \t ]*/.exec(raw)?.[0] ?? '').replace(/\t/g, '    ').length;
+    let s = raw.trim().replace(/^>\s?/, '').trim(), l = ind >= 2 ? 1 : 0, d = false;
+    const bm = /^([-*•·◦▪▫○●–]|\d{1,2}[.)])\s+/.exec(s);
+    if (bm) { if (/[◦○▫]/.test(bm[1])) l = 1; s = s.slice(bm[0].length); }
+    const cm = /^\[( |x|X)?\]\s*/.exec(s);
+    if (cm) { d = /x/i.test(cm[1] || ''); s = s.slice(cm[0].length); }
+    s = cleanSlack(s);
+    if (!s.trim()) continue;
+    out.push({ t: s, l, d, head: cm ? null : headOf(s) });   // 슬랙 KPT 틀은 제목도 «• Keep — …» 처럼 글머리가 붙어 있다
+  }
+  return out;
+}
+
+// ── 슬랙에 붙여 넣을 글 — 보통 글(text)과 서식 글(html, 굵은 제목 · 글머리 목록) ──
+export const escHtml = (s: unknown): string => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' } as Record<string, string>)[c]);
+/** 윗줄마다 그 밑 세부 항목을 묶는다(윗줄 없이 시작한 세부 항목은 윗줄로 본다). */
+export function itemGroups(items: ReadonlyArray<Pick<Item, 't' | 'l'>>): Array<{ t: string; subs: string[] }> {
+  const g: Array<{ t: string; subs: string[] }> = [];
+  for (const x of items) { const t = String(x.t || '').trim(); if (!t) continue; if (x.l && g.length) g[g.length - 1].subs.push(t); else g.push({ t, subs: [] }); }
+  return g;
+}
+export function listText(items: ReadonlyArray<Pick<Item, 't' | 'l'>>, top: string, sub: string): string[] {
+  const g = itemGroups(items), out: string[] = [];
+  if (!g.length) return [`${top}(없음)`];
+  for (const x of g) { out.push(top + x.t); for (const t of x.subs) out.push(sub + t); }
+  return out;
+}
+export function listHtml(items: ReadonlyArray<Pick<Item, 't' | 'l'>>): string {
+  const g = itemGroups(items);
+  if (!g.length) return '<ul><li>(없음)</li></ul>';
+  return `<ul>${g.map((x) => `<li>${escHtml(x.t)}${x.subs.length ? `<ul>${x.subs.map((t) => `<li>${escHtml(t)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</ul>`;
+}
+export interface ScrumParts { secs: Array<[string, ReadonlyArray<Pick<Item, 't' | 'l'>>]>; note: string }
+/** 스크럼 한 날 — «직전 영업일 한 일» 은 끝낸 일의 윗줄만(세부 항목은 그날 «오늘 할 일» 에 이미 적었다), «오늘 할 일» 은 세부까지. */
+export function scrumParts(prevPlan: readonly Item[], prevExtra: readonly Item[], plan: readonly Item[], note: string): ScrumParts {
+  const done = prevPlan.filter((x) => x.d && !x.l).concat(prevExtra.filter((x) => !x.l));
+  return { secs: [['직전 영업일 한 일', done], ['오늘 할 일', plan]], note: String(note || '').trim() };
+}
+/** 보통 글 — 제목 줄, «• 할 일», 세부 항목은 «    ◦ », 칸 사이는 빈 줄. */
+export function scrumSlackText(p: ScrumParts): string {
+  const blocks = p.secs.map(([h, items]) => [h, ...listText(items, '• ', '    ◦ ')].join('\n'));
+  if (p.note) blocks.push(`메모\n${p.note}`);
+  return blocks.join('\n\n');
+}
+/** 서식 글 — 슬랙에 붙여 넣으면 굵은 제목과 글머리 목록(세부 항목은 한 단 들여서)으로 보인다. */
+export function scrumSlackHtml(p: ScrumParts): string {
+  const blocks = p.secs.map(([h, items]) => `<div><b>${escHtml(h)}</b></div>${listHtml(items)}`);
+  if (p.note) blocks.push(`<div><b>메모</b></div><div>${escHtml(p.note).replace(/\n/g, '<br>')}</div>`);
+  return `<meta charset="utf-8">${blocks.join('<div><br></div>')}`;
+}
+export const KPT_SECS: ReadonlyArray<[key: 'keep' | 'problem' | 'tries', label: string, hint: string]> = [['keep', 'Keep', '계속 유지할 것'], ['problem', 'Problem', '아쉬웠거나 막혔던 것'], ['tries', 'Try', '다음번에 시도할 액션']];
+type Kpt = Record<'keep' | 'problem' | 'tries', ReadonlyArray<Pick<Item, 't' | 'l'>>>;
+/** 회고는 팀 템플릿 꼴 그대로 — «• Keep — 계속 유지할 것» 아래에 한 단 들여서 적은 것. */
+export function retroSlackText(r: Kpt): string {
+  const out: string[] = [];
+  for (const [k, label, hint] of KPT_SECS) {
+    out.push(`• ${label} — ${hint}`);
+    for (const x of itemGroups(r[k] ?? [])) { out.push(`    ◦ ${x.t}`); for (const t of x.subs) out.push(`        ▪ ${t}`); }
+  }
+  return out.join('\n');
+}
+export function retroSlackHtml(r: Kpt): string {
+  return `<meta charset="utf-8"><ul>${KPT_SECS.map(([k, label, hint]) => `<li><b>${escHtml(`${label} — ${hint}`)}</b>${itemGroups(r[k] ?? []).length ? listHtml(r[k]) : ''}</li>`).join('')}</ul>`;
+}

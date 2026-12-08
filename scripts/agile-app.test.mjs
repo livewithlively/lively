@@ -1,4 +1,5 @@
-// 「애자일」 앱(#5975) — 화면이 보여 주는 묶음 · 날짜 · 줄 다듬기(web/lib/agile-model.ts)를 값으로, 셸 배선을 소스로 잰다.
+// 「애자일」 앱(#5975) — 화면이 보여 주는 묶음 · 날짜 · 줄 다듬기 · 같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글(web/lib/agile-model.ts)을 값으로, 셸 배선을 소스로 잰다.
+//  화면은 두 파일이다 — web/v2/agile.ts(들머리 · 계획) · web/v2/agile-sr.ts(틀 · 스크럼 · 회고, 원준의 «스크럼 · 회고» 앱에서 옮김 #5918).
 //  실행: npm run build:web && node scripts/agile-app.test.mjs
 //
 //  V: 사양 엣지 표 한 행 = 단언 하나 이상(행 이름이 단언 이름 앞에 붙는다).
@@ -25,14 +26,16 @@ let M = null, loadErr = "";
 //  빌드 산출물을 부른다(AGILE_MODEL_JS 는 변이 시험이 망가뜨린 사본을 가리킬 때만 준다).
 try { M = await import(pathToFileURL(process.env.AGILE_MODEL_JS || join(root, "public/app/lib/agile-model.js")).href); } catch (e) { loadErr = String(e && e.message); }
 ok(!!M, "W0 셈이 잎 모듈(lib/agile-model.ts)에 있고 빌드 산출물로 불린다", loadErr);
-const SRC = read("web/lib/agile-model.ts"), UI = code(read("web/v2/agile.ts"));
+const SRC = read("web/lib/agile-model.ts"), UI = code(read("web/v2/agile.ts") + "\n" + read("web/v2/agile-sr.ts"));
 if (M) {
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
   ok(exported.length >= 20 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 빌드 산출물에 전부 있다(낡은 빌드가 아니다)", exported.filter((n) => !(n in M)));
-  const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "cleanLines", "carryCandidates", "carried", "doneRatio", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "importedLink"];
-  const imp = (UI.match(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/) || [, ""])[1];
+  const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "importedLink",
+    "itemOfLine", "linesOfItems", "simText", "bizBetween", "parseLines", "scrumParts", "scrumSlackText", "scrumSlackHtml", "retroSlackText", "retroSlackHtml", "KPT_SECS", "SIM", "C_SIM"];
+  const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/g)].map((m) => m[1]).join(",");
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
-  ok(!used.some((n) => new RegExp(`(?:function|const|let) ${n}\\b`).test(UI)), "W0 화면에 같은 이름의 사본이 없다", used.filter((n) => new RegExp(`(?:function|const|let) ${n}\\b`).test(UI)));
+  const copies = [...used, "coreText", "cleanSlack", "itemGroups", "listText", "listHtml", "escHtml", "cleanLines"];
+  ok(!copies.some((n) => new RegExp(`(?:function|const|let|var) ${n}\\b`).test(UI)), "W0 화면에 같은 이름의 사본이 없다(옮겨 온 앱의 셈도 모듈로 갔다)", copies.filter((n) => new RegExp(`(?:function|const|let|var) ${n}\\b`).test(UI)));
 }
 
 if (M) {
@@ -95,6 +98,45 @@ if (M) {
   eq(M.importedLink("슬랙 #애자일"), { href: null, label: "슬랙 #애자일" }, "X4 출처 이름(주소가 아님)은 글로만");
   eq([M.importedLink("javascript:alert(1)")?.href, M.importedLink("http://plain.example/x")?.href], [null, null], "X5 https 가 아닌 주소(javascript: · http:)는 누르지 못한다");
   eq([M.importedLink(null), M.importedLink(""), M.importedLink("   "), M.importedLink(undefined)], [null, null, null, null], "X6 출처가 없으면 표도 없다");
+
+  // I — 기록의 줄 ↔ 화면의 항목(옮겨 온 앱은 항목 {t, l, d, c} 로 다룬다)
+  const line = { id: 5, body: "가", depth: 1, done: true, first_day: "2026-12-01", plan_item_id: 7, carried_from_id: 3 };
+  eq(M.itemOfLine(line), { t: "가", l: 1, d: true, c: "2026-12-01", id: 5, pi: 7, cf: 3, k: "i5" }, "I1 줄 → 항목 — 번호 · 처음 계획한 날 · 계획 항목 · 이어 온 Try 를 다 싣고, 열쇠는 줄 번호에서");
+  eq(M.itemOfLine({ body: "새 줄" }), { t: "새 줄", l: 0, d: false, c: null, id: null, pi: null, cf: null, k: undefined }, "I1 번호 없는 줄은 열쇠도 없다(화면이 새로 단다)");
+  eq(M.linesOfItems([M.itemOfLine({ id: 1, body: "윗줄" }), M.itemOfLine(line)]), [{ id: 1, body: "윗줄", depth: 0, done: false, first_day: null, plan_item_id: null }, { id: 5, body: "가", depth: 1, done: true, first_day: "2026-12-01", plan_item_id: 7, carried_from_id: 3 }],
+    "I2 항목 → 줄 — 다시 줄로 돌리면 번호가 그대로라 저장이 그 줄을 제자리에서 고친다");
+  eq(M.linesOfItems([{ t: "  ", l: 0, d: false, c: null }, { t: "세부로 시작", l: 1, d: false, c: null }, { t: "다", l: 0, d: false, c: null, k: "x1" }]),
+    [{ body: "세부로 시작", depth: 0, done: false, first_day: null, plan_item_id: null }, { body: "다", depth: 0, done: false, first_day: null, plan_item_id: null }], "I2 빈 항목은 빠지고 · 맨 앞 세부 항목은 윗줄이 되고 · 번호 없는 항목은 번호를 지어내지 않는다");
+
+  // M — 같은 일 알아보기(규칙 — AI 를 쓰지 않는다)
+  eq([M.SIM, M.C_SIM], [0.6, 0.3], "M0 문턱 — 비슷한 글 0.6 · 넘겨 온 날짜가 맞으면 0.3");
+  eq([M.coreText("[FE] 로그인 고치기 (w/ 가람)"), M.coreText("(긴급) 배포 준비 https://x.example/a, 정리"), M.coreText("회의 (오후) (2시)")], ["로그인고치기", "배포준비정리", "회의"], "M1 알맹이 — 앞 태그 · 함께한 사람 · 끝의 덧말 · 주소 · 빈칸과 문장부호를 뺀다");
+  eq([M.simText("[FE] 로그인 고치기", "로그인 고치기 (w/ 가람)"), M.simText("결제 모듈 리팩터링", "결제 모듈 리팩터링 마무리"), M.simText("", "가"), M.simText("가", "나")], [1, 0.9, 0, 0], "M2 같은 알맹이 1 · 네 글자 이상을 품으면 0.9 · 빈 글 · 다른 한 글자 0");
+  ok(M.simText("주간 회의록 정리", "주간 회의록 정리하기") >= M.SIM && M.simText("주간 회의록 정리", "신규 고객 미팅") < M.C_SIM, "M3 말끝만 다르면 같은 일(SIM 이상) · 다른 일은 날짜가 맞아도 같은 일로 보지 않는다(C_SIM 아래)", [M.simText("주간 회의록 정리", "주간 회의록 정리하기"), M.simText("주간 회의록 정리", "신규 고객 미팅")]);
+  eq([M.bizBetween("2026-12-04", "2026-12-07"), M.bizBetween("2026-12-07", "2026-12-07"), M.bizBetween("2026-12-07", "2026-12-14"), M.bizBetween("2026-12-05", "2026-12-06")], [1, 0, 5, 0], "M4 영업일 수 — 금→월은 1(주말을 세지 않는다) · 같은 날 0 · 한 주 5 · 주말끼리 0");
+
+  // R — 붙여 넣은 슬랙 글 읽기
+  eq(M.parseLines("직전 영업일 한 일\n• [x] 가\n    ◦ 세부\n\n오늘 할 일:\n- *나*,\n1. 다\n> ~취소~ 됨"),
+    [{ t: "직전 영업일 한 일", l: 0, d: false, head: "done" }, { t: "가", l: 0, d: true, head: null }, { t: "세부", l: 1, d: false, head: null }, { t: "오늘 할 일:", l: 0, d: false, head: "plan" },
+      { t: "나", l: 0, d: false, head: null }, { t: "다", l: 0, d: false, head: null }, { t: "취소 됨", l: 0, d: false, head: null }],
+    "R1 제목 줄 · 글머리(• - 1.) · 끝냄 칸 [x] · 들여쓴 ◦ 세부 · 슬랙 굵게/취소 표시 · 줄 끝 쉼표 · 인용 > 를 알아본다");
+  eq(M.parseLines("  \n\r\n"), [], "R1 빈 글이면 0개");
+  eq(M.parseLines("• 가\n◦ 들여쓰기가 빠진 세부\n▫ 또 하나").map((x) => x.l), [0, 1, 1], "R1 붙여 넣으며 들여쓰기가 빠져도 ◦ · ▫ 글머리는 세부 항목이다");
+  eq(M.parseLines("• Keep — 계속 유지할 것\n    ◦ 가\n• Problem\n• Try — 다음번에 시도할 액션").map((x) => x.head), ["keep", null, "problem", "try"], "R2 회고 틀(글머리가 붙은 Keep · Problem · Try 제목)을 알아본다");
+  eq(M.cleanSlack("*굵게* 와 _기울임_ 과 a*b*c,"), "굵게 와 기울임 과 a*b*c", "R3 낱말을 감싼 표시만 걷는다(낱말 속 * 는 그대로)");
+
+  // K — 슬랙에 붙여 넣을 글
+  const it = (t, l = 0, d = false) => ({ t, l, d, c: null });
+  const sp = M.scrumParts([it("가", 0, true), it("가 세부", 1, true), it("나")], [it("급한 일")], [it("다"), it("다 세부", 1)], " 막힘 없음 ");
+  eq(M.scrumSlackText(sp), "직전 영업일 한 일\n• 가\n• 급한 일\n\n오늘 할 일\n• 다\n    ◦ 다 세부\n\n메모\n막힘 없음",
+    "K1 스크럼 글 — 직전 영업일은 끝낸 윗줄과 계획 밖에 한 일 · 오늘 할 일은 세부까지 · 메모는 다듬어 맨 끝");
+  eq(M.scrumSlackText(M.scrumParts([], [], [], "  ")), "직전 영업일 한 일\n• (없음)\n\n오늘 할 일\n• (없음)", "K1 적은 것이 없으면 (없음) · 빈 메모는 칸째 뺀다");
+  const html = M.scrumSlackHtml(M.scrumParts([], [], [it("<b>&\"")], "a\nb"));
+  ok(html.includes("<li>&lt;b&gt;&amp;&quot;</li>") && !html.includes("<b>&") && html.includes("a<br>b") && html.startsWith('<meta charset="utf-8">'), "K2 서식 글은 글을 이스케이프하고 메모 줄바꿈을 <br> 로", html);
+  const kpt = { keep: [it("가"), it("세부", 1)], problem: [], tries: [it("나")] };
+  eq(M.retroSlackText(kpt), "• Keep — 계속 유지할 것\n    ◦ 가\n        ▪ 세부\n• Problem — 아쉬웠거나 막혔던 것\n• Try — 다음번에 시도할 액션\n    ◦ 나", "K3 회고 글 — 팀 템플릿 꼴(칸 제목 아래 한 단 · 세부는 두 단)");
+  eq(M.parseLines(M.retroSlackText(kpt)).map((x) => [x.head, x.l]), [["keep", 0], [null, 1], [null, 1], ["problem", 0], ["try", 0], [null, 1]], "K4 복사한 회고 글을 다시 붙여 넣으면 칸 제목과 단을 그대로 알아본다");
+  ok(M.retroSlackHtml(kpt).includes("<li><b>Problem — 아쉬웠거나 막혔던 것</b></li>") && M.retroSlackHtml(kpt).includes("<ul><li>가<ul><li>세부</li></ul></li></ul>"), "K5 회고 서식 글 — 빈 칸은 제목만 · 세부는 안쪽 목록", M.retroSlackHtml(kpt));
 }
 
 // ───────────────────────── S. 셸 배선 ─────────────────────────
@@ -116,9 +158,13 @@ if (M) {
   const SEED = code(read("src/apps/seed.ts")), SWITCH = code(read("src/capabilities/record-switch.ts"));
   ok(/\[AGILE_APP_ID\]: agentRecordEnabled/.test(SEED) && /only: \[AGENT_RECORD_APP_ID, AGILE_APP_ID\]/.test(SWITCH), "S6 빌트인 패키지는 에이전트 기록의 스위치에 묶이고, 켜는 그 자리에서 함께 깔린다");
   const HTML = read("public/index.html");
-  ok(HTML.indexOf("styles/41-agile.css") > HTML.indexOf("styles/40-agents.css") && HTML.indexOf("styles/40-agents.css") > HTML.indexOf("styles/39-ds3.css") && HTML.indexOf("styles/39-ds3.css") > 0, "S7 스타일이 3판 토큰과 「에이전트」 앱의 부품 뒤에 걸린다");
+  ok(HTML.indexOf("styles/41-agile.css") > HTML.indexOf("styles/39-ds3.css") && HTML.indexOf("styles/39-ds3.css") > 0, "S7 스타일이 3판 토큰 뒤에 걸린다");
   const CSS = read("public/styles/41-agile.css").replace(/\/\*[\s\S]*?\*\//g, "");
-  ok(CSS.length > 2000 && !/#[0-9a-fA-F]{3,8}\b/.test(CSS) && !/rgba?\(/.test(CSS), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []).slice(0, 5));
+  ok(CSS.length > 2000 && !/#[0-9a-fA-F]{3,8}\b/.test(CSS) && !/rgba?\(|hsla?\(/.test(CSS), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/g) || []).slice(0, 5));
+  //  이름이 셸과 부딪치지 않게 — 화면의 모든 규칙이 aj- 이름 아래에 있다(옮겨 온 앱의 .card · .chip · .seg 가 셸 것을 덮지 않는다).
+  const sels = [...CSS.replace(/@(?:container|media|supports)[^{]*\{/g, "").matchAll(/(^|\})\s*([^{}@]+)\{/g)].map((m) => m[2].trim()).filter((x) => x && !/^(from|to|\d+%)/.test(x));
+  const loose = sels.flatMap((x) => x.split(",")).map((x) => x.trim()).filter((x) => !/\.aj-/.test(x) && !/^:root/.test(x));
+  ok(sels.length > 200 && !loose.length, "S7 모든 선택자가 aj- 이름을 품는다(셸 이름과 부딪치지 않는다)", loose.slice(0, 5));
 
   //  화면이 부르는 주소가 서버의 도구 정의(record-spec)에 같은 방법으로 있다 — 주소 이름을 한쪽만 바꾸면 여기서 빨간불.
   const norm = (p) => p.replace(/\$\{[^}]*\?[^}]*\}/g, "").replace(/\?.*$/, "").replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x");
