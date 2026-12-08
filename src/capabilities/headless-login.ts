@@ -91,6 +91,13 @@ const INPUT = {
   code: z.string().max(512).optional().describe("paste 일 때만 — 승인 결과 화면의 인증 코드 그대로(# 뒤까지). 대화에 쓰지 말고 여기로만 넘긴다. 결과에 되돌아오지 않는다"),
   restart: z.boolean().optional().describe("start 일 때 — 지난 시도를 버리고 새로 받는다(지난 주소·코드는 이미 쓸 수 없다)"),
 };
+
+/** 화면 주소(POST) 본문 → 입력. 저장하는 도구는 POST 마운트를 둬서 읽기전용 세션에서 막힌다(capMutates · readonly 불변식). */
+const parseBody = (req: { body?: unknown }): Record<string, unknown> => {
+  const r = z.object(INPUT).safeParse(req.body ?? {});
+  if (!r.success) throw new HttpError(400, "입력이 올바르지 않습니다 — " + r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(본문)"}: ${i.message}`).join(" · "));
+  return r.data as Record<string, unknown>;
+};
 type Input = z.infer<z.ZodObject<typeof INPUT>>;
 
 export function makeHeadlessLoginCapability(deps: HeadlessLoginDeps = REAL_DEPS): Capability {
@@ -103,7 +110,7 @@ export function makeHeadlessLoginCapability(deps: HeadlessLoginDeps = REAL_DEPS)
       "paste: claude 승인 결과 화면의 인증 코드를 넣는다 — 코드는 결과에 되돌아오지 않는다. 순서는 liv-connect 스킬의 «자료 정리 승인».",
     scope: null,
     input: INPUT,
-    expose: { mcp: true, rest: false },
+    expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/me/headless-login/act"], parse: parseBody }] },
     handler: async (input: Input, user: LivelyUser) => {
       guard(user);
       const h = harnessOf(input?.harness);

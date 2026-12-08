@@ -118,6 +118,13 @@ const INPUT = {
   selector: z.string().max(300).optional().describe("ref 대신 CSS 선택자(그 요소의 값 · 글을 읽는다)"),
   tab: z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭"),
 };
+
+/** 화면 주소(POST) 본문 → 입력. 저장하는 도구는 POST 마운트를 둬서 읽기전용 세션에서 막힌다(capMutates · readonly 불변식). */
+const parseBody = (req: { body?: unknown }): Record<string, unknown> => {
+  const r = z.object(INPUT).safeParse(req.body ?? {});
+  if (!r.success) throw new HttpError(400, "입력이 올바르지 않습니다 — " + r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(본문)"}: ${i.message}`).join(" · "));
+  return r.data as Record<string, unknown>;
+};
 type Input = z.infer<z.ZodObject<typeof INPUT>>;
 
 export function makeBrowserCaptureCapability(deps: CaptureDeps = REAL_DEPS): Capability {
@@ -130,7 +137,7 @@ export function makeBrowserCaptureCapability(deps: CaptureDeps = REAL_DEPS): Cap
       "ref · selector 를 안 주면 화면 전체에서 그 앱 토큰 모양을 찾는다(하나일 때만 저장). 그 앱 사이트(https)에서만 된다 — 깃랩은 읽은 사이트가 칸의 호스트가 된다. 저장 뒤 결과의 next 대로 확인한다.",
     scope: "memory",
     input: INPUT,
-    expose: { mcp: true, rest: false },
+    expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/browser/capture-secret"], parse: parseBody }] },
     handler: async (input: Input, user: LivelyUser, ctx?: CapabilityCtx) => {
       if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
       if (isAppPrincipal(user)) throw new HttpError(403, APP_PRINCIPAL_REFUSAL);

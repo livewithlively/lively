@@ -118,7 +118,7 @@ a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
 .cnh-plan-i .svc-tile svg { width: 18px; height: 18px; }
 .cnh-plan-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .cnh-plan-nm { font-size: 14px; line-height: 1.4; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cnh-plan-sub { font-size: 12px; line-height: 1.4; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cnh-plan-sub { font-size: 12px; line-height: 1.4; color: var(--muted); word-break: keep-all; }
 .cnh-plan-i[data-state="doing"] .cnh-plan-sub { color: var(--blue); font-weight: 600; }
 .cnh-plan-i[data-state="turn"] .cnh-plan-sub { color: var(--warn-text); font-weight: 700; }
 .cnh-plan-i[data-state="wait"] .cnh-plan-nm { color: var(--ink-sub); font-weight: 600; }
