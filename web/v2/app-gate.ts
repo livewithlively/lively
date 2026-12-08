@@ -488,7 +488,8 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
         sv('rect', { class: 'apg-art-win', x: '0.5', y: '0.5', width: '359', height: '167', rx: '12' }),
         sv('circle', { class: 'apg-art-dot', cx: '18', cy: '15', r: '4' }), sv('circle', { class: 'apg-art-dot', cx: '32', cy: '15', r: '4' }), sv('circle', { class: 'apg-art-dot', cx: '46', cy: '15', r: '4' }),
         t(180, 19, 'apg-art-cap', 'Lively'),
-        sv('rect', { class: 'apg-art-app', x: '70', y: '50', width: '64', height: '64', rx: '15' }), t(102, 93, 'apg-art-l', 'L'),
+        //  앱 아이콘은 실제 라이블리 아이콘이다 — 초록 바탕에 흰 링(desktop/tools-gen-icon.mjs appIcon · 로그인 창의 로고와 같은 비율).
+        sv('rect', { class: 'apg-art-app', x: '70', y: '50', width: '64', height: '64', rx: '16' }), sv('circle', { class: 'apg-art-ring', cx: '102', cy: '82', r: '15.1' }),
         sv('path', { class: 'apg-art-arrow', d: 'M152 82 H204 M196 74 L204 82 L196 90' }),
         sv('path', { class: 'apg-art-dir', d: 'M226 62a6 6 0 0 1 6-6h17l8 8h27a6 6 0 0 1 6 6v36a6 6 0 0 1-6 6h-52a6 6 0 0 1-6-6z' }),
         t(102, 138, 'apg-art-name', 'Lively'), t(258, 138, 'apg-art-name', 'Applications'))) as HTMLElement;

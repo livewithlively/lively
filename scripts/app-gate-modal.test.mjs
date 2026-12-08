@@ -17,6 +17,7 @@
 //   M4s 받다가 끊김 — «멈춤» 얼굴 · [다시 받기] 가 앞에 선다 → 누르면 새 번호로 받기를 다시 시작한다
 //   M4u ★ 받는 동안 파일 올리기 — 고르면 올리기 요청이 나가고, 고른 수를 자리에 남긴다. 다 올라가면 «끝» 을 자리와 프로필에 남긴다
 //   M5  설치 안내 — 맥: «설치 창» 그림 하나 + 걸음 2줄(이 운영체제의 설치 파일을 말한다) · 단추 하나 + [다시 받기] 링크. [라이블리 열기] → 자리 저장(handoff) · **바로 여는 주소** 로 보낸다(«앱에서 열기» 화면이 아니다) · 잠금은 그대로
+//   M5c ★ 그 그림의 앱 아이콘은 실제 라이블리 아이콘이다(2026-12-08 원준 «지금은 그냥 파란 배경에 하얀 L») — 초록 바탕(--mint) · 흰 고리 하나 · 글자 «L» 없음
 //   M5w 윈도우 — 그림 없음 · 걸음 2줄(Setup 파일) · 맥의 말(.dmg · Applications)이 없다
 //       ★ 한 겹: 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달)
 //   M5o 옛 계정 서버(바로 여는 주소 없음) — 종전 «앱에서 열기» 화면으로 보낸다
@@ -261,6 +262,14 @@ async function PAGE_MAIN() {
   keep("install-mac");
   R.m5 = { before: { step: step(), items: items().length, text: items().map((x) => x.textContent).join(" | "), buttons: acts().length, boxed: boxed(), guide: !!document.querySelector(".apg-card .sg-root"),
     art: document.querySelectorAll('.apg-card .apg-art[data-art="dmg"] svg').length, again: !!act("again") && !act("again").closest(".apg-acts"),
+    //  M5c — 그림 속 앱 아이콘: 고리가 있나 · 글자가 무엇인가 · 채움과 선이 어느 토큰의 색인가(토큰 값은 같은 문서에서 잰다)
+    icon: (() => {
+      const tok = (v) => { const p = document.createElement("span"); p.style.color = "var(" + v + ")"; document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+      const app = document.querySelector(".apg-card .apg-art .apg-art-app"); const ring = document.querySelector(".apg-card .apg-art .apg-art-ring");
+      return { rings: document.querySelectorAll(".apg-card .apg-art circle.apg-art-ring").length, texts: Array.from(document.querySelectorAll(".apg-card .apg-art text")).map((x) => x.textContent),
+        fill: app ? getComputedStyle(app).fill : null, mint: tok("--mint"), blue: tok("--blue-fill"),
+        stroke: ring ? getComputedStyle(ring).stroke : null, ringFill: ring ? getComputedStyle(ring).fill : null, onFill: tok("--on-fill") };
+    })(),
     primary: primaryAct(), focus: document.activeElement && document.activeElement.dataset.act, go: log.go.slice() } };
   act("open").click(); await sleep(80);
   R.m5.end = { go: log.go.slice(), step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n5).map((b) => ({ scene: b.scene, gate: b.state.gate })), modal: !!back(), lock: log.lock.slice(), unlock: log.unlock };
@@ -530,6 +539,15 @@ t("M4o ★ 옛 계정 서버(중계 주소 없음) — 종전대로 받고, 받�
   assert.equal(R.m4o.primary, "next", "★ 받은 양을 모를 때 넘어갈 단추가 앞에 서지 않는다 — 사람이 갇힌다");
   assert.equal(R.m4o.after.step, "install");
   assert.deepEqual(R.m4o.after.saved, [{ step: "install", slide: 0 }]);
+});
+t("M5c ★ 설치 창 그림의 앱 아이콘은 실제 라이블리 아이콘이다 — 초록 바탕에 흰 고리. 파란 바탕의 글자 «L» 이 아니다", () => {
+  const i = R.m5.before.icon;
+  assert.equal(i.rings, 1, "★ 아이콘에 고리가 없다 — 라이블리 아이콘이 아니다");
+  assert.ok(!i.texts.includes("L"), "★ 아이콘에 글자 «L» 이 남아 있다");
+  assert.deepEqual(i.texts, ["Lively", "Lively", "Applications"], "그림의 글자가 창 제목 · 앱 이름 · 폴더 이름이 아니다");
+  assert.notEqual(i.mint, i.blue, "전제: 초록과 파랑 토큰이 같은 색이면 이 행은 아무것도 재지 못한다");
+  assert.equal(i.fill, i.mint, "★ 아이콘 바탕이 라이블리 초록이 아니다");
+  assert.equal(i.stroke, i.onFill, "고리가 흰색(채운 색 위의 글자색)이 아니다"); assert.equal(i.ringFill, "none", "고리 안이 채워졌다 — 원판으로 보인다");
 });
 t("M5 ★ 설치 안내(맥) — «설치 창» 그림 하나 · 걸음 2줄 · 단추 하나. [라이블리 열기] 는 계정 서버 화면이 아니라 바로 여는 주소로 보낸다", () => {
   assert.equal(R.m5.before.step, "install"); assert.equal(R.m5.before.items, 2, "걸음이 두 줄이 아니다(세 번째는 단추다)"); assert.equal(R.m5.before.buttons, 1);

@@ -12,7 +12,7 @@
 //  ④ **화면은 웹 UI 그대로다**(web-shell.mjs) — 로그인돼 있으면 창에 게이트웨이의 /ui/ 를 싣는다.
 //     앱에 화면 코드를 한 벌 더 두지 않는다(웹이 곧 앱).
 //  ⑤ **창은 하나다**(#5965 2026-12-07 결정) — 로그인된 사람은 워크스페이스 창만 본다. 종전의 설치 창(마법사)은 없앴다:
-//     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 둘(브라우저에서 로그인 · 회사 서버 주소로 연결).
+//     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 하나(브라우저에서 로그인)와 맨 아래 작은 링크(서버 주소로 연결).
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
 import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
@@ -606,7 +606,7 @@ function isMacSigned() {
 }
 
 // ── 창 ──────────────────────────────────────────────────────────────────────
-// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 단추 둘(브라우저에서 로그인 · 회사 서버 주소로 연결)뿐이라
+// 로그인 창 — 로그인 안 된 사람이 보는 **유일한** 창이다(#5965 2026-12-07 «창은 하나»). 단추 하나(브라우저에서 로그인)와 작은 링크(서버 주소로 연결)뿐이라
 //  작고 크기를 바꾸지 않는다. 로그인된 사람에게는 띄우지 않는다 — 그 사람의 창은 워크스페이스 화면이다(showMain 이 고른다).
 function showSignIn() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return win; }
@@ -1843,7 +1843,7 @@ function bootstrapFailNote(src, cli) {
   if (src.cloud) {
     return `라이블리 클라우드에서 라이블리 CLI 를 받지 못했습니다: ${src.url}\n`
       + "네트워크(사내 프록시·방화벽)가 이 주소를 막고 있지 않은지 확인한 뒤 다시 시도하세요. "
-      + "회사에 직접 설치한 라이블리라면 로그아웃한 뒤 «회사 서버 주소로 연결» 로 로그인하세요.";
+      + "회사가 자체 서버에 설치한 라이블리라면 로그아웃한 뒤 로그인 창 아래의 [서버 주소로 연결] 로 로그인하세요.";
   }
   // ★ 여기서 "주소가 맞는지 확인하세요" 로 끝내면 사람은 **맞는 주소를 어디서 보는지**를 모른다(#2044).
   //  매니지드에서 가장 흔한 원인이 그것이라(로그인 주소를 넣음) 다음 행동을 같이 준다.
@@ -1894,7 +1894,7 @@ function detectNow() { return detectHarnesses({ exists: existsSync, env: process
 /**
  * 로그인 — 앱이 디바이스 코드 로그인을 직접 한다(device-login.mjs). 브라우저가 저절로 열리고 사람은 거기서 승인만 한다(앱에는 아무것도 치지 않는다).
  *  · cloud   [브라우저에서 로그인] — 계정 서버에 **계정 세션**을 청한다(purpose "desktop_account"). 받은 세션을 이 앱의 쿠키로 심고 워크스페이스 화면을 연다.
- *  · gateway [회사 서버 주소로 연결] — 그 서버의 토큰을 받아 이 컴퓨터에 저장한다. 워크스페이스 화면이 그 토큰으로 열린다.
+ *  · gateway [서버 주소로 연결] — 그 서버의 토큰을 받아 이 컴퓨터에 저장한다. 워크스페이스 화면이 그 토큰으로 열린다.
  *  끝은 언제나 워크스페이스 화면이다(openSignedIn) — 로그인 창은 내린다.
  */
 async function loginStart({ mode, url } = {}) {
