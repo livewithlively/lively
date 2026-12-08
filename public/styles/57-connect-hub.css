@@ -27,7 +27,7 @@
 /* ── 몸 ── */
 .cnh-body { flex: 1 1 auto; min-height: 0; display: flex; }
 .cnh-list { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 28px 28px 56px; }
-.cnh-col { max-width: 820px; margin: 0 auto; }
+.cnh-col { max-width: 980px; margin: 0 auto; }
 .cnh-loading { padding: 40px 0; }
 
 .cnh-sec + .cnh-sec { margin-top: 30px; }
@@ -42,7 +42,8 @@
 .cnh-empty, .cnh-other { margin: 10px 2px 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
 
 /* ── 줄 ── */
-.cnh-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* 한 줄에 세 개(2026-12-08 원준 «3열로 하자») — 좁아지면 둘 · 하나(아래 «좁은 화면»). 띠에서는 한 줄에 하나다. */
+.cnh-rows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cnh-row { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; padding-right: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
 .cnh-row:has(a.cnh-row-main:hover), .cnh-row:has(button.cnh-row-main:hover) { background: var(--bg-tint); }
 .cnh-row[aria-current="true"] { border-color: transparent; background: color-mix(in srgb, var(--blue) 9%, var(--bg)); }
@@ -75,7 +76,7 @@ a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
 /* 이 화면에서는 AI 줄도 다른 줄과 같은 테두리다(처음 설정의 «고른 카드» 파란 테두리를 쓰지 않는다 — 상태는 오른쪽 끝이 말한다). */
 .cnh-ai .ob-ai-card, .cnh-ai .ob-ai-card.ob-on { min-height: 60px; border: 1px solid var(--line); border-radius: 12px; box-shadow: none; }
 .cnh-normal .cnh-ai { max-width: none; }
-.cnh-normal .cnh-ai .ob-opt-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cnh-normal .cnh-ai .ob-opt-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 /* 로그인 칸이 펼쳐진 줄은 두 칸을 다 쓴다. */
 .cnh-normal .cnh-ai .ob-ai-item:has(> :nth-child(2)) { grid-column: 1 / -1; }
 /* 평상시 — 연결된 AI 만 줄로 보이고 나머지는 «다른 AI 연결» 뒤에 접힌다. */
@@ -113,6 +114,10 @@ a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
 .cnh-web { border-left: 1px solid var(--line); }
 
 /* ── 좁은 화면 ── */
+@media (max-width: 1100px) {
+  .cnh-rows, .cnh-normal .cnh-ai .ob-opt-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cnh[data-view="detail"] .cnh-rows, .cnh[data-view="run"] .cnh-rows { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 860px) {
   .cnh-top { padding-inline: 16px; }
   .cnh-list { padding: 20px 16px 48px; }
