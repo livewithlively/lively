@@ -6521,7 +6521,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": true,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/browser/capture-secret"
+  ],
   "input_hash": "c2c1db2aaa654b94"
  },
  {
@@ -6529,7 +6531,9 @@
   "scope": null,
   "mcp": true,
   "mutates": true,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/me/headless-login/act"
+  ],
   "input_hash": "157dcbc507cd8f0f"
  },
  {
