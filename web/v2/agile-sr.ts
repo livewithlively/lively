@@ -1627,6 +1627,12 @@ function windows(): Array<[string, string]> {
   });
   return out;
 }
+/** 읽은 창들이 그 주기의 (오늘까지 · 앞 90일) 날을 다 품었나. windows() 가 주기를 알면 늘 품으니 되풀이되지 않는다. */
+function covered(ws: Array<[string, string]>, c: Cycle): boolean {
+  var a = c.period[0], t = todayKey(), b = c.period[1] < t ? c.period[1] : t;
+  if (daysSpan(a, b) > 90) b = addDays(a, 90);
+  return b < a || ws.some(function (w) { return w[0] <= a && w[1] >= b; });
+}
 function takeScrums(res: any[]): any[] {
   var rows: any[] = [], seen: Record<string, 1> = {};
   res.forEach(function (r) {
@@ -1683,6 +1689,8 @@ function refresh(): Promise<void> {
     // 아직 못 보낸 내 글을 덮어 둔다
     Object.keys(pend).forEach(function (k) { var p = pend[k]; applyLocal(p.table, p.match, p.fields); });
     Object.keys(flying).forEach(function (k) { var p = flying[k]; applyLocal(p.table, p.match, p.fields); });
+    // 처음 연 회고 주기(주소의 ?c=)는 읽기 전엔 기간을 몰라 그 기간의 스크럼을 못 읽었다 — 알게 됐으니 곧 한 번 더 읽는다
+    if (retro && S.cycle && !covered(ws, S.cycle)) refreshSoon(0);
     var sig = signature(), dayChanged = S.today !== todayKey();
     if (dayChanged) { S.today = todayKey(); if (!S.editDay && S.week === mondayOf(addDays(S.today, -1))) S.week = mondayOf(S.today); }
     hideBanner();
@@ -1691,7 +1699,7 @@ function refresh(): Promise<void> {
     if (seq !== loadSeq) return;
     if (!S.loaded) {
       showBanner('스크럼을 불러오지 못했습니다. (' + ((err && err.message) || '알 수 없는 문제') + ')', '다시 불러오기', function () { refresh(); });
-      var ld = $('#loading'); if (ld) ld.textContent = '불러오지 못했습니다.';
+      var ld = $('#aj-loading'); if (ld) ld.textContent = '불러오지 못했습니다.';
     }
   });
 }
@@ -1818,7 +1826,7 @@ function retroCardMenu(m: string, key: string): any {
   ] };
 }
 function ensureRetroEditor(): void {
-  var mine = $('#retroMine'), key = rkey();
+  var mine = $('#aj-retroMine'), key = rkey();
   if (!key) { retroEd = null; mine.textContent = ''; mine.appendChild(noCycleBox()); return; }
   var k2 = S.me.id + '|' + key;
   if (!retroEd || retroEd.key !== k2) { retroEd = buildRetroEditor(key); mine.textContent = ''; mine.appendChild(retroEd.el); }
@@ -1836,8 +1844,8 @@ function noCycleBox(): any {
     h('div', { class: 'acts' }, make, h('button', { type: 'button', class: 'chip', onclick: function () { navTab('plan'); } }, '계획에서 주기 보기')));
 }
 function renderRetroTeam(): void {
-  var root = $('#retroTeam'); if (!root || !S.me) return;
-  var keep = $('#main').scrollTop;
+  var root = $('#aj-retroTeam'); if (!root || !S.me) return;
+  var keep = $('#aj-main').scrollTop;
   root.textContent = '';
   var key = rkey();
   if (!key) { root.appendChild(noCycleBox()); return; }
@@ -1851,7 +1859,7 @@ function renderRetroTeam(): void {
     var pk = lastRetroWeek(key);
     if (pk) acts.appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { goCycleId(S.prev.cycle.id); } }, cycleName(S.prev.cycle) + ' 회고 보기'));
     root.appendChild(h('div', { class: 'card emptybox' }, h('p', null, '이 주기 회고는 아직 아무도 쓰지 않았습니다.'), acts));
-    $('#main').scrollTop = keep;
+    $('#aj-main').scrollTop = keep;
     return;
   }
   var board = h('div', { class: 'kboard' });
@@ -1871,10 +1879,10 @@ function renderRetroTeam(): void {
     board.appendChild(col);
   });
   root.appendChild(board);
-  $('#main').scrollTop = keep;
+  $('#aj-main').scrollTop = keep;
 }
 function renderRetroWriteSide(): void {
-  var side = $('#retroSide'); if (!side || !S.me) return;
+  var side = $('#aj-retroSide'); if (!side || !S.me) return;
   side.textContent = '';
   var me = S.me.id, key = rkey(); if (!key) return;
   var lw = lastRetroWeek(key, me), pr = lw && retroOf(me, lw), tries = parseItems(pr && pr.tries);
@@ -1942,8 +1950,8 @@ function renderAll(): void {
   if (!S.me || !P.page) return;
   var t0 = todayKey();
   renderTop();
-  var view = $('#view');
-  if (!$('#scrumView')) {
+  var view = $('#aj-view');
+  if (!$('#aj-scrumView')) {
     view.textContent = '';
     view.appendChild(h('div', { class: 'bar', id: 'bar' }));
     view.appendChild(h('div', { id: 'planView' }));
@@ -1956,15 +1964,15 @@ function renderAll(): void {
     view.appendChild(h('div', { class: 'loading', id: 'loading' }, '불러오고 있습니다.'));
   }
   var tab = S.tab, plan = tab === 'plan', scrum = tab === 'scrum';
-  $('#planView').hidden = !plan; $('#bar').hidden = plan || !S.loaded;
-  $('#scrumView').hidden = !scrum || !S.loaded; $('#retroView').hidden = scrum || plan || !S.loaded;
-  var ld = $('#loading'); if (ld) ld.hidden = plan || S.loaded;
+  $('#aj-planView').hidden = !plan; $('#aj-bar').hidden = plan || !S.loaded;
+  $('#aj-scrumView').hidden = !scrum || !S.loaded; $('#aj-retroView').hidden = scrum || plan || !S.loaded;
+  var ld = $('#aj-loading'); if (ld) ld.hidden = plan || S.loaded;
   if (plan || !S.loaded) { view.classList.remove('aj-doc'); updateNudges(); return; }
   if (!S.mode) { var r0 = scrumOf(S.me.id, t0); S.mode = dow(t0) < 5 && !(r0 && parseItems(r0.plan).length) ? 'mine' : 'team'; }
   if (!S.rmode) S.rmode = dow(t0) >= 4 && rkey() && !hasRetro(retroOf(S.me.id, rkey() as string)) ? 'mine' : 'team';
   var reading = scrum ? S.mode === 'team' : S.rmode === 'team';
-  $('#scrumTeam').hidden = !reading; $('#scrumWrite').hidden = reading;
-  $('#retroTeam').hidden = !reading; $('#retroWrite').hidden = reading;
+  $('#aj-scrumTeam').hidden = !reading; $('#aj-scrumWrite').hidden = reading;
+  $('#aj-retroTeam').hidden = !reading; $('#aj-retroWrite').hidden = reading;
   view.classList.toggle('aj-doc', !reading);
   renderBar();
   if (scrum) { if (reading) renderTeam(); else { ensureCompose(); loadMyItems(compose.day); renderWriteSide(); } }
@@ -1985,7 +1993,7 @@ function updateNudges(): void {
   tr.title = noRetro ? '이번 주기 회고를 아직 쓰지 않았습니다.' : '';
 }
 function renderBar(): void {
-  var bar = $('#bar'); bar.textContent = '';
+  var bar = $('#aj-bar'); bar.textContent = '';
   var scrum = S.tab === 'scrum';
   bar.appendChild(seg(scrum ? '스크럼 보기' : '회고 보기',
     scrum ? [['team', '팀 보기'], ['mine', '내 스크럼 쓰기']] : [['team', '팀 회고'], ['mine', '내 회고 쓰기']],
@@ -2029,7 +2037,7 @@ function setMode(mode: string): void {
   if (S.tab === 'scrum') { S.mode = mode; if (mode === 'team') S.editDay = null; }
   else S.rmode = mode;
   renderAll(); savePrefs();
-  $('#main').scrollTop = 0;
+  $('#aj-main').scrollTop = 0;
 }
 /** ⌥← ⌥→ · 단추 — 스크럼은 주를, 회고는 주기를 옮긴다. */
 function goWeek(d: number): void {
@@ -2099,6 +2107,6 @@ export async function showAgile(center: HTMLElement, tab: 'plan' | 'scrum' | 're
   S.tab = tab;
   if (tab === 'retro' && S.rc !== rcWas) { retroEd = null; lastSig = ''; }
   renderAll();
-  if (tab === 'plan') { await hooks.renderPlan($('#planView'), params); if (!S.loaded) void refresh(); return; }
+  if (tab === 'plan') { await hooks.renderPlan($('#aj-planView'), params); if (!S.loaded) void refresh(); return; }
   if (!S.loaded || was !== tab || S.rc !== rcWas) await refresh();
 }
