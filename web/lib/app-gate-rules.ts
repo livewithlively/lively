@@ -3,17 +3,19 @@
 //  한 줄: 가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다.
 //   · 브라우저 — 아직 앱을 거치지 않은 멤버십(state='pending')이면 홈 위에 모달을 띄우고 뒤 화면을 잠근다:
 //       동료 초대(관리자만 · 건너뛸 수 있다) → 앱 받기(받기를 눌러야 넘어간다) → 받는 중(받은 양 · 그동안 파일 올리기) →
-//       설치 안내(운영체제별 · [라이블리 앱 열기]) → 앱에서 이어 하기
+//       설치 안내(운영체제별 · [라이블리 열기]) → 앱에서 이어 하기
 //   · 앱 — 모달을 띄우지 않는다(2026-12-08 원준). 처음 오는 사람은 곧장 연결 화면(처음 설정)으로 간다 — 그 판정은 부팅(main.ts)이 한다.
 //  판정 재료는 서버가 준다 — 문 상태(GET /api/ui/me/app-gate), 하다 만 자리(GET /api/ui/me/welcome 의 progress.state.gate).
-//   이 브라우저에만 남는 표식으로는 판정하지 않는다(다른 기기 · 앱에서 이어야 한다).
+//   이 브라우저에만 남는 표식으로는 «어디까지 했나» 를 판정하지 않는다(다른 기기 · 앱에서 이어야 한다).
+//   ★ 하나만 예외 — «브라우저에서 사용» 을 누른 것(webChosen · 2026-12-08 원준: 슬랙처럼 «뜨기는 뜨게»). 그 탭 세션 동안만 잠그지 않는다.
+//     진행이 아니라 «이번에는 웹으로 본다» 는 그 자리의 선택이라 서버에 남기지 않는다 — 새 탭 · 다른 기기에서는 다시 앱을 권한다.
 //  ⚠ 2026-12-08 원준: «환영합니다 다음에 나오는 건 이 다음에 뭘 해야 하는지여야지 라이블리 설명일 수 없다» — 다섯 장 소개 카드(share-guide)를
 //   이 모달에서 뺐다. 그래서 «소개를 넘겼나(share_guide_seen_at)» 는 더 판정 재료가 아니다 — 다른 곳에서 안내 카드를 본 사람도 설치 안내는 봐야 한다.
 //   저장 꼴의 slide 는 옛 진행과 맞추려 남겨 둔 칸이다(늘 0 으로 쓰고, 읽어도 쓰지 않는다).
 
 /** 문 상태 — null = 대상 아님(셀프호스트 · 이 정책 전의 멤버십 · 스위치 꺼짐 · 못 읽음). */
 export type GateState = 'pending' | 'done' | null;
-/** 웹 모달의 장면. recv = 받는 중(받은 양 + 파일 올리기) · install = 설치 안내 · handoff = [라이블리 앱 열기] 를 누른 뒤 — 앱이 열리기를 기다리는 장면. */
+/** 웹 모달의 장면. recv = 받는 중(받은 양 + 파일 올리기) · install = 설치 안내 · handoff = [라이블리 열기] 를 누른 뒤 — 앱이 열리기를 기다리는 장면. */
 export type GateStep = 'invite' | 'get' | 'recv' | 'install' | 'handoff';
 export const GATE_STEPS: readonly GateStep[] = ['invite', 'get', 'recv', 'install', 'handoff'];
 /** 옛 저장 꼴의 장면 이름 → 지금 장면. 종전 «설치 안내(intro)» 는 받기를 이미 누른 자리라 설치 안내로 읽는다. */
@@ -30,6 +32,8 @@ export interface GateFacts {
   canInvite: boolean;
   /** 서버에 남은 하다 만 자리. 없으면 null. */
   saved: GateSaved | null;
+  /** 이 탭 세션에서 «브라우저에서 사용» 을 골랐나. 안 주면 고르지 않은 것이다. */
+  webChosen?: boolean;
 }
 export type GatePlan =
   | { mode: 'none' }
@@ -47,11 +51,23 @@ export function readGateSaved(raw: unknown): GateSaved | null {
   return { step, slide: n < 0 ? 0 : n };
 }
 
+/** 모달이 풀린 까닭과 그때의 사정. hadBoot = 부팅 때 주소에 갈 화면이 있었다(딥링크 · 이어 가던 대화). */
+export interface UnlockFacts { why: 'web' | 'opened'; firstRun: boolean; onboardingDone: boolean; hadBoot: boolean; wsSwitched: boolean }
+/**
+ * 모달이 풀린 뒤 어디에 세울까 — «브라우저에서 사용» 을 고른 처음 오는 사람만 처음 설정(#/welcome)으로 보낸다.
+ *  문이 없었다면 부팅이 그 사람을 보냈을 자리와 같아야 한다: 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람은 그 자리에 둔다.
+ *  앱을 거친 뒤 푼 사람(opened)은 처음 설정을 앱에서 했거나 하고 있다 — 그 자리에 둔다. 사실이 비어 있으면 옮기지 않는다.
+ */
+export function unlockDest(f: UnlockFacts): 'welcome' | 'stay' {
+  return f.why === 'web' && f.firstRun === true && f.onboardingDone !== true && f.hadBoot !== true && f.wsSwitched !== true ? 'welcome' : 'stay';
+}
+
 /**
  * 무엇을 띄울까.
  *  · 대상이 아니면(state=null) 아무것도 — 종전 흐름(#/welcome) 그대로다.
- *  · 브라우저 + pending → 잠근다. 설 장면은 저장된 자리, 없으면 관리자는 초대 · 아니면 앱 받기.
- *      저장된 자리가 «초대» 인데 지금은 초대할 수 없으면 앱 받기로. [라이블리 앱 열기] 를 이미 눌렀으면 앱에서 이어 하기로.
+ *  · 브라우저 + pending → 잠근다. 설 장면은 저장된 자리, 없으면 처음 오는 관리자는 초대 · 그 밖은 앱 받기.
+ *      저장된 자리가 «초대» 인데 지금은 초대할 수 없으면 앱 받기로. [라이블리 열기] 를 이미 눌렀으면 앱에서 이어 하기로.
+ *  · 브라우저 + pending + «브라우저에서 사용» 을 고른 탭 → 아무것도(저장된 자리가 무엇이든 — 고른 것이 이긴다).
  *  · 브라우저 + done → 아무것도(앱을 거쳤다 — 웹도 쓴다).
  *  · 앱 → 아무것도. 앱에서는 모달 없이 곧장 연결 화면으로 간다(부팅이 정한다).
  */
@@ -59,8 +75,11 @@ export function gatePlan(f: GateFacts): GatePlan {
   if (f.state == null) return { mode: 'none' };
   if (!f.inDesktop) {
     if (f.state !== 'pending') return { mode: 'none' };
+    if (f.webChosen === true) return { mode: 'none' };
     if (f.saved?.step === 'handoff') return { mode: 'web-lock', step: 'handoff' };
-    const first: GateStep = f.canInvite ? 'invite' : 'get';
+    //  동료 초대는 처음 오는 사람에게만 먼저 묻는다 — 처음 설정을 (브라우저에서) 끝낸 사람이 다시 오면 앱 받기부터다.
+    //   그 사람의 진행은 서버에 더 남지 않아, 이 구분이 없으면 올 때마다 초대부터 다시 선다.
+    const first: GateStep = f.canInvite && f.firstRun ? 'invite' : 'get';
     const step = !f.saved ? first : f.saved.step === 'invite' && !f.canInvite ? 'get' : f.saved.step;
     return { mode: 'web-lock', step };
   }
@@ -153,24 +172,58 @@ export const PID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 // ── 설치 안내 — 운영체제별 ───────────────────────────────────────────────────────
 
-export interface InstallStep { t: string; d: string }
-/** 내려받은 뒤 할 일. 맥과 윈도우가 다르다. 그 밖(리눅스 · 모름)은 받는 곳에서 고른 파일을 설치한다. */
+/** 한 걸음 = 한 줄. 화면이 번호를 붙인다. */
+export interface InstallStep { t: string }
+/**
+ * 내려받은 뒤 할 일 — 운영체제마다 **두 줄**. 세 번째 걸음(앱 열기)은 화면의 단추가 맡는다.
+ *  · 맥: 설치 파일(.dmg)을 열면 뜨는 창에서 앱을 Applications 폴더로 끌어다 놓는다 — 화면은 그 창을 그림(installArt)으로 보인다.
+ *    폴더 이름은 그 창에 적힌 대로 쓴다(Applications — 설치 창의 바로 가기는 한글 맥에서도 이 이름이다).
+ *  · 윈도우: 설치기는 한 번 실행하면 끝난다(desktop/package.json nsis.oneClick) — «설치 창의 안내를 따라» 같은 걸음이 없다.
+ *  · 그 밖(리눅스 · 모름): 받는 곳에서 고른 파일을 설치한다.
+ */
 export function installSteps(os: 'mac' | 'win' | 'linux' | null): InstallStep[] {
   if (os === 'mac') return [
-    { t: '내려받은 파일 열기', d: '다운로드 폴더의 Lively 설치 파일(.dmg)을 두 번 눌러 엽니다.' },
-    { t: '응용 프로그램 폴더로 옮기기', d: '열린 창에서 라이블리 아이콘을 «응용 프로그램» 폴더로 끌어다 놓습니다.' },
-    { t: '라이블리 열기', d: '아래 [라이블리 앱 열기]를 누릅니다. 브라우저가 «Lively 을(를) 여시겠습니까?» 라고 물으면 허용해 주세요.' },
+    { t: '내려받은 Lively .dmg 파일을 엽니다.' },
+    { t: 'Lively를 Applications 폴더로 끌어다 놓습니다.' },
   ];
   if (os === 'win') return [
-    { t: '내려받은 파일 실행하기', d: '다운로드 폴더의 Lively-Setup.exe 를 두 번 눌러 실행합니다.' },
-    { t: '설치 마치기', d: '설치 창의 안내를 따라 끝까지 진행합니다.' },
-    { t: '라이블리 열기', d: '아래 [라이블리 앱 열기]를 누릅니다. 브라우저가 «Lively 을(를) 여시겠습니까?» 라고 물으면 허용해 주세요.' },
+    { t: '내려받은 Lively-Setup 파일을 실행합니다.' },
+    { t: '설치가 끝나면 아래 버튼을 누릅니다.' },
   ];
   return [
-    { t: '설치 파일 받기', d: '새 창으로 열린 받는 곳에서 이 컴퓨터에 맞는 설치 파일을 받습니다.' },
-    { t: '설치하기', d: '받은 파일을 실행해 설치합니다.' },
-    { t: '라이블리 열기', d: '아래 [라이블리 앱 열기]를 누릅니다.' },
+    { t: '열린 페이지에서 이 컴퓨터에 맞는 설치 파일을 받습니다.' },
+    { t: '받은 파일로 설치한 뒤 아래 버튼을 누릅니다.' },
   ];
+}
+/** 설치 안내에 곁들일 그림 — 맥만 «설치 창»(앱 → Applications). 나머지는 그림이 없다. */
+export function installArt(os: 'mac' | 'win' | 'linux' | null): 'dmg' | null {
+  return os === 'mac' ? 'dmg' : null;
+}
+
+// ── 얼굴의 머리 — 워크스페이스 타일과 제목 ─────────────────────────────────────────
+
+/** 타일에 넣을 한 글자 — 이름의 첫 글자(영문은 대문자). 이름이 없으면 L(라이블리). 서로게이트 쌍은 가르지 않는다. */
+export function wsInitial(name: string | null | undefined): string {
+  const first = Array.from(String(name ?? '').trim())[0];
+  return first ? first.toUpperCase() : 'L';
+}
+/** «<워크스페이스 이름> 시작» — 이름이 없으면 «라이블리 시작». */
+export function gateTitle(name: string | null | undefined): string {
+  const n = String(name ?? '').trim();
+  return (n || '라이블리') + ' 시작';
+}
+
+// ── «브라우저에서 사용» 표식 — 그 탭 세션 동안만 ───────────────────────────────────
+
+export const WEB_CHOSEN_KEY = 'lively-apg-web';
+interface KV { getItem(k: string): string | null; setItem(k: string, v: string): void }
+/** 이 탭 세션에서 «브라우저에서 사용» 을 골랐나. 저장소가 막혔으면(프라이빗 창) 고르지 않은 것으로 읽는다 — 던지지 않는다. */
+export function readWebChosen(store: KV | null | undefined): boolean {
+  try { return !!store && store.getItem(WEB_CHOSEN_KEY) === '1'; } catch (_) { return false; }
+}
+/** 골랐다고 남긴다. 못 남기면 false — 이번 화면은 그대로 풀리고, 새로 고치면 다시 묻는다. */
+export function markWebChosen(store: KV | null | undefined): boolean {
+  try { if (!store) return false; store.setItem(WEB_CHOSEN_KEY, '1'); return true; } catch (_) { return false; }
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

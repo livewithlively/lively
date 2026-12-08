@@ -12,6 +12,7 @@ import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화�
 import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.js'; // #/welcome 처음 설정(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
+import { unlockDest } from '../lib/app-gate-rules.js';
 import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기 · 설치 · 앱 열기까지. 앱에서는 모달 없이 곧장 연결 화면
 import { renderConnectHub, type Hub } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
@@ -840,6 +841,8 @@ export async function bootV2(): Promise<void> {
   }
   //  #5058 — 처음 설정이 리브 대화에서 이어지는 중이면 그 대화가 시작 자리다(주소에 다른 화면이 있어도 — 외부 앱 연결 화면만 예외).
   { const lockSid = obLockSid(); if (lockSid && !(boot && obLockAllows(boot, lockSid))) boot = '#/s/' + encodeURIComponent(lockSid); }
+  //  #5965 — 주소에 갈 화면이 있었나(딥링크 · 이어 가던 대화). 모달이 풀릴 때 쓴다 — 부팅이 끝난 뒤에는 알 길이 없어 여기서 적어 둔다.
+  const gateHadBoot = !!boot;
   //  ★ #4989 — 세션에 서는 부팅은 목록 전량을 기다리지 않는다. 1Mbps 폰 실측(상민님 2026-10-25): 세션 주소로 켜도 세션 화면은 61초 뒤였다 —
   //   여기서 목록(프로젝트 5.5MB 가 57초)을 다 받은 뒤에야 탭을 켰다. 세션 화면에 필요한 건 그 세션 행 하나다.
   //   착지는 아래 활성화와 같은 규칙이다 — 주소가 있으면 그 주소, 없으면 전환 부팅은 홈 · 그 밖은 되살린 활성 탭.
@@ -911,7 +914,13 @@ export async function bootV2(): Promise<void> {
     startAppGate({
       gate: gateBoot.gate, plan: gateBoot.plan,
       shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
-      onUnlock: () => { void maybeShowShareGuide(); },
+      //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
+      //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
+      onUnlock: (why) => {
+        const dest = unlockDest({ why, firstRun: state.me?.first_run === true, onboardingDone: onboardingDone(), hadBoot: gateHadBoot, wsSwitched });
+        if (dest === 'welcome') { markWelcomeSeen(); location.hash = '#/welcome'; }
+        else void maybeShowShareGuide();
+      },
     });
   }
 
@@ -2006,7 +2015,8 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         const hubHost = el('div', { class: 'cnh-host' });
         tab.center.append(hubHost);
         root?.classList.add('ob-bare');
-        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', onDone: () => { void loadData().then(() => drawSide()); } });
+        //  끝냈으면 셸을 곧장 되돌린다 — 홈은 다른 탭 칸에서 열려 이 칸을 다시 그리지 않으므로, «떠날 때 걷기» 만 믿으면 사이드바 없는 홈이 남는다.
+        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', onDone: () => { root?.classList.remove('ob-bare'); void loadData().then(() => drawSide()); } });
         (tab as any).ob = { destroy: () => { obHub.destroy(); root?.classList.remove('ob-bare'); } };
         return;
       }

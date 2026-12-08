@@ -17,6 +17,19 @@
 //   R8  브라우저 · 대기 · 저장=앱에서 이어 하기                    → 잠금 · 앱에서 이어 하기
 //   R10 브라우저 · 마침                                            → 없음
 //   R11 앱 — 처음이든 아니든 · 저장이 무엇이든 · 대기든 마침이든    → 없음(앱에는 모달이 없다)
+//   R13 ★ 브라우저 · 대기 · 처음이 아님(처음 설정을 끝냄) · 저장 없음 → 잠금 · 앱 받기(초대 가능이어도). 저장된 자리가 있으면 그 자리 그대로
+//   U1 ★ 풀림(브라우저에서 사용) · 처음 오는 사람 · 주소에 갈 화면 없음 · 전환 아님 → 처음 설정   U2 앱을 거친 뒤 풂 · 처음 아님 · 이미 끝냄 → 그 자리
+//   U3 ★ 주소에 갈 화면이 있었다(딥링크 · 이어 가던 대화) → 그 자리   U4 ★ 워크스페이스를 막 바꿔 왔다 → 그 자리   U5 사실이 비었다 → 그 자리
+//   R12 ★ 브라우저 · 대기 · 이 탭에서 «브라우저에서 사용» 을 골랐다 → 없음. 저장된 자리가 무엇이든(앱에서 이어 하기 포함) 고른 것이 이긴다
+//       고르지 않았으면(false · 안 줌) 종전대로 잠근다 / 상태 없음 · 앱은 고르든 말든 없음
+//  W. «브라우저에서 사용» 표식 — 그 탭 세션의 저장소에
+//   W1  남기고 읽는다 → true / 남긴 적 없음 → false
+//   W2  '1' 이 아닌 값 → false
+//   W3  저장소가 없다(null) · 읽기 · 쓰기가 던진다(프라이빗 창) → 던지지 않는다 · 읽기 false · 쓰기 false
+//  H. 얼굴의 머리 — 타일 한 글자와 제목
+//   H1  이름이 있다 → «<이름> 시작» · 첫 글자(영문은 대문자)
+//   H2  이름이 없다(null · undefined · 빈 글 · 공백) → «라이블리 시작» · L
+//   H3  첫 글자가 서로게이트 쌍(이모지) → 가르지 않는다 / 앞뒤 공백은 뗀다
 //  T. 남기는 자리 — 처음 설정의 진행 칸에 얹는다
 //   T1  초대 · 앱 받기 · 앞선 진행 없음                            → 장면 intro + gate(장 번호는 늘 0)
 //   T2  받는 중 · 설치 안내 · 앱에서 이어 하기 · 앞선 진행 없음     → 장면 name + gate(받기를 눌렀다)
@@ -57,6 +70,7 @@ const M = await import(path.join(out, "app-gate-rules.js"));
 const { gatePlan, gateProgress, nextGateStep, parseInviteEmails, readGateSaved, readPrior, GATE_STEPS } = M;
 //  새 함수는 이름으로 꺼낸다 — 고치기 전 코드에는 없어서, 없으면 그 행이 «함수가 아니다» 로 빨갛게 떨어진다.
 const { readGateUpload, dlFace, fmtBytes, installSteps, PID_RE, DL_WAIT_MS } = M;
+const { installArt, wsInitial, gateTitle, readWebChosen, markWebChosen, WEB_CHOSEN_KEY, unlockDest } = M;
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -87,6 +101,59 @@ t("R7 초대에서 나갔는데 지금은 초대할 수 없다(역할이 바뀜)
 t("R8 ★ [라이블리 앱 열기] 를 누른 뒤 브라우저로 돌아왔다 — «앱에서 이어 하기» 에 선다(처음부터 다시 돌지 않는다)", () => {
   assert.deepEqual(gatePlan(web({ saved: { step: "handoff", slide: 0 } })), lock("handoff"));
 });
+t("R12 ★ 브라우저 · 대기인데 이 탭에서 «브라우저에서 사용» 을 골랐다 — 잠그지 않는다(저장된 자리가 무엇이든)", () => {
+  assert.deepEqual(gatePlan(web({ webChosen: true })), NONE, "★ 골랐는데 잠근다");
+  for (const step of GATE_STEPS) assert.deepEqual(gatePlan(web({ webChosen: true, saved: { step, slide: 0 } })), NONE, step);
+  assert.deepEqual(gatePlan(web({ webChosen: true, canInvite: false })), NONE);
+  //  고르지 않았으면 종전대로 — false 와 «안 줌» 이 같다
+  assert.deepEqual(gatePlan(web({ webChosen: false })), lock("invite"), "★ 고르지 않았는데 풀렸다");
+  assert.deepEqual(gatePlan(web({ webChosen: undefined, saved: { step: "handoff", slide: 0 } })), lock("handoff"));
+  //  상태 없음 · 앱 — 고르든 말든 없음
+  assert.deepEqual(gatePlan(web({ state: null, webChosen: true })), NONE);
+  assert.deepEqual(gatePlan(app({ webChosen: true })), NONE);
+});
+
+t("R13 ★ 처음 설정을 끝낸 사람(처음 아님)이 브라우저로 다시 왔다 — 초대할 수 있어도 앱 받기부터 · 남은 자리가 있으면 그 자리", () => {
+  assert.deepEqual(gatePlan(web({ firstRun: false })), lock("get"), "★ 올 때마다 동료 초대부터 다시 선다");
+  assert.deepEqual(gatePlan(web({ firstRun: false, canInvite: false })), lock("get"));
+  assert.deepEqual(gatePlan(web({ firstRun: false, saved: { step: "invite", slide: 0 } })), lock("invite"), "남겨 둔 자리(초대)는 지킨다");
+  assert.deepEqual(gatePlan(web({ firstRun: false, saved: { step: "install", slide: 0 } })), lock("install"));
+  assert.deepEqual(gatePlan(web({ firstRun: true })), lock("invite"), "처음 오는 관리자는 종전대로 초대부터");
+});
+
+t("U ★ 풀린 뒤 갈 곳 — «브라우저에서 사용» 을 고른 처음 오는 사람만 처음 설정으로. 주소에 갈 화면이 있었거나 워크스페이스를 바꿔 왔으면 그 자리", () => {
+  const f = (o = {}) => ({ why: "web", firstRun: true, onboardingDone: false, hadBoot: false, wsSwitched: false, ...o });
+  assert.equal(unlockDest(f()), "welcome", "U1 ★ 처음 오는 사람이 브라우저를 골랐는데 처음 설정으로 보내지 않는다");
+  assert.equal(unlockDest(f({ why: "opened" })), "stay", "U2 앱을 거친 뒤 푼 사람을 처음 설정으로 보낸다");
+  assert.equal(unlockDest(f({ firstRun: false })), "stay", "U2 처음이 아닌 사람");
+  assert.equal(unlockDest(f({ onboardingDone: true })), "stay", "U2 이미 끝낸 사람");
+  assert.equal(unlockDest(f({ hadBoot: true })), "stay", "★ U3 딥링크로 온 사람을 처음 설정으로 끌고 간다");
+  assert.equal(unlockDest(f({ wsSwitched: true })), "stay", "★ U4 워크스페이스를 바꿔 온 사람은 홈이어야 한다");
+  assert.equal(unlockDest({ why: "web" }), "stay", "U5 사실이 비었는데 옮긴다");
+});
+
+t("W ★ «브라우저에서 사용» 표식 — 남기면 읽히고, 저장소가 없거나 막혀 있어도 던지지 않는다", () => {
+  const mk = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, m }; };
+  const s = mk();
+  assert.equal(readWebChosen(s), false, "남긴 적이 없는데 골랐다고 읽는다");
+  assert.equal(markWebChosen(s), true); assert.equal(readWebChosen(s), true);
+  assert.equal(s.m.get(WEB_CHOSEN_KEY), "1");
+  for (const v of ["0", "true", "", " 1"]) { const x = mk(); x.setItem(WEB_CHOSEN_KEY, v); assert.equal(readWebChosen(x), false, JSON.stringify(v)); }
+  //  저장소가 없다 · 던진다(프라이빗 창)
+  for (const none of [null, undefined]) { assert.equal(readWebChosen(none), false); assert.equal(markWebChosen(none), false); }
+  const boom = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+  assert.doesNotThrow(() => readWebChosen(boom)); assert.equal(readWebChosen(boom), false);
+  assert.doesNotThrow(() => markWebChosen(boom)); assert.equal(markWebChosen(boom), false);
+});
+
+t("H ★ 얼굴의 머리 — «<워크스페이스 이름> 시작» 과 타일 한 글자. 이름이 없으면 라이블리 · L", () => {
+  assert.equal(gateTitle("디자인팀"), "디자인팀 시작"); assert.equal(wsInitial("디자인팀"), "디");
+  assert.equal(gateTitle("  acme 의 워크스페이스 "), "acme 의 워크스페이스 시작"); assert.equal(wsInitial("  acme"), "A", "영문 첫 글자는 대문자");
+  for (const none of [null, undefined, "", "   "]) { assert.equal(gateTitle(none), "라이블리 시작", JSON.stringify(none)); assert.equal(wsInitial(none), "L", JSON.stringify(none)); }
+  assert.equal(wsInitial("🚀 로켓팀"), "🚀", "서로게이트 쌍을 갈랐다");
+  assert.equal(Array.from(wsInitial("🚀 로켓팀")).length, 1);
+});
+
 t("R10 ★ 브라우저 · 마침 — 띄우지 않는다(앱을 거친 사람은 웹도 쓴다). 처음 설정 대상이어도 마찬가지", () => {
   assert.deepEqual(gatePlan(web({ state: "done" })), NONE);
   assert.deepEqual(gatePlan(web({ state: "done", saved: { step: "install", slide: 2 } })), NONE);
@@ -225,19 +292,24 @@ t("B 바이트 — 10 MB 아래는 소수 한 자리, 10 MB 부터 내림 정수
   assert.equal(fmtBytes(1536 * MB), "1.5 GB");
 });
 
-t("I ★ 설치 안내 — 맥과 윈도우는 파일이 다르다. 걸음은 셋이고 마지막은 «라이블리 열기»", () => {
+t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화면의 단추다). 맥만 «설치 창» 그림이 붙는다", () => {
   const mac = installSteps("mac"), win = installSteps("win");
-  assert.equal(mac.length, 3); assert.equal(win.length, 3);
-  assert.match(mac[0].d, /\.dmg/); assert.doesNotMatch(mac.map((x) => x.d).join(" "), /\.exe/);
-  assert.match(win[0].d, /Lively-Setup\.exe/); assert.doesNotMatch(win.map((x) => x.d).join(" "), /\.dmg|응용 프로그램/);
-  assert.match(mac[1].d, /응용 프로그램/);
-  assert.equal(mac[2].t, win[2].t);
-  for (const x of [...mac, ...win]) { assert.ok(x.t.trim()); assert.ok(x.d.trim()); }
-  //  그 밖(리눅스 · 모름) — 받는 곳에서 고르라고 한다. 맥 · 윈도우의 파일 이름을 말하지 않는다.
+  assert.equal(mac.length, 2); assert.equal(win.length, 2);
+  assert.match(mac[0].t, /\.dmg/); assert.match(mac[1].t, /Applications/, "맥의 둘째 줄이 설치 창의 폴더 이름을 말하지 않는다");
+  assert.doesNotMatch(mac.map((x) => x.t).join(" "), /Setup|\.exe/);
+  assert.match(win[0].t, /Lively-Setup/); assert.doesNotMatch(win.map((x) => x.t).join(" "), /\.dmg|Applications|응용 프로그램/);
+  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), null);
+  //  그 밖(리눅스 · 모름) — 받는 곳에서 고르라고 한다. 맥 · 윈도우의 파일 이름을 말하지 않고 그림도 없다.
   for (const os of ["linux", null]) {
     const other = installSteps(os);
-    assert.equal(other.length, 3, String(os));
-    assert.doesNotMatch(other.map((x) => x.d).join(" "), /\.dmg|\.exe/, String(os));
+    assert.equal(other.length, 2, String(os));
+    assert.doesNotMatch(other.map((x) => x.t).join(" "), /\.dmg|\.exe|Setup/, String(os));
+    assert.equal(installArt(os), null, String(os));
+  }
+  //  한 줄은 한 문장 — 비지 않고, 겹화살괄호를 쓰지 않고, 길지 않다(40자 이하)
+  for (const os of ["mac", "win", "linux", null]) for (const x of installSteps(os)) {
+    assert.ok(x.t.trim(), String(os)); assert.doesNotMatch(x.t, /[«»]/, x.t); assert.ok(x.t.length <= 40, `${x.t.length}자: ${x.t}`);
+    assert.equal(Object.keys(x).join(), "t", "설명 줄(d)이 다시 생겼다");
   }
 });
 

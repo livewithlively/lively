@@ -9,10 +9,12 @@
 //  W2  문이 서는 부팅이 처음 설정 주소(#/welcome)로 왔으면 그 주소를 버린다(홈 위에 모달)
 //  W3  브라우저의 잠금(web-lock)은 워크스페이스를 전환해 온 부팅에도 선다 — 부팅이 읽은 계획을 그대로 쓴다(앱에는 모달이 없어 가릴 것이 없다)
 //  W4  문이 서 있는 동안 자동 안내 카드 팝업은 건너뛴다 · 문이 풀리면 그때 띄운다
+//  U1  ★ 모달에서 «브라우저에서 사용» 을 고른 처음 오는 사람 → 처음 설정(#/welcome). U2 그 밖 → 홈 그대로 + 안내 카드
 //  W5  모달은 문이 설 때만 연다 · 잠금은 셸 뿌리의 inert 를 켜고 끈다(같은 값으로)
 //  W6  앱에는 모달이 없다 — 앱 소개를 넘기는 콜백(onAppIntroDone)이 남아 있지 않다
 //  W8  처음 설정(#/welcome) — 문 상태를 읽어, 앱 문 대상이면 연결 화면(처음 설정 모드)을 세우고 셸을 민낯으로(사이드바 없음), 떠날 때 되돌린다.
 //      대상이 아니면 종전 처음 설정이 선다(같은 가지의 뒤쪽)
+//  W8b ★ 처음 설정을 끝내면(onDone) 그 자리에서 셸을 되돌린다 — 홈은 다른 탭 칸에서 열려 «떠날 때 걷기» 가 돌지 않는다(사이드바 없는 홈이 남던 결함)
 //  W9  [연결](#/connect · #/connect/<칸>) — 연결 화면(평상시 모드) 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다
 //  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
@@ -53,7 +55,21 @@ const call = (MAIN.match(/if \(gateMode !== 'none'\) \{\s*\n\s*startAppGate\(\{[
 ok(call.length > 0 && (MAIN.match(/startAppGate\(/g) || []).length === 1, "W5 ★ 모달은 문이 설 때만 — 한 자리에서만 연다", (MAIN.match(/startAppGate\(/g) || []).length);
 ok(/gate: gateBoot\.gate, plan: gateBoot\.plan,/.test(call), "W5 모달은 부팅이 읽은 그 상태 · 그 계획으로 선다");
 ok(/lock: \(on\) => \{ root\?\.toggleAttribute\('inert', on\); root\?\.classList\.toggle\('apg-locked', on\); \}/.test(call), "W5 ★ 잠금은 셸 뿌리의 inert 를 같은 값으로 켜고 끈다");
-ok(/onUnlock: \(\) => \{ void maybeShowShareGuide\(\); \}/.test(call), "W4 문이 풀리면 미뤄 둔 안내 카드를 띄운다");
+{
+  //  풀린 뒤 갈 곳 — «브라우저에서 사용» 을 고른 처음 오는 사람은 처음 설정으로, 나머지는 미뤄 둔 안내 카드.
+  const un = /onUnlock: \(why\) => \{([\s\S]*?)\n\s*\},/.exec(call);
+  ok(!!un, "W4 문이 풀릴 때의 콜백이 까닭(why)을 받는다");
+  const body = un ? un[1] : "";
+  //  갈 곳의 판정은 순수 함수(unlockDest — 표는 app-gate-rules.test.mjs U1~U5)다. 여기서는 그 함수에 부팅의 사실을 그대로 넘기는지만 본다.
+  ok(/const dest = unlockDest\(\{ why, firstRun: state\.me\?\.first_run === true, onboardingDone: onboardingDone\(\), hadBoot: gateHadBoot, wsSwitched \}\);/.test(body),
+    "U1 ★ 풀린 뒤 갈 곳을 unlockDest 에 묻는다 — 까닭 · 처음 여부 · 주소에 갈 화면이 있었나 · 워크스페이스 전환을 넘긴다");
+  ok(/if \(dest === 'welcome'\) \{ markWelcomeSeen\(\); location\.hash = '#\/welcome'; \}\s*\n\s*else void maybeShowShareGuide\(\);/.test(body),
+    "U1 · U2 · W4 처음 설정이면 #/welcome 으로, 그 밖은 그 자리에 두고 미뤄 둔 안내 카드를 띄운다");
+  //  U3 — «주소에 갈 화면이 있었나» 는 부팅이 갈 곳을 다 정한 뒤(이어 가던 대화까지 본 뒤) · 착지를 고르기 전에 한 번 적는다.
+  { const iLock = MAIN.indexOf("const lockSid = obLockSid();"), iHad = MAIN.indexOf("const gateHadBoot = !!boot;"), iLand = MAIN.indexOf("const landing = routeKey(");
+    ok(iLock > 0 && iHad > iLock && iLand > iHad && (MAIN.match(/const gateHadBoot = /g) || []).length === 1, "U3 ★ 주소에 갈 화면이 있었는지를 부팅 판정 뒤에 한 번 적어 둔다", [iLock, iHad, iLand]); }
+  ok(/import \{ unlockDest \} from '\.\.\/lib\/app-gate-rules\.js';/.test(MAIN), "U1 판정 함수를 규칙 파일에서 가져온다");
+}
 ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소개를 넘기는 콜백이 남아 있지 않다");
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
@@ -63,6 +79,8 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소�
   ok(/const gate = await appGateOnce\(\);\s*\n\s*if \(seq !== tab\.seq\) return;\s*\n\s*if \(gate\.state != null\) \{/.test(wel), "W8 ★ 기다리는 사이에 다른 화면으로 갔으면 그리지 않는다 · 대상 판정은 문 상태가 있나(null 이 아닌가)");
   ok(/root\?\.classList\.add\('ob-bare'\);/.test(wel) && /\(tab as any\)\.ob = \{ destroy: \(\) => \{ obHub\.destroy\(\); root\?\.classList\.remove\('ob-bare'\); \} \};\s*\n\s*return;/.test(wel),
     "W8 ★ 화면 전체를 쓴다(사이드바 없음) · 떠날 때 셸을 되돌린다 · 종전 처음 설정을 함께 세우지 않는다");
+  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', onDone: \(\) => \{ root\?\.classList\.remove\('ob-bare'\);/.test(wel),
+    "W8b ★ [라이블리 시작하기] 로 끝내면 그 자리에서 셸을 되돌린다 — 홈이 다른 탭 칸에서 열려도 사이드바가 돌아온다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   ok(/if \(hub && hub\.alive\(\)\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null \}\); \}/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
