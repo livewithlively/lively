@@ -158,15 +158,34 @@ function fmtBytes(n) {
 //  "세 곳이 똑같이 구현한다 — 드리프트 금지"라고 못박은 규칙의 4번째 사본이 된다(web/ 는 src/ 를 import 못 함).
 //  저장 후엔 호출부가 rerenderPanel 로 폼을 통째로 다시 그리므로, 저장본 반영은 재생성이 담당한다.
 // 구성원 한 명의 받은 판 — 컴퓨터마다 «v<판> · <컴퓨터>» 한 칸. 판 계산은 서버(src/org/asset-delivery.ts)가 한다.
+// 컨테이너·자동화 세션은 뜰 때마다 새 컴퓨터로 관측돼 한 사람에게 수백 대가 쌓인다. 판정과 표시는 최근 관측만 쓰고,
+//  최근 관측이 없으면 마지막 한 대만 쓴다. 이 창을 넓히면 꺼진 옛 컨테이너가 «판 미상» 으로 요약을 계속 끌어내린다.
+const DELIVERY_WINDOW_MS = 7 * 24 * 3600 * 1000;
+const DELIVERY_SHOWN = 3;
+function recentCopies(copies) {
+  const since = Date.now() - DELIVERY_WINDOW_MS;
+  const recent = copies.filter((c) => c.at && Date.parse(c.at) >= since);
+  return recent.length ? recent : copies.slice(0, 1);
+}
+
+const STATUS_LABEL = { current: '현재 판', older: '옛 판', unknown: '판 미상', shadowed: '가림' };
+
 function deliveredNode(copies, latestVersion: number | null, effective: boolean) {
   if (!copies.length) return el('span', { class: 'tm-why', text: '받은 기록 없음' });
   const label = (c) => c.status === 'shadowed' ? (effective ? '같은 이름의 구성원 파일이 가림' : '같은 이름의 본인 파일 있음')
     : c.status === 'unknown' ? '판 미상'
     : `v${c.version}` + (c.status === 'current' ? '' : latestVersion != null ? ` (현재 v${latestVersion})` : ' (옛 판)');
-  const parts = copies.map((c) => `${label(c)} · ${c.host || String(c.machine_id).slice(0, 8)}`);
-  const title = copies.map((c) => `${c.host || c.machine_id} ${c.harness || ''} — 마지막 관측 ${c.at ? relTime(c.at) : '시각 없음'}`).join('\n');
-  const allCurrent = copies.every((c) => c.status === 'current');
-  return el('span', { class: 'pill' + (allCurrent ? ' tm-on' : ''), title, text: '받은 판: ' + parts.join(' / ') });
+  const recent = recentCopies(copies);
+  const shown = recent.slice(0, DELIVERY_SHOWN);
+  const more = recent.length - shown.length;
+  const parts = shown.map((c) => `${label(c)} · ${c.host || String(c.machine_id).slice(0, 8)}`);
+  const counts = Object.keys(STATUS_LABEL).map((st) => [st, recent.filter((c) => c.status === st).length])
+    .filter(([, n]) => n).map(([st, n]) => `${STATUS_LABEL[st]} ${n}`);
+  const title = (more ? `최근 7일 ${recent.length}대: ${counts.join(' · ')}\n` : '')
+    + shown.map((c) => `${c.host || c.machine_id} ${c.harness || ''} — 마지막 관측 ${c.at ? relTime(c.at) : '시각 없음'}`).join('\n');
+  const allCurrent = recent.every((c) => c.status === 'current');
+  return el('span', { class: 'pill' + (allCurrent ? ' tm-on' : ''), title,
+    text: '받은 판: ' + parts.join(' / ') + (more ? ` 외 ${more}대` : '') });
 }
 
 function targetMembersField(targetKind, item, isNew) {
@@ -253,12 +272,13 @@ function targetMembersField(targetKind, item, isNew) {
     // #3872 — «구성원 N명» 은 사람만 센다(서버 표식 is_person). 표에는 운영 계정·세션 호스트·AI 행도 함께 있어 따로 적는다.
     const people = rows.filter((r) => r.is_person && r.state === 'active').length;
     const nonPeople = rows.filter((r) => !r.is_person && r.state === 'active').length;
-    // 받은 판(하네스 자산만 delivered 가 온다) — 실제로 받는 사람만 센다. 컴퓨터가 여럿이면 가장 나쁜 상태로 센다.
+    // 받은 판(하네스 자산만 delivered 가 온다) — 실제로 받는 사람만 센다. 최근 관측한 컴퓨터 가운데 가장 나쁜 상태로 센다.
     const WORST = ['shadowed', 'older', 'unknown', 'current'];
     const tracked = rows.filter((r) => Array.isArray(r.delivered) && r.is_person && r.state === 'active' && r.effective);
     const byState: Record<string, number> = { current: 0, older: 0, unknown: 0, shadowed: 0, none: 0 };
     for (const r of tracked) {
-      const s = r.delivered.length ? WORST.find((w) => r.delivered.some((c) => c.status === w)) : 'none';
+      const copies = recentCopies(r.delivered);
+      const s = copies.length ? WORST.find((w) => copies.some((c) => c.status === w)) : 'none';
       if (s) byState[s]++;
     }
     countEl.textContent = `구성원 ${people}명`
