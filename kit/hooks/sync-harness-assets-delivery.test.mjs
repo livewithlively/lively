@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 받은 판 보고(harness-report 의 assets[].hash) 사양테스트(A1~A4).
+// 받은 판 보고(harness-report 의 assets[].hash)와 받은 목록의 version 기록 사양테스트(A1~A5).
 //  로컬 스텁 게이트웨이 + 샌드박스 HOME(LIVELY_HOME), 러너를 실제로 돌려 올라온 보고 본문을 본다(네트워크·실 홈 미접촉).
 //  실행: node scripts/run-tests.mjs sync-harness-assets-delivery
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
@@ -131,6 +131,27 @@ try {
     await sync();
     const e = reported();
     eq("A4 구성원 파일은 managed:false · hash 키 없음", typeof e === "string" ? e : { managed: e.managed, hasHash: "hash" in e }, { managed: false, hasHash: false });
+  }
+  // A5 — 받은 목록(managed-harness-assets.json)의 cursor 몫 항목에 게이트웨이가 준 version 을 적는다. 실행마다 그 회차의 version 을 준다(content_hash 는 같다).
+  {
+    const NO = Symbol("version 키 없음");
+    const cases = [
+      ["version 있음", [3], 3],
+      ["version 없음", [NO], "키 없음"],
+      ["version null", [null], "키 없음"],
+      ["같은 content_hash 에 version 만 오른 재실행", [3, 4], 4],
+    ];
+    for (const [label, versions, want] of cases) {
+      freshHome();
+      for (const v of versions) {
+        ASSETS = [v === NO ? skill("# 판 1\n", "srv-hash-v1") : { ...skill("# 판 1\n", "srv-hash-v1"), version: v }];
+        await sync();
+      }
+      let item;
+      try { item = JSON.parse(readFileSync(join(LV, "managed-harness-assets.json"), "utf8"))?.cursor?.[ID]; } catch { item = undefined; }
+      const got = item === undefined ? "항목 없음" : "version" in item ? item.version : "키 없음";
+      eq(`A5 ${label}`, got, want);
+    }
   }
   REAL_BEFORE === fingerprint() ? ok("⓪ 실 홈(스킬 폴더·받은 목록) 무접촉") : bad("⓪ 실 홈", "러너가 실 홈의 자산 자리를 건드렸다");
 } finally {

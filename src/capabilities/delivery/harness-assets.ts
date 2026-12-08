@@ -263,7 +263,7 @@ export const harnessAssetsCapabilities: Capability[] = [
   // ── materializer fetch — 멤버 세션훅(session-preload)이 매 세션 호출. 인증된 멤버면 OK(scope null). ──
   //  멤버 머신이 파일로 materialize 하므로 body/frontmatter 를 받는다(관리 목록과 달리 redact 안 함). user.userId 로 per-member 타깃팅.
   restRead("org_runner_assets", "하네스 자산 fetch(materializer)",
-    "멤버 materializer 가 현재 활성 하네스 자산(본문+frontmatter+content_hash)을 받아 디스크에 동기화한다. harness/kind 필터, 멤버별 타깃팅.",
+    "멤버 materializer 가 현재 활성 하네스 자산(본문+frontmatter+content_hash+version)을 받아 디스크에 동기화한다. harness/kind 필터, 멤버별 타깃팅.",
     [{ method: "GET", paths: ["/api/ui/org/runner/assets"],
       parse: (req) => ({ harness: req.query.harness, kind: req.query.kind }) }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -275,6 +275,8 @@ export const harnessAssetsCapabilities: Capability[] = [
       return { assets: assets.map((a) => ({
         id: a.id, kind: a.kind, harness: a.harness, description: a.description,
         body: a.body, frontmatter: a.frontmatter, content_hash: a.content_hash, paired_hook_id: a.paired_hook_id,
+        //  판 번호 — 구성원 컴퓨터가 받은 판을 사람 말로 적을 수 있게 매니페스트에 남긴다. 잠긴 연결 스킬은 DB 행이 아니라 판이 없다.
+        version: "version" in a ? a.version : null,
       })) };
     },
     false, { harness: z.string().optional(), kind: z.string().optional() }),   // #1403 — types.ts input 규약

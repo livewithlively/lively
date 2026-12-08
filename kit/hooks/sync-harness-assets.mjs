@@ -406,7 +406,7 @@ function writeAsset(asset, prevEntry) {
   if (!managed && existsSync(file) && !isOurCopy(file)) return { ok: false, collision: true, id };
 
   const content = composeFile(asset);
-  const entry = { kind, hash: asset.content_hash || "", file };
+  const entry = { kind, hash: asset.content_hash || "", file, ...(Number.isInteger(asset.version) ? { version: asset.version } : {}) };
   // content_hash 동일 + 파일 존재 = 변경 없음(재작성 skip)
   if (managed && prevEntry.hash && prevEntry.hash === entry.hash && existsSync(file)) return { ok: true, changed: false, entry };
   try {
