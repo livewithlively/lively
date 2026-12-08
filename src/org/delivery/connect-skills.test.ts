@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CONNECT_SKILL_SOURCES } from "./connect-skills.sources.js";
 import {
-  CONNECT_COMMON_SOURCE, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
+  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
   effectiveAsset, isLockedSkill, lockedSkillIds, withLockedAssets,
 } from "./connect-skills.js";
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
@@ -49,7 +49,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 //  (#4970 길) 스킬은 배포 방식으로 갈리지 않는다 — 갈림은 org_connect_status 의 길 상태다(상민님 2026-10-23).
 {
   const ids = new Set<string>();
-  const keys = [...CONNECT_SKILL_SPECS.map((s) => s.source), CONNECT_COMMON_SOURCE];
+  const keys = [...CONNECT_SKILL_SPECS.map((s) => s.source), CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE];
   for (const spec of CONNECT_SKILL_SPECS) { assert.ok(!ids.has(spec.id), `스킬 id 중복: ${spec.id}`); ids.add(spec.id); }
   for (const key of keys) assert.ok(CONNECT_SKILL_SOURCES[key] !== undefined, `'${key}' 의 원본(${key}.md)이 없음`);
   const variants = Object.keys(CONNECT_SKILL_SOURCES).filter((k) => /\.(managed|selfhost)$/.test(k));
@@ -119,6 +119,63 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   const slackSpec = CONNECT_SKILL_SPECS.find((s) => s.source === "slack")!;
   assert.throws(() => assembleConnectBody(slackSpec, { slack: "# s\n자리 없음", _common: "c" }), /앱 등록 자리/, "안내 있는 앱에 자리 없음");
   ok(`E7 합치기 — 원본+공통 · 앱 등록 안내 ${withReg}종이 자리에 들어감 · 어긋나면 던짐`);
+}
+
+// ── B1~B7 (#5965) 연결은 AI 가 브라우저로 대신 한다 — 머리 한 줄 · 공통 절 · 링크를 건네는 문장 · 도구 이름 · 비밀 값 ──
+//  원준 2026-12-09 «연결 버튼 누르면 … 우측 창에 웹브라우저 띄워서 최대한 내 개입 없이». 종전 본문은 «링크를 주고 [허용]을 눌러 달라» 뿐이었다.
+{
+  const lead = connectSource(CONNECT_LEAD_SOURCE).trim();
+  const common = connectSource(CONNECT_COMMON_SOURCE);
+  // B1 본문마다 — 첫 줄 제목 · 빈 줄 · 머리 한 줄
+  for (const spec of CONNECT_SKILL_SPECS) {
+    const lines = assembleConnectBody(spec).split("\n");
+    assert.ok(lines[0]!.startsWith("# "), `B1 '${spec.id}' 첫 줄이 제목이 아니다`);
+    assert.equal(lines[1], "", `B1 '${spec.id}' 제목 아래가 빈 줄이 아니다`);
+    assert.equal(lines[2], lead, `★ B1 '${spec.id}' 제목 바로 아래에 머리 한 줄이 없다`);
+    assert.equal(lines[3], "", `B1 '${spec.id}' 머리 한 줄 아래가 빈 줄이 아니다`);
+    assert.equal(assembleConnectBody(spec).split(lead).length, 2, `B1 '${spec.id}' 머리 한 줄이 한 번만 있어야 한다`);
+  }
+  assert.match(lead, /browser_status/, "B1 머리 한 줄이 브라우저가 있는지 재는 도구를 말한다");
+  assert.equal(lead.split("\n").length, 1, "B1 머리는 한 줄이다");
+  // B2 머리 원본이 없으면 던진다
+  const slack = CONNECT_SKILL_SPECS.find((s) => s.source === "slack")!;
+  const noLead: Record<string, string> = { ...CONNECT_SKILL_SOURCES }; delete noLead[CONNECT_LEAD_SOURCE];
+  assert.throws(() => assembleConnectBody(slack, noLead), /_lead/, "B2 머리 원본이 없는데 본문이 나왔다");
+  // B3 제목 없는 원본 — 머리가 맨 앞
+  const gitlab = CONNECT_SKILL_SPECS.find((s) => s.source === "gitlab")!;
+  assert.ok(assembleConnectBody(gitlab, { gitlab: "제목 없는 본문", _common: "c", _lead: "> L" }).startsWith("> L\n\n제목 없는 본문"), "B3 제목 없는 원본은 머리가 맨 앞");
+  assert.ok(assembleConnectBody(gitlab, { gitlab: "# g\n\n본문", _common: "c", _lead: "> L" }).startsWith("# g\n\n> L\n\n본문"), "B3 제목 있는 원본은 제목 아래");
+  // B4 공통 절 — «지키는 것» 보다 앞 · 다섯 도구
+  const at = common.indexOf("### 브라우저로 대신 한다");
+  assert.ok(at >= 0, "★ B4 공통 부분에 «브라우저로 대신 한다» 절이 없다");
+  assert.ok(at < common.indexOf("### 지키는 것"), "B4 «브라우저로 대신 한다» 가 «지키는 것» 보다 앞이어야 한다");
+  const sect = common.slice(at, common.indexOf("### 지키는 것"));
+  for (const tool of ["browser_status", "browser_navigate", "browser_read", "browser_handoff", "browser_act"]) {
+    assert.ok(sect.includes("`" + tool + "`"), `B4 «브라우저로 대신 한다» 가 ${tool} 를 말하지 않는다`);
+  }
+  assert.match(sect, /connected/, "B4 브라우저가 없을 때(connected 아님)의 길을 말한다");
+  // B5 본문이 말하는 browser_* · vault_* 도구는 레지스트리에 있다
+  const named = new Set<string>();
+  for (const sk of connectSkills()) for (const m of sk.body.matchAll(/`((?:browser|vault)_[a-z_]+)`/g)) named.add(m[1]!);
+  const gone = [...named].filter((n) => !registry.get(n));
+  assert.deepEqual(gone, [], `B5 연결 스킬이 없는 브라우저 · 암호 관리 도구를 말한다: ${gone.join(", ")}`);
+  assert.ok(named.size >= 6, `B5 도구 이름을 찾았다(배선) — ${named.size}개`);
+  // B6 링크를 건네는 문장 — 같은 줄에 «브라우저가 있으면» 이 먼저
+  let handed = 0;
+  for (const spec of CONNECT_SKILL_SPECS) {
+    for (const line of connectSource(spec.source).split("\n")) {
+      if (!line.includes("링크를 주고 말한다")) continue;
+      handed++;
+      const b = line.indexOf("브라우저가 있으면");
+      assert.ok(b >= 0 && b < line.indexOf("링크를 주고 말한다"), `★ B6 '${spec.id}' 가 브라우저 길 없이 링크부터 건넨다: ${line.slice(0, 80)}`);
+    }
+  }
+  assert.equal(handed, 6, `B6 링크를 건네는 문장 6곳(slack·linear·github·google·notion·outlook) — ${handed}곳`);
+  // B7 비밀 값 — 읽어 옮기지 않는다 · 종전 규칙 6 그대로
+  assert.match(sect, /비밀 값은 읽지 않는다/, "B7 브라우저 절이 비밀 값을 읽지 말라고 한다");
+  assert.match(common, /6\. \*\*비밀 값\(Client Secret·토큰·키\)은 화면에서 받는다\.\*\*/, "B7 종전 규칙 6 이 그대로 있다");
+  assert.match(common, /브라우저를 쓸 수 있는데 링크를 건네고/, "B7 «하지 말 것» 에 링크 건네기가 있다");
+  ok(`B1~B7 브라우저로 대신 한다 — 머리 한 줄 13종 · 공통 절 · 도구 ${named.size}개 · 링크 문장 ${handed}곳 · 비밀 값`);
 }
 
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──

@@ -405,7 +405,9 @@ if (process.env.HUB_DUMP) console.log(JSON.stringify(R[process.env.HUB_DUMP], nu
 const got = (k) => { const v = R[k]; assert.ok(v, `${k} — 그 장면까지 못 갔다`); assert.ok(!v.threw, `${k} — 화면이 그 모양이 아니다: ${v.threw}`); return v; };
 const keys = (s, pre) => s.rows.filter((x) => x.key.startsWith(pre)).map((x) => x.key);
 const sec = (s, k) => s.secs.find((x) => x[0] === k);
-const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결 도와줘", NOTION = "라이블리 liv-connect 스킬로 노션 연결 도와줘";
+//  세션에 넣는 첫 말 — «브라우저를 직접 조작해서» 를 싣는다(#5965 · 판정은 connect-hub-view.test.mjs B8).
+const HOW = " 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
 
 t("U1 처음 설정 첫 화면 — 1단계 · 단계 표시 둘(AI 계정 · 외부 앱) · AI 줄만 보이고 단추는 [다음]", () => {
   const { s, intro } = got("u1");

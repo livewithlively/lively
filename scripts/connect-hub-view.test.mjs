@@ -324,9 +324,11 @@ t("W5 ★ AI 수를 모르면(NaN · 음수 · undefined) 연결된 것이 없�
   for (const n of [NaN, -1, undefined]) assert.equal(need().connectWay({ kind: "app" }, { aiOn: n, canDrive: true }), "need-ai", String(n));
 });
 t("Y 세션에 넣을 말 — 앱 이름을 싣는다. 이름이 비면 앱을 정하지 않은 말이다", () => {
-  assert.equal(need().connectSay("슬랙"), "라이블리 liv-connect 스킬로 슬랙 연결 도와줘");
-  assert.equal(need().connectSay("  노션 "), "라이블리 liv-connect 스킬로 노션 연결 도와줘");
-  for (const none of ["", "   ", null, undefined]) assert.equal(need().connectSay(none), "라이블리 liv-connect 스킬로 외부 앱 연결 도와줘", JSON.stringify(none));
+  //  B8(#5965) — 첫 말이 «브라우저를 직접 조작해서» 를 말한다(연결 스킬이 낡은 판이어도 AI 가 브라우저부터 쓰게).
+  const HOW = "옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+  assert.equal(need().connectSay("슬랙"), "라이블리 liv-connect 스킬로 슬랙 연결해 줘. " + HOW);
+  assert.equal(need().connectSay("  노션 "), "라이블리 liv-connect 스킬로 노션 연결해 줘. " + HOW);
+  for (const none of ["", "   ", null, undefined]) assert.equal(need().connectSay(none), "라이블리 liv-connect 스킬로 외부 앱 연결 도와줘. " + HOW, JSON.stringify(none));
 });
 
 const TL = [tile({ key: "app:a", tone: "off" }), tile({ key: "app:b", tone: "off" }), tile({ key: "app:c", tone: "on" })];
