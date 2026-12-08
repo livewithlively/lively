@@ -1,78 +1,126 @@
 /* 57-connect-hub.css — 연결 화면(#5965 · web/v2/connect-hub.ts).
-   AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소가 같은 모양의 칸으로 왼쪽에 서고, 고른 칸의 연결이 오른쪽에 열린다.
-   두 모드: 처음 설정(.cnh-onboarding — 화면 전체 · 셸이 사이드바를 걷는다) · 평상시(.cnh-normal — 셸 안).
-   색·모양은 제품 토큰(--surface · --ink · --ink-sub · --muted · --line · --blue)을 그대로 쓴다. */
+   줄 하나 = 연결할 것 하나(AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소), 오른쪽 끝 = 지금 할 일([연결]) 또는 상태.
+   세 가지 보기(data-view): list — 묶음이 가운데 한 단 · detail — 왼쪽 목록 띠 + 그 줄의 상세 · run — 띠 + 연결 세션 + AI 가 조작하는 브라우저.
+   두 모드: 처음 설정(.cnh-onboarding — 화면 전체 · 머리에 단계 표시) · 평상시(.cnh-normal — 셸 안 · 머리에 제목).
+   색·모양은 제품 토큰(--bg · --ink · --ink-sub · --muted · --line · --blue · --mint)을 그대로 쓴다. */
 .cnh-host { height: 100%; }
 .cnh { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--bg); color: var(--ink); }
-.cnh-hd { flex: none; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap;
-  padding: 22px 28px 16px; border-bottom: 1px solid var(--line); }
-.cnh-onboarding .cnh-hd { padding-top: calc(28px + var(--v2-desk-tb, 0px) + env(safe-area-inset-top, 0px)); }
-.cnh-hd-t { min-width: 0; flex: 1 1 380px; }
-.cnh-title { margin: 0; font-size: 21px; line-height: 1.35; font-weight: 800; letter-spacing: -.01em; }
-.cnh-onboarding .cnh-title { font-size: 24px; }
-.cnh-sub { margin: 6px 0 0; max-width: 68ch; font-size: 14px; line-height: 1.6; color: var(--ink-sub); }
-.cnh-hd-a { flex: none; display: flex; align-items: center; gap: 14px; }
-.cnh-sum { margin: 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cnh-start { min-height: 40px; padding-inline: 20px; }
 
-.cnh-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
-.cnh-list { min-height: 0; overflow: auto; padding: 16px 14px 28px 20px; border-right: 1px solid var(--line); }
-.cnh-pane { min-width: 0; min-height: 0; overflow: auto; padding: 22px 28px 40px; }
+/* ── 머리 ── */
+.cnh-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 10px 28px; border-bottom: 1px solid var(--line); }
+.cnh-onboarding .cnh-top { padding-top: calc(10px + var(--v2-desk-tb, 0px) + env(safe-area-inset-top, 0px)); }
+.cnh-title { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 800; letter-spacing: -.01em; }
+.cnh-top-a { flex: none; display: flex; align-items: center; gap: 8px; }
+.cnh-act { min-height: 38px; padding-inline: 20px; }
 
-.cnh-group + .cnh-group { margin-top: 20px; }
-.cnh-gh { display: flex; align-items: baseline; gap: 8px; padding: 0 8px 6px; }
-.cnh-gh b { font-size: 13px; font-weight: 700; color: var(--ink); }
-.cnh-gh span { font-size: 12px; color: var(--muted); }
-.cnh-tiles { display: grid; gap: 2px; }
-/* 칸 — AI 계정 · 앱 · 데이터 · 코드가 전부 이 한 모양이다. */
-.cnh-tile { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 10px; border: 1px solid transparent; border-radius: 10px;
-  background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
-.cnh-tile:hover { background: var(--bg-tint); }
-.cnh-tile:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cnh-tile.cnh-on { background: var(--bg-tint-2, var(--bg-tint)); border-color: var(--line); }
-div.cnh-tile { cursor: default; }
-div.cnh-tile:hover { background: none; }
-.cnh-tile .svc-tile { flex: none; }
-.cnh-ai-ic { display: inline-grid; place-items: center; background: var(--surface); border: 1px solid var(--line); }
-.cnh-ai-ic svg { width: 20px; height: 20px; display: block; }
-.cnh-tile-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.cnh-tile-nm { font-size: 14px; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cnh-tile-wd { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cnh-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
-.cnh-dot-on { background: var(--mint-deep, #1fa37f); }
-.cnh-dot-half { background: var(--warn-text, #b7791f); }
-.cnh-dot-err, .cnh-dot-soon { background: none; border: 1.5px solid var(--muted-2, var(--muted)); }
-.cnh-tile-acts { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 10px 8px 54px; }
+/* 단계 표시 — 1 AI 계정 ─ 2 쓰던 앱. 지금 단계는 파란 동그라미, 된 단계는 초록 ✓. */
+.cnh-steps { display: flex; align-items: center; gap: 0; margin: 0; padding: 0; list-style: none; }
+.cnh-step { display: flex; align-items: center; }
+.cnh-step + .cnh-step::before { content: ""; width: 40px; height: 1px; margin: 0 10px; background: var(--line-net); }
+.cnh-step-b { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer; }
+.cnh-step-b:hover { color: var(--ink); }
+.cnh-step-n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line-net); font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cnh-step-on .cnh-step-b { color: var(--ink); font-weight: 700; }
+.cnh-step-on .cnh-step-n { border-color: var(--blue-fill); background: var(--blue-fill); color: var(--on-fill); }
+.cnh-step-done .cnh-step-n { border-color: var(--mint); background: var(--mint); color: var(--on-fill); }
 
-/* 오른쪽 — 아무것도 고르지 않았을 때(소개 · 시작하는 법) */
-.cnh-intro { max-width: 560px; margin: 24px auto 0; }
-.cnh-intro-t { margin: 0; font-size: 22px; line-height: 1.35; font-weight: 800; letter-spacing: -.01em; }
-.cnh-intro-b { margin: 10px 0 0; font-size: 14.5px; line-height: 1.7; color: var(--ink-sub); word-break: keep-all; }
-.cnh-intro-steps { margin: 22px 0 0; padding: 0; list-style: none; display: grid; gap: 14px; }
-.cnh-intro-steps li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 12px; align-items: start; }
-.cnh-intro-n { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
-  background: var(--blue-fill); color: var(--on-fill); font-size: 13px; font-weight: 800; }
-.cnh-intro-steps b { display: block; font-size: 15px; line-height: 26px; font-weight: 700; }
-.cnh-intro-steps p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-sub); }
-.cnh-intro-hint { margin: 22px 0 0; font-size: 13px; color: var(--muted); }
-.cnh-intro .cn-start { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
-.cnh-intro-other { margin-top: 10px; }
+/* ── 몸 ── */
+.cnh-body { flex: 1 1 auto; min-height: 0; display: flex; }
+.cnh-list { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 28px 28px 56px; }
+.cnh-col { max-width: 820px; margin: 0 auto; }
+.cnh-loading { padding: 40px 0; }
 
-.cnh-pane-t { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 800; }
-.cnh-pane-d { margin: 6px 0 18px; font-size: 14px; line-height: 1.6; color: var(--ink-sub); }
+.cnh-sec + .cnh-sec { margin-top: 30px; }
+.cnh-sec[hidden] + .cnh-sec { margin-top: 0; }
+.cnh-sec-h { margin: 0 0 10px; }
+.cnh-sec-t { margin: 0; font-size: 14px; line-height: 1.4; font-weight: 700; color: var(--ink); outline: none; }
+.cnh-sec-h-big { margin-bottom: 20px; }
+.cnh-sec-h-big .cnh-sec-t { font-size: 24px; line-height: 1.35; font-weight: 800; letter-spacing: -.01em; }
+.cnh-sec-d { margin: 6px 0 0; max-width: 60ch; font-size: 14.5px; line-height: 1.6; color: var(--ink-sub); }
+.cnh-ownai { margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); }
+.cnh-ownai[hidden] { display: none; }
+.cnh-empty, .cnh-other { margin: 10px 2px 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+
+/* ── 줄 ── */
+.cnh-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cnh-row { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; padding-right: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.cnh-row:has(a.cnh-row-main:hover), .cnh-row:has(button.cnh-row-main:hover) { background: var(--bg-tint); }
+.cnh-row[aria-current="true"] { border-color: transparent; background: color-mix(in srgb, var(--blue) 9%, var(--bg)); }
+.cnh-row-main { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 9px 6px 9px 12px; border: 0; border-radius: 12px; background: none;
+  color: inherit; font: inherit; text-align: left; text-decoration: none; }
+a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
+.cnh-row-main:focus-visible, .cnh-row-go:focus-visible, .cnh-row-run:focus-visible, .cnh-step-b:focus-visible, .cnh-ai-more:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.cnh-row-main .svc-tile { flex: none; }
+.cnh-row-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cnh-row-nm { font-size: 14.5px; line-height: 1.4; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cnh-row-sub { font-size: 12.5px; line-height: 1.45; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cnh-row-act { flex: none; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.cnh-row-ok { color: var(--mint-deep); }
+.cnh-row-go { flex: none; white-space: nowrap; }
+.cnh-row-go.btn { border: 1px solid var(--line-net); background: var(--bg); color: var(--ink); font-weight: 700; }
+.cnh-row-go.btn:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); }
+.cnh-row-go:disabled { opacity: .5; cursor: default; }
+.cnh-row-warn { padding: 5px 11px; border: 0; border-radius: 999px; background: var(--warn-bg); color: var(--warn-text); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+/* 맡겨 둔 줄 — 연결 중(도는 고리) · 다음 차례 · 내 차례. 누르면 연결하는 중 화면으로 돌아간다. */
+.cnh-row-run { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; border-radius: 999px; background: none; color: var(--blue); font: inherit; font-size: 13px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.cnh-row-run[data-run="next"] { color: var(--muted); font-weight: 600; }
+.cnh-row-run[data-run="turn"] { padding: 5px 11px; background: var(--warn-bg); color: var(--warn-text); font-size: 12.5px; }
+.cnh-spin { width: 13px; height: 13px; border: 2px solid color-mix(in srgb, var(--blue) 25%, transparent); border-top-color: var(--blue); border-radius: 50%; animation: cnh-spin .8s linear infinite; }
+@keyframes cnh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cnh-spin { animation: none; } }
+.cnh-row-acts { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; padding: 0 0 10px 64px; }
+
+/* ── AI 계정 묶음 — 줄 · 로그인 칸은 처음 설정의 것(onboarding-ai.ts)을 그대로 쓴다 ── */
 .cnh-ai { max-width: 620px; }
-/* 오른쪽에 여는 상세는 종전 화면 그대로다 — 이 화면에서는 왼쪽 칸이 곧 «목록으로» 라서 되돌아가는 줄을 접는다(좁은 화면에서는 다시 보인다). */
-.cnh-detail .cn-back { display: none; }
-.cnh-detail > .v2-wide { max-width: 760px; margin: 0; padding: 0; }
+/* 이 화면에서는 AI 줄도 다른 줄과 같은 테두리다(처음 설정의 «고른 카드» 파란 테두리를 쓰지 않는다 — 상태는 오른쪽 끝이 말한다). */
+.cnh-ai .ob-ai-card, .cnh-ai .ob-ai-card.ob-on { min-height: 60px; border: 1px solid var(--line); border-radius: 12px; box-shadow: none; }
+.cnh-normal .cnh-ai { max-width: none; }
+.cnh-normal .cnh-ai .ob-opt-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* 로그인 칸이 펼쳐진 줄은 두 칸을 다 쓴다. */
+.cnh-normal .cnh-ai .ob-ai-item:has(> :nth-child(2)) { grid-column: 1 / -1; }
+/* 평상시 — 연결된 AI 만 줄로 보이고 나머지는 «다른 AI 연결» 뒤에 접힌다. */
+.cnh-ai-fold .ob-ai-item:not(:has(.ob-ai-ok)) { display: none; }
+.cnh-ai-more { margin: 8px 0 0; padding: 4px 2px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
+.cnh-ai-more b { font-weight: 600; color: var(--blue); }
+.cnh-ai-more:hover b { text-decoration: underline; }
 
-/* 좁은 화면 — 한 칸씩: 고르기 전에는 칸만, 고른 뒤에는 그 연결만(되돌아가는 줄이 다시 보인다). */
+/* ── 띠 + 옆(상세 · 연결하는 중) ── */
+.cnh-side { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; }
+.cnh-side[hidden], .cnh-detail-wrap[hidden], .cnh-run[hidden], .cnh-web[hidden] { display: none; }
+.cnh[data-view="detail"] .cnh-list, .cnh[data-view="run"] .cnh-list { flex: none; width: 284px; padding: 16px 10px 28px; border-right: 1px solid var(--line); }
+.cnh[data-view="detail"] .cnh-col, .cnh[data-view="run"] .cnh-col { max-width: none; }
+.cnh[data-view="detail"] .cnh-sec + .cnh-sec, .cnh[data-view="run"] .cnh-sec + .cnh-sec { margin-top: 18px; }
+.cnh[data-view="detail"] .cnh-sec-h, .cnh[data-view="run"] .cnh-sec-h { margin: 0 8px 6px; }
+.cnh[data-view="detail"] .cnh-sec-h-big .cnh-sec-t, .cnh[data-view="run"] .cnh-sec-h-big .cnh-sec-t { font-size: 14px; font-weight: 700; letter-spacing: 0; }
+.cnh[data-view="detail"] :is(.cnh-sec-d, .cnh-other, .cnh-ownai), .cnh[data-view="run"] :is(.cnh-sec-d, .cnh-other, .cnh-ownai) { display: none; }
+.cnh[data-view="detail"] .cnh-rows, .cnh[data-view="run"] .cnh-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.cnh[data-view="detail"] .cnh-row, .cnh[data-view="run"] .cnh-row { padding-right: 8px; border-color: transparent; border-radius: 10px; }
+.cnh[data-view="detail"] .cnh-row-main, .cnh[data-view="run"] .cnh-row-main { gap: 10px; min-height: 46px; padding: 6px 4px 6px 8px; border-radius: 10px; }
+.cnh[data-view="detail"] .cnh-row-main .svc-tile, .cnh[data-view="run"] .cnh-row-main .svc-tile { width: 30px; height: 30px; border-radius: 8px; }
+.cnh[data-view="detail"] .cnh-row-nm, .cnh[data-view="run"] .cnh-row-nm { font-size: 14px; }
+.cnh[data-view="detail"] :is(.cnh-row-sub, .cnh-row-acts), .cnh[data-view="run"] :is(.cnh-row-sub, .cnh-row-acts) { display: none; }
+.cnh[data-view="detail"] .cnh-row-go.btn, .cnh[data-view="run"] .cnh-row-go.btn { padding: 4px 11px; font-size: 12.5px; }
+
+.cnh-detail-wrap { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; padding: 24px 32px 56px; }
+.cnh-detail { max-width: 760px; }
+/* 상세가 가진 «← 외부 앱 연결» 줄 — 띠가 그 일을 한다. */
+.cnh-detail .cn-back { display: none; }
+
+.cnh-run { flex: 1 1 auto; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(320px, .9fr) minmax(360px, 1.1fr); }
+.cnh-run:has(> .cnh-web[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.cnh-term, .cnh-web { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.cnh-term > *, .cnh-web > * { flex: 1 1 auto; min-height: 0; }
+.cnh-web { border-left: 1px solid var(--line); }
+
+/* ── 좁은 화면 ── */
 @media (max-width: 860px) {
-  .cnh-hd { padding: 16px 16px 12px; }
-  .cnh-main { grid-template-columns: minmax(0, 1fr); }
-  .cnh-list { border-right: 0; padding: 12px 8px 24px; }
-  .cnh-pane { padding: 16px; }
-  .cnh:not(.cnh-picked) .cnh-pane { display: none; }
-  .cnh.cnh-picked .cnh-list { display: none; }
-  .cnh-detail .cn-back { display: inline-flex; }
-  .cnh-sum { display: none; }
+  .cnh-top { padding-inline: 16px; }
+  .cnh-list { padding: 20px 16px 48px; }
+  .cnh-rows, .cnh-normal .cnh-ai .ob-opt-cards { grid-template-columns: minmax(0, 1fr); }
+  .cnh-step + .cnh-step::before { width: 18px; margin: 0 6px; }
+  /* 띠를 걷고 옆만 보인다 — 목록으로 가는 길은 머리의 [목록으로] · 단계 표시다. */
+  .cnh[data-view="detail"] .cnh-list, .cnh[data-view="run"] .cnh-list { display: none; }
+  .cnh-detail-wrap { padding: 20px 16px 48px; }
+  .cnh-run { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .cnh-web { border-left: 0; border-top: 1px solid var(--line); }
 }

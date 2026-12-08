@@ -16,6 +16,7 @@
 //      대상이 아니면 종전 처음 설정이 선다(같은 가지의 뒤쪽)
 //  W8b ★ 처음 설정을 끝내면(onDone) 그 자리에서 셸을 되돌린다 — 홈은 다른 탭 칸에서 열려 «떠날 때 걷기» 가 돌지 않는다(사이드바 없는 홈이 남던 결함)
 //  W9  [연결](#/connect · #/connect/<칸>) — 연결 화면(평상시 모드) 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다
+//  W9b 연결을 세션에 맡기는 길(drive)은 두 모드 모두 셸이 준다 — AI 가 조작할 브라우저가 없는 화면에는 주지 않고, 그 안의 세션 화면은 스스로 주소를 바꾸지 않는다
 //  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
 //  M1  설정 목록 — 다리가 있을 때만 «이 컴퓨터» 가 끼고, 고급 설정 바로 앞이다. 없으면 종전 목록 그대로
@@ -79,12 +80,15 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소�
   ok(/const gate = await appGateOnce\(\);\s*\n\s*if \(seq !== tab\.seq\) return;\s*\n\s*if \(gate\.state != null\) \{/.test(wel), "W8 ★ 기다리는 사이에 다른 화면으로 갔으면 그리지 않는다 · 대상 판정은 문 상태가 있나(null 이 아닌가)");
   ok(/root\?\.classList\.add\('ob-bare'\);/.test(wel) && /\(tab as any\)\.ob = \{ destroy: \(\) => \{ obHub\.destroy\(\); root\?\.classList\.remove\('ob-bare'\); \} \};\s*\n\s*return;/.test(wel),
     "W8 ★ 화면 전체를 쓴다(사이드바 없음) · 떠날 때 셸을 되돌린다 · 종전 처음 설정을 함께 세우지 않는다");
-  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', onDone: \(\) => \{ root\?\.classList\.remove\('ob-bare'\);/.test(wel),
+  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: \(\) => \{ root\?\.classList\.remove\('ob-bare'\);/.test(wel),
     "W8b ★ [라이블리 시작하기] 로 끝내면 그 자리에서 셸을 되돌린다 — 홈이 다른 탭 칸에서 열려도 사이드바가 돌아온다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
-  ok(/if \(hub && hub\.alive\(\)\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null \}\); \}/.test(con),
+  ok(/if \(hub && hub\.alive\(\)\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\) \}\); \}/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
+  //  W9b — 연결을 세션에 맡기는 길(세션 화면 · AI 가 조작하는 브라우저)은 셸이 준다. 그 브라우저가 없는 화면(브라우저로 연 웹 · 한 화면 모드)에는 주지 않는다.
+  ok(/function hubDrive\(\): HubDrive \| null \{\s*\n\s*if \(SOLO \|\| EMBEDDED \|\| !hasBrowserSurface\(\)\) return null;/.test(MAIN), "W9b ★ AI 가 조작할 브라우저가 없는 화면에는 세션에 맡기는 길을 주지 않는다(그 화면의 [연결] 은 직접 연결 상세를 연다)");
+  ok(/onResumed: \(nid\) => moved\(nid\)/.test(MAIN), "W9b ★ 연결 화면 안의 세션 화면은 되살아나도 스스로 주소를 바꾸지 않는다(처음 설정이 끊기지 않게 — 새 id 를 연결 화면에 알린다)");
   ok(/if \(\(tab as any\)\.hub && [^\n]*!== 'connect'\) \{ \(\(tab as any\)\.hub as Hub\)\.destroy\(\); \(tab as any\)\.hub = null; \}/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다");
 }
 ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");

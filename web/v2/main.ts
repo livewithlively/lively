@@ -14,7 +14,9 @@ import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
 import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기 · 설치 · 앱 열기까지. 앱에서는 모달 없이 곧장 연결 화면
-import { renderConnectHub, type Hub } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소를 한 화면에(처음 설정 모드 · 평상시 모드)
+import { renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
+import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
+import { getTab, onTabEvent } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
@@ -29,7 +31,7 @@ import { askHash, renderAskPage } from './ask-page.js';   // #5713 — 요청 �
 import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
 import { getAsk } from '../asks/api.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
-import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
+import { knownLivSessionId, livSessionId, livSessionIdWithin, openLiv } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, setLaunchpadContext } from './apps.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
@@ -1300,6 +1302,48 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
   }
 }
 const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id);
+
+/**
+ * 연결 화면이 연결을 세션에 맡기는 길(#5965 — «연결은 터미널 세션이 브라우저를 조작하면서 한다»). 연결 화면(connect-hub.ts)은 세션 화면 · 웹 칸을
+ *  모른다 — 여기서 셸의 부품을 그대로 건넨다: 리브에게 맡기는 문(openLiv) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(panes-parts).
+ *  AI 가 조작할 브라우저는 데스크톱 앱 안에만 있다 — 없는 화면(브라우저로 연 웹 · 팝아웃 · 끼워 넣은 판)에서는 null 을 주고, 연결 화면은
+ *  그때 [연결] 로 종전의 직접 연결 상세를 연다.
+ */
+function hubDrive(): HubDrive | null {
+  if (SOLO || EMBEDDED || !hasBrowserSurface()) return null;
+  return {
+    start: async (text, o) => {
+      const r = await openLiv(text ? { text, fromWelcome: o.fromWelcome } : { job: 'connect', fromWelcome: o.fromWelcome });
+      return r.ai ? { ai: true, sessionId: r.sessionId } : { ai: false };
+    },
+    session: (host, sid, moved) => {
+      let dead = false;
+      let h: { destroy(): void } | null = null;
+      const mount = (): void => {
+        if (dead) return;
+        //  세션 화면이 스스로 주소를 바꾸지 않게 onResumed 를 준다(안 주면 되살린 세션으로 #/s/<id> 이동 — 처음 설정이 끊긴다).
+        h = renderSession(host, data, sid, { trail: null, isVisible: () => host.isConnected && !host.closest('[hidden]'), onResumed: (nid) => moved(nid) });
+      };
+      //  방금 연 세션은 목록에 아직 없을 수 있다 — 목록을 한 번 읽고 세운다.
+      if (findSess(sid)) mount();
+      else {
+        host.replaceChildren(el('div', { class: 'pn-empty' }, el('p', { class: 'pn-fine', text: '연결 세션을 여는 중이에요…' })));
+        void loadData().then(() => { if (!dead) { host.replaceChildren(); mount(); } });
+      }
+      return { destroy: () => { dead = true; try { h?.destroy(); } catch (_) { /* 비치명 */ } } };
+    },
+    browser: (host, sid, handoff) => {
+      //  웹 칸은 «자리와 주소줄» 만 갖고 페이지는 브라우저 층에 산다 — 이 세션의 첫 탭(열쇠 = 세션 id)이 곧 AI 의 browser_* 툴이 쓰는 탭이다.
+      const ctx = { slot: 'web', slotKey: () => sid, memKey: () => sid, curSession: () => sid, onSession: () => () => { /* 세션이 바뀌지 않는 자리 */ }, paneRoot: () => host } as unknown as PartCtx;
+      const part = makePart('web', ctx);
+      host.replaceChildren(part.root);
+      const tell = (): void => { const t = getTab(sid); handoff(!!(t && t.handoff)); };
+      const off = onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') tell(); });
+      tell();
+      return { destroy: () => { off(); try { part.destroy?.(); } catch (_) { /* 비치명 */ } } };
+    },
+  };
+}
 /** 목록에 세우는 세션인가 — 끝난 로그인 세션 · 수집 실행 · 앱빌더 시험 세션은 뺀다(loadData 의 그 자리 주석).
  *  세션 행 하나로 먼저 그리는 부팅(primeBootSession, #4989)도 같은 판정을 쓴다 — 목록에 안 서는 세션을 그 판에만 세우지 않게. */
 function listsSess(s: Sess): boolean {
@@ -1933,7 +1977,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
       const hub = (tab as any).hub as Hub | null | undefined;
       if (hub && hub.alive()) hub.select(seg1 || null);
-      else { hub?.destroy(); (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null }); }
+      else { hub?.destroy(); (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive() }); }
     } else if (page === 'liv') {
       //  #4970 «리브 = 세션 하나» — 레일 [리브]·리브 알림이 여기로 온다. 리브 세션이 있으면 **그 세션 화면**으로 간다(보통 세션 화면 + 오른쪽 «리브» 칸).
       //   없으면 리브 화면(단독) — 지금 손볼 것 · 물음 · 외부 앱 연결 상태와 [리브와 대화 시작]. `?board=1` 이면 세션이 있어도 이 화면
@@ -2016,7 +2060,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         tab.center.append(hubHost);
         root?.classList.add('ob-bare');
         //  끝냈으면 셸을 곧장 되돌린다 — 홈은 다른 탭 칸에서 열려 이 칸을 다시 그리지 않으므로, «떠날 때 걷기» 만 믿으면 사이드바 없는 홈이 남는다.
-        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', onDone: () => { root?.classList.remove('ob-bare'); void loadData().then(() => drawSide()); } });
+        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { root?.classList.remove('ob-bare'); void loadData().then(() => drawSide()); } });
         (tab as any).ob = { destroy: () => { obHub.destroy(); root?.classList.remove('ob-bare'); } };
         return;
       }
