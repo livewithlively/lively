@@ -184,6 +184,7 @@ session MCP connections are attached. Blue-green removes the blip by **alternati
 | OS | Linux/systemd only (mac is a single launchd unit — the script `die`s) |
 | Front end | An **AWS ALB must connect directly to instance targets**. The flip primitive itself is *swapping target ports in the ALB target group*, so it won't run without `--tg-arn` (Caddy/nginx/traefik front ends are not supported) |
 | TG settings | The health check must use `traffic-port` (with a fixed port, per-port health can't be judged and a flip causes a full outage). A preflight asserts this before starting and aborts otherwise |
+| ALB idle timeout | The gateway keeps idle connections for 65s, longer than the ALB default idle timeout (60s). If you raise the ALB idle timeout above 60s, set `LIVELY_HTTP_KEEPALIVE_MS` above it — otherwise the ALB intermittently returns 502 when it reuses a connection the gateway just closed |
 | IAM | The box's instance role needs, scoped to that TG, `elbv2:RegisterTargets` · `DeregisterTargets` · `DescribeTargetHealth` · `DescribeTargetGroups` |
 | Release | The code to deploy (dist + node_modules) must already be on the box as a **prepared directory**. Creating the release directory (build, delivery) is outside this script |
 
