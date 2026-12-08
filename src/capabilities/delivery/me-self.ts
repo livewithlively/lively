@@ -8,7 +8,7 @@ import { assertNoHardSecrets } from "../../org/ingest/redact.js";
 import {
   getMember, upsertMember, listOrgHooks, listOrgHarnessAssets, upsertOrgHarnessAsset, countMemberDraftAssets, listAssetPrefs,
   setAssetPref, clearAssetPref, getOrgHook, getOrgHarnessAsset, type AssetPrefKind, type HookHarness, type AssetKind,
-  type LocalSessionMode
+  type LocalSessionMode, type HarnessSnapshotAsset
 } from "../../org/store.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
 import { effectiveAsset, effectiveAssets, isLockedSkill, lockedSkillMessage } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
@@ -207,7 +207,7 @@ export const meSelfCapabilities: Capability[] = [
       if (rawAssets.length > 500) throw new HttpError(400, "항목이 너무 많습니다(500 초과)"); // 스캐너 폭주 가드
       const KINDS = new Set(["skill", "subagent", "command", "hook"]);
       const seen = new Set<string>();
-      const assets = [] as { id: string; kind: string; managed: boolean }[];
+      const assets = [] as HarnessSnapshotAsset[];
       for (const a of rawAssets as Record<string, unknown>[]) {
         const id = str(a?.id ?? "", "asset.id", 64).trim();
         const kind = str(a?.kind ?? "", "asset.kind", 12).trim();
@@ -215,7 +215,10 @@ export const meSelfCapabilities: Capability[] = [
         const key = `${kind}:${id}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        assets.push({ id, kind, managed: Boolean(a?.managed) });
+        const managed = Boolean(a?.managed);
+        // 받은 판 — content_hash 모양(16진수)일 때만 담는다. 모양이 아니면 판 미상으로 둔다(관측이라 보고 전체를 거절하지 않는다).
+        const hash = managed && typeof a?.hash === "string" && /^[a-f0-9]{16,128}$/i.test(a.hash) ? a.hash.toLowerCase() : undefined;
+        assets.push(hash ? { id, kind, managed, hash } : { id, kind, managed });
       }
       const defaultMode: LocalSessionMode = input.default_mode === "readonly" || input.default_mode === "incognito"
         ? input.default_mode : "normal";

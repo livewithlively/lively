@@ -444,7 +444,7 @@ function emitReload() {
 }
 
 // ── 로컬 하네스 인벤토리 관측·보고(#891 온보딩 C) — 웹에서 로컬↔라이블리 하네스를 한눈에 보게 한다. ──
-//  ⚠ **메타만**(id·kind·managed) push — 스킬 본문·메모리는 절대 안 읽는다(사생활·용량). managed = 매니페스트에
+//  ⚠ **메타만**(id·kind·managed, 라이블리가 심은 파일이면 받은 판 hash) push — 스킬 본문·메모리는 절대 안 읽는다(사생활·용량). managed = 매니페스트에
 //   이 id 가 있나(=라이블리가 심음). 매니페스트에 없는 = 그 사람 자산(shadow 후보). 실패는 조용히 삼킨다(관측이라 비치명).
 // 사용자 **자체** 훅 관측(#893 후속) — ~/.claude/settings.json 의 hooks 중 라이블리 배선(.lively/) 아닌 것만.
 //  라이블리 훅은 파일이 아니라 run-custom 중앙 디스패치라 여기선 안 센다(웹은 '배선된 PC=전부 실행'으로 다룬다).
@@ -524,7 +524,9 @@ function assetDirs() {
   return assetDirsFor(HARNESS, HOME);
 }
 
-function scanLocalAssets(managedIds) {
+//  managed = 이번 받기가 확정한 매니페스트 맵(id → { kind, hash, file }). 라이블리가 심은 파일이면 받은 판(hash)도 싣는다 —
+//   관리자가 «누구 컴퓨터에 어느 판이 깔렸나» 를 볼 수 있게(서버가 hash 를 판 번호로 푼다).
+function scanLocalAssets(managed) {
   const out = [];
   for (const [kind, root, isDir, ext] of assetDirs()) {
     let entries;
@@ -535,16 +537,17 @@ function scanLocalAssets(managedIds) {
       if (isDir) { if (e.isDirectory() && !e.name.endsWith(".disabled")) id = e.name; }
       else if ((e.isFile() || e.isSymbolicLink()) && e.name.endsWith(ext)) id = e.name.slice(0, -ext.length);
       if (!id || !SLUG.test(id)) continue;
-      out.push({ id, kind, managed: managedIds.has(id) });
+      const mine = Object.prototype.hasOwnProperty.call(managed, id) ? managed[id] : null;
+      out.push(mine && mine.kind === kind && typeof mine.hash === "string" && mine.hash ? { id, kind, managed: true, hash: mine.hash } : { id, kind, managed: !!mine });
     }
   }
   for (const h of scanLocalHooks()) out.push(h); // 자체 훅(표시전용)
   return out;
 }
 
-async function reportLocalInventory(managedIds) {
+async function reportLocalInventory(managed) {
   try {
-    const assets = scanLocalAssets(managedIds);
+    const assets = scanLocalAssets(managed);
     let host; try { host = hostname(); } catch { /* 무명 */ }
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 2500);
@@ -694,7 +697,7 @@ async function main() {
   await applyLocalPref();
   // 배포·정리가 끝난 뒤 로컬 인벤토리를 관측·보고(#891) — managed = 방금 확정한 매니페스트 소유분.
   //  이 자산 종류들(claude 하네스 파일 자산)만 push; org_hook(파일 아님)은 서버가 이미 안다.
-  await reportLocalInventory(new Set(Object.keys(next)));
+  await reportLocalInventory(next);
 }
 
 // fetch 이후의 종료는 process.exit 직호출 금지(#249) — Windows(Node 24)에서 undici 핸들 정리와

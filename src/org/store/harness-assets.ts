@@ -153,6 +153,22 @@ export async function upsertOrgHarnessAsset(a: OrgHarnessAssetInput, ctx: WriteC
   return after as OrgHarnessAsset;
 }
 
+// 자산의 판 이력 — 저장마다 감사 기록(org_content_audit)에 남은 저장 전·후 판의 번호와 content_hash. 구성원이 보고한 받은 판(hash)을
+//  판 번호로 풀 때 쓴다. 감사를 남기지 않는 저장(기본 스킬 시드)은 그 뒤 관리자 저장의 «저장 전» 으로만 잡히고, 그 전에 끝난 판은
+//  이력에 없다(그 판을 받은 구성원은 «판 미상» 으로 보인다). 같은 id 를 지웠다 다시 만들면 판 번호가 1 부터 다시 시작하므로
+//  마지막 삭제 이후의 기록만 본다.
+export async function listAssetVersionMarks(id: string): Promise<{ version: number; hash: string }[]> {
+  const r = await itemsPool.query(
+    `WITH life AS (
+       SELECT COALESCE(max(id), 0) AS since FROM org_content_audit
+        WHERE entity='org_harness_asset' AND entity_key=$1 AND op='delete')
+     SELECT DISTINCT (s->>'version')::int AS version, s->>'content_hash' AS hash
+       FROM org_content_audit a CROSS JOIN life CROSS JOIN LATERAL (VALUES (a.before), (a.after)) v(s)
+      WHERE a.entity='org_harness_asset' AND a.entity_key=$1 AND a.id > life.since
+        AND s->>'version' ~ '^[0-9]+$' AND COALESCE(s->>'content_hash','') <> ''`, [id]);
+  return r.rows.map((row) => ({ version: row.version as number, hash: row.hash as string }));
+}
+
 export async function removeOrgHarnessAsset(id: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getOrgHarnessAsset(id);
   if (!before) return;

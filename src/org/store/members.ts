@@ -690,7 +690,8 @@ export async function appendLivProfile(
 //  ⚠ 관측이지 보고가 아니다(onboarding 과 별 컬럼). **메타만**(id·kind·managed) — 스킬 본문·메모리는 절대 안 담는다.
 //  ⚠ **머신별 맵**이다 — 한 멤버가 PC 여러 대(집·회사)를 쓰면 각각 다른 로컬 환경이다. machine_id(훅이
 //   ~/.lively/machine-id 에 UUID 로 1회 생성)를 키로 각 머신 관측을 따로 보관 → 새 머신이 남의 관측을 안 덮는다.
-export interface HarnessSnapshotAsset { id: string; kind: string; managed: boolean }
+//  hash = 라이블리가 심은 파일(managed)의 받은 판(content_hash). 이 필드가 없던 키트의 관측에는 없다.
+export interface HarnessSnapshotAsset { id: string; kind: string; managed: boolean; hash?: string }
 export type LocalSessionMode = "normal" | "readonly" | "incognito";
 export interface HarnessSnapshot { at?: string; host?: string; harness?: string; default_mode?: LocalSessionMode; assets: HarnessSnapshotAsset[] }
 export type HarnessSnapshots = Record<string, HarnessSnapshot>; // machine_id → 관측
@@ -704,6 +705,25 @@ export async function getHarnessSnapshots(id: string): Promise<HarnessSnapshots>
   const out: HarnessSnapshots = {};
   for (const [mid, snap] of Object.entries(v as Record<string, unknown>)) {
     if (snap && typeof snap === "object" && !Array.isArray(snap) && Array.isArray((snap as HarnessSnapshot).assets)) out[mid] = snap as HarnessSnapshot;
+  }
+  return out;
+}
+
+// 자산 하나에 대한 전 구성원의 머신별 관측 — 관리탭이 그 자산을 누가 어느 판으로 받았는지 볼 때 쓴다.
+//  관측 전체를 읽지 않고 그 id·kind 항목만 뽑는다. 결과의 assets 에는 그 항목만 든다(관측이 없는 구성원은 빠진다).
+export async function listAssetObservations(assetId: string, kind: string): Promise<Map<string, HarnessSnapshots>> {
+  const r = await itemsPool.query(
+    `SELECT m.id AS member_id, s.key AS machine_id, s.value->>'at' AS at, s.value->>'host' AS host, s.value->>'harness' AS harness, a AS asset
+       FROM org_member m
+       CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(m.harness_snapshot)='object' THEN m.harness_snapshot ELSE '{}'::jsonb END) s
+       CROSS JOIN LATERAL jsonb_array_elements(
+         CASE WHEN jsonb_typeof(s.value)='object' AND jsonb_typeof(s.value->'assets')='array' THEN s.value->'assets' ELSE '[]'::jsonb END) a
+      WHERE a->>'id' = $1 AND a->>'kind' = $2`, [assetId, kind]);
+  const out = new Map<string, HarnessSnapshots>();
+  for (const row of r.rows) {
+    const snaps = out.get(row.member_id) ?? {};
+    snaps[row.machine_id] = { at: row.at ?? undefined, host: row.host ?? undefined, harness: row.harness ?? undefined, assets: [row.asset as HarnessSnapshotAsset] };
+    out.set(row.member_id, snaps);
   }
   return out;
 }

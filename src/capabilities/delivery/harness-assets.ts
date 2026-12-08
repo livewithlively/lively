@@ -16,7 +16,9 @@ import {
   clearAssetPref, clearAssetPrefs, getOrgHook, getOrgHarnessAsset, harnessAssetRiskPolicy, setHarnessAssetRiskBlock,
   recordHarnessAssetRiskAck, type AssetPrefKind, type HookHarness, type AssetKind, type OrgHarnessAsset, type WriteCtx
 } from "../../org/store.js";
-import { workspacePersonIds } from "../../org/store/members.js";
+import { workspacePersonIds, listAssetObservations } from "../../org/store/members.js";
+import { listAssetVersionMarks } from "../../org/store/harness-assets.js";
+import { deliveriesOf } from "../../org/asset-delivery.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
 import { effectiveAssets, isLockedSkill, lockedSkillIds, lockedSkillMessage, withLockedAssets } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
@@ -318,7 +320,7 @@ export const harnessAssetsCapabilities: Capability[] = [
   //  ⚠ me_assets_get 은 enabled 자산만 다뤄 enabled:true 를 상수로 넘기지만, 여기는 비활성 자산도 보여주므로 실제 값을 넘긴다
   //   (그래야 '활성=끔 → 전원 미적용, 예외도 못 이김'이 표에 그대로 나온다).
   restRuntime("org_asset_members", "자산 구성원별 상태",
-    "자산/훅 1건의 구성원별 상태 — 정책 기본값(byDefault) · 개인 오버라이드(override: true=강제 on/false=강제 off/null=없음) · 실효(effective=이 구성원이 실제로 받는가). 관리탭 '대상 구성원' 표용.",
+    "자산/훅 1건의 구성원별 상태 — 정책 기본값(byDefault) · 개인 오버라이드(override: true=강제 on/false=강제 off/null=없음) · 실효(effective=이 구성원이 실제로 받는가). 하네스 자산이면 delivered[]: 그 구성원 컴퓨터마다 마지막 관측의 받은 판(version·status=current|older|unknown|shadowed, shadowed 는 같은 자리의 구성원 파일이 라이블리 판을 가림)과 policy.version(현재 판). 받은 판은 구성원 컴퓨터의 보고라 준수 증빙으로 쓰지 않는다. 관리탭 '대상 구성원' 표용.",
     [{ method: "GET", paths: ["/api/ui/org/asset-members"],
       parse: (req) => ({ target_kind: req.query.target_kind, ref_id: req.query.ref_id }) }],
     async (input: Record<string, unknown>) => {
@@ -330,6 +332,12 @@ export const harnessAssetsCapabilities: Capability[] = [
       const prefBy = new Map((await listAssetPrefs({ target_kind: targetKind, ref_id: refId })).map((p) => [p.member_id, p.state]));
       //  #3872 — 화면 요약 «구성원 N명» 은 사람만 센다(store/members.ts 잣대). 표 자체는 모든 행을 싣는다(예외 설정은 행 단위다).
       const persons = await workspacePersonIds({ managed: managedMode() });
+      //  받은 판 — 하네스 자산만(훅은 파일로 깔리지 않는다).
+      const asset = targetKind === "harness_asset" ? (item as Awaited<ReturnType<typeof getOrgHarnessAsset>>) : null;
+      const [observations, marks] = asset
+        ? await Promise.all([listAssetObservations(refId, asset.kind), listAssetVersionMarks(refId)])
+        : [new Map(), []];
+      const latest = asset ? { version: asset.version, content_hash: asset.content_hash } : null;
       const members = (await listMembers()).map((m) => {
         const override = prefBy.has(m.id) ? prefBy.get(m.id)! : null;
         // 가시성 정책(SoT)과 **비활성 구성원**은 직교한다 — asset-visibility 는 정책 레이어만 모델링하고 멤버 상태는 모른다.
@@ -343,9 +351,14 @@ export const harnessAssetsCapabilities: Capability[] = [
           byDefault: targetsMember(targetMembers, m.id),
           override,
           effective: m.state === "active" && visible,
+          ...(asset && latest ? { delivered: deliveriesOf(asset, observations.get(m.id) ?? {}, latest, marks) } : {}),
         };
       });
-      return { policy: { enabled: item.enabled, target_members: targetMembers, harness: item.harness }, members };
+      return {
+        policy: { enabled: item.enabled, target_members: targetMembers, harness: item.harness,
+          ...(latest ? { version: latest.version, content_hash: latest.content_hash } : {}) },
+        members,
+      };
     }, {
       target_kind: z.enum(["harness_asset", "org_hook"]).describe("대상 종류"),
       ref_id: z.string().describe("대상 스킬/훅 id"),

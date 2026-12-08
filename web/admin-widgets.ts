@@ -3,7 +3,7 @@
 //  여기 있는 것들은 어떤 패널도 import 해도 순환이 안 생기는 잎(leaf) 이어야 한다 — core.js·ui-primitives.js 외 의존 금지.
 //  ⚠ 앱 전역 프리미티브(field·overlay·copyButton·confirmDialog…)는 여기 있지 않다 — web/ui-primitives.ts 소유(#1313 R27).
 //   관리탭 밖에서도 쓰이던 것들이라 여기로 내려오면 정의가 두 벌이 된다. 필요하면 아래처럼 거기서 직접 받는다.
-import { api, busy, cardHead, el, errorNote, state, toast, uiText } from './core.js';
+import { api, busy, cardHead, el, errorNote, relTime, state, toast, uiText } from './core.js';
 import { field, overlay } from './ui-primitives.js';
 
 // ════════════════════════════════════════════════════════════════════
@@ -157,6 +157,18 @@ function fmtBytes(n) {
 //  실효 상태는 서버가 SoT(src/org/asset-visibility.ts)로 계산해 준 값만 그린다. 여기서 재계산하면 그 파일이
 //  "세 곳이 똑같이 구현한다 — 드리프트 금지"라고 못박은 규칙의 4번째 사본이 된다(web/ 는 src/ 를 import 못 함).
 //  저장 후엔 호출부가 rerenderPanel 로 폼을 통째로 다시 그리므로, 저장본 반영은 재생성이 담당한다.
+// 구성원 한 명의 받은 판 — 컴퓨터마다 «v<판> · <컴퓨터>» 한 칸. 판 계산은 서버(src/org/asset-delivery.ts)가 한다.
+function deliveredNode(copies, latestVersion: number | null, effective: boolean) {
+  if (!copies.length) return el('span', { class: 'tm-why', text: '받은 기록 없음' });
+  const label = (c) => c.status === 'shadowed' ? (effective ? '같은 이름의 구성원 파일이 가림' : '같은 이름의 본인 파일 있음')
+    : c.status === 'unknown' ? '판 미상'
+    : `v${c.version}` + (c.status === 'current' ? '' : latestVersion != null ? ` (현재 v${latestVersion})` : ' (옛 판)');
+  const parts = copies.map((c) => `${label(c)} · ${c.host || String(c.machine_id).slice(0, 8)}`);
+  const title = copies.map((c) => `${c.host || c.machine_id} ${c.harness || ''} — 마지막 관측 ${c.at ? relTime(c.at) : '시각 없음'}`).join('\n');
+  const allCurrent = copies.every((c) => c.status === 'current');
+  return el('span', { class: 'pill' + (allCurrent ? ' tm-on' : ''), title, text: '받은 판: ' + parts.join(' / ') });
+}
+
 function targetMembersField(targetKind, item, isNew) {
   const refId = item.id;
   const modeOf = (enabled, targets) => (enabled === false ? 'off' : (targets && targets.length ? 'some' : 'all'));
@@ -216,12 +228,14 @@ function targetMembersField(targetKind, item, isNew) {
   // 구성원별 예외 — 서버(/api/ui/org/asset-members)가 SoT 로 계산한 byDefault·override·effective 를 그대로 그린다.
   //  seq: 버튼을 빠르게 여러 번 누르면 먼저 띄운 GET 이 나중에 도착해 표를 옛 상태로 덮을 수 있다 — 마지막 요청만 그린다.
   let seq = 0;
+  let latestVersion: number | null = null;
   const reload = async () => {
     const mine = ++seq;
     try {
       const d: any = await api(`/api/ui/org/asset-members?target_kind=${encodeURIComponent(targetKind)}&ref_id=${encodeURIComponent(refId)}`);
       if (mine !== seq) return; // 더 최신 요청이 이미 떴다 — 이 응답은 버린다
       rows = d.members || [];
+      latestVersion = d.policy?.version ?? null;
     } catch (e: any) {
       if (mine !== seq) return;
       countEl.textContent = '구성원 상태를 불러오지 못했습니다';
@@ -239,10 +253,21 @@ function targetMembersField(targetKind, item, isNew) {
     // #3872 — «구성원 N명» 은 사람만 센다(서버 표식 is_person). 표에는 운영 계정·세션 호스트·AI 행도 함께 있어 따로 적는다.
     const people = rows.filter((r) => r.is_person && r.state === 'active').length;
     const nonPeople = rows.filter((r) => !r.is_person && r.state === 'active').length;
+    // 받은 판(하네스 자산만 delivered 가 온다) — 실제로 받는 사람만 센다. 컴퓨터가 여럿이면 가장 나쁜 상태로 센다.
+    const WORST = ['shadowed', 'older', 'unknown', 'current'];
+    const tracked = rows.filter((r) => Array.isArray(r.delivered) && r.is_person && r.state === 'active' && r.effective);
+    const byState: Record<string, number> = { current: 0, older: 0, unknown: 0, shadowed: 0, none: 0 };
+    for (const r of tracked) {
+      const s = r.delivered.length ? WORST.find((w) => r.delivered.some((c) => c.status === w)) : 'none';
+      if (s) byState[s]++;
+    }
     countEl.textContent = `구성원 ${people}명`
       + (nonPeople ? ` · 사람 외 ${nonPeople}개` : '')
       + (inactive ? ` · 비활성 ${inactive}명` : '')
-      + (exceptions ? ` · 예외 ${exceptions}명` : ' · 예외 없음');
+      + (exceptions ? ` · 예외 ${exceptions}명` : ' · 예외 없음')
+      + (tracked.length ? ` · 현재 판 ${byState.current}명`
+        + (byState.older ? ` · 옛 판 ${byState.older}명` : '') + (byState.unknown ? ` · 판 미상 ${byState.unknown}명` : '')
+        + (byState.shadowed ? ` · 같은 이름 파일이 가림 ${byState.shadowed}명` : '') + (byState.none ? ` · 보고 없음 ${byState.none}명` : '') : '');
     openBtn.disabled = !rows.length;
     clearBtn.disabled = !exceptions;
   };
@@ -276,7 +301,8 @@ function targetMembersField(targetKind, item, isNew) {
           r.kind !== 'human' ? el('span', { class: 'pill', text: r.kind === 'agent' ? 'AI' : '시스템' }) : null),
         el('div', { class: 'tm-state' },
           el('span', { class: 'pill' + (r.effective ? ' tm-on' : ''), text: r.effective ? '적용 중' : '미적용' }),
-          el('span', { class: 'tm-why', text: why })),
+          el('span', { class: 'tm-why', text: why }),
+          Array.isArray(r.delivered) ? deliveredNode(r.delivered, latestVersion, !!r.effective) : null),
         seg);
     };
     listHost.replaceChildren(
