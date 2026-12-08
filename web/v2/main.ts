@@ -1342,6 +1342,8 @@ function hubDrive(): HubDrive | null {
       tell();
       return { destroy: () => { off(); try { part.destroy?.(); } catch (_) { /* 비치명 */ } } };
     },
+    //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).
+    exists: (sid) => (data.loadedAt ? !!findSess(sid) : null),
   };
 }
 /** 목록에 세우는 세션인가 — 끝난 로그인 세션 · 수집 실행 · 앱빌더 시험 세션은 뺀다(loadData 의 그 자리 주석).
