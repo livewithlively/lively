@@ -30,7 +30,7 @@ const answer = (over: Record<string, unknown> = {}): Record<string, unknown> => 
 });
 
 test("K1 ★ 대기 중인 관리자 — 상태 · 여는 주소 · 워크스페이스를 그대로 주고 초대할 수 있다", () => {
-  assert.deepEqual(appGateView(answer(), BASE), { state: "pending", open_url: `${BASE}/get-app?ws=${WS.id}`, workspace: WS, can_invite: true });
+  assert.deepEqual(appGateView(answer(), BASE), { state: "pending", open_url: `${BASE}/get-app?ws=${WS.id}`, launch_url: null, download: null, workspace: WS, can_invite: true });
 });
 
 test("K2 마침 · 구성원 — 마침으로 주고 초대할 수 없다", () => {
@@ -55,6 +55,34 @@ test("K5 ★ 여는 주소는 그 계정 서버의 «앱에서 열기» 일 때�
     `${BASE}/login?next=/get-app`,                        // 같은 서버의 다른 화면
     "javascript:alert(1)", "", 42, null, undefined,
   ]) assert.equal(appGateView(answer({ app_open_url: bad }), BASE).open_url, `${BASE}/get-app`, `받은 주소: ${String(bad)}`);
+});
+
+test("K12 ★ 바로 여는 주소 · 내려받기 주소 — 계정 서버가 실어 주면 그대로, 옛 계정 서버(칸 없음)면 null(종전 길로 간다)", () => {
+  const dl = { base: `${BASE}/dl/desktop`, progress: `${BASE}/dl/progress` };
+  const v = appGateView(answer({ app_launch_url: `${BASE}/app/open?ws=${WS.id}`, app_download: dl }), BASE);
+  assert.equal(v.launch_url, `${BASE}/app/open?ws=${WS.id}`);
+  assert.deepEqual(v.download, dl);
+  assert.equal(v.open_url, `${BASE}/get-app?ws=${WS.id}`, "새 칸이 옛 주소를 지운다");
+  const old = appGateView(answer(), BASE);
+  assert.equal(old.launch_url, null); assert.equal(old.download, null);
+  assert.equal(appGateView(answer({ app_launch_url: `${BASE}/app/open` }), BASE).launch_url, `${BASE}/app/open`, "질의 없는 경로(경계)");
+  assert.deepEqual(appGateView(answer({ app_launch_url: `${BASE}/app/open?ws=1`, app_download: dl }), `${BASE}//`).download, dl, "서버 주소 끝의 /");
+});
+
+test("K13 ★ 바로 여는 주소 · 내려받기 주소가 그 계정 서버의 정해진 경로가 아니면 버린다 — 다른 사이트로 보내거나 다른 곳에서 받게 하지 않는다", () => {
+  for (const bad of [
+    "https://evil.example/app/open?ws=1", `${BASE}.evil.example/app/open`, `${BASE}/app/openx`, `${BASE}/app/open/../../x`,
+    `${BASE}/get-app?ws=1`, "lively://open?code=x", "//evil.example/app/open", "", 7, null, { href: `${BASE}/app/open` },
+  ]) assert.equal(appGateView(answer({ app_launch_url: bad }), BASE).launch_url, null, `받은 주소: ${String(bad)}`);
+  const good = { base: `${BASE}/dl/desktop`, progress: `${BASE}/dl/progress` };
+  for (const bad of [
+    { ...good, base: "https://evil.example/dl/desktop" }, { ...good, progress: "https://evil.example/dl/progress" },
+    { ...good, base: `${BASE}/dl/desktop/../x` }, { ...good, base: `${BASE}/dl/desktop?x=1` }, { base: good.base }, { progress: good.progress },
+    "x", 1, null, [],
+  ]) assert.equal(appGateView(answer({ app_download: bad }), BASE).download, null, `받은 값: ${JSON.stringify(bad)}`);
+  //  서버 주소가 비면 둘 다 없다
+  const none = appGateView(answer({ app_launch_url: "/app/open", app_download: { base: "/dl/desktop", progress: "/dl/progress" } }), "");
+  assert.equal(none.launch_url, null); assert.equal(none.download, null);
 });
 
 test("K6 질의가 없는 «앱에서 열기» 주소도 받는다(경계 — 정확히 그 경로)", () => {

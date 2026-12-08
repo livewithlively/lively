@@ -12,7 +12,8 @@ import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화�
 import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.js'; // #/welcome 처음 설정(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
-import { planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기까지, 앱에서는 환영 모달(이어서 정할 것)부터
+import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기 · 설치 · 앱 열기까지. 앱에서는 모달 없이 곧장 연결 화면
+import { renderConnectHub, type Hub } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
@@ -56,7 +57,6 @@ import { guideTabTitle, parseGuideRoute, renderGuideApp } from '../guide/app.js'
 import { renderWikiMain } from './wiki-main.js';   // #4233 [위키] 본문 목록(사이드 피크 · 우측 사이드바에 고정)
 import { wikiScopeOf } from '../lib/wiki-list.js';
 import { EMPTY_BOOK, closeSlot, closeTabGuests, openGuest, shownSlot, type GuestBook } from '../lib/aside-guests.js';   // #4233 손님 화면 장부(미리보기 = 연 탭 · 고정 문서 = 셸에 하나)
-import { renderConnect, renderConnectApp, renderConnectData } from './connect.js';
 import { renderPasswords } from './passwords.js';   // #5918 암호 관리
 import { mountPanes } from './panes.js';   // 프로젝트 = 세션 화면(#1719 원준 2026-08-20) — 칸으로 나뉜 도킹 화면 하나뿐이다.
 import { refreshDocks } from './pane-dock.js';   // #4443 — 곁칸 독의 설정·고정도 사람이 고른 것(서버 정본)이다
@@ -828,10 +828,11 @@ export async function bootV2(): Promise<void> {
   //  (전환 표식 wsSwitched 는 부팅 맨 앞에서 한 번 읽어 둔다 — 이 함수 머리 참조.)
   //  ★ #5965 — 앱 문. 가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다(v2/app-gate.ts).
   //   · 브라우저 + 아직 앱을 거치지 않은 사람 → 처음 설정으로 보내지 않고 **홈에 세운 뒤** 그 위에 모달을 띄워 잠근다.
-  //   · 앱 + 소개를 아직 안 넘긴 처음 오는 사람 → 홈 위에 소개 모달, 넘기면 처음 설정의 다음 장면으로.
+  //   · 앱 → 모달이 없다(2026-12-08 원준). 처음 오는 사람은 아래 종전 판정대로 곧장 처음 설정(#/welcome)으로 가고, 그 화면이
+  //     앱 문 대상에게는 연결 화면(처음 설정 모드)을 세운다 — 환영 모달 · 이름 · 파일 장면은 없다.
   //   문 상태는 계정 서버가 준다 — 한도(3.5초) 안에 못 읽으면 종전대로 간다(잠그지 않는다). 계정 체계가 없는 워크스페이스는 묻지 않는다.
   const gateBoot = await planAppGate();
-  const gateMode = wsSwitched && gateBoot.plan.mode === 'app-intro' ? 'none' : gateBoot.plan.mode;   // 전환해 온 부팅은 «처음» 이 아니다(#2171)
+  const gateMode = gateBoot.plan.mode;
   if (gateMode !== 'none') { if (boot && routeKey(boot) === 'raw:welcome') boot = null; }
   else if (!boot && !wsSwitched && state.me && state.me.first_run === true && !onboardingDone()) {
     boot = '#/welcome';
@@ -905,13 +906,11 @@ export async function bootV2(): Promise<void> {
   }
   //  #5965 «창은 하나» — 앱의 «이 컴퓨터 설정…»(트레이 · 메뉴)은 설정 창의 «이 컴퓨터» 를 연다. 다리가 없으면(브라우저 · 구 앱) 아무 일도 없다.
   onOpenComputerSettings(() => openMeModal({ tab: 'computer' }));
-  //  #5965 — 앱 문 모달. 셸이 다 선 뒤에 그 위로 띄운다(뒤 화면은 보이되 조작할 수 없다). 같은 안내 카드가 모달 안에 있으니 위의 자동 안내는 건너뛴다.
+  //  #5965 — 앱 문 모달. 셸이 다 선 뒤에 그 위로 띄운다(뒤 화면은 보이되 조작할 수 없다). 모달이 떠 있는 동안에는 위의 자동 안내를 건너뛴다.
   if (gateMode !== 'none') {
     startAppGate({
       gate: gateBoot.gate, plan: gateBoot.plan,
       shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
-      //  앱에서 소개를 넘겼다 → 처음 설정의 다음 장면으로(이름 → 파일 → AI 연결 → 외부 앱 연결). resume=1 은 «사람이 연 것» 으로 통과시키는 표식이다(#2171).
-      onAppIntroDone: () => { location.hash = '#/welcome?resume=1'; },
       onUnlock: () => { void maybeShowShareGuide(); },
     });
   }
@@ -1743,6 +1742,8 @@ async function renderRoute(tab: ShellTab): Promise<void> {
   frameTabs.delete(tab);   // 클래식 앱 액자를 그리는 갈래가 다시 적는다(고정 문서가 물러나는 화면)
   if ((tab as any).ob) { (tab as any).ob.destroy(); (tab as any).ob = null; }
    // 처음 설정 화면을 떠나면 읽기 타이머·사이드바 숨김을 푼다
+  //  #5965 연결 화면 — 같은 화면 안에서 칸만 바꾸는 이동(#/connect ↔ #/connect/<칸>)은 화면을 새로 짜지 않는다. 다른 화면으로 가면 걷는다.
+  if ((tab as any).hub && (tab.route.split('?')[0] || '').replace(/^#\//, '').split('/')[0] !== 'connect') { ((tab as any).hub as Hub).destroy(); (tab as any).hub = null; }
   if ((tab as any).askPage) { (tab as any).askPage.destroy(); (tab as any).askPage = null; }   // #5713 요청 화면의 목록 구독
   if ((tab as any).soloAsks) { (tab as any).soloAsks.destroy(); (tab as any).soloAsks = null; }   // #5713 팝아웃 창의 요청 카드
   const { segs, raw, params } = parseRoute(tab.route);
@@ -1919,11 +1920,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       // 목록과 앱 상세는 같은 라우트의 두 깊이 — seq 로 늦은 응답을 버린다(빠르게 오가면 옛 화면이 덮는다).
       //  #2556 — 밑줄로 시작하는 두 자리(_git·_db)는 앱이 아니라 «코드와 데이터»다. 앱 키가 될 수 없는 모양이라
       //   언젠가 같은 이름의 커넥터가 생겨도 서로 가리지 않는다.
+      //  #5965(2026-12-08) — 목록과 상세가 한 화면이다(왼쪽 칸 · 오른쪽 고른 칸의 연결). 주소의 둘째 마디가 고른 칸이다.
       const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
-      if (seg1 === '_git' || seg1 === '_db') await renderConnectData(tab.center, seg1);
-      else if (seg1) await renderConnectApp(tab.center, seg1);
-      else await renderConnect(tab.center);
-      if (seq !== tab.seq) return;
+      const hub = (tab as any).hub as Hub | null | undefined;
+      if (hub && hub.alive()) hub.select(seg1 || null);
+      else { hub?.destroy(); (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null }); }
     } else if (page === 'liv') {
       //  #4970 «리브 = 세션 하나» — 레일 [리브]·리브 알림이 여기로 온다. 리브 세션이 있으면 **그 세션 화면**으로 간다(보통 세션 화면 + 오른쪽 «리브» 칸).
       //   없으면 리브 화면(단독) — 지금 손볼 것 · 물음 · 외부 앱 연결 상태와 [리브와 대화 시작]. `?board=1` 이면 세션이 있어도 이 화면
@@ -1995,9 +1996,22 @@ async function renderRoute(tab: ShellTab): Promise<void> {
     } else if (page === 'welcome') {
       // 처음 설정(#1813) — 리브가 이름·무대·자료·AI 를 묻고 채팅으로 이어진다. 막1(이름)에서는 사이드바·탭 줄을 숨긴다(노션 p1).
       tab.center.replaceChildren();
+      markActive('liv');
+      //  #5965(2026-12-08) — 앱 문 대상(관리형 · 이 정책의 멤버십)의 처음 설정은 **연결 화면 하나** 다: 화면 전체 · 사이드바 없음.
+      //   이름 · 파일 · AI 연결 · 외부 앱 물음의 여러 장면 대신, AI 계정과 쓰던 앱을 한 화면에서 연결하고 [라이블리 시작하기] 로 끝낸다.
+      //   문 상태를 못 읽었거나 대상이 아니면(셀프호스트) 종전 처음 설정이 선다.
+      const gate = await appGateOnce();
+      if (seq !== tab.seq) return;
+      if (gate.state != null) {
+        const hubHost = el('div', { class: 'cnh-host' });
+        tab.center.append(hubHost);
+        root?.classList.add('ob-bare');
+        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', onDone: () => { void loadData().then(() => drawSide()); } });
+        (tab as any).ob = { destroy: () => { obHub.destroy(); root?.classList.remove('ob-bare'); } };
+        return;
+      }
       const host = el('div', { class: 'ob-root' });
       tab.center.append(host);
-      markActive('liv');
       (tab as any).ob = renderOnboarding(host, {
         onBare: (bare) => root?.classList.toggle('ob-bare', bare),
         onGhost: (on) => setObGhost(on),

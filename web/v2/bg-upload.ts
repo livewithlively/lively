@@ -177,7 +177,17 @@ function send(job: Job): Promise<SendResult> {
 
 /* ── 탭 닫기 경고 — 도는 동안만 · 브라우저에서만 ── */
 let guarded = false;
-const onBeforeUnload = (e: BeforeUnloadEvent): void => { e.preventDefault(); e.returnValue = ''; };
+/** 이 시각까지의 떠남은 묻지 않는다(bgUploadLeaveOnce). */
+let leaveOkUntil = 0;
+const onBeforeUnload = (e: BeforeUnloadEvent): void => {
+  if (Date.now() <= leaveOkUntil) { leaveOkUntil = 0; return; }
+  e.preventDefault(); e.returnValue = '';
+};
+/**
+ * 곧 일어날 **한 번의** 이동은 «탭을 닫는 것» 이 아니다 — 묻지 않는다(#5965). 앱 주소(lively://)로 가는 이동이 그렇다:
+ *  브라우저는 이동을 시작하며 beforeunload 를 부르지만 화면은 그대로 남고 올리기도 이어진다. 잠깐(기본 3초)만 열어 두고 한 번 쓰면 닫는다.
+ */
+export function bgUploadLeaveOnce(ms = 3000): void { leaveOkUntil = Date.now() + Math.max(0, ms); }
 /** 데스크톱 앱 안인가(preload 의 livelyDesktop). 앱에서는 경고를 걸지 않는다 — Electron 은 beforeunload 를 물어보지 않고 **조용히** 닫기를
  *  취소해서, 트레이 [종료]·업데이트 재시작이 아무 말 없이 안 먹는 앱이 된다(#5060). 앱 창은 닫아도 숨겨질 뿐이라 올리기가 이어진다. */
 const inDesktopApp = (): boolean => { try { return !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop; } catch (_) { return false; } };
