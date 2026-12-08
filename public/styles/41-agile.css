@@ -20,6 +20,7 @@
   --k: var(--d3-mint-ink); --p: var(--d3-red); --t: var(--d3-blue);
   --shadow: none; --pop: var(--d3-shadow-pop);
   --sr-knob: white;
+  --font: "Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif;   /* 01-base body 와 같은 글꼴 — font: 줄임형에 넣는다 */
   --r1: 6px; --r2: 10px; --r3: 14px;
   --fs-in: 15px;
   --ib: var(--lively-inset-bottom, 0px);
