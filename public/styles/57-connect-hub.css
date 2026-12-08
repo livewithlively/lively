@@ -107,7 +107,8 @@ a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
 /* 상세가 가진 «← 외부 앱 연결» 줄 — 띠가 그 일을 한다. */
 .cnh-detail .cn-back { display: none; }
 
-.cnh-run { flex: 1 1 auto; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(320px, .9fr) minmax(360px, 1.1fr); }
+/* 브라우저 칸을 더 넓게 — 사람이 로그인하는 자리다(#5965 · 세션은 한 줄 알림이면 된다). */
+.cnh-run { flex: 1 1 auto; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(320px, .7fr) minmax(420px, 1.3fr); }
 .cnh-run:has(> .cnh-web[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .cnh-term, .cnh-web { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .cnh-term > *, .cnh-web > * { flex: 1 1 auto; min-height: 0; }

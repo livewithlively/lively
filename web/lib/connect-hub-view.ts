@@ -267,7 +267,8 @@ export function connectWay(t: Pick<HubTile, 'kind'>, env: { aiOn: number; canDri
 /** 연결 세션에 넣을 말 — 앱 이름을 그대로 싣는다(세션의 연결 스킬이 그 앱의 길을 고른다). */
 export function connectSay(label: string): string {
   const name = String(label ?? '').trim();
-  return name ? `라이블리 liv-connect 스킬로 ${name} 연결 도와줘` : '라이블리 liv-connect 스킬로 외부 앱 연결 도와줘';
+  const how = '옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.';
+  return name ? `라이블리 liv-connect 스킬로 ${name} 연결해 줘. ${how}` : `라이블리 liv-connect 스킬로 외부 앱 연결 도와줘. ${how}`;
 }
 
 /**
