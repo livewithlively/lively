@@ -7,10 +7,16 @@
 // ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
 //  W1  부팅은 문 상태를 **처음 설정 자동 진입 판정보다 먼저** 읽는다 · 문이 서면 자동 진입 가지는 타지 않는다(같은 if 사슬)
 //  W2  문이 서는 부팅이 처음 설정 주소(#/welcome)로 왔으면 그 주소를 버린다(홈 위에 모달)
-//  W3  워크스페이스를 전환해 온 부팅 — 앱 소개는 띄우지 않는다. 브라우저의 잠금(web-lock)은 전환이어도 선다
+//  W3  브라우저의 잠금(web-lock)은 워크스페이스를 전환해 온 부팅에도 선다 — 부팅이 읽은 계획을 그대로 쓴다(앱에는 모달이 없어 가릴 것이 없다)
 //  W4  문이 서 있는 동안 자동 안내 카드 팝업은 건너뛴다 · 문이 풀리면 그때 띄운다
+//  U1  ★ 모달에서 «브라우저에서 사용» 을 고른 처음 오는 사람 → 처음 설정(#/welcome). U2 그 밖 → 홈 그대로 + 안내 카드
 //  W5  모달은 문이 설 때만 연다 · 잠금은 셸 뿌리의 inert 를 켜고 끈다(같은 값으로)
-//  W6  앱에서 소개를 넘기면 처음 설정을 «사람이 연 것» 으로(#/welcome?resume=1) 잇는다
+//  W6  앱에는 모달이 없다 — 앱 소개를 넘기는 콜백(onAppIntroDone)이 남아 있지 않다
+//  W8  처음 설정(#/welcome) — 문 상태를 읽어, 앱 문 대상이면 연결 화면(처음 설정 모드)을 세우고 셸을 민낯으로(사이드바 없음), 떠날 때 되돌린다.
+//      대상이 아니면 종전 처음 설정이 선다(같은 가지의 뒤쪽)
+//  W8b ★ 처음 설정을 끝내면(onDone) 그 자리에서 셸을 되돌린다 — 홈은 다른 탭 칸에서 열려 «떠날 때 걷기» 가 돌지 않는다(사이드바 없는 홈이 남던 결함)
+//  W9  [연결](#/connect · #/connect/<칸>) — 연결 화면(평상시 모드) 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다
+//  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
 //  M1  설정 목록 — 다리가 있을 때만 «이 컴퓨터» 가 끼고, 고급 설정 바로 앞이다. 없으면 종전 목록 그대로
 //  M2  그 칸은 처음 펼 때 앱에 묻는다(창을 열 때 묻지 않는다)
@@ -42,15 +48,45 @@ ok(/if \(gateMode !== 'none'\) \{[^\n]*\}\s*\n\s*else if \([^\n]*first_run === t
   "W1 ★ 문이 서면 처음 설정 자동 진입 가지를 타지 않는다(같은 if 사슬의 else)");
 ok(/if \(gateMode !== 'none'\) \{ if \(boot && routeKey\(boot\) === 'raw:welcome'\) boot = null; \}/.test(MAIN),
   "W2 문이 서는 부팅이 처음 설정 주소로 왔으면 그 주소를 버린다");
-ok(/const gateMode = wsSwitched && gateBoot\.plan\.mode === 'app-intro' \? 'none' : gateBoot\.plan\.mode;/.test(MAIN),
-  "W3 ★ 전환해 온 부팅에는 앱 소개만 건너뛴다 — 브라우저 잠금은 전환이어도 선다");
+ok(/const gateMode = gateBoot\.plan\.mode;/.test(MAIN) && !/app-intro/.test(MAIN),
+  "W3 ★ 브라우저 잠금은 전환이어도 선다 — 부팅이 읽은 계획을 그대로 쓴다(앱 소개라는 갈래가 남아 있지 않다)");
 ok(/\} else if \(gateMode === 'none'\) \{\s*\n\s*void maybeShowShareGuide\(\);/.test(MAIN), "W4 ★ 문이 서 있으면 자동 안내 카드 팝업을 건너뛴다");
 const call = (MAIN.match(/if \(gateMode !== 'none'\) \{\s*\n\s*startAppGate\(\{[\s\S]*?\n\s*\}\);\s*\n\s*\}/) || [""])[0];
 ok(call.length > 0 && (MAIN.match(/startAppGate\(/g) || []).length === 1, "W5 ★ 모달은 문이 설 때만 — 한 자리에서만 연다", (MAIN.match(/startAppGate\(/g) || []).length);
 ok(/gate: gateBoot\.gate, plan: gateBoot\.plan,/.test(call), "W5 모달은 부팅이 읽은 그 상태 · 그 계획으로 선다");
 ok(/lock: \(on\) => \{ root\?\.toggleAttribute\('inert', on\); root\?\.classList\.toggle\('apg-locked', on\); \}/.test(call), "W5 ★ 잠금은 셸 뿌리의 inert 를 같은 값으로 켜고 끈다");
-ok(/onUnlock: \(\) => \{ void maybeShowShareGuide\(\); \}/.test(call), "W4 문이 풀리면 미뤄 둔 안내 카드를 띄운다");
-ok(/onAppIntroDone: \(\) => \{ location\.hash = '#\/welcome\?resume=1'; \}/.test(call), "W6 ★ 앱에서 소개를 넘기면 처음 설정을 «사람이 연 것» 으로 잇는다");
+{
+  //  풀린 뒤 갈 곳 — «브라우저에서 사용» 을 고른 처음 오는 사람은 처음 설정으로, 나머지는 미뤄 둔 안내 카드.
+  const un = /onUnlock: \(why\) => \{([\s\S]*?)\n\s*\},/.exec(call);
+  ok(!!un, "W4 문이 풀릴 때의 콜백이 까닭(why)을 받는다");
+  const body = un ? un[1] : "";
+  //  갈 곳의 판정은 순수 함수(unlockDest — 표는 app-gate-rules.test.mjs U1~U5)다. 여기서는 그 함수에 부팅의 사실을 그대로 넘기는지만 본다.
+  ok(/const dest = unlockDest\(\{ why, firstRun: state\.me\?\.first_run === true, onboardingDone: onboardingDone\(\), hadBoot: gateHadBoot, wsSwitched \}\);/.test(body),
+    "U1 ★ 풀린 뒤 갈 곳을 unlockDest 에 묻는다 — 까닭 · 처음 여부 · 주소에 갈 화면이 있었나 · 워크스페이스 전환을 넘긴다");
+  ok(/if \(dest === 'welcome'\) \{ markWelcomeSeen\(\); location\.hash = '#\/welcome'; \}\s*\n\s*else void maybeShowShareGuide\(\);/.test(body),
+    "U1 · U2 · W4 처음 설정이면 #/welcome 으로, 그 밖은 그 자리에 두고 미뤄 둔 안내 카드를 띄운다");
+  //  U3 — «주소에 갈 화면이 있었나» 는 부팅이 갈 곳을 다 정한 뒤(이어 가던 대화까지 본 뒤) · 착지를 고르기 전에 한 번 적는다.
+  { const iLock = MAIN.indexOf("const lockSid = obLockSid();"), iHad = MAIN.indexOf("const gateHadBoot = !!boot;"), iLand = MAIN.indexOf("const landing = routeKey(");
+    ok(iLock > 0 && iHad > iLock && iLand > iHad && (MAIN.match(/const gateHadBoot = /g) || []).length === 1, "U3 ★ 주소에 갈 화면이 있었는지를 부팅 판정 뒤에 한 번 적어 둔다", [iLock, iHad, iLand]); }
+  ok(/import \{ unlockDest \} from '\.\.\/lib\/app-gate-rules\.js';/.test(MAIN), "U1 판정 함수를 규칙 파일에서 가져온다");
+}
+ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소개를 넘기는 콜백이 남아 있지 않다");
+{
+  const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
+  ok(wel.length > 200, "W8 처음 설정 가지를 읽었다(빈 글에 대고 통과하지 않는다)", wel.length);
+  const iGate = wel.indexOf("const gate = await appGateOnce();"), iHub = wel.indexOf("renderConnectHub(hubHost, { mode: 'onboarding'"), iOld = wel.indexOf("renderOnboarding(host, {");
+  ok(iGate > 0 && iHub > iGate && iOld > iHub, "W8 ★ 처음 설정은 문 상태를 먼저 읽고, 대상이면 연결 화면(처음 설정 모드) · 아니면 종전 처음 설정", `gate@${iGate} hub@${iHub} old@${iOld}`);
+  ok(/const gate = await appGateOnce\(\);\s*\n\s*if \(seq !== tab\.seq\) return;\s*\n\s*if \(gate\.state != null\) \{/.test(wel), "W8 ★ 기다리는 사이에 다른 화면으로 갔으면 그리지 않는다 · 대상 판정은 문 상태가 있나(null 이 아닌가)");
+  ok(/root\?\.classList\.add\('ob-bare'\);/.test(wel) && /\(tab as any\)\.ob = \{ destroy: \(\) => \{ obHub\.destroy\(\); root\?\.classList\.remove\('ob-bare'\); \} \};\s*\n\s*return;/.test(wel),
+    "W8 ★ 화면 전체를 쓴다(사이드바 없음) · 떠날 때 셸을 되돌린다 · 종전 처음 설정을 함께 세우지 않는다");
+  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', onDone: \(\) => \{ root\?\.classList\.remove\('ob-bare'\);/.test(wel),
+    "W8b ★ [라이블리 시작하기] 로 끝내면 그 자리에서 셸을 되돌린다 — 홈이 다른 탭 칸에서 열려도 사이드바가 돌아온다");
+  const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
+  ok(/if \(hub && hub\.alive\(\)\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null \}\); \}/.test(con),
+    "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
+  ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
+  ok(/if \(\(tab as any\)\.hub && [^\n]*!== 'connect'\) \{ \(\(tab as any\)\.hub as Hub\)\.destroy\(\); \(tab as any\)\.hub = null; \}/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다");
+}
 ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");
 
 // ── 설정 창 ──
@@ -68,6 +104,7 @@ ok(/secs\.some\(\(x\) => x\.key === opts\.tab\) \? opts\.tab : 'profile'|secs\.f
 
 // ── 화면 ──
 ok(/<link rel="stylesheet" href="\.\/styles\/56-app-gate\.css">/.test(HTML), "H1 화면이 문 모달의 스타일을 싣는다");
+ok(/<link rel="stylesheet" href="\.\/styles\/57-connect-hub\.css">/.test(HTML), "H3 화면이 연결 화면의 스타일을 싣는다");
 //  H2 — 모든 스타일시트는 한 화면에 같이 실린다. 문 모달의 클래스를 다른 시트가 쓰면 규칙이 서로 샌다
 //   (실측 2026-12-07: 에이전트 화면의 `.ag-back{width:32px;height:32px}` 를 받아 모달 뿌리가 32×48 로 쪼그라들고, 뒤 화면만 잠겨 아무것도 못 눌렀다).
 {

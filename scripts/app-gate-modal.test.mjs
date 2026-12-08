@@ -5,23 +5,41 @@
 //  뒤 화면을 잠갔나 · 어떤 요청이 나갔나 · 받기 주소가 열렸나 · 어디로 보냈나. 문구는 단언하지 않는다(장면은 data-step 으로 본다).
 //
 // ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
-//   M1  브라우저 잠금 — 뒤 화면 잠금을 건다 · 모달이 선다 · Esc 와 바깥 누르기로 닫히지 않는다 · 진행 줄 4걸음
+//   M1  브라우저 잠금 — 뒤 화면 잠금을 건다 · 모달이 선다 · Esc 와 바깥 누르기로 닫히지 않는다 · 걸음 점 4개(지금 걸음 하나)
 //   M2  초대 [건너뛰기] → 앱 받기 · 그 자리를 서버에 남긴다(gate.step=get)
 //   M3  초대 보내기 — 모양이 아닌 주소가 섞이면 한 건도 보내지 않는다 / 고치면 주소마다 초대 요청 1회(워크스페이스 id · 구성원 역할)
+//       보낸 뒤 — 주 단추는 하나(오른쪽 끝) · 누르면 또 보내지 않고 앱 받기로 간다
 //   M3b 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그만두면 보내지 않는다
-//   M4  [앱 받기] 를 눌러야 설치 안내로 간다 — 누르면 받기 주소가 한 번 열린다. 설치 안내는 «이제 할 일» 3줄 · 단추 2개([다시 받기] · [온보딩 이어서 하기])
-//       ★ 한 겹: 소개 카드(share-guide)가 없고, 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달) · 둘째 줄이 워크스페이스 이름을 말한다
-//   M5  [온보딩 이어서 하기] → 자리 저장(handoff · 장면 name) · «앱에서 열기» 주소로 보낸다 · 안내 카드 확인 표식은 남기지 않는다
-//   M6  [다시 받기] → 받기 주소를 한 번 더 연다 · 장면은 그대로 · 자리를 다시 남기지 않는다
-//   M7  앱 환영 모달 — 진행 줄이 없다 · «이어서 정할 것» 3줄 · 단추 1개 → 걷힌다 · 잠금을 푼다 · 다음 걸음 콜백 1회 · 주소는 옮기지 않는다
-//   M8  문이 닫힌 걸 보면(다시 물어) 스스로 풀린다 — 아직 대기면 그대로
-//   M9  초대할 수 없는 사람 — 진행 줄 3걸음(초대 없음)
+//   M4  [앱 받기] 를 눌러야 받는 중으로 간다 — 누르면 중계 주소(<받기 주소>/<os>?pid=<번호>)로 받기가 한 번 시작되고 자리(recv)가 남는다.
+//       받는 중: 받은 양 고리 + 파일 올리기 칸. 받은 양을 읽는 주소는 <진행 주소>?pid=<같은 번호>
+//   M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트 · 받은 양/전체가 보인다. 다 받으면 스스로 설치 안내로 가고 그 자리를 남긴다
+//   M4o 옛 계정 서버(중계 주소 없음) — 종전 받기 주소가 한 번 열린다 · 받은 양을 묻지 않는다 · «모름» 얼굴 · [다 받았어요] 가 앞에 선다 → 누르면 설치 안내
+//   M4s 받다가 끊김 — «멈춤» 얼굴 · [다시 받기] 가 앞에 선다 → 누르면 새 번호로 받기를 다시 시작한다
+//   M4u ★ 받는 동안 파일 올리기 — 고르면 올리기 요청이 나가고, 고른 수를 자리에 남긴다. 다 올라가면 «끝» 을 자리와 프로필에 남긴다
+//   M5  설치 안내 — 맥: «설치 창» 그림 하나 + 걸음 2줄(이 운영체제의 설치 파일을 말한다) · 단추 하나 + [다시 받기] 링크. [라이블리 열기] → 자리 저장(handoff) · **바로 여는 주소** 로 보낸다(«앱에서 열기» 화면이 아니다) · 잠금은 그대로
+//   M5w 윈도우 — 그림 없음 · 걸음 2줄(Setup 파일) · 맥의 말(.dmg · Applications)이 없다
+//       ★ 한 겹: 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달)
+//   M5o 옛 계정 서버(바로 여는 주소 없음) — 종전 «앱에서 열기» 화면으로 보낸다
+//   M5n 여는 주소가 하나도 없다 — 단추가 꺼져 있고 눌러도 보내지 않는다
+//   M6  앱에서 이어 하기 — [다시 열기] 는 한 번 더 보낸다 · [설치 방법 다시 보기] 는 설치 안내로 되돌아간다
+//   M7  받는 중에 나갔다가 다른 탭에서 이어 열었다(이 탭이 시작한 받기가 없다) — 설치 안내부터 선다
+//   M8  ★ 앱으로 들어온 것을 보면 «앱에서 열렸어요» 로 바뀐다 — 스스로 풀리지 않는다(앱에서 쓰게 한다). [브라우저에서 계속 쓰기] 를 눌러야 풀린다
+//       아직 대기면 그대로
+//   M9  초대할 수 없는 사람 — 걸음 점 3개(초대 없음)
+//   M11 ★ 앱 받기 얼굴의 [브라우저에서 사용] — 모달이 사라지고 잠금이 풀린다 · 풀림 콜백 1회(까닭 web) · 이 탭에 표식 · 받기 0회 · 진행 저장 0회 · 어디로도 보내지 않는다
+//   M11b 표식을 남길 수 없는 창(저장소가 던진다) — 그래도 풀린다(던지지 않는다)
+//   M12 ★ 앱 받기 얼굴의 [앱 열기](이미 설치) — 받기 0회 · 자리 handoff 저장 · 바로 여는 주소로 1회 · 잠금은 그대로
+//   M12n 여는 주소가 하나도 없다 — [앱 열기] 링크가 없다(브라우저 링크는 있다)
+//   M13 ★ 표식이 있는 탭의 부팅 판정 — 없음 · 진행(welcome)을 묻지 않는다 / 표식을 지우면 다시 잠근다
+//   M14 앱 여는 중 얼굴의 [브라우저에서 사용] — M11 과 같다
+//   M15 ★ 모든 얼굴(초대 · 받기 · 받는 중 · 설치 맥/윈도우 · 여는 중 · 열림)의 글과 읽어 주는 이름에 겹화살괄호가 없다
 //   M10 처음 설정을 더 나아간 사람의 자리 위에 얹는다(덮어쓰지 않는다)
 //   P1  계정 체계가 없는 워크스페이스 — 문 상태를 묻지 않는다 → 없음
 //   P2  브라우저 · 대기 · 관리자 → 잠금 · 초대
 //   P3  문 상태 조회 실패 → 없음(잠그지 않는다)
-//   P4  앱 · 처음 · 웹에서 설치 안내까지 옴(옛 장 번호 2) → 환영 모달
-//   P5  앱 · 처음 아님 → 없음(진행 · 프로필을 더 묻지 않는다)
+//   P4  ★ 앱 — 처음 오는 사람이어도 모달이 없다 · 진행을 더 묻지 않는다
+//   P5  앱 · 처음 아님 → 없음
+//   P6  읽어 둔 문 상태 — 읽힌 답은 다시 묻지 않고 쓴다 / «대상 아님» 으로 읽힌 답은 붙들지 않고 다시 묻는다
 //  크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -40,7 +58,7 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
 const CSS = ["01-base.css", "03-components.css", "54-share-guide.css", "56-app-gate.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "export { startAppGate, planAppGate } from './web/v2/app-gate.ts'; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { startAppGate, planAppGate, appGateOnce } from './web/v2/app-gate.ts'; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "AG", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -50,9 +68,25 @@ async function PAGE_MAIN() {
   const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
   const WS = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "디자인팀" };
   const OPEN = "https://app.example.test/get-app?ws=" + WS.id;
+  const LAUNCH = "https://app.example.test/app/open?ws=" + WS.id;
+  const DL = { base: "https://app.example.test/dl/desktop", progress: "https://app.example.test/dl/progress" };
+  //  운영체제는 맥으로 고정한다 — 시험을 도는 기계와 무관하게 같은 주소 · 같은 안내가 나와야 한다.
+  const MAC = ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36", "MacIntel"];
+  const WIN = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36", "Win32"];
+  let OS = MAC;
+  Object.defineProperty(navigator, "userAgent", { get: () => OS[0] });
+  Object.defineProperty(navigator, "platform", { get: () => OS[1] });
+  //  파일 올리기는 XHR 로 나간다 — 가짜로 받아 적는다(곧 200).
+  const puts = [];
+  let putDelay = 30;   // 올리기 한 건이 걸리는 시간(ms) — 행이 «올리는 중» 을 길게 잡을 때 늘린다
+  window.XMLHttpRequest = class {
+    open(m, u) { this.m = m; this.u = String(u); }
+    setRequestHeader() {}
+    send() { puts.push(this.m + " " + new URL(this.u, location.href).pathname + new URL(this.u, location.href).search); setTimeout(() => { this.status = 200; this.responseText = "{}"; this.onload && this.onload(); }, putDelay); }
+  };
   //  서버는 가짜 — 나간 요청을 적어 두고, 답은 행마다 갈아 끼운다.
   const calls = [];
-  const srv = { gate: { state: "pending", open_url: OPEN, workspace: WS, can_invite: true }, gateFail: false, progress: null, liv: {}, kind: "team" };
+  const srv = { gate: { state: "pending", open_url: OPEN, launch_url: LAUNCH, download: DL, workspace: WS, can_invite: true }, gateFail: false, progress: null, liv: {}, kind: "team" };
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
@@ -76,18 +110,25 @@ async function PAGE_MAIN() {
 
   const back = () => document.querySelector(".apg-back");
   const step = () => { const c = document.querySelector(".apg-card"); return c ? c.dataset.step : null; };
-  const stepNames = () => Array.from(document.querySelectorAll(".apg-steps li")).length;
-  const gate = (o) => Object.assign({ state: "pending", open_url: OPEN, workspace: WS, can_invite: true }, o || {});
+  const stepNames = () => Array.from(document.querySelectorAll(".apg-dots li")).length;
+  //  얼굴마다 화면 글 + 읽어 주는 이름 · 자리표시자를 모아 둔다(M15).
+  const faces = {};
+  const keep = (name) => { const c = document.querySelector(".apg-card"); if (c) faces[name] = c.textContent + " " + Array.from(c.querySelectorAll("[aria-label],[placeholder],[title]")).map((x) => (x.getAttribute("aria-label") || "") + (x.getAttribute("placeholder") || "") + (x.getAttribute("title") || "")).join(" "); };
+  const gate = (o) => Object.assign({ state: "pending", open_url: OPEN, launch_url: LAUNCH, download: DL, workspace: WS, can_invite: true }, o || {});
+  //  받은 양 — 계정 서버 대신 답한다. 행마다 갈아 끼운다(null = 못 읽음).
+  let dlAnswer = { state: "unknown", sent: 0, total: null };
   let cur = null;
   const start = (plan, o) => {
     if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } }
-    const log = { lock: [], go: [], appDone: 0, unlock: 0 };
+    const log = { lock: [], go: [], unlock: 0, why: [], dl: [], asked: [] };
     cur = AG.startAppGate(Object.assign({
       gate: gate(o && o.gate), plan,
       shell: { lock: (on) => log.lock.push(on) },
       go: (u) => log.go.push(u),
-      onAppIntroDone: () => { log.appDone++; },
-      onUnlock: () => { log.unlock++; },
+      download: (u) => log.dl.push(u),
+      readProgress: async (u) => { log.asked.push(u); return dlAnswer; },
+      progressEveryMs: 50,
+      onUnlock: (why) => { log.unlock++; log.why.push(why); },
     }));
     return log;
   };
@@ -100,7 +141,8 @@ async function PAGE_MAIN() {
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   back().dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); back().click();
   await sleep(20);
-  R.m1 = { lock: log.lock.slice(), modal: !!back(), ariaModal: back() && back().getAttribute("aria-modal"), step: step(), steps: stepNames(), current: document.querySelectorAll('.apg-steps [aria-current="step"]').length };
+  R.m1 = { lock: log.lock.slice(), modal: !!back(), ariaModal: back() && back().getAttribute("aria-modal"), step: step(), steps: stepNames(), current: document.querySelectorAll('.apg-dots [aria-current="step"]').length };
+  keep("invite");
 
   // M2 — 건너뛰기(두 단추 중 첫째)
   const n2 = posts("/api/ui/me/welcome/progress").length;
@@ -119,6 +161,9 @@ async function PAGE_MAIN() {
   R.m3.rows = document.querySelectorAll(".apg-sent li").length;
   R.m3.stepAfter = step();
   R.m3.boxAfter = box().value;
+  { const a = acts(); const last = a[a.length - 1]; R.m3.after = { buttons: a.length, primaries: a.filter((x) => x.classList.contains("btn-primary")).length, lastIsPrimary: last.classList.contains("btn-primary") };
+    const n3n = posts("/api/ui/me/workspaces/invite").length; last.click(); await sleep(40);
+    R.m3.after.step = step(); R.m3.after.sentMore = posts("/api/ui/me/workspaces/invite").length - n3n; }
 
   // M3b — 개인 워크스페이스: 확인창 → 그만두기
   srv.kind = "personal";
@@ -133,54 +178,204 @@ async function PAGE_MAIN() {
   R.m3b.step = step(); R.m3b.confirmGone = !document.querySelector(".ov-confirm");
   srv.kind = "team";
 
-  // M4 — 앱 받기 → 설치 안내
+  // M4 — 앱 받기 → 받는 중
+  sessionStorage.clear();
+  dlAnswer = { state: "starting", sent: 0, total: 220242487 };
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
   opened = 0;
   const items = () => Array.from(document.querySelectorAll(".apg-card .apg-next > li"));
   //  «모달 안의 모달» — 줄(li)과 그 안의 글 상자가 자기 테두리 · 그림자 · 바탕을 가지면 카드다(번호 동그라미는 뺀다).
-  const boxed = () => Array.from(document.querySelectorAll(".apg-card .apg-next li, .apg-card .apg-next li > div")).filter((x) => {
+  const boxed = () => Array.from(document.querySelectorAll(".apg-card .apg-next li, .apg-card .apg-next li > .apg-next-t, .apg-card .apg-art")).filter((x) => {
     const c = getComputedStyle(x);
     return c.boxShadow !== "none" || parseFloat(c.borderTopWidth) > 0 || parseFloat(c.borderLeftWidth) > 0 || (c.backgroundColor !== "rgba(0, 0, 0, 0)" && c.backgroundColor !== "transparent");
   }).length;
-  R.m4 = { before: { step: step(), guide: !!document.querySelector(".apg-card .sg-root"), items: items().length, buttons: acts().length } };
+  const ring = () => document.querySelector(".apg-card .apg-ring");
+  const face = () => { const r = ring(); return r ? { kind: r.dataset.face, now: r.getAttribute("aria-valuenow"), text: r.textContent.replace(/\s+/g, " ").trim() } : null; };
+  const act = (name) => document.querySelector('.apg-card [data-act="' + name + '"]');
+  const primaryAct = () => { const b = document.querySelector(".apg-acts .btn-primary"); return b ? b.dataset.act || null : null; };
+  const press = (name) => { const b = act(name); if (b) b.click(); return !!b; };
+  const pidOf = (u) => new URL(u).searchParams.get("pid");
+  R.m4 = { before: { step: step(), ring: !!ring(), buttons: acts().length } };
+  keep("get");
   const n4 = posts("/api/ui/me/welcome/progress").length;
-  acts()[0].click(); await sleep(40);
-  R.m4.after = { step: step(), guide: !!document.querySelector(".apg-card .sg-root"), items: items().length, buttons: acts().length, boxed: boxed(),
-    wsNamed: !!(items()[1] && items()[1].textContent.includes(WS.name)), focus: document.activeElement && document.activeElement.classList.contains("btn-primary"),
-    opened, saved: posts("/api/ui/me/welcome/progress").slice(n4) };
+  acts()[0].click(); await sleep(120);
+  R.m4.after = { step: step(), ring: !!ring(), upload: !!document.querySelector(".apg-card .apg-up .apg-up-drop"), buttons: acts().length,
+    dl: log.dl.slice(), legacyOpened: opened, asked: log.asked.slice(0, 1), saved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.state.gate), sceneSaved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.scene),
+    pidOk: log.dl.length === 1 && /^[A-Za-z0-9_-]{16,64}$/.test(pidOf(log.dl[0]) || ""), samePid: log.dl.length === 1 && log.asked.length > 0 && pidOf(log.dl[0]) === pidOf(log.asked[0]),
+    face0: face() };
 
-  // M5 — [온보딩 이어서 하기](둘째 단추)
-  const n5 = posts("/api/ui/me/welcome/progress").length, l5 = posts("/api/ui/me/liv-profile").length;
-  R.m5 = { mid: { go: log.go.slice() } };
-  acts()[1].click(); await sleep(80);
-  R.m5.end = { go: log.go.slice(), step: step(), marks: posts("/api/ui/me/liv-profile").slice(l5), saved: posts("/api/ui/me/welcome/progress").slice(n5),
-    link: (document.querySelector(".apg-acts a") || {}).href, modal: !!back(), lock: log.lock.slice() };
+  // M4r — 받은 양이 보이고, 다 받으면 설치 안내로
+  dlAnswer = { state: "sending", sent: 78 * 1024 * 1024, total: 210 * 1024 * 1024 };
+  await sleep(140);
+  keep("recv");
+  R.m4r = { mid: face(), stepMid: step() };
+  const n4r = posts("/api/ui/me/welcome/progress").length;
+  dlAnswer = { state: "done", sent: 210 * 1024 * 1024, total: 210 * 1024 * 1024 };
+  await sleep(120);
+  R.m4r.doneFace = step() === "recv" ? face() : null;
+  await sleep(900);
+  const askedAtInstall = log.asked.length;
+  await sleep(300);
+  R.m4r.end = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n4r).map((b) => b.state.gate), stillAsking: log.asked.length - askedAtInstall };
 
-  // M6 — [다시 받기](첫째 단추) — 저장된 설치 안내에서 시작(옛 장 번호가 실려 와도)
-  log = start({ mode: "web-lock", step: "intro", slide: 3 }); await sleep(30);
-  opened = 0;
-  const n6 = posts("/api/ui/me/welcome/progress").length;
-  R.m6 = { step0: step(), items: items().length };
-  acts()[0].click(); await sleep(30);
-  R.m6.after = { step: step(), opened, saved: posts("/api/ui/me/welcome/progress").length - n6, go: log.go.slice() };
-
-  // M7 — 앱 환영 모달
-  log = start({ mode: "app-intro" }); await sleep(30);
-  const n7 = posts("/api/ui/me/welcome/progress").length, l7 = posts("/api/ui/me/liv-profile").length;
-  R.m7 = { cls: back().className, where: back().dataset.in, steps: stepNames(), lock0: log.lock.slice(), items: items().length, buttons: acts().length, boxed: boxed(), guide: !!document.querySelector(".apg-card .sg-root") };
+  // M4u — 받는 동안 파일 올리기(받는 중 화면으로 되돌아가 본다)
+  sessionStorage.clear();
+  dlAnswer = { state: "sending", sent: 10, total: 100 };
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
   acts()[0].click(); await sleep(80);
-  R.m7.end = { modal: !!back(), lock: log.lock.slice(), appDone: log.appDone, go: log.go.slice(), marks: posts("/api/ui/me/liv-profile").length - l7, last: posts("/api/ui/me/welcome/progress").slice(n7).slice(-1)[0] };
-  cur = null;
+  const n4u = posts("/api/ui/me/welcome/progress").length, l4u = posts("/api/ui/me/liv-profile").length, x4u = puts.length;
+  document.querySelector('.apg-card [data-up="files"]').click(); await sleep(20);
+  const inp = Array.from(document.querySelectorAll('body > input[type="file"]')).pop();
+  const dt = new DataTransfer();
+  dt.items.add(new File(["가나다"], "회사소개.txt", { type: "text/plain" })); dt.items.add(new File(["x,y"], "매출.csv", { type: "text/csv" }));
+  if (inp) { inp.files = dt.files; inp.dispatchEvent(new Event("change")); }
+  await sleep(20);
+  R.m4u = { input: !!inp, firstSave: posts("/api/ui/me/welcome/progress").slice(n4u)[0], statEarly: (document.querySelector(".apg-up-stat") || {}).textContent || "" };
+  await sleep(400);
+  R.m4u.end = { puts: puts.slice(x4u), saves: posts("/api/ui/me/welcome/progress").slice(n4u).map((b) => ({ uploaded: b.state.uploaded, uploadDone: b.state.uploadDone, step: b.state.gate.step })),
+    marks: posts("/api/ui/me/liv-profile").slice(l4u), step: step(), stat: (document.querySelector(".apg-up-stat") || {}).textContent || "" };
 
-  // M8 — 다시 물어 닫힌 걸 보면 풀린다
+  // M4s — 받다가 끊김 → [다시 받기] 가 앞에 서고, 누르면 새 번호로
+  dlAnswer = { state: "aborted", sent: 5, total: 100 };
+  await sleep(150);
+  const askedStopped = log.asked.length;
+  await sleep(200);
+  R.m4s = { face: face(), primary: primaryAct(), stillAsking: log.asked.length - askedStopped, dl0: log.dl.slice() };
+  dlAnswer = { state: "sending", sent: 1, total: 100 };
+  act("again").click(); await sleep(120);
+  R.m4s.after = { dl: log.dl.slice(), newPid: log.dl.length === 2 && pidOf(log.dl[0]) !== pidOf(log.dl[1]), askedNew: pidOf(log.asked[log.asked.length - 1]) === pidOf(log.dl[log.dl.length - 1]), face: face(), step: step(), primary: primaryAct() };
+
+  // M4o — 옛 계정 서버(중계 주소 없음)
+  sessionStorage.clear();
+  log = start({ mode: "web-lock", step: "get" }, { gate: { download: null } }); await sleep(600);   // 종전 받기 주소를 묻는 시간(실패 → 받는 곳)
+  opened = 0;
+  acts()[0].click(); await sleep(150);
+  R.m4o = { step: step(), dl: log.dl.slice(), opened, asked: log.asked.length, face: face(), primary: primaryAct() };
+  const n4o = posts("/api/ui/me/welcome/progress").length;
+  act("next").click(); await sleep(40);
+  R.m4o.after = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n4o).map((b) => b.state.gate) };
+
+  // M5 — 설치 안내 → [라이블리 앱 열기]
+  log = start({ mode: "web-lock", step: "install" }); await sleep(30);
+  const n5 = posts("/api/ui/me/welcome/progress").length;
+  keep("install-mac");
+  R.m5 = { before: { step: step(), items: items().length, text: items().map((x) => x.textContent).join(" | "), buttons: acts().length, boxed: boxed(), guide: !!document.querySelector(".apg-card .sg-root"),
+    art: document.querySelectorAll('.apg-card .apg-art[data-art="dmg"] svg').length, again: !!act("again") && !act("again").closest(".apg-acts"),
+    primary: primaryAct(), focus: document.activeElement && document.activeElement.dataset.act, go: log.go.slice() } };
+  act("open").click(); await sleep(80);
+  R.m5.end = { go: log.go.slice(), step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n5).map((b) => ({ scene: b.scene, gate: b.state.gate })), modal: !!back(), lock: log.lock.slice(), unlock: log.unlock };
+
+  // M6 — 앱에서 이어 하기: [다시 열기] · [설치 방법 보기]
+  keep("handoff");
+  R.m6pre = { webLink: !!act("web"), primary: primaryAct() };
+  act("open").click(); await sleep(40);
+  R.m6 = { go: log.go.slice(), step: step() };
+  act("install").click(); await sleep(40);
+  R.m6.back = { step: step(), items: items().length };
+
+  // M5o — 옛 계정 서버(바로 여는 주소 없음)
+  log = start({ mode: "web-lock", step: "install" }, { gate: { launch_url: null } }); await sleep(30);
+  act("open").click(); await sleep(40);
+  R.m5o = { go: log.go.slice(), step: step() };
+  // M5n — 여는 주소가 하나도 없다
+  log = start({ mode: "web-lock", step: "install" }, { gate: { launch_url: null, open_url: null } }); await sleep(30);
+  R.m5n = { disabled: act("open").disabled };
+  act("open").click(); await sleep(40);
+  R.m5n.after = { go: log.go.slice(), step: step() };
+
+  // M5w — 윈도우의 설치 안내
+  OS = WIN;
+  log = start({ mode: "web-lock", step: "install" }); await sleep(30);
+  keep("install-win");
+  R.m5w = { step: step(), items: items().length, text: items().map((x) => x.textContent).join(" | "), art: document.querySelectorAll(".apg-card .apg-art").length, primary: primaryAct() };
+  OS = MAC;
+
+  // M11 — 앱 받기 얼굴의 [브라우저에서 사용]
+  sessionStorage.clear();
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+  opened = 0;
+  { const n11 = posts("/api/ui/me/welcome/progress").length;
+    press("web"); await sleep(40);
+    R.m11 = { modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, why: log.why.slice(), mark: sessionStorage.getItem("lively-apg-web"), dl: log.dl.length, legacyOpened: opened,
+      saved: posts("/api/ui/me/welcome/progress").length - n11, go: log.go.slice() }; }
+  cur = null;
+  // M13 — 표식이 있는 탭의 부팅 판정
+  { const w13 = gets("/api/ui/me/welcome");
+    const p13 = await AG.planAppGate();
+    R.m13 = { plan: p13.plan, gate: p13.gate.state, askedWelcome: gets("/api/ui/me/welcome") - w13 };
+    sessionStorage.removeItem("lively-apg-web");
+    R.m13.cleared = (await AG.planAppGate()).plan; }
+  // M11b — 표식을 남길 수 없는 창
+  { const oSet = Storage.prototype.setItem;
+    log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+    Storage.prototype.setItem = function () { throw new Error("blocked"); };
+    let threw = null; try { press("web"); } catch (e) { threw = String(e); }
+    Storage.prototype.setItem = oSet; await sleep(40);
+    R.m11b = { threw, modal: !!back(), unlock: log.unlock, mark: sessionStorage.getItem("lively-apg-web") }; }
+  cur = null;
+  // M12 — 앱 받기 얼굴의 [앱 열기](이미 설치)
+  sessionStorage.clear();
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+  opened = 0;
+  { const n12 = posts("/api/ui/me/welcome/progress").length;
+    press("open"); await sleep(60);
+    R.m12 = { dl: log.dl.length, legacyOpened: opened, go: log.go.slice(), step: step(), modal: !!back(), lock: log.lock.slice(), unlock: log.unlock,
+      saved: posts("/api/ui/me/welcome/progress").slice(n12).map((b) => ({ scene: b.scene, gate: b.state.gate })) }; }
+  // M14 — 앱 여는 중 얼굴의 [브라우저에서 사용]
+  { press("web"); await sleep(40);
+    R.m14 = { modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, why: log.why.slice(), mark: sessionStorage.getItem("lively-apg-web") };
+    //  [앱 열기] 뒤 1.5초에 문 상태를 한 번 묻게 돼 있다 — 닫혔으면 묻지 않아야 한다.
+    const g14 = gets("/api/ui/me/app-gate"); await sleep(1900);
+    R.m14.pollsAfter = gets("/api/ui/me/app-gate") - g14; }
+  cur = null; sessionStorage.clear();
+  // M16 — 올리는 중에 [브라우저에서 사용] 으로 닫았다 — 다 올라가면 «다 올렸다» 는 남는다(화면은 다시 잠기지 않는다)
+  dlAnswer = { state: "sending", sent: 10, total: 100 };
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+  press("get"); await sleep(80);
+  { const n16 = posts("/api/ui/me/welcome/progress").length, l16 = posts("/api/ui/me/liv-profile").length, x16 = puts.length;
+    putDelay = 500;
+    const pick16 = document.querySelector('.apg-card [data-up="files"]'); if (pick16) pick16.click(); await sleep(20);
+    const inp16 = Array.from(document.querySelectorAll('body > input[type="file"]')).pop();
+    const dt16 = new DataTransfer();
+    dt16.items.add(new File(["제품"], "제품소개-16.txt", { type: "text/plain" })); dt16.items.add(new File(["a,b"], "고객-16.csv", { type: "text/csv" }));
+    if (inp16) { inp16.files = dt16.files; inp16.dispatchEvent(new Event("change")); }
+    await sleep(20);
+    press("next"); await sleep(20);   // 설치 안내
+    press("open"); await sleep(20);   // 앱 여는 중
+    const atClose = { step: step(), marks: posts("/api/ui/me/liv-profile").slice(l16).length };
+    press("web"); await sleep(30);
+    const closed = { modal: !!back(), unlock: log.unlock };
+    await sleep(2500);
+    putDelay = 30;
+    R.m16 = { atClose, closed, marks: posts("/api/ui/me/liv-profile").slice(l16), puts: puts.length - x16,
+      saves: posts("/api/ui/me/welcome/progress").slice(n16).map((b) => ({ uploaded: b.state.uploaded, uploadDone: b.state.uploadDone, step: b.state.gate.step })),
+      modal: !!back(), lock: log.lock.slice(), unlock: log.unlock }; }
+  cur = null; sessionStorage.clear();
+  // M12n — 여는 주소가 하나도 없다
+  log = start({ mode: "web-lock", step: "get" }, { gate: { launch_url: null, open_url: null } }); await sleep(30);
+  R.m12n = { open: !!act("open"), web: !!act("web"), get: !!act("get") };
+
+  // M7 — 받는 중으로 저장돼 있는데 이 탭이 시작한 받기가 없다
+  sessionStorage.clear();
+  log = start({ mode: "web-lock", step: "recv" }); await sleep(60);
+  R.m7 = { step: step(), asked: log.asked.length, dl: log.dl.slice() };
+  if (cur) { cur.destroy(); cur = null; }
+
+  // M8 — 앱으로 들어온 것을 보면 «앱에서 열렸어요» — 눌러야 풀린다
   srv.gate = gate();
   log = start({ mode: "web-lock", step: "handoff" }); await sleep(30);
   const g8 = gets("/api/ui/me/app-gate");
   await sleep(9000);
-  R.m8 = { asked: gets("/api/ui/me/app-gate") - g8, stillLocked: !!back(), unlock0: log.unlock };
+  R.m8 = { asked: gets("/api/ui/me/app-gate") - g8, stepWait: step(), stillLocked: !!back(), unlock0: log.unlock };
   srv.gate = gate({ state: "done" });
   await sleep(9000);
-  R.m8.end = { modal: !!back(), lock: log.lock.slice(), unlock: log.unlock };
+  keep("opened");
+  R.m8.seen = { step: step(), modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, webLinks: document.querySelectorAll('.apg-card [data-act="web"]').length, others: document.querySelectorAll(".apg-card [data-act]").length, doneSteps: document.querySelectorAll(".apg-dots .apg-done").length, steps: stepNames() };
+  const g8b = gets("/api/ui/me/app-gate");
+  await sleep(9000);
+  R.m8.quiet = gets("/api/ui/me/app-gate") - g8b;
+  { const w = act("web"); if (w) w.click(); } await sleep(40);   // 단추가 없으면(스스로 걷혔다) 아래 행이 말한다
+  R.m8.end = { modal: !!back(), lock: log.lock.slice(), unlock: log.unlock, why: log.why.slice(), mark: sessionStorage.getItem("lively-apg-web") };
   cur = null; srv.gate = gate();
 
   // M9 — 초대할 수 없는 사람
@@ -188,7 +383,7 @@ async function PAGE_MAIN() {
   R.m9 = { steps: stepNames(), step: step() };
 
   // M10 — 더 나아간 진행 위에 얹는다(planAppGate 가 읽은 진행을 쓴다)
-  srv.progress = { at: "x", scene: "upload", state: { scene: "upload", name: "김하나", nameSet: true, uploaded: 2 } };
+  srv.progress = { at: "x", scene: "ai", state: { scene: "ai", name: "김하나", nameSet: true, uploaded: 2 } };
   const p10 = await AG.planAppGate();
   log = start(p10.plan); await sleep(20);
   const n10 = posts("/api/ui/me/welcome/progress").length;
@@ -204,21 +399,31 @@ async function PAGE_MAIN() {
   AG.state.me = { email: "me@example.test", first_run: true, workspace: { kind: "team", hub_url: "https://app.example.test" } };
   // P2
   R.p2 = { plan: (await AG.planAppGate()).plan };
+  // P6 — 읽힌 답은 다시 묻지 않는다
+  g = gets("/api/ui/me/app-gate");
+  const once1 = await AG.appGateOnce(), once2 = await AG.appGateOnce();
+  R.p6 = { asked: gets("/api/ui/me/app-gate") - g, state: once1.state, launch: once1.launch_url, download: once2.download };
   // P3
   srv.gateFail = true;
   R.p3 = { plan: (await AG.planAppGate()).plan };
+  //  못 읽은 답(대상 아님)은 붙들지 않는다 — 다시 물어 읽히면 그 답을 쓴다
   srv.gateFail = false;
-  // P4 — 앱 안
+  g = gets("/api/ui/me/app-gate");
+  R.p6.retry = { state: (await AG.appGateOnce()).state, asked: gets("/api/ui/me/app-gate") - g };
+  // P4 — 앱 안 · 처음 오는 사람
   window.livelyDesktop = {};
   srv.gate = gate({ state: "done" });
   srv.progress = { at: "x", scene: "intro", state: { scene: "intro", gate: { step: "intro", slide: 2 } } };
-  R.p4 = { plan: (await AG.planAppGate()).plan };
+  const w4 = gets("/api/ui/me/welcome");
+  const p4 = await AG.planAppGate();
+  R.p4 = { plan: p4.plan, gate: p4.gate.state, more: gets("/api/ui/me/welcome") - w4, pending: (srv.gate = gate(), (await AG.planAppGate()).plan) };
   // P5 — 앱 · 처음 아님
   AG.state.me.first_run = false;
   const w5 = gets("/api/ui/me/welcome"), l5b = gets("/api/ui/me/liv-profile");
   R.p5 = { plan: (await AG.planAppGate()).plan, more: gets("/api/ui/me/welcome") - w5 + gets("/api/ui/me/liv-profile") - l5b };
   delete window.livelyDesktop;
 
+  R.faces = faces;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -235,13 +440,15 @@ assert.ok(!R.fatal, R.fatal);
 
 const WS_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const OPEN = `https://app.example.test/get-app?ws=${WS_ID}`;
+const LAUNCH = `https://app.example.test/app/open?ws=${WS_ID}`;
+const DL_BASE = "https://app.example.test/dl/desktop", DL_PROGRESS = "https://app.example.test/dl/progress";
 
 t("M1 ★ 브라우저 잠금 — 뒤 화면을 잠그고 모달이 선다. Esc · 바깥 누르기로 닫히지 않는다", () => {
   assert.deepEqual(R.m1.lock, [true], "★ 뒤 화면 잠금을 걸지 않았다(또는 풀었다)");
   assert.equal(R.m1.modal, true, "★ Esc/바깥 누르기에 모달이 닫혔다");
   assert.equal(R.m1.ariaModal, "true");
   assert.equal(R.m1.step, "invite");
-  assert.equal(R.m1.steps, 4); assert.equal(R.m1.current, 1);
+  assert.equal(R.m1.steps, 4, "걸음 점이 4개가 아니다"); assert.equal(R.m1.current, 1);
 });
 t("M2 초대 [건너뛰기] → 앱 받기로 가고, 그 자리를 서버에 남긴다", () => {
   assert.equal(R.m2.step, "get");
@@ -259,80 +466,193 @@ t("M3 ★ 초대 — 모양이 아닌 주소가 섞이면 한 건도 보내지 �
   assert.equal(R.m3.rows, 2, "보낸 주소가 화면에 남지 않는다");
   assert.equal(R.m3.stepAfter, "invite", "보낸 뒤 스스로 넘어가 버린다 — 더 초대할 수 있어야 한다");
   assert.equal(R.m3.boxAfter, "", "보낸 주소가 칸에 남아 다시 보내게 된다");
+  //  보낸 뒤 — 주 단추는 하나, 오른쪽 끝이고, 누르면 (또 보내지 않고) 앱 받기로 간다
+  assert.deepEqual(R.m3.after, { buttons: 2, primaries: 1, lastIsPrimary: true, step: "get", sentMore: 0 });
 });
 t("M3b ★ 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그만두면 보내지 않는다", () => {
   assert.equal(R.m3b.confirm, true, "★ 확인 없이 팀 워크스페이스로 바뀔 초대를 보낸다");
   assert.equal(R.m3b.sent, 0, "★ 그만뒀는데 보냈다");
   assert.equal(R.m3b.step, "invite"); assert.equal(R.m3b.confirmGone, true);
 });
-t("M4 ★ [앱 받기] 를 눌러야 설치 안내로 간다 — 누르면 받기 주소가 한 번 열리고, «이제 할 일» 3줄과 단추 둘이 선다", () => {
-  assert.deepEqual(R.m4.before, { step: "get", guide: false, items: 0, buttons: 1 });
-  assert.equal(R.m4.after.step, "intro");
-  assert.equal(R.m4.after.items, 3, `«이제 할 일» 줄 수: ${R.m4.after.items}`);
-  assert.equal(R.m4.after.buttons, 2, "[다시 받기] · [온보딩 이어서 하기] 가 아니다");
-  assert.equal(R.m4.after.focus, true, "초점이 [온보딩 이어서 하기] 에 있지 않다");
-  assert.equal(R.m4.after.wsNamed, true, "둘째 줄이 들어갈 워크스페이스를 말하지 않는다");
-  assert.equal(R.m4.after.opened, 1, `받기 주소가 열린 횟수: ${R.m4.after.opened}`);
-  assert.deepEqual(R.m4.after.saved.map((b) => b.state.gate), [{ step: "intro", slide: 0 }]);
+t("M4 ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 중계 주소로 받기가 한 번 시작되고, 받은 양 고리와 파일 올리기 칸이 선다", () => {
+  assert.deepEqual(R.m4.before, { step: "get", ring: false, buttons: 1 });
+  assert.equal(R.m4.after.step, "recv");
+  assert.equal(R.m4.after.dl.length, 1, `받기를 시작한 횟수: ${R.m4.after.dl.length}`);
+  assert.ok(R.m4.after.dl[0].startsWith(`${DL_BASE}/mac?pid=`), `★ 중계 주소가 아니다: ${R.m4.after.dl[0]}`);
+  assert.equal(R.m4.after.pidOk, true, "진행 번호가 계정 서버가 받는 꼴이 아니다");
+  assert.equal(R.m4.after.legacyOpened, 0, "중계로 받는데 종전 받기 주소도 열었다(두 번 받는다)");
+  assert.ok(R.m4.after.asked[0] && R.m4.after.asked[0].startsWith(`${DL_PROGRESS}?pid=`), `받은 양을 읽는 주소: ${R.m4.after.asked[0]}`);
+  assert.equal(R.m4.after.samePid, true, "★ 받기와 받은 양 읽기의 번호가 다르다 — 남의(없는) 받기를 읽는다");
+  assert.equal(R.m4.after.ring, true); assert.equal(R.m4.after.upload, true, "★ 받는 동안 파일을 올릴 칸이 없다");
+  assert.equal(R.m4.after.buttons, 2);
+  assert.deepEqual(R.m4.after.saved, [{ step: "recv", slide: 0 }]);
+  assert.deepEqual(R.m4.after.sceneSaved, ["name"]);
+  assert.equal(R.m4.after.face0.kind, "progress"); assert.equal(R.m4.after.face0.now, "0");
 });
-t("M4b ★ 한 겹 — 설치 안내에 소개 카드(share-guide)가 없고, 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달이 아니다)", () => {
-  assert.equal(R.m4.after.guide, false, "★ 라이블리 소개 카드가 아직 모달 안에 선다");
-  assert.equal(R.m4.after.boxed, 0, `★ 테두리 · 그림자 · 바탕을 가진 줄: ${R.m4.after.boxed}`);
+t("M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트와 받은 양/전체가 보이고, 다 받으면 스스로 설치 안내로 간다", () => {
+  assert.equal(R.m4r.stepMid, "recv");
+  assert.equal(R.m4r.mid.kind, "progress");
+  assert.equal(R.m4r.mid.now, "37", `퍼센트: ${R.m4r.mid.now}`);
+  assert.match(R.m4r.mid.text, /37%/); assert.match(R.m4r.mid.text, /78 MB \/ 210 MB/);
+  assert.ok(R.m4r.doneFace === null || R.m4r.doneFace.now === "100", "다 받았는데 100 이 아니다");
+  assert.equal(R.m4r.end.step, "install", "★ 다 받았는데 설치 안내로 넘어가지 않는다");
+  assert.deepEqual(R.m4r.end.saved, [{ step: "install", slide: 0 }]);
+  assert.equal(R.m4r.end.stillAsking, 0, "설치 안내로 간 뒤에도 받은 양을 계속 묻는다");
 });
-t("M5 ★ [온보딩 이어서 하기] → 자리(앱에서 이어 하기) 저장 · «앱에서 열기» 로 보낸다 · 안내 카드 확인 표식은 남기지 않는다", () => {
-  assert.deepEqual(R.m5.mid.go, [], "★ 누르기 전에 이미 보냈다");
-  assert.deepEqual(R.m5.end.go, [OPEN], "★ «앱에서 열기» 주소로 보내지 않았다");
-  assert.deepEqual(R.m5.end.marks, [], "보지 않은 안내 카드를 봤다고 적는다");
-  assert.equal(R.m5.end.saved.length, 1);
-  assert.equal(R.m5.end.saved[0].scene, "name");
-  assert.deepEqual(R.m5.end.saved[0].state.gate, { step: "handoff", slide: 0 });
+t("M4u ★ 받는 동안 파일 올리기 — 고른 파일마다 올리기 요청이 나가고, 고른 수와 «다 올라갔다» 를 서버에 남긴다", () => {
+  assert.equal(R.m4u.input, true, "파일 고르기가 입력 칸을 세우지 않는다");
+  assert.equal(R.m4u.firstSave.state.uploaded, 2); assert.equal(R.m4u.firstSave.state.uploadDone, false, "올리기 전에 끝났다고 적는다");
+  assert.equal(R.m4u.end.puts.length, 2, `올리기 요청 수: ${R.m4u.end.puts.length}`);
+  for (const p of R.m4u.end.puts) assert.match(p, /^PUT \/api\/ui\/terminal\/browse\/file\?root=personal&path=uploads%2F/, p);
+  const last = R.m4u.end.saves[R.m4u.end.saves.length - 1];
+  assert.deepEqual(last, { uploaded: 2, uploadDone: true, step: "recv" }, "★ 다 올라갔는데 그 사실을 자리에 남기지 않는다(앱의 연결 화면이 못 읽는다)");
+  assert.deepEqual(R.m4u.end.marks, [{ upload_done: true }], "정리(리브)가 기다리는 «다 올렸다» 를 한 번 남겨야 한다");
+  assert.equal(R.m4u.end.step, "recv", "올리는 것이 장면을 바꾼다");
+  assert.ok(R.m4u.statEarly.trim().length > 0 && R.m4u.end.stat.trim().length > 0, "올리는 중 · 올린 뒤에 아무 말이 없다");
+  assert.notEqual(R.m4u.statEarly, R.m4u.end.stat, "다 올라간 뒤에도 «올리는 중» 이라고 말한다");
+});
+t("M4s ★ 받다가 끊기면 «멈춤» — [다시 받기] 가 앞에 서고, 누르면 새 번호로 다시 받는다", () => {
+  assert.equal(R.m4s.face.kind, "stopped"); assert.equal(R.m4s.face.now, null);
+  assert.equal(R.m4s.primary, "again");
+  assert.equal(R.m4s.stillAsking, 0, "끊긴 받기를 계속 묻는다");
+  assert.equal(R.m4s.after.dl.length, R.m4s.dl0.length + 1, "다시 받기가 받기를 시작하지 않았다");
+  assert.equal(R.m4s.after.newPid, true, "★ 같은 번호로 다시 받는다 — 끊긴 기록과 섞인다");
+  assert.equal(R.m4s.after.askedNew, true, "새 받기의 번호로 묻지 않는다");
+  assert.equal(R.m4s.after.face.kind, "progress"); assert.equal(R.m4s.after.step, "recv");
+  assert.notEqual(R.m4s.after.primary, "again");
+});
+t("M4o ★ 옛 계정 서버(중계 주소 없음) — 종전대로 받고, 받은 양은 모른다고 말하고, 사람이 [다 받았어요] 로 넘어간다", () => {
+  assert.equal(R.m4o.step, "recv");
+  assert.deepEqual(R.m4o.dl, [], "중계 주소가 없는데 중계로 받으려 했다");
+  assert.equal(R.m4o.opened, 1, `종전 받기 주소가 열린 횟수: ${R.m4o.opened}`);
+  assert.equal(R.m4o.asked, 0, "읽을 곳이 없는데 받은 양을 묻는다");
+  assert.equal(R.m4o.face.kind, "blind"); assert.equal(R.m4o.face.now, null, "모르는데 퍼센트를 말한다");
+  assert.equal(R.m4o.primary, "next", "★ 받은 양을 모를 때 넘어갈 단추가 앞에 서지 않는다 — 사람이 갇힌다");
+  assert.equal(R.m4o.after.step, "install");
+  assert.deepEqual(R.m4o.after.saved, [{ step: "install", slide: 0 }]);
+});
+t("M5 ★ 설치 안내(맥) — «설치 창» 그림 하나 · 걸음 2줄 · 단추 하나. [라이블리 열기] 는 계정 서버 화면이 아니라 바로 여는 주소로 보낸다", () => {
+  assert.equal(R.m5.before.step, "install"); assert.equal(R.m5.before.items, 2, "걸음이 두 줄이 아니다(세 번째는 단추다)"); assert.equal(R.m5.before.buttons, 1);
+  assert.equal(R.m5.before.art, 1, "★ 맥인데 설치 창 그림이 없다"); assert.equal(R.m5.before.again, true, "[다시 받기] 가 글 속의 링크가 아니다");
+  assert.match(R.m5.before.text, /\.dmg/, "맥인데 맥 설치 파일을 말하지 않는다"); assert.match(R.m5.before.text, /Applications/); assert.doesNotMatch(R.m5.before.text, /\.exe|Setup/);
+  assert.equal(R.m5.before.primary, "open"); assert.equal(R.m5.before.focus, "open", "초점이 [라이블리 앱 열기] 에 있지 않다");
+  assert.deepEqual(R.m5.before.go, [], "★ 누르기 전에 이미 보냈다");
+  assert.deepEqual(R.m5.end.go, [LAUNCH], "★ 바로 여는 주소로 보내지 않았다(«앱에서 열기» 화면을 거친다)");
+  assert.deepEqual(R.m5.end.saved, [{ scene: "name", gate: { step: "handoff", slide: 0 } }]);
   assert.equal(R.m5.end.step, "handoff");
-  assert.equal(R.m5.end.link, OPEN, "돌아온 사람이 누를 [앱 열기] 가 그 주소가 아니다");
   assert.equal(R.m5.end.modal, true, "보낸 뒤 잠금이 풀렸다 — 앱을 거치기 전이다");
-  assert.deepEqual(R.m5.end.lock, [true]);
+  assert.deepEqual(R.m5.end.lock, [true]); assert.equal(R.m5.end.unlock, 0);
 });
-t("M6 [다시 받기] → 받기 주소를 한 번 더 연다 · 설치 안내에 그대로 · 자리를 다시 남기지 않는다(옛 장 번호가 실려 와도 같은 화면)", () => {
-  assert.equal(R.m6.step0, "intro"); assert.equal(R.m6.items, 3);
-  assert.deepEqual(R.m6.after, { step: "intro", opened: 1, saved: 0, go: [] });
+t("M5b ★ 한 겹 — 설치 안내에 소개 카드(share-guide)가 없고, 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달이 아니다)", () => {
+  assert.equal(R.m5.before.guide, false, "★ 라이블리 소개 카드가 모달 안에 선다");
+  assert.equal(R.m5.before.boxed, 0, `★ 테두리 · 그림자 · 바탕을 가진 줄: ${R.m5.before.boxed}`);
 });
-t("M7 ★ 앱 환영 모달 — 진행 줄이 없고 «이어서 정할 것» 3줄 · 단추 하나. 누르면 걷히며 잠금을 풀고 다음 걸음을 부른다. 주소는 옮기지 않는다", () => {
-  assert.equal(R.m7.where, "app", "앱 안의 모달이 제 자리(앱)를 표시하지 않는다");
-  assert.equal(R.m7.steps, 0);
-  assert.equal(R.m7.items, 3); assert.equal(R.m7.buttons, 1);
-  assert.equal(R.m7.guide, false, "★ 라이블리 소개 카드가 앱 모달에 선다"); assert.equal(R.m7.boxed, 0);
-  assert.deepEqual(R.m7.lock0, [true]);
-  assert.equal(R.m7.end.marks, 0, "보지 않은 안내 카드를 봤다고 적는다");
-  assert.equal(R.m7.end.modal, false, "★ 넘겼는데 모달이 남아 있다");
-  assert.deepEqual(R.m7.end.lock, [true, false], "★ 잠금을 풀지 않았다");
-  assert.equal(R.m7.end.appDone, 1);
-  assert.deepEqual(R.m7.end.go, [], "앱에서 «앱에서 열기» 로 보낸다");
-  assert.deepEqual(R.m7.end.last.state.gate, { step: "handoff", slide: 0 });
+t("M5w 설치 안내(윈도우) — 그림 없이 걸음 2줄, 맥의 말이 없다", () => {
+  assert.equal(R.m5w.step, "install"); assert.equal(R.m5w.items, 2); assert.equal(R.m5w.art, 0, "윈도우인데 맥의 설치 창 그림이 선다");
+  assert.match(R.m5w.text, /Setup/); assert.doesNotMatch(R.m5w.text, /\.dmg|Applications/);
+  assert.equal(R.m5w.primary, "open");
 });
-t("M8 ★ 문이 닫힌 걸 보면 스스로 풀린다 — 아직 대기면 그대로다", () => {
+t("M5o 옛 계정 서버(바로 여는 주소 없음) — 종전 «앱에서 열기» 화면으로 보낸다", () => {
+  assert.deepEqual(R.m5o.go, [OPEN]); assert.equal(R.m5o.step, "handoff");
+});
+t("M5n 여는 주소가 하나도 없으면 단추가 꺼져 있고, 눌러도 어디로도 보내지 않는다", () => {
+  assert.equal(R.m5n.disabled, true);
+  assert.deepEqual(R.m5n.after, { go: [], step: "install" });
+});
+t("M6 앱 여는 중 — [다시 열기] 는 한 번 더 보내고, [설치 방법 보기] 는 설치 안내로 되돌아간다", () => {
+  assert.deepEqual(R.m6.go, [LAUNCH, LAUNCH]); assert.equal(R.m6.step, "handoff");
+  assert.deepEqual(R.m6.back, { step: "install", items: 2 });
+  assert.equal(R.m6pre.webLink, true, "여는 중 얼굴에 [브라우저에서 사용] 이 없다");
+});
+t("M7 받는 중에 나갔다가 다른 탭에서 이어 열었다 — 받은 양을 알 길이 없으니 설치 안내부터 선다(받기를 다시 시작하지 않는다)", () => {
+  assert.deepEqual(R.m7, { step: "install", asked: 0, dl: [] });
+});
+t("M8 ★ 앱으로 들어온 것을 보면 «앱에서 열렸습니다» 로 바뀐다 — 스스로 풀리지 않고, [브라우저에서 계속 사용] 을 눌러야 풀린다", () => {
   assert.ok(R.m8.asked >= 1, "문 상태를 다시 묻지 않는다");
-  assert.equal(R.m8.stillLocked, true, "★ 아직 대기인데 풀렸다");
-  assert.equal(R.m8.unlock0, 0);
-  assert.equal(R.m8.end.modal, false, "★ 문이 닫혔는데 잠금이 남아 있다");
-  assert.deepEqual(R.m8.end.lock, [true, false]);
-  assert.equal(R.m8.end.unlock, 1);
+  assert.equal(R.m8.stepWait, "handoff", "★ 아직 대기인데 바뀌었다"); assert.equal(R.m8.stillLocked, true); assert.equal(R.m8.unlock0, 0);
+  assert.equal(R.m8.seen.step, "opened", "★ 문이 닫혔는데 그대로 기다리고 있다");
+  assert.equal(R.m8.seen.modal, true, "★ 앱에서 열리자마자 브라우저 화면을 내줬다(앱에서 쓰게 하지 않는다)");
+  assert.deepEqual(R.m8.seen.lock, [true]); assert.equal(R.m8.seen.unlock, 0);
+  assert.equal(R.m8.seen.webLinks, 1); assert.equal(R.m8.seen.others, 1, "열린 뒤 얼굴에 다른 단추가 남아 있다");
+  assert.equal(R.m8.seen.doneSteps, R.m8.seen.steps, "진행 줄이 다 끝난 것으로 보이지 않는다");
+  assert.equal(R.m8.quiet, 0, "열린 것을 본 뒤에도 문 상태를 계속 묻는다");
+  assert.equal(R.m8.end.modal, false, "★ 눌렀는데 잠금이 남아 있다");
+  assert.deepEqual(R.m8.end.lock, [true, false]); assert.equal(R.m8.end.unlock, 1);
+  assert.deepEqual(R.m8.end.why, ["opened"], "앱을 거친 뒤 푼 것인데 까닭이 다르다(처음 설정으로 잘못 보낸다)");
+  assert.equal(R.m8.end.mark, null, "앱을 거친 사람에게 «브라우저에서 사용» 표식을 남겼다");
 });
-t("M9 초대할 수 없는 사람의 진행 줄에는 초대가 없다(3걸음)", () => {
+t("M9 초대할 수 없는 사람의 걸음 점에는 초대가 없다(3개)", () => {
   assert.equal(R.m9.steps, 3); assert.equal(R.m9.step, "get");
+});
+t("M11 ★ [브라우저에서 사용] — 모달이 사라지고 잠금이 풀린다. 받기 · 진행 저장 · 이동은 일어나지 않고 이 탭에 표식이 남는다", () => {
+  assert.equal(R.m11.modal, false, "★ 눌렀는데 모달이 남아 있다");
+  assert.deepEqual(R.m11.lock, [true, false], "★ 뒤 화면 잠금을 풀지 않았다");
+  assert.equal(R.m11.unlock, 1); assert.deepEqual(R.m11.why, ["web"]);
+  assert.equal(R.m11.mark, "1", "★ 이 탭에 표식이 없다 — 새로 고치면 다시 잠긴다");
+  assert.equal(R.m11.dl, 0, "받기를 시작했다"); assert.equal(R.m11.legacyOpened, 0);
+  assert.equal(R.m11.saved, 0, "★ 서버의 자리를 바꿨다(다른 기기 · 앱에서 이어야 한다)");
+  assert.deepEqual(R.m11.go, []);
+});
+t("M11b 표식을 남길 수 없는 창에서도 던지지 않고 풀린다", () => {
+  assert.equal(R.m11b.threw, null, R.m11b.threw); assert.equal(R.m11b.modal, false); assert.equal(R.m11b.unlock, 1); assert.equal(R.m11b.mark, null);
+});
+t("M12 ★ [앱 열기](이미 설치) — 받지 않고 곧장 연다: 자리 handoff · 바로 여는 주소로 한 번 · 잠금은 그대로", () => {
+  assert.equal(R.m12.dl, 0, "★ 이미 설치한 사람인데 받기를 시작했다"); assert.equal(R.m12.legacyOpened, 0);
+  assert.deepEqual(R.m12.go, [LAUNCH]); assert.equal(R.m12.step, "handoff");
+  assert.deepEqual(R.m12.saved, [{ scene: "name", gate: { step: "handoff", slide: 0 } }]);
+  assert.equal(R.m12.modal, true); assert.deepEqual(R.m12.lock, [true]); assert.equal(R.m12.unlock, 0);
+});
+t("M12n 여는 주소가 하나도 없으면 [앱 열기] 링크가 없다(받기와 브라우저 링크는 있다)", () => {
+  assert.deepEqual(R.m12n, { open: false, web: true, get: true });
+});
+t("M13 ★ 표식이 있는 탭은 부팅 때 잠그지 않고 진행을 묻지 않는다 — 표식을 지우면 다시 잠근다", () => {
+  assert.deepEqual(R.m13.plan, { mode: "none" }, "★ «브라우저에서 사용» 을 골랐는데 새로 고치자 다시 잠겼다");
+  assert.equal(R.m13.gate, "pending", "문 상태가 바뀌었다(서버는 그대로여야 한다)");
+  assert.equal(R.m13.askedWelcome, 0);
+  assert.deepEqual(R.m13.cleared, { mode: "web-lock", step: "invite" });
+});
+t("M16 ★ 올리는 중에 [브라우저에서 사용] 으로 닫았다 — 다 올라가면 «다 올렸다» 를 남긴다. 화면은 다시 잠기지 않는다", () => {
+  assert.equal(R.m16.atClose.step, "handoff", "닫기 전 자리");
+  assert.equal(R.m16.atClose.marks, 0, "닫기 전에 이미 다 올라갔다 — 이 행이 아무것도 재지 않는다");
+  assert.equal(R.m16.closed.modal, false); assert.equal(R.m16.closed.unlock, 1);
+  assert.equal(R.m16.puts, 2, `올리기 요청 수: ${R.m16.puts}`);
+  assert.deepEqual(R.m16.marks, [{ upload_done: true }], "★ 닫힌 뒤 다 올라갔는데 정리(리브)가 기다리는 신호를 남기지 않는다");
+  assert.deepEqual(R.m16.saves[R.m16.saves.length - 1], { uploaded: 2, uploadDone: true, step: "handoff" }, "★ 자리를 바꿨거나 «다 올라갔다» 를 얹지 않았다");
+  assert.equal(R.m16.modal, false); assert.deepEqual(R.m16.lock, [true, false], "다시 잠갔다"); assert.equal(R.m16.unlock, 1, "두 번 풀었다");
+});
+t("M14 여는 중 얼굴의 [브라우저에서 사용] 도 같다 — 닫힌 뒤에는 문 상태를 더 묻지 않는다", () => {
+  assert.equal(R.m14.pollsAfter, 0, "★ 닫힌 모달이 계속 문 상태를 묻는다");
+  assert.equal(R.m14.modal, false); assert.deepEqual(R.m14.lock, [true, false]); assert.equal(R.m14.unlock, 1); assert.deepEqual(R.m14.why, ["web"]); assert.equal(R.m14.mark, "1");
+});
+t("M15 ★ 어느 얼굴의 글에도 겹화살괄호가 없다", () => {
+  const names = ["invite", "get", "recv", "install-mac", "install-win", "handoff", "opened"];
+  assert.deepEqual(Object.keys(R.faces).sort(), names.slice().sort(), "모으지 못한 얼굴이 있다");
+  for (const k of names) { assert.ok(R.faces[k].trim().length > 10, `${k}: 글이 비었다`); assert.doesNotMatch(R.faces[k], /[«»]/, `${k}: ${R.faces[k].slice(0, 120)}`); }
 });
 t("M10 ★ 처음 설정을 더 나아간 사람의 자리는 덮어쓰지 않는다 — 문 자리만 얹는다", () => {
   assert.deepEqual(R.m10.plan, { mode: "web-lock", step: "invite" });
   assert.equal(R.m10.saved.length, 1);
-  assert.equal(R.m10.saved[0].scene, "upload", "★ 파일 올리기까지 간 사람의 자리를 인사 장면으로 되돌렸다");
-  assert.deepEqual(R.m10.saved[0].state, { scene: "upload", name: "김하나", nameSet: true, uploaded: 2, gate: { step: "get", slide: 0 } });
+  assert.equal(R.m10.saved[0].scene, "ai", "★ 더 나아간 사람의 자리를 인사 장면으로 되돌렸다");
+  assert.deepEqual(R.m10.saved[0].state, { scene: "ai", name: "김하나", nameSet: true, uploaded: 2, uploadDone: false, gate: { step: "get", slide: 0 } });
 });
 t("P1 ★ 계정 체계가 없는 워크스페이스 — 문 상태를 묻지도 않는다", () => {
   assert.deepEqual(R.p1.plan, { mode: "none" }); assert.equal(R.p1.asked, 0);
 });
 t("P2 브라우저 · 대기 · 관리자 → 잠금 · 초대부터", () => assert.deepEqual(R.p2.plan, { mode: "web-lock", step: "invite" }));
 t("P3 ★ 문 상태를 못 읽으면 잠그지 않는다", () => assert.deepEqual(R.p3.plan, { mode: "none" }));
-t("P4 ★ 앱 · 처음 오는 사람 · 웹에서 설치 안내까지 왔다(옛 장 번호 2) → 환영 모달", () => assert.deepEqual(R.p4.plan, { mode: "app-intro" }));
+t("P4 ★ 앱에는 모달이 없다 — 처음 오는 사람이어도, 문이 대기여도. 진행을 더 묻지 않고 문 상태는 그대로 돌려준다", () => {
+  assert.deepEqual(R.p4.plan, { mode: "none" }); assert.deepEqual(R.p4.pending, { mode: "none" });
+  assert.equal(R.p4.gate, "done", "처음 설정 화면이 쓸 문 상태를 돌려주지 않는다");
+  assert.equal(R.p4.more, 0);
+});
 t("P5 앱 · 처음 설정 대상이 아니다 → 띄우지 않고 진행 · 프로필을 더 묻지 않는다", () => {
   assert.deepEqual(R.p5.plan, { mode: "none" }); assert.equal(R.p5.more, 0);
+});
+t("P6 ★ 읽어 둔 문 상태 — 읽힌 답은 다시 묻지 않고 쓰고(새 주소 칸 포함), 못 읽어 «대상 아님» 이 된 답은 붙들지 않고 다시 묻는다", () => {
+  assert.equal(R.p6.asked, 0, "부팅이 읽은 답을 두고 또 묻는다");
+  assert.equal(R.p6.state, "pending"); assert.equal(R.p6.launch, LAUNCH);
+  assert.deepEqual(R.p6.download, { base: DL_BASE, progress: DL_PROGRESS });
+  assert.deepEqual(R.p6.retry, { state: "pending", asked: 1 }, "★ 한 번 못 읽은 답을 붙들고 있다 — 그 창은 끝까지 옛 처음 설정을 본다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

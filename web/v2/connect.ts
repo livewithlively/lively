@@ -25,7 +25,7 @@ import { appAxes, collectTally, pendingAxes, skipKey,
 import { shellPrefStore, shellPrefsTouch } from './shell-prefs.js';   // #2460 — «사람이 고른 것»의 정본은 서버다
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
-import { appRows, loadConnectStatus, otherRows, routesAppFor, routesSection } from './connect-routes.js';   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
+import { loadConnectStatus, routesAppFor, routesSection } from './connect-routes.js';   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
@@ -98,58 +98,22 @@ function stateOf(v: SvcView, svc: Svc): State {
   return 'off';
 }
 
-// ══ 목록 (#/connect) ═══════════════════════════════════════════════════════════
-//  #4970 — 앱마다 한 줄(어떤 길로 연결돼 있나 · 다음 걸음)은 connect-routes.ts 가 그린다. 여기엔 그 밖의 칸(표에 없는 앱 ·
-//   코드와 데이터 · 상태를 못 읽었을 때의 앱 줄)만 남는다. 종전 «진열대» 카드(#2243 안 2)와 두 축 카드(#3778)는 걷었다.
 /** 우리 자산(코드 저장소·데이터베이스) 타일 — 앱 타일과 같은 라운드 스퀘어에 우리 색. 글자 «{ }»·«DB» 를 쓰지 않는다. */
 function assetTile(ic: string): HTMLElement {
   return el('span', { class: 'svc-tile cn-asset-tile', 'aria-hidden': 'true' }, icon(ic));
 }
 
-//  ★ #4970(상민님 2026-10-23) — 목록은 앱마다 한 줄: «어떤 길로 연결돼 있나 · 내가 할 다음 걸음». 길과 상태는 서버(org_connect_status)가
-//   정하고 connect-routes.ts 가 그린다. 종전 맨 위 «앱 × 구성원» 표(T13)는 앱 상세의 Claude 길 칸으로, 두 축 카드(#3778)는 상세의
-//   «연결 두 가지» 로 옮겼다 — 목록이 답할 물음은 «이 앱은 지금 어떻게 이어져 있고, 나는 무엇을 하면 되나» 하나다.
-export async function renderConnect(host: HTMLElement): Promise<void> {
-  host.replaceChildren(el('div', { class: 'v2-center' }, skeleton('연결 상태를 불러오는 중')));
-  //  내 연결 표(me-logins)도 같이 읽는다 — 관리자가 등록한 «표에 없는 앱»(원준 2026-08-21 «흘려보내지 않는다»)과,
-  //   연결 상태를 못 읽었을 때 앱 상세로 들어갈 줄이 거기서 나온다.
-  const [status, view] = await Promise.all([
-    loadConnectStatus().catch(() => null),
-    load().then((r) => r.v).catch(() => null),
-  ]);
+// ══ 목록 (#/connect) ═══════════════════════════════════════════════════════════
+//  #5965(2026-12-08) — 목록은 연결 화면(connect-hub.ts)이 그린다: AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소가 같은 모양의 칸으로 한 화면에 서고,
+//   칸을 누르면 오른쪽에 아래 상세(renderConnectApp · renderConnectData)가 열린다. 종전 목록(앱마다 한 줄 + 맨 아래 «코드와 데이터» 묶음)은 걷었다.
 
-  let q = '';
-  const listHost = el('div', { class: 'cn-groups' });
-  const paint = (): void => { listHost.replaceChildren(appRows(status, q), ...otherRows(view, status, q)); };
-  const search = el('input', {
-    class: 'cn-find', type: 'search', placeholder: '앱 이름으로 찾기', 'aria-label': '앱 찾기',
-    oninput: (e: any) => { q = String(e.target.value || '').trim().toLowerCase(); paint(); },
-  }) as HTMLInputElement;
-  paint();
-
-  const groupHead = (title: string, note: string): HTMLElement =>
-    el('div', { class: 'cn-gh' }, el('b', { text: title }), el('span', { class: 'h', text: note }));
-  //  앱이 아니라 **우리 자산**을 잇는 자리(#2556) — 코드 저장소와 데이터베이스. 앱 목록과 섞지 않고 그 아래 별도 묶음으로 둔다.
-  const gitCard = assetCard('_git', 'repo', '코드 저장소', '우리 저장소를 등록하고, 코드를 받아오고 올릴 때 쓰는 열쇠를 둡니다');
-  const dbCard = hasScope('admin')
-    ? assetCard('_db', 'db', '데이터베이스', 'AI가 조회할 수 있는 데이터베이스를 등록하고 어디까지 보여줄지 정합니다')
-    : null;
-  host.replaceChildren(el('div', { class: 'v2-wide v2-connect' },
-    el('h1', { class: 'v2-title', text: '외부 앱 연결' }),
-    //  ★ #4970 — 맨 위는 «연결을 시작하는 문» 이다. 처음 설정의 [연결할게요]와 같은 문: 서버에 로그인된 AI 가 있으면 연결 스킬(liv-connect)을
-    //   부르는 대화를 열고, 없으면 «쓰는 AI 에서 하기» 세 걸음을 이 자리에 그린다.
-    connectStarter(),
-    el('p', { class: 'v2-desc', text: '앱마다 지금 어떻게 연결돼 있는지와 내가 할 다음 걸음을 보여 줘요. 앱을 누르면 연결하는 길을 권하는 순서대로 볼 수 있어요.' }),
-    el('div', { class: 'cn-top' }, search),
-    listHost,
-    //  목록에 없는 앱 — 라이블리 전용 연결이 없어도 길이 있다(키로 읽기 · 웹훅 · 파일). 앱마다 되는 길이 달라 AI 가 그 앱 문서를 읽고 찾는다(liv-connect 4).
-    el('p', { class: 'v2-desc cn-rt-other', text: '목록에 없는 앱도 [연결 도와줘]를 누르고 앱 이름을 말하면, AI 가 그 앱에서 되는 길(키로 읽어 오기 · 웹훅으로 받기 · 파일 올리기)을 찾아 한 걸음씩 도와드려요.' }),
-    el('section', { class: 'cn-group cn-extra' },
-      groupHead('코드와 데이터', '앱이 아니라 우리 코드 저장소와 데이터베이스를 잇습니다'),
-      el('div', { class: 'cn-cards' }, gitCard.node, ...(dbCard ? [dbCard.node] : [])))));
-  //  개수는 화면이 선 뒤에 채운다 — 목록을 여는 속도가 관리 데이터 조회에 매달리면 안 된다(실패해도 카드는 산다).
-  void fillGitCounts(gitCard.stat);
-  if (dbCard) void fillDbCount(dbCard.stat);
+/** 연결 화면의 앱 칸에 보탤 것 — 내 연결 표(me-logins)의 앱. 관리자가 등록한 «표에 없는 앱»(dynamic)과, 연결 상태를 못 읽었을 때 쓸 기본 앱. 못 읽으면 null. */
+export async function loadMyApps(): Promise<Array<{ key: string; label: string; dynamic: boolean; connected: boolean }> | null> {
+  try {
+    const { v } = await load();
+    const on = new Set((v.connected as Svc[]).map((s) => s.key));
+    return (v.all as Svc[]).map((s) => ({ key: s.key, label: s.label, dynamic: (s as { dynamic?: boolean }).dynamic === true, connected: on.has(s.key) }));
+  } catch (_) { return null; }
 }
 
 /** (#4970) 계정 연결 길이 있어도 개인 토큰 칸을 늘 보이는 앱 — 위 «개인 토큰으로 연결» 주석. */
@@ -158,7 +122,7 @@ const PAT_ALWAYS = new Set(['gitlab', 'github']);
 /** (#4970) [연결 도와줘] — 리브에게 외부 앱 연결을 맡긴다(리브 세션이 없으면 연결 말로 열고, 있으면 그 세션에 넣는다 — me_liv_open).
  *  로그인된 AI 도 리브 세션도 없으면 «쓰는 AI 에서 하기» 를 그 자리에 펼친다. 다시 눌러도 같은 리브 세션으로 간다 — 같은 말은 1분 안에
  *  두 번 넣지 않는다(서버 LIV_REPEAT_MS). 실패는 서버 말 그대로 보여 준다. */
-function connectStarter(): HTMLElement {
+export function connectStarter(): HTMLElement {
   const out = el('div', { class: 'cn-start-out' });
   const btn = el('button', { class: 'btn btn-primary', type: 'button', text: '연결 도와줘' }) as HTMLButtonElement;
   btn.onclick = async () => {
@@ -179,46 +143,6 @@ function connectStarter(): HTMLElement {
   return el('section', { class: 'cn-start' },
     el('p', { class: 'v2-desc', text: '[연결 도와줘]를 누르면 AI가 앱마다 무엇이 준비됐는지 보고, 연결을 한 걸음씩 도와드려요.' }),
     btn, out);
-}
-
-/** [코드와 데이터] 카드 — 앱 카드와 **같은 껍데기**(타일·이름·설명·상태줄·발). 상태줄만 축 대신 «등록 개수»다. */
-function assetCard(page: string, ic: string, title: string, note: string): { node: HTMLElement; stat: HTMLElement } {
-  const stat = el('div', { class: 'cn-axes' }, el('div', { class: 'cn-ax cn-ax-load' },
-    el('span', { class: 'cn-ax-lb', text: '불러오는 중…' })));
-  const node = el('a', { class: 'cn-card cn-card-asset', href: '#/connect/' + page, title },
-    el('div', { class: 'cn-card-hd' }, assetTile(ic),
-      el('div', { class: 'cn-card-tt' },
-        el('div', { class: 'cn-card-nm' }, el('span', { text: title })),
-        el('div', { class: 'cn-card-st', text: '우리 것' }))),
-    el('p', { class: 'cn-card-bl', text: note }), stat,
-    el('div', { class: 'cn-card-ft' }, el('span', { class: 'cn-card-go', text: '관리 ›' })));
-  return { node, stat };
-}
-
-/** 상태줄 한 칸 — 앱 카드의 axisRow 와 같은 모양이라 두 묶음이 한 화면으로 읽힌다. */
-function statRow(ic: string, label: string, n: number | null, unit: string): HTMLElement {
-  const has = n != null && n > 0;
-  return el('div', { class: 'cn-ax cn-ax-' + (has ? 'on' : 'off') },
-    el('span', { class: 'cn-ax-ic', 'aria-hidden': 'true' }, icon(ic)),
-    el('span', { class: 'cn-ax-lb', text: label }),
-    el('span', { class: 'cn-ax-st' }, el('span', { class: 'cn-ax-dot', 'aria-hidden': 'true' }),
-      el('span', { text: n == null ? '알 수 없어요' : has ? `${n}${unit}` : '아직 없어요' })));
-}
-
-/** 코드 저장소 — 이 화면의 두 반쪽(등록된 저장소 · git 열쇠)을 그대로 센다. 둘 중 하나만 있으면 아직 못 가져온다. */
-async function fillGitCounts(stat: HTMLElement): Promise<void> {
-  const repos = await api('/api/ui/repos').then((r: any) => (Array.isArray(r?.repos) ? r.repos.length : null)).catch(() => null);
-  const keys = await api('/api/ui/me/git-credential').then((r: any) => (Array.isArray(r?.credentials) ? r.credentials.length : null)).catch(() => null);
-  stat.replaceChildren(statRow('repo', '등록된 저장소', repos, '개'), statRow('key', '내 git 열쇠', keys, '개'));
-}
-
-/** 데이터베이스 — 등록된 소스와, 그 중 몇 곳에 행 보안(RLS)이 걸려 있나. */
-async function fillDbCount(stat: HTMLElement): Promise<void> {
-  const r: any = await api('/api/ui/org/db-sources').catch(() => null);
-  const src: any[] | null = Array.isArray(r?.sources) ? r.sources : null;
-  stat.replaceChildren(
-    statRow('db', '등록된 데이터베이스', src ? src.length : null, '곳'),
-    statRow('shield', '행 보안(RLS) 켠 곳', src ? src.filter((s: any) => s?.rls).length : null, '곳'));
 }
 
 // ══ 코드와 데이터 (#/connect/_git · #/connect/_db) — #2556 ══════════════════════

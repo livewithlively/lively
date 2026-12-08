@@ -187,20 +187,26 @@ export async function signalAppOnboarded(user: LivelyUser): Promise<OnceSignalRe
 /** 화면에 주는 앱 문 상태. state=null = 대상 아님(셀프호스트 · 이 정책 전의 멤버십 · 스위치 꺼짐 · 못 읽음). */
 export interface AppGateView {
   state: "pending" | "done" | null;
-  /** «앱에서 열기» 화면(계정 서버). 모달의 [온보딩 이어서 하기] 가 이리로 간다. 대상이 아니면 null. */
+  /** «앱에서 열기» 화면(계정 서버) — 앱을 바로 여는 주소(launch_url)가 없을 때의 길이다. 대상이 아니면 null. */
   open_url: string | null;
+  /** (2026-12-08) 앱을 **바로** 여는 주소 — 계정 서버가 화면 없이 앱 주소(lively://)로 돌려보낸다. 옛 계정 서버면 null. */
+  launch_url: string | null;
+  /** (2026-12-08) 설치 파일을 계정 서버가 중계해 내려보내는 주소(base/<os>?pid=)와 받은 양을 읽는 주소. 옛 계정 서버면 null. */
+  download: { base: string; progress: string } | null;
   /** 이 워크스페이스(계정 서버의 id · 이름) — 모달이 초대 API 에 넘기고 제목에 쓴다. */
   workspace: { id: string; name: string } | null;
   /** 동료 초대 장면을 보여 줄까 — 관리자만 초대할 수 있다. */
   can_invite: boolean;
 }
-export const NO_APP_GATE: AppGateView = { state: null, open_url: null, workspace: null, can_invite: false };
+export const NO_APP_GATE: AppGateView = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false };
 
 /**
  * **순수** — 계정 서버의 합류 정보(POST /api/tenant/membership 의 답)에서 화면에 줄 것만 고른다.
  *  · 모르는 상태 값은 «대상 아님» 으로 접는다.
  *  · 여는 주소는 **그 계정 서버의 주소일 때만** 쓴다 — 아니면 버리고 기본 주소(`<base>/get-app`)를 쓴다.
  *    (화면이 이 주소로 사람을 보낸다. 답이 오염됐다고 다른 사이트로 보내는 통로가 되면 안 된다.)
+ *  · 바로 여는 주소 · 내려받기 주소도 같다 — 그 계정 서버의 정해진 경로(`/app/open` · `/dl/desktop` · `/dl/progress`)일 때만 쓰고,
+ *    아니면 **없는 것**(null)으로 둔다. 없으면 화면은 종전 길(«앱에서 열기» 화면 · 원본 내려받기)로 간다.
  */
 export function appGateView(r: unknown, base: string): AppGateView {
   if (!r || typeof r !== "object") return NO_APP_GATE;
@@ -212,7 +218,12 @@ export function appGateView(r: unknown, base: string): AppGateView {
   const open_url = origin && (given === `${origin}/get-app` || given.startsWith(`${origin}/get-app?`)) ? given : origin ? `${origin}/get-app` : null;
   const w = o.workspace && typeof o.workspace === "object" ? (o.workspace as Record<string, unknown>) : null;
   const workspace = w && typeof w.id === "string" && w.id && typeof w.name === "string" ? { id: w.id, name: w.name } : null;
-  return { state, open_url, workspace, can_invite: o.role === "owner" };
+  const launchGiven = typeof o.app_launch_url === "string" ? o.app_launch_url : "";
+  const launch_url = origin && (launchGiven === `${origin}/app/open` || launchGiven.startsWith(`${origin}/app/open?`)) ? launchGiven : null;
+  const d = o.app_download && typeof o.app_download === "object" ? (o.app_download as Record<string, unknown>) : null;
+  const download = origin && d && d.base === `${origin}/dl/desktop` && d.progress === `${origin}/dl/progress`
+    ? { base: `${origin}/dl/desktop`, progress: `${origin}/dl/progress` } : null;
+  return { state, open_url, launch_url, download, workspace, can_invite: o.role === "owner" };
 }
 
 /** 이 사람의 앱 문 상태. **던지지 않는다** — 알릴 곳이 없거나(셀프호스트) 못 읽으면 «대상 아님» 이다. */
