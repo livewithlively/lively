@@ -74,7 +74,20 @@ a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
 /* ── AI 계정 묶음 — 줄 · 로그인 칸은 처음 설정의 것(onboarding-ai.ts)을 그대로 쓴다 ── */
 .cnh-ai { max-width: 620px; }
 /* 이 화면에서는 AI 줄도 다른 줄과 같은 테두리다(처음 설정의 «고른 카드» 파란 테두리를 쓰지 않는다 — 상태는 오른쪽 끝이 말한다). */
-.cnh-ai .ob-ai-card, .cnh-ai .ob-ai-card.ob-on { min-height: 60px; border: 1px solid var(--line); border-radius: 12px; box-shadow: none; }
+.cnh-ai .ob-ai-card, .cnh-ai .ob-ai-card.ob-on { min-height: 64px; padding: 11px 14px; gap: 14px; border: 1px solid var(--line); border-radius: 12px; box-shadow: none; }
+/* 로고는 다른 줄(앱 · 코드 · 데이터)의 타일과 같은 판(40px) 위에 — 줄마다 같은 크기 · 같은 자리. */
+.cnh-ai .ob-oc-ic { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 11px; background: var(--bg-tint); color: var(--ink); }
+.cnh-ai .ob-oc-ic svg { width: 22px; height: 22px; }
+.cnh-ai .ob-oc-t { font-size: 15px; }
+.cnh-ai .ob-oc-d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 처음 설정 1단계 — 한 단을 화면 가운데에(2026-12-09 원준 «내용이 왼쪽으로 치우쳐 어색하다»).
+   제목 · 설명 · 줄이 같은 폭(600px) · 같은 가운데 선에 서고, 위 여백은 창 높이를 따라 잡는다(넓은 창에서 위에 붙지 않게). */
+.cnh-onboarding[data-stage="ai"] .cnh-list { padding-top: clamp(28px, 9vh, 104px); }
+.cnh-onboarding[data-stage="ai"] .cnh-col { max-width: 600px; }
+.cnh-onboarding .cnh-sec[data-sec="ai"] .cnh-sec-h-big { margin-bottom: 28px; text-align: center; }
+.cnh-onboarding .cnh-sec[data-sec="ai"] .cnh-sec-d { margin-inline: auto; }
+.cnh-onboarding .cnh-ai { max-width: none; }
+.cnh-onboarding .cnh-ai .ob-opt-cards { gap: 10px; }
 .cnh-normal .cnh-ai { max-width: none; }
 .cnh-normal .cnh-ai .ob-opt-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 /* 로그인 칸이 펼쳐진 줄은 두 칸을 다 쓴다. */

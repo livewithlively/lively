@@ -130,34 +130,26 @@ await t("F3 이 서버에서 띄울 수 있는(설치된) AI 만 줄로 — inst
   assert.match(OB, /aiNone: '/, "띄울 AI 가 하나도 없을 때 할 말이 없다");
 });
 
-//  F4(#5167 개정) — [다음]은 «다 된» AI 가 있어야 켠다. 매니지드는 자동 정리가 따로 받은 자격으로만 돌아, 로그인만 하고 넘어간 사람은
-//   리브가 규칙을 다 세워도 정리 잡이 자격 없음으로 멈췄다(2026-10-30 lively-agent-5·-2 실측). 판정 표(aiStepReady):
-//   R1 로그인 없음 → 안 켠다 · R2 클로드 로그인 · 현황 모름 → 안 켠다 · R3 클로드 로그인 · 자격 불필요(자체호스팅) → 켠다
-//   R4 클로드 로그인 · 자격 필요 · 없음 → 안 켠다 · R5 같은데 승인함 → 켠다 · R6 화면에서 못 받는 AI(제미나이)만 로그인 → 켠다(막아도 해 줄 게 없다)
-//   R7 클로드 미승인 · 코덱스 승인 → 켠다(하나면 된다) · R8 로그인 모름(null) → 안 켠다
-await t("F4 [다음]은 다 된 AI 가 하나라도 있을 때만 켜진다 — 로그인 + (필요하면) 자동 정리 승인(#5167)", () => {
+//  F4(#5965 개정 · 원준 2026-12-09) — [다음]은 로그인한 AI 가 하나라도 있으면 켠다. 종전(#5167)엔 클로드·코덱스는 «자동 정리 승인» 까지
+//   받아야 켰는데, 그 승인은 이제 다음 단계의 AI 세션이 받는다 — 처음 설정의 AI 목록은 승인 칸을 그리지도 묻지도 않는다
+//   ([내 설정 ▸ AI 계정](me-ai.ts)의 승인 칸은 그대로). 판정 표(aiStepReady):
+//   R1 로그인 없음 → 안 켠다 · R2 클로드 로그인 → 켠다(승인 없이) · R3 제미나이만 로그인 → 켠다 · R4 로그인 모름(null) → 안 켠다
+//   R5 하나는 로그인 · 하나는 아님 → 켠다(하나면 된다)
+//  동작(승인 칸 없음 · 하나 연결되면 다음 단계로)은 scripts/onboarding-ai-guide-runtime.test.mjs A1~A4.
+await t("F4 [다음]은 로그인한 AI 가 하나라도 있을 때 켜진다 — 처음 설정에는 자동 정리 승인 칸이 없다(#5965)", () => {
   assert.match(AI, /onRows: \(ready\) => \{ next\.hidden = false; next\.disabled = !ready; S\.serverAi = ready; save\(\); \}/, "다 되지 않았는데 [다음]이 켜진다");
   assert.match(OAI, /hooks\.onRows\(ready\(\)\)/, "줄을 그린 뒤 판정을 안 다시 잰다");
-  assert.doesNotMatch(OAI, /hooks\.onRows\(\[\.\.\.items\.values\(\)\]\.some\(\(\w+\) => \w+\.a\.loggedIn === true\)\)/, "★ 옛 판정(로그인만)이 남아 있다");
   assert.match(OB, /<button class="ob-btn ob-btn-pri" id="aiNext" disabled>/, "처음부터 켜져 있다");
   const m = OAI_RAW.match(/export function aiStepReady\([^)]*\): boolean \{([\s\S]*?)\n\}/);
   assert.ok(m, "aiStepReady 를 못 찾았다 — 검사가 헛돈다");
   type Row = { key: string; loggedIn: boolean | null };
-  type Hl = { needed: boolean; ok: Set<string> } | null;
-  const ready = new Function("HEADLESS_INLINE", "rows", "hl", m![1]!) as (h: Record<string, true>, rows: Row[], hl: Hl) => boolean;
-  const H = { claude: true, codex: true } as Record<string, true>;
-  const need = (...ok: string[]): Hl => ({ needed: true, ok: new Set(ok) });
-  assert.equal(ready(H, [{ key: "claude", loggedIn: false }], need()), false, "R1");
-  assert.equal(ready(H, [{ key: "claude", loggedIn: true }], null), false, "R2 현황을 모르는데 켠다");
-  assert.equal(ready(H, [{ key: "claude", loggedIn: true }], { needed: false, ok: new Set() }), true, "R3 자체호스팅을 막는다");
-  assert.equal(ready(H, [{ key: "claude", loggedIn: true }], need()), false, "★ R4 자동 정리 자격 없이 넘어간다");
-  assert.equal(ready(H, [{ key: "claude", loggedIn: true }], need("claude")), true, "R5");
-  assert.equal(ready(H, [{ key: "antigravity", loggedIn: true }], need()), true, "R6 화면에서 못 받는 AI 를 막는다");
-  assert.equal(ready(H, [{ key: "claude", loggedIn: true }, { key: "codex", loggedIn: true }], need("codex")), true, "R7");
-  assert.equal(ready(H, [{ key: "claude", loggedIn: null }], need("claude")), false, "R8 모름을 로그인으로 접는다");
-  //  승인 칸은 [내 AI 계정]과 같은 부품(발급 규칙이 한 곳) — 묻는 곳은 needed 를 싣는 현황 라우트.
-  assert.match(OAI, /headlessParts\(row, /, "승인 칸을 따로 지어낸다");
-  assert.match(OAI, /api\('\/api\/ui\/me\/headless'\)/, "자동 정리 자격 현황을 안 묻는다");
+  const ready = new Function("rows", m![1]!) as (rows: Row[]) => boolean;
+  assert.equal(ready([{ key: "claude", loggedIn: false }]), false, "R1");
+  assert.equal(ready([{ key: "claude", loggedIn: true }]), true, "★ R2 로그인했는데 승인을 기다린다");
+  assert.equal(ready([{ key: "antigravity", loggedIn: true }]), true, "R3");
+  assert.equal(ready([{ key: "claude", loggedIn: null }]), false, "R4 모름을 로그인으로 접는다");
+  assert.equal(ready([{ key: "claude", loggedIn: false }, { key: "codex", loggedIn: true }]), true, "R5");
+  assert.doesNotMatch(OAI, /headlessParts|api\('\/api\/ui\/me\/headless'\)|HEADLESS_INLINE/, "★ 처음 설정 AI 목록이 아직 자동 정리 승인을 묻거나 그린다");
 });
 
 await t("F5 «PC에서 쓰는 AI로» — 다음 장면으로 가고, [연결할게요]가 서버 세션 대신 «쓰는 AI 에서 하기» 를 그린다", () => {

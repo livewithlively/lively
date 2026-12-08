@@ -100,11 +100,29 @@
 .ob-ai .ob-ai-ok{font-size:13px; font-weight:600; color:var(--ob-mint-ic); white-space:nowrap}
 .ob-ai .aiacct-login{margin-top:8px}
 .ob-ai .ob-ai-note{margin:10px 0 0}
-/* #5167 자동 정리 승인 칸 — 로그인을 마친 줄 바로 아래. 단추는 글 옆이 아니라 아래에 한 줄로 둔다(좁은 폭에서 접히지 않게). */
-.ob-ai .ob-ai-hl{margin:8px 0 0 12px; padding-left:12px; border-left:2px solid var(--line)}
-.ob-ai .ob-ai-hl .ob-q-help{margin:0}
-.ob-ai .ob-ai-hl .ob-btn{display:inline-block; width:auto; margin-top:8px; padding:7px 14px; font-size:13px}
-.ob-ai .ob-ai-hl-ok{font-size:13px; font-weight:600; color:var(--ob-mint-ic)}
+/* (#5965) [연결]을 누른 줄 — 카드와 그 아래 안내가 한 장으로 붙는다. 테두리는 줄(.ob-ai-item)이 갖고 카드는 그 윗칸이 된다. */
+.ob-ai .ob-ai-item.ob-ai-open{border:1px solid var(--line-net); border-radius:12px; background:var(--card); box-shadow:var(--shadow); overflow:hidden}
+.ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card{border-color:transparent; border-radius:0; box-shadow:none}
+.ob-ai .ob-ai-item.ob-ai-open > .aiacct-login{margin:0; border:0; border-top:1px solid var(--line); border-radius:0}
+/* 막 연결한 줄 — «연결됨» 을 잠깐 보이고 다음 단계로 넘어간다(onboarding-ai.ts AI_ADVANCE_MS). */
+.ob-ai .ob-ai-item .ob-ai-card.ob-ai-just{border-color:var(--ob-mint-ic); background:color-mix(in srgb, var(--mint) 9%, var(--card)); transition:background-color .2s, border-color .2s}
+.ob-ai .ob-ai-just .ob-ai-ok{font-weight:700}
+/* 번호 붙은 안내(ai-login-panel.ts paintGuide) — 할 일만 차례로, 할 일이 있는 걸음에 그 자리의 단추. */
+.ob-guide{background:var(--bg-tint)}
+.ob-guide-steps{list-style:none; margin:0; padding:16px 18px 14px; display:flex; flex-direction:column; gap:14px}
+.ob-gs{display:grid; grid-template-columns:24px minmax(0,1fr); column-gap:12px; align-items:start}
+.ob-gs-n{width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--blue) 14%, var(--card)); color:var(--blue); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums}
+.ob-gs-b{min-width:0; display:flex; flex-direction:column; gap:8px; padding-top:2px}
+.ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
+.ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.ob-gs-wait{font-size:12.5px; color:var(--muted)}
+.ob-gs-open{align-self:flex-start; text-decoration:none}
+.ob-gs-paste{display:flex; gap:6px; align-items:center}
+.ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}
+.ob-gs-paste .btn{flex:none; height:34px}
+.ob-guide .aiacct-coderow{margin:0}
+.ob-guide .aiacct-copy{background:var(--bg); border-color:var(--line); color:var(--ink)}
+.ob-guide .aiacct-foot{padding:9px 18px; background:var(--card)}
 .ob-btn{display:block; width:100%; text-align:center; border-radius:8px; padding:10px 14px; font-weight:600; font-size:14px; margin-top:18px}
 .ob-btn-pri{background:var(--blue-fill); color:var(--ob-on-fill)}
 .ob-btn-pri:hover{background:var(--blue-fill-deep)}
