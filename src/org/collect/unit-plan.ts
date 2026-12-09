@@ -449,10 +449,13 @@ export function canEditUnit(u: UnitAccessInput, member: string, isAdmin: boolean
  *   슬랙 `slack <메서드> error: invalid_auth|token_revoked|token_expired|account_inactive|not_authed`(connectors/slack.ts) ·
  *   노션 `401 … API token is invalid.` · 구글 `invalid_grant` · GitHub `Bad credentials` · 그 밖 401+인증 낱말(failure-class.isInvalidCredential 규칙).
  *  ⚠ 권한 부족(missing_scope·403)·한도(ratelimited)·없음(404)은 자격 실패가 아니다 — 그건 사람이 다른 걸 고칠 일이다.
+ *  (#5999) 자격이 **없는** 것도 끊김이다 — 토큰 주인이 연결을 지웠거나 나가면 수집기는 «○○ 토큰이 없습니다» · «○○ 연결이 없습니다»
+ *   로 끝난다(커넥터·토큰 출처 해소가 쓰는 문장). 이걸 끊김으로 안 보면 그 수집기가 맡은 단위를 다른 인증이 영영 못 이어받는다.
  */
 export function collectorAuthFailed(logTail: string | null | undefined): boolean {
   const t = String(logTail ?? "");
   if (!t) return false;
+  if (/(토큰이|키가|연결이) 없습니다/.test(t)) return true;
   if (/\berror:\s*(invalid_auth|token_revoked|token_expired|account_inactive|not_authed)\b/.test(t)) return true;
   if (/\binvalid_grant\b/.test(t)) return true;
   if (/\bBad credentials\b/i.test(t)) return true;

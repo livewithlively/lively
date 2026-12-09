@@ -12,7 +12,7 @@
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
-import { listCollectors, upsertCollector, type CollectorView } from "../org/store/collectors.js";
+import { findMemberCollector, listCollectors, upsertCollector } from "../org/store/collectors.js";
 import { getMemberSecret, memberOwner } from "../org/credentials/member-secret-store.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS, GOOGLE_DEFAULT_SERVICES, googleConsentTier, consumesUnverifiedUserCap, googleOfferedServices, isGoogleServiceOffered, googleScopeCovers, GOOGLE_SERVICE_SCOPES, type GoogleService } from "../org/credentials/google-oauth.js";
 import { startGoogleConsent, completeGoogleInstall, googleReady } from "../org/credentials/oauth-broker.js";
@@ -54,10 +54,6 @@ export function splitGoogleServices(picked: readonly string[]): {
     }
   }
   return { collect, toolOnly };
-}
-
-function findInstance(all: CollectorView[], preset: string, instance: string): CollectorView | undefined {
-  return all.find((c) => c.preset_key === preset && c.instance_key === instance);
 }
 
 /**
@@ -143,7 +139,8 @@ export async function googleCollectState(memberId: string): Promise<GoogleCollec
   const all = await listCollectors();
   const conn = await memberGoogleConnection(memberId);
   const collectors = GOOGLE_COLLECTORS.map((c) => {
-    const inst = findInstance(all, c.preset, c.instance);
+    //  (#5999) 구글 수집기는 구성원마다 하나(인증 하나에 수집기 하나) — 부른 사람의 것만 본다.
+    const inst = findMemberCollector(all, c.preset, c.instance, memberId);
     return {
       service: c.service,
       enabled: !!inst?.enabled,
@@ -208,7 +205,7 @@ const orgGoogleCollectSet: Capability = {
     if (!enabled) {
       const changed: string[] = [];
       for (const c of GOOGLE_COLLECTORS) {
-        const inst = findInstance(all, c.preset, c.instance);
+        const inst = findMemberCollector(all, c.preset, c.instance, actor);
         if (inst?.enabled) { await upsertCollector({ id: inst.id, enabled: false }, actor, source); changed.push(c.instance); }
       }
       return { ok: true, enabled: false, changed, state: await googleCollectState(actor) };
@@ -236,7 +233,7 @@ const orgGoogleCollectSet: Capability = {
     const changed: string[] = [];
     const skipped: Array<{ service: string; reason: string }> = [];
     for (const c of GOOGLE_COLLECTORS) {
-      const inst = findInstance(all, c.preset, c.instance);
+      const inst = findMemberCollector(all, c.preset, c.instance, actor);
       const plan = googleCollectAction({
         service: c.service, wanted: want.has(c.service),
         enabled: !!inst?.enabled, scopeOk: scopeCovers(conn.scope, c.service),
@@ -249,10 +246,11 @@ const orgGoogleCollectSet: Capability = {
         if (inst?.id) { await upsertCollector({ id: inst.id, enabled: false }, actor, source); changed.push(`-${c.instance}`); }
         continue;
       }
-      // 항상 **호출자**의 연결로 갈아끼운다(전임자가 나가서 멈춘 수집기를 다른 관리자가 이어받는 경로).
+      // (#5999) 호출자의 것을 만들거나 켠다 — 구성원마다 하나(단위 관리). 남의 수집기를 갈아끼우지 않는다:
+      //  갈아끼우면 드라이브는 앞사람만 보던 폴더가 빠지고, 메일은 모으는 메일함이 통째로 바뀐다. 메일함은 «나만» 단위로 주인에게만 열린다.
       await upsertCollector({
-        id: inst?.id, preset_key: c.preset, instance_key: c.instance,
-        label: inst?.label ?? c.label, enabled: true,
+        id: inst?.id, preset_key: c.preset, instance_key: `${c.instance}:${actor}`,
+        label: inst?.label ?? `${c.label.replace(/팀 /, "")} (${actor})`, enabled: true, unit_managed: true,
         config: { ...(inst?.config ?? {}), token_source: `member:${actor}` },
         note: inst?.note ?? "[자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 Google 연결로 돕니다(#1881). Client ID/Secret/Refresh Token 칸은 비워 두세요.",
       }, actor, source);

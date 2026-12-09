@@ -260,6 +260,33 @@ try {
     await itemsPool.query(`DELETE FROM connector_run WHERE collector_id=$1`, [colB]);
   }
 
+  // ── R14 · R15 끊김으로 보는 것 — 자동 정지 · 주인이 나감 · 자격이 없어짐 ──
+  {
+    const x = await unitBy("org/x");           // 후보 줄: B 수집기뿐(A 는 R6·R7 에서 빠졌다)
+    await listA([repo("org/x"), repo("org/y")], { complete: true });   // A 가 다시 본다 → 후보 줄 B(먼저) · A
+    const who = async () => (await store.planUnits(await store.loadUnits(itemsPool, `u.id=$1`, [x.id]))).plans.get(x.id)?.assignee?.collector_id;
+    const w0 = await who();
+    await itemsPool.query(
+      `INSERT INTO org_cron(id, label, action, enabled, auto_disabled_at, auto_disabled_reason)
+       VALUES($1,'pgtest-ur','connector_sync',false,now(),'연속 실패')
+       ON CONFLICT (tenant_id, id) DO UPDATE SET enabled=false, auto_disabled_at=now()`, [`collector-${colB}`]);
+    const stalledRow = (await itemsPool.query(`SELECT 1 FROM org_cron WHERE id=$1 AND enabled=false AND auto_disabled_at IS NOT NULL`, [`collector-${colB}`])).rows.length;
+    const w1 = await who();
+    chk("R14 담당 수집기의 자동 수집이 연속 실패로 멈추면(자동 정지) 끊김이다 — 그 단위는 다음 인증(A 수집기)이 이어받는다",
+      w0 === colB && stalledRow === 1 && w1 === colA, JSON.stringify({ w0, stalledRow, w1, colA, colB }));
+    await itemsPool.query(`DELETE FROM org_cron WHERE id=$1`, [`collector-${colB}`]);
+    await itemsPool.query(`UPDATE org_member SET state='inactive' WHERE id=$1`, [B]);
+    const w2 = await who();
+    await itemsPool.query(`UPDATE org_member SET state='active' WHERE id=$1`, [B]);
+    chk("R15 토큰 주인이 나가면(비활성 구성원) 그 수집기는 끊김이다 — 다음 인증이 이어받고, 돌아오면 다시 맡는다",
+      w2 === colA && (await who()) === colB, JSON.stringify({ w2 }));
+    await itemsPool.query(`INSERT INTO connector_run(system, status, finished_at, log, collector_id) VALUES('github','error',now(),$1,$2)`,
+      [`${B} 의 GitHub 연결이 없습니다 [외부 앱 연결 ▸ GitHub]`, colB]);
+    const w3 = await who();
+    await itemsPool.query(`DELETE FROM connector_run WHERE collector_id=$1`, [colB]);
+    chk("R15b 주인이 연결을 지워 «연결이 없습니다» 로 끝난 수집기도 끊김이다", w3 === colA, JSON.stringify({ w3 }));
+  }
+
   // ── R11 ──
   {
     const colMail = await mkCollector("pgtest-ur-gmail-c", "gmail", C);

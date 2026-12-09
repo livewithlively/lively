@@ -51,6 +51,21 @@ export interface CollectorView {
   last_run: { id: number; status: string; mode: string; started_at: string; finished_at: string | null; error?: string | null } | null;
 }
 
+/**
+ * (#5999) 이 사람의 수집기를 찾는다(순수) — 사람마다 하나인 앱에서.
+ *  ① 그 사람의 연결로 도는 수집기(token_source = member:<그 사람>) — 사람마다 하나가 되기 전에 만들어진 옛 단일 수집기
+ *     (`<instance>`)도 여기 걸린다. 그 수집기는 지금 주인의 것으로 남아 읽은 위치를 그대로 잇는다(이름을 바꾸면 처음부터 다시 읽는다).
+ *  ② 없으면 그 사람 전용 키(`<instance>:<구성원 id>`)의 수집기(연결을 바꿔 token_source 가 비었더라도 제 것이다).
+ *  남의 연결로 도는 옛 단일 수집기는 내 것이 아니다 — 내가 켜면 내 것이 따로 생긴다(갈아끼우지 않는다).
+ */
+export function findMemberCollector<C extends Pick<CollectorView, "preset_key" | "instance_key" | "config">>(
+  all: readonly C[], preset: string, instance: string, memberId: string,
+): C | undefined {
+  const family = all.filter((c) => c.preset_key === preset && (c.instance_key === instance || c.instance_key.startsWith(`${instance}:`)));
+  return family.find((c) => c.config?.token_source === `member:${memberId}`)
+    ?? family.find((c) => c.instance_key === `${instance}:${memberId}`);
+}
+
 /** 수집기의 자동 싱크 크론 잡 id — 인스턴스마다 하나. 구 `sync-<system>` 과 네임스페이스가 갈린다. */
 export function collectorJobId(id: number): string {
   return `collector-${id}`;
