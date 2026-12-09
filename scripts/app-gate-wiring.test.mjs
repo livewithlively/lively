@@ -19,8 +19,8 @@
 //  W9b 연결을 세션에 맡기는 길(drive)은 두 모드 모두 셸이 준다 — AI 가 조작할 브라우저가 없는 화면에는 주지 않고, 그 안의 세션 화면은 스스로 주소를 바꾸지 않는다
 //  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
-//  M1  설정 목록 — 다리가 있을 때만 «이 컴퓨터» 가 끼고, 고급 설정 바로 앞이다. 없으면 종전 목록 그대로
-//  M2  그 칸은 처음 펼 때 앱에 묻는다(창을 열 때 묻지 않는다)
+//  M1  설정 목록 — «내 컴퓨터» 는 늘(고급 설정 앞) · «사용량» 은 매니지드에서만(계정 · 보안 뒤) (#5965 2026-12-09)
+//  M2  두 칸은 처음 펼 때 묻는다(창을 열 때 묻지 않는다)
 //  M3  창이 이미 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다 · 닫으면 그 손잡이를 놓는다 · 목록에 없는 칸을 지목받으면 프로필
 //  H1  화면이 문 모달의 스타일을 싣는다
 //  H2  문 모달의 클래스를 다른 스타일시트가 쓰지 않는다 · 화면 코드가 붙이는 모달 클래스는 모두 그 시트에 있다
@@ -95,12 +95,15 @@ ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.tes
 
 // ── 설정 창 ──
 const secFn = (ME.match(/function secList\(\): Sec\[\] \{[\s\S]*?\n\}/) || [""])[0];
-ok(/if \(!computerBridge\(\)\) return SECS;/.test(secFn), "M1 ★ 다리가 없으면 종전 목록 그대로(«이 컴퓨터» 가 없다)");
-ok(/const at = SECS\.findIndex\(\(x\) => x\.key === 'advanced'\);\s*\n\s*return \[\.\.\.SECS\.slice\(0, at\), COMPUTER_SEC, \.\.\.SECS\.slice\(at\)\];/.test(secFn), "M1 «이 컴퓨터» 는 고급 설정 바로 앞에 낀다");
-ok(!/key: 'computer'/.test((ME.match(/const SECS: Sec\[\] = \[[\s\S]*?\n\];/) || [""])[0]) && /const SECS: Sec\[\] = \[/.test(ME), "M1 ★ 늘 서는 목록(SECS)에는 «이 컴퓨터» 가 없다");
+ok(/if \(s\.key === 'advanced'\) out\.push\(COMPUTER_SEC\);/.test(secFn) && !/computerBridge/.test(secFn), "M1 ★ «내 컴퓨터» 는 늘 서고(웹에서도 — 목록 · 이름 · 연결 끊기) 고급 설정 바로 앞에 낀다");
+ok(/if \(s\.key === 'account' && managed\(\)\) out\.push\(USAGE_SEC\);/.test(secFn), "M1 ★ «사용량» 은 매니지드에서만 · 계정 · 보안 바로 뒤");
+ok(/const managed = \(\): boolean => !!\(state\.me[^\n]*\?\.workspace\?\.hub_url;/.test(ME), "M1 매니지드 판정은 hub_url");
+ok(!/key: '(computer|usage)'/.test((ME.match(/const SECS: Sec\[\] = \[[\s\S]*?\n\];/) || [""])[0]) && /const SECS: Sec\[\] = \[/.test(ME), "M1 기본 목록(SECS)에는 둘 다 없다 — secList 가 끼운다");
 ok(/const secs = secList\(\);/.test(ME) && !/\bSECS\.forEach\(/.test(ME), "M1 창은 그 목록(secList)으로 그린다");
-ok(/if \(secs\.includes\(COMPUTER_SEC\)\) \{ const pc = computerPane\(pane\); panes\.set\('computer', pc\.node\); lazy\.set\('computer', pc\.init\); \}/.test(ME),
-  "M2 ★ 그 칸은 처음 펼 때 앱에 묻는다(lazy) — 목록에 있을 때만 만든다");
+ok(/\{ const pc = computerPane\(pane\); panes\.set\('computer', pc\.node\); lazy\.set\('computer', pc\.init\); \}/.test(ME),
+  "M2 ★ «내 컴퓨터» 는 처음 펼 때 묻는다(lazy)");
+ok(/if \(secs\.includes\(USAGE_SEC\)\) \{ const us = usagePane\(pane\); panes\.set\('usage', us\.node\); lazy\.set\('usage', us\.init\); \}/.test(ME),
+  "M2 ★ «사용량» 도 처음 펼 때 묻는다 — 목록에 있을 때만 만든다");
 ok(/if \(openBack\) \{ if \(opts\.tab && showOpen\) showOpen\(opts\.tab\); return; \}/.test(ME), "M3 ★ 창이 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다(두 장을 띄우지 않는다)");
 ok(/showOpen = \(k\) => \{ if \(panes\.has\(k\)\) show\(k\); \};/.test(ME), "M3 없는 칸으로는 옮기지 않는다");
 ok(/openBack = null; showOpen = null;/.test(ME), "M3 닫으면 그 손잡이를 놓는다(닫힌 창을 움직이지 않는다)");

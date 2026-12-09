@@ -135,6 +135,11 @@ export async function revokeNodeToken(id: string, actor?: string): Promise<{ rev
   return { revoked: outcome === "revoked", outcome, node: id };
 }
 
+// 이름 바꾸기(#5965) — 보이는 이름만. 등록 뒤로 이 칸을 다시 쓰는 곳이 없어(createNode 만 넣는다) 에이전트가 다시 붙어도 덮이지 않는다.
+export async function setNodeName(id: string, name: string): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
+}
+
 export async function setNodeEnabled(id: string, enabled: boolean): Promise<void> {
   await itemsPool.query(`UPDATE org_node SET enabled=$2, updated_at=now() WHERE id=$1`, [id, enabled]);
 }

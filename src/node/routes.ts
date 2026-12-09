@@ -12,13 +12,13 @@ import { sessionOrBearer } from "../auth/http-auth.js";
 import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
-import { authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
+import { authNodeTokenDetailed, createNode, deleteNode, getNode, listNodes, revokeNodeToken, rotateNodeToken, setNodeEnabled, setNodeName, setNodeShared, setNodeStopRule, loadRecentLinkEvents, type OrgNode } from "./store.js";
 import { effectiveNodeStopRule, mergeNodeStopRuleOverride, nodeStopRuleNote, parseNodeStopRuleOverride, type NodeStopRuleEffective, type NodeStopRuleOverride } from "../sessions/node-stop-rule-policy.js";   // #5043
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "../sessions/session-reclaim-policy.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { diagnoseLink, type LinkDiagnosis, type LinkEvent } from "./sleep-pattern.js";   // #1849 — 링크 이력으로 원인 추정
 import { linkDiagMessage, linkDiagSummary, keepAwakeLine, staleAgentNote } from "./link-advice.js";     // #1849 — 그 판정을 사람의 말로 · #2127 낡은 인스턴스
-import { nodeOpenTo, shareChangeVerdict } from "./node-access.js";
+import { nodeOpenTo, shareChangeVerdict, normalizeNodeName, NODE_NAME_MAX } from "./node-access.js";
 import { liveNodes, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
@@ -164,6 +164,8 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const u = userOf(req);
     const me = idOf(u);
     const usable = req.query.usable === "1" || req.query.usable === "true";
+    //  mine=1(#5965 설정 «내 컴퓨터») — 관리자여도 **내 것만**. 그 화면은 «이 계정으로 연결한 내 컴퓨터» 를 말한다(남의 것은 관리 화면의 몫).
+    const mine = req.query.mine === "1" || req.query.mine === "true";
     const live = new Map(liveNodes().map((n) => [n.id, { online: n.online, sessions: n.sessions }]));
     // #1849 — 전 노드 24시간 이력을 **한 번에** 읽는다(노드마다 왕복하면 그게 곧 목록 지연이 된다).
     //  실패해도 목록은 나와야 한다 — 진단은 부가 정보지 목록의 전제가 아니다.
@@ -173,6 +175,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     //  얹으면 관리자에게 남의 비공유 노드가 선택지로 보이고, 고르면 게이트가 403 을 던진다(목록≠게이트).
     const rows = (await listNodes()).filter((n) => usable
       ? (n.enabled && nodeOpenTo(n, me))
+      : mine ? n.owner_member === me
       : (isAdmin(u) || n.owner_member === me));
     const stopPolicy = await loadNodeStopPolicy();   // #5043 — 컴퓨터마다 실제로 적용되는 하네스 종료 규칙 값
     res.setHeader("Cache-Control", "no-store");
@@ -250,6 +253,16 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const enabled = !!((req.body ?? {}) as Record<string, unknown>).enabled;
     await setNodeEnabled(n.id, enabled);
     res.json({ ok: true, id: n.id, enabled });
+  }));
+
+  // 이름 바꾸기(#5965 설정 «내 컴퓨터») — 주인 또는 관리자(연결 차단과 같은 문). 보이는 이름만 바꾸고 id 는 그대로다.
+  app.post("/api/ui/nodes/:id/name", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    const name = normalizeNodeName(((req.body ?? {}) as Record<string, unknown>).name);
+    if (!name) throw new HttpError(400, `이름은 1~${NODE_NAME_MAX}자로 적어 주세요.`);
+    await setNodeName(n.id, name);
+    logger.info({ node: n.id, by: idOf(userOf(req)) }, "노드 이름 변경");
+    res.json({ ok: true, id: n.id, name });
   }));
 
   // 공유 전환(#4004) — **자기 컴퓨터는 주인이 직접 켜고 끈다.** 관리자 여부는 켜기의 조건이 아니다.

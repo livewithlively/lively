@@ -458,6 +458,18 @@ export const welcomeCapabilities: Capability[] = [
       return readAppGate(user);
     }, false, {}),
 
+  // ── ③″ 사용량(#5965) ─────────────────────────────────────────────────────
+  //  설정 «사용량» 이 연 때 묻는다. 계정 서버가 판정한 그대로(managed-cp.readMyUsage). 셀프호스트는 available:false.
+  restRead("me_usage", "내 계정 사용량",
+    "내 계정의 사용량과 한도를 준다 — 저장 공간(폴더 · DB, 내가 만든 워크스페이스별 폴더 용량 포함) · 이번 주 세션 사용시간 · 오늘 임베딩, " +
+    "그리고 상태(ok · warn · over)와 남은 유예. 셀프호스트(라이블리가 운영하는 계정 서버가 없는 곳)는 available:false.",
+    [{ method: "GET", paths: ["/api/ui/me/usage"], parse: () => ({}) }],
+    async (_input: Record<string, unknown>, user: LivelyUser) => {
+      if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+      const { readMyUsage } = await import("./managed-cp.js");
+      return readMyUsage(user);
+    }, false, {}),
+
   // ── ④ 반영 ───────────────────────────────────────────────────────────────
   restRead("me_welcome_apply", "처음 설정 결과 반영",
     "처음 설정에서 사람이 정한 것을 **실제로 반영한다** — 부를 이름, 자료함 갈래 생성, 업무 방식과 결정 기록, " +
