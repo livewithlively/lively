@@ -133,6 +133,14 @@ export const IPC_WEB = {
   COMPUTER_KIT_UPDATE: "lively-web:computer:kit-update",
   COMPUTER_CHECK_UPDATE: "lively-web:computer:check-update",
   COMPUTER_LOG_TAIL: "lively-web:computer:log-tail",
+  //   COMPUTER_AI_LOGIN (#6015) { harness:"codex", purpose:"login"|"headless" } → { ok, reason?, error?, cancelled? }
+  //     이 컴퓨터의 그 AI 도구로 **브라우저 로그인**을 돌리고(기기 코드가 아니다) 결과를 지금 보는 워크스페이스로 올린다.
+  //     결과(토큰)는 페이지로 가지 않는다. 도구가 없으면 네이티브 확인 뒤 설치하고 잇는다. 규약: ai-login-local.mjs 머리말.
+  //   COMPUTER_AI_LOGIN_CANCEL → { ok } — 도는 로그인을 멈춘다(없으면 아무 일도 없다)
+  //   COMPUTER_AI_LOGIN_REOPEN → { ok } — 그 로그인의 브라우저 화면을 다시 연다(주소는 메인이 CLI 에게서 받은 것 · 허용 출처만)
+  COMPUTER_AI_LOGIN: "lively-web:computer:ai-login",
+  COMPUTER_AI_LOGIN_CANCEL: "lively-web:computer:ai-login-cancel",
+  COMPUTER_AI_LOGIN_REOPEN: "lively-web:computer:ai-login-reopen",
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",
   OPEN_SETTINGS: "lively-web:open-settings",

@@ -116,6 +116,10 @@
 .ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
 .ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .ob-gs-wait{font-size:12.5px; color:var(--muted)}
+/* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
+.ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
+/* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
+.ob-gs-fail{margin:0; padding:0 18px 16px 54px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
 .ob-gs-open{align-self:flex-start; text-decoration:none}
 .ob-gs-paste{display:flex; gap:6px; align-items:center}
 .ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}

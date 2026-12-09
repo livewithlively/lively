@@ -149,14 +149,18 @@ export function setupTargetOf({ account, selected, cloud, workspaceId, gatewayUr
 }
 
 /** 설정이 밟을 걸음(줄) — 확인 창의 글과 진행 알림이 같은 목록을 쓴다(창에 안 적은 것을 깔지 않는다). */
-export function setupRows({ tools, detected, cliUsable, workRoot, node }) {
+/**
+ *  toolsOnly(#6015) — AI 로그인에 그 도구가 없어 **도구만** 깔 때. 작업 폴더 · 노드 줄이 없다(그 일은 하지 않는다 — main applySetup 이
+ *   줄이 있는 걸음만 밟는다). 사람이 누른 것은 «ChatGPT 연결» 이지 «이 컴퓨터를 웹에서 쓰기» 가 아니다.
+ */
+export function setupRows({ tools, detected, cliUsable, workRoot, node, toolsOnly }) {
   const found = Array.isArray(detected) ? detected : [];
   return [
     { id: "cli", label: cliUsable ? "라이블리 명령어 확인 · 로그인 저장" : "라이블리 명령어 설치 · 로그인 저장", status: "wait" },
     ...tools.filter((h) => !found.includes(h)).map((h) => ({ id: `install:${h}`, label: `${label(h)} 설치`, status: "wait", harness: h })),
     { id: "connect", label: `AI 도구 연결 · ${tools.map(label).join(", ")}`, status: "wait" },
-    { id: "workroot", label: `작업 폴더 등록 · ${workRoot}`, status: "wait" },
-    ...(node ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
+    ...(toolsOnly ? [] : [{ id: "workroot", label: `작업 폴더 등록 · ${workRoot}`, status: "wait" }]),
+    ...(node && !toolsOnly ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
   ];
 }
 
@@ -181,6 +185,15 @@ export function setupConfirmSpec({ rows, target }) {
   const lines = (rows || []).map((r) => `· ${r.label}`);
   return confirmSpec("설정하기", "이 컴퓨터에 라이블리를 설정할까요?",
     `${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
+}
+/**
+ * (#6015) AI 로그인에 그 도구가 이 컴퓨터에 없을 때 띄우는 확인 창 — 무엇을 까는지 전부 적는다(줄 목록 = setupRows 의 toolsOnly).
+ *  service = 사람이 연결하려는 것(ChatGPT) · tool = 깔 도구(Codex). 둘 다 메인의 고정 표에서 온다(ai-login-local AI_LOGIN_LOCAL).
+ */
+export function aiToolInstallConfirmSpec({ rows, target, service, tool }) {
+  const lines = (rows || []).map((r) => `· ${r.label}`);
+  return confirmSpec("설치", `${tool}를 설치할까요?`,
+    `${service} 로그인에 ${tool}가 필요합니다.\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
 }
 /** kitUpdate 전에 띄우는 확인 창. */
 export function kitUpdateConfirmSpec({ kitVersion }) {

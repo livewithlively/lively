@@ -2477,7 +2477,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.ok(cAt > 0, "웹 preload 에 computer 다리가 없다");
     const comp = src.slice(cAt, src.indexOf("\n  },", cAt));
     assert.deepEqual([...comp.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]).sort(),
-      ["checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
+      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
       "computer 다리의 함수가 계약과 다르다");
     //  페이지가 주는 값은 그 칸만 골라 넘긴다 — 켬/끔은 boolean 이 아니면 null(메인이 거절), 도구는 id 글자 목록만.
     assert.match(comp, /setAutolaunch: \(on\) => ipcRenderer\.invoke\("lively-web:computer:set-autolaunch", \{ on: typeof on === "boolean" \? on : null \}\)/);
@@ -2677,13 +2677,22 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const fn = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function computerSetupApply("));
     assert.ok(fn.length > 500, "applySetup 을 못 잘랐다");
     const at = (k) => { const i = fn.indexOf(k); assert.ok(i >= 0, `applySetup 에 없다: ${k}`); return i; };
-    const grantFail = at('if (!g.ok) { markRow("cli", "fail", { reason: g.error || "로그인 정보를 받지 못했습니다." }); return finish(); }');
-    const gwFail = at('if (normGateway(g.gateway) !== normGateway(target.gateway)) { markRow("cli", "fail", { reason: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." }); return finish(); }');
+    //  #6015 — 로그인 걸음(토큰 받기 · 화면의 워크스페이스와 서버의 답이 같은가)은 workspaceLogin 으로 나왔다(AI 로그인도 같이 쓴다).
+    //   멈추는 자리는 그대로다: 토큰을 못 받았거나 주소가 다르면 그 사유로 실패를 답하고, applySetup 은 그 자리에서 결과를 돌려준다.
+    const wl = main.slice(main.indexOf("async function workspaceLogin(target) {"), main.indexOf("async function applySetup("));
+    assert.ok(wl.length > 300, "workspaceLogin 을 못 잘랐다");
+    const wat = (k) => { const i = wl.indexOf(k); assert.ok(i >= 0, `workspaceLogin 에 없다: ${k}`); return i; };
+    const grantFail = wat('if (!g.ok) return { ok: false, error: g.error || "로그인 정보를 받지 못했습니다." };');
+    const gwFail = wat('if (normGateway(g.gateway) !== normGateway(target.gateway)) return { ok: false, error: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." };');
+    const grantOk = wat("return { ok: true, cloud: true, gateway: g.gateway, token: g.token };");
+    assert.ok(grantFail < gwFail && gwFail < grantOk, "주소를 견주기 전에 토큰을 내준다");
+    const loginStop = at('if (!login.ok) { markRow("cli", "fail", { reason: login.error }); return finish(); }');
+    assert.ok(at("const login = await workspaceLogin(target);") < loginStop, "로그인 걸음을 밟기 전에 결과를 본다");
     const cliFail = at('if (!c.ok) { markRow("cli", "fail", { reason: c.error }); return finish(); }');
     const loginFail = at('if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }');
     const chainAt = at("if (!nextAfterSetup(state))");
     const nodeAt = at('await start("node-start", {})');
-    assert.ok(grantFail < gwFail && gwFail < cliFail && cliFail < loginFail, "멈추는 자리의 순서가 틀렸다");
+    assert.ok(loginStop < cliFail && cliFail < loginFail, "멈추는 자리의 순서가 틀렸다");
     assert.ok(loginFail < chainAt && chainAt < nodeAt, "실패 가드보다 먼저 노드를 시작하려 한다");
   });
 }
@@ -3599,9 +3608,13 @@ t("CL7 ★ 부트스트랩 출처는 경로가 정한다 — 계정(클라우드
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
   const fn = setupFlow(main);
   assert.match(fn, /ensureCli\(\{ url: login\.cloud \? cloudUrl\(\) : login\.gateway, cloud: login\.cloud \}\)/, "클라우드 경로가 클라우드에서 받지 않는다(또는 출처를 명시하지 않는다)");
-  assert.match(fn, /login = \{ cloud: true, gateway: g\.gateway, token: g\.token \};/, "계정 경로를 클라우드로 표시하지 않는다");
-  assert.match(fn, /login = \{ cloud: false, gateway: target\.gateway, token \};/, "회사 서버 경로가 그 서버 주소를 안 쓴다 [E5]");
-  assert.ok(!/state\.gatewayUrl/.test(fn), "저장된 게이트웨이 주소를 본다 — 새 PC 엔 그 값이 null 이라 제자리다");
+  //  #6015 — 경로를 정하는 자리(계정이면 클라우드 · 회사 서버면 그 서버)는 workspaceLogin 으로 나왔다. 설치 흐름은 그 답(login)을 그대로 쓴다.
+  const wl = main.slice(main.indexOf("async function workspaceLogin(target) {"), main.indexOf("async function applySetup("));
+  assert.ok(wl.length > 300, "workspaceLogin 을 못 잘랐다");
+  assert.match(fn, /const login = await workspaceLogin\(target\);/, "설치 흐름이 로그인 걸음의 답을 쓰지 않는다");
+  assert.match(wl, /return \{ ok: true, cloud: true, gateway: g\.gateway, token: g\.token \};/, "계정 경로를 클라우드로 표시하지 않는다");
+  assert.match(wl, /return \{ ok: true, cloud: false, gateway: target\.gateway, token \};/, "회사 서버 경로가 그 서버 주소를 안 쓴다 [E5]");
+  assert.ok(!/state\.gatewayUrl/.test(fn) && !/state\.gatewayUrl/.test(wl), "저장된 게이트웨이 주소를 본다 — 새 PC 엔 그 값이 null 이라 제자리다");
   // 확보 단계는 **한 벌**이어야 한다(두 벌이 되면 한쪽만 낡는다) — 부르는 자리도 설치 흐름 하나뿐이다.
   assert.equal(main.split("ensureCli(").length - 1, 2, "CLI 확보를 부르는 자리가 둘 이상이다(선언 + 설치 흐름 하나여야 한다)");
   // '쓸 수 있는 CLI' 판정(P2)은 확보 단계 안에 한 자리로 있어야 한다.
@@ -4158,7 +4171,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.ok(main.indexOf("const fromGateway =") < main.indexOf("const onComputer ="), "판정이 선언되기 전에 등록한다");
     const PUSH = ["COMPUTER_CHANGE", "COMPUTER_PROGRESS"];
     const invoke = Object.keys(IPC_WEB).filter((k) => k.startsWith("COMPUTER_") && !PUSH.includes(k));
-    assert.equal(invoke.length, 10, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);
+    assert.equal(invoke.length, 13, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6015 — AI 로그인 셋(AI_LOGIN · _CANCEL · _REOPEN)이 늘었다
     for (const k of invoke) {
       assert.equal(main.split(`onComputer(IPC_WEB.${k},`).length - 1, 1, `${k} 가 onComputer 로 한 번 등록되지 않았다`);
       assert.ok(!new RegExp(`ipcMain\\.(handle|on|once|handleOnce)\\(IPC_WEB\\.${k}\\b`).test(main), `${k} 를 출처 확인 없이 등록했다`);
@@ -4182,7 +4195,8 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     order(sa, 'out = { ok: false, cancelled: true, error: "취소했습니다." };', "else out = await applySetup({ tools: v.tools, target, rows });", "설치를 확인 없이 한다(또는 [취소] 의 답이 계약과 다르다)");
     assert.match(sa, /return \{ \.\.\.out, state: computerState\(\) \};/, "답에 새 상태를 안 싣는다");
     //  그 동작들을 부르는 다른 길이 없다 — 설치는 확인 뒤 한 곳, 키트 업데이트는 다리 한 곳.
-    assert.equal(main.split("applySetup(").length - 1, 2, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 한 곳이어야 한다)");
+    //  #6015 — AI 로그인이 그 도구가 없을 때 도구만 깐다(computerAiLogin). 그 자리도 확인 뒤다(ai-login-local.test.mjs L21 이 순서를 동작으로 본다).
+    assert.equal(main.split("applySetup(").length - 1, 3, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 로그인의 도구 설치여야 한다)");
     assert.equal(main.split('start("update"').length - 1, 1, "키트 업데이트를 부르는 자리가 다리 말고도 있다");
     //  노드 시작은 세 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
     //  자리마다 그 줄을 품은 최상위 구문(0열에서 시작하는 주석 아닌 줄)을 찾아 이름을 댄다.
@@ -4223,7 +4237,9 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     }
     assert.ok(args.length >= 7, `webProgress 자리를 못 셌다(${args.length})`);
     for (const a of args) {
-      assert.ok(/^progressOf(CliEvent|Row|Log|Error)\(/.test(a) || /^\{ step: "(bootstrap|cli)", text: (`\$\{label\}…`|why === "provisioning" \? "[^"]+" : "[^"]+") \}/.test(a),
+      //  #6015 — AI 로그인이 브라우저 로그인을 띄웠다는 알림도 메인이 지은 고정 글이다(CLI 가 찍은 글 · 주소를 싣지 않는다).
+      assert.ok(/^progressOf(CliEvent|Row|Log|Error)\(/.test(a) || /^\{ step: "(bootstrap|cli)", text: (`\$\{label\}…`|why === "provisioning" \? "[^"]+" : "[^"]+") \}/.test(a)
+        || a === '{ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }',
         `가림 규칙을 안 거친 진행 줄: webProgress(${a})`);
     }
     assert.match(main, /onEvent: \(e\) => \{ webProgress\(progressOfCliEvent\(e\)\);/, "CLI 이벤트가 웹으로 안 간다");
