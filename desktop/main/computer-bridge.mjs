@@ -91,7 +91,8 @@ export function computerStateOf({ state, detected, busy, account }) {
     //  끝났으면 «건너뜀» 이 아니다 — 건너뛴 표시가 남아 있어도 설정을 마친 사람에게 «건너뛰었다» 고 말하지 않는다.
     setup: { done, skipped: !done && !!st.setupSkipped },
     tools: HARNESS_ORDER.map((id) => ({ id, label: label(id), detected: found.includes(id), installed: wired[id] === true })),
-    node: { running: ns === "running" || ns === "zombie", connected: typeof st.nodeConnected === "boolean" ? st.nodeConnected : null },
+    //  id(#5965 설정 «내 컴퓨터») — 내 컴퓨터 목록에서 «이 PC» 를 찾는 열쇠. 구 앱은 이 칸이 없다(화면은 표시 없이 그린다).
+    node: { running: ns === "running" || ns === "zombie", connected: typeof st.nodeConnected === "boolean" ? st.nodeConnected : null, id: typeof st.nodeId === "string" && st.nodeId ? st.nodeId : null },
     autolaunch: st.appAutoLaunch === true,
     gatewayUrl: typeof st.gatewayUrl === "string" && st.gatewayUrl ? st.gatewayUrl : null,
     account: typeof account === "string" && account ? account : null,

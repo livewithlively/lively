@@ -238,6 +238,17 @@ export async function readAppGate(user: LivelyUser): Promise<AppGateView> {
   }
 }
 
+// ── 설정 «사용량»(#5965) — 계정 사용량과 한도를 계정 서버에 묻는다 ──────────────────────────────
+//  원준 2026-12-09: «app.lvly.io/usage 이 화면도 설정 사이드바에 통합». 판정(정상 · 임박 · 넘음 · 유예)은 계정 서버의 것을 그대로 쓴다 —
+//   여기서 다시 재지 않는다. 셀프호스트(계정 서버 없음)는 available:false — 화면이 탭을 그리지 않는다.
+//  ⚠ 못 물었을 때 «정상» 으로 떨어뜨리지 않는다 — 계정 서버 오류는 그대로 던져 화면이 «불러오지 못했습니다» 를 그린다.
+export async function readMyUsage(user: LivelyUser): Promise<{ available: false } | ({ available: true } & Record<string, unknown>)> {
+  const t = await resolveCpTarget(user, { optional: true });
+  if (!t) return { available: false };
+  const r = await callCp<Record<string, unknown>>(t, "/api/tenant/usage", {}, { timeoutMs: 10_000 });
+  return { ...(r && typeof r === "object" ? r : {}), available: true };
+}
+
 // ── CP 응답 모양(코어가 그대로 화면에 넘기는 것) ─────────────────────────────
 export interface CpWorkspace {
   id: string; name: string; slug: string;

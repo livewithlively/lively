@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// #5965 «창은 하나» — 설정 «이 컴퓨터»(web/v2/me-computer.ts · web/lib/computer-rules.ts).
+// #5965 «창은 하나» — 설정 «내 컴퓨터»(web/v2/me-computer.ts · web/lib/computer-rules.ts · web/lib/my-computers.ts).
+//  2026-12-09 원준 구성안: 내 컴퓨터 목록(이름 바꾸기 · 연결 끊기, 웹에서도) · 도구마다 [연결] · [설치하고 연결] · 웹에서 이 PC 쓰기 토글 ·
+//   다 잘 될 때 초록 상자 없음 · 설정 «사용량».
 //
 //  데스크톱 앱이 따로 띄우던 창(AI 도구 연결 · 웹에서 이 컴퓨터 쓰기 · 점검)을 없애고 그 일을 설정 칸이 한다. 앱은 상태를 주고
 //  이름 붙은 고정 동작만 받는다(window.livelyDesktop.computer). 여기서는 ① 상태를 읽고 무엇을 말할지 정하는 판정(순수 — 표),
@@ -21,20 +23,31 @@
 //  B. 다른 워크스페이스에 매였나 — 매인 곳 모름 · 깨진 주소 → 아니다 / 같은 출처(경로만 다름) → 아니다 / 호스트 · 포트가 다름 → 그렇다
 //  S. 상태 읽기 — 객체 아님 · 도구 목록 없음 → null / 빠진 칸은 «아니다 · 모른다» / id 없는 도구는 버림 / 참이 아닌 값("true")은 거짓
 //  K. 미리 고를 도구 — 이 컴퓨터에 있거나 이미 연결된 것 / 하나도 없으면 빈 목록
-//  G. 도구 꼬리표 — 연결됨 > 있음 > 못 찾음
+//  T. 도구 줄의 할 일 — 연결됨(표시) > 있음([연결]) > 없음([설치하고 연결]) / 한 도구를 이을 때 넘길 목록 = 이미 연결된 것 + 그 도구(화면 순서)
+//  H. 머리말 상자를 그릴까 — 다 됐다(ok) · 꺼짐(토글이 같은 일) → 안 그린다 / 고칠 것 · 도는 중 · 연결 중 → 그린다
+//  L. 내 컴퓨터 목록 — 모양 아님 → 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 빠짐 = 끊지 않음(거짓 «끊음» 금지)
+//     줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
+//     순서 — 이 PC > 연결됨 > 최근 / 지난 시각 — 1분 안 «방금» · 60분 = 1시간 · 24시간 = 1일 · 못 읽음 null
+//  U. 사용량 — available 아님 → null · ok 면 알림 없음 · 임박은 % 를 · 넘음은 남은 유예 또는 «깨어나지 않습니다» · 사유는 막는 칸만
+//     막대 — 넘음 가득 · 비율 모름 0 · 0~100 / 유예 글 — 59분 · 1시간 · 1시간 30분
 //  A. 동작 결과 — ok · 실패(error/text) · 그만둠(cancelled — 실패가 아니다) · 모양 아님
 //  D. 설정 칸(런타임)
 //   D1  다리가 없다 → 다룰 수 없다고 본다 / 다리가 있다 → 처음 펼 때 상태를 한 번 읽는다
 //   D2  [설정 시작] → setupApply 1회 · 이 컴퓨터에 있는 도구만 · 화면 순서대로
-//   D3  도구를 다 끄고 [설정 시작] → 부르지 않는다
+//   D3  도구 줄 [연결] · [설치하고 연결] → setupApply 1회씩 · 이미 연결된 것 + 그 도구 / 연결된 줄에는 버튼이 없다
 //   D4  도는 동안 버튼이 잠긴다 — 같은 버튼을 또 눌러도 한 번만 부른다 · 잠금이 풀린 버튼이 눌려도 더 부르지 않는다(문이 둘)
-//   D5  꺼짐 → [켜기] = nodeStart 1회 / 켜짐 → [끄기] = nodeStop 1회
+//   D5  꺼짐 → 토글 켬 = nodeStart 1회 / 켜짐 → 토글 끔 = nodeStop 1회 · 두 경우 다 머리말 상자가 없다
 //   D6  자동 시작 스위치 → setAutolaunch 에 boolean 그대로
 //   D7  사람이 그만둔 동작(cancelled) → 실패로 알리지 않는다
 //   D8  앱이 알려 온 변화(onChange)로 다시 그린다 · 칸이 문서에서 떨어지면 구독을 푼다
 //   D9  [점검] → doctor 1회 · 그 글이 보인다 / 진행(onProgress)의 글이 기록에 쌓인다
 //   D10 앱 메뉴 «이 컴퓨터 설정…» — section=computer 일 때만 콜백 · 다리가 없으면 조용히
 //   D11 [기록 보기] → logTail 1회 · 다리가 준 글(계약: 문자열 한 덩어리)이 그대로 보인다 / 빈 글이면 그 글 대신 «없다» 는 말(빈 칸이 아니다)
+//   W1  다리가 없다(웹) → 목록과 «그 컴퓨터의 앱에서» 안내만 · 도구 칸 없음
+//   W2  목록 — 이 PC 가 맨 위 · «이 PC» 표시 · 연결 끊은 줄은 «연결 끊음»
+//   W3  이름 바꾸기 → POST …/name {name} 1회 · 줄 이름이 바뀐다
+//   W4  ⋯ → 연결 끊기 → 확인 → POST …/enable {enabled:false} · 줄이 «연결 끊음» / 다시 연결 허용 → {enabled:true}(확인 없이)
+//   W5  이 PC 를 끊었으면 머리말이 그 사실과 [다시 연결 허용] 을 준다
 //  크롬이 없는 면에서는 런타임 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -48,9 +61,10 @@ const HERE = path.resolve(import.meta.dirname, "..");
 const ROOT = process.env.SRC_ROOT || HERE;
 const out = mkdtempSync(path.join(tmpdir(), "computer-rules-"));
 execFileSync(path.join(HERE, "node_modules/.bin/tsc"),
-  [path.join(ROOT, "web/lib/computer-rules.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
+  [path.join(ROOT, "web/lib/computer-rules.ts"), path.join(ROOT, "web/lib/my-computers.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
-const { actionResult, boundElsewhere, computerHead, defaultToolPicks, readComputerState, toolBadge } = await import(path.join(out, "computer-rules.js"));
+const { actionResult, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction } = await import(path.join(out, "computer-rules.js"));
+const MY = await import(path.join(out, "my-computers.js"));
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -66,7 +80,7 @@ const TOOLS = [
 ];
 const st = (o = {}) => ({
   appVersion: "0.1.500", kitVersion: "0.1.500", cli: { found: true, outdated: false, broken: false }, setup: { done: true, skipped: false },
-  tools: TOOLS, node: { running: true, connected: true }, autolaunch: true, gatewayUrl: HERE_URL, account: "me@example.test", busy: null, ...o,
+  tools: TOOLS, node: { running: true, connected: true, id: "mbp" }, autolaunch: true, gatewayUrl: HERE_URL, account: "me@example.test", busy: null, ...o,
 });
 const head = (o) => computerHead(st(o), HERE_URL);
 
@@ -128,8 +142,10 @@ t("S ★ 상태 읽기 — 모양이 아니면 null, 빠진 칸은 «아니다 �
   for (const bad of [null, undefined, "x", 3, [], {}, { tools: "claude" }]) assert.equal(readComputerState(bad), null, JSON.stringify(bad));
   assert.deepEqual(readComputerState({ tools: [] }), {
     appVersion: "", kitVersion: null, cli: { found: false, outdated: false, broken: false }, setup: { done: false, skipped: false },
-    tools: [], node: { running: false, connected: null }, autolaunch: false, gatewayUrl: null, account: null, busy: null,
+    tools: [], node: { running: false, connected: null, id: null }, autolaunch: false, gatewayUrl: null, account: null, busy: null,
   });
+  assert.equal(readComputerState({ tools: [], node: { id: "mbp" } }).node.id, "mbp", "이 PC 의 id 를 안 읽는다");
+  assert.equal(readComputerState({ tools: [], node: { id: "" } }).node.id, null);
   const s = readComputerState({
     tools: [{ id: "claude", detected: "true", installed: 1 }, { label: "이름만" }, null, { id: "codex", label: "Codex", detected: true, installed: true }],
     setup: { done: "yes" }, node: { running: true, connected: "true" }, autolaunch: "on", busy: "", cli: null,
@@ -143,11 +159,85 @@ t("K 미리 고를 도구 — 이 컴퓨터에 있거나 이미 연결된 것. �
   assert.deepEqual(defaultToolPicks(st({ tools: [{ id: "a", label: "A", detected: false, installed: true }, { id: "b", label: "B", detected: false, installed: false }] })), ["a"]);
   assert.deepEqual(defaultToolPicks(st({ tools: [] })), []);
 });
-t("G 도구 꼬리표 — 연결됨이 먼저, 그다음 있음, 아니면 못 찾음", () => {
-  assert.equal(toolBadge(TOOLS[0]).tone, "ok");
-  assert.notEqual(toolBadge(TOOLS[0]).text, toolBadge(TOOLS[1]).text);
-  assert.notEqual(toolBadge(TOOLS[1]).text, toolBadge(TOOLS[2]).text);
-  assert.equal(toolBadge({ id: "x", label: "X", detected: false, installed: true }).tone, "ok");
+t("T ★ 도구 줄의 할 일 — 연결됨 > 있음([연결]) > 없음([설치하고 연결])", () => {
+  assert.deepEqual(TOOLS.map(toolAction), ["linked", "connect", "install"]);
+  assert.equal(toolAction({ id: "x", label: "X", detected: false, installed: true }), "linked", "연결됐는데 «있음» 이 아니라고 [설치] 를 권한다");
+});
+t("T2 ★ 한 도구를 이을 때 — 이미 연결된 것을 함께 넘긴다(그 도구만 넘기면 다른 연결을 건드릴 수 있다) · 화면 순서", () => {
+  assert.deepEqual(connectTools(st(), "codex"), ["claude", "codex"]);
+  assert.deepEqual(connectTools(st(), "cursor"), ["claude", "cursor"]);
+  assert.deepEqual(connectTools(st({ tools: TOOLS.map((x) => ({ ...x, installed: false })) }), "cursor"), ["cursor"]);
+});
+t("H ★ 머리말 상자 — 다 됐거나 꺼짐이면 안 그린다 · 고칠 것 · 도는 중 · 연결 중이면 그린다", () => {
+  assert.equal(headShown(head()), false, "★ 다 됐는데 초록 상자를 그린다");
+  assert.equal(headShown(head({ node: { running: false, connected: null } })), false, "꺼짐 상자가 토글과 같은 일을 한다");
+  assert.equal(headShown(head({ node: { running: true, connected: null } })), true, "연결 중을 숨긴다");
+  assert.equal(headShown(head({ setup: { done: false, skipped: false } })), true);
+  assert.equal(headShown(head({ cli: { found: true, outdated: true, broken: false } })), true);
+  assert.equal(headShown(head({ busy: "설정" })), true);
+});
+
+const NOW = Date.parse("2026-12-09T12:00:00Z");
+t("L1 ★ 내 컴퓨터 목록 읽기 — 모양이 아니면 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 가 빠지면 끊었다고 하지 않는다", () => {
+  for (const bad of [null, {}, { nodes: "x" }, []]) assert.deepEqual(MY.readMyComputers(bad), []);
+  const l = MY.readMyComputers({ nodes: [{ id: "a", name: "A", platform: "darwin", enabled: true, online: true, last_seen: "2026-12-09T11:00:00Z" }, { name: "이름만" }, null, { id: "b" }, { id: "c", enabled: false }] });
+  assert.deepEqual(l.map((x) => [x.id, x.name, x.enabled]), [["a", "A", true], ["b", "b", true], ["c", "c", false]]);
+  assert.equal(l[1].online, false); assert.equal(l[1].platform, null);
+});
+t("L2 ★ 줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 마지막 연결", () => {
+  const c = (o) => ({ id: "a", name: "A", platform: "win32", enabled: true, online: false, lastSeen: "2026-12-06T12:00:00Z", ...o });
+  assert.deepEqual(MY.pcRowView(c({ enabled: false, online: true }), { thisId: null, now: NOW }), { pill: "연결 끊음", tone: "cut", meta: "Windows", isThis: false });
+  assert.equal(MY.pcRowView(c({ online: true }), { thisId: null, now: NOW }).tone, "ok");
+  assert.equal(MY.pcRowView(c({ online: true }), { thisId: null, now: NOW }).meta, "Windows", "연결된 줄에 마지막 연결을 적는다");
+  assert.deepEqual(MY.pcRowView(c({}), { thisId: null, now: NOW }), { pill: "꺼져 있음", tone: "off", meta: "Windows · 마지막 연결 3일 전", isThis: false });
+  const me = MY.pcRowView(c({}), { thisId: "a", thisConnected: true, now: NOW });
+  assert.equal(me.isThis, true); assert.equal(me.tone, "ok", "이 PC 가 연결됐는데 서버 목록이 늦어 «꺼져 있음» 이라 한다");
+  assert.equal(MY.pcRowView(c({ platform: "freebsd", lastSeen: null }), { thisId: null, now: NOW }).meta, "", "모르는 운영체제를 적는다");
+  assert.equal(MY.pcRowView(c({ platform: "darwin", online: true }), { thisId: null, now: NOW }).meta, "macOS");
+  assert.equal(MY.pcRowView(c({ platform: "linux", online: true }), { thisId: null, now: NOW }).meta, "Linux");
+});
+t("L3 순서 — 이 PC > 연결됨 > 최근에 본 것 > 끊은 것", () => {
+  const l = [
+    { id: "old", name: "다", enabled: true, online: false, lastSeen: "2026-12-01T00:00:00Z" },
+    { id: "cut", name: "가", enabled: false, online: false, lastSeen: "2026-12-09T00:00:00Z" },
+    { id: "new", name: "라", enabled: true, online: false, lastSeen: "2026-12-08T00:00:00Z" },
+    { id: "on", name: "마", enabled: true, online: true, lastSeen: null },
+    { id: "me", name: "바", enabled: true, online: false, lastSeen: null },
+  ];
+  assert.deepEqual(MY.sortMyComputers(l, "me").map((x) => x.id), ["me", "on", "new", "old", "cut"]);
+  assert.deepEqual(MY.sortMyComputers(l, null).map((x) => x.id), ["on", "new", "old", "me", "cut"]);
+});
+t("L4 지난 시각 — 경계", () => {
+  assert.equal(MY.agoText("2026-12-09T11:59:01Z", NOW), "방금");
+  assert.equal(MY.agoText("2026-12-09T11:59:00Z", NOW), "1분 전");
+  assert.equal(MY.agoText("2026-12-09T11:00:01Z", NOW), "59분 전");
+  assert.equal(MY.agoText("2026-12-09T11:00:00Z", NOW), "1시간 전");
+  assert.equal(MY.agoText("2026-12-08T12:00:00Z", NOW), "1일 전");
+  assert.equal(MY.agoText("2026-12-10T00:00:00Z", NOW), "방금", "미래 시각을 음수로 적는다");
+  assert.equal(MY.agoText("엉뚱함", NOW), null); assert.equal(MY.agoText(null, NOW), null);
+});
+const UROW = (o) => ({ key: "folder_gb", label: "폴더 용량", used: 1, limit: 2, text: "", ratio: 0.5, over: false, warn: false, enforced: true, ...o });
+const UBASE = (o) => ({ available: true, status: "ok", restricted: false, grace_remaining_ms: null, week_start: "2026-12-07", rows: [UROW()], human_hours: 1, embed_month_chunks: 2, workspaces: [], ...o });
+t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
+  for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));
+  const u = MY.readUsage(UBASE({ workspaces: [{ name: "A", folder_bytes: 5 }, { folder_bytes: 1 }] }));
+  assert.equal(u.status, "ok"); assert.deepEqual(u.workspaces, [{ name: "A", folderBytes: 5 }]);
+  assert.equal(MY.readUsage(UBASE({ status: "weird" })).status, "ok");
+  assert.equal(MY.readUsage(UBASE({ status: "warn", restricted: true })).restricted, false, "임박인데 막혔다고 읽는다");
+});
+t("U2 ★ 맨 위 알림 — ok 는 없음 · 임박은 % · 넘음(유예 중)은 남은 시간 · 넘음(유예 끝)은 깨어나지 않음 · 사유는 막는 칸만", () => {
+  assert.equal(MY.usageNotice(MY.readUsage(UBASE())), null);
+  const w = MY.usageNotice(MY.readUsage(UBASE({ status: "warn", rows: [UROW({ warn: true, ratio: 0.86 }), UROW({ key: "weekly_session_hours", label: "세션 사용시간", enforced: false, over: true, ratio: 1.2 })] })));
+  assert.equal(w.tone, "warn"); assert.match(w.title, /폴더 용량/); assert.match(w.title, /86%/); assert.doesNotMatch(w.title, /세션 사용시간/, "재기만 하는 칸을 사유로 적는다");
+  const g = MY.usageNotice(MY.readUsage(UBASE({ status: "over", grace_remaining_ms: 59_100_000, rows: [UROW({ over: true, ratio: 1.04 })] })));
+  assert.equal(g.tone, "over"); assert.match(g.body, /16시간 25분 뒤부터/);
+  const r = MY.usageNotice(MY.readUsage(UBASE({ status: "over", restricted: true, rows: [UROW({ over: true, ratio: 1.04 })] })));
+  assert.doesNotMatch(r.body, /뒤부터/); assert.match(r.body, /깨어나지 않습니다/);
+});
+t("U3 막대 · 유예 글 — 경계", () => {
+  assert.equal(MY.barPct({ ratio: null, over: true }), 100); assert.equal(MY.barPct({ ratio: null, over: false }), 0);
+  assert.equal(MY.barPct({ ratio: 1.4, over: false }), 100); assert.equal(MY.barPct({ ratio: -1, over: false }), 0); assert.equal(MY.barPct({ ratio: 0.426, over: false }), 43);
+  assert.equal(MY.graceText(59 * 60000), "59분"); assert.equal(MY.graceText(60 * 60000), "1시간"); assert.equal(MY.graceText(90 * 60000), "1시간 30분"); assert.equal(MY.graceText(-5), "0분");
 });
 t("A2 ★ 상태로 답하는 동작 — ok 칸이 없고 상태 꼴(tools 목록)이면 해낸 것이다 · 상태 꼴도 아니면 실패", () => {
   assert.deepEqual(actionResult(st()), { ok: true, cancelled: false, text: "" });
@@ -183,8 +273,27 @@ async function PAGE_MAIN() {
   ];
   const base = (o) => Object.assign({
     appVersion: "0.1.500", kitVersion: "0.1.500", cli: { found: true, outdated: false, broken: false }, setup: { done: false, skipped: false },
-    tools: TOOLS, node: { running: false, connected: null }, autolaunch: false, gatewayUrl: location.origin, account: "me@example.test", busy: null,
+    tools: TOOLS, node: { running: false, connected: null, id: "pc-this" }, autolaunch: false, gatewayUrl: location.origin, account: "me@example.test", busy: null,
   }, o || {});
+  //  가짜 서버 — 내 컴퓨터 목록과 이름 · 연결 끊기. 부른 것을 적는다.
+  const api = [];
+  let NODES = [];
+  const resetNodes = () => { NODES = [
+    { id: "pc-other", name: "회사 데스크톱", platform: "win32", enabled: true, online: false, last_seen: new Date(Date.now() - 3 * 864e5).toISOString() },
+    { id: "pc-cut", name: "옛 노트북", platform: "darwin", enabled: false, online: false, last_seen: null },
+    { id: "pc-this", name: "원준의 MacBook", platform: "darwin", enabled: true, online: true, last_seen: new Date().toISOString() },
+  ]; };
+  resetNodes();
+  window.fetch = async (url, init) => {
+    const u = new URL(String(url), location.href); const body = init && init.body ? JSON.parse(init.body) : null;
+    api.push([init && init.method || "GET", u.pathname + u.search, body]);
+    const json = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
+    if (u.pathname === "/api/ui/nodes") return json({ nodes: NODES.map((n) => ({ ...n })) });
+    const m = u.pathname.match(/^\/api\/ui\/nodes\/([^/]+)\/(name|enable)$/);
+    if (m) { const n = NODES.find((x) => x.id === decodeURIComponent(m[1])); if (m[2] === "name") { n.name = body.name; return json({ ok: true, id: n.id, name: body.name }); } n.enabled = body.enabled; return json({ ok: true }); }
+    return json({ error: "없음" }, 404);
+  };
+  const posts = (kind) => api.filter((a) => a[0] === "POST" && a[1].endsWith("/" + kind)).map((a) => [a[1].split("/")[4], a[2]]);
   const pane = (title, hint, ...kids) => { const d = document.createElement("div"); d.className = "v2me-pane"; for (const k of kids) if (k) d.appendChild(k); return d; };
   //  오류 알림만 센다(web/lib/overlay.ts toast — 오류는 .coral). 알림은 쌓이므로 행마다 앞뒤의 차이를 본다.
   const toasts = () => document.querySelectorAll("#toasts > .toast.coral").length;
@@ -222,28 +331,31 @@ async function PAGE_MAIN() {
   const mount = async () => { host.replaceChildren(); P = MC.computerPane(pane); host.appendChild(P.node); P.init(); await sleep(30); };
   const btn = (text) => Array.from(host.querySelectorAll("button")).find((b) => b.textContent.trim() === text);
   const headCls = () => (host.querySelector(".v2mc-head") || {}).className;
-  const tools = () => Array.from(host.querySelectorAll(".v2mc-tool-in"));
+  const toolBtn = (id) => host.querySelector(`[data-tool="${id}"] button`);
+  const swOf = (k) => host.querySelector(`input[data-sw="${k}"]`);
 
   // D1 — 다리가 있다
   await mount();
-  R.d1.has = MC.computerBridge() !== null; R.d1.stateCalls = count("state"); R.d1.head = headCls(); R.d1.checked = tools().map((b) => b.checked);
+  R.d1.has = MC.computerBridge() !== null; R.d1.stateCalls = count("state"); R.d1.head = headCls();
 
   // D2 — 설정 시작(머리말의 주된 버튼)
   host.querySelector(".v2mc-head .btn-primary").click(); await sleep(40);
   R.d2 = { applies: argsOf("setupApply") };
 
-  // D3 — 도구를 다 끄고
-  for (let i = 0; i < 3; i++) { const b = tools()[i]; if (b.checked) { b.click(); await sleep(5); } }   // 누를 때마다 다시 그려진다 — 매번 새로 찾는다
-  const a3 = count("setupApply"), t3 = toasts();
-  host.querySelector(".v2mc-head .btn-primary").click(); await sleep(40);
-  R.d3 = { applies: count("setupApply") - a3, told: toasts() - t3, checked: tools().map((b) => b.checked) };
-
-  // D4 — 도는 동안 잠긴다
-  await mount();
+  // D3 — 도구 줄의 버튼(설정이 끝난 상태에서 — 머리말 없이)
+  state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true, id: "pc-this" } }); await mount();
+  const a3 = count("setupApply");
+  R.d3 = { claudeBtn: !!toolBtn("claude"), linkedPill: !!host.querySelector('[data-tool="claude"] .pill-ok'), codexText: (toolBtn("codex") || {}).textContent, cursorText: (toolBtn("cursor") || {}).textContent };
+  toolBtn("codex").click(); await sleep(40);
+  toolBtn("cursor").click(); await sleep(40);
+  R.d3.applies = argsOf("setupApply").slice(a3);
+  // D4 — 도는 동안 잠긴다(설정 전 — 머리말의 [설정 시작])
+  state = base(); await mount();
   let release; hold = new Promise((z) => { release = z; });
   const a4 = count("setupApply");
   host.querySelector(".v2mc-head .btn-primary").click(); await sleep(20);
-  const disabledAll = Array.from(host.querySelectorAll("button, input")).every((b) => b.disabled);
+  //  잠그는 것은 «이 PC 설정»(앱 동작)이다 — 목록의 이름 · 연결 끊기는 서버에 묻는 일이라 앱 동작과 겹쳐도 된다.
+  const disabledAll = Array.from(host.querySelectorAll(".v2mc-grp button, .v2mc-grp input")).every((b) => b.disabled);
   //  잠긴 버튼은 눌러도 아무 일이 없다. 그 잠금을 걷고 눌러도(다시 그리기 전의 버튼이 눌린 경우) 더 부르지 않아야 한다 — 문이 둘이다.
   const again = host.querySelector(".v2mc-head .btn-primary"); if (again) { again.click(); again.disabled = false; again.click(); }
   const dr = btn("점검"); if (dr) { dr.click(); dr.disabled = false; dr.click(); }
@@ -252,20 +364,19 @@ async function PAGE_MAIN() {
   release(); hold = null; await sleep(40);
   R.d4.after = Array.from(host.querySelectorAll("button")).some((b) => !b.disabled);
 
-  // D5 — 켜기 / 끄기
+  // D5 — 웹에서 이 PC 쓰기 토글
   const t5 = toasts();
   state = base({ setup: { done: true, skipped: false } }); await mount();
-  R.d5 = { headOff: headCls() };
-  host.querySelector(".v2mc-head .btn-primary").click(); await sleep(30);
+  R.d5 = { headOff: headCls() ?? null, swOff: swOf("node").checked };
+  swOf("node").click(); await sleep(30);
   R.d5.start = count("nodeStart");
-  state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true } }); await mount();
-  R.d5.headOn = headCls(); R.d5.headBtn = !!host.querySelector(".v2mc-head .btn");
-  btn("끄기").click(); await sleep(30);
+  state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true, id: "pc-this" } }); await mount();
+  R.d5.headOn = headCls() ?? null; R.d5.swOn = swOf("node").checked;
+  swOf("node").click(); await sleep(30);
   R.d5.stop = count("nodeStop");
 
   // D6 — 자동 시작
-  const sw = host.querySelector('input[role="switch"]');
-  sw.click(); await sleep(30);
+  swOf("auto").click(); await sleep(30);
   R.d6 = { args: argsOf("setAutolaunch") };
 
   // D5b — 상태로 답하는 동작이 해냈으면 오류로 알리지 않는다(켜기 · 끄기 · 자동 시작 — 위 D5 · D6 에서 이미 눌렀다)
@@ -305,12 +416,48 @@ async function PAGE_MAIN() {
   R.d8 = { subs: subs.change.size };
   for (const cb of subs.change) cb(base({ setup: { done: true, skipped: false }, node: { running: false, connected: null } }));
   await sleep(20);
-  R.d8.head = headCls(); R.d8.offBtn = !!btn("끄기");
+  R.d8.head = headCls() ?? null; R.d8.swOff = swOf("node") ? !swOf("node").checked : null;
   const o0 = Object.assign({}, offs);   // 앞 행들이 세웠다 걷은 칸의 해제는 빼고 센다
   host.replaceChildren(); await sleep(5);
   for (const cb of [...subs.change]) cb(base());
   await sleep(10);
   R.d8.after = { change: subs.change.size, progress: subs.progress.size, offs: { change: offs.change - o0.change, progress: offs.progress - o0.progress } };
+
+  // W2 · W3 · W4 · W5 — 내 컴퓨터 목록(앱 안 — 이 PC 를 안다)
+  resetNodes(); state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true, id: "pc-this" } }); await mount(); await sleep(20);
+  const rows = () => Array.from(host.querySelectorAll(".v2mc-pc"));
+  const pillOf = (id) => (host.querySelector(`[data-pc="${id}"] .pill`) || {}).textContent;
+  R.w2 = { order: rows().map((r) => r.dataset.pc), thisTag: rows()[0] && !!rows()[0].querySelector(".v2mc-tag"), tagCount: host.querySelectorAll(".v2mc-tag").length,
+    cutPill: pillOf("pc-cut"), menus: host.querySelectorAll("[data-menu]").length, listCalls: api.filter((a) => a[1].startsWith("/api/ui/nodes?")).map((a) => a[1]) };
+  // W3 — 이름 바꾸기
+  host.querySelector('[data-rename="pc-other"]').click(); await sleep(10);
+  const inp = host.querySelector(".v2mc-ren-in"); inp.value = "  집  데스크톱 "; host.querySelector(".v2mc-ren").requestSubmit(); await sleep(40);
+  R.w3 = { posts: posts("name"), name: (host.querySelector('[data-pc="pc-other"] .v2mc-pc-name b') || {}).textContent, editing: !!host.querySelector(".v2mc-ren") };
+  // W4 — 연결 끊기(확인 창) · 취소하면 안 부른다 · 다시 허용은 확인 없이
+  host.querySelector('[data-menu="pc-other"]').click(); await sleep(10);
+  host.querySelector('[data-cut="pc-other"]').click(); await sleep(30);
+  const cancelBtn = document.querySelector(".ov-confirm .btn-ghost"); R.w4 = { dialog: !!cancelBtn }; if (cancelBtn) cancelBtn.click(); await sleep(30);
+  R.w4.afterCancel = posts("enable").length;
+  host.querySelector('[data-menu="pc-other"]').click(); await sleep(10);
+  host.querySelector('[data-cut="pc-other"]')?.click(); await sleep(30);   // 취소가 먹지 않았으면 이미 끊겨 없다 — 행이 말하게 둔다
+  const okBtn = document.querySelector(".ov-confirm .btn-danger"); if (okBtn) okBtn.click(); await sleep(40);
+  R.w4.posts = posts("enable"); R.w4.pill = pillOf("pc-other");
+  host.querySelector('[data-menu="pc-cut"]').click(); await sleep(10);
+  const allow = host.querySelector('[data-allow="pc-cut"]'); if (allow) allow.click(); await sleep(40);
+  R.w4.postsAfterAllow = posts("enable"); R.w4.cutPill = pillOf("pc-cut"); R.w4.dialogs = document.querySelectorAll(".ov-confirm").length;
+  // W5 — 이 PC 를 끊었다
+  NODES.find((n) => n.id === "pc-this").enabled = false; await mount(); await sleep(20);
+  R.w5 = { head: headCls() ?? null, allowBtn: !!(host.querySelector(".v2mc-head") && Array.from(host.querySelectorAll(".v2mc-head button")).some((b) => b.textContent.trim() === "다시 연결 허용")) };
+  const e5 = posts("enable").length;
+  Array.from(host.querySelectorAll(".v2mc-head button")).find((b) => b.textContent.trim() === "다시 연결 허용")?.click(); await sleep(40);
+  R.w5.posts = posts("enable").slice(e5);
+
+  // W1 — 웹(다리 없음): 목록과 안내만
+  const keepBridge = window.livelyDesktop; delete window.livelyDesktop; resetNodes();
+  const s1 = count("state"); await mount(); await sleep(20);
+  R.w1 = { rows: host.querySelectorAll(".v2mc-pc").length, note: !!host.querySelector(".v2mc-webnote"), tools: host.querySelectorAll(".v2mc-tool").length,
+    switches: host.querySelectorAll("input[data-sw]").length, tag: host.querySelectorAll(".v2mc-tag").length, stateCalls: count("state") - s1, menus: host.querySelectorAll("[data-menu]").length };
+  window.livelyDesktop = keepBridge;
 
   // D10 — 앱 메뉴
   const off = MC.onOpenComputerSettings(() => { settingsCb++; });
@@ -331,20 +478,19 @@ assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
 assert.ok(!R.fatal, R.fatal);
 
-t("D1 ★ 다리가 없으면 다룰 수 없다고 본다 / 있으면 처음 펼 때 상태를 한 번 읽고 그린다", () => {
+t("D1 ★ 다리가 없으면 다룰 수 없다고 본다 · 있으면 처음 펼 때 상태를 한 번 읽는다", () => {
   assert.equal(R.d1.none, true, "★ 다리가 없는데 «이 컴퓨터» 를 다룰 수 있다고 한다");
   assert.equal(R.d1.has, true);
   assert.equal(R.d1.stateCalls, 1);
   assert.match(R.d1.head, /\bv2mc-todo\b/);
-  assert.deepEqual(R.d1.checked, [true, true, false], "이 컴퓨터에 있는 도구만 미리 고른다");
 });
 t("D2 ★ [설정 시작] → 설정을 한 번 청한다 — 이 컴퓨터에 있는 도구만, 화면 순서대로", () => {
   assert.deepEqual(R.d2.applies, [{ tools: ["claude", "codex"] }]);
 });
-t("D3 ★ 도구를 하나도 고르지 않았으면 청하지 않고 알린다", () => {
-  assert.deepEqual(R.d3.checked, [false, false, false]);
-  assert.equal(R.d3.applies, 0, "★ 고른 도구 없이 설정을 청했다");
-  assert.ok(R.d3.told >= 1, "왜 안 되는지 알리지 않는다");
+t("D3 ★ 도구 줄 — 연결된 줄은 버튼 없이 연결됨 · [연결] · [설치하고 연결] 이 이미 연결된 것과 함께 그 도구를 청한다", () => {
+  assert.equal(R.d3.claudeBtn, false, "연결된 도구에 버튼이 있다"); assert.equal(R.d3.linkedPill, true);
+  assert.notEqual(R.d3.codexText, R.d3.cursorText, "있는 도구와 없는 도구의 버튼이 같다");
+  assert.deepEqual(R.d3.applies, [{ tools: ["claude", "codex"] }, { tools: ["claude", "cursor"] }]);
 });
 t("D4 ★ 도는 동안은 잠긴다 — 같은 버튼 · 다른 버튼을 눌러도 더 부르지 않는다. 끝나면 풀린다", () => {
   assert.equal(R.d4.disabledAll, true, "도는 동안 누를 수 있는 것이 남아 있다");
@@ -355,12 +501,11 @@ t("D4 ★ 도는 동안은 잠긴다 — 같은 버튼 · 다른 버튼을 눌�
 t("D5b ★ 상태로 답하는 동작(켜기 · 끄기 · 자동 시작)이 해냈으면 오류로 알리지 않는다 — 계약의 답에는 ok 칸이 없다", () => {
   assert.equal(R.d5.toldAfterOk, 0, `알림 ${R.d5.toldAfterOk}개 — 해낸 동작을 실패로 알렸다`);
 });
-t("D5 ★ 꺼져 있으면 [켜기] 가 켜고, 켜져 있으면 [끄기] 가 끈다", () => {
-  assert.match(R.d5.headOff, /\bv2mc-todo\b/);
-  assert.equal(R.d5.start, 1);
-  assert.match(R.d5.headOn, /\bv2mc-ok\b/);
-  assert.equal(R.d5.headBtn, false, "다 됐는데 머리말에 버튼을 권한다");
-  assert.equal(R.d5.stop, 1);
+t("D5 ★ 웹에서 이 PC 쓰기 토글 — 꺼짐에서 켜면 켜고, 켜짐에서 끄면 끈다 · 두 경우 다 머리말 상자가 없다", () => {
+  assert.equal(R.d5.swOff, false); assert.equal(R.d5.swOn, true);
+  assert.equal(R.d5.start, 1); assert.equal(R.d5.stop, 1);
+  assert.equal(R.d5.headOff, null, "꺼짐 상자가 토글과 같은 일을 한다");
+  assert.equal(R.d5.headOn, null, "★ 다 됐는데 초록 상자를 그린다");
 });
 t("D6 자동 시작 스위치 — 켬/끔을 boolean 그대로 넘긴다", () => assert.deepEqual(R.d6.args, [true]));
 t("D7 ★ 사람이 그만둔 동작은 실패로 알리지 않는다 — 진짜 실패는 알린다", () => {
@@ -371,7 +516,7 @@ t("D7 ★ 사람이 그만둔 동작은 실패로 알리지 않는다 — 진짜
 });
 t("D8 ★ 앱이 알려 온 변화로 다시 그린다 · 칸이 문서에서 떨어지면 구독을 푼다(리스너가 쌓이지 않는다)", () => {
   assert.equal(R.d8.subs, 1);
-  assert.match(R.d8.head, /\bv2mc-todo\b/); assert.equal(R.d8.offBtn, false, "꺼졌다고 알려 왔는데 [끄기] 가 남아 있다");
+  assert.equal(R.d8.swOff, true, "꺼졌다고 알려 왔는데 토글이 켜져 있다"); assert.equal(R.d8.head, null);
   assert.deepEqual(R.d8.after, { change: 0, progress: 0, offs: { change: 1, progress: 1 } });
 });
 t("D9 [점검] → 한 번 돌리고 그 결과를 보인다 / 진행 글이 기록에 쌓인다", () => {
@@ -382,6 +527,30 @@ t("D11 [기록 보기] → 한 번 부르고 다리가 준 글을 그대로 보�
   assert.equal(R.d11.calls, 1, `logTail 부른 수: ${R.d11.calls}`);
   assert.equal(R.d11.text, "노드 시작\n연결됨", `★ 앱이 준 기록이 안 보인다: ${JSON.stringify(R.d11.text)}`);
   assert.ok(R.d11.empty && R.d11.empty !== "노드 시작\n연결됨", `빈 기록일 때 보인 것: ${JSON.stringify(R.d11.empty)}`);
+});
+t("W1 ★ 웹(다리 없음) — 목록과 안내만 · 도구 · 토글 · 이 PC 표시 없음 · 다리를 부르지 않는다", () => {
+  assert.equal(R.w1.rows, 3); assert.equal(R.w1.note, true); assert.equal(R.w1.menus, 3, "웹에서 연결 끊기를 못 한다");
+  assert.equal(R.w1.tools, 0); assert.equal(R.w1.switches, 0); assert.equal(R.w1.tag, 0); assert.equal(R.w1.stateCalls, 0);
+});
+t("W2 ★ 목록 — 내 것만 묻는다 · 이 PC 가 맨 위에 하나만 표시 · 끊은 줄은 끊음 · 줄마다 ⋯", () => {
+  assert.ok(R.w2.listCalls.length >= 1 && R.w2.listCalls.every((u) => /[?&]mine=1\b/.test(u)), `목록을 묻는 길: ${R.w2.listCalls}`);
+  assert.deepEqual(R.w2.order, ["pc-this", "pc-other", "pc-cut"]);
+  assert.equal(R.w2.thisTag, true); assert.equal(R.w2.tagCount, 1);
+  assert.equal(R.w2.cutPill, "연결 끊음"); assert.equal(R.w2.menus, 3, "이 PC 줄에도 ⋯ 이 있어야 한다");
+});
+t("W3 ★ 이름 바꾸기 — 한 번 · 앞뒤 공백을 걷어 보낸다 · 줄 이름이 바뀌고 입력이 닫힌다", () => {
+  assert.deepEqual(R.w3.posts, [["pc-other", { name: "집  데스크톱" }]]);
+  assert.equal(R.w3.name, "집  데스크톱"); assert.equal(R.w3.editing, false);
+});
+t("W4 ★ 연결 끊기 — 확인을 받는다(취소하면 부르지 않는다) · 끊으면 끊음 · 다시 허용은 확인 없이", () => {
+  assert.equal(R.w4.dialog, true, "확인 없이 끊는다"); assert.equal(R.w4.afterCancel, 0, "★ 취소했는데 끊었다");
+  assert.deepEqual(R.w4.posts, [["pc-other", { enabled: false }]]); assert.equal(R.w4.pill, "연결 끊음");
+  assert.deepEqual(R.w4.postsAfterAllow, [["pc-other", { enabled: false }], ["pc-cut", { enabled: true }]]);
+  assert.notEqual(R.w4.cutPill, "연결 끊음"); assert.equal(R.w4.dialogs, 0, "확인 창이 남아 있다");
+});
+t("W5 ★ 이 PC 를 끊었으면 — 머리말이 그 사실과 [다시 연결 허용] 을 준다 · 누르면 이 PC 를 허용한다", () => {
+  assert.match(String(R.w5.head), /\bv2mc-warn\b/); assert.equal(R.w5.allowBtn, true);
+  assert.deepEqual(R.w5.posts, [["pc-this", { enabled: true }]]);
 });
 t("D10 앱 메뉴 «이 컴퓨터 설정…» — 그 칸을 가리킬 때만 연다 · 다리가 없어도 조용하다", () => {
   assert.equal(R.d10.offNoneIsFn, true); assert.equal(R.d10.offIsFn, true);

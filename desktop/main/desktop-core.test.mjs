@@ -1217,10 +1217,13 @@ t('N1 트레이 — running 인데 connected=false 면 "연결 끊김" + 다시 
   // #5965 2026-12-07 «창은 하나»: 설치 창(renderer)의 좀비 문구 · [다시 연결하기] 단추 · 잠자기 문구는 그 창과 함께 없앴다.
   //  워크스페이스 화면의 «이 컴퓨터 설정» 이 같은 사실을 ComputerState.node 로 받는다 — 좀비는 running:true · connected:false 로 갈린다
   //  (웹이 «연결 끊김» 을 그린다). 잠자기 원인 문구는 ComputerState 에 칸이 없다 — 트레이만 말한다(보고서의 열린 결정).
-  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: false } }).node, { running: true, connected: false }, '좀비를 «연결됨» 으로 보낸다');
-  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: true } }).node, { running: true, connected: true });
-  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: null } }).node, { running: true, connected: null }, '모름(null)을 끊김으로 보낸다');
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: false } }).node, { running: true, connected: false, id: null }, '좀비를 «연결됨» 으로 보낸다');
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: true } }).node, { running: true, connected: true, id: null });
+  assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: null } }).node, { running: true, connected: null, id: null }, '모름(null)을 끊김으로 보낸다');
   assert.deepEqual(computerStateOf({ state: { ...base, nodeConnected: 'false' } }).node.connected, null, 'boolean 이 아닌 값을 그대로 넘긴다');
+  //  #5965 — 이 PC 의 노드 id(설정 «내 컴퓨터» 가 목록에서 이 PC 를 찾는 열쇠). 글자가 아니거나 비면 null(모름).
+  assert.equal(computerStateOf({ state: { ...base, nodeId: 'mbp-wonjoon' } }).node.id, 'mbp-wonjoon', '이 PC 의 노드 id 를 안 싣는다');
+  for (const v of ['', 3, null, undefined]) assert.equal(computerStateOf({ state: { ...base, nodeId: v } }).node.id, null, `id ${String(v)} 를 그대로 싣는다`);
 });
 
 t('U14 업데이트 적용 재시작 후 창 복원 — 창에서 눌렀을 때만 마커, 시작 때 마커 소비 후 창 (#1541 실측: 트레이에만 떠 손으로 열었다)', () => {
@@ -4007,7 +4010,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.deepEqual(computerStateOf({ state: {} }), {
       appVersion: "", kitVersion: null, cli: { found: false, outdated: false, broken: false }, setup: { done: false, skipped: false },
       tools: HARNESS_ORDER.map((id) => ({ id, label: HARNESS_LABEL[id], detected: false, installed: false })),
-      node: { running: false, connected: null }, autolaunch: false, gatewayUrl: null, account: null, busy: null,
+      node: { running: false, connected: null, id: null }, autolaunch: false, gatewayUrl: null, account: null, busy: null,
     });
   });
 
