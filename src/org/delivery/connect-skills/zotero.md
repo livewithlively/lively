@@ -35,7 +35,7 @@
 - 처음 켜면 첫 수집이 바로 시작된다. 라이브러리가 크면(수천 편) 몇 분 걸린다. 1~2분 뒤 `org_zotero_collect` 의 `last_run` 을 보고, 들어온 자료는 `source_list { system:"zotero", limit:5 }`.
 - Zotero 는 **바뀐 논문만** 따라간다. 종류·라이브러리·컬렉션을 바꿨거나, 껐다가 다시 켰으면 `org_collector_sync_run { id:<collector_id>, full:true }` 로 처음부터 다시 읽게 한다(화면의 [지금 전부 다시 읽기]와 같다). 안 하면 이미 모은 논문은 옛 설정 그대로다.
 - 자료가 서지만 있고 하이라이트가 하나도 없으면 두 가지를 묻는다: ① 다른 PDF 앱(Acrobat 등)으로 주석을 달았나 — 그런 주석은 PDF 파일 안에만 있어 Zotero 가 동기화하지 않는다. Zotero 에서 그 PDF 를 열고 [Import Annotations] 를 하면 들어온다. ② Zotero 데스크톱 앱의 동기화가 켜져 있나 — 라이블리는 zotero.org 에 동기화된 것만 읽는다.
-- 켤 때 «Zotero 논문 정리 규칙»(증류기 `zotero-papers`)이 **꺼진 채로** 함께 만들어진다. 주석·노트가 있는 논문만 지식이 되고, 서지만 있는 논문은 검색용 자료로 남는다. 하이라이트 색에 뜻을 두는지(예: 노랑=핵심, 빨강=반박) 한 번 묻고, 뜻이 있으면 `me_liv_profile_set { decision:{ what:"Zotero 색 규칙", why:"<사람이 말한 규칙>" } }` 로 남긴다. 정리하려면 사람에게 확인받고 `org_distiller_zotero_ensure { enable:true }`.
+- 켤 때 «Zotero 논문 정리 규칙»(증류기 `zotero-papers`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어지고, 이미 있던 규칙은 그대로 둔다. 주석·노트가 있는 논문만 지식이 되고, 서지만 있는 논문은 검색용 자료로 남는다. 하이라이트 색에 뜻을 두는지(예: 노랑=핵심, 빨강=반박) 한 번 묻고, 뜻이 있으면 `me_liv_profile_set { decision:{ what:"Zotero 색 규칙", why:"<사람이 말한 규칙>" } }` 로 남긴다. 규칙이 꺼져 있으면 사람에게 확인받고 `org_distiller_zotero_ensure { enable:true }`.
 
 ## AI 가 바로 읽기
 

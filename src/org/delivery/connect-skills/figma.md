@@ -28,4 +28,4 @@
 ## 확인
 
 - 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_figma_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"figma", limit:5 }`. 팀 전체가 403 으로 실패하면 토큰에 `folders:read` 가 빠진 것이다.
-- 켤 때 «피그마 코멘트 정리 규칙»(증류기 `figma-comments`)이 **꺼진 채로** 함께 만들어진다. 정리하려면 사람에게 확인받고 `org_distiller_figma_ensure { enable:true }`.
+- 켤 때 «피그마 코멘트 정리 규칙»(증류기 `figma-comments`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어진다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_figma_ensure { enable:true }`).

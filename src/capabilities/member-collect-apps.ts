@@ -1,12 +1,13 @@
 // 토글 하나로 켜지는 «모아 두기» 앱 표(#2247) — 피그마·ClickUp. 슬랙·노션·구글은 각자 파일(OAuth 동의·봇 등 앱 고유 흐름).
 //  새 앱을 붙일 때: ① CONNECTOR_SPECS 에 token_source 필드 ② config.ts 에 해소 훅 ③ 여기 표 한 줄 ④ 웹 카드.
 import { makeMemberTokenCollect } from "./member-collect.js";
-import { ensureFigmaCommentsDistiller } from "../org/distill/figma-preset.js";
+import { ensureFigmaCommentsDistiller, FIGMA_DISTILLER_KEY } from "../org/distill/figma-preset.js";
+import { ensureDistillerDefaultOn } from "../org/distill/default-on.js";
 import { FIGMA_TOKEN_KIND } from "../org/credentials/figma-token-source.js";
 import { CLICKUP_TOKEN_KIND, ZOTERO_TOKEN_KIND } from "../org/credentials/plain-token-source.js";
-import { ensureZoteroPapersDistiller } from "../org/distill/zotero-preset.js";
+import { ensureZoteroPapersDistiller, ZOTERO_DISTILLER_KEY } from "../org/distill/zotero-preset.js";
 import { GITHUB_TOKEN_KIND } from "../org/credentials/github-token-source.js";
-import { ensureGithubIssuesDistiller } from "../org/distill/github-preset.js";
+import { ensureGithubIssuesDistiller, GITHUB_DISTILLER_KEY } from "../org/distill/github-preset.js";
 import { GITLAB_TOKEN_KIND, pickGitlabSlot } from "../org/credentials/gitlab-token-source.js";
 import { listMemberSecretsPublic, memberOwner, getMemberSecret } from "../org/credentials/member-secret-store.js";
 import { z } from "zod";
@@ -30,9 +31,9 @@ export const figmaCollectCapabilities = makeMemberTokenCollect({
   connectHint: "[외부 앱 연결 ▸ Figma]에서 개인 액세스 토큰을 저장하세요",
   scopeKeys: ["file_keys", "team_ids"], requireScope: true,
   scopeHint: "모을 피그마 파일 링크(또는 팀 id)를 하나는 넣어 주세요 — 피그마엔 목록이 없어서 링크로 범위를 정합니다.",
-  outcome: "고른 파일의 코멘트가 자료함에 들어오고, 코멘트 증류기가 꺼진 채로 함께 준비된다.",
-  // #1881 F8 과 같은 이유 — 자료만 쌓이고 증류기가 0개면 지식이 한 줄도 안 는다. 꺼진 채로 만들어 두기만 한다.
-  onEnabled: async ({ actor, source }) => { await ensureFigmaCommentsDistiller({ actor, source: `collect-toggle:${source}` }); },
+  outcome: "고른 파일의 코멘트가 자료함에 들어오고, 코멘트 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로).",
+  // #1881 F8 과 같은 이유 — 자료만 쌓이고 증류기가 0개면 지식이 한 줄도 안 는다. (#5999) 처음이면 켠 채로 만든다(default-on.ts).
+  onEnabled: async ({ actor, source }) => { await ensureDistillerDefaultOn(FIGMA_DISTILLER_KEY, ensureFigmaCommentsDistiller, { actor, source: `collect-toggle:${source}` }); },
 });
 
 export const clickupCollectCapabilities = makeMemberTokenCollect({
@@ -57,8 +58,8 @@ export const zoteroCollectCapabilities = makeMemberTokenCollect({
   scopeKeys: ["libraries", "collections"],
   optionKeys: ["include_annotations", "include_notes", "include_fulltext", "include_auto_tags"],
   scopeHint: "비워 두면 이 키가 읽을 수 있는 라이브러리 전부(내 라이브러리 + 키에 열린 그룹)를 가져옵니다 — 좁히려면 users/<id>·groups/<id> 나 컬렉션 key 를 넣으세요.",
-  outcome: "논문마다 서지·초록·주석(하이라이트·코멘트)·노트를 한 자료로 묶어 자료함에 넣고, 논문 증류기가 꺼진 채로 함께 준비된다. 개인·그룹 라이브러리 자료 모두 워크스페이스 구성원이 함께 본다(조직의 자료 공개범위 정책이 있으면 그것을 따른다).",
-  onEnabled: async ({ actor, source }) => { await ensureZoteroPapersDistiller({ actor, source: `collect-toggle:${source}` }); },
+  outcome: "논문마다 서지·초록·주석(하이라이트·코멘트)·노트를 한 자료로 묶어 자료함에 넣고, 논문 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로). 개인·그룹 라이브러리 자료 모두 워크스페이스 구성원이 함께 본다(조직의 자료 공개범위 정책이 있으면 그것을 따른다).",
+  onEnabled: async ({ actor, source }) => { await ensureDistillerDefaultOn(ZOTERO_DISTILLER_KEY, ensureZoteroPapersDistiller, { actor, source: `collect-toggle:${source}` }); },
 });
 
 export const githubCollectCapabilities = makeMemberTokenCollect({
@@ -74,8 +75,8 @@ export const githubCollectCapabilities = makeMemberTokenCollect({
   scopeHint: "비워 두면 이 연결이 볼 수 있는 저장소 전부를 가져옵니다 — 좁히려면 owner/repo 를 넣으세요.",
   //  #2232 — defaultScope(설치에 열린 저장소로 자동 채움)를 걷었다: «비면 전체»가 기본이 된 뒤로 이 자동 채움은
   //  오히려 범위를 몰래 좁히는 손이 된다(조직 설치의 선택이 개인 PAT 수집을 제한할 이유가 없다). 좁히기는 사람이 목록에서 한다.
-  outcome: "이슈·PR 본문과 댓글, 릴리스 노트가 자료함에 들어오고, 이슈·PR 증류기가 꺼진 채로 함께 준비된다.",
-  onEnabled: async ({ actor, source }) => { await ensureGithubIssuesDistiller({ actor, source: `collect-toggle:${source}` }); },
+  outcome: "이슈·PR 본문과 댓글, 릴리스 노트가 자료함에 들어오고, 이슈·PR 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로).",
+  onEnabled: async ({ actor, source }) => { await ensureDistillerDefaultOn(GITHUB_DISTILLER_KEY, ensureGithubIssuesDistiller, { actor, source: `collect-toggle:${source}` }); },
 });
 
 export const gitlabCollectCapabilities = makeMemberTokenCollect({
@@ -92,8 +93,8 @@ export const gitlabCollectCapabilities = makeMemberTokenCollect({
     const slot = pickGitlabSlot(rows, undefined);
     return { host: (slot?.scope_key || "gitlab.com").toLowerCase() };
   },
-  outcome: "이슈·MR 본문과 노트, 릴리스 노트가 자료함에 들어오고, 코드 호스트 이슈 증류기가 꺼진 채로 함께 준비된다.",
-  onEnabled: async ({ actor, source }) => { await ensureGithubIssuesDistiller({ actor, source: `collect-toggle:${source}` }); },
+  outcome: "이슈·MR 본문과 노트, 릴리스 노트가 자료함에 들어오고, 코드 호스트 이슈 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로).",
+  onEnabled: async ({ actor, source }) => { await ensureDistillerDefaultOn(GITHUB_DISTILLER_KEY, ensureGithubIssuesDistiller, { actor, source: `collect-toggle:${source}` }); },
 });
 
 export const linearCollectCapabilities = makeMemberTokenCollect({
@@ -103,11 +104,11 @@ export const linearCollectCapabilities = makeMemberTokenCollect({
   connectHint: "[외부 앱 연결 ▸ Linear ▸ 자료 가져오기]를 켜서 Linear 화면에서 [허용]하세요",
   scopeKeys: ["teams"],
   optionKeys: ["include_documents", "backfill_since"],
-  outcome: "이슈·댓글·문서가 자료함에 들어오고, 이슈 대화 증류기가 꺼진 채로 함께 준비된다. 자격이 없으면 needs_connect 와 함께 Linear 동의 URL 을 준다(토글이 곧 연결).",
+  outcome: "이슈·댓글·문서가 자료함에 들어오고, 이슈 대화 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로). 자격이 없으면 needs_connect 와 함께 Linear 동의 URL 을 준다(토글이 곧 연결).",
   connectStart: async (actor) => { const c = await startLinearAppConsent(actor); return { authorization_url: c.authorizationUrl ?? "" }; },
   // 라이블리 Linear 앱(client id/secret)이 아직 없으면 화면이 «앱 등록 칸»을 먼저 보여 준다 — 그게 없으면 [허용] 화면조차 못 연다.
   extraState: async () => ({ app_ready: await linearAppReady() }),
-  onEnabled: async ({ actor, source }) => { await ensureGithubIssuesDistiller({ actor, source: "collect-toggle:" + source }); },
+  onEnabled: async ({ actor, source }) => { await ensureDistillerDefaultOn(GITHUB_DISTILLER_KEY, ensureGithubIssuesDistiller, { actor, source: `collect-toggle:${source}` }); },
 });
 
 // ── Outlook(#4211) — [Outlook 연결] 한 번이 곧 계정 연결(Microsoft 365 회사 계정 · outlook.com 개인 계정). ──
