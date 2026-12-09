@@ -38,6 +38,7 @@
 //   무엇을 쳤고 무엇을 열었는지는 한 번의 찾기에 한 줄 남긴다(POST /api/ui/v6/search-log) — 다음 판을 수치로 견주려고.
 import { api, el, sv, wsKey } from '../core.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
+import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
 import { appHref, embedUrl, visibleApps } from './apps.js';
 import { appMatches } from '../lib/app-match.js';   // #4233 옛 이름으로도 찾는다(런치패드와 같은 잣대)
 import { sessText } from './side.js';
@@ -174,7 +175,6 @@ const SIM_MAX_ROWS = 3;
 const SETTLE_MS = 2500;
 /** 자리 잡기를 막는 채널 — 뜻 비슷은 빼고. */
 const holdsSettle = (pending: Set<string>): boolean => [...pending].some((s) => s !== 'sim');
-const DEBOUNCE_MS = 160;
 
 // ── 탭 — 한 번에 종류 하나(#4530 안 A, 원준 2026-10-04 «A안으로 가자») ─────────────
 //  종전 칩은 «누른 것만 켜지는» 여러 개 고르기였다 — 손잡이 다섯이 한 줄에 서고(폰에선 잘렸다), 지금 무엇을 보고 있는지가 칩의
@@ -364,7 +364,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     closeSheet();
     //  자료 탭에 처음 들어왔다 — 다른 채널(세션·프로젝트·지식)은 받아 둔 것을 그대로 두고 자료만 묻는다. 종전엔 검색 전체를 다시 돌려
     //   탭 숫자가 비었다 차고, 자료(실측 2~4초)가 자리 잡기 상한보다 늦으면 «결과가 없습니다» 가 먼저 떴다(격리 리뷰 · 실화면).
-    const q = input.value.trim();
+    const q = currentQuery();
     if (t === 'src' && q && q === ranQuery && inflight && !buckets.has('src') && !pending.has('src')) {
       pending.add('src');
       bar.classList.add('on');
@@ -451,6 +451,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   let pending = new Set<string>();  // 아직 안 온 채널
   let timer = 0;                    // 글자 → 검색 사이의 짧은 기다림
   let settleTimer = 0;
+  let composing = false;            // 한글 입력기가 글자를 조합하는 중
+  const currentQuery = (): string => typedQuery(input.value, composing);
   let settled = true;               // 지금 질의의 결과가 자리 잡았나(Enter 는 이걸 기다린다)
   let ranQuery = '';                // 마지막으로 돌린 질의(입력칸과 다르면 아직 안 돌렸다)
   let terms: Term[] = [];
@@ -543,7 +545,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     when: (ms) => whenLabel(ms, Date.now()),
     open: (h, mode) => { const i = rowHits.findIndex((x) => x.key === h.key); if (i >= 0) go(i, mode); },
     openHref: (href, title) => {
-      const q = input.value.trim();
+      const q = currentQuery();
       if (q) { rememberQuery(q); lastQuery = { q, at: Date.now() }; }
       //  미리보기 안의 다른 항목(상위 프로젝트 · 연결 지식)으로 간 것도 «그 줄을 골라 들어간 것» 으로 남긴다.
       const si = rowHits.findIndex((h) => h.key === selKey);
@@ -853,7 +855,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     if (!h) return;
     if (h.run) { h.run(); return; }
     if (!h.href) return;
-    const q = input.value.trim();
+    const q = currentQuery();
     if (q) { rememberQuery(q); lastQuery = { q, at: Date.now() }; }
     if (q && q === ranQuery) sendLog('open', h, i + 1);
     rememberOpened(h);
@@ -1129,8 +1131,9 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   }
   function run(force = false): void {
     if (box !== mine) return;
-    const q = input.value.trim();
+    const q = currentQuery();
     if (!force && q === ranQuery) return;
+    if (!force && !q && input.value.trim()) return;   // 조합 중인 낱자만 있다 — 앞 결과를 둔다
     ranQuery = q;
     seq++;
     const my = seq;
@@ -1199,7 +1202,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
         .then((r: any) => { full('know', 20, (r && r.entries) || []); put('know', ((r && r.entries) || []).map((e: any, i: number) => knowRow(e, i)), my); }, fail('know'));
     });
     //  뜻만 비슷한 지식 — 맨 아래 묶음 전용. 글자로 이미 뜬 문서는 rebuild 가 겹치지 않게 뺀다(같은 열쇠).
-    call('sim', 'know', () => {
+    if (wantsSimilar(q)) call('sim', 'know', () => {
       api(`/api/ui/knowledge/similar?limit=8&min_score=${SIM_MIN}&text=` + qs, { signal }).then((r: any) => {
         simDegraded = !!(r && r.degraded);
         put('sim', ((r && r.entries) || []).map((e: any, i: number) => knowRow(e, i, { sim: true, score: Number(e.similarity) || 0 })), my);
@@ -1227,14 +1230,22 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     refreshNote();
   }
 
-  input.addEventListener('input', () => {
+  const schedule = (): void => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => run(), searchDelay(currentQuery(), composing));
+  };
+  input.addEventListener('compositionstart', () => { composing = true; });
+  //  크롬은 방향키·클릭으로 조합을 끝내면 뒤따르는 input 을 내지 않는다 — 여기서 다시 걸지 않으면 낱자를 뗀 글의 결과가 남는다.
+  input.addEventListener('compositionend', () => { composing = false; if (currentQuery() !== ranQuery) schedule(); });
+  input.addEventListener('input', (e) => {
+    if ((e as InputEvent).isComposing) composing = true;
     window.clearTimeout(timer);
     typedAt = performance.now(); typedFresh = true;
     logged = false;   // 검색어를 고쳐 치면 새 찾기다
     moreFactor = 1;
     closeSheet();   // 폰 — 다시 치기 시작하면 미리보기 판은 내린다
     if (!input.value.trim()) { run(true); return; }
-    timer = window.setTimeout(() => run(), DEBOUNCE_MS);
+    schedule();
   });
   input.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.isComposing) return;                       // 한글 조합 중 키는 입력기의 것이다
@@ -1251,7 +1262,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       //  Enter = 열기 · ⌘/Ctrl+Enter = 새 탭 · Alt+Enter = 곁칸에 고정(지식 문서 — 그 밖의 종류는 새 탭).
       const mode: PvOpenMode = e.altKey ? 'aside' : e.metaKey || e.ctrlKey ? 'tab' : 'here';
       //  결과가 지금 친 글의 것이 아니면(아직 안 돌렸거나 오는 중) 다 온 뒤의 줄을 연다 — 엉뚱한 것을 여는 것보다 잠깐 기다리는 게 낫다.
-      if (input.value.trim() !== ranQuery) run();
+      if (currentQuery() !== ranQuery) run();
       if (!settled) { enterWant = { mode }; refreshNote(); return; }
       //  자리 잡았어도 이 탭이 보일 채널이 아직 오는 중이고 세울 줄이 없으면(자료 탭 — 그 채널만 따로 묻는다) 기다린다.
       //   그냥 두면 Enter 가 조용히 버려진다(격리 리뷰).
