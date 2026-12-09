@@ -311,6 +311,12 @@ t("[30d·#6007] 맨 앞 키가 여럿이면 한 번에 바이트로 · 키만 �
   assert.deepEqual(planP("s", "\x13a;", TMUX).keys, [["send-keys", "-t", "s", "-H", "13"], ["send-keys", "-t", "s", "-l", "--", "a"], ["send-keys", "-t", "s", "-H", "3b"]], "K6 끝 `;`");
   assert.deepEqual(planP("s", "a\x13b", TMUX).keys, [["send-keys", "-t", "s", "-l", "--", "a\x13b"]], "K7 가운데 제어 글자는 키가 아니다(치기 경로)");
   assert.deepEqual(planP("s", "/model opus", TMUX).keys, [["send-keys", "-t", "s", "-l", "--", "/model opus"]], "K9 키 없는 명령은 종전 그대로");
+  //  K10 — 맨 앞 키가 아주 길게 이어지면 16토큰씩 나눈다(브로커 인자 상한 64 — 격리 리뷰). 순서·바이트는 그대로.
+  const long = planP("s", "\x01".repeat(100) + "뒤", TMUX).keys;
+  const hexArgv = long.filter((a) => a[3] === "-H");
+  assert.ok(hexArgv.every((a) => a.length - 4 <= 16), `한 argv 에 토큰 16개 넘음: ${hexArgv.map((a) => a.length - 4)}`);
+  assert.equal(hexArgv.flatMap((a) => a.slice(4)).join(""), "01".repeat(100), "K10 바이트 수·순서");
+  assert.deepEqual(long[long.length - 1], ["send-keys", "-t", "s", "-l", "--", "뒤"], "K10 글은 키 다음");
 });
 
 t("[30c·#4852] ESC 로 **시작하는** 글(색 입힌 로그)은 붙여넣는다 — 치면 ESC 가 Esc 키가 되고 긴 글은 앞 약 4KB 를 잃는다 · 키로서의 Esc 는 글로 싣지 않는다", () => {
@@ -738,6 +744,8 @@ console.log(`\n${pass} passed`);
   //  #6007 R2 — **확장 키를 쓰는 앱**에 Ctrl+S 가 키로 닿는가(진짜 tmux). Claude Code 2.1.3xx 는 modifyOtherKeys 2 를 요청하고(`Ext 2`),
   //   그때 `-l` 로 실린 제어 글자는 키가 되지 않는다 — 치워 두기가 안 돼 `/model …` 이 쓰던 글 뒤에 붙어 나갔다(이 맥 tmux 3.6a 실측).
   //   받는 쪽은 같은 모드를 요청하는 작은 프로그램(raw 로 받은 바이트를 그대로 남긴다). tmux 가 그 모드에 들어가지 않는 판(옛 tmux)이면 건너뛴다.
+  //   ⚠ 이 행은 **로컬(tmux 3.5+ · python3) 확인**이다 — CI 유닛 잡엔 tmux 가 없어 건너뛴다(격리 리뷰). CI 가 초록이어도 이 행은 안 돈 것이다;
+  //   거기선 argv 꼴([1b]·[30·P14]·[30d])만 지킨다. 실측(2026-12-09 이 맥 tmux 3.6a): 옛 코드에서 앱이 받은 것은 "/model opus\r" — Ctrl+S 가 버려졌다.
   {
     const { spawnSync, execFileSync } = await import("node:child_process");
     const TMUX = spawnSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).stdout?.trim();

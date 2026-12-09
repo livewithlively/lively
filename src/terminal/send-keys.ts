@@ -225,6 +225,14 @@ function literalArgv(id: string, text: string): string[][] {
   return out;
 }
 
+/** 맨 앞 키들을 바이트 argv 로 — 한 명령의 토큰은 SEMI_TOKENS_MAX 개까지(브로커 인자 상한 64 · 격리 리뷰 #6007: 제어 글자 100개로 시작하는 글이 한 argv 에 실려 통째로 거절될 뻔했다).
+ *  제어 글자는 모두 1바이트라 글자 수 = 바이트 수다. */
+function leadKeysArgv(id: string, lead: string): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < lead.length; i += SEMI_TOKENS_MAX) out.push(hexKeys(id, lead.slice(i, i + SEMI_TOKENS_MAX)));
+  return out;
+}
+
 export interface SendKeysOpts {
   /** 글을 붙여넣기 조각으로 싣는다(규약 ⑤ — Claude Code 세션만 참). psmux 는 무시한다(입력 표면이 다르다 — 규약 ③).
    *  글이 키(제어 글자)로 **시작하면** 무시한다(LEADING_KEY 머리말). */
@@ -280,7 +288,7 @@ export function sendKeysPlan(id: string, text: string, bin: string, opts: SendKe
   const keys = !oneLine ? []
     : opts.paste && !lead
       ? piecesToPaste(withoutPasteMarks(oneLine)).flatMap((piece) => chunkTmuxCommands([hexKeys(id, PASTE_OPEN), ...literalArgv(id, piece), hexKeys(id, PASTE_CLOSE)]))
-      : [...(lead ? [hexKeys(id, lead)] : []), ...literalArgv(id, oneLine.slice(lead.length))];   // 맨 앞 키는 바이트로(위 LEADING_KEYS)
+      : [...leadKeysArgv(id, lead), ...literalArgv(id, oneLine.slice(lead.length))];   // 맨 앞 키는 바이트로(위 LEADING_KEYS)
   return { oneLine, keys, enter: ["send-keys", "-t", id, "Enter"] };
 }
 
