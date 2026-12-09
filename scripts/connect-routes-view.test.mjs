@@ -99,6 +99,18 @@ ok(/Claude 로그인/.test(V.routeStateText({ kind: "ai", state: "connect", need
 ok(/Claude 에서 Slack 커넥터를 연결하면/.test(V.routeStateText({ kind: "ai", state: "connect", ai_app: "slack" }, { label: "슬랙", app_ready: true })), "V21 Claude 에서 연결(커넥터 이름)");
 ok(/Gmail 커넥터/.test(V.routeStateText({ kind: "ai", state: "connect", ai_app: "gmail" }, { label: "구글", app_ready: true })) && !/구글을/.test(V.routeStateText({ kind: "ai", state: "connect", ai_app: "gmail" }, { label: "구글", app_ready: true })), "★V21 구글의 Claude 길은 «Gmail» 커넥터라고 말한다(드라이브를 연결한 사람이 헛걸음하지 않게)");
 ok(/Gmail 커넥터로 모아요/.test(V.routeBlurb({ kind: "ai", state: "connect", ai_app: "gmail" }, "구글")), "V21 길 설명도 커넥터 이름 · «구글으로» 같은 조사 없음");
+// ── (#5999) 구성원 토큰으로 모으는 앱은 연결한 사람이 보는 것을 모은다 — «한 사람이 연결하면 다 같이» 는 워크스페이스 단위 연결(노션)만 ──
+ok(/내가 볼 수 있는 것을 모아요/.test(V.routeBlurb({ kind: "app", state: "connect" }, "슬랙", "slack"))
+  && /각자 연결하면/.test(V.routeBlurb({ kind: "app", state: "connect" }, "깃허브", "github")), "V22 라이블리 앱 길 설명 — 사람마다 모은다");
+ok(/한 사람이 연결하면 워크스페이스가 함께 모아요/.test(V.routeBlurb({ kind: "app", state: "connect" }, "노션", "notion")), "V22b 노션은 워크스페이스 단위 연결 그대로");
+// ── (#5999 결정 6) 관리자의 «연결 방식» 칸 — 길이 둘 이상이고 바꿀 수 있는 사람에게만 ──
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: null, can_set: true } }),
+  { value: "auto", options: [{ value: "auto", text: "자동 — 지금 쓸 수 있는 길 중 앞선 것(권장)" }, { value: "app", text: "라이블리 앱" }, { value: "token", text: "개인 토큰" }] }, "V23 정하지 않았으면 자동 · 고를 수 있는 길은 그 앱이 가진 것");
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: "token", can_set: true } }).value, "token", "V23b 정한 길이 보인다");
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: null, can_set: false } }), null, "V23c 구성원에게는 칸이 없다 — 선택지를 내밀지 않는다");
+eq(V.routeChoiceView({ route_choice: { kinds: ["token"], pref: null, can_set: true } }), null, "V23d 길이 하나뿐인 앱은 정할 것이 없다");
+eq(V.routeChoiceView({}), null, "V23e 옛 서버(칸 없음)는 그리지 않는다");
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: "mcp", can_set: true } }).value, "auto", "V23f 그 앱에 없는 값이면 자동으로 읽는다");
 
 // V22 (#5040) 자동 수집 멈춤 — 수집기는 켜져 있는데 주기 잡이 연속 실패로 꺼졌다. «모으는 중» 이라 말하면 거짓이다(셀프호스트 이틀).
 {

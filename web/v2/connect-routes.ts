@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  ROUTE_NAME, looksLikePrivateKey, looksLoopbackAddress, regValues, routeBlurb, routeOrder, routeStateText, rowSummary, rowView,
+  ROUTE_NAME, looksLikePrivateKey, looksLoopbackAddress, regValues, routeBlurb, routeChoiceView, routeOrder, routeStateText, rowSummary, rowView,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -181,7 +181,37 @@ export function routesSection(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement 
     kids.push(more);
   }
   if (!kids.length) kids.push(el('p', { class: 'v2-desc', text: `${a.label}에는 지금 연결할 수 있는 길이 없어요.` }));
+  const choice = routeChoiceRow(a, ctx);
+  if (choice) kids.push(choice);
   return el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, head, ...kids);
+}
+
+/**
+ * (#5999 결정 6) 관리자에게만 — 이 워크스페이스가 이 앱을 어느 길로 연결할지. 구성원에게는 늘 길 하나만 보인다(서버가 고른다).
+ *  길이 하나뿐인 앱 · 바꿀 수 없는 사람에게는 그리지 않는다(routeChoiceView 가 null).
+ */
+function routeChoiceRow(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement | null {
+  const v = routeChoiceView(a);
+  if (!v) return null;
+  const sel = el('select', { class: 'dst-in dst-in-sm', 'aria-label': `${a.label} 연결 방식` }) as HTMLSelectElement;
+  for (const o of v.options) sel.append(el('option', { value: o.value, text: o.text }));
+  sel.value = v.value;
+  sel.addEventListener('change', async () => {
+    sel.disabled = true;
+    try {
+      await api('/api/ui/org/connect/route', { method: 'POST', body: JSON.stringify({ app: a.app, route: sel.value }) });
+      toast('연결 방식을 바꿨어요');
+      ctx.reload();
+    } catch (e) {
+      toast(`바꾸지 못했어요 — ${(e as Error)?.message || e}`, true);
+      sel.value = v.value; sel.disabled = false;
+    }
+  });
+  return el('details', { class: 'cn-rt-more' },
+    el('summary', { text: '연결 방식 정하기(관리자)' }),
+    el('div', { class: 'cn-rt-card' },
+      el('p', { class: 'cn-rt-bl', text: `구성원에게는 ${a.label} 연결 길이 하나만 보여요. 어느 길로 연결하게 할지 여기서 정해요. 이미 다른 길로 연결해 모으고 있는 사람의 연결은 그대로 둬요.` }),
+      el('div', { class: 'cn-rt-body' }, sel)));
 }
 
 function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boolean): { node: HTMLElement; load: (() => void) | null } {
@@ -191,7 +221,7 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
       el('b', { text: ROUTE_NAME[r.kind] }),
       primary ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
       el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
-    el('p', { class: 'cn-rt-bl', text: routeBlurb(r, a.label) }),
+    el('p', { class: 'cn-rt-bl', text: routeBlurb(r, a.label, a.app) }),
     body);
   return { node, load: fillRouteBody(body, r, a, ctx) };
 }
