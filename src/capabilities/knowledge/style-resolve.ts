@@ -1,7 +1,8 @@
 // 서술 형식 위반을 사람 없이 푸는 저장 경로 배선 — 기준 날짜 조회(감사 기록).
 //
 // 판정은 순수 함수(v6/writing-resolve.ts)에 있고, 여기는 DB 조회만 맡는다.
-import { itemsPool } from "../../db/client.js";
+import { createHash } from "node:crypto";
+import { boundTenantId, itemsPool } from "../../db/client.js";
 import { orgTimezone } from "../../org/timezone.js";
 import { ANCHOR_LOOKUP_MAX, timeAnchors, timeReferenceLines, type TimeAnchor } from "../../v6/writing-resolve.js";
 
@@ -9,7 +10,7 @@ import { ANCHOR_LOOKUP_MAX, timeAnchors, timeReferenceLines, type TimeAnchor } f
  * 줄마다 본문에 처음 들어간 판의 저장 시각 — 판마다 본문 전문이 남는 감사 기록(insert·update)에서 한 번의 조회로 찾는다.
  *  줄은 글자·숫자만 남긴 꼴(lineKey)로 줄 머리부터 끝까지 맞아야 잡는다. 긴 줄의 일부만 같은 다른 줄로 이른 날이 나오지 않게
  *  하고, 굵게·기호·띄어쓰기만 고친 형식 정리 저장을 «그 줄이 처음 생긴 판» 으로 잡지 않게 한다 — 잡으면 형식만 고친 날이
- *  기준 날짜가 되고, 다음 형식 정리가 그 날짜를 사실 변경 없이 적게 된다. 감사 행마다 본문을 한 번만 푼다.
+ *  기준 날짜가 되고, 다음 형식 정리가 그 날짜를 사실 변경 없이 적게 된다.
  */
 export async function firstSeenInAudit(name: string, lines: string[]): Promise<Map<string, Date>> {
   const out = new Map<string, Date>();
@@ -19,15 +20,117 @@ export async function firstSeenInAudit(name: string, lines: string[]): Promise<M
     if (k) byKey.set(k, [...(byKey.get(k) ?? []), l]);
   }
   if (!byKey.size) return out;
-  const r = await itemsPool.query<{ k: string; at: Date }>(
-    `SELECT l.k, min(a.at) AS at
-       FROM (SELECT at, E'\n' || regexp_replace(coalesce(after->>'body_md', ''), $4, '', 'g') || E'\n' AS body FROM org_content_audit
-              WHERE entity='knowledge' AND entity_key=$1 AND op = ANY($2::text[])) a
-       JOIN unnest($3::text[]) AS l(k) ON strpos(a.body, E'\n' || l.k || E'\n') > 0
-      GROUP BY l.k`, [name, ["insert", "update"], [...byKey.keys()], LINE_KEY_DROP]);
-  for (const row of r.rows) for (const l of byKey.get(row.k) ?? []) out.set(l, row.at);
+  const hashed = new Map([...byKey.keys()].map((k) => [createHash("md5").update(k).digest("hex"), k]));
+  const found = await firstSeenByKey(name, [...hashed.keys()]);
+  for (const [h, at] of found) for (const l of byKey.get(hashed.get(h)!) ?? []) out.set(l, at);
   return out;
 }
+
+/**
+ * 이 지식의 감사 판(insert·update) 중 id 가 afterId 보다 큰 판들에 든 줄 키(md5)마다 가장 이른 저장 시각. 키를 해시로 받는 것은
+ *  색인이 줄 전문을 메모리에 들지 않게 하려는 것이다. upto 는 다음 조회가 이어 읽을 자리다 — 저장된 지 1분이 지난 판까지만 올린다.
+ *  id 는 INSERT 때 매기고 커밋은 그 뒤라, 막 들어온 판보다 작은 id 가 늦게 커밋될 수 있기 때문이다. 1분 안의 판은 다음 조회가 다시
+ *  읽고, min 이라 두 번 합쳐도 답이 같다. upto 를 줄 조회보다 먼저 읽는다 — 뒤에 읽으면 두 조회 사이에 커밋된 판이 upto 에는
+ *  들고 줄 조회에는 빠져, 다음 이어 읽기도 그 판을 건너뛴다.
+ */
+const scanAuditLines = async (name: string, afterId: string | null): Promise<AuditLineScan> => {
+  const params = [name, ["insert", "update"], afterId ?? "0", LINE_KEY_DROP];
+  const u = await itemsPool.query<{ upto: string | null }>(
+    `SELECT max(id)::text AS upto FROM org_content_audit
+      WHERE entity='knowledge' AND entity_key=$1 AND op = ANY($2::text[]) AND id > $3::bigint AND at < now() - interval '1 minute'`,
+    params.slice(0, 3));
+  const r = await itemsPool.query<{ k: string; at: Date }>(
+    `SELECT md5(convert_to(l.k, 'UTF8')) AS k, min(a.at) AS at
+         FROM org_content_audit a,
+              regexp_split_to_table(regexp_replace(coalesce(a.after->>'body_md', ''), $4, '', 'g'), E'\n') AS l(k)
+        WHERE a.entity='knowledge' AND a.entity_key=$1 AND a.op = ANY($2::text[]) AND a.id > $3::bigint AND l.k <> ''
+        GROUP BY l.k`, params);
+  return { lines: new Map(r.rows.map((row) => [row.k, row.at])), upto: u.rows[0]?.upto ?? null };
+};
+
+export interface AuditLineScan {
+  lines: Map<string, Date>;
+  /** 이번에 다 읽었다고 볼 수 있는 마지막 감사 id. 새로 굳은 판이 없으면 null. */
+  upto: string | null;
+}
+
+export interface FirstSeenIndexDeps {
+  scan: (name: string, afterId: string | null) => Promise<AuditLineScan>;
+  tenant: () => string | null;
+  now: () => number;
+}
+
+/** 한 프로세스가 색인을 들고 있는 지식 수·전체 줄 키 수, 색인을 처음부터 다시 만드는 주기. */
+export const FIRST_SEEN_INDEX_DOCS = 100;
+export const FIRST_SEEN_INDEX_KEYS = 300_000;
+export const FIRST_SEEN_INDEX_REBUILD_MS = 6 * 60 * 60_000;
+
+/**
+ * 지식마다 «줄 키 → 처음 들어간 판의 시각» 색인을 들고, 부를 때마다 지난번 뒤에 쌓인 판만 읽어 늘린다. 감사 조회는 판마다 본문
+ *  전문을 풀어 비용이 판 수에 비례하므로, 읽기·저장마다 전판을 다시 훑으면 판이 많은 지식을 다루는 세션이 매번 그만큼 기다리고
+ *  DB 커넥션을 붙잡는다. 이어 읽기가 맞는 근거는 감사 기록이 쌓이기만 한다는 점이다 — 행을 지우거나 시각을 고치는 경로가 없어
+ *  이미 읽은 판의 min(at) 은 그대로다. 예외는 파기가 본문을 비우는 경우(org_content_audit 를 UPDATE 하는 곳,
+ *  trash-store.purgeDeleted 머리말)라, 색인을 FIRST_SEEN_INDEX_REBUILD_MS 마다 처음부터 다시 만든다. UPDATE 경로를 늘려
+ *  이미 읽은 판의 시각이나 본문이 바뀌게 되면 이 색인이 그만큼 틀린다.
+ *  같은 지식을 동시에 부르면 진행 중인 조회 하나를 함께 기다린다. 키는 테넌트와 지식 이름으로 가른다.
+ */
+export function createFirstSeenIndex(deps: FirstSeenIndexDeps): (name: string, keys: string[]) => Promise<Map<string, Date>> {
+  type Doc = { lines: Map<string, Date>; upto: string | null; builtAt: number };
+  const docs = new Map<string, Doc>();
+  const inflight = new Map<string, Promise<Doc>>();
+  let totalKeys = 0;
+
+  const store = (docKey: string, doc: Doc): void => {
+    const old = docs.get(docKey);
+    if (old) { totalKeys -= old.lines.size; docs.delete(docKey); }
+    docs.set(docKey, doc);
+    totalKeys += doc.lines.size;
+    while (docs.size > 1 && (docs.size > FIRST_SEEN_INDEX_DOCS || totalKeys > FIRST_SEEN_INDEX_KEYS)) {
+      const [k, d] = docs.entries().next().value!;
+      docs.delete(k);
+      totalKeys -= d.lines.size;
+    }
+  };
+
+  const refresh = async (docKey: string, name: string): Promise<Doc> => {
+    const now = deps.now();
+    const prev = docs.get(docKey);
+    if (!prev || now - prev.builtAt >= FIRST_SEEN_INDEX_REBUILD_MS) {
+      const s = await deps.scan(name, null);
+      const doc = { lines: s.lines, upto: s.upto, builtAt: now };
+      store(docKey, doc);
+      return doc;
+    }
+    const s = await deps.scan(name, prev.upto);
+    const before = prev.lines.size;
+    for (const [k, at] of s.lines) {
+      const had = prev.lines.get(k);
+      if (!had || at < had) prev.lines.set(k, at);
+    }
+    prev.upto = s.upto ?? prev.upto;
+    if (docs.get(docKey) === prev) totalKeys += prev.lines.size - before;
+    store(docKey, prev);
+    return prev;
+  };
+
+  return async (name, keys) => {
+    const docKey = `${deps.tenant() ?? ""}\u0000${name}`;
+    let p = inflight.get(docKey);
+    if (!p) {
+      p = refresh(docKey, name).finally(() => inflight.delete(docKey));
+      inflight.set(docKey, p);
+    }
+    const doc = await p;
+    const out = new Map<string, Date>();
+    for (const k of keys) {
+      const at = doc.lines.get(k);
+      if (at) out.set(k, at);
+    }
+    return out;
+  };
+}
+
+const firstSeenByKey = createFirstSeenIndex({ scan: scanAuditLines, tenant: boundTenantId, now: Date.now });
 
 /** 줄 맞춤 키에서 지우는 글자 — 글자·숫자와 줄바꿈만 남긴다(SQL 과 JS 가 같은 식을 쓴다). */
 const LINE_KEY_DROP = "[^0-9A-Za-z가-힣\n]";
