@@ -102,6 +102,14 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     kitUpdate: () => ipcRenderer.invoke("lively-web:computer:kit-update"),
     checkUpdate: () => ipcRenderer.invoke("lively-web:computer:check-update"),
     logTail: () => ipcRenderer.invoke("lively-web:computer:log-tail"),
+    //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — ChatGPT 를 기기 코드 없이. **두 칸만** 골라 넘긴다(AI id · 용도). 결과(토큰)는 오지 않는다 —
+    //   메인이 워크스페이스로 직접 올리고 `{ ok, reason?, error? }` 만 답한다. 있고 없음이 능력 선언이다(구 앱엔 이 함수가 없다).
+    aiLogin: (opts) => ipcRenderer.invoke("lively-web:computer:ai-login", {
+      harness: opts && typeof opts.harness === "string" ? opts.harness.slice(0, 64) : null,
+      purpose: opts && typeof opts.purpose === "string" ? opts.purpose.slice(0, 64) : null,
+    }),
+    aiLoginCancel: () => ipcRenderer.invoke("lively-web:computer:ai-login-cancel"),
+    aiLoginReopen: () => ipcRenderer.invoke("lively-web:computer:ai-login-reopen"),
     onChange: (cb) => subscribe("lively-web:computer:change", cb),
     onProgress: (cb) => subscribe("lively-web:computer:progress", cb),
   },

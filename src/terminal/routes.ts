@@ -447,7 +447,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const accounts = await aiAccountStatus(userOf(req));
     //  (#4970) 설치 여부 — 처음 설정 «AI 연결» 은 이 서버에서 띄울 수 있는 AI 만 보인다(harness-installed.ts). 모르면 null.
     const installed = await Promise.all(accounts.map((a) => harnessInstalled(a.key).catch(() => null)));
-    res.json({ accounts: accounts.map((a, i) => ({ ...a, installed: installed[i] })) });
+    //  (#6015) appLogin — 데스크톱 앱이 그 사람 컴퓨터에서 받은 로그인을 이 서버가 넘겨받나(ai-login-import.ts). 참일 때만 싣는다:
+    //   화면은 이 칸과 앱의 다리(livelyDesktop.computer.aiLogin)가 **둘 다** 있을 때만 그 길을 쓰고, 아니면 종전 길(기기 코드)이다.
+    const { IMPORT_HARNESSES, aiLoginImportUsable } = await import("./ai-login-import.js");
+    const appLogin = new Set<string>();
+    for (const h of IMPORT_HARNESSES) if (accounts.some((a) => a.key === h) && await aiLoginImportUsable(h)) appLogin.add(h);
+    res.json({ accounts: accounts.map((a, i) => ({ ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}) })) });
   }));
   // ── AI 로그인을 **터미널 없이** (#2055 후속, 2026-08-28) ─────────────────────────────────
   //  종전엔 «로그인 전용 세션 + 그 터미널을 새 탭»(웹) / **새 창**(데스크톱 앱)이었다. 사람이 실제로 할 일은
@@ -570,6 +575,13 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     await pasteAiLogin(await loginSeat(req), h, code, userOf(req));
     await touchHarnessSeat(userOf(req), h);   // #3894 — 사람의 조작이다(위 state 와 같은 이유)
     res.json({ ok: true });
+  }));
+  //  (#6015) 데스크톱 앱이 그 사람 컴퓨터에서 받은 로그인을 넘겨받는다 — ChatGPT 를 기기 코드 없이 잇는 길(ai-login-import.ts 머리말).
+  //   본문 { harness:"codex", purpose:"login"|"headless", auth:"<auth.json>" }. 값은 응답 · 로그에 싣지 않는다.
+  app.post("/api/ui/me/ai-login/import", auth, wrap(async (req, res) => {
+    const { importAiLogin } = await import("./ai-login-import.js");
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await importAiLogin(userOf(req), req.body));
   }));
   app.post("/api/ui/me/ai-login/cancel", auth, wrap(async (req, res) => {
     const h = loginHarnessOf(req);

@@ -11,6 +11,10 @@
 //  · 로그인 뒤의 «자동 정리 승인»(#5167 headless) 칸은 이 목록에서 걷었다 — 다음 단계의 AI 세션이 대신 받는다. [내 설정 ▸ AI 계정](me-ai.ts)의
 //    승인 칸은 그대로다. 그래서 «다 됐다» 는 로그인 하나다(aiStepReady).
 //  · 이 화면에서 AI 하나를 막 연결하면 잠깐(AI_ADVANCE_MS) «연결됨» 을 보인 뒤 **한 번만** 다음으로 넘긴다(hooks.onConnected · 없으면 advanceHub).
+//  (#6015 2026-12-09 원준 «지피티 그 방식으로 바꾸자»)
+//  · 데스크톱 앱 안에서 ChatGPT 의 [연결]은 기기 코드가 아니라 **그 컴퓨터의 브라우저 로그인**으로 간다(서버가 그 줄에 appLogin 을 줄 때 —
+//    ai-login-panel 의 runApp · lib/app-ai-login.ts). 그 길에서는 자료 정리용 승인도 이 자리에서 이어 받는다(허용을 두 번 묻는다).
+//    웹 브라우저 · 구 앱 · 넘겨받지 않는 서버는 종전 그대로다.
 import { api } from '../core.js';
 import { aiLoginPanel, confirmSharedLogin, type AiLoginAccount, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
@@ -107,7 +111,8 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     if (it.panel || !go) return;
     if (!confirmSharedLogin(it.a)) return;
     asked.add(it.a.key);
-    it.panel = aiLoginPanel(it.a, () => { asked.add(it.a.key); return reload(); }, { guide: true });
+    //  headless(#6015) — 앱의 브라우저 로그인으로 갈 때는 자료 정리용도 이 자리에서 이어 받는다(다음 단계의 AI 세션은 그 승인을 기기 코드로만 받을 수 있다).
+    it.panel = aiLoginPanel(it.a, () => { asked.add(it.a.key); return reload(); }, { guide: true, headless: true });
     it.wrap.append(it.panel.panel);   // 칸은 이 줄에 한 번 붙이고 다시 옮기지 않는다(액자가 새로 뜨지 않게)
     it.wrap.classList.add('ob-ai-open');
     go.hidden = true;
