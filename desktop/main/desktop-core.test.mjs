@@ -4025,8 +4025,10 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     for (const r of rows) assert.ok(specs[0].detail.includes(`· ${r.label}`), `확인 창에 안 적은 걸음: ${r.label}`);
     assert.match(specs[0].detail, /^연결할 워크스페이스: acme\.app\.lvly\.io\n/);
     assert.match(specs[1].detail, /지금 버전: 1\.2\.3/); assert.doesNotMatch(kitUpdateConfirmSpec({ kitVersion: null }).detail, /지금 버전/);
-    assert.match(specs[2].detail, /acme\.app\.lvly\.io 워크스페이스에서 이 컴퓨터로 세션을 열고/);
-    assert.match(nodeStartConfirmSpec({ target: "" }).detail, /연결된 워크스페이스에서/);
+    //  노드 켜기 문구 — 원준 2026-12-09 지정 그대로
+    assert.equal(specs[2].message, "라이블리에서 이 PC를 사용할 수 있게 할까요?");
+    assert.equal(specs[2].detail, "켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.\n\n워크스페이스 화면이 요청한 작업입니다. 직접 누른 것이 아니라면 [취소] 를 누르세요.");
+    assert.deepEqual(specs[2].buttons, ["켜기", "취소"]);
   });
 
   t("CB6 설정의 걸음(setupRows) — 없는 도구만 설치 줄, 연결 · 작업 폴더 · (노드) 순, 처음엔 전부 대기", () => {
