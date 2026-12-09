@@ -19,6 +19,10 @@
 //  P9  평범한 테두리 상자 — 그 상자                                 (대조)
 //  P10 opacity:0 덮개(바탕 있음) 아래 상자 — 아래 상자
 //  P11 선만 있는(fill none) 도형 안쪽 빈 곳 — none(칠한 데만 잡는다)
+//  P12 상자 위에 누름을 통과시킨 선 층(SVG · 장보다 작음)이 덮였을 때 — 아래 상자(선 층 전체가 아니다)
+//      (2.2.3 회귀: 부품 방식 장표가 상자 사이 연결선을 이렇게 얹는다 — SNUCOM 덱 130개 중 8개가 선 층으로 잡혔다)
+//  P13 바탕 있는 판 안, 누름을 통과시킨 투명한 포장 아래 상자 — 아래 상자(그 판이 아니다)
+//  P14 그 선 층 위의 칠한 점 — 그 점(누름 통과 층의 칠한 도형은 여전히 잡는다)
 //  W   (배선) hello 를 받았고 모든 물음에 답이 왔고 고른 것이 하나 이상
 //
 //  DECK_EDIT_UI=<index.html 경로> 로 다른 판(고치기 전 코드)을 돌릴 수 있다 — fail-first 확인용.
@@ -60,6 +64,13 @@ ${box("b10", 1000, 480, 200, 120, "background:#FDE")}
 ${box("fade10", 960, 460, 280, 160, "background:#000;opacity:0")}
 </section>
 <section class="slide page" id="s-c"><p style="margin:40px">끝</p></section>
+<section class="slide page" id="s-d">
+<div id="panel13" style="position:absolute;left:40px;top:40px;width:1100px;height:560px;background:#F6F8FB">
+<div id="b12" style="position:absolute;left:110px;top:160px;width:300px;height:150px;background:#E6F6EE"></div>
+<div id="b13" style="position:absolute;left:610px;top:430px;width:200px;height:110px;background:#FDE"></div>
+<svg id="wire12" viewBox="0 0 900 300" style="position:absolute;left:60px;top:110px;width:900px;height:300px;pointer-events:none"><path d="M0 50 H900" stroke="#2D6BF0" stroke-width="2" fill="none"/><circle id="dot14" cx="700" cy="200" r="24" fill="#2D6BF0"/></svg>
+<div id="veil13" style="position:absolute;left:560px;top:410px;width:500px;height:140px;pointer-events:none"></div>
+</div></section>
 </main></body></html>`;
 
 const PAGE = `<!doctype html><html><head></head><body><pre id="out"></pre><script>
@@ -73,7 +84,7 @@ const PAGE = `<!doctype html><html><head></head><body><pre id="out"></pre><scrip
     if (waits[d.id]) { R.answered++; waits[d.id](d); delete waits[d.id]; }
   });
   const f = document.createElement('iframe');
-  f.style.cssText = 'position:absolute;left:0;top:0;width:1300px;height:2300px;border:0';
+  f.style.cssText = 'position:absolute;left:0;top:0;width:1300px;height:3400px;border:0';
   f.srcdoc = ${JSON.stringify(DECK).replace(/<\//g, "<\\/")};
   document.body.appendChild(f);
   function pick(name, fi, x, y) { return new Promise(function (res) {
@@ -95,6 +106,9 @@ const PAGE = `<!doctype html><html><head></head><body><pre id="out"></pre><scrip
     R.P9 = is(await pick('P9', 1, 800, 550), 'div#b9');
     R.P10 = is(await pick('P10', 1, 1100, 540), 'div#b10');
     R.P6 = (await pick('P6', 2, 900, 500)) === null;
+    R.P12 = is(await pick('P12', 3, 300, 290), 'div#b12');
+    R.P13 = is(await pick('P13', 3, 750, 520), 'div#b13');
+    R.P14 = is(await pick('P14', 3, 800, 350), 'circle#dot14');
     const doc = f.contentDocument;
     R.P8 = getComputedStyle(doc.querySelector('.fig')).pointerEvents === 'none'
       && getComputedStyle(doc.getElementById('b3')).pointerEvents === 'none'
@@ -124,5 +138,8 @@ check("P8", "고른 뒤 문서 그대로 — pointer-events 계산값 · 임시 
 check("P9", "평범한 테두리 상자 — 종전과 같다");
 check("P10", "opacity 0 덮개 아래의 상자를 고른다");
 check("P11", "선만 있는 도형의 안쪽 빈 곳은 none");
+check("P12", "상자 위에 누름을 통과시킨 선 층 — 아래 상자(선 층 전체가 아니다)");
+check("P13", "바탕 있는 판 안, 누름 통과 투명 포장 아래 상자 — 아래 상자(판이 아니다)");
+check("P14", "누름 통과 선 층 위의 칠한 점 — 그 점");
 console.log(fails ? `${fails} 실패` : "모두 통과");
 process.exit(fails ? 1 : 0);

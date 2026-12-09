@@ -1549,8 +1549,20 @@
           sec0.classList.add('de-pickall');
           try { stack = document.elementsFromPoint(qf.left + m.x, qf.top + m.y); } finally { sec0.classList.remove('de-pickall'); }
           var faded = function (n) { for (; n && n !== sec0; n = n.parentElement) if (getComputedStyle(n).opacity === '0') return true; return false; };
+          // 누름을 통과시킨 층의 «빈 자리» 는 건너뛴다(2.2.4) — 상자 사이에 얹은 연결선 SVG · 투명한 포장은 그 자리에 칠한 것이 없다.
+          //  그 층의 칠한 도형(선 · 점 · 채운 칸)은 hit 이 칠한 데서만 나므로 그대로 잡힌다. (2.2.3 은 이 빈 자리를 «도식» 으로 잡아
+          //  부품 방식 장표에서 연결선 아래 상자를 못 골랐다 — SNUCOM 덱 130개 중 8개)
+          var passThru = function (n) {
+            if (getComputedStyle(n).pointerEvents !== 'none') return false;
+            if (n.namespaceURI !== 'http://www.w3.org/1999/xhtml') return n.tagName.toLowerCase() === 'svg';
+            if (/^(img|picture|canvas|video)$/i.test(n.tagName)) return false;
+            var c = getComputedStyle(n);
+            return !((c.backgroundColor && c.backgroundColor !== 'rgba(0, 0, 0, 0)' && c.backgroundColor !== 'transparent')
+              || ['Top', 'Right', 'Bottom', 'Left'].some(function (sd) { return parseFloat(c['border' + sd + 'Width']) > 0 && c['border' + sd + 'Style'] !== 'none'; })
+              || (c.backgroundImage && c.backgroundImage !== 'none') || (c.boxShadow && c.boxShadow !== 'none'));
+          };
           for (var si = 0; si < stack.length && !obj; si++) {
-          if (stack[si] === sec0 || !sec0.contains(stack[si]) || faded(stack[si])) continue;
+          if (stack[si] === sec0 || !sec0.contains(stack[si]) || faded(stack[si]) || passThru(stack[si])) continue;
           for (var e2 = stack[si]; e2 && e2 !== sec0 && sec0.contains(e2); e2 = e2.parentElement) {
             var rb = e2.getBoundingClientRect(); if (rb.width < 14 || rb.height < 14 || rb.width * rb.height > qa * 0.85) continue;
             var tg = e2.tagName.toLowerCase();
