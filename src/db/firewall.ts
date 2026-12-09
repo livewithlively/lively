@@ -147,6 +147,7 @@ const DENIED_TABLES = new Set([
   "member_channel_meta",   // #1262 대화 종류 캐시 — '누가 어떤 대화(비공개 채널·DM)에 속해 있는지' 도 같은 급의 사생활
   "collect_unit",          // #4742 수집 단위 — 비공개 채널·DM·메일함의 이름·설명. 조회는 볼 수 있는 구성원 기준으로 거르는 collect_units 로만
   "collect_unit_member",   // #4742 볼 수 있는 구성원 — '누가 어떤 비공개 대화·메일함을 보는지' 는 member_channel_meta 와 같은 급의 사생활
+  "collect_unit_reader",   // #5999 단위 × 수집기(인증) — '어느 구성원의 토큰이 어떤 비공개 그릇을 보나' 는 collect_unit_member 와 같은 급의 사생활
   "collect_run",           // #4213 T11 수집 실행 기록 — 계획(plan)에 구성원별로 읽은 단위 ref(비공개 채널·DM·메일함)가 남는다. 조회는 관리자 지표 표면으로만
   "collect_proof",         // #4213 T11 확인 대기 — '누가 어떤 비공개 대화에 들어가려 하나' 는 collect_unit_member 와 같은 급의 사생활
   "collect_link",          // #4744 수집한 글 속 앱 링크 — 비공개 채널·DM 글에 있던 주소가 남는다. 밖으로는 앱별 개수만(collect_units 의 link_suggestions)

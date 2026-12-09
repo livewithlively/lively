@@ -441,6 +441,18 @@ export function withCollector<T>(c: CollectorBinding | null, fn: () => Promise<T
   return _als.run(c, fn);
 }
 
+/**
+ * (#5999) 범위 덮어쓰기 — 단위 관리 수집기의 실행(run-sync)이 «이번 판에 읽을 단위» 로 프리셋의 범위 칸을 덮는다.
+ *  커넥터 모듈은 그 사실을 모른 채 종전대로 제 설정을 읽는다(무엇을 읽을지는 수집 단위 표의 담당 판정이 정한다 — unit-scope.ts).
+ *  바인딩된 수집기의 해소에만 적용되고, 걸거나 풀 때 해소 캐시를 비운다(판마다 범위가 다르다).
+ *  ⚠ 프로세스 전역이다 — 수집기 실행 프로세스 전용. 장수 게이트웨이에서 쓰지 마라(bindCollector 와 같은 이유).
+ */
+let _scopeOverride: Record<string, string> | null = null;
+export function setScopeOverride(o: Record<string, string> | null): void {
+  _scopeOverride = o && Object.keys(o).length ? { ...o } : null;
+  _cache.clear();
+}
+
 /** 지금 바인딩된 수집기(없으면 null) — run-sync·clickup 커서가 네임스페이스 계산에 쓴다. */
 export function boundCollector(): CollectorBinding | null {
   return activeBinding();
@@ -548,6 +560,13 @@ async function loadConnectorConfig(
     }
     if (v == null || v === "") v = process.env[f.env]; // env 폴백
     out[f.key] = v != null && v !== "" ? v : undefined;
+  }
+  // ── (#5999) 범위 덮어쓰기 — 바인딩된 수집기의 이번 판 범위(맡은 단위). 프리셋 필드에 있는 범위 칸만 덮는다(자격 칸은 못 덮는다). ──
+  if (bound && _scopeOverride) {
+    for (const f of spec.fields) {
+      if (f.secret || !Object.prototype.hasOwnProperty.call(_scopeOverride, f.key)) continue;
+      out[f.key] = _scopeOverride[f.key] !== "" ? _scopeOverride[f.key] : undefined;
+    }
   }
   // ── 슬랙 토큰 출처(#1881) — token_source 가 있으면 붙여넣기·env 값을 **덮어쓴다**(출처를 명시했으면 그 출처만). ──
   if (system === "slack" && out.token_source) {
