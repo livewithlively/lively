@@ -27,7 +27,8 @@ t("[1b] 모델·추론강도 명령 앞의 «치워 두기» 키(Ctrl+S)는 다�
   assert.equal(claude.runtimeDraftStash, "\x13", "claude 는 Ctrl+S 로 치던 글을 치워 둔다(2.1.296 실측)");
   const cmd = claude.runtimeDraftStash + claude.runtimeCmd!.effort!("high");
   const p = sendKeysPlan("box-yoon-1", cmd, TMUX);
-  assert.deepEqual(p.keys, [["send-keys", "-t", "box-yoon-1", "-l", "--", "\x13/effort high"]]);
+  //  #6007 — 키는 **바이트로**(-H 13), 명령은 글로(-l). `-l` 에 실린 Ctrl+S 는 확장 키 모드의 앱(Claude Code 2.1.3xx)에 안 먹는다(아래 [R2]).
+  assert.deepEqual(p.keys, [["send-keys", "-t", "box-yoon-1", "-H", "13"], ["send-keys", "-t", "box-yoon-1", "-l", "--", "/effort high"]]);
   const w = sendKeysPlan("box-yoon-1", cmd, PSMUX);
   assert.equal(toks(w.keys[0])[0], "0x13", "psmux 도 첫 토큰이 Ctrl+S");
   for (const h of HARNESSES) if (h.runtimeDraftStash) assert.ok(h.runtimeCmd, `${h.key}: 치워 두기 키는 런타임 명령이 있는 하네스에만`);
@@ -295,11 +296,21 @@ t("[28·P4 L1~L6] 한 줄로 펴기 — CR(치면 그 자리 제출)·CRLF·U+20
 t("[30·P14] 글이 키(제어 글자)로 **시작하면** 붙여넣지 않고 친다 — 설정 명령의 «치던 글 치워 두기»(Ctrl+S)가 키로 가야 한다", () => {
   const claude = HARNESSES.find((h) => h.key === "claude")!;
   const cmd = claude.runtimeDraftStash + claude.runtimeCmd!.model!("opus");
-  assert.deepEqual(planP("s", cmd, TMUX, { paste: true }).keys, [["send-keys", "-t", "s", "-l", "--", "\x13/model opus"]],
+  assert.deepEqual(planP("s", cmd, TMUX, { paste: true }).keys, [["send-keys", "-t", "s", "-H", "13"], ["send-keys", "-t", "s", "-l", "--", "/model opus"]],
     "붙여넣기 안의 Ctrl+S 는 키가 아니라 글자다 — 치워 두기가 안 되고 제출이 «보이지 않는 글자» 로 멈춘다");
   for (const k of ["\x03", "\x7f", "\x00", "\x1f", "\x01", "\x1a", "\x1c"]) {
-    assert.deepEqual(planP("s", `${k}뒤`, TMUX, { paste: true }).keys, [["send-keys", "-t", "s", "-l", "--", `${k}뒤`]], JSON.stringify(k));
+    const hex = k.charCodeAt(0).toString(16).padStart(2, "0");
+    assert.deepEqual(planP("s", `${k}뒤`, TMUX, { paste: true }).keys, [["send-keys", "-t", "s", "-H", hex], ["send-keys", "-t", "s", "-l", "--", "뒤"]], JSON.stringify(k));
   }
+});
+
+//  #6007 엣지 — 맨 앞 키를 바이트로 떼어 싣는 경계(원준 2026-12-09 «모델 바꿔도 쓰던 글 보존되던 게 왜 이제 안 돼»).
+t("[30d·#6007] 맨 앞 키가 여럿이면 한 번에 바이트로 · 키만 있으면 바이트 하나 · 키 뒤 글 끝의 `;` 도 살아남는다 · 가운데 제어 글자는 그대로 글", () => {
+  assert.deepEqual(planP("s", "\x01\x13명령", TMUX).keys, [["send-keys", "-t", "s", "-H", "01", "13"], ["send-keys", "-t", "s", "-l", "--", "명령"]], "K4 키 여럿");
+  assert.deepEqual(planP("s", "\x13", TMUX).keys, [["send-keys", "-t", "s", "-H", "13"]], "K5 키만");
+  assert.deepEqual(planP("s", "\x13a;", TMUX).keys, [["send-keys", "-t", "s", "-H", "13"], ["send-keys", "-t", "s", "-l", "--", "a"], ["send-keys", "-t", "s", "-H", "3b"]], "K6 끝 `;`");
+  assert.deepEqual(planP("s", "a\x13b", TMUX).keys, [["send-keys", "-t", "s", "-l", "--", "a\x13b"]], "K7 가운데 제어 글자는 키가 아니다(치기 경로)");
+  assert.deepEqual(planP("s", "/model opus", TMUX).keys, [["send-keys", "-t", "s", "-l", "--", "/model opus"]], "K9 키 없는 명령은 종전 그대로");
 });
 
 t("[30c·#4852] ESC 로 **시작하는** 글(색 입힌 로그)은 붙여넣는다 — 치면 ESC 가 Esc 키가 되고 긴 글은 앞 약 4KB 를 잃는다 · 키로서의 Esc 는 글로 싣지 않는다", () => {
@@ -719,6 +730,52 @@ console.log(`\n${pass} passed`);
             assert.equal(got.split(PASTE_OPEN_S).join("").split(PASTE_CLOSE_S).join(""), oneLine, `${JSON.stringify(raw).slice(0, 24)} paste=${paste}`);
             assert.equal(got.includes(PASTE_OPEN_S), paste, `${JSON.stringify(raw).slice(0, 24)}: 표지 유무`);
           }
+        });
+      } finally { spawnSync(TMUX, ["-S", sock, "kill-server"]); }
+    }
+  }
+
+  //  #6007 R2 — **확장 키를 쓰는 앱**에 Ctrl+S 가 키로 닿는가(진짜 tmux). Claude Code 2.1.3xx 는 modifyOtherKeys 2 를 요청하고(`Ext 2`),
+  //   그때 `-l` 로 실린 제어 글자는 키가 되지 않는다 — 치워 두기가 안 돼 `/model …` 이 쓰던 글 뒤에 붙어 나갔다(이 맥 tmux 3.6a 실측).
+  //   받는 쪽은 같은 모드를 요청하는 작은 프로그램(raw 로 받은 바이트를 그대로 남긴다). tmux 가 그 모드에 들어가지 않는 판(옛 tmux)이면 건너뛴다.
+  {
+    const { spawnSync, execFileSync } = await import("node:child_process");
+    const TMUX = spawnSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).stdout?.trim();
+    const PY = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout?.trim();
+    if (!TMUX || !PY || process.platform === "win32") console.log("skip  [#6007 R2] tmux·python3 없음");
+    else {
+      const { runSendKeysPlan } = await import("./send-keys.js");
+      const sock = path.join(tmp, "xk.sock");
+      const conf = path.join(tmp, "xk.conf");
+      const out = path.join(tmp, "xk.out");
+      const app = path.join(tmp, "xk-app.py");
+      fs.writeFileSync(conf, "set -s extended-keys on\n");
+      fs.writeFileSync(app, [
+        "import os, sys, tty, select",
+        "tty.setraw(0)",
+        "os.write(1, b'\\x1b[>4;2m')   # modifyOtherKeys 2 — Claude Code 2.1.3xx 와 같은 요청",
+        "buf = b''",
+        "while b'\\r' not in buf:",
+        "    r, _, _ = select.select([0], [], [], 8)",
+        "    if not r: break",
+        "    buf += os.read(0, 1024)",
+        "open(sys.argv[1] + '.tmp', 'wb').write(buf); os.rename(sys.argv[1] + '.tmp', sys.argv[1])",
+      ].join("\n"));
+      const T = (argv: string[]): string => execFileSync(TMUX, ["-S", sock, "-f", conf, ...argv], { encoding: "utf8" });
+      try {
+        T(["new-session", "-d", "-s", "xk", "-x", "120", "-y", "10", `${PY} ${app} ${out}`]);
+        let mode = "";
+        for (let i = 0; i < 60 && !/Ext 2/.test(mode); i++) { await new Promise((res) => setTimeout(res, 50)); mode = T(["display", "-p", "-t", "xk", "#{pane_key_mode}"]).trim(); }
+        if (!/Ext 2/.test(mode)) console.log(`skip  [#6007 R2] 이 tmux 는 앱의 확장 키 요청을 안 받는다(pane_key_mode=${JSON.stringify(mode)})`);
+        else await at("[#6007 R2] 진짜 tmux · 확장 키 모드의 앱 — 설정 명령 앞 Ctrl+S 가 바이트 0x13 으로 먼저 닿고, 명령·Enter 가 뒤따른다", async () => {
+          const claude = HARNESSES.find((h) => h.key === "claude")!;
+          const plan = planP("xk", claude.runtimeDraftStash + claude.runtimeCmd!.model!("opus"), "tmux", { paste: true });
+          const r = await runSendKeysPlan("xk", plan, { tmux: async (argv) => T(argv), sleep: async () => {} });
+          assert.ok(r.ok, `치기 실패: ${JSON.stringify(r)}`);
+          for (let i = 0; i < 100 && !fs.existsSync(out); i++) await new Promise((res) => setTimeout(res, 50));
+          assert.ok(fs.existsSync(out), "배선 — 받는 프로그램이 받은 바이트를 못 남겼다(관측 장치가 죽었다)");
+          const got = fs.readFileSync(out);
+          assert.equal(JSON.stringify(got.toString("latin1")), JSON.stringify("\x13/model opus\r"), "앱이 받은 바이트");
         });
       } finally { spawnSync(TMUX, ["-S", sock, "kill-server"]); }
     }
