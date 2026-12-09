@@ -431,7 +431,7 @@ export interface WorkspaceMeta {
 }
 
 // auth.test 로 team 식별자/딥링크 도메인 확보. instance = team_id 우선.
-async function loadWorkspaceMeta(token: string): Promise<WorkspaceMeta> {
+export async function loadWorkspaceMeta(token: string): Promise<WorkspaceMeta> {
   let scopes: string[] | null = null;
   const readScopes = (h: Headers): void => {
     const raw = h.get("x-oauth-scopes");
@@ -880,7 +880,7 @@ export function channelScanFromMs(backfillSinceMs: number, sinceMs: number | und
 }
 
 /** 봇이 초대된 대화 목록(공개+비공개). 보관 채널 포함 — 종료 프로젝트 기록도 자산이다. */
-async function fetchBotChannels(token: string): Promise<SlackConversation[]> {
+export async function fetchBotChannels(token: string): Promise<SlackConversation[]> {
   const out: SlackConversation[] = [];
   for await (const c of paginate<ConversationsListResp, "channels">(
     "users.conversations", token, "channels",
@@ -892,7 +892,7 @@ async function fetchBotChannels(token: string): Promise<SlackConversation[]> {
 }
 
 /** 워크스페이스의 공개 채널 전부(#5040) — 유저 토큰은 가입하지 않은 공개 채널도 읽는다. 보관 채널 포함. */
-async function fetchPublicChannels(token: string): Promise<SlackConversation[]> {
+export async function fetchPublicChannels(token: string): Promise<SlackConversation[]> {
   const out: SlackConversation[] = [];
   for await (const c of paginate<ConversationsListResp, "channels">(
     "conversations.list", token, "channels",

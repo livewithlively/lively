@@ -112,6 +112,13 @@ export async function initCollectorRegistry(pool: Pool): Promise<void> {
     --  output_config 에 넣지 않고 칸을 따로 둔다: 수집기 저장은 output_config 를 통째로 바꿔서(화면은 분류 하나만 보낸다)
     --  분류를 고치는 순간 가림이 조용히 꺼진다. 기본 false = 종전 동작(값 없는 추가라 재작성 없음).
     ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS pii_scrub BOOLEAN NOT NULL DEFAULT false;
+    -- (#5999) 단위 관리 수집기 — 이 수집기는 «인증 하나» 를 대표하고, 무엇을 읽을지는 수집 단위 표의 담당 판정이 정한다
+    --  (collect_unit_reader · unit-plan). 구성원의 연결 화면 토글이 만든 수집기만 true 다. 관리 화면에서 손으로 만든 수집기는
+    --  false 로 남아 종전대로 제 설정 범위를 통째로 읽는다.
+    ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_managed BOOLEAN NOT NULL DEFAULT false;
+    -- (#5999) 이 수집기가 제 토큰으로 «무엇이 보이나» 목록을 마지막으로 올린 때. 한 번이라도 올린 수집기는 그 목록(후보 줄)이
+    --  «읽을 수 있는 단위» 의 근거다 — 설정 범위가 비었다고 전부 덮는 것으로 읽지 않는다(봇은 초대된 채널만 읽는다).
+    ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_listed_at TIMESTAMPTZ;
   `);
 }
 

@@ -26,8 +26,9 @@ import { loadEnterprise } from "../enterprise/load.js";
 import { connectors } from "./index.js";
 import { runClickupSync } from "./clickup/sync.js";
 import { CURSOR_EPSILON_MS, planCursorWrite } from "./sync-cursor.js";
-import { bindCollector, boundCollector, collectorClaimKey, collectorInstanceKey } from "./config.js";
+import { bindCollector, boundCollector, collectorClaimKey, collectorInstanceKey, setScopeOverride } from "./config.js";
 import { mirrorScrubStats, sweepScrubBacklog } from "../v6/mirror/mirror-scrub.js";
+import { beginUnitRun, type UnitRun } from "./unit-run.js";
 import { logger } from "../log.js";
 import { installOrphanGuard, type OrphanGuard } from "./orphan-guard.js";
 
@@ -193,6 +194,9 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   let ingested = 0;
   let mirrorFailures = 0; // 항목 단위 미러 실패 — 커서 동결(clickup 경로와 동일 불변식 #541)
   const flush = async () => { if (batch.length) { ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, claimKey }); batch = []; } };
+  // (#5999) 단위 관리 수집기 — 목록 · 담당 판정으로 이번 실행의 범위를 정한다(unit-run.ts). 그 밖의 수집기는 passes=null(종전 한 판).
+  //  목록 조회가 실패하면 여기서 던진다 → 실행 실패(자격이 끊긴 수집기가 «읽을 것 없음» 으로 조용히 성공하지 않게).
+  let unitRun: UnitRun | null = null;
   // #551 full 스윕 기준(이 시각 이전 last_synced_at = 이번 run 미관측). last_synced_at 은 DB now() 로 찍히므로
   //  기준 시각도 DB 시계로(노드↔DB 시계 스큐로 인한 오탐 아카이브 방지).
   //  #4059 — **마이크로초까지** 문자열로 받는다. JS Date 를 거치면 밀리초로 잘리는데, 비교 상대(DB 가 now() 로 찍은
@@ -201,16 +205,30 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS t`)).rows[0]?.t ?? new Date().toISOString());
 
   try {
-    for await (const item of conn.backfill(sinceOpt)) {
-      batch.push(item);
-      const t = item.updated_at ?? item.occurred_at;
-      const ms = t ? Date.parse(t) : NaN;
-      if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
-      if (batch.length >= 200) await flush();
+    if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag });
+    //  판 — 범위를 덮지 않는 수집기는 종전 그대로 한 판. 덮는 수집기는 «수집기의 읽은 위치부터» 판과 «새로 맡은 단위» 판.
+    //   새로 맡은 단위 판은 그 단위들의 읽은 위치부터 읽는다(없으면 처음부터 — 커넥터가 설정의 시작일을 하한으로 쓴다).
+    const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt }> = unitRun?.passes
+      ? unitRun.passes.map((p) => ({
+          overlay: p.overlay,
+          opt: p.kind === "cursor" ? sinceOpt : { ...(prepared ?? {}), ...(p.since ? { since: p.since } : {}) },
+        }))
+      : [{ overlay: null, opt: sinceOpt }];
+    if (unitRun?.passes && passes.length === 0) logger.info({ system, collectorId }, "맡은 단위가 없어 읽지 않는다 — 다른 인증이 모으고 있거나 보이는 것이 없다");
+    for (const pass of passes) {
+      if (pass.overlay) setScopeOverride(pass.overlay);
+      for await (const item of conn.backfill(pass.opt)) {
+        batch.push(item);
+        const t = item.updated_at ?? item.occurred_at;
+        const ms = t ? Date.parse(t) : NaN;
+        if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+        if (batch.length >= 200) await flush();
+      }
+      await flush();
     }
-    await flush();
     await flushProjectEmbeds(itemsPool).catch(() => {}); // #624 이름/설명 바뀐 미러 프로젝트만 재임베딩(배치 후·best-effort)
   } catch (err) {
+    await unitRun?.finish(false, runStartIso).catch(() => {});
     //  실패 전에 받은 것은 적재한다 — 커넥터가 «멀쩡한 부분은 다 주고 끝에 실패를 알리는» 경우(Zotero: 라이브러리 하나만 막힘)
     //   마지막 묶음(<200건)이 버려지면, 그 실패가 이어지는 동안 멀쩡한 쪽도 영영 덜 들어온다. 적재는 멱등이고 커서는 그대로 묶인다.
     await flush().catch(() => {});
@@ -226,8 +244,10 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
 
   // 커서 전진 판정(sync-cursor.ts) — 훅 동결 · 미러 실패 · 무진전 · 재시도 목록 변경을 한 곳에서 해소.
   const plan = planCursorWrite({ prevIso, prevMs, maxMs, mirrorFailures, prevRetry, post });
-  if (plan.freeze) return true; // 훅이 요구한 동결 — 커서 미기록 + run 실패(적재분은 멱등 보존)
+  if (plan.freeze) { await unitRun?.finish(false, runStartIso).catch(() => {}); return true; } // 훅이 요구한 동결 — 커서 미기록 + run 실패(적재분은 멱등 보존)
   if (plan.write) await setConnectorState(system, instance, plan.write);
+  // (#5999) 맡은 단위에 «여기까지 읽었다» — 적재 실패가 있었으면 적지 않는다(커서도 동결된다 — 다음 실행이 같은 구간을 다시 읽는다).
+  await unitRun?.finish(mirrorFailures === 0, runStartIso).catch(() => {});
   const summary = {
     system, mode: incremental ? "incremental" : "full",
     ingested, mirrorFailures, cursorIso: plan.advance ? new Date(maxMs).toISOString() : (typeof prevIso === "string" ? prevIso : null),

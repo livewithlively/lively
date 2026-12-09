@@ -33,6 +33,11 @@ export interface CollectorView {
   note: string | null;
   sort: number;
   updated_at: string | null;
+  /**
+   * (#5999) 단위 관리 수집기인가 — «인증 하나» 를 대표하고, 무엇을 읽을지는 수집 단위 표의 담당 판정이 정한다.
+   *  연결 화면 토글이 만든 수집기만 true. 손으로 만든 수집기는 false(제 설정 범위를 통째로 읽는다).
+   */
+  unit_managed: boolean;
   /** 프리셋에서 파생 — 폼을 그리는 데 필요한 것들(프론트가 프리셋 표를 따로 안 들고 있게). */
   preset_label: string;
   fields: ConnectorField[];
@@ -84,7 +89,7 @@ export async function listCollectors(): Promise<CollectorView[]> {
   const presets = await presetMap();
   const r = await itemsPool.query(
     `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets,
-            sync_interval_sec, output_mode, output_config, pii_scrub, sort, note, updated_at
+            sync_interval_sec, output_mode, output_config, pii_scrub, sort, note, updated_at, unit_managed
        FROM org_collector ORDER BY sort, id`);
 
   // 자동 싱크 잡 — 수집기 켬 = 싱크 돎이 화면에서 검증되게 함께 준다(#586 계승).
@@ -144,6 +149,7 @@ export async function listCollectors(): Promise<CollectorView[]> {
       pii_scrub: row.pii_scrub === true,
       note: (row.note as string) ?? null, sort: Number(row.sort ?? 0),
       updated_at: row.updated_at ? String(row.updated_at) : null,
+      unit_managed: row.unit_managed === true,
       preset_label: spec?.label ?? String(row.preset_key),
       fields, guide: spec?.guide,
       secrets_enabled: secEnabled,
@@ -169,6 +175,8 @@ export interface CollectorUpsertInput {
   pii_scrub?: boolean;
   sort?: number;
   note?: string | null;
+  /** (#5999) 단위 관리 수집기 표시 — 생략하면 지금 값 유지(새 수집기는 false). 연결 화면 토글만 true 로 준다. */
+  unit_managed?: boolean;
 }
 
 /** key 슬러그 정규화 — URL·잡 id 에 들어가므로 좁게 잡는다. */
@@ -193,7 +201,7 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
   const cur = input.id
     ? (await itemsPool.query(
         `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets, sync_interval_sec,
-                output_mode, output_config, pii_scrub, sort, note FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
+                output_mode, output_config, pii_scrub, sort, note, unit_managed FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
     : undefined;
   if (input.id && !cur) throw new Error(`수집기를 찾을 수 없습니다: id=${input.id}`);
 
@@ -238,24 +246,25 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
   //   «가림» 표시만 뜨고 실제로는 아무것도 안 가려지는 거짓 안심이 된다. 그래서 켜는 것 자체를 받지 않는다.
   if (piiScrub && presetKey === "clickup") throw new HttpError(400, "클릭업 수집기는 가림을 켤 수 없습니다 — 작업 설명을 클릭업에 되쓰는 양방향 미러라 가린 글이 원본을 덮을 수 있습니다");
   const sort = Number(input.sort ?? cur?.sort ?? 0) || 0;
+  const unitManaged = input.unit_managed ?? (cur?.unit_managed === true);
 
   let id: number;
   if (cur) {
     await itemsPool.query(
       `UPDATE org_collector SET key=$2, label=$3, enabled=$4, config=$5::jsonb, secrets=$6::jsonb,
               sync_interval_sec=$7, output_mode=$8, output_config=$9::jsonb, sort=$10, note=$11,
-              version=version+1, updated_at=now(), updated_by=$12, pii_scrub=$13
+              unit_managed=$14, version=version+1, updated_at=now(), updated_by=$12, pii_scrub=$13
          WHERE id=$1`,
       [cur.id, key, label, enabled, JSON.stringify(config), JSON.stringify(secrets),
-       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, piiScrub]);
+       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, piiScrub, unitManaged]);
     id = Number(cur.id);
   } else {
     const ins = await itemsPool.query(
       `INSERT INTO org_collector(key, preset_key, instance_key, label, enabled, config, secrets,
-                                 sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by, pii_scrub)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13,$14) RETURNING id`,
+                                 sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by, pii_scrub, unit_managed)
+         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13,$14,$15) RETURNING id`,
       [key, presetKey, instanceKey, label, enabled, JSON.stringify(config), JSON.stringify(secrets),
-       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, piiScrub]);
+       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, piiScrub, unitManaged]);
     id = Number((ins.rows[0] as { id: string | number }).id);
   }
 

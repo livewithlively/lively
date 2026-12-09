@@ -68,6 +68,14 @@ export interface UnitMember {
   verified: boolean; verified_at: string | null;
   /** 구성원 상태가 inactive(내보낸 사람)면 false — 후보 줄에서 뺀다(그 사람은 실행이 없으니 끊김으로도 안 잡힌다). */
   active: boolean;
+  /** (#5999) AI 계정(Claude 커넥터) 후보인가 — false 면 토큰 수집기로 «볼 수 있다» 만 확인된 사람이다(자료는 열리고 AI 후보 줄엔 안 선다). */
+  ai: boolean;
+}
+/** (#5999) 이 단위를 읽을 수 있는 수집기(인증 하나) — collect_unit_reader 한 줄. */
+export interface UnitReader {
+  collector_id: number; priority: number; added_at: string;
+  /** 그 수집기의 토큰으로 이 단위를 실제로 봤다(목록 · 읽은 글). */
+  verified: boolean;
 }
 export interface UnitRow {
   id: number; app: string; instance: string; ref: string; kind: UnitKind; name: string | null;
@@ -80,6 +88,8 @@ export interface UnitRow {
   next_at: string | null; interval_auto: boolean; sched: Record<string, unknown>;
   created_at: string; updated_at: string; updated_by: string | null;
   members: UnitMember[];
+  /** (#5999) 인증 후보 줄 — 이 단위를 읽을 수 있는 수집기(우선순위 순). */
+  readers: UnitReader[];
 }
 
 const UNIT_COLS = `u.id, u.app, u.instance, u.ref, u.kind, u.name, u.parent_id, u.route, u.collector_id, u.connector, u.state,
@@ -109,19 +119,27 @@ function mapUnit(r: Record<string, any>): UnitRow {
     members: members.map((m) => ({
       member_id: String(m.member_id), priority: Number(m.priority), via: String(m.via ?? "listing"),
       added_at: iso(m.added_at)!, seen_at: iso(m.seen_at)!, verified: m.verified_at != null, verified_at: iso(m.verified_at),
-      active: m.inactive !== true,
+      active: m.inactive !== true, ai: m.ai !== false,
+    })),
+    readers: ((Array.isArray(r.readers) ? r.readers : []) as Array<Record<string, unknown>>).map((x) => ({
+      collector_id: Number(x.collector_id), priority: Number(x.priority), added_at: iso(x.added_at)!,
+      verified: x.verified_at != null,
     })),
   };
 }
 
-/** 단위 + 볼 수 있는 구성원(후보 줄 순서). where 는 u 별칭 기준 SQL 조각. */
-async function loadUnits(q: Q, where = "TRUE", params: unknown[] = []): Promise<UnitRow[]> {
+/** 단위 + 볼 수 있는 구성원(후보 줄 순서) + 읽을 수 있는 수집기(#5999). where 는 u 별칭 기준 SQL 조각. */
+export async function loadUnits(q: Q, where = "TRUE", params: unknown[] = []): Promise<UnitRow[]> {
   const r = await q.query(
     `SELECT ${UNIT_COLS},
             COALESCE(json_agg(json_build_object('member_id', m.member_id, 'priority', m.priority, 'via', m.via,
-                                                'added_at', m.added_at, 'seen_at', m.seen_at, 'verified_at', m.verified_at,
+                                                'added_at', m.added_at, 'seen_at', m.seen_at, 'verified_at', m.verified_at, 'ai', m.ai,
                                                 'inactive', EXISTS (SELECT 1 FROM org_member om WHERE om.id = m.member_id AND om.state = 'inactive'))
-                     ORDER BY (m.verified_at IS NULL), m.priority, m.added_at, m.member_id) FILTER (WHERE m.member_id IS NOT NULL), '[]') AS members
+                     ORDER BY (m.verified_at IS NULL), m.priority, m.added_at, m.member_id) FILTER (WHERE m.member_id IS NOT NULL), '[]') AS members,
+            (SELECT COALESCE(json_agg(json_build_object('collector_id', rd.collector_id, 'priority', rd.priority, 'added_at', rd.added_at,
+                                                        'verified_at', rd.verified_at)
+                              ORDER BY rd.priority, rd.added_at, rd.collector_id), '[]')
+               FROM collect_unit_reader rd WHERE rd.unit_id = u.id) AS readers
        FROM collect_unit u LEFT JOIN collect_unit_member m ON m.unit_id = u.id
       WHERE ${where}
       GROUP BY u.id
@@ -148,10 +166,16 @@ async function loadHealth(q: Q, members: readonly string[]): Promise<PlanHealth[
   }));
 }
 
-interface CollectorInfo {
+export interface CollectorInfo {
   id: number; preset: string; enabled: boolean; broken: boolean; include: string[]; exclude: string[]; token_source: string;
   /** 이 수집기가 모으는 외부 인스턴스 — 슬랙 bot:<팀> · 노션 config.instance. null 이면 가리지 않는다. */
   instance: string | null;
+  /** (#5999) 단위 관리 수집기 — 무엇을 읽는지는 설정 범위가 아니라 collect_unit_reader(실제로 본 단위)가 말한다. */
+  managed: boolean;
+  /** (#5999) 토큰 주인 — token_source 가 member:<id> 면 그 사람(구성원 토큰), 아니면 null(조직 토큰 · 붙여 넣은 토큰). */
+  member: string | null;
+  /** (#5999) 제 토큰으로 목록을 올린 적이 있다 — 그러면 후보 줄(실제로 본 단위)만 근거로 삼는다(unit_listed_at). */
+  listed: boolean;
 }
 
 /** 수집기 설정에서 «무엇을 모으나» 를 담는 칸 — 비면 «전부». 앱마다 이름이 다르다(connectors/config.ts CONNECTOR_SPECS). */
@@ -176,10 +200,10 @@ function scopeList(config: Record<string, unknown>, keys: readonly string[]): st
  * 수집기 목록 + «끊겼나» — 마지막으로 끝난 실행이 오류이고 그 로그가 **수집기 자격 실패**(unit-plan.collectorAuthFailed —
  *  슬랙 invalid_auth·token_revoked · 노션 401 API token is invalid · 구글 invalid_grant …)면 끊김이다. 실행 기록이 없으면 끊기지 않은 것.
  */
-async function loadCollectors(q: Q): Promise<CollectorInfo[]> {
+export async function loadCollectors(q: Q): Promise<CollectorInfo[]> {
   let rows: any[] = [];
   try {
-    rows = (await q.query(`SELECT id, preset_key, enabled, config FROM org_collector`)).rows;
+    rows = (await q.query(`SELECT id, preset_key, enabled, config, unit_managed, unit_listed_at FROM org_collector`)).rows;
   } catch (e) {
     logger.warn({ err: (e as Error)?.message }, "[collect-unit] 수집기 목록을 못 읽었다 — 수집기 경로 단위는 «꺼짐» 으로 본다");
     return [];
@@ -214,6 +238,9 @@ async function loadCollectors(q: Q): Promise<CollectorInfo[]> {
       id: Number(r.id), preset, enabled: !!r.enabled, broken: broken.has(Number(r.id)),
       include: scopeList(cfg, keys.include), exclude: scopeList(cfg, keys.exclude), token_source: ts,
       instance: preset === "slack" ? team : inst,
+      managed: r.unit_managed === true,
+      member: ts.startsWith("member:") ? ts.slice("member:".length) || null : null,
+      listed: r.unit_listed_at != null,
     };
   });
 }
@@ -232,13 +259,53 @@ function unitCollector(u: Pick<UnitRow, "app" | "instance" | "ref" | "name" | "c
   return healthy ? { id: healthy.id, enabled: true, broken: false } : { id: on[0].id, enabled: true, broken: true };
 }
 
+/**
+ * (#5999) 이 단위의 인증 후보 줄 — 읽을 수 있는 수집기를 모으는 순서대로.
+ *  · 후보 줄(collect_unit_reader)에 있는 수집기: 그 토큰이 이 단위를 실제로 본 것(목록 · 읽은 글).
+ *  · 단위 관리 수집기와 목록을 올린 적 있는 수집기는 **줄이 있어야만** 후보다 — 설정 범위가 비어 있다고 «전부 덮는다» 로 읽지
+ *    않는다(구성원 토큰은 사람마다 보는 범위가 다르고, 봇은 초대된 채널만 읽는다).
+ *  · 그 밖의 수집기(손으로 만든 것 · 아직 목록을 올린 적 없는 것): 종전대로 설정 범위가 덮으면 후보다(줄이 없어도).
+ *  순서: ① 줄이 있는 조직 토큰(주인 없는 수집기) → ② 줄이 있는 구성원 토큰 → ③ 설정 범위로만 덮는 수집기.
+ *   · 조직 토큰이 먼저인 까닭: 연결한 사람이 나가도 멈추지 않고, 범위를 외부 서비스에서 조직이 정한 것이기 때문이다.
+ *   · 설정 범위로만 덮는 수집기가 맨 뒤인 까닭: «덮는다» 는 추정이라, 실제로 본 수집기가 있으면 그쪽이 읽어야 빠지는 그릇이 없다
+ *     (그 수집기도 제 설정대로 따로 돌므로 겹쳐 읽을 수는 있다 — 자료는 좌표로 합쳐진다).
+ *  같은 묶음 안에서는 줄의 우선순위 → 들어온 순서 → 수집기 id.
+ */
+export function unitCollectors(
+  u: Pick<UnitRow, "app" | "instance" | "ref" | "name" | "collector_id" | "readers">, collectors: readonly CollectorInfo[],
+): PlanCollector[] {
+  const byId = new Map(collectors.map((c) => [c.id, c]));
+  const ref = scopeToken(u.ref), name = u.name ? scopeToken(u.name) : null;
+  const hit = (list: string[]): boolean => list.includes(ref) || (!!name && list.includes(name));
+  const rows: Array<{ c: CollectorInfo; tier: number; priority: number; added: number }> = [];
+  const seen = new Set<number>();
+  for (const r of u.readers) {
+    const c = byId.get(r.collector_id);
+    if (!c || seen.has(c.id)) continue;
+    seen.add(c.id);
+    rows.push({ c, tier: c.member ? 1 : 0, priority: r.priority, added: ms(r.added_at) ?? 0 });
+  }
+  for (const c of collectors) {
+    if (seen.has(c.id) || c.managed || c.listed) continue;
+    const covers = c.id === u.collector_id
+      || (c.preset === u.app && (c.instance == null || c.instance === u.instance)
+          && (c.include.length === 0 || hit(c.include)) && !hit(c.exclude));
+    if (!covers) continue;
+    seen.add(c.id);
+    rows.push({ c, tier: 2, priority: 100, added: 0 });
+  }
+  rows.sort((a, b) => (a.tier - b.tier) || (a.priority - b.priority) || (a.added - b.added) || (a.c.id - b.c.id));
+  return rows.map(({ c }) => ({ id: c.id, enabled: c.enabled, broken: c.broken }));
+}
+
 function toPlanUnit(u: UnitRow, collectors: readonly CollectorInfo[]): PlanUnit {
   return {
     id: u.id, route: u.route, state: u.state,
     connector: u.connector ?? connectorOfApp(u.app),
-    collector: isCollectorRoute(u.route) ? unitCollector(u, collectors) : null,
+    collector: null,
+    collectors: isCollectorRoute(u.route) ? unitCollectors(u, collectors) : undefined,
     candidates: u.members.filter((m) => m.active)
-      .map((m) => ({ member_id: m.member_id, priority: m.priority, added_at: ms(m.added_at) ?? 0, verified: m.verified })),
+      .map((m) => ({ member_id: m.member_id, priority: m.priority, added_at: ms(m.added_at) ?? 0, verified: m.verified, ai: m.ai })),
     visibility: u.visibility, owner: u.owner_member,
   };
 }
@@ -1233,7 +1300,7 @@ export async function splitUnit(
 // ── 라이블리 수집기 → 단위 이관 ─────────────────────────────────────────────
 
 /** 자료(source)로 들어오고 그릇(채널·저장소·팀·폴더·파일)이 있는 수집기 — 모인 그릇이 곧 단위다. */
-const CONTAINER_KIND: Record<string, UnitKind> = {
+export const CONTAINER_KIND: Record<string, UnitKind> = {
   slack: "channel", github: "repo", gitlab: "project", linear: "team", discord: "channel", gdrive: "folder", figma: "file",
 };
 
@@ -1301,10 +1368,19 @@ export async function syncCollectorUnits(): Promise<ReconcileResult> {
       [u.app, c.instance, c.ref, u.kind, u.name, u.collector_id, u.last_at ?? null, vis, vis === "me" ? (u.owner ?? null) : null]);
     const row = r.rows[0] as { id: number; created: boolean };
     if (row.created) res.created++; else res.updated++;
+    //  (#5999) 인증 후보 줄에도 올린다 — 이 수집기가 이 단위를 읽는다는 사실(모인 자료 · 자격 주인)이 근거라 확인된 줄이다.
+    await itemsPool.query(
+      `INSERT INTO collect_unit_reader(unit_id, collector_id, verified_at) VALUES($1,$2,now())
+       ON CONFLICT (unit_id, collector_id) DO UPDATE SET seen_at = now(),
+          verified_at = COALESCE(collect_unit_reader.verified_at, EXCLUDED.verified_at)`, [Number(row.id), u.collector_id]);
     return Number(row.id);
   };
   for (const preset of presets) {
-    const mine = collectors.filter((c) => c.preset === preset);
+    //  (#5999) 단위 관리 수집기 · 목록을 올리는 수집기는 여기서 빼고 본다 — 그 수집기의 단위와 후보 줄은 제 토큰으로 본 목록·읽은 글이 올린다
+    //   (unit-readers.ts). 설정 범위가 비었다고 «전부 덮는다» 로 읽으면 그 사람이 못 보는 그릇까지 그 수집기 몫이 된다.
+    //   메일함만은 자격 주인이 곧 단위라 그대로 둔다.
+    const mine = collectors.filter((c) => c.preset === preset && ((!c.managed && !c.listed) || MAIL_APPS.has(preset)));
+    if (!mine.length) continue;
     if (CONTAINER_KIND[preset]) {
       const seen = await itemsPool.query(
         `SELECT COALESCE(s.external_instance, '') AS instance, s.fields->>'container_ref' AS ref,
