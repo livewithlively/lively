@@ -1,6 +1,6 @@
 // 사람에게 묻지 않는 형식 정리의 저장 경로 — 기준 날짜(감사 기록)·홈 경로 정리를 실제 Postgres 로 본다.
 //  CI 의 pg-test 잡에서, 또는 로컬에서 수동 실행:
-//    node --max-old-space-size=1600 node_modules/typescript/bin/tsc -p tsconfig.json && ITEMS_DATABASE_URL=... node src/capabilities/knowledge/style-resolve.pg-test.mjs
+//    npm run build && ITEMS_DATABASE_URL=... node src/capabilities/knowledge/style-resolve.pg-test.mjs
 //
 //  사양 엣지 표(행마다 단언):
 //   S1 에이전트 저장의 개인 홈 경로(/Users/<계정>/)는 $HOME 으로 저장되고 ~/ 는 그대로다 · 사람의 웹 저장은 쓴 그대로
