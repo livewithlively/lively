@@ -300,7 +300,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const toCode = () => { stop(); viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
     panel.replaceChildren(list,
       el('div', { class: 'aiacct-foot' },
-        el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { stop(); run(true); } }),
+        //  도는 로그인을 먼저 멈춘다 — 새 로그인을 부르기까지(자료 정리용이 필요한지 묻는 동안) 앞 브라우저 탭에서 끝내면
+        //   그 결과는 올라가는데 이 칸은 그 답을 버리고 또 묻게 된다.
+        el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { stop(); void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); run(true); } }),
         noteEl,
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-code-login', text: '코드로 로그인', onclick: toCode })));
     //  앱이 알리는 진행 — 도구를 깔 때는 그 걸음을, 브라우저 로그인을 띄웠으면 그 말을 1번 걸음에 적는다.
@@ -336,7 +338,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       if (out.state === 'done') { finish(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); return; }
       if (out.state === 'unsupported') { toCode(); return; }
       wait.hidden = true; reopen.hidden = true; twice.hidden = true;
-      note(out.state === 'failed' ? out.error : '');
+      //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
+      note(out.state === 'failed' ? out.error : '취소했어요.');
     });
   };
 

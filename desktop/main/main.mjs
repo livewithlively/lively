@@ -32,7 +32,7 @@ import { deviceStart, devicePoll, deviceLabel, fetchProfile, normGateway, DESKTO
 import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE } from "./app-first.mjs";   // #5965 계정 서버의 앱 창구 — 로그인 넘겨받기 · 워크스페이스 토큰 받기
 import { parseDeepLink, deepLinkFromArgv, DEEP_LINK_SCHEME, externalLinkUrl, openLinkPlan, accountSwitchPlan } from "./deep-link.mjs";    // #5965 lively:// — 웹의 «앱에서 열기»
 import { detectHarnesses, HARNESS_ORDER } from "./harness-detect.mjs";
-import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
+import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploadAiLogin, toolsWith, LOGIN_URL_ORIGIN, aiLoginFlow, createAiLoginSlot, sameLoginTarget } from "./ai-login-local.mjs";   // #6015 이 컴퓨터에서 받는 AI 로그인(ChatGPT 를 기기 코드 없이)
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
@@ -1192,7 +1192,7 @@ function createAppWindow() {
       if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
       void reloadIfStale();   // #1841 — 창은 닫아도 안 죽는다. 다시 보일 때 낡았으면 스스로 다시 싣는다.
     });
-    appWin.on("closed", () => { appWin = null; appLoaded = { url: null, token: null }; hashNav.failed(); if (aiLoginRun) aiLoginRun.ctl.abort(); });   // 결과를 받을 화면이 없다 — 도는 AI 로그인(#6015)을 멈춘다
+    appWin.on("closed", () => { appWin = null; appLoaded = { url: null, token: null }; hashNav.failed(); aiLoginSlot.abort(); });   // 결과를 받을 화면이 없다 — 도는 AI 로그인(#6015)을 멈춘다
     appWin.on("moved", saveAppBounds);
     appWin.on("resized", saveAppBounds);
     // 못 실었으면(게이트웨이 다운·주소 오류·오프라인) 그 사유를 **이 창에서** 말한다 — 종전엔 설치 창의 카드로 돌아갔는데 그 창은 이제 없다.
@@ -2239,72 +2239,73 @@ async function computerSetupApply(arg) {
 }
 // ── 이 컴퓨터에서 받는 AI 로그인 (#6015) — 규약 · 판단은 ai-login-local.mjs, 여기는 배선 ────────────────
 const AI_LOGIN_DIR = join(LIVELY_DIR, "ai-login");   // 로그인마다 그 아래 난수 폴더 하나(0700) — 끝나면 지운다. 앱이 뜰 때도 통째로 치운다(중간에 죽은 판의 찌꺼기).
-let aiLoginRun = null;                               // { ctl:AbortController, url:string|null, done:Promise } — 한 번에 하나
+const aiLoginSlot = createAiLoginSlot();             // 한 번에 하나 — 도는 판 { ctl:AbortController, url:string|null, done:Promise }
+/** 지금 이 창이 보는 워크스페이스 · 로그인 방식(설정과 같은 판정). 계정 서버 주소가 틀리면 던진다. */
+function aiLoginTargetNow() {
+  return setupTargetOf({
+    account: !!state.accountLoggedIn, selected: selectedGatewayUrl, cloud: cloudUrl(), workspaceId: workspaceIdFor(selectedGatewayUrl),
+    gatewayUrl: state.gatewayUrl, hasToken: !!state.loggedIn && !state.tokenRejected,
+  });
+}
 /**
  * livelyDesktop.computer.aiLogin — 이 컴퓨터의 그 AI 도구로 브라우저 로그인을 돌리고, 결과를 **지금 보는 워크스페이스**로 올린다.
  *  답은 `{ ok, reason?, error?, cancelled? }` 뿐이다 — 로그인 결과(토큰)는 싣지 않는다.
  *  · 로그인 자체엔 네이티브 확인이 없다(사람의 확인은 브라우저의 허용 화면이다). 다만 워크스페이스 창이 보일 때만 한다 — 안 보이는 화면이 브라우저를 열지 못한다.
  *  · 도구가 없으면 무엇을 까는지 적어 묻고(네이티브), 승인하면 **도구만** 깐 뒤 잇는다.
  *  · 앞선 로그인이 아직 돌면 그것을 멈추고 새로 한다 — 화면을 새로 고친 뒤의 [다시 시도] 가 «작업 중» 에 막히지 않게.
+ *  순서와 취소 판단은 ai-login-local.mjs 의 aiLoginFlow · createAiLoginSlot 이 한다(시험은 그쪽) — 여기는 무엇이 무엇인지 잇기만 한다.
  */
 async function computerAiLogin(arg) {
   const fail = (reason, error) => ({ ok: false, reason, error });
   const v = parseAiLoginArg(arg);
   if (!v.ok) return fail("input", v.error);
-  if (aiLoginRun) { aiLoginRun.ctl.abort(); try { await aiLoginRun.done; } catch { /* 끝났다 */ } }
-  if (running || computerBusy || signingIn || aiLoginRun) return fail("busy", COMPUTER_BUSY);
+  await aiLoginSlot.clear();
+  if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);
   if (!appWinVisible() || appWin.isMinimized()) return fail("busy", "라이블리 창을 연 뒤 다시 시도하세요.");
-  let cloud;
-  try { cloud = cloudUrl(); } catch (e) { return fail("target", e.message); }
-  const target = setupTargetOf({
-    account: !!state.accountLoggedIn, selected: selectedGatewayUrl, cloud, workspaceId: workspaceIdFor(selectedGatewayUrl),
-    gatewayUrl: state.gatewayUrl, hasToken: !!state.loggedIn && !state.tokenRejected,
-  });
+  let target;
+  try { target = aiLoginTargetNow(); } catch (e) { return fail("target", e.message); }
   if (target.error) return fail("target", target.error);
   const spec = AI_LOGIN_LOCAL[v.harness];
-  const run = { ctl: new AbortController(), url: null, done: null };
-  const findBin = () => findHarnessBin({ id: v.harness, exists: existsSync, env: process.env, home: homedir() });
-  const work = async () => {
-    let bin = findBin();
-    if (!bin) {
-      //  도구가 없다 — 이미 연결된 도구는 그대로 두고 이 도구를 더해 깐다. 줄 목록 = 실제로 밟을 걸음(작업 폴더 · 노드는 없다).
-      const tools = toolsWith(HARNESS_ORDER, state.harnessWired, v.harness);
-      const rows = setupRows({
+  let tools = [], rows = [];   // 깔 것 — 확인 창에 적은 그 목록을 그대로 깐다
+  computerBusy = "ai-login"; pushComputerChange();
+  const run = aiLoginSlot.start((r) => aiLoginFlow({
+    harness: v.harness, purpose: v.purpose, signal: r.ctl.signal,
+    findBin: () => findHarnessBin({ id: v.harness, exists: existsSync, env: process.env, home: homedir() }),
+    //  도구가 없다 — 이미 연결된 도구는 그대로 두고 이 도구를 더해 깐다. 줄 목록 = 실제로 밟을 걸음(작업 폴더 · 노드는 없다).
+    confirmInstall: () => {
+      tools = toolsWith(HARNESS_ORDER, state.harnessWired, v.harness);
+      rows = setupRows({
         tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),
         workRoot: tildePath(WORK_ROOT), node: false, toolsOnly: true,
       });
-      if (!(await confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service: spec.label, tool: spec.tool })))) return { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." };
-      const r = await applySetup({ tools, target, rows });
+      return confirmOnApp(aiToolInstallConfirmSpec({ rows, target: hostOf(target.gateway), service: spec.label, tool: spec.tool }));
+    },
+    install: async () => {
+      const done = await applySetup({ tools, target, rows });
       await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다 — 설정 칸에도 간다
-      bin = findBin();
-      if (!bin) return fail("no-tool", (!r.ok && r.error) || `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`);
-    }
-    if (run.ctl.signal.aborted) return { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." };
-    webProgress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." });   // 화면이 이 걸음을 보고 «브라우저를 여는 중» · [브라우저 다시 열기] 를 그린다
-    const got = await runLocalAiLogin({
+      return done;
+    },
+    missingText: `${spec.tool}를 설치했지만 찾지 못했습니다. 앱을 다시 연 뒤 시도하세요.`,
+    progress: () => webProgress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }),   // 화면이 이 걸음을 보고 «브라우저를 여는 중» · [브라우저 다시 열기] 를 그린다
+    login: (bin) => runLocalAiLogin({
       harness: v.harness, bin, tmpHome: join(AI_LOGIN_DIR, randomBytes(9).toString("hex")), spawn,
       mkdir: (p) => mkdirSync(p, { recursive: true, mode: 0o700 }),
       rm: (p) => rmSync(p, { recursive: true, force: true }),
       readFile: (p) => readFileSync(p, "utf8"),
-      env: process.env, signal: run.ctl.signal, onUrl: (u) => { run.url = u; },
-    });
-    if (!got.ok) return got.reason === "cancelled" ? { ...got, cancelled: true } : got;
-    const login = await workspaceLogin(target);
-    if (!login.ok) return fail("target", login.error);
-    return uploadAiLogin({ fetchImpl: fetch, gateway: login.gateway, token: login.token, harness: v.harness, purpose: v.purpose, auth: got.auth });
-  };
-  let out;
-  aiLoginRun = run; computerBusy = "ai-login"; pushComputerChange();
-  run.done = (async () => {
-    try { out = await work(); }
-    catch (e) { out = fail("failed", progressOfError(e)?.text || "로그인하지 못했습니다."); }
-    finally { if (aiLoginRun === run) aiLoginRun = null; computerBusy = null; pushComputerChange(); }
-  })();
-  await run.done;
+      env: process.env, signal: r.ctl.signal, onUrl: (u) => { r.url = u; },
+    }),
+    sameTarget: () => sameLoginTarget(target, aiLoginTargetNow()),
+    workspaceLogin: () => workspaceLogin(target),
+    upload: (u) => uploadAiLogin({ fetchImpl: fetch, ...u }),
+  }), {
+    onError: (e) => fail("failed", progressOfError(e)?.text || "로그인하지 못했습니다."),
+    onEnd: () => { computerBusy = null; pushComputerChange(); },
+  });
+  const out = await run.done;
   //  브라우저에서 끝냈다 — 사람이 돌아올 자리(라이블리 창)를 앞으로 가져온다. 화면이 곧바로 다음 로그인(자료 정리용 → 내 세션용)을 이으면
   //   브라우저가 또 열리므로 잠깐 기다려 본다 — 그 사이 새 로그인이 떴으면 가져오지 않는다(창이 앞뒤로 튀지 않게).
   if (out.ok) setTimeout(() => {
-    if (aiLoginRun) return;
+    if (aiLoginSlot.current()) return;
     try { app.focus({ steal: true }); if (appWin && !appWin.isDestroyed()) { appWin.show(); appWin.focus(); } } catch { /* 앞으로 못 와도 연결은 됐다 */ }
   }, 700);
   return out;
@@ -2369,10 +2370,10 @@ onComputer(IPC_WEB.COMPUTER_SET_AUTOLAUNCH, async (arg) => {
 onComputer(IPC_WEB.COMPUTER_SETUP_APPLY, (arg) => computerSetupApply(arg));
 //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — 페이지가 주는 값은 AI id · 용도 둘(parseAiLoginArg). 결과(토큰)는 페이지로 가지 않는다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN, (arg) => computerAiLogin(arg));
-onComputer(IPC_WEB.COMPUTER_AI_LOGIN_CANCEL, () => { if (aiLoginRun) aiLoginRun.ctl.abort(); return { ok: true }; });
+onComputer(IPC_WEB.COMPUTER_AI_LOGIN_CANCEL, () => { aiLoginSlot.abort(); return { ok: true }; });
 //  다시 여는 주소는 **메인이 CLI 에게서 받아 둔 것**이다(페이지가 주지 못한다) — 그마저도 허용 출처일 때만 연다.
 onComputer(IPC_WEB.COMPUTER_AI_LOGIN_REOPEN, async () => {
-  const u = aiLoginRun && aiLoginRun.url;
+  const u = aiLoginSlot.current()?.url;
   let ok = false;
   try { ok = !!u && new URL(u).origin === LOGIN_URL_ORIGIN; } catch { ok = false; }
   if (ok) await shell.openExternal(u).catch(() => { ok = false; });
@@ -3069,7 +3070,7 @@ else {
   });
   // ★ 창을 다 닫아도 종료하지 않는다(트레이 상주). 기본 동작(win/linux 종료)을 반드시 덮어야 한다.
   app.on("window-all-closed", () => { /* noop — 트레이로 산다 */ });
-  app.on("before-quit", () => { quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); if (aiLoginRun) aiLoginRun.ctl.abort(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
+  app.on("before-quit", () => { quitting = true; if (updateCheckTimer) clearTimeout(updateCheckTimer); aiLoginSlot.abort(); });   // 도는 AI 로그인(#6015)은 멈춘다 — 띄운 CLI 와 임시 홈을 남기지 않는다
   app.on("activate", () => showMain());            // macOS dock 클릭 — 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
   process.on("uncaughtException", (e) => {
     try { dialog.showErrorBox("라이블리", String(e?.stack || e)); } catch { /* 다이얼로그도 못 뜨는 상황 */ }

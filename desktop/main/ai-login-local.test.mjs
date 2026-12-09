@@ -15,16 +15,25 @@
 //   L10 임시 폴더는 어떤 끝이든 지운다               L11 다시 열 주소는 허용 출처만
 //   L12 **새로 들인 값이 비었을 때**: 실행 파일 null · spawn 이 던짐 · 토큰 · 로그인 글 · 주소가 빔 → 실패로 답하고 띄우지/보내지 않는다
 //   L13 올리는 글: 주소 · 방식 · Bearer · 본문 세 칸 · 답에 값 없음
-//   L14 배선: 채널 등록 · preload 두 칸 · 메인의 순서(입력 → 확인 → 설치) · 토큰이 화면으로 안 간다
+//   L14 배선: 채널 등록 · preload 두 칸 · 메인이 순서 함수에 무엇을 잇나 · 토큰이 화면으로 안 간다
 //   L15 도구만 까는 줄 목록 · 확인 창                L16 설치할 도구 목록(이미 연결된 것 + 이 도구)
+//   L17 Windows 는 나무째 끝낸다(취소 · 상한) / 그 밖의 OS · 번호 없음은 아니다   L18 오류 글에 이 컴퓨터의 경로가 없다
+//   L19 주소는 줄이 끝난 뒤에만 알린다              L20 올리기: 리다이렉트 금지 · 취소
+//   L21 한 판의 순서(aiLoginFlow): 도구 확인 · 설치 · 로그인 · 대상 재확인 · 토큰 · 올리기, 걸음마다 취소
+//   L22 로그인 자리(createAiLoginSlot): 한 번에 하나 · 비우기 · 동시 요청 · 던짐   L23 대상 비교
+//  ⚠ 가짜 경로는 node:path 의 join 으로 짓는다 — 모듈이 그 OS 의 구분자로 잇기 때문에 글자로 박으면 Windows CI 에서 어긋난다.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { join, delimiter } from "node:path";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { spawn as realSpawn } from "node:child_process";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
   AI_LOGIN_LOCAL, AI_LOGIN_PURPOSES, AI_LOGIN_TIMEOUT_MS, AUTH_FILE_MAX, LOGIN_URL_ORIGIN, IMPORT_PATH,
   parseAiLoginArg, findHarnessBin, localLoginLaunch, loginUrlOf, readLocalAuth, runLocalAiLogin, uploadAiLogin, toolsWith, maskLoginText,
+  hideLocalPaths, sameLoginTarget, aiLoginFlow, createAiLoginSlot,
 } from "./ai-login-local.mjs";
 import { setupRows, aiToolInstallConfirmSpec } from "./computer-bridge.mjs";
 import { HARNESS_ORDER } from "./harness-detect.mjs";
@@ -40,18 +49,21 @@ const authText = (over = {}, tokens = {}) => JSON.stringify({
   tokens: { id_token: "a.b.c", access_token: ACCESS, refresh_token: REFRESH, account_id: "acct-1", ...tokens },
   last_refresh: "2026-12-09T08:00:00.000Z", ...over,
 });
-const HOME = "/Users/tester";
-const TMP = "/Users/tester/.lively/ai-login/abc123";
-const BIN = "/Users/tester/.local/bin/codex";
+const HOME = join("/Users", "tester");
+const TMP = join(HOME, ".lively", "ai-login", "abc123");
+const BIN = join(HOME, ".local", "bin", "codex");
 
 /** 가짜 프로세스 세계 — 띄운 기록 · 죽인 횟수 · 만든/지운 폴더 · 읽은 파일. plan 이 띄운 뒤의 일을 정한다. */
-function world({ files = {}, plan = (c) => c.emit("close", 0), spawnThrows = false, mkdirThrows = false } = {}) {
-  const w = { spawns: [], kills: 0, mkdirs: [], rms: [], reads: [], child: null };
+function world({ files = {}, plan = (c) => c.emit("close", 0), spawnThrows = false, mkdirThrows = false, pid = 4321 } = {}) {
+  const w = { spawns: [], kills: 0, treeKills: [], mkdirs: [], rms: [], reads: [], child: null };
   w.spawn = (cmd, args, opts) => {
+    //  나무째 종료 명령은 로그인 프로세스가 아니다 — 따로 적는다(plan 을 다시 돌리지 않는다).
+    if (/taskkill/i.test(String(cmd))) { w.treeKills.push({ cmd, args: [...args], opts }); return new EventEmitter(); }
     w.spawns.push({ cmd, args: [...args], opts });
     if (spawnThrows) throw new Error("ENOENT");
     const c = new EventEmitter();
     c.stdout = new EventEmitter(); c.stderr = new EventEmitter();
+    c.pid = pid;
     c.kill = () => { w.kills++; };
     w.child = c;
     queueMicrotask(() => plan(c, w));
@@ -66,7 +78,7 @@ function world({ files = {}, plan = (c) => c.emit("close", 0), spawnThrows = fal
   });
   return w;
 }
-const AUTH_AT = `${TMP}/auth.json`;
+const AUTH_AT = join(TMP, "auth.json");
 
 // ── L1 · L2 입력 ─────────────────────────────────────────────────────────────
 test("L1 입력 — codex 의 두 용도만 통과하고, 결과는 두 칸뿐이다", () => {
@@ -100,10 +112,11 @@ const norm = (p) => String(p).replace(/\\/g, "/");
 const fsOf = (...paths) => { const set = new Set(paths.map(norm)); return (p) => set.has(norm(p)); };
 
 test("L3 실행 파일 — PATH 에 없어도 설치기 자리(~/.local/bin)에서 찾고, 어디에도 없으면 null", () => {
-  const env = { PATH: "/usr/bin:/opt/homebrew/bin" };
-  assert.equal(findHarnessBin({ id: "codex", exists: fsOf("/Users/tester/.local/bin/codex"), env, home: HOME, platform: "darwin" }), "/Users/tester/.local/bin/codex");
-  assert.equal(findHarnessBin({ id: "codex", exists: fsOf("/opt/homebrew/bin/codex", "/Users/tester/.local/bin/codex"), env, home: HOME, platform: "darwin" }), "/opt/homebrew/bin/codex", "PATH 가 먼저다");
-  assert.equal(findHarnessBin({ id: "codex", exists: fsOf("/usr/bin/claude"), env, home: HOME, platform: "darwin" }), null);
+  const brew = join("/opt", "homebrew", "bin");
+  const env = { PATH: [join("/usr", "bin"), brew].join(delimiter) };
+  assert.equal(findHarnessBin({ id: "codex", exists: fsOf(BIN), env, home: HOME, platform: "darwin" }), BIN);
+  assert.equal(findHarnessBin({ id: "codex", exists: fsOf(join(brew, "codex"), BIN), env, home: HOME, platform: "darwin" }), join(brew, "codex"), "PATH 가 먼저다");
+  assert.equal(findHarnessBin({ id: "codex", exists: fsOf(join("/usr", "bin", "claude")), env, home: HOME, platform: "darwin" }), null);
   assert.equal(findHarnessBin({ id: "codex", exists: fsOf(), env: {}, home: HOME, platform: "linux" }), null, "PATH 가 없는 환경");
   assert.equal(findHarnessBin({ id: "nope", exists: () => true, env, home: HOME, platform: "darwin" }), null, "모르는 도구");
   assert.equal(findHarnessBin({ id: "codex", exists: () => { throw new Error("EPERM"); }, env, home: HOME, platform: "darwin" }), null, "못 읽는 자리에서 던졌다");
@@ -169,12 +182,16 @@ test("L7a 끝 — 종료 0 + 파일이면 올릴 글을 돌려준다(API 키 칸
 test("L7b 끝 — 종료 1 은 failed, 사유에 CLI 의 마지막 줄을 가려서 싣는다(주소 줄 · 토큰은 싣지 않는다)", async () => {
   const w = world({ files: { [AUTH_AT]: authText() }, plan: (c) => {
     c.stdout.emit("data", "Starting local login server on http://localhost:1455\n");
-    c.stderr.emit("data", `Error: port in use ${REFRESH}\nhttps://auth.openai.com/oauth/authorize?state=zzz\n`);
+    c.stderr.emit("data", `Error: port in use ${REFRESH} while writing ${AUTH_AT} (see ${join(HOME, ".codex", "log")})\nhttps://auth.openai.com/oauth/authorize?state=zzz\n`);
     c.emit("close", 1);
   } });
   const r = await w.run();
   assert.equal(r.ok, false); assert.equal(r.reason, "failed");
   assert.match(r.error, /port in use/);
+  //  L18 — 이 글은 원격 페이지로 간다. 임시 홈 · 사용자 홈 경로(= 계정 이름)가 실리지 않는다.
+  assert.ok(!r.error.includes(TMP), `임시 홈 경로가 사유에 남았다: ${r.error}`);
+  assert.ok(!r.error.includes(HOME), `사용자 홈 경로가 사유에 남았다: ${r.error}`);
+  assert.ok(!r.error.includes("abc123"), "임시 폴더 이름이 사유에 남았다");
   assert.ok(!r.error.includes(REFRESH), "토큰 꼴이 사유에 남았다");
   assert.ok(!r.error.includes("oauth/authorize"), "주소 줄을 사유로 실었다");
   assert.equal(r.auth, undefined, "실패했는데 로그인 글을 돌려준다");
@@ -352,7 +369,18 @@ test("L11 다시 열 주소 — OpenAI 로그인 출처일 때만, 닮은 호스
   } });
   await w.run({ onUrl: (u) => urls.push(u) });
   assert.equal(urls.length, 1, `알린 횟수: ${urls.length}`);
-  assert.ok(urls[0].startsWith("https://auth.openai.com/oauth/auth"));
+  //  L19a — 앞 조각만 보고 알리면 잘린 주소다([브라우저 다시 열기] 가 그것을 연다).
+  assert.equal(urls[0], "https://auth.openai.com/oauth/authorize?state=abc", "조각난 주소를 잘린 채로 알렸다");
+  //  L19b — 줄이 끝나기 전에는 알리지 않고, 끝나면 알린다.
+  const seen = []; const at = [];
+  const w3 = world({ files: { [AUTH_AT]: authText() }, plan: (c) => {
+    c.stdout.emit("data", "https://auth.openai.com/oauth/authorize?state=whole"); at.push(seen.length);
+    c.stdout.emit("data", "\n"); at.push(seen.length);
+    c.emit("close", 0);
+  } });
+  await w3.run({ onUrl: (u) => seen.push(u) });
+  assert.deepEqual(at, [0, 1], "줄이 끝나기 전에 알렸거나 끝난 뒤에도 알리지 않았다");
+  assert.deepEqual(seen, ["https://auth.openai.com/oauth/authorize?state=whole"]);
   //  알림 함수가 던져도 로그인은 계속된다.
   const w2 = world({ files: { [AUTH_AT]: authText() }, plan: (c) => { c.stdout.emit("data", "https://auth.openai.com/x\n"); c.emit("close", 0); } });
   assert.equal((await w2.run({ onUrl: () => { throw new Error("x"); } })).ok, true);
@@ -433,6 +461,345 @@ test("L16 설치할 도구 — 이미 연결된 것은 그대로 두고 이 도�
   assert.deepEqual(toolsWith(null, { claude: true }, "codex"), []);
 });
 
+// ── L17 Windows 는 나무째 끝낸다 ─────────────────────────────────────────────
+const WIN_CMD = "C:\\Users\\t\\AppData\\Roaming\\npm\\codex.cmd";
+const WIN_TMP = "C:\\Users\\t\\.lively\\ai-login\\abc123";
+const winRun = (w, over = {}) => w.run({ platform: "win32", bin: WIN_CMD, tmpHome: WIN_TMP, env: { Path: "C:\\npm", SystemRoot: "D:\\WinNT" }, ...over });
+
+test("L17a 윈도우 취소 — 띄운 프로세스 번호로 나무째 끝낸다(.cmd 는 cmd.exe 뒤에 CLI 가 있다)", async () => {
+  const ctl = new AbortController();
+  const w = world({ plan: () => ctl.abort() });
+  const r = await winRun(w, { signal: ctl.signal });
+  assert.equal(r.reason, "cancelled");
+  assert.equal(w.spawns.length, 1);
+  assert.equal(w.spawns[0].opts.shell, true, "이 시험은 셸을 거쳐 띄우는 경우를 본다");
+  assert.equal(w.treeKills.length, 1, "나무째 끝내지 않았다 — 로그인 포트를 쥔 CLI 가 남는다");
+  assert.deepEqual(w.treeKills[0].args, ["/PID", "4321", "/T", "/F"]);
+  assert.equal(w.treeKills[0].cmd, "D:\\WinNT\\System32\\taskkill.exe", "PATH 의 아무 taskkill 을 부른다");
+  assert.equal(w.treeKills[0].opts.shell, undefined, "종료 명령을 셸로 띄운다");
+  assert.equal(w.kills, 1, "띄운 프로세스 자체도 끝낸다");
+});
+
+test("L17b 윈도우 상한 — 시간 초과도 나무째 끝낸다, 시스템 폴더를 모르면 기본 자리", async () => {
+  const w = world({ plan: () => { /* 끝나지 않는다 */ } });
+  const r = await winRun(w, { timeoutMs: 15, env: { Path: "C:\\npm" } });
+  assert.equal(r.reason, "timeout");
+  assert.equal(w.treeKills.length, 1);
+  assert.deepEqual(w.treeKills[0].args, ["/PID", "4321", "/T", "/F"]);
+  assert.equal(w.treeKills[0].cmd, "C:\\Windows\\System32\\taskkill.exe");
+});
+
+test("L17c · d 나무째 종료를 부르지 않는 경우 — 그 밖의 OS, 프로세스 번호가 없을 때, 정상 종료", async () => {
+  const c1 = new AbortController();
+  const mac = world({ plan: () => c1.abort() });
+  assert.equal((await mac.run({ signal: c1.signal })).reason, "cancelled");
+  assert.equal(mac.treeKills.length, 0, "macOS 에서 윈도우 명령을 불렀다");
+  assert.equal(mac.kills, 1);
+  for (const pid of [null, 0, -1, "4321", 1.5]) {
+    const ctl = new AbortController();
+    const w = world({ plan: () => ctl.abort(), pid });
+    assert.equal((await winRun(w, { signal: ctl.signal })).reason, "cancelled");
+    assert.equal(w.treeKills.length, 0, `번호가 ${String(pid)} 인데 종료 명령을 불렀다`);
+    assert.equal(w.kills, 1);
+  }
+  const ok = world({ files: { [join(WIN_TMP, "auth.json")]: authText() } });
+  await winRun(ok);
+  assert.equal(ok.treeKills.length, 0, "잘 끝난 로그인에 종료 명령을 불렀다");
+  assert.equal(ok.kills, 0);
+});
+
+//  실물 — 가짜 spawn 은 «종료 명령을 불렀다» 까지만 본다. 그 명령이 `.cmd` 뒤의 프로세스를 정말 끝내는지는 Windows 에서만 볼 수 있다
+//   (CI 의 test-windows 가 돈다). `.cmd` 가 띄운 node 가 제 번호를 파일에 적고 계속 돈다 = 로그인 포트를 쥔 CLI 의 자리.
+test("L17 실물(Windows 에서만) — 취소하면 .cmd 가 띄운 프로세스까지 끝난다", { skip: process.platform !== "win32" }, async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const dir = mkdtempSync(join(tmpdir(), "ailogin-kill-"));
+  try {
+    const pidFile = join(dir, "child.pid");
+    const child = join(dir, "child.mjs");
+    writeFileSync(child, 'import { writeFileSync } from "node:fs"; writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);\n');
+    const cmd = join(dir, "codex.cmd");
+    writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${child}" "${pidFile}"\r\n`);
+    const ctl = new AbortController();
+    const p = runLocalAiLogin({
+      harness: "codex", bin: cmd, tmpHome: join(dir, "home"), spawn: realSpawn,
+      mkdir: (x) => mkdirSync(x, { recursive: true }), rm: (x) => rmSync(x, { recursive: true, force: true }), readFile: (x) => readFileSync(x, "utf8"),
+      env: process.env, platform: "win32", signal: ctl.signal, timeoutMs: 60_000,
+    });
+    let pid = 0;
+    for (let i = 0; i < 150 && !pid; i++) { await wait(100); try { pid = Number(readFileSync(pidFile, "utf8")) || 0; } catch { /* 아직 안 떴다 */ } }
+    assert.ok(pid > 0, "배선 — .cmd 가 띄운 프로세스가 뜨지 않았다(이 시험이 아무것도 보지 못한다)");
+    const aliveNow = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    assert.equal(aliveNow(), true, "배선 — 취소 전인데 이미 없다");
+    ctl.abort();
+    assert.equal((await p).reason, "cancelled");
+    let alive = true;
+    for (let i = 0; i < 100 && alive; i++) { await wait(100); alive = aliveNow(); }
+    if (alive) { try { process.kill(pid); } catch { /* 치우기 */ } }
+    assert.equal(alive, false, "취소했는데 .cmd 뒤의 프로세스가 남았다 — 로그인 포트를 계속 쥔다");
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* 러너가 치운다 */ }
+  }
+});
+
+// ── L18 경로 가림 ────────────────────────────────────────────────────────────
+test("L18 경로 가림 — 긴 경로부터 ~ 로, 비었거나 한 글자인 경로 · 목록이 아닌 값은 글을 건드리지 않는다", () => {
+  assert.equal(hideLocalPaths(`open ${AUTH_AT} and ${join(HOME, "x")}`, [HOME, TMP]), `open ${join("~", "auth.json")} and ${join("~", "x")}`);
+  const text = "a/b/c at / and C:\\x";
+  for (const paths of [[], [""], ["/"], [null, undefined, 3, {}], null, undefined, "nope"]) assert.equal(hideLocalPaths(text, paths), text, `글이 바뀌었다: ${JSON.stringify(paths)}`);
+  assert.equal(hideLocalPaths(null, [HOME]), "");
+  assert.equal(hideLocalPaths(undefined, [HOME]), "");
+});
+
+// ── L20 올리기: 리다이렉트 금지 · 취소 ───────────────────────────────────────
+test("L20a 올리기 — 리다이렉트를 따라가지 않는다(본문이 로그인 파일이다)", async () => {
+  const n = net(200, { ok: true });
+  await up(n);
+  assert.equal(n.calls[0].init.redirect, "error");
+});
+
+test("L20b · c 올리기 취소 — 이미 취소됐으면 보내지 않고, 보내는 중 취소되면 cancelled, 신호가 없으면 종전과 같다", async () => {
+  const pre = new AbortController(); pre.abort();
+  const n1 = net(200, { ok: true });
+  const r1 = await up(n1, { signal: pre.signal });
+  assert.equal(r1.ok, false); assert.equal(r1.reason, "cancelled"); assert.equal(r1.cancelled, true);
+  assert.equal(n1.calls.length, 0, "취소된 로그인을 보냈다");
+  const mid = new AbortController();
+  const seen = [];
+  const r2 = await uploadAiLogin({
+    fetchImpl: async (_url, init) => { seen.push(init.signal); mid.abort(); throw new Error("aborted"); },
+    gateway: "https://ws.example.com", token: WS_TOKEN, harness: "codex", purpose: "login", auth: authText(), signal: mid.signal,
+  });
+  assert.equal(r2.reason, "cancelled", "취소를 연결 실패로 말한다");
+  assert.ok(seen[0] && typeof seen[0].aborted === "boolean", "보내는 요청에 멈춤 신호가 없다");
+  assert.equal(seen[0].aborted, true, "취소가 보내는 요청에 닿지 않는다");
+  const n3 = net(200, { ok: true });
+  assert.deepEqual(await up(n3), { ok: true });
+  assert.equal((await up(net(0, "", { throws: true }))).reason, "upload", "신호 없이 던진 것을 취소로 말한다");
+});
+
+// ── L21 한 판의 순서 ─────────────────────────────────────────────────────────
+/** 가짜 배선 — 부른 순서를 적는다. bins = findBin 이 차례로 돌려줄 값(마지막 값을 되풀이). */
+function flow({ bins = [BIN], ...over } = {}) {
+  const f = { log: [], ctl: new AbortController(), uploaded: null };
+  const left = [...bins];
+  f.d = {
+    harness: "codex", purpose: "headless", signal: f.ctl.signal, missingText: "MISSING",
+    findBin: () => { f.log.push("findBin"); return left.length > 1 ? left.shift() : left[0]; },
+    confirmInstall: async () => { f.log.push("confirm"); return true; },
+    install: async () => { f.log.push("install"); return { ok: true }; },
+    progress: () => { f.log.push("progress"); },
+    login: async (bin) => { f.log.push(`login:${bin}`); return { ok: true, auth: "AUTH-TEXT" }; },
+    sameTarget: () => { f.log.push("same"); return true; },
+    workspaceLogin: async () => { f.log.push("wslogin"); return { ok: true, cloud: true, gateway: "https://ws.example.com", token: WS_TOKEN }; },
+    upload: async (u) => { f.log.push("upload"); f.uploaded = u; return { ok: true }; },
+    ...over,
+  };
+  f.run = () => aiLoginFlow(f.d);
+  return f;
+}
+const never = (f, ...names) => { for (const n of names) assert.ok(!f.log.some((l) => l === n || l.startsWith(`${n}:`)), `${n} 를 불렀다: ${f.log.join(" → ")}`); };
+
+test("L21a · k 도구가 있으면 묻지 않고 — 알림 → 로그인 → 대상 재확인 → 토큰 → 올리기, 올리는 값의 출처", async () => {
+  const f = flow();
+  assert.deepEqual(await f.run(), { ok: true });
+  assert.deepEqual(f.log, ["findBin", "progress", `login:${BIN}`, "same", "wslogin", "upload"]);
+  assert.deepEqual(Object.keys(f.uploaded).sort(), ["auth", "gateway", "harness", "purpose", "signal", "token"]);
+  assert.equal(f.uploaded.gateway, "https://ws.example.com");
+  assert.equal(f.uploaded.token, WS_TOKEN);
+  assert.equal(f.uploaded.auth, "AUTH-TEXT");
+  assert.equal(f.uploaded.harness, "codex"); assert.equal(f.uploaded.purpose, "headless");
+  assert.equal(f.uploaded.signal, f.ctl.signal, "올리기가 취소를 못 듣는다");
+});
+
+test("L21b 도구 없음 · 확인에서 취소 — cancelled, 설치도 로그인도 하지 않는다", async () => {
+  const f = flow({ bins: [null], confirmInstall: async () => { f.log.push("confirm"); return false; } });
+  const r = await f.run();
+  assert.equal(r.ok, false); assert.equal(r.reason, "cancelled"); assert.equal(r.cancelled, true);
+  assert.deepEqual(f.log, ["findBin", "confirm"]);
+});
+
+test("L21c · d 도구 없음 · 승인 — 깐 뒤 찾으면 잇고, 그래도 없으면 no-tool(설치 오류 글 · 없으면 기본 글)", async () => {
+  const ok = flow({ bins: [null, BIN] });
+  assert.deepEqual(await ok.run(), { ok: true });
+  assert.deepEqual(ok.log, ["findBin", "confirm", "install", "findBin", "progress", `login:${BIN}`, "same", "wslogin", "upload"]);
+  const a = flow({ bins: [null], install: async () => { a.log.push("install"); return { ok: false, error: "설치 실패 글" }; } });
+  const ra = await a.run();
+  assert.equal(ra.reason, "no-tool"); assert.equal(ra.error, "설치 실패 글");
+  never(a, "progress", "login", "wslogin", "upload");
+  const b = flow({ bins: [null] });
+  const rb = await b.run();
+  assert.equal(rb.reason, "no-tool"); assert.equal(rb.error, "MISSING");
+  never(b, "progress", "login", "upload");
+});
+
+test("L21e 설치 중 취소 — 설치가 끝난 뒤 cancelled, 로그인을 띄우지 않는다", async () => {
+  const f = flow({ bins: [null, BIN], install: async () => { f.log.push("install"); f.ctl.abort(); return { ok: true }; } });
+  const r = await f.run();
+  assert.equal(r.reason, "cancelled"); assert.equal(r.cancelled, true);
+  never(f, "progress", "login", "wslogin", "upload");
+  //  취소했고 도구도 끝내 없다 — 사람이 멈춘 것이다. «못 찾았다» 는 오류로 말하지 않는다.
+  const h = flow({ bins: [null], install: async () => { h.log.push("install"); h.ctl.abort(); return { ok: false, error: "설치 실패 글" }; } });
+  const rh = await h.run();
+  assert.equal(rh.reason, "cancelled", `취소를 ${rh.reason} 로 말한다`); assert.equal(rh.cancelled, true);
+  never(h, "progress", "login", "upload");
+  //  시작부터 취소돼 있었다(도구는 있다) — 알리지도 띄우지도 않는다.
+  const g = flow(); g.ctl.abort();
+  assert.equal((await g.run()).reason, "cancelled");
+  never(g, "progress", "login", "upload");
+});
+
+test("L21f 로그인이 안 됐다 — 그 사유 그대로, 토큰 받기 · 올리기를 하지 않는다", async () => {
+  for (const reason of ["failed", "timeout", "no-tool"]) {
+    const f = flow({ login: async () => { f.log.push("login"); return { ok: false, reason, error: "글" }; } });
+    assert.deepEqual(await f.run(), { ok: false, reason, error: "글" });
+    never(f, "same", "wslogin", "upload");
+  }
+  const c = flow({ login: async () => ({ ok: false, reason: "cancelled", error: "취소했습니다." }) });
+  assert.deepEqual(await c.run(), { ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+  never(c, "wslogin", "upload");
+  //  모양이 다른 답 — 성공으로 읽지 않고, 받은 것을 통째로 돌려주지도 않는다(로그인 글이 화면까지 따라가지 않게 두 칸만 옮긴다).
+  for (const odd of [null, undefined, { ok: "true", auth: "LEAK-ME" }, { ok: false, reason: "failed", error: "글", auth: "LEAK-ME" }, { ok: false, reason: 7, error: {} }]) {
+    const f = flow({ login: async () => odd });
+    const r = await f.run();
+    assert.equal(r.ok, false, `이상한 답을 성공으로 읽었다: ${JSON.stringify(odd)}`);
+    assert.deepEqual(Object.keys(r).sort(), ["error", "ok", "reason"], `다른 칸이 실렸다: ${JSON.stringify(r)}`);
+    assert.equal(typeof r.reason, "string"); assert.equal(typeof r.error, "string"); assert.ok(r.error);
+    assert.ok(!JSON.stringify(r).includes("LEAK-ME"), "로그인 글이 답에 실렸다");
+    never(f, "wslogin", "upload");
+  }
+});
+
+test("L21g 로그인 성공 직후 취소 — cancelled, 토큰도 받지 않고 올리지 않는다", async () => {
+  const f = flow({ login: async () => { f.log.push("login"); f.ctl.abort(); return { ok: true, auth: "AUTH-TEXT" }; } });
+  const r = await f.run();
+  assert.equal(r.reason, "cancelled"); assert.equal(r.cancelled, true);
+  assert.equal(JSON.stringify(r).includes("AUTH-TEXT"), false, "취소한 답에 로그인 글이 실렸다");
+  never(f, "same", "wslogin", "upload");
+});
+
+test("L21h 로그인하는 동안 보는 워크스페이스가 바뀌었다 — target, 토큰도 받지 않고 올리지 않는다(확인 함수가 없거나 던져도)", async () => {
+  for (const sameTarget of [() => false, () => "yes", () => 1, () => { throw new Error("x"); }, undefined, null]) {
+    const f = flow({ sameTarget });
+    const r = await f.run();
+    assert.equal(r.ok, false); assert.equal(r.reason, "target", `올렸다: ${String(sameTarget)}`);
+    assert.equal(typeof r.error, "string");
+    never(f, "wslogin", "upload");
+  }
+});
+
+test("L21i · j 토큰 받기 — 실패면 target(그 글), 받는 중 취소면 cancelled, 어느 쪽도 올리지 않는다", async () => {
+  const a = flow({ workspaceLogin: async () => ({ ok: false, error: "다시 로그인하세요." }) });
+  assert.deepEqual(await a.run(), { ok: false, reason: "target", error: "다시 로그인하세요." });
+  never(a, "upload");
+  for (const odd of [null, undefined, { ok: false }, { gateway: "https://x", token: "t" }]) {
+    const f = flow({ workspaceLogin: async () => odd });
+    const r = await f.run();
+    assert.equal(r.reason, "target"); assert.ok(r.error);
+    never(f, "upload");
+  }
+  const c = flow({ workspaceLogin: async () => { c.ctl.abort(); return { ok: true, gateway: "https://ws.example.com", token: WS_TOKEN }; } });
+  assert.equal((await c.run()).reason, "cancelled");
+  never(c, "upload");
+});
+
+test("L21 올리기의 답이 그대로 나간다 — unsupported · upload", async () => {
+  for (const out of [{ ok: false, reason: "unsupported", error: "코드로" }, { ok: false, reason: "upload", error: "저장 실패" }]) {
+    const f = flow({ upload: async () => out });
+    assert.deepEqual(await f.run(), out);
+  }
+});
+
+// ── L22 로그인 자리 ──────────────────────────────────────────────────────────
+/** 취소 신호를 받으면 조금 뒤에 끝나는 일 — 진짜 로그인처럼(프로세스를 끝내고 폴더를 지운 뒤에 답한다). */
+const abortable = (r) => new Promise((res) => r.ctl.signal.addEventListener("abort", () => setTimeout(() => res({ ok: false, reason: "cancelled" }), 5), { once: true }));
+
+test("L22a · b 자리 — 도는 동안 차 있고 끝나면 비며 끝 알림은 한 번, 찬 자리에서는 시작하지 않는다", async () => {
+  const slot = createAiLoginSlot();
+  assert.equal(slot.current(), null);
+  let ends = 0, release, second = 0;
+  const run = slot.start(() => new Promise((r) => { release = r; }), { onEnd: () => { ends++; } });
+  assert.equal(slot.current(), run);
+  assert.ok(run.ctl instanceof AbortController); assert.equal(run.url, null);
+  assert.equal(slot.start(() => { second++; return { ok: true }; }), null, "찬 자리에서 또 시작했다");
+  assert.equal(second, 0, "거절한 일을 불렀다");
+  assert.equal(ends, 0);
+  release({ ok: true });
+  assert.deepEqual(await run.done, { ok: true });
+  assert.equal(slot.current(), null, "끝났는데 자리가 차 있다");
+  assert.equal(ends, 1);
+  assert.ok(slot.start(() => ({ ok: true })), "비었는데 시작하지 못한다");
+});
+
+test("L22c 비우기 — 도는 것에 취소를 주고, 그것이 끝난 뒤에 돌아온다", async () => {
+  const slot = createAiLoginSlot();
+  const order = [];
+  const run = slot.start(abortable);
+  run.done.then(() => order.push("ended"));
+  await slot.clear(); order.push("cleared");
+  assert.equal(run.ctl.signal.aborted, true);
+  assert.deepEqual(order, ["ended", "cleared"], "도는 것이 끝나기 전에 돌아왔다");
+  assert.equal(slot.current(), null);
+});
+
+test("L22d 두 요청이 동시에 — 먼저 온 것만 자리를 잡고 나중 것은 찬 자리를 본다", async () => {
+  const slot = createAiLoginSlot();
+  const first = slot.start(abortable);
+  const got = [];
+  const req = async (name) => {
+    await slot.clear();
+    if (slot.current()) { got.push(`${name}:busy`); return; }
+    slot.start(() => new Promise(() => { /* 계속 돈다 */ }));
+    got.push(`${name}:start`);
+  };
+  await Promise.all([req("B"), req("C")]);
+  assert.equal(first.ctl.signal.aborted, true);
+  assert.deepEqual(got, ["B:start", "C:busy"]);
+});
+
+test("L22e 일이 던진다 — 자리가 비고 끝 알림이 가며, 답은 오류 변환 함수의 값(없거나 던지면 기본 답)", async () => {
+  const slot = createAiLoginSlot();
+  let ends = 0;
+  const a = slot.start(async () => { throw new Error("boom"); }, { onEnd: () => { ends++; }, onError: (e) => ({ ok: false, reason: "failed", error: `E:${e.message}` }) });
+  assert.deepEqual(await a.done, { ok: false, reason: "failed", error: "E:boom" });
+  assert.equal(slot.current(), null); assert.equal(ends, 1);
+  const b = slot.start(() => { throw new Error("sync"); });
+  const rb = await b.done;
+  assert.equal(rb.ok, false); assert.equal(rb.reason, "failed");
+  assert.equal(slot.current(), null);
+  const c = slot.start(async () => { throw new Error("x"); }, { onError: () => { throw new Error("y"); }, onEnd: () => { throw new Error("z"); } });
+  const rc = await c.done;
+  assert.equal(rc.reason, "failed", "변환 함수 · 끝 알림이 던지면 답이 사라진다");
+  assert.equal(slot.current(), null);
+});
+
+test("L22f 도는 것이 없을 때 취소 · 비우기는 아무 일도 하지 않는다", async () => {
+  const slot = createAiLoginSlot();
+  slot.abort();
+  await slot.clear();
+  assert.equal(slot.current(), null);
+  const run = slot.start(() => ({ ok: true }));
+  assert.equal(run.ctl.signal.aborted, false, "앞선 취소가 새 판에 남았다");
+  await run.done;
+});
+
+// ── L23 대상 비교 ────────────────────────────────────────────────────────────
+test("L23 대상 비교 — 방식 · 주소 · 워크스페이스가 모두 같을 때만 같다", () => {
+  const acc = { mode: "account", gateway: "https://a.example.com", workspaceId: "w1" };
+  const tok = { mode: "token", gateway: "https://corp.example.com" };
+  assert.equal(sameLoginTarget(acc, { ...acc }), true);
+  assert.equal(sameLoginTarget(tok, { ...tok }), true);
+  assert.equal(sameLoginTarget(acc, { ...acc, workspaceId: "w2" }), false, "다른 워크스페이스");
+  assert.equal(sameLoginTarget(acc, { ...acc, gateway: "https://b.example.com" }), false, "다른 주소");
+  assert.equal(sameLoginTarget(tok, { ...tok, gateway: "https://other.example.com" }), false, "다른 회사 서버");
+  assert.equal(sameLoginTarget(acc, { mode: "token", gateway: acc.gateway }), false, "다른 로그인 방식");
+  assert.equal(sameLoginTarget(tok, { mode: "account", gateway: tok.gateway }), false, "주소가 같아도 로그인 방식이 다르면 다른 대상이다");
+  for (const bad of [null, undefined, {}, { error: "먼저 로그인하세요." }, { ...acc, error: "x" }, { mode: "account" }, { gateway: "https://a.example.com" }, "x"]) {
+    assert.equal(sameLoginTarget(acc, bad), false, `같다고 했다: ${JSON.stringify(bad)}`);
+    assert.equal(sameLoginTarget(bad, acc), false);
+    assert.equal(sameLoginTarget(bad, bad), false);
+  }
+});
+
 // ── L14 배선 ─────────────────────────────────────────────────────────────────
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
@@ -446,35 +813,45 @@ test("L14 배선 — 채널 셋이 계약에 있고 preload 는 두 칸만 골�
   assert.match(pre, /aiLoginReopen: \(\) => ipcRenderer\.invoke\("lively-web:computer:ai-login-reopen"\),/, "다시 열기가 페이지의 값을 받는다");
 });
 
-test("L14 배선 — 메인: 입력 먼저 · 깔기 전에 확인 · 올리는 곳은 화면의 워크스페이스 · 로그인 글은 화면으로 안 간다", () => {
+test("L14 배선 — 메인: 입력 · 자리 · 창을 본 뒤 순서 함수에 맡기고, 로그인 글은 메인의 손을 거치지 않는다", () => {
+  //  순서 · 취소 판단은 aiLoginFlow · createAiLoginSlot 의 일이다(L21 · L22 가 동작으로 본다). 여기는 메인이 그 둘에 **무엇을 잇는가**.
   const main = read("./main.mjs");
   const at = main.indexOf("async function computerAiLogin(arg) {");
   assert.ok(at > 0, "computerAiLogin 이 없다");
   const fn = main.slice(at, main.indexOf("\n}\n", at));
   const order = (a, b, why) => { const i = fn.indexOf(a), j = fn.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
-  order("const v = parseAiLoginArg(arg);", "if (running || computerBusy || signingIn || aiLoginRun) return fail(\"busy\", COMPUTER_BUSY);", "입력을 거르기 전에 다른 판단을 한다");
-  order("const target = setupTargetOf({", "await confirmOnApp(aiToolInstallConfirmSpec({", "걸 곳을 정하기 전에 묻는다");
-  order("await confirmOnApp(aiToolInstallConfirmSpec({", "const r = await applySetup({ tools, target, rows });", "도구를 확인 없이 깐다");
-  assert.match(fn, /if \(!\(await confirmOnApp\(aiToolInstallConfirmSpec\(\{[^\n]*\}\)\)\)\) return \{ ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다\." \};/, "[취소] 의 답이 계약과 다르다");
-  assert.match(fn, /node: false, toolsOnly: true,/, "도구만 까는 판이 아니다(작업 폴더 · 노드까지 한다)");
-  //  안 보이는 화면은 브라우저를 열지 못한다.
-  order("if (!appWinVisible() || appWin.isMinimized()) return fail(", "const run = {", "창이 안 보여도 로그인을 띄운다");
-  //  올리는 곳 · 토큰은 workspaceLogin(target) 이 준 것 — 페이지가 준 값이 아니다.
-  assert.match(fn, /const login = await workspaceLogin\(target\);/);
-  assert.match(fn, /return uploadAiLogin\(\{ fetchImpl: fetch, gateway: login\.gateway, token: login\.token, harness: v\.harness, purpose: v\.purpose, auth: got\.auth \}\);/);
-  //  로그인 글(got.auth)이 쓰이는 자리는 올리기 한 곳뿐이다 — 답 · 진행 알림 · 로그로 가지 않는다.
-  assert.equal(fn.split("got.auth").length - 1, 1, "로그인 글을 올리기 말고 다른 데도 쓴다");
-  assert.ok(!/webProgress\([^)]*got|console\.\w+\([^)]*got|sendWeb\([^)]*got/.test(fn), "로그인 결과를 화면 · 로그로 보낸다");
-  //  임시 홈은 라이블리 폴더 아래 난수 자리 · 0700.
+  order("const v = parseAiLoginArg(arg);", "await aiLoginSlot.clear();", "입력을 거르기 전에 도는 로그인을 멈춘다");
+  order("await aiLoginSlot.clear();", 'if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);', "앞선 로그인을 멈추지 않고 «작업 중» 으로 막는다");
+  //  안 보이는 화면은 브라우저를 열지 못한다. 걸 곳은 시작 전에 정한다.
+  order("if (!appWinVisible() || appWin.isMinimized()) return fail(", "const run = aiLoginSlot.start(", "창이 안 보여도 로그인을 띄운다");
+  order("target = aiLoginTargetNow();", "const run = aiLoginSlot.start(", "걸 곳을 정하기 전에 시작한다");
+  order('if (target.error) return fail("target", target.error);', "const run = aiLoginSlot.start(", "걸 곳이 없는데 시작한다");
+  assert.match(fn, /const run = aiLoginSlot\.start\(\(r\) => aiLoginFlow\(\{\s*harness: v\.harness, purpose: v\.purpose, signal: r\.ctl\.signal,/, "순서 함수에 취소 신호 · 입력을 잇지 않는다");
+  //  까는 일은 네이티브 확인이 적은 그 목록으로, 도구만.
+  assert.match(fn, /confirmInstall: \(\) => \{[\s\S]*?node: false, toolsOnly: true,[\s\S]*?return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service: spec\.label, tool: spec\.tool \}\)\);\s*\},/, "확인 창이 다르거나 도구만 까는 판이 아니다");
+  assert.match(fn, /install: async \(\) => \{\s*const done = await applySetup\(\{ tools, target, rows \}\);/, "확인 창에 적은 것과 다른 것을 깐다");
+  //  올리는 곳 · 토큰은 workspaceLogin(target) 이 준 것, 대상 재확인은 처음 대상과 지금 대상을 견준다.
+  assert.match(fn, /sameTarget: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\),/);
+  assert.match(fn, /workspaceLogin: \(\) => workspaceLogin\(target\),/);
+  assert.match(fn, /upload: \(u\) => uploadAiLogin\(\{ fetchImpl: fetch, \.\.\.u \}\),/, "올리기에 순서 함수가 준 값 말고 다른 것을 섞는다");
+  //  로그인 글은 순서 함수 안에서만 오간다 — 메인은 그 칸을 읽지 않고, 화면 · 로그로 보내지 않는다.
+  assert.ok(!/\.auth\b/.test(fn), "메인이 로그인 글을 직접 만진다");
+  assert.ok(!/console\.\w+\(|sendWeb\(/.test(fn), "이 함수가 무언가를 찍거나 화면으로 보낸다");
+  assert.equal(fn.split("webProgress(").length - 1, 1, "진행 알림이 고정 글 한 곳이 아니다");
+  //  임시 홈은 라이블리 폴더 아래 난수 자리 · 0700. 취소 신호 · 다시 열 주소는 그 판의 것.
   assert.match(main, /const AI_LOGIN_DIR = join\(LIVELY_DIR, "ai-login"\);/);
   assert.match(fn, /tmpHome: join\(AI_LOGIN_DIR, randomBytes\(9\)\.toString\("hex"\)\), spawn,/);
   assert.match(fn, /mkdir: \(p\) => mkdirSync\(p, \{ recursive: true, mode: 0o700 \}\),/);
+  assert.match(fn, /env: process\.env, signal: r\.ctl\.signal, onUrl: \(u\) => \{ r\.url = u; \},/);
+  //  끝나면 어떤 끝이든 «작업 중» 을 내린다.
+  assert.match(fn, /onEnd: \(\) => \{ computerBusy = null; pushComputerChange\(\); \},/);
   //  앱이 뜰 때 · 창이 닫힐 때 · 끝낼 때 찌꺼기를 남기지 않는다.
   assert.match(main, /try \{ rmSync\(AI_LOGIN_DIR, \{ recursive: true, force: true \}\); \} catch \{/);
-  assert.equal(main.split("if (aiLoginRun) aiLoginRun.ctl.abort();").length - 1, 3, "취소 채널 · 창 닫힘 · 종료 세 곳에서 멈추지 않는다");
+  assert.equal(main.split("aiLoginSlot.abort();").length - 1, 3, "취소 채널 · 창 닫힘 · 종료 세 곳에서 멈추지 않는다");
   //  다시 열기 — 메인이 받아 둔 주소만, 허용 출처일 때만.
   const ro = main.slice(main.indexOf("onComputer(IPC_WEB.COMPUTER_AI_LOGIN_REOPEN,"), main.indexOf("onComputer(IPC_WEB.COMPUTER_SETUP_SKIP,"));
   assert.match(ro, /onComputer\(IPC_WEB\.COMPUTER_AI_LOGIN_REOPEN, async \(\) => \{/, "다시 열기가 페이지의 값을 받는다");
+  assert.match(ro, /const u = aiLoginSlot\.current\(\)\?\.url;/);
   assert.match(ro, /new URL\(u\)\.origin === LOGIN_URL_ORIGIN/);
   assert.ok(ro.indexOf("LOGIN_URL_ORIGIN") < ro.indexOf("shell.openExternal(u)"), "출처를 보기 전에 연다");
 });

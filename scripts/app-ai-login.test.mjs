@@ -29,7 +29,7 @@
 //   D2  ★ 첫 허용이 끝나면 다리 {codex, login} · 아직 1단계 · 줄은 아직 연결 전
 //   D3  ★ 둘째가 끝나면 줄이 연결됨 → 잠깐 뒤 2단계
 //   D4  실패(도구 없음) → 칸 유지 · 사유가 보인다 · login 은 안 부름 · [다시 시도] 가 다시 부른다
-//   D5  취소 → 칸 유지 · 오류 글 없음 · 알림 없음
+//   D5  취소 → 칸 유지 · «취소했어요.» 한 줄 · 알림(토스트) 없음 · 기기 코드로 넘어가지 않는다
 //   D6  ★ [코드로 로그인] → 다리 취소 1번 · 서버 로그인 시작(codex) · 코드가 보인다
 //   D7  ★ 다리가 «넘겨받지 않음» → 스스로 서버 로그인으로(시작 1번)
 //   D8  appLogin 이 없는 서버 · aiLogin 이 없는 앱 → 종전 길(서버 시작 · 다리 0번)
@@ -37,6 +37,7 @@
 //   D10 진행 알림 — 설치 걸음의 글이 1번 걸음에 · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번
 //   D11 자료 정리용이 필요 없는 서버 → 다리 {codex, login} 1번 · «두 번» 말 없음
 //   D12 ★ [다시 시도] 로 밀린 앞 로그인의 늦은 답(실패 사유)은 칸에 칠하지 않는다
+//   D14 도는 중의 [다시 시도] 는 앱에 취소를 먼저 보내고 새 로그인을 부른다(앞 브라우저 탭에서 끝낸 결과가 버려지지 않게)
 //  크롬이 없는 면에서는 화면 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -274,15 +275,15 @@ if (!chrome) {
     //  가짜 앱 다리 — 부른 기록을 남기고, aiLogin 의 답은 시험이 쥐고 있다가 준다.
     let br = null;
     const bridge = ({ withAiLogin = true } = {}) => {
-      br = { calls: [], pending: [], cancels: 0, reopens: 0, progress: null };
+      br = { calls: [], pending: [], cancels: 0, reopens: 0, progress: null, events: [] };
       const computer = {
         state: async () => ({ tools: [] }),
         onChange: () => () => {},
         onProgress: (cb) => { br.progress = cb; return () => { br.progress = null; }; },
-        aiLoginCancel: async () => { br.cancels++; return { ok: true }; },
+        aiLoginCancel: async () => { br.cancels++; br.events.push("cancel"); return { ok: true }; },
         aiLoginReopen: async () => { br.reopens++; return { ok: true }; },
       };
-      if (withAiLogin) computer.aiLogin = (o) => { br.calls.push(o); return new Promise((res) => br.pending.push(res)); };
+      if (withAiLogin) computer.aiLogin = (o) => { br.calls.push(o); br.events.push("aiLogin"); return new Promise((res) => br.pending.push(res)); };
       window.livelyDesktop = { computer };
     };
     const answer = (v) => { const f = br.pending.shift(); if (f) f(v); };
@@ -318,6 +319,7 @@ if (!chrome) {
         panel: !!g,
         connected: !!(it && it.querySelector(".ob-ai-ok")),
         calls: br ? br.calls.map((c) => ({ ...c })) : null, cancels: br ? br.cancels : null, reopens: br ? br.reopens : null,
+        events: br ? [...br.events] : null,
         starts: srv.starts.slice(), stage: stage(), toast: document.getElementById("toasts").textContent,
       };
     };
@@ -487,9 +489,10 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.after.note, "", "다시 시도했는데 앞 사유가 남았다");
     assert.deepEqual(d.after.starts, []);
   });
-  await t("D5 취소 → 칸 유지 · 오류 글 없음 · 알림 없음", () => {
+  await t("D5 취소 → 칸 유지 · «취소했어요.» 한 줄 · 알림 없음", () => {
     const d = ok("d5");
-    assert.equal(d.panel, true); assert.equal(d.note, "", `취소를 오류로 말한다: ${d.note}`);
+    assert.equal(d.panel, true); assert.equal(d.note, "취소했어요.", `멈춘 칸에 아무 말이 없거나 오류로 말한다: ${d.note}`);
+    assert.equal(d.wait, null, "멈췄는데 기다리는 글이 남았다"); assert.equal(d.reopen, false);
     assert.equal(d.toast, ""); assert.deepEqual(d.calls, [HL]);
     assert.deepEqual(d.starts, [], "취소했는데 기기 코드 로그인으로 넘어갔다");
   });
@@ -543,6 +546,11 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.late.note, "", `앞 로그인의 사유가 새 로그인 칸에 보인다: ${d.late.note}`);
     assert.equal(d.late.panel, true);
     assert.deepEqual(d.late.calls, [HL, HL], "늦은 답에 다리를 더 불렀다");
+  });
+  await t("D14 도는 중의 [다시 시도] 는 취소를 먼저 보내고 새 로그인을 부른다", () => {
+    const d = ok("d12");
+    assert.deepEqual(d.second.events, ["aiLogin", "cancel", "aiLogin"], `순서: ${JSON.stringify(d.second.events)}`);
+    assert.equal(d.second.cancels, 1);
   });
   await t("화면 오류 없음", () => { assert.deepEqual(R.errors, []); });
 }

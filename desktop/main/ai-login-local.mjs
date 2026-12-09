@@ -138,6 +138,7 @@ export async function runLocalAiLogin(o) {
   if (!spec || !launch) return { ok: false, reason: "no-tool", error: `${spec ? spec.tool : "AI 도구"}를 이 컴퓨터에서 찾지 못했습니다.` };
   if (typeof o.tmpHome !== "string" || !o.tmpHome) return { ok: false, reason: "failed", error: "로그인을 시작하지 못했습니다." };
   const timeoutMs = Number.isFinite(o.timeoutMs) && o.timeoutMs > 0 ? o.timeoutMs : AI_LOGIN_TIMEOUT_MS;
+  const platform = typeof o.platform === "string" && o.platform ? o.platform : process.platform;
   try {
     try { o.mkdir(o.tmpHome); } catch { return { ok: false, reason: "failed", error: "로그인을 시작하지 못했습니다." }; }
     const ended = await new Promise((resolve) => {
@@ -148,11 +149,23 @@ export async function runLocalAiLogin(o) {
         try { o.signal?.removeEventListener?.("abort", onAbort); } catch { /* 없음 */ }
         resolve({ ...v, tail });
       };
-      const kill = () => { try { child?.kill(); } catch { /* 이미 끝났다 */ } };
+      //  Windows — `.cmd` 는 cmd.exe 를 거쳐 뜨고 kill() 은 그 cmd.exe 만 끝낸다. 로그인 포트(1455)를 쥔 CLI 가 남으면 다음 로그인이
+      //   «포트 사용 중» 으로 실패하고 [다시 시도] 도 같은 자리에서 막힌다 → 띄운 프로세스부터 나무째 끝낸다(taskkill /T /F).
+      //   그 밖의 OS 는 CLI 가 신호를 받아 자식을 거둔다(실측 codex 0.172.0 — 취소 · 상한 뒤 포트가 비었다).
+      const kill = () => {
+        if (platform === "win32" && Number.isInteger(child?.pid) && child.pid > 0) {
+          try {
+            const k = o.spawn(winTaskkill(o.env), ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+            k?.on?.("error", () => { /* 못 끝내도 아래 kill 이 한 번 더 한다 */ });
+          } catch { /* 아래 kill */ }
+        }
+        try { child?.kill(); } catch { /* 이미 끝났다 */ }
+      };
       const onAbort = () => { kill(); finish({ why: "cancelled" }); };
       const onData = (d) => {
         tail = (tail + String(d)).slice(-4000);
-        if (!sawUrl && typeof o.onUrl === "function") { const u = loginUrlOf(tail); if (u) { sawUrl = true; try { o.onUrl(u); } catch { /* 알림 실패는 로그인을 막지 않는다 */ } } }
+        //  주소는 **줄이 끝난 뒤에만** 읽는다 — 조각으로 나뉘어 오면 앞 조각만으로는 잘린 주소다([브라우저 다시 열기] 가 그것을 연다).
+        if (!sawUrl && typeof o.onUrl === "function") { const u = loginUrlOf(tail.slice(0, tail.lastIndexOf("\n") + 1)); if (u) { sawUrl = true; try { o.onUrl(u); } catch { /* 알림 실패는 로그인을 막지 않는다 */ } } }
       };
       if (o.signal?.aborted) { finish({ why: "cancelled" }); return; }
       try {
@@ -168,11 +181,12 @@ export async function runLocalAiLogin(o) {
       o.signal?.addEventListener?.("abort", onAbort, { once: true });
       timer = setTimeout(() => { kill(); finish({ why: "timeout" }); }, timeoutMs);
     });
-    if (ended.why === "cancelled") return { ok: false, reason: "cancelled", error: "취소했습니다." };
+    if (ended.why === "cancelled") return { ok: false, reason: "cancelled", error: "취소했습니다." };   // cancelled 표시는 순서(aiLoginFlow)가 붙인다
     if (ended.why === "timeout") return { ok: false, reason: "timeout", error: "로그인을 기다리다 시간이 지났습니다. 다시 시도하세요." };
     if (ended.why === "spawn") return { ok: false, reason: "no-tool", error: `${spec.tool}를 실행하지 못했습니다.` };
     if (ended.code !== 0) {
-      const last = maskLoginText(ended.tail).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^https?:\/\//.test(l)).pop() || "";
+      //  이 글은 화면(원격 페이지)으로 간다 — 다리의 규약은 «토큰 · 경로 없음» 이다. 임시 홈 · 사용자 홈 경로를 먼저 빼고 토큰 꼴을 가린다.
+      const last = maskLoginText(hideLocalPaths(ended.tail, [o.tmpHome, o.env?.HOME, o.env?.USERPROFILE])).split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^https?:\/\//.test(l)).pop() || "";
       return { ok: false, reason: "failed", error: `로그인이 끝나지 않았습니다.${last ? ` (${last.slice(0, 160)})` : ""}` };
     }
     const got = readLocalAuth({ readFile: o.readFile, path: join(o.tmpHome, spec.file) });
@@ -188,21 +202,26 @@ export async function runLocalAiLogin(o) {
  * @param {{ fetchImpl:Function, gateway:string, token:string, harness:string, purpose:string, auth:string }} o
  * @returns {Promise<{ok:true} | {ok:false, reason:"unsupported"|"upload", error:string}>}
  */
-export async function uploadAiLogin({ fetchImpl, gateway, token, harness, purpose, auth }) {
+export async function uploadAiLogin({ fetchImpl, gateway, token, harness, purpose, auth, signal }) {
   const NET = { ok: false, reason: "upload", error: "서버에 연결하지 못했습니다. 네트워크를 확인하고 다시 시도하세요." };
   if (typeof token !== "string" || !token || typeof auth !== "string" || !auth) return { ok: false, reason: "upload", error: "로그인 정보를 보내지 못했습니다. 다시 로그인하세요." };
   let root;
   try { const u = new URL(String(gateway || "")); if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("scheme"); root = u.origin; }
   catch { return { ok: false, reason: "upload", error: "워크스페이스 주소가 올바르지 않습니다." }; }
+  if (signal?.aborted) return cancelledReply();
+  //  상한(30초)과 취소(창이 닫혔다 · 다시 시도) 가운데 먼저 오는 것에 멈춘다.
+  const limit = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(30_000) : null;
+  const stop = limit && signal && typeof AbortSignal.any === "function" ? AbortSignal.any([limit, signal]) : (signal || limit);
   let res, text;
   try {
     res = await fetchImpl(root + IMPORT_PATH, {
       method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify({ harness, purpose, auth }),
-      ...(typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? { signal: AbortSignal.timeout(30_000) } : {}),
+      redirect: "error",   // 본문이 로그인 파일이다 — 서버가 다른 곳으로 넘기면(307 · 308) 따라가 다시 보내지 않는다
+      ...(stop ? { signal: stop } : {}),
     });
     text = await res.text();
-  } catch { return NET; }
+  } catch { return signal?.aborted ? cancelledReply() : NET; }
   let body = null;
   try { const v = JSON.parse(text); if (v && typeof v === "object" && !Array.isArray(v)) body = v; } catch { /* 비-JSON(프록시 오류 화면 · 구 서버의 404 페이지) */ }
   if (res.status === 200 && body && body.ok === true) return { ok: true };
@@ -213,6 +232,107 @@ export async function uploadAiLogin({ fetchImpl, gateway, token, harness, purpos
   //  서버 문장에 우리가 보낸 값이 되돌아오면(그럴 자리는 없다) 싣지 않는다.
   const safe = msg && !msg.includes(auth.slice(0, 24)) ? maskLoginText(msg).slice(0, 200) : "";
   return { ok: false, reason: "upload", error: safe || `로그인을 저장하지 못했습니다. (HTTP ${res.status})` };
+}
+
+const cancelledReply = () => ({ ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+
+/** Windows 의 나무째 종료 명령 — PATH 를 믿지 않고 시스템 폴더의 것을 부른다. */
+function winTaskkill(env) {
+  const root = env && typeof env === "object" ? (env.SystemRoot || env.SYSTEMROOT || env.windir) : "";
+  return `${typeof root === "string" && root ? root : "C:\\Windows"}\\System32\\taskkill.exe`;
+}
+
+/** 글에서 이 컴퓨터의 경로를 `~` 로 바꾼다 — 긴 것부터(임시 홈은 사용자 홈 아래다). 비었거나 한 글자인 경로는 건드리지 않는다. */
+export function hideLocalPaths(text, paths) {
+  let t = String(text ?? "");
+  const list = (Array.isArray(paths) ? paths : []).filter((p) => typeof p === "string" && p.length > 1).sort((a, b) => b.length - a.length);
+  for (const p of list) t = t.split(p).join("~");
+  return t;
+}
+
+/**
+ * 두 대상이 같은 워크스페이스 · 같은 로그인 방식인가(computer-bridge setupTargetOf 의 값).
+ *  사람이 브라우저에서 로그인하는 동안(길면 10분) 앱이 보는 곳이 바뀔 수 있다 — 바뀌었으면 올리지 않는다:
+ *  회사 서버 방식은 토큰을 **올릴 때** 읽으므로, 그 사이 다른 서버로 옮겼다면 그 서버의 토큰이 처음 주소로 간다.
+ */
+export function sameLoginTarget(a, b) {
+  const ok = (t) => !!t && typeof t === "object" && !t.error && typeof t.mode === "string" && !!t.mode && typeof t.gateway === "string" && !!t.gateway;
+  return ok(a) && ok(b) && a.mode === b.mode && a.gateway === b.gateway && (a.workspaceId ?? null) === (b.workspaceId ?? null);
+}
+
+/**
+ * 로그인 한 판의 순서 — 도구 확인(없으면 묻고 깐다) → 브라우저 로그인 → 대상 재확인 → 토큰 받기 → 올리기.
+ *  **걸음마다 취소를 본다**: 취소된 뒤에는 다음 걸음을 밟지 않는다(창이 닫힌 뒤에 로그인 파일을 올리지 않는다).
+ *  배선(무엇이 설치 · 확인 · 로그인 · 올리기인가)은 main computerAiLogin 이 준다 — 여기는 순서와 판단뿐이다.
+ * @param {object} d
+ * @param {string} d.harness @param {string} d.purpose @param {AbortSignal} [d.signal]
+ * @param {() => string|null} d.findBin  그 도구의 실행 파일
+ * @param {() => Promise<boolean>} d.confirmInstall  무엇을 까는지 적어 묻는다(네이티브)
+ * @param {() => Promise<{ok:boolean, error?:string}>} d.install  도구만 깐다
+ * @param {string} d.missingText  깔았는데도 못 찾았을 때의 글
+ * @param {() => void} d.progress  브라우저 로그인을 띄운다는 알림
+ * @param {(bin:string) => Promise<object>} d.login  runLocalAiLogin
+ * @param {() => boolean} d.sameTarget  지금도 처음 그 워크스페이스를 보고 있나
+ * @param {() => Promise<object>} d.workspaceLogin  올릴 주소 · 토큰
+ * @param {(u:{harness:string, purpose:string, gateway:string, token:string, auth:string, signal?:AbortSignal}) => Promise<object>} d.upload
+ * @returns {Promise<{ok:true} | {ok:false, reason:string, error:string, cancelled?:true}>}
+ */
+export async function aiLoginFlow(d) {
+  const fail = (reason, error) => ({ ok: false, reason, error });
+  const gone = () => d.signal?.aborted === true;
+  let bin = d.findBin();
+  if (!bin) {
+    if (!(await d.confirmInstall())) return cancelledReply();
+    const r = await d.install();
+    if (gone()) return cancelledReply();
+    bin = d.findBin();
+    if (!bin) return fail("no-tool", (r && r.ok === false && typeof r.error === "string" && r.error) || d.missingText);
+  }
+  if (gone()) return cancelledReply();
+  d.progress();
+  const got = await d.login(bin);
+  if (!got || got.ok !== true) {
+    //  실패한 답은 사유 · 글 두 칸만 옮긴다 — 받은 것을 통째로 돌려주면 다른 칸(로그인 글)이 화면까지 따라갈 수 있다.
+    const reason = got && typeof got.reason === "string" && got.reason ? got.reason : "failed";
+    const error = got && typeof got.error === "string" && got.error ? got.error : "로그인하지 못했습니다.";
+    return reason === "cancelled" ? { ...cancelledReply(), error } : fail(reason, error);
+  }
+  if (gone()) return cancelledReply();
+  let same = false;
+  try { same = d.sameTarget() === true; } catch { same = false; }
+  if (!same) return fail("target", "워크스페이스가 바뀌었습니다. 다시 시도하세요.");
+  const login = await d.workspaceLogin();
+  if (gone()) return cancelledReply();
+  if (!login || login.ok !== true) return fail("target", (login && typeof login.error === "string" && login.error) || "워크스페이스에 로그인하지 못했습니다.");
+  return d.upload({ harness: d.harness, purpose: d.purpose, gateway: login.gateway, token: login.token, auth: got.auth, signal: d.signal });
+}
+
+/**
+ * 로그인 자리 — 한 번에 하나. 새 요청은 도는 것을 멈추고 끝나길 기다린 뒤(clear) 자리를 잡는다(start).
+ *  run = { ctl:AbortController, url:string|null, done:Promise<답> }. done 은 던지지 않는다(일이 던지면 onError 의 값).
+ *  어떤 끝이든 자리를 비우고 onEnd 를 한 번 부른다.
+ */
+export function createAiLoginSlot() {
+  let cur = null;
+  return {
+    current: () => cur,
+    abort() { if (cur) cur.ctl.abort(); },
+    async clear() { const c = cur; if (!c) return; c.ctl.abort(); try { await c.done; } catch { /* done 은 던지지 않는다 */ } },
+    start(work, { onEnd, onError } = {}) {
+      if (cur) return null;
+      const run = { ctl: new AbortController(), url: null, done: null };
+      cur = run;
+      run.done = (async () => {
+        try { return await work(run); }
+        catch (e) {
+          try { if (typeof onError === "function") return onError(e); } catch { /* 아래 기본 답 */ }
+          return { ok: false, reason: "failed", error: "로그인하지 못했습니다." };
+        }
+        finally { if (cur === run) cur = null; try { onEnd?.(); } catch { /* 알림 실패가 결과를 바꾸지 않는다 */ } }
+      })();
+      return run;
+    },
+  };
 }
 
 /** 설치 확인 창에 적을 «연결할 도구» — 이미 연결된 것은 그대로 두고 이 AI 의 도구를 더한다(순서는 화면 순서). */
