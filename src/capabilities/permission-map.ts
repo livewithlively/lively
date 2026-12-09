@@ -77,6 +77,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
     //  계획(#5975) — 주기 · 계획 항목 · 실행 매핑 · 스크럼 · 회고. 팀이 쌓는 내용이다(누가 무엇을 고치는지는 핸들러가 본다 — v6/record/tools-plan.ts).
     "plan_board", "plan_item_get", "plan_unlinked", "scrum_get", "retro_get", "plan_cycle_set", "plan_item_set", "plan_item_link", "scrum_write", "retro_write", "plan_import",
+    //  #5918 스크럼 «슬랙에서 가져오기» — 부른 사람의 슬랙 연결로 채널 글을 읽기만 한다(적기는 plan_import).
+    "scrum_slack_read",
     //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
     "bridge_post", "bridge_places",
     //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).

@@ -309,7 +309,7 @@ export function registerPlan(def: Def): void {
       const of = (section: string): Row[] => lines.filter((l: V) => Number(l.entry_id) === Number(e.id) && l.section === section)
         .map((l: V) => ({ ...lineView(l), first_day: day(l.first_day), plan_item_id: l.plan_item_id, plan_item_statement: l.plan_item_statement }));
       out.push({ id: e.id, owner: await face(q, e.owner, faces), day: day(e.day), note_md: e.note_md, written_at: e.written_at, plan: of('plan'), extra: of('extra'),
-        //  옮겨 온 것(슬랙 스레드 등에서 관리자가 옮겨 적은 것)이면 어디서 · 누가 — 화면이 «옮겨 옴» 으로 원문을 가리킨다.
+        //  옮겨 온 것(슬랙 스레드 등에서 관리자가 옮겨 적은 것)이면 어디서 · 누가 — 옮겨 적기가 «주인이 손댄 것» 을 가르는 데 쓴다(화면에는 표시하지 않는다).
         imported_from: e.imported_from ?? null, imported_by: e.imported_by ?? null });
     }
     return { as_of: today, from, to, me: actorOf(c), entries: out };
@@ -620,7 +620,7 @@ export function registerPlan(def: Def): void {
   //  (관리자의 신원으로 — 관리자가 시킨 대화 세션 포함). 에이전트는 못 한다(관리자의 신원으로 돌아도).
   //  주인의 것은 덮지 않는다 — 주인이 이 앱에서 직접 적었거나, 옮겨 온 것을 주인이 손댔으면(스크럼 · 회고 쓰기가 옮겨 온 표를 뗀다) 건너뛰고 까닭을 돌려준다.
   //  옮겨 온 그대로인 것만 replace 로 갈아 끼운다 — 같은 것을 두 번 옮겨도 겹치지 않는다.
-  //  어디서(imported_from — 원문 주소 · 출처) · 누가(imported_by) 옮겼는지 남기고, 화면은 그 줄을 «옮겨 옴» 으로 보인다.
+  //  어디서(imported_from — 원문 주소 · 출처) · 누가(imported_by) 옮겼는지 남긴다(화면에는 표시하지 않는다 — 원준 2026-12-09 «칩에 옮겨옴 적지 마»).
   def('plan_import', W, async (q, c, i) => {
     if (c.agent) fail('forbidden', '옮겨 적기는 관리자가 한다 — 에이전트는 자기 스크럼 · 회고만 적는다(scrum_write · retro_write)');
     if (!c.admin) fail('forbidden', '옮겨 적기는 관리자만 한다 — 남의 스크럼 · 회고를 그 사람의 것으로 적는 길이다');
