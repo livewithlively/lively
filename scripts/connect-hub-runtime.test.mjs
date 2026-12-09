@@ -691,8 +691,11 @@ t("P2 ★ [다음] → 창이 먼저 뜨고 그때까지 맡기지 않는다 · 
   const r = got("p2");
   assert.ok(r.m1, "★ 창 없이 시작한다"); assert.equal(r.startAtModal, 0, "★ 창이 떠 있는데 맡겼다"); assert.equal(r.view1, "list");
   assert.equal(r.m1.title, "3개를 차례로 연결해요");
-  assert.deepEqual(r.m1.pts.map((x) => [x[0], x[1]]), [["1", "Claude에 한 번 더 로그인해요"], ["2", "AI가 오른쪽 브라우저를 움직여요"], ["3", "로그인할 때만 손이 필요해요"]]);
-  assert.match(r.m1.pts[0][2], /오른쪽 브라우저/); assert.match(r.m1.pts[0][2], /자리에 없을 때/); assert.match(r.m1.pts[2][2], /위쪽에 요청/);
+  assert.deepEqual(r.m1.pts.map((x) => [x[0], x[1]]), [["1", "Claude에 한 번 더 로그인해 주세요"], ["2", "AI가 페이지를 열고 직접 화면을 조작해요"], ["3", "로그인은 직접 해 주셔야 해요"]]);
+  assert.equal(r.m1.pts[0][2], "워크스페이스 관리에 필요해요."); assert.match(r.m1.pts[2][2], /위쪽에 요청/);
+  //  2026-12-09 원준 — 이 창이 뜬 화면에는 브라우저가 아직 없다. 있는 것처럼 «오른쪽 브라우저에서/를» 이라고 하지 않고, 열린다는 것을 먼저 말한다. 꾸미는 말(놀라지 · 손이 필요)은 없다.
+  assert.doesNotMatch(r.m1.text, /오른쪽 브라우저|놀라지|손이 필요|자리에 없을 때/, `창의 글: ${r.m1.text}`);
+  assert.equal(r.m1.pts[1][2], "시작하면 오른쪽에 브라우저가 열려요.");
   assert.deepEqual([r.m1.go, r.m1.cancel, r.m1.logos], ["시작하기", "취소", 3]);
   assert.doesNotMatch(r.m1.text, /[«»]/, "창에 겹화살괄호");
   for (const p of r.m1.pts) assert.ok(p[2].length <= 40, "창의 설명이 길다: " + p[2]);
@@ -731,7 +734,7 @@ t("P5 [건너뛰기] → 다음 칸으로 · 다 끝나면 끝 표시와 [라이
 });
 t("P6 승인이 필요 없으면 창은 두 줄 · 차례에 승인 칸이 없고 첫 말은 처음 고른 앱이다", () => {
   const r = got("p6");
-  assert.deepEqual(r.m.pts.map((x) => [x[0], x[1]]), [["1", "AI가 오른쪽 브라우저를 움직여요"], ["2", "로그인할 때만 손이 필요해요"]]);
+  assert.deepEqual(r.m.pts.map((x) => [x[0], x[1]]), [["1", "AI가 페이지를 열고 직접 화면을 조작해요"], ["2", "로그인은 직접 해 주셔야 해요"]]);
   assert.equal(r.m.title, "2개를 차례로 연결해요");
   assert.deepEqual(r.start.map((x) => x.text), [NOTION]); assert.deepEqual(r.plan.steps.map((x) => [x[0], x[1]]), [["app:notion", "doing"], ["app:slack", "wait"]]);
 });

@@ -13,8 +13,8 @@
 //   M4  [앱 받기] 를 눌러야 받는 중으로 간다 — 누르면 중계 주소(<받기 주소>/<os>?pid=<번호>)로 받기가 한 번 시작되고 자리(recv)가 남는다.
 //       받는 중: 받은 양 고리 + 파일 올리기 칸. 받은 양을 읽는 주소는 <진행 주소>?pid=<같은 번호>
 //   M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트 · 받은 양/전체가 보인다. 다 받아도 스스로 넘어가지 않는다(올리던 사람을 끊지 않는다 — 2026-12-09 원준)
-//       — [설치 방법 보기] 가 앞에 서고, 누르면 설치 안내로 가서 그 자리를 남긴다
-//   M4o 옛 계정 서버(중계 주소 없음) — 종전 받기 주소가 한 번 열린다 · 받은 양을 묻지 않는다 · «모름» 얼굴 · [다 받았어요] 가 앞에 선다 → 누르면 설치 안내
+//       — [다음] 이 앞에 서고, 누르면 설치 안내로 가서 그 자리를 남긴다
+//   M4o 옛 계정 서버(중계 주소 없음) — 종전 받기 주소가 한 번 열린다 · 받은 양을 묻지 않는다 · «모름» 얼굴 · [다음] 이 앞에 선다 → 누르면 설치 안내
 //   M4s 받다가 끊김 — «멈춤» 얼굴 · [다시 받기] 가 앞에 선다 → 누르면 새 번호로 받기를 다시 시작한다
 //   M4u ★ 받는 동안 파일 올리기 — 고르면 올리기 요청이 나가고, 고른 수를 자리에 남긴다. 다 올라가면 «끝» 을 자리와 프로필에 남긴다
 //   M5  설치 안내 — 맥: «설치 창» 그림 하나 + 걸음 2줄(이 운영체제의 설치 파일을 말한다) · 단추 하나 + [다시 받기] 링크. [라이블리 열기] → 자리 저장(handoff) · **바로 여는 주소** 로 보낸다(«앱에서 열기» 화면이 아니다) · 잠금은 그대로
@@ -198,7 +198,16 @@ async function PAGE_MAIN() {
     return c.boxShadow !== "none" || parseFloat(c.borderTopWidth) > 0 || parseFloat(c.borderLeftWidth) > 0 || (c.backgroundColor !== "rgba(0, 0, 0, 0)" && c.backgroundColor !== "transparent");
   }).length;
   const ring = () => document.querySelector(".apg-card .apg-ring");
-  const face = () => { const r = ring(); return r ? { kind: r.dataset.face, now: r.getAttribute("aria-valuenow"), text: r.textContent.replace(/\s+/g, " ").trim() } : null; };
+  //  off = 큰 글자(퍼센트 · 멈춤)의 가운데가 고리 가운데에서 세로로 벗어난 양(px) · subGap = 아랫줄이 큰 글자 아래로 떨어진 양(px, 아랫줄이 비면 null).
+  const face = () => {
+    const r = ring(); if (!r) return null;
+    const rb = r.getBoundingClientRect(), pb = r.querySelector(".apg-ring-pct").getBoundingClientRect(), sEl = r.querySelector(".apg-ring-sub"), sb = sEl.getBoundingClientRect();
+    return { kind: r.dataset.face, now: r.getAttribute("aria-valuenow"), text: r.textContent.replace(/\s+/g, " ").trim(), sub: sEl.textContent,
+      off: Math.round(((pb.top + pb.bottom) / 2 - (rb.top + rb.bottom) / 2) * 10) / 10, offX: Math.round(((pb.left + pb.right) / 2 - (rb.left + rb.right) / 2) * 10) / 10,
+      subGap: sEl.textContent ? Math.round((sb.top - pb.bottom) * 10) / 10 : null, subIn: sb.bottom <= rb.bottom - 20 };
+  };
+  const say = () => ((document.querySelector(".apg-card .apg-dl-say") || {}).textContent || "").trim();
+  const nextText = () => ((act("next") || {}).textContent || "").trim();
   const act = (name) => document.querySelector('.apg-card [data-act="' + name + '"]');
   const primaryAct = () => { const b = document.querySelector(".apg-acts .btn-primary"); return b ? b.dataset.act || null : null; };
   const press = (name) => { const b = act(name); if (b) b.click(); return !!b; };
@@ -216,13 +225,13 @@ async function PAGE_MAIN() {
   dlAnswer = { state: "sending", sent: 78 * 1024 * 1024, total: 210 * 1024 * 1024 };
   await sleep(140);
   keep("recv");
-  R.m4r = { mid: face(), stepMid: step() };
+  R.m4r = { mid: face(), stepMid: step(), sayMid: say() };
   const n4r = posts("/api/ui/me/welcome/progress").length;
   dlAnswer = { state: "done", sent: 210 * 1024 * 1024, total: 210 * 1024 * 1024 };
   await sleep(120);
   R.m4r.doneFace = step() === "recv" ? face() : null;
   await sleep(900);
-  R.m4r.stay = { step: step(), primary: primaryAct(), saved: posts("/api/ui/me/welcome/progress").slice(n4r).length };
+  R.m4r.stay = { step: step(), primary: primaryAct(), saved: posts("/api/ui/me/welcome/progress").slice(n4r).length, face: face(), say: say(), nextText: nextText() };
   { const nx = act("next"); if (nx) nx.click(); } await sleep(40);
   const askedAtInstall = log.asked.length;
   await sleep(300);
@@ -250,7 +259,7 @@ async function PAGE_MAIN() {
   await sleep(150);
   const askedStopped = log.asked.length;
   await sleep(200);
-  R.m4s = { face: face(), primary: primaryAct(), stillAsking: log.asked.length - askedStopped, dl0: log.dl.slice() };
+  R.m4s = { face: face(), primary: primaryAct(), stillAsking: log.asked.length - askedStopped, dl0: log.dl.slice(), say: say(), nextText: nextText() };
   dlAnswer = { state: "sending", sent: 1, total: 100 };
   act("again").click(); await sleep(120);
   R.m4s.after = { dl: log.dl.slice(), newPid: log.dl.length === 2 && pidOf(log.dl[0]) !== pidOf(log.dl[1]), askedNew: pidOf(log.asked[log.asked.length - 1]) === pidOf(log.dl[log.dl.length - 1]), face: face(), step: step(), primary: primaryAct() };
@@ -260,7 +269,7 @@ async function PAGE_MAIN() {
   log = start({ mode: "web-lock", step: "get" }, { gate: { download: null } }); await sleep(600);   // 종전 받기 주소를 묻는 시간(실패 → 받는 곳)
   opened = 0;
   acts()[0].click(); await sleep(150);
-  R.m4o = { step: step(), dl: log.dl.slice(), opened, asked: log.asked.length, face: face(), primary: primaryAct() };
+  R.m4o = { step: step(), dl: log.dl.slice(), opened, asked: log.asked.length, face: face(), primary: primaryAct(), say: say(), nextText: nextText() };
   const n4o = posts("/api/ui/me/welcome/progress").length;
   act("next").click(); await sleep(40);
   R.m4o.after = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n4o).map((b) => b.state.gate) };
@@ -534,16 +543,16 @@ t("M4 ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 중계 주소�
   assert.deepEqual(R.m4.after.sceneSaved, ["name"]);
   assert.equal(R.m4.after.face0.kind, "progress"); assert.equal(R.m4.after.face0.now, "0");
 });
-t("M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트와 받은 양/전체가 보이고, 다 받아도 스스로 넘어가지 않는다 — [설치 방법 보기] 로 간다", () => {
+t("M4r ★ 받은 양 — 계정 서버가 말한 대로 퍼센트와 받은 양/전체가 보이고, 다 받아도 스스로 넘어가지 않는다 — [다음] 으로 간다", () => {
   assert.equal(R.m4r.stepMid, "recv");
   assert.equal(R.m4r.mid.kind, "progress");
   assert.equal(R.m4r.mid.now, "37", `퍼센트: ${R.m4r.mid.now}`);
   assert.match(R.m4r.mid.text, /37%/); assert.match(R.m4r.mid.text, /78 MB \/ 210 MB/);
   assert.ok(R.m4r.doneFace === null || R.m4r.doneFace.now === "100", "다 받았는데 100 이 아니다");
   assert.equal(R.m4r.stay.step, "recv", "★ 다 받자마자 스스로 넘어갔다(파일을 고르던 사람이 끊긴다)");
-  assert.equal(R.m4r.stay.primary, "next", "다 받았는데 [설치 방법 보기] 가 앞에 서지 않는다");
+  assert.equal(R.m4r.stay.primary, "next", "다 받았는데 [다음] 이 앞에 서지 않는다");
   assert.equal(R.m4r.stay.saved, 0, "누르기 전에 자리를 옮겨 남겼다");
-  assert.equal(R.m4r.end.step, "install", "[설치 방법 보기] 를 눌렀는데 설치 안내로 가지 않는다");
+  assert.equal(R.m4r.end.step, "install", "[다음] 을 눌렀는데 설치 안내로 가지 않는다");
   assert.deepEqual(R.m4r.end.saved, [{ step: "install", slide: 0 }]);
   assert.equal(R.m4r.end.stillAsking, 0, "설치 안내로 간 뒤에도 받은 양을 계속 묻는다");
 });
@@ -559,6 +568,32 @@ t("M4u ★ 받는 동안 파일 올리기 — 고른 파일마다 올리기 요�
   assert.ok(R.m4u.statEarly.trim().length > 0 && R.m4u.end.stat.trim().length > 0, "올리는 중 · 올린 뒤에 아무 말이 없다");
   assert.notEqual(R.m4u.statEarly, R.m4u.end.stat, "다 올라간 뒤에도 «올리는 중» 이라고 말한다");
 });
+//  2026-12-09 원준 «100% 위치가 애매해 · 밑의 문구 빼 · 버튼은 다음» — 받는 중 화면의 고리와 그 아래 한 줄, 넘어가는 단추.
+//   R1 다 받음: 고리 아래 한 줄이 비어 있다 · 단추 이름은 «다음» · 100% 가 고리 한가운데(세로 ±1.5px, 가로 ±2px) · «완료» 는 그 아래, 고리 안
+//   R2 받는 중(37%): 숫자가 고리 한가운데 · 받은 양이 그 아래, 고리 안 · 아래 한 줄은 종전대로 비어 있다
+//   R3 멈춤: 아랫줄이 비어도(새로 생긴 «아랫줄 없음» 자리) «멈춤» 이 한가운데 · 아래 한 줄의 안내는 그대로 남는다 · 단추 이름은 «다음»
+//   R4 받은 양 모름: 아래 한 줄의 안내는 그대로 남는다 · 단추 이름은 «다음»
+t("M4f ★ 다 받은 얼굴 — 고리 아래에 말이 없고, 넘어가는 단추는 «다음» 이고, 100% 가 고리 한가운데 선다", () => {
+  const f = R.m4r.stay.face;
+  assert.equal(f.kind, "done"); assert.equal(f.sub, "완료");
+  assert.equal(R.m4r.stay.say, "", `다 받았는데 고리 아래에 말이 남았다: ${R.m4r.stay.say}`);
+  assert.equal(R.m4r.stay.nextText, "다음", `단추 이름: ${R.m4r.stay.nextText}`);
+  assert.ok(Math.abs(f.off) <= 1.5, `★ 100% 가 고리 가운데에서 세로로 ${f.off}px 벗어났다`);
+  assert.ok(Math.abs(f.offX) <= 2, `100% 가 가로로 ${f.offX}px 벗어났다`);
+  assert.ok(f.subGap !== null && f.subGap >= 0 && f.subGap <= 12, `«완료» 가 숫자 아래에 붙어 있지 않다: ${f.subGap}`);
+  assert.equal(f.subIn, true, "«완료» 가 고리 밖으로 나갔다");
+});
+t("M4f 받는 중 · 멈춤 · 모름 — 숫자는 늘 한가운데, 아랫줄이 비어도 그대로다. 멈춤 · 모름의 안내는 남는다", () => {
+  const m = R.m4r.mid;
+  assert.ok(Math.abs(m.off) <= 1.5, `37% 가 세로로 ${m.off}px 벗어났다`);
+  assert.ok(m.subGap !== null && m.subGap >= 0 && m.subGap <= 12 && m.subIn, `받은 양이 숫자 아래 · 고리 안에 있지 않다: ${m.subGap}`);
+  assert.equal(R.m4r.sayMid, "", "받는 중에는 고리 아래에 말이 없다(종전대로)");
+  assert.equal(R.m4s.face.sub, "", "멈춤 얼굴에 아랫줄이 있다"); assert.equal(R.m4s.face.subGap, null);
+  assert.ok(Math.abs(R.m4s.face.off) <= 1.5, `아랫줄이 없을 때 «멈춤» 이 세로로 ${R.m4s.face.off}px 벗어났다`);
+  assert.ok(R.m4s.say.length > 0, "★ 멈춤의 안내까지 지웠다");
+  assert.ok(R.m4o.say.length > 0, "★ 받은 양을 모를 때의 안내까지 지웠다");
+  assert.equal(R.m4s.nextText, "다음"); assert.equal(R.m4o.nextText, "다음");
+});
 t("M4s ★ 받다가 끊기면 «멈춤» — [다시 받기] 가 앞에 서고, 누르면 새 번호로 다시 받는다", () => {
   assert.equal(R.m4s.face.kind, "stopped"); assert.equal(R.m4s.face.now, null);
   assert.equal(R.m4s.primary, "again");
@@ -569,7 +604,7 @@ t("M4s ★ 받다가 끊기면 «멈춤» — [다시 받기] 가 앞에 서고,
   assert.equal(R.m4s.after.face.kind, "progress"); assert.equal(R.m4s.after.step, "recv");
   assert.notEqual(R.m4s.after.primary, "again");
 });
-t("M4o ★ 옛 계정 서버(중계 주소 없음) — 종전대로 받고, 받은 양은 모른다고 말하고, 사람이 [다 받았어요] 로 넘어간다", () => {
+t("M4o ★ 옛 계정 서버(중계 주소 없음) — 종전대로 받고, 받은 양은 모른다고 말하고, 사람이 [다음] 으로 넘어간다", () => {
   assert.equal(R.m4o.step, "recv");
   assert.deepEqual(R.m4o.dl, [], "중계 주소가 없는데 중계로 받으려 했다");
   assert.equal(R.m4o.opened, 1, `종전 받기 주소가 열린 횟수: ${R.m4o.opened}`);

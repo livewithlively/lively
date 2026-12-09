@@ -79,10 +79,12 @@
 .apg-ring-arc { fill: none; stroke: var(--blue-fill); stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .5s ease; }
 .apg-ring.apg-spin .apg-ring-svg { animation: apg-spin 1.4s linear infinite; }
 .apg-ring[data-face="stopped"] .apg-ring-arc { stroke: var(--muted); }
-.apg-ring-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+/* 숫자가 고리 한가운데 선다 — 아랫줄(받은 양 · 완료)은 그 밑에 매달려 숫자를 밀어 올리지 않는다. */
+.apg-ring-mid { position: absolute; inset: 0; display: grid; place-items: center; }
 .apg-ring-pct { font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
 .apg-ring[data-face="counting"] .apg-ring-pct, .apg-ring[data-face="stopped"] .apg-ring-pct { font-size: 20px; }
-.apg-ring-sub { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-ring-sub { position: absolute; left: 0; right: 0; top: calc(50% + 20px); text-align: center; font-size: 12.5px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-ring[data-face="counting"] .apg-ring-sub { top: calc(50% + 14px); }
 .apg-dl-say { margin-top: 12px; text-align: center; }
 @keyframes apg-spin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .apg-ring.apg-spin .apg-ring-svg { animation: none; } .apg-ring-arc { transition: none; } }

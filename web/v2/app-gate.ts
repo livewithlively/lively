@@ -4,7 +4,7 @@
 //   브라우저에서 — 아직 앱을 거치지 않은 사람에게 홈 위로 모달을 띄우고 뒤 화면을 잠근다(2026-12-08 원준 — 걸음을 다시 짰다):
 //     ① 동료 초대(관리자만 · 건너뛸 수 있다)
 //     ② 앱 받기(받기를 눌러야 넘어간다)
-//     ③ 받는 중 — 왼쪽에 받은 양(퍼센트 고리), 오른쪽에 그동안 파일 올리기. 다 받아도 저절로 넘어가지 않는다 — [설치 방법 보기] 가 앞에 선다
+//     ③ 받는 중 — 왼쪽에 받은 양(퍼센트 고리), 오른쪽에 그동안 파일 올리기. 다 받아도 저절로 넘어가지 않는다 — [다음] 이 앞에 선다
 //        (2026-12-09 원준 «파일 올리려고 찾고 있는데 다운이 끝나면 페이지가 넘어가 버림»).
 //     ④ 설치 안내(맥 · 윈도우가 다르다) + [라이블리 열기] — 누르면 **계정 서버 화면을 거치지 않고** 앱이 로그인된 채 열린다.
 //     ⑤ 앱에서 이어 하기 — 앱이 열리기를 기다린다. 열린 것을 보면 «앱에서 열렸습니다 · 브라우저에서 계속 사용» 으로 바뀐다(슬랙처럼).
@@ -70,8 +70,7 @@ export const AG_COPY = {
   recvBlind: '진행 상황은 브라우저의 다운로드 표시에서 확인하세요.',
   recvStopped: '내려받기가 멈췄습니다. 다시 받아 주세요.',
   recvDone: '완료', recvCounting: '받는 중',
-  recvAgain: '다시 받기', recvNext: '설치 방법 보기',
-  recvReady: '다 받았어요. 올리기를 마치고 설치 방법을 보세요.',
+  recvAgain: '다시 받기', recvNext: '다음',
   upTitle: '받는 동안 회사 자료 올리기', upOptional: '선택',
   upBody: '올린 자료는 AI가 지식으로 정리합니다.',
   upDrop: '파일이나 폴더를 끌어다 놓으세요',
@@ -451,10 +450,11 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     let lastKind = '';
     const show = (face: DlFace): void => {
       ring.set(face);
-      say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStopped : face.kind === 'done' ? AG_COPY.recvReady : '';
+      say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStopped : '';
       if (face.kind === lastKind) return;
       lastKind = face.kind;
-      //  받은 양을 모르거나 다 받았으면 [설치 방법 보기] 가 앞에 선다 — 사람이 직접 넘어간다(올리던 사람을 끊지 않는다). 멈췄으면 [다시 받기] 가 앞에 선다.
+      //  받은 양을 모르거나 다 받았으면 [다음] 이 앞에 선다 — 사람이 직접 넘어간다(올리던 사람을 끊지 않는다). 멈췄으면 [다시 받기] 가 앞에 선다.
+      //  다 받았을 때 고리 아래에는 아무 말도 두지 않는다 — 고리의 «100% · 완료» 가 이미 말한다(2026-12-09 원준).
       next.className = face.kind === 'blind' || face.kind === 'done' ? 'btn btn-primary' : 'btn btn-ghost';
       again.className = face.kind === 'stopped' ? 'btn btn-primary' : 'btn btn-ghost';
     };
