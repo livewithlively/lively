@@ -24,7 +24,7 @@ import { managedMode } from "../org/tenancy/state.js";
 export const MEMBER_INSTANCE = "lively-member";
 
 export const figmaCollectCapabilities = makeMemberTokenCollect({
-  system: "figma", preset: "figma", instance: MEMBER_INSTANCE, credKind: FIGMA_TOKEN_KIND, appLabel: "Figma",
+  system: "figma", preset: "figma", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: FIGMA_TOKEN_KIND, appLabel: "Figma",
   label: "Figma — 내 파일의 코멘트",
   note: "[Figma 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 Figma 토큰으로 고른 파일의 코멘트를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
   connectHint: "[외부 앱 연결 ▸ Figma]에서 개인 액세스 토큰을 저장하세요",
@@ -62,7 +62,7 @@ export const zoteroCollectCapabilities = makeMemberTokenCollect({
 });
 
 export const githubCollectCapabilities = makeMemberTokenCollect({
-  system: "github", preset: "github", instance: MEMBER_INSTANCE, credKind: GITHUB_TOKEN_KIND, credAnyScope: true, appLabel: "GitHub",
+  system: "github", preset: "github", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: GITHUB_TOKEN_KIND, credAnyScope: true, appLabel: "GitHub",
   label: "GitHub — 내 저장소의 이슈·PR",
   note: "[GitHub 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 GitHub 연결로 고른 저장소의 이슈·PR 대화와 릴리스를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
   connectHint: "[외부 앱 연결 ▸ GitHub]에서 계정을 연결하거나 토큰을 저장하세요",
@@ -79,7 +79,7 @@ export const githubCollectCapabilities = makeMemberTokenCollect({
 });
 
 export const gitlabCollectCapabilities = makeMemberTokenCollect({
-  system: "gitlab", preset: "gitlab", instance: MEMBER_INSTANCE, credKind: GITLAB_TOKEN_KIND, credAnyScope: true, appLabel: "GitLab",
+  system: "gitlab", preset: "gitlab", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: GITLAB_TOKEN_KIND, credAnyScope: true, appLabel: "GitLab",
   label: "GitLab — 내 프로젝트의 이슈·MR",
   note: "[GitLab 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 개인 토큰(read_api)으로 고른 프로젝트의 이슈·MR 대화와 릴리스를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
   connectHint: "[외부 앱 연결 ▸ GitLab]에서 개인 액세스 토큰(read_api)을 저장하세요 — 계정 로그인 토큰으로는 GitLab 이 자료 읽기를 막습니다",
@@ -97,7 +97,7 @@ export const gitlabCollectCapabilities = makeMemberTokenCollect({
 });
 
 export const linearCollectCapabilities = makeMemberTokenCollect({
-  system: "linear", preset: "linear", instance: MEMBER_INSTANCE, credKind: LINEAR_APP_KIND, appLabel: "Linear",
+  system: "linear", preset: "linear", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: LINEAR_APP_KIND, appLabel: "Linear",
   label: "Linear — 워크스페이스 이슈·문서",
   note: "[Linear 자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 라이블리 Linear 앱 연결로 이슈·댓글·문서를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
   connectHint: "[외부 앱 연결 ▸ Linear ▸ 자료 가져오기]를 켜서 Linear 화면에서 [허용]하세요",
@@ -116,7 +116,7 @@ export const linearCollectCapabilities = makeMemberTokenCollect({
 //  그래서 상태에 «관리자에게 보낼 링크»를 늘 싣는다 — Microsoft 는 막힌 사람을 우리 콜백으로 돌려보내지 않는 일이 많아서,
 //  오류를 기다렸다가 안내하면 늦는다(그 사람은 Microsoft 화면에 갇혀 있다).
 export const outlookCollectCapabilities = makeMemberTokenCollect({
-  system: "outlook", preset: "outlook", instance: MEMBER_INSTANCE, credKind: MICROSOFT_KIND, appLabel: "Outlook",
+  system: "outlook", preset: "outlook", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: MICROSOFT_KIND, appLabel: "Outlook",
   label: "Outlook — 내 메일",
   note: "[Outlook 자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 Outlook 연결로 메일을 모읍니다(#4211). 토큰 칸은 없습니다.",
   connectHint: "[외부 앱 연결 ▸ Outlook]에서 [Outlook 연결]을 눌러 Microsoft 화면에서 [허용]하세요",

@@ -207,6 +207,9 @@ export interface ConnectAppStatus {
 
 export interface StalledCollector { id: number; label: string; note: string }
 
+/** (#5999) 구성원 토큰 수집기가 사람마다 하나인 프리셋 — ClickUp 만 워크스페이스에 하나라 빠진다. */
+const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail"]);
+
 /** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 둘이다(드라이브·지메일 — google-connect.ts). */
 const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail"] };
 
@@ -217,7 +220,7 @@ const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["
  */
 export function stalledOf(
   app: string,
-  collectors: ReadonlyArray<Pick<CollectorView, "id" | "preset_key" | "instance_key" | "label" | "enabled" | "sync_job" | "last_run">>,
+  collectors: ReadonlyArray<Pick<CollectorView, "id" | "preset_key" | "instance_key" | "label" | "enabled" | "sync_job" | "last_run"> & { config?: Record<string, string> }>,
   memberId: string,
 ): StalledCollector[] {
   const presets = PRESETS_OF_APP[app] ?? [app];
@@ -225,6 +228,9 @@ export function stalledOf(
   for (const c of collectors) {
     if (!presets.includes(c.preset_key)) continue;
     if (c.instance_key.includes(":") && !c.instance_key.endsWith(`:${memberId}`)) continue;
+    //  (#5999) 사람마다 하나가 되기 전의 옛 단일 수집기(키에 구성원이 없다)도 주인이 있다 — 남의 연결로 도는 것은 내 것이 아니다.
+    const ts = String(c.config?.token_source ?? "");
+    if (!c.instance_key.includes(":") && ts.startsWith("member:") && ts !== `member:${memberId}` && PER_MEMBER_PRESETS.has(c.preset_key)) continue;
     const note = collectorStallNote(c);
     if (note) out.push({ id: c.id, label: c.label, note });
   }

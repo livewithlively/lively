@@ -205,7 +205,7 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS t`)).rows[0]?.t ?? new Date().toISOString());
 
   try {
-    if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag });
+    if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag, cursorIso: incremental && typeof prevIso === "string" ? prevIso : null });
     //  판 — 범위를 덮지 않는 수집기는 종전 그대로 한 판. 덮는 수집기는 «수집기의 읽은 위치부터» 판과 «새로 맡은 단위» 판.
     //   새로 맡은 단위 판은 그 단위들의 읽은 위치부터 읽는다(없으면 처음부터 — 커넥터가 설정의 시작일을 하한으로 쓴다).
     const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt }> = unitRun?.passes

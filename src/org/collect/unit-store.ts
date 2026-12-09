@@ -227,6 +227,29 @@ export async function loadCollectors(q: Q): Promise<CollectorInfo[]> {
       }
     }
   }
+  //  (#5999) 끊김으로 보는 것 둘 더 — 다른 인증이 그 수집기가 맡은 단위를 이어받게.
+  //   · 자동 정지: 연속 실패로 그 수집기의 주기 잡이 꺼졌다(collectors.collectorStalled 와 같은 판정). 사람이 다시 켤 때까지 안 돈다.
+  //   · 주인이 나감: 구성원 토큰 수집기의 주인이 비활성 구성원이다.
+  if (ids.length) {
+    try {
+      const st = await q.query(
+        `SELECT id FROM org_cron WHERE id = ANY($1::text[]) AND enabled = false AND auto_disabled_at IS NOT NULL`,
+        [ids.map((id) => `collector-${id}`)]);
+      for (const r of st.rows as any[]) broken.add(Number(String(r.id).slice("collector-".length)));
+    } catch { /* org_cron 미생성 — 정지 없음으로 본다 */ }
+    const owners = new Map<number, string>();
+    for (const r of rows) {
+      const ts = String((r.config as Record<string, unknown> | null)?.token_source ?? "");
+      if (r.enabled && ts.startsWith("member:") && ts.length > "member:".length) owners.set(Number(r.id), ts.slice("member:".length));
+    }
+    if (owners.size) {
+      try {
+        const gone = new Set((await q.query(
+          `SELECT id FROM org_member WHERE id = ANY($1::text[]) AND state = 'inactive'`, [[...new Set(owners.values())]])).rows.map((r: any) => String(r.id)));
+        for (const [cid, m] of owners) if (gone.has(m)) broken.add(cid);
+      } catch { /* 구성원 표를 못 읽으면 끊김 없음으로 본다 */ }
+    }
+  }
   return rows.map((r) => {
     const preset = String(r.preset_key);
     const cfg = (r.config && typeof r.config === "object") ? r.config as Record<string, unknown> : {};
