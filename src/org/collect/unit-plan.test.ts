@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ANY_CONNECTOR, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
+  ANY_CONNECTOR, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, collectorDefaultVisibility, computeAudience, connectorKey,
   defaultVisibilityForKind, healthIndex, isWidening, listingClaimAllowed, noticeTargets, normalizeListing, orderCandidates, planUnit, retryDelayMs,
   splitOverreach, unitAccess, visibilityChangeError,
   type AudienceUnit, type PlanCandidate, type PlanHealth, type PlanUnit,
@@ -406,6 +406,13 @@ test("PC8 «나만» 단위 — 주인이 AI 계정 후보가 아니면(ai:false
   const owner: PlanCandidate = { ...cand("b", 20), ai: false };
   const p = plan(unit({ visibility: "me", owner: "b", candidates: [cand("a", 10), owner] }));
   assert.equal(p.assignee, null); assert.equal(p.reason, "no_viewer");
+});
+test("PC10 토큰 수집기 단위의 첫 공개범위 — 기본은 모두 · 메일함·DM 만 나만 · 비공개 채널만 볼 수 있는 사람만", () => {
+  for (const k of ["channel", "repo", "project", "team", "folder", "file", "page", "database", "other"]) assert.equal(collectorDefaultVisibility(k), "all", k);
+  for (const k of ["mailbox", "dm", "group_dm", "label"]) assert.equal(collectorDefaultVisibility(k), "me", k);
+  assert.equal(collectorDefaultVisibility("private_channel"), "viewers");
+  //  AI 계정 목록의 첫 제안은 종전 그대로다(사람이 수집 전에 단위마다 검토하는 길).
+  assert.equal(defaultVisibilityForKind("repo"), "viewers");
 });
 test("PC9 자격이 없어진 수집기도 끊김이다 — 주인이 연결을 지웠을 때 커넥터·토큰 출처 해소가 쓰는 문장", () => {
   for (const t of [

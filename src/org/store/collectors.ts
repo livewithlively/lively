@@ -66,6 +66,15 @@ export function findMemberCollector<C extends Pick<CollectorView, "preset_key" |
     ?? family.find((c) => c.instance_key === `${instance}:${memberId}`);
 }
 
+/**
+ * (#5999) 토글이 수집기를 저장할 때 «단위 관리» 표시를 어떻게 줄지(순수).
+ *  **새로 만들 때만** 단위 관리 수집기로 만든다. 이미 있던 수집기는 다시 켜도 표시를 건드리지 않는다(빈 객체 = 지금 값 유지) —
+ *  잘 돌던 워크스페이스의 수집기가 배포나 다시 켜기만으로 새 방식(맡은 단위만 읽기 · 단위 공개범위)으로 넘어가면 안 된다.
+ */
+export function unitManagedOnSave(existing: unknown, wanted = true): { unit_managed?: true } {
+  return wanted && !existing ? { unit_managed: true } : {};
+}
+
 /** 수집기의 자동 싱크 크론 잡 id — 인스턴스마다 하나. 구 `sync-<system>` 과 네임스페이스가 갈린다. */
 export function collectorJobId(id: number): string {
   return `collector-${id}`;

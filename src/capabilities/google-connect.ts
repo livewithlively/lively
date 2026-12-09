@@ -12,7 +12,7 @@
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
-import { findMemberCollector, listCollectors, upsertCollector } from "../org/store/collectors.js";
+import { findMemberCollector, listCollectors, unitManagedOnSave, upsertCollector } from "../org/store/collectors.js";
 import { getMemberSecret, memberOwner } from "../org/credentials/member-secret-store.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS, GOOGLE_DEFAULT_SERVICES, googleConsentTier, consumesUnverifiedUserCap, googleOfferedServices, isGoogleServiceOffered, googleScopeCovers, GOOGLE_SERVICE_SCOPES, type GoogleService } from "../org/credentials/google-oauth.js";
 import { startGoogleConsent, completeGoogleInstall, googleReady } from "../org/credentials/oauth-broker.js";
@@ -250,7 +250,8 @@ const orgGoogleCollectSet: Capability = {
       //  갈아끼우면 드라이브는 앞사람만 보던 폴더가 빠지고, 메일은 모으는 메일함이 통째로 바뀐다. 메일함은 «나만» 단위로 주인에게만 열린다.
       await upsertCollector({
         id: inst?.id, preset_key: c.preset, instance_key: `${c.instance}:${actor}`,
-        label: inst?.label ?? `${c.label.replace(/팀 /, "")} (${actor})`, enabled: true, unit_managed: true,
+        label: inst?.label ?? `${c.label.replace(/팀 /, "")} (${actor})`, enabled: true,
+        ...unitManagedOnSave(inst),   // 새로 만들 때만 — 이미 돌던 수집기는 종전 방식 그대로 둔다
         config: { ...(inst?.config ?? {}), token_source: `member:${actor}` },
         note: inst?.note ?? "[자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 Google 연결로 돕니다(#1881). Client ID/Secret/Refresh Token 칸은 비워 두세요.",
       }, actor, source);

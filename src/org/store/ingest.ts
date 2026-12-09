@@ -133,6 +133,8 @@ export interface DistillerUpsertInput {
   exclude_authors?: string[] | string | null;
   exclude_bots?: boolean;
   min_chars?: number;
+  /** (#5999) 자료의 공개범위로 거른다 — "open" | "members" · null·빈 값 = 가리지 않음. */
+  match_visibility?: string | null;
   lookback_days?: number | null;
   criteria_md?: string | null;
   format_md?: string | null;
@@ -163,6 +165,12 @@ export function normList(v: string[] | string | null | undefined): string[] | nu
   const out = arr.map((s) => String(s).trim().replace(/^#/, "")).filter(Boolean);   // 슬랙 '#채널' 붙여넣기 흡수
   return out.length ? out : null;
 }
+/** (#5999) 증류기의 공개범위 필터 — "open" | "members" 만 받는다. 그 밖(빈 값 · 모르는 값)은 «가리지 않음»(null). */
+export function normMatchVisibility(v: unknown): "open" | "members" | null {
+  const s = String(v ?? "").trim().toLowerCase();
+  return s === "open" || s === "members" ? s : null;
+}
+
 export function normText(v: string | null | undefined): string | null {
   if (v === undefined || v === null) return null;
   const s = String(v).trim();
@@ -172,7 +180,7 @@ const DKEY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 const D_SEL = `id, key, label, enabled, priority,
   match_kinds, match_system, include_channels, exclude_channels, include_authors, exclude_authors,
-  exclude_bots, min_chars, lookback_days,
+  exclude_bots, min_chars, lookback_days, match_visibility,
   criteria_md, format_md, target_category, default_type, name_prefix, thread_aware,
   prefilter_level, prefilter_rules, prompt_sections,
   batch_size, batch_max_msgs, mode, session_ref, harness, model, effort, requester,
@@ -353,6 +361,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
     model: pick("model", normText(input.model)),
     effort: pick("effort", normText(input.effort)),
     requester: pick("requester", normText(input.requester)),
+    match_visibility: pick("match_visibility", normMatchVisibility(input.match_visibility)),
     note: pick("note", normText(input.note)),
   };
 
@@ -365,7 +374,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
          criteria_md=$15, format_md=$16, target_category=$17, default_type=$18, name_prefix=$19, thread_aware=$20,
          batch_size=$21, mode=$22, session_ref=$23, model=$24, effort=$25, requester=$26, note=$27,
          prefilter_level=$29, prefilter_rules=$30::jsonb, batch_max_msgs=$31, prompt_sections=$32::jsonb,
-         harness=$33,
+         harness=$33, match_visibility=$35,
          --  레인 스위치(enabled)를 **바꿔** 저장했을 때만 자동 정지 표식을 지운다(다시 켰다).
          --   «명시» 로 판정하면 안 된다 — 관리탭 폼은 바꾸지 않은 스위치 값도 늘 함께 보낸다. 스위치를 그대로 둔 저장
          --   (프리셋 재실행·배치 크기 한 줄 수정·폼 저장)이 지우면 자동 정지 레인이 조용히
@@ -380,7 +389,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
        vals.batch_size, vals.mode, vals.session_ref, vals.model, vals.effort, vals.requester, vals.note, actor ?? null,
        vals.prefilter_level, vals.prefilter_rules ? JSON.stringify(vals.prefilter_rules) : null, vals.batch_max_msgs,
        vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness,
-       input.enabled !== undefined && Boolean(input.enabled) !== Boolean(before.enabled)]);
+       input.enabled !== undefined && Boolean(input.enabled) !== Boolean(before.enabled), vals.match_visibility]);
     await audit("org_distiller", String(targetId), "update", before, r.rows[0], actor, source);
     bumpCoverageVersion();
     return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
@@ -392,8 +401,8 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
        exclude_bots, min_chars, lookback_days,
        criteria_md, format_md, target_category, default_type, name_prefix, thread_aware,
        batch_size, mode, session_ref, model, effort, requester, note, created_by, updated_by,
-       prefilter_level, prefilter_rules, batch_max_msgs, prompt_sections, harness)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29::jsonb,$30,$31::jsonb,$32)
+       prefilter_level, prefilter_rules, batch_max_msgs, prompt_sections, harness, match_visibility)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29::jsonb,$30,$31::jsonb,$32,$33)
      RETURNING ${D_SEL}`,
     [vals.key, vals.label, vals.enabled, vals.priority,
      vals.match_kinds, vals.match_system, vals.include_channels, vals.exclude_channels,
@@ -401,7 +410,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
      vals.criteria_md, vals.format_md, vals.target_category, vals.default_type, vals.name_prefix, vals.thread_aware,
      vals.batch_size, vals.mode, vals.session_ref, vals.model, vals.effort, vals.requester, vals.note, actor ?? null,
      vals.prefilter_level, vals.prefilter_rules ? JSON.stringify(vals.prefilter_rules) : null, vals.batch_max_msgs,
-     vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness]);
+     vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness, vals.match_visibility]);
   await audit("org_distiller", String(r.rows[0].id), "insert", null, r.rows[0], actor, source);
   bumpCoverageVersion();
   return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };

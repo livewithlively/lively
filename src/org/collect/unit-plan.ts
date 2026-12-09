@@ -276,6 +276,19 @@ export function defaultVisibilityForKind(kind: string): UnitVisibility {
   return "viewers";
 }
 
+/**
+ * (#5999) 토큰 수집기(인증 하나에 하나)가 올리는 단위의 첫 공개범위 — **기본은 모두**다(상민님 2026-12-10).
+ *  수집기로 모으는 자료는 지금까지 워크스페이스 전원에게 열려 왔고(조직 공개범위 정책이 없으면), 새 구조가 그 기본을 바꾸면 안 된다.
+ *  좁히기는 사람이 단위마다 한다(collect_unit_update · 조직 공개범위 정책). 예외는 한 사람의 것이 분명한 종류뿐이다:
+ *   · 메일함 · DM · 그룹 DM · 라벨 → 나만 · 비공개 채널 → 볼 수 있는 사람만.
+ *  AI 계정(Claude 커넥터) 목록의 첫 제안(defaultVisibilityForKind)과 다르다 — 그쪽은 사람이 수집 전에 단위마다 검토한다.
+ */
+export function collectorDefaultVisibility(kind: string): UnitVisibility {
+  if (ME_KINDS.has(kind)) return "me";
+  if (kind === "private_channel") return "viewers";
+  return "all";
+}
+
 export interface AudiencePolicy {
   visibility: "open" | "members";
   members: Array<{ subject_kind: "member" | "team"; member_id: string }>;

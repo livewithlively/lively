@@ -2,7 +2,7 @@
 //   실행: npm run build && node dist/capabilities/member-collect.test.js
 //  겨누는 고장: ① 자격 없이 켜져 «켜짐인데 0건» ② 범위 없이 켜져 크론이 매 주기 실패 ③ 끄기가 자격 유무에 막힘.
 import assert from "node:assert/strict";
-import { memberCollectPlan, scopeSatisfied, normalizeScopeInput, memberInstanceKey, findMemberCollector } from "./member-collect.js";
+import { memberCollectPlan, scopeSatisfied, normalizeScopeInput, memberInstanceKey, findMemberCollector, unitManagedOnSave } from "./member-collect.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -50,6 +50,11 @@ t("findMemberCollector — 옛 단일 수집기는 지금 주인의 것이다(�
 t("findMemberCollector — 주인 없는 옛 단일 수집기(붙여 넣은 토큰)는 누구의 것도 아니다 · 다른 프리셋·다른 묶음은 안 섞인다", () => {
   const all = [col("lively-member", ""), col("lively-member:kim", "member:kim", "gitlab"), col("lively-memberX:kim", "member:kim")];
   assert.equal(findMemberCollector(all, "github", "lively-member", "kim"), undefined);
+});
+t("unitManagedOnSave — 새로 만드는 수집기만 단위 관리로 · 이미 돌던 수집기는 다시 켜도 종전 방식 그대로(표시를 건드리지 않는다)", () => {
+  assert.deepEqual(unitManagedOnSave(undefined), { unit_managed: true });
+  assert.deepEqual(unitManagedOnSave({ id: 7 }), {}, "기존 워크스페이스의 수집기가 다시 켜기만으로 새 방식으로 넘어가면 수집 범위·공개범위가 바뀐다");
+  assert.deepEqual(unitManagedOnSave(undefined, false), {}, "단위 관리 대상이 아닌 앱(ClickUp · Zotero)은 새로 만들어도 아니다");
 });
 t("findMemberCollector — 연결이 비워진 내 전용 수집기도 내 것이다(다시 켜면 그 수집기를 잇는다)", () => {
   const all = [col("lively-member:kim", "")];
