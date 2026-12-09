@@ -133,4 +133,27 @@ const call = (cap: ReturnType<typeof makeHeadlessLoginCapability>, input: Record
   ok("H9 한 벌 — 화면 REST 와 도구가 같은 서비스");
 }
 
+// ── H10(#5999 결정 8) 이 사람의 승인이 쓰이지 않으면 묻지 않는다 — 걸린 시도도 읽지 않는다(자리를 깨우지 않는다) ──
+{
+  const st = (row: Record<string, unknown>, runner: Record<string, unknown> | null = { member: "boss", name: "보스" }) =>
+    fake({ status: async () => ({ harnesses: [{ key: "claude", connected: false, failure: null, ...row }], runner }) as never });
+  const a = st({ needed: false, need_reason: "runner_covers" });
+  const ra = await call(a.cap, { action: "state" }) as Record<string, unknown>;
+  assert.equal(ra.needed, false); assert.equal(ra.need_reason, "runner_covers"); assert.equal(ra.stored, false); assert.equal(ra.pending, false);
+  assert.match(String(ra.next), /승인은 필요 없습니다.*실행 계정\(보스\).*start 하지 않습니다/, "★ H10 다음 걸음이 승인을 시작하라고 한다");
+  assert.equal(a.calls.stateReads, 0, "★ H10 필요 없는데 걸린 시도를 읽었다(자리를 깨운다)");
+  const b = st({ needed: false, need_reason: "runner_not_ready" });
+  const rb = await call(b.cap, { action: "state" }) as Record<string, unknown>;
+  assert.match(String(rb.next), /이 사람의 승인으로는 풀리지 않습니다.*그 계정의 승인이 없거나/, "H10 실행 계정의 승인이 없으면 그 사람이 해야 한다고 말한다");
+  const c = st({ needed: true, need_reason: "no_runner" });
+  const rc = await call(c.cap, { action: "state" }) as Record<string, unknown>;
+  assert.equal(rc.needed, true); assert.equal(c.calls.stateReads, 1, "필요하면 종전대로 걸린 시도를 읽는다");
+  assert.ok(!/필요 없습니다/.test(String(rc.next)));
+  //  옛 상태(칸 없음)는 종전 그대로 — needed 를 지어내지 않는다.
+  const d = fake();
+  const rd = await call(d.cap, { action: "state" }) as Record<string, unknown>;
+  assert.ok(!("needed" in rd) && d.calls.stateReads === 1);
+  ok("H10 승인이 쓰이지 않는 구성원에게는 묻지 않는다 · 필요하면 종전대로");
+}
+
 console.log(`\n${pass} passed`);
