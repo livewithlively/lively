@@ -1214,7 +1214,7 @@
   "rest": [
    "POST /api/ui/org/collector-presets"
   ],
-  "input_hash": "d4d5431151b320f2"
+  "input_hash": "b0bef97ff61d9bfb"
  },
  {
   "name": "org_collector_preset_remove",

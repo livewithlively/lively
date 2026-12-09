@@ -218,7 +218,7 @@ export { channelSystemOf };
 // tools/call 프록시 — per-member 자격 해소·주입 → 상류 호출 → (옵션) 응답 PII 스크럽 + 주입자격 리터럴 스크럽. 통제는 등록 핸들러(scope)가 선행.
 //  #1226 채널 정책도 여기서 집행한다 — callProxyTool·등록 핸들러가 전부 이 함수를 지나므로 A 어댑터에선 우회로가 없는 유일한 자리.
 //  집행 순서(사전 게이트 → 상류 → 사후 필터)는 channel-enforce 가 정의하고 http_proxy(dynamic-tools)와 **같은 함수**를 쓴다(#1881).
-async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2"): Promise<{ content: unknown[]; isError: boolean }> {
+async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2", opts?: { skipPii?: boolean }): Promise<{ content: unknown[]; isError: boolean }> {
   if (!server.url) throw new Error("proxy url 미설정");
   const effLevel = level ?? server.level; // per-tool 등급 우선(없으면 서버 기본) — 폴백 정책 결정
 
@@ -271,7 +271,7 @@ async function callUpstream(server: McpServerRow, toolName: string, args: Record
       const blk = b as { type?: string; text?: string };
       if (!blk || blk.type !== "text" || typeof blk.text !== "string") return b;
       let text = redactSecrets(blk.text, secrets);
-      if (server.pii_scrub) text = scrubPii(text).text;
+      if (server.pii_scrub && !opts?.skipPii) text = scrubPii(text).text;
       return { ...blk, text };
     });
     return { content, isError: res.isError === true };
@@ -314,6 +314,18 @@ export async function callProxyTool(serverName: string, toolName: string, args: 
   const server = await getMcpServer(serverName);
   if (!server || server.mode !== "proxy") throw new Error(`proxy MCP 서버 없음: ${serverName}`);
   return callUpstream(server, toolName, args, callerId);
+}
+
+/**
+ * (#5999) 수집용 대리 호출 — MCP 수집 드라이버(connectors/generic/mcp-driver.ts)가 부른다.
+ *  callProxyTool 과 같은 길(그 구성원의 연결 · 토큰 갱신 · 채널 정책 · 주입 자격 지우기)이되 **개인정보 가리기는 하지 않는다** —
+ *  세션 도구는 모델에게 가는 글이라 가리지만, 수집은 원문을 자료로 남기는 일이다(다른 수집기도 원문을 남기고 시크릿만 지운다).
+ *  가린 글을 저장하면 같은 문서가 수집 경로에 따라 다른 본문이 된다.
+ */
+export async function callProxyToolForCollect(serverName: string, toolName: string, args: Record<string, unknown>, callerId: string | null): Promise<{ content: unknown[]; isError: boolean }> {
+  const server = await getMcpServer(serverName);
+  if (!server || server.mode !== "proxy") throw new Error(`proxy MCP 서버 없음: ${serverName}`);
+  return callUpstream(server, toolName, args, callerId, undefined, { skipPii: true });
 }
 
 // buildServer 후 호출 — pinned 스냅샷의 툴을 네임스페이스 붙여 /mcp 에 등록. fail-open(실패해도 게이트웨이 동작).
