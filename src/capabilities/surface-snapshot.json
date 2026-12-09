@@ -4885,6 +4885,16 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
+  "name": "org_connect_route_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/connect/route"
+  ],
+  "input_hash": "eda5aed230108fa0"
+ },
+ {
   "name": "app_instance_list",
   "scope": null,
   "mcp": false,

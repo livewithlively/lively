@@ -246,6 +246,11 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS allow_member_ai_connectors BOOLEAN NOT NULL DEFAULT TRUE;
   `);
+  // ── org_runtime_config 확장(#5999 결정 6): 외부 앱의 구성원 토큰 길을 워크스페이스가 정한다 — {앱 키: "app" | "token"}.
+  //  비면 '{}' = 정하지 않음(앱마다 지금 쓸 수 있는 길 중 앞선 것 하나가 보인다). 관리 도구 org_connect_route_set 이 이 칸만 쓴다.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS connect_route_pref JSONB NOT NULL DEFAULT '{}'::jsonb;
+  `);
   // ── org_runtime_config 확장(#4490 앱 v2-11): 작업 컨테이너 상한 — 워크스페이스 동시 · 실행 계정당 동시 · 공용 시트당 동시(#5081) · 대기열 · 대기 상한 · 실행 시간 ·
   //  판 무응답 · 시작 상한. 비면 '{}' = env 시드 → 코드 기본값(org/policies/agent-job-policy.ts — 상민 2026-10-16 동시 2 · 대기 20 · 30분 ·
   //  15/60분 · 90초). 관리자 도구 agent_job_limits_set 이 이 칸만 쓴다(앱 판 상한과 같은 꼴).

@@ -79,14 +79,19 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const want: Record<string, string[]> = {
     slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app"],
-    github: ["app", "token"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
+    github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
+  //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
   const p = { app_ready: true, me_connected: false, collecting: false };
   const ctx = { heldBy: "workspace" as const, canRegister: false, canCollect: true, aiPolicy: "allowed" as const, aiMine: null };
   for (const a of CONNECT_APPS) {
-    const kinds = decideRoutes(routeFactsOf(a, p, ctx)).routes.map((r) => r.kind);
-    assert.deepEqual(kinds, want[a.app], `${a.app} 의 길`);
+    const d = decideRoutes(routeFactsOf(a, p, ctx));
+    assert.deepEqual(d.routes.map((r) => r.kind), want[a.app], `${a.app} 의 길`);
+    assert.ok(d.routes.filter((r) => r.kind !== "ai").length <= 1, `${a.app}: 구성원 토큰 길은 하나만 보인다`);
   }
+  const ghD = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === "github")!, p, ctx));
+  assert.deepEqual(ghD.member_token_kinds, ["app", "token"], "깃허브가 가진 구성원 토큰 길은 둘(관리자가 정할 수 있다)");
+  assert.deepEqual(ghD.hidden.map((r) => r.kind), ["token"]);
   //  구글의 Claude 길은 지메일만 모은다 — 커넥터 앱 키가 gmail 이어야 «내 지메일 커넥터» 를 본다.
   assert.equal(CONNECT_APPS.find((a) => a.app === "google")!.routes.aiApp, "gmail");
   ok("G1 앱마다 길 구성(app · ai · token) — 사양 표와 같다 · 구글 Claude 길 = 지메일");
@@ -96,7 +101,13 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const gh = CONNECT_APPS.find((a) => a.app === "github")!;
   const ctx = { heldBy: "workspace" as const, canRegister: true, canCollect: true, aiPolicy: "allowed" as const, aiMine: null };
-  const st = (p: Parameters<typeof routeFactsOf>[1]) => decideRoutes(routeFactsOf(gh, p, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+  //  길마다의 사실은 보이는 길 + 보이지 않는 길 전부에서 본다(보이는 것은 하나 — 아래 shown).
+  const ORDER = ["app", "ai", "token"];
+  const allOf = (d: ReturnType<typeof decideRoutes>) => [...d.routes, ...d.hidden].sort((x, y) => ORDER.indexOf(x.kind) - ORDER.indexOf(y.kind));
+  const st = (p: Parameters<typeof routeFactsOf>[1]) => allOf(decideRoutes(routeFactsOf(gh, p, ctx))).map((r) => `${r.kind}:${r.state}`);
+  const shown = (p: Parameters<typeof routeFactsOf>[1]) => decideRoutes(routeFactsOf(gh, p, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+  assert.deepEqual(shown({ app_ready: true, me_connected: true, collecting: true, via: { app: false, token: true } }), ["token:collecting"], "★ 보이는 길은 쓰고 있는 길 하나 — 개인 토큰으로 모으는 사람에게 앱 연결을 내밀지 않는다");
+  assert.deepEqual(shown({ app_ready: true, me_connected: false, collecting: false, via: { app: false, token: false } }), ["app:connect"], "아직 연결 전 — 앞선 길(라이블리 앱) 하나");
   assert.deepEqual(st({ app_ready: true, me_connected: true, collecting: true, via: { app: true, token: false } }), ["app:collecting", "token:connect"], "앱으로 연결해 모으는 중");
   assert.deepEqual(st({ app_ready: true, me_connected: true, collecting: true, via: { app: false, token: true } }), ["app:connect", "token:collecting"], "★ 개인 토큰으로 모으는 중이면 토큰 길");
   assert.deepEqual(st({ app_ready: false, me_connected: true, collecting: true, via: { app: false, token: true } }), ["app:register", "token:collecting"], "앱 미등록이면 모으는 길은 토큰");
@@ -118,7 +129,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(githubSlotKindOf([]), null);
   //  모으는 칸이 개인 토큰이면 — 내가 앱으로 연결돼 있어도 «개인 토큰으로 모으는 중».
   const st2 = (via: { app: boolean; token: boolean; collecting?: "app" | "token" | null }, app_ready = true) =>
-    decideRoutes(routeFactsOf(gh, { app_ready, me_connected: true, collecting: true, via }, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+    allOf(decideRoutes(routeFactsOf(gh, { app_ready, me_connected: true, collecting: true, via }, ctx))).map((r) => `${r.kind}:${r.state}`);
   assert.deepEqual(st2({ app: true, token: false, collecting: "token" }), ["app:set_scope", "token:collecting"], "★ 남이 개인 토큰으로 모으는 중");
   assert.deepEqual(st2({ app: false, token: true, collecting: "app" }), ["app:collecting", "token:set_scope"], "남이 앱 연결로 모으는 중");
   ok("G2 깃허브 앱 연결·개인 토큰 — 모으는 길 가르기 · 내 연결 종류(저장 코드의 meta) · 수집기가 쓰는 칸");
