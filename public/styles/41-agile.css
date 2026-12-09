@@ -585,7 +585,7 @@
 .aj-page .aj-retro>.aj-side{grid-area:side;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start}
 @container aj (min-width:1400px){
   .aj-page .aj-retro{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"mine side" "team side";column-gap:28px}
-  .aj-page .aj-retro>.aj-side{display:flex;flex-direction:column}
+  .aj-page .aj-retro>.aj-side{display:flex;flex-direction:column;align-items:stretch}
 }
 .aj-page .aj-c-grid.aj-c3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .aj-page .aj-c-grid.aj-c3>.aj-sec{border-top:0;margin-top:0;padding:22px 26px 10px}

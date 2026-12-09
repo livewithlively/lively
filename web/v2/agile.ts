@@ -344,7 +344,12 @@ function closeDrawer(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLElem
   let carry = live.length > 0;
   const target = next ? `«${next.title}»` : '같은 길이의 새 주기';
   const opt = (on: boolean, label: string): HTMLButtonElement => el('button', { type: 'button', role: 'radio', 'aria-checked': String(on === carry),
-    onclick: () => { carry = on; for (const [v, bt] of opts) bt.setAttribute('aria-checked', String(v === carry)); } }, label) as HTMLButtonElement;
+    onclick: () => { carry = on; for (const [v, bt] of opts) bt.setAttribute('aria-checked', String(v === carry)); hint.textContent = hintText(); } }, label) as HTMLButtonElement;
+  // 고른 쪽에 따라 무슨 일이 생기는지 — 넘기면 다음 주기에 사본이 생기고, 두면 이 주기에 그대로 남는다
+  const hintText = (): string => carry
+    ? `넘기면 여기 항목은 «넘김» 으로 닫히고, ${target}에 같은 일이 «계획» 으로 새로 생겨요. 닫은 뒤에도 [주기 다시 열기] 로 되돌릴 수 있어요.`
+    : '두면 못 끝낸 일은 이 주기에 그대로 남고 다음 주기로는 가지 않아요. 나중에 [주기 다시 열기] 로 이어 갈 수 있어요.';
+  const hint = el('small', {}, '');
   const opts: Array<[boolean, HTMLButtonElement]> = [[true, opt(true, `${target} 로 넘기기`)], [false, opt(false, '이 주기에 두기')]];
   const pick = live.length ? el('div', { class: 'aj-seg', role: 'radiogroup', 'aria-label': '못 끝낸 일' }, opts.map((o) => o[1])) : null;
   const go2 = chipBtn('주기 닫기', (e) => {
@@ -368,7 +373,8 @@ function closeDrawer(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLElem
     el('p', { class: 'aj-pl-say' }, live.length
       ? `이 주기에 아직 못 끝낸 일이 ${live.length}개 있어요(진행 ${live.filter((x) => x.status === 'active').length} · 계획 ${live.filter((x) => x.status === 'planned').length}).`
       : '이 주기에 못 끝낸 일이 없어요.'),
-    pick ? field('못 끝낸 일은', pick, `넘기면 여기 항목은 «넘김» 으로 닫히고, ${target}에 같은 일이 «계획» 으로 새로 생겨요. 닫은 뒤에도 [주기 다시 열기] 로 되돌릴 수 있어요.`) : null)];
+    // label 로 감싸면 글을 눌러도 첫 단추(넘기기)가 눌린다 — div 로 둔다
+    pick ? el('div', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '못 끝낸 일은'), pick, (hint.textContent = hintText(), hint)) : null)];
   if (live.length) body.push(el('div', { class: 'aj-pl-ds' }, el('div', { class: 'aj-pl-rows' }, live.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}` },
     dot(statusTone(x.status)), face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement), el('span', { class: 'aj-pl-rr' }, ITEM_STATUS_LABEL[x.status] ?? x.status))))));
   return drawer(`${cycle.title} 닫기`, close, body, el('span', { class: 'aj-pl-dsub' }, '주기 닫기'), el('div', { class: 'aj-pl-acts' }, go2, chipBtn('그만두기', close)));
