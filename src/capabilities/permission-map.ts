@@ -143,7 +143,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
-    "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "stack_profile_set",
+    "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_connect_route_set", "stack_profile_set",
     "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_app_grant_set",
     "org_app_credentials", "org_app_credential_set", "org_app_credential_remove",   // 앱 자격 — 금고 칸을 한 앱의 서버에 빌려준다
     "org_app_install", "app_edit_policy_set", "app_owner_set", "org_app_remove", "app_data_snapshots", "app_data_restore", "app_archives",
