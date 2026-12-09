@@ -61,8 +61,9 @@ export interface ProjectStorage {
   /** skipHeavy — `node_modules`·git 레포 서브트리에 들어가지 않는다(#4562 터미널 경로 열기의 «뒤쪽만 준 경로» 찾기 — 한 번 클릭에
    *  레포 전체를 걷지 않게). 자료 탭 검색은 종전대로(옵션 없음). */
   search(q: string, limit?: number, opts?: { skipHeavy?: boolean }): Promise<StorageHit[]>;
-  /** 동기화 매니페스트(project-manifest 규칙) */
-  manifest(limit?: number): Promise<Manifest>;
+  /** 동기화 매니페스트(project-manifest 규칙). under(절대경로)를 주면 그 폴더부터 걷고 경로도 그 폴더 기준이다(폴더 내려받기 #6005).
+   *  ⚠ under 는 부르는 쪽이 봉쇄(confined)를 이미 지난 자리여야 한다 — 걷기는 링크를 따라가지 않지만 출발점은 가리지 않는다. */
+  manifest(limit?: number, under?: string): Promise<Manifest>;
   stat(abs: string): Promise<StorageStat | null>;
   /** range(양끝 포함)가 오면 그 구간만 흘린다 — HTTP Range(#5480) */
   readTo(abs: string, dest: Writable, range?: { start: number; end: number } | null): Promise<void>;
@@ -161,7 +162,7 @@ function localStorage(base: string, project: StorageProject | null): ProjectStor
     base, osUser: null, localBase: base, project,
     list: localList,
     search: (q, limit, opts) => localSearch(base, q, limit, !!opts?.skipHeavy),
-    manifest: (limit = MANIFEST_FILE_CAP) => manifestFiles(base, limit),
+    manifest: (limit = MANIFEST_FILE_CAP, under) => manifestFiles(under ?? base, limit),
     async stat(abs) {
       try { const s = await fsp.stat(abs); return { file: s.isFile(), dir: s.isDirectory(), size: s.size, mtime: Math.floor(s.mtimeMs) }; }
       catch { return null; }
@@ -280,8 +281,8 @@ function memberStorage(base: string, osUser: string, localBase: string, project:
     base, osUser, localBase, project,
     list: (abs) => memberNodeJson<StorageEntry[] | null>(osUser, PROJECT_LIST_JS, { dir: abs }),
     search: async (q, limit = 100, opts) => (await memberNodeJson<StorageHit[] | null>(osUser, PROJECT_SEARCH_JS, { base, q, limit, skipHeavy: !!opts?.skipHeavy })) ?? [],
-    manifest: async (limit = MANIFEST_FILE_CAP) =>
-      (await memberNodeJson<Manifest | null>(osUser, PROJECT_MANIFEST_JS, { base, limit })) ?? { files: [], truncated: false },
+    manifest: async (limit = MANIFEST_FILE_CAP, under) =>
+      (await memberNodeJson<Manifest | null>(osUser, PROJECT_MANIFEST_JS, { base: under ?? base, limit })) ?? { files: [], truncated: false },
     async stat(abs) {
       const s = await memberStat(osUser, abs);
       return s ? { file: s.file, dir: s.dir, size: s.size, mtime: s.mtime ?? 0 } : null;
