@@ -97,6 +97,25 @@ test("E1 도구가 오류를 답하면 실패한다", async () => {
   await assert.rejects(() => drain(c.backfill()), /list_issues 오류: rate limited/);
 });
 
+test("E1b 도구가 오류 답으로 인증 실패를 말해도 «MCP 연결이 없습니다» 로 맞춘다", async () => {
+  const c = makeMcpConnector("x", CFG, { token_source: "member:kim" }, { call: async () => ({ content: [{ type: "text", text: "401 Unauthorized: token expired" }], isError: true }) });
+  await assert.rejects(() => drain(c.backfill()), (e: Error) => /MCP 연결이 없습니다/.test(e.message) && collectorAuthFailed(e.message));
+});
+
+test("F5 본문 읽기 상한에 닿으면 실패로 끝낸다 — 조용히 멈추면 못 읽은 항목이 빠진 채 읽은 위치가 앞서 간다", async () => {
+  let lists = 0;
+  const call: McpCallFn = async (_s, tool) => {
+    if (tool === "get_issue") return text({ description: "d" });
+    lists++;
+    return text({ issues: [{ id: `a${lists}` }, { id: `b${lists}` }], next: `c${lists}` });
+  };
+  const c = makeMcpConnector("x", { ...CFG, read: { tool: "get_issue", args: { id: "{item.id}" }, maxReads: 3 } }, { token_source: "member:kim" }, { call });
+  const got: any[] = [];
+  await assert.rejects(async () => { for await (const it of c.backfill()) got.push(it); }, /본문 읽기 상한\(3건\)/);
+  assert.equal(got.length, 3, "상한까지 받은 것은 내보낸다(적재된다)");
+  assert.equal(lists, 2, "상한에 닿은 뒤 목록을 더 넘기지 않는다");
+});
+
 test("E2 연결이 없거나 거절되면 «MCP 연결이 없습니다» — 수집 단위 표가 끊김으로 본다", async () => {
   for (const msg of ["'linear_oauth' OAuth 미연결 — me_oauth_connect 로 먼저 인증하세요.", "Unauthorized", "[HTTP 401] invalid_token"]) {
     const c = makeMcpConnector("x", CFG, { token_source: "member:kim" }, { call: async () => { throw new Error(msg); } });

@@ -259,6 +259,15 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.deepEqual(stalledOf("zotero", Z, "bob"), [], "F4 내 수집기는 멀쩡한데 남의 멈춤이 보인다 — [다시 켜기]가 남의 수집기를 켠다");
   assert.deepEqual(stalledOf("zotero", Z, "alice").map((s) => s.id), [21], "F4 내 멈춘 수집기는 보인다");
   assert.deepEqual(stalledOf("zotero", Z, "ali").map((s) => s.id), [], "F4 접두가 같은 다른 사람과 섞이지 않는다");
+  //  F5(#5999) 사람마다 하나가 되기 전의 옛 단일 수집기(키에 구성원이 없다)도 주인이 있다 — 남의 연결로 도는 멈춤은 내 것이 아니다.
+  const legacy = (owner: string) => [{ ...col(31, "github", "GitHub — 내 저장소의 이슈·PR", stalledJob), config: { token_source: `member:${owner}` } }];
+  assert.deepEqual(stalledOf("github", legacy("alice"), "bob"), [], "F5 남의 연결로 도는 옛 수집기의 멈춤을 내 상태로 말하지 않는다");
+  assert.deepEqual(stalledOf("github", legacy("alice"), "alice").map((s) => s.id), [31], "F5 내 연결로 도는 옛 수집기의 멈춤은 보인다");
+  //   주인이 없는 수집기(봇 · 붙여 넣은 토큰)와 워크스페이스에 하나인 앱(ClickUp)은 누구에게나 보인다.
+  const bot = [{ ...col(32, "slack", "Slack — Lively 봇이 초대된 채널", stalledJob), config: { token_source: "bot" } }];
+  assert.deepEqual(stalledOf("slack", bot, "bob").map((s) => s.id), [32], "F5 봇 수집기의 멈춤은 누구에게나 보인다");
+  const cu = [{ ...col(33, "clickup", "ClickUp", stalledJob), config: { token_source: "member:alice" } }];
+  assert.deepEqual(stalledOf("clickup", cu, "bob").map((s) => s.id), [33], "F5 워크스페이스에 하나인 앱은 누구의 연결이든 보인다");
   ok("F1 앱별 멈춘 수집기 — 그 앱 프리셋만 · 구글 둘 · 꺼진 수집기 제외");
 
   const routes = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === "slack")!,
