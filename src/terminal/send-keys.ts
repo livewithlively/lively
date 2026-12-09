@@ -181,6 +181,13 @@ export const pastesFor = (harness: string | null | undefined): boolean => String
 //   (ANSI 색 코드는 통째로 · 실측) — 그 «검토 후 Enter» 멈춤은 제출 지킴이가 Enter 로 넘긴다. 탭은 붙여넣기에서 공백 넷이 된다.
 // eslint-disable-next-line no-control-regex
 const LEADING_KEY = /^[\x00-\x08\x0e-\x1a\x1c-\x1f\x7f]/;
+//  ★ 맨 앞 키는 **바이트로**(`send-keys -H`) 싣는다 — 글(`-l`)로 실으면 키가 안 먹는다(#6007 원준 2026-12-09 «모델 바꿔도 쓰던 글 보존되던 게 왜 이제 안 돼»).
+//   tmux 가 확장 키를 켜 두었고(`extended-keys on` — 이 맥 ~/.tmux.conf) 앱이 그것을 요청하면(Claude Code 2.1.3xx 는 `Ext 2` — modifyOtherKeys 2)
+//   `-l` 의 제어 글자는 키 이벤트로 다시 짜여 앱이 모르는 꼴로 간다. 실측(tmux 3.6a · Claude Code 2.1.340): `-l \x13` 무반응 →
+//   `/model …` 이 쓰던 글 **뒤에 붙어** 한 메시지로 제출됐다. `-H 13` · `C-s` 는 «draft stashed» → 확인창 Yes → «draft restored».
+//   `-H` 는 바이트를 그대로 넣어 확장 키 모드와 무관하다(붙여넣기 표지도 같은 길 — hexKeys).
+// eslint-disable-next-line no-control-regex
+const LEADING_KEYS = /^[\x00-\x08\x0e-\x1a\x1c-\x1f\x7f]+/;
 /** 글이 키(제어 글자)로 시작하나 — 그런 글은 붙여넣지 않고 친다(위). 넣은 뒤 지키는 자리도 이 글(설정 명령)은 건너뛴다 — 확인창은 따로 본다(#4772). */
 export const startsWithKey = (text: string): boolean => LEADING_KEY.test(oneLineOf(text));
 
@@ -269,10 +276,11 @@ export function sendKeysPlan(id: string, text: string, bin: string, opts: SendKe
   //  붙여넣기 조각 하나(여는 표지 → 글 → 닫는 표지)는 tmux **한 번**에 `;` 로 이어 싣는다(chunkTmuxCommands — 첫 명령의 `-t` 로 라우팅).
   //   따로 부르면 중계에선 호출마다 0.5~1초(드물게 4.8초)라, 표지 사이가 2초를 넘으면 Claude Code 가 붙여넣기를 거기서 끊는다
   //   (2.1.301 키 읽기 — 붙여넣기 중 2초 무입력이면 흘려보냄). 조각끼리는 잇지 않는다: 한 묶음의 글 바이트를 조각 하나(≤2KB)로 묶어 둔다.
+  const lead = oneLine.match(LEADING_KEYS)?.[0] ?? "";
   const keys = !oneLine ? []
-    : opts.paste && !LEADING_KEY.test(oneLine)
+    : opts.paste && !lead
       ? piecesToPaste(withoutPasteMarks(oneLine)).flatMap((piece) => chunkTmuxCommands([hexKeys(id, PASTE_OPEN), ...literalArgv(id, piece), hexKeys(id, PASTE_CLOSE)]))
-      : literalArgv(id, oneLine);
+      : [...(lead ? [hexKeys(id, lead)] : []), ...literalArgv(id, oneLine.slice(lead.length))];   // 맨 앞 키는 바이트로(위 LEADING_KEYS)
   return { oneLine, keys, enter: ["send-keys", "-t", id, "Enter"] };
 }
 
