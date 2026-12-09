@@ -8,7 +8,7 @@
 //   Z4  .mp4(무작위) / .md(반복)               → 수준 0(압축 크기 ≥ 원래) / 눌림(< 절반)
 //   Z5  첫 바이트 전 읽기 실패                  → 그 항목만 skipped · 나머지 정상
 //   Z6  바이트가 나간 뒤 읽기 실패               → 그 오류로 거절(정상 zip 으로 끝내지 않는다)
-//   Z7  받는 쪽이 중간에 닫음                   → ZipAbortedError · 매달리지 않는다
+//   Z7  받는 쪽이 중간에 닫음                   → ZipAbortedError · 매달리지 않는다 · 원본 읽기도 멈춘다
 //   Z8  ZIP64 로컬(경계를 낮춤)                 → 로컬 덧붙임 0x0001 · 24바이트 서술자 · 풀개 OK
 //   Z9  오프셋이 32비트 경계 이상(경계를 낮춤)    → 중앙 zip64 오프셋 · 끝 레코드 64 · 풀개 OK
 //   Z10 개수가 정확히 16비트 경계               → 0xFFFF + 끝 레코드 64 의 실제 개수
@@ -17,6 +17,9 @@
 //   Z13 작다고 걷혔는데 실제로 32비트 경계 이상   → ZipEntryTooLargeError
 //   Z14 느린 받는 쪽(역압) 3MB                  → 끝까지 · 내용 같음
 //   Z15 1980 이전 · NaN 시각                    → 1980-01-01
+//   Z16 2108 이후 시각                          → 2107-12-31 23:59:58 (전체 실패 아님)
+//   Z17 이름 > 65535바이트                      → 그 항목만 빠진다
+//   Z18 skippedNote                            → 빠진 게 있으면 목록 파일 · 없으면 없음
 import { strict as assert } from "node:assert";
 import test, { after } from "node:test";
 import fs from "node:fs";
@@ -38,11 +41,13 @@ const file = (name: string, data: Buffer | string, mtime = Date.UTC(2026, 11, 9,
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
   return {
     name, mtime, size: buf.length,
+    //  pipeTo 계약(store.readTo 와 같다): dest 가 먼저 닫히면 멈추고 끝난다.
     pipeTo: async (dest) => {
       for (let i = 0; i < buf.length; i += chunk) {
-        if (!dest.write(buf.subarray(i, i + chunk))) await new Promise((r) => dest.once("drain", r));
+        if (dest.destroyed) return;
+        if (!dest.write(buf.subarray(i, i + chunk))) await new Promise((r) => { dest.once("drain", r); dest.once("close", r); });
       }
-      dest.end();
+      if (!dest.destroyed) dest.end();
     },
   };
 };
@@ -159,10 +164,18 @@ test("Z7 받는 쪽이 중간에 닫으면 ZipAbortedError 로 끝난다(매달�
     highWaterMark: 1024,
     write(c, _e, cb) { wrote += (c as Buffer).length; if (wrote > 200_000) { cb(); this.destroy(); return; } setTimeout(cb, 1); },
   });
-  let tail = 0;
+  let tail = 0, stopped = false;
   const big: ZipStreamEntry = {
     name: "큰.bin", mtime: 0, size: 5_000_000,
-    pipeTo: async (dest) => { const b = crypto.randomBytes(5_000_000); for (let i = 0; i < b.length; i += 65536) { if (!dest.write(b.subarray(i, i + 65536))) await new Promise((r) => dest.once("drain", r)); tail = i; } dest.end(); },
+    pipeTo: async (dest) => {
+      const b = crypto.randomBytes(5_000_000);
+      for (let i = 0; i < b.length; i += 65536) {
+        if (dest.destroyed) { stopped = true; return; }
+        if (!dest.write(b.subarray(i, i + 65536))) await new Promise((r) => { dest.once("drain", r); dest.once("close", r); });
+        tail = i;
+      }
+      dest.end();
+    },
   };
   const t0 = Date.now();
   await assert.rejects(Promise.race([
@@ -170,9 +183,10 @@ test("Z7 받는 쪽이 중간에 닫으면 ZipAbortedError 로 끝난다(매달�
     new Promise((_, rej) => setTimeout(() => rej(new Error("매달렸다(3초)")), 3000)),
   ]), ZipAbortedError);
   assert.ok(Date.now() - t0 < 3000);
-  //  끊긴 뒤에도 원본은 끝까지 흘려 버린다(멈춘 채 두면 멤버 `cat` 이 매달린다) — 잠깐 뒤 끝까지 읽혔다.
+  //  끊기면 원본을 부순다 — 읽는 쪽은 그걸 보고 멈춘다(20GB 를 끝까지 읽지 않는다, 리뷰 N1). 잠깐 뒤에도 끝까지 가지 않았다.
   await new Promise((r) => setTimeout(r, 300));
-  assert.ok(tail >= 5_000_000 - 65536, `원본 읽기가 끝까지 갔다(${tail})`);
+  assert.ok(stopped, "읽는 쪽이 dest 닫힘을 보고 멈췄다");
+  assert.ok(tail < 5_000_000 - 65536, `원본을 끝까지 읽지 않았다(${tail})`);
 });
 
 /** 로컬 머리들을 차례로 훑어 «이름 → 덧붙임 id 들» (형식 검사용). */
@@ -280,6 +294,42 @@ test("Z15 1980 이전 · NaN 시각은 1980-01-01", () => {
   assert.deepEqual(dosDateTime(Number.NaN), { time: 0, date: (1 << 5) | 1 });
   const d = dosDateTime(Date.UTC(1980, 0, 1, 0, 0, 2));
   assert.deepEqual(d, { time: 1, date: (1 << 5) | 1 }, "경계 — 1980-01-01 00:00:02");
+});
+
+test("Z16 2108년 이후 시각 — 칸 끝(2107-12-31 23:59:58)으로 붙인다 · 폴더 전체가 실패하지 않는다", { skip }, async () => {
+  assert.deepEqual(dosDateTime(Date.UTC(2108, 0, 1)), { time: (23 << 11) | (59 << 5) | 29, date: (127 << 9) | (12 << 5) | 31 });
+  const d = dosDateTime(Date.UTC(2107, 11, 31, 23, 59, 58));
+  assert.deepEqual(d, { time: (23 << 11) | (59 << 5) | 29, date: (127 << 9) | (12 << 5) | 31 }, "경계 — 2107-12-31 23:59:58 그대로");
+  const { buf, r } = await zipOf([file("미래.txt", "미래", Date.UTC(2200, 5, 1)), file("지금.txt", "지금")]);
+  assert.equal(r.files, 2);
+  const z = py(buf);
+  assert.deepEqual(z.entries[0].dt, [2107, 12, 31, 23, 59, 58]);
+  assert.equal(z.bad, null);
+});
+
+test("Z17 이름이 16비트 칸(65535바이트)을 넘는 항목 — 그것만 빠진다", { skip }, async () => {
+  const long = "가".repeat(22_000) + ".txt";   // 66004바이트
+  const { buf, r } = await zipOf([file(long, "x"), file("멀쩡.txt", "멀쩡")]);
+  assert.equal(r.files, 1);
+  assert.equal(r.skipped.length, 1);
+  assert.match(r.skipped[0], /이름이 너무 깁니다/);
+  assert.deepEqual(py(buf).entries.map((e) => e.name), ["멀쩡.txt"]);
+});
+
+test("Z18 빠진 파일 알림(skippedNote) — 빠진 것이 있으면 맨 끝에 목록 · 없으면 안 싣는다", { skip }, async () => {
+  const gone: ZipStreamEntry = { name: "폴더/사라짐.md", mtime: 0, size: 3, pipeTo: async () => { throw new Error("ENOENT"); } };
+  const { buf, r } = await zipOf([file("폴더/있음.md", "있음"), gone], { skippedNote: "_빠진 파일.txt" });
+  assert.deepEqual(r.skipped, ["폴더/사라짐.md"]);
+  const z = py(buf);
+  assert.deepEqual(z.entries.map((e) => e.name), ["폴더/있음.md", "_빠진 파일.txt"]);
+  unzipOk(buf);
+  const p = path.join(TMP, "note.zip");
+  fs.writeFileSync(p, buf);
+  const t = spawnSync("python3", ["-I", "-c", "import zipfile,sys;print(zipfile.ZipFile(sys.argv[1]).read('_빠진 파일.txt').decode('utf8'))", p], { encoding: "utf8" });
+  assert.match(t.stdout, /- 폴더\/사라짐\.md/);
+  //  빠진 것이 없으면 싣지 않는다.
+  const ok = await zipOf([file("a.txt", "a")], { skippedNote: "_빠진 파일.txt" });
+  assert.deepEqual(py(ok.buf).entries.map((e) => e.name), ["a.txt"]);
 });
 
 test("W 받는 쪽 끊김 · 스트림 PassThrough 도 같은 계약(배선)", async () => {
