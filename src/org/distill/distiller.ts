@@ -35,6 +35,8 @@ export interface DistillerRow {
   exclude_authors: string[] | null;
   exclude_bots: boolean;
   min_chars: number;
+  /** (#5999) 자료의 공개범위로 거른다 — null = 가리지 않음 · open = 모두에게 열린 자료만 · members = 잠긴 자료만. */
+  match_visibility?: "open" | "members" | null;
   lookback_days: number | null;
   // ② 기준 ③ 형식
   criteria_md: string | null;
@@ -65,7 +67,7 @@ export interface DistillerRow {
 
 export const DISTILLER_SEL = `id, key, label, enabled, priority,
   match_kinds, match_system, include_channels, exclude_channels, include_authors, exclude_authors,
-  exclude_bots, min_chars, lookback_days,
+  exclude_bots, min_chars, lookback_days, match_visibility,
   criteria_md, format_md, target_category, default_type, name_prefix, thread_aware,
   prefilter_level, prefilter_rules, prompt_sections,
   batch_size, batch_max_msgs, mode, session_ref, harness, model, effort, requester,
@@ -117,6 +119,10 @@ export function distillerScopeSql(d: DistillerRow, p: Params, alias = "s", owner
   const kinds = nonEmpty(d.match_kinds);
   if (kinds) c.push(`${alias}.kind = ANY(${p.add(kinds)}::text[])`);
   if (d.match_system && d.match_system.trim()) c.push(`${alias}.external_system = ${p.add(d.match_system.trim())}`);
+
+  //  (#5999) 공개범위 — 담당(스코프)의 축이다: «열린 자료만» 레인은 잠긴 자료를 맡지 않고, 그 자료는 다른 레인(그 자료를 볼 수 있는
+  //   실행 계정의 «잠긴 자료만» 레인)이나 방치 폴백으로 간다. 어느 쪽이든 실행 계정이 볼 수 있는 자료 안에서다(조회가 먼저 거른다).
+  if (d.match_visibility === "open" || d.match_visibility === "members") c.push(`${alias}.visibility = ${p.add(d.match_visibility)}`);
 
   const inc = nonEmpty(d.include_channels);
   if (inc) c.push(`${alias}.fields->>'container_name' = ANY(${p.add(inc)}::text[])`);
@@ -1055,6 +1061,8 @@ export function describeScope(d: DistillerRow): string {
   if (incA) parts.push(`작성자 ${incA.join("·")}`);
   const excA = nonEmpty(d.exclude_authors);
   if (excA) parts.push(`제외작성자 ${excA.join("·")}`);
+  if (d.match_visibility === "open") parts.push("모두에게 열린 자료만");
+  if (d.match_visibility === "members") parts.push("잠긴 자료만(실행 계정이 볼 수 있는 것)");
   if (d.exclude_bots) parts.push("봇 제외");
   if (d.min_chars > 0) parts.push(`본문 ${d.min_chars}자 이상`);
   if (d.lookback_days) parts.push(`최근 ${d.lookback_days}일`);

@@ -15,8 +15,8 @@
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
-import { findMemberCollector, listCollectors, upsertCollector, type CollectorView } from "../org/store/collectors.js";
-export { findMemberCollector };
+import { findMemberCollector, listCollectors, unitManagedOnSave, upsertCollector, type CollectorView } from "../org/store/collectors.js";
+export { findMemberCollector, unitManagedOnSave };
 import { getMemberSecret, listMemberSecretsPublic, memberOwner } from "../org/credentials/member-secret-store.js";
 import { resetConnectorConfigCache } from "../connectors/config.js";
 
@@ -264,7 +264,9 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
         config: { ...extra, ...scopeIn, token_source: `member:${actor}` },
         note: inst?.note ?? spec.note,
         ...(interval ? { sync_interval_sec: interval } : {}),
-        ...(spec.unitManaged ? { unit_managed: true } : {}),
+        //  단위 관리 수집기로 만드는 것은 **새로 만들 때만**이다 — 이미 돌던 수집기는 다시 켜도 종전 방식 그대로 둔다
+        //   (잘 돌던 워크스페이스의 수집 범위·공개범위가 배포만으로 바뀌면 안 된다 — 상민님 2026-12-10).
+        ...unitManagedOnSave(inst, !!spec.unitManaged),
       }, actor, source);
       resetConnectorConfigCache();
       if (spec.onEnabled) {

@@ -131,7 +131,8 @@ test("⑳ 자동 정지 표식 — 사람이 스위치를 바꿀 때만 지우�
   assert.match(INGEST, /CASE WHEN \$34::boolean AND jsonb_typeof\(last_summary\)='object' THEN last_summary - 'auto_disabled'/,
     "스위치를 명시하지 않은 저장도 자동 정지 표식을 지운다");
   //  관리탭 폼은 바꾸지 않은 스위치 값도 늘 보낸다 — «명시» 가 아니라 «변경» 이어야 폼 저장 한 번에 표식이 안 지워진다.
-  assert.match(INGEST, /input\.enabled !== undefined && Boolean\(input\.enabled\) !== Boolean\(before\.enabled\)\]\);/,
+  //  (#5999) $34 뒤에 인자가 하나 더 붙었다(match_visibility=$35) — 잠그는 것은 «$34 자리의 식이 스위치 변경» 이지 «마지막 인자» 가 아니다.
+  assert.match(INGEST, /vals\.harness,\s*input\.enabled !== undefined && Boolean\(input\.enabled\) !== Boolean\(before\.enabled\)[,\]]/,
     "표식 삭제 조건($34)이 «스위치 변경» 이 아니다");
   //  실행 기록이 last_summary 를 통째로 덮으면 같은 경쟁 구간에서 표식이 사라진다.
   assert.match(INGEST, /THEN \$3::jsonb \|\| jsonb_build_object\('auto_disabled', last_summary->'auto_disabled', 'auto_disabled_reason', last_summary->'auto_disabled_reason'\)/,

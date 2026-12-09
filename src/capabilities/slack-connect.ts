@@ -14,7 +14,7 @@
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
-import { findMemberCollector, listCollectors, upsertCollector, type CollectorView } from "../org/store/collectors.js";
+import { findMemberCollector, listCollectors, unitManagedOnSave, upsertCollector, type CollectorView } from "../org/store/collectors.js";
 import { isAdmin, canManageWorkspace } from "./principal.js";
 import { getMemberSecret, listSecretsByKindPublic, memberOwner, GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
 import { SLACK_BOT_KIND, buildSlackAppManifest, slackAppCreateUrl, slackManifestProblems } from "../org/credentials/slack-oauth.js";
@@ -142,7 +142,8 @@ const orgSlackCollectSet: Capability = {
     // 공개채널 수집기 — (#5999) 호출자의 것을 만들거나 켠다(구성원마다 하나 · 단위 관리). 남의 수집기를 갈아끼우지 않는다.
     await upsertCollector({
       id: search?.id, preset_key: "slack", instance_key: `${SEARCH_INSTANCE}:${actor}`,
-      label: search?.label ?? `Slack — 공개 채널 (${actor})`, enabled: true, unit_managed: true,
+      label: search?.label ?? `Slack — 공개 채널 (${actor})`, enabled: true,
+      ...unitManagedOnSave(search),   // 새로 만들 때만 — 이미 돌던 수집기는 종전 방식 그대로 둔다
       config: { ...(search?.config ?? {}), token_source: `member:${actor}`, ...(channels === undefined ? {} : { channels }), ...(backfill === undefined ? {} : { backfill_since: backfill }) },
       note: search?.note ?? "[Slack 연결] 토글로 만들어진 수집기 — 켠 사람의 연결로 전 공개채널을 수집합니다(#1881 · #5040 초대 불필요). 토큰 칸은 비워 두세요.",
       ...(interval ? { sync_interval_sec: interval } : {}),

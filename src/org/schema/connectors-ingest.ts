@@ -554,6 +554,11 @@ export async function initIngestPolicyAndDistillers(pool: Pool): Promise<void> {
     --  있어서, 화면에서 만든 증류기·분류기·관리기는 제공자를 고를 수 없었고 model 도 «어느 하네스의 모델인지»
     --  알 수 없는 문자열이었다. model·effort 와 한 묶음이어야 그 셋이 서로를 검증한다.
     ALTER TABLE org_distiller ADD COLUMN IF NOT EXISTS harness TEXT;
+    -- (#5999) 스코프 — 자료의 공개범위로 거른다. NULL = 가리지 않는다(실행 계정이 볼 수 있는 것 전부 — 종전 동작) ·
+    --  'open' = 모두에게 열린 자료만 · 'members' = 잠긴 자료만(볼 수 있는 사람이 정해진 자료 — 실행 계정이 볼 수 있는 것 안에서).
+    --  잠긴 자료(개인 메일함 · 좁힌 저장소)를 그 자료를 볼 수 있는 사람의 계정으로 따로 증류하는 레인을 세울 수 있게 한다.
+    ALTER TABLE org_distiller ADD COLUMN IF NOT EXISTS match_visibility TEXT;
+    ${ensureCheck("org_distiller", { org_distiller_match_visibility_chk: "match_visibility IS NULL OR match_visibility IN ('open','members')" })}
     ${ensureCheck("org_distiller", { org_distiller_prefilter_chk: "prefilter_level BETWEEN 0 AND 100" })}
   `);
 }

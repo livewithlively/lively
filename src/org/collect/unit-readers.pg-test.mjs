@@ -114,8 +114,8 @@ try {
     const rb = await listB([repo("org/x"), repo("org/z")], { complete: true });
     const x = await unitBy("org/x"), y = await unitBy("org/y"), z = await unitBy("org/z");
     const vx = await viewers(x.id), vy = await viewers(y.id), vz = await viewers(z.id);
-    chk("R1 두 구성원 토큰이 겹치는 그릇을 훑으면 단위 셋 · 수집 중 · 수집기 경로 · 종류별 첫 공개범위(저장소 = 볼 수 있는 사람만)",
-      ra.created === 2 && rb.created === 1 && [x, y, z].every((u) => u.state === "active" && u.route === "lively_collector" && u.visibility === "viewers"),
+    chk("R1 두 구성원 토큰이 겹치는 그릇을 훑으면 단위 셋 · 수집 중 · 수집기 경로 · 첫 공개범위는 «모두»(수집기 자료의 종전 기본 그대로)",
+      ra.created === 2 && rb.created === 1 && [x, y, z].every((u) => u.state === "active" && u.route === "lively_collector" && u.visibility === "all"),
       JSON.stringify({ ra, rb, x: { s: x?.state, r: x?.route, v: x?.visibility } }));
     chk("R1b 후보 줄 — X 는 두 수집기 · Y 는 A 수집기 · Z 는 B 수집기",
       JSON.stringify(await readerIds(x.id)) === JSON.stringify([colA, colB].sort((p, q) => p - q))
@@ -127,6 +127,18 @@ try {
       JSON.stringify({ vx, vy, vz }));
     const lst = (await itemsPool.query(`SELECT unit_listed_at FROM org_collector WHERE id=$1`, [colA])).rows[0];
     chk("R1d 목록을 올린 수집기로 적힌다(unit_listed_at)", lst.unit_listed_at != null);
+  }
+
+  // ── R0 기본은 «모두» — 좁히지 않은 단위의 자료는 잠기지 않는다 · 사람이 좁힌 단위만 잠긴다 ──
+  {
+    const hook = readers.makeCollectorSourceLinker({ collector_id: colA, member: A });
+    await mirrorWith(hook, "github", [ghItem("org/x", 900)]);
+    const r = await srcRow("github", HOST, "org/x#900");
+    chk("R0 좁히지 않은 저장소 단위의 새 자료는 열려 있다 — 그 그릇을 못 보는 구성원(C)도 본다(수집기 자료의 종전 기본)",
+      r[0]?.visibility === "open" && (await audience(r[0].id)).length === 0 && (await canSeeSource(r[0].id, C)), JSON.stringify({ r }));
+    //  아래 R5~R7·R18 은 «사람이 그 단위를 볼 수 있는 사람만 으로 좁힌 뒤» 의 동작을 본다.
+    await itemsPool.query(`UPDATE collect_unit SET visibility='viewers', updated_by=$2 WHERE app='github' AND instance=$1 AND ref = ANY($3::text[])`,
+      [HOST, A, ["org/x", "org/y", "org/z"]]);
   }
 
   // ── R2 ──
@@ -285,6 +297,24 @@ try {
     const w3 = await who();
     await itemsPool.query(`DELETE FROM connector_run WHERE collector_id=$1`, [colB]);
     chk("R15b 주인이 연결을 지워 «연결이 없습니다» 로 끝난 수집기도 끊김이다", w3 === colA, JSON.stringify({ w3 }));
+  }
+
+  // ── R19 사람이 손대지 않은 옛 이관 단위는 «모두» 로 다시 정한다 — 사람이 정한 단위 · 이미 잠긴 자료가 있는 단위는 그대로 ──
+  {
+    const mk = async (ref, by) => Number((await itemsPool.query(
+      `INSERT INTO collect_unit(app, instance, ref, kind, name, route, state, visibility, updated_by)
+       VALUES('github',$1,$2,'repo',$2,'lively_collector','active','viewers',$3) RETURNING id`, [HOST, ref, by])).rows[0].id);
+    const old = await mk("org/old", "system:collect-unit-migrate");        // 옛 이관이 종류별 첫 제안으로 적어 둔 채 그대로
+    const human = await mk("org/human", A);                                  // 사람이 «볼 수 있는 사람만» 으로 정했다
+    const locked = await mk("org/locked", "system:collect-unit-migrate");  // 손대지 않았지만 이 단위가 잠근 자료가 이미 있다
+    const seed = await srcRow("github", HOST, "org/x#900");
+    await itemsPool.query(`INSERT INTO collect_unit_source(unit_id, source_id, audience) VALUES($1,$2,true)`, [locked, seed[0].id]);
+    await listA([repo("org/y"), repo("org/s1"), repo("org/s2"), repo("org/old"), repo("org/human"), repo("org/locked")], { complete: true, also_visible: ["org/x"] });
+    const v = async (id) => (await itemsPool.query(`SELECT visibility FROM collect_unit WHERE id=$1`, [id])).rows[0].visibility;
+    chk("R19 손대지 않은 옛 이관 단위만 «모두» 로 — 잘 돌던 워크스페이스에서 새 자료가 갑자기 잠기지 않는다 · 사람이 정한 값과 이미 잠긴 자료는 건드리지 않는다",
+      (await v(old)) === "all" && (await v(human)) === "viewers" && (await v(locked)) === "viewers",
+      JSON.stringify({ old: await v(old), human: await v(human), locked: await v(locked) }));
+    await itemsPool.query(`DELETE FROM collect_unit_source WHERE unit_id=$1`, [locked]);
   }
 
   // ── R16 훅이 실패하면 자료를 넣지 않는다(닫는 쪽) ──

@@ -200,6 +200,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       exclude_authors: z.union([z.array(z.string()), z.string()]).nullable().optional(),
       exclude_bots: z.boolean().optional().describe("봇 메시지 제외(기본 true)."),
       min_chars: z.number().optional().describe("본문 최소 길이 — 한 줄 잡담 컷."),
+      match_visibility: z.enum(["open", "members"]).nullable().optional().describe("자료의 공개범위로 거른다 — open = 모두에게 열린 자료만 · members = 잠긴 자료만(볼 수 있는 사람이 정해진 자료) · null = 가리지 않음(기본). 잠긴 자료는 실행 계정(requester)이 볼 수 있는 것만 읽힌다 — 개인 메일함·좁힌 저장소를 증류하려면 그 자료를 볼 수 있는 사람을 requester 로 정한 레인을 따로 둔다."),
       lookback_days: z.number().nullable().optional().describe("최근 N일만. 비우면 전체(백필)."),
       criteria_md: z.string().nullable().optional(),
       format_md: z.string().nullable().optional(),

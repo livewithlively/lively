@@ -1254,7 +1254,7 @@
   "rest": [
    "POST /api/ui/org/distillers"
   ],
-  "input_hash": "956e70dc90f98370"
+  "input_hash": "87c86c26dc67641f"
  },
  {
   "name": "org_distiller_remove",

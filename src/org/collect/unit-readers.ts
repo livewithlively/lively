@@ -26,7 +26,7 @@ import { normalizeExternalInstance } from "../ingest/external-identity.js";
 import {
   CONTAINER_KIND, UnitError, applySourceAudience, loadUnits, normalizeAppKey, planUnits, syncUnitAudience,
 } from "./unit-store.js";
-import { MAIL_APPS, canonicalCoord, defaultVisibilityForKind, normalizeListing, type UnitKind } from "./unit-plan.js";
+import { MAIL_APPS, canonicalCoord, collectorDefaultVisibility, normalizeListing, type UnitKind } from "./unit-plan.js";
 
 export interface CollectorListingInput {
   collector_id: number;
@@ -58,10 +58,22 @@ export interface CollectorListingResult {
 const LISTING_ACTOR = "system:collector-listing";
 
 /**
+ * 사람이 손대지 않은 옛 수집기 단위 — 이관(syncCollectorUnits)이 종류별 첫 제안으로 «볼 수 있는 사람만» 을 적어 둔 채 그대로인 것.
+ *  그 값은 지금까지 수집기 자료에 쓰인 적이 없다(수집기 자료는 수집기 쪽 정책 — 기본 열림). 새 구조가 그 값을 그대로 쓰면
+ *  잘 돌던 워크스페이스에서 새로 모이는 자료가 갑자기 잠긴다. 그래서 이 단위는 토큰 수집기의 기본(모두)으로 다시 정한다.
+ *  ⚠ 이 단위가 공개범위를 정하는 자료가 하나라도 있으면(수집기가 끊겨 구성원 AI 계정이 이어 모은 자료) 건드리지 않는다 —
+ *   넓히면 이미 잠겨 있던 자료가 소급해 열린다. 사람이 정한 단위(updated_by 가 사람)도 건드리지 않는다.
+ */
+const UNTOUCHED = `(collect_unit.route IN ('lively_collector','liv_direct') AND collect_unit.visibility = 'viewers'
+  AND collect_unit.updated_by LIKE 'system:%'
+  AND NOT EXISTS (SELECT 1 FROM collect_unit_source us WHERE us.unit_id = collect_unit.id AND us.audience))`;
+
+/**
  * 수집기 한 대가 제 토큰으로 본 «무엇이 있나» 를 표에 반영한다(멱등).
  *  · 새 단위는 곧바로 «수집 중(active)» · 수집기 경로로 생긴다 — 연결하고 켠 것이 곧 «보이는 것을 모은다» 는 뜻이다.
  *    사람이 «모으지 않기(excluded)» 로 둔 단위는 그대로 둔다. AI 계정 목록이 먼저 올려 둔 후보 단위는 수집 중으로 올린다(수집기 1순위).
- *  · 공개범위는 처음 생길 때만 종류별 첫 제안이다(공개 채널 = 모두 · 메일함 = 나만 · 그 밖 = 볼 수 있는 사람만). 이미 있는 단위는 그대로.
+ *  · 공개범위는 처음 생길 때만 정한다 — **기본은 모두**(unit-plan.collectorDefaultVisibility: 메일함·DM 만 나만 · 비공개 채널만
+ *    볼 수 있는 사람만). 이미 있는 단위는 그대로 — 사람이 손대지 않은 옛 이관 단위만 같은 기본으로 다시 정한다(UNTOUCHED).
  *  · 수집기는 그 단위의 인증 후보 줄에 선다(확인됨). 구성원 토큰이면 주인이 확인된 볼 수 있는 사람이 된다.
  *  · complete 면 목록에 없는 단위에서 이 수집기를 빼고, 주인이 수집기로만 확인됐던 단위에서는 주인도 뺀다(더는 못 본다).
  */
@@ -88,7 +100,7 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
       await client.query("BEGIN");
       for (const it of items) {
         const kind: UnitKind = MAIL_APPS.has(app) ? "mailbox" : it.kind;
-        const first = defaultVisibilityForKind(kind);
+        const first = collectorDefaultVisibility(kind);
         const vis = first === "me" && !member ? "viewers" : first;
         const up = await client.query(
           `INSERT INTO collect_unit(app, instance, ref, kind, name, route, collector_id, state, visibility, owner_member, updated_by)
@@ -98,7 +110,9 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
               collector_id = COALESCE(collect_unit.collector_id, EXCLUDED.collector_id),
               state = CASE WHEN collect_unit.state = 'candidate' THEN 'active' ELSE collect_unit.state END,
               name = COALESCE(collect_unit.name, EXCLUDED.name),
-              kind = CASE WHEN collect_unit.kind = 'other' THEN EXCLUDED.kind ELSE collect_unit.kind END
+              kind = CASE WHEN collect_unit.kind = 'other' THEN EXCLUDED.kind ELSE collect_unit.kind END,
+              visibility = CASE WHEN ${UNTOUCHED} THEN EXCLUDED.visibility ELSE collect_unit.visibility END,
+              owner_member = CASE WHEN ${UNTOUCHED} THEN EXCLUDED.owner_member ELSE collect_unit.owner_member END
            RETURNING id, (xmax = 0) AS created`,
           [app, instance, it.ref, kind, it.name, collectorId, vis, vis === "me" ? member : null, LISTING_ACTOR]);
         const id = Number(up.rows[0].id);
