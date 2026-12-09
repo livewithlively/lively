@@ -149,7 +149,14 @@ export function makeMcpConnector(
       }
       throw new Error(`${cfg.server} MCP ${c.tool} 호출 실패: ${msg.slice(0, 300)}`);
     }
-    if (res.isError) throw new Error(`${cfg.server} MCP ${c.tool} 오류: ${errText(res.content) || "(본문 없음)"}`);
+    if (res.isError) {
+      const body = errText(res.content);
+      //  도구가 오류 답으로 인증 실패를 말하는 서버도 있다 — 던져진 예외와 같은 문장으로 맞춘다(끊김 판정).
+      if (/\bunauthori[sz]ed\b|invalid[_ ]token|token (has )?expired|\b401\b/i.test(body)) {
+        throw new Error(`${caller} 의 ${cfg.server} MCP 연결이 없습니다 — [외부 앱 연결]에서 다시 연결하세요 (${body.slice(0, 200)})`);
+      }
+      throw new Error(`${cfg.server} MCP ${c.tool} 오류: ${body || "(본문 없음)"}`);
+    }
     return parseToolResult(res.content);
   };
 
@@ -175,7 +182,11 @@ export function makeMcpConnector(
         for (const row of rows) {
           let item: unknown = row;
           if (cfg.read?.tool) {
-            if (reads >= maxReads) { logger.warn({ system, maxReads }, "MCP 수집: 본문 읽기 상한에 닿았다 — 남은 항목은 다음 실행에"); break; }
+            //  상한에 닿으면 **실패로 끝낸다**(리니어 커넥터의 한 실행 상한과 같은 규칙) — 조용히 멈추면 읽은 위치가 앞서 가
+            //   못 읽은 항목(목록이 최신순이면 더 오래된 것)이 영영 빠진다. 받은 것은 적재되고 읽은 위치는 묶인다.
+            if (reads >= maxReads) {
+              throw new Error(`${cfg.server} MCP: 한 실행의 본문 읽기 상한(${maxReads}건)을 넘습니다 — 범위를 좁히거나 read.maxReads 를 올리세요`);
+            }
             reads++;
             const detail = await invoke(cfg.read, { since, cursor, item: row }, caller);
             item = { ...(row && typeof row === "object" ? row as Record<string, unknown> : { value: row }), _read: detail };

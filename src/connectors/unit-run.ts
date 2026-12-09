@@ -39,8 +39,8 @@ export async function beginUnitRun(o: {
   cursorIso?: string | null;
 }): Promise<UnitRun> {
   const row = (await itemsPool.query(
-    `SELECT unit_managed, unit_listed_at, config FROM org_collector WHERE id=$1`, [o.collectorId])).rows[0] as
-    { unit_managed?: boolean; unit_listed_at?: unknown; config?: Record<string, unknown> | null } | undefined;
+    `SELECT unit_managed, unit_read_at, config FROM org_collector WHERE id=$1`, [o.collectorId])).rows[0] as
+    { unit_managed?: boolean; unit_read_at?: unknown; config?: Record<string, unknown> | null } | undefined;
   if (!row) return NOOP;
   const managed = row.unit_managed === true;
   const ts = String(row.config?.token_source ?? "");
@@ -93,10 +93,11 @@ export async function beginUnitRun(o: {
       });
       let assigned = (await collectorAssignedUnits(o.collectorId))
         .filter((u) => u.app === o.system && u.instance === listing.instance);
-      //  단위 관리로 처음 바뀐 실행(목록을 올린 적이 없었고 읽은 위치는 있다) — 이 수집기는 그동안 제 범위를 통째로 읽어 왔다.
+      //  단위 관리로 넘어온 뒤 아직 한 번도 성공하지 못한 실행(읽은 위치는 있다) — 이 수집기는 그동안 제 범위를 통째로 읽어 왔다.
+      //   «성공한 적 없음»(unit_read_at) 으로 가른다 — 넘어오는 실행이 중간에 실패해도 다음 실행이 같은 처리를 다시 한다(리뷰 N5).
       //   그 그릇들을 «새로 맡은 단위» 로 보면 전부 처음부터 다시 읽는다. 이미 자료가 모인 그릇은 이 수집기가 읽은 위치까지
       //   읽은 것으로 적는다(자료가 하나도 없는 그릇만 처음부터 읽는다 — 그건 싸다).
-      if (row.unit_listed_at == null && o.cursorIso && !o.full) {
+      if (row.unit_read_at == null && o.cursorIso && !o.full) {
         const fresh = assigned.filter((u) => !u.mine);
         if (fresh.length) {
           const have = new Set((await itemsPool.query(
@@ -105,7 +106,7 @@ export async function beginUnitRun(o: {
               GROUP BY 1`, [o.system, listing.instance, fresh.map((u) => u.ref)])).rows.map((r: { ref: string }) => String(r.ref)));
           const already = fresh.filter((u) => have.has(u.ref));
           if (already.length) {
-            await markCollectorRead(o.collectorId, already.map((u) => u.id), o.cursorIso);
+            await markCollectorRead(o.collectorId, already.map((u) => u.id), o.cursorIso, { stamp: false });
             const ids = new Set(already.map((u) => u.id));
             assigned = assigned.map((u) => (ids.has(u.id) ? { ...u, mine: true } : u));
           }

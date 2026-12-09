@@ -43,7 +43,7 @@ const A = "__ur_pg_a__", B = "__ur_pg_b__", C = "__ur_pg_c__";
 const MEMBERS = [A, B, C];
 const HOST = "pgtest-ur.example";            // 깃허브 인스턴스(호스트) — 이 시험만 쓰는 값
 const TEAM = "T_URPG";                        // 슬랙 팀(인스턴스)
-const KEYS = ["pgtest-ur-gh-a", "pgtest-ur-gh-b", "pgtest-ur-gh-org", "pgtest-ur-gh-legacy", "pgtest-ur-gmail-c", "pgtest-ur-slack-a"];
+const KEYS = ["pgtest-ur-gh-a", "pgtest-ur-gh-b", "pgtest-ur-gh-org", "pgtest-ur-gh-legacy", "pgtest-ur-gmail-c", "pgtest-ur-slack-a", "pgtest-ur-gh-new", "pgtest-ur-gh-org2"];
 const emailOf = (m) => `${m}@urpg.test`;
 
 const mkCollector = async (key, preset, member, o = {}) => Number((await itemsPool.query(
@@ -285,6 +285,62 @@ try {
     const w3 = await who();
     await itemsPool.query(`DELETE FROM connector_run WHERE collector_id=$1`, [colB]);
     chk("R15b 주인이 연결을 지워 «연결이 없습니다» 로 끝난 수집기도 끊김이다", w3 === colA, JSON.stringify({ w3 }));
+  }
+
+  // ── R16 훅이 실패하면 자료를 넣지 않는다(닫는 쪽) ──
+  {
+    //  없는 수집기 id → 단위의 후보 줄을 못 올린다(FK). 삼키고 자료만 넣으면 그 글은 정책 도장(열림)대로 태어나 영영 안 닫힌다.
+    const hook = readers.makeCollectorSourceLinker({ collector_id: 2147480000, member: A });
+    let threw = false;
+    try { await mirrorWith(hook, "github", [ghItem("org/never", 1)]); } catch { threw = true; }
+    const rows = await srcRow("github", HOST, "org/never#1");
+    chk("R16 훅이 단위에 잇지 못하면 던지고, 그 항목의 자료 행은 생기지 않는다(열린 채 태어나지 않는다)", threw && rows.length === 0, JSON.stringify({ threw, rows }));
+    const hook2 = readers.makeCollectorSourceLinker({ collector_id: colA, member: A });
+    const noBox = { ...ghItem("org/x", 99), container_ref: undefined, provenance: { category: "vcs", system: "github", instance: HOST, external_id: "nobox#99" } };
+    await mirrorWith(hook2, "github", [noBox]);
+    chk("R16b 그릇이 없는 항목은 잇지 않고 그대로 넣는다(단위가 없는 자료 — 정책 도장대로)", (await srcRow("github", HOST, "nobox#99")).length === 1);
+  }
+
+  // ── R17 담당에서 빠졌다 돌아온 단위는 «내가 읽던 단위» 가 아니다 ──
+  {
+    await listA([repo("org/y"), repo("org/s1"), repo("org/s2")], { complete: true, also_visible: ["org/x"] });
+    const s1 = await unitBy("org/s1"), s2 = await unitBy("org/s2");
+    await readers.markCollectorRead(colA, [s1.id, s2.id], "2026-12-06T00:00:00Z");
+    const m0 = (await readers.collectorAssignedUnits(colA)).filter((u) => u.ref.startsWith("org/s")).map((u) => [u.ref, u.mine]);
+    await itemsPool.query(`UPDATE collect_unit SET state='excluded' WHERE id=$1`, [s1.id]);          // 사람이 s1 을 뺐다
+    await readers.markCollectorRead(colA, [s2.id], "2026-12-08T00:00:00Z");                           // 그 사이 s2 만 읽으며 앞서 갔다
+    await itemsPool.query(`UPDATE collect_unit SET state='active' WHERE id=$1`, [s1.id]);            // s1 을 되돌렸다
+    const m1 = Object.fromEntries((await readers.collectorAssignedUnits(colA)).filter((u) => u.ref.startsWith("org/s")).map((u) => [u.ref, u]));
+    chk("R17 한동안 내 몫이 아니었던 단위는 새로 맡은 단위로 본다 — 수집기의 읽은 위치가 아니라 그 단위의 읽은 위치(빠지기 전)부터 다시 읽는다",
+      JSON.stringify(m0) === JSON.stringify([["org/s1", true], ["org/s2", true]])
+      && m1["org/s1"]?.mine === false && m1["org/s1"]?.read_at === "2026-12-06T00:00:00.000Z" && m1["org/s2"]?.mine === true,
+      JSON.stringify({ m0, s1: m1["org/s1"], s2: m1["org/s2"] }));
+    const n0 = await readers.markCollectorRead(colA, [], "2026-12-09T00:00:00Z");
+    const m2 = (await readers.collectorAssignedUnits(colA)).find((u) => u.ref === "org/s2");
+    chk("R17b 맡은 단위를 하나도 안 적은 실행도 «마지막 성공 실행» 을 옮긴다 — 그 뒤로는 s2 도 그 실행에서 안 읽힌 단위다",
+      n0 === 0 && m2?.mine === false, JSON.stringify({ n0, m2 }));
+    const colN = await mkCollector("pgtest-ur-gh-new", "github", C);
+    await readers.recordCollectorListing({ collector_id: colN, app: "github", instance: HOST, member: C, items: [repo("org/n1")], complete: true, authoritative: true });
+    const n1 = await unitBy("org/n1");
+    await readers.markCollectorRead(colN, [n1.id], "2026-12-01T00:00:00Z", { stamp: false });
+    const stamp = (await itemsPool.query(`SELECT unit_read_at FROM org_collector WHERE id=$1`, [colN])).rows[0].unit_read_at;
+    chk("R17c stamp:false 는 단위만 적고 수집기의 «마지막 성공 실행» 은 옮기지 않는다(단위 관리로 처음 넘어오는 실행)",
+      stamp == null && (await readers.collectorAssignedUnits(colN))[0]?.mine === true, JSON.stringify({ stamp }));
+  }
+
+  // ── R18 누가 먼저 넣었나 — 조직 토큰이 먼저 넣은 자료는 구성원 토큰이 다시 읽어도 좁히지 않는다 ──
+  {
+    const colOrg2 = await mkCollector("pgtest-ur-gh-org2", "github", null, { managed: false });
+    await mirrorWith(readers.makeCollectorSourceLinker({ collector_id: colOrg2, member: null }), "github", [ghItem("org/y", 50)]);
+    await mirrorWith(readers.makeCollectorSourceLinker({ collector_id: colA, member: A }), "github", [ghItem("org/y", 50, "다시 읽음")]);
+    const r = await srcRow("github", HOST, "org/y#50");
+    chk("R18 조직 토큰 수집기가 먼저 넣은 자료는 열린 채 남는다 — 구성원 토큰 수집기가 다시 읽어도 조용히 닫지 않는다",
+      r.length === 1 && r[0].visibility === "open" && (await canSeeSource(r[0].id, C)), JSON.stringify({ r }));
+    await mirrorWith(readers.makeCollectorSourceLinker({ collector_id: colA, member: A }), "github", [ghItem("org/y", 51)]);
+    await mirrorWith(readers.makeCollectorSourceLinker({ collector_id: colOrg2, member: null }), "github", [ghItem("org/y", 51, "조직이 다시 읽음")]);
+    const r2 = await srcRow("github", HOST, "org/y#51");
+    chk("R18b 구성원 토큰 수집기가 먼저 넣은 자료는 단위 공개범위대로 닫히고, 조직 토큰 수집기가 다시 읽어도 그대로다",
+      r2.length === 1 && r2[0].visibility === "members" && !(await canSeeSource(r2[0].id, C)) && (await canSeeSource(r2[0].id, A)), JSON.stringify({ r2 }));
   }
 
   // ── R11 ──

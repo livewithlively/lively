@@ -115,6 +115,10 @@ export async function initCollectorRegistry(pool: Pool): Promise<void> {
     -- (#5999) 이 수집기가 제 토큰으로 «무엇이 보이나» 목록을 마지막으로 올린 때. 한 번이라도 올린 수집기는 그 목록(후보 줄)이
     --  «읽을 수 있는 단위» 의 근거다 — 설정 범위가 비었다고 전부 덮는 것으로 읽지 않는다(봇은 초대된 채널만 읽는다).
     ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_listed_at TIMESTAMPTZ;
+    -- (#5999) 이 수집기가 «맡은 단위를 다 읽었다» 고 마지막으로 적은 실행의 시작 시각. 그 실행이 맡은 단위마다 같은 값이
+    --  collect_unit.read_at 에 적힌다. 단위의 read_at 이 이 값보다 이르면 그 단위는 한동안 이 수집기 몫이 아니었던 것이라
+    --  (그 사이 수집기의 읽은 위치는 다른 단위의 글로 앞서 갔다) 수집기의 읽은 위치가 아니라 단위의 읽은 위치부터 다시 읽는다.
+    ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_read_at TIMESTAMPTZ;
   `);
 }
 

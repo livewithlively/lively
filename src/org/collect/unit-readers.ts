@@ -19,7 +19,6 @@
 //   그래서 조직 토큰 수집기가 넣은 자료는 종전대로 수집기 쪽 정책(조직 공개범위 정책)만 따른다.
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
-import { logger } from "../../log.js";
 import type { RawItem } from "../../items/store.js";
 import type { SourceMirrorHook } from "../../v6/mirror/mirror-source.js";
 import type { WriteCtx } from "../../v6/content-audit.js";
@@ -189,12 +188,21 @@ export async function collectorAssignedUnits(collectorId: number, now = Date.now
   if (!units.length) return [];
   const { plans } = await planUnits(units, itemsPool, now);
   const me = `collector:${collectorId}`;
-  return units.filter((u) => {
+  const assigned = units.filter((u) => {
     const a = plans.get(u.id)?.assignee;
     return a?.kind === "collector" && a.collector_id === collectorId;
-  }).map((u) => ({
+  });
+  //  «내가 읽던 단위» = 마지막으로 읽은 쪽이 나이고, **내 마지막 성공 실행까지** 읽은 단위다. 마지막으로 읽은 쪽이 나여도
+  //   그 뒤 한동안 내 몫이 아니었던 단위(다른 수집기가 맡았다가 한 번도 못 읽고 돌아옴 · 사람이 뺐다가 되돌림 · 범위를 좁혔다 넓힘)는
+  //   읽은 시각이 내 마지막 성공 실행보다 이르다 — 그 사이 내 읽은 위치는 다른 단위의 글로 앞서 갔으므로, 그 위치부터 읽으면
+  //   그 구간이 영영 빠진다(격리 리뷰 2026-12-10 B2). 비교는 DB 에서 한다(JS Date 는 마이크로초를 자른다).
+  const fresh = new Set<number>(assigned.length ? (await itemsPool.query(
+    `SELECT u.id FROM collect_unit u JOIN org_collector c ON c.id = $1
+      WHERE u.id = ANY($2::int[]) AND u.read_by = $3 AND (c.unit_read_at IS NULL OR u.read_at >= c.unit_read_at)`,
+    [collectorId, assigned.map((u) => u.id), me])).rows.map((r: { id: number }) => Number(r.id)) : []);
+  return assigned.map((u) => ({
     id: u.id, app: u.app, instance: u.instance, ref: u.ref, name: u.name, kind: u.kind,
-    read_at: u.read_at, last_item_at: u.last_item_at, mine: u.read_by === me,
+    read_at: u.read_at, last_item_at: u.last_item_at, mine: fresh.has(u.id),
   }));
 }
 
@@ -217,18 +225,31 @@ export function takeoverSince(units: ReadonlyArray<Pick<CollectorUnit, "read_at"
  * 실행이 성공한 뒤 — 맡은 단위 전부에 «이 수집기가 여기까지 읽었다» 를 적는다. readAt = 그 실행이 시작한 시각(그 뒤의 글은 다음 실행 몫).
  *  담당이 그새 바뀐 단위는 적지 않는다(지금 담당만 읽은 위치를 옮긴다 — advanceUnitCursor 와 같은 규칙).
  */
-export async function markCollectorRead(collectorId: number, unitIds: readonly number[], readAt: Date | string): Promise<number> {
+export async function markCollectorRead(
+  collectorId: number, unitIds: readonly number[], readAt: Date | string,
+  /** stamp=false — 수집기의 «마지막 성공 실행» 은 옮기지 않는다(단위 관리로 처음 넘어오는 실행이 이미 읽은 그릇을 적을 때). */
+  opts: { stamp?: boolean } = {},
+): Promise<number> {
   const ids = [...new Set(unitIds)].filter((n) => Number.isInteger(n) && n > 0);
-  if (!ids.length) return 0;
-  const still = new Set((await collectorAssignedUnits(collectorId)).map((u) => u.id));
-  const mine = ids.filter((id) => still.has(id));
-  if (!mine.length) return 0;
-  const r = await itemsPool.query(
-    `UPDATE collect_unit SET
-        read_at = GREATEST(COALESCE(read_at, $2::timestamptz), $2::timestamptz),
-        read_by = $3, updated_at = now()
-      WHERE id = ANY($1::int[])`, [mine, readAt, `collector:${collectorId}`]);
-  return r.rowCount ?? 0;
+  let n = 0;
+  if (ids.length) {
+    const still = new Set((await collectorAssignedUnits(collectorId)).map((u) => u.id));
+    const mine = ids.filter((id) => still.has(id));
+    if (mine.length) {
+      const r = await itemsPool.query(
+        `UPDATE collect_unit SET
+            read_at = GREATEST(COALESCE(read_at, $2::timestamptz), $2::timestamptz),
+            read_by = $3, updated_at = now()
+          WHERE id = ANY($1::int[])`, [mine, readAt, `collector:${collectorId}`]);
+      n = r.rowCount ?? 0;
+    }
+  }
+  //  맡은 단위가 없던 실행도 적는다 — «이 시각까지 내 몫은 다 읽었다» 가 기준이라, 그 뒤 돌아온 단위를 가려낸다.
+  if (opts.stamp !== false) {
+    await itemsPool.query(
+      `UPDATE org_collector SET unit_read_at = GREATEST(COALESCE(unit_read_at, $2::timestamptz), $2::timestamptz) WHERE id = $1`, [collectorId, readAt]);
+  }
+  return n;
 }
 
 export interface CollectorLinkerOpts {
@@ -270,27 +291,32 @@ export function makeCollectorSourceLinker(opts: CollectorLinkerOpts): SourceMirr
   return {
     unitIds: () => [...new Set(cache.values())],
     async before(client: pg.PoolClient, it: RawItem, system: string): Promise<unknown> {
-      try {
-        const app = normalizeAppKey(system);
-        const rawRef = opts.mailbox ? opts.mailbox.ref : it.container_ref;
-        if (rawRef == null || String(rawRef).trim() === "") return null;
-        const coord = canonicalCoord(app, normalizeExternalInstance(it.provenance.instance), rawRef);
-        if (!coord.ref) return null;
+      const app = normalizeAppKey(system);
+      const rawRef = opts.mailbox ? opts.mailbox.ref : it.container_ref;
+      //  그릇이 없는 항목(커넥터가 그릇을 안 준 글)만 잇지 않는다 — 그건 단위가 없는 자료라 정책 도장대로다.
+      if (rawRef == null || String(rawRef).trim() === "") return null;
+      const coord = canonicalCoord(app, normalizeExternalInstance(it.provenance.instance), rawRef);
+      if (!coord.ref) return null;
+      //  ⚠ 여기서부터의 실패는 **던진다**(닫는 쪽 — 격리 리뷰 2026-12-10 B1). 삼키고 자료만 넣으면 그 자료는 정책 도장(기본 열림)대로
+      //   태어나고, 다음 실행은 «이미 있던 자료» 라 잇기만 하고 좁히지 않는다 — 메일함·비공개 그릇의 글이 영영 열린 채 남는다.
+      //   던지면 그 항목의 적재가 통째로 되돌려지고(자료 행이 안 생긴다) 실행은 실패로 끝나 읽은 위치가 묶인다 → 다음 실행이 다시 넣는다.
+      for (let attempt = 0; ; attempt++) {
         const unitId = await ensure(app, coord.instance, coord.ref, it);
-        if (!unitId) return null;
+        if (!unitId) throw new Error(`수집 단위를 만들지 못했습니다(${app} · ${coord.ref})`);
         const row = (await client.query(`SELECT visibility FROM collect_unit WHERE id=$1 FOR SHARE`, [unitId])).rows[0];
-        if (!row) { cache.clear(); return null; }           // 그새 지워진 단위 — 다음 항목에서 다시 만든다
-        return { unitId, visibility: String(row.visibility) } satisfies LinkToken;
-      } catch (e) {
-        //  단위에 못 이어도 자료 적재는 막지 않는다 — 자료는 태어날 때의 정책 도장대로 남고, 다음 실행이 같은 좌표로 다시 잇는다.
-        logger.warn({ collectorId: opts.collector_id, err: (e as Error)?.message }, "[collect-unit] 수집기 자료를 단위에 잇지 못했다 — 정책 도장대로 둔다");
-        return null;
+        if (row) return { unitId, visibility: String(row.visibility) } satisfies LinkToken;
+        cache.clear();                                        // 그새 지워진 단위 — 한 번 다시 만든다
+        if (attempt >= 1) throw new Error(`수집 단위 #${unitId} 가 사라졌습니다(${app} · ${coord.ref})`);
       }
     },
     async after(client: pg.PoolClient, token: unknown, src: { id: number; isInsert: boolean }): Promise<void> {
       const t = token as LinkToken | null;
       if (!t) return;
       //  조직 토큰 수집기 — 잇기만 한다(공개범위는 수집기 쪽 정책).
+      //  ⚠ 그래서 **누가 먼저 넣었나** 로 갈린다: 조직 토큰 수집기(또는 단위 체계 밖의 옛 수집기)가 먼저 넣은 자료는 정책 도장대로
+      //   남고, 나중에 구성원 토큰 수집기가 같은 글을 읽어도 좁히지 않는다(이미 열려 있던 것을 조용히 닫지 않는다 — storeUnitItems 와
+      //   같은 규칙). 구성원 토큰 수집기가 먼저 넣은 자료는 단위 공개범위대로 닫히고, 뒤에 조직 토큰 수집기가 읽어도 그대로다.
+      //   조직 토큰이 읽는 그릇을 좁히려면 조직 공개범위 정책(그 앱·그릇)을 건다 — 정책은 어느 쪽이 넣든 적용된다.
       const owned = !!opts.member && (src.isInsert
         || (await client.query(`SELECT 1 FROM collect_unit_source WHERE source_id=$1 AND audience LIMIT 1`, [src.id])).rows.length > 0);
       await client.query(
