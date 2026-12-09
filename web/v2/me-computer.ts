@@ -8,6 +8,10 @@
 //   · 상태를 주고(state · onChange), 이름 붙은 고정 동작만 받는다(nodeStart · setupApply …). 화면이 명령 · 경로를 정하지 못한다.
 //   · 무언가를 까는 동작(setupApply · kitUpdate)과 이 컴퓨터를 웹에 여는 동작(nodeStart)은 앱이 **네이티브 확인 창**을 띄운다 —
 //     여기서 다시 묻지 않는다(두 번 묻게 된다). 사람이 그만두면 아무 일도 없다.
+//  ★ 웹에서 이 PC 쓰기를 **끄는** 쪽은 앱이 묻지 않는다(좁히는 동작) — 그래도 시험 삼아 눌렀다가 갑자기 꺼지면 당황스럽다(원준 2026-12-09)
+//   → 이 화면이 확인 창을 띄운다. 켜기 · 끄기 동안엔 CLI 가 찍는 글 대신 진행 막대 한 줄을 보인다.
+//  ★ CLI 의 날 글(step "log" — «노드 데몬 해제(LaunchAgent)» · «웹/REST 로 노드 삭제» 같은 터미널용 문구)은 이 화면에 싣지 않는다.
+//   그 글이 필요하면 [기록 보기] 가 있다. 기록 상자에는 설정의 걸음(줄)과 실패 사유만 쌓인다.
 //  판정(머리말에 무엇을 말할까 · 무엇을 미리 고를까)은 lib/computer-rules.ts(순수)에 있다.
 import { api, el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
@@ -43,6 +47,9 @@ export function onOpenComputerSettings(cb: () => void): () => void {
   return sub((v) => { if (v && v.section === 'computer') cb(); });
 }
 
+/** 켜기 · 끄기 진행 막대를 적어도 이만큼은 보인다. */
+const NODE_OP_MIN_MS = 900;
+
 const UPDATE_TEXT: Record<string, string> = {
   ready: '새 버전을 받아 두었습니다. 앱을 다시 시작하면 적용됩니다.',
   staging: '새 버전을 받았습니다. 설치를 준비하는 중입니다.',
@@ -75,6 +82,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   let renaming: string | null = null;        // 이름을 바꾸는 줄
   let menuFor: string | null = null;         // ⋯ 메뉴가 열린 줄
   let running: string | null = null;         // 이 화면이 시작한 작업(앱의 busy 가 오기 전에 버튼을 잠근다)
+  let nodeOp: 'on' | 'off' | null = null;    // 웹에서 이 PC 쓰기를 켜거나 끄는 중 — 토글 아래 진행 막대
+  let nodeErr = '';                          // 그동안 앱이 알려 온 실패 사유(기록 상자 대신 알림으로)
   const log = el('pre', { class: 'v2mc-log', 'aria-live': 'polite', hidden: true }) as HTMLElement;
   const logLines: string[] = [];
   const say = (line: string): void => {
@@ -103,9 +112,46 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   const act = (a: ComputerAction): void => {
     if (!bridge) return;
     if (a === 'setup') void applyTools(cur ? defaultToolPicks(cur) : []);
-    else if (a === 'node-start') void run('웹에서 이 PC 쓰기 켜기', () => bridge.nodeStart());
+    else if (a === 'node-start') void setNode(true);
     else void run('라이블리 도구 업데이트', () => bridge.kitUpdate(), (r) => { show(r.text); if (!r.ok && !r.text) toast('업데이트하지 못했습니다.', true); });
   };
+  /**
+   * 웹에서 이 PC 쓰기 켜기 · 끄기. 끄기 전에 확인을 받는다(켜기는 앱이 네이티브 확인 창으로 묻는다 — 여기서 또 묻지 않는다).
+   *  도는 동안 토글 아래 진행 막대를 보이고, 끝나면 바뀐 상태로 한 줄 알린다. 상태가 안 바뀌고 사유도 없으면(앱 확인 창의 [취소]) 조용히 지나간다.
+   */
+  async function setNode(on: boolean): Promise<void> {
+    if (!bridge || locked()) { paint(); return; }
+    if (!on) {
+      const yes = await confirmDialog({
+        title: '웹에서 이 PC 쓰기를 끌까요?', danger: true, confirmText: '끄기',
+        message: '끄면 다른 컴퓨터에서 이 PC의 AI를 쓸 수 없고, 이 PC에서 돌던 세션에도 웹으로 들어갈 수 없습니다.',
+        note: '다시 켜면 그대로 쓸 수 있습니다.',
+      });
+      if (!yes) { paint(); return; }
+    }
+    nodeOp = on ? 'on' : 'off'; nodeErr = '';
+    const t0 = Date.now();
+    await run(on ? '웹에서 이 PC 쓰기 켜기' : '웹에서 이 PC 쓰기 끄기', async () => {
+      const r = await (on ? bridge.nodeStart() : bridge.nodeStop());
+      //  끄기는 1초도 안 걸린다 — 막대가 번쩍하고 사라지면 무슨 일이 있었는지 모른다. 잠깐은 보이게 둔다.
+      const wait = NODE_OP_MIN_MS - (Date.now() - t0);
+      if (wait > 0) await new Promise((z) => setTimeout(z, wait));
+      return r;
+    }, (r) => { if (!r.ok && r.text) nodeErr = r.text; });
+    nodeOp = null;
+    paint();
+    if (nodeErr) toast(nodeErr, true);
+    else if (cur && cur.node.running === on) toast(on ? '웹에서 이 PC를 쓸 수 있게 켰습니다.' : '웹에서 이 PC 쓰기를 껐습니다.');
+    nodeErr = '';
+  }
+  /** 토글 아래 진행 한 줄 — 이 화면이 켜고 끄는 중이거나, 앱(트레이 메뉴)이 켜고 끄는 중일 때. */
+  function nodeProgressEl(s: ComputerState): HTMLElement | null {
+    const op = nodeOp ?? (s.busy === 'node-start' ? 'on' : s.busy === 'node-stop' ? 'off' : null);
+    if (!op) return null;
+    return el('div', { class: 'v2mc-prog', role: 'status', 'data-node-op': op },
+      el('span', { class: 'v2mc-prog-t', text: op === 'on' ? '켜는 중입니다…' : '끄는 중입니다…' }),
+      el('div', { class: 'v2mc-prog-bar', 'aria-hidden': 'true' }, el('i')));
+  }
   /** 설정 — 넘긴 도구를 (없으면 깔고) 라이블리와 잇는다. 앱이 무엇을 까는지 확인 창으로 한 번 더 묻는다. */
   async function applyTools(tools: string[]): Promise<void> {
     if (!bridge || !cur) return;
@@ -237,7 +283,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
 
     const nodeSec = el('section', { class: 'v2me-sec' },
       toggle('웹에서 이 PC 쓰기', '켜 두면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.', s.node.running,
-        (on) => { if (on) act('node-start'); else void run('웹에서 이 PC 쓰기 끄기', () => bridge!.nodeStop()); }, 'node', true),
+        (on) => { void setNode(on); }, 'node', true),
+      nodeProgressEl(s),
       toggle('컴퓨터를 켤 때 라이블리 앱 자동 시작', '로그인하면 앱이 조용히 떠서 워크스페이스에 이어 둡니다.', s.autolaunch,
         (on) => { void run('자동 시작', () => bridge!.setAutolaunch(on)); }, 'auto'));
 
@@ -282,7 +329,15 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     const offs: Array<() => void> = [];
     const alive = (): boolean => { if (document.contains(node)) return true; offs.splice(0).forEach((f) => { try { f(); } catch (_) { /* noop */ } }); return false; };
     offs.push(bridge.onChange((raw) => { if (!alive()) return; const s = readComputerState(raw); if (s) { cur = s; paint(); } }));
-    offs.push(bridge.onProgress((p) => { if (!alive()) return; const t = (p as { text?: unknown } | null)?.text; if (typeof t === 'string') say(t); }));
+    offs.push(bridge.onProgress((p) => {
+      if (!alive()) return;
+      const o = (p ?? {}) as { step?: unknown; text?: unknown };
+      if (typeof o.text !== 'string') return;
+      //  켜기 · 끄기 중 — 실패 사유만 받아 두고(끝나면 알림) 기록 상자는 건드리지 않는다.
+      if (nodeOp) { if (o.step === 'error') nodeErr = o.text; return; }
+      if (o.step === 'log') return;   // CLI 의 날 글 — 화면에 싣지 않는다(머리말 ★)
+      say(o.text);
+    }));
     void refresh();
   };
   return { node, init };
