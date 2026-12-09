@@ -88,6 +88,32 @@ export function weekDays(monday: string, written: ReadonlySet<string>): string[]
 /** 주기의 기간 한 줄 — «12/7 ~ 12/13». */
 export const periodLabel = (c: Pick<Cycle, 'period'>): string => `${shortDay(c.period[0])} ~ ${shortDay(c.period[1])}`;
 
+// ── 주기 닫기 되돌리기 · 다시 열기 ─────────────────────────────────────────────────────────────────
+/** 닫을 때 못 끝낸 일이 넘어갈 주기 — 서버(plan_cycle_set)와 같은 규칙: 이 주기 끝날보다 뒤에(엄격히) 시작하는 가장 이른 주기. 없으면 null(서버가 같은 길이로 만든다). */
+export function nextCycleOf(cycle: Pick<Cycle, 'period'>, cycles: ReadonlyArray<Cycle>): Cycle | null {
+  let best: Cycle | null = null;
+  for (const c of cycles) if (c.period[0] > cycle.period[1] && (!best || c.period[0] < best.period[0])) best = c; // 자기 자신은 끝날 뒤에 시작할 수 없어 저절로 빠진다
+  return best;
+}
+/** 넘겨받은 쪽 사본 — 다시 열 때 읽어 온 것(plan_item_get). */
+export interface CarriedCopy { id: number; status: string; cycle?: { status: string } | null; projects?: ReadonlyArray<{ id: number }> }
+export interface ReopenStep { orig: number; copy: number; origStatus: string; addToOrig: number[]; removeFromCopy: number[] }
+/** 다시 열 때 할 일 — 넘김인 항목마다 사본이 아직 «계획 · 진행» 이고 그 주기가 열려 있으면 되가져온다(원래 상태: 닫기 직전 것, 모르면 사본의 지금 것).
+ *  사본에 새로 이은 실행은 원래 항목으로 옮기고 사본의 고리는 모두 뗀다. 그 밖의 사본(끝냄 · 버림 · 다시 넘김 · 닫힌 주기 · 못 읽음)은 그대로 둔다(kept). */
+export function reopenPlan(items: ReadonlyArray<Pick<PlanItem, 'id' | 'status' | 'carried_to_id' | 'projects'>>, copies: ReadonlyMap<number, CarriedCopy | null>,
+  prev?: ReadonlyMap<number, string>): { steps: ReopenStep[]; kept: number[] } {
+  const steps: ReopenStep[] = [], kept: number[] = [];
+  for (const x of items) {
+    if (x.status !== 'carried_over' || x.carried_to_id == null) continue;
+    const t = copies.get(x.carried_to_id) ?? null;
+    if (!t || (t.status !== 'planned' && t.status !== 'active') || t.cycle?.status === 'closed') { kept.push(x.id); continue; }
+    const mine = new Set((x.projects ?? []).map((p) => p.id));
+    const theirs = (t.projects ?? []).map((p) => p.id);
+    steps.push({ orig: x.id, copy: t.id, origStatus: prev?.get(x.id) ?? t.status, addToOrig: theirs.filter((id) => !mine.has(id)), removeFromCopy: theirs });
+  }
+  return { steps, kept };
+}
+
 // ── 줄 편집 ───────────────────────────────────────────────────────────────────────────────────
 /** 편집기의 줄 → 저장할 줄. 빈 줄은 뺀다. 맨 앞 줄은 세부 항목이 될 수 없다(윗줄이 없다). */
 export function cleanLines(lines: readonly Line[]): Line[] {

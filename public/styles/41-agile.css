@@ -139,7 +139,7 @@
 .aj-page .aj-prog + .aj-more{margin-left:2px}
 .aj-page .aj-more:hover{background:var(--hover);color:var(--ink)}
 .aj-page .aj-more svg{width:16px;height:16px;fill:currentColor}
-@media (hover:hover) and (pointer:fine){.aj-page .aj-pcard .aj-more,.aj-page .aj-kp .aj-more{opacity:0;transition:opacity .12s}.aj-page .aj-pcard:hover .aj-more,.aj-page .aj-pcard:focus-within .aj-more,.aj-page .aj-pcard.aj-menu-on .aj-more,.aj-page .aj-kp:hover .aj-more,.aj-page .aj-more:focus-visible{opacity:1}}
+@media (hover:hover) and (pointer:fine){.aj-page .aj-pcard .aj-more{opacity:0;transition:opacity .12s}.aj-page .aj-pcard:hover .aj-more,.aj-page .aj-pcard:focus-within .aj-more,.aj-page .aj-pcard.aj-menu-on .aj-more,.aj-page .aj-more:focus-visible{opacity:1}}
 
 /* 목록 — 읽기 */
 .aj-page .aj-ck{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
@@ -255,20 +255,6 @@
 .aj-page .aj-mini:hover{background:var(--mint-bg);color:var(--mint2)}
 .aj-page .aj-mini svg{width:13px;height:13px}
 @media (hover:hover) and (pointer:fine){.aj-page .aj-rv .aj-mini{opacity:0;transition:opacity .12s}.aj-page .aj-rv:hover .aj-mini,.aj-page .aj-rv:focus-within .aj-mini,.aj-page .aj-mini:focus-visible{opacity:1}}
-
-/* 회고 — 팀 보기: Keep · Problem · Try 세 칸 */
-.aj-page .aj-kboard{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:start}
-.aj-page .aj-kcol{padding:20px 22px 22px;border-top-width:4px}
-.aj-page .aj-kcol.aj-K{border-top-color:var(--k)} .aj-page .aj-kcol.aj-P{border-top-color:var(--p)} .aj-page .aj-kcol.aj-T{border-top-color:var(--t)}
-.aj-page .aj-kcol-h{display:flex;align-items:baseline;gap:9px;margin-bottom:6px}
-.aj-page .aj-kcol-h b{font-size:18px;font-weight:800;letter-spacing:-.3px}
-.aj-page .aj-kcol.aj-K .aj-kcol-h b{color:var(--k)} .aj-page .aj-kcol.aj-P .aj-kcol-h b{color:var(--p)} .aj-page .aj-kcol.aj-T .aj-kcol-h b{color:var(--t)}
-.aj-page .aj-kcol-h span{font-size:13px;color:var(--muted)}
-.aj-page .aj-kcol-h em{margin-left:auto;font-style:normal;font-size:13px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
-.aj-page .aj-kp{padding:16px 0 4px;border-top:1px solid var(--line2);margin-top:12px;outline-offset:-2px;border-radius:2px}
-.aj-page .aj-kp-h{display:flex;align-items:center;gap:8px;margin-bottom:12px}
-.aj-page .aj-kp-h .aj-more{margin-left:auto}
-.aj-page .aj-kp .aj-ck-t{font-size:14.5px}
 .aj-page .aj-emptybox{padding:40px 28px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
 .aj-page .aj-emptybox p{margin:0;font-size:15px;color:var(--sub)}
 .aj-page .aj-emptybox .aj-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
@@ -277,14 +263,6 @@
 .aj-page .aj-st .aj-av{width:22px;height:22px}
 .aj-page .aj-st i{font-style:normal;font-weight:700;font-size:12.5px}
 .aj-page .aj-st.aj-ok i{color:var(--mint2)} .aj-page .aj-st.aj-no i{color:var(--faint)}
-
-/* 회고 — 쓰기 */
-.aj-page .aj-kpt{display:flex;flex-direction:column;gap:2px;padding-top:20px;margin-top:18px;border-top:1px solid var(--line2)}
-.aj-page .aj-kpt-h{display:flex;align-items:baseline;gap:10px;min-height:32px;margin-bottom:6px;flex-wrap:wrap}
-.aj-page .aj-kpt-h b{font-size:17px;font-weight:800;letter-spacing:-.2px}
-.aj-page .aj-kpt-h span{font-size:13px;color:var(--muted)}
-.aj-page .aj-kpt-h .aj-chip{margin-left:auto}
-.aj-page .aj-K b{color:var(--k)} .aj-page .aj-P b{color:var(--p)} .aj-page .aj-T b{color:var(--t)}
 .aj-page .aj-skip{padding:12px 16px;font-size:13.5px;color:var(--amber);background:var(--amber-bg);border-radius:var(--r2)}
 .aj-page .aj-tryq{font-size:12.5px;color:var(--muted);font-weight:500}
 .aj-page .aj-tips{margin:20px 0 0;font-size:13.5px;color:var(--muted)}
@@ -294,12 +272,6 @@
 .aj-page .aj-tips b{color:var(--ink);font-weight:700}
 .aj-page .aj-tips .aj-ex{display:block;color:var(--faint)}
 .aj-page .aj-tips b.aj-kpt-c.aj-K{color:var(--k)} .aj-page .aj-tips b.aj-kpt-c.aj-P{color:var(--p)} .aj-page .aj-tips b.aj-kpt-c.aj-T{color:var(--t)}
-.aj-page details.aj-donebox{padding:18px 22px}
-.aj-page details.aj-donebox summary{cursor:pointer;font-size:15px;font-weight:800;list-style:none;display:flex;gap:8px;align-items:center;min-height:28px}
-.aj-page details.aj-donebox summary::-webkit-details-marker{display:none}
-.aj-page details.aj-donebox summary::before{content:"";width:6px;height:6px;border-right:1.7px solid var(--muted);border-bottom:1.7px solid var(--muted);transform:rotate(-45deg);transition:transform .15s;margin:0 4px 0 2px}
-.aj-page details.aj-donebox[open] summary::before{transform:rotate(45deg)}
-.aj-page details.aj-donebox[open] summary{margin-bottom:6px}
 .aj-page .aj-dday{font-size:13px;font-weight:700;color:var(--muted);margin:14px 0 8px}
 
 /* 메뉴 */
@@ -332,7 +304,6 @@
 /* 폭에 따라 */
 @container aj (max-width:1279px){.aj-page .aj-team{grid-template-columns:minmax(0,1fr)}.aj-page .aj-team .aj-side{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}}
 @container aj (max-width:1099px){.aj-page .aj-write{grid-template-columns:minmax(0,1fr)}.aj-page .aj-write .aj-side{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}}
-@container aj (max-width:999px){.aj-page .aj-kboard{grid-template-columns:minmax(0,1fr)}}
 @container aj (max-width:899px){
   .aj-page .aj-scroll{padding:18px 18px calc(40px + var(--ib) + env(safe-area-inset-bottom,0px) + var(--kb,0px))}
   .aj-page .aj-top{padding:0 18px}   /* 탭 글자(−12 + 12)가 본문 18px 줄에 선다 */
@@ -354,7 +325,6 @@
   .aj-page .aj-compose{padding:18px 16px 16px}
   .aj-page .aj-c-title{font-size:20px}
   .aj-page .aj-scard{padding:16px 18px}
-  .aj-page .aj-kcol{padding:16px 18px 18px}
   .aj-page .aj-keys{display:none}
 }
 @container aj (max-width:359px){ .aj-page .aj-seg button{padding:6px 8px} .aj-page #aj-wNow{display:none} }
@@ -435,7 +405,6 @@
 .aj-page .aj-db-t span{font-weight:500;color:var(--faint)}
 .aj-page .aj-db .aj-note{margin-top:14px}
 @media (hover:hover) and (pointer:fine){.aj-page .aj-db .aj-more{opacity:0;transition:opacity .12s}.aj-page .aj-db:hover .aj-more,.aj-page .aj-db:focus-within .aj-more,.aj-page .aj-db.aj-menu-on .aj-more{opacity:1}}
-
 
 @container aj (max-width:599px){
   .aj-page .aj-tl{padding:0 12px 10px}
@@ -606,6 +575,58 @@
 .aj-page .aj-pv-r ul ul{margin:0;list-style:circle}
 .aj-page .aj-pv-r li{margin:1px 0}
 
+/* ══ 회고 — 스크럼과 같은 판 ══
+   내 회고: «오늘 스크럼» 판처럼 칸 머리는 검은 동그라미 글자(K · P · T), 세 칸을 가는 선으로 나눈다.
+   팀 회고: 스크럼 팀 보기(요일별)의 판 그대로 — 칸 머리 줄 · 사람마다 옅은 띠 · 그 아래 세 칸.
+   곁(앞 회고의 Try · 이 주기에 끝낸 일): 넓으면 오른쪽, 좁으면 내 회고 아래 두 칸. */
+.aj-page .aj-retro{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"mine" "side" "team";gap:24px;align-items:start}
+.aj-page #aj-retroMine{grid-area:mine;min-width:0}
+.aj-page #aj-retroTeam{grid-area:team;min-width:0}
+.aj-page .aj-retro>.aj-side{grid-area:side;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start}
+@container aj (min-width:1400px){
+  .aj-page .aj-retro{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"mine side" "team side";column-gap:28px}
+  .aj-page .aj-retro>.aj-side{display:flex;flex-direction:column}
+}
+.aj-page .aj-c-grid.aj-c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.aj-page .aj-c-grid.aj-c3>.aj-sec{border-top:0;margin-top:0;padding:22px 26px 10px}
+.aj-page .aj-c-grid.aj-c3>.aj-sec:first-child{padding-left:0}
+.aj-page .aj-c-grid.aj-c3>.aj-sec:last-child{padding-right:0}
+.aj-page .aj-c-grid.aj-c3>.aj-sec+.aj-sec{box-shadow:inset 1px 0 0 var(--line2)}
+.aj-page .aj-rsec .aj-sec-h{margin-bottom:6px}
+.aj-page .aj-rcompose .aj-c-foot{align-items:flex-start}
+.aj-page .aj-rcompose .aj-tips{margin:0}
+.aj-page .aj-wk.aj-rk .aj-wk-dh .aj-wk-n{margin-left:auto;font-style:normal;font-size:12.5px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.aj-page .aj-wk.aj-rk .aj-wk-p{display:flex;align-items:center;gap:10px}
+.aj-page .aj-wk.aj-rk .aj-wk-p .aj-more{margin-left:auto;opacity:0;transition:opacity .12s}
+.aj-page .aj-wk.aj-rk .aj-wk-p:hover .aj-more,.aj-page .aj-wk.aj-rk .aj-wk-p:focus-within .aj-more,.aj-page .aj-wk.aj-rk .aj-wk-p.aj-menu-on .aj-more,.aj-page .aj-wk.aj-rk .aj-more:focus-visible{opacity:1}
+.aj-page .aj-wk.aj-rk .aj-wk-ch{margin:0}
+.aj-page .aj-wk.aj-rk .aj-wk-ch:not(.aj-empty){display:none}
+.aj-page .aj-wk.aj-rk .aj-wk-ch.aj-empty{min-height:0}
+/* 곁 — 앞 회고에서 정한 Try(사람마다) · 이 주기에 끝낸 일 */
+.aj-page .aj-scard h3 em{margin-left:auto;font-style:normal;font-size:12.5px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.aj-page .aj-ptries .aj-tryq{margin:-6px 0 10px}
+.aj-page .aj-pt + .aj-pt{margin-top:12px;padding-top:12px;border-top:1px solid var(--line2)}
+.aj-page .aj-pt-h{margin-bottom:8px}
+.aj-page .aj-pt-h .aj-who{font-size:14px}
+.aj-page .aj-pt-h .aj-av{width:22px;height:22px;font-size:11.5px}
+.aj-page .aj-carry-btn{margin-top:14px}
+.aj-page .aj-carry-btn svg{width:14px;height:14px}
+.aj-page .aj-dlist .aj-ck-b{display:flex;flex-direction:column;gap:3px}
+.aj-page .aj-dlist a.aj-ck-t{color:var(--ink);text-decoration:none}
+.aj-page .aj-dlist a.aj-ck-t:hover{text-decoration:underline}
+.aj-page .aj-d-who .aj-who{font-size:12.5px;font-weight:600;color:var(--sub)}
+.aj-page .aj-d-who .aj-av{width:18px;height:18px;font-size:10px}
+.aj-page details.aj-sdone{margin-top:14px;padding-top:12px;border-top:1px solid var(--line2)}
+.aj-page details.aj-sdone summary{cursor:pointer;font-size:13.5px;font-weight:700;color:var(--sub);width:max-content;max-width:100%}
+@container aj (max-width:899px){
+  .aj-page .aj-c-grid.aj-c3{grid-template-columns:minmax(0,1fr)}
+  .aj-page .aj-c-grid.aj-c3>.aj-sec{padding:20px 0 8px}
+  .aj-page .aj-c-grid.aj-c3>.aj-sec+.aj-sec{box-shadow:inset 0 1px 0 var(--line2)}
+}
+@container aj (max-width:599px){
+  .aj-page .aj-wk.aj-rk>.aj-wk-p{display:none}
+  .aj-page .aj-wk.aj-rk .aj-wk-ch:not(.aj-empty){display:flex;margin:0 0 8px}
+}
 
 /* ══ 계획 — 주기 하나의 계획 항목(보드 · 표 · 사람별 · 목적별), 후보, 오른쪽 서랍. 스크럼 · 회고와 같은 부품으로 ══ */
 .aj-page #aj-planView { display: flex; flex-direction: column; gap: 18px; }
@@ -622,41 +643,40 @@
 .aj-page .aj-pl-pill.aj-t-live { background: var(--mint-bg); color: var(--mint2); }
 .aj-page .aj-wlabel .aj-pl-pill { align-self: center; }
 
-/* 이 주기에 집중할 것 · 요약 */
-.aj-page .aj-pl-focus { display: flex; gap: 12px; align-items: baseline; padding: 12px 18px; border-radius: var(--r2); background: var(--mint-bg); color: var(--ink2); font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.aj-page .aj-pl-focus > b { flex: none; color: var(--mint2); font-size: 13px; font-weight: 800; }
-.aj-page .aj-pl-sum { padding: 20px 24px; }
+/* 이 주기에 집중할 것 · 한눈에 — 스크럼의 곁 판(scard)과 같은 종이 */
+.aj-page .aj-pl-focus { padding: 18px 24px 20px; }
+.aj-page .aj-pl-focus h3 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.aj-page .aj-pl-focus p { margin: 0; font-size: 15px; line-height: 1.7; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .aj-page .aj-pl-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.aj-page .aj-kpi.aj-t-live b { color: var(--mint2); }
 .aj-page .aj-kpi.aj-t-watch b { color: var(--amber); }
+.aj-page .aj-pl-viewbar { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 
-/* 보드 — 상태 칸(제안 · 계획 · 진행 · 끝냄 · 닫힘). 회고의 Keep · Problem · Try 칸과 같은 판(윗선에 칸 색) */
-.aj-page .aj-pl-board { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 18px; align-items: start; }
-.aj-page .aj-pl-col { padding: 18px 18px 16px; border-top-width: 4px; border-top-color: var(--faint); transition: background-color .12s, border-color .12s; }
-.aj-page .aj-pl-col.aj-c-proposed { border-top-color: var(--d3-amber); }
-.aj-page .aj-pl-col.aj-c-active { border-top-color: var(--blue); }
-.aj-page .aj-pl-col.aj-c-done { border-top-color: var(--mint); }
-.aj-page .aj-pl-col.aj-c-closed { border-top-color: var(--line); }
-.aj-page .aj-pl-col.aj-over { background: var(--mint-bg); border-color: var(--mint); }
-.aj-page .aj-pl-colh { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
-.aj-page .aj-pl-colh b { font-size: 17px; font-weight: 800; letter-spacing: -.3px; }
-.aj-page .aj-pl-colh em { margin-left: auto; font-style: normal; font-size: 13px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
-.aj-page .aj-pl-list { display: flex; flex-direction: column; gap: 10px; }
-.aj-page .aj-pl-colempty { padding: 14px 0; margin: 0; text-align: center; border: 1px dashed var(--line); border-radius: var(--r2); }
-.aj-page .aj-pl-card { display: block; padding: 13px 15px 12px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--card); color: var(--ink); text-decoration: none; transition: border-color .12s, box-shadow .12s; }
+/* 보드 — 스크럼 팀 보기(요일별)와 같은 판: 종이 한 장, 칸 머리 줄, 칸 사이는 가는 선. 칸에 색을 칠하지 않는다. */
+.aj-page .aj-pl-boardc { overflow-x: auto; overscroll-behavior-x: contain; }
+.aj-page .aj-pl-board { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); align-items: stretch; }
+.aj-page .aj-pl-col { min-width: 0; display: flex; flex-direction: column; transition: background-color .12s; }
+.aj-page .aj-pl-col + .aj-pl-col { box-shadow: inset 1px 0 0 var(--line2); }
+.aj-page .aj-pl-col.aj-over { background: color-mix(in srgb, var(--mint) 6%, var(--card)); }
+.aj-page .aj-pl-colh { display: flex; align-items: baseline; gap: 8px; padding: 15px 20px 13px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.aj-page .aj-pl-colh b { font-size: 15.5px; font-weight: 800; letter-spacing: -.2px; }
+.aj-page .aj-pl-colh span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.aj-page .aj-pl-list { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 14px 14px 18px; }
+.aj-page .aj-pl-colempty { padding: 14px 0; margin: 0; text-align: center; border: 1px dashed var(--line); border-radius: var(--r2); font-size: 13.5px; }
+.aj-page .aj-pl-card { display: block; padding: 12px 14px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--card); color: var(--ink); text-decoration: none; transition: background-color .12s, border-color .12s; }
 .aj-page .aj-pl-card[draggable=true] { cursor: grab; }
-.aj-page .aj-pl-card:hover { border-color: var(--mint); box-shadow: var(--d3-shadow-1); }
-.aj-page .aj-pl-ct { display: block; font-size: 15px; font-weight: 700; line-height: 1.5; letter-spacing: -.2px; overflow-wrap: anywhere; word-break: keep-all; }
+.aj-page .aj-pl-card:hover { background: var(--hover); border-color: var(--line); }
+.aj-page .aj-pl-ct { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.55; letter-spacing: -.1px; overflow-wrap: anywhere; word-break: keep-all; }
 .aj-page .aj-s-done .aj-pl-ct, .aj-page .aj-s-carried_over .aj-pl-ct { color: var(--sub); }
 .aj-page .aj-s-dropped .aj-pl-ct { color: var(--faint); text-decoration: line-through; }
-.aj-page .aj-pl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 9px; font-size: 12.5px; color: var(--muted); }
+.aj-page .aj-pl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; font-size: 12.5px; color: var(--muted); }
 .aj-page .aj-pl-who { font-size: 12.5px; font-weight: 600; gap: 6px; color: var(--sub); }
 .aj-page .aj-pl-who .aj-av { width: 20px; height: 20px; font-size: 10.5px; }
 .aj-page .aj-pl-goal { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; color: var(--sub); }
-.aj-page .aj-pl-goal svg { flex: none; width: 13px; height: 13px; color: var(--violet); }
+.aj-page .aj-pl-goal svg { flex: none; width: 13px; height: 13px; color: var(--muted); }
 .aj-page .aj-pl-goal span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aj-page .aj-pl-exec.aj-none { color: var(--faint); }
 .aj-page .aj-pl-due { color: var(--amber); font-weight: 600; }
+.aj-page .aj-pl-say { margin: 0 0 14px; font-size: 15px; line-height: 1.6; color: var(--ink2); }
 
 /* 한 줄 더하기 */
 .aj-page .aj-pl-addrow { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px dashed var(--line); border-radius: var(--r2); color: var(--faint); transition: border-color .12s; }
@@ -683,15 +703,17 @@
 .aj-page .aj-pl-td-g { max-width: 280px; color: var(--sub); }
 .aj-page .aj-pl-st { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; white-space: nowrap; }
 
-/* 사람별 · 목적별 */
-.aj-page .aj-pl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 18px; align-items: start; }
-.aj-page .aj-pl-group { padding: 18px 20px 14px; }
-.aj-page .aj-pl-gh { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; min-width: 0; }
-.aj-page .aj-pl-gh > b { font-size: 16px; font-weight: 800; letter-spacing: -.3px; min-width: 0; overflow-wrap: anywhere; }
+/* 사람별 · 목적별 — 스크럼 팀 보기의 사람 띠(옅은 바탕에 얼굴 · 이름 · 진척) 아래 줄 목록 */
+.aj-page .aj-pl-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 18px; align-items: start; }
+.aj-page .aj-pl-group { overflow: clip; }
+.aj-page .aj-pl-gh { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; padding: 14px 20px 12px; background: var(--tint); border-bottom: 1px solid var(--line2); }
+.aj-page .aj-pl-gh > b { font-size: 15.5px; font-weight: 800; letter-spacing: -.2px; min-width: 0; overflow-wrap: anywhere; }
+.aj-page .aj-pl-gs { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .aj-page .aj-pl-gh .aj-prog { margin-left: auto; }
 .aj-page .aj-pl-gh .aj-av { width: 28px; height: 28px; font-size: 12.5px; }
 .aj-page .aj-pl-gi { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); }
 .aj-page .aj-pl-gi svg { width: 16px; height: 16px; }
+.aj-page .aj-pl-group > .aj-pl-rows { padding: 8px 12px 12px; }
 .aj-page .aj-pl-rows { display: flex; flex-direction: column; gap: 2px; }
 .aj-page .aj-pl-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; text-decoration: none; cursor: default; }
 .aj-page a.aj-pl-row, .aj-page button.aj-pl-row { cursor: pointer; }
@@ -750,16 +772,19 @@
 .aj-page .aj-pl-chain { margin-top: 16px; font-size: 13px; color: var(--sub); }
 
 @container aj (max-width: 1100px) {
-  .aj-page .aj-pl-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .aj-page .aj-pl-board { grid-template-columns: repeat(var(--n, 4), minmax(232px, 1fr)); }
   .aj-page .aj-pl-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .aj-page .aj-pl-groups { grid-template-columns: minmax(0, 1fr); }
 }
 @container aj (max-width: 640px) {
   .aj-page .aj-pl-board { grid-template-columns: minmax(0, 1fr); }
+  .aj-page .aj-pl-col + .aj-pl-col { box-shadow: inset 0 1px 0 var(--line); }
+  .aj-page .aj-pl-colh { padding: 11px 16px 9px; border-bottom: 0; background: var(--tint); }
+  .aj-page .aj-pl-list { padding: 10px 12px 14px; }
   .aj-page .aj-pl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .aj-page .aj-pl-sum { padding: 16px 18px; }
   .aj-page .aj-pl-grid2 { grid-template-columns: minmax(0, 1fr); }
-  .aj-page .aj-pl-focus { flex-direction: column; gap: 2px; }
+  .aj-page .aj-pl-focus { padding: 16px 18px; }
   .aj-page .aj-pl-td-t { min-width: 200px; }
   .aj-page .aj-pl-dh { padding: 14px 16px 12px 18px; }
   .aj-page .aj-pl-db { padding: 4px 18px 20px; }
