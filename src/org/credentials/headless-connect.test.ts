@@ -399,7 +399,8 @@ await t("★ K29 관리자 근거(#4067) — 판의 결과는 토큰 없이 온�
 //  Q5 실행 계정 = 다른 사람 · 그 사람 상태를 못 읽음   → 안 묻는다(runner_not_ready) — «덮인다» 고 말하지 않는다
 //  Q6 실행 계정 = 나                                 → 묻는다(i_am_runner)
 //  Q7 실행 계정 없음                                 → 묻는다(no_runner) — 잡을 만든 사람 계정으로 돈다
-//  Q8 나를 실행 계정으로 적은 레인이 켜져 있음          → 묻는다(lane_names_me) — 실행 계정이 따로 있어도
+//  Q8 나를 실행 계정으로 적은 레인·예약 작업이 켜져 있음 → 묻는다(lane_names_me) — 실행 계정이 따로 있어도
+//  Q9 나를 적은 레인·작업이 있는지 못 읽음            → 묻는다(unknown) — 필요한 사람에게 «필요 없음» 이라 말하지 않는다
 await t("Q1~Q8 자료 정리 승인이 필요한가 — 내 계정으로 돌 일이 없는 구성원에게는 묻지 않는다", () => {
   const base = { me: "kim", connected: false, failing: false, runner: "boss" as string | null, runnerReady: true as boolean | null, lanesNamingMe: 0 };
   assert.deepEqual(headlessNeedOf({ ...base, connected: true }), { needed: false, reason: "stored" });
@@ -410,6 +411,8 @@ await t("Q1~Q8 자료 정리 승인이 필요한가 — 내 계정으로 돌 일
   assert.deepEqual(headlessNeedOf({ ...base, runner: "kim" }), { needed: true, reason: "i_am_runner" });
   assert.deepEqual(headlessNeedOf({ ...base, runner: null }), { needed: true, reason: "no_runner" });
   assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: 1 }), { needed: true, reason: "lane_names_me" });
+  assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: null }), { needed: true, reason: "unknown" }, "★ 못 읽었는데 «필요 없음» 이라 말한다");
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true, lanesNamingMe: null }), { needed: false, reason: "stored" }, "이미 승인된 사람은 못 읽어도 다시 묻지 않는다");
   //  이미 승인된 사람은 레인·실행 계정과 무관하게 다시 묻지 않는다.
   assert.deepEqual(headlessNeedOf({ ...base, connected: true, runner: null, lanesNamingMe: 3 }), { needed: false, reason: "stored" });
 });

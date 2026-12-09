@@ -141,7 +141,7 @@ export function makeHeadlessLoginCapability(deps: HeadlessLoginDeps = REAL_DEPS)
           //  저장돼 있고 실패도 없으면 걸린 시도를 읽지 않는다 — 읽기만 해도 자리(로그인 컨테이너)를 깨우는 배포가 있다.
           if (saved?.connected && !saved.failure) return seatView(h, null, saved);
           //  (#5999) 이 사람의 승인이 쓰이지 않으면 걸린 시도도 읽지 않는다(자리를 깨우지 않는다) — 필요 없다고만 말한다.
-          if (saved && saved.needed === false) return seatView(h, null, saved);
+          if (saved && saved.needed === false) return seatView(h, null, saved);   // needed 는 못 읽었으면 true(«모름 → 묻는다»)
           return seatView(h, await deps.state(user, h), saved);
         }
         case "start": {
