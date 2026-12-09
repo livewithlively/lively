@@ -277,9 +277,10 @@ export interface HeadlessFailure {
  *  stored = 이미 승인됨 · runner_covers = 워크스페이스 실행 계정(다른 사람)의 승인으로 돈다 ·
  *  runner_not_ready = 실행 계정(다른 사람)의 승인이 없거나 실패 중 — 내가 승인해도 소용없다(그 사람이 해야 한다) ·
  *  i_am_runner = 내가 실행 계정 · no_runner = 실행 계정이 없다(잡을 만든 사람 계정으로 돈다) ·
- *  lane_names_me = 나를 실행 계정으로 적은 증류기가 켜져 있다 · failing = 저장된 승인이 실패하고 있다.
+ *  lane_names_me = 나를 실행 계정으로 적은 레인(증류기·분류기·관리기)이나 예약 작업이 켜져 있다 · failing = 저장된 승인이 실패하고 있다 ·
+ *  unknown = 나를 적은 레인·작업이 있는지 지금 못 읽었다 — 묻는 쪽으로 닫는다(필요한 사람에게 «필요 없음» 이라 말하는 것이 더 나쁘다).
  */
-export type HeadlessNeedReason = "stored" | "runner_covers" | "runner_not_ready" | "i_am_runner" | "no_runner" | "lane_names_me" | "failing";
+export type HeadlessNeedReason = "stored" | "runner_covers" | "runner_not_ready" | "i_am_runner" | "no_runner" | "lane_names_me" | "failing" | "unknown";
 
 /**
  * (순수) 자료 정리(증류·분류·관리)는 실행 계정으로 돈다 — 증류기에 적은 계정 → 워크스페이스 실행 계정 → 잡을 만든 사람
@@ -292,10 +293,14 @@ export function headlessNeedOf(o: {
   runner: string | null;
   /** 그 실행 계정의 이 하네스 승인이 살아 있나 — 모르면 null(닫힌 쪽: 준비되지 않은 것으로 읽는다). */
   runnerReady: boolean | null;
-  /** 나를 실행 계정으로 적은, 켜진 증류기·분류기·관리기의 수. */
-  lanesNamingMe: number;
+  /**
+   * 나를 실행 계정으로 **명시한** 켜진 것의 수 — 레인(증류기·분류기·관리기)의 requester 와 예약 작업의 params.requester.
+   *  둘 다 워크스페이스 실행 계정보다 앞선다(resolveJobRunner 의 explicit). 못 읽었으면 null.
+   */
+  lanesNamingMe: number | null;
 }): { needed: boolean; reason: HeadlessNeedReason } {
   if (o.connected) return o.failing ? { needed: true, reason: "failing" } : { needed: false, reason: "stored" };
+  if (o.lanesNamingMe == null) return { needed: true, reason: "unknown" };
   if (o.lanesNamingMe > 0) return { needed: true, reason: "lane_names_me" };
   if (!o.runner) return { needed: true, reason: "no_runner" };
   if (o.runner === o.me) return { needed: true, reason: "i_am_runner" };
@@ -410,7 +415,7 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
       const c = headlessCredentialRow(runnerCreds, h);
       return [h, c?.has_secret && c.updated_at ? new Date(c.updated_at as unknown as string).toISOString() : null];
     }))) : {};
-  const lanesNamingMe = await lanesNaming(user.memberId).catch(() => 0);
+  const lanesNamingMe = await lanesNaming(user.memberId).catch(() => null);
   return {
     harnesses: rowsBase.map((r) => {
       const failure = failures[r.key] ?? null;
@@ -427,17 +432,28 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
   };
 }
 
-/** 이 구성원을 실행 계정으로 적은, 켜진 레인(증류기 · 분류기 · 관리기)의 수. 표가 없거나 칸이 없는 배포는 0 으로 센다. */
+/**
+ * 이 구성원을 실행 계정으로 **명시한** 켜진 것의 수 — 레인(증류기 · 분류기 · 관리기)의 requester 와 예약 작업(org_cron)의 params.requester.
+ *  둘 다 워크스페이스 실행 계정보다 앞선다(scheduler/actions/_headless — explicitRunner(레인, 잡) → resolveJobRunner). 격리 리뷰 2026-12-10 B1:
+ *  레인만 세면 «잡에 계정을 박아 둔» 배포에서 그 사람 계정으로 도는데 «필요 없음» 이라 말한다.
+ *  레인은 저장 때 다듬지 않는 표가 있어 btrim 으로 견준다(auth-failure-response.stopLanes 와 같은 규칙).
+ *  표·칸이 없는 배포(42P01 · 42703)만 0 으로 센다 — 그 밖의 실패는 **던진다**(부른 쪽이 «모름 → 묻는다» 로 닫는다).
+ */
 async function lanesNaming(memberId: string): Promise<number> {
   const { itemsPool } = await import("../../db/client.js");
-  let n = 0;
-  for (const table of ["org_distiller", "org_classifier", "org_manager"]) {
-    try {
-      const r = await itemsPool.query(`SELECT count(*)::int AS n FROM ${table} WHERE enabled AND requester = $1`, [memberId]);
-      n += Number(r.rows[0]?.n ?? 0);
-    } catch { /* 그 표·칸이 없는 배포 — 세지 않는다 */ }
-  }
-  return n;
+  const count = async (sql: string): Promise<number> => {
+    try { return Number((await itemsPool.query(sql, [memberId])).rows[0]?.n ?? 0); }
+    catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === "42P01" || code === "42703") return 0;
+      throw e;
+    }
+  };
+  const ns = await Promise.all([
+    ...["org_distiller", "org_classifier", "org_manager"].map((t) => count(`SELECT count(*)::int AS n FROM ${t} WHERE enabled AND btrim(requester) = $1`)),
+    count(`SELECT count(*)::int AS n FROM org_cron WHERE enabled AND btrim(params->>'requester') = $1`),
+  ]);
+  return ns.reduce((a, b) => a + b, 0);
 }
 
 // ── 실패 알림 ────────────────────────────────────────────────────────────────

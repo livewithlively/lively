@@ -113,6 +113,8 @@ const ACTIONABLE: ReadonlySet<RouteState> = new Set(["connect", "register"]);
  *  고르는 순서:
  *   1. 이미 쓰는 길(모으는 중 · 연결됨) — 돌고 있는 연결을 다른 길로 갈아타라고 하지 않는다. 설정보다도 앞선다.
  *   2. 워크스페이스가 정한 길(pref) — 관리자가 앱마다 바꿀 수 있다(org_connect_route_set). 그 앱에 없는 길이면 무시.
+ *      그 길이 이 사람에게 **막혀 있으면**(관리자가 먼저 · 준비 중) 따르지 않는다 — 정해 둔 길 하나만 내밀면 그 사람은
+ *      아무것도 못 한다(격리 리뷰 2026-12-10 N4). 길이 열리면 그때부터 그 길이 보인다.
  *   3. 이 사람이 지금 시작할 수 있는 첫 길(연결 · 앱 등록).
  *   4. 전부 막혔으면 첫 길 — 막힌 사정을 말하려고.
  */
@@ -125,7 +127,7 @@ export function pickMemberTokenRoute(routes: readonly ConnectRoute[], pref?: Mem
   if (!mine.length) return null;
   return mine.find((r) => r.state === "collecting")
     ?? mine.find((r) => LINKED.has(r.state))
-    ?? (pref ? mine.find((r) => r.kind === pref) : undefined)
+    ?? (pref ? mine.find((r) => r.kind === pref && !BLOCKED.has(r.state)) : undefined)
     ?? mine.find((r) => !BLOCKED.has(r.state))
     ?? mine[0]!;
 }

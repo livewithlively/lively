@@ -24,7 +24,7 @@ const view = (f: AppRouteFacts): { states: RouteState[]; rec: string | null; blo
 //  M4 app 앱 등록(관리자) · token 연결 전    → app(등록은 지금 할 수 있는 일)
 //  M5 token 으로 모으는 중 · app 연결 전     → token(쓰는 길) — 설정이 app 이어도 그대로
 //  M6 설정 token · 둘 다 연결 전             → token
-//  M7 설정 app · app 이 막힘                 → app(관리자가 정한 길 — 막힌 사정을 말한다)
+//  M7 설정 app · app 이 막힘                 → token(정한 길이 이 사람에게 막혀 있으면 지금 할 수 있는 길 — 막다른 길을 내밀지 않는다)
 //  M8 설정이 그 앱에 없는 길                 → 무시(자동)
 //  M9 Claude 커넥터는 구성원 토큰이 아니다   → 그대로 남는다(보이는 길 = 구성원 토큰 하나 + ai)
 //  M10 구성원 토큰 길이 하나뿐인 앱          → 그대로 · 숨김 없음
@@ -49,9 +49,12 @@ t("M5 이미 쓰는 길이 먼저다 — 개인 토큰으로 모으는 사람에
   assert.deepEqual(shownOf({ app: app(), token: token({ meConnected: true }) }, "app").shown, ["token:set_scope"], "연결만 해 둔 길도 쓰는 길이다");
   assert.deepEqual(shownOf({ app: app({ meConnected: true, collecting: true }), token: token({ meConnected: true, collecting: true }) }).shown, ["app:collecting"], "둘 다 모으는 중이면 앞선 길");
 });
-t("M6·M7·M8 워크스페이스가 정한 길 — 있으면 그 길 · 막혀 있어도 그 길 · 그 앱에 없는 길이면 무시", () => {
+t("M6·M7·M8 워크스페이스가 정한 길 — 있으면 그 길 · 그 길이 막혀 있으면 지금 할 수 있는 길 · 그 앱에 없는 길이면 무시", () => {
   assert.deepEqual(shownOf({ app: app(), token: token() }, "token").shown, ["token:connect"]);
-  assert.deepEqual(shownOf({ app: app({ ready: false }), token: token() }, "app").shown, ["app:ask_admin"]);
+  assert.deepEqual(shownOf({ app: app({ ready: false }), token: token() }, "app").shown, ["token:connect"], "★ 정한 길이 막혔는데 그 길만 내밀면 구성원은 아무것도 못 한다");
+  assert.deepEqual(shownOf({ app: app({ ready: false, heldBy: "lively" }), token: token() }, "app").shown, ["token:connect"]);
+  assert.deepEqual(shownOf({ app: app({ ready: false, canRegister: true }), token: token() }, "app").shown, ["app:register"], "등록할 수 있는 사람에게는 정한 길(앱 등록)이 보인다");
+  assert.deepEqual(shownOf({ app: app({ ready: false }), token: token({ meConnected: true, canCollect: false }) }, "app").shown, ["app:ask_admin"], "전부 막혔으면 첫 길 — 막힌 사정을 말한다");
   assert.deepEqual(shownOf({ token: token() }, "app").shown, ["token:connect"]);
   assert.deepEqual(shownOf({ app: app(), token: token() }, null).shown, ["app:connect"]);
 });

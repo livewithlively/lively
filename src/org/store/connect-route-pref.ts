@@ -30,9 +30,14 @@ export async function setConnectRoutePref(
   const key = String(app).trim().toLowerCase();
   const before = await connectRoutePrefs();
   if ((before[key] ?? null) === route) return false;
+  //  그 앱의 칸만 고친다(원자적) — 읽고 합쳐 통째로 덮으면 두 관리자가 다른 앱을 함께 바꿀 때 한쪽이 사라진다.
+  const r = route
+    ? await itemsPool.query(
+      `UPDATE org_runtime_config SET connect_route_pref = COALESCE(connect_route_pref, '{}'::jsonb) || jsonb_build_object($1::text, $2::text) WHERE id=1`, [key, route])
+    : await itemsPool.query(`UPDATE org_runtime_config SET connect_route_pref = COALESCE(connect_route_pref, '{}'::jsonb) - $1::text WHERE id=1`, [key]);
+  if (!(r.rowCount ?? 0)) throw new Error("워크스페이스 설정 행이 없어 연결 길을 저장하지 못했습니다");
   const after = { ...before };
   if (route) after[key] = route; else delete after[key];
-  await itemsPool.query(`UPDATE org_runtime_config SET connect_route_pref=$1::jsonb WHERE id=1`, [JSON.stringify(after)]);
   await audit("org_runtime_config", "1", "connect_route_pref", before, after, ctx.actor, ctx.source);
   return true;
 }
