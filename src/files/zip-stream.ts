@@ -28,7 +28,8 @@ export interface ZipStreamFile {
   mtime: number;
   /** 걷을 때 잰 크기 — ZIP64 머리를 미리 달지 정하는 데만 쓴다(실제 크기는 읽으면서 잰다). */
   size: number;
-  /** 내용을 dest 로 흘리고 끝나면 dest 를 닫는다(store.readTo 계약). */
+  /** 내용을 dest 로 흘리고 끝나면 dest 를 닫는다. dest 가 먼저 닫히면(받는 쪽 끊김 · 실패) 읽기를 멈추고 끝난다
+   *  — 매달리지 않는다(store.readTo 계약). */
   pipeTo(dest: Writable): Promise<void>;
 }
 /** 빈 폴더 — 이름은 `/` 로 끝난다. */
@@ -40,6 +41,9 @@ export interface ZipStreamOptions {
   tzOffsetMin?: number;
   /** ZIP64 경계 — 시험이 낮춰 경로를 연다. 운영은 기본값(형식의 경계). */
   limits?: Partial<Zip64Limits>;
+  /** 빠진 항목(읽기 실패 · 이름이 너무 긺)이 있으면 이 이름의 글 파일로 zip 맨 끝에 목록을 싣는다 — 받은 사람이 «다 들었다» 고
+   *  믿지 않게(응답 머리는 이미 나갔으니 알릴 자리가 zip 안밖에 없다). 없으면 싣지 않는다(목록은 결과 skipped 에만). */
+  skippedNote?: string;
 }
 export interface Zip64Limits {
   /** 이 크기 이상으로 걷힌 항목은 로컬 머리에 ZIP64 덧붙임을 단다. 압축 수준 0 은 64KB 마다 5바이트를 더하므로 4GB 보다 여유 있게. */
@@ -75,10 +79,12 @@ export function zipLevelFor(name: string): 0 | 6 {
   return i > 0 && STORED_EXT.has(name.slice(i + 1).toLowerCase()) ? 0 : 6;
 }
 
-/** ms 시각 → DOS 날짜·시각(받는 사람 시간대). 1980 이전은 1980-01-01 로. */
+/** ms 시각 → DOS 날짜·시각(받는 사람 시간대). 칸이 담는 1980-01-01 ~ 2107-12-31 23:59:58 밖은 그 끝으로 붙인다
+ *  (해 칸은 7비트 — 2108 년 이후 시각이 한 파일이라도 있으면 16비트 칸이 넘쳐 폴더 전체가 실패하던 자리, 리뷰 B1). */
 export function dosDateTime(mtimeMs: number, tzOffsetMin = 0): { time: number; date: number } {
   const d = new Date((Number.isFinite(mtimeMs) ? mtimeMs : 0) - tzOffsetMin * 60_000);
-  if (d.getUTCFullYear() < 1980) return { time: 0, date: (1 << 5) | 1 };
+  if (!(d.getUTCFullYear() >= 1980)) return { time: 0, date: (1 << 5) | 1 };
+  if (d.getUTCFullYear() > 2107) return { time: (23 << 11) | (59 << 5) | 29, date: (127 << 9) | (12 << 5) | 31 };
   return {
     time: (d.getUTCHours() << 11) | (d.getUTCMinutes() << 5) | Math.floor(d.getUTCSeconds() / 2),
     date: ((d.getUTCFullYear() - 1980) << 9) | ((d.getUTCMonth() + 1) << 5) | d.getUTCDate(),
@@ -142,6 +148,8 @@ export async function writeZipStream(out: Writable, entries: Iterable<ZipStreamE
   try {
     for await (const e of entries as AsyncIterable<ZipStreamEntry>) {
       const name = Buffer.from(e.name, "utf8");
+      //  이름 칸은 16비트 — 넘는 이름 하나가 폴더 전체를 망가뜨리지 않게 그 항목만 뺀다(리뷰 N8).
+      if (name.length > 0xffff) { skipped.push(e.name.slice(0, 200) + "… (이름이 너무 깁니다)"); continue; }
       const { time, date } = dosDateTime(e.mtime, tz);
       const ut = utExtra(e.mtime);
       if ("dir" in e) {
@@ -157,6 +165,18 @@ export async function writeZipStream(out: Writable, entries: Iterable<ZipStreamE
       if (!rec) { skipped.push(e.name); continue; }
       centrals.push({ name, dir: false, ...rec, time, date, mtime: e.mtime, zip64Local });
       files++;
+    }
+
+    if (skipped.length && opts.skippedNote) {
+      const note = Buffer.from("이 zip 에서 빠진 파일 — 읽는 중에 사라졌거나 읽을 수 없었습니다. 다시 받거나 따로 받아 주세요.\r\n\r\n"
+        + skipped.map((n) => "- " + n).join("\r\n") + "\r\n", "utf8");
+      const nn = Buffer.from(zipEntryName(opts.skippedNote, new Set(centrals.map((c) => c.name.toString("utf8").toLowerCase()))), "utf8");
+      const now = Date.now();
+      const { time, date } = dosDateTime(now, tz);
+      const ut = utExtra(now);
+      const head = Buffer.concat([localHeader(nn, time, date, false, ut, false), nn, ut]);
+      const rec = await writeEntry({ name: nn.toString("utf8"), mtime: now, size: note.length, pipeTo: async (d) => { d.end(note); } }, head, false, put, L);
+      if (rec) centrals.push({ name: nn, dir: false, ...rec, time, date, mtime: now, zip64Local: false });
     }
 
     // ── 중앙 목록 · 끝 레코드 ──
@@ -236,8 +256,8 @@ function localHeader(name: Buffer, time: number, date: number, zip64: boolean, e
 /**
  * 한 파일 — 첫 바이트(빈 파일이면 정상 끝)가 오면 그때 머리를 쓰고, deflate 를 흘리고, 데이터 서술자로 닫는다.
  *  첫 바이트 전에 읽기가 실패하면 null — 이 항목은 빠지고 아무것도 쓰지 않았다.
- *  ⚠ 받는 쪽이 끊겨도 원본 읽기는 끝까지 흘려 버린다(resume) — 멈춘 채 두면 멤버 저장소의 `cat` 이 가득 찬 파이프에 매달리고
- *   로컬 읽기 스트림은 파일을 쥔 채 남는다.
+ *  실패하면(받는 쪽 끊김 · deflate) 원본 스트림을 부순다 — 읽는 쪽(readTo)은 그걸 보고 파일 · `cat` 을 놓는다(20GB 영상을
+ *   받다 끊어도 게이트웨이가 끝까지 읽지 않는다, 리뷰 N1).
  */
 async function writeEntry(e: ZipStreamFile, head: Buffer, zip64Local: boolean, put: Put, L: Zip64Limits)
   : Promise<{ crc: number; csize: number; usize: number; offset: number } | null> {
@@ -260,31 +280,21 @@ async function writeEntry(e: ZipStreamFile, head: Buffer, zip64Local: boolean, p
       .catch((err) => { pumpErr = err; d.destroy(); });
     return d;
   };
-  //  ⚠ 실패해도 루프를 빠져나가지 않는다 — for-await 를 중간에 나가면 원본(PassThrough)이 부서지고, 그쪽에 쓰던 읽기
-  //   (로컬 읽기 스트림 · 멤버 `cat`)가 다시 오지 않을 drain 을 기다리며 매달린다. 실패 뒤엔 남은 조각을 흘려 버린다.
-  let failure: unknown = null;
   try {
     for await (const chunk of src) {
-      if (failure) continue;
-      try {
-        if (pumpErr) throw pumpErr;
-        const d = def ?? (await begin());
-        crc = crc32(chunk as Buffer, crc);
-        usize += (chunk as Buffer).length;
-        if (!d.write(chunk as Buffer)) await waitDrain(d, () => (pumpErr as Error) ?? new ZipAbortedError());
-        if (pumpErr) throw pumpErr;
-      } catch (err) {
-        failure = pumpErr ?? err;
-        (def as Deflater | null)?.destroy();
-      }
+      if (pumpErr) throw pumpErr;
+      const d = def ?? (await begin());
+      crc = crc32(chunk as Buffer, crc);
+      usize += (chunk as Buffer).length;
+      if (!d.write(chunk as Buffer)) await waitDrain(d, () => (pumpErr as Error) ?? new ZipAbortedError());
+      if (pumpErr) throw pumpErr;
     }
   } catch (err) {
-    //  원본이 오류로 끝났다(readErr — 이미 끝난 읽기다).
-    if (!def) { await reading; return null; }
-    (def as Deflater).destroy();
-    throw failure ?? readErr ?? err;
+    //  for-await 를 나오면 src 가 부서지고, 읽는 쪽은 dest(src)가 닫힌 것을 보고 읽기를 멈춘다(pipeTo 계약) — 기다리지 않는다.
+    if (readErr && !def) return null;   // 첫 바이트 전에 읽기가 실패했다 → 이 항목만 뺀다
+    (def as Deflater | null)?.destroy();
+    throw pumpErr ?? readErr ?? err;
   }
-  if (failure) throw failure;
   await reading;
   if (readErr) {
     if (!def) return null;

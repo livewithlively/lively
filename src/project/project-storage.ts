@@ -169,8 +169,11 @@ function localStorage(base: string, project: StorageProject | null): ProjectStor
     },
     readTo: (abs, dest, range) => new Promise<void>((resolve, reject) => {
       const r = range ? fs.createReadStream(abs, { start: range.start, end: range.end }) : fs.createReadStream(abs);
+      let ended = false;
       r.on("error", reject);
-      r.on("end", () => resolve());
+      r.on("end", () => { ended = true; resolve(); });
+      //  받는 쪽이 먼저 닫히면(내려받기 취소 · zip 실패) 읽기를 멈춘다 — pipe 는 풀기만 해서 r 가 파일을 쥔 채 영영 멈춰 있었다(#6005).
+      dest.once("close", () => { if (!ended) { r.destroy(); resolve(); } });
       r.pipe(dest);
     }),
     async readText(abs) {

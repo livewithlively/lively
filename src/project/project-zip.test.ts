@@ -15,6 +15,9 @@
 //   P11 0개 · 201개 고름                                → 400
 //   N1  zipDownloadName — 경로 문자 · 빈 값 · .zip 중복
 //   N2  zipPicks — 없음 · 하나 · 여럿 · qs 객체(21개 이상)
+//   N3  takeZipSlot — 사람당 동시 2개 · 놓기
+//   P12 숨김 파일 · 코드 레포를 시작점으로                → 400 (레포 안 보통 폴더는 막지 않음 — 경계)
+//   P13 걷은 뒤 링크로 바꿔치기(로컬)                    → 그 항목만 빠지고 _빠진 파일.txt
 //   W1  라우트: projStore → planProjectZip → 머리 X-Zip-* → writeZipStream · 끊김은 조용히 · 그 밖은 destroy
 //   W2  멤버 저장소 manifest 가 `base: under ?? base`
 import { strict as assert } from "node:assert";
@@ -36,7 +39,7 @@ after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
 const S = await import("./project-storage.js");
 const { manifestFiles } = await import("./project-manifest.js");
-const { planProjectZip, zipDownloadName, zipPicks, ZIP_MAX_PICKS } = await import("./project-routes.js");
+const { planProjectZip, zipDownloadName, zipPicks, takeZipSlot, ZIP_MAX_PICKS } = await import("./project-routes.js");
 const { writeZipStream } = await import("../files/zip-stream.js");
 
 const put = (p: string, data: string | Buffer = ""): void => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); };
@@ -143,6 +146,43 @@ test("P11 0개 · 상한 넘게 고르면 400", async () => {
   assert.equal(await status(() => planProjectZip(store, Array.from({ length: ZIP_MAX_PICKS + 1 }, () => "메모.txt"), "p")), 400);
 });
 
+test("P12 숨김 · 코드 레포는 시작점으로도 안 받는다(자료 칸이 안 보여 주는 것)", async () => {
+  assert.equal(await status(() => planProjectZip(store, ["보고서/.숨김.txt"], "p")), 400, "숨김 파일");
+  assert.equal(await status(() => planProjectZip(store, ["보고서\\.숨김.txt"], "p")), 400, "역슬래시로 이어도 숨김");
+  assert.equal(await status(() => planProjectZip(store, ["보고서/lively-core"], "p")), 400, "코드 레포 폴더");
+  assert.equal(await status(() => planProjectZip(store, ["보고서/lively-core/src"], "p")), 200, "레포 안의 보통 폴더는(고를 길은 없지만) 막지 않는다 — 경계");
+});
+
+test("P13 걷은 뒤 파일이 밖을 가리키는 링크로 바뀌면 — 그 항목은 빠지고 «빠진 파일» 에 남는다(로컬 재봉쇄)", { skip: !HAS_PY && "python3 없음" }, async () => {
+  put(path.join(B, "바꿔치기", "a.txt"), "원래");
+  put(path.join(B, "바꿔치기", "b.txt"), "그대로");
+  const p = await planProjectZip(store, ["바꿔치기"], "p");
+  fs.rmSync(path.join(B, "바꿔치기", "a.txt"));
+  fs.symlinkSync(path.join(TMP, "outside", "secret.txt"), path.join(B, "바꿔치기", "a.txt"));
+  const chunks: Buffer[] = [];
+  const out = new Writable({ write(c, _e, cb) { chunks.push(c as Buffer); cb(); } });
+  const r = await writeZipStream(out, p.entries, { skippedNote: "_빠진 파일.txt" });
+  assert.deepEqual(r.skipped, ["바꿔치기/a.txt"]);
+  const zp = path.join(TMP, "swap.zip");
+  fs.writeFileSync(zp, Buffer.concat(chunks));
+  const py = spawnSync("python3", ["-I", "-c", "import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);print(json.dumps({i.filename:z.read(i).decode('utf8') for i in z.infolist()}))", zp], { encoding: "utf8" });
+  const got = JSON.parse(py.stdout) as Record<string, string>;
+  assert.deepEqual(Object.keys(got).sort(), ["_빠진 파일.txt", "바꿔치기/b.txt"]);
+  assert.ok(!Object.values(got).some((v) => v.includes("밖")), "밖 파일 내용이 들지 않았다");
+});
+
+test("N3 takeZipSlot — 한 사람 동시 2개 · 놓으면 다시 · 두 번 놓아도 한 번", () => {
+  const a = takeZipSlot("u1"), b = takeZipSlot("u1");
+  assert.ok(a && b);
+  assert.equal(takeZipSlot("u1"), null, "셋째는 거절");
+  assert.ok(takeZipSlot("u2"), "다른 사람은 따로 센다");
+  a!(); a!();
+  const c = takeZipSlot("u1");
+  assert.ok(c, "하나 놓으면 다시 잡힌다");
+  assert.equal(takeZipSlot("u1"), null, "두 번 놓아도 한 자리만 풀렸다");
+  b!(); c!();
+});
+
 test("N1 zipDownloadName — 경로 문자 · 빈 값 · .zip 중복 · NFC", () => {
   assert.equal(zipDownloadName("보고서"), "보고서.zip");
   assert.equal(zipDownloadName("a/b\\c:d"), "a_b_c_d.zip");
@@ -174,6 +214,8 @@ test("W1 라우트 배선 — projStore → planProjectZip → 머리 → writeZ
   assert.match(body, /instanceof ZipAbortedError\) return;/);
   assert.match(body, /res\.destroy\(e as Error\)/);
   assert.match(body, /req\.method === "HEAD"\) \{ res\.end\(\); return; \}/);
+  assert.match(body, /takeZipSlot\(userOf\(req\)\.userId[\s\S]*HttpError\(429[\s\S]*res\.once\("close", release\)/, "동시 상한 · 끝나면 자리를 놓는다");
+  assert.match(body, /skippedNote: "_빠진 파일\.txt"/, "빠진 파일 목록을 zip 에 싣는다");
 });
 
 test("W2 멤버 저장소 manifest 가 under 를 넘긴다", () => {

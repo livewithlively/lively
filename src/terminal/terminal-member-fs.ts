@@ -257,9 +257,19 @@ export function memberReadTo(osUser: string, absPath: string, dest: Writable, ra
     const err = collectErr(c);
     c.on("error", reject);
     if (!c.stdout) return reject(new Error("member read: no stdout"));
-    c.stdout.on("error", reject);
+    //  받는 쪽이 먼저 닫히면(내려받기 취소 · zip 실패) 읽기를 멈춘다 — pipe 는 풀기만 해서 `cat` 이 가득 찬 파이프에 영영 매달렸다(#6005).
+    //   우리 쪽 파이프를 닫고(cat 은 다음 쓰기에서 SIGPIPE) 프로세스도 끈다. 그렇게 끝난 건 실패가 아니다.
+    let outEnded = false, stopped = false;
+    c.stdout.on("end", () => { outEnded = true; });
+    dest.once("close", () => {
+      if (outEnded || c.exitCode !== null || c.signalCode !== null) return;
+      stopped = true;
+      c.stdout?.destroy();
+      c.kill();
+    });
+    c.stdout.on("error", (e) => { if (!stopped) reject(e); });
     c.stdout.pipe(dest);
-    c.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err.get() || `member read exit ${code}`))));
+    c.on("close", (code) => (code === 0 || stopped ? resolve() : reject(new Error(err.get() || `member read exit ${code}`))));
   });
 }
 
