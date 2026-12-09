@@ -5,7 +5,7 @@
 //  실행(await) 순서는 org/schema.ts 오케스트레이터가 소유한다(분할 전 시퀀스 그대로 — SCHEMA_SQL_LOG
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
-import { ensureCheck } from "./ddl-util.js";
+import { ensureCheck, redefineCheck } from "./ddl-util.js";
 
 export async function initConnectorRegistry(pool: Pool): Promise<void> {
   // ── org_connector — 커넥터별 설정/토큰 레지스트리 (프로젝트 #541). system PK = 1행/커넥터(단일테넌트). ──
@@ -159,8 +159,9 @@ export async function initCollectorPresets(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT);
+    -- (#5999) mcp 드라이버 추가 — 허용값을 넓히므로 다시 건다(이미 있는 제약은 프로브형으로 안 바뀐다).
+    ${redefineCheck("org_collector_preset", "org_collector_preset_driver_chk", "driver IN ('clone','http','rss','webhook','mcp')")}
     ${ensureCheck("org_collector_preset", {
-      org_collector_preset_driver_chk: "driver IN ('clone','http','rss','webhook')",
       // clone 은 무엇을 복제할지가 있어야 성립한다 — 없으면 '수집 코드가 없는 프리셋'이 돼 조용히 아무것도 안 한다.
       org_collector_preset_clone_chk: "driver <> 'clone' OR base_preset IS NOT NULL",
     })}

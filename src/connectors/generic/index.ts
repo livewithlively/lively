@@ -9,6 +9,7 @@ import { resolvePreset, moduleNameOf, type ResolvedPreset } from "../../org/stor
 import { makeHttpConnector, type HttpDriverConfig } from "./http-driver.js";
 import { makeRssConnector, type RssDriverConfig } from "./rss-driver.js";
 import { makeWebhookConnector, type WebhookDriverConfig } from "./webhook-driver.js";
+import { makeMcpConnector, type McpDriverConfig } from "./mcp-driver.js";
 
 /**
  * 프리셋 + 해소된 수집기 설정 → Connector.
@@ -29,6 +30,7 @@ export function connectorForPreset(
     case "http": return makeHttpConnector(preset.key, cfg as HttpDriverConfig, settings);
     case "rss": return makeRssConnector(preset.key, cfg as RssDriverConfig, settings);
     case "webhook": return makeWebhookConnector(preset.key, collectorId, cfg as WebhookDriverConfig, settings);
+    case "mcp": return makeMcpConnector(preset.key, cfg as unknown as McpDriverConfig, settings);
     default: throw new Error(`알 수 없는 수집 방식: ${preset.driver}`);
   }
 }

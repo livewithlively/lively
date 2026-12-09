@@ -455,7 +455,7 @@ export function canEditUnit(u: UnitAccessInput, member: string, isAdmin: boolean
 export function collectorAuthFailed(logTail: string | null | undefined): boolean {
   const t = String(logTail ?? "");
   if (!t) return false;
-  if (/(토큰이|키가|연결이) 없습니다/.test(t)) return true;
+  if (/(토큰이|키가|연결이) 없습니다/.test(t)) return true;   // MCP 수집 드라이버의 «○○ MCP 연결이 없습니다» 도 여기 걸린다
   if (/\berror:\s*(invalid_auth|token_revoked|token_expired|account_inactive|not_authed)\b/.test(t)) return true;
   if (/\binvalid_grant\b/.test(t)) return true;
   if (/\bBad credentials\b/i.test(t)) return true;
