@@ -7,7 +7,7 @@
 //  초록이다. 그래서 **부작용을 SELECT 로 되읽어** 판정한다(태스크 행 수 · task_id · status · assignee).
 //
 //  사양·엣지 표: 스크래치패드 spec.md — D1~D13 · N1~N2(이름 승계) · I1~I2(복원 이어받기) · T1(휴지통) · R1~R2(배선)
-//   · G1~G8(#6006 복원이 끝나는 순간 옛 태스크를 잇는다 — inheritSessionTask).
+//   · G1~G8c(#6006 복원이 끝나는 순간 옛 태스크를 잇는다 — inheritSessionTask).
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const st = await import(`${DIST}/v6/session-task.js`);
@@ -314,7 +314,7 @@ try {
         && st.tasksKickoffPrompt([{ id: 1, name: "가" }]) === st.taskKickoffPrompt({ id: 1, name: "가" }));
   }
 
-  // ── G1~G8 #6006 복원이 끝나는 순간 옛 태스크를 잇는다(inheritSessionTask) — 이름짓기·session_task 를 기다리지 않는다 ──
+  // ── G1~G8c #6006 복원이 끝나는 순간 옛 태스크를 잇는다(inheritSessionTask) — 이름짓기·session_task 를 기다리지 않는다 ──
   {
     const B = "__sesstask_pg_b__";
     const supersede = (oldId, newId, owner = A) => itemsPool.query(
@@ -388,6 +388,18 @@ try {
     const g8 = await st.inheritSessionTask(S(22), A);
     chk("G8 이정표 행 주인이 다른 사람이면 잇지 않는다", g8 === null && (await taskIdOf(S(22))) === null,
       JSON.stringify({ g8, cur: await taskIdOf(S(22)) }));
+
+    // G8b — 이정표는 내 것인데 옛 **실행 세션** 행의 주인이 다른 사람(격리 리뷰: G8 은 이정표 주인만 바꿨다)
+    await itemsPool.query(`DELETE FROM org_session_state WHERE id=$1`, [S(21)]);
+    await supersede(S(21), S(22));
+    await itemsPool.query(`UPDATE execution_session SET owner=$2 WHERE id=$1`, [S(21), B]);
+    const g8b = await st.inheritSessionTask(S(22), A);
+    chk("G8b 옛 실행 세션 행의 주인이 다른 사람이면 잇지 않는다", g8b === null && (await taskIdOf(S(22))) === null,
+      JSON.stringify({ g8b, cur: await taskIdOf(S(22)) }));
+    await itemsPool.query(`UPDATE execution_session SET owner=$2 WHERE id=$1`, [S(21), A]);
+    const g8c = await st.inheritSessionTask(S(22), A);
+    chk("G8c 같은 꾸밈에서 주인을 되돌리면 잇는다(G8b 가 다른 까닭으로 null 이 아님을 보인다)", g8c === done && (await taskIdOf(S(22))) === done,
+      JSON.stringify({ g8c, done, cur: await taskIdOf(S(22)) }));
   }
 } catch (e) {
   bad("예외", e?.stack || String(e));
