@@ -2,7 +2,7 @@
   "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
   "id": "deck-edit",
   "title": "장표 수정",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "publisher": {
     "name": "Lively"
   },
