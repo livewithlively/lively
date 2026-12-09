@@ -151,15 +151,18 @@ export async function runLocalAiLogin(o) {
       };
       //  Windows — `.cmd` 는 cmd.exe 를 거쳐 뜨고 kill() 은 그 cmd.exe 만 끝낸다. 로그인 포트(1455)를 쥔 CLI 가 남으면 다음 로그인이
       //   «포트 사용 중» 으로 실패하고 [다시 시도] 도 같은 자리에서 막힌다 → 띄운 프로세스부터 나무째 끝낸다(taskkill /T /F).
+      //   ★ 순서 — 나무째 종료가 **끝난 뒤에** 띄운 프로세스를 직접 끝낸다. 먼저 끝내면 taskkill 이 뿌리(cmd.exe)를 못 찾아 자식이
+      //     고아로 남는다(실측 2026-12-09 test-windows: 둘을 같이 부르니 `.cmd` 가 띄운 프로세스가 살아남았다).
       //   그 밖의 OS 는 CLI 가 신호를 받아 자식을 거둔다(실측 codex 0.172.0 — 취소 · 상한 뒤 포트가 비었다).
+      const killSelf = () => { try { child?.kill(); } catch { /* 이미 끝났다 */ } };
       const kill = () => {
         if (platform === "win32" && Number.isInteger(child?.pid) && child.pid > 0) {
           try {
             const k = o.spawn(winTaskkill(o.env), ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-            k?.on?.("error", () => { /* 못 끝내도 아래 kill 이 한 번 더 한다 */ });
-          } catch { /* 아래 kill */ }
+            if (k && typeof k.on === "function") { k.on("error", killSelf); k.on("close", killSelf); return; }
+          } catch { /* 종료 명령을 못 띄웠다 — 아래에서 직접 끝낸다 */ }
         }
-        try { child?.kill(); } catch { /* 이미 끝났다 */ }
+        killSelf();
       };
       const onAbort = () => { kill(); finish({ why: "cancelled" }); };
       const onData = (d) => {

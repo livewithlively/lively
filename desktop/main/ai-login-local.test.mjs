@@ -54,17 +54,23 @@ const TMP = join(HOME, ".lively", "ai-login", "abc123");
 const BIN = join(HOME, ".local", "bin", "codex");
 
 /** 가짜 프로세스 세계 — 띄운 기록 · 죽인 횟수 · 만든/지운 폴더 · 읽은 파일. plan 이 띄운 뒤의 일을 정한다. */
-function world({ files = {}, plan = (c) => c.emit("close", 0), spawnThrows = false, mkdirThrows = false, pid = 4321 } = {}) {
-  const w = { spawns: [], kills: 0, treeKills: [], mkdirs: [], rms: [], reads: [], child: null };
+function world({ files = {}, plan = (c) => c.emit("close", 0), spawnThrows = false, mkdirThrows = false, pid = 4321, treeKill = "close" } = {}) {
+  const w = { spawns: [], kills: 0, treeKills: [], seq: [], mkdirs: [], rms: [], reads: [], child: null };
   w.spawn = (cmd, args, opts) => {
-    //  나무째 종료 명령은 로그인 프로세스가 아니다 — 따로 적는다(plan 을 다시 돌리지 않는다).
-    if (/taskkill/i.test(String(cmd))) { w.treeKills.push({ cmd, args: [...args], opts }); return new EventEmitter(); }
+    //  나무째 종료 명령은 로그인 프로세스가 아니다 — 따로 적는다(plan 을 다시 돌리지 않는다). treeKill = 그 명령의 끝(close · error · throw · hang).
+    if (/taskkill/i.test(String(cmd))) {
+      w.treeKills.push({ cmd, args: [...args], opts }); w.seq.push("tree");
+      if (treeKill === "throw") throw new Error("ENOENT");
+      const k = new EventEmitter();
+      if (treeKill !== "hang") setTimeout(() => { w.seq.push(`tree-${treeKill}`); k.emit(treeKill, treeKill === "close" ? 0 : new Error("EPERM")); }, 2);
+      return k;
+    }
     w.spawns.push({ cmd, args: [...args], opts });
     if (spawnThrows) throw new Error("ENOENT");
     const c = new EventEmitter();
     c.stdout = new EventEmitter(); c.stderr = new EventEmitter();
     c.pid = pid;
-    c.kill = () => { w.kills++; };
+    c.kill = () => { w.kills++; w.seq.push("kill"); };
     w.child = c;
     queueMicrotask(() => plan(c, w));
     return c;
@@ -464,6 +470,7 @@ test("L16 설치할 도구 — 이미 연결된 것은 그대로 두고 이 도�
 // ── L17 Windows 는 나무째 끝낸다 ─────────────────────────────────────────────
 const WIN_CMD = "C:\\Users\\t\\AppData\\Roaming\\npm\\codex.cmd";
 const WIN_TMP = "C:\\Users\\t\\.lively\\ai-login\\abc123";
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 const winRun = (w, over = {}) => w.run({ platform: "win32", bin: WIN_CMD, tmpHome: WIN_TMP, env: { Path: "C:\\npm", SystemRoot: "D:\\WinNT" }, ...over });
 
 test("L17a 윈도우 취소 — 띄운 프로세스 번호로 나무째 끝낸다(.cmd 는 cmd.exe 뒤에 CLI 가 있다)", async () => {
@@ -477,7 +484,23 @@ test("L17a 윈도우 취소 — 띄운 프로세스 번호로 나무째 끝낸�
   assert.deepEqual(w.treeKills[0].args, ["/PID", "4321", "/T", "/F"]);
   assert.equal(w.treeKills[0].cmd, "D:\\WinNT\\System32\\taskkill.exe", "PATH 의 아무 taskkill 을 부른다");
   assert.equal(w.treeKills[0].opts.shell, undefined, "종료 명령을 셸로 띄운다");
-  assert.equal(w.kills, 1, "띄운 프로세스 자체도 끝낸다");
+  //  ★ 순서 — 나무째 종료가 끝나기 전에 띄운 프로세스를 직접 끝내면 그 명령이 뿌리를 못 찾아 자식이 남는다(실측 test-windows).
+  assert.deepEqual(w.seq, ["tree"], `나무째 종료가 끝나기 전에 직접 끝냈다: ${w.seq.join(" → ")}`);
+  await tick(10);
+  assert.deepEqual(w.seq, ["tree", "tree-close", "kill"], `순서: ${w.seq.join(" → ")}`);
+  assert.equal(w.kills, 1, "나무째 종료 뒤에 띄운 프로세스 자체를 끝내지 않는다");
+});
+
+test("L17 종료 명령이 안 될 때 — 못 띄우면 곧바로, 오류로 끝나면 그 뒤에 띄운 프로세스를 직접 끝낸다", async () => {
+  const c1 = new AbortController();
+  const thrown = world({ plan: () => c1.abort(), treeKill: "throw" });
+  await winRun(thrown, { signal: c1.signal });
+  assert.deepEqual(thrown.seq, ["tree", "kill"], "종료 명령을 못 띄웠는데 프로세스를 그대로 둔다");
+  const c2 = new AbortController();
+  const errored = world({ plan: () => c2.abort(), treeKill: "error" });
+  await winRun(errored, { signal: c2.signal });
+  await tick(10);
+  assert.deepEqual(errored.seq, ["tree", "tree-error", "kill"]);
 });
 
 test("L17b 윈도우 상한 — 시간 초과도 나무째 끝낸다, 시스템 폴더를 모르면 기본 자리", async () => {
@@ -487,6 +510,8 @@ test("L17b 윈도우 상한 — 시간 초과도 나무째 끝낸다, 시스템 
   assert.equal(w.treeKills.length, 1);
   assert.deepEqual(w.treeKills[0].args, ["/PID", "4321", "/T", "/F"]);
   assert.equal(w.treeKills[0].cmd, "C:\\Windows\\System32\\taskkill.exe");
+  await tick(10);
+  assert.deepEqual(w.seq, ["tree", "tree-close", "kill"]);
 });
 
 test("L17c · d 나무째 종료를 부르지 않는 경우 — 그 밖의 OS, 프로세스 번호가 없을 때, 정상 종료", async () => {
