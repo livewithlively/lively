@@ -6,7 +6,8 @@
 //  태스크만» · «주인만» · «소속이 바뀌면 연결을 푼다» · «휴지통 세션은 칩에 안 뜬다». 목 풀로는 조건 하나를 지워도
 //  초록이다. 그래서 **부작용을 SELECT 로 되읽어** 판정한다(태스크 행 수 · task_id · status · assignee).
 //
-//  사양·엣지 표: 스크래치패드 spec.md — D1~D13 · N1~N2(이름 승계) · I1~I2(복원 이어받기) · T1(휴지통) · R1~R2(배선).
+//  사양·엣지 표: 스크래치패드 spec.md — D1~D13 · N1~N2(이름 승계) · I1~I2(복원 이어받기) · T1(휴지통) · R1~R2(배선)
+//   · G1~G8(#6006 복원이 끝나는 순간 옛 태스크를 잇는다 — inheritSessionTask).
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const st = await import(`${DIST}/v6/session-task.js`);
@@ -311,6 +312,82 @@ try {
         && /본문가/.test(st.tasksKickoffPrompt([{ id: 1, name: "가", description: "본문가" }, { id: 2, name: "나" }]))
         && /## 덧붙인 말\n\n더할 말$/.test(st.tasksKickoffPrompt([{ id: 1, name: "가" }, { id: 2, name: "나" }], "더할 말"))
         && st.tasksKickoffPrompt([{ id: 1, name: "가" }]) === st.taskKickoffPrompt({ id: 1, name: "가" }));
+  }
+
+  // ── G1~G8 #6006 복원이 끝나는 순간 옛 태스크를 잇는다(inheritSessionTask) — 이름짓기·session_task 를 기다리지 않는다 ──
+  {
+    const B = "__sesstask_pg_b__";
+    const supersede = (oldId, newId, owner = A) => itemsPool.query(
+      `INSERT INTO org_session_state(id, owner, label, label_source, superseded_by) VALUES($1,$2,'복원 전','agent',$3)`, [oldId, owner, newId]);
+    const allTasks = async () => (await itemsPool.query(`SELECT count(*)::int AS n FROM project WHERE created_by=$1 AND level='task'`, [A])).rows[0].n;
+
+    // G1 — 같은 프로젝트의 옛 태스크(완료 상태)를 잇는다 · 태스크 수·상태 그대로
+    const done = await mkTask(P1, "끝난 일(복원 전)", { status: "done" });
+    await bind(S(21), A, P1);
+    await itemsPool.query(`UPDATE execution_session SET task_id=$2 WHERE id=$1`, [S(21), done]);
+    await supersede(S(21), S(22));
+    await bind(S(22), A, P1);
+    const n0 = await allTasks();
+    const g1 = await st.inheritSessionTask(S(22), A);
+    chk("G1 복원한 새 id 가 옛 세션의 태스크를 바로 잇는다(새 태스크 0 · 완료 상태 그대로)",
+      g1 === done && (await taskIdOf(S(22))) === done && (await allTasks()) === n0 && (await taskRow(done)).status === "done",
+      JSON.stringify({ g1, done, cur: await taskIdOf(S(22)), n0, n: await allTasks(), row: await taskRow(done) }));
+
+    // G2 — 옛 세션이 태스크가 없었다
+    await bind(S(23), A, P1);
+    await supersede(S(23), S(24));
+    await bind(S(24), A, P1);
+    const n2 = await allTasks();
+    const g2 = await st.inheritSessionTask(S(24), A);
+    chk("G2 옛 세션에 태스크가 없었으면 아무것도 잇지도 만들지도 않는다",
+      g2 === null && (await taskIdOf(S(24))) === null && (await allTasks()) === n2, JSON.stringify({ g2, cur: await taskIdOf(S(24)) }));
+
+    // G3 — 새 세션이 이미 맡은 태스크는 덮지 않는다
+    const mine = await mkTask(P1, "새 세션이 이미 맡은 일");
+    await itemsPool.query(`UPDATE execution_session SET task_id=$2 WHERE id=$1`, [S(24), mine]);
+    await itemsPool.query(`UPDATE execution_session SET task_id=$2 WHERE id=$1`, [S(23), done]);
+    const g3 = await st.inheritSessionTask(S(24), A);
+    chk("G3 새 세션이 이미 맡은 태스크가 있으면 덮지 않는다", g3 === null && (await taskIdOf(S(24))) === mine,
+      JSON.stringify({ g3, cur: await taskIdOf(S(24)) }));
+
+    // G4 — 옛 태스크가 다른 프로젝트 것
+    const foreign = await mkTask(P2, "남의 프로젝트 일");
+    await bind(S(25), A, P1);
+    await itemsPool.query(`UPDATE execution_session SET task_id=$2 WHERE id=$1`, [S(25), foreign]);
+    await supersede(S(25), S(26));
+    await bind(S(26), A, P1);
+    const g4 = await st.inheritSessionTask(S(26), A);
+    chk("G4 옛 태스크가 다른 프로젝트 것이면 잇지 않는다", g4 === null && (await taskIdOf(S(26))) === null,
+      JSON.stringify({ g4, cur: await taskIdOf(S(26)) }));
+
+    // G5 — 새 세션이 프로젝트에 안 붙어 있다(소속 행 없음)
+    await bind(S(27), A, P1);
+    await itemsPool.query(`UPDATE execution_session SET task_id=$2 WHERE id=$1`, [S(27), done]);
+    await supersede(S(27), S(28));
+    const g5 = await st.inheritSessionTask(S(28), A);
+    chk("G5 새 세션이 프로젝트에 안 붙어 있으면 잇지 않는다", g5 === null && (await taskIdOf(S(28))) === null,
+      JSON.stringify({ g5, cur: await taskIdOf(S(28)) }));
+
+    // G6 — 이정표가 없다(복원이 아닌 새 세션)
+    await bind(S(29), A, P1);
+    const g6 = await st.inheritSessionTask(S(29), A);
+    chk("G6 이정표가 없으면(복원 아님) 잇지 않는다", g6 === null && (await taskIdOf(S(29))) === null,
+      JSON.stringify({ g6, cur: await taskIdOf(S(29)) }));
+
+    // G7 — 옛 태스크가 휴지통에 있다(S(21)→S(22) 를 풀고 S(22) 에 다시 잇기 시도)
+    await itemsPool.query(`UPDATE execution_session SET task_id=NULL WHERE id=$1`, [S(22)]);
+    await itemsPool.query(`UPDATE project SET trashed_at=now() WHERE id=$1`, [done]);
+    const g7 = await st.inheritSessionTask(S(22), A);
+    chk("G7 옛 태스크가 휴지통에 있으면 잇지 않는다", g7 === null && (await taskIdOf(S(22))) === null,
+      JSON.stringify({ g7, cur: await taskIdOf(S(22)) }));
+    await itemsPool.query(`UPDATE project SET trashed_at=NULL WHERE id=$1`, [done]);
+
+    // G8 — 이정표 행의 주인이 다른 사람(같은 새 id 를 가리켜도 남의 세션 것은 안 물려받는다)
+    await itemsPool.query(`DELETE FROM org_session_state WHERE id=$1`, [S(21)]);
+    await supersede(S(21), S(22), B);
+    const g8 = await st.inheritSessionTask(S(22), A);
+    chk("G8 이정표 행 주인이 다른 사람이면 잇지 않는다", g8 === null && (await taskIdOf(S(22))) === null,
+      JSON.stringify({ g8, cur: await taskIdOf(S(22)) }));
   }
 } catch (e) {
   bad("예외", e?.stack || String(e));
