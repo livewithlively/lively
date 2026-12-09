@@ -1196,6 +1196,8 @@
         + ' .note,.counter,.hint,.ncopy,.pnav{display:none!important} *{animation:none!important;transition:none!important}'
         + ' .de-editing{outline:2px solid #2D6BF0!important;outline-offset:2px!important;border-radius:3px;background:rgba(45,107,240,.06)!important;cursor:text!important}'
         + ' .de-edit{display:inline}'
+        // 고르는 동안(pick)만 — 문서가 누름을 통과시킨(pointer-events:none) 그림 층도 그 자리에 겹친 것으로 잡히게. 고르고 나면 곧바로 뗀다.
+        + ' .de-pickall,.de-pickall *{pointer-events:auto!important}'
         // 순서를 끄는 동안 — 장들이 새 자리로 미끄러지고, 든 장은 들린 것처럼(테두리 · 그림자) 맨 위에 선다. 손을 따라오는 동안(de-follow)은 미끄러지지 않는다.
         + ' html.de-drag .pw,html.de-drag .de-pw{transition:top .22s cubic-bezier(.2,.8,.2,1)!important}'
         + ' html.de-drag .de-lift{z-index:9!important;box-shadow:0 0 0 6px #2D6BF0,0 36px 90px rgba(21,35,59,.5)!important}'
@@ -1540,8 +1542,16 @@
         } else if (m.op === 'pick') {
           // 그 자리의 디자인 개체 — 고르기 도구로 글이 아닌 것(상자 · 도식 · 그림)을 눌렀을 때. 누른 것에서 바깥으로 올라가며 «눈에 보이는 것» 을 찾는다:
           //  그림 · 도식 · 표, 또는 바탕 · 테두리 · 그림자가 있는 상자. 장 자체와 장을 거의 덮는 포장(85% 넘는 것)은 개체가 아니다. 없으면 none.
-          var qf = frameRect(m.fi), sec0 = frames[m.fi], qa = qf.width * qf.height, obj = null, okind = '';
-          for (var e2 = document.elementFromPoint(qf.left + m.x, qf.top + m.y); e2 && e2 !== sec0 && sec0.contains(e2); e2 = e2.parentElement) {
+          //  그 자리에 겹친 것을 **위에서부터** 본다(#6008): 2026-12 의 장표는 장 크기 SVG 한 장(.fig)에 도식을 다 그리고 그 층에 pointer-events:none 을
+          //  건다 — 맨 위 하나만 묻던(elementFromPoint) 때는 그 층이 통째로 빠져 도형을 눌러도 «빈 자리» 였다. 고르는 동안만 그 장의 모든 것을
+          //  누를 수 있게 하고(de-pickall) 겹친 것 전부를 받는다. 투명한 덮개(바탕 없는 포장 · opacity 0) 아래의 개체도 이렇게 잡힌다.
+          var qf = frameRect(m.fi), sec0 = frames[m.fi], qa = qf.width * qf.height, obj = null, okind = '', stack;
+          sec0.classList.add('de-pickall');
+          try { stack = document.elementsFromPoint(qf.left + m.x, qf.top + m.y); } finally { sec0.classList.remove('de-pickall'); }
+          var faded = function (n) { for (; n && n !== sec0; n = n.parentElement) if (getComputedStyle(n).opacity === '0') return true; return false; };
+          for (var si = 0; si < stack.length && !obj; si++) {
+          if (stack[si] === sec0 || !sec0.contains(stack[si]) || faded(stack[si])) continue;
+          for (var e2 = stack[si]; e2 && e2 !== sec0 && sec0.contains(e2); e2 = e2.parentElement) {
             var rb = e2.getBoundingClientRect(); if (rb.width < 14 || rb.height < 14 || rb.width * rb.height > qa * 0.85) continue;
             var tg = e2.tagName.toLowerCase();
             if (e2.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
@@ -1566,6 +1576,7 @@
             var hasBg = c2.backgroundColor && c2.backgroundColor !== 'rgba(0, 0, 0, 0)' && c2.backgroundColor !== 'transparent';
             var hasBd = ['Top', 'Right', 'Bottom', 'Left'].some(function (sd) { return parseFloat(c2['border' + sd + 'Width']) > 0 && c2['border' + sd + 'Style'] !== 'none'; });
             if (hasBg || hasBd || (c2.backgroundImage && c2.backgroundImage !== 'none') || (c2.boxShadow && c2.boxShadow !== 'none')) { obj = e2; okind = '상자'; break; }
+          }
           }
           if (!obj) r.none = true;
           else {
