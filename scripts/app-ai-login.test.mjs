@@ -317,6 +317,10 @@ if (!chrome) {
         reopen: shown(g && g.querySelector(".ob-gs-reopen")),
         wait: g && shown(g.querySelector(".ob-gs-wait:not(.ob-gs-twice)")) ? g.querySelector(".ob-gs-wait:not(.ob-gs-twice)").textContent.trim() : null,
         panel: !!g,
+        //  허용을 두 번 요청한다는 말 · 끝나지 않은 사유 — 글과 보이는 모습(색 · 크기).
+        twice: shown(g && g.querySelector(".ob-gs-twice")) ? { text: g.querySelector(".ob-gs-twice").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-twice")).color } : null,
+        fail: shown(g && g.querySelector(".ob-gs-fail")) ? { text: g.querySelector(".ob-gs-fail").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-fail")).color, size: getComputedStyle(g.querySelector(".ob-gs-fail")).fontSize, inFoot: !!g.querySelector(".aiacct-foot .ob-gs-fail") } : null,
+        stepSize: g && g.querySelector(".ob-gs-t") ? getComputedStyle(g.querySelector(".ob-gs-t")).fontSize : null,
         connected: !!(it && it.querySelector(".ob-ai-ok")),
         calls: br ? br.calls.map((c) => ({ ...c })) : null, cancels: br ? br.cancels : null, reopens: br ? br.reopens : null,
         events: br ? [...br.events] : null,
@@ -449,6 +453,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   assert.ok(!R.fatal, `장면이 죽었다: ${R.fatal}`);
   const ok = (k) => { assert.ok(R[k] && !R[k].threw, `${k} 단계가 죽었다: ${R[k] && R[k].threw}`); return R[k]; };
   const GUILLEMET = /[«»]/;
+  const RED = "rgb(229, 72, 77)";   // --danger(#E5484D) — 밝은 테마에서 계산된 값
   const HL = { harness: "codex", purpose: "headless" }, LG = { harness: "codex", purpose: "login" };
 
   await t("D1 ★ 앱 + appLogin → [연결] → 2걸음 안내 · 다리 {codex, headless} 1번 · 서버 로그인 시작 0번 · 코드 칸 없음", () => {
@@ -458,7 +463,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual(d.steps, ["브라우저에서 로그인", "권한 허용"]);
     assert.equal(d.code, null, "코드 칸이 보인다");
     assert.equal(d.toCode, true, "[코드로 로그인] 이 없다");
-    assert.match(d.text, /두 번/, `허용을 두 번 묻는다는 말이 없다: ${d.text}`);
+    assert.equal(d.twice && d.twice.text, "두 번 요청합니다. 모두 허용해 주세요.", `허용을 두 번 요청한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
     assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
     assert.equal(d.stage, "ai"); assert.equal(d.connected, false);
   });
@@ -469,7 +475,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.connected, false, "둘째가 끝나기 전에 연결됨이 됐다");
     assert.equal(d.stage, "ai", "★ 둘째 허용 전에 다음 단계로 넘어갔다");
     assert.equal(d.panel, true);
-    assert.match(d.text, /한 번 더/);
+    assert.equal(d.twice && d.twice.text, "두 번 요청합니다. 한 번 더 허용해 주세요.", `둘째 허용의 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
   });
   await t("D3 ★ 둘째가 끝나면 줄이 연결됨 → 잠깐 뒤 2단계", () => {
     const d = ok("d3");
@@ -481,16 +488,25 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   await t("D4 실패(도구 없음) → 칸 유지 · 사유가 보인다 · login 은 안 부름 · [다시 시도] 가 다시 부른다", () => {
     const d = ok("d4");
     assert.equal(d.failed.panel, true, "실패했는데 칸이 사라졌다");
-    assert.match(d.failed.note, /Codex를 이 컴퓨터에서 찾지 못했습니다/, `사유가 안 보인다: ${d.failed.note}`);
+    assert.match(d.failed.fail ? d.failed.fail.text : "", /Codex를 이 컴퓨터에서 찾지 못했습니다/, `사유가 안 보인다: ${JSON.stringify(d.failed.fail)}`);
+    //  사유는 바닥줄의 작은 글씨가 아니다 — 걸음 제목과 같은 크기로, 걸음 아래에.
+    assert.equal(d.failed.fail.inFoot, false, "사유가 바닥줄에 있다");
+    assert.equal(d.failed.fail.size, d.failed.stepSize, `사유 글이 걸음 제목보다 작다: ${d.failed.fail.size} vs ${d.failed.stepSize}`);
+    assert.equal(d.failed.stepSize, "14px", "배선 — 걸음 제목 크기를 못 읽었다(스타일이 안 실렸다)");
+    assert.equal(d.failed.fail.color, RED);
+    assert.equal(d.failed.note, "", "같은 사유를 바닥줄에도 적는다");
+    assert.equal(d.failed.twice, null, "끝난 로그인에 허용 안내가 남았다");
     assert.deepEqual(d.failed.calls, [HL], "실패했는데 브라우저를 한 번 더 연다");
     assert.equal(d.failed.connected, false); assert.equal(d.failed.stage, "ai");
     assert.equal(d.failed.reopen, false, "끝난 로그인에 [브라우저 다시 열기] 가 남았다");
     assert.deepEqual(d.after.calls, [HL, HL], `[다시 시도] 가 다리를 다시 부르지 않았다: ${JSON.stringify(d.after.calls)}`);
     assert.equal(d.after.note, "", "다시 시도했는데 앞 사유가 남았다");
+    assert.equal(d.after.fail, null, "다시 시도했는데 앞 사유가 남았다");
     assert.deepEqual(d.after.starts, []);
   });
   await t("D5 취소 → 칸 유지 · «취소했어요.» 한 줄 · 알림 없음", () => {
     const d = ok("d5");
+    assert.equal(d.fail, null, "취소를 오류로 말한다");
     assert.equal(d.panel, true); assert.equal(d.note, "취소했어요.", `멈춘 칸에 아무 말이 없거나 오류로 말한다: ${d.note}`);
     assert.equal(d.wait, null, "멈췄는데 기다리는 글이 남았다"); assert.equal(d.reopen, false);
     assert.equal(d.toast, ""); assert.deepEqual(d.calls, [HL]);
@@ -544,6 +560,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     const d = ok("d12");
     assert.deepEqual(d.second.calls, [HL, HL], "배선 — [다시 시도] 가 다시 부르지 않았다");
     assert.equal(d.late.note, "", `앞 로그인의 사유가 새 로그인 칸에 보인다: ${d.late.note}`);
+    assert.equal(d.late.fail, null, `앞 로그인의 사유가 새 로그인 칸에 보인다: ${JSON.stringify(d.late.fail)}`);
     assert.equal(d.late.panel, true);
     assert.deepEqual(d.late.calls, [HL, HL], "늦은 답에 다리를 더 불렀다");
   });

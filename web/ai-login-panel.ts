@@ -290,7 +290,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       try { const r = await bridge.aiLoginReopen?.() as { ok?: unknown } | undefined; ok = !!r && r.ok === true; } catch (_) { ok = false; }
       if (!ok && live()) note('브라우저를 열지 못했어요.');
     };
-    const twice = el('span', { class: 'ob-gs-wait ob-gs-twice', hidden: true });
+    const twice = el('span', { class: 'ob-gs-wait ob-gs-twice', hidden: true });   // 빨간색(41-onboarding.css) — 한 번만 허용하면 연결이 끝나지 않는다
+    //  끝나지 않은 사유 — 걸음 아래에 걸음 제목 크기로 적는다(바닥줄의 작은 글씨로는 안 보였다 — 원준 2026-12-09).
+    const failEl = el('p', { class: 'ob-gs-fail', role: 'alert', hidden: true });
     step(AI_GUIDE_STEPS.browser[0]!, el('div', { class: 'ob-gs-row' }, wait, reopen));
     step(AI_GUIDE_STEPS.browser[1]!, twice);
     noteEl = el('span', { class: 'aiacct-note' });
@@ -298,7 +300,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     let off: (() => void) | undefined;
     const stop = () => { ended = true; try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
     const toCode = () => { stop(); viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
-    panel.replaceChildren(list,
+    panel.replaceChildren(list, failEl,
       el('div', { class: 'aiacct-foot' },
         //  도는 로그인을 먼저 멈춘다 — 새 로그인을 부르기까지(자료 정리용이 필요한지 묻는 동안) 앞 브라우저 탭에서 끝내면
         //   그 결과는 올라가는데 이 칸은 그 답을 버리고 또 묻게 된다.
@@ -329,7 +331,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       onStage: (st) => {
         if (!live() || st.total < 2) return;
         twice.hidden = false;
-        twice.textContent = st.index < 2 ? '두 번 묻습니다. 모두 허용해 주세요.' : '한 번 더 허용해 주세요.';
+        twice.textContent = st.index < 2 ? '두 번 요청합니다. 모두 허용해 주세요.' : '두 번 요청합니다. 한 번 더 허용해 주세요.';
       },
     }).then((out) => {
       const mine = live();
@@ -339,7 +341,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       if (out.state === 'unsupported') { toCode(); return; }
       wait.hidden = true; reopen.hidden = true; twice.hidden = true;
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
-      note(out.state === 'failed' ? out.error : '취소했어요.');
+      if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
+      else note('취소했어요.');
     });
   };
 
