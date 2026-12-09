@@ -4185,7 +4185,10 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     const handler = (k) => { const at = main.indexOf(`onComputer(IPC_WEB.${k},`); assert.ok(at > 0, k); return main.slice(at, main.indexOf("\n});", at) + 4); };
     const order = (src, a, b, why) => { const i = src.indexOf(a), j = src.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
     const ns = handler("COMPUTER_NODE_START");
-    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };", 'return start("node-start", {});', "노드를 확인 없이 켠다");
+    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
+    //  켜기 · 끄기 뒤엔 그 상태가 될 때까지 다시 잰다 — 안 그러면 30초 폴링까지 화면이 옛 상태로 남는다(원준 2026-12-09)
+    order(ns, 'const r = await start("node-start", {});', "if (r.ok) await settleNode(true);", "켠 뒤 다시 재지 않는다");
+    order(handler("COMPUTER_NODE_STOP"), 'const r = await start("node-stop", {});', "if (r.ok) await settleNode(false);", "끈 뒤 다시 재지 않는다");
     const ku = handler("COMPUTER_KIT_UPDATE");
     order(ku, 'if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion })))) return { ok: false, cancelled: true, text: "취소했습니다." };', 'await start("update", {})', "키트를 확인 없이 바꾼다(또는 [취소] 의 답이 계약과 다르다)");
     assert.match(main, /onComputer\(IPC_WEB\.COMPUTER_SETUP_APPLY, \(arg\) => computerSetupApply\(arg\)\);/);

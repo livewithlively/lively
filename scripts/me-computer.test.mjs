@@ -40,6 +40,8 @@
 //   D12 켜짐 → 토글 끔 → 확인 창 · [취소] = nodeStop 0회 · 토글은 켜짐 그대로 / [끄기] = 1회
 //   D13 켜고 끄는 동안 토글 아래 진행 막대(켜는 중 · 끄는 중) · 끝나면 사라지고 한 줄 알림 · CLI 의 날 글(step log)은 기록 상자에 안 쌓인다
 //       실패 사유(step error)는 오류 알림으로 / 설정 중에도 날 글은 안 쌓이고 걸음 줄은 쌓인다
+//   D14 ★ 켰는데 앱이 아직 꺼짐이라 답한다(에이전트가 뜨는 중) → 막대 · 토글은 켜짐(잠김) 그대로 기다리다, 앱이 켜짐을 알려 오면 그 자리에서 켜짐 · 알림
+//       (원준 2026-12-09 «다 켜져도 토글이 on 이 안 되고 나갔다 들어와야 반영») / 앱 확인 창 [취소](진행 알림 없음) → 기다리지 않고 꺼짐으로
 //   D6  자동 시작 스위치 → setAutolaunch 에 boolean 그대로
 //   D7  사람이 그만둔 동작(cancelled) → 실패로 알리지 않는다
 //   D8  앱이 알려 온 변화(onChange)로 다시 그린다 · 칸이 문서에서 떨어지면 구독을 푼다
@@ -418,6 +420,28 @@ async function PAGE_MAIN() {
   R.d13.setupLog = logText();
   await mount();   // 뒤 행(D6 · D7 · D9)이 새 칸에서 시작하게
 
+  // D14 — 켰는데 앱이 아직 옛 상태를 답한다
+  state = base({ setup: { done: true, skipped: false }, node: { running: false, connected: null, id: "pc-this" } }); await mount();
+  //  알림은 몇 초 뒤 사라진다 — 개수 차이 대신 새로 붙은 «켰습니다» 알림만 센다
+  let on14 = 0;
+  const mo14 = new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.classList.contains("coral") && /켰습니다/.test(n.textContent)) on14++; });
+  mo14.observe(document.getElementById("toasts"), { childList: true });
+  let rel14; hold = new Promise((z) => { rel14 = z; });
+  swOf("node").click(); await sleep(30);
+  for (const cb of subs.progress) cb({ step: "log", text: "· 노드 에이전트 내려받는 중…" });
+  rel14(); hold = null; await sleep(1100);   // 답은 «아직 꺼짐»(state 그대로)
+  R.d14 = { waiting: !!host.querySelector(".v2mc-prog"), swOn: swOf("node").checked, swLocked: swOf("node").disabled, toldEarly: on14 };
+  state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true, id: "pc-this" } });
+  for (const cb of subs.change) cb(state);   // 앱이 켜졌다고 알려 온다(설정 칸을 다시 열지 않는다)
+  await sleep(30);
+  R.d14.after = { prog: !!host.querySelector(".v2mc-prog"), swOn: swOf("node").checked, swLocked: swOf("node").disabled, told: on14 };
+  mo14.disconnect();
+  //  앱 확인 창 [취소] — 진행 알림이 없고 상태도 그대로
+  state = base({ setup: { done: true, skipped: false }, node: { running: false, connected: null, id: "pc-this" } }); await mount();
+  swOf("node").click(); await sleep(1100);
+  R.d14.cancel = { prog: !!host.querySelector(".v2mc-prog"), swOn: swOf("node").checked, swLocked: swOf("node").disabled };
+  await mount();
+
   // D6 — 자동 시작
   swOf("auto").click(); await sleep(30);
   R.d6 = { args: argsOf("setAutolaunch") };
@@ -564,6 +588,13 @@ t("D13 ★ 켜고 끄는 동안 진행 막대 · 날 글 숨김 · 끝나면 한
   assert.equal(R.d13.errTold, 1, "실패를 알리지 않았다"); assert.equal(R.d13.logAfterErr, "", "실패 사유가 기록 상자로 갔다");
   assert.equal(R.d13.trayOp, "on", "앱이 켜는 중인데 막대가 없다");
   assert.equal(R.d13.setupLog, "웹에서 이 컴퓨터 쓰기 켜기 — 완료", `설정 기록: ${JSON.stringify(R.d13.setupLog)}`);
+});
+t("D14 ★ 켰는데 앱이 아직 꺼짐이라 답하면 기다렸다가, 켜졌다고 알려 오면 그 자리에서 켜짐 / 앱 확인 창 취소면 기다리지 않는다", () => {
+  assert.equal(R.d14.waiting, true, "★ 앱이 아직 옛 상태인데 막대를 걷었다");
+  assert.equal(R.d14.swOn, true, "기다리는 동안 토글이 꺼짐으로 돌아갔다"); assert.equal(R.d14.swLocked, true, "기다리는 동안 토글을 또 누를 수 있다");
+  assert.equal(R.d14.toldEarly, 0, "켜지기 전에 켰다고 알렸다");
+  assert.deepEqual(R.d14.after, { prog: false, swOn: true, swLocked: false, told: 1 }, "★ 앱이 켜짐을 알려 왔는데 화면이 그대로다");
+  assert.deepEqual(R.d14.cancel, { prog: false, swOn: false, swLocked: false }, "취소했는데 기다린다");
 });
 t("D6 자동 시작 스위치 — 켬/끔을 boolean 그대로 넘긴다", () => assert.deepEqual(R.d6.args, [true]));
 t("D7 ★ 사람이 그만둔 동작은 실패로 알리지 않는다 — 진짜 실패는 알린다", () => {
