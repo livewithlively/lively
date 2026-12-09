@@ -5,7 +5,7 @@
 //  실행(await) 순서는 org/schema.ts 오케스트레이터가 소유한다(분할 전 시퀀스 그대로 — SCHEMA_SQL_LOG
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
-import { ensureCheck } from "./ddl-util.js";
+import { ensureCheck, redefineCheck } from "./ddl-util.js";
 
 export async function initConnectorRegistry(pool: Pool): Promise<void> {
   // ── org_connector — 커넥터별 설정/토큰 레지스트리 (프로젝트 #541). system PK = 1행/커넥터(단일테넌트). ──
@@ -108,6 +108,17 @@ export async function initCollectorRegistry(pool: Pool): Promise<void> {
     -- 같은 프리셋의 두 수집기가 같은 커서 네임스페이스를 쓰면 서로의 진행을 덮어쓴다 — DB가 막는다.
     CREATE UNIQUE INDEX IF NOT EXISTS org_collector_instance_uq ON org_collector(preset_key, instance_key);
     CREATE INDEX IF NOT EXISTS org_collector_enabled_idx ON org_collector(enabled, preset_key);
+    -- (#5999) 단위 관리 수집기 — 이 수집기는 «인증 하나» 를 대표하고, 무엇을 읽을지는 수집 단위 표의 담당 판정이 정한다
+    --  (collect_unit_reader · unit-plan). 구성원의 연결 화면 토글이 만든 수집기만 true 다. 관리 화면에서 손으로 만든 수집기는
+    --  false 로 남아 종전대로 제 설정 범위를 통째로 읽는다.
+    ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_managed BOOLEAN NOT NULL DEFAULT false;
+    -- (#5999) 이 수집기가 제 토큰으로 «무엇이 보이나» 목록을 마지막으로 올린 때. 한 번이라도 올린 수집기는 그 목록(후보 줄)이
+    --  «읽을 수 있는 단위» 의 근거다 — 설정 범위가 비었다고 전부 덮는 것으로 읽지 않는다(봇은 초대된 채널만 읽는다).
+    ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_listed_at TIMESTAMPTZ;
+    -- (#5999) 이 수집기가 «맡은 단위를 다 읽었다» 고 마지막으로 적은 실행의 시작 시각. 그 실행이 맡은 단위마다 같은 값이
+    --  collect_unit.read_at 에 적힌다. 단위의 read_at 이 이 값보다 이르면 그 단위는 한동안 이 수집기 몫이 아니었던 것이라
+    --  (그 사이 수집기의 읽은 위치는 다른 단위의 글로 앞서 갔다) 수집기의 읽은 위치가 아니라 단위의 읽은 위치부터 다시 읽는다.
+    ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_read_at TIMESTAMPTZ;
   `);
 }
 
@@ -148,8 +159,9 @@ export async function initCollectorPresets(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT);
+    -- (#5999) mcp 드라이버 추가 — 허용값을 넓히므로 다시 건다(이미 있는 제약은 프로브형으로 안 바뀐다).
+    ${redefineCheck("org_collector_preset", "org_collector_preset_driver_chk", "driver IN ('clone','http','rss','webhook','mcp')")}
     ${ensureCheck("org_collector_preset", {
-      org_collector_preset_driver_chk: "driver IN ('clone','http','rss','webhook')",
       // clone 은 무엇을 복제할지가 있어야 성립한다 — 없으면 '수집 코드가 없는 프리셋'이 돼 조용히 아무것도 안 한다.
       org_collector_preset_clone_chk: "driver <> 'clone' OR base_preset IS NOT NULL",
     })}
@@ -538,6 +550,11 @@ export async function initIngestPolicyAndDistillers(pool: Pool): Promise<void> {
     --  있어서, 화면에서 만든 증류기·분류기·관리기는 제공자를 고를 수 없었고 model 도 «어느 하네스의 모델인지»
     --  알 수 없는 문자열이었다. model·effort 와 한 묶음이어야 그 셋이 서로를 검증한다.
     ALTER TABLE org_distiller ADD COLUMN IF NOT EXISTS harness TEXT;
+    -- (#5999) 스코프 — 자료의 공개범위로 거른다. NULL = 가리지 않는다(실행 계정이 볼 수 있는 것 전부 — 종전 동작) ·
+    --  'open' = 모두에게 열린 자료만 · 'members' = 잠긴 자료만(볼 수 있는 사람이 정해진 자료 — 실행 계정이 볼 수 있는 것 안에서).
+    --  잠긴 자료(개인 메일함 · 좁힌 저장소)를 그 자료를 볼 수 있는 사람의 계정으로 따로 증류하는 레인을 세울 수 있게 한다.
+    ALTER TABLE org_distiller ADD COLUMN IF NOT EXISTS match_visibility TEXT;
+    ${ensureCheck("org_distiller", { org_distiller_match_visibility_chk: "match_visibility IS NULL OR match_visibility IN ('open','members')" })}
     ${ensureCheck("org_distiller", { org_distiller_prefilter_chk: "prefilter_level BETWEEN 0 AND 100" })}
   `);
 }

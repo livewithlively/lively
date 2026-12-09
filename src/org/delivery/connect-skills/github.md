@@ -61,7 +61,7 @@ GitHub App 이 없거나 사람이 원할 때. 저장소를 고르는 화면이 
 ## 확인
 
 - 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_github_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"github", limit:5 }`.
-- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 **꺼진 채로** 함께 만들어진다. 이슈·PR 대화를 지식으로 정리하려면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다(리니어·깃랩과 같이 쓰는 규칙이다).
+- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어져 이슈·PR 대화가 지식으로 정리된다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다(리니어·깃랩과 같이 쓰는 규칙이다).
 
 ## 함정
 

@@ -255,7 +255,7 @@ export function issueFilter(since: string | undefined, teams: string[]): Record<
   return Object.keys(f).length ? f : undefined;
 }
 
-async function gql<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
+export async function gql<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const res = await fetch(LINEAR_GRAPHQL_URL, {
       method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
