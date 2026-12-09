@@ -15,6 +15,7 @@
 //   W1 배선 — 태스크를 **만드는 자리**가 관문(session-launch)에 있고, 두 입구(중앙·노드)가 모두 그것을 부른다.
 //      이 줄이 왜 필요한가: 2026-09-20 이전엔 이 자리가 이름짓기(session_rename)에 있었고, 그건 «AI 가 불러 주면»
 //      이라 프로젝트 세션의 절반에만 태스크가 생겼다(실측 6개 중 3개). 호출이 조용히 빠지면 같은 고장이 되돌아온다.
+//   W2 배선 — 복원이 새 id 로 끝나는 세 자리가 이정표 직후 옛 태스크를 잇는다(#6006).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { sessionTaskSpec, statusOnBind, taskKickoffPrompt, sessionTaskSection, tidyTaskName } from "./session-task.js";
@@ -117,6 +118,22 @@ ok("P4 이미 진행 중이면 쓰지 않고, 그 밖(완료 포함 — 다시 �
   assert.match(relabel, /renameSessionTaskForLabel\(\{ sessionId: id, owner: me, name: label \}\)/, "이름 승계 호출이 없다");
   assert.doesNotMatch(relabel, /expectName/, "이름 글자 비교(직전 이름 == 태스크 이름)로 승계를 판정하면 #4418 이 돌아온다");
   ok("W1 배선 — 관문의 두 입구가 태스크를 붙이고, 이름 승계는 걸쇠를 이긴 뒤 출처로 판정한다");
+}
+
+// W2 — 배선(#6006): 복원이 **새 id** 로 끝나면(이정표를 적는 자리) 바로 그 새 id 로 옛 태스크를 잇는다.
+//  왜: 이어받기가 ensureSessionTask 안에만 있으면 AI 가 이름을 짓거나 session_task 를 부를 때까지 머리줄 `#번호` 가 빈다
+//   (원준 2026-12-09 box-wonjoon-jang-1946a8cb — 11:15 복원, 11:17 에야 #5974). 조건(같은 프로젝트·덮지 않음·휴지통 제외)은 pg-test G1~G8.
+{
+  const routes = readFileSync(new URL("../../src/terminal/routes.ts", import.meta.url), "utf8");
+  const sites = [...routes.matchAll(/markSessionSuperseded\((\w+), ([\w.]+)\)/g)];
+  assert.ok(sites.length >= 3, `복원의 이정표 자리(노드·박스·끊긴 복원 뒷정리)가 셋 이상이어야 한다 — 지금 ${sites.length}`);
+  for (const m of sites) {
+    const after = routes.slice(m.index! + m[0].length, m.index! + m[0].length + 600);
+    const newId = m[2].replace(/\./g, "\\.");
+    assert.match(after, new RegExp(`inheritSessionTask\\(${newId},`),
+      `이정표(${m[0]}) 바로 뒤에 새 id(${m[2]})로 태스크를 잇는 호출이 없다`);
+  }
+  ok("W2 배선 — 복원 세 갈래가 이정표를 적은 직후 새 id 로 옛 태스크를 잇는다");
 }
 
 console.log(`\n${pass} passed`);
