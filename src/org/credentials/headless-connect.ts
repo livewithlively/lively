@@ -272,7 +272,40 @@ export interface HeadlessFailure {
   task_id: number;
 }
 
+/**
+ * 이 사람의 «자료 정리 승인» 이 필요한가 — 왜(#5999 결정 8: 구성원은 AI 로그인 한 번이면 된다).
+ *  stored = 이미 승인됨 · runner_covers = 워크스페이스 실행 계정(다른 사람)의 승인으로 돈다 ·
+ *  runner_not_ready = 실행 계정(다른 사람)의 승인이 없거나 실패 중 — 내가 승인해도 소용없다(그 사람이 해야 한다) ·
+ *  i_am_runner = 내가 실행 계정 · no_runner = 실행 계정이 없다(잡을 만든 사람 계정으로 돈다) ·
+ *  lane_names_me = 나를 실행 계정으로 적은 증류기가 켜져 있다 · failing = 저장된 승인이 실패하고 있다.
+ */
+export type HeadlessNeedReason = "stored" | "runner_covers" | "runner_not_ready" | "i_am_runner" | "no_runner" | "lane_names_me" | "failing";
+
+/**
+ * (순수) 자료 정리(증류·분류·관리)는 실행 계정으로 돈다 — 증류기에 적은 계정 → 워크스페이스 실행 계정 → 잡을 만든 사람
+ *  (scheduler/actions/_headless.resolveJobRunner). 그래서 **내 계정으로 돌 일이 없는 구성원에게는 두 번째 승인을 묻지 않는다.**
+ *  종전에는 수집을 켜는 사람마다 승인을 받게 했다 — 그 승인이 쓰이지 않는 사람에게도.
+ */
+export function headlessNeedOf(o: {
+  me: string; connected: boolean; failing: boolean;
+  /** 워크스페이스 실행 계정(없으면 null). */
+  runner: string | null;
+  /** 그 실행 계정의 이 하네스 승인이 살아 있나 — 모르면 null(닫힌 쪽: 준비되지 않은 것으로 읽는다). */
+  runnerReady: boolean | null;
+  /** 나를 실행 계정으로 적은, 켜진 증류기·분류기·관리기의 수. */
+  lanesNamingMe: number;
+}): { needed: boolean; reason: HeadlessNeedReason } {
+  if (o.connected) return o.failing ? { needed: true, reason: "failing" } : { needed: false, reason: "stored" };
+  if (o.lanesNamingMe > 0) return { needed: true, reason: "lane_names_me" };
+  if (!o.runner) return { needed: true, reason: "no_runner" };
+  if (o.runner === o.me) return { needed: true, reason: "i_am_runner" };
+  return o.runnerReady === true ? { needed: false, reason: "runner_covers" } : { needed: false, reason: "runner_not_ready" };
+}
+
 export interface HeadlessRow {
+  /** (#5999) 이 사람의 승인이 필요한가 · 왜 — 화면과 연결 스킬이 이것으로 «묻나 · 안 묻나» 를 가른다. */
+  needed: boolean;
+  need_reason: HeadlessNeedReason;
   key: HeadlessLoginHarness;
   label: string;
   kind: string;
@@ -369,11 +402,42 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
       name = m ? (m.use_nickname && m.nickname ? m.nickname : m.display_name) || m.id : null;
     } catch { /* 이름은 덤이다 */ }
   }
+  //  (#5999) 이 사람의 승인이 필요한가 — 실행 계정이 다른 사람이면 그 사람의 승인 상태, 그리고 나를 실행 계정으로 적은 레인.
+  const runnerCreds = member && member !== user.memberId
+    ? await store.listMemberSecretsPublic(`member:${member}`).catch(() => null) : null;
+  const runnerFailures = member && member !== user.memberId && runnerCreds
+    ? pickFailures(await recentFailures(member).catch(() => []), Object.fromEntries(HEADLESS_LOGIN_HARNESSES.map((h) => {
+      const c = headlessCredentialRow(runnerCreds, h);
+      return [h, c?.has_secret && c.updated_at ? new Date(c.updated_at as unknown as string).toISOString() : null];
+    }))) : {};
+  const lanesNamingMe = await lanesNaming(user.memberId).catch(() => 0);
   return {
-    harnesses: rowsBase.map((r) => ({ ...r, failure: failures[r.key] ?? null })),
+    harnesses: rowsBase.map((r) => {
+      const failure = failures[r.key] ?? null;
+      const rc0 = runnerCreds ? headlessCredentialRow(runnerCreds, r.key) : null;
+      const need = headlessNeedOf({
+        me: user.memberId, connected: r.connected, failing: !!failure, runner: member,
+        runnerReady: runnerCreds ? (!!rc0?.has_secret && !runnerFailures[r.key]) : null,
+        lanesNamingMe,
+      });
+      return { ...r, failure, needed: need.needed, need_reason: need.reason };
+    }),
     runner: { member, name, source, is_me: member === user.memberId },
     can_set_runner: user.isAdmin,
   };
+}
+
+/** 이 구성원을 실행 계정으로 적은, 켜진 레인(증류기 · 분류기 · 관리기)의 수. 표가 없거나 칸이 없는 배포는 0 으로 센다. */
+async function lanesNaming(memberId: string): Promise<number> {
+  const { itemsPool } = await import("../../db/client.js");
+  let n = 0;
+  for (const table of ["org_distiller", "org_classifier", "org_manager"]) {
+    try {
+      const r = await itemsPool.query(`SELECT count(*)::int AS n FROM ${table} WHERE enabled AND requester = $1`, [memberId]);
+      n += Number(r.rows[0]?.n ?? 0);
+    } catch { /* 그 표·칸이 없는 배포 — 세지 않는다 */ }
+  }
+  return n;
 }
 
 // ── 실패 알림 ────────────────────────────────────────────────────────────────
