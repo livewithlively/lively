@@ -2311,6 +2311,21 @@ async function computerAiLogin(arg) {
   return out;
 }
 
+/**
+ * 켜기 · 끄기 직후 노드가 정말 그 상태가 될 때까지 잠깐 다시 잰다(#5965 2026-12-09 원준 «켜기 눌러서 다 켜져도 토글이 on 이 안 된다»).
+ *  왜: `node --daemon` 은 LaunchAgent 를 등록하고 바로 끝난다 — launchd 가 `bash -lc …` 로 에이전트를 띄우는 건 그 뒤라,
+ *  start() 끝의 실측(refreshState deep)은 «안 돈다» 를 읽는다. 다음 실측은 30초 폴링이라 그동안 화면이 꺼짐으로 남았다.
+ *  도는 동안 computerBusy 가 서 있어 화면은 진행 막대를 보인다. 시간 안에 안 바뀌면 그대로 둔다(폴링이 마저 잰다 — 추측으로 채우지 않는다).
+ */
+async function settleNode(want, { tries = NODE_SETTLE_TRIES, gapMs = NODE_SETTLE_GAP_MS } = {}) {
+  for (let i = 0; i < tries && state.nodeRunning !== want; i++) {
+    await new Promise((z) => setTimeout(z, gapMs));
+    const cli = state.cliPath;
+    if (!cli || running) return;
+    await refreshNodeStatus(cli);
+  }
+}
+const NODE_SETTLE_TRIES = 10, NODE_SETTLE_GAP_MS = 1000;
 /** 다리의 한 번에 하나짜리 동작 — 도는 중이면 거절하고, 도는 동안 busy 를 세운다. 실패는 진행 알림(step "error")으로 말한다. */
 async function computerRun(name, fn) {
   if (running || computerBusy) { webProgress(progressOfError(COMPUTER_BUSY)); return; }
@@ -2355,12 +2370,17 @@ onComputer(IPC_WEB.COMPUTER_NODE_START, async () => {
   await computerRun("node-start", async () => {
     // 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다 — 페이지의 스크립트가 조용히 켜지 못하게 사람에게 묻는다.
     if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };
-    return start("node-start", {});
+    const r = await start("node-start", {});
+    if (r.ok) await settleNode(true);
+    return r;
   });
   return computerState();
 });
 //  끄는 쪽은 묻지 않는다 — 이 컴퓨터로 들어오는 길을 좁히는 동작이다.
-onComputer(IPC_WEB.COMPUTER_NODE_STOP, async () => { await computerRun("node-stop", () => start("node-stop", {})); return computerState(); });
+onComputer(IPC_WEB.COMPUTER_NODE_STOP, async () => {
+  await computerRun("node-stop", async () => { const r = await start("node-stop", {}); if (r.ok) await settleNode(false); return r; });
+  return computerState();
+});
 onComputer(IPC_WEB.COMPUTER_SET_AUTOLAUNCH, async (arg) => {
   const v = parseAutolaunch(arg);
   if (!v.ok) throw new Error(v.error);   // boolean 이 아니면 아무것도 바꾸지 않는다

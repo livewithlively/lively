@@ -49,6 +49,8 @@ export function onOpenComputerSettings(cb: () => void): () => void {
 
 /** 켜기 · 끄기 진행 막대를 적어도 이만큼은 보인다. */
 const NODE_OP_MIN_MS = 900;
+/** 켜기 · 끄기가 끝났는데 앱이 아직 옛 상태를 말하면 이만큼 더 기다린다 — 앱의 주기 실측(30초)이 한 번은 돌 만큼. */
+const NODE_SETTLE_MS = 35_000;
 
 const UPDATE_TEXT: Record<string, string> = {
   ready: '새 버전을 받아 두었습니다. 앱을 다시 시작하면 적용됩니다.',
@@ -84,6 +86,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   let running: string | null = null;         // 이 화면이 시작한 작업(앱의 busy 가 오기 전에 버튼을 잠근다)
   let nodeOp: 'on' | 'off' | null = null;    // 웹에서 이 PC 쓰기를 켜거나 끄는 중 — 토글 아래 진행 막대
   let nodeErr = '';                          // 그동안 앱이 알려 온 실패 사유(기록 상자 대신 알림으로)
+  let nodeWork = false;                      // 그동안 앱이 진행을 알려 왔나 — 실제로 명령이 돌았다는 표시(앱 확인 창 [취소] 면 오지 않는다)
   const log = el('pre', { class: 'v2mc-log', 'aria-live': 'polite', hidden: true }) as HTMLElement;
   const logLines: string[] = [];
   const say = (line: string): void => {
@@ -94,10 +97,12 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   const report = el('pre', { class: 'v2mc-report', hidden: true }) as HTMLElement;
   const show = (text: string): void => { report.textContent = text; report.hidden = !text; };
 
-  const locked = (): boolean => !!running || !!cur?.busy;
+  const busyNow = (): boolean => !!running || !!cur?.busy;
+  /** 버튼 · 토글을 잠글까 — 도는 작업이 있거나, 켜기 · 끄기 뒤 앱이 그 상태를 알려 오기를 기다리는 중. */
+  const locked = (): boolean => busyNow() || !!nodeOp;
   /** 다리의 동작 하나를 돌린다 — 도는 동안 버튼을 잠그고, 끝나면 상태를 다시 읽는다. 그만둔 것은 조용히 지나간다. */
   async function run(name: string, fn: () => Promise<unknown>, done?: (r: { ok: boolean; text: string }) => void): Promise<void> {
-    if (locked()) return;
+    if (busyNow()) return;   // nodeOp 은 보지 않는다 — setNode 가 nodeOp 을 세운 뒤 이걸 부른다
     running = name; paint();
     let r: { ok: boolean; cancelled: boolean; text: string };
     try { r = actionResult(await fn()); }
@@ -129,7 +134,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       });
       if (!yes) { paint(); return; }
     }
-    nodeOp = on ? 'on' : 'off'; nodeErr = '';
+    nodeOp = on ? 'on' : 'off'; nodeErr = ''; nodeWork = !on;   // 끄기는 앱이 묻지 않는다 — 늘 돈다
     const t0 = Date.now();
     await run(on ? '웹에서 이 PC 쓰기 켜기' : '웹에서 이 PC 쓰기 끄기', async () => {
       const r = await (on ? bridge.nodeStart() : bridge.nodeStop());
@@ -138,11 +143,28 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       if (wait > 0) await new Promise((z) => setTimeout(z, wait));
       return r;
     }, (r) => { if (!r.ok && r.text) nodeErr = r.text; });
+    //  ★ 끝났다고 다 켜진(꺼진) 게 아니다 — 앱이 에이전트를 띄우는 건 명령이 끝난 뒤라, 막 읽은 상태는 옛 값일 수 있다(원준 2026-12-09
+    //   «켜기 눌러서 다 켜져도 토글이 on 이 안 되고 나갔다 들어와야 반영»). 앱이 그 상태를 알려 올 때까지 막대를 둔 채 기다린다.
+    //   앱 확인 창에서 [취소] 했으면 답이 «사유 없음 + 안 바뀜» 으로 같다 — 진행 알림이 한 줄도 없었으면(nodeWork) 그건 취소다, 기다리지 않는다.
+    if (!nodeErr && nodeWork && cur && cur.node.running !== on && document.contains(node)) await settle(on);
     nodeOp = null;
     paint();
     if (nodeErr) toast(nodeErr, true);
     else if (cur && cur.node.running === on) toast(on ? '웹에서 이 PC를 쓸 수 있게 켰습니다.' : '웹에서 이 PC 쓰기를 껐습니다.');
     nodeErr = '';
+  }
+  let settled: (() => void) | null = null;
+  /** 앱이 노드가 그 상태라고 알려 올 때까지(onChange · 다시 읽기) 기다린다. 상한이 지나면 그냥 끝낸다. */
+  function settle(on: boolean): Promise<void> {
+    return new Promise((done) => {
+      let left = Math.ceil(NODE_SETTLE_MS / 2500);
+      const finish = (): void => { clearInterval(tick); settled = null; done(); };
+      settled = () => { if (cur?.node.running === on) finish(); };
+      const tick = setInterval(() => {
+        if (!document.contains(node) || --left <= 0) { finish(); return; }
+        void bridge!.state().then((raw) => { const s = readComputerState(raw); if (s) { cur = s; paint(); settled?.(); } }).catch(() => { /* 다음 틱 */ });
+      }, 2500);
+    });
   }
   /** 토글 아래 진행 한 줄 — 이 화면이 켜고 끄는 중이거나, 앱(트레이 메뉴)이 켜고 끄는 중일 때. */
   function nodeProgressEl(s: ComputerState): HTMLElement | null {
@@ -282,7 +304,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       el('div', { class: 'v2mc-tools' }, ...toolRows), log);
 
     const nodeSec = el('section', { class: 'v2me-sec' },
-      toggle('웹에서 이 PC 쓰기', '켜 두면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.', s.node.running,
+      toggle('웹에서 이 PC 쓰기', '켜 두면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.', nodeOp ? nodeOp === 'on' : s.node.running,
         (on) => { void setNode(on); }, 'node', true),
       nodeProgressEl(s),
       toggle('컴퓨터를 켤 때 라이블리 앱 자동 시작', '로그인하면 앱이 조용히 떠서 워크스페이스에 이어 둡니다.', s.autolaunch,
@@ -328,13 +350,13 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     //  설정 창이 닫히면 이 칸은 문서에서 떨어진다 — 그 뒤에 온 알림에서 구독을 푼다(창이 닫힘을 알려 주지 않는다).
     const offs: Array<() => void> = [];
     const alive = (): boolean => { if (document.contains(node)) return true; offs.splice(0).forEach((f) => { try { f(); } catch (_) { /* noop */ } }); return false; };
-    offs.push(bridge.onChange((raw) => { if (!alive()) return; const s = readComputerState(raw); if (s) { cur = s; paint(); } }));
+    offs.push(bridge.onChange((raw) => { if (!alive()) return; const s = readComputerState(raw); if (s) { cur = s; paint(); settled?.(); } }));
     offs.push(bridge.onProgress((p) => {
       if (!alive()) return;
       const o = (p ?? {}) as { step?: unknown; text?: unknown };
       if (typeof o.text !== 'string') return;
       //  켜기 · 끄기 중 — 실패 사유만 받아 두고(끝나면 알림) 기록 상자는 건드리지 않는다.
-      if (nodeOp) { if (o.step === 'error') nodeErr = o.text; return; }
+      if (nodeOp) { nodeWork = true; if (o.step === 'error') nodeErr = o.text; return; }
       if (o.step === 'log') return;   // CLI 의 날 글 — 화면에 싣지 않는다(머리말 ★)
       say(o.text);
     }));
