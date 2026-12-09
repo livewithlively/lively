@@ -440,3 +440,11 @@
 .v2mc-acts + .v2me-sw { margin-top: 12px; }
 .v2mc-log, .v2mc-report { margin: 12px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 10px;
   background: var(--bg); color: var(--ink-sub); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 웹에서 이 PC 쓰기 켜기 · 끄기 진행(#5965) — 얼마나 남았는지 모르니 흐르는 막대 */
+.v2mc-prog { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.v2mc-prog + .v2mc-sw { margin-top: 16px; }
+.v2mc-prog-t { font-size: 12.5px; color: var(--ink-sub); }
+.v2mc-prog-bar { position: relative; height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.v2mc-prog-bar > i { position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; border-radius: 999px; background: var(--blue-fill, var(--blue)); animation: v2mc-prog 1.1s ease-in-out infinite; }
+@keyframes v2mc-prog { from { left: -40%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .v2mc-prog-bar > i { animation: none; left: 0; width: 100%; opacity: .5; } }

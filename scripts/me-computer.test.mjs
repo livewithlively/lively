@@ -37,6 +37,9 @@
 //   D3  도구 줄 [연결] · [설치하고 연결] → setupApply 1회씩 · 이미 연결된 것 + 그 도구 / 연결된 줄에는 버튼이 없다
 //   D4  도는 동안 버튼이 잠긴다 — 같은 버튼을 또 눌러도 한 번만 부른다 · 잠금이 풀린 버튼이 눌려도 더 부르지 않는다(문이 둘)
 //   D5  꺼짐 → 토글 켬 = nodeStart 1회 / 켜짐 → 토글 끔 = nodeStop 1회 · 두 경우 다 머리말 상자가 없다
+//   D12 켜짐 → 토글 끔 → 확인 창 · [취소] = nodeStop 0회 · 토글은 켜짐 그대로 / [끄기] = 1회
+//   D13 켜고 끄는 동안 토글 아래 진행 막대(켜는 중 · 끄는 중) · 끝나면 사라지고 한 줄 알림 · CLI 의 날 글(step log)은 기록 상자에 안 쌓인다
+//       실패 사유(step error)는 오류 알림으로 / 설정 중에도 날 글은 안 쌓이고 걸음 줄은 쌓인다
 //   D6  자동 시작 스위치 → setAutolaunch 에 boolean 그대로
 //   D7  사람이 그만둔 동작(cancelled) → 실패로 알리지 않는다
 //   D8  앱이 알려 온 변화(onChange)로 다시 그린다 · 칸이 문서에서 떨어지면 구독을 푼다
@@ -373,14 +376,54 @@ async function PAGE_MAIN() {
   state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true, id: "pc-this" } }); await mount();
   R.d5.headOn = headCls() ?? null; R.d5.swOn = swOf("node").checked;
   swOf("node").click(); await sleep(30);
+  R.d12 = { dialog: !!document.querySelector(".ov-confirm"), stopBefore: count("nodeStop") };
+  const c12 = document.querySelector(".ov-confirm .btn-ghost"); if (c12) c12.click(); await sleep(30);
+  R.d12.afterCancel = count("nodeStop"); R.d12.swAfterCancel = swOf("node").checked;
+  swOf("node").click(); await sleep(30);
+  const ok12 = document.querySelector(".ov-confirm .btn-danger"); if (ok12) ok12.click(); await sleep(30);
   R.d5.stop = count("nodeStop");
+  await sleep(1000);   // 진행 막대 최소 시간
+
+  // D13 — 진행 막대 · 날 글 숨김 · 알림
+  const okToasts = () => document.querySelectorAll("#toasts > .toast:not(.coral)").length;
+  const logText = () => { const l = host.querySelector(".v2mc-log"); return l && !l.hidden ? l.textContent : ""; };
+  state = base({ setup: { done: true, skipped: false }, node: { running: false, connected: null, id: "pc-this" } }); await mount();
+  const ok13 = okToasts();
+  let release13; hold = new Promise((z) => { release13 = z; });
+  swOf("node").click(); await sleep(30);
+  for (const cb of subs.progress) cb({ step: "log", text: "✅ 노드 데몬 해제(LaunchAgent)" });
+  await sleep(10);
+  R.d13 = { op: (host.querySelector(".v2mc-prog") || {}).dataset?.nodeOp ?? null, text: (host.querySelector(".v2mc-prog-t") || {}).textContent ?? null,
+    bar: !!host.querySelector(".v2mc-prog-bar > i"), log: logText() };
+  state = base({ setup: { done: true, skipped: false }, node: { running: true, connected: true, id: "pc-this" } });
+  release13(); hold = null; await sleep(1000);
+  R.d13.gone = !host.querySelector(".v2mc-prog"); R.d13.told = okToasts() - ok13;
+  //  끄는 쪽 실패 — 사유는 오류 알림으로, 기록 상자는 그대로
+  const e13 = toasts();
+  let rel2; hold = new Promise((z) => { rel2 = z; });
+  swOf("node").click(); await sleep(30);
+  const ok13b = document.querySelector(".ov-confirm .btn-danger"); if (ok13b) ok13b.click(); await sleep(30);
+  R.d13.offText = (host.querySelector(".v2mc-prog-t") || {}).textContent ?? null;
+  for (const cb of subs.progress) cb({ step: "error", text: "프로세스를 끝내지 못했습니다" });
+  rel2(); hold = null; await sleep(1000);
+  R.d13.errTold = toasts() - e13; R.d13.logAfterErr = logText();
+  //  앱이 트레이에서 켜는 중(busy) — 이 화면이 시작하지 않았어도 막대를 보인다
+  for (const cb of subs.change) cb(base({ setup: { done: true, skipped: false }, busy: "node-start" }));
+  await sleep(10);
+  R.d13.trayOp = (host.querySelector(".v2mc-prog") || {}).dataset?.nodeOp ?? null;
+  //  설정 중의 진행 — 날 글은 버리고 걸음 줄만
+  state = base({ setup: { done: true, skipped: false } }); await mount();
+  for (const cb of subs.progress) { cb({ step: "log", text: "· 노드 에이전트 내려받는 중…" }); cb({ step: "node", text: "웹에서 이 컴퓨터 쓰기 켜기 — 완료" }); }
+  await sleep(10);
+  R.d13.setupLog = logText();
+  await mount();   // 뒤 행(D6 · D7 · D9)이 새 칸에서 시작하게
 
   // D6 — 자동 시작
   swOf("auto").click(); await sleep(30);
   R.d6 = { args: argsOf("setAutolaunch") };
 
   // D5b — 상태로 답하는 동작이 해냈으면 오류로 알리지 않는다(켜기 · 끄기 · 자동 시작 — 위 D5 · D6 에서 이미 눌렀다)
-  R.d5.toldAfterOk = toasts() - t5;
+  R.d5.toldAfterOk = toasts() - t5 - R.d13.errTold;   // D13 이 일부러 낸 실패 알림은 뺀다
 
   // D7 — 그만둔 동작(확인 창의 [취소]) · 진짜 실패
   answer = { kitUpdate: { ok: false, cancelled: true, text: "취소했습니다." } };
@@ -506,6 +549,21 @@ t("D5 ★ 웹에서 이 PC 쓰기 토글 — 꺼짐에서 켜면 켜고, 켜짐�
   assert.equal(R.d5.start, 1); assert.equal(R.d5.stop, 1);
   assert.equal(R.d5.headOff, null, "꺼짐 상자가 토글과 같은 일을 한다");
   assert.equal(R.d5.headOn, null, "★ 다 됐는데 초록 상자를 그린다");
+});
+t("D12 ★ 끄기 전에 확인 — 취소하면 끄지 않고 토글도 켜짐 그대로 · 확인하면 한 번 끈다", () => {
+  assert.equal(R.d12.dialog, true, "확인 창 없이 바로 끈다");
+  assert.equal(R.d12.afterCancel, R.d12.stopBefore, "★ 취소했는데 껐다");
+  assert.equal(R.d12.swAfterCancel, true, "취소했는데 토글이 꺼짐으로 남았다");
+  assert.equal(R.d5.stop, R.d12.stopBefore + 1);
+});
+t("D13 ★ 켜고 끄는 동안 진행 막대 · 날 글 숨김 · 끝나면 한 줄 알림 · 실패는 오류 알림", () => {
+  assert.equal(R.d13.op, "on"); assert.match(R.d13.text, /켜는 중/); assert.equal(R.d13.bar, true);
+  assert.equal(R.d13.log, "", `★ CLI 날 글이 보인다: ${JSON.stringify(R.d13.log)}`);
+  assert.equal(R.d13.gone, true, "끝났는데 막대가 남았다"); assert.equal(R.d13.told, 1, "켰다는 알림이 없다");
+  assert.match(R.d13.offText, /끄는 중/);
+  assert.equal(R.d13.errTold, 1, "실패를 알리지 않았다"); assert.equal(R.d13.logAfterErr, "", "실패 사유가 기록 상자로 갔다");
+  assert.equal(R.d13.trayOp, "on", "앱이 켜는 중인데 막대가 없다");
+  assert.equal(R.d13.setupLog, "웹에서 이 컴퓨터 쓰기 켜기 — 완료", `설정 기록: ${JSON.stringify(R.d13.setupLog)}`);
 });
 t("D6 자동 시작 스위치 — 켬/끔을 boolean 그대로 넘긴다", () => assert.deepEqual(R.d6.args, [true]));
 t("D7 ★ 사람이 그만둔 동작은 실패로 알리지 않는다 — 진짜 실패는 알린다", () => {

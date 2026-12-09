@@ -187,10 +187,12 @@ export function kitUpdateConfirmSpec({ kitVersion }) {
   return confirmSpec("업데이트", "라이블리 키트를 업데이트할까요?",
     `이 컴퓨터에 설치된 라이블리 키트(명령어 · 훅 · AI 도구 연결)를 최신으로 바꿉니다.${kitVersion ? `\n지금 버전: ${kitVersion}` : ""}`);
 }
-/** nodeStart 전에 띄우는 확인 창 — 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다. 끄는 쪽은 묻지 않는다(좁히는 동작). */
-export function nodeStartConfirmSpec({ target }) {
-  return confirmSpec("켜기", "웹에서 이 컴퓨터를 쓸 수 있게 켤까요?",
-    `켜면 ${target ? `${target} 워크스페이스` : "연결된 워크스페이스"}에서 이 컴퓨터로 세션을 열고 작업을 돌릴 수 있습니다. 컴퓨터를 켤 때 자동으로 시작됩니다.`);
+/** nodeStart 전에 띄우는 확인 창 — 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다.
+ *  끄는 쪽은 앱이 묻지 않는다(좁히는 동작) — 웹 설정 칸이 자기 확인 창을 띄운다(web/v2/me-computer.ts setNode).
+ *  문구는 원준 2026-12-09 지정(워크스페이스 주소를 적지 않는다 — target 은 받기만 한다). */
+export function nodeStartConfirmSpec(_o = {}) {
+  return confirmSpec("켜기", "라이블리에서 이 PC를 사용할 수 있게 할까요?",
+    "켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.");
 }
 /**
  * 앱이 물어볼 수 없는 종류의 CLI 질문에 돌려줄 답 — 답하지 않으면 CLI 가 매달린다.
