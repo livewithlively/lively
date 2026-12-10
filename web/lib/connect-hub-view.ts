@@ -25,11 +25,13 @@ export interface HubTile {
   pane: string;
   /** (앱 줄만) 이미 연결됐다 — 무엇을 모을지 정하는 일만 남았어도 연결은 끝났다(appLinked). 연결 중 표시보다 늘 앞선다. */
   linked?: boolean;
+  /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 범위 정하기 · 원인 보기 — connect-routes-view rowView 의 button). */
+  act?: string;
 }
 
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean }
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -163,7 +165,7 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
@@ -171,7 +173,7 @@ export function hubTiles(i: HubIn): HubGroups {
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
-      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a) };
+      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a), ...(a.act && !has ? { act: a.act } : {}) };
   };
   const code: HubTile[] = i.repos == null
     ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
@@ -469,13 +471,36 @@ export const APP_WHAT: Readonly<Record<string, string>> = {
  *  mark — 오른쪽 끝 표시(체크칸 · 연결됨 · 손볼 것 · 도는 중). sub — 아랫줄(doing · turn · next 는 화면이 말로 바꾼다).
  */
 export type TileState = 'pick' | 'sel' | 'doing' | 'turn' | 'next' | 'ok' | 'fix' | 'add' | 'off';
-export interface TileFace { state: TileState; mark: 'check' | 'ok' | 'fix' | 'spin' | null; sub: string; act: string }
-export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean }): TileFace {
+export interface TileFace { state: TileState; mark: 'check' | 'ok' | 'fix' | 'team' | null; sub: string; act: string }
+/** 팀이 이어 둔 칸의 아랫줄(처음 온 사람 — 초대받은 사람). */
+export const TEAM_SUB = '팀이 연결함 · 바로 씁니다';
+/**
+ * 손볼 것의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게(시안 «다시 로그인이 필요해요»). 서버의 긴 말(rowView word)을 할 일 하나로 줄인다.
+ *  모르는 말은 그대로.
+ */
+export function fixWord(word: string): string {
+  const w = String(word ?? '');
+  if (/다시 (로그인|연결)/.test(w)) return '다시 로그인이 필요해요';
+  if (/무엇을 모을지/.test(w)) return '모을 범위만 정하면 돼요';
+  if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
+  return w;
+}
+/** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 범위 정하기 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
+export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane'>): boolean {
+  return t.kind === 'app' && !!t.pane && t.tone === 'half';
+}
+export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; team?: boolean }): TileFace {
   const what = APP_WHAT[t.icon] || APP_WHAT[t.pane] || '';
-  if (t.tone === 'on') return { state: 'ok', mark: 'ok', sub: t.word === '연결됨' ? what : t.word, act: '' };
-  if (t.linked) return t.tone === 'half' ? { state: 'fix', mark: 'fix', sub: t.word, act: '확인 필요' } : { state: 'ok', mark: 'ok', sub: what || t.word, act: '' };
-  if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: o.run === 'doing' ? 'spin' : null, sub: o.run, act: '' };
-  if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: t.tone === 'half' ? t.word : (what || t.word), act: '' };
+  //  연결된 칸의 아랫줄 — 앱은 무엇을 가져오는지(서버의 상태 말은 길어 칸에서 잘린다 · 상태는 오른쪽 «연결됨» 이 말한다).
+  //   코드 저장소 · 데이터베이스 줄은 센 수(저장소 3개 · 2곳 연결됨)가 그 자리다.
+  const okSub = (): string => (o.team ? TEAM_SUB : t.kind === 'app' && !t.key.startsWith('code:') ? (what || t.word) : (t.word === '연결됨' ? (what || t.word) : t.word));
+  //  칸 오른쪽 위 단추는 무엇이 막혔는지를 말한다(시안: 로그인이 풀린 칸은 [다시 로그인]) — 맨 위 알림 줄은 [다시 연결].
+  const fix = (): TileFace => { const sub = fixWord(t.word); return { state: 'fix', mark: 'fix', sub, act: sub === '다시 로그인이 필요해요' ? '다시 로그인' : sub === '모을 범위만 정하면 돼요' ? '범위 정하기' : (t.act || '다시 연결') }; };
+  if (t.tone === 'on') return { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
+  if (t.linked) return t.tone === 'half' ? fix() : { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
+  if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: null, sub: o.run, act: '' };
+  if (needsFix(t)) return fix();
+  if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: what || t.word, act: '' };
   if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };
   return { state: 'off', mark: null, sub: t.word, act: '' };
 }
@@ -484,9 +509,13 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean }
  * 처음 설정 띠 — 칸 상태에서 센다(따로 진행 값을 들지 않는다 — 나갔다 와도 그대로다).
  *  체크 셋: AI 연결(필수) · 파일 올리기 · 쓰던 앱 연결(둘은 선택). AI 가 있으면 단추가 [홈으로](주), 없으면 [나중에 할게요].
  *  team — 처음 온 사람인데 이미 연결된 앱이 있다(팀이 이어 두었다 — 초대받은 사람).
+ *  busy — 지금 하는 중(파일을 올리는 중 · 앱을 골랐거나 가져오는 중) — AI 보다 먼저 해도 그 칸이 «지금» 이다(시안 «한꺼번에»).
+ *  back — 이 화면을 열 때 이미 AI 가 있었다(하다 나갔다 다시 왔다 — «이어서 해 주세요»).
  */
-export function welcomeFace(n: { ai: number; files: number; apps: number; team: boolean }): { title: 'wNew' | 'wTeam' | 'wAi' | 'wAll'; checks: Array<'done' | 'cur' | ''>; home: boolean } {
+export type WelcomeTitle = 'wNew' | 'wBusy' | 'wTeam' | 'wAi' | 'wBack' | 'wAll';
+export function welcomeFace(n: { ai: number; files: number; apps: number; team: boolean; busy?: { files: boolean; apps: boolean }; back?: boolean }): { title: WelcomeTitle; checks: Array<'done' | 'cur' | ''>; home: boolean } {
   const ai = n.ai > 0, files = n.files > 0, apps = n.apps > 0;
-  const title = !ai ? (n.team ? 'wTeam' : 'wNew') : files && apps ? 'wAll' : 'wAi';
-  return { title, checks: [ai ? 'done' : 'cur', files ? 'done' : ai ? 'cur' : '', apps ? 'done' : ai ? 'cur' : ''], home: ai };
+  const bf = !!n.busy?.files, ba = !!n.busy?.apps;
+  const title: WelcomeTitle = !ai ? (n.team ? 'wTeam' : bf || ba ? 'wBusy' : 'wNew') : files && apps ? 'wAll' : n.back ? 'wBack' : 'wAi';
+  return { title, checks: [ai ? 'done' : 'cur', files ? 'done' : ai || bf ? 'cur' : '', apps ? 'done' : ai || ba ? 'cur' : ''], home: ai };
 }

@@ -155,6 +155,8 @@ async function PAGE_MAIN() {
     welcome: vis(".cnh-welcome") ? { t: q(".cnh-w-t").textContent, checks: qa(".cnh-ck").map((c) => c.dataset.state || ""), btn: q(".cnh-w-btn").textContent, kind: q(".cnh-w-btn").dataset.kind, primary: q(".cnh-w-btn").classList.contains("btn-primary") } : null,
     aiNeed: vis(".cnh-chip-need"), panels: qa(".cnh-panel").filter(vis).map((p) => p.dataset.sec),
     gals: qa(".cnh-gal").filter(vis).map((g) => [g.dataset.sec, g.querySelector("h2").textContent]),
+    data: vis(".cnh-data") ? q(".cnh-data .cnh-grp").textContent : null,
+    chips: qa(".cnh-fchip").filter(vis).map((c) => c.dataset.f),
     tiles: Object.fromEntries(qa(".cnh-tile").map((t) => [t.dataset.key, t.dataset.state + ":" + t.querySelector(".cnh-tile-s").textContent])),
     cols: (() => { const g = q('.cnh-gal[data-sec="apps"] .cnh-tiles'); return g ? getComputedStyle(g).gridTemplateColumns.trim().split(/\s+/).length : 0; })(),
     sel: vis(".cnh-selbar") ? { n: q(".cnh-sel-n").textContent, s: q(".cnh-sel-s").textContent, go: q(".cnh-sel-go").textContent, off: q(".cnh-sel-go").disabled } : null,
@@ -209,7 +211,7 @@ async function PAGE_MAIN() {
     D.handoff(false); await sleep(60);
     await press(q(".cnh-mini"), 100); const mini = snap();
     await press(q(".cnh-qbar"), 100); const back = snap();
-    await press(q(".cnh-trouble"), 80); const talk = snap();
+    await press(q(".cnh-trouble"), 80); const talk = snap(); talk.head = vis(".cnh-talk-h"); talk.nowShown = vis(".cnh-now");
     return { modal: m.title, before, start: D.start.slice(), session: D.session.length, browser: D.browser.length, s, turn, mini, back, talk };
   });
   await step("s3", async () => {
@@ -240,7 +242,8 @@ async function PAGE_MAIN() {
   /* ── 처음 설정 — AI 칸만 밝힌다 ── */
   const spot = () => ({
     on: q(".cnh").classList.contains("cnh-spot"), coach: vis(".cnh-coach") ? q(".cnh-coach-t").textContent : null,
-    inert: ["welcome", "files", "apps", "code"].filter((k) => { const n = k === "welcome" ? q(".cnh-welcome") : q('[data-sec="' + k + '"]'); return !!n && n.hasAttribute("inert"); }),
+    //  #6065(시안) 뒤로 코드 · 데이터베이스는 앱 칸 안의 한 줄이다 — 앱 칸이 잠기면 함께 잠긴다(inert 는 자손까지).
+    inert: ["welcome", "files", "apps"].filter((k) => { const n = k === "welcome" ? q(".cnh-welcome") : q('[data-sec="' + k + '"]'); return !!n && n.hasAttribute("inert"); }),
     aiInert: !!q('[data-sec="ai"]').closest("[inert]"),
     //  말풍선은 AI 칸 바로 위에 선다(위 · 아래 순서와 간격)
     coachAbove: (() => { const c = q(".cnh-coach"), a = q('[data-sec="ai"]'); if (!vis(c)) return null; const cr = c.getBoundingClientRect(), ar = a.getBoundingClientRect(); return cr.bottom <= ar.top && ar.top - cr.bottom < 40 && cr.left < ar.left + ar.width / 2; })(),
@@ -306,7 +309,7 @@ async function PAGE_MAIN() {
     } };
     puts.length = 0;
     await mount("normal", { drive: mkDrive(), desk });
-    const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web") };
+    const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "" };
     await press(q('[data-up="dir"]'), 120);
     const fq = document.querySelector(".cnh-fq");
     const b = fq ? { text: fq.innerText.replace(/\s+/g, " "), checked: Array.from(fq.querySelectorAll(".cnh-fq-opt")).map((o) => o.dataset.k + ":" + o.getAttribute("aria-checked")) } : null;
@@ -331,7 +334,6 @@ const res = readOut(dom);
 assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
 assert.ok(!R.fatal, R.fatal);
-if (process.env.HUB_DUMP) console.log(JSON.stringify(R[process.env.HUB_DUMP], null, 1));   // 장면 하나를 그대로 본다(고칠 때)
 const got = (k) => { const v = R[k]; assert.ok(v, `${k} — 그 장면까지 못 갔다`); assert.ok(!v.threw, `${k} — 화면이 그 모양이 아니다: ${v.threw}`); return v; };
 const HOW = " 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
 const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
@@ -339,7 +341,8 @@ const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, 
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");
   assert.deepEqual({ title: s.title, adv: s.adv, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context", welcome: null, panels: ["ai", "files"] });
-  assert.deepEqual(s.gals.map((g) => g.join(":")), ["apps:쓰던 앱", "code:코드 저장소"]);
+  //  #6065 시안 — 코드 · 데이터베이스는 따로 묶음이 아니라 같은 칸 안 작은 이름표 하나 아래에 선다
+  assert.deepEqual([s.gals.map((g) => g.join(":")), s.data, s.chips], [["apps:쓰던 앱"], "코드 저장소", ["all", "work", "code"]]);
   assert.equal(s.cols, 4);
   assert.ok(!/[«»]/.test(text) && !/외부 앱 연결/.test(text), text.slice(0, 300));
   assert.equal(s.listShown, true);
@@ -347,7 +350,8 @@ t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) ·
 t("P2 ★ 처음 설정 주소 — 같은 페이지 + 띠 · AI 1 · 앱 연결 1 → [홈으로]", () => {
   const s = got("p2"), n = got("p1").s;
   assert.deepEqual({ ...s, welcome: null, hash: null }, { ...n, welcome: null, hash: null }, "처음 설정 화면과 평소 화면이 띠 말고도 다르다");
-  assert.deepEqual(s.welcome, { t: "AI가 준비됐어요", checks: ["done", "cur", "done"], btn: "홈으로", kind: "home", primary: true });
+  //  #6065 시안 — 처음 설정인데 들어올 때 이미 AI 가 있다 = 지난번에 하다 나간 사람. 띠는 «이어서 해 주세요».
+  assert.deepEqual(s.welcome, { t: "이어서 해 주세요", checks: ["done", "cur", "done"], btn: "홈으로", kind: "home", primary: true });
 });
 t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 이어 둔 앱이 있으면 팀 환영", () => {
   const s = got("p3");
@@ -355,7 +359,7 @@ t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 
   assert.equal(s.aiNeed, true);
 });
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
-t("P5 관리자 — 데이터베이스 칸도 같은 페이지에", () => assert.deepEqual(got("p5").a.gals.map((g) => g[0]), ["apps", "code", "db"]));
+t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
 
 t("F1 ★ [나중에 할게요] → 확인창 없이 끝내고 홈 · 사용 가이드 영상", () => {
   assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: true, head: "라이블리 사용 가이드", confirm: false });
@@ -384,7 +388,8 @@ t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내
   assert.deepEqual([r.turn.sheet.now, r.turn.sheet.nowT, r.turn.tiles["app:slack"].split(":")[0]], ["me", "슬랙에 로그인해 주세요", "turn"]);
   assert.equal(r.mini.sheet, null); assert.match(r.mini.qbar, /가져오는 중.*슬랙.*다음 노션.*열기/);
   assert.ok(r.back.sheet && r.back.qbar === null);
-  assert.deepEqual([r.talk.sheet.term, r.talk.sheet.now], [true, "talk"]);
+  //  [문제가 있어요] — 왼쪽이 AI 와의 대화로 바뀐다(머리 «문제 해결 · AI와 대화», 지금 할 일 · 차례는 접힌다)
+  assert.deepEqual([r.talk.sheet.term, r.talk.head, r.talk.nowShown], [true, true, false]);
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");
@@ -404,7 +409,7 @@ t("W1 ★ 웹 — [앱에서 가져오기] 가 고른 칸을 앱으로 넘긴다
 const OFF = { on: false, coach: null, inert: [], aiInert: false, coachAbove: null };
 t("O1 ★ 처음 설정 · AI 0 — AI 칸만 밝고 말풍선 하나 · [나중에] 는 밝힘만 걷는다", () => {
   const r = got("o1");
-  assert.deepEqual(r.a, { on: true, coach: "AI 계정부터 연결하세요", inert: ["welcome", "files", "apps", "code"], aiInert: false, coachAbove: true });
+  assert.deepEqual(r.a, { on: true, coach: "AI 계정부터 연결하세요", inert: ["welcome", "files", "apps"], aiInert: false, coachAbove: true });
   assert.deepEqual(r.b, OFF);
   assert.equal(r.hash, "#/welcome", "[나중에] 가 처음 설정을 떠났다");
 });
@@ -430,16 +435,18 @@ t("D1 ★ 상세는 오른쪽 칸 — 목록은 그대로 · ✕ 로 닫는다",
   assert.deepEqual({ drawer: r.b.drawer, hash: r.b.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 });
 });
 t("D2 주소 #/connect/_git → 오른쪽 칸", () => assert.equal(got("d2").drawer, true));
+const q0 = (x) => String(x ?? "");
 t("A1 ★ 자동으로 가져올 폴더 — 고르기 · 묻기 · 올리기 · 그만", () => {
   const r = got("a1");
-  assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사.*자동으로 가져올 폴더.*그만 가져오기/); assert.equal(r.a.webHint, false);
+  assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사.*자동으로 가져올 폴더.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
   assert.ok(r.b, "폴더를 고른 뒤 묻는 창이 없다"); assert.deepEqual(r.b.checked, ["auto:true", "once:false"]); assert.match(r.b.text, /자동으로 가져오기/);
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));
   assert.equal(r.c.rows, 2); assert.match(r.c.ws, /^[A-Za-z0-9._:-]{1,80}$/);
   assert.equal(r.d.rows, 1); assert.equal(r.d.calls.length, 1);
 });
-t("A2 웹 — 자동으로 가져올 폴더는 앱에서", () => assert.deepEqual(got("a2"), { hint: true, dir: true }));
+//  #6065 시안 — 웹의 파일 칸은 앱과 같다(폴더째 올리기는 된다). 자동으로 가져올 폴더 안내 줄은 두지 않는다 — 위의 파란 안내 띠가 앱으로 보낸다.
+t("A2 웹 — 폴더째 올리기는 되고, 자동 폴더 안내 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true }));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

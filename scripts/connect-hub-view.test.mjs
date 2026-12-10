@@ -598,8 +598,16 @@ t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨�
   assert.deepEqual(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).mark, "check");
   assert.equal(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).state, "sel");
   assert.equal(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: "doing", picked: false }).state, "ok", "★ 연결됐는데 가져오는 중으로 보인다");
-  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "무엇을 모을지 정하면 돼요", act: "확인 필요" });
-  assert.equal(need().tileFace(T({ tone: "half", word: "다시 로그인", linked: false }), { run: null, picked: false }).state, "pick", "연결이 안 끝난 확인 필요는 다시 고를 수 있다");
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "모을 범위만 정하면 돼요", act: "범위 정하기" });
+  //  #6065 시안 — 손볼 칸의 말은 짧게, 로그인이 풀린 칸의 단추는 [다시 로그인]
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "다시 로그인해 주세요", linked: true, act: "다시 연결" }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "다시 로그인이 필요해요", act: "다시 로그인" });
+  assert.equal(need().tileFace(T({ tone: "half", word: "자동 수집이 멈췄습니다", linked: true }), { run: null, picked: false }).sub, "자동 수집이 멈췄어요");
+  //  팀이 이어 둔 칸 — 표시는 «팀», 아랫줄은 바로 쓴다는 말
+  assert.deepEqual(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: null, picked: false, team: true }), { state: "ok", mark: "team", sub: "팀이 연결함 · 바로 씁니다", act: "" });
+  //  가져오는 중인 칸은 빙글이 없다(아랫줄 파란 말이 말한다)
+  assert.equal(need().tileFace(T({ tone: "off" }), { run: "doing", picked: true }).mark, null);
+  //  #6065 시안 — 연결이 안 끝난 확인 필요(다시 로그인)도 손볼 칸이다: 맨 위 알림 · 레일 배지가 세고, 누르면 그 앱만 곧바로 다시 잇는다.
+  assert.equal(need().tileFace(T({ tone: "half", word: "다시 로그인", linked: false }), { run: null, picked: false }).state, "fix", "★ 로그인이 풀린 앱이 체크칸으로 숨는다");
   assert.deepEqual(["doing", "turn", "next"].map((r) => need().tileFace(T({ tone: "off" }), { run: r, picked: true }).state), ["doing", "turn", "next"]);
   assert.equal(need().tileFace(T({ tone: "soon", word: "관리자가 먼저" }), { run: null, picked: false }).state, "off");
 });
@@ -613,6 +621,10 @@ t("K4 ★ 처음 설정 띠 — AI 가 없으면 [나중에 할게요] · 있으
   assert.deepEqual(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false }), { title: "wAi", checks: ["done", "cur", "cur"], home: true });
   assert.deepEqual(need().welcomeFace({ ai: 1, files: 3, apps: 1, team: false }), { title: "wAll", checks: ["done", "done", "done"], home: true });
   assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 0, team: false }).title, "wAi", "★ 경계 — 하나라도 남으면 준비 끝이 아니다");
+  //  #6065 — AI 없이 올리기 · 고르기를 먼저 해 둔 사람(셋 다 «지금») · 지난번에 AI 까지 하고 돌아온 사람
+  assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 0, team: false, busy: { files: true, apps: true } }), { title: "wBusy", checks: ["cur", "cur", "cur"], home: false });
+  assert.equal(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false, back: true }).title, "wBack");
+  assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 1, team: false, back: true }).title, "wAll", "다 했으면 이어서가 아니라 준비 끝");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
