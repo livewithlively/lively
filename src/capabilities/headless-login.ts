@@ -79,7 +79,9 @@ export function seatView(
   //  (#5999) 이 사람의 승인이 쓰이지 않으면 묻지 않는다 — 자료 정리는 워크스페이스 실행 계정으로 돈다.
   const notNeeded = !stored && !pending && saved?.needed === false;
   const who = saved?.runner_name ? `(${saved.runner_name})` : "";
-  const next = notNeeded && saved?.need_reason === "runner_covers"
+  const next = notNeeded && saved?.need_reason === "session_login"
+      ? "이 사람의 승인은 필요 없습니다 — 자료 정리는 이 사람의 Claude 로그인으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다)."
+    : notNeeded && saved?.need_reason === "runner_covers"
       ? `이 사람의 승인은 필요 없습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다).`
     : notNeeded
       ? `이 사람의 승인으로는 풀리지 않습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 도는데 그 계정의 승인이 없거나 실패하고 있습니다. 그 사람(또는 관리자)에게 [내 설정 ▸ AI 계정]에서 승인하라고 전하게 하고 끝냅니다(start 하지 않습니다).`

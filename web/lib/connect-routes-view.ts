@@ -127,6 +127,26 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
   return `${label}에서 만든 토큰으로 연결해요. 그 토큰이 볼 수 있는 것을 모아요.`;
 }
 
+/**
+ * (#5999 결정 4) 상세 «연결» 칸의 머리말 — 길 이름(라이블리 앱 · 개인 토큰)이 아니라 **지금 연결됐나** 를 말한다.
+ *  길은 서버가 하나로 추려 사람이 고를 것이 없다 — 이름을 내밀면 «이게 뭐지» 만 남는다.
+ */
+export function connectHeadWord(r: RouteIn): string {
+  switch (r.state) {
+    case 'collecting': case 'set_scope': case 'connected': return '연결됨';
+    case 'reconnect': return '다시 연결이 필요해요';
+    case 'register': return '앱 등록부터 해요';
+    case 'ask_admin': return '관리자가 먼저 해야 해요';
+    case 'preparing': return '준비 중';
+    case 'off': return '쓰지 않아요';
+    case 'connect': default: return '아직 연결 전';
+  }
+}
+/** 그 길로 이미 이어져 있나 — 화면이 «연결한 뒤에만 서는 것»(스위치 · 설명 줄임)을 가르는 잣대. */
+export function routeLinked(r: Pick<RouteIn, 'state'> | null | undefined): boolean {
+  return !!r && (r.state === 'collecting' || r.state === 'set_scope' || r.state === 'connected');
+}
+
 /** 상세의 길 칸 — 지금 상태 한 마디. */
 export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_ready' | 'registration'>): string {
   const L = a.label;

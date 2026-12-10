@@ -27,6 +27,7 @@ import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireAppTool } from "../apps/principal.js";
 import { isScope, type Scope } from "../auth/scopes.js";
 import { jsonSchemaToZodShape, buildProxyAuthHeaders, proxyAuthFallback, CALLABLE_SCOPES } from "./dynamic-tools.js";
+import { appOfMcpServer, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { logger } from "../log.js";
 
 const NS = EXT_PREFIX; // 프록시 툴 네임스페이스 접두 — ext__<server>__<tool>. 빌트인·http_proxy 이름과 충돌 방지.
@@ -218,9 +219,16 @@ export { channelSystemOf };
 // tools/call 프록시 — per-member 자격 해소·주입 → 상류 호출 → (옵션) 응답 PII 스크럽 + 주입자격 리터럴 스크럽. 통제는 등록 핸들러(scope)가 선행.
 //  #1226 채널 정책도 여기서 집행한다 — callProxyTool·등록 핸들러가 전부 이 함수를 지나므로 A 어댑터에선 우회로가 없는 유일한 자리.
 //  집행 순서(사전 게이트 → 상류 → 사후 필터)는 channel-enforce 가 정의하고 http_proxy(dynamic-tools)와 **같은 함수**를 쓴다(#1881).
-async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2", opts?: { skipPii?: boolean }): Promise<{ content: unknown[]; isError: boolean }> {
+async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2", opts?: { skipPii?: boolean; collect?: boolean }): Promise<{ content: unknown[]; isError: boolean }> {
   if (!server.url) throw new Error("proxy url 미설정");
   const effLevel = level ?? server.level; // per-tool 등급 우선(없으면 서버 기본) — 폴백 정책 결정
+
+  //  (#5999 결정 4) 이 사람이 이 앱의 «내 계정으로 직접 사용» 을 꺼 두었으면 내보내지 않는다. 수집용 대리 호출은 보지 않는다
+  //   (수집은 이 스위치와 무관하다 — callProxyToolForCollect).
+  if (callerId && !opts?.collect) {
+    const app = appOfMcpServer(server.name);
+    if (!(await memberToolsAllowed(callerId, app))) return { content: [{ type: "text", text: toolsOffMessage(app!) }], isError: true };
+  }
 
   // ── 채널별 개인 열람/발송 정책(#1226 · 기본값 #1262) ── ① 인자 게이트. 조회 실패는 fail-closed(에러).
   const pre = await channelPreCheck({ callerId, system: channelSystemOf(server), toolName, level: effLevel, args });
@@ -325,7 +333,7 @@ export async function callProxyTool(serverName: string, toolName: string, args: 
 export async function callProxyToolForCollect(serverName: string, toolName: string, args: Record<string, unknown>, callerId: string | null): Promise<{ content: unknown[]; isError: boolean }> {
   const server = await getMcpServer(serverName);
   if (!server || server.mode !== "proxy") throw new Error(`proxy MCP 서버 없음: ${serverName}`);
-  return callUpstream(server, toolName, args, callerId, undefined, { skipPii: true });
+  return callUpstream(server, toolName, args, callerId, undefined, { skipPii: true, collect: true });
 }
 
 // buildServer 후 호출 — pinned 스냅샷의 툴을 네임스페이스 붙여 /mcp 에 등록. fail-open(실패해도 게이트웨이 동작).

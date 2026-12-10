@@ -6,7 +6,7 @@
 
 사람이 자리에 없을 때 자료를 정리하는 AI 의 승인이다. Claude 면 `harness:"claude"`, ChatGPT 면 `harness:"codex"` — 이름이 없으면 claude. 아래 «1. 지금 상태를 한 번에 본다» 부터는 하지 않는다.
 1. `me_headless_login { action:"state", harness:"claude" }`. `stored` 가 true 이고 `failure` 가 없으면 «자료 정리 승인은 이미 돼 있어요.» 한 줄로 끝낸다.
-   - `needed` 가 false 면 **이 사람에게 승인을 받지 않는다** — 자료 정리는 워크스페이스 실행 계정으로 돌아서 이 사람의 승인이 쓰이지 않는다. `need_reason` 이 `runner_covers` 면 «자료 정리는 워크스페이스 실행 계정으로 돌아요 — 따로 승인할 것이 없어요.», `runner_not_ready` 면 «자료 정리는 워크스페이스 실행 계정으로 도는데 그 계정의 승인이 아직 없어요 — 그분이나 관리자가 [내 설정 ▸ AI 계정]에서 승인하면 돼요.» 한 줄로 끝낸다. 아래 걸음은 하지 않는다.
+   - `needed` 가 false 면 **이 사람에게 승인을 받지 않는다** — 자료 정리가 이 사람의 Claude 로그인으로 돌거나, 워크스페이스 실행 계정으로 돌아서 이 사람의 승인이 쓰이지 않는다. `need_reason` 이 `session_login` 이면 «자료 정리는 이미 해 둔 Claude 로그인으로 돌아요 — 따로 승인할 것이 없어요.», `runner_covers` 면 «자료 정리는 워크스페이스 실행 계정으로 돌아요 — 따로 승인할 것이 없어요.», `runner_not_ready` 면 «자료 정리는 워크스페이스 실행 계정으로 도는데 그 계정의 승인이 아직 없어요 — 그분이나 관리자가 [내 설정 ▸ AI 계정]에서 승인하면 돼요.» 한 줄로 끝낸다. 아래 걸음은 하지 않는다.
 2. `browser_status` 를 부른다. `connected` 가 false 면 7로 간다.
 3. `me_headless_login { action:"start", harness:"claude", restart:true }` → `url`. `browser_navigate` 로 열고 `browser_read` 로 화면을 본다. 주소를 대화에 쓰지 않는다.
 4. 로그인 화면(이메일 · Google · SSO)이면 `browser_handoff` 로 한 줄만 부탁한다: «Claude에 로그인해 주세요. 끝나면 [완료]를 눌러 주세요.» 로그인 뒤 승인 화면이 나오면 [승인](Authorize · 허용)을 `browser_act` 로 누른다.
