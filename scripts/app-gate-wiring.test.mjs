@@ -44,7 +44,7 @@ ok(!/planAppGate|startAppGate|unlockDest|gateMode|gateBoot|gateHadBoot|apg-locke
   (MAIN.match(/planAppGate|startAppGate|unlockDest|gateMode|gateBoot|gateHadBoot|apg-locked/g) || []).join(","));
 ok(/\n\s*if \(!boot && !wsSwitched && state\.me && state\.me\.first_run === true && !onboardingDone\(\)\) \{\s*\n\s*boot = '#\/welcome';\s*\n\s*markWelcomeSeen\(\);/.test(MAIN),
   "N2 ★ 처음 오는 사람은 브라우저든 앱이든 곧장 처음 설정으로 간다(else 가지가 아니다)");
-{ const iPre = MAIN.indexOf("if (state.me?.first_run === true) void appGateOnce();"), iAuto = MAIN.indexOf("boot = '#/welcome'");
+{ const iPre = MAIN.indexOf("if (!wsSwitched && state.me?.first_run === true && !onboardingDone()) void appGateOnce();"), iAuto = MAIN.indexOf("boot = '#/welcome'");
   ok(iPre > 0 && iAuto > iPre, "N3 문 상태를 자동 진입 전에 미리 묻는다(처음 오는 사람만)", `pre@${iPre} auto@${iAuto}`); }
 ok(/\} else \{\s*\n\s*void maybeShowShareGuide\(\);/.test(MAIN), "N4 자동 안내 카드 팝업은 문과 상관없이 시도한다");
 { const GATE_TS = code(read("web/v2/app-gate.ts"));

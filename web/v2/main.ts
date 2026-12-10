@@ -832,7 +832,7 @@ export async function bootV2(): Promise<void> {
   //   종전(#5965)엔 브라우저에서 아직 앱을 거치지 않은 사람에게 홈 위로 앱 받기 모달(초대 · 받기 · 설치 · 앱 열기)을 띄워 잠갔다.
   //   이제 어디서 열든 처음 오는 사람은 곧장 처음 설정(#/welcome)으로 가고, 앱 문 대상이면 그 화면이 연결 화면(처음 설정 모드)이다.
   //   문 상태는 미리 물어 둔다 — 처음 설정 화면이 같은 답을 쓴다(appGateOnce).
-  if (state.me?.first_run === true) void appGateOnce();
+  if (!wsSwitched && state.me?.first_run === true && !onboardingDone()) void appGateOnce();
   if (!boot && !wsSwitched && state.me && state.me.first_run === true && !onboardingDone()) {
     boot = '#/welcome';
     markWelcomeSeen();
