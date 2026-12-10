@@ -19,9 +19,10 @@ import {
   SESSION_ENV_GROUPS, KEEP_CMNDS, sudoersEnvKeep, envKeepPolicy, declaredEnvNames,
   renderSudoersEnvKeepBlock, spliceSudoers, SUDOERS_BEGIN, SUDOERS_END,
 } from "./session-env-contract.js";
-import { HARNESSES, modeEnvArgs, themeEnvArgs, harnessThemeEnvArgs } from "./catalog.js";
+import { HARNESSES, modeEnvArgs, themeEnvArgs, harnessThemeEnvArgs, harnessStateEnvArgs } from "./catalog.js";
 import { safeCacheEnv, homeRelocateEnv } from "../ops/build-cache.js";
 import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
+import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { SESSION_LABEL_SOURCE_ENV } from "../sessions/session-label-source.js";
 
 // 실패 메시지에 항상 붙일 «다음 행동». 선언만 고치고 생성물을 안 돌리면 sudoers 가 그대로라 사고가 남는다.
@@ -141,7 +142,9 @@ for (const argv of [
   modeEnvArgs({}), modeEnvArgs({ readOnly: true }), modeEnvArgs({ incognito: true }),
   modeEnvArgs({ readOnly: true, incognito: true }),
   themeEnvArgs("dark"), themeEnvArgs("light"), themeEnvArgs(undefined),
+  sessionMaxFileEnvArgs(20),
 ]) for (const n of namesFromDashE(argv)) pureNames.add(n);
+assert.ok(namesFromDashE(sessionMaxFileEnvArgs(20)).length > 0, "sessionMaxFileEnvArgs(20) 가 -e 인자를 안 낸다 — 파일 크기 상한 축이 헛돈다");
 // ★ 배선 — 두 함수 모두 «분기를 태운» 인자로 불러야 이름이 나온다. 0건이면 아래 완전성 검사가 공허하다.
 assert.ok(namesFromDashE(modeEnvArgs({ incognito: true })).length > 0,
   "modeEnvArgs(incognito) 가 -e 인자를 안 낸다 — 모드 축이 헛돈다(이 시험이 모드 변수를 하나도 안 보고 있다)");
@@ -157,6 +160,14 @@ for (const h of HARNESSES) {
 // ★ 배선 — env 로 테마를 받는 하네스가 최소 하나는 있어야 이 축이 뭔가를 본다.
 assert.ok(harnessNames.size > 0,
   `어느 하네스도 테마 env 를 내지 않는다(훑은 하네스: ${fmt(HARNESSES.map((h) => h.key))}) — 하네스 테마 축이 헛돈다`);
+
+// ── 축 ①-b2: 하네스 상태 자리 env (#5648 — 세션 컨테이너 안에서만 싣는다. 하네스 표를 순회해 얻는다) ──
+const stateNames = new Set<string>();
+for (const h of HARNESSES) {
+  for (const inside of [true, false]) for (const n of namesFromDashE(harnessStateEnvArgs(h.key, { inSessionContainer: inside }))) stateNames.add(n);
+}
+// ★ 배선 — codex 는 세션 컨테이너 안에서 SQLite 자리를 받는다. 0건이면 이 축이 헛돈다.
+assert.ok(stateNames.size > 0, "어느 하네스도 상태 자리 env 를 내지 않는다 — 하네스 상태 축이 헛돈다");
 
 // ── 축 ①-c: 공유 빌드 캐시 (Record 의 키가 곧 env 이름) ────────────────────────
 const cacheNames = new Set<string>([...Object.keys(safeCacheEnv("/tmp/x")), ...Object.keys(homeRelocateEnv("/tmp/x"))]);
@@ -227,6 +238,7 @@ const addAxis = (axis: string, names: Iterable<string>): void => {
 };
 addAxis("실행모드/테마(순수함수)", pureNames);
 addAxis("하네스 테마(순수함수)", harnessNames);
+addAxis("하네스 상태 자리(순수함수)", stateNames);
 addAxis("공유 빌드 캐시(값의 출처)", cacheNames);
 addAxis("주입 코드 스캔", scannedNames);
 addAxis("세션 종류 상수", [SESSION_KIND_ENV]);

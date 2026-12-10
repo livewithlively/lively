@@ -8,15 +8,12 @@
 // level 은 org_tool 에 이미 박혀 있다 — L0 조회 / L1 제안 / L2 집행(#746). 이름 규칙이 아니라 명시 플래그다.
 import { z } from "zod";
 import { listTools, upsertTool } from "../org/store/tools.js";
+import { APP_TOOL_PREFIX } from "../org/store/connect-pref.js";
 import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
 
-/** 도구 이름 앞머리로 앱을 가른다 — http_proxy 프리셋이 `<app>_` 로 짓는 규약(http-tool-presets.ts). */
-const PREFIX: Record<string, string[]> = {
-  github: ["github_"], gitlab: ["gitlab_"], slack: ["slack_"], figma: ["figma_"],
-  notion: ["notion_"], google: ["google_"], linear: ["ext__linear__", "linear_"],
-  clickup: ["clickup_"], prometheus: ["prom_", "prometheus_"],
-};
+/** 도구 이름 앞머리로 앱을 가른다 — http_proxy 프리셋이 `<app>_` 로 짓는 규약(http-tool-presets.ts). 표는 한 벌이다(store/connect-pref). */
+const PREFIX: Readonly<Record<string, readonly string[]>> = APP_TOOL_PREFIX;
 
 export interface AppTool { name: string; title: string; write: boolean; enabled: boolean }
 

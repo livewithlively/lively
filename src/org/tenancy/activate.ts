@@ -33,9 +33,10 @@
 import crypto from "node:crypto";
 import pg from "pg";
 import { itemsPool } from "../../db/client.js";
+import { scramSha256Verifier } from "../../db/scram-verifier.js";
 import { IDENTITY_GLOBAL_TABLES, TENANT_COLUMN_EXEMPT, SINGLE_TENANT_ID, ensureTenantColumn } from "../../db/tenant-column.js";
 import { writeTenancyRuntime, readTenancyRuntimeSync, registryModeActive } from "./state.js";
-import { PRIMARY_SLUG, invalidateRegistryCache } from "./registry.js";
+import { PRIMARY_SLUG, invalidateRegistryCache, profileVisibleName } from "./registry.js";
 import { logger } from "../../log.js";
 
 /**
@@ -228,13 +229,14 @@ export async function activateWorkspaceRegistry(opts: {
   let password: string;
   if (prior && roleExists && priorUser === appRole && !opts.appDsn) {
     try { password = new URL(prior.app_dsn).password; } catch { password = ""; }
-    if (!password) { password = crypto.randomBytes(24).toString("base64url"); await itemsPool.query(`ALTER ROLE ${qi(appRole)} PASSWORD '${password}'`); }
+    if (!password) { password = crypto.randomBytes(24).toString("base64url"); await itemsPool.query(`ALTER ROLE ${qi(appRole)} PASSWORD '${scramSha256Verifier(password)}'`); }
   } else {
     password = crypto.randomBytes(24).toString("base64url");
-    // 비밀번호는 식별자가 아니라 리터럴 — base64url 은 따옴표·백슬래시가 없어 안전하다(생성 직후라 주입면 없음).
+    // 평문이 아니라 verifier 를 보낸다 — 소유자 접속의 문장은 서버 감사 로그(log_statement)에 그대로 남는다(db/scram-verifier.ts).
+    //  verifier 는 base64 와 `$`·`:` 뿐이라 따옴표·백슬래시가 없어 리터럴로 넣어도 안전하다.
     await itemsPool.query(roleExists
-      ? `ALTER ROLE ${qi(appRole)} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD '${password}'`
-      : `CREATE ROLE ${qi(appRole)} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD '${password}'`);
+      ? `ALTER ROLE ${qi(appRole)} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD '${scramSha256Verifier(password)}'`
+      : `CREATE ROLE ${qi(appRole)} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE LOGIN PASSWORD '${scramSha256Verifier(password)}'`);
   }
   await grantAppRole(itemsPool, owner, appRole);
 
@@ -242,7 +244,9 @@ export async function activateWorkspaceRegistry(opts: {
   const pol = await ensureTenantPolicies(itemsPool);
 
   // ③ primary 등록부 시드 — 기존 박스 워크스페이스가 그대로 primary 가 된다.
-  const orgName = String((await itemsPool.query("SELECT name FROM org_profile WHERE id=1")).rows[0]?.name ?? "") || "우리 워크스페이스";
+  //  #5524 — 이름은 프로필의 **보이는 이름**(표시명 먼저)이다. 종전엔 name 만 봐서, 표시명만 채운 박스는 활성화 순간
+  //   «우리 워크스페이스» 로 굳었다. 활성화 뒤의 변경은 updateOrgProfile · 부팅 스텝 primary-workspace-name 이 따라간다.
+  const orgName = profileVisibleName((await itemsPool.query("SELECT name, display_name FROM org_profile WHERE id=1")).rows[0]) || "우리 워크스페이스";
   const seeded = (await itemsPool.query(
     `INSERT INTO gw_workspace(id, slug, name, kind, owner_member)
      VALUES($1, $2, $3, 'team', $4) ON CONFLICT (id) DO NOTHING`,

@@ -10,13 +10,14 @@
 //    const app = express();
 //    app.use(livelyIdentity());                            // 들어온 요청의 사람 신원(X-Lively-Identity)을 그 요청의 DB 호출에 싣는다
 //    app.get("/api/contacts", async (_req, res) => res.json(await db.select().from(schema.contacts)));
-//    app.get("/api/me", (req, res) => res.json(livelyMember(req)));   // 이 요청의 사람 {id, name, variant, job}(한글 id · 이름도 풀어서)
+//    app.get("/api/me", (req, res) => res.json(livelyMember(req)));   // 이 요청의 사람 {id, name, variant, job, jobSource}(한글 id · 이름도 풀어서)
 //
 //  백그라운드 작업(#4486 — 요청 하나는 30초, 작업은 15분까지 · 같은 앱 코드의 라우트를 라이블리가 뒤에서 부른다):
 //    const jobs = livelyJobs();                            // 환경변수 LIVELY_API_URL · LIVELY_APP_TOKEN · 신원은 livelyIdentity() 가 실은 것
 //    app.post("/api/transcribe", async (req, res) => res.status(202).json(await jobs.start("/api/jobs/transcribe", { file: req.body.file })));
 //    app.post("/api/jobs/transcribe", async (req, res) => {        // 작업 라우트 — 일을 다 끝낸 뒤 답한다(답한 뒤의 일은 멈춘다)
-//      const text = await callTranscribeApi(req.body.file);        //  여기서 부르는 DB 는 작업을 시작한 사람 이름으로 쓴다(livelyMember(req).job 이 작업 번호)
+//      const text = await callTranscribeApi(req.body.file);        //  여기서 부르는 DB 는 작업을 시작한 사람 이름으로 쓴다(livelyMember(req).job 이 작업 번호 ·
+//                                                                  //   .jobSource 가 시작한 자리 — 앱 화면이면 app-ui · app-front, MCP 면 mcp)
 //      await db.insert(schema.transcripts).values({ text });
 //      res.json({ ok: true });                                     //  2xx 면 작업 done · 그 밖은 failed(응답 앞 64KB 가 결과로 남는다)
 //    });
@@ -27,22 +28,48 @@
 //   · 한 번에 5,000행 · 5MB 까지 — 넘으면 오류(413)다(.limit()·.offset() 으로 나눠 읽는다). 문장 5초.
 //   · 오류: Drizzle 은 드라이버 오류를 DrizzleQueryError("Failed query: …") 로 감싼다. 게이트웨이가 준 안내(무엇 대신 무엇을 쓸지)는
 //     그 안의 cause 에 있다 — livelyErrorOf(err) 로 꺼낸다: `catch (e) { const le = livelyErrorOf(e); res.status(le?.status ?? 500).json({ error: le?.message ?? String(e) }) }`
+//   · 동의(#1644): 앱이 새 권한(scope · 도구 · AI 실행)을 얻은 뒤 그 사람의 예전 동의로 부르면 403 · code consent_required 다. 동의 주소를 박아 두지 말고
+//     livelyConsentOf(err) 로 동의할 곳(consentUrl)과 동의에 없는 것(missing)을 꺼내 사람에게 전한다(한 번 다시 동의하면 풀린다).
 import { AsyncLocalStorage } from "node:async_hooks";
+import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { drizzle } from "drizzle-orm/pg-proxy";
 
-export const LIVELY_DB_SDK_VERSION = "2";   // 2 = livelyJobs · livelyMember(req).job(#4486)
+export const LIVELY_DB_SDK_VERSION = "6";   // 2 = livelyJobs · livelyMember(req).job(#4486) · 3 = 자가호스팅 검사 층 열쇠 확인(#4487) · 4 = generateDrizzleSchema 의 references.column · 5 = livelyMember(req).jobSource · 6 = LivelyDbError.code · livelyConsentOf(#1644)
 const IDENTITY_HEADER = "x-lively-identity";
+/** 이 사람의 앱 사용 동의가 없거나 예전 범위라 거절됐다는 표지(게이트웨이 body.code — src/apps/app-consent.ts CONSENT_REQUIRED 와 같은 글자). */
+const CONSENT_REQUIRED = "consent_required";
 
-/** 게이트웨이가 거절한 호출 — status · body(게이트웨이 JSON) · index(묶음에서 몇 번째 문장인지, 0부터). */
+/** 게이트웨이가 거절한 호출 — status · body(게이트웨이 JSON) · code(body.code — 예 consent_required) · index(묶음에서 몇 번째 문장인지, 0부터). */
 export class LivelyDbError extends Error {
   constructor(message, { status, body } = {}) {
     super(message);
     this.name = "LivelyDbError";
     this.status = status ?? 0;
     this.body = body ?? null;
+    this.code = typeof body?.code === "string" ? body.code : undefined;
     this.index = typeof body?.index === "number" ? body.index : undefined;
   }
+}
+
+/**
+ * #1644 «다시 동의» 거절이면 사람에게 전할 것을 꺼낸다 — {message, consentUrl, missing}. 아니면 null.
+ *  앱이 동의 뒤에 권한을 넓혔는데(새 scope · 도구 · AI 실행) 그 사람의 동의가 예전 범위면 게이트웨이가 403 + code consent_required 와 함께
+ *  consent_url(사람이 누를 라이블리 동의 자리 — 공개 주소를 모르면 없다) · missing(동의에 없는 것 {scopes, tools})을 준다. 앱은 동의 주소를 박아 두지 말고 이것을 전한다:
+ *    catch (e) { const c = livelyConsentOf(e); if (c) return res.status(403).json({ error: c.message, consent_url: c.consentUrl }); throw e; }
+ *  err — LivelyDbError(Drizzle 이 감싼 것 포함) 또는 직접 부른 게이트웨이 응답의 JSON 본문({error, code, consent_url}).
+ */
+export function livelyConsentOf(err) {
+  const le = livelyErrorOf(err);
+  const body = le ? le.body : (err && typeof err === "object" && !(err instanceof Error) ? err : null);
+  if (!body || typeof body !== "object" || body.code !== CONSENT_REQUIRED) return null;
+  const m = body.missing && typeof body.missing === "object" ? body.missing : null;
+  const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  return {
+    message: String(le?.message ?? body.error ?? "앱 사용 동의가 필요합니다"),
+    consentUrl: typeof body.consent_url === "string" && /^https?:\/\//.test(body.consent_url) ? body.consent_url : null,
+    missing: m ? { scopes: strs(m.scopes), tools: strs(m.tools) } : null,
+  };
 }
 
 // ── 사람 신원 — 요청마다 ─────────────────────────────────────────────────────────────────
@@ -59,9 +86,11 @@ export function livelyIdentity() {
 }
 
 /**
- * 이 요청의 사람 — 앱 서버 함수 앞의 검사 층(#4485)이 신원을 검사한 뒤 붙인 머리글을 풀어 준다: {id, name, variant}. 없으면 null.
+ * 이 요청의 사람 — 앱 서버 함수 앞의 검사 층(#4485)이 신원을 검사한 뒤 붙인 머리글을 풀어 준다: {id, name, variant, job, jobSource}. 없으면 null.
  *  x-lively-member(구성원 id) · x-lively-member-name(이름)은 퍼센트 인코딩이다(한글 id «윤상민» 도 머리글에 실리게) — 그대로 쓰지 말고 이것으로 읽는다.
  *  ⚠ 라이블리 앱 서버 함수 안에서만 믿을 수 있다(검사 층이 들어온 같은 이름 머리글을 지우고 다시 쓴다). 그 밖에서 돌리면 누구나 이 머리글을 붙일 수 있다.
+ *  자가호스팅 박스(#4487)에서는 박스 위 다른 프로세스가 컨테이너의 앱 포트로 검사 층을 건너뛰고 보낼 수 있다 — 검사 층이 싣는 열쇠(x-lively-guard-key)가
+ *   env LIVELY_GUARD_KEY 와 같을 때만 사람으로 읽는다(다르면 null). 그래서 사람은 머리글을 직접 읽지 말고 늘 이 함수로 읽는다.
  */
 export function livelyMember(req) {
   const h = req?.headers ?? {};
@@ -70,11 +99,22 @@ export function livelyMember(req) {
     ? (k) => { const v = h.get(k); return typeof v === "string" ? v.split(",")[0].trim() : null; }
     : (k) => { const v = Array.isArray(h[k]) ? h[k][0] : h[k]; return typeof v === "string" ? v : null; };
   const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+  const key = typeof process !== "undefined" ? String(process.env.LIVELY_GUARD_KEY ?? "") : "";
+  if (key) {
+    const got = Buffer.from(String(one("x-lively-guard-key") ?? ""), "utf8"), want = Buffer.from(key, "utf8");
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  }
   const id = one("x-lively-member");
   if (!id) return null;
   //  job — 백그라운드 작업이면 그 작업 번호(#4486 — 검사 층이 게이트웨이에 «이 작업 시작» 을 확인받은 뒤 붙인다), 사람이 보낸 요청이면 null.
-  const job = Number(one("x-lively-job"));
-  return { id: dec(id), name: dec(one("x-lively-member-name") ?? ""), variant: one("x-lively-variant") === "draft" ? "draft" : "pub", job: Number.isSafeInteger(job) && job > 0 ? job : null };
+  const n = Number(one("x-lively-job"));
+  const job = Number.isSafeInteger(n) && n > 0 ? n : null;
+  //  jobSource — 그 작업을 시작한 자리(x-lively-job-source · 검사 층 6 판부터): app-ui(라이블리 화면 안의 앱) · app-front(앱 주소로 연 앱 화면) ·
+  //   mcp(MCP 도구 부르기 — AI 세션 포함) · web(REST) · app-server(앱 서버 코드) · app-job(작업 안의 작업) · mcp-tool(앱이 선언한 MCP 도구).
+  //   작업이 아니거나 · 옛 검사 층이거나 · 꼴이 틀리면 null — «앱 화면에서 누른 것만» 받는 라우트는 null 을 화면이 아닌 것으로 읽는다.
+  const src = job ? one("x-lively-job-source") : null;
+  const jobSource = typeof src === "string" && /^[a-z][a-z-]{0,31}$/.test(src) ? src : null;
+  return { id: dec(id), name: dec(one("x-lively-member-name") ?? ""), variant: one("x-lively-variant") === "draft" ? "draft" : "pub", job, jobSource };
 }
 
 // ── 백그라운드 작업(#4486 앱 v2-7) ────────────────────────────────────────────────────────
@@ -384,8 +424,10 @@ export function generateDrizzleSchema(manifest) {
       let src = columnSource(c);
       if (c.references) {
         const od = c.references.on_delete ? `, { onDelete: ${JSON.stringify(c.references.on_delete)} }` : "";
-        src += `.references(() => ${camel(c.references.table)}.id${od})`;
-        refs.push({ child: v, parent: camel(c.references.table), col: camel(c.name), name: camel(c.name.replace(/_id$/, "")) });
+        //  가리킬 칸(references.column — 글자 코드 등) · 없으면 id. 관계 이름은 칸 이름에서 «_id» · «_<가리킬 칸>» 을 뗀 것.
+        const tc = c.references.column && c.references.column !== "id" ? c.references.column : "id";
+        src += `.references(() => ${camel(c.references.table)}.${camel(tc)}${od})`;
+        refs.push({ child: v, parent: camel(c.references.table), col: camel(c.name), tcol: camel(tc), name: camel(c.name.replace(new RegExp(`_${tc}$`), "")) });
       }
       lines.push(`  ${camel(c.name)}: ${src},`);
     }
@@ -395,7 +437,7 @@ export function generateDrizzleSchema(manifest) {
   const byTable = new Map();
   for (const r of refs) {
     if (!byTable.has(r.child)) byTable.set(r.child, []);
-    byTable.get(r.child).push(`${r.name}: one(${r.parent}, { fields: [${r.child}.${r.col}], references: [${r.parent}.id] })`);
+    byTable.get(r.child).push(`${r.name}: one(${r.parent}, { fields: [${r.child}.${r.col}], references: [${r.parent}.${r.tcol}] })`);
     if (!byTable.has(r.parent)) byTable.set(r.parent, []);
     byTable.get(r.parent).push(`${r.child}: many(${r.child})`);
   }

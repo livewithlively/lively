@@ -30,7 +30,7 @@ const { buildKitBundle } = await import(pathToFileURL(join(KIT, "generator", "bu
 const { CLI_SHIM, CLI_SHIM_CMD } = await import(pathToFileURL(join(KIT, "setup", "user-install.mjs")));
 // 순수함수 — 실행 경로로는 못 태우는 분기라 직접 검증한다: winArg 는 POSIX CI 에서 안 돌고(WIN=false),
 //  loginEscapeToken 은 제어단말(/dev/tty)이 있어야 밟히는 분기를 담는다(#916).
-const { winArg, loginEscapeToken, claudeMcpTargets, mcpCoverage, isLegacyLivelyMcp } = await import(pathToFileURL(CLI));
+const { winArg, loginEscapeToken, claudeMcpTargets, mcpCoverage, isLegacyLivelyMcp, upHoldLines, stripAnsi } = await import(pathToFileURL(CLI));
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -86,6 +86,12 @@ const server = createServer((req, res) => {
       .end(JSON.stringify({ id: "tester", display_name: "테스터", email: "t@example.com" }));
   } else if (path === "/api/ui/org/preview") {
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ context: "# 테스트 컨텍스트\n" }));
+  } else if (path === "/api/ui/org/runner/assets") {
+    // #5013 — 설치가 대화 시작 훅을 기다리지 않고 조직 스킬을 미리 받는지(③)를 보려고 스킬 하나를 내준다.
+    serving.assetHits = (serving.assetHits || 0) + 1;
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ assets: [
+      { id: "org-preload-skill", kind: "skill", description: "설치 직후 미리 받는 스킬", body: "# 미리 받기\n", content_hash: "h-preload-1", frontmatter: {} },
+    ] }));
   } else if (path === "/api/ui/me/local-mode") {
     serving.localModeQueries.push(req.url || "");
     if (serving.localModeStatus !== 200) { res.writeHead(serving.localModeStatus).end(); return; }
@@ -221,6 +227,17 @@ try {
     check("③ 설치 — 훅 · CLI · 심 · 버전 스탬프",
       stamped === "v-aaa" && hooks && cli && shim,
       `stamp=${stamped} hooks=${hooks} cli=${cli} shim=${shim}\n${r.err.slice(-400)}`);
+    // #5013 — 대화를 한 번도 안 열었는데 조직 스킬이 이미 하네스 자리에 있어야 한다(스킬 목록을 대화 시작 때 한 번만
+    //  읽는 하네스는 그래야 첫 대화에 보인다). 이 테스트에선 어떤 훅도 돌지 않으므로 파일이 있으면 설치가 받은 것이다.
+    const preloaded = existsSync(join(H.home, ".claude", "skills", "org-preload-skill", "SKILL.md"));
+    check("③ 설치 — 조직 스킬 미리 받기(대화 시작 전)",
+      (serving.assetHits || 0) >= 1 && preloaded,
+      `assetHits=${serving.assetHits || 0} preloaded=${preloaded}\n${r.err.slice(-400)}`);
+    // 받기 스크립트는 claude 몫에서 stdout 에 재로드 JSON 을 낸다 — 설치의 stdout(앱 모드에선 NDJSON 이벤트 줄)에 새면 안 된다.
+    check("③ 설치 — 미리 받기 출력이 CLI stdout 에 안 샘", !r.out.includes("reloadSkills"), r.out.slice(-300));
+    // #5259 — 설치 끝은 어디서 켜면 맥락이 따라오나를 말한다(문구·범위별 갈래는 install-scope-notice.test.mjs).
+    const done = r.err.indexOf("끝!");
+    check("③ 설치 — 끝 안내가 실제 install 에서 나온다", done >= 0 && r.err.indexOf("회사 맥락", done) > done, r.err.slice(-300));
   }
 
   // ④ **MCP 등록 인자** — 이 CLI(registerClaudeMcp)와 register-clients.sh(scripts/ 소스 + kit/setup/ 트윈)는
@@ -233,8 +250,11 @@ try {
     // (a) #1079 — lively 는 **stdio 프록시**로 등록한다(http 직결은 VPN 미접속 세션에서 그 세션 내내 죽는다).
     //  종전 3헤더(토큰·세션귀속#852·실행모드#1007+)는 사라진 게 아니라 **프록시가 상류 호출에 붙인다** —
     //  그 계약은 lively-mcp-gateway.test.mjs(E11 파일토큰 우선 · E15 하네스 stamp)가 못박는다.
+    //  Windows 는 심(lively.cmd) 대신 이 CLI 를 띄운 node.exe 로 lively.mjs 를 바로 띄운다 — 배치 실행이 막힌 PC 에서
+    //   심을 가리키는 MCP 가 함께 죽기 때문이다(livelyStdioLaunch). 테스트 러너의 node 가 곧 그 node.exe 다.
     const shimPath = join(H.home, ".lively", "bin", SHIM);
-    const want = `mcp add --transport stdio --scope user lively ${shimPath} mcp`;
+    const launch = WIN ? `${process.execPath} ${join(H.home, ".lively", "lib", "lively.mjs")}` : shimPath;
+    const want = `mcp add --transport stdio --scope user lively ${launch} mcp`;
     check("④ claude MCP 등록 argv 못박기(#1079 — lively = stdio 프록시)",
       adds.some((l) => l === want), `got=${JSON.stringify(adds)}\nwant=${JSON.stringify(want)}`);
     check("④ 설정에 평문 토큰이 실리지 않는다(#1079 — 신원은 런타임 토큰파일)",
@@ -267,8 +287,12 @@ try {
     // (c) self-update.mjs — 기존 멤버를 재설치 없이 옮기는 4번째 동기화 지점. stdio 마이그레이션과,
     //  롤백 시 살아나는 종전 헤더 계약을 **둘 다** 알고 있어야 한다.
     const selfUp = readFileSync(join(REPO, "kit", "hooks", "self-update.mjs"), "utf8");
+    //  stdio 항목 모양은 stdio-launch.mjs 가 만든다(Windows node 직결 규칙과 한 곳) — 비 Windows 모양이 CLI 와 같은지 값으로 본다.
+    const { livelyStdioEntry } = await import(pathToFileURL(join(REPO, "kit", "hooks", "stdio-launch.mjs")).href);
+    const suEntry = livelyStdioEntry({ win: false, shim: shimPath, nodeExe: "", cliPath: "", sub: "mcp" });
     check("④ self-update.mjs 가 stdio 마이그레이션 + 롤백용 헤더 계약을 모두 안다(parity)",
-      /args:\s*\["mcp"\]/.test(selfUp)
+      /stdio\("mcp"\)/.test(selfUp)
+        && suEntry.command === shimPath && JSON.stringify(suEntry.args) === '["mcp"]'
         && selfUp.includes('"x-lively-session": "${LIVELY_SESSION_ID:-}"')
         && selfUp.includes('"x-lively-mode": "${LIVELY_MODE:-}"'),
       "self-update.mjs 가 stdio 마이그레이션 또는 헤더 계약 중 하나를 모른다(drift)");
@@ -666,6 +690,27 @@ try {
       `lively=${JSON.stringify(livelyAdd)} leaked=${JSON.stringify(leaked)}`);
   }
 
+  // ⑱-c **#5650 — `login --use-env-token --json-events`**: 데스크톱 앱이 방금 받은 토큰을 env 로 넘긴다.
+  //   이벤트 모드에선 interactive() 가 참이라, 파일 토큰이 있으면 종전 분기표는 env 를 버리고 브라우저 흐름을 **한 번 더** 열었다.
+  //   단언은 부작용으로 한다: 파일 토큰이 env 의 것으로 바뀌었나 · 장치 흐름 요청이 나갔나(=0 이어야) · 끝 이벤트.
+  {
+    const h = newHome("h-5650-envtok");
+    await lively(h, ["login", "--gateway", GW, "--token", TOKEN]);                               // 파일 = TOKEN
+    const r = await lively(h, ["login", "--gateway", GW, "--use-env-token", "--json-events"], { env: { LIVELY_TOKEN: OLD_TOKEN } });
+    const ev = r.out.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const saved = readFileSync(join(h.home, ".lively", "token"), "utf8").trim();
+    check("⑱-c #5650 — --use-env-token 은 파일이 있어도 env 토큰으로 로그인한다(브라우저 흐름 없음)",
+      r.code === 0 && saved === OLD_TOKEN && ev.some((e) => e.t === "end" && e.ok) && !ev.some((e) => e.t === "prompt"),
+      `code=${r.code} saved=${saved} ev=${JSON.stringify(ev).slice(0, 300)} err=${r.err.slice(0, 200)}`);
+    const r2 = await lively(h, ["login", "--gateway", GW, "--use-env-token", "--json-events"], { env: { LIVELY_TOKEN: "" }, expectFail: true });
+    const saved2 = readFileSync(join(h.home, ".lively", "token"), "utf8").trim();
+    check("⑱-c #5650 — --use-env-token 인데 env 가 비면 실패하고 파일은 그대로",
+      r2.code !== 0 && saved2 === OLD_TOKEN && /LIVELY_TOKEN/.test(r2.err), `code=${r2.code} saved=${saved2} err=${r2.err.slice(0, 200)}`);
+    const r3 = await lively(h, ["login", "--gateway", GW, "--use-env-token", "--token", TOKEN], { env: { LIVELY_TOKEN: TOKEN }, expectFail: true });
+    check("⑱-c #5650 — --use-env-token 과 --token 을 같이 주면 거절(토큰은 argv 로 받지 않는다)",
+      r3.code !== 0 && readFileSync(join(h.home, ".lively", "token"), "utf8").trim() === OLD_TOKEN, `code=${r3.code}`);
+  }
+
   // ⑱-b **#2617 — 게이트웨이 주소도 파일이 SoT.** 바로 위 ⑱(#916)이 token() 에 적용한 판정의 **나머지 절반**이다.
   //   env 는 override 가 아니라 '파일의 캐시'다(셸 rc 가 로그인 시각의 값을 export 하고, 라이블리 세션은 tmux
   //   pane 이라 **서버가 처음 뜬 시점의 환경**을 물려받는다). 그래서 env-우선과 파일-우선이 갈리는 경우가
@@ -705,6 +750,9 @@ try {
       ["CI(비대화형) → env 탈출구 유지",      { envToken: T, fileToken: F, isInteractive: false },               T],
       ["프로비저닝(파일 없음) → env 탈출구",  { envToken: T, fileToken: "", isInteractive: true },               T],  // docker run -t 등 pty 붙은 컨테이너
       ["파일만 있고 env 없음 → 브라우저",     { envToken: "", fileToken: F, isInteractive: true },               ""],
+      // #5650 — 앱 전용 --use-env-token: 이벤트 모드는 interactive()=참이라, 파일이 있으면 env 를 버리고 브라우저를 또 열었다.
+      ["--use-env-token: 파일+대화형이어도 env", { envToken: T, fileToken: F, isInteractive: true, useEnvToken: true }, T],
+      ["--use-env-token: env 비면 \"\"(호출부가 죽는다)", { envToken: "", fileToken: F, isInteractive: true, useEnvToken: true }, ""],
     ];
     const bads = cases.filter(([, input, want]) => loginEscapeToken(input) !== want)
       .map(([why, input, want]) => `${why}: got=${JSON.stringify(loginEscapeToken(input))} want=${JSON.stringify(want)}`);
@@ -806,6 +854,22 @@ try {
     isLegacyLivelyMcp("lively", { url: "https://dev.lvly.io/mcp" }, GW) === false, "현역 이름을 잔재로 봤다");
   for (const bad2 of [null, {}, { url: "" }, { url: "not a url" }])
     check(`잔재: 망가진 항목(${JSON.stringify(bad2)})에 throw 없음`, isLegacyLivelyMcp("lively-store", bad2, GW) === false, "throw 또는 오판");
+}
+
+// ── status 의 «올리지 않고 둔 것»(#5952) — 올리기 훅이 새 파일을 보류했거나 폴더를 통째로 뺐으면 **보여야 한다** ──
+//  종전 화면은 «올린 변경 0개» 한 줄뿐이라 «올릴 것이 없다» 와 구분되지 않았다(새 결과물이 안 올라가는데 아무도 몰랐다).
+{
+  const plain = (up) => upHoldLines(up).map((l) => stripAnsi(l).trim());
+  check("보류 없음 → 줄 없음", plain({ pushed: 3, held: 0, truncated: null, bulk: [], unopenable: [] }).length === 0, "보류가 없는데 줄을 냈다");
+  check("구 기록(새 필드 없음) · 기록 없음 → 줄 없음", plain({ pushed: 0, conflicts: [] }).length === 0 && plain(null).length === 0, "구 기록에서 throw 또는 줄을 냈다");
+  const held = plain({ held: 12, truncated: { local: true, server: false }, bulk: [], unopenable: [] });
+  check("보류 → 몇 개를 왜 안 올렸는지", held.some((l) => l.includes("새 파일 12개") && l.includes("이 폴더를 끝까지") && l.includes("5,000")), JSON.stringify(held));
+  const srv = plain({ held: 2, truncated: { local: false, server: true } });
+  check("서버 목록이 잘린 보류 → 서버 쪽이라고 말한다", srv.some((l) => l.includes("서버의 파일 목록이")), JSON.stringify(srv));
+  const bulk = plain({ held: 0, bulk: [{ path: "영상/frames", files: 4986 }] });
+  check("뺀 폴더 → 이름과 파일 수", bulk.length === 1 && bulk[0].includes("영상/frames") && bulk[0].includes("4986"), JSON.stringify(bulk));
+  const dead = plain({ unopenable: [{ path: "소개 영상.mp4", why: "25MiB 를 넘는 파일이라 올리지 않음(31.0MiB)" }] });
+  check("답에 적었지만 서버에 없는 파일 → 경로와 까닭", dead.length === 1 && dead[0].includes("소개 영상.mp4") && dead[0].includes("25MiB") && dead[0].includes("서버에 없음"), JSON.stringify(dead));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

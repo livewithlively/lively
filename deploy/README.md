@@ -127,9 +127,9 @@ Environment variables: `LIVELY_DOMAIN` (automatic HTTPS when set — see [TLS](#
 
 Off by default (search = grep fallback). Once the provider is on, the gateway fills in unembedded items (**including existing knowledge**) with an automatic backfill sweep (30 s after boot · every 10 min · after connector syncs — #669; can be paused from the admin screen). The paths below run the **existing-knowledge backfill** right away instead of waiting for that cycle.
 
-- **Existing box, one shot:** `bash deploy/enable-embeddings.sh` — start the local Ollama sidecar (bge-m3) → `.env` `EMBEDDINGS_PROVIDER=http` → restart the gateway → backfill existing knowledge. On a 4GB box the RAM guard stops it (→ upsize / external endpoint / `FORCE=1`).
+- **Existing box, one shot:** `bash deploy/enable-embeddings.sh` — start the local Ollama sidecar (bge-m3) and wait for the model pull → `.env` `EMBEDDINGS_PROVIDER=http` → restart the gateway → backfill existing knowledge (about 5 minutes; the gateway fills in the rest). If the backfill fails the script exits 1 and the `.env` settings stay in place. On a 4GB box the RAM guard stops it (→ upsize / external endpoint / `FORCE=1`).
   - External endpoint (no sidecar): `EMBEDDINGS_BASE_URL=<host> EMBEDDINGS_MODEL=<m> [EMBEDDINGS_AUTH_ENV=<name-of-env-var-holding-the-key>] bash deploy/enable-embeddings.sh --external`
-- **Web UI (admins):** the ‘의미 검색 (임베딩)’ (semantic search / embeddings) section under [수집 · 증류 ▸ AI 주입 설정] (Collect · Distill ▸ AI injection settings) — save provider/base_url/model/dim (no restart) + the [기존 지식 임베딩(백필)] (embed existing knowledge / backfill) button (with progress) + pause/resume of the automatic backfill.
+- **Web UI (admins):** the ‘의미 검색 (임베딩)’ (semantic search / embeddings) section under [수집 · 증류 ▸ AI 주입기 설정] (Collect · Distill ▸ AI injection settings) — save provider/base_url/model/dim (no restart) + the [기존 지식 임베딩(백필)] (embed existing knowledge / backfill) button (with progress) + pause/resume of the automatic backfill.
 - **From the start:** `WITH_EMBEDDINGS=1 bash deploy/install.sh`.
 
 Turning it off: `bash deploy/disable-embeddings.sh` (provider off + sidecar down — vector data is kept). Swapping models: after changing `EMBEDDINGS_MODEL`, run `node --env-file-if-exists=.env scripts/backfill-embeddings.mjs --model-changed` (`--all` if the dimension differs).
@@ -326,22 +326,28 @@ includes `install-kit.sh` (same end state as a member's local install, except ga
   + a user-scope MCP registration (`mcpServers` in `~/.claude.json` — the same result as `claude mcp add --scope user`). Verify: `claude mcp list | grep lively` → `✔ Connected`.
 - Standalone reinstall: `bash deploy/install-kit.sh` (env: `LIVELY_TOKEN`·`LIVELY_GATEWAY`·`KIT_HARNESS=claude,codex`).
 - The Claude account for web terminal sessions is per member: by default (multi-profile #346) a session starts with a member-specific `CLAUDE_CONFIG_DIR` (`~/.lively/profiles/<slug>/claude`),
-  and the member logs in once in that session (`LIVELY_MULTIPROFILE=0` = shared mode for single-user boxes). On Linux you can also opt into per-member OS user isolation
-  (`sudo bash deploy/linux/install-isolation.sh`, #524). With isolation, logins for all four AIs (Claude, ChatGPT, Gemini, Grok) stay in each
+  and the member logs in once in that session (`LIVELY_MULTIPROFILE=0` = shared mode for single-user boxes). On Linux, per-member OS user isolation (#524) is
+  **on by default for new installs** (#5031 — `install.sh` runs `install-isolation.sh` and restarts the gateway; opt out with `LIVELY_MEMBER_ISOLATION=off`).
+  It is not turned on by default for `OFFLINE=1` / `LIVELY_SERVER_AIS=off` boxes or when re-running over an existing install (`FORCE=1`); use `LIVELY_MEMBER_ISOLATION=on` there.
+  A member's OS account and their own Claude/ChatGPT (about 700MB) are created the first time they open a session or job on this server — a web session, a server AI
+  [Connect] in first setup, a project chat, an agent job, and so on. No cost for people who only use AI on their PC.
+  Existing boxes keep their mode on update — to turn it on, run `sudo GATEWAY_USER=<gateway user> bash deploy/linux/install-isolation.sh` and restart the gateway (members log in to their AIs again).
+  To turn it off on an isolated box, set `LIVELY_MEMBER_ISOLATION=off` in `.env` and restart the gateway.
+  With isolation, logins for all five AIs (Claude, ChatGPT, Gemini, Grok, Cursor) stay in each
   member's home; without it only Claude is per member and the rest share one box account.
-- Server AI CLIs (#4970): install (`install.sh` 7/7) and update (`update.sh` · blue-green `deploy-release.sh`) set up all four — only the missing ones, and a failure is a warning (Linux).
+- Server AI CLIs (#4970): install (`install.sh` 7/7) and update (`update.sh` · blue-green `deploy-release.sh`) set up all five — only the missing ones, and a failure is a warning (Linux).
   Each one gets `LIVELY_SERVER_AIS_TIMEOUT` seconds (default 600). The first download is a few hundred MB up to about 1GB (measured: Claude 280MB · ChatGPT 424MB; Grok 165MB;
-  Gemini on top). Boxes that must not fetch executables from outside sites (claude.ai · npm · x.ai · antigravity.google) turn it off with `LIVELY_SERVER_AIS=off`.
-  Claude (native) and ChatGPT (install-codex-user) for the gateway user; Gemini and Grok box-wide (/usr/local/bin, install-harness-clis — same install
+  Gemini and Cursor on top). Boxes that must not fetch executables from outside sites (claude.ai · npm · x.ai · antigravity.google · cursor.com) turn it off with `LIVELY_SERVER_AIS=off`.
+  Claude (native) and ChatGPT (install-codex-user) for the gateway user; Gemini, Grok and Cursor box-wide (/usr/local/bin, install-harness-clis — same install
   as the managed session image). Isolated boxes also install Claude and ChatGPT per member (provision-member). First-run «AI 연결» only lists AIs
-  installed on this server. To rerun by hand: `sudo bash deploy/install-harness-clis.sh [agy] [grok]`. Updates do not upgrade what is already there —
-  Claude and ChatGPT update themselves; for Gemini/Grok rerun the script with `FORCE=1`. Installing ChatGPT appends a comment line and
+  installed on this server. To rerun by hand: `sudo bash deploy/install-harness-clis.sh [agy] [grok] [cursor]`. Updates do not upgrade what is already there —
+  Claude and ChatGPT update themselves; for Gemini/Grok/Cursor rerun the script with `FORCE=1`. Installing ChatGPT appends a comment line and
   `prefix=<that home>/.npm-global` to the gateway user's `~/.npmrc` (an existing prefix is kept) so its self-update writes to that home. If the gateway runs
   as root, ChatGPT is not installed (so root's npm global prefix stays put — install it by hand with `sudo npm i -g @openai/codex` if needed).
   Requires root, `runuser` (util-linux), a `nobody` account, curl, and an executable temp dir (`TMPDIR=/var/tmp` if `/tmp` is noexec). The vendor installers run as the unprivileged account.
   On isolated boxes, every member who opens first-run setup gets a server account (home plus member-scoped claude and codex, a few hundred MB) — creation starts on the
   intro scene and runs while they read it and enter a name (also for members who then pick a PC AI or leave the intro with [나중에 할게요]).
-  Isolated member kits wire all four (claude, codex, antigravity, grok) — **members provisioned earlier** get the four only after rerunning `provision-member.sh` (idempotent).
+  Isolated member kits wire all five (claude, codex, antigravity, grok, cursor) — **members provisioned earlier** get the five only after rerunning `provision-member.sh` (idempotent).
 
 ## Directory layout (Linux/Mac parity shows in the structure — main files only)
 
@@ -369,7 +375,7 @@ deploy/
     lively-gateway.service      # systemd unit template
     lively-gateway@.service     # blue-green template unit (color instances)
     lively-loopback.{socket,service} # blue-green :8080 loopback alias
-    install-isolation.sh        # per-member OS user isolation (opt-in, #524)
+    install-isolation.sh        # per-member OS user isolation (#524 · default for new installs #5031)
   install-harness-clis.sh       # Gemini (agy) · Grok CLIs box-wide (called by install and update, #4970)
   mac/                # ── macOS support ──
     provision.sh                          # brew (tmux·node)·docker check·claude / launchd install

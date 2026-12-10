@@ -66,6 +66,14 @@
       "category": "Development"
     },
     "icon": "build/icon.png",
+    "protocols": [
+      {
+        "name": "Lively",
+        "schemes": [
+          "lively"
+        ]
+      }
+    ],
     "publish": [
       {
         "provider": "github",

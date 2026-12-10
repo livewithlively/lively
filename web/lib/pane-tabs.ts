@@ -12,15 +12,15 @@
 //  · 폭은 «전부 펴거나 전부 접거나» 둘 중 하나라, 곁칸을 넓혀도 켜진 탭 하나 빼고 전부 아이콘이었다.
 //
 // ── 이 파일이 정하는 것 — 브라우저 탭 문법 ─────────────────────────────────────
-//  ① landingAfterClose — 켜진 탭을 닫으면 **가장 최근에 보던 탭**으로(VS Code·크롬의 opener 규칙과 같은 효과: 자료에서 파일을
-//     열어 보고 닫으면 자료로 돌아간다). 본 기록이 없으면 오른쪽 이웃(크롬), 그것도 없으면 왼쪽.
+//  ① landingAfterClose — 켜진 탭을 닫으면 **오른쪽 이웃**(닫힌 자리로 미끄러져 오는 탭 — 크롬), 맨 끝이면 왼쪽. 뷰어(파일 탭)는
+//     **가까운 다른 뷰어 → 자료** 를 먼저 본다(크롬의 opener·형제 규칙과 같은 효과). 2026-12-06 까지는 «가장 최근에 보던 탭» 이었다.
 //  ② bulkTargets — 다른 탭 닫기 · 오른쪽 탭 닫기 · 파일 탭 모두 닫기(크롬·사파리 우클릭 메뉴). 고정 탭과
 //     «닫으면 다른 일이 생기는 탭»(붙은 앱 = 떼기)은 한꺼번에 닫기에서 빠진다.
 //  ③ placeKey · dragSlot · dropSlot — 끌어 옮기기. 고정 탭은 고정 탭끼리, 나머지는 고정 탭 뒤에서만(크롬).
 //  ④ planTabs — 폭. 들어가면 이름을 다 편다 → 모자라면 **긴 이름부터** 줄인다 → 그래도 모자라면 켜진 탭만 이름을 남기고
 //     아이콘으로 접는다 → 그래도 넘치면 가로로 미끄러진다(⌄ 목록이 나머지를 말한다).
 //  ⑤ pushClosed · popClosed — 닫은 탭 다시 열기. 한꺼번에 닫은 것은 한꺼번에 되살린다(크롬).
-//  ⑥ touchRecent — 최근에 본 순서.
+//  ⑥ touchRecent — 최근에 본 순서(독이 «최근에 쓴 것» 을 보여 줄 때 쓴다 — 닫은 뒤 켤 탭은 2026-12-06 부터 이것을 안 본다).
 
 export type Key = string;
 
@@ -32,18 +32,29 @@ export function touchRecent(recent: readonly Key[], key: Key, cap = 40): Key[] {
 }
 
 // ── ① 닫은 뒤 켤 탭 ──────────────────────────────────────────────────────────
+//  왜 «최근에 보던 탭» 을 걷었나(원준 2026-12-06 «자료 앱에서 뷰어랑 자료칸이랑 막 떠있어서 X로 쭉 눌러보면 갑자기 다 삭제도 안됐는데
+//   웹 브라우저 탭으로 자동으로 옮겨짐»): 최근 기록은 사람 눈에 안 보이는 순서다. 웹 칸을 잠깐 봤거나 AI 가 웹 칸을 켰으면 그게 맨 앞이라,
+//   뷰어를 닫는 사이 곁칸이 엉뚱하게 웹으로 넘어갔다. 크롬·사파리는 탭 줄의 **자리**로 정한다 — 사람이 보는 그대로다.
+//   다만 크롬도 «같은 곳에서 연 탭(형제) → 연 탭(opener)» 을 먼저 본다. 곁칸에서 그 짝은 뷰어와 자료다(자료에서 파일을 열어 보고
+//   닫으면 다른 뷰어, 다 닫으면 자료로 돌아간다 — 사이에 웹 칸이 끼어 있어도).
 /**
  * 켜진 탭 `closed` 를 닫은 뒤 켤 탭.
- * @param list  닫기 **전**의 그 칸 탭 순서(closed 를 포함한다).
- * @param recent 최근에 본 순서(앞이 가장 최근). closed 가 들어 있어도 된다.
+ * @param list 닫기 **전**의 그 칸 탭 순서(closed 를 포함한다).
+ * @param kin  닫힌 탭의 식구 — 먼저 볼 것부터(뷰어 → [다른 뷰어(형제), 자료(연 탭)]). 단계마다 가장 가까운 것 — 같은 거리면 오른쪽(미끄러져 오는 쪽).
  * @returns 켤 탭. 칸이 비면 null.
  */
-export function landingAfterClose(list: readonly Key[], closed: Key, recent: readonly Key[]): Key | null {
+export function landingAfterClose(list: readonly Key[], closed: Key, kin: ReadonlyArray<(k: Key) => boolean> = []): Key | null {
   const rest = list.filter((k) => k !== closed);
   if (!rest.length) return null;
-  for (const k of recent) if (k !== closed && rest.includes(k)) return k;
   const i = list.indexOf(closed);
   if (i < 0) return rest[0];
+  for (const is of kin) {
+    for (let d = 0; d < rest.length; d++) {
+      const r = rest[i + d], l = rest[i - 1 - d];
+      if (r !== undefined && is(r)) return r;
+      if (l !== undefined && is(l)) return l;
+    }
+  }
   //  오른쪽 이웃 — 닫힌 자리로 미끄러져 들어오는 탭(크롬). 맨 끝이었으면 왼쪽.
   return i < rest.length ? rest[i] : rest[rest.length - 1];
 }
@@ -138,6 +149,10 @@ export interface Metrics {
   activeMin: number;
 }
 export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMax: 220, activeMin: 120 };
+/** #5319 독 아래 파일 탭 줄(3안 · 15px · 40px) — 한 줄. 긴 이름부터 줄이되 아이콘으로 접지 않는다(셸 fit 이 icons 판을 minLabel 바닥으로
+ *  바꾼다): 같은 아이콘만 남으면 어느 파일인지 모른다. 바닥 190 = 아이콘(26) + 여백 · × 자리(84) + 글자 일곱 자쯤(105). 그보다 좁아야 하면
+ *  이름을 남긴 채 줄이 옆으로 미끄러진다(잘린 쪽 끝은 흐린다 · [n ▾] 목록이 전부를 말한다). */
+export const SUB_TAB_METRICS: Metrics = { icon: 76, minLabel: 190, max: 320, activeMax: 380, activeMin: 210 };
 /**
  * 탭을 «보이게» 할 때 어느 칸에서 켜나 — **닫힌 아래 칸(터미널 밑)은 펼치지 않는다**, 곁칸으로 옮겨 켠다.
  *  원준(2026-10-01): «타임라인 쟨 왜 터미널 밑에서 갑자기 앱이 튀어나와. 밑에서 나오는거 없게해줘» — 옛 기본 배치가 타임라인을
@@ -340,4 +355,65 @@ export function seedConsoleTab(store: any): { store: any; changed: boolean; adde
   if (st.p && typeof st.p === 'object') for (const k of Object.keys(st.p)) one(st.p[k]);
   st.seeded = { ...(st.seeded || {}), console: 1 };
   return { store: st, changed: true, added };
+}
+
+// ── ⑦ 뷰어 탭은 그 세션 것만 (#5577, 원준 2026-12-08) ─────────────────────────────────────────────
+//  원준: «곁칸 자료 앱 아래 탭에 뷰어가 막 12개씩 열려 있다 … 들어가면 "자료 칸에서 파일을 두 번 누르면 여기에 열려요" 만 적혀 있다 …
+//        내가 원하는 탭에 가려면 하나씩 다 삭제해야 한다».
+//  왜 빈 뷰어가 쌓였나: 탭 배치는 **프로젝트마다 한 벌**이고(처음 여는 프로젝트는 마지막 배치를 물려받는다), 뷰어가 무엇을 펴 두었나는
+//   **세션마다** 기억한다(#1819 — 곁칸의 내용은 세션 것). 그래서 다른 세션 · 다른 프로젝트에서 연 뷰어 탭은 이 세션에선 펴 둘 것이 없는
+//   빈 탭으로 섰다. 세션 폴더의 파일 · 남의 프로젝트 파일은 아예 기억하지 않아 새로고침 · 세션 갈아타기 뒤엔 연 그 세션에서도 빈 탭이었다.
+//  규칙: 뷰어 탭은 **이 세션이 펴 둔 파일이 있을 때만** 선다. 세션을 갈아 끼우면 그 세션이 열어 두었던 뷰어 탭이 돌아온다
+//   (걷힌 뷰어의 기억은 그 세션 것이라 지우지 않는다 — 그 세션으로 돌아가면 다시 선다).
+//  ⚠ 적어 둔 목록이 없는 세션(새 세션 · 이 판 이전)은 **지금 배치의 뷰어 중에서만** 고른다 — 닫은 뷰어의 기억은 지운 적이 없어서,
+//   기억만 보고 되살리면 예전에 닫은 파일들이 한꺼번에 돌아온다. 빈 목록([])은 «다 닫았다» 이지 «모른다»(null)가 아니다.
+/**
+ * 이 세션의 뷰어 탭으로 맞춘 배치.
+ * @param lay 지금 배치. 바뀔 것이 없으면 **그 객체를 그대로** 돌려준다.
+ * @param o.want 이 세션이 열어 두었던 뷰어 탭(순서대로) — 적어 둔 것이 없으면 null.
+ * @param o.has  그 탭에 이 세션이 펴 둔 파일이 있나.
+ * @param o.kin  켜진 탭이 걷힐 때 먼저 볼 식구(landingAfterClose — 다른 뷰어 → 자료).
+ * @returns removed = 걷은 탭 · added = 돌아온 탭(뷰어가 사는 칸 끝에 — 아래 칸에는 새로 세우지 않는다).
+ */
+export function viewerTabsFor<L extends { main: Key[]; side: Key[]; bottom: Key[]; act: { main: Key | null; side: Key | null; bottom: Key | null }; pin: Key[] }>(
+  lay: L,
+  o: { isViewer: (k: Key) => boolean; want: readonly Key[] | null; has: (k: Key) => boolean; kin?: ReadonlyArray<(k: Key) => boolean> },
+): { lay: L; removed: Key[]; added: Key[] } {
+  const zones = ['main', 'side', 'bottom'] as const;
+  const now = zones.flatMap((z) => lay[z].filter(o.isViewer));
+  const keep = [...new Set((o.want ?? now).filter((k) => o.isViewer(k) && o.has(k)))];
+  const removed = now.filter((k) => !keep.includes(k));
+  const added = keep.filter((k) => !now.includes(k));
+  if (!removed.length && !added.length) return { lay, removed, added };
+  const next: L = { ...lay, act: { ...lay.act }, pin: lay.pin.filter((k) => !removed.includes(k)) };
+  for (const z of zones) {
+    let list = lay[z].slice();
+    for (const k of removed) {
+      if (!list.includes(k)) continue;
+      //  켜진 탭이 걷히면 닫을 때와 같은 자리로 — 걷힐 다른 탭에 내려앉으면 그 탭을 걷을 때 다시 고른다.
+      if (next.act[z] === k) next.act[z] = landingAfterClose(list, k, o.kin || []);
+      list = list.filter((x) => x !== k);
+    }
+    next[z] = list;
+  }
+  if (added.length) {
+    const home = landZone(zones.find((z) => next[z].some(o.isViewer)) ?? 'side');
+    next[home] = [...next[home], ...added];
+  }
+  return { lay: next, removed, added };
+}
+//  세션마다 열어 둔 뷰어 탭의 저장 꼴 — { [세션 열쇠]: 탭 열쇠[] }. 저장소에서 읽은 믿을 수 없는 값이라 any 로 받는다.
+/** 그 세션이 열어 두었던 뷰어 탭 — 적어 둔 것이 없거나 값이 망가졌으면 null(«모른다»). */
+export function viewerListOf(store: any, mem: string): Key[] | null {
+  const v = store && typeof store === 'object' && !Array.isArray(store) ? store[mem] : undefined;
+  return Array.isArray(v) ? v.filter((k): k is Key => typeof k === 'string') : null;
+}
+/** 그 세션의 목록을 적는다 — 방금 적은 세션이 맨 뒤(가장 최근), 세션이 cap 을 넘으면 오래된 것부터 접는다(세션은 수백 개가 된다). */
+export function noteViewerList(store: any, mem: string, keys: readonly Key[], cap = 300): Record<string, Key[]> {
+  const out: Record<string, Key[]> = {};
+  if (store && typeof store === 'object' && !Array.isArray(store)) for (const k of Object.keys(store)) if (k !== mem && Array.isArray(store[k])) out[k] = store[k];
+  out[mem] = keys.slice();
+  const ks = Object.keys(out);
+  if (ks.length > cap) for (const k of ks.slice(0, ks.length - cap)) delete out[k];
+  return out;
 }

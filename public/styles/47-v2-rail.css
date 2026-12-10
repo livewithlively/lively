@@ -22,26 +22,31 @@
 #v2-root.rail-mode.no-aside { grid-template-columns: var(--v2-rail-w) var(--v2-side-w) 6px minmax(0, 1fr) 0 0; }
 #v2-root.rail-mode.solo { grid-template-columns: minmax(0, 1fr) 6px var(--v2-aside-w); }
 #v2-root.rail-mode.solo.no-aside { grid-template-columns: minmax(0, 1fr) 0 0; }
-@media (prefers-reduced-motion: no-preference) { #v2-root { transition: grid-template-columns 160ms ease; } }
+@media (prefers-reduced-motion: no-preference) {
+  #v2-root { transition: grid-template-columns 160ms var(--ease-out); }
+  #v2-root.kbd-instant { transition: none; }   /* 키보드(⌘B)로 일으킨 접기 · 펴기는 전환 없이 (Emil 레퍼런스 안 02) */
+}
 
-.v2-rail { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--canvas); border-right: 1px solid var(--line); user-select: none; }
+/* #5319 — 레일 면은 네이비(--rail-bg), 그 위 글자·아이콘·선은 전부 --rail-* 토큰(01-base). --ink · --muted 계열을 쓰면 라이트에서 네이비 위 네이비로 묻힌다. */
+.v2-rail { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--rail-bg); border-right: 1px solid var(--rail-bg); user-select: none; color: var(--rail-fg); }
 .v2-rail-top { flex: none; padding: 10px 8px 2px; }
 .v2-rail-mid { flex: 1; min-height: 0; overflow: hidden auto; padding: 2px 0 6px; scrollbar-width: none; }
 .v2-rail-mid::-webkit-scrollbar { width: 0; height: 0; }
-.v2-rail-foot { flex: none; padding: 6px 0 8px; border-top: 1px solid var(--line-net); }
-.v2-rail-hr { height: 1px; background: var(--line-net); margin: 8px 14px; }
+.v2-rail-foot { flex: none; padding: 6px 0 8px; border-top: 1px solid var(--rail-line); }
+.v2-rail-hr { height: 1px; background: var(--rail-line); margin: 8px 14px; }
 .v2-rail.closed .v2-rail-hr { width: 32px; margin: 8px auto; }
-.v2-rail-k { padding: 10px 14px 3px; font-size: 11px; font-weight: 700; color: var(--muted); }
+.v2-rail-k { padding: 10px 14px 3px; font-size: 11px; font-weight: 700; color: var(--rail-muted); }
 
 /* ── ⓪ 워크스페이스 ─────────────────────────────────────────────────────────
    접힘 = **스택 타일**. 슬랙 좌상단의 그것: 타일 한 장이 앞에, 뒤에 한 장이 아래로 살짝 겹쳐 '여럿'을 말한다.
    뒤 타일은 잉크 채널 틴트라 라이트에선 어둡게, 다크에선 밝게 — 어느 테마에서든 캔버스보다 한 톤 뜬다. */
 .v2-rail-ws { display: flex; justify-content: center; padding: 0 0 6px; }
-.v2-rail-stack { position: relative; display: inline-grid; place-items: start center; width: 44px; height: 46px; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 12px; }
-.v2-rail-stack .v2-wscard-big { position: relative; z-index: 1; width: 36px; height: 36px; border-radius: 10px; font-size: 16px; box-shadow: 0 1px 2px rgba(var(--shadow-ink), .18); transition: transform 120ms ease; }
-.v2-rail-stack::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 3px; height: 13px; border-radius: 0 0 9px 9px; background: rgba(var(--tint-ink), .18); }
+/* #5319(원준 2026-11-06 «사이즈 좀 작다») — 타일 36 → 40 · 바깥 44×46 → 48×50. 레일 칸(63×58 · 아이콘 24) 사이에서 점처럼 떠 보였다. */
+.v2-rail-stack { position: relative; display: inline-grid; place-items: start center; width: 48px; height: 50px; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 12px; }
+.v2-rail-stack .v2-wscard-big { position: relative; z-index: 1; width: 40px; height: 40px; border-radius: 11px; font-size: 18px; box-shadow: 0 1px 2px rgba(var(--shadow-ink), .18); transition: transform 120ms ease; }
+.v2-rail-stack::after { content: ''; position: absolute; left: 9px; right: 9px; bottom: 3px; height: 14px; border-radius: 0 0 10px 10px; background: var(--rail-on); }
 .v2-rail-stack:hover .v2-wscard-big { transform: translateY(-1px); }
-.v2-rail-stack:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2-rail-stack:focus-visible { outline: 2px solid var(--rail-fg-on); outline-offset: 2px; }
 /* 펼침 = switcher.ts 의 문패 카드 그대로(부품을 두 벌로 두지 않는다). */
 .v2-rail .v2-side-top { padding: 0 0 4px; }
 .v2-rail-wsl { display: flex; flex-direction: column; gap: 1px; padding-bottom: 4px; }
@@ -245,35 +250,36 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-wspop-k { flex: none; font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
 
 /* ── ① 구역 · ② 최근 앱 · ③ 발치 — 항목 한 붓 ─────────────────────────────── */
-.v2-rail-it { position: relative; display: flex; align-items: center; gap: 9px; width: calc(100% - 16px); margin: 2px 8px; padding: 6px 8px; min-height: 34px; border: 0; border-radius: 8px; background: none; font: inherit; text-align: left; color: var(--ink); text-decoration: none; cursor: pointer; }
-.v2-rail-it:hover { background: var(--bg); }
-.v2-rail-it:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
-.v2-rail-it.on { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-net); }
-.v2-rail-it.on::before { content: ''; position: absolute; left: -8px; top: 8px; bottom: 8px; width: 3px; border-radius: 999px; background: var(--blue); }
-.v2-rail-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--muted-head); stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
-.v2-rail-it:hover .v2-rail-ic, .v2-rail-it.on .v2-rail-ic { stroke: var(--blue); }
+.v2-rail-it { position: relative; display: flex; align-items: center; gap: 9px; width: calc(100% - 16px); margin: 2px 8px; padding: 6px 8px; min-height: 34px; border: 0; border-radius: 8px; background: none; font: inherit; text-align: left; color: var(--rail-fg); text-decoration: none; cursor: pointer; }
+.v2-rail-it:hover { background: var(--rail-hover); color: var(--rail-fg-on); }
+.v2-rail-it:focus-visible { outline: 2px solid var(--rail-fg-on); outline-offset: -1px; }
+.v2-rail-it.on { background: var(--rail-on); box-shadow: none; color: var(--rail-fg-on); }
+.v2-rail-it.on::before { content: ''; position: absolute; left: -8px; top: 8px; bottom: 8px; width: 3px; border-radius: 999px; background: var(--rail-fg-on); }
+.v2-rail-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--rail-fg); stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
+.v2-rail-it:hover .v2-rail-ic, .v2-rail-it.on .v2-rail-ic { stroke: var(--rail-fg-on); }
 .v2-rail-t { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.v2-rail-m { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.v2-rail-m { flex: none; font-size: 11px; color: var(--rail-muted); font-variant-numeric: tabular-nums; }
 /* 확인할 것 배지 — 슬랙 '내 활동'의 그 배지. 사이드바 통틀어 앰버 숫자는 이 하나뿐(#1719 규칙). */
 .v2-rail-bd { flex: none; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--warn-deep); color: var(--on-fill); font-size: 10.5px; font-weight: 800; display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
 
 .v2-rail.closed .v2-rail-it { flex-direction: column; gap: 3px; width: calc(100% - 12px); margin: 2px 6px; padding: 6px 2px 5px; }
-.v2-rail.closed .v2-rail-t { width: 100%; flex: none; font-size: 11.5px; font-weight: 700; color: var(--ink-sub); text-align: center; }
-.v2-rail.closed .v2-rail-it.on .v2-rail-t { color: var(--ink); }
+.v2-rail.closed .v2-rail-t { width: 100%; flex: none; font-size: 11.5px; font-weight: 700; color: var(--rail-fg); text-align: center; }
+.v2-rail.closed .v2-rail-it.on .v2-rail-t { color: var(--rail-fg-on); }
+.v2-rail.closed .v2-rail-it:hover .v2-rail-t { color: var(--rail-fg-on); }
 .v2-rail.closed .v2-rail-ic { width: 24px; height: 24px; }
 .v2-rail.closed .v2-rail-m { display: none; }
 .v2-rail.closed .v2-rail-it.on::before { display: none; }
 /* 접혀도 배지는 남는다 — 아이콘 오른쪽 위 귀퉁이(슬랙의 종 위 숫자). */
-.v2-rail.closed .v2-rail-bd { position: absolute; top: 3px; right: 11px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; box-shadow: 0 0 0 2px var(--canvas); }
-.v2-rail.closed .v2-rail-it.on .v2-rail-bd { box-shadow: 0 0 0 2px var(--bg); }
+.v2-rail.closed .v2-rail-bd { position: absolute; top: 3px; right: 11px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; box-shadow: 0 0 0 2px var(--rail-bg); }
+.v2-rail.closed .v2-rail-it.on .v2-rail-bd { box-shadow: 0 0 0 2px var(--rail-bg); }
 
 .v2-rail-me .v2-ava { position: relative; width: 24px; height: 24px; font-size: 10px; flex: none; }
 /*  접속 점은 얼굴을 감싼 껍질(.v2-rail-avaw)에 단다 — 얼굴 자신은 overflow:hidden(원형 클립)이라 그 안의 ::after 는 원 밖 반쪽이
     잘려 초승달이 됐다(#2061 실측). 껍질은 클립이 없으니 점이 원 테두리 위에 온전히 선다. */
 .v2-rail-avaw { position: relative; display: inline-flex; flex: none; line-height: 0; }
-.v2-rail-avaw::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--mint); border: 2px solid var(--canvas); }
-.v2-rail-me .v2-rail-t { font-size: 13px; font-weight: 600; color: var(--ink-sub); }
-.v2-rail.closed .v2-rail-me .v2-ava { width: 32px; height: 32px; font-size: 13px; }
+.v2-rail-avaw::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--mint); border: 2px solid var(--rail-bg); }
+.v2-rail-me .v2-rail-t { font-size: 13px; font-weight: 600; color: var(--rail-fg); }
+.v2-rail.closed .v2-rail-me .v2-ava { width: 36px; height: 36px; font-size: 14px; }   /* #5319 32 → 36(원준 2026-11-06 «사이즈 좀 작다») */
 .v2-rail.closed .v2-rail-me .v2-rail-t { display: none; }
 .v2-rail.closed .v2-rail-me { padding: 6px 2px; }
 
@@ -284,6 +290,8 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-railtg.hid { color: var(--blue); }
 /* 데스크톱 창 맨 윗줄의 ☰ — 좁은 폭엔 ☰, 넓은 폭엔 패널 아이콘(둘 중 하나만). */
 .v2-mbar-menu .v2-mbar-ic--m { display: none; }
+/* #5807 돋보기 — 사이드바가 없는 앱 화면에서만 선다(아래 app-ctx 블록). 그 밖엔 늘 감춘다. */
+.v2-mbar-menu .v2-mbar-ic--s { display: none; }
 @media (max-width: 900px) { .v2-mbar-menu .v2-mbar-ic--m { display: block; } .v2-mbar-menu .v2-mbar-ic--w { display: none; } }
 /* #4632 원준 2026-10-19 «아니 각자 앱 사이드바로» — 좁은 폭의 ☰ 는 그 앱의 사이드바만 연다. 사이드바가 없는 앱(mobile.ts setSide(false))에선 ☰ 를 걷는다.
    넓은 폭의 같은 단추는 레일 여닫이라 그대로 선다. 창 맨 윗줄의 자리 규칙(43-v2-topbar-search)이 display 를 정해 두어 !important 로 이긴다([hidden] 과 같은 결). */
@@ -385,18 +393,20 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 /* 누름 — 손가락 밑에서 살짝 작아진다(꾹 누르는 중이라는 답). */
 .v2-rail-it.press { transform: scale(.94); transition: transform 140ms ease; }
 /* 구멍 — 들린 것이 있던 자리. 내용은 숨기고 움푹한 판만 남겨 '여기 내려앉는다'를 말한다. */
-.v2-rail-it.hole { background: rgba(var(--tint-ink), .07); box-shadow: inset 0 0 0 1px rgba(var(--tint-ink), .09); }
+.v2-rail-it.hole { background: var(--rail-hover); box-shadow: inset 0 0 0 1px var(--rail-line); }
 .v2-rail-it.hole > * { opacity: 0; }
 .v2-rail-it.hole.gone { display: none; }
 .v2-rail.drag, .v2-rail.drag .v2-rail-it { cursor: grabbing; }
 .v2-rail.drag .v2-rail-it:not(.on):hover { background: none; }
-.v2-rail.drag .v2-rail-it:not(.on):hover .v2-rail-ic { stroke: var(--muted-head); }
+.v2-rail.drag .v2-rail-it:not(.on):hover .v2-rail-ic { stroke: var(--rail-fg); }
 /* 그림자 — 손을 따라가는 그 아이콘. 바깥 상자가 자리(translate), 안쪽 항목이 크기(scale)·그늘을 맡는다. */
 .v2-rail-ghost { position: fixed; z-index: 80; pointer-events: none; will-change: transform; }
 .v2-rail-ghost.settle { transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
 .v2-rail-ghost .v2-rail-it { width: 100% !important; height: 100%; margin: 0 !important; background: var(--surface); box-shadow: 0 1px 2px rgba(var(--shadow-ink), .12), 0 0 0 1px var(--line); transform: scale(.94); transition: transform 220ms cubic-bezier(.34,1.56,.64,1), opacity 160ms ease, box-shadow 200ms ease; }
 .v2-rail-ghost .v2-rail-it .v2-rail-ic { stroke: var(--blue); }
 .v2-rail-ghost .v2-rail-it .v2-rail-t { color: var(--ink); }
+/* #5319 — 그림자는 흰 판(--surface)이라 글자를 잉크로 되돌린다. 켜진 칸을 들면 `.v2-rail.closed .v2-rail-it.on .v2-rail-t`(레일 위 흰 글자)가 이겨 흰 판 위 흰 글자가 됐다. */
+.v2-rail.closed .v2-rail-ghost .v2-rail-it .v2-rail-t { color: var(--ink); }
 /* 들림 — 눌린 크기에서 튀어오른다(살짝 넘쳤다 돌아오는 곡선). */
 .v2-rail-ghost.up .v2-rail-it { transform: scale(1.1); box-shadow: 0 12px 30px rgba(var(--shadow-ink), .24), 0 0 0 1px var(--line); }
 /* 밖 — 뺄 자리다. 옅어지고 조금 작아진다. */
@@ -426,7 +436,8 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
   #v2-root.rail-mode .v2-side { left: 56px; }
   .v2-rail .v2-side-top, .v2-rail-wsl, .v2-rail-k, .v2-rail-m { display: none; }
   .v2-rail-it { flex-direction: column; gap: 3px; width: calc(100% - 10px); margin: 2px 5px; padding: 6px 2px 5px; }
-  .v2-rail-t { width: 100%; flex: none; font-size: 10px; font-weight: 700; color: var(--ink-sub); text-align: center; }
+  .v2-rail-t { width: 100%; flex: none; font-size: 10px; font-weight: 700; color: var(--rail-fg); text-align: center; }
+  .v2-rail-it.on .v2-rail-t { color: var(--rail-fg-on); }
   .v2-rail-it.on::before { display: none; }
   .v2-rail-bd { position: absolute; top: 3px; right: 6px; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; }
   .v2-rail-me .v2-rail-t { display: none; }
@@ -438,6 +449,9 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-ptl.on { background: var(--bg); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-net); }
 .v2-ptl-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .v2-ptl:hover .v2-ptl-ic, .v2-ptl.on .v2-ptl-ic { stroke: var(--blue); }
+/* 자료 사이드바 앱 줄의 공식 로고(svc-logos) — 선 아이콘과 같은 16px 자리. 로고는 제 색이라 hover·켜짐에도 칠하지 않는다. */
+.v2-ptl-logo { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+.v2-ptl-logo svg { display: block; width: 14px; height: 14px; }
 .v2-ptl-emoji { width: 16px; text-align: center; font-size: 13px; flex: none; }
 .v2-ptl-lock { width: 12px; height: 12px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: 2; stroke-linejoin: round; }
 .v2-ptl--none { color: var(--muted); }
@@ -504,10 +518,30 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-st.wait { background: var(--warn-bg); color: var(--warn-ink); box-shadow: inset 0 0 0 1px var(--warn-line); }
 .v2-sa-st.done { background: var(--ok-bg); color: var(--ok-ink); }
 .v2-sa-st.quiet { padding: 0; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.v2-sa-st .v2-dot.busy { animation: none; }   /* 칩은 글자가 말한다(Emil 안 14) */
+/* 상태 글자가 바뀐 판에만(Emil 안 14) — 이전 글자(.was)가 같은 자리에서 흐려지며 나가고 새 글자(.in)가 풀리며 들어온다. 점 · 바탕색은 즉시. */
+.v2-st { position: relative; display: inline-block; }
+.v2-st > .was { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: none; animation: v2-st-out var(--dur-2) var(--ease-out) both; }
+.v2-st.chg > .in { display: inline-block; animation: v2-st-in var(--dur-2) var(--ease-out) both; }
+.v2-st > .was[data-was="busy"] { color: var(--blue); }
+.v2-st > .was[data-was="waiting"] { color: var(--warn-ink); }
+.v2-st > .was[data-was="done"] { color: var(--ok-ink); }
+.v2-sfacts .v2-st > .was { color: inherit; }
+@keyframes v2-st-in { from { opacity: 0; filter: blur(2px); } to { opacity: 1; filter: blur(0); } }
+@keyframes v2-st-out { from { opacity: 1; filter: blur(0); } to { opacity: 0; filter: blur(2px); } }
+@media (prefers-reduced-motion: reduce) { .v2-st > .was { display: none; } .v2-st.chg > .in { animation: none; } }
 /* 묶음 머리 + 행 */
 .v2-sa-list { padding: 0 20px; }
 .v2-sa-head, .v2-sa-gh, .v2-sa-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px 112px 44px 92px 96px 32px; align-items: center; }
 .v2-sa-head.np, .v2-sa-gh.np, .v2-sa-row.np { grid-template-columns: minmax(0, 1fr) 112px 44px 92px 96px 32px; }
+/* #5630 사람 칸 격상(프로젝트 보드 리스트 뷰) — 열: 프로젝트 · 사람(리드 + 함께) · 세션 · 상태 · 생성 · 마지막 · ⋯ */
+.v2-sa-head.pp, .v2-sa-gh.pp, .v2-sa-row.pp { grid-template-columns: minmax(0, 1fr) 112px 168px 96px 88px 92px 32px; }
+.v2-sa-row .c-ppl { min-width: 0; padding-right: 12px; }
+.v2-sa-gh .hint { font-size: 12px; color: var(--muted-2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 4px; }
+.v2-sa-gh.rel-invited .pill { background: color-mix(in srgb, var(--blue) 14%, transparent); color: var(--blue); }
+.v2-sa-gh.rel-mine .pill { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.v2-sa-gh.rel-open .pill { background: transparent; border: 1px solid var(--line); color: var(--ink-sub); }
+.v2-sa-gmore { color: var(--blue); }
 /* 열 이름은 표 맨 위 한 줄뿐이고 스크롤해도 붙어 있다(클릭업 리스트 뷰와 같은 규칙, #4233).
    묶음마다 되풀이하면 리스트별 묶기에서 화면 절반이 열 제목이 된다. */
 .v2-sa-head { position: sticky; top: 0; z-index: 3; height: 34px; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -529,6 +563,8 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-gh .pill { height: 26px; padding: 0 10px; border-radius: 999px; background: var(--bg-tint-2); display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 420px; }
 .v2-sa-gh .n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .v2-sa-gh .hc { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+/* 셸 [프로젝트] 사이드바 「초안」 줄 — 「기타 (미분류)」와 같은 흐린 톤 */
+.v2-ptl--draft { color: var(--muted); }
 .v2-sa-gh.flat { margin-top: 4px; }
 .v2-sa-gh.flat > .hc:first-child { padding-left: 34px; }
 .v2-sa-row { height: 46px; border-bottom: 1px solid var(--line-row); cursor: pointer; }
@@ -541,6 +577,8 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-row .c-name .v2-bin-fold { color: var(--muted-2); }
 .v2-sa-row .c-name .t { font-size: 15px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .v2-sa-row .c-name .t.un { color: var(--muted); font-weight: 500; }
+/* #5579 — AI · 예약 작업이 연 세션의 «왜 열렸나» 한 줄. 이름 다음 자리에서 남는 폭만 쓰고 넘치면 말줄임(전문은 title). */
+.v2-sa-row .c-name .v2-sa-why { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
 .v2-sa-row.dism .c-name .t { color: var(--ink-sub); }
 .v2-sa-row .c-proj { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--ink-sub); padding-right: 12px; }
 .v2-sa-row .c-proj span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -594,6 +632,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-sa-cmp .send:disabled { opacity: .4; cursor: default; }
 @media (max-width: 1280px) {
   .v2-sa-head, .v2-sa-gh, .v2-sa-row { grid-template-columns: minmax(0, 1fr) 150px 108px 40px 84px 88px 32px; }
+  .v2-sa-head.pp, .v2-sa-gh.pp, .v2-sa-row.pp { grid-template-columns: minmax(0, 1fr) 104px 140px 88px 80px 84px 32px; }
 }
 @media (max-width: 760px) {
   .v2-sa-top, .v2-sa-tools { padding: 0 12px; }
@@ -601,7 +640,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
   .v2-sa-q { width: 150px; }
   .v2-sa-now { padding: 12px 12px 2px; }
   .v2-sa-list { padding: 0 8px; }
-  .v2-sa-head, .v2-sa-gh, .v2-sa-row, .v2-sa-head.np, .v2-sa-gh.np, .v2-sa-row.np { grid-template-columns: minmax(0, 1fr) auto 64px 32px; column-gap: 8px; }
+  .v2-sa-head, .v2-sa-gh, .v2-sa-row, .v2-sa-head.np, .v2-sa-gh.np, .v2-sa-row.np, .v2-sa-head.pp, .v2-sa-gh.pp, .v2-sa-row.pp { grid-template-columns: minmax(0, 1fr) auto 64px 32px; column-gap: 8px; }
   .v2-sa-row .c-when { text-align: right; }
   .v2-sa-gh .hc, .v2-sa-head .hc:not(:first-child), .v2-sa-row .c-proj, .v2-sa-row .c-who, .v2-sa-row .c-made { display: none; }
   .v2-sa-peek { width: 100%; }
@@ -700,7 +739,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-ksp-t .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 700; line-height: 1.5; }
 .v2-ksp-ic { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .v2-ksp-h:hover .v2-ksp-ic { stroke: var(--blue); }
-.v2-ksp-h .v2-car { transition: transform .15s ease; }
+.v2-ksp-h .v2-car { transition: transform .15s ease; display: inline-grid; place-items: center; }   /* 글자를 칸 가운데에 — 돌려도 그 자리(감사 6-14 · 펼친 ˅ 가 6px 떠 있었다) */
 .v2-ksp.open > .v2-ksp-h .v2-car { transform: rotate(90deg); }
 .v2-ksp-h > .v2-cnt { flex: none; }
 .v2-ksp-edit { position: absolute; right: 5px; top: 50%; margin-top: -11px; width: 22px; height: 22px; display: none; place-items: center; border-radius: 6px; color: var(--muted); background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); text-decoration: none; }
@@ -810,7 +849,12 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-home-cards .v2-app-inst { padding-left: 8px; }
 .v2-home-cards .v2-app-inst-open { gap: 7px; }
 .v2-home-cards .v2-app-inst-ask, .v2-home-cards .v2-app-inst-pj { margin-left: 24px; }
-.v2-home-cards .v2-app-inst:not(.v2-app-inst--past) .v2-app-inst-title { font-size: 13px; font-weight: 600; }
+.v2-home-cards .v2-app-inst:not(.v2-app-inst--past) .v2-app-inst-title { font-size: 13px; font-weight: 500; color: var(--ink-sub); }
+/* #5319 줄 글씨를 한 단계 가볍게(원준 2026-11-04 v2 확정안 · 전문가 «위계») — 굵고 진한 것은 지금 보고 있는 줄과 손이 닿은 줄만. */
+.v2-home-cards .v2-app-inst.on .v2-app-inst-title, .v2-home-cards .v2-app-inst:hover .v2-app-inst-title { color: var(--ink); }
+.v2-home-cards .v2-app-inst.on:not(.v2-app-inst--past) .v2-app-inst-title { font-weight: 650; }
+/* 「이전 날짜 n」(side.ts olderFold) — 목록 끝 한 줄. 카드 밖이라 「지난 세션」 접힘보다 위아래 숨을 조금 더 준다. */
+.v2-home-cards .v2-older { margin-top: 10px; padding-left: 8px; font-weight: 600; }
 .v2-home-cards .v2-pg--rows .v2-app-inst:not(.v2-app-inst--1) { grid-template-rows: 22px 16px; row-gap: 0; padding: 3px 8px 3px 8px; }
 .v2-home-cards .v2-pg--rows .v2-app-inst--past .v2-app-inst-title { font-size: 13px; }
 .v2-home-cards .v2-pg--rows .v2-app-inst-close, .v2-home-cards .v2-pg--rows .v2-app-inst-pin, .v2-home-cards .v2-pg--rows .v2-app-inst-trash { top: 3px; }
@@ -824,7 +868,8 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 /* ── #4533 사이드바 닫힘 — 폭 손잡이를 하한 밑으로 더 끌면 닫힌다(상민님 2026-10-01) ─────────────────
    원준 2026-08-25 «사이드바는 걷을 수 없다» 의 이유는 "사라지면 되찾는 길을 또 만들어야 한다" 였다. 이제 되찾는 길은
    창 맨 윗줄 ☰ 하나로 정한다 — 독(레일)·사이드바가 둘 다 닫혀 있으면 ☰ 가 둘을 함께 연다(main.ts toggleDock).
-   닫는 길도 하나뿐이다: 손잡이를 하한 밑으로 끄는 몸짓. 실수로 눌러 사라질 단추는 두지 않는다.
+   닫는 길은 손잡이를 하한 밑으로 끄는 몸짓이었는데, #5319(원준 2026-11-04 «사이드바 다 접거나 펴는거 언제든 쉽게»)부터
+   ☰ 가 사이드바 하나를 접고 펴며(⌘B), ⌘\ 가 좌우 사이드바를 함께 접고 편다(main.ts toggleSideBar · toggleBothSides).
    배치는 맥락 관리(app-ctx)와 같다 — 열 폭 0, 맨 윗줄은 전폭(43-v2-topbar-search.css ①-d).
    ⚠ 손잡이(.v2-side + .v2-split-x)는 **visibility 로 감추지 않는다** — 끄는 도중에 닫히므로 그 손잡이가 포인터를 잡고
     있다. 열 폭이 0 이라 어차피 안 보이고, 다시 오른쪽으로 끌면 같은 몸짓 안에서 도로 열린다.
@@ -835,3 +880,181 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
   #v2-root.side-closed > .v2-side { overflow: hidden; visibility: hidden; border-right: 0; }
   #v2-root.side-closed > .v2-side + .v2-split-x { overflow: hidden; }
 }
+
+/* ── #5319 KRDS 글자 단계 — 레일 · 사이드바 목록(원준 2026-11-05 4차 확정) ─────────────────────────────────────────
+   레일 이름 13/500(켜진 칸 700) · 묶음 이름 13/700 · 줄 이름 15/500 · 둘째 줄 13 · 바닥 세 단추 13/500. 줄 높이는 글자를 따라 24 + 20.
+   넓은 화면만 — 태블릿 · 폰 레일은 자기 크기(위 @media)를 쓴다. */
+@media (min-width: 901px) {
+  .v2-rail.closed .v2-rail-t { font-size: 13px; font-weight: 500; line-height: 1.5; }
+  .v2-rail.closed .v2-rail-it.on .v2-rail-t { font-weight: 700; }
+  .v2-app-group, .v2-home-cards .v2-app-group { font-size: 13px; font-weight: 700; line-height: 1.5; }
+  .v2-home-cards .v2-app-inst:not(.v2-app-inst--past) .v2-app-inst-title,
+  .v2-home-cards .v2-pg--rows .v2-app-inst--past .v2-app-inst-title { font-size: 15px; font-weight: 500; line-height: 1.5; }
+  .v2-home-cards .v2-app-inst.on:not(.v2-app-inst--past) .v2-app-inst-title { font-weight: 700; }
+  .v2-app-inst-meta, .v2-app-inst-ask, .v2-app-inst-pj { font-size: 13px; }
+  .v2-home-cards .v2-pg--rows .v2-app-inst:not(.v2-app-inst--1) { grid-template-rows: 24px 20px; padding-top: 4px; padding-bottom: 4px; }
+  .v2-home-cards .v2-pg--rows .v2-app-inst-ask, .v2-home-cards .v2-pg--rows .v2-app-inst-pj { line-height: 20px; }
+  .v2-home-cards .v2-pg--rows .v2-app-inst-close, .v2-home-cards .v2-pg--rows .v2-app-inst-pin, .v2-home-cards .v2-pg--rows .v2-app-inst-trash { top: 5px; }
+  .v2-home-cards .v2-older { font-size: 15px; font-weight: 500; }
+  .v2-dock-t { font-size: 13px; font-weight: 500; }
+}
+
+/* ── #5319 4차 1안(원준 2026-11-05) — 사이드바를 접으면 검색이 레일 맨 위로 온다 ──────────────────────────
+   종전(①-d, 43-v2-topbar-search.css)엔 접는 순간 [‹][›][검색] 줄이 창을 가로질러 본문 · 우측 사이드바가 42px 을 잃었다
+   («검색이 굉장히 중요하긴 하지만 저게 저렇게 한 줄을 통채로 차지할 이유가 없다»). 사이드바가 펴져 있으면 검색칸은 사이드바 맨 위 그대로다.
+   [검색] 칸은 늘 그려 두고(rail.ts) 여기서만 세운다 — 브라우저(topbar-web)에서 사이드바가 접혔고 레일이 보일 때.
+   데스크톱 앱은 창 맨 윗줄(타이틀바)이 [‹][›][검색] 을 그대로 들고 있어 세우지 않는다. 좁은 폭(≤900)은 서랍이라 해당 없다. */
+.v2-rail-search { display: none; }
+@media (min-width: 901px) {
+  #v2-root.topbar-web.side-closed:not(.rail-hidden) .v2-rail-search { display: flex; margin: 2px auto 4px; }
+  #v2-root.topbar-web.side-closed:not(.rail-hidden) .v2-rail-top > .v2-rail-search { align-self: stretch; margin: 2px 6px 4px; }   /* 다른 칸과 같은 폭(63) — 켜짐 · 올림 상자가 혼자 좁지 않게 */
+  /*  줄은 ①-b 처럼 레일 칸 위에만 — ☰ 하나만 든다. 본문 · 손잡이 · 우측 사이드바는 다시 맨 위부터 선다. */
+  #v2-root.has-topbar.topbar-web.side-closed:not(.rail-hidden) > .v2-topbar {
+    grid-column: 1 / 3; border-bottom: 0; border-right: 0; background: var(--rail-bg);
+  }
+  #v2-root.has-topbar.topbar-web.side-closed:not(.rail-hidden) > .v2-topbar > .v2-side-nav { display: none; }
+  #v2-root.has-topbar.topbar-web.side-closed:not(.rail-hidden) > .v2-side + .v2-split-x,
+  #v2-root.has-topbar.topbar-web.side-closed:not(.rail-hidden) > .v2-main,
+  #v2-root.has-topbar.topbar-web.side-closed:not(.rail-hidden) > .v2-main + .v2-split-x,
+  #v2-root.has-topbar.topbar-web.side-closed:not(.rail-hidden) > .v2-aside { grid-row: 1 / -1; }
+}
+
+/* ── #5568 사이드바가 없는 화면(app-ctx)에서도 맨 윗줄을 세우지 않는다(상민님 2026-11-16) ─────────────────────────
+   «사이드바가 안보이는 곳에서는 디폴트로 검색창이 상단 한줄 전체 먹는 방식으로 노출되는데 … 상단 한줄 아예 안보이게해.»
+   사이드바를 손으로 접은 화면(side-closed)은 #5319 4차가 이미 줄을 걷었는데, 사이드바가 없는 앱(app-ctx — 설정 · 확인할 것 · 외부 앱 연결 ·
+   지난 세션 · 휴지통 · 앱 화면 …)은 ①-c(43-v2-topbar-search.css) 그대로 [‹][›][검색] 이 창을 가로질렀다. 같은 배치로 맞춘다:
+   줄은 레일 칸 위 토막만 남고(레일 칸의 자리가 화면마다 오르내리지 않게 — 색은 레일과 같아 레일의 머리로 읽힌다), 본문 · 우측 사이드바는
+   창 맨 위부터 선다(⌘K 는 그대로).
+   ★ #5807(상민님 2026-11-26) — 검색은 **☰ 가 서던 그 자리의 단추**가 맡는다. 종전엔 ☰ 를 감추고 레일 맨 위에 [검색] 칸을 따로 세웠는데, 사이드바가 있는
+     화면 ↔ 없는 앱을 오갈 때마다 레일 칸이 한 칸(40px)씩 오르내렸다(«아이콘이 하나씩 내려가고 검색 아이콘이 생기는데, 이거 위치가 쉬프트돼서 불편함 …
+     사이드바 없는 앱은 어차피 해당버튼필요없으니 그냥 해당 버튼을 검색버튼으로»). 그 화면엔 접고 펼 사이드바가 없으니 단추의 그림만 돋보기로 바꾸고
+     누르면 통합검색을 연다(main.ts menuIsSearch). 레일 칸은 화면이 바뀌어도 제자리다.
+   ⚠ 사이드바를 손으로 접어 둔 기기(side-closed)는 종전 그대로다 — 접힌 홈에 이미 레일 [검색] 칸이 서 있어서(#5319 4차), 앱 화면에서도 그 칸을 그대로 두고
+     ☰ 자리는 비운다. 거기서 돋보기로 바꾸면 이번엔 접힌 홈 ↔ 앱 사이에서 레일 칸이 오르내린다.
+   ⚠ 레일까지 숨긴 사람(rail-hidden)에겐 ①-c 전폭 줄이 그대로 선다 — 레일도 사이드바도 없는 화면에서 다른 데로 가는 길이 그 줄뿐이다.
+   ⚠ 데스크톱 앱은 그 줄이 OS 타이틀바(창 버튼 · 끌 자리)라 해당 없다(topbar-web 이 아니다). 좁은 폭(≤900)은 서랍이라 해당 없다. */
+@media (min-width: 901px) {
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden) > .v2-topbar {
+    grid-column: 1 / 3; border-bottom: 0; border-right: 0; background: var(--rail-bg);
+  }
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden) > .v2-topbar > .v2-side-nav { display: none; }
+  /*  ☰ 자리의 단추 = 검색(돋보기). 사이드바를 접어 둔 기기에선 레일 [검색] 칸이 서 있으니(위 side-closed 규칙) 이 자리는 비운다. */
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden):not(.side-closed) > .v2-topbar > .v2-mbar-menu .v2-mbar-ic--w { display: none; }
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden):not(.side-closed) > .v2-topbar > .v2-mbar-menu .v2-mbar-ic--s { display: block; }
+  #v2-root.has-topbar.topbar-web.app-ctx.side-closed:not(.rail-hidden) > .v2-topbar > .v2-mbar-menu { visibility: hidden; }
+  /*  데스크톱 앱(창 맨 윗줄 = OS 타이틀바 — 줄 자체는 그대로 서고 [‹][›][검색] 도 그 줄에 있다)에선 그 화면의 ☰ 를 감춘다. 누를 수 있는데 아무 일도 안 하는 단추가 된다(main.ts toggleSideBar). */
+  #v2-root.has-topbar.app-ctx:not(.topbar-web):not(.rail-hidden) > .v2-topbar > .v2-mbar-menu { visibility: hidden; }
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden) > .v2-side + .v2-split-x,
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden) > .v2-main,
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden) > .v2-main + .v2-split-x,
+  #v2-root.has-topbar.topbar-web.app-ctx:not(.rail-hidden) > .v2-aside { grid-row: 1 / -1; }
+}
+
+/* ── #5568 사이드바 목록의 스크롤 막대를 감춘다(상민님 2026-11-16) ─────────────────────────────────────────────
+   «홈화면 사이드바에 스크롤바 안보이게 하고. 해당 스크롤바가 차지하고 있던 가로 영역 없애.»
+   종전(40-v2.css .v2-app-list)엔 얇은 막대(scrollbar-width: thin)가 손을 얹을 때만 색을 얻었다. 막대가 자리를 차지하는 환경(윈도우 ·
+   맥 «스크롤 막대 항상 보기» · 마우스)에선 안 보일 때도 그 폭만큼 목록 오른쪽이 비어, 카드의 좌우 여백이 어긋났다.
+   막대를 아예 두지 않는다 — 폭도 0 이다. 굴리는 것은 종전 그대로(휠 · 트랙패드 · 터치 · 키보드).
+   사이드바의 목록은 구역 · 앱이 같은 틀(.v2-app-list)이라 한 벌로 맞춘다(홈만 감추면 구역을 옮길 때 목록 폭이 달라진다). */
+.v2-side .v2-app-list { scrollbar-width: none; }
+.v2-side .v2-app-list::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+/* ── #5858 사이드바 목록의 겹쳐 뜨는 스크롤 막대(상민님 2026-12-01) ─────────────────────────────────────────────
+   «사이드바섹션 호버하면 별도 width 안차지하고 이 사이드바 우측에 오버레이되는방식으로 스크롤바보이게해줘» — 위에서 네이티브 막대를 폭째 걷은 자리에
+   따로 그린 막대(v2/side-scrollbar.ts)를 얹는다. 막대 칸(.v2-oscroll)은 목록 바로 뒤의 높이 0 칸이라 레이아웃 폭 · 높이를 먹지 않고, 트랙은 구역의
+   오른쪽 안쪽 여백(8px — 목록 벽과 사이드바 테두리 사이)에 선다(자리는 스크립트가 잰다). 평소엔 안 보이고, 사이드바에 손을 얹으면(호버가 있는 기기) ·
+   손가락으로 굴리는 동안(.act) · 끄는 동안(.drag) 보인다. 넘칠 것이 없으면(.on 없음) 언제도 안 보인다. 색은 종전 얇은 막대(40-v2.css .v2-app-list:hover)와 같다.
+   z 2 — 목록 위, 머리글 팝오버(.v2-flt-pop z 30) 아래. */
+.v2-oscroll { position: relative; z-index: 2; flex: none; height: 0; margin: 0; padding: 0; pointer-events: none; }
+.v2-oscroll-track { position: absolute; width: 8px; pointer-events: none; }
+.v2-oscroll-thumb { position: absolute; top: 0; right: 0; width: 6px; border-radius: 999px; background: var(--muted-3-line); touch-action: none; cursor: default;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .18s ease, visibility 0s linear .18s, width .12s ease, background-color .12s ease; }
+.v2-oscroll.on.act .v2-oscroll-thumb, .v2-oscroll.on.drag .v2-oscroll-thumb { opacity: 1; visibility: visible; pointer-events: auto; transition-delay: 0s; }
+@media (hover: hover) {
+  .v2-side:hover .v2-oscroll.on .v2-oscroll-thumb { opacity: 1; visibility: visible; pointer-events: auto; transition-delay: 0s; }
+}
+.v2-oscroll-thumb:hover, .v2-oscroll.drag .v2-oscroll-thumb { width: 8px; background: var(--muted-2); }
+
+/* ── 워크스페이스 간 옮기기 창(#5458) — 설정 창(v2wss) 틀을 그대로 쓰고 폭만 넓힌다. 값은 전부 토큰 · radius 9/12/999 ── */
+.v2xfer { width: min(760px, 100%); max-height: min(860px, 100%); }
+.v2xfer-h-ic { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--bg-punch); color: var(--ink-sub); }
+.v2xfer-tabs { padding: 0 18px; }
+.v2xfer-b { padding-top: 2px; }
+.v2xfer-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.v2xfer-sec-acts { display: inline-flex; gap: 4px; }
+.v2xfer-cats { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; max-height: 360px; overflow-y: auto; }
+.v2xfer-catrow + .v2xfer-catrow { border-top: 1px solid var(--line-row); }
+.v2xfer-cat { display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: 40px; }
+.v2xfer-cat-l { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; cursor: pointer; }
+.v2xfer-cat-t { font-size: 13px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2xfer-cat-n { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.v2xfer-more { flex: none; }
+.v2xfer-docs { display: flex; flex-direction: column; gap: 2px; padding: 2px 12px 8px 36px; }
+.v2xfer-doc { display: flex; align-items: center; gap: 8px; padding: 4px 0; min-width: 0; font-size: 13px; color: var(--ink); cursor: pointer; }
+.v2xfer-doc-t { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2xfer-tag { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--bg-punch); color: var(--ink-sub); font-size: 11px; white-space: nowrap; }
+/*  찾기 칸은 공용 입력칸 모양을 그대로 쓴다(테두리를 한 겹 더 씌우면 이중 테두리가 된다 — 2026-11-09 화면 실측). */
+.v2xfer-searchrow { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.v2xfer-search { flex: 1; min-width: 0; }
+.v2xfer-search-out .v2xfer-docs { max-height: 240px; overflow-y: auto; padding-left: 4px; }
+.v2xfer-found { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.v2xfer-found .v2xfer-doc { flex: 1; }
+.v2xfer-found-c { flex: none; font-size: 11px; color: var(--muted); }
+.v2xfer-opt { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; font-size: 13px; color: var(--ink); cursor: pointer; }
+.v2xfer-opt input { margin-top: 2px; }
+.v2xfer-pw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0 24px; }
+.v2xfer-pw .secret-input { flex: 1 1 200px; min-width: 0; }
+.v2xfer-pw .v2-wspop-hint { flex-basis: 100%; margin: 0; }
+.v2xfer-preview { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.v2xfer-preview-n { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.v2xfer-note { margin: 0; font-size: 12px; color: var(--ink-sub); }
+.v2xfer-note--warn { color: var(--warn-text); }
+.v2xfer-err { margin: 0; font-size: 12px; color: var(--danger-ink); }
+.v2xfer-drop { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 8px; padding: 22px 12px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.v2xfer-drop.on { border-color: var(--blue); background: var(--bg-tint); color: var(--ink); }
+.v2xfer-drop-ic { display: inline-grid; }
+.v2xfer-hist { display: flex; flex-direction: column; }
+.v2xfer-histrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.v2xfer-histrow + .v2xfer-histrow { border-top: 1px solid var(--line-row); }
+.v2xfer-hist-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink); }
+.v2xfer-hist-t span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.v2xfer-state { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--bg-punch); color: var(--ink-sub); font-size: 11px; white-space: nowrap; }
+.v2xfer-intro { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
+.v2xfer-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.v2xfer-chip { padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink-sub); font-size: 12px; }
+.v2xfer-chip--warn { border-color: var(--warn-line); color: var(--warn-text); }
+.v2xfer-maprow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; }
+.v2xfer-maprow + .v2xfer-maprow { border-top: 1px solid var(--line-row); }
+.v2xfer-map-from { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--ink); }
+.v2xfer-map-from span { font-size: 12px; color: var(--muted); }
+.v2xfer-sel { flex: 0 1 280px; min-width: 0; max-width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; }
+.v2xfer-items { display: flex; flex-direction: column; }
+.v2xfer-item { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; }
+.v2xfer-item + .v2xfer-item { border-top: 1px solid var(--line-row); }
+.v2xfer-item-t { flex: 1 1 260px; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--ink); }
+.v2xfer-item-t b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2xfer-item-t .v2xfer-note, .v2xfer-item-t .v2xfer-err { flex-basis: 100%; }
+.v2xfer-item.is-invalid b { color: var(--muted); }
+.v2xfer-acts { justify-content: flex-end; margin-top: 8px; }
+@media (max-width: 520px) {
+  .v2xfer-cat { flex-wrap: wrap; }
+  .v2xfer-docs { padding-left: 24px; }
+  .v2xfer-sel { flex-basis: 100%; }
+}
+/*  아이콘 — .v2-ic 규칙은 #v2-root 안에만 걸린다(40-v2.css). 이 창은 body 에 붙으므로 설정 창(.v2-wspop-ic .v2-ic)처럼 여기서 다시 준다. */
+.v2xfer .v2-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+.v2xfer .v2xfer-h-ic .v2-ic { width: 20px; height: 20px; }
+.v2xfer .v2xfer-drop-ic .v2-ic { width: 20px; height: 20px; }
+/* 아이콘 단추의 이름표(v2/tip.ts, #5869 안 06). 겉모습은 독 이름표(.pn-dock-tip, 42-v2-dock.css:119)의 값 그대로 — 화면에 툴팁이 두 가지 생김새가 되지 않게. */
+.v2-tip { position: fixed; z-index: 1700; left: 0; top: 0; pointer-events: none; display: flex; flex-direction: column; gap: 2px; width: max-content; max-width: 280px;
+  padding: 5px 10px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 86%, transparent); color: var(--bg);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4); backdrop-filter: blur(12px) saturate(1.4);
+  font-size: 12.5px; font-weight: 600; line-height: 1.3; letter-spacing: -.005em; box-shadow: 0 6px 18px rgba(var(--shadow-ink), .22);
+  opacity: 0; transform: scale(.97); transition: transform .125s ease-out, opacity .125s ease-out; }
+.v2-tip[data-open] { opacity: 1; transform: none; }
+.v2-tip[data-instant] { transition-duration: 0ms; }   /* 이어서 뜨는 것 · 키보드 포커스 · 눌러서 사라지는 것 */
+.v2-tip-n { display: flex; align-items: baseline; gap: 8px; }
+.v2-tip-k { margin-left: auto; padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, var(--bg) 18%, transparent);
+  font-family: var(--mono, ui-monospace, monospace); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: .02em; }
+.v2-tip-d { font-weight: 400; opacity: .78; white-space: normal; line-height: 1.4; }
+@media (prefers-reduced-motion: reduce) { .v2-tip { transition: none; transform: none; } }

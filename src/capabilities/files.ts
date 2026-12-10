@@ -60,7 +60,9 @@ function movedAddressFor(a: FileAddress, user: LivelyUser, access: FileAccessDep
   });
 }
 
-/** 사람에게 줄 링크(#1436 · 웹 «자료 보기» 화면은 #4672). base 를 못 정하면 해시만. */
+/** 웹 «자료 보기» 링크(#1436 · 화면은 #4672). base 를 못 정하면 해시만.
+ *  ⚠ 사람에게 파일을 알리는 기본 꼴이 아니다 — 경로로 준다(원준 2026-12-06 «요청하지 않는 한 파일을 절대로 url 로 주지 않게»,
+ *   시드 훅 file-link-guard 가 턴 끝에 막는다). 이름(link)은 API 호환으로 둔다. */
 async function humanLink(a: FileAddress): Promise<string> {
   const base = await gatewayUrl();
   return (base ? `${base}/ui/` : "") + addressLinkHash(a);
@@ -144,7 +146,8 @@ const fileUrl: Capability = {
     + "앱(앱 화면 · 앱 서버 · 앱 세션)은 제 앱 폴더만 받고 올린다(매니페스트 permissions.app_folder + 그 사람의 동의). 주소는 그 사이에 권한이 바뀌면 바로 막힌다. "
     + "올린 공유 폴더 파일은 다른 업로드처럼 자료로 등록된다(앱 폴더 파일은 자료가 되지 않는다). "
     + "웹에서 이름을 바꾸거나 옮긴 파일의 옛 주소로 받기(GET)를 청하면 지금 자리의 주소로 주고 moved_from 에 옛 주소를 싣는다(올리기는 옛 주소 그대로). "
-    + "세션 안 경로 ↔ 주소는 file_address · file_path.",
+    + "세션 안 경로 ↔ 주소는 file_address · file_path. "
+    + "⚠ 이 url · link 는 **기계(curl · 앱)나 링크를 청한 사람**에게 쓴다 — 사람에게 결과 파일을 알릴 땐 세션 안 전체 경로로 준다(웹 주소는 곁칸에 앱을 한 겹 더 띄운다 · 턴 끝 훅이 막는다).",
   scope: null,
   //  주소를 «주는» 것만으로는 스토어가 안 바뀐다 — 받기 주소는 읽기전용 세션에서도 준다. 올리기 주소는 핸들러가 읽기전용이면 막는다.
   mutates: false,
@@ -190,7 +193,8 @@ type FileAddressInput = z.infer<z.ZodObject<typeof fileAddressInput>>;
 const fileAddress: Capability = {
   name: "file_address",
   title: "세션 안 경로 → 파일 주소",
-  description: "세션 안 경로를 파일 주소(shared/… · apps/<앱>/…)와 사람에게 줄 링크로 바꾼다. 매니지드는 `/work/` 를 떼면 주소이고, 세션에 붙인 앱 폴더 "
+  description: "세션 안 경로를 파일 주소(shared/… · apps/<앱>/…)와 웹 링크(link — 사람이 링크 · URL 을 청했을 때만 준다)로 바꾼다. "
+    + "⚠ 사람에게 파일을 알릴 땐 링크가 아니라 세션 안 전체 경로로 준다(누르면 곁칸 [자료] 뷰어 · 턴 끝 훅이 파일 웹 주소를 막는다). 매니지드는 `/work/` 를 떼면 주소이고, 세션에 붙인 앱 폴더 "
     + "`<작업 폴더>/.lively/apps/<앱>/x` 는 `apps/<앱>/x` 다. 개인 폴더 · 숨김(점으로 시작) 자리는 주소가 없다(까닭을 준다). 링크(#/f?…) · 자료 좌표(project:<번호>/<경로>) · "
     + "첨부 표시([lively:…])를 넣으면 같은 주소로 맞춰 준다.",
   scope: null,

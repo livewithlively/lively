@@ -2,180 +2,69 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
-  <!-- CSP: 인라인 스크립트 금지·외부 로드 금지. 렌더러가 원격 코드를 실행할 길을 아예 없앤다. -->
+  <!-- CSP: 인라인 스크립트 금지·외부 로드 금지. 이 창이 원격 코드를 실행할 길을 아예 없앤다. -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self';" />
   <title>라이블리</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header>
-    <div class="dot" id="dot"></div>
-    <div>
-      <h1 id="status">확인 중…</h1>
-      <p class="sub" id="sub"></p>
-    </div>
-  </header>
+<!-- 로그인 창(#5965 2026-12-07 «창은 하나») — 로그인 안 된 사람만 본다. 하는 일은 로그인 하나다.
+     · [Lively 앱 열기]          브라우저에 된 로그인을 넘겨받아 워크스페이스를 연다(원준 2026-12-10 — main.mjs loginStart "cloud").
+     · [서버 주소로 연결]         회사가 라이블리를 자체 서버에 설치한 경우 — 그 주소만 넣는다(loginStart "gateway").
+                                  흔한 길이 아니라 단추가 아닌 맨 아래 작은 글 링크로 둔다(2026-12-08 원준 — 헷갈리는 사람이 누르지 않게).
+     가입 · 초대 · 비밀번호는 브라우저의 웹이 하고, 설치 · 노드 · 점검은 로그인 뒤 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다.
+     그래서 이 창에는 그 화면들이 없다(종전의 초대 확인 · 가입 · 승인 · 설정 · 완료 · 상태 화면을 없앴다). -->
+<div class="drag"></div>
+<main class="signin">
+  <div class="brand">
+    <svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#16C79A"></rect><circle cx="14" cy="14" r="6.6" fill="none" stroke="#FFFFFF" stroke-width="3.5"></circle></svg>
+    <span>라이블리</span>
+  </div>
 
-  <main>
-    <!-- 워크스페이스 주소 — 아직 모를 때만.
-         ⚠ 문구가 '회사 게이트웨이'였을 때 매니지드 사용자는 넣을 값을 몰랐다(#2044): 그들에겐 '관리자'가 없고
-         아는 주소는 로그인 페이지(app.lvly.io)뿐인데 거기엔 게이트웨이가 없다. 두 경로를 나란히 적는다. -->
-    <!-- 시작 — 두 갈래(#2044).
-         ★ 매니지드 셀프서브 사용자는 게이트웨이 주소를 **알 길이 없다**(관리자가 없고, 아는 주소는
-         로그인 페이지뿐인데 거긴 게이트웨이가 아니다). 그래서 기본은 '클라우드로 로그인'이고,
-         주소 입력은 그게 실제로 필요한 쪽(회사에 직접 설치)으로 내린다. -->
-    <section id="start-card" class="card hidden">
-      <h2>라이블리 시작하기</h2>
-      <p class="hint">라이블리 클라우드를 쓰시면 로그인만 하면 됩니다 — 주소를 찾을 필요 없습니다.</p>
-      <div class="row">
-        <button id="cloud-go" class="primary">라이블리 클라우드로 로그인</button>
-      </div>
+  <!-- 1 시작 — 단추 하나 · 맨 아래에 자체 서버 링크 -->
+  <section class="screen hidden" id="scr-start">
+    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저가 열리면 거기서 로그인하세요. 끝나면 이 앱에 워크스페이스가 열립니다.</p></div>
+    <div class="mbody">
+      <button class="btn pri wide" id="go-cloud">Lively 앱 열기</button>
       <p class="err" id="start-err"></p>
-      <details id="selfhost-wrap">
-        <summary class="hint">회사에 직접 설치했어요 — 주소 입력</summary>
-        <p class="hint" id="gw-hint">관리자에게 받은 게이트웨이 주소를 넣으세요.</p>
-        <div class="row">
-          <input id="gw" type="text" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
-          <button id="gw-go" class="primary">연결</button>
-        </div>
-        <!-- 앱이 무엇을 실행하는지 숨기지 않는다 — 설치는 원격 코드 실행이다. -->
-        <p class="hint mono" id="gw-preview"></p>
-        <p class="err" id="gw-err"></p>
-      </details>
-    </section>
+      <p class="hint">계정이 없으면 브라우저에서 바로 만들 수 있습니다.</p>
+    </div>
+    <p class="alt">회사 자체 서버를 쓰나요? <button class="lnk" id="go-server" type="button">서버 주소로 연결</button></p>
+  </section>
 
-    <!-- 고쳐야 할 때(구 CLI·재로그인) — 주소를 이미 알고 있으므로 주소칸만 따로 보여준다. -->
-    <section id="gw-card" class="card hidden">
-      <h2 id="gw-title">워크스페이스 주소</h2>
-      <p class="hint" id="gw-fix-hint"></p>
-      <div class="row">
-        <input id="gw-fix" type="text" spellcheck="false" autocapitalize="off" autocorrect="off" />
-        <button id="gw-fix-go" class="primary">연결</button>
-      </div>
-      <p class="hint mono" id="gw-fix-preview"></p>
-      <p class="err" id="gw-fix-err"></p>
-    </section>
+  <!-- 1b 회사 서버 주소 -->
+  <section class="screen hidden" id="scr-server">
+    <div class="mhead"><h1>서버 주소로 연결</h1><p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 씁니다. 관리자에게 받은 주소를 입력하세요.</p></div>
+    <div class="mbody">
+      <label class="lbl" for="gw">라이블리 주소</label>
+      <input id="gw" class="input" type="text" placeholder="예: lively.우리회사.com" spellcheck="false" autocapitalize="off" autocorrect="off" />
+      <p class="hint" id="gw-hint">https:// 는 생략해도 됩니다.</p>
+      <p class="err" id="gw-err"></p>
+    </div>
+    <div class="mfoot">
+      <button class="btn gh" id="server-back">‹ 처음으로</button><span class="grow"></span>
+      <button class="btn pri" id="gw-go">다음</button>
+    </div>
+  </section>
 
-    <!-- 완료 -->
-    <section id="done-card" class="card hidden">
-      <h2>설치가 끝났습니다</h2>
-      <!-- 쓰는 AI 를 이름으로 못박지 않는다 — 설치는 이 PC 에 있는 하네스(커서만 있는 PC 면 커서)에 잇는다(kit/cli detectHarnesses).
-           종전 «claude 를 켜면» 은 커서만 쓰는 사람에게 «claude 를 따로 깔아야 하나» 를 묻게 했다(2026-10-23 윈도우 실기기). -->
-      <p class="hint">이제 쓰시는 AI(Claude Code·커서 등)를 새로 켜면 회사 맥락이 따라옵니다.
-        이미 켜 둔 창이 있으면 껐다 켜세요(훅은 세션 시작에 스냅샷됩니다).</p>
-      <!-- 예전 로컬 AI 환경 이관 (#1879) — 앱이 사람 대신 해 주는 것 중 **유일하게 빠져 있던 다음 걸음**이다.
-           왜 여기인가: 웹 온보딩(#/welcome 의 «내 컴퓨터에 잇기»)이 미리 말해 봐야, 앱을 나중에 설치하는
-           사람은 그때쯤 잊는다. 사람이 방금 설치를 끝내고 **앱 앞에 앉아 있는** 이 순간이 그 말을 할 자리다.
-           ⚠ 앱이 대신 실행해 주지는 않는다 — `lively onboarding` 은 `spawnSync("claude", …, {stdio:"inherit"})`
-           라 진짜 TTY 가 필요한데(kit/cli/lively.mjs cmdOnboarding), 앱의 구동기(cli-runner)는 이벤트를 읽으려
-           stdio 를 파이프로 잡는다. 네이티브 터미널을 띄우는 경로는 mac/win/linux 가 각각 다르고 검증된 선례가
-           레포에 없어, 없는 자신감으로 만들지 않는다. 대신 **한 마디**만 준다 — 이 카드를 보는 사람은 방금
-           claude 를 깔았으니 켜는 법은 이미 안다.
-           문구를 '예전에 …쓰셨다면' 으로 여는 이유: 옮길 게 없는 사람에겐 이 걸음이 아예 필요 없다(그 사람에게
-           할 일을 만들지 않는다). -->
-      <p class="hint">예전에 클로드·코덱스를 쓰셨다면 <b>딱 한 번만</b> — 켜서 이렇게 말해 보세요.
-        옛 작업 메모·직접 만든 기능·연결해 둔 서비스를 찾아 무엇을 회사와 나눌지 같이 정합니다.
-        <b>원본은 지우지도 고치지도 않습니다.</b></p>
-      <p class="say" id="onboard-say" title="눌러서 복사">온보딩 도와줘</p>
-      <p class="hint" id="onboard-copied" hidden>복사했어요.</p>
-      <div class="row"><button id="done-open" class="primary">라이블리 열기</button><button id="done-web" class="ghost">브라우저에서 열기</button></div>
-    </section>
+  <!-- 2 승인 대기 -->
+  <section class="screen hidden" id="scr-wait">
+    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저가 열렸습니다. 거기서 로그인을 마치면 이 창은 저절로 닫힙니다.</p></div>
+    <div class="mbody center">
+      <div class="codechip hidden" id="wait-chip"><div class="k">연결 코드</div><div class="c" id="wait-code"></div></div>
+      <div class="waiting"><span class="spin"></span>승인을 기다리는 중입니다</div>
+      <p class="hint" id="wait-ttl">15분 안에 승인하지 않으면 다시 시작해야 합니다.</p>
+    </div>
+    <div class="mfoot">
+      <span class="grow"></span>
+      <button class="btn sec" id="wait-cancel">취소</button>
+      <button class="btn pri" id="wait-reopen">브라우저 다시 열기</button>
+    </div>
+  </section>
 
-    <!-- 라이블리 화면(웹 UI 창) — 갖춰진 뒤에만. 앱 안에 웹 UI 를 그대로 싣는다(web-shell.mjs). 못 실었으면 사유와 다시 시도. -->
-    <section id="app-card" class="card hidden">
-      <h2>라이블리 화면</h2>
-      <p class="hint" id="app-note">웹과 같은 화면을 이 앱 안에서 씁니다 — 세션·프로젝트·WIKI 전부.</p>
-      <div class="row">
-        <button id="app-open" class="primary">라이블리 열기</button>
-        <button id="app-web" class="ghost">브라우저에서 열기</button>
-      </div>
-    </section>
-
-    <!-- 진행 -->
-    <section id="progress-card" class="card hidden">
-      <h2 id="progress-title">진행 중</h2>
-      <div class="bar"><div id="bar-fill"></div></div>
-      <ul id="steps"></ul>
-      <div class="row">
-        <button id="cancel" class="ghost">취소</button>
-        <!-- 실패했을 때만 — 무엇을 다시 할지는 메인이 기억한다(렌더러가 정하지 않는다). -->
-        <button id="retry" class="primary hidden">다시 시도</button>
-      </div>
-    </section>
-
-    <!-- 사람 확인 -->
-    <section id="prompt-card" class="card hidden">
-      <h2 id="prompt-label"></h2>
-      <div id="prompt-device" class="hidden">
-        <p class="hint">브라우저에서 아래 코드를 확인하고 승인하세요.</p>
-        <p class="code" id="device-code"></p>
-        <a href="#" id="device-link" class="link"></a>
-      </div>
-      <div id="prompt-confirm" class="row hidden">
-        <button id="prompt-yes" class="primary">예</button>
-        <button id="prompt-no" class="ghost">아니오</button>
-      </div>
-    </section>
-
-    <!-- 노드 -->
-    <section id="node-card" class="card hidden">
-      <h2>이 PC 를 노드로</h2>
-      <p class="hint">웹에서 이 PC 의 터미널을 열고, 무거운 작업을 여기로 위탁할 수 있습니다.
-        노드는 앱을 꺼도 계속 실행됩니다(PC 를 켜면 자동 시작).</p>
-      <p class="hint" id="node-state"></p>
-      <!-- #1849 — 노드가 잠자기로 끊길 때 원인·조치(서버가 만든 문구). 평소엔 숨는다. -->
-      <p class="hint warn hidden" id="node-sleep"></p>
-      <div class="row">
-        <button id="node-start" class="primary">노드 시작</button>
-        <button id="node-stop" class="ghost">노드 정지</button>
-      </div>
-      <label class="check"><input type="checkbox" id="app-autolaunch" /> 이 앱도 로그인할 때 시작
-        <span class="hint">(노드는 앱과 무관하게 계속 실행됩니다)</span></label>
-    </section>
-
-    <!-- Windows: 다른 자리에 남은 옛 설치본(win-stale-install.mjs) — 옛 바로가기가 옛 버전을 연다. 사람이 누를 때만 정리(UAC 1회). -->
-    <section id="stale-card" class="card hidden">
-      <h2>이전 버전이 남아 있습니다</h2>
-      <p class="hint" id="stale-note"></p>
-      <div class="row">
-        <button id="stale-clean" class="primary">이전 버전 정리</button>
-      </div>
-    </section>
-
-    <!-- 점검·계정 — 설치가 끝난 뒤에만 의미가 있다 -->
-    <section id="tools-card" class="card hidden">
-      <h2>점검과 계정</h2>
-      <div class="row">
-        <button id="doctor" class="ghost">진단 실행</button>
-        <button id="kit-update" class="ghost">키트 업데이트</button>
-        <button id="logout" class="ghost danger">로그아웃</button>
-      </div>
-      <p class="hint" id="tools-hint">진단은 설치 상태를 점검하고, 키트 업데이트는 CLI·훅을 최신으로 맞춥니다.</p>
-    </section>
-
-    <details id="log-wrap">
-      <summary>자세히</summary>
-      <!-- 두 축이 다르다: '이번 작업'(CLI 가 지금 뱉는 것) vs '노드 로그'(파일에 쌓인 것). 섞으면 원인을 못 가린다. -->
-      <div class="row tabs">
-        <button id="tab-run" class="tab on">이번 작업</button>
-        <button id="tab-file" class="tab">노드 로그</button>
-        <button id="log-reload" class="ghost hidden">새로고침</button>
-      </div>
-      <pre id="log"></pre>
-      <pre id="filelog" class="hidden"></pre>
-      <p class="hint" id="filelog-note"></p>
-    </details>
-  </main>
-
-  <footer>
-    <span id="ver" class="hint"></span>
-    <span class="grow"></span>
-    <span id="upd-note" class="hint"></span>
-    <button id="apply-update" class="hidden">지금 다시 시작해서 적용</button>
-    <button id="check-update" class="link-btn">업데이트 확인</button>
-  </footer>
-
-  <script src="app.js"></script>
+  <div class="ver"><span id="ver"></span></div>
+</main>
+<script src="app.js"></script>
 </body>
 </html>

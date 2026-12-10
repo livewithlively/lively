@@ -24,19 +24,24 @@
 //  동의를 거두거나 앱이 꺼지거나 실행 계정이 비활성이 되면: 기다리는 작업은 띄우지 않고(배차 직전 재판정) · 도는 작업은 감시가 멈춘다
 //  (사유를 남겨 다음 박동에 끊김 · 띄우는 중이면 바로 끝내고 걷는다).
 //  관리자는 남의 작업의 상태·오류만 본다 — 프롬프트·답·진행 꼬리는 보낸 사람 것이다(작업은 그 사람의 홈·지식으로 돈다).
+//  #5081 공용 시트 작업(앱 AI 실행이 접수 — ai-runs)은 예외다: 자리(홈 · Claude 로그인)는 시트 계정, 작업 AI 의 라이블리 신원은 보낸 사람(앱 서버 급)이다.
+//   시트 지정을 거두거나 시트 계정이 높은 권한을 얻거나 보낸 사람이 구성원이 아니게 되면 위와 같이 띄우지 않고 · 멈춘다(live.assertJobAllowed).
+//  #1639 앱 서버가 보낸 본인 구독 작업(앱 AI 실행이 접수 — ai-runs)도 예외다: 자리는 물은 사람 본인의 홈, 작업 AI 의 토큰은 앱 서버 급이다. 이 입구(agent_job_run)는 그대로 앱 서버를 거절한다.
 //
 //  ⚠ 청/녹 두 슬롯이 같은 작업을 볼 수 있다 — 상태 전이는 전부 store 의 «지금 상태가 이것일 때만» 쓰기로 한 번만 넘어간다.
 import { HttpError } from "../http-error.js";
+import { ceilingWithout } from "../v6/record/denied-tools.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { resolveAgentJobPolicy, type AgentJobPolicy } from "../org/policies/agent-job-policy.js";
 import { isAppScreenSource } from "../apps/app-screen-sources.js";
 import {
-  LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, TAIL_MAX, TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
-  jobSessionId, noNul, parseBootFailure, parseRunnerReport, projectFolderCwd, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
-  PRUNE_BATCH, PRUNE_ROUNDS_MAX,
+  LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
+  jobSessionId, noNul, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
+  PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep,
 } from "./plan.js";
-import { MODEL_RE, RUNNER_SOURCE, claudeJobArgv, type RunnerJob } from "./runner.js";
+import { MODEL_RE, RUNNER_SOURCE, claudeJobArgv, type Effort, type RunnerJob } from "./runner.js";
+import { BROKER_GATEWAY, type PaneView } from "./surface.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
 
 type Store = typeof import("./store.js");
@@ -44,10 +49,16 @@ type Store = typeof import("./store.js");
 export interface AgentJobDeps {
   store: Pick<Store, "insertAgentJob" | "claimAgentJobs" | "getAgentJob" | "getAgentJobAuth" | "bootAgentJob" | "setAgentJobMcpToken" | "tickAgentJob"
     | "finishAgentJob" | "requeueAgentJob" | "requestCancelAgentJob" | "openAgentJobs" | "markAgentJobReaped" | "listAgentJobs" | "queuePosition"
-    | "isAgentJobToken" | "newJobSecret" | "secretMatches" | "pruneAgentJobs" | "failBootAgentJob" | "agentJobPolicyRow">;
+    | "isAgentJobToken" | "newJobSecret" | "secretMatches" | "pruneAgentJobs" | "failBootAgentJob" | "agentJobPolicyRow" | "agentJobSharedSeat"
+    | "setAgentJobTranscript" | "agentJobTranscript" | "agentJobTranscriptConv" | "pruneAgentJobTranscripts" | "setAgentJobSteps" | "agentJobSteps">;
   policy(): Promise<AgentJobPolicy>;
-  /** 작업 컨테이너를 띄울 수 있는 배포인가(매니지드). */
+  /** 작업 판을 띄울 수 있는 배포인가(매니지드 브로커 · 셀프호스트 박스 위 실행면 — surface.ts). */
   available(): Promise<boolean>;
+  /** 못 띄울 때 접수가 돌려줄 문장(501 — 무엇을 켜면 되는지). 없으면 일반 문장. */
+  unavailableMessage?(): string;
+  /** 판의 첫 말에 줄 자리 — 작업 폴더(판의 자리 기준) · 게이트웨이 주소 · 실을 워크스페이스(surface.paneView). 없으면 행의 작업 폴더와 매니지드 루프백.
+   *  던지면 그 작업은 돌지 않는다. */
+  paneView?(job: AgentJobRow): Promise<PaneView>;
   /** 띄운다. 일시 실패(컨테이너 확보가 막힘)는 `transient: true` 인 오류로 던진다(launch.JobLaunchError). */
   launch(job: AgentJobRow, bootSecret: string): Promise<unknown>;
   /** 걷는다 — 이미 없다는 확답이면 조용히, 그 밖의 실패는 던진다(launch.killJobContainer). */
@@ -56,15 +67,51 @@ export interface AgentJobDeps {
    * 이 작업을 아직 돌려도 되나 — 실행 계정이 활성 구성원이고, 앱 작업이면 그 사람이 그 앱을 쓸 수 있나(보임 · 켜짐 · 동의).
    *  «안 된다» 는 HttpError 로 던진다(띄우기 직전 · 도는 동안 감시). 그 밖의 던짐은 «판정을 못 했다»(DB 가 잠깐 막힘)다.
    */
-  assertJobAllowed(job: Pick<AgentJobRow, "id" | "app_id" | "account_member" | "account_kind" | "requester">): Promise<void>;
+  assertJobAllowed(job: Pick<AgentJobRow, "id" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd">): Promise<void>;
   /** 이 게이트웨이가 판의 말을 듣기 시작한 시각(프로세스 시작, ms) — 재기동 직후 무응답 판정을 보류하는 기준. */
   listeningSince(): number;
-  /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유. */
-  mintMcpToken(job: AgentJobRow): Promise<{ token: string; tokenHash: string } | null>;
-  /** 하네스에 더 줄 env(#4488 — API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 없으면 빈 객체. 던지면 그 작업은 돌지 않는다. */
-  jobEnv?(job: AgentJobRow): Promise<Record<string, string>>;
+  /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
+   *  toolCeiling 은 그 작업의 도구 상한(작업 행 tool_allowlist — 앱의 ai.tools) · null 이면 상한 없음.
+   *  필수 인자다 — 빠뜨리면 그 작업이 앱 동의 전체로 돈다(컴파일이 잡게). */
+  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null; scopeCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string } | null>;
+  /** #5806 작업의 권한 상한(작업 행 scope_ceiling — 좁힌 주체가 보낸 작업만 적힌다). null = 상한 없음(구성원을 따른다).
+   *  판이 뜰 때 작업 토큰을 이 범위로 굽는다. 던지면 그 작업은 돌지 않는다(상한을 모른 채 구성원 전체로 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
+  jobScopeCeiling(job: AgentJobRow): Promise<string[] | null>;
+  /** #5806 보낸 주체의 상한 — 그 주체가 구성원의 지금 권한보다 좁으면 그 범위, 아니면 null(auth/job-ceiling.jobCeilingOf). 접수 때 작업 행에 적는다. 필수다. */
+  callerCeiling(user: LivelyUser): Promise<string[] | null>;
+  /** 하네스에 더 줄 env(#4488 — API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 없으면 빈 객체. 던지면 그 작업은 돌지 않는다.
+   *  at — 판이 보는 게이트웨이 주소와 실을 워크스페이스(#5082 paneView — 프록시도 그 아래 · 그 워크스페이스로). */
+  jobEnv?(job: AgentJobRow, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>>;
+  /** 하네스의 시스템 지시(#5082 앱 판 지시 — 작업 행에 실린 글 · 앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적는다). 없으면 null.
+   *  던지면 그 작업은 돌지 않는다(실린 지시를 못 읽은 채 돌리지 않는다). */
+  jobSystem?(job: AgentJobRow): Promise<string | null>;
+  /** «라이블리 MCP 만» 작업인가(작업 행 mcp_only — 앱 AI 실행이 접수 때 부른 사람의 판의 ai.mcp_only 로 적는다). 그렇다면 판이 내장 도구를 끈다.
+   *  던지면 그 작업은 돌지 않는다(내장 도구를 연 채 띄우지 않는다). 필수다 — 배선이 빠지면 그 작업들이 도구를 연 채 돈다(컴파일이 잡게). */
+  jobMcpOnly(job: AgentJobRow): Promise<boolean>;
+  /** 작업별 라이블리 도구 허용 목록(작업 행 tool_allowlist — 앱 AI 실행이 접수 때 부른 사람의 판의 ai.tools 로 적는다). null = 좁히지 않음.
+   *  판이 뜰 때 작업 토큰의 도구 상한으로 싣는다. 던지면 그 작업은 돌지 않는다(앱 동의 전체로 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
+  jobToolAllowlist(job: AgentJobRow): Promise<string[] | null>;
+  /** #5827 결정권의 강제 — 그 작업의 앱에 묶인 에이전트에게 «금지» 인 결정 유형에 묶인 도구 이름(v6/record/denied-tools). 에이전트가 아닌 앱 · 묶인 도구가 없으면 빈 목록.
+   *  판이 뜰 때 도구 상한에서 뺀다. 던지면 그 작업은 돌지 않는다(금지 도구를 모른 채 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
+  jobDeniedTools(job: AgentJobRow): Promise<string[]>;
+  /** #5827 1단계 — 그 작업에 박힌 에이전트(record_agent · 없으면 null). 에이전트의 작업은 이어받지 않는다. 생략 = 박힌 에이전트 없음(시험 · 옛 배선). */
+  jobRecordAgent?(job: AgentJobRow): Promise<string | null>;
+  /** 하네스 생각 깊이(작업 행 effort — 앱 AI 실행이 접수 때 받은 값). null = 하네스 기본. 판이 하네스 인자(`--effort`)로 싣는다.
+   *  던지면 그 작업은 돌지 않는다(받은 깊이를 모른 채 기본 깊이로 띄우지 않는다). 필수다 — 배선이 빠지면 그 작업들이 말없이 기본 깊이로 돈다. */
+  jobEffort(job: AgentJobRow): Promise<Effort | null>;
   /** 작업이 끝나 걷을 때(#4488 — 그 작업에 붙은 AI 실행 행을 맞춘다). 던지지 않는다. */
   onJobEnded?(job: Pick<AgentJobRow, "id">): Promise<void>;
+  /**
+   * #5081 지금 공용 시트로 켜진 계정들(관리자 승인 + 본인 동의) — 자리 주기가 그 시트의 작업을 보낸 사람당 · 시트 전체로 센다(plan.planClaims).
+   *  못 읽으면 빈 묶음으로 센다(시트 계정 하나로 세는 종전 셈 — 더 좁다).
+   */
+  sharedSeats?(): Promise<ReadonlySet<string>>;
+  /**
+   * #5082 구독 작업의 대화도 묶음으로 잇나 — 도커 실행면은 그 계정 설정 폴더의 projects/ 를 작업마다 빈 자리로 덮어(앞 작업 · 사람 세션의 대화를
+   *  못 보게), 대화가 홈에 남지 않는다. 그래서 API 키 작업처럼 판이 끝에 올린 기록을 보관하고 이어받는 작업(형식 재시도 · 앱의 이어받기)에 돌려준다.
+   *  없거나 false 면 종전대로(구독 작업의 대화는 홈에 남는다).
+   */
+  subscriptionTranscripts?: boolean;
   revokeToken(tokenHash: string): Promise<void>;
   /** 그 프로젝트 폴더에서 이 사람이 셸을 띄울 수 있나(사람 세션과 같은 판정 — 안 되면 던진다). */
   assertProjectCwd(user: LivelyUser, projectId: number): Promise<void>;
@@ -90,6 +137,31 @@ export const MAX_LAUNCH_ATTEMPTS = 5;
  *  시도 상한이 몇 초 만에 다 닳는다(증분 재검토). 감시 주기와 같은 30초 — 시도 5번이면 적어도 2분.
  */
 export const LAUNCH_RETRY_GAP_SEC = 30;
+/** #5081 공용 시트 재판정이 읽는 사실의 출처 — live 가 설정 · 구성원 표 · 앱 판정을 잇는다(시험은 가짜로). */
+export interface SharedSeatJobLoaders {
+  /** 그 계정의 공용 시트 지정(관리자 승인 + 본인 동의)이 그대로인가. */
+  seatConsented(member: string): Promise<boolean>;
+  /** 그 구성원이 이 워크스페이스의 활성 사람 구성원인가 · 기본 권한 밖의 권한이 있나(ai-runs/live.memberFactsOf). */
+  memberFacts(member: string): Promise<{ active: boolean; elevated: boolean }>;
+  /** 그 사람이 그 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 안 되면 HttpError 를 던진다. */
+  assertAppUsable(member: string, appId: string): Promise<void>;
+}
+
+/**
+ * #5081 공용 시트 작업을 아직 돌려도 되나 — 시트 계정의 사실은 account_member 로, 보낸 사람의 사실은 requester 로 읽어 plan.sharedSeatJobRefusal 로 재고,
+ *  통과하면 **보낸 사람**의 앱 동의를 본다(시트 계정의 동의가 아니다 — 앱을 쓰는 사람은 물은 사람이다). 접수 때(ai-runs/service.submitRun)와 같은 자다.
+ *  «안 된다» 는 HttpError(409 · 403 · 404) — 배차 직전이면 그 작업의 끝, 도는 중이면 감시가 멈춘다(live.assertJobAllowed).
+ */
+export async function assertSharedSeatJob(
+  job: Pick<AgentJobRow, "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd">, l: SharedSeatJobLoaders,
+): Promise<void> {
+  const seat = job.account_member ?? "";
+  const [consented, seatFacts, requesterFacts] = await Promise.all([l.seatConsented(seat), l.memberFacts(seat), l.memberFacts(job.requester)]);
+  const why = sharedSeatJobRefusal(job, { consented, seat: seatFacts, requesterActive: requesterFacts.active });
+  if (why) throw new HttpError(409, why);
+  await l.assertAppUsable(job.requester, job.app_id!);
+}
+
 /** 더 돌릴 수 없게 돼(동의 철회 · 앱 꺼짐 · 실행 계정 비활성) 감시가 멈춘 작업의 오류 문장 — 판정이 낸 사유를 붙인다. */
 export function stoppedReason(why: string): string {
   return `더 돌릴 수 없게 돼 멈췄습니다 — ${why}`.slice(0, 600);
@@ -129,11 +201,13 @@ function jobHead(r: AgentJobSummaryRow | AgentJobRow): Record<string, unknown> {
 /**
  * 앱이 보는 작업 모양 — 비밀은 늘 빼고, 답·진행 꼬리는 보낸 사람 본인(own)에게만 싣는다(관리자는 상태·오류만 — 머리말).
  *  프롬프트는 본인이 하나 보기(agent_job_get)로 물을 때만(withPrompt) — 접수·취소 응답엔 싣지 않는다(최대 10만 자).
+ *  도구 호출 단계도 하나 보기가 읽어 줄 때만(steps — 행 밖 칸 · store.STEPS_COL) · 본인에게만 · 없으면 빈 배열.
  */
-export function publicJob(r: AgentJobRow, o: { own: boolean; withPrompt?: boolean; position?: number | null }): Record<string, unknown> {
+export function publicJob(r: AgentJobRow, o: { own: boolean; withPrompt?: boolean; position?: number | null; steps?: AgentJobStep[] | null }): Record<string, unknown> {
   return {
     ...jobHead(r),
     ...(o.own ? { result: r.result, output_tail: r.output_tail } : { has_result: r.result !== null }),
+    ...(o.own && o.steps !== undefined ? { steps: o.steps ?? [] } : {}),
     ...(o.own && o.withPrompt ? { prompt: r.prompt } : {}),
     ...(o.position != null ? { queue_position: o.position } : {}),
   };
@@ -155,7 +229,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   const me = memberOf(user);
   if (!me) throw new HttpError(401, "인증이 필요합니다");
   await assertMaySubmit(user, via, d);
-  if (!(await d.available())) throw new HttpError(501, "작업 컨테이너는 매니지드 워크스페이스에서만 돕니다");
+  if (!(await d.available())) throw new HttpError(501, d.unavailableMessage?.() ?? "이 배포에서는 에이전트 작업을 띄울 수 없습니다");
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt) throw new HttpError(400, "prompt 가 비었습니다");
   if (prompt.length > PROMPT_MAX) throw new HttpError(400, `prompt 가 너무 깁니다(${PROMPT_MAX.toLocaleString()}자 이하)`);
@@ -172,13 +246,31 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   let projectId: number | null = null;
   let resumeConv: string | null = null;
   let resumeJobId: number | null = null;
+  let mcpOnly = false;
+  let toolAllowlist: string[] | null = null;
+  let effort: Effort | null = null;
 
   if (input.resume_job_id !== undefined && input.resume_job_id !== null) {
     const rid = Number(input.resume_job_id);
     const prev = Number.isSafeInteger(rid) && rid > 0 ? await d.store.getAgentJob(rid) : null;
     if (!prev || prev.requester !== me || (callerApp && prev.app_id !== callerApp)) throw new HttpError(404, "이어받을 작업이 없습니다");
     if (prev.status !== "done" || !prev.conversation_id) throw new HttpError(409, "이어받을 수 있는 작업이 아닙니다(끝난 작업의 대화가 있어야 합니다)");
+    //  #5827 1단계 — 에이전트가 박힌 작업은 이어받지 않는다. 이 길로 이으면 에이전트의 대화가 이어받는 사람의 토큰 · 신원으로 이어진다(격리 리뷰 R1 F2).
+    if (d.jobRecordAgent && (await d.jobRecordAgent(prev))) throw new HttpError(409, "에이전트의 작업은 이어받지 않습니다 — 그 에이전트에게 새로 맡기세요", { body: { code: "resume_not_resumable" } });
+    //  #5082 — 구독 작업의 기록 자리를 덮는 실행면(도커)은 대화가 홈에 남지 않는다 — 게이트웨이가 보관한 그 대화 기록이 있어야 잇는다. 접수 때 본다
+    //   (띄운 뒤 부트에서야 실패하지 않게 · 격리 리뷰). 앱 AI 실행의 이어받기는 ai-runs resumeTargetOf 가 같은 판정을 한다.
+    if (bundledTranscript("subscription", d) && (await d.store.agentJobTranscriptConv(prev.id)) !== prev.conversation_id) {
+      throw new HttpError(409, "이어받을 대화 기록이 없습니다 — 이 배포는 작업의 대화를 게이트웨이가 보관한 기록으로 잇고, 그 기록은 끝난 뒤 transcript_keep_days 동안만 남습니다");
+    }
     appId = prev.app_id; projectId = prev.project_id; resumeConv = prev.conversation_id; resumeJobId = prev.id;
+    //  앞 작업이 «라이블리 MCP 만» 이었으면 이어받는 작업도 그렇다 — 앱 AI 실행이 MCP 만으로 시작한 대화를 이 길로 이어도 내장 도구를 열지 않는다.
+    //   못 읽으면 던진다(값을 모른 채 도구를 연 작업으로 넣지 않는다).
+    mcpOnly = await d.jobMcpOnly(prev);
+    //  도구 허용 목록도 앞 작업의 것을 잇는다(같은 까닭 — 이 길로 이어도 앱 동의 전체로 열지 않는다). 못 읽으면 던진다.
+    toolAllowlist = await d.jobToolAllowlist(prev);
+    //  생각 깊이(effort)도 앞 작업의 값을 잇는다 — 앱 AI 실행이 정한 깊이로 시작한 대화를 이 길로 이으면 같은 깊이로 돈다(이 입구는 effort 를 받지 않는다).
+    //   못 읽으면 던진다(값을 모른 채 기본 깊이로 넣지 않는다).
+    effort = await d.jobEffort(prev);
   } else {
     if (input.app_id !== undefined && input.app_id !== null && input.app_id !== "") {
       const a = String(input.app_id);
@@ -197,13 +289,21 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   if (appId) await d.assertAppUsable(user, appId);
   if (projectId != null) await d.assertProjectCwd(user, projectId);
   const cwd = projectId != null ? projectFolderCwd(projectId) : appFolderCwd(appId!);
+  //  #5806 — 보낸 주체가 구성원보다 좁으면(좁힌 토큰 · 소스 한정 DB 토큰) 그 범위가 작업의 상한이다(작업 토큰이 그 밖으로 넓어지지 않게).
+  const scopeCeiling = await d.callerCeiling(user);
 
   const row = await enqueueAgentJob({
     requester: me, accountKind: "subscription", accountMember: me,
+    ...(scopeCeiling ? { scopeCeiling } : {}),
     appId, projectId, cwd, harness: "claude", model, label, prompt,
     resumeConversation: resumeConv, resumeJobId,
     timeoutSec: timeoutSecOf(input.timeout_min, p),
     homeless: false,   // 사람이 보낸 작업은 그 사람의 자리(홈)에서 돈다
+    sharedSeat: false, // 이 길은 본인 구독뿐이다(#5081 공용 시트는 앱 AI 실행 — ai-runs — 으로만 생긴다)
+    appServerOwn: false, // 앱 서버는 이 길로 못 온다(assertMaySubmit) — #1639 앱 서버의 본인 구독도 앱 AI 실행으로만 생긴다
+    mcpOnly,           // 이어받는 작업이면 앞 작업의 값 · 새 작업은 false(ai.mcp_only 는 작업 이름을 다는 앱 AI 실행의 것이다)
+    toolAllowlist,     // 같다 — 이어받는 작업이면 앞 작업의 목록 · 새 작업은 null(ai.tools 도 앱 AI 실행의 것이다)
+    effort,            // 같다 — 이어받는 작업이면 앞 작업의 깊이 · 새 작업은 null(하네스 기본 — effort 는 앱 AI 실행이 받는다)
   }, p, d);
   //  접수 응답에 지시를 되싣지 않는다(보낸 쪽이 이미 안다 · 앱 화면 응답이 커지지 않게).
   return publicJob(row, { own: true, position: await d.store.queuePosition(row.id).catch(() => null) });
@@ -252,8 +352,12 @@ const isTransient = (e: unknown): boolean => !!e && typeof e === "object" && (e 
 export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
   if (!(await d.available())) return 0;
   const p = await d.policy();
+  const sharedSeats = d.sharedSeats ? await d.sharedSeats().catch((e) => {
+    logger.warn({ err: (e as Error)?.message }, "[agent-job] 공용 시트 목록을 못 읽었다 — 이번 배차는 시트 계정 하나로 센다");
+    return new Set<string>();
+  }) : new Set<string>();
   const claimed = await d.store.claimAgentJobs(p, (id) => ({ sessionId: jobSessionId(id, d.hex8()), boot: d.store.newJobSecret() }),
-    { retryGapSec: LAUNCH_RETRY_GAP_SEC });
+    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats });
   for (const { row, bootSecret } of claimed) {
     logger.info({ job: row.id, session: row.session_id }, "[agent-job] 자리 받음 — 컨테이너를 띄운다");
     d.later(async () => {
@@ -292,7 +396,7 @@ export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
  * 판의 콜백 인증 — 대조에 필요한 칸만 읽는다(비밀을 모르는 요청에 프롬프트·결과를 읽지 않는다).
  *  비밀이 맞지 않으면(없는 작업 포함) 상태와 무관하게 401 — 순차 id 로 «있나 · 끝났나» 를 엿볼 수 없게. 맞는데 끝난 작업이면 410.
  */
-async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: AgentJobDeps): Promise<AgentJobAuthRow> {
+async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store">): Promise<AgentJobAuthRow> {
   const row = await d.store.getAgentJobAuth(id);
   const hash = row ? (which === "boot" ? row.boot_hash : which === "fail" ? row.fail_hash : row.secret_hash) : null;
   if (!row || !d.store.secretMatches(hash, presented)) throw new HttpError(401, "작업 비밀이 맞지 않습니다");
@@ -314,7 +418,14 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   if (!booted) throw new HttpError(409, "이미 시작한 작업입니다");   // 두 판이 겹쳐 물었다 — 먼저 온 쪽만
   let t: { token: string; tokenHash: string } | null = null;
   let why = "실행 계정이 활성 구성원이 아닙니다";
-  try { t = await d.mintMcpToken(booted); } catch (e) { why = String((e as Error)?.message ?? e); }
+  let toolCeiling: string[] | null = null;
+  //  도구 상한(작업별 허용 목록)을 먼저 읽는다 — 못 읽으면 토큰을 굽지 않는다(앱 동의 전체로 띄우지 않는다 · 아래 «신원을 못 만들었다» 와 같은 길).
+  try {
+    //  #5827 — 그 에이전트에게 금지된 결정 유형의 도구는 이 실행의 신원에서 뺀다. 상한이 없는 작업은 «빼고 남은 것» 을 적을 수 없어 돌리지 않는다(ceilingWithout 이 던진다).
+    toolCeiling = ceilingWithout(await d.jobToolAllowlist(booted), await d.jobDeniedTools(booted));
+    //  #5806 — 좁힌 주체가 보낸 작업은 그 범위로만 굽는다. 못 읽으면 굽지 않는다(구성원 전체로 띄우지 않는다).
+    t = await d.mintMcpToken(booted, { toolCeiling, scopeCeiling: await d.jobScopeCeiling(booted) });
+  } catch (e) { why = String((e as Error)?.message ?? e); }
   if (!t) {
     logger.warn({ job: booted.id, err: why }, "[agent-job] 작업 AI 의 라이블리 신원을 못 만들었다 — 돌리지 않는다");
     const ended = await d.store.finishAgentJob(booted.id, { status: "failed", error: `작업 AI 의 신원을 만들지 못했습니다: ${why}`.slice(0, 600), from: ["running"] });
@@ -327,8 +438,36 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     throw new HttpError(410, "끝난 작업입니다");
   }
   //  #4488 — 하네스에 더 줄 env(API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 못 만들면 그 작업은 돌지 않는다(신원과 같은 규칙).
+  //  #5082 — 판이 보는 자리(작업 폴더 · 게이트웨이 주소 · 워크스페이스)도 실행면이 준다. 박스 위 판은 작업 폴더가 박스 위 경로이고 게이트웨이가
+  //   그 박스의 루프백 포트다 — MCP 와 LLM 프록시가 둘 다 그 아래다(자리를 먼저 구해 env 에 넘긴다).
+  //  #5101 — API 키 작업이 앞 대화를 이어받으면(형식 재시도 · 앱의 이어받기) 게이트웨이가 보관한 그 대화 기록을 돌려준다(판이 빈 설정 폴더에 되돌려
+  //   놓는다 — plan.TRANSCRIPT_GZ_MAX 머리말). 없거나 다른 대화의 기록이면 돌리지 않는다(하네스가 «대화 없음» 으로 곧바로 죽는 것보다 까닭이 분명하다).
+  //  #5082 — 앱 판 지시(ai.instructions — 작업 행에 실린 글)도 여기서 읽는다. 못 읽으면 신원 · env 와 같은 규칙(돌리지 않는다).
+  //  «라이블리 MCP 만» 표시(ai.mcp_only — 작업 행)도 같다 — 못 읽으면 내장 도구를 연 채 띄우지 않고 돌리지 않는다(닫힌 쪽).
+  //  생각 깊이(effort — 작업 행)도 같다 — 못 읽으면(손상 값 포함) 기본 깊이로 띄우지 않고 돌리지 않는다.
   let env: Record<string, string> = {};
-  try { env = d.jobEnv ? await d.jobEnv(booted) : {}; } catch (e) {
+  let view: PaneView = { cwd: booted.cwd, gateway: BROKER_GATEWAY, workspace: null };
+  let transcript: { conv: string; gz: string } | null = null;
+  let system: string | null = null;
+  let mcpOnly = false;
+  let effort: Effort | null = null;
+  try {
+    if (d.paneView) view = await d.paneView(booted);
+    env = d.jobEnv ? await d.jobEnv(booted, { gateway: view.gateway, workspace: view.workspace }) : {};
+    if (bundledTranscript(booted.account_kind, d) && booted.resume_job_id != null && booted.resume_conversation) {
+      const kept = await d.store.agentJobTranscript(booted.resume_job_id);
+      if (!kept || convIdOf(kept.conv) !== convIdOf(booted.resume_conversation)) {
+        throw new Error("이어받을 대화 기록이 없습니다 — 작업의 대화 기록은 보관 기간(agent_job_limits 의 transcript_keep_days) 동안만 남습니다");
+      }
+      transcript = { conv: convIdOf(kept.conv)!, gz: kept.gz.toString("base64") };
+    }
+    system = d.jobSystem ? await d.jobSystem(booted) : null;
+    mcpOnly = await d.jobMcpOnly(booted);
+    effort = await d.jobEffort(booted);
+    //  깊이를 정한 작업은 물려받은 CLAUDE_CODE_EFFORT_LEVEL 을 지운다 — 하네스는 그 변수를 `--effort` 보다 앞세운다(실측 claude 2.1.316: 변수 low + 인자 max →
+    //   요청 low). 박스 · tmux · 컨테이너 환경에 그 변수가 있으면 요청한 깊이가 말없이 바뀐다. 빈 값은 판이 «그 변수를 지워라»로 읽는다(runner).
+    if (effort) env = { ...env, CLAUDE_CODE_EFFORT_LEVEL: "" };
+  } catch (e) {
     const why = String((e as Error)?.message ?? e);
     logger.warn({ job: booted.id, err: why }, "[agent-job] 판 환경을 못 만들었다 — 돌리지 않는다");
     await d.revokeToken(t.tokenHash).catch(() => undefined);
@@ -338,15 +477,71 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   }
   const slug = d.workspaceSlug();
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
-  const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: "http://127.0.0.1:8080/mcp",
+  const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
     headers: { Authorization: `Bearer ${t.token}`, ...(slug ? { "x-lively-workspace": slug } : {}) } } } };
-  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind }, "[agent-job] 판이 섰다");
+  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: claudeJobArgv({ model: booted.model, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare }),
-    prompt: booted.prompt, mcp, env, cwd: booted.cwd,
-    timeoutMs: booted.timeout_sec * 1000, tickMs: TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX,
+    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly }),
+    prompt: booted.prompt, mcp, env, cwd: view.cwd, ...(system ? { system } : {}),
+    timeoutMs: booted.timeout_sec * 1000, tickMs: TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
+    //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
+    //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).
+    ...(bundledTranscript(booted.account_kind, d) && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
+    ...(bundledTranscript(booted.account_kind, d) ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
+    ...(transcript ? { transcript } : {}),
   };
+}
+
+/** #5101 작업의 대화 기록을 보관하나(정책 transcript_keep_days > 0) — 0 이면 판이 올리지 않고 게이트웨이도 받지 않는다. */
+async function transcriptKept(d: Pick<AgentJobDeps, "policy">): Promise<boolean> {
+  return (await d.policy()).transcript_keep_days > 0;
+}
+
+/** 이 작업의 대화가 묶음(게이트웨이 보관)으로 이어지나 — API 키 작업은 늘, 구독 작업은 실행면이 projects/ 를 작업마다 덮을 때(#5082 도커). */
+export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<AgentJobDeps, "subscriptionTranscripts">): boolean {
+  return kind === "api_key" || (kind === "subscription" && d.subscriptionTranscripts === true);
+}
+
+/**
+ * #5101 대화 기록을 받기 전 문 — **본문을 읽기 전에** 콜백 비밀 · 도는 작업(401 · 410) · API 키 작업 · 보관 켜짐 · 아직 안 받음을 본다. 비밀을 모르는
+ *  요청이 8MiB 본문을 읽히지 못하고, 받을 일이 없는 보고(구독 작업 · 두 번째 보고)는 풀어 보지도 않는다(격리 리뷰). 받을 일이 없으면 take false —
+ *  판에는 200 으로 답한다(판은 곧바로 결과로 넘어간다).
+ */
+export async function transcriptGate(id: number, presented: string, d: Pick<AgentJobDeps, "store" | "policy" | "subscriptionTranscripts">): Promise<{ take: boolean }> {
+  const auth = await authed(id, presented, "secret", d);
+  if (!bundledTranscript(auth.account_kind, d) || !(await transcriptKept(d))) return { take: false };
+  return { take: (await d.store.agentJobTranscriptConv(auth.id)) === null };
+}
+
+/**
+ * 판의 대화 기록 보고(#5101) — API 키 작업의 하네스 대화 파일(gzip 본문 · 머리 x-lvly-conversation 에 대화 id)을 그 작업 행에 보관한다.
+ *  판은 결과(onResult)보다 **먼저** 올린다 — 결과가 곧바로 형식 재시도(같은 대화를 잇는 작업)를 낳으면 그 작업의 첫 말이 이 기록을 읽는다.
+ *  콜백 비밀로 연다(박동 · 결과와 같은 문) · 도는 API 키 작업만 적는다(구독 작업의 대화는 그 사람의 홈에 남는다 — store 조건). #5082 도커 실행면이면
+ *  구독 작업도 적는다(그 실행면은 projects/ 를 작업마다 덮어 대화가 홈에 남지 않는다 — subscriptionTranscripts).
+ *  보고는 작업 AI 와 같은 uid 에서 온다(runner.ts 머리말 «무엇을 믿지 않나») — 제 대화를 제가 적는 것이라 새 권한은 아니다. 그래도 gzip 인지 ·
+ *  풀었을 때 상한(TRANSCRIPT_RAW_MAX) 안인지 풀어 보고 적는다(풀기는 스레드풀에서 — 압축 폭탄이 게이트웨이를 붙잡지 않게).
+ */
+export async function onTranscript(id: number, presented: string, body: unknown, conversation: unknown, d: AgentJobDeps): Promise<{ ok: true; stored: boolean }> {
+  //  문(transcriptGate)이 본문 전에 본 것을 다시 본다 — 이 함수만 불려도 같은 판정(받을 일이 없으면 풀지 않고 false).
+  if (!(await transcriptGate(id, presented, d)).take) return { ok: true, stored: false };
+  if (!Buffer.isBuffer(body) || body.length < 2 || body[0] !== 0x1f || body[1] !== 0x8b) throw new HttpError(400, "대화 기록은 gzip 본문이어야 합니다");
+  if (body.length > TRANSCRIPT_GZ_MAX) throw new HttpError(413, `대화 기록이 상한(${TRANSCRIPT_GZ_MAX} 바이트)을 넘습니다`);
+  const conv = convIdOf(Array.isArray(conversation) ? conversation[0] : conversation);
+  if (!conv) throw new HttpError(400, "대화 id(x-lvly-conversation)가 없습니다");
+  //  풀린 글은 모으지 않고 세기만 한다 — 64MB 를 통째로 메모리에 풀지 않는다(게이트웨이는 여러 워크스페이스가 함께 쓴다).
+  const zlib = await import("node:zlib");
+  const raw = await new Promise<number>((resolve, reject) => {
+    const z = zlib.createGunzip();
+    let n = 0;
+    z.on("data", (c: Buffer) => { n += c.length; if (n > TRANSCRIPT_RAW_MAX) z.destroy(new Error("상한 초과")); });
+    z.on("end", () => resolve(n));
+    z.on("error", reject);
+    z.end(body);
+  }).catch(() => { throw new HttpError(400, `대화 기록을 풀 수 없습니다(손상 · 풀면 ${TRANSCRIPT_RAW_MAX} 바이트 초과)`); });
+  const stored = await d.store.setAgentJobTranscript(id, conv, body, raw, { subscription: d.subscriptionTranscripts === true });
+  logger.info({ job: id, gz: body.length, raw, stored }, "[agent-job] 대화 기록");
+  return { ok: true, stored };
 }
 
 /**
@@ -375,7 +570,14 @@ export async function onTick(id: number, presented: string, body: unknown, d: Ag
   const tail = typeof b.tail === "string" ? noNul(b.tail).slice(-TAIL_MAX) : "";
   const r = await d.store.tickAgentJob(id, { tail, conversationId: convIdOf(b.conversation_id) });
   if (!r) throw new HttpError(410, "끝난 작업입니다");
+  await saveSteps(id, parseSteps(b.steps), d);
   return r;
+}
+
+/** 판이 보낸 도구 호출 단계를 적는다 — 곁기록이라 못 적어도 박동 · 결과 보고를 막지 않는다(결과 보고가 실패하면 답이 사라진다). 안 보냈거나(옛 판) 비었으면 그대로 둔다. */
+async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d: AgentJobDeps): Promise<void> {
+  if (!steps?.length) return;
+  await d.store.setAgentJobSteps(id, steps).catch((e) => logger.warn({ err: e, job: id }, "[agent-job] 도구 호출 단계를 적지 못했다"));
 }
 
 /** 판의 마지막 보고 — 상태·답을 적고, 조금 뒤 걷고, 다음 대기 작업을 띄운다. */
@@ -388,11 +590,14 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
     duration_ms: rep.result.duration_ms, cost_usd: rep.result.cost_usd, usage: rep.result.usage, model: rep.model,
     truncated: (rep.result.text?.length ?? 0) >= RESULT_TEXT_MAX,
   } : null;
+  await saveSteps(id, rep.steps, d);   // 끝내기 전에 — 끝난 작업으로 보인 뒤에는 단계가 바뀌지 않는다(적기는 도는 작업에만)
   const ended = await d.store.finishAgentJob(id, {
     status: out.status, error: out.error, result, exitCode: rep.exit_code, conversationId: rep.conversation_id, tail: rep.tail, from: ["running"],
   });
   if (!ended) throw new HttpError(410, "끝난 작업입니다");
   logger.info({ job: id, status: out.status }, "[agent-job] 결과");
+  //  #5101 판이 대화 기록을 되돌리거나 올리지 못했으면 그 까닭(크기 · 파일 수 · 형식 · 4xx) — 나중에 이어받기가 «기록이 없습니다» 로 거절될 때 작업 번호로 찾는다.
+  if (rep.transcript_note) logger.warn({ job: id, note: rep.transcript_note }, "[agent-job] 대화 기록을 되돌리거나 올리지 못했다");
   d.later(() => reapJob(ended, d), REAP_DELAY_MS);
   d.later(() => dispatchAgentJobs(d), 0);
   return { ok: true, status: out.status };
@@ -505,41 +710,57 @@ export async function sweepAgentJobs(d: AgentJobDeps): Promise<{ ended: number; 
  *  ★ 정책은 캐시(d.policy)를 거치지 않고 DB 에서 바로 읽는다 — 캐시는 읽기가 실패하면 기본값(90일)을 준다. 배차 · 감시엔 무해하지만 지우기는
  *   되돌릴 수 없어, 0(무기한)이나 더 긴 기간을 정해 둔 워크스페이스를 기본값으로 지울 수 있다. 못 읽으면 던진다 — 정비 틀이 «테넌트 스윕
  *   실패(비치명)» 로 남기고 다음 판에 다시 한다(격리 리뷰 · 보안 기본값은 닫힌 쪽).
+ *  #5101 같은 정비가 API 키 작업의 대화 기록(이어받기용)도 비운다 — 끝난 지 transcript_keep_days(기본 14일 · 0 = 보관 안 함)가 지나면 기록만(행은 keep_days 까지).
  */
 export async function pruneAgentJobRecords(
   d: Pick<AgentJobDeps, "store">, o: { batch?: number; maxRounds?: number } = {},
-): Promise<{ deleted: number; keep_days: number }> {
+): Promise<{ deleted: number; keep_days: number; transcripts: number; transcript_keep_days: number }> {
   const p = resolveAgentJobPolicy(await d.store.agentJobPolicyRow());
-  if (!(p.keep_days > 0)) return { deleted: 0, keep_days: p.keep_days };
   const batch = o.batch ?? PRUNE_BATCH, rounds = o.maxRounds ?? PRUNE_ROUNDS_MAX;
-  let deleted = 0;
-  for (let i = 0; i < rounds; i++) {
-    const n = await d.store.pruneAgentJobs(p.keep_days, batch);
-    deleted += n;
-    if (n < batch) break;
-  }
+  const drain = async (step: () => Promise<number>): Promise<number> => {
+    let total = 0;
+    for (let i = 0; i < rounds; i++) { const n = await step(); total += n; if (n < batch) break; }
+    return total;
+  };
+  const deleted = p.keep_days > 0 ? await drain(() => d.store.pruneAgentJobs(p.keep_days, batch)) : 0;
   if (deleted > 0) logger.info({ deleted, keepDays: p.keep_days }, "[agent-job] 보존 기간이 지난 작업 기록을 지웠다");
-  return { deleted, keep_days: p.keep_days };
+  //  #5101 — API 키 작업의 대화 기록(이어받기용)은 작업 행보다 짧게 둔다(transcript_keep_days · 0 = 보관 안 함 — 끝난 작업의 기록을 모두 비운다).
+  //   행은 그대로 둔다. keep_days 가 0(행 무기한)이어도 돈다.
+  const transcripts = await drain(() => d.store.pruneAgentJobTranscripts(p.transcript_keep_days, batch));
+  if (transcripts > 0) logger.info({ transcripts, keepDays: p.transcript_keep_days }, "[agent-job] 보관 기간이 지난 대화 기록을 비웠다");
+  return { deleted, keep_days: p.keep_days, transcripts, transcript_keep_days: p.transcript_keep_days };
 }
 
 // ── 사람·앱이 쓰는 조회·취소 ──────────────────────────────────────────────────
 
-/** 이 사람(이 앱)이 이 작업을 볼 수 있나 — 관리자는 다 · 앱 화면은 제 앱의 제 작업만 · 사람은 제 작업만. */
-export function canSeeJob(r: AgentJobRow, user: LivelyUser): boolean {
+/**
+ * 이 사람(이 앱)이 이 작업을 볼 수 있나 — 관리자는 다 · 앱 화면은 제 앱의 제 작업만 · 사람은 제 작업만.
+ *  sharedSeat = 공용 시트로 도는 작업인가(#5081) — 그 작업은 시트 계정(구독 주인)의 것이 아니다(ai-runs/service.isOwnRun 과 같은 규칙).
+ *   필수다 — 빠뜨린 자리가 기본값(«공용 시트 아님»)으로 남의 작업을 열지 않게.
+ */
+export function canSeeJob(r: AgentJobRow, user: LivelyUser, sharedSeat: boolean): boolean {
   if (isAdmin(user) && !user.appId) return true;
   const me = memberOf(user);
   //  구독 실행의 주인(account_member)도 본다 — 초대받은 사람이 내 세션에서 보내 내 구독·내 자리로 도는 작업(#4488 · 격리 리뷰). 취소도 같은 판정.
   //  단 이 표면(agent_job_*)에서 own(지시·답·진행 꼬리)은 보낸 사람 기준 그대로 — 주인은 상태·오류만. 지시·답까지 보는 길은 앱 AI 실행(app_ai_run_get · isOwnRun)이다.
-  if (r.requester !== me && !(r.account_kind === "subscription" && r.account_member === me)) return false;
+  if (r.requester !== me && !(!sharedSeat && r.account_kind === "subscription" && r.account_member === me)) return false;
   if (user.appId && r.app_id !== user.appId) return false;
   return true;
+}
+/** 이 작업이 공용 시트로 도나(#5081) — 구독 주인 가지만이 판정을 가를 때만 표시를 읽는다(store.agentJobSharedSeat). */
+async function sharedSeatJobFor(r: AgentJobRow, user: LivelyUser, d: AgentJobDeps): Promise<boolean> {
+  const me = memberOf(user);
+  if (r.requester === me || r.account_kind !== "subscription" || r.account_member !== me) return false;
+  return d.store.agentJobSharedSeat(r.id);
 }
 
 export async function getAgentJobFor(id: number, user: LivelyUser, d: AgentJobDeps): Promise<Record<string, unknown>> {
   const row = Number.isSafeInteger(id) && id > 0 ? await d.store.getAgentJob(id) : null;
-  if (!row || !canSeeJob(row, user)) throw new HttpError(404, "없는 작업입니다");
+  if (!row || !canSeeJob(row, user, await sharedSeatJobFor(row, user, d))) throw new HttpError(404, "없는 작업입니다");
   const position = row.status === "queued" ? await d.store.queuePosition(row.id).catch(() => null) : null;
-  return publicJob(row, { own: row.requester === memberOf(user), withPrompt: true, position });
+  const own = row.requester === memberOf(user);
+  const steps = own ? await d.store.agentJobSteps(row.id).catch(() => null) : null;
+  return publicJob(row, { own, withPrompt: true, position, steps });
 }
 
 export async function listAgentJobsFor(f: { app_id?: unknown; status?: unknown; limit?: unknown }, user: LivelyUser, d: AgentJobDeps): Promise<Record<string, unknown>> {
@@ -555,7 +776,7 @@ export async function listAgentJobsFor(f: { app_id?: unknown; status?: unknown; 
 /** 취소 — 대기 중이면 바로 끝내고, 띄우는 중이면 끝내고 걷고, 도는 중이면 판의 다음 박동이 받아 하네스를 끊는다. */
 export async function cancelAgentJobFor(id: number, user: LivelyUser, d: AgentJobDeps): Promise<Record<string, unknown>> {
   const row = Number.isSafeInteger(id) && id > 0 ? await d.store.getAgentJob(id) : null;
-  if (!row || !canSeeJob(row, user)) throw new HttpError(404, "없는 작업입니다");
+  if (!row || !canSeeJob(row, user, await sharedSeatJobFor(row, user, d))) throw new HttpError(404, "없는 작업입니다");
   const own = row.requester === memberOf(user);
   if (isEnded(row.status)) return publicJob(row, { own });
   const asked = await d.store.requestCancelAgentJob(id);

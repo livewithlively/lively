@@ -247,15 +247,29 @@ export function memberRm(osUser: string, absPath: string): Promise<void> {
 }
 
 // 멤버 파일 → dest(res). cat 으로 스트리밍, dest 로 pipe(백프레셔 존중).
-export function memberReadTo(osUser: string, absPath: string, dest: Writable): Promise<void> {
+//  range(양끝 포함)가 오면 그 구간만 — 영상 미리보기의 HTTP Range(#5480, files/byte-range). 스크립트는 고정 리터럴, 값은 argv.
+export function memberReadTo(osUser: string, absPath: string, dest: Writable, range?: { start: number; end: number } | null): Promise<void> {
   return new Promise((resolve, reject) => {
-    const c = memberSpawn(osUser, ["cat", "--", absPath], ["ignore", "pipe", "pipe"]);
+    const argv = range
+      ? ["sh", "-c", 'tail -c +"$1" -- "$3" | head -c "$2"', "lively-range", String(Math.floor(range.start) + 1), String(Math.floor(range.end) - Math.floor(range.start) + 1), absPath]
+      : ["cat", "--", absPath];
+    const c = memberSpawn(osUser, argv, ["ignore", "pipe", "pipe"]);
     const err = collectErr(c);
     c.on("error", reject);
     if (!c.stdout) return reject(new Error("member read: no stdout"));
-    c.stdout.on("error", reject);
+    //  받는 쪽이 먼저 닫히면(내려받기 취소 · zip 실패) 읽기를 멈춘다 — pipe 는 풀기만 해서 `cat` 이 가득 찬 파이프에 영영 매달렸다(#6005).
+    //   우리 쪽 파이프를 닫고(cat 은 다음 쓰기에서 SIGPIPE) 프로세스도 끈다. 그렇게 끝난 건 실패가 아니다.
+    let outEnded = false, stopped = false;
+    c.stdout.on("end", () => { outEnded = true; });
+    dest.once("close", () => {
+      if (outEnded || c.exitCode !== null || c.signalCode !== null) return;
+      stopped = true;
+      c.stdout?.destroy();
+      c.kill();
+    });
+    c.stdout.on("error", (e) => { if (!stopped) reject(e); });
     c.stdout.pipe(dest);
-    c.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err.get() || `member read exit ${code}`))));
+    c.on("close", (code) => (code === 0 || stopped ? resolve() : reject(new Error(err.get() || `member read exit ${code}`))));
   });
 }
 
@@ -392,5 +406,32 @@ export function memberWriteSecretFile(osUser: string, absPath: string, data: str
     stdin.on("error", reject);
     stdin.end(data);
     c.on("close", (code) => (code === 0 ? resolve() : reject(new Error(err.get() || `member secret write exit ${code}`))));
+  });
+}
+
+/** 임시 비밀 스크립트(memberWriteTempSecret) — 시험이 진짜 셸로 돌려 본다(폴더 0700 · 파일 0600 · 실패하면 만든 폴더를 남기지 않는다). */
+export const MEMBER_TEMP_SECRET_SCRIPT = 'umask 077; d=$(mktemp -d "${TMPDIR:-/tmp}/lvly-job.XXXXXXXX") || exit 1; '
+  + 'if cat > "$d/boot"; then printf "%s" "$d/boot"; exit 0; fi; rm -f -- "$d/boot"; rmdir -- "$d"; exit 1';
+
+/**
+ * 비밀을 그 멤버만 여는 **새 임시 폴더**(mktemp -d — 0700 · 추측할 수 없는 이름) 안 파일(0600)에 두고 그 경로를 돌려준다(#5082 박스 위
+ *  작업 판의 부트 비밀). 경로를 부르는 쪽이 정하지 않는다 — 그 멤버가 폴더를 새로 만들므로 남이 미리 심어 둔 파일 · 링크에 쓸 일이 없다.
+ *  값은 stdin 이다(argv · 프로세스 목록에 안 남는다 — memberWriteSecretFile 과 같은 규약). 읽는 쪽이 파일과 폴더를 지운다.
+ */
+export function memberWriteTempSecret(osUser: string, data: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const c = memberSpawn(osUser, ["sh", "-c", MEMBER_TEMP_SECRET_SCRIPT], ["pipe", "pipe", "pipe"]);
+    const err = collectErr(c);
+    const out = collectText(c.stdout);
+    c.on("error", reject);
+    const stdin = c.stdin;
+    if (!stdin) return reject(new Error("member temp secret: no stdin"));
+    stdin.on("error", reject);
+    stdin.end(data);
+    c.on("close", (code) => {
+      const p = out.get().trim();
+      if (code === 0 && p.startsWith("/") && p.endsWith("/boot")) return resolve(p);
+      reject(new Error(err.get() || `member temp secret exit ${code}`));
+    });
   });
 }

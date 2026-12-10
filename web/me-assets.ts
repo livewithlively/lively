@@ -88,6 +88,82 @@ async function myAssetsSection(detail) {
         el('div', { style: 'display:flex; align-items:center; gap:10px; flex-wrap:wrap' },
           el('b', { style: 'font-size:13px; margin-right:auto', text: '라이블리 연결' }), seg), hint);
     };
+    // #5016 기록 범위 — 방식(작업 폴더에서만 | 어디서나)은 조직 관리자가 정하고, 이 컴퓨터는 **목록만** 덮어쓴다.
+    //  보이는 목록은 지금 방식이 쓰는 것 하나다(작업 폴더에서만 → 작업 폴더 · 어디서나 → 제외 폴더). 줄마다 출처를 붙인다:
+    //  조직 줄은 지울 수 없어 이 컴퓨터에서만 끄고 켜고, 이 컴퓨터 줄은 뺀다. 그 컴퓨터의 세션 시작 훅이 다음 세션에 받아 간다.
+    const scopeControl = (m: any) => {
+      let view: any = m.scope_pref || null;
+      const box = el('div', { class: 'tm-policy', style: 'margin:0 0 12px' });
+      if (!view) {
+        box.append(el('b', { style: 'font-size:13px', text: '기록 범위' }),
+          el('p', { class: 'admin-hint', style: 'margin:4px 0 0' }, ...uiText('조직 기록 범위를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.')));
+        return box;
+      }
+      const save = async (body: any, msg: string) => {
+        try {
+          const r: any = await api('/api/ui/me/local-scope', { method: 'POST', body: JSON.stringify({ machine_id: m.machine_id, ...body }) });
+          if (r && r.preference) view = r.preference;
+          paint();
+          toast(msg);
+          return true;
+        } catch (e: any) { toast((e && e.message) || '실패', true); return false; }
+      };
+      const input = el('input', { type: 'text', class: 'aud-inp', style: 'flex:1; min-width:0', placeholder: '예: /Users/me/work 또는 ~/work' }) as HTMLInputElement;
+      const add = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '추가' });
+      const body = el('div', {});
+      const paint = () => {
+        const anywhere = view.scope === 'anywhere';
+        const noun = anywhere ? '제외 폴더' : '작업 폴더';
+        const ops = anywhere ? { add: 'exclude_add', remove: 'exclude_remove' } : { add: 'add', remove: 'remove' };
+        const entries: any[] = ((view.entries || {})[anywhere ? 'exclude_roots' : 'work_roots']) || [];
+        const after = ' 그 컴퓨터에서 다음에 여는 AI부터 적용됩니다.';
+        const rows = entries.map((e: any) => {
+          const btn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm' });
+          let tag: any = null;
+          if (e.origin === 'org') {
+            tag = el('span', { class: 'pc-chip muted', text: e.on ? '조직' : '조직 · 이 컴퓨터에서 끔' });
+            btn.textContent = e.on ? '이 컴퓨터에서 끄기' : '켜기';
+            btn.setAttribute('aria-label', `${e.path} ${btn.textContent}`);
+            btn.addEventListener('click', () => {
+              void save({ [e.on ? ops.remove : ops.add]: [e.path] },
+                (e.on ? `조직 ${noun}를 이 컴퓨터에서 껐습니다.` : `조직 ${noun}를 이 컴퓨터에서 다시 켰습니다.`) + after);
+            });
+          } else {
+            btn.textContent = '빼기';
+            btn.setAttribute('aria-label', `${e.path} 빼기`);
+            btn.addEventListener('click', () => { void save({ [ops.remove]: [e.path] }, `${noun}에서 뺐습니다.` + after); });
+          }
+          return el('div', { style: `display:flex; align-items:center; gap:8px${e.on ? '' : '; opacity:0.55'}` },
+            el('code', { style: 'font-size:12px; overflow-wrap:anywhere; flex:1; min-width:0', text: e.path }), tag, btn);
+        });
+        const empty = anywhere
+          ? '제외 폴더가 없습니다 — 이 컴퓨터의 모든 폴더에서 라이블리가 연결됩니다. 그 컴퓨터의 AI에서 /lively-disconnect를 입력하거나 아래에 경로를 넣으면 제외됩니다.'
+          : '작업 폴더가 없습니다. 그 컴퓨터의 AI에서 /lively-connect를 입력하거나 아래에 경로를 넣으면 등록됩니다.';
+        const hintText = anywhere
+          ? '조직이 «어디서나» 방식을 씁니다 — 아래 제외 폴더 말고는 어느 폴더에서 연 AI든 라이블리에 연결됩니다. 방식은 관리자가 정하고, 이 컴퓨터에서는 목록만 바꿀 수 있습니다.'
+          : '조직이 «작업 폴더에서만» 방식을 씁니다 — 아래 작업 폴더와 라이블리 프로젝트 폴더에서 연 AI만 라이블리에 연결됩니다. 방식은 관리자가 정하고, 이 컴퓨터에서는 목록만 바꿀 수 있습니다.';
+        input.setAttribute('aria-label', `추가할 ${noun} 경로`);
+        add.onclick = async () => {
+          const v = input.value.trim();
+          if (!v) return;
+          if (await save({ [ops.add]: [v] }, `${noun}를 추가했습니다.` + after)) input.value = '';
+        };
+        input.onkeydown = (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); (add as HTMLButtonElement).click(); } };
+        body.replaceChildren(
+          el('div', { style: 'display:flex; align-items:center; gap:10px; flex-wrap:wrap' },
+            el('b', { style: 'font-size:13px; margin-right:auto', text: '기록 범위' }),
+            el('span', { class: 'pc-chip', text: (anywhere ? '어디서나' : '작업 폴더에서만') + ' · 조직 설정' })),
+          el('div', { class: 'tm-hint' }, ...uiText(hintText)),
+          el('div', { style: 'margin-top:8px' },
+            el('b', { style: 'font-size:12px', text: noun }),
+            el('div', { style: 'display:flex; flex-direction:column; gap:4px; margin-top:6px' },
+              ...(rows.length ? rows : [el('p', { class: 'admin-hint', style: 'margin:0' }, ...uiText(empty))])),
+            el('div', { style: 'display:flex; gap:6px; margin-top:6px' }, input, add)));
+      };
+      paint();
+      box.append(body);
+      return box;
+    };
     // 라이블리가 준 것 1건이 각 PC 에 어떻게 있는지 칩으로. 훅=중앙 디스패치(배선된 PC 전부 실행), 스킬=파일 설치 대조.
     const pcChips = (it: any, kind: string): { row: any; missing: boolean } => {
       let missing = false;
@@ -242,6 +318,7 @@ async function myAssetsSection(detail) {
         head.append(del);
         myLayer.append(head);
         myLayer.append(modeControl(m));
+        myLayer.append(scopeControl(m));
         const own = (m.assets || []).filter((a: any) => a.overlap === 'local-only');
         if (!own.length) { myLayer.append(el('p', { class: 'admin-hint' }, ...uiText('이 컴퓨터에 직접 만든 스킬·훅은 없습니다(라이블리 배포분만 있습니다).'))); continue; }
         const byKind: Record<string, any[]> = {};

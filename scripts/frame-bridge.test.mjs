@@ -163,7 +163,8 @@ const msg = (op, rest = {}) => ({ lv: "rv", op, ...rest });
   const e = V.indexOf("} else if (/\\.(md|markdown)$/i.test(p2)) {", s);
   assert.ok(s >= 0 && e > s, "시안 갈래를 못 찾았다");
   const page = V.slice(s, e);
-  ok(page.includes("htmlFrame(withScrollKeeper(txt),"), "25a 시안은 공용 렌더러 htmlFrame 으로 그린다(자르지 않는다 · #4523 보던 자리 스크립트를 붙여)");
+  //  #5869 — 프레임에 싣는 글은 옆 파일(상대경로 그림·css·js)을 끼워 넣은 것(page)이다. 받은 글(txt)을 자르지 않고 그 함수에 그대로 넘긴다.
+  ok(page.includes("htmlFrame(withScrollKeeper(page),") && page.includes("inlineHtmlAssets(txt, p2,"), "25a 시안은 공용 렌더러 htmlFrame 으로 그린다(자르지 않는다 · #4523 보던 자리 스크립트를 붙여 · #5869 옆 파일을 끼워 넣어)");
   ok(!page.includes("400_000") && !page.includes("sandbox: ''"), "25b 시안 갈래에 40만 자 절단과 sandbox='' 가 없다");
   ok(page.includes("attachFrameBridge(f, `${ctx.id}:${p2}`)"), "25c 프레임에 다리를 걸고 이름 공간은 프로젝트·경로다");
   ok(page.includes("unbridge();") && V.includes("let unbridge: () => void"), "25d 다른 파일을 펼 때 옛 다리를 뗀다");
@@ -171,6 +172,9 @@ const msg = (op, rest = {}) => ({ lv: "rv", op, ...rest });
   const FP = read("web/lib/file-preview.ts");
   ok(/sandbox: 'allow-scripts[^']*'/.test(FP) && !/sandbox: '[^']*allow-same-origin/.test(FP), "26a 공용 렌더러는 allow-scripts 만 주고 allow-same-origin 을 주지 않는다");
   ok(FP.includes("bridgeNs?: string") && FP.includes("attachFrameBridge(f, host.bridgeNs)"), "26b 공용 렌더러도 bridgeNs 를 받으면 같은 다리를 건다");
+  //  #4632 링크로 연 자료 보기(#/f · filepage)도 다리를 건다 — 이름 공간은 링크 자리(뿌리 + 경로)라 같은 파일이면 어디서 열어도 같고 다른 파일과 섞이지 않는다.
+  const PG = read("web/filepage.ts");
+  ok(/buildFilePreview\(\{[\s\S]*?bridgeNs: 'f:' \+ root \+ ':' \+ rel,[\s\S]*?\}\)/.test(PG), "26d 자료 보기(#/f)도 링크 자리를 이름 공간으로 다리를 건다");
   const FB = read("web/lib/frame-bridge.ts");
   ok(FB.includes("ev.source !== frame.contentWindow") && FB.includes("postMessage(reply, '*')"), "26c 이 프레임에서 온 메시지만 받고 답은 그 프레임 창으로만 간다");
 }

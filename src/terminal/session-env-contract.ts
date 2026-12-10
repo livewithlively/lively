@@ -192,6 +192,15 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "미보존이면 격리 중앙 박스의 위탁 세션만 자기 좌표를 잃는다.",
   },
   {
+    title: "세션 파일 크기 상한",
+    names: ["LIVELY_SESSION_MAX_FILE_GB"],
+    keep: "keep",
+    why:
+      "저장소 정책 session_max_file_gb(terminal/session-file-limit.ts). box-spawn 이 세션 표면에서 이 값으로 RLIMIT_FSIZE 의 " +
+      "soft·hard 를 함께 낮춘다 — 비-root 게이트웨이는 남의 uid 에 rlimit 을 걸 수 없어 그 멤버 uid 의 래퍼가 거는 자리다. " +
+      "권한을 좁히기만 하는 값이라 보존이 안전하고, 미보존이면 격리 세션에서만 상한이 조용히 빠진다(2026-12-02 단일 파일 65GB 사고의 방어선).",
+  },
+  {
     title: "브로커 설정",
     names: [
       "LIVELY_BROKER_SOCKET",
@@ -243,6 +252,15 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "하네스(opencode 의 OPENCODE_CONFIG_CONTENT — 값은 `{\"theme\":\"dark|light\"}` JSON). " +
       "미보존이면 격리 세션에서만 테마가 안 걸린다. " +
       "⚠ 하네스 테마 표(catalog.ts HARNESS_THEME)에 env 방식 하네스를 더하면 여기 함께 더한다(시험이 강제).",
+  },
+  {
+    title: "세션 컨테이너 전용 — 하네스 상태 DB 자리",
+    names: ["CODEX_SQLITE_HOME"],
+    keep: "never",
+    why:
+      "#5648 — 매니지드 세션 컨테이너 안에서만 싣는다(catalog.ts harnessStateEnvArgs · sessions.ts inside). 그 경로는 sudo 를 " +
+      "안 탄다. 셀프호스트 격리(sudo → box-spawn)에는 애초에 싣지 않는다 — 멤버 홈이 로컬 파일시스템이라 SQLite 잠금이 서고, " +
+      "codex 의 SQLite(기억·목표 포함)를 홈에 두는 종전 동작이 맞다.",
   },
   {
     title: "비격리 전용 — 보존 금지",

@@ -5,6 +5,7 @@
 //  import 방향: main → 각 탭 모듈(단방향). **역으로 어떤 모듈도 main 을 import 하지 않는다** — 그러면
 //   모듈 평가만으로 boot()·전역 리스너 등록이 재실행된다. 새 탭은 아래 route() 에 분기를 더해 붙인다.
 //  ⚠ 실행 순서가 계약이다: 아래 setUnauthorizedHandler 가 이 파일의 첫 실행문이어야 하고, boot() 는 맨 끝이다.
+import { classicHandoff, openRouteMsg } from './lib/open-route.js';
 import { $view, TOKEN_KEY, api, apiUrl, el, errorNote, hideGate, loadPeopleAvatars, logout, markSecretInput, navOn, personName, profileAvatar, showGate, state } from './core.js';
 import { claimLocalOwner } from './lib/local-owner.js';   // #2460 — 이 브라우저의 기억은 누구 것인가(사람 축)
 import { watchStaleShell } from './gen-watch.js';   // #1841 — 앱 창이 낡은 판을 영영 들고 있던 것
@@ -30,6 +31,8 @@ import { changePasswordModal, openMyProfileModal, renderSystem } from './admin.j
 import { endTour } from './tour.js';
 import { installGlobalUndo } from './undo.js';
 import { setUnauthorizedHandler } from './lib/net.js';
+import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';   // #5965 [허용] 뒤 돌아온 탭 — 로그인 없이 결과 한 장
+import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
 import { mountClassicCtx } from './classic-ctx.js';   // #3784 클래식 화면 우클릭 메뉴
@@ -45,8 +48,17 @@ import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitl
 //  종전 core.ts api() 안에 박혀 있던 부수효과(state.me 비우기 + 게이트)와 순서·문구까지 동일하다.
 setUnauthorizedHandler(() => {
   state.me = null;
-  showGate('세션이 만료되었습니다. 다시 로그인하세요.');
+  gateOrRelayLanding('세션이 만료되었습니다. 다시 로그인하세요.');
 });
+
+// #5965 — 외부 앱 [허용] 뒤 CP 중계가 돌려보낸 탭(`?slack=ok` · `?notion_error=…` 등)에 라이블리 로그인이 없으면
+//  게이트(→ CP 로그인)로 보내지 않고 결과 한 장만 보인다. 데스크톱 앱의 AI 브라우저가 그렇다 — 연결은 끝났는데
+//  «로그인하라» 가 남았다. 표지가 없으면 종전 게이트 그대로다(예외는 그 표지 하나에만 걸린다 — lib/relay-return.ts).
+function gateOrRelayLanding(message?: string): void {
+  const relay = relayReturnOf(location.search);
+  if (relay) { renderPublicRelayLanding(document, relay); return; }
+  showGate(message);
+}
 
 // ── 테마(#1683) — 로그인 게이트까지 포함해 문서 전체에 적용되므로 인증과 무관하게 여기서 배선한다. ──
 //  pre-paint(index.html)가 이미 첫 페인트 전에 data-theme 을 찍었고, 여기는 런타임 전환·다른 탭 동기화 담당.
@@ -97,8 +109,27 @@ const NAV_PAGE_TAB = {
 //  ⚠ 클래식 페이지는 그래도 살아 있다 — 새 셸이 ?embed=1 로 같은 index.html 을 iframe 에 실어 '앱'으로 띄운다.
 let uiV2Active = false;
 
+//  클래식 라우터가 그리는 첫 칸 — 아래 route() 의 `page === '…'` 갈래와 같아야 한다(scripts/open-route.test.mjs 가 대조한다).
+//   액자 안에서 이 밖의 주소로 가면 셸의 주소다 — 셸 탭으로 넘기고 액자는 보던 화면에 둔다(#5159, classicHandoff).
+const CLASSIC_PAGES: ReadonlySet<string> = new Set(['activate', 'categories', 'context', 'dashboard', 'domainmap', 'f', 'install', 'k', 'k-edit',
+  'knowledge', 'learn', 'liv', 'onboarding', 'projects', 'projects2', 'sessions', 'start', 'system', 'terminal', 'trash']);
+let lastClassicHash = '';
+const inShellFrame = (): boolean => { try { return document.body.classList.contains('embed') && window.parent !== window; } catch { return false; } };
+
 async function route() {
   if (uiV2Active) return;
+  //  #5159 — 액자 안에서 셸에만 있는 주소(#/sources/<id> 등)로 왔으면 셸이 그 탭을 열게 넘기고, 액자 주소는 보던 자리로 되돌린다.
+  //   이 갈림은 정리(투어 · 피크 · 모달 닫기 · body 레이아웃 표지)보다 **앞**이어야 한다 — 보던 화면을 건드리지 않고 그대로 둔다.
+  //   처음 실린 주소부터 모르는 주소면(되돌아갈 자리가 없다) 종전대로 아래 폴백이 그린다.
+  if (lastClassicHash && inShellFrame()) {
+    const fwd = classicHandoff(location.hash, CLASSIC_PAGES);
+    if (fwd) {
+      try { window.parent.postMessage(openRouteMsg(fwd), location.origin); } catch { /* 셸이 없으면 아래 replace 만 */ }
+      history.replaceState(null, '', lastClassicHash);
+      return;
+    }
+  }
+  lastClassicHash = location.hash || '#/dashboard';
   // #592 피크 패널 — 뒤/앞으로가기가 peek 파라미터만 바꾼 이동이면 패널이 스스로 개폐를 끝냈다(가드) —
   //  본문 전체 재렌더를 생략해 목록 스크롤·상태를 보존. 그 외 라우팅은 남은 피크를 정리(전체화면 이동·탭 전환 등).
   //  (#761) 투어 정리는 이 가드 '뒤'에서 — 피크 개폐만으로는 진행 중 둘러보기를 죽이지 않는다(본문도 그대로니까).
@@ -234,7 +265,7 @@ async function route() {
     } else if (page === 'projects2') {
       setActiveTab('projects2'); // 프로젝트(v2) — 맥락의 변화. 하위 탭(대시보드·탐색) 폐지: 상세(p·t) 외엔 보드 하나.
       // 상세(p=프로젝트, t=태스크)만 읽기 페이지 폭, 그 외(보드·스코프 딥링크 /l·/f·/none, 옛 worklog·browse URL)는 전부 풀스크린 보드.
-      //  스코프 딥링크(#541): /l/<id>·/f/<id>·/none 은 보드의 리스트/폴더/미분류 선택, /all 은 전체(#3870) — 새로고침·뒤로가기 복원.
+      //  스코프 딥링크(#541): /l/<id>·/f/<id>·/none 은 보드의 리스트/폴더/미분류 선택, /all 은 전체(#3870), /drafts 는 초안(#5522) — 새로고침·뒤로가기 복원.
       //  태스크 딥링크(#810): /t/<id> — 태스크·서브태스크 공통(부모를 경로에 안 넣는 평면 id). 전용 페이지가 없으므로
       //  소속 프로젝트 페이지 위에 태스크 모달로 뜬다(pjvRenderTaskRoute).
       const sub2 = segs[1] || 'dashboard';
@@ -247,6 +278,9 @@ async function route() {
         else if (sub2 === 'f' && segs[2]) scopeKey = 'F' + segs[2];
         else if (sub2 === 'none') scopeKey = '__none__';
         else if (sub2 === 'all') scopeKey = '__all__';   // #3870 — 셸 사이드바 「전체」. 스코프 없는 주소(#/projects2)는 보던 스코프를 이어 간다.
+        else if (sub2 === 'drafts') scopeKey = '__drafts__';
+        else if (sub2 === 'invited') scopeKey = '__invited__';   // #5630 — 셸 사이드바 「초대받은」
+        else if (sub2 === 'mine') scopeKey = '__mine__';         // #5630 — 셸 사이드바 「내가 만든」   // #5522 — 셸 사이드바 「초안」. 나와 초대한 사람만 보는 초안 프로젝트만.
         await renderProjectsV2(view, 'dashboard', params, scopeKey);
       }
     } else if (page === 'system') {
@@ -286,13 +320,15 @@ async function boot() {
     showGate('서버에 연결하지 못했습니다 — ' + e.message);
     return;
   }
-  if (!state.me || !state.me.userId) { showGate(); return; }
+  if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }
   //  ★ #2460 — 이 브라우저에 남은 기억이 **누구 것인가**. 로그아웃은 토큰만 지우므로(core.ts logout),
   //   같은 브라우저에서 계정이 바뀌면 앞사람의 열린 창·세션 이름 캐시가 그대로 사이드바에 섰다.
   //   주인이 바뀌었으면 겉모습(테마·글꼴·폭)만 남기고 비운 뒤 **새로고침**한다 — 워크스페이스별 키는
   //   모듈이 실릴 때 한 번 계산되므로(net.ts wsKey), 지우기만 하고 그대로 가면 옛 키로 이번 판을 마저 돈다.
   if (claimLocalOwner(String(state.me.userId))) { location.reload(); return; }
   hideGate();
+  //  #5141 — 화면 영어 보기. 셸을 고르기 전에 건다: 새 셸 · 클래식 · 액자(embed) 어느 판이든 같은 스위치(lv:screen-lang)를 따른다.
+  initScreenLang();
   // ── 화면 셸 선택(#1719) ──
   //  ?embed=1 : 새 셸이 클래식 페이지를 iframe 에 '앱'으로 실을 때. 클래식 셸을 그대로 쓰되 크롬(상단바·탭·배너·푸터)만
   //             body.embed 로 걷는다(40-v2.css). 임베드는 항상 클래식이다(안 그러면 셸 안에 셸이 뜬다).

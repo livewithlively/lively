@@ -28,7 +28,7 @@
 //   ai-accounts·sessions 까지 부르면 안 볼 수도 있는 화면 때문에 창이 늦게 뜨고, 그러면 '잠깐 들르는 창'이
 //   아니게 된다.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, el, errorNote, logout, markShellSwitch, personName, profileAvatar, setUiModeOverride, state, sv, toast, uiText } from '../core.js';
+import { api, closeOverlay, el, errorNote, featureOn, logout, markShellSwitch, openOverlay, personName, profileAvatar, setUiModeOverride, state, sv, toast, uiText } from '../core.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { field, skeleton } from '../ui-primitives.js';
 import { listSessionApps, type SessionApp } from './app-session.js';   // #4769 [알림] 의 앱 줄 — 알림을 보내는 앱마다 on/off
@@ -42,6 +42,8 @@ import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] �
 //  #2199 — [고급 설정]은 설정 화면의 정보구조(그룹 · 섹션 · 권한 숨김)를 **그쪽 표 그대로** 읽는다(사본 없음).
 import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
 import { loadAdmin } from '../admin-rerender.js';
+import { computerPane } from './me-computer.js';   // #5965 «내 컴퓨터» — 내 컴퓨터 목록(웹 · 앱) + 이 PC 설정(앱)
+import { fetchUsage, usagePane } from './me-usage.js';   // #5965 «사용량» — app.lvly.io/usage 를 설정 창으로
 
 export interface MeModalOpts {
   /** 저장으로 이름·프사가 바뀌었다 — 사이드바(와 부른 쪽)가 다시 그리도록. */
@@ -50,7 +52,7 @@ export interface MeModalOpts {
   tab?: SecKey;
 }
 
-type SecKey = 'profile' | 'account' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'advanced';
+type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'computer' | 'advanced';
 interface Sec { key: SecKey; label: string; icon: string[] }
 
 // 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 그 너머로 가는 문이다
@@ -80,7 +82,26 @@ const SECS: Sec[] = [
   { key: 'advanced', label: '고급 설정', icon: ['M20.5 5h-6', 'M10.5 5h-7', 'M20.5 12h-8', 'M8.5 12h-5', 'M20.5 19h-4', 'M12.5 19h-9', 'M14.5 3v4', 'M8.5 10v4', 'M16.5 17v4'] },
 ];
 
+//  ④ 내 컴퓨터(#5965) — 이 계정으로 연결한 컴퓨터 목록(웹에서도 — 원준 2026-12-09 «가능해도 되지 않을까») + 앱 안에서는 이 PC 설정.
+//   '나' 도 '내 AI' 도 아닌 **기기**의 것이라 그 둘 뒤, 고급 설정(그 너머로 가는 문) 앞에 둔다. 종전 이름은 «이 컴퓨터»(앱에서만).
+const COMPUTER_SEC: Sec = { key: 'computer', label: '내 컴퓨터', icon: ['M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16'] };
+//  ⑤ 사용량(#5965) — 계정 한도. 계정 · 보안 바로 아래(내 계정에 걸린 것). 매니지드에서만(셀프호스트는 계정 서버가 없다).
+const USAGE_SEC: Sec = { key: 'usage', label: '사용량', icon: ['M3.5 3.5v17h17', 'M7.5 15l4-4 3 3 5-6'] };
+const managed = (): boolean => !!(state.me as { workspace?: { hub_url?: string | null } } | null)?.workspace?.hub_url;
+/** 지금 그릴 목록 — 내 컴퓨터는 늘, 사용량은 매니지드에서만. */
+function secList(): Sec[] {
+  const out: Sec[] = [];
+  for (const s of SECS) {
+    if (s.key === 'advanced') out.push(COMPUTER_SEC);
+    out.push(s);
+    if (s.key === 'account' && managed()) out.push(USAGE_SEC);
+  }
+  return out;
+}
+
 let openBack: HTMLElement | null = null;   // 열려 있는 창 — 두 번 눌러 두 장이 겹치지 않게
+/** 열려 있는 창의 «이 항목 펴기» — 창이 떠 있는 채로 다른 항목을 지목받으면(앱 메뉴의 «이 컴퓨터 설정…») 그 항목으로 옮긴다. */
+let showOpen: ((k: SecKey) => void) | null = null;
 
 function ic(paths: string[], cls: string): SVGElement {
   return sv('svg', { viewBox: '0 0 24 24', class: cls, 'aria-hidden': 'true' }, ...paths.map((d) => sv('path', { d })));
@@ -88,8 +109,10 @@ function ic(paths: string[], cls: string): SVGElement {
 
 /** 내 프로필 · 환경설정 창을 연다. 이미 열려 있으면 그 창을 그대로 둔다. */
 export function openMeModal(opts: MeModalOpts = {}): void {
-  if (openBack) return;
-  let cur: SecKey = opts.tab || 'profile';
+  if (openBack) { if (opts.tab && showOpen) showOpen(opts.tab); return; }
+  const secs = secList();
+  //  없는 항목을 지목받으면(브라우저에서 «이 컴퓨터») 첫 항목으로 — 빈 창을 띄우지 않는다.
+  let cur: SecKey = opts.tab && secs.some((x) => x.key === opts.tab) ? opts.tab : 'profile';
   // 창을 닫으면 키보드 초점은 **부른 자리**로 돌아가야 한다(안 그러면 <body> 로 떨어져 Tab 이 화면 맨 앞부터 다시 돈다).
   const opener = document.activeElement as HTMLElement | null;
 
@@ -97,8 +120,8 @@ export function openMeModal(opts: MeModalOpts = {}): void {
   const panel = el('section', { class: 'v2me', role: 'dialog', 'aria-modal': 'true', 'aria-label': '내 프로필 · 환경설정' });
   const close = (): void => {
     if (!openBack) return;
-    openBack = null;
-    back.remove();
+    openBack = null; showOpen = null;
+    closeOverlay(back);
     document.removeEventListener('keydown', onKey, true);
     if (opener && document.contains(opener)) opener.focus();
   };
@@ -146,7 +169,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     if (first) { lazy.delete(k); first(); }
     contEl.scrollTop = 0;
   };
-  SECS.forEach((s) => {
+  secs.forEach((s) => {
     const b = el('button', { class: 'v2me-nav-b', type: 'button', onclick: () => show(s.key) },
       ic(s.icon, 'v2me-nav-ic'), el('span', { text: s.label }));
     navBtns.set(s.key, b);
@@ -157,8 +180,11 @@ export function openMeModal(opts: MeModalOpts = {}): void {
       ic(['M14.5 8V5.5a1.5 1.5 0 0 0-1.5-1.5H6a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6 20h7a1.5 1.5 0 0 0 1.5-1.5V16', 'M10 12h10', 'M17.2 9.2 20 12l-2.8 2.8'], 'v2me-nav-ic'),
       el('span', { text: '로그아웃' })));
 
+  //  #5965 — 사용량이 한도를 넘었으면 사이드바의 «사용량» 옆에 빨간 점. 앱이 곧장 워크스페이스로 들어가 계정 홈의 경고를 못 보는 자리를 메운다.
+  if (navBtns.has('usage')) void fetchUsage().then((u) => { if (u && u.status === 'over') navBtns.get('usage')?.append(el('span', { class: 'v2me-nav-dot', 'aria-label': '한도 넘음' })); }).catch(() => { /* 칸이 말한다 */ });
   panel.append(head, el('div', { class: 'v2me-body' }, navEl, contEl));
   back.append(panel);
+  openOverlay(back);
   document.body.append(back);
   openBack = back;
   // 초점을 창 안으로 — 첫 항목(프로필)에 둔다. 키보드만 쓰는 사람이 Tab 한 번에 목록을 훑을 수 있는 자리다.
@@ -178,15 +204,18 @@ export function openMeModal(opts: MeModalOpts = {}): void {
 
     const saved = (): void => { paintHead(); opts.onSaved?.(); };
     panes.set('profile', profilePane(data, saved));
-    panes.set('account', accountPane(data, logins));
+    panes.set('account', accountPane(data, logins, close));
     panes.set('look', lookPane(close));
     panes.set('notify', notifyPane());
     const acct = aiAccountPane();  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
     const auto = autoPane({ close, pane });  panes.set('auto', auto.node); lazy.set('auto', auto.init);
+    { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 목록 · 앱 상태를 묻는 일은 처음 펼 때
+    if (secs.includes(USAGE_SEC)) { const us = usagePane(pane); panes.set('usage', us.node); lazy.set('usage', us.init); }
     const adv = advancedPane(close); panes.set('advanced', adv.node); lazy.set('advanced', adv.init);   // #2199 — 권한 데이터를 더 부르므로 처음 펼 때
     contEl.replaceChildren(...panes.values());
     show(cur);
+    showOpen = (k) => { if (panes.has(k)) show(k); };
   })();
 }
 
@@ -379,7 +408,7 @@ function aiPane(data: any, liv: any): HTMLElement {
 function aiAccountPane(): { node: HTMLElement; init: () => void } {
   const host = el('div');
   const node = pane('AI 계정 연결',
-    'AI 세션과 자동 작업에 사용할 AI 계정을 연결합니다. AI 세션에서 로그인 오류가 나면 여기서 다시 로그인하세요.',
+    'AI 세션과 수집·증류에 사용할 AI 계정을 연결합니다. AI 세션에서 로그인 오류가 나면 여기서 다시 로그인하세요.',
     host);
   node.classList.add('v2me-pane-wide');   // 계정 행은 [이름 · 배지 · 버튼] 한 줄이라 520px 에선 버튼이 접힌다
   return { node, init: () => host.replaceChildren(myAiAccountsGrid()) };
@@ -465,7 +494,7 @@ function lookPane(close: () => void): HTMLElement {
 }
 
 // ── ⑥ 계정 · 보안 — 어떻게 들어오는가. 프로필(누구로 보이는가)과 축이 달라 따로 둔다. ──
-function accountPane(data: any, logins: any): HTMLElement {
+function accountPane(data: any, logins: any, close: () => void): HTMLElement {
   const kids: any[] = [];
   //  이메일(로그인 아이디)은 [프로필]에서 옮겨 왔다(원준 2026-09-28) — '어떻게 들어오나'의 일부다.
   if (data.email) {
@@ -477,6 +506,10 @@ function accountPane(data: any, logins: any): HTMLElement {
       el('p', { class: 'prof-hint', style: 'margin:0' }, ...uiText('현재 비밀번호를 확인한 뒤 새 비밀번호로 변경합니다.')))));
   }
   if (logins && logins.oidcAvailable) kids.push(field('회사 계정 로그인', companyLoginRow(logins)));
+  //  사이트 로그인(#5918) — 값과 설정은 [암호 관리] 앱 한 곳에 있다. 이 창은 그리로 잇기만 한다(사본을 두지 않는다).
+  //   암호 관리가 켜진 워크스페이스에서만 선다(featureOn('vault') — 기본 꺼짐).
+  if (featureOn('vault')) kids.push(el('div', { class: 'v2me-more-k', text: '사이트 로그인' }),
+    moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 2단계 인증) · 이 컴퓨터 연결', close));
   kids.push(selfUpdateField());
   //  [AI 계정 연결]은 이 창의 화면이 됐다(#1898) — 더는 밖으로 내보내지 않는다.
   //  [내 스킬 · 훅]으로 건너가던 '더 자세한 설정' 줄도 뺐다(원준 지시 2026-08-27): 이 칸은
@@ -794,7 +827,7 @@ function accountDeleteModal(): void {
       }
       // 계정이 사라졌으므로 이 화면에 더 머물 이유가 없다 — 곧바로 내보낸다.
       bodyEl.replaceChildren(el('p', { class: 'admin-hint', text: '탈퇴했습니다. 로그아웃합니다.' }));
-      setTimeout(() => logout(), 1200);
+      setTimeout(() => logout(undefined, { accountGone: true }), 1200);
     });
     bodyEl.replaceChildren(form);
   })();

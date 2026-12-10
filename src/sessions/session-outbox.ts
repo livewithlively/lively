@@ -40,9 +40,10 @@
 import path from "node:path";
 import { itemsPool } from "../db/client.js";
 import { firstPromptStep, acceptTrustDialog, dismissUpdatePrompt, UPDATE_ESC_MAX } from "../terminal/session-first-prompt.js";   // #3949 — 신뢰 대화상자는 읽고 누른다(첫 지시와 같은 함수) · #4135 후속 — codex 업데이트 창은 Escape
-import { codexChatMode } from "../terminal/codex-chat-mode.js";
+import { codexChatMode, CODEX_STAMP_UNREAD } from "../terminal/codex-chat-mode.js";
 import { confirmRuntimeSwitch } from "../terminal/runtime-switch-confirm.js";   // #4772 — 전환 확인창을 눌러 준다
 import { harnessIo } from "../terminal/harness-io/adapter.js";
+import { codexComposerState, CODEX_DRAFT_REFUSAL, CODEX_NOT_READY_REFUSAL } from "../terminal/harness-io/codex.js";   // #5332 — codex 설정 명령은 빈 입력칸에만
 import { locateTranscript, ownerHomes } from "../terminal/harness-io/locate.js";
 import { localTranscriptFs, transcriptFsFor, type TranscriptFs } from "../terminal/harness-io/transcript-fs.js";
 import { sessionOsUser } from "../terminal/profiles.js";
@@ -101,6 +102,8 @@ export const ECHO_SCAN_BYTES = 4 * 1024 * 1024;
  *  창(ECHO_WINDOW_MS)은 같으니 중계에서도 확인 기회가 여러 번 있고, 자라지 않은 파일은 아예 안 읽는다(아래 waitEcho). */
 export const ECHO_POLL_LOCAL_MS = 700;
 export const ECHO_POLL_RELAY_MS = 2_000;
+/** #5835 — 에코를 기다리는 동안 «사람이 취소했나»(행이 아직 있나)를 묻는 최소 간격. PK 조회 하나다. */
+export const CANCEL_ASK_MS = 1_000;
 
 /** 준비 판정의 결말(#2154 ②) — 종전엔 gone 하나가 '확답으로 죽음'과 '못 닿음'을 겸했다. 그게 유실의 통로였다. */
 export type ReadyVerdict = "ready" | "not-ready" | "gone" | "unknown";
@@ -146,11 +149,13 @@ export function deliveryTransport(harness: string, stamp?: string, env: NodeJS.P
 
 /** 그 세션의 모드 표식을 읽는다(#4135). 못 읽으면 undefined — codex 축이 «표식 없음» 규칙으로 읽는다. */
 async function sessionRuntimeStampSafe(sessionId: string): Promise<string | undefined> {
+  //  #5332 — 못 읽었으면(세션 없음·중계 끊김) app-server 로 짐작하지 않는다(codex-chat-mode CODEX_STAMP_UNREAD 머리말) —
+  //   아래 send-keys 갈래는 화면이 준비됐을 때만 친다. 안 적혔을 때(표식 이전 세션)만 undefined 다.
+  const { getOptStrict } = await import("../terminal/tmux-exec.js");
   try {
-    const { getOpt } = await import("../terminal/tmux-exec.js");
-    const v = String((await getOpt(sessionId, "@box_runtime")) || "").trim();
+    const v = String((await getOptStrict(sessionId, "@box_runtime")) || "").trim();
     return v || undefined;
-  } catch { return undefined; }
+  } catch { return CODEX_STAMP_UNREAD; }
 }
 
 /** 못 닿는 동안의 재시도 간격 — 입력창 대기(초 단위)와 달리 **분 단위** 사건이다(노드 재기동·사람의 복원). */
@@ -323,6 +328,43 @@ export async function discardOutbox(sessionId: string, id: number): Promise<bool
   return (r.rowCount ?? 0) > 0;
 }
 
+// ── 사람의 취소(#5835) ───────────────────────────────────────────────────────────
+//  신고(상민님 2026-11-30): 대화창에서 보낸 말을 Esc 로 거두려 해도 «잘 안 먹고», 터미널로 넘어간 뒤 Esc 를 누르면 «다시 자동 send 가 돼서
+//   Esc 를 3~4번 눌러야 멈춘다». 종전엔 [지우기](discardOutbox)가 대기(queued)·끝난 행만 지웠다 — 배달자가 이미 집은 행(sending: 입력창을
+//   기다리는 중 · 치는 중 · 에코를 기다리며 입력칸을 지키는 중)은 사람이 멈출 길이 없었고, 화면의 Esc 는 pane 에 Escape 키 하나만 보냈다.
+//  규칙: **사람이 명시로 취소한 지시는 그 뒤로 아무것도 더 하지 않는다.** 취소 = 그 행을 지운다(queued·sending). 배달자는 ① 치기 직전
+//   ② Enter 를 더 누르기 직전 ③ 에코를 기다리는 박자마다 «내 행이 아직 있나» 를 보고, 없으면 그 자리에서 손을 뗀다(rowCancelled).
+//   이미 친 글·이미 제출된 턴을 되돌리지는 않는다 — 그건 부른 쪽이 Escape 를 보낸다(화면의 멈춤 · 사람이 터미널에서 누른 Esc).
+//  typedRows — 이 프로세스의 배달자가 **치기를 시작한** 행(글이 입력칸에 닿았을 수 있다). 취소한 쪽이 «돌려줄 글인가 · Escape 가 필요한가» 를
+//   이걸로 가른다. 메모리뿐이라 다른 프로세스(롤 교대 중)의 배달은 모른다 — 그때는 «안 쳤다» 로 답하고, 그 배달자는 다음 박자에 행이 없는 것을 보고 멈춘다.
+const typedRows = new Set<number>();
+export interface CancelledRow { id: number; text: string; typed: boolean }
+/**
+ * 이 세션의 아직 안 끝난 사람 말(queued·sending)을 취소한다 — 지운 행을 돌려준다.
+ *  · ids — 그 행들만(화면이 자기가 그린 대기 말풍선만 거둔다). 없으면 그 세션의 전부.
+ *  · typedOnly — **이미 치기 시작한 행만**. 터미널에서 누른 Esc 가 쓴다: 그 Esc 는 입력칸의 글·방금 제출된 턴을 향한 것이다 —
+ *    아직 입력창을 기다리는 지시(로그인 화면에서 메뉴를 닫으려 누른 Esc)까지 지우면 사람의 말을 잃는다.
+ *  control(설정 명령)은 건드리지 않는다 — 부른 쪽(POST …/runtime)이 그 결말을 기다린다.
+ */
+export async function cancelOutbox(sessionId: string, opts: { ids?: number[]; typedOnly?: boolean } = {}): Promise<CancelledRow[]> {
+  let ids = opts.ids?.filter((n) => Number.isFinite(n) && n > 0) ?? null;
+  if (opts.typedOnly) ids = (ids ?? [...typedRows]).filter((n) => typedRows.has(n));
+  if (ids && !ids.length) return [];
+  const r = await itemsPool.query(
+    `DELETE FROM org_session_outbox
+      WHERE session_id=$1 AND kind='prompt' AND status IN ('queued','sending') AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))
+      RETURNING id, text`,
+    [sessionId, ids]);
+  const rows = (r.rows as Array<{ id: unknown; text: unknown }>).map((x) => ({ id: Number(x.id), text: String(x.text ?? ""), typed: typedRows.has(Number(x.id)) }));
+  if (rows.length) logger.info({ sessionId, rows: rows.map((x) => ({ id: x.id, typed: x.typed })), typedOnly: !!opts.typedOnly }, "outbox: 사람이 취소했다(#5835)");
+  return rows;
+}
+/** 배달 중인 내 행이 사라졌나(사람이 취소했다 — cancelOutbox · [지우기]). 조회 실패는 «있다» 로 본다(모른다고 사람의 지시를 버리지 않는다). */
+async function rowCancelled(id: number): Promise<boolean> {
+  const r = await itemsPool.query(`SELECT 1 FROM org_session_outbox WHERE id=$1`, [id]);
+  return (r.rowCount ?? 0) === 0;
+}
+
 function rowToOutbox(r: Record<string, any>): OutboxRow {
   return {
     id: Number(r.id), session_id: String(r.session_id), seq: Number(r.seq), text: String(r.text),
@@ -410,7 +452,7 @@ async function deliverLoop(sessionId: string): Promise<void> {
     //   이 세션의 대화에 도달할 수 없다.
     //  이 폴백의 의도는 원래 "로그인 전이라 서버를 못 여는 경우에도 지시가 큐에 남는다"(sessions.ts)인데,
     //  나르는 수단이 send-keys 하나뿐이라 그 의도가 성립한 적이 없다. 수단을 하나 더 준다.
-    //  ⚠ control(설정 슬래시 명령)은 여기 올 수 없다 — codex 는 runtimeCmd 가 없어 /runtime 이 409 로 막는다.
+    //  ⚠ control(설정 슬래시 명령)은 이 통로로 보내지 않는다 — 아래 분기에서 마감한다(#5332).
     // 갈린 **결과**를 한 줄 남긴다 — 나중에 "이 지시가 왜 저쪽으로 갔나"를 묻게 될 자리다(#2169).
     //  ⚠ 이 로그가 없어서 codex 배달은 **성공 시 무음**이었다: 세션이 열려도 `docker logs` 에 아무것도
     //   안 뜨고, 어디로 갔는지는 DB 를 읽어 추론해야 했다(실측 2026-08-27 — 그 경로를 쓴 내가 몰랐다).
@@ -423,6 +465,12 @@ async function deliverLoop(sessionId: string): Promise<void> {
     const transport = deliveryTransport(harness, stamp);
     logger.info({ sessionId, seq: row.seq, harness, transport }, "outbox: 전송수단");
     if (transport === "codex-chat") {
+      //  #5332 — 설정 명령(control)은 대화 모드(app-server) codex 에 보낼 수 없다: 그 통로는 **모델에게 보내는 말**이라
+      //   `/model …` 이 사람의 메시지로 나간다. 라우트가 409 로 이 문장을 그대로 사람에게 보인다.
+      if (row.kind === "control") { await mark(row.id, "failed", "대화 모드로 연 Codex 세션은 여기서 모델·추론강도를 바꿀 수 없어요 — 터미널로 넘긴 뒤 다시 골라 주세요"); continue; }
+      //  #5835 — 그새 사람이 거뒀으면 보내지 않는다(화면은 그 글을 입력칸에 돌려줬다 — 보내면 같은 말이 두 번 간다). 이 통로는 보내는
+      //   순간 끝이라 «치는 중» 이 없다 — 보내기 직전 한 번만 본다.
+      if (await rowCancelled(row.id).catch(() => false)) { logger.info({ sessionId, seq: row.seq, typed: false }, "outbox: 취소된 지시에서 손을 뗐다(#5835)"); continue; }
       if (await deliverViaCodexChat(sessionId, st, row, settleStall)) return;
       continue;
     }
@@ -438,32 +486,60 @@ async function deliverLoop(sessionId: string): Promise<void> {
       continue;
     }
 
+    //  #5332 — codex 설정 명령은 입력칸이 **비었다고 확인될 때만** 넣는다(codex.ts codexComposerState 머리말 — 치던 글이 있으면
+    //   명령이 그 뒤에 붙어 한 메시지로 나가고, 치워 둘 키는 없다). 못 넣으면 그 까닭을 그대로 마감한다(라우트가 409 로 보인다).
+    if (row.kind === "control" && harness === "codex") {
+      const seen = await exec.peek();
+      const comp = seen.ok ? codexComposerState(seen.pane) : "unknown";
+      if (comp !== "empty") {
+        logger.info({ sessionId, seq: row.seq, comp }, "outbox: codex 설정 명령을 넣지 않음(입력칸이 비어 있지 않다)");
+        await mark(row.id, "failed", comp === "draft" ? CODEX_DRAFT_REFUSAL : CODEX_NOT_READY_REFUSAL);
+        continue;
+      }
+    }
+
     // 준비 확인됨 — 보낸다. 여기서부터는 **재전송하지 않는다**(중복 위험 — 파일 머리말).
     //  #4851 — 치기 **직전**의 시각을 이 행의 에코 하한으로 잡는다(그 앞에 적힌 같은 말은 이 행의 짝이 아니다). 두 창이 같은 기억을 쓴다.
     const watch = echoWatch(Date.now());
-    const sent = await sendReadyRow(row, harness, exec, (oneLine, tick, windowMs) => waitEcho(sessionId, st, oneLine, watch, windowMs ?? ECHO_WINDOW_MS, tick), undefined, () => emitTypedNotice(sessionId, row));
-    if (sent.kind === "stall") {
-      if (await settleStall(sent.verdict)) return;
-      continue;
-    }
-    //  #4772 — 모델·추론강도 전환(control)은 Claude Code 2.1.29x+ 에서 확인창을 띄운다(캐시 따뜻할 때). 제출만 하면
-    //   «안 바뀐» 채로 남고 치워 둔 초안이 창 뒤에 숨는다. 다음 행을 넣기 **전에** 이 창을 눌러 준다 — 안 누르면
-    //   두 번째 명령(/effort)이 첫 창에 타이핑돼 버린다. 같은 exec(게이트웨이·호스트 공용)으로 화면을 읽고 Enter.
-    if (row.kind === "control" && harness === "claude" && sent.status !== "failed") {
-      await confirmRuntimeSwitch(exec, { sleep }).catch((e) => logger.warn({ err: e, sessionId }, "outbox: 전환 확인창 처리 실패(비치명)"));
-    }
-    if (sent.extraEnters) logger.info({ sessionId, seq: row.seq, extraEnters: sent.extraEnters, status: sent.status }, "outbox: 입력칸에 남은 지시에 Enter 를 더 눌렀다(#4818 제출 확인)");
-    await mark(row.id, sent.status, sent.error);
+    //  #5835 — 사람이 그새 이 지시를 취소했으면(행이 지워졌다) 치지 않고, 친 뒤에 취소하면 Enter 를 더 누르지도 에코를 더 기다리지도 않는다.
+    //  typedRows 는 이 행이 «sending» 을 떠날 때까지(아래 결말을 새긴 뒤) 든다 — 그 사이의 취소가 «안 친 말» 로 답하면 화면이 이미
+    //   들어간 글을 입력칸에 또 돌려준다(격리 리뷰).
+    try {
+      const sent = await sendReadyRow(row, harness, exec, (oneLine, tick, windowMs) => waitEcho(sessionId, st, oneLine, watch, windowMs ?? ECHO_WINDOW_MS, tick), undefined, () => emitTypedNotice(sessionId, row),
+        { cancelled: () => rowCancelled(row.id), typing: () => { typedRows.add(row.id); } });
+      if (sent.kind === "cancelled") {
+        logger.info({ sessionId, seq: row.seq, typed: sent.typed }, "outbox: 취소된 지시에서 손을 뗐다(#5835)");
+        continue;
+      }
+      if (sent.kind === "stall") {
+        if (await settleStall(sent.verdict)) return;
+        continue;
+      }
+      //  #4772 — 모델·추론강도 전환(control)은 Claude Code 2.1.29x+ 에서 확인창을 띄운다(캐시 따뜻할 때). 제출만 하면
+      //   «안 바뀐» 채로 남고 치워 둔 초안이 창 뒤에 숨는다. 다음 행을 넣기 **전에** 이 창을 눌러 준다 — 안 누르면
+      //   두 번째 명령(/effort)이 첫 창에 타이핑돼 버린다. 같은 exec(게이트웨이·호스트 공용)으로 화면을 읽고 Enter.
+      if (row.kind === "control" && harness === "claude" && sent.status !== "failed") {
+        await confirmRuntimeSwitch(exec, { sleep }).catch((e) => logger.warn({ err: e, sessionId }, "outbox: 전환 확인창 처리 실패(비치명)"));
+      }
+      if (sent.extraEnters) logger.info({ sessionId, seq: row.seq, extraEnters: sent.extraEnters, status: sent.status }, "outbox: 입력칸에 남은 지시에 Enter 를 더 눌렀다(#4818 제출 확인)");
+      if (sent.returned) logger.info({ sessionId, seq: row.seq }, "outbox: 사람이 끊어 입력칸에 되돌아온 지시 — 다시 누르지 않고 미확인으로 마감(#5835)");
+      await mark(row.id, sent.status, sent.error);
+    } finally { typedRows.delete(row.id); }
   }
 }
 
 /** 준비가 확인된 한 행의 결말 — 배달 루프가 새긴다(`stall` 은 settleStall · 나머지는 그 상태로 mark). */
 export type SendOutcome =
   | { kind: "stall"; verdict: "gone" | "unknown" }
-  | { kind: "mark"; status: "delivered" | "sent" | "failed"; error?: string; extraEnters?: number };
+  /** returned(#5835) — 사람이 끊어 입력칸에 되돌아온 글이라 더 누르지 않고 마감했다(submit-check halted "returned"). */
+  | { kind: "mark"; status: "delivered" | "sent" | "failed"; error?: string; extraEnters?: number; returned?: true }
+  /** #5835 — 사람이 취소했다(행이 지워졌다). 새길 행이 없다. typed = 글이 이미 입력칸에 닿았나. */
+  | { kind: "cancelled"; typed: boolean };
 
 /** 한 창 동안 에코를 기다린다 — 창 길이는 sendReadyRow 가 정한다(첫 창 ECHO_WINDOW_MS · 늦은 창 ECHO_LATE_WINDOW_MS). tick = 제출 지킴이 박자. */
-export type EchoWait = (oneLine: string, tick?: () => Promise<void>, windowMs?: number) => Promise<"confirmed" | "timeout" | "unreadable">;
+/** tick 이 "stop" 을 돌려주면 창을 다 채우지 않고 돌아간다(#5835 — 사람이 그 지시를 거뒀다. 더 기다릴 에코가 없다). */
+export type EchoTick = () => Promise<void | "stop">;
+export type EchoWait = (oneLine: string, tick?: EchoTick, windowMs?: number) => Promise<"confirmed" | "timeout" | "unreadable">;
 
 /**
  * (순수, #4851) 기록에 친 글이 안 남을 수 있는 말 — 빗금 명령 — 이 **입력칸을 떠났나**. 지킴이의 마지막 관측(InputHold)으로 판단한다.
@@ -509,7 +585,11 @@ export function slashCommandLeftInput(text: string, last: InputHold | null): boo
  *   그동안 화면은 입력칸에 그 말이 그대로 남은 터미널을 보였다(매니지드 실측 2026-10-16 · 1b1b093e).
  *   쳤는지 모르는 갈래(echo-only)·설정 명령(control)·못 친 갈래에선 부르지 않는다.
  *   ⚠ 배달의 확정은 여전히 에코다 — 이 알림으로 delivered 를 매기지 않는다(Enter 가 줄바꿈으로 먹힌 판이 있다).
- *   시계(clock) 뒤 마지막 인자다 — #4818 의 시험이 넷째·다섯째 자리를 쓴다.
+ *   시계(clock) 뒤 인자다 — #4818 의 시험이 넷째·다섯째 자리를 쓴다.
+ *
+ *  opts(#5835) — cancelled: 사람이 이 지시를 취소했나(배달 루프는 «내 행이 지워졌나» 를 준다). 치기 직전·Enter 를 더 누르기 직전·에코 박자마다
+ *   묻고, 참이면 `cancelled` 로 돌아간다(새길 행이 없다). typing: 치기 직전에 한 번 부른다.
+ *   지킴이가 «사람이 Esc 로 끊어 글이 입력칸에 되돌아왔다»(halted "returned")를 보면 취소 신호가 없어도 더 누르지 않고 `sent · echo-unconfirmed`(returned)로 마감한다.
  */
 export async function sendReadyRow(
   row: Pick<OutboxRow, "text" | "kind">,
@@ -518,8 +598,21 @@ export async function sendReadyRow(
   echo: EchoWait,
   clock: { now: () => number } = { now: Date.now },
   onTyped?: () => void,
+  opts: { cancelled?: () => Promise<boolean>; typing?: () => void } = {},
 ): Promise<SendOutcome> {
   const oneLine = flatOneLine(row.text);
+  //  #5835 — 사람이 이 지시를 취소했나(행이 지워졌다). 한 번 참이면 그대로다. 박자마다 묻되 1초에 한 번을 넘기지 않는다(에코 폴은 0.7초다).
+  //   설정 명령(control)은 취소 대상이 아니다(cancelOutbox 머리말) — 묻지 않는다.
+  let gone = false; let askedAt = -Infinity;
+  const isGone = async (force = false): Promise<boolean> => {
+    if (gone || !opts.cancelled || row.kind !== "prompt") return gone;
+    if (!force && clock.now() - askedAt < CANCEL_ASK_MS) return false;
+    askedAt = clock.now();
+    gone = await opts.cancelled().catch(() => false);
+    return gone;
+  };
+  if (await isGone(true)) return { kind: "cancelled", typed: false };   // 입력창을 기다리는 동안 취소됐다 — 한 글자도 치지 않는다
+  opts.typing?.();   // 이제 친다 — 이 뒤의 취소는 «글이 입력칸에 닿았을 수 있다»(cancelOutbox typed)
   //  붙여넣는 것은 **사람이 보낸 말**뿐이다. 설정 명령(control)은 앞에 «치던 글 치워 두기» 키(Ctrl+S)가 붙어 있어 키로 쳐야 한다
   //   (send-keys LEADING_KEY 머리말) — #4772 가 실측으로 맞춘 그대로 둔다. 짧아서(64자 미만) 한 덩어리로 읽혀도 Enter 가 키로 남는다.
   const typed = await exec.type(row.text, pastesFor(harness) && row.kind === "prompt" ? { paste: true } : undefined);
@@ -542,6 +635,7 @@ export async function sendReadyRow(
       peek: async () => { const seen = await exec.peek(SUBMIT_PEEK_LINES); return seen.ok ? { ok: true, pane: seen.pane } : { ok: false }; },
       enter: () => exec.enter(),
       now: clock.now,
+      cancelled: () => isGone(true),   // Enter 를 더 누르기 직전엔 늘 묻는다
     }, oneLine)
     : null;
   //  #4794 «보냈다» 알림(onTyped 머리말) — 한 번만. 지킴이가 없으면 지금(다 쳤다), 있으면 입력칸이 빈 것을 본 박자에, 에코가 먼저면 그때.
@@ -552,12 +646,28 @@ export async function sendReadyRow(
     try { onTyped?.(); } catch (e) { logger.warn({ err: e }, "outbox: «보냈다» 알림 실패(비치명)"); }
   };
   if (!guard) tell();
-  const tick = guard ? async (): Promise<void> => { await guard.tick(); if (guard.last() === "empty") tell(); } : undefined;
+  //  #5835 — 박자마다 ① 사람이 취소했나 ② (지킴이) 입력칸. 취소됐거나 사람이 Esc 로 끊어 글이 입력칸에 되돌아왔으면("returned" —
+  //   submit-check halted 머리말) 더 누르지 않고 에코도 더 기다리지 않는다.
+  const tick: EchoTick | undefined = guard || opts.cancelled ? async (): Promise<void | "stop"> => {
+    if (await isGone()) return "stop";
+    if (!guard) return;
+    await guard.tick();
+    if (guard.last() === "empty") tell();
+    if (guard.halted()) return "stop";
+  } : undefined;
+  /** 사람이 거둔 지시의 결말 — 취소(행이 없다)면 새길 것이 없다. 취소 신호 없이 화면만으로 «끊어 되돌아온 글» 로 읽은 판은 **미확인**
+   *  (echo-unconfirmed)으로 마감한다 — 대화창에 «안 들어갔을 수 있어요 · 다시 보내기 · 지우기» 가 남는다. 화면 판정이 틀린 판(실은 미제출로
+   *  남은 글)에서도 그 말이 조용히 사라지지 않는다. 화면이 터미널의 Esc 를 알려 온 판은 그 전에 행이 지워져 위 갈래로 끝난다. */
+  const withdrawn = (): SendOutcome | null =>
+    gone ? { kind: "cancelled", typed: true }
+      : guard?.halted() === "returned" ? { kind: "mark", status: "sent", error: "echo-unconfirmed", returned: true, ...extra() }
+        : null;
   //  #4818 — 지킴이가 더 누른 Enter 수(있을 때만) — 배달 루프가 한 줄 남긴다(«입력칸에 남아 다시 눌렀다» 가 얼마나 나나).
   const extra = (): { extraEnters?: number } => (guard?.presses() ? { extraEnters: guard.presses() } : {});
   //  #4851 — 빗금 명령이 기록 없이 입력칸을 떠났다: 경고 대신 따로 마감한다(그 명령은 제출됐다 — «보냈다» 도 알린다).
   const commandSettled = (): SendOutcome => { tell(); return { kind: "mark", status: "sent", error: "command-no-echo", ...extra() }; };
   let echoed = await echo(oneLine, tick, ECHO_WINDOW_MS);
+  if (echoed !== "confirmed") { const w = withdrawn() ?? ((await isGone(true)) ? withdrawn() : null); if (w) return w; }
   if (needsSubmitRetry(echoed, harness)) {
     //  #4851 — 빗금 명령이 이미 입력칸을 떠났다(기록에 안 남는 명령 — /exit 등). 더 누를 것도 더 기다릴 것도 없다.
     if (echoed === "timeout" && slashCommandLeftInput(row.text, guard?.last() ?? null) === true) return commandSettled();
@@ -567,6 +677,7 @@ export async function sendReadyRow(
     if (!guard) await exec.enter();
     else await guard.pressAtWindowEnd();
     echoed = await echo(oneLine, tick, ECHO_LATE_WINDOW_MS);
+    if (echoed !== "confirmed") { const w = withdrawn(); if (w) return w; }
   }
   if (echoed === "confirmed") { tell(); return { kind: "mark", status: "delivered", ...extra() }; }
   //  #4851 — 늦은 창도 지났다. 빗금 명령이 입력칸에 그대로 남은 게 아니면(모름 포함) 경고하지 않는다 — 기록에 안 남는 명령이 있다.
@@ -719,7 +830,7 @@ export function needsSubmitRetry(echoed: "confirmed" | "timeout" | "unreadable",
  *  `tick` — 폴마다 한 번 부른다(#4818 제출 지킴이 — 입력칸을 보고 필요하면 Enter). 창 안에서만 부른다: 창이 끝났으면 부르지 않고 돌아간다.
  *   지킴이는 박자마다 걸음 하나(RPC 하나)라 한 창이 넘치는 것은 마지막 박자의 걸음 하나뿐이다(STALE_SENDING 이 그 수를 센다).
  */
-async function waitEcho(sessionId: string, st: SessionState | undefined, oneLine: string, watch: EchoWatch, windowMs: number, tick?: () => Promise<void>): Promise<"confirmed" | "timeout" | "unreadable"> {
+async function waitEcho(sessionId: string, st: SessionState | undefined, oneLine: string, watch: EchoWatch, windowMs: number, tick?: EchoTick): Promise<"confirmed" | "timeout" | "unreadable"> {
   const io = harnessIo(st?.harness || "claude");
   if (!io || !io.parse) return "unreadable";
   const parse = io.parse;
@@ -752,7 +863,8 @@ async function waitEcho(sessionId: string, st: SessionState | undefined, oneLine
       }
     }
     if (Date.now() - sentAt >= windowMs) return file ? "timeout" : "unreadable";
-    if (tick) await tick().catch(() => { /* 지킴이 실패는 에코 확인을 멈추지 않는다 */ });
+    //  #5835 — 박자가 "stop" 이면 사람이 그 지시를 거뒀다 — 창을 다 채우지 않는다(sendReadyRow 가 결말을 정한다).
+    if (tick && (await tick().catch(() => { /* 지킴이 실패는 에코 확인을 멈추지 않는다 */ })) === "stop") return file ? "timeout" : "unreadable";
     await sleep(pollMs);
   }
 }

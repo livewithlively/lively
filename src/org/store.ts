@@ -30,7 +30,9 @@ export {
   getHarnessMachineAlias, setHarnessMachineAlias,
   getHarnessLocalPref, setHarnessLocalPref,
   getLocalModePreferences, setLocalModePreference,
-  getLivProfile, appendLivProfile, setLivSecretAsk, appendLivAnswer, livAnswerStats, setLivSession,
+  getLocalScopePreferences, getLocalScopePreference, updateLocalScopePreference, applyLocalScopeChange, localScopeView,
+  DEFAULT_RECORD_SCOPE, MAX_WORK_ROOTS, MAX_WORK_ROOT_LEN, isWorkRootForm,
+  getLivProfile, appendLivProfile, appendLivAnswer, livAnswerStats, setLivSession,
   setLivWelcomeProgress, listLivSecondTurnCandidates,
   memberIdByEmail, upsertMember, removeMember,
 } from "./store/members.js";
@@ -38,6 +40,7 @@ export type {
   MemberIdentity, OrgMember, ReportedStep,
   HarnessSnapshotAsset, HarnessSnapshot, HarnessSnapshots, HarnessMachineAlias, HarnessLocalPref,
   LocalSessionMode, LocalModePreference, LocalModePreferences,
+  RecordScope, LocalScopePreference, LocalScopePreferences, LocalScopeChange, LocalScopeView, LocalScopeEntry, OrgRecordScope,
   LivWork, LivDecision, LivDeclined, LivProfile, LivSessionRef, LivWelcome, LivWelcomeProgress,
   MemberInput,
 } from "./store/members.js";
@@ -57,8 +60,10 @@ export {
   getRuntimeConfig, updateRuntimeConfig, getUiSurface,
   getEmbeddingConfigSource, getStoragePolicySource, getCallLogPolicySource,
   getSessionMemoryPolicySource, getSessionReclaimPolicySource, getDelegatePolicySource, getContextJobPolicySource,
+  getOrgRecordScope, setOrgRecordScope,
+  getWritingFormat,
 } from "./store/runtime-config.js";
-export type { OrgRuntimeConfig, HookRelayDecision, UiNavConfig, UiAnnouncement, UiProfile, UiSurfaceConfig, WorkspaceKind } from "./store/runtime-config.js";
+export type { OrgRuntimeConfig, HookRuntime, HookRelayDecision, UiNavConfig, UiAnnouncement, UiProfile, UiSurfaceConfig, WorkspaceKind } from "./store/runtime-config.js";
 
 // ── org_mcp_server(MCP 서버 레지스트리 + 프록시 스냅샷) ──
 export {
@@ -100,7 +105,7 @@ export type { ManagerRow, ManagerKind, ManagerUpsertInput, FindingRow } from "./
 // ── 자동 인입 라인(org_ingest_policy · org_distiller · 게이트 관측) ──
 export {
   listIngestPolicies, upsertIngestPolicy, removeIngestPolicy,
-  pickDistillerField, upsertDistiller, removeDistiller, recordDistillerRun,
+  pickDistillerField, upsertDistiller, saveDistiller, removeDistiller, recordDistillerRun,
   ingestObservability,
 } from "./store/ingest.js";
 export type {
@@ -136,10 +141,11 @@ export type { ToolKind, OrgTool, OrgToolInput } from "./store/tools.js";
 export {
   assetContentHash, listOrgHarnessAssets, listEnabledAssets, getOrgHarnessAsset, countMemberDraftAssets,
   upsertOrgHarnessAsset, removeOrgHarnessAsset,
+  harnessAssetRiskPolicy, setHarnessAssetRiskBlock, recordHarnessAssetRiskAck,
   getAssetPref, listAssetPrefs, setAssetPref, clearAssetPref, clearAssetPrefs,
 } from "./store/harness-assets.js";
 export type {
-  AssetKind, OrgHarnessAsset, OrgHarnessAssetInput, AssetPrefKind, OrgAssetPref,
+  AssetKind, OrgHarnessAsset, OrgHarnessAssetInput, AssetPrefKind, OrgAssetPref, HarnessAssetRiskPolicy,
 } from "./store/harness-assets.js";
 
 // ── 프로젝트 타임라인(#1313 R18 ③) — v6 테이블만 조인하는 이질 구간이라 v6/project-activity-store.ts 로

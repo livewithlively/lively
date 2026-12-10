@@ -2,15 +2,22 @@
 //  실행: npm run build && node dist/capabilities/connect-status.test.js
 //  ⚠ DB 를 요구하지 않는다 — DB 주소가 없으면 앱 상태 조회가 즉시 실패한다(db/client.ts #2457). 그 상태가 곧 N12(모든 앱 조회 실패)다.
 import assert from "node:assert/strict";
-import { decideConnectNext, type ConnectFacts } from "../org/connect-next.js";
-import { registry } from "./index.js";
-import { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, aiStatusByName } from "./connect-status.js";
-import { tokenMeta } from "../org/credentials/oauth-broker.js";
-import { decideRoutes, appRouteState } from "../org/connect-routes.js";
-import { APP_REGISTRATIONS, registrationView, registrationMarkdown } from "../org/connect-registration.js";
-import { REGISTER_SAVE, slackServerPayload, slackServerUsable } from "./connect-register.js";
-import { MCP_SERVER_PRESETS } from "../org/delivery/mcp-server-presets.js";
-import { CONNECT_SKILL_SPECS } from "../org/delivery/connect-skills.js";
+import type { ConnectFacts } from "../org/connect-next.js";
+
+// «DB 없는 환경»(N12) · «셀프호스트»(N12 variant) 는 이 시험의 전제다 — 실행한 셸에서 물려받지 않고 여기서 만든다.
+//  db/client.ts 는 import 되는 순간 ITEMS_DATABASE_URL 을 읽으므로 **정적 import 전에** 지운다(그래서 아래는 동적 import).
+//  셸에 그 주소가 있으면(pg-test 를 돌리던 개발자) N12 가 실제 DB 를 조회해 «앱마다 error» 가 깨졌다.
+delete process.env.ITEMS_DATABASE_URL;
+delete process.env.LIVELY_TENANT_HEADER_SECRET;
+const { decideConnectNext } = await import("../org/connect-next.js");
+const { registry } = await import("./index.js");
+const { CONNECT_APPS, routeFactsOf, githubViaOf, githubSlotKindOf, claudeLoginOf, aiStatusByName, stalledOf, markStalled } = await import("./connect-status.js");
+const { tokenMeta } = await import("../org/credentials/oauth-broker.js");
+const { decideRoutes, appRouteState } = await import("../org/connect-routes.js");
+const { APP_REGISTRATIONS, registrationView, registrationMarkdown } = await import("../org/connect-registration.js");
+const { REGISTER_SAVE, slackServerPayload, slackServerUsable } = await import("./connect-register.js");
+const { MCP_SERVER_PRESETS } = await import("../org/delivery/mcp-server-presets.js");
+const { CONNECT_SKILL_SPECS, CONNECT_NON_APP_SKILLS } = await import("../org/delivery/connect-skills.js");
 
 let pass = 0;
 const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
@@ -42,7 +49,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const skillIds = new Set(CONNECT_SKILL_SPECS.map((s) => s.id));
   for (const a of CONNECT_APPS) assert.ok(skillIds.has(`liv-connect-${a.app}`), `상태 도구의 앱 '${a.app}' 에 맞는 스킬 liv-connect-${a.app} 이 카탈로그에 없다`);
-  const appSkills = CONNECT_SKILL_SPECS.filter((s) => /^liv-connect-/.test(s.id) && s.id !== "liv-connect-claude").map((s) => s.id.slice("liv-connect-".length));
+  const appSkills = CONNECT_SKILL_SPECS.filter((s) => /^liv-connect-/.test(s.id) && !CONNECT_NON_APP_SKILLS.has(s.id)).map((s) => s.id.slice("liv-connect-".length));
   assert.deepEqual(CONNECT_APPS.map((a) => a.app).sort(), appSkills.sort(), "앱 스킬과 상태 도구의 앱 목록이 같아야 한다(한쪽만 늘리면 입구가 넘길 곳을 잃는다)");
   ok(`N13 상태 도구 앱 ${CONNECT_APPS.length}개 ↔ 연결 스킬 카탈로그 일치`);
 }
@@ -79,14 +86,19 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const want: Record<string, string[]> = {
     slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app"],
-    github: ["app", "token"], gitlab: ["token"], clickup: ["token"], figma: ["token"],
+    github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
+  //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
   const p = { app_ready: true, me_connected: false, collecting: false };
   const ctx = { heldBy: "workspace" as const, canRegister: false, canCollect: true, aiPolicy: "allowed" as const, aiMine: null };
   for (const a of CONNECT_APPS) {
-    const kinds = decideRoutes(routeFactsOf(a, p, ctx)).routes.map((r) => r.kind);
-    assert.deepEqual(kinds, want[a.app], `${a.app} 의 길`);
+    const d = decideRoutes(routeFactsOf(a, p, ctx));
+    assert.deepEqual(d.routes.map((r) => r.kind), want[a.app], `${a.app} 의 길`);
+    assert.ok(d.routes.filter((r) => r.kind !== "ai").length <= 1, `${a.app}: 구성원 토큰 길은 하나만 보인다`);
   }
+  const ghD = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === "github")!, p, ctx));
+  assert.deepEqual(ghD.member_token_kinds, ["app", "token"], "깃허브가 가진 구성원 토큰 길은 둘(관리자가 정할 수 있다)");
+  assert.deepEqual(ghD.hidden.map((r) => r.kind), ["token"]);
   //  구글의 Claude 길은 지메일만 모은다 — 커넥터 앱 키가 gmail 이어야 «내 지메일 커넥터» 를 본다.
   assert.equal(CONNECT_APPS.find((a) => a.app === "google")!.routes.aiApp, "gmail");
   ok("G1 앱마다 길 구성(app · ai · token) — 사양 표와 같다 · 구글 Claude 길 = 지메일");
@@ -96,7 +108,13 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const gh = CONNECT_APPS.find((a) => a.app === "github")!;
   const ctx = { heldBy: "workspace" as const, canRegister: true, canCollect: true, aiPolicy: "allowed" as const, aiMine: null };
-  const st = (p: Parameters<typeof routeFactsOf>[1]) => decideRoutes(routeFactsOf(gh, p, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+  //  길마다의 사실은 보이는 길 + 보이지 않는 길 전부에서 본다(보이는 것은 하나 — 아래 shown).
+  const ORDER = ["app", "ai", "token"];
+  const allOf = (d: ReturnType<typeof decideRoutes>) => [...d.routes, ...d.hidden].sort((x, y) => ORDER.indexOf(x.kind) - ORDER.indexOf(y.kind));
+  const st = (p: Parameters<typeof routeFactsOf>[1]) => allOf(decideRoutes(routeFactsOf(gh, p, ctx))).map((r) => `${r.kind}:${r.state}`);
+  const shown = (p: Parameters<typeof routeFactsOf>[1]) => decideRoutes(routeFactsOf(gh, p, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+  assert.deepEqual(shown({ app_ready: true, me_connected: true, collecting: true, via: { app: false, token: true } }), ["token:collecting"], "★ 보이는 길은 쓰고 있는 길 하나 — 개인 토큰으로 모으는 사람에게 앱 연결을 내밀지 않는다");
+  assert.deepEqual(shown({ app_ready: true, me_connected: false, collecting: false, via: { app: false, token: false } }), ["app:connect"], "아직 연결 전 — 앞선 길(라이블리 앱) 하나");
   assert.deepEqual(st({ app_ready: true, me_connected: true, collecting: true, via: { app: true, token: false } }), ["app:collecting", "token:connect"], "앱으로 연결해 모으는 중");
   assert.deepEqual(st({ app_ready: true, me_connected: true, collecting: true, via: { app: false, token: true } }), ["app:connect", "token:collecting"], "★ 개인 토큰으로 모으는 중이면 토큰 길");
   assert.deepEqual(st({ app_ready: false, me_connected: true, collecting: true, via: { app: false, token: true } }), ["app:register", "token:collecting"], "앱 미등록이면 모으는 길은 토큰");
@@ -118,7 +136,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(githubSlotKindOf([]), null);
   //  모으는 칸이 개인 토큰이면 — 내가 앱으로 연결돼 있어도 «개인 토큰으로 모으는 중».
   const st2 = (via: { app: boolean; token: boolean; collecting?: "app" | "token" | null }, app_ready = true) =>
-    decideRoutes(routeFactsOf(gh, { app_ready, me_connected: true, collecting: true, via }, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+    allOf(decideRoutes(routeFactsOf(gh, { app_ready, me_connected: true, collecting: true, via }, ctx))).map((r) => `${r.kind}:${r.state}`);
   assert.deepEqual(st2({ app: true, token: false, collecting: "token" }), ["app:set_scope", "token:collecting"], "★ 남이 개인 토큰으로 모으는 중");
   assert.deepEqual(st2({ app: false, token: true, collecting: "app" }), ["app:collecting", "token:set_scope"], "남이 앱 연결로 모으는 중");
   ok("G2 깃허브 앱 연결·개인 토큰 — 모으는 길 가르기 · 내 연결 종류(저장 코드의 meta) · 수집기가 쓰는 칸");
@@ -236,6 +254,53 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(slackServerUsable({ mode: "proxy", auth_mode: "oauth", auth_kind: "slack_oauth", enabled: false } as never), true, "★ 꺼 둔 행이라도 모양이 맞으면 덮지 않는다");
   assert.equal(slackServerUsable({ mode: "client", auth_mode: "oauth", auth_kind: "slack_oauth" } as never), false, "모양이 틀리면 만든다");
   ok("G5 앱 등록 저장 문 — 모르는 앱 400 · 슬랙 관리자만 · 깃허브 관리 권한 · 빠진 값 400 · 신원 없음 401 · 권한 세 벌 일치 · 슬랙 창구 모양");
+}
+
+// ── (#5040) 자동 수집 멈춤 — 수집기는 켜져 있는데 주기 잡이 연속 실패로 꺼졌다. 셀프호스트에서 이틀 동안 «수집 중» 으로 보였다. ──
+{
+  const stalledJob = { enabled: false, interval_sec: 1800, fail_streak: 6, auto_disabled_at: "2026-10-26 08:31:22+00", auto_disabled_reason: "연속 실패 6회" };
+  const liveJob = { enabled: true, interval_sec: 600, fail_streak: 0, auto_disabled_at: null, auto_disabled_reason: null };
+  const col = (id: number, preset_key: string, label: string, sync_job: typeof stalledJob | typeof liveJob, enabled = true, instance_key = "lively-member") =>
+    ({ id, preset_key, instance_key, label, enabled, sync_job, last_run: { id: id * 10, status: "error", mode: "incremental", started_at: "x", finished_at: "y", error: "봇이 초대된 채널 0개" } });
+  const COLS = [
+    col(2, "slack", "Slack — 팀 공개 채널", stalledJob), col(3, "slack", "Slack — Lively 봇이 초대된 채널", liveJob),
+    col(1, "linear", "Linear — 워크스페이스 이슈·문서", stalledJob), col(7, "gmail", "Gmail — 팀 메일", stalledJob),
+    col(8, "gdrive", "Google Drive — 팀 문서", stalledJob, false),
+  ];
+  const sl = stalledOf("slack", COLS, "m1");
+  assert.deepEqual(sl.map((s) => s.id), [2], "F1 슬랙은 멈춘 검색 수집기만(돌고 있는 봇 수집기·다른 앱 제외)");
+  assert.match(sl[0]!.note, /«Slack — 팀 공개 채널»/, "F1 안내가 그 수집기 이름을 말한다");
+  assert.deepEqual(stalledOf("google", COLS, "m1").map((s) => s.id), [7], "F1 구글은 지메일·드라이브 둘 다 본다(꺼진 드라이브는 멈춤이 아니다)");
+  assert.deepEqual(stalledOf("notion", COLS, "m1"), [], "F1 수집기가 없는 앱은 빈 배열");
+  //  F4 사람마다 하나인 수집기(zotero — instance `<instance>:<구성원 id>`) — 부른 사람의 것만. 남의 멈춤을 내 상태로 말하지 않는다.
+  const Z = [col(21, "zotero", "Zotero (alice)", stalledJob, true, "lively-member:alice"), col(22, "zotero", "Zotero (bob)", liveJob, true, "lively-member:bob")];
+  assert.deepEqual(stalledOf("zotero", Z, "bob"), [], "F4 내 수집기는 멀쩡한데 남의 멈춤이 보인다 — [다시 켜기]가 남의 수집기를 켠다");
+  assert.deepEqual(stalledOf("zotero", Z, "alice").map((s) => s.id), [21], "F4 내 멈춘 수집기는 보인다");
+  assert.deepEqual(stalledOf("zotero", Z, "ali").map((s) => s.id), [], "F4 접두가 같은 다른 사람과 섞이지 않는다");
+  //  F5(#5999) 사람마다 하나가 되기 전의 옛 단일 수집기(키에 구성원이 없다)도 주인이 있다 — 남의 연결로 도는 멈춤은 내 것이 아니다.
+  const legacy = (owner: string) => [{ ...col(31, "github", "GitHub — 내 저장소의 이슈·PR", stalledJob), config: { token_source: `member:${owner}` } }];
+  assert.deepEqual(stalledOf("github", legacy("alice"), "bob"), [], "F5 남의 연결로 도는 옛 수집기의 멈춤을 내 상태로 말하지 않는다");
+  assert.deepEqual(stalledOf("github", legacy("alice"), "alice").map((s) => s.id), [31], "F5 내 연결로 도는 옛 수집기의 멈춤은 보인다");
+  //   주인이 없는 수집기(봇 · 붙여 넣은 토큰)와 워크스페이스에 하나인 앱(ClickUp)은 누구에게나 보인다.
+  const bot = [{ ...col(32, "slack", "Slack — Lively 봇이 초대된 채널", stalledJob), config: { token_source: "bot" } }];
+  assert.deepEqual(stalledOf("slack", bot, "bob").map((s) => s.id), [32], "F5 봇 수집기의 멈춤은 누구에게나 보인다");
+  const cu = [{ ...col(33, "clickup", "ClickUp", stalledJob), config: { token_source: "member:alice" } }];
+  assert.deepEqual(stalledOf("clickup", cu, "bob").map((s) => s.id), [33], "F5 워크스페이스에 하나인 앱은 누구의 연결이든 보인다");
+  ok("F1 앱별 멈춘 수집기 — 그 앱 프리셋만 · 구글 둘 · 꺼진 수집기 제외");
+
+  const routes = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === "slack")!,
+    { app_ready: true, me_connected: true, collecting: true },
+    { heldBy: "workspace", canRegister: true, canCollect: true, aiPolicy: "allowed", aiMine: null, aiLogin: null })).routes;
+  assert.ok(routes.some((r) => r.kind === "app" && r.state === "collecting") && routes.some((r) => r.kind === "ai"), "배선: 앱 길(모으는 중)과 Claude 길이 있다");
+  const marked = markStalled(routes, sl);
+  assert.deepEqual(marked.map((r) => [r.kind, r.state]), routes.map((r) => [r.kind, r.state]), "F2 상태·순서는 그대로");
+  assert.equal(marked.find((r) => r.kind === "app")!.stalled, true, "F2 모으는 앱 길에 멈춤 표시");
+  assert.equal(marked.find((r) => r.kind === "ai")!.stalled, undefined, "F2 Claude 길(조직 수집기가 아님)엔 표시하지 않는다");
+  //  계약 — 지금 판정은 Claude 길을 collecting 으로 내지 않지만, 낸다 해도 그건 조직 수집기가 아니다(멈춤은 조직 수집기 사정).
+  const synthetic = markStalled([{ kind: "ai", state: "collecting", ai_app: "slack" }, { kind: "token", state: "collecting" }, { kind: "app", state: "connect" }], sl);
+  assert.deepEqual(synthetic.map((r) => r.stalled ?? null), [null, true, null], "F2 Claude 길·모으지 않는 길엔 표시하지 않고 개인 토큰 길엔 표시");
+  assert.equal(markStalled(routes, []), routes, "F3 멈춤이 없으면 길을 건드리지 않는다");
+  ok("F2·F3 길 표시 — 모으는 app·token 길만 stalled · 상태·순서 그대로 · 멈춤 없으면 그대로");
 }
 
 console.log(`\n${pass} passed`);

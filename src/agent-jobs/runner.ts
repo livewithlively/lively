@@ -20,13 +20,23 @@
 
 /** 컨테이너 안에서 게이트웨이에 닿는 주소(세션 루프백 — tenant-image/session-loopback.cjs 가 127.0.0.1·::1 둘 다 듣는다). */
 export const RUNNER_GATEWAY = { host: "127.0.0.1", port: 8080 } as const;
+/** 같은 자리의 주소 — MCP(/mcp) · LLM 프록시(/api/llm/anthropic)가 이 아래다(#5082 — 박스 위 판은 launch-host.hostGateway 의 그 박스 포트). */
+export const RUNNER_GATEWAY_URL = `http://${RUNNER_GATEWAY.host}:${RUNNER_GATEWAY.port}`;
 /** 하네스 인자 안에서 «판이 만든 MCP 설정 파일 경로» 로 바꿔 넣을 자리표. */
 export const MCP_CONFIG_PLACEHOLDER = "{{LVLY_MCP_CONFIG}}";
+/** 하네스 인자 안에서 «판이 만든 시스템 지시 파일 경로» 로 바꿔 넣을 자리표(#5082 앱 판 지시 — 명령줄에 지시 글이 남지 않게 파일로 넘긴다). */
+export const SYSTEM_PROMPT_PLACEHOLDER = "{{LVLY_SYSTEM_PROMPT}}";
 /** env 값 자리표 — 판이 이 작업만의 빈 설정 폴더를 만들어 바꿔 넣는다(#4488 API 키 실행 · ai-runs/service.CONFIG_DIR_PLACEHOLDER 와 같은 글자). */
 export const CONFIG_DIR_PLACEHOLDER = "{{LVLY_CONFIG_DIR}}";
 /** 판(부트)이 받는 env 이름 — 작업 id 와 일회용 부트 비밀. 부트가 읽자마자 지운다(하네스에 안 물려준다). */
 export const JOB_ID_ENV = "LVLY_JOB_ID";
 export const JOB_BOOT_ENV = "LVLY_JOB_BOOT";
+/**
+ * 박스 위 실행면(#5082 launch-host.ts)만 싣는 env 둘 — 판이 부를 루프백 포트 · 워크스페이스(`x-lively-workspace`, 셀프호스트 다중 워크스페이스).
+ *  매니지드 판은 싣지 않는다 — 그 판의 `localhost:8080` 은 세션 루프백이고 테넌트는 브로커가 붙인다(판이 정하지 않는다). 없으면 종전 그대로다.
+ */
+export const JOB_PORT_ENV = "LVLY_JOB_PORT";
+export const JOB_WS_ENV = "LVLY_JOB_WS";
 /** 브로커 tmux 인자 상한(lvly-cloud validateTmuxArgv) — 부트가 넘으면 판이 아예 안 뜬다. */
 export const TMUX_ARG_MAX = 4096;
 
@@ -43,6 +53,7 @@ export const BOOT_SOURCE = [
   `const h=require("http"),e=process.env,id=e.${JOB_ID_ENV},k=e.${JOB_BOOT_ENV};delete e.${JOB_BOOT_ENV};let n=0;`,
   `const G={host:"${RUNNER_GATEWAY.host}",port:${RUNNER_GATEWAY.port}},u=s=>"/api/agent-jobs/"+encodeURIComponent(id)+"/"+s,`,
   `H={authorization:"Bearer "+k,"content-type":"application/json"};`,
+  `if(e.${JOB_PORT_ENV})G.port=+e.${JOB_PORT_ENV};if(e.${JOB_WS_ENV})H["x-lively-workspace"]=e.${JOB_WS_ENV};`,
   `const fail=(s,c,m,x)=>{console.error("lvly-job "+s+": "+c+" "+m);`,
   `const q=h.request({...G,path:u("boot-failed"),method:"POST",headers:H,timeout:5000},r=>{r.resume();r.on("close",()=>process.exit(x))});`,
   `q.on("timeout",()=>q.destroy());q.on("error",()=>process.exit(x));q.end(JSON.stringify({stage:s,status:c,message:String(m).slice(0,300)}))};`,
@@ -67,6 +78,8 @@ export interface RunnerJob {
   prompt: string;
   /** 하네스에 줄 MCP 설정({mcpServers}) — 없으면 MCP 없이 돈다(--strict-mcp-config). */
   mcp: Record<string, unknown> | null;
+  /** 하네스의 시스템 지시(#5082 앱 판 지시 · ai.instructions) — 판이 파일로 써서 SYSTEM_PROMPT_PLACEHOLDER 자리에 넣는다. 없으면 이 칸이 없다. */
+  system?: string;
   /** 하네스에 더 줄 env — 지금은 늘 비어 있다(service.onBoot). API 키 갈래(v2-9)의 프록시 주소·실행 토큰이 들어올 자리다. */
   env: Record<string, string>;
   /** 작업 폴더(컨테이너 경로). */
@@ -76,13 +89,31 @@ export interface RunnerJob {
   tailMax: number;
   resultMax: number;
   stderrMax: number;
+  /** 도구 호출 단계 — 싣는 최근 단계 수 · 단계 하나의 입력 앞머리 길이(plan.ts STEPS_MAX · STEP_INPUT_MAX). 없으면(옛 게이트웨이) 판의 기본값. */
+  stepsMax?: number;
+  stepInputMax?: number;
+  /**
+   * #5101 API 키 작업(과 #5082 도커 실행면의 구독 작업) — 끝에 대화 기록 묶음(설정 폴더 projects/ 아래 파일 전부 · gzip)을 올린다(/transcript · 결과보다
+   *  먼저). 그 작업의 빈 설정 폴더(구독 작업은 덮은 projects/)는 끝나면 사라져, 올리지 않으면 그 대화를 이어받을 수 없다. 압축한 크기가 이 값을 넘으면
+   *  올리지 않는다. 없으면(그 밖의 구독 작업 — 대화가 홈에 남는다 · 관리자가 보관을 끔) 올리지 않는다.
+   */
+  transcriptMax?: number;
+  /**
+   * 대화 기록 묶음을 풀 때 상한(바이트 — 압축 폭탄 막기 · 올리기 전 크기 재기). 게이트웨이가 대화를 묶음으로 잇는 작업에만 싣는다(보관을 꺼도) —
+   *  빈 설정 폴더가 없는 작업(#5082 도커 실행면의 구독 작업)이면 «실행면이 projects/ 를 덮었다» 는 약속이라, 판은 그 자리가 덮여 있지 않으면 하네스를
+   *  띄우지 않는다.
+   */
+  transcriptRawMax?: number;
+  /** #5101 이어받는 API 키 작업 — 앞 작업의 대화 기록 묶음(conv = 이을 대화 id · gz = gzip 의 base64). 판이 빈 설정 폴더에 되돌려 놓는다. */
+  transcript?: { conv: string; gz: string };
 }
 
 /**
  * ② 본체 — `new Function("job","require", RUNNER_SOURCE)(job, require)` 로 돈다(ES2020 · 노드 내장만).
  *  하는 일: 프롬프트·MCP 설정을 컨테이너 /tmp 의 0700 폴더에 쓰고 → 하네스를 stdin=프롬프트로 띄우고 → stream-json 을 줄마다 읽어
  *  대화 id·마지막 result·진행 꼬리를 모으고 → tickMs 마다 박동(게이트웨이가 cancel 이면 끊는다) → 시간 상한이면 끊고 →
- *  끝나면 결과를 올리고(못 올리면 다시 — 24번) → 폴더를 지우고 빠진다.
+ *  끝나면 (API 키 작업이면 대화 기록을 먼저 올리고 — #5101) 결과를 올리고(못 올리면 다시 — 24번) → 폴더를 지우고 빠진다.
+ *  이어받는 API 키 작업이면 하네스를 띄우기 전에 앞 대화 기록을 빈 설정 폴더에 되돌려 놓는다(#5101).
  *  ★ 결과를 올리는 동안에도 박동한다 — 박동을 먼저 멈추면 결과를 다시 보내는 동안 게이트웨이가 침묵(silent_sec)을 듣고, 일을 마친
  *   작업을 «응답 없음» 으로 끊어 결과가 사라진다(격리 리뷰). 결과가 받아들여진 뒤의 박동은 410 이라 해가 없다.
  *  끊기: SIGTERM, 10초 뒤 SIGKILL.
@@ -92,12 +123,16 @@ export const RUNNER_SOURCE = String.raw`
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process"), http = require("http");
 const J = job;
 const GW = { host: "${RUNNER_GATEWAY.host}", port: ${RUNNER_GATEWAY.port} };
-function call(kind, body, tries) {
+// 박스 위 실행면(#5082)만 싣는 둘 — 포트 · 워크스페이스. 없으면 종전 그대로(매니지드는 브로커가 테넌트를 붙인다).
+if (process.env.${JOB_PORT_ENV}) GW.port = Number(process.env.${JOB_PORT_ENV});
+const WS = process.env.${JOB_WS_ENV} || "";
+// raw = { buf, type, headers } 면 JSON 대신 그 바이트를 그대로 보낸다(#5101 대화 기록 — gzip).
+function call(kind, body, tries, raw) {
   return new Promise((resolve) => {
     const once = (left) => {
-      const data = JSON.stringify(body);
+      const data = raw ? raw.buf : JSON.stringify(body);
       const q = http.request({ host: GW.host, port: GW.port, path: "/api/agent-jobs/" + encodeURIComponent(String(J.id)) + "/" + kind, method: "POST",
-        headers: { authorization: "Bearer " + J.secret, "content-type": "application/json", "content-length": Buffer.byteLength(data) }, timeout: 20000 }, (r) => {
+        headers: Object.assign({ authorization: "Bearer " + J.secret, "content-type": raw ? raw.type : "application/json", "content-length": Buffer.byteLength(data) }, raw ? raw.headers : {}, WS ? { "x-lively-workspace": WS } : {}), timeout: 20000 }, (r) => {
         let b = ""; r.setEncoding("utf8"); r.on("data", (d) => { b += d; });
         r.on("end", () => {
           if (r.statusCode === 200) { try { resolve(JSON.parse(b)); } catch (e) { resolve({}); } return; }
@@ -118,17 +153,127 @@ const promptPath = path.join(dir, "prompt.txt");
 fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
 let mcpPath = null;
 if (J.mcp) { mcpPath = path.join(dir, "mcp.json"); fs.writeFileSync(mcpPath, JSON.stringify(J.mcp), { mode: 0o600 }); }
-const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a)).filter((a) => a !== null);
+let sysPath = null;
+if (J.system) { sysPath = path.join(dir, "system.md"); fs.writeFileSync(sysPath, J.system, { mode: 0o600 }); }
+const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a === "${SYSTEM_PROMPT_PLACEHOLDER}" ? sysPath : a)).filter((a) => a !== null);
 const env = Object.assign({}, process.env, J.env || {});
-delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV};
+delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
+let cfgDir = null;
 for (const k of Object.keys(env)) {
-  if (env[k] === "${CONFIG_DIR_PLACEHOLDER}") { const c = path.join(dir, "cfg"); fs.mkdirSync(c, { mode: 0o700 }); env[k] = c; }
+  if (env[k] === "${CONFIG_DIR_PLACEHOLDER}") { const c = path.join(dir, "cfg"); fs.mkdirSync(c, { mode: 0o700 }); env[k] = c; cfgDir = c; }
   else if (env[k] === "" && (J.env || {})[k] === "") delete env[k];
 }
-let buf = "", events = 0, conv = null, model = null, last = null, errTail = "", stopped = null;
+let buf = "", events = 0, conv = null, model = null, last = null, errTail = "", stopped = null, tNote = "";
+// #5082 도커 실행면의 구독 작업 — 하네스는 그 계정의 설정 폴더를 그대로 쓰고(로그인 파일 · 갱신 잠금을 사람 세션과 나눈다), 그 안의 projects/ 등
+//  기록 자리는 실행면이 덮은 이 작업만의 빈 자리다. 게이트웨이가 구독 작업의 대화를 묶음으로 잇는 것(transcriptRawMax)은 그런 실행면뿐이라
+//  (service.bundledTranscript · surface.subscriptionTranscripts) — 그 projects/ 로 API 키 작업과 같이 올리고 되돌린다.
+//  ★ projects/ 가 따로 붙은 자리(설정 폴더와 다른 장치)가 아니면 하네스를 띄우지 않는다 — 덮인다고 믿은 자리가 그 사람의 진짜 대화 폴더라는 뜻이고,
+//   그대로 돌면 작업 AI 가 앞 작업 · 사람 세션의 대화를 읽는다(격리 리뷰). 여기서 던지면 부트가 boot-failed 로 그 까닭을 알리고 작업이 끝난다.
+let convCfg = cfgDir;
+if (!convCfg && J.transcriptRawMax > 0) {
+  const c = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), ".claude");
+  let own = false;
+  try { own = fs.statSync(path.join(c, "projects")).dev !== fs.statSync(c).dev; } catch (e) {}
+  if (!own) { fs.rmSync(dir, { recursive: true, force: true }); throw new Error("설정 폴더의 대화 자리(projects/)가 이 작업만의 자리로 덮여 있지 않아 하네스를 띄우지 않습니다"); }
+  convCfg = c;
+}
+// #5101 대화 기록 묶음 — 그 빈 설정 폴더의 projects/ 아래 파일 전부(대화 파일 · 큰 도구 결과 파일 <대화>/tool-results/* · 하위 에이전트 대화)를
+//  projects/ 기준 상대 경로 그대로 담는다: gzip(JSON {v:1, cfg:<이 작업의 설정 폴더>, files:[{p, d(base64)}]}). 큰 도구 결과는 대화 파일에
+//  «<설정 폴더>/projects/…/tool-results/x.txt 에 저장했다» 는 안내문으로만 남는다(collect-run-script 머리말 · 매니지드 실측 2026-10-16) — 그래서 파일까지
+//  담고, 되돌릴 때 대화 파일(.jsonl) 속 앞 작업의 설정 폴더 경로를 이 작업의 경로로 바꿔 쓴다(이어받은 AI 가 그 파일을 다시 읽을 수 있게).
+//  되돌린 대화 파일은 원래 자리(작업 폴더 이름의 폴더)에 놓인다 — claude 가 --resume <id> 를 그 자리에서 찾는다(다른 폴더에서도 찾지만 그 동작에 기대지 않는다).
+const zlib = require("zlib");
+const CONV_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SEG_RE = /^[A-Za-z0-9._-]{1,200}$/;
+const BUNDLE_FILES_MAX = 2000;
+const RAW_MAX = J.transcriptRawMax || 67108864;
+const projDir = () => path.join(convCfg, "projects");
+const safeRel = (rel) => typeof rel === "string" && rel.length < 1024 && rel.split("/").every((s) => SEG_RE.test(s) && s !== "." && s !== "..");
+const listProjectFiles = () => {
+  const out = [];
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const r = rel ? rel + "/" + e.name : e.name;
+      if (e.isDirectory()) walk(path.join(d, e.name), r);
+      else if (e.isFile() && safeRel(r)) out.push(r);
+      if (out.length > BUNDLE_FILES_MAX) throw new Error("파일이 너무 많다(" + BUNDLE_FILES_MAX + " 초과)");
+    }
+  };
+  walk(projDir(), "");
+  return out;
+};
+if (convCfg && J.transcript && CONV_RE.test(String(J.transcript.conv))) {
+  try {
+    const b = JSON.parse(zlib.gunzipSync(Buffer.from(String(J.transcript.gz), "base64"), { maxOutputLength: RAW_MAX }).toString("utf8"));
+    if (!b || b.v !== 1) throw new Error("묶음 형식(v " + String(JSON.stringify(b && b.v)).slice(0, 40) + ")을 모른다");
+    const from = typeof b.cfg === "string" && b.cfg.length > 1 ? b.cfg + "/" : null;
+    const files = Array.isArray(b.files) ? b.files.slice(0, BUNDLE_FILES_MAX) : [];
+    //  전부 아니면 없음 — 먼저 다 바꿔 세고(경로를 바꿔 쓰면 늘 수 있다 · 짧은 앞 경로) 상한 안일 때만 쓴다. 반쯤 놓인 대화(큰 결과 파일 없이)로 잇지 않는다.
+    const put = [];
+    let found = false, written = 0;
+    for (const f of files) {
+      if (!f || !safeRel(f.p)) continue;
+      let data = Buffer.from(String(f.d || ""), "base64");
+      if (from && f.p.endsWith(".jsonl")) data = Buffer.from(data.toString("utf8").split(from).join(convCfg + "/"), "utf8");
+      if ((written += data.length) > RAW_MAX) throw new Error("되돌릴 크기가 상한(" + RAW_MAX + ")을 넘는다");
+      put.push([f.p, data]);
+      if (f.p.endsWith("/" + J.transcript.conv + ".jsonl")) found = true;
+    }
+    for (const [p, data] of put) {
+      const dest = path.join(projDir(), p);
+      fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(dest, data, { mode: 0o600 });
+    }
+    if (!found) tNote += "transcript restore: 그 대화 파일이 묶음에 없다\n";
+  } catch (e) {
+    tNote += "transcript restore: " + (e && e.message) + "\n";
+    //  쓰다가 실패했어도(디스크 가득 · 이름 겹침) 반쯤 놓인 것을 남기지 않는다 — 이 작업만의 자리(빈 설정 폴더 · 덮은 tmpfs)라 projects/ 안을
+    //   비워도 된다. 자리 자체는 남긴다(덮은 자리는 지울 수 없다).
+    try { for (const n of fs.readdirSync(projDir())) fs.rmSync(path.join(projDir(), n), { recursive: true, force: true }); } catch (e2) {}
+  }
+}
+// #5101 끝난 대화를 올린다(API 키 작업 — 빈 설정 폴더는 끝나면 지운다). 결과보다 먼저 — 결과가 곧바로 같은 대화를 잇는 작업(형식 재시도)을 낳을 수 있다.
+//  읽기 전에 크기부터 잰다 — 너무 큰 기록을 메모리에 올리다 판이 죽으면 결과까지 잃는다(base64 · JSON 을 더해도 풀린 상한 안이어야 한다).
+//  못 올리면(되돌리지 못한 것도) 그 까닭을 결과 보고의 transcript_note 칸에 싣는다 — 게이트웨이가 작업 번호와 함께 경고 로그로 남긴다. 나중에 이어받기가
+//   «기록이 없습니다» 로 거절될 때 어느 상한이었는지 그 작업으로 찾는다(격리 리뷰). stderr_tail 에 섞지 않는다 — 실패 글은 그 끝 세 줄을 쓴다.
+const skipTranscript = (why) => { tNote += "transcript skipped: " + why + "\n"; };
+const saveTranscript = async () => {
+  if (!convCfg || !conv || !CONV_RE.test(conv) || !(J.transcriptMax > 0)) return;
+  let gz = null;
+  try {
+    const files = listProjectFiles();
+    if (!files.some((r) => r.endsWith("/" + conv + ".jsonl"))) return skipTranscript("대화 파일(" + conv + ".jsonl)이 없다");
+    let total = 0;
+    for (const r of files) total += fs.statSync(path.join(projDir(), r)).size;
+    if (total > RAW_MAX * 0.7) return skipTranscript("풀린 크기 " + total + " > " + Math.floor(RAW_MAX * 0.7));
+    const bundle = { v: 1, cfg: convCfg, files: files.map((r) => ({ p: r, d: fs.readFileSync(path.join(projDir(), r)).toString("base64") })) };
+    gz = zlib.gzipSync(Buffer.from(JSON.stringify(bundle), "utf8"));
+  } catch (e) { return skipTranscript(String(e && e.message)); }
+  if (gz.length > J.transcriptMax) return skipTranscript("압축 " + gz.length + " > " + J.transcriptMax);
+  const r = await call("transcript", null, 3, { buf: gz, type: "application/gzip", headers: { "x-lvly-conversation": conv } });
+  if (!r || r.status) tNote += "transcript upload: " + (r ? r.status : "연결 실패") + "\n";
+  else if (r.stored === false) tNote += "transcript upload: 새로 받지 않았다(이미 받았거나 받을 일이 없다고 답함)\n";
+};
 const tail = [];
 const pushTail = (s) => { tail.push(String(s).slice(0, 2000)); let n = tail.reduce((a, x) => a + x.length + 1, 0); while (tail.length > 1 && n > J.tailMax) { n -= tail.shift().length + 1; } };
+// 도구 호출 단계 — tool_use 를 본 때 시작, 같은 id 의 tool_result 를 본 때 끝(하네스가 줄을 내는 대로 읽으므로 그 사이가 곧 호출에 걸린 시간이다).
+//  이름 · 입력 앞머리 · 시각 · 오류만 싣는다(도구 결과 글은 싣지 않는다). 최근 STEPS_MAX 개만 — 넘치면 오래된 것부터 버린다. 박동 · 결과에 함께 보낸다.
+const STEPS_MAX = J.stepsMax > 0 ? J.stepsMax : 200, STEP_INPUT_MAX = J.stepInputMax > 0 ? J.stepInputMax : 160;
+const steps = [], stepById = new Map();
+const preview = (v) => { let t = ""; try { t = typeof v === "string" ? v : JSON.stringify(v); } catch (e) {} return String(t == null ? "" : t).slice(0, STEP_INPUT_MAX); };
+const onToolUse = (c) => {
+  const st = { id: typeof c.id === "string" ? c.id : null, name: String(c.name || "?").slice(0, 120), input: preview(c.input), started_at: new Date().toISOString(), ended_at: null, is_error: false };
+  steps.push(st);
+  if (st.id) stepById.set(st.id, st);
+  while (steps.length > STEPS_MAX) { const old = steps.shift(); if (old.id) stepById.delete(old.id); }
+};
+const onToolResult = (c) => {
+  const st = typeof c.tool_use_id === "string" ? stepById.get(c.tool_use_id) : null;
+  if (!st || st.ended_at) return;
+  st.ended_at = new Date().toISOString();
+  st.is_error = c.is_error === true;
+};
 const onLine = (line) => {
   if (!line.trim()) return;
   events++;
@@ -138,8 +283,11 @@ const onLine = (line) => {
   if (ev && ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
     for (const c of ev.message.content) {
       if (c && c.type === "text" && c.text) pushTail(c.text);
-      else if (c && c.type === "tool_use") pushTail("▸ " + c.name);
+      else if (c && c.type === "tool_use") { pushTail("▸ " + c.name); onToolUse(c); }
     }
+  }
+  if (ev && ev.type === "user" && ev.message && Array.isArray(ev.message.content)) {
+    for (const c of ev.message.content) if (c && c.type === "tool_result") onToolResult(c);
   }
 };
 let child;
@@ -165,14 +313,15 @@ const finish = async (code, signal) => {
     cost_usd: typeof last.total_cost_usd === "number" ? last.total_cost_usd : null,
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
-  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n") }, 24);
+  await saveTranscript();
+  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps }, 24);
   clearInterval(ticker);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   process.exit(0);
 };
 const deadline = setTimeout(() => kill("timeout"), J.timeoutMs);
 const ticker = setInterval(async () => {
-  const r = await call("tick", { events, tail: tail.join("\n"), conversation_id: conv, model }, 1);
+  const r = await call("tick", { events, tail: tail.join("\n"), conversation_id: conv, model, steps }, 1);
   if (r && (r.cancel === true || r.gone === true)) kill("canceled");
 }, J.tickMs);
 if (!child) { finish(127, null); }
@@ -190,6 +339,16 @@ else {
 export const MODEL_RE = /^[a-z0-9][a-z0-9.\-\[\]]{1,63}$/i;
 
 /**
+ * 하네스의 생각 깊이(`claude -p --effort <level>`)가 받는 값 — 실측(2026-11-02, claude 2.1.316 `claude --help`: low, medium, high, xhigh, max).
+ *  앱 AI 실행이 받는 값(capabilities/ai-runs 의 effort)과 판이 하네스에 넘기는 값이 이 한 목록이다. 사람 세션 폼 · 위탁의 화이트리스트가 쓰는
+ *  claude 하네스 카탈로그(terminal/catalog.ts 의 --effort 선택지)와 같은 다섯 값이다 — 하네스가 값을 늘려 한쪽만 고치면 ai-runs/effort-wiring.test EI0 가 잡는다.
+ */
+export const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+/** (순수) 하네스가 받는 effort 값인가 — 목록 밖의 글(플래그처럼 보이는 것 포함)이 하네스 인자에 들어가지 않게. */
+export const isEffort = (v: unknown): v is Effort => typeof v === "string" && (EFFORT_LEVELS as readonly string[]).includes(v);
+
+/**
  * (순수) 작업용 claude 인자.
  *  · `-p` + stream-json — 진행을 줄마다 읽고 마지막 result 이벤트로 답을 받는다(위탁 HEADLESS 표와 같은 규약).
  *  · `--dangerously-skip-permissions` — 사람이 승인할 자리가 없다(무인).
@@ -197,17 +356,43 @@ export const MODEL_RE = /^[a-z0-9][a-z0-9.\-\[\]]{1,63}$/i;
  *    한 턴 더 끌고 가고, 대화 매핑 훅이 엉뚱한 세션을 덮는다. 실측(2026-10-16, claude 2.1.301): 끄면 hook 이벤트 0 · 켜면 4.
  *  · `--strict-mcp-config` — 멤버가 등록한 MCP 서버를 싣지 않는다. 라이블리 MCP 는 작업용 토큰(앱 작업이면 앱 토큰)으로만 붙인다.
  *  · 대화를 남긴다(--no-session-persistence 를 쓰지 않는다) — 같은 대화를 이어받는 작업(--resume)이 그 기록을 읽는다.
+ *  · #5082 앱 판 지시(system) — 게이트웨이가 «부른 사람의 판» 에서 읽은 지시 파일을 시스템 지시로 싣고(파일 — 명령줄에 글이 남지 않게),
+ *    작업 폴더(앱 데이터 폴더 — 구성원 · 작업 AI 가 고칠 수 있다)의 CLAUDE.md · .claude/(skills · agents · commands · settings)는 읽지 않는다
+ *    (`--setting-sources user`). 실측(2026-10-29, claude 2.1.312): 제한이 없으면 작업 폴더의 CLAUDE.md · 스킬이 요청에 실리고, user 만 주면
+ *    둘 다 빠지며, 지시 파일은 system 에 실린다(격리 리뷰: settings · agents · commands 도 빠진다).
+ *    ⚠ user(실행 계정 홈의 ~/.claude)는 그대로 읽는다 — 구독 실행이면 그 구성원의 홈이라 같은 계정으로 도는 작업 AI 가 거기에 쓸 수 있다.
+ *     «지시는 판으로만 바뀐다» 는 앱 폴더에 대한 보장이다. API 키 · 홈 없는 실행은 빈 설정 폴더라 user 도 비어 있다.
+ *     #5081 공용 시트 실행은 그 홈을 구성원 모두가 함께 쓴다 — 한 사람의 작업 AI 가 쓴 글이 다른 사람의 작업에 읽힐 수 있다(#5123 공용 시트 홈 격리).
+ *  · 이어받기는 늘 갈라서 잇는다(`--fork-session` · #5101) — 앞 작업의 대화 파일은 그대로 두고 새 대화 id 로 이어 쓴다. 같은 대화를 잇는 작업이 둘 겹쳐도
+ *    한 파일에 같이 쓰지 않고, 앞 실행에서 몇 번이든 다시 갈라 이을 수 있다(실측 2026-10-29 · claude 2.1.312: 새 id · 앞 파일 내용 그대로 ·
+ *    요청에 앞 대화가 다 실림 — 빈 설정 폴더에 되돌려 놓은 기록에서도 같다).
+ *  · 앱이 «라이블리 MCP 만» 으로 선언한 작업(mcpOnly — 매니페스트 ai.mcp_only)은 내장 도구를 끄고 MCP 는 그대로 싣는다(`--tools ""` + `--mcp-config`).
+ *    `--dangerously-skip-permissions` 로 도는 판은 실행 계정이 읽을 수 있는 박스의 다른 폴더(다른 프로젝트 · 앱)까지 읽고 셸을 돌린다 — 앱 토큰으로 좁힌
+ *    도구만 쓰게 해야 하는 앱(예: 정답지가 같은 박스에 있는 질의응답 앱)은 이 길밖에 없다. 실측(2026-10-30, claude 2.1.314): init 이벤트 tools 가
+ *    MCP 도구만(mcp__t__ping) · 그 도구는 그대로 불린다.
+ *    작업 폴더 설정도 읽지 않는다(`--setting-sources user` — 지시가 없어도). 도구를 꺼도 작업 폴더의 .claude/settings*.json 은 셸 명령을 돌릴 수 있다
+ *    (apiKeyHelper 등 — 실측 2026-10-30, claude 2.1.314: tools [] 인데 그 명령이 돌고, user 만 주면 돌지 않는다). 앱 폴더는 구성원 · 작업 AI 가 고칠 수 있다.
+ *    ⚠ 위 앱 판 지시의 ⚠ 와 같이 user(실행 계정 홈의 ~/.claude)는 그대로 읽는다 — 그 계정으로 도는 다른 작업(도구가 열린 작업)이 그 settings 에
+ *     apiKeyHelper 를 심으면 이 작업도 그 명령을 돌린다. «MCP 만» 은 이 작업의 AI 를 막는 것이지, 같은 계정의 다른 작업이 남긴 설정까지 막지는 않는다.
+ *  · effort(앱 AI 실행이 준 생각 깊이 — `--effort <level>`)는 준 작업에만 싣는다. 안 주면 인자가 없다(하네스 · 실행 계정의 기본 그대로).
+ *    같은 에이전트를 깊이만 바꿔 재 보는 앱(정책 질의응답의 high · xhigh · max 비교)이 이 인자로 잰다 — 빠지면 모든 판이 기본 깊이로 돌아 비교가 거짓이 된다.
+ *    단발(bare)도 싣는다 — 구독 단발도 작업 컨테이너의 하네스로 돈다. 값은 EFFORT_LEVELS 중 하나만(모델 이름과 같은 까닭 — 접수가 이미 거르지만 여기서 한 번 더).
  */
-export function claudeJobArgv(o: { model?: string | null; resume?: string | null; mcp: boolean; bare?: boolean }): string[] {
+export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean }): string[] {
   if (o.model && !MODEL_RE.test(o.model)) throw new Error(`모델 이름 형식 밖: ${JSON.stringify(o.model)}`);
+  if (o.effort && !isEffort(o.effort)) throw new Error(`effort 값 형식 밖: ${JSON.stringify(o.effort)} — ${EFFORT_LEVELS.join(" · ")} 중 하나`);
   return [
     "claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
     "--settings", JSON.stringify({ disableAllHooks: true }),
     "--strict-mcp-config",
     //  #4488 단발 — 도구 없이 글만(`--tools ""` = 내장 도구 전부 끔 · 실측 2026-10-16 claude 2.1.301: init 이벤트 tools []). 파일 · 셸에 닿지 않는다.
-    ...(o.bare ? ["--tools", ""] : []),
+    //  MCP 만 쓰는 작업도 같은 인자다 — 단발과 달리 아래 --mcp-config 는 남는다.
+    ...(o.bare || o.mcpOnly ? ["--tools", ""] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
+    ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
+    ...(o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
-    ...(o.resume ? ["--resume", o.resume] : []),
+    ...(o.effort ? ["--effort", o.effort] : []),
+    ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),
   ];
 }

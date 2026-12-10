@@ -3,18 +3,26 @@ import type { Capability } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import { SCOPES_ALLOWED } from "../scopes.js";
+import {
+  ROLES, ROLE_GRANTS, PERMISSIONS, PERMISSION_INFO, DANGEROUS_PERMISSIONS, isRole, isPermission, sanitizeGrants, mergeGrants, allows, grantsOf,
+  type Role, type Grants,
+} from "../../auth/permissions.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
 import { listMembers, getMember, memberIdByEmail, upsertMember, removeMember, memberHasActiveToken, type MemberIdentity } from "../../org/store.js";
-import { unbindMemberIdentities, workspacePersonIds } from "../../org/store/members.js";
+import { unbindMemberIdentities, workspacePersonIds, resolveMemberAccess } from "../../org/store/members.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { itemsPool } from "../../db/client.js";
 import { generateInitialPassword, setMemberPassword, hasCredential, membersWithCredentials } from "../../auth/local-accounts.js";
+import { chooseTempPassword } from "../../auth/temp-password.js";
 // #697 매핑 소급 — 관리탭 멤버 매핑(person_identity) 변경을 이미 미러된 데이터에 즉시 재해소.
 import { reresolveMirrorMembers } from "../../v6/connector-mirror.js";
+import { announcePeopleChanged, touchesFace } from "../../org/people-notify.js";
 import { logger } from "../../log.js";
 import { actorOf, assertEmail, restOnly, restRead, slug, str } from "./shared.js";
+import { selectPlans, type MigrationPlan } from "../../auth/role-migration.js";
+import { applyMigrationPlans, legacyMemberPlans } from "../../org/role-migration-apply.js";
 
 function parseIdentities(raw: unknown): MemberIdentity[] {
   if (raw === undefined || raw === null) return [];
@@ -66,6 +74,29 @@ export const membersReadCapabilities: Capability[] = [
     }, true),
 ];
 
+/** 계획을 화면 · AI 가 읽을 모양으로 — 이름 · 지금 scopes · 앱 동의 수를 붙이고 역할별로 센다. */
+async function roleMigrationView(plans: MigrationPlan[], keep: boolean): Promise<Record<string, unknown>> {
+  const members = new Map((await listMembers()).map((m) => [m.id, m]));
+  const consents = new Map<string, number>();
+  if (plans.length) {
+    const r = await itemsPool.query(
+      `SELECT member_id, count(*)::int AS n FROM org_app_grant WHERE revoked_at IS NULL AND member_id = ANY($1::text[]) GROUP BY member_id`,
+      [plans.map((p) => p.id)]);
+    for (const row of r.rows as Array<{ member_id: string; n: number }>) consents.set(row.member_id, row.n);
+  }
+  const counts: Record<string, number> = { owner: 0, admin: 0, member: 0, custom: 0, skipped: 0 };
+  const rows = plans.map((p) => {
+    const m = members.get(p.id);
+    counts[!p.role ? "skipped" : p.custom ? "custom" : p.role] += 1;
+    return {
+      id: p.id, display_name: m?.display_name ?? null, kind: m?.kind ?? null, state: m?.state ?? null, scopes: m?.scopes ?? [],
+      role: p.role, custom: p.custom, grants: p.grants, gains: p.gains, losses: p.losses, db_sources: p.dbSources,
+      app_consents: consents.get(p.id) ?? 0, skip: p.skip,
+    };
+  });
+  return { keep, total: rows.length, movable: rows.filter((r) => r.role).length, counts, members: rows };
+}
+
 export const membersCapabilities: Capability[] = [
   // ── 구성원 upsert/remove ──
   restOnly("org_member_upsert", "구성원 추가·수정",
@@ -95,6 +126,39 @@ export const membersCapabilities: Capability[] = [
         scopes = input.scopes.map((s) => str(s, "scopes[]", 20));
         for (const s of scopes) if (!SCOPES_ALLOWED.has(s)) throw new HttpError(400, `허용되지 않은 scope: ${s}`);
       }
+      // 역할 · 개별 권한(#5799 새 권한 체계). role: null = 역할을 걷어 옛 구성원으로. 모르는 역할 · 권한 · 수준은 400(저장 전에 막는다).
+      let role: Role | null | undefined;
+      if (input.role !== undefined) {
+        if (input.role !== null && !isRole(input.role)) throw new HttpError(400, `role 은 ${ROLES.join("|")} 중 하나거나 null 입니다`);
+        role = input.role;
+      }
+      let grants: Grants | undefined;
+      if (input.grants !== undefined) {
+        const g = input.grants;
+        if (!g || typeof g !== "object" || Array.isArray(g)) throw new HttpError(400, "grants 는 {권한: \"read\"|\"write\"} 객체여야 합니다");
+        for (const [k, v] of Object.entries(g as Record<string, unknown>)) {
+          if (!isPermission(k)) throw new HttpError(400, `모르는 권한: ${k} — ${PERMISSIONS.join("|")}`);
+          if (v !== "read" && v !== "write") throw new HttpError(400, `권한 ${k} 의 수준은 read|write 입니다`);
+        }
+        grants = sanitizeGrants(g);
+      }
+      let access: ReturnType<typeof resolveMemberAccess> | null = null;
+      if (role !== undefined || grants !== undefined || (scopes !== undefined && existed?.role)) {
+        try { access = resolveMemberAccess(existed, { role, grants, scopes }); }
+        catch (e) { throw new HttpError(400, (e as Error).message); }
+      }
+      // 내가 갖지 않은 위험 권한의 **고치기**(관리 · 자격 · 하네스 설정)는 남에게도 줄 수 없다 — 관리자가 자기나 남을 소유자로 올리는 길을 막는다.
+      //  보기 수준은 재지 않는다: 하네스 설정 보기는 구성원 역할의 바탕이라, runtime 없는 관리자가 구성원 역할조차 못 주게 된다.
+      //  역할로 주는 저장에만 건다(scopes 로 주는 종전 저장은 종전 그대로). 주는 사람이 옛 구성원이면 그 scope 를 번역해 잰다.
+      if (access?.role) {
+        const giving = mergeGrants(ROLE_GRANTS[access.role], access.grants ?? {});
+        const mine = grantsOf(user);
+        for (const p of DANGEROUS_PERMISSIONS) {
+          if (giving[p] === "write" && !allows(mine, { perm: p, level: "write" })) {
+            throw new HttpError(403, `${PERMISSION_INFO[p].label} 고치기 권한은 그 권한을 가진 사람만 줄 수 있습니다`);
+          }
+        }
+      }
       // 개인레이어 본문(body_md)은 합성 컨텍스트에 실리는 자유텍스트 — 평문 시크릿 hard-block(ctx_save 와 동일 choke-point).
       const memberBody = input.body_md == null ? undefined : str(input.body_md, "body_md", 20000);
       if (memberBody !== undefined) assertNoHardSecrets(memberBody, "body_md"); // P8
@@ -107,8 +171,12 @@ export const membersCapabilities: Capability[] = [
         body_md: memberBody,
         state: input.state === undefined ? undefined : (str(input.state, "state", 10) as "active" | "inactive"),
         scopes,
+        role,
+        grants,
         sort: input.sort === undefined ? undefined : Number(input.sort) || 0,
       }, actorOf(user), "web");
+      //  #5918 이름 · 상태(활성/비활성)가 바뀌면 모두의 얼굴 명부가 달라진다 — «다시 읽어라» 만 민다(실패해도 저장은 성립).
+      if (!existed || touchesFace(input) || input.state !== undefined) void announcePeopleChanged("org_member_upsert");
       // 신원 '해제' 동기(#541) — identities 에서 뺀 행은 person_identity 에서도 지워야 커넥터 액터/어사이니
       //  해소(person_identity JOIN org_member)에 실제 반영된다. 삭제 가드(소유·origin)와 해제 감사는 store 소관.
       if (existed && input.identities !== undefined) {
@@ -149,12 +217,15 @@ export const membersCapabilities: Capability[] = [
       identities: z.array(z.object({ system: z.string(), external_id: z.string(), email: z.string().optional(), instance: z.string().optional(), display_name: z.string().optional() })).optional().describe("외부 계정 연결(slack/clickup 등)"),
       body_md: z.string().optional().describe("개인 레이어(세션 컨텍스트에 실림)"),
       state: z.enum(["active", "inactive"]).optional(),
-      scopes: z.array(z.string()).optional().describe("권한 scope: items|context|memory|db|code|admin|runtime"),
+      scopes: z.array(z.string()).optional().describe("권한 scope: items|context|memory|db|code|admin|runtime. 옛 방식 — 새 구성원은 role 로 만드는 것이 기본이다(scopes 도 role 도 생략하면 구성원 역할). scopes 만 주고 만들면 옛 방식 구성원이 된다. 기존 구성원이면 생략 시 그대로 둔다"),
+      role: z.enum(ROLES).nullable().optional().describe("역할(새 권한 체계): guest(맥락 보기만) | member | admin | owner. 주면 그 사람은 새 권한으로 판정받고 scopes 는 그 사본으로 정해진다(scopes 와 함께 주지 않는다). null = 역할을 걷어 scopes 로 판정받는 옛 구성원으로. 생략 = 그대로(새 구성원이고 scopes 도 생략했으면 member)"),
+      grants: z.record(z.enum(["read", "write"])).optional().describe("역할 위에 얹을 개별 권한 {권한: read|write} — 권한: content|pipeline|external|code|session|run|db|admin|secrets|harness. 역할이 있는 구성원에게만. 역할을 바꾸면서 생략하면 비운다"),
       sort: z.number().optional(),
     }),
-  // ── 구성원 비밀번호 재설정 — 임시 비번 1회 반환(관리자가 멤버에게 전달). 첫 로그인 후 변경 권장(must_change). ──
+  // ── 구성원 비밀번호 재설정 — 임시 비번(관리자가 정하거나 자동 발급). 첫 로그인 후 변경 권장(must_change). ──
+  //  관리자가 정해 주면(여러 사람을 같은 임시 비번으로 한꺼번에 열 때 등) 응답에 다시 싣지 않는다(auth/temp-password.ts).
   restOnly("org_member_reset_password", "구성원 비밀번호 재설정",
-    "구성원의 로컬 로그인 비밀번호를 임시 비번으로 재설정한다(1회 반환). 멤버는 이 비번으로 로그인 후 변경한다.",
+    "구성원의 로컬 로그인 비밀번호를 임시 비번으로 재설정한다. password 를 주면 그 비번으로(관리자가 정한 임시 비번 · 응답에 다시 싣지 않는다), 없으면 자동 발급해 1회 반환한다. 어느 쪽이든 멤버는 이 비번으로 로그인 후 변경한다(첫 로그인 후 변경 권장).",
     [{ method: "POST", paths: ["/api/ui/org/member/reset-password"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const id = slug(input.id, "id");
@@ -162,17 +233,56 @@ export const membersCapabilities: Capability[] = [
       if (!m) throw new HttpError(404, "구성원을 찾을 수 없습니다");
       if (m.kind !== "human") throw new HttpError(400, "사람(human) 구성원만 로그인 계정을 가질 수 있습니다");
       if (!m.email) throw new HttpError(400, "이메일이 없어 로그인 계정을 만들 수 없습니다 — 먼저 구성원에 이메일을 설정하세요");
-      const password = generateInitialPassword();
+      const { password, echo } = chooseTempPassword(input.password, generateInitialPassword);
       await setMemberPassword(id, password, { mustChange: true, actor: actorOf(user) });
-      return { id, password };
+      return echo ? { id, password } : { id, mustChange: true };
     }, {
       id: z.string().describe("구성원 id(불변 내부키) — human 이고 이메일이 있어야 로그인 계정이 성립"),
+      password: z.string().optional().describe("관리자가 정한 임시 비번(8~128자 · 제어 문자 없음) — 주면 그 비번으로 바꾸고 응답에 다시 싣지 않는다. 생략하면 자동 발급(1회 반환). 어느 쪽이든 첫 로그인 후 변경 권장"),
+    }),
+  //  ── 옛 방식 구성원을 역할로 옮기기(#5799) ──
+  //   옛 방식(scope 로 판정받는 구성원)을 없애는 길이다. 계획(누가 어느 역할로 · 무엇을 얻고 잃는가)은 auth/role-migration.ts 가 계산하고,
+  //   여기서는 보여 주고 저장한다. 저장은 구성원마다 upsertMember(역할 · 개별 권한) + DB 소스 지정이다 — 옛 scopes 값은 감사 로그(before)에 남는다.
+  //   조회지만 restOnly(관리 권한)다 — 구성원 전원의 권한이 드러난다. GET 뿐이라 «보기» 수준으로 판정된다.
+  restOnly("org_member_role_plan", "옛 방식 구성원 이관 계획",
+    "옛 방식(scope 로 권한을 받는) 구성원을 역할로 옮기면 어떻게 되는지 미리 본다 — 구성원마다 옮길 역할(role) · 얹을 개별 권한(grants) · "
+    + "얻는 것(gains) · 잃는 것(losses) · 조회 대상으로 지정할 DB 소스(db_sources — '*' 는 «모든 소스»: 지금 있는 것과 앞으로 등록될 것) · 앱 동의 수(app_consents — 이관 뒤 그 앱은 context 와 memory 를 "
+    + "합친 «맥락» 단위로 읽는다). 권한이 하나도 없는 구성원은 옮기지 않는다(skip='no-permissions'). 공용 시트 계정도 옮기지 않는다(skip='shared-seat' — 역할의 권한 사본에 code · db 가 생겨 시트가 꺼진다. 시트로 쓸 역할 조합은 게스트 + 맥락 고치기 · 외부 앱 고치기). keep=1 이면 잃는 것을 개별 권한으로 남기는 계획. "
+    + "아무것도 바꾸지 않는다 — 적용은 org_member_role_apply.",
+    [{ method: "GET", paths: ["/api/ui/org/members/role-plan"], parse: (req) => ({ keep: req.query?.keep }) }],
+    async (input: Record<string, unknown>) => {
+      const keep = input.keep === true || input.keep === "1" || input.keep === "true";
+      return roleMigrationView(await legacyMemberPlans(keep), keep);
+    }, {
+      keep: z.union([z.boolean(), z.string()]).optional().describe("true(1) = 역할이 낮추는 권한을 개별 권한으로 남긴다. 기본은 역할 그대로(잃는 것은 잃는다)"),
+    }),
+  restOnly("org_member_role_apply", "옛 방식 구성원을 역할로 옮기기",
+    "옛 방식 구성원을 org_member_role_plan 의 계획대로 역할로 옮긴다. ids(옮길 구성원 id 목록) 또는 all:true(옮길 수 있는 전원) 중 하나를 준다. "
+    + "옮긴 구성원은 새 권한으로 판정받고, 조회하던 DB 소스에는 조회 대상으로 지정된다. 이미 역할인 구성원 · 권한이 없는 구성원은 건너뛴다(skipped). "
+    + "되돌리려면 org_member_upsert 로 role:null 과 옛 scopes 를 준다(옛 값은 감사 로그에 남는다).",
+    [{ method: "POST", paths: ["/api/ui/org/members/role-apply"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      const keep = input.keep === true;
+      const all = input.all === true;
+      if (input.ids !== undefined && !Array.isArray(input.ids)) throw new HttpError(400, "ids 는 배열이어야 합니다");
+      const ids = ((input.ids as unknown[] | undefined) ?? []).map((x) => str(x, "ids[]", 200));
+      let picked: MigrationPlan[];
+      try { picked = selectPlans(await legacyMemberPlans(keep), ids, all); }
+      catch (e) { throw new HttpError(400, (e as Error).message); }
+      const { moved, skipped, dbGrants } = await applyMigrationPlans(picked, actorOf(user));
+      logger.info({ actor: actorOf(user), moved: moved.length, skipped: skipped.length, dbGrants, keep }, "[role-migration] 옛 방식 구성원을 역할로 옮김");
+      return { moved, skipped, db_grants_added: dbGrants, remaining: (await legacyMemberPlans(keep)).filter((p) => p.role).length };
+    }, {
+      ids: z.array(z.string()).optional().describe("옮길 구성원 id 목록(org_member_role_plan 의 id)"),
+      all: z.boolean().optional().describe("true = 옮길 수 있는 옛 방식 구성원 전원"),
+      keep: z.boolean().optional().describe("true = 역할이 낮추는 권한을 개별 권한으로 남긴다"),
     }),
   restOnly("org_member_remove", "구성원 제거",
     "org_member 에서 구성원을 제거한다(person 행은 참조무결성 위해 보존).",
     [{ method: "POST", paths: ["/api/ui/org/member/remove"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       await removeMember(slug(input.id, "id"), actorOf(user), "web");
+      void announcePeopleChanged("org_member_remove");   // #5918 명부에서 빠진 얼굴을 모두의 화면이 다시 읽게
       return { ok: true };
     }, {
       id: z.string().describe("제거할 구성원 id(불변 내부키) — person 행은 참조무결성 위해 보존된다"),

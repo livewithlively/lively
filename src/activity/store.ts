@@ -4,9 +4,11 @@
 //  activity_touch(코드 footprint)를 한 트랜잭션(withTx)으로 원자 기록한다 — 통합의 산물.
 //  author_person=토큰 신원(누가), author_agent='어떤 AI'(하네스 — 게이트웨이가 접속 신원/User-Agent 로 식별, 프로젝트 #182). 사람×AI 집계의 축.
 import { withTx, q, one, itemsPool } from "../db/client.js";
-import { visibleListIds, listIdPredicate, type Viewer } from "../v6/visibility.js";
+import { projectVisFor, projectVisPredicate, type Viewer } from "../v6/visibility.js";
+import { releaseProjectDraft } from "../v6/project-draft.js";
 import { saneLimit } from "../domainmap/core/types.js";
 import { conflictKey } from "../org/ingest/external-identity.js";
+import { appScopeKnowledgeWhere } from "../v6/knowledge-common.js";   // #5100 앱 맥락 범위 — 지식 참조
 
 const now = () => new Date().toISOString();
 
@@ -45,6 +47,20 @@ export interface LogActivityResult {
 //  안전 — conflictKey 정규화). v6: projectId 는 project FK(미존재면 null 로 무시), kuRefs 는 knowledge(v6) FK 라
 //  존재 안 하는 지식은 침묵 skip(전체 트랜잭션이 FK 위반으로 abort 되는 것 방지 — 결과에 skippedKnowledge 로 보고).
 export async function logActivity(input: LogActivityInput, authorPerson: string | null): Promise<LogActivityResult> {
+  const res = await logActivityTx(input, authorPerson);
+  //  커밋이 달린 기록이면 변경 파일로 touch 를 유도해 본다 — 브랜치 전용 커밋은 브랜치가 지워지면 클론에서 못 잡으므로 기록 직후가 기회다.
+  //   응답을 기다리게 하지 않고 오류도 삼킨다. 놓친 것은 일일 액션(derive_activity_touches)이 메운다.
+  if (typeof input.commit_sha === "string" && input.commit_sha) {
+    void import("./derive-touches.js").then((m) => m.deriveAfterLog(res.id)).catch(() => {});
+  }
+  // #5522 — 프로젝트에 **직접 남긴** 작업기록이면 그 프로젝트가 초안에서 나온다(수집해 온 것 = external_id 보유는 세지 않는다).
+  //  트랜잭션 밖에서 부른다 — 초안 표시는 이 기록의 일부가 아니고, 실패해도 기록은 남아야 한다.
+  if (res.project != null && !(typeof input.external_id === "string" && input.external_id.length > 0)) {
+    await releaseProjectDraft(res.project, "activity", { actor: authorPerson, source: "activity" });
+  }
+  return res;
+}
+async function logActivityTx(input: LogActivityInput, authorPerson: string | null): Promise<LogActivityResult> {
   return withTx(async (client) => {
     let repoId: number | null = null;
     if (input.repo) {
@@ -109,8 +125,15 @@ export async function logActivity(input: LogActivityInput, authorPerson: string 
       refs++;
     }
     let touches = 0;
-    for (const t of input.touches ?? []) {
-      await client.query("INSERT INTO activity_touch(activity_id,target_kind,target_id,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", [id, t.target_kind, t.target_id, now()]);
+    //  (target_kind, target_id) 순으로 넣는다 — 유도 워커(derive-touches.ts)도 같은 순서로 잠가 둘이 엇갈려 교착하지 않는다.
+    //  충돌하면 derived=false 로 바꾼다: 유도 행이 먼저 있어도 호출자 선언이 이겨, sha 가 바뀔 때 유도 touch 와 함께 지워지지 않는다.
+    const sorted = [...(input.touches ?? [])].sort((a, b) =>
+      a.target_kind < b.target_kind ? -1 : a.target_kind > b.target_kind ? 1 : a.target_id - b.target_id);
+    for (const t of sorted) {
+      await client.query(
+        `INSERT INTO activity_touch(activity_id,target_kind,target_id,created_at) VALUES($1,$2,$3,$4)
+           ON CONFLICT (activity_id,target_kind,target_id) DO UPDATE SET derived=false`,
+        [id, t.target_kind, t.target_id, now()]);
       touches++;
     }
     return { id, action, project: projectId, refs, touches, skippedKnowledge };
@@ -215,10 +238,21 @@ export async function dashPeople(viewer: string | null): Promise<DashPersonRow[]
 
 // '내 목록'(dash_watch) — 작업현황 구성원 섹션을 뷰어별로 추리는 개인 워치리스트. owner=뷰어 토큰 신원(ctx.actor).
 //  피커(편집 팝업)용 활성 '사람' 구성원 전체. 검색·체크는 프론트에서.
-export async function listDashMembers(): Promise<{ id: string; display_name: string | null; avatar: string | null; avatar_char: string | null; avatar_color: string | null }[]> {
+export async function listDashMembers(o: { agents?: boolean } = {}): Promise<{ id: string; display_name: string | null; avatar: string | null; avatar_char: string | null; avatar_color: string | null; kind?: "agent" }[]> {
   // avatar/avatar_char/avatar_color 포함 — 웹의 단일 '사람 아바타' 맵 소스(칩·얼굴·작성자 등 모든 아바타가 여기서 커스텀 글자/색/이미지 반영).
   const rows = await q(itemsPool, "SELECT id, display_name, avatar, avatar_char, avatar_color FROM org_member WHERE state='active' AND kind='human' ORDER BY sort, id");
-  return rows.map((m: any) => ({ id: String(m.id), display_name: m.display_name ?? null, avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null }));
+  const people = rows.map((m: any) => ({ id: String(m.id), display_name: m.display_name ?? null, avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null }));
+  if (!o.agents) return people;
+  //  #5827 1단계 — 이름 맵(작성자 · 실행 주인)에는 에이전트 구성원도 싣는다(종류 표시와 함께 · 격리 리뷰 R1 F10). 고르는 목록(내 목록 · 책임자 · 요청 관계)에는 싣지 않는다.
+  //   기록 표 · 칸이 아직 없으면(롤 창 · 그 기능이 없는 배포) 사람만.
+  let agents: any[] = [];
+  try {
+    agents = await q(itemsPool, `SELECT m.id, m.display_name, m.avatar, m.avatar_char, m.avatar_color FROM org_member m JOIN agent a ON a.member_id = m.id ORDER BY m.id`);
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (code !== "42703" && code !== "42P01") throw e;
+  }
+  return [...people, ...agents.map((m: any) => ({ id: String(m.id), display_name: m.display_name ?? null, avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null, kind: "agent" as const }))];
 }
 export async function getWatch(owner: string | null): Promise<string[]> {
   if (!owner) return [];
@@ -258,9 +292,17 @@ export async function listActivities(f: ListActivitiesFilter & { viewer?: Viewer
   // 공개범위(#1291) — 잠긴 프로젝트에 달린 작업은 그 대상에게만. 프로젝트에 안 달린 작업(project_id NULL)은
   //  귀속을 판정할 근거가 없으므로 종전대로 노출한다(세션 기반 파생 귀속은 후속 범위).
   if (f.viewer !== undefined && f.viewer !== null) {
-    const visIds = await visibleListIds(f.viewer);
+    // #5522 — 초안도 같은 술어로 거른다. a.project_id 는 태스크일 수도 있어 뿌리 프로젝트까지 타고 올라가 본다
+    //  (종전엔 태스크 행의 list_id 가 늘 비어 «미분류 = 전원» 으로 통과했다 — 잠긴 프로젝트의 태스크에 단 기록이 샜다).
+    const pv = await projectVisFor(f.viewer);
     where.push(`(a.project_id IS NULL OR EXISTS(
-      SELECT 1 FROM project pv WHERE pv.id = a.project_id AND ${listIdPredicate("pv.list_id", visIds)}))`);
+      SELECT 1 FROM project pv
+        LEFT JOIN project pvpar ON pvpar.id = pv.parent_id
+        LEFT JOIN project pvroot ON pvroot.id = CASE WHEN pv.level='subtask' THEN pvpar.parent_id
+                                                     WHEN pv.level='task'    THEN pvpar.id
+                                                     ELSE pv.id END
+       WHERE pv.id = a.project_id
+         AND ${projectVisPredicate("COALESCE(pvroot.list_id, pv.list_id)", "COALESCE(pvroot.id, pv.id)", pv)}))`);
   }
   const off = Math.min(Math.max(Number(f.offset) || 0, 0), 1_000_000);   // #709 페이지네이션
   args.push(lim); const limP = `$${args.length}`;
@@ -281,9 +323,14 @@ export async function listActivities(f: ListActivitiesFilter & { viewer?: Viewer
     projectIds.length
       ? q(itemsPool, `SELECT id, name AS title, level, status FROM project WHERE id = ANY($1)`, [projectIds])
       : Promise.resolve([]),
-    q(itemsPool, `SELECT ak.activity_id, ak.name, ak.relation, k.title
+    //  #5100 — 앱 맥락 범위가 걸린 요청은 범위 밖 지식 참조(이름 · 제목)를 싣지 않는다(공개범위 배선은 별도 — appScopeKnowledgeWhere 머리말).
+    (async () => {
+      const p: unknown[] = [ids];
+      const inScope = await appScopeKnowledgeWhere(f.viewer, p, "k");
+      return q(itemsPool, `SELECT ak.activity_id, ak.name, ak.relation, k.title
                    FROM activity_knowledge ak LEFT JOIN knowledge k ON k.name = ak.name
-                  WHERE ak.activity_id = ANY($1) ORDER BY ak.created_at`, [ids]),
+                  WHERE ak.activity_id = ANY($1) AND ${inScope} ORDER BY ak.created_at`, p);
+    })(),
     q(itemsPool, `SELECT activity_id, COUNT(*)::int AS n FROM activity_touch
                   WHERE activity_id = ANY($1) GROUP BY activity_id`, [ids]),
   ]);

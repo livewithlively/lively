@@ -38,3 +38,11 @@ export function personName(p: NamedPerson | null | undefined): string {
   if (email) return email;
   return String(p.id ?? p.userId ?? p.member_id ?? '').trim();
 }
+
+/**
+ * 개인 워크스페이스 타일에 글자를 딸 이름 — 워크스페이스 이름(«lively.agent.3의 워크스페이스»)이 아니라 그 사람의 이름이다.
+ *  레일 아래 내 아바타와 같은 글자가 되게 한다(2026-12-09 원준 — «L워» 로 그려졌다). 이름이 비면 아이디, 그것도 없으면 워크스페이스 이름.
+ */
+export function personalTileName(me: (NamedPerson & { userId?: string | null }) | null | undefined, wsName: string): string {
+  return personName(me) || String(me?.userId ?? '').trim() || wsName;
+}

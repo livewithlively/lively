@@ -1,4 +1,16 @@
-// v2/onboarding.ts — 처음 설정(#/welcome). (#4970) 인사 → 이름 → AI 연결 → «외부 앱을 연결하시겠어요?» 네 장면이 전부다.
+// v2/onboarding.ts — 처음 설정(#/welcome). (#4970) 인사 → 이름 → (#5060) 앱으로 이어 하기 → 파일 올리기 → AI 연결 → «외부 앱을 연결하시겠어요?».
+//
+//  ★ #5060(원준님 2026-10-28 «사용자가 최대한 앱에서 시작하게») — 이름 다음에 «앱으로 이어 하기» 를 둔다. 이름까지 받으면 서버에 하다 만
+//   자리(welcome_progress)가 생겨, 앱에서 로그인하는 순간 이어 열 근거가 있다. 다음 장면(파일·AI 연결)이 앱에서 더 나은 첫 자리다.
+//   · 앱 안(window.livelyDesktop)·윈도우/맥이 아닌 곳에서는 이 장면을 건너뛴다(appliesScene). 저장된 자리가 이 장면이어도 앱에서는 다음 장면부터 연다.
+//   · 앱 안의 처음 설정은 서버에 desktop_seen 을 남긴다 — [앱 받기]를 누른 브라우저 탭이 그 값을 보고 «앱에서 이어 하고 있어요» 로 접힌다.
+//   · 설치 파일에는 사람별 값을 심지 않는다(윈도우 설치 도우미는 바이트 고정 — SmartScreen 평판 · 맥 dmg 는 서명·공증). 이어 하기는 서버 자리표 +
+//     같은 계정 로그인으로만 한다. 로그인 수고를 없애는 딥링크(lively://)는 다음 단계(#5073)다.
+//
+//  ★ #5060(원준님 2026-10-27) — 파일 올리기를 **AI 연결 앞에** 둔다. 올린 파일이 지식이 되는 길이 처음 설정에 없었다(#4970 이 서랍·파일 장면을
+//   걷은 뒤 로컬 증류기를 켜는 자리가 사라졌다). 고른 파일은 백그라운드로 올라가고(bg-upload.ts) 사람은 기다리지 않고 다음으로 간다.
+//   지식으로 바꾸는 일은 세션이 한다 — [연결할게요]면 연결 대화가 끝난 뒤 같은 대화에, [나중에 할게요]면 올리기가 끝난 뒤 새로 연 리브 대화에
+//   서버가 정리 지시(리브 2턴)를 넣는다. 화면은 그 갈림을 반영(me_welcome_apply next·upload)에 실어 보낼 뿐이다.
 //
 //  ★ #4970(상민님 결정 2026-10-22 — 지식 onboarding-single-flow-connect-in-own-ai-4970) — 처음 설정을 하나로 줄였다.
 //   종전(#4213 T13)엔 끝이 «Claude 계정 연결 + 리브 대화» 하나라, 서버에 로그인된 AI 가 없거나 Claude 가 아닌 사람(커서만 쓰는 사람)은
@@ -19,9 +31,18 @@
 import { api, state } from '../core.js';
 import { drawRail } from './rail.js';   // 이름을 바꾸면 레일 발치의 [나]도 그 자리에서 다시 그린다(#1813)
 //  (#4970) 연결을 시작하는 문 한 벌 — [외부 앱 연결] 화면의 [연결 도와줘]와 같은 것을 쓴다(세션 열기 · «쓰는 AI 에서 하기» 세 걸음).
-import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
+import { appInstallStepsHtml, desktopDownloader, desktopOs, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
 //  (#4970) AI 연결 장면의 줄·로그인 칸 — [AI 계정 연결]과 같은 칸 · 같은 로고·이름·순서(onboarding-ai.ts).
 import { mountAiList } from './onboarding-ai.js';
+//  (#5060) 처음 설정에서 고른 파일 — 다른 화면으로 옮겨 가도 계속 올라간다.
+import { bgUploadAdd, bgUploadOnChange, bgUploadState, uploadVerdict } from './bg-upload.js';
+import { startSetupWatch } from './setup-watch.js';
+import { readGateSaved, type GateSaved } from '../lib/app-gate-rules.js';   // #5965 — 앱 문이 이미 앱을 받게 했으면 «앱으로 이어 하기» 를 다시 묻지 않는다
+//  (#5598, 상민 2026-11-24) 인사 장면의 안내 카드 5장 — 종전엔 이 자리에 소개 영상(#5550)이 있었다. 개념(AI 세션 · 프로젝트 · 자료 ·
+//   지식 · 누가 보나)은 화면을 보기 전인 여기서, 화면 둘러보기 영상은 셸에 돌아온 뒤 창으로 한 번(share-guide.ts maybeShowShareGuide).
+//   카드를 못 세우면 종전 그림(introArt)과 [계속하기]가 선다.
+import { markIntroGuideDone, mountShareGuide } from './share-guide.js';
+import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
 
 export const OB_DONE_KEY = 'lively_ob_done';
 /** 빠른 로컬 캐시 — 첫 그림에서 화면이 깜빡이지 않게 쓴다. **정본은 서버**(아래 fetchOnboardingDone). */
@@ -61,11 +82,31 @@ export const OB_COPY = {
   introTitle: '라이블리에 오신 것을 환영합니다',
   introBody: 'Lively는 사용자가 놓여있는 맥락을 저희가 직접 AI에게 풍부하게 주입해서 AI의 세팅 난이도를 줄이고, 양질의 결과물을 얻을 수 있도록 합니다.',
   introNext: '이를 위해서 이 뒤에서는, 라이블리 사용을 위한 기본 설정을 진행합니다.',
+  introGuide: '그 전에, 라이블리가 어떻게 돌아가는지 다섯 장으로 먼저 보여 드릴게요.',
+  introGuideGo: '확인 · 설정 시작하기',
   aiTitle: '라이블리에서 쓸 AI를 연결해 주세요',
   aiHelp: '외부 앱 연결과 자료 정리를 이 AI가 대신 합니다. 쓰시는 AI 하나면 돼요.',
   aiNext: '다음',
-  aiPc: 'PC에서 쓰는 AI로 할게요 (커서·클로드 코드 등)',
-  aiNone: '이 서버에는 아직 연결할 수 있는 AI가 없어요. PC에서 쓰시는 AI로 하시면 됩니다.',
+  //  (#5058) 종전 «PC에서 쓰는 AI로 할게요 (커서·클로드 코드 등)» — 처음 온 비개발자에겐 «PC에서 쓰는 AI» 가 브라우저의 ChatGPT 와
+  //   구분되지 않았다. 이 길은 **컴퓨터에 프로그램으로 깔아 쓰는 AI**(커서·클로드 코드) 쪽이라 그렇게 말한다.
+  aiPc: '컴퓨터에 설치해 쓰는 AI 프로그램으로 할게요 (Cursor·Claude Code 등)',
+  aiNone: '이 서버에는 아직 연결할 수 있는 AI가 없어요. 컴퓨터에 설치해 쓰시는 AI 프로그램(Cursor·Claude Code 등)으로 하시면 됩니다.',
+  appTitle: '라이블리 앱에서 이어 하시겠어요?',
+  appHelp: '앱에서는 컴퓨터에서 쓰시는 AI(Cursor·Claude Code 등)를 바로 이을 수 있고, 일이 끝나면 알림으로 알려 드려요. 앱에서 로그인하시면 여기서 하던 자리부터 이어집니다.',
+  appGet: '앱 받기',
+  appWeb: '웹에서 계속할게요',
+  appWaitTitle: '앱을 설치하고 로그인해 주세요',
+  appWaitNote: '앱에서 로그인하시면 지금 하던 자리부터 이어져요. 설치가 어려우면 아래 [웹에서 계속할게요]로 여기서 하셔도 됩니다.',
+  appSeen: '앱에서 이어 하고 계세요. 이 창은 닫으셔도 됩니다.',
+  appSeenHere: '여기서 계속할게요',
+  uploadTitle: '일하실 때 쓰는 파일이 있으면 올려 주세요',
+  uploadHelp: '올린 파일은 AI가 읽고 지식으로 정리해요. 올라가는 동안 다음 설정을 계속하실 수 있어요.',
+  uploadDrop: '파일이나 폴더를 여기로 끌어다 놓으세요',
+  uploadSkip: '올릴 파일이 없어요',
+  //  (#5060) 서버에 AI 가 없으면 지식으로 바꿀 자리가 없다 — 올린 파일은 자료로만 남는다. 사실대로 말한다.
+  uploadNoServerAi: '올리신 파일을 지식으로 정리하는 일은 라이블리 서버에 연결된 AI가 해요. 지금은 연결된 AI가 없어 파일은 자료로 보관돼요 — 나중에 [내 설정 ▸ AI 계정 연결]에서 연결하시면 정리를 시작할 수 있어요.',
+  uploadLater: '올리신 파일이 다 올라가면 리브가 바로 읽고 카테고리와 정리 규칙을 세워요. 어디까지 됐는지는 화면 오른쪽 아래에서 계속 보여 드릴게요.',
+  uploadKept: '올리신 파일은 [자료]에 보관돼요.',
   connectTitle: '외부 앱을 연결하시겠어요?',
   connectHelp: '슬랙·노션·깃허브 같은 곳의 자료를 라이블리로 모읍니다.',
   connectYes: '연결할게요',
@@ -73,9 +114,34 @@ export const OB_COPY = {
   //  «쓰는 AI 에서 하기» 세 걸음과 그 AI 에 할 한 마디는 connect-own-ai.ts 에 있다([외부 앱 연결] 화면과 한 벌).
 };
 
+/* ── (#5060) 처음 설정에서 고른 파일의 «올리기 끝» — 화면(이 장면)보다 오래 산다(페이지 수명) ──
+ *  보낼 때: 실패 0 · 고른 것이 전부 올라갔다(uploadVerdict). 대기열이 빈 것만으로는 보내지 않는다 — 실패만 남아도 빈다(격리 리뷰).
+ *  [다시 시도]로 실패가 풀려도 다시 재야 하므로 한 번 쓰고 버리는 «비면 부르기» 가 아니라 바뀔 때마다 듣는다. 서버는 처음 시각을 지킨다(멱등). */
+let welcomeUploadExpected = 0;
+let welcomeUploadWatching = false;
+let welcomeUploadSentAt = -1;
+function postUploadDoneIfSettled(): void {
+  const s = bgUploadState();
+  if (uploadVerdict(s, welcomeUploadExpected) !== 'done' || welcomeUploadSentAt === s.done) return;
+  welcomeUploadSentAt = s.done;
+  void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ upload_done: true }) }).catch(() => { welcomeUploadSentAt = -1; });
+}
+function watchWelcomeUploads(): void {
+  if (welcomeUploadWatching) return;
+  welcomeUploadWatching = true;
+  bgUploadOnChange(() => postUploadDoneIfSettled());
+}
+
+/** 데스크톱 앱 안에서 떠 있나(preload 가 livelyDesktop 을 내어 준다 — 브라우저엔 없다). */
+const inDesktopApp = (): boolean => { try { return !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop; } catch (_) { return false; } };
+
 type Ctx = { onBare?: (bare: boolean) => void; onGhost?: (on: boolean) => void; onDone?: () => void };
 /** viaPc — AI 연결에서 «PC에서 쓰는 AI로» 를 골랐다(#4970). 그러면 [연결할게요]가 서버 세션을 열지 않는다. */
-interface ObState { scene: string; name: string; nameSet: boolean; trail: string[]; viaPc: boolean }
+/** uploaded — (#5060) 이 처음 설정에서 고른 파일 수(새로 줄 선 것 + 이미 올려 건너뛴 것). 0 이면 올린 것이 없다(반영에 upload 를 싣지 않는다).
+ *  serverAi — AI 연결 장면에서 서버 AI 가 하나라도 연결돼 있었나(안내 문구를 사실대로 가른다). */
+/** appAt — (#5060) [앱 받기]를 누른 시각(ISO). 이 뒤에 앱 안에서 처음 설정이 열렸으면(desktop_seen_at) 이 탭은 접힌다. */
+/** gate — (#5965) 앱 문(홈 위 모달)이 남긴 자리. 있으면 이 사람은 이미 «앱 받기» 를 거쳤다 — 처음 설정이 저장할 때도 지우지 않는다(앱의 소개 판정이 읽는다). */
+interface ObState { scene: string; name: string; nameSet: boolean; trail: string[]; viaPc: boolean; uploaded: number; serverAi: boolean; appAt: string | null; gate: GateSaved | null }
 
 export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy(): void } {
   host.className = 'ob-root';
@@ -85,7 +151,9 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
 <div class="ob-toast" id="toast"></div>`;
   //  화면에 들어온 것 자체가 «보여줬다» 다 — 사람이 스스로 연 경우(홈의 «이어서 하기»·주소)에도 표식은 있어야 옳다(서버가 처음 시각을 지킨다).
   markWelcomeSeen();
-  clearWelcomeDeferred();   // #2232 — 이 화면이 떴다 = 사람이 다시 열었다 → 미룸을 푼다
+  clearWelcomeDeferred();
+  //  (#5060) 앱 안에서 열렸다 — 브라우저에서 [앱 받기]를 누른 탭이 이 값을 보고 접힌다. 실패해도 삼킨다(그 탭엔 [여기서 계속]이 남아 있다).
+  if (inDesktopApp()) void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ desktop_seen: true }) }).catch(() => { /* 비치명 */ });   // #2232 — 이 화면이 떴다 = 사람이 다시 열었다 → 미룸을 푼다
   //  #2232 — 떴다 = 끝낼 때까지 «하다 만 것» 이다. 홈의 «이어서 하기» 줄(me.welcome_pending)을 여기서 미리 맞춘다 — me 는 부팅 때 한 번 읽는다.
   try { if (state.me && !onboardingDone()) (state.me as { welcome_pending?: boolean }).welcome_pending = true; } catch (_) { /* 비치명 */ }
   const exitBtn = host.querySelector('#obExit') as HTMLButtonElement | null;
@@ -110,13 +178,15 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   const KEY = 'lively-ob-v2';
   /** 이 화면이 이미 걷혔나 — 서버를 기다리는 사이에 떠날 수 있다. */
   let destroyed = false;
+  /** 지금 장면이 떠날 때 걷을 것(#5550 — 인사 장면의 소개 영상). */
+  let sceneCleanup: (() => void) | null = null;
   /** 이 화면이 히스토리에 쌓은 걸음 순번 — «뒤로» 와 «나가기» 를 가르는 근거(onPop 참조). */
   let obSeq = 0;
   /** 서버에 «어디까지 하셨나» 를 묻고 기다리는 한도. 넘으면 처음부터 연다 — 못 물었다고 화면이 안 열리면 안 된다. */
   const RESUME_WAIT_MS = 2500;
   /** 기다리는 말을 띄우기 전에 조용히 기다리는 시간 — 금방 답이 오면 그 말은 아예 안 보인다(#1631). */
   const RESUME_HINT_MS = 600;
-  const fresh = (): ObState => ({ scene: 'intro', name: '', nameSet: false, trail: [], viaPc: false });
+  const fresh = (): ObState => ({ scene: 'intro', name: '', nameSet: false, trail: [], viaPc: false, uploaded: 0, serverAi: false, appAt: null, gate: null });
   let S: ObState = fresh();
   /** 아직 **아무것도 답하지 않은** 장면 — 인사(intro)·이름(name). 여기 머문 것은 «하다 만 것» 이 아니다(이름을 적었으면 nameSet 이 말한다).
    *  ⚠ 마운트하는 동안 읽힌다 — 그래서 여기(hadLocal 보다 앞)에 둔다(뒤에 두면 선언 전 참조로 화면이 통째로 죽는다). */
@@ -136,6 +206,10 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
       nameSet: !!v.nameSet,
       trail: Array.isArray(v.trail) ? v.trail.filter((x: unknown) => typeof x === 'string') : [],
       viaPc: v.viaPc === true,
+      uploaded: typeof v.uploaded === 'number' && v.uploaded > 0 ? Math.floor(v.uploaded) : 0,
+      serverAi: v.serverAi === true,
+      appAt: typeof v.appAt === 'string' ? v.appAt : null,
+      gate: readGateSaved(v.gate),
     };
   }
 
@@ -176,10 +250,18 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   /* 막1(인사·이름)은 민낯(셸 숨김), 연결 물음은 유령 셸(#2232) — 사이드바를 누르면 처음 설정에서 빠져나가 버리던 자리다. */
   const setStage = (s: string) => { host.className = 'ob-root ob-' + s; ctx.onBare && ctx.onBare(s === 'stage-name'); ctx.onGhost && ctx.onGhost(s !== 'stage-name'); };
   /* ══════════════ 장면 차례 ══════════════ */
-  const ORDER = ['intro', 'name', 'ai', 'connect-ask'];
+  const ORDER = ['intro', 'name', 'desktop', 'upload', 'ai', 'connect-ask'];
   const STEP_OF: Record<string, number> = Object.fromEntries(ORDER.map((k, i) => [k, i]));
-  /** 지금 차례표에서 이 장면 **다음**. 끝이면 null. */
-  const nextScene = (cur: string): string | null => { const i = ORDER.indexOf(cur); return i >= 0 && i + 1 < ORDER.length ? ORDER[i + 1]! : null; };
+  /** 이 장면을 지금 보여 주나(#5060) — 앱 장면은 브라우저 · 윈도우/맥에서만(앱 안이면 이미 앱이다 · 그 밖은 받을 앱이 없다).
+   *  (#5965) 앱 문이 이미 앱을 받게 했으면(S.gate) 브라우저에서도 다시 묻지 않는다 — 앱을 거친 뒤 [브라우저에서 계속]으로 온 사람이다. */
+  const appliesScene = (k: string): boolean => k !== 'desktop' || (!inDesktopApp() && !S.gate && (desktopOs() === 'win' || desktopOs() === 'mac'));
+  /** 지금 차례표에서 이 장면 **다음**(보여 주지 않는 장면은 건너뛴다). 끝이면 null. */
+  const nextScene = (cur: string): string | null => {
+    for (let i = ORDER.indexOf(cur) + 1; i > 0 && i < ORDER.length; i++) if (appliesScene(ORDER[i]!)) return ORDER[i]!;
+    return null;
+  };
+  /** 열 자리 — 보여 주지 않는 장면이면 그다음 장면(앱에서 이어 열 때 «앱 받기» 를 다시 보이지 않게). */
+  const landOn = (k: string | null): string | null => (k && !appliesScene(k) ? nextScene(k) : k);
 
   function qHead(lead: string, title: string, help: string) {
     return `<div class="ob-q-top"><div class="ob-q-ic">L</div></div>
@@ -221,10 +303,13 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     /* 인사(#1631) — 무엇을 묻기 전에 **Lively 가 무엇을 하는지**와 이 뒤에서 무엇을 하는지를 먼저 말한다.
      *  ⚠ 아무것도 묻지 않는 장면이다 — BEFORE_ANSWER 에 들어 있어 여기 머문 것은 저장·이어 열기의 대상이 아니다. */
     intro: {
-      html: () => `${introArt()}
-        <h1 class="ob-q-title ob-in-title">${esc(OB_COPY.introTitle)}</h1>
+      //  (#5598, 상민 2026-11-24) 문장 아래에 안내 카드 5장이 선다(mountIntroGuide). 카드의 마지막 단추가 [계속하기]를 대신 누른다 —
+      //   카드가 서 있는 동안 [계속하기]는 숨는다(단추가 둘이면 어느 쪽이 «다음» 인지 헷갈린다). 카드를 못 세우면 종전 그림과 [계속하기]가 선다.
+      html: () => `<h1 class="ob-q-title ob-in-title">${esc(OB_COPY.introTitle)}</h1>
         <p class="ob-in-p">${esc(OB_COPY.introBody)}</p>
         <p class="ob-in-p ob-in-next">${esc(OB_COPY.introNext)}</p>
+        <p class="ob-in-p ob-in-lead">${esc(OB_COPY.introGuide)}</p>
+        <div class="ob-in-guide" id="introGuide"></div>
         <button class="ob-btn ob-btn-pri ob-in-go" id="introGo">계속하기</button>`,
       bind: (el) => { $<HTMLButtonElement>('#introGo', el)!.onclick = () => goScene(nextScene('intro')!); },
     },
@@ -244,6 +329,32 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
         $<HTMLButtonElement>('[data-skip]', el)!.onclick = () => goScene(nextScene('name')!);
         inp.focus();
       },
+    },
+    /* (#5060) 앱으로 이어 하기 — 이름 다음. [앱 받기]를 누르면 이 장면이 «설치하고 로그인해 주세요» 로 바뀌고, 앱이 열리면 접힌다. */
+    desktop: {
+      html: () => qHead(S.nameSet && S.name ? `${esc(S.name)}님, 라이블리는 앱에서 가장 잘 돌아가요.` : '라이블리는 앱에서 가장 잘 돌아가요.',
+        esc(OB_COPY.appTitle), esc(OB_COPY.appHelp))
+        + `<div id="appBody">
+             <button class="ob-btn ob-btn-pri" id="appGet">${esc(OB_COPY.appGet)} (${desktopOs() === 'win' ? 'Windows' : 'Mac'})</button>
+             <button class="ob-q-skip" id="appWeb">${esc(OB_COPY.appWeb)}</button>
+           </div>`,
+      bind: (el) => bindApp(el),
+    },
+    /* (#5060) 파일 올리기 — AI 연결보다 먼저. 고르면 곧바로 백그라운드로 올라가고 [다음]이 켜진다(기다리지 않는다). 안 올려도 된다. */
+    upload: {
+      html: () => qHead(S.nameSet && S.name ? `${esc(S.name)}님, 먼저 자료부터 받아 둘게요.` : '먼저 자료부터 받아 둘게요.',
+        esc(OB_COPY.uploadTitle), esc(OB_COPY.uploadHelp))
+        + `<div class="ob-up-drop" id="upDrop">
+             <p class="ob-up-hint">${esc(OB_COPY.uploadDrop)}</p>
+             <div class="ob-up-btns">
+               <button type="button" class="ob-btn ob-btn-sub ob-btn-inline" id="upFiles">파일 고르기</button>
+               ${upDirSupported() ? '<button type="button" class="ob-btn ob-btn-sub ob-btn-inline" id="upDir">폴더 고르기</button>' : ''}
+             </div>
+           </div>
+           <p class="ob-q-help ob-up-stat" id="upStat" aria-live="polite"></p>
+           <button class="ob-btn ob-btn-pri" id="upNext" hidden>다음</button>
+           <button class="ob-q-skip" id="upSkip">${esc(OB_COPY.uploadSkip)}</button>`,
+      bind: (el) => bindUpload(el),
     },
     /* (#4970 상민님 2026-10-23) AI 연결 — 외부 앱보다 먼저. 이 서버에서 띄울 수 있는 AI 만 줄로 보이고(서버 installed), [연결]은 그 줄 아래에서
      *  로그인한다([AI 계정 연결]과 같은 칸). 하나라도 연결되면 [다음]. PC 의 AI 를 쓰는 사람은 아래 길로 간다. 묻지 않고 넘기는 길은 없다 —
@@ -270,7 +381,12 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
         yes.onclick = () => void connectYes(el, yes, later);
         later.onclick = async () => {
           yes.disabled = true; later.disabled = true;
-          if (await finishOnboarding()) { say(el, '준비됐어요. 외부 앱은 왼쪽 [외부 앱 연결]에서 언제든 연결하실 수 있어요.'); await sleep(1400); location.hash = '#/'; }
+          if (await finishOnboarding('later')) {
+            //  (#5060) 올린 파일이 있으면 그 파일이 어떻게 되는지까지 말한다 — 서버 AI 가 없으면(PC 의 AI 를 고름) 정리할 자리가 없다는 것도.
+            const filesLine = S.uploaded ? ' ' + filesFate() : '';
+            say(el, esc('준비됐어요. 외부 앱은 왼쪽 [외부 앱 연결]에서 언제든 연결하실 수 있어요.' + filesLine));
+            await sleep(S.uploaded ? 3200 : 1400); location.hash = '#/';
+          }
           else { yes.disabled = false; later.disabled = false; }
         };
       },
@@ -279,7 +395,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
 
   /**
    * AI 연결 장면을 잇는다 — 줄과 로그인 칸은 onboarding-ai.ts(mountAiList)가 그 자리에서 고친다. 여기는 [다음]·«PC에서 쓰는 AI로» 만 다룬다.
-   *  [다음]은 연결된 AI 가 하나라도 있을 때만 켠다. 띄울 AI 가 하나도 없으면 [다음]을 숨기고 PC 길을 주 버튼으로 세운다.
+   *  [다음]은 다 된 AI 가 하나라도 있을 때만 켠다 — 로그인 + (매니지드면) 자동 정리 승인까지(#5167 aiStepReady). 띄울 AI 가 하나도 없으면 [다음]을 숨기고 PC 길을 주 버튼으로 세운다.
    */
   function bindAi(el: HTMLElement) {
     const list = $('#aiList', el)!;
@@ -290,9 +406,99 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     mountAiList(list, {
       esc, noneText: OB_COPY.aiNone,
       alive: () => !destroyed && list.isConnected,
-      onRows: (anyConnected) => { next.hidden = false; next.disabled = !anyConnected; },
+      onRows: (ready) => { next.hidden = false; next.disabled = !ready; S.serverAi = ready; save(); },
       onEmpty: () => { next.hidden = true; pc.className = 'ob-btn ob-btn-pri'; },   // 남은 길이 이것뿐이다 — 조용한 링크로 두지 않는다
     });
+  }
+
+  /**
+   * 앱으로 이어 하기 장면을 잇는다(#5060). [앱 받기] → 내려받기 시작 + 이 장면을 설치 안내로 바꾸고, 앱 안에서 처음 설정이 열리면(서버
+   *  desktop_seen_at 이 누른 뒤) «앱에서 이어 하고 계세요» 로 접는다. 묻는 동안만 6초마다 — 장면을 떠나면 멈춘다.
+   */
+  function bindApp(el: HTMLElement) {
+    const body = $('#appBody', el)!;
+    const download = desktopDownloader();   // 받기 주소를 지금 물어 둔다 — 누른 순간에 물으면 늦다
+    const web = () => { stopAppWatch(); goScene(nextScene('desktop')!); };
+    $<HTMLButtonElement>('#appWeb', el)!.onclick = web;
+    const showWait = () => {
+      body.innerHTML = `<p class="ob-q-help"><b>${esc(OB_COPY.appWaitTitle)}</b></p>
+        <div class="ob-ins-list">${appInstallStepsHtml()}</div>
+        <p class="ob-q-help">${esc(OB_COPY.appWaitNote)}</p>
+        <button class="ob-q-skip" id="appWeb2">${esc(OB_COPY.appWeb)}</button>`;
+      wireOwnAiSteps(body);
+      $<HTMLButtonElement>('#appWeb2', body)!.onclick = web;
+      watchApp(body);
+    };
+    $<HTMLButtonElement>('#appGet', el)!.onclick = () => {
+      download();   // 누른 그 자리에서(사용자 제스처 안) 받는다
+      S.appAt = new Date().toISOString(); save();
+      showWait();
+    };
+    //  이미 눌렀던 사람(새로고침·되돌아옴)은 안내부터.
+    if (S.appAt) showWait();
+  }
+  let appWatchT: ReturnType<typeof setTimeout> | null = null;
+  function stopAppWatch() { if (appWatchT) clearTimeout(appWatchT); appWatchT = null; }
+  function watchApp(body: HTMLElement) {
+    stopAppWatch();
+    const tick = async () => {
+      appWatchT = null;
+      if (destroyed || !body.isConnected || S.scene !== 'desktop') return;
+      const r: any = await loadWelcome();
+      const seen = r && typeof r.desktop_seen_at === 'string' ? Date.parse(r.desktop_seen_at) : NaN;
+      if (S.appAt && Number.isFinite(seen) && seen >= Date.parse(S.appAt)) {
+        body.innerHTML = `<p class="ob-q-help">${esc(OB_COPY.appSeen)}</p>
+          <button class="ob-q-skip" id="appHere">${esc(OB_COPY.appSeenHere)}</button>`;
+        $<HTMLButtonElement>('#appHere', body)!.onclick = () => goScene(nextScene('desktop')!);
+        return;
+      }
+      appWatchT = setTimeout(() => void tick(), 6000);
+    };
+    appWatchT = setTimeout(() => void tick(), 3000);
+  }
+
+  /**
+   * 파일 올리기 장면을 잇는다(#5060) — 고른 파일은 bg-upload 대기열로 가고, 이 장면은 몇 개를 줄 세웠는지만 말한다.
+   *  올리기가 끝나면 서버에 «올리기 끝» 을 알린다(리브 2턴이 그것을 기다린다 — second-turn.ts). 이 장면이 걷혀도 그 알림은 간다(모듈이 쥔다).
+   */
+  function bindUpload(el: HTMLElement) {
+    const stat = $('#upStat', el)!;
+    const next = $<HTMLButtonElement>('#upNext', el)!;
+    const skip = $<HTMLButtonElement>('#upSkip', el)!;
+    const paint = () => {
+      if (!S.uploaded) return;
+      const st = bgUploadState();
+      stat.textContent = st.running
+        ? `${S.uploaded.toLocaleString('ko-KR')}개를 올리고 있어요. 다음으로 넘어가셔도 계속 올라가요.`
+        : `${S.uploaded.toLocaleString('ko-KR')}개를 받아 두었어요.`;
+      next.hidden = false; skip.hidden = true;
+    };
+    const take = (items: UpItem[]) => {
+      if (!items.length) { toast('올릴 파일을 찾지 못했어요.'); return; }
+      const r = bgUploadAdd(items.map((u) => ({ file: u.file as File, rel: u.rel })));
+      S.uploaded += r.added + r.skipped; save();
+      welcomeUploadExpected = S.uploaded; watchWelcomeUploads();
+      paint();
+    };
+    const pick = (dir: boolean) => {
+      const inp = document.createElement('input');
+      inp.type = 'file'; inp.multiple = true; inp.hidden = true;
+      if (dir) inp.setAttribute('webkitdirectory', '');
+      inp.addEventListener('change', () => { take(upFromInput(inp)); inp.remove(); });
+      document.body.append(inp); inp.click();
+    };
+    $<HTMLButtonElement>('#upFiles', el)!.onclick = () => pick(false);
+    const dirBtn = $<HTMLButtonElement>('#upDir', el); if (dirBtn) dirBtn.onclick = () => pick(true);
+    const drop = $('#upDrop', el)!;
+    upDropZone(drop, drop, (items) => take(items));
+    const off = bgUploadOnChange(() => { if (!stat.isConnected) { off(); return; } paint(); });
+    next.onclick = () => { off(); goScene(nextScene('upload')!); };
+    skip.onclick = () => { off(); goScene(nextScene('upload')!); };
+    paint();
+  }
+  /** 올린 파일이 어떻게 되는지 한 줄(#5060) — «정리해 둘게요» 는 서버가 그 갈래(files)를 실제로 세웠을 때만. 관리 권한이 없거나 띄울 AI 가 없으면 세우지 않는다. */
+  function filesFate(): string {
+    return appliedFlow === 'files' ? OB_COPY.uploadLater : !S.serverAi ? OB_COPY.uploadNoServerAi : OB_COPY.uploadKept;
   }
 
   /** 장면 안에 한 줄 말한다(그 장면의 본문 자리를 갈아끼운다). */
@@ -305,10 +511,27 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
    * 처음 설정 반영 — **여기가 실제로 워크스페이스를 바꾸는 자리다**(이름·완료 표식). 실패하면 끝났다고 말하지 않는다(표식도 안 남긴다).
    *  (#4970) 서랍·용도·직무는 더 묻지 않는다 — 없는 채로 보낸다(지어내지 않는다). 팀 구조는 서버가 관리 권한으로 가른다.
    */
-  async function finishOnboarding(): Promise<boolean> {
+  /** 반영이 돌려준 정리 지시의 갈래(#5060 — connect · files · null). */
+  let appliedFlow: string | null = null;
+  async function finishOnboarding(next: 'connect' | 'later'): Promise<boolean> {
     S.scene = 'done'; save();
+    //  (#5060) 올린 파일과 다음 걸음 — 서버가 이것으로 정리 지시(리브 2턴)의 갈래를 정한다.
+    //   upload: 고른 것이 실패 없이 전부 올라갔을 때만 'done'(uploadVerdict) — 실패가 남았거나 새로고침으로 대기열을 잃었으면 'running'
+    //   (서버가 상한 뒤 있는 것으로 시작한다). next: PC 의 AI 를 고른 사람은 서버에서 연결 대화를 열지 않으므로 늘 later
+    //   (서버 AI 가 있으면 올린 파일 정리는 서버 리브 세션이 맡는다 — files 갈래).
+    const upload = S.uploaded ? uploadVerdict(bgUploadState(), S.uploaded) : undefined;
     try {
-      await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify({ name: S.nameSet ? S.name : null }) });
+      const applied: any = await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify({
+        name: S.nameSet ? S.name : null,
+        //  (#5058) connect — [연결할게요]로 끝낸다는 표식. 서버가 이어지는 리브 대화를 처음 설정의 일부로 지킨다(me.onboarding_session).
+        //   PC 의 AI 로 가는 사람은 서버에 리브 대화가 없어 빼고.
+        connect: (next === 'connect' && !S.viaPc) || undefined,
+        ...(upload ? { upload } : {}),
+        next: S.viaPc ? 'later' : next,
+      }) });
+      appliedFlow = applied && typeof applied.flow === 'string' ? applied.flow : null;
+      //  반영이 «아직 올라가는 중» 으로 나간 사이에 올리기가 끝났으면, 그 «끝» 알림은 찍을 자리(반영 전)가 없어 버려졌다 — 한 번 더 잰다(멱등).
+      if (upload === 'running') { welcomeUploadExpected = S.uploaded; welcomeUploadSentAt = -1; postUploadDoneIfSettled(); }
     } catch (e: any) {
       toast(`정리하다 막혔어요. ${(e && e.message) || '알 수 없는 오류'} — 잠시 뒤 다시 눌러 주세요.`);
       S.scene = 'connect-ask'; save();
@@ -318,6 +541,8 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     try { if (state.me) (state.me as { welcome_pending?: boolean }).welcome_pending = false; } catch (_) { /* 비치명 */ }   // 홈의 «이어서 하기» 줄을 내린다(#2232)
     //  끝났으니 «하다 만 자리» 저장을 멈춘다(#2207). 늦게 도착한 push 하나가 자리표를 되살리면 다음 로그인이 다시 온보딩으로 간다.
     pushOff = true; if (pushT) clearTimeout(pushT); pushT = null;
+    //  (#5167) 파일을 올리고 끝냈다 — 그 파일이 지식이 되기까지를 화면 구석 띠가 잇는다(리브가 곧 · 정리 중 · 승인 필요).
+    if (S.uploaded) startSetupWatch();
     ctx.onDone && ctx.onDone();
     return true;
   }
@@ -325,7 +550,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   /** [연결할게요] — 반영 → 연결 세션 열기. AI 가 있으면 그 세션으로 가고, 없으면 이 자리에 «쓰는 AI 에서 하기» 를 그린다. */
   async function connectYes(el: HTMLElement, yes: HTMLButtonElement, later: HTMLButtonElement) {
     yes.disabled = true; later.disabled = true; yes.textContent = '확인하고 있어요…';
-    if (!(await finishOnboarding())) { yes.disabled = false; later.disabled = false; yes.textContent = OB_COPY.connectYes; return; }
+    if (!(await finishOnboarding('connect'))) { yes.disabled = false; later.disabled = false; yes.textContent = OB_COPY.connectYes; return; }
     //  (#4970) AI 연결에서 «PC에서 쓰는 AI로» 를 골랐다 — 서버 세션을 열지 않고 그 AI 에서 하는 세 걸음을 바로 그린다.
     if (S.viaPc) { showOwnAi(el); return; }
     await openOrGuide(el);
@@ -333,7 +558,9 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   /** «쓰는 AI 에서 하기» 세 걸음 — 처음 설정은 이미 끝났다(돌아와도 막다른 길에 다시 갇히지 않게). */
   function showOwnAi(el: HTMLElement) {
     const body = $('#cxBody', el); if (!body) return;
+    //  (#5060) 파일을 올렸는데 서버에 AI 가 없다 — 그 파일이 지금은 자료로만 남는다는 것을 숨기지 않는다.
     body.innerHTML = `${ownAiStepsHtml()}
+      ${S.uploaded ? `<p class="ob-q-help">${esc(filesFate())}</p>` : ''}
       <button class="ob-q-skip" id="cxHome">홈으로 갈게요</button>`;
     wireOwnAiSteps(body);
     $<HTMLButtonElement>('#cxHome', body)!.onclick = () => { location.hash = '#/'; };
@@ -342,7 +569,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   async function openOrGuide(el: HTMLElement) {
     const body = $('#cxBody', el); if (!body) return;
     let r: Awaited<ReturnType<typeof openConnectSession>>;
-    try { r = await openConnectSession(); }
+    try { r = await openConnectSession({ fromWelcome: true }); }
     catch (e: any) {
       body.innerHTML = `<p class="ob-q-help">연결을 도와드릴 대화를 열지 못했어요. ${esc((e && e.message) || '')}</p>
         <button class="ob-btn ob-btn-pri" id="cxRetry">다시 시도할게요</button>
@@ -351,8 +578,15 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
       $<HTMLButtonElement>('#cxHome', body)!.onclick = () => { location.hash = '#/'; };
       return;
     }
+    //  (#5060) 연결 대화를 묶는 쓰기(서버 markWelcomeSession)가 welcome 을 통째로 다시 쓴다 — 그 사이에 «올리기 끝» 이 찍혔으면 지워질 수 있다.
+    //   한 번 더 잰다(서버가 처음 시각을 지킨다 — 멱등). 격리 리뷰 2026-10-27.
+    welcomeUploadSentAt = -1; postUploadDoneIfSettled();
     if (r.ai) {
       say(el, '연결을 도와드릴 대화를 열었어요. 그 자리로 모시겠습니다.');
+      //  #5058 — 처음 설정은 그 대화까지가 한 덩어리다. 서버도 같은 판정을 하지만(me.onboarding_session) 다음 부팅까지 기다리지 않고
+      //   지금 셸에 알려, 그 대화로 넘어가는 순간부터 사이드바를 잠그고 다른 화면으로 새지 않게 한다(main.ts obLock).
+      const sid = (/^#\/s\/([^/?]+)/.exec(r.href) || [])[1];
+      if (sid && state.me) (state.me as { onboarding_session?: string | null }).onboarding_session = decodeURIComponent(sid);
       await sleep(900);
       location.hash = r.href;
       return;
@@ -371,9 +605,31 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     col.style.animation = 'none';
     if (animate !== false) { void col.offsetWidth; col.style.animation = ''; }
     col.classList.toggle('ob-intro', key === 'intro');
+    col.classList.remove('ob-has-guide');
+    //  앞 장면이 남긴 것(도는 영상 등)을 걷고 갈아 끼운다 — 떼어 낸 영상은 스스로 멈추지 않는다.
+    if (sceneCleanup) { const c = sceneCleanup; sceneCleanup = null; try { c(); } catch (_) { /* 비치명 */ } }
     col.innerHTML = sc.html();
     syncBack();
     sc.bind && sc.bind(col);
+    if (key === 'intro') mountIntroGuide(col);
+  }
+  /** (#5598) 인사 장면의 안내 카드를 세운다. 마지막 장의 단추 → 확인 표식 + «영상 띄울 차례» 표식(한 요청 — markIntroGuideDone) → [계속하기]와 같은 길.
+   *  못 세우면 그 자리에 종전 그림(introArt)을 세우고 [계속하기]를 되살린다. 떠날 때는 sceneCleanup 이 걷는다. */
+  function mountIntroGuide(col: HTMLElement) {
+    const slot = $('#introGuide', col);
+    if (!slot) return;
+    try {
+      const guide = mountShareGuide(slot, {
+        finishLabel: OB_COPY.introGuideGo,
+        onFinish: () => { markIntroGuideDone(); $<HTMLButtonElement>('#introGo', col)?.click(); },
+      });
+      col.classList.add('ob-has-guide');
+      sceneCleanup = () => guide.destroy();
+    } catch (e) {
+      console.warn('[onboarding] 안내 카드를 세우지 못했다 — 종전 그림으로 간다', e);
+      col.classList.remove('ob-has-guide');
+      slot.outerHTML = introArt();
+    }
   }
   /* 뒤로가기는 **지나온 자취**를 되짚는다. */
   function goBack() { const prev = S.trail.pop(); if (!prev) return; save(); goScene(prev, { back: true }); }
@@ -397,20 +653,10 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     try { history.pushState({ ob: S.scene, obSeq: ++obSeq }, '', location.href); } catch (_) { /* noop */ }
   }
   addEventListener('popstate', onPop);
-  /* (#4970) 이 서버에서 쓸 개인 계정(격리 박스의 box_<사람>)은 AI 장면보다 **먼저** 만들기 시작한다 — 인사·이름을 보는 동안 끝나게
-   *  (처음 한 번 — 키트 · 구성원 몫 클로드·챗GPT 설치). 서버는 «없으면 시작만» 한다(login-seat-prep prepareMemberSeat — 기다리지 않는다 ·
-   *  매니지드·비격리 박스면 아무것도 안 하고 none). 결과는 AI 장면이 다시 묻는다. AI 장면부터 열면(이어 열기) 그 장면이 묻는다 — 여기서 또 묻지 않는다
-   *  (이어 연 뒤 [이전]으로 인사·이름에 돌아가면 한 번 더 물을 수 있다 — 서버가 멱등이라 무해하다). */
-  let seatAsked = false;
-  const startSeatEarly = (key: string): void => {
-    const step = STEP_OF[key];
-    if (seatAsked || step == null || step >= STEP_OF['ai']!) return;
-    seatAsked = true;
-    void api('/api/ui/me/ai-login/prepare', { method: 'POST', body: JSON.stringify({ retry: false }) })
-      .catch(() => { /* 비치명 — AI 장면이 다시 묻는다 */ });
-  };
+  /* (#5031) 이 서버에서 쓸 개인 계정(격리 박스의 box_<사람>)은 여기서 미리 만들지 않는다 — 사람이 AI 장면에서 서버 AI 의 [연결]을 누를 때
+   *  만든다(onboarding-ai.ts). 종전(#4970)엔 인사 장면에서 미리 시작해, «PC에서 쓰는 AI로» 를 고를 사람도 계정 · 구성원 몫 클로드·챗GPT 설치
+   *  (≈700MB · 20초 남짓)를 치렀다. */
   function goScene(key: string, opts?: { back?: boolean }) {
-    startSeatEarly(key);
     if (!(opts && opts.back) && S.scene && S.scene !== key && STEP_OF[key] != null) {
       S.trail.push(S.scene);
       //  주소(해시)는 **바꾸지 않는다** — 바꾸면 셸 라우터가 화면을 새로 그린다. 같은 주소로 state 만 쌓아 popstate 때 우리가 먼저 받는다.
@@ -449,9 +695,11 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     clearTimeout(waitT);
     if (destroyed) return;                 // 기다리는 사이에 화면을 떠났다 — 없는 화면에 그리지 않는다
     const p = got && (got as any).progress;
-    const scene = p && p.state && typeof p.state === 'object' ? fitScene(p.scene) : null;
+    const prior = p && p.state && typeof p.state === 'object' ? pickState(p.state) : null;
+    if (prior && prior.gate) S.gate = prior.gate;   // 장면을 고르기 **전에** — 앱 문이 이미 앱을 받게 했으면 앱 장면에 서지 않는다(landOn 이 S.gate 를 본다)
+    const scene = prior ? landOn(fitScene(p.scene)) : null;
     if (scene) {
-      S = Object.assign(fresh(), pickState(p.state), { scene });
+      S = Object.assign(fresh(), prior, { scene });
       saveLocal();          // 이 탭에도 얹어 둔다 — 이제부터는 이 탭이 정본이다(서버로 다시 밀지 않는다)
       goScene(S.scene);
       toast('지난번에 하시던 자리에서 이어 갑니다.');
@@ -459,7 +707,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
     }
     //  처음부터 — 답한 것이 없는 탭의 저장본(인사·이름에 멈춘 것)은 첫 장면으로 되돌린다. 자취도 비운다.
     if (BEFORE_ANSWER.includes(S.scene)) { S.scene = ORDER[0]!; S.trail = []; }
-    goScene(fitScene(S.scene) || ORDER[0]!);
+    goScene(landOn(fitScene(S.scene)) || ORDER[0]!);
   }
 
   /* ── 부팅 ── */
@@ -468,12 +716,14 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
   try { history.replaceState({ ...(history.state || {}), ob: S.scene, obSeq: 0 }, '', location.href); } catch (_) { /* 사파리 rate limit */ }
   // 장면 바로 열기 — 셸에선 질의가 해시 뒤에 붙는다(#/welcome?scene=connect-ask). 검토용.
   const want = new URLSearchParams(location.search).get('scene') || new URLSearchParams((location.hash.split('?')[1] || '')).get('scene');
-  if (want && STEP_OF[want] != null) goScene(want);
-  else if (hadLocal) { goScene(fitScene(S.scene) || ORDER[0]!); schedulePush(); }
+  if (want && STEP_OF[want] != null) goScene(landOn(want)!);
+  else if (hadLocal) { goScene(landOn(fitScene(S.scene)) || ORDER[0]!); schedulePush(); }
   else void resumeFromServer();
   return { destroy() {
     destroyed = true;
+    if (sceneCleanup) { const c = sceneCleanup; sceneCleanup = null; try { c(); } catch (_) { /* 비치명 */ } }
     if (toastT) clearTimeout(toastT);
+    stopAppWatch();
     removeEventListener('popstate', onPop);
     removeEventListener('pagehide', onPageHide);
     document.removeEventListener('visibilitychange', onLeave);

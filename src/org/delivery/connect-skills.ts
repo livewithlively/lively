@@ -47,7 +47,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     id: "liv-connect", source: "_router", label: "외부 앱 연결",
     summary: "외부 앱의 연결 상태를 한 번에 보여 주고, 고른 앱을 연결합니다.",
     description: "외부 앱 연결의 입구 — 앱을 정하지 않고 «외부 앱 연결 도와줘»·«무슨 앱을 연결할 수 있어»·«연결 상태 봐줘» 라고 할 때 쓴다. "
-      + "앱마다 준비·연결·수집 상태를 한 번에 보여 주고(org_connect_status) 고른 앱의 liv-connect-<앱> 스킬로 넘긴다. 처음 설정의 외부 앱 연결도 여기서 시작한다.",
+      + "앱마다 준비·연결·수집 상태를 한 번에 보여 주고(org_connect_status) 고른 앱의 liv-connect-<앱> 스킬로 넘긴다. 처음 설정의 외부 앱 연결도 여기서 시작한다. «자료 정리 승인» 도 여기서 한다.",
   },
   {
     id: "liv-connect-slack", source: "slack", label: "슬랙 연결",
@@ -94,6 +94,18 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "피그마 토큰을 저장하고 코멘트를 모을 파일을 정합니다.",
     description: "피그마를 라이블리에 연결한다 — 개인 액세스 토큰 저장, 코멘트를 모을 파일 정하기, 첫 수집. 트리거 «피그마 연결» / «Figma 연결».",
   },
+  {
+    id: "liv-connect-zotero", source: "zotero", label: "Zotero 연결",
+    summary: "Zotero API 키를 저장하고 논문의 주석·노트를 모을 라이브러리를 정합니다.",
+    description: "Zotero 를 라이블리에 연결한다 — 개인 API 키 저장, 모을 라이브러리·컬렉션과 종류(주석·노트·전문) 정하기, 첫 수집. 트리거 «조테로 연결» / «Zotero 연결» / «논문 주석 모아 줘».",
+  },
+  // (#5999) 앱이 아닌 묶음 — 코드 저장소(열쇠 · 등록). 연결 화면의 그 줄 [연결] 이 이 스킬을 이름으로 부른다
+  //  (web/lib/connect-hub-view.ts connectSayData). 데이터베이스(liv-connect-db)는 비밀번호를 금고에 받는 길이 선 뒤에 더한다.
+  {
+    id: "liv-connect-git", source: "git", label: "코드 저장소 연결",
+    summary: "코드를 받아올 열쇠를 만들어 등록하고, 받아올 저장소를 찾습니다.",
+    description: "코드 저장소를 라이블리에 잇는다 — SSH 키를 만들어 깃허브·깃랩·다른 Git 서버 계정에 등록하고 받아올 저장소를 찾는다. 이슈·PR 수집은 liv-connect-github·gitlab. 트리거 «코드 저장소 연결» / «git 인증» / «레포 등록».",
+  },
   // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
   //  두지 않는다: 대소문자를 가리지 않는 파일시스템(macOS)에서 CLAUDE.md 로 읽혀 이 폴더를 만지는 AI 세션에 지시문으로 주입된다.
   {
@@ -103,8 +115,22 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   },
 ];
 
+/**
+ * 앱 스킬이 아닌 것 — 상태 도구(org_connect_status)의 앱 목록과 짝이 없고 «길 고르기» 절도 없다: 입구(liv-connect) ·
+ *  Claude 커넥터 길 · 코드 저장소(#5999). 시험이 «앱 스킬» 을 셀 때 이 표를 뺀다.
+ */
+export const CONNECT_NON_APP_SKILLS: ReadonlySet<string> = new Set(["liv-connect", "liv-connect-claude", "liv-connect-git"]);
+
 /** 모든 연결 스킬 끝에 붙는 공통 부분의 원본 키. */
 export const CONNECT_COMMON_SOURCE = "_common";
+
+/**
+ * 모든 연결 스킬의 제목 바로 아래에 붙는 머리 한 줄의 원본 키 — «브라우저가 있으면 당신이 직접 한다»(#5965).
+ *  앱 절차는 «링크를 준다 · 사람이 누른다» 로 적혀 있다(브라우저가 없는 자리의 길). 데스크톱 앱의 [연결]은 세션 옆에 AI 가 조작하는 브라우저를
+ *  함께 띄우므로, 그 자리에서는 AI 가 직접 열고 누른다 — 자세한 규칙은 공통 부분의 «브라우저로 대신 한다». 끝에만 두면 앱 절차의 구체적인
+ *  문장(«이 링크를 열고 …»)이 먼저 읽혀 그대로 따르므로 머리에 한 줄을 세운다.
+ */
+export const CONNECT_LEAD_SOURCE = "_lead";
 
 /** 이 게이트웨이가 내려줄 판 — 매니지드면 managed. 술어는 tenancy/state.ts 한 곳에만 둔다(#3564 교훈). */
 export function connectVariant(env: NodeJS.ProcessEnv = process.env): ConnectVariant {
@@ -121,7 +147,7 @@ export function connectSource(key: string, sources: Record<string, string> = CON
   return s;
 }
 
-/** 내려보낼 본문 — 그 스킬 원본(앱 등록 자리를 안내로 채워) + 공통 규칙. 자리가 있는데 안내가 없거나, 안내가 있는데 자리가 없으면 던진다. */
+/** 내려보낼 본문 — 그 스킬 원본(제목 아래에 머리 한 줄 · 앱 등록 자리를 안내로 채워) + 공통 규칙. 자리가 있는데 안내가 없거나, 안내가 있는데 자리가 없으면 던진다. */
 export function assembleConnectBody(spec: ConnectSkillSpec, sources: Record<string, string> = CONNECT_SKILL_SOURCES): string {
   let own = connectSource(spec.source, sources);
   const hasSlot = own.includes(REGISTRATION_SLOT);
@@ -129,6 +155,10 @@ export function assembleConnectBody(spec: ConnectSkillSpec, sources: Record<stri
   if (hasSlot !== hasReg) throw new Error(`연결 스킬 '${spec.id}' 의 앱 등록 자리(${REGISTRATION_SLOT})와 안내(connect-registration.ts)가 맞지 않는다`);
   //  바꿀 글은 함수로 준다 — 문자열로 주면 «$&» 같은 자리 패턴이 해석된다.
   if (hasSlot) own = own.replace(REGISTRATION_SLOT, () => registrationMarkdown(spec.source));
+  //  머리 한 줄은 제목(첫 줄) 바로 아래 — 제목이 없는 원본이면(시험의 가짜 원본) 맨 앞에 둔다.
+  const lead = connectSource(CONNECT_LEAD_SOURCE, sources).trim();
+  const nl = own.indexOf("\n");
+  own = own.startsWith("# ") && nl > 0 ? `${own.slice(0, nl)}\n\n${lead}${own.slice(nl)}` : `${lead}\n\n${own}`;
   return [own, connectSource(CONNECT_COMMON_SOURCE, sources)].map((p) => p.trim()).join("\n\n") + "\n";
 }
 

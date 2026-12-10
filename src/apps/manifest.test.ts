@@ -272,6 +272,43 @@ for (const [what, tables] of REJECTS_4483) {
   });
 }
 
+// ── 글자 칸을 가리키는 외래키(references.column) · 조건부 인덱스(where) ─────────────────────────────────
+test("references.column · indexes.where 를 받는다 — unique 칸(칸의 unique 또는 그 칸 하나짜리 unique 인덱스)을 같은 형으로", () => {
+  const m = parseAppManifest(withTables([
+    { name: "issuers", columns: [{ name: "code", type: "text", unique: true }] },
+    { name: "items", columns: [{ name: "code", type: "varchar(20)" }], indexes: [{ columns: ["code"], unique: true }] },
+    T([
+      { name: "issuer_code", type: "text", references: { table: "issuers", column: "code", on_delete: "cascade" } },
+      { name: "item_code", type: "varchar(20)", references: { table: "items", column: "code" } },
+      { name: "issuer_id", type: "bigint", references: { table: "issuers", column: "id" } },
+      { name: "address", type: "text" }, { name: "valid_to", type: "timestamptz" },
+    ], { indexes: [{ columns: ["address"], unique: true, where: "valid_to IS NULL" }, { columns: ["address"], unique: false }] }),
+  ]));
+  const t = m.data.tables[2];
+  assert.equal(t.columns[0].references?.column, "code");
+  assert.equal(t.columns[2].references?.column, "id");
+  assert.equal(t.indexes[0].where, "valid_to IS NULL");
+  assert.equal(t.indexes[1].where, undefined);
+});
+
+const REJECTS_REF_COLUMN: Array<[string, unknown[]]> = [
+  ["가리킬 칸이 그 표에 없음", [{ name: "c", columns: [{ name: "code", type: "text", unique: true }] }, T([{ name: "a", type: "text", references: { table: "c", column: "nope" } }])]],
+  ["가리킬 칸이 unique 가 아님", [{ name: "c", columns: [{ name: "code", type: "text" }] }, T([{ name: "a", type: "text", references: { table: "c", column: "code" } }])]],
+  ["조건부 unique 인덱스만 있는 칸", [{ name: "c", columns: [{ name: "code", type: "text" }, { name: "live", type: "bool" }], indexes: [{ columns: ["code"], unique: true, where: "live" }] },
+    T([{ name: "a", type: "text", references: { table: "c", column: "code" } }])]],
+  ["여러 칸 unique 인덱스에 든 칸", [{ name: "c", columns: [{ name: "code", type: "text" }, { name: "kind", type: "text" }], indexes: [{ columns: ["code", "kind"], unique: true }] },
+    T([{ name: "a", type: "text", references: { table: "c", column: "code" } }])]],
+  ["형이 다름(text → varchar(20))", [{ name: "c", columns: [{ name: "code", type: "varchar(20)", unique: true }] }, T([{ name: "a", type: "text", references: { table: "c", column: "code" } }])]],
+  ["배열 칸", [{ name: "c", columns: [{ name: "code", type: "text", unique: true }] }, T([{ name: "a", type: "text[]", references: { table: "c", column: "code" } }])]],
+  ["column 을 id 로 적었는데 글자 칸", [{ name: "c", columns: [{ name: "code", type: "text", unique: true }] }, T([{ name: "a", type: "text", references: { table: "c", column: "id" } }])]],
+  ["인덱스 where 에 세미콜론", [T([{ name: "a", type: "text" }], { indexes: [{ columns: ["a"], where: "a IS NULL; DROP TABLE x" }] })]],
+];
+for (const [what, tables] of REJECTS_REF_COLUMN) {
+  test(`references.column · where 거부 — ${what}`, () => {
+    assert.throws(() => parseAppManifest(withTables(tables)), /매니페스트 오류/, what);
+  });
+}
+
 // ── #4481 여러 파일 앱의 화면 폴더(web.root) — 최상위 칸이라 옛 코어(이 칸을 모름)로 되돌려도 매니페스트가 읽힌다 ─────────────
 test("#4481 web.root — 최상위 web 칸 · 정규 상대경로 · 맨 위는 \"\" · 틀린 꼴은 null", () => {
   const m = parseAppManifest({ ...base(), web: { root: "./dist/" } });
@@ -329,4 +366,234 @@ test("#4488 permissions.ai_runs → AI 실행 도구 다섯 함의(중복 없음
   assert.throws(() => parseAppManifest({ ...base(), ai: { jobs: [{ name: "Bad Name" }] } }), /매니페스트/, "이름 꼴 밖");
   assert.throws(() => parseAppManifest({ ...base(), ai: { jobs: [{ name: "x", prompt: "y" }] } }), /매니페스트/, "jobs 안 미지 키는 거부");
   assert.doesNotThrow(() => parseAppManifest({ ...base(), ai: { jobs: [], later: 1 } }), "ai 의 미지 키는 통과(전방호환)");
+});
+
+// ── #5100 앱 맥락 범위 — context 칸(저장 관문 · 사양 B) ─────────────────────────
+//  M1 없음 = 칸 없음(종전) · M2 {} = 두 목록 빈 것(닫힘) · M3 key 64자 통과 · 65자 400 · M4 key 꼴 · M5 50개 통과 · 51개 400
+//  M6 자료 종류 표준 / 모르는 값 · M7 folders 는 빈 배열이라도 400(context.folders) · M8 오타 칸 400 · M9 글 · 배열 · null 400
+//  M10 최상위 모르는 칸은 context 와 함께여도 종전대로 통과
+const withContext = (context: unknown): Record<string, unknown> => ({ ...base(), context });
+const rejects400 = (raw: Record<string, unknown>, where: RegExp): void => {
+  assert.throws(() => parseAppManifest(raw), (e: unknown) => (e as { status?: number }).status === 400 && where.test(String((e as Error).message)));
+};
+
+test("#5100 M1 context 없음 — 칸 없음(범위 없음 · 종전)", () => {
+  assert.equal(parseAppManifest(base()).context, undefined);
+});
+
+test("#5100 M2 context {} — 두 목록 모두 빈 것(선언했지만 비었다 = 닫힘)", () => {
+  assert.deepEqual(parseAppManifest(withContext({})).context, { knowledge_categories: [], source_kinds: [], repos: [] });
+});
+
+test("#5100 M3 카테고리 key 64자 통과 · 65자 400", () => {
+  const k64 = "a" + "b".repeat(63);
+  assert.deepEqual(parseAppManifest(withContext({ knowledge_categories: [k64] })).context?.knowledge_categories, [k64]);
+  rejects400(withContext({ knowledge_categories: [k64 + "c"] }), /context\.knowledge_categories/);
+});
+
+test("#5100 M4 key 꼴 — 대문자 · 하이픈으로 시작 · 한글은 400", () => {
+  for (const bad of ["Policy", "-policy", "정책"]) rejects400(withContext({ knowledge_categories: [bad] }), /context\.knowledge_categories/);
+  assert.deepEqual(parseAppManifest(withContext({ knowledge_categories: ["d-156e8f8e77", "runtime-ops", "a_b"] })).context?.knowledge_categories, ["d-156e8f8e77", "runtime-ops", "a_b"]);
+});
+
+test("#5100 M5 카테고리 50개 통과 · 51개 400", () => {
+  const keys = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`);
+  assert.equal(parseAppManifest(withContext({ knowledge_categories: keys(50) })).context?.knowledge_categories.length, 50);
+  rejects400(withContext({ knowledge_categories: keys(51) }), /context\.knowledge_categories/);
+});
+
+test("#5100 M6 자료 종류 — 표준 값 통과 · 모르는 값 400", () => {
+  assert.deepEqual(parseAppManifest(withContext({ source_kinds: ["slack", "local_file"] })).context?.source_kinds, ["slack", "local_file"]);
+  rejects400(withContext({ source_kinds: ["gmail"] }), /context\.source_kinds/);
+});
+
+test("#5100 M7 folders 는 빈 배열이라도 400 — 다음 판", () => {
+  rejects400(withContext({ folders: [] }), /context\.folders/);
+  rejects400(withContext({ knowledge_categories: ["a1"], folders: ["shared/x"] }), /context\.folders/);
+});
+
+test("#5100 M8 모르는 칸(오타) 400 — 좁히는 선언은 모르는 칸을 버리지 않는다", () => {
+  rejects400(withContext({ knowledge_category: ["a1"] }), /context/);
+});
+
+test("#5100 M9 context 가 글 · 배열 · null 이면 400", () => {
+  for (const bad of ["policy", ["policy"], null]) rejects400(withContext(bad), /context/);
+});
+
+test("#5100 M10 최상위 모르는 칸은 context 와 함께여도 종전대로 통과", () => {
+  const m = parseAppManifest({ ...withContext({ knowledge_categories: ["a1"] }), future_key: { x: 1 } }) as Record<string, unknown>;
+  assert.deepEqual(m.future_key, { x: 1 });
+  assert.deepEqual((m.context as { knowledge_categories: string[] }).knowledge_categories, ["a1"]);
+});
+
+// ── #5082 작업별 앱 지시(ai.instructions) ── 엣지 표 I1~I4
+//  parseAppManifest 는 모양(작업 이름 글 → 경로 글)만 본다 — 뜻(선언한 작업 · 상대 경로 · 파일)은 설치 · 판 저장 때 loader 가 본다(loader.test L1~L6).
+//   저장된 매니페스트를 다시 읽는 자리(동의 · 인스턴스 · 워커)가 옛 코어가 남긴 매니페스트로 400 이 되지 않게(격리 리뷰 N4).
+test("I1·I3 ai.instructions — 작업 이름 → 경로 글을 그대로 보존 · 선언이 없으면 없다", () => {
+  const m = parseAppManifest({ ...base(), ai: { jobs: [{ name: "answer" }, { name: "sum-up" }], instructions: { answer: "ai/answer.md", "sum-up": "prompts/s.txt" } } });
+  assert.deepEqual(m.ai?.instructions, { answer: "ai/answer.md", "sum-up": "prompts/s.txt" });
+  assert.equal(parseAppManifest({ ...base(), ai: { jobs: [{ name: "answer" }] } }).ai?.instructions, undefined, "선언이 없으면 없다(종전 매니페스트 무회귀)");
+});
+
+test("I2 다시 읽기는 뜻을 따지지 않는다 — 선언 안 한 작업 이름 · 묶음 밖 경로도 저장된 그대로 읽힌다(설치 · 판 저장에서 막는다) · 모양이 틀리면 거절", () => {
+  const stored = parseAppManifest({ ...base(), ai: { jobs: [], instructions: { gone: "../x.md" } } });
+  assert.deepEqual(stored.ai?.instructions, { gone: "../x.md" });
+  for (const bad of [{ answer: 3 }, ["ai/a.md"], "ai/a.md"]) {
+    assert.throws(() => parseAppManifest({ ...base(), ai: { jobs: [{ name: "answer" }], instructions: bad } }), /ai\.instructions/, JSON.stringify(bad));
+  }
+});
+
+test("I4 지시는 ai 바로 아래 자리다 — ai.jobs[] 안(strict)에 두면 거절(이 칸을 모르는 옛 코어가 ai 바로 아래는 무시한다 · 롤백 안전)", () => {
+  assert.throws(() => parseAppManifest({ ...base(), ai: { jobs: [{ name: "answer", instructions: "ai/answer.md" }] } }), /ai\.jobs\.0/);
+});
+
+// ── ai.mcp_only — 라이블리 MCP 만 쓰는 작업 이름(사양 S2 · S3) ──
+//  모양(글 목록 · 32개까지)만 본다 — 선언한 작업 이름인지(뜻)는 설치 · 판 저장 때 loader 가 본다(loader.test mcp_only S1).
+//  이게 틀리면: 저장된 매니페스트를 다시 읽는 자리가 400 으로 막히거나, 모양이 틀린 선언이 저장돼 그 작업이 도구를 연 채 돈다.
+const withMcpOnly = (mcpOnly: unknown): Record<string, unknown> => ({ ...base(), ai: { jobs: [{ name: "answer" }], mcp_only: mcpOnly } });
+const mcpOnlyIn = (m: unknown): unknown => (m as { ai?: { mcp_only?: unknown } }).ai?.mcp_only;
+const manifestErr = (e: unknown): boolean => e instanceof HttpError && e.status === 400 && /매니페스트|형식|mcp_only/.test(e.message);
+const names = (n: number): string[] => Array.from({ length: n }, (_, i) => `job-${i}`);
+
+test("mcp_only S2 글 목록은 그대로 실린다 · 32개(경계-최대)까지 통과", () => {
+  assert.deepEqual(mcpOnlyIn(parseAppManifest(withMcpOnly(["answer"]))), ["answer"]);
+  assert.deepEqual(mcpOnlyIn(parseAppManifest(withMcpOnly(names(32)))), names(32));
+});
+
+test("mcp_only S2 33개(경계-위)면 매니페스트 오류", () => {
+  assert.throws(() => parseAppManifest(withMcpOnly(names(33))), manifestErr);
+});
+
+test("mcp_only S2 배열이 아니거나 글이 아닌 항목이 있으면 매니페스트 오류", () => {
+  for (const bad of ["answer", { answer: true }, 1, true, null]) {
+    assert.throws(() => parseAppManifest(withMcpOnly(bad)), manifestErr, `배열 아님: ${JSON.stringify(bad)}`);
+  }
+  for (const bad of [[1], [null], [["answer"]], [{ name: "answer" }], ["answer", 2]]) {
+    assert.throws(() => parseAppManifest(withMcpOnly(bad)), manifestErr, `글 아닌 항목: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("mcp_only S2 선언 여부는 보지 않는다 — 선언 안 한 이름 · 작업 선언이 아예 없어도 저장된 그대로 읽힌다", () => {
+  assert.deepEqual(mcpOnlyIn(parseAppManifest({ ...base(), ai: { jobs: [], mcp_only: ["gone"] } })), ["gone"]);
+  assert.deepEqual(mcpOnlyIn(parseAppManifest({ ...base(), ai: { mcp_only: ["answer", "typo"] } })), ["answer", "typo"]);
+});
+
+test("mcp_only S3 없거나 빈 목록이면 종전대로 통과(«MCP 만» 작업 없음)", () => {
+  assert.deepEqual(mcpOnlyIn(parseAppManifest({ ...base(), ai: { jobs: [{ name: "answer" }] } })) ?? [], []);
+  assert.deepEqual(mcpOnlyIn(parseAppManifest(withMcpOnly([]))) ?? [], []);
+});
+
+// ── ai.tools — 작업별 라이블리 도구 허용 목록(도구 허용 목록 사양 T1 · T3 · T4) ──
+//  모양(작업 이름 → 도구 이름 글 배열 · 배열마다 64개까지)만 본다 — 뜻(선언한 작업 · 정확한 이름 · 요청한 도구 · T2)은 설치 · 판 저장 때 loader 가 본다.
+//  이게 틀리면: 저장된 매니페스트를 다시 읽는 자리(동의 · 인스턴스 · 워커)가 400 으로 막히거나, 모양이 틀린 목록이 저장돼 작업 토큰이 엉뚱하게 좁혀진다.
+import { toolsOf } from "./app-job-tools.js";
+const withTools = (tools: unknown): Record<string, unknown> => ({ ...base(), ai: { jobs: [{ name: "answer" }, { name: "lookup" }], tools } });
+const toolsIn = (m: unknown): unknown => (m as { ai?: { tools?: unknown } }).ai?.tools;
+const toolsErr = (e: unknown): boolean => e instanceof HttpError && e.status === 400 && /매니페스트|형식|tools/.test(e.message);
+const toolNames = (n: number): string[] => Array.from({ length: n }, (_, i) => `tool_${i}`);
+
+test("T1 ai.tools — 작업 이름 → 도구 이름 배열이 그대로 실린다(작업 여럿)", () => {
+  const tools = { answer: ["store_sql", "knowledge_search"], lookup: ["knowledge_get"] };
+  assert.deepEqual(toolsIn(parseAppManifest(withTools(tools))), tools);
+});
+
+test("T1 배열마다 64개(경계-최대)까지 통과", () => {
+  assert.deepEqual(toolsIn(parseAppManifest(withTools({ answer: toolNames(64), lookup: toolNames(64) }))), { answer: toolNames(64), lookup: toolNames(64) });
+});
+
+test("T1 65개(경계-위)면 매니페스트 오류 — 다른 작업의 배열이 짧아도", () => {
+  assert.throws(() => parseAppManifest(withTools({ answer: toolNames(65) })), toolsErr);
+  assert.throws(() => parseAppManifest(withTools({ answer: ["store_sql"], lookup: toolNames(65) })), toolsErr);
+});
+
+test("T1 작업의 값이 배열이 아니면 매니페스트 오류", () => {
+  for (const bad of ["store_sql", { store_sql: true }, { 0: "store_sql", length: 1 }, 1, true, null]) {
+    assert.throws(() => parseAppManifest(withTools({ answer: bad })), toolsErr, `배열 아님: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("T1 도구 이름이 문자열이 아닌 원소가 있으면 매니페스트 오류", () => {
+  for (const bad of [[1], [null], [["store_sql"]], [{ name: "store_sql" }], ["store_sql", 2]]) {
+    assert.throws(() => parseAppManifest(withTools({ answer: bad })), toolsErr, `문자열 아닌 원소: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("T1 ai.tools 가 객체가 아니면(글 · 배열 · 수) 매니페스트 오류", () => {
+  for (const bad of ["store_sql", ["store_sql"], [["answer", ["store_sql"]]], 3]) {
+    assert.throws(() => parseAppManifest(withTools(bad)), toolsErr, `객체 아님: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("T1 뜻(T2)은 보지 않는다 — 선언 안 한 작업 이름 · 글롭 · 이름 꼴 밖 · 요청하지 않은 도구 · 작업 선언이 없어도 저장된 그대로 읽힌다", () => {
+  const odd = { gone: ["store_*", "not requested", "a".repeat(200)], answer: ["never_requested_tool"] };
+  assert.deepEqual(toolsIn(parseAppManifest({ ...base(), ai: { jobs: [], tools: odd } })), odd, "작업 선언이 빈 앱");
+  assert.deepEqual(toolsIn(parseAppManifest({ ...base(), ai: { tools: { answer: ["store_sql"] } } })), { answer: ["store_sql"] }, "ai.jobs 가 아예 없는 앱");
+});
+
+test("T3 빈 배열(도구 0)도 그대로 실린다 — 목록 읽기에서 null 이 아니라 빈 목록", () => {
+  const m = parseAppManifest(withTools({ answer: [] }));
+  assert.deepEqual(toolsIn(m), { answer: [] });
+  assert.deepEqual(toolsOf(m, "answer"), [], "빈 목록 = 라이블리 도구를 하나도 쓰지 못한다");
+});
+
+test("T4 ai.tools 가 없거나 그 작업 이름이 키에 없으면 좁히지 않는다(종전 매니페스트 무회귀)", () => {
+  const none = parseAppManifest({ ...base(), ai: { jobs: [{ name: "answer" }] } });
+  assert.equal(toolsOf(none, "answer"), null);
+  assert.equal(toolsOf(parseAppManifest(base()), "answer"), null, "ai 칸 자체가 없는 앱");
+  assert.equal(toolsOf(parseAppManifest(withTools({ lookup: ["knowledge_get"] })), "answer"), null, "다른 작업만 목록이 있다");
+});
+
+
+// ── 앱 v2 #124 context.repos — 판 읽기 도구로 읽을 등록 레포 이름(저장 관문) ─────────────────
+//  R1 레포 이름 꼴 통과(점 · 밑줄 · 하이픈) · R2 슬래시 · 점만 · 빈 글 · 101자는 400 · R3 101개는 400
+test("앱 v2 #124 R1 context.repos — 레포 이름 꼴은 통과", () => {
+  assert.deepEqual(parseAppManifest(withContext({ repos: ["card-api-server", "acme.web", "a_b"] })).context?.repos, ["card-api-server", "acme.web", "a_b"]);
+});
+test("앱 v2 #124 R2 context.repos — 슬래시 · 점만 · 빈 글 · 101자는 400", () => {
+  for (const bad of ["team/repo", "..", ".", "", "a".repeat(101)]) rejects400(withContext({ repos: [bad] }), /context\.repos/);
+});
+test("앱 v2 #124 R3 context.repos — 100개 통과 · 101개 400", () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+  assert.equal(parseAppManifest(withContext({ repos: names(100) })).context?.repos.length, 100);
+  rejects400(withContext({ repos: names(101) }), /context\.repos/);
+});
+
+// ── 앱 v2 #121 server 정기 작업(jobs[].run.kind "server") — 저장 관문 ─────────────────
+//  J1 route + 앱 서버 선언 → 통과(route · body 그대로) · J2 route 없음 400 · J3 prompt 와 같이 400 · J4 앱 서버 선언 없음 400
+//  J5 틀린 cron 식 400(schedule) · J6 body 8KiB 넘음 400 · J7 에이전트 잡에 route 400 · J8 /_lively 라우트 400 · J9 server: true 도 서버 선언
+const serverApp = (job: Record<string, unknown>, web: unknown = { server: { start: "node index.mjs" } }): Record<string, unknown> =>
+  ({ ...base(), web, jobs: [{ key: "code-sync", schedule: "15 * * * *", ...job }] });
+test("앱 v2 #121 J1 server 잡 — route · body 를 그대로 받는다", () => {
+  const m = parseAppManifest(serverApp({ run: { kind: "server", route: "/api/jobs/code-sync", body: { trigger: "schedule" } } }));
+  assert.equal(m.jobs[0].run.kind, "server");
+  assert.equal(m.jobs[0].run.route, "/api/jobs/code-sync");
+  assert.deepEqual(m.jobs[0].run.body, { trigger: "schedule" });
+});
+test("앱 v2 #121 J2 server 잡에 route 가 없으면 400", () => {
+  rejects400(serverApp({ run: { kind: "server" } }), /jobs\.code-sync\.run/);
+});
+test("앱 v2 #121 J3 server 잡에 prompt · prompt_asset 을 함께 적으면 400", () => {
+  rejects400(serverApp({ run: { kind: "server", route: "/api/jobs/x", prompt: "y" } }), /jobs\.code-sync\.run/);
+  rejects400(serverApp({ run: { kind: "server", route: "/api/jobs/x", prompt_asset: "a.md" } }), /jobs\.code-sync\.run/);
+});
+test("앱 v2 #121 J4 앱 서버(web.server)를 선언하지 않은 앱의 server 잡은 400", () => {
+  //  web 칸이 아예 없는 앱 — serverApp 의 기본 인자(앱 서버 선언)가 끼지 않게 따로 짓는다.
+  rejects400({ ...base(), jobs: [{ key: "code-sync", schedule: "15 * * * *", run: { kind: "server", route: "/api/jobs/x" } }] }, /web\.server/);
+  for (const web of [{}, { server: false }]) rejects400(serverApp({ run: { kind: "server", route: "/api/jobs/x" } }, web), /web\.server/);
+});
+test("앱 v2 #121 J5 server 잡의 틀린 cron 식은 400(schedule)", () => {
+  rejects400({ ...serverApp({ run: { kind: "server", route: "/api/jobs/x" } }), jobs: [{ key: "code-sync", schedule: "매시 15분", run: { kind: "server", route: "/api/jobs/x" } }] }, /jobs\.code-sync\.schedule/);
+});
+test("앱 v2 #121 J6 server 잡 body 가 8KiB 를 넘으면 400", () => {
+  rejects400(serverApp({ run: { kind: "server", route: "/api/jobs/x", body: { pad: "x".repeat(9000) } } }), /body/);
+});
+test("앱 v2 #121 J7 에이전트 잡(headless)에 route · body 를 적으면 400", () => {
+  rejects400({ ...base(), jobs: [{ key: "j", schedule: "0 * * * *", run: { kind: "headless", prompt: "x", route: "/api/jobs/x" } }] }, /jobs\.j\.run/);
+  rejects400({ ...base(), jobs: [{ key: "j", schedule: "0 * * * *", run: { kind: "headless", prompt: "x", body: {} } }] }, /jobs\.j\.run/);
+});
+test("앱 v2 #121 J8 server 잡의 route 규칙은 app_job_start 와 같다(/_lively · / 없음 · 한글 400)", () => {
+  for (const route of ["/_lively/x", "api/jobs/x", "/api/일"]) rejects400(serverApp({ run: { kind: "server", route } }), /jobs\.code-sync\.run/);
+});
+test("앱 v2 #121 J9 web.server 가 true 여도 서버 선언", () => {
+  assert.doesNotThrow(() => parseAppManifest(serverApp({ run: { kind: "server", route: "/api/jobs/x" } }, { server: true })));
 });

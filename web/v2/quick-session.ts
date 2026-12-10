@@ -7,6 +7,7 @@
 import { api, toast } from '../core.js';
 import { runPrefs, type RunPick } from './run-picker.js';
 import { rememberCreated } from './created-cache.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 
 /** 이 화면이 만든 세션의 첫 지시 — 세션 화면이 마운트될 때 꺼내 낙관적으로 그린다(서버가 실제 주입). */
 const firstPrompts = new Map<string, string>();
@@ -25,6 +26,10 @@ export function takeFirstPrompt(sessionId: string): string | null {
   firstPrompts.delete(sessionId);
   return t;
 }
+/** 이 화면이 **방금 새로 만든** 세션(spawnSession) — 기록이 아직 없다는 것을 이미 안다. 되살린 세션(같은 첫 지시 규약을 쓰지만
+ *  기록이 있다)과 가르려고 따로 든다. 세션 화면이 기록 읽기를 기다리지 않고 첫 지시를 먼저 세운다(Emil 안 13, session-chat opts.fresh). 일회용. */
+const spawned = new Set<string>();
+export function takeJustSpawned(sessionId: string): boolean { return spawned.delete(sessionId); }
 
 /**
  * #3891 — 사람이 친 글인데 **그 세션에 전달하지 못한 것** — 그 세션 화면이 뜰 때 입력칸에 되돌려 둔다.
@@ -74,6 +79,11 @@ export interface SpawnOpts {
   taskIds?: number[] | null;
   /** 세션 이름 — 주면 서버가 **사람이 지은 이름**으로 박는다(AI 의 session_rename 이 덮지 못한다). 앱빌더가 «"이름" 앱 제작» 을 싣는다(#4632). */
   label?: string;
+  /**
+   * #6023 — run 없이 부르는 자리(태스크 «세션 열기» · 계획 항목 …)가 «어느 컴퓨터에서 열까요» 창(node-pick.ts)에서 고른 자리.
+   *  '' = 중앙 · 노드 id · 안 주면(undefined) 종전대로 싣지 않는다. run 이 있으면 run.node 가 이긴다.
+   */
+  node?: string;
 }
 export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id: string; session: any } | null> {
   const t = String(text || '').trim();
@@ -85,11 +95,11 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
   try {
     const p = runPrefs();
     const run = opts && opts.run;
-    const harness = run?.harness || (p.harness && p.harness !== 'shell' ? p.harness : 'claude');
+    const harness = run?.harness || await runAi(p);
     const flags = run ? run.flags : (p.flags && typeof p.flags === 'object' ? p.flags : {});
     // 실행 노드(#1744) — '' = 중앙 컴퓨터(기본, 필드 생략). 노드면 그 PC 에서 세션이 뜨고 첫 지시는 노드가 로컬로 넣는다
     //  (server createSession 이 노드에선 injectFirstPrompt 로, DB 아웃박스 대신). 노드가 없거나 안 고른 경우 run.node 는 ''.
-    const node = run ? run.node : '';
+    const node = run ? run.node : (opts && typeof opts.node === 'string' ? opts.node : '');
     const pid = opts && opts.projectId ? Number(opts.projectId) : 0;
     // 새 프로젝트 이름은 **미소속으로 열 때만** 뜻이 있다 — 프로젝트를 이미 골랐으면 이름을 지을 자리가 아니다.
     const newName = pid > 0 ? '' : String((opts && opts.projectName) || '').trim();
@@ -114,17 +124,18 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
       }),
     });
     const id = out && out.session && out.session.id ? String(out.session.id) : '';
-    if (!id) throw new Error('세션 id 를 받지 못했습니다');
+    if (!id) throw new Error('세션 번호를 받지 못했어요.');
     rememberCreated(out.session);   // 노드 세션은 목록 반영이 한 박자 늦다 — 라우트가 이 전문으로 먼저 그린다(created-cache 머리말)
     //  #4906 — 기억할 첫 지시는 **서버가 넣을 글**(응답 initialPrompt — src/terminal/session-launch.ts launchReply)이다. 태스크에서 연 세션은
     //   친 글이 비고(서버가 태스크로 채운다), 태스크 여러 개 · 첨부를 옮긴 홈 첫 지시는 서버가 글을 다시 짓는다. 친 글로 기억하면 세션 화면의
     //   «다 쳤다» · 에코 맞추기가 빗나가고, 비었으면 숨겨 붙이기를 못 타 빈 터미널부터 보였다(#4794 §10-2). 옛 서버(필드 없음)면 종전대로 친 글.
     const sent = typeof out.initialPrompt === 'string' && out.initialPrompt.trim() ? out.initialPrompt : t;
     if (sent) firstPrompts.set(id, sent);
+    spawned.add(id);
     await linkPredecessor(out.session, pid, opts && opts.predecessorId);
     return { id, session: out.session };
   } catch (e: any) {
-    toast('세션을 열지 못했습니다 — ' + (e && e.message ? e.message : e), true);
+    toast('세션을 열지 못했어요. ' + (e && e.message ? e.message : e), true);   // 해요체 · «—» 없이(점검 7-1) — 부르는 쪽은 null 만 보고 다시 알리지 않는다
     return null;
   } finally { creating = false; }
 }
@@ -144,7 +155,7 @@ async function linkPredecessor(session: any, pickedPid: number, pre?: number | n
   const made = Number(session && session.projectId) || 0;
   if (!to || pickedPid > 0 || !made || made === to) return;
   try { await api(`/api/ui/v6/projects/${made}/link`, { method: 'POST', body: JSON.stringify({ to, relation: 'follow_up' }) }); }
-  catch (e: any) { toast('선행 프로젝트는 못 걸었어요 — 프로젝트 상세에서 다시 걸 수 있어요. ' + (e && e.message ? e.message : ''), true); }
+  catch (e: any) { toast('선행 프로젝트는 못 걸었어요. 프로젝트 상세에서 다시 걸 수 있어요. ' + (e && e.message ? e.message : ''), true); }
 }
 
 export async function openQuickSession(text: string, opts?: SpawnOpts): Promise<boolean> {

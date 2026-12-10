@@ -15,9 +15,11 @@
 import { api, el, relTime, renderMarkdown, replaceKids, state, sv, toast } from '../core.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 — 프로젝트 = 과녁
 import { confirmDialog } from '../ui-primitives.js';
+import { holdButton } from '../lib/hold-run.js';   // 안 11 — 기록 없는 세션 하나의 완전 삭제는 꾹 누르기
 import { fmtSize } from '../projects/files-format.js';
 import { confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, purgeSessionRecord, purgedToast, sessionNames, sessionTrashOp, setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow, eulReul } from '../session-actions.js';
 import { sessText, sidePeople } from './side.js';
+import { isMachineOpened, livWorkName, livWorkWhy } from '../lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션은 「AI가 연 세션」 칩으로만 · 왜 열렸나
 import { dotCls, isArchivedProj, isLiveSess, isLooseTrashedSess, isMineSess, isTrashedProj, isTrashedSess, projName, type Proj, type Sess, type V2Data } from './views.js';
 import { listDismissedSessions, restoreDismissedSessions, type DismissedSession } from './app-instance.js';   // #3857 「치운 세션」
 import { TRASH_TABS, auditProjItems, bundleOpen, extraCountsOf, fileTrashUrl, groupByProject, knowItems, levelLabel, matchesQuery, pickInitialTab, srcItems, type DeletedEntry, type SrcItem, type TabCounts, type TrashTab, type TrashedFile } from '../lib/trash-tabs.js';   // #3778 — 휴지통 네 탭의 잣대(순수)
@@ -27,6 +29,7 @@ import { mainGroupBy, ownerCounts, selectAllSess, SESS_GROUP_BYS, type SessSort 
 import { sessGroupName, sessScope } from './sess-scope.js';   // #4233 2안 — 묶기 기준 · 고른 카드는 사이드바가 쥐고 여기선 읽기만
 import { sessFilterPicks, sessTable, svgI, IC_SEARCH, IC_PLUS } from './sess-table.js';   // #4865 — 세션 표 한 벌(프로젝트 보드 「리스트」 뷰와 같이 쓴다)
 import { verdictStands, type SessRowVerdict } from './sess-visibility.js';   // #4158 — 홈 목록에서의 자리(판정은 셸이 홈과 같은 재료로 넘긴다)
+import { fillSlide, fillWhere } from '../lib/slide-mark.js';   // #5869 안 07 — 종류 탭의 켜진 알약이 옮겨 간다
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
 export interface BinHooks { onChanged?: () => void }
@@ -249,13 +252,22 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
         toast(purgedToast(r));
       } else {
         if (!await confirmSessionPurgeLocal({ title: `「${name}」${eulReul(name)} 완전히 지울까요?` })) return;
-        const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
-        if (!m.ok.length) { toast('지우지 못했어요 — ' + m.why, true); return; }
-        toast('완전히 지웠어요.');
+        await purgeLocal(s); return;
       }
       refresh();
     } catch (e: any) { toast('지우지 못했어요 — ' + (e?.message || e), true); }
   });
+  //  중앙 기록이 없는 세션의 «지우기» 를 확인창과 떼어 낸다 — 꾹 누르기가 확인창 없이 부른다(purgeLocalNow).
+  //   purgeSession 은 이미 guard 안이라 안쪽 몸통(purgeLocal)을 직접 부른다(guard 를 겹치면 안쪽이 바쁨에 막혀 아무것도 안 한다).
+  const purgeLocal = async (s: Sess): Promise<void> => {
+    try {
+      const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
+      if (!m.ok.length) { toast('지우지 못했어요 — ' + m.why, true); refresh(); return; }
+      toast('완전히 지웠어요.');   // 되돌리기 단추는 없다 — 되돌릴 수 없는 일에 되돌리는 길을 말하지 않는다
+      refresh();
+    } catch (e: any) { toast('지우지 못했어요 — ' + (e?.message || e), true); refresh(); }
+  };
+  const purgeLocalNow = (s: Sess): Promise<void> => guard(() => purgeLocal(s));
 
   // ── 되살리기 · 완전 삭제(지식 · 자료 · 옛 길로 지운 프로젝트) — 감사 스냅샷 휴지통과 파일 보관 두 출처를 한 모양으로. ──
   type Loose = { key: string; label: string; restore: () => Promise<unknown>; purge: () => Promise<unknown> };
@@ -331,6 +343,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
   // ── 조립 ──
   const body = el('div', { class: 'v2-trash-body' });
   const barEl = el('div', { class: 'v2-bin-selbar' });
+  const segFrom = fillWhere(host.querySelector('.v2-trash-seg') as HTMLElement | null);   // 화면을 통째로 다시 짓기 전에, 지금 알약이 보이는 자리를 적어 둔다
   const segEl = el('div', { class: 'v2-trash-seg', role: 'tablist', 'aria-label': '휴지통 종류' });
   const emptyBtn = el('button', { class: 'btn btn-ghost btn-sm v2-bin-emptyb', type: 'button' }) as HTMLButtonElement;
   const search = el('input', { type: 'search', id: 'v2-trash-q', class: 'v2-bin-search', placeholder: '이 탭에서 이름으로 찾기', 'aria-label': '휴지통에서 이름으로 찾기' }) as HTMLInputElement;
@@ -386,7 +399,10 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
         el('a', { class: 't', href: '#/s/' + encodeURIComponent(s.id), text: sessName(s), title: (s.label || '') + '\n세션 대화를 엽니다' }),
         el('span', { class: 'chip', text: logSid(s) ? '대화 기록 있음' : '기록 없음' }),
         el('span', { class: 'sp' }),
-        acts(tx('되돌리기', '지난 세션으로 되돌립니다', () => void restoreItems([sessItem(s)])), tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeSession(s), true)),
+        acts(tx('되돌리기', '지난 세션으로 되돌립니다', () => void restoreItems([sessItem(s)])),
+          //  기록 없는 세션 하나 = 되돌릴 수 없다 · 하나다 · 고를 것이 없다 → 꾹 누르기(안 11). 대화 기록이 있는 세션은 함께 지울 것을 고르므로 확인창 그대로.
+          logSid(s) ? tx('완전 삭제', '되살릴 수 없게 지웁니다', () => void purgeSession(s), true)
+            : holdButton({ text: '완전 삭제', title: '되살릴 수 없게 지웁니다', run: () => void purgeLocalNow(s), ask: () => void purgeSession(s) })),
         el('span', { class: 'w' }, whenCell(s.trashedAt)))))),
       ...[more(visSess.length)].filter(Boolean) as HTMLElement[]);
   };
@@ -522,6 +538,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, hooks: BinHooks = {
       el('a', { class: 'btn-text', href: location.pathname + '?ui=classic#/trash', target: '_blank', rel: 'noopener', text: '열기 ↗' }))));
   if (tab === 'sess') paintSess(); else if (tab === 'proj') paintProj(); else if (tab === 'src') paintSrc(); else paintKnow();
   paintBar();
+  fillSlide(segEl as HTMLElement, segFrom);   // 수(…→3)가 채워져 다시 그릴 때는 켜진 탭이 같아 아무 일도 하지 않는다
   if (aside) replaceKids(aside);   // 안 D 는 곁칸을 쓰지 않는다(main.ts titleFor noAside) — 옛 탭 복원이 곁칸을 물고 와도 비워 둔다
   ensureExtras(() => { if (host.isConnected && host.querySelector('.v2-trash')) renderTrash(host, data, hooks, aside); });
   if (hadFocus) { search.focus(); const n = search.value.length; try { search.setSelectionRange(n, n); } catch { /* 일부 브라우저는 search 타입에 거부 */ } }
@@ -951,6 +968,8 @@ export interface SessAllHooks {
 /** 화면 상태 — 모듈 수준인 이유는 pastUi 와 같다(셸의 결이 render 를 통째로 다시 부른다). 기억하지 않는다(페이지 수명). */
 const allUi = {
   period: 'all' as PastPeriod, owner: '', state: '', q: '', searching: false,
+  /** #5579 — 「AI가 연 세션」 칩. 꺼져 있으면(기본) 사람이 연 세션만, 켜면 AI · 예약 작업이 연 세션만 보인다(lib/sess-all machine 축). */
+  machine: false,
   shown: PAGE,
   /** 마지막으로 그린 사이드바 선택(기준 · 카드 · 줄) — 바뀌면 [더 보기]는 처음부터. */
   scopeKey: '',
@@ -974,16 +993,19 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const listOf = new Map(data.projects.map((p) => [p.id, p.list_id ?? null]));
   const items = data.sessions.map((s) => {
     const t = sessText(s, projName(data, s.projectId));
+    const machine = isMachineOpened(s);
     return {
       s, projectId: s.projectId, trashedAt: s.trashedAt || null, lastSeen: s.lastSeen, stateKey: s.stateKey,
       listId: s.projectId != null ? (listOf.get(s.projectId) ?? null) : null,
       owner: isMineSess(s) ? 'me' : String((s.raw && s.raw.owner) || ''),
-      name: t.main || s.label || s.id, untitled: t.untitled,
+      //  #5579 — AI · 예약 작업이 연 세션의 이름은 사이드바와 같은 규칙(«리브 작업 #N» — 기본 이름 «위탁 #N» 은 사람이 읽을 이름이 아니다).
+      name: machine && s.task ? livWorkName(s.label, s.task) : (t.main || s.label || s.id), untitled: machine ? false : t.untitled,
+      machine,
     };
   });
   const meId = String((state.me && state.me.userId) || '');
   const ownerName = (k: string): string => (k === 'me' ? '나' : (people[k] && people[k].display_name) || k || '알 수 없음');
-  const q = { proj: sc.proj, group: sc.group !== null ? { by: sc.by, key: sc.group } : null, period: ui.period, owner: ui.owner, state: ui.state, now };
+  const q = { proj: sc.proj, group: sc.group !== null ? { by: sc.by, key: sc.group } : null, period: ui.period, owner: ui.owner, state: ui.state, now, machine: ui.machine };
   const inProj = selectAllSess(items, { ...q, period: 'all', owner: '', state: '' });
   const needle = ui.q.trim().toLowerCase();
   const vis = selectAllSess(items, q).filter((it) => !needle
@@ -997,7 +1019,9 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
 
   // ── 2행 도구줄 — 기간 · 사람 · 상태 칩 · 찾기 · ＋ 새 세션(묶기는 사이드바 머리의 드롭다운) ──
   //  기간 · 사람 · 상태 칩은 sess-table.ts 한 벌(#4865 — 프로젝트 보드 「리스트」 뷰도 같은 것을 쓴다).
-  const picks = sessFilterPicks(ui, { owners: ownerCounts(items, q), ownerName, myStateCount: byState, repaint });
+  //  #5579 — 「AI가 연 세션」 칩의 수: 지금 걸린 다른 거르개(프로젝트 · 기간 · 사람 · 상태 · 카드) 안에서 AI · 예약 작업이 연 세션 수.
+  const machineCount = selectAllSess(items, { ...q, machine: true }).length;
+  const picks = sessFilterPicks(ui, { owners: ownerCounts(items, q), ownerName, myStateCount: byState, machineCount, repaint });
   const search = ui.searching || ui.q
     ? el('input', { class: 'v2-sa-q', type: 'search', placeholder: '세션 이름 · 프로젝트 찾기', 'data-pick': 'q', value: ui.q,
         oninput: (e: Event) => { ui.q = (e.target as HTMLInputElement).value; ui.shown = PAGE; repaint(); },
@@ -1019,10 +1043,14 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     //  치우기는 **홈 목록에 서 있는 내 세션**에만 — 안 서 있는 줄에서 «목록에서 치우기» 는 뜻이 없다(홈의 × 도 선 줄에만 있다).
     menuRows: (it) => { const s = it.s; const v = hooks.verdict(s); return v && verdictStands(v) ? [{ label: '홈에서 치우기', hint: '세션은 그대로 돌아요', run: () => hooks.onDismiss(s) }] : []; },
     rowClass: (it) => (hooks.verdict(it.s) === 'dismissed' ? ' dism' : ''),
-    rowTag: (it) => (hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. 열면 홈 목록에 돌아와요' }) : null),
+    //  #5579 — AI · 예약 작업이 연 세션은 이름 옆에 «왜 열렸나» 한 줄(원준 «그리고 그 세션이 왜 열렸는지»). 치운 꼬리표보다 앞선다 — 이 칩을
+    //   켠 사람이 줄마다 알고 싶은 것은 그 세션이 무슨 일로 섰나다.
+    rowTag: (it) => (it.machine && it.s.task ? el('span', { class: 'v2-sa-why', text: livWorkWhy(it.s.task), title: livWorkWhy(it.s.task) })
+      : hooks.verdict(it.s) === 'dismissed' ? el('span', { class: 'v2-bin-tag', text: '치움', title: '내가 홈 목록에서 치운 세션이에요. 열면 홈 목록에 돌아와요' }) : null),
     repaint,
   });
-  const empty = !inProj.length
+  const empty = ui.machine ? '이 조건에 맞는 AI가 연 세션이 없어요. 칩을 끄면 사람이 연 세션으로 돌아가요.'
+    : !inProj.length
     ? (sc.group === null && sc.proj === null ? '아직 세션이 없어요. 홈에서 무엇이든 시켜 보세요.' : '고른 묶음에 세션이 없어요.')
     : '이 조건에 맞는 세션이 없어요. 기간 · 사람 · 상태를 바꿔 보세요.';
 

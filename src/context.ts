@@ -2,11 +2,17 @@
 // 모든 툴 핸들러는 첫 줄에서 resolveUser() → requireScope() 를 통과해야 한다.
 
 import { SELF_SOURCE } from "./db/self-source.js"; // 값 상수만(런타임 의존 없음 — self-source.ts 는 무-import)
+import { allows, permits, type Grants, type Need } from "./auth/permissions.js";
 
 export interface LivelyUser {
   userId: string;
   email: string;
   scopes: string[]; // 접근 가능 capability: items | context | admin | runtime | db | memory | code (단일 출처: capabilities/scopes.ts)
+  // 새 권한(#5799 auth/permissions.ts) — 영역마다 보기 · 고치기. **실려 있으면 판정은 이것만 본다**(grantsOf): scopes 는 옛 코드 ·
+  //  되돌리기용 사본이 된다. 없으면(undefined) 종전 그대로 scopes 로 판정한다. 역할을 받은 구성원(org_member.role)의 주체에만 실린다 —
+  //  웹 세션(auth/sessions.ts) · 토큰(org/store/tokens.ts) · 앱 주체(앱 동의로 좁혀서). ⚠ 주체를 `...user` 로 펼쳐 새 주체를 만들면 이 칸이
+  //  통째로 따라간다 — 권한을 좁혀야 하는 자리(앱 주체)는 cappedGrantsField 로 반드시 덮는다(capabilities/app-principal.test A7).
+  grants?: Grants;
   projects: string[]; // 접근 가능 프로젝트 슬러그, "*" = 전체
   // 인증 출처 — 'static'=AUTH_TOKENS_JSON(회수 불가), 'db'=auth_token(즉시 회수 가능),
   //  'session'=웹 로그인 세션(사람 본인, scope=멤버 LIVE). 정적 토큰만 admin/runtime 행위가 거부된다
@@ -31,10 +37,31 @@ export interface LivelyUser {
   // 앱 백그라운드 작업 안에서 온 호출이면 그 작업 번호(#4486) — 앱의 SDK 가 «돌기 신원» 을 실어 부른 것(apps/app-jobs.ts resolveJobRunPrincipal).
   //  그때 userId 는 작업을 시작한 사람이고 appServer 도 true 다. 작업이 시작하는 다음 작업은 이 번호를 부모로 적는다(깊이 상한).
   appJobId?: number;
+  // 앱이 선언한 MCP 도구를 게이트웨이가 앱 서버로 부른 동안의 호출이면 그 부르기 번호(#5053) — 앱의 SDK 가 «돌기 신원» 을 실어 부른 것
+  //  (apps/app-server-call.ts resolveCallRunPrincipal). 그때 userId 는 도구를 부른 사람이고 appServer 도 true 다.
+  appCallId?: number;
+  // 도구 상한(auth_token.tool_ceiling) — 앱 AI 작업 토큰이 앱의 작업별 허용 목록(매니페스트 ai.tools)을 싣는다. 있으면 그 이름들만 부를 수 있다
+  //  (앱 동의와 둘 다 — apps/principal.appToolAllowed · 세션 배관 면제보다 앞선다). MCP 도구 목록에서도 그 밖은 감춘다(server.buildServer).
+  toolCeiling?: readonly string[];
+  // 이 DB 토큰이 **구성원의 비위험 권한(admin · runtime 밖)을 따르는 토큰**이면 true(#5712 — org/store/tokens.verifyDbToken 이 채운다).
+  //  이 자격으로 디바이스 로그인을 승인하거나 본인 토큰을 다시 구울 때, 새 토큰도 구성원을 따르게 구워도 되는가의 근거다
+  //  (org/auth/grant-util.credentialFollowsMember). 범위가 고정된 토큰(관리자가 scope 를 골라 구운 것 · OAuth · 앱 토큰)은 없다(undefined).
+  followsMemberSafe?: boolean;
+  // 소스 한정 DB scope(db:<source>)가 실린 토큰이면 그 소스들(org/store/tokens.dbSourceCeilingOf). 역할을 받은 구성원도 이 밖의 소스는 못 연다.
+  dbSourceCeiling?: readonly string[];
 }
 
 // MCP 핸들러의 extra.authInfo.extra 에 우리가 심어둔 사용자 정보를 꺼낸다.
 // (src/auth/bearer.ts 의 verifyAccessToken 이 여기에 LivelyUser 를 넣는다)
+/**
+ * 이 주체의 도구가 모두 앱 도구 게이트(apps/principal.appToolAllowed)로만 다니나 — 앱 서버 급 주체(#4891)이거나 도구 상한이 실린 토큰(ai.tools).
+ *  이런 주체는 그 게이트를 타는 문(능력 REST · /mcp)에서만 받고(auth/http-auth.appPrincipalGate), 제품 DB 도구도 그 게이트를 탄다(tools/db).
+ *  빈 상한([])도 상한이다 — 길이가 아니라 있음으로 본다.
+ */
+export function confinedToAppTools(user: Pick<LivelyUser, "appServer" | "toolCeiling"> | undefined): boolean {
+  return user?.appServer === true || user?.toolCeiling != null;
+}
+
 export function resolveUser(extra: unknown): LivelyUser {
   const authInfo = (extra as { authInfo?: { extra?: unknown } } | undefined)?.authInfo;
   const user = authInfo?.extra as LivelyUser | undefined;
@@ -50,6 +77,16 @@ export function requireScope(user: LivelyUser, scope: string): void {
   }
 }
 
+/**
+ * 권한 판정(#5799) — 등록부 밖의 호출 경로(외부 앱 도구)가 쓴다. 새 권한이 실린 주체는 need 로, 옛 scope 만 가진 주체는 종전 그대로
+ *  legacyScope 로 잰다(auth/permissions.ts permits). 거절 문구는 종전 꼴을 잇는다(사람이 읽을 문구는 화면 단계에서 바꾼다).
+ */
+export function requireNeed(user: LivelyUser, need: Need | null, legacyScope: string): void {
+  if (!permits(user, legacyScope, need)) {
+    throw new Error(`Forbidden: user '${user.userId}' lacks scope '${legacyScope}'`);
+  }
+}
+
 export function canAccessProject(user: LivelyUser, project: string): boolean {
   return user.projects.includes("*") || user.projects.includes(project);
 }
@@ -59,6 +96,11 @@ export function canAccessProject(user: LivelyUser, project: string): boolean {
 //   'db'          → 모든 소스 허용(후방호환 — 기존 db 스코프 토큰 무변경)
 //   'db:<source>' → 특정 소스만 허용(세밀화)
 export function canAccessDbSource(user: LivelyUser, source: string): boolean {
+  //  #5799 — 역할을 받은 구성원에게 DB 소스는 **기본 불가**다(결정 2026-11-25: 등록한 관리자도 자동으로는 조회하지 못한다).
+  //   소스마다 지정한 사람 · 팀만 본다 — 그 판정은 DB 를 읽어야 해서 org/store/db-source-grants.ts dbSourceAllowed 가 한다
+  //   (db_sources · db_schema · db_query 는 그것을 부른다). 이 동기 함수가 답할 수 있는 것은 내장 self 소스뿐이다(아래 #604 와 같은 예외).
+  //   옛 구성원은 아래 종전 판정 그대로다.
+  if (user.grants) return source === SELF_SOURCE && permits(user, "admin", { perm: "admin", level: "write" });
   if (user.scopes.includes("db") || user.scopes.includes(`db:${source}`)) return true;
   // #604: 내장 self 소스(게이트웨이 자기 items DB, 콘텐츠 allow-list)는 admin 이면 별도 db 스코프 없이 읽기 허용.
   if (source === SELF_SOURCE && user.scopes.includes("admin")) return true;
@@ -74,5 +116,21 @@ export function requireDbSource(user: LivelyUser, source: string): void {
 // 디스커버리(db_sources) 진입 게이트 — 어떤 형태든 db 권한이 하나라도 있으면 목록 열람 가능.
 //  #604: admin 은 내장 self 소스를 발견/사용할 수 있어야 하므로 db 스코프가 없어도 목록 열람 허용(내용은 canAccessDbSource 로 재차 게이트).
 export function hasAnyDbAccess(user: LivelyUser): boolean {
+  //  #5799 — 역할을 받은 구성원: DB 조회 자격이 있거나 관리자면 목록을 본다(어느 소스가 열리는지는 canAccessDbSource 가 다시 잰다).
+  //   allows 로 직접 잰다 — permits 는 소스 한정 토큰(dbSourceCeiling)의 «DB 전체» 판정을 닫지만, 목록은 그 토큰에도 열고 상한 안의 소스만 싣는다(visibleDbSources).
+  if (user.grants) return allows(user.grants, { perm: "db", level: "read" }) || permits(user, "admin", { perm: "admin", level: "write" });
   return user.scopes.includes("admin") || user.scopes.some((s) => s === "db" || s.startsWith("db:"));
+}
+
+// db_sources 목록에 실을 소스 — 소스 하나로 좁힌 토큰(db:<source>)에는 그 소스만 보인다.
+//  좁힌 서비스 토큰이 새면 다른 소스의 이름·드라이버·한도까지 열거되기 때문이다. 옛 주체의 db 전체·admin 은 종전대로 전부 본다.
+//  역할을 받은 구성원(grants, #5799)은 목록을 싣고 소스마다 allowed 로 답한다(tools/db.ts) — 좁히기는 토큰의 소스 상한(dbSourceCeiling)으로만 건다.
+//   내장 self 는 상한과 무관하게 관리자 판정(dbSourceAllowed)을 따르므로 목록에서도 빼지 않는다.
+export function visibleDbSources<T extends { name: string }>(user: LivelyUser, sources: readonly T[]): T[] {
+  if (user.grants) {
+    const ceiling = user.dbSourceCeiling;
+    return ceiling ? sources.filter((s) => s.name === SELF_SOURCE || ceiling.includes(s.name)) : [...sources];
+  }
+  const all = user.scopes.includes("db") || user.scopes.includes("admin");
+  return sources.filter((s) => all || canAccessDbSource(user, s.name));
 }

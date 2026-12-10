@@ -25,7 +25,7 @@ import {
   readdirSync, statSync, realpathSync, openSync, writeSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   execFileSync as nodeExecFileSync,
   spawn as nodeSpawn,
@@ -96,11 +96,28 @@ const inlineSandboxProcessAllowed = ({ command, args = [], options = {} }) => {
   }
   return false;
 };
+// loopback 하한 = 그 기계의 임시 포트 범위 시작(gVisor 16000) · 10000 아래로는 안 내림 · 못 읽으면 32768 — 공용 경계
+//  (kit/setup/host-effects.mjs sandboxPortLowerBound · sandboxPortMin)의 사본이다. 근거는 그쪽 머리말(#5029).
+//  처음 물을 때 한 번 읽는다(sandbox 판정만 쓴다 — 사람이 부르는 CLI 가 뜰 때마다 /proc 를 읽지 않게).
+const inlineSandboxPortLowerBound = (rangeText) => {
+  const m = /^\s*(\d+)/.exec(String(rangeText ?? ""));
+  const lo = m ? Number(m[1]) : 32768;
+  return lo < 32768 ? Math.max(lo, 10000) : 32768;
+};
+let inlineSandboxPortMinMemo = null;
+const inlineSandboxPortMin = () => {
+  if (inlineSandboxPortMinMemo === null) {
+    let text = "";
+    try { text = readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8"); } catch { /* macOS·Windows */ }
+    inlineSandboxPortMinMemo = inlineSandboxPortLowerBound(text);
+  }
+  return inlineSandboxPortMinMemo;
+};
 const inlineSandboxNetworkAllowed = (input) => {
   try {
     const u = new URL(typeof input === "string" ? input : input?.url);
     const port = Number(u.port);
-    return ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && port >= 32768 && port <= 65535;
+    return ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname) && port >= inlineSandboxPortMin() && port <= 65535;
   } catch { return false; }
 };
 const hostEffectGuard = (kind, operation, detail) => {
@@ -187,6 +204,11 @@ const CURSOR_HOOKS_JSON = join(CURSOR_DIR, "hooks.json");
 const CURSOR_MCP_JSON = join(CURSOR_DIR, "mcp.json");
 const CURSOR_ADAPTER_RE = /[/\\]\.lively[/\\]hooks[/\\]cursor-adapter\.mjs\b/;   // 설치기·제거기와 같은 판정(cursor-wiring C19)
 const cursorWired = () => { try { return CURSOR_ADAPTER_RE.test(readFileSync(CURSOR_HOOKS_JSON, "utf8")); } catch { return false; } };
+// Cursor 를 이 홈에서 쓰는가 — ~/.cursor(IDE·CLI 가 첫 실행에 만든다) 또는 ~/.cursor-server(#5041: 윈도우 Cursor 가 WSL 로 이
+//  리눅스에 붙을 때 까는 원격 서버 — 그때 Cursor 는 이 홈의 ~/.cursor/mcp.json 을 읽는다(포럼 직원 답변). SSH 원격도 같은 자리에
+//  서버를 깔지만 SSH 에서 이 홈 설정을 읽는지는 확인하지 않았다 — 읽지 않아도 배선은 무해하다. ~/.cursor 는 첫 에이전트 대화 전엔
+//  없을 수 있다). self-update.mjs harnessState 와 **같은 판정**이어야 한다(두 판정이 갈리면 그게 결함).
+const cursorPresent = () => existsSync(CURSOR_DIR) || existsSync(join(HOME, ".cursor-server"));
 // 자산 충족 판정 — status 색상·조치 힌트·doctor 체크가 **한 산식**을 공유한다(표면끼리 어긋나면 그게 이 판정의 결함).
 //  collision = 같은 이름의 멤버 자산이 이겨서 조직 사본을 안 깐 것(정상). null = 판정 불가 → 보수적으로 결손 취급하고
 //  불확실성은 문구로 밝힌다(아는 척 초록불로 덮지 않는다).
@@ -407,12 +429,12 @@ const winSpawnArgs = (cmd, args) => [winArg(cmd), args.map(winArg)];
 // dropEnv: 상속 env 에서 **키를 지운다**(빈 문자열로 덮지 않는다). 빈 문자열은 '설정됨' 으로 읽히는 도구가 많아
 //  (실측 #1541: electron-builder 가 빈 CSC_LINK 를 인증서 경로로 보고 죽었다) 지우는 것과 결과가 다르다.
 //  여기 쓰임: claude 를 **기본 위치**($HOME/.claude.json)로 돌리려면 CLAUDE_CONFIG_DIR 가 없어야 한다.
-function run(cmd, args, { allowFail = false, quiet = false, env, dropEnv, timeout, cwd } = {}) {
+function run(cmd, args, { allowFail = false, quiet = false, env, dropEnv, timeout, cwd, stdio } = {}) {
   const merged = { ...process.env, ...(env || {}) };
   for (const k of dropEnv || []) delete merged[k];
   const [c, a] = WIN ? winSpawnArgs(cmd, args) : [cmd, args];
   const r = spawnSync(c, a, {
-    stdio: quiet ? ["ignore", "pipe", "pipe"] : "inherit",
+    stdio: stdio || (quiet ? ["ignore", "pipe", "pipe"] : "inherit"),   // stdio = 호출부가 정한 배치(공급사 설치기 — runInstaller)
     env: merged,
     encoding: "utf8",
     shell: WIN,
@@ -488,11 +510,23 @@ function ttyIO() {
 //  이 한 줄이 없으면 GUI 로그인이 "비대화형 환경입니다"로 죽어 T3 이 성립하지 않는다.
 const interactive = () => { if (PROMPTER) return true; const t = ttyIO(); const y = !!t.in.isTTY; t.close(); return y; };
 
+// ── 질문 id — **실행마다 달라야 한다** ───────────────────────────────────────
+//  데스크톱 앱은 답한 질문의 id 를 기억해 같은 id 를 다시 그리지 않는다(renderer 의 answeredPrompts — 답한 카드가
+//  되살아나는 경쟁을 막는 장치). 번호만 붙이면 실행마다 confirm-1 부터라, **앱을 켠 채 두 번째로 도는 실행**의
+//  첫 질문이 화면에 뜨지 않고 CLI 는 오지 않을 답을 끝없이 기다린다.
+//  실측(2026-11-16): 로그아웃 뒤 다시 로그인 — 브라우저 승인도 토큰 발급도 끝났는데 «…로 로그인됩니다. 계속할까요?»
+//   카드가 숨어, 화면은 «브라우저에서 승인을 기다리는 중» 에 멈춰 있었다.
+//  그래서 id 에 이 실행만의 꼬리표를 넣는다. 앱은 id 를 그대로 되돌려 주기만 하므로(모양을 읽지 않는다) 계약은 그대로다.
+const PROMPT_RUN = crypto.randomBytes(4).toString("hex");
+let promptSeq = 0;
+/** (순수 — 테스트 seam) 질문 id. 같은 실행 안에선 seq 로, 실행 사이에선 run 으로 갈린다. */
+export const promptId = (kind, seq, run = PROMPT_RUN) => `${kind}-${run}-${seq}`;
+
 // 가림 입력(에코 없음) — 토큰이 화면·스크롤백·화면녹화·셸 히스토리 어디에도 안 남는다. 비대화형이면 null.
 const CTRL_C = "\u0003", CTRL_D = "\u0004", BACKSPACE = "\u007f";
 function askHidden(label) {
   // 이벤트 모드: 가림 입력도 앱이 받는다(비밀은 **이벤트로 나가지 않고 stdin 으로 들어온다** — 방향이 반대라 안전).
-  if (PROMPTER) return PROMPTER.ask("secret", "secret", { label: stripAnsi(label) });
+  if (PROMPTER) return PROMPTER.ask(promptId("secret", ++promptSeq), "secret", { label: stripAnsi(label) });
   const t = ttyIO();
   if (!t.in.isTTY) { t.close(); return Promise.resolve(null); }
   return new Promise((resolve) => {
@@ -520,11 +554,10 @@ function askHidden(label) {
 }
 
 // 예/아니오 — 비대화형이면 기본값을 그대로 쓴다(프롬프트가 자동화를 막지 않게).
-let promptSeq = 0;
 function askYesNo(label, def = true) {
   // 이벤트 모드: GUI 가 물어본다. **답이 안 오고 stdin 이 닫히면 실패한다** — 기본값으로 조용히 승인하면
   //  "이 계정으로 로그인됩니다" 확인이 사람 없이 통과한다(#R2-F1 이 막으려던 바로 그것). fail-closed.
-  if (PROMPTER) return PROMPTER.ask(`confirm-${++promptSeq}`, "confirm", { label: stripAnsi(label), default: !!def });
+  if (PROMPTER) return PROMPTER.ask(promptId("confirm", ++promptSeq), "confirm", { label: stripAnsi(label), default: !!def });
   const t = ttyIO();
   if (!t.in.isTTY) { t.close(); return Promise.resolve(def); }
   return new Promise((resolve) => {
@@ -602,8 +635,11 @@ async function api(path, { timeoutMs = 15000, method = "GET", body, fromSession 
           : /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|DEPTH_ZERO/.test(code) ? " — TLS 인증서 확인(사내 프록시가 가로채는 환경?)" : "";
       throw new Error(`${e.message}${code ? ` (${code})` : ""}${hint}`);
     }
-    if (res.status === 401 || res.status === 403) throw new Error("접속 열쇠가 유효하지 않습니다(만료·해제됨?) — `lively login` 으로 다시 등록하세요.");
-    if (!res.ok) { let m = ""; try { m = (await res.json())?.error || ""; } catch { /* */ } throw new Error(`게이트웨이 오류 ${res.status}${m ? " — " + m : ""} (${path})`); }
+    // 상태코드를 오류에 **함께 싣는다**(e.status) — 문구만으로는 호출부가 «왜 거절됐는지» 를 가를 수 없다
+    //  (예: 노드 등록 409 + 회전 403 = 같은 이름의 노드가 다른 사람 것. cmd-node.mjs 가 이 둘로 판정한다).
+    const fail = (msg) => Object.assign(new Error(msg), { status: res.status });
+    if (res.status === 401 || res.status === 403) throw fail("접속 열쇠가 유효하지 않습니다(만료·해제됨?) — `lively login` 으로 다시 등록하세요.");
+    if (!res.ok) { let m = ""; try { m = (await res.json())?.error || ""; } catch { /* */ } throw fail(`게이트웨이 오류 ${res.status}${m ? " — " + m : ""} (${path})`); }
     return await res.json();
   } finally { clearTimeout(timer); }
 }
@@ -660,9 +696,9 @@ function detectHarnesses() {
   if (has("grok")) out.add("grok");
   try { if (existsSync(GROK_HOOKS_JSON)) out.add("grok"); } catch { /* */ }
   // cursor(#4927): CLI 바이너리는 cursor-agent(`agent` 별칭은 너무 일반적이라 안 본다). ⚠ IDE 만 쓰는 사람은 PATH 에 그게 없다 —
-  //  ~/.cursor(IDE·CLI 가 첫 실행에 만든다)가 있으면 쓰는 하네스로 본다. 배선 신호는 hooks.json 속 우리 어댑터 엔트리.
+  //  ~/.cursor 나 ~/.cursor-server(cursorPresent)가 있으면 쓰는 하네스로 본다. 배선 신호는 hooks.json 속 우리 어댑터 엔트리.
   if (has("cursor-agent")) out.add("cursor");
-  try { if (existsSync(CURSOR_DIR) || cursorWired()) out.add("cursor"); } catch { /* */ }
+  try { if (cursorPresent() || cursorWired()) out.add("cursor"); } catch { /* */ }
   return [...out];
 }
 
@@ -889,17 +925,68 @@ function backupUserMcp(name) {
 //
 //  코드 자동 업뎃(#858)에 무임승차: command(심 절대경로)만 등록하고 서버 코드는 lib/lively-mcp-gateway.mjs 로
 //   매 세션 최신 → 코드가 바뀌어도 재등록 불필요.
+/**
+ * (순수) `claude mcp add … <name>` 뒤에 붙일 command+args. Windows 는 심(lively.cmd) 대신 node.exe 로 lively.mjs 를 바로 띄운다 —
+ *  보안 솔루션이 배치 실행을 막는 PC 에서 심이 «액세스가 거부되었습니다» 로 못 뜨고 그 심을 가리키는 MCP 도 함께 죽는다(2026-11-05).
+ *  ⚠ kit/hooks/stdio-launch.mjs livelyStdioEntry 와 같은 규칙이다(self-update 가 그쪽으로 기존 등록을 교정한다).
+ *   여기서 그 파일을 import 하지 않는 이유: 부트스트랩이 CLI 만 새로 받으면 옛 훅 폴더와 짝이 안 맞아 CLI 가 통째로 못 뜬다.
+ */
+export function livelyStdioLaunch({ win, shim, nodeExe, cliPath, sub }) {
+  const n = String(nodeExe || "");
+  if (win && isAbsWinNodeExe(n)) return [n, cliPath, sub];
+  return [shim, sub];
+}
+const isAbsWinNodeExe = (n) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(n) && /[\\/]node\.exe$/i.test(n);
+
+/**
+ * (순수) 작업 폴더 등록 명령 한 줄 — 위 livelyStdioLaunch 와 같은 기준으로, 윈도우에서 node 절대경로를 알면 심 대신 node 로 lively.mjs 를
+ *  바로 부른다. 같은 PC 에서 `lively`(=lively.cmd)는 «액세스가 거부되었습니다» 로 막혀도 키트 전용 node.exe 는 뜬다(2026-11-05, 배치 실행 차단 PC).
+ *  dir 은 작은따옴표로 감싸 붙이고, 작은따옴표·제어문자가 든 이름이면 빼고 낸다(그 폴더에서 실행하는 꼴).
+ *  ⚠ kit/hooks/record-scope.mjs workRootAddCommand 와 같은 규칙이다 — import 하지 않는 이유는 livelyStdioLaunch 와 같다.
+ *   두 곳이 같은 값을 내는지 install-scope-notice.test.mjs 가 한 표로 잰다.
+ */
+export function workRootAddCommand({ win, nodeExe, cliPath, dir = "" }) {
+  const n = String(nodeExe || ""), d = String(dir || "");
+  const arg = d && !/['\u0000-\u001f\u007f]/.test(d) ? ` '${d}'` : "";
+  if (win && isAbsWinNodeExe(n)) return `& "${n.replace(/\\/g, "/")}" "${String(cliPath).replace(/\\/g, "/")}" work-root add${arg}`;
+  return `lively work-root add${arg}`;
+}
+/** (순수) 사람에게 보이는 «작업 폴더 등록» 안내. node 직결형이면 긴 셸 명령보다 AI 세션 안의 /lively-connect 를 먼저 말한다. */
+export function workRootAddHint(opts) {
+  const cmd = workRootAddCommand(opts);
+  return cmd.startsWith("& ") ? `/lively-mode on(AI 세션 안, 코덱스는 $lively-mode on) 또는 PowerShell 의 ${cmd}` : cmd;
+}
+const addHint = () => workRootAddHint({ win: WIN, nodeExe: process.execPath, cliPath: join(LIVELY, "lib", "lively.mjs") });
+
+/**
+ * (순수) 우리 훅·MCP 가 실행 파일로 가리키는 **절대경로** 중 지금 없는 것(중복 없이) — doctor 가 쓴다.
+ *  설치 때 node 경로를 굽는다(Windows 는 설치를 돌린 node.exe — 버전이 경로에 든 런타임·volta·fnm 일 수 있다). 그 파일이 지워지면
+ *  그걸로 뜨는 훅·MCP 가 전부 죽는데 «배선»·«등록» 칸은 설정에 우리 항목이 있으니 ✓ 다. 훅이 죽으면 자가 업데이트(session-preload 훅이
+ *  띄운다)도 못 떠 스스로 못 돌아온다 — 다시 굽는 길은 `lively update`(지금 node 로 설치기를 돌리고 MCP 를 다시 등록한다)뿐이다.
+ *  hookCommands = 훅 명령줄(첫 토큰이 실행 파일 — 큰따옴표로 감쌌으면 그 안) · mcpCommands = MCP 항목의 command.
+ *  맨몸 `node` 처럼 PATH 로 찾는 이름은 판정하지 않는다(모르는 것을 고장으로 단정하지 않는다).
+ */
+export function missingLaunchTargets({ hookCommands = [], mcpCommands = [], exists }) {
+  const head = (cmd) => { const s = String(cmd || "").trim(); return (s.startsWith('"') ? /^"([^"]*)"/.exec(s) : /^(\S+)/.exec(s))?.[1] || ""; };
+  const out = [];
+  for (const p of [...hookCommands.map(head), ...mcpCommands.map((c) => String(c || ""))]) {
+    if (/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(p) && !out.includes(p) && !exists(p)) out.push(p);
+  }
+  return out;
+}
+
 // 한 config dir 에 전부 등록한다. 대상 열거는 claudeMcpTargets, 여기선 '그 한 곳에 무엇을 넣나' 만.
 function registerClaudeMcpIn(target, gw) {
   const cd = target.configDir;
   const at = cd ? ` [${target.label}]` : "";
   const shim = join(LIVELY, "bin", WIN ? "lively.cmd" : "lively");
   let registered = 0, failed = 0;
+  const launch = (sub) => livelyStdioLaunch({ win: WIN, shim, nodeExe: process.execPath, cliPath: join(LIVELY, "lib", "lively.mjs"), sub });
 
   // lively 본체 — **로컬 stdio 프록시**(`lively mcp`)로 등록한다(#1079).
   runClaudeIn(cd, ["mcp", "remove", "lively"], { allowFail: true, quiet: true });
   try {
-    runClaudeIn(cd, ["mcp", "add", "--transport", "stdio", "--scope", "user", "lively", shim, "mcp"], { quiet: true });
+    runClaudeIn(cd, ["mcp", "add", "--transport", "stdio", "--scope", "user", "lively", ...launch("mcp")], { quiet: true });
     ok(`MCP 등록: lively${at} (stdio 프록시 → ${gw}/mcp)`);
     registered++;
   } catch (e) { fail(`MCP 등록 실패(lively${at}): ${e.message}`); failed++; }
@@ -909,7 +996,7 @@ function registerClaudeMcpIn(target, gw) {
   //  매 세션 최신 → 코드가 바뀌어도 재등록 불필요(툴 목록 자체를 바꿀 때만 여기 add 가 다시 태운다).
   runClaudeIn(cd, ["mcp", "remove", "lively-local"], { allowFail: true, quiet: true });
   try {
-    runClaudeIn(cd, ["mcp", "add", "--transport", "stdio", "--scope", "user", "lively-local", shim, "mcp-local"], { quiet: true });
+    runClaudeIn(cd, ["mcp", "add", "--transport", "stdio", "--scope", "user", "lively-local", ...launch("mcp-local")], { quiet: true });
     ok(`MCP 등록: lively-local${at} (stdio · 로컬조작)`);
     registered++;
   } catch (e) { fail(`MCP 등록 실패(lively-local${at}): ${e.message}`); failed++; }
@@ -1074,12 +1161,15 @@ const vendorRule = (label) => say(dim("  " + "─".repeat(3) + " " + label + " "
 //   여기선 우리가 띄운 별도 프로세스라 공급사 스크립트의 exit 이 우리를 넘어오지 않는다. 되돌리지 말 것.
 function runInstaller(plan) {
   const env = plan.env || undefined;
+  //  이벤트 모드(앱)에선 stdout 이 NDJSON 채널이고 stdin 이 답 채널이다 — 공급사 설치기의 출력은 stderr 로 돌리고,
+  //   stdin 은 주지 않는다(설치기가 앱에게 갈 답 줄을 먹거나 거기서 입력을 기다리면 설치가 멈춘다). 터미널에선 종전대로 inherit.
+  const stdio = EV ? ["ignore", 2, 2] : undefined;
   if (plan.shell === "powershell") {
     // pwsh(7+) 가 있으면 그걸, 없으면 Windows 기본 powershell.exe. -NoProfile 은 남의 프로필을 안 태우기 위해서다.
     const exe = has("pwsh") ? "pwsh" : "powershell";
-    return run(exe, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", plan.cmd], { allowFail: true, env });
+    return run(exe, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", plan.cmd], { allowFail: true, env, stdio });
   }
-  return run("sh", ["-c", plan.cmd], { allowFail: true, env });
+  return run("sh", ["-c", plan.cmd], { allowFail: true, env, stdio });
 }
 
 // 설치 직후 **부작용으로** 판정한다 — 종료코드가 아니라 "그 이름으로 실제 버전이 나오나".
@@ -1130,6 +1220,46 @@ export function installTarget(want, harnesses = []) {
   return !t || harnesses.includes(t) ? "" : t;
 }
 
+// ── 여러 하네스를 한 번에(#5650) — 데스크톱 앱이 `lively install --harness claude,codex,cursor --only --yes --json-events` 로 부른다.
+//  이 CLI 가 아는 id. 번들 표(harness-registry.mjs HARNESS_IDS)를 읽으면 그쪽이 이긴다(새 하네스는 번들이 먼저 안다) — 이건 표를 못 읽을 때의 폴백.
+const KNOWN_HARNESS_IDS = ["claude", "codex", "opencode", "antigravity", "grok", "cursor"];
+// 앱이 «이 CLI 가 이 계약을 아나» 를 `lively status --json` 의 caps 로 판정한다(구 CLI 는 칸이 없다 → 종전 한 개씩 경로).
+const CLI_CAPS = ["install-multi", "work-root-add", "login-env-token"];
+
+/** (순수) `--harness` 값(쉼표 목록) → 아는 id · 모르는 id. 순서 유지 · 중복 제거 · 소문자. 모르는 것을 claude 로 접지 않는다. */
+export function parseHarnessList(want, known = KNOWN_HARNESS_IDS) {
+  const ids = [], unknown = [];
+  for (const raw of String(want || "").split(",")) {
+    const id = raw.trim().toLowerCase();
+    if (!id) continue;
+    const bucket = known.includes(id) ? ids : unknown;
+    if (!bucket.includes(id)) bucket.push(id);
+  }
+  return { ids, unknown };
+}
+
+/**
+ * (순수) 무엇을 깔지 — 고른 것 중 이 컴퓨터에 없는 것(고른 순서). 아무것도 안 골랐으면 installTarget 의 종전 규약
+ *  (하나도 없을 때만 claude). 하나만 고르면 installTarget 과 같은 답이다 — 모르는 id 만 다르다: 종전엔 표 조회에서
+ *  «모르는 하네스» 로 떨어졌고, 여기선 unknown 으로 먼저 걸러 같은 경고를 낸다(어느 쪽도 claude 를 깔지 않는다).
+ */
+export function planHarnessInstalls(want, detected = [], { known = KNOWN_HARNESS_IDS } = {}) {
+  const { ids, unknown } = parseHarnessList(want, known);
+  const listed = ids.length + unknown.length > 0;
+  return {
+    ids, unknown,
+    present: ids.filter((id) => detected.includes(id)),
+    toInstall: listed ? ids.filter((id) => !detected.includes(id)) : [installTarget("", detected)].filter(Boolean),
+  };
+}
+
+/** (순수) 배선할 하네스 — `--only` 면 고른 것(`--harness`)과 지금 있는 것의 교집합, 아니면 있는 것 전부(종전).
+ *  `--harness` 없이 `--only` 만 주면 거를 기준이 없으니 거르지 않는다. 빈 결과면 호출부가 «하네스 없이 진행» 폴백을 탄다. */
+export function wireTargets(present = [], want = "", only = false) {
+  const picked = String(want || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return only && picked.length ? present.filter((h) => picked.includes(h)) : [...present];
+}
+
 /** (순수) 설치 끝 안내의 «무엇을 켜면» — 배선한 하네스를 사람이 켜는 이름으로. 종전엔 claude(+codex)로 고정이라
  *  Cursor·grok 만 쓰는 사람에게 «claude 를 켜면» 이라고 말했다(#4927 격리 리뷰). 모르는 id 는 그대로, 비면 claude. */
 const LAUNCH_NAME = { claude: "claude", codex: "codex", opencode: "opencode", antigravity: "agy", grok: "grok", cursor: "Cursor" };
@@ -1138,80 +1268,223 @@ export function launchNames(harnesses = []) {
   return names.length ? names : ["claude"];
 }
 
-async function offerHarnessInstall({ want = "", harnesses = [], bundleRoot = null }) {
+/** 설치 끝 안내 — «어디서 켜면 맥락이 따라오나» 를 이 컴퓨터의 기록 범위(#5016) 그대로 말한다.
+ *  종전 «아무 폴더에서든» 은 기본값이 «작업 폴더에서만» 이 된 뒤 거짓이 됐다 — 배선은 ✓ 인데 일반 폴더에선 맥락이 안 들어온다.
+ *  scope 가 없으면 아직 모른다(설치 시드가 못 닿음 · 구 게이트웨이) — 지금은 켜져 있어도 서버 기본값이 «작업 폴더에서만» 이라 첫 세션에
+ *  사본을 받으면 일반 폴더가 꺼진다(record-scope.mjs 머리말). 그래서 단정하지 않는다. needsRoot 면 등록 명령을 함께 보여 준다. */
+export function launchNotice(label, { scope = null, roots = 0, hint = addHint() } = {}) {
+  if (scope === "anywhere") return { line: `이제 아무 폴더에서든 ${label} 를 켜면 회사 맥락이 따라옵니다${roots > 0 ? `(제외 폴더 ${roots}개 빼고)` : ""}.`, needsRoot: false };
+  if (!scope) return { line: `이제 ${label} 를 켜면 회사 맥락이 따라옵니다. 일반 폴더에서 꺼져 있으면 그 폴더에서 ${hint} 를 실행하세요.`, needsRoot: false };
+  if (roots > 0) return { line: `이제 작업 폴더(${roots}개)에서 ${label} 를 켜면 회사 맥락이 따라옵니다.`, needsRoot: false };
+  return { line: `아직 작업 폴더가 없어, 일반 폴더에서는 ${label} 를 켜도 회사 맥락이 들어오지 않습니다.`, needsRoot: true };
+}
+
+export async function sayLaunchNotice(harnesses, out = say) {
+  const launch = launchNotice(launchNames(harnesses).map(bold).join(" · "), (await recordScopeState()) || {});
+  out(`  ${launch.line}`);
+  if (!launch.needsRoot) return;
+  out(`  쓰는 폴더에서 한 번 실행하세요: ${bold(addHint())}`);
+  out(dim(`  (모든 폴더에서 켜는 «어디서나» 방식은 조직 관리자가 정합니다 — ${SCOPE_ADMIN_PLACE})`));
+}
+
+// ── WSL 안내(#5041) — 윈도우에 깐 라이블리는 WSL 안의 AI 가 쓰지 않는다 ─────────────────────────
+//  WSL 의 Cursor·Claude Code 는 리눅스 홈(~/.cursor·~/.claude)을 읽는다. 윈도우의 Cursor 로 WSL 폴더를 열어도 Cursor 는
+//  WSL 쪽 ~/.cursor/mcp.json 을 읽고 MCP 를 WSL 안에서 띄운다(Cursor 포럼 직원 답변 2026-05-08, 3.3.12 편집기 창). 고객 PC 가
+//  바로 그 모양이었다(윈도우 쪽 Cursor 로 켜면 붙고 WSL 에서 켜면 안 붙음). 그래서 윈도우 설치 끝·status 에서 WSL 배포판이
+//  보이면 WSL 터미널에서 리눅스 설치 한 줄을 한 번 더 치라고 알린다.
+//  배포판 목록은 레지스트리(HKCU\…\Lxss)에서 읽는다 — `wsl.exe` 를 부르면 WSL 서비스·VM 이 깨어난다(부작용 없는 쪽을 고른다).
+//  도구가 만드는 배포판(docker-desktop · rancher-desktop · podman-machine)은 사람이 AI 를 켜는 자리가 아니라 뺀다.
+const WSL_TOOL_DISTRO = /^(docker-desktop|rancher-desktop|podman-machine)/i;
+/** (순수) `reg query …\Lxss /s /v DistributionName` 출력 → 사람이 쓰는 배포판 이름(등장 순, 중복 없음). */
+export function parseWslDistros(regOut) {
+  const names = [];
+  for (const line of String(regOut || "").split(/\r?\n/)) {
+    const m = line.match(/^\s*DistributionName\s+REG_\w+\s+(.+?)\s*$/);
+    if (m && !WSL_TOOL_DISTRO.test(m[1]) && !names.includes(m[1])) names.push(m[1]);
+  }
+  return names;
+}
+export function wslDistros() {
+  if (!WIN) return [];
+  try {
+    // reg.exe 는 절대경로로 — 맨 이름이면 PATH(그리고 윈도우는 현재 폴더부터)를 뒤진다(cmd-node.mjs 의 schtasks 와 같은 규약).
+    const reg = join(process.env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+    const r = spawnSync(reg, ["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", "/s", "/v", "DistributionName"],
+      { encoding: "utf8", windowsHide: true, timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+    return r.status === 0 ? parseWslDistros(r.stdout) : [];   // 키가 없으면(WSL 미설치) exit 1 → 빈 목록
+  } catch { return []; }
+}
+/** (순수) WSL 안내 — 배포판이 없거나 주소를 모르면 null. cmd 는 WSL 터미널에 붙여 넣을 리눅스 설치 한 줄. */
+export function wslHint(gw, distros) {
+  if (!gw || !Array.isArray(distros) || !distros.length) return null;
+  return {
+    distros,
+    cmd: `curl -fsSL ${String(gw).replace(/\/+$/, "")}/cli | sh`,
+    lines: [
+      `이 PC 에 WSL 배포판(${distros.join(", ")})이 있습니다. WSL 안에서 켠 Cursor·Claude Code 는 이 설치를 쓰지 않습니다.`,
+      "윈도우의 Cursor 로 WSL 폴더를 열어 쓸 때도 그렇습니다. WSL 터미널에서 아래 한 줄을 한 번 더 실행하세요.",
+    ],
+  };
+}
+
+// 진행 신호 — 이벤트 모드(앱)에서만 나간다. 하네스 설치 단계는 도구마다 id 가 `harness-install:<id>` 다(#5650).
+const evStep = (id, label, status, extra) => { if (EV) EV.step(id, label, status, extra); };
+
+/**
+ * 고른 하네스들을 **하나씩 차례로** 깐다(#5650). 반환 = { installed: [id], failed: [{ id, reason, docs? }] }.
+ *  하나가 실패해도 다음 도구로 간다 — 앱은 도구마다의 step(start → done|fail)을 읽고, 설치 전체의 성패는 키트 설치가 정한다.
+ *  fail 의 extra 엔 사람이 읽을 짧은 이유(reason)와, 있으면 직접 설치 안내 주소(docs)를 싣는다.
+ *  yes = `--yes` — 동의 카드는 그대로 보여 주되 «지금 설치할까요?» 를 묻지 않는다(앱의 --json-events 에선 그 질문이 도구마다 확인 창이 된다).
+ *  present(이미 있음)는 done{present:true}, unknown(모르는 id)은 fail 로 알린다 — 앱이 고른 도구마다 상태를 그리게.
+ *  부작용 자리(ask·exec·probe·hasBin·step)는 주입할 수 있다 — 테스트가 공급사 설치기를 돌리지 않고 분기를 잰다.
+ */
+export async function installHarnesses({ toInstall = [], present = [], unknown = [] } = {}, {
+  reg = null, yes = false, ask = askYesNo, exec = runInstaller, probe = probeHarness, hasBin = has, step = evStep,
+} = {}) {
+  const installed = [], failed = [];
+  const labelOf = (id) => { try { return reg?.installPlanFor?.(id, { homeDir: HOME, env: process.env })?.label || id; } catch { return id; } };
+  const failOne = (id, label, reason, extra = {}) => {
+    failed.push({ id, reason, ...extra });
+    step(`harness-install:${id}`, `${label} 설치`, "fail", { harness: id, reason, ...extra });
+  };
+  for (const id of present) step(`harness-install:${id}`, `${labelOf(id)} 설치`, "done", { harness: id, present: true });
+  for (const id of unknown) {
+    warn(`모르는 하네스: ${id}  ${dim("(" + ((reg?.HARNESS_IDS) || KNOWN_HARNESS_IDS).join(" · ") + " 중 하나)")}`);
+    failOne(id, id, "모르는 하네스라 건너뛰었습니다.");
+  }
+
+  for (const id of toInstall) {
+    if (!reg) {
+      warn(`하네스 설치 표를 읽지 못해 ${id} 를 자동으로 설치하지 못했습니다. 직접 설치하세요.`);
+      step(`harness-install:${id}`, `${id} 설치`, "start", { harness: id });
+      failOne(id, id, "설치 표를 읽지 못했습니다. 직접 설치하세요.");
+      continue;
+    }
+    let plan = null;
+    try { plan = reg.installPlanFor(id, { homeDir: HOME, env: process.env }); } catch { plan = null; }
+    if (!plan) {
+      // 오타를 조용히 삼키지 않는다 — 표 조회는 모르는 id 를 claude 로 폴백하는데, 설치에서 그러면
+      //  «엉뚱한 소프트웨어를 깔았다» 가 된다(installPlanFor 가 여기만 null 을 돌려주는 이유).
+      warn(`모르는 하네스: ${id}  ${dim("(" + (reg.HARNESS_IDS || []).join(" · ") + " 중 하나)")}`);
+      step(`harness-install:${id}`, `${id} 설치`, "start", { harness: id });
+      failOne(id, id, "모르는 하네스라 건너뛰었습니다.");
+      continue;
+    }
+    const sid = `harness-install:${plan.id || id}`, slabel = `${plan.label} 설치`;
+    const docs = plan.docs ? { docs: plan.docs } : {};
+    step(sid, slabel, "start", { harness: id });
+
+    // 이 OS 에 공급사 무인 경로가 없거나 선행 도구가 없으면 — 침묵이 아니라 **안내**로 떨어진다.
+    const blocked = !plan.cmd ? `${plan.label} 는 이 OS 용 무인 설치 경로를 공급사가 제공하지 않습니다.`
+      : (plan.requires && !hasBin(plan.requires)) ? `${plan.label} 설치엔 ${plan.requires} 가 필요한데 찾지 못했습니다.`
+        : "";
+    if (blocked) {
+      warn(blocked);
+      if (plan.docs) info(`설치 안내: ${plan.docs}  ${dim("→ 설치 후 `lively install` 재실행")}`);
+      failOne(id, plan.label, blocked, docs);
+      continue;
+    }
+
+    // ── 동의 화면 ── (--yes 여도 카드는 보여 준다: 무엇을 어디서 받아 어디에 놓는지는 터미널 기록에 남아야 한다)
+    say("");
+    say("  " + dim("╭─ ") + bold(`${plan.label} 가 이 컴퓨터에 없습니다`));
+    say("  " + dim("│"));
+    cardRow("받는 곳", plan.cmd);
+    if (plan.binDir) cardRow("놓일 자리", tilde(plan.binDir) + sep + plan.bin);
+    cardRow("무결성", plan.integrity
+      ? `공급사 설치기가 ${plan.integrity.toUpperCase()} 체크섬을 검증합니다`
+      : yellow("공급사 설치기가 무결성 검증을 하지 않습니다"));
+    cardRow("되돌리기", `${bold("lively uninstall")} 은 이걸 지우지 않습니다 ${dim("— 설치 후엔 당신의 프로그램입니다")}`);
+    say("  " + dim("│"));
+    say("  " + dim("╰─ ") + dim(yes ? `--yes 로 묻지 않고 설치합니다. 직접 설치 안내: ${plan.docs || "공급사 안내"}`
+      : `직접 깔고 싶으면 아니오를 누르세요 — ${plan.docs || "공급사 안내"}`));
+    say("");
+    if (!yes && !await ask(`  ${bold(plan.label)} 를 지금 설치할까요?`, true)) {
+      // 조사를 붙이지 않는다 — 하네스 id 마다 받침이 달라(claude/grok) 「로/으로」가 갈린다.
+      info(`건너뜁니다 — 나중에 다시: ${bold("lively install --harness " + plan.id)}`);
+      failOne(id, plan.label, "설치를 건너뛰었습니다.", { declined: true, ...docs });
+      continue;
+    }
+
+    // ── 실행 ── 설치기가 던져도(spawn 실패 등) 다음 도구로 간다 — 판정은 아래 probe 가 한다.
+    say("");
+    vendorRule(`${plan.label} 설치기`);
+    let r = { code: -1 };
+    try { r = exec(plan) || r; } catch (e) { warn(`${plan.label} 설치기를 실행하지 못했습니다: ${e?.message || e}`); }
+    vendorRule("");
+    say("");
+
+    // 이 프로세스에서 바로 보이게(아래 재감지) + 새 터미널에서도 잡히게(rc 영속화 — 설치기가 안 심는 경우만).
+    if (plan.binDir) process.env.PATH = `${plan.binDir}${delimiter}${process.env.PATH || ""}`;
+    if (!plan.wiresPath && plan.binDir) wireLocalBinPath(plan.binDir);
+
+    const ver = probe(plan.bin);
+    if (!ver) {
+      // 설치기가 0 으로 끝나도 여기 오면 실패다 — «반쪽 설치» 를 성공이라고 말하지 않는다.
+      const why = `${plan.label} 설치기를 실행했지만 ${plan.bin} 실행 파일을 찾지 못했습니다${r.code ? ` (설치기 exit ${r.code})` : ""}.`;
+      fail(why);
+      if (plan.docs) info(`직접 설치: ${plan.docs}  ${dim("→ 설치 후 `lively install` 재실행")}`);
+      failOne(id, plan.label, why, docs);
+      continue;
+    }
+    ok(`${plan.label} 설치 완료  ${dim(ver)}`);
+    installed.push(plan.id || id);
+    step(sid, slabel, "done", { harness: id, version: ver });
+  }
+  return { installed, failed };
+}
+
+async function offerHarnessInstall({ want = "", harnesses = [], bundleRoot = null, yes = false }) {
   //  우선순위: 명시(`--harness`·LIVELY_INSTALL_HARNESS) > 온보딩에서 고른 것 > 종전 규약(아무것도 없으면 claude).
   //  명시가 있으면 서버에 묻지 않는다 — 사람이 방금 말한 것보다 저장된 값을 앞세울 이유가 없다.
+  //  명시는 쉼표 목록일 수 있다(#5650 — 앱이 고른 도구 여럿을 한 번에). 하나만 주면 종전과 같은 답(planHarnessInstalls 머리말).
   const pick = String(want || "").trim().toLowerCase() || await onboardingHarness();
-  const target = installTarget(pick, harnesses);
-  if (!target) return harnesses;
-
   const reg = await loadHarnessRegistry(bundleRoot);
-  if (!reg) { warn(`하네스 설치 표를 못 읽었습니다 — ${target} 은 직접 설치해 주세요.`); return harnesses; }
-
-  const plan = reg.installPlanFor(target, { homeDir: HOME, env: process.env });
-  if (!plan) {
-    // 오타를 조용히 삼키지 않는다 — 표 조회는 모르는 id 를 claude 로 폴백하는데, 설치에서 그러면
-    //  «엉뚱한 소프트웨어를 깔았다» 가 된다(installPlanFor 가 여기만 null 을 돌려주는 이유).
-    warn(`모르는 하네스: ${target}  ${dim("(" + (reg.HARNESS_IDS || []).join(" · ") + " 중 하나)")}`);
-    return harnesses;
-  }
-
-  // 이 OS 에 공급사 무인 경로가 없거나 선행 도구가 없으면 — 침묵이 아니라 **안내**로 떨어진다.
-  const blocked = !plan.cmd ? `${plan.label} 는 이 OS 용 무인 설치 경로를 공급사가 제공하지 않습니다.`
-    : (plan.requires && !has(plan.requires)) ? `${plan.label} 설치엔 ${plan.requires} 가 필요한데 찾지 못했습니다.`
-      : "";
-  if (blocked) {
-    warn(blocked);
-    if (plan.docs) info(`설치 안내: ${plan.docs}  ${dim("→ 설치 후 `lively install` 재실행")}`);
-    return harnesses;
-  }
-
-  // ── 동의 화면 ──
-  say("");
-  say("  " + dim("╭─ ") + bold(`${plan.label} 가 이 컴퓨터에 없습니다`));
-  say("  " + dim("│"));
-  cardRow("받는 곳", plan.cmd);
-  if (plan.binDir) cardRow("놓일 자리", tilde(plan.binDir) + sep + plan.bin);
-  cardRow("무결성", plan.integrity
-    ? `공급사 설치기가 ${plan.integrity.toUpperCase()} 체크섬을 검증합니다`
-    : yellow("공급사 설치기가 무결성 검증을 하지 않습니다"));
-  cardRow("되돌리기", `${bold("lively uninstall")} 은 이걸 지우지 않습니다 ${dim("— 설치 후엔 당신의 프로그램입니다")}`);
-  say("  " + dim("│"));
-  say("  " + dim("╰─ ") + dim(`직접 깔고 싶으면 아니오를 누르세요 — ${plan.docs || "공급사 안내"}`));
-  say("");
-  if (!await askYesNo(`  ${bold(plan.label)} 를 지금 설치할까요?`, true)) {
-    // 조사를 붙이지 않는다 — 하네스 id 마다 받침이 달라(claude/grok) 「로/으로」가 갈린다.
-    info(`건너뜁니다 — 나중에 다시: ${bold("lively install --harness " + plan.id)}`);
-    return harnesses;
-  }
-
-  // ── 실행 ──
-  say("");
-  vendorRule(`${plan.label} 설치기`);
-  const r = runInstaller(plan);
-  vendorRule("");
-  say("");
-
-  // 이 프로세스에서 바로 보이게(아래 재감지) + 새 터미널에서도 잡히게(rc 영속화 — 설치기가 안 심는 경우만).
-  if (plan.binDir) process.env.PATH = `${plan.binDir}${delimiter}${process.env.PATH || ""}`;
-  if (!plan.wiresPath && plan.binDir) wireLocalBinPath(plan.binDir);
-
-  const ver = probeHarness(plan.bin);
-  if (!ver) {
-    // 설치기가 0 으로 끝나도 여기 오면 실패다 — «반쪽 설치» 를 성공이라고 말하지 않는다.
-    fail(`${plan.label} 를 설치했지만 ${bold(plan.bin)} 을 찾지 못했습니다${r.code ? ` (설치기 exit ${r.code})` : ""}.`);
-    if (plan.docs) info(`직접 설치: ${plan.docs}  ${dim("→ 설치 후 `lively install` 재실행")}`);
-    return harnesses;
-  }
-  ok(`${plan.label} 설치 완료  ${dim(ver)}`);
+  const known = Array.isArray(reg?.HARNESS_IDS) && reg.HARNESS_IDS.length ? reg.HARNESS_IDS : KNOWN_HARNESS_IDS;
+  const plan = planHarnessInstalls(pick, harnesses, { known });
+  if (!plan.toInstall.length && !plan.present.length && !plan.unknown.length) return harnesses;
+  const r = await installHarnesses(plan, { reg, yes });
+  if (!r.installed.length) return harnesses;
   //  ⚠ detectHarnesses() 로 **갈아치우지** 않고 합친다 — 그러면 방금 augmentHarnessesFromBundle 이
   //   번들 표에서 알아낸 하네스(이 CLI 는 모르는 것)가 지워져 그 배선만 조용히 빠진다(#1689 의 그 결함).
-  return [...new Set([...harnesses, ...detectHarnesses(), plan.id])];
+  return [...new Set([...harnesses, ...detectHarnesses(), ...r.installed])];
 }
 
 // ── 8. 설치/업데이트의 단일 코드 경로 ───────────────────────────────────────
+// 설치 직후 조직 자산 미리 받기(#5013) — 스킬·서브에이전트·커맨드는 원래 **대화 시작 훅**(sync-harness-assets)만 내려받는다.
+//  그런데 codex·cursor·opencode·antigravity 는 스킬 목록을 대화 시작 때 한 번만 읽어서(harness-registry reloadAssets:false)
+//  그 훅이 받은 것이 **다음 대화부터** 보인다 → 설치 직후 첫 대화(= 처음 설정의 «외부 앱 연결 도와줘»)엔 라이블리 스킬이 없었다
+//  (테스트 컨테이너 cursor-agent 실측 2026-10-23: 설치 직후 ~/.cursor/skills 가 비어 있다가 sessionStart 를 쏘자 37개).
+//  그래서 배선을 마친 자리에서 그 훅을 하네스마다 한 번 돌린다 — 대화 시작 훅과 결과가 같도록 **같은 스크립트**를 쓴다.
+//  ⚠ 하나씩 차례로 돈다: 받은 목록(managed-harness-assets.json)을 모든 하네스가 같이 읽고 다시 쓴다. 동시에 돌리면
+//   나중에 끝난 쪽이 먼저 끝난 쪽 몫을 지우고, 몫이 지워진 파일은 다음 sync 가 «멤버 파일»로 보고 비켜선다(영영 갱신 안 됨).
+//  실패는 설치를 막지 않는다(스크립트가 fail-open) — 못 받은 건 다음 대화 시작 훅이 다시 받는다.
+export async function preloadHarnessAssets(harnesses, { timeoutMs = 15000 } = {}) {
+  const script = join(LIVELY, "hooks", "sync-harness-assets.mjs");
+  if (!harnesses.length || !existsSync(script)) return [];
+  const results = [];
+  for (const h of harnesses) {
+    const outcome = await new Promise((done) => {
+      let p;
+      // 토큰·주소는 CLI 정본을 **짝으로** 명시 주입한다 — 라이블리가 띄운 창(LIVELY_SESSION_ID)에선 스크립트가 env 를 먼저 보므로,
+      //  안 넘기면 셸의 스테일 값이 이긴다(#916 계열). 토큰만 넘기면 새 토큰이 옛 주소로 나간다.
+      //  stdio 는 ignore 여야 한다 — claude 몫은 stdout 에 재로드 JSON 을 내는데, 물려주면 앱의 NDJSON 이벤트 줄에 섞인다.
+      //  --preload: 이건 세션이 아니다 — 받기 스크립트가 기록 범위 판정을 건너뛴다(#5016, 작업 폴더 밖에서 설치해도 미리 받는다).
+      try { p = spawn(process.execPath, [script, "--harness", h, "--preload"], { env: { ...process.env, LIVELY_TOKEN: token(), LIVELY_GATEWAY_URL: gateway() }, stdio: "ignore", windowsHide: true }); }
+      catch { done({ code: -1 }); return; }
+      const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch { /* 이미 끝남 */ } done({ code: -1, timedOut: true }); }, timeoutMs);
+      p.on("error", () => { clearTimeout(timer); done({ code: -1 }); });
+      p.on("close", (code) => { clearTimeout(timer); done({ code: code ?? -1 }); });
+    });
+    results.push({ harness: h, ...outcome });
+  }
+  // 받은 수는 받은 목록에서 센다 — 스크립트는 무슨 일이 있어도 exit 0 이라 종료코드로는 받았는지 모른다.
+  let man = {}; try { man = JSON.parse(readFileSync(join(LIVELY, "managed-harness-assets.json"), "utf8")) || {}; } catch { /* 없으면 0 */ }
+  return results.map((r) => ({ ...r, skills: Object.values(man[r.harness] || {}).filter((e) => e?.kind === "skill").length }));
+}
+
 //  install 과 update 는 같은 일을 한다(멱등). 다른 건 문구와, install 이 claude 부재 시 설치를 제안한다는 것뿐.
-async function syncKit({ label, offerHarness, want = "" }) {
+async function syncKit({ label, offerHarness, want = "", yes = false, only = false }) {
   if (!gateway()) die("게이트웨이 주소를 모릅니다 — `lively login --gateway <url>` 로 지정하세요.");
   if (!token()) die("로그인이 필요합니다 — 먼저 `lively login` 을 실행하세요.");
 
@@ -1232,7 +1505,14 @@ async function syncKit({ label, offerHarness, want = "" }) {
 
     // 하네스 자동 설치(#2255) — **번들을 받은 뒤**에 한다. 설치 계약이 번들의 표에 있기 때문이고,
     //  그래야 구버전 CLI 로도 이번 번들이 새로 지원하는 하네스를 깔 수 있다(위 augment 와 같은 이유).
-    if (offerHarness) harnesses = await offerHarnessInstall({ want, harnesses, bundleRoot: root });
+    if (offerHarness) harnesses = await offerHarnessInstall({ want, harnesses, bundleRoot: root, yes });
+    //  --only(#5650): 고른 것만 배선한다 — 이 컴퓨터에 다른 AI 가 있어도 건드리지 않는다. 비면 아래 «하네스 없이 진행» 폴백.
+    if (only) {
+      const kept = wireTargets(harnesses, want, true);
+      const dropped = harnesses.filter((h) => !kept.includes(h));
+      if (dropped.length) say(dim(`  (--only: ${dropped.join(", ")} 는 이번에 연결하지 않습니다)`));
+      harnesses = kept;
+    }
     if (!harnesses.length) {
       warn("하네스 없이 진행합니다 — 맥락·훅은 설치되지만 켤 AI 가 없습니다.");
       info("AI 를 설치한 뒤 `lively install` 을 다시 실행하면 배선이 완료됩니다.");
@@ -1248,6 +1528,14 @@ async function syncKit({ label, offerHarness, want = "" }) {
     //   token() 이 정본(파일)을 이미 풀었으니 그 값을 그대로 물려준다 — process.env 전역을 덮지 않는 이유는 afterLogin 주석 참조.
     run(process.execPath, [join(root, "setup", "user-install.mjs"), "--allow-host-effects", "--clone-root", root, "--harness", harnesses.join(",")],
       { env: { LIVELY_TOKEN: token() } });
+    // 조직 자산 미리 받기(#5013) — 설치 직후 첫 대화에도 라이블리 스킬이 보이게(preloadHarnessAssets 머리말).
+    //  하네스당 몇 초(게이트웨이가 느리면 스크립트가 ~5초에 스스로 끊는다)라 시작을 먼저 알린다.
+    say(dim("  조직 스킬 받는 중…"));
+    const pre = await preloadHarnessAssets(harnesses);
+    if (pre.length) {
+      say(dim(`  조직 스킬: ${pre.map((x) => `${x.harness} ${x.skills}개`).join(" · ")}`
+        + (pre.some((x) => !x.skills) ? "  (0개인 곳은 대화를 시작할 때 다시 받습니다)" : "")));
+    }
 
     step("kit-install", "설치 중", "done", 2);
     say(dim("  [3/3] MCP 등록 중…"));
@@ -1258,9 +1546,18 @@ async function syncKit({ label, offerHarness, want = "" }) {
 
     say("");
     say(green(bold("=== 끝! ===")));
-    say(`  이제 아무 폴더에서든 ${launchNames(harnesses).map(bold).join(" · ")} 를 켜면 회사 맥락이 따라옵니다.`);
+    await sayLaunchNotice(harnesses);
     say(dim("  (훅은 세션 시작에 스냅샷됩니다 — 이미 켜 둔 세션이 있으면 껐다 켜세요.)"));
     say(dim("  상태 확인: ") + bold("lively status") + dim("    문제 진단: ") + bold("lively doctor"));
+    // WSL(#5041) — 윈도우에서 install·setup 할 때만(자동·수동 update 마다 되풀이하지 않는다 — status 가 흐린 한 줄로 늘 보여 준다).
+    //  warn·evNotice 로 내야 데스크톱 앱(--json-events)으로 설치한 사람에게도 notice 로 간다. 명령은 복사하기 좋게 따로 한 줄.
+    const wsl = offerHarness ? wslHint(gateway(), wslDistros()) : null;
+    if (wsl) {
+      say("");
+      warn(wsl.lines.join(" "));
+      say("      " + bold(wsl.cmd));
+      evNotice("info", wsl.cmd);
+    }
     return version;
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1281,19 +1578,53 @@ const s256 = (verifier) => crypto.createHash("sha256").update(verifier).digest("
 //  안 열려도 로그인은 막히지 않는다 — URL·코드는 호출부가 화면에 **먼저** 찍고, 승인은 어느 브라우저에서 해도 된다.
 //  빈 문자열은 '안 켬'으로 본다(테스트가 LIVELY_TOKEN:"" 로 끄는 관례와 같다).
 const NO_BROWSER = !!(process.env.LIVELY_NO_BROWSER || process.env.CI);
+
+// WSL 판정(#5041) — kit/cli/bootstrap.sh is_wsl 과 같은 순서: LIVELY_WSL(1|0 — 시험·사람이 강제) > 리눅스가 아니면 아님 >
+//  WSL 이 프로세스마다 거는 WSL_DISTRO_NAME > 커널 이름의 microsoft(`su -` 처럼 env 를 지운 셸). 커널 이름은 WSL2 커널 위의
+//  컨테이너(도커 데스크톱·dev container)도 같으니 컨테이너 표식이 있으면 그 갈래는 WSL 로 치지 않는다(is-wsl 패키지와 같은 판단).
+//  순수 — 시험이 env·플랫폼·커널 이름·컨테이너 여부를 넣는다.
+export function isWsl({
+  env = process.env, platform = process.platform,
+  osrelease = () => readFileSync("/proc/sys/kernel/osrelease", "utf8"),
+  inContainer = () => existsSync("/.dockerenv") || existsSync("/run/.containerenv"),
+} = {}) {
+  const forced = String(env.LIVELY_WSL ?? "").trim();
+  if (forced === "1") return true;
+  if (forced === "0") return false;
+  if (platform !== "linux") return false;
+  if (env.WSL_DISTRO_NAME) return true;
+  try { return !inContainer() && /microsoft/i.test(osrelease()); } catch { return false; }
+}
+
+// 승인 주소를 열 명령(순수) — null 이면 안 연다(주소·코드는 호출부가 이미 화면에 찍었다).
+//  WSL(#5041): 리눅스 쪽엔 보통 브라우저가 없다(xdg-open 이 없거나, 있어도 열 것이 없다) → **윈도우 기본 브라우저**로 연다.
+//   윈도우의 주소 처리기 `rundll32.exe url.dll,FileProtocolHandler <주소>` 를 WSL 상호운용으로 부른다(기본 브라우저로 넘긴다).
+//   explorer.exe 는 쓰지 않는다 — `=` 가 든 주소를 브라우저가 아니라 문서 폴더로 연다는 보고가 있고 그 보고가 고친 길이 이
+//   rundll32 다(xdg-utils 이슈 242). 승인 주소가 바로 `…/activate?code=…` 다. cmd.exe start 는 상호운용이 인자를 다시 이을 때
+//   `&` 를 명령 구분자로 읽는다.
+//   DISPLAY 를 보지 않는다 — WSLg 가 없어도 윈도우 브라우저는 열린다. 다만 윈도우 경로를 PATH 에 안 붙였거나(appendWindowsPath
+//   =false) 상호운용을 끈 WSL 이면 rundll32.exe 가 없다 — 그때 WSLg(DISPLAY·WAYLAND_DISPLAY)가 있으면 xdg-open 으로 물러선다(fallback).
+//  주소는 http(s) 만 연다 — 주소는 게이트웨이 응답에서 오고, 여는 명령들은 파일·다른 프로토콜도 연다(격리 리뷰 #5041).
+export function browserCommand(url, { platform = process.platform, env = process.env, wsl = isWsl({ env, platform }) } = {}) {
+  if (!/^https?:\/\//i.test(String(url || ""))) return null;
+  const linuxGui = !!(env.DISPLAY || env.WAYLAND_DISPLAY);
+  if (wsl) return { cmd: "rundll32.exe", args: ["url.dll,FileProtocolHandler", url], fallback: linuxGui ? { cmd: "xdg-open", args: [url] } : null };
+  if (platform === "darwin") return { cmd: "open", args: [url] };
+  if (platform === "win32") return { cmd: "cmd", args: ["/c", "start", "", url] };
+  if (!linuxGui) return null; // 헤드리스 — URL 만 표시(위에서 이미 출력)
+  return { cmd: "xdg-open", args: [url] };
+}
 function openBrowser(url) {
   if (NO_BROWSER) return;
-  try {
-    let cmd, args;
-    if (process.platform === "darwin") { cmd = "open"; args = [url]; }
-    else if (WIN) { cmd = "cmd"; args = ["/c", "start", "", url]; }
-    else {
-      if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return; // 헤드리스 — URL 만 표시(위에서 이미 출력)
-      cmd = "xdg-open"; args = [url];
-    }
-    const c = spawn(cmd, args, { detached: true, stdio: "ignore" });
-    c.on("error", () => { /* 브라우저 없음 등 — 무시 */ });
+  const launch = (bc, onFail) => {
+    const c = spawn(bc.cmd, bc.args, { detached: true, stdio: "ignore" });
+    c.on("error", () => { try { onFail?.(); } catch { /* 브라우저 없음 등 — 무시 */ } });
     c.unref();
+  };
+  try {
+    const bc = browserCommand(url);
+    if (!bc) return;
+    launch(bc, bc.fallback ? () => launch(bc.fallback) : null);
   } catch { /* best-effort */ }
 }
 
@@ -1516,7 +1847,11 @@ function hostLabel() {
 //   "✓ 인증됐습니다"를 찍었다(= 재로그인으로 권한을 바꾸는 게 구조적으로 불가능했다).
 //   판별자로 **파일 존재**를 함께 보는 이유: 그 rc 수화는 파일이 있어야만 일어나므로 '파일 있음+사람'이
 //   정확히 #916 의 조건이고, TTY 만으로 가르면 pty 를 붙인 프로비저닝 컨테이너(docker run -t)를 깬다.
-const loginEscapeToken = ({ flagToken = "", envToken = "", fileToken = "", isInteractive }) => {
+//    --use-env-token              → env 그대로(비면 "" — 호출부가 죽는다). 데스크톱 앱 전용(#5650): 이벤트 모드에선 PROMPTER 때문에
+//                                   interactive() 가 참이라, 파일이 있으면 env 를 무시하고 브라우저 흐름을 **한 번 더** 열었다.
+//                                   앱은 방금 받은 토큰을 env 로 넘기고 이 플래그로 «이걸 써라» 를 명시한다(토큰을 argv 에 싣지 않는다).
+const loginEscapeToken = ({ flagToken = "", envToken = "", fileToken = "", isInteractive, useEnvToken = false }) => {
+  if (useEnvToken) return String(envToken || "").trim();
   if (flagToken) return String(flagToken).trim();
   if (!fileToken || !isInteractive) return String(envToken || "").trim();
   return "";
@@ -1663,9 +1998,14 @@ async function cmdLogin(opts) {
   if (!gw) die("게이트웨이 주소가 없습니다 — `lively login --gateway https://<주소>` 로 지정하세요.");
   const isInteractive = interactive();
 
+  //  --use-env-token(#5650) — 토큰은 env 로만 받는다. argv 의 토큰과 섞이면 어느 쪽을 쓴 건지 앱도 사람도 모른다 → 거절.
+  if (opts.useEnvToken) {
+    if (opts.token) die("--use-env-token 과 --token 은 함께 쓸 수 없습니다. 토큰은 LIVELY_TOKEN 환경변수로만 넘기세요.", 2);
+    if (!String(process.env.LIVELY_TOKEN || "").trim()) die("--use-env-token 을 줬지만 LIVELY_TOKEN 환경변수가 비어 있습니다. 토큰을 LIVELY_TOKEN 에 담아 다시 실행하세요.", 2);
+  }
   // ① 탈출구(CI·프로비저닝) — 판정은 loginEscapeToken 의 분기표 참조.
   const escape = loginEscapeToken({
-    flagToken: opts.token, envToken: process.env.LIVELY_TOKEN, fileToken: readLively("token"), isInteractive,
+    flagToken: opts.token, envToken: process.env.LIVELY_TOKEN, fileToken: readLively("token"), isInteractive, useEnvToken: !!opts.useEnvToken,
   });
   if (escape) { const me = await validateAndStore(gw, escape); await afterLogin(gw, escape); return me; }
 
@@ -1773,9 +2113,13 @@ async function cmdWorkspace(rest) {
 //  LIVELY_INSTALL_HARNESS 는 **부트스트랩 한 줄**이 값을 실어 보내는 통로다(`curl … | LIVELY_INSTALL_HARNESS=grok sh`).
 //   기존 LIVELY_HARNESS 를 재사용하지 않는 이유: 그건 「지금 도는 하네스가 누구냐」(resolveHarness)라 뜻이 다르고,
 //   설치기 자식들이 그걸 자기 신원으로 읽는다 — 두 뜻을 한 이름에 얹으면 조용히 엉킨다.
+//  #5650 — 쉼표 목록(`--harness claude,codex,cursor`)이면 없는 것을 차례로 깐다. `--yes` 는 도구마다의 설치 질문을 건너뛰고,
+//   `--only` 는 고른 것만 배선한다(데스크톱 앱이 `--harness … --only --yes --json-events` 로 부른다). 도구 하나의 설치 실패는
+//   설치 전체를 실패시키지 않는다 — 앱은 `harness-install:<id>` step 으로 도구마다 결과를 읽는다.
 const cmdInstall = (o = {}) => syncKit({
   label: "라이블리 설치", offerHarness: true,
   want: o.harness || process.env.LIVELY_INSTALL_HARNESS || "",
+  yes: !!o.yes, only: !!o.only,
 });
 
 async function cmdUpdate(opts) {
@@ -1823,7 +2167,9 @@ async function cmdUninstall(opts) {
 async function gatherStatus() {
   const gw = gateway(), tok = token();
   const st = {
+    recordScope: await recordScopeState(),   // 파일만 읽는다 — 네트워크가 죽어도 값이 나온다(아래 이른 return 앞이어야 한다)
     cli: CLI_VERSION,
+    caps: CLI_CAPS,   // 이 CLI 가 아는 계약(#5650) — 앱이 보고 경로를 고른다. 구 CLI 엔 이 칸이 없다
     gateway: { url: gw || null, reachable: false, error: null },
     account: { authenticated: false, id: null, name: null },
     kit: { local: readLively("kit-version") || null, remote: null, current: false, autoUpdate: null },
@@ -1846,9 +2192,10 @@ async function gatherStatus() {
       // grok(#1701) — configOk = 우리 훅 배선 파일(lively-grok.json)이 JSON 으로 파싱되는가. grok 은 깨진 훅
       //  파일을 **조용히 건너뛰므로**(fail-open) 깨짐 = 우리 훅이 통째로 소리 없이 빠진 상태 — 그걸 여기서 드러낸다.
       grok: { installed: has("grok"), wired: false, mcp: null, mcpConnected: null, configOk: null, transport: null, assets: null },
-      // cursor(#4927) — 설치 = CLI(cursor-agent) **또는** ~/.cursor(IDE 만 쓰는 사람은 PATH 에 CLI 가 없다). configOk = Cursor 가
-      //  ~/.cursor/hooks.json 을 받아 주는 형태인가 — 한 군데만 어긋나도 **사용자 훅까지 파일 전체**를 버린다(번들 실측).
-      cursor: { installed: has("cursor-agent") || existsSync(CURSOR_DIR), wired: false, mcp: null, mcpConnected: null, configOk: null, transport: null, assets: null },
+      // cursor(#4927) — 설치 = CLI(cursor-agent) **또는** ~/.cursor·~/.cursor-server(cursorPresent — IDE 만 쓰는 사람은 PATH 에
+      //  CLI 가 없다). configOk = Cursor 가 ~/.cursor/hooks.json 을 받아 주는 형태인가 — 한 군데만 어긋나도 **사용자 훅까지 파일
+      //  전체**를 버린다(번들 실측).
+      cursor: { installed: has("cursor-agent") || cursorPresent(), wired: false, mcp: null, mcpConnected: null, configOk: null, transport: null, assets: null },
     },
     hooks: { installed: 0, expected: REQUIRED_HOOKS.length },
     // 노드 축(#1541 T4) — 데스크톱 앱이 폴링한다. 부트스트랩 직후엔 cmd-node.mjs 가 아직 없을 수 있으므로
@@ -2058,7 +2405,7 @@ async function gatherStatus() {
         const server = Array.isArray(r?.assets) ? r.assets.length : null;
         if (server === null) continue;
         const mine = (manifest[h] && typeof manifest[h] === "object") ? manifest[h] : {};
-        const local = Object.keys(mine).length;
+        const local = r.assets.filter((a) => Object.hasOwn(mine, String(a?.id || "").trim().toLowerCase())).length;
         let collision = null;
         if (placementFor) {
           collision = 0;
@@ -2169,7 +2516,36 @@ function renderProjectStatus(p) {
       say(`                ${dim("충돌은 양쪽 다 바뀐 것 — 자동으로 못 합칩니다. 로컬본을 덮으면 남의 작업이 사라집니다.")}`);
       say(`                ${dim("푸는 법: `mv <파일> <파일>.mine` → 다음 턴에 서버본이 내려옵니다 → 합친 뒤 .mine 삭제.")}`);
     }
+    // 올리지 않고 둔 것(#5952) — 종전엔 «올린 변경 0개» 만 보여 «올릴 것이 없다» 와 구분되지 않았다. 실측: 영상 프레임
+    //  약 1만 장이 든 프로젝트에서 그 뒤로 만든 결과물이 하나도 안 올라갔는데 이 화면은 아무 말도 하지 않았다.
+    for (const line of upHoldLines(p.up)) say(line);
   }
+}
+
+/** (순수 — 테스트 대상) 올리기 훅이 **올리지 않고 둔 것**을 사람 말로 — sync-up.json 의 held · truncated · bulk · unopenable.
+ *  아무것도 없으면 빈 배열. 색은 호출자가 아니라 여기서 입힌다(다른 줄과 같은 들여쓰기). */
+export function upHoldLines(up) {
+  const out = [];
+  if (!up) return out;
+  const held = Number(up.held) || 0;
+  if (held > 0) {
+    const t = up.truncated || {};
+    // 이 폴더 쪽은 까닭이 둘이다(파일 수 상한 · 읽지 못한 폴더) — 기록은 둘을 가르지 않으므로 단정하지 않는다.
+    const what = t.local && t.server ? "이 폴더와 서버의 파일 목록을 모두 끝까지 보지 못했습니다(상한 5,000개)."
+      : t.server ? "서버의 파일 목록이 상한(5,000개)을 넘어 전체를 보지 못했습니다."
+        : "이 폴더를 끝까지 보지 못했습니다(파일이 상한 5,000개를 넘었거나 읽지 못한 폴더가 있습니다).";
+    out.push(`                ${yellow(`⚠ 새 파일 ${held}개를 올리지 않고 두었습니다`)} ${dim(`— ${what}`)}`);
+    out.push(`                ${dim(t.server && !t.local
+      ? "서버의 프로젝트 파일 수를 줄여야(자료에서 쓰지 않는 파일 정리) 다시 올라갑니다."
+      : "프레임 · 캡처 · 캐시 같은 생성물 더미를 프로젝트 폴더 밖으로 옮기면 다음 턴부터 다시 올라갑니다.")}`);
+  }
+  for (const b of (Array.isArray(up.bulk) ? up.bulk : []).slice(0, 5)) {
+    out.push(`                ${yellow("⚠ 올리지 않는 폴더")} ${b.path} ${dim(`— 파일 ${b.files}개. 전체가 상한(5,000개)을 넘어 이 폴더를 통째로 뺐습니다.`)}`);
+  }
+  for (const x of (Array.isArray(up.unopenable) ? up.unopenable : []).slice(0, 5)) {
+    out.push(`      ${red("✗")} ${x.path} ${dim("— 답에 적었지만 지금 내용이 서버에 없음: " + x.why)}`);
+  }
+  return out;
 }
 
 async function cmdStatus(opts) {
@@ -2249,6 +2625,14 @@ async function cmdStatus(opts) {
     const cuMcp = cu.mcp === null ? `   ${dim("? MCP 등록")}` : `   ${mark(cu.mcp)} MCP 등록${cu.mcp && cu.transport ? dim(`(${cu.transport})`) : ""}`;
     say(`  cursor        ${mark(cu.installed)} 설치   ${cuWired}${cuMcp}${connOf(cu)}${assetsOf(cu)}`);
   }
+  // WSL(#5041) — 윈도우에서만. 사람용 출력에만 둔다(--json 은 앱이 폴링하니 reg 를 매번 부르지 않는다).
+  //  흐린 정보 한 줄이다 — 윈도우에선 WSL 안에 이미 깔았는지 알 수 없고(알려면 VM 을 깨워야 한다), 배포판을 도커용으로만 쓰는
+  //  사람에겐 할 일이 없다. 경고색으로 매번 재촉하지 않는다(격리 리뷰 #5041).
+  const wsl = wslHint(gateway(), wslDistros());
+  if (wsl) say(dim(`  WSL           ${wsl.distros.join(", ")}   WSL 안의 AI 는 이 설치를 쓰지 않습니다 — WSL 에서도 쓰려면 WSL 터미널에서: ${wsl.cmd}`));
+  // 기록 범위(#5016) — 배선이 전부 ✓ 여도 지금 폴더가 범위 밖이면 맥락이 안 들어온다. 사본이 없으면(scope 없음) 판정도 «켬» 이라 줄을 안 쓴다.
+  const sc = st.recordScope;
+  if (sc?.scope) say(`  기록 범위     ${scopeSummary(sc, (ok) => (ok ? green("켜짐") : yellow("꺼짐")))}`);
   if (st.kit.autoUpdate !== null) say(`  자동 업데이트 ${st.kit.autoUpdate ? green("켜짐") : yellow("꺼짐")}`);
   // 노드(#1541 T4) — **등록됐을 때만** 뜻이 있다. 실행 여부를 못 재면 `?` 로 적는다(모르는 걸 '정지' 로 쓰면 거짓말).
   if (st.node?.registered) {
@@ -2278,12 +2662,55 @@ async function cmdStatus(opts) {
       say(dim("     (opencode 는 ~/.claude/skills 도 함께 읽습니다 — 위 수치는 opencode 전용 자리에 심은 것만 셉니다)"));
     }
   }
+  if (sc?.scope && !sc.inScope) say(dim("  → 이 폴더에선 라이블리가 꺼져 있습니다. 쓰는 폴더에서: ") + bold(addHint()));
+}
+
+// git 접속(ssh) — lively_local_repo_worktree · `lively repo worktree` 는 이 컴퓨터의 git 으로 클론한다. ssh 주소의 레포는 내 PC 에서
+//  이 컴퓨터의 ssh 키를 쓰므로(repo-worktree-core authNote 머리말) 첫 클론이 호스트키 미등록·키 미등록으로 막히는데, 그 실패는
+//  코드 작업을 시작한 뒤에야 보였다. 등록 레포의 ssh 호스트마다 대화 없이(BatchMode) 시험 접속해 미리 알려 준다.
+//  판정 못 한 것(네트워크·타임아웃·ssh 없음)은 체크를 만들지 않는다 — 모르는 것을 실패로 단정하지 않는다.
+//  ssh 도 이 파일의 다른 외부 명령처럼 spawnSync 래퍼(host-effects 가드)로 띄운다. 가드 없는 spawn 은 deny·sandbox 정책에서도
+//  ssh 를 실제로 내보냈다(PR #1734 리뷰 실측). 가드가 막으면(throw) 항목 없이 끝낸다 — 정책 때문에 진단이 죽으면 안 된다.
+//  키가 거부됐을 때 고치는 길은 자리마다 다르다 — 박스는 라이블리에 등록한 키, 내 PC 는 이 컴퓨터의 키(authNote 와 같은 갈래).
+function sshDeniedFix(place, t) {
+  const box = `me_git_credential_get 으로 공개키를 보고 ${t.host} 계정 SSH 키에 등록(없으면 me_git_credential_set {kind:"ssh", host:"${t.host}"})`;
+  const pc = `이 컴퓨터의 공개키(~/.ssh/id_ed25519.pub, 없으면 ssh-keygen -t ed25519)를 ${t.host} 계정 SSH 키에 등록(키에 암호가 있으면 ssh-add, macOS 는 ssh-add --apple-use-keychain) 후 ${t.cmd}`;
+  return place === "box" ? box : place === "pc" ? pc : `라이블리 박스면 ${box} · 내 PC 면 ${pc}`;
+}
+async function doctorGitSsh(chk) {
+  let core, repos;
+  try { core = await import(new URL("./repo-worktree-core.mjs", import.meta.url)); } catch { return; }   // 설치 전(부트스트랩 단일 파일)
+  try { repos = (await api("/api/ui/repos", { timeoutMs: 8000 }))?.domainmapRepos || []; } catch { return; }
+  for (const t of core.sshProbeTargets(repos)) {
+    let r;
+    try {
+      r = spawnSync("ssh", ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", ...(t.port ? ["-p", t.port] : []), `${t.user}@${t.host}`],
+        { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      if (e?.code === "LIVELY_HOST_EFFECT_DENIED") return;   // 정책이 ssh 를 막았다 — 다른 호스트도 같다
+      throw e;
+    }
+    if (r.error && r.error.code === "ENOENT") return;      // ssh 없음 — 다른 호스트도 같다
+    if (r.error) continue;                                 // 타임아웃 등 — 이 호스트만 판정 못 함
+    const kind = core.classifySshProbe(r.status, `${r.stdout || ""}\n${r.stderr || ""}`);
+    if (!kind) continue;
+    //  advisory — 레포 목록은 조직 전체라 코드를 안 만지는 구성원에게도 뜬다. 보여 주되 «N건 문제» · exit 1 로 세지 않는다.
+    chk(`git 접속 ${t.host}`, kind === "ok",
+      kind === "ok" ? "ssh 인증 OK"
+        : kind === "hostkey" ? "호스트키가 known_hosts 에 없습니다 — 클론이 지문 확인을 물을 수 없어 실패합니다"
+        : kind === "hostkey-changed" ? "저장된 호스트키와 서버 키가 다릅니다 — 서버 키 교체이거나 중간자일 수 있습니다"
+        : "ssh 키가 거부됐습니다 — 공개키가 그 계정에 없거나, 키에 암호가 걸려 ssh-agent 에 안 올라가 있습니다",
+      kind === "hostkey" ? `${t.cmd}  (지문을 대조하고 yes)`
+        : kind === "hostkey-changed" ? `${t.host} 관리자에게 키 교체 여부를 확인한 뒤에만 ${t.forgetCmd} 후 ${t.cmd}`
+        : sshDeniedFix(core.gitAuthPlace(t.host), t),
+      { advisory: true });
+  }
 }
 
 async function cmdDoctor(opts) {
   const st = await gatherStatus();
   const checks = [];
-  const chk = (name, pass, detail, fix) => checks.push({ name, pass, detail, fix: fix || null });
+  const chk = (name, pass, detail, fix, { advisory = false } = {}) => checks.push({ name, pass, detail, fix: fix || null, ...(advisory ? { advisory: true } : {}) });
 
   // 버전만이 아니라 **어느 런타임에서 도는지**를 말한다 — #1068 이 정확히 그 축에서 터졌고(시스템 구버전 node),
   //  전용 런타임이 실제로 쓰이고 있는지는 여기 말고는 확인할 데가 없다.
@@ -2295,6 +2722,7 @@ async function cmdDoctor(opts) {
   const tokFile = readLively("token");
   chk("토큰", !!token(), tokFile ? "~/.lively/token" : (token() ? "LIVELY_TOKEN 환경변수 (파일 없음)" : "없음"), "lively login");
   chk("토큰 유효", st.account.authenticated, st.account.authenticated ? (st.account.name || st.account.id || "인증됨") : "미인증", "lively login");
+  if (st.account.authenticated) await doctorGitSsh(chk);
   // #2617 — 아래 #916 신원 검사의 **주소 축**. gateway() 는 이제 파일 우선이라 CLI·lively-local MCP 는
   //  파일을 쓴다(그래서 이건 ✗ 여도 위 두 줄은 정상이다) — 그럼에도 알리는 이유는, 이 셸에 남은 옛 env 를
   //  **직접 읽는 것**(스크립트·LIVELY_GATEWAY_URL 을 그대로 쓰는 도구)이 있으면 그쪽만 옛 게이트웨이로 가기 때문이다.
@@ -2335,6 +2763,36 @@ async function cmdDoctor(opts) {
     chk("Claude MCP 연결", st.harness.claude.mcpConnected,
       st.harness.claude.mcpConnected ? "lively 연결됨" : "등록은 됐지만 연결 실패 — 게이트웨이 도달·VPN·프록시 확인",
       "lively doctor 후 게이트웨이 도달 여부(위 줄) 확인");
+  }
+  // 훅·MCP 가 가리키는 실행 파일이 살아 있나 — 위 «배선»·«등록» 은 설정에 우리 항목이 있는지만 본다(missingLaunchTargets 머리말).
+  {
+    const hookCommands = [];
+    try {
+      const hooks = JSON.parse(readFileSync(join(CLAUDE_DIR, "settings.json"), "utf8"))?.hooks || {};
+      for (const entries of Object.values(hooks)) {
+        for (const e of Array.isArray(entries) ? entries : []) {
+          for (const h of Array.isArray(e?.hooks) ? e.hooks : []) {
+            if (typeof h?.command === "string" && /\.lively[\\/]hooks[\\/]/.test(h.command)) hookCommands.push(h.command);
+          }
+        }
+      }
+    } catch { /* 없음·파손 — 위 «배선» 칸이 말한다 */ }
+    const mcpCommands = claudeUserConfigPaths().flatMap((p) => {
+      try {
+        const s = JSON.parse(readFileSync(p, "utf8"))?.mcpServers || {};
+        return ["lively", "lively-local"].map((n) => (s[n]?.type === "stdio" ? s[n].command : null)).filter(Boolean);
+      } catch { return []; }
+    });
+    if (hookCommands.length || mcpCommands.length) {
+      const gone = missingLaunchTargets({ hookCommands, mcpCommands, exists: existsSync });
+      //  윈도우는 `lively`(심) 자체가 배치 실행 차단으로 막힐 수 있다 — 지금 이 진단을 돌린 node 로 바로 부르는 꼴도 함께 준다.
+      const direct = WIN && isAbsWinNodeExe(process.execPath)
+        ? `  (lively 가 막히면 PowerShell: & "${process.execPath.replace(/\\/g, "/")}" "${join(LIVELY, "lib", "lively.mjs").replace(/\\/g, "/")}" update)`
+        : "";
+      chk("훅·MCP 실행 파일", !gone.length,
+        gone.length ? `없음: ${gone.join(" · ")} — 이걸로 뜨는 훅·MCP 가 전부 못 뜨고 스스로 못 돌아옵니다` : "OK",
+        `lively update${direct}`);
+    }
   }
   if (st.harness.codex.installed) {
     chk("Codex 배선", st.harness.codex.wired, st.harness.codex.wired ? "config.toml 에 관리 블록 있음" : "미배선", "lively install");
@@ -2431,16 +2889,18 @@ async function cmdDoctor(opts) {
   if (st.kit.remote) chk("키트 최신", st.kit.current, st.kit.current ? String(st.kit.local) : `${st.kit.local || "(미설치)"} → ${st.kit.remote}`, "lively update");
   // 새 터미널에서 `lively` 가 잡히는지 — rc 배선이 안 됐으면 다음 창에서 못 찾는다.
   chk("lively PATH", has("lively"), has("lively") ? "OK" : "현 셸의 PATH 밖", RELOAD_SHELL_HINT);
+  // 꺼진 폴더는 고장이 아니라 설정이다 — 실패로 세지 않되, «모두 정상» 인데 맥락이 안 들어오는 일이 없게 값을 보여 준다.
+  if (st.recordScope?.scope) chk("기록 범위", true, scopeSummary(st.recordScope, (ok) => (ok ? "켜짐" : `꺼짐 — 쓰는 폴더에서: ${addHint()}`)));
 
   if (opts.json) { jsonOut({ status: st, checks }); return; }
   say(`\n${bold("라이블리 진단")}\n`);
   const w = Math.max(...checks.map((x) => cols(x.name)));
   for (const x of checks) {
     const pad = " ".repeat(Math.max(0, w - cols(x.name)));
-    say(`  ${x.pass ? green("✓") : red("✗")} ${x.name}${pad}   ${x.pass ? dim(x.detail) : x.detail}`);
+    say(`  ${x.pass ? green("✓") : x.advisory ? yellow("!") : red("✗")} ${x.name}${pad}   ${x.pass ? dim(x.detail) : x.detail}`);
     if (!x.pass && x.fix) say(`    ${dim("→ 해결: ")}${bold(x.fix)}`);
   }
-  const bad = checks.filter((x) => !x.pass);
+  const bad = checks.filter((x) => !x.pass && !x.advisory);
   say("");
   if (!bad.length) say(green("  모두 정상입니다."));
   else { say(yellow(`  ${bad.length}건 문제 — 위 '해결' 을 순서대로 실행하세요.`)); process.exitCode = 1; }
@@ -2458,7 +2918,7 @@ async function cmdSelfcheck(opts) {
   let man = {}; try { man = JSON.parse(readFileSync(join(LIVELY, "managed-harness-assets.json"), "utf8")); } catch { /* 없으면 빈 것 */ }
   const hs = Object.keys(man);
   out.kit = readLively("kit-version") || null;
-  out.assets = Object.fromEntries(hs.map((x) => [x, Object.entries(man[x] || {}).map(([id, v]) => ({ id, kind: v.kind, hash: v.hash, missing: !!(v.file && !existsSync(v.file)) }))]));
+  out.assets = Object.fromEntries(hs.map((x) => [x, Object.entries(man[x] || {}).map(([id, v]) => ({ id, kind: v.kind, hash: v.hash, ws: v.ws ?? null, missing: !!(v.file && !existsSync(v.file)) }))]));
   const EV = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact", "SessionEnd"];
   let fired = null; const cache = {};
   for (const e of EV) { try { const c = JSON.parse(readFileSync(join(LIVELY, `custom-hooks-${e}.json`), "utf8"));
@@ -2478,12 +2938,19 @@ async function cmdSelfcheck(opts) {
     const h = hs[0] || "claude";
     try {
       const srv = (await api(`/api/ui/org/runner/assets?harness=${encodeURIComponent(h)}`, { timeoutMs: 8000 })).assets || [];
-      const lm = new Map((out.assets[h] || []).map((a) => [a.id, a.hash]));
+      // 받은 목록엔 내가 속한 다른 워크스페이스 몫(ws)도 있다 — 이 조회가 본 워크스페이스(current)의 몫만 대조하고 나머지는 수만 적는다.
+      //  current 를 못 받으면 가르지 않는다(종전처럼 전부 대조).
+      const cur = String((await api("/api/ui/me/workspaces", { timeoutMs: 8000 }).catch(() => null))?.current || "").trim().toLowerCase() || null;
+      const all = out.assets[h] || [];
+      const local = cur ? all.filter((a) => !a.ws || a.ws === cur) : all;
+      out.workspace = cur;
+      const lm = new Map(local.map((a) => [a.id, a.hash]));
       out.server = { harness: h, assets: srv.length,
-        sameHash: srv.length === (out.assets[h] || []).length && srv.every((a) => lm.get(a.id) === a.content_hash),
+        sameHash: srv.length === local.length && srv.every((a) => lm.get(a.id) === a.content_hash),
         notLocal: srv.filter((a) => !lm.has(a.id)).map((a) => `${a.kind}:${a.id}`),
         mismatch: srv.filter((a) => lm.has(a.id) && lm.get(a.id) !== a.content_hash).map((a) => `${a.kind}:${a.id}`),
-        stale: (out.assets[h] || []).filter((a) => !srv.some((s) => s.id === a.id)).map((a) => a.id) };
+        stale: local.filter((a) => !srv.some((s) => s.id === a.id)).map((a) => a.id),
+        otherWorkspaces: all.length - local.length };
       const c = (await api("/api/ui/org/preview", { timeoutMs: 8000 }))?.context || "";
       out.server.contextFresh = norm(c) === norm(ctx);
     } catch (e) { out.server = { error: e.message }; }
@@ -2495,7 +2962,7 @@ async function cmdSelfcheck(opts) {
   for (const x of hs) {
     const l = out.assets[x], miss = l.filter((a) => a.missing);
     say(`  자산 ${x.padEnd(8)} ${l.length ? green(`${l.length}개`) : yellow("0개 — 이 하네스에 하나도 안 깔렸다")}${miss.length ? "  " + yellow(`파일없음 ${miss.length}개`) : ""}`);
-    if (l.length) say(`    ${dim(l.map((a) => `${a.kind}:${a.id}`).join(" "))}`);
+    if (l.length) say(`    ${dim(l.map((a) => `${a.kind}:${a.id}${a.ws && out.workspace && a.ws !== out.workspace ? `@${a.ws}` : ""}`).join(" "))}`);
     for (const a of miss) say(`    ${red("✗")} ${a.id}`);
   }
   if (hs.length > 1) say(`  ${dim("↑ whoami 의 session.harness 와 같은 줄을 보라 — 다른 줄은 이 PC 의 다른 하네스 것이다.")}`);
@@ -2508,6 +2975,7 @@ async function cmdSelfcheck(opts) {
     for (const x of out.server.notLocal) say(`    ${red("✗")} 로컬에 없음 ${x}`);
     for (const x of out.server.mismatch) say(`    ${yellow("·")} 내용 다름 ${x} ${dim("(다음 세션에 갱신된다)")}`);
     for (const x of out.server.stale) say(`    ${yellow("·")} 서버에 없음(잔재) ${x}`);
+    if (out.server.otherWorkspaces) say(`                ${dim(`다른 워크스페이스 몫 ${out.server.otherWorkspaces}개는 대조하지 않았다(그 워크스페이스 세션에서 확인)`)}`);
     say(`                맥락 ${out.server.contextFresh ? green("= 이 세션이 받은 것(최신)") : yellow("≠ 세션 시작 뒤 서버가 바뀜 — 다음 세션에 반영")}`);
   }
   say("");
@@ -2586,7 +3054,9 @@ function modeEnv(mode) {
 async function cmdRun(rest0) {
   const syncedDefault = hasExplicitMode(rest0) ? defaultMode() : await syncDefaultMode();
   const { mode, rest } = extractMode(rest0, syncedDefault);
-  const env = { ...process.env, ...modeEnv(mode) };
+  //  LIVELY_RUN=1 — `lively run` 으로 띄운 세션은 «라이블리가 띄운 세션» 이다(#5016, 상민님 2026-10-26): 사람이 라이블리로 켜겠다고
+  //   고른 것이라 폴더와 무관하게 기록 범위 안이다(hooks/record-scope.mjs 판정 ①). 모드(--readonly·--incognito)는 그대로 따른다.
+  const env = { ...process.env, ...modeEnv(mode), LIVELY_RUN: "1" };
   const badge = mode === "normal" ? "" : dim(` [${mode}]`);
   const onExit = (child) => child.on("exit", (code, sig) => process.exit(sig ? 1 : (code ?? 0)));
   // 프로젝트# → work.mjs (종전 동작 보존, 모드 env 만 추가)
@@ -2610,15 +3080,34 @@ async function cmdRun(rest0) {
 }
 
 // `lively mode [normal|readonly|incognito]` — 디폴트 실행 모드 조회/설정(~/.lively/mode). lively run 이 --mode 없을 때 이걸 읽는다.
-async function cmdMode(rest) {
+async function cmdMode(rest0) {
+  //  `--session <id>` — 이 세션의 상태를 볼 때만 쓴다(코덱스의 셸에는 세션 id 가 없다). 기본 모드를 바꾸는 인자가 아니다.
+  const si = rest0.indexOf("--session");
+  const sessArg = si > -1 ? String(rest0[si + 1] || "") : "";
+  const rest = si > -1 ? rest0.filter((_, i) => i !== si && i !== si + 1) : rest0;
   const m = rest[0];
   if (!m) {
     const cur = defaultMode();
+    //  AI 세션 안에서 부르면(/lively-mode 가 인자 없이 부른다) 이 세션의 지금 상태를 먼저 말한다 — on · readonly · off.
+    const sidNow = sessArg || String(process.env.CLAUDE_CODE_SESSION_ID || "").trim();
+    if (sidNow) {
+      try {
+        const rs = await loadRecordScope();
+        if (rs.isSessionId(sidNow) && typeof rs.sessionModeNow === "function") {
+          const st = rs.sessionModeNow({ env: process.env, sid: sidNow, lively: LIVELY });
+          const label = st.mode === "incognito" ? "off(꺼짐)" : st.mode === "readonly" ? "readonly(읽기전용)" : "on(켜짐)";
+          say(`이 세션: ${bold(label)}${st.from === "env" ? dim(" — 열 때 정한 모드") : st.from === "mark" ? dim(" — 이 세션 안에서 바꿈") : ""}`);
+          say(dim("  바꾸기: lively on | off | readonly  (AI 세션 안에서는 /lively-mode on | off | readonly)"));
+        }
+      } catch { /* 세션 상태는 덤이다 — 못 읽어도 기본 모드는 보인다 */ }
+    }
     say(`디폴트 실행 모드: ${bold(cur)}`);
     say(dim(`  변경: lively mode <${MODES.join("|")}>   ·   일회성: lively run --readonly  /  --incognito  /  --normal`));
     return;
   }
   if (!MODES.includes(m)) die(`모드는 ${MODES.join("|")} 중 하나여야 합니다.`, 2);
+  //  `lively mode <모드> --session <id>` 는 «이 세션을 바꾼다» 로 읽히는데 실제로는 이 컴퓨터의 기본 모드를 바꾼다 — 조용히 받지 않는다.
+  if (si > -1) die("lively mode <모드> 는 lively run 으로 여는 세션의 기본 모드를 바꿉니다(--session 을 받지 않습니다).\n  이 세션을 바꾸려면: lively on | off | readonly --session <id>", 2);
   mkdirSync(LIVELY, { recursive: true });
   writeLively(MODE_FILE, m + "\n");
   // 로컬 선택이 웹의 옛 값에 되덮이지 않게 먼저 pending 을 남기고, 서버 반영 성공 뒤에만 지운다.
@@ -2635,6 +3124,319 @@ async function cmdMode(rest) {
   const hint = m === "incognito" ? "  (주입·읽기·쓰기 모두 off — 클린룸)" : m === "readonly" ? "  (읽기 O · 쓰기 X)" : "  (주입·읽기·쓰기 모두 on)";
   say(green(`디폴트 실행 모드 → ${bold(m)}`) + dim(hint));
   if (!synced) say(dim("  웹 설정 동기화는 다음 온라인 실행 때 다시 시도합니다."));
+}
+
+// ── 기록 범위(#5016) — `lively scope` · `lively work-root` ─────────────────────
+//  이 컴퓨터에서 라이블리를 어느 폴더에서 켤지 다룬다. 방식은 조직(관리자)이 정한다 — «작업 폴더에서만(기본 꺼짐 · 허용 목록)» 이면
+//  허용 목록에 든 폴더만, «어디서나(기본 켜짐 · 제외 목록)» 면 제외 목록에 든 폴더만 빼고 켠다. 이 컴퓨터는 **목록만** 바꾼다.
+//  `work-root add|remove` 는 방식에 맞춰 «여기 켜기|끄기» 를 한다(/lively-connect·/lively-disconnect 가 부르는 것):
+//   작업 폴더에서만 — add = 허용 목록에 더함 · remove = 허용 목록에서 뺌.   어디서나 — add = 제외 목록에서 뺌 · remove = 제외 목록에 더함.
+//   조직 줄은 지울 수 없다 — 빼면 이 컴퓨터에서만 끄고, 끈 조직 줄을 다시 더하면 켠다(서버 src/org/store/record-scope.ts).
+//  판정·사본 파일 규칙은 hooks/record-scope.mjs 하나다(설치 자리 ~/.lively/hooks/ — 이 파일은 ~/.lively/lib/ 에서 ../hooks 로 찾는다).
+//  바꾸면 서버(정본)에 먼저 올리고, 못 닿으면 사본에 pending 으로 쌓는다 — 다음 세션 시작 훅이 올린다(lively mode 와 같은 규약).
+//  열려 있는 세션에도 바로 닿는다: MCP 프록시가 사본을 주기적으로 다시 읽고, 훅은 매번 사본을 읽는다.
+async function loadRecordScope() {
+  try { return await import(new URL("../hooks/record-scope.mjs", import.meta.url).href); }
+  catch { die("이 설치엔 기록 범위 모듈이 없습니다 — `lively update` 로 키트를 최신으로 받으세요."); }
+}
+const SCOPE_LABEL = { work_folders: "작업 폴더에서만", anywhere: "어디서나(제외 폴더 빼고)" };
+const SCOPE_ADMIN_PLACE = "웹 관리 ▸ AI 능력 ▸ 스킬 · 훅 ▸ 기록 범위";
+// 기록 범위 현황 — 설치 끝 안내·status·doctor 가 같은 값을 본다. 판정 모듈이 없는 옛 설치면 null 이다(진단은 여기서 죽으면 안 된다).
+//  roots = 지금 방식에서 쓰는 목록의 줄 수(작업 폴더에서만 → 작업 폴더 · 어디서나 → 제외 폴더).
+async function recordScopeState() {
+  try {
+    const rs = await import(new URL("../hooks/record-scope.mjs", import.meta.url).href);
+    const settings = rs.effectiveSettings(LIVELY);
+    const dir = sessionFolderOf(rs);
+    const d = rs.decideRecordScope({ env: process.env, dir, lively: LIVELY });
+    const roots = settings?.scope === "anywhere"
+      ? (typeof rs.excludeRootsOf === "function" ? rs.excludeRootsOf(LIVELY, settings).length : 0)
+      : rs.workRootsOf(LIVELY, settings).length;
+    return { scope: settings?.scope ?? null, roots, dir, inScope: d.inScope, reason: d.reason };
+  } catch { return null; }
+}
+// 사람이 읽는 한 줄 — 켜짐·꺼짐 표기만 표면마다 다르다(status 는 색, doctor 는 할 일까지).
+const scopeSummary = (sc, onOff) => `${SCOPE_LABEL[sc.scope]} · ${sc.scope === "anywhere" ? "제외 폴더" : "작업 폴더"} ${sc.roots}개 · 지금 폴더 ${onOff(sc.inScope)}`;
+// 등록·삭제 결과를 서버에 올렸는지 한 줄로 — 못 올렸으면 언제 다시 하는지까지 말한다.
+const syncNote = (synced) => synced ? "" : dim("\n  지금은 서버에 못 닿아 이 컴퓨터에만 저장했습니다 — 다음 세션 시작 때 서버(웹 설정)에도 올립니다.");
+const unsyncedNote = (s) => s ? "" : dim(" (서버에서 아직 받아 오지 않았습니다 — 지금은 종전처럼 어디서나 켜집니다)");
+
+// `lively scope` — 이 컴퓨터의 기록 범위 조회. 방식은 조직이 정한다 — 인자를 주면 어디서 바꾸는지 알려 주고 끝낸다.
+// «지금 폴더» 는 훅과 같은 함수로 정한다 — 갈리면 `work-root list` 의 켜짐/꺼짐이 실제 세션과 다르게 보인다.
+const sessionFolderOf = (rs) => rs.sessionDirOf({ env: process.env, cwd: process.cwd() });
+
+async function cmdScope(rest) {
+  const rs = await loadRecordScope();
+  const arg = String(rest[0] || "").trim();
+  if (arg) {
+    die(`기록 방식(작업 폴더에서만 | 어디서나)은 조직 관리자가 정합니다 — ${SCOPE_ADMIN_PLACE}.\n`
+      + "  이 컴퓨터에서는 목록만 바꿀 수 있습니다: lively work-root add|remove [경로] (/lively-mode on 기억 · /lively-mode off 기억)", 2);
+  }
+  return listScope(rs);
+}
+
+// 목록 보기 — `lively scope` · `lively work-root list` 가 같은 화면이다. 지금 방식에서 쓰는 목록을 먼저, 줄마다 출처를 붙인다.
+function listScope(rs) {
+  const s = rs.effectiveSettings(LIVELY);
+  const mode = s?.scope || rs.DEFAULT_SCOPE;
+  say(`이 컴퓨터의 기록 범위: ${bold(SCOPE_LABEL[mode])}${s ? dim(" (조직이 정한 방식)") : unsyncedNote(s)}`);
+  const key = (p) => rs.rootKey(p, HOME);
+  const org = s?.org || { work_roots: [], exclude_roots: [] };
+  const off = (s?.off_roots || []).map(key);
+  const tag = (list) => (r) => list.some((x) => key(x) === key(r)) ? dim("  (조직)") : "";
+  if (mode === "anywhere") {
+    say("제외 폴더 — 이 폴더와 그 아래에서 연 AI 는 라이블리가 꺼집니다:");
+    const ex = s?.exclude_roots || [];
+    if (!ex.length) say(dim("  (없음 — 모든 폴더에서 켜집니다)"));
+    for (const r of ex) say(`  ${r}${tag(org.exclude_roots)(r)}`);
+    const offEx = org.exclude_roots.filter((r) => !ex.some((x) => key(x) === key(r)));
+    for (const r of offEx) say(dim(`  ${r}  (조직 · 이 컴퓨터에서 끔)`));
+    say(dim("  제외 폴더 안이어도 라이블리 프로젝트 폴더(.lively/project.json)와 라이블리가 띄운 세션은 켜집니다."));
+  } else {
+    const synced = s?.work_roots || [];
+    const legacy = rs.legacyRoots(LIVELY).filter((r) => !off.includes(key(r)) && !synced.some((x) => key(x) === key(r)));
+    say("작업 폴더 — 이 폴더와 그 아래에서 연 AI 만 라이블리에 연결됩니다:");
+    if (!synced.length && !legacy.length) say(dim("  (없음)"));
+    for (const r of synced) say(`  ${r}${tag(org.work_roots)(r)}`);
+    for (const r of legacy) say(`  ${r}${dim("  (~/.lively/work-roots 파일)")}`);
+    for (const r of org.work_roots.filter((x) => off.includes(key(x)))) say(dim(`  ${r}  (조직 · 이 컴퓨터에서 끔)`));
+    say(dim("  라이블리 프로젝트 폴더(.lively/project.json)와 라이블리가 띄운 세션은 등록하지 않아도 켜집니다."));
+  }
+  const here = sessionFolderOf(rs);
+  const d = rs.decideRecordScope({ env: process.env, dir: here, lively: LIVELY });
+  say(`지금 폴더(${here}): ${d.inScope ? green("켜짐") : yellow("꺼짐")}${d.inScope ? "" : dim(` — 켜기: ${addHint()}`)}`);
+  say(dim(`  목록 바꾸기: lively work-root add|remove [경로] · 웹 «내 스킬 · 훅 ▸ 내 컴퓨터별 연결» · 방식은 ${SCOPE_ADMIN_PLACE}`));
+}
+
+/**
+ * work-root add 의 폴더 준비(#5650) — 있으면 그대로, 없으면 **바로 위 폴더가 있을 때만** 한 단계 만든다.
+ *  데스크톱 앱은 사람이 고른(또는 새로 이름 붙인) 작업 폴더를 넘긴다. 위 폴더까지 없으면 오타일 가능성이 커서 만들지 않는다
+ *  (여러 단계를 몰래 만들면 엉뚱한 자리에 폴더 나무가 생긴다). 반환 { ok, created, error }. error 는 사람이 읽을 한 줄(합니다체).
+ */
+export function prepareWorkRootDir(target) {
+  try {
+    if (existsSync(target)) return statSync(target).isDirectory() ? { ok: true, created: false } : { ok: false, created: false, error: `폴더가 아니라 파일입니다: ${target}` };
+    const parent = dirname(target);
+    if (!existsSync(parent) || !statSync(parent).isDirectory()) return { ok: false, created: false, error: `폴더가 없고, 만들 위 폴더도 없습니다: ${target}` };
+    mkdirSync(target);
+    return { ok: true, created: true };
+  } catch (e) {
+    return { ok: false, created: false, error: `폴더를 만들지 못했습니다: ${target} (${e?.code || e?.message || e})` };
+  }
+}
+
+// `lively work-root [list | add [경로] | remove [경로]]` — 이 폴더에서 라이블리 켜기·끄기(방식에 맞춰 목록을 바꾼다). 경로를 빼면 지금 세션 폴더다.
+//  `/lively-connect`(클로드)·`$lively-connect`(코덱스 스킬)가 부르는 것이 `add`, `/lively-disconnect`·`$lively-disconnect` 가 부르는 것이 `remove` 다.
+async function cmdWorkRoot(rawRest) {
+  //  전역 플래그(--json-events 등)는 경로가 아니다 — 안 거르면 `work-root add --json-events` 가 «--json-events» 라는 폴더를 등록하려 든다.
+  const rest = rawRest.filter((a) => a !== "--json-events");
+  const rs = await loadRecordScope();
+  const sub = rest[0] || "list";
+  if (sub === "list") return listScope(rs);
+  if (sub !== "add" && sub !== "remove") die("사용법: lively work-root [list | add [경로] | remove [경로]]", 2);
+  const s = rs.effectiveSettings(LIVELY);
+  const target = resolve(rest[1] ? rs.expandHome(String(rest[1]), HOME) : sessionFolderOf(rs));
+  const key = (p) => rs.rootKey(p, HOME);
+  //  루트(/)나 홈 전체 — 작업 폴더로 넣으면 사실상 «어디서나» 고, 제외 폴더로 넣으면 사실상 «전부 끔» 이다. 조용히 받지 않는다.
+  const whole = key(target) === key("/") || key(target) === key(HOME) || /^[A-Za-z]:[\\/]?$/.test(target);
+  const change = (c) => rs.changeScopeSettings({ lively: LIVELY, gw: gateway(), token: token(), send: fetch, machineId: localMachineId(), ...c });
+  //  조직 줄은 서버가 원래 글자(예: ~/company)로 견준다 — 이 컴퓨터에서 편 경로가 아니라 그 줄 그대로 보낸다.
+  const orgLine = (list) => (list || []).find((x) => key(x) === key(target));
+  //  add 는 묻지 않는다(앱이 --json-events 로 부른다). 없는 폴더는 바로 위 폴더가 있을 때만 만든다(prepareWorkRootDir).
+  //  결과는 이벤트 모드에서 result 로도 싣는다 — 앱이 사람용 문구를 긁지 않고 무엇을 했는지 읽게.
+  let created = false;
+  if (sub === "add") {
+    const prep = prepareWorkRootDir(target);
+    if (!prep.ok) die(prep.error, 2);
+    created = prep.created;
+    if (created) say(dim(`  폴더를 만들었습니다: ${target}`));
+  }
+  const report = (outcome, synced = true) => { if (EV) EV.result({ action: sub, path: target, created, outcome, synced }); };
+  if ((s?.scope || rs.DEFAULT_SCOPE) === "anywhere") return workRootAnywhere({ rs, s, sub, target, key, whole, change, orgLine, report });
+
+  const synced = s?.work_roots || [];
+  const off = (s?.off_roots || []).map(key);
+  const legacy = rs.legacyRoots(LIVELY).filter((r) => !off.includes(key(r)));
+  if (sub === "add") {
+    if (whole) die(`${target} 를 통째로 등록하면 그 아래 모든 폴더에서 라이블리가 켜집니다. 그게 필요하면 조직 관리자에게 «어디서나» 방식을 요청하세요 — ${SCOPE_ADMIN_PLACE}.`, 2);
+    if (synced.some((r) => key(r) === key(target)) || legacy.some((r) => key(r) === key(target))) {
+      say(green(`이미 작업 폴더입니다: ${target}`));
+      report("already");
+      return;
+    }
+    const offOrg = (s?.off_roots || []).find((x) => key(x) === key(target));   // 이 컴퓨터에서 끈 조직 줄이면 그 줄을 다시 켠다
+    const r = await change({ add: [offOrg || target] });
+    say(green(offOrg ? `✓ 조직 작업 폴더를 이 컴퓨터에서 다시 켰습니다: ${bold(offOrg)}` : `✓ 작업 폴더로 등록했습니다: ${bold(target)}`));
+    say(dim("  이 폴더와 그 아래에서 연 AI 는 라이블리에 연결됩니다. 지금 열려 있는 세션은 다음 메시지부터 연결됩니다.") + syncNote(r.synced));
+    report(offOrg ? "reenabled" : "added", r.synced);
+    return;
+  }
+  // remove — 목록에 그 경로 그대로 있어야 지운다. 위 폴더 등록·프로젝트 표식으로 켜진 거라면 무엇 때문인지 알려 준다.
+  const inSynced = synced.find((r) => key(r) === key(target));
+  const inLegacy = legacy.find((r) => key(r) === key(target));
+  if (!inSynced && !inLegacy) {
+    const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: target, lively: LIVELY });
+    if (d.reason === "work_root") say(yellow(`이 폴더는 등록된 ${bold(d.root)} 아래라서 켜져 있습니다 — 끄려면: lively work-root remove "${d.root}"`));
+    else if (d.reason === "project") say(yellow(`이 폴더는 라이블리 프로젝트 폴더(${d.root})라서 켜져 있습니다 — 목록에서 뺄 것이 없습니다.`));
+    else say(`작업 폴더 목록에 없습니다: ${target}`);
+    return;
+  }
+  let r = { synced: true };
+  const isOrg = !!orgLine(s?.org?.work_roots);
+  if (inSynced) r = await change({ remove: [inSynced] });
+  if (inLegacy) {
+    const file = join(LIVELY, "work-roots");
+    const lines = readFileSync(file, "utf8").split(/\r?\n/).filter((l) => !(l.trim() && !l.trim().startsWith("#") && key(l.trim()) === key(inLegacy)));
+    writeFileSync(file, lines.join("\n"));
+  }
+  say(green(isOrg ? `✓ 조직 작업 폴더를 이 컴퓨터에서 껐습니다: ${bold(target)}` : `✓ 작업 폴더에서 뺐습니다: ${bold(target)}`)
+    + dim("\n  이 폴더에서 연 AI 는 이제 라이블리에 연결되지 않습니다(열려 있는 세션도 곧 도구가 내려갑니다).") + syncNote(r.synced));
+  if (isOrg) say(dim("  (조직 목록에는 남아 있습니다 — 다른 컴퓨터·다른 사람은 그대로입니다. 다시 켜려면: lively work-root add)"));
+  //  서버에 없는 손 편집 줄(~/.lively/work-roots)은 이 컴퓨터 파일에서만 뺀다.
+  else if (inLegacy && !inSynced) say(dim("  (~/.lively/work-roots 파일에서 뺀 줄입니다.)"));
+}
+
+// «어디서나» 방식 — add = 제외 목록에서 빼기(켜기) · remove = 제외 목록에 넣기(끄기).
+async function workRootAnywhere({ rs, s, sub, target, key, whole, change, orgLine, report = () => {} }) {
+  const ex = s?.exclude_roots || [];
+  const inEx = ex.find((r) => key(r) === key(target));
+  if (sub === "add") {
+    if (inEx) {
+      const isOrg = !!orgLine(s?.org?.exclude_roots);
+      const r = await change({ exclude_remove: [inEx] });
+      say(green(isOrg ? `✓ 조직 제외 폴더를 이 컴퓨터에서 껐습니다(이제 켜집니다): ${bold(inEx)}` : `✓ 제외 목록에서 뺐습니다: ${bold(inEx)}`));
+      say(dim("  이 폴더와 그 아래에서 연 AI 는 라이블리에 연결됩니다. 지금 열려 있는 세션은 다음 메시지부터 연결됩니다.") + syncNote(r.synced));
+      report("unexcluded", r.synced);
+      return;
+    }
+    const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: target, lively: LIVELY });
+    if (d.reason === "excluded") {
+      say(yellow(`이 폴더는 제외 폴더 ${bold(d.root)} 아래라서 꺼져 있습니다 — 켜려면 그 폴더를 제외 목록에서 빼야 합니다(그 아래 전부가 켜집니다): lively work-root add "${d.root}"`));
+      report("under-excluded");
+      return;
+    }
+    say(green(`이미 켜져 있습니다: ${target}`) + dim("\n  (이 컴퓨터는 «어디서나» 방식이라 제외 목록에 없는 폴더는 모두 켜집니다.)"));
+    report("already");
+    return;
+  }
+  // remove — 이 폴더를 제외 목록에 넣는다.
+  if (inEx) { say(green(`이미 제외 폴더입니다: ${target}`)); return; }
+  const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: target, lively: LIVELY });
+  if (d.reason === "excluded") { say(green(`이미 꺼져 있습니다 — 제외 폴더 ${bold(d.root)} 아래입니다.`)); return; }
+  const offOrg = (s?.org?.exclude_roots || []).find((x) => key(x) === key(target));   // 이 컴퓨터에서 끈 조직 제외 줄이면 그 줄을 다시 켠다
+  const r = await change({ exclude_add: [offOrg || target] });
+  say(green(offOrg ? `✓ 조직 제외 폴더를 이 컴퓨터에서 다시 켰습니다: ${bold(offOrg)}` : `✓ 제외 목록에 넣었습니다: ${bold(target)}`)
+    + dim("\n  이 폴더와 그 아래에서 연 AI 는 이제 라이블리에 연결되지 않습니다(열려 있는 세션도 곧 도구가 내려갑니다).") + syncNote(r.synced));
+  //  홈·디스크 맨 위를 통째로 — 받되(상민님 2026-11-18: 기억시키는 건 사람이 고른 것이다) 무엇이 꺼졌는지 숨기지 않는다.
+  if (whole) say(yellow(`  ⚠ ${target} 는 이 컴퓨터의 거의 모든 폴더를 품습니다 — 라이블리 프로젝트 폴더 말고는 어디서 열어도 꺼집니다. 되돌리기: lively on --remember "${target}"`));
+  if (d.reason === "project") say(dim(`  (이 폴더는 라이블리 프로젝트 폴더(${d.root})라 제외해도 켜집니다.)`));
+}
+
+// ── 스위치 — `lively off` · `lively on` (상민님 2026-11-18) ───────────────────────
+//  /lively-mode on|off(코덱스 $lively-mode · 별칭 /lively-connect·/lively-disconnect)가 부르는 것. 기본은 **이 세션만**이다 — 스위치를 누른
+//  그 대화만 끄고 켠다. 이후 세션까지 기억시키려면 `--remember`(= work-root remove|add — 그 폴더와 그 아래 전부, 이 컴퓨터에 남는다).
+//  세션은 `--session <id>`(시작 알림이 AI 에게 준 명령에 실려 온다) 또는 클로드가 셸에 싣는 CLAUDE_CODE_SESSION_ID 로 안다.
+//  표식·판정은 hooks/record-scope.mjs «이 세션만 끄기» — 훅은 그 세션에서 멈추고, 라이블리 도구 호출은 러너가 막는다.
+function switchArgs(rest) {
+  const o = { remember: false, yes: false, session: "", path: "" };
+  for (let i = 0; i < rest.length; i++) {
+    const a = String(rest[i]);
+    if (a === "--remember") o.remember = true;
+    else if (a === "--yes" || a === "-y") o.yes = true;
+    else if (a === "--session") o.session = String(rest[++i] || "");
+    else if (a.startsWith("--session=")) o.session = a.slice(10);
+    else if (!a.startsWith("-") && !o.path) o.path = a;
+    else die(`모르는 인자: ${a}\n사용법: lively on|off [--remember [경로]] [--session <id>] · lively readonly [--session <id>]`, 2);
+  }
+  return o;
+}
+const switchSession = (rs, o) => { const sid = o.session || String(process.env.CLAUDE_CODE_SESSION_ID || "").trim(); return rs.isSessionId(sid) ? sid : ""; };
+
+async function cmdOff(rest) {
+  const rs = await loadRecordScope();
+  const o = switchArgs(rest);
+  //  경로를 적었으면 폴더 이야기다 — 세션은 폴더를 고르지 않는다. 둘을 섞은 명령은 받지 않는다: 클로드 커맨드가 `off --session …` 꼴을
+  //   미리 허용하므로(권한 확인 없음), 그 꼴로 폴더까지 꺼지면 «그 아래 전부·영속» 이 확인 없이 돈다.
+  if (o.session && (o.remember || o.path)) die("--session 과 --remember·경로는 함께 쓸 수 없습니다 — 이 세션만: lively off --session <id> · 이 폴더를 앞으로도: lively off --remember [경로]", 2);
+  if (o.remember || o.path) return cmdWorkRoot(["remove", ...(o.path ? [o.path] : [])]);
+  const sid = switchSession(rs, o);
+  const here = sessionFolderOf(rs);
+  if (!sid) {
+    die("어느 세션인지 알 수 없습니다 — AI 세션 안에서 /lively-mode off(코덱스 $lively-mode off)를 쓰거나 --session <id> 를 주세요.\n"
+      + `  이 폴더(${here})와 그 아래를 앞으로 여는 세션까지 끄려면: lively off --remember`, 2);
+  }
+  if (rs.sessionOff(sid, LIVELY)) { say(green("이미 이 세션은 꺼 두었습니다.") + dim(`\n  다시 켜기: lively on --session ${sid}`)); return; }
+  const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: here, lively: LIVELY });
+  if (!d.inScope) { say(`이 폴더는 이미 라이블리가 꺼져 있습니다(${d.reason === "excluded" ? "제외 폴더" : "작업 폴더 밖"}) — 끌 것이 없습니다.`); return; }
+  if (!rs.markSessionOff(sid, LIVELY)) die("이 세션을 끄지 못했습니다(표식 파일을 쓸 수 없습니다).", 1);
+  rs.clearSessionReadonly?.(sid, LIVELY);   // 상태는 하나다 — 읽기전용으로 바꿔 둔 세션을 끄면 off 만 남는다
+  say(green("✓ 이 세션에서 라이블리를 껐습니다.") + dim(` (세션 ${sid})`)
+    + dim("\n  지금부터 기록·대화 업로드가 멈추고 라이블리 도구 호출이 막힙니다. 이미 올라간 앞부분 대화는 그대로 남습니다."
+      + "\n  이 세션에만 적용됩니다 — 새 세션은 다시 켜진 채로 시작합니다."));
+  say(`  다시 켜기: /lively-mode on ${dim(`(lively on --session ${sid})`)} · 읽기만: /lively-mode readonly`);
+  //  기억시키는 법 — 원하는 사람만. 폴더로는 못 끄는 자리(프로젝트 폴더)는 그렇다고 말한다.
+  if (d.reason === "project") say(dim(`  (이 폴더는 라이블리 프로젝트 폴더(${d.root})라 폴더 단위로는 끌 수 없습니다 — 세션마다 끄거나 lively run --incognito 로 엽니다.)`));
+  else if (d.reason === "work_root" && key2(rs, d.root) !== key2(rs, here)) say(`  이후 세션에서도 끄려면: 작업 폴더 ${bold(d.root)} 를 목록에서 뺍니다 — lively off --remember "${d.root}" ${dim("(그 폴더와 그 아래 모든 폴더에 적용됩니다)")}`);
+  else say(`  이후 세션에서도 이 폴더를 끄려면: /lively-mode off 기억 ${dim("(lively off --remember)")} — ${bold(here)} 와 그 아래 모든 폴더에 적용됩니다.`);
+}
+const key2 = (rs, p) => rs.rootKey(p, HOME);
+
+async function cmdOn(rest) {
+  const rs = await loadRecordScope();
+  const o = switchArgs(rest);
+  if (o.session && (o.remember || o.path)) die("--session 과 --remember·경로는 함께 쓸 수 없습니다 — 꺼 둔 세션 켜기: lively on --session <id> · 이 폴더를 앞으로도: lively on --remember [경로]", 2);
+  if (o.remember || o.path) return cmdWorkRoot(["add", ...(o.path ? [o.path] : [])]);
+  const sid = switchSession(rs, o);
+  const wasOff = !!sid && rs.sessionOff(sid, LIVELY);
+  const wasRo = !!sid && !wasOff && !!rs.sessionReadonly?.(sid, LIVELY);
+  if (wasOff || wasRo) {
+    //  다시 켜면 대화 업로드 훅이 이 대화 파일을 다시 올린다 — 꺼 둔(읽기전용이던) 동안의 대화가 함께 간다. 사람이 알고 고르게 한 번 멈춘다.
+    const during = wasOff ? "꺼 둔 동안" : "읽기전용 동안";
+    if (!o.yes) {
+      say(yellow(`이 세션은 ${wasOff ? "꺼 둔" : "읽기전용으로 바꿔 둔"} 상태입니다. 다시 켜면 ${during}의 대화도 대화 기록에 올라갑니다.`));
+      say(`  그래도 켜려면: lively on --session ${sid} --yes`);
+      process.exit(3);
+    }
+    rs.clearSessionOff(sid, LIVELY);
+    rs.clearSessionReadonly?.(sid, LIVELY);
+    say(green("✓ 이 세션에서 라이블리를 다시 켰습니다.") + dim("\n  다음 메시지부터 기록·대화 업로드·라이블리 도구가 돌아옵니다."));
+    return;
+  }
+  //  읽기전용으로 **연** 세션(env) — 세션 안에서는 못 푼다(hooks/record-scope.mjs «세션 모드» 머리말). 폴더 등록으로 새지 않게 여기서 멈춘다.
+  if (sid && rs.envMode?.(process.env) === "readonly") {
+    die("이 세션은 읽기전용으로 열었습니다 — 세션 안에서는 일반(on)으로 바꿀 수 없습니다. 새 세션을 일반 모드로 여세요(lively run --normal · 웹 새 세션의 «일반»).", 2);
+  }
+  //  꺼 둔 세션이 아니다 — 폴더가 꺼져 있는 것이다. 폴더는 세션 하나만 켤 수 없어(도구를 주는 MCP 프록시가 세션을 모른다) 이 컴퓨터에 남긴다.
+  return cmdWorkRoot(["add"]);
+}
+
+// `lively readonly [--session <id>]` — 이 세션을 읽기전용으로(상민님 2026-11-25). on · off 와 같은 레일의 셋째 상태다:
+//  회사 맥락과 읽는 도구는 그대로, 기록·대화 업로드·쓰는 라이블리 도구만 멈춘다. 세션 단위뿐이다 — 폴더에 기억시키는 길은 없다
+//  (`lively run` 으로 여는 세션의 기본 모드는 `lively mode readonly`). 표식·판정은 hooks/record-scope.mjs «세션 모드».
+async function cmdReadonly(rest) {
+  const rs = await loadRecordScope();
+  const o = switchArgs(rest);
+  if (o.remember || o.path) die("읽기전용은 이 세션에만 적용됩니다 — 폴더에 기억시킬 수 없습니다.\n  lively run 으로 여는 세션의 기본 모드를 바꾸려면: lively mode readonly", 2);
+  if (typeof rs.markSessionReadonly !== "function") die("이 컴퓨터의 라이블리 훅이 옛 판이라 읽기전용 전환을 모릅니다 — lively update 뒤에 다시 시도하세요.", 1);
+  const sid = switchSession(rs, o);
+  if (!sid) die("어느 세션인지 알 수 없습니다 — AI 세션 안에서 /lively-mode readonly(코덱스 $lively-mode readonly)를 쓰거나 --session <id> 를 주세요.", 2);
+  const opened = rs.envMode(process.env);
+  if (opened === "readonly") { say(green("이 세션은 읽기전용으로 열었습니다 — 이미 읽기전용입니다.")); return; }
+  if (opened === "incognito") die("이 세션은 인코그니토로 열었습니다(라이블리 꺼짐) — 세션 안에서는 바꿀 수 없습니다.", 2);
+  if (rs.sessionReadonly(sid, LIVELY)) { say(green("이미 이 세션은 읽기전용입니다.") + dim(`\n  다시 켜기: lively on --session ${sid} · 끄기: lively off --session ${sid}`)); return; }
+  const wasOff = rs.sessionOff(sid, LIVELY);
+  if (!wasOff) {
+    const here = sessionFolderOf(rs);
+    const d = rs.decideRecordScope({ env: { ...process.env, LIVELY_SESSION_ID: "", LIVELY_RUN: "" }, dir: here, lively: LIVELY });
+    const spawned = !!String(process.env.LIVELY_SESSION_ID || "").trim() || String(process.env.LIVELY_RUN || "").trim() === "1";
+    if (!d.inScope && !spawned) { say(`이 폴더는 라이블리가 꺼져 있습니다(${d.reason === "excluded" ? "제외 폴더" : "작업 폴더 밖"}) — 읽기전용으로 쓰려면 먼저 폴더를 켜야 합니다: lively on`); process.exit(2); }
+  }
+  if (!rs.markSessionReadonly(sid, LIVELY)) die("이 세션을 읽기전용으로 바꾸지 못했습니다(표식 파일을 쓸 수 없습니다).", 1);
+  if (wasOff) rs.clearSessionOff(sid, LIVELY);   // 상태는 하나다 — 꺼 둔 세션을 읽기전용으로 올린다(대화 업로드는 여전히 없다)
+  say(green("✓ 이 세션을 읽기전용으로 바꿨습니다.") + dim(` (세션 ${sid})`)
+    + dim("\n  지금부터 기록·대화 업로드가 멈추고, 라이블리에 쓰는 도구 호출이 막힙니다. 회사 맥락과 읽는 도구는 그대로입니다."
+      + "\n  이미 올라간 앞부분 대화는 그대로 남습니다. 이 세션에만 적용됩니다 — 새 세션은 다시 켜진 채로 시작합니다."));
+  say(`  다시 켜기: /lively-mode on ${dim(`(lively on --session ${sid})`)} · 끄기: /lively-mode off`);
 }
 
 // `lively mcp-local` — 로컬 조작 stdio MCP 서버를 이 프로세스에서 실행(하네스가 매 세션 spawn, 사람이 직접 칠 일 없음).
@@ -2711,6 +3513,57 @@ async function cmdInit(rest) {
   say(`\n  ${dim("다음 세션부터 이 폴더에서 프로젝트 맥락이 뜹니다. 상태: ")}${bold("lively status")}\n`);
 }
 
+// reclaim --evict — 디스크 압박 때 쉬는 워크트리의 파생물을 오래 안 쓴 것부터 지운다(#5368). 주기 실행(launchd · cron)용.
+//  고르는 규칙은 코어의 planEviction 한 벌이고(게이트웨이 크론 workspace_evict 와 같다), 여기는 이 PC 의 폴더·디스크를 재서 넘긴다.
+async function reclaimEvict({ core, ops, o, roots, activeSessionDirs }) {
+  const { statfs, readdir, stat } = await import("node:fs/promises");
+  const rootDirs = (roots.length ? roots.map((r) => resolve(r))
+    : [join(homedir(), "workspace", "project"), join(homedir(), "workspace", "legacy-project")]).filter((r) => existsSync(r));
+  if (!rootDirs.length) { say(dim("프로젝트 루트가 없습니다 — 할 일이 없습니다.")); return; }
+
+  let disk = null;
+  try {
+    const f = await statfs(rootDirs[0]);
+    const total = Number(f.blocks) * Number(f.bsize);
+    if (total > 0) disk = { usedPct: (1 - Number(f.bavail) / Number(f.blocks)) * 100, totalBytes: total };
+  } catch { /* 못 재면 planEviction 이 아무것도 고르지 않는다(--force 제외) */ }
+
+  const candidates = [];
+  const plans = new Map();
+  for (const root of rootDirs) {
+    for (const name of await readdir(root).catch(() => [])) {
+      const dir = join(root, name);
+      if (!await stat(dir).then((x) => x.isDirectory()).catch(() => false)) continue;
+      const wts = existsSync(join(dir, ".git")) ? [dir] : await core.reposIn(dir);
+      for (const wt of wts) {
+        const plan = await ops.planReclaim(wt, { activeSessionDirs });
+        plans.set(wt, plan);
+        candidates.push({ worktree: wt, reclaimableBytes: plan.reclaimableBytes, lastUsedMs: await ops.worktreeLastUsed(wt), active: plan.active_session });
+      }
+    }
+  }
+  const ev = core.planEviction({ candidates, disk, policy: { pressurePct: o.pressurePct, targetPct: o.targetPct, idleDays: o.idleDays, force: !!o.force } });
+  let freed = 0;
+  const done = [];
+  if (o.apply) {
+    for (const c of ev.picks) {
+      const r = await ops.applyReclaim(plans.get(c.worktree), { removeWorktree: false });
+      freed += r.freedBytes;
+      done.push({ worktree: c.worktree, freed_bytes: r.freedBytes, removed: r.removed });
+    }
+  }
+  const mb = (n) => (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + "MB";
+  if (o.json) {
+    say(JSON.stringify({ dry_run: !o.apply, roots: rootDirs, disk, worktrees: candidates.length, plan: { ...ev, picks: ev.picks.map((c) => ({ worktree: c.worktree, bytes: c.reclaimableBytes, last_used: c.lastUsedMs })) }, freed_bytes: freed, done }, null, 2));
+    return;
+  }
+  say(bold(o.apply ? "파생물 축출" : "파생물 축출 계획(dry-run)") + dim(`  · 워크트리 ${candidates.length}개 · 디스크 ${disk ? disk.usedPct.toFixed(1) + "%" : "못 잼"} · 기준 ${ev.pressurePct}% → 목표 ${ev.targetPct}% · ${ev.idleDays}일 넘게 쉰 것만`));
+  if (!ev.picks.length) say(dim("  " + (ev.reason || "지울 것이 없습니다 — 쉬는 워크트리에 파생물이 없습니다.")));
+  for (const c of ev.picks) say(`  ${o.apply ? green("지움") : dim("지울 것")}  ${c.worktree}  ${dim(mb(c.reclaimableBytes))}`);
+  say(dim(`  건너뜀 — 작업 중 ${ev.skipped.active} · 최근에 씀 ${ev.skipped.fresh} · 쓴 때 모름 ${ev.skipped.unknown_age} · 파생물 없음 ${ev.skipped.empty}`));
+  say("\n" + bold(o.apply ? `되찾은 공간 ${mb(freed)}` : `축출 대상 ${mb(ev.pickedBytes)}`) + (o.apply ? "" : dim("  · 실제로 지우려면 --apply")));
+}
+
 // `lively repo` — 워크트리 셀프서비스 CLI(사람·스크립트용). MCP 툴 lively_local_repo_* 과 **같은 코어**를 쓴다
 //  (repo-worktree-core.mjs — 드리프트 0). ctx 계약: sh → {stdout,stderr,code}(run 의 out/err 매핑) · api → JSON · cwd.
 // reclaim — 이 PC 의 프로젝트 폴더에서 **재생성 가능한 것만** 회수한다(#2621).
@@ -2735,11 +3588,20 @@ async function cmdReclaim(rest) {
     if (t === "--apply") o.apply = true;
     else if (t === "--remove-worktree") o.removeWorktree = true;
     else if (t === "--json") o.json = true;
+    else if (t === "--evict") o.evict = true;
+    else if (t === "--force") o.force = true;
+    else if (t.startsWith("--pressure-pct=")) o.pressurePct = t.slice(15);
+    else if (t.startsWith("--target-pct=")) o.targetPct = t.slice(13);
+    else if (t.startsWith("--idle-days=")) o.idleDays = t.slice(12);
     else if (t === "-h" || t === "--help") {
       say("사용법: lively reclaim [<경로>] [--apply] [--remove-worktree] [--json]\n"
         + dim("  경로 생략 시 현재 디렉터리. 기본은 dry-run(아무것도 지우지 않고 계획만 보여준다).\n")
         + dim("  --apply 로 실제 삭제. 지우는 것은 'gitignored 인 동시에 알려진 파생물 이름'뿐이고,\n")
-        + dim("  시크릿(.env)·로컬 데이터(data/)·미분류 항목은 절대 건드리지 않는다."));
+        + dim("  시크릿(.env)·로컬 데이터(data/)·미분류 항목은 절대 건드리지 않는다.\n\n")
+        + "       lively reclaim --evict [<프로젝트 루트>…] [--apply] [--pressure-pct=85] [--target-pct=75] [--idle-days=3] [--force] [--json]\n"
+        + dim("  디스크가 찼을 때만, 쉬고 있는 워크트리의 파생물을 오래 안 쓴 것부터 목표 사용률까지 지운다(주기 실행용).\n")
+        + dim("  루트 생략 시 ~/workspace/project · ~/workspace/legacy-project. 워크트리 자체는 지우지 않는다.\n")
+        + dim("  --force 는 디스크 사용률을 보지 않고 쉬는 워크트리 전부를 대상으로 한다."));
       return;
     }
     else pos.push(t);
@@ -2761,7 +3623,19 @@ async function cmdReclaim(rest) {
     }
     return dirs;
   })();
-  const activeSessionDirs = [...new Set([...paneDirs, process.cwd()])];
+  // #5368 — tmux 창만 보면 그 밖에서 도는 것(하네스가 띄운 빌드 · 시험 · 다른 터미널)을 놓친다. 이 사용자의 프로세스 현재 경로도
+  //  함께 본다. lsof 가 없거나 실패하면 창 경로만으로 간다(더하는 쪽이라 빠져도 종전보다 나빠지지 않는다).
+  const procDirs = (() => {
+    if (process.platform === "win32") return [];
+    const user = process.env.USER || process.env.LOGNAME || "";
+    if (!user) return [];
+    const r = run("lsof", ["-a", "-d", "cwd", "-u", user, "-Fn"], { quiet: true, allowFail: true, timeout: 20_000 });
+    if (!r.out) return [];
+    return String(r.out).split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1));
+  })();
+  const activeSessionDirs = [...new Set([...paneDirs, ...procDirs, process.cwd()])];
+
+  if (o.evict) return reclaimEvict({ core, ops, o, roots: pos, activeSessionDirs });
 
   // 대상이 레포 자신이면 그것만, 프로젝트 폴더면 그 안의 레포 전부(한 프로젝트에 여러 레포가 붙는다).
   const self = existsSync(join(target, ".git")) ? [target] : [];
@@ -2814,7 +3688,7 @@ async function cmdRepo(rest) {
   const ctx = {
     cwd: process.cwd(),
     sh: (cmd, args, opts = {}) => { const r = run(cmd, args, { quiet: true, allowFail: true, env: opts.env }); return { stdout: r.out, stderr: r.err, code: r.code }; },
-    api: (p) => api(p),
+    api: (p, opts) => api(p, opts),   // opts(method · body · timeoutMs) — 내 git 토큰 받기(POST)가 쓴다
   };
   const sub = String(rest[0] || "").toLowerCase();
   const o = {}; const pos = [];
@@ -2850,12 +3724,13 @@ async function cmdRepo(rest) {
       ok(`워크트리: ${bold(res.worktree)}  ${dim(`(브랜치 ${res.branch}${res.admin ? ` · admin ${res.admin}` : ""})`)}`);
       say("  " + dim(res.note));
       if (res.warning) warn(res.warning);   // #3678 — 슬롯 브랜치가 갈아타져 있음(중단은 아님)
+      if (res.fetch_warning) warn(res.fetch_warning);   // 원격에서 새 커밋을 못 받았다 — 받아 둔 origin 기준
       return;
     }
     if (sub === "pin") {
       const op = String(pos[0] || "").toLowerCase();
       if (op === "remove" || op === "rm") {
-        const res = repoPinRemove(ctx, { repo: pos[1], ref: o.ref, path: o.path });
+        const res = await repoPinRemove(ctx, { repo: pos[1], ref: o.ref, path: o.path });
         ok(res.removed ? `핀 제거: ${res.removed}` : (res.note || "제거할 핀 없음")); return;
       }
       const repo = pos[0];
@@ -2863,6 +3738,7 @@ async function cmdRepo(rest) {
       const res = await repoPin(ctx, { repo, ref: o.ref, path: o.path });
       ok(`핀: ${bold(res.pin)}  ${dim(`${res.repo}@${res.sha}${res.committed ? " · " + res.committed : ""}${res.reused ? " (재사용)" : ""}`)}`);
       say("  " + dim(res.note));
+      if (res.fetch_warning) warn(res.fetch_warning);   // 이 핀의 SHA 는 받아 둔 origin 의 것 — 최신이 아닐 수 있다
       return;
     }
     die(`알 수 없는 하위명령: ${sub}\n  lively repo list  ·  lively repo pin <repo> [--ref]  ·  lively repo worktree <repo> [--branch --ref --path]  ·  … remove <repo> [--force]`);
@@ -2896,6 +3772,7 @@ async function cmdSetup(opts = {}) {
   if (opts.cloud) {
     await cmdLogin({ cloud: opts.cloud });
     await cmdInstall(opts);
+    await sayShareGuide({ pause: true });
     setupDoneHints();
     return;
   }
@@ -2910,18 +3787,115 @@ async function cmdSetup(opts = {}) {
   else if (accepted === null) info("로그인 상태를 확인하지 못했습니다(네트워크?) — 그대로 설치를 시도합니다.");
   else await cmdLogin({});
   await cmdInstall(opts);
+  await sayShareGuide({ pause: true });
   setupDoneHints();
 }
 
+// ── «누가 무엇을 보나요» 상자(#5598) ─────────────────────────────────────────
+//  설치를 막 끝낸 사람은 «내 AI 사용이 부지불식간에 공유 · 기록된다» 를 가장 걱정한다(고위드 서비스전략실 2026-11-18).
+//  그래서 설치 끝에 한 번, 무엇이 누구에게 보이는지를 상자로 보여 준다. 사람이 직접 치는 터미널이면 Enter 를 받아
+//  한 번은 멈춘다(지나치지 않게) — 앱(이벤트 모드)·비대화형(CI·프로비저닝)에서는 멈추지 않는다.
+//  문구는 웹 카드 마지막 장(web/v2/share-guide-markup.ts 요약 네 줄)과 같은 사실만 쓴다. 상자 안엔 폭이 터미널마다 다른 기호(· — ↵)를 넣지 않는다
+//  (오른쪽 테두리가 어긋난다). 한글은 2칸으로 센다(cols). 창이 좁으면 테두리 없이 같은 줄을 찍는다.
+const SG_W = 70;   // 상자 안쪽 폭(칸)
+/**
+ * (순수 — 테스트 seam) 상자 줄들. color=false 면 ANSI 없이. mode: invite | open | all(워크스페이스의 새 프로젝트 공개 방식).
+ *  link 는 «안내 영상»(라이블리 둘러보기) 웹 주소(없으면 그 줄을 뺀다). narrow 면 테두리 없는 꼴.
+ */
+export function shareGuideLines({ color = true, mode = "invite", link = "", narrow = false } = {}) {
+  const k = (code) => (t) => (color ? `${ESC}[${code}m${t}${ESC}[0m` : t);
+  const C = {
+    line: k("38;5;63"), head: k("48;5;62;38;5;231;1"), headDim: k("48;5;62;38;5;189"),
+    priv: k("48;5;62;38;5;231;1"), pub: k("48;5;36;38;5;231;1"), sub: k("38;5;103"), dim: k("38;5;245"),
+    cmd: k("38;5;147"), link: k("4;38;5;147"), b: k("1"),
+  };
+  const pad = (t, w) => t + " ".repeat(Math.max(0, w - cols(stripAnsi(t))));
+  const projPub = mode !== "invite";
+  const rows = [
+    ["AI 세션", C.priv(" 비공개 "), "나와 초대한 사람만 봐요", "관리자도 대화 내용은 못 봐요"],
+    ["프로젝트", projPub ? C.pub(" 전체 공개 ") : C.priv(" 비공개 "),
+      projPub ? (mode === "open" ? "결과를 남기면 팀 전원이 봐요" : "팀 전원이 봐요") : "나와 초대한 사람만 봐요",
+      "초대받아도 남의 세션 안은 못 봐요"],
+    ["자료", C.pub(" 전체 공개 "), "올린 파일과 AI가 만든 파일은 팀 전원이 봐요", "앱에서 모은 자료는 모을 때 정한 범위만큼"],
+    ["지식", C.pub(" 전체 공개 "), "AI가 정리한 글을 팀 전원이 봐요", "닫힌 자료로 만든 지식은 그 자료를 보는 사람만"],
+  ];
+  const ways = [
+    [C.dim("지식으로 남기기 싫으면"), C.cmd("lively run --readonly") + "  " + C.cmd("--incognito")],
+    [C.dim("쓰다가 라이블리를 끄려면"), "AI에게 " + C.cmd("/lively-disconnect")],
+  ];
+  if (narrow) {
+    const out = ["", "  " + C.b("라이블리 / 접근 권한 안내"), ""];
+    for (const [what, tag, main, sub] of rows) {
+      out.push(`  ${pad(C.b(what), 10)}${tag} ${main}`);
+      if (sub) out.push(`  ${" ".repeat(10)}${C.sub(sub)}`);
+    }
+    out.push("");
+    for (const [a, b] of ways) out.push(`  ${a}: ${b}`);
+    if (link) out.push(`  안내 영상 보기: ${C.link(link)}`);
+    out.push("");
+    return out;
+  }
+  const V = C.line("│");
+  const row = (t) => `  ${V} ${pad(t, SG_W - 2)} ${V}`;
+  const rule = (ch = "─") => `  ${C.line("├" + ch.repeat(SG_W) + "┤")}`;
+  const headL = " 라이블리 / 접근 권한 안내", headR = "처음 한 번만 보여 드려요 ";
+  const out = ["", `  ${C.line("╭" + "─".repeat(SG_W) + "╮")}`,
+    `  ${V}${C.head(headL + " ".repeat(SG_W - cols(headL) - cols(headR)))}${C.headDim(headR)}${V}`,
+    rule(), row("")];
+  for (const [what, tag, main, sub] of rows) {
+    out.push(row(pad(C.b(what), 10) + pad(tag, 12) + main));
+    if (sub) out.push(row(" ".repeat(22) + C.sub(sub)));
+    out.push(row(""));
+  }
+  out.push(rule("╌"));
+  for (const [a, b] of ways) out.push(row(pad(a, 26) + b));
+  if (link) { out.push(rule()); out.push(row("안내 영상 보기  " + C.link(link))); }
+  out.push(`  ${C.line("╰" + "─".repeat(SG_W) + "╯")}`, "");
+  return out;
+}
+/** 상자를 찍는다. pause 면 사람이 직접 치는 터미널에서만 Enter 를 기다린다. 서버를 못 읽어도(옛 서버·네트워크) 초대제 문구로 찍는다. */
+export async function sayShareGuide({ pause = false, out = say } = {}) {
+  let mode = "invite";
+  try {
+    const a = await api("/api/ui/v6/project-access", { timeoutMs: 5000 });
+    mode = a?.enforced === false ? "all" : a?.mode === "open" ? "open" : "invite";
+  } catch { /* 옛 서버 — 새 프로젝트 기본값(초대제)으로 */ }
+  const gw = gateway();
+  const link = gw ? `${gw}/ui/#/film/intro` : "";   // 라이블리 둘러보기 영상(web/v2/welcome-film.ts INTRO_FILM) — 상민 2026-11-24 «팝업 말고 우리 영상으로»
+  const width = Number(process.stderr.columns) || 80;
+  for (const l of shareGuideLines({ color: !!TTY, mode, link, narrow: width < SG_W + 6 })) out(l);
+  if (!pause || PROMPTER || !interactive()) return;
+  const t = ttyIO();
+  let done = () => {};
+  try {
+    t.out.write(`  ${TTY ? `${ESC}[7;1m Enter ${ESC}[0m` : "[Enter]"} 를 누르면 계속합니다 `);
+    await new Promise((resolve) => {
+      done = resolve;
+      for (const ev of ["data", "end", "close", "error"]) t.in.once(ev, done);
+      t.in.resume?.();
+    });
+    t.out.write("\n");
+  } finally {
+    for (const ev of ["data", "end", "close", "error"]) t.in.removeListener?.(ev, done);
+    // ⚠ Windows 는 ttyIO 가 process.stdin 을 돌려주고 close() 가 아무것도 안 한다 — 흐르는 stdin 이 이벤트 루프를 붙잡아
+    //  설치가 끝나도 프로세스가 안 끝난다. askHidden 처럼 반드시 멈춘다.
+    try { t.in.pause?.(); } catch { /* */ }
+    t.close();
+  }
+}
+async function cmdGuide() { await sayShareGuide({ pause: false }); }
+
 // 설치 완료 안내 — 클라우드·자체 호스팅 **두 출구가 같은 말**을 하도록 한 자리에 둔다(정적 문구만 · #1024).
 //  자동 실행·Y/n 프롬프트 없음 — 대화형/비대화형 모두 안전.
-function setupDoneHints() {
-  say(dim("\n  ") + bold("lively onboarding") + dim(" 을 실행하여 라이블리 초기 설정을 진행하세요."));
+export function setupDoneHints(out = say) {
+  out(dim("\n  ") + bold("lively onboarding") + dim(" 을 실행하여 라이블리 초기 설정을 진행하세요."));
   // 노드 연결은 **login·install 과 별개의 단계**다 — 이 안내가 없으면 설치를 끝낸 사람이 [내 컴퓨터] 목록에
   //  자기 기계가 없는 것을 보고 "연결이 실패했다"고 읽는다(실제로는 아무도 시키지 않은 명령이 남아 있는 것).
   //  문서(#/learn/docs/nodes)엔 두 줄로 적혀 있지만 설치 흐름의 어느 출력에도 나오지 않았다.
   //  ⚠ 선택이다 — 웹에서 이 컴퓨터로 세션을 열거나 작업을 맡길 때만 필요한 상시 데몬이라 «시키지» 않고 알린다.
-  say(dim("  ") + bold("lively node --daemon") + dim(" 을 실행하면 이 컴퓨터가 [내 컴퓨터] 목록에 연결됩니다(선택 — 웹에서 세션 열기·작업 위탁)."));
+  out(dim("  ") + bold("lively node --daemon") + dim(" 을 실행하면 이 컴퓨터가 [내 컴퓨터] 목록에 연결됩니다(선택 — 웹에서 세션 열기·작업 위탁)."));
+  // `curl … | sh` 는 자식 셸이라 이 창의 PATH 는 그대로다 — 바로 `lively status` 를 치면 설치가 안 된 것처럼 보인다(실측: 고객이 본 그 오류가 그대로 다시 나온다).
+  out(dim(`  (지금 창에서 'lively: command not found' 가 나면 ${WIN ? "새 PowerShell 창을 여세요" : "새 터미널을 여세요"})`));
 }
 
 // ── 10. 인자 파싱 · 디스패치 ───────────────────────────────────────────────
@@ -2931,15 +3905,18 @@ ${bold("사용법")}
   lively <명령> [옵션]
 
 ${bold("시작하기")}
-  setup                  로그인 + 설치를 한 번에 (처음 설치할 때) ${dim("--gateway <url>  --harness <name>")}
+  setup                  로그인 + 설치를 한 번에 (처음 설치할 때) ${dim("--gateway <url>  --harness <name[,name…]>  --only  --yes")}
   login                  접속 토큰 등록 (가림 입력 — 화면·히스토리에 안 남음)
   logout                 토큰만 지움 (설치는 유지)
   onboarding             내 환경 정리 · 라이블리 첫 세팅을 지금 시작 ${dim("(claude 를 열어 온보딩 스킬 실행 — 언제든 재실행)")}
+  guide                  접근 권한 안내 — AI 세션 · 프로젝트 · 지식의 공개 범위 다시 보기
 
 ${bold("설치 · 유지보수")}
   install                키트 설치 / 재설치 (멱등)
-      --harness <name>   ${dim("내가 쓸 AI — 이 컴퓨터에 없으면 동의를 받고 깔아 줍니다")}
+      --harness <name>   ${dim("내가 쓸 AI. 이 컴퓨터에 없으면 동의를 받고 깔아 줍니다. 쉼표로 여러 개를 줄 수 있습니다(예: claude,codex,cursor)")}
                          ${dim("claude · codex · opencode · antigravity · grok · cursor  (생략하면: 하나도 없을 때만 claude 를 제안)")}
+      --only             ${dim("--harness 로 고른 AI 만 연결합니다(생략하면 이 컴퓨터에서 찾은 AI 를 모두 연결)")}
+      --yes, -y          ${dim("AI 설치 동의를 묻지 않고 바로 설치합니다(설치 안내 카드는 그대로 보여 줍니다)")}
   update                 지금 최신으로 맞춤 ${dim("(MCP 재등록 포함 — 자동 업데이트가 못 하는 축)")}
       --check            확인만 하고 설치하지 않음
   uninstall              제거 ${dim("--dry-run  --purge  --yes  --harness claude|codex|opencode|antigravity|grok|cursor|all")}
@@ -2956,10 +3933,15 @@ ${bold("작업")}
       --bind <id>        기존 프로젝트에 연결      ${dim("--path <폴더>  --json")}
   run [<프로젝트번호>]    프로젝트 열기 / ${bold("인자 없으면 하네스 바로 실행")}  ${dim("예: lively run 864  ·  lively run --readonly")}
       --readonly         이 세션만 읽기전용(라이블리 읽기 O · 쓰기 X) ${dim("· --incognito(주입·읽기·쓰기 all off) · --normal · --mode <m>")}
-      --harness <name>   무인자 실행 때 하네스 선택 ${dim("(기본 claude)")}
+      --harness <name>   무인자 실행 때 하네스 선택 ${dim("(기본 claude) · -h/--help 는 이 도움말이다(하네스 자체 도움말은 claude --help 로)")}
       ${dim("레포를 못 가져와도(자격·네트워크 등) 세션은 그대로 시작하고, 무엇이 왜 실패했는지 사람·AI 에게 함께 알립니다.")}
       --require-repo     ${dim("반대로 레포 준비 실패 시 실행을 중단(자동화·프로비저닝 스크립트용)")}
   mode [<normal|readonly|incognito>]  디폴트 실행 모드 조회/설정 ${dim("(lively run 이 --mode 없을 때 읽음)")}
+  scope                               이 컴퓨터의 기록 범위 조회 ${dim("(방식 — 작업 폴더에서만 | 어디서나 — 은 조직 관리자가 정함)")}
+  work-root [list|add|remove] [경로]  이 폴더에서 라이블리 켜기(add)·끄기(remove) — 방식에 맞춰 작업 폴더·제외 폴더 목록을 바꿈 ${dim("(경로 생략 = 지금 폴더 · /lively-connect·/lively-disconnect 가 부르는 것)")}
+  off [--remember [경로]]           이 세션에서 라이블리 끄기 ${dim("(기본은 이 세션만 · --remember = 이 폴더와 그 아래를 앞으로 여는 세션까지 · /lively-mode off 가 부르는 것)")}
+  on [--remember [경로]]            꺼 둔·읽기전용 세션 다시 켜기, 꺼진 폴더면 이 폴더 켜기 ${dim("(/lively-mode on 이 부르는 것)")}
+  readonly                          이 세션을 읽기전용으로 ${dim("(읽기만 — 기록·대화 업로드·쓰는 도구가 멈춤 · 이 세션만 · /lively-mode readonly 가 부르는 것)")}
   workspace              지금 매여 있는 워크스페이스 + 이 PC 노드가 같은 곳을 보고 있는지
       switch             다른 워크스페이스로 옮기기 ${dim("(다시 로그인 — 노드·MCP 도 함께 따라갑니다)")}
   resume <세션id>         다른 환경/멤버에서 만든 내 세션을 이 PC 로 이어받기 ${dim("--node <id>  --print(내려받기만)")}
@@ -2983,13 +3965,91 @@ ${bold("옵션")}
   --gateway <url>        게이트웨이 주소 지정 (login 과 함께)
   --cloud [url]          라이블리 클라우드로 로그인 — 주소를 몰라도 된다 ${dim("(기본 app.lvly.io)")}
   --token <토큰>         비대화형 로그인 (스크립트 · 프로비저닝용)
+  --use-env-token        login 이 LIVELY_TOKEN 환경변수의 토큰을 그대로 씁니다 ${dim("(데스크톱 앱용 · 토큰은 인자로 받지 않습니다)")}
   --json-events          진행 상황을 stdout 에 NDJSON 으로 ${dim("(데스크톱 앱·자동화용 — 사람용 출력은 stderr 그대로)")}
                          ${dim("확인이 필요하면 prompt 이벤트를 내고 stdin 의 {\"t\":\"answer\",\"id\":…,\"value\":…} 한 줄을 기다립니다.")}
   -v, --version          버전
-  -h, --help             이 도움말
+  -h, --help             이 도움말 ${dim("· `lively <명령> --help` · `lively help <명령>` = 그 명령의 도움말(명령은 실행하지 않음)")}
 
 ${dim("업데이트는 보통 자동입니다 — 세션을 켜면 키트가 알아서 최신이 됩니다.")}
 ${dim("`lively update` 는 지금 당장 맞추거나, 관리자가 MCP 서버를 추가했을 때 씁니다.")}`;
+
+// ── 도움말 가드(#5028) ────────────────────────────────────────────────────────
+//  종전엔 `-h/--help` 가 **명령이 없을 때만** 도움말이었다. `lively delegate --help` 는 «--help» 라는 지시의
+//  실제 위탁을 만들고 배치를 기다렸고(AI 세션들이 사용법을 보려다 반복해서 밟았다), `uninstall --help` 는 제거를,
+//  `logout --help` 는 로그아웃을, `onboarding --help` 는 «--help» 프롬프트로 claude 를 띄웠다.
+//  원칙(일반적인 CLI 관례): `--` 앞 어디에든 `-h`/`--help` 가 있으면 **어떤 명령도 실행하지 않고** 그 명령의 도움말만 낸다.
+//   · `lively help <명령>` 도 같은 자리로 온다. 하위 명령이 있는 명령은 `lively <명령> help` 도 받는다.
+//   · `--` 뒤는 명령의 몫이다(예: `lively delegate -- "--help 옵션 설명해"` 는 그대로 위탁).
+const CMD_ALIASES = { upgrade: "update", remove: "uninstall" };
+// 첫 인자가 하위 명령 자리인 명령 — 여기선 `help` 낱말을 하위 명령으로 읽는다(`lively repo help`).
+//  run·onboarding 은 아니다: 그 뒤는 하네스·프롬프트로 넘기는 자리라 `help` 가 정당한 값일 수 있다.
+const HELP_WORD_COMMANDS = new Set(["delegate", "repo", "workspace", "file", "node", "mode"]);
+
+/** argv 가 도움말 요청이면 `{ topic }`(topic=명령 이름 · 없으면 null = 전체 도움말), 아니면 null. 순수 — 테스트 seam. */
+function helpRequest(argv) {
+  const args = argv.map(String);
+  const dd = args.indexOf("--");
+  const head = dd < 0 ? args : args.slice(0, dd);
+  const pos = parse(head)._;
+  const cmd = pos[0] || null;
+  if (cmd === "help") return { topic: pos[1] || null };
+  if (head.some((a) => a === "-h" || a === "--help")) return { topic: cmd };
+  if (cmd && HELP_WORD_COMMANDS.has(cmd) && pos[1] === "help") return { topic: cmd };
+  return null;
+}
+
+/**
+ * 한 명령의 도움말 텍스트(없는 명령이면 null).
+ *  delegate·node 는 각자 모듈의 상세 사용법을, 나머지는 전체 HELP 에서 그 명령 줄(+ 들여 쓴 이어지는 줄)을 잘라 쓴다 —
+ *  HELP 가 정본이라 명령별 문구를 따로 두면 생기는 드리프트가 없다.
+ */
+async function commandHelp(topic) {
+  const cmd = CMD_ALIASES[topic] || topic;
+  // 형제 모듈은 부트스트랩 직후엔 없을 수 있다(lively.mjs 한 파일만 내려받는 단계) — 없으면 HELP 절로 폴백한다.
+  const fromModule = { delegate: ["./cmd-delegate.mjs", "delegateUsage"], node: ["./cmd-node.mjs", "nodeUsage"] }[cmd];
+  if (fromModule) {
+    try { return (await import(new URL(fromModule[0], import.meta.url)))[fromModule[1]](); } catch { /* 폴백 */ }
+  }
+  const lines = HELP.split("\n");
+  const picked = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^  (\S+)/.exec(stripAnsi(lines[i]));
+    if (!m || m[1] !== cmd) continue;
+    picked.push(lines[i]);
+    while (i + 1 < lines.length && /^ {4,}\S/.test(stripAnsi(lines[i + 1]))) picked.push(lines[++i]);
+  }
+  if (!picked.length) {
+    // 하네스가 띄우는 stdio 서버 — 사람이 칠 일이 없어 HELP 에 없다. 그래도 «알 수 없는 명령» 이라고 하면 거짓이다.
+    if (cmd === "mcp" || cmd === "mcp-local") return `사용법: lively ${cmd}   ${dim(`(${cmd === "mcp" ? "게이트웨이 MCP 의 로컬 stdio 프록시" : "로컬 조작 stdio MCP 서버"} — 하네스가 세션마다 띄웁니다. 직접 실행할 일 없음)`)}`;
+    if (cmd === "version") return `사용법: lively version   ${dim("(= lively -v · --version)")}`;
+    if (cmd === "help") return `사용법: lively help [<명령>]   ${dim("(= lively <명령> --help)")}`;
+    return null;
+  }
+  return `${bold("사용법")}: lively ${cmd} …\n\n${picked.join("\n")}\n\n${dim("전체 명령: lively --help")}`;
+}
+
+// 부른 도움말은 stdout 으로(관례 — `lively delegate --help | head` 가 되게). 이벤트 모드에선 stdout 이 NDJSON 이라 stderr 로.
+//  잘못 쳐서 나오는 사용법(모르는 명령·옵션)은 종전대로 stderr 다.
+//  색은 stderr 기준으로 정해지므로 stdout 이 터미널이 아니면(파이프) 걷어 낸다.
+const helpOut = (s) => { if (EV) say(s); else process.stdout.write((process.stdout.isTTY ? s : stripAnsi(s)) + "\n"); };
+async function cmdHelp(topic) {
+  if (!topic) { helpOut(HELP); return; }
+  const text = await commandHelp(topic);
+  if (text) { helpOut(text); return; }
+  say(red(`알 수 없는 명령: ${topic}\n`));
+  say(HELP);
+  process.exit(2);
+}
+
+// 공통 파서(parse)의 옵션만 받는 명령 — 여기에 모르는 `-x`/`--xyz` 가 오면 실행하지 않는다.
+//  종전엔 조용히 버려져 `lively uninstall --dryrun`(오타) 이 **실제 제거**가 됐다. 나머지 명령은 인자 원형을
+//  각자 해석한다(delegate·node·run 등 — 그쪽 규칙은 그 모듈에).
+const PARSE_ONLY_COMMANDS = new Set(["setup", "login", "logout", "install", "update", "upgrade", "uninstall", "remove", "status", "doctor", "selfcheck", "version"]);
+function unknownFlags(cmd, o) {
+  if (!PARSE_ONLY_COMMANDS.has(cmd)) return [];
+  return o._.slice(1).filter((t) => /^--?[A-Za-z]/.test(t));
+}
 
 function parse(argv) {
   const o = { _: [] };
@@ -3007,6 +4067,8 @@ function parse(argv) {
     else if (t === "--dry-run") o.dryRun = true;
     else if (t === "--purge") o.purge = true;
     else if (t === "--yes" || t === "-y") o.yes = true;
+    else if (t === "--only") o.only = true;   // install: --harness 로 고른 것만 배선(#5650)
+    else if (t === "--use-env-token") o.useEnvToken = true;   // login: LIVELY_TOKEN env 를 무조건 쓴다(#5650 — 앱 전용)
     else if (t === "-v" || t === "--version") o.version = true;
     else if (t === "-h" || t === "--help") o.help = true;
     else o._.push(t);
@@ -3135,7 +4197,9 @@ function endEvents(okFlag, code) {
 async function main() {
   const argv = process.argv.slice(2);
   const o = parse(argv);
-  const cmd = o._[0] || (o.version ? "version" : o.help ? "help" : "status");
+  // 도움말 요청이 **모든 명령보다 세다**(#5028) — 아무것도 실행하지 않고 도움말만 낸다.
+  const helpReq = helpRequest(argv);
+  const cmd = helpReq ? "help" : (o._[0] || (o.version ? "version" : "status"));
   if (!o.jsonEvents) return dispatch(cmd, o, argv);
   startEvents(cmd);
   // end 는 **모든 경로**에서 정확히 한 번 나가야 한다(앱이 그 한 줄로 성공·실패를 판정한다):
@@ -3152,12 +4216,19 @@ async function main() {
 }
 
 async function dispatch(cmd, o, argv) {
+  const bad = unknownFlags(cmd, o);
+  if (bad.length) {
+    say(red(`알 수 없는 옵션: ${bad.join(" ")} — 아무것도 실행하지 않았습니다.\n`));
+    say((await commandHelp(cmd)) || HELP);
+    process.exit(2);
+  }
   switch (cmd) {
     case "setup": return cmdSetup(o);
     case "login": { await cmdLogin(o); return; }
     case "logout": return cmdLogout();
     // onboarding — 온보딩 스킬을 이 PC 에서 바로 실행(설치 직후 제안·수동 재실행 공용). 나머지 인자=초기 프롬프트.
     case "onboarding": return cmdOnboarding(argv.slice(argv.indexOf("onboarding") + 1));
+    case "guide": return cmdGuide();
     case "install": { await cmdInstall(o); return; }
     case "update": case "upgrade": return cmdUpdate(o);
     case "uninstall": case "remove": return cmdUninstall(o);
@@ -3169,6 +4240,11 @@ async function dispatch(cmd, o, argv) {
     case "run": return cmdRun(argv.slice(argv.indexOf("run") + 1));
     // mode — 디폴트 실행 모드(normal|readonly|incognito) 조회/설정(#1007+). lively run 이 이걸 읽는다.
     case "mode": return cmdMode(argv.slice(argv.indexOf("mode") + 1));
+    case "scope": return cmdScope(argv.slice(argv.indexOf("scope") + 1));
+    case "work-root": return cmdWorkRoot(argv.slice(argv.indexOf("work-root") + 1));
+    case "off": return cmdOff(argv.slice(argv.indexOf("off") + 1));
+    case "on": return cmdOn(argv.slice(argv.indexOf("on") + 1));
+    case "readonly": return cmdReadonly(argv.slice(argv.indexOf("readonly") + 1));
     // workspace — 지금 어느 워크스페이스에 매여 있나 + 전환(#2215). 계정 하나가 여러 워크스페이스에 속한다.
     case "workspace": return cmdWorkspace(argv.slice(argv.indexOf("workspace") + 1));
     // delegate 도 나머지 인자 원형 보존(--ram 등 delegate 전용 옵션이 CLI 공통 파서에 안 먹히게).
@@ -3191,7 +4267,7 @@ async function dispatch(cmd, o, argv) {
     // file — 파일 주소(#4673): 세션 안 경로 ↔ 주소 · 서명 주소. 나머지 인자 원형 보존(빈칸 든 경로).
     case "file": return cmdFile(argv.slice(argv.indexOf("file") + 1));
     case "version": say(`lively ${CLI_VERSION}${readLively("kit-version") ? dim("  · 키트 " + readLively("kit-version")) : ""}`); return;
-    case "help": say(HELP); return;
+    case "help": return cmdHelp(helpRequest(argv)?.topic ?? null);
     default:
       say(red(`알 수 없는 명령: ${cmd}\n`));
       say(HELP);
@@ -3207,5 +4283,6 @@ const DIRECT_RUN = (() => {
 })();
 if (DIRECT_RUN) main().catch((e) => die(e?.message || String(e)));
 
-export { parse, detectHarnesses, verifyBundle, normGw, gatherStatus, registerClaudeMcp, backupUserMcp, winArg, winSpawnArgs, loginEscapeToken, REQUIRED_HOOKS, CLI_VERSION };
+export { CLI_CAPS, KNOWN_HARNESS_IDS };
+export { parse, helpRequest, commandHelp, detectHarnesses, verifyBundle, normGw, gatherStatus, registerClaudeMcp, backupUserMcp, winArg, winSpawnArgs, loginEscapeToken, REQUIRED_HOOKS, CLI_VERSION };
 export { MODES, extractMode, hasExplicitMode, modeEnv, defaultMode, syncDefaultMode }; // #1007+ 실행 모드(normal|readonly|incognito) — 테스트용

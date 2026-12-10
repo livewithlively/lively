@@ -6,11 +6,12 @@
 import type express from "express";
 import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import type { BearerVerifier } from "./bearer.js";
-import type { LivelyUser } from "../context.js";
+import { confinedToAppTools, type LivelyUser } from "../context.js";
 import { parseSessionCookie, userFromSession } from "./sessions.js";
 import { resourceIds } from "./resource-id.js";
 import { isAppServerToken, resolveAppServerPrincipal } from "../apps/app-server-auth.js";
 import { APP_IDENTITY_HEADER } from "../apps/app-identity.js";
+import { runWithAppReadScope } from "../apps/app-context.js";   // #5100 앱 맥락 범위 — 문을 지난 앱 토큰 요청은 그 앱의 읽기 범위를 물려받는다
 
 // ── 앱 서버 토큰(#4483) ─────────────────────────────────────────────────────────────────
 //  멤버 없는 앱 토큰은 **능력 REST 마운트(web.ts mwCap)에서만** 받는다 — 거기서 사람 신원(X-Lively-Identity)을 검증해 «그 구성원 ∩
@@ -26,28 +27,36 @@ export type AppPrincipalGateMode = "cap" | "mcp" | "deny";
  * (순수) 이 주체를 이 문에서 어떻게 하나(#4483 · #4891) — next(그대로) · resolve(사람 신원으로 바꾼다) · deny(403).
  *  · 앱 서버 토큰(멤버 없는 날 토큰): 능력 REST 에서만 resolve, 그 밖은 deny.
  *  · 앱 서버 급 주체(검증이 appServer 를 켠 토큰): 능력 REST · /mcp 는 next(앱 도구 게이트가 지킨다), 그 밖은 deny.
+ *  · 도구 상한이 실린 토큰(앱 AI 작업 — 매니페스트 ai.tools): 같다. 상한은 앱 도구 게이트(principal.appToolAllowed)에서만 지켜지므로
+ *    그 게이트를 안 타는 문(세션 · 파일 · 프로젝트 · 노드 길)에서 받으면 상한 밖의 일을 하게 된다.
  *  · 그 밖(사람 · 일반 앱 토큰 · 세션 쿠키): next.
  */
 export function appPrincipalGate(user: LivelyUser | undefined, mode: AppPrincipalGateMode): "next" | "resolve" | "deny" {
   if (isAppServerToken(user)) return mode === "cap" ? "resolve" : "deny";
-  if (user?.appServer === true) return mode === "deny" ? "deny" : "next";
+  if (confinedToAppTools(user)) return mode === "deny" ? "deny" : "next";
   return "next";
 }
+//  #5100 — 앱 토큰 요청은 여기서 그 앱의 읽기 범위 안으로 들어간다(v6/read-scope.ts). 능력 어댑터 밖의 맨 라우트(터미널 파일 · 프로젝트 ·
+//   자료 원본 /sources/:id/original 등)도 공개범위 술어를 지나면 범위가 걸린다 — 어댑터 셋만 감싸던 1차 판에선 새 길이 기본으로 열렸다(격리 리뷰 N1).
+//   next() 는 그 자리에서 다음 미들웨어 · 핸들러를 부르므로 그 뒤의 비동기 이어짐이 이 범위를 물려받는다. 앱 토큰이 아니면 그대로 부른다.
+const nextInAppScope = (user: LivelyUser | undefined, next: express.NextFunction): void => {
+  void runWithAppReadScope(user, () => { next(); return Promise.resolve(); });
+};
 function appServerGate(mode: AppPrincipalGateMode): (req: express.Request, res: express.Response, next: express.NextFunction) => void {
   return (req, res, next) => {
     const r = req as AuthedReq;
     const user = (r.auth as { extra?: unknown } | undefined)?.extra as LivelyUser | undefined;
     const verdict = appPrincipalGate(user, mode);
-    if (verdict === "next") { next(); return; }
+    if (verdict === "next") { nextInAppScope(user, next); return; }
     if (verdict === "deny") {
-      res.status(403).json({ error: user?.appServer === true
+      res.status(403).json({ error: confinedToAppTools(user)
         ? "앱 작업 토큰은 앱 도구(능력 API · MCP)에서만 씁니다"
         : "앱 서버 토큰은 앱 데이터·도구 API(/api/ui/…)에서 사람 신원과 함께만 씁니다" });
       return;
     }
     resolveAppServerPrincipal(user!, req.headers[APP_IDENTITY_HEADER]).then((p) => {
       (r.auth as { extra?: unknown }).extra = p;          // bearer 가 막 채운 자리 — 주체만 사람으로 바꾼다
-      next();
+      nextInAppScope(p, next);
     }, (e: { status?: number; message?: string }) => {
       //  401·403 은 판정 그대로, 그 밖(DB 오류 등)은 503 — 401 로 뭉개면 클라이언트가 토큰을 버리고 다시 받으려 한다.
       const st = e?.status === 403 ? 403 : e?.status === 401 ? 401 : 503;

@@ -26,8 +26,10 @@ import { loadEnterprise } from "../enterprise/load.js";
 import { connectors } from "./index.js";
 import { runClickupSync } from "./clickup/sync.js";
 import { CURSOR_EPSILON_MS, planCursorWrite } from "./sync-cursor.js";
-import { bindCollector, collectorClaimKey, collectorInstanceKey } from "./config.js";
+import { bindCollector, collectorClaimKey, collectorInstanceKey, setScopeOverride } from "./config.js";
+import { beginUnitRun, type UnitRun } from "./unit-run.js";
 import { logger } from "../log.js";
+import { installOrphanGuard, type OrphanGuard } from "./orphan-guard.js";
 
 const name = process.argv[2];
 const fullFlag = process.argv.includes("--full");
@@ -40,6 +42,9 @@ const collectorId = collectorArgIdx >= 0 ? Number(process.argv[collectorArgIdx +
 //  번호를 못 받으면(옛 부모·수동 실행) 자기기록을 건너뛴다 — 종전 동작 그대로.
 const runArgIdx = process.argv.indexOf("--run");
 const runRowId = runArgIdx >= 0 ? Number(process.argv[runArgIdx + 1]) : 0;
+// 부모(게이트웨이)를 잃었을 때의 뒷일(#5012) — 파이프 오류를 삼키고, 그 뒤 로그·끝 기록을 run 행에 직접 남긴다.
+//  부모가 살아 있는 동안은 아무것도 하지 않는다. 상세 orphan-guard.ts 머리말.
+let orphan: OrphanGuard | null = null;
 
 // 이름 검증은 **수집기 바인딩 뒤로** 미룬다(#1419 T2) — 커스텀 프리셋(http/rss/webhook)은 코드 레지스트리에
 //  없는 이름이라 여기서 거르면 범용 수집기가 영영 못 뜬다. 프리셋 카탈로그를 봐야 판정할 수 있고,
@@ -74,6 +79,8 @@ if (Number.isFinite(runRowId) && runRowId > 0) {
       .catch(() => { /* 비치명 — 다음 주기에 다시 */ });
   }, childHeartbeatMs(HEARTBEAT_STALE_MS));
   beat.unref();
+  const { LOG_CAP } = await import("./run-tracker.js");
+  orphan = installOrphanGuard({ runId: runRowId, write: (q, p) => itemsPool.query(q, p), logCap: LOG_CAP });
 }
 
 // ── 수집기 바인딩(#1419 T1) — **첫 설정 해소보다 먼저.** 이 뒤로 모든 resolveConnectorConfig 는 이 인스턴스의
@@ -128,6 +135,7 @@ if (name !== "clickup" && !activeConnector) {
 //  lossless_full_done)과 전진 조건(fetch 실패 집계·full 승격)이 generic 시간커서와 달라 훅으로 흡수하지 않았다.
 //  구현은 커넥터 모듈(clickup/sync.ts)에 있으므로 '커넥터 추가=모듈 1개'는 성립 — 여기 남은 건 이 진입 한 줄뿐이다.
 const failed = name === "clickup" ? await runClickupSync({ fullFlag }) : await runGenericSync(name, activeConnector);
+await orphan?.finish(failed ? 1 : 0);
 process.exit(failed ? 1 : 0);
 
 // ── generic 증분 — clickup 외 모든 커넥터(slack/discord/notion/…). 커넥터 SPI backfill({since}) 를 커서로 몰아 증분화. ──
@@ -162,6 +170,9 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   let ingested = 0;
   let mirrorFailures = 0; // 항목 단위 미러 실패 — 커서 동결(clickup 경로와 동일 불변식 #541)
   const flush = async () => { if (batch.length) { ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, claimKey }); batch = []; } };
+  // (#5999) 단위 관리 수집기 — 목록 · 담당 판정으로 이번 실행의 범위를 정한다(unit-run.ts). 그 밖의 수집기는 passes=null(종전 한 판).
+  //  목록 조회가 실패하면 여기서 던진다 → 실행 실패(자격이 끊긴 수집기가 «읽을 것 없음» 으로 조용히 성공하지 않게).
+  let unitRun: UnitRun | null = null;
   // #551 full 스윕 기준(이 시각 이전 last_synced_at = 이번 run 미관측). last_synced_at 은 DB now() 로 찍히므로
   //  기준 시각도 DB 시계로(노드↔DB 시계 스큐로 인한 오탐 아카이브 방지).
   //  #4059 — **마이크로초까지** 문자열로 받는다. JS Date 를 거치면 밀리초로 잘리는데, 비교 상대(DB 가 now() 로 찍은
@@ -170,17 +181,38 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS t`)).rows[0]?.t ?? new Date().toISOString());
 
   try {
-    for await (const item of conn.backfill(sinceOpt)) {
-      batch.push(item);
-      const t = item.updated_at ?? item.occurred_at;
-      const ms = t ? Date.parse(t) : NaN;
-      if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
-      if (batch.length >= 200) await flush();
+    if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag, cursorIso: incremental && typeof prevIso === "string" ? prevIso : null });
+    //  판 — 범위를 덮지 않는 수집기는 종전 그대로 한 판. 덮는 수집기는 «수집기의 읽은 위치부터» 판과 «새로 맡은 단위» 판.
+    //   새로 맡은 단위 판은 그 단위들의 읽은 위치부터 읽는다(없으면 처음부터 — 커넥터가 설정의 시작일을 하한으로 쓴다).
+    const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt }> = unitRun?.passes
+      ? unitRun.passes.map((p) => ({
+          overlay: p.overlay,
+          opt: p.kind === "cursor" ? sinceOpt : { ...(prepared ?? {}), ...(p.since ? { since: p.since } : {}) },
+        }))
+      : [{ overlay: null, opt: sinceOpt }];
+    if (unitRun?.passes && passes.length === 0) logger.info({ system, collectorId }, "맡은 단위가 없어 읽지 않는다 — 다른 인증이 모으고 있거나 보이는 것이 없다");
+    for (const pass of passes) {
+      if (pass.overlay) setScopeOverride(pass.overlay);
+      for await (const item of conn.backfill(pass.opt)) {
+        batch.push(item);
+        const t = item.updated_at ?? item.occurred_at;
+        const ms = t ? Date.parse(t) : NaN;
+        if (Number.isFinite(ms) && ms > maxMs) maxMs = ms;
+        if (batch.length >= 200) await flush();
+      }
+      await flush();
     }
-    await flush();
     await flushProjectEmbeds(itemsPool).catch(() => {}); // #624 이름/설명 바뀐 미러 프로젝트만 재임베딩(배치 후·best-effort)
   } catch (err) {
-    logger.error({ err: (err as Error)?.message ?? String(err), system }, "generic 싱크 실패 — 커서 동결(다음 run 재수집)");
+    await unitRun?.finish(false, runStartIso).catch(() => {});
+    //  실패 전에 받은 것은 적재한다 — 커넥터가 «멀쩡한 부분은 다 주고 끝에 실패를 알리는» 경우(Zotero: 라이브러리 하나만 막힘)
+    //   마지막 묶음(<200건)이 버려지면, 그 실패가 이어지는 동안 멀쩡한 쪽도 영영 덜 들어온다. 적재는 멱등이고 커서는 그대로 묶인다.
+    await flush().catch(() => {});
+    //  fetch 실패는 message 가 «fetch failed» 한 줄뿐이고 원인(어느 호스트·DNS·연결시간초과·리셋)은 cause 에만 있다.
+    //   cause 를 버리면 간헐 실패를 크론 알림으로 받고도 «무엇이 끊겼나» 를 가를 수 없다(2026-11-07 운영 사례: Drive 수집기 실패 로그가 «fetch failed» 한 줄뿐이었다).
+    const errText = describeErr(err);
+    logger.error({ err: errText, system }, "generic 싱크 실패 — 커서 동결(다음 run 재수집)");
+    orphan?.note(JSON.stringify({ level: 50, err: errText, system, msg: "generic 싱크 실패 — 커서 동결(다음 run 재수집)" }));
     return true;
   }
 
@@ -191,12 +223,31 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
 
   // 커서 전진 판정(sync-cursor.ts) — 훅 동결 · 미러 실패 · 무진전 · 재시도 목록 변경을 한 곳에서 해소.
   const plan = planCursorWrite({ prevIso, prevMs, maxMs, mirrorFailures, prevRetry, post });
-  if (plan.freeze) return true; // 훅이 요구한 동결 — 커서 미기록 + run 실패(적재분은 멱등 보존)
+  if (plan.freeze) { await unitRun?.finish(false, runStartIso).catch(() => {}); return true; } // 훅이 요구한 동결 — 커서 미기록 + run 실패(적재분은 멱등 보존)
   if (plan.write) await setConnectorState(system, instance, plan.write);
-  logger.info({
+  // (#5999) 맡은 단위에 «여기까지 읽었다» — 적재 실패가 있었으면 적지 않는다(커서도 동결된다 — 다음 실행이 같은 구간을 다시 읽는다).
+  await unitRun?.finish(mirrorFailures === 0, runStartIso).catch(() => {});
+  const summary = {
     system, mode: incremental ? "incremental" : "full",
     ingested, mirrorFailures, cursorIso: plan.advance ? new Date(maxMs).toISOString() : (typeof prevIso === "string" ? prevIso : null),
     cursorAdvanced: plan.advance, retryPending: post?.retryIds?.length ?? 0,
-  }, "generic 싱크 완료");
+  };
+  logger.info(summary, "generic 싱크 완료");
+  orphan?.note(JSON.stringify({ level: 30, ...summary, msg: "generic 싱크 완료" })); // 부모를 잃었으면 pino 줄은 사라진다 — 요약은 여기로
   return mirrorFailures > 0;
+}
+
+/** 오류 문장 + 원인 사슬(cause) 한 단계 — undici 의 «fetch failed» 는 원인을 cause 에만 담는다. */
+function describeErr(err: unknown): string {
+  const e = err as (Error & { cause?: unknown }) | undefined;
+  const base = e?.message ?? String(err);
+  const c = e?.cause;
+  const fresh = (x: unknown): x is string => typeof x === "string" && x.length > 0 && !base.includes(x);
+  if (fresh(c)) return `${base} (cause: ${c})`;
+  if (!c || typeof c !== "object") return base;
+  const { code, message } = c as { code?: unknown; message?: unknown };
+  //  Node 네트워크 오류는 message 에 code 가 이미 든다(getaddrinfo ENOTFOUND host) — 겹치면 code 를 뺀다.
+  const msg = fresh(message) ? message : "";
+  const detail = [fresh(code) && !msg.includes(code) ? code : "", msg].filter(Boolean).join(" ");
+  return detail ? `${base} (cause: ${detail})` : base;
 }

@@ -16,7 +16,8 @@ import type { LivelyUser } from "../context.js";
 import {
   TMUX_BIN, PANE_LOCALE, HARNESSES, resolveRootPath, resolveProfileConfigDir, profileConfigDir, sessionPrefix, ensureMemberOsUser,
 } from "../terminal/terminal-sessions.js";
-import { wrapAsMember, isolationInfraReady, memberExecConfigured, fileOpsAtMemberBoundary } from "../terminal/terminal-isolation.js";
+import { wrapAsMember, isolationInfraReady, memberExecConfigured, fileOpsAtMemberBoundary, SCOPE_WITHOUT_CAPS } from "../terminal/terminal-isolation.js";
+import { sessionMaxFileEnvArgs } from "../terminal/session-file-limit.js";
 import { ensureProfileKitWired } from "../terminal/profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
 import { memberRm, memberWriteFile, memberWriteSecretFile, memberNodeJson } from "../terminal/terminal-member-fs.js";   // 저장소 분리 배포의 작업 폴더 op(아래 TaskFs)
 import { LEASE_ENV_NAME, redactTaskError, taskSecretValues } from "./task-secrets.js";   // #4422 — 리스 값은 명령줄·오류 문장에 안 싣는다
@@ -128,6 +129,9 @@ export interface RunTaskInput {
   //  ⚠ 노드엔 DB 가 없으므로 여기서 조회하지 않는다 — **보낸 쪽(게이트웨이)이 안다.** 없으면 안 싣는다(구 게이트웨이 무회귀).
   gatewayUrl?: string | null;
   tenantSlug?: string | null;
+  // 저장소 정책 session_max_file_gb · session_disk_freeze_enabled — 노드엔 DB 가 없어 보내는 쪽이 싣는다.
+  maxFileGb?: number;
+  freezableScope?: boolean;
 }
 
 //  주소 모양 — `src/gateway-url.ts` 의 SAFE_GATEWAY_URL 과 같은 자. 그 모듈은 DB 를 끌어와 노드 번들에 못 들인다.
@@ -267,6 +271,13 @@ export const HEADLESS: Record<string, HeadlessSpec> = {
     run: (bin, f, p, bypass) => `[ -s "${p}" ] && ${bin} --prompt-file "${p}" ${f} --output-format streaming-messages-json${bypass}`,
     bypassFlag: "--always-approve",
     extract: (j) => lastMatch(j, (ev) => (ev.type === "result" ? (typeof ev.result === "string" ? ev.result : JSON.stringify(ev)) : null)),
+  },
+  cursor: {
+    // Cursor 공식 print 모드는 stdin 프롬프트와 stream-json 결과를 지원한다.
+    // --force 는 배치에 사람 승인자가 없을 때만 호출자가 요청한 경우 붙인다.
+    run: (bin, f, p, bypass) => `[ -s "${p}" ] && ${bin} -p --output-format stream-json --trust${bypass} ${f} < "${p}"`,
+    bypassFlag: "--force",
+    extract: (j) => lastMatch(j, (ev) => (ev.type === "result" && typeof ev.result === "string" ? ev.result : null)),
   },
 };
 // argv 로 프롬프트를 넘기는 하네스의 상한 — 실측 상한(131,072B)에서 인자·환경 몫을 빼고 여유를 둔다.
@@ -605,6 +616,7 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   args.push("-e", `LIVELY_SESSION_ID=${id}`);
   // #4012 T5 — 이 판이 붙을 게이트웨이·워크스페이스. 안 실으면 판이 `~/.lively/gateway-url` 을 읽어 남의 워크스페이스에 붙는다.
   args.push(...taskGatewayEnvArgs(input.gatewayUrl, input.tenantSlug));
+  args.push(...sessionMaxFileEnvArgs(input.maxFileGb));
   // 자격 리스(§8-3) — setup-token 등. 리스가 없으면 노드 로컬 프로필/자격 폴백(중앙=box_ 홈, 멤버 PC=본인 ~/.claude).
   //  ★ 값은 **명령줄에 싣지 않는다**(#4422). 종전엔 `-e K=V` 로 펼쳤고, 그래서 ① 판 생성이 실패하면 execFile 오류 문장
   //   ("Command failed: <argv 전체>")에 토큰이 통째로 실려 last_assign·위탁 응답·게이트웨이 로그로 샜다(2026-09-22 윈도우 노드
@@ -617,7 +629,7 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   const spawnNonce = crypto.randomBytes(8).toString("hex");
   const script = taskScript(harness.key, harness.bin, flags, taskDir, { bypassPermissions: input.bypassPermissions, leaseEnv: lease.map(([k]) => k), spawnNonce });
   if (osUser) {
-    args.push(...wrapAsMember(osUser, ["sh", "-lc", script], workspace));
+    args.push(...wrapAsMember(osUser, ["sh", "-lc", script], workspace, input.freezableScope ? SCOPE_WITHOUT_CAPS : undefined));
   } else {
     // #1014: 격리 인프라가 준비된 중앙(멀티유저) 박스에서는 비격리 폴백이 공유 $HOME/.claude.json(=설치 때 구워진
     //  남의 lively 토큰)을 읽지 못하게 — 항상 이 멤버 전용 dir 로 격리(공유 폴백 폐기).

@@ -26,6 +26,7 @@ import { putIntoSession } from './sess-input.js';   // #4594 멈춘 세션에 �
 //   앱 화면 묶음이 커지고, 창이 없는 곳에서 이 모듈을 실으면 그 묶음이 터진다(scripts/session-app-pane.test.mjs 가 잡았다).
 //   대신 셸이 듣는 같은 오리진 신호(OMNI_MSG, 가벼운 lib/omni-chord.ts 에 한 벌)를 이 창에 보낸다 — 셸의 bindOmniKey 가 받아 연다.
 import { OMNI_MSG } from '../lib/omni-chord.js';
+import { faceFor, loadPeopleAvatars, onPeopleChanged, peopleFaces } from '../lib/avatar.js';   // #5918 앱에 주는 얼굴 = 워크스페이스 얼굴(lively.people)
 let lastOmniAsk = 0;   // 앱이 보낸 «통합검색 열기» 의 마지막 때(1초에 한 번)
 
 /**
@@ -162,6 +163,26 @@ export function pushAppState(appId: string, state: Record<string, unknown>): num
   liveFrames.get(appId)?.forEach((f) => { if (f.root.isConnected) { f.notify('ui/notifications/state', { state }); n++; } });
   return n;
 }
+/**
+ * #5918 얼굴 명부가 새로 읽혔다(누군가 프로필을 고쳤다 — live-sync 의 people 사건) — lively.onPeopleChange 를 건 앱 화면에 새 명부를 민다.
+ *  앱마다 따로 색 목록을 두지 않고 이 값으로만 그리면, 프로필을 고친 순간 모든 앱의 얼굴이 워크스페이스와 함께 바뀐다(원준 2026-12-04).
+ */
+export function pushPeople(): Promise<number> {
+  const frames: AppUiFrame[] = [];
+  liveFrames.forEach((set) => set.forEach((f) => { if (f.root.isConnected && f.subscribed('people')) frames.push(f); }));
+  if (!frames.length) return Promise.resolve(0);
+  return peopleFaces().then((people) => { for (const f of frames) f.notify('ui/notifications/people', { people }); return frames.length; });
+}
+onPeopleChanged(() => { void pushPeople(); });
+/** 검토 막대가 따라가는 프레임(only)이 탐침 없이 떠 있으면 그것만 다시 띄운다(점검 3-1 · markReviewProbe(…, true) 뒤).
+ *  검토하지 않는 동안(막대를 닫고 앱빌더로 돌아온 사이) 새 판이 와 다시 띄운 프레임은 탐침이 빠져 있다 — 그 화면을 그대로 쓰면
+ *  「선택」 이 아무 답도 못 받아 위치 없는 핀만 꽂혔다. 표시(data-probe)는 띄울 때마다(reload 포함) 그때의 검토 상태로 다시 적는다. */
+export function ensureReviewProbe(appId: string, only: Element): number {
+  //  막대가 따라가는 그 프레임만 — 같은 앱의 다른 화면(다른 탭 · 곁칸)을 다시 띄우면 거기 쓰던 상태를 잃는다(격리 리뷰 #1585).
+  let n = 0;
+  liveFrames.get(appId)?.forEach((f) => { if (f.root === only && f.root.isConnected && f.root.getAttribute('data-probe') !== '1') { f.reload(); n++; } });
+  return n;
+}
 export function reloadAppFrames(appId: string): number {
   let n = 0;
   liveFrames.get(appId)?.forEach((f) => { if (f.root.isConnected && !f.root.closest('.pn-sessapp')) { f.reload(); n++; } });
@@ -194,7 +215,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
   const docFor = (d: AppUiData): string => wrapAppHtml(d.html, d.csp, [opts?.extraScript || '', reviewProbe.has(appId) ? PROBE_JS : ''].filter(Boolean).join('\n') || undefined);
   let doc = first ? docFor(first) : '';
   const srcdocFrame = (d: string): HTMLIFrameElement => el('iframe', {
-    class: 'v2-appui-frame', title: opts?.title || meta.title || appId, 'data-app-id': appId, ...(reviewProbe.has(appId) ? { 'data-probe': '1' } : {}),
+    class: 'v2-appui-frame', title: opts?.title || meta.title || appId, 'data-app-id': appId, ...(wantProbe() ? { 'data-probe': '1' } : {}),
     sandbox: frameSandbox('srcdoc'),   // ⚠ allow-same-origin 없음 = 불투명 오리진(부모 토큰·스토리지 격리). 폼 · 대화창 · 내려받기만(#4482), 팝업 · top 이동 불허.
     srcdoc: d,
   }) as HTMLIFrameElement;
@@ -259,7 +280,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
         appOrigin = null; frame = next; topics.clear(); opts?.onTyping?.(false);
         old.replaceWith(next);
       } catch (e: any) {
-        toast('앱 화면을 열지 못했어요 — ' + (e && e.message ? e.message : e), true);
+        toast('앱 화면을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
       } finally { switching = null; }
     })();
     return switching;
@@ -318,7 +339,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     if (msg.method === 'ui/initialize') {
       relaunches = 0;   // 앱 문서가 제대로 떴다 — 다음에 쿠키가 만료돼 로그인 신호가 오면 다시 한 번 새 코드로 띄울 수 있다
       greeted = true; clearHello();   // 인사 감시 끝 — 이 문서는 살아 있다
-      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { host: 'lively', app: appId, instance: opts?.instanceId ?? null, state: opts?.state ?? null, page: meta.page_key ?? null, session: opts?.sessionId ?? null, capabilities: { tools: true, menu: !!opts?.onMenu, chrome: !!opts?.onChrome, expand: !!opts?.onExpand, files_all: !!opts?.sessionId, chat: !!opts?.sessionId, me: true, grant: true, standalone: false } } });
+      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { host: 'lively', app: appId, instance: opts?.instanceId ?? null, state: opts?.state ?? null, page: meta.page_key ?? null, session: opts?.sessionId ?? null, capabilities: { tools: true, menu: !!opts?.onMenu, chrome: !!opts?.onChrome, expand: !!opts?.onExpand, files_all: !!opts?.sessionId, chat: !!opts?.sessionId, me: true, people: true, grant: true, standalone: false } } });
       opts?.onChrome?.({ head: true, init: true });   // 새 문서 — 머리줄을 접어 달라는 말은 이 문서가 다시 해야 한다
       opts?.onTyping?.(false);                        // 새 문서엔 초점 든 글 상자가 없다(옛 문서가 쓰던 중이었어도)
       //  새 문서(처음 · 다시 불러옴)는 가려진 폭을 모른다 — 인사 뒤에 한 번 알린다(가리는 것이 없으면 보내지 않는다).
@@ -365,7 +386,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
             //  멈춘 세션 — 서버가 표식을 붙인 글(draft_text)을 그 세션 화면의 입력칸에 넣어 둔다(sess-input 잎 모듈 — 화면이 떠 있어야 넣힌다).
             const draft = String(e.body.draft_text || text);
             const put = putIntoSession([sid], draft);
-            toast(put ? '세션이 멈춰 있어 입력칸에 넣어 두었어요 — 보내면 세션이 깨어납니다.' : '세션이 멈춰 있어요 — 세션 화면을 열고 다시 보내 주세요.');
+            toast(put ? '세션이 멈춰 있어 입력칸에 넣어 두었어요. 보내면 세션이 깨어나요.' : '세션이 멈춰 있어요. 세션 화면을 열고 다시 보내 주세요.');
             reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { sent: false, session: sid, draft: put } });
             return;
           }
@@ -439,12 +460,19 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
       // #4482 — 보는 사람 · 워크스페이스 · 이 앱 · 붙은 세션(lively.me). 앱 주소의 /_lively/me 와 같은 꼴 — srcdoc 길에는 같은 주소 API 가 없어
       //  호스트가 답한다. 세션은 이 프레임을 띄운 쪽이 안다(앱 주소의 /_lively/me 는 쿠키가 여러 프레임에 같아 세션을 모른다).
       const me = (state.me || {}) as { userId?: string; email?: string; display_name?: string; workspace_registry?: { current?: string } };
-      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: {
-        member: { id: me.userId || '', name: me.display_name || me.userId || '', email: me.email || null },
+      //  #5918 face — 이 사람의 워크스페이스 얼굴(사진 · 글자 · 색). 명부를 읽은 뒤에 답한다(안 읽고 주면 프로필 글자 · 색이 빠진 얼굴이 간다).
+      void loadPeopleAvatars().then(() => reply({ jsonrpc: '2.0', id: msg.id ?? null, result: {
+        member: { id: me.userId || '', name: me.display_name || me.userId || '', email: me.email || null, face: faceFor(me.userId || '', me.display_name) },
         workspace: { slug: me.workspace_registry?.current || null },
         app: { id: appId, variant: appVariant },
         session: opts?.sessionId ?? null,
-      } });
+      } }));
+    } else if (msg.method === 'ui/people') {
+      // #5918 워크스페이스의 얼굴 명부(lively.people) — [{ id, name, image, char, color, kind? }]. 워크스페이스가 그리는 얼굴과 같은 값이다.
+      //  도구 선언 · 동의 없이 쓴다(lively.me 와 같다 — 이 사람이 라이블리 화면에서 이미 보는 명부다).
+      void peopleFaces()
+        .then((people) => reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { people } }))
+        .catch((e: any) => reply({ jsonrpc: '2.0', id: msg.id ?? null, error: rpcFailure(e, -32000) }));
     } else if (msg.method === 'ui/grant') {
       // #4482 — 앱이 동의를 청한다(lively.requestConsent — 앱이 /_lively/* 를 fetch 로 직접 부르다 403 consent_required 를 받았을 때).
       //  사람이 누른 동작 안에서만 창을 띄운다(앱 혼자 창을 거듭 띄워 사람을 괴롭히지 못하게 — chat/send 와 같은 판정).
@@ -460,7 +488,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
       try { const u = new URL(raw); ok = u.protocol === 'https:' || u.protocol === 'http:'; } catch { ok = false; }
       if (!ok) { reply({ jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32602, message: 'http(s) 주소가 아닙니다' } }); return; }
       const w = window.open(raw, '_blank', 'noopener');
-      if (!w) toast('새 탭이 팝업 차단으로 막혔어요 — 주소창 옆의 차단 아이콘에서 허용해 주세요.', true);
+      if (!w) toast('새 탭이 팝업 차단으로 막혔어요. 주소창 옆의 차단 아이콘에서 허용해 주세요.', true);
       reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { opened: !!w } });
     }
     // 그 밖(ui/message 등)은 v1 에선 무시.
@@ -477,6 +505,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     //  탐침은 다시 띄울 때의 검토 상태로 다시 정한다(markReviewProbe 뒤 reloadAppFrames 가 부른다). 앱 주소면 새 코드로 다시 연다.
     reload: () => {
       topics.clear(); opts?.onTyping?.(false);
+      if (wantProbe()) frame.setAttribute('data-probe', '1'); else frame.removeAttribute('data-probe');   // 이번에 띄우는 문서에 탐침이 드나(ensureReviewProbe 가 읽는다)
       if (appOrigin) { relaunch(); return; }
       const d = data as AppUiData | null;   // srcdoc 으로 떠 있으면 이미 읽어 두었다(loadData)
       if (d) doc = docFor(d);
@@ -539,7 +568,7 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
           el('span', { class: 'v2-appui-badge', text: '앱 UI' }),
           el('span', { class: 'v2-appui-spacer' }),
           //  #4482 맨 앱 주소를 새 탭으로(라이블리 밖 · 폰 홈 화면) — 앱 주소가 켜진 워크스페이스에서만.
-          ...(f.addressUrl() ? [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: '앱 주소를 새 탭에서 엽니다 — 라이블리 밖에서도 표 · 설정 · 앱 폴더가 그대로 돕니다',
+          ...(f.addressUrl() ? [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: '앱 주소를 새 탭에서 열어요. 라이블리 밖에서도 표, 설정, 앱 폴더가 그대로 돌아요.',
             onclick: () => { const u = f.addressUrl(); if (u) window.open(u, '_blank', 'noopener'); } }, el('span', { text: '새 탭에서 열기' }))] : []),
           //  «(Esc)» 안내는 걷었다(2026-10-16 상민님) — 앱 화면을 한 번 누르면 Esc 는 앱 문서로 가서 셸이 못 받는다. 키(uiKey)는 셸에 초점이
           //   있을 때만 먹으니 남기되 늘 되는 것처럼 적지 않는다.
@@ -554,7 +583,7 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
     (uiEl as HTMLElement).focus({ preventScroll: true });
     return true;
   } catch (e: any) {
-    toast('앱 UI 를 열지 못했어요 — ' + (e && e.message ? e.message : e), true);
+    toast('앱 화면을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
     return false;
   }
 }

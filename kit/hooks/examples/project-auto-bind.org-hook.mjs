@@ -1,5 +1,6 @@
 // org_hook(event=UserPromptSubmit, harness=all) — 미연결 실행 세션의 첫 실질 지시로 프로젝트를 만들고 DB에 붙인다.
 // cwd의 project.json은 보지 않는다. 관리형 세션은 LIVELY_SESSION_ID, 외부 Codex는 훅 stdin session_id가 신원이다.
+// `lively run <프로젝트#>` 로 연 세션(LIVELY_RUN_PROJECT)은 새로 만들지 않고 그 프로젝트에 붙인다.
 // 어떤 실패든 무출력 exit 0. 생성 후 바인딩 실패 시 방금 만든 프로젝트만 휴지통으로 보내고 다음 턴에 재시도한다.
 import fs from "node:fs";
 import path from "node:path";
@@ -67,6 +68,31 @@ export function titleFrom(prompt) {
   return title.length > MAX_TITLE ? title.slice(0, MAX_TITLE - 1).trimEnd() + "…" : title;
 }
 
+// `lively run <프로젝트#>` 가 하네스에 실어 준 프로젝트 번호(work.mjs 의 LIVELY_RUN_PROJECT). 없거나 잡값이면 0.
+//  사람이 «이 프로젝트에서 열겠다» 고 **명령으로 고른 값**이다 — cwd 의 표식(.lively/project.json)을 다시 읽는 것이 아니다
+//  (표식은 폴더에 남아 다른 세션까지 끌고 가지만, 이 값은 그 명령이 띄운 프로세스에만 실린다).
+export function runProjectId(env = process.env) {
+  const raw = String(env.LIVELY_RUN_PROJECT || "").trim();
+  return /^[1-9]\d{0,11}$/.test(raw) ? Number(raw) : 0;
+}
+
+// request 와 같되 HTTP 상태까지 돌려준다 — { ok, status(0 = 못 닿음·시간 초과), json }.
+async function requestStatus(base, token, executionId, url, method, body) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), FETCH_MS);
+  try {
+    const res = await fetch(base + url, {
+      method, signal: ctl.signal,
+      headers: {
+        authorization: "Bearer " + token, "x-lively-session": executionId, "content-type": "application/json",
+        ...(String(process.env.LVLY_TENANT_SLUG || "").trim() ? { "x-lively-workspace": String(process.env.LVLY_TENANT_SLUG).trim() } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    let json = null; try { json = await res.json(); } catch { /* 본문 없음 */ }
+    return { ok: res.ok, status: res.status, json };
+  } catch { return { ok: false, status: 0, json: null }; } finally { clearTimeout(t); }
+}
+
 async function request(base, token, executionId, url, method = "GET", body) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), FETCH_MS);
   try {
@@ -110,7 +136,10 @@ async function request(base, token, executionId, url, method = "GET", body) {
   //  주고받는 세션은 **영영 프로젝트가 안 생겼다**(플래그를 안 쓰고 미루므로 다음 프롬프트에 다시 보지만, 계속
   //  짧으면 계속 미뤄진다). 귀속은 기본값이어야 한다 — 짧은 제목은 정련(project-bind-nudge)이 고친다.
   //  슬래시·뱅·하네스 주입물만 미룬다(사람의 지시가 아니다 — 플래그를 소모하지 않으므로 다음 프롬프트에 다시 본다).
-  if (!prompt || prompt.startsWith("/") || prompt.startsWith("!") || prompt.startsWith("<")) return;
+  const createOk = !!prompt && !(prompt.startsWith("/") || prompt.startsWith("!") || prompt.startsWith("<"));
+  // `lively run <프로젝트#>` 로 연 세션은 붙일 프로젝트가 이미 정해져 있다 — 제목 재료(사람의 지시)를 기다릴 까닭이 없다.
+  const runPid = runProjectId(process.env);
+  if (!createOk && !runPid) return;
 
   const HOME = process.env.LIVELY_HOME || os.homedir();
   const readLocal = (rel) => { try { return fs.readFileSync(path.join(HOME, ".lively", rel), "utf8").trim() || null; } catch { return null; } };
@@ -121,6 +150,28 @@ async function request(base, token, executionId, url, method = "GET", body) {
 
   const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context?knownRevision=-1`);
   if (!current || (current.found && Number(current.project_id) > 0)) return;
+
+  // ── `lively run <프로젝트#>` 로 연 세션 — 새로 만들지 않고 **그 프로젝트에 붙인다** ──────────────────
+  //  종전엔 이 훅이 DB 소속만 봐서, `lively run 123` 으로 연 로컬 세션(소속 행이 아직 없다)의 첫 지시에 임시 프로젝트를
+  //  새로 만들어 붙였다 — 사람은 123 에서 연다고 했는데 세션은 딴 프로젝트에 서고, 매번 세션을 옮기고 임시 프로젝트를 지워야 했다.
+  //  · 소속 행이 **한 번도 없던** 세션만(found:false). 사람이 일부러 뗀 세션(found:true · 프로젝트 없음)을 다시 끌어오지 않는다.
+  //  · 서버가 거절하면(403 공개범위 밖 · 404 없는 프로젝트 등) 표식을 남기고 종전 경로(새 프로젝트)로 간다 — 같은 거절을 매 턴 되풀이하지 않는다.
+  //  · 못 닿았으면(시간 초과 · 5xx) 이번 턴은 아무것도 하지 않는다 — 다음 프롬프트에 다시 붙여 본다(임시 프로젝트를 만들지 않는다).
+  if (runPid && !current.found) {
+    const refused = path.join(FLAG_DIR, `${executionId}.runbind-refused`);
+    if (!fs.existsSync(refused)) {
+      const r = await requestStatus(base, token, executionId, `/api/ui/terminal/sessions/${encodeURIComponent(executionId)}/project`, "POST", { projectId: runPid });
+      if (r.ok && r.json?.ok) {
+        process.stdout.write(
+          `[라이블리] 이 세션은 \`lively run ${runPid}\` 로 열려 **프로젝트 #${runPid}** 에 붙였습니다 — ` +
+          `여기서 남기는 지식·작업기록이 #${runPid} 에 귀속됩니다. 새 프로젝트를 만들지 마세요.\n`);
+        return;
+      }
+      if (!(r.status >= 400 && r.status < 500)) return;
+      try { fs.mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 }); fs.writeFileSync(refused, String(r.status)); } catch { /* 못 남기면 다음 턴에 한 번 더 물을 뿐이다 */ }
+    }
+  }
+  if (!createOk) return;
 
   // revision별 single-flight. 예전 성공 플래그가 detach 뒤의 새 미연결 epoch까지 영구 차단하면 안 된다.
   const revision = Number.isSafeInteger(Number(current.revision)) && Number(current.revision) >= 0 ? Number(current.revision) : 0;

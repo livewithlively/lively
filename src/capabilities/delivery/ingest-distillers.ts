@@ -1,25 +1,30 @@
 // delivery ▸ ingest-distillers — 인입 허용선 정책(#638/#783) + 자료 증류기(#1289).
+import { getWritingFormat } from "../../org/store/runtime-config.js";
 import type { Capability } from "../types.js";
 import { canManageWorkspace } from "../principal.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
 import {
-  listIngestPolicies, upsertIngestPolicy, removeIngestPolicy, ingestObservability, upsertDistiller, removeDistiller,
+  listIngestPolicies, upsertIngestPolicy, removeIngestPolicy, ingestObservability, saveDistiller, removeDistiller,
   type DistillerUpsertInput
 } from "../../org/store.js"; // #1289 자료 증류기 CRUD
 // #1289 자료 증류기 — 스코프(배타 배정)·커버리지·프롬프트 조립. CRUD 는 store, 이건 읽기·판정 계층.
 import {
-  listDistillers, getDistiller, listDistillerInbox, countDistillerBacklog, distillerCoverage, listSourceChannels, buildDistillerPrompt,
+  listDistillers, getDistiller, listDistillerInbox, countDistillerBacklog, listSourceChannels, buildDistillerPrompt,
   distillerSectionViews, measureFilterImpact, mergeDraftDistiller,
-  describeScope, clearDistillerSeen, countDistillerSeen, prefilterCurve, prefilterThresholds, DEFAULT_DECISIVE_KEYWORDS, tuneDistiller
+  describeScope, clearDistillerSeen, countDistillerSeen, prefilterCurve, prefilterThresholds, DEFAULT_DECISIVE_KEYWORDS, tuneDistiller,
+  requeueDistillerSeen, requeueInputFromRest, REQUEUE_MAX_TASKS
 } from "../../org/distill/distiller.js";
 import { actorOf, restRead, restWork } from "./shared.js";
 import { ensureLocalFilesDistiller, LOCAL_DISTILLER_KEY } from "../../org/distill/local-preset.js";
 // #4194 — 증류기의 두 번째 레인(카테고리 붙이기). 목록만 여기서 함께 준다 — 쓰기는 org_distiller_category_*(delivery/classifiers.ts).
 import { assertLaneFields } from "../../org/distill/lanes.js";
-import { listClassifiers, getClassifier, classifierCoverage } from "../../org/store/classifiers.js";
+import { derivedEnforced } from "../../v6/derived-visibility.js";
+import { listClassifiers, getClassifier } from "../../org/store/classifiers.js";
+import { cachedCoverage } from "../../org/distill/coverage-cache.js";   // #5147 커버리지 짧은 캐시
 import { ensureFigmaCommentsDistiller, FIGMA_DISTILLER_KEY } from "../../org/distill/figma-preset.js";   // #1881 L3
+import { ensureZoteroPapersDistiller, ZOTERO_DISTILLER_KEY } from "../../org/distill/zotero-preset.js";
 
 /**
  * 자료 레인 op 에 **카테고리 붙이기 레인을 가리키는** id·key 가 왔나(#4194 적대검증) — 왔으면 이유와 맞는 도구를 대며 막는다.
@@ -140,24 +145,25 @@ export const ingestDistillersCapabilities: Capability[] = [
     "각 항목의 input 이 종류(source|knowledge). 두 종류는 저장소가 따로라 id·key 공간이 겹친다(예: 둘 다 default) — 자료 레인은 org_distiller_upsert·remove·preview 로, 카테고리 붙이기 레인은 org_distiller_category_upsert·remove·preview 로 다룬다(섞어 부르면 400·404). " +
     "coverage = 자료 레인 커버리지(레인별 잔량 · 어느 레인에도 안 걸리는 자료와 그 채널) + coverage.knowledge(미분류 지식 수 · 켜진 레인 어디에도 안 걸리는 수 · 레인별 잔량). " +
     "배정은 종류마다 priority 내림차순 — 한 자료·지식은 가장 앞선 레인 하나에만 간다. 켜진 자료 레인이 없으면 전 자료 공통 기본 증류, 켜진 카테고리 붙이기 레인이 없으면 미분류 지식 전부를 기본 기준 하나로 본다. " +
+    "켜진 자료 레인이 있어도 coverage.uncovered(맡은 레인이 없는 자료)는 버려지지 않는다 — 레인을 지정하지 않은 증류 잡이 돌 때 기본 기준으로 함께 나간다(cron_run_plan 으로 미리 본다). " +
     "이미 붙은 카테고리가 틀린 것(재분류)은 증류기가 아니라 점검(관리기 «분류 어긋남 보정»)이 한다.",
     [{ method: "GET", paths: ["/api/ui/org/distillers"], parse: () => ({}) }],
     async () => {
-      const [distillers, cov] = await Promise.all([listDistillers(), distillerCoverage()]);
+      //  #5147 — 커버리지(잔량·사각지대)는 짧은 캐시에서 온다(coverage-cache.ts: 30초 안이면 그대로, 10분 안이면 옛 값 + 뒤에서 다시 셈).
+      //   레인 목록은 매번 새로 읽는다 — 켜고 끈 결과는 곧바로 보여야 한다. 넷을 함께 기다린다(종전엔 카테고리 붙이기 쪽이 뒤에 줄을 섰다).
       //  ⚠ 카테고리 붙이기 쪽 실패가 자료 레인 목록까지 500 으로 만들지 않게 가둔다(#4194 적대검증) — 이 GET 은
       //   컨트롤플레인의 memory 스코프 프로브이기도 해서(provisioner), 500 이면 멀쩡한 테넌트에 bootstrap 을 다시 돌린다.
       //   못 읽었으면 null — 빈 배열([])과 구분해야 화면이 «레인 없음» 이라고 거짓말하지 않는다.
-      let knowledge_lanes: unknown[] | null = null;
-      let knowledge: Record<string, unknown> | null = null;
-      try {
-        const [lanes, kcov] = await Promise.all([listClassifiers(), classifierCoverage()]);
-        knowledge_lanes = lanes.map((c) => ({ ...c, input: "knowledge" }));
-        knowledge = { total_unclassified: kcov.total_unclassified, uncovered: kcov.uncovered, lanes: kcov.classifiers };
-      } catch { /* null 로 둔다 — 자료 레인 목록은 그대로 준다 */ }
+      const [distillers, cov, lanes] = await Promise.all([
+        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null),
+      ]);
+      const kcov = cov.knowledge;
+      const knowledge_lanes = lanes && kcov ? lanes.map((c) => ({ ...c, input: "knowledge" })) : null;
+      const knowledge = lanes && kcov ? { total_unclassified: kcov.total_unclassified, uncovered: kcov.uncovered, lanes: kcov.classifiers } : null;
       return {
         distillers: distillers.map((d) => ({ ...d, input: "source", scope_text: describeScope(d) })),
         knowledge_lanes,
-        coverage: { ...cov, knowledge },
+        coverage: { ...cov.source, knowledge },
       };
     }),
   restWork("org_distiller_upsert", "증류기 저장(자료 레인)",
@@ -166,19 +172,21 @@ export const ingestDistillersCapabilities: Capability[] = [
     "스코프: match_kinds(slack·email…)·match_system·include/exclude_channels·include/exclude_authors·exclude_bots·min_chars·lookback_days. " +
     "기준: criteria_md(무엇을 지식화하나 — 팀마다 다른 자유서술). " +
     "형식: format_md(결과 문서 모양)·target_category(분류 고정)·default_type(page-type)·name_prefix·thread_aware(스레드를 한 지식으로). " +
-    "실행: batch_size·mode(headless|session)·session_ref·harness(AI 제공자)·model·effort·requester. priority 높을수록 자료를 먼저 가져간다.",
+    "실행: batch_size·mode(headless|session)·session_ref·harness(AI 제공자)·model·effort·requester. priority 높을수록 자료를 먼저 가져간다. " +
+    "켜진 채 저장하면 응답 job_plan 이 이 레인을 돌릴 잡을 말한다 — action=create 면 레인을 맡을 잡이 없어 전체 잡(distill-lanes)을 새로 만든 것이고(맡은 레인이 없는 자료도 기본 기준으로 함께 나간다), " +
+    "uncovered=true 면 돌릴 잡이 없다(꺼진 잡을 되살리지 않는다 — cron_set 으로 켠다).",
     [{ method: "POST", paths: ["/api/ui/org/distillers"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       refuseForeignFields(input);
       const existing = input.id !== undefined && input.id !== null && input.id !== ""
         ? await getDistiller(Number(input.id)) : (input.key ? await getDistiller(String(input.key).trim()) : undefined);
       await refuseCategoryLaneRef(input, !!existing, "upsert");
-      const distiller = await upsertDistiller(input as DistillerUpsertInput, actorOf(user), "web");
+      const { row: distiller, job_plan } = await saveDistiller(input as DistillerUpsertInput, actorOf(user), "web");
       // 기준을 바꿔 **이미 보고 버린 자료를 다시 보고 싶을 때** — 판정 이력을 비운다.
       //  증류된 자료는 knowledge_source 가 계속 거르므로 중복 증류는 안 난다(되돌아오는 건 '버린 것'뿐).
       let reset = 0;
       if (input.reset_seen === true) reset = await clearDistillerSeen(Number((distiller as Record<string, unknown>).id));
-      return { distiller, ...(input.reset_seen === true ? { reset_seen: reset } : {}) };
+      return { distiller, ...(job_plan ? { job_plan } : {}), ...(input.reset_seen === true ? { reset_seen: reset } : {}) };
     }, {
       id: z.number().optional(),
       key: z.string().optional().describe("증류기 식별자(소문자 슬러그). 같은 key 로 다시 저장하면 갱신."),
@@ -193,10 +201,11 @@ export const ingestDistillersCapabilities: Capability[] = [
       exclude_authors: z.union([z.array(z.string()), z.string()]).nullable().optional(),
       exclude_bots: z.boolean().optional().describe("봇 메시지 제외(기본 true)."),
       min_chars: z.number().optional().describe("본문 최소 길이 — 한 줄 잡담 컷."),
+      match_visibility: z.enum(["open", "members"]).nullable().optional().describe("자료의 공개범위로 거른다 — open = 모두에게 열린 자료만 · members = 잠긴 자료만(볼 수 있는 사람이 정해진 자료) · null = 가리지 않음(기본). 잠긴 자료는 실행 계정(requester)이 볼 수 있는 것만 읽힌다 — 개인 메일함·좁힌 저장소를 증류하려면 그 자료를 볼 수 있는 사람을 requester 로 정한 레인을 따로 둔다."),
       lookback_days: z.number().nullable().optional().describe("최근 N일만. 비우면 전체(백필)."),
       criteria_md: z.string().nullable().optional(),
       format_md: z.string().nullable().optional(),
-      target_category: z.string().nullable().optional(),
+      target_category: z.string().nullable().optional().describe("이 레인의 지식이 갈 카테고리 key(이미 있는 활성 카테고리만). 비우면 배치가 내용으로 고른다. ⚠ key 가 liv-<카테고리key> 인 레인은 key 가 곧 목적지다 — 그 카테고리가 있으면 비울 수 없고(400) 안 주면 key 에서 채운다. 그 카테고리가 없으면 비워진다."),
       default_type: z.string().nullable().optional(),
       name_prefix: z.string().nullable().optional(),
       thread_aware: z.boolean().optional().describe("스레드(부모·답글)를 묶어 하나의 지식으로(기본 true)."),
@@ -213,7 +222,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
       requester: z.string().nullable().optional(),
       note: z.string().nullable().optional(),
-      reset_seen: z.boolean().optional().describe("판정 이력 초기화 — 이 증류기가 '보고 버린' 자료를 다시 인박스에 올린다(기준을 바꿔 재검토할 때). 이미 증류된 자료는 그대로 제외되므로 중복 증류는 없다."),
+      reset_seen: z.boolean().optional().describe("판정 이력 초기화 — 이 증류기가 '보고 버린' 자료를 다시 인박스에 올린다(기준을 바꿔 재검토할 때). 이미 증류된 자료는 그대로 제외되므로 중복 증류는 없다. 특정 배치만 되돌리려면 org_distiller_requeue."),
     }),
   restWork("org_distiller_remove", "증류기 삭제(자료 레인)",
     "자료 레인 1개 삭제(id 또는 key). 이미 증류된 지식은 그대로 남는다(증류기는 생산 설비지 지식의 소유자가 아니다). " +
@@ -232,6 +241,31 @@ export const ingestDistillersCapabilities: Capability[] = [
     }, {
       id: z.number().int().positive().optional(),
       key: z.string().optional(),
+    }),
+  restWork("org_distiller_requeue", "증류 배치 다시 처리(배치 단위)",
+    "고른 증류 배치가 «판정함» 으로 남긴 자료를 인박스에 되돌린다 — 레인 전체를 비우는 reset_seen 대신 그 배치만. " +
+    "배치가 일을 못 하고도 성공으로 끝난 경우(판 안에 도구가 없었다·인증이 깨졌다 등)에 쓴다 — 실패로 끝난 배치는 서버가 이미 되돌린다. " +
+    "고르기: task_ids(배치 id 목록) 또는 requester+since(+until·distiller). 둘 다 없거나 시각이 ISO 8601 이 아니면 400 — " +
+    "task_ids 에 양의 정수가 아닌 값이 섞였거나 빈 배열이어도 400 이다(틀린 id 를 빼고 기간 전체로 넓히지 않는다). 성공(done)으로 끝난 배치만 대상이다. " +
+    `한 번에 배치 ${REQUEUE_MAX_TASKS}개까지. 지식이 이미 연결된 자료는 건드리지 않는다(kept_with_knowledge). ` +
+    "dry_run=true(기본)면 셈만 하고 지우지 않는다 — 먼저 셈을 보고 dry_run=false 로 실행한다.",
+    [{ method: "POST", paths: ["/api/ui/org/distillers/requeue"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>) => {
+      try {
+        //  REST 본문은 zod 를 거치지 않는다 — 모양 검사는 requeueInputFromRest 한 곳에서(틀린 값이 «없는 값» 으로 떨어져 대상이 넓어지지 않게).
+        const { sel, dryRun } = requeueInputFromRest(input);
+        return await requeueDistillerSeen(sel, dryRun);
+      } catch (e) {
+        if (e instanceof RangeError) throw new HttpError(400, e.message);
+        throw e;
+      }
+    }, {
+      task_ids: z.array(z.number().int().positive()).optional().describe("되돌릴 배치(위탁 task) id 목록"),
+      requester: z.string().optional().describe("이 의뢰자(구성원 id)의 배치만 — since 와 함께"),
+      since: z.string().optional().describe("이 시각 이후 접수된 배치(ISO 8601)"),
+      until: z.string().optional().describe("이 시각 전에 접수된 배치(ISO 8601)"),
+      distiller: z.string().optional().describe("이 레인 key 의 배치만"),
+      dry_run: z.boolean().optional().describe("기본 true — 셈만 한다. false 면 지운다"),
     }),
   restWork("org_distiller_preview", "증류기 미리보기(자료 레인)",
     "(자료 레인 전용 — 카테고리 붙이기 레인은 org_distiller_category_preview.) " +
@@ -255,6 +289,7 @@ export const ingestDistillersCapabilities: Capability[] = [
 
       const limit = Math.min(Math.max(1, Number(input.limit) || 10), 50);
       const sample = await listDistillerInbox(d, all, limit);
+      const lockEnforced = await derivedEnforced();
       return {
         distiller: { ...d, scope_text: describeScope(d) },
         backlog: await countDistillerBacklog(d, all),
@@ -274,10 +309,10 @@ export const ingestDistillersCapabilities: Capability[] = [
           author: (s.fields as Record<string, unknown> | null)?.author_name ?? null,
         })),
         // 실제로 나갈 프롬프트(허용선 문구는 실행 시점 정책으로 다시 조립되니 여기선 자리표시).
-        prompt: buildDistillerPrompt({ distiller: d, rows: sample, policySummary: "(실행 시점의 인입 허용선 정책이 여기 들어갑니다)" }),
+        prompt: buildDistillerPrompt({ distiller: d, rows: sample, policySummary: "(실행 시점의 인입 허용선 정책이 여기 들어갑니다)", writingFormat: await getWritingFormat(), lockEnforced }),
         // 조각별 기본값·현재 덮어쓴 값(#1419-B) — 관리탭이 "무엇을 덮어쓰는지"를 보여줄 재료.
         //  조립은 buildDistillerPrompt 한 곳에서만 한다(B7: 미리보기와 실제 배치가 갈리면 미리보기가 거짓이 된다).
-        sections: distillerSectionViews(d, { count: sample.length, policySummary: "(실행 시점의 인입 허용선 정책이 여기 들어갑니다)" }),
+        sections: distillerSectionViews(d, { count: sample.length, policySummary: "(실행 시점의 인입 허용선 정책이 여기 들어갑니다)", lockEnforced }),
       };
     }, {
       key: z.string().optional().describe("증류기 key. draft 만 줄 땐 생략 가능(새 증류기 미리보기)"),
@@ -345,6 +380,25 @@ export const ingestDistillersCapabilities: Capability[] = [
         requester: typeof input.requester === "string" && input.requester.trim() ? input.requester.trim() : null, source: "web",
       });
       return { key: FIGMA_DISTILLER_KEY, created: r.created, enabled: r.enabled, job: r.job, distiller: { ...r.distiller, scope_text: describeScope(r.distiller as unknown as Parameters<typeof describeScope>[0]) } };
+    }, {
+      enable: z.boolean().optional().describe("true=켜고 잡 등록(승인). 미지정=없을 때만 꺼진 채로 만든다."),
+      requester: z.string().optional().describe("헤드리스 실행 신원(멤버 id/이메일) — 켤 때만. 없으면 호출자."),
+    }),
+  // Zotero 논문 증류기 — 피그마와 같은 규약: 첫 수집기를 켤 때 꺼진 채로 준비하고, 사람이 표본을 보고 켠다.
+  //  왜 별도 증류기인가: 자료 한 건이 이미 논문 한 편이고(스레드가 없다), 연구자의 생각은 주석·노트에만 있다 —
+  //  서지만 있는 논문은 사전필터(«하이라이트·코멘트»·«노트» 머리)가 비용 0 으로 거른다.
+  restWork("org_distiller_zotero_ensure", "Zotero 논문 증류기 준비",
+    "Zotero 논문(자료 kind=zotero_item — 서지 + 주석 + 노트)을 지식으로 만드는 증류기 'zotero-papers' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
+    "enable=true 면 켜고(의뢰자=requester, 없으면 호출자) 전용 헤드리스 잡(distill-zotero-papers, 30분)까지 등록한다. " +
+    "이미 켜져 있으면 no-op. 기준·형식은 org_distiller_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다). " +
+    "사전필터는 주석·노트가 있는 논문만 지나게 해 둔다(서지만 있는 논문은 검색용 자료로 남는다).",
+    [{ method: "POST", paths: ["/api/ui/org/distillers/zotero"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      const r = await ensureZoteroPapersDistiller({
+        actor: actorOf(user), enable: !!input.enable,
+        requester: typeof input.requester === "string" && input.requester.trim() ? input.requester.trim() : null, source: "web",
+      });
+      return { key: ZOTERO_DISTILLER_KEY, created: r.created, enabled: r.enabled, job: r.job, distiller: { ...r.distiller, scope_text: describeScope(r.distiller as unknown as Parameters<typeof describeScope>[0]) } };
     }, {
       enable: z.boolean().optional().describe("true=켜고 잡 등록(승인). 미지정=없을 때만 꺼진 채로 만든다."),
       requester: z.string().optional().describe("헤드리스 실행 신원(멤버 id/이메일) — 켤 때만. 없으면 호출자."),

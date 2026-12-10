@@ -42,7 +42,17 @@ export async function initOrgCore(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT);
     -- scopes = 구성원 권한(발급 토큰의 scope). memory 기본 포함(단일 공유 풀=에이전트 생산·소비, 06-17).
-    ALTER TABLE org_member ADD COLUMN IF NOT EXISTS scopes JSONB NOT NULL DEFAULT '["items","context","memory"]'::jsonb;
+    ALTER TABLE org_member ADD COLUMN IF NOT EXISTS scopes JSONB NOT NULL DEFAULT '["items","context","memory","db","code"]'::jsonb;
+    -- 새 구성원 기본 권한이 db · code 까지로 넓어졌다(2026-11-23, auth/scopes.ts DEFAULT_MEMBER_SCOPES 와 같은 값). 칸이 이미 있는
+    --  DB 는 위 ADD COLUMN 이 건너뛰므로 기본값만 따로 맞춘다 — 옛 기본값일 때만(멱등). 이미 있는 구성원의 권한은 건드리지 않는다.
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM pg_attribute a
+                   JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                  WHERE a.attrelid = 'org_member'::regclass AND a.attname = 'scopes'
+                    AND pg_get_expr(d.adbin, d.adrelid) NOT LIKE '%"code"%') THEN
+        ALTER TABLE org_member ALTER COLUMN scopes SET DEFAULT '["items","context","memory","db","code"]'::jsonb;
+      END IF;
+    END $$;
     -- avatar = 셀프 업로드 프로필 이미지(data URL, 클라이언트에서 128px 리사이즈). null/'' = 이니셜+색상 자동생성.
     ALTER TABLE org_member ADD COLUMN IF NOT EXISTS avatar TEXT;
     -- avatar_char/color = 이미지 없을 때 쓰는 커스텀 글자/배경색(프로필 설정). null = 이니셜/해시색 자동.
@@ -78,6 +88,11 @@ export async function initOrgCore(pool: Pool): Promise<void> {
     -- 웹에서 바꾸면 CLI 가 **하네스를 띄우기 전에** pull 해 ~/.lively/mode 에 반영한다. incognito 는 세션훅을
     -- 끄므로 harness_local_pref 경로에 섞으면 웹에서 다시 켤 수 없다 — 그래서 훅과 독립된 CLI preflight 설정이다.
     ALTER TABLE org_member ADD COLUMN IF NOT EXISTS local_mode_pref JSONB NOT NULL DEFAULT '{}'::jsonb;
+    -- local_scope_pref = 이 멤버의 컴퓨터별 기록 범위(#5016). 형태:
+    --   { "<machine_id>": { "scope": "work_folders"|"anywhere", "work_roots": ["<경로>", …], "updated_at": "<iso>" } }
+    -- 없는 머신은 기본값(work_folders · 빈 목록). 세션 시작 훅이 매 세션 당겨 ~/.lively/record-scope.json 에 굳히고,
+    -- 훅·MCP 프록시가 «작업 폴더 밖에서 켠 AI 면 라이블리를 끈다» 를 그 사본으로 판정한다(kit/hooks/record-scope.mjs).
+    ALTER TABLE org_member ADD COLUMN IF NOT EXISTS local_scope_pref JSONB NOT NULL DEFAULT '{}'::jsonb;
     -- harness_machine_alias = 머신별 사용자 지정 별명(#893 후속). 형태: { "<machine_id>": "집 맥북" }.
     --  관측(host)과 별개다 — 세션 report 는 host 만 관측하고 이 별명은 안 건드린다(사용자가 직접 지정, 리포트에 안 실림).
     ALTER TABLE org_member ADD COLUMN IF NOT EXISTS harness_machine_alias JSONB NOT NULL DEFAULT '{}'::jsonb;
@@ -93,10 +108,20 @@ export async function initOrgCore(pool: Pool): Promise<void> {
     --  잔소리꾼이 된다(#850 이 멤버 온보딩을 세션 주입에서 뺀 이유와 같은 함정, 상시 에이전트라 더 크다).
     ALTER TABLE org_member ADD COLUMN IF NOT EXISTS liv_profile JSONB NOT NULL DEFAULT '{}'::jsonb;
   `);
+  // ── 역할 저장(#5799 새 권한 체계) — role = 역할 하나(guest · member · admin · owner) · grants = 역할 위에 개별로 얹은 권한({권한: read|write}).
+  //  role 이 NULL 이면 **옛 구성원**이다 — 그 사람과 그 사람의 토큰 · 앱은 종전 그대로 scopes 로 판정받는다(auth/permissions.ts permits).
+  //  역할을 줄 때 scopes 칸에는 새 권한을 옛 이름으로 비춘 사본을 함께 적는다(grantsToLegacyScopes — 아직 scopes 를 읽는 자리 · 되돌리기용).
+  //  ⚠ 이 두 칸을 읽는 쿼리는 칸 이름으로 고르지 말고 to_jsonb(행) -> 'role' 로 꺼낸다 — 롤 창(새 게이트웨이가 먼저 뜨고 마이그레이션이 끝에
+  //   도는 동안)에 칸이 아직 없어도 인증 쿼리가 깨지지 않게(auth_token.tool_ceiling 과 같은 규율).
+  await pool.query(`
+    ALTER TABLE org_member ADD COLUMN IF NOT EXISTS role TEXT;
+    ALTER TABLE org_member ADD COLUMN IF NOT EXISTS grants JSONB;
+  `);
   await pool.query(`
     ${ensureCheck("org_member", {
       org_member_kind_chk: "kind IN ('human','agent','system')",
       org_member_state_chk: "state IN ('active','inactive')",
+      org_member_role_chk: "role IS NULL OR role IN ('guest','member','admin','owner')",
     })}
   `);
 
@@ -125,8 +150,9 @@ export async function initOrgCore(pool: Pool): Promise<void> {
   //  args = redactDeep(시크릿 마스킹) + 큰 문자열 절단 + 총량 캡(src/org/policies/tool-log.ts). 본문 같은 대형 페이로드는 잘려 들어간다.
   //  읽는 쪽: 직접/LLM 쿼리(db_query 가 이 테이블을 SELECT) + 대시보드 집계(/api/ui/tool-usage → 관리탭 'MCP 호출 통계').
   //  harness = 접속 신원(x-lively-harness 헤더 우선, 없으면 UA — claude-code/codex/openclaw/null). actor = 토큰 principal(userId).
-  //  ⚠ 보존정책: v1 은 무제한(소팀 볼륨 가정 — 일 수천~수만 행, 90일<1M 행은 postgres 무리 없음). 성장 시
-  //   주기 prune(예: DELETE WHERE called_at < now()-INTERVAL '90 days')를 별도 cron 액션으로 추가한다(현재 미구현).
+  //  보존: 관리탭 보존기간(call_log_policy — org/policies/call-log-policy.ts)을 넘긴 행은 org/policies/call-log-prune.ts 가 지운다.
+  //   부르는 자리 — 자가호스팅은 부팅 하우스키핑 'call-log-prune' 스텝(boot/housekeeping.ts, 워크스페이스마다),
+  //   매니지드는 CP 하우스키핑 틱(web.ts /api/ops/housekeeping/tick).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS mcp_call_log(
       id BIGSERIAL PRIMARY KEY,
@@ -190,6 +216,38 @@ export async function initOrgCore(pool: Pool): Promise<void> {
          WHERE member_id IS NOT NULL AND revoked_at IS NULL
            AND (label LIKE 'central-box:%' OR label LIKE 'session-mcp:%');
       END IF;
+    END $$;
+    -- #5712 비위험 권한 추종 — 사람이 자기 컴퓨터를 연결해 받은 로그인 토큰은 위험 scope(admin · runtime)를 뺀 나머지에서
+    --  **구성원의 지금 권한**을 따른다(위험 scope 는 토큰에 실린 것만). 규칙 본문은 store/tokens.ts computeEffectiveScopes.
+    --  종전엔 내린 권한만 곧바로 듣고 올린 권한은 다시 로그인해야 닿았다(lively login 을 다시 해야 했다).
+    --  ⚠ 백필은 위 #2174 와 같은 까닭으로 **칸을 새로 만드는 그 순간에만** 한다.
+    DO $$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                      WHERE table_schema = current_schema() AND table_name = 'auth_token'
+                        AND column_name = 'follow_safe_scopes') THEN
+        ALTER TABLE auth_token ADD COLUMN follow_safe_scopes BOOLEAN NOT NULL DEFAULT false;
+        -- 이미 사람들 컴퓨터에 심겨 있는 로그인 토큰들. 이 백필이 없으면 모두가 한 번씩 다시 로그인해야 하는데,
+        --  그것이 바로 이 변경이 없애려는 일이다.
+        --   device-cli        = lively login · 데스크톱 앱의 디바이스 로그인(org/auth/device-auth.ts)
+        --   … (self) / (self +admin) = 설치 탭의 본인 발급(capabilities/delivery/tokens-devices.ts org_token_mint_self)
+        --  관리자가 구워 준 토큰(org_token_mint)은 라벨이 자유라 여기서 가려낼 수 없다 — 새로 굽는 것부터 따른다.
+        --  라벨만 믿지 않는다: 두 길 모두 **본인이 구운** 토큰이라 created_by 가 그 구성원이다. 관리자가 남에게 같은 라벨을 달아 구운
+        --   토큰(scope 를 일부러 좁혔을 수 있다)은 여기 걸리지 않는다. OAuth 발급분(client_id) · 앱 토큰(app_id)도 뺀다 — 그 칸들은
+        --   뒤 스키마 조각이 만들기 때문에(새 설치에서는 이 시점에 아직 없다) 칸 이름으로 고르지 않고 행에서 꺼낸다.
+        --  위험 scope 는 이 표시로 넓어지지 않는다(토큰에 실린 것만) — «관리자 기능 허용» 을 켜지 않고 받은 토큰은 그대로 관리자 기능이 없다.
+        --  ⚠ 남는 틈(알고 둔다): 이 변경 전에 **범위가 좁은 토큰으로 승인 · 재발급해** 받은 device-cli · (self) 토큰은 발급 때 좁은 범위에
+        --   묶여 있었는데, 기록만으로는 웹 세션으로 승인한 토큰과 가려낼 수 없어 함께 넓어진다(비위험 권한까지). 새로 굽는 토큰은
+        --   org/auth/grant-util.credentialFollowsMember 가 정확히 가른다.
+        UPDATE auth_token t SET follow_safe_scopes = true
+         WHERE t.member_id IS NOT NULL AND t.revoked_at IS NULL AND t.follow_member_scopes = false
+           AND t.created_by = t.member_id
+           AND (to_jsonb(t) ->> 'client_id') IS NULL AND (to_jsonb(t) ->> 'app_id') IS NULL
+           AND (t.label = 'device-cli' OR t.label LIKE '% (self)' OR t.label LIKE '% (self +admin)');
+      END IF;
+    EXCEPTION WHEN duplicate_column THEN
+      -- 게이트웨이 둘이 같은 순간에 부팅해 다른 쪽이 먼저 칸을 만들었다 — 백필도 그쪽이 했다. 부팅을 깨지 않는다.
+      NULL;
     END $$;
   `);
 }

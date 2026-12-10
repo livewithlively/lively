@@ -30,6 +30,8 @@ export interface OrgHarnessAsset {
   created_by: string | null;
   updated_at: string | null;
   updated_by: string | null;
+  /** #5827 4단계 — 주인 에이전트(있으면 구성원 컴퓨터에 깔지 않고 그 에이전트의 세션 · 실행에만 싣는다). 없으면 칸이 없다. */
+  agent_key?: string;
 }
 
 function mapAsset(row: Record<string, unknown>): OrgHarnessAsset {
@@ -46,6 +48,7 @@ function mapAsset(row: Record<string, unknown>): OrgHarnessAsset {
     frontmatter: fm && typeof fm === "object" && !Array.isArray(fm) ? (fm as Record<string, unknown>) : {},
     target_members: Array.isArray(tm) ? (tm as string[]) : null,
     paired_hook_id: (row.paired_hook_id as string) ?? null,
+    ...(row.agent_key ? { agent_key: String(row.agent_key) } : {}),
     enabled: row.enabled !== false,
     sort: (row.sort as number) ?? 0,
     version: (row.version as number) ?? 1,
@@ -69,7 +72,8 @@ export function assetContentHash(a: { kind: string; harness: string; description
 }
 
 export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
-  const r = await itemsPool.query(`SELECT ${ASSET_COLS} FROM org_harness_asset ORDER BY kind, sort, id`);
+  //  주인 에이전트는 to_jsonb 로 읽는다 — 칸이 아직 없는 롤 창에도 목록이 깨지지 않게(#5827 4단계 격리 리뷰 R1 F7).
+  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t ORDER BY kind, sort, id`);
   return r.rows.map(mapAsset);
 }
 
@@ -81,6 +85,7 @@ export async function listEnabledAssets(harness?: string, kind?: string, memberI
     `SELECT ${ASSET_COLS_Q} FROM org_harness_asset a
        LEFT JOIN org_asset_pref p ON p.target_kind='harness_asset' AND p.ref_id=a.id AND p.member_id=$3
       WHERE a.enabled=true
+        AND (to_jsonb(a)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 자산은 머신에 깔지 않는다(그 에이전트의 세션 · 실행에만 실린다)
         AND ($1::text IS NULL OR a.harness=$1 OR a.harness='all')
         AND ($2::text IS NULL OR a.kind=$2)
         AND (CASE WHEN p.member_id IS NOT NULL THEN p.state
@@ -93,7 +98,7 @@ export async function listEnabledAssets(harness?: string, kind?: string, memberI
 }
 
 export async function getOrgHarnessAsset(id: string): Promise<OrgHarnessAsset | null> {
-  const r = await itemsPool.query(`SELECT ${ASSET_COLS} FROM org_harness_asset WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT ${ASSET_COLS}, to_jsonb(t)->>'agent_key' AS agent_key FROM org_harness_asset t WHERE id=$1`, [id]);
   return r.rows[0] ? mapAsset(r.rows[0]) : null;
 }
 
@@ -153,6 +158,38 @@ export async function removeOrgHarnessAsset(id: string, ctx: WriteCtx = {}): Pro
   if (!before) return;
   await itemsPool.query(`DELETE FROM org_harness_asset WHERE id=$1`, [id]);
   await audit("org_harness_asset", id, "delete", before, null, ctx.actor, ctx.source, ctx);
+}
+
+// ── 위험 패턴 차단 정책 한 칸 — org_runtime_config.block_risky_harness_assets ──
+//  member-ai-connectors 정책과 같은 «한 칸 전용 입구» 다(getRuntimeConfig·org_runtime_update 에 섞지 않는다).
+
+/** unknown = 못 읽었다. 집행하는 자리는 unknown 을 «켜짐» 으로 읽는다(보안 기본값 fail-closed). */
+export type HarnessAssetRiskPolicy = "block" | "warn" | "unknown";
+
+export async function harnessAssetRiskPolicy(): Promise<HarnessAssetRiskPolicy> {
+  try {
+    const r = await itemsPool.query(`SELECT block_risky_harness_assets FROM org_runtime_config WHERE id=1`);
+    return r.rows[0]?.block_risky_harness_assets === true ? "block" : "warn";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** 돌려주는 값 = 바뀌었나. 지금 값을 못 읽으면 던진다(못 읽음을 «같은 값» 으로 접지 않는다). */
+export async function setHarnessAssetRiskBlock(block: boolean, ctx: WriteCtx = {}): Promise<boolean> {
+  const r = await itemsPool.query(`SELECT block_risky_harness_assets FROM org_runtime_config WHERE id=1`);
+  const before = r.rows[0]?.block_risky_harness_assets === true;
+  if (before === block) return false;
+  await itemsPool.query(`UPDATE org_runtime_config SET block_risky_harness_assets=$1 WHERE id=1`, [block]);
+  await audit("org_runtime_config", "1", "block_risky_harness_assets", before, block, ctx.actor, ctx.source, ctx);
+  return true;
+}
+
+/** 차단을 risk_ack 로 넘긴 저장 — 누가 어떤 규칙을 어떤 사유로 넘겼나. 저장 감사(insert/update)와 별도 행이라 op 로 골라 볼 수 있다. */
+export async function recordHarnessAssetRiskAck(
+  id: string, ack: { reason: string; findings: Array<{ rule: string; field: string; line: number }> }, ctx: WriteCtx = {},
+): Promise<void> {
+  await audit("org_harness_asset", id, "risk_ack", null, ack, ctx.actor, ctx.source, ctx);
 }
 
 // ════════ per-member 개인 오버라이드 — org_asset_pref (#699) ════════

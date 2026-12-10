@@ -22,6 +22,7 @@ import { makeTmuxCallCensus, censusSite } from "../terminal/tmux-call-census.js"
 import { selfNodePossible } from "../exec-topology.js";   // #2599 T2 — 「이 판정이 성립하는 배포인가」의 선결 조건
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
 import { scopeKey, nodeUpgradeTenant } from "./registry-scope.js";
+import { cleanModelMenus, type ModelMenus } from "../terminal/harness-models.js";   // #5962 — 노드가 보고한 모델 목록(남의 PC 값이라 거른다)
 
 // 웹터미널 close 코드 확장(#869) — 로컬 4410(session-gone)/4403(no-access) 체계에 노드 사유를 더한다.
 export const CLOSE_NODE_OFFLINE = 4462; // 노드 미연결(꺼짐·절전·네트워크) — 클라는 재시도 유지(일시 상태일 수 있음)
@@ -53,6 +54,8 @@ interface NodeConn {
   //  그 사이 도착한 req 를 "미지원"으로 오판해 떨구면 안 되기 때문(구 노드도 기준선은 전부 한다).
   caps: Set<string>;
   harnesses: string[];   // #1713 — 이 노드가 실제로 띄울 수 있는 하네스(hello 보고 · 미보고면 기준선)
+  //  #5962 — 이 노드의 AI 가 실제로 고를 수 있는 모델(hello · models 보고). null = 모른다(구 번들 · 못 읽음) → 화면·검사는 카탈로그.
+  models: ModelMenus | null;
   // 이 연결이 속한 테넌트(공유 게이트웨이). 업그레이드 헤더에서 한 번 정하고 연결 수명 내내 고정한다 —
   //  WS 이벤트 핸들러는 Express 를 안 타므로 요청 컨텍스트가 없다(아래 inTenant 가 이 값으로 다시 연다).
   //  단일 테넌트 배포에서는 null(종전 그대로 컨텍스트 없이 돈다).
@@ -120,7 +123,7 @@ export async function hydrateNodeStates(): Promise<number> {
 }
 let heartbeat: NodeJS.Timeout | null = null;
 
-export interface NodePublic { id: string; name: string; kind: string; owner: string; online: boolean; lastStateTs: number | null; sessions: number; connectedAt: number | null }
+export interface NodePublic { id: string; name: string; kind: string; owner: string; online: boolean; lastStateTs: number | null; sessions: number; connectedAt: number | null; models?: ModelMenus | null }
 
 // 관리/생성폼용 노드 현황(연결 관점) — DB 목록과 조인은 라우트가(여긴 라이브 연결만 안다).
 export function liveNodes(): NodePublic[] {
@@ -128,7 +131,7 @@ export function liveNodes(): NodePublic[] {
   const seen = new Set<string>();
   for (const [id, c] of inScope(conns)) {
     const st = states.get(keyOf(id));
-    out.push({ id, name: c.node.name, kind: c.node.kind, owner: c.node.owner_member, online: true, lastStateTs: st?.ts ?? null, sessions: st?.sessions.length ?? 0, connectedAt: c.connectedAt });
+    out.push({ id, name: c.node.name, kind: c.node.kind, owner: c.node.owner_member, online: true, lastStateTs: st?.ts ?? null, sessions: st?.sessions.length ?? 0, connectedAt: c.connectedAt, models: c.models });
     seen.add(id);
   }
   for (const [id, st] of inScope(states)) {
@@ -364,6 +367,42 @@ export function nodeSessionsInScope(now: number = Date.now()): SessionInfo[] {
 export function sessionHostSnapshotSessions(now: number = Date.now()): SessionInfo[] {
   const nodes = scopeNodeFacts(now);
   return nodeSnapshotSessions(nodes, STATE_STALE_MS, true);
+}
+
+/** #5043 — 노드 하나의 스냅샷 재료(원격 PC 하네스 종료 규칙 전용). */
+export interface NodeSnapshotFacts {
+  nodeId: string;
+  online: boolean;
+  /** 마지막 상태 보고 뒤 지난 ms */
+  stateAgeMs: number;
+  /** 선언된 세션 호스트인가(매니지드 세션 컨테이너 — 그 세션은 중앙 규칙이 맡는다) */
+  declared: boolean;
+  /** 게이트웨이 자신이 도는 박스인가(같은 tmux — 그 세션은 중앙 경로가 맡는다, #2592) */
+  self: boolean;
+  sessions: readonly SessionInfo[];
+}
+
+/**
+ * 이 테넌트의 노드별 스냅샷 — **가시성 필터 없이**, 노드 id 와 함께 (#5043 원격 PC 하네스 종료 규칙).
+ *  `nodeSessionsInScope` 는 노드를 지우고 세션만 펼쳐 준다 — 끄기는 «그 세션이 어느 컴퓨터의 tmux 에 있나» 를 알아야 해서 따로 둔다.
+ *  ⚠ 정비 전용이다(사람에게 보여 줄 목록에 쓰지 마라 — 그쪽은 `nodeSessionsFor(viewer)` 가 가시성을 판정한다).
+ *  ⚠ 거르지 않는다 — 오프라인·낡음·세션 호스트·셀프 노드를 가르는 일은 부르는 쪽 판정(sessions/node-stop-rule.ts)이 사유와 함께 한다.
+ */
+/** #5043 — 이 노드가 마지막 스냅샷에서 «중앙 세션 호스트» 를 선언했나(모르면 false). 화면의 «적용 안 됨» 까닭에 쓴다 — 세션은 싣지 않는다. */
+export function nodeDeclaresSessionHost(id: string): boolean {
+  const st = states.get(keyOf(id));
+  return !!st && declaredSessionHost({ session_host: st.sessionHost });
+}
+
+export function nodeSnapshotsInScope(now: number = Date.now()): NodeSnapshotFacts[] {
+  const out: NodeSnapshotFacts[] = [];
+  for (const [id, st] of inScope(states)) {
+    out.push({
+      nodeId: id, online: conns.has(keyOf(id)), stateAgeMs: now - st.ts,
+      declared: declaredSessionHost({ session_host: st.sessionHost }), self: isSelfNode(id), sessions: st.sessions,
+    });
+  }
+  return out;
 }
 
 /**
@@ -669,12 +708,31 @@ export function nodeSessionRuntime(nodeId: string, sessionId: string): string | 
   return typeof v === "string" && v ? v : undefined;
 }
 
+/** #5332 — 그 행이 스냅샷에 **있나**까지 함께 — «행 없음»(아직 안 올라옴)과 «표식 없음»(옛 번들)을 가른다(deliver-prompt nodeSessionStamp). */
+export function nodeSessionRuntimeRow(nodeId: string, sessionId: string): { row: boolean; stamp?: string } {
+  const row = states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId) as { runtimeRaw?: unknown } | undefined;
+  if (!row) return { row: false };
+  const v = row.runtimeRaw;
+  return typeof v === "string" && v ? { row: true, stamp: v } : { row: true };
+}
+
 // 이 노드가 op 를 할 수 있나(#905 C4) — hello.caps 가 근거, 안 보낸 구 노드는 v1 기준선.
 //  provision-remote.ts(assertNodeUsable 의 requireProvision 게이트)가 배치 전 사전 조회로 쓴다 — 못 할 노드를
 //   미리 걸러 사람 말로 안내한다. 강제 게이트는 nodeRpc 가 이미 한다(여긴 사전 조회용).
 export function nodeSupports(nodeId: string, op: NodeOp): boolean {
   const c = conns.get(keyOf(nodeId));
   return !!c && c.caps.has(op);
+}
+
+/** 이 노드가 보고한 하네스 목록(#1713) — 연결이 없으면 null(모른다). 복제본을 어디서 띄울지 고를 때 그 AI 가 있는지 본다(#5925). */
+export function nodeHarnessList(nodeId: string): string[] | null {
+  const c = conns.get(keyOf(nodeId));
+  return c ? [...c.harnesses] : null;
+}
+
+/** #5962 이 노드가 보고한 모델 목록 — 연결이 없거나 보고가 없으면 null(카탈로그로). 떠 있는 세션의 모델 전환 검사가 쓴다. */
+export function nodeModelMenus(nodeId: string): ModelMenus | null {
+  return conns.get(keyOf(nodeId))?.models ?? null;
 }
 
 // 타입드 RPC — 노드에 op 실행을 위임하고 결과를 기다린다. 노드 미연결이면 즉시 실패.
@@ -929,6 +987,11 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   //  박동 — «봤는데 지난번 그대로다» (#2600 T2 d6). 스냅샷의 **나이만** 되돌린다(내용은 그대로다).
   //   정본(org_node_state)에는 쓰지 않는다: 정본의 쓸모는 재부팅 복구인데, 게이트웨이가 다시 뜨면 노드가
   //   곧바로 재접속해 force push 를 하므로 그 자리를 박동으로 메울 이유가 없다.
+  //  #5962 — 노드의 codex 가 새 모델 목록을 받았다. 다음 생성폼(config)부터 그 목록이 보인다.
+  if (m.t === "models") {
+    c.models = cleanModelMenus(m.models);
+    return;
+  }
   if (m.t === "beat") {
     applyBeat(c);
     return;
@@ -959,6 +1022,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     // #1713 — 이 PC 에서 실제로 띄울 수 있는 하네스. 미전송(구 번들) → 기준선(claude·codex·shell)으로 본다.
     //  세션 폼이 이 값으로 선택지를 거른다 — 없는 하네스를 고르고 [생성하기] 뒤에 502 를 보던 것을 사전에 막는다.
     c.harnesses = nodeHarnesses(m.harnesses);
+    c.models = cleanModelMenus(m.models);   // #5962 — 미보고(구 번들)면 null
     // #1849 — 잠자기 억제 결과도 함께 기록한다(미보고면 COALESCE 가 기존 값을 지키고, 그건 '모름'으로 남는다).
     void touchNode(c.node.id, {
       platform: m.platform, agentVer: m.agentVer, host: m.host, caps: [...c.caps], harnesses: [...c.harnesses],
@@ -1091,7 +1155,7 @@ export function setupNodeUpgrade(server: Server): void {
         //  hello 를 받으면 그 노드가 선언한 실제 목록으로 교체된다.
         const c: NodeConn = {
           node, ws: ws as LiveWS, nextReq: 1, pending: new Map(), nextChan: 1, chans: new Map(),
-          lastTouch: Date.now(), connectedAt: Date.now(), hasDocker: false, caps: new Set(NODE_BASELINE_OPS), harnesses: [...NODE_BASELINE_HARNESSES],
+          lastTouch: Date.now(), connectedAt: Date.now(), hasDocker: false, caps: new Set(NODE_BASELINE_OPS), harnesses: [...NODE_BASELINE_HARNESSES], models: null,
           tenant,
         };
         conns.set(k, c);

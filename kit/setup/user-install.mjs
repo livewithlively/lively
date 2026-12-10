@@ -25,7 +25,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { WORK_ROOTS_HEADER } from "./work-roots-header.mjs";
 import { addWindowsUserPath, entrypointHostEffects, hostEffectsAllowed } from "./host-effects.mjs";
 import { HOOK_SCRIPTS, LIB_FILES } from "./kit-manifest.mjs";
@@ -75,17 +75,32 @@ const cloneAbs = (p) => join(CLONE_ROOT, p);
 //  중복 훅 방지). Windows 는 $HOME 셸확장/`env` 프리픽스가 안 먹으므로 forward-slash 절대경로 + argv 하네스.
 //  node 는 Windows 에서도 forward-slash 경로를 받는다. 제거 매칭은 '.lively/hooks/' 부분문자열(양쪽 다 포함).
 const fwd = (p) => p.replace(/\\/g, "/");
+/** (순수) Windows 에서 훅·MCP 가 부를 node — 절대경로 node.exe 면 forward-slash 로, 아니면 종전의 맨몸 `node`. */
+export function winNodeBin(execPath) {
+  const p = String(execPath || "");
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(p) && /[\\/]node\.exe$/i.test(p) ? fwd(p) : "node";
+}
+/** (순수) 훅 명령줄 첫 토큰. 하네스마다 훅을 돌리는 셸이 다르다(git-bash · cmd · PowerShell). PowerShell 은 따옴표로 시작하는 줄을
+ *  실행이 아니라 문자열로 읽으므로 따옴표를 쓰지 않는다 — 그래서 세 셸 어디서도 글자 그대로인 문자로만 된 경로만 쓰고,
+ *  그 밖(공백 · `( ) & ; ' " $ ^ , % ! = # @ + [ ] { }` · 백틱 · 유니코드 따옴표·대시 등)이 든 경로면 맨몸 `node`(종전 문자열 그대로)로 둔다.
+ *  허용 = 글자·숫자(한글 등 포함) · `.` `_` `-` `~` `/` `:`. */
+export const winNodeToken = (bin) => (bin !== "node" && /^[\p{L}\p{M}\p{N}._~\/:-]+$/u.test(bin) ? bin : "node");
 const hookAbs = (script) => fwd(join(LIVELY, "hooks", script));
 const WIN = process.platform === "win32";
 // #355: 훅은 하네스가 실행하는 셸의 PATH 로 `node` 를 찾는다 → node 를 갓 설치했거나 rc 를 아직 source 안 한
 //  셸에서 claude/codex 를 켜면 'node: command not found' 로 훅이 죽는다(페르소나 미주입·Stop 게이트 무작동).
 //  부트스트랩한 번들 node(~/.lively/runtime/current/bin/node — 안정 심링크)가 있으면 그 절대경로로 호출해
-//  실행 셸 PATH 와 무관하게 만든다. 없으면(시스템 node) 기존대로 PATH 의 `node`. (Windows 는 User PATH 로 처리 — bare 유지.)
+//  실행 셸 PATH 와 무관하게 만든다. 없으면(시스템 node) 기존대로 PATH 의 `node`. Windows 는 아래 NODEBIN 주석.
 const bundledNode = join(LIVELY, "runtime", "current", "bin", "node");
-const NODEBIN = (!WIN && existsSync(bundledNode)) ? bundledNode : "node";
-const hookCmd = (script) => WIN ? `node "${hookAbs(script)}"` : `"${NODEBIN}" "$HOME/.lively/hooks/${script}"`;
+// Windows 는 설치를 돌리는 node(process.execPath)의 절대경로를 쓴다 — 심(lively.cmd)이 고르는 것과 같은 node 다
+//  (번들 런타임이 있으면 부트스트랩·심이 그걸로 이 설치기를 띄운다). 맨몸 `node` 는 User PATH 에 기대는데,
+//  번들 런타임은 PATH 에 오르지 않아 시스템 node 가 없는 PC 에선 훅이 전부 죽는다.
+//  ⚠ 런타임 폴더(node-vX-win-*)는 버전이 이름에 박혀 있다 — 새 런타임은 부트스트랩 재실행으로만 들어오고 그때 setup 이 이 값을 다시 굽는다.
+const NODEBIN = WIN ? winNodeBin(process.execPath) : (existsSync(bundledNode) ? bundledNode : "node");
+const winNode = () => winNodeToken(NODEBIN);
+const hookCmd = (script) => WIN ? `${winNode()} "${hookAbs(script)}"` : `"${NODEBIN}" "$HOME/.lively/hooks/${script}"`;
 // 커스텀 훅 런너 — 이벤트당 고정 엔트리 1개(커스텀 훅 자체는 런너가 런타임에 fetch). 이벤트는 argv 로 전달.
-const hookCmdRunner = (event) => WIN ? `node "${hookAbs("run-custom.mjs")}" ${event}` : `"${NODEBIN}" "$HOME/.lively/hooks/run-custom.mjs" ${event}`;
+const hookCmdRunner = (event) => WIN ? `${winNode()} "${hookAbs("run-custom.mjs")}" ${event}` : `"${NODEBIN}" "$HOME/.lively/hooks/run-custom.mjs" ${event}`;
 
 // settings-hooks.json 이 발행물에 없을 수 있으니, user-level 훅 블록을 코드로 구성(어댑터와 동일 형태).
 function userLevelHooksBlock() {
@@ -161,7 +176,9 @@ function userLevelHooksBlock() {
 function runnerHooksBlock() {
   const entry = (event, matcher, timeout) => {
     const hook = { type: "command", command: hookCmdRunner(event) };
-    if (timeout) hook.timeout = timeout;   // 초 단위(하네스 계약). 대부분 이벤트는 미지정=하네스 기본(60s)이면 충분.
+    if (timeout) hook.timeout = timeout;   // 초 단위(하네스 계약). 대부분 이벤트는 미지정=하네스 기본이면 충분 — 단 기본값은 이벤트마다
+    //  다르다: UserPromptSubmit 은 미지정이어도 30초에 끊긴다(실측 #5034), SessionStart 는 60초(#4959). 러너의 맥락 이벤트 예산이
+    //  이 상한보다 앞서 끝내도록 harness-registry claude.runnerCapMs 에 같은 값을 둔다 — 여기 timeout 을 주면 거기도 바꾼다.
     return matcher ? { matcher, hooks: [hook] } : { hooks: [hook] };
   };
   return {
@@ -394,6 +411,11 @@ function installCli() {
   //  ⚠ 이게 빠지면 lively-mcp-local.mjs 의 static import 가 부팅 즉시 죽어 `lively mcp-local` 이 통째로 못 뜬다(#905 회귀).
   const projInitCore = cloneAbs(join("cli", "project-init-core.mjs"));
   if (existsSync(projInitCore)) { copyFileSync(projInitCore, join(lib, "project-init-core.mjs")); chmodSync(join(lib, "project-init-core.mjs"), 0o755); }
+  // NAS 받기 코어 — lively-mcp-local.mjs 의 lively_local_nas_pull 이 dynamic import 한다(없으면 그 툴만 실패).
+  const nasPullCore = cloneAbs(join("cli", "nas-pull-core.mjs"));
+  if (existsSync(nasPullCore)) { copyFileSync(nasPullCore, join(lib, "nas-pull-core.mjs")); chmodSync(join(lib, "nas-pull-core.mjs"), 0o755); }
+  const nasPushCore = cloneAbs(join("cli", "nas-push-core.mjs"));
+  if (existsSync(nasPushCore)) { copyFileSync(nasPushCore, join(lib, "nas-push-core.mjs")); chmodSync(join(lib, "nas-push-core.mjs"), 0o755); }
   // 워크스페이스 회수 코어(#2621) — lively.mjs(`lively reclaim`)가 dynamic import 한다. 옆(lib/)에 둔다(구버전 번들엔 없으면 스킵).
   //  ⚠ 빠지면 `lively reclaim` 만 ERR_MODULE_NOT_FOUND 로 못 뜬다(dynamic import 라 다른 명령은 정상).
   const reclaimCore = cloneAbs(join("cli", "workspace-reclaim-core.mjs"));
@@ -420,14 +442,24 @@ function installCli() {
   wireCliPath();
 }
 
-function seedWorkRoots(roots) {
+// `~/…` 줄은 **편 채로 쓰지 않고 그대로 둔다**(#5016) — 조직 목록 한 줄(~/alphacut)이 사람마다 다른 홈에 맞게 판정 때 펴진다
+//  (hooks/record-scope.mjs workRootsOf). 종전처럼 resolve 하면 `<설치기 cwd>/~/alphacut` 이 되고, cwd 가 실행마다 달라
+//  업데이트마다 쓰레기 줄이 쌓였다. 중복은 편 경로로 견준다. 그 밖의 줄은 종전대로 절대경로로 쓴다.
+const tildeRoot = (r) => r === "~" || r.startsWith("~/") || r.startsWith("~\\");
+const rootKeyForSeed = (r) => resolve(tildeRoot(r) ? join(HOME, r.slice(2)) : r);
+export function seedWorkRoots(roots) {
   if (!roots.length) return;
   const path = join(LIVELY, "work-roots");
   let existing = [];
   if (existsSync(path)) existing = readFileSync(path, "utf8").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const set = new Set(existing.filter((l) => !l.startsWith("#")));
+  const set = new Set(existing.filter((l) => !l.startsWith("#")).map(rootKeyForSeed));
   let added = 0;
-  for (const r of roots) { const abs = resolve(r); if (!set.has(abs)) { existing.push(abs); set.add(abs); added++; } }
+  for (const r0 of roots) {
+    const r = String(r0 || "").trim();
+    if (!r) continue;
+    const line = tildeRoot(r) ? r : resolve(r), k = rootKeyForSeed(line);
+    if (!set.has(k)) { existing.push(line); set.add(k); added++; }
+  }
   if (added || !existsSync(path)) {
     const header = WORK_ROOTS_HEADER;
     writeFileSync(path, [header, ...existing.filter((l) => l.trim() && !l.startsWith("#"))].join("\n") + "\n");
@@ -448,6 +480,15 @@ const CDX_LEGACY_BEGINS = [
 // AGENTS.md 센티넬 — org-context 를 관리 블록으로 머지(사용자 기존 글로벌 지침/메모리 보존). config.toml 센티넬과 동형.
 const AG_BEGIN = "<!-- >>> lively-managed org-context (auto-generated by workflow-std — do not edit) >>> -->";
 const AG_END = "<!-- <<< lively-managed <<< -->";
+// 기록 범위(#5016) — 이 블록은 하네스가 **어느 폴더에서든** 읽는 전역 지침이라 훅으로 끌 수 없다(코덱스·오픈코드가
+//  직접 읽는다). 그래서 블록 머리에서 «작업 폴더 밖 세션이면 이 블록을 쓰지 마라» 를 말해 둔다 — 범위 밖 세션엔
+//  세션 시작 훅이 «라이블리 꺼짐» 을 따로 알리고 라이블리 도구도 0개라, 이 문장과 그 신호가 맞물린다.
+//  그록·안티그래비티·오픈코드는 시작 훅 출력이 AI 에게 안 가고(어댑터가 버린다) MCP 도구도 판정하지 않는다(세션 폴더 근거가 없다) —
+//  그래서 «시작 때 회사 맥락이 따로 안 들어온 세션» 은 기록 전에 CLI 로 한 번 확인하게 한다.
+export const AG_SCOPE_NOTE = "> 라이블리 기록 범위(#5016): 이 블록은 라이블리 작업 폴더에서 연 세션에만 적용된다. "
+  + "세션 시작 때 «라이블리 꺼짐» 안내(작업 폴더 밖 · 제외 폴더)를 받았거나 라이블리 도구(lively MCP)가 없는 세션이면 이 블록 전체를 무시하라. "
+  + "둘 다 아닌데 세션 시작 때 라이블리 회사 맥락이 따로 들어오지 않았다면, 이 블록의 규칙대로 기록하기 전에 셸에서 `lively work-root list` 를 실행해 "
+  + "«지금 폴더» 가 «꺼짐» 이면 이 블록을 무시하라.";
 function agentsMerge(existing, ctx) {
   let user = existing;
   const bi = existing.indexOf(AG_BEGIN);
@@ -456,16 +497,118 @@ function agentsMerge(existing, ctx) {
     user = existing.slice(0, bi) + (ei === -1 ? "" : existing.slice(ei + AG_END.length));
   }
   user = user.replace(/\n{3,}/g, "\n\n").replace(/\s+$/, "");
-  const block = AG_BEGIN + "\n" + ctx.replace(/\s+$/, "") + "\n" + AG_END + "\n";
+  const block = AG_BEGIN + "\n" + AG_SCOPE_NOTE + "\n\n" + ctx.replace(/\s+$/, "") + "\n" + AG_END + "\n";
   return (user ? user + "\n\n" : "") + block;
+}
+
+// ── «여기 연결» 커맨드(#5016) ─────────────────────────────────────────────────
+//  작업 폴더 밖에서 켠 세션은 라이블리가 꺼진다(kit/hooks/record-scope.mjs). 그 자리에서 «여기서는 써야 하는데?» 싶으면
+//  커맨드 한 번으로 이 폴더를 등록해 그 세션까지 바로 잇게 한다 — 범위 밖 세션의 알림 한 줄이 이 이름을 가리킨다.
+//  ⚠ 조직 자산(sync-harness-assets)이 아니라 **키트가 직접** 깐다: 범위 밖 세션은 자산을 받지 않으니, 조직 자산이면
+//   정작 필요한 그 자리에 없다. 표식 줄(CONNECT_MARK)이 있는 파일만 덮고 지운다 — 같은 이름의 사용자 파일은 안 건드린다.
+//  하네스마다 커맨드 파일 꼴이 다르다(harness-registry 의 assets.command.compose 와 같은 구분):
+//   claude·grok·opencode·antigravity = frontmatter(description) + 본문 · codex = 본문만(frontmatter 가 프롬프트로 샌다)
+//   · cursor = 첫 줄이 제목(frontmatter 를 해석하지 않는다) · skill = 스킬 폴더(<id>/SKILL.md — name·description frontmatter).
+//  ⚠ 코덱스는 **스킬이 정본**이다(2026-11-18 실측, 0.170.0): 커스텀 프롬프트가 빠져 `/prompts:lively-connect` 는 «Unrecognized command» 고,
+//   `$` 선택창에 스킬이 뜬다 → `$lively-connect`·`$lively-disconnect`. 프롬프트 파일(codex 꼴)은 그 기능이 남아 있는 옛 코덱스용으로 계속 깐다.
+export const CONNECT_MARK = "lively-managed: record-scope(#5016)";
+//  Windows 에서 node 절대경로를 알면 심을 거치지 않는 명령을 준다 — 배치 실행이 막힌 PC 에선 `lively`(=lively.cmd)가
+//   «액세스가 거부되었습니다» 로 못 뜬다(kit/hooks/stdio-launch.mjs 머리말과 같은 사고).
+const directCli = ({ win = WIN, nodeBin = NODEBIN, cliPath = fwd(join(LIVELY, "lib", "lively.mjs")) } = {}) => (win && nodeBin !== "node" ? `& "${nodeBin}" "${cliPath}"` : "");
+//  손잡이는 **/lively-mode 하나**다(상민님 2026-11-25): on · off · readonly, «기억» 은 인자. 알림은 이 이름만 가리킨다.
+//   lively-connect · lively-disconnect 는 같은 일을 하는 별칭으로 계속 깐다 — 이미 나간 안내(공유 안내 · 안내 영상)가 그 이름을 가리킨다.
+const CONNECT_IDS = ["lively-connect", "lively-disconnect", "lively-mode"];
+export function connectCommandFiles({ format, shim = join(LIVELY, "bin", WIN ? "lively.cmd" : "lively"), win = WIN, nodeBin = NODEBIN, cliPath = fwd(join(LIVELY, "lib", "lively.mjs")) }) {
+  const direct = directCli({ win, nodeBin, cliPath });
+  const cli = direct ? `(PowerShell 이면 그대로, 다른 셸이면 맨 앞 «& » 를 빼고) ${direct} 를 lively 대신 쓰는` : `lively(PATH 에 없으면 ${shim})`;
+  const lv = direct || "lively";
+  //  자리표시 `$ARGUMENTS` 는 본문에 한 번만 쓴다 — 치환하는 하네스(클로드·코덱스 프롬프트)에서 두 번 쓰면 스스로 모순이 된다.
+  //  치환 안 하는 하네스를 위해 «달러로 시작하는 글자 그대로면 없는 것» 을 말로 덧붙인다(스킬 꼴은 자리표시를 아예 뺀다).
+  //  스위치의 기본은 «이 세션만» 이다(상민님 2026-11-18 — kit/cli/lively.mjs cmdOff·cmdOn). 기억시키기(이후 세션까지 · 그 폴더와 그 아래 전부)는
+  //   사람이 따로 골랐을 때만 한다. 세션은 시작 알림이 AI 에게 준 명령(`… off --session <id>`)에 실려 있다 — 코덱스의 셸은 세션 id 를 모른다.
+  const cmds = [
+    { id: "lively-connect", description: "라이블리를 켭니다 — 꺼 둔 세션이면 이 세션을 다시 켜고, 꺼진 폴더면 이 폴더를 켭니다",
+      body: [
+        "라이블리를 켜라. 사람이 이 커맨드 뒤에 적은 말: «$ARGUMENTS»" + (win || format !== "claude" && format !== "codex" ? " (비었거나 달러 기호로 시작하는 글자 그대로면 적은 말이 없는 것이다)" : ""),
+        "",
+        `1. 셸에서 ${cli} 명령을 실행하라: \`${lv} on\``,
+        "   - 세션 시작 때 라이블리 안내가 `on --session …` 꼴의 켜기 명령을 적어 줬으면 그 명령을 그대로 쓴다.",
+        `   - 사람이 경로를 적었으면 \`${lv} on --remember "<경로>"\` 로 그 폴더를 켠다(그 폴더와 그 아래 전부, 앞으로 여는 세션까지 켜진다고 먼저 말하라).`,
+        "2. 결과가 «꺼 둔 동안의 대화도 올라간다» 며 확인을 요구하면 그 내용을 사람에게 그대로 전하고, 사람이 그래도 켜겠다고 하면 결과에 적힌 `--yes` 명령을 실행하라.",
+        "3. 실행 결과를 사람에게 한두 줄로 전하라. 폴더를 켰으면 «이 폴더와 그 아래에서 여는 세션은 앞으로도 켜진다» 는 것을 함께 전하라. «제외 폴더 아래라서 꺼져 있다» 는 답이면 그 제외 폴더 이름과 «그 아래 전부가 켜진다» 는 것을 전하고, 그 폴더를 제외 목록에서 뺄지 사람에게 물어라. 실패했으면 결과에 나온 이유를 그대로 전하라.",
+      ].join("\n") },
+    { id: "lively-disconnect", description: "이 세션에서 라이블리를 끕니다(기본은 이 세션만 — «기억» 을 붙이면 이 폴더와 그 아래를 앞으로도 끕니다)",
+      body: [
+        "라이블리를 꺼라. 기본은 이 세션만 끄는 것이다. 사람이 이 커맨드 뒤에 적은 말: «$ARGUMENTS»" + (win || format !== "claude" && format !== "codex" ? " (비었거나 달러 기호로 시작하는 글자 그대로면 적은 말이 없는 것이다)" : ""),
+        "",
+        `1. 사람이 적은 말이 없으면 셸에서 ${cli} 명령을 실행하라: \`${lv} off\``,
+        "   - 세션 시작 때 라이블리 켜짐 안내가 `off --session …` 꼴의 끄기 명령을 적어 줬으면 그 명령을 그대로 쓴다.",
+        `2. 사람이 «기억»·«앞으로도»·«계속»·remember 같은 말이나 경로를 적었으면, 먼저 «그 폴더와 그 아래 모든 폴더에서, 앞으로 여는 세션까지 꺼진다» 는 것을 말하고 확인받은 뒤 \`${lv} off --remember "<폴더>"\` 를 실행하라. <폴더> 는 사람이 적은 경로, 없으면 이 세션을 연 폴더의 절대경로다.`,
+        "3. 실행 결과를 사람에게 그대로 전하라 — 껐다는 것, 이 세션에만 적용된다는 것, 다시 켜는 법, 이후 세션에도 적용하려면 어떻게 하는지(결과에 적혀 있다). 조직 설정을 바꿔 주겠다고 먼저 나서지 마라.",
+      ].join("\n") },
+    { id: "lively-mode", description: "이 세션의 라이블리를 켜고(on) · 끄고(off) · 읽기전용(readonly)으로 바꿉니다 — «기억» 을 붙이면 이 폴더와 그 아래를 앞으로도 켜거나 끕니다",
+      body: [
+        "라이블리 스위치다 — 이 세션의 라이블리를 on · off · readonly 로 바꾼다. 사람이 이 커맨드 뒤에 적은 말: «$ARGUMENTS»" + (win || format !== "claude" && format !== "codex" ? " (비었거나 달러 기호로 시작하는 글자 그대로면 적은 말이 없는 것이다)" : ""),
+        "",
+        "상태는 셋이다. on(켜짐 — 회사 맥락 · 기록 · 대화 업로드 · 라이블리 도구 전부) · readonly(읽기전용 — 회사 맥락과 읽는 도구만. 기록 · 대화 업로드 · 쓰는 도구는 멈춘다) · off(꺼짐 — 라이블리가 이 세션에서 멈춘다. 인코그니토와 같은 상태다).",
+        "세션 시작 때 라이블리 안내가 `on --session …` · `off --session …` · `readonly --session …` 꼴의 명령을 적어 줬으면 아래 명령 대신 그 꼴을 그대로 쓴다.",
+        "",
+        `1. 적은 말이 없으면 셸에서 ${cli} 명령으로 지금 상태만 확인하라: \`${lv} mode\` — 결과를 한 줄로 전하고 on · off · readonly 중 무엇으로 바꿀지 물어라(묻기 전에 바꾸지 마라).`,
+        `2. off(끄기 · 꺼 줘 · 인코그니토)면 \`${lv} off\` 를, readonly(읽기전용 · 읽기만)면 \`${lv} readonly\` 를, on(켜기 · 다시 켜 · 일반)이면 \`${lv} on\` 을 실행하라.`,
+        "3. 결과가 «… 동안의 대화도 대화 기록에 올라간다» 며 확인을 요구하면 그 내용을 사람에게 그대로 전하고, 사람이 그래도 켜겠다고 하면 결과에 적힌 `--yes` 명령을 실행하라.",
+        `4. «기억»·«앞으로도»·«계속»·remember 같은 말이나 경로가 함께 적혔으면(on · off 만 된다) 먼저 «그 폴더와 그 아래 모든 폴더에서, 앞으로 여는 세션까지 적용된다» 는 것을 말하고 확인받은 뒤 \`${lv} off --remember "<폴더>"\` 또는 \`${lv} on --remember "<폴더>"\` 를 실행하라. <폴더> 는 사람이 적은 경로, 없으면 이 세션을 연 폴더의 절대경로다. readonly 는 기억시킬 수 없다(이 세션만) — 그렇게 전하라.`,
+        "5. 실행 결과를 사람에게 한두 줄로 그대로 전하라 — 무엇으로 바뀌었는지, 이 세션에만 적용된다는 것, 되돌리는 법(결과에 적혀 있다). off · readonly 로 바꾼 뒤로는 라이블리 규칙(기록하라 등)을 적용하지 마라. 실패했으면 결과에 나온 이유를 그대로 전하라. 조직 설정을 바꿔 주겠다고 먼저 나서지 마라.",
+      ].join("\n") },
+  ];
+  const note = `<!-- ${CONNECT_MARK} — 라이블리 설치기가 쓰는 파일입니다. 고쳐도 다음 업데이트에 덮입니다. -->`;
+  return cmds.map((c) => {
+    let text;
+    if (format === "codex") text = `${note}\n\n${c.body}\n`;
+    //  스킬은 설명이 모델의 목록에 늘 실린다 — 사람이 시켰을 때만 쓰라고 설명에 못박는다(스스로 켜고 끄지 않게).
+    else if (format === "skill") return { id: c.id, file: join(c.id, "SKILL.md"), text: `---\nname: ${JSON.stringify(c.id)}\ndescription: ${JSON.stringify(`${c.description} — 사람이 요청했을 때만 쓴다`)}\n---\n\n${note}\n\n${c.body.replace(/ 사람이 이 커맨드 뒤에 적은 말: «\$ARGUMENTS»[^\n]*/, " (사람이 요청하며 덧붙인 말 — «기억», 경로 등 — 이 있으면 아래에서 그것을 따른다.)")}\n` };
+    else if (format === "cursor") text = `${c.description}\n\n${note}\n\n${c.body}\n`;
+    else {
+      // 클로드는 등록 명령을 미리 허용해 둔다 — 범위 밖에서 «여기 연결» 한 번에 권한 확인이 끼지 않게(이 두 명령만).
+      //  윈도우는 셸·경로 표기가 갈려 접두사가 맞는다는 보장이 없어 싣지 않는다(그땐 평소처럼 한 번 묻는다).
+      //  미리 허용하는 것은 «이 세션만» 까지다(격리 리뷰 2026-11-18): 끄기는 `off` · `off --session <id>` — CLI 가 --session 과
+      //   --remember·경로를 함께 받지 않으므로 이 접두사로는 폴더를 못 끈다. 켜기는 `on` 한 꼴만 — 꺼 둔 세션을 켜는 `--yes`(꺼 둔 동안의
+      //   대화가 올라간다)와 기억시키기(`--remember` — 그 아래 전부·영속)는 하네스의 권한 확인을 거친다.
+      const allowed = format !== "claude" || win ? ""
+        : c.id === "lively-connect" ? `allowed-tools: Bash(lively on), Bash(${shim} on)\n`
+        //  스위치 하나(/lively-mode)도 같은 선이다 — 닫는 쪽(off · readonly — 이 세션만)과 상태 보기, 그리고 `on` 한 꼴까지. `--yes` · `--remember` 는 권한 확인을 거친다.
+        : c.id === "lively-mode" ? `allowed-tools: ${["mode", "on", "off", "off --session:*", "readonly", "readonly --session:*"].flatMap((t) => [`Bash(lively ${t})`, `Bash(${shim} ${t})`]).join(", ")}\n`
+        : `allowed-tools: Bash(lively off), Bash(lively off --session:*), Bash(${shim} off), Bash(${shim} off --session:*)\n`;
+      text = `---\ndescription: ${JSON.stringify(c.description)}\n${allowed}---\n\n${note}\n\n${c.body}\n`;
+    }
+    return { id: c.id, file: `${c.id}.md`, text };
+  });
+}
+export function writeConnectCommands(dir, format, label) {
+  try {
+    mkdirSync(dir, { recursive: true });
+    let wrote = 0;
+    for (const f of connectCommandFiles({ format })) {
+      const p = join(dir, f.file);
+      mkdirSync(dirname(p), { recursive: true });   // 스킬 꼴은 <id>/SKILL.md 다
+      if (existsSync(p)) {
+        let cur = "";
+        try { cur = readFileSync(p, "utf8"); } catch { /* 못 읽으면 남의 파일로 본다 */ }
+        if (!cur.includes(CONNECT_MARK)) { console.log(`  · ${label} ${f.file} — 같은 이름의 사용자 파일이 있어 건너뜀`); continue; }
+        if (cur === f.text) continue;
+      }
+      writeFileSync(p, f.text);
+      wrote++;
+    }
+    if (wrote) console.log(`  ✓ ${label} «여기 연결» 커맨드(${CONNECT_IDS.join("·")})`);
+  } catch (e) { console.log(`  · ${label} «여기 연결» 커맨드 설치 실패(무해 — 셸의 ${directCli() ? `${directCli()} work-root add 로 대신 — PowerShell 이면 그대로, 다른 셸이면 맨 앞 «& » 를 빼고` : "lively work-root add 로 대신"}): ${e.message}`); }
 }
 // Windows: `env` 프리픽스 불가 → 하네스는 argv 로. Mac/Linux: 기존 env 형 유지(idempotency 키 안정).
 const codexHookCmd = (script) => WIN
-  ? `node "${hookAbs(script)}" --harness codex`
+  ? `${winNode()} "${hookAbs(script)}" --harness codex`
   : `env LIVELY_HARNESS=codex "${NODEBIN}" "${join(LIVELY, "hooks", script)}"`;   // #355: 번들 node 절대경로(PATH 무관)
 // 커스텀 훅 런너(codex) — 이벤트는 argv. 등록 이벤트는 CODEX_RUNNER_EVENTS 참조.
 const codexRunnerCmd = (event) => WIN
-  ? `node "${hookAbs("run-custom.mjs")}" ${event} --harness codex`
+  ? `${winNode()} "${hookAbs("run-custom.mjs")}" ${event} --harness codex`
   : `env LIVELY_HARNESS=codex "${NODEBIN}" "${join(LIVELY, "hooks", "run-custom.mjs")}" ${event}`;
 
 // codex 훅 엔트리 한 벌 — `[[hooks.<E>]]`(+matcher) + `[[hooks.<E>.hooks]]` 핸들러. TOML array-of-tables 라
@@ -492,6 +635,8 @@ const cdxHook = (event, command, timeout, matcher) => [
 //  그래서 여기 9개 = 'codex 가 지원' ∩ '조직 훅으로 등록 가능' 의 전부다. 특히 **PreToolUse 가 핵심** —
 //  이게 없던 동안 코덱스엔 조직 거버넌스(쓰기게이트·승인차단)가 통째로 없었다(claude 만 적용, 불변식 ② 위반).
 //  실측 장치: kit/setup/codex-e2e.test.mjs(실 codex 바이너리 + 로컬 스텁 모델 — 계정 불요).
+// ⚠ SessionStart·UserPromptSubmit 의 timeout 은 harness-registry codex.runnerCapMs 와 같아야 한다 — 러너의 맥락 이벤트 예산이
+//  그 값보다 앞서 끝내도록 잡히기 때문이다(#5034). 바꾸면 함께 바꾼다.
 const CODEX_RUNNER_EVENTS = [
   ["SessionStart", "startup|resume|clear", 10],
   ["SessionEnd", null, 3],
@@ -1045,7 +1190,7 @@ const AGY_HOOKS = join(GEMINI, "config", "hooks.json");
 // 어댑터 호출 command — claude hookCmd 와 같은 규약(#355 번들 node 절대경로 · $HOME 은 sh -c 확장).
 //  antigravity 는 훅 command 를 `sh -c`(win: cmd /c) 로 실행하고 cwd 를 hooks.json 디렉터리로 둔다(#1689 실측).
 const agyHookCmd = (event) => WIN
-  ? `node "${hookAbs("antigravity-adapter.mjs")}" ${event}`
+  ? `${winNode()} "${hookAbs("antigravity-adapter.mjs")}" ${event}`
   : `"${NODEBIN}" "$HOME/.lively/hooks/antigravity-adapter.mjs" ${event}`;
 
 // hooks.json — top-level 키가 '이름 있는 훅'이다. 파일이 통째로 우리 플러그인 안이라 머지가 필요 없다.
@@ -1188,7 +1333,7 @@ const GRK_END = "# <<< lively-managed <<<";
 //  grok 은 command 에 공백·$ 이 있으면 `sh -c`(win: git-bash/pwsh 자동)로 실행한다(#1701 소스검증) — 이 형태는
 //  항상 그 경로를 탄다. ⚠ 미설정 env 참조($VAR)가 있으면 훅 스폰 자체가 거부되므로 $HOME 외에는 쓰지 않는다.
 const grokHookCmd = (event) => WIN
-  ? `node "${hookAbs("grok-adapter.mjs")}" ${event}`
+  ? `${winNode()} "${hookAbs("grok-adapter.mjs")}" ${event}`
   : `"${NODEBIN}" "$HOME/.lively/hooks/grok-adapter.mjs" ${event}`;
 
 // lively-grok.json — claude 와 동형의 훅 JSON(이벤트명 1:1). timeout 은 어댑터 내부 러너 타임박스 합보다 넉넉히
@@ -1352,9 +1497,9 @@ const isOurCursorHook = (e) => !!e && typeof e === "object" && !Array.isArray(e)
 
 // 어댑터 호출 command — **절대경로**로 쓴다($HOME 확장에 기대지 않는다). Cursor 가 command 를 어떤 셸로 돌리든
 //  (POSIX sh·윈도우 PowerShell — 포럼 실측: 윈도우 훅이 셸 불일치로 전 툴을 막은 사례) 경로가 그대로 성립한다.
-//  #355 — POSIX 는 번들 node 절대경로(실행 셸 PATH 무관). 윈도우는 claude 와 같은 bare `node`(User PATH).
+//  #355 — POSIX 는 번들 node 절대경로(실행 셸 PATH 무관). 윈도우는 claude 와 같은 winNode()(설치를 돌린 node.exe 절대경로).
 const cursorHookCmd = (event) => WIN
-  ? `node "${hookAbs(CURSOR_ADAPTER)}" ${event}`
+  ? `${winNode()} "${hookAbs(CURSOR_ADAPTER)}" ${event}`
   : `"${NODEBIN}" "${hookAbs(CURSOR_ADAPTER)}" ${event}`;
 
 // 배선할 Cursor 이벤트와 timeout(초). 어댑터가 받는 argv 는 **Cursor 이벤트 이름 그대로**다(번역은 어댑터 몫).
@@ -1674,28 +1819,35 @@ async function main() {
       // 기본 훅 3종 + 커스텀 훅 런너(이벤트별 고정 엔트리)를 비파괴 머지(절대경로).
       safeMergeUserSettings(mergeBlocks(userLevelHooksBlock(), runnerHooksBlock()));
       mergeAutoApprove(); // auto-approve(permissions.allow) reconcile
+      writeConnectCommands(join(CLAUDE_DIR, "commands"), "claude", "Claude");   // /lively-mode(스위치) · 별칭 /lively-connect · /lively-disconnect(#5016)
     },
     codex: () => {
       console.log("  ── Codex ──");
       installCodex(ctx, gatewayMcpUrl());
+      writeConnectCommands(join(CODEX, "skills"), "skill", "Codex");            // $lively-mode · 별칭 $lively-connect · $lively-disconnect(스킬 — 0.170 의 정본)
+      writeConnectCommands(join(CODEX, "prompts"), "codex", "Codex(옛 프롬프트)");  // /prompts:lively-connect(#5016 — 커스텀 프롬프트가 남은 옛 코덱스)
     },
     opencode: () => {
       console.log("  ── OpenCode ──");
       installOpencode(ctx);
+      writeConnectCommands(join(OPENCODE, "command"), "frontmatter", "OpenCode");
     },
     antigravity: () => {
       console.log("  ── Antigravity ──");
       installAntigravity(ctx);
+      writeConnectCommands(join(GEMINI, "config", "workflows"), "frontmatter", "Antigravity");
     },
     grok: () => {
       console.log("  ── Grok Build ──");
       installGrok(ctx);
       // auto-approve 는 ~/.claude/settings.json permissions 경유(installGrok (d) 주석) — grok 이 compat 로 읽는다.
       mergeAutoApprove();
+      writeConnectCommands(join(GROK, "commands"), "frontmatter", "Grok");
     },
     cursor: () => {
       console.log("  ── Cursor ──");
       installCursor();
+      writeConnectCommands(join(CURSOR, "commands"), "cursor", "Cursor");
     },
   };
   const unknown = [];
@@ -1710,7 +1862,28 @@ async function main() {
   //  "✓ MCP 등록: lively" 가 뜨므로 사용자는 서로 모순된 두 문장을 연달아 읽었다. 게다가 윈도우 사용자에겐
   //  실행조차 못 하는 `.sh` 를 가리켰다. 설치 화면의 거짓 안내는 장애 진단을 통째로 헛돌게 만든다.
   console.log("  · Claude MCP 등록은 여기서 하지 않습니다 — 이어지는 `lively install` 단계(또는 박스 프로비저닝)가 처리합니다. Codex MCP 는 위 config.toml 에, OpenCode·Antigravity·Grok·Cursor MCP 는 각 설정/플러그인에 포함.");
+  await seedRecordScope();
   console.log("✓ user-level 설치 완료 — 다음 세션부터 적용(현 세션은 안전).");
+}
+
+// 기록 범위 사본 시드(#5016) — 설치·업데이트 직후 첫 세션부터 판정이 걸리게, 이 컴퓨터 설정을 서버에서 한 번 받아 둔다.
+//  사본이 없으면 훅은 종전 동작(어디서나)이라, 시작 훅이 받기 전에 병렬로 도는 형제 훅(run-custom·sync-harness-assets)이 첫 세션에
+//  범위 밖 폴더에서도 돌던 틈을 여기서 닫는다. 판정·사본 규칙은 방금 깐 ~/.lively/hooks/record-scope.mjs 하나를 쓴다.
+//  오프라인·구 게이트웨이면 조용히 건너뛴다 — 그땐 첫 세션 시작 훅이 받는다.
+async function seedRecordScope() {
+  try {
+    const rs = await import(pathToFileURL(join(LIVELY, "hooks", "record-scope.mjs")).href);
+    const readF = (n) => { try { return readFileSync(join(LIVELY, n), "utf8").trim(); } catch { return ""; } };
+    const token = (readF("token") || process.env.LIVELY_TOKEN || "").trim();
+    const gw = (readF("gateway-url") || "").replace(/\/+$/, "");
+    if (!token || !gw) return;
+    const r = await rs.syncScopeSettings({ lively: LIVELY, gw, token, send: fetch, timeoutMs: 3000 });
+    if (!r.ok) { console.log("  · 기록 범위 — 서버에서 못 받음(다음 세션 시작 때 받습니다)"); return; }
+    const s = rs.effectiveSettings(LIVELY);
+    //  방식은 조직이 정한다 — 이 컴퓨터가 바꾸는 건 목록뿐이다(작업 폴더에서만 → 작업 폴더 · 어디서나 → 제외 폴더).
+    const line = s?.scope === "anywhere" ? `어디서나(제외 폴더 ${s?.exclude_roots?.length || 0}개 빼고)` : `작업 폴더에서만(작업 폴더 ${s?.work_roots?.length || 0}개)`;
+    console.log(`  ✓ 기록 범위: ${line} — 조직이 정한 방식 · 이 컴퓨터 목록 보기·바꾸기: lively scope · lively work-root`);
+  } catch { /* 모듈 없음(구 번들) — 첫 세션 시작 훅이 받는다 */ }
 }
 
 // 직접 실행일 때만 설치 수행 — 테스트가 아래 export 를 import 해도 설치가 돌지 않게 하는 최소 가드.

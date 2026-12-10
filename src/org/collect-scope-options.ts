@@ -13,13 +13,14 @@
 //    (피그마 팀 id 미지정처럼 «원래 불가능한» 경우가 실제로 있다).
 //  · 반환 `key` 는 수집기 config 의 스코프 키와 같은 이름이다 — 화면이 그대로 `scope` 로 되돌려 보낸다.
 import { resolveFigmaTokenSource, figmaVaultReader } from "./credentials/figma-token-source.js";
-import { resolvePlainTokenSource, plainVaultReader, CLICKUP_TOKEN_KIND, CLICKUP_TOKEN_SPEC } from "./credentials/plain-token-source.js";
+import { resolvePlainTokenSource, plainVaultReader, CLICKUP_TOKEN_KIND, CLICKUP_TOKEN_SPEC, ZOTERO_TOKEN_KIND, ZOTERO_TOKEN_SPEC } from "./credentials/plain-token-source.js";
+import { accessibleLibraries, libraryPath, zoteroGet, type ZoteroKeyInfo } from "../connectors/zotero.js";
 import { resolveGithubTokenSource, githubVaultDeps } from "./credentials/github-token-source.js";
 import { resolveGitlabTokenSource, gitlabVaultDeps } from "./credentials/gitlab-token-source.js";
 import { resolveLinearTokenSource, linearVaultDeps } from "./credentials/linear-token-source.js";
 import { resolveSlackTokenSource, vaultReader as slackVaultReader } from "./credentials/slack-token-source.js";
 import { listGithub, listGitlab } from "./repo-discover.js";
-import { listCollectors } from "./store/collectors.js";
+import { findMemberCollector, listCollectors } from "./store/collectors.js";
 import { LINEAR_GRAPHQL_URL } from "./credentials/linear-oauth.js";
 
 /** 고를 수 있는 한 칸. id 가 곧 저장되는 값(그 앱의 최소 단위). */
@@ -39,10 +40,14 @@ export interface ScopeOptionsResult {
 
 const MEMBER = (id: string): string => `member:${id}`;
 
-/** 그 앱의 수집기 인스턴스에 저장된 config(범위·호스트 등) — 조회에 필요한 값(피그마 team_ids 등)을 얻는다. */
-async function collectorConfig(preset: string): Promise<Record<string, string>> {
+/**
+ * 그 앱의 수집기 인스턴스에 저장된 config(범위·호스트 등) — 조회에 필요한 값(피그마 team_ids 등)을 얻는다.
+ *  (#5999) 수집기가 사람마다 하나라 그 사람의 것을 먼저 본다(없으면 종전대로 그 앱의 아무 수집기).
+ */
+async function collectorConfig(preset: string, memberId?: string): Promise<Record<string, string>> {
   const all = await listCollectors().catch(() => []);
-  const inst = all.find((c) => c.preset_key === preset && c.instance_key === "lively-member")
+  const inst = (memberId ? findMemberCollector(all, preset, "lively-member", memberId) : undefined)
+    ?? all.find((c) => c.preset_key === preset && c.instance_key === "lively-member")
     ?? all.find((c) => c.preset_key === preset);
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(inst?.config ?? {})) if (typeof v === "string") out[k] = v;
@@ -66,7 +71,7 @@ async function githubOptions(memberId: string): Promise<ScopeOptionsResult> {
 
 // ── GitLab — 멤버십 있는 프로젝트(Reporter 이상 = 읽을 수 있는 것). ──
 async function gitlabOptions(memberId: string): Promise<ScopeOptionsResult> {
-  const cfg = await collectorConfig("gitlab");
+  const cfg = await collectorConfig("gitlab", memberId);
   const r = await resolveGitlabTokenSource(MEMBER(memberId), cfg.host, gitlabVaultDeps);
   if (!r?.token) return free("projects", "프로젝트", r?.warning ?? "GitLab 개인 토큰이 없습니다.");
   const { options } = await listGitlab(r.host ?? "gitlab.com", r.token);
@@ -99,7 +104,7 @@ async function linearOptions(memberId: string): Promise<ScopeOptionsResult> {
 async function figmaOptions(memberId: string, teamIdArg?: string): Promise<ScopeOptionsResult> {
   const r = await resolveFigmaTokenSource(MEMBER(memberId), figmaVaultReader);
   if (!r?.token) return free("file_keys", "파일", r?.warning ?? "Figma 토큰이 없습니다.");
-  const cfg = await collectorConfig("figma");
+  const cfg = await collectorConfig("figma", memberId);
   //  #2232 — 화면이 team_id 를 인자로 주면 그것이 먼저다: 팀 주소를 «저장하기 전에» 그 팀의 파일 목록을
   //  미리 보여 줄 수 있어야 한다(저장부터 하면 고르기도 전에 팀 전체 수집이 시작된다).
   const teamIds = String(teamIdArg ?? "").trim()
@@ -189,9 +194,22 @@ async function slackOptions(memberId: string): Promise<ScopeOptionsResult> {
   return { key: "channels", unit: "채널", emptyMeansAll: true, freeform: false, options };
 }
 
+// ── Zotero — 그 사람의 키로 읽을 수 있는 라이브러리(내 라이브러리 + 키에 열린 그룹). 비우면 전부다. ──
+async function zoteroOptions(memberId: string): Promise<ScopeOptionsResult> {
+  const r = await resolvePlainTokenSource(MEMBER(memberId), plainVaultReader(ZOTERO_TOKEN_KIND), ZOTERO_TOKEN_SPEC);
+  if (!r?.token) return free("libraries", "라이브러리", r?.warning ?? "Zotero API 키가 없습니다.", true);
+  const info = (await zoteroGet<ZoteroKeyInfo>(r.token, "/keys/current")).data;
+  const libs = await accessibleLibraries(r.token, info);
+  if (!libs.length) return free("libraries", "라이브러리", "이 키로 읽을 수 있는 라이브러리가 없습니다 — 키를 만들 때 «Allow library access» 나 그룹 읽기 권한을 켰는지 확인하세요.", true);
+  return {
+    key: "libraries", unit: "라이브러리", emptyMeansAll: true, freeform: false,
+    options: libs.map((l) => ({ id: libraryPath(l), label: l.name || libraryPath(l), hint: l.kind === "users" ? "개인" : "그룹" })),
+  };
+}
+
 const PROVIDERS: Record<string, (memberId: string, teamId?: string) => Promise<ScopeOptionsResult>> = {
   github: githubOptions, gitlab: gitlabOptions, linear: linearOptions,
-  figma: figmaOptions, clickup: clickupOptions, slack: slackOptions,
+  figma: figmaOptions, clickup: clickupOptions, slack: slackOptions, zotero: zoteroOptions,
 };
 
 /**
@@ -205,6 +223,7 @@ const UNITS: Record<string, { key: string; unit: string; emptyMeansAll: boolean 
   figma: { key: "file_keys", unit: "파일", emptyMeansAll: false },
   clickup: { key: "include_list_ids", unit: "리스트", emptyMeansAll: true },
   slack: { key: "channels", unit: "채널", emptyMeansAll: true },
+  zotero: { key: "libraries", unit: "라이브러리", emptyMeansAll: true },   // 비면 이 키가 읽을 수 있는 라이브러리 전부
 };
 
 export function scopeOptionsSupported(system: string): boolean {

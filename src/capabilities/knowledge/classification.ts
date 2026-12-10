@@ -8,7 +8,7 @@ import {
   linkKnowledgeCategory, unlinkKnowledgeCategory, listUnmappedKnowledge, listProposedClassifications,
   proposeKnowledgeCategory, linkKnowledge, unlinkKnowledge,
 } from "../../v6/knowledge-store.js";
-import { assertKnowledgeWritable, classificationInfo } from "./shared.js";
+import { assertKnowledgeAnnotatable, assertKnowledgeWritable, classificationInfo } from "./shared.js";
 
 // ── 미분류 지식 인박스(#982) — 카테고리 0건 active 지식. list_unmapped(코드유닛)의 지식판. 분류기(classify_knowledge 크론)·사람이 드레인. ──
 const knowledgeUnmappedInput = { limit: z.number().int().positive().max(200).optional() };
@@ -73,7 +73,7 @@ export const knowledgeLinkCategory: Capability = {
       } }],
   },
   handler: async (input: KnowledgeLinkCategoryInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     if (input.unlink) { await unlinkKnowledgeCategory(input.name, input.categoryId, writeCtx); return { unlinked: true }; }
     await linkKnowledgeCategory(input.name, input.categoryId, input.state, writeCtx);
@@ -94,7 +94,7 @@ type KnowledgeProposeCategoryInput = z.infer<z.ZodObject<typeof knowledgePropose
 export const knowledgeProposeCategory: Capability = {
   name: "knowledge_propose_category",
   title: "지식 카테고리 제안(LLM)",
-  description: "미분류 지식에 카테고리를 제안한다(mapped_by='llm', evidence 필수). 이미 카테고리가 있으면 건너뛴다(사람/기존 분류 불가침 — 덮지 않는다). state 미지정 시 confidence≥0.8 면 confirmed, 아니면 proposed. proposed 도 소비쿼리(state<>'rejected')에 즉시 잡혀 발견·소환된다. 증류기의 «카테고리 붙이기» 레인(classify_knowledge 크론)이 도메인 should 를 읽고 판단해 호출하는 툴 — 사람이 쓰는 knowledge_link_category(교체 시맨틱)와 다르다.",
+  description: "미분류 지식에 카테고리를 제안한다(mapped_by='llm', evidence 필수). 이미 카테고리가 있으면 건너뛴다(사람/기존 분류 불가침 — 덮지 않는다). state 미지정 시 서버가 정한다 — confidence 가 그 지식을 배치로 낸 «카테고리 붙이기» 레인의 confirm_threshold(레인이 낸 지식이 아니면 0.8) 이상이면 confirmed, 아니면 proposed(응답의 threshold 가 쓰인 문턱). proposed 도 소비쿼리(state<>'rejected')에 즉시 잡혀 발견·소환된다. 증류기의 «카테고리 붙이기» 레인(classify_knowledge 크론)이 도메인 should 를 읽고 판단해 호출하는 툴 — 사람이 쓰는 knowledge_link_category(교체 시맨틱)와 다르다.",
   scope: "memory",
   input: knowledgeProposeCategoryInput,
   expose: {
@@ -114,7 +114,7 @@ export const knowledgeProposeCategory: Capability = {
       } }],
   },
   handler: async (input: KnowledgeProposeCategoryInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     const r = await proposeKnowledgeCategory(input.name, input.categoryId,
       { evidence: input.evidence, confidence: input.confidence, state: input.state }, writeCtx);
@@ -137,7 +137,8 @@ export const knowledgeLink: Capability = {
   title: "지식↔지식 링크",
   description:
     "지식을 다른 지식과 연결한다(또는 unlink=true 로 해제). relation=related(대칭 관련)|refines(이 지식이 to 를 구체화)|contradicts(모순)|depends_on(의존). " +
-    "단일 카테고리(#290)라 **교차주제는 카테고리 복수태깅이 아니라 이 링크로** 표현한다 — 백링크·그래프뷰·검색 그래프의 SoT(MediaWiki/Obsidian 모델). 양쪽 지식이 존재해야 한다.",
+    "단일 카테고리(#290)라 **교차주제는 카테고리 복수태깅이 아니라 이 링크로** 표현한다 — 백링크·그래프뷰·검색 그래프의 SoT(MediaWiki/Obsidian 모델). 양쪽 지식이 존재해야 한다. " +
+    "관리기가 건 링크(origin manager:…)를 해제하면 지우지 않고 해제 표시만 남겨 관리기가 다시 걸지 않는다 — 같은 쌍을 다시 링크하면 사람 링크로 되살아난다.",
   scope: "memory",
   input: knowledgeLinkInput,
   expose: {
@@ -155,10 +156,10 @@ export const knowledgeLink: Capability = {
       } }],
   },
   handler: async (input: KnowledgeLinkInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     // 링크는 **양쪽 끝**을 본다 — 한쪽만 보면 안 보이는 문서로 엣지를 걸어 놓고, 내 문서의 백링크 목록에서
     //  그 제목을 읽는 우회로가 열린다(그리고 남의 문서에 내 엣지를 꽂는 오염이기도 하다).
-    await assertKnowledgeWritable(input.to, ctx?.viewer ?? null);
+    await assertKnowledgeAnnotatable(input.to, ctx?.viewer ?? null);   // 받는 쪽은 바뀌지 않는다 — 내 문서에서 주입 문구로 거는 링크는 구성원도 건다(#5801)
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     if (input.unlink) { await unlinkKnowledge(input.name, input.to, input.relation, writeCtx); return { unlinked: true }; }
     await linkKnowledge(input.name, input.to, input.relation, writeCtx);

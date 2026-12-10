@@ -9,6 +9,7 @@ import express from "express";
 import { runSchedulerTickOnce } from "./scheduler/engine.js";
 import { seedDefaultContent } from "./org/delivery/seed-content.js";
 import { requireAppTool } from "./apps/principal.js";
+import { appRegrantError } from "./apps/app-consent-gap.js";   // #1644 — 앱 주체의 scope 가 예전 범위 동의라 막힌 것이면 «다시 동의»
 import { pruneCallLog } from "./org/policies/call-log-prune.js";
 import { getRuntimeConfig } from "./org/store/runtime-config.js";
 import { backfillSessionStates } from "./sessions/session-state-backfill.js";
@@ -22,10 +23,16 @@ import { stateDir } from "./ops/state-dir.js";
 import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
 import { registerNotifyRoutes } from "./v6/notify-routes.js";
+import { registerBrowserRoutes } from "./browser/routes.js";   // #4993 AI·사람 공용 브라우저 — 화면 쪽 스트림·답
+import { registerVaultRoutes } from "./vault/routes.js";   // #5918 암호 관리 — 사람만 여는 칸 · 기기 · 기록
 import { resolveNotifyRoutes } from "./v6/notify-scope.js";
 import type { LivelyUser } from "./context.js";
-import { restMounts, isReadOnlyBlocked } from "./capabilities/index.js";
+import { restMounts, isReadOnlyBlocked, capAllowed, capDenialText } from "./capabilities/index.js";
+import type { Capability } from "./capabilities/types.js";
+import { LEGACY_DEFAULT } from "./capabilities/permission-map.js";
+import { permits, type Need } from "./auth/permissions.js";
 import { viewerOf } from "./capabilities/principal.js";
+import { runWithAppReadScope, assertAppContextSafeTool } from "./apps/app-context.js";   // #5100 앱 맥락 범위 — 앱 토큰 REST 호출을 그 앱의 읽기 범위 안에서
 import { wrap, HttpError } from "./http/rest-util.js";
 import { DANGEROUS_SCOPES, type Scope } from "./auth/scopes.js";
 import { sessionOrBearer } from "./auth/http-auth.js";
@@ -87,6 +94,14 @@ export function assetReloadPolicy(raw: string | undefined): "auto" | "notify" {
   return v === "1" || v === "true" || v === "yes" || v === "on" || v === "auto" ? "auto" : "notify";
 }
 
+/** 요청을 보낸 화면(x-lively-client) — 웹 화면의 api()(web/lib/net.ts)는 'web-ui' 를 싣는다. 짧은 낱말 꼴만 받고 그 밖은 없음으로 본다.
+ *  자기주장이라 권한에 쓰지 않는다(capabilities/types.ts CapabilityCtx.client). */
+function clientFromHeaders(headers: express.Request["headers"]): string | undefined {
+  const raw = headers["x-lively-client"];
+  const v = Array.isArray(raw) ? raw[0] : raw;
+  return typeof v === "string" && /^[a-z0-9-]{1,32}$/.test(v) ? v : undefined;
+}
+
 export function registerWebUi(app: express.Express, verifier: BearerVerifier): void {
   // 세션 쿠키(웹 로그인, scope=멤버 LIVE) OR bearer(에이전트) — 공통 미들웨어(http-auth). 터미널·프로젝트 라우트도 동일 사용.
   //  앱 서버 토큰(#4483)은 기본으로 403 이다(fail-closed — 여기 라우트를 더해도 닫힌 채로 생긴다). 사람 신원과 함께 받는 자리는
@@ -96,18 +111,41 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   const authCap = sessionOrBearer(verifier, { appServer: true });
 
   // scope 게이트(세션·bearer 공통). null=인증만. fail-closed(미인증 401 / 권한부족 403).
-  const requireScope = (scope: Scope | null): express.RequestHandler => (req, res, next) => {
+  //  #5799 — need 는 그 scope 의 새 꼴(영역 × 보기 · 고치기). 새 권한이 실린 주체는 need 로, 옛 scope 만 가진 주체는 종전 그대로 scope 로 잰다
+  //   (auth/permissions.ts permits). need 를 안 주면 그 scope 의 본줄기 권한 고치기 — 새 라우트가 모르고 느슨해지지 않게 닫는 쪽이다.
+  const requireScope = (scope: Scope | null, need?: Need): express.RequestHandler => (req, res, next) => {
     const user = userOf(req);
     if (!user || !user.userId) { res.status(401).json({ error: "unauthenticated" }); return; }
-    if (scope && !(Array.isArray(user.scopes) && user.scopes.includes(scope))) {
+    if (scope && !permits(user, scope, need ?? { perm: LEGACY_DEFAULT[scope], level: "write" })) {
       res.status(403).json({ error: `forbidden: '${scope}' 권한이 필요합니다` }); return;
     }
     next();
   };
 
-  const mw = (scope: Scope | null): express.RequestHandler[] => [authResolve, requireScope(scope)];
+  //  능력 REST 마운트의 scope 게이트 — requireScope 와 같되, 앱 주체(앱 서버 · 앱 토큰)가 앱이 지금 선언한 scope 를 동의가 예전 범위라 못 쓰면
+  //   «다시 동의» 로 말한다(#1644 — 403 · code consent_required · consent_url · missing). 앱 서버는 그 까닭과 동의할 곳을 사람에게 그대로 전한다.
+  //   판정은 막힌 길에서만 읽는다(apps/app-consent-gap) — 통과하는 요청의 비용은 그대로. 읽기가 실패하면 종전 글 그대로.
+  const requireCapScope = (cap: Capability): express.RequestHandler => (req, res, next) => {
+    const user = userOf(req);
+    if (!user || !user.userId) { res.status(401).json({ error: "unauthenticated" }); return; }
+    //  #5799 — 판정은 capAllowed 가 한다(새 권한이 실린 주체는 영역 × 보기 · 고치기, 옛 scope 만 가진 주체는 종전 그대로).
+    const scope = cap.scope;
+    if (scope && !capAllowed(user, cap)) {
+      const plain = (): void => { res.status(403).json({ error: capDenialText(user, cap, "rest") }); };
+      if (!user.appId) { plain(); return; }
+      void appRegrantError(user, { scope }).catch(() => null).then((e) => {
+        if (res.headersSent) return;
+        if (!e) { plain(); return; }
+        res.status(e.status).json({ ...(e.body ?? {}), error: e.message });
+      }).catch(() => undefined);
+      return;
+    }
+    next();
+  };
+
+  const mw = (scope: Scope | null, need?: Need): express.RequestHandler[] => [authResolve, requireScope(scope, need)];
   /** 능력 REST 마운트 전용 — 앱 서버 토큰을 «그 구성원 ∩ 앱 동의» 주체로 바꿔 받는 유일한 자리. */
-  const mwCap = (scope: Scope | null): express.RequestHandler[] => [authCap, requireScope(scope)];
+  const mwCap = (cap: Capability): express.RequestHandler[] => [authCap, requireCapScope(cap)];
 
   // ── 테넌트 하우스키핑 틱(#1437 중앙 모드) ──────────────────────────────────
   // 요청별 테넌시에서는 부팅 하우스키핑·스케줄러가 전부 꺼진다(요청 밖엔 테넌트 컨텍스트가 없다 —
@@ -178,6 +216,14 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       rule.logStopRuleTick(r);
       return r;
     });
+    // #5043 — 원격 PC(멤버 노드) 하네스 종료 규칙. 주로는 요청에 얹은 정비(1분)와 마감 깨움이 돌리고, 이 틱(5분)은 받침이다.
+    //  노드가 없는 워크스페이스는 곧바로 «no-nodes» 를 돌려준다(DB 무접촉). 판은 워크스페이스당 한 줄(컴퓨터별 건너뛴 이유 · 판정 분포)을 남긴다.
+    await step("node-stop-rule", async () => {
+      const rule = await import("./sessions/node-stop-rule.js");
+      const r = await rule.sweepNodeStopRule();
+      rule.logNodeStopRuleTick(r);
+      return r;
+    });
     // #2509 압박 회수 — **박스 전역**이라 이 틱과 스코프가 다르다. CP 는 이 엔드포인트를 **running 테넌트마다**
     //  부르므로(lvly-cloud control/src/tenanttick.ts), 그대로 두면 전역 판정이 테넌트 수만큼 돈다.
     //  그 함수가 시간으로 스스로 잠그니(PRESSURE_SWEEP_MIN_INTERVAL_MS) 몇 번을 불려도 간격당 한 번만 실제로 돈다 —
@@ -244,7 +290,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   //  그 헤더는 인터넷의 모든 요청에 붙는다). 매니지드가 아니거나 LIVELY_APP_DOMAIN 이 없으면 404(자가호스팅 무회귀). 본문은 apps/app-front-routes.ts.
   registerAppFrontRoutes(app);
   // ── 앱 백그라운드 작업의 콜백(#4486 v2-7) — /api/app-jobs/:id/{claim,tick,result}. 함수 안 검사 층이 부른다(사람 로그인이 아니라
-  //  그 함수의 앱 서버 토큰 + 작업 비밀). 본문은 apps/app-jobs-routes.ts.
+  //  그 함수의 앱 서버 토큰 + 작업 비밀). #5053 AI 도구 동기 부르기의 시작 확인 /api/app-calls/:id/claim 도 같은 자격. 본문은 apps/app-jobs-routes.ts.
   registerAppJobRoutes(app, verifier);
 
   // IdP 로 로그인한 세션이면 redirect(IdP 로그아웃 문)를 함께 준다 — 브라우저가 그리로 가야 IdP 세션까지 끝난다.
@@ -320,22 +366,28 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
     mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", m4a: "audio/mp4",
     pdf: "application/pdf",
   };
-  app.get("/api/ui/notion-assets/:file", ...mw(null), wrap(async (req, res) => {
+  //  #5012 — 리니어 첨부(data/linear-assets)도 같은 규칙으로 내보낸다. 폴더를 정하는 법만 다르다.
+  const serveAsset = (assetDirOf: () => Promise<string>) => wrap(async (req, res) => {
     const file = String(req.params.file ?? "");
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(file) || file.includes("..")) {
       res.status(400).json({ error: "잘못된 첨부 파일 이름" }); return;
     }
-    // 커넥터와 같은 해소 순서: org_connector(관리탭) → env → 기본. config 계층 캐시라 요청당 DB 부하 0.
-    let dir = process.env.NOTION_ASSET_DIR || "";
-    try {
-      const { resolveConnectorConfig } = await import("./connectors/config.js");
-      dir = (await resolveConnectorConfig("notion")).asset_dir || dir;
-    } catch { /* config 계층 실패 → env/기본 폴백 */ }
-    const assetDir = dir || stateDir("notion-assets");
+    const assetDir = await assetDirOf();
     const full = path.resolve(assetDir, file);
     if (full !== path.join(assetDir, file)) { res.status(400).json({ error: "잘못된 경로" }); return; }
     const fsMod = await import("node:fs");
-    if (!fsMod.existsSync(full)) { res.status(404).json({ error: "첨부 파일 없음" }); return; }
+    if (!fsMod.existsSync(full)) {
+      // #5012 — 크기 상한으로 일부러 안 받은 첨부면 이유와 원본 위치를 글로 답한다(본문은 이미 이 주소를 가리킨다).
+      const { readSkipMarker, skipNotice } = await import("./connectors/asset-limits.js");
+      const skipped = readSkipMarker(assetDir, file);
+      if (skipped) {
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Cache-Control", "private, no-store");
+        res.status(200).type("text/plain; charset=utf-8").send(skipNotice(skipped));
+        return;
+      }
+      res.status(404).json({ error: "첨부 파일 없음" }); return;
+    }
     const ext = (file.match(/\.([A-Za-z0-9]{1,8})$/)?.[1] ?? "").toLowerCase();
     const inlineType = ASSET_INLINE_TYPES[ext];
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -343,7 +395,17 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
     res.setHeader("Content-Type", inlineType ?? "application/octet-stream");
     res.setHeader("Content-Disposition", inlineType ? "inline" : `attachment; filename="${file}"`);
     fsMod.createReadStream(full).on("error", () => { if (!res.headersSent) res.status(404).json({ error: "첨부 파일 없음" }); }).pipe(res);
+  });
+  app.get("/api/ui/notion-assets/:file", ...mw(null), serveAsset(async () => {
+    // 커넥터와 같은 해소 순서: org_connector(관리탭) → env → 기본. config 계층 캐시라 요청당 DB 부하 0.
+    let dir = process.env.NOTION_ASSET_DIR || "";
+    try {
+      const { resolveConnectorConfig } = await import("./connectors/config.js");
+      dir = (await resolveConnectorConfig("notion")).asset_dir || dir;
+    } catch { /* config 계층 실패 → env/기본 폴백 */ }
+    return dir || stateDir("notion-assets");
   }));
+  app.get("/api/ui/linear-assets/:file", ...mw(null), serveAsset(async () => stateDir("linear-assets")));
 
   for (const { cap, mount } of restMounts()) {
     const handler = wrap(async (req, res) => {
@@ -359,11 +421,13 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       if (readOnly && isReadOnlyBlocked(cap)) {
         throw new HttpError(403, "읽기전용 세션 — 컨텍스트 스토어 쓰기가 비활성화되어 있습니다(#1007). 이 세션의 LIVELY_MODE(=readonly)를 해제하고 다시 시도하세요.");
       }
+      //  #5827 — 워크스페이스 스위치로 꺼진 기능은 입력을 읽기 전에 «없는 주소» 로 답한다(Capability.gate — 단 능력만).
+      if (cap.gate) await cap.gate();
       const input = mount.parse(req); // 기존 qstr/qint/parseMappingBody 검증 그대로(HttpError → wrap)
       const user = userOf(req);
       // B3 defense-in-depth: 미들웨어(mw)에 더해 핸들러 경계에서도 scope 재확인(단일층 의존 제거).
-      if (cap.scope && !(Array.isArray(user.scopes) && user.scopes.includes(cap.scope))) {
-        throw new HttpError(403, `forbidden: '${cap.scope}' 권한이 필요합니다`);
+      if (!capAllowed(user, cap)) {
+        throw new HttpError(403, capDenialText(user, cap, "rest"));
       }
       // B5: 회수 불가한 정적 토큰(AUTH_TOKENS_JSON)으로는 fleet 제어·정책 변경(admin/runtime) 금지(세션·DB 토큰은 허용).
       if (cap.scope && DANGEROUS_SCOPES.has(cap.scope) && user.tokenSource === "static") {
@@ -371,6 +435,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       }
       // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
       await requireAppTool(user, cap.name);
+      //  #5100: 맥락 범위를 선언한 앱 토큰이면 범위를 못 지키는 도구(휴지통 · 실행 취소 · 사용 내역 등)는 핸들러 전에 403 — 거절 기록은 여기서(source web).
+      await assertAppContextSafeTool(user, cap.name, "web");
       // #4135 — 기록의 주인은 세션을 연 사람이다. MCP 어댑터와 **같은 판정**을 REST 에도 건다(리뷰 지적): 스크립트는 토큰과
       //  x-lively-session 을 실어 작업 기록을 REST 로 남기는데(activity_log 가 그 용도로 두 표면에 열려 있다), 공용 컴퓨터의
       //  로그인으로 남의 세션을 말하면 MCP 와 똑같이 틀린 이름이 남는다. 헤더가 없는 요청(웹 화면 등)은 판정하지 않는다.
@@ -380,7 +446,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       }
       // /api/ui 응답은 전부 비공개(토큰 발급 평문 포함) — 프록시/브라우저 캐시 금지.
       res.setHeader("Cache-Control", "no-store");
-      res.json(await cap.handler(input, user, {
+      //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
+      res.json(await runWithAppReadScope(user, () => cap.handler(input, user, {
         source: "web",
         actor: user.userId || user.email,
         // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
@@ -392,11 +459,12 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
         readOnly, // #1007 — me 가 반환(모드 관측). 강제는 위 게이트가 이미 수행.
         incognito, // #1007+ — me 가 mode 반환
         viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
-      }));
+        client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
+      })));
     });
     for (const path of mount.paths) {
-      if (mount.method === "GET") app.get(path, ...mwCap(cap.scope), handler);
-      else app.post(path, ...mwCap(cap.scope), handler);
+      if (mount.method === "GET") app.get(path, ...mwCap(cap), handler);
+      else app.post(path, ...mwCap(cap), handler);
     }
   }
 
@@ -461,8 +529,13 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   // ── 알림 실시간 스트림(#1842) — 앱이 물고 있으면 세션이 끝나는 그 순간 배너가 뜬다(SSE). ──
   //  capability(JSON 응답 전제) 로는 못 만드는 표면이라 라우트로 직접 연다. 인증은 다른 표면과 같은 미들웨어.
   //  #4054 — 받는 자리는 «워크스페이스 + 사람»(notify-scope.ts). 다른 워크스페이스는 `?all=1`(데스크톱 앱)일 때만.
-  registerNotifyRoutes(app, mw("memory"), (req) => userOf(req)?.userId || "",
+  registerNotifyRoutes(app, mw("memory", { perm: "content", level: "read" }), (req) => userOf(req)?.userId || "",
     (req, me, all) => resolveNotifyRoutes(userOf(req), me, all));
+
+  // ── AI 와 사람이 같이 쓰는 브라우저(#4993) — 데스크톱 앱 화면이 명령을 받는 스트림(SSE) + 답·상태 자리. ──
+  //  AI 쪽 표면은 capability(browser_*), 이건 화면 쪽 배관이다(src/browser/routes.ts 머리말).
+  registerBrowserRoutes(app, mw("memory", { perm: "session", level: "write" }), (req) => userOf(req));   // #4993 — 툴과 같은 문(memory · 알림 스트림과 같다)
+  registerVaultRoutes(app, mw("memory"), (req) => userOf(req));   // #5918 — 사람 문(gate.ts)이 따로 있다: 쿠키 세션 또는 등록된 기기 서명만
 
   // ── 정적 프론트 — dist/web.js 기준 레포루트/public. 해시 라우팅이라 서버 폴백 불필요. ──
   const publicDir = fileURLToPath(new URL("../public", import.meta.url));

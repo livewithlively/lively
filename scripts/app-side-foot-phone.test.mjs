@@ -8,7 +8,7 @@
 //
 // 엣지 표(스크래치패드 spec-side-foot-phone.md):
 //  F1~F4 자료 · 분류체계 · 세션 이력 · 앱빌더 — 구역 도크 없음(세션 이력 「세션 목록」 · 앱빌더 「앱 찾기」 는 그 앱의 문이라 남는다)
-//  F5 구역 넷 — 도크 셋 그대로(경계) · F6 레일 숨김 — 앱 사이드바에 [앱] · [나] 줄 · 도크 없음 · F7 보이는 게 없는 발치는 자리를 안 차지한다
+//  F5 구역 넷 — 도크 없음(#5568 · 종전엔 도크 셋 그대로) · F6 레일 숨김 — 앱 사이드바에 [앱] · [나] 줄 · 도크 없음 · F7 보이는 게 없는 발치는 자리를 안 차지한다
 //  P1~P8 좁은 폭 ☰ — 사이드바 없는 앱은 ☰ 없음 · 어떤 길로도 서랍 안 열림 · 넓은 폭 단추는 그대로 · 문턱 넘나들기 · 열린 서랍 닫기 · 폰 탭 바 · setSide 부재
 //  W 셸 배선 — main.ts 가 사이드바 주인으로 setSide 를 부른다
 //
@@ -151,7 +151,11 @@ async function PAGE_PHONE(inner) {
     });
     //  ⚠ 이 헤드리스에선 매체 질의의 change 이벤트가 오지 않는다(실측 0회) — 그래서 문턱 넘나들기는 CSS 가 맡고(계산된 모양을 잰다), 이벤트에 기대는 판정은 여기서 못 잰다.
     const resize = async (px) => { f.style.width = px + "px"; void f.offsetWidth; await sleep(60); };
-    const tap = async (sec) => { const b = D.querySelector(`.v2-mtab[data-sec="${sec}"]`); if (b) b.click(); await sleep(30); return !!b; };
+    //  #5820 — 아래 탭 바는 걷혔다. 같은 구역 칸은 맨 윗줄 [모든 앱] 이 여는 앱 찾기의 「바로가기」 줄에 있다.
+    const tap = async (sec) => {
+      if (mc.appsBtn) { mc.appsBtn.click(); await sleep(30); }
+      const b = D.querySelector(`.v2-pad-item--hub[data-hub="sec:${sec}"]`); if (b) b.click(); await sleep(30); return !!b;
+    };
     //  setSide 가 없는 트리(이 변경 전)에서도 끝까지 돌아 «빨강» 으로 보이게 — 없으면 아무 일도 안 한다.
     const side = (on) => { if (typeof mc.setSide === "function") mc.setSide(on); else R.noSetSide = true; };
     return { f, mc, st, resize, tap, side, click: async () => { mc.menuBtn.click(); await sleep(30); } };
@@ -187,9 +191,27 @@ async function PAGE_PHONE(inner) {
     R.p6 = { tab: had, open: t.st() };
     t.side(false); await sleep(30);
     R.p8 = t.st();
-    await t.tap("wiki");
+    //  #5820 — 다시 닫는 손짓은 탭 재누름이 아니라 [모든 앱] 이다(누르면 서랍을 닫고 앱 찾기를 연다). 앱 찾기는 닫고 잰다.
+    t.mc.appsBtn.click(); await sleep(30); t.f.contentDocument.querySelector(".v2-pad-cancel")?.click(); await sleep(30);
     R.p6close = t.st();
     t.f.remove();
+  }
+  // P9 — #5820 폰(390) 홈: ☰ 가 서고 누르면 홈의 사이드바(세션 목록) 서랍이 열린다 · 아래 탭 칸은 없다 · 넓은 폭엔 「바로가기」 가 없다
+  {
+    const t = await make(390);
+    t.side(true); if (t.mc.setHome) t.mc.setHome(true); await sleep(30);
+    const a = t.st(); await t.click(); const b = t.st();
+    const D = t.f.contentDocument;
+    R.p9 = { home: a, afterClick: b, tabBtns: D.querySelectorAll(".v2-mtab").length, tabsH: Math.round(t.mc.tabs.getBoundingClientRect().height) };
+    await t.click();
+    t.mc.appsBtn && t.mc.appsBtn.click(); await sleep(30);
+    R.p9hub = [...D.querySelectorAll(".v2-pad-item--hub")].map((n) => n.getAttribute("data-hub"));
+    D.querySelector(".v2-pad-cancel")?.click(); await sleep(30);
+    t.f.remove();
+    const w = await make(1400);
+    w.mc.appsBtn && w.mc.appsBtn.click(); await sleep(30);
+    R.p9wide = w.f.contentDocument.querySelectorAll(".v2-pad-item--hub").length;
+    w.f.remove();
   }
   // P7 — setSide 를 부르지 않은 셸(종전 임베더)
   {
@@ -215,14 +237,15 @@ same(S.sources && [S.sources.sec, S.sources.dock], ["sources", []], "F1 자료 �
 same(S.taxonomy && [S.taxonomy.sec, S.taxonomy.dock], ["taxonomy", []], "F2 분류체계 사이드바 — 구역 도크가 없다");
 same(S.sessions && [S.sessions.sec, S.sessions.dock, S.sessions.links], ["sessions", [], ["세션 목록"]], "F3 세션 이력 사이드바 — 구역 도크 없이 그 앱의 문 「세션 목록」 만");
 same(S.builder && [S.builder.sec, S.builder.dock, S.builder.links], ["builder", [], ["앱 찾기"]], "F4 앱빌더 사이드바 — 구역 도크 없이 「앱 찾기」");
-const DOCK = ["지난 세션", "휴지통", "외부 앱 연결"];
+//  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 구역 발치의 도크 셋도 걷었다. 셋은 앱 찾기의 앱이다.
+const DOCK = [];
 const secs = ["home", "sess", "proj", "wiki"];
-same(secs.map((k) => S[k] && [S[k].sec, S[k].dock]), secs.map((k) => [k, DOCK]), "F5 구역 넷(홈 · 세션 목록 · 프로젝트 · 위키) — 도크 셋은 그대로(구역의 것)");
+same(secs.map((k) => S[k] && [S[k].sec, S[k].dock]), secs.map((k) => [k, DOCK]), "F5 구역 넷(홈 · 세션 목록 · 프로젝트 · 위키) — 도크 셋이 없다(#5568 — 셋 다 앱이 됐다)");
 check(F.railHidden === true, "F6 배선 — 레일이 실제로 숨었다(이게 아니면 아래 F6 은 아무것도 안 잰다)", String(F.railHidden));
 const apps = ["sources", "taxonomy", "sessions", "builder"];
 same(apps.map((k) => H[k] && [H[k].row, H[k].dock.length]), apps.map(() => [true, 0]), "F6 레일을 숨기면 앱 사이드바 발치에 [앱] · [나] 줄(레일 그 자체) — 도크는 여전히 없다");
 same(H.builder && H.builder.links, [], "F6 레일을 숨긴 앱빌더 — 「앱 찾기」 대신 [앱] 하나(같은 일이 둘 서지 않는다)");
-same(secs.map((k) => H[k] && [H[k].row, H[k].dock.length]), secs.map(() => [true, 3]), "F6 레일을 숨긴 구역 — [앱] · [나] 줄과 도크 셋(경계)");
+same(secs.map((k) => H[k] && [H[k].row, H[k].dock.length]), secs.map(() => [true, 0]), "F6 레일을 숨긴 구역 — [앱] · [나] 줄만(도크 없음 · #5568)");
 check(S.sources && (S.sources.footH === 0 || S.sources.footH === null) && S.taxonomy && (S.taxonomy.footH === 0 || S.taxonomy.footH === null),
   "F7 보이는 게 없는 발치(자료 · 분류체계, 레일 보임)는 줄(위 선 · 여백)도 안 선다", JSON.stringify([S.sources && S.sources.footH, S.taxonomy && S.taxonomy.footH]));
 check(S.sessions && S.sessions.footH > 0, "F7 문이 있는 발치(세션 이력)는 선다(경계)", String(S.sessions && S.sessions.footH));
@@ -237,7 +260,12 @@ same([P.p4n && P.p4n.menu, P.p4w && P.p4w.menu], [false, true], "P4 문턱을 �
 same(P.p5, no, "P5 ☰ 로 연 서랍이 열린 채 사이드바 없는 앱으로 — 서랍을 닫고 ☰ 를 걷는다");
 same(P.p6, { tab: true, open: { menu: false, drawer: true, sheet: "wiki" } }, "P6 폰(390) · 사이드바 없는 앱에서 탭 「위키」 — 사람이 고른 구역의 목록이 서고 ☰ 는 여전히 없다");
 same(P.p8, { menu: false, drawer: true, sheet: "wiki" }, "P8 탭 바로 연 목록이 열린 채 다시 «사이드바 없음» — 사람이 고른 목록은 그대로");
-same(P.p6close, no, "P6 같은 탭을 다시 누르면 닫힌다");
+same(P.p9 && { home: P.p9.home, afterClick: P.p9.afterClick, tabBtns: P.p9.tabBtns, tabsH: P.p9.tabsH },
+  { home: { menu: true, drawer: false, sheet: null }, afterClick: { menu: true, drawer: true, sheet: null }, tabBtns: 0, tabsH: 0 },
+  "P9 #5820 폰 홈 — ☰ 가 서고 누르면 홈 사이드바(세션 목록) 서랍 · 아래 탭 칸 없음 · 받침 높이 0");
+same((P.p9hub || []).slice(-1)[0] === "me" && (P.p9hub || []).includes("sec:home") && (P.p9hub || []).includes("sec:wiki"), true, "P9 #5820 폰 [모든 앱] 맨 위 「바로가기」 — 홈 · … · 위키 · 나");
+same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
+same(P.p6close, no, "P6 [모든 앱] 을 누르면 그 목록 서랍이 닫힌다(#5820 — 종전: 같은 탭을 다시 누르면 닫힌다)");
 same(P.p7, { before: { menu: true, drawer: false, sheet: null }, after: { menu: true, drawer: true, sheet: null } }, "P7 setSide 를 부르지 않은 셸 — 종전 그대로(☰ 가 서고 서랍이 열린다)");
 same(P.errors, [], "P  페이지 예외 없음");
 

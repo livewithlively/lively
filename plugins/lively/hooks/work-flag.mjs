@@ -31,6 +31,7 @@ import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isF
 import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
+import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -167,6 +168,8 @@ try {
   const raw = await readStdin();
   let input;
   try { input = JSON.parse(raw); } catch { process.exit(0); }
+  // 기록 범위(#5016) — 작업 폴더 밖이면 인코그니토와 같다(기록 표식·넛지·세션 보고 전부 없음). 판정은 record-scope.mjs 하나.
+  if (!inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: join(homedir(), ".lively") }).inScope) process.exit(0);
   const sid = String(input?.session_id ?? "");
   const event = String(input?.hook_event_name ?? "");
 
@@ -351,7 +354,10 @@ try {
       const key = [phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : [])].join(" ");
       const stateFile = join(FLAG_DIR, `${boxId}.state`);
       let last = ""; try { last = readFileSync(stateFile, "utf8").trim(); } catch { /* 첫 보고 */ }
-      if (last !== key || !cooling(stateFile, 60_000)) {
+      //  #5964 — 다른 훅이 막아 이어 간 턴의 끝(Stop · stop_hook_active)은 스로틀을 뚫는다. 막힌 첫 Stop 이 이미 같은 idle 을 보냈고
+      //   (게이트웨이는 그 idle 을 «이어 간다» 로 버렸다), 이어 간 말에 도구가 없으면 사이에 busy 도 없다 — 거르면 진짜 끝이 안 간다.
+      const continued = event === "Stop" && (input?.stop_hook_active === true || input?.stopHookActive === true);
+      if (last !== key || continued || !cooling(stateFile, 60_000)) {
         mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
         writeFileSync(stateFile, key);
         jobs.push(post("/active", report));
@@ -361,7 +367,11 @@ try {
     //  노드 세션은 기록이 턴 끝에만 중앙에 올라와 '방금 친 말'이 턴이 끝나야 보였다). 스로틀 없음 — 사람 손 속도다.
     //  페이로드 이름: claude 원조 `prompt` · 어댑터/구버전 `prompt_text`. 서버가 다시 다듬으므로(300자) 여긴 상한만 건다.
     //  /active 와 **나란히** 보낸다 — 이 훅은 프롬프트 처리 앞에서 도는 핫패스라 왕복을 직렬로 쌓지 않는다.
-    if (token && event === "UserPromptSubmit") {
+    //  #5048 — 읽기전용·인코그니토는 보내지 않는다. 이 줄은 org_session_state.last_prompt 에 **저장**된다(지시 앞 300자) —
+    //   «읽기전용은 기록하지 않음» 의 대상이다. /active(단계·시각)는 내용이 없어 그대로 보낸다. 서버도 그 세션의 모드로 거부한다.
+    //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
+    const quiet = sessionModeNow({ env: process.env, input, lively: join(homedir(), ".lively") }).mode !== "normal";
+    if (token && event === "UserPromptSubmit" && !quiet) {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
       if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join("") }));
     }

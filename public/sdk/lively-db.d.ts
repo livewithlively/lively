@@ -4,12 +4,20 @@ import type { Logger } from "drizzle-orm";
 
 export declare const LIVELY_DB_SDK_VERSION: string;
 
-/** 게이트웨이가 거절한 호출 — status(HTTP) · body(게이트웨이 JSON) · index(묶음에서 몇 번째 쿼리인지, 0부터). */
+/** 게이트웨이가 거절한 호출 — status(HTTP) · body(게이트웨이 JSON) · code(body.code — 예 "consent_required") · index(묶음에서 몇 번째 쿼리인지, 0부터). */
 export declare class LivelyDbError extends Error {
   status: number;
   body: unknown;
+  code?: string;
   index?: number;
 }
+
+/**
+ * #1644 «다시 동의» 거절(게이트웨이 403 + code consent_required)이면 사람에게 전할 것 — 아니면 null.
+ *  consentUrl = 사람이 누를 라이블리 동의 자리(게이트웨이가 공개 주소를 모르면 null) · missing = 동의에 없는 것(scope · 도구 — 동의가 없는 거절이면 null).
+ *  err 는 LivelyDbError(Drizzle 이 감싼 것 포함) 또는 직접 부른 게이트웨이 응답의 JSON 본문.
+ */
+export declare function livelyConsentOf(err: unknown): { message: string; consentUrl: string | null; missing: { scopes: string[]; tools: string[] } | null } | null;
 
 export interface LivelyDbOptions<TSchema extends Record<string, unknown>> {
   /** 기본 = 환경변수 LIVELY_API_URL. */
@@ -37,8 +45,9 @@ export declare function createLivelyDb<TSchema extends Record<string, unknown> =
 
 /** Express·Connect 미들웨어 — 그 요청 안의 DB 호출이 들어온 사람 신원(X-Lively-Identity)을 싣는다. */
 export declare function livelyIdentity(): (req: { headers: Record<string, string | string[] | undefined> }, res: unknown, next: () => void) => void;
-/** 이 요청의 사람(앱 서버 함수 앞 검사 층이 붙인 머리글을 풀어서) — 없으면 null. 라이블리 앱 서버 함수 안에서만 믿을 수 있다. */
-export declare function livelyMember(req: { headers: Record<string, string | string[] | undefined> | { get(name: string): string | null } }): { id: string; name: string; variant: "pub" | "draft"; job: number | null } | null;
+/** 이 요청의 사람(앱 서버 함수 앞 검사 층이 붙인 머리글을 풀어서) — 없으면 null. 라이블리 앱 서버 함수 안에서만 믿을 수 있다.
+ *  job = 백그라운드 작업이면 그 작업 번호 · jobSource = 그 작업을 시작한 자리(app-ui · app-front · mcp · web · app-server · app-job · mcp-tool — 작업이 아니거나 옛 검사 층이면 null). */
+export declare function livelyMember(req: { headers: Record<string, string | string[] | undefined> | { get(name: string): string | null } }): { id: string; name: string; variant: "pub" | "draft"; job: number | null; jobSource: string | null } | null;
 
 /** 백그라운드 작업 하나(#4486) — 끝 상태 done(라우트가 2xx) · failed · canceled. result 는 라우트 응답의 앞 64KB. */
 export interface LivelyJob {

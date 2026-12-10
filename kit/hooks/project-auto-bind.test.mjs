@@ -26,6 +26,7 @@ async function startGateway() {
   const hits = [];
   const deleted = [];
   const failBindOnce = new Set();
+  const refuseProjects = new Set();   // 이 프로젝트로의 바인딩은 403(공개범위 밖)
   let nextProject = 100;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://test");
@@ -49,6 +50,7 @@ async function startGateway() {
     if (req.method === "POST" && bind) {
       const sid = decodeURIComponent(bind[1]);
       if (failBindOnce.delete(sid)) { res.writeHead(500); res.end("{}"); return; }
+      if (refuseProjects.has(Number(body.projectId))) { res.writeHead(403); res.end(JSON.stringify({ error: "공개범위 밖" })); return; }
       states.set(sid, Number(body.projectId));
       revisions.set(sid, (revisions.get(sid) ?? 0) + 1);
       res.writeHead(200); res.end(JSON.stringify({ ok: true })); return;
@@ -61,7 +63,7 @@ async function startGateway() {
     res.writeHead(404); res.end("{}");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, base: `http://127.0.0.1:${server.address().port}`, states, revisions, hits, deleted, failBindOnce };
+  return { server, base: `http://127.0.0.1:${server.address().port}`, states, revisions, hits, deleted, failBindOnce, refuseProjects };
 }
 
 async function runHook(cwd, base, env, prompt = "이 작업을 실제 코드로 구현하고 테스트까지 완료해줘", input = {}) {
@@ -258,10 +260,90 @@ async function main() {
       ok(`대조군 — 대화형(CLAUDE_CODE_ENTRYPOINT=${ep}) → 종전대로 생성·바인딩`);
     }
 
+    // ── `lively run <프로젝트#>` 로 연 세션은 새 프로젝트를 만들지 않고 그 프로젝트에 붙는다 ──────────────
+    //  신고(2026-11-30): `lively run 12345` 로 열어도 세션이 12345 가 아니라 첫 지시로 만든 임시 프로젝트에 붙는다.
+    //   work.mjs 는 그 프로젝트 폴더에서 하네스를 띄울 뿐 DB 소속을 쓰지 않았고, 이 훅은 DB 소속만 봐서 «미연결» 로 판정했다.
+    //  단언은 부작용으로 한다 — 프로젝트 생성 요청(POST /api/ui/v6/projects)이 **없어야** 하고 소속이 그 번호여야 한다.
+    const created = (s) => gw.hits.filter((h) => h.session === s && h.method === "POST" && h.path === "/api/ui/v6/projects").length;
+    {
+      const native = `thread-${process.pid}-run`;
+      const execution = `claude-${native}`; sids.push(execution);
+      const out = await runHook(root, gw.base, { LIVELY_RUN_PROJECT: "4242" }, undefined, { session_id: native });
+      assert.equal(gw.states.get(execution), 4242, "lively run 이 고른 프로젝트에 붙는다");
+      assert.equal(created(execution), 0, "임시 프로젝트를 만들지 않는다");
+      assert.match(out, /프로젝트 #4242/);
+      assert.deepEqual(gw.hits.filter((h) => h.session === execution).map((h) => `${h.method} ${h.path}`), [
+        `GET /api/ui/execution-sessions/${execution}/project-context`,
+        `POST /api/ui/terminal/sessions/${execution}/project`,
+      ]);
+      // 다음 턴 — 이미 붙었으니 조회 한 번으로 끝난다.
+      const before = gw.hits.length;
+      assert.equal(await runHook(root, gw.base, { LIVELY_RUN_PROJECT: "4242" }, undefined, { session_id: native }), "");
+      assert.equal(gw.hits.length - before, 1);
+      ok("★lively run <프로젝트#> 세션 → 새 프로젝트 0 · 그 프로젝트에 바인딩");
+    }
+    {
+      // 첫 입력이 슬래시 커맨드여도 붙인다 — 붙일 프로젝트가 정해져 있어 제목 재료(사람의 지시)를 기다릴 까닭이 없다.
+      const s = sid("run-slash");
+      const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4243" }, "/status");
+      assert.equal(gw.states.get(s), 4243);
+      assert.equal(created(s), 0);
+      assert.match(out, /프로젝트 #4243/);
+      ok("lively run 세션의 첫 입력이 슬래시 커맨드 → 그래도 그 프로젝트에 바인딩");
+    }
+    {
+      // 사람이 일부러 뗀 세션(소속 행은 있고 프로젝트만 없다)을 env 로 다시 끌어오지 않는다 — 종전 경로(새 프로젝트).
+      const s = sid("run-detached"); gw.states.set(s, null); gw.revisions.set(s, 2);
+      const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4244" });
+      assert.notEqual(gw.states.get(s), 4244, "뗀 세션을 lively run 의 프로젝트로 되돌리지 않는다");
+      assert.equal(created(s), 1);
+      assert.match(out, /프로젝트 #\d+/);
+      ok("lively run 세션을 사람이 뗀 뒤 → 그 프로젝트로 되돌리지 않고 종전대로 새 프로젝트");
+    }
+    {
+      // 서버가 거절(403)하면 종전 경로로 — 그리고 같은 거절을 매 턴 되묻지 않는다(표식).
+      const s = sid("run-refused"); gw.refuseProjects.add(4245);
+      const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4245" });
+      assert.equal(created(s), 1, "거절되면 종전대로 새 프로젝트를 만든다");
+      assert.ok(Number(gw.states.get(s)) > 0 && gw.states.get(s) !== 4245);
+      assert.match(out, /프로젝트 #\d+/);
+      assert.equal(fs.existsSync(path.join(os.tmpdir(), "lively-hooks", `${s}.runbind-refused`)), true);
+      ok("lively run 의 프로젝트에 못 붙임(403) → 종전대로 새 프로젝트 · 거절 표식");
+    }
+    {
+      // 못 닿았으면(5xx) 이번 턴엔 아무것도 만들지 않는다 — 다음 프롬프트에 다시 붙인다.
+      const s = sid("run-retry"); gw.failBindOnce.add(s);
+      const out1 = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4246" });
+      assert.equal(out1, "");
+      assert.equal(created(s), 0, "장애 때 임시 프로젝트로 빠지지 않는다");
+      assert.equal(gw.states.get(s), undefined);
+      const out2 = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4246" });
+      assert.equal(gw.states.get(s), 4246);
+      assert.equal(created(s), 0);
+      assert.match(out2, /프로젝트 #4246/);
+      ok("lively run 바인딩이 장애(5xx)로 실패 → 생성 0 · 다음 턴에 그 프로젝트에 바인딩");
+    }
+    // 경계 — 숫자가 아닌 값·0·빈 값은 프로젝트 번호가 아니다. 종전대로 만든다(값을 지우는 배선이 실수로 분기를 켜지 않게).
+    for (const [label, val] of [["빈 문자열", ""], ["0", "0"], ["숫자 아님", "abc"], ["음수", "-3"], ["경로", "12/../3"]]) {
+      const s = sid(`run-junk-${label.length}-${val.length}`);
+      const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: val });
+      assert.equal(created(s), 1, `LIVELY_RUN_PROJECT=${label} 은 프로젝트 번호가 아니다 — 종전대로 생성`);
+      assert.match(out, /프로젝트 #\d+/);
+      ok(`경계 — LIVELY_RUN_PROJECT ${label} → 종전대로 생성·바인딩`);
+    }
+    // 위탁·비대화형 세션은 lively run 표식이 상속돼도 붙이지 않는다(그 가드가 먼저다).
+    {
+      const s = sid("run-headless");
+      const before = gw.hits.length;
+      const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4247", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
+      assert.equal(out, ""); assert.equal(gw.hits.length - before, 0);
+      ok("lively run 세션이 띄운 비대화형 자식 → 바인딩 0 · 게이트웨이 요청 0");
+    }
     console.log(`\n${pass} passed`);
   } finally {
     gw.server.close();
     for (const s of sids) for (let rev = 0; rev < 5; rev++) await fsp.rm(flagPath(s, rev), { force: true }).catch(() => {});
+    for (const s of sids) await fsp.rm(path.join(os.tmpdir(), "lively-hooks", `${s}.runbind-refused`), { force: true }).catch(() => {});
     await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 }

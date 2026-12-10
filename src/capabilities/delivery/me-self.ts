@@ -12,6 +12,7 @@ import {
 } from "../../org/store.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
 import { effectiveAsset, effectiveAssets, isLockedSkill, lockedSkillMessage } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
+import { announcePeopleChanged, touchesFace } from "../../org/people-notify.js";
 import { HARNESS_ASSET_KINDS, HOOK_HARNESSES, HOOK_HARNESSES_MSG, actorOf, assertPrefKind, parseAssetFrontmatter, restRead, str, wctx } from "./shared.js";
 
 export const meProfileCapabilities: Capability[] = [
@@ -61,6 +62,8 @@ export const meProfileCapabilities: Capability[] = [
       const avatarColor = input.avatar_color === undefined ? undefined : (input.avatar_color === null ? null : str(input.avatar_color, "avatar_color", 32).trim());
       // id 만 principal 로 강제 — 그 외(권한·이메일·상태·신원·kind)는 넘기지 않아 upsertMember 가 전부 보존.
       const member = await upsertMember({ id: userId, display_name: displayName, nickname, use_nickname: useNickname, body_md: memberBody, avatar, avatar_char: avatarChar, avatar_color: avatarColor }, actorOf(user), "web-self");
+      //  #5918 얼굴(이름 · 사진 · 글자 · 색)을 고쳤으면 다른 사람의 화면과 그 안의 앱도 바로 따라오게 알린다.
+      if (touchesFace(input)) void announcePeopleChanged("me_profile_update");
       return { member: { id: member.id, display_name: member.display_name, nickname: member.nickname, use_nickname: member.use_nickname, email: member.email, body_md: member.body_md, avatar: member.avatar, avatar_char: member.avatar_char, avatar_color: member.avatar_color } };
     }),
 ];
@@ -109,6 +112,7 @@ export const meSelfCapabilities: Capability[] = [
       const userId = user?.userId;
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
       const [assets, hooks, prefs] = await Promise.all([listOrgHarnessAssets().then(effectiveAssets), listOrgHooks(), listAssetPrefs({ member_id: userId })]);
+      //  #5827 4단계 — 주인 에이전트가 있는 스킬 · 훅은 이 사람 컴퓨터에 깔리지 않는다 — 아래 목록에서 뺀다(격리 리뷰 4단계 R1 F7).
       const prefMap = new Map(prefs.map((p) => [`${p.target_kind}:${p.ref_id}`, p.state]));
       const meta = (kind: AssetPrefKind, id: string, targetMembers: string[] | null) => {
         // #4970 — 잠긴 연결 스킬은 모두에게 늘 켜져 있다(개인 설정이 없다). 화면은 locked 로 스위치 대신 «항상 켜짐»을 그린다.
@@ -120,8 +124,8 @@ export const meSelfCapabilities: Capability[] = [
         return { override, byDefault, effective: effectiveVisible({ enabled: true, targetMembers, memberId: userId, override }) };
       };
       return {
-        skills: assets.filter((a) => a.enabled).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, harness: a.harness, paired_hook_id: a.paired_hook_id, ...meta("harness_asset", a.id, a.target_members) })),
-        hooks: hooks.filter((h) => h.enabled).map((h) => ({ id: h.id, label: h.label, event: h.event, matcher: h.matcher, note: h.note, harness: h.harness, ...meta("org_hook", h.id, h.target_members) })),
+        skills: assets.filter((a) => a.enabled && !a.agent_key).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, harness: a.harness, paired_hook_id: a.paired_hook_id, ...meta("harness_asset", a.id, a.target_members) })),
+        hooks: hooks.filter((h) => h.enabled && !h.agent_key).map((h) => ({ id: h.id, label: h.label, event: h.event, matcher: h.matcher, note: h.note, harness: h.harness, ...meta("org_hook", h.id, h.target_members) })),
       };
     }),
   restRead("me_asset_pref_set", "내 스킬·훅 설정",
@@ -240,9 +244,11 @@ export const meSelfCapabilities: Capability[] = [
     async (_input: unknown, user: LivelyUser) => {
       const userId = user?.userId;
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
-      const { getHarnessSnapshots, getHarnessLocalPref, getHarnessMachineAlias, getLocalModePreferences } = await import("../../org/store.js");
-      const [assets, hooks, prefs, snaps, localPref, aliases, modePrefs] = await Promise.all([
-        listOrgHarnessAssets().then(effectiveAssets), listOrgHooks(), listAssetPrefs({ member_id: userId }), getHarnessSnapshots(userId), getHarnessLocalPref(userId), getHarnessMachineAlias(userId), getLocalModePreferences(userId),
+      const { getHarnessSnapshots, getHarnessLocalPref, getHarnessMachineAlias, getLocalModePreferences, getLocalScopePreferences, getOrgRecordScope, localScopeView } = await import("../../org/store.js");
+      const [assets, hooks, prefs, snaps, localPref, aliases, modePrefs, scopePrefs, orgScope] = await Promise.all([
+        listOrgHarnessAssets().then(effectiveAssets), listOrgHooks(), listAssetPrefs({ member_id: userId }), getHarnessSnapshots(userId), getHarnessLocalPref(userId), getHarnessMachineAlias(userId), getLocalModePreferences(userId), getLocalScopePreferences(userId),
+        //  조직 기록 범위를 못 읽어도 이 화면(스킬·훅)은 떠야 한다 — 그땐 기록 범위 칸만 «못 읽음» 으로 둔다.
+        getOrgRecordScope().catch(() => null),
       ]);
       const prefMap = new Map(prefs.map((p) => [`${p.target_kind}:${p.ref_id}`, p.state]));
       const meta = (kind: AssetPrefKind, id: string, targetMembers: string[] | null) => {
@@ -252,8 +258,8 @@ export const meSelfCapabilities: Capability[] = [
       };
       const lively = {
         // summary — 화면에 보이는 '쉬운 한 줄'(#1085). description(하네스 트리거 문장)과 별개다.
-        skills: assets.filter((a) => a.enabled).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, summary: a.summary, harness: a.harness, ...meta("harness_asset", a.id, a.target_members) })),
-        hooks: hooks.filter((h) => h.enabled).map((h) => ({ id: h.id, label: h.label, event: h.event, note: h.note, summary: h.summary, harness: h.harness, ...meta("org_hook", h.id, h.target_members) })),
+        skills: assets.filter((a) => a.enabled && !a.agent_key).map((a) => ({ id: a.id, kind: a.kind, label: a.label, description: a.description, summary: a.summary, harness: a.harness, ...meta("harness_asset", a.id, a.target_members) })),
+        hooks: hooks.filter((h) => h.enabled && !h.agent_key).map((h) => ({ id: h.id, label: h.label, event: h.event, note: h.note, summary: h.summary, harness: h.harness, ...meta("org_hook", h.id, h.target_members) })),
       };
       const livelyIds = new Set<string>([...lively.skills, ...lively.hooks].map((x) => x.id));
       // 머신별로 라이블리 자산과 대조 + 그 머신의 로컬 토글 지시(disabled) 반영.
@@ -266,7 +272,9 @@ export const meSelfCapabilities: Capability[] = [
             disabled: !!disabled[`${a.kind}:${a.id}`], // 이 머신에서 끄기로 지시됨(다음 세션 .disabled rename)
           }));
           return { machine_id: machineId, host: snap.host ?? null, alias: aliases[machineId] ?? null, harness: snap.harness ?? null, at: snap.at ?? null,
-            default_mode: snap.default_mode ?? "normal", mode_pref: modePrefs[machineId] ?? null, assets: list };
+            default_mode: snap.default_mode ?? "normal", mode_pref: modePrefs[machineId] ?? null,
+            // #5016 기록 범위 — 그 컴퓨터가 실제로 받는 유효 값(조직 값 위에 이 컴퓨터 오버라이드). 줄마다 출처(조직·이 컴퓨터)와 켜짐이 붙는다.
+            scope_pref: orgScope ? localScopeView(orgScope, scopePrefs[machineId] ?? null) : null, assets: list };
         })
         .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")); // 최근 관측 머신 먼저
       return { lively, machines };
@@ -284,6 +292,66 @@ export const meSelfCapabilities: Capability[] = [
       return { machine_id: machineId, preference: (await getLocalModePreferences(userId))[machineId] ?? null };
     },
     false, { machine_id: z.string() }),
+
+  // ── 기록 범위(#5016) — 방식은 조직(관리자)이 정하고, 컴퓨터마다 목록만 덮어쓴다 ──
+  //  세션 시작 훅이 매 세션 GET 으로 받아 ~/.lively/record-scope.json 에 굳힌다(작업 폴더 밖 세션도 이 조회는 한다 —
+  //  세션 id·폴더·대화는 안 싣는다). kit_version 을 함께 주는 건 범위 밖 세션도 키트 자가 업데이트를 띄우게 하려는 것이다.
+  //  preference 는 **유효 값**이다(store/record-scope.ts localScopeView) — scope·work_roots 는 옛 키트가 읽는 이름 그대로 둔다.
+  restRead("me_local_scope_get", "이 컴퓨터의 기록 범위 조회",
+    "이 머신의 유효 기록 범위 — 방식(scope: work_folders=작업 폴더에서만·기본 꺼짐 / anywhere=어디서나·기본 켜짐, 조직이 정함)과 " +
+    "유효 허용 목록(work_roots)·유효 제외 목록(exclude_roots), 줄마다 출처(조직·이 컴퓨터)와 켜짐(entries). 세션 시작 훅이 매 세션 당겨 로컬 사본으로 굳힌다.",
+    [{ method: "GET", paths: ["/api/ui/me/local-scope"], parse: (req) => ({ machine_id: req.query?.machine_id }) }],
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      const userId = user?.userId;
+      if (!userId) throw new HttpError(401, "인증이 필요합니다");
+      const machineId = str(input.machine_id ?? "", "machine_id", 64).trim();
+      if (!machineId) throw new HttpError(400, "machine_id 가 필요합니다");
+      const { getLocalScopePreference, getOrgRecordScope, localScopeView } = await import("../../org/store.js");
+      const { kitVersion } = await import("../../org/delivery/publish.js");
+      const [pref, org, kv] = await Promise.all([getLocalScopePreference(userId, machineId), getOrgRecordScope(), kitVersion().catch(() => null)]);
+      return { machine_id: machineId, preference: localScopeView(org, pref), kit_version: kv };
+    },
+    false, { machine_id: z.string() }),
+
+  restRead("me_local_scope_set", "이 컴퓨터의 기록 범위 목록 바꾸기",
+    "웹·`lively work-root`(·/lively-connect·/lively-disconnect)가 특정 머신의 목록을 바꾼다 — 방식(scope)은 조직 관리자가 정해 여기서 못 바꾼다(보내도 무시). " +
+    "허용 목록: work_roots(이 컴퓨터 줄 통째 교체)·add·remove · 제외 목록: exclude_roots·exclude_add·exclude_remove. " +
+    "조직 줄을 remove 하면 이 컴퓨터에서만 끄고, 끈 조직 줄을 add 하면 다시 켠다. 열려 있는 세션은 그 컴퓨터의 다음 세션 시작 때 받아 간다(CLI 로 바꾸면 그 컴퓨터엔 즉시).",
+    [{ method: "POST", paths: ["/api/ui/me/local-scope"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      const userId = user?.userId;
+      if (!userId) throw new HttpError(401, "인증이 필요합니다");
+      const machineId = str(input.machine_id ?? "", "machine_id", 64).trim();
+      if (!machineId) throw new HttpError(400, "machine_id 가 필요합니다");
+      const { updateLocalScopePreference, getOrgRecordScope, localScopeView, MAX_WORK_ROOTS, MAX_WORK_ROOT_LEN } = await import("../../org/store.js");
+      const list = (k: string): string[] | undefined => {
+        const v = input[k];
+        if (v === undefined) return undefined;
+        if (!Array.isArray(v)) throw new HttpError(400, `${k} 는 배열이어야 합니다`);
+        if (v.length > MAX_WORK_ROOTS) throw new HttpError(400, `${k} 는 ${MAX_WORK_ROOTS}개까지입니다`);
+        return v.map((x, i) => str(x, `${k}[${i}]`, MAX_WORK_ROOT_LEN).trim()).filter(Boolean);
+      };
+      //  scope 는 받고 버린다 — 옛 키트(`lively scope anywhere`)가 남긴 못 올린 변경에 실려 올 수 있다. 400 으로 거절하면
+      //   같은 묶음의 폴더 변경까지 영영 못 올라간다(키트는 묶음째 다시 보낸다). 무시했다는 사실은 응답에 남긴다.
+      const scopeIgnored = input.scope !== undefined;
+      const change = {
+        work_roots: list("work_roots"), add: list("add"), remove: list("remove"),
+        exclude_roots: list("exclude_roots"), exclude_add: list("exclude_add"), exclude_remove: list("exclude_remove"),
+      };
+      const org = await getOrgRecordScope();
+      if (!Object.values(change).some((v) => v !== undefined)) {
+        //  scope 만 온 것(옛 키트의 pending)도 200 으로 지금 값을 돌려준다 — 그래야 그 키트가 pending 을 걷는다(안 그러면 매 세션 다시 보낸다).
+        if (scopeIgnored) {
+          const { getLocalScopePreference } = await import("../../org/store.js");
+          return { machine_id: machineId, preference: localScopeView(org, await getLocalScopePreference(userId, machineId)), scope_ignored: true };
+        }
+        throw new HttpError(400, "바꿀 값(work_roots·add·remove·exclude_roots·exclude_add·exclude_remove)이 없습니다");
+      }
+      let pref;
+      try { pref = await updateLocalScopePreference(userId, machineId, change, org); }
+      catch (e) { throw new HttpError(400, (e as Error).message); }
+      return { machine_id: machineId, preference: localScopeView(org, pref), ...(scopeIgnored ? { scope_ignored: true } : {}) };
+    }),
 
   restRead("me_local_mode_set", "이 컴퓨터의 라이블리 연결 기본값 설정",
     "웹 또는 `lively mode`가 특정 머신의 다음 세션 기본 연결 상태를 저장한다. 이미 열린 세션에는 영향을 주지 않는다.",

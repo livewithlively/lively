@@ -13,7 +13,18 @@ export interface TeamRow {
   id: number; key: string; name: string | null; description: string | null;
   body_md: string | null; lead_member_id: string | null;
   state: string; sort: number; created_at: string; updated_at: string;
+  /** 종류(#5799) — team = 소속 팀 · group = 권한 그룹(접근 판정은 같고 보이는 자리만 다르다). */
+  kind?: TeamKind;
+  /** 이 팀의 구성원이 함께 받는 역할 · 개별 권한(#5799) — 역할을 받은 구성원에게만 더해진다. 없으면 null. */
+  access_role?: string | null;
+  access_grants?: unknown;
 }
+export type TeamKind = "team" | "group";
+export const isTeamKind = (s: unknown): s is TeamKind => s === "team" || s === "group";
+/** 종류 칸을 행에서 꺼내는 식 — 칸 이름으로 고르지 않는다(롤 창에 칸이 아직 없어도 팀 조회가 깨지지 않게 · 없으면 소속 팀). ref = 표 이름 또는 별칭. */
+//  팀이 주는 권한(access_role · access_grants)도 같은 까닭으로 행에서 꺼낸다 — 이 식 하나에 함께 싣는다(팀을 읽는 자리가 전부 이 식을 쓴다).
+const KIND = (ref: string): string =>
+  `COALESCE(to_jsonb(${ref}) ->> 'kind', 'team') AS kind, to_jsonb(${ref}) ->> 'access_role' AS access_role, to_jsonb(${ref}) -> 'access_grants' AS access_grants`;
 
 export interface TeamMemberRow {
   member_id: string; role: string; sort: number;
@@ -33,17 +44,24 @@ const auditTeam = (entityKey: string, op: string, before: unknown, after: unknow
 export interface TeamListRow extends TeamRow { member_count: number }
 export async function listTeams(opts?: { includeArchived?: boolean }): Promise<TeamListRow[]> {
   const where = opts?.includeArchived ? "" : `WHERE state <> 'archived'`;
-  return q(itemsPool, `
-    SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")},
+  const rows: TeamListRow[] = await q(itemsPool, `
+    SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")}, ${KIND("t")},
       (SELECT COUNT(*) FROM team_member tm WHERE tm.team_id=t.id)::int AS member_count
     FROM team t ${where} ORDER BY t.sort, t.name NULLS LAST, t.key`);
+  //  #5827 1단계 — 팀 인원은 사람만: 에이전트에 이어진 구성원(«에이전트 구성원» 판정은 kind 가 아니라 agent.member_id 연결이다)을 뺀다(격리 리뷰 R4 F6).
+  //   기록 표가 없는 배포(42P01)에서는 뺄 것도 없다.
+  const agents = await q(itemsPool, `SELECT tm.team_id, count(*)::int AS n FROM team_member tm JOIN agent a ON to_jsonb(a)->>'member_id' = tm.member_id GROUP BY tm.team_id`)
+    .catch(() => []) as Array<{ team_id: number; n: number }>;
+  if (!agents.length) return rows;
+  const byTeam = new Map(agents.map((x) => [Number(x.team_id), Number(x.n)]));
+  return rows.map((r) => ({ ...r, member_count: Math.max(0, Number(r.member_count) - (byTeam.get(Number(r.id)) ?? 0)) }));
 }
 
 export async function getTeam(id: number): Promise<TeamDetail | undefined> {
-  const team: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS} FROM team WHERE id=$1`, [id]);
+  const team: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
   if (!team) return undefined;
   const members: TeamMemberRow[] = await q(itemsPool, `
-    SELECT tm.member_id, tm.role, tm.sort, m.display_name
+    SELECT tm.member_id, tm.role, tm.sort, m.display_name, COALESCE(m.kind, 'human') AS kind
     FROM team_member tm LEFT JOIN org_member m ON m.id=tm.member_id
     WHERE tm.team_id=$1 ORDER BY tm.sort, m.display_name NULLS LAST, tm.member_id`, [id]);
   return { ...team, members };
@@ -61,13 +79,26 @@ export async function existingTeamIds(ids: number[]): Promise<number[]> {
 }
 
 // 팀이 실제로 접근권한의 주체가 됐나(#1291 v2) — 팀을 대상(subject)으로 지정한 grant 가 하나라도 있으면
-//  팀 편집 = 권한 편집이다. 리스트·폴더·지식·소스 네 축을 한 번에 본다(어느 하나라도 있으면 true).
+//  팀 편집 = 권한 편집이다. 리스트·폴더·지식·소스·DB 소스, 그리고 팀이 구성원에게 주는 권한(#5799)을 한 번에 본다(어느 하나라도 있으면 true).
+//  #5827 1단계 — 에이전트의 요청 관계에 팀이 있어도 같다(그 팀에 들면 그 에이전트에게 일을 맡긴다 — 자기를 넣어 요청자가 되지 못하게 · 격리 리뷰 R2 S1).
+//   기록 표가 없는 배포(42P01)에서는 그 갈래만 뺀다 — 이 판정이 깨지면 팀 편집이 통째로 닫힌다(anyTeamGrantCached 는 실패를 «있음» 으로 본다).
 export async function anyTeamGrant(): Promise<boolean> {
+  try {
+    //   기록(목적 · 믿음)을 팀 대상으로 연 것도 같다 — 그 팀에 들면 그 기록이 열린다(격리 리뷰 R4 F5).
+    const a = await itemsPool.query(`SELECT 1 WHERE EXISTS (SELECT 1 FROM agent a WHERE COALESCE(to_jsonb(a) -> 'requesters', '[]'::jsonb) @> '[{"kind":"team"}]'::jsonb)
+                                         OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.subject_kind = 'team')`);
+    if ((a.rowCount ?? 0) > 0) return true;
+  } catch (e) {
+    if ((e as { code?: string })?.code !== "42P01") throw e;
+  }
   const r = await itemsPool.query(
     `SELECT 1 WHERE EXISTS(SELECT 1 FROM project_list_team)
                OR EXISTS(SELECT 1 FROM project_folder_member WHERE subject_kind='team')
                OR EXISTS(SELECT 1 FROM knowledge_member WHERE subject_kind='team')
-               OR EXISTS(SELECT 1 FROM source_member WHERE subject_kind='team') LIMIT 1`);
+               OR EXISTS(SELECT 1 FROM source_member WHERE subject_kind='team')
+               OR EXISTS(SELECT 1 FROM org_db_source_grant WHERE subject_kind='team')
+               OR EXISTS(SELECT 1 FROM team t WHERE to_jsonb(t) ->> 'access_role' IS NOT NULL
+                                                 OR COALESCE(to_jsonb(t) ->> 'access_grants', '{}') NOT IN ('{}', 'null')) LIMIT 1`);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -101,6 +132,26 @@ export async function updateTeam(
     WHERE id=$1 RETURNING ${TEAM_COLS}`,
     [id, patch.key ?? null, patch.name ?? null, patch.description ?? null, patch.body_md ?? null,
      patch.lead_member_id ?? null, patch.lead_member_id === null, patch.state ?? null]);
+  await auditTeam(String(id), "update", before, row, ctx);
+  return row;
+}
+
+/** 팀 종류 바꾸기(#5799) — 만들기 · 고치기와 따로 쓴다(그 문장들에 칸을 넣으면 롤 창에 칸 없는 DB 에서 팀 저장이 전부 깨진다). */
+export async function setTeamKind(id: number, kind: TeamKind, ctx?: WriteCtx): Promise<TeamRow> {
+  const before: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
+  if (!before) throw new Error(`팀 #${id} 없음`);
+  const row: TeamRow = await one(itemsPool, `UPDATE team SET kind=$2, updated_at=now() WHERE id=$1 RETURNING ${TEAM_COLS}, ${KIND("team")}`, [id, kind]);
+  await auditTeam(String(id), "update", before, row, ctx);
+  return row;
+}
+
+/** 팀이 주는 권한 바꾸기(#5799) — 종류와 같은 까닭으로 만들기 · 고치기와 따로 쓴다. role null · 빈 grants = 주는 것 없음. */
+export async function setTeamAccess(id: number, access: { role: string | null; grants: Record<string, string> }, ctx?: WriteCtx): Promise<TeamRow> {
+  const before: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
+  if (!before) throw new Error(`팀 #${id} 없음`);
+  const grants = Object.keys(access.grants).length ? JSON.stringify(access.grants) : null;
+  const row: TeamRow = await one(itemsPool,
+    `UPDATE team SET access_role=$2, access_grants=$3::jsonb, updated_at=now() WHERE id=$1 RETURNING ${TEAM_COLS}, ${KIND("team")}`, [id, access.role, grants]);
   await auditTeam(String(id), "update", before, row, ctx);
   return row;
 }
@@ -147,7 +198,7 @@ export async function setTeamMembers(
 export async function memberTeams(memberId: string): Promise<TeamRow[]> {
   if (!memberId) return [];
   return q(itemsPool, `
-    SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")}
+    SELECT ${TEAM_COLS.split(",").map((c) => "t." + c.trim()).join(", ")}, ${KIND("t")}
     FROM team_member tm JOIN team t ON t.id=tm.team_id
     WHERE tm.member_id=$1 AND t.state='active' ORDER BY t.sort, t.key`, [memberId]);
 }

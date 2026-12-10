@@ -19,8 +19,19 @@
 // 13  | '' / '\n\n' (빈 입력·빈 줄)       | []                                (빈 경우 행)
 // 14  | 다중 라인 혼합 + 후행 개행         | 순서 보존한 전 행 파싱
 // 15  | 경로에 공백/한글                   | 탭 분리라 원형 보존
+//
+// ── 판정용 git 질의 3상(isAncestorStrict·commitExists) — 쓰기를 가르는 판정이라 오류를 「아니다」 로 읽지 않는다 ──
+// 16 | 커밋 있음 / 조상임                         | true
+// 17 | 커밋 없음·커밋 아닌 객체·sha 아닌 값 / 조상 아님 | false (git 의 「아니다」 = exit 1)
+// 18 | 없는 sha 로 조상 판정(exit 128)            | throw
+// 19 | 클론 디렉터리 없음 · git 실행 파일 없음(ENOENT) · 타임아웃 | throw
 import assert from "node:assert/strict";
-import { parseDiff, sanitizeName, repoClonePath, reposDir } from "./git-sync.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseDiff, sanitizeName, repoClonePath, reposDir, withCloneLock, CloneBusyError, CLONE_LOCK_STALE_MS, isAncestorStrict, commitExists } from "./git-sync.js";
+import { installWorkspaceDirKeyResolver } from "../ops/workspace-dir-key.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -83,5 +94,171 @@ t("repoClonePath 은 reposDir 하위 단일 세그먼트(경로탈출 불가)", 
   assert.equal(repoClonePath("../../etc"), reposDir() + "/.._.._etc");
   assert.throws(() => repoClonePath(""), /invalid repo name for clone dir/);
 });
+
+// ── 레포별 clone/fetch 잠금 — 두 색 프로세스·세 호출부(웹훅·git-pull·touch 유도)가 같은 클론을 fetch 한다 ──
+//  잠금이 조용히 새면 git 의 ref 잠금 충돌이 웹훅 502·유도 failed 로 번지고, 낡은 잠금을 못 걷으면 fetch 가 영영 멈춘다.
+{
+  const prevDir = process.env.DOMAINMAP_REPOS_DIR;
+  const dir = mkdtempSync(join(tmpdir(), "clone-lock-"));
+  process.env.DOMAINMAP_REPOS_DIR = dir;
+  const lockFile = join(dir, ".r.fetch.lock");
+  const at = async (name: string, fn: () => Promise<void>): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
+  try {
+    await at("잠금을 쥔 동안 다른 시도는 상한까지 기다린 뒤 CloneBusyError · 끝나면 잠금 파일이 없다", async () => {
+      let inner: unknown;
+      await withCloneLock("r", async () => {
+        inner = await withCloneLock("r", async () => "x", 150).catch((e) => e);
+      });
+      assert.ok(inner instanceof CloneBusyError, String(inner));
+      assert.equal(existsSync(lockFile), false);
+    });
+    await at("앞 잠금이 풀리면 기다리던 시도가 이어 받는다", async () => {
+      const order: string[] = [];
+      let release!: () => void;
+      const first = withCloneLock("r", () => new Promise<void>((r) => { order.push("a"); release = r; }));
+      await new Promise((r) => setTimeout(r, 20));
+      const second = withCloneLock("r", async () => { order.push("b"); }, 2_000);
+      setTimeout(() => release(), 150);
+      await Promise.all([first, second]);
+      assert.deepEqual(order, ["a", "b"]);
+    });
+    await at("낡은 잠금(상한 나이 초과)은 걷고 잡는다", async () => {
+      writeFileSync(lockFile, JSON.stringify({ pid: 1, at: Date.now() - CLONE_LOCK_STALE_MS - 1_000, token: "old" }));
+      assert.equal(await withCloneLock("r", async () => "ran", 100), "ran");
+    });
+    await at("내 잠금이 아닌 파일은 지우지 않는다(낡은 것으로 걷힌 뒤 남이 다시 잡은 경우)", async () => {
+      await withCloneLock("r", async () => {
+        writeFileSync(lockFile, JSON.stringify({ pid: 1, at: Date.now(), token: "someone-else" }));
+      });
+      assert.equal(JSON.parse(readFileSync(lockFile, "utf8")).token, "someone-else");
+      rmSync(lockFile);
+    });
+    await at("fn 이 던져도 잠금은 풀린다", async () => {
+      await assert.rejects(withCloneLock("r", async () => { throw new Error("boom"); }), /boom/);
+      assert.equal(existsSync(lockFile), false);
+    });
+  } finally {
+    if (prevDir === undefined) delete process.env.DOMAINMAP_REPOS_DIR; else process.env.DOMAINMAP_REPOS_DIR = prevDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+{
+  const dir = mkdtempSync(join(tmpdir(), "git-sync-answer-"));
+  const g = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], {
+    encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+  }).trim();
+  const O = { timeoutMs: 30_000 };
+  try {
+    g("init", "-q");
+    writeFileSync(join(dir, "a"), "1"); g("add", "a"); g("commit", "-qm", "1");
+    const c1 = g("rev-parse", "HEAD");
+    writeFileSync(join(dir, "a"), "2"); g("commit", "-qam", "2");
+    const c2 = g("rev-parse", "HEAD");
+    const tree = g("rev-parse", "HEAD^{tree}");
+    const missing = "d".repeat(40);
+    const rejects = async (p: Promise<unknown>) => { let threw = false; try { await p; } catch { threw = true; } return threw; };
+
+    assert.equal(await commitExists(dir, c1, O), true);
+    assert.equal(await commitExists(dir, c1.slice(0, 7), O), true);
+    assert.equal(await isAncestorStrict(dir, c1, c2, O), true);
+    assert.equal(await isAncestorStrict(dir, c2, c2, O), true);
+    pass++; console.log("ok  #16 있음·조상 → true");
+
+    for (const v of [missing, missing.slice(0, 7), tree, "not-a-sha", "--help"]) assert.equal(await commitExists(dir, v, O), false, v);
+    assert.equal(await isAncestorStrict(dir, c2, c1, O), false);
+    pass++; console.log("ok  #17 없음·커밋 아님·sha 아님 / 조상 아님 → false");
+
+    assert.equal(await rejects(isAncestorStrict(dir, missing, c2, O)), true);
+    pass++; console.log("ok  #18 없는 sha 로 조상 판정(128) → throw");
+
+    const gone = join(dir, "no-such-dir");
+    assert.equal(await rejects(commitExists(gone, c1, O)), true);
+    assert.equal(await rejects(isAncestorStrict(gone, c1, c2, O)), true);
+    const path0 = process.env.PATH;
+    process.env.PATH = join(dir, "empty-path");
+    try {
+      assert.equal(await rejects(commitExists(dir, c1, O)), true);
+      assert.equal(await rejects(isAncestorStrict(dir, c1, c2, O)), true);
+    } finally { process.env.PATH = path0; }
+    // 타임아웃: 응답하지 않는 가짜 git 을 PATH 앞에 둔다.
+    const slowBin = join(dir, "slow-bin");
+    mkdirSync(slowBin);
+    writeFileSync(join(slowBin, "git"), "#!/bin/sh\nsleep 5\n", { mode: 0o755 });
+    process.env.PATH = `${slowBin}:${path0}`;
+    try {
+      assert.equal(await rejects(commitExists(dir, c1, { timeoutMs: 200 })), true);
+      assert.equal(await rejects(isAncestorStrict(dir, c1, c2, { timeoutMs: 200 })), true);
+    } finally { process.env.PATH = path0; }
+    pass++; console.log("ok  #19 클론 없음·git 없음(ENOENT)·타임아웃 → throw");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// ── 스캐너 클론 자리도 워크스페이스마다 따로 ──────────────────────────────────
+//  S1 | 열쇠 없음            | reposDir/<name>                     (단일 워크스페이스 · primary — 종전 자리)
+//  S2 | 열쇠 A · 열쇠 B      | reposDir/@ws/<id>/<name> — 같은 이름이어도 서로 다른 자리 · 종전 자리와도 다르다
+//  S3 | 열쇠 꼴이 틀림       | 던진다(종전 자리로 떨어지지 않는다)
+const WA = "aaaaaaaa-1111-2222-3333-444444444444", WB = "bbbbbbbb-1111-2222-3333-444444444444";
+t("S1 열쇠가 없으면 스캐너 클론은 종전 자리", () => {
+  installWorkspaceDirKeyResolver(() => null);
+  assert.equal(repoClonePath("app"), reposDir() + "/app");
+});
+t("S2 열쇠가 있으면 워크스페이스마다 다른 자리 — 같은 이름이어도 겹치지 않는다", () => {
+  try {
+    installWorkspaceDirKeyResolver(() => WA);
+    const a = repoClonePath("app");
+    installWorkspaceDirKeyResolver(() => WB);
+    const b = repoClonePath("app");
+    assert.equal(a, `${reposDir()}/@ws/${WA}/app`);
+    assert.equal(b, `${reposDir()}/@ws/${WB}/app`);
+    assert.notEqual(a, b);
+    assert.notEqual(a, reposDir() + "/app");
+    assert.equal(repoClonePath("../../etc"), `${reposDir()}/@ws/${WB}/.._.._etc`, "이름 정리는 그대로다");
+  } finally { installWorkspaceDirKeyResolver(() => null); }
+});
+t("S3 열쇠 꼴이 틀리면 던진다", () => {
+  try {
+    installWorkspaceDirKeyResolver(() => "../escape");
+    assert.throws(() => repoClonePath("app"), /UUID 꼴이 아닙니다/);
+  } finally { installWorkspaceDirKeyResolver(() => null); }
+});
+
+// ── 잠금 자리도 클론 자리를 따른다(워크스페이스마다 따로) ──────────────────────
+//  S4 | 열쇠 A 가 「app」 잠금을 쥔 동안 열쇠 B 의 「app」 | 막히지 않는다 — 잠금은 각 클론 자리 옆(@ws/<id>/.app.fetch.lock)
+//  S5 | 같은 열쇠의 「app」 두 번                          | 여전히 서로 막는다(CloneBusyError)
+//  두 워크스페이스가 같은 이름 레포를 가지면 클론은 따로인데 잠금이 공용 자리(reposDir/.app.fetch.lock)면, 한쪽의 fetch 가 남의
+//   웹훅을 200(clone busy)으로 돌려보내고 git-pull 을 건너뛰게 한다 — 남의 레포 때문에 내 구조 변경이 밀린다.
+{
+  const prevDir = process.env.DOMAINMAP_REPOS_DIR;
+  const dir = mkdtempSync(join(tmpdir(), "clone-lock-ws-"));
+  process.env.DOMAINMAP_REPOS_DIR = dir;
+  const at = async (name: string, fn: () => Promise<void>): Promise<void> => { await fn(); pass++; console.log(`ok  ${name}`); };
+  try {
+    await at("S4 다른 워크스페이스의 같은 이름 레포는 잠금을 나누지 않는다 · 잠금은 그 클론 자리 옆", async () => {
+      installWorkspaceDirKeyResolver(() => WA);
+      let inner: unknown;
+      let lockOfA = false;
+      await withCloneLock("app", async () => {
+        lockOfA = existsSync(join(dir, "@ws", WA, ".app.fetch.lock"));
+        installWorkspaceDirKeyResolver(() => WB);
+        inner = await withCloneLock("app", async () => "b", 150).catch((e) => e);
+        installWorkspaceDirKeyResolver(() => WA);
+      });
+      assert.equal(inner, "b", `B 는 A 의 잠금에 막히지 않아야 한다: ${String(inner)}`);
+      assert.ok(lockOfA, "A 의 잠금 파일은 A 의 클론 자리 옆(@ws/<A>/.app.fetch.lock)");
+      assert.equal(existsSync(join(dir, ".app.fetch.lock")), false, "공용 자리에 잠금을 두지 않는다");
+    });
+    await at("S5 같은 워크스페이스 안에서는 여전히 서로 막는다", async () => {
+      installWorkspaceDirKeyResolver(() => WB);
+      let inner: unknown;
+      await withCloneLock("app", async () => { inner = await withCloneLock("app", async () => "x", 150).catch((e) => e); });
+      assert.ok(inner instanceof CloneBusyError, String(inner));
+    });
+  } finally {
+    installWorkspaceDirKeyResolver(() => null);
+    if (prevDir === undefined) delete process.env.DOMAINMAP_REPOS_DIR; else process.env.DOMAINMAP_REPOS_DIR = prevDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 console.log(`\n${pass} passed`);

@@ -1,9 +1,11 @@
 // delivery ▸ runtime-config — 런타임 설정(훅 on/off·work-roots·너지·정책·임베딩) 조회/수정.
+import { WRITING_RULE_IDS, WRITING_RULE_LEVELS, WRITING_LIMIT_BOUNDS, WRITING_SURFACES, type WritingFormatPatch } from "../../org/policies/writing-format.js";
 import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
+import { parseSecretRef, SECRET_REF_FORMS, SECRET_REF_MAX } from "../../db/secret-ref.js";
 import { normalizeStoragePolicy, type StoragePolicyPatch } from "../../org/policies/storage-policy.js";
 import type { CallLogPolicyPatch } from "../../org/policies/call-log-policy.js"; // #1082 호출 감사로그 보존기간
 import {
@@ -25,7 +27,7 @@ import {
 import { kitVersion } from "../../org/delivery/publish.js";
 import { DEFAULT_WRITEBACK_NOTICE } from "../../org/delivery/hook-defaults.js";
 import {
-  getRuntimeConfig, updateRuntimeConfig, HOOK_RELAY_DECISIONS, type HookRelayDecision,
+  getRuntimeConfig, updateRuntimeConfig, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
   type UiNavConfig, type UiAnnouncement, type UiProfile, // #1454 S2~S5 — 매니지드 표면 노브
 } from "../../org/store.js";
 import { listAutoApproveToolIds } from "../../org/delivery/auto-approve.js";
@@ -38,6 +40,7 @@ import { encryptSecret, secretsEnabled } from "../../org/credentials/secret-box.
 import { normalizeDomains, normalizeIssuer, oidcEnvSeed, type OidcSettings, type OidcSettingsPatch, type OidcSettingsPublic } from "../../auth/oidc-config.js";
 import { ee } from "../../enterprise/registry.js"; // #1601 — SSO 구현은 EE. 설정 표면은 코어에 남지만 '켜지나'는 EE 유무에 달렸다
 import { actorOf, restOnly, restRead, restWork, str } from "./shared.js";
+import { isAdmin } from "../principal.js";
 import { WORKER_POLICY_MAX, type WorkerPolicyPatch } from "../../apps/worker-policy.js";
 
 // #1520 — 관리탭에 돌려줄 OIDC 설정. 암호문(client_secret_enc)은 빼고 '설정됐나'만 준다.
@@ -73,6 +76,28 @@ export function runnerFillRefusal(id: string, m: { state?: string | null; kind?:
   return null;
 }
 
+// 서술 형식 patch 의 입력 검사 — MCP 입력 스키마와 REST 핸들러가 **이 한 객체**를 쓴다.
+//  REST 는 zod 를 거치지 않아 종전엔 모양(객체/null)만 봤다. 그래서 apply_to:"knowledge" · forbid_terms:"X" 처럼 배열이 아닌 값이
+//  200 으로 저장되며 [] 로 접혔다 — 형식을 적용할 표면이 전부 꺼지거나 금지어 목록이 지워진다(2026-10-14 리뷰 F 재현).
+//  두 표면이 다른 검사를 들면 한쪽에서만 막히는 값이 생기므로 정의를 하나로 둔다.
+const WRITING_FORMAT_PATCH = z.object({
+  enabled: z.boolean().optional().describe("켜면 지식·작업기록·프로젝트 저장 응답에 형식 위반 안내(style)가 실리고, reject 로 정한 규칙에 걸린 에이전트 저장은 422 로 거부된다(사람의 웹 편집은 안내만). 증류기 산출도 에이전트 저장이라 거부 대상이다. 기본 꺼짐"),
+  apply_to: z.array(z.enum(WRITING_SURFACES)).optional().describe("형식을 적용할 표면 — knowledge·activity·project(기본 전부). 전체 교체"),
+  register: z.enum(["plain", "polite", "any"]).optional().describe("문체 — plain=평서 '~다'체 · polite='~습니다'체 · any=문체 검사 안 함"),
+  limits: z.object({
+    title_max_chars: z.number().int().min(WRITING_LIMIT_BOUNDS.title_max_chars[0]).max(WRITING_LIMIT_BOUNDS.title_max_chars[1]).nullable().optional().describe("제목 상한(글자). 기본 60. null=기본값으로"),
+    activity_title_max_chars: z.number().int().min(WRITING_LIMIT_BOUNDS.activity_title_max_chars[0]).max(WRITING_LIMIT_BOUNDS.activity_title_max_chars[1]).nullable().optional().describe("작업기록 제목 상한(글자). 기본 80"),
+    body_max_chars: z.number().int().min(WRITING_LIMIT_BOUNDS.body_max_chars[0]).max(WRITING_LIMIT_BOUNDS.body_max_chars[1]).nullable().optional().describe("본문 권장 상한(글자). 기본 8000 — 넘으면 나누라고 안내"),
+    bold_max: z.number().int().min(WRITING_LIMIT_BOUNDS.bold_max[0]).max(WRITING_LIMIT_BOUNDS.bold_max[1]).nullable().optional().describe("문서당 볼드 개수 상한. 기본 10"),
+    symbol_max: z.number().int().min(WRITING_LIMIT_BOUNDS.symbol_max[0]).max(WRITING_LIMIT_BOUNDS.symbol_max[1]).nullable().optional().describe("문서당 강조 기호(🔴⚠✅ 등) 상한. 기본 3"),
+  }).optional(),
+  forbid_terms: z.array(z.string()).optional().describe("서술에 쓰지 않을 말(대소문자 무시 부분일치) — 전체 교체. 예: 작성 도구 이름·개인 호칭"),
+  exempt_knowledge: z.array(z.string()).optional().describe("형식을 적용하지 않는 지식의 이름(name 정확일치) — 전체 교체. 용어집·참조표처럼 길이·구성이 그 문서의 쓰임인 글. 여기 든 지식은 형식 위반 안내·저장 거부·형식 정리 저장(style_fix)에서 빠지고, 읽은 에이전트에게 «형식을 고치거나 나누지 않는다» 가 대신 나간다. 최대 500개"),
+  rules: z.record(z.enum(WRITING_RULE_IDS), z.enum(WRITING_RULE_LEVELS)).optional().describe("규칙별 수준 — off(끔)·warn(저장하고 안내)·reject(에이전트 저장 거부). 기존 값과 병합. 규칙 id: " + WRITING_RULE_IDS.join(", ")),
+  default_level: z.enum(WRITING_RULE_LEVELS).optional().describe("rules 에 없는 규칙의 수준(off|warn|reject). 기본 warn"),
+  guide_md: z.string().optional().describe("작성 AI 에게 보여 줄 문체 가이드(마크다운). 빈 문자열 = 기본 가이드로 복귀"),
+});
+
 export const runtimeConfigCapabilities: Capability[] = [
   // ── 발행(검증 + 산출 확인) ──
   // ── 런타임 설정(훅 on/off · work-roots · 너지) ──
@@ -82,8 +107,9 @@ export const runtimeConfigCapabilities: Capability[] = [
     "임베딩/저장소/호출로그/세션메모리/세션회수/세션공유 정책. 위 축약 필드는 훅용 fold 판이라 그것만으로는 관리 상태를 볼 수 없다. 수정은 org_runtime_update.",
     [{ method: "GET", paths: ["/api/ui/org/runtime-config"], parse: () => ({}) }],
     async (_input: unknown, user: LivelyUser) => {
-      // 훅이 동적으로 필요한 것만(비밀 아님): hooks 토글 + 너지문구. work_roots(디렉토리 경로)는
-      //  비-admin 에게 노출 안 함 — 설치 번들(.lively/work-roots, 멤버 본인 설치 경로)로만 전달.
+      // 훅이 동적으로 필요한 것만(비밀 아님): hooks 토글 + 너지문구. work_roots(디렉토리 경로)는 이 응답(런타임 설정 전량)으로는
+      //  비-admin 에게 노출 안 함. 다만 구성원은 이 목록을 원래 받는다 — 설치 번들(.lively/work-roots)과, 조직 기록 범위의 허용 목록으로
+      //  me_local_scope_get(자기 컴퓨터의 유효 값 · 조직 줄 표시)에서. 여기서 막는 건 보안 필드와 묶인 «전량» 이다.
       const c = await getRuntimeConfig();
       // write_tools(기록 인정 툴)·auto_approve(자동승인 툴의 완전한 MCP 식별자)도 훅이 동적으로 읽음(B) —
       //  툴 '이름'뿐이라 비밀 아님(work_roots 와 달리 노출 OK). 훅이 매 세션 settings.json permissions.allow 에 reconcile.
@@ -117,7 +143,7 @@ export const runtimeConfigCapabilities: Capability[] = [
     [{ method: "POST", paths: ["/api/ui/org/runtime-config"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const patch: {
-        hooks?: Record<string, boolean>; writeback_notice?: string | null; work_roots?: string[];
+        hooks?: Partial<OrgRuntimeConfig["hooks"]>; writeback_notice?: string | null; work_roots?: string[];
         allowed_auth_envs?: string[]; url_allowlist?: string[]; allowed_db_hosts?: string[];
         allowed_internal_hosts?: string[];
         allowed_db_secret_refs?: string[]; write_tools?: string[]; pull_tools?: string[];
@@ -129,6 +155,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         session_reclaim_policy?: SessionReclaimPolicyPatch;
         delegate_policy?: DelegatePolicyPatch;
         context_job_policy?: ContextJobPolicyPatch;
+        writing_format?: WritingFormatPatch | null;
         worker_policy?: WorkerPolicyPatch;
         hook_relay_decisions?: HookRelayDecision[];
         session_share?: SessionSharePatch;
@@ -141,6 +168,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         ui_mode?: "v2" | "classic"; // #1719
         workspace_kind?: "personal" | "team"; // #1750
         workspace_hub_url?: string | null;    // #1750
+        ontology_loops?: { l2_autoresolve?: boolean; l3_derive?: boolean };
       } = {};
       // 저장소 정책(#813) — 로그 상한·디스크 임계치. 잡값·뒤집힌 임계치(경고≥위험)는 normalize 가 잡는다.
       //  고객 박스는 .env 를 못 고치므로 **여기(관리탭)가 유일한 조절 창구**다.
@@ -157,17 +185,31 @@ export const runtimeConfigCapabilities: Capability[] = [
         if (s.log_max_mb !== undefined) patchIn.log_max_mb = num(s.log_max_mb, "log_max_mb", 0, 10_000);
         if (s.log_keep !== undefined) patchIn.log_keep = num(s.log_keep, "log_keep", 0, 50);
         if (s.disk_warn_pct !== undefined) patchIn.disk_warn_pct = num(s.disk_warn_pct, "disk_warn_pct", 1, 99);
-        if (s.disk_critical_pct !== undefined) patchIn.disk_critical_pct = num(s.disk_critical_pct, "disk_critical_pct", 1, 100);
-        if (s.disk_critical_free_gb !== undefined) patchIn.disk_critical_free_gb = num(s.disk_critical_free_gb, "disk_critical_free_gb", 0, 10_000); // #4780 0=끔
+        if (s.disk_critical_pct !== undefined) patchIn.disk_critical_pct = num(s.disk_critical_pct, "disk_critical_pct", 0, 100); // #5564 0=비율 안 봄
+        if (s.disk_critical_free_gb !== undefined) {
+          // #4780 0=끔 · #5564 소수 둘째 자리까지(0.5 = 512MB) — 다른 칸과 달리 내림하지 않는다.
+          const n = Number(s.disk_critical_free_gb);
+          if (!Number.isFinite(n) || n < 0 || n > 10_000) throw new HttpError(400, "storage_policy.disk_critical_free_gb 는 0~10000 숫자여야 합니다");
+          patchIn.disk_critical_free_gb = Math.round(n * 100) / 100;
+        }
         if (s.mem_warn_pct !== undefined) patchIn.mem_warn_pct = num(s.mem_warn_pct, "mem_warn_pct", 0, 99);       // #1059 0=끔
         if (s.mem_critical_pct !== undefined) patchIn.mem_critical_pct = num(s.mem_critical_pct, "mem_critical_pct", 0, 100); // #1059 0=끔
         if (s.pty_warn_pct !== undefined) patchIn.pty_warn_pct = num(s.pty_warn_pct, "pty_warn_pct", 0, 99);                 // #687 후속 0=끔
         if (s.pty_critical_pct !== undefined) patchIn.pty_critical_pct = num(s.pty_critical_pct, "pty_critical_pct", 0, 100); // #687 후속 0=끔
         if (s.shared_cache_enabled !== undefined) patchIn.shared_cache_enabled = Boolean(s.shared_cache_enabled);
         if (s.shared_cache_relocate_home !== undefined) patchIn.shared_cache_relocate_home = Boolean(s.shared_cache_relocate_home);
+        if (s.derived_evict_enabled !== undefined) patchIn.derived_evict_enabled = Boolean(s.derived_evict_enabled);                       // #5368
+        if (s.derived_evict_idle_days !== undefined) patchIn.derived_evict_idle_days = num(s.derived_evict_idle_days, "derived_evict_idle_days", 0, 365); // #5368
+        if (s.session_max_file_gb !== undefined) patchIn.session_max_file_gb = num(s.session_max_file_gb, "session_max_file_gb", 0, 100_000);
+        if (s.session_disk_freeze_enabled !== undefined) patchIn.session_disk_freeze_enabled = Boolean(s.session_disk_freeze_enabled);
         // 경고 ≥ 위험은 사용자가 의도한 설정일 리 없다 — 조용히 고치지 말고 왜 안 되는지 알려준다.
-        const merged = normalizeStoragePolicy({ ...(await getRuntimeConfig()).storage_policy, ...patchIn });
-        if (patchIn.disk_warn_pct !== undefined && patchIn.disk_warn_pct >= merged.disk_critical_pct) {
+        const stored = (await getRuntimeConfig()).storage_policy;
+        // 비율도 남은 공간도 0 이면 막는 기준이 없다 — normalize 가 바닥을 기본값으로 되돌리기 전에 여기서 알린다.
+        if ((patchIn.disk_critical_pct ?? stored.disk_critical_pct) === 0 && (patchIn.disk_critical_free_gb ?? stored.disk_critical_free_gb) === 0) {
+          throw new HttpError(400, "위험 임계치(%)와 위험 판정 여유(GB)를 둘 다 0 으로 둘 수 없습니다 — 디스크 가드가 꺼집니다");
+        }
+        const merged = normalizeStoragePolicy({ ...stored, ...patchIn });
+        if (patchIn.disk_warn_pct !== undefined && merged.disk_critical_pct > 0 && patchIn.disk_warn_pct >= merged.disk_critical_pct) {
           throw new HttpError(400, `경고 임계치(${patchIn.disk_warn_pct}%)는 위험 임계치(${merged.disk_critical_pct}%)보다 낮아야 합니다`);
         }
         patch.storage_policy = patchIn;
@@ -312,6 +354,29 @@ export const runtimeConfigCapabilities: Capability[] = [
           if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.stop_asking_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=질의 중인 세션을 끄지 않음)`);
           patchIn.stop_asking_minutes = Math.floor(n);
         }
+        //  #5043 — 원격 PC(멤버 노드) 규칙의 워크스페이스 기본값. 컴퓨터별 값은 /api/ui/nodes/:id/stop-rule 이 따로 받는다.
+        //   ⚠ 위 축들과 같은 함정: 여기와 아래 zod **둘 다**에 있어야 값이 산다.
+        if (s.node_stop_enabled !== undefined) patchIn.node_stop_enabled = Boolean(s.node_stop_enabled);
+        if (s.node_stop_done_minutes !== undefined) {
+          const n = Number(s.node_stop_done_minutes);
+          if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.node_stop_done_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=완료 세션을 끄지 않음)`);
+          patchIn.node_stop_done_minutes = Math.floor(n);
+        }
+        if (s.node_stop_asking_minutes !== undefined) {
+          const n = Number(s.node_stop_asking_minutes);
+          if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.node_stop_asking_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=질의 중인 세션을 끄지 않음)`);
+          patchIn.node_stop_asking_minutes = Math.floor(n);
+        }
+        if (s.node_stop_unknown_minutes !== undefined) {
+          const n = Number(s.node_stop_unknown_minutes);
+          if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.node_stop_unknown_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=상태를 모르는 세션을 끄지 않음)`);
+          patchIn.node_stop_unknown_minutes = Math.floor(n);
+        }
+        if (s.node_stop_stale_minutes !== undefined) {
+          const n = Number(s.node_stop_stale_minutes);
+          if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.node_stop_stale_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=상태를 모르는 세션을 끄지 않음)`);
+          patchIn.node_stop_stale_minutes = Math.floor(n);
+        }
         patch.session_reclaim_policy = patchIn;
       }
       // 위탁 태스크 정책(#1101) — 무출력 stall 상한(ms). 0=가드 끔. 고객 박스는 .env 를 못 고치므로 여기가 유일한 조절 창구.
@@ -357,12 +422,31 @@ export const runtimeConfigCapabilities: Capability[] = [
         }
         patch.context_job_policy = patchIn;
       }
+      // 서술 형식 — null 은 «제품 기본값으로 되돌림». MCP 입력 스키마와 같은 검사(WRITING_FORMAT_PATCH)를 거친다.
+      //  칸 하나라도 틀리면 저장하지 않고 400 — 틀린 칸을 store 의 병합이 [] 로 접거나 버리게 두면 조직의 형식이 말없이 바뀐다.
+      if (input.writing_format !== undefined) {
+        const r = WRITING_FORMAT_PATCH.nullable().safeParse(input.writing_format);
+        if (!r.success) {
+          throw new HttpError(400, "writing_format 이 올바르지 않습니다(객체 또는 null) — " + r.error.issues.slice(0, 5)
+            .map((i) => `${["writing_format", ...i.path].join(".")}: ${i.message}`).join(" · "));
+        }
+        patch.writing_format = r.data as WritingFormatPatch | null;
+      }
       if (input.hooks !== undefined) {
         const h = input.hooks;
         if (typeof h !== "object" || h === null || Array.isArray(h)) throw new HttpError(400, "hooks 는 객체여야 합니다");
-        patch.hooks = {};
+        const next: Partial<OrgRuntimeConfig["hooks"]> = {};
+        const nextFlags = next as Record<string, unknown>;
         for (const k of ["session_preload", "work_flag", "stop_writeback_gate", "self_update", "concurrent"]) {
-          if (k in (h as Record<string, unknown>)) patch.hooks[k] = Boolean((h as Record<string, unknown>)[k]);
+          if (k in (h as Record<string, unknown>)) nextFlags[k] = Boolean((h as Record<string, unknown>)[k]);
+        }
+        patch.hooks = next;
+        // #5034 — 실행 방식은 boolean 이 아니라 두 값 중 하나다. 모르는 값을 조용히 기본으로 접지 않고 거부한다(되돌리기 스위치라
+        //  «process 로 바꿨다» 고 믿었는데 오타로 안 바뀌어 있으면 그게 사고다).
+        if ("runtime" in (h as Record<string, unknown>)) {
+          const v = (h as Record<string, unknown>).runtime;
+          if (v !== "worker" && v !== "process") throw new HttpError(400, `hooks.runtime 은 "worker" 또는 "process" 여야 합니다`);
+          next.runtime = v;
         }
       }
       // (#1245) 온톨로지 가이드(제품 소유 섹션) 주입 토글 — 본문은 코드 단일 출처(편집 불가), org 는 이것만 정한다.
@@ -475,14 +559,17 @@ export const runtimeConfigCapabilities: Capability[] = [
         if (!Array.isArray(input.allowed_internal_hosts)) throw new HttpError(400, "allowed_internal_hosts 는 배열이어야 합니다");
         patch.allowed_internal_hosts = input.allowed_internal_hosts.map((h) => str(h, "allowed_internal_hosts[]", 200).trim().toLowerCase()).filter(Boolean);
       }
-      // db 소스 auth_ref 가 참조할 수 있는 비번 env '이름' 화이트리스트(#715 배선 — store 엔 있었으나 REST 입력이 없어
-      //  외부(비번 필요) 소스 등록이 불가능했다). allowed_auth_envs 와 동일한 env 이름 형식 검증. 값이 아니라 이름만.
+      // db 소스 auth_ref 가 참조할 수 있는 비번 참조 화이트리스트(#715 배선 — store 엔 있었으나 REST 입력이 없어
+      //  외부(비번 필요) 소스 등록이 불가능했다). 값이 아니라 참조만 — 환경변수 이름 · gcp-sm: · aws-sm:(#1764). 등록 도구와
+      //  같은 판정(secret-ref.parseSecretRef)을 써서, 여기서 받은 꼴은 auth_ref 로도 반드시 받힌다.
+      //  어느 꼴도 아닌 항목(실수로 붙여 넣은 비밀번호일 수 있다)은 오류 문장에 되싣지 않고 몇 번째인지만 말한다.
       if (input.allowed_db_secret_refs !== undefined) {
         if (!Array.isArray(input.allowed_db_secret_refs)) throw new HttpError(400, "allowed_db_secret_refs 는 배열이어야 합니다");
-        patch.allowed_db_secret_refs = input.allowed_db_secret_refs.map((e) => str(e, "allowed_db_secret_refs[]", 100).trim()).filter(Boolean);
-        for (const e of patch.allowed_db_secret_refs) {
-          if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(e)) throw new HttpError(400, `allowed_db_secret_refs 항목 '${e}' 는 환경변수 이름 형식이어야 합니다(시크릿 값 금지)`);
-        }
+        patch.allowed_db_secret_refs = input.allowed_db_secret_refs.map((e) => str(e, "allowed_db_secret_refs[]", SECRET_REF_MAX).trim()).filter(Boolean);
+        patch.allowed_db_secret_refs.forEach((e, i) => {
+          const pr = parseSecretRef(e);
+          if (!pr.ok) throw new HttpError(400, `allowed_db_secret_refs ${i + 1}번째 항목 — ${pr.error}`);
+        });
       }
       if (input.write_tools !== undefined) {
         if (!Array.isArray(input.write_tools)) throw new HttpError(400, "write_tools 는 배열이어야 합니다");
@@ -656,12 +743,24 @@ export const runtimeConfigCapabilities: Capability[] = [
         }
         patch.session_share = p;
       }
+      if (input.ontology_loops !== undefined) {
+        const raw = input.ontology_loops;
+        if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw new HttpError(400, "ontology_loops 는 객체여야 합니다");
+        const out: { l2_autoresolve?: boolean; l3_derive?: boolean } = {};
+        for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+          if (k !== "l2_autoresolve" && k !== "l3_derive") throw new HttpError(400, `ontology_loops 키 '${k}' 는 지원되지 않습니다(l2_autoresolve, l3_derive)`);
+          if (typeof v !== "boolean") throw new HttpError(400, `ontology_loops.${k} 는 true/false 여야 합니다`);
+          out[k] = v;
+        }
+        patch.ontology_loops = out;
+      }
       return { runtimeConfig: await updateRuntimeConfig(patch, actorOf(user), ctx?.source ?? "web",
         { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null }) };
     }, {
       hooks: z.object({ session_preload: z.boolean(), work_flag: z.boolean(), stop_writeback_gate: z.boolean(), self_update: z.boolean(),
-        concurrent: z.boolean().describe("커스텀 훅 러너가 sort 가 같은 훅을 동시에 돌린다(기본 꺼짐 = 하나씩). 같은 sort 의 훅끼리 같은 파일을 쓰거나 서로의 결과에 기대면 켜기 전에 sort 를 나눠라") })
-        .partial().optional().describe("세션 훅 on/off (self_update=키트 자동 업데이트 · concurrent=같은 sort 훅 동시 실행)"),
+        concurrent: z.boolean().describe("직접 만든 커스텀 훅도 sort 가 같으면 러너가 동시에 돌린다(기본 꺼짐 = 하나씩 · 제품 시드 훅끼리는 이 값과 무관하게 겹친다). 같은 sort 의 훅끼리 같은 파일을 쓰거나 서로의 결과에 기대면 켜기 전에 sort 를 나눠라"),
+        runtime: z.enum(["worker", "process"]).describe("커스텀 훅 실행 방식 — worker(기본: 제품 기본 훅을 러너 안의 스레드로 실행해 훅마다 프로세스를 새로 띄우지 않는다. 직접 만든 훅은 본문에 lively-hook-runtime: worker 가 있을 때만 스레드) | process(전부 종전처럼 훅마다 node 프로세스 — 스레드에서 문제가 생긴 조직의 되돌리기용)") })
+        .partial().optional().describe("세션 훅 on/off (self_update=키트 자동 업데이트 · concurrent=직접 만든 훅의 같은 sort 동시 실행 · runtime=훅 실행 방식)"),
       inject_ontology_guide: z.boolean().optional().describe("#1245 온톨로지 가이드(제품 소유 섹션) 주입 on/off — 본문은 코드 단일 출처라 편집 불가, 주입 여부만 제어"),
       // ── 매니지드 표면 노브(#1454 S2~S5) — 기본값 = 기존 동작 불변. 셀프호스트는 안 건드리면 무변화. ──
       ui_nav: z.object({ tabs: z.record(z.boolean()).optional().describe("탭 슬러그(data-tab) → 노출 여부. **명시적 false 만** 숨김") })
@@ -676,13 +775,18 @@ export const runtimeConfigCapabilities: Capability[] = [
       ui_mode: z.enum(["v2", "classic"]).optional().describe("#1719 기본 화면 셸 — v2(새 1탭 셸, 기본) | classic(종전 탭 셸 — 고를 때만, 어떤 경로로도 기본이 되지 않는다). 사람별 로컬 오버라이드는 브라우저에서"),
       workspace_kind: z.enum(["personal", "team"]).optional().describe("#1750 이 워크스페이스의 종류 — team(기본: 여러 사람의 팀 워크스페이스, 기존 셀프호스트) | personal(한 사람의 개인 워크스페이스). 좌상단 스위처 배지·승격 동선의 근거"),
       workspace_hub_url: z.string().nullable().optional().describe("#1750 계정의 워크스페이스 목록·만들기 허브 링크(매니지드 app.lvly.io/home). null/'' 로 내림(기본 null = 셀프호스트)"),
+      ontology_loops: z.object({
+        l2_autoresolve: z.boolean().optional().describe("관리기(mismatch·outdated)가 실행 끝에 열린 발견을 다시 판정해 더는 성립하지 않으면 resolved 로 닫는다(기본 꺼짐)"),
+        l3_derive: z.boolean().optional().describe("커밋이 달린 작업 기록의 변경 파일을 도메인맵 클론에서 읽어 코드 단위 연결(activity_touch)을 채운다 — 기록 직후 시도와 크론 액션 derive_activity_touches(기본 꺼짐)"),
+      })
+        .optional().describe("지식 연결 루프 스위치 — 보낸 키만 바뀐다"),
       writeback_notice: z.string().nullable().optional().describe("세션종료 너지 문구(null=기본값)"),
       work_roots: z.array(z.string()).optional().describe("작업 루트 디렉토리"),
       allowed_auth_envs: z.array(z.string()).optional().describe("http_proxy 참조 가능 env 이름 화이트리스트"),
       url_allowlist: z.array(z.string()).optional().describe("http_proxy 허용 호스트"),
       allowed_db_hosts: z.array(z.string()).optional().describe("db 소스 허용 host"),
       allowed_internal_hosts: z.array(z.string()).optional().describe("MCP 프록시 허용 내부(사설/localhost) host — SSRF 면제(#746)"),
-      allowed_db_secret_refs: z.array(z.string()).optional().describe("db 소스 auth_ref 가 참조 가능한 비번 env 이름 화이트리스트(값 아님)"),
+      allowed_db_secret_refs: z.array(z.string()).optional().describe(`db 소스 auth_ref 가 참조 가능한 비번 참조 화이트리스트(값 아님) — ${SECRET_REF_FORMS}. 여기 적은 비밀은 등록한 DB 접속에 비밀번호로 쓰이니 DB 비밀번호 참조만 적는다(비밀이 나가는 경계)`),
       write_tools: z.array(z.string()).optional().describe("writeback 인정 툴 이름"),
       pull_tools: z.array(z.string()).optional().describe("외부 맥락 인입으로 볼 MCP 툴 이름 prefix(#906) — 비우면 끔"),
       session_share: z.object({
@@ -698,14 +802,18 @@ export const runtimeConfigCapabilities: Capability[] = [
         log_max_mb: z.number().int().min(0).max(10_000).optional().describe("로그 파일 상한(MB)"),
         log_keep: z.number().int().min(0).max(50).optional().describe("보관할 로그 파일 수"),
         disk_warn_pct: z.number().int().min(1).max(99).optional().describe("디스크 경고 임계치(%) — 위험 임계치보다 낮아야 한다"),
-        disk_critical_pct: z.number().int().min(1).max(100).optional().describe("디스크 위험 임계치(%)"),
-        disk_critical_free_gb: z.number().int().min(0).max(10_000).optional().describe("#4780 디스크 위험 판정 여유(GB, 0=끔) — 사용률이 위험 임계를 넘어도 이만큼 이상 남아 있으면 막지 않고 경고로 둔다. 기본 5"),
+        disk_critical_pct: z.number().int().min(0).max(100).optional().describe("디스크 위험 임계치(%). 0 = 비율을 보지 않고 남은 공간(disk_critical_free_gb)이 그 값보다 적을 때만 막는다"),
+        disk_critical_free_gb: z.number().min(0).max(10_000).optional().describe("#4780 디스크 위험 판정 여유(GB, 0=끔, 소수 둘째 자리까지 — 0.5 = 512MB) — 사용률이 위험 임계를 넘어도 이만큼 이상 남아 있으면 막지 않고 경고로 둔다. 기본 5. 위험 임계치와 둘 다 0 으로는 둘 수 없다"),
         mem_warn_pct: z.number().int().min(0).max(99).optional().describe("#1059 메모리 경고 임계(사용%, 0=끔) — box-watch 가 경보 웹훅 발송(디스크와 대칭)"),
         mem_critical_pct: z.number().int().min(0).max(100).optional().describe("#1059 메모리 위험 임계(사용%, 0=끔) — OOM 임박 경보. warn 보다 커야"),
         pty_warn_pct: z.number().int().min(0).max(99).optional().describe("#687후속 PTY 슬롯 경고 임계(사용%, 0=끔) — 기본 70. 고갈되면 ssh 접속까지 막혀 원격 복구 불가"),
         pty_critical_pct: z.number().int().min(0).max(100).optional().describe("#687후속 PTY 슬롯 위험 임계(사용%, 0=끔) — 기본 85. warn 보다 커야"),
         shared_cache_enabled: z.boolean().optional().describe("공유 캐시 사용"),
         shared_cache_relocate_home: z.boolean().optional().describe("홈 캐시를 공유 캐시로 재배치"),
+        derived_evict_enabled: z.boolean().optional().describe("#5368 디스크가 경고 임계를 넘으면 쉬는 워크트리의 파생물(node_modules·dist…)을 오래 안 쓴 것부터 자동으로 지운다. 워크트리·소스·.env 는 지우지 않는다"),
+        derived_evict_idle_days: z.number().int().min(0).max(365).optional().describe("#5368 자동 정리가 건너뛰는 기간(일) — 이 안에 손댄 워크트리는 지우지 않는다. 0 = 기간을 보지 않는다"),
+        session_max_file_gb: z.number().int().min(0).max(100_000).optional().describe("세션 프로세스가 쓸 수 있는 파일 하나의 최대 크기(GB, RLIMIT_FSIZE) — 넘기면 그 쓰기가 끊긴다. 0 = 끔. 기본 20. 새 세션부터 적용"),
+        session_disk_freeze_enabled: z.boolean().optional().describe("디스크가 위험 단계일 때 직전 감시 주기에 가장 많이 쓴 세션 하나를 cgroup 동결(kill 아님)하고 경고에 그 세션을 적는다. 기본 켬"),
       }).optional().describe("저장소 정책(#813) — 로그 상한·디스크 임계치. 고객 박스는 .env 를 못 고치므로 여기가 유일한 조절 창구"),
       call_log_policy: z.object({
         retention_days: z.number().int().min(0).max(3650).optional().describe("MCP 호출 감사로그 보존일수 — 이보다 오래된 기록은 삭제. 0=무기한 보관"),
@@ -728,6 +836,11 @@ export const runtimeConfigCapabilities: Capability[] = [
         restore_same_id: z.boolean().optional().describe("복원을 같은 세션 id 로 한다(#4694) — 세션 컨테이너 배포(매니지드)에서만 본다. 기본 켬. 같은 id 면 주소·장부 행·이름·핀·소속·미전달 지시가 그대로 이어진다. false 면 종전(새 id + 옛 행 이정표). ⚠ 브로커의 «자리 이름»(#4693)을 전제한다 — 브로커를 그 이전으로 되돌릴 때는 끈다(같은 id 의 옛 컨테이너가 철거와 겹친다). 셀프호스트는 이 값과 무관하게 늘 같은 id 다"),
         stop_done_minutes: z.number().int().min(0).max(43_200).optional().describe("하네스 종료 규칙(#4695) — 턴이 끝나고(질의 아님 · 백그라운드 작업·예약 깨움 없음) 아무도 안 보는 채 이 분이 지나면 하네스를 끈다(대화는 남아 다시 열면 이어진다). 0=끔. 기본 3. 세션 컨테이너 배포(매니지드)에서만 돈다"),
         stop_asking_minutes: z.number().int().min(0).max(43_200).optional().describe("하네스 종료 규칙(#4695) — 하네스가 승인·선택을 묻는 채 아무도 안 보고 이 분이 지나면 끈다. 끄기 전에 그 질문·선택지를 남겨 다시 열 때 대화창에 보여 준다. 0=끔. 기본 60"),
+        node_stop_enabled: z.boolean().optional().describe("원격 PC 하네스 종료 규칙(#5043) — 구성원이 연결한 컴퓨터(노드)의 세션에도 위 규칙을 적용할지의 워크스페이스 기본값. 기본 끔. 컴퓨터마다 따로 켜고 끌 수 있다(/api/ui/nodes/:id/stop-rule — 비운 칸은 이 값을 따른다)"),
+        node_stop_done_minutes: z.number().int().min(0).max(43_200).optional().describe("원격 PC 하네스 종료 규칙(#5043) — 턴이 끝나고 아무도 안 보는 채 이 분이 지나면 그 컴퓨터의 하네스를 끈다(대화는 남아 다시 열면 이어진다). 0=끔. 기본 30"),
+        node_stop_asking_minutes: z.number().int().min(0).max(43_200).optional().describe("원격 PC 하네스 종료 규칙(#5043) — 승인·선택을 묻는 채 아무도 안 보고 이 분이 지나면 끈다(질문은 남겨 다시 열 때 보여 준다). 0=끔. 기본 180"),
+        node_stop_unknown_minutes: z.number().int().min(0).max(43_200).optional().describe("원격 PC 하네스 종료 규칙(#5043) — 상태를 모르는 세션(턴 끝 보고에 예약 셈이 없음 · 마지막 보고가 작업 중에서 멈춤)의 안전망. 마지막 활동·안 보기 시작 뒤 이 분이 지나면 끈다(살아 있는 셸 작업·도는 턴·질문은 집행 직전에 다시 재서 지킨다). 0=끔. 기본 1440"),
+        node_stop_stale_minutes: z.number().int().min(0).max(43_200).optional().describe("원격 PC 하네스 종료 규칙(#5623) — 오래 남은 세션(마지막 보고가 «백그라운드 작업 있음» 에서 굳음 · 대화 id 없음)을 다시 보는 간격(분). 아무도 안 본 지 이만큼 지나면: 실제로 도는 작업이 없으면 끄고, 있거나 대화 id 가 없으면 그 세션에 확인 글을 보낸다. 0 = 끔(그 세션은 남는다). 기본 1440"),
       }).optional().describe("idle 세션 자동 회수(#1059 F) + 메모리 압박 회수(#1220) — 0=끔. 켜면 오래 idle 인 세션을 회수하되 desired-state 보존→열 때 lazy resume(admission control 대신 채택). ⚠ 두 축은 스코프가 다르다(#2509): 유휴는 워크스페이스별로, 압박은 박스 전역으로 한 번 돈다 — pressure_* 를 켠다는 것은 «박스가 벼랑에 서면 이 워크스페이스 세션도 걷어도 좋다»는 동의다"),
       delegate_policy: z.object({
         stall_ms: z.number().int().min(STALL_MS_MIN).max(STALL_MS_MAX).optional().describe("위탁 워커가 시작 후 한 바이트도 못 낸 채 이 ms 를 넘기면 조기 종결(#1101). 0=가드 끔. 0 초과인데 60000 미만이면 60000 으로 올린다 — 너무 짧으면 멀쩡한 작업을 죽인다"),
@@ -738,6 +851,7 @@ export const runtimeConfigCapabilities: Capability[] = [
       context_job_policy: z.object({
         runner_member: z.string().nullable().optional().describe("「수집 · 증류」의 자동 실행 잡(증류: 자료 → 지식 · 카테고리 붙이기, 그리고 관리 등 LLM 잡)을 **이 멤버의 자격으로** 돌린다(#4012 T1). 멤버 id(또는 이메일). null=해제 → 종전 동작(잡 params.requester > created_by). 사람이 안 보는 자리에서 도는 잡의 과금·귀속이 «누가 마지막으로 그 잡을 저장했나» 로 정해지지 않게 하는 자리다. 레인·잡이 자기 requester 를 명시했으면 그쪽이 이긴다(더 구체적인 지정)"),
       }).optional().describe("「수집 · 증류」 자동 실행 잡의 실행 신원(#4012 T1 · #3994 D1). 워크스페이스가 정한 멤버 한 명의 자격으로 증류·관리를 돌린다. 그 멤버의 Claude/Codex 자격(claude_setup_token)이 등록돼 있어야 실제로 선다"),
+      writing_format: WRITING_FORMAT_PATCH.nullable().optional().describe("조직 서술 형식 — AI 가 저장하는 지식의 제목·첫 줄 결론·강조·금지어·문체. 조직이 바꾼 칸만 저장되고 나머지는 제품 기본값을 따른다. null=전부 기본값으로"),
       // #1780 Stage B — 앱 worker 조직 예산. 각 값 0 = 무제한/감시 끔.
       //  상한은 WORKER_POLICY_MAX 를 그대로 쓴다(스키마·핸들러·store clamp 가 한 상수를 공유 — 드리프트 금지).
       worker_policy: z.object({
@@ -808,9 +922,12 @@ export const runtimeConfigCapabilities: Capability[] = [
   //  여기선 그 op 의 **검증을 그대로** 태우되 받는 키를 주입 축으로 좁힌다. 남겨 둔 관리자 몫 둘:
   //   · hooks.self_update — 구성원 **컴퓨터의 키트**를 바꾸는 스위치(워크스페이스 밖에 닿는다, DANGEROUS_SCOPES 와 같은 근거)
   //   · work_roots — 구성원 컴퓨터의 디렉터리 경로(비-admin 에겐 조회도 안 한다, 위 org_runtime_config 주석)
+  //  #5801(상민 2026-11-25) — 관리자 몫 하나 더: writeback_notice(응답을 마칠 때 AI 에 보내는 글). 주입 문구(org_update_section)와
+  //   같은 근거다 — 모든 구성원의 AI 세션에 지시문으로 들어가는 **글**은 관리자만 고친다. 켜고 끄는 스위치는 그대로 구성원 몫.
   restWork("org_injection_update", "AI 전달(세션 주입) 설정 수정",
-    "세션 주입 시점 on/off(session_preload·work_flag·stop_writeback_gate)·제품 가이드 주입·세션 종료 너지 문구·기록 인정 툴(write_tools)·" +
-    "외부 인입 툴(pull_tools)을 저장한다. 워크스페이스 구성원 누구나. 키트 자동 업데이트(self_update)·work_roots·보안 필드는 org_runtime_update(관리자).",
+    "세션 주입 시점 on/off(session_preload·work_flag·stop_writeback_gate)·제품 가이드 주입·기록 인정 툴(write_tools)·" +
+    "외부 인입 툴(pull_tools)을 저장한다. 워크스페이스 구성원 누구나. 세션 종료 너지 문구(writeback_notice)는 AI 에 주입되는 글이라 관리자만 바꾼다" +
+    "(지금 값 그대로 보내는 것은 받는다). 키트 자동 업데이트(self_update)·work_roots·보안 필드는 org_runtime_update(관리자).",
     [{ method: "POST", paths: ["/api/ui/org/injection-config"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const src = (input ?? {}) as Record<string, unknown>;
@@ -819,6 +936,14 @@ export const runtimeConfigCapabilities: Capability[] = [
       const cur = await getRuntimeConfig();
       const out: Record<string, unknown> = {};
       for (const k of INJECTION_KEYS) if (src[k] !== undefined) out[k] = src[k];
+      //  글(너지 문구)은 관리자만 — 화면이 지금 값을 함께 실어 보내는 저장은 그대로 넘긴다(self_update 와 같은 규칙). null · '' = 기본값.
+      if (out.writeback_notice !== undefined && !isAdmin(user)) {
+        const norm = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
+        if (norm(out.writeback_notice) !== norm(cur.writeback_notice)) {
+          throw new HttpError(403, "응답을 마칠 때 보내는 기록 요청 문구는 모든 AI 세션에 주입되는 글이라 관리자만 바꿉니다");
+        }
+        delete out.writeback_notice;
+      }
       if (out.hooks !== undefined) {
         const h = out.hooks;
         if (typeof h !== "object" || h === null || Array.isArray(h)) throw new HttpError(400, "hooks 는 객체여야 합니다");
@@ -827,7 +952,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         if ("self_update" in hr && Boolean(hr.self_update) !== (cur.hooks?.self_update !== false)) {
           throw new HttpError(403, "키트 자동 업데이트(self_update)는 구성원 컴퓨터의 키트를 바꾸는 설정이라 관리자만 바꿉니다");
         }
-        const merged: Record<string, boolean> = { ...(cur.hooks || {}) } as Record<string, boolean>;
+        const merged: Record<string, unknown> = { ...(cur.hooks || {}) };
         for (const k of MEMBER_HOOK_KEYS) if (k in hr) merged[k] = Boolean(hr[k]);
         out.hooks = merged;
       }
@@ -838,9 +963,52 @@ export const runtimeConfigCapabilities: Capability[] = [
     }, {
       hooks: z.object({ session_preload: z.boolean(), work_flag: z.boolean(), stop_writeback_gate: z.boolean() }).partial().optional().describe("세션 주입 시점 on/off"),
       inject_ontology_guide: z.boolean().optional().describe("제품 가이드(라이블리 사용법) 주입 on/off"),
-      writeback_notice: z.string().nullable().optional().describe("세션 종료 너지 문구 — null/'' = 기본값"),
+      writeback_notice: z.string().nullable().optional().describe("세션 종료 너지 문구 — null/'' = 기본값. 바꾸는 것은 관리자만"),
       write_tools: z.array(z.string()).optional().describe("기록 인정 툴 이름(접두사 없이) — 비우면 기본 목록"),
       pull_tools: z.array(z.string()).optional().describe("외부 인입으로 볼 MCP 툴 이름 prefix — 비우면 기능 끔"),
+    }),
+
+  // ── 조직 기록 범위(#5016 후속) — 구성원 컴퓨터에서 연 AI 에 라이블리를 붙일 폴더의 조직 기본값 ──
+  //  방식(작업 폴더에서만=기본 꺼짐·허용 목록 | 어디서나=기본 켜짐·제외 목록)과 두 목록. 구성원은 컴퓨터마다 목록만 덮어쓴다
+  //  (me_local_scope_set — 방식은 못 바꾼다). 구성원 컴퓨터의 다음 세션 시작 때 닿는다(세션 시작 훅이 유효 값을 받아 간다).
+  //  관리자 몫인 이유는 work_roots 와 같다 — 구성원 컴퓨터의 디렉터리 경로를 정하고, 대화가 워크스페이스에 올라갈지를 가른다.
+  restOnly("org_record_scope_get", "조직 기록 범위 조회",
+    "구성원 컴퓨터에서 연 AI 에 라이블리를 붙일 폴더의 조직 기본값 — scope(work_folders=작업 폴더에서만·기본 꺼짐 · anywhere=어디서나·기본 켜짐)·" +
+    "work_roots(허용 목록 — 작업 폴더에서만 방식에서 쓴다)·exclude_roots(제외 목록 — 어디서나 방식에서 쓴다). 수정은 org_record_scope_set.",
+    [{ method: "GET", paths: ["/api/ui/org/record-scope"], parse: () => ({}) }],
+    async () => {
+      const { getOrgRecordScope } = await import("../../org/store.js");
+      return { record_scope: await getOrgRecordScope() };
+    }),
+  restOnly("org_record_scope_set", "조직 기록 범위 저장",
+    "조직 기록 범위를 저장한다 — 준 칸만 바꾼다. scope: work_folders(작업 폴더에서만 — 기본 꺼짐, work_roots 에 든 폴더만 켠다) | " +
+    "anywhere(어디서나 — 기본 켜짐, exclude_roots 에 든 폴더만 끈다). work_roots·exclude_roots 는 통째 교체(절대경로 또는 ~ 로 시작). " +
+    "두 목록은 따로 남는다(방식을 바꿔도 다른 목록은 지워지지 않는다). 구성원은 컴퓨터마다 목록만 덮어쓰고 방식은 못 바꾼다. " +
+    "구성원 컴퓨터의 다음 세션부터 적용. work_roots 는 org_runtime_update 의 work_roots 와 같은 칸이다.",
+    [{ method: "POST", paths: ["/api/ui/org/record-scope"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
+      const { setOrgRecordScope, isWorkRootForm, MAX_WORK_ROOTS, MAX_WORK_ROOT_LEN } = await import("../../org/store.js");
+      const patch: { scope?: "work_folders" | "anywhere"; work_roots?: string[]; exclude_roots?: string[] } = {};
+      if (input.scope !== undefined) {
+        if (input.scope !== "work_folders" && input.scope !== "anywhere") throw new HttpError(400, "scope 는 work_folders|anywhere 만 허용됩니다");
+        patch.scope = input.scope;
+      }
+      for (const k of ["work_roots", "exclude_roots"] as const) {
+        const v = input[k];
+        if (v === undefined) continue;
+        if (!Array.isArray(v)) throw new HttpError(400, `${k} 는 배열이어야 합니다`);
+        if (v.length > MAX_WORK_ROOTS) throw new HttpError(400, `${k} 는 ${MAX_WORK_ROOTS}개까지입니다`);
+        const list = v.map((x, i) => str(x, `${k}[${i}]`, MAX_WORK_ROOT_LEN).trim()).filter(Boolean);
+        const bad = list.find((x) => !isWorkRootForm(x));
+        if (bad) throw new HttpError(400, `절대경로나 ~ 로 시작하는 경로만 넣을 수 있습니다: ${bad}`);
+        patch[k] = list;
+      }
+      if (!Object.keys(patch).length) throw new HttpError(400, "바꿀 값(scope·work_roots·exclude_roots)이 없습니다");
+      return { record_scope: await setOrgRecordScope(patch, { actor: actorOf(user), source: ctx?.source ?? "web" }) };
+    }, {
+      scope: z.enum(["work_folders", "anywhere"]).optional().describe("work_folders=작업 폴더에서만(기본 꺼짐·허용 목록) | anywhere=어디서나(기본 켜짐·제외 목록)"),
+      work_roots: z.array(z.string()).optional().describe("허용 목록(통째 교체) — 절대경로 또는 ~ 로 시작"),
+      exclude_roots: z.array(z.string()).optional().describe("제외 목록(통째 교체) — 절대경로 또는 ~ 로 시작"),
     }),
 ];
 
@@ -853,7 +1021,8 @@ export function injectionView(c: Awaited<ReturnType<typeof getRuntimeConfig>>): 
   hooks: Record<string, boolean>; inject_ontology_guide: boolean; writeback_notice: string | null; write_tools: string[]; pull_tools: string[];
 } {
   return {
-    hooks: { ...(c.hooks || {}) } as Record<string, boolean>,
+    // on/off 스위치만 싣는다 — runtime(#5034 실행 방식)은 값이 문자열인 관리자 설정이라 구성원 주입 화면의 몫이 아니다.
+    hooks: Object.fromEntries(Object.entries(c.hooks || {}).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean>,
     inject_ontology_guide: c.inject_ontology_guide !== false,
     writeback_notice: c.writeback_notice ?? null,
     write_tools: c.write_tools || [],

@@ -86,9 +86,9 @@ test("②-c 방치 배치는 대상을 못박는다 — 기록하는 집합과 �
   //   자료가 판정 기록돼 인박스에서 영구히 빠진다. 켜진 레인 몫 침범도 같이 일어난다.
   assert.match(DISTILLER, /export function buildStrandedTargeting\(/, "방치 배치의 대상 지정부가 없다");
   assert.match(DISTILLER, /source_undistilled 를 부르지 마/, "전역 목록 재조회를 금지하지 않는다");
-  assert.match(ACTION, /const strandedTargeting = buildStrandedTargeting\(stranded\)/, "방치 배치가 대상 지정을 안 만든다");
+  assert.match(ACTION, /const strandedTargeting = buildStrandedTargeting\(stranded, lockEnforced\)/, "방치 배치가 대상 지정을 안 만든다");
   //  override 없는 배치는 composeDistillPrompt 가 targeting 을 붙이지 않으므로 프롬프트에 직접 얹어야 한다.
-  assert.match(ACTION, /prompt: strandedTargeting \+ "\\n\\n" \+ buildDistillPrompt\(stranded\.length, policySummary, true\)/,
+  assert.match(ACTION, /prompt: strandedTargeting \+ "\\n\\n" \+ buildDistillPrompt\(stranded\.length, policySummary, true, lockEnforced\)/,
     "대상 지정을 프롬프트에 얹지 않는다 — targeting 필드만 채우면 override 없는 배치엔 안 붙는다");
   //  본문 ② 단계가 여전히 전역 조회를 지시하면 대상 지정과 모순된다.
   assert.match(ACTION, /targeted\s*\?\s*`② 위에 지정된 대상 자료만 다뤄/, "지정 배치에서도 전역 조회를 지시한다");
@@ -107,17 +107,21 @@ test("③ 기준이 자리표뿐인 뼈대를 «설정됨» 으로 세지 않는
 test("④ 수집이 끝나면 증류를 지금 민다", () => {
   assert.match(CONNECTOR, /void nudgeDistillNow\(\);/, "수집 완료가 증류로 이어지지 않는다");
   assert.match(CONNECTOR, /action IN \('distill_sources_headless','distill_sources'\)/, "증류 잡을 찾지 않는다");
+  //  시각형(cron_expr) 잡은 깨우지 않는다 — 깨우면 «야간에만» 같은 벽시계 약속이 수집 주기마다 깨진다(distill-nudge.ts).
+  assert.match(CONNECTOR, /SELECT id, cron_expr FROM org_cron/, "잡의 시각 설정을 안 읽는다 — 시각형 잡을 가를 수 없다");
+  assert.match(CONNECTOR, /\.filter\(\(r\) => isNudgeableDistillJob\(/, "시각형 잡을 걸러내지 않는다");
   //  수집의 성패를 증류가 좌우하면 안 된다.
   assert.match(CONNECTOR, /async function nudgeDistillNow\(\): Promise<void> \{\s*\n\s*try \{/,
     "증류 실패가 수집 잡을 깬다");
 });
 
 test("⑤ 권한 부족은 사유와 갈 길을 함께 말한다", () => {
-  assert.match(SLACK, /function scopeHint\(method: string, err: unknown\): string/, "권한 안내가 없다");
+  assert.match(SLACK, /function scopeHint\(method: string, err: unknown, needed\?: string\): string/, "권한 안내가 없다");
   assert.match(SLACK, /"search\.messages": "search:read/, "이 신고의 그 메서드가 표에 없다");
   assert.match(SLACK, /\[외부 앱 연결 ▸ Slack\]에서 다시 연결/, "갈 길을 안 준다");
-  //  ⚠ 모르는 메서드에 스코프를 지어내면 엉뚱한 권한을 켜게 한다.
-  assert.match(SLACK, /const need = SCOPE_BY_METHOD\[method\];/, "표에 없는 메서드도 단정한다");
+  //  ⚠ 모르는 메서드에 스코프를 지어내면 엉뚱한 권한을 켜게 한다. 슬랙이 응답에 실어 준 «모자란 권한»(needed)은
+  //   지어낸 것이 아니라 슬랙의 말이라 표보다 먼저 쓴다(#5040) — 둘 다 없으면 아무 권한도 단정하지 않는다.
+  assert.match(SLACK, /const need = needed\?\.trim\(\) \|\| SCOPE_BY_METHOD\[method\];/, "표에 없는 메서드도 단정한다");
 });
 
 test("⑳ 자동 정지 표식 — 사람이 스위치를 바꿀 때만 지우고, 실행 기록은 지우지 않는다", () => {
@@ -127,7 +131,8 @@ test("⑳ 자동 정지 표식 — 사람이 스위치를 바꿀 때만 지우�
   assert.match(INGEST, /CASE WHEN \$34::boolean AND jsonb_typeof\(last_summary\)='object' THEN last_summary - 'auto_disabled'/,
     "스위치를 명시하지 않은 저장도 자동 정지 표식을 지운다");
   //  관리탭 폼은 바꾸지 않은 스위치 값도 늘 보낸다 — «명시» 가 아니라 «변경» 이어야 폼 저장 한 번에 표식이 안 지워진다.
-  assert.match(INGEST, /input\.enabled !== undefined && Boolean\(input\.enabled\) !== Boolean\(before\.enabled\)\]\);/,
+  //  (#5999) $34 뒤에 인자가 하나 더 붙었다(match_visibility=$35) — 잠그는 것은 «$34 자리의 식이 스위치 변경» 이지 «마지막 인자» 가 아니다.
+  assert.match(INGEST, /vals\.harness,\s*input\.enabled !== undefined && Boolean\(input\.enabled\) !== Boolean\(before\.enabled\)[,\]]/,
     "표식 삭제 조건($34)이 «스위치 변경» 이 아니다");
   //  실행 기록이 last_summary 를 통째로 덮으면 같은 경쟁 구간에서 표식이 사라진다.
   assert.match(INGEST, /THEN \$3::jsonb \|\| jsonb_build_object\('auto_disabled', last_summary->'auto_disabled', 'auto_disabled_reason', last_summary->'auto_disabled_reason'\)/,

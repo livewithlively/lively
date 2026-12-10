@@ -19,11 +19,16 @@
 //      평소처럼 1회 넛지한다.
 //   그 외                        → .blocked 를 O_EXCL 원자 생성(병렬 중복 등록 대비) + {"decision":"block",…} 출력, exit 0
 // 페일오픈: 어떤 실패든 무출력 exit 0. 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — alias)
+// --peek(#5922): 같은 결정표로 «지금 넛지할 상황인가» 만 답한다 — .blocked 를 보지도 쓰지도 않는다. Cursor 어댑터가 턴 도중
+//  숨은 리마인더(postToolUse additional_context)를 붙일지 정하는 데 쓴다. Cursor 의 stop 은 넛지를 사용자 메시지로만 낼 수
+//  있어서(followup_message — 공식 문서·번들 실측) 넛지를 종료 시점이 아니라 턴 도중·다음 턴으로 옮겼다.
 import { existsSync, mkdirSync, writeFileSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, resolve, sep, delimiter } from "node:path";
 // harness-registry 는 훅과 같은 디렉터리로 설치된다(HOOK_SCRIPTS — sync-harness-assets 의 import 와 같은 계약).
 import { isForeignGrokInvocation, isForeignCursorInvocation, isRecordForkLabel, recordPendingPrefix, RECORD_PENDING_TTL_MS } from "./harness-registry.mjs";
+import { inScopeNow, workRootsOf, effectiveSettings, sessionModeNow } from "./record-scope.mjs";
+import { reportStopHold } from "./stop-hold.mjs";
 
 // grok compat 이중발화 가드(#1701) — grok 이 ~/.claude/settings.json 의 우리 훅을 그대로 실행한 사본이면
 //  비켜선다(정본은 grok-adapter 경유 — 사본이 돌면 종료 게이트가 camelCase 페이로드를 오파싱해 오판한다).
@@ -31,6 +36,7 @@ import { isForeignGrokInvocation, isForeignCursorInvocation, isRecordForkLabel, 
 if (isForeignGrokInvocation() || isForeignCursorInvocation()) process.exit(0);
 
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const PEEK = process.argv.includes("--peek");
 const FLAG_DIR = join(tmpdir(), "lively-hooks"); // 전 플랫폼 per-user tmp(work-flag.mjs 와 동일) — 공유 /tmp 미사용
 // 기록 fork 표시의 유효기간 — 정본은 harness-registry.RECORD_PENDING_TTL_MS(기록 넛지 #4219 도 같은 값으로 읽는다).
 const PENDING_TTL_MS = RECORD_PENDING_TTL_MS;
@@ -118,6 +124,12 @@ try {
   let input;
   try { input = JSON.parse(raw); } catch { process.exit(0); }
   if (input?.stop_hook_active === true) process.exit(0); // 루프가드(필수)
+  // 기록 범위(#5016) — 작업 폴더 밖 세션엔 «기록하라» 를 말하지 않는다(기록 자체가 꺼져 있다). 판정은 record-scope.mjs 하나.
+  //  아래 자가 게이팅(work-root·lively 툴 사용)은 그대로 둔다 — 범위 안이어도 일을 안 한 세션은 붙잡지 않는다.
+  const harnessArg = process.argv.indexOf("--harness") > -1 ? process.argv[process.argv.indexOf("--harness") + 1] : "";
+  if (!inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: harnessArg, lively: join(homedir(), ".lively") }).inScope) process.exit(0);
+  //  세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드») — 위 env 판정과 같은 이유로 넛지하지 않는다.
+  if (sessionModeNow({ env: process.env, input, lively: join(homedir(), ".lively") }).mode !== "normal") process.exit(0);
   const sid = String(input?.session_id ?? "");
   if (!SID_RE.test(sid)) process.exit(0);
 
@@ -128,14 +140,22 @@ try {
   // cwd 는 stdin JSON 의 cwd 우선(하네스 무관 계약 — Codex R2 가 다른 작업디렉로 spawn 해도 정확).
   //   없으면 process.cwd() 폴백(Claude Code 는 프로젝트 디렉에서 훅 실행).
   const cwd = (typeof input?.cwd === "string" && input.cwd) || process.cwd();
-  const isLivelyWork = cwdUnderRoot(cwd, loadWorkRoots()) || existsSync(flag("lively"));
+  //  작업 폴더 목록은 기록 범위와 같은 것을 쓴다(#5016 — 이 컴퓨터 설정 ∪ work-roots 파일 ∪ env, `~` 펼침). 종전 work-roots 만 보던
+  //   판정은 그 부분집합이라 동작이 넓어질 뿐 좁아지지 않는다.
+  const lively = join(homedir(), ".lively");
+  const isLivelyWork = cwdUnderRoot(cwd, [...loadWorkRoots(), ...workRootsOf(lively, effectiveSettings(lively))]) || existsSync(flag("lively"));
   if (!isLivelyWork) process.exit(0);
 
   if (existsSync(flag("writeback"))) process.exit(0); // 이미 기록함
   if (!existsSync(flag("worked"))) process.exit(0);   // 의미있는 작업 없음
-  if (existsSync(flag("blocked"))) process.exit(0);   // 이미 1회 너지함(순차 fast-path)
+  if (!PEEK && existsSync(flag("blocked"))) process.exit(0);   // 이미 1회 너지함(순차 fast-path) — peek 는 세션당 1회와 무관
   // 기록 fork 가 쓰는 중 — 통과하되 .blocked 는 남기지 않는다(fork 가 기록 없이 끝나면 다음 Stop 에서 1회 넛지).
   if (recordForkInFlight(input, sid)) process.exit(0);
+  // peek — 판정만 낸다(.blocked 점유 없음 · 세션당 1회는 부르는 쪽이 따로 센다).
+  if (PEEK) {
+    process.stdout.write(JSON.stringify({ decision: "block", reason: readHooksConfig()?.writeback_notice || REASON }) + "\n");
+    process.exit(0);
+  }
 
   mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
   // 세션당 1회 '원자적' 점유 — 같은 Stop 이벤트에 이 훅이 여러 settings(유저 ~/.claude + 프로젝트
@@ -146,5 +166,7 @@ try {
   catch { process.exit(0); } // 이미 누군가 점유(EEXIST) — 중복 너지 금지
   const reason = readHooksConfig()?.writeback_notice || REASON; // 어드민 커스텀 너지 우선
   process.stdout.write(JSON.stringify({ decision: "block", reason }) + "\n");
+  //  #5964 — 이 턴은 끝나지 않는다(AI 가 기록하러 이어 간다). work-flag 가 같은 Stop 에 보낸 idle 을 게이트웨이가 «작업 끝» 으로 밀지 않게.
+  await reportStopHold();
 } catch { /* fail-open */ }
 process.exit(0);

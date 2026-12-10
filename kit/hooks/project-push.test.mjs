@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @lively-test exclusive — SIGKILL 시각(3초) 전에 스스로 멈추고 기록을 남기는지 벽시계로 잰다(혼자 돈다, scripts/test-runner-schedule.mjs).
 // project-push up-sync 훅 (#905 C3) — 가짜 게이트웨이 + 진짜 훅 프로세스 e2e.
 //  실행: node kit/hooks/project-push.test.mjs   (npm test 체인)
 //
@@ -26,6 +27,10 @@ const ok = (n) => { pass++; console.log(`ok  ${n}`); };
 // ── 가짜 게이트웨이 — 서버 상태 + 받은 PUT/DELETE 기록 ──
 let SERVER = {};          // path → { body, mtime }
 let TRUNCATED = false;    // 서버 매니페스트가 상한(5000)에 잘렸는가
+let HIDDEN = {};          // 서버에 **있지만** 잘린 매니페스트에는 안 보이는 문서(path → { body, mtime })
+let heads = [];           // 받은 파일 HEAD(경로) — «그 경로 하나를 직접 물었나»
+let HEAD_FAIL = 0;        // 0 이 아니면 파일 HEAD 에 이 상태 코드로 답한다(서버 오류 · 권한 — «모른다»)
+let HEAD_BARE = false;    // true 면 200 에 크기 · 시각 머리를 싣지 않는다(옛 게이트웨이 — «있다» 만 안다)
 let SLOW_MS = 0;          // 모든 응답을 이만큼 지연 — 느린 게이트웨이(데드라인 계약 검증용)
 let puts = [], deletes = [];
 // 케이스 경계 — reset() 마다 증가한다. **데드라인 케이스(SLOW_MS=1500)는 훅이 스스로 끝나면서 in-flight 요청을
@@ -48,6 +53,14 @@ const server = http.createServer((req, res) => {
       const files = Object.entries(SERVER).map(([p, v]) => ({ path: p, mtime: v.mtime, size: Buffer.byteLength(v.body) }));
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({ files, newest: Math.max(0, ...files.map((f) => f.mtime)), count: files.length, truncated: TRUNCATED }));
+    }
+    if (u.pathname === `/api/ui/v6/projects/${PROJECT_ID}/file` && (req.method === "HEAD" || req.method === "GET")) {
+      const p = u.searchParams.get("path");
+      heads.push(p);
+      if (HEAD_FAIL) { res.writeHead(HEAD_FAIL); return res.end(); }
+      const f = SERVER[p] || HIDDEN[p];   // 진짜 라우트와 동형 — 있으면 200(X-File-Mtime · X-File-Size), 없으면 404(익스프레스는 HEAD 를 GET 핸들러로 보낸다)
+      res.writeHead(f ? 200 : 404, f && !HEAD_BARE ? { "x-file-mtime": String(f.mtime), "x-file-size": String(Buffer.byteLength(f.body)) } : {});
+      return res.end();
     }
     if (u.pathname === `/api/ui/v6/projects/${PROJECT_ID}/file` && req.method === "PUT") {
       const p = u.searchParams.get("path");
@@ -94,7 +107,8 @@ async function mkProj(name, marker, files = {}, ledger = null) {
   return dir;
 }
 // hookTimeoutMs = run-custom 이 넘겨주는 '내가 SIGKILL 되는 시각'(LIVELY_HOOK_TIMEOUT_MS). 훅은 그 70% 에서 자력 종료한다.
-async function runHook(dir, hookTimeoutMs = null) {
+//  extra = 훅 입력(stdin JSON)에 더 실을 것 — Stop 판의 마지막 답(last_assistant_message) 등. 돌려주는 값은 훅의 stdout 이다.
+async function runHook(dir, hookTimeoutMs = null, extra = null) {
   const c = spawn(process.execPath, [HOOK], {
     cwd: dir,
     env: {
@@ -103,13 +117,19 @@ async function runHook(dir, hookTimeoutMs = null) {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
-  c.stdin.end(JSON.stringify({ cwd: dir }));
-  const code = await new Promise((r) => c.on("exit", r));
+  let out = "";
+  c.stdout.on("data", (b) => { out += b; });
+  c.stdin.end(JSON.stringify({ cwd: dir, ...(extra || {}) }));
+  const code = await new Promise((r) => c.on("close", r));   // close — stdout 을 끝까지 읽은 뒤
   assert.equal(code, 0, "훅은 절대 세션을 막지 않는다(exit 0)");
+  return out;
 }
+// Stop 판 입력 — 마지막 답을 싣는다(하네스가 Stop 훅에 주는 모양).
+const stopWith = (reply, more = {}) => ({ hook_event_name: "Stop", last_assistant_message: reply, ...more });
+const blockOf = (out) => { try { const j = JSON.parse(String(out || "").trim()); return j && j.decision === "block" ? j : null; } catch { return null; } };
 const upOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-up.json"), "utf8")); } catch { return null; } };
 const ledgerOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-ledger.json"), "utf8")).files; } catch { return null; } };
-const reset = () => { epoch++; puts = []; deletes = []; SERVER = {}; TRUNCATED = false; SLOW_MS = 0; };
+const reset = () => { epoch++; puts = []; deletes = []; heads = []; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
 // 원장 항목 = '우리가 받은 서버 버전의 신원'. 서버 상태에서 그대로 떠서 만든다.
 const heldFrom = (paths) => Object.fromEntries(paths.map((p) => [p, { mtime: SERVER[p].mtime, size: Buffer.byteLength(SERVER[p].body) }]));
 
@@ -283,8 +303,19 @@ try {
     ok("🔴 매니페스트 truncated → 신규 판정·삭제 전파 중단(수정분 올리기는 유지)");
   }
 
+  // 파일 n 개를 한 폴더에 쓴다 — 묶음으로 나눠서. 수천 개를 한꺼번에 열면 열린 파일 수 상한에 걸린다(중앙 박스 gVisor 는
+  //  ulimit -n 이 hard 1024 라 EMFILE 로 빨갰다, #5029. node 가 soft 를 hard 까지 올려도 그 위로는 못 간다).
+  const fill = async (dirAbs, n, name = (i) => `f${i}.md`) => {
+    await fsp.mkdir(dirAbs, { recursive: true });
+    for (let i = 0; i < n; i += 200) {
+      await Promise.all(Array.from({ length: Math.min(200, n - i) }, (_, k) => fsp.writeFile(path.join(dirAbs, name(i + k)), "x")));
+    }
+  };
+
   // ── 🔴 로컬 walk 가 상한에 잘리면 삭제 전파를 안 한다 — 실재하는 파일이 '없음'으로 보이기 때문 ──
   //  walk 상한을 업로드 상한(200)과 묶었다면 문서 201번째부터 전부 '지워진 것'이 된다.
+  //  ⚠ 한 폴더에 몰아 넣으면 «더미 폴더» 로 빠져 잘리지 않는다(아래 케이스) — 잘리는 상황은 어느 폴더도 1,000개가 안 되게
+  //   흩어진 5,000개 초과다(뺄 폴더를 고를 근거가 없다).
   {
     reset();
     const lastPull = Date.now();
@@ -292,13 +323,372 @@ try {
     const held = heldFrom(["원장문서.md"]);
     const dir = await mkProj("walk-cap", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, {}, held);
     // 로컬 walk 상한(MAX_WALK=5000) 을 넘겨 truncated 를 만든다 — 서버엔 없는 파일들이라 업로드 후보이기도 하다.
-    const bulk = path.join(dir, "bulk");
-    await fsp.mkdir(bulk, { recursive: true });
-    await Promise.all(Array.from({ length: 5001 }, (_, i) => fsp.writeFile(path.join(bulk, `f${i}.md`), "x")));
+    for (let d = 0; d < 6; d++) await fill(path.join(dir, `part${d}`), 834);   // 6 × 834 = 5,004개, 폴더마다 1,000개 미만
     await runHook(dir);
     assert.equal(deletes.length, 0, "🔴 로컬 walk 가 잘렸는데 삭제 전파를 했다 — 실재 파일이 '없음'으로 보인 것뿐이다");
     assert.ok(SERVER["원장문서.md"], "서버 문서 보존");
-    ok("🔴 로컬 walk 상한 도달(파일 5001개) → 삭제 전파 중단(거짓 부재 방지)");
+    assert.equal(puts.length, 0, "전체를 못 봤는데 새 문서를 올렸다");
+    // 🔴 보류는 **보여야 한다**(#5952) — 종전 기록은 «올림 0 · 실패 0 · 남음 0» 이라 «올릴 것이 없다» 와 구분되지 않았다.
+    const up = upOf(dir);
+    assert.deepEqual(up.truncated, { local: true, server: false }, `무엇이 잘렸는지 기록에 없다: ${JSON.stringify(up.truncated)}`);
+    assert.ok(up.held >= 4000, `올리지 않고 둔 새 파일 수가 기록에 없다(held=${up.held})`);
+    assert.deepEqual(up.bulk, [], "뺄 더미 폴더가 없는 상황이다");
+    ok("🔴 로컬 walk 상한 도달(흩어진 5,004개) → 삭제 전파 중단 + 보류가 기록에 보인다(held · truncated)");
+
+    // ── 🔴 그 상태에서도 **답에 적어 준 파일은 올라간다**(#5952) ──
+    //  사람은 AI 가 답에 적은 경로를 곧 누른다. 그 파일이 서버에 없으면 열리지 않는다(실측: 고정판 HTML 둘이 404).
+    //  훑기가 잘려 새 문서를 통째로 보류한 폴더여도, 답에 적힌 파일은 그 경로 하나를 서버에 직접 물어(HEAD 404) 올린다.
+    puts = []; heads = [];
+    await fsp.writeFile(path.join(dir, "결과물 최종.html"), "<p>보고</p>");   // 이름에 공백 — 경로가 어디서 끝나는지는 로컬 존재로 정한다
+    const out = await runHook(dir, null, stopWith(`다 만들었습니다.\n- ${path.join(dir, "결과물 최종.html")} 입니다. 확인해 주세요.`));
+    assert.deepEqual(puts.map((x) => x.path), ["결과물 최종.html"], `답에 적힌 파일 하나만 올라가야 한다 — 실제: ${JSON.stringify(puts.map((x) => x.path).slice(0, 5))}`);
+    assert.deepEqual(heads, ["결과물 최종.html"], "올리기 전에 그 경로 하나를 서버에 직접 물어야 한다");
+    assert.equal(blockOf(out), null, "올라갔으면 턴을 붙잡지 않는다");
+    assert.equal(ledgerOf(dir)?.["결과물 최종.html"]?.mtime, SERVER["결과물 최종.html"]?.mtime ?? -1, "올린 파일의 기준선이 원장에 적혀야 한다(정상 올리기와 같은 길)");
+    assert.deepEqual(upOf(dir).unopenable, [], "서버에 올라갔다");
+    ok("🔴 훑기가 잘린 폴더 + 답에 적힌 새 파일(이름에 공백) → 그 파일만 직접 확인 후 올림 · 원장 기준선 기록");
+  }
+
+  // ── 🔴 더미 폴더(프레임 · 캡처) 하나가 상한을 넘겨도 **나머지 문서는 올라간다**(#5952) ──
+  //  실측: 영상 프레임 4,986장짜리 폴더 둘이 생긴 프로젝트에서 그 뒤로 만든 결과물이 하나도 안 올라갔다(훑기가 잘려 통째 보류).
+  //  상한을 넘으면 바로 아래 파일이 1,000개 이상인 폴더를 큰 것부터 통째로 빼고 나머지를 끝까지 본다.
+  //  뺀 폴더는 git 서브트리와 같은 '안 봄' — 그 밑의 원장 문서를 «지워졌다» 고 판정하면 안 된다.
+  {
+    reset();
+    const lastPull = Date.now();
+    SERVER = {
+      "frames/받은문서.md": { body: "더미 폴더 밑에 있던 문서", mtime: lastPull - 1000 },
+      "지운문서.md": { body: "로컬에서 지운 문서", mtime: lastPull - 1000 },
+    };
+    const held = heldFrom(["frames/받은문서.md", "지운문서.md"]);   // 둘 다 로컬에는 없다
+    const dir = await mkProj("bulk-dir", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, { "새문서.md": "새 결과물" }, held);
+    await fill(path.join(dir, "frames"), 5001, (i) => `f${i}.png`);
+    await fsp.mkdir(path.join(dir, "frames", "notes"), { recursive: true });
+    await fsp.writeFile(path.join(dir, "frames", "notes", "메모.md"), "더미 폴더의 하위 폴더");
+    await runHook(dir);
+    assert.deepEqual(puts.map((x) => x.path), ["새문서.md"], `새 문서만 올라가야 한다 — 실제: ${JSON.stringify(puts.map((x) => x.path).slice(0, 5))}(${puts.length}건)`);
+    assert.deepEqual(deletes, ["지운문서.md"], "전체를 본 것이므로 더미 폴더 밖의 로컬 삭제는 전파한다 · 더미 폴더 밑 문서는 '안 봄' 이라 지우지 않는다");
+    assert.ok(SERVER["frames/받은문서.md"], "🔴 더미 폴더 밑의 서버 문서를 지웠다");
+    const up = upOf(dir);
+    assert.deepEqual(up.bulk, [{ path: "frames", files: 5002 }], `뺀 폴더가 기록에 없다: ${JSON.stringify(up.bulk)}`);
+    assert.equal(up.held, 0, "보류한 새 파일이 없어야 한다");
+    assert.equal(up.truncated, null, "더미를 빼고 끝까지 봤다 — 잘린 것이 아니다");
+    ok("🔴 한 폴더에 프레임 5,001개 → 그 폴더만 빼고 새 문서 올림 · 그 밑 원장 문서는 안 지움 · 기록에 뺀 폴더");
+
+    // 더미 폴더 **밑의** 파일도 답에 적어 줬으면 올라간다(사람이 누를 경로다).
+    puts = []; heads = [];
+    const out = await runHook(dir, null, stopWith(`프레임 한 장: \`${path.join(dir, "frames", "f7.png")}\``));
+    assert.deepEqual(puts.map((x) => x.path), ["frames/f7.png"], `답에 적힌 프레임 한 장만 올라가야 한다 — 실제 ${puts.length}건`);
+    assert.equal(blockOf(out), null);
+    ok("더미 폴더 밑 파일도 답에 적혔으면(백틱 안) 그 한 장만 올림");
+  }
+
+  // ── 상한 경계 — 정확히 5,000개는 다 본다 · 5,001개부터 잘린다(뺄 더미 폴더가 없을 때) ──
+  {
+    reset();
+    const dir = await mkProj("walk-boundary", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    for (let d = 0; d < 8; d++) await fill(path.join(dir, `d${d}`), 625);   // 8 × 625 = 5,000 (어느 폴더도 1,000개 미만)
+    await runHook(dir);
+    assert.equal(upOf(dir).truncated, null, "정확히 5,000개인데 잘린 것으로 봤다");
+    assert.equal(puts.length, 200, "다 봤으면 새 문서를 올린다(한 턴 상한 200)");
+    assert.equal(upOf(dir).remaining, 4800);
+    puts = [];
+    await fsp.writeFile(path.join(dir, "d0", "하나더.md"), "5,001번째");
+    await runHook(dir);
+    assert.deepEqual(upOf(dir).truncated, { local: true, server: false }, "5,001개인데 잘리지 않았다");
+    assert.deepEqual(upOf(dir).bulk, [], "1,000개가 안 되는 폴더를 더미로 뺐다");
+    assert.equal(puts.length, 0, "잘렸으면 새 문서 판정을 보류한다");
+    assert.equal(upOf(dir).held, 4800, "보류한 수 — 본 5,000개 가운데 이미 올라간 200개를 뺀 것(상한 밖 1개는 보지 못해 세지 못한다)");
+    ok("상한 경계: 5,000개는 완주(올림) · 5,001개는 truncated(본 것 중 보류 4,800)");
+  }
+
+  // ── 더미 폴더가 겹쳐 있어도(부모 · 자식 모두 더미) 수를 두 번 세지 않고, 둘 다 '안 봄' 으로 둔다 ──
+  {
+    reset();
+    const lastPull = Date.now();
+    const BODY = "받아둔 문서";
+    const held = { "a/받은문서.md": { mtime: lastPull - 9000, size: Buffer.byteLength(BODY) }, "a/b/받은문서.md": { mtime: lastPull - 9000, size: Buffer.byteLength(BODY) } };
+    SERVER = { "a/받은문서.md": { body: BODY, mtime: lastPull - 9000 }, "a/b/받은문서.md": { body: BODY, mtime: lastPull - 9000 } };
+    const dir = await mkProj("bulk-nested", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, { "새문서.md": "새 결과물" }, held);
+    await fill(path.join(dir, "a"), 2000, (i) => `p${i}.png`);        // 부모 바로 아래 2,000
+    await fill(path.join(dir, "a", "b"), 2100, (i) => `c${i}.png`);   // 자식 바로 아래 2,100(더 크다 → 먼저 빠진다)
+    for (let d = 0; d < 4; d++) await fill(path.join(dir, `docs${d}`), 800);   // 나머지 3,200 — 자식만 빼면 5,201 이라 부모도 빠진다
+    await runHook(dir);
+    const up = upOf(dir);
+    assert.deepEqual(up.bulk, [{ path: "a/b", files: 2100 }, { path: "a", files: 2000 }], `겹친 더미의 수가 어긋났다: ${JSON.stringify(up.bulk)}`);
+    assert.equal(up.truncated, null, "더미 둘을 빼면 3,201개 — 잘리면 안 된다");
+    assert.equal(deletes.length, 0, "🔴 더미 폴더 밑의 받아둔 문서(로컬에 없음)를 서버에서 지웠다");
+    assert.equal(puts.length, 200);
+    assert.ok(puts.every((x) => !x.path.startsWith("a/")), "더미 폴더 밑의 파일을 올렸다");
+    assert.equal(up.remaining, 3001, "남은 수는 더미를 뺀 새 문서 3,201 − 200");
+    ok("겹친 더미 폴더(부모 2,000 · 자식 2,100) → 둘 다 빼고 수를 한 번씩만 셈 · 그 밑 원장 문서는 안 지움");
+  }
+
+  // ── 상한 안쪽이면 파일이 1,000개가 넘는 폴더도 빼지 않는다(종전과 같다) ──
+  {
+    reset();
+    const dir = await mkProj("big-but-under-cap", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "문서.md": "x" });
+    await fill(path.join(dir, "shots"), 1200, (i) => `s${i}.png`);
+    await runHook(dir);
+    assert.equal(puts.length, 200, "한 턴 상한(200)만큼 올린다");
+    const up = upOf(dir);
+    assert.deepEqual(up.bulk, [], "상한(5,000) 안쪽인데 폴더를 뺐다");
+    assert.equal(up.remaining, 1001, "나머지는 다음 턴으로");
+    ok("전체가 상한 안쪽이면 1,200개짜리 폴더도 그대로 올림(더미로 보지 않는다)");
+  }
+
+  // ════ 답에 적어 준 파일(#5952) — Stop 판에서, 마지막 답에 적힌 이 프로젝트 폴더의 파일은 서버에 올라가 있어야 한다 ════
+  //  원칙: ① 그 경로 하나를 서버에 직접 물어(HEAD) **없을 때만** 올린다 — 잘린 목록에 안 보이는 남의 최신본을 덮지 않는다.
+  //        ② 끝내 못 올린 것은 턴을 한 번 붙잡아(decision:block) AI 가 사람에게 사실대로 말하게 한다.
+  //        ③ 답이 없거나 Stop 판이 아니면 종전과 한 글자도 다르지 않다.
+
+  // ── 🔴 서버 목록이 잘렸을 때: 진짜 새 파일은 올리고, 목록에 안 보이는 서버 문서는 **덮지 않는다** ──
+  //  «서버에 있다» 로 끝내면 안 된다 — 서버의 판이 지금 내용과 다르면 사람은 그 경로에서 옛 판(남의 판)을 연다. 그래서 알린다.
+  {
+    reset();
+    TRUNCATED = true;
+    const lastPull = Date.now();
+    HIDDEN = { "남의최신본.md": { body: "남이 올린 최신본", mtime: lastPull + 5000 } };
+    const dir = await mkProj("answer-truncated-manifest", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull },
+      { "새결과물.html": "<p>새</p>", "남의최신본.md": "내 옛 로컬본", "안적은문서.md": "답에 없는 새 문서" });
+    // 경로 뒤에 조사가 붙어 오고(`.html이고`) 줄번호가 붙어 온다(`.md:12`) — 어디서 끝나는지는 로컬에 있는 파일로 정한다.
+    const out = await runHook(dir, null, stopWith(`결과물은 ${dir}/새결과물.html이고, 참고한 곳은 **${dir}/남의최신본.md:12** 입니다.`));
+    assert.deepEqual(puts.map((x) => x.path), ["새결과물.html"], `답에 적힌 진짜 새 파일만 올라가야 한다 — 실제: ${JSON.stringify(puts.map((x) => x.path))}`);
+    assert.deepEqual([...heads].sort(), ["남의최신본.md", "새결과물.html"].sort(), "답에 적힌 두 경로만 직접 물어야 한다(답에 없는 문서는 묻지 않는다)");
+    assert.equal(HIDDEN["남의최신본.md"].body, "남이 올린 최신본", "🔴 목록에 안 보이던 남의 최신본을 옛 로컬본으로 덮었다");
+    const b = blockOf(out);
+    assert.ok(String(b?.reason).includes(path.join(dir, "남의최신본.md")), `🔴 서버에 다른 판이 있는데 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.ok(!String(b?.reason).includes("새결과물.html"), "방금 올라간 파일까지 붙잡았다");
+    assert.match(String(b?.reason), /남의 작업일 수 있음/, "목록이 온전했을 때와 같은 까닭(남도 고침)을 말해야 한다");
+    assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["남의최신본.md"]);
+    assert.equal(upOf(dir).held, 1, "보류로 남는 것은 답에 없는 새 문서 하나다(직접 물어 상태를 안 것은 보류가 아니다)");
+    ok("🔴 서버 목록 truncated + 답에 적힌 파일 → HEAD 404 는 올림 · HEAD 200 에 다른 판(남도 고침)이면 안 덮고 붙잡아 알림");
+  }
+
+  // ── 목록이 잘렸어도 그 경로의 서버 상태를 직접 물으면 목록이 온전했을 때와 **같은 결론**이 난다 ──
+  {
+    reset();
+    TRUNCATED = true;
+    const lastPull = Date.now();
+    const OLD = "받은 그대로의 옛 본문";
+    const dir = await mkProj("answer-truncated-same-judgement", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull },
+      { "같은판.md": "서버와 같은 본문", "받은문서.md": OLD }, { "받은문서.md": { mtime: lastPull - 9000, size: Buffer.byteLength(OLD) } });
+    const base = ledgerOf(dir)["받은문서.md"];
+    HIDDEN = {
+      "같은판.md": { body: "서버와 같은 본문", mtime: Date.now() + 5000 },   // 같은 크기 · 서버가 더 새것 → 할 일 없음
+      "받은문서.md": { body: OLD, mtime: base.mtime },                       // 서버는 우리가 받은 그대로(원장 기준선)
+    };
+    await fsp.writeFile(path.join(dir, "받은문서.md"), "받은 뒤 로컬에서 고친 본문(더 김)");   // 로컬만 바뀜
+    const out = await runHook(dir, null, stopWith(`같은 판: ${dir}/같은판.md\n고친 문서: ${dir}/받은문서.md`));
+    assert.deepEqual(puts.map((x) => x.path), ["받은문서.md"], `로컬만 바뀐 문서 하나만 올라가야 한다 — 실제: ${JSON.stringify(puts.map((x) => x.path))}`);
+    assert.deepEqual([...heads].sort(), ["같은판.md", "받은문서.md"].sort());
+    assert.equal(blockOf(out), null, `같은 판 · 방금 올린 수정분 — 붙잡을 일이 없다: ${out}`);
+    assert.equal(upOf(dir).held, 0);
+    ok("목록 truncated + 답에 적힌 파일 → HEAD 로 얻은 상태로 판정: 같은 판은 그대로 · 로컬만 바뀐 것은 올림");
+  }
+
+  // ── 🔴 직접 물어도 모르면(서버 오류 · 옛 게이트웨이) 조용히 넘어가지 않는다 — 올리지 않고 «확인하지 못했다» 고 알린다 ──
+  {
+    reset();
+    TRUNCATED = true; HEAD_FAIL = 500;
+    const dir = await mkProj("answer-head-unknown", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "새결과물.html": "<p>새</p>" });
+    const say = stopWith(`결과물: ${dir}/새결과물.html`);
+    const out = await runHook(dir, null, say);
+    assert.equal(puts.length, 0, "🔴 서버에 있는지 모르는데 올렸다(목록이 잘린 상태 — 남의 최신본일 수 있다)");
+    assert.match(blockOf(out)?.reason || "", /확인하지 못함/, `모른다는 사실을 알려야 한다 — stdout: ${JSON.stringify(out)}`);
+    // 옛 게이트웨이 — 200 인데 크기 · 시각이 없다. 어느 판인지 모른다.
+    puts = []; heads = []; HEAD_FAIL = 0; HEAD_BARE = true;
+    HIDDEN = { "새결과물.html": { body: "서버의 어느 판", mtime: Date.now() } };
+    const out2 = await runHook(dir, null, say);
+    assert.equal(puts.length, 0, "🔴 서버의 판을 모르는데 덮었다");
+    assert.match(blockOf(out2)?.reason || "", /같은지 확인하지 못함/);
+    ok("🔴 목록 truncated + HEAD 가 5xx 이거나 크기 · 시각 없는 200 → 올리지 않고 붙잡아 «확인하지 못함» 을 알림");
+  }
+
+  // ── 🔴 마지막 답이 없거나 Stop 판이 아니면 종전과 같다 ──
+  {
+    reset();
+    TRUNCATED = true;
+    const dir = await mkProj("answer-absent", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "새결과물.html": "<p>새</p>" });
+    const mention = `${dir}/새결과물.html`;
+    const outs = [
+      await runHook(dir),                                                                    // 답을 모르는 하네스(구판)
+      await runHook(dir, null, { hook_event_name: "Stop" }),                                 // Stop 인데 답 없음
+      await runHook(dir, null, { hook_event_name: "Stop", last_assistant_message: "   " }),  // 빈 답
+      await runHook(dir, null, { hook_event_name: "UserPromptSubmit", last_assistant_message: mention }),   // 다른 판 — stdout 이 맥락으로 실린다
+      await runHook(dir, null, { hook_event_name: "PostToolUse", last_assistant_message: mention }),
+      await runHook(dir, null, { hook_event_name: "SessionStart", last_assistant_message: mention }),
+    ];
+    assert.equal(puts.length, 0, "답이 없거나 Stop 판이 아닌데 보류한 새 파일을 올렸다");
+    assert.equal(heads.length, 0, "답이 없거나 Stop 판이 아닌데 파일을 직접 물었다");
+    assert.deepEqual(outs.map((o) => o.trim()), ["", "", "", "", "", ""], "🔴 stdout 에 무언가를 썼다 — Stop 이 아닌 판의 stdout 은 맥락으로 실린다");
+    ok("🔴 마지막 답 없음 · Stop 이 아닌 판 → 종전과 같음(올리지 않고 묻지 않고 출력 없음)");
+  }
+
+  // ── 🔴 답에 적힌 파일이 끝내 서버에 없으면 턴을 한 번 붙잡는다 — 25MiB 초과 ──
+  {
+    reset();
+    const dir = await mkProj("answer-too-big", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "작은문서.md": "x" });
+    const big = path.join(dir, "소개 영상.mp4");
+    await fsp.writeFile(big, "");
+    await fsp.truncate(big, 25 * 1024 * 1024 + 1);   // 내용 없이 크기만(읽지 않는다 — 상한을 넘으면 올리지 않는다)
+    const out = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
+    const b = blockOf(out);
+    assert.ok(b, `서버에 없는 파일을 답에 적었는데 붙잡지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.ok(String(b?.reason).includes(big), `이유 글에 그 경로가 없다: ${b?.reason}`);
+    assert.match(String(b?.reason), /25MiB/, "왜 서버에 없는지(크기 상한)를 말해야 한다");
+    assert.match(String(b?.reason), /누르면 열리지 않/, "사람이 눌러도 안 열린다는 사실을 말해야 한다");
+    assert.deepEqual(puts.map((x) => x.path), ["작은문서.md"], "큰 파일은 올리지 않는다(다른 문서는 그대로 올린다)");
+    assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["소개 영상.mp4"], "기록(sync-up.json)에도 남아야 한다");
+    // 이미 한 번 이어 간 턴이면 다시 붙잡지 않는다(끝없이 붙잡아 토큰을 태우지 않는다). 기록은 그대로 남긴다.
+    const out2 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`, { stop_hook_active: true }));
+    assert.equal(out2.trim(), "", "🔴 stop_hook_active 인데 또 붙잡았다");
+    assert.equal(upOf(dir).unopenable?.length, 1, "붙잡지 않아도 기록은 남는다");
+    // 답을 판정하지 않는 판(PostToolUse)이 기록을 덮어도 **아직 서버에 없는 것은 이어 적는다** — 지우면 `lively status` 가 깨끗해 보인다.
+    await fsp.writeFile(path.join(dir, "다음문서.md"), "다음 턴에 만든 문서");
+    const out3 = await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    assert.ok(puts.some((x) => x.path === "다음문서.md"), "PostToolUse 판이 새 문서를 올리지 않았다(이 단언의 전제)");
+    assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["소개 영상.mp4"], "🔴 PostToolUse 판이 «서버에 없는 파일» 기록을 지웠다");
+    assert.equal(out3.trim(), "", "PostToolUse 판은 stdout 에 쓰지 않는다");
+    // 풀리면(파일이 없어지면) 기록에서도 빠진다.
+    await fsp.rm(big);
+    await fsp.writeFile(path.join(dir, "그다음문서.md"), "또 만든 문서");
+    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    assert.deepEqual(upOf(dir).unopenable, [], "로컬에서 없어진 파일이 기록에 남았다");
+    ok("🔴 답에 적힌 파일이 25MiB 초과 → decision:block(경로 · 까닭) + 기록 · stop_hook_active 면 안 붙잡음 · 다른 판이 기록을 지우지 않음");
+  }
+
+  // ── 🔴 25MiB 를 넘는 파일의 **옛 판**이 서버에 있어도 알린다 — 사람은 그 경로에서 옛 판을 연다 ──
+  {
+    reset();
+    const lastPull = Date.now();
+    SERVER = { "소개 영상.mp4": { body: "옛 영상", mtime: lastPull - 9000 } };
+    const dir = await mkProj("answer-too-big-stale", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await fsp.writeFile(big, "");
+    await fsp.truncate(big, 25 * 1024 * 1024 + 1);
+    const out = await runHook(dir, null, stopWith(`다시 만든 영상: ${big}`));
+    assert.equal(puts.length, 0);
+    assert.match(blockOf(out)?.reason || "", /25MiB/, `서버에 옛 판이 있는데 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.match(blockOf(out)?.reason || "", /서버에는 다른 판/);
+    ok("🔴 답에 적힌 25MiB 초과 파일의 옛 판이 서버에 있음 → 붙잡아 알림(다른 판이 열린다)");
+  }
+
+  // ── 🔴 답에 적혔어도 «중앙에서 지운 문서» 는 되살리지 않는다 ──
+  //  받아둔 그대로(기준선과 같은) 로컬 파일이 서버에 없다 = 남이 중앙에서 지웠다. 답에 적혔다고 올리면 남의 삭제를 되돌린다.
+  {
+    reset();
+    const lastPull = Date.now();
+    const BODY = "받아둔 그대로";
+    const held = { "지워진문서.md": { mtime: lastPull - 9000, size: Buffer.byteLength(BODY) } };
+    const dir = await mkProj("answer-central-deleted", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, { "지워진문서.md": BODY }, held);
+    const say = stopWith(`참고: ${dir}/지워진문서.md`);
+    const out = await runHook(dir, null, say);
+    assert.equal(puts.length, 0, "🔴 중앙에서 지운 문서를 답에 적혔다는 이유로 되살렸다");
+    assert.match(blockOf(out)?.reason || "", /서버에서 사라짐/, "서버에 없는 까닭을 말해야 한다");
+    // 서버 목록이 잘린 상태(판정 보류)에서도 같다 — 직접 물어 없음을 확인한 뒤에도 올리지 않는다.
+    puts = []; heads = []; TRUNCATED = true;
+    const out2 = await runHook(dir, null, say);
+    assert.equal(puts.length, 0, "🔴 (목록 truncated) 중앙에서 지운 문서를 되살렸다");
+    assert.deepEqual(heads, ["지워진문서.md"], "목록이 잘렸으면 정말 없는지 직접 물어야 한다");
+    assert.match(blockOf(out2)?.reason || "", /서버에서 사라짐/);
+    ok("🔴 답에 적힌 «중앙에서 지운 문서»(기준선 그대로) → 되살리지 않고 붙잡아 알림(목록 truncated 여도 같음)");
+  }
+
+  // ── 🔴 답에 적힌 파일이 «남이 고친 문서» 와 충돌이면 덮지 않고 알린다 — 사람은 그 경로에서 **다른 판**을 열게 된다 ──
+  {
+    reset();
+    const lastPull = Date.now();
+    SERVER = { "시안.html": { body: "남이 고친 서버본", mtime: lastPull + 5000 } };
+    const dir = await mkProj("answer-conflict", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, { "시안.html": "내가 방금 고친 로컬본(길이 다름)" });
+    const out = await runHook(dir, null, stopWith(`고친 시안: ${dir}/시안.html`));
+    assert.equal(puts.length, 0, "🔴 답에 적혔다는 이유로 남이 고친 서버본을 덮었다");
+    assert.equal(SERVER["시안.html"].body, "남이 고친 서버본");
+    assert.match(blockOf(out)?.reason || "", /남의 작업일 수 있음/, "충돌이라 올리지 못했다는 까닭을 말해야 한다");
+    assert.match(blockOf(out)?.reason || "", /다른 판이 열립니다/, "사람이 다른 판을 보게 된다는 사실을 말해야 한다");
+    ok("🔴 답에 적힌 파일이 충돌(서버도 바뀜) → 덮지 않고 붙잡아 알림");
+  }
+
+  // ── 더미 폴더 밑이라 훑지 않는 파일도, 답에 적혔고 로컬에서 고쳤으면 그 수정분을 올린다(서버본이 받은 그대로일 때) ──
+  {
+    reset();
+    const lastPull = Date.now();
+    SERVER = { "frames/표지.png": { body: "옛 그림", mtime: lastPull - 9000 } };
+    const dir = await mkProj("answer-bulk-modified", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, { "frames/표지.png": "다시 그린 그림(더 김)" });
+    await fill(path.join(dir, "frames"), 5001, (i) => `f${i}.png`);
+    await runHook(dir, null, stopWith(`표지를 다시 그렸습니다: ${dir}/frames/표지.png`));
+    assert.deepEqual(puts.map((x) => x.path), ["frames/표지.png"], `답에 적힌 수정분 하나만 올라가야 한다 — 실제 ${puts.length}건`);
+    assert.equal(SERVER["frames/표지.png"].body, "다시 그린 그림(더 김)");
+    ok("더미 폴더 밑 + 답에 적힌 로컬 수정분 → 같은 판정(서버본이 기준선 이전)으로 올림");
+  }
+
+  // ── 🔴 코드(git 서브트리) · 숨김 · 서버 생성물 · 없는 파일은 답에 적혀도 건드리지 않는다 ──
+  {
+    reset();
+    TRUNCATED = true;
+    const dir = await mkProj("answer-not-docs", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "AGENTS.md": "내 로컬 digest" });
+    await fsp.mkdir(path.join(dir, "repoA", ".git"), { recursive: true });
+    await fsp.mkdir(path.join(dir, "repoA", "src"), { recursive: true });
+    await fsp.writeFile(path.join(dir, "repoA", "src", "code.ts"), "코드");
+    await fsp.writeFile(path.join(dir, ".env"), "SECRET=1");
+    // 폴더 밖을 가리키는 링크(파일 · 폴더) — 따라가면 프로젝트 밖의 파일이 올라간다.
+    await fsp.mkdir(path.join(root, "answer-not-docs-outside"), { recursive: true });
+    await fsp.writeFile(path.join(root, "answer-not-docs-outside", "밖문서.md"), "프로젝트 밖");
+    let links = "";
+    try {
+      await fsp.symlink(path.join(root, "answer-not-docs-outside", "밖문서.md"), path.join(dir, "링크문서.md"));
+      await fsp.symlink(path.join(root, "answer-not-docs-outside"), path.join(dir, "링크폴더"));
+      links = ` 링크 ${dir}/링크문서.md, ${dir}/링크폴더/밖문서.md 도 있습니다.`;
+    } catch { /* 링크를 만들 권한이 없는 환경(일부 Windows) — 링크 부분만 뺀다 */ }
+    // `agents.md` — 대소문자를 가리지 않는 파일시스템(macOS 기본)에서는 이 철자로도 AGENTS.md 가 잡힌다(서버 생성물이라 올리면 안 된다).
+    const out = await runHook(dir, null, stopWith(
+      `고친 곳은 ${dir}/repoA/src/code.ts:12 이고, 설정은 ${dir}/.env, 규칙은 ${dir}/AGENTS.md(${dir}/agents.md), 아직 없는 파일은 ${dir}/없는파일.md 입니다. 바깥 경로 ${dir}/../밖.md 도 있습니다.${links}`));
+    assert.equal(puts.length, 0, `🔴 올리면 안 되는 것을 올렸다: ${JSON.stringify(puts.map((x) => x.path))}`);
+    assert.equal(heads.length, 0, "대상이 아닌 경로를 서버에 물었다");
+    assert.equal(out.trim(), "", "대상이 아닌 경로 때문에 턴을 붙잡았다");
+    ok("🔴 답에 적힌 코드 · 숨김(.env) · AGENTS.md(철자가 달라도) · 없는 파일 · 폴더 밖 경로 · 링크 → 올리지도 묻지도 붙잡지도 않음");
+  }
+
+  // ── 답에 적힌 철자가 디스크의 이름과 대소문자만 다르면 **디스크의 이름**으로 올린다(대소문자를 가리지 않는 파일시스템) ──
+  //  적힌 철자를 그대로 키로 쓰면 같은 파일이 다른 이름으로 한 벌 더 올라가고 원장 · 서버 목록 대조가 빗나간다.
+  {
+    reset();
+    TRUNCATED = true;
+    const dir = await mkProj("answer-case", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "Report.md": "보고서" });
+    const insensitive = fs.existsSync(path.join(dir, "REPORT.MD"));   // 이 파일시스템이 대소문자를 가리지 않나
+    await runHook(dir, null, stopWith(`보고서: ${dir}/report.md`));
+    const want = insensitive ? ["Report.md"] : [];                     // 가리는 파일시스템이면 `report.md` 는 없는 파일이다
+    assert.deepEqual(puts.map((x) => x.path), want, `실제: ${JSON.stringify(puts.map((x) => x.path))}`);
+    assert.deepEqual(heads, want, "서버에 묻는 경로도 디스크의 이름이어야 한다");
+    ok(`답에 적힌 철자가 대소문자만 다름 → 디스크의 이름으로 묻고 올림(이 파일시스템: ${insensitive ? "가리지 않음" : "가림 — 없는 파일로 봄"})`);
+  }
+
+  // ── 라이블리가 만든 폴더(`…/project/<번호>`)면 터미널이 여는 꼴 그대로 — 앞자리가 달라도 · 상대 경로여도 같은 파일이다 ──
+  {
+    reset();
+    TRUNCATED = true;
+    const dir = await mkProj(`slot/project/${PROJECT_ID}`, { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() },
+      { "보고서.html": "<p>보고</p>", "sub/표.csv": "a,b" });
+    await runHook(dir, null, stopWith([
+      `- /work/shared/project/${PROJECT_ID}/보고서.html`,            // 매니지드 꼴의 앞자리
+      `- project/${PROJECT_ID}/sub/표.csv (표)`,                      // 상대 경로
+      `- ~/workspace/project/${PROJECT_ID + 1}/보고서.html`,          // 다른 프로젝트 — 이 폴더의 파일이 아니다
+    ].join("\n")));
+    assert.deepEqual(puts.map((x) => x.path).sort(), ["sub/표.csv", "보고서.html"].sort(), `실제: ${JSON.stringify(puts.map((x) => x.path))}`);
+    ok("`project/<번호>/` 꼴(앞자리 다름 · 상대 경로) → 이 폴더의 파일로 읽음 · 다른 프로젝트 번호는 무시");
+  }
+
+  // ── 답에 적힌 파일은 한 턴 상한(200)에 밀리지 않게 먼저 올린다 ──
+  {
+    reset();
+    const dir = await mkProj("answer-first", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "zz/최종.html": "<p>최종</p>" });
+    await fill(dir, 230);   // 맨 위 폴더에 새 문서 230개 — 훑는 순서로는 zz/ 보다 앞이다
+    const out = await runHook(dir, null, stopWith(`${dir}/zz/최종.html`));
+    assert.equal(puts.length, 200, "한 턴 상한은 그대로다");
+    assert.equal(puts[0]?.path, "zz/최종.html", `답에 적힌 파일을 먼저 올려야 한다 — 첫 업로드: ${puts[0]?.path}`);
+    assert.equal(blockOf(out), null);
+    assert.equal(upOf(dir).remaining, 31);
+    ok("새 문서 231개 + 답에 적힌 파일 → 그 파일을 먼저 올림(상한 200 · 나머지 31개는 다음 턴)");
   }
 
   // ── 🔴 git 서브트리 밑의 원장 경로는 '없음'이 아니라 '안 봄' → 안 지운다 ──

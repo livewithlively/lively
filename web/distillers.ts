@@ -28,12 +28,21 @@ import { icon as lineIcon } from './v2/icons.js';
 import { confirmDialog, skeleton } from './ui-primitives.js';
 import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
 import { isWholeDistillJob } from './lib/stage-job-pick.js';
+import { confirmDistillRun } from './distill-run-check.js';   // #5235 기본 기준으로 함께 나갈 자료를 누르기 전에
 import { runConfig } from './context-run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
 import { LIV_CARD, LIV_ROW, livMark, livSum, madeBy } from './liv-mark.js';   // #4135 «리브가 세팅한 것» 공통 표시
 import { countLiv } from './lib/liv-mark.js';
+import { laneJobNote } from './lib/lane-job-note.js';   // #5235 레인을 돌릴 자동 실행이 생겼는지 · 없는지
 import { fillLaneEditor, fillLaneRetired, renderFillJob } from './distill-fill.js';    // #4194 카테고리 붙이기(옛 「분류기」) — #4135 부터 따로 절을 두지 않고 같은 목록의 카드다
 import { type RunsByMachine, distillerToday, fetchRecentRuns, machineRuns, machineSum, recentLine } from './context-machine-runs.js';   // #4135 카드 안의 최근 실행
 import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
+
+//  저장 알림 — 레인을 돌릴 자동 실행이 새로 생겼거나 없으면 함께 말한다(#5235). 길어서 평소보다 오래 띄운다.
+function savedToast(res: any, done: string): void {
+  const note = laneJobNote(res?.job_plan);
+  if (!note) { toast(done); return; }
+  toast(`${done}. ${note.text}`, note.warn, 9000);
+}
 
 const PAGE_TYPES = ['', 'decision', 'concept', 'how-to', 'reference', 'research', 'entity'];
 const KINDS = ['slack', 'email', 'discord', 'transcript', 'minutes', 'notion_doc', 'clickup_doc', 'drive_file', 'local_file', 'other'];
@@ -73,7 +82,7 @@ export async function distillersPanel(detail, data) {
   busy(detail, el('div', { class: 'card' }, skeleton('증류기 불러오는 중')));
 
   let res; let catRes: any = null; let runs: RunsByMachine = new Map();
-  try { [res, catRes, runs] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories').catch(() => null), fetchRecentRuns()]); }
+  try { [res, catRes, runs] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns()]); }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
@@ -161,7 +170,7 @@ function categoryNames(catRes: any): (key: string | null | undefined) => string 
 }
 
 /** 리브가 만든 증류기인가 — 온보딩이 카테고리마다 세운 레인(`liv-` 접두)과 제품이 준비해 두는 프리셋 셋. */
-const PRESET_DISTILLERS = new Set(['local-files', 'figma-comments', 'issue-threads']);
+const PRESET_DISTILLERS = new Set(['local-files', 'figma-comments', 'issue-threads', 'zotero-papers']);
 function isLivMadeDistiller(d): boolean {
   return String(d.key || '').startsWith('liv-') || PRESET_DISTILLERS.has(String(d.key || ''));
 }
@@ -170,11 +179,11 @@ function isLivMadeDistiller(d): boolean {
 const KIND_LABEL: Record<string, string> = {
   slack: '슬랙', discord: '디스코드', email: '메일', transcript: '회의 전사록', minutes: '회의록', notion_doc: '노션 문서',
   clickup_doc: '클릭업 문서', drive_file: '드라이브 파일', local_file: '올린 파일', figma_comment: '피그마 코멘트',
-  github_issue: '깃허브 이슈', gitlab_issue: '깃랩 이슈', linear_issue: '리니어 이슈', other: '그 밖',
+  github_issue: '깃허브 이슈', gitlab_issue: '깃랩 이슈', linear_issue: '리니어 이슈', zotero_item: 'Zotero 논문', other: '그 밖',
 };
 const KIND_SVC: Record<string, string> = {
   slack: 'slack', notion_doc: 'notion', clickup_doc: 'clickup', drive_file: 'google-drive', figma_comment: 'figma',
-  github_issue: 'github', gitlab_issue: 'gitlab', linear_issue: 'linear', email: 'google-gmail',
+  github_issue: 'github', gitlab_issue: 'gitlab', linear_issue: 'linear', email: 'google-gmail', zotero_item: 'zotero',
 };
 export function kindFace(kind: string, cls = ''): HTMLElement {
   const svc = KIND_SVC[kind];
@@ -198,18 +207,26 @@ function faceStack(d): HTMLElement {
   return wrap;
 }
 
-// ── 현황 띠 — 숫자 셋. 어느 증류기도 안 읽는 자료가 있으면 그 칸이 경고색이 된다. ──
+// ── 현황 띠 — 숫자 셋. 맡은 증류기가 없는 자료가 있으면 그 칸이 경고색이 된다. ──
+//  (#5235) 종전 문구는 «어느 증류기도 읽지 않는다 · 이대로 두면 지식이 되지 않는다» 였는데 #1631 뒤로 사실이 아니다 — 자동 실행이 돌면
+//   기본 기준으로 나간다. 화면이 반대로 말해서, 증류기 하나를 시범으로 돌린 사람이 이 자료가 함께 나가는 것을 예상할 수 없었다.
 function statsStrip(cov, onN: number, total: number) {
   const tile = (n: string, l: string, k = '') => el('div', { class: 'dsl-stat' + (k ? ' ' + k : '') },
     el('b', { class: 'dsl-stat-n num', text: n }), el('span', { class: 'dsl-stat-l', text: l }));
+  const unread = (cov.distillers || []).reduce((n: number, d: { backlog?: number }) => n + (d.backlog || 0), 0) + (cov.uncovered || 0);
+  const passed = Math.max(0, (cov.total_undistilled || 0) - unread);
   const strip = el('div', { class: 'dsl-stats' },
     tile(onN + ' / ' + total, '켜진 증류기'),
-    tile((cov.total_undistilled || 0).toLocaleString() + '건', '아직 읽지 않은 자료'),
-    tile((cov.uncovered || 0).toLocaleString() + '건', '어느 증류기도 읽지 않는 자료', cov.uncovered > 0 ? 'is-warn' : 'is-ok'));
+    //  #5159(원준 2026-10-31: "4,686건 아직 읽지 않은 자료 왜 이렇게 많지?") — total_undistilled 는 «지식에 안 이어진 자료» 전부라
+    //   증류기가 이미 읽고 «지식감 아님» 으로 넘긴 것(올린 사진 · 코드 · 로그 파일이 대부분)까지 센다. 실제 남은 일은 레인 잔량 + 사각지대다.
+    //   둘을 갈라 보인다 — 읽을 것과 읽고 넘긴 것이 한 숫자면 «증류가 밀렸다» 로 읽힌다.
+    tile(unread.toLocaleString() + '건', '아직 읽지 않은 자료', unread > 0 ? '' : 'is-ok'),
+    tile(passed.toLocaleString() + '건', '읽었지만 지식으로 안 만든 자료'),
+    tile((cov.uncovered || 0).toLocaleString() + '건', '맡은 증류기가 없는 자료', cov.uncovered > 0 ? 'is-warn' : 'is-ok'));
   if (cov.uncovered > 0 && onN > 0 && (cov.uncovered_channels || []).length) {
     const issue = el('div', { class: 'cxc-issue cxc-issue-block' },
-      el('b', { text: '이 채널들은 어느 증류기도 읽지 않습니다' }),
-      el('span', { text: ' — 이대로 두면 지식이 되지 않습니다. 어느 증류기의 「읽을 채널」에 넣거나, 안전망 증류기를 켜세요.' }),
+      el('b', { text: '이 채널들은 맡은 증류기가 없습니다' }),
+      el('span', { text: ' — 자동 실행이 돌 때마다 증류기의 기준이 아니라 기본 기준으로 지식이 됩니다. 기준을 정하려면 어느 증류기의 「읽을 채널」에 넣거나, 안전망 증류기를 켜세요.' }),
       el('div', { class: 'cxc-chips' }, ...cov.uncovered_channels.map((c) => el('span', { class: 'pill', text: (c.channel || '(채널 없음)') + ' · ' + c.n.toLocaleString() }))));
     return el('div', {}, strip, issue);
   }
@@ -247,7 +264,7 @@ function distillerCard(d, st, catName, rerender, runs: import('./context-runs.js
   sw.checked = !!d.enabled;
   sw.addEventListener('change', async () => {
     const next = sw.checked; sw.disabled = true;
-    try { await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ ...settable(d), enabled: next }) }); toast(next ? '켰습니다' : '껐습니다'); rerender(); }
+    try { savedToast(await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ ...settable(d), enabled: next }) }), next ? '켰습니다' : '껐습니다'); rerender(); }
     catch (e) { toast(e.message, true); sw.checked = !next; sw.disabled = false; }
   });
   acts.append(sw, el('a', { class: 'btn btn-ghost btn-sm', href: pageHref(d.key), text: '설정' }));
@@ -266,6 +283,8 @@ function distillerCard(d, st, catName, rerender, runs: import('./context-runs.js
   else readChips.append(el('span', { class: 'dsl-chip is-all', text: '모든 채널' }));
   if (exc.length) readChips.append(el('span', { class: 'dsl-chip is-ex', title: exc.join(', '), text: '빼는 채널 ' + exc.length }));
   if (d.exclude_bots) readChips.append(el('span', { class: 'dsl-chip is-ex', text: '봇 제외' }));
+  if (d.match_visibility === 'open') readChips.append(el('span', { class: 'dsl-chip', text: '열린 자료만' }));
+  if (d.match_visibility === 'members') readChips.append(el('span', { class: 'dsl-chip', text: '볼 수 있는 사람이 정해진 자료만' }));
   const backlog = Number(st.backlog || 0);
   const readFoot = el('span', {}, el('b', { class: 'num', text: backlog.toLocaleString() + '건' }), el('span', { text: d.enabled ? ' 아직 읽지 않음' : ' 켜면 읽음' }));
 
@@ -367,7 +386,7 @@ function distillerRowCompact(d, st, catName, rerender) {
   const sw = el('input', { type: 'checkbox', class: 'cxc-sw', role: 'switch', 'aria-label': `${d.label || d.key} 켜기` }) as HTMLInputElement;
   sw.addEventListener('change', async () => {
     sw.disabled = true;
-    try { await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ ...settable(d), enabled: true }) }); toast('켰습니다'); rerender(); }
+    try { savedToast(await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ ...settable(d), enabled: true }) }), '켰습니다'); rerender(); }
     catch (e) { toast(e.message, true); sw.checked = false; sw.disabled = false; }
   });
   acts.append(sw, el('a', { class: 'btn btn-ghost btn-sm', href: pageHref(d.key), text: '설정' }));
@@ -406,7 +425,7 @@ function settable(d) {
     match_kinds: d.match_kinds, match_system: d.match_system,
     include_channels: d.include_channels, exclude_channels: d.exclude_channels,
     include_authors: d.include_authors, exclude_authors: d.exclude_authors,
-    exclude_bots: d.exclude_bots, min_chars: d.min_chars, lookback_days: d.lookback_days,
+    exclude_bots: d.exclude_bots, min_chars: d.min_chars, lookback_days: d.lookback_days, match_visibility: d.match_visibility ?? null,
     criteria_md: d.criteria_md, format_md: d.format_md, target_category: d.target_category,
     default_type: d.default_type, name_prefix: d.name_prefix, thread_aware: d.thread_aware,
     prefilter_level: d.prefilter_level, prefilter_rules: d.prefilter_rules,
@@ -511,6 +530,12 @@ function editorPage(d, isNew: boolean): HTMLElement {
   const botChk = el('input', { type: 'checkbox', ...(v('exclude_bots', true) ? { checked: true } : {}) });
   const minIn = el('input', { type: 'number', class: 'dst-in dst-in-sm', value: String(v('min_chars', 0)), min: '0' });
   const lookIn = el('input', { type: 'number', class: 'dst-in dst-in-sm', value: d && d.lookback_days ? String(d.lookback_days) : '', placeholder: '비우면 과거 전체' });
+  //  (#5999) 자료의 공개범위로 거른다 — 잠긴 자료(개인 메일함 · 좁힌 저장소)를 그 자료를 볼 수 있는 실행 계정의 증류기로 따로 읽게 할 때 쓴다.
+  const visSel = el('select', { class: 'dst-in dst-in-sm' }) as HTMLSelectElement;
+  visSel.append(el('option', { value: '', text: '가리지 않음 — 실행 계정이 볼 수 있는 자료 전부' }));
+  visSel.append(el('option', { value: 'open', text: '모두에게 열린 자료만' }));
+  visSel.append(el('option', { value: 'members', text: '볼 수 있는 사람이 정해진 자료만' }));
+  visSel.value = d && (d.match_visibility === 'open' || d.match_visibility === 'members') ? d.match_visibility : '';
 
   const chPick = el('div', { class: 'dst-chpick' }, el('span', { class: 'admin-hint', text: '채널 목록 불러오는 중…' }));
   void (async () => {
@@ -563,7 +588,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
   if (v('target_category')) { catIn.append(el('option', { value: v('target_category'), text: v('target_category') })); catIn.value = v('target_category'); }
   void (async () => {
     try {
-      const r = await api('/api/ui/categories');
+      const r = await api('/api/ui/categories?light=1');
       const cur = catIn.value;
       const seen = new Set(['']);
       for (const c of ((r && r.categories) || [])) {
@@ -618,6 +643,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
       exclude_bots: (botChk as HTMLInputElement).checked,
       min_chars: Number((minIn as HTMLInputElement).value) || 0,
       lookback_days: (lookIn as HTMLInputElement).value.trim() ? Number((lookIn as HTMLInputElement).value) : null,
+      match_visibility: visSel.value || null,
       prefilter_level: 0,   // 레버 폐기 — rules 가 정본
       prefilter_rules: Object.keys(pr).length ? pr : null,
       criteria_md: critIn.value.trim() || null,
@@ -847,6 +873,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
       row2(
         F('본문 최소 글자 수', '이보다 짧은 자료는 읽지 않습니다. 0이면 제한 없음.', minIn),
         F('기간(일)', '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.', lookIn)),
+      F('자료 공개범위', '공개범위로 읽을 자료를 고릅니다. 어느 쪽이든 실행 계정이 볼 수 있는 자료만 읽습니다 — 특정 사람만 보는 자료를 지식으로 만들려면 그 자료를 볼 수 있는 사람을 실행 계정으로 정한 증류기를 따로 두세요.', visSel),
       F('우선순위', '여러 증류기가 같은 자료를 읽을 수 있을 때 숫자가 큰 증류기가 읽습니다. 자료 하나는 증류기 하나만 읽습니다. 숫자를 낮게 두고 범위를 넓히면 나머지 전부를 받는 「안전망」이 됩니다.', prioIn),
       F('식별자', isNew ? '이 설정 화면의 주소에 쓰이는 영문 이름(a-z0-9._-). 비우면 자동으로 만듭니다.' : '주소에 쓰이는 영문 이름입니다. 만든 뒤에는 바꾸지 않습니다.', keyIn)),
     fold('보내기 전 거르기 — AI 비용을 줄이는 자리',
@@ -904,16 +931,16 @@ function editorPage(d, isNew: boolean): HTMLElement {
     if (body.key === NEW_KEY) { showStep('basic'); toast("'new' 는 주소에서 '새 증류기'를 뜻해 식별자로 쓸 수 없습니다", true); (keyIn as HTMLInputElement).focus(); return; }
     (saveBtn as HTMLButtonElement).disabled = true;
     try {
-      await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify(body) });
+      const res: any = await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify(body) });
       if (isNew) {
         // 만든 즉시 그 증류기의 주소로 — replace 라 뒤로가기가 '/new'(빈 폼)로 되돌아가지 않는다.
         //  해시가 바뀌므로 라우터가 이 페이지를 저장된 값으로 다시 그린다.
         dirtyGuard = null;
-        toast('증류기를 만들었습니다');
+        savedToast(res, '증류기를 만들었습니다');
         location.replace(pageHref(body.key));
         return;
       }
-      toast('저장했습니다');
+      savedToast(res, '저장했습니다');
       titleEl.textContent = body.label || body.key;
       markClean();
     } catch (e) { toast('실패 — ' + e.message, true); }
@@ -1011,6 +1038,7 @@ async function runJobCard(rerender) {
     //  #4052 후속 — 켜진 레인 전부를 접수하는 전체 잡을 대표로 보인다. 처음 설정이 심은 local-files 전용 잡(10분)이
     //   목록 앞에 오면 카드가 그 주기로 말하고, 끌 때 그 잡만 꺼져 나머지 레인은 계속 돌았다.
     prefer: isWholeDistillJob,
+    beforeRun: (job) => confirmDistillRun(String(job.id)),
     // 분류와 같은 이유 — 구 세션주입판(distill_sources)은 params.session 이 있어야 돈다.
     unrunnable: (j) => (j.action === 'distill_sources' && !(j.params && j.params.session))
       ? '지금 등록된 증류 자동 실행은 늘 켜 둔 AI 세션이 있어야 도는 옛 방식인데, 그 세션이 정해져 있지 않습니다 — 이대로 켜면 매번 실패합니다.'

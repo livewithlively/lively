@@ -23,6 +23,7 @@ import { initMemberAuth } from "./schema/member-auth.js";
 import { initOAuthServer } from "./schema/oauth.js";
 import { initCanary } from "./schema/canary.js";
 import { initPromotion } from "./schema/promotion.js";
+import { initTransfer } from "../transfer/store.js";
 import { initNodeSessionMap } from "./schema/node-session-map.js";
 import { initNodeState } from "./schema/node-state.js";
 import { initNodeLinkLog } from "./schema/node-link-log.js";
@@ -30,6 +31,10 @@ import { initSessionConvLog } from "./schema/session-conv.js";
 import { initWorkspaceRegistry } from "./schema/workspace-registry.js";
 import { initAppRegistry } from "./schema/apps.js";
 import { initMemberAiConnector } from "./schema/member-ai-connector.js";
+import { initBridge } from "./schema/bridge.js";
+import { initAppCredential } from "./schema/app-credential.js";
+import { initVault } from "./schema/vault.js";
+import { initSessionAsk } from "./schema/session-ask.js";
 
 export async function initOrgSchema(): Promise<void> {
   await initOrgCore(itemsPool);                    // org_profile·org_member·org_content_audit·mcp_call_log·auth_token
@@ -64,6 +69,11 @@ export async function initOrgSchema(): Promise<void> {
   await initNodeState(itemsPool);                  // #1834: org_node_state(노드 세션 스냅샷의 정본 — 게이트웨이 재배포에도 목록이 남는다) — 맨 끝(신규 조각 규약)
   await initNodeLinkLog(itemsPool);                // #1849: org_node_link_log(노드 연결/해제 이력 — 잠자기 패턴 진단의 근거) — 맨 끝(신규 조각 규약)
   await initSessionConvLog(itemsPool);             // #2233: org_session_conv(한 박스가 살면서 돌린 대화 전부 — 타임라인이 세션 전체를 본다) — 맨 끝(신규 조각 규약)
+  await initTransfer(itemsPool);                   // #5458: org_transfer_identity·batch·origin(워크스페이스 간 옮기기 — 고유 id·가져오기 묶음·가져온 기록) — 맨 끝(신규 조각 규약)
   await initMemberAiConnector(itemsPool);          // #4213 T6: member_ai_connector(+scan) — 구성원 AI 계정(Claude)에 연결된 앱 기록 — 맨 끝(신규 조각 규약)
+  await initBridge(itemsPool);                     // #1782 → 공통 다리: org_slack_bridge(+event·call · transport · config) — 슬랙 소켓 모드 · 웹훅 → 앱 작업 — 맨 끝(신규 조각 규약)
+  await initSessionAsk(itemsPool);                 // #5713: org_session_ask(세션의 AI 가 사람에게 건 요청 — 값 입력 · 고르기 · 파일 올리기) — 맨 끝(신규 조각 규약)
+  await initAppCredential(itemsPool);              // 앱 자격: org_app_credential(+call) — 관리자가 금고 칸을 한 앱의 서버에 빌려준다(정한 호스트로만) · 호출 기록 — 맨 끝(신규 조각 규약)
+  await initVault(itemsPool);                      // #5918 암호 관리: vault_item · vault_device · vault_use — 사이트 로그인 칸 · 값을 받을 기기 · 쓴 기록 — 맨 끝(신규 조각 규약)
   // (org_memory/org_content → knowledge_unit 1회복사 폐기 2026-06-24 — 원본 DROP, 복사 완료·v6 컷오버.)
 }

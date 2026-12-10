@@ -74,3 +74,16 @@ export function shareChangeVerdict(
   if (wantShared && !mine) return { ok: false, status: 400, message: NOT_YOURS_TO_SHARE };
   return { ok: true, shared: wantShared };
 }
+
+/**
+ * 컴퓨터 이름 바꾸기(#5965 설정 «내 컴퓨터») — 사람이 보는 이름만 바꾼다. id 는 그대로라 열린 세션 · 위탁이 끊기지 않는다.
+ *  양끝 공백을 걷고, 제어 문자(줄바꿈 포함)는 공백 하나로, 연속 공백은 하나로. 비면 null(거절), 40자(글자 단위)를 넘으면 null(거절 —
+ *  잘라서 받으면 사람이 친 이름과 다른 이름이 조용히 저장된다).
+ */
+export const NODE_NAME_MAX = 40;
+export function normalizeNodeName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  return [...s].length > NODE_NAME_MAX ? null : s;
+}

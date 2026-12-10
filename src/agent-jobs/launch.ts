@@ -7,13 +7,18 @@
 //  걷기는 tmux kill-session 한 번이다 — 브로커가 그 결과를 «끝났다» 신호로 받아 안이 비면 곧바로 철거한다(신호 +1초, 실측 p50 2.2초).
 //  #4891 홈 없는 작업(앱 서버가 보낸 API 키 에이전트 작업)은 ①의 확보를 «홈 없음» 으로 하고(전용 계정 · 앱 폴더 작업 폴더 · 브로커가 빈 홈을
 //   컨테이너 안에 만든다) ②를 건너뛴다 — 앱 서버 코드가 사람의 홈(자격 · 토큰 · 키트)을 쓰는 작업을 띄우지 못하게.
+//  #5081 공용 시트 작업은 시트 계정의 홈(Claude 로그인)으로 ①을 하되 ②를 건너뛴다 — 그 홈은 구성원 누구의 지시든 닿는 자리라 시트 계정의
+//   라이블리 토큰(키트) · git 자격을 새로 심지 않는다. 작업에는 필요 없다(훅은 끄고 · MCP 는 작업 토큰만 · 작업 폴더는 앱 폴더 — runner.claudeJobArgv).
+//  #1639 앱 서버가 보낸 본인 구독 작업도 그 사람의 홈(Claude 로그인)으로 ①을 하되 ②를 건너뛴다 — 앱 서버 코드가 시킨 일이 그 사람의 토큰 · git 자격을 새로 심지 않게.
 //
-//  ⚠ 셀프호스트(컨테이너 확보 훅 없음)는 이 길이 없다 — 작업 컨테이너는 매니지드 전용이다(자가호스팅 실행은 v2-8).
+//  ⚠ 셀프호스트(컨테이너 확보 훅 없음)는 이 길이 없다 — 그 박스는 박스 위 실행면(launch-host.ts #5082)을 쓴다. 어느 쪽인지는 surface.ts 가 고른다.
 import type { LivelyUser } from "../context.js";
+import { grantsField, effectiveScopes } from "../auth/permissions.js";
 import { logger } from "../log.js";
 import { HOMELESS_OS_USER, JOB_SESSION_ID_RE, homelessJobRefusal, jobSeatMember } from "./plan.js";
 import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_ID_ENV, TMUX_ARG_MAX } from "./runner.js";
 import type { AgentJobRow } from "./store.js";
+import type { JobLaunchOpts } from "./surface.js";
 import type { SessionEnsureRequest } from "../terminal/session-tmux.js";
 
 /**
@@ -27,12 +32,15 @@ export class JobLaunchError extends Error {
 }
 
 /** 띄우기의 확보 단계 — 다시 하면 될 수도 있는 것들(인프라가 잠깐 막힘). 다시 해도 안 될 것(계정·배포)은 여기 없다. */
-export type LaunchStep = "os-user" | "workdir" | "ensure" | "home" | "pane";
+export type LaunchStep = "os-user" | "workdir" | "ensure" | "home" | "memory" | "pane";
 const STEP_FAILURE: Readonly<Record<LaunchStep, string>> = {
   "os-user": "실행 계정의 OS 계정을 준비하지 못했습니다",
   workdir: "작업 폴더를 만들지 못했습니다",
   ensure: "작업 컨테이너를 확보하지 못했습니다",
   home: "실행 계정의 홈을 준비하지 못했습니다",
+  //  #5082 박스 위 실행면 — 작업 메모리 상한을 지금 걸 수 없다: 묻다 끊겼거나(sudo 시간 초과 등) 래퍼가 스왑 값을 모르는 옛 판이다(배포 틈).
+  //   확답으로 못 건다면 일시 실패가 아니다(launch-host).
+  memory: "작업 메모리 상한을 지금 걸 수 없습니다",
   pane: "작업 컨테이너에 판을 띄우지 못했습니다",
 };
 /** (순수) 확보 단계의 실패 → 일시(transient) 띄우기 실패. 분류는 여기 한 자리다(launch.test 가 단계마다 본다). */
@@ -48,12 +56,12 @@ export async function jobContainersAvailable(): Promise<boolean> {
   return tmuxInSessionContainer(tenantSlug());
 }
 
-/** 실행 계정 멤버를 LivelyUser 로 — OS 계정·멤버 홈 준비(git 자격)가 이 신원으로 돈다. 비활성·사람 아님이면 던진다. */
-async function accountUser(memberId: string): Promise<LivelyUser> {
+/** 실행 계정 멤버를 LivelyUser 로 — OS 계정·멤버 홈 준비(git 자격)가 이 신원으로 돈다. 비활성·사람 아님이면 던진다(박스 위 실행면 #5082 도 같은 판정). */
+export async function accountUser(memberId: string): Promise<LivelyUser> {
   const { getMember } = await import("../org/store/members.js");
   const m = await getMember(memberId);
   if (!m || m.state !== "active" || (m.kind && m.kind !== "human")) throw new JobLaunchError(`실행 계정(${memberId})이 활성 사람 구성원이 아닙니다`);
-  return { userId: m.id, email: m.email ?? undefined, scopes: Array.isArray(m.scopes) ? m.scopes : [] } as LivelyUser;
+  return { userId: m.id, email: m.email ?? undefined, scopes: effectiveScopes(m), ...grantsField(m) } as LivelyUser;
 }
 
 /**
@@ -110,7 +118,7 @@ export function redactSecret(msg: string, secret: string): string {
  * 작업 컨테이너를 띄운다 — 확보 → 멤버 홈 준비 → 판. 실패는 JobLaunchError 로 던진다(부르는 쪽이 작업을 실패로 끝내고 걷는다).
  *  ⚠ 판이 뜬 뒤의 일(부트 · 하네스 · 결과)은 판이 콜백으로 알린다 — 여기서 기다리지 않는다.
  */
-export async function launchJobContainer(job: AgentJobRow, bootSecret: string): Promise<{ container: string }> {
+export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o: Partial<JobLaunchOpts> = {}): Promise<{ container: string }> {
   const sid = job.session_id;
   if (!sid) throw new JobLaunchError("세션 id 가 없는 작업입니다");
   //  #4891 — 홈 없는 작업의 조건(API 키 · 앱 작업 · 앱 폴더 작업 폴더)은 부수효과 앞에서 본다. 어기면 다시 해도 안 된다.
@@ -153,12 +161,13 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string): 
     throw stepFailure("ensure", e);
   }
   //  어느 자리(컨테이너)에 앉았나 — 브로커 저널(철거 줄은 컨테이너 이름만 싣는다)과 이 작업을 잇는 유일한 단서다.
-  logger.info({ job: job.id, session: sid, container: made.container, created: made.created, homeless }, "[agent-job] 작업 컨테이너 확보");
+  logger.info({ job: job.id, session: sid, container: made.container, created: made.created, homeless, sharedSeat: o.sharedSeat === true, appServerOwn: o.appServerOwn === true }, "[agent-job] 작업 컨테이너 확보");
   //  #4891 — 홈 없이 만들었다는 브로커의 답이 없으면(이 칸을 모르는 옛 브로커 — 멤버 홈 자리를 붙였다) 그 컨테이너에 판을 띄우지 않는다.
   //   일시 실패로 되돌린다(노드 브로커가 새 판으로 바뀌는 중일 수 있다). 판이 없으면 tmux 도 없어 브로커의 닻 없음 안전망이 걷는다.
   const skew = homelessEnsureMismatch(homeless, made);
   if (skew) throw stepFailure("ensure", skew);
-  if (user) {
+  //  #5081 — 공용 시트 작업은 시트 홈에 키트 · git 자격을 심지 않는다(머리말). #1639 앱 서버의 본인 구독 작업도 같다.
+  if (user && !o.sharedSeat && !o.appServerOwn) {
     const { prepareMemberHome } = await import("../terminal/sessions.js");
     try { await prepareMemberHome(user, { osUser, sessionId: sid }); }
     catch (e) { throw stepFailure("home", e); }

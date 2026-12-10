@@ -3,8 +3,22 @@ import type pg from "pg";
 import { redactDeep, redactString } from "../../org/ingest/redact.js";
 import { normalizeExternalInstance } from "../../org/ingest/external-identity.js";
 import type { RawItem } from "../../items/store.js";
-import { auditConnector } from "./mirror-common.js";
-import { stampSourceVisibility } from "../source-vis-policy.js";
+import { auditConnector, pgDeep, pgText } from "./mirror-common.js";
+import { stampSourceAudience, stampSourceVisibility } from "../source-vis-policy.js";
+
+/**
+ * (#5999) 자료 미러 훅 — 단위 관리 수집기의 실행 프로세스(connectors/run-sync)가 건다. 수집기가 넣는 자료를 수집 단위에 잇고
+ *  단위의 공개범위대로 여는 일을, 적재 경로(인입 정책 · 산출 정책 · 수집기 표식)를 그대로 둔 채 이 한 자리에서 한다.
+ *  · before — 자료 행을 건드리기 **전**에 부른다(잠금 순서 단위 → 자료). 돌려준 값이 그대로 after 로 간다(null 이면 after 를 안 부른다).
+ *  · after  — 자료가 들어간 뒤(같은 트랜잭션). 새 자료면 isInsert.
+ *  ⚠ 프로세스 전역이다 — 장수 게이트웨이에서 걸지 마라(동시 요청이 서로의 훅을 덮는다). 수집기 실행은 프로세스가 따로다.
+ */
+export interface SourceMirrorHook {
+  before(client: pg.PoolClient, it: RawItem, system: string): Promise<unknown>;
+  after(client: pg.PoolClient, token: unknown, src: { id: number; isInsert: boolean }): Promise<void>;
+}
+let _hook: SourceMirrorHook | null = null;
+export function setSourceMirrorHook(h: SourceMirrorHook | null): void { _hook = h; }
 
 // system → source.kind 매핑(표준 kind 준수 — SOURCE_KINDS). 그 외는 'other'(raw 에 system 보존).
 export function sourceKindOf(system: string): string {
@@ -21,32 +35,44 @@ export function sourceKindOf(system: string): string {
     case "github": return "github_issue"; // #2247 이슈·PR 대화·릴리스 — 닫힘·머지가 결론 신호라 증류 기준이 따로 있다
     case "gitlab": return "gitlab_issue"; // #2247 이슈·MR 대화·릴리스 — GitHub 과 같은 증류기(issue-threads)가 잡는다
     case "linear": return "linear_issue"; // #2247 이슈·댓글·문서 — 같은 증류기(issue-threads)
+    case "zotero": return "zotero_item";  // Zotero 논문 한 편(서지 + 주석 + 노트) · 독립 노트 — 증류 기준이 논문 단위라 따로 둔다
     default: return "other";
   }
+}
+
+// 슬랙 메시지는 수집 API 마다 같은 글을 다른 표기로 준다: search.messages 는 멘션에 표시 이름을 붙이고(`<@U123|이름>`)
+//  링크 URL 의 & 를 그대로 두지만 conversations.history 는 `<@U123>`·`&amp;` 로 준다. 변경 판정에서만 이 차이를 접는다(저장값은 받은 그대로).
+function slackMessageChangeKey(text: string): string {
+  return text
+    .replace(/<(@[^|>\s]*|#[^|>\s]*|!subteam\^[^|>\s]*)\|[^>]*>/g, "<$1>")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
 // slack/gmail/discord message(및 미정제 raw) → source(자료) 멱등 upsert (#541). distill 이 여기서 지식을 증류(source→knowledge).
 //  external 좌표(source_external_uidx) ON CONFLICT. 본문 실변경 시에만 audit(노이즈 게이트 — knowledge 미러와 동일).
 //  🔴H1 redact — title/body/raw 평문 시크릿 마스킹. provenance=observed(외부 수집물). knowledge_search 에 자동 미포함(별 테이블).
 export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string): Promise<boolean> {
+  //  (#5999) 단위 관리 수집기의 실행이면 단위 행을 먼저 잡는다 — 자료 행보다 앞(잠금 순서 단위 → 자료).
+  const hookToken = _hook ? await _hook.before(client, it, system) : null;
   const instance = normalizeExternalInstance(it.provenance.instance);
   const kind = sourceKindOf(system);
-  const title = it.title == null ? null : redactString(String(it.title));
-  const body = redactString(String(it.body ?? ""));
-  const raw = it.raw == null ? null : redactDeep(it.raw);
+  //  pgText·pgDeep — Postgres 가 못 받는 글자(NUL·외톨이 서로게이트)를 걷는다(#5040, mirror-common).
+  const title = it.title == null ? null : pgText(redactString(String(it.title)));
+  const body = pgText(redactString(String(it.body ?? "")));
+  const raw = it.raw == null ? null : pgDeep(redactDeep(it.raw));
   const author = `connector:${system}`;
 
   // #735 구조화 메타 보존 — 예전엔 message→source 미러가 it.fields·container_ref·actor 를 통째로 버려
   //  (knowledge 미러는 fields 를 보존하는데 source 미러만 누락) 채널명·작성자·스레드 같은 지식화 핵심 맥락이
   //  유실됐다. 여기서 커넥터가 채운 구조화 값을 source.fields(JSONB)에 접어 저장한다 — slack 특화가 아니라
   //  전 커넥터(gmail·notion·discord 등) 공통. body/title(raw 원문)은 건드리지 않는다.
-  const baseFields = redactDeep(it.fields && typeof it.fields === "object" ? it.fields : {}) as Record<string, unknown>;
+  const baseFields = pgDeep(redactDeep(it.fields && typeof it.fields === "object" ? it.fields : {})) as Record<string, unknown>;
   const fields: Record<string, unknown> = { ...baseFields, _item_type: it.type };
   if (it.container_ref) fields.container_ref = it.container_ref;
-  if (it.container_name) fields.container_name = redactString(String(it.container_name));
+  if (it.container_name) fields.container_name = pgText(redactString(String(it.container_name)));
   if (it.actor?.external_id) fields.author_external_id = it.actor.external_id;
-  if (it.actor?.display_name) fields.author_name = redactString(String(it.actor.display_name));
-  if (it.actor?.email) fields.author_email = redactString(String(it.actor.email));
+  if (it.actor?.display_name) fields.author_name = pgText(redactString(String(it.actor.display_name)));
+  if (it.actor?.email) fields.author_email = pgText(redactString(String(it.actor.email)));
   if (it.actor?.is_bot != null) fields.author_is_bot = it.actor.is_bot;
 
   // ── 감사 노이즈 게이트 — external 좌표로 기존 행을 읽어 본문/제목 비교. no-op 재싱크(last_synced_at-only)는 audit 생략. ──
@@ -56,9 +82,11 @@ export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system:
   );
   const prevRow = prev.rows[0] as { id: number; title: string | null; body_md: string } | undefined;
   const isInsert = !prevRow;
-  const contentChanged = isInsert
-    || (prevRow.title ?? null) !== (title ?? null)
-    || (prevRow.body_md ?? "") !== (body ?? "");
+  //  슬랙 메시지 제목은 본문 첫 줄을 잘라 만든 파생값이라(connectors/slack.ts deriveTitle · connector-parse.ts firstLineTitle)
+  //   표기 길이에 따라 자른 자리만 달라진다 — 본문만 비교한다. 제목이 따로 있는 슬랙 파일(note)은 글자 그대로 비교한다.
+  const contentChanged = isInsert || (system === "slack" && it.type === "message"
+    ? slackMessageChangeKey(prevRow.body_md ?? "") !== slackMessageChangeKey(body ?? "")
+    : (prevRow.title ?? null) !== (title ?? null) || (prevRow.body_md ?? "") !== (body ?? ""));
 
   const r = await client.query(
     `INSERT INTO source(
@@ -93,7 +121,12 @@ export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system:
   if (isInsert) {
     await stampSourceVisibility(client, id, system,
       [it.container_ref, it.container_name, fields.container_ref as string, fields.container_name as string]);
+    //  커넥터가 «이 사람 것»이라고 말한 자료(RawItem.audience)는 그 사람만 보게 — 정책 결과를 주인으로 바꿔 쓴다(stampSourceAudience).
+    //   ⚠ 지금은 이 표시를 내는 커넥터가 없다(Zotero 개인 라이브러리는 #2202 에서 걷었다 — 연결 = 팀과 함께 쓰기).
+    if (it.audience?.length) await stampSourceAudience(client, id, it.audience);
   }
+  //  (#5999) 단위에 잇고 단위의 공개범위대로 맞춘다 — 정책 도장 **뒤**라 단위 공개범위 ∩ 정책이 최종값이다.
+  if (_hook && hookToken != null) await _hook.after(client, hookToken, { id, isInsert });
 
   if (contentChanged) {
     const beforeSnap = isInsert ? null : { id, title: prevRow!.title, body_md: prevRow!.body_md };

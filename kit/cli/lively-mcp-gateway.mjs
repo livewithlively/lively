@@ -52,6 +52,11 @@ const CACHE_FILE = join(LIVELY, "mcp-tools-cache.json");
 //  게이트웨이가 멎으면 10분을 매단다. 짧게 잡되, 오래 걸리는 게 정상인 툴은 아래 callTimeoutFor 가 예외로 뺀다.
 const LIST_TIMEOUT_MS = Number(process.env.LIVELY_MCP_LIST_TIMEOUT_MS || 8_000);
 const CALL_TIMEOUT_MS = Number(process.env.LIVELY_MCP_CALL_TIMEOUT_MS || 60_000);
+// 위 타임아웃은 «아무것도 오지 않은 시간»이다 — SSE 응답은 바이트가 올 때마다 다시 잰다. 앱이 선언한 백그라운드 도구는
+//  게이트웨이가 진행 알림(notifications/progress)을 BG_PROGRESS_SEC(10초)마다 흘리며 BG_WAIT_SEC(200초)까지 붙잡으므로
+//  (src/apps/app-server-call.ts runServerToolJob), 처음부터 끝까지를 60초로 재면 그 도구는 늘 끊겨 작업 번호를 잃었다.
+//  끝없이 흐르는 응답을 막는 상한은 따로 둔다.
+const CALL_MAX_MS = Number(process.env.LIVELY_MCP_CALL_MAX_MS || 15 * 60_000);
 // delegate_run 전용 — 서버가 wait 모드에서 wait_sec 만큼 붙잡는다(src/capabilities/delegate.ts).
 //  그 상한을 넘겨 우리가 먼저 끊으면 '완주한 위탁의 결과를 잃는' 회귀가 되므로 여유를 얹어 맞춘다.
 const DELEGATE_DEFAULT_WAIT_SEC = 120;   // = delegate.ts DEFAULT_WAIT_SEC
@@ -59,6 +64,59 @@ const DELEGATE_SLACK_MS = 30_000;        // 서버 wait 상한 + 왕복 여유
 const PROBE_TIMEOUT_MS = Number(process.env.LIVELY_MCP_PROBE_TIMEOUT_MS || 4_000);
 // 상류 복구 감시 주기 — 상류가 죽어 있을 때만 돈다. 테스트가 짧게 줄여 쓴다.
 const WATCH_INTERVAL_MS = Number(process.env.LIVELY_MCP_WATCH_MS || 20_000);
+
+// ── 상류 연결 방식 ─────────────────────────────────────────────────────────────
+//  fresh(기본) = 호출마다 새 연결(`connection: close`) · reuse = keep-alive 로 연결을 재사용(종전 동작).
+//  왜 fresh 가 기본인가: 이 프로세스가 컨테이너·VM 의 NAT 뒤에서 돌 때 호스트 네트워크가 바뀌면(Wi-Fi ↔ 테더링·VPN 재접속)
+//   풀에 남은 연결은 RST 도 FIN 도 받지 못한 채 ESTABLISHED 로 남는다. 다음 호출이 그 연결을 집으면 요청이 상류에 닿지 않고
+//   CALL_TIMEOUT_MS 를 다 쓴 뒤 «응답 없음»으로 끝난다 — 게이트웨이의 툴 호출 기록에도 남지 않아 서버 쪽에선 보이지 않는다.
+//   새 연결은 그 순간의 경로로 맺어지므로 이 실패가 없다. 대가는 호출마다 TCP·TLS 왕복 한 번이다.
+//  우선순위: env LIVELY_MCP_CONNECTION > ~/.lively/mcp-connection > fresh. 호출마다 읽으므로 바꾸면 다음 호출부터 적용된다.
+//   모르는 값은 fresh 로 본다(오타가 종전의 실패 모드로 조용히 되돌리지 않게).
+function connectionMode() {
+  const v = String(process.env.LIVELY_MCP_CONNECTION || readLively("mcp-connection") || "").trim().toLowerCase();
+  return v === "reuse" ? "reuse" : "fresh";
+}
+
+// ── 기록 범위(#5016) ──────────────────────────────────────────────────────────
+//  작업 폴더 밖에서 켠 세션이면 라이블리 도구를 0개로 세운다 — 상류(게이트웨이)에 아무것도 묻지 않는다(인코그니토와 같다).
+//  판정은 훅과 **같은 파일**(~/.lively/hooks/record-scope.mjs)로 한다 — 갈리면 «훅은 꺼졌는데 도구는 있는» 반쪽 세션이 된다.
+//  이 프로세스는 클로드가 세션 폴더에서 띄우고 CLAUDE_PROJECT_DIR 도 싣는다(2.1.310 실측) — 그래서 폴더를 안다.
+//  그 파일을 못 찾으면(부트스트랩만 된 CLI·구 설치) 종전 동작(켬)이다 — 그런 설치엔 판정하는 훅도 없다.
+//  세션 중간에 폴더를 등록하면(/lively-connect) 주기 검사가 바뀐 판정을 보고 tools/list_changed 로 목록을 다시 받게 한다.
+const SCOPE_WATCH_MS = Number(process.env.LIVELY_SCOPE_WATCH_MS || 2_000);
+//  셸 명령은 훅과 같은 판정 파일이 낸다 — 배치 실행이 막힌 윈도우 PC 에선 `lively` 대신 node 로 바로 부르는 꼴(record-scope.mjs workRootAddVia).
+//  범위 밖이라고 판정했으면 그 파일은 이미 불러와져 있다. 그 함수가 없는 옛 훅 폴더면 종전 문구.
+export const outsideToolText = () => "이 폴더는 라이블리 작업 폴더가 아니라서 라이블리가 꺼져 있습니다. "
+  + `여기서 쓰려면 /lively-mode on(코덱스는 $lively-mode on)나 ${scopeMod?.workRootAddVia?.({ cliPath: join(LIVELY, "lib", "lively.mjs") }) || "셸의 `lively work-root add`"} 로 이 폴더를 등록하세요 — 다음 메시지부터 연결됩니다.`;
+let scopeMod;   // undefined = 아직 안 불러옴 · null = 못 찾음(종전 동작)
+async function loadScopeModule() {
+  if (scopeMod !== undefined) return scopeMod;
+  try { scopeMod = await import(new URL("../hooks/record-scope.mjs", import.meta.url).href); }
+  catch { scopeMod = null; log("기록 범위 판정 모듈(../hooks/record-scope.mjs)을 못 찾아 판정하지 않습니다 — 키트를 다시 받으세요(lively update)."); }
+  return scopeMod;
+}
+// 이 프로세스가 세션 폴더를 믿을 만하게 아는가 — 클로드는 CLAUDE_PROJECT_DIR 를 싣고(2.1.310 실측) 코덱스는 세션 폴더에서 띄운다.
+//  그 밖의 하네스는 MCP 프로세스의 cwd 가 세션 자리라는 근거가 없다(어댑터 주석: 훅 프로세스 cwd 도 세션 자리가 아니었다).
+//  그런 데서 판정하면 작업 폴더에서도 도구가 사라지는 회귀가 되므로 판정하지 않는다 — 맥락 주입·기록은 훅이 따로 막는다.
+//  어댑터·설정이 LIVELY_SESSION_DIR(커서는 CURSOR_PROJECT_DIR)를 실어 주면 그때는 판정한다.
+export function scopeKnowsFolder(env = process.env) {
+  const h = String(env.LIVELY_HARNESS || "claude").trim().toLowerCase().replace(/-code$/, "");
+  if (String(env.LIVELY_SESSION_DIR || "").trim()) return true;
+  if (h === "claude" || h === "codex") return true;
+  return h === "cursor" && !!String(env.CURSOR_PROJECT_DIR || "").trim();
+}
+let foldLogged = false;
+/** 지금 이 세션이 기록 범위 안인가 — 판정이 터지면 종전 동작(켬). */
+function scopeInNow() {
+  if (!scopeMod) return true;
+  if (!scopeKnowsFolder()) {
+    if (!foldLogged) { foldLogged = true; log(`이 하네스(${process.env.LIVELY_HARNESS || "?"})에선 세션 폴더를 알 수 없어 MCP 도구의 기록 범위를 판정하지 않습니다(훅은 판정합니다).`); }
+    return true;
+  }
+  try { return scopeMod.inScopeNow({ env: process.env, cwd: process.cwd(), lively: LIVELY }).inScope; }
+  catch { return true; }
+}
 
 const readLively = (n) => { try { return readFileSync(join(LIVELY, n), "utf8").trim(); } catch { return ""; } };
 const normGw = (u) => String(u || "").trim().replace(/\/+$/, "").replace(/\/mcp$/, "").replace(/\/+$/, "");
@@ -224,8 +282,19 @@ function upstreamHeaders() {
   //  그대로 알린다. 게이트웨이 미들웨어가 이 헤더로 그 워크스페이스 컨텍스트를 연다(없으면 primary = 종전).
   const wsSlug = (process.env.LVLY_TENANT_SLUG || "").trim();
   if (wsSlug) h["x-lively-workspace"] = wsSlug;
+  //  내장 fetch 는 이 헤더를 지켜 응답 뒤 연결을 닫고 풀에 돌려놓지 않는다(테스트 E37 이 연결 수로 확인한다).
+  if (connectionMode() === "fresh") h.connection = "close";
   return h;
 }
+
+// SSE 한 줄 → JSON-RPC 메시지(data: 줄만 · 부분 프레임은 null). 통째 읽기(parseUpstreamBody)와 흘려 읽기(readUpstreamSse)가 같은 규칙을 쓴다.
+function sseMessage(line) {
+  if (!line.startsWith("data:")) return null;
+  const payload = line.slice(5).trim();
+  if (!payload) return null;
+  try { const m = JSON.parse(payload); return m && typeof m === "object" ? m : null; } catch { return null; /* 부분 프레임 — 무시 */ }
+}
+const isResponse = (m) => m.result !== undefined || m.error !== undefined;
 
 // SSE(text/event-stream) 또는 JSON 응답에서 JSON-RPC 메시지를 뽑는다.
 //  무상태 단일 요청이라 보통 프레임 하나지만, 여러 개 오면 **응답(result/error)** 인 마지막 것을 쓴다.
@@ -233,38 +302,85 @@ function parseUpstreamBody(text, contentType) {
   if (contentType.includes("text/event-stream")) {
     let last = null;
     for (const line of text.split(/\r?\n/)) {
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload) continue;
-      try {
-        const m = JSON.parse(payload);
-        if (m && (m.result !== undefined || m.error !== undefined)) last = m;
-      } catch { /* 부분 프레임 — 무시 */ }
+      const m = sseMessage(line);
+      if (m && isResponse(m)) last = m;
     }
     return last;
   }
   try { return JSON.parse(text); } catch { return null; }
 }
 
+// SSE 응답을 흘러오는 대로 읽는다 — 응답(result/error) 프레임이 오면 거기서 멈춘다(무상태 /mcp 는 응답 뒤에 보낼 것이 없다 ·
+//  그 뒤 연결이 끊기거나 열린 채 남아도 받은 응답을 잃지 않게). 알림(method 있고 id 없음)은 onNotification 으로 곧바로 넘기고,
+//  바이트가 올 때마다 onBytes(응답 없음 시계를 다시 잰다). 덜 끝난 줄은 조각으로 모아 두고 새로 온 글에서만 줄끝을 찾는다
+//  (한 프레임이 수 MB 여도 다시 훑지 않게).
+async function readUpstreamSse(stream, { onBytes, onNotification } = {}) {
+  const dec = new TextDecoder();
+  let pending = [];
+  let response = null;
+  const take = (line) => {
+    const m = sseMessage(line.replace(/\r$/, ""));
+    if (!m) return;
+    if (isResponse(m)) { response = m; return; }
+    if (typeof m.method === "string" && m.id === undefined && onNotification) {
+      try { onNotification(m); } catch { /* 알림 전달 실패가 응답을 막지 않는다 */ }
+    }
+  };
+  const feed = (text) => {
+    let from = 0;
+    let i;
+    while (!response && (i = text.indexOf("\n", from)) >= 0) {
+      pending.push(text.slice(from, i));
+      take(pending.join(""));
+      pending = [];
+      from = i + 1;
+    }
+    if (!response && from < text.length) pending.push(text.slice(from));
+  };
+  try {
+    for await (const chunk of stream) {
+      if (onBytes) onBytes();
+      feed(dec.decode(chunk, { stream: true }));
+      if (response) return response;   // 나머지는 읽지 않는다(반복을 끝내면 스트림을 닫는다)
+    }
+  } catch (e) {
+    if (!response) throw e;
+  }
+  feed(dec.decode());
+  if (!response && pending.length) take(pending.join(""));
+  return response;
+}
+
 // 상류로 JSON-RPC 한 건을 보낸다. 반환: {ok:true, message} | {ok:false, reason}
 //  네트워크·타임아웃·HTTP 오류를 **전부 여기서 삼킨다**(throw 금지 — 서버가 죽으면 안 된다).
-async function callUpstream(body, timeoutMs) {
+//  idle: true(tools/call)면 timeoutMs 는 «아무것도 오지 않은 시간»이다 — SSE 는 바이트가 올 때마다 다시 재고, CALL_MAX_MS 가 전체 상한이다.
+//   그 밖(tools/list · 복구 확인 · 위임)은 종전처럼 처음부터 끝까지를 잰다 — 목록은 하네스가 기다리다 포기하기 전에 스냅샷으로라도 답해야 한다(#1079).
+//  onNotification 을 주면 응답 앞에 흘러온 상류 알림(진행 알림 등)을 그대로 넘긴다.
+async function callUpstream(body, timeoutMs, { onNotification, idle = false } = {}) {
   const gw = gateway();
   if (!gw) return { ok: false, reason: "게이트웨이 주소를 모릅니다(lively login 필요)" };
   if (!token()) return { ok: false, reason: "로그인이 필요합니다(lively login)" };
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  let cut = "silence";
+  let timer = setTimeout(() => ctl.abort(), timeoutMs);
+  const rearm = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), timeoutMs); };
+  const capMs = Math.max(timeoutMs, CALL_MAX_MS);
+  const cap = idle ? setTimeout(() => { cut = "cap"; ctl.abort(); }, capMs) : null;
   try {
     const res = await fetch(gw + "/mcp", { method: "POST", signal: ctl.signal, headers: upstreamHeaders(), body: JSON.stringify(body) });
-    const text = await res.text();
-    if (!res.ok) return { ok: false, reason: `게이트웨이 ${res.status}` };
-    const msg = parseUpstreamBody(text, String(res.headers.get("content-type") || ""));
+    const contentType = String(res.headers.get("content-type") || "");
+    if (!res.ok) { await res.text().catch(() => ""); return { ok: false, reason: `게이트웨이 ${res.status}` }; }
+    const msg = contentType.includes("text/event-stream") && res.body
+      ? await readUpstreamSse(res.body, { onBytes: idle ? rearm : undefined, onNotification })
+      : parseUpstreamBody(await res.text(), contentType);
     if (!msg) return { ok: false, reason: "게이트웨이 응답을 해석하지 못했습니다" };
     return { ok: true, message: msg };
   } catch (e) {
     const m = String((e && e.message) || e);
-    return { ok: false, reason: /abort/i.test(m) ? `게이트웨이 응답 없음(${timeoutMs}ms 초과)` : `게이트웨이에 닿지 못했습니다: ${m}` };
-  } finally { clearTimeout(timer); }
+    if (!/abort/i.test(m)) return { ok: false, reason: `게이트웨이에 닿지 못했습니다: ${m}` };
+    if (cut === "cap") return { ok: false, reason: `게이트웨이 응답이 전체 상한 ${capMs}ms 안에 끝나지 않았습니다(진행 알림은 오고 있었습니다)` };
+    return { ok: false, reason: idle ? `게이트웨이 응답 없음(${timeoutMs}ms 넘게 아무것도 오지 않았습니다)` : `게이트웨이 응답 없음(${timeoutMs}ms 초과)` };
+  } finally { clearTimeout(timer); if (cap) clearTimeout(cap); }
 }
 
 // 상류 tools/list — 성공 시 툴 배열, 실패 시 null.
@@ -308,6 +424,24 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
   let lastTools = null;      // 하네스에 마지막으로 보여준 툴 목록(= list_changed 판정 기준)
   let upstreamDown = false;  // 마지막 상류 접촉이 실패했나 — 워처는 이때만 폴링한다
   let watcher = null;
+  const scopeReady = loadScopeModule();
+  let inScope = null;        // 마지막으로 하네스에 보여 준 기록 범위 판정(null = 아직 안 보여 줌)
+  let scopeWatch = null;
+  const scopeIn = () => (inScope = scopeInNow());
+  // 기록 범위 검사(#5016) — 판정이 바뀌면 목록을 다시 받게 한다. 로컬 파일만 본다(네트워크 0)라 주기를 짧게 둔다.
+  function ensureScopeWatch() {
+    if (scopeWatch || !(SCOPE_WATCH_MS > 0)) return;
+    scopeWatch = setInterval(() => {
+      if (scopeMod === undefined || inScope === null) return;   // 아직 목록을 안 보여 줬다 — 그때 판정한다
+      const now = scopeInNow();
+      if (now === inScope) return;
+      inScope = now;
+      lastTools = now ? null : [];
+      log(now ? "기록 범위 안으로 — 이 폴더가 작업 폴더로 등록됨. tools/list_changed 발신" : "기록 범위 밖으로 — 라이블리 도구를 내림. tools/list_changed 발신");
+      send({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+    }, SCOPE_WATCH_MS);
+    if (typeof scopeWatch.unref === "function") scopeWatch.unref();
+  }
 
   // 상류가 살아나면(또는 툴이 바뀌면) 하네스에 목록 재조회를 요청한다.
   //  ⚠ 폴링은 **상류가 죽어 있을 때만** 돈다 — 정상 세션에 배경 트래픽을 만들지 않는다.
@@ -315,7 +449,7 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
   function ensureWatcher() {
     if (watcher) return;
     watcher = setInterval(async () => {
-      if (!upstreamDown || probing) return;
+      if (!upstreamDown || probing || inScope === false) return;   // 기록 범위 밖이면 상류를 찾지도 않는다(#5016)
       probing = true;
       try { await probeOnce(); } finally { probing = false; }
     }, WATCH_INTERVAL_MS);
@@ -353,10 +487,20 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
           serverInfo: { name: "lively", version: readLively("kit-version") || "0.1.0" },
         });
         ensureWatcher();
+        ensureScopeWatch();
         return;
       }
       if (method && method.startsWith("notifications/")) return; // 알림 — 응답 없음
       if (method === "ping") { okr(id, {}); return; }
+
+      // 기록 범위 밖(#5016) — 상류에 묻지 않고 여기서 끝낸다: 목록은 0개, 부르면 왜 꺼졌는지와 켜는 법을 돌려준다.
+      await scopeReady;
+      if (!scopeIn()) {
+        if (method === "tools/list") { lastTools = []; okr(id, { tools: [] }); return; }
+        if (method === "tools/call") { okr(id, { content: [{ type: "text", text: outsideToolText() }], isError: true }); return; }
+        if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32603, message: outsideToolText() } });
+        return;
+      }
 
       if (method === "tools/list") {
         const gw = gateway();
@@ -381,7 +525,9 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
       }
 
       if (method === "tools/call") {
-        const r = await callUpstream({ jsonrpc: "2.0", id: id ?? "gw-call", method: "tools/call", params }, callTimeoutFor(params));
+        //  진행 알림은 하네스에 그대로 넘긴다 — 하네스가 실은 progressToken 이 그대로 돌아온다(게이트웨이는 그 토큰이 있을 때만 알린다).
+        const r = await callUpstream({ jsonrpc: "2.0", id: id ?? "gw-call", method: "tools/call", params }, callTimeoutFor(params),
+          { idle: true, onNotification: (n) => { if (n.method === "notifications/progress") send(n); } });
         if (r.ok && r.message) {
           upstreamDown = false;
           if (r.message.error) { okr(id, { content: [{ type: "text", text: `오류: ${r.message.error.message || "게이트웨이 오류"}` }], isError: true }); return; }
@@ -411,7 +557,11 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
   });
   // stdin 이 닫히면(하네스 종료) 감시도 멈춘다 — 실제 프로세스는 곧 끝나지만, 한 프로세스가
   //  여러 서버를 띄우는 경우(테스트)에 죽은 인스턴스의 워처가 계속 도는 것을 막는다.
-  return new Promise((resolve) => rl.on("close", () => { if (watcher) { clearInterval(watcher); watcher = null; } resolve(); }));
+  return new Promise((resolve) => rl.on("close", () => {
+    if (watcher) { clearInterval(watcher); watcher = null; }
+    if (scopeWatch) { clearInterval(scopeWatch); scopeWatch = null; }
+    resolve();
+  }));
 }
 
 // 최상위 안전망 — 어떤 예외도 이 프로세스를 죽이지 못하게(stdio MCP 는 재시작이 없다).

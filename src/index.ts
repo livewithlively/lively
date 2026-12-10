@@ -6,6 +6,8 @@ import "./boot/tenancy-env.js";
 //   tmux 서버가 이 프로세스의 PATH 를 물려받으므로 무엇이든 띄우기 전이어야 한다(boot/user-bin-path.ts 머리말).
 import "./boot/user-bin-path.js";
 import express from "express";
+import compression from "compression";
+import { compressionFilter } from "./http/compress.js";
 import { BearerVerifier } from "./auth/bearer.js";
 import { registerLlmProxyRoutes } from "./ai-runs/routes.js";
 import { bearerWithResourceMetadata } from "./auth/http-auth.js";
@@ -22,6 +24,7 @@ import { finishConsent, abandonConsent, describeMicrosoftConsentError, MICROSOFT
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
+import { bridgeWebhookRouter } from "./org/bridge/webhook/route.js";
 import { fileUrlRouter } from "./files/signed-routes.js";   // #4673 서명 주소 받는 곳
 import { appFrontServerRouter } from "./apps/app-front-routes.js";   // #4485 앱 서버 쓰기 요청(본문 날것)
 import { liveSignedRouteDeps } from "./files/files-live.js";
@@ -29,6 +32,8 @@ import { registerWebUi } from "./web.js";
 import { killAttachedPtys } from "./terminal/terminal-pty.js";
 import { registerProjectV6Routes } from "./project/project-routes.js";
 import { registerSessionLogRoutes } from "./sessions/session-log-routes.js";
+import { registerNasDownloadRoute, registerNasUploadRoute } from "./net/nas/nas-download-route.js";
+import { registerTransferRoutes } from "./transfer/routes.js";
 import { ee } from "./enterprise/registry.js"; // #1601 감사 CSV 내보내기는 Enterprise — 미탑재면 그 라우트가 없다
 import { registerPreviewRoutes } from "./preview/routes.js";
 import { getProject as v6GetProject, setProjectFolder as v6SetProjectFolder } from "./v6/project-store.js";
@@ -42,13 +47,17 @@ import { readStageSync } from "./ops/stage-sync-status.js";   // #2116 — dev �
 import { buildInfo } from "./build-info.js";
 import { effectiveStoragePolicy, diskThresholds } from "./org/policies/storage-policy.js";
 import { registerMcpTransport } from "./boot/mcp-transport.js";
+import { registerServerExecutor } from "./apps/app-mcp-server-executor.js";   // #5053 앱 선언 MCP 도구의 server 실행기
 import { runBootHousekeeping, loadStoragePolicy } from "./boot/housekeeping.js";
-import { schemaBootPhase, schemaBootChangedAt } from "./boot/boot-state.js";   // #2578 — /readyz 의 schema 신호
+import { ensureInviteOnlyColumn } from "./v6/project-invite-column.js";   // #5598 롤 창 — 새 칸이 아직 없는 DB
+import { schemaBootPhase, schemaBootChangedAt, schedulerBootPhase } from "./boot/boot-state.js";   // #2578 — /readyz 의 schema 신호
 import { loadEnterprise } from "./enterprise/load.js";
 import { logger } from "./log.js";
 import { shutdownGatewayWorkers } from "./apps/worker-service.js";
 import { shutdownAttachWorkers } from "./terminal/attach-worker-host.js"; // #2228 C안 — attach 워커 일괄 회수
 import { freezeExecTopology } from "./exec-topology.js";   // #2599 T2 — 실행 토폴로지를 부팅 때 한 번 확정
+import { hostCredentialPresent } from "./browser/routes.js";   // #5470 — 브라우저 답 앞단과 routes.ts 가 같은 판정을 쓴다
+import { askSessionForToken, handleAuthedAsk } from "./terminal/harness-io/ask-bridge.js";
 
 // ★ 실행 토폴로지 확정(#2599 T2) — 「이 세션이 어디서 도나」를 여기서 **한 번** 정하고, 그 뒤 어느 코드도
 //  env 를 직접 읽지 않는다. ⚠ 자리는 여기여야 한다: 위 `boot/tenancy-env.js` 가 부팅 중에
@@ -117,6 +126,8 @@ console.log(`[boot] ${installTenantBinding()}`);
   //  #4684 — 세션에 붙인 앱 폴더(확보에 실을 목록 · 새 id 복원 때 넘기기).
   const { folderAppsFor, afterSessionCreate } = await import("./apps/session-app-folders.js");
   const { carrySessionApps, dropSessionApps } = await import("./apps/session-apps.js");
+  //  #5827 4단계 — 새 id 복원 때 붙인 에이전트도 넘긴다(격리 리뷰 4단계 R1 F5).
+  const { carrySessionAgents, dropSessionAgents } = await import("./v6/record/session-agent.js");
   //  #4427 — 구성원 AI 계정(Claude) 커넥터 정책(allowed 가 아니면 claude 세션에 claude.ai 커넥터를 싣지 않는다 — fail-closed).
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   registerGatewayCapabilities({ materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy,
@@ -125,13 +136,26 @@ console.log(`[boot] ${installTenantBinding()}`);
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
     assertSessionCwdVisible: (user, rootKey, subpath) => assertSessionCwdVisibleTo(viewerOf(user), rootKey, subpath),
     sessionAppFolders: {
-      listFor: (id) => folderAppsFor(id), carry: (from, to) => carrySessionApps(from, to), drop: (id) => dropSessionApps(id),
+      listFor: (id) => folderAppsFor(id),
+      carry: async (from, to) => { const n = await carrySessionApps(from, to); await carrySessionAgents(from, to).catch(() => 0); return n; },
+      drop: async (id) => { const n = await dropSessionApps(id); await dropSessionAgents(id).catch(() => 0); return n; },
       afterCreate: (id, sent, made, at) => { void afterSessionCreate(id, sent, made, at); },
     },
     kitSeedDeps: { getMember, buildBundle: async () => (await buildInstallBundle(SEED_HARNESSES)).buffer } });
 }
 
 const app = express();
+
+// 세션 컨테이너의 안티그래비티 훅이 승인 답을 받는 입구. 런타임 버스는 DB·테넌트 문맥을
+// 쓰지 않는다. 컨테이너 루프백 경로에는 테넌트 서명 헤더가 없으므로 테넌트 미들웨어 앞에 둔다.
+// 본문을 읽기 전에 토큰을 검사하고, 본문의 session 은 토큰이 가리키는 세션으로 덮어쓴다.
+app.post("/api/agent/ask",
+  (req, res, next) => { if (askSessionForToken(String(req.headers["x-lively-ask"] || ""))) next(); else res.status(403).json({ ok: false }); },
+  express.json({ limit: "256kb" }),
+  async (req, res) => {
+    const out = await handleAuthedAsk(String(req.headers["x-lively-ask"] || ""), req.body);
+    res.status(out.status).json(out.body);
+  });
 
 // ★★ 테넌트 컨텍스트를 **가장 바깥**에서 연다(#1437 v1 5단계). 라우터마다 붙이면 새로 만든 라우터가
 //  빠지고, 빠뜨림이 곧 유출인 구조는 사람 규율로 못 지킨다. 웹훅(아래)보다도 앞이다 — 그 경로도
@@ -148,10 +172,21 @@ app.use(tenantContextMiddleware(process.env, lookupWorkspace, workspaceForSessio
 //   · 하우스키핑이 도는 배포(자가호스팅·registry)에선 **무동작** — 이중 실행을 막는다.
 app.use(outboxRequestSweepMiddleware());
 
+// 웹 화면이 받는 응답을 압축한다(#4989). 1Mbps 폰 실측(상민님 2026-10-25): 터미널 스트림은 멀쩡한데 사이드바·세션 목록이
+//  한참 걸렸다 — 첫 판에 받는 목록이 압축 없이 수 MB 였고(세션 목록 618KB → gzip 73KB), 화면 코드도 압축 없이 나갔다.
+//  ⚠ 웹 화면의 두 자리(/api/ui · /ui)에만 건다 — MCP · LLM 프록시 · 앱 서버 중계는 자기 규칙으로 흐르는 표면이라 건드리지 않는다.
+//  ⚠ 조금씩 흘려 보내는 응답(SSE · ndjson 대화 흐름)은 압축하지 않는다 — 압축기는 창을 채울 때까지 모아 두므로 실시간이 멈춘다.
+//   그래서 «통째로 한 번에 나가는» 형식만 고른다(compressionFilter). 받는 쪽이 Accept-Encoding 을 안 보내면 원문 그대로다.
+app.use(["/api/ui", "/ui"], compression({ filter: compressionFilter }));
+
 // domainmap 웹훅(:7700 시절과 동일 경로) — 반드시 전역 express.json() '이전'에 마운트:
 // HMAC 은 정확한 raw bytes 대상이라 JSON 파서가 스트림을 먼저 소비하면 검증이 영원히 실패한다.
 // bearer 인증 밖(구 :7700 과 동일 — HMAC 자체가 fail-closed 인증). raw 파싱은 라우터 내부 소유.
 app.use("/api/webhook", domainmapWebhookRouter());
+
+// 다리 웹훅(공통 다리 · 2026-12-02 — POST /hooks/bridge/<id>). 역시 전역 express.json() **이전**: 검증 서명은 파싱 전 바이트로 잰다.
+//  인증 미들웨어 밖이다 — 다리마다의 검증 비밀(쿼리 토큰 · 머리 토큰 · HMAC)이 자격이다. 테넌트 미들웨어 뒤라 워크스페이스 주소의 요청은 그 워크스페이스로 돈다.
+app.use("/hooks/bridge", bridgeWebhookRouter());
 
 // 서명 주소 받는 곳(#4673 — GET·HEAD·PUT /api/files/s/<토큰>). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트라
 //  앱이 `Content-Type: application/json` 으로 JSON 파일을 올리면 전역 파서가 먼저 본문을 먹어 빈 파일이 된다(다른 업로드 입구는
@@ -162,6 +197,14 @@ app.use("/api/files/s", fileUrlRouter(liveSignedRouteDeps));
 //  보낸 바이트 그대로여야 한다(JSON 이면 전역 파서가 먼저 먹는다). 문은 앞단 기계 헤더(x-lvly-app-front) — 사람 로그인을 타지 않는다(apps/app-front-routes.ts).
 app.use("/api/app-front/server", ...appFrontServerRouter());
 
+// 토큰 검증기 — 바로 아래 NAS 올리기가 전역 파서 앞에서 쓰므로 여기서 만든다(그 뒤의 인증 경로들도 이 하나를 쓴다).
+const verifier = new BearerVerifier();
+// NAS 올리기(PUT /api/ui/me/nas/upload — lively_local_nas_push). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트라
+//  `Content-Type: application/json` 이면 전역 파서가 먼저 본문을 먹어, Content-Length 가 없으면 0바이트 파일이 «성공»(200 size 0)으로 남고
+//  덮기(overwrite=1)면 기존 파일이 비워진다(1MB 넘는 JSON 은 413). 문(쿠키·Bearer · context 권한 · 앱 동의 nas_manage · 세션 모드)은 라우트 안에 있다.
+//  내려받기(GET)는 본문이 없어 아래 제자리(registerNasDownloadRoute)에 둔다.
+registerNasUploadRoute(app, verifier);
+
 // 앱 inline 설치(#4224)만 본문 상한을 올린다 — 파일 묶음(매니페스트·HTML·스킬)을 본문에 싣는다(풀어서 8MB, base64 여유 포함 12MB).
 //  전역보다 **먼저** 마운트해야 한다: 먼저 파싱한 쪽이 이기고(body-parser 는 이미 읽은 본문을 건너뛴다) 전역 1MB 가 413 을 내지 않는다.
 app.use("/api/ui/apps/install", express.json({ limit: "12mb" }));
@@ -169,9 +212,27 @@ app.use("/api/ui/apps/install", express.json({ limit: "12mb" }));
 app.use("/api/ui/apps/save", express.json({ limit: "4mb" }));
 //  #4488 LLM 프록시(/api/llm/anthropic/*) — 본문을 바이트 그대로 위로 흘린다(앱 · Claude Code 가 보낸 JSON 을 다시 직렬화하지 않는다 · 1MB 를 넘는다).
 app.use("/api/llm/anthropic", express.raw({ type: () => true, limit: "32mb" }));
+//  #4993 브라우저 답(데스크톱 앱 화면 → 게이트웨이) — 스크린샷(base64 JPEG)이 실린다. 보이는 영역 한 장은 수백 KB 지만
+//   큰 화면·고해상도에서 1MB 를 넘을 수 있어 이 경로만 올린다(전역보다 먼저 — 위 apps/install 과 같은 이유).
+//   ⚠ 인증보다 앞에서 파싱하므로 자격 표시(토큰 머리글 · 화면 표시 머리글)가 없는 요청은 **읽기 전에** 돌려보낸다(익명 요청이 큰 본문을 파싱시키지 못하게 — #4993 격리 리뷰).
+//   상한 4MB — 스크린샷 한 장은 긴 변 1568px JPEG 라 수백 KB 다(읽기·본문·JS 결과도 화면 쪽 상한이 그 아래다).
+app.use("/api/ui/browser/host/reply",
+  //   계정 로그인(#5430) 화면은 토큰 없이 쿠키 세션 + 화면 표시 머리글로 답한다 — 판정은 routes.ts 와 같은 함수(#5470).
+  (req, res, next) => { if (hostCredentialPresent(req.headers)) next(); else res.status(401).json({ error: "토큰 머리글 또는 화면 표시 머리글로만 답할 수 있습니다" }); },
+  express.json({ limit: "4mb" }));
+//  #5458 워크스페이스 간 옮기기 — 내보내기(파일)·내보내기 미리보기는 하나씩 고른 지식 이름 목록(최대 2만 개)을 본문에 싣는다.
+//   전역 1MB 보다 먼저 4MB 로 파싱한다(위 apps/install 과 같은 이유 — 먼저 파싱한 쪽이 이긴다). 경로 접두라 /export/preview 도 덮는다.
+//   자격(토큰 머리글·세션 쿠키)이 없는 요청은 **읽기 전에** 돌려보낸다(익명 요청이 큰 본문을 파싱시키지 못하게 — browser/host/reply 와 같은 문).
+app.use("/api/ui/transfer/export",
+  (req, res, next) => { if (/^Bearer\s+\S/i.test(String(req.headers.authorization || "")) || req.headers.cookie) next(); else res.status(401).json({ error: "unauthenticated" }); },
+  express.json({ limit: "4mb" }));
+//  #5918 다른 컴퓨터 승인 — 원래 컴퓨터가 잠긴 꾸러미(내 로그인 전부)를 올린다(상한 2MB · src/vault/pair.ts MAX_BUNDLE_BYTES).
+//   데스크톱 앱의 서명 머리글(x-lively-vault-sig)이 없는 요청은 **읽기 전에** 돌려보낸다(위 transfer/export 와 같은 문 — 서명 검사는 라우트가 한다).
+app.use("/api/ui/vault/pair",
+  (req, res, next) => { if (req.method !== "POST" || /^[0-9a-f]{24}\.\d+\.[A-Za-z0-9_-]+$/.test(String(req.headers["x-lively-vault-sig"] || ""))) next(); else res.status(401).json({ error: "이 일은 라이블리 데스크톱 앱의 [암호 관리]에서만 합니다" }); },
+  express.json({ limit: "3mb" }));
 app.use(express.json({ limit: "1mb" }));
 
-const verifier = new BearerVerifier();
 //  #4488 LLM 프록시 — 실행 토큰 · 앱 서버 토큰(고급 길)으로 Anthropic Messages API 를 흘려 보낸다(ai-runs/routes.ts).
 registerLlmProxyRoutes(app, verifier);
 // /mcp 의 401 은 RFC 9728 resource_metadata 를 실어 인가서버를 가리킨다(#1473 T2 — 이게 없으면 챗 클라이언트가
@@ -215,12 +276,12 @@ app.get("/readyz", async (_req, res) => {
       ...(sync ? { stageSync: sync } : {}),
       build: buildInfo(),
       schemaSince: new Date(schemaBootChangedAt()).toISOString(),   // «얼마나 오래 pending 인가»를 밖에서 보게
-    }, schema);
+    }, schema, schedulerBootPhase());
     res.status(gated.httpStatus).json(gated.body);
   } catch (err) {
     // 점검 자체가 터지면 '준비됨'이라 우길 근거가 없다 → fail-closed.
     logger.error({ err }, "readyz 점검 실패");
-    res.status(503).json({ ok: false, status: "down", schema });
+    res.status(503).json({ ok: false, status: "down", schema, scheduler: schedulerBootPhase() });
   }
 });
 
@@ -238,6 +299,8 @@ app.use(oauthAuthorizationServer());
 
 // MCP 전송 계층 — /mcp POST/GET/DELETE + 요청별 서버 조립(무상태/sessioned). 본문·불변식은 boot/mcp-transport.ts.
 registerMcpTransport(app, auth);
+// 앱이 선언한 MCP 도구의 실행기(#5050 틀 · #5053 server) — 설치 검사 · 목록 · 부르기가 이 등록부를 본다(한 번만).
+registerServerExecutor();
 
 // 멤버 설치 — 토큰게이트 curl 모델(git clone 대체). 인증된 멤버 토큰이면 그 조직의 발행 아티팩트를
 //  tar.gz 로 동적 생성해 스트림한다(kit generator 의 buildKitBundle 을 in-process 로 불러 부트스트랩만 조립 → tar —
@@ -313,6 +376,10 @@ registerProjectV6Routes(app, verifier, {
 });
 // 세션이력 회수·수집(#905 C1) — 트랜스크립트 델타 offset-CAS append + watermark. 캡처 훅(kit)이 POST 한다.
 registerSessionLogRoutes(app, verifier);
+// NAS 파일 내려받기 — 브라우저 세션 쿠키와 구성원 AI 세션 토큰(lively_local_nas_pull) 둘 다 받는다.
+registerNasDownloadRoute(app, verifier);
+// 워크스페이스 간 옮기기(#5458) — 파일이 오가는 두 경로(묶음 내려받기 · 올리기). 관리자만. JSON 표면은 capabilities/transfer.ts.
+registerTransferRoutes(app, verifier);
 // 감사로그 CSV 내보내기(#1309) — 관리탭 [감사 로그] 3탭의 "CSV 다운로드". capability(res.json 일괄)로는 담을 수
 //  없는 무제한 행수를 keyset 커서로 스트리밍한다(상세·불변식은 ee/audit/export-routes.ts 머리주석).
 //  ★ #1601 로 Enterprise 로 갔다 — 화면 집계(3탭)는 코어에 그대로 있고, 증빙 반출만 EE 다.
@@ -354,6 +421,11 @@ if (!registry.has("source_vis_policy_list")) {
 // #1036 프리뷰 환경 — /preview/<id>/* 를 프리뷰 환경의 워크트리 public/ 로 정적 서빙(shared-proxy: /api 는 게이트웨이 자신).
 //  express.json 이후·app.listen 이전. WS 불요(정적+REST 만)라 server 핸들 불필요.
 registerPreviewRoutes(app, verifier);
+
+// #5598 — 요청을 받기 전에 project.invite_only 칸이 이 DB 에 있는지 한 번 잰다(v6/project-invite-column.ts). 매니지드 롤은 새 코드를
+//  띄운 뒤에야 공용 DB 에 새 칸을 만들고, 자체 호스팅도 스키마 체인이 listen 뒤에 돈다 — 재지 않고 받으면 그 사이 첫 프로젝트 조회가
+//  «없는 칸» 으로 실패한다. 없으면 초대제 없이 돌다가 칸이 생기는 대로 스스로 켜진다. DB 가 느려도 부팅을 붙잡지 않는다(3초 상한).
+await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3_000).unref?.())]).catch(() => undefined);
 
 const server = app.listen(PORT, BIND_HOST, () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);

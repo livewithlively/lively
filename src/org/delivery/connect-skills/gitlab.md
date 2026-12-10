@@ -11,10 +11,19 @@
 
 ## 연결 — 개인 액세스 토큰
 
-1. 사람에게: «깃랩에서 프로필 ▸ Edit profile ▸ Access tokens 로 가서 새 토큰을 만들어 주세요. 권한은 **read_api** 를 꼭 체크해 주세요.» 코드까지 읽게 하려면 `read_repository` 도 체크한다. 만료일은 넉넉하게 잡는다.
-   - 깃랩 계정 로그인으로 받는 연결(`me_oauth_connect { server:"gitlab" }`)은 AI 가 깃랩을 직접 쓰는 용도라 **수집에는 쓸 수 없다**. 수집에는 이 토큰이 필요하다.
-2. 회사 깃랩이면 주소의 호스트(예: `gitlab.회사.com`)를 확인한다. gitlab.com 이면 그대로.
-3. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"gitlab_pat", scope_key:"<호스트, 예: gitlab.com>", secret:"glpat-…", meta:{ auth_header:"PRIVATE-TOKEN", token_prefix:"" } }`. 호스트를 빼면 gitlab.com 으로 간주돼 회사 깃랩에서는 실패한다.
+- 깃랩 계정 로그인으로 받는 연결(`me_oauth_connect { server:"gitlab" }`)은 AI 가 깃랩을 직접 쓰는 용도라 **수집에는 쓸 수 없다**. 수집에는 이 토큰이 필요하다.
+- 권한은 **read_api**, 코드까지 읽게 하려면 `read_repository` 도. 만료일은 넉넉하게 잡는다.
+- 회사 깃랩이면 그 주소(호스트, 예: `gitlab.회사.com`)가 필요하다. 라이블리 계정 이메일의 도메인으로 짐작해 보고, 모를 때만 한 번 묻는다. gitlab.com 이면 그대로.
+
+브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐):
+1. `browser_navigate { url:"https://<호스트>/-/user_settings/personal_access_tokens?name=Lively&scopes=read_api" }`(코드도 읽으면 `scopes=read_api,read_repository`). 옛 깃랩이면 `/-/profile/personal_access_tokens`. 로그인 화면이면 로그인만 `browser_handoff` 로 넘긴다.
+2. 이름 · 권한이 채워진 것을 보고 만료일을 정한 뒤 [Create token]을 누른다. 토큰이 나오면 읽지 말고 곧바로 `browser_capture_secret { target:"gitlab_pat" }` — 그 탭의 호스트가 칸의 호스트가 된다.
+3. 아래 4로 확인하고 `browser_navigate { url:"about:blank" }`.
+
+브라우저가 없으면:
+1. 사람에게: «깃랩에서 프로필 ▸ Edit profile ▸ Access tokens 로 가서 새 토큰을 만들어 주세요. 권한은 **read_api** 를 꼭 체크해 주세요.»
+2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"gitlab_pat", scope_key:"<호스트, 예: gitlab.com>", secret:"glpat-…", meta:{ auth_header:"PRIVATE-TOKEN", token_prefix:"" } }`. 호스트를 빼면 gitlab.com 으로 간주돼 회사 깃랩에서는 실패한다.
+
 4. `org_gitlab_collect` 로 `me_connected=true` 를 확인한다(`me_credential_verify` 는 깃랩 토큰을 확인하지 못한다 — 건너뛴다).
 
 ## 모을 프로젝트
@@ -27,7 +36,7 @@
 ## 확인
 
 - 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_gitlab_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"gitlab", limit:5 }`.
-- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 **꺼진 채로** 함께 만들어진다. 정리하려면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }`.
+- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어진다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }`).
 
 ## 함정
 

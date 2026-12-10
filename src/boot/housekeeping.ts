@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "../auth/bearer.js";
 import { registryModeActive } from "../org/tenancy/state.js";
 import { autoActivateWorkspaceRegistry } from "../org/tenancy/activate.js";
-import { itemsPool } from "../db/client.js";
+import { syncPrimaryWorkspaceName } from "../org/tenancy/registry.js";   // #5524 — 기본 워크스페이스 이름 맞추기
+import { getOrgProfile } from "../org/store/profile.js";
+import { itemsPool, statementTimeoutFromEnv } from "../db/client.js";
 import { reapDeviceAuth } from "../org/auth/device-auth.js";
 import { reapOAuth } from "../org/store/oauth.js";
 import { reapEndedSessionTokens } from "../auth/sessions.js";
@@ -36,7 +38,7 @@ import { forEachTenant } from "../scheduler/tenant-fanout.js";   // #2479 — �
 import { ensureStateDirs, stateRoot } from "../ops/state-dir.js";
 import { roots, sharedRoot } from "../terminal/terminal-sessions.js";
 import { startLogJanitor } from "../ops/log-janitor.js";
-import { startCallLogPrune } from "../org/policies/call-log-prune.js";
+import { startCallLogPrune, pruneCallLogByPolicy } from "../org/policies/call-log-prune.js";
 import { effectiveStoragePolicy, diskThresholds } from "../org/policies/storage-policy.js";
 import { loadStoragePolicy, loadCallLogPolicy } from "../org/policies/runtime-loaders.js";
 import { getRuntimeConfig } from "../org/store.js";
@@ -50,24 +52,42 @@ import { startBoxWatch } from "../ops/box-watch.js";
 import { startCronWatch } from "../ops/cron-watch.js";
 import { startOutboxWatch } from "../ops/outbox-watch.js";
 import { sendBoxAlert } from "../ops/alerts.js";
+import { pingDb } from "../ops/health.js";
 import { recoverOrphanConnectorRuns } from "../connectors/run-tracker.js";
 import { migrateConnectorsToCollectors } from "../org/store/collectors.js"; // #1419 T1 — 레거시 커넥터 → 수집기 승격(멱등)
 import { logger } from "../log.js";
-import { markSchemaBoot, schemaBootPhase } from "./boot-state.js";   // #2578 — /readyz 의 schema 신호(설치 스크립트 wait_ready 가 본다)
+import { markSchemaBoot, markSchedulerBoot, schemaBootPhase } from "./boot-state.js";   // #2578 — /readyz 의 schema 신호(설치 스크립트 wait_ready 가 본다)
 
 // 스케줄러 게이트 단일 판정(#1313 R17) — 종전 인라인 `process.env.LIVELY_NO_SCHEDULER !== "1"` 6곳을 한 곳으로.
 //  배경(왜 게이트인가)은 'scheduler' 스텝 원문 주석 참조.
 const schedulerEnabled = (): boolean => process.env.LIVELY_NO_SCHEDULER !== "1";
+import { appServerHostKind } from "../apps/app-server-config.js";
 
 // ── registry 모드 스키마 초기화 자식(#1750 S1) — 소유자 자격으로 DDL 을 치는 별도 프로세스. ──
 //  이 프로세스(앱 role)는 스키마를 소유하지 않는다. 자식은 boot/schema-init-child.js 를 소유자 DSN 으로
 //  실행한다: initAllSchemas → ensureSelfRls → ensureTenantPolicies(새 코어 릴리스의 신규 테이블도 정책을
 //  갖고 태어난다 — 이게 없으면 새 테이블은 전 워크스페이스에 보인다). stdio 상속 = 스키마 로그가 부팅
 //  로그에 그대로 실린다(종전 in-process 와 같은 가시성).
+/** 스키마 자식이 마이그레이션 한 문장에 허용하는 서버 쪽 상한(ms) — 운영자가 게이트웨이 문장 상한을 켰을 때만 쓴다. */
+export const SCHEMA_STATEMENT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * 스키마 자식의 env — 소유자 DSN 과 문장 상한.
+ *  LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS 를 0 이상의 정수로 주면 그 값이다. 안 줬으면 부모의 문장 상한(db/client 와 같은 규칙,
+ *  기본 끔)이 켜져 있을 때만 10분이고 꺼져 있으면 0 — 게이트웨이가 문장 상한을 켜지 않았으면 마이그레이션에도 새 상한을 걸지 않는다.
+ */
+export function schemaChildEnv(parent: NodeJS.ProcessEnv, ownerDsn: string): NodeJS.ProcessEnv {
+  const raw = (parent.LIVELY_DB_SCHEMA_STATEMENT_TIMEOUT_MS ?? "").trim();
+  const n = Number(raw);
+  const schemaMs = raw !== "" && Number.isInteger(n) && n >= 0 ? n
+    : statementTimeoutFromEnv(parent) > 0 ? SCHEMA_STATEMENT_TIMEOUT_MS : 0;
+  return { ...parent, ITEMS_DATABASE_URL: ownerDsn, LIVELY_DB_STATEMENT_TIMEOUT_MS: String(schemaMs) };
+}
+
 function runSchemaInitChild(): Promise<void> {
   const ownerDsn = (process.env.LIVELY_OWNER_DATABASE_URL || "").trim();
   if (!ownerDsn) return Promise.reject(new Error("LIVELY_OWNER_DATABASE_URL 이 없습니다 — tenancy-env 배선이 깨졌습니다"));
-  const env: NodeJS.ProcessEnv = { ...process.env, ITEMS_DATABASE_URL: ownerDsn };
+  const env = schemaChildEnv(process.env, ownerDsn);
   delete env.LIVELY_TENANT_BINDING; delete env.LIVELY_TENANCY_MODE; delete env.LIVELY_OWNER_DATABASE_URL;
   const entry = fileURLToPath(new URL("./schema-init-child.js", import.meta.url));
   return new Promise((resolve, reject) => {
@@ -177,8 +197,12 @@ export const LISTEN_STEPS: BootStep[] = [
 //  그 신호가 약속하는 것(마이그레이션 완료 · 곧 재기동하지 않음)은 이미 성립한다. 판정은 runBootHousekeeping.
 export const SCHEMA_ESTABLISHED_AFTER_STEP = "workspace-registry";
 
-// ── DB 부팅 직렬 체인(ITEMS_DATABASE_URL 필요) — 종전 .then 체인과 동일 순서. 스텝 하나가 throw 하면
-//    뒤 스텝은 돌지 않는다(runBootHousekeeping 의 단일 catch — 종전 체인 말미 .catch 와 동일 시맨틱). ──
+/** 성공·실패가 /readyz 의 scheduler 상태가 되는 스텝. */
+export const SCHEDULER_STEP = "scheduler";
+
+// ── DB 부팅 직렬 체인(ITEMS_DATABASE_URL 필요) — 종전 .then 체인과 동일 순서. 스키마가 서기 전 스텝은 실패하면
+//    다시 시도하고(runEstablishingStep), 끝내 실패하면 뒤 스텝은 돌지 않는다. 선 뒤의 스텝은 실패해도 다음 스텝으로
+//    넘어간다 — 하나가 던졌다고 스케줄러·감시가 안 뜨면 /healthz 는 초록인 채 크론이 전부 멈춘다. ──
 export const DB_BOOT_STEPS: BootStep[] = [
   // 스키마 직렬 체인(item→org→domainmap→v6) — 순서 규약·원문 주석은 boot/schemas.ts(단일 출처).
   //  ★ registry 모드(#1750 셀프호스트 다중 워크스페이스)에서는 **자식 프로세스**로 돈다: 이 프로세스는
@@ -212,6 +236,19 @@ export const DB_BOOT_STEPS: BootStep[] = [
     markSchemaBoot("restarting");
     // 로그 flush·진행 중 healthz 응답 여유만 주고 끝낸다. 종료코드 0 = 의도된 재기동(launchd/systemd KeepAlive).
     setTimeout(() => process.exit(0), 500);
+  } },
+  // #5524 — 기본 워크스페이스(primary)의 등록부 이름을 조직 프로필의 보이는 이름에 맞춘다(신고 2026-11-11 «저장 눌러도
+  //  그대로»). 저장할 때마다 맞추는 일은 updateOrgProfile 이 한다 — 이 스텝은 **그 전에 생긴 어긋남**을 거둔다:
+  //  활성화가 프로필보다 먼저 돌아 «우리 워크스페이스» 로 굳은 박스, 고치기 전 판에서 이름을 저장한 박스.
+  //  자리: 활성화(workspace-registry) **뒤** — 활성화 부팅은 거기서 재기동하므로, 다음 부팅에 등록부 행이 선 뒤 맞춘다.
+  //  registry 에서만 돈다(단일 모드 화면은 등록부를 안 그리고, 매니지드는 registry 를 켜지 않는다). 같으면 쓰지 않는다. 비치명.
+  { name: "primary-workspace-name", gate: "always", run: async () => {
+    if (!registryModeActive()) return;
+    try {
+      if (await syncPrimaryWorkspaceName(await getOrgProfile())) logger.info("기본 워크스페이스 이름을 조직 프로필에 맞췄습니다(#5524)");
+    } catch (err) {
+      logger.warn({ err }, "기본 워크스페이스 이름 맞추기 실패(비치명 — 다음 저장·부팅에서 다시 맞춘다)");
+    }
   } },
   // 프로비저닝 디폴트 콘텐츠 시딩(#713) — 코드가 이름으로 전제하는 지식·훅·스킬(예: 모든 프로젝트 AGENTS.md 가
   //  가리키는 project-closeout 스킬(#878), 도메인맵 is-부트스트랩 런북 2개, 커스텀훅·스킬)을 신규 게이트웨이에
@@ -253,7 +290,7 @@ export const DB_BOOT_STEPS: BootStep[] = [
   // 스키마 직렬 체인 완료 후 인프로세스 스케줄러 기동(org_cron 테이블 보장됨) — 서버사이드 cron 트리거.
   //  ⚠ 스케줄러는 단일 프로세스 전제(리더선출 없음) — 보조/검증 인스턴스는 LIVELY_NO_SCHEDULER=1 로 꺼서
   //   라이브 게이트웨이와 org_cron tick 이 중복(동일 잡 동시 실행)되지 않게 한다. 같은 DB 를 공유하는 스모크용.
-  { name: "scheduler", gate: "scheduler", run: () => startScheduler() },
+  { name: SCHEDULER_STEP, gate: "scheduler", run: () => startScheduler() },
   // 위탁 태스크 스케줄러(P2 #869) — org_task 큐를 노드 리소스와 대조 배치·감시·재스케줄. 같은 단일 프로세스 게이트.
   { name: "task-scheduler", gate: "scheduler", run: () => startTaskScheduler() },
   // 로그 재니터(#813 T4) — logs/ 의 로그가 상한(관리탭 저장소 정책)을 넘으면 copytruncate 로 회전한다.
@@ -262,7 +299,11 @@ export const DB_BOOT_STEPS: BootStep[] = [
   { name: "log-janitor", gate: "scheduler", run: () => startLogJanitor(loadStoragePolicy) },
   // 호출 감사로그 prune(#1082) — mcp_call_log 를 보존기간(관리탭) 밖까지만 남긴다. 도입 이래 무기한 쌓이던 표라
   //  기간 정책이 없으면 개인 단위 활동 기록이 박스 수명 내내 축적된다. 같은 단일 프로세스 게이트(중복 DELETE 방지).
-  { name: "call-log-prune", gate: "scheduler", run: () => startCallLogPrune(loadCallLogPolicy) },
+  //  ⚠ 워크스페이스마다 돈다(perTenant) — 컨텍스트 밖에서 돌면 등록부 모드에서 primary 의 정책으로 primary 행만
+  //   지우고, 다른 워크스페이스의 호출 로그는 보존기간이 지나도 남는다. 정책도 그 워크스페이스 안에서 읽는다.
+  //   매니지드(요청별 테넌시)는 이 스텝이 꺼지고 CP 하우스키핑 틱(web.ts)이 같은 일을 테넌트마다 한다.
+  { name: "call-log-prune", gate: "scheduler", tenancy: "per-tenant",
+    run: () => startCallLogPrune(() => perTenant("call-log-prune", () => pruneCallLogByPolicy(loadCallLogPolicy))) },
   // 공유 빌드 캐시(#813 T3) — 세션이 쓸 캐시 디렉터리를 그룹쓰기(2775)로 미리 보장한다.
   //  멤버별 격리 OS 유저(#524)들이 같은 캐시를 써야 하므로 권한이 중요하다. 비치명(툴이 각자 만들기도 한다).
   { name: "shared-build-cache", gate: "always", run: ensureSharedBuildCache },
@@ -358,7 +399,9 @@ function startBackgroundSweeps(): void {
   setInterval(() => {
     void perTenant("session-log-reap", () => getRuntimeConfig().then((c) => reapSessionLogs(c.session_share.retention_days))
       //  검색 기록(#4530)도 같은 박자로 — 180일 넘은 검색어를 지운다. 앞의 정리가 실패해도 이건 돈다.
-      .finally(() => import("../v6/search-log-store.js").then((m) => m.reapSearchLog()).catch(() => { /* 다음 판에 다시 */ })));
+      .finally(() => import("../v6/search-log-store.js").then((m) => m.reapSearchLog()).catch(() => { /* 다음 판에 다시 */ }))
+      //  세션의 지식 찾기 기록(#5201)도 — 90일 넘은 줄을 지운다.
+      .finally(() => import("../v6/knowledge-search-log-store.js").then((m) => m.reapKnowledgeSearchLog()).catch(() => { /* 다음 판에 다시 */ })));
   }, 6 * 60 * 60_000).unref();
   // #905 C1 — 제목 컬럼 도입(슬⑤b) 전 캡처/백필된 세션의 title 소급 채움(부팅 35초 후 1회, 멱등). 다 채우면 no-op.
   setTimeout(() => { void perTenant("session-title-backfill", () => backfillSessionTitles()); }, 35_000).unref();
@@ -419,6 +462,21 @@ function startBackgroundSweeps(): void {
       .then(() => reapPressureSessions())
       .catch((err) => logger.warn({ err }, "session-reaper tick 실패"));
   }, 5 * 60_000).unref();
+  // #5368 — 디스크가 경고 임계를 넘으면 쉬는 워크트리의 파생물(node_modules · dist …)을 오래 안 쓴 것부터 지운다.
+  //  정책(storage_policy.derived_evict_enabled)이 꺼져 있거나 디스크가 넉넉하면 statfs 한 번으로 끝난다. 규칙은 ops/workspace-evict.ts.
+  //  ⚠ 순회하지 않는다 — 디스크와 프로젝트 폴더는 박스의 것이다(로그 회전과 같다). 워크스페이스마다 돌리면 같은 폴더를 그 수만큼 본다.
+  //  ⚠ 부팅 직후엔 돌리지 않는다 — 재부팅 복원으로 세션이 다시 뜨기 전에는 «작업 중» 을 가릴 재료가 없다.
+  setInterval(() => {
+    void import("../ops/workspace-evict.js")
+      .then(({ sweepDerivedEvict }) => sweepDerivedEvict(() => effectiveStoragePolicy(loadStoragePolicy)))
+      .catch((err) => logger.warn({ err }, "파생물 자동 정리 tick 실패(비치명 — 다음 tick 재시도)"));
+  }, 30 * 60_000).unref();
+  // #5043 — 원격 PC(멤버 노드) 하네스 종료 규칙. 셀프호스트에도 구성원 컴퓨터가 붙는다 — 매니지드의 요청 정비표와 같은 1분.
+  //  컴퓨터마다 켜야 돈다(기본 꺼짐 · org_node.stop_rule). 노드가 없으면 곧바로 돌아간다(DB 무접촉).
+  //  ⚠ 부팅 직후엔 돌리지 않는다 — 노드가 다시 붙어 스냅샷을 올리기 전(그리고 보는 중 판정이 «모름» 인 45초)엔 판정할 재료가 없다.
+  setInterval(() => {
+    void perTenant("node-stop-rule", () => import("../sessions/node-stop-rule.js").then(({ sweepNodeStopRule }) => sweepNodeStopRule()));
+  }, 60_000).unref();
   // #1891 — "하네스가 작업을 마치고 유저의 액션을 필요로 하는 상태가 되면 알림".
   //  ⚠ 회수 스윕(5분)에 얹지 않고 따로 둔다 — 알림은 5분 뒤에 오면 알림이 아니다.
   //  전이에만 반응하므로(notify-policy.pickAwaitingTransitions) 자주 돌아도 같은 대기를 다시 울리지 않는다.
@@ -467,6 +525,23 @@ function startBackgroundSweeps(): void {
   setTimeout(() => { void appBundles(); }, 240_000).unref();
   setInterval(() => { void appBundles(); }, 10 * 60_000).unref();
 
+  // #4487 — 자가호스팅 앱 서버(LIVELY_APP_SERVER_HOST=local · 이 박스의 Docker). 매니지드는 같은 함수를 요청 정비표(app-job-sweep · app-job-prune —
+  //  sessions/outbox-request-sweep.ts)와 CP 틱(web.ts step app-servers)이 부른다 — 이 타이머는 요청별 테넌시에선 걸리지 않으니 둘이 겹치지 않는다.
+  //  · 백그라운드 작업 감시 30초(대기 초과 · 시작 없음 · 박동 없음 · 시간 초과 · 줄 밀기) · 작업 기록 보존 6시간 — 매니지드의 주기 그대로.
+  //  · 앱 서버 정비 5분(자동 멈춤 · 죽은 빌드 · 옛 빌드 정리 · 고아 · 서버 선언을 뺀 앱 · 코드 크기 · 하루 한 번 상태 점검) — CP 틱 주기 그대로.
+  //  · 재우기 1분(한가한 지 idle_sleep_min 이 지난 컨테이너를 내린다 · 첫 판이 게이트웨이를 다시 띄우기 전에 떠 있던 컨테이너를 표에 다시 넣는다).
+  if (appServerHostKind() === "local") {
+    const appJobSweep = () => perTenant("app-job-sweep", () => import("../apps/app-jobs.js").then((m) => m.sweepAppJobs()));
+    const appJobPrune = () => perTenant("app-job-prune", () => import("../apps/app-jobs.js").then((m) => m.pruneAppJobRecords()));
+    const appServers = () => perTenant("app-servers", () => import("../apps/app-server-watch.js").then((m) => m.runAppServerHousekeeping()));
+    const appServerSleep = () => perTenant("app-server-sleep", () => import("../apps/app-server-local.js").then((m) => m.sleepIdleLocalServers()));
+    setTimeout(() => { void appServerSleep(); }, 60_000).unref();
+    setInterval(() => { void appJobSweep(); }, 30_000).unref();
+    setInterval(() => { void appServerSleep(); }, 60_000).unref();
+    setInterval(() => { void appServers(); }, 5 * 60_000).unref();
+    setInterval(() => { void appJobPrune(); }, 6 * 60 * 60_000).unref();
+  }
+
   // #2022 — 유령 세션 인스턴스 청소(세션은 없는데 좌측 목록에 남은 행). 부팅 90초 뒤 1회 + 6h 주기.
   //  느긋해도 되는 일이다(조용한 지 3일 지난 것만 본다) — 자주 돌 이유가 없고, 닫기는 되돌릴 수 있다.
   setTimeout(() => { void perTenant("ghost-instance-sweep", () => sweepGhostSessionInstances()); }, 90_000).unref();
@@ -474,6 +549,22 @@ function startBackgroundSweeps(): void {
 
   // 부팅 직후 1회 백필(회수는 하지 않는다 — 재부팅 복원과 겹쳐 갓 뜬 세션을 오판하지 않게). 40초 뒤: 스키마·tmux 안정 후.
   setTimeout(() => { void perTenant("session-state-backfill", () => backfillSessionStates()); }, 40_000).unref();
+
+  // #5082 — 에이전트 작업 감시 · 작업 기록 보존 · 앱 AI 실행 정비(요청 정비표에서 `housekeeping` 표시가 붙은 것). 매니지드는 그 표가 요청에 얹어
+  //  돌리는데 그 표는 여기(셀프호스트 · registry)서 무동작이라 이 자리가 유일한 길이다 — 없으면 셀프호스트 작업(LIVELY_AGENT_JOBS=docker · host)의 시작 상한 ·
+  //  무응답 · 시간 초과 · 걷기 재시도 · 기다린 작업 배차가 안 돌고, 끝맺지 못한 작업이 동시 상한을 영영 먹는다(격리 리뷰).
+  //  정의와 주기는 그 표의 것을 그대로 쓴다(두 벌이면 한쪽만 고쳐진다 · 주기 조정 env LIVELY_SWEEP_MS_<KEY> 도 같다). 작업을 안 띄우는 박스에선
+  //  열린 행이 없어 조회 한 번이다. 주기가 1분보다 길면(보존 정리 6시간) 부팅 2분 반 뒤 1회를 따로 둔다 — 재기동이 주기보다 잦은 박스에서도 돌게(위 아웃박스와 같은 까닭).
+  //  ⓘ 앱 백그라운드 작업(app-job-*)은 Lambda 함수 전용이라 싣지 않는다(셀프호스트 앱 서버 #4487 의 몫).
+  //  ⚠ 동적 import 다 — 그 모듈이 이 파일의 requestScopedTenancy 를 가져다 쓴다(정적으로 바꾸면 순환이 된다).
+  void import("../sessions/outbox-request-sweep.js").then((m) => {
+    for (const job of m.SWEEP_JOBS.filter((j) => j.housekeeping)) {
+      const run = () => perTenant(job.key, job.run);
+      const every = m.jobIntervalMs(job, process.env);
+      setInterval(() => { void run(); }, every).unref();
+      if (every > 60_000) setTimeout(() => { void run(); }, 150_000).unref();
+    }
+  }).catch((err) => logger.warn({ err }, "정비: 에이전트 작업 정비를 걸지 못했다(비치명 — 다음 재기동에 다시)"));
 }
 
 /**
@@ -489,6 +580,15 @@ function startBackgroundSweeps(): void {
 export const SCHEMA_ONLY_LAST_STEP = "self-rls";
 export const schemaOnlyBoot = (): boolean => (process.env.LIVELY_BOOT_SCHEMA_ONLY || "").trim() === "1";
 
+/**
+ * #5368 — 이 프로세스에서 배경 정비 타이머(startBackgroundSweeps · 'background-sweeps' 스텝)가 걸리는가.
+ *  runBootHousekeeping 의 게이트를 그대로 옮긴 것이다 — DB 가 있고 · 스케줄러가 켜져 있고 · 요청별 테넌시가 아니고 · 스키마 전용 부팅이 아닐 때.
+ *  화면이 정책 토글을 «이 서버에서는 돌지 않는다» 로 정직하게 보이려고 연다(매니지드 중앙 게이트웨이 · 보조 인스턴스에서는
+ *  토글을 켜도 아무 일도 일어나지 않는다). 위 두 게이트 자리를 바꾸면 여기도 같이 바꾼다.
+ */
+export const backgroundSweepsRun = (): boolean =>
+  !!process.env.ITEMS_DATABASE_URL && schedulerEnabled() && !requestScopedTenancy() && !schemaOnlyBoot();
+
 // listen 콜백에서 호출 — LISTEN_STEPS 를 동기 배선한 뒤 DB 부팅 직렬 체인을 비동기로 돌린다.
 // 스키마 보장(비치명적) — **포트 바인딩 성공 후에만** 실행. 파괴적 마이그레이션(예: DROP COLUMN)이 EADDRINUSE
 //  (구 게이트웨이 미종료) 상황에서 구코드 밑의 컬럼을 떨어뜨리지 않게: listen 성공 = 포트 소유 확보 = 구 인스턴스 부재.
@@ -500,11 +600,12 @@ export function runBootHousekeeping(ctx: BootContext): void {
   }
   // #2578 — 체인을 안 도는 프로세스는 /readyz 에 schema=skipped 로 알린다(기다릴 것이 없다 — pending 에 영영 걸리지 않게).
   //  매니지드 중앙 게이트웨이(요청별 테넌시)가 정확히 이 경로다 → 거기서 readyz 는 종전과 같은 200/503 을 낸다.
-  if (!process.env.ITEMS_DATABASE_URL) { markSchemaBoot("skipped"); return; }
+  if (!process.env.ITEMS_DATABASE_URL) { markSchemaBoot("skipped"); markSchedulerBoot("off"); return; }
   // ★★ 요청별 테넌시에서는 DB 부팅 체인을 통째로 건너뛴다(requestScopedTenancy 머리말).
   if (requestScopedTenancy()) {
     logger.info("부팅 하우스키핑 건너뜀 — 이 프로세스는 요청별로 여러 워크스페이스를 서비스한다");
     markSchemaBoot("skipped");
+    markSchedulerBoot("off");
     return;
   }
   let schemaEstablished = false;
@@ -513,7 +614,18 @@ export function runBootHousekeeping(ctx: BootContext): void {
       if (step.gate === "scheduler" && !schedulerEnabled()) continue;
       // #2578 — 첫 부팅 자가 재기동(workspace-registry)이 결정되면 뒤 스텝은 돌리지 않는다(재기동 뒤 다시 돈다).
       if (schemaBootPhase() === "restarting") break;
-      await step.run(ctx);
+      if (!schemaEstablished) {
+        await runEstablishingStep(step, ctx);
+      } else {
+        try {
+          await step.run(ctx);
+        } catch (err) {
+          logger.error({ err, step: step.name }, "부팅 스텝 실패 — 건너뛰고 다음 스텝을 돈다");
+          if (step.name === SCHEDULER_STEP) markSchedulerBoot("failed");
+          continue;
+        }
+      }
+      if (step.name === SCHEDULER_STEP) markSchedulerBoot("started");
       if (step.name === SCHEMA_ESTABLISHED_AFTER_STEP) schemaEstablished = true;
       // #4638 — 스키마 전용 부팅(공용 DB 마이그레이터)은 self-rls(완료 마커) 뒤 스텝을 돌리지 않는다.
       if (schemaOnlyBoot() && step.name === SCHEMA_ONLY_LAST_STEP) {
@@ -523,11 +635,51 @@ export function runBootHousekeeping(ctx: BootContext): void {
     }
     // restarting 이면 no-op(pending 에서만 나간다) — 다음 부팅이 ready 를 낸다.
     markSchemaBoot("ready");
+    if (schemaBootPhase() === "ready") markSchedulerBoot("off");
   })().catch((err) => {
     // ⚠ 문구 유지 — lvly-cloud/deploy/lvly-shared-migrate.sh 가 이 문자열을 체인 실패 마커로 grep 한다.
     logger.error({ err }, "schema init failed");
     // #2578 — 스키마가 서기 전(SCHEMA_ESTABLISHED_AFTER_STEP 이전)에 던졌으면 failed: 부트스트랩을 돌리면 안 되고,
-    //  설치 스크립트는 기다리지 않고 즉시 멈춘다. 그 뒤 스텝의 실패는 종전처럼 로그로만 남기고 ready — 무회귀.
+    //  설치 스크립트는 기다리지 않고 즉시 멈춘다.
     markSchemaBoot(schemaEstablished ? "ready" : "failed");
   });
+}
+
+/**
+ * 스키마가 서기 전 스텝의 재시도 — DB 가 안 닿는 동안(장애 조치·재기동)은 간격을 늘려 가며 계속 기다리고,
+ *  DB 가 닿는데도 실패하면 정해진 횟수만 더 해 본 뒤 던진다(그때는 마이그레이션 자체의 결함이라 기다려도 안 온다).
+ *  이 스텝들은 부팅마다 처음부터 다시 도는 멱등 스텝이라 같은 프로세스에서 다시 불러도 된다.
+ *  스키마 전용 부팅(공용 DB 마이그레이터)은 DB 가 안 닿아도 reachableDelaysMs 만큼(합 67초)만 기다린다 — 그 호출자는
+ *  'schema init failed' 를 실패 마커로 기다리므로, 무한히 기다리면 마이그레이터가 실패를 못 본다.
+ */
+export const bootRetry = {
+  /** DB 가 닿는데 실패했을 때 n 번째 재시도 전 대기(ms). 다 쓰면 던진다. */
+  reachableDelaysMs: [2_000, 5_000, 10_000, 20_000, 30_000],
+  /** DB 가 안 닿을 때의 대기 — 1초부터 두 배씩, 이 값에서 멈춘다. 횟수 상한은 없다. */
+  unreachableMaxDelayMs: 30_000,
+  sleep: (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms)),
+  dbReachable: async (): Promise<boolean> => (await pingDb(itemsPool, 5_000)).ok,
+};
+
+async function runEstablishingStep(step: BootStep, ctx: BootContext): Promise<void> {
+  let reachableFailures = 0;
+  let unreachableDelay = 1_000;
+  for (;;) {
+    try {
+      await step.run(ctx);
+      return;
+    } catch (err) {
+      if (schemaBootPhase() === "restarting") throw err;
+      if (!schemaOnlyBoot() && !(await bootRetry.dbReachable().catch(() => false))) {
+        logger.warn({ err, step: step.name, retryInMs: unreachableDelay }, "부팅 스텝 실패 — DB 에 닿지 않아 다시 시도한다");
+        await bootRetry.sleep(unreachableDelay);
+        unreachableDelay = Math.min(unreachableDelay * 2, bootRetry.unreachableMaxDelayMs);
+        continue;
+      }
+      const delay = bootRetry.reachableDelaysMs[reachableFailures++];
+      if (delay === undefined) throw err;
+      logger.warn({ err, step: step.name, attempt: reachableFailures, retryInMs: delay }, "부팅 스텝 실패 — 다시 시도한다");
+      await bootRetry.sleep(delay);
+    }
+  }
 }

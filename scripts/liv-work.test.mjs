@@ -49,12 +49,21 @@ try {
 ok(!!L && !!P && !!F, "V0 잣대가 잎 모듈(lib/liv-work · home-pins · sess-fold)에 있다");
 
 if (L && P && F) {
-  const { taskMarkOf, standingProjectId, sideProjectId, placeLivWork, isLooseLivWork, livWorkName, livWorkNote, LIV_BUCKET_NAME, LIV_CARD } = L;
-  const full = { id: 41, originSession: "box-a-12345678", originLabel: "결제 백오프", originProject: 4551, cron: null };
+  const { taskMarkOf, standingProjectId, sideProjectId, placeLivWork, isLooseLivWork, livWorkName, livWorkNote, isMachineOpened, livWorkWhy, LIV_BUCKET_NAME, LIV_CARD } = L;
+  const full = { id: 41, originSession: "box-a-12345678", originLabel: "결제 백오프", originProject: 4551, cron: null, ask: null, cronLabel: null };
   eq(taskMarkOf(full), full, "T1 온전한 표식은 그대로 읽는다");
-  eq(taskMarkOf({ id: "41" }), { id: 41, originSession: null, originLabel: null, originProject: null, cron: null }, "T1 번호 문자열도 숫자로 · 빠진 칸은 null");
+  eq(taskMarkOf({ id: "41" }), { id: 41, originSession: null, originLabel: null, originProject: null, cron: null, ask: null, cronLabel: null }, "T1 번호 문자열도 숫자로 · 빠진 칸은 null");
   ok([null, undefined, "task", 7, {}, { id: 0 }, { id: -3 }, { id: "x" }].every((v) => taskMarkOf(v) === null), "T2 ★ 표식이 아니면 null — 옛 서버의 행은 종전 그대로 선다");
-  eq(taskMarkOf({ id: 1, originSession: "", originLabel: "   ", originProject: 0, cron: "" }), { id: 1, originSession: null, originLabel: null, originProject: null, cron: null }, "T3 빈 문자열 · 공백 · 0 은 null");
+  eq(taskMarkOf({ id: 1, originSession: "", originLabel: "   ", originProject: 0, cron: "", ask: " ", cronLabel: "" }), { id: 1, originSession: null, originLabel: null, originProject: null, cron: null, ask: null, cronLabel: null }, "T3 빈 문자열 · 공백 · 0 은 null");
+
+  // ── #5579 AI · 예약 작업이 연 세션 — 판정 · 왜 열렸나 ──
+  ok(isMachineOpened({ task: full }) && !isMachineOpened({}) && !isMachineOpened({ task: null }), "M1 ★ 위탁 표식이 있으면 AI가 연 세션, 없으면 사람이 연 세션");
+  eq(livWorkWhy({ ...full, ask: "로그를 정리해 줘" }), "«결제 백오프» 세션의 AI가 맡긴 일이에요 · 로그를 정리해 줘", "M2 시킨 세션 이름 · 맡긴 일(첫 줄)");
+  eq(livWorkWhy(full), "«결제 백오프» 세션의 AI가 맡긴 일이에요", "M3 맡긴 일을 모르면(남의 워커 · 옛 서버) 시킨 세션만");
+  eq(livWorkWhy({ ...full, originLabel: null }), "다른 세션의 AI가 맡긴 일이에요", "M4 시킨 세션 이름도 모르면(남의 세션) 이름 없이");
+  eq([livWorkWhy({ ...full, cron: "distill", cronLabel: "자료 증류" }), livWorkWhy({ ...full, cron: "distill" })],
+    ["예약 작업이 연 세션이에요 · 자료 증류", "예약 작업이 연 세션이에요 · distill"], "M5 예약 작업은 잡 이름(없으면 잡 id)");
+  ok(![full, { ...full, cron: "x" }].some((m) => /리브가 (만들|열)/.test(livWorkWhy(m))), "M6 «리브가 만들었다» 고 쓰지 않는다(연 것은 그 세션의 AI · 예약 작업이다)");
   eq([taskMarkOf({ id: 1, originProject: -5 }).originProject, taskMarkOf({ id: 1, originProject: "abc" }).originProject, taskMarkOf({ id: 1, originProject: "12" }).originProject], [null, null, 12], "T3 프로젝트 번호 — 음수 · 쓰레기는 null, 숫자 문자열은 숫자");
 
   eq(standingProjectId(7, full), 7, "P1 ★ 제 소속이 이긴다(사람이 그 워커를 옮겼으면 그 결정이 앞선다)");
@@ -132,8 +141,9 @@ ok(/if \(s && s\.task\) \{ icon = 'liv'; ask = livWorkNote\(s\.task\); livTitle 
   "W2 홈 줄 얼굴 — 워커는 리브 그림 · 이름 · 둘째 줄 · 묶음 표식을 싣는다");
 ok(/const sid = sideProjectId\(s\);\s*const p = sid \? last!\.data\.projects\.find\(\(x\) => x\.id === sid\) : null;/.test(SIDE) && /title: mark \? livWorkName\(s\.label, mark\) : t\.main,/.test(SIDE) && /icon: mark \? 'liv' : (bld \? 'buildsess' : )?'chat',/.test(SIDE) && /liv: isLooseLivWork\(s\),/.test(SIDE),
   "W3 카드 접힘 안의 줄(sessAsInst)도 같은 얼굴이다 — 홈 줄과 접힌 줄이 다른 말을 하지 않는다");
-ok(/c\.liv \? LIV_BUCKET_NAME : NO_PROJECT_NAME/.test(SIDE) && /g\.id \? undefined : \(s\) => isLooseLivWork\(s\) === g\.liv\)/.test(SIDE) && /glyph\(g\.id \? 'proj' : g\.liv \? 'liv' : 'projNone', 'v2-pg-ic'\)/.test(SIDE),
-  "W4 ★ 카드 — 리브 묶음 이름 · 리브 그림 · 접힘 재료를 둘로 가른다(프로젝트 카드는 거르지 않는다)");
+//  #5522(상민 2026-11-16) — 카드 머리 그림을 걷었다(«프로젝트 아이콘 빼. 너무 공간차지해»). 리브 묶음은 이름이 말한다.
+ok(/c\.liv \? LIV_BUCKET_NAME/.test(SIDE) && /isLooseLivWork\(s\) === g\.liv/.test(SIDE) && !/'v2-pg-ic'/.test(SIDE),
+  "W4 ★ 카드 — 리브 묶음 이름 · 접힘 재료를 둘로 가른다(프로젝트 카드는 거르지 않는다) · 카드 머리엔 그림이 없다(#5522)");
 
 // ───────────────────────── R. 런타임 — 실제 side.ts 를 크롬에서 ─────────────────────────
 //   R1 프로젝트 없는 워커 줄은 「리브가 한 일」 카드에, 사람 세션은 「기타 (미분류)」 카드에 선다
@@ -162,11 +172,11 @@ else {
     //  main.ts sideRowFace 가 만드는 줄 모양 그대로 — 워커 줄은 icon 'liv' · liv 표식.
     const row = (id, o) => Object.assign({ id: 'sess:' + id, title: 'ROW-' + id, active: false, icon: 'chat', meta: 'AI', project: null, owner: null, ask: null,
       pinned: false, past: false, status: null, group: 'TODAY-GROUP', rank: 9, at: t-- }, o || {});
-    const rows = [row('h1'), row('w1', { icon: 'liv', liv: true }), row('w5', { icon: 'liv', project: { id: 5, name: 'PROJ-5' } }), row('s5', { project: { id: 5, name: 'PROJ-5' } })];
+    const rows = [row('h1'), row('hR', { livelyMode: 'readonly' }), row('hI', { livelyMode: 'incognito' }), row('w1', { icon: 'liv', liv: true }), row('w5', { icon: 'liv', project: { id: 5, name: 'PROJ-5' } }), row('s5', { project: { id: 5, name: 'PROJ-5' }, livelyMode: 'readonly' })];
     const mark = { id: 9, originSession: null, originLabel: null, originProject: null, cron: 'weekly' };
     const sess = (id, o) => Object.assign({ id, label: 'PAST-' + id, projectId: null, node: null, live: false, alive: false, owned: true, stateKey: 'offline', stateLabel: 'x', lastSeen: 1600000000000, raw: {} }, o || {});
     const data = { projects: [{ id: 5, name: 'PROJ-5' }], lists: [], folders: [], loadedAt: 1700000000000,
-      sessions: [sess('pw1', { task: mark, label: '위탁 #9' }), sess('pw2', { task: mark, label: '위탁 #9' }), sess('ph1')] };   // worker default label
+      sessions: [sess('pw1', { task: mark, label: '위탁 #9' }), sess('pw2', { task: mark, label: '위탁 #9' }), sess('ph1'), sess('phR', { raw: { livelyMode: 'readonly' } }), sess('phI', { raw: { livelyMode: 'incognito' } }), sess('ph2', { projectId: 5 }), sess('pw5', { task: mark, projectId: 5, label: '위탁 #9' })] };   // worker default label
     const hooks = { section: () => 'home', instances: () => rows, navHost: () => null, railHidden: () => false };
     Side.drawSide(host, data, () => '', hooks); await sleep(40);
     const axis = host.querySelector('.v2-axisbtn'); if (!axis) throw new Error('no axis button');
@@ -174,12 +184,12 @@ else {
     const card = (anch) => host.querySelector('.v2-pg[data-anch="' + anch + '"]');
     const open = async (anch) => { const c = card(anch); if (c && !c.classList.contains('open')) { c.querySelector('.v2-pg-t').click(); await sleep(40); } };
     const past = async (anch) => { const b = card(anch) && card(anch).querySelector('.v2-pg-past'); if (b && !b.classList.contains('open')) { b.click(); await sleep(40); } };
-    for (const a of ['liv', 'p:0', 'p:5']) { await open(a); await past(a); }
+    for (const a of ['liv', 'p:0:normal', 'p:0:readonly', 'p:0:incognito', 'p:5']) { await open(a); await past(a); }
     const snap = (anch) => { const c = card(anch); if (!c) return null;
       const d = (n) => { const p = n && n.querySelector('path'); return p ? p.getAttribute('d') : null; };
       return { name: (c.querySelector('.v2-pg-row .n') || {}).textContent || '', pin: !!c.querySelector('.v2-pg-row .v2-pinb'), plus: !!c.querySelector('.v2-pg-row .v2-newb:not(.v2-openb)'), go: !!c.querySelector('.v2-pg-row .v2-openb'),
         headIc: d(c.querySelector('.v2-pg-row .v2-pg-ic')), rows: Array.from(c.querySelectorAll('.v2-app-inst')).map((n) => [(n.querySelector('.v2-app-inst-title') || {}).textContent, d(n.querySelector('.v2-app-inst-open'))]) }; };
-    R.liv = snap('liv'); R.none = snap('p:0'); R.p5 = snap('p:5');
+    R.liv = snap('liv'); R.none = snap('p:0:normal'); R.readonly = snap('p:0:readonly'); R.incognito = snap('p:0:incognito'); R.p5 = snap('p:5');
     R.anchors = Array.from(host.querySelectorAll('.v2-pg[data-anch]')).map((n) => n.getAttribute('data-anch'));
   } catch (e) { R.error = String((e && e.stack) || e).slice(0, 600); }
   document.getElementById('out').textContent = 'RESULT' + JSON.stringify(R) + 'ENDRESULT';
@@ -195,17 +205,38 @@ else {
     ok(!!R.liv && R.liv.name === "리브가 한 일" && names(R.liv).includes("ROW-w1") && !names(R.liv).includes("ROW-h1")
       && !!R.none && R.none.name === "기타 (미분류)" && names(R.none).includes("ROW-h1") && !names(R.none).includes("ROW-w1"),
       "R1 ★★ 프로젝트 없는 워커는 「리브가 한 일」 카드에, 사람 세션은 「기타 (미분류)」 카드에 선다", JSON.stringify([R.liv, R.none]));
+    ok(!!R.readonly && R.readonly.name === '읽기 전용 세션' && names(R.readonly).includes('ROW-hR') && names(R.readonly).includes('PAST-phR')
+      && !!R.incognito && R.incognito.name === '인코그니토 세션' && names(R.incognito).includes('ROW-hI') && names(R.incognito).includes('PAST-phI')
+      && !names(R.none).some((n) => /hR|hI|phR|phI/.test(n)) && !names(R.readonly).some((n) => /hI|phI/.test(n)) && !names(R.incognito).some((n) => /hR|phR/.test(n)),
+      'R1b 읽기 전용·인코그니토·일반 세션은 사이드바에서 이름과 지난 세션까지 각각 구분된다', JSON.stringify([R.none, R.readonly, R.incognito]));
     ok(!!R.liv && R.liv.pin === false && R.liv.plus === false && R.liv.go === false && !!R.p5 && R.p5.pin === true && R.p5.go === true,
       "R2 리브 카드엔 압정 · ＋ · [→] 가 없다(프로젝트 카드엔 있다)", JSON.stringify([R.liv && [R.liv.pin, R.liv.plus, R.liv.go], R.p5 && [R.p5.pin, R.p5.go]]));
     const w1 = R.liv && R.liv.rows.find((r) => r[0] === "ROW-w1"), h1 = R.none && R.none.rows.find((r) => r[0] === "ROW-h1");
-    ok(!!w1 && !!h1 && !!w1[1] && w1[1] !== h1[1] && !!R.liv.headIc && R.liv.headIc !== R.none.headIc && R.liv.headIc !== R.p5.headIc,
-      "R3 워커 줄 · 리브 카드 머리는 다른 줄 · 다른 카드와 다른 그림(리브)이다");
-    ok(!!R.liv && ["리브 작업 #9"].every((n) => names(R.liv).filter((x) => x === n).length === 2) && !names(R.liv).includes("PAST-ph1")
-      && !!R.none && names(R.none).includes("PAST-ph1") && !names(R.none).some((n) => /리브 작업/.test(n)),
-      "R4 ★★ 접힘 — 끝난 워커는 리브 카드에만(«리브 작업 #N» 이름으로), 끝난 사람 세션은 「기타」 카드에만", JSON.stringify([names(R.liv), names(R.none)]));
+    ok(!!w1 && !!h1 && !!w1[1] && w1[1] !== h1[1] && !R.liv.headIc && !R.none.headIc && !R.p5.headIc,
+      "R3 워커 줄은 다른 줄과 다른 그림(리브)이다 · 카드 머리엔 그림이 없다(#5522 — 리브 카드는 이름이 말한다)");
+    //  #5579(원준 2026-11-17 «세션 안에서 서브에이전트가 열거나 한 세션은 좌측 사이드바에 표시하지 않았으면 좋겠고») — 종전(#4551)엔 끝난 워커가
+    //   리브 카드의 「지난 세션」 접힘에 «리브 작업 #N» 으로 들었다. 이제 **어느 카드의 접힘에도 안 든다** — 사람이 연 줄(위 rows)만 선다.
+    ok(!!R.liv && !names(R.liv).some((n) => /리브 작업|PAST-pw/.test(n)) && !names(R.liv).includes("PAST-ph1")
+      && !!R.none && names(R.none).includes("PAST-ph1") && !names(R.none).some((n) => /리브 작업|PAST-pw/.test(n))
+      && !!R.p5 && names(R.p5).includes("PAST-ph2") && !names(R.p5).some((n) => /리브 작업|PAST-pw/.test(n)),
+      "R4 ★★ #5579 접힘 — 끝난 AI · 예약 작업 세션은 어느 카드의 「지난 세션」에도 안 든다(끝난 사람 세션은 그대로 제 카드에)", JSON.stringify([names(R.liv), names(R.none), names(R.p5)]));
     ok(!!R.p5 && names(R.p5).includes("ROW-w5") && names(R.p5).includes("ROW-s5") && !names(R.liv).includes("ROW-w5"),
       "R5 ★ 시킨 프로젝트가 있는 워커는 그 프로젝트 카드 안에 선다", JSON.stringify(names(R.p5)));
   }
+}
+
+// ───────────────────────── #5579 배선 — AI · 예약 작업이 연 세션은 사이드바에 스스로 안 선다 ─────────────────────────
+{
+  const sideI = (() => { const a = MAIN.indexOf("function sideInstances(): SideInstance[] {"); return a < 0 ? "" : MAIN.slice(a, MAIN.indexOf("async function closeSideRow(key: string)", a)); })();
+  ok(/const verdict = homeRowVerdict\(s, facts\);\s*if \(isMachineOpened\(s\) && verdict !== 'kept'\) continue;\s*[\s\S]{0,1600}?if \(!verdictStands\(verdict\)\) continue;/.test(sideI),
+    "X1 ★★ 홈 ① — AI가 연 세션은 사람이 한 번 연 것(kept)만 선다 · «도는 것 · 오늘 것» 으로는 안 선다");
+  ok(/const dismissedNow = hostVerdict === 'dismissed';\s*if \(isMachineOpened\(s\) && hostVerdict !== 'kept'\) continue;/.test(sideI), "X1b 초대한 세션 줄기(①‴)도 같은 규칙 — AI가 연 세션은 사람이 한 번 연 것만");
+  ok(/if \(isTrashedSess\(s\) \|\| isMachineOpened\(s\)\) continue;/.test(SIDE) && /data\.sessions\.filter\(\(s\) => !isTrashedSess\(s\) && !isMachineOpened\(s\)\)/.test(SIDE)
+    && /last\?\.data\.sessions\?\.filter\(\(s\) => !isMachineOpened\(s\)\)/.test(SIDE),
+    "X2 ★ 사이드바의 다른 길(프로젝트 트리 · 카드 수 · 「지난 세션」 접힘)도 같은 술어로 거른다");
+  const CHAT = code(read("web/session-chat.ts"));
+  ok(/text: '열린 까닭' \}\),\s*el\('span', \{ class: 'm', text: livWorkWhy\(mk\) \}\)\),[\s\S]{0,120}?: null\)\)\(taskMarkOf\(target\.raw\?\.task\)\)/.test(CHAT),
+    "X3 세션 설정 창 «열린 까닭» 줄 — 위탁 표식이 있는 세션에만 서고 문구는 livWorkWhy 한 벌");
 }
 
 console.log(`\n#4551 위탁 워커 = 리브가 한 일: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);

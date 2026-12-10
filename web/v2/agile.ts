@@ -1,0 +1,494 @@
+// v2/agile.ts — 「애자일」 앱(#5975). 목표 → 계획 → 실행 가운데 «계획» 층을 사람이 보고 적는 자리다.
+//  프로젝트 · 태스크는 세션이 저절로 만드는 실행 기록이라 «이번 주에 무엇을 끝내기로 했나» 가 거기서는 보이지 않는다.
+//  그 약속(계획 항목)과 날마다의 스크럼 · 주기 끝의 회고를 코어 기록(v6/record/tools-plan)에 두고, 이 화면이 읽고 쓴다.
+//  에이전트도 같은 도구로 같은 표에 적는다 — 화면에는 사람과 나란히 선다.
+//
+//  화면(주소가 정본)
+//   · `#/agile`            계획 — 주기 하나의 계획 항목. `?c=<주기>` · `?v=board|table|people|goals`(보기 방식) · `?i=<항목>`(오른쪽 서랍) · `?new=cycle`
+//   · `#/agile/scrum`      스크럼 — 팀 보기(요일별 · 일 이어 보기) / 내 스크럼 쓰기. `?on=<날>`(그 날이 든 주) · `?d=<날>`(그 날 쓰기)
+//   · `#/agile/retro`      회고 — 주기 하나의 Keep · Problem · Try. `?c=<주기>`
+//  화면은 원준이 만든 «스크럼 · 회고» 앱의 것이다(#5918, 2026-12-09 «UI 를 싹 내가 만든 스크럼/회고 앱으로 갈아줘. 계획 칸도 같은 디자인 시스템으로»).
+//   틀(크게 선 페이지 탭) · 스크럼 · 회고는 agile-sr.ts 가, 계획은 여기서 같은 부품(판 · 칩 · 단추 묶음 · 주 옮기기 · 지표 판)으로 그린다.
+//  보기 방식은 프로젝트 화면의 뷰(보드 · 표 · 묶어 보기)를 계획 층으로 옮긴 것이다 — 실행 쪽에 붙어 있던 뷰가 정작 필요한 곳은 계획이다(대표 2026-12-07).
+//  디자인은 41-agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 lib/agile-model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
+import { api, el, featureOn, personFace, replaceKids, toast } from '../core.js';
+import { peopleFaces } from '../lib/avatar.js';
+import { icon } from './icons.js';
+import { spawnSession } from './quick-session.js';
+import { pickRunNode } from './node-pick.js';
+import { runPrefs } from './run-prefs.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
+import { showAgile } from './agile-sr.js';
+import {
+  CYCLE_STATUS_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
+  addDays, boardGroups, cycleProgress, goalGroups, mondayOf, nextCycleOf, peopleGroups, periodLabel, progressText, reopenPlan, sessionPromptFor, shortDay, statusTone,
+  type CarriedCopy, type Cycle, type Owner, type PlanItem,
+} from '../lib/agile-model.js';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type J = any;   // 읽기 응답 — 꼴은 서버(v6/record/tools-plan)가 정한다
+
+const errText = (e: unknown): string => String((e as { message?: string } | null)?.message || e || '하지 못했어요');
+const post = (path: string, body: Record<string, unknown>): Promise<J> => api(path, { method: 'POST', body: JSON.stringify(body) });
+const VIEW_KEY = 'lively_agile_view';
+
+// ── 주소 ────────────────────────────────────────────────────────────────────────────────────────
+let cur: { center: HTMLElement; segs: string[]; params: URLSearchParams; host: HTMLElement | null } | null = null;
+/** 지금 주소에서 몇 칸만 바꾼 주소 — null 은 그 칸을 뺀다. tab 을 주면 그 탭으로 가며 물음표 뒤는 새로 쓴다. */
+function href(patch: Record<string, string | null>, tab?: string): string {
+  const p = new URLSearchParams(tab === undefined ? cur?.params : undefined);
+  for (const [k, v] of Object.entries(patch)) { if (v == null) p.delete(k); else p.set(k, v); }
+  const t = tab === undefined ? (cur?.segs[1] ?? '') : tab;
+  const qs = p.toString();
+  return `#/agile${t ? `/${t}` : ''}${qs ? `?${qs}` : ''}`;
+}
+const go = (hash: string): void => { location.hash = hash; };
+/** 계획을 다시 그린다(쓰기 뒤) — 틀과 다른 페이지는 그대로 두고 계획 칸만. */
+const redraw = (): void => { if (cur?.host) void renderPlan(cur.host, cur.params); };
+
+// ── 작은 부품(41-agile.css 의 aj-* — 스크럼 · 회고와 같은 부품) ───────────────────────────────────────
+/** 맡은 쪽의 얼굴 — 에이전트도 워크스페이스 구성원이라 같은 얼굴 명부에서 그린다. */
+function face(o: Owner | null | undefined): HTMLElement {
+  if (!o) return el('span', { class: 'aj-av aj-noone', title: '맡은 쪽이 없어요', 'aria-hidden': 'true' }, icon('person'));
+  if (o.kind === 'agent' && !o.member_id) return el('span', { class: 'aj-av aj-agent', title: o.name, 'aria-hidden': 'true' }, (o.name || '?').trim().slice(0, 1));
+  const f = personFace(o.kind === 'agent' ? o.member_id : o.id, 'aj-av', o.name);
+  f.title = o.kind === 'agent' ? `${o.name}(에이전트)` : o.name;
+  return f;
+}
+const who = (o: Owner | null | undefined): HTMLElement => el('span', { class: 'aj-who aj-pl-who' }, face(o), o ? o.name : '맡은 쪽 없음');
+const dot = (tone: string): HTMLElement => el('i', { class: `aj-pl-dot${tone ? ` aj-t-${tone}` : ''}`, 'aria-hidden': 'true' });
+const pill = (text: string, tone = ''): HTMLElement => el('span', { class: `aj-pl-pill${tone ? ` aj-t-${tone}` : ''}` }, text);
+const empty = (text: string): HTMLElement => el('p', { class: 'aj-empty' }, text);
+const chipBtn = (label: string, onclick: (e: MouseEvent) => void, cls = '', ic?: string): HTMLButtonElement =>
+  el('button', { type: 'button', class: `aj-chip${cls ? ` ${cls}` : ''}`, onclick }, ic ? icon(ic) : null, label) as HTMLButtonElement;
+/** 쓰기 하나 — 보내는 동안 그 단추를 잠그고, 되면 계획을 다시 그린다. 서버가 돌려준 까닭은 그대로 보인다. */
+async function send(b: HTMLButtonElement | null, run: () => Promise<unknown>, done?: string): Promise<boolean> {
+  if (b?.disabled) return false;
+  if (b) b.disabled = true;
+  try { await run(); if (done) toast(done); redraw(); return true; }
+  catch (e) { if (b) b.disabled = false; toast(errText(e), true); return false; }
+}
+const field = (label: string, control: unknown, hint?: string): HTMLElement =>
+  el('label', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, label), control, hint ? el('small', {}, hint) : null);
+function select(options: ReadonlyArray<{ value: string; label: string }>, value: string, onchange: (v: string) => void, label: string): HTMLSelectElement {
+  const s = el('select', { class: 'aj-pl-in', 'aria-label': label, onchange: () => onchange(s.value) },
+    options.map((o) => el('option', { value: o.value, ...(o.value === value ? { selected: 'selected' } : {}) }, o.label))) as HTMLSelectElement;
+  return s;
+}
+/** 하나만 고르는 단추 묶음 — 스크럼의 «팀 보기 · 내 스크럼 쓰기» 와 같은 부품. */
+function seg(options: ReadonlyArray<{ key: string; label: string }>, on: string, pick: (key: string) => void, label: string, cls = ''): HTMLElement {
+  return el('div', { class: `aj-seg${cls ? ` ${cls}` : ''}`, role: 'radiogroup', 'aria-label': label },
+    options.map((o) => el('button', { type: 'button', role: 'radio', 'aria-checked': String(o.key === on), onclick: () => { if (o.key !== on) pick(o.key); } }, o.label)));
+}
+/** 주기를 옮기는 줄 — 스크럼의 주 옮기기와 같은 꼴. cycles 는 최근 것부터 온다. */
+function cycleNav(cycle: Cycle | null, cycles: Cycle[]): HTMLElement {
+  const at = cycle ? cycles.findIndex((c) => c.id === cycle.id) : -1;
+  const older = at >= 0 ? cycles[at + 1] : cycles[0], newer = at > 0 ? cycles[at - 1] : null;
+  const step = (c: Cycle | null | undefined, ic: string, label: string): HTMLElement =>
+    el('button', { type: 'button', class: 'aj-ib', 'aria-label': label, title: label, disabled: c ? null : 'disabled', onclick: () => c && go(href({ c: String(c.id), i: null })) }, icon(ic));
+  return el('div', { class: 'aj-weeknav' }, step(older, 'chevL', '앞 주기'),
+    cycle ? el('div', { class: 'aj-wlabel', title: periodLabel(cycle) }, el('b', {}, cycle.title), cycle.title === periodLabel(cycle) ? null : el('span', {}, periodLabel(cycle)),
+      pill(CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status, cycle.status === 'active' ? 'live' : cycle.status === 'planned' ? 'watch' : ''))
+      : el('div', { class: 'aj-wlabel' }, el('b', {}, '이 날을 품은 주기가 없어요')),
+    step(newer, 'chevR', '뒤 주기'),
+    cur?.params.get('c') ? el('button', { type: 'button', class: 'aj-chip', onclick: () => go(href({ c: null, i: null })) }, '지금 주기로') : null);
+}
+/** 계획 항목에서 세션을 연다 — 그 항목의 이름으로 프로젝트를 만들어 세션을 띄우고, 그 프로젝트를 이 항목의 실행으로 잇는다(via session). */
+async function openItemSession(b: HTMLButtonElement, x: J): Promise<void> {
+  if (b.disabled) return;
+  //  #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). 그만두면 아무것도 안 한다.
+  const p = runPrefs();
+  const node = await pickRunNode(b, { title: '이 항목으로 세션 열기', name: x.statement, harness: await runAi(p) });
+  if (node === null || b.disabled) return;
+  b.disabled = true;
+  let made: Awaited<ReturnType<typeof spawnSession>> = null;
+  try { made = await spawnSession(sessionPromptFor(x), { projectName: x.statement, ...(typeof node === 'string' ? { node } : {}) }); }
+  catch (e) { toast(errText(e), true); }
+  if (!made) { b.disabled = false; return; }   // 까닭은 spawnSession(또는 위)이 이미 말했다
+  const pid = Number(made.session?.projectId) || 0;
+  if (pid) await post(`/api/ui/record/plan/items/${x.id}/links`, { add_project_ids: [pid], via: 'session' })
+    .catch((e) => toast(`세션은 열었지만 이 항목에 잇지 못했어요. 서랍에서 찾아 이어 주세요. ${errText(e)}`, true));
+  else toast('세션은 열었어요. 프로젝트가 생기면 서랍에서 찾아 이어 주세요.');
+  location.hash = '#/s/' + encodeURIComponent(made.id);
+}
+
+// ═══ 계획 ═══════════════════════════════════════════════════════════════════════════════════════
+/** 항목 한 줄의 곁말 — 맡은 쪽 · 구분 · 우선순위 · 목적 · 실행 · 기한 · 넘겨 옴. 스크럼 줄의 칩과 같은 꼴. */
+function itemMeta(x: PlanItem, withWho = true): HTMLElement {
+  return el('div', { class: 'aj-pl-meta' },
+    withWho ? who(x.owner) : null,
+    x.track === 'fundamental' ? pill(TRACK_LABEL.fundamental, 'violet') : null,
+    x.priority && x.priority !== 'normal' ? pill(PRIORITY_LABEL[x.priority] ?? x.priority, x.priority === 'urgent' ? 'bad' : x.priority === 'high' ? 'watch' : '') : null,
+    x.goal && !x.goal.hidden ? el('span', { class: 'aj-pl-goal', title: x.goal.statement }, icon('spark'), el('span', {}, x.goal.statement)) : null,
+    el('span', { class: `aj-pl-exec${x.progress.linked ? '' : ' aj-none'}` }, progressText(x)),
+    x.due_on ? el('span', { class: 'aj-pl-due' }, `${shortDay(x.due_on)} 까지`) : null,
+    x.carried_from_id != null ? el('span', { class: 'aj-carry-badge', title: '앞 주기에서 넘겨 온 일이에요' }, '↪ 넘겨 옴') : null);
+}
+function itemCard(x: PlanItem, draggable: boolean): HTMLElement {
+  return el('a', { class: `aj-pl-card aj-s-${x.status}`, href: href({ i: String(x.id) }), draggable: draggable ? 'true' : null, 'data-item': String(x.id),
+    ondragstart: (e: DragEvent) => { e.dataTransfer?.setData('text/plain', String(x.id)); if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'; } },
+  el('strong', { class: 'aj-pl-ct' }, x.statement), itemMeta(x));
+}
+/** 새 계획 항목 한 줄 — 적고 Enter. 맡은 쪽은 적은 사람이고 서랍에서 바꾼다. */
+function quickAdd(cycleId: number | null, placeholder: string): HTMLElement {
+  const input = el('input', { type: 'text', class: 'aj-pl-add', placeholder, 'aria-label': placeholder }) as HTMLInputElement;
+  input.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    const statement = input.value.trim();
+    if (!statement || input.disabled) return;
+    input.disabled = true;
+    post('/api/ui/record/plan/items', { statement, ...(cycleId != null ? { cycle_id: cycleId } : {}) })
+      .then(() => { input.value = ''; redraw(); }, (err) => { input.disabled = false; toast(errText(err), true); });
+  });
+  return el('div', { class: 'aj-pl-addrow' }, icon('plus'), input);
+}
+function boardView(items: PlanItem[], cycle: Cycle): HTMLElement {
+  const open = cycle.status !== 'closed';
+  const cols = boardGroups(items).filter((g) => g.key !== 'proposed' || g.items.length);
+  //  스크럼 팀 보기(요일별)와 같은 판 — 종이 한 장에 칸 머리 줄, 칸 사이는 가는 선. 칸에 색을 칠하지 않는다.
+  return el('section', { class: 'aj-card aj-pl-boardc', 'aria-label': '상태별 보드' }, el('div', { class: 'aj-pl-board', style: `--n:${cols.length}` }, cols.map((g) => {
+    const col = el('section', { class: `aj-pl-col aj-c-${g.key}`, 'aria-label': g.label },
+      el('div', { class: 'aj-pl-colh' }, el('b', {}, g.label), el('span', {}, `${g.items.length}개`)),
+      el('div', { class: 'aj-pl-list' }, g.items.map((x) => itemCard(x, open)),
+        !g.items.length ? el('p', { class: 'aj-empty aj-pl-colempty' }, g.drop && open ? '여기로 끌어다 놓아요' : '없어요') : null,
+        g.key === 'planned' && open ? quickAdd(cycle.id, '이번 주기에 끝낼 일을 적고 Enter') : null)) as HTMLElement;
+    if (g.drop && open) {
+      col.addEventListener('dragover', (e: DragEvent) => { e.preventDefault(); col.classList.add('aj-over'); });
+      col.addEventListener('dragleave', () => col.classList.remove('aj-over'));
+      col.addEventListener('drop', (e: DragEvent) => {
+        e.preventDefault(); col.classList.remove('aj-over');
+        const id = Number(e.dataTransfer?.getData('text/plain'));
+        const it = items.find((x) => x.id === id);
+        if (!it || it.status === g.drop) return;
+        void send(null, () => post('/api/ui/record/plan/items', { id, status: g.drop }));
+      });
+    }
+    return col;
+  })));
+}
+function tableView(items: PlanItem[]): HTMLElement {
+  if (!items.length) return el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, '아직 계획 항목이 없어요.'));
+  return el('section', { class: 'aj-card aj-pl-tablew' }, el('table', { class: 'aj-pl-table' },
+    el('thead', {}, el('tr', {}, ['항목', '맡은 쪽', '구분', '상태', '목적', '실행', '기한'].map((h) => el('th', { scope: 'col' }, h)))),
+    el('tbody', {}, items.map((x) => el('tr', { class: `aj-s-${x.status}`, tabindex: '0', onclick: () => go(href({ i: String(x.id) })),
+      onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter') go(href({ i: String(x.id) })); } },
+    el('td', { class: 'aj-pl-td-t' }, el('strong', {}, x.statement), x.carried_from_id != null ? el('span', { class: 'aj-carry-badge' }, '↪ 넘겨 옴') : null),
+    el('td', {}, who(x.owner)),
+    el('td', {}, TRACK_LABEL[x.track] ?? x.track),
+    el('td', {}, el('span', { class: 'aj-pl-st' }, dot(statusTone(x.status)), ITEM_STATUS_LABEL[x.status] ?? x.status)),
+    el('td', { class: 'aj-pl-td-g' }, x.goal ? (x.goal.hidden ? '볼 수 없는 목적' : x.goal.statement) : '—'),
+    el('td', {}, progressText(x)),
+    el('td', {}, x.due_on ? shortDay(x.due_on) : '—'))))));
+}
+function groupedView(groups: ReadonlyArray<{ key: string; label: string; items: PlanItem[]; owner?: Owner | null }>, byPerson: boolean): HTMLElement {
+  if (!groups.length) return el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, '아직 계획 항목이 없어요.'));
+  return el('div', { class: 'aj-pl-groups' }, groups.map((g) => {
+    const done = g.items.filter((x) => x.status === 'done').length;
+    const pct = g.items.length ? Math.round(done / g.items.length * 100) : 0;
+    return el('section', { class: 'aj-card aj-pl-group' },
+      el('div', { class: 'aj-pl-gh' }, byPerson ? face(g.owner ?? null) : el('span', { class: 'aj-pl-gi' }, icon('spark')), el('b', {}, g.label),
+        el('span', { class: 'aj-pl-gs' }, `${g.items.length}개 중 ${done}개 끝냄`),
+        el('span', { class: 'aj-prog', title: cycleProgress(g.items.length, done) }, el('i', {}, el('b', { style: `width:${pct}%` })), `${pct}%`)),
+      el('div', { class: 'aj-pl-rows' }, g.items.map((x) => el('a', { class: `aj-pl-row aj-s-${x.status}`, href: href({ i: String(x.id) }) },
+        dot(statusTone(x.status)), byPerson ? null : face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement),
+        el('span', { class: 'aj-pl-rr' }, ITEM_STATUS_LABEL[x.status] ?? x.status, ' · ', progressText(x))))));
+  }));
+}
+/** 계획에 이어지지 않은 실행 — 펼칠 때 읽는다. 맞는 항목을 고르면 잇는다. 맞는 것이 없으면 계획 밖에 한 일이라 그대로 둔다. */
+function unlinkedSection(cycle: Cycle): HTMLElement {
+  const body = el('div', { class: 'aj-pl-fold-b' }) as HTMLElement;
+  const load = async (): Promise<void> => {
+    replaceKids(body, empty('읽고 있어요'));
+    try {
+      const r = await api(`/api/ui/record/plan/unlinked?cycle_id=${cycle.id}`);
+      const cands = (r.candidates ?? []).map((c: J) => ({ value: String(c.id), label: c.statement }));
+      replaceKids(body, r.rows.length ? el('div', { class: 'aj-pl-rows' }, r.rows.map((p: J) => el('div', { class: 'aj-pl-row' },
+        el('span', { class: 'aj-pl-gi' }, icon(p.level === 'task' ? 'task' : 'proj')), el('span', { class: 'aj-pl-rt' }, p.name, p.parent_name ? el('small', {}, ` · ${p.parent_name}`) : null),
+        el('span', { class: 'aj-pl-rr' }, cands.length ? select([{ value: '', label: '계획 항목에 잇기' }, ...cands], '',
+          (v) => { if (v) void send(null, () => post(`/api/ui/record/plan/items/${v}/links`, { add_project_ids: [p.id] }), '이었어요'); }, '이을 계획 항목') : null))))
+        : empty('이 주기에 생긴 프로젝트 · 태스크는 모두 계획 항목에 이어져 있어요.'),
+      r.truncated ? empty('더 있어요. 앞의 것부터 이으면 다음 것이 보여요.') : null);
+    } catch (e) { replaceKids(body, empty(errText(e))); }
+  };
+  return el('details', { class: 'aj-card aj-pl-fold', ontoggle: (e: Event) => { if ((e.target as HTMLDetailsElement).open && !body.childElementCount) void load(); } },
+    el('summary', {}, el('b', {}, '계획에 이어지지 않은 실행'), el('span', { class: 'aj-sec-s' }, '이 주기에 생긴 프로젝트 · 태스크 가운데 어느 계획 항목에도 안 붙은 것')), body);
+}
+/** 오른쪽 서랍 — 스크럼 · 회고의 판과 같은 종이에 선다. Esc · 바깥을 누르면 닫는다. */
+function drawer(title: string, onClose: () => void, body: unknown[], sub?: unknown, foot?: unknown): HTMLElement {
+  const panel = el('aside', { class: 'aj-pl-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1',
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } } },
+  el('header', { class: 'aj-pl-dh' }, el('div', {}, sub ?? null, el('h2', {}, title)), el('button', { type: 'button', class: 'aj-ib', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: onClose }, icon('x'))),
+  el('div', { class: 'aj-pl-db' }, ...body), foot ? el('footer', { class: 'aj-pl-df' }, foot) : null);
+  return el('div', { class: 'aj-pl-back', onclick: (e: MouseEvent) => { if (e.target === e.currentTarget) onClose(); } }, panel);
+}
+function cycleDrawer(cycles: Cycle[], today: string): HTMLElement {
+  const last = cycles[0];
+  const start0 = last ? addDays(last.period[1], 1) : mondayOf(today);
+  const start = el('input', { type: 'date', class: 'aj-pl-in', value: start0 }) as HTMLInputElement;
+  const end = el('input', { type: 'date', class: 'aj-pl-in', value: addDays(start0, 6) }) as HTMLInputElement;
+  start.addEventListener('change', () => { if (start.value) end.value = addDays(start.value, 6); });
+  const title = el('input', { type: 'text', class: 'aj-pl-in', placeholder: '비워 두면 기간이 이름이 돼요' }) as HTMLInputElement;
+  const note = el('textarea', { class: 'aj-pl-in aj-pl-ta', rows: '3', placeholder: '이 주기에 집중할 것을 적어요' }) as HTMLTextAreaElement;
+  const close = (): void => go(href({ new: null }));
+  const save = chipBtn('주기 만들기', () => {
+    void post('/api/ui/record/plan/cycles', { period_start: start.value, period_end: end.value, ...(title.value.trim() ? { title: title.value.trim() } : {}), ...(note.value.trim() ? { note_md: note.value.trim() } : {}) })
+      .then((r) => { toast('주기를 만들었어요'); go(href({ new: null, c: String(r.cycle_id) })); }, (e) => toast(errText(e), true));
+  }, 'aj-primary');
+  return drawer('새 주기', close, [el('div', { class: 'aj-pl-ds aj-pl-grid2' }, field('첫날', start), field('끝날', end)), el('div', { class: 'aj-pl-ds' }, field('이름', title), field('집중할 것', note))],
+    el('span', { class: 'aj-pl-dsub' }, '주기는 스프린트 하나예요. 보통 한 주로 잡아요.'), save);
+}
+async function itemDrawer(id: number, cycles: Cycle[], goals: J[]): Promise<HTMLElement> {
+  const close = (): void => go(href({ i: null }));
+  let x: J;
+  try { x = await api(`/api/ui/record/plan/items/${id}`); }
+  catch (e) { return drawer('계획 항목', close, [empty(errText(e))]); }
+  const put = (body: Record<string, unknown>, done?: string): Promise<boolean> => send(null, () => post('/api/ui/record/plan/items', { id, ...body }), done);
+  const statement = el('textarea', { class: 'aj-pl-title-in', rows: '2', 'aria-label': '끝내기로 한 결과' }, x.statement) as HTMLTextAreaElement;
+  statement.addEventListener('change', () => { const v = statement.value.trim(); if (v && v !== x.statement) void put({ statement: v }); });
+  const detail = el('textarea', { class: 'aj-pl-in aj-pl-ta', rows: '4', placeholder: '자세한 내용을 적어요', 'aria-label': '자세한 내용' }, x.detail_md ?? '') as HTMLTextAreaElement;
+  detail.addEventListener('change', () => { const v = detail.value.trim(); void put(v ? { detail_md: v } : { clear: ['detail_md'] }); });
+  const people = await peopleFaces().catch(() => []);
+  const ownerSel = select([{ value: '', label: '맡은 쪽 없음' }, ...people.map((p) => ({ value: p.id, label: p.kind === 'agent' ? `${p.name}(에이전트)` : p.name }))],
+    x.owner ? (x.owner.kind === 'agent' ? String(x.owner.member_id ?? '') : x.owner.id) : '', (v) => { void put({ owner: v ? { member: v } : { none: true } }); }, '맡은 쪽');
+  const goalSel = select([{ value: '', label: '목적 없음' }, ...goals.map((g) => ({ value: String(g.id), label: g.statement }))], x.goal && !x.goal.hidden ? String(x.goal.id) : '',
+    (v) => { void put(v ? { goal_id: Number(v) } : { clear: ['goal_id'] }); }, '이어진 목적');
+  const measures: J[] = goals.find((g) => x.goal && g.id === x.goal.id)?.measures ?? [];
+  const measureSel = measures.length ? select([{ value: '', label: '지표를 고르지 않음' }, ...measures.map((m: J) => ({ value: String(m.id), label: m.label }))], x.measure ? String(x.measure.id) : '',
+    (v) => { void put(v ? { measure_id: Number(v) } : { clear: ['measure_id'] }); }, '움직이려는 지표') : null;
+  const due = el('input', { type: 'date', class: 'aj-pl-in', value: x.due_on ?? '', 'aria-label': '기한' }) as HTMLInputElement;
+  due.addEventListener('change', () => { void put(due.value ? { due_on: due.value } : { clear: ['due_on'] }); });
+  const closedCycle = x.cycle?.status === 'closed';
+  const later = cycles.filter((c) => c.status !== 'closed' && c.id !== x.cycle_id);
+  // 붙은 실행 — 뗄 수 있고, 이름으로 찾아 이을 수 있다.
+  const found = el('div', { class: 'aj-pl-rows' }) as HTMLElement;
+  const search = el('input', { type: 'search', class: 'aj-pl-in', placeholder: '프로젝트 · 태스크 이름으로 찾아 잇기', 'aria-label': '이을 프로젝트 · 태스크 찾기' }) as HTMLInputElement;
+  let t: ReturnType<typeof setTimeout> | null = null;
+  search.addEventListener('input', () => {
+    if (t) clearTimeout(t);
+    const q = search.value.trim();
+    if (!q) { replaceKids(found); return; }
+    t = setTimeout(async () => {
+      try {
+        const r = await api(`/api/ui/v6/projects/semantic?q=${encodeURIComponent(q)}&mode=names&limit=8`);
+        const have = new Set((x.projects as J[]).map((p) => p.id));
+        replaceKids(found, (r.projects ?? []).filter((p: J) => !have.has(p.id)).map((p: J) => el('button', { type: 'button', class: 'aj-pl-row',
+          onclick: () => { void send(null, () => post(`/api/ui/record/plan/items/${id}/links`, { add_project_ids: [p.id] }), '이었어요'); } },
+        el('span', { class: 'aj-pl-gi' }, icon(p.level === 'task' || p.level === 'subtask' ? 'task' : 'proj')), el('span', { class: 'aj-pl-rt' }, p.name ?? `#${p.id}`), el('span', { class: 'aj-pl-rr aj-pl-go' }, '잇기'))));
+      } catch (e) { replaceKids(found, empty(errText(e))); }
+    }, 300);
+  });
+  const VIA: Record<string, string> = { human: '사람이 이음', agent: '에이전트가 이음', session: '이 항목에서 연 세션' };
+  const status = (s: string, label: string, cls = ''): HTMLButtonElement => chipBtn(label, (e) => { void send(e.currentTarget as HTMLButtonElement, () => post('/api/ui/record/plan/items', { id, status: s })); }, cls);
+  const acts = el('div', { class: 'aj-pl-acts' },
+    x.status === 'proposed' ? status('planned', '계획으로 받기', 'aj-primary') : null,
+    x.status === 'planned' ? status('active', '진행으로') : null,
+    x.status === 'planned' || x.status === 'active' ? status('done', '끝냄', 'aj-primary') : null,
+    ['done', 'dropped'].includes(x.status) && !closedCycle ? status('planned', '다시 열기') : null,
+    ['proposed', 'planned', 'active'].includes(x.status) ? status('dropped', '버리기', 'aj-quiet') : null,
+    ['planned', 'active'].includes(x.status) && later.length ? select([{ value: '', label: '다음 주기로 넘기기' }, ...later.map((c) => ({ value: String(c.id), label: `${c.title} 로 넘기기` }))], '',
+      (v) => { if (v) void send(null, () => post('/api/ui/record/plan/items', { id, status: 'carried_over', carry_to: Number(v) }), '넘겼어요'); }, '넘겨받을 주기') : null);
+  const projects = x.projects as J[], lines = x.scrum_lines as J[], chain = x.carried_chain as J[];
+  return drawer('계획 항목', close, [
+    el('div', { class: 'aj-pl-ds' }, statement,
+      el('div', { class: 'aj-pl-stline' }, el('span', { class: 'aj-pl-st' }, dot(statusTone(x.status)), ITEM_STATUS_LABEL[x.status] ?? x.status),
+        x.status === 'carried_over' && x.carried_to_id != null ? el('a', { class: 'aj-pl-link', href: href({ i: String(x.carried_to_id), c: null }) }, '넘긴 항목 보기') : null,
+        chain.length ? el('span', { class: 'aj-carry-badge' }, `${chain.length + 1}주기째`) : null)),
+    el('div', { class: 'aj-pl-ds aj-pl-grid2' },
+      field('맡은 쪽', ownerSel),
+      field('구분', seg([{ key: 'sprint', label: TRACK_LABEL.sprint }, { key: 'fundamental', label: TRACK_LABEL.fundamental }], x.track, (k) => { void put({ track: k }); }, '구분', 'aj-sm'),
+        '스프린트는 이 주기의 목표에 걸린 일, 펀더멘탈은 계속 해야 하는 일이에요.'),
+      field('우선순위', select([{ value: '', label: '정하지 않음' }, ...Object.entries(PRIORITY_LABEL).map(([value, label]) => ({ value, label }))], x.priority ?? '',
+        (v) => { void put(v ? { priority: v } : { clear: ['priority'] }); }, '우선순위')),
+      field('기한', due),
+      field('이어진 목적', goalSel), measureSel ? field('움직이려는 지표', measureSel) : null,
+      field('주기', select([{ value: '', label: '주기에 넣지 않음(후보)' }, ...cycles.filter((c) => c.status !== 'closed' || c.id === x.cycle_id).map((c) => ({ value: String(c.id), label: c.title }))], x.cycle_id != null ? String(x.cycle_id) : '',
+        (v) => { void put(v ? { cycle_id: Number(v) } : { clear: ['cycle_id'] }); }, '주기'))),
+    el('div', { class: 'aj-pl-ds' }, el('div', { class: 'aj-sub-l' }, '자세한 내용'), detail),
+    el('div', { class: 'aj-pl-ds' }, el('div', { class: 'aj-sub-l' }, '실행', el('span', { class: 'aj-sec-s' }, `${projects.length}개`)),
+      projects.length ? el('div', { class: 'aj-pl-rows' }, projects.map((p) => (p.hidden
+        ? el('div', { class: 'aj-pl-row' }, el('span', { class: 'aj-pl-gi' }, icon('lock')), el('span', { class: 'aj-pl-rt' }, '볼 수 없는 프로젝트'))
+        : el('div', { class: 'aj-pl-row' }, el('span', { class: 'aj-pl-gi' }, icon(p.level === 'project' ? 'proj' : 'task')),
+          el('a', { class: 'aj-pl-rt', href: `#/projects/${p.level === 'project' ? p.id : p.parent_id ?? p.id}` }, p.name, el('small', {}, [p.parent_name, VIA[p.linked_via] ?? '', p.status_category === 'done' ? '끝남' : ''].filter(Boolean).join(' · '))),
+          el('button', { type: 'button', class: 'aj-more', 'aria-label': '이 실행을 떼기', title: '떼기', onclick: () => { void send(null, () => post(`/api/ui/record/plan/items/${id}/links`, { remove_project_ids: [p.id] }), '뗐어요'); } }, icon('x'))))))
+        : empty('붙은 실행이 없어요. 세션 없이 하는 일이면 없는 것이 맞아요.'),
+      search, found,
+      ['proposed', 'planned', 'active'].includes(x.status) ? el('div', { class: 'aj-pl-sess' },
+        chipBtn('이 항목으로 세션 열기', (e) => { void openItemSession(e.currentTarget as HTMLButtonElement, x); }, '', 'plus'),
+        el('small', {}, '항목 이름으로 프로젝트를 만들어 세션을 열고, 그 프로젝트를 이 항목의 실행으로 이어요.')) : null),
+    lines.length ? el('div', { class: 'aj-pl-ds' }, el('div', { class: 'aj-sub-l' }, '스크럼에 적힌 줄', el('span', { class: 'aj-sec-s' }, `${lines.length}줄`)),
+      el('ul', { class: 'aj-ck' }, lines.map((l) => el('li', { class: `aj-ck-i${l.done ? ' aj-done' : ''}` }, el('span', { class: 'aj-st-ic', 'aria-label': l.done ? '끝냄' : '안 끝냄' }, l.done ? icon('check') : null),
+        el('div', { class: 'aj-ck-b' }, el('span', { class: 'aj-ck-t' }, l.body), el('span', { class: 'aj-pl-sl' }, face(l.owner), l.owner?.name ?? '', ` · ${shortDay(l.day)}`)))))) : null,
+    chain.length ? el('p', { class: 'aj-pl-chain' }, `이 일은 ${chain.length + 1}주기째예요(${chain.map((c) => c.cycle_title).filter(Boolean).reverse().join(' → ')}).`) : null,
+  ], el('span', { class: 'aj-pl-dsub' }, x.cycle ? `${x.cycle.title} · ${TRACK_LABEL[x.track] ?? x.track}` : '후보'), acts);
+}
+/** 이 주기의 지표 판 — 스크럼의 «지난주와 견주면» 과 같은 꼴. */
+function kpi(v: string, label: string, sub?: string | null, tone = ''): HTMLElement {
+  return el('div', { class: `aj-kpi${tone ? ` aj-t-${tone}` : ''}` }, el('span', { class: 'aj-kl' }, label), el('b', {}, v), sub ? el('span', { class: 'aj-kp0' }, sub) : null);
+}
+/** 주기 닫기를 되돌린다 — 주기를 다시 열고, 다음 주기로 넘긴 항목 가운데 그쪽에서 아직 끝내거나 버리지 않은 것을 되가져온다(무엇을: reopenPlan).
+ *  넘겨받은 쪽의 사본은 지우는 길이 없어 «버림» 으로 닫고 주기에서 뺀다(어느 목록에도 안 보이고, 기록은 남는다). prev 는 닫기 직전의 상태(바로 되돌릴 때). */
+async function reopenCycle(cycleId: number, prev?: Map<number, string>): Promise<{ back: number; kept: number }> {
+  await post('/api/ui/record/plan/cycles', { id: cycleId, status: 'active' });
+  const b = await api(`/api/ui/record/plan?cycle_id=${cycleId}`);
+  const items: PlanItem[] = b.items ?? [];
+  const copies = new Map<number, CarriedCopy | null>();
+  for (const x of items) if (x.status === 'carried_over' && x.carried_to_id != null) copies.set(x.carried_to_id, await api(`/api/ui/record/plan/items/${x.carried_to_id}`).catch(() => null));
+  const plan = reopenPlan(items, copies, prev);
+  for (const st of plan.steps) {
+    if (st.addToOrig.length) await post(`/api/ui/record/plan/items/${st.orig}/links`, { add_project_ids: st.addToOrig });
+    if (st.removeFromCopy.length) await post(`/api/ui/record/plan/items/${st.copy}/links`, { remove_project_ids: st.removeFromCopy });
+    await post('/api/ui/record/plan/items', { id: st.copy, status: 'dropped', clear: ['cycle_id'], close_note: `주기 닫기를 되돌려 원래 항목 #${st.orig} 로 돌아갔다` });
+    await post('/api/ui/record/plan/items', { id: st.orig, status: st.origStatus });
+  }
+  return { back: plan.steps.length, kept: plan.kept.length };
+}
+/** 주기 닫기 — 한 번 눌러 바로 닫지 않는다. 못 끝낸 일이 어디로 가는지 보이고, 넘길지 둘지 고른 뒤 닫는다. 닫은 뒤에도 [되돌리기]. */
+function closeDrawer(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLElement {
+  const close = (): void => go(href({ close: null }));
+  const live = items.filter((x) => x.status === 'planned' || x.status === 'active');
+  const next = nextCycleOf(cycle, cycles);
+  let carry = live.length > 0;
+  const target = next ? `«${next.title}»` : '같은 길이의 새 주기';
+  const opt = (on: boolean, label: string): HTMLButtonElement => el('button', { type: 'button', role: 'radio', 'aria-checked': String(on === carry),
+    onclick: () => { carry = on; for (const [v, bt] of opts) bt.setAttribute('aria-checked', String(v === carry)); hint.textContent = hintText(); } }, label) as HTMLButtonElement;
+  // 고른 쪽에 따라 무슨 일이 생기는지 — 넘기면 다음 주기에 사본이 생기고, 두면 이 주기에 그대로 남는다
+  const hintText = (): string => carry
+    ? `넘기면 여기 항목은 «넘김» 으로 닫히고, ${target}에 같은 일이 «계획» 으로 새로 생겨요. 닫은 뒤에도 [주기 다시 열기] 로 되돌릴 수 있어요.`
+    : '두면 못 끝낸 일은 이 주기에 그대로 남고 다음 주기로는 가지 않아요. 나중에 [주기 다시 열기] 로 이어 갈 수 있어요.';
+  const hint = el('small', {}, '');
+  const opts: Array<[boolean, HTMLButtonElement]> = [[true, opt(true, `${target} 로 넘기기`)], [false, opt(false, '이 주기에 두기')]];
+  const pick = live.length ? el('div', { class: 'aj-seg', role: 'radiogroup', 'aria-label': '못 끝낸 일' }, opts.map((o) => o[1])) : null;
+  const go2 = chipBtn('주기 닫기', (e) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    if (b.disabled) return;
+    b.disabled = true;
+    const prev = new Map(live.map((x) => [x.id, x.status] as [number, string]));
+    post('/api/ui/record/plan/cycles', { id: cycle.id, status: 'closed', carry_unfinished: carry && live.length > 0 }).then((r: J) => {
+      go(href({ close: null }));
+      const n = (r?.carried_item_ids ?? []).length;
+      toast(n ? `주기를 닫고 못 끝낸 ${n}개를 «${r.carried_to?.title ?? '다음 주기'}» 로 넘겼어요` : '주기를 닫았어요', {
+        ms: 15000,
+        action: { label: '되돌리기', run: () => {
+          reopenCycle(cycle.id, prev).then((o) => { toast(o.back ? `주기를 다시 열고 ${o.back}개를 되가져왔어요` : '주기를 다시 열었어요'); redraw(); }, (err) => { toast(errText(err), true); redraw(); });
+        } },
+      });
+      redraw();
+    }, (err) => { b.disabled = false; toast(errText(err), true); });
+  }, 'aj-primary');
+  const body: unknown[] = [el('div', { class: 'aj-pl-ds' },
+    el('p', { class: 'aj-pl-say' }, live.length
+      ? `이 주기에 아직 못 끝낸 일이 ${live.length}개 있어요(진행 ${live.filter((x) => x.status === 'active').length} · 계획 ${live.filter((x) => x.status === 'planned').length}).`
+      : '이 주기에 못 끝낸 일이 없어요.'),
+    // label 로 감싸면 글을 눌러도 첫 단추(넘기기)가 눌린다 — div 로 둔다
+    pick ? el('div', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '못 끝낸 일은'), pick, (hint.textContent = hintText(), hint)) : null)];
+  if (live.length) body.push(el('div', { class: 'aj-pl-ds' }, el('div', { class: 'aj-pl-rows' }, live.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}` },
+    dot(statusTone(x.status)), face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement), el('span', { class: 'aj-pl-rr' }, ITEM_STATUS_LABEL[x.status] ?? x.status))))));
+  return drawer(`${cycle.title} 닫기`, close, body, el('span', { class: 'aj-pl-dsub' }, '주기 닫기'), el('div', { class: 'aj-pl-acts' }, go2, chipBtn('그만두기', close)));
+}
+/** 주기 다시 열기 — 닫을 때 넘긴 일을 다음 주기에서 되가져오니(그쪽에서 사라진다) 한 번 더 묻는다. */
+function reopenDrawer(cycle: Cycle, items: PlanItem[]): HTMLElement {
+  const close = (): void => go(href({ reopen: null }));
+  const moved = items.filter((x) => x.status === 'carried_over' && x.carried_to_id != null);
+  const ok = chipBtn('다시 열기', (e) => {
+    const b = e.currentTarget as HTMLButtonElement;
+    if (b.disabled) return;
+    b.disabled = true;
+    reopenCycle(cycle.id).then((o) => {
+      go(href({ reopen: null }));
+      toast(o.back ? `주기를 다시 열고 넘긴 ${o.back}개를 되가져왔어요${o.kept ? ` · ${o.kept}개는 다음 주기에서 이미 끝내거나 버려서 그대로 뒀어요` : ''}` : '주기를 다시 열었어요');
+      redraw();
+    }, (err) => { b.disabled = false; toast(errText(err), true); redraw(); });
+  }, 'aj-primary');
+  return drawer(`${cycle.title} 다시 열기`, close, [el('div', { class: 'aj-pl-ds' },
+    el('p', { class: 'aj-pl-say' }, moved.length
+      ? `닫을 때 다음 주기로 넘긴 일이 ${moved.length}개 있어요. 다시 열면 그 가운데 다음 주기에서 아직 끝내거나 버리지 않은 것을 이 주기로 되가져와요 — 다음 주기에서는 빠져요.`
+      : '이 주기를 다시 진행 중으로 돌려요.')),
+  moved.length ? el('div', { class: 'aj-pl-ds' }, el('div', { class: 'aj-pl-rows' }, moved.map((x) => el('div', { class: 'aj-pl-row' }, face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement))))) : null],
+  el('span', { class: 'aj-pl-dsub' }, '주기 다시 열기'), el('div', { class: 'aj-pl-acts' }, ok, chipBtn('그만두기', close)));
+}
+let planSeq = 0;
+async function renderPlan(host: HTMLElement, params: URLSearchParams): Promise<void> {
+  const mine = ++planSeq;
+  const q = new URLSearchParams({ backlog: 'true' });
+  if (params.get('c')) q.set('cycle_id', String(params.get('c')));
+  let b: J, g: J;
+  try {
+    [b, g] = await Promise.all([api(`/api/ui/record/plan?${q}`), api('/api/ui/record/goals').catch(() => ({ goals: [] }))]);
+  } catch (e) {
+    if (mine !== planSeq) return;
+    replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, `계획을 불러오지 못했어요. ${errText(e)}`), chipBtn('다시 불러오기', () => redraw())));
+    return;
+  }
+  const cycle: Cycle | null = b.cycle, cycles: Cycle[] = b.cycles ?? [], items: PlanItem[] = b.items ?? [], backlog: PlanItem[] = b.backlog ?? [];
+  const view = params.get('v') || localStorage.getItem(VIEW_KEY) || 'board';
+  const tools: unknown[] = [chipBtn('새 주기', () => go(href({ new: 'cycle' })), '', 'plus')];
+  if (cycle?.status === 'planned') tools.push(chipBtn('계획 회의 마치기', (e) => { void send(e.currentTarget as HTMLButtonElement, () => post('/api/ui/record/plan/cycles', { id: cycle.id, status: 'active' }), '이 주기를 시작했어요'); }, 'aj-primary'));
+  if (cycle?.status === 'active') tools.push(chipBtn('주기 닫기', () => go(href({ close: 'cycle', i: null, new: null }))));
+  if (cycle?.status === 'closed') tools.push(chipBtn('주기 다시 열기', () => go(href({ reopen: 'cycle', i: null, new: null }))));
+  const s = b.summary ?? {};
+  const kids: unknown[] = [el('div', { class: 'aj-bar' }, cycleNav(cycle, cycles), el('div', { class: 'aj-tools' }, ...tools))];
+  if (!cycle) {
+    kids.push(el('div', { class: 'aj-card aj-emptybox' }, el('h2', {}, '아직 주기가 없어요'), el('p', {}, '주기는 스프린트 하나예요. 보통 한 주로 잡고, 그 안에 끝내기로 한 일을 적어요.'),
+      chipBtn('이번 주로 주기 만들기', (e) => { void send(e.currentTarget as HTMLButtonElement, () => post('/api/ui/record/plan/cycles', { period_start: mondayOf(b.as_of) }), '주기를 만들었어요'); }, 'aj-primary')));
+  } else {
+    if (cycle.note_md) kids.push(el('section', { class: 'aj-card aj-pl-focus' }, el('h3', {}, '이 주기에 집중할 것'), el('p', {}, cycle.note_md)));
+    const total = s.total ?? items.length, done = s.done ?? items.filter((x) => x.status === 'done').length;
+    const active = items.filter((x) => x.status === 'active').length;
+    kids.push(el('section', { class: 'aj-card aj-scard aj-pl-sum', 'aria-label': '이 주기 요약' },
+      el('h3', {}, '이 주기 한눈에', el('span', {}, `${periodLabel(cycle)} · ${CYCLE_STATUS_LABEL[cycle.status] ?? cycle.status}`)),
+      el('div', { class: 'aj-kpis aj-pl-kpis' },
+      kpi(`${total}개`, '이번 주기 계획', cycleProgress(total, done)),
+      kpi(total ? `${Math.round(done / total * 100)}%` : '–', '끝낸 비율', `${done}개 끝냄 · ${active}개 진행 중`),
+      kpi(`${s.proposed ?? 0}개`, '받을 제안', s.proposed ? '보드의 «제안» 칸에서 받아요' : null, s.proposed ? 'watch' : ''),
+      kpi(`${s.no_goal ?? 0}개`, '목적에 안 이어진 일', null),
+      kpi(`${s.unlinked ?? 0}개`, '실행이 안 붙은 일', null))));
+    kids.push(el('div', { class: 'aj-pl-viewbar' }, seg(VIEWS, view, (k) => { localStorage.setItem(VIEW_KEY, k); go(href({ v: k })); }, '계획 보기 방식', 'aj-modes')));
+    kids.push(view === 'table' ? tableView(items) : view === 'people' ? groupedView(peopleGroups(items), true) : view === 'goals' ? groupedView(goalGroups(items), false) : boardView(items, cycle));
+    if (view !== 'board' && cycle.status !== 'closed') kids.push(el('div', { class: 'aj-card aj-pl-addcard' }, quickAdd(cycle.id, '이번 주기에 끝낼 일을 적고 Enter')));
+    kids.push(unlinkedSection(cycle));
+  }
+  kids.push(el('section', { class: 'aj-card aj-scard aj-pl-backlog', 'aria-label': '후보' },
+    el('h3', {}, '후보', el('span', {}, `${backlog.length}개 · 아직 주기에 넣지 않은 일`)),
+    backlog.length ? el('div', { class: 'aj-pl-rows' }, backlog.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}` }, dot(statusTone(x.status)), face(x.owner),
+      el('a', { class: 'aj-pl-rt', href: href({ i: String(x.id) }) }, x.statement, x.goal && !x.goal.hidden ? el('small', {}, ` · ${x.goal.statement}`) : null),
+      cycle && cycle.status !== 'closed' ? el('button', { type: 'button', class: 'aj-mini', onclick: () => { void send(null, () => post('/api/ui/record/plan/items', { id: x.id, cycle_id: cycle.id, ...(x.status === 'proposed' ? {} : { status: 'planned' }) })); } }, icon('plus'), '이 주기에 넣기') : null)))
+      : empty('아직 주기에 넣지 않은 일이 없어요.'), quickAdd(null, '나중에 할 일을 후보로 적고 Enter')));
+  if (params.get('new') === 'cycle') kids.push(cycleDrawer(cycles, b.as_of));
+  else if (params.get('close') === 'cycle' && cycle && cycle.status === 'active') kids.push(closeDrawer(cycle, cycles, items));
+  else if (params.get('reopen') === 'cycle' && cycle && cycle.status === 'closed') kids.push(reopenDrawer(cycle, items));
+  else if (params.get('i')) kids.push(await itemDrawer(Number(params.get('i')), cycles, g.goals ?? []));
+  if (mine !== planSeq) return;
+  //  다시 그려도 하던 자리를 잃지 않게 — 서랍의 스크롤과 초점(같은 이름의 칸), 적다 만 «한 줄 더하기» 의 글을 새 화면에 옮긴다.
+  const was = host.querySelector('.aj-pl-drawer') as HTMLElement | null;
+  const act = document.activeElement as HTMLElement | null;
+  const keep = was ? { top: (was.querySelector('.aj-pl-db') as HTMLElement | null)?.scrollTop ?? 0, label: act && was.contains(act) ? act.getAttribute('aria-label') ?? '' : '' } : null;
+  const drafts = new Map<string, string>();
+  for (const inp of Array.from(host.querySelectorAll('input.aj-pl-add')) as HTMLInputElement[]) if (inp.value) drafts.set(inp.placeholder, inp.value);
+  replaceKids(host, ...kids);
+  for (const inp of Array.from(host.querySelectorAll('input.aj-pl-add')) as HTMLInputElement[]) { const v = drafts.get(inp.placeholder); if (v) inp.value = v; }
+  const now = host.querySelector('.aj-pl-drawer') as HTMLElement | null;
+  if (now) {
+    const body = now.querySelector('.aj-pl-db') as HTMLElement | null;
+    if (body && keep) body.scrollTop = keep.top;
+    const again = keep?.label ? (Array.from(now.querySelectorAll('[aria-label]')) as HTMLElement[]).find((e) => e.getAttribute('aria-label') === keep.label) : null;
+    //  서랍이 열려 있으면 초점을 서랍에 둔다 — Esc 가 바로 닫고, 화면 낭독기가 서랍부터 읽는다(붙은 뒤라야 초점이 간다).
+    (again ?? now).focus({ preventScroll: true });
+  }
+}
+
+// ── 들머리 ──────────────────────────────────────────────────────────────────────────────────────
+/** `#/agile…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agile'). 틀(페이지 탭)과 스크럼 · 회고는 agile-sr.ts 가 맡는다. */
+export async function renderAgileApp(center: HTMLElement, segs: string[], params: URLSearchParams): Promise<void> {
+  //  계획은 에이전트 기록과 같은 스위치 아래에 있다(목표가 거기 있다) — 꺼진 워크스페이스에서는 기록을 부르지 않는다(주소가 없다 · 404).
+  if (!featureOn('agent_record')) {
+    cur = null;
+    replaceKids(center, el('div', { class: 'aj-page ds3' }, el('main', { class: 'aj-scroll' }, el('div', { class: 'aj-wrap' }, el('div', { class: 'aj-card aj-emptybox' },
+      el('h2', {}, '이 워크스페이스에는 애자일 앱이 켜져 있지 않아요'), el('p', {}, '목표와 계획의 기록은 워크스페이스마다 관리자가 켜야 쓸 수 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
+    return;
+  }
+  const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
+  const tab = seg1 === 'scrum' ? 'scrum' : seg1 === 'retro' ? 'retro' : 'plan';
+  cur = { center, segs, params, host: null };
+  await showAgile(center, tab, params, { renderPlan: async (host, p) => { if (cur) cur.host = host; await renderPlan(host, p); } });
+}

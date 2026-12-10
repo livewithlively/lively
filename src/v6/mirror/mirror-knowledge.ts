@@ -8,28 +8,38 @@ import { classifyIngest } from "../../org/ingest/ingest-classify.js";
 import type { RawItem } from "../../items/store.js";
 import { resolveIngestPolicy } from "../../org/ingest/ingest-policy.js";
 import { getIngestPolicyRules } from "../../org/ingest/ingest-policy-load.js";
-import { auditConnector, auditLifecycleSweep, claimSyncStateSql } from "./mirror-common.js";
+import { auditConnector, auditLifecycleSweep, claimSyncStateSql, pgDeep, pgText } from "./mirror-common.js";
 import { boundCollector } from "../../connectors/config.js";
+import { acceptableNameHint, collectorCategoryFor } from "./output-rules.js";
+import { isNoopResync, type MirrorRowNow } from "./resync-noop.js";
 
 /**
  * 수집기 '지식 직행'의 대상 분류 적용(#1419 T3) — output_config.target_category.
+ *  경로 규칙(output_config.category_rules)이 있으면 그 첫 일치가 먼저다 — 한 레포의 문서가 여러 도메인에 걸칠 때
+ *  (제품 문서 레포: 카드 · 지출관리 · 그로스 …) 카테고리 하나로는 전부 한 축에 몰린다. 판정은 output-rules.ts.
  *
  *  ⚠ **신규 삽입에만** 건다. 이 파일의 오랜 불변식이 "재싱크는 사람이 부여한 분류·핀을 지우지 않는다"이고,
  *   매 싱크마다 분류를 다시 박으면 사람이 옮겨 놓은 지식이 다음 싱크에 원위치로 끌려간다.
  *  mapped_by='rule'(사람도 LLM도 아닌 설정에서 온 것) · state='confirmed'(관리자가 명시한 값이라 제안이 아니다).
- *  분류 key 가 실재하지 않으면 조용히 넘어간다 — 오타 하나로 수집 전체를 멈추게 하지 않는다.
+ *  분류 key 가 실재하지 않거나 비활성이면 조용히 넘어간다 — 오타 하나로 수집 전체를 멈추게 하지 않고, 비활성 분류는 지식을 받지 않는다.
  */
-async function applyCollectorTargetCategory(client: pg.PoolClient, name: string, isInsert: boolean): Promise<void> {
+async function applyCollectorTargetCategory(client: pg.PoolClient, name: string, isInsert: boolean, itemPath?: string): Promise<void> {
   if (!isInsert) return;
-  const cfg = boundCollector()?.outputConfig;
-  const key = typeof cfg?.target_category === "string" ? cfg.target_category.trim() : "";
+  const key = collectorCategoryFor(boundCollector()?.outputConfig, itemPath);
   if (!key) return;
+  //  호출자(connector-mirror)는 item 단위 트랜잭션 안이다 — 실패한 문장은 트랜잭션을 abort 시켜 뒤의 감사·커밋까지 깨므로
+  //   SAVEPOINT 로 되돌려야 «비치명» 이 성립한다.
+  await client.query("SAVEPOINT collector_target_category");
   try {
     await client.query(
       `INSERT INTO knowledge_category(name, category_id, mapped_by, state)
-         SELECT $1, c.id, 'rule', 'confirmed' FROM category c WHERE c.key = $2
+         SELECT $1, c.id, 'rule', 'confirmed' FROM category c WHERE c.key = $2 AND c.state = 'active' FOR KEY SHARE OF c
        ON CONFLICT (name, category_id) DO NOTHING`, [name, key]);
-  } catch { /* 분류 연결 실패는 비치명 — 지식 자체는 이미 적재됐다(분류는 분류기가 나중에 붙일 수 있다) */ }
+    await client.query("RELEASE SAVEPOINT collector_target_category");
+  } catch {
+    //  분류 연결 실패는 비치명 — 지식 자체는 이미 적재됐다(분류는 분류기가 나중에 붙일 수 있다)
+    await client.query("ROLLBACK TO SAVEPOINT collector_target_category");
+  }
 }
 
 // notion(및 K류) → knowledge(observed) 멱등 upsert. 본문 실변경 시에만 audit. true=적재, false=skip.
@@ -40,12 +50,12 @@ export async function mirrorKnowledgeV6(
 ): Promise<boolean> {
   const instance = normalizeExternalInstance(it.provenance.instance);
   // 🔴H1 redact — 쓰기 전 평문 시크릿 마스킹.
-  const title = it.title == null ? null : redactString(String(it.title));
-  const body = redactString(String(it.body ?? ""));
-  const baseFields = redactDeep(it.fields && typeof it.fields === "object" ? it.fields : {}) as Record<string, unknown>;
+  const title = it.title == null ? null : pgText(redactString(String(it.title)));
+  const body = pgText(redactString(String(it.body ?? "")));
+  const baseFields = pgDeep(redactDeep(it.fields && typeof it.fields === "object" ? it.fields : {})) as Record<string, unknown>;
   // 구 미러처럼 원 item.type 을 fields._item_type 에 가산 보존(type 필터 무손실 복원용 — v6 에 kind 없음).
   const fields = { ...baseFields, _item_type: it.type };
-  const raw = it.raw == null ? null : redactDeep(it.raw);
+  const raw = it.raw == null ? null : pgDeep(redactDeep(it.raw));
   const author = `connector:${system}`;
   // #551 아카이브 전파 — 원본이 아카이브/휴지통이면 lifecycle='archived'(기본 목록에서 숨고 보존). 신규 lifecycle 은 아래 정책으로.
   const isArchived = baseFields.archived === true || baseFields.in_trash === true;
@@ -53,12 +63,15 @@ export async function mirrorKnowledgeV6(
   const sort = typeof it.sort === "number" && Number.isFinite(it.sort) ? Math.trunc(it.sort) : null;
 
   // ── 감사 노이즈 게이트 — external 좌표로 기존 행을 읽어 본문/제목 비교. insert=항상 1건, no-op 재싱크=audit 생략. ──
+  //  무변경 판정(resync-noop.ts)이 DO UPDATE 가 쓰는 칸을 전부 대조하므로 그 칸들을 함께 읽는다.
   const prev = await client.query(
-    `SELECT name, title, body_md FROM knowledge
+    `SELECT name, title, body_md, injection, provenance, confidence, source, lifecycle, external_url, occurred_at,
+            parent_external_id, parent_name, fields, raw, sort
+       FROM knowledge
      WHERE external_system=$1 AND external_instance=$2 AND external_id=$3`,
     [system, instance, externalId],
   );
-  const prevRow = prev.rows[0] as { name: string; title: string | null; body_md: string } | undefined;
+  const prevRow = prev.rows[0] as (MirrorRowNow & { name: string; body_md: string }) | undefined;
   const isInsert = !prevRow;
   const contentChanged = isInsert
     || (prevRow.title ?? null) !== (title ?? null)
@@ -71,8 +84,12 @@ export async function mirrorKnowledgeV6(
   if (isArchived) lifecycle = "archived";
   else if (isInsert) {
     // #653 유키(ANTHROPIC_API_KEY) 시 classifyIngest 로 category(area)·민감 라벨 판정 → 4축 정책. 무키면 호출 안 함(system·provenance 축만, 오버헤드 0).
+    //  그 판정은 정책 규칙의 category·sensitive 축에만 쓰인다 — 그 축을 보는 켜진 규칙이 없으면 결과가 버려지므로 부르지 않는다.
+    //   (전량을 다시 읽는 커넥터의 첫 싱크는 신규가 수천 건이라, 버려질 분류 호출이 그만큼 나간다.)
+    const policyRules = await getIngestPolicyRules();
+    const needsCls = policyRules.some((r) => r.enabled !== false && (r.match_category || r.match_sensitive));
     let clsCategory: string | null = null, clsSensitive: string | null = null;
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (process.env.ANTHROPIC_API_KEY && needsCls) {
       try { const cls = await classifyIngest({ text: body, source: `${it.type}:${system}`, externalSystem: system }); clsCategory = cls.area; clsSensitive = cls.sensitive; }
       catch { /* 분류 실패 → null(system·provenance 축만으로 폴백) */ }
     }
@@ -81,7 +98,7 @@ export async function mirrorKnowledgeV6(
     //  actor_kind='connector' 축은 두지 않는다 — 미러는 provenance='observed' 로 이미 결정론적으로 식별된다.
     const action = resolveIngestPolicy(
       { provenance: "observed", system, category: clsCategory, channel: null, sensitive: clsSensitive },
-      await getIngestPolicyRules()).create;
+      policyRules).create;
     if (action === "drop") return false;   // 오너 정책상 이 출처는 위키화하지 않음(원본은 외부에 잔존)
     lifecycle = action === "confirm" ? "pending" : "active";
   } else lifecycle = "active"; // 재싱크: VALUES 미반영(ON CONFLICT CASE 가 기존 lifecycle 보존)
@@ -92,8 +109,22 @@ export async function mirrorKnowledgeV6(
   //  #669 임베딩: 미러는 쓰기훅(embedKnowledgeBestEffort=knowledge_save 경로) 밖이라, 제목/본문 실변경($16) 시
   //   embedding_* 를 리셋해 pending(IS NULL) 풀로 되돌린다(신규 insert 는 어차피 NULL) → 게이트웨이 자동 pending
   //   백필(runAutoBackfillSweep)이 재임베딩. 리셋 없인 갱신분이 옛 텍스트의 스테일 벡터로 남아 백필이 영영 못 잡는다.
-  const name = prevRow?.name ?? unitName(system, externalId);
+  //  name_hint(경로 모드 등)는 신규에만 — 재싱크는 이미 가진 이름을 바꾸지 않는다(사람이 건 링크 · 핀이 이름에 붙어 있다).
+  const name = prevRow?.name ?? acceptableNameHint(it.name_hint) ?? unitName(system, externalId);
   const parentName = it.parent_external_id ? unitName(system, it.parent_external_id) : null;
+  //  무변경 재싱크 — 판(version) · updated_at 을 올리지 않고 last_synced_at(삭제 전파 스윕의 근거) · 수집기 표식만 갱신한다.
+  //   true 를 돌려준다: 이 항목은 «관측됐다» — 인입 수가 0 이면 스윕을 건너뛰는 안전장치가 무변경 run 에서 잘못 서지 않게.
+  if (prevRow && isNoopResync(prevRow, {
+    title, body_md: body, source: system, archived: isArchived, external_url: it.provenance.external_url ?? null,
+    occurred_at: it.occurred_at ?? null, parent_external_id: it.parent_external_id ?? null, parent_name: parentName,
+    fields, raw, sort,
+  })) {
+    await client.query(
+      `UPDATE knowledge SET last_synced_at=now(),
+              sync_state=CASE WHEN $2::text IS NULL THEN knowledge.sync_state ELSE ${claimSyncStateSql("knowledge.sync_state", "$2")} END
+        WHERE name=$1`, [prevRow.name, claimKey ?? null]);
+    return true;
+  }
   const r = await client.query(
     `INSERT INTO knowledge(
         name, title, body_md, injection, provenance, lifecycle, confidence, source,
@@ -132,7 +163,7 @@ export async function mirrorKnowledgeV6(
      lifecycle, sort, contentChanged, claimKey ?? null],
   );
   const finalName = (r.rows[0] as { name: string }).name;
-  await applyCollectorTargetCategory(client, finalName, isInsert);
+  await applyCollectorTargetCategory(client, finalName, isInsert, it.path);
 
   if (contentChanged) {
     const beforeSnap = isInsert ? null : { name: finalName, title: prevRow!.title, body_md: prevRow!.body_md };
@@ -154,11 +185,11 @@ export async function mirrorKnowledgeV6(
 export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string): Promise<boolean> {
   const instance = normalizeExternalInstance(it.provenance.instance);
   const name = externalId;                                   // 슬러그 = name = external_id
-  const title = it.title == null ? null : redactString(String(it.title));
-  const body = redactString(String(it.body ?? ""));
-  const baseFields = redactDeep(it.fields && typeof it.fields === "object" ? it.fields : {}) as Record<string, unknown>;
+  const title = it.title == null ? null : pgText(redactString(String(it.title)));
+  const body = pgText(redactString(String(it.body ?? "")));
+  const baseFields = pgDeep(redactDeep(it.fields && typeof it.fields === "object" ? it.fields : {})) as Record<string, unknown>;
   const fields = { ...baseFields, _item_type: it.type };
-  const raw = it.raw == null ? null : redactDeep(it.raw);
+  const raw = it.raw == null ? null : pgDeep(redactDeep(it.raw));
   const author = `connector:${system}`;
   const sort = typeof it.sort === "number" && Number.isFinite(it.sort) ? Math.trunc(it.sort) : null;
 
@@ -197,7 +228,7 @@ export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem
      author, sort, contentChanged],
   );
   const finalName = (r.rows[0] as { name: string }).name;
-  await applyCollectorTargetCategory(client, finalName, isInsert);
+  await applyCollectorTargetCategory(client, finalName, isInsert, it.path);
   if (contentChanged) {
     const beforeSnap = isInsert ? null : { name: finalName, title: prevRow!.title, body_md: prevRow!.body_md };
     const afterSnap = { name: finalName, title, body_md: body, provenance: "observed", confidence: "observed", source: system, author, lifecycle: "active" };

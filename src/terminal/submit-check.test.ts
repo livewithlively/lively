@@ -370,3 +370,149 @@ test("G14·#4852 다시 보고 누르기(confirmBeforePress) — 누를 박자�
   await c.step(SUBMIT_STUCK_MS + 100);
   assert.deepEqual(await c.step(SUBMIT_POLL_MS), ["enter"], "기본(아웃박스)은 한 박자 한 걸음 그대로");
 });
+
+// ── #5835 사람이 거둔 지시엔 누르지 않는다 ──────────────────────────────────────────────────────────
+//  신고(상민님 2026-11-30): 대화창에서 보낸 말을 터미널에서 Esc 로 끊으면 «다시 자동 send 가 돼서 Esc 를 3~4번 눌러야 멈춘다».
+//   제출 직후 Esc 를 누르면 Claude Code 가 그 말을 입력칸에 되돌려 놓고, 지킴이는 그것을 «미제출로 남은 글» 로 읽어 Enter 를 눌렀다.
+//  엣지 표:
+//   R1 우리 글 → 빈 칸 → 우리 글                 → returned · 그 뒤 Enter 0 · 보기도 0 · 창 끝 Enter 안 누름
+//   R2 빈 칸 → 우리 글(앞서 우리 글을 본 적 없음) → 종전대로 누른다(바쁜 Claude Code 는 글을 읽기 전까지 빈 칸을 보여 준다 — #4818)
+//   R3 우리 글(미제출) → Enter → 빈 칸 → 우리 글  → returned(지킴이가 눌러 제출된 뒤 끊은 판도 같다)
+//   R4 우리 글 → 다른 글 → 우리 글               → 종전대로(빈 칸을 본 적이 없다)
+//   C1 cancelled=참                              → 누를 차례에 안 누른다 · cancelled · 창 끝 Enter 도 안 누른다
+//   C2 cancelled 가 던진다                        → 취소가 아니다(모른다고 멈추지 않는다) — 종전대로 누른다
+//   C3 cancelled 는 누르기 직전에만 묻는다         → 보는 박자엔 0번
+//   C4 confirmBeforePress + returned             → 누르기 직전의 다시 보기에서 되돌아온 글이면 안 누른다
+/** 화면 차례(panes)와 취소 답을 주는 지킴이 — 마지막 화면은 계속 되풀이한다. */
+function rig2(panes: string[], o: { cancelled?: () => Promise<boolean>; guard?: sc.SubmitGuardOpts } = {}) {
+  const clock = { t: 0 };
+  const log: string[] = [];
+  let i = 0;
+  const g = submitGuard({
+    peek: async () => { log.push("peek"); return { ok: true, pane: panes[Math.min(i++, panes.length - 1)]! }; },
+    enter: async () => { log.push("enter"); },
+    now: () => clock.t,
+    ...(o.cancelled ? { cancelled: async () => { log.push("ask"); return o.cancelled!(); } } : {}),
+  }, LONG, o.guard);
+  const step = async (ms = SUBMIT_STUCK_MS + 100): Promise<string[]> => { clock.t += ms; const before = log.length; await g.tick(); return log.slice(before); };
+  return { g, log, step };
+}
+const EMPTY_BOX = screen([`❯${NB}`]);
+const OTHER_BOX = screen([`❯${NB}사람이 쓰던 다른 글`]);
+
+test("★ R1 우리 글 → 빈 칸 → 우리 글 = 사람이 Esc 로 끊어 되돌아온 글 — Enter 를 누르지 않고 더 보지도 않는다", async () => {
+  const r = rig2([STUCK, EMPTY_BOX, STUCK]);
+  assert.deepEqual(await r.step(1_000), ["peek"]);            // 우리 글(Enter 뒤 1.5초 전 — 아직 누를 때가 아니다)
+  assert.equal(r.g.halted(), null);
+  assert.deepEqual(await r.step(1_000), ["peek"]);            // 빈 칸 — 제출됐다
+  assert.equal(r.g.last(), "empty");
+  assert.deepEqual(await r.step(1_000), ["peek"]);            // 우리 글이 되돌아왔다
+  assert.equal(r.g.halted(), "returned");
+  for (let k = 0; k < 6; k++) assert.deepEqual(await r.step(), [], "되돌아온 글을 본 뒤에도 무언가 했다");
+  assert.equal(r.g.presses(), 0, "사람이 끊은 지시에 Enter 를 눌렀다 — 그 지시가 다시 들어간다");
+  assert.equal(r.g.shouldPressAtWindowEnd(), false);
+  assert.equal(await r.g.pressAtWindowEnd(), false);
+  assert.ok(!r.log.includes("enter"));
+});
+
+test("R2 빈 칸 → 우리 글(앞서 우리 글을 본 적 없음) — 종전대로 누른다(바쁜 Claude Code 가 글을 늦게 읽은 판)", async () => {
+  const r = rig2([EMPTY_BOX, STUCK]);
+  assert.deepEqual(await r.step(), ["peek"]);
+  assert.deepEqual(await r.step(), ["peek"]);
+  assert.equal(r.g.halted(), null, "빈 칸 → 우리 글 만으로 사람이 끊었다고 읽었다 — 늦게 읽힌 미제출 글이 입력칸에 남는다(#4818)");
+  assert.deepEqual(await r.step(), ["enter"]);
+  assert.equal(r.g.presses(), 1);
+});
+
+test("R3 미제출 글에 Enter 를 눌러 제출된 뒤 되돌아온 글 — 그 뒤로는 누르지 않는다", async () => {
+  const r = rig2([STUCK, EMPTY_BOX, STUCK]);
+  assert.deepEqual(await r.step(), ["peek"]);
+  assert.deepEqual(await r.step(), ["enter"]);                // 미제출이라 한 번 눌렀다
+  assert.deepEqual(await r.step(), ["peek"]);                 // 빈 칸 — 제출됐다
+  assert.deepEqual(await r.step(), ["peek"]);                 // 되돌아왔다
+  assert.equal(r.g.halted(), "returned");
+  for (let k = 0; k < 4; k++) assert.deepEqual(await r.step(), []);
+  assert.equal(r.g.presses(), 1);
+});
+
+test("R4 우리 글 → 다른 글 → 우리 글 — 빈 칸을 본 적이 없으면 종전대로다", async () => {
+  const r = rig2([STUCK, OTHER_BOX, STUCK]);
+  await r.step(1_000); await r.step(1_000);
+  assert.deepEqual(await r.step(), ["peek"]);
+  assert.equal(r.g.halted(), null);
+  assert.deepEqual(await r.step(), ["enter"]);
+});
+
+test("★ C1 사람이 취소했다 — 누를 차례에 안 누르고, 창 끝 Enter 도 안 누른다", async () => {
+  let cancelled = false;
+  const r = rig2([STUCK], { cancelled: async () => cancelled });
+  assert.deepEqual(await r.step(), ["peek"]);
+  cancelled = true;
+  assert.deepEqual(await r.step(), ["ask"], "누를 차례에 취소를 묻고 누르지 않는다");
+  assert.equal(r.g.halted(), "cancelled");
+  for (let k = 0; k < 4; k++) assert.deepEqual(await r.step(), []);
+  assert.equal(await r.g.pressAtWindowEnd(), false);
+  assert.equal(r.g.presses(), 0);
+
+  //  창 끝에서 처음 취소를 아는 판 — 입력칸을 못 읽어(unknown) 종전이면 눌렀다.
+  const w = rig2([screen(["알 수 없는 화면"])], { cancelled: async () => true });
+  await w.step();
+  assert.equal(w.g.shouldPressAtWindowEnd(), true, "전제 — 취소를 묻기 전엔 종전 판단이다");
+  assert.equal(await w.g.pressAtWindowEnd(), false);
+  assert.ok(!w.log.includes("enter"));
+});
+
+test("C2 취소 확인이 던지면 취소가 아니다 — 종전대로 누른다", async () => {
+  const r = rig2([STUCK], { cancelled: async () => { throw new Error("DB 순간 장애"); } });
+  await r.step();
+  assert.deepEqual(await r.step(), ["ask", "enter"]);
+  assert.equal(r.g.halted(), null);
+});
+
+test("C3 취소는 누르기 직전에만 묻는다 — 보는 박자엔 묻지 않는다", async () => {
+  const r = rig2([EMPTY_BOX], { cancelled: async () => false });
+  for (let k = 0; k < 5; k++) await r.step();
+  assert.equal(r.log.filter((x) => x === "ask").length, 0);
+});
+
+test("C4 confirmBeforePress — 누르기 직전의 다시 보기에서 되돌아온 글이면 안 누른다", async () => {
+  //  보기: 우리 글 → 빈 칸 → (다음 박자) 우리 글. 누를 차례가 잡힌 적이 없어야 한다.
+  const r = rig2([STUCK, EMPTY_BOX, STUCK], { guard: { confirmBeforePress: true } });
+  await r.step(1_000); await r.step(1_000); await r.step(1_000);
+  assert.equal(r.g.halted(), "returned");
+  for (let k = 0; k < 4; k++) await r.step();
+  assert.equal(r.g.presses(), 0);
+});
+
+//   R5 빈 칸 + 턴이 도는 화면(«esc to interrupt») → 우리 글   → returned(한가한 Claude Code 는 1초 안에 제출한다 — 첫 보기가 이미 빈 칸)
+//   R6 빈 칸 + 턴이 안 도는 화면 → 우리 글                    → 종전대로(R2 와 같다 — 꼬리 안내가 근거다)
+//   R7 turnRunning 표: 입력칸 아래 꼬리의 «to interrupt» 만 센다(대화 속 같은 글·입력칸 위 줄은 세지 않는다 · 가로줄이 없으면 거짓)
+const RUN_FOOT = "  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 6 agents";
+//  2026-11-30 이 맥에서 띄운 Claude Code 2.1.332 — 붙여넣기+Enter 0.8초 뒤 화면 모양(제출 훅이 도는 중).
+const RUNNING_EMPTY = [...HEAD, `❯ ${LONG}`, "", "✽ Honking… (running UserPromptSubmit hooks… 1/2 · 0s)", "", RULE, `❯${NB}`, RULE, RUN_FOOT].join("\n");
+
+test("★ R5 첫 보기가 이미 빈 칸 + 턴이 도는 화면 → 우리 글이 되돌아오면 returned — Enter 를 누르지 않는다(실측 2.1.332 의 흔한 판)", async () => {
+  const r = rig2([RUNNING_EMPTY, STUCK]);
+  assert.deepEqual(await r.step(1_000), ["peek"]);
+  assert.equal(r.g.last(), "empty");
+  assert.deepEqual(await r.step(1_000), ["peek"]);
+  assert.equal(r.g.halted(), "returned");
+  for (let k = 0; k < 6; k++) assert.deepEqual(await r.step(), []);
+  assert.equal(r.g.presses(), 0, "사람이 끊은 지시에 Enter 를 눌렀다");
+});
+
+test("R6 빈 칸이어도 턴이 도는 근거가 없으면 종전대로 — 뒤늦게 보인 우리 글에 Enter 를 누른다", async () => {
+  const r = rig2([EMPTY_BOX, STUCK]);
+  await r.step(1_000); await r.step();
+  assert.equal(r.g.halted(), null);
+  assert.deepEqual(await r.step(), ["enter"]);
+});
+
+test("R7 turnRunning — 입력칸 아래 꼬리의 «to interrupt» 만 센다", () => {
+  assert.equal(sc.turnRunning(RUNNING_EMPTY), true);
+  assert.equal(sc.turnRunning(EMPTY_BOX), false);
+  assert.equal(sc.turnRunning(screen([`❯${NB}`], "  ⏵⏵ auto mode on · ctrl+c to interrupt")), true, "키 바인딩이 바뀌어도 «to interrupt» 는 남는다");
+  assert.equal(sc.turnRunning([...HEAD, "⏺ press esc to interrupt the run", RULE, `❯${NB}`, RULE, FOOT].join("\n")), false, "대화 속 같은 글을 셌다");
+  assert.equal(sc.turnRunning("esc to interrupt"), false, "가로줄(입력칸)이 없는 화면에서 참을 냈다");
+  assert.equal(sc.turnRunning(""), false);
+});

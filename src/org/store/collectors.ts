@@ -12,6 +12,7 @@ import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js
 import { encryptSecret, secretsEnabled } from "../credentials/secret-box.js";
 import { collectorPresetCatalog, type ResolvedPreset } from "./collector-presets.js";
 import { audit } from "./audit.js";
+import { managedMode } from "../tenancy/state.js";
 
 /** 관리탭용 수집기 뷰 — 시크릿 '값'은 절대 담기지 않는다(설정 여부만). */
 export interface CollectorView {
@@ -29,22 +30,72 @@ export interface CollectorView {
   note: string | null;
   sort: number;
   updated_at: string | null;
+  /**
+   * (#5999) 단위 관리 수집기인가 — «인증 하나» 를 대표하고, 무엇을 읽을지는 수집 단위 표의 담당 판정이 정한다.
+   *  연결 화면 토글이 만든 수집기만 true. 손으로 만든 수집기는 false(제 설정 범위를 통째로 읽는다).
+   */
+  unit_managed: boolean;
   /** 프리셋에서 파생 — 폼을 그리는 데 필요한 것들(프론트가 프리셋 표를 따로 안 들고 있게). */
   preset_label: string;
   fields: ConnectorField[];
   guide?: { intro?: string; steps: string[]; url?: string };
   /** 마스터키(CONNECTOR_SECRET_KEY) 설정 여부 — 관리탭 안내용. */
   secrets_enabled: boolean;
-  /** 자동 싱크 잡 상태(org_cron). */
-  sync_job: { enabled: boolean; interval_sec: number } | null;
+  /** 자동 싱크 잡 상태(org_cron). auto_disabled_at — 연속 실패로 서킷 브레이커가 끈 시각(사람이 끈 것과 가른다). */
+  sync_job: {
+    enabled: boolean; interval_sec: number;
+    fail_streak: number; auto_disabled_at: string | null; auto_disabled_reason: string | null;
+  } | null;
   /** 최근 실행(connector_run) 요약 — 목록에서 '도는지'가 바로 보이게. */
   /** error — 실패했을 때 사람이 읽을 사정 한 줄(#4135 · 목록의 둘째 줄이 원인을 바로 말한다). 성공이면 null. */
   last_run: { id: number; status: string; mode: string; started_at: string; finished_at: string | null; error?: string | null } | null;
 }
 
+/**
+ * (#5999) 이 사람의 수집기를 찾는다(순수) — 사람마다 하나인 앱에서.
+ *  ① 그 사람의 연결로 도는 수집기(token_source = member:<그 사람>) — 사람마다 하나가 되기 전에 만들어진 옛 단일 수집기
+ *     (`<instance>`)도 여기 걸린다. 그 수집기는 지금 주인의 것으로 남아 읽은 위치를 그대로 잇는다(이름을 바꾸면 처음부터 다시 읽는다).
+ *  ② 없으면 그 사람 전용 키(`<instance>:<구성원 id>`)의 수집기(연결을 바꿔 token_source 가 비었더라도 제 것이다).
+ *  남의 연결로 도는 옛 단일 수집기는 내 것이 아니다 — 내가 켜면 내 것이 따로 생긴다(갈아끼우지 않는다).
+ */
+export function findMemberCollector<C extends Pick<CollectorView, "preset_key" | "instance_key" | "config">>(
+  all: readonly C[], preset: string, instance: string, memberId: string,
+): C | undefined {
+  const family = all.filter((c) => c.preset_key === preset && (c.instance_key === instance || c.instance_key.startsWith(`${instance}:`)));
+  return family.find((c) => c.config?.token_source === `member:${memberId}`)
+    ?? family.find((c) => c.instance_key === `${instance}:${memberId}`);
+}
+
+/**
+ * (#5999) 토글이 수집기를 저장할 때 «단위 관리» 표시를 어떻게 줄지(순수).
+ *  **새로 만들 때만** 단위 관리 수집기로 만든다. 이미 있던 수집기는 다시 켜도 표시를 건드리지 않는다(빈 객체 = 지금 값 유지) —
+ *  잘 돌던 워크스페이스의 수집기가 배포나 다시 켜기만으로 새 방식(맡은 단위만 읽기 · 단위 공개범위)으로 넘어가면 안 된다.
+ */
+export function unitManagedOnSave(existing: unknown, wanted = true): { unit_managed?: true } {
+  return wanted && !existing ? { unit_managed: true } : {};
+}
+
 /** 수집기의 자동 싱크 크론 잡 id — 인스턴스마다 하나. 구 `sync-<system>` 과 네임스페이스가 갈린다. */
 export function collectorJobId(id: number): string {
   return `collector-${id}`;
+}
+
+/**
+ * 자동 수집이 멈춰 있나(#5040, 순수 함수) — 수집기는 켜져 있는데 그 주기 잡을 서킷 브레이커가 끈 상태.
+ *  연결 화면·연결 상태는 수집기의 enabled 만 보고 «모으는 중» 이라 말해 왔다(셀프호스트 실측 2026-10-26:
+ *  슬랙 두 수집기와 리니어가 자동 정지된 채 «수집 중» 이었고 자료는 0건·이틀째 정지).
+ *  잡이 켜져 있는데 auto_disabled_at 만 남은 행은 멈춘 게 아니다(예전 다시 켜기가 흔적을 안 지웠다) — 잡의 enabled 도 본다.
+ */
+export function collectorStalled(c: Pick<CollectorView, "enabled" | "sync_job">): boolean {
+  return c.enabled && !!c.sync_job && !c.sync_job.enabled && !!c.sync_job.auto_disabled_at;
+}
+
+/** 멈춘 수집기를 사람에게 한 줄로(순수 함수) — 무엇이 몇 번 실패했고 마지막에 왜였는지, 그리고 다시 켜는 길. */
+export function collectorStallNote(c: Pick<CollectorView, "enabled" | "sync_job" | "label" | "last_run">): string | null {
+  if (!collectorStalled(c)) return null;
+  const n = c.sync_job?.fail_streak ?? 0;
+  const why = c.last_run?.status === "error" && c.last_run.error ? ` 마지막 오류: ${c.last_run.error}` : "";
+  return `«${c.label}» 자동 수집이 멈췄습니다 — ${n > 0 ? `연속 ${n}회 ` : ""}실패해서 자동으로 껐습니다.${why} 원인을 고친 뒤 수집을 다시 켜면 이어서 모읍니다.`;
 }
 
 /**
@@ -59,26 +110,36 @@ export async function listCollectors(): Promise<CollectorView[]> {
   const presets = await presetMap();
   const r = await itemsPool.query(
     `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets,
-            sync_interval_sec, output_mode, output_config, sort, note, updated_at
+            sync_interval_sec, output_mode, output_config, sort, note, updated_at, unit_managed
        FROM org_collector ORDER BY sort, id`);
 
   // 자동 싱크 잡 — 수집기 켬 = 싱크 돎이 화면에서 검증되게 함께 준다(#586 계승).
-  const jobs = new Map<string, { enabled: boolean; interval_sec: number }>();
+  const jobs = new Map<string, NonNullable<CollectorView["sync_job"]>>();
   try {
-    const jr = await itemsPool.query(`SELECT id, enabled, interval_sec FROM org_cron WHERE id LIKE 'collector-%'`);
-    for (const row of jr.rows as Array<{ id: string; enabled: boolean; interval_sec: number }>) {
-      jobs.set(row.id, { enabled: row.enabled, interval_sec: row.interval_sec });
+    const jr = await itemsPool.query(
+      `SELECT id, enabled, interval_sec, fail_streak, auto_disabled_at, auto_disabled_reason
+         FROM org_cron WHERE id LIKE 'collector-%'`);
+    for (const row of jr.rows as Array<Record<string, unknown>>) {
+      jobs.set(String(row.id), {
+        enabled: Boolean(row.enabled), interval_sec: Number(row.interval_sec),
+        fail_streak: Number(row.fail_streak ?? 0),
+        auto_disabled_at: row.auto_disabled_at ? String(row.auto_disabled_at) : null,
+        auto_disabled_reason: (row.auto_disabled_reason as string | null) ?? null,
+      });
     }
   } catch { /* org_cron 미생성 — 무시 */ }
 
-  // 최근 실행 — 수집기별 1건(DISTINCT ON). connector_run.collector_id 는 마이그레이션 이후 채워진다(구 행은 NULL).
+  // 최근 실행 — 수집기별 1건. 수집기마다 LIMIT 1 로 인덱스를 탄다(DISTINCT ON 은 전 실행 행을 정렬한다 — unit-store loadCollectors 와 같은 이유).
   const lastRuns = new Map<number, CollectorView["last_run"]>();
   try {
     const rr = await itemsPool.query(
-      `SELECT DISTINCT ON (collector_id) collector_id, id, status, mode, started_at, finished_at,
-              CASE WHEN status = 'error' THEN right(log, 2000) END AS log_tail
-         FROM connector_run WHERE collector_id IS NOT NULL
-        ORDER BY collector_id, started_at DESC`);
+      `SELECT c.id AS collector_id, x.id, x.status, x.mode, x.started_at, x.finished_at,
+              CASE WHEN x.status = 'error' THEN right(x.log, 2000) END AS log_tail
+         FROM unnest($1::bigint[]) AS c(id)
+         CROSS JOIN LATERAL (
+           SELECT id, status, mode, started_at, finished_at, log FROM connector_run
+            WHERE collector_id = c.id ORDER BY started_at DESC LIMIT 1) x`,
+      [r.rows.map((row: Record<string, unknown>) => Number(row.id))]);
     for (const row of rr.rows as Array<Record<string, unknown>>) {
       lastRuns.set(Number(row.collector_id), {
         id: Number(row.id), status: String(row.status), mode: String(row.mode),
@@ -111,6 +172,7 @@ export async function listCollectors(): Promise<CollectorView[]> {
       output_config: (row.output_config as Record<string, unknown>) ?? {},
       note: (row.note as string) ?? null, sort: Number(row.sort ?? 0),
       updated_at: row.updated_at ? String(row.updated_at) : null,
+      unit_managed: row.unit_managed === true,
       preset_label: spec?.label ?? String(row.preset_key),
       fields, guide: spec?.guide,
       secrets_enabled: secEnabled,
@@ -134,6 +196,8 @@ export interface CollectorUpsertInput {
   output_config?: Record<string, unknown>;
   sort?: number;
   note?: string | null;
+  /** (#5999) 단위 관리 수집기 표시 — 생략하면 지금 값 유지(새 수집기는 false). 연결 화면 토글만 true 로 준다. */
+  unit_managed?: boolean;
 }
 
 /** key 슬러그 정규화 — URL·잡 id 에 들어가므로 좁게 잡는다. */
@@ -158,7 +222,7 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
   const cur = input.id
     ? (await itemsPool.query(
         `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets, sync_interval_sec,
-                output_mode, output_config, sort, note FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
+                output_mode, output_config, sort, note, unit_managed FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
     : undefined;
   if (input.id && !cur) throw new Error(`수집기를 찾을 수 없습니다: id=${input.id}`);
 
@@ -199,28 +263,30 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
   const outputMode = String(input.output_mode ?? cur?.output_mode ?? "preset");
   const outputConfig = input.output_config ?? ((cur?.output_config as Record<string, unknown>) ?? {});
   const sort = Number(input.sort ?? cur?.sort ?? 0) || 0;
+  const unitManaged = input.unit_managed ?? (cur?.unit_managed === true);
 
   let id: number;
   if (cur) {
     await itemsPool.query(
       `UPDATE org_collector SET key=$2, label=$3, enabled=$4, config=$5::jsonb, secrets=$6::jsonb,
               sync_interval_sec=$7, output_mode=$8, output_config=$9::jsonb, sort=$10, note=$11,
-              version=version+1, updated_at=now(), updated_by=$12
+              unit_managed=$13, version=version+1, updated_at=now(), updated_by=$12
          WHERE id=$1`,
       [cur.id, key, label, enabled, JSON.stringify(config), JSON.stringify(secrets),
-       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null]);
+       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, unitManaged]);
     id = Number(cur.id);
   } else {
     const ins = await itemsPool.query(
       `INSERT INTO org_collector(key, preset_key, instance_key, label, enabled, config, secrets,
-                                 sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13) RETURNING id`,
+                                 sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by, unit_managed)
+         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13,$14) RETURNING id`,
       [key, presetKey, instanceKey, label, enabled, JSON.stringify(config), JSON.stringify(secrets),
-       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null]);
+       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, unitManaged]);
     id = Number((ins.rows[0] as { id: string | number }).id);
   }
 
   await syncCollectorJob(id, { presetKey, label: label || spec.label, enabled, interval }, actor);
+  if (cur?.enabled && !enabled) await stopRunningCollectorRuns(id, actor);
 
   // 감사 — 시크릿 '값'은 스냅샷에 넣지 않는다(설정된 키 목록만).
   const auditBefore = cur
@@ -252,6 +318,21 @@ async function kickFirstSync(id: number, presetKey: string, actor?: string): Pro
 }
 
 /**
+ * 주기 full 스윕을 둘 프리셋과 그 주기(순수 함수).
+ *  · notion 매일 — 댓글 단독 변경·아카이브 전파·search 인덱싱 장기 지연(#586).
+ *  · slack 매주, 셀프호스트만(#5040) — 기록 스윕의 증분은 THREAD_LOOKBACK(30일) 안의 스레드만 다시 보므로, 그보다
+ *    오래된 스레드의 새 답글과 편집은 full 이 메운다. 매일이 아닌 이유: full 은 답글 달린 스레드마다 replies 를
+ *    한 번씩 부른다(첫 수집과 같은 비용). 매니지드엔 두지 않는다 — 라이블리 앱은 여러 워크스페이스에 설치되는
+ *    배포 앱이라 슬랙 기록 API 제한(분당 1회·15건, 2025-05-29~ 신규 설치)을 받고, 그 속도로는 full 이 일주일
+ *    안에 끝나지 않는다. 그동안 같은 수집기의 증분이 중복 가드에 막힌다.
+ */
+export function fullSweepOf(presetKey: string, managed: boolean): { intervalSec: number; label: string } | null {
+  if (presetKey === "notion") return { intervalSec: 86_400, label: "일일 전체 스윕(아카이브·완결성)" };
+  if (presetKey === "slack" && !managed) return { intervalSec: 604_800, label: "주간 전체 스윕(오래된 스레드의 새 답글·편집)" };
+  return null;
+}
+
+/**
  * 자동 싱크 잡 동기 — 수집기 활성화 = 싱크가 그냥 돈다(#586 계승, 인스턴스별로).
  *  이미 있으면 enabled·주기만 갱신하고 나머지(관리자가 조정한 파라미터)는 보존. 실패는 비치명(저장은 성공).
  */
@@ -261,11 +342,15 @@ async function syncCollectorJob(
   const jobId = collectorJobId(id);
   try {
     if (spec.enabled) {
+      //  ⚠ 켤 때 서킷 브레이커도 함께 푼다(#5040 — cron-store upsertCronJob·updateCronJob 과 같은 규칙).
+      //   종전엔 enabled 만 true 로 돌려 fail_streak 이 임계 위에 남았다 → 저장 직후 한 번만 실패해도 곧바로
+      //   다시 자동 정지됐다(셀프호스트 실측 2026-10-26: 관리자가 슬랙 수집기를 저장 → 20초 뒤 6번째 실패로 재정지).
       const up = await itemsPool.query(
         `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by)
            VALUES($1,$2,'connector_sync',$3::jsonb,$4,true,$5)
          ON CONFLICT (tenant_id, id) DO UPDATE SET label=EXCLUDED.label, params=EXCLUDED.params,
-           interval_sec=EXCLUDED.interval_sec, enabled=true
+           interval_sec=EXCLUDED.interval_sec, enabled=true,
+           fail_streak=0, auto_disabled_at=NULL, auto_disabled_reason=NULL
          RETURNING last_run_at`,
         [jobId, `${spec.label} 자동 수집`, JSON.stringify({ collector_id: id }), spec.interval, actor ?? null]);
       //  ★ 첫 수집은 **켠 그 자리에서** 시작한다(원준님 2026-08-31).
@@ -278,15 +363,16 @@ async function syncCollectorJob(
       //    (마지막 실행이 오래됐으면 그쪽이 다음 틱에 due 로 읽는다).
       //   ⚠ 실패는 비치명이다 — 켜기 자체는 이미 성공했다. 못 밀어도 스케줄러가 결국 돌린다.
       if (!up.rows[0]?.last_run_at) void kickFirstSync(id, spec.presetKey, actor);
-      // 일일 full 스윕(notion) — 증분 델타가 구조적으로 못 보는 것들(댓글 단독 변경·아카이브 전파·
-      //  search 인덱싱 장기 지연)의 수렴 경로(#586). 인스턴스마다 따로 돈다.
-      if (spec.presetKey === "notion") {
+      // 주기 full 스윕 — 증분 델타가 구조적으로 못 보는 것들의 수렴 경로(#586). 인스턴스마다 따로 돈다.
+      const full = fullSweepOf(spec.presetKey, managedMode());
+      if (full) {
         await itemsPool.query(
           `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by)
-             VALUES($1,$2,'connector_sync',$3::jsonb,86400,true,$4)
-           ON CONFLICT (tenant_id, id) DO UPDATE SET label=EXCLUDED.label, params=EXCLUDED.params, enabled=true`,
-          [`${jobId}-full`, `${spec.label} 일일 전체 스윕(아카이브·완결성)`,
-           JSON.stringify({ collector_id: id, full: true }), actor ?? null]);
+             VALUES($1,$2,'connector_sync',$3::jsonb,$4,true,$5)
+           ON CONFLICT (tenant_id, id) DO UPDATE SET label=EXCLUDED.label, params=EXCLUDED.params, enabled=true,
+             fail_streak=0, auto_disabled_at=NULL, auto_disabled_reason=NULL`,
+          [`${jobId}-full`, `${spec.label} ${full.label}`,
+           JSON.stringify({ collector_id: id, full: true }), full.intervalSec, actor ?? null]);
       }
     } else {
       await itemsPool.query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`, [[jobId, `${jobId}-full`]]);
@@ -305,8 +391,29 @@ export async function removeCollector(id: number, actor?: string, source?: strin
   try {
     await itemsPool.query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[collectorJobId(id), `${collectorJobId(id)}-full`]]);
   } catch { /* 비치명 */ }
+  await stopRunningCollectorRuns(id, actor);
   // ⚠ connector_state(커서)는 **남긴다** — 같은 instance_key 로 다시 만들면 이어받는다. 실수 삭제의 복구 여지.
   await audit("org_collector", String(id), "delete", cur, null, actor, source);
+}
+
+/**
+ * 끄거나 지운 수집기의 진행 중 실행을 멈춘다.
+ *  크론 잡만 끄면 이미 돌고 있는 실행은 끝까지 간다 — 최초 전량 수집이면 몇 시간~하루 동안, 사람이 방금 끈
+ *  수집기가 계속 자료를 쌓는다(실측: 켠 지 20초 만에 끈 수집기의 첫 실행이 25시간 돌며 약 140만 건을 넣었다).
+ *  취소된 실행은 커서를 전진시키지 않으므로 다시 켜면 다음 실행이 그 자리부터 이어 모은다.
+ */
+async function stopRunningCollectorRuns(id: number, actor?: string): Promise<void> {
+  try {
+    const rows = (await itemsPool.query(
+      `SELECT id FROM connector_run WHERE collector_id=$1 AND status='running'`, [id])).rows as Array<{ id: string | number }>;
+    if (rows.length === 0) return;
+    //  동적 import 인 이유는 kickFirstSync 와 같다(store 층이 connectors 층을 정적으로 물지 않는다).
+    const { cancelConnectorRun } = await import("../../connectors/run-tracker.js");
+    for (const r of rows) await cancelConnectorRun(Number(r.id), actor ?? null);
+  } catch (e) {
+    //  설정 저장 자체는 이미 끝났다 — 멈추지 못한 실행은 화면의 [중지]로 남긴다(저장을 실패로 돌리지 않는다).
+    console.warn(`[collector] 진행 중 실행 중지 실패(비치명) id=${id}:`, (e as Error)?.message);
+  }
 }
 
 /**

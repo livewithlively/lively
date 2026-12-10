@@ -75,11 +75,17 @@ export interface NodeResources {
 //            에이전트가 스스로 억제를 걸고 그 결과를 여기로 보고한다 — 자동으로 못 막는 구멍(gaps: 뚜껑 닫기·
 //            배터리·modern standby)까지 함께 보내야 화면이 "왜 아직 끊기는지"와 "무엇을 더 해야 하는지"를 말한다.
 //            구 번들은 이 필드를 안 보낸다 → '모름'(undefined)이지 '안 걸림'이 아니다(그 구분은 UI 가 해야 한다).
+//  models = **이 PC 의 AI 가 실제로 고를 수 있는 모델**(#5962) — 하네스 키 → { models, efforts }. codex 가 서버에서 받아 둔
+//            models_cache.json 에서 읽는다(harness-models.ts). 새 모델은 CLI 를 올리지 않아도 생겨 손으로 적는 카탈로그가 뒤처졌다.
+//            구 번들은 안 보낸다 → 게이트웨이·화면은 카탈로그(무회귀). 바뀌면 ModelsMsg 로 다시 온다.
 export interface HelloMsg {
   t: "hello"; ver: number; node: string; platform: string;
   agentVer?: string; caps?: string[]; harnesses?: string[]; host?: string; hasDocker?: boolean;
   keepAwake?: KeepAwakeStatus;
+  models?: Record<string, { models: string[]; efforts: Record<string, string[]> }>;
 }
+/** #5962 모델 목록이 바뀌었다(codex 가 새 목록을 받았다) — hello.models 와 같은 꼴. 빈 객체 = 이제 못 읽는다(카탈로그로). */
+export interface ModelsMsg { t: "models"; models: Record<string, { models: string[]; efforts: Record<string, string[]> }> }
 export interface StateMsg { t: "state"; sessions: SessionInfo[]; res?: NodeResources }
 /**
  * 내용 없는 박동 — «봤는데 지난번 그대로다» (#2600 T2 d6).
@@ -163,7 +169,14 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //   같은데 op 를 따로 둔 이유는 하나다: input.fork 를 모르는 옛 번들이 `create` 로 받으면 그 필드를 **조용히 무시하고 빈 새 대화**를
 //   연다 — 사람은 «복제했다» 는 답을 받았는데 아무것도 모르는 세션 앞에 앉는다. op 가 따로면 선언하지 않은 노드엔 아예 안 보낸다
 //   (게이트웨이가 «그 컴퓨터는 아직 복제를 모른다» 고 말한다 — session-fork.ts forkRefusal).
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "outboxStep", "sessionTokens", "forkSession"] as const;
+//  forkStage(#5925) = 복제본을 이 PC 에서 띄우기 전에 **대화 기록을 받아 그 사람의 하네스 자리에 둔다**(덩어리 → 다 받으면 둔다).
+//   자리는 노드가 정한다(게이트웨이는 좌표·대화 id 만 보낸다 — session-fork-copy runForkStage). 선언하지 않은 옛 번들엔 보내지 않는다 —
+//   게이트웨이가 «고른 컴퓨터는 아직 복제본 받기를 모른다» 고 말한다(session-fork.forkTargetRefusal).
+//  stopStep(#5043) = 원격 PC 하네스 종료 규칙의 **한 걸음** — 그 PC 의 tmux·프로세스·대화 파일로만 답할 수 있는 재료를 준다:
+//   화면(색 포함 캡처) · 키 하나(질문 탭 넘기기) · 하네스가 띄운 작업 판정 · 그 PC 터미널에서 직접 붙은 클라이언트 · 한도 자동 이어감 대기 ·
+//   안 본 결과. 판정·정책은 게이트웨이가 하고(sessions/node-stop-rule.ts) 노드는 실행만 한다(F7). 선언하지 않은 옛 번들 노드엔 보내지 않는다 —
+//   그 노드의 세션은 이 규칙에서 빠진다(종전 그대로 아무도 안 끈다).
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
@@ -227,7 +240,7 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = HelloMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg;
+export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg;
 export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg;
 
 export function parseMsg<T>(raw: unknown): T | null {

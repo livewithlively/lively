@@ -5,12 +5,13 @@
 //  실행(await) 순서는 org/schema.ts 오케스트레이터가 소유한다(분할 전 시퀀스 그대로 — SCHEMA_SQL_LOG
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
-import { ensureCheck } from "./ddl-util.js";
+import { ensureCheck, redefineCheck } from "./ddl-util.js";
 
 export async function initDbAccessPolicies(pool: Pool): Promise<void> {
   // ── org_db_source — db_query/db_schema 가 읽는 외부 데이터소스 레지스트리(웹 관리). ──
-  // 시크릿 금지: url 은 비밀번호 없는 접속문자열, 인증은 auth_mode(password|iam|mtls|vault) + auth_ref(참조: env 이름/
-  //  파일경로/role/path)만. 실제 비번 등은 런타임에 참조에서 해소(src/db/sources.ts resolveConnectionString).
+  // 시크릿 금지: url 은 비밀번호 없는 접속문자열, 인증은 auth_mode(password|iam|mtls|vault) + auth_ref(참조: env 이름 ·
+  //  gcp-sm:<프로젝트>/<시크릿> · aws-sm:<리전>/<이름>(#1764))만. 실제 비번은 런타임에 참조에서 해소
+  //  (src/db/sources.ts resolvePgPoolSpec · mysql-engine.ts — 저장소 값은 게이트웨이 메모리에만, src/db/secret-store.ts).
   //  db_query 소스의 유일한 출처다(env DATABASE_URL·DB_SOURCES_JSON 자동등록은 2026-06-23 폐기 — src/db/sources.ts).
   //  여기 행은 무재시작 반영(db_query 가 매 호출 읽음 + 캐시 무효화).
   await pool.query(`
@@ -71,9 +72,24 @@ export async function initDbAccessPolicies(pool: Pool): Promise<void> {
     ${ensureCheck("org_db_table_policy", { org_db_table_policy_mode_chk: "mode IN ('allow','deny')" })}
   `);
 
+  // ── org_db_source_grant — 이 DB 소스를 조회할 수 있는 사람 · 팀(#5799 새 권한 체계의 «대상 지정»). ──
+  //  **기본 불가**(결정 2026-11-25): 역할을 받은 구성원은 여기 적힌 소스만 조회한다 — 소스를 등록한 관리자도 자동으로는 못 본다.
+  //  subject_id = 구성원 id 또는 팀 id(글). 팀으로 지정하면 팀 편집이 곧 권한 편집이 된다(v6/team-store.ts anyTeamGrant 가 이 표도 센다).
+  //  옛 구성원(역할 없음)은 이 표를 보지 않는다 — 종전 그대로 db scope 가 전 소스를 연다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_db_source_grant(
+      source TEXT NOT NULL,
+      subject_kind TEXT NOT NULL DEFAULT 'member',
+      subject_id TEXT NOT NULL,
+      granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      granted_by TEXT,
+      PRIMARY KEY (source, subject_kind, subject_id));
+    ${ensureCheck("org_db_source_grant", { org_db_source_grant_kind_chk: "subject_kind IN ('member','team')" })}
+  `);
+
   // ── org_db_column_mask — 개인정보 컬럼 마스킹 정책(웹 관리, 컴플라이언스, #186). 라이브 스키마 위 오버레이. ──
   //  집행은 게이트웨이가 결정론적으로(고객 DB 무수정): 게이트1(AST 파생차단)+게이트2(출처기반 결과 마스킹, src/db/firewall.ts·tools/db.ts).
-  //  style: full(전체) | partial(부분) | email(로컬부) | hash(sha256) | null(널).
+  //  style: full(전체) | partial(부분) | email(로컬부) | hash(sha256) | null(널) | age(생년월일 → 월 첫날 기준 만나이).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_db_column_mask(
       source TEXT NOT NULL,
@@ -85,7 +101,7 @@ export async function initDbAccessPolicies(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT,
       PRIMARY KEY (source, table_name, column_name));
-    ${ensureCheck("org_db_column_mask", { org_db_column_mask_style_chk: "style IN ('full','partial','email','hash','null')" })}
+    ${redefineCheck("org_db_column_mask", "org_db_column_mask_style_chk", "style IN ('full','partial','email','hash','null','age')")}
   `);
 
   // ── org_db_subject_key — db 접근 감사(P5, #746)의 '조회 대상 식별자' 컬럼 지정(웹/REST 관리). ──

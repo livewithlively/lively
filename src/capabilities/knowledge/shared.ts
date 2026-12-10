@@ -7,14 +7,38 @@
 //   (anyRestrictedKnowledge)와 반드시 동거한다 — 다른 파일로 나누면 ESM import 바인딩이 재할당 불가다.
 import { HttpError } from "../rest-util.js";
 import type { WikiLinkResult } from "../../v6/knowledge-store.js";
-import { checkKnowledgeClassification } from "../../v6/category-store.js";
+import { checkKnowledgeClassification, getCategory, getCategoryByKey } from "../../v6/category-store.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_KNOWLEDGE } from "../../org/delivery/default-content.js";
 import { canSeeKnowledge, type Viewer } from "../../v6/visibility.js";
-import { anyRestrictedKnowledge } from "../../v6/knowledge-store.js";
+import { anyRestrictedKnowledge, existingKnowledgeNames, maskHiddenPointers } from "../../v6/knowledge-store.js";
 import { slugify } from "../../v6/knowledge-common.js";
+import { readScopeFor, outsideReadScope } from "../../v6/read-scope.js";   // #5100 앱 맥락 범위
+import { appContextDeniedError } from "../../apps/app-context.js";
+import type { LivelyUser } from "../../context.js";
+import type { Capability, CapabilityCtx } from "../types.js";
+import { isAdmin } from "../principal.js";
+import { anyInjectedDoc } from "../../org/store/sections.js";
+
+/**
+ * 지식 행을 돌려주는 도구의 응답에서 보는 사람에게 안 보이는 지식을 가리키는 포인터(supersedes·superseded_by)를 비운다.
+ *  쓰기 스토어 함수는 `RETURNING ${K_COLS}` 를 그대로 돌려주고 그 행이 감사 스냅샷이기도 해서 스토어에서는 가리지 않는다 — 대신
+ *  도구 묶음을 내보내는 자리에서 한 번 감싼다(저작 도구 · 트리 이동 · 휴지통 복원). 지식 행이 들어 있는 응답 칸(key)만 본다.
+ */
+export function withPointerMask(caps: Capability[], key = "knowledge"): Capability[] {
+  return caps.map((cap) => ({
+    ...cap,
+    handler: async (input: any, user: LivelyUser, ctx?: CapabilityCtx) => {
+      const out = await cap.handler(input, user, ctx);
+      const row = out && typeof out === "object" ? (out as Record<string, unknown>)[key] : undefined;
+      if (!row || typeof row !== "object" || !("supersedes" in row || "superseded_by" in row)) return out;
+      const [masked] = await maskHiddenPointers([row as Record<string, unknown>], ctx?.viewer ?? null);
+      return { ...(out as Record<string, unknown>), [key]: masked };
+    },
+  }));
+}
 
 // 공개범위(#1291) — name 을 가진 행 배열에서 안 보이는 것을 걸러낸다. 목록 표면 공용.
 //  대부분의 조직에서 members 지식은 0건이라 첫 조회에서 바로 통과한다(문서마다 판정하지만 값싼 경로).
@@ -45,7 +69,39 @@ export async function assertKnowledgeVisible(name: unknown, viewer: Viewer): Pro
 //  «그 이름의 문서는 없다 → 통과» 인데 실제로는 정규화된 이름의 문서가 고쳐진다 — 대소문자만 바꾸거나 64자를
 //  넘긴 이름으로 안 보이는 문서를 고칠 수 있게 된다. 그래서 두 이름 중 하나라도 안 보이면 막는다.
 //  문구는 받은 이름으로 낸다(없는 문서와 같은 문구 — 존재 은닉). 정규화해도 같은 이름이면(대부분) 조회는 한 번이다.
-export async function assertKnowledgeWritable(name: unknown, viewer: Viewer): Promise<void> {
+//
+//  #5801 — **세션 주입 문구(injection='always' 행)는 관리자만 고친다.** 주입 문구의 실체는 지식 행이라 섹션 저장 op
+//   (org_update_section — admin)만 닫으면 지식 표면으로 돌아 들어온다: knowledge_save 에 주입 문구 이름을 주면 upsert 가
+//   injection 을 보존한 채 본문을 덮고(resolveUpsertFacets), 삭제 · 보관 · 이동(sort) · 수정 제안 승인도 같은 행을 바꾼다.
+//   그 글은 관리자 세션을 포함한 모든 구성원의 AI 세션에 지시문으로 들어가므로, 이 게이트(지식 쓰기 op 전부가 지난다)에서
+//   한 번에 막는다. user 를 **필수 인자**로 둔 까닭: 새 쓰기 op 이 이 판정을 빠뜨리면 타입 검사가 잡게.
+//   공개범위 판정 뒤에 둔다 — 안 보이는 문서는 종전처럼 «없음» 이 먼저다(존재 은닉).
+export async function assertKnowledgeWritable(name: unknown, viewer: Viewer, user: { scopes?: string[] } | undefined): Promise<void> {
+  await assertKnowledgeAnnotatable(name, viewer);
+  if (!name) return;
+  if (!isAdmin(user) && await anyInjectedDoc([String(name), slugify(String(name))])) throw new HttpError(403, INJECTED_DOC_ADMIN_ONLY);
+}
+
+/**
+ * 쓰기 게이트를 통과하나 — assertKnowledgeWritable 과 같은 판정을 던지지 않고 답한다. 읽기 응답이 «이 글을 고쳐라» 를 실어도
+ *  되는지 가를 때 쓴다(knowledge_get 의 형식 신호). 판정이 터지면(조회 장애 포함) 고칠 수 없는 것으로 본다 — 안내를 닫는 쪽이다.
+ *  ⚠ 쓰기 op 의 게이트로 쓰지 마라 — 그쪽은 assertKnowledgeWritable 로 던져야 거절 문구(없음 · 관리자 전용)가 그대로 나간다.
+ */
+export async function knowledgeWritable(name: unknown, viewer: Viewer, user: { scopes?: string[] } | undefined): Promise<boolean> {
+  try {
+    await assertKnowledgeWritable(name, viewer, user);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 문서 **곁에 붙이는** 쓰기(댓글 · 다른 문서에서 이 문서로 거는 링크)의 게이트 — 공개범위 판정만 한다(종전 쓰기 게이트 그대로).
+ *  주입되는 글 · 주입 여부 · 순서를 바꾸지 않는 op 만 이쪽을 쓴다. 주입 문구에 댓글을 다는 것까지 관리자로 묶을 까닭이 없다.
+ *  ⚠ 문서 자신의 본문 · 제목 · 상태 · 위치 · 속성을 바꾸는 op 은 반드시 assertKnowledgeWritable 이다.
+ */
+export async function assertKnowledgeAnnotatable(name: unknown, viewer: Viewer): Promise<void> {
   await assertKnowledgeVisible(name, viewer);
   if (viewer === null || !name) return;
   const normalized = slugify(String(name));
@@ -54,12 +110,77 @@ export async function assertKnowledgeWritable(name: unknown, viewer: Viewer): Pr
   }
 }
 
+/** 주입 문구를 관리자가 아닌 사람이 바꾸려 할 때의 거절 문구 — 지식 쓰기 · 휴지통 복원이 같은 말을 쓴다. */
+export const INJECTED_DOC_ADMIN_ONLY =
+  "세션 주입 문구는 관리자만 바꿀 수 있습니다. 이 글은 워크스페이스의 모든 AI 세션에 주입됩니다.";
+
+/**
+ * 앱 맥락 범위(#5100) 밖 문서를 이름으로 열었나 — 공개범위로는 보이는데 이 앱이 선언한 범위 밖이면 거절(403)하고 기록한다.
+ *  «없음» 과 문구를 가르는 까닭: 앱 제작자가 범위를 잘못 적었는지 바로 알게(그 사람은 공개범위로 이미 보는 문서다 — 새는 것이 없다).
+ *  공개범위로도 안 보이는 문서 · 없는 문서 · 범위 안 문서는 아무것도 안 한다(호출부의 종전 판정 — «없음» 존재 은닉 — 이 이어진다).
+ */
+export async function assertKnowledgeInAppContext(name: string, viewer: Viewer, user: LivelyUser, ctx: CapabilityCtx | undefined, tool: string): Promise<void> {
+  const scope = await readScopeFor(viewer);
+  if (!scope || !name) return;
+  if (await canSeeKnowledge(name, viewer)) return;
+  //  범위 없이 보였나만 본다(내용을 읽지 않는다 — read-scope.ts outsideReadScope 의 쓰임 ⓐ).
+  if (!(await outsideReadScope(() => canSeeKnowledge(name, viewer)))) return;
+  throw appContextDeniedError({ appId: scope.appId, actor: user?.userId ?? null, tool, target: `knowledge:${name}`, source: ctx?.source,
+    message: `지식 '${name}' 은(는) 이 앱이 읽을 수 있는 맥락 범위(매니페스트 context.knowledge_categories) 밖입니다` });
+}
+
+/**
+ * 지운 문서의 남은 행인가(#5100 격리 재검토 B1') — 감사 이력(org_content_audit)과 수정 제안(knowledge_revision — 지식을 지워도 남는다)은
+ *  문서를 지운 뒤에도 옛 본문을 든다. 지운 문서는 카테고리 연결이 사라져 범위 안인지 가를 근거가 없으므로, 앱 맥락 범위가 걸린 요청엔
+ *  «지금 knowledge 행이 없는 이름» 의 남은 행을 내주지 않는다(닫는 쪽). 범위가 없으면 false — 종전(«없는 문서는 보인다, 존재 판정은 호출부»).
+ */
+export async function knowledgeGoneInAppContext(name: string, viewer: Viewer): Promise<boolean> {
+  if (!name || !(await readScopeFor(viewer))) return false;
+  return !(await existingKnowledgeNames([name])).has(name);
+}
+
+/**
+ * 이력 · 되돌리기의 앱 맥락 범위 판정(#5100) — 지운 문서(knowledgeGoneInAppContext)면 거절하고, 있는 문서면 knowledge_get 과 같은 판정
+ *  (assertKnowledgeInAppContext). 지운 문서의 이력이 있든 없든 같은 답이라 존재를 알리지 않는다. 범위가 없으면 아무것도 안 한다.
+ */
+export async function assertKnowledgeHistoryInAppContext(name: string, viewer: Viewer, user: LivelyUser, ctx: CapabilityCtx | undefined, tool: string): Promise<void> {
+  const scope = await readScopeFor(viewer);
+  if (!scope || !name) return;
+  if (await knowledgeGoneInAppContext(name, viewer)) {
+    throw appContextDeniedError({ appId: scope.appId, actor: user?.userId ?? null, tool, target: `knowledge:${name}`, source: ctx?.source,
+      message: `지식 '${name}' 은(는) 지금 없는 문서라 이 앱의 맥락 범위 안인지 가를 수 없습니다 — 맥락 범위를 선언한 앱에서는 지운 문서의 이력을 열 수 없습니다` });
+  }
+  await assertKnowledgeInAppContext(name, viewer, user, ctx, tool);
+}
+
+/** 지식 검색 도구의 category 인자 설명(#5100) — grep · search · similar 가 같은 글을 쓴다. */
+export const CATEGORY_ARG_DESC = "카테고리 key(category_list 의 key — 예: runtime-ops) 또는 숫자 id — 그 카테고리에 든 지식만 찾는다. 없는 카테고리면 오류";
+
+/**
+ * category 인자(#5100) → 카테고리 id 목록. 비었으면 null(거르지 않는다). 없는(또는 합쳐진) 카테고리는 400 — 빈 결과로 두면 «그런 지식이 없다» 로 읽힌다.
+ *  key 를 먼저 찾는다 — key 도 숫자만으로 될 수 있어서(categories.ts KEY_RE · 예 «2024»), 숫자를 곧바로 id 로 읽으면 그 key 를 못 찾는다. 없을 때만 숫자를 id 로.
+ */
+export async function categoryArg(raw: string | undefined): Promise<number[] | null> {
+  const v = String(raw ?? "").trim();
+  if (!v) return null;
+  const row = (await getCategoryByKey(v.toLowerCase())) ?? (/^\d+$/.test(v) ? await getCategory(Number(v)) : undefined);
+  if (!row || row.state === "merged") throw new HttpError(400, `카테고리 '${v}' 이(가) 없습니다 — category_list 의 key 를 적으세요`);
+  return [Number(row.id)];
+}
+
 export async function filterVisibleByName<T extends { name?: unknown }>(rows: T[], viewer: Viewer): Promise<T[]> {
   if (viewer === null || !rows.length) return rows;
   // 조직에 대상 제한 지식이 하나도 없으면(대부분의 조직) 행마다 판정할 필요가 없다 — 한 번 물어보고 끝낸다.
-  if (!(await anyRestrictedKnowledgeCached())) return rows;
+  //  #5100 — 앱 맥락 범위가 걸린 요청은 이 지름길을 타지 않는다: «잠긴 지식이 없으면 다 보인다» 는 범위가 없을 때만 참이다
+  //   (격리 리뷰 B1 — 잠긴 지식 없는 워크스페이스에서 범위 앱의 knowledge_revisions 에 범위 밖 수정 제안이 그대로 나왔다).
+  const scoped = !!(await readScopeFor(viewer));
+  if (!scoped && !(await anyRestrictedKnowledgeCached())) return rows;
+  //  범위가 걸린 요청은 지금 없는 문서의 행(지운 문서의 수정 제안 등)도 뺀다(knowledgeGoneInAppContext 머리말) — 한 번에 묻는다.
+  const names = [...new Set(rows.map((r) => String(r?.name ?? "")).filter(Boolean))];
+  const live = scoped ? await existingKnowledgeNames(names) : null;
   const out: T[] = [];
   for (const r of rows) {
+    if (r?.name && live && !live.has(String(r.name))) continue;
     if (!r?.name || await canSeeKnowledge(String(r.name), viewer)) out.push(r);
   }
   return out;
@@ -113,4 +234,9 @@ export function wikiLinkInfo(w: WikiLinkResult | undefined): Record<string, unkn
     info.wikilink_warning = `⚠ 본문의 [[링크]] 중 ${w.unmatched.length}건이 실재하지 않는 지식을 가리켜 엣지를 만들지 못했습니다: ${w.unmatched.map((n) => `[[${n}]]`).join(", ")}. 저장은 정상 완료됐습니다 — 오타면 본문을 고치고, 아직 없는 지식이면 그대로 두세요(대상이 생기면 다음 스윕이 자동으로 잇습니다). 문법 예시로 적은 거라면 코드펜스·인라인코드 안에 넣으면 링크로 안 잡힙니다.`;
   }
   return info;
+}
+
+/** 세션이 부른 호출인가 — MCP, 또는 세션 헤더를 실은 REST. 웹 화면 · 앱 토큰(앱 서버 호출 포함)은 아니다. 검색 실패 안내와 찾기 기록이 같은 판정을 쓴다. */
+export function isSessionCall(user: LivelyUser, ctx?: CapabilityCtx): boolean {
+  return !user?.appId && (ctx?.source === "mcp" || (ctx?.source === "web" && !!ctx?.session));
 }

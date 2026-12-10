@@ -47,7 +47,14 @@ export function connectorKey(name: string | null | undefined): string {
 
 // ── ① 담당 고르기 ─────────────────────────────────────────────────────────────
 
-export interface PlanCandidate { member_id: string; priority: number; added_at: number; verified: boolean }
+export interface PlanCandidate {
+  member_id: string; priority: number; added_at: number; verified: boolean;
+  /**
+   * (#5999) 이 사람의 AI 계정(Claude 커넥터)으로 모을 수 있는 후보인가. false = 볼 수 있는 사람이기만 하다 —
+   *  그 사람의 토큰 수집기가 이 단위를 읽어 «볼 수 있다» 가 확인됐을 뿐, AI 계정으로 모으는 후보는 아니다. 비면 true(종전).
+   */
+  ai?: boolean;
+}
 export interface PlanHealth {
   member_id: string; connector: string; state: AssigneeState;
   since: number; retry_at: number | null; notified_at: number | null;
@@ -60,6 +67,12 @@ export interface PlanUnit {
   /** 구성원 경로에서 이 단위를 읽는 claude.ai 커넥터 이름(건강 판정 키). */
   connector: string;
   collector: PlanCollector | null;
+  /**
+   * (#5999) 이 단위를 읽을 수 있는 수집기들 — **인증 하나에 수집기 하나**(조직 토큰 · 구성원 토큰)라 이 줄이 곧 «인증 후보 줄» 이다.
+   *  앞에서부터 켜져 있고 끊기지 않은 첫 수집기가 모은다(순서는 부르는 쪽이 정한다 — 조직 토큰 먼저, 그다음 구성원 토큰).
+   *  주면 collector(하나)보다 먼저 본다. 비우면 종전대로 collector 하나만 본다.
+   */
+  collectors?: PlanCollector[];
   candidates: PlanCandidate[];
   /** 공개범위 — «나만(me)» 이면 정한 사람(owner)의 계정으로만 모은다. */
   visibility: UnitVisibility;
@@ -111,17 +124,22 @@ export function planUnit(unit: PlanUnit, idx: HealthIndex, opts: PlanOpts): Unit
   const base = { unit_id: unit.id };
   if (unit.state !== "active") return { ...base, assignee: null, reason: "not_active", skipped: [] };
   if (isCollectorRoute(unit.route)) {
-    const c = unit.collector;
+    const list = unit.collectors ?? (unit.collector ? [unit.collector] : []);
+    const on = list.filter((c) => c.enabled);
     //  사람이 끄거나 지운 수집기의 단위를 구성원 AI 계정이 대신 모으지 않는다 — 끈 데엔 이유가 있다.
-    if (!c || !c.enabled) return { ...base, assignee: null, reason: "collector_off", skipped: [] };
-    if (!c.broken) return { ...base, assignee: { kind: "collector", collector_id: c.id }, reason: "ok", skipped: [] };
-    //  켜져 있는데 자격이 끊겼다 → 구성원 후보로 넘어간다(아래).
+    //   (#5999) 수집기가 여럿이면 켜진 것이 하나도 없을 때만 «꺼짐» 이다 — 한 사람이 제 수집을 꺼도 다른 인증이 이어 모은다.
+    if (!on.length) return { ...base, assignee: null, reason: "collector_off", skipped: [] };
+    const healthy = on.find((c) => !c.broken);
+    if (healthy) return { ...base, assignee: { kind: "collector", collector_id: healthy.id }, reason: "ok", skipped: [] };
+    //  켜진 수집기가 전부 자격이 끊겼다 → 구성원 후보(AI 계정)로 넘어간다(아래).
   }
   //  자료 공개범위 적용을 끈 워크스페이스도 막지 않는다(상민님 2026-10-16) — 거기서는 무엇을 모아도 모두에게 보이고,
   //   그 사실은 수집 전 검토에서 리브가 알린다(collect_units 의 visibility_enforced).
   //  «나만» 단위는 정한 사람의 계정으로만 모은다 — 그 사람만 볼 자료를 남의 로그인으로 모으지 않고,
   //   신고만으로 주인이 된 사람이 남이 모은 자료를 보게 되는 길을 막는다(주인 계정으로 못 읽으면 자료가 없다).
-  const pool = unit.visibility === "me" ? unit.candidates.filter((c) => c.member_id === unit.owner) : unit.candidates;
+  //  (#5999) AI 계정으로 모을 수 있는 사람만 후보다 — 토큰 수집기로 «볼 수 있다» 만 확인된 사람(ai:false)은 볼 수 있는 사람일 뿐이다.
+  const aiCands = unit.candidates.filter((c) => c.ai !== false);
+  const pool = unit.visibility === "me" ? aiCands.filter((c) => c.member_id === unit.owner) : aiCands;
   const ordered = orderCandidates(pool);
   if (!ordered.length) return { ...base, assignee: null, reason: "no_viewer", skipped: [] };
   const skipped: PlanSkip[] = [];
@@ -256,6 +274,19 @@ export function defaultVisibilityForKind(kind: string): UnitVisibility {
   if (kind === "channel") return "all";
   if (ME_KINDS.has(kind)) return "me";
   return "viewers";
+}
+
+/**
+ * (#5999) 토큰 수집기(인증 하나에 하나)가 올리는 단위의 첫 공개범위 — **기본은 모두**다(상민님 2026-12-10).
+ *  수집기로 모으는 자료는 지금까지 워크스페이스 전원에게 열려 왔고(조직 공개범위 정책이 없으면), 새 구조가 그 기본을 바꾸면 안 된다.
+ *  좁히기는 사람이 단위마다 한다(collect_unit_update · 조직 공개범위 정책). 예외는 한 사람의 것이 분명한 종류뿐이다:
+ *   · 메일함 · DM · 그룹 DM · 라벨 → 나만 · 비공개 채널 → 볼 수 있는 사람만.
+ *  AI 계정(Claude 커넥터) 목록의 첫 제안(defaultVisibilityForKind)과 다르다 — 그쪽은 사람이 수집 전에 단위마다 검토한다.
+ */
+export function collectorDefaultVisibility(kind: string): UnitVisibility {
+  if (ME_KINDS.has(kind)) return "me";
+  if (kind === "private_channel") return "viewers";
+  return "all";
 }
 
 export interface AudiencePolicy {
@@ -431,10 +462,13 @@ export function canEditUnit(u: UnitAccessInput, member: string, isAdmin: boolean
  *   슬랙 `slack <메서드> error: invalid_auth|token_revoked|token_expired|account_inactive|not_authed`(connectors/slack.ts) ·
  *   노션 `401 … API token is invalid.` · 구글 `invalid_grant` · GitHub `Bad credentials` · 그 밖 401+인증 낱말(failure-class.isInvalidCredential 규칙).
  *  ⚠ 권한 부족(missing_scope·403)·한도(ratelimited)·없음(404)은 자격 실패가 아니다 — 그건 사람이 다른 걸 고칠 일이다.
+ *  (#5999) 자격이 **없는** 것도 끊김이다 — 토큰 주인이 연결을 지웠거나 나가면 수집기는 «○○ 토큰이 없습니다» · «○○ 연결이 없습니다»
+ *   로 끝난다(커넥터·토큰 출처 해소가 쓰는 문장). 이걸 끊김으로 안 보면 그 수집기가 맡은 단위를 다른 인증이 영영 못 이어받는다.
  */
 export function collectorAuthFailed(logTail: string | null | undefined): boolean {
   const t = String(logTail ?? "");
   if (!t) return false;
+  if (/(토큰이|키가|연결이) 없습니다/.test(t)) return true;   // MCP 수집 드라이버의 «○○ MCP 연결이 없습니다» 도 여기 걸린다
   if (/\berror:\s*(invalid_auth|token_revoked|token_expired|account_inactive|not_authed)\b/.test(t)) return true;
   if (/\binvalid_grant\b/.test(t)) return true;
   if (/\bBad credentials\b/i.test(t)) return true;

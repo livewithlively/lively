@@ -13,9 +13,10 @@ t("C1 claude — 새 세션 화면과 같은 opus · high", () => {
   assert.deepEqual(sessionFlagDefaults("claude"), { "--model": "opus", "--effort": "high" });
 });
 
-t("C2 codex — gpt-5.6-sol · medium, 그 모델이 그 강도를 받는다", () => {
+//  #5332 2차 — codex 화면 기본은 배포된 두 판(0.157.1·0.166.0) 모두의 맨 윗줄 gpt-6-sol(1차의 gpt-6.1-sol 은 0.157.1 에서 매 턴 400).
+t("C2 codex — gpt-6-sol · medium, 그 모델이 그 강도를 받는다", () => {
   const f = sessionFlagDefaults("codex");
-  assert.deepEqual(f, { "--model": "gpt-5.6-sol", "--effort": "medium" });
+  assert.deepEqual(f, { "--model": "gpt-6-sol", "--effort": "medium" });
   const codex = HARNESSES.find((h) => h.key === "codex")!;
   assert.ok(codex.effortsByModel?.[f["--model"]!]?.includes(f["--effort"]!), "모델이 받지 않는 강도를 고르면 createSession 이 400 이다");
 });
@@ -78,7 +79,8 @@ const SESSION = code(readFileSync(new URL("../org/liv/session.js", import.meta.u
 t("D 리브 세션은 고른 하네스의 새 세션 기본을 싣는다(빈 flags 로 열지 않는다)", () => {
   const open = SESSION.slice(SESSION.indexOf("export async function openLivSession"), SESSION.indexOf("export function serialByKey"));
   assert.ok(open.length > 100, "openLivSession 을 못 찾았다 — 검사가 헛돈다");
-  assert.match(open, /harness, flags: sessionFlagDefaults\(harness\), autoApprove: false,/, "★ 리브 세션이 모델·추론강도를 지정하지 않는다");
+  //  #5058 — 모델·추론강도 기본 위에 오토모드 표식을 얹는다(자동 승인은 끈 채 — 오토모드는 catalog autoModeArgv).
+  assert.match(open, /harness, flags: \{ \.\.\.sessionFlagDefaults\(harness\), \[AUTO_MODE_FLAG\]: "1" \}, autoApprove: false,/, "★ 리브 세션이 모델·추론강도를 지정하지 않는다");
   assert.doesNotMatch(open, /flags: \{\}/, "빈 flags 로 연다");
 });
 

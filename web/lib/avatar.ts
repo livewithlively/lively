@@ -44,7 +44,8 @@ const _peopleAvatars: Record<string, any> = {};
 let _peopleLoadP: Promise<any> | null = null;
 function loadPeopleAvatars() {
   if (_peopleLoadP) return _peopleLoadP;
-  _peopleLoadP = api('/api/ui/dash/members')
+  //  이름 맵이라 에이전트 구성원도 함께 받는다(#5827 — 작성자 · 실행 주인이 에이전트일 때 id 대신 이름).
+  _peopleLoadP = api('/api/ui/dash/members?agents=1')
     .then((d) => { for (const m of (d && d.members) || []) if (m && m.id) _peopleAvatars[String(m.id)] = m; return _peopleAvatars; })
     .catch(() => _peopleAvatars);
   return _peopleLoadP;
@@ -66,11 +67,58 @@ function paintFace(wrap, id, name) {
 }
 // 사람 아바타 얼굴 — 호출부의 기존 클래스(pjv-ava·project-face·cmt-ava 등)를 유지하되 글자·색·이미지는 맵에서. 맵 미로드면 로드 후 self-heal.
 function personFace(id, cls, name?) {
-  const wrap = el('span', { class: (cls || 'pava') + ' pv-face' });
+  //  data-pid · data-pname — 얼굴이 바뀌었다는 알림(#5918)이 오면 떠 있는 얼굴을 찾아 다시 칠한다(refreshPeopleAvatars).
+  const wrap = el('span', { class: (cls || 'pava') + ' pv-face', 'data-pid': String(id ?? ''), ...(name ? { 'data-pname': String(name) } : {}) });
   paintFace(wrap, id, name);
   if (!_peopleAvatars[String(id)]) loadPeopleAvatars().then(() => paintFace(wrap, id, name));
   return wrap;
 }
+// ── #5918 얼굴 명부의 실시간 갱신 · 앱에 주는 얼굴 ──
+//  누군가 프로필(이름 · 사진 · 글자 · 색)을 고치면 서버가 모두에게 «people» 사건을 민다(src/org/people-notify.ts → web/v2/live-sync.ts).
+//  그때 명부를 다시 읽고, 떠 있는 얼굴(personFace 가 그린 [data-pid])을 다시 칠하고, 듣는 쪽(앱 화면 다리 app-ui.ts)에 알린다.
+type PeopleListener = () => void;
+const _peopleListeners = new Set<PeopleListener>();
+/** 얼굴 명부가 새로 읽혔을 때 부를 함수를 건다. 돌려주는 함수로 끊는다. */
+function onPeopleChanged(fn: PeopleListener): () => void {
+  _peopleListeners.add(fn);
+  return () => { _peopleListeners.delete(fn); };
+}
+/** 명부를 서버에서 다시 읽는다(캐시를 버린다) — 실패하면 옛 명부를 그대로 둔다. 다 읽으면 떠 있는 얼굴을 다시 칠하고 듣는 쪽을 부른다. */
+function refreshPeopleAvatars(): Promise<Record<string, any>> {
+  _peopleLoadP = api('/api/ui/dash/members?agents=1')
+    .then((d) => {
+      const list = (d && d.members) || [];
+      //  빠진 사람(제거 · 비활성)은 명부에서 지운다 — 옛 사람을 계속 부르지 않게. 다 읽은 뒤에만 바꾼다(실패는 아래 catch).
+      for (const k of Object.keys(_peopleAvatars)) delete _peopleAvatars[k];
+      for (const m of list) if (m && m.id) _peopleAvatars[String(m.id)] = m;
+      return _peopleAvatars;
+    })
+    .catch(() => _peopleAvatars);
+  return _peopleLoadP.then((map) => {
+    if (typeof document !== 'undefined' && document.querySelectorAll) {
+      document.querySelectorAll('[data-pid]').forEach((n: any) => {
+        const id = n.getAttribute('data-pid');
+        if (id) paintFace(n, id, n.getAttribute('data-pname') || undefined);
+      });
+    }
+    for (const fn of [..._peopleListeners]) { try { fn(); } catch { /* 한 곳의 오류가 다른 곳을 막지 않는다 */ } }
+    return map;
+  });
+}
+/** 앱에 주는 얼굴 — 워크스페이스가 그리는 것과 같은 값(사진 · 또는 글자 + 색). 서버의 같은 규칙: src/org/face.ts faceOf. */
+interface Face { id: string; name: string; image: string | null; char: string; color: string; kind?: 'agent' }
+function faceFor(id: string, fallbackName?: string): Face {
+  const m = _peopleAvatars[String(id)] || {};
+  const name = String(m.display_name || fallbackName || id || '');
+  const ch = m.avatar_char != null ? String(m.avatar_char).trim() : '';
+  const color = (m.avatar_color && /^#[0-9a-fA-F]{6}$/.test(m.avatar_color)) ? m.avatar_color : avatarColor(id || name);
+  return { id: String(id), name, image: m.avatar ? String(m.avatar) : null, char: ch || initials(name), color, ...(m.kind === 'agent' ? { kind: 'agent' as const } : {}) };
+}
+/** 워크스페이스의 얼굴 명부 전체(사람 · 에이전트) — 아직 안 읽었으면 읽고 준다. */
+function peopleFaces(): Promise<Face[]> {
+  return loadPeopleAvatars().then(() => Object.keys(_peopleAvatars).map((id) => faceFor(id)));
+}
+
 // 명부의 표시 이름(#4135 허브) — 프로젝트 구성원 목록이 비어 있을 때 세션 주인·담당자·기록 작성자를 id 대신 이름으로 부르기 위해.
 //  맵이 아직 안 왔으면 ''(호출자가 id 로 대신 쓰고, loadPeopleAvatars 뒤 다시 그린다).
 function personDisplayName(id: string): string {
@@ -80,8 +128,12 @@ function personDisplayName(id: string): string {
 
 export {
   avatarColor,
+  faceFor,
   initials,
   loadPeopleAvatars,
+  onPeopleChanged,
+  peopleFaces,
+  refreshPeopleAvatars,
   personDisplayName,
   personFace,
   profileAvatar,

@@ -1,9 +1,16 @@
 // org_member — 구성원 CRUD + jsonb 부속(온보딩 보고·하네스 관측 스냅샷·머신 별명·로컬 토글 지시)
 //  + person/person_identity 동기화. (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
 import { itemsPool } from "../../db/client.js";
-import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
+import { IDENTITY_GLOBAL_DEFAULT_EXPR, TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { audit } from "./audit.js";
+import { DEFAULT_MEMBER_SCOPES } from "../../auth/scopes.js";
+import { teamAccessSql } from "./team-access-sql.js";
+import { isRole, sanitizeGrants, sanitizeTeamAccess, type TeamAccess, grantsToLegacyScopes, mergeGrants, ROLE_GRANTS, type Role, type Grants, DEFAULT_MEMBER_ROLE } from "../../auth/permissions.js";
 import { logger } from "../../log.js";
+import {
+  parseScopePref, defaultScopePref, applyLocalScopeChange as applyScopeChange, defaultOrgRecordScope,
+  type LocalScopePreference, type LocalScopePreferences, type LocalScopeChange, type OrgRecordScope,
+} from "./record-scope.js";
 
 // ── 멤버 비활성 전이 훅(#1780 v2 §7-1, 설계 R2-O8) ──────────────────────────────
 //  active → 비active(inactive·삭제) 전이는 **그 사람 이름으로 도는 것**(앱 동의·앱 세션·자격 리스)을 거둬야 한다.
@@ -45,7 +52,13 @@ export interface OrgMember {
   avatar_char: string | null; // 이미지 없을 때 쓸 커스텀 글자(1~3자). null=이름 이니셜 자동.
   avatar_color: string | null; // 이미지 없을 때 쓸 커스텀 배경색(#rrggbb). null=id 해시색 자동.
   state: "active" | "inactive";
-  scopes: string[]; // 권한(발급 토큰의 scope)
+  scopes: string[]; // 권한(발급 토큰의 scope). 역할이 있는 구성원이면 새 권한을 옛 이름으로 비춘 사본이다(판정은 role · grants 로).
+  /** 역할(#5799) — null 이면 옛 구성원(scopes 로 판정). */
+  role: Role | null;
+  /** 역할 위에 개별로 얹은 권한. 역할이 없으면 뜻이 없다(늘 빈 객체). */
+  grants: Grants;
+  /** 소속 팀이 주는 권한(#5799) — 역할을 받은 구성원에게만 실린다(옛 구성원은 빈 배열). 유효 권한 = 역할 ∪ grants ∪ 이것(auth/permissions.ts memberGrants). */
+  team_access?: TeamAccess[];
   sort: number;
   version: number;
   updated_at: string | null;
@@ -68,6 +81,9 @@ function mapMember(row: Record<string, unknown>): OrgMember {
     avatar_color: (row.avatar_color as string) ?? null,
     state: row.state as OrgMember["state"],
     scopes: Array.isArray(row.scopes) ? (row.scopes as string[]) : [],
+    role: isRole(row.role) ? row.role : null,
+    grants: isRole(row.role) ? sanitizeGrants(row.grants) : {},
+    team_access: isRole(row.role) ? sanitizeTeamAccess(row.team_access) : [],
     sort: (row.sort as number) ?? 0,
     version: (row.version as number) ?? 1,
     updated_at: (row.updated_at as string) ?? null,
@@ -75,7 +91,9 @@ function mapMember(row: Record<string, unknown>): OrgMember {
   };
 }
 
-const MEMBER_COLS = "id, kind, display_name, nickname, use_nickname, email, identities, body_md, avatar, avatar_char, avatar_color, state, scopes, sort, version, updated_at, updated_by";
+//  role · grants 는 칸 이름으로 고르지 않고 행에서 꺼낸다 — 롤 창에 칸이 아직 없어도 이 조회가 깨지지 않게(없으면 NULL = 옛 구성원).
+//   그래서 이 목록은 **별칭 없는 `FROM org_member`** 에서만 쓴다.
+const MEMBER_COLS = "id, kind, display_name, nickname, use_nickname, email, identities, body_md, avatar, avatar_char, avatar_color, state, scopes, sort, version, updated_at, updated_by, to_jsonb(org_member) -> 'role' AS role, to_jsonb(org_member) -> 'grants' AS grants" + `, ${teamAccessSql("org_member.id")} AS team_access`;
 
 export async function listMembers(): Promise<OrgMember[]> {
   const r = await itemsPool.query(`SELECT ${MEMBER_COLS} FROM org_member ORDER BY sort, id`);
@@ -146,8 +164,16 @@ export async function listActiveAdminIds(): Promise<string[]> {
 export async function getMember(id: string): Promise<OrgMember | null> {
   //  ★ 지금 맥락으로 못박는다(#1879) — 접기가 남긴 짝이 있으면 tenant 없는 조회는 **아무 행이나**
   //   돌려준다. 상수(primary)로 박으면 매니지드에서 RLS 가 걸러 0행이 된다(실측) — 그래서 맥락식이다.
+  //  ★ 단 맥락 행이 없으면 신원 전역 자리(IDENTITY_GLOBAL_DEFAULT_EXPR)를 본다. 셀프호스트 다중 워크스페이스는 org_member 를
+  //   그 자리에 못박으므로(db/tenant-column.ts IDENTITY_GLOBAL_TABLES), 맥락식만으로는 둘째 워크스페이스 맥락에서 **모든 사람이
+  //   null** 이 된다 — 그러면 그 맥락에서 배차한 위탁은 의뢰자가 비활성으로 읽혀 setup-token 리스 없이 뜬다(node/task-scheduler.ts leaseEnvFor).
+  //   맥락 행을 먼저 고르므로 맥락 행이 있으면 맥락식과 같은 행이고, 매니지드는 RLS 가 전역 자리 행을 걸러 맥락식과 같다.
+  //   ⚠ 맥락 행 우선을 뒤집지 마라 — 정책 걸린 표에서 소유자 접속이 RLS 를 건너뛰면 남의 테넌트 행을 고르게 된다.
+  //   회귀 넷: src/org/store/get-member-tenant.pg-test.mjs.
   const r = await itemsPool.query(
-    `SELECT ${MEMBER_COLS} FROM org_member WHERE id=$1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`, [id]);
+    `SELECT ${MEMBER_COLS} FROM org_member WHERE id=$1
+        AND tenant_id IN (${TENANT_DEFAULT_EXPR}, ${IDENTITY_GLOBAL_DEFAULT_EXPR})
+      ORDER BY (tenant_id = ${TENANT_DEFAULT_EXPR}) DESC LIMIT 1`, [id]);
   return r.rows[0] ? mapMember(r.rows[0]) : null;
 }
 
@@ -208,10 +234,21 @@ export interface LivWelcome {
    *  · connect — 설치자의 «처음 연결» 대화(Claude 커넥터로 목록·처음 수집). 2턴은 리브가 처음 수집 끝을 찍거나(collect_done_at)
    *    상한이 지난 뒤에 나간다 — 대화 도중에 증류 지시가 끼어들지 않게(second-turn.ts).
    *  · join — 합류자의 «빠진 앱 연결» 대화. 2턴이 없다(팀의 서랍·정리 규칙을 합류자가 바꾸지 않는다).
+   *  · files — (#5060) 처음 설정에서 파일을 올리고 외부 앱 연결은 [나중에 할게요] 한 사람. 열린 리브 세션이 없으므로(session_id 없음)
+   *    올리기가 끝나면 2턴 스윕이 리브 세션을 **새로 열어** 증류 지시를 첫 지시로 넣는다(second-turn.ts decideSecondTurn).
    */
-  flow?: "connect" | "join" | null;
+  flow?: "connect" | "join" | "files" | null;
   /** 리브가 «처음 연결·처음 수집을 끝냈다» 를 찍은 시각(me_liv_profile_set collect_done) — connect 갈래의 2턴 신호. */
   collect_done_at?: string | null;
+  /** (#5060) 처음 설정에서 파일 올리기를 시작한 시각. 있고 upload_done_at 이 없으면 2턴은 올리기가 끝나길 기다린다(상한까지). */
+  upload_started_at?: string | null;
+  /** (#5060) 그 올리기가 끝난 시각 — 화면의 백그라운드 올리기가 다 비면 찍는다(me_liv_profile_set upload_done). */
+  upload_done_at?: string | null;
+  /** 처음 설정을 끝낼 때 로그인돼 있던 AI(하네스 key) — 2턴 스윕이 리브 세션을 새로 열 때 그 자리에서 로그인을 못 재도 이 AI 로 연다
+   *  (org/liv/session.ts resolveLivHarness). 없으면 지금 로그인한 것만 본다. */
+  harnesses?: string[] | null;
+  /** (#5058) 처음 설정을 [연결할게요]로 끝낸 시각 — 이어지는 리브 대화를 처음 설정의 일부로 지키는 근거(first-run.ts onboardingLockSession). */
+  connect_at?: string | null;
 }
 
 /**
@@ -223,6 +260,8 @@ export interface LivWelcome {
  *  돌려주는 `workspace_id` 는 호출부가 **그 테넌트 컨텍스트 안에서** 표식을 찍는 데 쓴다(안 그러면 멱등이 깨져 반복 발사).
  *  (#4213 T13) 합류자의 리브 세션(welcome.flow='join')은 2턴이 없다 — 후보에서 뺀다. 판정(decideSecondTurn)도 건너뛰지만,
  *   여기서 안 빼면 영영 안 쏠 행이 done_at 순 LIMIT 앞자리를 차지해 뒤에 온 진짜 후보가 밀려난다.
+ *  (#5060) 파일 갈래(welcome.flow='files')는 세션이 아직 없어도 후보다 — 올리기가 끝나면 스윕이 리브 세션을 새로 연다.
+ *   파일을 올린 «처음 연결» 갈래도 — 연결 대화가 끝내 안 묶이면(유예 뒤) 같은 길로 간다(second-turn.ts opensFreshSession).
  */
 export async function listLivSecondTurnCandidates(): Promise<Array<{ id: string; display_name: string | null; welcome: LivWelcome; workspace_id: string | null }>> {
   const r = await itemsPool.query(
@@ -236,7 +275,8 @@ export async function listLivSecondTurnCandidates(): Promise<Array<{ id: string;
         WHERE m.state='active' AND m.kind='human' AND e.value ? 'welcome'
      )
      SELECT id, display_name, ws, welcome FROM cand
-      WHERE welcome->>'session_id' IS NOT NULL
+      WHERE (welcome->>'session_id' IS NOT NULL OR welcome->>'flow' = 'files'
+             OR (welcome->>'flow' = 'connect' AND welcome->>'upload_started_at' IS NOT NULL))
         AND welcome->>'distill_at' IS NULL
         AND welcome->>'distill_gave_up_at' IS NULL
         AND COALESCE(welcome->>'flow', '') <> 'join'
@@ -271,62 +311,6 @@ export interface LivJoin { via: "creator" | "invite"; existing_account: boolean;
 export interface LivDecision { at: string; what: string; why?: string; by?: string }
 /** 사람이 "그건 안 할게요"라고 한 것. `key` 는 카드 key(예: `org.embeddings`). */
 export interface LivDeclined { at: string; key: string; why?: string }
-/**
- * 리브가 **지금 사람에게 받아야 하는 자격 하나**(#1631).
- *
- * ⚠ 여기 담기는 것은 "무엇이 필요한가"뿐이다 — **값은 절대 담기지 않는다.** 값은 화면이 받아
- *  곧바로 금고(수집기 secrets)로 보내고, 이 요청은 지워진다. 리브는 값을 보지 못한다.
- *
- * 왜 프로필에 얹었나: 이건 지식이 아니라 **일시 상태**라 원래는 남의 자리다. 그럼에도 여기 둔 이유는
- *  ① 사람 축으로 정확히 하나이고 ② 새로고침을 견뎌야 하며(사람이 창을 다시 열 수 있다)
- *  ③ 리브 화면이 이미 이 레코드를 읽고 있어서다. 테이블을 하나 더 만들 값어치가 없다.
- */
-export interface LivSecretAsk {
-  at: string;
-  kind?: "secret";
-  /** 어디에 넣을 것인가 — 지금은 수집기뿐이다(collector.id + 그 프리셋의 시크릿 필드 key). */
-  collector_id: number;
-  field: string;
-  /** 사람에게 보일 것. label = 칸 이름, why = 왜 필요한지 한 줄. */
-  label: string;
-  why?: string;
-  /** 값이 어떻게 생겼는지(예: `ntn_` 로 시작하는 긴 문자열). 사람이 맞게 복사했는지 스스로 확인한다. */
-  hint?: string;
-}
-
-/**
- * **객관식 질문**(#1631) — 리브가 묻고 사람은 고르기만 한다.
- *
- * 왜 객관식인가: 실측에서 사람이 가장 오래 멈춘 자리가 **자유서술**이었다("어디에 쌓고 계셨나요?").
- *  없는 말을 지어내야 하니 어렵고, 답이 제각각이라 우리도 통계를 못 낸다. 고르게 하면 둘 다 풀린다 —
- *  사람은 쉽고, **답이 저절로 구조화된다**(아래 LivAnswer). 그게 이 둘을 한 기능으로 묶은 이유다.
- */
-export interface LivChoiceAsk {
-  at: string;
-  kind: "choice";
-  /** 통계의 축이 되는 안정된 key(예: `context_sources`). 문구가 바뀌어도 이건 안 바뀐다. */
-  key: string;
-  question: string;
-  why?: string;
-  options: Array<{ id: string; label: string; hint?: string }>;
-  /** 복수 선택 허용(예: 쓰는 도구를 다 고르기). */
-  multi?: boolean;
-  /** '그 외' 자유입력 허용 — 목록에 없는 소스를 놓치지 않기 위한 탈출구. */
-  allow_other?: boolean;
-}
-
-/** **파일 올리기**(#1631) — 로컬 폴더를 뒤지는 대신 사람이 끌어다 놓는다. */
-export interface LivUploadAsk {
-  at: string;
-  kind: "upload";
-  label: string;
-  why?: string;
-  /** 사람에게 보여줄 허용 형식 안내(실제 차단은 화면이 한다). */
-  accept_hint?: string;
-}
-
-export type LivAsk = LivSecretAsk | LivChoiceAsk | LivUploadAsk;
-
 /**
  * 사람이 고른 답 — **통계의 원재료**.
  *
@@ -382,6 +366,16 @@ export interface LivProfile {
    *  '지금은 말고'지 '영영 말고'가 아니다.
    */
   welcome_deferred_at?: string | null;
+  /** (#5060) 처음 설정을 **데스크톱 앱 안에서** 마지막으로 연 시각. 브라우저에서 [앱 받기]를 누른 사람의 탭이 이 값을 보고
+   *  «앱에서 이어 하고 있어요» 로 접힌다(같은 처음 설정을 두 곳에서 하지 않게). 마지막 시각이 뜻이 있다(매번 갱신). */
+  desktop_seen_at?: string | null;
+  /** #5598 — «누가 무엇을 보나요» 첫 안내를 확인했다(웹 카드 · 설치 승인 직후). 처음 시각을 지킨다 — 이 값이 있으면 다시 자동으로 뜨지 않는다. */
+  share_guide_seen_at?: string | null;
+  /** #5598 — 처음 설정 인사 장면의 안내 카드를 끝까지 넘겼다 = 셸에 돌아오면 온보딩 영상(기초)을 창으로 한 번 띄울 차례. 처음 시각을 지킨다.
+   *  이 값이 없는 사람(이 변경 전부터 쓰던 구성원)에게는 영상이 자동으로 뜨지 않는다. */
+  welcome_film_due_at?: string | null;
+  /** #5598 — 그 영상 창을 띄웠다. 처음 시각을 지킨다 — 있으면 다시 자동으로 뜨지 않는다. */
+  welcome_film_seen_at?: string | null;
   /**
    * 이 워크스페이스에 **어떻게 들어왔나**(#1631, 원준 결정 2026-09-13) — 처음 설정의 갈래(주인 / 초대로 들어온 사람)와
    *  «터미널 → 내 컴퓨터 / 앱 받기» 장면을 보일지의 재료. 매니지드에선 계정 서버만 아는 사실이라, 처음 설정 현황(폴링 자리)이
@@ -390,8 +384,8 @@ export interface LivProfile {
    *  ⚠ 워크스페이스 층이다 — 같은 사람도 A 는 만들었고 B 에는 초대로 들어왔다.
    */
   join?: LivJoin | null;
-  /** 대기 중인 요청(자격·객관식·업로드) 하나. 받으면 즉시 지운다 — 시크릿 값은 여기 오지 않는다. */
-  secret_ask?: LivAsk | null;
+  /** (옛 자리 — 쓰지 않는다) 대기 중인 요청 한 칸. 요청은 세션 요청 표(org_session_ask — src/asks/store.ts)로 옮겼다(#5713). 옛 행에 값이 남아 있을 수 있어 이름만 둔다. */
+  secret_ask?: unknown;
   /** 사람이 고른 답들. 뒤에 쌓인다. */
   answers?: LivAnswer[];
   /**
@@ -402,13 +396,6 @@ export interface LivProfile {
 }
 
 const LIV_LIST_CAP = 50; // 결정·거절 이력 상한 — 오래된 것부터 버린다(프로필은 로그가 아니다)
-
-/** 요청을 걸거나(ask) 지운다(null). 시크릿 값은 절대 지나가지 않는다. */
-export async function setLivSecretAsk(id: string, ask: LivAsk | null): Promise<LivProfile> {
-  const cur = await getLivProfile(id);
-  const next: LivProfile = { ...cur, secret_ask: ask };
-  return await writeLivProfile(id, next as unknown as Record<string, unknown>);
-}
 
 /**
  * 처음 설정을 하다 만 자리를 남긴다(null = 지운다 — 끝났거나 처음부터 다시 하기로 했을 때) (#2207).
@@ -433,7 +420,7 @@ export async function setLivSession(id: string, ref: LivSessionRef | null): Prom
 }
 
 /**
- * 고른 답을 남기고 그 요청을 내린다(한 트랜잭션의 뜻 — 답했으면 질문은 사라져야 한다).
+ * 고른 답을 남긴다(질문을 닫는 일은 세션 요청이 한다 — capabilities/session-ask.ts submit).
  *
  * ⚠ **같은 key 는 갈아끼운다.** 다시 물어 다시 답했으면 최신 하나만 의미가 있고,
  *  두 줄이 남으면 집계가 사람 수보다 커진다(통계가 틀어지는 가장 흔한 경로).
@@ -441,7 +428,7 @@ export async function setLivSession(id: string, ref: LivSessionRef | null): Prom
 export async function appendLivAnswer(id: string, answer: LivAnswer): Promise<LivProfile> {
   const cur = await getLivProfile(id);
   const { mergeAnswer } = await import("../delivery/liv-secret.js");
-  const next: LivProfile = { ...cur, answers: mergeAnswer(cur.answers ?? [], answer, LIV_LIST_CAP) as LivAnswer[], secret_ask: null };
+  const next: LivProfile = { ...cur, answers: mergeAnswer(cur.answers ?? [], answer, LIV_LIST_CAP) as LivAnswer[] };
   return await writeLivProfile(id, next as unknown as Record<string, unknown>);
 }
 
@@ -654,8 +641,18 @@ export function withCollectDone(welcome: LivWelcome | null | undefined, at: Date
   return { ...welcome, collect_done_at: at.toISOString() };
 }
 
+/**
+ * (순수, #5060) 처음 설정의 «올리기 끝» 표식 — 처음 찍힌 시각을 지킨다. 올리기를 시작한 적이 없는 칸(upload_started_at 없음)에는 찍지 않는다
+ *  (끝낼 올리기가 없다). withCollectDone 과 같은 이유로 이 파일 안에 둔다(노드 에이전트 번들 경계).
+ */
+export function withUploadDone(welcome: LivWelcome | null | undefined, at: Date): LivWelcome | null {
+  if (!welcome) return welcome ?? null;
+  if (!welcome.upload_started_at || welcome.upload_done_at) return welcome;
+  return { ...welcome, upload_done_at: at.toISOString() };
+}
+
 export async function appendLivProfile(
-  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean },
+  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean },
 ): Promise<LivProfile> {
   const cur = await getLivProfile(id);
   const next: LivProfile = { ...cur };
@@ -664,6 +661,15 @@ export async function appendLivProfile(
   // #4213 T13 — 리브가 «처음 연결·처음 수집 끝» 을 찍는다(2턴 신호). 처음 설정을 끝낸 칸(welcome)이 있을 때만,
   //  처음 찍힌 시각을 지킨다(같은 표식을 두 번 찍어도 2턴 판정의 근거가 밀리지 않게). welcome 이 없으면 찍을 자리가 없다(무시).
   if (patch.collectDone && next.welcome) next.welcome = withCollectDone(next.welcome, new Date()) ?? next.welcome;
+  // #5060 — 처음 설정에서 시작한 백그라운드 올리기가 끝났다(2턴이 기다리던 신호). 시작 표식이 있는 칸에만, 처음 시각을 지킨다.
+  if (patch.uploadDone && next.welcome) next.welcome = withUploadDone(next.welcome, new Date()) ?? next.welcome;
+  // #5060 — 처음 설정을 데스크톱 앱 안에서 열었다. 마지막 시각(브라우저 탭이 «[앱 받기] 를 누른 뒤에 앱이 열렸나» 를 잰다).
+  if (patch.desktopSeen) next.desktop_seen_at = new Date().toISOString();
+  // #5598 — «누가 무엇을 보나요» 첫 안내를 확인했다. 처음 시각을 지킨다(다시 봐도 «처음 본 때» 가 밀리지 않게).
+  if (patch.shareGuideSeen && !cur.share_guide_seen_at) next.share_guide_seen_at = new Date().toISOString();
+  // #5598 — 온보딩 영상(기초) 창: «띄울 차례» 와 «띄웠다». 둘 다 처음 시각을 지킨다.
+  if (patch.welcomeFilmDue && !cur.welcome_film_due_at) next.welcome_film_due_at = new Date().toISOString();
+  if (patch.welcomeFilmSeen && !cur.welcome_film_seen_at) next.welcome_film_seen_at = new Date().toISOString();
   // #2039 — 처음 설정을 끝냈다는 표식. 처음 찍힌 시각을 지킨다(다시 둘러봐도 '처음'이 뒤로 밀리지 않게).
   if (patch.onboarded && !cur.onboarded_at) next.onboarded_at = new Date().toISOString();
   // #2171 — 자동으로 처음 설정에 **보냈다**는 표식. 끝냈다는 뜻이 아니다(위와 별개 사실).
@@ -719,6 +725,7 @@ export async function removeHarnessMachine(id: string, machineId: string): Promi
         SET harness_snapshot      = COALESCE(harness_snapshot,'{}'::jsonb)      - $2::text,
             harness_local_pref    = COALESCE(harness_local_pref,'{}'::jsonb)    - $2::text,
             local_mode_pref       = COALESCE(local_mode_pref,'{}'::jsonb)       - $2::text,
+            local_scope_pref      = COALESCE(local_scope_pref,'{}'::jsonb)      - $2::text,
             harness_machine_alias = COALESCE(harness_machine_alias,'{}'::jsonb) - $2::text
       WHERE id=$1 RETURNING id`, [id, machineId]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
@@ -801,6 +808,57 @@ export async function setLocalModePreference(id: string, machineId: string, mode
   return pref;
 }
 
+// ── 기록 범위(#5016) — 구성원 컴퓨터별 오버라이드. 규칙(조직 값 · 유효 값 · 변경)은 ./record-scope.ts 한 곳이다 ──
+//  세션 시작 훅(kit/hooks/session-preload.mjs)이 매 세션 이 머신의 **유효 값**(조직 값 위에 이 오버라이드)을 받아
+//  ~/.lively/record-scope.json 에 굳히고, 훅·MCP 프록시가 그 사본으로 «이 폴더에서 켠 AI 에 라이블리를 붙일까» 를 정한다.
+//  ⚠ local_mode_pref 와 달리 **훅이 당긴다** — 범위 밖 세션은 LIVELY_OFF 가 아니라 훅이 스스로 판정해 꺼지는 것이라,
+//   설정을 받아 오는 시작 훅은 범위 밖에서도 돈다. 그래야 웹에서 새로 등록한 폴더가 그 폴더의 세션에 닿는다.
+//  저장이 없는 머신은 오버라이드가 없는 것이다(조직 값 그대로) — 행을 미리 만들지 않는다.
+export {
+  DEFAULT_RECORD_SCOPE, MAX_WORK_ROOTS, MAX_WORK_ROOT_LEN, isWorkRootForm, applyLocalScopeChange, localScopeView,
+} from "./record-scope.js";
+export type {
+  RecordScope, LocalScopePreference, LocalScopePreferences, LocalScopeChange, LocalScopeView, LocalScopeEntry, OrgRecordScope,
+} from "./record-scope.js";
+
+export async function getLocalScopePreferences(id: string): Promise<LocalScopePreferences> {
+  const r = await itemsPool.query(`SELECT local_scope_pref FROM org_member WHERE id=$1`, [id]);
+  const v = r.rows[0]?.local_scope_pref as unknown;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const out: LocalScopePreferences = {};
+  for (const [machineId, raw] of Object.entries(v as Record<string, unknown>)) {
+    const p = parseScopePref(raw);
+    if (p) out[machineId] = p;
+  }
+  return out;
+}
+
+/** 한 머신 값 — 저장이 없으면 빈 오버라이드(조직 값 그대로). */
+export async function getLocalScopePreference(id: string, machineId: string): Promise<LocalScopePreference> {
+  return (await getLocalScopePreferences(id))[machineId] ?? defaultScopePref();
+}
+
+/** 한 머신 값을 바꾼다. 웹·CLI 가 같은 머신을 거의 동시에 고쳐도 한쪽이 사라지지 않게 그 행을 잠그고 읽어 고친다.
+ *  org 는 지금 조직 값 — 조직 줄을 빼면 «이 컴퓨터에서 끔» 으로 남긴다(record-scope.ts applyLocalScopeChange). */
+export async function updateLocalScopePreference(id: string, machineId: string, change: LocalScopeChange,
+  org: OrgRecordScope = defaultOrgRecordScope()): Promise<LocalScopePreference> {
+  const client = await itemsPool.connect();
+  try {
+    await client.query("BEGIN");
+    const r = await client.query(`SELECT local_scope_pref->$2::text AS pref FROM org_member WHERE id=$1 FOR UPDATE`, [id, machineId]);
+    if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
+    const next = applyScopeChange(parseScopePref(r.rows[0].pref) ?? defaultScopePref(), change, org);
+    await client.query(
+      `UPDATE org_member SET local_scope_pref = COALESCE(local_scope_pref,'{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) WHERE id=$1`,
+      [id, machineId, JSON.stringify(next)]);
+    await client.query("COMMIT");
+    return next;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => { /* 연결이 이미 깨졌으면 롤백할 것도 없다 */ });
+    throw e;
+  } finally { client.release(); }
+}
+
 // 주어진 id 중 **실재하는 활성 구성원**만 골라낸다(#1313 R45) — 공개범위 대상(audience) 검증 공용.
 //  오타 id 로 잠그면 아무도 못 여는 리스트/폴더가 되므로, 잠그기 전에 대상이 실재하는지 이걸로 확인한다.
 export async function activeMemberIdsAmong(ids: string[]): Promise<string[]> {
@@ -830,14 +888,82 @@ export interface MemberInput {
   avatar_color?: string | null; // 커스텀 배경색(#rrggbb). undefined=보존, null/''=해시색 자동으로 되돌림.
   state?: "active" | "inactive";
   scopes?: string[];
+  /**
+   * 역할(#5799). undefined=보존 · null=역할을 걷어 옛 구성원으로(scopes 가 다시 판정한다) · 값=그 역할로.
+   *  역할을 주면 scopes 칸은 새 권한을 옛 이름으로 비춘 사본으로 덮인다 — scopes 를 함께 주지 않는다(주면 오류).
+   */
+  role?: Role | null;
+  /** 역할 위에 얹을 개별 권한. undefined=보존. 역할이 없는 구성원에게는 줄 수 없다. */
+  grants?: Grants;
   sort?: number;
+}
+
+/**
+ * 역할 · 개별 권한 입력을 «저장할 값» 으로 푼다(순수 — 시험 대상).
+ *  · 새 구성원은 역할도 scopes 도 주지 않으면 구성원 역할(DEFAULT_MEMBER_ROLE)로 만든다.
+ *  · 역할이 정해지면 scopes 는 그 권한의 사본이다. · 역할을 걷으면(null) 개별 권한도 걷고, scopes 는 준 값(없으면 지금 값)이 다시 권한이 된다.
+ *  · scopes 만 준 저장(옛 화면 · 옛 클라이언트)은 역할이 있는 구성원이면 **사본과 같을 때만** 받는다 — 옛 화면이 구성원을 통째로 다시
+ *    보내는 저장으로 역할이 조용히 사라지지 않게. 다른 값이면 오류(역할을 먼저 걷으라고 말한다).
+ */
+export function resolveMemberAccess(
+  before: { role: Role | null; grants: Grants; scopes: string[] } | null,
+  input: { role?: Role | null; grants?: Grants; scopes?: string[] },
+): { role: Role | null; grants: Grants | null; scopes: string[] } {
+  //  새 구성원(before 없음)은 역할로 시작한다 — 역할도 scopes 도 주지 않았으면 구성원 역할. scopes 만 준 생성(옛 클라이언트 · 시스템 구성원의
+  //   빈 scopes)과 role: null 을 명시한 생성은 옛 방식 그대로 만든다. 있는 구성원은 주지 않은 값을 지킨다(옛 구성원이 조용히 옮겨지지 않는다).
+  const role = input.role !== undefined ? input.role
+    : before ? before.role
+    : input.scopes === undefined ? DEFAULT_MEMBER_ROLE : null;
+  if (role === null) {
+    if (input.grants !== undefined && Object.keys(input.grants).length) throw new Error("개별 권한은 역할이 있는 구성원에게만 줄 수 있습니다 — role 을 함께 주세요");
+    return { role: null, grants: null, scopes: input.scopes ?? before?.scopes ?? [...DEFAULT_MEMBER_SCOPES] };
+  }
+  const extras = sanitizeGrants(input.grants ?? (input.role === undefined ? before?.grants : undefined) ?? {});
+  const mirror = grantsToLegacyScopes(mergeGrants(ROLE_GRANTS[role], extras));
+  if (input.scopes !== undefined) {
+    const same = input.scopes.length === mirror.length && [...input.scopes].sort().join(" ") === [...mirror].sort().join(" ");
+    if (!same) {
+      throw new Error(input.role === undefined
+        ? "이 구성원은 역할로 권한을 받습니다 — scopes 로는 바꿀 수 없습니다(role 을 바꾸거나, role 을 null 로 걷은 뒤 scopes 를 주세요)"
+        : "role 과 scopes 를 함께 줄 수 없습니다 — 역할을 주면 scopes 는 그 사본으로 정해집니다");
+    }
+  }
+  return { role, grants: extras, scopes: mirror };
+}
+
+/**
+ * #5827 1단계 — 이 구성원이 에이전트에 이어져 있나(agent.member_id). «에이전트 구성원» 판정은 kind 가 아니라 이 연결이다(관리자가 kind 를 바꿀 수 있어서 —
+ *  격리 리뷰 R1 F5). 기록 표 · 칸이 아직 없으면(롤 창 · 그 기능이 없는 배포) false.
+ */
+export async function isAgentLinkedMember(id: string): Promise<boolean> {
+  try {
+    return ((await itemsPool.query(`SELECT 1 FROM agent WHERE member_id = $1 LIMIT 1`, [id])).rowCount ?? 0) > 0;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (code === "42703" || code === "42P01") return false;
+    throw e;
+  }
+}
+
+/** (순수) 에이전트에 이어진 구성원에게 줄 수 없는 저장 — 종류 바꾸기 · 관리자 · 소유자 역할 · 위험 scope. 맞으면 null. */
+export function agentMemberRefusal(next: { kind: string; role: Role | null; scopes: readonly string[] }): string | null {
+  if (next.kind !== "agent") return "에이전트 구성원의 종류는 바꿀 수 없습니다 — 에이전트를 물러나게 하면 그 구성원이 꺼집니다";
+  if (next.role === "admin" || next.role === "owner") return "에이전트 구성원은 관리자 · 소유자 역할을 받을 수 없습니다 — 관리자는 긴급 열람으로 모든 자료를 열 수 있습니다";
+  if (next.scopes.some((x) => x === "admin" || x === "runtime")) return "에이전트 구성원은 admin · runtime 권한을 받을 수 없습니다";
+  return null;
 }
 
 export async function upsertMember(m: MemberInput, actor?: string, source?: string): Promise<OrgMember> {
   const before = await getMember(m.id);
   const kind = m.kind ?? before?.kind ?? "human";
   const identities = m.identities ?? before?.identities ?? [];
-  const scopes = m.scopes ?? before?.scopes ?? ["items", "context", "memory"];
+  const access = resolveMemberAccess(before, m);
+  const scopes = access.scopes;
+  //  #5827 1단계 — 에이전트에 이어진 구성원은 종류를 바꾸거나 관리 권한을 받지 못한다(권한은 관리자가 팀 · 데이터소스로 정한다).
+  if (before && (await isAgentLinkedMember(m.id))) {
+    const why = agentMemberRefusal({ kind, role: access.role, scopes });
+    if (why) throw new Error(why);
+  }
   // avatar: undefined=보존, 그 외(null/''/문자열)=그대로 적용(빈값이면 null 로 정규화 → 이니셜 폴백).
   const avatar = m.avatar === undefined ? (before?.avatar ?? null) : (m.avatar || null);
   // 커스텀 글자(최대 3자)·배경색 — undefined=보존, 그 외=정규화. 색은 클라이언트 style 에 주입되므로 #rrggbb 형식만 허용(그 외 무시=null).
@@ -860,6 +986,13 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
      JSON.stringify(identities), m.body_md ?? before?.body_md ?? "", avatar, avatarChar, avatarColor,
      m.state ?? before?.state ?? "active", JSON.stringify(scopes), m.sort ?? before?.sort ?? 0, actor ?? null],
   );
+  //  역할 · 개별 권한(#5799) — 바뀔 때만 따로 쓴다. 위 INSERT 문에 칸을 넣지 않는 까닭: 롤 창에 칸이 아직 없으면 역할과 무관한 구성원 저장까지
+  //   전부 깨진다. 역할을 건드리지 않는 저장은 이 문장을 돌리지 않는다.
+  if ((before?.role ?? null) !== access.role || JSON.stringify(before?.role ? before.grants : null) !== JSON.stringify(access.grants)) {
+    await itemsPool.query(
+      `UPDATE org_member SET role=$2, grants=$3::jsonb WHERE id=$1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`,
+      [m.id, access.role, access.grants === null ? null : JSON.stringify(access.grants)]);
+  }
   const after = await getMember(m.id);
   await audit("org_member", m.id, before ? "update" : "insert", before, after, actor, source);
   //  #1631(원준 2026-09-13) — **사람이 아닌 구성원은 로그인할 수 없다.** 계정 서버가 테넌트마다 심는 운영 구성원(admin,
@@ -882,6 +1015,8 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
 }
 
 export async function removeMember(id: string, actor?: string, source?: string): Promise<void> {
+  //  #5827 1단계 — 에이전트 구성원은 지우지 않는다(에이전트가 그 신원으로 일한다). 끄려면 에이전트를 멈추거나 물러나게 한다.
+  if (await isAgentLinkedMember(id)) throw new Error("에이전트 구성원은 지울 수 없습니다 — 「에이전트」 화면에서 그 에이전트를 멈추거나 물러나게 하면 꺼집니다");
   const before = await getMember(id);
   if (!before) return;
   await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [id]);

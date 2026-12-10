@@ -39,6 +39,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   full: { kind: "os", why: "「크게 보기」 가 새 탭에 띄우는 그 앱의 화면 가득 액자(#/full/<앱>?s=<세션>) — i 와 같이 앱을 싣는 OS 라우트일 뿐 자체 화면이 없다(원준 2026-10-12 «크게보기를 누르면 바로 거기로 · 모달 띄우지 말고»)." },
   "app-open": { kind: "os", why: "#4480 앱 주소(<앱>-<워크스페이스>.lvly.app)로 직접 들어온 사람을 로그인시킨 뒤 일회용 코드를 받아 앱 주소로 돌려보내는 인증 경유지 — 화면이 없다(«여는 중» 한 줄뿐)." },
   "app-grant": { kind: "os", why: "#4482 앱 주소를 새 탭 · 폰으로 연 사람이 그 앱 사용 동의를 받으러 왔다가 앱 주소로 돌아가는 동의 경유지 — 화면이 없다(동의 창 · 결과 한 줄뿐). 동의 창은 셸의 것이라 앱이 소유할 수 없다." },
+  ask: { kind: "os", why: "#5713 세션 요청의 주소(#/ask/<요청 id>) — 로컬 터미널의 AI 가 사람에게 주는 링크가 오는 자리. 그 요청을 건 세션 화면으로 넘기고(그 세션 사이드바의 «요청» 탭이 그 카드를 짚는다), 세션을 못 찾을 때만 요청 카드를 직접 보인다. 자격 입력칸은 그 사람의 금고에 쓰는 셸의 문이라 앱이 소유할 수 없다(앱 principal 에는 session_ask_* 가 닫혀 있다 — apps/app-context)." },
   "open": { kind: "os", why: "#4769 설치한 앱의 문(#/open/<앱 id>?…) — 레일 · 홈 최근 줄 · 앱 알림의 href 가 오는 자리. 인스턴스를 확보해 #/i/<인스턴스> 로 넘기고 물음표 뒤 값을 인스턴스 state 로 싣는 라우팅 경유지 — 화면이 없다(«여는 중» 한 줄). 인스턴스 id 는 사람마다 달라 주소가 될 수 없어 앱 id 로 여는 문이 셸에 있어야 한다." },
 
   // ── 이미 앱인 것 ──
@@ -46,6 +47,8 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
 
   // ── 앱화 대상 — 줄어들기만 한다 ──
   app: { kind: "todo", plan: "클래식 화면 iframe(#/app/<key>). APPS 표의 항목을 하나씩 builtin AppPackage(system.renderer)로 옮기고, 표가 비면 이 라우트도 없앤다." },
+  agents: { kind: "app", appId: "agent-record", note: "에이전트(#5827) — 사업 목표를 맡은 에이전트의 목적 · 결정 · 믿음 · 성장을 보고, 변경안을 판정한다. project=global·single 빌트인. 딥링크 #/agents(목록) · #/agents/<key>(한 에이전트 · ?tab= · ?d=결정 · ?b=믿음) · #/agents/inbox(판정함). 화면은 web/v2/agents.ts, 재료는 에이전트 기록의 읽기(/api/ui/record/*)." },
+  agile: { kind: "app", appId: "agile", note: "애자일(#5975) — 목표 → 계획 → 실행 가운데 계획 층. 주기(스프린트)의 계획 항목 · 날마다의 스크럼 · 주기 끝의 회고를 사람과 에이전트가 같이 적는다. project=global·single 빌트인. 딥링크 #/agile(계획 · ?c=주기 · ?v=보기 방식 · ?i=항목) · #/agile/scrum(스크럼) · #/agile/retro(회고). 화면은 web/v2/agile.ts, 재료는 코어 기록의 계획 도구(/api/ui/record/plan · scrum · retro)." },
   taxonomy: { kind: "app", appId: "taxonomy", note: "분류체계(#4233). 옛 카테고리 탭을 앱으로 뺐다. 전체 지도(묶음 칸 · 분류마다 지식 수와 프로젝트 수) · 손볼 것 · 분류 상세(연결 그림 + 지식 · 프로젝트 목록). project=global·single 빌트인. 딥링크 #/taxonomy 와 분류 하나 #/taxonomy/<id> 가 정본이다." },
   sources: { kind: "app", appId: "sources", note: "자료(#2423) — 라이블리가 가진 원본을 출처별로 훑고 하나를 열어 원문을 본다. project=global·single 빌트인. 딥링크 #/sources 와 자료 하나 #/sources/<id> 가 정본이다." },
   f: { kind: "app", appId: "sources", note: "자료 보기(#4672) — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로 연다: 미리보기 · 정보(종류 · 크기 · 위치 · 주소 · 볼 수 있는 사람 · 올린 사람 · 여기서 나온 지식) · 속한 프로젝트 · 앱으로 가는 문 · 내려받기. 화면 코드는 web/filepage.ts 한 벌(클래식 셸도 같은 코드). 링크 주소는 #1436 그대로 정본이다(서버 자료 링크 · file_address 가 이 꼴을 준다)." },
@@ -53,9 +56,12 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   builder: { kind: "app", appId: "builder", note: "앱빌더(#4632). 내가 만든 앱 · 만들던 앱 · 새 앱 — 앱 만들기 여섯 단계(app-studio)가 이 안에 선다. project=global·single 빌트인. 딥링크 #/builder · #/builder/new · #/builder/s/<세션> · #/builder/app/<앱> 이 정본. 앱빌더 프로젝트(#/p/<id>)로 가는 길도 여기로 온다." },
   inbox: { kind: "app", appId: "inbox", note: "받은 알림 이력(#1891 → #4180: 세션 대기·완료는 빠지고 댓글·언급·리브의 답·앱 알림만). 입구는 홈 머리줄의 종(notify-bell.ts). project=global·single-instance 빌트인. 딥링크 #/inbox 를 정본으로 유지한다(세션의 #/s/ 와 같은 규칙)." },
   liv: { kind: "todo", plan: "리브 — 대화하는 화면이라 가장 앱다운 축에 든다. session subject 를 갖는 builtin 후보." },
-  archive: { kind: "todo", plan: "아카이브 — 콘텐츠 목록. trash 와 한 앱(보관함)으로 묶을지 둘로 둘지 이식 때 정한다." },
-  trash: { kind: "todo", plan: "휴지통 — 위와 같음. ⚠ 클래식 표에도 'trash' 가 있어 라우터에서 이 분기가 먼저 서야 한다(WIKI 옛 휴지통과 다르다)." },
-  connect: { kind: "todo", plan: "외부 앱 연결 — 조직 자격·권한 중개라 OS 로 남길 여지가 있다. 이식 때 판정하고, OS 로 정하면 why 를 적어 os 로 옮긴다." },
+  //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 셋을 앱으로 옮겼다. 종전엔 앱화 대상(todo)이었고 문은 사이드바 발치 도크였다.
+  //   셋을 한 앱(보관함)으로 묶지 않았다 — 사람이 찾는 이름이 셋이고(지난 세션 · 휴지통 · 외부 앱 연결) 주소도 이미 셋이다. 화면은 종전 그대로 셸이 직접 그린다(bins.ts · connect.ts).
+  archive: { kind: "app", appId: "archive", note: "지난 세션(#1851 → #3778) — 멈춘 세션과 목록에서 치운 세션을 프로젝트로 묶어 보고 그대로 이어서 연다. project=global·single 빌트인. 딥링크 #/archive 가 정본이다." },
+  trash: { kind: "app", appId: "trash", note: "휴지통(#1851 → #3778) — 버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지운다. project=global·single 빌트인. 딥링크 #/trash 가 정본이다. ⚠ 클래식 표에도 'trash' 가 있어 라우터에서 이 분기가 먼저 서야 한다(WIKI 옛 휴지통과 다르다)." },
+  passwords: { kind: "app", appId: "passwords", note: "암호 관리(#5918) — 사이트 로그인 칸(아이디 · 비밀번호 · 일회용 번호)을 두고 AI 는 이름으로만 넣어 달라고 한다(값은 등록한 컴퓨터 안에서만 열린다). 내 칸 · 팀 칸 · AI 가 쓴 기록 · 기기. project=global·single 빌트인. 딥링크 #/passwords 가 정본이다. [나] 창 · 세션 카드는 여기로 잇기만 한다." },
+  connect: { kind: "app", appId: "connect", note: "외부 앱 연결 — 슬랙 · 노션 · 드라이브 같은 바깥 서비스를 잇는 현황판과 앱마다의 연결 화면. project=global·single 빌트인. 딥링크 #/connect · 앱 하나 #/connect/<앱> · 코드와 데이터 #/connect/_git · #/connect/_db 가 정본이다(서버가 만드는 연결 주소도 이 꼴 — capabilities/connect-status). 자격 · 권한 중개 자체는 서버(OS) 몫이고, 앱인 것은 그 화면이다." },
 };
 
 /**
@@ -77,5 +83,5 @@ export function activeNavKey(page: string, id?: string): string {
   const s = SHELL_SURFACES[page];
   if (!s) return "";
   // OS 표면·앱화 대상 중 사이드바 도크에 자리가 있는 것만 활성 표시를 갖는다.
-  return ["inbox", "sources", "taxonomy", "learn", "builder", "connect", "archive", "trash", "liv"].includes(page) ? page : "";
+  return ["inbox", "sources", "taxonomy", "agents", "agile", "learn", "builder", "connect", "archive", "trash", "passwords", "liv"].includes(page) ? page : "";
 }

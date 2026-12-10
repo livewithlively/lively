@@ -1,11 +1,16 @@
 // v6 project capability — 프로젝트(1급 엔티티) + 작업(task/subtask) CRUD·상태·팀원·카테고리/지식 연결.
 //  레거시 org_project capability(projects.ts)와 병행(REST-only 로 시작 — 웹 v6 프로젝트 탭이 소비). MCP 노출은 컷오버에서 일괄.
 //  scope='memory'(조직 공유 작업/지식 평면 — 레거시 project_* 와 동일). 경로 prefix=/api/ui/v6/projects. 감사는 store(project-store)가 처리.
+import { checkWriting, isHumanWriter, rejectWriting } from "./writing-style.js";
+import { getWritingFormat } from "../org/store/runtime-config.js";   // 서술 형식(워크스페이스별 짧은 캐시) — checkProjectText
+import type { WritingFormat } from "../org/policies/writing-format.js";
 import { z } from "zod";
-import { canSeeProjectRow, visibleListIds, listVisible, projectRowListId } from "../v6/visibility.js";
+import { canSeeProjectRow, canSeeProjectRowVis, projectVisFor, visibleListIds, listVisible, hiddenProjects, PUBLIC_VIEWER } from "../v6/visibility.js";
+import { releaseProjectDraft } from "../v6/project-draft.js";
 import { HttpError, parseId } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
+import { assertKnowledgeInAppContext } from "./knowledge/shared.js";   // #5100 앱 맥락 범위 밖 이름 거절
 import { listSessions, listRestorableSessions } from "../terminal/terminal-sessions.js";
 import { listSessionsForProject } from "../v6/session-log-store.js";          // #1851 — 프로젝트 휴지통: 기록만 남은 세션까지 묶음으로
 import { bundleTrashedIds } from "../sessions/session-trash.js";
@@ -33,7 +38,7 @@ const regenAgentsForList = async (listId: number | null) => {
 };
 // #2031 — 세션이 자기 프로젝트의 이름을 짓는다: 걸쇠(claimProjectName)와 이름 규칙(project-name)은 아래 capability 가 쓴다.
 import { projectNameFromAgent } from "../v6/project-name.js";
-import { AUTO_CREATED_MARK } from "../project/first-prompt-project.js";
+import { AUTO_CREATED_MARK, withoutFirstPromptQuote } from "../project/first-prompt-project.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
 import { sessionsOfTasks } from "../v6/session-task.js";
 import { purgeDeleted } from "../v6/trash-store.js";   // #3778 — 프로젝트 완전 삭제 = 감사 스냅샷 본문까지
@@ -42,6 +47,7 @@ import {
   listProjects, getProject, getProjectRow, createProject, deleteProject, updateProjectStatus, updateProject, ProjectBodyConflictError, claimProjectName, setProjectArchived, setProjectTrashed, getBoardFields,
   upsertProjectFolderBinding, findProjectsByOriginKey,
   createTask, updateTaskStatus, updateTask, deleteTaskNode, reorderTasks, reorderProjects, rootProjectIdOfTaskNode, setProjectMembers, setProjectMemberStatus, isProjectMember,
+  setProjectAccess, ProjectAccessOwnerError, ProjectAccessUnavailableError, projectMemberIds,   // #5598 초대제
   linkProjectCategory, unlinkProjectCategory, setProjectCategories, type CategoryApply,
   linkProjectKnowledge, unlinkProjectKnowledge, setProjectRepos,
   recommendKnowledgeForProject, projectsForKnowledge,
@@ -54,7 +60,53 @@ import {
   getNodeRow, listEdgesForNodes, rescheduleDependents, // #1308 의존선 — 노드(레벨 무관) 엣지·자동 재스케줄
 } from "../v6/project-store.js";
 import { assertNoContentSecrets } from "./content-secrets.js";
+import { PROJECT_ACCESS_MODES, projectAccessInfo } from "../v6/project-access.js";   // #5598 새 프로젝트 공개 방식
+import { isPrivateProject, memberEditRefusal, newProjectInvitees, notifyProjectInvitees } from "../v6/project-invite.js";
 import { redactTokenShapes } from "../org/ingest/redact.js";
+
+/** checkProjectText 가 읽는 것 — 시험이 갈아 끼운다. */
+export interface ProjectTextDeps {
+  loadFormat: () => Promise<WritingFormat>;
+  loadRow: (id: number) => Promise<{ description?: string | null } | null | undefined>;
+}
+const projectTextDeps: ProjectTextDeps = { loadFormat: getWritingFormat, loadRow: getNodeRow };
+
+/**
+ * 프로젝트·태스크 본문 수정의 서술 형식 판정. reject 규칙에 **이번 수정이 새로 만든** 위반이 있으면 rejects 로 돌려준다.
+ *  · 형식이 꺼진 조직(기본값)이나 project 표면을 뺀 조직은 여기서 끝난다 — 이전 본문을 읽지 않는다(형식을 안 쓰는 조직의 저장에
+ *    조회를 늘리지 않는다 · 2026-10-14 리뷰 H).
+ *  · 사람의 첫 지시 인용(`## 첫 지시(원문)` 절)과 껍데기 안내 문구는 보지 않는다(withoutFirstPromptQuote) — 프로젝트 이관이 옮겨 붙이는
+ *    사람의 지시문은 에이전트가 고칠 글이 아니다. 그 밖은 본다: 종전엔 조각에 헤딩이나 표식이 있기만 하면 판정을 통째로 건너뛰어
+ *    헤딩 한 줄로 형식 검사를 비껴갈 수 있었다(리뷰 D). 전체 교체도 같은 규칙으로 앞뒤를 비교한다 — 사람 지시 속 위반이
+ *    «원래 있던 위반» 으로 잡혀 에이전트가 새로 만든 같은 규칙의 위반을 덮지 않게.
+ */
+export async function checkProjectText(
+  patch: { description?: string | null; append_description?: string },
+  id: number,
+  user: LivelyUser,
+  deps: ProjectTextDeps = projectTextDeps,
+  ctx?: { source?: string; client?: string } | null,   // 사람 판정에 쓴다 — 웹 화면의 토큰 편집(데스크톱 앱 등)은 사람이다(isHumanWriter)
+): Promise<Awaited<ReturnType<typeof checkWriting>>> {
+  const none = { info: {}, rejects: [], guide: "" };
+  const appending = patch.append_description !== undefined;
+  if (!appending && (patch.description === undefined || patch.description === null)) return none;
+  // 형식을 못 읽으면 판정하지 않는다(checkWriting 과 같은 fail-open — 설정 조회 장애로 본문 저장이 멈추지 않게).
+  const fmt = await deps.loadFormat().catch(() => null);
+  if (!fmt || !fmt.enabled || !fmt.apply_to.includes("project")) return none;
+  const loadFormat = async (): Promise<WritingFormat> => fmt;   // 위에서 읽은 그 형식으로 판정한다(두 번 읽지 않는다)
+  const human = isHumanWriter(user, ctx);
+  if (appending) {
+    const rest = withoutFirstPromptQuote(String(patch.append_description));
+    if (!rest.trim()) return none;
+    return checkWriting("project", { title: null, body: rest }, { human }, loadFormat);
+  }
+  // 기존 본문을 못 읽으면 판정을 건너뛴다 — before 없이 판정하면 원래 있던 위반까지 거부해 형식 검사가 엄격한 쪽으로 기운다
+  //  (형식 조회 실패 때의 fail-open 과 방향을 맞춘다). 행이 정말 없으면 뒤의 updateProject 가 어차피 404 를 낸다.
+  const cur = await deps.loadRow(id).catch(() => null);
+  if (!cur) return none;
+  return checkWriting("project", { title: null, body: withoutFirstPromptQuote(String(patch.description)) },
+    { human, before: { title: null, body: withoutFirstPromptQuote(cur.description ?? "") } }, loadFormat);
+}
 
 const STATUSES = ["active", "done"] as const;
 // 프로젝트도 태스크 리스트처럼 할 일/진행 중/완료로 그룹핑(웹 보드) — 상태 쓰기에서 todo|in_progress 도 허용.
@@ -209,7 +261,10 @@ const projectListV6: Capability = {
       } catch { /* 세션 조회 실패 → my_session_count 미부여(프론트는 0=비활성으로 처리) */ }
     }
     if (input.slim) for (const p of projects as any[]) delete p.description;
-    return { projects };
+    await markListLocked(projects as Array<{ id: number; list_locked?: boolean }>);
+    // #5598 — 화면이 «누가 보나» 를 사실대로 말하려면 워크스페이스의 새 프로젝트 공개 방식과 축 상태가 필요하다
+    //  (web/lib/proj-access.ts showAccessBadge · newProjectAccessHint). 목록과 한 번에 준다 — 따로 물으면 첫 화면에 자물쇠가 늦게 선다.
+    return { projects, access: await projectAccessInfo() };
   },
 };
 
@@ -380,13 +435,35 @@ const projectGetV6: Capability = {
     const bySession = await sessionsOfTasks(rows.map((t) => Number(t.id)))
       .catch(() => new Map<number, Array<{ id: string; label: string | null; owner: string }>>());
     const tasks = rows.map((t) => ({ ...t, sessions: bySession.get(Number(t.id)) ?? [] }));
-    return { project: { ...project, tasks } };
+    await markListLocked([project as { id: number; list_locked?: boolean }]);
+    // access(#5598) — 프로젝트 화면이 «누가 보나» 칩을 그릴 재료(목록 응답과 같은 모양 · 주소로 바로 연 화면은 목록을 안 거친다).
+    return { project: { ...project, tasks }, access: await projectAccessInfo() };
   },
 };
 
 // 생성(project/task) 응답에 실리는 prior-art 안내(#639) — 에이전트가 새로 만들기 전 기존 자산을 확인·재사용하도록.
 const PRIOR_ART_NOTE =
   "⚠ 이것과 의미적으로 겹칠 수 있는 기존 지식입니다(유사도순). 새로 설계·구현하기 전에 knowledge_get(name)으로 본문을 확인하세요 — 이미 있으면 중복해서 만들지 말고 재사용/보강하세요.";
+
+/**
+ * 리스트(또는 그 조상 폴더)가 잠긴 프로젝트에 list_locked 를 단다(#5598).
+ *  화면의 «누가 보나» 표시가 초대제 · 초안이 아닌 프로젝트를 «전체 공개» 라고 적는데, 잠긴 리스트 안의 프로젝트는 그 리스트 대상만
+ *  본다 — 그걸 «워크스페이스 구성원 모두가 봐요» 라고 말하면 거짓이다. 판정은 술어 SoT 의 «잠긴 프로젝트» 집합을 그대로 쓴다
+ *  (hiddenProjects(PUBLIC_VIEWER) — 뷰어 무관 · 15초 보관 · 축이 꺼져 있으면 빈 집합). 못 재면 달지 않는다(표시일 뿐 판정이 아니다).
+ */
+async function markListLocked(rows: Array<{ id: number; list_locked?: boolean }>): Promise<void> {
+  if (!rows.length) return;
+  const locked = await hiddenProjects(PUBLIC_VIEWER).then((h) => h.ids).catch(() => null);
+  if (!locked || !locked.size) return;
+  for (const p of rows) if (locked.has(Number(p.id))) p.list_locked = true;
+}
+
+/** REST 본문의 access 글자 → 방식. 모르는 값은 400(조용히 기본값으로 읽으면 «전체 공개» 를 고른 줄 알고 닫힌 채 만들거나 그 반대가 된다). */
+function parseAccess(raw: unknown): (typeof PROJECT_ACCESS_MODES)[number] {
+  const v = String(raw ?? "");
+  if (!(PROJECT_ACCESS_MODES as readonly string[]).includes(v)) throw new HttpError(400, `access 는 ${PROJECT_ACCESS_MODES.join("|")}`);
+  return v as (typeof PROJECT_ACCESS_MODES)[number];
+}
 
 const projectCreateV6Input = {
   name: z.string().min(1).max(200),
@@ -395,12 +472,15 @@ const projectCreateV6Input = {
   members: z.array(z.string()).optional(),
   list_id: z.number().int().positive().describe("소속 리스트(영역) id — project_list_index_v6 로 조회. MCP 생성 시 필수."),
   follow_up: z.number().int().positive().optional().describe("이 프로젝트가 '후속'하는 선행 프로젝트 id(선택) — 생성 직후 follow_up 엣지 연결."),
+  // #5598 — 보통 생략한다(워크스페이스의 «새 프로젝트 공개 방식» 을 따른다 — 기본은 초대제).
+  access: z.enum(PROJECT_ACCESS_MODES).optional()
+    .describe("공개 범위. 보통 생략한다 — 워크스페이스 설정(기본 초대제)을 따른다. invite = 만든 사람과 초대한 사람(members)만 본다 · open = 워크스페이스 전원이 본다(잠긴 리스트 안이면 그 리스트 대상만). 사람이 «팀 전체가 보게 만들어 줘» 처럼 분명히 말했을 때만 open 을 준다."),
 };
 type ProjectCreateV6Input = z.infer<z.ZodObject<typeof projectCreateV6Input>>;
 const projectCreateV6: Capability = {
   name: "project_create_v6",
   title: "프로젝트 생성(v6)",
-  description: "새 프로젝트 생성 + 팀원 초기 등록. **list_id(소속 리스트/영역)는 MCP 생성 시 필수**(project_list_index_v6 로 id 조회). follow_up=선행 프로젝트 id(선택) 주면 생성 직후 follow_up 엣지(이 프로젝트가 그 선행의 후속)도 연결.",
+  description: "새 프로젝트 생성 + 팀원 초기 등록. **list_id(소속 리스트/영역)는 MCP 생성 시 필수**(project_list_index_v6 로 id 조회). follow_up=선행 프로젝트 id(선택) 주면 생성 직후 follow_up 엣지(이 프로젝트가 그 선행의 후속)도 연결. 공개 범위는 워크스페이스 설정을 따른다 — 기본은 초대제(만든 사람과 members 만 본다). 응답의 project.invite_only 가 true 면 그 프로젝트는 초대한 사람만 본다.",
   scope: "memory",
   input: projectCreateV6Input,
   expose: {
@@ -418,6 +498,7 @@ const projectCreateV6: Capability = {
           // 웹은 list_id 선택(미지정 허용 — 보드에서 나중에 분류). MCP 는 위 zod 로 필수.
           list_id: b.list_id != null ? parseId(b.list_id) : undefined,
           follow_up: b.follow_up != null ? parseId(b.follow_up) : undefined,
+          access: b.access == null ? undefined : parseAccess(b.access),
         };
       } }],
   },
@@ -459,8 +540,16 @@ const projectCreateV6: Capability = {
     //  이 필드를 안 보내도 같은 판정이 나와야 하기 때문이다 — 그 표식은 이미 세 곳이 공유하는 계약이다.
     //  그 밖(사람이 웹·MCP 로 짓는 이름)은 전부 human — 자동 이름짓기가 덮지 못한다.
     const name_source = String(input.description ?? "").includes(AUTO_CREATED_MARK) ? "rule" as const : "human" as const;
+    // 서술 형식 — 세션 첫 지시로 만든 껍데기(name_source=rule)는 사람의 지시문 원문을 그대로 담으므로 보지 않는다.
+    const { info: style, rejects, guide } = name_source === "rule"
+      ? { info: {}, rejects: [], guide: "" }
+      : await checkWriting("project", { title: null, body: input.description ?? null }, { human: isHumanWriter(user, ctx) });
+    if (rejects.length) throw await rejectWriting("project", null, input.name, rejects, guide, ctx);
     //  같은 표식이 초안(#4170)의 입구다 — 기계가 이름을 지은 껍데기는 초안으로 태어나 목록 기본 뷰에서 따로 선다.
-    const project = await createProject({ ...input, name_source, draft: name_source === "rule" }, writeCtx);
+    //  초대제(#5598) — access 를 안 주면 createProject 가 워크스페이스의 새 프로젝트 공개 방식을 따른다(첫 지시 자동 생성 경로와 한 규칙).
+    const { access, ...createInput } = input;
+    const project = await createProject({ ...createInput, name_source, draft: name_source === "rule",
+      ...(access ? { invite_only: access === "invite" } : {}) }, writeCtx);
     if (input.follow_up != null) await linkProjectEdge(project.id, input.follow_up, "follow_up", writeCtx); // new --follow_up--> 선행
     await regenAgents(project.id);  // 생성 직후 AGENTS.md(+폴더) 생성 — 다음 pull 전에도 존재.
     // 잠긴 리스트 안에 만든 프로젝트면 그 폴더에도 즉시 ACL 을 건다(#1291 v2) — 폴더는 방금 생겼으므로
@@ -469,7 +558,7 @@ const projectCreateV6: Capability = {
     // prior-art 앞단 표면화(#639) — 만들자마자 이 프로젝트와 겹칠 수 있는 기존 지식을 응답에 실어, 중복 재구현을
     //  '종점(knowledge_save 유사경고)'이 아니라 '시작'에서 차단. 추천 실패해도 생성은 성공(비차단·catch).
     const prior_art = await recommendKnowledgeForProject(project.id, { limit: 5, minScore: 0.55, viewer: ctx?.viewer ?? null }).catch(() => []);
-    return prior_art.length ? { project, prior_art, prior_art_note: PRIOR_ART_NOTE } : { project };
+    return prior_art.length ? { project, prior_art, prior_art_note: PRIOR_ART_NOTE, ...style } : { project, ...style };
   },
 };
 
@@ -503,7 +592,10 @@ const projectSetStatusV6: Capability = {
   handler: async (input: ProjectSetStatusV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", reason: input.reason ?? null };
     await assertProjectVisible(input.id, ctx);
-    const project = await updateProjectStatus(input.id, input.status, writeCtx, input.status_raw ?? null);
+    //  크론이 닫는 것(ctx.source='cron' — 자동 생성 프로젝트 정리)은 초안을 풀지 않는다. 완료가 초안을 푸는 것은 사람이나 세션이
+    //   «끝냈다» 고 한 것이기 때문인데, 방치돼서 기계가 닫는 것은 그 뜻이 아니다 — 풀면 만든 사람만 보던 첫 지시가 전원에게 보인다.
+    //   ⚠ 입력이 아니라 호출 경로로 가린다: source 는 어댑터가 글자로 박는 값이라(MCP 'mcp' · REST 'web') 밖에서 'cron' 을 만들 수 없다.
+    const project = await updateProjectStatus(input.id, input.status, writeCtx, input.status_raw ?? null, { keepDraft: ctx?.source === "cron" });
     await regenAgents(input.id);
     return { project };
   },
@@ -742,16 +834,17 @@ const projectUpdateV6Input = {
   due_date: z.string().nullable().optional(),
   // #1308 — 날짜가 움직였으면 depends_on 후행 체인도 같은 Δ 로 민다. 명시 opt-in(간트가 켠다).
   reschedule_dependents: z.boolean().optional(),
-  // #4170 초안 — 보통 안 보낸다: 제목이나 본문을 실제로 고치면 저절로 초안에서 나온다. 웹의 «목록에 올리기» 가 false 를 보낸다.
+  // #4170 초안 — 보통 안 보낸다: 제목이나 본문을 실제로 고치면 저절로 초안에서 나온다. 웹의 «공개하기»(초대제 프로젝트에서는 «초안 풀기» — #5598)가 false 를 보낸다.
+  //  #5522 — 초안은 만든 사람과 팀원만 본다. true 는 받아도 아무 일도 없다(남의 프로젝트를 초안으로 되돌려 숨기는 길을 열지 않는다).
   draft: z.boolean()
-    .describe("초안 여부. 보통 생략한다 — 제목(name)이나 본문(description·append_description)을 실제로 고치면 저절로 초안에서 나온다. false = 고치지 않고 목록에 올리기.")
+    .describe("초안 여부. 보통 생략한다 — 초안(첫 지시로 자동 생성 · 만든 사람과 팀원만 본다)은 제목·본문을 실제로 고치거나 산출지식·작업기록·코멘트·파일을 남기면 저절로 초안에서 풀린다. false = 고치지 않고 지금 초안에서 풀기. 풀린 뒤 누가 보는지는 그 프로젝트의 공개 범위가 정한다 — 초대제(project.invite_only=true)면 풀려도 만든 사람과 팀원만 보고, 아니면 모두에게 보인다(공개 범위를 바꾸는 것은 project_set_access_v6). true 는 무시된다(한 번 풀린 프로젝트는 초안으로 돌아가지 않는다).")
     .optional(),
 };
 type ProjectUpdateV6Input = z.infer<z.ZodObject<typeof projectUpdateV6Input>>;
 const projectUpdateV6: Capability = {
   name: "project_update_v6",
   title: "프로젝트 수정(v6)",
-  description: "프로젝트 이름·설명 등을 수정한다. 주어진 키만 변경. 본문은 description(전체 교체) 또는 append_description(원문 보존·끝에 이어쓰기) 중 하나로. 첫 지시로 자동 생성된 '초안' 프로젝트는 이름이나 본문을 실제로 고치면 초안에서 나와 목록에 올라간다.",
+  description: "프로젝트 이름·설명 등을 수정한다. 주어진 키만 변경. 본문은 description(전체 교체) 또는 append_description(원문 보존·끝에 이어쓰기) 중 하나로. 첫 지시로 자동 생성된 '초안' 프로젝트는 만든 사람과 팀원만 보이고, 이름이나 본문을 실제로 고치면 초안에서 나온다. 초안에서 나와도 초대제 프로젝트(invite_only=true — 워크스페이스 기본값)는 만든 사람과 팀원만 보고, 그렇지 않은 프로젝트만 모두에게 보인다.",
   scope: "memory",
   input: projectUpdateV6Input,
   expose: {
@@ -793,6 +886,11 @@ const projectUpdateV6: Capability = {
       throw new HttpError(400, "description_base 는 description(전체 교체)과 함께 보내야 합니다");
     const before = reschedule_dependents ? await getNodeRow(id) : null;
     let project;
+    // 서술 형식 — reject 규칙에 **이번 수정이 새로 만든** 위반이 있으면 받지 않는다(사람의 웹 입력은 안내만).
+    //  이어쓰기는 덧붙이는 조각만, 전체 교체는 기존 본문과 비교해 본다 — 사람이 쓴 본문의 원래 위반 때문에 에이전트의
+    //  다른 수정까지 막히지 않게. 옮겨 붙인 첫 지시 인용(프로젝트 이관)은 사람의 지시문이라 그 절만 빼고 본다.
+    const { info: style, rejects, guide } = await checkProjectText(patch, id, user, undefined, ctx);
+    if (rejects.length) throw await rejectWriting("project", String(id), null, rejects, guide, ctx);
     try { project = await updateProject(id, patch, writeCtx); }
     catch (e) {
       // 덮지 않았다 — 화면이 최신 본문을 다시 불러 사람에게 묻는다(곁칸 태스크 부품 · 프로젝트 설정).
@@ -802,7 +900,7 @@ const projectUpdateV6: Capability = {
     }
     const rescheduled = before ? await propagateReschedule(id, before, project, writeCtx) : [];
     await regenAgents(id);
-    return { project, rescheduled };
+    return { project, rescheduled, ...style };
   },
 };
 
@@ -957,7 +1055,7 @@ type ProjectSetMembersV6Input = z.infer<z.ZodObject<typeof projectSetMembersV6In
 const projectSetMembersV6: Capability = {
   name: "project_set_members_v6",
   title: "프로젝트 팀원 변경(v6)",
-  description: "프로젝트 팀원(project_member)을 member_id 배열로 통째 교체. 웹 전용.",
+  description: "프로젝트 팀원(project_member)을 member_id 배열로 통째 교체. 초대제 · 초안 프로젝트(project.invite_only · draft)에서는 팀원이 곧 «볼 수 있는 사람» 이다 — 넣으면 그 사람이 프로젝트를 보게 되고(알림이 간다) 빼면 못 본다. 그런 프로젝트에서 남을 빼는 것은 만든 사람만 할 수 있다(자기 자신은 뺄 수 있다).",
   scope: "memory",
   input: projectSetMembersV6Input,
   expose: {
@@ -974,9 +1072,56 @@ const projectSetMembersV6: Capability = {
   handler: async (input: ProjectSetMembersV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
     await assertProjectVisible(input.id, ctx, "프로젝트");
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    // #5598 — 비공개(초대제 · 초안) 프로젝트에서는 팀원이 볼 수 있는 사람이다. 남을 빼는 것은 만든 사람만(v6/project-invite.ts).
+    const row = await getProjectRow(input.id);
+    if (!row) throw new HttpError(404, `프로젝트 #${input.id} 없음`);
+    const priv = isPrivateProject(row);
+    const prev = await projectMemberIds(input.id);
+    const refusal = memberEditRefusal({ private: priv, owner: row.created_by, actor: writeCtx.actor, prev, next: input.members });
+    if (refusal) throw new HttpError(403, refusal);
     const member_ids = await setProjectMembers(input.id, input.members, writeCtx);
     await regenAgents(input.id);
-    return { member_ids };
+    //  새로 들어온 사람에게만 알린다 — 공개 프로젝트의 팀원 변경은 종전대로 조용하다(볼 수 있는 사람이 달라지지 않는다).
+    const notified = priv
+      ? await notifyProjectInvitees({ projectId: input.id, name: row.name, actor: writeCtx.actor,
+          invitees: newProjectInvitees(prev, member_ids, row.created_by, writeCtx.actor) })
+      : 0;
+    return { member_ids, notified };
+  },
+};
+
+// #5598 — 프로젝트 하나의 공개 범위(초대제 ↔ 전체 공개). 만든 사람만 바꾼다(project-store.setProjectAccess 머리말).
+const projectSetAccessV6Input = {
+  id: z.number().int().positive(),
+  access: z.enum(PROJECT_ACCESS_MODES).describe("invite = 만든 사람과 초대한 사람(팀원)만 본다 · open = 워크스페이스 전원이 본다(잠긴 리스트 안이면 그 리스트 대상만)"),
+};
+type ProjectSetAccessV6Input = z.infer<z.ZodObject<typeof projectSetAccessV6Input>>;
+const projectSetAccessV6: Capability = {
+  name: "project_set_access_v6",
+  title: "프로젝트 공개 범위 변경(v6)",
+  description: "프로젝트 하나의 공개 범위를 바꾼다 — invite(초대제: 만든 사람과 팀원만 본다) | open(전체 공개). **그 프로젝트를 만든 사람만** 바꿀 수 있다(그 밖에는 403). open 은 되돌릴 수 있지만 그 사이 누가 봤는지는 되돌릴 수 없으니, 사람이 분명히 «공개해» 라고 했을 때만 부른다. 사람을 초대하는 것은 project_set_members_v6.",
+  scope: "memory",
+  input: projectSetAccessV6Input,
+  expose: {
+    mcp: true,
+    rest: [{ method: "POST", paths: ["/api/ui/v6/projects/:id/access"],
+      parse: (req) => {
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        return { id: parseId(req.params?.id), access: parseAccess(b.access) };
+      } }],
+  },
+  handler: async (input: ProjectSetAccessV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
+    await assertProjectVisible(input.id, ctx, "프로젝트");
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    try {
+      const project = await setProjectAccess(input.id, input.access, writeCtx);
+      await regenAgents(input.id);
+      return { project, member_ids: await projectMemberIds(input.id) };
+    } catch (e) {
+      if (e instanceof ProjectAccessOwnerError) throw new HttpError(403, e.message);
+      if (e instanceof ProjectAccessUnavailableError) throw new HttpError(503, e.message);   // 롤 창 — 칸이 아직 없다
+      throw e;
+    }
   },
 };
 
@@ -1191,7 +1336,12 @@ const knowledgeProjectsV6: Capability = {
         return { name };
       } }],
   },
-  handler: async (input: KnowledgeProjectsV6Input) => ({ projects: await projectsForKnowledge(input.name) }),
+  handler: async (input: KnowledgeProjectsV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
+    //  #5100 — 앱 맥락 범위 밖 지식의 이름으로 연결 프로젝트를 훑지 못하게(공개범위로는 보이는데 범위 밖이면 거절 + 기록 · 그 밖은 종전 그대로).
+    await assertKnowledgeInAppContext(input.name, ctx?.viewer ?? null, user, ctx, "knowledge_projects_v6");
+    //  #5522 — 프로젝트 이름이 나가는 조회다. 요청자에게 안 보이는 프로젝트(잠긴 리스트 · 남의 초안)는 뺀다.
+    return { projects: await projectsForKnowledge(input.name, ctx?.viewer ?? null) };
+  },
 };
 
 // ── 작업(task/subtask) — :id 는 프로젝트. parent_task_id 주면 하위작업(subtask). ──
@@ -1231,12 +1381,18 @@ const taskCreateV6: Capability = {
     //  ⚠ parentTaskId 를 먼저 본다 — createTask 는 그게 있으면 **그것만으로** 부모를 해소하고 projectId 는 무시한다.
     //   projectId 만 검사하면 "보이는 프로젝트 id + 안 보이는 부모 태스크" 조합으로 남의 프로젝트에 글을 심을 수 있다.
     await assertProjectVisible(input.parentTaskId ?? input.projectId, ctx);
+    // 서술 형식 — reject 규칙에 걸린 에이전트 본문은 받지 않는다(사람의 웹 입력은 안내만). 이어쓰기는 덧붙이는 조각만 본다.
+    const { info: style, rejects, guide } = await checkWriting("project", { title: null, body: input.description ?? null },
+      { human: isHumanWriter(user, ctx) });
+    if (rejects.length) throw await rejectWriting("project", null, input.name, rejects, guide, ctx);
     const task = await createTask(input, writeCtx);
+    // #5522 — 일부러 만든 태스크다(세션이 저절로 갖는 태스크는 session-task.ts 가 만들고 이 길을 안 지난다) → 초안이면 푼다.
+    await releaseProjectDraft(task.id, "task", writeCtx);
     const rootId = await rootProjectIdOfTaskNode(task); // 하위태스크면 부모 task→프로젝트로 거슬러 해석.
     if (rootId) await regenAgents(rootId);              // 태스크/하위태스크 추가 → AGENTS.md 태스크 인덱스 갱신.
     // prior-art 앞단 표면화(#639) — task 이름+설명(의미) + 부모 프로젝트 카테고리(상속)로 기존 지식을 응답에.
     const prior_art = await recommendKnowledgeForProject(task.id, { limit: 5, minScore: 0.55 }).catch(() => []);
-    return prior_art.length ? { task, prior_art, prior_art_note: PRIOR_ART_NOTE } : { task };
+    return prior_art.length ? { task, prior_art, prior_art_note: PRIOR_ART_NOTE, ...style } : { task, ...style };
   },
 };
 
@@ -1331,11 +1487,16 @@ const taskUpdateV6: Capability = {
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", reason: reason ?? null };
     // Δ 를 재려면 **바뀌기 전** 날짜가 필요하다 — updateTask 는 이전 행을 돌려주지 않는다(#1308).
     const before = reschedule_dependents ? await getNodeRow(id) : null;
+    // 서술 형식 — reject 규칙에 **이번 수정이 새로 만든** 위반이 있으면 받지 않는다(사람의 웹 입력은 안내만).
+    //  이어쓰기는 덧붙이는 조각만, 전체 교체는 기존 본문과 비교해 본다 — 사람이 쓴 본문의 원래 위반 때문에 에이전트의
+    //  다른 수정까지 막히지 않게. 옮겨 붙인 첫 지시 인용(프로젝트 이관)은 사람의 지시문이라 그 절만 빼고 본다.
+    const { info: style, rejects, guide } = await checkProjectText(patch, id, user, undefined, ctx);
+    if (rejects.length) throw await rejectWriting("project", String(id), null, rejects, guide, ctx);
     const task = await updateTask(id, patch, writeCtx);
     const rescheduled = before ? await propagateReschedule(id, before, task, writeCtx) : [];
     const rootId = await rootProjectIdOfTaskNode(task);
     if (rootId) await regenAgents(rootId);  // 이름/상태 등 변경 → AGENTS.md 태스크 인덱스 갱신.
-    return { task, rescheduled };
+    return { task, rescheduled, ...style };
   },
 };
 
@@ -1363,10 +1524,10 @@ const taskReorderV6: Capability = {
     // 이 capability 의 입력은 id 가 아니라 ids 배열이다 — 재정렬 대상 **전부**를 본다.
     //  최대 500개라 단건 헬퍼를 반복 호출하면 그만큼 조회가 나간다 → 가시 집합을 한 번 뽑아 대조한다.
     if (ctx?.viewer != null) {
-      const visIds = await visibleListIds(ctx.viewer);
+      // ⚠ 여기서 list_id 를 손으로 견주지 않는다 — 단건 판정의 SoT 가 리스트와 초안(#5522)을 함께 본다.
+      const pv = await projectVisFor(ctx.viewer);
       for (const id of (input.ids ?? [])) {
-        const listId = await projectRowListId(Number(id));
-        if (listId != null && visIds && !visIds.has(listId)) throw new HttpError(404, `태스크 #${id} 없음`);
+        if (!(await canSeeProjectRowVis(Number(id), pv))) throw new HttpError(404, `태스크 #${id} 없음`);
       }
     }
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
@@ -1600,14 +1761,19 @@ const projectFindByOriginV6: Capability = {
         return { git_url: gitUrl };
       } }],
   },
-  handler: async (input: ProjectFindByOriginV6Input) => {
+  handler: async (input: ProjectFindByOriginV6Input, _user: LivelyUser, ctx?: CapabilityCtx) => {
     const key = originKey(input.git_url);
     if (!key) {
       // fail-closed — 해석 못 한 URL 로 남의 프로젝트에 붙이지 않는다. 후보 0 이 '새로 만들라'는 뜻은 아니다.
       return { origin_key: null, candidates: [], total: 0, active_total: 0, discriminating: false,
         note: "git origin URL 을 해석할 수 없습니다 — 이 신원으로는 기존 프로젝트를 찾을 수 없습니다(후보 없음 ≠ 새로 만들어도 됨)." };
     }
-    const all = await findProjectsByOriginKey(key);
+    // #5522(격리 리뷰) — 후보는 프로젝트 번호 · 이름을 싣는다. 요청자에게 안 보이는 프로젝트(잠긴 리스트 · 남의 초안)는 후보가 아니다 —
+    //  거기 붙일 수도 없고(세션 붙이기가 같은 판정으로 막는다), 이름만 새어 나간다.
+    const found = await findProjectsByOriginKey(key);
+    const pv = ctx?.viewer != null ? await projectVisFor(ctx.viewer) : null;
+    const all: typeof found = [];
+    for (const c of found) if (!pv || (await canSeeProjectRowVis(c.project_id, pv))) all.push(c);
     const active = all.filter((c) => c.status !== "done");
     // ⚠ **origin 은 '멤버 간 합의 가능한 값'이지 '프로젝트를 특정하는 값'이 아니다** — 레포↔프로젝트는 N:M 이다.
     //  실측(2026-07-16, 라이블리 박스): `context-ontology` 한 레포에 프로젝트 156개(활성 37개)가 달려 있다(모노레포).
@@ -1671,6 +1837,7 @@ const projectBindFolderV6: Capability = {
   },
   handler: async (input: ProjectBindFolderV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
     if (!(await getProjectRow(input.id))) throw new HttpError(404, `프로젝트 #${input.id} 가 없습니다`);
+    await assertProjectVisible(input.id, ctx);   // #5522 — 안 보이는 프로젝트는 없는 것과 같은 404(번호로 존재를 가늠하지 못하게)
     const me = ctx?.actor ?? user?.userId ?? null;
     if (!me) throw new HttpError(401, "바인딩은 인증된 멤버만 등록할 수 있습니다");
     await upsertProjectFolderBinding({
@@ -1688,7 +1855,7 @@ export const projectV6Capabilities: Capability[] = [
   // ⚠ 검색(정적 경로)은 projectGetV6(/projects/:id) '앞에' — Express first-match 가 :id 로 삼키지 않게(#631).
   myTasksV6,   // #1232 정적 경로(/v6/my-tasks) — /projects/:id 계열과 세그먼트가 달라 무충돌이지만 순서 규칙대로 앞에
   projectTasksV6, // #1305 정적 경로(/v6/project-tasks) — 위와 같은 이유로 앞에
-  projectListV6, projectGrepV6, projectSearchV6, projectSimilarV6, projectGetV6, projectCreateV6, projectUpdateV6, projectRenameV6, projectSetReposV6, projectSetCategoriesV6, projectDeleteV6, projectSetStatusV6, projectArchiveV6, projectTrashV6, projectTrashPreviewV6, projectPurgeV6, projectSetMembersV6,
+  projectListV6, projectGrepV6, projectSearchV6, projectSimilarV6, projectGetV6, projectCreateV6, projectUpdateV6, projectRenameV6, projectSetReposV6, projectSetCategoriesV6, projectDeleteV6, projectSetStatusV6, projectArchiveV6, projectTrashV6, projectTrashPreviewV6, projectPurgeV6, projectSetMembersV6, projectSetAccessV6,
   projectMyStatusV6,
   projectLinkCategoryV6, projectLinkKnowledgeV6, projectLinkProjectV6, projectRecommendKnowledgeV6, knowledgeProjectsV6, taskCreateV6, taskSetStatusV6, taskUpdateV6, taskReorderV6, projectReorderV6, taskDeleteV6, boardFieldsV6,
 ];

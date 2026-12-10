@@ -91,9 +91,16 @@ export type AppView = "none" | "installed" | "published";
 export function appViewFor(app: AppVisState, who: Viewer): AppView {
   if (who.address) return addressViewFor(app, who, who.address);   // #4482 앱 주소로 들어온 호출 — 주소의 판
   if (!canSeeApp(app, who)) return "none";
-  if (appVisibilityOf(app) === "me") return "installed";
-  if (!app.draft_by || app.published_version_no == null) return "installed";
+  if (!hasPendingDraft(app)) return "installed";
   return app.draft_by === who.userId ? "installed" : "published";
+}
+
+/**
+ * 공개 앱에 초안이 걸려 있나 — 이때만 설치된 상태(초안)와 따로 공개 판을 보는 사람이 있다(appViewFor · addressViewFor 의 'published').
+ *  판을 고르는 규칙 바깥에서 «공개 판을 따로 볼 수 있나» 를 묻는 자리(#5082 앱 판 지시의 미리 거르기)도 이 술어를 쓴다 — 두 벌이면 한쪽만 고쳐진다.
+ */
+export function hasPendingDraft(app: Pick<AppVisState, "visibility" | "draft_by" | "published_version_no">): boolean {
+  return appVisibilityOf(app) === "all" && !!app.draft_by && app.published_version_no != null;
 }
 
 /**
@@ -104,7 +111,7 @@ export function appViewFor(app: AppVisState, who: Viewer): AppView {
  */
 export function addressViewFor(app: AppVisState, who: Viewer, variant: "pub" | "draft"): AppView {
   if (!canSeeApp(app, who)) return "none";
-  const pending = appVisibilityOf(app) === "all" && !!app.draft_by && app.published_version_no != null;
+  const pending = hasPendingDraft(app);
   if (variant === "draft") return pending && app.draft_by !== who.userId ? "none" : "installed";
   return pending ? "published" : "installed";
 }
@@ -162,6 +169,15 @@ export function isOthersPendingVersion(
 export function unpublishDenial(app: Pick<AppVisState, "owner_member"> & { title?: string; id?: string }, who: Viewer): string | null {
   if (isAppOwner(app, who) || isAdminViewer(who)) return null;
   return `「${app.title || app.id || "앱"}」 의 공개를 거둘 수 있는 사람은 책임자와 관리자입니다`;
+}
+
+/** 앱을 켜고 끌 수 있나(org_app_set_enabled · POST /api/ui/apps/:id/enabled) — 구성원이 만든 앱은 책임자 · 관리자만(리뷰 N9 · 감사 1-7:
+ *  보이기만 하면 누구나 남의 공개 앱을 워크스페이스 전체에서 끌 수 있었다). 기본 앱(빌트인)은 워크스페이스 운영이라 구성원 누구나(workspace-manage-scope). */
+export function enabledDenial(app: Pick<AppVisState, "owner_member"> & { title?: string; id?: string; source?: unknown }, who: Viewer): string | null {
+  const src = app.source as { kind?: unknown } | null | undefined;
+  if (src && typeof src === "object" && src.kind === "builtin") return null;
+  if (isAppOwner(app, who) || isAdminViewer(who)) return null;
+  return `「${app.title || app.id || "앱"}」 을(를) 켜고 끌 수 있는 사람은 책임자와 관리자입니다`;
 }
 
 // ── 데이터 표 — 초안이 공개 판의 표를 지우지 않게 ─────────────────────────────────

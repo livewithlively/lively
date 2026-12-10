@@ -273,8 +273,10 @@ if (!existsSync(built)) {
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
   const winListeners = [];
   const mkEl = (tag) => {
-    const n = { tagName: String(tag).toUpperCase(), nodeType: 1, style: {}, attrs: {}, children: [], classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    const n = { tagName: String(tag).toUpperCase(), nodeType: 1, style: { setProperty() {} }, attrs: {}, children: [], classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
       setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; }, hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
+      //  토스트(lib/overlay toast — 안 08)가 쓰는 것: 상태 속성 토글 · 키 재기 · 시작 상태 계산
+      toggleAttribute(k, on) { if (on) this.attrs[k] = ""; else delete this.attrs[k]; return !!on; }, getBoundingClientRect: () => ({}), offsetHeight: 0, matches: () => false,
       append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); return c; }, prepend() {}, remove() {}, replaceChildren() {},
       addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [], focus() {}, closest: () => null };
     if (tag === "iframe") {
@@ -290,7 +292,7 @@ if (!existsSync(built)) {
   const toastsEl = mkEl("div");   // toast() 가 붙는 자리
   globalThis.document = {
     hidden: false, addEventListener() {}, removeEventListener() {},
-    createElement: mkEl, createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+    createElement: mkEl, createElementNS: (_ns, tag) => mkEl(tag), createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
     body: Object.assign(mkEl("body"), {}), documentElement: Object.assign(mkEl("html"), {}), head: mkEl("head"),
     querySelector: () => null, querySelectorAll: () => [], getElementById: (id) => (id === "toasts" ? toastsEl : null), contains: () => true,
   };
@@ -548,9 +550,10 @@ if (!existsSync(built)) {
     fire({ jsonrpc: "2.0", id: 72, method: "ui/me", params: { session: "box-evil" } });
     await settle();
     const caps = replies.find((m) => m && m.id === 71).result.capabilities;
-    eq([caps.chat, caps.me, caps.grant, caps.standalone], [true, true, true, false], "S2-20 H3 세션이 붙은 자리 — chat · me · grant · standalone false");
-    eq(replies.find((m) => m && m.id === 72).result, { member: { id: "alice", name: "앨리스", email: "a@x.io" }, workspace: { slug: "lively-46e3" }, app: { id: "deck-edit", variant: null }, session: "box-mine" },
-      "S2-20 H1 ui/me — 보는 사람 · 워크스페이스 · 이 앱 · 띄운 쪽 세션(앱이 말한 세션은 무시)");
+    eq([caps.chat, caps.me, caps.grant, caps.standalone, caps.people], [true, true, true, false, true], "S2-20 H3 세션이 붙은 자리 — chat · me · grant · people(#5918) · standalone false");
+    const { avatarColor } = await import(join(root, "public/app/lib/avatar.js"));
+    eq(replies.find((m) => m && m.id === 72).result, { member: { id: "alice", name: "앨리스", email: "a@x.io", face: { id: "alice", name: "앨리스", image: null, char: "앨", color: avatarColor("alice") } }, workspace: { slug: "lively-46e3" }, app: { id: "deck-edit", variant: null }, session: "box-mine" },
+      "S2-20 H1 ui/me — 보는 사람(워크스페이스 얼굴까지 #5918) · 워크스페이스 · 이 앱 · 띄운 쪽 세션(앱이 말한 세션은 무시)");
     const { fire: fire2 } = await mount({});
     fire2({ jsonrpc: "2.0", id: 73, method: "ui/initialize", params: {} });
     await settle();
@@ -728,6 +731,37 @@ if (!existsSync(built)) {
     fire2({ jsonrpc: "2.0", id: 85, method: "chat/send", params: { text: "x" } });
     await settle();
     ok(lastReply().error && lastReply().error.code === -32602 && !("data" in lastReply().error), "S2-20 서버 밖 거절은 data 를 싣지 않는다");
+  }
+  // S2-21 (#5918) ui/people — 워크스페이스 얼굴 명부(프로필 글자 · 색 > 이름 첫 글자 + id 색) · 바뀌면 onPeopleChange 를 건 화면에만 민다
+  {
+    const { avatarColor, refreshPeopleAvatars } = await import(join(root, "public/app/lib/avatar.js"));
+    const { f, fire } = await mount({});
+    f.root.isConnected = true;   // 가짜 DOM 에는 isConnected 가 없다 — 떠 있는 화면으로 친다(떠 있는 화면에만 민다)
+    //  "/ui" 열쇠가 /api/ui/dash/members 에도 맞는다 — 명부 열쇠를 앞에 둔다(먼저 맞는 열쇠가 답한다).
+    plan = { "/dash/members": { status: 200, json: { members: [
+      { id: "wonjoon-jang", display_name: "원준", avatar: null, avatar_char: null, avatar_color: null },
+      { id: "sangmin-yoon", display_name: "윤상민", avatar: null, avatar_char: "S", avatar_color: "#2462d8" },
+    ] } }, ...plan };
+    await refreshPeopleAvatars();
+    fire({ jsonrpc: "2.0", id: 91, method: "ui/people", params: {} });
+    await settle();
+    const people = replies.find((m) => m && m.id === 91).result.people;
+    const byId = Object.fromEntries(people.map((p) => [p.id, p]));
+    eq(byId["wonjoon-jang"], { id: "wonjoon-jang", name: "원준", image: null, char: "원", color: avatarColor("wonjoon-jang") }, "S2-21 프로필 글자 · 색이 없으면 이름 첫 글자 + id 색(워크스페이스와 같은 값)");
+    eq(byId["sangmin-yoon"], { id: "sangmin-yoon", name: "윤상민", image: null, char: "S", color: "#2462d8" }, "S2-21 프로필 글자 · 색이 있으면 그것");
+    //  구독한 화면에만 민다 — 구독 전엔 안 간다
+    replies = [];
+    plan = { ...plan, "/dash/members": { status: 200, json: { members: [{ id: "wonjoon-jang", display_name: "원준", avatar: null, avatar_char: "준", avatar_color: "#0e9f7a" }] } } };
+    await refreshPeopleAvatars();
+    await settle();
+    ok(!replies.some((m) => m && m.method === "ui/notifications/people"), "S2-21 onPeopleChange 를 안 건 화면엔 밀지 않는다");
+    fire({ jsonrpc: "2.0", method: "ui/subscribe", params: { topic: "people" } });
+    await refreshPeopleAvatars();
+    await settle();
+    const pushed = replies.filter((m) => m && m.method === "ui/notifications/people");
+    eq(pushed.length, 1, "S2-21 건 화면엔 새 명부를 한 번 민다");
+    eq(pushed[0].params.people, [{ id: "wonjoon-jang", name: "원준", image: null, char: "준", color: "#0e9f7a" }], "S2-21 빠진 사람은 명부에서 지운다 · 고친 글자 · 색이 바로 온다");
+    delete plan["/dash/members"];
   }
   globalThis.setTimeout = realSetTimeout;
   globalThis.clearTimeout = realClearTimeout;

@@ -10,12 +10,17 @@
 import { el, renderMarkdown } from './md.js';
 import { liteMenu } from './ctx-lite.js';   // #3784 터미널 우클릭 메뉴(의존 0 — 이 번들은 셸 밖에서 뜬다)
 import { isTerminalOmniChord, OMNI_MSG, OMNI_CLOSED_MSG } from './omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(정본 web/lib/omni-chord.ts 의 사본)
-import { decideKey, UndoStack, countTyped, SEQ, nativeUndoOk } from './line-edit.js'; // #3778 입력줄 선택·되돌리기(순수 판정) · #3864 앱 되돌리기 판 판정
+import { decideKey, UndoStack, countTyped, isCaretMove, SEQ, nativeUndoOk } from './line-edit.js'; // #3778 입력줄 선택·되돌리기(순수 판정) · #3864 앱 되돌리기 판 판정
 import {                                  // #4406 Claude Code 입력칸 선택 — 범위는 웹, 지우기는 앱(순수 판정)
   findBox, move, rangeCells, cellsToRange, selText as appSelText, dragSeq, clickSeq, pressPlan, highlightMatches, scanHighlight,
   boxFingerprint, cmpPos as asCmp, lineEnd, decideAppSelKey, isTypingKey, versionAtLeast, APP_SELECT_MIN, // asCmp — #1155 의 cmpPos({x,y})와 다른 자리 모양({row,col})
 } from './app-select.js';
 import type { Screen as AsScreen, Box as AsBox, Pos as AsPos, Motion as AsMotion } from './app-select.js';
+import { UploadBook, fmtBytes, upPercent, upStatusText } from './upload-queue.js';   // #5361 올리기 진행 표시 — 같은 파일·이름 예약(순수 판정)
+import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 링크(#/f · #/k/)는 새 탭이 아니라 곁칸에서(정본 web/lib/ui-link.ts 의 사본)
+import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
+import type { UpJob } from './upload-queue.js';
+import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
 declare const Terminal: any;
@@ -52,125 +57,20 @@ export function urlAtColumn(lineText: string, col: number): string | null {
   return m ? m.url : null;
 }
 
-// (순수 — 테스트 대상) 글 속 **파일 경로** — AI 가 파일을 만들고 «여기 저장했어요» 하고 찍어 준 자리(#4562 원준님
-//  «정리해서 경로 알려주잖아. 그거 클릭하면 링크 클릭하듯이 … 곁칸에서 자료랑 그거 보는 뷰어 바로»).
-//  두 형태만 링크로 본다 — 눌렀을 때 **열 수 있는 것만** 밑줄을 긋는다(열리지 않는 밑줄은 고장으로 읽힌다):
-//   ① 프로젝트 자료 — `project/<번호>/` 마디가 있는 경로. 절대(`/work/shared/project/12/a.md` · 노드 `/Users/…/project/12/a.md`)
-//      · `~/…` · 공유 루트 기준(`project/12/a.md`). 셸이 같은 프로젝트면 곁칸 뷰어로 연다.
-//   ② 세션 폴더 기준 상대 경로 — `docs/a.md` · `./a.md`. 셸이 세션 파일 API 로 연다(그 API 의 기준이 세션 폴더다).
-//  경로는 **확장자로 끝나야** 한다(`.md` · `.hwp` …, 글자가 하나는 섞인 것) — 한국어 조사가 붙어도(`a.md에`) 확장자에서 끊고,
-//   `1/2.5` 같은 숫자는 안 잡는다.
-//  ★ 이름에 **빈칸**이 든 경로(원준님 10-05 «파일 경로 클릭해도 안되는데?» — `데모데이 발표덱/원준수정/…_B.html` 이 빈칸 뒤
-//   `발표덱/…` 만 링크가 되어 «파일을 읽지 못했어요»). 이 조직의 폴더 이름엔 빈칸이 흔하다. 두 갈래로 잇는다:
-//   · 절대·프로젝트 경로(`/…` · `~/…` · `./…` · `project/<번호>/…`)는 시작이 분명하다 — 빈칸 **한 칸**을 건너 뒤 낱말을 붙여 가다가
-//     처음으로 확장자에서 끝나는 자리에서 멈춘다(최대 5낱말). 밑줄도 경로 전체에 그어진다.
-//   · 상대 경로는 시작을 글만으로 모른다(`파일은 docs/a.md` 와 `데모데이 발표덱/a.md` 가 같은 꼴) — 앞 낱말을 붙인 후보(alts,
-//     긴 것 먼저)를 함께 실어 보내고, **셸이 실제로 있는 것**을 고른다(셸 pathExists).
-//  절대 경로인데 `project/<번호>/` 가 없으면 잡지 않는다 — 게이트웨이가 그 자리를 열 길이 없다.
-//  url 은 **화면에 찍힌 경로 그대로**다(넓은 글자 자리표만 뺀다) — [링크 복사]가 그 경로를 복사하고, 여는 쪽이 판정한다.
+// 글 속 파일 경로(#4562) — 판정은 path-link.ts(대화 화면과 같은 규칙). 여기선 후보(alts)를 여는 쪽이 찾게 기억만 더한다.
 export function pathMatches(text: string): { start: number; end: number; url: string; alts?: string[] }[] {
-  //  덩어리는 **끊기지 않는 글자 줄 전체**다. 괄호는 경로 글자로 치지 않는다 — Claude Code 의 도구 머리 `Write(/…/a.md)` 에서
-  //   `Write(` 를 경로에 붙이지 않게(그래서 `a(1).md` 같은 이름은 괄호에서 끊긴다).
-  const re = /[^\s"'`<>|()[\]{}\u3000\u0001]+/g;
-  const toks: { s: string; at: number }[] = [];
-  for (let m = re.exec(text); m; m = re.exec(text)) toks.push({ s: m[0], at: m.index });
-  //  경로 속 빈칸은 **한 칸**이다 — 두 칸·탭·줄바꿈을 건너 잇지 않는다.
-  const oneSpace = (a: { s: string; at: number }, b: { at: number }): boolean => text[a.at + a.s.length] === ' ' && b.at === a.at + a.s.length + 1;
-  //  확장자 뒤에서 끊는다 — 가장 뒤의 «.확장자»(글자로 시작) 중 뒤에 영숫자가 안 붙는 것(`a.md)` · `a.md에` · `a.md**` → `a.md`).
-  //   그 자리까지가 열 수 있는 경로면 화면 글(넓은 글자 자리표 포함)을 돌려준다.
-  const fileAt = (chunk: string): string | null => {
-    const cut = /^(.*\.[A-Za-z][A-Za-z0-9]{0,9})(?![A-Za-z0-9_])/.exec(chunk);
-    return cut && pathLinkTarget(cut[1].replace(/\u0000/g, '')) ? cut[1] : null;
-  };
-  const clean = (raw: string): string => raw.replace(/\u0000/g, '');
-  const out: { start: number; end: number; url: string; alts?: string[] }[] = [];
-  for (let i = 0; i < toks.length; i++) {
-    let chunk = toks[i].s, at = toks[i].at;
-    //  URL 이 든 덩어리는 URL 의 몫이다 — `url=https://…/a.html` · `→https://…` 처럼 앞에 글자가 붙어도(리뷰 지적: 종전엔 경로가
-    //   먼저 시작해 URL 을 밀어냈다).
-    if (chunk.includes('://')) continue;
-    //  `src/a.ts:12:5` 의 줄·칸 꼬리는 먼저 뗀다 — 코드를 짚는 가장 흔한 꼴이고, 안 떼면 아래 `:` 가르기가 `5` 만 남긴다(리뷰 지적).
-    chunk = chunk.replace(/(?::\d+){1,2}:?$/, '');
-    //  `path=/…` · `저장:/…` · `--out=docs/a.md` — 마지막 `=`·`:` 뒤가 경로다.
-    const eq = Math.max(chunk.lastIndexOf('='), chunk.lastIndexOf(':'));
-    if (eq >= 0) { at += eq + 1; chunk = chunk.slice(eq + 1); }
-    //  꾸밈 글자(`**/…**` · `→/…` · `- `)를 앞에서 뗀다. 셸 변수(`$HOME/…`)는 열 자리를 모르니 버린다.
-    const lead = /^[^A-Za-z0-9_~./\u3131-\u318E\uAC00-\uD7A3\u4E00-\u9FFF]*/.exec(chunk)![0];
-    if (lead.includes('$')) continue;
-    at += lead.length; chunk = chunk.slice(lead.length);
-    const trimmed = at !== toks[i].at;
-    const one = fileAt(chunk);
-    if (one) {
-      const p = clean(one);
-      //  상대 경로면 앞 낱말을 붙인 후보 — 앞에서 아무것도 안 뗀 덩어리일 때만(`path=docs/a.md` 의 앞은 이름표다).
-      const alts: string[] = [];
-      if (!trimmed && pathLinkTarget(p)?.kind === 'session') {
-        let lead2 = '';
-        for (let k = i - 1; k >= 0 && k >= i - 3; k--) {
-          const w = toks[k].s;
-          if (!oneSpace(toks[k], toks[k + 1]) || w.includes('/') || /[:=]$/.test(w) || !/[A-Za-z0-9\u3131-\u318E\uAC00-\uD7A3]/.test(w)) break;   // 목록 표지(`-`·`•`·`├──`)는 이름이 아니다
-          lead2 = clean(w) + ' ' + lead2;
-          const cand = lead2 + p;
-          if (pathLinkTarget(cand)) alts.unshift(cand);
-        }
-      }
-      out.push(alts.length ? { start: at, end: at + one.length, url: p, alts } : { start: at, end: at + one.length, url: p });
-      continue;
-    }
-    //  시작이 분명한 경로만 빈칸 너머로 잇는다.
-    if (!/^(?:\/|~\/|\.\/|project\/\d+\/)/.test(chunk) || /[.,!?;:]$/.test(chunk)) continue;   // 문장부호로 끝난 경로는 거기서 끝났다
-    //  산문을 경로로 삼키지 않게(리뷰 지적: `/…/out then open a.md` 가 한 링크가 됐다) — 이은 끝 낱말에 `/` 가 있거나(빈칸 든
-    //   폴더: `데모데이 발표덱/원준수정/x.html`), 딱 두 낱말일 때(빈칸 하나 든 파일 이름: `사업 계획서.hwp`)만 잇는다. 문장부호로
-    //   끝난 낱말·새 경로의 시작(`project/<번호>/` · `./` · `~/` · `/`)에서 멈춘다.
-    let joined = chunk;
-    for (let j = i + 1; j < toks.length && j <= i + 5; j++) {
-      const w = toks[j].s;
-      if (!oneSpace(toks[j - 1], toks[j]) || w.includes('://') || /^(?:\/|~\/|\.\/|project\/\d+\/)/.test(w)) break;
-      joined += ' ' + w;
-      const hit = fileAt(joined);
-      if (hit) {
-        if (j === i + 1 || w.includes('/')) { out.push({ start: at, end: at + hit.length, url: clean(hit) }); i = j; }
-        break;
-      }
-      if (/[.,!?;:]$/.test(w)) break;
-    }
-  }
+  const out = pathMatchesPure(text);
   //  여는 쪽(openPathFromTerminal)이 후보를 찾을 수 있게 적어 둔다 — 클릭·우클릭·호버는 모두 이 함수를 지난 직후에 연다.
   for (const m of out) if (m.alts) rememberPathAlts(m.url, m.alts); else pathAltsMemo.delete(m.url);   // 낡은 후보를 남기지 않는다
   return out;
 }
+export { pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches };
 const pathAltsMemo = new Map<string, string[]>();
+// 화면 끝에서 잘린 경로에는 원래 빈칸이 있었는지 알 수 없다. 여는 순간 실제 파일로 확인한다.
+const wrappedPathAlts = new Map<string, string[]>();
 function rememberPathAlts(p: string, alts: string[]): void {
   if (pathAltsMemo.size > 64) pathAltsMemo.clear();
   pathAltsMemo.set(p, alts);
-}
-
-// (순수 — 테스트 대상) 경로 → 어디서 열까. 프로젝트 자료면 그 번호와 프로젝트 폴더 기준 경로, 세션 폴더 기준이면 그 경로. 못 열면 null.
-//  ⚠ 상대 경로의 `src/project/12/x.ts` 는 프로젝트 12 가 아니다(레포 안의 폴더 이름) — 상대 경로는 **맨 앞**이 `project/<번호>/` 일 때만.
-export function pathLinkTarget(p: string): { kind: 'project'; id: number; rel: string } | { kind: 'session'; rel: string } | null {
-  const s = String(p || '').replace(/\\/g, '/');
-  if (!s || /^[a-z][a-z0-9+.-]*:/i.test(s)) return null;   // 스킴이 붙은 것(URL·윈도우 드라이브)은 경로 링크가 아니다
-  if (!/\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(s)) return null;  // 파일만 — 확장자(글자로 시작)로 끝나야 한다
-  const abs = s.startsWith('/') || s.startsWith('~/');
-  const m = abs ? /^.*?\/project\/(\d+)\/(.+)$/.exec(s) : /^(?:\.\/)?project\/(\d+)\/(.+)$/.exec(s);
-  const safe = (r: string): boolean => !!r && !r.split('/').some((x) => x === '' || x === '..' || x === '.');
-  if (m) {
-    const id = Number(m[1]);
-    return id > 0 && safe(m[2]) ? { kind: 'project', id, rel: m[2] } : null;
-  }
-  if (abs) return null;
-  const rel = s.replace(/^\.\//, '');
-  //  `./` 없는 상대 경로는 `/` 가 하나는 있어야 한다 — 글 속 `package.json` 같은 낱말마다 밑줄이 그어지지 않게.
-  if (!s.startsWith('./') && !rel.includes('/')) return null;
-  //  상대 경로는 열어 보기 전엔 있는지 모르는 짐작이다 — 확장자를 더 좁힌다(소문자 2자 이상): `yes/no.Then` · `e.g./i.e.` ·
-  //   `TCP/IP.Next` 를 링크로 읽지 않게. 프로젝트 경로는 `project/<번호>/` 가 이미 증거라 대문자 확장자(.HWP)도 받는다.
-  if (!/\.[a-z][a-z0-9]{1,9}$/.test(rel)) return null;
-  return safe(rel) ? { kind: 'session', rel } : null;
-}
-
-// 경로 링크인가 — URL 은 늘 스킴이 붙어 온다(urlMatches 가 https:// 를 붙인다). 스킴 없는 것은 pathMatches 가 낸 경로다.
-export function isPathLink(link: string): boolean {
-  return !!link && !/^[a-z][a-z0-9+.-]*:/i.test(link);
 }
 
 // (순수 — 테스트 대상) 한 글 속 링크 전부 — URL 과 경로를 함께, 겹치면 **먼저 시작한 것**(같으면 URL)이 이긴다.
@@ -192,46 +92,20 @@ export function linkMatches(text: string): { start: number; end: number; url: st
 //   (`GET /api/ui/knowledge/<이름>?limit=1` — 없거나 못 보는 지식은 404), 답을 기억해 두고, 클릭·우클릭은 그 기억만 본다.
 //  후보 꼴: 하이픈으로 이은 마디 셋 이상(소문자·숫자·한글), 8자 이상. 경로·URL 속(`/`·`.` 에 붙은 것)은 아니다.
 //   한글 조사가 붙은 이름(`…-4562에`)은 조사를 뗀 꼴도 함께 묻는다.
-const KN_CH = 'a-z0-9\\u0000\\u3131-\\u318E\\uAC00-\\uD7A3';   // \0 = 넓은 글자(한글)의 뒤 칸 자리표(칸 정렬 글)
-export function knowledgeCandidates(text: string): { start: number; names: { name: string; end: number }[] }[] {
-  //  첫 글자는 자리표(\0)가 아니다 — 이모지(넓은 글자) 바로 뒤의 이름이 그 뒤 칸부터 밑줄을 긋지 않게(리뷰 지적).
-  const re = new RegExp(`(?<![A-Za-z0-9_/.\\-\\u3131-\\u318E\\uAC00-\\uD7A3])[a-z0-9\\u3131-\\u318E\\uAC00-\\uD7A3][${KN_CH}]*(?:-[${KN_CH}]+){2,}(?![A-Za-z0-9_/\\-]|\\.[A-Za-z0-9])`, 'g');
-  const out: { start: number; names: { name: string; end: number }[] }[] = [];
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const raw = m[0], full = raw.replace(/\u0000/g, '');
-    if (full.length < 8 || full.length > 64) continue;
-    //  묻기 전에 거른다(묻는 값이 서버 왕복이다) — UUID · 날짜·번호 줄(`2026-10-05-00`)처럼 글자 든 마디가 둘 못 되는 것은 이름이 아니다.
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(full)) continue;
-    if (full.split('-').filter((x) => /[a-z\u3131-\u318E\uAC00-\uD7A3]/.test(x)).length < 2) continue;
-    const names = [{ name: full, end: m.index + raw.length }];
-    const tail = /[a-z0-9]((?:[\u3131-\u318E\uAC00-\uD7A3]\u0000?){1,3})$/.exec(raw);   // `…-4562에` → `…-4562`
-    if (tail) {
-      const rawBare = raw.slice(0, raw.length - tail[1].length), bare = rawBare.replace(/\u0000/g, '');
-      if (bare.length >= 8) names.push({ name: bare, end: m.index + rawBare.length });
-    }
-    out.push({ start: m.index, names });
-  }
-  return out;
-}
-// (순수 — 테스트 대상) 확인된 지식 이름만 링크로. 조사를 뗀 꼴이 있는 것이면 밑줄도 그 꼴까지만.
-export function knowledgeMatches(text: string, known: (name: string) => boolean): { start: number; end: number; url: string }[] {
-  const out: { start: number; end: number; url: string }[] = [];
-  for (const c of knowledgeCandidates(text)) {
-    const n = c.names.find((x) => known(x.name));
-    if (n) out.push({ start: c.start, end: n.end, url: n.name });
-  }
-  return out;
-}
 //  이름 → 있나(true/false) · 묻는 중(Promise). 못 물었으면(망·5xx·시간 초과) 기억하지 않는다 — 다음 호버에 다시 묻는다.
 //  «없다» 는 60초만 믿는다 — AI 가 이름을 먼저 말하고 문서를 나중에 쓰는 판이 있다(그동안 호버한 이름이 영영 안 그어지면 안 된다).
 const knowledgeKnown = new Map<string, boolean | Promise<boolean>>();
 const knowledgeNoAt = new Map<string, number>();
-const KN_NO_TTL = 60_000, KN_ASK_MS = 1500;
+//  #5650 못 물은 때 — 늘 긋는 밑줄(drawLinkUnderlines)이 보이는 후보를 스스로 묻는다. 실패를 안 적으면 게이트웨이가 아플 때
+//   다시 긋기마다(0.25초) 같은 이름을 또 묻는 고리가 된다(리뷰 지적). 잠깐만 쉰다 — 기억(«있다/없다»)은 여전히 안 남긴다.
+const knowledgeFailAt = new Map<string, number>();
+const KN_NO_TTL = 60_000, KN_ASK_MS = 1500, KN_FAIL_REST = 20_000;
 export function isKnowledgeLink(s: string): boolean { return knowledgeKnown.get(s) === true; }
 /** 이 이름을 (다시) 물어야 하나 — 모르거나, 묻는 중이거나(기다려야 하므로), «없다» 가 낡았거나. */
 function knowledgeNeedsAsk(n: string): boolean {
   const v = knowledgeKnown.get(n);
-  if (v === undefined || v instanceof Promise) return true;
+  if (v === undefined) return Date.now() - (knowledgeFailAt.get(n) || 0) > KN_FAIL_REST;
+  if (v instanceof Promise) return true;
   return v === false && Date.now() - (knowledgeNoAt.get(n) || 0) > KN_NO_TTL;
 }
 /** 후보 이름들을 물어 기억한다(이미 아는 것은 건너뛴다). **반드시 끝난다** — 묻기마다 1.5초 상한이 있다(리뷰 차단 지적: 멎은
@@ -247,7 +121,8 @@ export async function learnKnowledge(names: string[]): Promise<void> {
       .catch((): null => null);
     const late = new Promise<null>((res) => window.setTimeout(() => { try { ctrl?.abort(); } catch (_) { /* noop */ } res(null); }, KN_ASK_MS));
     const p = Promise.race([req, late]).then((v) => {
-      if (v === null) { knowledgeKnown.delete(n); return false; }   // 답을 못 받았다 — 기억하지 않는다
+      if (v === null) { knowledgeKnown.delete(n); knowledgeFailAt.set(n, Date.now()); return false; }   // 답을 못 받았다 — 기억하지 않는다(잠깐 쉰다)
+      knowledgeFailAt.delete(n);
       knowledgeKnown.set(n, v);
       if (!v) knowledgeNoAt.set(n, Date.now()); else knowledgeNoAt.delete(n);
       return v;
@@ -294,7 +169,13 @@ export function linkOpenTarget(href: string, here: { href: string; framed: boole
   //  곁칸에 넣을지 새 탭으로 열지는 **부모가 정한다**(앱이면 webview 라 뚫린다, #1829). 터미널은 넘기기만 한다.
   const toPane = (u.origin === h.origin && /\/preview\/[^/]+\//.test(u.pathname))
     || (/(^|\.)claude\.ai$/.test(u.hostname) && /^\/code\/artifact\//.test(u.pathname));
-  return toPane && here.framed ? 'pane' : 'tab';
+  if (toPane && here.framed) return 'pane';
+  // #5699 남의 사이트(http·https)도 **데스크톱 앱에선** 곁칸 웹 칸으로(원준 2026-11-22 «url 누르면 우측 곁칸 웹 브라우저에서»).
+  //  종전엔 window.open → 메인의 openTargetFor 가 'external' → PC 기본 브라우저 새 창이었다. 앱의 웹 칸은 webview 라 남의 사이트가 들어간다.
+  //  브라우저에선 그대로 새 탭이다 — 남의 사이트는 iframe 을 스스로 막고(CSP·X-Frame-Options), 셸이 대신 여는 window.open 은
+  //  사람의 클릭 밖이라 팝업 차단에 걸린다.
+  if (here.framed && here.desktop && u.origin !== h.origin && /^https?:$/.test(u.protocol)) return 'pane';
+  return 'tab';
 }
 
 // 데스크톱 앱 안인가 — 능력 다리(`livelyDesktop`, desktop/preload/web.cjs)의 유무로만 본다(UA 추측 금지, browser-surface.ts 와 같은 규칙).
@@ -326,7 +207,7 @@ function linkTargetHere(uri: string): 'shell' | 'pane' | 'tab' {
 //    ① 앞 행이 **시작이 분명한 경로의 앞부분**(`/…` · `~/…` · `project/<번호>/…`)으로 끝났다(확장자로 끝났어도 무해하다 —
 //       뒤에 붙은 낱말은 pathMatches 가 확장자에서 끊거나 따로 읽는다)
 //    ② 다음 행 첫 낱말(들여쓰기 ≤ 8칸 뒤)이 앞 행에 안 들어갔을 만큼 길다 — 낱말 줄바꿈이 일어난 자리다.
-export function joinRows(rows: string[], soft: boolean[], row: number, cols: number): { text: string; segs: { row: number; at: number; cut: number; len: number }[] } {
+export function joinRows(rows: string[], soft: boolean[], row: number, cols: number): { text: string; segs: { row: number; at: number; cut: number; len: number }[]; seams: number[] } {
   const URLCH = /^[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/;
   const trimEnd = (s: string): string => (s || '').replace(/ +$/, '');
   const joinKind = (i: number): 'soft' | 'hard' | 'space' | null => {   // i 행이 i-1 행에 이어지나
@@ -345,17 +226,20 @@ export function joinRows(rows: string[], soft: boolean[], row: number, cols: num
   //  (#4562) 경로 앞부분으로 끝난 행 — 한 낱말이 폭보다 길어 잘렸으면(한글이 든 긴 경로) 빈칸 없이, 아니면 빈칸에서 끊긴 것.
   const pathJoin = (i: number): 'hard' | 'space' | null => {
     const a = trimEnd(rows[i - 1]);
-    const head = /(?:^|[\s:=(*→])((?:\/|~\/|project\/\d+\/)\S*)$/.exec(a)?.[1] || '';
+    const head = /(?:^|[\s:=(*→])((?:\/|~\/|project\/\d+\/|[A-Za-z]:[\\/])\S*)$/.exec(a)?.[1] || '';   // #5650 윈도우 드라이브도
     const nw = /^( {0,8})(\S+)/.exec(rows[i] || '');
     const tok = /\S*$/.exec(a)![0];
     //  URL 이 든 낱말(`https://…` 의 `:` 뒤도 `/` 로 시작한다)은 URL 이음(urlJoin)의 몫이다.
     if (!head || tok.includes('://') || !nw) return null;   // ① (`/clear` 같은 명령 뒤에 이어 붙어도 pathMatches 가 경로로 안 읽는다)
-    if (a.length >= cols - 1 && tok.length + nw[2].length > cols - nw[1].length) return 'hard';         // 낱말 하나가 폭보다 길다
+    // Codex는 경로 자체가 한 행보다 짧아도, 앞의 설명 뒤 남은 폭에서 경로를 자른다.
+    const complete = pathLinkTarget(head.replace(/\u0000/g, ''));
+    if (a.length >= cols - 1 && (!complete || /^[A-Za-z0-9]{1,9}[)\],;!?]?$/.test(nw[2]))) return 'hard';
     return a.length + 1 + nw[2].length > cols - 1 ? 'space' : null;                                     // ② 낱말 줄바꿈
   };
   let top = row;
   for (let g = 0; g < 12 && joinKind(top); g++) top--;
   let text = '';
+  const seams: number[] = [];
   const segs: { row: number; at: number; cut: number; len: number }[] = [];
   for (let i = top; i < rows.length && i - top < 24; i++) {
     const kind = i === top ? 'first' : joinKind(i);
@@ -364,21 +248,48 @@ export function joinRows(rows: string[], soft: boolean[], row: number, cols: num
     let cut = 0;
     if (kind === 'hard' || kind === 'space') { cut = r.length - r.replace(/^ +/, '').length; r = r.slice(cut); }
     if (kind === 'space') text += ' ';   // 끊긴 자리의 빈칸 — 어느 행의 칸도 아니다(segs 밖)
+    if (kind === 'hard' && pathJoin(i) === 'hard' && !urlJoin(i)) seams.push(text.length);
     // soft 로 이어지는 행은 폭까지 채운다(빈 칸도 그 줄의 글이다) — hard 조각은 사이에 빈칸 없이 붙는다.
     const piece = joinKind(i + 1) === 'soft' ? r.padEnd(cols - cut) : r;
     segs.push({ row: i, at: text.length, cut, len: piece.length });
     text += piece;
   }
-  return { text, segs };
+  return { text, segs, seams };
+}
+
+/** 줄 경계에서만 빈칸 후보를 만든다. 파일 이름에 실제로 적힌 빈칸은 건드리지 않는다. */
+function rowLinkMatches(text: string, seams: number[]): ReturnType<typeof linkMatches> {
+  const links = linkMatches(text);
+  for (const m of links) {
+    const target = pathLinkTarget(m.url);
+    if (target?.kind !== 'project') continue;
+    const cuts = seams.filter((s) => s > m.start && s < m.end);
+    if (!cuts.length) { wrappedPathAlts.delete(m.url); continue; }
+    // 3개 경계까지 모든 조합(최대 8개). 더 길어 판별할 수 없으면 추측해서 열지 않는다.
+    const positions = cuts.map((s) => text.slice(m.start, s).replace(/\u0000/g, '').length);
+    let alts = [m.url];
+    if (positions.length <= 3) {
+      for (const at of positions.reverse()) {
+        alts = alts.flatMap((p) => [p, p.slice(0, at) + ' ' + p.slice(at)]);
+        // .m|d처럼 확장자 안에서 끊겼을 수도, 완성된 파일 뒤의 새 문장일 수도 있다.
+        const prefix = m.url.slice(0, at);
+        if (pathLinkTarget(prefix)) alts.push(prefix);
+      }
+      alts = alts.filter((p) => pathLinkTarget(p)?.kind === 'project');
+    } else alts = [];
+    if (wrappedPathAlts.size > 64) wrappedPathAlts.clear();
+    wrappedPathAlts.set(m.url, alts);
+  }
+  return links;
 }
 
 // (순수 — 테스트 대상) 화면의 (row, col) 칸에 걸친 URL. 없으면 null.
 export function urlAtCell(rows: string[], soft: boolean[], row: number, col: number, cols: number): string | null {
-  const { text, segs } = joinRows(rows, soft, row, cols);
+  const { text, segs, seams } = joinRows(rows, soft, row, cols);
   const seg = segs.find((g) => g.row === row);
   if (!seg || col < seg.cut) return null;
   const at = seg.at + col - seg.cut;
-  const m = linkMatches(text.padEnd(at + 1)).find((x) => at >= x.start && at < x.end);
+  const m = rowLinkMatches(text.padEnd(at + 1), seams).find((x) => at >= x.start && at < x.end);
   return m ? m.url : null;
 }
 
@@ -386,13 +297,13 @@ export function urlAtCell(rows: string[], soft: boolean[], row: number, col: num
 //  xterm 의 web-links 애드온은 한 행씩(그리고 isWrapped 만) 보므로 쪼개진 링크의 첫 조각에만 밑줄이 그어졌다.
 //  칸 범위는 [startCol, endCol) — 행이 다르면 여러 행에 걸친 한 링크다.
 export function urlSpansAt(rows: string[], soft: boolean[], row: number, cols: number): { url: string; startRow: number; startCol: number; endRow: number; endCol: number }[] {
-  const { text, segs } = joinRows(rows, soft, row, cols);
+  const { text, segs, seams } = joinRows(rows, soft, row, cols);
   const back = (idx: number): { row: number; col: number } | null => {
     const g = segs.find((x) => idx >= x.at && idx < x.at + x.len);
     return g ? { row: g.row, col: idx - g.at + g.cut } : null;
   };
   const out: { url: string; startRow: number; startCol: number; endRow: number; endCol: number }[] = [];
-  for (const m of linkMatches(text)) {
+  for (const m of rowLinkMatches(text, seams)) {
     const s = back(m.start), e = back(m.end - 1);
     if (!s || !e) continue;
     if (row < s.row || row > e.row) continue;            // 이 행에 안 걸치면 이 행의 링크가 아니다
@@ -421,6 +332,13 @@ export function openLinkFromTerminal(uri: string): void {
     try { p = decodeURIComponent(new URL(uri).pathname); } catch (_) { /* 깨진 주소 */ }
     if (p && pathLinkTarget(p)) { openPathFromTerminal(p); return; }
   }
+  //  #5583 우리 화면의 **자료** 링크(원준 2026-11-22 «자료를 링크로 줄 때 새 탭에서 열려서 세션이랑 한 번에 보기 힘듦 — 경로로 주는 것
+  //   눌렀을 때처럼 곁칸에서»). 프로젝트 자료 파일(#/f?root=shared&path=project/<번호>/…)은 경로와 **같은 길**([자료] + 뷰어 탭),
+  //   그 밖의 자료 보기·지식(#/k/)은 곁칸 웹 칸에. 아래 linkOpenTarget 의 «우리 화면 링크 = 새 탭»(#4083)보다 먼저 선다 —
+  //   그 규칙은 프로젝트·세션처럼 «옮겨 갈 화면» 의 것으로 남는다.
+  const pane = uiPaneLink(uri, location.href);
+  if (pane && pane.kind === 'file' && pathLinkTarget(pane.path)) { openPathFromTerminal(pane.path); return; }
+  if (pane) { postToPane(pane.url); return; }
   try {
     const u = new URL(uri, location.href);
     const where = linkTargetHere(uri);
@@ -447,13 +365,70 @@ export function bareClickLink(link: string | null, modifier: boolean): string | 
 }
 //  같은 경로를 연달아 누르면(더블클릭) 답을 기다리는 동안 두 번째는 버린다 — 둘 다 폴백하면 새 탭이 둘 뜬다(리뷰 지적).
 const pathOpening = new Set<string>();
+let pathOpenGeneration = 0;
 export function openPathFromTerminal(p: string): void {
+  if (pathOpening.has(p)) return;
+  const generation = ++pathOpenGeneration;
+  const alts = wrappedPathAlts.get(p);
+  if (alts) {
+    pathOpening.add(p);
+    void probeWrappedPath(alts).then(({ path: found, verdict }) => {
+      pathOpening.delete(p);
+      if (generation !== pathOpenGeneration) return;
+      if (found) openExactPathFromTerminal(found);
+      //  후보가 **전부 없다**는 «어느 것인지 모르겠다» 가 아니라 «서버에 아직 없다» 다(#5952 — 세션이 만든 파일이 올라오지 않은
+      //   것을 «하나로 확인하지 못했어요» 로 알려 사람이 까닭을 알 수 없었다).
+      else toast(verdict === 'none' ? '이 파일은 서버에 올라와 있지 않아요. AI 의 답이 끝난 뒤에도 열리지 않으면 AI 에게 파일이 올라갔는지 물어보세요.' : '파일을 하나로 확인하지 못했어요. 자료에서 파일을 선택해 주세요.', true);
+    });
+    return;
+  }
+  openExactPathFromTerminal(p);
+}
+
+/** 후보가 하나만 실제로 존재할 때 연다. 권한 거절·통신 실패·동명이면 다른 파일을 추측하지 않는다. */
+export async function resolveWrappedPath(alts: string[]): Promise<string | null> {
+  return (await probeWrappedPath(alts)).path;
+}
+/** 후보들을 서버에 물어 본 결론 — one(하나만 있다 → path) · none(전부 없다 = 서버에 아직 없는 파일) · many(여럿 있다) ·
+ *  unknown(확인하지 못한 후보가 있다 · 물어볼 수 없는 후보다). path 는 one 일 때만 찬다. */
+export async function probeWrappedPath(alts: string[]): Promise<{ path: string | null; verdict: 'one' | 'none' | 'many' | 'unknown' }> {
+  const unknown = { path: null, verdict: 'unknown' as const };
+  if (!alts.length || alts.length > 8) return unknown;
+  const candidates = new Map<string, { p: string; id: number; rel: string }>();
+  for (const p of alts) {
+    const t = pathLinkTarget(p);
+    if (t?.kind !== 'project') return unknown;
+    // 노드의 절대 경로 앞부분이 달라도 프로젝트 번호와 상대 경로가 같으면 같은 파일이다.
+    const key = JSON.stringify([t.id, t.rel]);
+    if (!candidates.has(key)) candidates.set(key, { p, id: t.id, rel: t.rel });
+  }
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 2000);
+  try {
+    const found = await Promise.all([...candidates.values()].map(async ({ p, id, rel }) => {
+      try {
+        const r = await fetchAuth('/api/ui/v6/projects/' + id + '/file?path=' + encodeURIComponent(rel) + '&download=1', { method: 'HEAD', cache: 'no-store', signal: ctrl.signal });
+        return { p, status: r.status };
+      } catch (_) { return { p, status: 0 }; }
+    }));
+    // 확인 못 한 후보가 남으면 유일하다고 말할 수 없다.
+    if (found.some((r) => r.status !== 200 && r.status !== 404)) return unknown;
+    const hits = found.filter((r) => r.status === 200);
+    if (hits.length === 1) return { path: hits[0].p, verdict: 'one' };
+    return { path: null, verdict: hits.length ? 'many' : 'none' };
+  } finally { window.clearTimeout(timer); }
+}
+
+function openExactPathFromTerminal(p: string): void {
   const t = pathLinkTarget(p);
   if (!t || pathOpening.has(p)) return;
+  //  #5583 — 셸이 못 여는 프로젝트 자료(이 곁칸의 프로젝트가 아님)는 새 탭이 아니라 **곁칸 웹 칸**에 자료 보기(#/f)를 싣는다.
+  //   ⚠ openLinkFromTerminal 로 돌려보내면 안 된다 — 그 #/f 링크가 다시 여기로 와서(uiPaneLink → file) 끝없이 돈다.
+  //   셸이 없으면(단독 화면) postToPane 이 곧바로 새 탭으로 연다.
   const fallback = (): void => {
     if (t.kind === 'project') {
       const ui = location.origin + location.pathname.replace(/terminal(?:-grid)?\.html$/, '');
-      openLinkFromTerminal(ui + '#/f?root=shared&path=' + encodeURIComponent('project/' + t.id + '/' + t.rel));
+      postToPane(ui + '#/f?root=shared&path=' + encodeURIComponent('project/' + t.id + '/' + t.rel));
     } else toast('세션 화면에서 열 수 있어요 — 이 경로는 세션 폴더 기준이에요.');
   };
   if (window.parent === window) { fallback(); return; }
@@ -516,12 +491,17 @@ const nodeQ = (joiner) => (NODE_ID ? joiner + 'node=' + encodeURIComponent(NODE_
 //  그래서 사실을 **서버에 묻는다** — 출처는 하네스 어댑터 한 곳이다(src/terminal/harness-io/term-ui.ts).
 //  ⚠ 기본값은 **종전 동작(클로드 기준)** 이다: 메타가 아직 안 왔거나 서버가 모르는 하네스면 지금까지 하던 대로 움직인다(무회귀).
 //  ⚠ 기본값에 기대 **키를 먼저 보내지 않는다** — 하네스에 따라 답이 반대인 자리(선택지 Enter)는 whenTermUi 로 기다린다.
-interface TermUiProfile { label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp }
+interface TermUiProfile {
+  label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
+  //  #5332 — 뜻은 src/terminal/harness-io/term-ui.ts 머리말. 구 서버가 안 주면 종전 동작(아래 기본값)이다.
+  copyBridge: boolean; pasteBurst: boolean; permModes: boolean;
+}
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
   //   나머지 기본값은 종전 동작(클로드 화면)이다(무회귀).
   label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
   startDialog: /trust (this|the) folder|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
+  copyBridge: true, pasteBurst: false, permModes: true,
 };
 let TERM_UI: TermUiProfile = TERM_UI_FALLBACK;
 let termUiDone = false;
@@ -534,6 +514,10 @@ function applyTermUi(meta) {
       TERM_UI = {
         label: String(meta.harnessLabel || TERM_UI_FALLBACK.label),
         appMouse: !!t.appMouse, choiceNeedsEnter: !!t.choiceNeedsEnter, pastePlaceholder: !!t.pastePlaceholder,
+        //  필드가 없으면(구 서버) 종전 동작 — 다리·모드 단추는 있던 대로, 맨 글 붙여넣기도 그대로.
+        copyBridge: t.copyBridge === undefined ? true : !!t.copyBridge,
+        pasteBurst: !!t.pasteBurst,
+        permModes: t.permModes === undefined ? true : !!t.permModes,
         //  정규식은 source 만 온다(플래그는 여기서 'i' 로 고정) — 서버가 만든 글자를 그대로 컴파일한다.
         //  못 읽는 글자가 오면(구·신 버전 엇갈림) 기본값을 쓴다 — 화면이 죽는 것보다 종전 동작이 낫다.
         startDialog: t.startDialog ? new RegExp(t.startDialog, 'i') : TERM_UI_FALLBACK.startDialog,
@@ -541,7 +525,13 @@ function applyTermUi(meta) {
     }
   } catch (_) { /* 종전 기본값 유지 */ }
   termUiDone = true;
+  paintTermUiDeps();
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
+}
+/** 화면 사실에 매인 화면 조각을 다시 칠한다 — 메타보다 먼저 그려진 조각(폰 글쇠 줄)이 있다.
+ *  #5332 — codex 엔 클로드의 Shift+Tab 권한 모드가 없다: «모드» 단추를 누르면 ⇧Tab 이 codex 로 가서 엉뚱한 일을 했다. */
+function paintTermUiDeps(): void {
+  try { if (mmodeKey) mmodeKey.hidden = !TERM_UI.permModes; } catch (_) { /* noop */ }
 }
 /** 화면 사실이 정해진 뒤에 한다 — 하네스마다 답이 **반대**인 자리(선택지 Enter 유무)가 그 전에 움직이면 안 된다. */
 function whenTermUi(fn: () => void) { if (termUiDone) fn(); else termUiWaiters.push(fn); }
@@ -687,9 +677,9 @@ export function clearOf(c: string): string {
 }
 /** xterm 에 입힐 테마 — 비침이 켜져 있으면 앱 테마의 색에서 바탕만 비운다. xterm 의 theme 을 바꾸는 자리는 전부 이것을 쓴다. */
 function themeFor(key) {
-  if (!glassOn) return resolveTheme(key);
+  if (!glassOn) return withCodeColor(resolveTheme(key));
   const th = resolveTheme('auto');                 // = 앱 테마(APP_LIGHT/APP_DARK) — 뒤에 비치는 것이 앱이라서
-  return Object.assign({}, th, { background: clearOf(th.background) });
+  return withCodeColor(Object.assign({}, th, { background: clearOf(th.background) }));   // 판정은 색으로(알파 0 이어도 같은 색)
 }
 /** 비침 동안 문서의 color-scheme 을 앱과 같게. 끄면 되돌린다(스타일시트 기본으로). */
 function applyGlassScheme(): void {
@@ -837,6 +827,9 @@ export function __injectRefsForTest(refs: Record<string, any>): void {
   if ('statusEl' in refs) statusEl = refs.statusEl;
   if ('panesEl' in refs) panesEl = refs.panesEl;
   if ('explorerEl' in refs) explorerEl = refs.explorerEl;
+  if ('mdockEl' in refs) mdockEl = refs.mdockEl;   // #5820 입력칸 접기 시험 — 글 상자가 켜진 폰 화면으로 둔다
+  if ('echoWaitMs' in refs) ECHO_WAIT_MS = refs.echoWaitMs;
+  if ('uploadDoneMs' in refs) UPLOAD_DONE_MS = refs.uploadDoneMs;
 }
 let curDir = '';
 let sessionProjectId = 0; // 프로젝트 세션이면 그 id(loadSessionMeta 가 채움) — 업로드 위치를 뭐라 부를지 가른다(#1235)
@@ -1094,7 +1087,7 @@ function doNudge() {
   if (++nudgeTries > MAX_NUDGES) return;
   // ⚠ 넛지 직전에 fit 을 확정한다 — 폰트 정착 전 크기로 넛지하면 앱이 **다른 크기로** 전체를 그려
   //  클라 화면과 어긋난다(실측: 상단 일부가 화면 위로 벗어남). 넛지는 '지금 확정된 크기'를 기준으로만 의미가 있다.
-  try { if (fit) fit.fit(); } catch (_) { /* noop */ }
+  try { if (fit) fitTerm(); } catch (_) { /* noop */ }
   const msgs = nudgeSizes(term && term.cols, term && term.rows);
   if (!msgs || !ws || ws.readyState !== 1) return;
   dlog('nudge', '#' + nudgeTries + ' ' + msgs[1].c + 'x' + msgs[1].r);
@@ -1297,12 +1290,40 @@ export function fitMeasured(d) {
 function canReportSize() {
   try { return fitMeasured(fit && fit.proposeDimensions()); } catch (_) { return false; }
 }
+// ── 입력칸 접기(#5820, 폰) — 터미널을 접은 줄 수만큼 **더 길게** 잡는다 ────────────────────────────────
+//  원준 2026-11-29 «상태줄은 자르지 말고 그 윗부분만 딱 자르면 되잖아». 터미널은 글자를 캔버스 한 장에 그려 가운데 줄만 뺄 수 없다.
+//  그래서 PTY 를 «보이는 줄 + 접을 줄(foldRows)» 로 잡는다 — Claude Code 는 화면 맨 아래에 [입력칸][상태 줄] 을 그리므로
+//  그 둘이 보이는 칸 밖으로 밀려나고, 대화는 화면 끝까지 내려온다. 상태 줄은 같은 색으로 다시 그려 맨 아래에 얹는다(foldStatusEl).
+//  판정 · 켜고 끄기는 scanScreen 의 foldScan. 맞춤(fit)은 전부 이 함수를 지난다 — 안 지나면 접힌 줄 수를 잃고 칸이 다시 보인다.
+let foldRows = 0;
+let foldLockUntil = 0;
+let foldStatusEl: HTMLElement | null = null;
+function fitTerm(): void {
+  if (!fit || !term) return;
+  if (!foldRows) { fit.fit(); return; }
+  let d: any = null;
+  try { d = fit.proposeDimensions(); } catch (_) { d = null; }
+  if (!fitMeasured(d)) { fit.fit(); return; }
+  if (term.cols !== d.cols || term.rows !== d.rows + foldRows) term.resize(d.cols, d.rows + foldRows);
+}
+/** 오른쪽 스크롤 막대 자리를 칸으로 채운다(#5858, 상민님 2026-12-01 «웹터미널 화면 우측 가장자리에 비활성화된 스크롤바가 의미없이 자리차지하는데
+ *  이거 없애고 웹터미널 내용 화면으로 채워줘»). 막대는 terminal.html 의 CSS 가 감춘다 — 그런데 FitAddon 0.10 은 칸 수를 낼 때 늘
+ *  core.viewport.scrollBarWidth 를 뺀다(scrollback 0 일 때만 안 뺀다). 그 값은 xterm 5.5 가 open 때 **한 번** 잰 막대 폭이고, 재서 0 이면
+ *  (맥의 덮는 막대 · 막대를 감춘 지금) 덮는 막대가 캔버스 밑에 깔리지 않게 15 로 친다. 그래서 막대를 감춰도 오른쪽 15px 가 빈 채로 남는다.
+ *  xterm 안에서 이 값을 읽는 곳은 FitAddon 뿐이라(5.5.0 실측 — 생성자의 대입 둘이 전부) 0 으로 두면 칸이 오른쪽 끝까지 찬다.
+ *  ⚠ 내부 값이다 — xterm 을 올리면(6.x 는 뷰포트를 새로 짰다) 이 자리를 다시 본다. 모양이 다르면 아무것도 안 한다(종전 폭 그대로). */
+export function dropScrollbarGutter(t: any): void {
+  try {
+    const vp = t && t._core && t._core.viewport;
+    if (vp && typeof vp.scrollBarWidth === 'number') vp.scrollBarWidth = 0;
+  } catch (_) { /* noop */ }
+}
 // fit 후 '크기가 실제로 바뀐 경우에만' pty resize 전송 — 불필요한 SIGWINCH(→ 쉘 프롬프트 재출력이
 //  tmux 히스토리에 중복으로 쌓이는 원인) 제거.
 export function applyFit() {
   if (!fit || !term) return;
   if (!canReportSize()) return;   // 못 잰다 = 이 프레임은 안 보인다 — 기본값 80x24 를 통지하지 않는다(위 주석)
-  try { fit.fit(); } catch (_) { /* noop */ }
+  try { fitTerm(); } catch (_) { /* noop */ }
   if (ws && ws.readyState === 1 && (term.cols !== lastCols || term.rows !== lastRows)) {
     lastCols = term.cols; lastRows = term.rows;
     dlog('fit', term.cols + 'x' + term.rows);
@@ -1341,7 +1362,7 @@ function forceRedraw() {
   //  그대로 나간다. visibilitychange 는 display:none 인 iframe 에도 똑같이 뜨므로(문서 가시성은 최상위 탭의
   //  것이다) 창을 한 번 다녀오면 숨은 세션 프레임까지 전부 이 경로를 탄다 — canReportSize 주석의 사고 경로.
   if (!canReportSize()) return;
-  try { fit.fit(); } catch (_) { /* noop */ }
+  try { fitTerm(); } catch (_) { /* noop */ }
   if (ws && ws.readyState === 1) {
     lastCols = term.cols; lastRows = term.rows;
     try { ws.send(JSON.stringify({ t: 'r', c: term.cols, r: term.rows })); } catch (_) { /* noop */ }
@@ -1374,7 +1395,7 @@ function forceRedraw() {
 //  다시 수행해 페이지 새로고침에 준하는 복구를 한다(이미 검증된 자동재연결 경로 재사용, tmux 세션은 영속).
 function softReconnect() {
   if (sessionEnded) return;      // 종료된 세션엔 붙을 곳이 없다(#835) — 마지막 화면을 그대로 둔다
-  try { if (fit && term) fit.fit(); } catch (_) { /* noop */ }
+  try { if (fit && term) fitTerm(); } catch (_) { /* noop */ }
   didBackfill = false;           // 재연결 시 현재 화면 백필을 다시 받게
   reconnectDelay = 250;          // 즉시성 — onclose 자동재연결이 곧바로 붙도록 짧게
   if (ws && ws.readyState <= 1) { try { ws.close(); } catch (_) { /* noop */ } } // onclose → scheduleReconnect → connectNow
@@ -1707,7 +1728,8 @@ export function handleTermData(d) {
   // 되돌리기용 타이핑 세기(#3778) — 실제로 PTY 로 나가는 바이트가 정본이라 IME·붙여넣기까지 저절로 맞는다.
   //  Enter(\r)는 «보냈다» = 입력칸이 비었다는 뜻이라 스택을 통째로 비운다(안 비우면 새 프롬프트에 옛 글이 들어간다).
   if (!undoBusy) {
-    if (d === '\r') undoStack.reset();
+    //  #5332 — 캐럿 이동(손으로 친 방향키 포함)도 기록을 버린다: 기록은 전부 «캐럿이 그 자리» 전제다(isCaretMove 머리말).
+    if (d === '\r' || isCaretMove(d)) undoStack.reset();
     else { const n = countTyped(d); if (n === null) undoStack.breakRun(); else undoStack.typeText(d); }
   }
   trackAppMouse(d);       // 앱 드래그 선택 관측(#1117 버그C — Cmd+C 브리지 발동 조건, 일반 타이핑 시 해제)
@@ -1763,7 +1785,12 @@ export function setupOscClipboard() {
   } catch (_) { /* noop */ }
 }
 // 입력(키스트로크/시퀀스)을 PTY 로 전송 — onData 와 동일 경로(터미널로 흘러 안에서 도는 프로그램이 받음).
-function sendInput(d) { emitInput(d); } // #4406 — 선택 지우기(op)가 도는 동안은 줄 선다(emitInput)
+function sendInput(d) {
+  //  #5332 — 웹이 보내는 이동(⌘←/→·⌥←/→·⇧ 넓히기·걷기·⌘↑/↓)은 handleTermData 를 안 지나 되돌리기 기록이 몰랐다 — 그 뒤 ⌘Z 가
+  //   옮겨진 캐럿 앞을 백스페이스로 지웠다. 여기서 같은 규칙(isCaretMove → 기록 버리기)을 건다.
+  if (!undoBusy && isCaretMove(d)) undoStack.reset();
+  emitInput(d);
+} // #4406 — 선택 지우기(op)가 도는 동안은 줄 선다(emitInput)
 // 붙여넣기 위생(#1117 버그B) — 클립보드가 어디서 왔든(타 터미널 화면·웹페이지·앱) '보이는 텍스트'만 넣는다.
 //  · CR/CRLF/유니코드 줄구분자(U+2028/29) → \n 정규화 — 터미널에서 \r 은 Enter 로 해석돼 의도치 않은 '제출'이 된다.
 //  · ESC 시퀀스(CSI/OSC/DCS/…)·C0 제어문자(탭·개행 제외)·C1 제거 — ① 화면캡처 유래 제어 바이트(커서이동·삭제·색)가
@@ -1782,6 +1809,12 @@ export function sanitizePasteText(t) {
 // 텍스트 붙여넣기 — 여러 줄(줄바꿈 포함)은 bracketed paste(\e[200~ … \e[201~)로 감싸 한 덩어리로 전달한다.
 //  그래야 안에서 도는 프로그램(클로드 코드·zsh/bash)이 중간 줄바꿈을 'Enter(전송)'로 오인하지 않는다.
 //  tmux control mode 에선 inner 의 DECSET 2004 가 xterm 까지 안 와 term.paste 가 감싸지 못하므로 직접 감싼다.
+/** 붙여넣기로 보낼 바이트(위생 · 괄호 표지까지) — 빈 글이면 ''. pasteText 와 선택 갈아치우기가 같은 규칙을 쓴다. */
+function pasteBytes(t: string): string {
+  const s = sanitizePasteText(t || '');
+  if (!s) return '';
+  return (/\n/.test(s) || TERM_UI.pasteBurst) ? '\x1b[200~' + s + '\x1b[201~' : s;
+}
 export function pasteText(t) {
   if (!t) return;
   t = sanitizePasteText(t);
@@ -1791,7 +1824,9 @@ export function pasteText(t) {
     pastedTextNo++;
     toast('[붙여넣은 텍스트 #' + pastedTextNo + ' +' + (t.split('\n').length - 1) + '줄]');
   }
-  if (/\n/.test(t)) sendInput('\x1b[200~' + t + '\x1b[201~');
+  //  #5332 — 붙여넣기 뭉치를 보는 앱(codex)은 한 줄도 괄호 표지로 감싼다: 맨 글로 보내면 한 번에 읽힌 덩어리를 붙여넣기로 치고
+  //   1024B 마다 쪼개 접거나(0.157.1 실측 «[Pasted Content 1024 chars]» + 나머지), 바로 뒤의 Enter 를 줄바꿈으로 삼켰다.
+  if (/\n/.test(t) || TERM_UI.pasteBurst) sendInput('\x1b[200~' + t + '\x1b[201~');
   else sendInput(t);
 }
 let pastedTextNo = 0;
@@ -1836,7 +1871,8 @@ function autosendReadScreen() {
 function autosendLanded(screen) {
   //  접는 하네스에서만 표식을 믿는다 — codex 는 접지 않고 그대로 펼치므로(실측 2026-09-24) 이 정규식이 영영 안 맞고,
   //   본문 대조만이 안착의 증거다. 반대로 접는 하네스(클로드)에서 본문 대조만 하면 접힌 화면을 «안 들어갔다» 로 본다.
-  if (TERM_UI.pastePlaceholder && /\[Pasted text|paste again to expand|\+\s*\d+\s*lines?/i.test(screen)) return true;
+  //  #5332 — codex 도 1000자 넘는 붙여넣기는 «[Pasted Content N chars]» 로 접는다(0.157.1·0.166.0 실측). 짧은 붙여넣기는 펼쳐지므로 본문 대조도 그대로 둔다.
+  if (TERM_UI.pastePlaceholder && /\[Pasted (text|Content)|paste again to expand|\+\s*\d+\s*lines?/i.test(screen)) return true;
   const probe = AUTOSEND.replace(/\s+/g, ' ').trim().slice(0, 24);
   return probe.length >= 6 && screen.replace(/\s+/g, ' ').indexOf(probe) !== -1;
 }
@@ -1928,28 +1964,190 @@ function showDropHint() {
   ok.focus();
 }
 
+// ── 올리기 진행 표시(#5361) ────────────────────────────────────────────────────────────────
+//  신고(원준 2026-11-05): 257MB 녹화 파일을 끌어다 놓았더니 «업로드 중…» 알림(toast — 2.8초 뒤 무조건 지운다)만 잠깐 뜨고
+//   다 올라갈 때까지 아무 표시가 없었다. 올라가는지 몰라 같은 파일을 다시 놓았고, 두 업로드가 같은 이름으로 가서 경로가
+//   입력창에 두 번 들어갔다. 그래서:
+//   · 올리는 동안 사라지지 않는 칸(.upq) — 파일 이름·크기·퍼센트·[취소]. fetch 는 업로드 진행률을 주지 않아 XHR 로 보낸다
+//     (putWithProgress). 다 올리면 «다 올렸어요» 로 바꾸고 UPLOAD_DONE_MS 뒤 걷는다. 못 올리면 이유를 남기고 사람이 [닫기]로 걷는다.
+//   · 같은 파일(이름·크기·수정 시각)이 올라가는 중이면 다시 올리지 않고 알린다 · 함께 올라가는 같은 이름은 번호를 달리 준다
+//     (판정은 upload-queue.ts — 순수, 시험이 직접 부른다).
+//   · 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 묻는다(guardUploadUnload).
+//  칸은 터미널 판(#panes) 오른쪽 아래에 둔다 — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라 판의 오른쪽 아래가 곧 «입력 바
+//   바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
+//  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
+const upBook = new UploadBook();
+const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null; hideT: any }>();
+let upqEl: any = null;
+let UPLOAD_DONE_MS = 4000;   // 다 올린 줄을 걷는 시간 — 시험이 줄인다(__injectRefsForTest)
+
+function upqPanel() {
+  const host = panesEl || document.body;
+  if (!upqEl) upqEl = el('div', { class: 'upq', role: 'region', 'aria-label': '파일 올리기' });
+  if (!host.contains(upqEl)) host.append(upqEl);
+  return upqEl;
+}
+function paintUpload(job: UpJob) {
+  let u = upUi.get(job.id);
+  if (!u) {
+    const nameEl = el('span', { class: 'upq-name' });
+    const pctEl = el('span', { class: 'upq-pct' });
+    const fill = el('i');
+    const bar = el('div', { class: 'upq-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, fill);
+    const sub = el('span', { class: 'upq-sub' });
+    const btn = el('button', { class: 'upq-btn', type: 'button' });
+    //  눌러도 터미널 입력 초점을 뺏지 않는다(누른 뒤 바로 이어 칠 수 있게) — click 은 그대로 온다.
+    btn.addEventListener('mousedown', (e) => e.preventDefault());
+    btn.addEventListener('click', () => upButton(job));
+    const row = el('div', { class: 'upq-row' }, el('div', { class: 'upq-head' }, nameEl, pctEl), bar, el('div', { class: 'upq-foot' }, sub, btn));
+    u = { row, nameEl, pctEl, bar, fill, sub, btn, ctl: null, hideT: null };
+    upUi.set(job.id, u);
+    upqPanel().append(row);
+  }
+  const pct = job.state === 'done' ? 100 : upPercent(job.loaded, job.size);
+  const finishing = job.state === 'send' && job.size > 0 && job.loaded >= job.size;
+  u.row.setAttribute('data-state', job.state);
+  u.nameEl.textContent = job.name;
+  u.nameEl.setAttribute('title', job.name);
+  u.pctEl.textContent = job.state === 'send' ? pct + '%' : fmtBytes(job.size);
+  u.fill.style.width = (job.state === 'fail' ? 100 : pct) + '%';
+  u.bar.setAttribute('aria-valuenow', String(pct));
+  u.sub.textContent = upStatusText(job);
+  //  [취소]는 기다리는 중·보내는 중에만. 다 보내고 서버가 저장을 마치는 동안은 멈춰도 파일이 남을 수 있어 감춘다(거짓 약속을 하지 않는다).
+  const act = job.state === 'wait' || (job.state === 'send' && !finishing) ? '취소' : job.state === 'done' || job.state === 'fail' ? '닫기' : '';
+  u.btn.textContent = act;
+  u.btn.setAttribute('title', act === '취소' ? '올리기 취소' : '알림 닫기');
+  u.btn.hidden = !act;
+}
+function dropUpRow(job: UpJob) {
+  const u = upUi.get(job.id);
+  if (!u) return;
+  if (u.hideT) clearTimeout(u.hideT);
+  u.row.remove();
+  upUi.delete(job.id);
+  if (!upUi.size && upqEl) upqEl.remove();
+}
+function upButton(job: UpJob) {
+  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast('올리기를 취소했어요 — ' + job.name); return; }
+  if (job.state === 'send') { const u = upUi.get(job.id); if (u && u.ctl) u.ctl.abort(); return; }   // 마무리는 sendUpload 의 catch 가 한다
+  dropUpRow(job);   // 다 올렸다·못 올렸다 — 사람이 닫는다
+}
+function upDone(job: UpJob, note: string) {
+  job.state = 'done'; job.note = note || ''; job.loaded = job.size;
+  paintUpload(job);
+  const u = upUi.get(job.id);
+  if (u) u.hideT = setTimeout(() => dropUpRow(job), UPLOAD_DONE_MS);
+}
+
+// 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 한 번 묻는다(올리던 파일은 거기서 멈춘다). 도는 동안만 건다.
+//  데스크톱 앱에선 걸지 않는다 — Electron 은 beforeunload 를 묻지 않고 **조용히** 닫기를 취소해, 트레이 [종료]·업데이트
+//  재시작이 아무 말 없이 안 먹는 앱이 된다(web/v2/bg-upload.ts 와 같은 규칙 · #5060).
+const onUploadUnload = (e) => { e.preventDefault(); e.returnValue = ''; return ''; };
+let unloadGuarded = false;
+function guardUploadUnload() {
+  const on = upBook.busy() && !inDesktopApp();
+  if (on === unloadGuarded) return;
+  unloadGuarded = on;
+  if (on) window.addEventListener('beforeunload', onUploadUnload);
+  else window.removeEventListener('beforeunload', onUploadUnload);
+}
+
+// 못 올린 이유(사람이 읽는 문장). 게이트웨이가 낸 오류엔 늘 {error} 본문이 붙는다 — 그대로 쓴다. 본문 없는 403·407·451 은
+//  게이트웨이가 쓰지 않는 응답이라 그 사이(내 PC 보안 프로그램·사내 프록시)에서 막힌 것이다(#1272 — files-upload.ts upFailMsg).
+const UP_NOT_OURS = [403, 407, 451];
+function upFailText(status, bodyErr) {
+  if (bodyErr) return String(bodyErr);
+  if (!status) return '네트워크 연결이 끊겼어요.';
+  return '서버가 오류를 돌려줬어요(' + status + ').' + (UP_NOT_OURS.indexOf(status) >= 0 ? ' 게이트웨이가 보낸 응답이 아니에요. 내 PC 보안 프로그램이나 사내 프록시가 막은 것으로 보여요.' : '');
+}
+// 진행률이 보이는 PUT — fetch 는 업로드 진행률을 주지 않는다(그래서 종전엔 끝날 때까지 아무 표시가 없었다). XHR 의
+//  upload.onprogress 로 보낸 바이트를 받는다. 주소·인증은 fetchAuth 와 같은 규칙(apiUrl 접두사 + authHeaders).
+//  ⚠ Content-Type 은 octet-stream 으로 박는다 — 비우면 브라우저가 File.type 으로 채우는데, .json 파일이면 게이트웨이 전역
+//   express.json 이 본문을 먼저 삼킨다(web/projects/files-upload.ts authUpload 머리말 · #1870).
+//  signal 이 끊기면 xhr.abort() 로 **보내는 중인 바이트까지** 멈추고 이름이 'AbortError' 인 오류로 거절한다.
+function putWithProgress(path, file, onProgress, signal?): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const abortErr = () => { const e = new Error('올리기를 취소했어요'); e.name = 'AbortError'; return e; };
+    if (signal && signal.aborted) { reject(abortErr()); return; }
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', apiUrl(path));
+    const h = authHeaders({ 'Content-Type': 'application/octet-stream' });
+    for (const k of Object.keys(h)) xhr.setRequestHeader(k, h[k]);
+    const onAbort = () => xhr.abort();
+    if (signal) signal.addEventListener('abort', onAbort);
+    if (xhr.upload) xhr.upload.onprogress = (ev) => { if (ev && ev.lengthComputable) onProgress(ev.loaded, ev.total); };
+    xhr.onload = () => {
+      let j = null;
+      try { j = JSON.parse(xhr.responseText); } catch (_) { /* 본문 없음 */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+      else reject(new Error(upFailText(xhr.status, j && j.error)));
+    };
+    xhr.onerror = () => reject(new Error(upFailText(0, '')));
+    xhr.onabort = () => reject(abortErr());
+    xhr.onloadend = () => { if (signal) signal.removeEventListener('abort', onAbort); };
+    xhr.send(file);
+  });
+}
+
+// 올릴 파일을 대기열에 세우고 칸에 줄을 그린다(동기 — 같은 파일 판정이 await 사이로 새지 않게). 같은 폴더로 같은 파일이
+//  이미 올라가는 중이면 세우지 않고 알린 뒤 null — 그 줄을 잠깐 반짝여 어디서 올라가는지 보여 준다.
+//  keyFile — 같은 파일 판정에 쓸 원본(폰 첨부는 HEIC 를 JPEG 로 바꿔 올리므로 사람이 고른 원본으로 판정한다).
+function queueUpload(file, dir: string, name: string, keyFile?): UpJob | null {
+  const { job, dup } = upBook.claim(keyFile || file, dir, name);
+  if (dup) {
+    toast('이미 올리고 있는 파일이에요 — ' + job.name);
+    const u = upUi.get(job.id);
+    if (u) { u.row.classList.add('upq-flash'); setTimeout(() => u.row.classList.remove('upq-flash'), 1200); }
+    return null;
+  }
+  job.size = Number(file && file.size) || 0;   // 칸이 말하는 크기는 실제로 보내는 파일의 것
+  paintUpload(job);
+  guardUploadUnload();
+  return job;
+}
+// 세운 파일 하나를 보낸다 — 진행률을 칸에 그리고, 끝나면 서버 응답(JSON, 못 읽으면 {})을, 취소·실패면 null 을 준다.
+//  어느 쪽이든 장부에서 빼고 창 닫기 경고를 다시 잰다. 실패 줄은 사람이 닫을 때까지 남는다(이유를 읽어야 한다).
+async function sendUpload(job: UpJob, file, rel: string): Promise<any> {
+  if (job.state !== 'wait') return null;   // 차례를 기다리는 동안 취소됐다
+  const u = upUi.get(job.id);
+  const ctl = new AbortController();
+  if (u) u.ctl = ctl;
+  job.state = 'send'; job.loaded = 0;
+  paintUpload(job);
+  try {
+    const j = await putWithProgress(sUrl('/file?path=' + encodeURIComponent(rel)), file, (loaded) => {
+      if (job.state !== 'send') return;
+      job.loaded = job.size > 0 ? Math.min(loaded, job.size) : loaded;
+      paintUpload(job);
+    }, ctl.signal);
+    return j || {};
+  } catch (e) {
+    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast('올리기를 취소했어요 — ' + job.name); }
+    else { job.state = 'fail'; job.error = (e && e.message) || ''; paintUpload(job); }
+    return null;
+  } finally {
+    if (u) u.ctl = null;
+    upBook.release(job);
+    guardUploadUnload();
+  }
+}
+
 // uploads/ 안에서 겹치지 않는 이름 — 원래 이름을 그대로 쓰되, 이미 있으면 '이름-2.png' 로 번호를 올린다(#1235).
 //  왜 타임스탬프(20260729-143022-) 를 안 쓰나: 그 접두어가 통째로 입력창에 꽂혀 경로를 길게 만들고, 사람이 자기 파일을
 //  못 알아본다. 덮어쓰기(서버 PUT 은 그냥 쓴다)는 막아야 하므로 조회로 회피한다 — 목록을 못 읽으면(폴더 없음 등)
-//  겹칠 것도 없다고 보고 그대로 쓴다.
-async function uniqueUploadName(name) {
-  const taken = new Set();
+//  이미 있는 이름은 없다고 본다.
+//  ★ #5361 — 목록엔 **다 올라간** 파일만 있다. 올리는 중인 파일의 이름도 예약으로 쳐야 함께 놓은 같은 이름이 서로를
+//   덮지 않는다(UploadBook.reserve). 목록을 받은 뒤 고르기·예약은 한 틱 안에 끝난다 — 두 파일이 같은 이름을 집을 틈이 없다.
+async function uniqueUploadName(job: UpJob) {
+  const taken = new Set<string>();
   try {
     const d = await api(sUrl('/ls?path=' + encodeURIComponent('uploads')));
     for (const it of (d.items || [])) taken.add(it.name);
-  } catch (_) { return name; }
-  if (!taken.has(name)) return name;
-  const dot = name.lastIndexOf('.');
-  const stem = dot > 0 ? name.slice(0, dot) : name;
-  const ext = dot > 0 ? name.slice(dot) : '';
-  for (let i = 2; i < 1000; i++) { const c = stem + '-' + i + ext; if (!taken.has(c)) return c; }
-  return stem + '-' + Math.floor(Math.random() * 1e6) + ext;
+  } catch (_) { /* 목록을 못 읽었다 — 올리는 중인 이름만 피한다 */ }
+  return upBook.reserve(job, taken);
 }
-// 이미지/파일을 작업폴더(cwd)의 uploads/ 로 업로드하고 그 경로를 입력창에 꽂는다. 웹 터미널은 이미지 바이트를
-//  텍스트 스트림으로 못 흘리므로(터미널=텍스트), 파일로 올리고 경로를 입력해 안에서 도는 에이전트가 읽게 한다.
-//  자동 전송 안 함 — 사용자가 설명을 덧붙여 Enter. (업로드 PUT 가 상위 폴더를 자동 생성.)
-async function dropFileToAgent(file) {
-  if (!file) return;
+// 끌어놓은 파일의 이름 — 경로 조각을 떼고 쓸 수 없는 글자를 밑줄로 바꾼다. 확장자가 없으면 형식에서 붙인다(붙여넣은 이미지).
+function dropName(file) {
   // ★ #3870 — **맥에서 온 한글 파일명이 통째로 `_` 가 되던 것.** 맥 파일시스템(APFS/HFS+)은 파일명을 NFD 로
   //  들고 있어 `file.name` 이 «경진대회» = ㄱ+ㅕ+ㅇ… (자모 U+1100~U+11FF) 로 온다. 아래 허용집합의 `가-힣` 은
   //  **완성형 음절**(U+AC00~U+D7A3)이라 그 자모가 한 글자도 안 맞고, 이름 전체가 밑줄로 치환됐다
@@ -1957,16 +2155,22 @@ async function dropFileToAgent(file) {
   //  서버는 이미 NFC 정본으로 쓰므로(#1278b nfcPath) 여기서 미리 합치는 것이 그 규약과 같은 자다.
   let name = (file.name || 'pasted').normalize('NFC').split(/[/\\]/).pop().replace(/[^\w.\-가-힣]/g, '_');
   if (!/\.[a-z0-9]+$/i.test(name)) name += '.' + (((file.type || '').split('/')[1]) || 'png');
-  name = await uniqueUploadName(name);
+  return name;
+}
+// 이미지/파일을 작업폴더(cwd)의 uploads/ 로 업로드하고 그 경로를 입력창에 꽂는다. 웹 터미널은 이미지 바이트를
+//  텍스트 스트림으로 못 흘리므로(터미널=텍스트), 파일로 올리고 경로를 입력해 안에서 도는 에이전트가 읽게 한다.
+//  자동 전송 안 함 — 사용자가 설명을 덧붙여 Enter. (업로드 PUT 가 상위 폴더를 자동 생성.)
+//  세우기(queueUpload, 동기)와 올리기(runDrop)를 나눈 이유(#5361): 여러 파일을 한 번에 놓으면 모두 먼저 칸에 세워
+//   «차례를 기다리고 있어요» 로 보이게 하고, 그 사이 같은 파일을 다시 놓아도 알아본다.
+async function runDrop(job: UpJob, file) {
+  if (job.state !== 'wait') return;
+  const name = await uniqueUploadName(job);
+  if (job.state !== 'wait') return;   // 이름을 고르는 사이 취소됐다
+  paintUpload(job);
   const rel = 'uploads/' + name;
-  toast('업로드 중… ' + name);
-  let abs = rel; // 폴백: 서버가 절대경로를 안 주면 기존처럼 상대경로
-  try {
-    const res = await fetchAuth(sUrl('/file?path=' + encodeURIComponent(rel)), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
-    const j = await res.json().catch(() => null);
-    if (!res.ok) { throw new Error((j && j.error) || ('' + res.status)); }
-    if (j && j.path) abs = j.path; // 서버가 준 절대경로 — 클코 cwd 가 세션 루트와 달라도 바로 찾음
-  } catch (e) { toast('업로드 실패 — ' + e.message, true); return; }
+  const j = await sendUpload(job, file, rel);
+  if (!j) return;
+  const abs = j.path || rel; // 서버가 준 절대경로 — 클코 cwd 가 세션 루트와 달라도 바로 찾음(안 주면 종전처럼 상대경로)
   // 절대경로엔 공백·한글이 흔해(프로젝트 폴더명) 작은따옴표로 감싼다(내부 ' 는 '\'' 로 이스케이프). 전송은 사용자가.
   const quoted = "'" + abs.replace(/'/g, "'\\''") + "'";
   // ★ #4229 — 폰(모바일 입력 바가 켜진 상태)에선 경로를 PTY 가 아니라 **입력 바의 글 상자**에 넣는다. 폰의 글은 그 상자에서
@@ -1977,8 +2181,20 @@ async function dropFileToAgent(file) {
   // 알림은 파일명 기준으로 말한다(#1235) — 절대경로는 입력창에 이미 보이고, 사람이 자기가 넣은 걸 알아보는 단서는 이름이다.
   //  ⚠ 입력창 표시 자체를 파일명으로 바꿀 수는 없다: sendInput 은 PTY 로 바이트를 흘릴 뿐이고 그 줄을 그리는 건
   //   클로드 코드 TUI 라, 화면에 보이는 문자열이 곧 클로드가 받는 문자열이다(표시만 갈아끼울 층이 없다).
-  toast('첨부: ' + name + (toDock ? ' — 경로가 입력칸에 들어갔어요(설명 적고 보내기)' : ' — 경로가 입력창에 들어갔어요(설명 적고 Enter)'));
+  upDone(job, toDock ? '경로를 입력칸에 넣었어요. 설명을 적고 보내세요.' : '경로를 입력창에 넣었어요. 설명을 적고 Enter 를 누르세요.');
   if (explorerLoaded) loadDir(curDir);
+}
+// keyFile — 같은 파일 판정에 쓸 원본(queueUpload 머리말).
+async function dropFileToAgent(file, keyFile?) {
+  if (!file) return;
+  const job = queueUpload(file, 'uploads', dropName(file), keyFile);
+  if (job) await runDrop(job, file);
+}
+// 한 번에 놓은 여러 파일 — 모두 먼저 세우고 하나씩 올린다. 순서대로 — 경로가 놓은 순서로 입력창에 들어간다.
+async function dropFilesToAgent(files) {
+  const jobs: Array<[UpJob, any]> = [];
+  for (const f of files) { if (!f) continue; const job = queueUpload(f, 'uploads', dropName(f)); if (job) jobs.push([job, f]); }
+  for (const [job, f] of jobs) await runDrop(job, f);
 }
 // ── 입력줄 선택·되돌리기 (#3778 · 여러 줄 #3870) ────────────────────────────────────────
 //  앱에 없는 두 기능을 «앱이 이미 아는 조작»만으로 합성한다. 판정 규칙은 line-edit.ts(순수), 여기서는
@@ -1995,7 +2211,31 @@ async function dropFileToAgent(file) {
 //   한글은 대부분 이쪽 — 엔 0글자, 줄바꿈 경계엔 1글자). 그래서 여러 행 선택을 지울 때는 **앱 커서를 방향키로 반대 끝까지
 //   실제로 걸어 가며 글자 수를 잰 뒤**에 지운다(walkCursor). 방향키 수는 화면으로 센 «하한» 이라 넘치지 않고,
 //   닿지 못하면 아무것도 지우지 않는다. 한 행 안의 선택은 종전 그대로 바로 지운다(화면 셈이 정확하다).
-let selAnchor: { x: number; y: number; snap: Map<number, string> } | null = null;
+let selAnchor: { x: number; y: number; snap: Map<number, string>; base?: number } | null = null;
+/** 지금 버퍼의 baseY(스크롤백 줄 수) — 못 읽으면 0. */
+function curBase(): number { try { return term.buffer.active.baseY; } catch (_) { return 0; } }
+/**
+ * #5332 — 선택 앵커를 화면 밀림에 맞춘다. 앵커는 버퍼 절대 행으로 적는데, codex 인라인은 지난 대화를 **입력칸 위 영역만** 굴려
+ *  끼워 넣는다(위쪽 고정 스크롤 영역). 그러면 입력칸은 화면 같은 자리에 머물고 절대 행만 baseY 만큼 늘어 — 앵커가 입력칸 윗줄을
+ *  가리켰다(실측: 답이 흐르는 동안 ⇧← 로 고른 범위가 한 줄씩 위로 미끄러졌다). 전체 화면 스크롤(셸·클로드)은 내용이 절대 행과 같이
+ *  간다 — 그래서 어느 쪽인지 **앵커 행의 글자(snap)** 로 가린다: 제자리 그대로면 두고, baseY 차만큼 아래에 있으면 옮긴다. 둘 다 아니면 둔다
+ *  (selStale 이 지우기·복사를 막는다).
+ */
+function rebaseSel(): void {
+  const a = selAnchor;
+  if (!a) return;
+  const base = curBase();
+  if (a.base === undefined) { a.base = base; return; }
+  const d = base - a.base;
+  if (!d) return;
+  a.base = base;
+  const was = a.snap.get(a.y);
+  if (was === undefined || bufRowText(a.y) === was || bufRowText(a.y + d) !== was) return;
+  const snap = new Map<number, string>();
+  for (const [y, t] of a.snap) snap.set(y + d, t);
+  selAnchor = { x: a.x, y: a.y + d, snap, base };
+  dlog('sel-rebase', 'd=' + d);
+}
 let selEls: any[] = [];
 let selBusy: { y: number; x0: number; y1: number; x1: number; curAtEnd: boolean } | null = null; // 걷는 중 — 그동안 선택 모양은 이것으로 고정
 const undoStack = new UndoStack();
@@ -2036,6 +2276,7 @@ const cmpPos = (a: Pos, b: Pos): number => (a.y - b.y) || (a.x - b.x);
 /** 지금 선택 범위(시작 ≤ 끝, 읽는 순서). 앵커가 없거나·비었거나·너무 멀면 null(= 선택 없음). */
 function selRange(): SelRange | null {
   if (selBusy) return selBusy;
+  rebaseSel();
   if (!selAnchor) return null;
   const c = cursorPos();
   if (!c) return null;
@@ -2216,6 +2457,8 @@ async function walkDeleteSel(r: SelRange, text: string, then?: string): Promise<
 function copySel(): boolean {
   const r = selRange();
   if (!r) return false;
+  //  #5332 — 지우기와 같은 잣대: 고른 뒤 그 행들이 바뀌었으면(밀림을 못 맞췄다) 엉뚱한 글을 복사하지 않는다.
+  if (selStale(r)) { clearSel('stale-row'); toast('화면이 바뀌어 선택을 취소했어요', true); return false; }
   const { text } = selText(r);
   if (!text) return false;
   copyText(text, false, true);
@@ -2235,7 +2478,7 @@ function extendSel(seq: string, cross?: number): void {
     let top = 0;
     try { top = term.buffer.active.baseY; } catch (_) { /* noop */ }
     for (let y = Math.max(top, c.y - SEL_MAX_ROWS); y <= c.y + SEL_MAX_ROWS && y < top + term.rows; y++) snap.set(y, bufRowText(y));
-    selAnchor = { x: c.x, y: c.y, snap };
+    selAnchor = { x: c.x, y: c.y, snap, base: curBase() };
     dlog('sel-on', 'x=' + c.x + ' y=' + c.y);
   }
   if (cross && cross < 0 && c.x <= rowTextStart(c.y) && !isPromptRow(c.y)) seq = SEQ.left + seq;
@@ -2249,13 +2492,124 @@ function isTerminalInputFocused(): boolean {
 function selectCurrentInput(): void {
   clearSel('select-input');
   inputSelectArmed = true;
+  const from = cursorPos();
   sendInput(SEQ.home);
   // Home의 결과는 PTY 왕복 뒤 xterm 버퍼에 반영된다. 그 실제 커서 자리를 앵커로 삼아 End까지 넓힌다.
-  setTimeout(() => { if (inputSelectArmed && isTerminalInputFocused()) extendSel(SEQ.end); }, 45);
+  //  #5332 — 종전 고정 45ms 는 왕복이 그보다 길면(원격 노드·바쁜 앱) Home 이 닿기 전 자리를 앵커로 잡아 «캐럿 뒤만» 골랐다.
+  //   커서가 실제로 움직였다가 멈출 때까지 기다린다(cursorSettle — 추측 타이머로 다시 보내지 않는다). 이미 줄 머리였으면
+  //   움직일 일이 없으니 상한(SELECT_HOME_WAIT_MS)만큼 기다린 뒤 그대로 넓힌다 — 앵커가 줄 머리인 건 같다.
+  const go = (): void => { if (inputSelectArmed && isTerminalInputFocused()) extendSel(SEQ.end); };
+  if (!from) { setTimeout(go, 45); return; }
+  //  이미 줄 머리면(Home 이 할 일이 없다) 기다리지 않는다 — ⌘A 바로 뒤의 ⌘C 가 빈 선택을 만나지 않게.
+  if (from.x <= rowTextStart(from.y)) { setTimeout(go, 45); return; }
+  void cursorSettle(from, SELECT_HOME_WAIT_MS).then(go);
 }
+const SELECT_HOME_WAIT_MS = 600;
 function selectWholeTerminal(): void {
   clearSel('select-all');
   try { term.selectAll(); } catch (_) { /* noop */ }
+}
+
+// ── 입력 **전체**의 처음·끝 (#5332) ─────────────────────────────────────────────────
+//  원준님 2026-11-04: «클로드에서는 되는 ⌘A 등으로 입력중인 글자 선택하거나 오려붙이거나 … 코덱스엔 클로드만큼 반영 안 돼 있다».
+//  Claude Code 전체화면은 #4406 판(app-select)이 입력 전체를 다룬다. 그 밖(Codex·Claude 인라인)은 이 판 — 종전엔 ⌘A·⌘⇧↑/↓·⌘↑/↓ 가
+//  전부 Ctrl+A/E(= **지금 줄**)라 여러 줄 입력에서 그 줄 머리·끝에서 멈췄다. 앱엔 입력 처음·끝으로 가는 키가 없다(#3870 실측 — 두 앱 다
+//  Ctrl+Home·M-< 무반응) → 입력칸의 두 끝을 화면에서 찾고, 앱 커서를 방향키로 **걸어** 간다(walkCursor — 하한씩 보내고 다시 재므로 넘치지 않는다).
+//  입력칸 = 커서 행에서 위로 «› / ❯» 첫 행까지(사이 행은 전부 두 칸 들여쓰기) + 아래로 두 칸 들여쓴 이어지는 행들(빈 행에서 끝 — 그 아래가 발치).
+//  못 찾거나(셸·목록·대화상자) 빈 입력칸(흐린 안내문)이면 null — 부른 쪽이 종전 «지금 줄» 동작으로 물러난다.
+function isContRow(y: number): boolean {
+  const c0 = cellAt(y, 0), c1 = cellAt(y, 1);
+  return blankCh(c0) && blankCh(c1) && rowEnd(y) > 2;
+}
+//  #5332 — 입력 가운데의 **빈 줄**(⇧Enter 두 번). codex 는 그 줄을 완전히 빈 행으로 그린다(0.157.1·0.166.0 실측 — 들여쓰기도 배경색도 없다).
+//   종전 판정은 빈 행에서 입력칸이 끝난다고 봐서 «a / 빈 줄 / b» 의 ⌘A 가 b 만(또는 아무것도) 못 골랐다. 그런데 입력칸 아래 발치
+//   («  GPT-6-Sol medium · …») 도 두 칸 들여쓴 행이라 빈 행만 건너뛰면 발치까지 입력으로 먹는다. 그래서 **화면 맨 아래 덩어리**
+//   (빈 행 뒤에 이어 붙은 글 행들 — 발치·슬래시 목록)를 먼저 찾아 그 위까지만 입력칸으로 본다. 덩어리를 못 가르면(커서가 그 안이다)
+//   종전대로 첫 빈 행에서 끝낸다.
+function isBlankRow(y: number): boolean { return rowEnd(y) === 0; }
+/** 화면 맨 아래 «빈 행 뒤의 글 덩어리» 의 첫 행 — 없으면(빈 화면·빈 행이 없다) -1. */
+function bottomBlockTop(): number {
+  let base = 0;
+  try { base = term.buffer.active.baseY; } catch (_) { /* noop */ }
+  let y = base + term.rows - 1;
+  while (y >= base && isBlankRow(y)) y--;
+  if (y < base) return -1;
+  while (y - 1 >= base && !isBlankRow(y - 1)) y--;
+  return y - 1 >= base ? y : -1;
+}
+function inputBounds(): { start: Pos; end: Pos } | null {
+  const c = cursorPos();
+  if (!c) return null;
+  const foot = bottomBlockTop();
+  const inBody = (y: number): boolean => foot < 0 || foot <= c.y || y < foot - 1;   // 발치 덩어리와 그 위 빈 행은 입력칸이 아니다
+  const blankOk = foot > c.y;                                                       // 발치를 갈랐을 때만 빈 행을 입력으로 본다
+  let top = -1;
+  for (let y = c.y; y >= Math.max(0, c.y - SEL_MAX_ROWS); y--) {
+    if (isPromptRow(y)) { top = y; break; }
+    if (isContRow(y) || (blankOk && isBlankRow(y) && y !== c.y)) continue;
+    if (!(y === c.y && blankCh(cellAt(y, 0)) && blankCh(cellAt(y, 1)))) return null;
+  }
+  if (top < 0) return null;
+  if (/^\d+[.)]\s/.test(bufRowText(top).slice(2))) return null;          // 번호 메뉴(대화상자) — 입력칸이 아니다
+  let bot = Math.max(top, c.y);
+  for (let y = bot + 1; y - top < SEL_MAX_ROWS && inBody(y); y++) {
+    if (isContRow(y)) { bot = y; continue; }
+    if (blankOk && isBlankRow(y)) continue;                                  // 빈 줄 — 아래에 입력 행이 더 있으면 그때 넓힌다
+    break;
+  }
+  const head = cellAt(top, 2);
+  if (top === c.y && c.x <= 2 && (!head || blankCh(head) || isDimAt(top, 2))) {
+    if (bot === top) return null;                                        // 빈 입력칸(안내문은 흐리게 그려진다)
+  }
+  return { start: { x: 2, y: top }, end: { x: Math.max(2, rowEnd(bot)), y: bot } };
+}
+function isDimAt(y: number, x: number): boolean {
+  try { const ln = term.buffer.active.getLine(y); const cell = ln && ln.getCell(x); return !!(cell && cell.isDim()); } catch (_) { return false; }
+}
+function snapRows(c: Pos): Map<number, string> {
+  const snap = new Map<number, string>();
+  let top = 0;
+  try { top = term.buffer.active.baseY; } catch (_) { /* noop */ }
+  for (let y = Math.max(top, c.y - SEL_MAX_ROWS); y <= c.y + SEL_MAX_ROWS && y < top + term.rows; y++) snap.set(y, bufRowText(y));
+  return snap;
+}
+/** 선택을 입력 처음(dir<0)·끝(dir>0)까지 넓힌다 — 앵커는 그대로(없으면 지금 자리), 커서를 그 끝까지 걷는다. 걷는 동안 선택 모양은 목표까지로 고정. */
+async function extendSelToInput(dir: -1 | 1): Promise<void> {
+  const b = inputBounds(), c = cursorPos();
+  if (!b || !c) { extendSel(dir < 0 ? SEQ.home : SEQ.end); return; }   // 입력칸을 못 찾았다 — 종전 «지금 줄»
+  if (!selAnchor) { selAnchor = { x: c.x, y: c.y, snap: snapRows(c), base: curBase() }; dlog('sel-on', 'x=' + c.x + ' y=' + c.y); }
+  const goal = dir < 0 ? b.start : b.end;
+  const a = { x: selAnchor.x, y: selAnchor.y };
+  const d = cmpPos(a, goal);
+  if (!d) return;
+  const [s, e] = d < 0 ? [a, goal] : [goal, a];
+  selBusy = { y: s.y, x0: s.x, y1: e.y, x1: e.x, curAtEnd: d < 0 };
+  drawSel();
+  let net: number | null = null;
+  try { net = await walkCursor(goal); } finally { selBusy = null; }
+  if (net === null) { toast('입력의 끝을 찾지 못했어요', true); dlog('sel-walk', 'input-fail dir=' + dir); }
+  drawSel();
+}
+/** ⌘A — 입력이 여러 행이면 입력 전체(앵커=끝, 커서를 처음까지 걷는다). 한 행이면 종전 그대로(Home/End). */
+function selectWholeInput(): void {
+  const b = inputBounds();
+  if (!b || b.start.y === b.end.y) { selectCurrentInput(); return; }
+  clearSel('select-input');
+  selAnchor = { x: b.end.x, y: b.end.y, snap: snapRows(b.end), base: curBase() };
+  inputSelectArmed = true;
+  dlog('sel-on', 'input rows=' + (b.end.y - b.start.y + 1));
+  void extendSelToInput(-1);
+}
+/** ⌘↑/↓ — 캐럿만 입력 처음·끝으로(선택은 거둔다). */
+async function caretToInput(dir: -1 | 1): Promise<void> {
+  clearSel('caret-input');
+  const b = inputBounds();
+  if (!b) { sendInput(dir < 0 ? SEQ.home : SEQ.end); return; }
+  const goal = dir < 0 ? b.start : b.end;
+  const c = cursorPos();
+  if (!c || !cmpPos(c, goal)) return;
+  selBusy = { y: c.y, x0: c.x, y1: c.y, x1: c.x, curAtEnd: true };   // 걷는 동안 키를 받지 않는다(빈 선택 — 칠하지 않는다)
+  try { await walkCursor(goal); } finally { selBusy = null; removeSelEls(); }
 }
 
 // ── 마우스는 pane 의 것이다 (#4406) ────────────────────────────────────────────────
@@ -2273,6 +2627,128 @@ function selectWholeTerminal(): void {
 //   가로챈 누름은 앱에 닿지 않아 입력칸 클릭·끌기·선택 지우기까지 함께 죽었다. 되살리려면 먼저 이 머리말의 실측을 이겨야 한다.
 export function wireInputLineMouse(host: HTMLElement): void {
   host.addEventListener('mousedown', () => { clearSel('mouse'); clearAppSel('mouse'); }, true);
+  wireComposerClick(host);
+}
+
+// ── 입력칸의 마우스 선택·클릭 (#5332 — 마우스를 안 쥐는 앱: codex) ─────────────────────────────────
+//  원준님 2026-11-04: «코덱스 위에서 드래그하고 cmd+c 나 이런 모든 기능들 클로드만큼». codex 는 마우스 보고를 안 켠다(appMouse=false) —
+//  끌기는 xterm 이 스스로 칠하는 **웹 선택**이고 앱은 그 범위를 모른다. ⌘C 는 됐지만 ⌘X·⌫·덮어치기·⌘V 갈아 붙이기는 앱 쪽에선
+//  아무 범위도 없어서 ⌫ 는 캐럿 앞 한 글자만 지웠다. 그래서 그 선택이 **입력칸 안에만** 걸쳐 있으면 키보드 선택(selAnchor)으로
+//  넘겨받는다 — 앱 캐럿을 가까운 끝으로 걸어 가고(walkCursor — 하한씩 보내고 다시 재므로 넘치지 않는다) 반대 끝을 앵커로 세운 뒤,
+//  키보드 선택과 같은 지우기(deleteSel)를 쓴다. 입력칸 밖에 걸친 선택(지난 대화)은 종전 그대로 복사만 된다.
+//  클릭(끌지 않음)은 그 글자 앞으로 캐럿을 걸어 옮긴다 — 클로드 전체화면은 앱이 스스로 하는 일이다(#4406 머리말).
+//  ⚠ 마우스를 쥐는 앱(appMouse)에선 아무것도 안 한다 — 그 앱이 누름·끌기를 받는다.
+/** 넓은 글자(한글)의 뒤 칸을 가리키면 앞(dir<0)·뒤(dir>0) 칸으로 옮긴다. */
+function cellFix(p: Pos, dir: -1 | 1): Pos { const c = cellAt(p.y, p.x); return c && c.w === 0 ? { x: p.x + dir, y: p.y } : p; }
+/** xterm 선택이 입력칸 글자 안에만 걸쳐 있으면 그 범위(읽는 순서). 아니면 null. */
+function xtermSelInInput(): { s: Pos; e: Pos } | null {
+  if (TERM_UI.appMouse) return null;
+  try {
+    if (!term.hasSelection()) return null;
+    const p = term.getSelectionPosition();
+    if (!p) return null;
+    const b = inputBounds();
+    if (!b || p.start.y < b.start.y || p.end.y > b.end.y) return null;
+    const s0 = cellFix({ x: Math.max(p.start.x, rowTextStart(p.start.y)), y: p.start.y }, -1);
+    const e0 = cellFix({ x: Math.min(p.end.x, Math.max(rowTextStart(p.end.y), rowEnd(p.end.y))), y: p.end.y }, 1);
+    return cmpPos(s0, e0) < 0 ? { s: s0, e: e0 } : null;
+  } catch (_) { return null; }
+}
+/** 웹 선택을 키보드 선택으로 넘겨받는다 — 됐으면 true(그때 selRange() 가 그 범위다). */
+async function adoptXtermSel(r: { s: Pos; e: Pos }): Promise<boolean> {
+  const c = cursorPos();
+  if (!c) return false;
+  const dist = (q: Pos): number => (cmpPos(c, q) < 0 ? charsLowerBound(c, q) : charsLowerBound(q, c));
+  const [goal, anchor] = dist(r.s) <= dist(r.e) ? [r.s, r.e] : [r.e, r.s];
+  try { term.clearSelection(); } catch (_) { /* noop */ }
+  clearSel('adopt');
+  selBusy = { y: r.s.y, x0: r.s.x, y1: r.e.y, x1: r.e.x, curAtEnd: goal === r.e };   // 걷는 동안 그 범위를 칠해 두고 키를 받지 않는다
+  drawSel();
+  let net: number | null = null;
+  try { net = await walkCursor(goal); } finally { selBusy = null; }
+  if (net === null) { removeSelEls(); toast('고른 자리를 찾지 못해 그대로 두었어요', true); return false; }
+  selAnchor = { x: anchor.x, y: anchor.y, snap: snapRows(anchor), base: curBase() };
+  dlog('sel-adopt', 'rows=' + (r.e.y - r.s.y + 1) + ' walk=' + net);
+  drawSel();
+  return true;
+}
+/**
+ * 입력칸 웹 선택 위의 키 — 맡았으면 true. ⌫·⌦ = 지우기 · ⌘X(윈도 Ctrl+X) = 복사하고 지우기 · 글자 = 지우고 그 글자.
+ *  조합(IME) 시작 키는 삼킬 수 없어(#1300) 웹 선택만 거두고 흘린다 — 키보드 여러 행 선택과 같은 물러섬이다.
+ */
+function handleMouseSelKey(e: any): boolean {
+  if (TERM_UI.appMouse || !term.hasSelection() || selRange() || inputSelectArmed) return false;
+  const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+  const cut = mod && !e.altKey && (e.key || '').toLowerCase() === 'x';
+  const del = !e.ctrlKey && !e.metaKey && (e.key === 'Backspace' || e.key === 'Delete');
+  const typing = !e.ctrlKey && !e.metaKey && !e.altKey && Array.from(e.key || '').length === 1;
+  if (!cut && !del && !typing && e.keyCode !== 229) return false;
+  const r = xtermSelInInput();
+  if (!r) return false;
+  if (e.keyCode === 229 || e.isComposing) { try { term.clearSelection(); } catch (_) { /* noop */ } return false; }
+  e.preventDefault();
+  if (cut) { try { copyText(term.getSelection(), false, true); } catch (_) { /* noop */ } }   // 복사는 제스처 안(동기)에서
+  const ch = typing ? e.key : '';
+  void adoptXtermSel(r).then((ok) => {
+    if (ok) deleteSel(ch || undefined);
+    else if (ch) sendInput(ch);                       // 넘겨받기에 실패해도 친 글자는 잃지 않는다
+  });
+  return true;
+}
+/** 붙여넣기가 입력칸 웹 선택을 갈아치운다(편집기 관례) — 맡았으면 true. */
+function pasteOverMouseSel(t: string): boolean {
+  const r = xtermSelInInput();
+  if (!r) return false;
+  const bytes = pasteBytes(t);
+  if (!bytes) return false;
+  void adoptXtermSel(r).then((ok) => { if (ok) deleteSel(bytes); else sendInput(bytes); });
+  return true;
+}
+/** 입력칸 글자를 누르면(끌지 않고) 그 글자 앞으로 캐럿을 옮긴다. 두 번 누르기(단어 고르기)와 섞이지 않게 잠깐 기다렸다 간다. */
+function wireComposerClick(host: HTMLElement): void {
+  let down: { x: number; y: number; at: number } | null = null;
+  let timer: any = null;
+  host.addEventListener('mousedown', (e: MouseEvent) => {
+    if (timer) { clearTimeout(timer); timer = null; }   // 두 번째 누름 — 단어 고르기다(캐럿을 옮기지 않는다)
+    down = e.button === 0 && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && e.detail === 1 ? { x: e.clientX, y: e.clientY, at: Date.now() } : null;
+  }, true);
+  host.addEventListener('mouseup', (e: MouseEvent) => {
+    const d = down; down = null;
+    if (!d || TERM_UI.appMouse || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3 || Date.now() - d.at > 600) return;
+    const target = composerCellAt(e.clientX, e.clientY);
+    if (!target) return;
+    timer = setTimeout(() => {
+      timer = null;
+      try { if (term.hasSelection()) return; } catch (_) { /* noop */ }
+      void caretToCell(target);
+    }, 260);
+  }, true);
+}
+/** 화면 좌표 → 입력칸 글자 자리(글자 끝 너머는 그 행 끝으로). 입력칸 밖이면 null. */
+function composerCellAt(cx: number, cy: number): Pos | null {
+  try {
+    const m = term.modes && term.modes.mouseTrackingMode;
+    if (m && m !== 'none') return null;                 // 앱이 마우스를 받는 화면
+    const scr = term.element && term.element.querySelector('.xterm-screen');
+    if (!scr) return null;
+    const rect = scr.getBoundingClientRect();
+    const col = Math.floor((cx - rect.left) / (rect.width / term.cols));
+    const row = Math.floor((cy - rect.top) / (rect.height / term.rows));
+    if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
+    const y = term.buffer.active.viewportY + row;
+    const b = inputBounds();
+    if (!b || y < b.start.y || y > b.end.y) return null;
+    const x = Math.min(Math.max(col, rowTextStart(y)), Math.max(rowTextStart(y), rowEnd(y)));
+    return cellFix({ x, y }, -1);
+  } catch (_) { return null; }
+}
+async function caretToCell(p: Pos): Promise<void> {
+  const c = cursorPos();
+  if (!c || !cmpPos(c, p) || selBusy) return;
+  clearSel('click');
+  selBusy = { y: c.y, x0: c.x, y1: c.y, x1: c.x, curAtEnd: true };   // 걷는 동안 키를 받지 않는다(빈 선택 — 칠하지 않는다)
+  try { await walkCursor(p); } finally { selBusy = null; removeSelEls(); }
+  dlog('caret-click', 'x=' + p.x + ' y=' + p.y);
 }
 
 // ── Claude Code 입력칸 선택 (#4406 후속) ────────────────────────────────────────────
@@ -2379,9 +2855,11 @@ function drawAppSel(): void {
     d.style.height = ch + 'px';
   });
 }
+let pendingEnter: { timer: any } | null = null;   // 폰 보내기가 화면 확인을 기다리며 미뤄 둔 Enter(enterAfterEcho)
 /** 모든 PTY 입력의 한 문 — op 가 도는 동안은 줄 세운다(⌫ 보다 먼저 친 글자가 나가면 엉뚱한 자리에 들어간다). */
 function emitInput(d: string): void {
   lastInputAt = Date.now();
+  if (pendingEnter) fireEnter('before next input');   // 폰 보내기가 Enter 를 미뤄 둔 사이의 입력 — Enter 가 먼저다(#4990)
   if (opBusy) { opQueue.push(d); return; }
   rawInput(d);
 }
@@ -2565,8 +3043,36 @@ export function wireInputSelection(host: HTMLElement): void {
   try { term.onScroll(drawAppSel); } catch (_) { /* noop */ }
   wireInputLineMouse(host);
 }
+//  #5332 — 걷는 동안(selBusy) 친 글자는 버리지 않고 줄 세웠다가 걷기·지우기가 끝난 뒤 순서대로 보낸다. 종전엔 삼켜서 버렸다 —
+//   고른 위에 «XY» 를 빨리 치면 Y 가 사라졌다(실측: «alpha beta gamma» 의 beta 위에 XY → «alpha X gamma»). 걷는 중간에 보내면
+//   중간 자리에 박히므로 끝날 때까지 기다린다(지우기의 뒤따를 바이트는 같은 순간에 동기로 나가므로 그 뒤에 선다).
+//  보통 글자와 ⌫ 만 줄 세운다 — 조합(IME)은 삼킬 수 없고(#1300), 단축키는 걷기가 끝난 화면에서 다시 누르는 게 맞다.
+const busyKeys: string[] = [];
+let busyFlushArmed = false;
+function queueBusyKey(e: any): void {
+  if (e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) return;
+  const k = e.key === 'Backspace' ? SEQ.back : (!e.altKey && Array.from(e.key || '').length === 1 ? e.key : '');
+  if (!k) return;
+  busyKeys.push(k);
+  if (busyFlushArmed) return;
+  busyFlushArmed = true;
+  const tick = (): void => {
+    if (selBusy) { setTimeout(tick, 16); return; }
+    busyFlushArmed = false;
+    const d = busyKeys.splice(0).join('');
+    if (d) { dlog('sel-queue', 'flush n=' + d.length); sendInput(d); }
+  };
+  setTimeout(tick, 16);
+}
 /** 사람이 붙여넣을 때 선택이 서 있으면 먼저 지운다(편집기 관례 — 붙여넣기는 선택을 갈아치운다). */
 function pasteReplacingSel(t: string): void {
+  //  #5332 — 키보드 선택(⇧방향키·⌘A)과 입력칸의 마우스 선택(codex)도 갈아치운다. 종전엔 선택을 둔 채 캐럿 자리에 덧붙었다.
+  //   지우기는 deleteSel 의 «뒤따를 바이트» 로 붙여넣기를 싣는다 — 여러 행 지우기는 비동기라 순서가 그래야 지켜진다.
+  if (t && !opBusy && !asel && !appDragSelect) {
+    const r = selRange();
+    if (r && !selBusy) { const bytes = pasteBytes(t); if (bytes && deleteSel(bytes)) return; }
+    if (pasteOverMouseSel(t)) return;
+  }
   if (t && !opBusy && (asel || appDragSelect)) {
     const g = aselGeom();
     const cur = g && asel ? aselNow(g) : null;
@@ -2620,7 +3126,8 @@ function handleLineEditKey(e: any): boolean {
   if (handleAppSelKey(e)) return true;
   const p = prefs();
   // 여러 행 선택을 지우려고 앱 커서를 걷는 동안(walkDeleteSel)엔 키를 받지 않는다 — 걷는 중 친 글자는 중간 자리에 박힌다.
-  if (selBusy) { e.preventDefault(); return true; }
+  if (selBusy) { e.preventDefault(); queueBusyKey(e); return true; }
+  if (handleMouseSelKey(e)) return true;   // #5332 — 입력칸의 마우스 선택(codex)
   const act = decideKey(e, { mac: IS_MAC, hasSel: !!selRange() || inputSelectArmed, select: p.lineSelect !== false, inputActive: isTerminalInputFocused() });
   if (act.k === 'pass') return false;
   if (act.k === 'clear') { clearSel('key:' + (e.key || '?')); return false; }
@@ -2645,7 +3152,9 @@ function handleLineEditKey(e: any): boolean {
   if (act.k === 'redo') { doRedo(); return true; }
   if (act.k === 'copy') { copySel(); return true; }
   if (act.k === 'cut') { copySel(); deleteSel(); return true; }
-  if (act.k === 'selectInput') { selectCurrentInput(); return true; }
+  if (act.k === 'selectInput') { selectWholeInput(); return true; }
+  if (act.k === 'extendInput') { void extendSelToInput(act.dir); return true; }
+  if (act.k === 'caretInput') { void caretToInput(act.dir); return true; }
   if (act.k === 'selectAll') { selectWholeTerminal(); return true; }
   if (act.k === 'del') { deleteSel(); return true; }
   if (act.k === 'send') {
@@ -2671,6 +3180,13 @@ export function setupClipboard() {
     //  단독 탭(EMBED 아님)에서는 넘길 셸이 없다 — 그때는 가로채지 않고 그대로 흘려보낸다(공연히 키를 삼키지 않는다).
     //  #4530 — 판정은 글자가 아니라 **자판 위치까지** 본다. 한글 입력기가 켜져 있으면 ⌘K 의 e.key 가 'ㅏ' 로 오고,
     //   맥 Option+K 는 '˚' 로 온다 — 종전 `e.key === 'k'` 판정으로는 둘 다 안 넘어갔다(isTerminalOmniChord).
+    //  #5835 — 사람이 Esc 를 눌렀다는 사실을 세션 화면(부모)에 알린다. 키는 그대로 pane 으로 간다(삼키지 않는다).
+    //   대화창에서 보낸 말이 아직 배달 중이면 화면이 그 말을 거둔다(session-chat cancelUndelivered) — 안 그러면 서버의 제출 지킴이가
+    //   Esc 로 입력칸에 되돌아온 글에 Enter 를 다시 눌러, 끊은 말이 또 들어간다(상민님 2026-11-30: «esc 를 3~4번 눌러야 멈춰»).
+    //   한글 조합 중의 Esc(조합 취소)·수정자와 함께 누른 Esc 는 알리지 않는다. 단독 탭엔 알릴 화면이 없다.
+    if (EMBED && e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.repeat) {
+      try { window.parent.postMessage({ type: 'lively-term-esc', id: SESSION_ID }, location.origin); } catch (_) { /* 부모가 없다 */ }
+    }
     if (EMBED && isTerminalOmniChord(e)) {
       // #633 과 같은 이유로 preventDefault 필수 — return false 는 xterm 자체 처리만 막고 브라우저 기본동작은 안 막는다.
       e.preventDefault();
@@ -2748,9 +3264,13 @@ export function setupClipboard() {
       // Windows의 Ctrl+C는 선택이 없으면 본래의 중단 키다. 단, 앱이 관리하는 마우스 선택을 방금 관측했을
       // 때만 macOS의 Cmd+C와 같은 복사 브리지로 소비한다. 이 조건이 없으면 Ctrl+C를 복사로 오인해 앱을
       // 취소·종료시키거나, 반대로 선택 없는 중단을 막게 된다.
-      const windowsObservedCopy = !IS_MAC && e.ctrlKey && !e.metaKey && mouseOn && appDragSelect;
+      //  #5332 — 다리는 «그 앱의 ^C 가 복사다» 라고 하네스가 답했을 때만(TERM_UI.copyBridge). codex 의 ^C 는 입력칸을 지우거나
+      //   (비었으면) codex 를 끈다 — 마우스 보고가 켜진 codex 화면(전체화면으로 뜬 옛 세션)에서도 ⌘C 가 \x03 이 되면 안 된다.
+      const bridge = mouseOn && TERM_UI.copyBridge;
+      const windowsObservedCopy = !IS_MAC && e.ctrlKey && !e.metaKey && bridge && appDragSelect;
+      if (macCopy && mouseOn && !bridge) { dlog('cmdc-skip', 'no-bridge'); copyHintToast(); return false; }
       if (macCopy || windowsObservedCopy) {
-        if (mouseOn) {
+        if (bridge) {
           // ⚠ 관측은 '1회용'이다(#1117 후속, 사파리 실기기 사고): 앱(CC)은 복사 후·출력 후 선택을 스스로 잃는데
           //  우리는 그걸 볼 수 없다. 관측을 소비하지 않으면 Cmd+C 연타의 2번째부터가 선택 없는 ^C(= 취소,
           //  두 번이면 CC 종료)로 들어간다. 그래서 브리지 1회마다 소비하고, 다시 복사하려면 다시 드래그해야 한다.
@@ -2762,7 +3282,7 @@ export function setupClipboard() {
       }
       // Ctrl+C 를 마우스모드 앱에 그대로 흘리는 경로(아래 return true) — 드래그 선택이 관측돼 있으면 '복사 의도'로
       //  보고 사파리용 클립보드 promise 를 미리 커밋해 둔다(앱의 OSC52 가 곧 도착). 흐름은 바꾸지 않는다.
-      if (e.ctrlKey && !e.metaKey && mouseOn && appDragSelect) armClipboardPromise();
+      if (e.ctrlKey && !e.metaKey && bridge && appDragSelect) armClipboardPromise();
       return true;
     }
     if (k === 'v') {
@@ -3090,23 +3610,75 @@ function arrowSeq(letter) {
 //   첫 누름이 «확정»으로만 쓰여(isComposing) 두 번 눌러야 보내졌다. 끝 글자가 이미 확정이면 한 번에 가서, 같은 손짓이 때마다
 //   달랐다(원준: «어떨 땐 바로 입력까지 되고 어떨 땐 … 보내기까지 눌러야 했고»). 이제 자판의 리턴은 **줄바꿈**이다(카카오톡 기본값).
 //  ② 쓰던 글은 탭 저장소에 둔다 — 화면 복구·재연결로 이 페이지가 다시 뜨면 글 상자가 비어 «내용이 날아갔다».
-//  ③ 선택지 숫자는 **AI 가 번호로 물을 때만** 글쇠 줄 자리에 뜬다(평소엔 자리만 먹는다).
+//  ③ 선택지 숫자는 **AI 가 번호로 물을 때만** 글쇠 줄 맨 앞에 붙는다(평소엔 자리만 먹는다). 글쇠는 그대로 남는다 —
+//   종전엔 번호가 글쇠 줄을 **갈아 끼워** Esc 가 사라졌는데, /permissions 처럼 «❯ 1.» 목록이지만 번호가 안 먹는 화면에선
+//   번호도 안 먹고 Esc 도 없어 빠져나올 길이 없었다(상민 2026-10-25, #4990).
 //  ④ ⇧Tab 은 «모드» 단추다 — 지금 모드 이름을 화면 아래 상태 줄에서 읽어 단추에 적는다.
 let mdockComposing = false;
-let msendEl = null, mkeysEl = null, mpicksEl = null, mmodeT = null;
+let msendEl = null, mkeysEl = null, mpicksEl = null, mmodeT = null, mmodeKey: HTMLElement | null = null;
 const MDRAFT_KEY = 'lively:mdraft:' + SESSION_ID;
 function saveDraft() {
   try { const v = mcompEl ? String(mcompEl.value || '') : ''; if (v) sessionStorage.setItem(MDRAFT_KEY, v); else sessionStorage.removeItem(MDRAFT_KEY); } catch (_) { /* 저장소가 막혀 있으면 보관만 못 한다 */ }
 }
 function paintSend() { if (msendEl && mcompEl) msendEl.classList.toggle('on', !!String(mcompEl.value || '').trim()); }
+//  ⑤ 긴 한 줄 글의 Enter 는 **화면에 그 글이 뜬 뒤에** 보낸다(#4990, 상민 2026-10-25 «어쩔 때는 바로 가고 어쩔 때는 엔터를 눌러야»).
+//   글과 Enter 를 연달아 보내면 앱이 둘을 한 번에 읽는다. Claude Code 는 한 번에 읽은 입력이 64자 이상이면 그 안의 CR 을
+//   키로 떼지 않고 줄바꿈 글자로 넣고, 다음 Enter 는 그 «보이지 않는 글자»를 지우는 데 쓴다(#4818 — 2.1.310 에서 다시 잼:
+//   59자는 한 번에 제출 · 64자부터 입력칸에 남고 Enter 두 번 더). 그래서 글 길이에 따라 «어쩔 때는» 이 갈렸다.
+//   글 꼬리가 화면에 **새로** 보이면 앱이 글을 이미 읽은 것이라 뒤따르는 Enter 는 혼자 읽혀 제출이 된다(앱이 1.2초 멈춘 판도 실측 통과).
+//   짧은 글은 종전대로 곧바로 Enter — 한 덩어리여도 제출되고, 기다리면 왕복 한 번만큼 늦을 뿐이다.
+//   끝내 못 보면(입력을 그리지 않는 화면) ECHO_WAIT_MS 뒤 그냥 보낸다(= 종전 동작). 기다리는 동안 다른 입력이 오면 Enter 를
+//   먼저 보낸다(emitInput) — 누른 순서가 «글 · Enter · 그 입력» 그대로다.
+//   여러 줄 글은 붙여넣기 표지로 감싸 보내므로 한 덩어리로 읽혀도 첫 Enter 에 제출된다(#4818 실측) — 종전대로 곧바로 Enter.
+export const ECHO_WAIT_MIN = 40;   // 이 길이(UTF-16) 이상만 기다린다 — 64자 경계보다 낮게: 앞서 못 읽힌 입력이 같은 덩어리에 섞일 여유
+let ECHO_WAIT_MS = 3000;
+const ECHO_POLL_MS = 40;
+const ECHO_PROBE = 16;             // 화면에서 찾을 글 꼬리(공백 뺀 글자 수)
+const PASTED_MARK = '[Pastedtext#';   // 800자 넘게 한 번에 읽히면 Claude Code 가 입력칸을 이 표시로 접는다(공백 뺀 꼴)
+const PASTED_MARK_CODEX = '[PastedContent';   // #5332 — codex 는 1000자 넘으면 «[Pasted Content N chars]» (공백 뺀 꼴)
+const pastedMarks = (s: string): number => countOf(s, PASTED_MARK) + countOf(s, PASTED_MARK_CODEX);
+const squashWs = (s) => String(s || '').replace(/\s+/g, '');
+const countOf = (hay, needle) => { let n = 0; if (!needle) return 0; for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) n++; return n; };
+function screenSquashed() { return squashWs(screenTail((term && term.rows) || 24).join('')); }
+function fireEnter(why) {
+  const p = pendingEnter; if (!p) return;
+  pendingEnter = null; clearTimeout(p.timer);
+  dlog('mdock', 'enter ' + why);
+  sendInput('\r');
+}
+function enterAfterEcho(text) {
+  const probe = squashWs(text).slice(-ECHO_PROBE);
+  const s0 = screenSquashed();
+  const tail0 = countOf(s0, probe), mark0 = pastedMarks(s0);
+  const started = Date.now();
+  const p = { timer: null };
+  pendingEnter = p;
+  const check = () => {
+    if (pendingEnter !== p) return;
+    const s = screenSquashed();
+    if (countOf(s, probe) > tail0 || (TERM_UI.pastePlaceholder && pastedMarks(s) > mark0)) fireEnter('after echo ' + (Date.now() - started) + 'ms');
+    else if (Date.now() - started >= ECHO_WAIT_MS) fireEnter('by timeout');
+    else p.timer = setTimeout(check, ECHO_POLL_MS);
+  };
+  p.timer = setTimeout(check, ECHO_POLL_MS);
+}
 function mobileSend() {
   if (!mcompEl) return;
   const t = String(mcompEl.value || '');
   if (!t.trim()) { try { mcompEl.focus(); } catch (_) { /* noop */ } return; }   // 빈 글은 안 보낸다 — 빈 Enter 는 글쇠 줄의 ⏎
   userTyped = true;
   // 여러 줄은 bracketed paste 로 감싸 앱이 '한 덩어리'로 받게(줄바꿈이 Enter 로 오해되지 않게), 한 줄은 그대로.
-  if (/\n/.test(t)) pasteText(t); else sendInput(sanitizePasteText(t));
-  sendInput('\r');
+  if (/\n/.test(t)) { pasteText(t); sendInput('\r'); }
+  else {
+    const line = sanitizePasteText(t);
+    //  #5332 — codex(붙여넣기 뭉치): 글과 CR 이 한 번에 읽히면 CR 이 제출이 아니라 **줄바꿈**이 된다(실측). 괄호 표지로 감싼 글 뒤의
+    //   CR 은 곧바로 제출된다(0.157.1·0.166.0 실측) — 화면 확인을 기다릴 필요도 없다.
+    if (TERM_UI.pasteBurst) { sendInput('\x1b[200~' + line + '\x1b[201~'); sendInput('\r'); }
+    else {
+      sendInput(line);
+      if (line.length >= ECHO_WAIT_MIN) enterAfterEcho(line); else sendInput('\r');
+    }
+  }
   mcompEl.value = ''; mobileGrow(); saveDraft(); paintSend();
   //  조합 중이던 글자가 비운 뒤에 되살아나지 않게 IME 를 끊는다(같은 손짓 안이라 자판은 그대로 남는다).
   if (mdockComposing) { try { mcompEl.blur(); mcompEl.focus(); } catch (_) { /* noop */ } mdockComposing = false; }
@@ -3166,7 +3738,7 @@ function screenTail(n) {
 let scanTimer = null, pickN = -1, mTouchBtn = null;
 function scanScreen() {
   scanTimer = null;
-  if (!mdockEl || mdockEl.hidden) return;
+  if (!mdockEl || mdockEl.hidden) { if (foldRows) setFold(0); return; }   // 글 상자를 껐으면 입력칸도 다시 보인다(#5820)
   const tail = screenTail(18);
   const n = detectChoiceCount(tail);
   if (n !== pickN && mpicksEl && mkeysEl && mTouchBtn) {
@@ -3176,10 +3748,95 @@ function scanScreen() {
       const b = mTouchBtn(String(i), i + '번 고르기', () => { userTyped = true; sendInput(TERM_UI.choiceNeedsEnter ? i + '\r' : String(i)); });
       b.classList.add('mpick'); btns.push(b);
     }
-    mpicksEl.replaceChildren(el('span', { class: 'mpicks-t', text: '번호로 고르기' }), ...btns);
-    mpicksEl.hidden = n === 0; mkeysEl.hidden = n > 0;
+    mpicksEl.replaceChildren(...btns);
+    mpicksEl.hidden = n === 0;
+    //  줄을 옆으로 밀어 둔 채였으면 번호가 화면 밖 맨 앞에 붙는다 — 번호가 새로 서면 줄을 처음으로 되돌린다.
+    if (n > 0) mkeysEl.scrollLeft = 0;
   }
-  if (mmodeT) { const nm = modeName(detectMode(screenTail(8))) || '고르기'; if (mmodeT.textContent !== nm) mmodeT.textContent = nm; }
+  if (mmodeT && TERM_UI.permModes) { const nm = modeName(detectMode(screenTail(8))) || '고르기'; if (mmodeT.textContent !== nm) mmodeT.textContent = nm; }
+  foldScan();
+}
+// ── 입력칸 접기(#5820) — 판정과 켜고 끄기 ─────────────────────────────────────────────────────
+//  접는다: 화면 맨 아래에 빈 Claude Code 입력칸이 있고(input-fold.ts findInputBox) · 고를 번호가 없고 · 맨 아래를 보고 있을 때.
+//  편다: 그 칸이 사라졌거나(권한 묻기 · 선택지가 그 자리를 쓴다) · 칸에 글이 들어갔을 때. 판은 크기를 바꾸므로 바꾼 뒤 0.7초는
+//   다시 판정하지 않는다(앱이 새 크기로 다시 그리는 동안의 중간 화면을 보고 접었다 폈다 출렁이지 않게).
+function foldScan(): void {
+  if (!term) return;
+  const b = term.buffer.active;
+  const atBottom = b.viewportY === b.baseY;
+  const lines = screenTail(term.rows);
+  //  비치는 카드(glassOn)는 바탕이 비어 다시 그린 상태 줄 밑으로 가로줄이 비친다 — 접지 않는다(카드는 넓은 화면의 사이드바라 접을 까닭도 없다).
+  const box = pickN > 0 || glassOn ? null : findInputBox(lines);
+  if (Date.now() < foldLockUntil) { scheduleScanLater(); paintFoldStatus(box, atBottom); return; }
+  const want = box ? box.bottom - box.top + 1 : 0;
+  if (box && want !== foldRows) { setFold(want); return; }
+  if (!box && foldRows) { setFold(0); return; }
+  paintFoldStatus(box, atBottom);
+}
+/** 시험 전용(#5820) — 글 상자(#mdock) 없이 판정 한 번 · 지금 접힌 줄 수 · 잠금 풀기. 브라우저 실행 경로는 scanScreen 이 부른다. */
+export function __foldForTest(): { scan: () => void; rows: () => number; unlock: () => void } {
+  return { scan: foldScan, rows: () => foldRows, unlock: () => { foldLockUntil = 0; } };
+}
+let foldLaterTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleScanLater(): void {
+  if (foldLaterTimer) return;
+  foldLaterTimer = setTimeout(() => { foldLaterTimer = null; scheduleScan(); }, Math.max(60, foldLockUntil - Date.now() + 20));
+}
+function setFold(n: number): void {
+  if (n === foldRows) return;
+  foldRows = n;
+  foldLockUntil = Date.now() + 700;
+  const host = document.getElementById('term-host');
+  if (host) host.classList.toggle('term-fold', n > 0);   // 넘치는 줄(밀려난 입력칸 · 상태 줄)을 칸 밖에서 자른다 — terminal.html
+  dlog('fold', String(n));
+  if (!n) paintFoldStatus(null, false);
+  applyFit();
+  scheduleScanLater();
+}
+/** 상태 줄을 맨 아래에 다시 그린다 — 접힌 동안 · 맨 아래를 보고 있을 때만. 칸마다 글자 폭(cellW)에 맞춰 줄을 맞춘다. */
+function paintFoldStatus(box: { bottom: number; below: number } | null, atBottom: boolean): void {
+  const host = document.getElementById('term-host');
+  const show = !!(host && box && foldRows && atBottom && box.below > 0);
+  if (!show) { if (foldStatusEl) foldStatusEl.hidden = true; return; }
+  const scr = term.element && term.element.querySelector('.xterm-screen') as HTMLElement | null;
+  if (!scr || !term.rows || !term.cols) return;
+  const sr = scr.getBoundingClientRect(), hr = host!.getBoundingClientRect();
+  const cellH = sr.height / term.rows, cellW = sr.width / term.cols;
+  if (!(cellH > 0 && cellW > 0)) return;
+  if (!foldStatusEl) { foldStatusEl = el('div', { class: 'term-fold-status', 'aria-hidden': 'true' }); host!.append(foldStatusEl); }
+  const visible = term.rows - foldRows;                    // 칸 안에 보이는 줄 수
+  const S = Math.min(box!.below, visible);
+  const theme: any = term.options.theme || {};
+  const buf = term.buffer.active;
+  const first = buf.baseY + term.rows - S;                // 버퍼 절대 줄 — 상태 줄의 첫 줄
+  const rows: HTMLElement[] = [];
+  for (let y = 0; y < S; y++) {
+    const line = buf.getLine(first + y);
+    const spans: HTMLElement[] = [];
+    if (line) {
+      let run = '', runW = 0, runKey = '', runStyle = '';
+      const flush = (): void => { if (runW) spans.push(el('span', { style: runStyle + 'width:' + (runW * cellW) + 'px', text: run })); run = ''; runW = 0; };
+      for (let x = 0; x < term.cols; x++) {
+        const c = line.getCell(x);
+        if (!c) break;
+        const w = c.getWidth();
+        if (w === 0) continue;   // 넓은 글자의 뒤 칸
+        let fg: string | null = null;
+        if (c.isFgRGB()) fg = '#' + c.getFgColor().toString(16).padStart(6, '0');
+        else if (c.isFgPalette()) fg = paletteColor(c.getFgColor(), theme);
+        const style = (fg ? 'color:' + fg + ';' : '') + (c.isBold() ? 'font-weight:700;' : '') + (c.isDim() ? 'opacity:.6;' : '') + (c.isItalic() ? 'font-style:italic;' : '');
+        if (style !== runKey) { flush(); runKey = style; runStyle = style; }
+        run += c.getChars() || ' '; runW += w;
+      }
+      flush();
+    }
+    rows.push(el('div', { class: 'term-fold-row', style: 'height:' + cellH + 'px;line-height:' + cellH + 'px' }, ...spans));
+  }
+  foldStatusEl.replaceChildren(...rows);
+  foldStatusEl.style.cssText = 'left:' + (sr.left - hr.left) + 'px;top:' + (sr.top - hr.top + (visible - S) * cellH) + 'px;width:' + sr.width + 'px;'
+    + 'font-family:' + JSON.stringify(String(term.options.fontFamily || 'monospace')).slice(1, -1) + ';font-size:' + term.options.fontSize + 'px;'
+    + 'color:' + (theme.foreground || 'inherit') + ';background:' + (theme.background || 'var(--term-bg)');
+  foldStatusEl.hidden = false;
 }
 function scheduleScan() { if (!scanTimer) scanTimer = setTimeout(scanScreen, 150); }
 //  모드 고르기 — 목록에서 고르면 그 방식이 될 때까지 Shift+Tab 을 보내며 **매번 화면으로 확인**한다.
@@ -3211,6 +3868,7 @@ export async function switchModeTo(target, deps?) {
   } finally { modeSwitching = false; }
 }
 function openModeSheet() {
+  if (!TERM_UI.permModes) { toast(TERM_UI.label + ' 에는 고를 일하는 방식이 없어요', true); return; }   // #5332 — 단추가 감춰지기 전 눌린 경우
   if (modeSwitching) { toast(MODE_BUSY_MSG); return; }
   const cur = detectMode(screenTail(8));
   const pick = async (k) => {
@@ -3280,16 +3938,17 @@ export function setupMobileDock(mainEl) {
   const modeKey = tbtn('', '일하는 방식 고르기', openModeSheet);
   mmodeT = el('b', { class: 'mkey-t', text: '고르기' });
   modeKey.replaceChildren(el('span', { class: 'mkey-l', text: '모드' }), mmodeT, mIcon('mkey-caret', IC_CARET)); modeKey.classList.add('mkey-mode');
+  mmodeKey = modeKey; paintTermUiDeps();   // #5332 — 권한 모드가 없는 하네스(codex)면 감춘다
   //  Tab 은 뺐다 — 글은 아래 글 상자에서 쓰므로 터미널 자동 완성(Tab)이 닿을 자리가 없다(원준 «왜 필요해?»).
   //  ^C(Ctrl+C)도 뺐다(원준 2026-09-26 «그냥 필요 없을 듯, 빼 버리자») — AI 를 멈추는 건 Esc 이고, 클로드 코드는 Ctrl+C 를 두 번 받으면 꺼진다.
-  mkeysEl = el('div', { class: 'mkeys' },
+  mpicksEl = el('div', { class: 'mpicks', hidden: '', role: 'group', 'aria-label': '번호로 고르기' });
+  mkeysEl = el('div', { class: 'mkeys' }, mpicksEl,
     key('Esc', '\x1b', 'Esc — AI 가 하던 일 멈추기'), key('⏎', '\r', 'Enter 만 보내기'),
     key('↑', () => arrowSeq('A')), key('↓', () => arrowSeq('B')),
     modeKey,
     key('←', () => arrowSeq('D')), key('→', () => arrowSeq('C')),
     tbtn('복사', '화면 글자 고르기·복사', openCopySheet),
     tbtn('붙여넣기', '클립보드 내용을 입력칸에', mobilePasteIn));
-  mpicksEl = el('div', { class: 'mpicks', hidden: '' });
   mcompEl = el('textarea', { class: 'mcomp', rows: '1', placeholder: '여기에 쓰고 보내기',
     autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter', 'aria-label': '터미널에 보낼 글' });
   msendEl = tbtn('', '보내기', mobileSend);
@@ -3326,11 +3985,12 @@ export function setupMobileDock(mainEl) {
   });
   //  쓰던 글 되살리기(②).
   try { const d = sessionStorage.getItem(MDRAFT_KEY); if (d) { mcompEl.value = d; } } catch (_) { /* noop */ }
-  mdockEl = el('div', { id: 'mdock' }, mkeysEl, mpicksEl, el('div', { class: 'mrow' }, attachBtn, fileIn, mcompEl, msendEl));
+  mdockEl = el('div', { id: 'mdock' }, mkeysEl, el('div', { class: 'mrow' }, attachBtn, fileIn, mcompEl, msendEl));
   mainEl.append(mdockEl);
   mobileGrow(); paintSend();
   try { term.onRender(scheduleScan); } catch (_) { /* noop */ }
   try { if (term.onWriteParsed) term.onWriteParsed(scheduleScan); } catch (_) { /* noop */ }
+  try { term.onScroll(scheduleScan); } catch (_) { /* noop */ }   // #5820 위로 굴리면 다시 그린 상태 줄을 걷는다(그 자리엔 지난 대화가 보인다)
   applyMobileDock();
 }
 function mobilePasteIn() {
@@ -3357,15 +4017,16 @@ function insertIntoComposer(text) {
   return true;
 }
 // 폰에서 고른 사진·파일을 하나씩 올린다(#4229). 끌어놓기와 같은 함수(dropFileToAgent)를 타므로 올라가는 자리(uploads/)·
-//  이름 규칙·경로 삽입이 데스크톱과 같다. 순서대로 — 동시에 올리면 겹치는 이름 판정(uniqueUploadName)이 서로를 못 본다.
+//  이름 규칙·경로 삽입·진행 칸(#5361)이 데스크톱과 같다. 순서대로 — 경로가 고른 순서로 글 상자에 들어간다.
 //  아주 큰 파일(폰이면 대개 동영상)은 한 번 묻는다 — 셀룰러로 몇 분이 걸리고 AI 가 읽지도 못한다.
+//  같은 파일 판정은 사람이 고른 원본(f)으로 한다 — HEIC 를 JPEG 로 바꾼 파일은 고를 때마다 새 파일이다.
 const ATTACH_ASK_BYTES = 50 * 1024 * 1024;
 export async function attachFilesToAgent(files) {
   for (const f of [...(files || [])]) {
     if (!f) continue;
     if (f.size > ATTACH_ASK_BYTES && typeof confirm === 'function'
       && !confirm((f.name || '파일') + ' 은 ' + Math.round(f.size / 1048576) + 'MB 예요. 올릴까요? (AI 는 사진·문서만 읽어요)')) continue;
-    await dropFileToAgent(await prepareAttachment(f));
+    await dropFileToAgent(await prepareAttachment(f), f);
   }
 }
 // iOS 사진 보관함은 보통 JPEG 로 바꿔 주지만, 파일 앱에서 고르면 HEIC 가 그대로 온다 — AI 는 HEIC 를 못 읽는다.
@@ -3510,13 +4171,17 @@ async function downloadFile(p, name) {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   } catch (e) { toast('다운로드 실패: ' + e.message, true); }
 }
-async function uploadFile(file, dir) {
-  const rel = (dir ? dir + '/' : '') + file.name;
-  const res = await fetchAuth(sUrl('/file?path=' + encodeURIComponent(rel)), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
-  if (!res.ok) { const d = await res.json().catch(() => null); throw new Error((d && d.error) || ('' + res.status)); }
-}
+// 파일 탐색기의 [업로드]·끌어놓기 — 지금 보는 폴더로 원래 이름 그대로 올린다(같은 이름의 파일은 덮어쓴다 — 종전 그대로).
+//  진행은 터미널 끌어놓기와 같은 칸이 보여 준다(#5361 — 종전엔 다 올라간 뒤에야 «업로드: 이름» 알림 하나뿐이었다).
+//  예약(reserve)에 서버 목록을 넘기지 않는 이유: 덮어쓰기가 이 입구의 약속이다. 함께 올라가는 같은 이름만 피한다.
 async function uploadMany(files, dir) {
-  for (const f of files) { try { await uploadFile(f, dir); toast('업로드: ' + f.name); } catch (e) { toast('업로드 실패: ' + f.name + ' — ' + e.message, true); } }
+  const jobs: Array<[UpJob, any]> = [];
+  for (const f of files) { if (!f) continue; const job = queueUpload(f, dir, f.name); if (job) jobs.push([job, f]); }
+  for (const [job, f] of jobs) {
+    if (job.state !== 'wait') continue;
+    upBook.reserve(job, []);
+    if (await sendUpload(job, f, (dir ? dir + '/' : '') + job.name)) upDone(job, '');
+  }
   loadDir(curDir);
 }
 function startUpload() {
@@ -3582,7 +4247,7 @@ export function setupTermDrop() {
     const files = [...((e.dataTransfer && e.dataTransfer.files) || [])];
     if (!files.length) return;
     e.preventDefault(); off();
-    for (const f of files) await dropFileToAgent(f);
+    await dropFilesToAgent(files);
   });
 }
 
@@ -3732,7 +4397,8 @@ function openHelpMobile() {
       line('글 상자 왼쪽 + 단추를 누르면 사진 보관함, 사진 찍기, 파일 선택이 뜹니다. 고른 파일이 올라가고 그 위치가 글 상자에 들어가요. 무엇을 할지 덧붙여 보내세요.'),
       line('사진 앱에서 복사한 사진은 글 상자에 붙여넣어도 됩니다.')),
     sec(ai + '가 번호로 물을 때',
-      line('번호를 고르는 질문이 뜨면 글쇠 줄이 번호 단추로 바뀝니다. 번호를 누르면 바로 골라져요.')),
+      line('번호를 고르는 질문이 뜨면 글쇠 줄 맨 앞에 번호 단추가 붙습니다. 번호를 누르면 바로 골라져요.'),
+      line('번호를 눌러도 반응이 없는 목록(설정 화면 등)은 ↑ ↓ 로 옮기고 ⏎ 로 고르거나, Esc 로 나오세요.')),
     sec('글쇠 줄',
       keyRow('Esc', ai + '가 하던 일 멈추기'),
       keyRow('⏎', '빈 Enter 보내기'),
@@ -3829,9 +4495,16 @@ function openHelp() {
       sec('복사',
         kb(['드래그 → ⌘/Ctrl C'], '드래그로 선택한 뒤 복사 — 자동 복사는 없어요(클립보드 안 덮임)'),
         kb(['더블클릭'], '단어 하나만 빠르게 — 세 번 누르면 그 줄 전체가 선택됩니다'),
-        kb(['Shift 드래그'], 'Claude 안에서 선택이 잘 안 될 때는 Shift 누른 채 드래그'),
-        kb(['Claude 복사'], 'Claude 가 복사한 내용은 내 컴퓨터 클립보드에도 자동으로 올라가요'),
-        kb(['⌘C (선택 없이)'], 'Claude 화면에서 선택 없이 ⌘C 를 눌러도 이제 Claude 가 종료되지 않아요')),
+        //  #5332 — 아래 셋은 마우스를 쥐는 앱(클로드 전체화면)의 사정이다. codex 는 마우스를 안 쥐어 끌기가 곧 웹 선택이고,
+        //   앱의 Ctrl+C 는 복사가 아니라 입력 지우기·종료다 — 그 화면에 «Claude» 문구를 띄우지 않는다.
+        ...(TERM_UI.appMouse ? [
+          kb(['Shift 드래그'], TERM_UI.label + ' 안에서 선택이 잘 안 될 때는 Shift 누른 채 드래그'),
+          kb([TERM_UI.label + ' 복사'], TERM_UI.label + ' 가 복사한 내용은 내 컴퓨터 클립보드에도 자동으로 올라가요'),
+          kb(['⌘C (선택 없이)'], TERM_UI.label + ' 화면에서 선택 없이 ⌘C 를 눌러도 ' + TERM_UI.label + ' 가 종료되지 않아요'),
+        ] : [
+          kb(['입력칸 끌기'], '입력 중인 글을 끌어 고르면 ⌘X 오려 두기 · ⌫ 지우기 · 그 위에 치기 · ⌘V 갈아 붙이기가 돼요'),
+          kb(['⌘A'], '입력 중인 글 전체 고르기 — 한 번 더 누르면 화면 전체'),
+        ])),
       // 파일 전달은 이 화면에서 가장 안 알려진 기능이라 별도 섹션으로 앞에 둔다(#1235 — 종전엔 '파일 탐색기' 한 줄이 전부였다).
       sec('파일·이미지 주기',
         tool('끌어다 놓기', '화면 아무 데나 놓으면 ' + uploadDestLabel() + '(uploads/)에 올라가고 그 경로가 입력창에 들어갑니다'),
@@ -3847,7 +4520,7 @@ function openHelp() {
         tool('파일 탐색기', '올린 파일 확인·다운로드 (여기에 놓으면 지금 열린 폴더로 업로드)'),
         tool('화면 복구', '화면이 깨지거나 스크롤이 안 될 때 재연결로 복구'),
         tool('환경 설정', '글꼴·크기·테마·커서·스크롤 속도')),
-      sec('클로드 코드',
+      sec(TERM_UI.label,
         kb(['Esc'], '에이전트가 하던 작업 멈추기'),
         kb(['/'], '쓸 수 있는 명령 목록'))));
   const back = el('div', { class: 'pop-back', onclick: (e) => { if (e.target === back) back.remove(); } }, pop);
@@ -4037,6 +4710,40 @@ function openMyPrompts() {
 
 // ── 부팅 ──
 function gate(msg) { document.getElementById('root').replaceChildren(el('div', { class: 'gate-msg', text: msg })); }
+
+// ── 첫 확인(/api/ui/me)이 늦거나 닿지 않을 때 (#5398) ──
+//  «연결 준비 중…» 은 이 확인의 답을 기다리는 동안만 뜬다. 종전엔 시간 상한이 없어서, 답이 안 오면 사람은 이유도 모른 채
+//   그 글자만 봤다(2026-11-02 상민님 신고). 가장 흔한 이유는 평문 http(HTTP/1.1) 주소의 **브라우저 연결 한도**다 — 크롬은
+//   같은 주소에 연결을 6개까지만 열고 그 주소의 모든 탭이 이 한도를 함께 쓴다(원인 지식 http1-6conn-limit-terminal-gate-stuck-5267).
+//  ⚠ 늦다고 요청을 끊지 않는다: 끊고 다시 보내면 대기열 맨 뒤로 간다. 붙든 채로 이유만 보여 주고, 답이 오면(다른 탭을 닫아
+//   자리가 나면) 그대로 이어서 화면을 세운다.
+export const ME_SLOW_MS = 8000;
+
+/** (판정) 첫 확인이 늦을 때 보여 줄 제목 · 설명. http 면 연결 한도를, 아니면 서버 응답을 말한다. */
+export function slowGateCopy(protocol: string): { title: string; body: string } {
+  if (String(protocol) === 'http:') {
+    return {
+      title: '연결을 기다리고 있어요',
+      body: '이 주소는 http 라서 브라우저가 같은 주소에 연결을 6개까지만 열어요. 라이블리 탭이 여러 개 열려 있으면 그 탭들이 연결을 모두 쓰고 있을 수 있어요. 쓰지 않는 라이블리 탭을 닫으면 저절로 이어져요.',
+    };
+  }
+  return { title: '서버 응답을 기다리고 있어요', body: '응답이 오면 저절로 이어져요. 계속 이 화면이면 다시 시도해 주세요.' };
+}
+
+function gateCard(icon: string, title: string, body: string) {
+  document.getElementById('root').replaceChildren(
+    el('div', { class: 'gate-card' },
+      el('div', { class: 'gate-icon', text: icon }),
+      el('h2', { class: 'gate-title', text: title }),
+      el('p', { class: 'gate-sub', text: body }),
+      el('button', { class: 'gate-retry', text: '다시 시도', onclick: () => location.reload() })));
+}
+function gateSlow() { const c = slowGateCopy(location.protocol); gateCard('⏳', c.title, c.body); }
+// 로그인 문제가 아니다 — 네트워크가 끊겼거나 서버가 오류로 답했다. 종전엔 이것도 «로그인이 필요해요» 로 보였다.
+function gateUnreachable(status?: number) {
+  gateCard('⚠️', '서버에 닿지 못했어요',
+    '네트워크나 서버 상태를 확인한 뒤 다시 시도해 주세요.' + (status ? ` (응답 ${status})` : ''));
+}
 
 // 미인증 진입 안내 — 메인 UI 로그인은 이메일+비밀번호(세션 쿠키)다. 이 탭은 그대로 두고, 새 탭에서 로그인한 뒤
 //  '다시 시도'를 누르면 같은 origin 세션 쿠키가 공유되어 곧바로 연결된다(세션 주소를 잃지 않게 새 탭으로 연다).
@@ -4256,8 +4963,18 @@ export async function boot() {
   // 인증은 '토큰 유무'가 아니라 서버에 물어 확인한다 — 세션 쿠키(웹 로그인)·bearer(에이전트) 모두 /api/ui/me 가 수용.
   //  메인 UI 가 이메일+비번 로그인(세션 쿠키)로 바뀌며 localStorage 토큰이 없는 게 정상이 됐다(옛 토큰 게이트가 오인 차단했다).
   gate('연결 준비 중…');
-  try { await api('/api/ui/me'); }
-  catch (_) { gateLogin(); return; }
+  //  #5398 — 답이 늦으면 이유를 보여 준다(위 ME_SLOW_MS 머리말). 요청은 끊지 않는다 — 답이 오면 아래가 그대로 이어서 세운다.
+  //   로그인 카드는 **인증이 거절됐을 때만**(401 · 403) 띄운다. 끊김 · 서버 오류까지 «로그인이 필요해요» 로 말하면 엉뚱한 일을 시킨다.
+  const slow = setTimeout(gateSlow, ME_SLOW_MS);
+  let me: Response | null = null;
+  try { me = await fetchAuth('/api/ui/me'); }
+  catch (_) { me = null; }
+  finally { clearTimeout(slow); }
+  //  본문은 끝까지 읽어 둔다 — 덜 읽은 응답은 그 연결을 다음 요청에 못 넘긴다(바로 그 연결 한도가 이 자리의 문제다).
+  if (me) void me.text().catch(() => '');
+  if (!me) { gateUnreachable(); return; }
+  if (me.status === 401 || me.status === 403) { gateLogin(); return; }
+  if (!me.ok) { gateUnreachable(me.status); return; }
 
   // 셸 구성
   explorerEl = el('aside', { id: 'explorer' },
@@ -4373,6 +5090,9 @@ export async function boot() {
     term.loadAddon(new WebLinksAddon.WebLinksAddon((e: MouseEvent, uri: string) => { e.preventDefault(); openLinkFromTerminal(uri); }));
   }
   term.open(host);
+  quietXtermLinkUnderlines(term);   // #5650 xterm 의 OSC 8 점선·호버 밑줄 대신 라이블리 밑줄 하나
+  wireLinkUnderlines();   // #5650 열리는 링크는 파란 글자 + 실선 밑줄
+  dropScrollbarGutter(term);   // #5858 — 오른쪽 막대 자리(15px)까지 칸으로 채운다. 첫 맞춤(applyFit)보다 먼저여야 한다(막대 폭은 open 때 잰다)
   wireTermCtxMenu(host);   // #3784 — 우클릭 메뉴(복사·붙여넣기·전체 선택·주소 열기·화면 지우기·글자 크기·설정)
   try { wireInputSelection(host); } catch (_) { /* noop */ } // 입력줄 선택 표시(#3778) · 입력칸 선택(#4406) · 마우스
   // 휠 폴백 래치 끊기(#1943 후속 — wheelResyncAction 머리말). 관측만 하고 이벤트는 건드리지 않는다(passive).
@@ -4567,6 +5287,85 @@ function startRestore(meta) {
   showRestoringBanner(meta);
   restoreThisSession();
 }
+// ── 링크 색·코드 색(#5650) ─────────────────────────────────────────────────────────────
+//  원준 2026-11-25 «색은 왜 저렇게 애매하지 · 밑줄 이상하고 안 이쁘고 · 파란색이라 눌릴 것 같은데 안 눌림».
+//   실측(tmux capture -e, Claude Code · --settings theme): 백틱 코드는 256색 105번(라이트)·153번(다크) — 둘 다 파랑 계열이라
+//   «파란데 링크 아님» 이 됐다. 링크(URL)는 ANSI 파랑(34)에 OSC 8 을 심어 찍고, xterm 은 OSC 8 칸에 회색 점선 밑줄을 긋는다 —
+//   라이블리 밑줄과 겹쳐 두 줄이 됐다. 경로는 하네스가 아무 색도 안 칠해 까만 글자였다.
+//   규칙을 하나로: **파란 글자 + 밑줄 = 누르면 열림.** 링크 칸은 겹(블렌드)으로 글자를 파랗게 물들이고 실선 밑줄 하나를 긋는다.
+//   하네스의 코드 색(105·153)은 파랑이 아닌 색으로 바꾼다(대화 화면의 --tui-code 와 같은 값).
+/** 바탕색 → [r,g,b]. 읽지 못하면 흰색. `#rgb` · `#rrggbb(aa)` · `rgb(a)(…)`(알파는 버린다 — 비침 판도 같은 색으로 본다). */
+export function bgRgb(bg: string): [number, number, number] {
+  const s = String(bg || '').trim();
+  let m: RegExpExecArray | null;
+  if ((m = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(s))) { const n = parseInt(m[1], 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  if ((m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(s))) return [parseInt(m[1] + m[1], 16), parseInt(m[2] + m[2], 16), parseInt(m[3] + m[3], 16)];
+  if ((m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(s))) return [+m[1], +m[2], +m[3]];
+  return [255, 255, 255];
+}
+export function bgIsDark(bg: string): boolean {
+  const [r, g, b] = bgRgb(bg);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+}
+export const LINK_BLUE = { light: '#2563EB', dark: '#60A5FA' };
+export const CODE_COLOR = { light: '#A04F12', dark: '#E7A36B' };
+/** (순수 — 테스트 대상) 링크 칸에 얹을 겹 — [블렌드, 색] 을 아래에서 위로. **바탕은 그대로 두고 글자만** 파랗게(실측: 헤드리스 크롬
+ *   스크린샷 2026-11-25 — 까만·흰·ANSI 파랑·코드 색·흐린 회색 글자를 각각 깔고 비교).
+ *   밝은 판 = 회색으로 채도를 걷고(saturation) 파랑과 밝은 쪽(lighten) — 흰 바탕은 그대로, 글자는 파랑.
+ *   어두운 판 = 바탕과의 차(difference)로 바탕을 검정으로 → 채도 걷기 → 회색을 흰색까지 끌어올림(color-dodge · 검정은 검정)
+ *    → 파랑을 곱함(multiply · 흰 글자 = 파랑) → 바탕색과 밝은 쪽(lighten · 검정 = 바탕). 더 짧은 길은 실측으로 버렸다:
+ *    color 하나 = 흰 글자가 흰 채 · darken 하나 = 코드 색 글자가 초록 · multiply·color = 바탕에 남색 띠. */
+export function linkTint(bg: string): { dark: boolean; blue: string; layers: Array<[string, string]> } {
+  const dark = bgIsDark(bg);
+  //  비침(바탕 알파 0 — 카드 뒤가 비친다): 겹이 섞일 바탕이 없어 겹 색이 그대로 칠해진다(리뷰 지적 — 링크마다 색 상자). 밑줄만.
+  if (/^rgba\([^)]*,\s*0(?:\.0*)?\s*\)$/i.test(String(bg || '').trim()) || /^#[0-9a-f]{6}00$/i.test(String(bg || '').trim())) {
+    return { dark, blue: dark ? LINK_BLUE.dark : LINK_BLUE.light, layers: [] };
+  }
+  if (!dark) return { dark, blue: LINK_BLUE.light, layers: [['saturation', '#808080'], ['lighten', LINK_BLUE.light]] };
+  const hex = '#' + bgRgb(bg).map((x) => x.toString(16).padStart(2, '0')).join('');
+  return { dark, blue: LINK_BLUE.dark, layers: [['difference', hex], ['saturation', '#808080'], ['color-dodge', '#999999'], ['multiply', LINK_BLUE.dark], ['lighten', hex]] };
+}
+/** (순수 — 테스트 대상) 같은 행의 겹치는·맞닿는 조각을 하나로 — 글자로 찾은 URL 과 OSC 8 로 찾은 같은 URL 이 두 번 칠해지지 않게
+ *  (겹이 두 번이면 어두운 판 5겹은 색이 틀어지고 반투명 밑줄은 진해진다 — 리뷰 지적). */
+export function mergeSegs(segs: Array<{ row: number; c0: number; c1: number }>): Array<{ row: number; c0: number; c1: number }> {
+  const sorted = segs.filter((g) => g.c1 > g.c0).slice().sort((a, b) => a.row - b.row || a.c0 - b.c0);
+  const out: Array<{ row: number; c0: number; c1: number }> = [];
+  for (const g of sorted) {
+    const last = out[out.length - 1];
+    if (last && last.row === g.row && g.c0 <= last.c1) last.c1 = Math.max(last.c1, g.c1);
+    else out.push({ row: g.row, c0: g.c0, c1: g.c1 });
+  }
+  return out;
+}
+/** (순수 — 테스트 대상) 하네스의 코드 색(256색 105 · 153)을 파랑이 아닌 코드 색으로 바꾼 테마 사본. */
+export function withCodeColor<T extends { background?: string }>(th: T): T & { extendedAnsi: string[] } {
+  const c = bgIsDark(String(th.background || '')) ? CODE_COLOR.dark : CODE_COLOR.light;
+  const ext: string[] = [];
+  ext[105 - 16] = c; ext[153 - 16] = c;
+  return Object.assign({}, th, { extendedAnsi: ext });
+}
+/** xterm 이 스스로 긋는 링크 밑줄을 끈다 — OSC 8 칸의 점선(늘) · 링크 위 호버 실선. 라이블리가 링크마다 실선 하나를 긋는다.
+ *  xterm 5.5(public/vendor/xterm — 판 고정) 내부를 고친다: ExtendedAttrs 의 underlineStyle·ext 가 urlId 면 5(점선)를 돌려주는 것,
+ *  Linkifier 의 _fireUnderlineEvent. 모양이 다르면(판이 바뀜) 손대지 않는다 — 점선이 돌아올 뿐 링크는 그대로 열린다. */
+export function quietXtermLinkUnderlines(t: any): boolean {
+  let ok = false;
+  try {
+    const ex = t && t._core && t._core._inputHandler && t._core._inputHandler._curAttrData && t._core._inputHandler._curAttrData.extended;
+    const p = ex && Object.getPrototypeOf(ex);
+    const us = p && Object.getOwnPropertyDescriptor(p, 'underlineStyle');
+    const xt = p && Object.getOwnPropertyDescriptor(p, 'ext');
+    if (us && xt && us.get && xt.get && /_urlId\?5:\(469762048&this\._ext\)>>26/.test(String(us.get)) && /_urlId/.test(String(xt.get))) {
+      Object.defineProperty(p, 'underlineStyle', { get(this: any) { return (469762048 & this._ext) >> 26; }, set: us.set, configurable: true });
+      Object.defineProperty(p, 'ext', { get(this: any) { return this._ext; }, set: xt.set, configurable: true });
+      ok = true;
+    }
+  } catch (_) { /* 판이 다르다 */ }
+  try {
+    const lk = t && t._core && t._core.linkifier;
+    if (lk && typeof lk._fireUnderlineEvent === 'function') lk._fireUnderlineEvent = (): void => { /* 라이블리 밑줄이 늘 있다 */ };
+  } catch (_) { /* noop */ }
+  return ok;
+}
 
 // 게이트웨이 재배포 등으로 끊겨도 tmux 세션은 살아있다 → 자동 재연결(티켓 재발급 후 같은 세션 재attach).
 let reconnectTimer = null, reconnectDelay = 1500, wasConnected = false, connecting = false, attempts = 0;
@@ -4620,8 +5419,124 @@ function linkAtPoint(host: HTMLElement, clientX: number, clientY: number): strin
   const col = Math.floor((clientX - r.left) / (r.width / term.cols));
   const row = Math.floor((clientY - r.top) / (r.height / term.rows));
   if (col < 0 || row < 0 || col >= term.cols || row >= term.rows) return null;
-  const w = readRows(term.buffer.active.viewportY + row);
-  return w ? urlAtCell(w.rows, w.soft, w.at, col, term.cols) : null;
+  const absY = term.buffer.active.viewportY + row;
+  const w = readRows(absY);
+  //  OSC 8 이 먼저 — 하네스가 심은 주소가 정본이다(트래킹 없는 클릭은 xterm 의 OSC 8 제공자가 그 주소를 연다 · 둘이 같은 곳을 열게).
+  return oscLinkAtCell(term, absY, col) || (w ? urlAtCell(w.rows, w.soft, w.at, col, term.cols) : null);
+}
+// 그 칸에 심긴 OSC 8 하이퍼링크의 주소(#5699). 표시 글이 주소가 아닌 링크 — Codex 는 `[라벨](주소)` 를 «라벨» 만 그리고 주소는 OSC 8 로
+//  심는다. 글자로 찾는 판정(urlAtCell)은 그 라벨을 못 알아보고, 그러면 클릭이 pty 로 새어 **Codex 가 제 손으로** 링크를 연다 —
+//  Codex 가 도는 기계의 기본 브라우저(실측 0.171.0: 마우스 트래킹 ?1003h 를 켜고, 라벨·맨 주소 클릭 모두 로컬 탐침 서버에 GET 이 왔다).
+//  xterm 5.5 공개 API 에는 칸의 링크 id 가 없어 내부(_core._oscLinkService)를 읽는다 — 모양이 바뀌면 null(종전 판정만).
+//  열 수 있는 것만 준다: http·https·file. 그 밖의 스킴은 xterm 의 OSC 8 제공자도 막는다.
+export function oscLinkAtCell(t: any, absY: number, col: number): string | null {
+  try {
+    const cell = t.buffer.active.getLine(absY)?.getCell(col);
+    const id = cell && typeof cell.hasExtendedAttrs === 'function' && cell.hasExtendedAttrs() ? cell.extended?.urlId : 0;
+    if (!id) return null;
+    const uri = t._core?._oscLinkService?.getLinkData(id)?.uri;
+    if (typeof uri !== 'string') return null;
+    if (/^https?:\/\//i.test(uri)) return uri;
+    //  file:// 은 곁칸이 열 수 있는 경로일 때만 — 못 여는 것까지 삼키면 TUI 가 받던 클릭이 아무 일 없이 사라진다.
+    if (/^file:\/\//i.test(uri)) { let p = ''; try { p = decodeURIComponent(new URL(uri).pathname); } catch (_) { /* 깨진 주소 */ } return p && pathLinkTarget(p) ? uri : null; }
+    return null;
+  } catch (_) { return null; }
+}
+// ── 링크에 늘 옅은 밑줄(#5650) ─────────────────────────────────────────────────────────────
+//  원준 2026-11-24 «왜 어떤건 파랗고 어떤건 안파란거야» — 파란 글자는 하네스(Claude Code)가 백틱 코드에 칠한 색이지 링크 표시가 아니다.
+//   종전엔 링크인지가 마우스를 올려야만(호버 밑줄) 보여서, 사람은 색으로 짐작했고 그 짐작은 자주 틀렸다(파란데 링크 아님 · 까만데 링크).
+//   그래서 **열리는 것에만** 옅은 점선 밑줄을 늘 긋는다 — 판정은 클릭·호버와 같은 함수(urlSpansAt · linkMatches)라 «밑줄 = 누르면 열림».
+//  (순수 — 테스트 대상) 보이는 창의 링크 밑줄 조각들. rows/soft = 창(위아래 여유 포함)을 칸 정렬로 편 것, first·count = 보이는 행의
+//   rows 안 자리. 여러 행에 걸친 링크는 행마다 조각 하나(이어진 행은 들여쓰기 뒤부터).
+export function underlineSegs(rows: string[], soft: boolean[], first: number, count: number, cols: number): { row: number; c0: number; c1: number }[] {
+  const out: { row: number; c0: number; c1: number }[] = [];
+  const seen = new Set<string>();
+  for (let i = first; i < first + count && i < rows.length; i++) {
+    for (const sp of urlSpansAt(rows, soft, i, cols)) {
+      if (i < sp.startRow || i > sp.endRow) continue;
+      const lead = (rows[i] || '').length - (rows[i] || '').replace(/^ +/, '').length;
+      const c0 = i === sp.startRow ? sp.startCol : lead;
+      const c1 = i === sp.endRow ? sp.endCol : Math.max(c0, (rows[i] || '').replace(/ +$/, '').length);
+      const k = i + ':' + c0 + ':' + c1;
+      if (c1 <= c0 || seen.has(k)) continue;
+      seen.add(k);
+      out.push({ row: i - first, c0, c1 });
+    }
+  }
+  return out;
+}
+let linkUlEls: HTMLElement[][] = [];   // 조각마다 [겹…, 밑줄]
+let linkUlTimer = 0, linkUlAt = 0;
+/** 밑줄을 다시 긋는다 — 화면이 자주 다시 그려지므로(답이 흐르는 중) 250ms 에 한 번으로 묶는다(앞·뒤 둘 다). */
+function scheduleLinkUnderlines(): void {
+  if (linkUlTimer) return;
+  const wait = Math.max(0, 250 - (Date.now() - linkUlAt));
+  linkUlTimer = window.setTimeout(() => { linkUlTimer = 0; linkUlAt = Date.now(); try { drawLinkUnderlines(); } catch (_) { /* 밑줄은 편의다 */ } }, wait);
+}
+let linkUlSig = '';
+function drawLinkUnderlines(): void {
+  let scr: HTMLElement | null = null;
+  try { scr = (term && term.element && term.element.querySelector('.xterm-screen')) || null; } catch (_) { /* noop */ }
+  if (!scr || !term) return;
+  const buf = term.buffer.active;
+  const top = buf.viewportY, n = term.rows, cols = term.cols;
+  const from = Math.max(0, top - 12), to = Math.min(buf.length - 1, top + n + 12);
+  const rows: string[] = [], soft: boolean[] = [];
+  for (let i = from; i <= to; i++) { const l = buf.getLine(i); rows.push(l ? cellRow(l, cols) : ''); soft.push(!!(l && l.isWrapped)); }
+  //  보이는 지식 이름 후보도 물어 둔다(호버를 기다리지 않는다) — 확인되면 다시 긋는다. 묻기는 기억·상한(12개·1.5초)이 있다.
+  try {
+    const ask = knowledgeCandidates(rows.join('\n')).flatMap((c) => c.names.map((x) => x.name)).filter(knowledgeNeedsAsk);
+    if (ask.length) void learnKnowledge(ask).then(() => { linkUlSig = ''; scheduleLinkUnderlines(); }, () => { /* noop */ });
+  } catch (_) { /* noop */ }
+  const w = scr.offsetWidth / cols, h = scr.offsetHeight / n;
+  //  보이는 글·자리·크기·아는 지식이 그대로면 다시 계산하지 않는다(출력이 쏟아지는 동안 0.25초마다 도는 일 — 리뷰 지적).
+  const sig = top + '|' + w + '|' + h + '|' + knowledgeKnown.size + '|' + String(term.options.theme && term.options.theme.background) + '|' + rows.join('\n');
+  if (sig === linkUlSig) return;
+  linkUlSig = sig;
+  const found = underlineSegs(rows, soft, top - from, n, cols);
+  let cellBuf: any = null;
+  try { cellBuf = buf.getNullCell(); } catch (_) { cellBuf = null; }   // 칸마다 새 객체를 만들지 않는다(리뷰 지적)
+  //  OSC 8 링크(Codex 의 «라벨» 링크 · Claude Code 의 URL) — 글자로는 못 찾는 것도 칸에 심긴 주소로 긋는다(열 수 있는 것만).
+  for (let r = 0; r < n; r++) {
+    const line = buf.getLine(top + r);
+    if (!line) continue;
+    let run = -1, runId = 0;
+    for (let c = 0; c <= cols; c++) {
+      let id = 0;
+      if (c < cols) { try { const cell = cellBuf ? line.getCell(c, cellBuf) : line.getCell(c); id = cell && cell.hasExtendedAttrs() ? (cell.extended?.urlId || 0) : 0; } catch (_) { id = 0; } }
+      if (id && id === runId) continue;
+      if (run >= 0 && runId && oscLinkAtCell(term, top + r, run)) found.push({ row: r, c0: run, c1: c });
+      run = id ? c : -1; runId = id;
+    }
+  }
+  const segs = mergeSegs(found);
+  const tint = linkTint(String((term.options.theme && term.options.theme.background) || ''));
+  while (linkUlEls.length > segs.length) { for (const d of linkUlEls.pop()!) { try { d.remove(); } catch (_) { /* noop */ } } }
+  segs.forEach((g, i) => {
+    if (!linkUlEls[i] || linkUlEls[i].length !== tint.layers.length + 1) {
+      for (const d of linkUlEls[i] || []) { try { d.remove(); } catch (_) { /* noop */ } }
+      linkUlEls[i] = [...tint.layers.map(() => el('div', { class: 'term-link-tint' })), el('div', { class: 'term-link-ul' })];
+      for (const d of linkUlEls[i]) scr!.appendChild(d);
+    }
+    const els = linkUlEls[i];
+    tint.layers.forEach(([mode, color], k) => {
+      const d = els[k];
+      d.style.left = (g.c0 * w) + 'px'; d.style.top = (g.row * h) + 'px';
+      d.style.width = ((g.c1 - g.c0) * w) + 'px'; d.style.height = h + 'px';
+      d.style.background = color; d.style.mixBlendMode = mode;
+    });
+    const u = els[els.length - 1];
+    u.style.left = (g.c0 * w) + 'px';
+    u.style.top = ((g.row + 1) * h - 1) + 'px';
+    u.style.width = ((g.c1 - g.c0) * w) + 'px';
+    u.style.borderBottomColor = tint.blue;
+  });
+}
+function wireLinkUnderlines(): void {
+  try { term.onRender(scheduleLinkUnderlines); } catch (_) { /* noop */ }
+  try { term.onScroll(scheduleLinkUnderlines); } catch (_) { /* noop */ }
+  try { term.onResize(scheduleLinkUnderlines); } catch (_) { /* noop */ }
+  scheduleLinkUnderlines();
 }
 // 버퍼의 absY 행 둘레(위아래 12행)를 칸 정렬로 편다 — 긴 URL 은 여러 행에 걸친다(이음 규칙은 joinRows 머리말).
 //  클릭 판정(linkAtPoint)과 호버 밑줄(링크 제공자)이 같은 창을 본다.
@@ -4694,7 +5609,7 @@ function wireTermCtxMenu(host: HTMLElement): void {
     // 메뉴를 띄우는 **이 순간**의 판정을 붙잡아 둔다 — [복사]를 누르는 시점에 다시 읽으면 그 사이 무엇이 풀렸을 수 있다.
     //  웹(xterm) 선택과 앱(Claude) 드래그 선택이 둘 다 있으면 **더 최근 것**이 사용자의 뜻이다 — 마우스모드 앱 화면에서
     //  방금 드래그했는데 옛 웹 선택이 남아 있으면 그 옛것이 복사되던 것.
-    const appSelSeen = mouseOn && appDragSelect;
+    const appSelSeen = mouseOn && appDragSelect && TERM_UI.copyBridge;   // #5332 — ^C 가 복사가 아닌 앱(codex)엔 다리를 안 놓는다
     const appSel = appSelSeen && (!xsel || appSelectAt >= xtermSelAt);
     const sel = appSel ? '' : xsel;
     // 커서 밑 링크도 잡는다(#4083 — 드래그 안 한 링크 위 우클릭). 무엇을 복사할지는 ctxCopyPlan 한 곳이 정한다.
@@ -4705,19 +5620,27 @@ function wireTermCtxMenu(host: HTMLElement): void {
     //  'pane' 은 셸의 [웹] 탭으로 간다. 그 탭은 곁칸(자리바꿈으로 왼쪽에 설 수 있다) · 가운데 · 아래 칸 어디에도 있을 수 있고
     //   이 번들(셸 밖 iframe)은 그 자리를 모른다. 그래서 자리를 말하지 않고 탭 이름으로 적는다(#4233).
     //  파일 경로(#4562)는 셸의 [뷰어] 탭으로 간다 — 웹 칸과 같은 이유로 자리 대신 탭 이름.
-    const openHint = { shell: '이 창', pane: '웹 탭', tab: inDesktopApp() ? '새 창' : '새 탭', file: '뷰어 탭' }[!url ? 'tab' : isKnowledgeLink(url) ? 'pane' : isPathLink(url) ? 'file' : linkTargetHere(url)];
+    //  #5583 우리 화면의 자료 링크는 열기(openLinkFromTerminal)와 같은 판정 — 파일은 뷰어 탭, 지식은 지식 탭, 폴더는 자료 칸.
+    //   2026-12-06 우리 화면은 웹 칸에 싣지 않는다(셸 panes ourLinkRun — 남의 프로젝트 · 개인 폴더 파일도 뷰어가 직접 읽는다). 웹 탭은 남의 사이트만.
+    const paneOf = url ? uiPaneLink(url, location.href) : null;
+    const fileOrFolder = (u: string): 'file' | 'folder' => {
+      let p = '';
+      try { p = new URLSearchParams((new URL(u).hash.split('?')[1]) || '').get('path') || ''; } catch (_) { p = ''; }
+      return /\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(p) ? 'file' : 'folder';
+    };
+    const openHint = { shell: '이 창', pane: '웹 탭', tab: inDesktopApp() ? '새 창' : '새 탭', file: '뷰어 탭', kn: '지식 탭', folder: '자료 칸' }[!url ? 'tab' : isKnowledgeLink(url) ? 'kn' : isPathLink(url) ? 'file' : paneOf ? (/#\/k\//.test(paneOf.url) ? 'kn' : paneOf.kind === 'file' ? 'file' : fileOrFolder(paneOf.url)) : linkTargetHere(url)];
     const secure = !!(navigator.clipboard && navigator.clipboard.readText && window.isSecureContext);
     const fs = Number(term.options.fontSize) || 14;
     const setFont = (n: number): void => {
       const v = Math.max(9, Math.min(30, n));
       const p = prefs(); p.fontSize = v; savePrefs(p);
-      term.options.fontSize = v; try { fit.fit(); } catch (_) { /* noop */ }
+      term.options.fontSize = v; try { fitTerm(); } catch (_) { /* noop */ }
       toast('글자 크기 ' + v);
     };
     e.preventDefault(); e.stopPropagation();
     dlog('ctx-copy', plan.copy === 'sel' ? 'xterm len=' + sel.length : plan.copy === 'link' ? 'link len=' + link.length : (plan.copy || 'none'));
     liteMenu(e.clientX, e.clientY, [
-      { label: '복사', hint: plan.copy === 'sel' ? String(sel.length) + '자' : plan.copy === 'app' ? 'Claude 선택' : plan.copy === 'link' ? shortLink(link) : '선택한 글이 없어요', off: !canCopy, run: () => {
+      { label: '복사', hint: plan.copy === 'sel' ? String(sel.length) + '자' : plan.copy === 'app' ? TERM_UI.label + ' 선택' : plan.copy === 'link' ? shortLink(link) : '선택한 글이 없어요', off: !canCopy, run: () => {
         if (plan.copy === 'sel') copyText(sel, false, true);
         else if (plan.copy === 'app') { clearAppSelect(); armClipboardPromise(); sendInput('\x03'); armBridgeMissHint(); }
         else if (plan.copy === 'link') copyText(link, false, true);

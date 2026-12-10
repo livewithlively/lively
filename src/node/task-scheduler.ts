@@ -18,6 +18,8 @@ import { sharedRoot } from "../terminal/terminal-sessions.js";
 import { effectiveDelegatePolicy, type DelegatePolicy } from "../org/policies/delegate-policy.js";
 import { getMemberSecret, memberOwner } from "../org/credentials/member-secret-store.js";
 import { getRuntimeConfig } from "../org/store.js";
+import { effectiveStoragePolicy } from "../org/policies/storage-policy.js";
+import { loadStoragePolicy } from "../org/policies/runtime-loaders.js";
 import { getMember } from "../org/store/members.js";
 import { resolveRepoInject, type RepoProvisionAuth } from "../project/project-provision.js";
 import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone } from "./registry.js";
@@ -33,11 +35,12 @@ import { nodeHarnesses } from "./protocol.js";
 import { detectAuthFailure, cronJobIdFromMarker, cronLaneFromMarker } from "./task-failure.js";
 import { handleAuthFailure } from "./auth-failure-response.js";
 import { reapFailedTaskSessions, decideReap, type FailedTaskRow, type ReapAttempt } from "./failed-session-reaper.js";
+import { reclaimTaskWorktree, createSerialQueue, type TaskWorktreeRef, type SerialQueue, type EnqueueVerdict } from "./task-worktree-reclaim.js";
 import {
   sandboxAvailable, isContextJob, isSandboxTaskDir, schedulingRoute, spawnSandboxTask, checkSandboxTask,
   stopSandboxTask, reapSandboxTask, SandboxBusyError, SANDBOX_HARNESSES, sandboxDataRoot,
 } from "./sandbox-task.js";
-import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn } from "./sandbox-credentials.js";
+import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn, sessionLeasePending } from "./sandbox-credentials.js";
 import { redactTaskError, redactTaskText, taskSecretValues } from "./task-secrets.js";   // #4422 — 배치 실패 문장에서 리스 값 가림
 
 export const CENTRAL_NODE_ID = "central";
@@ -159,6 +162,47 @@ async function killTaskAnywhere(t: SessionCoords): Promise<{ gone: boolean; reac
   }
 }
 
+// 위탁 워크트리 회수 대기열 — **한 번에 하나**. 회수 한 건이 tmux 세션 목록 + git status·rev-list·worktree remove(큰 레포면
+//  수십 초)라, 건마다 기다리지 않고 띄우면 회수기 묶음만큼 동시에 돈다(보존 상한을 줄이면 한 tick 에 워크스페이스마다 최대 200건).
+//  호출부(finish·회수기)는 넣기만 하고 기다리지 않는다 — 그동안 tick 의 다른 위탁 감시가 멈추면 안 된다.
+//  상한을 넘치면 받지 않는다: 회수기 쪽은 다음 회차에 다시 집고(deferReapWhenQueueFull), 성공 종결 쪽은 다시 집는 자리가 없어
+//  그 워크트리가 남는다(새는 쪽 — 안전하다). 상한 200 = 보존 상한 최대치(KEEP_FAILED_MAX)를 한꺼번에 줄여도 한 워크스페이스 몫은 들어간다.
+const WORKTREE_RECLAIM_QUEUE_CAP = 200;
+const worktreeReclaimQueue = createSerialQueue({
+  cap: WORKTREE_RECLAIM_QUEUE_CAP,
+  onError: (err, key) => logger.warn({ err, task: key }, "위탁 워크트리 회수 오류(비치명)"),
+});
+
+/**
+ * 위탁 워크트리 회수를 대기열에 넣는다 — finish·회수기 공용 입구. 세션이 걷힌 **뒤에** 부른다(작업 중인 폴더를 지우지 않게).
+ *  중앙(게이트웨이 박스)만 한다: 원격 노드의 워크트리는 그 PC 의 파일이라 중앙이 지울 통로가 없고, 그쪽은 `lively reclaim` 몫이다.
+ *  지울지·말지는 reclaimTaskWorktree 가 정한다(미커밋·미푸시·남의 워크트리·작업 중 세션·같은 폴더의 끝나지 않은 위탁이면 남긴다).
+ *  반환 `skip` = 넣을 것이 없다(중앙에서 돈 레포 지정 위탁이 아니다). 같은 위탁이 이미 들어 있으면 `duplicate`.
+ */
+export function queueCentralWorktreeReclaim(
+  t: TaskWorktreeRef & { node_id: string | null }, queue: SerialQueue = worktreeReclaimQueue,
+): EnqueueVerdict | "skip" {
+  if (t.node_id !== CENTRAL_NODE_ID || !t.repo) return "skip";
+  const ref: TaskWorktreeRef = { id: t.id, repo: t.repo, task_dir: t.task_dir };   // 행 전체를 대기열에 붙들지 않는다
+  //  키는 문자열 — pg 는 BIGSERIAL 을 문자열로 준다(withAssignClaim 과 같은 이유: 숫자 키가 섞이면 중복 제거가 샌다).
+  return queue.enqueue(String(t.id), async () => {
+    const r = await reclaimTaskWorktree(ref);
+    if (r.removed) logger.info({ task: ref.id, wt: r.worktree }, "위탁 워크트리 회수");
+    else if (r.undetermined) logger.warn({ task: ref.id, wt: r.worktree, reason: r.reason }, "위탁 워크트리 유지 — 상태를 읽지 못했다");
+    else if (r.reason) logger.info({ task: ref.id, wt: r.worktree, reason: r.reason }, "위탁 워크트리 유지");
+  });
+}
+
+/**
+ * 회수기 판정에 워크트리 대기열 만석을 반영한다(순수). 세션을 걷었어도 «걷힘» 으로 표시하면 그 행은 다시 집히지 않고
+ *  (listUnreapedFailed 가 session_reaped 행을 뺀다) 워크트리도 영영 안 걷힌다 — 그래서 «아직» 으로 돌려 백오프 뒤 다시 집게 한다.
+ *  reached=false 라 포기 상한에도 안 걸린다(대기열이 비면 풀리는 일이다). 다시 집을 때의 kill 은 이미 없는 세션이라 멱등이다.
+ */
+export function deferReapWhenQueueFull(attempt: ReapAttempt, queued: EnqueueVerdict | "skip"): ReapAttempt {
+  if (queued !== "full" || !attempt.done) return attempt;
+  return { done: false, reached: false, why: `세션은 걷었으나 워크트리 회수 대기열이 가득 차(${WORKTREE_RECLAIM_QUEUE_CAP}건) 다음 회차로 미룬다` };
+}
+
 /**
  * 회수기용 kill 한 번(#2622 ⓐ) — **멱등 회수**.
  *
@@ -183,11 +227,13 @@ async function reapKill(t: FailedTaskRow): Promise<ReapAttempt> {
     return decideReap(r.done, null, r.why, r.reached);
   }
   const r = await killTaskAnywhere(t);
+  //  실패 판은 사후 검시용으로 세션과 함께 워크트리도 남겨 뒀다 — 보존 상한이 세션을 걷는 이 자리가 워크트리의 끝이다.
+  const queued = r.gone ? queueCentralWorktreeReclaim(t) : "skip";
   // 확답을 구하는 건 **kill 이 실패했을 때뿐**이다 — 성공했으면 RPC 를 한 번 더 쏠 이유가 없다.
   const gone = r.gone || !t.node_id || t.node_id === CENTRAL_NODE_ID || !t.session_id
     ? null
     : await nodeSessionGone(t.node_id, t.session_id).catch(() => null);
-  return decideReap(r.gone, gone, r.why, r.reached);
+  return deferReapWhenQueueFull(decideReap(r.gone, gone, r.why, r.reached), queued);
 }
 
 // 실패 세션 회수 tick(#1675 ①) — 보존 상한(개수·TTL) 밖의 실패 세션을 걷는다.
@@ -238,8 +284,12 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
     await harvestSandboxReturn(t);
     await reapSandboxTask(String(t.task_dir), !ok).catch(() => { /* 회수기가 다시 본다 */ });
   } else if (ok && t.session_id && t.node_id) {
-    if (t.node_id === CENTRAL_NODE_ID) await killTaskSession(t.session_id).catch(() => { /* 이미 없음 */ });
-    else await nodeRpc(t.node_id, "kill", { user: { userId: t.requester }, id: t.session_id }).catch(() => { /* 노드 이탈 등 */ });
+    if (t.node_id === CENTRAL_NODE_ID) {
+      await killTaskSession(t.session_id).catch(() => { /* 이미 없음 */ });
+      if (queueCentralWorktreeReclaim(t) === "full") {
+        logger.warn({ task: t.id, cap: WORKTREE_RECLAIM_QUEUE_CAP }, "위탁 워크트리 회수 대기열 만석 — 이 워크트리는 남긴다(성공 종결은 다시 집는 자리가 없다)");
+      }
+    } else await nodeRpc(t.node_id, "kill", { user: { userId: t.requester }, id: t.session_id }).catch(() => { /* 노드 이탈 등 */ });
   }
   logger.info({ task: t.id, ok, node: t.node_id, auth: auth?.label ?? null }, "위탁 태스크 종결");
 
@@ -451,6 +501,7 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       //   실패해도 배정을 막지 않는다 — 없으면 안 싣고(노드는 자기 게이트웨이로 폴백) 종전대로 간다.
       gatewayUrl: await gatewayUrl().catch(() => null),
       tenantSlug: tenantSlug(),
+      ...(await effectiveStoragePolicy(loadStoragePolicy).then((sp) => ({ maxFileGb: sp.session_max_file_gb, freezableScope: sp.session_disk_freeze_enabled }))),
     };
     let r: RunTaskResult;
     //  #4422 — 판·노드가 돌려준 오류 문장은 last_assign·위탁 응답·크론 요약·게이트웨이 로그로 나간다. 이번 위탁이 실은 값(리스·레포 자격)을
@@ -460,10 +511,14 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       if (pick.id === CENTRAL_NODE_ID && sandboxJob) {
         //  자격이 없으면 **지금** 끝낸다 — 기다려도 안 풀리고, 종전엔 이 경우가 10분 뒤 «적합 노드 없음» 으로만 드러났다.
         //   실패로 닫으면 증류 «판정함» 기록도 되돌아가(markFinished) 자료가 인박스로 돌아온다.
+        //  (#5999) 세션 로그인의 토큰을 뒤에서 갱신하는 중이면 끝내지 않는다 — 기다리면 풀리는 것이라 배압이다(다음 틱이 새 토큰을 읽는다).
+        if (!env && t.harness === "claude" && await sessionLeasePending(t.requester).catch(() => false)) {
+          return { assigned: false, code: "capacity", reason: `실행 멤버(${t.requester})의 Claude 로그인 토큰을 갱신하는 중 — 끝나면 이어서 배정한다` };
+        }
         if (!env) {
           const cred = Object.hasOwn(SANDBOX_CREDS, t.harness) ? SANDBOX_CREDS[t.harness] : undefined;
           const reason = cred
-            ? `실행 멤버(${t.requester})의 ${t.harness} 자격(${cred.kind})이 없거나 멤버가 비활성이다 — 그 멤버가 내 자격(me_credential_set)에서 등록하세요`
+            ? `실행 멤버(${t.requester})의 ${t.harness} 자격(${cred.kind}${t.harness === "claude" ? " · Claude 세션 로그인" : ""})이 없거나 멤버가 비활성이다 — 그 멤버가 [내 설정 ▸ AI 계정]에서 로그인하거나 연결하세요`
             : `${t.harness} 는 중앙 샌드박스 자격이 없는 하네스다 — 맥락 잡 실행 하네스를 claude·codex 로 두세요`;
           await markFinished(t.id, false, { reason: "no_credential", last_assign: { code: "no_credential", reason } }, reason);
           logger.warn({ task: t.id, requester: t.requester, harness: t.harness }, "맥락 잡 자격 없음 — 접수 즉시 실패");

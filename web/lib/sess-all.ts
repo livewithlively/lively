@@ -29,6 +29,10 @@ export interface AllSessLike {
   stateKey?: string;
   /** #4233 2안 — 이 세션 프로젝트의 리스트 id(프로젝트 탭 트리). 없으면(리스트 없는 프로젝트 · 프로젝트 없는 세션) «리스트 없음». */
   listId?: number | null;
+  /** #5579 — 사람이 아니라 세션 안의 AI(위탁)나 예약 작업이 연 세션인가(lib/liv-work isMachineOpened). 없으면 사람이 연 것으로 본다. */
+  machine?: boolean;
+  /** #5630 — 프로젝트 줄(프로젝트 보드 리스트 뷰)의 «나와의 관계»(lib/proj-relation — invited · mine · open). 세션 줄엔 없다. */
+  rel?: string;
 }
 
 export interface AllSessQuery {
@@ -41,6 +45,9 @@ export interface AllSessQuery {
   state?: string;
   /** #4233 2안 — 사이드바에서 고른 카드(그 기준의 묶음 key). null · 없음 = 거르지 않음. */
   group?: { by: SessGroupBy; key: string } | null;
+  /** #5579 — 어느 쪽 세션을 볼까. 없음 · false = 사람이 연 세션만(기본 보기) · true = AI · 예약 작업이 연 세션만(「AI가 연 세션」 칩).
+   *  ★ 둘을 섞어 보는 값은 일부러 없다 — 원준 «분류 자체가 일반적인 AI세션이 아니도록». 병렬 위탁 수십 개가 기본 보기를 덮지 않는다. */
+  machine?: boolean;
 }
 
 /** 이 세션이 고른 프로젝트에 드는가. ★ 0 은 «프로젝트 없음» 묶음이지 빈 값이 아니다(null 만 «전체»). */
@@ -49,7 +56,7 @@ export function inProjPick(projectId: number | null | undefined, pick: SessProjP
   return (Number(projectId) || 0) === pick;
 }
 
-/** 다섯 축(프로젝트 · 기간 · 사람 · 상태 · 사이드바 카드)으로 거르고 **최근 순**으로 — 목록은 원장이라 순서의 정본은 마지막 활동 시각이다. */
+/** 여섯 축(프로젝트 · 기간 · 사람 · 상태 · 사이드바 카드 · 연 주체 #5579)으로 거르고 **최근 순**으로 — 목록은 원장이라 순서의 정본은 마지막 활동 시각이다. */
 export function selectAllSess<T extends AllSessLike>(rows: readonly T[] | null | undefined, q: AllSessQuery): T[] {
   return (rows || [])
     .filter((s) => !s.trashedAt
@@ -57,6 +64,7 @@ export function selectAllSess<T extends AllSessLike>(rows: readonly T[] | null |
       && inPastPeriod(Number(s.lastSeen) || 0, q.now, q.period)
       && (!q.owner || s.owner === q.owner)
       && (!q.state || s.stateKey === q.state)
+      && !!s.machine === !!q.machine
       && (!q.group || sessGroupKey(s, q.group.by, q.now) === q.group.key))
     .sort((a, b) => (Number(b.lastSeen) || 0) - (Number(a.lastSeen) || 0));
 }
@@ -79,7 +87,7 @@ export function ownerCounts(rows: readonly AllSessLike[] | null | undefined, q: 
 /** 묶기 기준. #4233 2안(원준 2026-09-25 «2안이 좋아»): **사이드바 머리의 [시간별 ⌄] 드롭다운 하나**가 고른다. 본문 도구줄에는 없다.
  *  'none' = 묶지 않음: 묶음 머리 없이 전부 최근 순 한 목록(원준 «안묶은 완전 raw 한 전체보기도»).
  *  'project' 는 드롭다운에 없다 — 사이드바에서 카드를 고르면 본문이 그 아래 단계(프로젝트)로 묶을 때 쓴다(mainGroupBy). */
-export type SessGroupBy = 'day' | 'list' | 'owner' | 'state' | 'project' | 'none';
+export type SessGroupBy = 'day' | 'list' | 'owner' | 'state' | 'project' | 'rel' | 'none';
 /** 사이드바 드롭다운의 칸 — 순서 그대로 그린다. 'none' 은 구분선 아래. */
 export const SESS_GROUP_BYS: ReadonlyArray<{ key: SessGroupBy; label: string }> = [
   { key: 'day', label: '시간별' }, { key: 'list', label: '리스트별' }, { key: 'owner', label: '사람별' }, { key: 'state', label: '상태별' },
@@ -96,6 +104,8 @@ export function dayBucket(ms: number, now: number): string {
 }
 
 export interface SessGroup<T> { key: string; rows: T[] }
+/** #5630 관계 묶음 순서 — lib/proj-relation RELATIONS 와 같다(잎 모듈끼리 import 하지 않으려 글로 둔다). */
+const REL_ORDER = ['invited', 'mine', 'open'];
 
 /** 이 세션이 그 기준에서 드는 묶음 key — 묶기(groupAllSess) · 사이드바 카드(sideCards) · 카드 거르기(selectAllSess group)가 같은 값을 쓴다. */
 export function sessGroupKey(s: AllSessLike, by: SessGroupBy, now: number): string {
@@ -104,6 +114,7 @@ export function sessGroupKey(s: AllSessLike, by: SessGroupBy, now: number): stri
   if (by === 'project') return String(Number(s.projectId) || 0);
   if (by === 'owner') return String(s.owner || '');
   if (by === 'state') return String(s.stateKey || '');
+  if (by === 'rel') return String(s.rel || 'open');
   return '';
 }
 
@@ -127,6 +138,7 @@ export function groupAllSess<T extends AllSessLike>(rows: readonly T[] | null | 
   const cmp: (a: SessGroup<T>, b: SessGroup<T>) => number = by === 'day'
     ? (a, b) => DAY_BUCKETS.indexOf(a.key as (typeof DAY_BUCKETS)[number]) - DAY_BUCKETS.indexOf(b.key as (typeof DAY_BUCKETS)[number])
     : by === 'project' || by === 'list' ? (a, b) => Number(a.key === '0') - Number(b.key === '0') || top(b) - top(a)
+    : by === 'rel' ? (a, b) => REL_ORDER.indexOf(a.key) - REL_ORDER.indexOf(b.key)
     : by === 'owner' ? (a, b) => Number(b.key === 'me') - Number(a.key === 'me') || b.rows.length - a.rows.length || a.key.localeCompare(b.key)
     : (a, b) => rank(a.key) - rank(b.key) || top(b) - top(a);
   return groups.sort(cmp);

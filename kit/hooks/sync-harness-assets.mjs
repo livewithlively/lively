@@ -12,6 +12,14 @@
 //  'lively 가 심은 것'만 추적 → 멤버 본인 스킬은 절대 안 건드리고, lively 가 더는 원치 않는 것만 회수한다.
 //  content_hash 로 변경분만 재작성(불필요 write skip). Claude 는 reloadSkills:true 로 같은 세션 즉시 반영.
 //
+// **워크스페이스(다중 워크스페이스 게이트웨이)**: 멤버가 속한 워크스페이스 **전부**의 자산을 받는다. 디스크(~/.claude/skills 등)는
+//  머신에 한 벌이라 세션의 워크스페이스만 받으면, 다른 워크스페이스 세션을 켤 때마다 서로의 자산을 회수했다(받은 목록이 하네스로만
+//  나뉘어 있어서). 그래서 세션 워크스페이스를 먼저, 이어 내가 속한 나머지 워크스페이스를 차례로 받고, 받은 목록 항목에 주인 워크스페이스
+//  (ws)를 적어 둔다. 회수는 그 주인 워크스페이스의 목록을 받았는데 빠졌을 때, 또는 내가 그 워크스페이스에서 빠졌을 때만 한다.
+//  같은 id 가 두 워크스페이스에 있으면 먼저 받은 쪽(세션 워크스페이스)이 그 자리를 갖는다(지금 그 자리를 가진 워크스페이스의 목록을
+//  못 받은 받기에서는 그대로 둔다). 남의 워크스페이스 자산은 게이트웨이가
+//  명부로 막는다(x-lively-workspace + 멤버 게이트). 훅(run-custom)은 세션 워크스페이스 것만 돈다.
+//
 // **회수 정책(설계): fail-OPEN(last-known-good).** 훅(run-custom)은 control 이라 fail-CLOSED(게이트웨이 미도달→무실행)지만,
 //  자산은 capability 라 게이트웨이 블립에 스킬을 잃으면 안 된다 → fetch 실패 시 디스크 현상 유지(prune 안 함).
 //  위험 자산의 즉시 무력화는 짝훅(paired_hook, fail-CLOSED 런너)이 담당한다(그 액션을 차단).
@@ -19,7 +27,7 @@
 // 보안: id 슬러그 재검증 + 경로 containment(대상 디렉터리 밖이면 skip) + 심링크 통과 거부(멤버 파일 탈취 방지).
 // 페일오픈: 어떤 실패든 조용히 exit 0 — 실제 작업 세션을 절대 막지 않는다. 토큰 값은 절대 출력/로깅하지 않는다.
 // 비활성화(incognito): LIVELY_OFF=1 → no-op. 어드민 토글: hooks-config.json hooks.sync_harness_assets===false.
-import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, rmdirSync, existsSync, lstatSync, readdirSync, renameSync, statSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import { join, dirname, relative, isAbsolute } from "node:path";
@@ -29,6 +37,7 @@ import { join, dirname, relative, isAbsolute } from "node:path";
 //   (설치 시 ~/.lively/hooks/ 로 평평하게 복사되므로) → user-install 의 HOOK_SCRIPTS 에 등재돼 있다.
 import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
+import { inScopeNow } from "./record-scope.mjs";
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -108,7 +117,9 @@ function yamlValue(v) {
   return JSON.stringify(String(v ?? ""));
 }
 // provenance 한 줄(#932) — 이 파일은 중앙 asset 의 사본이라 손으로 만든 로컬 자산과 겉이 같다.
-const PROVENANCE = "라이블리가 materialize 한 사본입니다. 편집은 MCP org_harness_asset_upsert(또는 관리탭 ▸ 하네스) — 이 파일 직접 수정은 다음 sync 에 덮어써집니다.";
+//  머리 문장(PROVENANCE_HEAD)은 «우리가 쓴 사본» 판정(isOurCopy, #5019)의 표식이기도 하다 — 바꾸면 이미 깔린 사본을 못 알아본다.
+const PROVENANCE_HEAD = "라이블리가 materialize 한 사본입니다.";
+const PROVENANCE = `${PROVENANCE_HEAD} 편집은 MCP org_harness_asset_upsert(또는 관리탭 ▸ 하네스) — 이 파일 직접 수정은 다음 sync 에 덮어써집니다.`;
 
 // codex 서브에이전트 = **TOML**(md 아님). 필수 키 name·description·developer_instructions(본문=시스템 프롬프트).
 //  값은 전부 TOML basic 문자열(JSON.stringify) — 개행·따옴표·한글이 그대로 escape 된다. multi-line `"""` 를 쓰면
@@ -256,26 +267,94 @@ function composeFile(asset0) {
   return `---\n${lines.join("\n")}\n---\n\n<!-- ${PROVENANCE} -->\n\n${asset.body || ""}\n`;
 }
 
-async function fetchAssets() {
-  if (!TOKEN) return null;
+const PRIMARY_WS = "primary";
+const WS_SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const wsSlug = (v) => { const s = String(v || "").trim().toLowerCase(); return WS_SLUG.test(s) ? s : null; };
+
+async function getJson(path, headers, ms) {
+  if (!TOKEN || ms <= 0) return null;
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), FETCH_MS);
+  const t = setTimeout(() => ctl.abort(), ms);
   try {
-    const url = `${GW}/api/ui/org/runner/assets?harness=${encodeURIComponent(HARNESS)}`;
-    const res = await fetch(url, { signal: ctl.signal, headers: { authorization: `Bearer ${TOKEN}`, ...SCOPE_HDRS } });
+    const res = await fetch(`${GW}${path}`, { signal: ctl.signal, headers: { authorization: `Bearer ${TOKEN}`, ...headers } });
     if (!res.ok) return null;
-    const j = await res.json();
-    return Array.isArray(j?.assets) ? j.assets : [];
+    return await res.json();
   } catch { return null; }
   finally { clearTimeout(t); }
+}
+
+async function fetchAssets(headers, ms) {
+  const j = await getJson(`/api/ui/org/runner/assets?harness=${encodeURIComponent(HARNESS)}`, headers, ms);
+  if (j === null) return null;
+  return Array.isArray(j?.assets) ? j.assets : [];
+}
+
+// 내 워크스페이스 목록과, 세션 신호로 게이트웨이가 판정한 이 세션의 워크스페이스(current).
+//  slugs=null 은 모른다(실패) → 다른 워크스페이스 항목은 건드리지 않는다. registry 모드가 아니면(single·managed) 이
+//  게이트웨이에서 헤더로 갈 다른 워크스페이스가 없다 → [] (managed 는 워크스페이스마다 주소가 달라 헤더 전환이 아니다).
+async function fetchMemberWorkspaces(ms) {
+  const j = await getJson("/api/ui/me/workspaces", SCOPE_HDRS, ms);
+  if (!j || typeof j !== "object") return { current: null, slugs: null };
+  const current = wsSlug(j.current);
+  if (j.mode !== "registry") return { current, slugs: [] };
+  if (!Array.isArray(j.workspaces)) return { current, slugs: null };
+  const slugs = j.workspaces
+    .filter((w) => w && (w.state === undefined || w.state === "active"))
+    .map((w) => wsSlug(w.slug)).filter(Boolean);
+  return { current, slugs };
 }
 
 function loadManifest() {
   try { const m = JSON.parse(readFileSync(MANIFEST, "utf8")); return (m && typeof m === "object") ? m : {}; }
   catch { return {}; }
 }
-function saveManifest(m) {
-  try { mkdirSync(LIVELY, { recursive: true }); writeFileSync(MANIFEST, JSON.stringify(m, null, 2), { mode: 0o600 }); } catch { /* fail-soft */ }
+// 받은 목록 저장(#5019) — 다른 하네스의 받기와 겹쳐도 남의 몫을 지우지 않는다.
+//  종전엔 시작할 때 읽은 목록 전체를 그대로 덮어써서, 두 하네스의 받기가 겹치면(claude·cursor 대화 시작이 동시,
+//  열린 세션 옆의 `lively update`) 나중에 쓴 쪽이 먼저 쓴 쪽 몫을 지웠다(#5013 테스트에서 3/3 재현). 몫이 지워진 파일은
+//  다음 받기가 «멤버 파일»로 보고 비켜서 영영 갱신·회수되지 않았다.
+//  → 쓰기 직전에 다시 읽어 **이 하네스 몫만** 바꾸고, 임시 파일 → rename 으로 원자 저장한다(반쯤 쓴 목록이 안 보이게).
+//   다시 읽기~rename 은 잠금 안에서 한다. 잠금은 디렉터리 생성(mkdir — 모든 플랫폼에서 원자적)이고, 못 잡아도(1.5초)
+//   그냥 쓴다 — 세션 시작을 막지 않는다(fail-open). 죽은 잠금(10초 넘음 — 받기 한 번은 5초 안에 스스로 끝난다)은 치운다.
+//  ⚠ 막는 건 **하네스끼리**의 겹침이다. 같은 하네스 둘이 겹치면(두 프로필·`lively update` 와 대화 시작) 각자 시작 때 계산한
+//   자기 몫을 통째로 쓰므로 여전히 나중 쪽이 이긴다 — 같은 자산 목록이라 대개 같은 결과고, 빠진 몫은 isOurCopy 가 다음 받기에서
+//   되찾는다(단 그사이 회수된 자산의 파일은 고아로 남을 수 있다).
+const LOCK = MANIFEST + ".lock";
+const LOCK_WAIT_MS = 1500;
+const LOCK_STALE_MS = 10000;
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 못 자면 바로 재시도 */ } };
+function withManifestLock(fn) {
+  // 상한은 단조 시계로 잰다(벽시계가 뒤로 뛰어도 늘지 않게). 죽은 잠금 판정만 mtime 과 견주는 벽시계다.
+  const deadline = performance.now() + LOCK_WAIT_MS;
+  let held = false;
+  for (;;) {
+    try { mkdirSync(LOCK); held = true; break; }
+    catch (e) {
+      // 상한은 맨 앞에서 본다 — 어떤 갈래로 돌아도(치울 수 없는 잠금 자리 등) 1.5초를 넘기지 않는다.
+      if (e?.code !== "EEXIST" || performance.now() > deadline) break;
+      let age = 0; try { age = Date.now() - lstatSync(LOCK).mtimeMs; } catch { continue; } // 방금 풀림 → 다시 잡기
+      if (age > LOCK_STALE_MS) { try { rmdirSync(LOCK); continue; } catch { /* 다른 쪽이 먼저 치움 · 디렉터리가 아님 */ } }
+      sleepSync(25);
+    }
+  }
+  try { return fn(); }
+  finally { if (held) { try { rmdirSync(LOCK); } catch { /* 이미 없음 */ } } }
+}
+function saveManifestFor(key, entries) {
+  try {
+    mkdirSync(LIVELY, { recursive: true });
+    withManifestLock(() => {
+      const m = loadManifest();
+      m[key] = entries;
+      const text = JSON.stringify(m, null, 2);
+      const tmp = `${MANIFEST}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+      // 임시 파일은 어떤 실패로 끝나도 치운다 — 이름이 매번 달라 남으면 아무도 안 지운다.
+      try { writeFileSync(tmp, text, { mode: 0o600 }); }
+      catch { try { rmSync(tmp, { force: true }); } catch { /* */ } return; }
+      // rename 이 실패하면(윈도우는 대상을 누가 열고 있으면 EPERM 등) 직접 쓰기로 물러선다 — 그 한 번은 원자적이지 않다.
+      try { renameSync(tmp, MANIFEST); }
+      catch { try { writeFileSync(MANIFEST, text, { mode: 0o600 }); } catch { /* fail-soft */ } finally { try { rmSync(tmp, { force: true }); } catch { /* */ } } }
+    });
+  } catch { /* fail-soft */ }
 }
 
 // 경로가 root 아래인지(containment). 심링크 통과는 별도 lstat 로 거부.
@@ -293,6 +372,22 @@ function anySymlink(paths) {
   return false;
 }
 
+// 목록에 없는데 자리에 있는 파일이 **라이블리가 쓴 사본**인가(#5019) — 모든 composer 가 PROVENANCE 를 박는다(최초 공개부터 같은 문구).
+//  그런 파일은 받은 목록에서 몫이 지워졌거나(동시 저장 경합 — saveManifestFor 머리말) 자산을 쓴 뒤 목록 저장 전에 끊긴 고아 사본이다.
+//  멤버 파일로 보고 비켜서면 그 자산은 영영 갱신·회수되지 않으므로 다시 맡는다 — 이미 피해를 본 PC 도 다음 받기에서 풀린다.
+//  표식 없는 파일(멤버 본인 자산)은 종전대로 보존. 표식은 composer 가 넣는 **줄 머리 모양**(`<!-- …` · TOML `# …`)일 때만
+//  인정한다 — 멤버 스킬이 본문에서 이 문장을 인용만 해도 걸리지 않게. ⚠ 사본을 표식째 손으로 고친 것(다른 하네스 자리로
+//  복사해 고친 것 포함)은 덮이는데, 표식 문구가 곧 «직접 수정은 다음 sync 에 덮어써집니다» 라는 계약이다.
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const OUR_COPY_RE = new RegExp("^(?:<!-- |# )" + escapeRe(PROVENANCE_HEAD), "m");
+function isOurCopy(file) {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > 2 * 1024 * 1024) return false;
+    return OUR_COPY_RE.test(readFileSync(file, "utf8"));
+  } catch { return false; }
+}
+
 // 자산 1개 materialize(변경 시에만 write). prevEntry=이전에 lively 가 심은 매니페스트 엔트리(있으면). 반환: {ok, changed, entry} | {ok:false}(skip).
 function writeAsset(asset, prevEntry) {
   const id = String(asset.id || "").trim().toLowerCase();
@@ -307,13 +402,13 @@ function writeAsset(asset, prevEntry) {
   if (anySymlink([file, place.skillDir].filter(Boolean))) return { ok: false, symlink: true, id };
   // ★ 비파괴① — lively 가 심지 않은 기존 파일(멤버 본인 자산)은 절대 덮지 않는다. 슬러그 충돌(admin id == 멤버 로컬 스킬 id)
   //  시 org 자산을 그 멤버엔 미배포하고 멤버 파일을 보존한다(managed=매니페스트에 이 id 가 있었나 = lively 소유였나).
-  const managed = !!prevEntry;
-  if (!managed && existsSync(file)) return { ok: false, collision: true, id };
+  const managed = !!prevEntry && prevEntry.file === file;
+  if (!managed && existsSync(file) && !isOurCopy(file)) return { ok: false, collision: true, id };
 
   const content = composeFile(asset);
   const entry = { kind, hash: asset.content_hash || "", file };
   // content_hash 동일 + 파일 존재 = 변경 없음(재작성 skip)
-  if (prevEntry?.hash && prevEntry.hash === entry.hash && existsSync(file)) return { ok: true, changed: false, entry };
+  if (managed && prevEntry.hash && prevEntry.hash === entry.hash && existsSync(file)) return { ok: true, changed: false, entry };
   try {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, content, { mode: 0o644 });
@@ -498,30 +593,100 @@ async function applyLocalPref() {
 async function main() {
   if (hookDisabled()) return;
   if (!TOKEN) return;
-  const assets = await Promise.race([fetchAssets(), new Promise((r) => setTimeout(() => r(null), HARD_MS))]);
-  if (assets === null) return; // fetch 실패/타임아웃 → fail-OPEN(현상 유지, prune 안 함)
+  // 기록 범위(#5016) — 작업 폴더 밖 세션은 인코그니토와 같다(자산 받기·인벤토리 보고 없음). 이미 깔린 스킬 파일은 그대로다 —
+  //  하네스가 시작할 때 사용자 폴더에서 읽는 것이라 훅으로는 숨길 수 없다. 판정은 record-scope.mjs 하나.
+  //  ⚠ 설치·업데이트가 «다음 세션 몫» 을 미리 받으려고 부를 때(--preload, lively.mjs preloadHarnessAssets)는 세션이 아니다 — 판정하지
+  //   않는다. 그 cwd 는 설치 명령을 친 자리일 뿐이라, 판정하면 작업 폴더 밖에서 설치한 컴퓨터는 미리 받기가 조용히 0이 된다.
+  //  «이 세션만 끔» 도 여기서 듣는다 — 이 훅은 입력을 읽지 않으므로 클로드가 훅에 싣는 지금 세션 id(env)로 본다(그 밖의 하네스는 폴더 판정만).
+  const sidEnv = HARNESS === "claude" || !HARNESS ? String(process.env.CLAUDE_CODE_SESSION_ID || "").trim() : "";
+  if (!process.argv.includes("--preload") && !inScopeNow({ env: process.env, input: sidEnv ? { session_id: sidEnv } : null, cwd: process.cwd(), harness: HARNESS, lively: LIVELY }).inScope) return;
+  const deadline = Date.now() + HARD_MS;
+  const left = () => Math.min(FETCH_MS, deadline - Date.now() - 100);
+  const [sessionAssets, mine] = await Promise.all([fetchAssets(SCOPE_HDRS, left()), fetchMemberWorkspaces(left())]);
+  if (sessionAssets === null) return; // fetch 실패/타임아웃 → fail-OPEN(현상 유지, prune 안 함)
+  // 세션 자산을 받은 그 헤더로 게이트웨이가 판정한 값이 정본이다 — env 는 그 응답을 못 받았을 때의 추정일 뿐이다.
+  const SESSION_WS = mine.current || wsSlug(process.env.LVLY_TENANT_SLUG) || PRIMARY_WS;
+  // current 를 못 받았고 slug env 도 없으면 세션 목록이 어느 워크스페이스 것인지 모른다 — 세션 id 가 있으면 세션 맵이, 없어도
+  //  매니지드면 주소(테넌트)가 워크스페이스를 정하므로 primary 라는 보장이 없다(매니지드의 이 조회는 CP 를 거친다 — CP 가 느리거나
+  //  죽으면 실패한다). 그래서 세션 목록은 자리를 갖고 갱신하되 이미 적힌 주인은 바꾸지 않는다(아래 guessedSession) — 추정 라벨로
+  //  자리를 가리면 세션 몫 갱신이 멈춘다(매니지드에서 CP 가 실패하는 동안 실측).
+  const sessionWsUnknown = !mine.current && !wsSlug(process.env.LVLY_TENANT_SLUG);
+  // 회수까지 미루는 것은 세션 맵으로만 소속이 정해지는 세션(세션 id 만 있음)이다 — 그 추정으로 회수하면 엉뚱한 워크스페이스 몫을 지운다.
+  //  세션 id 도 없으면 registry·single 은 primary 가 확실하고, 매니지드는 적힌 주인(테넌트)의 목록을 못 받은 것으로 보여 보류(held)된다.
+  const labelGuessed = sessionWsUnknown && !!SCOPE_HDRS["x-lively-session"];
+  const memberWs = mine.slugs;
+  const otherWs = memberWs ? [...new Set(memberWs)].filter((ws) => ws !== SESSION_WS) : [];
+  const otherAssets = await Promise.all(otherWs.map((ws) => fetchAssets({ "x-lively-workspace": ws }, left())));
+  // 짝훅(paired_hook_id)은 그 자산의 위험 통제인데 훅은 세션 워크스페이스 것만 돈다 — 다른 워크스페이스 세션에선 통제 없이
+  //  쓰이게 되므로 그 워크스페이스 세션에서만 깐다(다른 워크스페이스 세션에서는 받지 않은 것으로 보고 회수한다).
+  const unguarded = (a) => !(a && a.paired_hook_id);
+  const plans = [{ ws: SESSION_WS, assets: sessionAssets }, ...otherWs.map((ws, i) => ({ ws, assets: otherAssets[i] && otherAssets[i].filter(unguarded) }))];
+  const fetched = new Set(plans.filter((p) => p.assets !== null).map((p) => p.ws));
+  const members = memberWs ? new Set([SESSION_WS, ...memberWs]) : null;
 
   const manifest = loadManifest();
   const prev = (manifest[HARNESS] && typeof manifest[HARNESS] === "object") ? manifest[HARNESS] : {};
+  // 종전 항목엔 ws 가 없다 — 세션 워크스페이스 하나만 받던 때라 그 세션의 것으로 본다(같은 받기에서 다른 워크스페이스가 원하면 그쪽이 갖는다).
+  const ownerOf = (e) => (e && typeof e.ws === "string" && e.ws) ? e.ws : SESSION_WS;
+  // 짝훅 자산은 주인 워크스페이스 세션이 아니면 통제 훅이 안 돈다 — 세션 목록을 받은 받기에서는 다른 워크스페이스 몫을 남겨 두지 않는다.
+  const unguardedHere = (e) => e?.paired && ownerOf(e) !== SESSION_WS;
+  // 주인 워크스페이스의 목록을 이번에 못 받은 항목은 그대로 둔다(fail-OPEN) — 그 자리는 다른 워크스페이스가 가져가지 않는다.
+  const held = (e) => !unguardedHere(e) && !fetched.has(ownerOf(e)) && (!members || members.has(ownerOf(e)));
+  // 회수 보류 — held 에 더해, 라벨이 추정이면 이번엔 회수하지 않는다(쓰기·갱신은 그대로 한다). 짝훅 자산은 라벨로 주인을 가릴 수
+  //  없으므로 세션 목록에 있을 때만 산다(그 경우는 아래 desiredBy 갈래가 유지한다).
+  const keep = (e) => held(e) || (labelGuessed && !e?.paired);
+  // 종전 항목(ws 없음)의 주인은 사실 모른다 — 마지막 세션의 워크스페이스 몫이다. 이번에 목록을 못 받은 워크스페이스가 하나라도
+  //  있으면 그쪽 몫일 수 있으므로, 이번 받기의 어느 목록도 가져가지 않은 종전 항목은 회수하지 않는다(모든 목록을 받은 받기에서 정리된다).
+  const allFetched = memberWs !== null && plans.every((p) => p.assets !== null);
+  const legacyHeld = (e) => !allFetched && !(e && typeof e.ws === "string" && e.ws);
   const next = {};
   let changed = false;
-  const desiredIds = new Set();
+  const desiredBy = new Map(); // id → { ws, paired } 이번에 그 자리를 가진 워크스페이스
+  const shadowed = [];         // 같은 이름 자산이 이미 자리를 가져 생략한 다른 워크스페이스 몫 — 워크스페이스마다 기본 스킬이 시드돼 겹치므로 한 줄로 모아 알린다
+  const sameFile = (a, b) => {
+    if (relative(a, b) === "") return true;
+    try { const x = statSync(a), y = statSync(b); return x.dev === y.dev && x.ino === y.ino; } catch { return false; }
+  };
+  // 받은 목록 항목의 file 이 **지금 하네스 홈에서** 그 종류·id 가 놓이는 자리인가. 받은 목록은 HOME 에 하나라, 한 OS 계정을
+  //  여러 Claude 프로필(CLAUDE_CONFIG_DIR)이 같이 쓰면 — 비격리 중앙 박스의 구성원별 프로필(#346)이 기본값이다 — 항목이 다른
+  //  프로필의 자리를 가리킬 수 있다. 그 파일은 그 프로필의 사본이다(지우면 그 구성원 세션의 스킬이 사라진다).
+  const placedHere = (e, id) => { const p = e?.kind ? placement(e.kind, id) : null; return !!p && sameFile(p.file, e.file); };
 
-  for (const a of assets) {
-    const id = String(a?.id || "").trim().toLowerCase();
-    if (!SLUG.test(id)) continue;
-    desiredIds.add(id); // 게이트웨이가 이 멤버에게 원하는 자산(써졌든 아니든)
-    const res = writeAsset(a, prev[id]);
-    if (res.ok) { next[id] = res.entry; if (res.changed) changed = true; }
-    else if (res.collision) process.stderr.write(`[lively] 자산 '${id}' — 동명의 로컬 파일이 이미 있어 배포 생략(멤버 자산 보존)\n`);
-    // res.ok=false(미지원 codex·심링크·충돌·일시 write 실패): next 에 안 넣지만 desiredIds 에 있어 prune 안 됨(멤버 파일 보존·다음 세션 재시도).
+  for (const { ws: planWs, assets } of plans) {
+    if (assets === null) continue;
+    // 세션 목록이 실제로 어느 워크스페이스 것인지 모르면 — 세션 몫은 자리를 갖고 갱신하되, 이미 적힌 주인은 바꾸지 않는다.
+    const guessedSession = sessionWsUnknown && planWs === SESSION_WS;
+    for (const a of assets) {
+      const id = String(a?.id || "").trim().toLowerCase();
+      if (!SLUG.test(id)) continue;
+      const ws = guessedSession && prev[id]?.ws ? prev[id].ws : planWs;
+      if (desiredBy.has(id) || (!guessedSession && prev[id] && held(prev[id]))) {
+        if (desiredBy.get(id)?.ws !== ws) shadowed.push(`${id}@${ws}`);
+        continue;
+      }
+      desiredBy.set(id, { ws, paired: !!a.paired_hook_id }); // 게이트웨이가 이 멤버에게 원하는 자산(써졌든 아니든)
+      const res = writeAsset(a, prev[id]);
+      if (res.ok) {
+        next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true } : {}) }; if (res.changed) changed = true;
+        // 같은 id 라도 워크스페이스마다 종류가 다를 수 있다(skill ↔ command) — 자리가 바뀌면 옛 자리의 사본을 거둔다.
+        //  단 옛 자리가 이 하네스 홈의 것일 때만이다(placedHere) — 다른 프로필의 사본은 종류 전환이 아니다.
+        if (prev[id]?.file && !sameFile(prev[id].file, res.entry.file) && placedHere(prev[id], id)) { removeAsset(prev[id]); changed = true; }
+      }
+      else if (res.collision) process.stderr.write(`[lively] 자산 '${id}' — 동명의 로컬 파일이 이미 있어 배포 생략(멤버 자산 보존)\n`);
+      // res.ok=false(미지원 codex·심링크·충돌·일시 write 실패): next 에 안 넣지만 desiredBy 에 있어 prune 안 됨(멤버 파일 보존·다음 세션 재시도).
+    }
   }
-  // desired 지만 이번에 (재)작성 안 됨(일시 실패 등) → 소유권 유지 위해 이전 매니페스트 엔트리 보존(파일 prune 방지).
-  for (const id of Object.keys(prev)) if (desiredIds.has(id) && !next[id]) next[id] = prev[id];
-  // prune — 게이트웨이가 더는 원치 않는 것(회수/비활성/타깃 제외)만 제거. fetch 성공했을 때만 도달(fail-OPEN).
-  for (const id of Object.keys(prev)) if (!desiredIds.has(id)) { removeAsset(prev[id]); delete next[id]; changed = true; }
-  manifest[HARNESS] = next;
-  saveManifest(manifest);
+  if (shadowed.length) process.stderr.write(`[lively] 같은 이름 자산 ${shadowed.length}개는 먼저 받은 워크스페이스 판을 썼다(생략: ${shadowed.join(", ")})\n`);
+  for (const id of Object.keys(prev)) {
+    if (next[id]) continue;
+    const e = prev[id];
+    // desired 지만 이번에 (재)작성 안 됨(일시 실패 등) → 소유권 유지 위해 이전 매니페스트 엔트리 보존(파일 prune 방지).
+    if (desiredBy.has(id)) { const d = desiredBy.get(id); const { paired: _p, ...rest } = e; next[id] = { ...rest, ws: d.ws, ...(d.paired ? { paired: true } : {}) }; continue; }
+    if (keep(e) || legacyHeld(e)) { next[id] = e; continue; }
+    // prune — 주인 워크스페이스가 더는 원치 않거나(회수/비활성/타깃 제외) 내가 그 워크스페이스에서 빠졌다. fetch 성공했을 때만 도달(fail-OPEN).
+    removeAsset(e); changed = true;
+  }
+  saveManifestFor(HARNESS, next);
   if (changed) emitReload();
 
   // 웹 토글 지시 반영(#891 슬라이스 2) — 이 머신에서 끄기로 한 로컬 파일을 .disabled rename(비파괴).

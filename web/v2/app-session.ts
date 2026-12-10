@@ -9,9 +9,12 @@
 //   동의 창을 띄우고, 동의하면 POST /apps/:id/grant(선언 상한 그대로 — 서버가 매니페스트 부분집합으로 고정)한 뒤
 //   **한 번** 재시도한다. 거절하면 조용히 멈춘다(세션 안 뜸).
 import { appIconSpecOf, type AppIconSpec } from './glass-icon.js';   // #4769 앱 아이콘 선언
-import { api, el, toast } from '../core.js';
+import { api, el, state, toast } from '../core.js';
 import { runPrefs } from './run-picker.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
+import { pickRunNode } from './node-pick.js';   // #6023 «어느 컴퓨터에서 열까요»
 import { toolExplain } from '../lib/tool-explain.js';   // #4632 동의 창 도구 칩의 쉬운 설명
+import { aiRunConsentText, type AiAccountSnapshot } from '../lib/ai-run-consent.js';   // 동의 창 «AI 실행» 줄 — 이 앱이 실제로 쓰는 실행 계정
 import { declaresServer } from '../lib/app-screen.js';   // #4485 후속 — 화면 앱 판정 한 벌
 
 export interface SessionApp {
@@ -53,9 +56,14 @@ export interface SessionApp {
   icon: AppIconSpec | null;   // #4769 — 매니페스트가 선언한 앱 아이콘(없으면 기본 그림)
 }
 
-/** 설치된 세션 앱 = status 'active' + enabled. 런치패드·앱서랍이 격자에 싣는다. */
+/** 설치된 세션 앱 = status 'active' + enabled. 런치패드·앱서랍이 격자에 싣는다. 못 받으면 조용히 빈 목록(아래 fetchSessionApps 가 던지는 것을 삼킨다). */
 export async function listSessionApps(): Promise<SessionApp[]> {
-  try {
+  // 앱 레지스트리가 아직 없는 배포(구버전)·권한 없음 등 — 조용히 빈 목록(런치패드는 화면앱만 보인다).
+  return fetchSessionApps().catch(() => []);
+}
+/** listSessionApps 와 같은 목록인데 **못 받으면 던진다**(#4878) — «빈 워크스페이스» 와 «못 받음» 을 갈라야 하는 자리(최근 줄 · 레일의 설치 앱 목록 — 못 받았다고 받아 둔 목록을 비우면 안 된다)가 쓴다. */
+export async function fetchSessionApps(): Promise<SessionApp[]> {
+  {
     const out: any = await api('/api/ui/apps');
     const rows: any[] = Array.isArray(out?.apps) ? out.apps : [];
     return rows
@@ -87,9 +95,6 @@ export async function listSessionApps(): Promise<SessionApp[]> {
           appFolder: perm.app_folder === true,   // #4673
           icon: appIconSpecOf(a.manifest) };   // #4769
       });
-  } catch (e: any) {
-    // 앱 레지스트리가 아직 없는 배포(구버전)·권한 없음 등 — 조용히 빈 목록(런치패드는 화면앱만 보인다).
-    return [];
   }
 }
 
@@ -133,7 +138,8 @@ export function ensureAppGrant(appId: string, title?: string): Promise<boolean> 
       || { id: appId, title: title || appId, version: '', scopes: [], tools: [], pages: [], server: false, tables: [], sites: [], net: [], notifications: false, chatSend: false, projectFiles: [], workspaceFiles: [], appFolder: false,
         editMode: 'all' as const, editMembers: [], canEdit: false, installedBy: '', installedAt: 0, studio: null, ...appStateOf(null),
         instances: { project: 'optional' as const, multiplicity: 'multiple' as const }, system: null, source: {}, icon: null };
-    if (!(await appConsent(app))) return false;
+    const aiRun = app.tools.includes('app_ai_run') ? await aiRunLine(appId) : undefined;
+    if (!(await appConsent(app, aiRun))) return false;
     await api('/api/ui/apps/' + encodeURIComponent(appId) + '/grant', { method: 'POST', body: JSON.stringify({}) });
     return true;
   })().finally(() => { grantInFlight.delete(appId); });
@@ -141,9 +147,23 @@ export function ensureAppGrant(appId: string, title?: string): Promise<boolean> 
   return run;
 }
 
+/**
+ * 동의 창 «AI 실행» 줄의 글 — 워크스페이스 실행 계정 설정(app_ai_account · 구성원 누구나 · 동의 전에도 읽힌다)으로 이 앱이 실제로 쓰는 계정을 말한다(lib/ai-run-consent).
+ *  못 읽거나 늦으면(AI_ACCOUNT_WAIT_MS) 계정을 단정하지 않는 문구로 — 동의 창은 기다리게 하지 않는다.
+ */
+const AI_ACCOUNT_WAIT_MS = 2500;
+async function aiRunLine(appId: string): Promise<string> {
+  let timer = 0;
+  const snap = await Promise.race([
+    (api('/api/ui/ai-account') as Promise<AiAccountSnapshot>).catch(() => null),
+    new Promise<null>((r) => { timer = window.setTimeout(() => r(null), AI_ACCOUNT_WAIT_MS); }),
+  ]).finally(() => window.clearTimeout(timer));
+  return aiRunConsentText(snap, appId, String((state.me && state.me.userId) || ''));
+}
+
 export async function spawnAppSession(
   appId: string,
-  opts?: { title?: string; projectId?: number | null; initialPrompt?: string },
+  opts?: { title?: string; projectId?: number | null; initialPrompt?: string; node?: string },
 ): Promise<{ id: string } | null> {
   if (spawning) return null;
   spawning = true;
@@ -158,20 +178,24 @@ export async function spawnAppSession(
     }
     return { id };
   } catch (e: any) {
-    toast('앱을 열지 못했어요 — ' + (e && e.message ? e.message : e), true);
+    toast('앱을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
     return null;
   } finally { spawning = false; }
 }
 
 /** 앱 세션을 열고 그 대화 화면(#/s/<id>)으로 간다 — 전역 런치패드용. */
-export async function openAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string }): Promise<boolean> {
-  const s = await spawnAppSession(appId, opts);
+//  #6023 — 띄우기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). anchor 가 없으면 지금 초점이 있는 단추에 붙는다. 그만두면 false.
+export async function openAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string } & { anchor?: HTMLElement | null }): Promise<boolean> {
+  const p = runPrefs();
+  const node = await pickRunNode(opts?.anchor || null, { title: '앱 세션 열기', name: opts?.title || appId, harness: await runAi(p) });
+  if (node === null) return false;
+  const s = await spawnAppSession(appId, { title: opts?.title, projectId: opts?.projectId, initialPrompt: opts?.initialPrompt, ...(typeof node === 'string' ? { node } : {}) });
   if (!s) return false;
   location.hash = '#/s/' + encodeURIComponent(s.id);
   return true;
 }
 
-async function postAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string }): Promise<string> {
+async function postAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string; node?: string }): Promise<string> {
   const p = runPrefs();
   const projectId = Number(opts?.projectId || 0);
   const endpoint = projectId > 0 ? `/api/ui/v6/projects/${projectId}/sessions` : '/api/ui/terminal/sessions';
@@ -179,21 +203,22 @@ async function postAppSession(appId: string, opts?: { title?: string; projectId?
     method: 'POST',
     body: JSON.stringify({
       label: (opts?.title || appId).slice(0, 28),
-      harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude',
+      harness: await runAi(p),
       flags: p.flags && typeof p.flags === 'object' ? p.flags : {},
       autoApprove: !!p.autoApprove, appId,
       ...(projectId > 0 ? {} : { rootKey: 'personal' }),
       ...(opts?.initialPrompt ? { initialPrompt: opts.initialPrompt } : {}),
+      ...(typeof opts?.node === 'string' ? { node: opts.node } : {}),   // #6023 안 주면 종전대로 싣지 않는다(서버 규칙)
     }),
   });
   const id = out && out.session && out.session.id ? String(out.session.id) : '';
-  if (!id) throw new Error('세션 id 를 받지 못했습니다');
+  if (!id) throw new Error('세션 번호를 받지 못했어요.');
   return id;
 }
 
 // ── 동의(grant) 창 — 이 앱을 내 자격으로 쓰겠다는 확인. 선언 상한(scope·도구)을 그대로 보여 준다. ──
 //  네이티브 confirm() 은 안 쓴다(브라우저 모달은 이벤트를 막는다) — DOM 오버레이 + Esc/밖클릭 취소.
-function appConsent(app: SessionApp): Promise<boolean> {
+function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
   return new Promise((resolve) => {
     let done = false;
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') finish(false); };
@@ -242,21 +267,22 @@ function appConsent(app: SessionApp): Promise<boolean> {
         // 세션에 글 보내기(#4594) — 이것도 성격이 다르다: '앱이 내 AI 세션을 움직이나'. 붙은 세션에만, 내가 누른 동작에서만 들어간다.
         app.chatSend ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '세션에 글 보내기' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱에서 내가 단추를 누르면 그 내용이 이 앱을 붙인 AI 세션에 메시지로 들어가요 — 앱이 혼자 보내진 않아요(분당 20건까지)' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱에서 내가 단추를 누르면 그 내용이 이 앱을 붙인 AI 세션에 메시지로 들어가요. 앱이 혼자 보내지는 않아요(분당 20건까지).' }))) : null,
         // 에이전트 작업(#4490) — '앱이 내 Claude 구독으로 사람 없는 작업을 돌리나'. 도구 칩 하나로는 무게가 안 보인다: 작업은 나로서(내 구독 · 내 홈의
         //  로그인·파일) 돌고, 받는 길은 이 앱 화면에서 내가 보낸 것뿐이다(앱 서버 · 자동화 · 작업 안에서는 거절 — agent-jobs/service.ts).
         app.tools.includes('agent_job_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '에이전트 작업' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도 작업 컨테이너에서 나로서 돌려요 — 내 Claude 구독을 쓰고 내 홈의 파일·로그인에 닿아요. 앱 서버나 자동화가 혼자 보내진 않아요' }))) : null,
-        // AI 실행(#4488 앱 v2-9) — '앱이 AI 를 돌리나(누구 돈 · 누구 계정으로)'. 실행 계정은 워크스페이스가 정한다: API 키면 워크스페이스 돈,
-        //  구독이면 **내 구독**(내가 이 앱 화면에서 보낸 요청만 · 내 자리). 설계 §5 «grant 항목 — 내 AI 계정 사용 · 붙은 세션에서 실행 · 새 대화 만들기» 를 한 줄에.
+            el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도 작업 컨테이너에서 내 이름으로 돌려요. 내 Claude 구독을 쓰고 내 홈의 파일과 로그인에 닿아요. 앱 서버나 자동화가 혼자 보내지는 않아요.' }))) : null,
+        // AI 실행(#4488 앱 v2-9) — '앱이 AI 를 돌리나(누구 돈 · 누구 계정으로)'. 실행 계정은 워크스페이스가 정하고(작업별 > 앱별 > 기본값 > API 키 —
+        //  src/ai-runs/plan.ts resolveAccount) 묻는 사람의 구독으로 넘어가는 길은 없다. 그래서 고정 문구 대신 이 앱이 실제로 쓰는 계정을 말한다 —
+        //  API 키 · 공용 시트(#5081) · 내 구독 · 남의 구독 · 정해지지 않음(lib/ai-run-consent · ensureAppGrant 가 설정을 읽어 넘긴다).
         app.tools.includes('app_ai_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: 'AI 실행' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱이 AI 에게 일을 시킬 수 있어요 — 워크스페이스 API 키가 있으면 그 돈으로, 아니면 내 Claude 구독으로(내가 이 앱 화면에서 보낸 요청만 · 내 이름으로 새 대화) 돌아요. 실행 기록은 이 앱의 AI 실행 목록에 남아요' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: aiRunText ?? aiRunConsentText(null, app.id, '') }))) : null,
         // 백그라운드 작업(#4486 앱 v2-7) — '앱 서버가 내 이름으로 뒤에서 일을 하나'. 서버를 둔 앱(web.server)이 함의한다. 화면을 닫아도 15분까지 돈다.
         app.tools.includes('app_job_start') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '백그라운드 작업' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱의 서버가 오래 걸리는 일을 뒤에서 내 이름으로 처리할 수 있어요 — 화면을 닫아도 한 번에 15분까지 돌고, 이 앱에 동의한 범위 안에서만 움직여요. 진행과 결과는 이 앱의 작업 목록에 남아요' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱의 서버가 오래 걸리는 일을 뒤에서 내 이름으로 처리할 수 있어요. 화면을 닫아도 한 번에 15분까지 돌고, 이 앱에 동의한 범위 안에서만 움직여요. 진행과 결과는 이 앱의 작업 목록에 남아요.' }))) : null,
         // 프로젝트 자료 읽기(#4592) — '내 프로젝트의 파일이 앱으로 들어오나'. 붙인 세션의 프로젝트에서, 선언한 종류만, 읽기만.
         app.projectFiles.length ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '프로젝트 자료 읽기' }),
           el('div', { class: 'v2-consent-chips' },
@@ -269,7 +295,7 @@ function appConsent(app: SessionApp): Promise<boolean> {
         //  동의한 구성원이 함께 보고(세션에 붙이면 .lively/apps/<앱>/ 로도 보인다), 다른 폴더 · 다른 앱 폴더에는 닿지 않는다.
         app.appFolder ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '앱 폴더' }),
           el('div', { class: 'v2-consent-chips' },
-            el('span', { class: 'v2-consent-chip', text: '이 앱 전용 폴더에 파일을 올리고 받을 수 있어요(내 이름으로 올려요). 이 앱에 동의한 구성원이 그 파일을 함께 봐요 — 다른 폴더에는 닿지 않아요' }))) : null,
+            el('span', { class: 'v2-consent-chip', text: '이 앱 전용 폴더에 파일을 올리고 받을 수 있어요(내 이름으로 올려요). 이 앱에 동의한 구성원이 그 파일을 함께 봐요. 다른 폴더에는 닿지 않아요.' }))) : null,
         // 선언된 사이트 — 앱이 화면에 싣거나 직접 연결하는 곳. 없으면 줄 자체를 안 그린다(없는 걸 설명하지 않는다).
         app.sites.length ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '사이트' }),
           el('div', { class: 'v2-consent-chips' }, ...chips(app.sites.map((d) => d === '*' ? '모든 사이트(화면에 싣기)' : d), ''))) : null,

@@ -93,26 +93,34 @@ export function tenantSlug(): string | null {
   return s && SAFE_SLUG.test(s) ? s : null;
 }
 
+/** registry 의 primary 워크스페이스 이름 — `org/tenancy/registry.PRIMARY_SLUG` 와 같아야 한다(번들 경계로 import 하지 못한다 · catalog.test 가 맞춘다). */
+export const REGISTRY_PRIMARY_SLUG = "primary";
+
 /**
  * 테넌트별 루트의 base 디렉터리. 템플릿에 `{slug}` 를 넣어 쓴다
  * (예: `LIVELY_TENANT_ROOT_TEMPLATE=/var/lib/lvly/tenants/{slug}/work`).
- * 템플릿이 없거나 컨텍스트가 없으면 null → 종전 경로.
+ * 템플릿이 없거나 컨텍스트가 없거나 registry 의 primary 면 null → 종전 경로.
  */
 function tenantRootBase(): string | null {
   // 셀프호스트 registry(#1750 S3) — 템플릿 미설정이면 홈 아래 기본 자리로 워크스페이스별 파일루트를 가른다.
-  //  primary 는 slug 가 없어 여기 안 걸린다(= 종전 경로 그대로, 기존 파일 무회귀). DB 만 갈라지고 파일이
+  //  primary 는 종전 경로 그대로다(기존 파일 무회귀) — 요청에선 slug 가 없고, 정비가 이름 «primary» 를 달고 오면 아래 가드가 받는다. DB 만 갈라지고 파일이
   //  섞이면 파일 탐색기에서 곧바로 남의 파일이 보인다 — 그래서 기본값이 있어야 한다(옵트인이 아니라).
   //  ⚠ #2599 T3 — 이 술어의 **정본은 `org/tenancy/state.registryModeActive()`** 이고, 다른 인라인
   //   재구현 3곳은 그 호출로 접었다. 여기만 남긴 이유는 «못 접어서» 가 아니라 **번들 경계** 다:
   //   catalog 는 노드 에이전트 번들에 실리는데(scripts/node-agent-allowed-modules.json) 정본이 사는
   //   org/tenancy/state 는 안 실린다 — import 하면 ops/state-dir 까지 딸려 들어간다(#2165: 간선 하나가
   //   11개를 끌었다). 접는 값보다 경계를 지키는 값이 커서 남긴다. 철자를 고칠 일이 생기면 **정본과 함께** 고쳐라.
+  const registry = (process.env.LIVELY_TENANCY_MODE || "").trim().toLowerCase() === "registry";
   const tpl = process.env.LIVELY_TENANT_ROOT_TEMPLATE
-    || ((process.env.LIVELY_TENANCY_MODE || "").trim().toLowerCase() === "registry"
-      ? path.join(os.homedir(), "lively", "workspaces", "{slug}") : "");
+    || (registry ? path.join(os.homedir(), "lively", "workspaces", "{slug}") : "");
   if (!tpl || !tpl.includes("{slug}")) return null;
   const slug = tenantSlug();
   if (!slug) return null;
+  //  ⚠ registry 의 primary 는 이름을 들고 와도 종전 경로다. 요청은 primary 를 이름 없이 넘기지만(org/tenant-middleware — 헤더 없음 ·
+  //   'primary' = 컨텍스트 없이 통과), 정비 타이머는 워크스페이스마다 withTenant({ slug: "primary" }) 로 돈다(scheduler/tenant-fanout).
+  //   그때 템플릿 자리를 주면 같은 primary 를 요청과 정비가 다른 폴더로 본다(#5082 실측 2026-10-29 — 정비가 다시 띄운 앱 AI 작업이
+  //   종전 앱 폴더 /srv/lively/apps 가 아니라 ~/lively/workspaces/primary/apps 를 만들려다 실패했다).
+  if (registry && slug === REGISTRY_PRIMARY_SLUG) return null;
   return tpl.replace("{slug}", slug);
 }
 
@@ -159,8 +167,27 @@ export interface FlagDef { name: string; label: string; desc: string; type: "sel
 //  제미나이=안티그래비티 · xAI=그록 빌드 · 그 밖=오픈코드). 매핑을 화면에 두지 않고 여기 표에 두는 이유는 소비자가
 //  셋이기 때문이다(홈 입력창 · 프로젝트 '클로드로 실행' · 세션 대화창) — 세 곳에 같은 if 를 쓰면 한쪽만 고쳐진다.
 export interface HarnessProvider { id: string; label: string }
+/**
+ * (#5058) 세션 플래그 묶음에 싣는 «오토모드» 표식 — 값 "1". 화면의 선택지(FlagDef)가 아니라 **세션이 어떤 권한으로 떴나**를 적는 칸이라
+ *  flags 와 같은 자리(@box_flags)에 남는다 — 그래서 복원·복제·다른 AI 로 넘기기가 따로 배선 없이 같은 권한으로 다시 뜬다.
+ *  createSession 이 이걸 보고 그 하네스의 autoModeArgv 를(없으면 autoApproveFlag 를) 붙인다.
+ */
+export const AUTO_MODE_FLAG = "@auto_mode";
 export interface Harness {
   key: string; label: string; bin: string; provider: HarnessProvider; autoApproveFlag?: string; flags: FlagDef[];
+  /**
+   * (#5058) 그 하네스의 **오토모드** — 승인을 하네스가 스스로 검토해 넘기되 샌드박스·안전장치는 남는 자리. autoApproveFlag(전부 건너뜀)보다 한 칸 아래다.
+   *  없으면 오토모드를 청한 세션은 autoApproveFlag 로 뜬다(«오토모드 이상»). 실측 근거는 각 행 주석.
+   */
+  autoModeArgv?: string[];
+  /**
+   * (#5321) 그 하네스의 **확인 후 실행**을 argv 로 못 박는다 — 세션 표식 @auto_mode="0" 일 때 붙인다.
+   *  표식이 없으면(복원·구 호출자) 종전대로 아무것도 안 붙여 하네스의 기기 설정을 따른다.
+   *  왜 필요한가: 기기 설정이 하네스마다 따로 논다(실측 2026-11-04 맥미니 — ~/.claude settings defaultMode=auto 라 Claude 는
+   *  묻지 않고, ~/.codex config approvals_reviewer=user 라 Codex 는 명령마다 물었다). 화면의 「실행 승인」 값이 곧 실제 동작이
+   *  되려면 세 칸(확인·오토·자동) 모두 argv 로 말해야 한다.
+   */
+  askModeArgv?: string[];
   /** 모델마다 허용 추론강도가 다를 때 UI가 잘못된 조합을 만들지 않게 하는 표. 미지정 모델은 --effort 전체 선택지를 쓴다. */
   effortsByModel?: Record<string, string[]>;
   // #1516 런처 안내의 하네스별 부분(harnessFailNotice 가 읽는다 — 문구를 그 함수에 하드코딩하지 않는다).
@@ -198,11 +225,20 @@ export interface Harness {
   forkArgv?: (id: string) => string[];
   // 이미 떠 있는 세션의 모델·추론강도를 바꾸는 **타이핑 한 줄**(#1758 세션 대화창). 세션은 이미 argv 로 떴으므로
   //  플래그로는 못 바꾼다 — 사람이 터미널에서 치는 것과 같은 슬래시 명령을 주입하는 수밖에 없다(POST …/runtime).
-  //  ⚠ **인자를 받는 명령이 실증된 하네스에만 둔다.** codex 의 `/models`·opencode 의 `/model` 은 고르는 팝업이라
-  //   인자를 안 받고(실측: codex 바이너리에 `/model <arg>` 문자열 없음, 추론강도는 키보드 단축키), antigravity 는
+  //  ⚠ **인자를 받는 명령이 실증된 하네스에만 둔다.** opencode 의 `/model` 은 고르는 팝업이라 인자를 안 받고, antigravity 는
   //   슬래시로 바꾸는 경로가 확인되지 않았다. 없는 하네스도 화면 선택기는 보이되, 같은 프로세스에 거짓 명령을 넣지 않고
   //   같은 작업 자리의 새 프로세스로 맥락을 넘긴다(session-chat.ts handoff).
-  runtimeCmd?: { model?: (v: string) => string; effort?: (v: string) => string };
+  //   codex 는 0.157 무렵까지 팝업뿐이었으나 0.166 은 인자를 받는다(#5332 실측 — 아래 codex 행).
+  //  both — 두 축을 **한 줄**로 바꾸는 명령(있으면 둘을 함께 바꿀 때 이것 하나만 친다). codex 의 `/model <모델>` 은 추론강도를
+  //   그 모델의 기본으로 되돌리므로, 화면은 모델을 바꿀 때 지금 강도를 함께 실어 이 한 줄로 보낸다(#5332 실측).
+  runtimeCmd?: { model?: (v: string) => string; effort?: (v: string) => string; both?: (model: string, effort: string) => string };
+  // TUI 로 띄울 때 **늘** 붙이는 인자(#5332). 이어 열기·복제 서브커맨드 뒤에 붙는다(codex `resume`/`fork` 도 같은 옵션을 받는다 — --help 확인).
+  //  대화 런타임·app-server·로그인 세션(pane 이 셸)에는 붙지 않는다 — 그 길은 이 cmd 를 실행하지 않는다.
+  tuiArgv?: string[];
+  // TUI 로 띄울 때 붙이되 **그 판이 아는 경우에만** 붙이는 인자(#5332). 런처가 세션이 도는 기계에서 `<bin> --help` 를 보고
+  //  그 낱말이 있으면 argv 끝에 붙인다(harnessLaunchArgv · LAUNCH_PROBE). 판을 게이트웨이에서 미리 알 길이 없어서다 —
+  //  세션 컨테이너·노드마다 설치본이 다르고, 모르는 인자를 주면 하네스가 기동하자마자 죽는다(codex 0.155 이하에 `--no-daemon`).
+  tuiProbeArgv?: string[];
   // 터미널 입력칸에 **치던 글을 잠깐 치워 두는 키**(원준 2026-10-10: «메시지를 치다가 모델이나 effort 를 바꾸면 제대로 안 돼 …
   //  치던 내용은 유지된 채로 바꾸고 싶다»). runtimeCmd 는 입력칸에 한 줄을 쳐서 제출하므로, 사람이 치던 글이 있으면 그 뒤에
   //  `/model …` 이 붙어 한 덩어리로 나갔다. 이 키를 명령 **앞에** 붙여 보내면 하네스가 치던 글을 치워 두었다가 명령이
@@ -217,6 +253,8 @@ export const HARNESSES: Harness[] = [
   {
     key: "claude", label: "Claude Code", bin: "claude", provider: { id: "anthropic", label: "Anthropic" },
     autoApproveFlag: "--dangerously-skip-permissions",
+    autoModeArgv: ["--permission-mode", "auto"],   // 실측(claude --help): --permission-mode choices acceptEdits·auto·bypassPermissions·manual·dontAsk·plan
+    askModeArgv: ["--permission-mode", "manual"],   // (#5321) 실측(claude --help 2026-11-04) — 같은 choices 의 manual
     flags: [
       // desc 는 폼에서 드롭다운 아래 회색 캡션으로 붙는다 — '비우면 기본' 류는 빈 값 옵션 라벨('(자동)')이 이미 말하므로 두지 않는다(#1145).
       // 2026-08-24 Claude Code 2.1.241 --help 가 현행 별칭으로 fable·opus·sonnet 을 직접 안내한다.
@@ -250,6 +288,12 @@ export const HARNESSES: Harness[] = [
     // Codex CLI 0.154.0 --help 실측: 종전 --yolo 는 더 이상 인식하지 않는다.
     // 이 플래그는 승인과 샌드박스를 함께 끄므로, 홈의 「자동 승인」을 켠 세션에만 붙인다.
     autoApproveFlag: "--dangerously-bypass-approvals-and-sandbox",
+    //  실측(codex-cli 0.164.0 --help): «Route approval requests through automatic review using the workspace-write sandbox».
+    //   TUI 의 Shift+Tab 은 이게 아니다 — 기본 ↔ 계획(Plan) 모드 전환이다(권한은 /permissions).
+    autoModeArgv: ["--approve-for-me"],
+    //  (#5321) 확인 후 실행 — 승인 검토자를 사람으로 못 박는다(config.toml 의 approvals_reviewer 가 auto_review 여도 이 세션은 묻는다).
+    //   실측(codex-cli 0.166.0): /status 가 «Approve for me» ↔ 기본을 이 키로 가른다.
+    askModeArgv: ["-c", 'approvals_reviewer="user"'],
     // 2026-08-24 Codex CLI 0.149.1 기준 현행 카탈로그. gpt-5.5를 기본 표기로 남기면
     // 새 세션 화면에서 5.6 계열을 애초에 고를 수 없어, 실제 설치본보다 UI가 뒤처진다.
     // default 의 뜻(#3778 개정) — 새 세션 화면이 **이 값을 골라 둔다**(그리고 그대로 넘긴다). 종전엔 표기용이라
@@ -257,19 +301,54 @@ export const HARNESSES: Harness[] = [
     //  ⚠ 낡은 문자열에 사용자가 묶이는 것은 여전히 막는다 — 화면은 이 값을 **기억에 저장하지 않는다**(사람이
     //   직접 고른 값만 저장). 그래서 codex 가 기본을 올려 이 줄을 고치면, 손대지 않은 사람은 그대로 따라온다.
     flags: [
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini"], default: "gpt-5.6-sol" },
+      // 중앙 세션 이미지와 함께 갱신한다 — codex-cli 0.172.0 `codex debug models` 실측(2026-11-24 · 2026-12-06 gpt-6.2-sol).
+      //  ⚠ 모델은 codex 를 올리지 않아도 OpenAI 서버가 새로 내려준다(0.172.0 그대로 6.2-sol 이 생겼다 — 맥미니 models_cache.json 실측).
+      //   이 줄은 손으로 적는 표라 새 모델이 나올 때마다 뒤처진다(11-04 6.1 추가 → 11-06 중앙 0.157.1 이 몰라 뺌 → 11-24 다시 넣음 → 12-06 6.2).
+      // 자동화·새 세션 기본 모델은 유지하고, 지원하는 6.x 모델을 명시적으로 고를 수 있게 한다.
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"], default: "gpt-6-sol" },
       // Codex CLI는 현재 launch-time reasoning effort를 config로 받는다. 일반 --effort 플래그가 아니라
       // session 생성기에서 별도 argv로 정규화한다. UI 계약은 다른 하네스와 동일하게 유지한다.
       { name: "--effort", label: "추론강도(effort)", desc: "", type: "select", choices: ["", "low", "medium", "high", "xhigh", "max", "ultra"], default: "medium" },
     ],
-    effortsByModel: {
+    effortsByModel: {   // codex-cli 0.172.0 `codex debug models` 의 supported_reasoning_levels
+      "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "gpt-6.1-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "gpt-6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
       "gpt-5.6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-5.6-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-5.6-luna": ["low", "medium", "high", "xhigh", "max"],
-      "gpt-5.5": ["low", "medium", "high", "xhigh"],
-      "gpt-5.4": ["low", "medium", "high", "xhigh"],
-      "gpt-5.4-mini": ["low", "medium", "high", "xhigh"],
     },
+    // #5332 실측(codex-cli 0.166.0, tmux) — 떠 있는 세션에서 그 자리에서 바뀐다(새 세션으로 넘길 일이 아니다):
+    //   `/model gpt-6.1-sol`                  → «Model changed to gpt-6.1-sol medium for this session only» (강도는 그 모델 기본으로 되돌아간다)
+    //   `/model --reasoning=xhigh`            → 모델은 그대로 강도만
+    //   `/model gpt-5.6-terra --reasoning=high` → 둘 다 한 줄로
+    //   `/model gpt-5.4 high`                 → «Unexpected argument 'high'. Use '--reasoning=<level>'» (강도는 꼭 --reasoning=)
+    //   턴이 도는 중에 쳐도 곧바로 바뀐다. 확인창은 없다(claude 의 #4772 와 다르다).
+    //  ⚠ 치워 두기 키(runtimeDraftStash)는 **없다** — codex 입력칸엔 치워 두기가 없고, Ctrl+C 는 빈 입력칸이면 **codex 를 끈다**(실측).
+    //   그래서 입력칸에 치던 글이 있으면 아웃박스가 명령을 넣지 않고 알린다(codex.ts composerState · session-outbox).
+    runtimeCmd: {
+      model: (v) => `/model ${v}`,
+      effort: (v) => `/model --reasoning=${v}`,
+      both: (m, e) => `/model ${m} --reasoning=${e}`,
+    },
+    // #5332 — codex 0.16x 는 기본이 **전체화면(alt 화면) + 마우스 보고(1003+SGR)** 다(실측 0.166.0: alternate_on=1 mouse_any_flag=1).
+    //  그러면 웹 터미널의 끌기가 앱으로 가 브라우저 선택이 안 되고, 앱이 고른 글은 Ctrl+C 로만 복사되는데 그 복사는 **세션이 도는 기계의
+    //  클립보드**로 간다(실측: pbpaste 에 들어감 — 사람 브라우저엔 안 온다). 웹이 codex 에 맞춰 둔 것(#1155 입력줄 선택·⌘C·휠)은
+    //  전부 0.153~0.157 의 인라인 화면(alt 0 · 마우스 0) 위에서 실측됐다 → 그 모양으로 띄운다. `--no-alt-screen` 이면 alt 0 · 마우스 0.
+    tuiArgv: ["--no-alt-screen"],
+    // #5332 — **공유 백그라운드 서버(daemon)를 쓰지 않는다.** 0.156 부터 TUI 는 시작할 때 CODEX_HOME 마다 하나인 app-server
+    //  daemon 에 붙고(없으면 띄운다), 그 daemon 은 **스스로 최신판으로 올라간다**(daemon-updater — 실측 2026-11-06 매니지드:
+    //  이미지 핀은 0.157.1 인데 daemon 이 0.167.0 으로 올라감). 그러면 0.157.1 TUI 가 기능 설정이 다르다며 시작 창을 띄운다:
+    //      Background server has incompatible feature settings
+    //      This session requires api_key_model_discovery to be disabled
+    //      1. Run without daemon this time / 2. Restart with these settings / › 3. Cancel
+    //  첫 지시가 그 창 앞에서 멈추고(아웃박스 `sending` 고착 — 매니지드 실측), 2번은 같은 daemon 에 붙은 **다른 세션들의 일을 끊는다**.
+    //  라이블리 세션은 각자 자기 TUI 가 자기 대화를 쥐는 전제라(codex-as-supervisor.ts 머리말 — daemon 을 안 쓰는 이유) 세션마다
+    //  내장 app-server 로 띄운다: `--no-daemon` («Run without the shared background server, even if it is already running»).
+    //  0.156.0 에 처음 생겼다(0.155.0 바이너리엔 없음 — 실측) → 그 아래 판에 주면 «unexpected argument» 로 즉사하므로 **판이 알 때만**.
+    tuiProbeArgv: ["--no-daemon"],
     loginCmd: "codex logout && codex login --device-auth",
     // 온보딩은 만료 복구가 아니라 **첫 로그인**이라 logout 을 앞세우지 않는다(지울 자격이 없다).
     //  브라우저가 있는 자리는 `codex login` 이 알아서 창을 열고, 없으면 codex 가 device-auth 로 내려간다.
@@ -314,6 +393,15 @@ export const HARNESSES: Harness[] = [
     //  그래서 antigravity 는 id 복원이 정상 경로이고(어댑터가 conversationId 를 세션 id 로 보고한다 — 매핑 존재),
     //  폴백은 매핑이 없을 때의 차선이다.
     resumeArgv: (id) => (id ? ["--conversation", id] : ["--continue"]),
+  },
+  {
+    key: "cursor", label: "Cursor", bin: "agent", provider: { id: "cursor", label: "Cursor" },
+    autoApproveFlag: "--force",      // Cursor 2026.11.19 --help: 명시적 거부를 제외하고 명령 자동 허용
+    autoModeArgv: ["--auto-review"], // 같은 CLI 도움말: 안전한 도구는 자동 실행, 나머지는 질문
+    flags: [{ name: "--model", label: "모델", desc: "agent --list-models 에 나오는 모델 ID를 입력합니다", type: "text" }],
+    failHint: ["로그인이 필요하면 터미널에  agent login  을 입력하세요."],
+    loginSteps: ["터미널에  NO_OPEN_BROWSER=1 agent login  을 입력합니다", "표시된 주소를 브라우저에서 열고 Cursor 계정으로 로그인합니다"],
+    resumeArgv: (id) => (id ? [`--resume=${id}`] : ["--continue"]),
   },
   {
     // #1701 로 배선 완료(hook-file + config.toml 센티넬 + rules 주입) — 5번째 하네스.
@@ -375,8 +463,9 @@ export function sessionFlagDefaults(harnessKey: string, list: readonly Harness[]
 //  CLI 기본은 우리가 정하는 값이 아니라 **하네스가 올려 버리는 값**이라(claude 는 fable 로 올라갔다),
 //  라이블리는 «비워 두면 싼 모델» 을 약속한 적이 없는데 사용자는 그렇게 읽는다. 그 어긋남을 여기서 닫는다.
 //
-// 값의 근거(원준님 2026-09-16 지정 · 각 CLI 실측 목록과 대조):
-//  · claude      opus/low          — 별칭 `opus` = 최신 Opus(=Opus 5). 무인 배치는 강도를 낮춰 토큰을 아낀다.
+// 값의 근거(codex·antigravity 는 2026-09-16 #4008 · claude 는 2026-10-28 · 각 CLI 실측 목록과 대조):
+//  · claude      sonnet/high       — 2026-10-28 결정. #2467(8/31) 의 «증류는 소넷 고정 · effort high» 로 되돌렸다(#4008 에서 opus/low 였다).
+//                                    별칭 `sonnet` = 최신 Sonnet.
 //  · codex       gpt-5.6-sol/medium
 //  · antigravity gemini-3.8-flash-high — 이 하네스는 모델 이름에 강도가 박혀 있고(`-high`) --effort 도 따로 받는다.
 //  · grok        grok-4.6/medium   — 지정 없음. `grok models` 에 모델이 하나뿐이라 그것 + 중간 강도로 둔다.
@@ -386,7 +475,7 @@ export function sessionFlagDefaults(harnessKey: string, list: readonly Harness[]
 //  떨어진다 — 고치기 전과 똑같은 결말이다. 그래서 적용점은 enqueueHeadlessTask 안(하네스 해소 직후)이다.
 export interface AutomationRun { model: string; effort: string }
 export const AUTOMATION_DEFAULTS: Record<string, AutomationRun> = {
-  claude: { model: "opus", effort: "low" },
+  claude: { model: "sonnet", effort: "high" },
   codex: { model: "gpt-5.6-sol", effort: "medium" },
   antigravity: { model: "gemini-3.8-flash-high", effort: "high" },
   grok: { model: "grok-4.6", effort: "medium" },
@@ -455,6 +544,8 @@ export interface SessionInfo {
   invites: string[]; // 초대된 멤버 id(@box_invites). 빈 배열 = 비공개(소유자만 보기·열기).
   flags: Record<string, string>; // 생성 시 적용된 하네스 플래그(@box_flags, 예: {"--model":"opus"}). 수정 팝업의 비활성 표시용.
   projectId?: number; // 프로젝트 세션이면 그 프로젝트 id(@box_project). 보드의 '내 세션' 칼럼 활성 판단용.
+  /** 프로젝트가 없는 세션의 안내에 쓸 라이블리 실행 모드. DB에 기록된 생성 모드를 따른다. */
+  livelyMode?: "normal" | "readonly" | "incognito";
   appId?: string; // 이 세션을 실행한 AppPackage. 일반 AI 세션은 undefined이고 셸이 ai-session builtin으로 해석한다.
   // #2170 — 이 세션을 **상시세션 keep-alive 가 만들었으면** 그 상시세션 id(@box_managed). 사람이 연 세션은 undefined.
   //  왜 있어야 하나(2026-08-27, 상민님 지적): 정리기(classifyManagedLive)가 "내가 만든 세션"을 **작업 폴더 문자열
@@ -927,7 +1018,26 @@ export function harnessResumeCommand(harnessKey: string, convId: string): string
   const h = HARNESSES.find((x) => x.key === harnessKey);
   const id = String(convId || "");
   if (!h?.resumeArgv || !RESUME_ID_RE.test(id)) return "";
-  return [h.bin || h.key, ...h.resumeArgv(id)].join(" ");
+  return [h.bin || h.key, ...h.resumeArgv(id), ...(h.tuiArgv ?? [])].join(" ");   // #5332 — TUI 로 뜨는 길이라 tuiArgv 도 붙는다
+}
+
+// ── 판이 아는 인자만 붙이기 (#5332 — Harness.tuiProbeArgv) ──
+//  런처 스크립트의 `shift` 바로 뒤(그때 "$1" 이 실행 파일이다)에 끼우는 줄들. 값은 카탈로그 리터럴이고 아래 모양만 통과시켜
+//  스크립트에 그대로 적는다(따옴표·공백·셸 문자가 들어올 수 없다). 붙이는 자리는 argv **끝** — 이어 열기 인자 수(nres)로
+//  자르는 LAUNCH_STOP_SH ② 갈래도 그 뒤의 인자는 그대로 두므로 새 대화로 다시 띄울 때도 따라간다.
+//  `--help` 를 못 읽으면(실행 파일 없음 등) grep 이 실패해 안 붙인다 — 이어지는 "$@" 가 종전대로 127 안내를 낸다.
+const PROBE_FLAG_RE = /^--[a-z][a-z0-9-]{0,40}$/;
+export function launchProbeLines(flags: readonly string[]): string[] {
+  return flags.filter((f) => PROBE_FLAG_RE.test(f))
+    .map((f) => `if "$1" --help 2>/dev/null | grep -qF -- '${f}'; then set -- "$@" '${f}'; fi`);
+}
+function withProbe(script: string, flags: readonly string[]): string {
+  const lines = launchProbeLines(flags);
+  if (!lines.length) return script;
+  const rows = script.split("\n");
+  const at = rows.findIndex((r) => /shift [0-9]/.test(r));
+  if (at < 0) return script;
+  return [...rows.slice(0, at + 1), ...lines, ...rows.slice(at + 1)].join("\n");
 }
 
 /**
@@ -941,11 +1051,14 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
   // 영향을 받지 않는 cmd.exe를 명시한다. 실제 하네스 argv는 계속 raw argv 직접 실행 경계를 탄다.
   if (platform === "win32") return argv.length ? argv : ["cmd.exe", "/K"];
   if (!argv.length) return argv;
+  //  #5332 — 그 하네스 자신을 TUI 로 띄울 때만 판 확인 줄을 끼운다(argv[0] 이 그 실행 파일). 시험·대역 명령(`sh -c …`)엔 안 붙는다.
+  const h = HARNESSES.find((x) => x.key === harnessKey);
+  const probe = h?.tuiProbeArgv?.length && argv[0] === (h.bin || h.key) ? h.tuiProbeArgv : [];
   if (opts.stopRule && STOP_RULE_HARNESSES.has(harnessKey)) {
     const nres = Number.isInteger(opts.resumeArgc) && (opts.resumeArgc as number) > 0 ? String(opts.resumeArgc) : "0";
-    return ["sh", "-c", LAUNCH_STOP_SH, "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), nres, ...argv];
+    return ["sh", "-c", withProbe(LAUNCH_STOP_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), nres, ...argv];
   }
-  return ["sh", "-c", LAUNCH_SH, "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), ...argv];
+  return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey), harnessNotFoundNotice(harnessKey), ...argv];
 }
 
 // 로그인 전용 세션(#1516) — 관리탭 [연결된 AI 계정]의 [로그인]이 여는 세션.
@@ -985,6 +1098,15 @@ const LOGIN_CLI: Record<string, { bin: string; label: string; status: string }> 
   grok: { bin: "grok", label: "Grok", status: "grok models" },
 };
 export function harnessLoginArgv(harnessKey: string): string[] | null {
+  if (harnessKey === "cursor") {
+    const script = [
+      "printf '\\nCursor 로그인을 시작합니다. 표시되는 주소를 브라우저에서 열어 주세요.\\n\\n'",
+      "NO_OPEN_BROWSER=1 agent login || true",
+      "printf '\\n다시 확인하려면  agent status  를 입력하세요.\\n'",
+      "exec \"${SHELL:-/bin/sh}\" -il",
+    ].join("\n");
+    return ["sh", "-c", script];
+  }
   const c = LOGIN_CLI[harnessKey];
   if (!c) return null;
   const line = "─".repeat(60);
@@ -1209,4 +1331,32 @@ export function harnessThemeEnvArgs(harnessKey: string, theme: unknown, platform
   const h = HARNESS_THEME[String(harnessKey || "")];
   if (!t || !h?.env) return [];
   return h.env(t).flatMap((kv) => ["-e", kv]);
+}
+
+// ── 하네스 상태 DB 자리 (#5648) ────────────────────────────────────────────────────────────────
+//  매니지드 세션 컨테이너(#2545)는 세션마다 따로 뜨지만 멤버 홈(/home/box_<slug>)은 **모든 세션 컨테이너가 9p 로 같이 붙는**
+//   공유 저장소다. codex(0.157.1 실측)는 `~/.codex` 에 WAL 모드 SQLite(state_5·thread_history_1·logs_2·goals_1·memories_1·queue_1)를
+//   두는데, WAL 은 공유 메모리(-shm mmap)가 프로세스 사이에서 맞아야 성립한다 — 샌드박스가 다른 codex 둘이 같은 파일을 쓰면 그
+//   전제가 깨져 파일이 상한다(2026-11-21 실측: thread_history_1 ptrmap 손상, logs_2 «database disk image is malformed»).
+//  증상: 세션이 종료 규칙(#4690)으로 꺼진 뒤 다시 들어가 지시를 보내면 `codex resume <id>` 가 «thread/resume failed … malformed» 로
+//   죽고, 런처 ②(LAUNCH_STOP_SH)가 **새 대화**로 떨어진다(맥락·보낸 지시 유실). 새 대화마저 죽으면 ③ 안내 + 셸만 남는다.
+//  처방: SQLite 자리(CODEX_SQLITE_HOME)만 컨테이너 안의 휘발 폴더로 옮긴다. 대화 원본(rollout jsonl)·자격·설정은 그대로 홈에 남고,
+//   codex 는 빈 SQLite 에서 rollout 을 읽어 대화를 다시 세운다(같은 손상 홈에서 이 env 만 주고 resume → 이전 대화 복원 실측).
+//   폴더가 없으면 codex 가 만든다(실측). 잃는 것: 그 DB 에만 있는 기억(memories)·목표(goals)의 세션 간 지속 — 대화 복원보다 작다.
+//  ⚠ 세션 컨테이너 밖(셀프호스트·노드)은 로컬 파일시스템이라 SQLite 잠금이 선다 → 종전대로 홈에 둔다(무회귀).
+//  ⚠ 다른 하네스는 이 자리를 안 쓰거나(claude = jsonl) 실측이 없다 — 얹지 않는다.
+//  ⚠ 남은 자리: 훅 신뢰 1회 조회(codex-hook-trust-apply.ts — 몇 초 도는 app-server)는 CODEX_HOME 만 준다. 짧고 드물어 이번엔 두었다.
+export const CODEX_SQLITE_HOME_IN_CONTAINER = "/tmp/lively-codex-sqlite";
+
+/** 하네스 상태 DB 를 세션 컨테이너 안으로 옮기는 env (순수, 단일 출처). 해당 없으면 빈 객체.
+ *  두 실행 통로가 쓴다 — tmux pane(아래 harnessStateEnvArgs · sessions.ts)과 매니지드 app-server 의 컨테이너 exec
+ *  (codex-chat-runtime.ts managedAppServerEnv — 그 exec 은 pane 의 자식이 아니라 tmux `-e` 가 안 닿는다). */
+export function harnessStateEnv(harnessKey: string, opts: { inSessionContainer: boolean }): Record<string, string> {
+  if (harnessKey !== "codex" || !opts.inSessionContainer) return {};
+  return { CODEX_SQLITE_HOME: CODEX_SQLITE_HOME_IN_CONTAINER };
+}
+
+/** 위 env 를 tmux `-e` 인자로 (순수). 해당 없으면 빈 배열. */
+export function harnessStateEnvArgs(harnessKey: string, opts: { inSessionContainer: boolean }): string[] {
+  return Object.entries(harnessStateEnv(harnessKey, opts)).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
 }

@@ -8,7 +8,7 @@
 //   · root  — 칸 본문에 그대로 붙는 요소.
 //   · tick() — 8초 틱. **서명이 같으면 DOM 을 건드리지 않는다**(스크롤·입력 중인 글자 보호).
 //   · destroy() — 폴링·구독 정리.
-import { api, apiUrl, el, relTime, renderMarkdown, toast } from '../core.js';
+import { api, apiUrl, el, relTime, toast } from '../core.js';
 import { confirmForceRestore, confirmSessionTrash, sessionNames, sessionTrashOp, eulReul } from '../session-actions.js';   // #1851 — 보관 칸의 × 는 휴지통으로 · #3870 강제 복원 확인
 import { canForceRestore, restorePath } from '../lib/restore-force.js';   // #3870 — «force 로 풀리는 모름» 인지는 서버가 말한다
 import { fmtSize } from '../projects/files.js';
@@ -16,20 +16,26 @@ import { authDownload, upDropZone, upFromInput, upSend, upToast, type UpItem } f
 import { confirmDialog } from '../ui-primitives.js';
 import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
+import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
-import { normWebUrl } from './web-url.js';
+import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
+import { type BTab, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused } from './browser-tabs.js';
+import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
 import { tasksPart } from './panes-tasks.js';
 import { knowledgePart } from './panes-knowledge.js';   // #4443 지식은 그 칸 안에서 읽는다(오른쪽 시트 없음)
-import { ED_PATH_KEY, NOISE_RE, TRASH_DIR, VIEWER_TO_EVT, authHeaders, kindOf, pnIcon, seedSessName, sessNameCache } from './panes-kit.js';
-import { htmlFrame, mdImgFetch } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
+import { ED_PATH_KEY, NOISE_RE, TRASH_DIR, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, kindOf, pnIcon, seedSessName, sessNameCache } from './panes-kit.js';
+import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
+import { inlineHtmlAssets } from '../lib/html-assets.js';   // #5869
+import { sessFallbackPath, viewerFailText } from '../lib/sess-file-fallback.js';   // #5869
 import { attachFrameBridge, withScrollKeeper } from '../lib/frame-bridge.js'; // #4075 — 격리 프레임 안 문서의 저장·복사·내려받기를 셸이 대신한다 · #4523 보던 자리
 import type { TabKey } from '../lib/tab-key.js';
 import { fetchTurns } from './sess-tail.js';   // 대화 꼬리 — 사이드바 둘째 줄(last-ask)과 같은 길, 집은 리프(sess-tail)
 import { composerAttach } from './compose-attach.js';
 import { consolePart } from './panes-console.js';   // #4876 곁칸 «콘솔»
 import { livDeskPart } from './panes-liv.js';   // #4970 리브 세션의 오른쪽 «리브» 칸
+import { sessAskPart } from './session-ask-pane.js';   // #5713 곁칸의 «요청» 칸 — 이 세션의 AI 가 사람에게 건 요청
 import type { TlItem } from '../timeline.js';
 import { composerMention } from './compose-mention.js';
 import { composerTasks } from './compose-tasks.js';   // #4135 [담기]한 태스크 = 글칸의 번호 배지
@@ -58,7 +64,7 @@ function handIsElsewhere(): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a.isContentEditable;
 }
 
-export type PartType = 'sessions' | 'console' | 'files' | 'sessfiles' | 'knowledge' | 'tasks' | 'timeline' | 'liv' | 'livdesk' | 'archive' | 'web' | 'editor' | 'apps' | 'preview' | 'sessapp';
+export type PartType = 'sessions' | 'console' | 'files' | 'sessfiles' | 'knowledge' | 'tasks' | 'timeline' | 'liv' | 'livdesk' | 'archive' | 'web' | 'editor' | 'apps' | 'preview' | 'sessapp' | 'sessask';
 
 export interface PartCtx {
   id: number;
@@ -105,6 +111,8 @@ export interface PartCtx {
   /** 탭에 걸릴 이름을 부품이 정한다(null = 부품 기본 이름). 뷰어는 파일 이름, 웹 칸은 사이트 이름을 건다 —
    *  같은 종류가 둘 이상 뜨는 순간 「뷰어」 「뷰어」 로는 어느 것이 무엇인지 알 수 없다. */
   setTabTitle?: (t: string | null) => void;
+  /** 탭 아이콘 자리에 그릴 그림 주소(null = 종류 아이콘). 웹 칸이 그 사이트의 파비콘을 건다(webTabIcon) — 크롬·사파리처럼 탭만 보고 어느 사이트인지 안다. */
+  setTabFavicon?: (href: string | null) => void;
   /** 이 탭의 얼굴 — 앱 아이콘 이름(glass-icon APP_ICON_NAMES: 그림과 색이 한 이름). null 이면 종류의 기본 그림으로 돌아간다.
    *  붙은 앱 탭이 쓴다(#4592): 종전엔 어느 앱이 붙든 탭 · 독이 «앱» 의 네모 넷이라 무슨 앱인지 그림으로는 알 수 없었다. */
   setTabFace?: (icon: string | null) => void;
@@ -168,6 +176,9 @@ export const PART_DEFS: PartDef[] = [
   { type: 'apps', name: '앱', icon: 'apps', pickable: false, hint: '앱을 누르면 지금 세션에 붙어 사이드바에 그 앱 탭이 생겨요 — AI 도 그 앱을 같이 씁니다. 탭의 × 로 떼면 세션만 남아요.' },
   // #4225 — 이 세션에 붙은 앱. [+] 로 넣지 않는다 — 앱을 붙이면 셸이 세우고 떼면 걷는다(배치에 저장하지 않는 탭, panes.ts DERIVED_TABS).
   { type: 'sessapp', name: '붙은 앱', icon: 'apps', pickable: false, hint: '이 세션에 붙은 앱이에요 — AI 도 같은 화면을 씁니다. 탭의 × 로 떼면 세션만 남아요.' },
+  // #5713 — 이 세션의 AI 가 사람에게 건 요청(값 입력 · 고르기 · 파일 올리기). [+] 로 넣지 않는다 — 요청이 걸리면 셸이 세우고 다 끝나면 걷는다
+  //  (배치에 저장하지 않는 탭, panes.ts DERIVED_TABS). 종전엔 리브 세션 대화창의 입력칸 위 · 리브 화면에서만 그렸다.
+  { type: 'sessask', name: '요청', icon: 'ask', pickable: false, hint: '이 세션의 AI 가 진행하려면 받아야 하는 것들이에요 — 값 입력 · 고르기 · 파일 올리기. 다 하면 탭이 사라져요.' },
 ];
 
 export const partDef = (t: PartType): PartDef => PART_DEFS.find((d) => d.type === t) || PART_DEFS[0];
@@ -568,9 +579,6 @@ function archivePart(ctx: PartCtx): Part {
 //   그건 로그인도 깨지고 보안상 열어서는 안 되는 문이다). 그래서 **빈 화면이면 새 탭으로**를 그 자리에 둔다.
 /** 웹 칸에 실린 주소의 저장 열쇠 — 세션마다 따로다(webPart 와 같은 규칙을 써야 서로 어긋나지 않는다). */
 const WEB_URL_KEY = 'pn_web_url';
-/** "이 주소를 웹 칸에 실어라" — 칸이 아직 없으면 셸(panes.ts)이 듣고 칸부터 켠다.
- *  ⚠ 이 신호는 **곁칸 한 벌 안에서만** 돈다(ctx.paneRoot). 문서 전체로 뿌리면 다른 세션 탭까지 물든다. */
-const WEB_OPEN_EVT = 'pn:open-web';
 /** 밖(다른 부품)에서 웹 칸에 주소를 싣는 유일한 통로.
  *  ⚠ 저장을 **먼저** 한 다음 알린다 — 칸이 아직 없으면 셸이 그때 만드는데, 새로 만들어진 웹 칸은
  *   이벤트를 이미 놓친 뒤라 저장된 값에서 주소를 읽는다(둘 중 하나만 하면 '처음 한 번'이 조용히 안 먹는다).
@@ -689,7 +697,13 @@ function makeZoom(o: ZoomOpts): Zoom {
   };
 }
 
-function webPart(ctx: PartCtx): Part {
+function webPart(ctx: PartCtx, frameOnly = false): Part {
+  //  데스크톱 앱(#1829 브라우저 서피스)이면 AI 와 같이 쓰는 탭으로 그린다(#4993) — webview 는 칸 안이 아니라 브라우저 층에 산다.
+  //   끼워 넣은 판(미리보기 안 라이블리)은 제외한다 — 거기엔 서피스가 없고(preload 가 없다) 탭 대장도 바깥 것이 아니다.
+  if (hasBrowserSurface() && !EMBEDDED) return liveWebPart(ctx);
+  //  웹 브라우저로 연 라이블리 — 그 사람의 데스크톱 앱이 켜져 있으면 그 앱 탭의 원격 화면(#4993 (A)), 아니면 아래 iframe 칸
+  //   (frameOnly = 원격 화면이 «데스크톱 없음» 일 때 이 칸을 그대로 쓰려고 부른 것).
+  if (!EMBEDDED && !frameOnly) return remoteWebPart(ctx, () => webPart(ctx, true));
   const root = el('div', { class: 'pn-part pn-web' });
   const KEY = WEB_URL_KEY;
   // 재우기 상태(아래 '안 보이면 재운다') — 주소를 싣는 모든 길(load·adopt·reload)이 이걸 만지므로 맨 위에 둔다.
@@ -740,8 +754,10 @@ function webPart(ctx: PartCtx): Part {
   const load = (u: string, record: boolean): void => {
     asleep = '';                                 // 사람이 새 주소로 갔다 — 재우기 전 주소로 되돌릴 이유가 없어졌다
     input.value = u;
-    //  탭 이름 = 지금 보는 사이트(#762) — 웹 칸도 여럿 뜰 수 있으므로 「웹」 「웹」 이 되지 않게.
-    try { ctx.setTabTitle?.(u ? new URL(u).host.replace(/^www\./, '') : null); } catch (_) { ctx.setTabTitle?.(null); }
+    //  탭 이름 = 지금 보는 사이트(#762) — 웹 칸도 여럿 뜰 수 있으므로 「웹」 「웹」 이 되지 않게. 남의 사이트를 끼운 iframe 은 제목을
+    //   읽을 수 없어 사이트 이름이다(데스크톱 앱 · 원격 브라우저 칸은 페이지 제목 — webTabName).
+    ctx.setTabTitle?.(webTabName(null, u));
+    ctx.setTabFavicon?.(webTabIcon(u));            // 남의 사이트 iframe 은 파비콘도 못 읽는다 — 그 사이트의 /favicon.ico
     frame.setAttribute('src', u);
     if (record) pushTrail(u);
     syncNav();
@@ -949,6 +965,224 @@ function webPart(ctx: PartCtx): Part {
   };
 }
 
+// ══ 웹 — 데스크톱 앱: AI 와 사람이 같이 쓰는 탭 (#4993) ═══════════════════════════
+//  이 칸은 **자리(stage)와 주소줄만** 갖는다. 페이지(webview)는 브라우저 층(browser-tabs.ts)에 살고, 층이 그 webview 를
+//  이 자리 위에 겹쳐 맞춘다 — 사람이 다른 세션을 봐도 AI 는 그 탭에서 스크린샷·클릭을 계속할 수 있어야 하기 때문이다
+//  (칸 안의 webview 는 셸이 탭을 숨기는 순간 스크린샷이 영영 멈춘다 — browser-tabs 머리말의 실측).
+//  탭의 열쇠 = 이 칸의 저장 열쇠(slotKey) — 그래서 이 세션 AI 의 browser_* 툴이 여는 탭이 곧 이 칸이다.
+//  배율은 setZoomFactor 가 아니라 «배치 크기 ÷ 배율 + transform» 이다(층이 매 틀 scale() 을 읽는다).
+function liveWebPart(ctx: PartCtx): Part {
+  const root = el('div', { class: 'pn-part pn-web pn-web-live' });
+  const FIT_BASE = 1280;
+  let key = ctx.slotKey();
+  let release: (() => void) | null = null;
+  /** 이 칸이 자리에 붙여 둔 탭 — 대장의 그 열쇠 탭이 이것과 다르면(없어졌다가 다시 생겼다) 다시 붙인다. */
+  let docked: BTab | null = null;
+  let adopting = false;
+  let curZ = 1;
+  const stage = el('div', { class: 'pn-webstage' });
+  const input = el('input', { class: 'pn-web-in', type: 'text', placeholder: '주소 또는 검색어 — 예: docs.google.com', 'aria-label': '주소' }) as HTMLInputElement;
+  input.onfocus = () => input.select();
+  //  ⚠ 늘 «붙여 둔 탭» 을 쓴다 — 대장에서 탭이 없어졌다 다시 생기면(새 BTab) 그 탭은 자리가 없어 셸 뒤 투명도 1% 로 숨는다.
+  //   그대로 ensureTab 만 부르면 사람이 친 주소가 안 보이는 탭에 실렸다(#4993 격리 리뷰). 다르면 여기서 다시 붙인다.
+  const tab = (): BTab => {
+    if (!docked || getTab(key) !== docked) adopt();
+    return docked!;
+  };
+  /** 대화상자에 멈춘 페이지는 다른 주소로 못 간다(실측 #5883: 이동이 멈춘 채 남는다) — 떠 있던 것을 취소로 닫고 간다(브라우저 주소줄과 같다). */
+  const thenGo = (t: BTab, fn: () => void): void => {
+    if (!t.dialogs.length) { fn(); return; }
+    void dismissDialogs(t).finally(() => { try { fn(); } catch { /* 탭이 바뀌는 중 */ } });
+  };
+  const go = (raw?: string): void => {
+    const u = normWebUrl(raw ?? input.value);
+    if (!u) return;
+    if (!EMBEDDED) rememberUrl(key, u);
+    const t = tab();
+    t.url = u;
+    thenGo(t, () => {
+      if (t.isReady) { try { t.view.loadURL(u).catch(() => { /* 실패는 did-fail-load 가 적는다 */ }); } catch { t.view.setAttribute('src', u); } }
+      else t.view.setAttribute('src', u);
+    });
+    sync();
+  };
+  input.onkeydown = (e: KeyboardEvent) => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); go(); } };
+  const reload = (): void => { const t = tab(); thenGo(t, () => { try { if (t.isReady) t.view.reload(); else if (t.url) t.view.setAttribute('src', t.url); } catch { /* 아직 안 붙었다 */ } }); };
+  const backBtn = el('button', { class: 'pn-web-btn ic back', type: 'button', 'aria-label': '뒤로', title: '앞 화면으로 돌아갑니다.',
+    onclick: () => { const t = tab(); thenGo(t, () => { try { if (t.view.canGoBack()) t.view.goBack(); } catch { /* noop */ } }); } }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
+  const fwdBtn = el('button', { class: 'pn-web-btn ic', type: 'button', 'aria-label': '앞으로', title: '뒤로 오기 전 화면으로 갑니다.',
+    onclick: () => { const t = tab(); thenGo(t, () => { try { if (t.view.canGoForward()) t.view.goForward(); } catch { /* noop */ } }); } }, pnIcon('chev', 'pn-i sm')) as HTMLButtonElement;
+  const openTab = el('a', { class: 'pn-web-btn ic', target: '_blank', rel: 'noopener', title: '지금 주소를 새 탭(시스템 브라우저)에서 엽니다.', 'aria-label': '새 탭에서 열기', href: '#' }, pnIcon('ext', 'pn-i sm')) as HTMLAnchorElement;
+  openTab.onclick = (e: Event) => { const u = tab().url; if (!u) { e.preventDefault(); return; } openTab.href = u; };
+  // AI 표시 — 이 탭을 AI 가 쓰고 있으면(최근 1분) 뜬다. 누르면 이 탭의 AI 조작을 멈추고, 다시 누르면 푼다.
+  const aiChip = el('button', { class: 'pn-web-ai', type: 'button', hidden: true }) as HTMLButtonElement;
+  aiChip.onclick = () => { const t = tab(); setPaused(t, !t.paused); sync(); toast(t.paused ? '이 탭의 AI 조작을 멈췄어요. 다시 누르면 풀립니다.' : 'AI 가 이 탭을 다시 쓸 수 있어요.'); };
+  // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
+  const hoText = el('span', { class: 'pn-web-ho-t' });
+  const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
+    el('span', { class: 'pn-web-ho-h', text: 'AI 의 부탁' }), hoText,
+    el('span', { class: 'pn-web-ho-acts' },
+      el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
+      el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));
+  // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
+  //  떠 있는 동안 페이지는 멈춰 있다 — 판이 탭 전체를 덮어 페이지를 누르지 못하게 한다(시스템 창과 같은 뜻). AI 도 browser_dialog 로 같은 창에 답한다.
+  const dlgHead = el('p', { class: 'pn-web-dlg-h' });
+  const dlgMsg = el('p', { class: 'pn-web-dlg-m' });
+  const dlgIn = el('input', { class: 'pn-web-dlg-in', type: 'text', 'aria-label': '페이지가 묻는 값' }) as HTMLInputElement;
+  const dlgNo = el('button', { class: 'pn-web-btn', type: 'button', text: '취소' }) as HTMLButtonElement;
+  const dlgOk = el('button', { class: 'pn-web-btn pri', type: 'button', text: '확인' }) as HTMLButtonElement;
+  const dlgCard = el('div', { class: 'pn-web-dlg-card', role: 'alertdialog', 'aria-modal': 'true' },
+    dlgHead, dlgMsg, dlgIn, el('div', { class: 'pn-web-dlg-acts' }, dlgNo, dlgOk));
+  const dlg = el('div', { class: 'pn-web-dlg', hidden: true }, dlgCard);
+  let dlgShown = '';   // 지금 그린 대화상자 id — 같은 것을 다시 그리며 사람이 고치던 입력칸을 덮지 않게
+  let dlgFocus = false;   // 대화상자가 그 탭의 초점을 가져왔다 — 답한 뒤 탭에 돌려준다(사람이 치던 페이지로)
+  const dlgAnswer = (accept: boolean): void => {
+    const t = getTab(key);
+    const d = t?.dialogs[0];
+    if (!t || !d) return;
+    dlgOk.disabled = true; dlgNo.disabled = true;
+    void answerDialog(t, accept, d.kind === 'prompt' && accept ? dlgIn.value : undefined)
+      .catch(() => { toast('이미 닫힌 창이에요 — AI 가 먼저 답했거나 페이지가 바뀌었어요.'); })
+      .finally(() => { dlgOk.disabled = false; dlgNo.disabled = false; sync(); });
+  };
+  dlgOk.onclick = () => dlgAnswer(true);
+  dlgNo.onclick = () => dlgAnswer(false);
+  dlgCard.onkeydown = (e: KeyboardEvent) => {
+    const a = dialogKeyAction(e.key, {
+      onButton: e.target instanceof HTMLButtonElement, composing: e.isComposing, kind: getTab(key)?.dialogs[0]?.kind || 'alert',
+    });
+    if (!a) return;   // 단추 위 Enter 는 그 단추의 누르기에 맡긴다([취소]에서 Enter = 취소)
+    e.preventDefault();
+    dlgAnswer(a === 'accept');
+  };
+  const empty = el('div', { class: 'pn-web-empty' },
+    el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
+    el('p', { class: 'pn-web-empty-p', text: '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
+  bindCtx(root, () => {
+    const u = tab().url || input.value || '';
+    return {
+      title: u ? (u.length > 40 ? u.slice(0, 40) + '…' : u) : '웹 칸', sub: '웹',
+      rows: [
+        { label: '뒤로', icon: 'chevL', off: backBtn.disabled, run: () => backBtn.click() },
+        { label: '앞으로', icon: 'chevR', off: fwdBtn.disabled, run: () => fwdBtn.click() },
+        { label: '다시 불러오기', icon: 'refresh', hint: '⌘R', off: !u, run: () => reload() },
+        { sep: true, label: '' },
+        { label: '새 창에서 열기', icon: 'open', off: !u, run: () => window.open(u, '_blank', 'noopener') },
+        { label: '주소 복사', icon: 'copy', off: !u, run: () => void copyText(u).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
+        { label: '주소 입력', icon: 'pen', run: () => { input.focus(); input.select(); } },
+      ],
+    };
+  });
+  root.append(
+    el('div', { class: 'pn-web-bar' },
+      el('span', { class: 'pn-web-navs' }, backBtn, fwdBtn,
+        el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 칸만 다시 불러옵니다 — ⌘R(윈도는 Ctrl+R)도 같습니다.', 'aria-label': '다시 불러오기', onclick: () => reload() }, pnIcon('undo', 'pn-i sm'))),
+      input, aiChip, openTab),
+    handoffBar,
+    stage);
+  const zoom = makeZoom({ stage, keyOf: () => key, baseW: () => FIT_BASE, paint: (z) => { curZ = z; } });
+
+  /** 주소줄·단추·AI 표시·부탁 막대를 탭의 지금 상태에 맞춘다. */
+  function sync(): void {
+    const t = getTab(key);
+    if (!t) return;
+    if (document.activeElement !== input) input.value = t.url || '';
+    ctx.setTabTitle?.(webTabName(t.title, t.url));   // 페이지 제목(page-title-updated) — 모르면 사이트 이름
+    ctx.setTabFavicon?.(webTabIcon(t.url, t.favicon));   // 페이지가 알린 파비콘(page-favicon-updated) — 모르면 사이트의 /favicon.ico
+    try { backBtn.disabled = !t.view.canGoBack(); fwdBtn.disabled = !t.view.canGoForward(); } catch (_) { backBtn.disabled = true; fwdBtn.disabled = true; }
+    const aiRecent = t.aiBusy > 0 || (t.aiAt > 0 && Date.now() - t.aiAt < 60_000);
+    aiChip.hidden = !aiRecent && !t.paused;
+    aiChip.classList.toggle('busy', t.aiBusy > 0);
+    aiChip.classList.toggle('paused', t.paused);
+    aiChip.textContent = t.paused ? 'AI 멈춤' : (t.aiBusy > 0 ? 'AI 조작 중' : 'AI');
+    aiChip.title = t.paused ? 'AI 조작을 멈춰 두었어요 — 누르면 다시 쓸 수 있게 합니다.' : 'AI 가 이 탭을 쓰고 있어요 — 누르면 AI 조작을 멈춥니다(사람은 계속 쓸 수 있어요).';
+    handoffBar.hidden = !t.handoff;
+    hoText.textContent = t.handoff ? t.handoff.message : '';
+    empty.hidden = !!t.url;
+    const d = t.dialogs[0];
+    dlg.hidden = !d;
+    if (!d) {
+      dlgShown = '';
+      //  대화상자가 그 탭의 초점을 가져왔었다 — 누가 답했든(사람 · AI) 닫히면 초점을 그 탭에 돌려준다. 초점이 이미 다른 데로 갔으면(사람이
+      //   다른 칸을 눌렀다) 건드리지 않는다 — 숨은 카드 · 빈 자리에 남아 있을 때만.
+      if (dlgFocus) {
+        dlgFocus = false;
+        const ae = document.activeElement;
+        if (!ae || ae === document.body || dlg.contains(ae)) { try { t.view.focus(); } catch { /* 탭이 닫혔다 */ } }
+      }
+      return;
+    }
+    if (dlgShown === d.id) return;
+    dlgShown = d.id;
+    dlgHead.textContent = dialogHeadText(d);
+    dlgMsg.textContent = d.message || '(페이지가 글 없이 띄운 창입니다)';
+    dlgIn.hidden = d.kind !== 'prompt';
+    dlgIn.value = d.kind === 'prompt' ? d.defaultText : '';
+    dlgNo.hidden = d.kind === 'alert';
+    //  사람이 그 페이지에서 일하던 중이면(초점이 그 탭) 대화상자로 초점을 옮긴다 — 아니면 사람이 다른 데서 치던 글을 뺏지 않는다(#5577).
+    if (document.activeElement === t.view) { dlgFocus = true; (d.kind === 'prompt' ? dlgIn : dlgOk).focus(); }
+  }
+  /** 이 칸이 보여 줄 탭을 지금 세션의 것으로 — 자리를 다시 쥐고, 배율 알약·빈 안내를 그 탭의 겹침 판으로 옮긴다. */
+  function adopt(): void {
+    if (adopting) return;   // ensureTab 이 내는 'tabs' 신호가 여기로 되돌아오는 것을 막는다
+    adopting = true;
+    try {
+      key = ctx.slotKey();
+      if (release) { release(); release = null; }
+      const t = ensureTab(key);
+      release = dockTab(key, stage, () => curZ);
+      docked = t;
+      //  알약·안내는 webview 위에 떠야 한다 — 칸 안 요소는 층의 webview 를 이길 수 없어(쌓임 맥락이 다르다) 겹침 판에 싣는다.
+      t.overlay.append(zoom.el, empty, dlg);
+      zoom.apply();
+    } finally { adopting = false; }
+    sync();
+  }
+  adopt();
+  const offSess = ctx.onSession(() => adopt());
+  //  탭 목록이 바뀌면(만들기·없애기) 내 탭이 아직 그 탭인지 본다 — 없어졌거나 갈렸으면 다시 붙인다(빈 자리로 남지 않게).
+  const offTabs = onTabEvent((ev) => {
+    if (ev.type === 'tabs') { if (!adopting && getTab(key) !== docked) adopt(); return; }
+    if ('key' in ev && ev.key === key && ev.type !== 'reveal') sync();
+  });
+  const aiTimer = window.setInterval(() => { const t = getTab(key); if (t && t.aiAt) sync(); }, 5_000);   // AI 표시가 1분 뒤 저절로 꺼지게
+  // ⌘R 은 이 칸만 — 마지막으로 만진 칸이 여기일 때(옛 웹 칸과 같은 규칙). webview 안을 누른 뒤의 키는 게스트 몫이라 여기 안 온다.
+  let mine = false;
+  const paneOf = (): HTMLElement => (root.closest('.pn-pane') as HTMLElement | null) || root;
+  const mark = (e: Event): void => { const t = e.target; mine = t instanceof Node && paneOf().contains(t); };
+  const onKey = (e: KeyboardEvent): void => {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+    if (String(e.key).toLowerCase() !== 'r' && e.code !== 'KeyR') return;
+    if (!mine || root.hidden || !root.offsetParent) return;
+    e.preventDefault();
+    reload();
+  };
+  document.addEventListener('pointerdown', mark, true);
+  document.addEventListener('focusin', mark, true);
+  window.addEventListener('keydown', onKey, true);
+  // 밖에서 부른 주소(미리보기 칸 → 이 칸) — 옛 웹 칸과 같은 신호를 받는다.
+  const onOpen = (e: Event): void => { const u = (e as CustomEvent).detail?.url; if (u) go(String(u)); };
+  const evtHost = ctx.paneRoot();
+  evtHost.addEventListener(WEB_OPEN_EVT, onOpen);
+  return {
+    root,
+    tick: () => sync(),
+    destroy: () => {
+      offSess(); offTabs();
+      window.clearInterval(aiTimer);
+      if (release) { release(); release = null; }
+      zoom.destroy();
+      zoom.el.remove();
+      empty.remove();
+      dlg.remove();
+      evtHost.removeEventListener(WEB_OPEN_EVT, onOpen);
+      document.removeEventListener('pointerdown', mark, true);
+      document.removeEventListener('focusin', mark, true);
+      window.removeEventListener('keydown', onKey, true);
+    },
+  };
+}
+
 // ══ 뷰어 — 자료의 파일을 이 칸에 띄워 본다 (#1819) ══════════════════════════════
 //  이름이 '파일 편집'이었을 땐 무엇을 하는 칸인지 이름에서 안 읽혔고(원준 2026-08-20 "뭔지 감이 안 온다"),
 //  실제로 고칠 수 있는 형식은 글 파일뿐이라 이름이 하는 약속이 대부분 거짓이었다. **보는 것**으로 좁힌다.
@@ -1055,10 +1289,16 @@ function viewerPart(ctx: PartCtx): Part {
   const EDIT_MAX = 1_000_000;
   //  ── 출처 (#4088 후속, 2026-09-23) — 기본은 프로젝트 자료. 세션 폴더의 파일(타임라인 산출물·세션 파일 칸)이면 src 가 서고
   //   세션 파일 API 로 읽는다. 그 파일은 **보기·내려받기만** — 고치기·올리기·살아 있는 미리보기는 프로젝트 자료의 것이다
-  //   (세션 API 엔 도장 헤더가 없고 HEAD 가 몸통까지 흘린다). 기억(remember)도 안 한다 — 다시 열면 자료 경로로 읽혀 «못 읽었어요» 가 된다.
-  type SessSrc = { sid: string; node: string | null };
+  //   (세션 API 엔 도장 헤더가 없고 HEAD 가 몸통까지 흘린다). 뷰어는 세션 경로를 기억하지 않는다 — 다시 열면 자료 경로로 읽혀 «못 읽었어요» 가 된다.
+  //   그 프로젝트 사본(alt)이 있으면 셸이 **그 경로**로 기억해 둔다(#5577 openViewerAt memPath) — 다시 열면 사본을 편다.
+  //  alt = 그 파일의 **프로젝트 자료 경로**(세션 폴더가 이 프로젝트 폴더 안일 때 — 셸 openOut 이 실어 보낸다, #5869).
+  //   세션 폴더를 못 읽으면(세션이 끝났다 · 다시 이어 번호가 바뀌었다 · 노드가 답이 없다) 그 사본으로 넘어간다.
+  //  root = 이 곁칸 프로젝트 밖의 파일(남의 프로젝트 · 공유 폴더 · 개인 · 앱 폴더)을 그 자리에서 직접 읽는다 — 자료 보기 화면(#/f)과 같은
+  //   브라우즈 API · 같은 판정(원준 2026-12-06 «앱 안 앱»: 종전엔 웹 칸에 자료 보기 화면을 통째로 실었다). 그때 sid 는 비고 path 는 root 기준이다.
+  //   세션 파일과 같이 **보기 · 내려받기만** 하고 기억하지 않는다.
+  type SessSrc = { sid: string; node: string | null; alt?: string | null; root?: string | null };
   let src: SessSrc | null = null;
-  const srcKey = (): string => (src ? 'sess:' + src.sid : 'p' + ctx.id);
+  const srcKey = (): string => (src ? (src.root ? 'f:' + src.root : 'sess:' + src.sid) : 'p' + ctx.id);
   let shownSrc = '';            // 지금 그려 둔 것의 출처 — 같은 경로라도 출처가 다르면 다시 그린다
   const canEdit = (p2: string): boolean => { if (src) return false; const k = kindOf(p2).kind; return k === 'text' || k === 'page'; };
   //  mark = **막대에 지금 그려 둔** 저장 상태. 이 값을 안 두고 «바뀌었나»만 보면, 저장한 뒤 다시 고칠 때
@@ -1068,7 +1308,9 @@ function viewerPart(ctx: PartCtx): Part {
   //  덮어쓰기 판정에 쓰는 **실제로 있는 것 전부**(list 는 휴지통·잡동사니를 걸러 낸 화면용이라 이름 자리를 놓친다).
   let taken = new Set<string>();
   const urls: string[] = [];
-  const fileUrl = (p2: string): string => (src
+  const fileUrl = (p2: string): string => (src && src.root
+    ? apiUrl('/api/ui/terminal/browse/file?root=' + encodeURIComponent(src.root) + '&path=' + encodeURIComponent(p2))
+    : src
     ? apiUrl('/api/ui/terminal/sessions/' + encodeURIComponent(src.sid) + '/file?path=' + encodeURIComponent(p2) + (src.node ? '&node=' + encodeURIComponent(src.node) : ''))
     : apiUrl('/api/ui/v6/projects/' + ctx.id + '/file?path=' + encodeURIComponent(p2)));
   // 무엇을 열어 두었나도 **세션마다** 따로 — 자료(파일 자체)는 프로젝트 공용이지만, '내가 지금 뭘 펴 놨나'는 내 세션의 것이다.
@@ -1279,13 +1521,17 @@ function viewerPart(ctx: PartCtx): Part {
       paintBar(); paintEmpty();
       return;
     }
+    //  #5869 — 세션 폴더의 파일을 못 읽었다. 종전엔 사연 없이 «파일을 읽지 못했어요» 한 줄이었다(원준 2026-12-02 «왜이러냐»):
+    //   끝났거나 다시 이어 번호가 바뀐 세션의 파일 API 는 404(session-gone)를 준다. 프로젝트 사본이 있으면 open 이 이미 그리로
+    //   넘어갔으므로(viaAlt), 여기 왔다는 것은 넘어갈 자리가 없다는 뜻이다 — 왜 못 읽는지와 다음 할 일을 말한다.
+    if (src) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: !src.root }) })); return; }
     if (r && r.status === 413) {
       showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '미리보기엔 너무 큰 파일이에요.' }),
         el('p', { class: 'pn-fine', text: '내려받아서 보세요.' }),
         el('button', { class: 'pn-web-btn', type: 'button', text: '내려받기', onclick: () => { void authDownload(fileUrl(p2) + '&download=1', base(p2)); } })));
       return;
     }
-    showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '파일을 읽지 못했어요.' }));
+    showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: false }) }));
   }
   /** 파일을 편다. `fresh` 면 브라우저 캐시를 건너뛰고 **다시 받는다** — 안 그러면 방금 바뀐 파일도 옛 것이 뜬다.
    *  `quiet` 면 «여는 중…» 을 안 띄운다 — 살아 있는 미리보기가 다시 펼 때 화면이 깜빡이지 않게(옛 그림이 새 그림이 올 때까지 남는다). */
@@ -1306,6 +1552,15 @@ function viewerPart(ctx: PartCtx): Part {
     if (keepTop) window.setTimeout(() => { if (path === p2 && stage.scrollTop === 0) stage.scrollTop = keepTop; }, 60);
     const k = kindOf(p2);
     const fetchOpts: RequestInit = { headers: authHeaders(), cache: fresh ? 'no-store' : 'default' };
+    //  #5869 — 세션 폴더에서 못 읽었고 프로젝트 사본의 자리를 알면 그리로 넘어간다(한 번 — 넘어간 뒤엔 src 가 없다).
+    let swapped = false;
+    const viaAlt = (r: Response | null): boolean => {
+      const alt = sessFallbackPath({ ok: !!r && r.ok, alt: src ? src.alt : null, projectId: ctx.id });
+      if (!alt || path !== p2) return false;
+      swapped = true; src = null; opening = '';
+      void open(alt, true);
+      return true;
+    };
     //  도장 = 서버가 준 (수정 시각 ms · 크기). 옛 서버라 헤더가 없으면 매니페스트의 값으로 대신한다.
     const stampFrom = (r: Response): string => {
       if (src) return '';                            // 세션 파일 — 도장이 없다(살아 있는 미리보기는 자료의 것)
@@ -1317,7 +1572,7 @@ function viewerPart(ctx: PartCtx): Part {
     if (!quiet) showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '여는 중…' }));
     if (k.kind === 'text' || k.kind === 'page') {
       const r = await fetch(fileUrl(p2), fetchOpts).catch(() => null);
-      if (!r || !r.ok) { showFail(r, p2); return; }
+      if (!r || !r.ok) { if (!viaAlt(r)) showFail(r, p2); return; }
       const txt = await r.text();
       if (path !== p2) return;                       // 그 사이 다른 걸 골랐다
       shownStamp = stampFrom(r);
@@ -1331,25 +1586,50 @@ function viewerPart(ctx: PartCtx): Part {
         unbridge();
         //  #4523 — 프레임이 새로 서면(새로고침·세션을 갈아탔다 돌아옴·아래 살아 있는 미리보기) 문서가 맨 위에서 시작했다.
         //   문서 끝에 «보던 자리» 스크립트를 붙여 제 자리를 다리로 알리고, 새로 설 때 물어 되돌린다(자리는 다리의 이름 공간 = 파일마다).
-        const f = htmlFrame(withScrollKeeper(txt), base(p2), 'pn-ed-pv full') as HTMLIFrameElement;
+        //  #5869 — 문서가 옆 파일(상대경로 그림·css·js)을 걸면 같은 파일 API 로 받아 문서 안에 끼운다(lib/html-assets).
+        //   격리 프레임(srcdoc)은 기준 주소가 없어 그 파일들을 스스로 못 받는다 — 종전엔 그림이 통째로 빠졌다.
+        let page = txt;
+        try { page = (await inlineHtmlAssets(txt, p2, (p) => fetch(fileUrl(p), fetchOpts))).html; } catch (_) { page = txt; }
+        if (path !== p2) return;                     // 받는 사이 다른 걸 골랐다
+        const f = htmlFrame(withScrollKeeper(page), base(p2), 'pn-ed-pv full') as HTMLIFrameElement;
         f.tabIndex = -1;
         //  이름 공간은 프로젝트·경로(frame-bridge 25c 가드) — 세션 폴더의 파일은 세션 id 로 갈라 다른 세션의 같은 경로와 안 섞인다.
-        unbridge = src ? attachFrameBridge(f, `sess:${src.sid}:${p2}`) : attachFrameBridge(f, `${ctx.id}:${p2}`);
+        //   직접 읽는 자리(root)는 자료 보기 화면(filepage bridgeNs)과 같은 이름 공간 — 같은 문서에 남긴 메모가 두 화면에서 같다.
+        unbridge = src ? attachFrameBridge(f, src.root ? `f:${src.root}:${p2}` : `sess:${src.sid}:${p2}`) : attachFrameBridge(f, `${ctx.id}:${p2}`);
         show(f, 'scale', () => PAGE_BASE);
       } else if (/\.(md|markdown)$/i.test(p2)) {
         //  글은 제 폭이 없다(칸에 맞춰 스스로 흐른다) — 맞춤 = 100%. 단추를 누르면 글자가 커진다.
-        show(el('div', { class: 'pn-md' }, renderMarkdown(txt.slice(0, 200_000), {
+        //  #5480 — 종전엔 20만 자에서 말없이 잘랐다(긴 회의록·보고서의 뒷부분이 그냥 없었다). 이제 끝까지 —
+        //   아주 긴 문서는 공용 렌더러가 문단 경계에서 나눠 앞부분부터 그리고 나머지는 «더 보기» 로 잇는다.
+        show(el('div', { class: 'pn-md' }, markdownBody(txt, {
           //  #4582 — md 의 상대경로 그림(`![](img/a.png)`)은 이 파일 폴더 기준으로 같은 파일 API 로 받는다.
           imgFetch: mdImgFetch(p2, (p) => fetch(fileUrl(p), fetchOpts)),
-        })), 'scale', () => 0);
+        }, 'pn-md-body')), 'scale', () => 0);
       } else {
-        show(el('pre', { class: 'pn-ed-pre', text: txt.slice(0, 400_000) }), 'scale', () => 0);
+        //  #5480 — 40만 자에서 말없이 자르던 것을 걷었다. 100만 자까지는 종전 모양 그대로 통째로, 그보다 길면(수백 MB 로그)
+        //   공용 글 상자가 100만 자씩 그리고 나머지를 «더 보기» 로 잇는다.
+        show(txt.length <= 1_000_000 ? el('pre', { class: 'pn-ed-pre', text: txt }) : codeBlock(txt, '', 'pn-ed-pre'), 'scale', () => 0);
       }
+      return;
+    }
+    //  #5480 — 영상은 통째로 받지 않고 주소로 건다(서버 구간 응답 — 다 받기 전에 틀고, 상한이 없다). 쿠키가 없는 창이면 아래 종전 길로.
+    if (k.kind === 'video' && await canStream(fileUrl(p2))) {
+      if (path !== p2) return;
+      shownStamp = '';
+      const vd = el('video', { class: 'pn-ed-img', src: fileUrl(p2), controls: 'true', preload: 'metadata', playsinline: 'true' }) as HTMLVideoElement;
+      vd.addEventListener('error', () => {
+        if (path !== p2) return;
+        showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '이 브라우저가 이 영상의 형식(코덱)을 재생하지 못해요.' }),
+          el('p', { class: 'pn-fine', text: '내려받아 재생하거나 MP4(H.264)로 바꿔 다시 올려 주세요.' }),
+          el('button', { class: 'pn-web-btn', type: 'button', text: '내려받기', onclick: () => { void authDownload(fileUrl(p2) + '&download=1', base(p2)); } })));
+      }, { once: true });
+      show(vd, 'px', () => vd.videoWidth || 0);
+      vd.addEventListener('loadedmetadata', () => { if (shown && shown.node === vd) zoom.apply(); });
       return;
     }
     if (k.kind === 'img' || k.kind === 'pdf' || k.kind === 'video') {
       const r = await fetch(fileUrl(p2), fetchOpts).catch(() => null);
-      if (!r || !r.ok) { showFail(r, p2); return; }
+      if (!r || !r.ok) { if (!viaAlt(r)) showFail(r, p2); return; }
       const bl = await r.blob();
       if (path !== p2) return;
       shownStamp = stampFrom(r);
@@ -1382,12 +1662,14 @@ function viewerPart(ctx: PartCtx): Part {
     const out = await buildFilePreview({
       name: base(p2),
       size: Number(head?.headers.get('x-file-size') || '') || list.find((f) => f.path === p2)?.size,
-      fetchView: () => fetch(fileUrl(p2), fetchOpts),
+      fetchView: async () => { const r = await fetch(fileUrl(p2), fetchOpts); if (viaAlt(r)) throw new Error('sess-alt'); return r; },
       fetchDownload: () => fetch(fileUrl(p2) + '&download=1', fetchOpts),
+      streamUrl: fileUrl(p2),   // #5480 — 소리도 주소로(구간 응답)
       path: p2, fetchRel: (p) => fetch(fileUrl(p), fetchOpts),
       cls: { img: 'pn-ed-img', pdf: 'pn-ed-pv' },   // 크기 규칙만 이 칸 것으로 덮는다(fp-* 가 기본)
       mkBtn: (label, onClick) => el('button', { class: 'pn-web-btn', type: 'button', text: label, onclick: onClick }),
     }).catch(() => null);
+    if (swapped) return;                           // 프로젝트 사본으로 넘어갔다(viaAlt) — 그쪽 open 이 그린다
     if (path !== p2) return;                       // 그 사이 다른 걸 골랐다
     if (!out) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '파일을 읽지 못했어요.' })); return; }
     //  도장은 잡지 않는다 — 응답을 렌더러가 쥐고 있어 헤더를 볼 수 없다. 자가 비교는 다음 열기부터 선다.
@@ -1403,12 +1685,13 @@ function viewerPart(ctx: PartCtx): Part {
 
   // 자료 칸에서 [뷰어에서 보기] 로 보낸 파일 — 이 칸이 받아 연다.
   const onSend = (e: Event): void => {
-    const d = (e as CustomEvent).detail as { id: number; path: string; slot?: string; sid?: string | null; node?: string | null } | undefined;
+    const d = (e as CustomEvent).detail as { id: number; path: string; slot?: string; sid?: string | null; node?: string | null; alt?: string | null; root?: string | null } | undefined;
     if (!d || Number(d.id) !== ctx.id || !d.path) return;
     //  ⚠ 뷰어가 여럿 뜰 수 있다(#762) — **내 앞으로 온 것만** 받는다. 셸이 어느 탭에 펼지 정해 slot 을 적어 보낸다.
     //   slot 이 없는 옛 신호는 첫 뷰어가 받는다(그 판엔 뷰어가 하나뿐이었다).
     if (d.slot ? d.slot !== ctx.slot : ctx.slot !== 'editor') return;
-    if (d.sid) { void go(d.path, { sid: String(d.sid), node: d.node ? String(d.node) : null }); return; }   // 세션 폴더의 파일
+    if (d.root) { void go(d.path, { sid: '', node: null, root: String(d.root) }); return; }   // 이 곁칸 프로젝트 밖의 파일 — 그 자리에서 직접
+    if (d.sid) { void go(d.path, { sid: String(d.sid), node: d.node ? String(d.node) : null, alt: d.alt ? String(d.alt) : null }); return; }   // 세션 폴더의 파일
     void go(d.path);
   };
   // ⚠ window 가 아니라 **이 곁칸**에서 듣는다 — 창에 달면 열려 있는 모든 세션 탭의 뷰어가 같이 갈아입는다.
@@ -1511,7 +1794,7 @@ function appsPart(ctx: PartCtx): Part {
       const projectId = a.instances.project === 'global' ? null : ctx.id;
       //  붙일 수 있는 앱 = 세션 옆에 둘 화면이 있거나 AI 가 쓸 데이터가 있는 앱. 브라우저 같은 시스템 앱은 제 탭이 정본이다.
       const attachable = (hasAppScreen(a) || a.tables.length > 0) && !a.system;
-      const openTab = (): void => { if (hasUi) void openInstalledApp(a, projectId); else void openAppSession(a.id, { title: a.title, projectId }); };
+      const openTab = (): void => { if (hasUi) void openInstalledApp(a, projectId); else void openAppSession(a.id, { title: a.title, projectId, anchor: tile }); };   // #6023 컴퓨터 고르기 창은 그 칸에 붙는다
       const tile = el('button', { class: 'pn-app', type: 'button',
         title: attachable ? '지금 보고 있는 세션 오른쪽에 붙입니다(세션이 없으면 상단 탭으로 열어요)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱 전용 AI 세션을 엽니다',
         onclick: () => { if (attachable && ctx.curSession()) void attach(a); else openTab(); } },
@@ -1523,7 +1806,7 @@ function appsPart(ctx: PartCtx): Part {
         title: a.title, sub: hasUi ? '앱 화면' : '세션 목록',
         rows: [
           ...(attachable && ctx.curSession() ? [{ label: '이 세션에 붙이기', icon: 'plus', run: () => void attach(a) }] : []),
-          hasUi ? { label: '앱 화면 열기(새 탭)', icon: 'open', run: () => void openInstalledApp(a, projectId) } : { label: '앱 세션 열기', icon: 'chat', run: () => void openAppSession(a.id, { title: a.title, projectId }) },
+          hasUi ? { label: '앱 화면 열기(새 탭)', icon: 'open', run: () => void openInstalledApp(a, projectId) } : { label: '앱 세션 열기', icon: 'chat', run: () => void openAppSession(a.id, { title: a.title, projectId, anchor: tile }) },
           //  #4225 — 누가 이 앱을 고칠 수 있나(기본 전원 · 앱마다 지정한 사람만). 관리자만, 기본 앱(빌트인)은 고칠 수 없어 없다.
           ...(hasScope('admin') && a.source.kind !== 'builtin' ? [{ label: a.editMode === 'members' ? `고칠 수 있는 사람 — 지정한 ${a.editMembers.length}명` : '고칠 수 있는 사람 — 전원', icon: 'pen',
             run: () => void openEditPolicyDialog({ id: a.id, title: a.title, editMode: a.editMode, editMembers: a.editMembers }, () => void list()) }] : []),
@@ -1623,6 +1906,7 @@ export function makePart(type: PartType, ctx: PartCtx): Part {
   if (type === 'timeline') return timelinePart(ctx);
   if (type === 'apps') return appsPart(ctx);
   if (type === 'sessapp') return sessAppPart(ctx);
+  if (type === 'sessask') return sessAskPart(ctx);
   if (type === 'livdesk') return livDeskPart(ctx);
   return livPart(ctx);
 }

@@ -98,8 +98,17 @@ const baseRoutes = (over = {}) => (method, url, body) => {
   const r = await lively.ready;
   eq(fetched[0], { url: "/_lively/me", method: "GET", headers: { accept: "application/json" }, credentials: "same-origin" }, "S1 ready → GET /_lively/me(같은 주소 · 쿠키)");
   eq({ app: lively.app, session: lively.session, page: lively.page }, { app: "talk", session: null, page: "main" }, "S1 앱 id 는 me 에서 · 세션 없음 · 화면 키는 주소의 ?page");
-  eq(r.capabilities, { tools: true, menu: false, chrome: false, expand: false, files_all: false, chat: false, me: true, grant: true, standalone: true }, "S1 할 수 있는 것");
+  eq(r.capabilities, { tools: true, menu: false, chrome: false, expand: false, files_all: false, chat: false, me: true, people: true, grant: true, standalone: true }, "S1 할 수 있는 것");
   eq(posted, [], "S1 제 창에 postMessage 를 쏘지 않는다(배선 — 관측 장치가 살아 있음은 S17 이 본다)");
+}
+
+// ══ S1b (#5918) 얼굴 명부 — lively.people() 은 GET /_lively/people · 명부 배열을 그대로 ══
+{
+  const FACES = [{ id: "alice", name: "앨리스", image: null, char: "앨", color: "hsl(1, 50%, 60%)" }];
+  const { lively, fetched } = bootAlone(baseRoutes({ "GET /_lively/people": { status: 200, json: { people: FACES } } }));
+  await lively.ready;
+  eq(await lively.people(), FACES, "S1b people() → 다 계산한 얼굴 배열");
+  eq(fetched.at(-1).url, "/_lively/people", "S1b 같은 주소의 /_lively/people");
 }
 
 // ══ S2 표 · 도구 · 개인 설정 · 앱 폴더는 /_lively/* 로 ══

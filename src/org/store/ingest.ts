@@ -4,7 +4,9 @@ import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { invalidateIngestPolicyCache } from "../ingest/ingest-policy-load.js";   // #783 정책 쓰기 → 캐시 즉시 무효화(스위치가 곧바로 먹게)
 import { audit } from "./audit.js";
-import { keepDrawerTarget } from "../liv/lane-skeleton.js";   // #1631 — 서랍 레인의 목적지를 잃지 않는다
+import { bumpCoverageVersion } from "../distill/coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
+import { drawerOfLane, settleDrawerTarget } from "../liv/lane-skeleton.js";   // #1631 · #5235 — 서랍 레인의 목적지
+import type { LaneJobPlan } from "../distill/ensure-job.js";
 
 // ════════ 자동 인입 허용선 정책 — org_ingest_policy (프로젝트 #638) ════════
 //  distill/mirror 가 지식을 auto(즉시 active)|confirm(pending 격리→검토 큐)|drop(미적재) 중 어디로 보낼지 오너가 조절.
@@ -131,6 +133,8 @@ export interface DistillerUpsertInput {
   exclude_authors?: string[] | string | null;
   exclude_bots?: boolean;
   min_chars?: number;
+  /** (#5999) 자료의 공개범위로 거른다 — "open" | "members" · null·빈 값 = 가리지 않음. */
+  match_visibility?: string | null;
   lookback_days?: number | null;
   criteria_md?: string | null;
   format_md?: string | null;
@@ -161,6 +165,12 @@ export function normList(v: string[] | string | null | undefined): string[] | nu
   const out = arr.map((s) => String(s).trim().replace(/^#/, "")).filter(Boolean);   // 슬랙 '#채널' 붙여넣기 흡수
   return out.length ? out : null;
 }
+/** (#5999) 증류기의 공개범위 필터 — "open" | "members" 만 받는다. 그 밖(빈 값 · 모르는 값)은 «가리지 않음»(null). */
+export function normMatchVisibility(v: unknown): "open" | "members" | null {
+  const s = String(v ?? "").trim().toLowerCase();
+  return s === "open" || s === "members" ? s : null;
+}
+
 export function normText(v: string | null | undefined): string | null {
   if (v === undefined || v === null) return null;
   const s = String(v).trim();
@@ -170,7 +180,7 @@ const DKEY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 const D_SEL = `id, key, label, enabled, priority,
   match_kinds, match_system, include_channels, exclude_channels, include_authors, exclude_authors,
-  exclude_bots, min_chars, lookback_days,
+  exclude_bots, min_chars, lookback_days, match_visibility,
   criteria_md, format_md, target_category, default_type, name_prefix, thread_aware,
   prefilter_level, prefilter_rules, prompt_sections,
   batch_size, batch_max_msgs, mode, session_ref, harness, model, effort, requester,
@@ -202,16 +212,19 @@ export function pickDistillerField<T>(
 
 // #2415 — 켜진 채로 저장된 증류기는 **그것을 돌릴 잡**이 있어야 한다. 없으면 마련한다(정책은 distill/ensure-job.ts).
 //  실패는 삼킨다: 증류기 저장은 이미 끝났고, 잡 정비 실패가 그것을 되돌릴 이유는 아니다.
-async function ensureJobForEnabled(row: Record<string, unknown>, actor?: string): Promise<void> {
-  if (!row?.enabled) return;
+//  (#5235) 결과를 돌려준다 — 잡이 새로 생기거나 돌릴 잡이 없는 것을 저장한 사람이 몰랐다(고객사 첫 세팅 실측).
+async function ensureJobForEnabled(row: Record<string, unknown>, actor?: string): Promise<LaneJobPlan | null> {
+  if (!row?.enabled) return null;
   const key = String(row.key ?? "").trim();
-  if (!key) return;
+  if (!key) return null;
   try {
-    const { ensureDistillJob } = await import("../distill/ensure-job.js");
+    const { ensureDistillJob, laneJobPlan } = await import("../distill/ensure-job.js");
     const plan = await ensureDistillJob(key, actor ?? null);
     if (plan.action !== "none") console.info(`[distill] 증류기 '${key}' 를 켜며 잡 정비: ${plan.action} — ${plan.reason}`);
+    return laneJobPlan(plan);
   } catch (e) {
     console.warn(`[distill] 증류기 '${key}' 잡 정비 실패: ${(e as Error)?.message ?? e}`);
+    return null;
   }
 }
 
@@ -245,6 +258,11 @@ async function categoryStateByKey(): Promise<Map<string, string>> {
 }
 
 export async function upsertDistiller(input: DistillerUpsertInput, actor?: string, source?: string): Promise<Record<string, unknown>> {
+  return (await saveDistiller(input, actor, source)).row;
+}
+
+/** upsertDistiller + 이 레인을 돌릴 잡(job_plan) — 저장한 사람에게 응답으로 말하는 자리만 쓴다(#5235). 켜진 채 저장했을 때만 있다. */
+export async function saveDistiller(input: DistillerUpsertInput, actor?: string, source?: string): Promise<{ row: Record<string, unknown>; job_plan: LaneJobPlan | null }> {
   // 대상 행 — id 우선, 없으면 key(멱등 upsert: 같은 key 로 다시 저장하면 갱신).
   let targetId = input.id ?? null;
   const key = normText(input.key);
@@ -284,6 +302,20 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
   const pick = <T>(k: keyof DistillerUpsertInput, next: T): T =>
     pickDistillerField(input as Record<string, unknown>, before0, k as string, next);
 
+  //  목적지(#1631 · #5235) — 서랍 레인의 빈 목적지는 되살리거나 거절한다. 판정은 settleDrawerTarget 이 한다(왜·표 = 그 머리말).
+  //   위의 명시값 검증과 달리 **비었을 때** 도는 판정이라 여기서 따로 부른다 — 비어 있지 않으면 카테고리 표를 안 읽는다.
+  const laneKey = key || (before0?.key as string | undefined) || null;
+  const pickedTarget = pick("target_category", normText(input.target_category));
+  const stateByKey = !normText(pickedTarget) && drawerOfLane(laneKey) ? await categoryStateByKey() : new Map<string, string>();
+  const settled = settleDrawerTarget({
+    key: laneKey, given: pickedTarget, stateOf: (k) => stateByKey.get(k),
+    clearing: input.target_category !== undefined && !normText(input.target_category)
+      && (!before0 || !!normText(before0.target_category as string | null | undefined)),
+  });
+  if ("refuse" in settled) {
+    throw new HttpError(400, `레인 '${laneKey}' 은(는) key 가 곧 목적지라 카테고리 '${settled.refuse}' 로 정해져 있어 목적지를 비울 수 없습니다 — 다른 카테고리로 옮기려면 그 카테고리를 목적지로 넣고, AI 가 내용으로 고르게 하려면 'liv-' 로 시작하지 않는 key 로 새 증류기를 만드세요.`);
+  }
+
   const mode = pick("mode", input.mode ?? "headless") as string;
   if (!["headless", "session"].includes(mode)) throw new Error("mode 는 headless|session");
   const sessionRef = pick("session_ref", normText(input.session_ref));
@@ -313,11 +345,7 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
     lookback_days: lookback,
     criteria_md: pick("criteria_md", normText(input.criteria_md)),
     format_md: pick("format_md", normText(input.format_md)),
-    //  #1631 — 서랍 레인(liv-<서랍key>)은 **키가 곧 목적지**다. 빈 목적지로 저장되면 그 레인이 만든 지식이
-    //   사람이 승인한 서랍에 안 들어간다(실측 2026-08-31: 리브가 레인을 켜면서 d-21c2235a7d → null 로 지웠다).
-    //   비었을 때만 키에서 되살린다 — 다른 서랍을 명시하면 그 뜻을 존중하고, 안전망은 비우는 것이 설계다.
-    target_category: keepDrawerTarget(key || (before0?.key as string | undefined) || null,
-      pick("target_category", normText(input.target_category))),
+    target_category: settled.target,
     default_type: pick("default_type", normText(input.default_type)),
     name_prefix: pick("name_prefix", normText(input.name_prefix)),
     thread_aware: pick("thread_aware", input.thread_aware ?? true),
@@ -333,6 +361,7 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
     model: pick("model", normText(input.model)),
     effort: pick("effort", normText(input.effort)),
     requester: pick("requester", normText(input.requester)),
+    match_visibility: pick("match_visibility", normMatchVisibility(input.match_visibility)),
     note: pick("note", normText(input.note)),
   };
 
@@ -345,7 +374,7 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
          criteria_md=$15, format_md=$16, target_category=$17, default_type=$18, name_prefix=$19, thread_aware=$20,
          batch_size=$21, mode=$22, session_ref=$23, model=$24, effort=$25, requester=$26, note=$27,
          prefilter_level=$29, prefilter_rules=$30::jsonb, batch_max_msgs=$31, prompt_sections=$32::jsonb,
-         harness=$33,
+         harness=$33, match_visibility=$35,
          --  레인 스위치(enabled)를 **바꿔** 저장했을 때만 자동 정지 표식을 지운다(다시 켰다).
          --   «명시» 로 판정하면 안 된다 — 관리탭 폼은 바꾸지 않은 스위치 값도 늘 함께 보낸다. 스위치를 그대로 둔 저장
          --   (프리셋 재실행·배치 크기 한 줄 수정·폼 저장)이 지우면 자동 정지 레인이 조용히
@@ -360,10 +389,10 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
        vals.batch_size, vals.mode, vals.session_ref, vals.model, vals.effort, vals.requester, vals.note, actor ?? null,
        vals.prefilter_level, vals.prefilter_rules ? JSON.stringify(vals.prefilter_rules) : null, vals.batch_max_msgs,
        vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness,
-       input.enabled !== undefined && Boolean(input.enabled) !== Boolean(before.enabled)]);
+       input.enabled !== undefined && Boolean(input.enabled) !== Boolean(before.enabled), vals.match_visibility]);
     await audit("org_distiller", String(targetId), "update", before, r.rows[0], actor, source);
-    await ensureJobForEnabled(r.rows[0], actor);
-    return r.rows[0];
+    bumpCoverageVersion();
+    return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
   }
 
   const r = await itemsPool.query(
@@ -372,8 +401,8 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
        exclude_bots, min_chars, lookback_days,
        criteria_md, format_md, target_category, default_type, name_prefix, thread_aware,
        batch_size, mode, session_ref, model, effort, requester, note, created_by, updated_by,
-       prefilter_level, prefilter_rules, batch_max_msgs, prompt_sections, harness)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29::jsonb,$30,$31::jsonb,$32)
+       prefilter_level, prefilter_rules, batch_max_msgs, prompt_sections, harness, match_visibility)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$27,$28,$29::jsonb,$30,$31::jsonb,$32,$33)
      RETURNING ${D_SEL}`,
     [vals.key, vals.label, vals.enabled, vals.priority,
      vals.match_kinds, vals.match_system, vals.include_channels, vals.exclude_channels,
@@ -381,10 +410,10 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
      vals.criteria_md, vals.format_md, vals.target_category, vals.default_type, vals.name_prefix, vals.thread_aware,
      vals.batch_size, vals.mode, vals.session_ref, vals.model, vals.effort, vals.requester, vals.note, actor ?? null,
      vals.prefilter_level, vals.prefilter_rules ? JSON.stringify(vals.prefilter_rules) : null, vals.batch_max_msgs,
-     vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness]);
+     vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness, vals.match_visibility]);
   await audit("org_distiller", String(r.rows[0].id), "insert", null, r.rows[0], actor, source);
-  await ensureJobForEnabled(r.rows[0], actor);
-  return r.rows[0];
+  bumpCoverageVersion();
+  return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
 }
 
 export async function removeDistiller(idOrKey: number | string, actor?: string, source?: string): Promise<void> {
@@ -395,6 +424,7 @@ export async function removeDistiller(idOrKey: number | string, actor?: string, 
   const row = cur.rows[0];
   if (!row) return;
   await itemsPool.query(`DELETE FROM org_distiller WHERE id=$1`, [row.id]);
+  bumpCoverageVersion();
   await audit("org_distiller", String(row.id), "delete", row, null, actor, source);
 }
 

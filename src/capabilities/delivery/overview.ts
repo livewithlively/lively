@@ -4,7 +4,7 @@ import type { Capability } from "../types.js";
 import { canManageWorkspace } from "../principal.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
-import { toolCandidates } from "../../mcp/mcp-surface.js";
+import { liveToolCandidates } from "../../mcp/mcp-surface.js";   // live — 이 워크스페이스에 지금 있는 도구(#5827 꺼진 스위치에 묶인 도구는 빠진다)
 import {
   getOrgProfile, listTokens, getRuntimeConfig, listMcpServers, listOrgHooks, listOrgHarnessAssets, listAssetPrefs, listTools,
   listDbSources, listConnectors
@@ -63,7 +63,7 @@ export const overviewCapabilities: Capability[] = [
         profile, sections: sectionMap, sectionDefaults, writebackNoticeDefault,
         members: memberRows, tokens, runtimeConfig, injectionConfig, mcpServers, connectors,
         dbSources: dbSources.map(maskDbSource), envSources,
-        orgHooks, lockedHookIds: isRuntime ? seedHookIds() : [], orgHarnessAssets, lockedAssetIds: isRuntime ? lockedSkillIds() : [], orgAssetPrefs, tools, builtins: isRuntime ? toolCandidates() : [], toolPolicy,
+        orgHooks, lockedHookIds: isRuntime ? seedHookIds() : [], orgHarnessAssets, lockedAssetIds: isRuntime ? lockedSkillIds() : [], orgAssetPrefs, tools, builtins: isRuntime ? await liveToolCandidates() : [], toolPolicy,
         meaning: MEANING, canEdit: isAdmin, canManage: canManageWorkspace(user), canRuntime: isRuntime,
       };
     }),

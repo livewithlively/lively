@@ -5,9 +5,13 @@
 //     ⚠ **출처가 게이트웨이일 때만** 넣는다. preload 는 이 창이 무엇을 싣든 돌므로(리다이렉트·외부 IdP 등)
 //      출처를 안 보면 남의 사이트에 우리 토큰을 흘린다. 문서 시작 시점(페이지 스크립트보다 먼저)에 동기로 받는다 —
 //      비동기면 웹의 boot() 가 토큰 없이 /api/ui/me 를 쳐서 로그인 화면이 한 번 깜빡인다.
-//  ② `window.livelyDesktop` — 웹이 '데스크톱 안' 임을 알고, 앱만 할 수 있는 일(로그아웃·서피스·**앱 업데이트 적용**)을
-//     넘기게 하는 최소 다리. 전부 **인자 없는 단일 동작**이거나 메인이 형태를 강제하는 값이다.
-//     설치·노드를 움직이는 채널(preload.cjs 의 것)은 **여기 없다** — 원격 페이지에 CLI 실행 통로를 주지 않는다.
+//  ② `window.livelyDesktop` — 웹이 '데스크톱 안' 임을 알고, 앱만 할 수 있는 일(로그아웃·서피스·**앱 업데이트 적용**·
+//     **이 컴퓨터 설정**)을 넘기게 하는 최소 다리. 전부 **인자 없는 단일 동작**이거나 메인이 형태를 강제하는 값이다.
+//     ★ 종전 문장은 «설치·노드를 움직이는 채널은 여기 없다» 였다. 2026-12-07 결정 «창은 하나»(#5965)로 따로 뜨던 설치 창이
+//       없어져, 그 일이 이 화면의 설정 칸으로 왔다(아래 `computer`). 그래도 **CLI 를 마음대로 돌리는 통로는 여전히 없다** —
+//       `computer` 의 함수는 하나하나가 이름 붙은 고정 동작이고, 종류 · 인자 · 경로 · 명령을 페이지가 정하지 못한다.
+//       무언가를 까는 동작과 이 컴퓨터를 웹에서 쓰게 여는 동작은 메인이 네이티브 확인 창을 띄워 사람이 눌러야만 한다
+//       (규약 전문: main/ipc-contract.mjs IPC_WEB 머리말 · 판단: main/computer-bridge.mjs).
 //  ③ 커스텀 타이틀바: 창이 frameless 라(웹셸 규약 web-shell.frameOptions) 페이지 위 36px 스트립을 **preload 가** 그린다.
 //     웹(게이트웨이)이 아니라 여기가 소유하는 이유 — 타이틀바는 frameless 와 한 몸이라 **앱과 함께** 배포돼야 한다.
 //     웹이 그리면 구 게이트웨이에 새 앱이 붙는 순간 '끌 수 없는 창'이 된다(드래그 영역이 없다). 색은 페이지의 실제
@@ -20,7 +24,7 @@
 //     메인만 바꿀 수 있고, 그 관찰을 두 곳이 나눠 가지면 어느 쪽이 정본인지 흐려진다.
 //
 // ⚠ CommonJS(.cjs): sandbox preload 는 CJS 만 로드된다. 채널 문자열은 ipc-contract.mjs 의 IPC_WEB 과 같아야 하며
-//  desktop-core.test.mjs 가 두 곳을 맞춘다(마법사 preload 와 같은 방식).
+//  desktop-core.test.mjs 가 두 곳을 맞춘다(로그인 창 preload 와 같은 방식).
 const { contextBridge, ipcRenderer } = require("electron");
 
 const TOKEN_KEY = "lively_ui_token";   // web/lib/net.ts 의 TOKEN_KEY 와 같은 값 — 웹이 보는 유일한 로그인 키
@@ -28,7 +32,10 @@ const TITLEBAR_H = 36;                 // web-shell.TITLEBAR_HEIGHT 와 같은 �
 const boot = ipcRenderer.sendSync("lively-web:boot") || {};
 
 try {
-  if (boot.origin && window.location.origin === boot.origin && boot.token) {
+  if (boot.origin && window.location.origin === boot.origin && boot.accountMode) {
+    // 계정 입장으로 만든 웹 세션을 쓴다. 예전에 이 출처에 주입한 CLI 토큰이 남으면 다른 계정으로 보일 수 있다.
+    window.localStorage.removeItem(TOKEN_KEY);
+  } else if (boot.origin && window.location.origin === boot.origin && boot.token) {
     // 있으면 덮는다 — 다시 로그인해 토큰이 바뀌었을 때 옛 토큰이 남아 401 → 게이트로 튕기는 걸 막는다.
     if (window.localStorage.getItem(TOKEN_KEY) !== boot.token) window.localStorage.setItem(TOKEN_KEY, boot.token);
   }
@@ -36,6 +43,28 @@ try {
 
 // 웹이 타이틀바를 가져갈 때 preload 가 실행할 인수인계 — ③ 블록이 mount 뒤에 채워 넣는다(그 전엔 '못 가져감').
 let handOver = null;
+
+/** 메인 → 웹 알림의 구독 한 벌 — 구독 해제 함수를 돌려준다(화면이 다시 그려질 때 해제하지 않으면 리스너가 쌓인다). */
+const subscribe = (channel, cb) => {
+  if (typeof cb !== "function") return () => {};
+  const h = (_e, payload) => { try { cb(payload); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } };
+  ipcRenderer.on(channel, h);
+  return () => ipcRenderer.removeListener(channel, h);
+};
+
+// 트레이의 «이 컴퓨터 설정…» — 메인이 `{ section: "computer" }` 를 보낸다. 웹의 화면 코드는 문서가 뜬 **뒤에** 구독하므로,
+//  그 사이에 온 알림 하나는 여기서 들고 있다가 첫 구독자에게 건넨다(안 그러면 «눌렀는데 아무 일도 없다» 가 된다).
+//  값은 메인이 정한 고정 꼴만 통과시킨다 — 다른 section 을 여는 통로로 쓰이지 않게.
+const settingsSubs = new Set();
+let pendingSettings = null;
+const settingsOf = (p) => (p && p.section === "computer" ? { section: "computer" } : null);
+ipcRenderer.on("lively-web:open-settings", (_e, payload) => {
+  const v = settingsOf(payload);
+  if (!v) return;
+  if (!settingsSubs.size) { pendingSettings = v; return; }
+  for (const cb of [...settingsSubs]) { try { cb(v); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } }
+});
+
 contextBridge.exposeInMainWorld("livelyDesktop", {
   platform: boot.platform || null,
   appVersion: boot.appVersion || null,
@@ -49,8 +78,53 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     const sel = opts && typeof opts.selector === "string" ? opts.selector : "";
     return handOver(sel);
   },
-  // 웹의 logout() 이 데스크톱 안이면 이걸 부른다(web/core.ts) — 메인이 CLI 로그아웃을 돌리고 창을 마법사로 바꾼다.
+  // 웹의 logout() 이 데스크톱 안이면 이걸 부른다(web/core.ts) — 메인이 계정 세션과 CLI 로그인을 지우고 창을 로그인 창으로 바꾼다.
   logout: () => ipcRenderer.invoke("lively-web:logout"),
+  // 이 컴퓨터 설정(#5965 2026-12-07 «창은 하나») — 종전 설치 창이 하던 일을 워크스페이스 화면의 설정 칸이 하게 하는 다리.
+  //  · 있고 없음이 곧 능력 선언이다: 구 앱이면 이 객체가 없어 웹은 설정 칸을 그리지 않는다(브라우저에서 연 웹 UI 도 같다).
+  //  · 함수 하나 = 고정 동작 하나. 페이지가 주는 값은 둘뿐이다 — setAutolaunch 의 켬/끔 · setupApply 의 도구 id 목록.
+  //    둘 다 메인이 다시 본다(boolean 이 아니면 거절 · 허용 목록에 없는 id 가 하나라도 있으면 통째로 거절).
+  //    여기서는 **그 칸만** 골라 넘긴다 — 페이지가 얹은 다른 칸(경로 · 주소 · 명령)은 메인까지 가지도 않는다.
+  //  · setupApply · kitUpdate · nodeStart 는 메인이 네이티브 확인 창을 띄운다 — 사람이 [취소] 하면 아무것도 하지 않는다.
+  //  · 답에는 토큰 · 세션 · 파일 경로가 없다(ComputerState — main/computer-bridge.mjs computerStateOf).
+  //  · 게이트웨이 출처가 아닌 화면이 부르면 전부 거절된다(메인이 보낸 프레임의 출처를 본다 — 여기서 판단하지 않는다).
+  computer: {
+    state: () => ipcRenderer.invoke("lively-web:computer:state"),
+    nodeStart: () => ipcRenderer.invoke("lively-web:computer:node-start"),
+    nodeStop: () => ipcRenderer.invoke("lively-web:computer:node-stop"),
+    //  값을 고쳐 읽지 않는다 — "false" 같은 글을 여기서 참으로 바꾸면 메인의 거절이 뜻을 잃는다. boolean 이 아니면 null 로 보내 거절되게 한다.
+    setAutolaunch: (on) => ipcRenderer.invoke("lively-web:computer:set-autolaunch", { on: typeof on === "boolean" ? on : null }),
+    setupApply: (opts) => ipcRenderer.invoke("lively-web:computer:setup-apply", {
+      tools: opts && Array.isArray(opts.tools) ? opts.tools.slice(0, 32).map((t) => (typeof t === "string" ? t.slice(0, 64) : "")) : null,
+    }),
+    setupSkip: () => ipcRenderer.invoke("lively-web:computer:setup-skip"),
+    doctor: () => ipcRenderer.invoke("lively-web:computer:doctor"),
+    kitUpdate: () => ipcRenderer.invoke("lively-web:computer:kit-update"),
+    checkUpdate: () => ipcRenderer.invoke("lively-web:computer:check-update"),
+    logTail: () => ipcRenderer.invoke("lively-web:computer:log-tail"),
+    //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — ChatGPT 를 기기 코드 없이. **두 칸만** 골라 넘긴다(AI id · 용도). 결과(토큰)는 오지 않는다 —
+    //   메인이 워크스페이스로 직접 올리고 `{ ok, reason?, error? }` 만 답한다. 있고 없음이 능력 선언이다(구 앱엔 이 함수가 없다).
+    aiLogin: (opts) => ipcRenderer.invoke("lively-web:computer:ai-login", {
+      harness: opts && typeof opts.harness === "string" ? opts.harness.slice(0, 64) : null,
+      purpose: opts && typeof opts.purpose === "string" ? opts.purpose.slice(0, 64) : null,
+    }),
+    aiLoginCancel: () => ipcRenderer.invoke("lively-web:computer:ai-login-cancel"),
+    aiLoginReopen: () => ipcRenderer.invoke("lively-web:computer:ai-login-reopen"),
+    onChange: (cb) => subscribe("lively-web:computer:change", cb),
+    onProgress: (cb) => subscribe("lively-web:computer:progress", cb),
+  },
+  // 트레이의 «이 컴퓨터 설정…» 을 누르면 `{ section: "computer" }` 가 온다 — 웹은 그 설정 칸을 연다. 구독 해제 함수를 돌려준다.
+  onOpenSettings: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    settingsSubs.add(cb);
+    if (pendingSettings) {
+      const v = pendingSettings;
+      pendingSettings = null;
+      //  구독하는 그 자리에서 곧장 부르지 않는다 — 부른 쪽이 돌려받을 해제 함수를 아직 못 받은 때다.
+      Promise.resolve().then(() => { if (settingsSubs.has(cb)) { try { cb(v); } catch { /* noop */ } } });
+    }
+    return () => { settingsSubs.delete(cb); };
+  },
   // 브라우저 서피스(#1829) — **능력 선언**이다. 웹은 이게 있으면 `<webview>` 로 남의 사이트를 앱 안에 띄우고,
   //  없으면(=브라우저에서 연 웹 UI) '새 탭으로 열기' 폴백을 그린다(web/v2/browser-surface.ts).
   //  값은 메인이 준다 — preload 가 스스로 "된다" 고 말하면 게이트웨이 출처가 아닐 때도 능력이 새어 나간다.
@@ -65,6 +139,95 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     list: () => ipcRenderer.invoke("lively-web:ext-list"),
     install: () => ipcRenderer.invoke("lively-web:ext-install"),
     remove: (id) => ipcRenderer.invoke("lively-web:ext-remove", { id: String(id || "") }),
+  } : null,
+  // 웹 칸 탭 «초점 흉내»(#5577) — AI 가 쓰는 탭에만 웹이 부른다(web/v2/browser-host.ts keepAiFocus). 사람이 다른 데서 글을 치는 동안
+  //  AI 의 클릭이 키보드 초점을 가져가지 않게 웹이 초점을 돌려주는데, 그때 페이지가 blur 를 받아 AI 가 연 목록이 닫히지 않게 한다.
+  //  값은 **그 탭의 webContents id 하나**다 — 메인이 «이 화면이 띄운 webview 게스트» 인지 확인한 뒤에만 건다(다른 창·앱 창 자신 거절).
+  //  있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 흉내 없이 지키기만 한다.
+  browserKeepFocus: boot.browserSurface ? (id) => ipcRenderer.invoke("lively-web:browser-keep-focus", { id: Number(id) || 0 }) : null,
+  // 웹 칸 페이지 대화상자(#5883) — 페이지의 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **그 탭 위에** 그리고, AI 도 답하게 한다
+  //  (web/v2/browser-tabs.ts). subscribe 가 곧 «이 화면이 받는다» 선언이다 — 부른 화면의 게스트 대화상자만 여기로 오고, 안 부른 화면(구 웹 UI)은
+  //  종전 시스템 창 그대로다. 있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 대화상자를 모른 채 종전대로 둔다.
+  //  ⚠ 답은 id · 확인 여부 · 글(prompt)뿐 — 어느 탭인지는 메인이 id 로 안다(그 대화상자를 받은 화면만 답할 수 있다).
+  browserDialogs: boot.browserSurface ? {
+    subscribe: (cb) => {
+      if (typeof cb !== "function") return () => {};
+      const h = (_e, payload) => { try { cb(payload); } catch { /* 화면 쪽 오류가 다리를 끊지 않게 */ } };
+      ipcRenderer.on("lively-web:browser-dialog", h);
+      ipcRenderer.invoke("lively-web:browser-dialog-ready").catch(() => { /* 구 메인 — 시스템 창 그대로 */ });
+      return () => ipcRenderer.removeListener("lively-web:browser-dialog", h);
+    },
+    answer: (arg) => ipcRenderer.invoke("lively-web:browser-dialog-answer", {
+      id: String((arg && arg.id) || ""),
+      accept: !!(arg && arg.accept),
+      ...(arg && typeof arg.text === "string" ? { text: arg.text.slice(0, 20000) } : {}),
+    }),
+  } : null,
+  // 암호 관리(#5918) — 이 컴퓨터의 열쇠(메인 desktop/main/vault-device.mjs). 화면은 공개 열쇠 · 서명 · «넣어라» 만 받는다.
+  //  ⚠ 값은 이 다리를 지나지 않는다 — fill 은 잠긴 상자를 메인에 넘기고 결과(넣음 · 거절 · 이유)만 받는다. 개인 열쇠는 메인 밖으로 나오지 않는다.
+  //  있고 없음이 능력 선언이다: 구 앱이면 없어서 웹은 [이 컴퓨터 등록]을 그리지 않고, AI 의 넣기는 «앱을 업데이트하세요» 로 거절한다.
+  browserVault: boot.browserSurface ? {
+    identity: () => ipcRenderer.invoke("lively-web:vault-identity"),
+    sign: (arg) => ipcRenderer.invoke("lively-web:vault-sign", {
+      kind: arg && arg.kind === "register" ? "register" : "request",
+      method: String((arg && arg.method) || ""), path: String((arg && arg.path) || ""), body_sha: String((arg && arg.body_sha) || ""),
+      member: String((arg && arg.member) || ""), ts: Number(arg && arg.ts) || 0,
+    }),
+    fill: (arg) => ipcRenderer.invoke("lively-web:vault-fill", {
+      id: Number(arg && arg.id) || 0, sealed: (arg && arg.sealed) || null,
+      ...(arg && arg.local && typeof arg.local === "object" ? { local: {
+        item: String(arg.local.item || ""), key: String(arg.local.key || ""), member: String(arg.local.member || ""),
+        keys: Array.isArray(arg.local.keys) ? arg.local.keys.slice(0, 20).map((k) => String(k || "").slice(0, 64)) : [],
+        field: String(arg.local.field || ""), policy: String(arg.local.policy || ""), ws: String(arg.local.ws || "").slice(0, 64),
+      } } : {}),
+    }),
+    //  이 컴퓨터에만 두는 개인 로그인 — 값은 앱이 직접 띄우는 창에서만 넣고 본다. 여기로 돌아오는 것은 메타(값 없음) · 서명 · 결과뿐이다.
+    //  ws = 화면이 지금 보는 워크스페이스(비면 기본) — 칸은 워크스페이스마다 따로다.
+    save: (arg) => ipcRenderer.invoke("lively-web:vault-save", {
+      id: Number(arg && arg.id) || 0, member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64),
+      title: String((arg && arg.title) || "").slice(0, 200), message: String((arg && arg.message) || "").slice(0, 600),
+      //  미리 채울 사이트(탭이 없을 때만 쓴다 — 사람이 창에서 보고 고친다).
+      hosts: Array.isArray(arg && arg.hosts) ? arg.hosts.slice(0, 20).map((h) => String(h).slice(0, 260)) : [],
+    }),
+    edit: (arg) => ipcRenderer.invoke("lively-web:vault-edit", { item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64) }),
+    local: (arg) => ipcRenderer.invoke("lively-web:vault-local", {
+      member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), drop: Array.isArray(arg && arg.drop) ? arg.drop.slice(0, 200).map(String) : [],
+    }),
+    remove: (arg) => ipcRenderer.invoke("lively-web:vault-remove", { item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64) }),
+    policy: (arg) => ipcRenderer.invoke("lively-web:vault-policy", {
+      item: String((arg && arg.item) || ""), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64), ai_policy: String((arg && arg.ai_policy) || ""),
+    }),
+    //  사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?» 를 묻는다 — 화면은 누구의 칸인지만 알리고(context) 저장 뒤 메타를 받는다(onSaved).
+    context: (arg) => ipcRenderer.invoke("lively-web:vault-context", {
+      on: !!(arg && arg.on), member: String((arg && arg.member) || ""), ws: String((arg && arg.ws) || "").slice(0, 64),
+    }),
+    onSaved: (cb) => {
+      const h = (_e, p) => { try { cb(p); } catch { /* noop */ } };
+      ipcRenderer.on("lively-web:vault-saved", h);
+      return () => ipcRenderer.removeListener("lively-web:vault-saved", h);
+    },
+    //  다른 컴퓨터 승인 — 번호는 앱 창에만(이 화면에는 오지 않는다). 화면이 나르는 것은 Y · 확인값 · 잠긴 꾸러미 · 컴퓨터 공개 열쇠뿐이다.
+    pair: (arg) => {
+      const a = arg && typeof arg === "object" ? arg : {};
+      const key = (d) => (d && typeof d === "object" ? {
+        key_id: String(d.key_id || "").slice(0, 64), enc_pub: String(d.enc_pub || "").slice(0, 64), sign_pub: String(d.sign_pub || "").slice(0, 64), label: String(d.label || "").slice(0, 120),
+      } : null);
+      return ipcRenderer.invoke("lively-web:vault-pair", {
+        op: String(a.op || "").slice(0, 16), pair_id: String(a.pair_id || "").slice(0, 64), member: String(a.member || ""), ws: String(a.ws || "").slice(0, 64),
+        expires_at: String(a.expires_at || "").slice(0, 40), code: String(a.code || "").slice(0, 16),
+        peer: key(a.peer), y_a: String(a.y_a || "").slice(0, 64), y_b: String(a.y_b || "").slice(0, 64), mac_b: String(a.mac_b || "").slice(0, 64),
+        bundle: a.bundle && typeof a.bundle === "object" ? a.bundle : null,
+      });
+    },
+    //  믿는 컴퓨터끼리의 잠긴 우편 — 서버가 준 우편(inbox)과 연결된 컴퓨터 목록(active)을 넘기면 열 것 · 보낼 것을 돌려준다.
+    sync: (arg) => {
+      const a = arg && typeof arg === "object" ? arg : {};
+      if (a.op === "sent") return ipcRenderer.invoke("lively-web:vault-sync", { op: "sent", token: String(a.token || "").slice(0, 64) });
+      return ipcRenderer.invoke("lively-web:vault-sync", {
+        op: "sync", member: String(a.member || ""), ws: String(a.ws || "").slice(0, 64),
+        inbox: Array.isArray(a.inbox) ? a.inbox.slice(0, 200) : [], active: Array.isArray(a.active) ? a.active.slice(0, 100).map((k) => String(k || "").slice(0, 64)) : [],
+      });
+    },
   } : null,
   // 앱 업데이트(#1838) — 받아 둔 새 버전을 **웹 UI 가 알고, 그 자리에서 적용**하게 하는 다리.
   //  · 있고 없음이 곧 능력 선언이다: 구 앱 + 새 웹이면 이 객체가 없어 웹은 아무것도 그리지 않는다(브라우저도 같다).

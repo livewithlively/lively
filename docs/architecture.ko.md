@@ -21,12 +21,12 @@
 | 영역 | 파일 | 비고 |
 |---|---|---|
 | 엔트리포인트 | `src/index.ts` · `src/boot/mcp-transport.ts` | Express + Streamable HTTP + bearer 인증 |
-| 서버 조립 | `src/server.ts` · `src/mcp/dynamic-tools.ts` | 능력 계층 등록 — MCP 표면은 `expose.mcp:true` capability 자동등록(단일 SoT — 카운트를 하드코딩하지 않는다. 실제 집합은 `src/capabilities/index.ts` 의 `buildToolCandidates`/`isToolExposed` 가 정한다) + 웹 정의 `org_tool`(http_proxy) `/mcp` **동적 등록**(SSRF 가드)·빌트인 on/off 게이팅 |
+| 서버 조립 | `src/server.ts` · `src/mcp/dynamic-tools.ts` · `src/mcp/app-declared-tools.ts` | 능력 계층 등록 — MCP 표면은 `expose.mcp:true` capability 자동등록(단일 SoT — 카운트를 하드코딩하지 않는다. 실제 집합은 `src/capabilities/index.ts` 의 `buildToolCandidates`/`isToolExposed` 가 정한다) + 웹 정의 `org_tool`(http_proxy) `/mcp` **동적 등록**(SSRF 가드)·빌트인 on/off 게이팅 + 앱 매니페스트 `mcp_tools` 를 **보는 사람의 판으로 요청마다 등록**(동의 전엔 게이트웨이 글만 · 실행은 `src/apps/app-mcp-executors.ts` 실행기 — #5050 · 첫 실행기 server = 앱 서버 라우트를 부른 사람 대리 신원(claim)으로 동기 호출 · 30초 넘는 도구는 백그라운드 작업 + 대신 기다림 `src/apps/app-mcp-server-executor.ts` · `src/apps/app-server-call.ts` — #5053) |
 | **보안 경계** | `src/context.ts` | `resolveUser → requireScope` — 모든 툴 첫 줄 |
 | 인증 | `src/auth/bearer.ts` | 정적 토큰(`AUTH_TOKENS_JSON`) + **DB 토큰**(`auth_token`, sha256·revoke 즉시·재시작 불요). OAuth 2.1 인가서버(`src/org/auth/oauth-*.ts`, #1473)가 발급한 토큰도 같은 `auth_token` 에 들어가 이 검증기를 탄다 |
 | **능력 계층** | `src/capabilities/*` | op = 스키마·스코프·핸들러 단일 정의 + `expose{mcp,rest}` 선별 노출 — knowledge·categories·projects-v6·task-v6·activity·context·domainmap-curation·**delivery(웹 관리/전달)** |
 | **전달/관리** | `src/capabilities/delivery.ts`(+ `delivery/`) | 웹 `/ui` '관리' 탭 — org-content(강제규칙·맥락·WIKI 인덱스·구성원)·토큰·**커스텀 훅(`org_hook`)·AI 도구(`org_tool`)·MCP 서버·런타임 설정**. admin/runtime scope·REST(웹) + MCP(에이전트) 양쪽 노출(#549 — 회수 가능한 DB 토큰만, 모든 쓰기는 `org_content_audit` 감사). 항목별 '구성원에게 미치는 효과' 의미 패널 + auto-approve |
-| **조직 지식(WIKI)** | `src/capabilities/knowledge.ts`(+ `knowledge/`) | `knowledge_save`/`knowledge_grep`/`knowledge_search`/`knowledge_get`/`knowledge_list`/`knowledge_set_lifecycle`/`knowledge_set_wiki`/`knowledge_link_category`/`knowledge_delete`(휴지통·사람전용) — 단일 `knowledge` 테이블이 진실원천(SoT). 신규 저장은 category 1개 + type(page-type) 필수(#290). 아래 §SoT 참조 |
+| **조직 지식(WIKI)** | `src/capabilities/knowledge.ts`(+ `knowledge/`) | `knowledge_save`/`knowledge_grep`/`knowledge_search`/`knowledge_get`/`knowledge_list`/`knowledge_set_lifecycle`/`knowledge_set_wiki`/`knowledge_set_searchable`(검색 제외 — 에이전트 검색·자동 소환·임베딩에서 뺌, 사람 화면은 표시를 달고 남음)/`knowledge_link_category`/`knowledge_delete`(휴지통·사람전용) — 단일 `knowledge` 테이블이 진실원천(SoT). 신규 저장은 category 1개 + type(page-type) 필수(#290). 아래 §SoT 참조 |
 | **분류축(category)** | `src/capabilities/categories.ts` | `category_*`(create/update/get/list/delete·edge_*) — 사업·제품·시스템 분류축. **제품 카테고리=도메인**(탈-repo, 단일 `category` 테이블) |
 | 프로젝트/과업 | `src/capabilities/projects-v6.ts` · `src/capabilities/task-*.ts` · `src/capabilities/activity.ts` | `project_*_v6`/`task_*_v6`/`activity_*` |
 | 도메인 맥락 | `src/capabilities/context.ts` | `context_overview`/`debt_list`/`repo_*`/`domainmap_proxy` — domainmap 읽기(리더 함수 직결) + repo 관리. (`all_domains`·`domain_list`/`domain_get` 은 **제거** — v6 `category_*` 가 대체) |
@@ -103,8 +103,9 @@
 
 | scope | 의미 |
 |---|---|
-| `items` · `context` | 아이템 조회(레거시 — 지금은 GitHub 연결 등 일부만) · 컨텍스트(도메인맵·레포·분류축·팀) |
-| `memory` | 조직 콘텐츠 — 지식·프로젝트/과업·자료 등 대부분의 표면. 구성원 기본 scope 는 `items`·`context`·`memory` |
+| `items` | 외부 앱 도구 호출 — 슬랙·깃허브·구글 등 http_proxy 프리셋과 MCP 프록시(노션·리니어)의 호출 scope(조회·쓰기 도구 모두) + GitHub 연결. 이름과 달리 «아이템 조회» 가 아니다 |
+| `context` | 도메인맵·레포 등록부·분류축·팀 + 작업 위탁(`delegate_*`)·에이전트 작업·NAS 파일 |
+| `memory` | 조직 콘텐츠 — 지식·프로젝트/과업·자료 등 대부분의 표면. 구성원 기본 scope 는 `items`·`context`·`memory`·`db`·`code` |
 | `db` (`db:<source>`) | `db_query`/`db_schema`(전 소스 또는 특정 소스) |
 | `admin` | 데이터/정책 관리(섹션·구성원·WIKI 인덱스·토큰·발행) |
 | `runtime` | **멤버 머신에서 실행되는 것 정의** — 커스텀 훅·AI 도구. admin 과 분리(admin ⊉ runtime) |
@@ -112,6 +113,38 @@
 
 - **정적 토큰(`AUTH_TOKENS_JSON`)은 admin/runtime 행위 거부**(`DANGEROUS_SCOPES`) — 회수 불가 토큰으로 fleet 코드/정책 변경 금지(kill-switch). DB 토큰(`auth_token`, revoke 즉시)만 관리 권한 행사.
 - 웹 `mw()`는 미지 scope 를 **fail-closed(403)** — 분기 누락으로 "인증만으로 통과"하는 권한 구멍 차단.
+
+### 새 권한 체계 (전환 중, #5799)
+
+위 7개 scope 를 **기능 영역 10개 × 수준(보기·고치기) + 역할 4개**로 바꾸는 중이다. 강제 지점(MCP·REST 어댑터·앱 화면 다리·외부 앱 도구)은 `permits` 한 판정을 쓴다: **새 권한(`grants`)이 실린 주체만** 새 규칙을 받고, 옛 scope 만 가진 주체는 종전 그대로 위 scope 로 판정받는다. `grants` 는 **역할을 받은 구성원**(`org_member.role` — `org_member_upsert` 의 `role`·`grants`)의 주체에만 실린다. 역할이 없는 구성원에게는 아무것도 바뀌지 않는다.
+
+| 권한 | 화면 이름 | 덮는 것 |
+|---|---|---|
+| `content` | 맥락 | 지식·자료·프로젝트·태스크·분류체계·도메인맵·공유폴더 파일 |
+| `pipeline` | 수집 · 증류 | 수집·증류·분류·관리기·예약·경보·임베딩·AI 전달 |
+| `external` | 외부 앱 | 외부 앱 도구 호출(앱별 지정) |
+| `code` | 코드 | 레포 판 읽기·레포 등록부(레포별 지정) |
+| `session` | 세션 | 웹 터미널 세션·브라우저 도구 |
+| `run` | 원격 실행 | 작업 위탁·에이전트 작업·프리뷰 환경 |
+| `db` | DB | DB 조회(소스별 지정 — 기본 불가) |
+| `admin` | 관리 | 구성원·팀·공개범위 정책·DB 소스·앱 설치 |
+| `secrets` | 자격 | 토큰·서비스 로그인·OAuth 앱 등록 |
+| `harness` | 하네스 설정 | 커스텀 훅·AI 도구 정의·하네스 자산 |
+
+- 정의·옛 scope 번역·역할(게스트·구성원·관리자·소유자): **`src/auth/permissions.ts`**. 기능 → 권한 배정표: **`src/capabilities/permission-map.ts`**.
+- 수준은 기능이 컨텍스트를 바꾸는가(`capMutates`)에서 파생한다. 대상(DB 소스·레포·외부 앱)은 권한 이름에 붙이지 않고 대상 쪽에 사람·팀을 지정한다.
+- **scope 가 있는 capability 를 새로 만들면 배정표에 한 줄을 더한다** — 빠뜨리면 `permission-map.test` 가 이름을 짚어 실패한다.
+- 그 시험이 전 기능 × 옛 scope 조합으로 «옛 scope 로 되던 일이 번역 뒤에도 되는가 · 위험 권한 쪽으로 넓어지지 않는가» 를 잰다. 일부러 좁히는 기능은 `NARROWED` 에 이유와 함께 적는다.
+- **역할 저장**: `org_member.role`(guest·member·admin·owner) + `org_member.grants`(역할 위에 얹은 개별 권한). 역할을 주면 `scopes` 칸에는 새 권한을 옛 이름으로 비춘 사본이 함께 적힌다(아직 `scopes` 를 읽는 자리·되돌리기용 — 판정에는 쓰지 않는다). 역할 구성원의 토큰·앱 주체는 «구성원의 새 권한 ∩ 발급된 상한(토큰 scope·앱 동의)» 을 싣는다(`principalGrants`·`cappedGrantsField`). 내가 갖지 않은 위험 권한의 고치기는 남에게 줄 수 없다. 역할 구성원에게 DB 소스는 기본 불가다(소스별 지정이 들어오기 전까지). 두 칸은 롤 창을 견디도록 `to_jsonb(행) -> 'role'` 로 읽는다.
+- **새 구성원은 역할로 만든다**: 역할도 `scopes` 도 주지 않고 만든 구성원(등록 화면 · REST · MCP)과 회사 계정 자동 가입은 구성원 역할(`DEFAULT_MEMBER_ROLE`)을 받는다. `scopes` 만 주고 만들거나 `role: null` 을 명시하면 옛 방식 구성원이 된다(옛 클라이언트 · 권한 없는 시스템 구성원). 등록 화면은 새 구성원과 역할 구성원에게 옛 방식을 내놓지 않고, «직접 고르기» 는 게스트 역할 위에 개별 권한을 얹어 저장한다. 있는 옛 구성원은 역할을 주기 전까지 그대로다.
+- **옛 방식 구성원 옮기기**: `org_member_role_plan`(미리보기) · `org_member_role_apply`(적용)가 옛 방식 구성원을 역할로 옮긴다. 계획은 `auth/role-migration.ts` 가 계산한다 — `admin`+`runtime` → 소유자, `admin` → 관리자, 그 밖은 구성원. 구성원 역할이 지금보다 넓히면(하네스 설정 보기 · DB 조회 자격 말고 다른 것을 얻으면) 게스트 위에 지금 권한을 그대로 얹는다. 권한이 없는 구성원은 옮기지 않는다. 옛 `db` 로 조회하던 구성원은 지금 등록된 소스에 조회 대상으로 지정된다(지정 먼저, 역할 나중). 구성원 명부는 옛 방식 구성원이 남아 있을 때만 관리자에게 «역할로 옮기기» 를 보인다.
+- **팀이 주는 권한**: 팀(소속 팀 · 권한 그룹)에 역할(`team.access_role`)과 개별 권한(`team.access_grants`)을 실을 수 있다. 구성원의 권한 = 본인 역할 ∪ 본인 개별 권한 ∪ 소속 팀(보관되지 않은)들이 주는 것(`memberGrants`) — **역할을 받은 구성원에게만** 더하고, 옛 방식 구성원은 팀에 들어 있어도 그대로다. 구성원을 읽는 세 자리(명부 · 웹 세션 · 토큰 인증)가 같은 SQL 조각(`org/store/team-access-sql.ts`)으로 읽으므로 팀 · 팀원이 바뀌면 다음 요청부터 반영된다(저장해 두는 사본이 없다). 주체의 `scopes` 도 지금 권한을 비춘 값이다(`effectiveScopes` — 저장된 사본은 본인 것만 비춘다). 팀에 권한을 싣는 것 · 권한 실린 팀에 사람을 새로 넣는 것은 «내가 갖지 않은 위험 권한의 고치기는 못 준다» 규칙(`ungivable`)을 받고, 권한이 실린 팀이 하나라도 있으면 팀 편집은 관리자만 한다. 구성원 화면은 권한마다 «어디서 왔나»(역할 · 개별 권한 · 팀 이름)를 보인다(`grantSources`).
+- **게이트웨이를 올려도 구성원 권한은 바뀌지 않는다**(2026-12-02 셀프호스트 사고 — 자동 이관이 공용 시트 계정을 구성원 역할로 옮겨 권한 사본에 code · db 가 생겼고, 공용 시트가 «높은 권한» 으로 꺼져 정기 작업의 AI 실행이 막혔다): 자동 이관(`member-role-migration` — `org/role-migration-apply.ts sweepLegacyMembers`)은 **기본 끔**이고 `LIVELY_ROLE_MIGRATION=auto` 일 때만 옮긴다. 이관은 관리자가 미리보기를 보고 적용한다(`org_member_role_apply`). 공용 시트 계정은 어느 길로도 옮기지 않고(skip `shared-seat`), 켠 자동 이관은 사람이 아닌 계정도 뺀다(skip `non-human`). 같은 정비가 자동 이관이 옮긴 뒤 아무도 손대지 않은 공용 시트 계정을 이관 전 권한으로 되돌린다. 역할로 공용 시트를 만들 때의 조합은 게스트 + 맥락 고치기 · 외부 앱 고치기(`ai-runs/plan.ts SEAT_ROLE`)다. 옮길 때는 잃는 것 없이 옮긴다 — 역할이 낮추는 권한은 개별 권한으로 남기고(keep), 옛 `db` 는 «모든 소스» 지정(`org_db_source_grant.source = '*'` — 지금 있는 소스와 앞으로 등록될 소스, 내장 self 포함)으로 잇는다. 권한이 없는 구성원은 옮기지 않는다. 같은 원칙으로 기능 배정표의 `NARROWED` 는 비어 있다(팀 편집 넷 · 수집 설정 조회를 종전 자리로 되돌렸다 — 팀이 권한을 받는 단위가 된 조직에서 관리자만 받는 것은 핸들러의 조건부 검사다). **레포 대상 지정을 만들 때도 같은 원칙이다** — 지금 코드 권한이 있는 사람은 모든 레포(앞으로 등록될 것까지)를 그대로 보고 고친다.
+- **외부 도구 서버 · 앱 설치의 하네스 구성 요소**(#5806): 외부 도구 서버 저장 중 접속 · 인증 · 통제 칸(주소 · 실행 명령 · 연결 방식 · 레인 · 인증 환경변수 · 호출 범위 · 등급 · 개인정보 가림 · 인자 기록 · 자격 종류 · 자격 키 · 인증 방식 — 레인별로 실제로 쓰이는 칸)을 정하거나 바꾸는 것은 «하네스 설정» 고치기(옛 runtime)가 필요하다(`org/delivery/mcp-server-control.ts`). 프리셋 그대로 · 켜기/끄기 · 설명 · 순서는 수집 · 증류 고치기 그대로다. 판정은 저장과 같은 이전 행으로 쓰기 직전에 돈다(`upsertMcpServer` 의 `authorize`). 관리자 앱 설치(`org_app_install`)도 스킬 · 외부 도구 서버 · HTTP 도구를 담은 패키지면 같은 권한을 요구한다. 새로고침 진단 탐침은 SigV4 에서 비밀을 싣지 않고, 서버 주소 탐침은 정적 토큰일 때만 돈다(`diagProbePlan`).
+- **작업의 권한 상한**(#5806 후속): 작업은 시작한 주체의 권한을 넘지 않는다. 시작한 주체가 구성원의 지금 권한(팀이 준 것까지)보다 좁으면(골라 구운 토큰 · 소스 한정 DB 토큰) 그 범위가 작업의 상한이다(`auth/job-ceiling.ts`). 앱 작업은 `org_app_job.scope_ceiling` 에 적어 돌기 신원을 자르고 그 안에서 시작한 작업에 물려준다. 에이전트 작업은 `org_agent_job.scope_ceiling` 에 적어 판이 뜰 때 그 범위로 토큰을 굽는다. 구성원 그대로인 주체 · 앱 서버가 시작한 작업은 그대로이고, 앱 AI 실행 길에는 아직 싣지 않는다.
+- **대상 지정 — DB 소스**: `org_db_source_grant`(소스 × 구성원·팀). 역할 구성원은 `db` 조회 권한과 이 지정이 **둘 다** 있어야 그 소스를 조회한다(`org/store/db-source-grants.ts` `dbSourceAllowed` — `db_sources`·`db_schema`·`db_query` 가 쓴다). 지정은 `org_db_source_access`·`org_db_source_access_set`(admin)으로 보고 바꾼다. 옛 구성원은 이 표와 무관하게 종전 그대로다.
+- **팀 종류**: `team.kind` = `team`(소속 팀) | `group`(권한 그룹). 접근 판정은 둘이 같고(`team_member`), 보이는 자리만 다르다(`whoami` 의 `teams`·`groups`). 팀이 DB 지정의 대상이 되면 팀 편집은 관리자 전용이 된다(`anyTeamGrant`).
+- `cap-permission.test` 는 옛 scope 만 가진 주체가 전 기능 × 부분집합 128가지에서 종전과 **정확히 같은** 판정을 받는지 잰다. 새 강제 지점을 만들 때는 `scopes.includes(...)` 를 직접 쓰지 말고 `permits(user, 옛scope, 요구)`(또는 `capAllowed`·`isAdmin`·`canManageWorkspace`)를 쓴다.
 
 ## 실행
 
@@ -137,9 +170,17 @@ Docker: `docker compose up -d` 는 스토어(items-db, pgvector)만 띄운다 �
 
 ## 벡터/하이브리드 검색 (선택 — #172)
 
-지식 검색은 두 도구다: **`knowledge_grep`**(정확 텍스트·정규식 매칭, ripgrep 식 — 항상 동작) + **`knowledge_search`**(의미·자연어 **하이브리드** — 벡터 임베딩 ∪ 렉시컬 grep 을 **RRF**(`Σ 1/(rank+60)`)로 융합). 단어가 본문에 그대로 없어도 의미로 회수한다.
+지식 검색은 두 도구다: **`knowledge_search`**(찾기의 기본 — 낱말 **BM25** ∪ 벡터 임베딩을 **RRF**(`Σ 1/(rank+60)`)로 융합. 자연어든 키워드든 식별자든) + **`knowledge_grep`**(글자 그대로의 일치 · 정규식 · 건수, ripgrep 식 — 항상 동작). 단어가 본문에 그대로 없어도 의미로 회수한다.
 
-**기본 off** — 임베딩을 켜기 전엔 `knowledge_search` 도 grep 으로 자동 폴백한다(무중단·하위호환). 켜는 건 opt-in:
+낱말 색인은 확장 없이 일반 표에 있다(`knowledge_lex_doc` · `knowledge_lex_posting` — 낱말 규칙 `src/v6/knowledge-lex.ts`). 정비 스윕이 1분마다 `knowledge` 에 맞추고, 색인이 98% 차기 전이나 SQL 이 실패하면 검색은 grep 채널로 돌아간다. 파생 표라 비워도 된다 — `knowledge_chunk` 까지 세 표를 같이 비우면 스윕이 다시 만든다. 낱말 규칙을 바꾸면 `LEX_RULES_VERSION` 을 올린다. 이슈 번호 · 파일 경로 같은 식별자가 든 질의는 낱말 채널만 쓴다.
+
+지식 조각(`knowledge_chunk` — 절마다 벡터 하나, 규칙 `src/v6/knowledge-chunk.ts`)도 같은 스윕이 맞춘다. 글이 같은 조각은 벡터를 그대로 쓴다. 빈 벡터는 정비가 10분마다 100건, 최근 24시간 7,000건(`LIVELY_CHUNK_EMBED_DAILY_MAX`)까지 채운다. ⚠ 문서 벡터는 문서 앞 8,000자만 임베딩 서버로 보내지만 조각은 **검색 대상 문서의 본문 전체**(문서당 1,000조각까지)를 보낸다 — 외부 엔드포인트를 쓰는 배포는 전송 범위가 넓어진다. 끄는 길은 임베딩을 끄거나 일시중지하는 것이다. 차원을 바꾸면 다른 임베딩 칸처럼 `knowledge_chunk.embedding_vector` 도 손으로 다시 만든다.
+
+찾기(`knowledge_search`)와 자동 소환(`POST /api/ui/knowledge/recall`, 시드 훅 `knowledge-recall`)은 조각의 98% 에 지금 모델의 벡터가 있으면 조각으로 찾고, 그 전에는 문서 벡터로 찾는다(`src/v6/knowledge-chunk-search.ts`). 98% 는 그 찾기가 볼 범위에서 잰다 — 카테고리 제한이 있는 찾기 · 소환(category 인자 · 앱 범위 · 둘의 교집합)은 그 카테고리 지식의 조각만 센다. 그래서 다른 카테고리에 큰 묶음이 새로 들어와도 다 찬 범위는 조각으로 계속 찾고, 거꾸로 범위 안에 큰 묶음이 들어오면 워크스페이스 전체가 98% 를 넘어도 그 범위는 문서 벡터로 찾는다(`org_embeddings_status` 의 `chunk_search.active` 는 워크스페이스 전체 기준이다). 소환의 기준선 · 건수 · 질의는 서버가 정하고, 기준선을 잰 모델(bge-m3)이 아니면 소환은 문서 벡터로 남는다. 저장이 바꾼 조각은 곧바로 임베딩한다(문서당 40개까지 · 나머지는 정비가). 소환 훅은 짧은 프롬프트를 앞 턴과 묶어 찾으려고 사람이 친 글 앞 300자를 임시 폴더(`lively-hooks`, 나만 읽는 파일)에 하루 남긴다. 되돌리기는 `org_embeddings_chunk_search {enabled:false}` 다 — 30초 안에 문서 벡터로 돌아가고 조각 색인과 임베딩은 계속 돈다. 지금 상태는 `org_embeddings_status` 의 `chunk_backlog` · `chunk_search` 에 나온다.
+
+세션의 찾기 · 열람은 `knowledge_search_log` 에 남는다(90일, 세션 보존기간이 더 짧으면 그 기간 · 세션 완전 삭제 때 함께 지움 · 자동 소환 길은 글을 남기지 않음). `db_query` 내장 소스로는 읽을 수 없다.
+
+**임베딩은 기본 off** — 켜기 전엔 `knowledge_search` 가 낱말 채널만 쓴다(무중단·하위호환). 켜는 건 opt-in:
 
 ```bash
 # 1) .env: EMBEDDINGS_PROVIDER=http  (기본 사이드카 = Ollama bge-m3, OpenAI-compatible /v1/embeddings)
@@ -152,8 +193,7 @@ npm run build && node --env-file-if-exists=.env scripts/backfill-embeddings.mjs
 - **pgvector 필요** — items DB(`ITEMS_DATABASE_URL`)에 `vector` 확장. 부팅 시 `CREATE EXTENSION IF NOT EXISTS vector` + `knowledge.embedding_vector vector(N)` + HNSW(cosine) 인덱스를 멱등 생성한다(권한 없거나 확장 부재면 경고 후 **렉시컬 폴백** — 깨지지 않음).
 - **추론 seam = config-over-code(모델 스왑 자유).** provider/base_url/model/dimensions/auth_env 는 `org_runtime_config.embedding_config`(웹·DB, 무재시작) 또는 `.env` `EMBEDDINGS_*`(부트스트랩 시드)로 정한다 — DB 우선. **계약은 OpenAI-compatible `/v1/embeddings`** 라 OpenAI·로컬 TEI/vLLM·고객 자체 엔드포인트로 base_url 만 바꿔 교체 가능. 시크릿은 `EMBEDDINGS_AUTH_ENV`=환경변수 **이름**만(값 미저장).
 - **모델 교체:** `EMBEDDINGS_MODEL` 변경 → `docker compose exec embeddings ollama pull <model>` → 차원이 다르면 `EMBEDDINGS_DIMENSIONS` 도 바꾸고 `scripts/backfill-embeddings.mjs --all`. 기본 bge-m3(1024d, 다국어)는 한국어 강화 시 KURE-v1(동일 1024d → 재임베딩만)로 무손실 스왑.
-- 끄기: `EMBEDDINGS_PROVIDER=off`(또는 org_runtime_config provider=off) → 즉시 grep 으로 복귀.
-- 렉시컬 채널의 한국어 형태소 FTS(mecab-ko)·리랭커는 후속(현재 렉시컬은 ILIKE 토큰-AND·정규식, RRF 의 정확매칭 절반을 담당).
+- 끄기: `EMBEDDINGS_PROVIDER=off`(또는 org_runtime_config provider=off) → 즉시 낱말 채널만으로 복귀.
 
 ## "권한으로 조절"의 실제 구현 (자유 SQL 안전장치)
 

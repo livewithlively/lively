@@ -23,6 +23,19 @@ import type { OrgApp } from "../org/store/apps.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { isAppOwner } from "./visibility.js";
 
+/**
+ * #5806 — 패키지가 깔 «하네스 구성 요소» 들(사람이 읽을 이름으로). 비었으면 없다. 순수.
+ *  하네스 자산(스킬 · 서브에이전트 · 명령 — 구성원 컴퓨터에 깔린다) · 외부 도구 서버 · HTTP 도구(모든 세션의 도구가 된다)는
+ *  따로 만들면 «하네스 설정» 고치기가 필요한 것들이다(org_harness_asset_upsert · org_mcp_upsert 의 통제 칸 · org_tool_upsert).
+ *  관리자 설치(org_app_install)로 깔 때도 같은 권한을 요구한다 — 앱으로 감싸면 그 검사를 지나가지 않게.
+ */
+export function harnessComponentsOf(items: ReadonlyArray<{ comp: { kind: string; orig_name?: string | null; ref?: string } }>): string[] {
+  const label: Record<string, string> = { harness_asset: "스킬·명령", mcp_server: "외부 도구 서버", tool: "HTTP 도구" };
+  return items
+    .filter((it) => Object.hasOwn(label, it.comp.kind))
+    .map((it) => `${label[it.comp.kind]} ${String(it.comp.orig_name ?? it.comp.ref ?? "")}`.trim());
+}
+
 /** 구성원 저장 앱에서 허용하지 않는 선언들 — 사람이 읽을 이름으로. 비었으면 통과. 순수. */
 export function memberAppViolations(m: LivelyAppManifest): string[] {
   const out: string[] = [];
@@ -41,6 +54,19 @@ export function memberAppViolations(m: LivelyAppManifest): string[] {
 }
 
 export interface Editor { userId: string; scopes?: readonly string[] }
+
+/**
+ * 이 사람이 이 앱의 **설치된 판** 서버를 올릴 수 있나(app_server_deploy). 순수 — null = 된다 · 문자열 = 안 되는 이유.
+ *  서버 올리기는 지금 판을 빌드해 올릴 뿐 판(매니페스트 · 코드)을 바꾸지 않는다. 그래서 확장 기능(정기 작업 · 서버 worker · 나갈 곳 등 —
+ *  관리자만 org_app_install 로 설치한다)이 든 앱도 **관리자는** 올린다 — editDenial 의 «확장 앱은 app_save 로 못 고친다» 는 구성원 저장(app_save)이
+ *  그 전개물을 다룰 수 없어서이지 서버 빌드를 막으려던 것이 아니다(앱 v2 #121: server 정기 작업은 web.server 를 요구하는데, jobs 가 든 앱은
+ *  이 관문 때문에 관리자도 서버를 못 올렸다). 그 밖(구성원 · 빌트인 · 저장된 설명을 못 읽는 앱)은 고치기 권한(editDenial)과 같다.
+ */
+export function serverDeployDenial(app: OrgApp, who: Editor, currentManifest: LivelyAppManifest | null): string | null {
+  const admin = (who.scopes ?? []).includes("admin");
+  if (admin && currentManifest && !isBuiltinSource(app.source) && memberAppViolations(currentManifest).length) return null;
+  return editDenial(app, who, currentManifest);
+}
 
 /**
  * 이 사람이 **이미 있는** 이 앱을 app_save 로 고칠 수 있나. 순수.

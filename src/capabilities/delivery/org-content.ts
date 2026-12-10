@@ -14,7 +14,10 @@ import {
   getOrgProfile, updateOrgProfile, listSections, updateSection, deleteSection, setSectionsOrder, sectionNameInUse, getRuntimeConfig
 } from "../../org/store.js";
 import { learnGroundTruth } from "../../org/knowledge.js";
-import { actorOf, restRead, restWork, str } from "./shared.js";
+import { actorOf, restOnly, restRead, restWork, str } from "./shared.js";
+import { registryModeActive } from "../../org/tenancy/state.js";
+import { PRIMARY_TENANT_ID, syncPrimaryWorkspaceName } from "../../org/tenancy/registry.js";
+import { currentTenant } from "../../org/tenant-context.js";
 
 // 세션 주입 섹션 — DB 행 + 코드 기본값 fold.
 type SectionRow = { body_md: string; version: number; sort: number; updated_at: string | null; updated_by: string | null };
@@ -123,13 +126,14 @@ export const orgContentCapabilities: Capability[] = [
   //  D-GT: 분류기준·저장방식·전달방식·소스별 수집방식의 단일 출처. 읽기전용(scope null = 인증만), REST 전용.
   //  런북(build-classify-runbook.mjs)과 동일 데이터(learnGroundTruth) → 양 표면 non-stale 일관.
   restRead("learn", "지식유형/수집 안내",
-    "통합 지식스토어가 분류하는 12개 지식 종류(정의·분류기준·저장방식·전달방식)와 데이터소스별 수집방식을 ground-truth(kind_registry·data_source)에서 그대로 반환한다(비개발자 학습 화면 #/learn).",
+    "맥락이 저장되는 자리(kind R·K·H·W — 정의·분류기준·저장방식·전달방식)와 데이터소스별 수집방식을 ground-truth(kind_registry·data_source)에서 그대로 반환한다(비개발자 학습 화면 #/learn). 지식 자체의 분류는 kind 가 아니라 type(knowledge_save 의 type)이다.",
     [{ method: "GET", paths: ["/api/ui/learn"], parse: () => ({}) }],
     async () => learnGroundTruth()),
 
   // ── 프로필(표시명·게이트웨이 주소·시간대) ──
   restWork("org_update_profile", "조직 프로필 수정",
-    "조직 표시명/게이트웨이 주소/시간대를 수정한다. timezone 은 IANA 존(예 Asia/Seoul) — 스케줄러 cron 의 벽시계 기준이자 웹터미널 세션의 TZ.",
+    "조직 표시명/게이트웨이 주소/시간대를 수정한다. timezone 은 IANA 존(예 Asia/Seoul) — 스케줄러 cron 의 벽시계 기준이자 웹터미널 세션의 TZ. " +
+    "셀프호스트 기본(primary) 워크스페이스의 이름은 이 프로필의 표시명(비면 조직 이름)을 따라간다 — 레일·워크스페이스 목록이 함께 바뀐다.",
     [{ method: "POST", paths: ["/api/ui/org/profile"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const patch: { name?: string; display_name?: string; gateway_url?: string; timezone?: string } = {};
@@ -143,7 +147,18 @@ export const orgContentCapabilities: Capability[] = [
         if (tz && !isValidTimezone(tz)) throw new HttpError(400, `알 수 없는 시간대입니다: '${tz}' (IANA 존 — 예: Asia/Seoul, UTC)`);
         patch.timezone = tz || DEFAULT_TZ;
       }
-      return { profile: await updateOrgProfile(patch, actorOf(user), "web") };
+      const profile = await updateOrgProfile(patch, actorOf(user), "web");
+      // #5524 — 셀프호스트(registry) 기본 워크스페이스의 이름은 이 프로필의 보이는 이름(표시명, 비면 이름)이다.
+      //  레일·워크스페이스 목록은 등록부 primary 행을 그리므로 여기서 함께 맞춘다 — 안 그러면 «저장했어요» 뒤에도
+      //  이름이 그대로다(신고 2026-11-11). 설정 창 · 관리탭 [조직 정보] · MCP 가 모두 이 처리기를 지난다.
+      //  다른 워크스페이스 컨텍스트면 건드리지 않는다 — 그 이름은 workspace_update(owner)가 등록부와 함께 바꾼다.
+      //  맞추기가 실패하면 오류를 그대로 낸다 — 경고로 삼키면 «저장했어요 → 그대로» 가 조용히 돌아온다.
+      //   다시 저장하면 여기를 다시 지나 맞춘다(같은 값이면 쓰지 않는다).
+      if ((patch.name !== undefined || patch.display_name !== undefined) && registryModeActive()
+          && (currentTenant()?.id ?? PRIMARY_TENANT_ID) === PRIMARY_TENANT_ID) {
+        await syncPrimaryWorkspaceName(profile);
+      }
+      return { profile };
     }, {
       name: z.string().optional().describe("조직 이름"),
       display_name: z.string().optional().describe("조직 표시명"),
@@ -153,8 +168,13 @@ export const orgContentCapabilities: Capability[] = [
 
   // ── 항상-주입 섹션(injection='always' 문서) 관리 — N개 생성/편집/삭제/재정렬 (#335). ──
   //  매 세션 컨텍스트에 sort 순으로 조립된다. 죽은 ${rules}(지식-always)·고정 3섹션 화이트리스트 폐기.
-  restWork("org_update_section", "조직 섹션 저장",
-    "항상-주입 섹션(injection='always' markdown 문서)을 생성/편집한다. 신규는 sort 말미. 본문에 ${team}/${categories}/${wiki} 치환됨. "
+  //  #5801(상민 2026-11-25) — 저장 · 삭제 · 순서 셋은 **관리자만**(restOnly). #3872(9/12)에서 구성원에게 열었던 것을 되돌린다.
+  //   까닭: 이 글은 관리자 세션을 포함한 모든 구성원의 AI 세션에 지시문으로 들어간다. 구성원이 고칠 수 있으면 관리자 권한으로
+  //   도는 AI 에 일을 시킬 수 있고, 구성원 컴퓨터에서 셸을 쓰는 AI 에도 닿는다(self_update 를 관리자 몫으로 남긴 것과 같은 근거).
+  //   memory 는 위험 scope 가 아니라 정적 토큰 · OAuth 클라이언트 · 설치 앱에도 열려 있었다. 주입을 켜고 끄는 스위치는 그대로 구성원 몫이다
+  //   (org_injection_update). 지식 표면으로 같은 행을 고치는 길은 knowledge/shared.ts assertKnowledgeWritable 이 막는다.
+  restOnly("org_update_section", "조직 섹션 저장",
+    "항상-주입 섹션(injection='always' markdown 문서)을 생성/편집한다(관리자). 신규는 sort 말미. 본문에 ${team}/${categories}/${wiki} 치환됨. "
     + "⚠ 제품 소유 가이드(context-ontology-guide)는 편집 불가 — 코드가 단일 출처(릴리스마다 자동 갱신)이고, 주입 여부만 org_runtime_update 의 inject_ontology_guide 로 제어한다(#1245).",
     [{ method: "POST", paths: ["/api/ui/org/section"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -185,8 +205,8 @@ export const orgContentCapabilities: Capability[] = [
     }),
 
   // ── 섹션 삭제 — 지식과 같은 길로 지워 휴지통 ▸ 지식 탭에 선다(#3778 — 종전엔 «복원가능» 이라 말만 하고 휴지통에 안 섰다). ──
-  restWork("org_delete_section", "조직 섹션 삭제",
-    "항상-주입 섹션을 삭제한다. 휴지통(지식)에 남아 사람이 content_restore {entity:'knowledge', key:<섹션 키>} 로 되살릴 수 있다 — 되살리면 다시 주입된다.",
+  restOnly("org_delete_section", "조직 섹션 삭제",
+    "항상-주입 섹션을 삭제한다(관리자). 휴지통(지식)에 남아 사람이 content_restore {entity:'knowledge', key:<섹션 키>} 로 되살릴 수 있다 — 되살리면 다시 주입된다.",
     [{ method: "POST", paths: ["/api/ui/org/section/delete"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const section = str(input.section, "section", 64);
@@ -196,8 +216,8 @@ export const orgContentCapabilities: Capability[] = [
     }),
 
   // ── 섹션 주입 순서 — sort 일괄 설정(orderedNames 순서 = 조립 순서). ──
-  restWork("org_reorder_sections", "조직 섹션 순서",
-    "항상-주입 섹션의 주입 순서(sort)를 일괄 설정한다(order 배열 순서대로).",
+  restOnly("org_reorder_sections", "조직 섹션 순서",
+    "항상-주입 섹션의 주입 순서(sort)를 일괄 설정한다(order 배열 순서대로 · 관리자).",
     [{ method: "POST", paths: ["/api/ui/org/sections/order"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const order = Array.isArray(input.order) ? input.order.map((x) => String(x)) : [];

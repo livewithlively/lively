@@ -57,8 +57,11 @@ export function isForeignGrokInvocation(argv = process.argv.slice(2), env = proc
 //    것이라 비켜서지 않는다(격리 리뷰: 종전엔 Cursor 훅이 띄운 codex 의 러너까지 꺼졌다). 우리 어댑터가 인자 없이 띄우는 러너
 //    (stop-writeback-gate)는 env LIVELY_HARNESS=cursor 로 온다. ⚠ env 만 보고 «선언됨» 으로 치지 않는다 — 부모에게서 물려받은
 //    LIVELY_HARNESS=claude 가 있으면 사본이 그대로 통과한다.
+//   ⚠ CURSOR_PROJECT_DIR 는 **있기만 하면** 된다 — IDE 는 폴더 없이 연 창에서 빈 값("")을 준다(2.6.13 번들 실측: 작업 폴더가
+//    없으면 ""). 종전엔 빈 값을 «없음» 으로 읽어 그 창에서 compat 사본이 통째로 돌았다 — claude 형 기록 게이트의 block 이
+//    Cursor 의 followup_message(자동 후속 메시지)로 바뀌어 붙고, 조직 훅이 이벤트마다 두 번 돌았다(#5647).
 export function isForeignCursorInvocation(argv = process.argv.slice(2), env = process.env) {
-  if (!env.CURSOR_VERSION || !env.CURSOR_PROJECT_DIR || env.CLAUDECODE) return false;
+  if (!env.CURSOR_VERSION || env.CURSOR_PROJECT_DIR === undefined || env.CLAUDECODE) return false;
   if (Array.isArray(argv) && argv.includes("--harness")) return false;
   return String(env.LIVELY_HARNESS || "").toLowerCase().trim() !== "cursor";
 }
@@ -201,6 +204,11 @@ export const HARNESS = {
     mcp: { style: "claude-cli" },          // `claude mcp add --transport stdio …`
     autoApprove: { kind: "settings-allow", key: (server, tool) => `mcp__${server}__${tool}` },
     contextEnvelope: "raw",                // SessionStart raw stdout 이 곧 컨텍스트
+    // 러너(run-custom)를 하네스가 끊는 상한(ms) — run-custom 의 맥락 이벤트 예산이 이보다 앞서 끝낸다(#5034).
+    //  둘 다 runnerHooksBlock 이 timeout 을 안 주는 항목이라 하네스가 정한 값이다(미지정 기본값은 이벤트마다 다르다):
+    //  UserPromptSubmit 30초는 실측(hook_cancelled timeoutMs 30000, #5034) · SessionStart 는 38초 넘게 «1분씩» 돌고도 안
+    //  끊긴 실측(#4959 «running SessionStart hooks… 38s»)이 있어 하네스 기본 60초로 본다. 모르는 이벤트는 예산이 없다.
+    runnerCapMs: { UserPromptSubmit: 30000, SessionStart: 60000 },
     reloadAssets: true,                    // reloadSkills:true 로 같은 세션 반영
     events: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact"],
   },
@@ -270,6 +278,8 @@ export const HARNESS = {
     mcp: { style: "toml-table", commandShape: "string+args" },
     autoApprove: { kind: "toml-approval", key: (_s, tool) => tool },
     contextEnvelope: "json",               // SessionStart 는 JSON 봉투 필수(raw 는 무시된다)
+    // 러너 상한 — user-install CODEX_RUNNER_EVENTS 의 timeout 과 같은 값이다(그쪽을 바꾸면 여기도, #5034).
+    runnerCapMs: { UserPromptSubmit: 15000, SessionStart: 10000 },
     reloadAssets: false,                   // 재시작해야 반영
     // #1884 실측(0.149.1 스텁모델 E2E): 편집이 모델 계열에 따라 두 얼굴이다 — gpt-5.4 는 apply_patch **툴**로,
     //  gpt-5.6(현 기본)·미상 모델은 셸 명령 `apply_patch <<'EOF' …` 로 온다(tool_name=Bash). 툴명 목록(edit)만 보면
@@ -290,7 +300,9 @@ export const HARNESS = {
     //  (부트스트랩이 Node 를 확보하므로 — #355). 그래서 윈도우만 형태가 다르다. 무결성 검증은 양쪽 다 없다.
     install: {
       docs: "https://opencode.ai/docs/",
-      posix: { cmd: "curl -fsSL https://opencode.ai/install | bash", shell: "sh", binDir: (HOME) => j(HOME, ".opencode", "bin"), wiresPath: true, integrity: null },
+      // wiresPath:false — 설치기는 **이미 있는** 셸 시작 파일(.zshrc·.zshenv)에만 PATH 를 적는다. 새 macOS 계정엔
+      //  .zshrc 가 없어 PATH 가 안 잡힌다(2026-11-22 격리 홈 실측: «No config file found for zsh»). 우리가 wireLocalBinPath 로 잇는다.
+      posix: { cmd: "curl -fsSL https://opencode.ai/install | bash", shell: "sh", binDir: (HOME) => j(HOME, ".opencode", "bin"), wiresPath: false, integrity: null },
       win: { cmd: "npm install -g opencode-ai", shell: "powershell", requires: "npm", binDir: null, wiresPath: true, integrity: null },
     },
     // ⚠ `~/.opencode/` 가 아니다 — XDG 규약. 실측(번들 소스): `XDG_CONFIG_HOME || homedir()/.config` + 앱이름,
@@ -332,6 +344,7 @@ export const HARNESS = {
     autoApprove: { kind: "config-permission", key: (server, tool) => `${server}_${tool}` },
     // 정적 컨텍스트는 AGENTS.md/instructions 로 싣는다 — system.transform 은 **매 요청** 돌아 토큰이 반복된다.
     contextEnvelope: "file",
+    runnerCapMs: 15000,                    // 러너 상한 — opencode-plugin.js 의 runner timeout(SIGKILL)과 같은 값(#5034)
     contextFile: (home) => j(home, "AGENTS.md"),
     reloadAssets: false,                   // 기동 시 1회 로드, hot-reload 없음
     headless: () => true,                  // 판별 수단 미실측(#4219) — 모르면 참. fork 축도 비어 있어 기록 fork 를 권할 일이 없다
@@ -359,7 +372,9 @@ export const HARNESS = {
     //  ⚠ 공식 문서가 말하는 `--skip-path`·`--skip-aliases` 는 **실제 스크립트에 없다**(-d/--dir·-h 뿐, 실측).
     install: {
       docs: "https://antigravity.google/docs/cli/install/",
-      posix: { cmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash", shell: "sh", binDir: (HOME) => j(HOME, ".local", "bin"), wiresPath: true, integrity: "sha512" },
+      // wiresPath:false — `agy install` 은 **이미 있는** .zshrc 에만 PATH 를 적는다. 새 macOS 계정엔 없어 안내만 찍고
+      //  끝난다(2026-11-22 격리 홈 실측: «not present in your active PATH… manually add it»). 우리가 wireLocalBinPath 로 잇는다.
+      posix: { cmd: "curl -fsSL https://antigravity.google/cli/install.sh | bash", shell: "sh", binDir: (HOME) => j(HOME, ".local", "bin"), wiresPath: false, integrity: "sha512" },
       win: { cmd: "irm https://antigravity.google/cli/install.ps1 | iex", shell: "powershell", binDir: (HOME, env = process.env) => j(env.LOCALAPPDATA || j(HOME, "AppData", "Local"), "agy", "bin"), wiresPath: true, integrity: "sha512" },
     },
     // `~/.gemini` — env 경로 오버라이드 **없음**(agy 1.1.13 실측: $HOME 만 본다. XDG 무관 — opencode 와 다르다).
@@ -405,6 +420,7 @@ export const HARNESS = {
     // 정적 컨텍스트는 플러그인 rules/AGENTS.md 로 싣는다(네이티브 로드·경로 dedup — opencode 의 file 봉투와 동형).
     //  PreInvocation injectSteps 는 **매 모델 호출마다** 발화라 org-context 를 싣기에 부적합(#1689 실측).
     contextEnvelope: "file",
+    runnerCapMs: 15000,                    // 러너 상한 — antigravity-adapter.mjs 의 runner timeout(SIGKILL)과 같은 값(#5034)
     contextFile: (home) => j(home, "config", "plugins", "lively", "rules", "AGENTS.md"),
     reloadAssets: false,                   // hot-reload 미확인(#1689) — 보수적으로 false
     headless: () => true,                  // 판별 수단 미실측(#4219) — 모르면 참. fork 축도 비어 있어 기록 fork 를 권할 일이 없다
@@ -477,6 +493,7 @@ export const HARNESS = {
     // SessionStart·UserPromptSubmit stdout 은 **무시**된다(관측 전용 — 실측) — 훅 stdout 주입 채널이 없다.
     //  정적 컨텍스트는 <home>/rules/*.md 가 전 프로젝트 글로벌로 항상 스캔되는 걸 쓴다(세션 시스템 프롬프트 1회).
     contextEnvelope: "file",
+    runnerCapMs: 15000,                    // 러너 상한 — grok-adapter.mjs 의 runner timeout(SIGKILL)과 같은 값(#5034)
     contextFile: (home) => j(home, "rules", "lively.md"),
     reloadAssets: true,                    // 스킬 핫리로드 실측·문서 확인(수 초 내 반영 — 에이전트·커맨드는 미확인)
     headless: () => true,                  // 판별 수단 미실측(#4219) — 모르면 참. fork 축도 비어 있어 기록 fork 를 권할 일이 없다
@@ -489,8 +506,8 @@ export const HARNESS = {
     id: "cursor",
     label: "Cursor",
     // 바이너리는 cursor-agent 다(#4927). 공식 설치기가 `agent` 별칭도 걸지만 그 이름은 너무 일반적이라(grok 도 ~/.grok/bin/agent)
-    //  감지·실행에 쓰지 않는다. ⚠ IDE 만 쓰는 사람은 PATH 에 이게 없다 — 감지는 디스크(~/.cursor)로도 한다
-    //  (kit/cli/lively.mjs detectHarnesses · kit/hooks/self-update.mjs installedHarnesses).
+    //  감지·실행에 쓰지 않는다. ⚠ IDE 만 쓰는 사람은 PATH 에 이게 없다 — 감지는 디스크(~/.cursor · 윈도우 Cursor 가 WSL 로
+    //  붙는 홈이면 ~/.cursor-server, #5041)로도 한다(kit/cli/lively.mjs detectHarnesses · kit/hooks/self-update.mjs harnessState).
     bin: "cursor-agent",
     // 설치(#2255 축, 2026-10-20 스크립트 본문 실측): POSIX 는 ~/.local/share/cursor-agent/versions/<v> 에 풀고 ~/.local/bin 에
     //  심링크만 건다 — rc 는 **안 건드린다**(안내문만 찍는다) → wiresPath:false 라 우리가 심는다. 윈도우는
@@ -544,6 +561,7 @@ export const HARNESS = {
     // 컨텍스트는 훅 출력이다 — 러너는 JSON 봉투(hookSpecificOutput.additionalContext)로 내고 어댑터가 additional_context 로 옮긴다.
     //  sessionStart 는 첫 턴이 기다리고 상한이 없다(정본 자리) · beforeSubmitPrompt·postToolUse 는 1만 자 초과 시 통째 버림(어댑터가 자른다).
     contextEnvelope: "json",
+    runnerCapMs: 15000,                    // 러너 상한 — cursor-adapter.mjs 의 T.runner 와 같은 값(#5034)
     reloadAssets: false,                   // CLI 는 스킬 감시자가 없다(번들 실측 — 새 세션부터)
     // 러너 배선 대상. Notification·PermissionRequest 등가물이 없다(승인 대기 «확인 필요» 보고 불가 — agy·grok 과 같은 갭).
     events: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "PreCompact"],

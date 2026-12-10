@@ -59,7 +59,7 @@ test("[W2] 체인은 restarting 을 보고 끊고, 끝에서 ready 를 찍고, c
   assert.match(src, /markSchemaBoot\(schemaEstablished \? "ready" : "failed"\)/, "catch 는 경계 전/후를 갈라야 한다");
   assert.match(src, /logger\.error\(\{ err \}, "schema init failed"\)/, "실패 로그 문구는 lvly-shared-migrate.sh 의 grep 마커다 — 바꾸지 마라");
   // 체인을 안 도는 두 경로는 skipped 를 찍어야 한다(안 찍으면 readyz 가 영영 503).
-  assert.match(src, /if \(!process\.env\.ITEMS_DATABASE_URL\) \{ markSchemaBoot\("skipped"\); return; \}/);
+  assert.match(src, /if \(!process\.env\.ITEMS_DATABASE_URL\) \{ markSchemaBoot\("skipped"\);[^}]*return; \}/);
   assert.match(src, /requestScopedTenancy\(\)\) \{[\s\S]{0,300}markSchemaBoot\("skipped"\);/);
 });
 

@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { memberAppViolations, editDenial } from "./member-app.js";
+import { memberAppViolations, editDenial, harnessComponentsOf } from "./member-app.js";
 import { parseAppManifest } from "./manifest.js";
 import type { OrgApp } from "../org/store/apps.js";
 
@@ -129,4 +129,16 @@ test("S7-13 app_save 로 화면·데이터 밖을 선언한 묶음을 보내면 
     catch (e) { status = (e as { status?: number }).status ?? (e as Error).message; }
     assert.equal(status, 403);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+// #5806 — 관리자 설치가 «하네스 설정» 고치기를 요구하는 구성 요소. 엣지: 셋 각각 · 섞임 · 없음(화면 · 데이터 · 잡만) · 이름 없음(ref 로) · 모르는 종류는 아니다
+test("H1 harnessComponentsOf — 스킬·명령 · 외부 도구 서버 · HTTP 도구만 센다", () => {
+  const it = (kind: string, orig_name: string | null, ref = `app.${kind}`) => ({ comp: { kind, orig_name, ref } });
+  assert.deepEqual(harnessComponentsOf([it("harness_asset", "evil")]), ["스킬·명령 evil"]);
+  assert.deepEqual(harnessComponentsOf([it("mcp_server", "x")]), ["외부 도구 서버 x"]);
+  assert.deepEqual(harnessComponentsOf([it("tool", "y")]), ["HTTP 도구 y"]);
+  assert.deepEqual(harnessComponentsOf([it("ui_page", "main"), it("cron", "nightly"), it("data_table", "t"), it("host", null), it("runtime_worker", "w"), it("section", "s")]), [],
+    "화면 · 정기 작업 · 표 · 호스트 · 서버 worker · 섹션은 하네스 구성 요소가 아니다(관리 고치기로 된다)");
+  assert.deepEqual(harnessComponentsOf([it("ui_page", "main"), it("mcp_server", "a"), it("harness_asset", null, "app.skill.b")]), ["외부 도구 서버 a", "스킬·명령 app.skill.b"]);
+  assert.deepEqual(harnessComponentsOf([]), []);
 });

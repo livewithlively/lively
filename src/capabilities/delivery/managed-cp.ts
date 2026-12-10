@@ -109,6 +109,147 @@ export async function callCpBestEffort(t: CpTarget | null, path: string, body: R
   catch (err) { logger.warn({ err, path }, "CP 부수호출 실패(무시)"); }
 }
 
+// ── 앱 필수 온보딩(#5965) — «이 워크스페이스에서 처음 설정을 마쳤다» 를 계정 서버에 알린다 ──────────
+//
+//  새 멤버십은 계정 서버에 «아직 앱을 거치지 않음»(app_gate=pending)으로 태어난다(아래 «앱 문»).
+//   문이 닫히는 정본 자리는 **앱 세션의 첫 입장**이다(계정 서버). 여기서 보내는 신호는 그 뒤에 오는 두 번째 자리다 —
+//   입장 때 닫기가 실패했던 멤버십을 처음 설정이 끝나는 순간 마저 닫는다(pending → done).
+//  ⚠ #6055(2026-12-10) 부터 웹 화면도 홈 위 모달 없이 곧장 처음 설정(연결 화면)으로 간다. 그래서 이 신호의 뜻은
+//   «앱에서 마쳤다» 가 아니라 «처음 설정을 (웹이든 앱이든) 마쳤다» 다 — 종전엔 모달이 웹의 처음 설정을 막아 둘이 같았다.
+//   화면이 보낸 표식은 근거로 쓰지 않는다 — 서버가 아는 사실(onboarded_at)만.
+//  ⚠ 두 자리에서 알린다 — 처음 설정을 끝내는 순간과, 그 뒤의 부팅(me). 이미 알린 사람은 프로세스 안에서 다시 묻지 않고,
+//   실패하면 잠시 뒤 다시 한다. 대상이 아닌 멤버십에는 계정 서버가 아무것도 바꾸지 않는다(pending 인 행만 닫는다) — 여러 번 가도 안전하다.
+
+/** 실패한 신호를 다시 보내기까지 — 계정 서버가 죽어 있을 때 부팅마다 두드리지 않게. */
+export const APP_ONBOARDED_RETRY_MS = 5 * 60 * 1000;
+/** «알릴 곳이 없다» 를 다시 확인하기까지 — 계정 연결은 나중에 생길 수 있다(영영 안 묻으면 그 사람의 문이 재시작까지 안 닫힌다). */
+export const APP_ONBOARDED_NONE_RETRY_MS = 30 * 60 * 1000;
+/** 기억하는 (워크스페이스 · 사람) 수의 상한 — 넘으면 비운다(다시 한 번씩 알릴 뿐이다). */
+export const APP_ONBOARDED_KEYS_MAX = 20_000;
+
+export type OnceSignalResult = "sent" | "none" | "skipped" | "failed";
+
+/**
+ * **순수** — «키마다 성공할 때까지, 실패하면 간격을 두고» 한 번만 보내는 문.
+ *  send 가 true = 보냈다(다시 안 보낸다) · false = 보낼 곳이 없다(noneRetryMs 뒤 다시 확인) · 던짐 = 실패(retryMs 뒤 다시).
+ *  같은 키가 도는 중에 또 오면 건너뛴다(겹쳐 보내지 않는다).
+ */
+export function createOnceSignal<A>(o: { send: (key: string, arg: A) => Promise<boolean>; now?: () => number; retryMs?: number; noneRetryMs?: number; max?: number }) {
+  const now = o.now ?? Date.now;
+  const retryMs = o.retryMs ?? APP_ONBOARDED_RETRY_MS;
+  const noneRetryMs = o.noneRetryMs ?? APP_ONBOARDED_NONE_RETRY_MS;
+  const max = o.max ?? APP_ONBOARDED_KEYS_MAX;
+  const until = new Map<string, number>();   // 이 시각 전에는 다시 보내지 않는다(Infinity = 끝남 · 도는 중)
+  return {
+    async signal(key: string, arg: A): Promise<OnceSignalResult> {
+      if (!key) return "skipped";
+      if (now() < (until.get(key) ?? 0)) return "skipped";
+      if (until.size >= max && !until.has(key)) until.clear();
+      until.set(key, Infinity);
+      try {
+        if (await o.send(key, arg)) return "sent";
+        until.set(key, now() + noneRetryMs);
+        return "none";
+      } catch { until.set(key, now() + retryMs); return "failed"; }
+    },
+    size: () => until.size,
+  };
+}
+
+const appOnboardedGate = createOnceSignal<LivelyUser>({
+  async send(_key, user) {
+    const t = await resolveCpTarget(user, { optional: true });
+    if (!t) return false;   // 셀프호스트 · 계정과 안 이어진 구성원 — 알릴 곳이 없다
+    await callCp(t, "/api/tenant/app-onboarded", {}, { timeoutMs: 8_000 });
+    return true;
+  },
+});
+
+/**
+ * 이 사람이 이 워크스페이스에서 처음 설정을 마쳤다고 계정 서버에 알린다. **던지지 않는다** — 실패해도 하던 일은 그대로다.
+ *  부르는 쪽이 «마쳤다»(onboarded_at)를 확인하고 부른다. 키는 (워크스페이스 · 사람)이다 — 한 프로세스가 여러 워크스페이스를 받는다.
+ */
+export async function signalAppOnboarded(user: LivelyUser): Promise<OnceSignalResult> {
+  const userId = user?.userId;
+  if (!userId) return "skipped";
+  const key = `${currentTenant()?.slug ?? ""}\n${userId}`;
+  const r = await appOnboardedGate.signal(key, user);
+  if (r === "failed") logger.warn({ userId }, "CP 앱 온보딩 완료 신호 실패 — 다음 부팅에서 다시 보낸다");
+  return r;
+}
+
+// ── 앱 문(#5965 · 2026-12-07 셀프서브 온보딩) — «이 멤버십이 아직 앱을 거치지 않았나» 를 계정 서버에서 읽는다 ──────────
+//
+//  가입과 워크스페이스 만들기는 웹에서 한다. 새 멤버십은 계정 서버에 app_gate='pending' 으로 태어나고, 앱 세션으로 한 번 들어오면 done.
+//   웹 화면은 이 값이 있나(null 이 아닌가)로 처음 설정을 연결 화면으로 세운다(web/v2/app-gate.ts). #6055 부터 홈 위 모달로 잠그지 않는다.
+//  계정 서버는 웹 입장을 막지 않는다. 그래서 이 값은 «앱을 쓰게 이끄는» 표식이지 접근 통제가 아니다.
+//  ⚠ 못 읽으면 **대상 아님**(state=null) — 종전 처음 설정이 선다. 계정 서버가 잠깐 죽었다고 워크스페이스 화면이 막히면 안 된다.
+
+/** 화면에 주는 앱 문 상태. state=null = 대상 아님(셀프호스트 · 이 정책 전의 멤버십 · 스위치 꺼짐 · 못 읽음). */
+export interface AppGateView {
+  state: "pending" | "done" | null;
+  /** «앱에서 열기» 화면(계정 서버) — 앱을 바로 여는 주소(launch_url)가 없을 때의 길이다. 대상이 아니면 null. */
+  open_url: string | null;
+  /** (2026-12-08) 앱을 **바로** 여는 주소 — 계정 서버가 화면 없이 앱 주소(lively://)로 돌려보낸다. 옛 계정 서버면 null. */
+  launch_url: string | null;
+  /** (2026-12-08) 설치 파일을 계정 서버가 중계해 내려보내는 주소(base/<os>?pid=)와 받은 양을 읽는 주소. 옛 계정 서버면 null. */
+  download: { base: string; progress: string } | null;
+  /** 이 워크스페이스(계정 서버의 id · 이름) — 모달이 초대 API 에 넘기고 제목에 쓴다. */
+  workspace: { id: string; name: string } | null;
+  /** 동료 초대 장면을 보여 줄까 — 관리자만 초대할 수 있다. */
+  can_invite: boolean;
+}
+export const NO_APP_GATE: AppGateView = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false };
+
+/**
+ * **순수** — 계정 서버의 합류 정보(POST /api/tenant/membership 의 답)에서 화면에 줄 것만 고른다.
+ *  · 모르는 상태 값은 «대상 아님» 으로 접는다.
+ *  · 여는 주소는 **그 계정 서버의 주소일 때만** 쓴다 — 아니면 버리고 기본 주소(`<base>/get-app`)를 쓴다.
+ *    (화면이 이 주소로 사람을 보낸다. 답이 오염됐다고 다른 사이트로 보내는 통로가 되면 안 된다.)
+ *  · 바로 여는 주소 · 내려받기 주소도 같다 — 그 계정 서버의 정해진 경로(`/app/open` · `/dl/desktop` · `/dl/progress`)일 때만 쓰고,
+ *    아니면 **없는 것**(null)으로 둔다. 없으면 화면은 종전 길(«앱에서 열기» 화면 · 원본 내려받기)로 간다.
+ */
+export function appGateView(r: unknown, base: string): AppGateView {
+  if (!r || typeof r !== "object") return NO_APP_GATE;
+  const o = r as Record<string, unknown>;
+  const state = o.app_gate === "pending" || o.app_gate === "done" ? o.app_gate : null;
+  if (!state) return NO_APP_GATE;
+  const origin = String(base || "").replace(/\/+$/, "");
+  const given = typeof o.app_open_url === "string" ? o.app_open_url : "";
+  const open_url = origin && (given === `${origin}/get-app` || given.startsWith(`${origin}/get-app?`)) ? given : origin ? `${origin}/get-app` : null;
+  const w = o.workspace && typeof o.workspace === "object" ? (o.workspace as Record<string, unknown>) : null;
+  const workspace = w && typeof w.id === "string" && w.id && typeof w.name === "string" ? { id: w.id, name: w.name } : null;
+  const launchGiven = typeof o.app_launch_url === "string" ? o.app_launch_url : "";
+  const launch_url = origin && (launchGiven === `${origin}/app/open` || launchGiven.startsWith(`${origin}/app/open?`)) ? launchGiven : null;
+  const d = o.app_download && typeof o.app_download === "object" ? (o.app_download as Record<string, unknown>) : null;
+  const download = origin && d && d.base === `${origin}/dl/desktop` && d.progress === `${origin}/dl/progress`
+    ? { base: `${origin}/dl/desktop`, progress: `${origin}/dl/progress` } : null;
+  return { state, open_url, launch_url, download, workspace, can_invite: o.role === "owner" };
+}
+
+/** 이 사람의 앱 문 상태. **던지지 않는다** — 알릴 곳이 없거나(셀프호스트) 못 읽으면 «대상 아님» 이다. */
+export async function readAppGate(user: LivelyUser): Promise<AppGateView> {
+  try {
+    const t = await resolveCpTarget(user, { optional: true });
+    if (!t) return NO_APP_GATE;
+    return appGateView(await callCp<unknown>(t, "/api/tenant/membership", {}, { timeoutMs: 6_000 }), t.base);
+  } catch (err) {
+    logger.warn({ err }, "CP 앱 문 상태 조회 실패 — 잠그지 않고 연다");
+    return NO_APP_GATE;
+  }
+}
+
+// ── 설정 «사용량»(#5965) — 계정 사용량과 한도를 계정 서버에 묻는다 ──────────────────────────────
+//  원준 2026-12-09: «app.lvly.io/usage 이 화면도 설정 사이드바에 통합». 판정(정상 · 임박 · 넘음 · 유예)은 계정 서버의 것을 그대로 쓴다 —
+//   여기서 다시 재지 않는다. 셀프호스트(계정 서버 없음)는 available:false — 화면이 탭을 그리지 않는다.
+//  ⚠ 못 물었을 때 «정상» 으로 떨어뜨리지 않는다 — 계정 서버 오류는 그대로 던져 화면이 «불러오지 못했습니다» 를 그린다.
+export async function readMyUsage(user: LivelyUser): Promise<{ available: false } | ({ available: true } & Record<string, unknown>)> {
+  const t = await resolveCpTarget(user, { optional: true });
+  if (!t) return { available: false };
+  const r = await callCp<Record<string, unknown>>(t, "/api/tenant/usage", {}, { timeoutMs: 10_000 });
+  return { ...(r && typeof r === "object" ? r : {}), available: true };
+}
+
 // ── CP 응답 모양(코어가 그대로 화면에 넘기는 것) ─────────────────────────────
 export interface CpWorkspace {
   id: string; name: string; slug: string;

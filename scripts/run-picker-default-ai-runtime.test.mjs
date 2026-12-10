@@ -1,0 +1,225 @@
+// 새 세션 줄의 AI 칸이 **연결한 AI** 로 서나(#6015 후속) — 실제 run-picker · ai-connected 를 헤드리스 크롬에 세워 본다.
+//
+//  원준 2026-12-10 «나 클로드는 로그인한 적도 없는데 첫 세션 실행했는데 클로드로 실행됨». 종전 AI 칸은 고른 적이 없으면 claude 로 못 박혀 있었다.
+//  이제: 고른 적 있으면 그 AI · 없으면 연결한 AI · 그것도 없으면 Claude(lib/run-default-ai.ts). 연결한 AI 는 /api/ui/me/ai-accounts 를 읽는다(ai-connected.ts).
+//  엣지 표
+//   P1 고른 적 없음 · ChatGPT 만 연결 · 중앙          → AI 칸 codex · [시키기] 값 codex
+//   P2 고른 적 없음 · 연결 없음                        → claude
+//   P3 Claude 를 골라 둠 · ChatGPT 만 연결             → claude · 연결 상태 요청 0건
+//   P4 연결 상태 요청이 500                            → claude · 칸이 열려 있다
+//   P5 연결 상태 답이 늦음                             → 답 전에는 값이 서지 않고 잠김 · 그때 누른 [시키기] 는 답 뒤 codex
+//   P6 ChatGPT 연결 · Claude 만 띄우는 PC 를 고름      → claude · 중앙으로 바꾸면 codex
+//   P7 ChatGPT 연결 · 사람이 Claude 를 고름            → Codex 만 띄우는 PC 에서는 codex · 중앙으로 돌아오면 claude · 기억에 claude
+//   P8 고른 적 없음 · ChatGPT 연결 · 기억하는 칸       → 기억에 AI 가 안 생긴다
+//   P9 연결 상태 요청이 끝내 안 옴                     → [시키기] 는 4초 뒤 claude 로 열린다
+//   P10 칸 없이 여는 자리(runAi)                       → 고른 적 없으면 읽고 나서 codex · 고른 적 있으면 그 AI(요청 0건) · 연결 없으면 claude
+//   P11 연결 없음(Claude) → ChatGPT 연결 → 3초 넘어 새 줄 → Claude 로 서지 않고 기다렸다가 codex
+//   P12 ChatGPT 연결을 읽음 → 곧 새 줄                 → 기다림 없이 codex · 요청이 늘지 않는다
+//   P13 연결 없음(Claude) → ChatGPT 연결 → AI 칸에 초점 둔 채 줄에 손이 닿음 → 초점 동안 그대로 · 칸을 떠나면 codex
+//   E1 페이지 오류 없음
+//  fail-first: 종전 run-picker(HEAD)는 P1 · P5 · P6 · P7 · P11 · P13 이 빨강(늘 claude · 컴퓨터가 못 띄우면 첫 후보에 눌러앉음).
+//   나머지(P3 요청 0건 · P8 · P9 · P10 · P12)는 mutation 으로 본다 — PR 본문에 적는다.
+import path from "node:path";
+import { buildSync } from "esbuild";
+import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
+
+const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
+const chrome = findChrome();
+if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — AI 기본값 런타임 검증 미실행"); process.exit(0); }
+const bundle = buildSync({
+  stdin: { contents: "export { createRunPicker } from './web/v2/run-picker.ts'; export { runAi } from './web/v2/ai-connected.ts';", resolveDir: ROOT, loader: "ts" },
+  bundle: true, format: "iife", globalName: "RP", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+}).outputFiles[0].text;
+
+async function PAGE_MAIN() {
+  const R = {};
+  const pageErrors = [];
+  window.addEventListener("error", (e) => pageErrors.push(String(e.message || e)));
+  window.addEventListener("unhandledrejection", (e) => pageErrors.push("rej: " + String(e.reason && e.reason.message || e.reason)));
+  const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
+  const SRC = document.getElementById("rpsrc").textContent;
+  const flags = (m) => [{ name: "--model", label: "모델", type: "select", choices: ["", m], default: m }];
+  const CLAUDE = { key: "claude", label: "Claude Code", bin: "claude", provider: { id: "anthropic", label: "Anthropic" }, flags: flags("claude-x") };
+  const CODEX = { key: "codex", label: "Codex", bin: "codex", provider: { id: "openai", label: "OpenAI" }, flags: flags("gpt-x") };
+  const pc = (id, harnesses) => ({ id, name: id, online: true, mine: true, harnesses, connectedAt: 1, sessions: 0 });
+
+  //  서버 — 장면마다 갈아 끼운다. acct.linked = 연결한 AI · mode: ok | 500 | never · delay = 답이 늦는 시간.
+  let nodes = [];
+  let acct = { mode: "ok", linked: [], delay: 0 };
+  let hits = 0;   // 연결 상태 요청 수(배선 — 이게 0 이면 화면이 서버에 묻지 않은 것이다)
+  const J = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "content-type": "application/json" } });
+  window.fetch = async (url) => {
+    const u = new URL(url, location.href);
+    if (u.pathname.endsWith("/api/ui/terminal/config")) return J({ harnesses: [CLAUDE, CODEX], nodes, members: [] });
+    if (u.pathname.endsWith("/api/ui/me/ai-accounts")) {
+      hits++;
+      const a = acct;
+      if (a.mode === "never") return new Promise(() => {});
+      if (a.mode === "500") return new Response("{}", { status: 500, headers: { "content-type": "application/json" } });
+      if (a.delay) await sleep(a.delay);
+      return J({ accounts: ["claude", "codex"].map((k) => ({ key: k, label: k, loggedIn: a.linked.includes(k), installed: true })) });
+    }
+    return J({});
+  };
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+  const PREF = "lively_term_create_prefs";
+  const reset = (prefs) => {
+    localStorage.clear();
+    localStorage.setItem("lively_ui_token", "t");
+    if (prefs) localStorage.setItem(PREF, JSON.stringify(prefs));
+    hits = 0;
+  };
+  /** 기억에 남은 AI — 두 열쇠(사람별 · 옛 전역) 어디든. */
+  const remembered = () => {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k.indexOf(PREF) !== 0) continue;
+      try { const h = JSON.parse(localStorage.getItem(k) || "{}").harness; if (h) return String(h); } catch (_) { /* 깨진 값 */ }
+    }
+    return "";
+  };
+  const fresh = () => (new Function(SRC + "\n;return RP;"))();   // 모듈 상태(카탈로그 · 연결 상태 기억)를 새로
+  const mount = (RP, o) => {
+    document.getElementById("host")?.remove();
+    const host = document.createElement("div"); host.id = "host"; document.body.append(host);
+    const p = RP.createRunPicker({ remember: !!(o && o.remember) });
+    host.append(p.el);
+    const prov = host.querySelector(".v2-run-prov");
+    const see = () => ({ v: prov.value, locked: prov.disabled, opts: [...prov.options].map((x) => x.value) });
+    const settle = async () => { for (let i = 0; i < 300 && prov.disabled; i++) await sleep(20); return see(); };
+    const choose = async (cls, v) => { const s = host.querySelector(cls); s.value = v; s.dispatchEvent(new Event("change")); await sleep(30); };
+    return { p, prov, see, settle, choose };
+  };
+  try {
+    // P1
+    reset(); nodes = []; acct = { mode: "ok", linked: ["codex"] };
+    let m = mount(fresh());
+    R.P1 = { shown: (await m.settle()).v, sent: (await m.p.resolve()).harness, hits };
+    // P2
+    reset(); acct = { mode: "ok", linked: [] };
+    m = mount(fresh());
+    R.P2 = { shown: (await m.settle()).v, sent: (await m.p.resolve()).harness, hits };
+    // P3
+    reset({ harness: "claude" }); acct = { mode: "ok", linked: ["codex"] };
+    m = mount(fresh());
+    R.P3 = { shown: (await m.settle()).v, sent: (await m.p.resolve()).harness, hits };
+    // P4
+    reset(); acct = { mode: "500" };
+    m = mount(fresh());
+    { const s = await m.settle(); R.P4 = { shown: s.v, locked: s.locked, sent: (await m.p.resolve()).harness, hits }; }
+    // P5
+    reset(); acct = { mode: "ok", linked: ["codex"], delay: 500 };
+    m = mount(fresh());
+    await sleep(80);
+    { const before = m.see(); let done = false;
+      const pr = m.p.resolve().then((x) => { done = true; return x; });
+      await sleep(100);
+      const midDone = done;
+      const sent = (await pr).harness;
+      R.P5 = { before, midDone, sent, after: m.see().v }; }
+    // P6
+    reset(); nodes = [pc("mac", ["claude"])]; acct = { mode: "ok", linked: ["codex"] };
+    m = mount(fresh());
+    await m.settle();
+    await m.choose(".v2-run-node", "mac");
+    { const onPc = m.see().v; await m.choose(".v2-run-node", "central"); R.P6 = { onPc, onCentral: m.see().v }; }
+    // P7
+    reset(); nodes = [pc("cx", ["codex"])]; acct = { mode: "ok", linked: ["codex"] };
+    m = mount(fresh(), { remember: true });
+    await m.settle();
+    await m.choose(".v2-run-node", "central");
+    await m.choose(".v2-run-prov", "claude");
+    { const picked = m.see().v; await m.choose(".v2-run-node", "cx"); const onPc = m.see().v;
+      await m.choose(".v2-run-node", "central");
+      R.P7 = { picked, onPc, back: m.see().v, remembered: remembered() }; }
+    // P8
+    reset(); nodes = []; acct = { mode: "ok", linked: ["codex"] };
+    m = mount(fresh(), { remember: true });
+    { const shown = (await m.settle()).v; const sent = (await m.p.resolve()).harness; R.P8 = { shown, sent, remembered: remembered() }; }
+    // P9
+    reset(); acct = { mode: "never" };
+    m = mount(fresh());
+    await sleep(80);
+    { const before = m.see(); const t0 = Date.now(); const sent = (await m.p.resolve()).harness;
+      R.P9 = { before, sent, waited: Date.now() - t0, after: m.see() }; }
+    // P10
+    reset(); acct = { mode: "ok", linked: ["codex"] };
+    { const a = await fresh().runAi({}); const h1 = hits;
+      const shell = await fresh().runAi({ harness: "shell" });
+      hits = 0; const b = await fresh().runAi({ harness: "claude" }); const h2 = hits;
+      acct = { mode: "ok", linked: [] }; const c = await fresh().runAi({});
+      R.P10 = { none: a, hitsNone: h1, shell, chosen: b, hitsChosen: h2, nothing: c }; }
+    // P11 — 같은 모듈(연결 상태 기억이 이어진다)
+    reset(); acct = { mode: "ok", linked: [] };
+    { const RP = fresh(); m = mount(RP); const first = (await m.settle()).v;
+      acct = { mode: "ok", linked: ["codex"], delay: 400 };
+      await sleep(3300);
+      m = mount(RP); await sleep(80);
+      const early = m.see(); const late = (await m.settle()).v;
+      R.P11 = { first, early, late }; }
+    // P12
+    reset(); acct = { mode: "ok", linked: ["codex"] };
+    { const RP = fresh(); m = mount(RP); const first = (await m.settle()).v; const h1 = hits;
+      acct = { mode: "never" };
+      await sleep(1000);
+      m = mount(RP); await sleep(80);
+      R.P12 = { first, h1, second: m.see(), h2: hits }; }
+    // P13
+    reset(); acct = { mode: "ok", linked: [] };
+    { const RP = fresh(); m = mount(RP); const first = (await m.settle()).v;
+      acct = { mode: "ok", linked: ["codex"] };
+      await sleep(3300);
+      const h0 = hits;
+      let blurred = false; m.prov.addEventListener("blur", () => { blurred = true; });
+      m.prov.focus();
+      const focused = document.activeElement === m.prov;
+      m.p.el.dispatchEvent(new Event("pointerenter"));
+      await sleep(120);
+      const open = m.see();
+      m.prov.blur();
+      if (!blurred) m.prov.dispatchEvent(new Event("blur"));   // 헤드리스가 초점 이벤트를 안 낼 때
+      await sleep(30);
+      R.P13 = { first, focused, asked: hits - h0, open, left: m.see().v }; }
+  } catch (e) { R.err = String(e && e.stack || e); }
+  R.pageErrors = pageErrors;
+  document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
+}
+
+const PAGE = `<!doctype html><html><meta charset="utf-8"><style>html,body{margin:0}</style><div id="toasts"></div><pre id="out">PENDING</pre>
+<script type="text/plain" id="rpsrc">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
+<script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
+const dom = await dumpDom(chrome, { html: PAGE, prefix: "run-picker-default-ai-", virtualTimeBudget: 60000, serve: true, timeoutMs: 60000 });
+const res = readOut(dom);
+if (res.text === null) { console.error(`FAIL  페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)})\n` + dom.slice(0, 1500)); process.exit(1); }
+const R = JSON.parse(res.text);
+if (process.env.DEBUG) console.log(JSON.stringify(R, null, 1));
+
+let pass = 0, fail = 0;
+const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} — 실제 ${JSON.stringify(got)}`); } };
+for (const k of ["err", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const BOTH = ["claude", "codex"];
+check(!!R.P1 && R.P1.shown === "codex" && R.P1.sent === "codex" && R.P1.hits >= 1, "P1 고른 적 없음 · ChatGPT 만 연결 → AI 칸 codex · [시키기] 값 codex(서버에 물었다)", R.P1);
+check(!!R.P2 && R.P2.shown === "claude" && R.P2.sent === "claude" && R.P2.hits >= 1, "P2 고른 적 없음 · 연결 없음 → claude", R.P2);
+check(!!R.P3 && R.P3.shown === "claude" && R.P3.sent === "claude" && R.P3.hits === 0, "P3 Claude 를 골라 둠 → claude · 연결 상태 요청 0건", R.P3);
+check(!!R.P4 && R.P4.shown === "claude" && R.P4.locked === false && R.P4.sent === "claude" && R.P4.hits >= 1, "P4 연결 상태 요청이 500 → claude · 칸이 열려 있다", R.P4);
+check(!!R.P5 && R.P5.before.locked === true && R.P5.before.v === "" && R.P5.midDone === false && R.P5.sent === "codex" && R.P5.after === "codex",
+  "P5 답이 늦음 → 답 전에는 값이 서지 않고 잠김 · 그때 누른 [시키기] 는 답을 기다려 codex", R.P5);
+check(!!R.P6 && R.P6.onPc === "claude" && R.P6.onCentral === "codex", "P6 Claude 만 띄우는 PC → claude · 중앙으로 바꾸면 연결한 codex", R.P6);
+check(!!R.P7 && R.P7.picked === "claude" && R.P7.onPc === "codex" && R.P7.back === "claude" && R.P7.remembered === "claude",
+  "P7 사람이 Claude 를 고름 → Codex 만 띄우는 PC 에서는 codex · 돌아오면 claude · 기억에 claude", R.P7);
+check(!!R.P8 && R.P8.shown === "codex" && R.P8.sent === "codex" && R.P8.remembered === "", "P8 기본값으로 선 AI 는 기억에 저장하지 않는다", R.P8);
+check(!!R.P9 && R.P9.before.locked === true && R.P9.sent === "claude" && R.P9.waited >= 3000 && R.P9.waited <= 5000 && R.P9.after.v === "claude" && R.P9.after.locked === false,
+  "P9 연결 상태 요청이 끝내 안 옴 → [시키기] 는 4초 뒤 claude 로 열린다(갇히지 않음)", R.P9);
+check(!!R.P10 && R.P10.none === "codex" && R.P10.hitsNone === 1 && R.P10.shell === "codex" && R.P10.chosen === "claude" && R.P10.hitsChosen === 0 && R.P10.nothing === "claude",
+  "P10 칸 없이 여는 자리 → 고른 적 없으면 읽고 codex · 고른 적 있으면 그 AI(요청 0건) · 연결 없으면 claude", R.P10);
+check(!!R.P11 && R.P11.first === "claude" && R.P11.early.locked === true && R.P11.early.v === "" && R.P11.late === "codex",
+  "P11 연결 없음 → 그 뒤 ChatGPT 연결 → 새 줄은 Claude 로 서지 않고 기다렸다가 codex", R.P11);
+check(!!R.P12 && R.P12.first === "codex" && R.P12.h1 >= 1 && R.P12.second.v === "codex" && R.P12.second.locked === false && R.P12.h2 === R.P12.h1,
+  "P12 ChatGPT 연결을 읽은 뒤 곧 새 줄 → 기다림 없이 codex · 요청이 늘지 않는다", R.P12);
+check(!!R.P13 && R.P13.first === "claude" && R.P13.focused === true && R.P13.asked >= 1 && R.P13.open.v === "claude" && eq(R.P13.open.opts, BOTH) && R.P13.left === "codex",
+  "P13 AI 칸에 초점을 둔 동안은 그대로 · 칸을 떠나면 연결한 codex", R.P13);
+check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음", R.pageErrors);
+console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\nrun-picker-default-ai: ${pass}건 통과`);
+process.exit(fail ? 1 : 0);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @lively-test exclusive — 훅들의 짧은 요청 마감 안에 가짜 게이트웨이가 받아야 판정이 선다(혼자 돈다, scripts/test-runner-schedule.mjs).
 // 훅의 자격·주소 우선순위 사양테스트 (#959 — #916·#2617 의 훅 판).
 //
 //  규칙(정본 주석: hooks/session-preload.mjs 의 «훅의 자격·주소 우선순위»):
@@ -49,6 +50,8 @@ const HOOK_CASES = [
   { hook: "work-flag.mjs", args: [], stdin: { session_id: SID, hook_event_name: "SessionEnd", reason: "prompt_input_exit" },
     path: "/exited", rule: "pane", boxOnly: true },
   { hook: "self-update.mjs", args: [], stdin: null, path: "/api/ui/org/runtime-config", rule: "file" },
+  //  #5964 — 턴 끝을 막은 훅의 «이어 간다»(기록 게이트 · run-custom 이 import). work-flag 의 보고와 같은 규칙 · box 세션에서만.
+  { hook: "stop-hold.mjs", args: [], stdin: null, path: "/active", rule: "pane", boxOnly: true },
 ];
 
 // ⓪ 자격 파일(token)을 읽는 훅은 전부 표에 있어야 한다.

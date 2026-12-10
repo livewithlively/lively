@@ -9,6 +9,9 @@ import { pjvReloadKeepScroll } from './state.js';
 import { pjvPatchTask } from './task-controls.js';
 import { rememberFirstPrompt, spawnSession, takeFirstPrompt } from '../v2/quick-session.js';   // #4084 — 세션 생성은 한 곳(생성 캐시·첫 지시 규약이 거기 묶여 있다)
 import { openRouteMsg } from '../lib/open-route.js';
+import { pickRunNode } from '../v2/node-pick.js';
+import { runPrefs } from '../v2/run-prefs.js';
+import { runAi } from '../v2/ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 
 // #4084 세션 = 태스크 — 세션 화면으로 간다. 보드는 새 셸 안의 액자로 떠 있으므로 주소는 **바깥 셸**이 연다
 //  (context-map.ts 와 같은 'lively:open-route' 규약). 액자가 아니면(구 셸 단독) 제 주소를 바꾼다.
@@ -26,8 +29,18 @@ function pjvOpenSessionRoute(sid: string): void {
 
 // #4084 — 이 태스크를 **맡은 새 세션**을 연다. 첫 지시는 서버가 «태스크 #<id> 진행해» + 본문으로 채우고, 세션 이름은
 //  태스크 이름이 된다. 잇는 순간 태스크는 «진행 중», 세션이 일을 끝내면 «완료»로 바꾼다(v6/session-task.ts).
-async function pjvOpenTaskSession(projectId, t, reload) {
-  const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id) });
+// #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(v2/node-pick.ts). 고를 컴퓨터가 중앙뿐이면 묻지 않고 undefined(node 를 안 싣는다).
+//  null = 그만두기. 띄울 AI 는 spawnSession 이 쓸 것과 같은 값(기억된 하네스 · 없으면 연결한 AI · 그것도 없으면 claude — runAi) — 그 AI 가 없는 컴퓨터는 잠근다.
+async function pjvPickTaskNode(anchor, t) {
+  const p = runPrefs();
+  return pickRunNode(anchor || null, { title: '이 태스크로 세션 열기', name: String((t && t.name) || ''), harness: await runAi(p) });
+}
+
+// node: 이미 골랐으면 그 값(태스크 모달 — 창을 닫기 전에 묻는다) · 안 줬으면 여기서 묻는다(anchor 에 붙여).
+async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string) {
+  const node = picked !== undefined ? picked : await pjvPickTaskNode(anchor, t);
+  if (node === null) return;                         // 창에서 그만뒀다
+  const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id), ...(typeof node === 'string' ? { node } : {}) });
   if (!made) return;                                 // 이유는 spawnSession 이 toast 로 이미 말했다
   toast('이 태스크를 맡은 세션을 열었어요.');
   pjvReloadKeepScroll(reload);
@@ -36,10 +49,10 @@ async function pjvOpenTaskSession(projectId, t, reload) {
 
 // #4165 태스크 → 작업 공간(세션) 한 걸음 — 맡은 세션이 있으면 그리로(최근 것 먼저 — 서버 sessionsOfTasks 순서), 없으면 이
 //  태스크로 새 세션을 연다. ⋯ 메뉴의 «맡은 세션으로 가기»/«세션 열기» 와 같은 길을 표의 호버 단추·허브 목록·태스크 모달이 함께 쓴다.
-function pjvGoTaskWorkspace(projectId, t, reload) {
+function pjvGoTaskWorkspace(projectId, t, reload, anchor?, picked?: string) {
   const sess = Array.isArray(t && t.sessions) ? t.sessions : [];
   if (sess.length) { pjvOpenSessionRoute(String(sess[0].id)); return; }
-  void pjvOpenTaskSession(projectId, t, reload);
+  void pjvOpenTaskSession(projectId, t, reload, anchor, picked);
 }
 
 // 더블클릭 → 하위 태스크 인라인 생성(클릭업식). 같은 행에 입력칸 1개만, Enter=생성, Esc/빈 blur=취소.
@@ -78,7 +91,7 @@ function pjvRowMore(projectId, t, depth, reload, onAddSub) {
     const sess = Array.isArray(t.sessions) ? t.sessions : [];
     if (depth === 0 && t.level !== 'subtask') {
       if (sess.length) menu.append(mkItem('맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : ''), () => pjvOpenSessionRoute(String(sess[0].id))));
-      menu.append(mkItem(sess.length ? '새 세션으로 이어 하기' : '세션 열기', () => void pjvOpenTaskSession(projectId, t, reload)));
+      menu.append(mkItem(sess.length ? '새 세션으로 이어 하기' : '세션 열기', () => void pjvOpenTaskSession(projectId, t, reload, btn)));
     }
     if (depth === 0 && onAddSub) menu.append(mkItem('하위 태스크 추가', onAddSub));
     menu.append(mkItem('이름 변경', () => pjvRenameTask(btn, t, reload)));
@@ -144,4 +157,4 @@ function pjvAddTask(projectId, parentTaskId, reload) {
   nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
 }
 
-export { pjvAddTask, pjvGoTaskWorkspace, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask };
+export { pjvAddTask, pjvGoTaskWorkspace, pjvPickTaskNode, pjvRenameTask, pjvRowMore, pjvShowInlineSubtask };

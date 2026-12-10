@@ -1,0 +1,43 @@
+// 에이전트 기록 켜기/끄기(#5827) — 워크스페이스 스위치를 바꾸는 창구. 스위치의 뜻과 읽기 · 쓰기는 v6/record/enabled.ts.
+//  REST 만 연다(세션의 도구 목록에는 싣지 않는다) — 아직 한 워크스페이스에서 써 보는 기능이라, 다른 워크스페이스의 세션이 도구 목록에서 이 스위치를 보고 켜는 일이 없게.
+//  관리자만 바꾼다. 앱의 자격(자율 실행의 작업 토큰 포함)으로는 못 바꾼다 — 끄면 결정권의 강제(금지 도구 빼기)도 멈추므로, 강제를 받는 쪽이 스스로 끌 수 없어야 한다.
+import { z } from "zod";
+import type { Capability, CapabilityCtx } from "./types.js";
+import type { LivelyUser } from "../context.js";
+import { HttpError } from "./rest-util.js";
+import { AGENT_RECORD_APP_ID, AGILE_APP_ID, setAgentRecordEnabled } from "../v6/record/enabled.js";
+import { logger } from "../log.js";
+
+const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
+
+const agentRecordSet: Capability = {
+  name: "org_agent_record_set",
+  title: "에이전트 기록 켜기/끄기",
+  description: "이 워크스페이스에서 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱)을 켜거나 끈다. 기본은 꺼짐. 켜면 세션의 도구 목록에 기록 도구가 실리고(새로 붙는 세션부터) "
+    + "/api/ui/record/* 가 열리고 앱 찾기에 「에이전트」 가 선다(화면을 새로 고친 뒤). 끄면 기록은 그대로 남고 길만 닫힌다 — 끈 동안에는 결정권의 강제(금지 도구 빼기)도 멈춘다. "
+    + "관리자만 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 agent_record.",
+  scope: "admin",
+  mutates: true,
+  input: { enabled: z.boolean().describe("true = 켠다 · false = 끈다(기록은 남는다)") },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/agent-record"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
+    if (user?.appId) throw new HttpError(403, "앱의 자격으로는 에이전트 기록을 켜거나 끌 수 없습니다 — 관리자가 바꿉니다");
+    if (typeof input?.enabled !== "boolean") throw new HttpError(400, "enabled 는 true · false 형식이어야 합니다");
+    const out = await setAgentRecordEnabled(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
+    //  켰으면 「에이전트」 앱의 빌트인 패키지를 지금 깐다(부팅의 시딩은 꺼진 워크스페이스를 건너뛰었다). 못 깔아도 스위치는 켜진 채다 —
+    //   화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다.
+    let app: "installed" | "unchanged" | "failed" | null = null;
+    if (out.enabled) {
+      try {
+        const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
+        const r = await seedBuiltinApps(undefined, undefined, { only: [AGENT_RECORD_APP_ID, AGILE_APP_ID] });   // 「애자일」(#5975)도 같은 스위치 아래 선다
+        //  건너뛴 것(skipped)에는 «이미 깔려 있다» 와 «이번에 깔지 못했다(스위치를 다시 읽지 못함)» 가 섞여 있다 — 앱 행이 실제로 있는지로 가른다.
+        const { getApp } = await import("../org/store/apps.js");
+        app = r.seeded.includes(AGENT_RECORD_APP_ID) || r.updated.includes(AGENT_RECORD_APP_ID) ? "installed" : (await getApp(AGENT_RECORD_APP_ID)) ? "unchanged" : "failed";
+      } catch (err) { logger.warn({ err }, "에이전트 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
+    }
+    return { ...out, app };
+  },
+};
+
+export const recordSwitchCapabilities: Capability[] = [agentRecordSet];

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { pgTable, bigint, numeric, timestamp, text, integer } from "drizzle-orm/pg-core";
 import { eq, sql } from "drizzle-orm";
 import {
-  createLivelyDb, livelyIdentity, livelyMember, livelyJobs, withIdentity, livelyErrorOf, encodeParam, decodeRows, decodeObjects, parsePgArray, generateDrizzleSchema, LivelyDbError,
+  createLivelyDb, livelyIdentity, livelyMember, livelyJobs, withIdentity, livelyErrorOf, livelyConsentOf, encodeParam, decodeRows, decodeObjects, parsePgArray, generateDrizzleSchema, LivelyDbError,
 } from "../public/sdk/lively-db.mjs";
 
 /** 게이트웨이 흉내 — 부른 것(경로·헤더·본문)을 남기고 정해 둔 응답을 돌려준다. */
@@ -205,12 +205,31 @@ test("S10 generateDrizzleSchema — 매니페스트의 타입·제약·외래키
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("S10b generateDrizzleSchema — 글자 칸을 가리키는 외래키(references.column)는 그 칸을 가리키고 관계 이름에서 «_<칸>» 을 뗀다", async () => {
+  const manifest = { data: { tables: [
+    { name: "issuers", columns: [{ name: "code", type: "text", unique: true, not_null: true }] },
+    { name: "cards", columns: [{ name: "issuer_code", type: "text", references: { table: "issuers", column: "code", on_delete: "cascade" } }] },
+  ] } };
+  const src = generateDrizzleSchema(manifest);
+  assert.match(src, /\.references\(\(\) => issuers\.code, \{ onDelete: "cascade" \}\)/);
+  assert.match(src, /issuer: one\(issuers, \{ fields: \[cards\.issuerCode\], references: \[issuers\.code\] \}\)/);
+  const cache = new URL("../node_modules/.cache/", import.meta.url);
+  mkdirSync(cache, { recursive: true });
+  const dir = mkdtempSync(path.join(cache.pathname, "lively-db-gen-"));
+  try {
+    const file = path.join(dir, "schema.mjs");
+    writeFileSync(file, src);
+    const s = await import(pathToFileURL(file).href);
+    assert.ok(s.cards && s.cardsRelations && s.issuersRelations, "만든 스키마가 그대로 import 된다");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("S11 livelyMember — 검사 층이 퍼센트 인코딩해 붙인 사람 머리글을 풀어 준다(한글 id · 이름) · 판 · 없으면 null · 깨진 인코딩은 그대로", () => {
   const h = (o) => ({ headers: o });
   assert.deepEqual(livelyMember(h({ "x-lively-member": encodeURIComponent("윤상민"), "x-lively-member-name": encodeURIComponent("윤 상민"), "x-lively-variant": "draft" })),
-    { id: "윤상민", name: "윤 상민", variant: "draft", job: null });
-  assert.deepEqual(livelyMember(h({ "x-lively-member": "sangmin-yoon" })), { id: "sangmin-yoon", name: "", variant: "pub", job: null }, "ASCII id · 이름 없음 · 판 기본 pub");
-  assert.deepEqual(livelyMember(h({ "x-lively-member": ["a%20b", "x"], "x-lively-variant": "weird" })), { id: "a b", name: "", variant: "pub", job: null }, "배열은 첫 값 · 모르는 판은 pub");
+    { id: "윤상민", name: "윤 상민", variant: "draft", job: null, jobSource: null });
+  assert.deepEqual(livelyMember(h({ "x-lively-member": "sangmin-yoon" })), { id: "sangmin-yoon", name: "", variant: "pub", job: null, jobSource: null }, "ASCII id · 이름 없음 · 판 기본 pub");
+  assert.deepEqual(livelyMember(h({ "x-lively-member": ["a%20b", "x"], "x-lively-variant": "weird" })), { id: "a b", name: "", variant: "pub", job: null, jobSource: null }, "배열은 첫 값 · 모르는 판은 pub");
   assert.equal(livelyMember(h({ "x-lively-member": "%E0%A4%A" })).id, "%E0%A4%A", "깨진 인코딩은 던지지 않고 그대로");
   assert.equal(livelyMember(h({})), null);
   assert.equal(livelyMember(h({ "x-lively-member": "" })), null);
@@ -219,9 +238,9 @@ test("S11 livelyMember — 검사 층이 퍼센트 인코딩해 붙인 사람 �
 
 test("S12 livelyMember — Fetch API 의 Headers(Next 앱 라우터 · Hono)도 같은 결과", () => {
   const headers = new Headers({ "x-lively-member": encodeURIComponent("윤상민"), "x-lively-member-name": encodeURIComponent("윤 상민"), "x-lively-variant": "draft" });
-  assert.deepEqual(livelyMember({ headers }), { id: "윤상민", name: "윤 상민", variant: "draft", job: null });
+  assert.deepEqual(livelyMember({ headers }), { id: "윤상민", name: "윤 상민", variant: "draft", job: null, jobSource: null });
   assert.equal(livelyMember({ headers: new Headers() }), null);
-  assert.deepEqual(livelyMember(new Request("https://a.example/", { headers: { "x-lively-member": "m-1" } })), { id: "m-1", name: "", variant: "pub", job: null }, "Request 그대로");
+  assert.deepEqual(livelyMember(new Request("https://a.example/", { headers: { "x-lively-member": "m-1" } })), { id: "m-1", name: "", variant: "pub", job: null, jobSource: null }, "Request 그대로");
 });
 
 test("S13 livelyMember — 백그라운드 작업이면 job(작업 번호 · #4486) · 숫자가 아니거나 0 이하면 null", () => {
@@ -229,6 +248,34 @@ test("S13 livelyMember — 백그라운드 작업이면 job(작업 번호 · #44
   assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": "42" })).job, 42);
   assert.equal(livelyMember({ headers: new Headers({ "x-lively-member": "m", "x-lively-job": "7" }) }).job, 7, "Fetch Headers");
   for (const bad of ["0", "-3", "1.5", "abc", "", "99999999999999999999"]) assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": bad })).job, null, `x-lively-job ${bad}`);
+});
+
+test("S13b livelyMember — 작업이면 jobSource(작업을 시작한 자리 · x-lively-job-source · 검사 층 6 판) · 작업이 아니거나 · 머리글이 없거나 · 꼴이 틀리면 null", () => {
+  const h = (o) => ({ headers: o });
+  assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": "42", "x-lively-job-source": "app-ui" })).jobSource, "app-ui");
+  assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": "42", "x-lively-job-source": "mcp-tool" })).jobSource, "mcp-tool");
+  assert.equal(livelyMember({ headers: new Headers({ "x-lively-member": "m", "x-lively-job": "7", "x-lively-job-source": "app-front" }) }).jobSource, "app-front", "Fetch Headers");
+  assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job-source": "app-ui" })).jobSource, null, "작업이 아니면(작업 번호 없음) 머리글이 있어도 null");
+  assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": "0", "x-lively-job-source": "app-ui" })).jobSource, null, "작업 번호가 틀려도 null");
+  assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": "42" })).jobSource, null, "옛 검사 층(머리글 없음)");
+  for (const bad of ["", "App-UI", "app_ui", "app ui", "1mcp", "-mcp", "a".repeat(33)]) {
+    assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-job": "42", "x-lively-job-source": bad })).jobSource, null, `x-lively-job-source ${JSON.stringify(bad)}`);
+  }
+});
+
+test("S15 · 4487-K3 livelyMember — 검사 층 열쇠(#4487 자가호스팅): env 열쇠 없음 → 종전대로 · 있음+맞음 → 사람 · 틀림 · 길이 다름 · 없음 → null", () => {
+  const h = (o) => ({ headers: o });
+  const keep = process.env.LIVELY_GUARD_KEY;
+  try {
+    delete process.env.LIVELY_GUARD_KEY;
+    assert.equal(livelyMember(h({ "x-lively-member": "m" })).id, "m", "Lambda(열쇠 없음)는 종전대로");
+    process.env.LIVELY_GUARD_KEY = "k-1";
+    assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-guard-key": "k-1" })).id, "m");
+    assert.equal(livelyMember({ headers: new Headers({ "x-lively-member": "m", "x-lively-guard-key": "k-1" }) }).id, "m", "Fetch Headers");
+    assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-guard-key": "k-2" })), null, "틀린 열쇠");
+    assert.equal(livelyMember(h({ "x-lively-member": "m", "x-lively-guard-key": "k-1x" })), null, "길이가 달라도 던지지 않고 null");
+    assert.equal(livelyMember(h({ "x-lively-member": "m" })), null, "열쇠 없음(검사 층을 건너뛴 요청)");
+  } finally { if (keep === undefined) delete process.env.LIVELY_GUARD_KEY; else process.env.LIVELY_GUARD_KEY = keep; }
 });
 
 test("S14 livelyJobs — 앱 서버 토큰 + 들어온 신원으로 /api/ui/app-jobs 를 부른다 · 시작 · 보기(wait) · 목록 · 취소 · 기다리기 · 거절은 LivelyDbError", async () => {
@@ -266,4 +313,30 @@ test("S14 livelyJobs — 앱 서버 토큰 + 들어온 신원으로 /api/ui/app-
   const j2 = livelyJobs({ url: "https://w.example", token: "tok", fetch });
   await new Promise((ok) => livelyIdentity()({ headers: { "x-lively-identity": "lvjr1.5.zzzz" } }, {}, () => { j2.get(5).then(ok); }));
   assert.equal(calls.at(-1).headers["x-lively-identity"], "lvjr1.5.zzzz", "작업 안에서 시작한 작업 · 조회는 돌기 신원을 싣는다");
+});
+
+test("S16 #1644 «다시 동의» — 403 consent_required 면 livelyConsentOf 가 동의할 곳 · 동의에 없는 것을 꺼낸다(Drizzle 이 감싸도 · 작업 · 직접 부른 본문) · 아니면 null", async () => {
+  const URL_ = "https://gw.example/ui/#/app-grant/crm?v=pub&from=mcp";
+  const refusal = { error: "앱 'crm' 의 사용 동의가 예전 범위라 'db' 권한을 쓸 수 없습니다 — 다시 동의(grant)하면 됩니다", code: "consent_required", consent_url: URL_, missing: { scopes: ["db"], tools: ["db_query"] } };
+  const g = gateway({ status: 403, body: refusal });
+  const { db } = createLivelyDb({ url: "http://gw", token: "t", fetch: g.fetch });
+  let seen = null;
+  await assert.rejects(db.select().from(contacts), (e) => { seen = e; return true; });
+  assert.equal(livelyErrorOf(seen)?.code, "consent_required", "LivelyDbError.code 가 body.code");
+  assert.deepEqual(livelyConsentOf(seen), { message: refusal.error, consentUrl: URL_, missing: { scopes: ["db"], tools: ["db_query"] } });
+  //  작업 SDK 도 같은 오류 꼴이다.
+  const jobs = livelyJobs({ url: "https://w.example", token: "tok", fetch: async () => new Response(JSON.stringify(refusal), { status: 403 }) });
+  await assert.rejects(jobs.start("/x"), (e) => livelyConsentOf(e)?.consentUrl === URL_);
+  //  직접 부른 게이트웨이 응답 본문(ai-runs 를 fetch 로 부르는 앱).
+  assert.equal(livelyConsentOf(refusal)?.consentUrl, URL_);
+  //  동의가 없는 거절(missing 없음) · 공개 주소를 모르는 게이트웨이(consent_url 없음) · 주소 꼴이 아닌 값.
+  assert.deepEqual(livelyConsentOf({ error: "동의가 없습니다", code: "consent_required" }), { message: "동의가 없습니다", consentUrl: null, missing: null });
+  assert.equal(livelyConsentOf({ code: "consent_required", consent_url: "javascript:alert(1)" })?.consentUrl, null, "http(s) 주소만 전한다");
+  //  다른 거절 · 다른 오류 · 빈 값은 null.
+  const g2 = gateway({ status: 409, body: { error: "제약", pg_code: "23505" } });
+  const d2 = createLivelyDb({ url: "http://gw", token: "t", fetch: g2.fetch });
+  await assert.rejects(d2.db.select().from(contacts), (e) => livelyConsentOf(e) === null && livelyErrorOf(e)?.code === undefined);
+  assert.equal(livelyConsentOf(new Error("다른 오류")), null);
+  assert.equal(livelyConsentOf(undefined), null);
+  assert.equal(livelyConsentOf({ code: "account_unavailable" }), null);
 });

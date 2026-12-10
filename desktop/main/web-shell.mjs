@@ -6,19 +6,23 @@
 //   ① 로그인 토큰 주입: CLI 가 받아 둔 `~/.lively/token` 을 그 출처의 localStorage[lively_ui_token] 에 넣는다(웹은 그 키만 본다).
 //   ② 창 열기 규칙: 웹이 `window.open`·`target=_blank` 로 여는 것 중 **같은 출처**(터미널 새 창 등)는 앱 안의 새 창으로,
 //      바깥(노션·IdP·문서)은 시스템 브라우저로 — 앱 안에 남의 사이트가 뜨지 않게.
-//   ③ 준비 판정: CLI·로그인·키트가 다 갖춰졌을 때만 웹 창을 연다(아니면 설치 마법사).
-//   ④ 401 감지: 게이트웨이가 우리 토큰을 거부하면(회수·만료) 마법사로 돌아가 다시 로그인하게 한다.
+//   ③ 창 판정: 로그인돼 있으면(signedInOf) 워크스페이스 창, 아니면 로그인 창 — 창은 그 둘뿐이다(#5965 2026-12-07 «창은 하나»).
+//      이 컴퓨터 설정(CLI·키트·노드)이 끝났는지(appReady)는 창을 고르지 않는다 — 워크스페이스 화면 안의 설정 칸이 그 일을 한다.
+//   ④ 401 감지: 게이트웨이가 우리 토큰을 거부하면(회수·만료) 로그인 창으로 돌아가 다시 로그인하게 한다.
 //
 // ⚠ 이 파일엔 Electron 이 없다 — main.mjs 가 이 판정을 그대로 배선하고, desktop-core.test.mjs 가 표로 못박는다.
 
 /**
- * 앱이 '다 갖춰졌다' 고 보는 조건 — **한 자리**. 트레이·마법사·창 선택이 전부 이걸 본다.
+ * **이 컴퓨터 설정**이 '다 갖춰졌다' 고 보는 조건 — **한 자리**. 트레이·설정 칸(livelyDesktop.computer 의 setup.done)이 전부 이걸 본다.
  *  종전엔 main.mjs·tray-menu.mjs·renderer/app.js 세 곳이 같은 식을 각자 적고 있었다(한 곳이 빠지면 "구 CLI 인데 완료" 같은
- *  거짓 초록불이 났다 — 실측 있었음). 이제 렌더러도 `state.ready` 를 받는다.
+ *  거짓 초록불이 났다 — 실측 있었음).
+ *  ⚠ 창을 고르는 판정이 아니다(#5965 2026-12-07) — 그건 signedInOf 다. 로그인된 사람은 설정 전에도 워크스페이스 화면을 본다.
  * @param {object} s 상태 스냅샷
  */
 export function appReady(s) {
   const st = s || {};
+  // ⚠ 계정 로그인(쿠키)만으로 '준비됨' 이라 하지 않는다(#5650) — 그러면 이 PC 에 CLI·키트·노드가 하나도 없어도
+  //  설정 칸이 «끝났다» 고 말해 사람은 설치된 줄 안다(0.1.414~0.1.423 클라우드 신규 설치 전부).
   return !!(st.cliFound && !st.cliOutdated && !st.cliBroken && st.loggedIn && st.kitInstalled && !st.tokenRejected);
 }
 
@@ -61,6 +65,16 @@ export function webOrigin(gatewayUrl) {
 }
 
 /**
+ * 못 실은 주소를 사람에게 보일 꼴 — 출처 + 경로만(#5965). 물음표 뒤 · # 뒤는 싣지 않는다.
+ *  ⚠ 워크스페이스 창이 싣는 주소엔 일회용 세션 교환 코드(`/api/ui/session/exchange?code=…`)가 있다 — 그 로드가 실패하면
+ *   이 글이 오류 대화상자와 기록(logLine → 워크스페이스 화면의 진행 줄)으로 간다. 코드는 거기 어디에도 실리면 안 된다.
+ *  http(s) 가 아니거나 읽을 수 없는 주소는 빈 글(무엇을 실으려 했는지 보다 사유가 중요하다).
+ */
+export function shownUrl(u) {
+  try { const x = new URL(String(u || "")); return x.protocol === "https:" || x.protocol === "http:" ? x.origin + x.pathname : ""; } catch { return ""; }
+}
+
+/**
  * 앱 창이 다다른 곳이 **이 PC 가 매인 워크스페이스와 다른 워크스페이스**인가(순수, #2215).
  *
  * 왜: 계정 하나가 여러 워크스페이스에 속하는데(1:N) 이 PC 의 로컬 상태는 한 벌이다
@@ -98,14 +112,43 @@ export function openTargetFor(url, gatewayUrl) {
 }
 
 /**
- * 시작할 때 어느 창을 보여줄지.
- *  - 갖춰지지 않았으면 마법사(할 일이 있다) — 로그인 자동시작으로 숨겨 떴어도 마찬가지(안 뜨면 "앱이 안 켜진다" 로 보인다).
- *  - 갖춰졌고 사람이 직접 켰으면 앱(웹 UI). 로그인 때 자동으로 숨겨 떴으면 아무 창도 안 띄운다(트레이만 — 매 부팅마다 창이 뜨면 방해다).
- * @returns {"setup"|"app"|"none"}
+ * 로그인돼 있나 — **한 자리**(#5965 2026-12-07 결정 «창은 하나»). 창 선택·트레이·앱 주소가 전부 이걸 본다.
+ *
+ *  · 계정 세션(계정 서버의 `lvly_sid` 쿠키)이 있거나
+ *  · 쓸 수 있는 게이트웨이 로그인(이 컴퓨터의 토큰 + 주소, 게이트웨이가 거부하지 않은 것)이 있으면 로그인된 것이다.
+ *
+ * ★ `appReady`(이 컴퓨터 설정까지 끝났나)와 **다른 축**이다. 로그인된 사람은 설정을 안 했어도 워크스페이스 화면을 본다 —
+ *  이 컴퓨터 설정은 그 화면 안의 설정 칸이다(livelyDesktop.computer). 그래서 여기에 CLI · 키트를 넣지 않는다.
+ *  ⚠ 토큰이 거부됐어도 계정 세션이 살아 있으면 로그인된 것이다(둘은 다른 로그인이다 — 계정 세션으로 워크스페이스가 열린다).
+ * @param {object} s 상태 스냅샷
  */
-export function startupWindow({ ready, startedHidden }) {
-  if (!ready) return "setup";
+export function signedInOf(s) {
+  const st = s || {};
+  return !!(st.accountLoggedIn || (st.loggedIn && st.gatewayUrl && !st.tokenRejected));
+}
+
+/**
+ * 시작할 때 어느 창을 보여줄지 — **로그인 여부만** 본다(이 컴퓨터 설정이 끝났는지 · 건너뛰었는지는 보지 않는다).
+ *  - 로그인 안 됐으면 로그인 창 — 로그인 자동시작으로 숨겨 떴어도 마찬가지(안 뜨면 "앱이 안 켜진다" 로 보인다).
+ *  - 로그인됐고 사람이 직접 켰으면 워크스페이스 창. 로그인 때 자동으로 숨겨 떴으면 아무 창도 안 띄운다(트레이만 — 매 부팅마다 창이 뜨면 방해다).
+ * @returns {"signin"|"app"|"none"}
+ */
+export function startupWindow({ signedIn, startedHidden }) {
+  if (!signedIn) return "signin";
   return startedHidden ? "none" : "app";
+}
+
+/**
+ * 로그인 상태가 **바뀌었을 때** 창을 어떻게 맞출지(순수). 바뀐 게 없으면 아무 창도 건드리지 않는다(사람이 닫아 둔 창을 되살리지 않는다).
+ *  - 로그인이 풀렸고(로그아웃 · 토큰 거부 · 세션 만료) 워크스페이스 창을 보고 있었으면 → 그 창을 내리고 로그인 창("to-signin")
+ *  - 로그인 창을 보는 사이 밖에서 로그인됐으면(터미널의 `lively login` 등) → 워크스페이스 창("to-app").
+ *    앱의 로그인 흐름이 도는 중(flowBusy)에는 그 흐름이 직접 창을 연다 — 여기서 또 열면 계정 홈과 워크스페이스가 겹쳐 실린다.
+ * @returns {"to-signin"|"to-app"|"none"}
+ */
+export function windowSyncPlan({ was, now, appVisible, signinVisible, flowBusy }) {
+  if (was && !now) return appVisible ? "to-signin" : "none";
+  if (!was && now) return signinVisible && !flowBusy ? "to-app" : "none";
+  return "none";
 }
 
 /**
@@ -153,7 +196,8 @@ export function webBootPayload({ gatewayUrl, token, appVersion, platform }) {
   };
 }
 
-/** 웹 창 기본 크기 — 마법사(720×560)와 다르다. 웹 UI 는 3열 셸이라 좁으면 접힌다. */
+/** 웹 창 기본 크기 — 로그인 창(작다)과 다르다. 웹 UI 는 3열 셸이라 좁으면 접힌다. */
+export const SIGNIN_WINDOW = { width: 460, height: 600 };   // 로그인 창 — 단추 둘과 주소 한 칸뿐이라 작고, 크기를 바꾸지 않는다
 export const APP_WINDOW_DEFAULT = { width: 1280, height: 840 };
 export const APP_WINDOW_MIN = { width: 900, height: 600 };
 
@@ -167,7 +211,7 @@ export const APP_WINDOW_MIN = { width: 900, height: 600 };
 //  (구 게이트웨이에 새 앱, 또는 그 반대) 창이 항상 끌리고 색이 항상 맞아야 하기 때문이다.
 export const TITLEBAR_HEIGHT = 36;
 
-/** 창 생성 옵션 조각 — 마법사·웹 창·자식 창이 전부 같은 규약을 받는다. theme 는 초기 색(페이지 보고가 오기 전)뿐이다. */
+/** 창 생성 옵션 조각 — 로그인 창·웹 창·자식 창이 전부 같은 규약을 받는다. theme 는 초기 색(페이지 보고가 오기 전)뿐이다. */
 export function frameOptions(platform, theme) {
   if (platform === "win32") {
     const dark = theme === "dark";

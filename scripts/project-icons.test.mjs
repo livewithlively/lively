@@ -105,7 +105,8 @@ const BINS = read("web/v2/bins.ts"), OMNI = read("web/v2/omni.ts"), TABS = read(
 // ── Q1 홈 카드 머리 ──
 {
   const head = cut(SIDE, "function projGrpHead(", "\n}\n");
-  ok(/glyph\(g\.id \? 'proj' : g\.liv \? 'liv' : 'projNone', 'v2-pg-ic'\)/.test(head) && !/folder-open|glyph\('folder'/.test(head), "Q1 홈 프로젝트 카드 머리 = 과녁(펼침 · 닫힘 같은 그림), 「기타 (미분류)」 카드 = 점선 원, 「리브가 한 일」 카드 = 리브(#4551)");
+  //  #5522(상민 2026-11-16 «사이드바 프로젝트 그룹 왼쪽에 프로젝트 아이콘 빼. 너무 공간차지해») — 카드 머리는 꺾쇠와 이름만으로 선다.
+  ok(!/v2-pg-ic/.test(head) && !/glyph\(|icon\('/.test(head) && /class: 'v2-car'/.test(head), "Q1 홈 카드 머리에 그림이 없다(꺾쇠 + 이름) — 과녁 · 점선 원 · 리브 · 앱빌더 그림 모두 걷었다(#5522)");
 }
 
 // ── Q2 칩: 값으로 부르는 부품 ──
@@ -163,9 +164,12 @@ let pjv = null, dash = null;
   { const i = KIT.indexOf("const PN_NAME"), j = KIT.indexOf("\n", KIT.indexOf("export const pnIconName", i));
     try { if (i >= 0 && j > i) pnIconName = new Function(transpile(KIT.slice(i, j + 1).replace("export const pnIconName", "const pnIconName")) + "\nreturn pnIconName;")(); } catch { /* 빨간불 */ } }
   ok(typeof pnIconName === "function" && pnIconName("proj") === "proj" && pnIconName("projMini") === "projMini" && has("proj") && has("projMini"), "Q4 우측 사이드바 이름 proj · projMini 가 표의 그 그림으로 닿는다");
-  const lead = PANES.split("\n").filter((l) => l.includes("'pn-tab-lead'") || l.includes("lead.replaceChildren("));
-  ok(lead.length === 2 && lead.every((l) => /pnIcon\(glyphAt\(ic, 14\), 'pn-i sm'\)/.test(l)), "Q4 탭 머리(그릴 때 · 다시 그릴 때) = glyphAt(ic, 14)", lead.map((l) => l.trim().slice(0, 60)).join(" | "));
-  ok(/pnIcon\(glyphAt\(tabIcon\(t\), 13\), 'pn-i sm'\)/.test(PANES), "Q4 탭 목록 줄(13px) = glyphAt(tabIcon(t), 13)");
+  //  #5982 — 탭 아이콘 자리는 leadArt(key, 크기) 가 그린다(웹 칸은 그 사이트의 파비콘, 못 받으면 종류 아이콘). 크기 규칙은 그 안의 glyphAt(ic, px) 하나.
+  const art = cut(PANES, "  function leadArt(key: TabKey, px: number, lead?: HTMLElement): Node {", "\n  }\n");
+  const artOk = /const ic = tabIcon\(key\);/.test(art) && (art.match(/pnIcon\(glyphAt\(ic, px\), 'pn-i sm'\)/g) || []).length === 2;
+  const lead = PANES.split("\n").filter((l) => l.includes("lead.append(") || l.includes("lead.replaceChildren("));
+  ok(artOk && lead.length === 2 && lead.every((l) => /leadArt\(key, 14, lead\)/.test(l)), "Q4 탭 머리(그릴 때 · 다시 그릴 때) = glyphAt(ic, 14)", lead.map((l) => l.trim().slice(0, 60)).join(" | "));
+  ok(artOk && /leadArt\(t, 13\)/.test(PANES), "Q4 탭 목록 줄(13px) = glyphAt(tabIcon(t), 13)");
   //  #4443(원준 10-05 «① 앱 서랍 + ② 의 키보드»): [＋] 는 13px 줄이 아니라 독 ⊞ 와 같은 타일 격자 — 독과 같은 큰 과녁.
   ok(/more: has\(d\.type\), ic: \(\) => dockTile\(d\.icon, d\.type\)/.test(PANES), "Q4 ＋ 앱 서랍 = 독과 같은 타일 — 부품 표의 이름(proj)을 64 칸 타일로(큰 과녁)");
   const adds = cut(PANES, "const adds: CtxRow[] = PART_DEFS", "}));");
@@ -217,7 +221,9 @@ let pjv = null, dash = null;
 // ── Q9 옮기기 ──
 {
   ok(/label: s\.projectId \? '프로젝트 바꾸기·떼기' : '프로젝트 연결', icon: 'sessMove'/.test(cut(CTX, "function sessionMenu(", "\n}\n")), "Q9 우클릭 「프로젝트 바꾸기·떼기 · 프로젝트 연결」 = sessMove");
-  ok(/icon\('sessMove', 'pn-i sm'\), el\('span', \{ class: 'pn-move-t', text: loose \? '프로젝트에 붙이기' : '세션 옮기기' \}\)/.test(PANES), "Q9 우측 사이드바 [세션 옮기기 · 프로젝트에 붙이기] = sessMove");
+  //  #5319 — [세션 옮기기] 는 프로젝트 문패에서 세션 머리줄로 내려왔다(session-chat.ts moveBtn · 이름은 셸 main.ts 가 준다).
+  ok(/class: 'btn-text sc-act sc-act-move'[\s\S]{0,600}?d: ICONS\.sessMove/.test(read("web/session-chat.ts"))
+    && /moveLabel: projectId === 0 \? '프로젝트에 붙이기' : '옮기기'/.test(read("web/v2/main.ts")), "Q9 세션 머리줄 [옮기기 · 프로젝트에 붙이기] = sessMove");
   ok(/label: `\$\{toZone\[z\]\} 보내기`, icon: 'moveto'/.test(PANES) && /label: '위치', icon: 'moveto'/.test(read("web/v2/pane-dock.ts")), "Q9 칸(탭) 옮기기는 moveto 그대로");
   {
     const files = [];
@@ -238,7 +244,7 @@ let pjv = null, dash = null;
   ok(/label: '같은 프로젝트에 새 세션', icon: 'sessNew'/.test(cut(SIDE, "export function sessionCtxRows(", "\n}\n")), "Q10 세션 우클릭 「같은 프로젝트에 새 세션」 = sessNew");
   ok(/\{ label: '새 세션', icon: 'sessNew'/.test(cut(SIDE, "export function projectCtxRows(", "\n}\n")), "Q10 프로젝트 우클릭 「새 세션」 = sessNew");
   ok(/kind === 'new' \? \[ICONS\.sessNew\]/.test(TABS), "Q10 새 세션 탭 = sessNew");
-  ok(/pnIcon\('sessNew', 'pn-i sm'\), el\('span', \{ text: '세션' \}\)/.test(PANES), "Q10 우측 사이드바 문의 [세션] = sessNew");
+  ok(/pnIcon\('sessNew', 'pn-i sm'\), el\('span', \{ text: '새 세션' \}\)/.test(PANES), "Q10 프로젝트 문패의 [새 세션] = sessNew");   // #5319 [세션] → [새 세션]
   dash = await loadWithStubs("web/dash/icons.ts");
   ok(!!dash && typeof dash.dashSessAddIcon === "function" && dOf(dash.dashSessAddIcon()) === ICONS.sessNew, "Q10 대시보드 [새 세션] = sessNew(값으로 불러 본다)");
   const SEL = read("web/projects/selection.ts");

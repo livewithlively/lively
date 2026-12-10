@@ -33,7 +33,7 @@ export function skipKey(app: string, axis: 'use' | 'get'): string { return `${ap
  */
 export const COLLECT_PRESET_APP: Record<string, string> = {
   slack: 'slack', notion: 'notion', github: 'github', gitlab: 'gitlab', linear: 'linear',
-  figma: 'figma', clickup: 'clickup', outlook: 'outlook',
+  figma: 'figma', clickup: 'clickup', outlook: 'outlook', zotero: 'zotero',
   gdrive: 'google', google_drive: 'google', gmail: 'google', gcal: 'google', google_calendar: 'google',
 };
 
@@ -43,9 +43,15 @@ export const COLLECT_PRESET_APP: Record<string, string> = {
  *  말하므로, 목록도 같은 말을 해야 한다. 칸을 지우지 않는 이유는 상세와 같다 — 틀이 흔들리면 앱마다 다른
  *  화면이 된다.
  */
-export const COLLECT_APPS: readonly string[] = ['slack', 'notion', 'google', 'linear', 'gitlab', 'figma', 'clickup', 'github', 'outlook'];
+export const COLLECT_APPS: readonly string[] = ['slack', 'notion', 'google', 'linear', 'gitlab', 'figma', 'clickup', 'github', 'outlook', 'zotero'];
 
-export interface CollectorLike { preset_key?: string | null; enabled?: boolean | null }
+export interface CollectorLike { preset_key?: string | null; enabled?: boolean | null; config?: Record<string, unknown> | null }
+/**
+ * 구성원 토큰 수집기가 **사람마다 하나**인 앱(서버 member-collect perMember · 슬랙 공개채널 · 구글 — #5999: 인증 하나에 수집기 하나).
+ *  이런 앱은 남의 수집기가 켜져 있어도 내 연결로는 안 모인다 — 목록이 «켜짐» 이라 말하면 거짓 초록이다. 그래서 남의 연결로 도는 것은 안 센다.
+ *  워크스페이스의 것(슬랙 봇 · 노션 — token_source 가 구성원이 아닌 것)은 누구에게나 센다. ClickUp 은 워크스페이스에 하나라 여기 없다.
+ */
+export const PER_MEMBER_COLLECT: ReadonlySet<string> = new Set(['zotero', 'slack', 'github', 'gitlab', 'linear', 'figma', 'outlook', 'google']);
 /** 앱 하나에 걸린 수집기 셈 — 켜진 것 · 만들어는 뒀지만 꺼진 것. */
 export interface CollectTally { on: number; off: number }
 
@@ -54,12 +60,16 @@ export interface CollectTally { on: number; off: number }
  *  ⚠ 앱마다 `/api/ui/org/<app>/collect` 를 부르면 목록 한 장에 여덟 번 왕복이다 — 목록은 한 번만 묻는다.
  *   (그 창구들은 상세가 쓴다: 상세는 한 앱만 그리고 토글·범위까지 다뤄야 해서 그 앱의 전체 상태가 필요하다.)
  */
-export function collectTally(rows: readonly CollectorLike[] | null | undefined): Map<string, CollectTally> {
+export function collectTally(rows: readonly CollectorLike[] | null | undefined, me?: string | null): Map<string, CollectTally> {
   const out = new Map<string, CollectTally>();
   for (const r of rows ?? []) {
     const raw = String(r?.preset_key ?? '').trim();
     if (!raw) continue;
     const app = COLLECT_PRESET_APP[raw] ?? raw;
+    //  사람마다 하나인 앱은 남의 연결로 도는 것(token_source=member:<남>)을 빼고 센다. 나를 모르면 구성원 연결은 전부 뺀다
+    //   (켜졌다고 말하지 않는 쪽). Zotero 는 구성원 연결뿐이라 종전과 같다 — 내 것만 센다.
+    const ts = String(r?.config?.token_source ?? '');
+    if (PER_MEMBER_COLLECT.has(app) && (app === 'zotero' ? ts !== `member:${me ?? ''}` : (ts.startsWith('member:') && ts !== `member:${me ?? ''}`))) continue;
     const cur = out.get(app) ?? { on: 0, off: 0 };
     if (r?.enabled) cur.on += 1; else cur.off += 1;
     out.set(app, cur);

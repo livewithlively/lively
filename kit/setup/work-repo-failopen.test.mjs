@@ -266,6 +266,27 @@ await run("E14 통지 — 하위 폴더에서도 상위 마커를 찾는다", ()
   check("E14 상위 탐색", /ghost/.test(repoStatusNotice(sub) || ""), String(repoStatusNotice(sub)));
 });
 
+// ── E15 — 하네스에 «어느 프로젝트에서 열었나» 를 싣는다(LIVELY_RUN_PROJECT) ──
+//  세션의 프로젝트 소속은 DB 가 정본이라(cwd 표식은 안 본다), 이 값이 없으면 첫 지시 훅(project-auto-bind)이 `lively run <id>` 로
+//  연 세션을 소속 없는 세션으로 보고 임시 프로젝트를 새로 만든다(신고 2026-11-30). 훅 쪽 절반은 hooks/project-auto-bind.test.mjs.
+await run("E15 하네스 env 에 프로젝트 번호", async () => {
+  const home = newHome();
+  const binDir = tmp("wf-bin-");
+  const seen = join(tmp("wf-seen-"), "env.json");
+  writeStubBin(binDir, "claude", [
+    'import { writeFileSync } from "node:fs";',
+    `writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ project: process.env.LIVELY_RUN_PROJECT ?? null, cwd: process.cwd() }));`,
+  ].join("\n"));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, LIVELY_GATEWAY_URL: GW, LIVELY_TOKEN: "test-token", LIVELY_RUN_PROJECT: "", PATH: pathWith(binDir) };
+  const code = await new Promise((resolve) => {
+    const c = spawn(process.execPath, [WORK, PID], { env, stdio: "ignore" });
+    c.on("close", resolve);
+  });
+  check("E15 하네스가 실행됐다", code === 0 && existsSync(seen), `code=${code}`);
+  const got = existsSync(seen) ? JSON.parse(readFileSync(seen, "utf8")) : {};
+  check("E15 LIVELY_RUN_PROJECT = 연 프로젝트 번호", got.project === PID, JSON.stringify(got));
+});
+
 // ── 정리 ──
 server.close();
 for (const d of trash) { try { rmSync(d, { recursive: true, force: true }); } catch { /* */ } }

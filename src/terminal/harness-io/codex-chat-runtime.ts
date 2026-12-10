@@ -24,6 +24,7 @@ import { memberShOut, memberSpawnArgv, memberWriteFile } from "../terminal-membe
 import { MEMBER_HOME_BASE } from "../terminal-transcript.js";
 import { SUPERVISOR_JS, sessionSockName, supervisorStartSh } from "./codex-as-supervisor.js";
 import { sessionExecConfigured, sessionSpawnArgv } from "../session-exec.js";   // 프로세스는 세션 경계
+import { harnessStateEnv } from "../catalog.js";   // #5648 — 컨테이너 안 SQLite 자리(단일 출처)
 import type { ChatLine } from "./chat-line.js";
 import { logger } from "../../log.js";
 import { codexAppServerEvent } from "./codex-stream.js";              // #2439 — 하네스 무관 어휘로도 흘린다
@@ -104,7 +105,54 @@ export function onChatEvent(sessionId: string, fn: Listener): () => void {
 }
 
 function emit(sessionId: string, e: ChatEvent): void {
+  if (e.kind === "usage") keepUsage(sessionId, e);
   for (const fn of listeners.get(sessionId) ?? []) { try { fn(e); } catch { /* 한 구독자의 실패가 나머지를 막지 않는다 */ } }
+}
+
+//  ── 마지막 사용량 — 다시 붙는 화면에 준다 (#5398) ─────────────────────────────────────────────────
+//  화면은 숨으면 이 통로를 끊는다(web/session-codex-live.ts ★ — 평문 http 의 6연결 한도). 그 사이 온 사용량은 못 받았으니
+//   붙는 순간 마지막 값을 다시 준다(routes.ts codex-chat/events). 토큰 수와 한도 % 는 따로 오므로 **겹친다**(화면도 따로 쥔다).
+const usageKept = new Map<string, { totalTokens?: number; usedPercent?: number }>();
+const USAGE_KEPT_MAX = 500;
+function keepUsage(sessionId: string, e: { totalTokens?: number; usedPercent?: number }): void {
+  const next = { ...(usageKept.get(sessionId) ?? {}) };
+  if (Number.isFinite(e.totalTokens)) next.totalTokens = Number(e.totalTokens);
+  if (Number.isFinite(e.usedPercent)) next.usedPercent = Number(e.usedPercent);
+  usageKept.delete(sessionId);
+  usageKept.set(sessionId, next);
+  //  끝날 때 비우지만(dropSession · releaseCodexChat) 그 길을 안 탄 세션이 쌓이지 않게 가장 오래 안 바뀐 것부터 놓는다.
+  while (usageKept.size > USAGE_KEPT_MAX) {
+    const first = usageKept.keys().next();
+    if (first.done) break;
+    usageKept.delete(first.value);
+  }
+}
+/** 이 세션의 마지막 사용량(토큰 수 · 한도 %). 받은 적이 없으면 null. */
+export function codexChatUsage(sessionId: string): { totalTokens?: number; usedPercent?: number } | null {
+  const u = usageKept.get(sessionId);
+  return u && (u.totalTokens !== undefined || u.usedPercent !== undefined) ? { ...u } : null;
+}
+
+/**
+ * 화면이 이 세션의 codex 통로에 **붙는 순간** 줄 머리 (#5398) — 라우트(routes.ts codex-chat/events)가 그대로 보낸다.
+ *  hello(지금 턴이 도나 · 지금 걸린 승인 id 전부) → 걸린 승인 하나하나 → 마지막 사용량.
+ *  running 은 **지금 턴이 도나**다 — 런타임이 있나(alive)가 아니다. 섞으면 조용한 세션이 영영 '작업 중'이 된다.
+ *  approvals 는 끊긴 동안(숨은 화면 · 재접속) 닫힌 승인의 카드를 화면이 접는 근거다(approval-done 을 못 받았다).
+ */
+export function codexConnectHead(sessionId: string): Array<{ kind: string; [k: string]: unknown }> {
+  const approvals = pendingApprovals(sessionId);
+  const out: Array<{ kind: string; [k: string]: unknown }> = [
+    { kind: "hello", running: !!codexChatStatus(sessionId)?.running, approvals: approvals.map((a) => a.id) },
+  ];
+  for (const a of approvals) out.push({ kind: "approval", ...a });
+  const usage = codexChatUsage(sessionId);
+  if (usage) out.push({ kind: "usage", ...usage });
+  return out;
+}
+
+/** (테스트 seam) 런타임 없이 이 세션의 실시간 사건을 흘린다 — 운영 경로는 app-server 알림이 emit 을 부른다. */
+export function _emitCodexChatEventForTest(sessionId: string, e: ChatEvent): void {
+  emit(sessionId, e);
 }
 
 /** 아직 답을 기다리는 승인들(화면이 새로 붙었을 때 되살린다 — 새로고침에 승인이 사라지면 턴이 영영 선다). */
@@ -238,7 +286,7 @@ async function connect(o: CodexChatOpts): Promise<AppServerTransport> {
   //  다리는 게이트웨이가 죽으면 같이 죽지만 **서버는 남는다** — 그게 이 구조의 요점이다.
   if (sessionExecConfigured()) {
     const log = `$HOME/.codex/lively-app-server-${o.sessionId}.log`;
-    const out = await sessionSh(o.sessionId, detachedStartSh(port, log, sessionEnv(o.sessionId))).catch((e: unknown) => {
+    const out = await sessionSh(o.sessionId, detachedStartSh(port, log, managedAppServerEnv(o.sessionId))).catch((e: unknown) => {
       throw new CodexChatUnavailable(`세션 컨테이너에서 codex app-server 를 띄우지 못했습니다 — ${msg(e)}`, e);
     });
     if (!/started|already/.test(String(out ?? ""))) throw new CodexChatUnavailable(`codex app-server 기동 신호가 없습니다 — ${String(out ?? "").slice(0, 120)}`);
@@ -484,6 +532,7 @@ export async function interruptCodexChat(sessionId: string): Promise<boolean> {
  */
 export function releaseCodexChat(sessionId: string): { threadId: string } | null {
   closePendings(sessionId);           // 터미널로 넘기는 마당에 대화창에 승인이 서 있으면 안 된다
+  usageKept.delete(sessionId);        // #5398 — 놓은 런타임의 사용량을 다음에 붙는 화면에 되살리지 않는다
   const e = sessions.get(sessionId);
   if (!e) return null;
   sessions.delete(sessionId);
@@ -535,6 +584,7 @@ export function codexChatPhase(sessionId: string): "busy" | "waiting" | "idle" |
 /** 세션이 끝났다 — 런타임도 같이 내린다(고아 프로세스 방지). */
 export function dropSession(sessionId: string): void {
   closePendings(sessionId);                                   // 런타임이 없어지면 그 승인들도 갈 곳이 없다
+  usageKept.delete(sessionId);                                // #5398 — 끝난 세션의 사용량을 다음에 붙는 화면에 되살리지 않는다
   const e = sessions.get(sessionId);
   if (!e) return;
   sessions.delete(sessionId);
@@ -571,6 +621,16 @@ export function dropAllCodexChats(): void {
  */
 export function sessionEnv(sessionId: string): Record<string, string> {
   return { LIVELY_SESSION_ID: sessionId, LIVELY_HARNESS: "codex" };
+}
+
+/**
+ * 매니지드(세션 컨테이너) app-server 에 실을 env — 세션 신원 + **컨테이너 안 SQLite 자리**(#5648).
+ *  멤버 홈(~/.codex)은 세션 컨테이너들이 9p 로 같이 붙는 공유 저장소라, 거기 둔 codex 의 WAL SQLite 는 다른 컨테이너의
+ *  codex 와 동시에 쓰이면 깨진다(근거·실측은 catalog.ts harnessStateEnv). pane 은 tmux `-e` 로 받지만 이 서버는
+ *  sessionSh 로 따로 뜨는 exec 이라 여기서 따로 싣는다. 격리·로컬 분기(sessionEnv 그대로)는 로컬 파일시스템이라 무변경.
+ */
+export function managedAppServerEnv(sessionId: string): Record<string, string> {
+  return { ...sessionEnv(sessionId), ...harnessStateEnv("codex", { inSessionContainer: true }) };
 }
 
 /** (순수) 스레드 id → 대화 파일을 찾는 셸 한 줄. 파일명에 **시각**이 들어가 규약으로 못 만들고, 날짜 폴더도 갈린다. */

@@ -38,8 +38,10 @@
 //       대화창에 대기 말풍선으로 **한 번** 보인다(매니지드 실측: 되살린 뒤 6초 동안 그 말이 없었다)
 //   W20b 같은데 기록의 마지막 사람 말이 이미 그 말이다 → 두 번 그리지 않는다(대기 말풍선 없음)
 //   W21 멈춘 세션 대화창에서 말을 보내 되살리는 중(복원 요청이 느리다) 목록 갱신이 «살아 있다» 를 먼저 실어 온다
-//       → 옛 화면은 터미널로 넘기지 않는다(곧 다시 마운트돼 숨겨 붙인다) · 복원이 끝나면 같은 id 로 옮겨 간다
-//       (매니지드 실측: 옛 화면이 빈 터미널로 넘어갔다가 다시 마운트되며 대화창으로 돌아가는 깜빡임)
+//       → 옛 화면은 터미널로 넘기지 않는다(매니지드 실측: 옛 화면이 빈 터미널로 넘어갔다가 다시 마운트되며 대화창으로 돌아가는 깜빡임)
+//       · #4996 같은 id 로 되살아나면 옮겨 가지 않는다(화면을 다시 만들지 않는다 · 알림 없음) — 그 화면이 숨겨 붙였다가 말이 들어간 뒤 넘긴다
+//       · 되살린 직후 «중단됨» 을 실은 늦은 목록 갱신이 붙인 터미널을 걷지 않는다
+//   W21 은 «방금 되살렸다»(revivedHere) 도 잰다 — 셸의 열람 도장이 늦은 목록을 기다리지 않게
 //   W22 되살린 화면(매니지드 행 · 기록 있음) · 하네스가 먼저 그리고 말은 2.6초에 들어간다 → 그린 뒤에도 대화창(대기 말풍선 그대로)
 //       · 말이 기록에 나타난 뒤 터미널(읽는 주기 0.7초 안) · 대기 줄은 걷힌다
 //   W23 그렸는데 말이 끝내 안 들어간다(로그인·경고 창) → 그린 뒤 4초에도 대화창 · 그린 때부터 8초 뒤 터미널(그 창을 보게)
@@ -56,16 +58,26 @@
 //   W29b 매니지드 행(노드 칸 = 세션 호스트)인데 대화 id 를 모르고 기록 파일도 아직 없다 → 세션 호스트는 «그 컴퓨터» 가 아니라(#4904)
 //       박스 기록을 지켜본다 → W27 처럼 그 말이 기록에 나타날 때까지 대화창 · 나타난 뒤 터미널
 //       (#4904 전엔 세션 호스트 좌표를 멤버 PC 로 읽어 src 가 없었고, 그래서 이 장면이 W29 였다)
+//   W35 #4996 다른 사람이 터미널로 보고 있다(얼굴 줄 term) → 대화창으로 연다(액자 없음 · 안내) · 말을 보내면 숨겨 붙였다가 들어간 뒤 터미널
+//   W36 다른 사람이 대화창으로 보고 있다 → 종전대로 터미널 · W37 얼굴 줄을 아직 모른다 → 액자 없이 기다렸다가 답으로 판정
+//   W38 답이 끝내 안 온다 → 1.2초 뒤 터미널 · W39 도장 안 찍는 화면(awaitViewers 없음) → 종전 그대로
+//   W40 다시 켠 탭(셸 reshown) — 떠나 있는 동안 다른 사람이 터미널을 쥐었으면 처음 열 때처럼 비켜 선다(판정까지 «대화» 로 알림 · 비키면 액자를 걷음)
+//   W40e 그렇게 비켜 선 탭에서 말을 보내면 처음 열 때(W35)처럼 그 말이 들어간 뒤 터미널로
 //   W30 되살린 화면 · 그린 뒤 서버가 «다 쳤다»(outbox.typed — 세션 상태 통로) → 기록 에코를 기다리지 않고 그 자리에서 터미널
 //       (에코는 Claude Code 가 제출 훅을 다 돈 뒤 적어 몇 초 늦다 — 매니지드 실측. 이 장면엔 에코가 아예 없다)
 //   W31 «다 쳤다» 가 다른 말(다른 탭에서 보낸 것)의 것 → 넘기지 않는다
 //   W32 «다 쳤다» 가 그리기 전에 왔다 → 그린 때 넘긴다
-//   W33 리브 세션(#4940 — 셸이 물음 자리(livAsks)만 주고 대화 고정은 안 준다) · 첫 지시가 하네스 첫 실행 화면(글자 스타일 고르기)에
-//       막혀 끝내 안 들어간다 → 그리기 전엔 tui 대화창(물음 카드는 입력칸 위) · 그린 때부터 8초 뒤 터미널 · 터미널을 보는 동안
-//       물음 카드는 머리줄 아래(숨은 대화창 안에 갇히지 않는다). 실측 2026-10-23 셀프호스트: 대화 고정이라 «전달하는 중…» 에 갇혔다.
-//   W33b 그 뒤 사람이 [⋯ ▸ 보기 ▸ 대화로] → 물음 카드가 입력칸 위(대화창 안)로 돌아온다
-//   W34 리브 세션 · 물음 카드의 입력칸에 치는 중(비밀 값일 수 있다)에 저절로 터미널로 넘어간다 → 넘어가되 초점·값은 그 칸에 남는다
-//       (격리 리뷰 실측: 카드를 옮기며 초점이 떨어지고 터미널이 가져가 이어 치는 값이 하네스 입력칸으로 갔다)
+//   W33 리브 세션(#4940 — 보기는 일반 세션과 같다 · 대화 고정을 안 준다) · 첫 지시가 하네스 첫 실행 화면(글자 스타일 고르기)에
+//       막혀 끝내 안 들어간다 → 그리기 전엔 tui 대화창 · 그린 때부터 8초 뒤 터미널. 실측 2026-10-23 셀프호스트: 대화 고정이라 «전달하는 중…» 에 갇혔다.
+//       (#5713 — AI 가 건 요청 카드는 이 화면이 아니라 곁칸 «요청» 칸에 뜬다. 이 화면에 물음 자리가 없다.)
+//   W33b 그 뒤 사람이 [⋯ ▸ 보기 ▸ 대화로] → 대화창으로 돌아온다
+//   W34 이 화면 **밖**의 입력칸(곁칸 «요청» 칸의 비밀 값 칸 — #5713)에 치는 중에 저절로 터미널로 넘어간다 → 넘어가되 초점·값은 그 칸에 남는다
+//       (#4940 격리 리뷰 실측: 터미널이 초점을 가져가 이어 치는 값이 하네스 입력칸으로 갔다)
+//   W41 #5809 넘길 때 입력칸에 쓰는 중이라 대화창에 붙들어 둔 판(W5) → 그 글을 보내면, 그 말이 들어간 뒤 터미널로(붙든 채 영영 남지 않는다)
+//       (상민님 2026-11-26: «프롬프트 보내고 하네스 띄우기 전에 하나 더 보내면 하네스가 떴는데도 터미널로 안 넘어간다»)
+//   W42 #5809 멈춘 세션에 말을 보내 되살리는 중에 한 번 더 보냈다 → 그 말은 입력칸으로 돌아온다(종전 그대로) → 하네스가 떠도 쓰는 중이라 대화창
+//       → 돌아온 글을 보내면 그 말이 들어간 뒤 터미널로
+//   W43 #5809 붙들어 둔 판에서 사람이 [⋯ ▸ 보기] 로 터미널에 갔다가 대화로 돌아왔다 → 그 뒤에 보내도 대화창에 머문다(고른 화면이 이긴다)
 //   G  겹친 읽기 가드(배선 — 소스 글로 본다): 오프셋·지켜보는 곳 둘 다 보고 버린 뒤 곧 다시 읽는다 · 압축 뒤 두 번째 읽기도 · 다시 여는 중엔
 //       읽지 않는다. 런타임으로 재기 어려운 갈래(지켜보는 곳 갈아타기 · 통보 중 30초 주기)는 격리 검토가 따로 재 두었다.
 //  순수 판정(«그렸나» · 기다릴 시간 · «숨었나» 의 액자 밖)은 노드 시험 term-first-paint.test.mjs 가 맡는다.
@@ -89,7 +101,7 @@ const CSS = ["01-base.css", "03-components.css", "36-chat.css", "38-chat-tui.css
 const XTERM = ["xterm.min.js", "xterm.min.css"].map((f) => path.join(ROOT, "public/vendor/xterm", f));
 for (const f of XTERM) if (!existsSync(f)) { console.error(`FAIL  vendored xterm 없음: ${f}`); process.exit(1); }
 const sc = buildSync({
-  stdin: { contents: "export { mountSessionChat } from './web/session-chat.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { mountSessionChat } from './web/session-chat.ts'; export { setViewers, forgetHeard } from './web/v2/presence.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "SC", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 const tm = buildSync({
@@ -168,7 +180,11 @@ async function PAGE_MAIN() {
   //  세션 상태 통로(/events) — 이 장면들만 진짜 스트림으로 연다(나머지는 종전처럼 404). pushEv 로 서버 알림을 흘린다.
   const EV = {}, EV_ON = new Set(["box-w30", "box-w31", "box-w32"]);
   const pushEv = (sid, o) => { const c = EV[sid]; if (c) c.enqueue(new TextEncoder().encode("data: " + JSON.stringify(o) + "\n\n")); };
-  const FETCHES = [];                                                  // 기록 읽기마다 { sid, start, end } — W23 주기 · W26 겹침
+  const FETCHES = [];
+  const OUTBOX = {};                                                   // 세션별 큐 묻기 횟수
+  const PROMPTED = {};                                                 // 세션별 «말을 큐에 넣었다»
+  let VIEW_EVS = 0;                                                    // #4996 보는 것이 바뀌었다는 알림(셸이 곧바로 도장을 찍는다)
+  window.addEventListener("lively:session-view", () => { VIEW_EVS++; });                                                  // 기록 읽기마다 { sid, start, end } — W23 주기 · W26 겹침
   window.fetch = async (url) => {
     const u = new URL(String(url), location.href);
     if (/\/transcript$/.test(u.pathname)) {
@@ -194,15 +210,23 @@ async function PAGE_MAIN() {
     if (/\/log$/.test(u.pathname)) {                                  // W24 — 중앙 기록(턴이 끝나야 자란다 — 그사이엔 빈 채)
       return new Response("", { status: 200, headers: { "content-type": "text/plain", "X-Log-Bytes": "0", "X-Log-From": "0", "X-Log-To": "0" } });
     }
-    if (/\/outbox$/.test(u.pathname)) return J({ items: [] });
+    if (/\/outbox$/.test(u.pathname)) {                               // W21 — 그 자리에서 되살린 화면도 큐를 묻나(#4996 리뷰)
+      const sid = decodeURIComponent((/\/sessions\/([^/]+)\/outbox$/.exec(u.pathname) || [])[1] || "");
+      OUTBOX[sid] = (OUTBOX[sid] || 0) + 1;
+      //  W21 — 진짜 서버처럼 들어가기 전까지는 그 말의 큐 행(대기)이 있다. 들어가면(에코) 행이 빠진다.
+      const e = ECHO[sid];
+      if (sid === "box-w21" && PROMPTED[sid] && !(e && Date.now() >= e.at)) return J({ items: [{ id: 7, text: "되살리며 보낸 말 W21", status: "queued" }] });
+      return J({ items: [] });
+    }
     if (/\/restore$/.test(u.pathname)) {                              // W21 — 느린 복원(같은 id 로 다시 띄웠다)
       const sid = decodeURIComponent((/\/sessions\/([^/]+)\/restore$/.exec(u.pathname) || [])[1] || "");
       await sleep(900);
       return J({ session: { id: sid } });
     }
-    if (/\/prompt$/.test(u.pathname)) return J({ outbox_id: 7 });
-    if (/\/api\/ui\/me\/liv$/.test(u.pathname)) return J({ mode: "ok", reason: "", findings: [], total: 0,   // W33 — 리브가 던진 물음 하나(객관식)
-      secretAsk: { kind: "choice", allow_other: true, key: "w33", question: "W33 자료를 어디에 쌓아 두셨어요?", options: [{ id: "a", label: "슬랙" }, { id: "b", label: "노션" }] } });
+    if (/\/prompt$/.test(u.pathname)) {                               // 큐에 넣었다 — 그 뒤부터 큐 행이 선다(W21)
+      PROMPTED[decodeURIComponent((/\/sessions\/([^/]+)\/prompt$/.exec(u.pathname) || [])[1] || "")] = true;
+      return J({ outbox_id: 7 });
+    }
     return J({ error: "no" }, 404);
   };
   localStorage.setItem("lively_ui_token", "t");
@@ -483,23 +507,184 @@ async function PAGE_MAIN() {
       R.w20b = { during: v.snap(), n: v.count("되살리며 보낸 말 W20"), qstate: v.qstate() };
       v.done();
     }
-    // W21 — 말로 되살리는 중 목록이 «살아 있다» 를 먼저 실어 온다
+    // W21 — 말로 되살리는 중 목록이 «살아 있다» 를 먼저 실어 온다 · #4996 같은 id 로 되살아나면 그 화면이 그대로 이어 간다
     {
       let routed = null;
       const v = mount("box-w21", "ink=300", { onResumed: (id) => { routed = id; } }, false);
       await sleep(400);
       const inp = v.input();
-      R.w21 = { before: v.snap(), hasInput: !!inp };
+      const wrap0 = v.box.querySelector(".sc-wrap");
+      R.w21 = { before: v.snap(), hasInput: !!inp, revivedBefore: v.h.revivedHere() };
       inp.value = "되살리며 보낸 말 W21"; inp.dispatchEvent(new Event("input"));
       const form = inp.closest("form");
       if (form && form.requestSubmit) form.requestSubmit(); else inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      echoAt("box-w21", 2600, "되살리며 보낸 말 W21");                  // 하네스가 뜬 뒤 그 말이 기록에 들어간다
       await sleep(300);
       v.h.update(row("box-w21", true));                                 // 복원 응답보다 먼저 온 목록 갱신
       await sleep(200);
       R.w21.duringRevive = v.snap();
-      await sleep(1200);
+      const ob0 = OUTBOX["box-w21"] || 0;
+      await sleep(900);                                                 // 복원 응답(0.9초) 뒤 — 같은 화면이 «전달 대기» 로 숨겨 붙인다
+      R.w21.afterRestore = v.snap();
+      R.w21.outboxAsked = (OUTBOX["box-w21"] || 0) - ob0;
+      R.w21.qstate = v.qstate();
+      v.h.update(row("box-w21", false));                                // #4996 — 되살리기 전 사실(«중단됨») 을 실은 늦은 목록 갱신
+      await sleep(200);
+      R.w21.afterStale = v.snap();
+      R.w21.revivedAfter = v.h.revivedHere();                           // #4996 — 셸의 열람 도장이 목록 대신 이 값을 본다
+      await sleep(2600);
       R.w21.routed = routed;
+      R.w21.sameWrap = v.box.querySelector(".sc-wrap") === wrap0 && wrap0.isConnected;
       R.w21.after = v.snap();
+      R.w21.n = v.count("되살리며 보낸 말 W21");
+      R.w21.toasts = document.getElementById("toasts").textContent;
+      v.done();
+    }
+    // W35~W39 — #4996 다른 사람이 터미널로 보고 있으면 대화창으로 연다 · 말을 보내면 터미널로
+    {
+      SC.setViewers("box-w35", [{ id: "jang", name: "장원준", term: true }]);   // 막 들은 얼굴 줄 — 장원준이 터미널로 보고 있다
+      const v = mount("box-w35", "ink=300", { awaitViewers: true });
+      await sleep(1500);
+      R.w35 = { before: v.snap(), note: v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어요") };
+      v.h.update(row("box-w35", true));                                  // 목록 갱신(20초 주기)이 비켜 선 화면을 터미널로 되돌리지 않는다
+      await sleep(200);
+      R.w35.beforeUpdate = v.snap();
+      const inp = v.input();
+      inp.value = "비켜 선 화면에서 보낸 말 W35"; inp.dispatchEvent(new Event("input"));
+      const form = inp.closest("form");
+      if (form && form.requestSubmit) form.requestSubmit(); else inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      echoAt("box-w35", 1200, "비켜 선 화면에서 보낸 말 W35");
+      await sleep(400);
+      R.w35.afterSend = v.snap();
+      await sleep(2600);
+      R.w35.after = v.snap(); R.w35.noteAfter = v.box.textContent.includes("터미널로 보고 있어요");
+      v.h.update(row("box-w35", true));                                  // 그 뒤 목록 갱신 — 터미널 그대로
+      await sleep(200);
+      R.w35.afterUpdate = v.snap();
+      v.done();
+    }
+    {
+      SC.setViewers("box-w36", [{ id: "jang", name: "장원준", term: false }]);  // 대화창으로 보고 있다 — 창 크기 다툼이 없다
+      const v = mount("box-w36", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      R.w36 = { at300: v.snap() };
+      v.done();
+    }
+    {
+      const v = mount("box-w37", "ink=300", { awaitViewers: true });     // 얼굴 줄을 아직 못 들었다 — 첫 도장 응답을 기다린다
+      await sleep(300);
+      R.w37 = { waiting: v.snap() };
+      SC.setViewers("box-w37", [{ id: "jang", name: "장원준", term: true }]);
+      await sleep(100);
+      R.w37.after = v.snap();
+      v.done();
+    }
+    {
+      const ev0 = VIEW_EVS;
+      const v = mount("box-w38", "ink=300", { awaitViewers: true });     // 답이 끝내 안 온다 — 기다림(1.2초) 뒤 종전대로 터미널
+      await sleep(600);
+      R.w38 = { waiting: v.snap(), evWaiting: VIEW_EVS - ev0 };
+      await sleep(1000);
+      R.w38.after = v.snap(); R.w38.evAfter = VIEW_EVS - ev0; R.w38.viewMode = v.h.viewMode();
+      v.done();
+    }
+    {
+      SC.setViewers("box-w35b", [{ id: "jang", name: "장원준", term: true }]);   // 비켜 섰다가 쥐고 있던 사람이 나간다
+      const v = mount("box-w35b", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      R.w35b = { yielded: v.snap(), note: v.box.textContent.includes("터미널로 보고 있어요") };
+      SC.setViewers("box-w35b", [{ id: "jang", name: "장원준", term: false }]);
+      await sleep(300);
+      R.w35b.after = v.snap(); R.w35b.noteAfter = v.box.textContent.includes("터미널로 보고 있어요");
+      v.done();
+    }
+    {
+      SC.setViewers("box-w39", [{ id: "jang", name: "장원준", term: true }]);
+      const v = mount("box-w39", "ink=300", {});                        // 도장을 안 찍는 화면(awaitViewers 없음) — 종전 그대로
+      await sleep(200);
+      R.w39 = { at200: v.snap() };
+      v.done();
+    }
+    // W40 — #4996 다시 켠 탭: 터미널로 보던 화면을 뒤에 두었다가 다시 켰는데 그새 다른 사람이 터미널을 쥐었다
+    {
+      SC.setViewers("box-w40", []);                                      // 처음엔 아무도 없다 — 곧바로 터미널
+      const v = mount("box-w40", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      R.w40 = { open: v.snap() };
+      SC.setViewers("box-w40", [{ id: "jang", name: "장원준", term: true }]);   // 보는 중에 남이 터미널로 들어왔다 — 먼저 보던 쪽은 비켜 서지 않는다
+      await sleep(150);
+      R.w40.stay = v.snap();
+      const ev0 = VIEW_EVS;
+      SC.forgetHeard("box-w40");                                         // 셸이 떠날 때 하는 일(leaveViewed) — 떠난 뒤엔 밀어 주는 줄을 못 받는다
+      v.h.reshown();                                                     // 셸이 이 탭을 다시 켰다(떠나 있던 사이 장원준이 쥐었다)
+      R.w40.right = { s: v.snap(), view: v.h.viewMode(), evs: VIEW_EVS - ev0 };
+      SC.setViewers("box-w40", [{ id: "jang", name: "장원준", term: true }]);   // 다시 켜며 찍은 도장의 응답
+      await sleep(150);
+      R.w40.after = v.snap(); R.w40.note = v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어요"); R.w40.viewAfter = v.h.viewMode();
+      v.h.reshown();                                                     // 비켜 선 화면을 다시 켜도 그대로
+      await sleep(100);
+      R.w40.again = v.snap();
+      v.done();
+    }
+    {
+      SC.setViewers("box-w40b", []);
+      const v = mount("box-w40b", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      SC.forgetHeard("box-w40b");
+      v.h.reshown();
+      R.w40b = { right: v.snap(), view: v.h.viewMode() };
+      SC.setViewers("box-w40b", []);                                     // 아무도 안 쥐었다 — 가린 액자를 다시 보인다
+      await sleep(150);
+      R.w40b.after = v.snap(); R.w40b.view2 = v.h.viewMode();
+      v.done();
+    }
+    {
+      SC.setViewers("box-w40c", []);
+      const v = mount("box-w40c", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      SC.forgetHeard("box-w40c");
+      v.h.reshown();                                                     // 도장 응답이 끝내 안 온다 — 1.2초 뒤 종전대로 터미널
+      await sleep(1400);
+      R.w40c = { after: v.snap(), view: v.h.viewMode() };
+      v.done();
+    }
+    {
+      SC.setViewers("box-w40e", []);                                     // W40e — 다시 켜며 비켜 선 탭에서 말을 보낸다
+      const v = mount("box-w40e", "ink=300", { awaitViewers: true });
+      await sleep(1500);                                                 // 액자가 붙고 «그렸다» 까지 지나간 뒤
+      SC.forgetHeard("box-w40e");
+      v.h.reshown();
+      SC.setViewers("box-w40e", [{ id: "jang", name: "장원준", term: true }]);
+      await sleep(150);
+      R.w40e = { yielded: v.snap() };
+      const inp = v.input();
+      inp.value = "다시 켜고 비켜 선 탭에서 보낸 말 W40e"; inp.dispatchEvent(new Event("input"));
+      inp.closest("form").requestSubmit();
+      echoAt("box-w40e", 1200, "다시 켜고 비켜 선 탭에서 보낸 말 W40e");
+      await sleep(3000);
+      R.w40e.after = v.snap(); R.w40e.view = v.h.viewMode();
+      v.done();
+    }
+    {
+      SC.setViewers("box-w40f", []);                                     // W40f — 떠나기 전에 들은 줄엔 장원준이 쥐고 있었다 · 돌아와 찍은 도장은 답이 없다
+      const v = mount("box-w40f", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      SC.setViewers("box-w40f", [{ id: "jang", name: "장원준", term: true }]);
+      await sleep(100);
+      SC.forgetHeard("box-w40f");
+      v.h.reshown();
+      await sleep(1400);
+      R.w40f = { after: v.snap(), view: v.h.viewMode() };
+      v.done();
+    }
+    {
+      SC.setViewers("box-w40d", []);
+      const v = mount("box-w40d", "ink=300", { awaitViewers: true });
+      await sleep(300);
+      SC.setViewers("box-w40d", [{ id: "jang", name: "장원준", term: true }]);   // 떠나지 않은 채(곁칸 등) 밀려 온 줄 — 막 들었다
+      await sleep(100);
+      v.h.reshown();
+      R.w40d = { right: v.snap(), note: v.box.textContent.includes("장원준님이 이 세션을 터미널로 보고 있어요") };
       v.done();
     }
     // W22 — 되살린 화면(매니지드 행) · 먼저 그리고 말은 2.6초에 들어간다
@@ -625,21 +810,14 @@ async function PAGE_MAIN() {
       R.w28 = { after: v.snap(), inkAt: ink ? ink.at - v.t0 : null, termAt: v.termAt() };
       v.done();
     }
-    // W33 — 리브 세션 · 첫 지시가 첫 실행 화면에 막혀 안 들어간다(에코 없음) · 리브 물음 하나
+    // W33 — 리브 세션(보기는 일반 세션) · 첫 지시가 첫 실행 화면에 막혀 안 들어간다(에코 없음)
     {
-      const v = mount("box-w33", "ink=600", { firstPrompt: "liv-connect 스킬로 이 워크스페이스의 외부 앱 연결을 도와줘.", livAsks: true });
-      //  물음 자리가 어디 있나 — 대화창 안(chat) · 세션 겉(머리줄 아래, wrap) · 없음
-      const dockAt = () => {
-        const d = v.box.querySelector(".sc-liv-askdock");
-        if (!d) return { at: "none", card: false };
-        const at = d.closest(".sc-chat") ? "chat" : d.parentElement && d.parentElement.classList.contains("sc-wrap") ? "wrap" : "other";
-        return { at, card: d.childElementCount > 0, text: (d.textContent || "").slice(0, 40) };
-      };
+      const v = mount("box-w33", "ink=600", { firstPrompt: "liv-connect 스킬로 이 워크스페이스의 외부 앱 연결을 도와줘." });
       await sleep(1500);
-      R.w33 = { before: v.snap(), dockBefore: dockAt(), tui: !!v.box.querySelector(".livc-tui") };
+      R.w33 = { before: v.snap(), tui: !!v.box.querySelector(".livc-tui"), dock: !!v.box.querySelector(".sc-liv-askdock, .liv-ask") };
       await sleep(9500);
       const ink = v.fx()["test-ink"];
-      R.w33.after = v.snap(); R.w33.dockAfter = dockAt(); R.w33.inkAt = ink ? ink.at - v.t0 : null; R.w33.termAt = v.termAt();
+      R.w33.after = v.snap(); R.w33.inkAt = ink ? ink.at - v.t0 : null; R.w33.termAt = v.termAt();
       //  W33b — 사람이 대화로 돌아간다
       const more = v.box.querySelector('button[aria-label="더 보기"]');
       if (more) more.click();
@@ -647,27 +825,110 @@ async function PAGE_MAIN() {
       const back = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "대화로");
       if (back) back.click();
       await sleep(200);
-      R.w33.backBtn = !!back; R.w33.back = v.snap(); R.w33.dockBack = dockAt();
+      R.w33.backBtn = !!back; R.w33.back = v.snap();
       v.done();
     }
-    // W34 — 리브 세션 · 물음 카드 입력칸에 치는 중에 저절로 터미널로 넘어간다
+    // W34 — 이 화면 밖의 입력칸(곁칸 «요청» 칸의 비밀 값 칸)에 치는 중에 저절로 터미널로 넘어간다
     {
-      const v = mount("box-w34", "ink=600", { firstPrompt: "liv-connect 스킬로 이 워크스페이스의 외부 앱 연결을 도와줘.", livAsks: true });
+      const v = mount("box-w34", "ink=600", { firstPrompt: "liv-connect 스킬로 이 워크스페이스의 외부 앱 연결을 도와줘." });
       await sleep(1200);
-      const inp = v.box.querySelector(".sc-liv-askdock .liv-ask-input");
-      R.w34 = { hasInput: !!inp, before: v.snap() };
-      if (inp) { inp.focus(); inp.value = "sk-w34-secret"; inp.dispatchEvent(new Event("input", { bubbles: true })); }
-      R.w34.focusedBefore = !!inp && document.activeElement === inp;
+      //  곁칸은 세션 화면(sc-wrap)의 형제다 — 그 안의 요청 카드 입력칸을 흉내 낸다(카드 틀 · 클래스는 실제와 같다).
+      const pane = document.createElement("div"); pane.className = "pn-part pn-sessask";
+      const inp = document.createElement("input"); inp.type = "password"; inp.className = "liv-ask-input";
+      pane.append(inp); document.body.append(pane);
+      R.w34 = { hasInput: true, outside: !v.box.contains(inp), before: v.snap() };
+      inp.focus(); inp.value = "sk-w34-secret"; inp.dispatchEvent(new Event("input", { bubbles: true }));
+      R.w34.focusedBefore = document.activeElement === inp;
       await sleep(9500);
       const a = document.activeElement;
-      const d = v.box.querySelector(".sc-liv-askdock");
       R.w34.after = v.snap();
-      R.w34.inWrap = !!d && !d.closest(".sc-chat") && !!d.parentElement && d.parentElement.classList.contains("sc-wrap");
-      R.w34.keptFocus = !!inp && a === inp;
+      R.w34.keptFocus = a === inp;
       R.w34.active = a ? a.tagName + "." + String(a.className || "") : "";
-      R.w34.value = inp ? inp.value : null;
+      R.w34.value = inp.value;
       R.w34.termFocused = !!v.fx()["test-focused"];
+      pane.remove();
       v.done();
+    }
+    // W41~W43 — #5809 쓰는 중이라 대화창에 붙들어 둔 판에서 그 글을 보낸다
+    {
+      const submit = (inp) => { const f = inp.closest("form"); if (f && f.requestSubmit) f.requestSubmit(); else inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); };
+      //  첫 말이 기록에 들어간 뒤의 기록(그 줄 그대로) + 둘째 말이 ms 뒤에 들어간다 — 기록은 뒤로만 자란다(앞 줄의 글자가 바뀌면 화면이 «파일이 바뀌었다» 로 읽는다).
+      const nextEcho = (sid, ms, text) => { const e = ECHO[sid]; TRANSCRIPTS[sid] = (TRANSCRIPTS[sid] || "") + said("user", e.text, new Date(e.at).toISOString()); echoAt(sid, ms, text); };
+      // W41 — 말을 보내 연 화면 · 넘길 때 쓰는 중 → 붙듦 → 보냄
+      {
+        echoAt("box-w41", 300, "첫 지시 W41");
+        const v = mount("box-w41", "ink=900", { firstPrompt: "첫 지시 W41" });
+        await sleep(300);
+        const inp = v.input();
+        inp.focus(); inp.value = "이어서 보낸 말 W41"; inp.dispatchEvent(new Event("input"));
+        await sleep(1700);                                              // 그렸고 첫 말도 들어갔다 — 쓰는 중이라 대화창(W5)
+        R.w41 = { held: v.snap() };
+        nextEcho("box-w41", 1200, "이어서 보낸 말 W41");
+        const sentAt = Date.now();
+        submit(inp);
+        await sleep(400);
+        R.w41.sent = v.snap();                                          // 보낸 말이 아직 안 들어갔다 — 대화창에서 기다린다(#4794)
+        R.w41.qn = v.count("이어서 보낸 말 W41");
+        await sleep(2600);
+        R.w41.after = v.snap();
+        R.w41.termAfterSend = v.termAt() ? v.t0 + v.termAt() - sentAt : 0;
+        R.w41.echoAfterSend = ECHO["box-w41"].at - sentAt;
+        v.done();
+      }
+      // W42 — 멈춘 세션 · 되살리는 중에 한 번 더 보냄(입력칸으로 돌아옴) → 하네스가 뜸 → 돌아온 글을 보냄
+      {
+        const v = mount("box-w42", "ink=300", {}, false);
+        await sleep(400);
+        const inp = v.input();
+        inp.focus(); inp.value = "되살리며 보낸 말 W42"; inp.dispatchEvent(new Event("input"));
+        submit(inp);
+        echoAt("box-w42", 2200, "되살리며 보낸 말 W42");
+        await sleep(300);                                               // 복원 요청(0.9초)이 도는 중
+        inp.focus(); inp.value = "뜨기 전에 한 번 더 W42"; inp.dispatchEvent(new Event("input"));
+        submit(inp);
+        await sleep(200);
+        R.w42 = { bounced: inp.value, toasts: document.getElementById("toasts").textContent };
+        await sleep(3400);                                              // 복원 → 숨겨 붙임 → 그림 → 첫 말이 들어감: 넘길 때 입력칸에 돌아온 글이 있다
+        R.w42.held = v.snap();
+        R.w42.heldValue = inp.value;
+        nextEcho("box-w42", 1200, "뜨기 전에 한 번 더 W42");
+        const sentAt = Date.now();
+        inp.focus();
+        submit(inp);
+        await sleep(3000);
+        R.w42.after = v.snap();
+        R.w42.termAfterSend = v.termAt() ? v.t0 + v.termAt() - sentAt : 0;
+        R.w42.echoAfterSend = ECHO["box-w42"].at - sentAt;
+        R.w42.n = v.count("뜨기 전에 한 번 더 W42");
+        v.done();
+      }
+      // W43 — 붙들어 둔 판에서 사람이 [보기] 로 터미널에 갔다가 대화로 돌아왔다 → 보내도 대화창
+      {
+        echoAt("box-w43", 300, "첫 지시 W43");
+        const v = mount("box-w43", "ink=900", { firstPrompt: "첫 지시 W43" });
+        await sleep(300);
+        const inp = v.input();
+        inp.focus(); inp.value = "이어서 보낸 말 W43"; inp.dispatchEvent(new Event("input"));
+        await sleep(1700);
+        const pickView = async (label) => {
+          const more = v.box.querySelector('button[aria-label="더 보기"]');
+          if (more) more.click();
+          await sleep(150);
+          const b = [...document.querySelectorAll("button")].find((x) => x.textContent.trim() === label);
+          if (b) b.click();
+          await sleep(200);
+          return !!b;
+        };
+        R.w43 = { held: v.snap() };
+        R.w43.toTerm = await pickView("터미널로"); R.w43.atTerm = v.snap();
+        R.w43.toChat = await pickView("대화로"); R.w43.atChat = v.snap();
+        nextEcho("box-w43", 600, "이어서 보낸 말 W43");
+        inp.focus();
+        submit(inp);
+        await sleep(2600);
+        R.w43.after = v.snap();
+        v.done();
+      }
     }
   } catch (e) { R.err = String(e && e.stack || e); }
   R.pageErrors = pageErrors;
@@ -786,9 +1047,63 @@ const w20b = R.w20b || {};
 check((w20b.during || {}).warm && w20b.n === 1 && !w20b.qstate, "W20b 기록에 이미 그 말이 있으면 두 번 그리지 않는다(대기 말풍선 없음)", w20b);
 
 const w21 = R.w21 || {};
-check(w21.hasInput && !(w21.duringRevive || {}).term && !(w21.after || {}).term && w21.routed === "box-w21",
-  "W21 말로 되살리는 중 목록이 «살아 있다» 를 먼저 실어 와도 옛 화면을 빈 터미널로 넘기지 않는다 · 복원 뒤 같은 id 로 옮겨 간다", w21);
+check(w21.hasInput && !(w21.duringRevive || {}).term,
+  "W21 말로 되살리는 중 목록이 «살아 있다» 를 먼저 실어 와도 옛 화면을 빈 터미널로 넘기지 않는다", w21.duringRevive);
+check(w21.routed === null && w21.sameWrap && !/다시 띄웠|이어받기 세션을 열었/.test(String(w21.toasts || "")),
+  "W21 ★ 같은 id 로 되살아나면 옮겨 가지 않는다(onResumed 없음 · 같은 화면 · 알림 없음) — 종전엔 셸이 탭을 통째로 다시 그렸다(#4996)", { routed: w21.routed, sameWrap: w21.sameWrap, toasts: w21.toasts });
+check((w21.afterRestore || {}).warm && (w21.afterRestore || {}).frame && !(w21.afterRestore || {}).term && /전달 대기 중/.test(String(w21.qstate || "")) && w21.outboxAsked >= 1,
+  "W21 되살린 뒤 같은 화면이 터미널을 숨겨 붙이고 보낸 말은 «전달 대기» 로 남는다 · 서버 큐를 묻는다(다시 마운트된 화면이 하던 일)", { afterRestore: w21.afterRestore, qstate: w21.qstate, outboxAsked: w21.outboxAsked });
+check((w21.afterStale || {}).frame && !(w21.afterStale || {}).term,
+  "W21 되살린 직후 «중단됨» 을 실은 늦은 목록 갱신이 방금 붙인 터미널을 걷지 않는다", w21.afterStale);
+check(w21.revivedBefore === false && w21.revivedAfter === true,
+  "W21 ★ 같은 id 로 되살린 화면은 목록이 «중단됨» 이어도 «방금 되살렸다» 를 셸에 알린다 — 열람 도장이 목록을 기다리지 않게(#4996)", { before: w21.revivedBefore, after: w21.revivedAfter });
+check((w21.after || {}).term && !(w21.after || {}).warm && w21.n === 1,
+  "W21 그 말이 들어간 뒤 터미널로 넘어간다 · 보낸 말은 한 번만 보인다", { after: w21.after, n: w21.n });
 
+const w35 = R.w35 || {};
+check(!(w35.before || {}).term && !(w35.before || {}).frame && (w35.before || {}).chatShown && w35.note,
+  "W35 ★ 다른 사람이 터미널로 보고 있으면 대화창으로 연다 — 액자를 아예 안 붙인다(붙는 순간 그 사람 창 크기가 바뀐다) · 안내가 보인다", { before: w35.before, note: w35.note });
+check(!(w35.beforeUpdate || {}).term && !(w35.beforeUpdate || {}).frame,
+  "W35 비켜 선 동안 목록 갱신이 터미널로 되돌리지 않는다", w35.beforeUpdate);
+check((w35.afterSend || {}).frame && !(w35.afterSend || {}).term,
+  "W35 비켜 선 화면에서 말을 보내면 터미널을 숨겨 붙인다(그 말이 들어갈 때까지는 대화창)", w35.afterSend);
+check((w35.after || {}).term && !(w35.after || {}).warm && !w35.noteAfter && (w35.afterUpdate || {}).term,
+  "W35 ★ 그 말이 들어간 뒤 터미널로 넘어간다 · 안내는 걷힌다 · 다음 목록 갱신도 그대로", { after: w35.after, noteAfter: w35.noteAfter, afterUpdate: w35.afterUpdate });
+check((R.w36 || {}).at300 && R.w36.at300.term && R.w36.at300.frame,
+  "W36 다른 사람이 대화창으로 보고 있으면(창 크기 다툼 없음) 종전대로 터미널", R.w36);
+check(!(R.w37 && R.w37.waiting || {}).frame && (R.w37 && R.w37.after || {}).chatShown && !(R.w37 && R.w37.after || {}).frame,
+  "W37 얼굴 줄을 아직 못 들었으면 액자를 붙이지 않고 기다린다 · 답이 오면 그때 판정(터미널로 보는 사람 → 대화창)", R.w37);
+check(!(R.w38 && R.w38.waiting || {}).frame && (R.w38 && R.w38.after || {}).term && (R.w38 && R.w38.after || {}).frame,
+  "W38 답이 끝내 안 오면 1.2초 뒤 종전대로 터미널(모르면 막지 않는다)", R.w38);
+check(R.w38 && R.w38.evWaiting === 0 && R.w38.evAfter === 1 && R.w38.viewMode === "term",
+  "W38 ★ 기다리던 액자가 붙는 순간 «터미널로 본다» 를 한 번 알린다(셸이 곧바로 도장 — 다음에 오는 사람이 16초 동안 못 보지 않게)", R.w38);
+const w35b = R.w35b || {};
+check(!(w35b.yielded || {}).frame && w35b.note && (w35b.after || {}).term && (w35b.after || {}).frame && !w35b.noteAfter,
+  "W35b 터미널을 쥐고 있던 사람이 나가거나 대화로 옮기면 비켜 선 판을 풀고 터미널로 돌아간다 · 안내는 걷힌다", w35b);
+check((R.w39 || {}).at200 && R.w39.at200.term && R.w39.at200.frame,
+  "W39 도장을 안 찍는 화면(awaitViewers 없음)은 종전 그대로 곧바로 터미널", R.w39);
+const w40 = R.w40 || {};
+check((w40.open || {}).term && (w40.stay || {}).term && (w40.stay || {}).vis === "visible",
+  "W40 먼저 터미널로 보던 사람은 남이 들어와도 비켜 서지 않는다(나중에 온 쪽이 비킨다)", { open: w40.open, stay: w40.stay });
+check(w40.right && w40.right.view === "chat" && w40.right.evs === 1 && w40.right.s.vis === "visible" && w40.right.s.frame,
+  "W40 ★ 다시 켠 탭은 판정이 날 때까지 «대화로 본다» 고 곧바로 알린다(셸 도장이 «터미널» 로 나가지 않게) · 액자는 가리지 않는다", w40.right);
+check((w40.after || {}).chatShown && !(w40.after || {}).term && !(w40.after || {}).frame && w40.note && w40.viewAfter === "chat" && (w40.again || {}).chatShown,
+  "W40 ★ 떠나 있는 사이 다른 사람이 터미널을 쥐었으면 다시 켠 탭이 대화창으로 비켜 선다 · 붙어 있던 액자는 걷는다 · 안내", { after: w40.after, note: w40.note, again: w40.again });
+const w40b = R.w40b || {};
+check(w40b.right && w40b.view === "chat" && (w40b.after || {}).term && (w40b.after || {}).frame && w40b.view2 === "term",
+  "W40b 아무도 안 쥐었으면 터미널 그대로 · «터미널» 로 다시 알림", w40b);
+const w40f = R.w40f || {};
+check((w40f.after || {}).term && (w40f.after || {}).frame && w40f.view === "term",
+  "W40f 답이 시한 안에 안 오면 떠나기 전의 낡은 줄로 비켜 서지 않는다(그 사람은 이미 나갔을 수 있다 — 모르면 막지 않는다)", w40f);
+const w40e = R.w40e || {};
+check((w40e.yielded || {}).chatShown && !(w40e.yielded || {}).frame && (w40e.after || {}).term && !(w40e.after || {}).warm && w40e.view === "term",
+  "W40e ★ 다시 켜며 비켜 선 탭에서 말을 보내면 그 말이 들어간 뒤 터미널로(25초 시한까지 밀리지 않는다 — 격리 리뷰)", w40e);
+const w40c = R.w40c || {};
+check((w40c.after || {}).term && (w40c.after || {}).vis === "visible" && w40c.view === "term",
+  "W40c 다시 켠 뒤 도장 응답이 안 오면 1.2초 뒤 종전대로 터미널(모르면 막지 않는다)", w40c);
+const w40d = R.w40d || {};
+check((w40d.right || {}).chatShown && !(w40d.right || {}).term && w40d.note,
+  "W40d 얼굴 줄을 막 들었으면 다시 켜는 즉시 판정한다(기다리지 않음)", w40d);
 const w22 = R.w22 || {};
 check(w22.inkAt != null && w22.inkAt < 1200 && (w22.during || {}).warm && !(w22.during || {}).term && (w22.during || {}).chatShown && w22.n === 1 && /전달 대기 중/.test(String(w22.qstate || "")),
   "W22 하네스가 그렸어도 보낸 말이 아직 안 들어갔으면 대화창에 머문다(대기 말풍선 그대로)", w22);
@@ -838,19 +1153,17 @@ const w32 = R.w32 || {};
 check((w32.before || {}).warm && !(w32.before || {}).term && (w32.after || {}).term && w32.inkAt != null && w32.termAt >= w32.inkAt && w32.termAt - w32.inkAt <= 700,
   "W32 «다 쳤다» 가 그리기 전에 왔으면 — 그리기 전엔 대화창 · 그린 때 넘긴다", { before: w32.before, inkAt: w32.inkAt, termAt: w32.termAt });
 const w33 = R.w33 || {};
-check((w33.before || {}).warm && !(w33.before || {}).term && w33.tui && (w33.dockBefore || {}).at === "chat" && (w33.dockBefore || {}).card,
-  "W33 리브 세션 — 그리기 전엔 tui 대화창(숨겨 붙임) · 물음 카드는 입력칸 위", { before: w33.before, tui: w33.tui, dock: w33.dockBefore });
+check((w33.before || {}).warm && !(w33.before || {}).term && w33.tui && w33.dock === false,
+  "W33 리브 세션 — 그리기 전엔 tui 대화창(숨겨 붙임) · 이 화면에 물음 자리가 없다(요청은 곁칸 «요청» 칸 — #5713)", { before: w33.before, tui: w33.tui, dock: w33.dock });
 check((w33.after || {}).term && w33.inkAt != null && w33.termAt - w33.inkAt >= 7800 && w33.termAt - w33.inkAt <= 8900,
   "W33 ★ 리브 세션도 첫 지시가 막혀 안 들어가면 그린 때부터 8초 뒤 터미널로 넘어간다(대화창에 머물지 않는다)", { after: w33.after, inkAt: w33.inkAt, termAt: w33.termAt });
-check((w33.dockAfter || {}).at === "wrap" && (w33.dockAfter || {}).card,
-  "W33 ★ 터미널을 보는 동안 리브 물음 카드가 머리줄 아래에 보인다(숨은 대화창 안에 갇히지 않는다)", w33.dockAfter);
-check(w33.backBtn && !(w33.back || {}).term && (w33.dockBack || {}).at === "chat" && (w33.dockBack || {}).card,
-  "W33b 대화로 돌아가면 리브 물음 카드도 입력칸 위(대화창 안)로 돌아온다", { btn: w33.backBtn, back: w33.back, dock: w33.dockBack });
+check(w33.backBtn && !(w33.back || {}).term,
+  "W33b [보기 ▸ 대화로] 로 대화창에 돌아온다", { btn: w33.backBtn, back: w33.back });
 const w34 = R.w34 || {};
-check(w34.hasInput && w34.focusedBefore && (w34.after || {}).term && w34.inWrap,
-  "W34 카드에 치는 중이어도 하네스가 뜨면 터미널로 넘어간다(카드는 머리줄 아래)", w34);
+check(w34.hasInput && w34.outside && w34.focusedBefore && (w34.after || {}).term,
+  "W34 곁칸 요청 카드에 치는 중이어도 하네스가 뜨면 터미널로 넘어간다", w34);
 check(w34.keptFocus && w34.value === "sk-w34-secret" && !w34.termFocused,
-  "W34 ★ 넘어갈 때 초점·값이 카드 입력칸에 남는다 — 터미널이 초점을 가져가면 이어 치는 비밀 값이 하네스 입력칸으로 간다", { keptFocus: w34.keptFocus, active: w34.active, value: w34.value, termFocused: w34.termFocused });
+  "W34 ★ 넘어갈 때 초점·값이 요청 카드 입력칸에 남는다 — 터미널이 초점을 가져가면 이어 치는 비밀 값이 하네스 입력칸으로 간다", { keptFocus: w34.keptFocus, active: w34.active, value: w34.value, termFocused: w34.termFocused });
 const w29 = R.w29 || {};
 check((w29.after || {}).term && w29.inkAt != null && w29.termAt >= w29.inkAt && w29.termAt - w29.inkAt <= 700,
   "W29 지켜볼 기록이 없는 화면(멤버 PC 행 · 대화 id 모름 · 파일 없음)은 기다리지 않고 그린 때 넘긴다", w29);
@@ -859,6 +1172,24 @@ check(w29b.ink && (w29b.during || {}).warm && !(w29b.during || {}).term && w29b.
   "W29b 매니지드 행(세션 호스트 · 대화 id 모름 · 파일 없음) — 박스 기록을 지켜봐 그 말이 들어갈 때까지 대화창(#4904)", w29b);
 check((w29b.after || {}).term && w29b.termAt >= w29b.echoAt && w29b.termAt <= w29b.echoAt + 1000,
   "W29b 기록 파일이 생기며 그 말이 나타난 뒤 터미널로(W27 과 같다)", { echoAt: w29b.echoAt, termAt: w29b.termAt, after: w29b.after });
+{
+  //  W41~W43 — #5809 쓰는 중이라 대화창에 붙들어 둔 판에서 그 글을 보낸다
+  const w41 = R.w41 || {}, w42 = R.w42 || {}, w43 = R.w43 || {};
+  check((w41.held || {}).term === false && (w41.held || {}).chatShown === true,
+    "W41 전제 — 넘길 때 입력칸에 쓰는 중이면 대화창에 붙든다(W5 와 같다)", w41.held);
+  check((w41.sent || {}).term === false && w41.qn >= 1,
+    "W41 그 글을 보낸 직후엔 아직 대화창이다 — 보낸 말이 들어가기를 기다린다(말풍선이 보인다)", { sent: w41.sent, qn: w41.qn });
+  check((w41.after || {}).term === true && w41.termAfterSend >= w41.echoAfterSend && w41.termAfterSend <= w41.echoAfterSend + 1500,
+    "W41 ★ 붙들어 둔 판에서 보낸 말이 들어간 뒤 터미널로 넘어간다(종전: 영영 대화창)", { after: w41.after, termAfterSend: w41.termAfterSend, echoAfterSend: w41.echoAfterSend });
+  check(w42.bounced === "뜨기 전에 한 번 더 W42" && /이어서 여는 중/.test(w42.toasts || ""),
+    "W42 전제 — 되살리는 중에 한 번 더 보낸 말은 입력칸으로 돌아오고 안내가 뜬다", { bounced: w42.bounced, toasts: w42.toasts });
+  check((w42.held || {}).term === false && w42.heldValue === "뜨기 전에 한 번 더 W42",
+    "W42 전제 — 하네스가 뜨고 첫 말이 들어가도, 돌아온 글이 입력칸에 있어 대화창에 붙든다", { held: w42.held, value: w42.heldValue });
+  check((w42.after || {}).term === true && w42.termAfterSend >= w42.echoAfterSend && w42.termAfterSend <= w42.echoAfterSend + 1500 && w42.n >= 1,
+    "W42 ★ 돌아온 글을 보내면 그 말이 들어간 뒤 터미널로 넘어간다(종전: 하네스가 떴는데도 영영 대화창)", { after: w42.after, termAfterSend: w42.termAfterSend, echoAfterSend: w42.echoAfterSend, n: w42.n });
+  check(w43.toTerm && (w43.atTerm || {}).term === true && w43.toChat && (w43.atChat || {}).term === false && (w43.after || {}).term === false,
+    "W43 붙들어 둔 판에서 사람이 [보기] 로 화면을 직접 골랐으면(터미널 → 대화) 그 뒤에 보내도 고른 대화창에 머문다", w43);
+}
 {
   //  G — 겹친 읽기 가드의 배선(소스 글). 런타임으로 못 잡는 갈래를 한 글자도 안 빠뜨리게 박아 둔다.
   const scSrc = readFileSync(path.join(ROOT, "web/session-chat.ts"), "utf8");

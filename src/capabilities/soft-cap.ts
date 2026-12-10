@@ -54,6 +54,8 @@ export const SOFT_CAPS: Readonly<Record<string, Readonly<Record<string, SoftCapS
   //  #4488 — 앱 AI 실행(prompt 최대 10만 자)의 이름표. 작업 컨테이너와 같은 규칙.
   app_ai_run: {
     label: { limit: 120, policy: "clamp", effect: "실행 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(실행은 그대로 보냈습니다)." },
+    //  #5101 이어받는 까닭 — 실행 기록의 이름표(AI 에게 가는 글은 prompt). ai-runs/plan.RESUME_REASON_MAX 와 같은 수.
+    reason: { limit: 300, policy: "clamp", effect: "이어받는 까닭이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(실행은 그대로 보냈습니다)." },
   },
   knowledge_save: {
     // ⚠ 안내는 **실제로 존재하는 싼 경로**를 가리켜야 한다: knowledge_save 는 body_md 가 필수라 "title 만 다시
@@ -113,7 +115,10 @@ export const HARD_CAP_OK: Readonly<Record<string, readonly string[]>> = {
   delegate_run: ["subpath", "repo", "ref", "node", "harness"],             // 실행 좌표 — 잘린 경로·브랜치·하네스 키로 돌면 안 된다
   store_sql: ["app_id"],                                                  // #4226 앱 id — 잘리면 다른 앱(또는 없는 앱)을 가리킨다
   agent_job_run: ["model"],                                               // #4490 모델 이름 — 잘린 이름으로 돌면 엉뚱한 모델이거나 하네스가 즉사한다
-  app_ai_run: ["model", "job"],                                           // #4488 모델 이름 · 작업 이름(설정 칸의 열쇠) — 잘리면 다른 모델 · 다른 작업의 실행 계정을 가리킨다
+  app_ai_run: ["model", "job", "agent_key", "routine"],                   // #4488 모델 이름 · 작업 이름(설정 칸의 열쇠) — 잘리면 다른 모델 · 다른 작업의 실행 계정을 가리킨다
+                                                                          //  #5827 에이전트 key · 리듬 key — 잘리면 다른 에이전트 · 다른 리듬으로 돈다
+  browser_act: ["ref", "keys", "tab"],                                    // #4993 요소 ref(e12) · 키 조합(cmd+a) · 탭 번호 — 잘리면 다른 요소·다른 키·없는 탭을 누른다
+  browser_eval: ["tab"],                                                  // #4993 탭 번호 — 잘리면 다른 탭에서 코드가 돈다
 };
 
 /**

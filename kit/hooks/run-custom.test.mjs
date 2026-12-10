@@ -1,100 +1,33 @@
 #!/usr/bin/env node
 // run-custom 러너 사양테스트 — PreToolUse 도구 게이트의 '결정 전파' 계약을 고정한다.
+//  하네스(캐시 심기·러너 실행·랑데부 조각)는 kit/testlib/run-custom-harness.mjs — run-custom-cost.test.mjs(#5034)와 함께 쓴다.
 //  오프라인·fs-only: 샌드박스 HOME/LIVELY_HOME 의 로컬 캐시(custom-hooks-<Event>.json)에 훅을 심고
 //  러너를 실제 프로세스로 띄운다(토큰 부재 → 게이트웨이 미도달 → 캐시 폴백). 실제 ~/.lively 무접촉.
-//  실행: node scripts/run-tests.mjs run-custom (직접 실행하려면 LIVELY_HOST_EFFECTS_TEST_MODE=sandbox 필요 —
-//   테스트가 심는 LIVELY_HOST_EFFECTS=deny 가 그 값 없이는 훅 자식 spawn 까지 막는다)
+//  실행: node scripts/run-tests.mjs run-custom 또는 node kit/hooks/run-custom.test.mjs — 호스트 효과 시험 모드(deny + sandbox)는
+//   하네스가 자식 env 에 직접 심는다(러너가 심어 줄 때만 초록이던 것을 고침).
 //
 //  왜 이 테스트가 있나(#892): 러너는 하네스 눈에 **훅 하나**다 — 관리자 훅이 여럿이어도 러너가 대표해 하나의 응답을 낸다.
 //  그 대표 응답이 전달되지 않으면 관리자는 "게이트를 걸었다"고 믿는데 도구는 그냥 통과한다(무음 실패).
 //  ⚠ 최우선 불변식 = **러너는 무슨 일이 있어도 exit 0**(세션 불가침). 그 다음이 결정 전파·병합·정책이다.
 //  ⚠ 사양은 훅↔러너 사이의 payload 전달 규약을 정하지 않는다 → 여기 테스트 훅들은 stdin 을 읽지 않는다
 //    (미규정 규약에 테스트가 기대면, 사양이 아니라 구현을 고정하는 테스트가 된다).
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
+import {
+  SANDBOX, HOME, ok, bad, finish, sha256, run, answer, decisionOf, dbg, decide,
+  UPS, wDir, sleepSrc, sayHook, meet, logHook, readLog, before,
+} from "../testlib/run-custom-harness.mjs";
 
-const RUNNER = join(fileURLToPath(import.meta.url), "..", "run-custom.mjs");
-const SANDBOX = mkdtempSync(join(tmpdir(), "run-custom-test-"));
-const HOME = join(SANDBOX, "home");
-const TMP = join(SANDBOX, "tmp");
-mkdirSync(join(HOME, ".lively"), { recursive: true });
-mkdirSync(TMP, { recursive: true });
-
-// 게이트웨이에 닿을 수 없는 구성원 머신을 재현한다 — 토큰/URL 이 없어야 러너가 로컬 캐시(우리가 심은 훅)로 폴백한다.
-const ENV = { ...process.env, ...offlineLivelyEnv(), HOME, LIVELY_HOME: HOME, TMPDIR: TMP, LIVELY_OFF: "", LIVELY_HOOKS_OFF: "" };
-delete ENV.LIVELY_TOKEN;
-delete ENV.LIVELY_GATEWAY_URL;
-
-let pass = 0, fail = 0;
-const ok = (name) => { pass++; console.log(`ok  ${name}`); };
-const bad = (name, why) => { fail++; console.error(`FAIL ${name} — ${why}`); };
-
-const sha256 = (s) => createHash("sha256").update(s).digest("hex");
-const PRE_PAYLOAD = { session_id: "s1", tool_name: "Write", tool_input: { file_path: "/x/a.test.ts", content: "x" } };
-
-// 캐시에 훅을 심고 러너를 실제 프로세스로 실행한다.
-//  · relay 를 생략하면 캐시에 relay 키 자체가 없다 = "정책 미지" → 기본 정책 경로를 탄다(§D).
-//  · execFileSync 는 반환값이 stdout 뿐이라 exit code(§E)와 진단 stderr(§F)를 함께 관측할 수 없다 → spawnSync 를 쓴다
-//    (같은 node:child_process 의 동기 실행, 여전히 진짜 자식 프로세스).
-function run(event, hooks, { relay, concurrent, payload, timeoutMs = 20000, cacheAgeMs = 0, graceMs, token, gatewayUrl } = {}) {
-  const cache = {
-    at: Date.now() - cacheAgeMs, // 기본 0 = 지금. cacheAgeMs 로 '오래된 캐시'를 재현한다(#1008 grace 테스트)
-    hooks: hooks.map((h) => ({
-      id: h.id,
-      event,
-      matcher: h.matcher ?? null,
-      timeout_sec: h.timeout_sec ?? 5,
-      ...(h.sort !== undefined ? { sort: h.sort } : {}), // 생략 = 구버전 게이트웨이 응답(§W3)
-      source_code: h.src,
-      content_hash: h.hash ?? sha256(h.src), // §G: 기본은 정상 해시, 변조 시나리오만 h.hash 로 어긴다
-    })),
-  };
-  if (relay !== undefined) cache.relay = relay;
-  // concurrent — 조직의 동시 실행 설정(게이트웨이 응답과 함께 캐시된다). 생략 = 구 캐시·꺼짐(종전처럼 하나씩, §W0).
-  if (concurrent !== undefined) cache.concurrent = concurrent;
-  writeFileSync(join(HOME, ".lively", `custom-hooks-${event.replace(/[^A-Za-z]/g, "")}.json`), JSON.stringify(cache));
-  // hook_grace_ms(#1008) — graceMs 를 주면 hooks-config.json 에 심어 캐시 유효기간을 정하고, 안 주면 파일을 지워
-  //  '무제한(기본)' 경로를 재현한다(같은 HOME 재사용이라 직전 테스트가 남긴 값이 새지 않게 매번 명시).
-  const hcfg = join(HOME, ".lively", "hooks-config.json");
-  if (graceMs !== undefined) writeFileSync(hcfg, JSON.stringify({ hook_grace_ms: graceMs }));
-  else { try { rmSync(hcfg, { force: true }); } catch { /* 없으면 무시 */ } }
-  // 기본은 무토큰/무URL(게이트웨이 미도달 → 캐시 폴백). token+gatewayUrl 을 주면 실제 fetch 를 시도하게 해
-  //  '온라인처럼 시도하다 매달리는 오프라인'(도달불가 게이트웨이)을 재현한다(#1039 §J).
-  const env = { ...ENV };
-  if (token !== undefined) env.LIVELY_TOKEN = token;
-  if (gatewayUrl !== undefined) env.LIVELY_GATEWAY_URL = gatewayUrl;
-  const t0 = Date.now();
-  const r = spawnSync(process.execPath, [RUNNER, event], {
-    input: JSON.stringify(payload ?? PRE_PAYLOAD),
-    env,
-    encoding: "utf8",
-    timeout: timeoutMs, // 러너가 매달려도 테스트 자체는 끝나야 한다(그 경우 status=null 로 FAIL 이 뜬다)
-  });
-  return { status: r.status, signal: r.signal, stdout: r.stdout ?? "", stderr: r.stderr ?? "", elapsed: Date.now() - t0 };
-}
-
-// 러너가 하네스에 준 답(hookSpecificOutput). 출력이 아예 없으면 null = "전달할 것 없음".
-function answer(r) {
-  const s = r.stdout.trim();
-  if (!s) return null;
-  try { return JSON.parse(s).hookSpecificOutput ?? null; } catch { return { __raw: s }; }
-}
-// 러너가 하네스에 실제로 넘긴 결정값. 출력 없음·결정 없음·파싱 불가 모두 undefined(= 하네스는 아무 결정도 못 본다).
-const decisionOf = (r) => answer(r)?.permissionDecision;
-const dbg = (r) => `status=${r.status} signal=${r.signal} stdout=${JSON.stringify(r.stdout)} stderr=${JSON.stringify(r.stderr.slice(0, 400))}`;
-
-// 하네스 계약(외부 규격) 그대로의 JSON 한 덩어리를 stdout 에 쓰는 최소 훅. CJS/ESM 어느 쪽으로 실행돼도 동작한다.
-function decide({ decision, reason, ctx }) {
-  const o = { hookEventName: "PreToolUse" };
-  if (decision !== undefined) o.permissionDecision = decision;
-  if (reason !== undefined) o.permissionDecisionReason = reason;
-  if (ctx !== undefined) o.additionalContext = ctx;
-  return `process.stdout.write(${JSON.stringify(JSON.stringify({ hookSpecificOutput: o }))});\n`;
+// ── §P 실행 경로 배선(#5034) — 이 묶음은 프로세스 경로로(기본), run-custom-worker-parity 는 스레드 경로로 돈다 ──
+//  여기 훅은 직접 만든 훅이라 기본이 프로세스다. RUN_CUSTOM_TEST_HOOK_RUNTIME=worker 면 이 머신 env 로 스레드에 넣는다 —
+//  그 경로를 실제로 탔는지부터 본다(아니면 아래 시험이 통과해도 다른 경로를 본 것이다).
+{
+  const want = process.env.RUN_CUSTOM_TEST_HOOK_RUNTIME === "worker" ? "false" : "true";
+  const r = run("UserPromptSubmit", [{ id: "p0-where", src: 'process.stdout.write("P0:" + require("node:worker_threads").isMainThread);\n' }], { payload: { session_id: "s1", prompt: "p0" } });
+  r.status === 0 && r.stdout.includes(`P0:${want}`)
+    ? ok(`P0 이 묶음은 ${want === "false" ? "스레드" : "프로세스"} 경로로 돈다`)
+    : bad("P0 실행 경로 배선", dbg(r));
 }
 
 // ── §A 훅 언어 중립성 ──
@@ -479,6 +412,45 @@ const stampSrc = 'import { writeFileSync } from "node:fs";\n'
 }
 
 {
+  // ⑥ 정규식 리터럴 안의 따옴표 — 분류가 그 따옴표를 문자열 시작으로 읽으면 뒤의 코드가 짝 안 맞는 «문자열» 로 통째로
+  //    지워져 `module.exports` 가 안 보이고, CJS 훅이 .mjs 로 가 그 줄에서 `module is not defined` 로 죽는다.
+  //    A6 과 같은 런타임 오류라 자가교정이 못 구한다. heredoc 구분자를 찾는 훅이 실제로 이 모양이었다.
+  const src = 'const HEREDOC = /<<-?\\s*[\'"]?([A-Za-z_]\\w*)[\'"]?/;\n'
+    + 'const m = HEREDOC.exec("cat <<\'EOF\'");\n'
+    + 'function reason() { return "rx:" + m[1]; }\n'
+    + 'module.exports = { reason };\n'
+    + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+    + 'permissionDecision:"deny",permissionDecisionReason:module.exports.reason()}}));\n';
+  const r = run("PreToolUse", [{ id: "regex-quote-hook", src }]);
+  answer(r)?.permissionDecisionReason === "rx:EOF"
+    ? ok("A6b 정규식 리터럴 속 따옴표가 CJS 훅을 ESM 으로 오분류하지 않는다")
+    : bad("A6b 정규식 리터럴 오분류", dbg(r));
+}
+
+{
+  // ⑦ A6b 의 반대 방향 — 나눗셈을 정규식으로 읽으면 두 `/` 사이 코드가 지워진다. 훅마다 유일한 CJS 마커가 바로 그 사이에
+  //    있어서, 숫자·후치 증감(`n++`·`n--`)·멤버 이름(`.in`)·식별자 뒤 `/` 를 정규식으로 오판하면 .mjs 로 가 `require` 에서 죽는다.
+  //    갈래마다 훅을 따로 둔다 — 한 훅에 여러 갈래를 넣으면 그중 하나만 맞아도 마커가 보여 통과한다.
+  //    두 `/` 사이 문자열에 `/` 를 넣지 않는다 — 넣으면 오판이 문자열 판정까지 번져 갈래끼리 섞인다.
+  const forms = [
+    ["숫자", "const v = 12 / require(\"node:path\").sep.length / 4;\n", "3"],
+    ["숫자(공백 없음)", "const v = 12/require(\"node:path\").sep.length/4;\n", "3"],
+    ["후치 증가", "let n = 4; const v = n++ / require(\"node:path\").sep.length / 1;\n", "4"],
+    ["후치 감소", "let n = 4; const v = n-- / require(\"node:path\").sep.length / 1;\n", "4"],
+    ["멤버 이름(.in)", "const o = { in: 6 }; const v = o.in / require(\"node:path\").sep.length / 2;\n", "3"],
+    ["식별자", "const x = 6; const v = x / require(\"node:path\").sep.length / 2;\n", "3"],
+  ];
+  for (const [label, line, want] of forms) {
+    const src = line + 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",'
+      + 'permissionDecision:"deny",permissionDecisionReason:"div:"+v}}));\n';
+    const r = run("PreToolUse", [{ id: "division-hook", src }]);
+    answer(r)?.permissionDecisionReason === `div:${want}`
+      ? ok(`A6c ${label} 뒤 나눗셈을 정규식으로 읽어 CJS 마커를 가리지 않는다`)
+      : bad(`A6c ${label} 뒤 나눗셈 오판`, dbg(r));
+  }
+}
+
+{
   // ⑤ **자가교정이 부작용을 두 번 내면 안 된다.** 훅은 파일을 쓰거나 POST 를 한다 — 두 번 돌면 두 번 일어난다.
   //    재시도는 '파싱 실패 = 본문 미실행' 일 때만 안전한데, ESM 에 없는 `__dirname`·`module`·`require` 는
   //    파싱이 아니라 **그 줄에 도달해서** 나는 런타임 오류다(앞줄의 I/O 는 이미 끝난 뒤다).
@@ -696,25 +668,6 @@ const graceHook = (id) => ({ id, src: decide({ decision: "deny", reason: id }) }
 //  '겹쳤나'는 경과시간보다 **랑데부**로 본다: 두 훅이 각자 시작 표식을 남기고 상대 표식을 기다린다 —
 //  동시에 돌면 둘 다 상대를 보고, 하나씩 돌면 먼저 돈 쪽은 끝내 혼자다. 부하에 흔들리지 않는 관측이다.
 //  경과시간 단정은 하한(W3a: 하나씩이면 구조상 2T 이상)과 넉넉한 상한(W6·W6b)에만 쓴다 — 부하에 흔들리지 않게.
-const UPS = { session_id: "s1", prompt: "안녕" };
-const wDir = (name) => { const d = join(SANDBOX, `w-${name}`); rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); return d; };
-// 동기 sleep — CJS/ESM 어느 쪽으로 실행돼도 동작하고 이벤트루프 없이 정확히 기다린다.
-const sleepSrc = (ms) => `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${ms});\n`;
-const sayHook = (text) => `process.stdout.write(${JSON.stringify(text)});\n`;
-// 랑데부 훅: 내 표식을 남기고 상대 표식을 waitMs 까지 기다린 뒤 "<me>:SAW " / "<me>:ALONE " 를 낸다.
-const meet = (dir, me, other, waitMs) => 'const fs = require("node:fs"); const path = require("node:path");\n'
-  + `fs.writeFileSync(path.join(${JSON.stringify(dir)}, ${JSON.stringify(me)}), "1");\n`
-  + `const end = Date.now() + ${waitMs}; let saw = false;\n`
-  + `while (Date.now() < end) { if (fs.existsSync(path.join(${JSON.stringify(dir)}, ${JSON.stringify(other)}))) { saw = true; break; } `
-  + 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); }\n'
-  + `process.stdout.write(${JSON.stringify(me)} + (saw ? ":SAW " : ":ALONE "));\n`;
-// 실행 순서 로그: (선택적으로 잠깐 잔 뒤) 자기 id 를 공용 로그에 덧붙인다.
-const logHook = (log, id, delayMs = 0) => 'const fs = require("node:fs");\n'
-  + (delayMs ? sleepSrc(delayMs) : "")
-  + `fs.appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(id + "\n")});\n`;
-const readLog = (log) => { try { return readFileSync(log, "utf8").trim().split("\n").filter(Boolean).join(","); } catch { return ""; } };
-// 출력 안에서 a 가 b 보다 앞에 있나(둘 다 있어야 참).
-const before = (s, a, b) => s.includes(a) && s.includes(b) && s.indexOf(a) < s.indexOf(b);
 
 // W0a (기본): 동시 실행 설정이 없으면(구 캐시 · 조직이 안 켬) sort 가 같아도 하나씩 돈다 — 먼저 돈 쪽은 끝내 혼자다.
 {
@@ -957,6 +910,64 @@ const before = (s, a, b) => s.includes(a) && s.includes(b) && s.indexOf(a) < s.i
     : bad("W10b stdin EPIPE", dbg({ ...r, stderr: r.stderr.slice(-600) }));
 }
 
-rmSync(SANDBOX, { recursive: true, force: true });
-console.log(`run-custom tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
-process.exit(fail ? 1 : 0);
+// ── §Q 훅 고르기(#5675) — Cursor 어댑터가 한 이벤트를 «기다릴 몫»(맥락 훅)과 «뒤에서 돌 몫»(동기화 훅)으로 나눠 부른다 ──
+//  둘 중 하나라도 새면: 동기화 훅이 두 번 돌거나(내려받기·올리기 중복) 아예 안 돈다(공유 폴더가 멈춘다).
+{
+  const hooks = [{ id: "h-a", src: sayHook("CTX-A") }, { id: "h-b", src: sayHook("CTX-B") }, { id: "h-c", src: sayHook("CTX-C") }];
+  const payload = { session_id: "s-h", prompt: "q" };
+  const only = run("UserPromptSubmit", hooks, { payload, env: { LIVELY_HOOK_ONLY: "h-b" } });
+  const skip = run("UserPromptSubmit", hooks, { payload, env: { LIVELY_HOOK_SKIP: "h-b" } });
+  const all = run("UserPromptSubmit", hooks, { payload });
+  const has = (r) => ["CTX-A", "CTX-B", "CTX-C"].map((t) => r.stdout.includes(t));
+  JSON.stringify([has(only), has(skip), has(all)]) === JSON.stringify([[false, true, false], [true, false, true], [true, true, true]])
+    && [only, skip, all].every((r) => r.status === 0)
+    ? ok("Q1 LIVELY_HOOK_ONLY 는 그 훅만 · LIVELY_HOOK_SKIP 은 그 훅을 빼고 · 둘 다 없으면 전부")
+    : bad("Q1 훅 고르기", JSON.stringify({ only: only.stdout, skip: skip.stdout, all: all.stdout }));
+}
+
+// ── §S Stop 의 «막기» 전파(원준 2026-12-06 — 시드 훅 file-link-guard: 파일을 웹 주소로 준 턴을 한 번 되돌린다) ──
+//  새면: 훅은 막았는데 러너가 삼켜서 AI 는 웹 주소를 준 채 턴을 끝낸다(#892 와 같은 무음 무력화).
+//  거꾸로 새면: 하네스가 이미 이어 가게 한 턴(stop_hook_active)에도 막아 조직 훅 하나가 턴을 끝없이 붙잡는다.
+{
+  const block = (reason) => `process.stdout.write(JSON.stringify({decision:"block",reason:${JSON.stringify(reason)}}) + "\\n");\n`;
+  const payload = { session_id: "s-stop", hook_event_name: "Stop", stop_hook_active: false };
+  const one = run("Stop", [{ id: "s1-block", src: block("경로로 다시") }], { payload });
+  let j = null; try { j = JSON.parse(one.stdout.trim()); } catch { /* 아래에서 실패로 */ }
+  one.status === 0 && j?.decision === "block" && j?.reason === "경로로 다시"
+    ? ok("S1 Stop 훅의 막기(decision:block)는 러너가 하네스로 그대로 전파한다")
+    : bad("S1 Stop 막기 전파", dbg(one));
+
+  const two = run("Stop", [
+    { id: "s2-a", src: block("첫째 이유"), sort: 0 },
+    { id: "s2-quiet", src: 'process.stdout.write("그냥 글\\n");\n', sort: 1 },
+    { id: "s2-b", src: block("둘째 이유"), sort: 2 },
+  ], { payload });
+  let j2 = null; try { j2 = JSON.parse(two.stdout.trim()); } catch { /* */ }
+  two.status === 0 && j2?.decision === "block" && j2?.reason === "첫째 이유\n\n둘째 이유" && Object.keys(j2).length === 2
+    ? ok("S2 막기가 여럿이면 이유를 이어 붙인 막기 하나 · JSON 아닌 출력은 버린다")
+    : bad("S2 Stop 막기 병합", dbg(two));
+
+  const again = run("Stop", [{ id: "s3-block", src: block("또") }], { payload: { ...payload, stop_hook_active: true } });
+  again.status === 0 && again.stdout.trim() === ""
+    ? ok("S3 이미 Stop 훅으로 이어 간 턴(stop_hook_active)이면 막기를 전파하지 않는다(끝없는 붙잡기 방지)")
+    : bad("S3 stop_hook_active 거름", dbg(again));
+
+  const noReason = run("Stop", [{ id: "s4-empty", src: 'process.stdout.write(JSON.stringify({decision:"block",reason:"  "}));\n' },
+    { id: "s4-text", src: 'process.stdout.write("완료\\n");\n' }], { payload });
+  noReason.status === 0 && noReason.stdout.trim() === ""
+    ? ok("S4 이유가 빈 막기 · 그냥 글은 전파하지 않는다(종전처럼 부수효과만)")
+    : bad("S4 빈 막기", dbg(noReason));
+
+  //  S5 — 실제 시드 훅 소스(file-link-guard)를 시드로(seed:true → 스레드 경로) 러너에 태운다. 훅 · 러너 · 스레드 흉내(stdin · exit)가
+  //   한 줄로 이어져야 하네스가 막기를 받는다 — 셋 중 하나만 어긋나도 S1 은 초록인데 실제 세션에선 아무 일도 없다.
+  const flg = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "examples", "file-link-guard.org-hook.mjs"), "utf8");
+  const reply = "시안: https://ws.app.lvly.io/ui/#/f?root=shared&path=project%2F12%2Fa.html";
+  const real = run("Stop", [{ id: "file-link-guard", src: flg, seed: true }],
+    { payload: { session_id: "s-flg-" + process.pid, hook_event_name: "Stop", stop_hook_active: false, cwd: "/work/shared/project/12", last_assistant_message: reply } });
+  let j5 = null; try { j5 = JSON.parse(real.stdout.trim()); } catch { /* */ }
+  real.status === 0 && j5?.decision === "block" && /\/work\/shared\/project\/12\/a\.html/.test(j5?.reason || "")
+    ? ok("S5 시드 훅 file-link-guard 를 러너에 태우면(스레드) 파일 웹 주소를 준 턴을 막고 경로를 돌려준다")
+    : bad("S5 file-link-guard 실제 소스", dbg(real));
+}
+
+finish("run-custom");

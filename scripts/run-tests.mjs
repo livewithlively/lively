@@ -25,6 +25,11 @@
 //  · `--itest` 는 실 DB 를 공유하니 직렬 고정(명시적 -j 로만 덮어씀).
 //  ⚠ 병렬은 경과시간을 단정하는 테스트(예: project-provision-async 의 `elapsed < 500`)를 부하로 흔들 수 있다.
 //   그런 flake 가 보이면 -j 를 낮추지 말고 해당 테스트의 상한을 부하 내성 있게 고치는 쪽이 맞다.
+//   다만 그 상한이 **제품의 마감 동작 자체**(훅이 1.2초에 끊는다 · 예산의 70% 에서 멈춘다)라 늘리면 사양이 바뀌는 시험은
+//   머리에 `// @lively-test exclusive` 를 달아 병렬 묶음이 끝난 뒤 혼자 돌린다(#5029 — 2코어 중앙 박스에서 넷이 그랬다).
+//  · **크롬 예열** — 브라우저 시험(헤드리스 크롬을 띄우는 시험)이 하나라도 있으면 시작하자마자 크롬을 한 번 띄워 두고, 그 예열이 끝날
+//    때까지 브라우저 시험만 안 띄운다(다른 시험은 그대로 돈다). 갓 뜬 CI 러너의 첫 크롬 몇 개가 기동에서만 10~25초 막혀 «30초 안에
+//    결과를 안 냈다» 로 빨갰다 — 근거·수치는 headless-chrome.mjs warmChrome. 끄기: LIVELY_TEST_CHROME_WARM=0.
 //
 // 사용: node scripts/run-tests.mjs                    전체 실행(병렬 · 끝까지)
 //       node scripts/run-tests.mjs <부분문자열>…       경로 부분일치만(여러 개면 OR)
@@ -39,13 +44,24 @@
 //       node scripts/run-tests.mjs --scope=kit,desktop 지정 디렉터리의 *.test.mjs 만 수집(src→dist 매핑 생략)
 //                                                     — 빌드 산출물이 없는 면(윈도우 CI)이 이 러너를 그대로 쓰게 한다
 //       node scripts/run-tests.mjs --budget=45         유닛 파일당 상한(초). 넘으면 통과해도 실패로 본다(#2457)
-import { readdirSync, existsSync } from "node:fs";
+//       node scripts/run-tests.mjs --shard=2/6         전체를 6조각으로 나눈 둘째 조각만(CI 가 잡 여럿으로 나눠 돈다 — 아래 «조각»)
+//       node scripts/run-tests.mjs --pg                ⑤계층: src/**/*.pg-test.mjs(실 Postgres — ITEMS_DATABASE_URL 필수 · 직렬)
+//       node scripts/run-tests.mjs --write-weights     이번 실행의 파일별 시간을 scripts/test-weights.json 에 적는다(조각 균형용)
+//
+// ── 조각 (#5603) ────────────────────────────────────────────────────────────────
+// CI 는 이 러너를 **잡 여럿으로 나눠** 부른다(`--shard=i/N`). 한 잡이 1,200 파일을 혼자 돌던 때 유닛만 511초였다(4코어 · CPU 합
+//  1749초) — 코어를 늘릴 수 없으니 러너를 늘린다. 나눔은 scripts/test-weights.json(파일별 초 — 2초 넘는 것만)을 보고 무거운 것부터
+//  가벼운 조각에 얹는다. 그 표가 낡거나 비어도 **빠지는 파일은 없다**(균형만 흐트러진다 — test-runner-schedule.mjs shardFiles).
+//  혼자 도는 시험은 러너 한 대를 통째로 쓰므로 비용을 코어 수만큼 곱해 센다.
+import { readdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { snapshotRealHome, verifyRealHome, formatChanges } from "./testguard-real-home.mjs";
 import { testChildEnv } from "./test-runner-env.mjs";
+import { readHead, isSoloTest, soloLast, mayStart, parseShard, shardFiles, usesBrowser, BROWSER_DIR } from "./test-runner-schedule.mjs";
+import { findChrome, warmChrome } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ENV_FILE_TESTS = new Set(["dist/org/delivery/static-context.test.js"]);
@@ -54,7 +70,13 @@ const ENV_FILE_TESTS = new Set(["dist/org/delivery/static-context.test.js"]);
 const DEFAULT_JOBS = Math.min(availableParallelism(), 8);
 const TEST_ENV = testChildEnv();
 
-const opts = { list: false, itest: false, build: false, failFast: false, verbose: false, slowest: 0, jobs: null, scope: [], budget: 0 };
+const opts = { list: false, itest: false, pg: false, build: false, failFast: false, verbose: false, slowest: 0, jobs: null, scope: [], budget: 0, shard: null, writeWeights: false };
+// 조각 균형용 파일별 시간(초). 없거나 깨져 있어도 러너는 돈다 — 모르는 파일은 1초로 센다.
+const WEIGHTS_FILE = path.join(ROOT, "scripts", "test-weights.json");
+const WEIGHT_FLOOR_MS = 2000;   // 이보다 빠른 파일은 적지 않는다(1,000줄짜리 표가 PR 마다 흔들린다) — 기본값 1초로 센다
+const SOLO_COST = 4;            // 혼자 도는 시험 1초 = 병렬 묶음의 4초(CI 러너 4코어를 통째로 쓴다)
+const posix = (f) => f.split(path.sep).join("/");
+const WEIGHTS = (() => { try { return JSON.parse(readFileSync(WEIGHTS_FILE, "utf8")); } catch { return {}; } })();
 // --scope 가 고를 수 있는 면 — 여기 없는 이름은 오타로 보고 죽인다(0건 매치 = 거짓 green 방지, --list 와 같은 원칙).
 const MJS_DIRS = ["kit", "scripts", "deploy", "desktop"];
 const filters = [];
@@ -75,6 +97,12 @@ for (let i = 0; i < argv.length; i++) {
   };
   if (key === "--list") opts.list = true;
   else if (key === "--itest") opts.itest = true;
+  else if (key === "--pg") opts.pg = true;
+  else if (key === "--write-weights") opts.writeWeights = true;
+  else if (key === "--shard") {
+    opts.shard = parseShard(val ?? argv[++i]);
+    if (!opts.shard) die(`--shard 는 i/N 꼴이어야 합니다(1 ≤ i ≤ N): ${val ?? argv[i] ?? ""}`);
+  }
   else if (key === "--build") opts.build = true;
   else if (key === "--fail-fast") opts.failFast = true;
   else if (key === "--verbose") opts.verbose = true;
@@ -92,6 +120,11 @@ for (let i = 0; i < argv.length; i++) {
   else if (a.startsWith("-")) die(`알 수 없는 옵션: ${a}\n(사용법은 ${path.relative(ROOT, fileURLToPath(import.meta.url))} 머리 주석)`);
   else filters.push(a);
 }
+if (opts.pg && (opts.itest || opts.scope.length)) die("--pg 는 --itest · --scope 와 함께 쓸 수 없습니다");
+// 표는 전체를 한 번 돌린 결과로만 고친다 — 일부만 돌린 시간으로 덮으면 나머지 파일의 몫이 사라진다.
+if (opts.writeWeights && (opts.shard || filters.length || opts.list)) die("--write-weights 는 전체 실행에서만 씁니다(--shard · 필터 · --list 없이)");
+// 실 DB 주소 없이 돌리면 105건이 저마다 다른 말로 죽는다 — 원인 하나를 먼저 말한다.
+if (opts.pg && !opts.list && !process.env.ITEMS_DATABASE_URL) die("--pg 는 실 Postgres 가 필요합니다 — ITEMS_DATABASE_URL 을 주세요(버려도 되는 DB · 스키마는 initAllSchemas 로 먼저)");
 
 // ── 빌드(선택) — `npm test` 는 종전 `npm run build && …` 였다. && 라서 빌드가 깨지면 테스트 결과를 하나도
 //  못 봤다(웹 tsc 타입오류 하나가 노드 테스트 160건을 가린다). 여기서 돌리면 빌드 실패를 **기억해두고**
@@ -114,6 +147,14 @@ if (opts.build) {
   }
 }
 
+/** src 아래의 pg-test 전부 — collect() 가 유닛 수집에서 빼는 바로 그 파일들이다. */
+function collectPg(dir) {
+  return readdirSync(path.join(ROOT, dir), { recursive: true })
+    .filter((p) => /\.pg-test\.mjs$/.test(p))
+    .map((p) => path.join(dir, p))
+    .sort();
+}
+
 function collect(dir, re) {
   const base = path.join(ROOT, dir);
   if (!existsSync(base)) return [];
@@ -124,7 +165,11 @@ function collect(dir, re) {
 }
 
 let files;
-if (opts.itest) {
+if (opts.pg) {
+  // ⑤계층(pg-test) — 실 Postgres 를 요구해 유닛 수집에서 빠지는 파일들. 종전엔 CI 워크플로에 파일마다 스텝으로 손수 적었다
+  //  (106 스텝 · 직렬 429초). 이제 여기서 자동으로 모으고 CI 는 조각으로 나눠 돈다 — 등록을 빠뜨릴 자리 자체가 없다.
+  files = collectPg("src");
+} else if (opts.itest) {
   // ②계층(itest) — 실 DB 필요. 기본 수집의 제외 규칙과 대칭이며, .env 를 자동 적용한다.
   files = readdirSync(path.join(ROOT, "scripts"), { recursive: true })
     .filter((p) => /\.itest\.mjs$/.test(p))
@@ -144,19 +189,33 @@ if (opts.itest) {
   files = [...srcTests, ...mjsTests];
 }
 if (filters.length) files = files.filter((f) => filters.some((s) => f.includes(s)));
+// 혼자 도는 시험(`// @lively-test exclusive`, 근거는 test-runner-schedule.mjs) — 맨 뒤로 모아 병렬 묶음이 끝난 뒤 하나씩 돌린다.
+const SOLO = new Set(files.filter((f) => { try { return isSoloTest(readHead(path.join(ROOT, f))); } catch { return false; } }));
+const collected = files;   // 조각으로 나누기 전의 전체 — --write-weights 가 «이번 계층의 파일» 을 안다
+if (opts.shard) {
+  const costOf = (f) => Math.max(0.1, Number(WEIGHTS[posix(f)]) || 1) * (SOLO.has(f) ? SOLO_COST : 1);
+  files = shardFiles(files, opts.shard.total, costOf)[opts.shard.index - 1];
+}
+files = soloLast(files, SOLO);
 
 if (opts.list) {
-  for (const f of files) console.log(f);
+  //  한 번에 쓰고 다 비운 뒤 끝낸다 — 줄마다 찍고 곧바로 process.exit 하면 파이프로 받는 쪽이 늦을 때 꼬리가 버려진다(리눅스 실측:
+  //   파이프 용량을 넘는 몫은 비동기로 남고 exit 이 그것을 버린다. 사용자의 파이프 총량이 한도를 넘은 기계에선 새 파이프가 4KB 라
+  //   39KB 목록도 잘린다 — 맨 뒤에 모인 혼자 도는 파일이 통째로 빠졌다, #5029 PR #1537 첫 판의 CI).
+  const listing = files.map((f) => `${f}\n`).join("");
+  await new Promise((done) => process.stdout.write(listing, done));
   process.exit(0);
 }
 if (!files.length) {
-  console.error(filters.length ? `일치하는 테스트가 없습니다: ${filters.join(" ")}` : "발견된 테스트가 없습니다");
+  console.error(filters.length ? `일치하는 테스트가 없습니다: ${filters.join(" ")}`
+    : opts.shard ? `조각 ${opts.shard.index}/${opts.shard.total} 에 든 테스트가 없습니다 — 조각 수가 파일 수(${collected.length})보다 많다`
+    : "발견된 테스트가 없습니다");
   process.exit(1);
 }
 
 // 테스트를 하나라도 띄우기 전에 격리 린트를 선행한다. R3 위반 테스트가 setup/에 추가돼도 알파벳 순서나
 // 병렬 스케줄 때문에 린트보다 먼저 실행되어 capability를 얻는 창이 없어야 한다. 필터로 한 파일만 돌려도 동일하다.
-if (!opts.itest) {
+if (!opts.itest && !opts.pg) {
   const isolationPreflight = path.join(ROOT, "kit", "testlib", "test-isolation-lint.test.mjs");
   const r = spawnSync(process.execPath, [isolationPreflight], { cwd: ROOT, stdio: "inherit", env: TEST_ENV });
   if (r.status !== 0) {
@@ -193,7 +252,35 @@ process.on("exit", () => {
   }
 });
 
-const jobs = Math.max(1, Math.min(opts.jobs ?? (opts.itest ? 1 : DEFAULT_JOBS), files.length));
+// ── 크롬 예열 — 브라우저 시험은 예열이 끝난 뒤에 띄운다(근거: headless-chrome.mjs warmChrome · 판정: test-runner-schedule.mjs usesBrowser) ──
+//  병렬일 땐 예열이 다른 시험과 나란히 돈다. 차례는 바꾸지 않는다 — 예열 중에 차례가 브라우저 시험에 오면 그 뒤 파일도 함께 기다린다.
+//   CI 조각에선 첫 브라우저 시험이 시작 13~61초 뒤에야 차례가 오고 예열은 3~12초라 대개 아무도 안 기다린다.
+//   직렬(-j 1)에선 spawnSync 가 이벤트 루프를 막아 예열이 첫 브라우저 시험 앞에서 차례로 돈다.
+//  예열이 실패하거나 상한(90초)에 걸려도 브라우저 시험은 그대로 띄운다 — 판정은 시험이 제 상한으로 한다(예열은 시험을 바꾸지 않는다).
+//  중단(SIGINT·SIGTERM)이나 --fail-fast 로 멈추면 예열 크롬을 거둔다(warmAbort) — 남은 예열을 기다리며 매달리지 않는다.
+const BROWSER = new Set(files.filter((f) => {
+  if (!posix(f).startsWith(BROWSER_DIR) || missing.has(f)) return false;
+  try { return usesBrowser(readFileSync(path.join(ROOT, f), "utf8")); } catch { return false; }
+}));
+const warm = { pending: false, done: null, heldAt: 0 };
+const warmAbort = new AbortController();
+const chromeBin = BROWSER.size && process.env.LIVELY_TEST_CHROME_WARM !== "0" ? findChrome() : null;
+if (chromeBin) {
+  warm.pending = true;
+  warm.done = warmChrome(chromeBin, { signal: warmAbort.signal }).then((r) => {
+    warm.pending = false;
+    if (warmAbort.signal.aborted) return;   // 중단·첫 실패로 거둔 예열 — 알릴 것이 없다
+    const secs = (r.ms / 1000).toFixed(1);
+    const held = warm.heldAt ? ` · 그동안 브라우저 시험이 ${((Date.now() - warm.heldAt) / 1000).toFixed(1)}s 기다렸다` : "";
+    console.log(r.ok
+      ? `— 크롬 예열 ${secs}s — 브라우저 시험 ${BROWSER.size}건은 이 뒤에 띄운다${held}`
+      : `— 크롬 예열 실패 ${secs}s(${r.note}) — 브라우저 시험 ${BROWSER.size}건은 그대로 띄운다${held}`);
+  });
+}
+const heldForWarm = (f) => warm.pending && BROWSER.has(f);
+
+// --pg 도 --itest 처럼 실 DB 하나를 나눠 쓰니 직렬 고정이다(명시적 -j 로만 덮는다).
+const jobs = Math.max(1, Math.min(opts.jobs ?? (opts.itest || opts.pg ? 1 : DEFAULT_JOBS), files.length));
 const argsFor = (f) => (opts.itest || ENV_FILE_TESTS.has(f) ? ["--env-file-if-exists=.env", f] : [f]);
 const label = (r) => (r.missing ? "빌드 산출물 없음" : r.signal ? `signal ${r.signal}` : `exit ${r.status ?? 1}`);
 
@@ -203,6 +290,7 @@ let done = 0;
 let failed = 0;
 let interrupted = false;
 const t0 = Date.now();
+let wake = () => {};   // 병렬 펌프를 다시 돌린다 — 예열을 기다리던 중(돌고 있는 자식 0)에 중단돼도 끝나게
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
@@ -210,6 +298,8 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
     interrupted = true;
     console.error(`\n${sig} — 실행 중인 테스트 ${live.size}건 정리 후 중단합니다.`);
     for (const c of live.keys()) c.kill("SIGKILL");
+    warmAbort.abort();
+    wake();
   });
 }
 
@@ -219,7 +309,9 @@ const record = (idx, r) => {
   if (r.status !== 0) failed++;
 };
 
-if (jobs === 1) {
+// --pg 는 직렬이어도 아래 버퍼링 경로로 돈다 — CI 로그가 통과 105줄 + 실패한 파일의 전문으로 읽힌다(종전엔 스텝 106개가 그 일을 했다).
+//  한 파일을 눈으로 따라가려면 `node <파일>` 로 직접 돌린다.
+if (jobs === 1 && !opts.pg) {
   // 직렬 — 종전과 같이 자식 출력을 그대로 흘린다(버퍼링 없음). 한 건을 눈으로 따라갈 때 이 모드.
   for (let idx = 0; idx < files.length; idx++) {
     if (interrupted) break;
@@ -227,6 +319,7 @@ if (jobs === 1) {
     if (missing.has(f)) {
       record(idx, { f, ms: 0, status: 1, signal: null, missing: true });
     } else {
+      if (heldForWarm(f)) { warm.heldAt ||= Date.now(); await warm.done; if (interrupted) break; }
       const t = Date.now();
       const r = spawnSync(process.execPath, argsFor(f), { cwd: ROOT, stdio: "inherit", env: TEST_ENV });
       record(idx, { f, ms: Date.now() - t, status: r.status, signal: r.signal });
@@ -249,10 +342,18 @@ if (jobs === 1) {
   };
 
   let next = 0;
+  let soloAnnounced = false;
   await new Promise((resolve) => {
     const pump = () => {
-      while (!interrupted && !(opts.failFast && failed) && live.size < jobs && next < files.length) {
+      let holding = false;
+      while (!interrupted && !(opts.failFast && failed) && next < files.length && mayStart(SOLO.has(files[next]), live.size, jobs)) {
+        //  예열이 안 끝났으면 브라우저 시험에서 멈춘다(차례는 바꾸지 않는다 — 뒤의 파일도 함께 기다린다). 예열이 끝나면 다시 돈다.
+        if (heldForWarm(files[next])) { warm.heldAt ||= Date.now(); holding = true; break; }
         const idx = next++;
+        if (SOLO.has(files[idx]) && !soloAnnounced) {
+          soloAnnounced = true;
+          console.log(`— 혼자 도는 시험 ${files.length - idx}건(벽시계 마감 단언 · @lively-test exclusive) — 하나씩 돌린다`);
+        }
         const f = files[idx];
         if (missing.has(f)) {
           record(idx, { f, ms: 0, status: 1, signal: null, missing: true });
@@ -282,11 +383,15 @@ if (jobs === 1) {
         child.on("error", (err) => finish(err.code === "ENOENT" ? 127 : 1, null, err));
         child.on("close", (status, signal) => finish(status, signal));
       }
-      if (live.size === 0) resolve();
+      if (live.size === 0 && !holding) resolve();
     };
+    wake = pump;
+    warm.done?.then(pump);
     pump();
   });
 }
+//  여기까지 예열이 안 끝났다면 브라우저 시험에 차례가 안 온 실행이다(--fail-fast · 중단) — 예열 크롬을 거둔다.
+if (warm.pending) warmAbort.abort();
 
 // ── 보고 ──
 const wall = `${((Date.now() - t0) / 1000).toFixed(1)}s`;
@@ -315,7 +420,20 @@ if (opts.slowest) {
   for (const r of top) console.log(`  ${((r.ms / 1000).toFixed(1) + "s").padStart(7)}  ${((r.ms / sum) * 100).toFixed(1).padStart(4)}%  ${r.f}`);
 }
 
-const suffix = `${wall}${jobs > 1 ? `, -j ${jobs}` : ", 직렬"}`;
+// ── 조각 균형용 시간표 갱신(선택) — 전부 통과한 전체 실행에서만. 다른 계층(유닛 ↔ pg)의 몫은 건드리지 않는다. ──
+if (opts.writeWeights && ran.length === collected.length && ran.every((r) => r.status === 0)) {
+  const mine = new Set(collected.map(posix));
+  const next = Object.fromEntries(Object.entries(WEIGHTS).filter(([k]) => !mine.has(k)));
+  for (const r of ran) if (r.ms >= WEIGHT_FLOOR_MS) next[posix(r.f)] = Math.round(r.ms / 1000);
+  const sorted = Object.fromEntries(Object.keys(next).sort().map((k) => [k, next[k]]));
+  writeFileSync(WEIGHTS_FILE, `${JSON.stringify(sorted, null, 1)}\n`);
+  console.log(`\n시간표 갱신: ${path.relative(ROOT, WEIGHTS_FILE)} (${Object.keys(sorted).length}건 · ${WEIGHT_FLOOR_MS / 1000}초 이상만)`);
+} else if (opts.writeWeights) {
+  console.error("\n시간표는 그대로 둡니다 — 전부 통과한 전체 실행의 시간만 적습니다(실패 · 중단 · 미실행이 있었다).");
+}
+
+const shardNote = opts.shard ? `, 조각 ${opts.shard.index}/${opts.shard.total}` : "";
+const suffix = `${wall}${jobs > 1 ? `, -j ${jobs}` : ", 직렬"}${shardNote}`;
 if (!fails.length && !buildFailed && !interrupted && !homeDirty.length && !overBudget.length) {
   console.log(`\n✓ ${ran.length} test files passed (${suffix})`);
   process.exitCode = 0;

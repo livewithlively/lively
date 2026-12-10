@@ -6,6 +6,7 @@
 //
 // ⚠ 왜 핸들러에서 막나: 등록 시점 필터(tools/list 숨김)만 두면, 무상태 /mcp 는 요청마다 재계산되지만
 //  sessioned 모드는 initialize 시점 서버를 재사용해 필터가 동결된다. 그래서 requireScope 옆에서 매 호출 재판정한다.
+import { applyJobCeiling } from "../auth/job-ceiling.js";   // #5806 작업 상한
 import { HttpError } from "../http-error.js";
 import type { LivelyUser } from "../context.js";
 import { mintToken } from "../org/store/tokens.js";
@@ -28,7 +29,9 @@ export async function mintAppToken(
   memberId: string, appId: string, actor?: string,
   //  #4490 — 작업 컨테이너는 작업 상한만큼만 살 토큰을 받고(ttlSec), 끝날 때 해시로 폐기한다(tokenHash). 생략하면 종전 그대로.
   //  #4891 — appServerPrincipal: 주체를 앱 서버 급으로(능력 API · /mcp 에서만 · 무조건 통과 도구 없음 — tokens.mintToken 머리말).
-  opts: { ttlSec?: number; appServerPrincipal?: boolean } = {},
+  //  도구 상한(toolCeiling) — 앱 AI 작업의 작업별 허용 목록(ai.tools · agent-jobs/service.onBoot). 생략 · null 이면 앱 동의 전체(종전).
+  //  #5806 scopeCeiling — 작업을 보낸 주체의 상한(auth/job-ceiling). 있으면 앱 동의를 그 범위로 더 자른다(소스 한정 DB 는 그 소스로). 생략 · null 이면 종전 그대로.
+  opts: { ttlSec?: number; appServerPrincipal?: boolean; toolCeiling?: readonly string[] | null; scopeCeiling?: readonly string[] | null } = {},
 ): Promise<{ token: string; expiresAt: Date | null; tokenHash: string }> {
   const app = await getApp(appId);
   //  #4667 — 남이 만들고 있는(나만 보는) 앱으로는 세션을 못 연다(없는 앱과 같다).
@@ -38,9 +41,10 @@ export async function mintAppToken(
   const grant = await getActiveGrant(appId, memberId);
   if (!grant) throw new HttpError(403, `앱 '${appId}' 사용 동의(grant)가 없습니다 — me_app_grant 필요`);
   const { token, expiresAt, tokenHash } = await mintToken({
-    userId: memberId, memberId, scopes: grant.scopes,
+    userId: memberId, memberId, scopes: opts.scopeCeiling ? applyJobCeiling(grant.scopes, opts.scopeCeiling).scopes : grant.scopes,
     label: `app:${appId}`, appId, expiresInSec: opts.ttlSec && opts.ttlSec > 0 ? Math.min(opts.ttlSec, APP_TOKEN_TTL_SEC) : APP_TOKEN_TTL_SEC,
     ...(opts.appServerPrincipal === true ? { appServerPrincipal: true } : {}),
+    ...(opts.toolCeiling != null ? { toolCeiling: opts.toolCeiling } : {}),
   }, actor ?? "app-spawn", "terminal-sessions");
   return { token, expiresAt, tokenHash };
 }
@@ -108,8 +112,12 @@ export function decideAppTool(appId: string | undefined, tools: string[] | null,
   return toolAllowed(tools, toolName);
 }
 
-/** 이 유저(앱 세션이면 user.appId 존재)가 이 도구를 호출할 수 있나. 일반 세션(appId 없음)은 항상 true. */
+/** 이 유저가 이 도구를 호출할 수 있나 — 도구 상한(toolCeiling)이 있으면 그 안의 이름만, 그다음 앱 세션(user.appId 있음)은 그 앱 동의로 좁힌다.
+ *  상한도 앱도 없는 일반 세션은 항상 true. */
 export async function appToolAllowed(user: LivelyUser, toolName: string): Promise<boolean> {
+  //  도구 상한(앱 AI 작업 토큰 — 매니페스트 ai.tools)은 무엇보다 먼저 본다: 정확한 이름이 목록에 있어야 한다. 세션 배관 면제(EXEMPT)도 상한을 넘지 못한다 —
+  //   작업 AI 는 키트 훅이 꺼져(runner.claudeJobArgv) 배관을 쓰지 않는다. 상한 안이어도 아래 앱 동의를 또 통과해야 한다. 빈 상한([])은 아무것도 허락하지 않는다.
+  if (user.toolCeiling != null && !user.toolCeiling.includes(toolName)) return false;
   if (!user.appId) return true; // DB 조회 없이 빠르게 통과(일반 세션 핫패스)
   const tools = await grantTools(user.appId, user.userId);
   //  #4483 앱 서버 주체(제3자 서버 코드가 방문자 이름으로 부른다)는 세션 배관 면제를 안 탄다 — 훅 소스·자산 본문·회사 컨텍스트를
@@ -119,7 +127,17 @@ export async function appToolAllowed(user: LivelyUser, toolName: string): Promis
 
 /** requireScope 옆에서 부르는 게이트. 앱 세션이 허용 밖 도구를 부르면 403. */
 export async function requireAppTool(user: LivelyUser, toolName: string): Promise<void> {
+  //  상한 밖은 앱 동의 밖과 고칠 곳이 달라 말을 나눈다 — 앱 제작자가 매니페스트 ai.tools 를 고치면 된다.
+  if (user.toolCeiling != null && !user.toolCeiling.includes(toolName)) {
+    throw new HttpError(403, `이 작업은 '${toolName}' 도구를 쓸 수 없습니다(앱이 이 작업에 허용한 도구 밖 — 매니페스트 ai.tools · 에이전트면 「에이전트」 화면의 손발 설정)`);
+  }
   if (!(await appToolAllowed(user, toolName))) {
+    //  #1644 — 앱이 지금 선언한 도구인데 그 사람의 동의가 예전 범위라 막힌 것이면 «다시 동의» 로 말한다(앱 화면 다리 #4225 와 같은 글 ·
+    //   code consent_required · 동의할 곳). 앱 서버는 그 까닭과 주소를 사람에게 그대로 전할 수 있다. 선언 밖 도구는 종전 «권한 밖» 그대로.
+    //   막힌 길에서만 읽는다(앱 · 판 · 동의 · 구성원) — 통과하는 호출의 비용은 그대로다. 순환을 피해 부를 때 가져온다.
+    const { appRegrantError } = await import("./app-consent-gap.js");
+    const regrant = await appRegrantError(user, { tool: toolName });
+    if (regrant) throw regrant;
     throw new HttpError(403, `이 앱 세션은 '${toolName}' 도구를 쓸 수 없습니다(앱 권한 밖)`);
   }
 }

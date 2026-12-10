@@ -290,7 +290,7 @@ try {
     const id = await running("l1");
     await st.finishAgentJob(id, { status: "done", result: { text: "가".repeat(1000) }, tail: "꼬리", from: ["running"] });
     const a = await st.getAgentJobAuth(id);
-    chk("I1 콜백 대조는 다섯 칸만 읽는다(비밀 셋 — 부트 · 실패 보고 #4829 · 콜백)", a && Object.keys(a).sort().join(",") === "boot_hash,fail_hash,id,secret_hash,status", JSON.stringify(a && Object.keys(a)));
+    chk("I1 콜백 대조는 여섯 칸만 읽는다(비밀 셋 — 부트 · 실패 보고 #4829 · 콜백 · 실행 계정 종류 #5101 — 기록 받는 문이 본문 전에 본다)", a && Object.keys(a).sort().join(",") === "account_kind,boot_hash,fail_hash,id,secret_hash,status", JSON.stringify(a && Object.keys(a)));
     chk("I1 없는 작업은 null", (await st.getAgentJobAuth(987654321)) === null);
     const [l] = await st.listAgentJobs({ requester: `${REQ}l1`, limit: 5 });
     const leaked = ["prompt", "result", "output_tail", "boot_hash", "fail_hash", "secret_hash", "mcp_token_hash"].filter((k) => k in l);
@@ -430,6 +430,567 @@ try {
     chk("P4 다시 돌리면 지울 것이 없다(멱등)", (await st.pruneAgentJobs(90)) === 0);
   }
 
+  // ── S. 공용 시트(#5081) — 표시는 넣을 때만 적고 따로 읽는다 · 실 SQL 자리 주기 · 칸이 아직 없을 때(롤 창) ──────────────────
+  {
+    await cleanup();
+    const seat = `${REQ}seat`;
+    const shared = (who) => job(who, { accountMember: seat, appId: "crm", projectId: null, cwd: "/work/apps/crm", sharedSeat: true });
+    const s1 = await st.insertAgentJob(shared("alice"), ROOMY);
+    const s0 = await st.insertAgentJob(job("plain"), ROOMY);
+    chk("S1 공용 시트 표시 — 넣으면 true · 보통 작업은 false · 없는 id 는 false",
+      (await st.agentJobSharedSeat(s1.row.id)) === true && (await row(s1.row.id)).shared_seat === true
+        && (await st.agentJobSharedSeat(s0.row.id)) === false && (await row(s0.row.id)).shared_seat === false && (await st.agentJobSharedSeat(2 ** 40)) === false);
+    chk("S1b 행 읽기(COLS)는 그 칸을 싣지 않는다 — 롤 창에서 «없는 칸» 으로 깨지지 않게", !("shared_seat" in s1.row) && !("shared_seat" in (await st.getAgentJob(s1.row.id))),
+      JSON.stringify(Object.keys(s1.row)));
+    await cleanup();
+    //  S2 실 SQL 자리 주기 — 시트 묶음에 든 주인의 구독 작업은 보낸 사람당 1 · 시트 전체 2 · 다른 계정 작업은 따로.
+    for (const who of ["a", "b", "c"]) await st.insertAgentJob(shared(who), ROOMY);
+    await st.insertAgentJob(job("d"), ROOMY);
+    const P2 = { max_running: 10, max_running_per_member: 1, max_running_per_service_seat: 2 };
+    const got = await st.claimAgentJobs(P2, mint, { sharedSeats: new Set([seat]) });
+    const reqs = got.map((g) => g.row.requester.slice(REQ.length)).sort();
+    chk("S2 실 SQL — 시트 작업은 둘만(사람 셋 중) · 다른 계정 작업은 선다", JSON.stringify(reqs) === JSON.stringify(["a", "b", "d"]), JSON.stringify(reqs));
+    const more = await st.claimAgentJobs(P2, mint, { sharedSeats: new Set([seat]) });
+    chk("S2b 경계 — 시트에 이미 2(상한)가 돌면 셋째는 기다린다", more.length === 0, JSON.stringify(more.map((g) => g.row.id)));
+    await cleanup();
+    for (const who of ["a", "b"]) await st.insertAgentJob(shared(who), ROOMY);
+    const plainClaim = await st.claimAgentJobs(P2, mint);
+    chk("S2c 시트 묶음을 안 주면 — 구독 주인 하나로 센다(종전 · 하나만)", plainClaim.length === 1, String(plainClaim.length));
+    await cleanup();
+    //  S3 칸이 아직 없을 때(매니지드 롤이 새 게이트웨이를 마이그레이션보다 먼저 띄우는 몇 분) — 표시 읽기는 false(던지지 않음),
+    //   보통 접수 · 자리 주기 · 행 읽기는 그대로 돈다, 공용 시트 접수만 «없는 칸» 으로 실패한다. 끝나면 칸을 되돌린다(같은 DDL).
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS shared_seat`);
+    try {
+      const p0 = await st.insertAgentJob(job("roll"), ROOMY);
+      const read = await st.agentJobSharedSeat(p0.row.id);
+      let sharedInsert = null;
+      try { await st.insertAgentJob(shared("x"), ROOMY); } catch (e) { sharedInsert = e; }
+      const claimed = await st.claimAgentJobs(WIDE, mint, { sharedSeats: new Set([seat]) });
+      const again = await st.getAgentJob(p0.row.id);
+      chk("S3 칸이 없을 때 — 표시 읽기 false · 보통 접수 · 자리 주기 · 행 읽기는 돈다 · 공용 시트 접수만 42703",
+        read === false && claimed.some((g) => g.row.id === p0.row.id) && again?.id === p0.row.id && sharedInsert?.code === "42703",
+        JSON.stringify({ read, claimed: claimed.map((g) => g.row.id), again: again?.id, code: sharedInsert?.code }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS shared_seat BOOLEAN NOT NULL DEFAULT false`);
+    }
+    await cleanup();
+  }
+
+  // ── O. 앱 서버의 본인 구독(#1639) — 표시는 그 작업일 때만 적고 따로 읽는다 · 칸이 아직 없을 때(롤 창) ───────────────────────
+  {
+    await cleanup();
+    const own = (who) => job(who, { accountMember: `${REQ}${who}`, appId: "crm", projectId: null, cwd: "/work/apps/crm", appServerOwn: true });
+    const o1 = await st.insertAgentJob(own("alice"), ROOMY);
+    const o0 = await st.insertAgentJob(job("plain"), ROOMY);
+    chk("O1 표시 — 넣으면 true · 보통 작업은 false · 없는 id 는 false",
+      (await st.agentJobAppServerOwn(o1.row.id)) === true && (await row(o1.row.id)).app_server_own === true
+        && (await st.agentJobAppServerOwn(o0.row.id)) === false && (await row(o0.row.id)).app_server_own === false && (await st.agentJobAppServerOwn(2 ** 40)) === false);
+    chk("O1b 행 읽기(COLS)는 그 칸을 싣지 않는다 — 롤 창에서 «없는 칸» 으로 깨지지 않게", !("app_server_own" in o1.row) && !("app_server_own" in (await st.getAgentJob(o1.row.id))),
+      JSON.stringify(Object.keys(o1.row)));
+    await cleanup();
+    //  O2 칸이 아직 없을 때 — 표시 읽기는 false(던지지 않음) · 보통 접수 · 자리 주기 · 행 읽기는 그대로 · 표시를 단 접수만 «없는 칸». 끝나면 같은 DDL 로 되돌린다.
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS app_server_own`);
+    try {
+      const p0 = await st.insertAgentJob(job("roll"), ROOMY);
+      const read = await st.agentJobAppServerOwn(p0.row.id);
+      let ownInsert = null;
+      try { await st.insertAgentJob(own("x"), ROOMY); } catch (e) { ownInsert = e; }
+      const claimed = await st.claimAgentJobs(WIDE, mint);
+      const again = await st.getAgentJob(p0.row.id);
+      chk("O2 칸이 없을 때 — 표시 읽기 false · 보통 접수 · 자리 주기 · 행 읽기는 돈다 · 표시를 단 접수만 42703",
+        read === false && claimed.some((g) => g.row.id === p0.row.id) && again?.id === p0.row.id && ownInsert?.code === "42703",
+        JSON.stringify({ read, claimed: claimed.map((g) => g.row.id), again: again?.id, code: ownInsert?.code }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS app_server_own BOOLEAN NOT NULL DEFAULT false`);
+    }
+    await cleanup();
+  }
+
+  // ── TR. API 키 작업의 대화 기록(#5101) — 도는 API 키 작업만 적힌다 · 바이트 그대로 · 정리는 끝난 지 N일 지난 기록만(행은 남음) · 칸이 아직 없을 때(롤 창) ──
+  {
+    await cleanup();
+    const CONV = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    const bytes = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff, 0x00, 0x01, 0x02]);   // 아무 바이트(저장소는 내용을 보지 않는다 — 풀어 보기는 서비스 몫)
+    const keyRunning = async (who) => {
+      const r = await st.insertAgentJob(job(who, { accountKind: "api_key", accountMember: null }), ROOMY);
+      const c = (await claimAll()).find((x) => x.row.id === r.row.id);
+      await st.bootAgentJob(r.row.id, c.row.boot_hash, "a".repeat(64));
+      return r.row.id;
+    };
+    const k1 = await keyRunning("tr1");
+    const s1 = await running("tr2");                                   // 구독 작업(도는 중)
+    const q1 = (await st.insertAgentJob(job("tr3", { accountKind: "api_key", accountMember: null }), ROOMY)).row.id;   // 기다리는 API 키 작업
+    chk("TR1 도는 API 키 작업만 적힌다 — 구독 작업 · 기다리는 작업은 false · 한 작업에 한 번만(두 번째 보고는 false · 첫 기록 그대로 — 격리 리뷰)",
+      (await st.setAgentJobTranscript(k1, CONV, bytes, 123)) === true && (await st.setAgentJobTranscript(s1, CONV, bytes, 1)) === false
+        && (await st.setAgentJobTranscript(q1, CONV, bytes, 1)) === false && (await st.agentJobTranscript(s1)) === null
+        && (await st.setAgentJobTranscript(k1, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", Buffer.from("두 번째"), 7)) === false
+        && (await st.agentJobTranscriptConv(k1)) === CONV && Buffer.compare((await st.agentJobTranscript(k1)).gz, bytes) === 0);
+    //  #5082 도커 실행면 — 부르는 쪽이 o.subscription 을 실으면 도는 구독 작업도 적는다(그 실행면은 projects/ 를 작업마다 덮어 대화가 홈에 남지 않는다).
+    //   기다리는 작업 · 두 번째 보고는 그대로 false.
+    const s2 = await running("tr2b");
+    const q2 = (await st.insertAgentJob(job("tr3b"), ROOMY)).row.id;   // 기다리는 구독 작업
+    chk("TR1b 구독 작업은 o.subscription 일 때만 적힌다 — 도는 작업만 · 한 번만 · 실지 않으면 false(종전)",
+      (await st.setAgentJobTranscript(s2, CONV, bytes, 9, { subscription: false })) === false
+        && (await st.setAgentJobTranscript(s2, CONV, bytes, 9, { subscription: true })) === true && (await st.agentJobTranscriptConv(s2)) === CONV
+        && (await st.setAgentJobTranscript(s2, CONV, Buffer.from("두 번째"), 7, { subscription: true })) === false
+        && (await st.setAgentJobTranscript(q2, CONV, bytes, 9, { subscription: true })) === false);
+    const got = await st.agentJobTranscript(k1);
+    const r1 = await row(k1);
+    chk("TR2 읽기 — 대화 id · 바이트 그대로 · 풀린 크기 칸 · 대화 id 만 읽기 · 없는 id 는 null",
+      got?.conv === CONV && Buffer.compare(got.gz, bytes) === 0 && r1.transcript_bytes === 123 && (await st.agentJobTranscriptConv(k1)) === CONV
+        && (await st.agentJobTranscriptConv(2 ** 40)) === null && (await st.agentJobTranscript(2 ** 40)) === null,
+      JSON.stringify({ conv: got?.conv, bytes: r1.transcript_bytes }));
+    chk("TR2b 행 읽기(COLS)는 기록 칸을 싣지 않는다 — 감시 · 목록이 큰 본문을 읽지 않게 · 롤 창에서 «없는 칸» 으로 깨지지 않게",
+      !("transcript" in (await st.getAgentJob(k1))) && !("transcript_conv" in (await st.getAgentJob(k1))));
+    await st.finishAgentJob(k1, { status: "done", error: null, from: ["running"] });
+    chk("TR3 끝난 작업엔 더 적히지 않는다(늦은 보고) · 앞 기록은 그대로", (await st.setAgentJobTranscript(k1, CONV, Buffer.from("늦은 것"), 9)) === false
+      && Buffer.compare((await st.agentJobTranscript(k1)).gz, bytes) === 0);
+    //  정리 — 끝난 지 20일 · 3일 · 도는 중(기록 있음) 셋에 14일로.
+    const k2 = await keyRunning("tr4");
+    await st.setAgentJobTranscript(k2, CONV, bytes, 8);
+    const k3 = await keyRunning("tr5");
+    await st.setAgentJobTranscript(k3, CONV, bytes, 8);
+    await st.finishAgentJob(k2, { status: "done", error: null, from: ["running"] });
+    await itemsPool.query(`UPDATE org_agent_job SET ended_at = now() - interval '20 days' WHERE id=$1`, [k1]);
+    await itemsPool.query(`UPDATE org_agent_job SET ended_at = now() - interval '3 days' WHERE id=$1`, [k2]);
+    const cleared = await st.pruneAgentJobTranscripts(14);
+    const after1 = await row(k1);
+    chk("TR4 정리 — 끝난 지 14일 지난 기록만 비운다(세 칸 모두) · 행은 남는다 · 3일 된 것 · 도는 작업의 기록은 그대로",
+      cleared === 1 && after1 && after1.transcript === null && after1.transcript_conv === null && after1.transcript_bytes === null
+        && (await st.agentJobTranscript(k2)) !== null && (await st.agentJobTranscript(k3)) !== null,
+      JSON.stringify({ cleared, row: !!after1, t: after1?.transcript }));
+    const negative = await st.pruneAgentJobTranscripts(-1);
+    const zero = await st.pruneAgentJobTranscripts(0);
+    chk("TR4b 정리 — 음수 일수는 아무것도 안 한다 · 0(보관 안 함)은 끝난 작업의 기록을 모두 비운다(3일 된 것도) · 도는 작업의 기록은 그대로",
+      negative === 0 && zero === 1 && (await st.agentJobTranscript(k2)) === null && (await st.agentJobTranscript(k3)) !== null,
+      JSON.stringify({ negative, zero }));
+    //  TR6 이어받을 대화가 있나(ai-runs/live.resumeTargetOf) — 작업 행의 대화 · 게이트웨이가 보관한 기록으로 판정한다(실제 DB · 격리 리뷰 «시험 없음»).
+    const { resumeTargetOf } = await import(`${DIST}/ai-runs/live.js`);
+    const CONV2 = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const endWith = (id, conv) => st.finishAgentJob(id, { status: "done", error: null, conversationId: conv, from: ["running"] });
+    const kOk = await keyRunning("tr6a"); await st.setAgentJobTranscript(kOk, CONV, bytes, 8); await endWith(kOk, CONV);
+    const kNone = await keyRunning("tr6b"); await endWith(kNone, CONV);
+    const kOther = await keyRunning("tr6c"); await st.setAgentJobTranscript(kOther, CONV2, bytes, 8); await endWith(kOther, CONV);
+    const kSub = await running("tr6d"); await endWith(kSub, CONV);
+    const kNoConv = await keyRunning("tr6e"); await endWith(kNoConv, null);
+    const [tOk, tNone, tOther, tSub, tNoConv, tGone] = await Promise.all([kOk, kNone, kOther, kSub, kNoConv, 2 ** 40].map((id) => resumeTargetOf(id)));
+    chk("TR6 이어받을 대화 — API 키 작업은 보관한 기록의 대화가 그 작업의 대화일 때만 · 구독 작업은 기록 없이 · 대화 없는 작업은 안 됨 · 없는 작업은 null",
+      tOk?.resumable === true && tOk.conversation === CONV && tOk.projectId === 1 && tOk.why === null
+        && tNone?.resumable === false && /transcript_keep_days/.test(String(tNone.why)) && tOther?.resumable === false
+        && tSub?.resumable === true && tSub.conversation === CONV && tNoConv?.resumable === false && tNoConv.conversation === null && tGone === null,
+      JSON.stringify({ tOk, tNone: tNone?.resumable, tOther: tOther?.resumable, tSub: tSub?.resumable, tNoConv: tNoConv?.resumable, tGone }));
+    //  TR6b(#5082) 구독 작업의 기록 자리를 덮는 실행면(도커) — 구독 작업도 보관한 기록의 대화가 그 작업의 대화일 때만 잇는다(홈에 남지 않는다).
+    //   실행면 판정은 o.subscriptionTranscripts 로 준다(이 시험 박스는 도커 실행면이 아니다 — 격리 리뷰 «도커 갈래를 시험이 못 본다»).
+    const kSubKept = await running("tr6f"); await st.setAgentJobTranscript(kSubKept, CONV, bytes, 8, { subscription: true }); await endWith(kSubKept, CONV);
+    const kSubOther = await running("tr6g"); await st.setAgentJobTranscript(kSubOther, CONV2, bytes, 8, { subscription: true }); await endWith(kSubOther, CONV);
+    const dk = { subscriptionTranscripts: true };
+    const [dSub, dKept, dOther, dKey, dKeyNone] = await Promise.all([kSub, kSubKept, kSubOther, kOk, kNone].map((id) => resumeTargetOf(id, dk)));
+    const [hKept] = await Promise.all([kSubKept].map((id) => resumeTargetOf(id, { subscriptionTranscripts: false })));
+    chk("TR6b 도커 실행면의 구독 작업 — 보관한 기록의 대화가 그 작업의 대화일 때만 · 기록 없음 · 다른 대화는 안 됨 / API 키 작업은 그대로 / 다른 실행면은 기록 없이",
+      dSub?.resumable === false && /transcript_keep_days/.test(String(dSub.why)) && dKept?.resumable === true && dKept.conversation === CONV
+        && dOther?.resumable === false && dKey?.resumable === true && dKeyNone?.resumable === false && hKept?.resumable === true,
+      JSON.stringify({ dSub: dSub?.resumable, dKept: dKept?.resumable, dOther: dOther?.resumable, dKey: dKey?.resumable, dKeyNone: dKeyNone?.resumable, hKept: hKept?.resumable }));
+
+    //  TR7 기록 받는 입구(POST /api/agent-jobs/:id/transcript) — 게이트웨이와 같은 꼴(전역 JSON 파서 1MB 뒤에 이 경로)로 띄워 진짜 요청으로 두드린다.
+    const express = (await import("express")).default;
+    const http = await import("node:http");
+    const { registerAgentJobRoutes } = await import(`${DIST}/agent-jobs/routes.js`);
+    const { TRANSCRIPT_GZ_MAX } = await import(`${DIST}/agent-jobs/plan.js`);
+    const zlib = await import("node:zlib");
+    const app = express();
+    app.use(express.json({ limit: "1mb" }));
+    registerAgentJobRoutes(app);
+    const srv = await new Promise((res) => { const x = app.listen(0, "127.0.0.1", () => res(x)); });
+    const port = srv.address().port;
+    //  declare 를 주면 본문을 그만큼이라고 밝히고 일부만 보낸다(끝내지 않는다) — 입구가 본문을 읽기 전에 답하면 답이 오고, 본문을 기다리면 3초 뒤 «timeout».
+    //  답이 안 오면 o.wait(기본 3초) 뒤 우리가 끊는다(«timeout») · 게이트웨이가 먼저 끊으면 «reset».
+    const post = (id, o) => new Promise((resolve) => {
+      const body = o.body ?? Buffer.alloc(0);
+      let done = false;
+      const fin = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+      const req = http.request({ host: "127.0.0.1", port: o.port ?? port, method: "POST", path: `/api/agent-jobs/${id}/transcript`, headers: {
+        ...(o.secret ? { authorization: `Bearer ${o.secret}` } : {}), "content-type": o.type ?? "application/gzip",
+        ...(o.conv ? { "x-lvly-conversation": o.conv } : {}), "content-length": String(o.declare ?? body.length) } }, (res) => {
+        let b = ""; res.setEncoding("utf8"); res.on("data", (c) => { b += c; });
+        res.on("end", () => { req.destroy(); let j = null; try { j = JSON.parse(b); } catch { /* 글 */ } fin({ status: res.statusCode, json: j }); });
+      });
+      const timer = setTimeout(() => { fin({ status: "timeout" }); req.destroy(); }, o.wait ?? 3000);
+      req.on("error", () => fin({ status: "reset" }));
+      if (o.declare) req.write(body); else req.end(body);
+    });
+    const keyWith = async (who, accountKind = "api_key") => {
+      const r = await st.insertAgentJob(job(who, accountKind === "api_key" ? { accountKind, accountMember: null } : {}), ROOMY);
+      const c = (await claimAll()).find((x) => x.row.id === r.row.id);
+      const cb = st.newJobSecret();
+      await st.bootAgentJob(r.row.id, c.row.boot_hash, cb.hash);
+      return { id: r.row.id, secret: cb.secret };
+    };
+    try {
+      const a = await keyWith("tr7a"), sub7 = await keyWith("tr7b", "subscription"), big = await keyWith("tr7c"), js = await keyWith("tr7d"), fin = await keyWith("tr7e");
+      const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, cfg: "/x/cfg", files: [] })));
+      const before = await post(a.id, { secret: "wrong-secret", body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX });
+      const noId = await post(2 ** 40, { secret: a.secret, body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX });
+      const subR = await post(sub7.id, { secret: sub7.secret, body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX });
+      const okR = await post(a.id, { secret: a.secret, body: gz, conv: CONV });
+      const again = await post(a.id, { secret: a.secret, body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX });
+      const tooBig = await post(big.id, { secret: big.secret, body: Buffer.concat([Buffer.from([0x1f, 0x8b]), Buffer.alloc(TRANSCRIPT_GZ_MAX)]), conv: CONV });
+      const jsonR = await post(js.id, { secret: js.secret, type: "application/json", body: Buffer.from(JSON.stringify({ v: 1 })), conv: CONV });
+      await st.finishAgentJob(fin.id, { status: "done", error: null, from: ["running"] });
+      const endedR = await post(fin.id, { secret: fin.secret, body: gz, conv: CONV });
+      const stored = await st.agentJobTranscript(a.id);
+      chk("TR7 기록 받는 입구 — 비밀 틀림 · 없는 작업은 본문을 읽기 전에 401 · 구독 작업 · 이미 받은 작업은 본문 전에 200 stored:false · 정상은 stored:true(바이트 그대로)",
+        before.status === 401 && noId.status === 401 && subR.status === 200 && subR.json?.stored === false
+          && okR.status === 200 && okR.json?.stored === true && stored?.conv === CONV && Buffer.compare(stored.gz, gz) === 0
+          && again.status === 200 && again.json?.stored === false,
+        JSON.stringify({ before, noId, subR, okR, again }));
+      chk("TR7b 상한(8MiB)을 넘는 본문 413 · JSON 본문(전역 파서가 읽음)은 400 · 끝난 작업 410 · 그 작업들엔 아무것도 안 적힘",
+        tooBig.status === 413 && jsonR.status === 400 && endedR.status === 410
+          && (await st.agentJobTranscript(big.id)) === null && (await st.agentJobTranscript(js.id)) === null && (await st.agentJobTranscript(fin.id)) === null,
+        JSON.stringify({ tooBig: tooBig.status, jsonR, endedR }));
+      //  TR7c 같은 작업의 보고가 겹치면(격리 리뷰 — 저장 전에 8MiB 를 N 개 겹쳐 메모리를 쥐게 하기) — 먼저 온 것이 본문을 받는 동안 둘째는 본문 전에
+      //   200 stored:false · 먼저 것이 끊기면(연결 닫힘) 다시 받는다.
+      const c7 = await keyWith("tr7f");
+      const hold = post(c7.id, { secret: c7.secret, body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX, wait: 4000 });   // 본문을 다 보내지 않고 쥔다(4초 뒤 끊음)
+      await new Promise((r) => setTimeout(r, 1000));   // 먼저 것이 문을 지나 본문을 기다릴 때까지(느린 CI 를 넉넉히)
+      const second = await post(c7.id, { secret: c7.secret, body: gz, conv: CONV });
+      const held = await hold;
+      await new Promise((r) => setTimeout(r, 300));
+      const third = await post(c7.id, { secret: c7.secret, body: gz, conv: CONV });
+      chk("TR7c 겹친 보고 — 먼저 것이 본문을 받는 동안 둘째는 200 stored:false(본문을 안 읽음) · 먼저 것이 끊긴 뒤엔 받는다(stored:true)",
+        held.status === "timeout" && second.status === 200 && second.json?.stored === false && third.status === 200 && third.json?.stored === true
+          && Buffer.compare((await st.agentJobTranscript(c7.id))?.gz ?? Buffer.alloc(0), gz) === 0,
+        JSON.stringify({ held, second, third }));
+      //  TR7d 문을 기다리는 사이 끊긴 보고(격리 리뷰 — 잡으면 close 가 이미 지나가 자리가 영영 남는다) — 문이 표를 읽는 동안 옆 연결이 표를 잠가 붙잡아 두고,
+      //   그 사이 끊는다. 잠금이 풀려 문이 마저 돌아도 끊긴 요청은 자리를 잡지 않는다 → 다음 보고는 받는다.
+      const d7 = await keyWith("tr7g");
+      const locker = await itemsPool.connect();
+      let dropped = null;
+      try {
+        await locker.query("BEGIN");
+        await locker.query("LOCK TABLE org_agent_job IN ACCESS EXCLUSIVE MODE");
+        dropped = await post(d7.id, { secret: d7.secret, body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX, wait: 300 });
+        await new Promise((r) => setTimeout(r, 200));
+      } finally { await locker.query("COMMIT").catch(() => undefined); locker.release(); }
+      await new Promise((r) => setTimeout(r, 500));   // 붙잡혔던 문이 마저 돈다
+      const afterDrop = await post(d7.id, { secret: d7.secret, body: gz, conv: CONV });
+      chk("TR7d 문을 기다리는 사이 끊긴 보고는 자리를 잡지 않는다 — 다음 보고는 받는다(stored:true)",
+        dropped?.status === "timeout" && afterDrop.status === 200 && afterDrop.json?.stored === true, JSON.stringify({ dropped, afterDrop }));
+      //  TR7e 멈춘 본문 — 본문 상한 시간(시험 0.5초 · 운영 120초)이 지나면 게이트웨이가 끊고 자리를 푼다 → 다음 보고는 받는다.
+      const app2 = express();
+      app2.use(express.json({ limit: "1mb" }));
+      registerAgentJobRoutes(app2, { transcriptBodyMs: 500 });
+      const srv2 = await new Promise((res) => { const x = app2.listen(0, "127.0.0.1", () => res(x)); });
+      try {
+        const e7 = await keyWith("tr7h");
+        const t0 = Date.now();
+        const stalled = await post(e7.id, { port: srv2.address().port, secret: e7.secret, body: Buffer.alloc(1024), declare: TRANSCRIPT_GZ_MAX, wait: 5000 });
+        const ms = Date.now() - t0;
+        const next = await post(e7.id, { port: srv2.address().port, secret: e7.secret, body: gz, conv: CONV });
+        chk("TR7e 멈춘 본문은 상한 시간 뒤 게이트웨이가 끊는다(우리 5초 전에) · 자리를 풀어 다음 보고는 받는다",
+          stalled.status === "reset" && ms < 3000 && next.status === 200 && next.json?.stored === true, JSON.stringify({ stalled, ms, next }));
+        //  TR7f 느려도 오고 있으면 끊지 않는다(조각마다 다시 잰다 · 격리 리뷰) — 상한 0.5초에 0.2초마다 조각을 보내 1초 넘게 걸려도 받는다.
+        const f7 = await keyWith("tr7i");
+        const step = Math.ceil(gz.length / 7);
+        const parts = [];
+        for (let i = 0; i < gz.length; i += step) parts.push(gz.subarray(i, i + step));
+        const t1 = Date.now();
+        const slow = await new Promise((resolve) => {
+          const req = http.request({ host: "127.0.0.1", port: srv2.address().port, method: "POST", path: `/api/agent-jobs/${f7.id}/transcript`,
+            headers: { authorization: `Bearer ${f7.secret}`, "content-type": "application/gzip", "x-lvly-conversation": CONV, "content-length": String(gz.length) } }, (res) => {
+            let b = ""; res.setEncoding("utf8"); res.on("data", (c) => { b += c; });
+            res.on("end", () => { let j = null; try { j = JSON.parse(b); } catch { /* 글 */ } resolve({ status: res.statusCode, json: j }); });
+          });
+          req.on("error", (e) => resolve({ status: "reset", err: e.message }));
+          let i = 0;
+          const tick = () => { if (i < parts.length - 1) { req.write(parts[i++]); setTimeout(tick, 200); } else req.end(parts[i]); };
+          tick();
+        });
+        const took = Date.now() - t1;
+        chk("TR7f 느린 업로드(0.2초마다 조각 · 상한 0.5초)는 끊지 않는다 — 받는다(stored:true)",
+          parts.length >= 5 && took > 800 && slow.status === 200 && slow.json?.stored === true, JSON.stringify({ parts: parts.length, took, slow }));
+      } finally { await new Promise((r) => srv2.close(r)); }
+    } finally { await new Promise((r) => srv.close(r)); }
+    await cleanup();
+    //  TR5 칸이 아직 없을 때(롤 창) — 적기 false · 읽기 null · 정리 0(던지지 않음) · 보통 접수 · 자리 주기 · 행 읽기 · 끝내기는 돈다. 끝나면 칸을 되돌린다(같은 DDL).
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS transcript, DROP COLUMN IF EXISTS transcript_conv, DROP COLUMN IF EXISTS transcript_bytes`);
+    try {
+      const k = await keyRunning("roll");
+      const wrote = await st.setAgentJobTranscript(k, CONV, bytes, 8);
+      const read = await st.agentJobTranscript(k), readConv = await st.agentJobTranscriptConv(k), pruned = await st.pruneAgentJobTranscripts(14);
+      const fin = await st.finishAgentJob(k, { status: "done", error: null, from: ["running"] });
+      chk("TR5 칸이 없을 때 — 적기 false · 읽기 null · 정리 0 · 접수 · 자리 주기 · 끝내기는 돈다",
+        wrote === false && read === null && readConv === null && pruned === 0 && fin?.status === "done",
+        JSON.stringify({ wrote, read, readConv, pruned, fin: fin?.status }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript BYTEA`);
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_conv TEXT`);
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_bytes INT`);
+    }
+    await cleanup();
+  }
+
+  // ── I. 앱 판 지시(#5082) — 지시가 있을 때만 적고 따로 읽는다 · 칸이 아직 없을 때(롤 창) ──────────────────
+  {
+    await cleanup();
+    const withInstr = (who, t) => job(who, { appId: "crm", projectId: null, cwd: "/work/apps/crm", appInstructions: t });
+    const i1 = await st.insertAgentJob(withInstr("alice", "정책 표만 근거로 답한다"), ROOMY);
+    const i0 = await st.insertAgentJob(job("plain"), ROOMY);
+    const iEmpty = await st.insertAgentJob(withInstr("empty", ""), ROOMY);
+    chk("AI1 앱 판 지시 — 넣은 글 그대로 읽힌다 · 보통 작업 · 빈 글 · 없는 id 는 null(빈 글은 칸에 적지도 않는다)",
+      (await st.agentJobAppInstructions(i1.row.id)) === "정책 표만 근거로 답한다" && (await row(i1.row.id)).app_instructions === "정책 표만 근거로 답한다"
+        && (await st.agentJobAppInstructions(i0.row.id)) === null && (await row(i0.row.id)).app_instructions === null
+        && (await st.agentJobAppInstructions(iEmpty.row.id)) === null && (await row(iEmpty.row.id)).app_instructions === null
+        && (await st.agentJobAppInstructions(2 ** 40)) === null);
+    chk("AI1b 행 읽기(COLS)는 지시 칸을 싣지 않는다 — 롤 창에서 «없는 칸» 으로 깨지지 않게", !("app_instructions" in i1.row) && !("app_instructions" in (await st.getAgentJob(i1.row.id))),
+      JSON.stringify(Object.keys(i1.row)));
+    const both = await st.insertAgentJob(job("both", { accountMember: `${REQ}seat`, appId: "crm", projectId: null, cwd: "/work/apps/crm", sharedSeat: true, appInstructions: "공용 시트 지시" }), ROOMY);
+    chk("AI1c 공용 시트 표시와 지시를 함께 넣어도 자리(값 번호)가 맞는다", (await st.agentJobSharedSeat(both.row.id)) === true && (await st.agentJobAppInstructions(both.row.id)) === "공용 시트 지시");
+    await cleanup();
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS app_instructions`);
+    try {
+      const p0 = await st.insertAgentJob(job("roll"), ROOMY);
+      const read = await st.agentJobAppInstructions(p0.row.id);
+      let instrInsert = null;
+      try { await st.insertAgentJob(withInstr("x", "지시"), ROOMY); } catch (e) { instrInsert = e; }
+      const claimed = await st.claimAgentJobs(WIDE, mint);
+      chk("AI2 칸이 없을 때 — 지시 읽기 null · 보통 접수 · 자리 주기는 돈다 · 지시를 실은 접수만 42703",
+        read === null && claimed.some((g) => g.row.id === p0.row.id) && instrInsert?.code === "42703",
+        JSON.stringify({ read, claimed: claimed.map((g) => g.row.id), code: instrInsert?.code }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS app_instructions TEXT`);
+    }
+    await cleanup();
+  }
+
+  // ── I2. «라이블리 MCP 만»(ai.mcp_only) — MCP 만 쓰는 작업일 때만 적고 따로 읽는다 · 칸이 아직 없을 때(롤 창) ──────────
+  {
+    await cleanup();
+    const appJob = (who, extra = {}) => job(who, { appId: "crm", projectId: null, cwd: "/work/apps/crm", ...extra });
+    const m1 = await st.insertAgentJob(appJob("alice", { mcpOnly: true }), ROOMY);
+    const m0 = await st.insertAgentJob(job("plain"), ROOMY);
+    chk("MO1 «MCP 만» — 넣은 값 그대로 읽힌다 · 보통 작업은 false(칸 기본값) · 없는 id 는 false",
+      (await st.agentJobMcpOnly(m1.row.id)) === true && (await row(m1.row.id)).mcp_only === true
+        && (await st.agentJobMcpOnly(m0.row.id)) === false && (await row(m0.row.id)).mcp_only === false
+        && (await st.agentJobMcpOnly(2 ** 40)) === false);
+    chk("MO1b 행 읽기(COLS)는 «MCP 만» 칸을 싣지 않는다 — 롤 창에서 «없는 칸» 으로 깨지지 않게", !("mcp_only" in m1.row) && !("mcp_only" in (await st.getAgentJob(m1.row.id))),
+      JSON.stringify(Object.keys(m1.row)));
+    const all = await st.insertAgentJob(job("all", { accountMember: `${REQ}seat`, appId: "crm", projectId: null, cwd: "/work/apps/crm", sharedSeat: true, appInstructions: "공용 시트 지시", mcpOnly: true }), ROOMY);
+    chk("MO1c 공용 시트 표시 · 지시 · «MCP 만» 을 함께 넣어도 자리(값 번호)가 맞는다",
+      (await st.agentJobSharedSeat(all.row.id)) === true && (await st.agentJobAppInstructions(all.row.id)) === "공용 시트 지시" && (await st.agentJobMcpOnly(all.row.id)) === true);
+    await cleanup();
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS mcp_only`);
+    try {
+      const p0 = await st.insertAgentJob(job("roll"), ROOMY);
+      const read = await st.agentJobMcpOnly(p0.row.id);
+      let mcpInsert = null;
+      try { await st.insertAgentJob(appJob("x", { mcpOnly: true }), ROOMY); } catch (e) { mcpInsert = e; }
+      const claimed = await st.claimAgentJobs(WIDE, mint);
+      chk("MO2 칸이 없을 때 — 읽기 false · 보통 접수 · 자리 주기는 돈다 · «MCP 만» 접수만 42703(내장 도구를 연 채 넣지 않는다)",
+        read === false && claimed.some((g) => g.row.id === p0.row.id) && mcpInsert?.code === "42703",
+        JSON.stringify({ read, claimed: claimed.map((g) => g.row.id), code: mcpInsert?.code }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS mcp_only BOOLEAN NOT NULL DEFAULT false`);
+    }
+    await cleanup();
+  }
+
+  // ── I3. 도구 허용 목록(ai.tools · 도구 허용 목록 사양 T30) — 목록이 있는 작업은 행에 남고 따로 읽는다 · 손상 · 칸이 아직 없을 때(롤 창) ──────────
+  //  이게 틀리면: 판이 뜰 때 상한을 못 읽어 목록을 둔 작업이 앱 동의 전체를 쥔 토큰으로 돌거나(목록 유실), 손상된 칸이 «좁히지 않음» 으로 읽히거나,
+  //  롤 창에서 목록 없는 작업까지 «없는 칸» 으로 막히거나, 목록을 둔 작업이 목록 없이 들어간다.
+  {
+    await cleanup();
+    const appJob = (who, extra = {}) => job(who, { appId: "crm", projectId: null, cwd: "/work/apps/crm", ...extra });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const listed = await st.insertAgentJob(appJob("alice", { toolAllowlist: ["store_sql", "knowledge_search"] }), ROOMY);
+    const empty = await st.insertAgentJob(appJob("bob", { toolAllowlist: [] }), ROOMY);
+    const none = await st.insertAgentJob(appJob("carol", { toolAllowlist: null }), ROOMY);
+    const rd = {
+      listed: await st.agentJobToolAllowlist(listed.row.id), empty: await st.agentJobToolAllowlist(empty.row.id), none: await st.agentJobToolAllowlist(none.row.id),
+      rawListed: (await row(listed.row.id)).tool_allowlist, rawEmpty: (await row(empty.row.id)).tool_allowlist, rawNone: (await row(none.row.id)).tool_allowlist,
+    };
+    chk("TA1 T30 목록이 있는 작업 — 그 목록이 작업 행에 남고 읽기가 그대로 돌려준다 · 빈 목록은 빈 목록 · null 은 null",
+      same(rd.listed, ["store_sql", "knowledge_search"]) && same(rd.rawListed, ["store_sql", "knowledge_search"])
+        && same(rd.empty, []) && same(rd.rawEmpty, []) && rd.none === null && rd.rawNone === null,
+      JSON.stringify(rd));
+    const plain = await st.insertAgentJob(job("plain"), ROOMY);   // 목록 칸을 아예 주지 않은 종전 접수(옛 호출)
+    chk("TA1b T30 목록 칸을 주지 않은 종전 접수도 null 로 읽힌다", (await st.agentJobToolAllowlist(plain.row.id)) === null && (await row(plain.row.id)).tool_allowlist === null);
+    const odd = {};
+    for (const id of [2 ** 40, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      try { odd[String(id)] = await st.agentJobToolAllowlist(id); } catch (e) { odd[String(id)] = `던짐: ${e?.message ?? e}`; }
+    }
+    chk("TA2 T30 없는 작업 id · 0 · 음수 · 정수가 아닌 id 는 null(던지지 않는다)", Object.values(odd).every((v) => v === null), JSON.stringify(odd));
+    //  손상 — 칸의 값이 문자열 배열이 아니면 빈 목록(아무것도 허락하지 않음). 좁히지 않음(null)으로 읽히면 안 된다.
+    const broken = {};
+    for (const [i, bad] of ['"store_sql"', '{"answer":["store_sql"]}', "[1]", '["store_sql", 2]', '[["store_sql"]]', "[null]", "true", "3"].entries()) {
+      const b = await st.insertAgentJob(appJob(`broken${i}`, { toolAllowlist: ["store_sql"] }), ROOMY);
+      await itemsPool.query(`UPDATE org_agent_job SET tool_allowlist=$2::jsonb WHERE id=$1`, [b.row.id, bad]);
+      try { broken[bad] = await st.agentJobToolAllowlist(b.row.id); } catch (e) { broken[bad] = `던짐: ${e?.message ?? e}`; }
+    }
+    chk("TA3 T30 칸의 값이 문자열 배열이 아니면(손상) 빈 목록으로 읽는다", Object.values(broken).every((v) => same(v, [])), JSON.stringify(broken));
+    const all = await st.insertAgentJob(job("all", { accountMember: `${REQ}seat`, appId: "crm", projectId: null, cwd: "/work/apps/crm", sharedSeat: true,
+      appInstructions: "공용 시트 지시", mcpOnly: true, toolAllowlist: ["knowledge_get"] }), ROOMY);
+    chk("TA4 T30 공용 시트 표시 · 지시 · «MCP 만» · 목록을 함께 넣어도 각자 제자리에 남는다",
+      (await st.agentJobSharedSeat(all.row.id)) === true && (await st.agentJobAppInstructions(all.row.id)) === "공용 시트 지시"
+        && (await st.agentJobMcpOnly(all.row.id)) === true && same(await st.agentJobToolAllowlist(all.row.id), ["knowledge_get"]));
+    await cleanup();
+    //  롤 창 — 새 코드가 마이그레이션보다 먼저 받는 동안 작업 행에 목록 칸이 아직 없다.
+    //  ⚠ 시험용 DB 전용 — 칸을 지웠다 되살리면 값은 NULL 로 돌아온다(목록이 실린 작업 행이 있는 DB 에서 돌리면 그 목록이 사라진다).
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS tool_allowlist`);
+    try {
+      let p0 = null, p0err = null;
+      try { p0 = await st.insertAgentJob(appJob("roll", { toolAllowlist: null }), ROOMY); } catch (e) { p0err = e; }
+      let pOld = null, pOldErr = null;
+      try { pOld = await st.insertAgentJob(job("rollold"), ROOMY); } catch (e) { pOldErr = e; }
+      let read = "읽지 않음";
+      try { read = p0?.row ? await st.agentJobToolAllowlist(p0.row.id) : "접수 실패"; } catch (e) { read = `던짐: ${e?.message ?? e}`; }
+      chk("TA5 T30 칸이 없을 때 — 목록 없는 작업의 접수는 종전처럼 되고(null · 칸을 안 준 옛 호출 모두) 읽기는 null",
+        !!p0?.row && !!pOld?.row && read === null, JSON.stringify({ p0: !!p0?.row, p0err: p0err?.message, pOld: !!pOld?.row, pOldErr: pOldErr?.message, read }));
+      const tries = {};
+      for (const [what, list] of [["목록", ["store_sql"]], ["빈 목록", []]]) {
+        const who = `rolllist${what === "목록" ? 1 : 0}`;
+        let err = null;
+        try { await st.insertAgentJob(appJob(who, { toolAllowlist: list }), ROOMY); } catch (e) { err = e; }
+        const made = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_agent_job WHERE requester=$1`, [`${REQ}${who}`])).rows[0].n;
+        tries[what] = { code: err?.code ?? null, made };
+      }
+      chk("TA6 T30 칸이 없을 때 — 목록이 있는 작업(빈 목록 포함)의 접수는 «없는 칸»(42703)으로 실패하고 그 작업은 만들어지지 않는다",
+        Object.values(tries).every((x) => x.code === "42703" && x.made === 0), JSON.stringify(tries));
+      let claimed = [], claimErr = null;
+      try { claimed = await st.claimAgentJobs(WIDE, mint); } catch (e) { claimErr = e; }
+      chk("TA7 T30 칸이 없을 때 — 받은 목록 없는 작업은 종전처럼 자리를 받는다(무회귀)",
+        !!p0?.row && claimed.some((g) => g.row.id === p0.row.id), JSON.stringify({ claimed: claimed.map((g) => g.row.id), err: claimErr?.message }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS tool_allowlist JSONB`);
+    }
+    await cleanup();
+  }
+
+  // ── I4. 생각 깊이(effort — 앱 AI 실행의 `claude -p --effort`) — 값을 준 작업만 행에 남고 따로 읽는다 · 손상 · 칸이 아직 없을 때(롤 창) ──────────
+  //  이게 틀리면: 판이 뜰 때 깊이를 못 읽어 앱이 준 깊이가 기본 깊이로 바뀌거나, 손상된 칸이 말없이 기본 깊이로 읽히거나,
+  //  롤 창에서 깊이 없는 작업까지 «없는 칸» 으로 막히거나, 깊이를 준 작업이 깊이 없이 들어간다.
+  {
+    await cleanup();
+    const appJob = (who, extra = {}) => job(who, { appId: "crm", projectId: null, cwd: "/work/apps/crm", ...extra });
+    const levels = ["low", "medium", "high", "xhigh", "max"];
+    const made = {};
+    for (const lv of levels) made[lv] = await st.insertAgentJob(appJob(`ef-${lv}`, { effort: lv }), ROOMY);
+    const none = await st.insertAgentJob(appJob("ef-null", { effort: null }), ROOMY);
+    const plain = await st.insertAgentJob(job("ef-plain"), ROOMY);   // effort 칸을 아예 주지 않은 종전 접수(옛 호출)
+    const rd = {};
+    for (const lv of levels) rd[lv] = [await st.agentJobEffort(made[lv].row.id), (await row(made[lv].row.id)).effort];
+    chk("EF1 값을 준 작업 — 그 값이 작업 행에 남고 읽기가 그대로 돌려준다(다섯 값) · null · 칸을 주지 않은 종전 접수는 null",
+      levels.every((lv) => rd[lv][0] === lv && rd[lv][1] === lv)
+        && (await st.agentJobEffort(none.row.id)) === null && (await row(none.row.id)).effort === null
+        && (await st.agentJobEffort(plain.row.id)) === null && (await row(plain.row.id)).effort === null,
+      JSON.stringify(rd));
+    chk("EF1b 행 읽기(COLS)는 effort 칸을 싣지 않는다 — 롤 창에서 «없는 칸» 으로 깨지지 않게",
+      !("effort" in made.max.row) && !("effort" in (await st.getAgentJob(made.max.row.id))), JSON.stringify(Object.keys(made.max.row)));
+    const odd = {};
+    for (const id of [2 ** 40, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      try { odd[String(id)] = await st.agentJobEffort(id); } catch (e) { odd[String(id)] = `던짐: ${e?.message ?? e}`; }
+    }
+    chk("EF2 없는 작업 id · 0 · 음수 · 정수가 아닌 id 는 null(던지지 않는다)", Object.values(odd).every((v) => v === null), JSON.stringify(odd));
+    const broken = {};
+    for (const [i, bad] of ["ultra", "HIGH", " high", "", "--dangerously-skip-permissions"].entries()) {
+      const b = await st.insertAgentJob(appJob(`ef-broken${i}`, { effort: "high" }), ROOMY);
+      await itemsPool.query(`UPDATE org_agent_job SET effort=$2 WHERE id=$1`, [b.row.id, bad]);
+      try { broken[JSON.stringify(bad)] = await st.agentJobEffort(b.row.id); } catch (e) { broken[JSON.stringify(bad)] = /effort/.test(String(e?.message)) ? "던짐" : `다른 오류: ${e?.message}`; }
+    }
+    chk("EF3 칸의 값이 다섯 값 밖이면(손상 · 이 판이 모르는 값) 던진다 — 기본 깊이(null)로 읽지 않는다", Object.values(broken).every((v) => v === "던짐"), JSON.stringify(broken));
+    const all = await st.insertAgentJob(job("ef-all", { accountMember: `${REQ}seat`, appId: "crm", projectId: null, cwd: "/work/apps/crm", sharedSeat: true,
+      appInstructions: "공용 시트 지시", mcpOnly: true, toolAllowlist: ["knowledge_get"], effort: "xhigh" }), ROOMY);
+    const instrOnly = await st.insertAgentJob(appJob("ef-instr", { appInstructions: "지시만", effort: "low" }), ROOMY);
+    chk("EF4 공용 시트 표시 · 지시 · «MCP 만» · 목록 · effort 를 함께 넣어도(값 번호가 이어져도) 각자 제자리에 남는다",
+      (await st.agentJobSharedSeat(all.row.id)) === true && (await st.agentJobAppInstructions(all.row.id)) === "공용 시트 지시"
+        && (await st.agentJobMcpOnly(all.row.id)) === true && JSON.stringify(await st.agentJobToolAllowlist(all.row.id)) === JSON.stringify(["knowledge_get"])
+        && (await st.agentJobEffort(all.row.id)) === "xhigh"
+        && (await st.agentJobAppInstructions(instrOnly.row.id)) === "지시만" && (await st.agentJobEffort(instrOnly.row.id)) === "low");
+    await cleanup();
+    //  롤 창 — 새 코드가 마이그레이션보다 먼저 받는 동안 작업 행에 effort 칸이 아직 없다.
+    //  ⚠ 시험용 DB 전용 — 칸을 지웠다 되살리면 값은 NULL 로 돌아온다(깊이가 실린 작업 행이 있는 DB 에서 돌리면 그 값이 사라진다).
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS effort`);
+    try {
+      let p0 = null, p0err = null;
+      try { p0 = await st.insertAgentJob(appJob("ef-roll", { effort: null }), ROOMY); } catch (e) { p0err = e; }
+      let pOld = null, pOldErr = null;
+      try { pOld = await st.insertAgentJob(job("ef-rollold"), ROOMY); } catch (e) { pOldErr = e; }
+      let read = "읽지 않음";
+      try { read = p0?.row ? await st.agentJobEffort(p0.row.id) : "접수 실패"; } catch (e) { read = `던짐: ${e?.message ?? e}`; }
+      chk("EF5 칸이 없을 때 — 깊이 없는 작업의 접수는 종전처럼 되고(null · 칸을 안 준 옛 호출 모두) 읽기는 null",
+        !!p0?.row && !!pOld?.row && read === null, JSON.stringify({ p0: !!p0?.row, p0err: p0err?.message, pOld: !!pOld?.row, pOldErr: pOldErr?.message, read }));
+      let err = null;
+      try { await st.insertAgentJob(appJob("ef-rollmax", { effort: "max" }), ROOMY); } catch (e) { err = e; }
+      const madeRoll = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_agent_job WHERE requester=$1`, [`${REQ}ef-rollmax`])).rows[0].n;
+      chk("EF6 칸이 없을 때 — 깊이를 준 작업의 접수는 «없는 칸»(42703)으로 실패하고 그 작업은 만들어지지 않는다(기본 깊이로 들어가지 않는다)",
+        err?.code === "42703" && madeRoll === 0, JSON.stringify({ code: err?.code, made: madeRoll }));
+      let claimed = [], claimErr = null;
+      try { claimed = await st.claimAgentJobs(WIDE, mint); } catch (e) { claimErr = e; }
+      chk("EF7 칸이 없을 때 — 받은 깊이 없는 작업은 종전처럼 자리를 받는다(무회귀)",
+        !!p0?.row && claimed.some((g) => g.row.id === p0.row.id), JSON.stringify({ claimed: claimed.map((g) => g.row.id), err: claimErr?.message }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS effort TEXT`);
+    }
+    await cleanup();
+  }
+
+  // ── I5. 도구 호출 단계(steps) — 도는 작업에만 따로 적고 따로 읽는다 · 실 jsonb · 칸이 아직 없을 때(롤 창) ──────────
+  //  이게 틀리면: 끝난 작업의 단계가 뒤늦은 보고로 바뀌거나, 칸이 jsonb 로 받지 못하는 글에 박동 · 결과가 500 이 되거나,
+  //  롤 창에서 작업 행의 모든 읽기 · 쓰기가 «없는 칸» 으로 깨져 그 사이 끝난 작업의 답이 사라진다(SHARED_SEAT_COL 머리말).
+  {
+    await cleanup();
+    const { parseSteps } = await import(`${DIST}/agent-jobs/plan.js`);
+    const { isDeepStrictEqual: same } = await import("node:util");
+    const s1 = { id: "toolu_1", name: "mcp__lively__knowledge_search", input: "{\"q\":\"검색어\"}", started_at: "2026-11-02T08:00:00.000Z", ended_at: null, is_error: false };
+    const id = await running("st");
+    chk("ST1 아직 안 적은 작업의 단계는 null", (await st.agentJobSteps(id)) === null);
+    const wrote = await st.setAgentJobSteps(id, [s1]);
+    chk("ST2 도는 작업 — 적고 그대로 읽는다", wrote === true && same(await st.agentJobSteps(id), [s1]), JSON.stringify({ wrote, got: await st.agentJobSteps(id) }));
+    chk("ST2b 행 읽기(COLS)는 단계 칸을 싣지 않는다 — 롤 창에서 «없는 칸» 으로 깨지지 않게 · 감시 · 자리 주기가 큰 칸을 읽지 않게",
+      !("steps" in (await st.getAgentJob(id))), JSON.stringify(Object.keys(await st.getAgentJob(id))));
+    const s2 = { ...s1, ended_at: "2026-11-02T08:00:01.250Z" };
+    await st.tickAgentJob(id, { tail: "진행", conversationId: null });
+    chk("ST3 박동은 단계를 건드리지 않는다", same(await st.agentJobSteps(id), [s1]));
+    chk("ST4 다시 적으면 덮는다(판은 늘 전체를 보낸다)", (await st.setAgentJobSteps(id, [s2])) === true && same(await st.agentJobSteps(id), [s2]));
+    const fin = await st.finishAgentJob(id, { status: "done", result: { text: "답" }, from: ["running"] });
+    const late = await st.setAgentJobSteps(id, [s1]);
+    chk("ST5 끝난 작업엔 적지 않는다 · 적힌 단계는 남는다", fin?.status === "done" && late === false && same(await st.agentJobSteps(id), [s2]), JSON.stringify({ late }));
+    const q0 = await add("st-queued");
+    chk("ST6 아직 안 도는 작업 · 없는 작업엔 적지 않는다", (await st.setAgentJobSteps(q0, [s1])) === false && (await st.setAgentJobSteps(2 ** 40, [s1])) === false);
+    const odd = {};
+    for (const x of [2 ** 40, 0, -1, 1.5, Number.NaN]) { try { odd[String(x)] = await st.agentJobSteps(x); } catch (e) { odd[String(x)] = `던짐: ${e?.message ?? e}`; } }
+    chk("ST7 없는 작업 id · 0 · 음수 · 정수가 아닌 id 는 null(던지지 않는다)", Object.values(odd).every((v) => v === null), JSON.stringify(odd));
+    const rough = await running("st-rough");
+    const nasty = parseSteps([{ id: "x\u0000y", name: "도구\u0000", input: `${"\u{1F600}".repeat(79)}\ud83d`, started_at: s1.started_at, ended_at: "2026-11-02T17:00:02+09:00" }]);
+    let roughErr = null;
+    try { await st.setAgentJobSteps(rough, nasty); } catch (e) { roughErr = e; }
+    const back = await st.agentJobSteps(rough);
+    chk("ST8 판이 보낸 값(NUL · 잘린 대리쌍)도 parseSteps 를 지나면 jsonb 가 받는다 — 박동 · 결과가 500 이 되지 않게",
+      roughErr === null && back?.[0]?.name === "도구" && back?.[0]?.id === "xy" && !/[\ud800-\udbff](?![\udc00-\udfff])/.test(back?.[0]?.input ?? "\ud800"), JSON.stringify({ err: roughErr?.message, back }));
+    await cleanup();
+    //  롤 창 — 새 코드가 마이그레이션보다 먼저 받는 동안 작업 행에 단계 칸이 아직 없다. 작업 한 건의 길(접수 → 자리 → 부트 → 박동 → 끝)을 다 지나 본다.
+    //  ⚠ 시험용 DB 전용 — 칸을 지웠다 되살리면 값이 사라진다.
+    await itemsPool.query(`ALTER TABLE org_agent_job DROP COLUMN IF EXISTS steps`);
+    try {
+      let rid = null, path = "접수 전";
+      const steps = {};
+      try {
+        rid = await running("st-roll"); path = "부트까지";
+        steps.tick = await st.tickAgentJob(rid, { tail: "진행", conversationId: null }); path = "박동까지";
+        steps.write = await st.setAgentJobSteps(rid, [s1]);
+        steps.read = await st.agentJobSteps(rid);
+        steps.row = (await st.getAgentJob(rid))?.id === rid;
+        steps.fin = (await st.finishAgentJob(rid, { status: "done", result: { text: "답" }, from: ["running"] }))?.status; path = "끝까지";
+        steps.list = (await st.listAgentJobs({ requester: `${REQ}st-roll`, appId: null, status: null, limit: 5 })).length;
+      } catch (e) { steps.err = `${e?.code ?? ""} ${e?.message ?? e}`; }
+      chk("ST9 칸이 없을 때 — 접수 · 자리 주기 · 부트 · 박동 · 행 읽기 · 끝내기 · 목록이 종전처럼 돌고 · 적기는 false · 읽기는 null(답이 사라지지 않는다)",
+        path === "끝까지" && steps.tick?.cancel === false && steps.write === false && steps.read === null && steps.row === true && steps.fin === "done" && steps.list === 1 && !steps.err,
+        JSON.stringify({ path, ...steps }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS steps JSONB`);
+    }
+    await cleanup();
+  }
+
   // ── J. 상한 고치기(관리자 도구 agent_job_limits_set) — 실제 DB 의 그 칸으로 ──────────────────
   {
     const caps = (await import(`${DIST}/capabilities/agent-jobs.js`)).agentJobCapabilities;
@@ -463,6 +1024,17 @@ try {
     chk("J5 보존 일수(keep_days)를 고친다 — 기본 90 · 0(무기한)은 받고 3651 은 400",
       r4.policy.keep_days === 90 && r5.policy.keep_days === 0 && r5.workspace_setting.keep_days === 0 && tooLong?.status === 400,
       JSON.stringify({ before: r4.policy.keep_days, after: r5.workspace_setting, status: tooLong?.status }));
+    //  J6 #5081 — 공용 시트 칸이 생기기 전에 동시 1 로 적어 둔 워크스페이스. 다른 칸을 고쳐도 «공용 시트 기본 2 > 동시 1» 로 거절하지 않고,
+    //   읽을 때 동시 1 로 접는다. 공용 시트 칸을 직접 2 로 적으면 그때는 거절한다.
+    await set.handler({ reset: true }, admin, ctx);
+    await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, [JSON.stringify({ max_running: 1, max_running_per_member: 1 })]);
+    let j6err = null, r6 = null;
+    try { r6 = await set.handler({ keep_days: 30 }, admin, ctx); } catch (e) { j6err = e; }
+    let j6seat = null;
+    try { await set.handler({ max_running_per_service_seat: 2 }, admin, ctx); } catch (e) { j6seat = e; }
+    chk("J6 옛 설정(동시 1)에서 다른 칸 고치기는 된다 · 공용 시트 상한은 읽을 때 1 · 직접 2 로 적으면 400",
+      j6err === null && r6?.workspace_setting.keep_days === 30 && r6?.policy.max_running_per_service_seat === 1 && j6seat?.status === 400,
+      JSON.stringify({ err: j6err?.message, setting: r6?.workspace_setting, seat: r6?.policy.max_running_per_service_seat, status: j6seat?.status }));
   }
 } catch (e) {
   bad("예외", String((e && e.stack) || e));

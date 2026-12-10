@@ -26,7 +26,8 @@ import { loadStoragePolicy } from "../org/policies/runtime-loaders.js"; // #1313
 import { assertDiskWritable } from "../ops/disk-guard.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 pane TZ = 조직 시간대
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
-import { wrapAsMember, memberExecConfigured, type CgroupLimit } from "./terminal-isolation.js";
+import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
+import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
@@ -39,6 +40,8 @@ import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo } from "./harness-trust.js";
 import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
+import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
+import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitSafeDirectory } from "../org/credentials/git-credential-materialize.js";
@@ -49,14 +52,14 @@ import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWrit
 //  #2165 — DB 를 타는 둘(mintAppToken·materializeAppAssets)은 게이트웨이 능력이다. 노드는 게이트웨이가
 //   미리 발급·추출해 실어 보낸 것(input.appSession)을 쓰므로 이 경로에 오지 않는다.
 import { gatewayUrl } from "../gateway-url.js";
-import { roots, sharedRoot, tenantSlug, HARNESSES, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessLaunchArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput, codexAppServerPaneArgv, chatRuntimePaneArgv } from "./catalog.js";
+import { roots, sharedRoot, tenantSlug, HARNESSES, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput, codexAppServerPaneArgv, chatRuntimePaneArgv } from "./catalog.js";
 import { harnessIo, type ScreenRun } from "./harness-io/adapter.js";   // #4135 — 이 하네스의 화면 판정(확인 필요) · #4502 실행 상태
 import { codexChatPhase } from "./harness-io/codex-chat-runtime.js";   // #2055 — app-server 세션의 AI 는 pane 이 아니라 런타임이다
 import { tmux, tmuxQuiet, tmuxBatch, tmuxBatchQuiet, getOpt, LIST_FMT, getLastBusy, setLastBusy, lastBusyFor, sessionDir, encodeOptJson, decodeOptJson, isSessionGoneError, localServerAbsentVerdict, tmuxViaRelay, isNoTmuxServer, tmuxCliEnv, TMUX_LOCAL_TIMEOUT_MS } from "./tmux-exec.js";
 import { muxGenerationsActive, killEmptyMuxServers } from "./mux-generations.js";   // #4931 — 노드 tmux 세대
 import { sessionActivityTitle, scrapePane, screenRunEffects, screenReadPlan, resolveAgentPhase, observeAgentRun, harnessReportsBusy, parseReportedPhase, backgroundHolds } from "./phase.js";
 import { sessionMetaCmds, sessionWindowCmds, metaHealCmds, needsMetaHeal, makeMetaHealGate } from "./session-meta-heal.js";   // #3892 — 표식 한 벌 + 표식 없는 세션 되채우기
-import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSessionHookToken, mintSessionMcpToken, revokeSessionHookToken } from "./profiles.js";
+import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSessionHookToken, mintSessionMcpToken, retireSessionTokens } from "./profiles.js";
 import { ensureMemberKitSeeded } from "./member-kit-seed.js";
 import { ensureProfileKitWired } from "./profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
 import { logger } from "../log.js";
@@ -702,7 +705,14 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     // API 직접 호출·오래 열린 브라우저도 있으므로 서버가 마지막 경계다(예: Luna + Ultra 는 Codex 카탈로그상 불가).
     const selectedModel = String(input.flags?.["--model"] ?? "");
     const selectedEffort = String(input.flags?.["--effort"] ?? "");
-    const modelEfforts = selectedModel ? harness.effortsByModel?.[selectedModel] : undefined;
+    //  #5962 — 이 세션이 뜰 홈(격리 멤버 홈 · 노드면 그 PC)의 codex 가 받아 둔 모델 목록. 카탈로그는 손으로 적는 표라 새 모델
+    //   (gpt-6.2-sol)이 늘 늦었다 — 그 컴퓨터의 codex 가 아는 모델이면 받는다. 카탈로그에 없는 모델이면 기억을 건너뛰고 다시 읽는다.
+    //   카탈로그 모델에 강도도 안 골랐으면 읽지 않는다(물을 것이 없다 — 격리 멤버 홈은 왕복 0.5~1초).
+    const catalogModels = harness.flags.find((f) => f.name === "--model")?.choices;
+    const menu = selectedModel && MENU_HARNESSES.includes(harness.key) && (!catalogModels?.includes(selectedModel) || !!selectedEffort)
+      ? (await memberModelMenus(osUser, { fresh: !catalogModels?.includes(selectedModel) }).catch(() => null))?.[harness.key] ?? null
+      : null;
+    const modelEfforts = selectedModel ? effortsFor(harness.effortsByModel, menu, selectedModel) : undefined;
     if (selectedEffort && modelEfforts && !modelEfforts.includes(selectedEffort)) {
       throw new HttpError(400, `${selectedModel} 모델은 ${selectedEffort} 추론강도를 지원하지 않습니다`);
     }
@@ -729,13 +739,19 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       cmd.push(...ra);
       resumeArgc = ra.length;
     }
+    //  #5332 — TUI 로 띄울 때 늘 붙이는 인자(codex `--no-alt-screen` — catalog tuiArgv 머리말). 서브커맨드(resume·fork) 뒤에 둔다.
+    //   셸 pane 으로 뜨는 길(app-server·대화 런타임·로그인)은 이 cmd 를 실행하지 않으므로 거기엔 영향이 없다.
+    if (harness.tuiArgv?.length) cmd.push(...harness.tuiArgv);
     for (const def of harness.flags) {
       const raw = input.flags?.[def.name];
       if (raw === undefined || raw === null || raw === "") continue;
       if (def.type === "bool") { if (raw) { cmd.push(def.name); appliedFlags[def.name] = "1"; } continue; }
       const v = String(raw);
       if (def.type === "select") {
-        if (!def.choices?.includes(v)) throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
+        const ok = def.name === "--model" ? modelAllowed(def.choices, menu, v)
+          : def.name === "--effort" ? effortAllowed(def.choices, menu, selectedModel, v)
+          : !!def.choices?.includes(v);
+        if (!ok) throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
         // Codex는 추론강도를 일반 CLI 플래그로 받지 않는다. CLI 0.149.1이 보장하는
         // `--config key=value` 경로로 바꾸되, 화면·저장 상태는 다른 하네스와 같은
         // --effort 키를 유지한다. 따라서 생성폼/상단 제어가 하네스별 argv 문법을 알 필요가 없다.
@@ -747,7 +763,17 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       if (!SAFE_VALUE_RE.test(v) || v.length > 64) throw new HttpError(400, `${def.label} 값 형식이 잘못되었습니다`);
       cmd.push(def.name, v); appliedFlags[def.name] = v;
     }
+    //  (#5058) 자동 승인(전부 건너뜀)이 오토모드보다 세다 — 둘 다 청했으면 자동 승인. 오토모드는 그 하네스의 autoModeArgv, 없으면 자동 승인으로 뜬다.
     if (input.autoApprove && harness.autoApproveFlag) cmd.push(harness.autoApproveFlag);
+    else if (String(input.flags?.[AUTO_MODE_FLAG] ?? "") === "1") {
+      if (harness.autoModeArgv) cmd.push(...harness.autoModeArgv);
+      else if (harness.autoApproveFlag) cmd.push(harness.autoApproveFlag);
+      appliedFlags[AUTO_MODE_FLAG] = "1";
+    } else if (String(input.flags?.[AUTO_MODE_FLAG] ?? "") === "0") {
+      //  (#5321) 화면이 «확인 후 실행» 을 골랐다 — 기기 설정(Claude defaultMode=auto 등)이 그 선택을 조용히 이기지 않게 argv 로 못 박는다.
+      if (harness.askModeArgv) cmd.push(...harness.askModeArgv);
+      appliedFlags[AUTO_MODE_FLAG] = "0";
+    }
     // 화면 테마(#1683 후속) + 상시세션 사용량 statusLine — claude 는 둘을 한 --settings 로 합쳐 얹는다(managed 만
     //  statusLine 주입 — 사람 세션 footer 불변). 사람 설정 파일은 건드리지 않는다(harnessSettingsArgv 주석).
     //  지원 안 하는 하네스면 빈 배열이라 종전 그대로다.
@@ -877,6 +903,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  #2545 (3단계) — 이 세션이 **자기 세션 컨테이너 안 tmux** 로 뜨나. 격리(osUser)이고, ensure 훅과 슬러그 목록이 이 테넌트를
   //   가리킬 때만이다. 기존 세션은 안 바뀐다(태어날 때 정해진다) — 옛 경로는 아래 else(wrapAsMember) 그대로다.
   const inside = !!osUser && tmuxInSessionContainer(slug);
+  //  #5648 — 세션 컨테이너 안 codex 는 SQLite 를 공유 홈이 아닌 컨테이너 안에 둔다(공유 9p 위 WAL 손상 → 이어 열기 실패). 근거는 catalog.ts.
+  args.push(...harnessStateEnvArgs(harness.key, { inSessionContainer: inside }));
   //  #4684 — 붙은 앱 폴더 능력(게이트웨이 전용 — 노드에는 없어 아무것도 안 한다). 새 id 복원이면 옛 세션의 붙은 앱을 이 id 로 넘긴다
   //   (앱 칸·store_* 가 이 기록을 본다 — 컨테이너 안 tmux 든 아니든 같다). 검증을 다 지난 **뒤**, 만들기 직전이다 — 검증에서 막힌
   //   복원(잠긴 폴더 등)이 한 번도 안 뜬 id 에 붙은 앱을 남기지 않게. 만들기가 실패하면 되돌린다(dropCarried). 실패해도 세션은 뜬다.
@@ -903,8 +931,11 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ pane env 는 exec 시점 고정 → **새 세션**부터 적용(LANG·TZ 와 같은 성질).
   //  ⚠ 셸 rc 가 같은 변수를 다시 설정하면 rc 가 이긴다 = 고객의 명시 설정이 우선(비파괴).
   //  관리탭에서 끌 수 있다(저장소·로그 → 공유 빌드 캐시). 꺼져 있으면 빈 객체 = 아무것도 안 바꾼다(무회귀).
+  let freezableScope = false;
   try {
     const sp = await effectiveStoragePolicy(loadStoragePolicy);
+    args.push(...sessionMaxFileEnvArgs(sp.session_max_file_gb));
+    freezableScope = sp.session_disk_freeze_enabled;
     const cacheEnv = sessionCacheEnv(sharedRoot().base, {
       enabled: sp.shared_cache_enabled,
       relocateHome: sp.shared_cache_relocate_home,
@@ -922,8 +953,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   if (osUser) {
     // ⚠ tmux -c 를 안 쓴다: -c 는 게이트웨이 권한으로 chdir 해 멤버 700 홈에 못 들어간다('chdir(2) failed: Permission denied' 반복).
     //  대신 box-spawn 이 --cwd 로 멤버 uid 에서 cd 한다. cmd 빈 배열(셸)이어도 wrapper 가 로그인 셸을 띄운다.
-    // #1059 D — per-session cgroup 메모리 캡: 관리탭/env 로 캡이 설정된 경우에만 cg 를 넘긴다(→ wrapAsMember 가
-    //  box-cgspawn 경유로 systemd-run --scope 격리). 미설정(0/0)=cg undefined → 종전 sudo -u 경로(무회귀, cap-gated).
+    // #1059 D — per-session cgroup 메모리 캡: 관리탭/env 로 캡이 설정되면 cg 로 넘긴다(→ wrapAsMember 가
+    //  box-cgspawn 경유로 systemd-run --scope 격리). 캡이 없어도 디스크 위험 동결이 켜져 있으면 캡 없는 scope 로 띄운다.
     //  정책을 못 읽어도 세션 생성을 막지 않는다 — 메모리 캡은 방어책이지 세션 생성의 필수 전제가 아니다.
     let cg: CgroupLimit | undefined;
     try {
@@ -941,6 +972,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       const lim = await effectiveCollectSessionPolicy(getCollectSessionPolicy);
       cg = { highMb: 0, maxMb: lim.max_mb, requestMb: lim.request_mb };
     }
+    if (!cg && !inside && freezableScope) cg = SCOPE_WITHOUT_CAPS;
     if (inside) {
       // ── #2545 (3단계) 새 경로 — 생성 순서 역전: ① DB desired 행 → ② 브로커에 세션 컨테이너 → ③ 멤버 홈 준비 → ④ 그 안에서 tmux ──
       //  종전엔 판(pane)이 먼저 뜨고 그 안의 spawn 훅이 컨테이너를 요청했다(닭과 달걀 — PTY 두 겹·dtach·exec 한 홉의 뿌리).
@@ -1416,7 +1448,7 @@ export async function killSession(user: LivelyUser, id: string, opts?: { admin?:
     throw err;
   }
   // 세션 스코프 자격 회수 — 이 box 에 실어 준 훅 토큰은 세션과 함께 죽는다(회수/삭제 둘 다. 복원은 새 box id 라 새로 굽는다).
-  await revokeSessionHookToken(id).catch((e) => console.warn(`[terminal] 세션 훅 토큰 회수 실패(${id}):`, (e as Error)?.message ?? e));
+  await retireSessionTokens(id).catch((e) => console.warn(`[terminal] 세션 훅 토큰 회수 실패(${id}):`, (e as Error)?.message ?? e));   // #5611 — 훅 토큰은 유예 뒤
   if (opts?.preserveState) return;   // 보관(회수)은 **복원 가능**하다 — desired-state 를 남긴다
   await deleteSessionState(id).catch((e) => console.warn(`[terminal] desired-state 삭제 실패(${id}):`, (e as Error)?.message ?? e));
 }

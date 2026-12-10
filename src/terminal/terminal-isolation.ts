@@ -13,7 +13,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { execTopology } from "../exec-topology.js";   // #2599 T2 — 배포 훅·경로·킬스위치의 단일 출처
+import { execTopology, onNode } from "../exec-topology.js";   // #2599 T2 — 배포 훅·경로·킬스위치의 단일 출처
 
 const execFileAsync = promisify(execFile);
 
@@ -46,6 +46,10 @@ export const BOX_SPAWN = execTopology().hooks.boxSpawn;
 //  비-root 게이트웨이는 polkit 때문에 cgroup 불가 → root wrapper). sudoers Cmnd·설치경로와 문자열 일치(불변식).
 export const BOX_CGSPAWN = execTopology().hooks.boxCgspawn;
 
+// 세션 scope 동결 래퍼(디스크 위험 — ops/session-disk-freeze.ts 가 부른다). sudoers Cmnd · install-isolation.sh 설치 경로와 문자열 일치(불변식).
+//  여기(노드 번들에 실리는 이 파일)에 두는 이유: wrapAsMember 가 «이 호스트에서 동결이 일어날 수 있나» 를 이 래퍼의 설치로 판정한다.
+export const BOX_CGFREEZE = "/opt/lively/libexec/box-cgfreeze";
+
 // 세션을 **어디에 담아 띄울지**를 배포자가 갈아끼우는 확장점(선택). 설정되면 위 두 경로보다 우선한다.
 //
 //  기본 배포에서는 비어 있고 아무것도 바뀌지 않는다. 값을 주면 세션 프로세스를 그 실행파일에 맡긴다 —
@@ -76,6 +80,17 @@ export interface CgroupLimit {
   maxMb?: number;
   /** #2120 — 스케줄링 예약치(MB). 세션 spawn 훅을 쓰는 배포에서 노드 용량 심사가 쓴다(캡과 별개). */
   requestMb?: number;
+  /**
+   * #5082 — 스왑 상한(MB · MemorySwapMax). 0 = 스왑 없음. 주면 box-cgspawn 에 네 번째 값으로 넘긴다(없으면 종전 세 값 — 사람 세션 무회귀).
+   *  MemoryMax 만 걸면 넘친 만큼 스왑으로 빠져 상한이 RAM 에만 걸린다(실측 2026-10-29 Ubuntu 24.04 · 스왑 8G: 상한 512MiB 작업이 스왑 1,696MiB).
+   */
+  swapMaxMb?: number;
+  /**
+   * #5082 — 판 안의 한 프로세스가 OOM-kill 됐을 때 scope 를 어떻게 하나(systemd OOMPolicy). "continue" = 그 프로세스만 끊기고 나머지는 산다 ·
+   *  "stop"(systemd 기본) = scope 전체를 멈춘다. 주면 box-cgspawn 에 다섯 번째 값으로 넘긴다 — 그 자리는 스왑 값 뒤라, 스왑을 안 줬으면
+   *  "infinity"(스왑 무제한 = 종전)를 앞에 채운다. 앱 AI 작업 판만 continue 를 준다(사람 세션은 종전 그대로).
+   */
+  oomPolicy?: "stop" | "continue";
 }
 
 export interface WrapOptions {
@@ -86,6 +101,9 @@ export interface WrapOptions {
    */
   session?: boolean;
 }
+
+/** 메모리 캡 없이 자기 scope 만 갖게 한다 — box-cgspawn 이 «0 0» 을 받아 캡을 생략한다. 동결이 이 호스트에서 일어날 수 있을 때만 쓰인다(memberSpawnArgv). */
+export const SCOPE_WITHOUT_CAPS: CgroupLimit = Object.freeze({});
 
 // cgroup 인프라 준비됨? (활성 + Linux + box-cgspawn 설치). systemd-run/cgroup2 실제 가용성은 box-cgspawn 이
 //  런타임에 재확인(부재 시 runuser 폴백)하므로 여기선 wrapper 설치 여부만 본다(BOX_SPAWN 게이트와 동형).
@@ -109,10 +127,30 @@ function memArg(mb?: number): string {
 //   ["sudo","-n","--",BOX_CGSPAWN, osUser, <high>, <max>, "--", BOX_SPAWN, ("--cwd",cwd)?, ...argv]
 //   → root box-cgspawn 이 systemd-run --scope 로 세션을 메모리 scope 에 가두고, uid 강하는 그 안에서 setpriv 로 한다
 //     (systemd-run --uid 는 scope 모드라 initgroups 를 안 해 멤버그룹 누락·root그룹 잔류 — box-cgspawn 헤더 참조).
-//   cg 없음(캡 미설정) 또는 인프라 미설치면 종전 sudo -u 경로 = **무회귀**(cap-gated — 운영자가 캡을 걸 때만 경유).
+//   cg 가 있으면 scope 에 넣는다 — SCOPE_WITHOUT_CAPS 는 캡 없이 scope 만(디스크 위험 동결 자리 · 동결이 일어날 수 있는 호스트에서만 — memberSpawnArgv).
+//   cg 없음 또는 인프라 미설치면 sudo -u 경로.
 export function wrapAsMember(osUser: string, argv: string[], cwd?: string, cg?: CgroupLimit, opts?: WrapOptions): string[] {
   if (opts?.session && sessionSpawnPath()) return sessionSpawnArgv(osUser, argv, cwd, cg);
-  if (cg && cgroupInfraReady()) return cgspawnArgv(osUser, argv, cwd, cg);
+  return memberSpawnArgv(osUser, argv, cwd, cg, LIVE_SPAWN_HOST);
+}
+
+/** wrapAsMember 가 묻는 이 호스트의 사정 — 시험이 플랫폼 · 파일 없이 갈아끼운다(memberSpawnArgv). */
+export interface MemberSpawnHost {
+  /** 노드 에이전트 프로세스인가 — 동결 틱(box-watch)은 게이트웨이에서만 돈다. */
+  onNode(): boolean;
+  /** cgroup 래퍼를 쓸 수 있나(cgroupInfraReady — 격리 켬 · linux · box-cgspawn 설치). */
+  cgroupReady(): boolean;
+  /** 동결 래퍼(BOX_CGFREEZE)가 설치돼 있나. */
+  freezeWrapper(): boolean;
+}
+const LIVE_SPAWN_HOST: MemberSpawnHost = { onNode: () => onNode(), cgroupReady: () => cgroupInfraReady(), freezeWrapper: () => existsSync(BOX_CGFREEZE) };
+
+// (순수 — 테스트 seam) 세션 훅이 없을 때의 멤버 argv — cgroup 래퍼 경유냐 sudo -u 직행이냐를 고른다. 호스트 판정은 host 로 받는다.
+//  캡 없는 scope(SCOPE_WITHOUT_CAPS)는 동결이 이 호스트에서 실제로 일어날 수 있을 때만 scope 로 간다 — 노드가 아니고(동결 틱은 게이트웨이
+//   box-watch 에서만 돈다) 동결 래퍼가 설치돼 있을 때. 아니면 scope 를 만들 까닭이 없으니 캡 없는 세션의 종전 경로(sudo -u)다.
+//   캡이 있는 cg(메모리 정책 · 수집 세션 · 작업 상한)는 종전 그대로 cgroup 래퍼만 본다.
+export function memberSpawnArgv(osUser: string, argv: string[], cwd: string | undefined, cg: CgroupLimit | undefined, host: MemberSpawnHost): string[] {
+  if (cg && host.cgroupReady() && (cg !== SCOPE_WITHOUT_CAPS || (!host.onNode() && host.freezeWrapper()))) return cgspawnArgv(osUser, argv, cwd, cg);
   const pre = cwd ? ["--cwd", cwd] : [];
   return ["sudo", "-n", "-u", osUser, "--", BOX_SPAWN, ...pre, ...argv];
 }
@@ -132,10 +170,15 @@ export function sessionSpawnArgv(osUser: string, argv: string[], cwd: string | u
 
 // (순수 — 테스트 seam) box-cgspawn 경유 argv 조립. 게이트(cgroupInfraReady: platform·existsSync 의존)와 분리해
 //  shape 를 결정적으로 단위테스트한다. wrapAsMember 가 인프라 준비됐을 때만 이걸 쓴다.
-//  결과: ["sudo","-n","--",BOX_CGSPAWN, osUser, <high>, <max>, "--", BOX_SPAWN, ("--cwd",cwd)?, ...argv]
+//  결과: ["sudo","-n","--",BOX_CGSPAWN, osUser, <high>, <max>, (<swap>, (<oom>)?)?, "--", BOX_SPAWN, ("--cwd",cwd)?, ...argv]
 export function cgspawnArgv(osUser: string, argv: string[], cwd: string | undefined, cg: CgroupLimit): string[] {
   const pre = cwd ? ["--cwd", cwd] : [];
-  return ["sudo", "-n", "--", BOX_CGSPAWN, osUser, memArg(cg.highMb), memArg(cg.maxMb), "--", BOX_SPAWN, ...pre, ...argv];
+  //  스왑 값은 «0 = 스왑 없음» 이다(MemoryHigh · Max 의 «0 = 무제한» 과 뜻이 다르다 — box-cgspawn 머리말).
+  const oom = cg.oomPolicy === "stop" || cg.oomPolicy === "continue" ? [cg.oomPolicy] : [];
+  const swap = typeof cg.swapMaxMb === "number" && Number.isFinite(cg.swapMaxMb) && cg.swapMaxMb >= 0
+    ? [cg.swapMaxMb > 0 ? `${Math.round(cg.swapMaxMb)}M` : "0"]
+    : oom.length ? ["infinity"] : [];
+  return ["sudo", "-n", "--", BOX_CGSPAWN, osUser, memArg(cg.highMb), memArg(cg.maxMb), ...swap, ...oom, "--", BOX_SPAWN, ...pre, ...argv];
 }
 
 // OS 유저 존재 확인(= 프로비저닝됨). Linux: `id -u <user>` 성공. 실패/미존재/비Linux(맥 등) → false(공유 폴백).

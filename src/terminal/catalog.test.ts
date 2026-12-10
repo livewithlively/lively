@@ -1,7 +1,10 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import { HARNESSES, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, codexAppServerPaneArgv, chatRuntimePaneArgv , harnessResumeCommand } from "./catalog.js";
+import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { HARNESSES, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, codexAppServerPaneArgv, chatRuntimePaneArgv , harnessResumeCommand, REGISTRY_PRIMARY_SLUG, harnessLaunchArgv, launchProbeLines, harnessStateEnvArgs, CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
 
 test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그가 보존한다", () => {
   const c = HARNESSES.find((h) => h.key === "codex")!;
@@ -9,7 +12,77 @@ test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그�
   assert.ok(models.includes("gpt-5.6-sol") && models.includes("gpt-5.6-terra") && models.includes("gpt-5.6-luna"));
   assert.ok(c.effortsByModel?.["gpt-5.6-sol"]?.includes("ultra"));
   assert.ok(!c.effortsByModel?.["gpt-5.6-luna"]?.includes("ultra"));
-  assert.ok(c.effortsByModel?.["gpt-5.4-mini"]?.includes("xhigh"));
+  //  #5332 — 0.166.0 `codex debug models` 실측: 6.1-sol·6-sol·6-luna 가 생기고 5.5·5.4·5.4-mini 는 빠졌다(고르면 «unavailable»).
+  assert.ok(models.includes("gpt-6-sol") && models.includes("gpt-6-luna"));
+  // 중앙 이미지 0.172.0과 같은 모델·강도 계약을 새 세션 및 기존 세션 선택기에 제공한다.
+  //  2026-12-06 — 서버가 0.172.0 에 gpt-6.2-sol 을 새로 내려줬다(맥미니 models_cache.json). 원준 «맥미니 기준 또 안뜬다 6.2sol».
+  for (const model of ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]) {
+    assert.ok(models.includes(model), model);
+    assert.deepEqual(c.effortsByModel?.[model], ["low", "medium", "high", "xhigh", "max", "ultra"]);
+    assert.equal(c.runtimeCmd?.both?.(model, "ultra"), `/model ${model} --reasoning=ultra`);
+  }
+  assert.ok(!models.some((m) => m === "gpt-5.5" || m.startsWith("gpt-5.4")));
+  assert.ok(!c.effortsByModel?.["gpt-6-luna"]?.includes("ultra"));
+  //  모든 모델이 강도 목록을 갖는다 — 없으면 화면이 강도 칸을 못 좁힌다.
+  for (const m of models.filter(Boolean)) assert.ok(c.effortsByModel?.[m]?.length, m);
+});
+
+test("#5332 Codex 는 떠 있는 세션에서 /model 한 줄로 바꾼다 — 강도는 --reasoning= 로만", () => {
+  const c = HARNESSES.find((h) => h.key === "codex")!;
+  assert.equal(c.runtimeCmd?.model?.("gpt-6-luna"), "/model gpt-6-luna");
+  assert.equal(c.runtimeCmd?.effort?.("xhigh"), "/model --reasoning=xhigh");
+  assert.equal(c.runtimeCmd?.both?.("gpt-5.6-terra", "high"), "/model gpt-5.6-terra --reasoning=high");
+  //  치워 두기 키는 없다 — Ctrl+C 는 빈 입력칸이면 codex 를 끈다(실측). 키를 붙이면 그 사고가 난다.
+  assert.equal(c.runtimeDraftStash, undefined);
+});
+
+test("#5332 Codex TUI 는 alt 화면 없이 뜬다 — 이어 열기 한 줄에도 붙는다", () => {
+  const c = HARNESSES.find((h) => h.key === "codex")!;
+  assert.deepEqual(c.tuiArgv, ["--no-alt-screen"]);
+  assert.equal(harnessResumeCommand("codex", "abc-123"), "codex resume abc-123 --no-alt-screen");
+  assert.equal(HARNESSES.find((h) => h.key === "claude")!.tuiArgv, undefined);
+});
+
+test("#5332 Codex 는 공유 백그라운드 서버 없이 뜬다 — 판이 알 때만 --no-daemon (매니지드 시작 창 실측)", () => {
+  const c = HARNESSES.find((h) => h.key === "codex")!;
+  assert.deepEqual(c.tuiProbeArgv, ["--no-daemon"]);
+  assert.equal(HARNESSES.find((h) => h.key === "claude")!.tuiProbeArgv, undefined);
+  //  스크립트에 그대로 적히므로 모양이 다른 값은 버린다(셸 문자가 못 들어온다).
+  assert.deepEqual(launchProbeLines(["--no-daemon", "--x'; rm -rf /", "-n", "--A"]).length, 1);
+  //  하네스 자신을 띄울 때만 끼운다 — 대역 명령(`sh -c …`)·다른 하네스엔 안 붙는다. 인자 자리(nres = argv[6])는 그대로다.
+  const tui = harnessLaunchArgv("codex", ["codex", "--no-alt-screen"], "linux");
+  assert.ok(tui[2]!.includes("grep -qF -- '--no-daemon'"));
+  assert.deepEqual(tui.slice(3), ["lively-launch", tui[4], tui[5], "codex", "--no-alt-screen"]);
+  assert.ok(!harnessLaunchArgv("codex", ["sh", "-c", "exit 0"], "linux")[2]!.includes("--no-daemon"));
+  assert.ok(!harnessLaunchArgv("claude", ["claude"], "linux")[2]!.includes("--help"));
+  const stop = harnessLaunchArgv("codex", ["codex", "resume", "abc", "--no-alt-screen"], "linux", { stopRule: true, resumeArgc: 2 });
+  assert.ok(stop[2]!.includes("quick_sec") && stop[2]!.includes("'--no-daemon'"));
+  assert.equal(stop[6], "2");
+  assert.deepEqual(harnessLaunchArgv("codex", ["codex"], "win32"), ["codex"]);
+});
+
+test("#5332 런처의 판 확인을 실제 셸로 — 아는 판엔 끝에 붙고, 모르는 판(≤0.155)엔 안 붙는다", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "probe-"));
+  try {
+    //  가짜 codex — `--help` 에 그 낱말을 넣을지는 환경 변수로, 실행되면 받은 인자를 한 줄로 찍는다.
+    writeFileSync(path.join(dir, "codex"), [
+      "#!/bin/sh",
+      'if [ "$1" = "--help" ]; then [ -n "$HELP_HAS" ] && echo "      --no-daemon  Run without the shared background server"; echo "Usage: codex"; exit 0; fi',
+      'echo "ARGS:$*"',
+      "exit 0",
+    ].join("\n"));
+    chmodSync(path.join(dir, "codex"), 0o755);
+    const run = (argv: string[], helpHas: boolean): string => {
+      const [bin, ...rest] = argv;
+      const r = spawnSync(bin!, rest, { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, HELP_HAS: helpHas ? "1" : "", SHELL: "/bin/sh", ENV: "" } });
+      return String(r.stdout || "");
+    };
+    const plain = ["codex", "resume", "abc", "--no-alt-screen", "--model", "gpt-6-sol"];
+    assert.match(run(harnessLaunchArgv("codex", plain, "linux"), true), /^ARGS:resume abc --no-alt-screen --model gpt-6-sol --no-daemon$/m);
+    assert.match(run(harnessLaunchArgv("codex", plain, "linux"), false), /^ARGS:resume abc --no-alt-screen --model gpt-6-sol$/m);
+    assert.match(run(harnessLaunchArgv("codex", plain, "linux", { stopRule: true, resumeArgc: 2 }), true), /^ARGS:resume abc --no-alt-screen --model gpt-6-sol --no-daemon$/m);
+    assert.match(run(harnessLaunchArgv("codex", plain, "linux", { stopRule: true, resumeArgc: 2 }), false), /^ARGS:resume abc --no-alt-screen --model gpt-6-sol$/m);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("설치된 각 하네스의 현행 모델 목록을 반영한다", () => {
@@ -110,6 +183,50 @@ test("★ {slug} 없는 템플릿은 무시한다(전 테넌트 공유가 되면
     delete process.env.LIVELY_TENANT_ROOT_TEMPLATE;
     delete process.env.TERMINAL_ROOT_SHARED;
   }
+});
+
+// ★ registry 의 primary — 요청은 이름 없이 오고(tenant-middleware) 정비 타이머는 이름 «primary» 를 달고 온다(tenant-fanout).
+//  둘이 같은 폴더를 봐야 한다(#5082 실측: 정비가 다시 띄운 작업이 ~/lively/workspaces/primary/apps 를 만들려다 실패).
+test("★ registry 에선 이름 «primary» 도 종전 경로다 — 다른 워크스페이스는 그대로 제 자리 · registry 가 아니면 종전 그대로", () => {
+  const saved = { m: process.env.LIVELY_TENANCY_MODE, t: process.env.LIVELY_TENANT_ROOT_TEMPLATE, s: process.env.TERMINAL_ROOT_SHARED, a: process.env.TERMINAL_ROOT_APPS, i: process.env.LIVELY_APPS_DIR };
+  let who: string | null = null;
+  installTenantSlugResolver(() => who);
+  try {
+    process.env.LIVELY_TENANCY_MODE = "registry";
+    process.env.TERMINAL_ROOT_SHARED = "/srv/ws";
+    process.env.TERMINAL_ROOT_APPS = "/srv/apps";
+    process.env.LIVELY_APPS_DIR = "/srv/iso-apps";
+    delete process.env.LIVELY_TENANT_ROOT_TEMPLATE;
+    const apps = () => roots().find((r) => r.key === "apps")!;
+    for (const primary of [null, "primary"]) {
+      who = primary;
+      assert.equal(sharedRoot().base, "/srv/ws", `primary(${primary}) 의 공유 자리`);
+      assert.equal(apps().base, "/srv/apps", `primary(${primary}) 의 앱 폴더`);
+      assert.equal(apps().isolatedBase, "/srv/iso-apps", `primary(${primary}) 의 격리 앱 폴더`);
+    }
+    who = "acme-1a2b";
+    assert.equal(sharedRoot().base, path.join(os.homedir(), "lively", "workspaces", "acme-1a2b", "shared"), "다른 워크스페이스는 제 자리");
+    assert.equal(apps().isolatedBase, path.join(os.homedir(), "lively", "workspaces", "acme-1a2b", "apps"));
+    who = "primary-x";
+    assert.equal(sharedRoot().base, path.join(os.homedir(), "lively", "workspaces", "primary-x", "shared"), "이름이 primary 로 시작할 뿐인 워크스페이스는 제 자리");
+    //  템플릿을 직접 준 registry 도 같다.
+    process.env.LIVELY_TENANT_ROOT_TEMPLATE = "/t/{slug}";
+    who = "primary"; assert.equal(sharedRoot().base, "/srv/ws");
+    who = "acme-1a2b"; assert.equal(sharedRoot().base, "/t/acme-1a2b/shared");
+    //  registry 가 아니면(매니지드 · 고정) 이름 그대로 템플릿 자리 — 종전과 같다.
+    delete process.env.LIVELY_TENANCY_MODE;
+    who = "primary"; assert.equal(sharedRoot().base, "/t/primary/shared");
+  } finally {
+    installTenantSlugResolver(() => null);
+    for (const [k, v] of [["LIVELY_TENANCY_MODE", saved.m], ["LIVELY_TENANT_ROOT_TEMPLATE", saved.t], ["TERMINAL_ROOT_SHARED", saved.s], ["TERMINAL_ROOT_APPS", saved.a], ["LIVELY_APPS_DIR", saved.i]] as const) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+  }
+});
+
+test("★ catalog 의 primary 이름은 등록부의 것과 같다(번들 경계로 import 하지 못해 따로 적었다)", () => {
+  const src = readFileSync(path.join(process.cwd(), "src", "org", "tenancy", "registry.ts"), "utf8");
+  assert.match(src, new RegExp(`^export const PRIMARY_SLUG = "${REGISTRY_PRIMARY_SLUG}";`, "m"));
 });
 
 // ── #2055 codex app-server 모드의 pane ─────────────────────────────────────────
@@ -247,6 +364,37 @@ test("harnessThemeEnvArgs: win32 에서는 JSON env(opencode)만 빼고 단순 e
   assert.deepEqual(harnessThemeEnvArgs("codex", "light", "win32"), ["-e", "FORCE_COLOR=1"]);
 });
 
+// ── #5648 — Codex 의 SQLite 자리는 세션 컨테이너 안(컨테이너마다 따로)으로 ─────────────────────────────
+//  매니지드 실측(2026-11-21): 멤버 홈(~/.codex)은 세션 컨테이너마다 9p 로 붙은 **공유** 저장소다. codex 0.157.1 은 거기에
+//  WAL SQLite(thread_history_1·logs_2·state_5 …)를 두는데, 다른 샌드박스의 codex 들이 같은 파일을 동시에 쓰면 WAL 공유 메모리
+//  (-shm)가 샌드박스를 건너 맞지 않아 파일이 깨진다(quick_check: thread_history_1·logs_2 «malformed»). 그 뒤 이어 열기는
+//  «thread/resume failed … database disk image is malformed» 로 죽고, 런처 ②가 새 대화로 떨어진다(사람 눈엔 «내 세션이 아님»).
+//  같은 자리에서 CODEX_SQLITE_HOME 만 컨테이너 안 빈 폴더로 주면 rollout 파일로부터 대화를 다시 세워 이어 열기가 된다(실측).
+//  엣지 표 — 하네스 × 세션 컨테이너 안인가:
+test("harnessStateEnvArgs (#5648): codex 세션 컨테이너 → 컨테이너 안 SQLite 자리 · 그 밖 → 아무것도 안 싣는다", () => {
+  const rows: Array<[string, boolean, string[]]> = [
+    ["codex", true, ["-e", `CODEX_SQLITE_HOME=${CODEX_SQLITE_HOME_IN_CONTAINER}`]],   // 매니지드 세션 컨테이너 — 공유 홈 밖으로
+    ["codex", false, []],        // 셀프호스트·노드 — 로컬 파일시스템이라 SQLite 잠금이 선다 · 종전대로 홈에 둔다(무회귀)
+    ["claude", true, []],        // SQLite 를 안 쓴다(대화 = jsonl)
+    ["opencode", true, []],      // 이 결함의 범위 밖(종료 규칙도 제외 하네스) — 실측 없이 얹지 않는다
+    ["antigravity", true, []],
+    ["grok", true, []],
+    ["shell", true, []],
+    ["", true, []],
+  ];
+  for (const [h, inside, want] of rows) {
+    assert.deepEqual(harnessStateEnvArgs(h, { inSessionContainer: inside }), want, `${h || "(빈 하네스)"} inside=${inside}`);
+  }
+  //  자리는 **컨테이너마다 따로**인 곳이어야 한다 — 홈·공유 폴더(/home · /work)면 같은 결함이 그대로 남는다.
+  assert.match(CODEX_SQLITE_HOME_IN_CONTAINER, /^\/tmp\//);
+});
+
+test("harnessStateEnvArgs (#5648): sessions.ts 가 세션 컨테이너 판정(inside)으로 실제로 싣는다(배선)", () => {
+  const src = readFileSync(new URL("../../src/terminal/sessions.ts", import.meta.url), "utf8");
+  assert.match(src, /args\.push\(\.\.\.harnessStateEnvArgs\(harness\.key, \{ inSessionContainer: inside \}\)\)/,
+    "createSession 이 harnessStateEnvArgs 를 inside 로 부르지 않는다 — 새 codex 세션이 여전히 공유 홈의 SQLite 를 쓴다");
+});
+
 // ── 대화 런타임 세션의 pane (#2439, 2026-09-01) ────────────────────────────────────
 //  ⚠ 이 계약이 없어서 사고가 났다: 기본을 chat 으로 뒤집었는데 pane 은 그대로 TUI 를 띄워
 //   **한 대화에 하네스가 둘** 붙었다(실측 box-yoon-a7da7c38). 사람 눈엔 «선택지가 대화창에
@@ -267,7 +415,7 @@ test("[#2439] 대화 런타임 세션의 pane 은 셸이고, 안내가 하네스
 // ── #4135 셸에서 대화를 이어 여는 한 줄 — 대화를 터미널로 넘길 때 그 pane(셸)에 우리가 친다 ──
 //  종전엔 화면이 «codex resume 01a0cf18… 으로 이어가세요» 라고 **잘린 id** 를 토스트로 말해, 사람이 칠 수가 없었다.
 test("harnessResumeCommand — 표(resumeArgv)가 명령 모양을 소유한다", () => {
-  assert.equal(harnessResumeCommand("codex", "01a0cf18-7254-7cc1-b897-288b4c4cc9ac"), "codex resume 01a0cf18-7254-7cc1-b897-288b4c4cc9ac");
+  assert.equal(harnessResumeCommand("codex", "01a0cf18-7254-7cc1-b897-288b4c4cc9ac"), "codex resume 01a0cf18-7254-7cc1-b897-288b4c4cc9ac --no-alt-screen");
   assert.equal(harnessResumeCommand("claude", "0199f0e1-1111-4222-8333-444455556666"), "claude --resume 0199f0e1-1111-4222-8333-444455556666");
 });
 

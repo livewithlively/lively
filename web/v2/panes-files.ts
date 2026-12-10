@@ -14,7 +14,7 @@ import { api, apiUrl, el, relTime, toast } from '../core.js';
 import { fmtSize } from '../projects/files.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { authDownload, upDirSupported, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
-import { openInViewerPart, FV_NOTE, FV_SIZE, FV_SORT, FV_VIEW, ICON_STEPS, MACHINE_FILES, NOISE_RE, SORT_LABEL, TRASH_DIR, attachName, authHeaders, ctxMenu, folderIcon, freeName, kindOf, lsGet, lsSet, pnIcon, stamp, type FileItem, type SortKey } from './panes-kit.js';
+import { openInViewerPart, FILES_TO_EVT, filesPending, FV_NOTE, FV_SIZE, FV_SORT, FV_VIEW, ICON_STEPS, MACHINE_FILES, NOISE_RE, SORT_LABEL, TRASH_DIR, attachName, authHeaders, ctxMenu, folderIcon, freeName, kindOf, lsGet, lsSet, pnIcon, stamp, type FileItem, type SortKey } from './panes-kit.js';
 import { findMatcher } from '../lib/find.js';
 import { copyName, finderKey, isMacPlatform, keyHint, navIndex, typeChar, typeSelect, type FinderAction } from '../lib/finder-keys.js';
 import { createPreviewKit } from './file-preview.js';
@@ -677,6 +677,40 @@ export function filesPart(ctx: FilesCtx): Part {
     //   iOS 는 그 팝업 자체를 막는다(#4088 후속).
     void authDownload(apiUrl(fileQ(f.path) + '&download=1'), f.name);
   }
+  //  폴더 내려받기(#6005, 원준 2026-12-09 «폴더안에 있는거 한 번에 다운받는 기능이 없네») — 고른 것(폴더 · 파일 여럿)을 서버가 zip 하나로
+  //   흘려 보낸다(GET …/zip). 무엇이 드는지는 서버가 정한다(이 칸이 보여 주는 것 — 숨김 · 코드 레포 · 링크는 빠진다).
+  //   받기는 파일 내려받기와 같은 길(인증 fetch → blob) — <a download> 는 토큰 머리를 못 싣는다. 크기를 먼저 말하고(머리 X-Zip-*) 받는다.
+  let zipping = false;
+  async function downloadZip(paths: string[]): Promise<void> {
+    if (!(ctx.id > 0)) { toast('이 화면은 프로젝트 폴더가 없어요.', true); return; }
+    if (zipping) { toast('앞의 zip 을 아직 받는 중이에요 — 끝나면 다시 눌러 주세요.'); return; }
+    zipping = true;
+    try {
+      const qs = paths.map((p) => 'path=' + encodeURIComponent(p)).join('&') + '&tz=' + new Date().getTimezoneOffset();
+      const res = await fetch(apiUrl(pUrl('/zip?' + qs)), { headers: authHeaders() });
+      if (!res.ok) {
+        let m = '';
+        try { m = String((await res.json())?.error || ''); } catch (_) { /* 본문 없음 */ }
+        toast('내려받지 못했어요 — ' + (m || '서버 응답 ' + res.status), true);
+        return;
+      }
+      const n = Number(res.headers.get('X-Zip-Files')) || 0;
+      const size = Number(res.headers.get('X-Zip-Bytes')) || 0;
+      toast(n ? `파일 ${n}개(${fmtSize(size)})를 zip 으로 묶어 받는 중이에요…` : '빈 폴더예요 — 빈 zip 을 받아요.');
+      const blob = await res.blob();
+      const cd = res.headers.get('Content-Disposition') || '';
+      const mm = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+      let name = 'files.zip';
+      try { if (mm) name = decodeURIComponent(mm[1]); } catch (_) { /* 이름이 깨졌으면 기본 이름 */ }
+      const href = URL.createObjectURL(blob);
+      const a = el('a', { href, download: name });
+      document.body.append(a); a.click(); a.remove();
+      //  큰 blob 은 내려받기가 다 읽기 전에 풀면 끊긴다 — 넉넉히 둔다.
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    } catch (e: any) {
+      toast('내려받지 못했어요 — ' + errMsg(e), true);
+    } finally { zipping = false; }
+  }
   function startRename(f: FileItem | undefined): void {
     if (!f || renameAt) return;
     selectOnly(f.path);
@@ -761,6 +795,9 @@ export function filesPart(ctx: FilesCtx): Part {
       //  「열기」 = 두 번 누르기와 같은 일 — 파일은 제 뷰어로(이미 떠 있으면 그 뷰어), 폴더는 들어간다.
       rows.push({ label: many.length > 1 ? `${many.length}개 나란히 열기` : (f.type === 'dir' ? '폴더 열기' : '열기'), hint: H('open'), run: () => openMany(many.slice(0, 8)) });
       if (f.type !== 'dir') rows.push({ label: '내려받기', run: () => { for (const x of many) if (x.type !== 'dir') download(x); } });
+      //  #6005 — 폴더 · 여럿은 zip 하나로. 파일만 여럿이면 위 «내려받기»(파일마다)도 그대로 둔다.
+      if (many.length > 1) rows.push({ label: `${many.length}개 zip 으로 내려받기`, run: () => void downloadZip(many.map((x) => x.path)) });
+      else if (f.type === 'dir') rows.push({ label: '폴더 내려받기 (zip)', run: () => void downloadZip([f.path]) });
       if (ctx.extraRows) { try { rows.push(...ctx.extraRows(f, many)); } catch (_) { /* 덧붙는 행이 없어도 메뉴는 선다 */ } }
       rows.push({ sep: true, label: '' });
       rows.push({ label: '이름 바꾸기', hint: H('rename'), off: many.length !== 1, run: () => startRename(f) });
@@ -776,6 +813,7 @@ export function filesPart(ctx: FilesCtx): Part {
     rows.push({ label: '새 폴더', hint: H('newFolder'), run: () => void newFolder() });
     rows.push({ label: '파일 올리기…', run: () => upIn.click() });
     if (upDirSupported()) rows.push({ label: '폴더 올리기…', run: () => upDirIn.click() });
+    if (!f) rows.push({ label: cwd ? '이 폴더 전체 내려받기 (zip)' : '자료 전체 내려받기 (zip)', run: () => void downloadZip([cwd]) });   // #6005
     rows.push({ sep: true, label: '' });
     rows.push({ label: '정렬 기준', sub: sortRows() });
     rows.push({ label: '보기', sub: viewRows() });
@@ -1066,6 +1104,19 @@ export function filesPart(ctx: FilesCtx): Part {
     void upload(list.map((u) => ({ file: u.file, rel: rel(u.rel) })), emptyDirs.map((d) => rel(d)));
   });
 
+  //  셸이 «이 폴더로» 를 보냈다(FILES_TO_EVT — 이 곁칸 프로젝트의 폴더 링크, 원준 2026-12-06 «앱 안 앱»). 곁칸 안에 선 칸만 듣는다
+  //   (프로젝트 화면의 공유 폴더 모달은 paneRoot 가 없다). 칸이 막 생겼으면 신호보다 먼저 적힌 대기표(filesPending)로 그 폴더에서 시작한다.
+  const pr = ctx.paneRoot ? ctx.paneRoot() : null;
+  const onFilesTo = (e: Event): void => {
+    if (pr) filesPending.delete(pr);
+    const dir = String((e as CustomEvent).detail?.dir ?? '').replace(/^\/+|\/+$/g, '');
+    if (dir !== cwd) goto(dir);
+  };
+  if (pr) {
+    pr.addEventListener(FILES_TO_EVT, onFilesTo);
+    const pending = filesPending.get(pr);
+    if (pending !== undefined) { filesPending.delete(pr); cwd = pending.replace(/^\/+|\/+$/g, ''); }
+  }
   void load();
   return {
     root,
@@ -1075,6 +1126,7 @@ export function filesPart(ctx: FilesCtx): Part {
     //   빵부스러기 «자료» 를 누른 것과 같아 «뒤로» 로 돌아갈 수 있다. 이미 맨 위면 목록만 맨 위로 올린다.
     reselect: () => { if (cwd) goto(''); else body.scrollTop = 0; },
     destroy: () => {
+      if (pr) pr.removeEventListener(FILES_TO_EVT, onFilesTo);
       pv.destroy();
       toolsRO?.disconnect();
       cancelSlowRename();

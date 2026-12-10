@@ -7,6 +7,7 @@
 //  prefix+deps 로 일반화 — org(/api/ui/projects, org_project) + v6(/api/ui/v6/projects, project) 양쪽 등록.
 import express from "express";
 import path from "node:path";
+import type { Writable } from "node:stream";
 import { sessionOrBearer } from "../auth/http-auth.js";
 import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
@@ -42,12 +43,51 @@ import { settleFileMove } from "../files/file-move.js";   // #4688 — 이름 �
 import { SHARED_MOVE_SCOPE, findFileMove } from "../v6/file-move-store.js";
 import { followMovedPath, normalizeMovePath } from "../files/file-move-core.js";   // #4822 — 읽기 라우트가 옛 경로를 따라간다
 import { logger } from "../log.js";
+import { previewContentType, rangeResponse } from "../files/byte-range.js";   // #5480 — 미리보기 상한 대신 구간 응답
+import { writeZipStream, zipEntryName, ZipAbortedError, type ZipStreamEntry } from "../files/zip-stream.js";   // #6005 폴더 내려받기
 import { projectFoldersUnder, isFolderOrAncestorOf } from "../v6/shared-folder-store.js";
 import { uploadEntryOf } from "../ingest/upload-entry.js";   // #4233: 들어온 길(up-sync 훅은 세션 헤더를 싣는다 → AI 가 만든 파일)   // #3787 D: 업로드 마무리는 브라우즈 라우트와 한 함수
 import { bindSessionTask, sessionTaskList, setSessionTaskOrder, taskForProjectSession, taskKickoffPrompt, tasksKickoffPrompt } from "../v6/session-task.js";   // #4084 — 태스크에서 연 세션 · #4135 허브 「태스크에 붙이기」
 
 const MAX_UPLOAD = 1024 * 1024 * 1024; // 1GB (#1870 — terminal-files 와 동일해야 한다. receiveUpload 스트리밍이라 RAM 무관)
-const MAX_PREVIEW = 25 * 1024 * 1024; // 25MB — 이미지·PDF 인라인 미리보기 허용(텍스트는 클라가 별도 크기 가드)
+// 폴더 내려받기(#6005) 상한 — 파일 수만 건다. 걷기 한 번이 멤버 저장소 중계 한 번이고 중앙 목록을 끝까지 쥐어야 해서다.
+//  바이트는 걸지 않는다(흘려 쓰기 · ZIP64 — 파일을 하나씩 따로 받는 것과 게이트웨이 부담이 같다).
+export const ZIP_MAX_FILES = 10_000;
+/** 한 번에 고를 수 있는 항목 수(주소 길이 — 곁칸 «여럿 고르기» 한 번이 이보다 많을 일은 드물다). */
+export const ZIP_MAX_PICKS = 200;
+
+/** 한 사람이 동시에 받는 zip 수(리뷰 N2) — 같은 요청을 여럿 열어 게이트웨이의 압축 · 읽기를 묶어 두지 못하게. 화면은 한 번에 하나만 보낸다. */
+export const ZIP_MAX_PER_USER = 2;
+const zipRunning = new Map<string, number>();
+/** 자리를 잡으면 놓는 함수를, 이미 가득이면 null(순수에 가까운 계수기 — 시험이 직접 부른다). */
+export function takeZipSlot(who: string, max = ZIP_MAX_PER_USER): (() => void) | null {
+  const n = zipRunning.get(who) ?? 0;
+  if (n >= max) return null;
+  zipRunning.set(who, n + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const m = (zipRunning.get(who) ?? 1) - 1;
+    if (m > 0) zipRunning.set(who, m); else zipRunning.delete(who);
+  };
+}
+
+/** 고른 경로들(?path= 되풀이 · 순수) — 없으면 `[""]`(전체). qs 는 같은 키가 20개를 넘으면 배열 대신 {0:…} 객체로 줄 수 있어 그것도 받는다. */
+export function zipPicks(raw: unknown): string[] {
+  const list = raw === undefined ? [""] : Array.isArray(raw) ? raw : raw !== null && typeof raw === "object" ? Object.values(raw as object) : [raw];
+  return list.map((v) => (typeof v === "string" ? v : String(v ?? "")));
+}
+
+/** 내려받을 zip 이름(순수) — 경로 문자 · 제어 문자를 지우고 120자로. 비면 «자료». `.zip` 을 붙인다. */
+export function zipDownloadName(raw: unknown): string {
+  // eslint-disable-next-line no-control-regex
+  const s = String(raw ?? "").normalize("NFC").replace(/[\/\\:*?"<>|\u0000-\u001f\u007f]/g, "_").replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 120);
+  const name = s || "자료";
+  return name.toLowerCase().endsWith(".zip") ? name : name + ".zip";
+}
+// 미리보기에 크기 상한이 없다(#5480) — 종전 25MB 413 은 스트리밍 응답이라 메모리를 지키지도 않으면서 큰 영상·문서를 «못 읽었어요» 로
+//  만들었다. 큰 파일은 HTTP Range(files/byte-range)로 필요한 구간만 나간다.
 const userOf = (req: express.Request): LivelyUser => (req.auth?.extra ?? {}) as unknown as LivelyUser;
 // 신원 id — 터미널/세션로그 라우트와 동일 헬퍼(userId 우선, email 폴백). 노드 세션 소유/가시성 판정이 그 라우트들과
 //  같은 값을 써야 노드에서 연 프로젝트 세션이 어느 표면에서든 일관되게 보인다(#905 C4).
@@ -55,18 +95,8 @@ const idOf = (u: LivelyUser): string => u.userId || u.email || "";
 
 // 확장자→Content-Type. **PDF/이미지 인라인 미리보기의 핵심** — 이 헤더가 없으면 브라우저가 blob 을 text 로
 //  취급해 iframe 에 PDF 원시바이트(%PDF-1.3…)가 그대로 노출된다. 미지정 확장자는 octet-stream(다운로드 유도).
-const MIME: Record<string, string> = {
-  pdf: "application/pdf",
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
-  webp: "image/webp", svg: "image/svg+xml", bmp: "image/bmp", ico: "image/x-icon",
-  txt: "text/plain; charset=utf-8", md: "text/markdown; charset=utf-8",
-  csv: "text/csv; charset=utf-8", json: "application/json; charset=utf-8", log: "text/plain; charset=utf-8",
-};
-function contentTypeFor(name: string): string {
-  const i = name.lastIndexOf(".");
-  const ext = i >= 0 ? name.slice(i + 1).toLowerCase() : "";
-  return MIME[ext] || "application/octet-stream";
-}
+//  표는 files/byte-range 한 자리(브라우즈 라우트와 같은 값 — 영상·소리를 주소로 바로 틀 때도 이 값이 쓰인다).
+const contentTypeFor = previewContentType;
 
 // 프로젝트 소스 의존성 — org / v6 가 같은 라우트 로직을 공유하되 데이터 접근만 갈아끼운다.
 interface ProjectDeps {
@@ -139,6 +169,63 @@ function resolveIn(base: string, rel: unknown, requireFile: boolean): string {
   if (abs !== base && !abs.startsWith(base + path.sep)) throw new HttpError(400, "허용 경로를 벗어났습니다");
   if (requireFile && (r === "" || abs === base)) throw new HttpError(400, "파일 경로가 필요합니다");
   return abs;
+}
+
+/**
+ * 폴더 내려받기 계획(#6005) — 고른 상대경로들(`""` = 프로젝트 폴더 전체) → zip 항목. 봉쇄 · 없는 경로 · 상한 판정이 **여기서 다 끝난다**
+ *  (보내기 시작한 뒤에는 상태 코드를 바꿀 수 없다). 항목의 내용은 아직 읽지 않는다(pipeTo 는 쓸 때 연다).
+ *  · 고른 것마다 맨 위 이름 하나(폴더면 그 아래로 `이름/상대경로`) — 같은 이름은 zipEntryName 이 « (2)» 로 가른다.
+ *  · 폴더 안은 매니페스트 걷기(manifest(…, under)) 그대로 — 파일만 · 숨김 · git 레포 · 링크는 안 든다. 빈 폴더는 폴더 항목 하나.
+ *  · defaultName — 하나면 그 이름, 여럿이면 그것들이 든 폴더 이름(맨 위면 프로젝트 이름). 화면이 name 으로 덮을 수 있다.
+ */
+export async function planProjectZip(store: ProjectStorage, rels: readonly string[], projectName: string, maxFiles = ZIP_MAX_FILES)
+  : Promise<{ entries: ZipStreamEntry[]; files: number; bytes: number; defaultName: string }> {
+  if (!rels.length || rels.length > ZIP_MAX_PICKS) throw new HttpError(400, `한 번에 고를 수 있는 것은 ${ZIP_MAX_PICKS}개까지예요`);
+  const tooMany = (): HttpError => new HttpError(413, `파일이 ${maxFiles.toLocaleString("ko-KR")}개를 넘어 한 번에 묶을 수 없어요 — 폴더를 나눠 받아 주세요`);
+  const entries: ZipStreamEntry[] = [];
+  const used = new Set<string>();
+  const tops: string[] = [];
+  let files = 0, bytes = 0;
+  let firstAbs = "";
+  //  로컬 저장소는 읽기 직전에 봉쇄를 다시 잰다(리뷰 N4) — 걷은 뒤 보내기까지(큰 zip 이면 몇 분) 사이에 파일이 링크로 바뀌면
+  //   게이트웨이 권한으로 폴더 밖을 읽게 된다. 실패하면 그 항목은 첫 바이트 전 실패라 빠지고 «빠진 파일» 목록에 남는다.
+  //   멤버 저장소는 그 구성원 uid 로 읽어 OS 가 막는다(파일마다 중계를 한 번 더 타지 않는다).
+  const readJailed = (fabs: string) => async (d: Writable): Promise<void> => {
+    if (!store.osUser && !(await store.confined(fabs))) throw new Error("폴더 밖을 가리키는 링크로 바뀌었습니다");
+    return store.readTo(fabs, d);
+  };
+  for (const rel of rels) {
+    //  자료 칸이 보여 주지 않는 것은 시작점으로도 받지 않는다(리뷰 N3) — 숨김(.lively · .git …)과 코드 레포(provision 워크트리).
+    //   폴더 안을 걷는 규칙(매니페스트)과 같은 말을 시작점에도 한다.
+    if (String(rel).split(/[\\/]/).some((seg) => seg.startsWith("."))) throw new HttpError(400, `숨김 경로는 zip 으로 받을 수 없어요: ${rel}`);
+    const abs = await resolveInProject(store, rel, false);
+    if (!firstAbs) firstAbs = abs;
+    const st = await store.stat(abs);
+    if (!st || (!st.file && !st.dir)) throw new HttpError(404, `없는 경로예요: ${rel || "(자료)"}`);
+    if (st.dir && abs !== store.base && (await store.stat(path.join(abs, ".git")))) {
+      throw new HttpError(400, `코드 저장소 폴더는 zip 으로 받지 않아요(git 으로 받아 주세요): ${rel}`);
+    }
+    const top = abs === store.base ? (projectName || "자료") : path.basename(abs);
+    tops.push(top);
+    if (st.file) {
+      if (++files > maxFiles) throw tooMany();
+      bytes += st.size;
+      entries.push({ name: zipEntryName(top, used), mtime: st.mtime, size: st.size, pipeTo: readJailed(abs) });
+      continue;
+    }
+    const m = await store.manifest(maxFiles - files + 1, abs);
+    if (m.truncated || files + m.files.length > maxFiles) throw tooMany();
+    if (!m.files.length) { entries.push({ name: zipEntryName(top + "/", used), mtime: st.mtime, dir: true }); continue; }
+    for (const f of m.files) {
+      files++;
+      bytes += f.size;
+      const fabs = path.join(abs, f.path);
+      entries.push({ name: zipEntryName(top + "/" + f.path, used), mtime: f.mtime, size: f.size, pipeTo: readJailed(fabs) });
+    }
+  }
+  const parent = path.dirname(firstAbs);
+  const defaultName = rels.length === 1 ? tops[0] : parent === store.base || !parent.startsWith(store.base) ? (projectName || "자료") : path.basename(parent);
+  return { entries, files, bytes, defaultName };
 }
 
 // 목록·검색·매니페스트(재귀 walk, provision 레포/워크트리 제외 + truncated 신호)는 ./project-storage.js 가 저장소별로
@@ -302,7 +389,6 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     if (!st) throw new HttpError(404, "파일 없음");
     if (!st.file) throw new HttpError(400, "파일이 아닙니다");
     const download = req.query.download === "1";
-    if (!download && st.size > MAX_PREVIEW) throw new HttpError(413, "미리보기엔 너무 큽니다 — 다운로드하세요");
     //  따라갔으면 어디로 갔는지 머리로 남긴다(X-File-Moved-To — 프로젝트 폴더 기준 지금 경로, URI 인코딩). 성공 응답에만 싣는다.
     if (movedTo !== null) res.setHeader("X-File-Moved-To", encodeURIComponent(movedTo));
     //  #3870 판이 실린 미리보기(`&v=`)는 판이 지금 파일과 같을 때만 브라우저가 보관해도 된다 — 판정은 fileCacheHeaders 한 자리.
@@ -323,9 +409,13 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     } else {
       res.setHeader("Content-Type", contentTypeFor(abs));
     }
+    //  #5480 — 구간 요청(영상·소리 요소가 보낸다)이면 그 구간만. 상한 없이 1GB 영상도 바로 튼다.
+    const rr = rangeResponse(req.headers.range, st.size);
+    for (const [k, v] of Object.entries(rr.headers)) res.setHeader(k, v);
+    res.status(rr.status);
     // HEAD 는 머리만 — 익스프레스는 HEAD 를 GET 핸들러로 보내는데, 여기서 안 끊으면 1.5초마다 PDF 를 통째로 읽는다.
-    if (req.method === "HEAD") { res.end(); return; }
-    await store.readTo(abs, res).catch((e) => {
+    if (req.method === "HEAD" || rr.status === 416) { res.end(); return; }
+    await store.readTo(abs, res, rr.range).catch((e) => {
       if (!res.headersSent) throw new HttpError(500, "읽기 실패");
       res.destroy(e as Error);
     });
@@ -349,6 +439,40 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
       coord: { root: { kind: "project", id: project.id }, base, folder: project.folder, channelFallback: project.name },
       abs, osUser: store.osUser, uploader: { id: viewerOf(u), name: u?.email ?? null }, entry: uploadEntryOf(req.headers),
     }));
+  }));
+
+  // 폴더 내려받기(#6005, 원준 2026-12-09 «폴더안에 있는거 한 번에 다운받는 기능이 없네») — 고른 것(폴더 · 파일, 여럿 가능)을 zip 하나로 흘려 보낸다.
+  //  GET …/zip?path=<상대경로>[&path=…][&name=<zip 이름>][&tz=<getTimezoneOffset>] — path 가 없으면 프로젝트 폴더 전체.
+  //  무엇이 드나 = 자료 칸이 보여 주는 것: 매니페스트 걷기 규칙 그대로 숨김(.lively · .git …) · git 레포(provision 워크트리) · 링크(심링크)는 안 든다.
+  //  판정은 이 프로젝트의 다른 파일 라우트와 같다(projStore — 프로젝트 공개범위 · 멤버 저장소). 출발점은 봉쇄를 지난다(resolveInProject —
+  //   링크로 폴더 밖을 가리키는 폴더 · 파일을 고르면 400). 파일이 상한을 넘으면 **보내기 전에** 413 — 반쯤 받은 zip 을 남기지 않는다.
+  app.get(`${prefix}/:id/zip`, auth, wrap(async (req, res) => {
+    const { project, store } = await projStore(Number(req.params.id), req);
+    const rels = zipPicks(req.query.path);
+    const { entries, files, bytes, defaultName } = await planProjectZip(store, rels, project.name);
+    const zipName = zipDownloadName(req.query.name ?? defaultName);
+    const release = takeZipSlot(userOf(req).userId || "?");
+    if (!release) throw new HttpError(429, "앞의 zip 이 아직 나가는 중이에요 — 끝나면 다시 받아 주세요");
+    res.once("close", release);
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`);
+    res.setHeader("Cache-Control", "no-store");
+    //  화면이 «파일 N개(크기)를 묶는 중» 을 말하는 재료 — 압축 전 합이라 받는 바이트와는 다르다.
+    res.setHeader("X-Zip-Files", String(files));
+    res.setHeader("X-Zip-Bytes", String(bytes));
+    if (req.method === "HEAD") { res.end(); return; }
+    const t0 = Date.now();
+    try {
+      const r = await writeZipStream(res, entries, { tzOffsetMin: Number(req.query.tz), skippedNote: "_빠진 파일.txt" });
+      res.end();
+      logger.info({ project: project.id, picks: rels.length, files: r.files, skipped: r.skipped.length, bytes: r.bytes, ms: Date.now() - t0 }, "[project] 폴더 내려받기(zip)");
+    } catch (e) {
+      if (e instanceof ZipAbortedError) return;   // 받는 사람이 끊었다 — 응답할 상대가 없다
+      logger.warn({ err: e, project: project.id }, "[project] 폴더 내려받기(zip) 실패");
+      //  이미 보내기 시작했으면 끊는다 — 끝 레코드 없는 zip 은 풀개가 «망가진 파일» 로 알린다(조용히 일부만 든 정상 zip 이 되지 않는다).
+      if (!res.headersSent) throw new HttpError(500, "묶어 보내지 못했어요 — 다시 받아 주세요");
+      res.destroy(e as Error);
+    }
   }));
 
   // 새 폴더 생성

@@ -97,15 +97,63 @@ export interface NotifyAppEvent {
 export interface NotifyPresenceEvent {
   type: "presence";
   session: string;
-  /** 도착 순 — 열람 도장(/seen)의 응답 `viewers` 와 같은 모양. */
-  viewers: Array<{ id: string; name: string }>;
+  /** 도착 순 — 열람 도장(/seen)의 응답 `viewers` 와 같은 모양. term(#4996) = 그 사람이 터미널로 보고 있고 손길이 있다. */
+  viewers: Array<{ id: string; name: string; term?: boolean }>;
+  key: string;
+  ts: number;
+  ws?: NotifyWorkspace;
+}
+
+/**
+ * 브라우저 표시 사건(#5317) — 브라우저 호스트가 다른 데스크톱 창에서 탭을 조작해도
+ * 그 세션을 보여 주는 셸이 같은 탭의 웹 칸을 오른쪽에 연다. 배너 사건이 아니다.
+ */
+export interface NotifyBrowserEvent {
+  type: "browser";
+  kind: "reveal";
+  session: string;
+  /** 브라우저 탭 번호. 첫 탭은 "1"이고 웹 칸 열쇠로 바꿀 때만 web/web#N으로 만든다. */
+  tab: string;
+  key: string;
+  ts: number;
+  ws?: NotifyWorkspace;
+}
+
+/**
+ * 세션 요청 사건(#5713) — 세션의 AI 가 사람에게 요청을 걸었다(open) · 그 요청이 끝났다(done · dismissed · canceled).
+ *  세션 화면 곁칸의 «요청» 칸과 요청 주소 화면(#/ask)이 이걸 보고 목록을 다시 읽는다. 요청을 건 **그 사람에게만** 민다
+ *  (요청은 사람 것이다 — src/asks/store.ts 머리말). 내용(무엇을 받으려 하나)은 싣지 않는다 — «다시 읽어라» 뿐이다.
+ *  배너 사건이 아니다 — 데스크톱 앱은 `type !== "session"` 을 거른다.
+ */
+export interface NotifyAskEvent {
+  type: "ask";
+  kind: "open" | "done" | "dismissed" | "canceled";
+  /** 요청 id(주소 #/ask/<id> 의 그 값). */
+  id: string;
+  /** 어느 세션에서 건 요청인가 — 세션을 모르는 자리에서 걸었으면 null. */
+  session: string | null;
+  /** 요청의 종류(secret · choice · upload …). */
+  ask_kind: string;
+  key: string;
+  ts: number;
+  ws?: NotifyWorkspace;
+}
+
+/**
+ * 사람 얼굴 사건(#5918) — 누군가의 이름 · 사진 · 얼굴 글자 · 색이 바뀌었다(내 프로필 저장 · 관리자의 구성원 수정 · 제거).
+ *  워크스페이스의 **모든 활성 구성원**에게 민다(src/org/people-notify.ts). 화면은 얼굴 명부를 다시 읽고 떠 있는 얼굴과
+ *  앱 화면(lively.people)에 새 얼굴을 넘긴다(web/v2/live-sync.ts). 내용(누가 무엇으로)은 싣지 않는다 — «다시 읽어라» 뿐이다.
+ *  배너 사건이 아니다 — 데스크톱 앱은 `type !== "session"` 을 거른다.
+ */
+export interface NotifyPeopleEvent {
+  type: "people";
   key: string;
   ts: number;
   ws?: NotifyWorkspace;
 }
 
 /** 버스가 싣는 사건 — 종류(type)로 가른다. SSE 이벤트 이름도 이 값이다(notify-routes.ts). */
-export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent;
+export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent | NotifyPeopleEvent;
 
 /**
  * 구독 하나가 받는 자리 — «이 워크스페이스에서 난, 이 조건에 맞는 사건».

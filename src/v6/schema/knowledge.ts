@@ -6,6 +6,7 @@
 //  스냅샷 diff 0 이 계약, scripts/schema-init.itest.mjs 헤더 참조). 블록을 옮기려면 그 증명을 다시 떠라.
 import type { Pool } from "pg";
 import { ensureCheck, redefineCheck } from "../../org/schema/ddl-util.js";
+import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 
 export async function initV6Knowledge(pool: Pool): Promise<void> {
   // ── 3) knowledge — 구 knowledge_unit 대체. kind(R/K/H/W) **폐기**(직교축으로 분리). ──
@@ -50,6 +51,18 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     -- WIKI 핀(2026-06-23): is_wiki=true 인 지식의 제목+메타만 가이드 위키섹션으로 항상-주입(본문 제외, 인덱스).
     --  injection(always/recalled)과 직교 — recalled 지식이되 인덱스엔 핀. 멱등 ADD COLUMN(기존 테이블 보강).
     ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS is_wiki BOOLEAN NOT NULL DEFAULT false;
+    -- 검색 제외(#5169 · 이슈 #1619): searchable=false 인 지식은 이름(knowledge_get)·목록·트리·링크로만 읽히고
+    --  검색(grep·하이브리드·유사·추천)·자동 소환·임베딩에서 빠진다(사람 화면의 글자 찾기만 표시를 달고 남긴다). 앱이 DB 에서 그려 올리는 재집계 문서·색인처럼
+    --  같은 사실이 검색용 문서에 이미 있는 것이 대상이다. lifecycle(살아 있나)·injection(항상 주입)과 직교.
+    --  기본 true 라 기존 행은 그대로다(값 없는 ADD — 재작성 없음).
+    ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS searchable BOOLEAN NOT NULL DEFAULT true;
+    -- superseded_by: 대체된(superseded) 옛 지식이 가리키는 후속 지식의 name. 후속 쪽 supersedes 는 한 칸이라 후속 하나가
+    --  옛 지식 여럿을 대체하는 경우를 못 담는다 — 옛 지식 쪽에 두면 N→1 이 그대로 된다. lifecycle='superseded' 일 때만 뜻이 있다.
+    --  «superseded 면 후속이 있다» 는 CHECK 가 아니라 앱 검증(setKnowledgeLifecycle)이다 — 무중단 배포 중 아직 도는 옛 버전은
+    --  후속 없이 superseded 로 바꾸는데, CHECK 면 그 UPDATE 가 23514 로 죽는다. FK 도 두지 않는다(supersedes 와 같은 소프트 참조) —
+    --  후속을 지우는 길은 deleteKnowledge 가 막는다. 값 없는 ADD 라 재작성 없음.
+    ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS superseded_by TEXT;
+    CREATE INDEX IF NOT EXISTS knowledge_superseded_by_idx ON knowledge(superseded_by) WHERE superseded_by IS NOT NULL;
     -- type(2026-06-30 #290): page-type facet — 엔터프라이즈 표준 합성(DITA Concept/Reference + Diátaxis How-to/Explanation + ADR Decision + LLM위키 Entity).
     --  6종: decision|concept|how-to|reference|research|entity. NULL 허용(미분류). 옛 kind(R/K/H/W)는 폐기 — 무관. 비파괴 ADD COLUMN.
     ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS type TEXT;
@@ -60,15 +73,105 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
     UPDATE knowledge SET created_at = updated_at WHERE created_at IS NULL;
     ALTER TABLE knowledge ALTER COLUMN created_at SET DEFAULT now();
+    -- body_updated_at: 본문(body_md)이 마지막으로 바뀐 시각. updated_at 은 제목·분류·속성·렌더링 갱신에도 오르므로
+    --  «근거가 바뀌었는데 본문은 그대로» 를 재는 관리기(outdated)가 본문 수정과 메타 수정을 가르지 못했다.
+    --  앱 코드가 아니라 트리거로 채운다 — 본문을 쓰는 길이 upsert 말고도 미러·세션 되돌리기·섹션·시드로 여럿이고,
+    --  무중단 배포 중 아직 도는 옛 버전은 이 칸을 모른다. 기존 행은 아래 별도 쿼리가 updated_at 으로 채운다(읽는 쪽은 COALESCE(body_updated_at, updated_at)).
+    --  INSERT 는 값이 없을 때만 now() — 가져오기·되살리기가 실은 값을 덮지 않는다. 트리거는 CREATE TRIGGER 에 IF NOT EXISTS 가 없어
+    --  pg_trigger 로 있는지 보고 만든다(db-access.ts 와 같은 멱등 방식).
+    ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS body_updated_at TIMESTAMPTZ;
+    CREATE OR REPLACE FUNCTION knowledge_touch_body_updated_at() RETURNS trigger AS $fn$
+      BEGIN
+        IF TG_OP = 'INSERT' THEN
+          IF NEW.body_updated_at IS NULL THEN NEW.body_updated_at := now(); END IF;
+        ELSIF NEW.body_md IS DISTINCT FROM OLD.body_md THEN
+          NEW.body_updated_at := now();
+        END IF;
+        RETURN NEW;
+      END
+    $fn$ LANGUAGE plpgsql;
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='knowledge_body_updated_at_trg' AND tgrelid='knowledge'::regclass) THEN
+        CREATE TRIGGER knowledge_body_updated_at_trg BEFORE INSERT OR UPDATE OF body_md ON knowledge
+          FOR EACH ROW EXECUTE FUNCTION knowledge_touch_body_updated_at();
+      END IF;
+    END $$;
     -- sync_state(#4059): 수집기 표식(seen_by)·비게 된 시각(unclaimed_since) — 노션 전체 점검 스윕이 자기 몫만 정리하는 근거.
     --  위 CREATE 에 원래 있던 칸이지만, 그 줄이 들어가기 전에 만든 DB 에선 미러 쓰기가 통째로 실패하므로 멱등 보강(값 없는 추가 = 재작성 없음).
     ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS sync_state JSONB NOT NULL DEFAULT '{}'::jsonb;
     CREATE UNIQUE INDEX IF NOT EXISTS knowledge_external_uidx ON knowledge(external_system, external_instance, external_id) WHERE external_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS knowledge_injection_idx ON knowledge(injection);
     CREATE INDEX IF NOT EXISTS knowledge_wiki_idx ON knowledge(is_wiki) WHERE is_wiki;
+    CREATE INDEX IF NOT EXISTS knowledge_unsearchable_idx ON knowledge(name) WHERE NOT searchable;
     CREATE INDEX IF NOT EXISTS knowledge_provenance_idx ON knowledge(provenance);
     CREATE INDEX IF NOT EXISTS knowledge_lifecycle_idx ON knowledge(lifecycle);
     CREATE INDEX IF NOT EXISTS knowledge_parent_idx ON knowledge(parent_name);
+  `);
+  //  #5827 4단계 — 지식의 주인 에이전트(주입 대상만 가른다 — 읽기 · 쓰기 권한 · 공개범위는 바꾸지 않는다). 에이전트의 작업 · 에이전트를 붙인 세션이
+  //   새로 만든 지식에 적는다. 그 에이전트가 붙은 세션 · 그 에이전트의 실행에 «내 기억» 으로 실린다.
+  await pool.query(`ALTER TABLE knowledge ADD COLUMN IF NOT EXISTS owner_agent TEXT;`);
+  //  body_updated_at 백필은 위 블록과 떼어 둔다 — 한 번에 보내는 여러 문장은 한 트랜잭션이라, 같이 두면 ALTER 의 배타 잠금을 쥔 채
+  //   전 행 UPDATE 를 돈다. 트리거가 새 행·본문 변경을 채우므로 두 번째 부팅부터는 바꿀 행이 없다(WHERE 가 NULL 만 본다).
+  await pool.query(`UPDATE knowledge SET body_updated_at = updated_at WHERE body_updated_at IS NULL`);
+
+  // ── knowledge_lex_doc · knowledge_lex_posting — 지식 낱말 색인(BM25 · #5201). 언제든 knowledge 에서 다시 만들 수 있는 파생 표다. ──
+  //  규칙은 v6/knowledge-lex.ts, 쓰기는 v6/knowledge-lex-store.ts(정비 스윕 · 저장 뒤 그 문서)가 맡는다. 활성 · 검색 대상 지식만 들어간다.
+  //  doc_id 를 쓰는 까닭 — 지식 이름을 낱말 행마다 두면 표와 인덱스가 곱절이 된다(문서 2,760개에 낱말 행 189만).
+  //  ⚠ tenant_id 를 표에 직접 적는 까닭 — 자동으로 붙이면 기본키가 (term, doc_id) 로 남아, 공용 DB 에서 낱말 하나를 찾을 때 모든 워크스페이스의 행을 훑는다.
+  //   INCLUDE(tf) 는 인덱스만 읽고 끝내기 위해서다. 외래키는 두지 않는다 — 낱말 행 수만큼 검사가 붙고, 이 표는 지우고 다시 만들어도 된다.
+  //  source_updated_at = 색인할 때의 knowledge.updated_at. 스윕은 이 값으로 밀린 문서를 가른다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS knowledge_lex_doc(
+      tenant_id uuid NOT NULL DEFAULT ${TENANT_DEFAULT_EXPR},
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      doc_len INT NOT NULL,
+      content_hash TEXT NOT NULL,
+      rules_version INT NOT NULL DEFAULT 1,
+      source_updated_at TIMESTAMPTZ NOT NULL,
+      UNIQUE (tenant_id, name));
+    CREATE TABLE IF NOT EXISTS knowledge_lex_posting(
+      tenant_id uuid NOT NULL DEFAULT ${TENANT_DEFAULT_EXPR},
+      term TEXT NOT NULL,
+      doc_id BIGINT NOT NULL,
+      tf INT NOT NULL,
+      PRIMARY KEY (tenant_id, term, doc_id) INCLUDE (tf));
+    CREATE INDEX IF NOT EXISTS knowledge_lex_posting_doc_idx ON knowledge_lex_posting(doc_id);
+    ALTER TABLE knowledge_lex_doc ADD COLUMN IF NOT EXISTS chunk_key TEXT;   -- 조각을 맞춘 글과 규칙의 판(content_hash:판, #5203) — 비어 있으면 아직 안 나눈 문서
+
+    -- knowledge_chunk — 지식의 절 조각과 그 벡터(#5203). 규칙은 v6/knowledge-chunk.ts, 맞추는 것은 v6/knowledge-lex-store.ts 다. 벡터 칸은 ui-vis 의 임베딩 스키마 보장이 붙인다.
+    --  이름 + 순서로 유일하게 묶지 않는다 — 조각이 앞뒤로 밀릴 때 같은 문서 안에서 순서를 맞바꾼다(문서별 잠금이 동시 쓰기를 막는다).
+    CREATE TABLE IF NOT EXISTS knowledge_chunk(
+      tenant_id uuid NOT NULL DEFAULT ${TENANT_DEFAULT_EXPR},
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      seq INT NOT NULL,
+      start_line INT NOT NULL,
+      path TEXT NOT NULL DEFAULT '',
+      prefix TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL,
+      text_hash TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS knowledge_chunk_doc_idx ON knowledge_chunk(tenant_id, name);
+  `);
+
+  // ── knowledge_search_log — 에이전트 · 세션의 지식 찾기 기록(#5201). 무엇을 찾았고 무엇이 나왔고 무엇을 열었나. ──
+  //  서버에 이 기록이 없어 지금까지는 맥 한 대의 세션 파일로만 검색 품질을 쟀다. 사람 화면 ⌘K 는 search_log 가 따로 있다 — 그쪽은 «한 번의 찾기에
+  //  한 줄» 이고 이쪽은 «호출 한 번에 한 줄» 이다. 쓰는 곳은 v6/knowledge-search-log-store.ts. 보존 기간이 지난 줄은 session-log-reap 박자로 지운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS knowledge_search_log(
+      id BIGSERIAL PRIMARY KEY,
+      ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+      member TEXT,
+      session_id TEXT,
+      tool TEXT NOT NULL,      -- 'search' · 'grep' · 'similar' · 'recall' · 'get'
+      route TEXT,              -- 어떤 길로 찾았나 — v6/knowledge-search.ts KnowledgeSearchRoute · similar 는 'vector' · recall 은 'chunk' 또는 'vector'
+      q TEXT,                  -- 검색어(200자까지). get 은 비어 있다
+      names TEXT[],            -- 돌려준 지식 앞 10건(get 은 연 지식 1건)
+      n INT,                   -- 돌려준 건수
+      ms INT);
+    CREATE INDEX IF NOT EXISTS knowledge_search_log_ts_idx ON knowledge_search_log(ts);
+    CREATE INDEX IF NOT EXISTS knowledge_search_log_session_idx ON knowledge_search_log(session_id, ts) WHERE session_id IS NOT NULL;
   `);
 
   // ── knowledge_revision — 지식 '수정' 검토 큐(#783). 신규 지식은 lifecycle='pending' 으로 격리되지만, ──

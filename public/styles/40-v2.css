@@ -34,7 +34,7 @@ body[data-ui="v2"] { height: 100vh; overflow: hidden; margin: 0; }
 body[data-ui="v2"] #app { display: block !important; height: 100vh; }
 body[data-ui="v2"] #org-banner, body[data-ui="v2"] #desktop-update, body[data-ui="v2"] header.topbar, body[data-ui="v2"] main#view, body[data-ui="v2"] footer.app-foot, body[data-ui="v2"] #skip-link { display: none !important; }
 /* 세 칸 + 사이 손잡이 둘(v2/split.ts) — 너비는 변수, 손잡이가 바꾼다(기억됨). no-aside 면 우패널·그 손잡이는 0. */
-#v2-root { --v2-side-w: 316px; --v2-aside-w: 316px; height: 100vh; display: grid; grid-template-columns: var(--v2-side-w) 6px minmax(0, 1fr) 6px var(--v2-aside-w); background: var(--bg); color: var(--ink); }
+#v2-root { --v2-side-w: 316px; --v2-aside-w: 316px; height: calc(100vh - var(--v2-pv-h, 0px)); display: grid; grid-template-columns: var(--v2-side-w) 6px minmax(0, 1fr) 6px var(--v2-aside-w); background: var(--bg); color: var(--ink); }
 #v2-root.no-aside { grid-template-columns: var(--v2-side-w) 6px minmax(0, 1fr) 0 0; }
 #v2-root.no-aside .v2-aside { display: none; }
 #v2-root.no-aside > .v2-split-x + .v2-main + .v2-split-x { display: none; }
@@ -57,7 +57,8 @@ body.v2-splitting-x iframe, body.v2-splitting-y iframe { pointer-events: none; }
 .v2-k { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .v2-dot { width: 6px; height: 6px; border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted-2); flex: none; display: inline-block; box-sizing: border-box; }
 /* 상태점 어휘(web/v2/views.ts dotCls) — 색은 넷뿐: 작업 중·확인 필요·작업 완료·오류(#4783, 꺼진 세션만). 나머지 살아 있는 것은 회색, 끝난 것은 빈 점(기본). */
-.v2-dot.busy { background: var(--blue-fill); box-shadow: none; animation: v2pulse 1.1s ease-in-out infinite; }
+.v2-dot.busy { background: var(--blue-fill); box-shadow: none; animation: v2-app-pulse 1.4s ease-in-out infinite; }   /* 「작업 중」 펄스는 사이드바 줄과 한 벌(Emil 안 14) */
+@media (prefers-reduced-motion: reduce) { .v2-dot.busy { animation: none; } }
 .v2-dot.wait { background: var(--warn-deep); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--warn-deep) 22%, transparent); }
 .v2-dot.done { background: var(--mint-deep); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--mint-deep) 22%, transparent); }
 /* #4783 오류 — 비정상적으로 끝난 세션(크래시·기동 실패·노드 고장). «확인 필요»(앰버 원)와 **색도 모양도 다르게** 마름모로 둔다 —
@@ -502,9 +503,13 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
     안 보이는 동안에도 폭을 먹어 점이 오른쪽 끝에 못 붙었다(#1954 3차). 가운데 칸은 **고정된 행에서만** 차오른다
     (아래 .v2-app-inst-pin.on) — 비어 있으면 auto 라 폭이 0 이므로 점은 여전히 오른쪽 끝에 붙는다. */
 .v2-app-inst { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(32px, auto) auto;
-  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub); }
+  column-gap: 3px; padding: 6px 8px 6px 7px; border-radius: 9px; color: var(--ink-sub);
+  transition: transform var(--dur-1) var(--ease-out); }   /* 배경은 일부러 뺐다 — 손 얹음은 전환 없이(Emil 안 04) */
 .v2-app-inst + .v2-app-inst { margin-top: 2px; }
 .v2-app-inst:hover { background: var(--bg); color: var(--ink); }
+/* 눌림 — 줄을 누르는 동안만(Emil 안 04). 줄 안의 단추를 누를 때는 줄이 눌리지 않는다.
+   폭 275px 줄에 버튼의 scale(.97) 을 쓰면 양쪽이 4px 씩 줄어 글자가 흔들려 1.5% 로 줄였다. */
+.v2-app-inst:active:not(:has(:is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-project):active)) { transform: scale(.985); background: var(--bg-tint-2); }
 .v2-app-inst.on { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-net); color: var(--ink); }
 .v2-app-inst.on::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 999px; background: var(--blue); }
 .v2-app-inst-open { grid-column: 1; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 9px; padding: 0; border: 0; background: none;
@@ -561,6 +566,26 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-inst.on:not(:hover) .v2-app-inst-open { padding-right: 24px; }
 .v2-app-inst:hover .v2-app-inst-close, .v2-app-inst.on .v2-app-inst-close, .v2-app-inst-close:focus-visible,
 .v2-app-inst:hover .v2-app-inst-pin, .v2-app-inst-pin:focus-visible, .v2-app-inst-pin.on { display: inline-grid; }
+/* 손을 얹으면 나타나는 것들 — 지나가는 동안에는 배경만 바뀌고, 70ms 머물면 단추가 선다(Emil 안 04). display 로 숨는 방식은 그대로다:
+   @starting-style 이 display:none → grid 의 첫 프레임을 준다(못 읽는 브라우저에서는 지금처럼 바로 선다).
+   말줄임 · 상태 점 · 얼굴 · 고정 압정의 자리 옮김도 같은 70ms 뒤에 한 번에(길이 0 의 전환이라 계단처럼 바뀐다). 떠날 때는 0ms.
+   .is-fresh = 목록을 막 다시 그린 250ms(side.ts listAfter) — 커서 밑의 줄이 새 노드로 바뀐 것이라 늦추지 않는다.
+   터치(hover:none · pointer:coarse)는 단추가 늘 보이므로 이 규칙 밖이다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { transition: opacity var(--dur-1) var(--ease-out) 70ms, visibility 0s 70ms; }
+  @starting-style { .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-pin:not(.on), .v2-app-inst-trash, .v2-app-inst-close) { opacity: 0; visibility: hidden; } }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover .v2-app-inst-open { transition: padding-right 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst:hover :is(.v2-app-inst-st, .v2-app-inst-face1) { transition: visibility 0s 70ms; }
+  .v2-app-list:not(.is-fresh) .v2-app-inst--acts:hover .v2-app-inst-pin.on { transition: position 0s 70ms allow-discrete, right 0s 70ms, margin-right 0s 70ms; }
+}
+/* 고정 · 해제로 옮겨 가는 줄 — 지나가는 줄 위에 서도록 바탕과 차례만(움직임은 side.ts flipList) */
+.v2-app-inst.is-moving { z-index: 2; background: var(--bg); box-shadow: 0 4px 12px rgba(var(--shadow-ink), .1); }
+.v2-pg.has-moving { position: relative; z-index: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-app-inst { transition: none; }
+  .v2-app-inst:active { transform: none !important; }
+  .v2-app-list .v2-app-inst:hover :is(.v2-app-inst-pin, .v2-app-inst-trash, .v2-app-inst-close, .v2-app-inst-open, .v2-app-inst-st, .v2-app-inst-face1) { transition: none !important; }
+}
 /*  고정된 행의 압정은 **늘 보이므로 겹쳐 뜨면 안 된다** — 절대위치로 두면 제목 꼬리를 27px 덮어 썼다
     (#2061 실측: 제목 칸이 349px 에서 끝나는데 압정이 322px 에 떠서 마지막 글자와 …을 가렸다).
     그래서 고정된 행에서만 압정을 가운데 칸에 세워 **자리를 실제로 차지하게** 한다 — 제목은 그만큼 먼저 줄고,
@@ -627,6 +652,8 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 @media (prefers-reduced-motion: reduce) { .v2-app-inst-st[data-st="busy"] { animation: none; } }
 /*  호버로 닫기 × 가 뜨면 점은 자리를 내준다 — 그 순간 사람이 보는 건 '닫을까'지 상태가 아니다. */
 .v2-app-inst:hover .v2-app-inst-st, .v2-app-inst.on .v2-app-inst-st { visibility: hidden; }
+/* 자리를 옮기는 동안 올라가는 줄이 다른 줄 위를 지나간다(side.ts flipRows, Emil 안 14) */
+.v2-app-inst.v2-moving { z-index: 1; background: var(--bg); }
 
 /* ★한 줄 모드(프로젝트 카드 안)의 주인 얼굴 (#3778) — 둘째 줄이 없으므로 첫 줄 오른쪽에 **제 칸**을 준다.
    ⚠ 절대위치로 겹쳐 띄우지 않는다: 그러면 제목 꼬리를 덮는다(#2061 이 고정 압정에서 이미 밟은 자리).
@@ -670,9 +697,14 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-app-empty p { margin: 0 0 4px; }
 /* #3870 — 목록의 정본(세션 · 프로젝트)을 받기 전 자리. 줄 · 숫자 · «없어요» 안내는 받은 뒤에만 그린다(web/lib/side-boot.ts).
    막대는 이름처럼 보이지 않게 글자 없이, 목록 카드와 같은 그릇(흰 바탕 · 테두리)에 담는다. */
-.v2-side-boot { display: flex; flex-direction: column; gap: 22px; margin: 2px 2px 0; padding: 16px 12px; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px; }
-.v2-side-boot > i { display: block; height: 10px; border-radius: 5px; background: var(--line-net); animation: v2pulse 1.6s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .v2-side-boot > i { animation: none; } }
+/* Emil 안 15 — 깜빡이지 않고(정적인 면), 150ms 뒤에 서고(그 안에 목록이 오면 한 번도 안 보인다), 실제 줄과 같은 자리에.
+   치수는 실제 목록을 잰 값: 묶음 이름 한 줄 28.5px · 카드 좌우 4px · 줄 간격 54px · 제목 x 44 · 둘째 줄 x 60 */
+.v2-side-boot { display: flex; flex-direction: column; gap: 0; margin: 28.5px 4px 0; padding: 4px 0; background: var(--bg); border: 1px solid var(--line-net); border-radius: 10px;
+  animation: v2-boot-in var(--dur-1) var(--ease-out) 150ms both; }
+@keyframes v2-boot-in { from { opacity: 0; } }
+.v2-side-boot > i { position: relative; display: block; height: 10px; margin: 11px 0 33px 37px; max-width: calc(100% - 60px); border-radius: 5px; background: var(--line-net); }
+.v2-side-boot > i::after { content: ''; position: absolute; left: 16px; top: 23px; width: 64%; height: 8px; border-radius: 4px; background: inherit; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .v2-side-boot { animation: none; } }
 .v2-side-boot-note { margin: 8px 6px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
 
 .v2-side-foot--apps { gap: 7px; padding: 8px 10px 10px; background: var(--gray-bg-2); }
@@ -835,7 +867,23 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 /* ctl 이 좁아 두 줄로 접힐 때도 [＋] 는 [시키기]와 같은 아랫줄에 — 둘 다 줄의 고정 모서리다. */
 .v2-launch-row > .v2-launch-att { align-self: flex-end; }
 .v2-launch.drop-active { outline: 2px dashed var(--blue); outline-offset: -6px; }
-.v2-launch-send { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+.v2-launch-send { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 16px; border-radius: 11px; font-weight: 650; }
+/* 보내는 중(Emil 안 13) — 글자는 자리를 지킨 채 흐려지고 그 위에 스피너가 선다(폭 불변). 꺼진 버튼처럼 흐리지 않는다 — 일하는 중이지 못 쓰는 것이 아니다. */
+.v2-launch-send > .v2-send-t { transition: opacity var(--dur-1) var(--ease-out), filter var(--dur-1) var(--ease-out); }
+.v2-launch-send > .spin12 { --size: 14px; position: absolute; left: 50%; top: 50%; margin: -7px 0 0 -7px; opacity: 0; transform: scale(.8);
+  transition: opacity var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.v2-launch-send:not([aria-busy="true"]) > .spin12 > i { animation-play-state: paused; }
+.v2-launch-send[aria-busy="true"]:disabled { opacity: 1; cursor: progress; background: var(--blue-fill-deep); }
+.v2-launch-send[aria-busy="true"] > .v2-send-t { opacity: 0; filter: blur(2px); }
+.v2-launch-send[aria-busy="true"] > .spin12 { opacity: 1; transform: none; }
+/* Enter 로 보냈으면 같은 상태로 전환 없이 — 키보드로 일으킨 동작은 애니메이션하지 않는다 */
+.v2-launch.kbd .v2-launch-send, .v2-launch.kbd .v2-launch-send > .v2-send-t, .v2-launch.kbd .v2-launch-send > .spin12 { transition: none; }
+/* 내가 쓴 글은 보내는 동안 흐려지지 않는다(readOnly — disabled 가 아니다). 커서만 감춘다 */
+.v2-launch.sending .v2-launch-in { caret-color: transparent; cursor: progress; }
+@media (prefers-reduced-motion: reduce) {
+  .v2-launch-send > .v2-send-t, .v2-launch-send > .spin12 { transition: none; }
+  .v2-launch-send[aria-busy="true"] > .v2-send-t { filter: none; }
+}
 .v2-launch-send kbd { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; opacity: .7; font-weight: 400; }
 .v2-launch-hint { display: none; }   /* Enter 안내 줄 폐지 — placeholder 와 관례가 이미 말한다(#1756) */
 
@@ -1008,6 +1056,15 @@ input.v2-dest-in { height: auto; border: 0; outline: 0; background: transparent;
 .cn-rt-more { margin-top: 10px; }
 .cn-rt-more > summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--ink-sub); }
 .cn-rt-more > summary:hover { color: var(--ink); }
+/* (#5999 결정 4) 상세는 «연결 → 켜고 끄기» 둘만 펼쳐 둔다. 나머지는 «더 보기» 아래에 접는다. */
+.cn-actlist > details.cn-rt-more { margin: 2px 0 10px 44px; }
+.cn-actlist > details.cn-rt-more > .cn-collect-body { margin-top: 10px; }
+.cn-act-tx > details.cn-rt-more { margin-top: 8px; }
+.cn-more { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cn-more[open] > summary { margin-bottom: 12px; }
+.cn-more-part { margin: 0 0 18px; }
+.cn-more-h { display: block; margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--ink-sub); }
+@media (max-width: 640px) { .cn-actlist > details.cn-rt-more { margin-left: 0; } }
 .cn-rt-ask { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink-sub); line-height: 1.6; }
 .cn-rt-sub { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .cn-rt-sub > b { font-size: 12.5px; font-weight: 700; color: var(--ink-sub); }
@@ -1034,6 +1091,16 @@ input.v2-dest-in { height: auto; border: 0; outline: 0; background: transparent;
 .cn-reg-notes { font-size: 12px; color: var(--muted); line-height: 1.6; }
 .cn-reg-notes b { font-weight: 700; color: var(--ink-sub); }
 .cn-reg-notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* (#4991) 등록한 뒤의 «앱 등록 보기 · 바꾸기 · 지우기» — 지금 등록 한 줄 · 다른 앱으로 바꾸면 끊기는 것 · 바꿀 값 칸. */
+.cn-reg-man { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.cn-reg-cur { margin: 0; font-size: 13px; color: var(--ink); line-height: 1.6; overflow-wrap: anywhere; }
+.cn-reg-cur > b { font-size: 13px; font-weight: 700; color: var(--ink); }
+.cn-reg-cur dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; margin: 4px 0 0; font-size: 12.5px; }
+.cn-reg-cur dt { color: var(--ink-sub); }
+.cn-reg-cur dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.cn-reg-swap { display: flex; flex-direction: column; gap: 10px; }
+.cn-reg-swap[hidden] { display: none; }
+.cn-reg-impact { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-sub); line-height: 1.6; }
 /* [무엇을 모을지 정하기 ↓] 로 내려온 칸을 잠깐 표시한다 — 어디를 보면 되는지 눈이 따라가게. */
 .cn-flash { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 10px; }
 
@@ -1202,6 +1269,8 @@ input.v2-dest-in { height: auto; border: 0; outline: 0; background: transparent;
 
 /* 노션 워크스페이스가 둘 이상일 때 — 대표 토글 아래에 워크스페이스별 줄(#1881 N7). 들여쓰기로 종속을 보인다. */
 .cn-ws-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 2px 20px; }
+/* (#4991) 워크스페이스 줄 — 이름(과 토글) 오른쪽에 [연결 끊기]. 좁으면 아래로 내린다. */
+.cn-ws-row { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; }
 /* 슬랙 대화 정책은 관리탭 카드 문법으로 만들어졌다 — 셸 안에서는 테두리 한 겹만 두르고 그대로 싣는다. */
 .cn-slack { padding: 16px; border: 1px solid var(--line-net); border-radius: 12px; }
 .cn-slack .card { border: 0; padding: 0; background: none; box-shadow: none; }
@@ -1596,6 +1665,14 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 
 /* ── 런치패드 ── */
 .v2-pad { position: fixed; inset: 0; z-index: 900; background: rgba(var(--tint-ink), .28); backdrop-filter: blur(11px); display: flex; flex-direction: column; align-items: center; padding: 48px 24px; overflow: auto; }
+/* 여는 전환(#5869 안 09) — **마우스로 열었을 때만**(data-by="pointer", apps.ts) 덮개 전체가 150ms 로 떠오른다. opacity 하나만 움직인다.
+   키보드로 열면 즉시, 터치 화면도 즉시(폰에서는 이 덮개가 구역을 오가는 길이라 자주 연다). 닫힘은 언제나 즉시.
+   ⚠ blur 반지름을 전환하지 않는다(화면 전체를 매 프레임 다시 흐린다) · 타일을 따로 움직이지 않는다. */
+@media (hover: hover) and (pointer: fine) {
+  .v2-pad[data-by="pointer"] { animation: v2-pad-in 150ms var(--ease-out, cubic-bezier(.23, 1, .32, 1)); }
+}
+@keyframes v2-pad-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .v2-pad[data-by="pointer"] { animation: none; } }
 /* 스포트라이트식 검색 한 칸(#1841) — 제목·설명 줄·닫기 버튼을 걷어내고 칸 하나만 남긴다.
    흰 판이 아니라 뒤가 비치는 유리 — 흐린 배경 위에 얹힌 한 겹이라 아이콘들과 같은 언어를 쓴다. */
 /* 칸 + [취소] 한 줄. [취소] 는 터치 화면에서만 선다(아래) — 데스크톱은 칸 하나가 줄 전부라 그림이 종전 그대로다. */
@@ -1623,6 +1700,8 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-pad-item.is-first { background: rgba(var(--tint-ink), .12); }
 .v2-pad-item b { font-size: 12.5px; font-weight: 700; line-height: 1.35; }
 .v2-pad-ico { width: 60px; height: 60px; display: grid; place-items: center; color: var(--ink-sub); }
+/* 앱 찾기는 #v2-root 밖(body)에 붙는다 — 선 그림 아이콘의 선 색을 여기서 준다(감사 6-1 · 「+ 새 앱」 의 ＋ · 칸의 ⋯ 가 빈 네모로 보였다). */
+.v2-pad .v2-ic { stroke: currentColor; stroke-width: var(--ic-stroke, 1.7); fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .v2-pad-ico .v2-ic { width: 30px; height: 30px; }
 /* 앱 아이콘(#4233) — 타일 하나 + 선 아이콘 하나(v2/glass-icon.ts). 런치패드의 배경 · 흐림 · 격자는 그대로다.
    선의 색은 앱마다 다르다(--gi-c-*, SVG 의 stroke 속성이 고른다).
@@ -1685,9 +1764,22 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-consent-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
 /* ── 앱 만들기(#4592 · v2/app-studio.ts) — 창 전체. ① 시작(무엇을 · 어디에) ② 만드는 중(가운데 앱 · 옆에 대화) ── */
-.v2-pad-ico--new { width: 60px; height: 60px; border-radius: 16px; border: 2px dashed var(--blue); color: var(--blue); background: rgba(var(--tint-ink), .06); }
-.v2-pad-item--new:hover .v2-pad-ico--new { background: var(--blue); color: #fff; border-style: solid; }
-.v2-pad-item--new b { color: var(--blue); }
+/* 「+ 새 앱」 칸(#5011, 원준 2026-10-26 «파란색 전부다 안 이뻐 · 점선도») — 파란 점선 · 호버에 파랗게 채우기를 걷었다.
+   다른 앱 아이콘과 같은 유리 타일(--gi-tile · 1px 테두리 · 둥근 모서리 16/64)을 반쯤 비운 «빈 자리» 로 세우고, 색은 잉크 쪽만 쓴다.
+   호버: 타일이 다른 앱처럼 차오르고 ＋ 가 90° 돈다. 타일 크기 57px = 유리 아이콘(60px 칸 안 61/64)의 타일 크기. */
+.v2-pad-item--new .v2-pad-ico--new { box-sizing: border-box; width: 57px; height: 57px; margin: 1.5px; border-radius: 15px;
+  background: color-mix(in srgb, var(--gi-tile) 45%, transparent); border: 1px solid var(--gi-tile-line); color: var(--ink-sub);
+  transition: background .18s ease, color .18s ease, transform .18s ease; }
+.v2-pad-item--new .v2-pad-ico--new .v2-ic { width: 24px; height: 24px; transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+.v2-pad-item--new:hover .v2-pad-ico--new, .v2-pad-item--new:focus-visible .v2-pad-ico--new { background: var(--gi-tile); color: var(--ink); }
+.v2-pad-item--new:hover .v2-pad-ico--new .v2-ic, .v2-pad-item--new:focus-visible .v2-pad-ico--new .v2-ic { transform: rotate(90deg); }
+.v2-pad-item--new:active .v2-pad-ico--new { transform: scale(.95); }
+.v2-pad-item--new b { color: var(--ink-sub); }
+.v2-pad-item--new:hover b { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) {
+  .v2-pad-item--new .v2-pad-ico--new, .v2-pad-item--new .v2-pad-ico--new .v2-ic { transition: none; }
+  .v2-pad-item--new:hover .v2-pad-ico--new .v2-ic, .v2-pad-item--new:focus-visible .v2-pad-ico--new .v2-ic { transform: none; }
+}
 /* body 에 붙어 창 맨 윗줄을 덮는 층은 안쪽 위를 --v2-desk-tb 만큼 비운다 — 데스크톱 앱의 창 끌기 · 창 단추 자리(web/v2/titlebar.ts announceDeskTitlebar · #4480).
    층은 그대로 창 전체를 덮고(열린 동안 그 줄의 탭 · 검색칸은 눌리지 않는다) 머리줄 단추만 그 줄 아래로 내려온다. 브라우저에선 값이 없어 0 이다. */
 .v2-studio { position: fixed; inset: 0; padding-top: var(--v2-desk-tb, 0px); z-index: 86; background: var(--gray-bg-2, #F6F8FB); display: flex; flex-direction: column; min-width: 0; }
@@ -1767,7 +1859,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-draft { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 11px; padding: 9px 12px; margin-top: 6px; cursor: pointer; }
 .v2-studio-draft b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .v2-studio-draft small { color: var(--purple-text, #5B3FD0); font-weight: 700; font-size: 12.5px; }
-.v2-studio-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 460px); }
+.v2-studio-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--studio-side-w, clamp(340px, 34%, 460px)); }
 .v2-studio-stage { min-width: 0; min-height: 0; padding: 18px; display: flex; justify-content: center; }
 .v2-studio-stage > * { flex: 1; min-width: 0; background: var(--bg); border-radius: 16px; box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgba(var(--shadow-ink), .10); overflow: hidden; display: flex; flex-direction: column; }
 .v2-studio-stage--side > * { flex: none; width: 360px; }   /* 세션 옆에 붙는 앱은 곁칸 폭으로 미리 본다 */
@@ -1777,8 +1869,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-wait b { color: var(--ink); font-size: 16px; }
 .v2-studio-wait p { margin: 0; max-width: 340px; font-size: 13.5px; line-height: 1.6; }
 .v2-studio-wait p + p { margin-top: -6px; }
-.v2-studio-spin { display: block; flex: none; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(123, 97, 224, .2); border-top-color: var(--purple, #7B61E0); animation: v2-studio-spin .9s linear infinite; }
-@keyframes v2-studio-spin { to { transform: rotate(360deg); } }
 .v2-studio-chat { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); overflow: hidden; }
 .v2-studio-chat > * { flex: 1; min-height: 0; }
 /* ── 여섯 단계(#4592 원준 2026-10-11) — 단계 바 · 지금 할 일 · 자리에 맞는 틀 · 의견 칸 · 말풍선 · 처음 안내 ── */
@@ -1794,7 +1884,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-now-pri { height: 32px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--purple, #7B61E0); color: #fff; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap; }
 .v2-studio-now-pri:disabled { opacity: .4; cursor: default; }
 .v2-studio-origin { font-size: 12px; opacity: .85; white-space: nowrap; }
-.v2-studio-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); overflow: hidden; }
+.v2-studio-side { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); overflow: hidden; }
 .v2-studio-side .v2-studio-chat { border-left: 0; flex: 1; min-height: 0; }
 .v2-studio-panel { flex: none; max-height: 46%; overflow: auto; padding: 10px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
 .v2-studio-panel[hidden] { display: none; }
@@ -1839,13 +1929,35 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-steps span.done { color: var(--ink-sub); text-decoration: line-through; }
 .v2-studio-fine { margin: 6px 0; color: var(--muted); font-size: 12.5px; }
 .v2-studio-wait--page { flex: 1; align-items: center; justify-content: center; display: flex; flex-direction: column; gap: 10px; }
+.v2-studio-ask { display: grid; gap: 10px; max-width: 440px; padding: 0 16px; text-align: center; }   /* 이미 만든 사본이 있을 때 묻는 칸(감사 1-4) */
+.v2-studio-ask p { margin: 0; color: var(--muted); }
+.v2-studio-ask .v2-bld-acts { justify-content: center; flex-wrap: wrap; }
 /* ② 기획 카드 */
 .v2-studio-body--plan .v2-studio-app--side { width: min(560px, 100%); }
-.v2-studio-card { padding: 14px 16px; display: grid; gap: 6px; }
+/* 열 하나를 minmax(0, 1fr) 로 — 띄어쓰기 없는 긴 글(링크 주소)이 열을 카드보다 넓히지 않게(원준 2026-10-26 «기획카드 … 잘려있어»). 값은 아무 데서나 끊는다. */
+.v2-studio-card { padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .v2-studio-card-h { font-size: 15px; font-weight: 800; margin-bottom: 4px; }
-.v2-studio-card .row { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; }
-.v2-studio-card .k { flex: none; width: 96px; color: var(--muted); font-weight: 700; }
-.v2-studio-card .v { flex: 1; min-width: 0; border-bottom: 1px dashed #C9D2E3; padding: 2px 0 3px; line-height: 1.5; }
+.v2-studio-card .row { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; min-width: 0; }
+.v2-studio-card .k { flex: none; width: 96px; color: var(--muted); font-weight: 700; overflow-wrap: anywhere; }
+.v2-studio-card .v { flex: 1; min-width: 0; border-bottom: 1px dashed #C9D2E3; padding: 2px 0 3px; line-height: 1.5; overflow-wrap: anywhere; }
+/* 더한 항목 — 제목도 눌러 고친다 · × 로 뺀다 · 「+ 항목 더하기」 */
+.v2-studio-card.edit .row.x .k { cursor: text; border-bottom: 1px dashed #C9D2E3; padding: 2px 0 3px; border-radius: 4px; }
+.v2-studio-card.edit .row.x .k:focus { outline: none; background: rgba(123, 97, 224, .08); border-bottom-color: var(--purple, #7B61E0); }
+.v2-studio-card.edit .row.x .k:empty::before { content: attr(data-placeholder); color: var(--muted); font-weight: 400; }
+.v2-studio-card-rm { flex: none; align-self: center; border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 2px 4px; cursor: pointer; border-radius: 6px; }
+.v2-studio-card-rm:hover, .v2-studio-card-rm:focus-visible { color: #B0323F; background: rgba(176, 50, 63, .08); }
+.v2-studio-card-add { justify-self: start; margin-top: 4px; border: 1px dashed var(--line); background: none; color: var(--muted); border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.v2-studio-card-add:hover, .v2-studio-card-add:focus-visible { color: var(--purple, #7B61E0); border-color: var(--purple, #7B61E0); }
+/* 「참고한 서비스」 보기 — 서비스마다 한 줄 · 출처는 이름만 보이는 링크. 고치기 카드에선 글을 누르면 원문 고치기(링크는 그대로 새 탭). */
+.v2-studio-card.edit .v.ref { cursor: text; }
+.v2-studio-card .v.ref:focus-visible { outline: 2px solid var(--purple, #7B61E0); outline-offset: 2px; border-radius: 4px; }
+.v2-studio-ref ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.v2-studio-ref li { display: grid; gap: 1px; }
+.v2-studio-ref li b { font-weight: 700; }
+.v2-studio-ref .src { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 12.5px; }
+.v2-studio-ref .src-k { color: var(--muted); font-weight: 700; }
+.v2-studio-ref .src a { color: var(--purple, #7B61E0); text-decoration: none; overflow-wrap: anywhere; }
+.v2-studio-ref .src a:hover, .v2-studio-ref .src a:focus-visible { text-decoration: underline; }
 .v2-studio-card.edit .v { cursor: text; border-radius: 4px; }
 .v2-studio-card.edit .v:focus { outline: none; background: rgba(123, 97, 224, .08); border-bottom-color: var(--purple, #7B61E0); }
 .v2-studio-card.edit .v:empty::before { content: attr(data-placeholder); color: var(--muted); }
@@ -1861,13 +1973,97 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-chk.ok i { background: var(--purple, #7B61E0); color: #fff; }
 .v2-studio-chk.no i { border-color: #E56450; color: #E56450; }
 .v2-studio-chk b { display: block; font-size: 14px; }
+.v2-studio-chk > div { flex: 1 1 auto; min-width: 0; }   /* 글 칸이 남은 폭을 다 쓴다 — 아이콘 줄의 컨테이너(container-type)가 제 내용 폭으로 쪼그라들지 않게 */
 .v2-studio-chk span, .v2-studio-chk small { color: var(--ink-sub); }
 .v2-studio-chk-places { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
 .v2-studio-chk-places button { font: inherit; font-size: 12.5px; font-weight: 700; border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; background: var(--bg); color: var(--ink-sub); cursor: pointer; }
 .v2-studio-chk-places button.on { border-color: var(--purple, #7B61E0); color: var(--purple-text, #5B3FD0); background: rgba(123, 97, 224, .08); }
+/* ④ 아이콘 — 사이드바 줄 · 세션 위젯 탭 · 앱 찾기 타일 꼴로 미리 보고, 펼치면 그림 · 색 · AI 에게 부탁하기. 좁은 칸(360px)에서도 줄을 바꿔 선다 */
+.v2-studio-ico { display: grid; gap: 8px; margin-top: 2px; min-width: 0; container-type: inline-size; }
+.v2-studio-ico svg.v2-ic, .v2-studio-ico-g { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke, 1.7); stroke-linecap: round; stroke-linejoin: round; }
+.v2-studio-ico-spots { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.v2-studio-ico-spot { margin: 0; display: grid; grid-template-rows: auto 1fr; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-tint); overflow: hidden; }
+.v2-studio-ico-spot figcaption { padding: 6px 10px; font-size: 11.5px; font-weight: 700; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--bg); }
+.v2-studio-ico-stage { display: grid; place-items: center; height: 88px; padding: 8px 10px; min-width: 0; }
+.v2-studio-ico-ghost { display: block; background: var(--line); opacity: .55; border-radius: 6px; }
+/* 사이드바 — 줄 목록 속 한 줄 */
+.v2-studio-ico-mside { display: grid; gap: 4px; width: 100%; max-width: 170px; }
+.v2-studio-ico-ghost.row { height: 10px; width: 70%; margin-left: 8px; }
+.v2-studio-ico-side, .v2-studio-ico-tab { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
+.v2-studio-ico-side span, .v2-studio-ico-tab span, .v2-studio-ico-pad span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-studio-ico-side { height: 30px; padding: 0 10px 0 8px; border-radius: 7px; font-size: 13.5px; font-weight: 700; background: color-mix(in srgb, var(--blue) 10%, var(--bg)); }
+/* 세션 위젯 — 탭 줄 속 한 탭 */
+.v2-studio-ico-mtab { display: flex; align-items: center; gap: 4px; width: 100%; max-width: 190px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.v2-studio-ico-ghost.tab { flex: 1 1 0; min-width: 14px; height: 10px; }
+.v2-studio-ico-tab { flex: 0 1 auto; height: 26px; padding: 0 8px 0 6px; gap: 5px; border-radius: 8px; font-size: 12.5px; font-weight: 700;
+  background: color-mix(in srgb, var(--blue) 12%, var(--bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 26%, transparent); }
+/* 앱 찾기 — 타일 사이 한 칸 */
+.v2-studio-ico-mpad { display: flex; align-items: flex-start; justify-content: center; gap: 10px; }
+.v2-studio-ico-ghost.tile { width: 34px; height: 34px; border-radius: 9px; margin-top: 3px; }
+.v2-studio-ico-pad { display: grid; justify-items: center; gap: 3px; width: 56px; font-size: 11px; color: var(--ink); }
+.v2-studio-ico-pad span { max-width: 56px; }
+.v2-studio-ico-tile { width: 40px; height: 40px; }
+/* 좁을 때(세 칸이 한 줄에 안 설 때) — 칸마다 가로 한 줄: 왼쪽 자리 이름 · 오른쪽 그 자리 그림 */
+@container (max-width: 470px) {
+  .v2-studio-ico-spots { grid-template-columns: 1fr; gap: 6px; }
+  .v2-studio-ico-spot { grid-template-rows: none; grid-template-columns: 84px minmax(0, 1fr); }
+  .v2-studio-ico-spot figcaption { display: flex; align-items: center; border-bottom: 0; border-right: 1px solid var(--line); padding: 6px 8px; line-height: 1.3; }
+  .v2-studio-ico-stage { height: 64px; padding: 6px 8px; }
+  .v2-studio-ico-mside .v2-studio-ico-ghost.row { display: none; }
+  .v2-studio-ico-mtab { padding-bottom: 4px; }
+  .v2-studio-ico-mpad { align-items: center; }
+  .v2-studio-ico-mpad .v2-studio-ico-ghost.tile { margin-top: 0; width: 28px; height: 28px; }
+  .v2-studio-ico-pad { grid-auto-flow: column; width: auto; gap: 6px; align-items: center; }
+  .v2-studio-ico-pad span { max-width: 90px; font-size: 12px; }
+  .v2-studio-ico-tile { width: 34px; height: 34px; }
+}
+.v2-studio-ico-act { display: flex; gap: 6px; flex-wrap: wrap; }
+.v2-studio-ico-ed { display: grid; gap: 6px; padding: 10px 12px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
+.v2-studio-ico-ed > b { font-size: 12.5px; margin-top: 4px; }
+.v2-studio-ico-ed > small { font-size: 12px; }
+.v2-studio-ico-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 6px; }
+.v2-studio-ico-pick { display: grid; place-items: center; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-tint); cursor: pointer; padding: 0; }
+.v2-studio-ico-pick .v2-studio-ico-g { width: 20px; height: 20px; }
+.v2-studio-ico-pick:hover { border-color: color-mix(in srgb, var(--purple, #7B61E0) 50%, var(--line)); }
+.v2-studio-ico-pick.on, .v2-studio-ico-sw.on { border-color: var(--purple, #7B61E0); box-shadow: 0 0 0 2px color-mix(in srgb, var(--purple, #7B61E0) 30%, transparent); }
+.v2-studio-ico-colors { display: flex; flex-wrap: wrap; gap: 8px; }
+.v2-studio-ico-sw { width: 24px; height: 24px; border-radius: 999px; border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--line); padding: 0; cursor: pointer; }
+.v2-studio-ico-pick:focus-visible, .v2-studio-ico-sw:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* ④ 「다른 색」 — 9색 뒤 알약 단추 · 펼치면 색 면(채도 × 밝기) · 색상 띠 · 색 코드 */
+.v2-studio-ico-more { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--ink-sub); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.v2-studio-ico-more-dot { width: 20px; height: 20px; border-radius: 999px; flex: none; background: conic-gradient(#F44, #FB3, #EE3, #4C4, #3CE, #46F, #C4F, #F44); }
+.v2-studio-ico-more.on, .v2-studio-ico-more[aria-expanded="true"] { border-color: var(--purple, #7B61E0); color: var(--purple-text, #5B3FD0); }
+.v2-studio-ico-more:focus-visible, .v2-studio-cpick-sv:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2-studio-cpick { display: grid; gap: 8px; max-width: 320px; }
+.v2-studio-cpick-sv { position: relative; height: 140px; border-radius: 8px; cursor: crosshair; touch-action: none;
+  background-image: linear-gradient(to top, #000, rgba(0, 0, 0, 0)), linear-gradient(to right, #fff, rgba(255, 255, 255, 0)); }
+.v2-studio-cpick-knob { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 999px; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .45); pointer-events: none; }
+.v2-studio-cpick-hue { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; margin: 5px 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(to right, #F00, #FF0, #0F0, #0FF, #00F, #F0F, #F00); }
+.v2-studio-cpick-hue::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; border-radius: 999px; background: #fff; border: 1px solid rgba(0, 0, 0, .35); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.v2-studio-cpick-hue::-moz-range-thumb { width: 22px; height: 22px; border-radius: 999px; background: #fff; border: 1px solid rgba(0, 0, 0, .35); }
+.v2-studio-cpick-hue:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2-studio-cpick-row { display: flex; gap: 8px; align-items: center; }
+.v2-studio-cpick-chip { width: 28px; height: 28px; border-radius: 8px; flex: none; box-shadow: inset 0 0 0 1px var(--line); }
+.v2-studio-cpick-hex.v2-studio-name-in { min-width: 0; width: 110px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; }
+.v2-studio-cpick-note { font-size: 12px; color: var(--ink-sub); }
+.v2-studio-cpick-note.warn { color: var(--warn-text, #B4540A); }
+.v2-studio-ico-ask { display: flex; gap: 6px; flex-wrap: wrap; }
+/* AI 가 그리는 중 — 도는 표시 · 흐른 시간 · 안내 · 그만 기다리기 */
+.v2-studio-ico-wait { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--purple, #7B61E0) 8%, var(--bg)); }
+.v2-studio-ico-wait > div { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.v2-studio-ico-wait b { font-size: 13px; }
+.v2-studio-ico-wait small { font-size: 12px; color: var(--ink-sub); }
+.v2-studio-ico-wait small.warn { color: var(--warn-text, #9A5B2E); }
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin { color: var(--warn-text, #9A5B2E); }   /* 멈춘 판 — 12막대(spin12)가 서고 경고색으로 */
+.v2-studio-ico-wait.stalled .v2-studio-ico-spin > i { animation: none; }
+.v2-studio-ico-wait { flex-wrap: wrap; }
+.v2-studio-ico-waitclock { font-variant-numeric: tabular-nums; color: var(--purple-text, #5B3FD0); }
+.v2-studio-ico-ed > small.warn { color: var(--warn-text, #9A5B2E); }
+.v2-studio-ico-ask .v2-studio-name-in { flex: 1 1 160px; min-width: 0; }
 .v2-studio-name-in { height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 9px; font: inherit; font-size: 13.5px; background: var(--bg); color: var(--ink); min-width: 180px; }
 /* ⑥ 넣기 · ⑦ 알리기 — 가운데 한 칸으로 */
-.v2-studio-body--put { grid-template-columns: minmax(0, 1fr) clamp(300px, 28%, 380px); }
+.v2-studio-body--put { grid-template-columns: minmax(0, 1fr) var(--studio-side-w, clamp(300px, 28%, 380px)); }
 .v2-studio-body--put .v2-studio-app { box-shadow: none; background: none; }
 .v2-studio-tell { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 11px 14px; display: grid; gap: 8px; }
 .v2-studio-tell-act { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -1936,16 +2132,35 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 /* AI 세션 — 기본은 접힘 · 떠 있는 창(끌어 옮김) · 오른쪽 칸에 붙임 */
 .v2-studio-side-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
 .v2-studio-side-head[hidden] { display: none; }
-.v2-studio-side-head small, .v2-studio-chatwin-head small { color: var(--muted); font-size: 12px; }
+.v2-studio-side-head small, .v2-studio-chatwin-head small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.v2-studio-side-head .btn, .v2-studio-chatwin-head .btn { flex: none; }
 .v2-studio-chatwin { position: absolute; z-index: 5; right: 16px; bottom: 16px; width: min(440px, calc(100% - 32px)); height: min(70%, 640px); display: flex; flex-direction: column; background: var(--bg); border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 18px 50px rgba(var(--shadow-ink), .25); overflow: hidden; }
 .v2-studio-chatwin[hidden] { display: none; }
 .v2-studio-chatwin-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: var(--gray-bg-2, #F6F8FB); border-bottom: 1px solid var(--line); cursor: grab; user-select: none; touch-action: none; font-size: 13px; }
 .v2-studio--drag .v2-studio-chatwin-head { cursor: grabbing; }
+.v2-studio--drag { user-select: none; }
+.v2-studio--sizing, .v2-studio--sizing * { cursor: ew-resize !important; }
 .v2-studio--drag iframe { pointer-events: none; }
 .v2-studio-chatwin-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .v2-studio-chatwin-body > .v2-studio-chat { flex: 1; min-height: 0; border-left: 0; }
 .v2-studio-dockhint { position: absolute; z-index: 4; top: 48px; right: 0; bottom: 0; width: 96px; display: grid; place-items: center; background: rgba(123, 97, 224, .14); border-left: 2px dashed var(--purple, #7B61E0); color: var(--purple-text, #5B3FD0); font-size: 12px; font-weight: 800; text-align: center; padding: 8px; pointer-events: none; }
 .v2-studio-dockhint[hidden] { display: none; }
+/* 창 크기 — 가장자리(6px) · 모서리(14px)를 끌어 바꾼다. 오른쪽 칸은 왼쪽 가장자리로 너비를 바꾼다 */
+.v2-studio-grip { position: absolute; z-index: 2; touch-action: none; }
+.v2-studio-grip--n, .v2-studio-grip--s { left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.v2-studio-grip--n { top: 0; }
+.v2-studio-grip--s { bottom: 0; }
+.v2-studio-grip--e, .v2-studio-grip--w { top: 14px; bottom: 14px; width: 6px; cursor: ew-resize; }
+.v2-studio-grip--e { right: 0; }
+.v2-studio-grip--w { left: 0; }
+.v2-studio-grip--ne, .v2-studio-grip--nw, .v2-studio-grip--se, .v2-studio-grip--sw { width: 14px; height: 14px; }
+.v2-studio-grip--ne { top: 0; right: 0; cursor: nesw-resize; }
+.v2-studio-grip--sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.v2-studio-grip--nw { top: 0; left: 0; cursor: nwse-resize; }
+.v2-studio-grip--se { bottom: 0; right: 0; cursor: nwse-resize; background: linear-gradient(135deg, transparent 0 55%, var(--line) 55% 62%, transparent 62% 72%, var(--line) 72% 79%, transparent 79%); }
+.v2-studio-sidegrip { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 6px; cursor: ew-resize; touch-action: none; }
+.v2-studio-sidegrip:hover, .v2-studio--sizing .v2-studio-sidegrip { background: rgba(123, 97, 224, .28); }
+.v2-studio-body--try-widget .v2-studio-sidegrip { display: none; }
 /* ④ 고치기 — 도구 막대 · 도구 설명 · 앱 위 표시 · 그 자리 의견 칸 · 보낼 의견 */
 .v2-studio-stagetools { flex-direction: column; align-items: stretch; gap: 6px; }
 .v2-studio-toolrow { display: flex; align-items: center; gap: 8px; }
@@ -1973,21 +2188,33 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-pop .k { display: flex; align-items: center; gap: 6px; font-size: 12.5px; min-width: 0; }
 .v2-studio-pop .k .n { flex: none; width: 18px; height: 18px; border-radius: 50%; background: #E56450; color: #fff; font-size: 11px; font-weight: 800; display: grid; place-items: center; }
 .v2-studio-pop .k .w { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.v2-studio-pop .ta { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; resize: vertical; background: var(--bg); color: var(--ink); }
+.v2-studio-pop .ta { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; line-height: 1.45; min-height: 52px; resize: none; background: var(--bg); color: var(--ink); }
 .v2-studio-pop .act { display: flex; align-items: center; gap: 6px; }
+.v2-studio-pop-key { color: var(--muted); font-size: 11px; }
 .v2-studio-tray { width: 100%; flex: none !important; background: var(--bg); border-radius: 12px; box-shadow: 0 0 0 1px var(--line); padding: 8px 12px; display: grid; gap: 6px; }
 .v2-studio-tray[hidden] { display: none; }
 .v2-studio-tray-h { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .v2-studio-tray-h small { color: var(--muted); font-size: 12px; }
-.v2-studio-tray-list { display: grid; gap: 5px; max-height: 150px; overflow: auto; }
-.v2-studio-tray-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.v2-studio-tray-list { display: grid; gap: 10px; max-height: min(40vh, 400px); overflow: auto; padding-right: 2px; }
+.v2-studio-tray-f { display: flex; align-items: center; gap: 8px; }
+.v2-studio-tray-f small { color: var(--muted); font-size: 11.5px; }
+/* 글이 늘면 세로로 늘어나는 칸(v2/grow-text.ts) — 높이는 그 모듈이 잰다 */
+.v2-grow { display: block; resize: none; overflow-y: hidden; }
+.v2-studio-tray-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; row-gap: 4px; min-width: 0; }
+/* 한 장 = 윗줄(번호 · 자리 · ✕) + 아랫줄(글 칸 전체 폭) — 글이 길어져 칸이 늘어도 번호 · 자리가 밀리지 않는다(원준 2026-10-28 «한 줄로 고정 · 너무 불편») */
+.v2-studio-tray-row > .n { grid-column: 1; grid-row: 1; }
+.v2-studio-tray-row > .w { grid-column: 2; grid-row: 1; }
+.v2-studio-tray-row > .x { grid-column: 3; grid-row: 1; }
+.v2-studio-tray-row > .v2-studio-tray-in { grid-column: 1 / -1; grid-row: 2; }
 .v2-studio-tray-row .n { flex: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: #E56450; color: #fff; font: inherit; font-size: 11px; font-weight: 800; cursor: pointer; }
-.v2-studio-tray-row .w { flex: none; width: 200px; color: var(--ink-sub); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-studio-tray-row .w { min-width: 0; color: var(--ink-sub); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .v2-studio-tray-row.all .w { width: auto; min-width: 64px; font-weight: 700; }   /* 「앱 전체」 칸은 말 바로 뒤에서 끝까지(원준 2026-10-16 «이게 말이 되는 사이즈와 위치의 텍스트 박스야?» — 228px 빈 자리 뒤 반쪽 칸이었다) */
 .v2-studio-tray-row .x { flex: none; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
-.v2-studio-tray-in { flex: 1; min-width: 0; height: 30px; border: 1px solid var(--line); border-radius: 8px; padding: 0 9px; font: inherit; font-size: 13px; background: var(--bg); color: var(--ink); }
+.v2-studio-tray-in { min-width: 0; width: 100%; box-sizing: border-box; min-height: 30px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 13px; line-height: 1.45; background: var(--bg); color: var(--ink); }
 /* ② 카드를 통째로 다시 쓰게 하는 한마디 */
 .v2-studio-ask { display: flex; gap: 6px; padding: 10px 16px 14px; }
+/* ② AI 가 카드를 고치는 중 — 칸 대신 기다림 줄(점검 4-2) */
+.v2-studio-ask--wait { align-items: center; gap: 8px; color: var(--purple-text, #5B3FD0); font-weight: 700; font-size: 13px; }
 .v2-studio-ask-in { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--line); border-radius: 8px; padding: 0 9px; font: inherit; font-size: 13px; background: var(--bg); color: var(--ink); }
 .v2-studio-intro-cards b { display: block; font-size: 14px; margin-bottom: 3px; }
 .v2-studio-intro-cards small { color: var(--ink-sub); line-height: 1.5; display: block; }
@@ -2011,6 +2238,41 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-help { position: fixed; z-index: 7; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 4px; display: grid; box-shadow: 0 8px 24px rgba(21, 35, 59, .18); min-width: 200px; }
 .v2-studio-help button { text-align: left; border: 0; background: none; font: inherit; font-size: 13px; padding: 7px 10px; border-radius: 7px; cursor: pointer; color: var(--ink); }
 .v2-studio-help button:hover { background: var(--gray-bg-2, #F6F8FB); }
+.v2-studio-help button:disabled { opacity: .5; cursor: default; background: none; }
+.v2-review-menu { z-index: 90; }   /* 실제 화면 막대(85)의 「⋯」 — 몸(body)에 붙는다 */
+
+/* ── 좁은 앱 만들기 화면(점검 5-2 · 5-3 · 5-4 · 5-5) — 창이 아니라 만들기 화면의 폭으로 잰다(앱빌더 안 · 우측 사이드바를 연 노트북도 좁다) ── */
+.v2-studio { container: studio / inline-size; }
+.v2-studio-more { display: none; }
+.v2-studio-bar .v2-studio-stn, .v2-studio-bar .v2-studio-stl { font-style: normal; }
+@container studio (max-width: 760px) {
+  /* 머리줄 — 공개하기 · 되돌리기 · AI 세션 보기는 「⋯」 하나로, 「닫기」 는 늘 보인다. 앱 이름은 0 으로 줄지 않는다(버전 · 원본이 먼저 줄어든다). */
+  .v2-studio-top { gap: 6px; padding: 0 10px; }
+  .v2-studio-top .v2-studio-fold { display: none; }
+  .v2-studio-top .v2-studio-more { display: inline-flex; }
+  .v2-studio-top .v2-studio-name { flex: 0 1 auto; min-width: 3.5em; }
+  .v2-studio-top .v2-studio-ver { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .v2-studio-top .v2-studio-origin { display: none; }
+  .v2-studio-top > .btn { flex: none; }
+  /* 단계 바 — 번호만, 지금 단계에만 이름(다섯 이름이 한 줄에 안 들어가 앞 몇 글자만 보였다) */
+  .v2-studio-bar > span, .v2-studio-bar > button.go { flex: 0 0 auto; padding: 4px 9px; }
+  .v2-studio-bar > .on { flex: 1 1 auto; }
+  .v2-studio-bar > :not(.on) > .v2-studio-stl { display: none; }
+}
+/* 처음 안내 · 둘러보기 — 상자 폭으로 잰다 */
+.v2-studio-intro-box { container: introbox / inline-size; max-height: 100%; box-sizing: border-box; }
+.v2-studio-intro-cards .pic { overflow: hidden; }
+.v2-studio-intro-cards > div { min-width: 0; }
+@container introbox (max-width: 640px) {
+  .v2-studio-intro-cards { grid-template-columns: minmax(0, 1fr); }   /* 세 칸이 좁아 그림이 옆 칸으로 넘쳤다(점검 5-5) */
+  .v2-studio-bar--tour > span { flex: 0 0 auto; padding: 4px 9px; }
+  .v2-studio-bar--tour > .on { flex: 1 1 auto; }
+  .v2-studio-bar--tour > :not(.on) > .v2-studio-stl { display: none; }
+}
+/* 둘러보기 — 단추 줄은 상자 아래에 붙어 있고 장면만 굴린다(점검 5-4 · 장면이 길면 단추가 화면 밖으로 밀렸다) */
+.v2-studio-tour .v2-studio-intro-box { display: flex; flex-direction: column; overflow: hidden; }
+.v2-studio-tour .v2-studio-intro-box > * { flex: none; }
+.v2-studio-tour .v2-studio-intro-box > .v2-studio-tour-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .v2-pad-badge--new { background: rgba(123, 97, 224, .14); color: var(--purple-text, #5B3FD0); border-color: transparent; }
 /* #4667 내 초안이 걸린 공개 앱 — 나에게만 서는 표시라 흐린 테두리로(«새로» 와 겹쳐도 구분되게). 「나만」 은 아래 --mine(#4632) */
 .v2-pad-badge--draft { background: transparent; color: var(--purple-text, #5B3FD0); border-color: rgba(123, 97, 224, .45); border-style: dashed; }
@@ -2038,7 +2300,9 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-studio-chat { border-left: 0; border-top: 1px solid var(--line); }
   .v2-studio-stage--side > * { width: 100%; }
   .v2-studio-body--solo { grid-template-rows: minmax(0, 1fr); }
-  .v2-studio-chatwin { left: 8px !important; right: 8px !important; width: auto; }
+  .v2-studio-chatwin { left: 8px !important; right: 8px !important; width: auto !important; }
+  .v2-studio-grip--e, .v2-studio-grip--w, .v2-studio-grip--ne, .v2-studio-grip--nw, .v2-studio-grip--se, .v2-studio-grip--sw, .v2-studio-sidegrip { display: none; }
+  .v2-studio-chatwin-head small { display: none; }
   .v2-studio-body--try-widget { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 46%); }
   .v2-studio-body--try-widget .v2-studio-side { border-right: 0; border-bottom: 1px solid var(--line); }
   .v2-studio-ai-row .k { width: auto; }
@@ -2099,9 +2363,55 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-bld-danger { color: #B0323F !important; }
 .v2-bld-folder { display: inline-flex; align-items: center; gap: 6px; width: max-content; }
 .v2-bld-num { width: 84px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 12.5px; background: var(--bg); color: var(--ink); }
+.v2-bld-info .v2-ic { width: 14px; height: 14px; }
+.v2-bld-acts .v2-bld-info { display: inline-flex; align-items: center; gap: 4px; }
+/* 앱 「개발 정보」(#4632 · v2/app-spec-page.ts) — 코드 기준 명세. 위는 AI 가 쓴 쉬운 말, 아래 「코드에서 바로 읽은 것」 */
+.v2-spec { height: 100%; display: flex; flex-direction: column; min-height: 0; background: var(--gray-bg-2, #F6F8FB); }
+.v2-spec-top { flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 20px; background: var(--bg); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.v2-spec-top h1 { margin: 0; font-size: 16px; font-weight: 800; min-width: 0; overflow-wrap: anywhere; }
+.v2-spec-scroll { flex: 1; min-height: 0; overflow: auto; }
+.v2-spec-body { max-width: 920px; margin: 0 auto; padding: 18px 20px 40px; display: grid; gap: 14px; min-width: 0; }
+.v2-spec-state { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; border: 1px solid var(--line); background: var(--bg); }
+.v2-spec-state.ok { border-color: rgba(76, 187, 108, .45); }
+.v2-spec-state.wait { border-color: rgba(123, 97, 224, .35); background: rgba(123, 97, 224, .06); }
+.v2-spec-state.warn { border-color: rgba(242, 184, 75, .6); background: rgba(242, 184, 75, .10); }
+.v2-spec-sec { display: grid; gap: 8px; min-width: 0; }
+.v2-spec-sec h2, .v2-spec-div { margin: 0; font-size: 15px; font-weight: 800; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.v2-spec-sec h2 small, .v2-spec-div small { font-size: 12px; font-weight: 600; color: var(--muted); }
+.v2-spec-div { margin-top: 10px; padding-top: 14px; border-top: 1px dashed var(--line); align-items: center; }
+.v2-spec-lead { margin: 0; font-size: 14px; line-height: 1.65; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.v2-spec-cards, .v2-spec-tables { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+.v2-spec-card { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; min-width: 0; font-size: 13px; line-height: 1.55; }
+.v2-spec-body > p, .v2-spec-sec > p { margin: 0; }
+.v2-spec-card > b { font-size: 13.5px; }
+.v2-spec-card p { margin: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.v2-spec-card p:not(:has(.k)) { display: block; }
+.v2-spec-card .k { font-size: 12px; font-weight: 800; color: var(--muted); }
+.v2-spec-card small { color: var(--muted); font-size: 12px; }
+.v2-spec-ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.v2-spec-code { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--gray-bg-2, #F1F5FC); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; color: var(--ink); }
+.v2-spec-tw { overflow-x: auto; min-width: 0; }
+.v2-spec-t { border-collapse: collapse; width: 100%; font-size: 12.5px; background: var(--bg); }
+.v2-spec-t th, .v2-spec-t td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.v2-spec-t th { font-size: 11.5px; color: var(--muted); font-weight: 800; white-space: nowrap; }
+.v2-spec-t td.w { color: var(--muted); font-size: 12px; }
+.v2-spec-sec > .v2-spec-tw { border: 1px solid var(--line); border-radius: 12px; }
+.v2-spec-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.v2-spec-files li { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; min-width: 0; }
+.v2-spec-files small { color: var(--muted); }
+@media (max-width: 600px) {
+  .v2-spec-top, .v2-spec-body { padding-left: 16px; padding-right: 16px; }
+  .v2-spec-card p { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+/* 좁은 화면 — 목록과 배포 설정을 한 칸씩(점검 5-1). 고른 카드가 없으면 목록만, 있으면 배포 설정만 남은 높이를 다 쓰고 맨 위에 「‹ 목록」.
+   문턱은 builder.ts NARROW_BUILDER 와 같다(거기서 고를 때 뒤로 가기 칸을 쌓는다). 종전엔 빈 배포 설정이 처음부터 아래 46% 를 덮어 맨 아래 카드를 가렸다. */
+.v2-bld-back { display: none; }
 @media (max-width: 900px) {
-  .v2-bld-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .v2-bld-panel { border-left: 0; border-top: 1px solid var(--line); max-height: 46%; }
+  .v2-bld-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .v2-bld-panel { display: none; border-left: 0; }
+  .v2-bld-body--sel > .v2-bld-list { display: none; }
+  .v2-bld-body--sel > .v2-bld-panel { display: grid; }
+  .v2-bld-back { display: inline-flex; justify-self: start; }
 }
 
 /* ── 앱 UI 창(#1780 PR5) — 설치된 앱의 UI 페이지를 샌드박스 iframe 으로 실는 모달 ── */
@@ -2129,7 +2439,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   #v2-root:not(.no-aside) .v2-tl-btn, #v2-root.no-tl .v2-tl-btn { display: none; }
   #v2-root.no-aside:not(.no-tl) .v2-tabs { padding-right: 112px; }   /* 탭도 [모든 탭] 끝막이도 서랍 버튼 밑으로 안 숨게 */
   #v2-root.d-aside .v2-tl-btn { color: var(--ink); background: var(--canvas); }
-  #v2-root.d-aside .v2-aside { display: flex; position: fixed; top: 44px; right: 10px; bottom: 10px; z-index: 45;
+  #v2-root.d-aside .v2-aside { display: flex; position: fixed; top: calc(44px + var(--v2-pv-h, 0px)); right: 10px; bottom: 10px; z-index: 45;
     width: clamp(300px, var(--v2-aside-w, 316px), 420px); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
     background: var(--bg); box-shadow: 0 24px 64px rgba(var(--shadow-ink), .22), 0 4px 14px rgba(var(--shadow-ink), .10);
     animation: v2-drawer-in .18s ease; }
@@ -2203,7 +2513,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 @media (max-width: 900px) {
   /* 뿌리 — 100dvh: iOS 사파리 주소창이 접히고 펴져도 입력칸이 화면 밖으로 안 밀린다(100vh 는 주소창을 포함한 높이). */
   body[data-ui="v2"], body[data-ui="v2"] #app { height: 100dvh; }
-  #v2-root, #v2-root.no-aside { display: flex; flex-direction: column; height: 100dvh; grid-template-columns: none; }
+  #v2-root, #v2-root.no-aside { display: flex; flex-direction: column; height: calc(100dvh - var(--v2-pv-h, 0px)); grid-template-columns: none; }   /* --v2-pv-h: 미리보기 띠(#5581) */
   #v2-root > .v2-split-x { display: none; }
   .v2-main { flex: 1; min-height: 0; }
   /* 상단 바 — [☰] [현재 앱 이름] [타임라인]. 상태 표시줄(노치) 아래로 내려앉는다(viewport-fit=cover 일 때만 값이 있다). */
@@ -2227,13 +2537,21 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-mbar .v2-tab-add { width: 32px; height: 32px; }
   /* 배경막 */
   .v2-scrim { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(var(--shadow-ink), .42); }
-  .v2-scrim[hidden] { display: none; }
+  /* display 로 끊지 않고 opacity 로 잇는다(Emil 레퍼런스 안 12) — 판 · 서랍과 같은 곡선 · 같은 길이. 전역 [hidden]{display:none!important}(01-base)을 이긴다.
+     숨김은 visibility · pointer-events 가 맡는다. */
+  #v2-root > .v2-scrim, #v2-root > .v2-scrim[hidden] { display: block !important; }
+  #v2-root > .v2-scrim { opacity: 1; visibility: visible; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s; }
+  #v2-root > .v2-scrim[hidden] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); }
+  #v2-root.m-dragging > .v2-scrim { transition: none; }
   /* 서랍 — 사이드바(왼쪽)·우패널(오른쪽). 닫힘 = 화면 밖 + visibility:hidden(초점·스크린리더에서도 빠진다).
      900px 규칙이 우패널을 display:none 으로 껐던 것을 되살린다. no-aside 도 되살린다 — 홈이 no-aside 가 되면서(#1719
      바탕화면 1차) 모바일 홈 타임라인은 이 서랍으로만 열리기 때문(버튼 유무는 main.ts setAside 가 라우트별로 쥔다). */
   #v2-root.no-aside .v2-aside { display: flex; }
   .v2-side, .v2-aside { position: fixed; top: 0; bottom: 0; z-index: 40; width: min(86vw, 336px); max-width: 100vw; visibility: hidden;
-    transition: transform .22s ease, visibility 0s linear .22s; overscroll-behavior: contain; }
+    overscroll-behavior: contain; touch-action: pan-y; }   /* 세로는 스크롤, 가로는 끌어서 닫기(mobile.ts bindDrag) */
+  /* 열고 닫기 0.5s · 시트 곡선(안 12, Vaul 수치). ⚠ 41-onboarding.css 의 `.v2-side { transition: filter, opacity }` 가 뒤에서 같은 특이도로
+     덮어써 닫힘 전환이 사라졌었다(폰 실측: 닫는 순간 −100%). #v2-root 로 특이도를 올리고 네 속성을 함께 적는다. */
+  #v2-root .v2-side, #v2-root .v2-aside { transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4), filter .28s ease, opacity .28s ease; }
   .v2-side { left: 0; transform: translateX(-100%); border-right: 0; padding-top: env(safe-area-inset-top, 0px); }
   /* ⚠ 위 서랍 규칙은 파일 뒤쪽의 .stu-side(같은 특정도, position: relative)에 뒤늦게 덮인다 —
      미디어쿼리는 특정도를 올리지 않으므로 '나중에 쓴 쪽'이 이긴다. position 이 relative 로 돌아가면
@@ -2242,7 +2560,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
      클래스를 둘 겹쳐 되찾는다 — .stu-side 를 미디어쿼리 위로 옮기면 스튜디오 레이아웃이 깨진다. */
   .v2-side.stu-side { position: fixed; }
   .v2-aside { display: flex; right: 0; transform: translateX(100%); border-left: 0; padding-top: env(safe-area-inset-top, 0px); }
-  #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transform: none; visibility: visible; transition: transform .22s ease, visibility 0s;
+  #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transform: none; visibility: visible; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s, filter .28s ease, opacity .28s ease;
     box-shadow: 0 0 0 1px var(--line), 0 18px 48px rgba(var(--shadow-ink), .24); }
   .v2-side:focus, .v2-aside:focus { outline: none; }   /* 서랍 컨테이너의 프로그램 포커스(tabindex=-1)엔 링을 안 그린다 — 안의 첫 항목부터가 조작면이다 */
   .v2-side-foot { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
@@ -2309,8 +2627,12 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-split { display: none; }
 }
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) {
-  .v2-side, .v2-aside, #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transition: none; }
+  #v2-root > .v2-scrim, #v2-root > .v2-scrim[hidden], #v2-root .v2-side, #v2-root .v2-aside, #v2-root.m-side .v2-side, #v2-root.m-aside .v2-aside { transition: none; }
 }
+/* 끄는 동안 — 전환을 끄고 손가락을 그대로 따른다(mobile.ts bindDrag 가 transform 을 직접 쓴다). */
+#v2-root [data-dragging] { transition: none !important; -webkit-user-select: none; user-select: none; cursor: grabbing; }
+/* 키보드(Esc)로 닫을 때는 움직이지 않는다 */
+#v2-root.m-key > .v2-scrim, #v2-root.m-key .v2-side, #v2-root.m-key .v2-aside, #v2-root.m-key .v2-main .pn-pane[data-zone="side"], #v2-root.m-key .v2-msheet { transition: none; }
 /* 터치 화면(호버 없음) — 탭 닫기 ×·세션 행의 가는 길은 호버 없이도 보인다(태블릿 가로도 여기 든다). */
 @media (hover: none) {
   .v2-tab .x { visibility: visible; }
@@ -2671,8 +2993,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
    처음엔 머리글 12.5/700 · 행 13/600 이라 행이 더 커 보여 위계가 뒤집혀 있었다(프리뷰 실측). */
 .v2-pg-t .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 13.5px; font-weight: 700; line-height: 1.5; }
-.v2-pg-ic { width: 15px; height: 15px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: var(--ic-stroke); stroke-linejoin: round; stroke-linecap: round; }
-.v2-pg-row:hover .v2-pg-ic { stroke: var(--blue); }
 /* 도는 세션이 하나도 없는 카드(#3778 2판) — **이름 자체가** «오늘은 여기 끝났다» 고 말한다.
    오른쪽 끝 고리 하나로는 안 됐다: 손을 얹으면 .v2-sums 가 숨고(그 자리를 압정·＋·[→] 가 받는다)
    목록을 훑는다는 건 곧 손을 얹는다는 것이라, 정작 보려는 순간에 신호가 없었다.
@@ -2688,14 +3008,15 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
     카드 머리의 «작업 중» 점은 서 있기만 한다. 깜빡임은 세션 줄(.v2-app-inst-st)의 몫이다: 카드를 펴면 같은 일을 두 점이
     함께 깜빡였고, 조각 카드(「지금 볼 것」)는 늘 펴져 있어 늘 그랬다. 점 자체는 남긴다 — 접힌 카드에선 그게 유일한 표식이다. */
 .v2-pg-row .v2-dot.busy { animation: none; }
-.v2-pg-row .v2-cnt { flex: none; margin-left: 2px; }
+/*  Emil 안 14 — 묶음 개수 옆 · 곁칸 상태 줄의 점도 서 있는다(거기서는 글자가 말한다). 움직이는 것은 사이드바 줄의 점과 대화의 도는 줄뿐. */
+.v2-sum .v2-dot.busy, .v2-sfacts .v2-dot.busy { animation: none; }
 /*  ⚠ ＋ 는 **머리글 흐름 밖(절대위치)** 에 띄우고 안 보일 땐 display:none 이라 자리도 안 먹는다.
     opacity:0 로 숨기면 안 보이는데도 폭(18+2px)을 그대로 차지해 **상태 점·개수가 오른쪽 끝에 못 붙는다** —
     #1954 ⓑ 가 앱 행에서 이미 밟은 함정이고, 이 머리글에서 그대로 재발했다(상민님 2026-08-26 재지적).
     손을 얹으면 그 오른쪽 자리를 ＋ 가 받고 점·개수는 잠깐 물러난다(앱 행의 × 규약과 같다). */
 .v2-pg-row .v2-newb { position: absolute; right: 5px; top: 50%; margin: -9px 0 0; opacity: 1; display: none; }
 .v2-pg-row:hover .v2-newb, .v2-pg-row .v2-newb:focus-visible { display: inline-grid; }
-.v2-pg-row:hover .v2-sums, .v2-pg-row:hover .v2-cnt { visibility: hidden; }
+.v2-pg-row:hover .v2-sums { visibility: hidden; }
 /* ★고정 압정(#3778) — ＋ 와 같은 절대위치 문법(위 주석의 그 이유: 자리를 먹으면 점·개수가 오른쪽 끝에 못 붙는다).
    ⚠ 압정은 **고정된 동안 손을 떼도 남는다** — 그게 '고정됨'을 말하는 유일한 표식이라 hover 에 숨기면 안 된다.
    그래서 자리가 둘이다: 혼자 서 있을 땐 오른쪽 끝(＋ 가 없으니 그 자리가 비어 있다), 손을 얹어 ＋ 가 들어오면
@@ -2738,7 +3059,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-pg-past .v2-cnt { flex: none; margin-left: -4px; }
 /* 카드 안에서는 hover·선택 배경이 카드와 같은 --bg 라 안 읽힌다 — 트리 세션 행과 같은 틴트로 바꾼다. */
 .v2-pg.open .v2-app-inst:hover { background: var(--bg-tint); }
-.v2-pg.open .v2-app-inst.on { background: var(--bg-tint); box-shadow: none; }
+.v2-pg.open .v2-app-inst.on { background: var(--bg-sel); box-shadow: none; }   /* hover = 무채 틴트 · 선택 = 파란 면으로 가른다(안 18) */
 .v2-pg.open .v2-app-inst.on::before { left: -2px; }
 
 /* ── 휴지통·아카이브 안 A「원장 표」(#1850, 원준 2026-08-27 확정) ──
@@ -2805,6 +3126,15 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-trash-segb .n { font-size: 12.5px; font-weight: 600; opacity: .8; font-variant-numeric: tabular-nums; }
 .v2-trash-segb:hover { background: var(--bg); }
 .v2-trash-segb.on { background: var(--chip-dark); color: var(--on-fill); }
+/* 켜진 알약이 옮겨 간다(lib/slide-mark, #5869 안 07) — 켜진 모습의 사본을 겹치고 clip-path 만 옮긴다(글자색이 알약의 경계에서 갈린다). 사본은 옮겨 가는 동안만 있다. */
+.v2-trash-seg { position: relative; }
+.v2-trash-seg-hl { position: absolute; left: 0; top: 0; display: inline-flex; gap: 6px; padding: 4px; background: var(--chip-dark); pointer-events: none;
+  transition: clip-path var(--dur-2) var(--ease-out); }
+.v2-trash-seg-hl > .v2-trash-segb { background: none; color: var(--on-fill); }
+.v2-trash-seg.sliding > .v2-trash-segb.on { background: none; color: var(--ink-note); }
+@media (prefers-reduced-motion: reduce) {
+  .pn-dock[data-home="top"] .pn-dock-shelf.mk-on::after, .pn-pane.dock-top.dock-sub > .pn-tabbar > .pn-tabs.mk-on::after, .v2-trash-seg-hl { transition: none; }
+}
 .v2-trash-segb:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .v2-trash .v2-bin-selbar { margin-top: 12px; }
 .v2-trash .v2-bin-selbar[hidden] { display: none; }
@@ -2884,13 +3214,20 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-trash .v2-bin-top { flex-wrap: wrap; }
 }
 
-/* ══ #2232 OAuth 릴레이 복귀 탭 — 셸 없이 결과 한 장(코어 /oauth/callback 페이지와 같은 생김새) ══ */
+/* ══ #2232 OAuth 릴레이 복귀 탭 — 셸 없이 결과 카드 하나 · #5058 카드·표식·[이 창 닫기] ══ */
 /* ⚠ #v2-root 는 id 선택자로 grid(왼쪽 316px 열)를 깐다 — 클래스만으로는 못 이겨 안내가 첫 열에 갇혔다(원준님 실측 2026-08-28). id 로 덮는다. */
 #v2-root.v2-relay-landing, .v2-relay-landing{display:block; grid-template-columns:none; height:auto; min-height:100vh; background:var(--bg); color:var(--ink)}
-.v2-relay-page{font-family:system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif; max-width:34rem; margin:4rem auto; padding:0 1rem; line-height:1.6}
-.v2-relay-page h2{font-size:1.5em; margin:0 0 .6em}
-.v2-relay-page p{margin:0 0 1em}
-.v2-relay-sub{color:var(--ink-sub, #555)}
+.v2-relay-page{min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px 16px; box-sizing:border-box; line-height:1.6; background:var(--bg); word-break:keep-all; text-wrap:balance}
+.v2-relay-card{width:100%; max-width:420px; box-sizing:border-box; display:flex; flex-direction:column; align-items:center; text-align:center; padding:40px 32px 28px; background:var(--bg-tint); border:1px solid var(--line); border-radius:18px; box-shadow:0 12px 40px -18px var(--shadow-ink, rgba(0,0,0,.25))}
+.v2-relay-mark{width:60px; height:60px; border-radius:50%; display:grid; place-items:center; margin-bottom:18px; background:color-mix(in srgb, var(--mint-deep) 14%, transparent); color:var(--mint-deep)}
+.v2-relay-mark.is-err{background:color-mix(in srgb, var(--danger) 13%, transparent); color:var(--danger)}
+.v2-relay-title{font-size:20px; font-weight:700; letter-spacing:-.01em; margin:0 0 8px; color:var(--ink)}
+.v2-relay-sub{margin:0 0 22px; font-size:14px; color:var(--ink-sub)}
+.v2-relay-err{margin:-8px 0 22px; padding:8px 12px; width:100%; box-sizing:border-box; border-radius:10px; background:var(--line-row); color:var(--ink-sub); font-size:12.5px; word-break:break-word}
+.v2-relay-card .v2-relay-close{width:100%; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
+.v2-relay-blocked{margin:12px 0 0; font-size:12.5px; color:var(--ink-sub)}
+.v2-relay-alt{margin-top:16px; font-size:12.5px; color:var(--muted); text-decoration:none}
+.v2-relay-alt:hover{color:var(--ink); text-decoration:underline}
 
 /* ── #2247 모아 두기 범위 칸(피그마 파일 링크) ── */
 .cn-scope-row { display: flex; align-items: center; gap: 8px; width: 100%; }
@@ -3122,9 +3459,6 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-hub-head { text-align: center; display: grid; gap: 6px; }
 .v2-studio-hub-head h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
 .v2-studio-hub-head p { margin: 0; color: var(--ink-sub); font-size: 13.5px; line-height: 1.55; }
-/* 글 속 「수정하기」 — 「지금 할 일」 · 막대의 「수정하기」 와 같은 단추(같은 꼴 · 같은 일). 줄 높이만 글에 맞춘다. */
-.v2-studio-hub-head p .v2-studio-fix-in { margin: 2px 1px; vertical-align: middle; }   /* 크기 · 글꼴은 .v2-studio-now-pri 그대로(«버튼 제대로 똑같이») */
-.v2-studio-hub-head p .v2-studio-fix-j { margin-left: 2px; }
 /* 두 단추는 같은 크기 — 같은 너비의 두 칸, 높이는 큰 쪽에 맞춘다(원준 2026-10-15 «박스 크기가 다르네»). 좁으면 한 줄씩. 하나뿐이면 가운데 한 칸. */
 .v2-studio-hub-go { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 6px 0; }
 .v2-studio-hub-go:has(> button:only-child) { grid-template-columns: minmax(0, 340px); justify-content: center; }
@@ -3143,7 +3477,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-wf-btn b { font-size: 13.5px; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
 .v2-studio-wf-btn small { font-size: 12px; color: var(--muted); }
 .v2-studio-wf-btn:hover { background: rgba(123, 97, 224, .08); }
-.v2-studio-hub .v2-studio-tray-list { max-height: 300px; gap: 8px; }
+.v2-studio-hub .v2-studio-tray-list { max-height: 460px; gap: 12px; }
 /* 허브의 「보낼 의견」 칸은 크게(원준 2026-10-16 «좀 더 사이즈를 키웠으면») — 시험 세션 막대의 「의견 n건」 칸은 그대로 */
 .v2-studio-hub .v2-studio-tray { padding: 14px 18px; gap: 10px; border-radius: 14px; }
 .v2-studio-hub .v2-studio-tray-h { font-size: 15px; }
@@ -3151,7 +3485,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-studio-hub .v2-studio-tray-row { gap: 10px; }
 .v2-studio-hub .v2-studio-tray-row .w { font-size: 14px; }
 .v2-studio-hub .v2-studio-tray-row .n { width: 24px; height: 24px; font-size: 12px; }
-.v2-studio-hub .v2-studio-tray-in { height: 42px; padding: 0 12px; border-radius: 10px; font-size: 14.5px; }
+.v2-studio-hub .v2-studio-tray-in { min-height: 42px; padding: 10px 12px; border-radius: 10px; font-size: 14.5px; }
 .v2-studio-hub-wait { display: flex; align-items: center; gap: 8px; justify-content: center; color: var(--purple-text, #5B3FD0); font-weight: 700; font-size: 13px; }
 .v2-studio-hub-fine { text-align: center; color: var(--muted); font-size: 12.5px; line-height: 1.55; margin: 0; }
 .v2-review-bar { position: fixed; z-index: 85; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: max-content; max-width: calc(100vw - 24px); padding: 8px 10px 8px 8px; border-radius: 14px; background: var(--bg); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 14px 40px rgba(21, 35, 59, .28); font-size: 13px; }
@@ -3180,6 +3514,13 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-review-layer .v2-studio-mk-box { pointer-events: none; }
 .v2-review-ov { position: absolute; inset: 0; z-index: 3; }
 .v2-review-ov[hidden] { display: none; }
+/* 「수정하기」로 보내 AI 가 반영하고 있는 코멘트 — 흐리게 남긴다(고치는 동안 다음 코멘트를 남기게 · 원준 2026-10-28) */
+.v2-studio-mk.sent { opacity: .42; }
+.v2-studio-mk-n.sent { cursor: default; }
+/* 써 보기 — 앱을 직접 누르는 동안 번호 · 상자는 흐리게 남고 눌리지 않는다(밑의 앱 단추를 가리지 않게 · 점검 3-9) */
+.v2-review-layer[data-tool="try"] > .v2-studio-mk { opacity: .3; pointer-events: none; }
+.v2-studio-tray-row.sent .w { color: var(--muted); }
+.v2-studio-tray-row.sent .v2-studio-tray-in { opacity: .6; }
 @media (max-width: 900px) {
   .v2-review-bar { left: 8px; right: 8px; transform: none; max-width: none; width: auto; }
   .v2-studio-hub-go button { min-width: 0; width: 100%; }
@@ -3187,6 +3528,22 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 /* 막대가 시험 세션 맨 위(문패 줄)에 얹힌 꼴 — 떠 있지 않아 세션의 입력칸 · 앱을 가리지 않는다(원준 2026-10-15). 의견 칸은 막대 아래로(.v2-review-tray--fixed). */
 .v2-review-bar.v2-review-bar--dock { width: auto; position: relative; z-index: auto; left: auto; right: auto; bottom: auto; top: auto; transform: none; max-width: none; border-radius: 0; padding: 8px 16px; box-shadow: none; border-bottom: 1px solid color-mix(in srgb, var(--purple, #7B61E0) 28%, var(--line)); background: color-mix(in srgb, var(--purple, #7B61E0) 7%, var(--bg)); }
 .v2-review-tray.v2-review-tray--fixed { position: fixed; z-index: 86; right: auto; bottom: auto; }
+/* 「AI에게 말하기」 대화 칸(원준 2026-10-28) — 막대에 맞붙어 아래에서 올라온다(막대가 위면 아래로 내려온다). 안에는 이 앱을 만드는 AI 세션 화면.
+   닫아도 숨기기만 한다(visibility) — 터미널을 다시 붙이지 않게. */
+.v2-review-talk { position: absolute; left: 0; right: 0; bottom: 100%; height: min(58vh, 560px); display: flex; flex-direction: column; min-height: 0; background: var(--bg); border-radius: 14px 14px 0 0; box-shadow: 0 0 0 1px var(--line), 0 -12px 30px rgba(21, 35, 59, .16); clip-path: inset(-40px -40px 0 -40px); overflow: hidden;
+  visibility: hidden; opacity: 0; transform: translateY(18px); pointer-events: none; transition: transform .2s ease, opacity .2s ease, visibility 0s linear .2s; }
+.v2-review-talk.on { visibility: visible; opacity: 1; transform: none; pointer-events: auto; transition: transform .2s ease, opacity .2s ease, visibility 0s; }
+.v2-review-bar--top > .v2-review-talk { bottom: auto; top: 100%; border-radius: 0 0 14px 14px; clip-path: inset(0 -40px -40px -40px); transform: translateY(-18px); }
+.v2-review-bar--top > .v2-review-talk.on { transform: none; }
+.v2-review-talk.v2-review-talk--fixed { position: fixed; z-index: 86; right: auto; bottom: auto; border-radius: 0 0 12px 12px; clip-path: none; box-shadow: 0 0 0 1px var(--line), 0 14px 40px rgba(21, 35, 59, .28); transform: translateY(-12px); }
+.v2-review-talk.v2-review-talk--fixed.on { transform: none; }
+.v2-review-talk-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 14px; border-bottom: 1px solid var(--line); }
+.v2-review-talk-h b { font-size: 13.5px; white-space: nowrap; }
+.v2-review-talk-h small { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-review-talk-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.v2-review-talk-body > .v2-studio-chat { flex: 1; min-height: 0; border-left: 0; }
+.v2-review-bar--talk .v2-review-gen { border-color: var(--purple, #7B61E0); }
+@media (prefers-reduced-motion: reduce) { .v2-review-talk, .v2-review-talk.on { transition: none; } }
 .v2-review-flip[hidden] { display: none; }
 
 /* ── ③ 시험 세션(#4632 · v2/app-try-session.ts) — 「세션 위젯으로 보기」. 진짜 세션 화면(mountPanes)을 앱빌더 자리에 그대로 세우고,
@@ -3194,6 +3551,8 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-try { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
 .v2-try--fixed { position: fixed; z-index: 80; }
 .v2-try-shell { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 시험 세션 화면의 안내 글(«아직 주고받은 말이 없어요» 같은 것)은 터미널 글이 아니라 보통 글줄 — 터미널 칸 간격(--tui-ls)을 물려받으면 글자마다 벌어져 보였다(점검 6-3) */
+.v2-try .livc-tui .sc-empty p { font-family: "Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif; font-size: 13.5px; line-height: 1.7; letter-spacing: normal; }
 .v2-try-dock { position: absolute; z-index: 9; top: 0; left: 0; right: 0; }
 .v2-try-dock .v2-review-bar.v2-review-bar--dock { min-height: var(--v2-try-door-h, 57px); box-sizing: border-box; flex-wrap: nowrap; }   /* 문패(.pn-door) 높이를 꼭 덮는다 — 높이는 app-try-session 이 재어 넘긴다 */
 .v2-review-bar--dock > .v2-studio-sp { display: none; }
@@ -3209,7 +3568,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
   .v2-review-bar--dock .v2-review-hint { display: none; }
   .v2-try-dock .v2-review-bar.v2-review-bar--dock { min-height: var(--v2-try-door-h, 47px); padding-block: 6px; }   /* 좁은 폭의 문패 높이 */
 }
-.v2-studio-body--hub { grid-template-columns: minmax(0, 1fr) clamp(300px, 28%, 380px); }
+.v2-studio-body--hub { grid-template-columns: minmax(0, 1fr) var(--studio-side-w, clamp(300px, 28%, 380px)); }
 .v2-studio-body--hub .v2-studio-app { box-shadow: none; background: none; }
 .v2-bld-card--sel { cursor: pointer; }
 .v2-bld-card--sel:hover { border-color: rgba(123, 97, 224, .5); }
@@ -3275,7 +3634,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-review-mode { flex: none; font-size: 11.5px; font-weight: 800; line-height: 20px; padding: 0 8px; border-radius: 10px; white-space: nowrap; }
 .v2-review-mode.app { color: #0E7A55; background: rgba(31, 157, 107, .12); }
 .v2-review-mode.widget { color: #1F4FC4; background: rgba(34, 99, 239, .1); }
-.v2-review-gen { flex: 1 1 220px; min-width: 160px; max-width: 360px; height: 30px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; font: inherit; font-size: 13px; background: var(--bg); color: var(--ink); }
+.v2-review-gen { flex: 1 1 220px; min-width: 160px; max-width: 360px; min-height: 30px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; line-height: 18px; background: var(--bg); color: var(--ink); }
 .v2-review-gen:focus { outline: none; border-color: var(--purple, #7B61E0); box-shadow: 0 0 0 3px rgba(123, 97, 224, .14); }
 .v2-review-gen:disabled { opacity: .5; }
 .v2-review-bar--dock .v2-review-gen { flex: 1 1 150px; min-width: 120px; max-width: 280px; }
@@ -3284,4 +3643,66 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 @media (max-width: 1599px) { .v2-review-bar--dock .v2-review-hint { display: none; } }
 @media (max-width: 1499px) { .v2-review-bar--dock .v2-review-tools button > span:not(.ico) { display: none; } .v2-review-bar--dock .v2-review-tools button { padding: 0 9px; } }
 @media (max-width: 1100px) { .v2-review-bar--dock .v2-review-mode { display: none; } }
-@media (max-width: 760px) { .v2-review-gen { flex-basis: 100%; max-width: none; order: 20; } }
+.v2-review-more { display: none; }
+@media (max-width: 760px) {
+  .v2-review-gen { flex-basis: 100%; max-width: none; order: 20; }
+  /* 좁은 실제 화면 막대(점검 5-6) — 도구는 그림만(이름은 툴팁), 「완료 · 다음 단계로」 · 자리 바꾸기는 「⋯」 안으로. 두 줄을 넘지 않는다:
+     윗줄 = ‹ 앱빌더 · 도구 · 코멘트 n건 · ⋯ , 아랫줄 = AI에게 말하기 · 수정하기 */
+  .v2-review-bar { gap: 4px; }
+  .v2-review-tools button > span:not(.ico) { display: none; }
+  .v2-review-tools button { padding: 0 7px; }
+  .v2-review-bar .v2-review-name, .v2-review-bar .v2-review-mode, .v2-review-bar .v2-review-sep, .v2-review-bar .v2-review-hint { display: none; }
+  .v2-review-bar > .v2-review-flip, .v2-review-bar > .v2-review-like { display: none; }
+  .v2-review-bar > .v2-review-more { display: inline-flex; }
+  .v2-review-bar:not(.v2-review-bar--dock)::before { content: ''; flex-basis: 100%; height: 0; order: 19; }   /* 아랫줄의 시작 */
+  .v2-review-bar:not(.v2-review-bar--dock) .v2-review-gen { flex: 1 1 0; min-width: 0; }
+  .v2-review-bar--dock .v2-review-gen { flex: 1 1 0; min-width: 48px; max-width: none; }
+  .v2-review-bar:not(.v2-review-bar--dock) > .v2-studio-now-pri { order: 21; flex: none; }
+  .v2-review-bar > .v2-review-note { order: 30; flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .v2-review-bar:not(.v2-review-bar--dock) > .v2-studio-sp { display: none; }
+}
+/* 폰 — 화면 아래 안전 영역 위에 뜬다(#5820 아래 탭 바를 걷어 그 56px 는 뺐다). */
+@media (max-width: 640px) {
+  .v2-review-bar:not(.v2-review-bar--dock):not(.v2-review-bar--top) { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+}
+
+/* ── 미리보기 안 표시 · [워크스페이스로 돌아가기] (#5581, web/v2/preview-strip.ts) ─────────────────────────────
+   브라우저: 창 맨 위 띠(#v2-root 바로 앞). 본문을 덮지 않고 --v2-pv-h 만큼 #v2-root 높이를 줄여 밀어 내린다.
+   데스크톱 앱: 타이틀바 줄(.v2-topbar) 안의 알약. 그 줄은 창 끌기 자리라 알약은 no-drag 로 되돌린다(누르는 것만 no-drag 규칙).
+   색은 경고 계열 — 앱의 파랑·민트와 확실히 달라야 «여기는 다른 곳» 이 한눈에 읽힌다(어두운 판은 90-dark.css 의 같은 토큰). */
+html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
+.v2-pvstrip { display: flex; align-items: center; gap: 8px; height: var(--v2-pv-h); box-sizing: border-box; min-width: 0;
+  padding: env(safe-area-inset-top, 0px) 8px 0 12px; background: var(--warn-bg); color: var(--warn-ink);
+  border-bottom: 1px solid var(--warn-line, var(--line)); font-size: 13px; line-height: 1; }
+.v2-pv-tag { flex: none; padding: 4px 8px; border-radius: 999px; background: var(--warn); color: #2B1D00; font-size: 12px; font-weight: 700; letter-spacing: .01em; }
+.v2-pv-id { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; opacity: .8; }
+.v2-pv-back { flex: none; margin-left: auto; height: 26px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--warn-line, var(--line));
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.v2-pv-back:hover { border-color: var(--warn); }
+.v2-pv-back:focus-visible { outline: 2px solid var(--warn); outline-offset: 1px; }
+#v2-root.has-topbar > .v2-topbar > .v2-pv-chip { flex: none; align-self: center; display: flex; align-items: center; gap: 6px; margin: 0 6px;
+  padding: 2px 2px 2px 3px; border-radius: 999px; background: var(--warn-bg); border: 1px solid var(--warn-line, var(--line)); -webkit-app-region: no-drag; }
+.v2-pv-chip .v2-pv-tag { padding: 3px 8px; }
+.v2-pv-chip .v2-pv-back { height: 22px; padding: 0 10px; margin-left: 0; border-radius: 999px; font-size: 12.5px; }
+@media (max-width: 640px) {
+  .v2-pv-id { display: none; }
+  .v2-pv-back { margin-left: auto; }
+}
+
+/* 버튼 눌림(Emil 레퍼런스 안 03) — 컴포저의 아이콘 단추 · [모든 앱 보기] 도 .btn 처럼 누르는 순간 3% 줄어든다.
+   앱 타일은 아이콘만 줄인다 — 이름 글자가 함께 흔들리지 않게(부모가 아니라 자식을 움직인다). */
+.v2-launch-gear, .v2-launch-att, .v2-home-apps-all { transition: background-color 150ms ease, transform 140ms var(--ease-out); }
+.v2-launch-gear:active:not(:disabled), .v2-launch-att:active, .v2-home-apps-all:active { transform: scale(.97); }
+.v2-home-app-ico { transition: transform 140ms var(--ease-out); }
+.v2-home-app:active .v2-home-app-ico { transform: scale(.94); }
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: background-color 150ms ease, border-color 150ms ease; }
+  .v2-launch-gear, .v2-launch-att, .v2-home-apps-all { transition: background-color 150ms ease; }
+  .v2-home-app-ico { transition: none; }
+  .btn:active, .v2-launch-gear:active, .v2-launch-att:active, .v2-home-apps-all:active, .v2-home-app:active .v2-home-app-ico { transform: none; }
+}
+/* (#5999) 코드 저장소 · 데이터베이스 상세 — «AI가 대신 연결» 한 줄(맡길 길이 있을 때만 선다). */
+.cn-aibar { display: flex; align-items: center; gap: 16px; margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.cn-aibar-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cn-aibar-t b { font-size: 14px; font-weight: 650; color: var(--ink); }
+.cn-aibar-t span { font-size: 13px; line-height: 1.5; color: var(--ink-sub); }

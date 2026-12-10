@@ -32,6 +32,10 @@ import { api, el, toast } from '../core.js';
 import { isAiHarness, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
+import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
+import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
+import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
+import { connectedAi, connectedAiNow } from './ai-connected.js';
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
 export { defaultNodeId, nodeCanRunAi, runPrefs, saveRunPrefs, type RunNode, type RunPrefs } from './run-prefs.js';
 
@@ -42,8 +46,10 @@ export interface RunHarness {
   flags: RunFlagDef[];
   effortsByModel?: Record<string, string[]>;
   hasAutoApprove?: boolean;
+  // (#5321) 오토모드·확인 후 실행을 argv 로 말할 수 있나(서버 catalog autoModeArgv·askModeArgv).
+  hasAutoMode?: boolean; hasAskMode?: boolean;
   // 이미 떠 있는 세션에서 그 축을 바꿀 수 있나(슬래시 명령이 있는 하네스만 — 서버 catalog.ts runtimeCmd).
-  runtime?: { model?: boolean; effort?: boolean };
+  runtime?: { model?: boolean; effort?: boolean; both?: boolean };   // both — 두 축을 한 줄로(#5332 codex)
 }
 
 /** 추론강도 값 → 사람 말. 서버가 주는 값은 low|medium|high|xhigh|max 로 하네스마다 일부만 쓴다. */
@@ -59,14 +65,14 @@ export function prettyModel(m: string): string {
 // 서버 카탈로그가 provider 를 안 주는 경우(옛 게이트웨이 + 새 번들이 캐시로 남은 조합)의 폴백.
 //  없는 하네스는 '그 밖의 제공자' 로 접는다 — 이름을 지어내지 않는다.
 const PROVIDER_FALLBACK: Record<string, string> = {
-  claude: 'Anthropic', codex: 'OpenAI', antigravity: 'Google Gemini', grok: 'xAI', opencode: '그 밖의 제공자', shell: 'AI 없음',
+  claude: 'Anthropic', codex: 'OpenAI', antigravity: 'Google Gemini', cursor: 'Cursor', grok: 'xAI', opencode: '그 밖의 제공자', shell: 'AI 없음',
 };
 export const providerLabel = (h: RunHarness | null | undefined): string =>
   (h && h.provider && h.provider.label) || (h ? (PROVIDER_FALLBACK[h.key] || '그 밖의 제공자') : '');
 
 // ── 카탈로그 — /terminal/config 를 한 번만 받아 세션 내내 나눠 쓴다(홈·프로젝트·대화창·@초대가 각자 부른다) ──
 //  하네스·노드·구성원을 같은 응답에서 얻으므로 원문 config 를 캐시하고 셋을 파생한다(runCatalog 시그니처는 그대로).
-interface RunConfig { harnesses: RunHarness[]; nodes: RunNode[]; members: MentionMember[] }
+interface RunConfig { harnesses: RunHarness[]; nodes: RunNode[]; members: MentionMember[]; central: ModelMenus | null }
 let cached: RunConfig | null = null;
 let inflight: Promise<RunConfig> | null = null;
 function loadConfig(): Promise<RunConfig> {
@@ -78,11 +84,13 @@ function loadConfig(): Promise<RunConfig> {
           harnesses: Array.isArray(cfg && cfg.harnesses) ? cfg.harnesses : [],
           nodes: Array.isArray(cfg && cfg.nodes) ? cfg.nodes : [],
           members: Array.isArray(cfg && cfg.members) ? cfg.members : [],
+          //  #5962 중앙에서 열 때의 모델 목록(내 홈의 codex 캐시) — 구 게이트웨이는 안 준다 → 카탈로그.
+          central: cfg && cfg.central && cfg.central.models && typeof cfg.central.models === 'object' ? cfg.central.models : null,
         };
         nodesAt = Date.now();
         return cached;
       })
-      .catch(() => ({ harnesses: [] as RunHarness[], nodes: [] as RunNode[], members: [] as MentionMember[] }))   // 못 받으면 빈 목록 — 부르는 쪽이 칸을 안 그리고 지난번 설정 그대로 연다
+      .catch(() => ({ harnesses: [] as RunHarness[], nodes: [] as RunNode[], members: [] as MentionMember[], central: null }))   // 못 받으면 빈 목록 — 부르는 쪽이 칸을 안 그리고 지난번 설정 그대로 연다
       .finally(() => { inflight = null; });
   }
   return inflight;
@@ -107,6 +115,8 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
         cached.nodes = ns;
+        //  #5962 중앙 모델 목록도 같은 답에 온다 — 탭을 오래 열어 둬도 새 모델이 따라온다(구 게이트웨이는 안 준다 → 그대로).
+        if (out && out.central && typeof out.central === 'object') cached.central = out.central.models && typeof out.central.models === 'object' ? out.central.models : null;
         return ns;
       })
       // 못 받으면 **지금 아는 대로** 간다 — 여기서 빈 목록을 내면 «노드가 하나도 없다» 로 읽혀 중앙으로 폴백한다.
@@ -116,6 +126,15 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
   return nodesInflight;
 }
 export function runCatalog(): Promise<RunHarness[]> { return loadConfig().then((c) => c.harnesses); }
+/**
+ * #5962 그 컴퓨터(노드 id · '' = 중앙)에서 고를 수 있는 모델을 입힌 카탈로그 — 떠 있는 세션의 모델 칸이 쓴다(그 세션이 도는 컴퓨터).
+ *  원준 «맥미니 기준 또 안뜬다 6.2sol» — 카탈로그(손으로 적는 표)엔 새 모델이 늦게 들어온다. 목록이 없으면 카탈로그 그대로.
+ */
+export function runCatalogAt(nodeId: string): Promise<RunHarness[]> {
+  return loadConfig().then((c) => c.harnesses.map((h) => withModelMenu(h, menuAt(c.nodes, c.central, nodeId, h.key))));
+}
+/** #5962 중앙 컴퓨터의 모델 목록(캐시된 config) — 새 세션 칸이 «중앙에서 열 때» 쓴다. */
+const centralMenus = (): ModelMenus | null => (cached ? cached.central : null);
 /** 실행 노드 목록(#1744) — 내가 세션을 만들 수 있는 노드(서버가 소유·공유로 이미 필터). 온라인만 실제 생성 가능(폼이 게이트). */
 export function runNodes(): Promise<RunNode[]> { return loadConfig().then((c) => c.nodes); }
 /** 초대 후보(#3778 @이름) — 활성 구성원(시스템 계정 제외). 서버가 세션 생성 때 다시 검증한다(validInvites). */
@@ -168,7 +187,17 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const savedFlags: Record<string, string> = (prefs.flags && typeof prefs.flags === 'object') ? { ...prefs.flags } as Record<string, string> : {};
   let harnesses: RunHarness[] = [];
   let nodes: RunNode[] = cached ? cached.nodes : [];
-  let harnessKey = String(prefs.harness && prefs.harness !== 'shell' ? prefs.harness : 'claude');
+  //  (#6015 후속, 원준 2026-12-10 «클로드는 로그인한 적도 없는데 첫 세션이 클로드로») — AI 칸의 값은 «사람의 뜻» 에서 **그릴 때마다 정한다**:
+  //   chosen = 사람이 고른 AI(기억 · 이 칸에서 방금 고른 것 · 없으면 '') → 그 컴퓨터가 띄울 수 있으면 그것, 아니면 연결한 AI, 그것도 없으면 Claude
+  //   (lib/run-default-ai.ts). 종전엔 고른 적이 없으면 claude 로 못 박혀, ChatGPT 만 연결한 사람의 첫 세션이 연결하지 않은 Claude 로 열렸다.
+  //   고른 적 없는 사람은 연결한 AI(linked)를 알 때까지 칸이 «불러오는 중…» 이다(settled) — Claude 로 섰다가 바뀌어 보이지 않게.
+  //   «연결한 것이 없다» 는 옛 답으로는 세우지 않는다(방금 연결하고 돌아온 사람 — ai-connected.ts 머리말).
+  let chosen = rememberedAi(prefs);
+  let linked: string[] | null = connectedAiNow();
+  let settled = !!chosen || !!(linked && linked.length);
+  /** 카탈로그(어떤 AI 가 있나)를 받았나 — 받기 전에는 AI 칸을 그리지 않는다. */
+  let loaded = false;
+  let harnessKey = defaultRunAi({ remembered: chosen, candidates: [], connected: linked });
 
   const sel = (cls: string, title: string): HTMLSelectElement =>
     el('select', { class: 'v2-run-sel ' + cls, title, 'aria-label': title }) as HTMLSelectElement;
@@ -195,12 +224,17 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const gear = el('button', { class: 'v2-launch-gear', type: 'button', 'aria-label': '새 세션 기본값' }) as HTMLButtonElement;
   gear.innerHTML = GEAR_SVG;
   gear.addEventListener('click', () => {
-    void openSessionDefaults({ hasAutoApprove: !!cur()?.hasAutoApprove })
+    void openSessionDefaults({ caps: { hasAutoApprove: !!cur()?.hasAutoApprove, hasAutoMode: !!cur()?.hasAutoMode, hasAskMode: !!cur()?.hasAskMode } })
       .then((saved) => { if (saved) { paint(); opts?.onChange?.(pick()); } });
   });
   const paintGear = (): void => { gear.title = '새 세션 기본값 — ' + defaultsSummary(sessionDefaults()); };
 
-  const cur = (): RunHarness | null => findHarness(harnesses, harnessKey);
+  //  #5962 — 고른 컴퓨터의 AI 가 실제로 고를 수 있는 모델을 입힌다(노드 = 그 PC 의 보고 · 중앙 = 내 홈의 codex 캐시 · 없으면 카탈로그).
+  //   컴퓨터를 바꾸면 paint() 가 다시 부르므로 모델 칸도 그 컴퓨터의 목록으로 바뀐다.
+  const cur = (): RunHarness | null => {
+    const h = findHarness(harnesses, harnessKey);
+    return h ? withModelMenu(h, menuAt(nodes, centralMenus(), nodeKey(), h.key)) : null;
+  };
   /** 실행 노드 — 규칙(#2172)이거나 사람이 칸에서 고른 것. 꺼졌으면 규칙으로. */
   const nodeKey = (): string => resolveNodeDefault(nodes, nodePref());
   // 이 노드가 띄울 수 있는 하네스 키 집합(없거나 미보고면 null = 제한 없음 — 클래식 폼과 같은 규칙).
@@ -215,7 +249,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   //  화면은 고른 대로 됐다고 믿게 된다. 대신 기억(savedFlags)에는 남겨 둬서 그 하네스로 돌아오면 되살아난다.
   const visVal = (name: string): string => (boxOf(name).hidden ? '' : boxOf(name).value);
 
-  let refitArmed = false;
+  const refitState = { armed: false };
   /** 칸 폭 = 고른 option 의 글자 폭(머리말 참조). 카드에 붙기 전엔 잴 수 없어 ResizeObserver 가 붙는 순간 다시 잰다. */
   function fit(): void {
     for (const s of [nodeSel, provSel, modelSel, effortSel]) {
@@ -231,8 +265,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     // 웹폰트(Pretendard)가 그 굵기를 아직 받는 중이면 방금 잰 폭은 **대체 글꼴의 폭**이다 — 다 받은 뒤 한 번 더 잰다.
     //  칸 폭을 style.width 로 박아 두므로 글꼴이 바뀌어도 ResizeObserver 는 안 울린다. 그래서 글꼴이 늦게 온 첫 화면에서
     //  «Anthropic · Claude C…» 처럼 잘린 채 남았다(2026-09-19 헤드리스 실측: 글자는 133px 인데 대체 글꼴로 121px 을 재 박았다).
-    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
-    if (fonts && fonts.status === 'loading' && !refitArmed) { refitArmed = true; void fonts.ready.then(() => { refitArmed = false; fit(); }); }
+    //  ⚠ ready 프로미스로 기다리면 iPadOS 17 에서 무한 마이크로태스크가 되어 화면 전체가 멈췄다(#5616, lib/font-refit.ts 머리말).
+    refitAfterFonts((document as Document & { fonts?: FontSetLike }).fonts, refitState, fit);
   }
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fit()).observe(root);
 
@@ -269,8 +303,10 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     paintGear();
     paintNode();
     // 셸은 AI 가 아니라 여기 후보가 아니다 — 이 칸은 '무엇에게 시킬까'를 묻는다. 기본 노드가 정해졌으면 그 PC 가 띄울 수 있는 것만.
+    //  고른 AI 를 그 컴퓨터가 못 띄우면 연결한 AI → Claude → 첫 후보(종전엔 곧장 첫 후보였다). 후보를 모르면(빈 목록) 고른 것 · 연결한 것 · Claude.
     const allow = nodeAllow();
     const list = harnesses.filter((h) => isAiHarness(h.key) && (!allow || allow.has(h.key)));
+    harnessKey = defaultRunAi({ remembered: chosen, candidates: list.map((h) => h.key), connected: linked });
     provSel.disabled = !list.length;
     if (!list.length) {
       // 고를 것이 없는 두 경우는 **사람에게 다른 사실**이라 문구를 나눈다(종전엔 한 문장이 둘을 덮어, AI 가 없는
@@ -282,7 +318,13 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       provSel.replaceChildren(el('option', { value: '' }, harnesses.length ? 'AI 를 못 찾았어요' : '지난번 설정 그대로'));
       modelSel.hidden = true; effortSel.hidden = true; fit(); return;
     }
-    if (!list.some((h) => h.key === harnessKey)) harnessKey = list[0].key;   // 그 노드가 못 띄우는 하네스였으면 첫 후보로
+    //  연결한 AI 를 아직 모른다(고른 적 없는 사람) — 칸을 세우지 않고 기다린다. 답이 오면(늦어도 4초) 다시 그린다.
+    if (!settled) {
+      provSel.disabled = true;
+      provSel.title = '어느 회사 모델로 열까요';
+      provSel.replaceChildren(el('option', { value: '' }, '불러오는 중…'));
+      modelSel.hidden = true; effortSel.hidden = true; fit(); return;
+    }
     provSel.title = '어느 회사 모델로 열까요';
     provSel.replaceChildren(...list.map((h) => el('option', { value: h.key }, providerLabel(h) + ' · ' + h.label)));
     provSel.value = harnessKey;
@@ -293,6 +335,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     fit();
   }
   const changed = (): void => {
+    chosen = harnessKey;   // 이 AI 의 칸을 만졌다 = 이 AI 를 골랐다(기본값으로 서 있던 AI 의 모델만 바꿔도 그 AI 가 기억된다 — 종전과 같다)
     for (const n of AXES) if (!boxOf(n).hidden) savedFlags[n] = boxOf(n).value;
     if (remember) saveRunPrefs({ harness: harnessKey, flags: { ...savedFlags } });
     fit();
@@ -319,7 +362,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   };
   nodeSel.addEventListener('pointerenter', freshenNodes);
   nodeSel.addEventListener('focus', freshenNodes);
-  provSel.addEventListener('change', () => { harnessKey = provSel.value; modelSel.value = ''; effortSel.value = ''; paint(); changed(); });
+  provSel.addEventListener('change', () => { chosen = provSel.value; harnessKey = chosen; modelSel.value = ''; effortSel.value = ''; paint(); changed(); });
   modelSel.addEventListener('change', () => { paintFlag(effortSel, '--effort', '추론 · AI 설정 그대로', (v) => '추론 · ' + effortKo(v)); changed(); });
   effortSel.addEventListener('change', changed);
 
@@ -327,11 +370,16 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     const flags: Record<string, string> = {};
     for (const n of AXES) { const v = visVal(n); if (v) flags[n] = v; }
     const d = sessionDefaults();
+    const h = cur();
+    //  (#5321) 실행 승인 — 오토모드·확인 후 실행도 세션 표식(@auto_mode 1/0)으로 실어 서버가 argv 로 못 박게 한다. 그 방식을 모르는 AI 엔
+    //   안 싣는다: 서버는 오토모드를 모르는 하네스에서 자동 승인으로 올려 버리므로(sessions.ts), 실으면 더 넓은 권한이 된다.
+    if (d.approve === 'auto' && h?.hasAutoMode) flags['@auto_mode'] = '1';
+    else if (d.approve === 'ask' && h?.hasAskMode) flags['@auto_mode'] = '0';
     return {
       harness: harnessKey, flags, node: nodeKey(),
       mode: d.mode,
       // 자동 승인 플래그가 없는 AI 엔 안 넘긴다 — 서버가 조용히 버릴 값을 화면이 «켰다»고 믿게 두지 않는다.
-      autoApprove: d.autoApprove && !!cur()?.hasAutoApprove,
+      autoApprove: d.approve === 'bypass' && !!h?.hasAutoApprove,
       writeVis: d.mode === 'normal' ? d.writeVis : '',
     };
   };
@@ -342,7 +390,22 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     gone: '를 지금 목록에서 못 찾아',
     'no-ai': '에서 띄울 수 있는 AI 를 못 찾아',
   };
+  /**
+   * 연결한 AI 를 받아 칸에 반영한다 — 고른 적 없는 사람의 기본값만 바뀐다. 열려 있는 목록은 갈아 끼우지 않는다(칸을 떠날 때 그린다 —
+   *  [시키기] 직전(now)은 예외: 그 값으로 곧 연다).
+   */
+  const takeLinked = (v: string[] | null, now = false): void => {
+    const before = harnessKey;
+    linked = v; settled = true;
+    //  카탈로그가 아직 안 왔다 — 값만 정해 두고(그 사이 누른 [시키기] 가 쓴다) 그리기는 카탈로그가 왔을 때 한다.
+    if (!loaded) { harnessKey = defaultRunAi({ remembered: chosen, candidates: [], connected: linked }); return; }
+    if (!now && document.activeElement === provSel) { provSel.addEventListener('blur', () => paint(), { once: true }); return; }
+    paint();
+    if (harnessKey !== before) { modelSel.value = ''; effortSel.value = ''; paint(); }   // AI 가 바뀌었으면 모델 · 추론은 그 AI 의 기억값으로
+  };
   const resolve = async (): Promise<RunPick> => {
+    //  고른 적 없는 사람 — 연결한 AI 를 알고 나서 정한다(방금 읽었으면 기다리지 않는다 · 상한 4초). 칸이 «불러오는 중» 일 때 누른 [시키기] 도 여기서 기다린다.
+    if (!chosen) takeLinked(await connectedAi(), true);
     nodes = await refreshNodes(3000);
     paintNode(); fit();   // 칸이 말하는 곳을 방금 읽은 사실로 맞춘다
     const ch = resolveNodeChoice(nodes, nodePref());
@@ -353,7 +416,12 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     return { ...pick(), node: ch.id };
   };
 
-  void loadConfig().then((c) => { harnesses = c.harnesses; nodes = c.nodes; paint(); });
+  void loadConfig().then((c) => { harnesses = c.harnesses; nodes = c.nodes; loaded = true; paint(); });
+  if (!chosen) {
+    void connectedAi().then((v) => takeLinked(v));
+    //  줄에 손이 닿을 때 다시 읽는다(방금 읽었으면 요청 없음) — 다른 자리에서 연결을 바꾸고 돌아온 사람의 칸이 옛 값으로 남지 않게.
+    root.addEventListener('pointerenter', () => { if (!chosen && settled) void connectedAi().then((v) => { if (!chosen) takeLinked(v); }); });
+  }
 
   return {
     el: root, gear,

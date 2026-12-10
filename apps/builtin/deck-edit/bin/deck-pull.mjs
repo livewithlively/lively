@@ -16,6 +16,21 @@ import { dirname, join } from "node:path";
 
 export const APP_ID = "deck-edit";
 
+/** 행이 부르는 자원(sha → 이어 붙인 본문)을 받아 온다 — 받아 온 자원 안에서 또 부르는 자원까지. q(table, match, limit) 는 store 조회. */
+export async function fetchAssets(rows, q) {
+  const assets = new Map(), tried = new Set(), todo = [];
+  const scan = (s) => { for (const m of String(s || "").matchAll(/__ASSET:([0-9a-f]{64})__/g)) if (!tried.has(m[1])) { tried.add(m[1]); todo.push(m[1]); } };
+  for (const r of rows) scan(r.body);
+  while (todo.length) {
+    const sha = todo.shift();
+    const parts = (await q("assets", { sha }, 200)).sort((x, y) => Number(x.seq) - Number(y.seq));
+    if (!parts.length) continue;
+    const body = parts.map((p) => p.body).join("");
+    assets.set(sha, body); scan(body);
+  }
+  return assets;
+}
+
 /**
  * 한 판의 versions 행과 자원(sha → 이어 붙인 본문)으로 HTML 을 다시 잇는다. picks = { slide_id: 고른 안 이름 }.
  *  장마다 고른 안이 있으면 그 안, 없으면 기본 안(variant 가 빈 것 · 없으면 첫 안). 자원 자리표가 남으면(조각이 없다) 그대로 둔다 — 호출한 쪽이 센다.
@@ -37,8 +52,14 @@ export function assembleHtml(rows, assets, picks = {}) {
     html += (cands.find((r) => String(r.variant || "") === want) || cands[0]).body;
   }
   html += tail;
-  html = html.replace(/<style data-deck-edit="alias">[\s\S]*?<\/style>/g, "");   // 앱 안에서만 쓰는 글꼴 별칭 — 자원을 메우기 전에 뺀다(메운 뒤면 글꼴이 두 번 실린다)
-  return html.replace(/__ASSET:([0-9a-f]{64})__/g, (m, sha) => (assets.has(sha) ? assets.get(sha) : m));
+  //  자리표를 자원 글로 — 자원 안에 자리표가 또 있으면(옛 판 · 통째로 옮긴 장) 그것까지, 네 번까지. 없는 자원의 자리표는 그대로 둔다(호출한 쪽이 센다).
+  for (let pass = 0; pass < 4 && /__ASSET:[0-9a-f]{64}__/.test(html); pass++) {
+    const next = html.replace(/__ASSET:([0-9a-f]{64})__/g, (m, sha) => (assets.has(sha) ? assets.get(sha) : m));
+    if (next === html) break;
+    html = next;
+  }
+  //  앱 안에서만 쓰는 글꼴 별칭은 메운 뒤에 뺀다 — 머리 전체가 자원으로 간 판에서도 빠지고, 별칭 안의 글꼴도 함께 빠진다(두 번 실리지 않는다).
+  return html.replace(/<style data-deck-edit="alias">[\s\S]*?<\/style>/g, "");
 }
 
 function parseArgs(argv) {
@@ -77,13 +98,7 @@ async function main() {
   const ver = Number(a.ver) || Number(docs[0].latest_ver) || 1;
   const rows = await q("versions", { doc: a.doc, ver }, 1000);
   if (!rows.some((r) => r.kind === "head")) { console.error(`판 ${ver} 이 없습니다(문서 ${a.doc} 의 최신 판은 ${docs[0].latest_ver}).`); process.exit(1); }
-  const shas = new Set();
-  for (const r of rows) for (const m of String(r.body || "").matchAll(/__ASSET:([0-9a-f]{64})__/g)) shas.add(m[1]);
-  const assets = new Map();
-  for (const sha of shas) {
-    const parts = (await q("assets", { sha }, 200)).sort((x, y) => Number(x.seq) - Number(y.seq));
-    if (parts.length) assets.set(sha, parts.map((p) => p.body).join(""));
-  }
+  const assets = await fetchAssets(rows, q);
   const picks = {};
   if (!a.base) for (const p of await q("picks", { doc: a.doc, ver }, 500)) picks[p.slide_id] = p.variant || "";
   const html = assembleHtml(rows, assets, picks);

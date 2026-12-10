@@ -5,6 +5,7 @@ import { showCtxMenu, type CtxOpts, type CtxRow } from './ctx-menu.js';   // #37
 import { TOKEN_KEY, el, sv } from '../core.js';
 import { EMBEDDED } from './embed.js';
 import { tabNum, type TabKey } from '../lib/tab-key.js';
+import { noteViewerList, viewerListOf } from '../lib/pane-tabs.js';   // #5577 세션마다 열어 둔 뷰어 탭의 저장 꼴
 import { iconPath } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { plainMd } from '../lib/kn-links.js';         // #4443 지식 제목의 마크다운 강조 표식 떼기
 
@@ -204,6 +205,19 @@ export const VIEWER_EVT = 'pn-viewer-open';
 /** **배달** — 셸이 «어느 뷰어에 펼지» 정한 뒤 그 탭 앞으로 보내는 신호(#762). 요청(VIEWER_EVT)과 이름이
  *  달라야 한다: 같으면 셸이 자기 신호를 되받아 무한고리가 된다. 뷰어는 이 신호만 듣는다. */
 export const VIEWER_TO_EVT = 'pn-viewer-to';
+/** "이 주소를 웹 칸에 실어라" — 칸이 아직 없으면 셸(panes.ts)이 듣고 칸부터 켠다. 세 웹 칸(iframe · 데스크톱 탭 · 웹 판 원격 화면)이 다 듣는다.
+ *  ⚠ 이 신호는 **곁칸 한 벌 안에서만** 돈다(ctx.paneRoot). 문서 전체로 뿌리면 다른 세션 탭까지 물든다. */
+export const WEB_OPEN_EVT = 'pn:open-web';
+/** #5650 «이 지식을 [지식] 칸에서 펴라» — 셸(panes.ts openKnowledgeAt)이 칸을 세운 뒤 곁칸 한 벌(ctx.paneRoot) 안에서 쏜다.
+ *  원준 2026-11-24 «지식 이름만 보여주고 누르면 곁칸에서 — 웹칸이 아니라 지식 칸에서». 칸이 막 생겼으면 신호보다 늦게 들을 수 있어
+ *  같은 이름을 knPending 에도 적어 둔다(칸이 생길 때 읽고 지운다). */
+export const KN_OPEN_EVT = 'pn-kn-open';
+export const knPending = new WeakMap<HTMLElement, string>();
+/** «[자료] 칸을 이 폴더로» — 셸(panes.ts ourLinkRun)이 이 곁칸 프로젝트의 폴더 링크를 받으면 칸을 세운 뒤 곁칸 한 벌 안에서 쏜다
+ *  (원준 2026-12-06 «앱 안 앱» — 종전엔 웹 칸에 자료 보기 화면을 실었다). detail = { dir: 프로젝트 루트 기준 폴더('' = 맨 위) }.
+ *  칸이 막 생겼으면 신호보다 늦게 들을 수 있어 filesPending 에도 적어 둔다(KN_OPEN_EVT · knPending 과 같은 꼴). */
+export const FILES_TO_EVT = 'pn-files-to';
+export const filesPending = new WeakMap<HTMLElement, string>();
 /** 어떤 파일을 펴 두었나 — 세션마다 따로(곁칸 부품은 그 세션의 것). */
 export const ED_PATH_KEY = 'pn_ed_path';
 /** 그 부품 인스턴스의 저장 열쇠 — 첫 탭은 세션 열쇠 **그대로**(옛 기억을 그대로 물려받는다),
@@ -223,6 +237,23 @@ export function rememberViewerPath(mem: string, slot: TabKey, path: string): voi
     m[k] = String(path || '');
     localStorage.setItem(ED_PATH_KEY, JSON.stringify(m));
   } catch (_) { /* 저장이 막혀도 알림으로 지금 떠 있는 칸은 바뀐다 */ }
+}
+
+/** 세션마다 열어 둔 뷰어 탭(#5577) — 세션을 갈아 끼우면 그 세션이 열어 두었던 뷰어 탭이 돌아온다(lib/pane-tabs viewerTabsFor).
+ *  끼워 넣은 판은 이 판 안에서만 기억한다(바깥 사람의 목록을 덮어쓰지 않는다 — rememberViewerPath 와 같은 이유). */
+export const ED_TABS_KEY = 'pn_ed_tabs';
+let embeddedViewerLists: Record<string, TabKey[]> = {};
+export function viewerTabsOf(mem: string): TabKey[] | null {
+  if (EMBEDDED) return viewerListOf(embeddedViewerLists, mem);
+  try { return viewerListOf(JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'), mem); } catch (_) { return null; }
+}
+export function noteViewerTabs(mem: string, keys: readonly TabKey[]): void {
+  if (EMBEDDED) { embeddedViewerLists = noteViewerList(embeddedViewerLists, mem, keys); return; }
+  try {
+    let st: any = null;
+    try { st = JSON.parse(localStorage.getItem(ED_TABS_KEY) || 'null'); } catch (_) { st = null; }   // 망가진 값은 새로 시작한다
+    localStorage.setItem(ED_TABS_KEY, JSON.stringify(noteViewerList(st, mem, keys)));
+  } catch (_) { /* 저장이 막혀도 이번 화면의 탭은 그대로다 */ }
 }
 
 /** 그 탭이 펴 두었던 파일 — 셸이 «이 파일이 이미 어느 뷰어에 떠 있나» 를 볼 때(#4135). 없으면 ''. */

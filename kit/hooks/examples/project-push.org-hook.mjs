@@ -3,7 +3,8 @@
 //  ⚠ 키트 번들 파일 아님. run-custom.mjs 가 매 턴 끝에 게이트웨이에서 fetch 해 임시 .mjs(ESM)로 실행한다.
 //  하는 일: 마커 sync="both" 인 프로젝트 폴더에서, **턴 중에 로컬에서 바뀐 공유문서를 게이트웨이로 올린다**(↑up).
 //   여태 공유폴더는 중앙→멤버 **단방향**이었다(pull only). 멤버가 로컬에서 문서를 고치면 아무 데도 안 갔다.
-//  불변식: 절대 세션을 막지 않는다(무조건 exit 0). stdout 미출력(부수효과만).
+//  불변식: 훅 실패로 세션을 막지 않는다(무조건 exit 0). stdout 은 아래 ⑥ 의 «막기» 한 줄 말고는 쓰지 않는다(부수효과만) —
+//   Stop 이 아닌 판(PostToolUse·UserPromptSubmit·SessionStart)의 stdout 은 러너가 맥락으로 싣기 때문이다.
 //
 //  ── 안전 설계 (이 훅은 **팀 공유문서를 지우고 덮을 수 있다** — 그래서 규칙이 전부다) ──
 //   ① **sync="both" 일 때만 동작한다.** none/pull/미명시는 즉시 종료 = 기존 설치 전원 무영향(옵트인).
@@ -18,6 +19,14 @@
 //      walk 가 잘렸으면 '없음'이 '안 보임'과 구분되지 않는다 → 삭제 전파 중단 + 신규 판정도 보류.
 //   ⑤ 대상은 **문서뿐** — 숨김(. 시작)·git 레포 서브트리는 제외한다(코드는 git 이 수렴시킨다. 서버
 //      manifestFiles 의 isGitRepoRoot 제외와 동형).
+//   ⑥ **답에 적어 준 파일은 서버에 올라가 있어야 한다**(#5952 — Stop 판, 마지막 답을 주는 하네스에서만).
+//      사람은 AI 가 답에 적은 경로를 곧 누르고, 그 경로는 서버의 파일을 연다. ④ 로 보류했거나 더미 폴더로 뺀 파일이어도
+//      답에 적혔으면 **그 경로 하나를 서버에 직접 물어(HEAD — 있나 · 크기 · 시각)** 그 상태로 같은 판정을 한다: 없으면 올리고,
+//      있으면 «같은 판 / 로컬만 바뀜(올림) / 남도 고침(충돌)» 을 가른다 — ④ 가 막으려던 «안 보이는 남의 최신본을 덮기» 는
+//      직접 물으면 생기지 않는다. 지금 내용이 끝내 서버에 없는 것(크기 상한 · 충돌 · 실패 · 확인 못 함)은 턴을 한 번 붙잡아
+//      (decision:block) AI 가 «눌러도 안 열린다(또는 다른 판이 열린다)» 를 사람에게 사실대로 말하게 한다. 이미 한 번 이어 간
+//      턴(stop_hook_active)은 안 붙잡는다. 충돌 판정(②③)은 뒤집지 않는다 — 답에 적혔다고 남의 작업을 덮거나 남의 삭제를
+//      되살리지 않는다.
 // ───────────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -56,7 +65,12 @@ const MAX_WALK = 5000;    // 로컬 walk 상한 = 서버 manifestFiles 의 MANIF
 //  🔴 walk 상한을 업로드 상한(200)으로 같이 묶으면 안 된다: walk 가 잘리면 **실재하는 로컬 파일이 '없음'으로
 //   보이고**, 그게 곧 삭제 전파의 근거가 된다(문서 300개짜리 폴더에서 100개가 서버에서 지워진다). walk 는 stat 만
 //   하므로 싸다 — 끝까지 본다. 비싼 건 업로드뿐이라 거기만 200 으로 막는다.
+const BULK_DIR_MIN = 1000;  // 폴더 전체가 MAX_WALK 를 넘을 때, 바로 아래 파일이 이만큼 이상인 폴더를 «더미» 로 보고 뺀다(localFiles 주석).
+const MAX_SCAN = 200_000;   // 더미를 가려내려고 **이름만** 훑는 상한(stat 없음). 이것도 넘는 폴더는 종전처럼 잘린 것으로 본다.
 const MAX_BYTES = 25 * 1024 * 1024;
+const ANSWER_MAX = 20;          // 한 턴의 답에서 챙기는 파일 수 상한(⑥) — 파일마다 서버 왕복이 붙는다
+const ANSWER_LINE_MAX = 400;    // 답 글에서 경로 하나로 읽는 길이 상한(그 줄의 나머지)
+const STDIN_MAX = 2_000_000;    // 훅 입력 상한 — Stop 판은 마지막 답 글이 실려 온다(file-link-guard 와 같은 값)
 
 // ── 프로젝트 폴더·동기화 모드 해석(#3787) — **서버가 권위, 마커는 캐시**. ──
 //  종전엔 로컬 마커(.lively/project.json)가 권위였고, 마커에 sync 가 없으면 경로 모양 추측
@@ -254,33 +268,155 @@ const SERVER_OWNED = new Set(["AGENTS.md"]);
 // 로컬 문서 walk — 숨김 제외 · git 레포 서브트리 제외(서버 manifestFiles 와 동형).
 //  present: 로컬에 **존재**하는 문서 경로(삭제 판정용 — stat 이 실패해도 존재는 존재다).
 //  files:   업로드 후보(stat 성공분).  truncated: 전체를 못 봤다는 신호 → 삭제·신규 판정 금지.
-//  skipped: 통째로 건너뛴 git 서브트리 접두사 — 그 밑은 '없음'이 아니라 '안 봄'이다.
+//  skipped: 통째로 건너뛴 접두사(git 서브트리 · 아래 «더미 폴더») — 그 밑은 '없음'이 아니라 '안 봄'이다.
+//  bulk:    더미 폴더로 건너뛴 것 [{ path, files }] — sync-up.json 에 적어 사람과 AI 가 보게 한다.
+//
+//  ★ 더미 폴더(#5952, 2026-12-08). 폴더 전체가 MAX_WALK 를 넘으면 종전엔 walk 가 잘려(truncated) **새 문서가 하나도 안
+//   올라갔다** — 그것도 기록 없이. 실측: 영상 프레임 4,986장짜리 폴더 둘이 생긴 프로젝트에서 그 뒤로 만든 결과물이
+//   전부 서버에 없었고, AI 가 건넨 경로를 사람이 눌러도 열리지 않았다. 문서 폴더가 상한을 넘는 까닭은 거의 언제나
+//   생성물 더미(프레임 · 캡처 · 캐시)가 한 폴더에 쏟아진 것이므로, **상한을 넘을 때만** 바로 아래 파일이 BULK_DIR_MIN 개
+//   이상인 폴더를 큰 것부터 통째로(하위 폴더까지) 빼고 나머지를 끝까지 본다. 상한 안쪽 폴더는 아무것도 빼지 않는다 —
+//   보는 파일은 종전과 같다(순서만 «폴더의 파일 먼저, 하위 폴더는 그 뒤» 로 묶인다).
+//   뺀 폴더는 git 서브트리와 같은 '안 봄' 이라 그 밑의 원장 문서를 지우지 않는다. 그래도 넘치면(작은 폴더 수백 개에
+//   퍼진 경우) 종전대로 잘린다 — 무엇을 뺄지 고를 근거가 없어서다.
 async function localFiles(base) {
-  const files = [], present = new Set(), skipped = [];
-  let truncated = false;
-  async function walk(dir, rel, depth) {
+  const skipped = [], dirs = [];   // dirs: 훑은 순서대로 { abs, rel, names } — names 는 그 폴더 바로 아래 파일 이름
+  let broken = false, scanned = 0;
+  // 1) 이름만 훑는다(stat 없음) — 폴더마다 파일이 몇 개인지 알아야 더미를 가려낸다.
+  async function scan(dir, rel, depth) {
     if (depth > 24) return;   // 서버 매니페스트와 **동일** 상한 → 원장 경로는 전부 이 안에 있다(거짓 부재 없음)
     let entries;
     try { entries = await fsp.readdir(dir, { withFileTypes: true }); }
-    catch { truncated = true; return; }   // 읽기 실패 → 이 밑을 '없다'고 단정하면 남의 파일을 지운다
+    catch { broken = true; return; }   // 읽기 실패 → 이 밑을 '없다'고 단정하면 남의 파일을 지운다
+    const d = { abs: dir, rel, names: [] };
+    dirs.push(d);
     for (const e of entries) {
-      if (present.size >= MAX_WALK) { truncated = true; return; }
       if (e.name.startsWith(".")) continue;                       // .lively/.git/.env … 동기화 대상 아님
+      if (++scanned > MAX_SCAN) { broken = true; return; }
       const child = path.join(dir, e.name);
       const childRel = rel ? rel + "/" + e.name : e.name;
       if (e.isDirectory()) {
         try { await fsp.stat(path.join(child, ".git")); skipped.push(nk(childRel) + "/"); continue; } catch { /* 레포 아님 → 들어간다 */ }
-        await walk(child, childRel, depth + 1);
+        await scan(child, childRel, depth + 1);
         continue;
       }
-      if (!e.isFile()) continue;
+      if (e.isFile()) d.names.push(e.name);
+    }
+  }
+  await scan(base, "", 0);
+
+  // 2) 상한을 넘을 때만 더미 폴더를 큰 것부터 뺀다(맨 위 폴더 자신은 빼지 않는다 — 빼면 아무것도 안 올라간다).
+  const bulk = [];
+  let total = dirs.reduce((a, d) => a + d.names.length, 0);
+  if (total > MAX_WALK) {
+    const cands = dirs.filter((d) => d.rel && d.names.length >= BULK_DIR_MIN)
+      .sort((a, b) => b.names.length - a.names.length || (a.rel < b.rel ? -1 : 1));
+    for (const c of cands) {
+      if (total <= MAX_WALK) break;
+      if (c.out) continue;                                         // 더 큰 더미의 하위라 이미 빠졌다
+      let n = 0;
+      for (const d of dirs) if (!d.out && (d.rel === c.rel || d.rel.startsWith(c.rel + "/"))) { d.out = true; n += d.names.length; }
+      total -= n;
+      skipped.push(nk(c.rel) + "/");
+      bulk.push({ path: c.rel, files: n });
+    }
+  }
+
+  // 3) 남은 폴더의 파일을 stat 한다. 여기서도 상한을 넘으면 종전처럼 잘린다(삭제·신규 판정 금지).
+  const files = [], present = new Set();
+  let truncated = broken;
+  outer: for (const d of dirs) {
+    if (d.out) continue;
+    for (const name of d.names) {
+      if (present.size >= MAX_WALK) { truncated = true; break outer; }
+      const child = path.join(d.abs, name);
+      const childRel = d.rel ? d.rel + "/" + name : name;
       present.add(nk(childRel));
       try { const st = await fsp.stat(child); files.push({ path: childRel, abs: child, size: st.size, mtime: Math.floor(st.mtimeMs) }); }
       catch { /* stat 불가 → 업로드 후보에서만 제외. present 에는 남는다(존재하므로) */ }
     }
   }
-  await walk(base, "", 0);
-  return { files, present, skipped, truncated };
+  return { files, present, skipped, truncated, bulk };
+}
+
+// ── 답에 적어 준 파일(머리말 ⑥, #5952) ──
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// 경로가 끝날 수 있는 자리 — 공백 · 따옴표 · 백틱 · 닫는 괄호 · 마크다운 강조(*) · 쉼표 · 쌍점(`a.md:12` 의 줄번호) 앞.
+const PATH_STOP = /[\s`'"*)\]>|,;:»」』”’]/;
+
+/** 마지막 답 글에서 이 프로젝트 폴더 아래 **로컬에 실제로 있는 파일**을 찾는다 → [{ key, path, abs, size, mtime }].
+ *  경로가 어디서 끝나는지는 글만으로 알 수 없다(이름에 공백이 들고 뒤에 조사 · 구두점이 붙는다). 그래서 프로젝트 폴더
+ *  접두사가 나온 자리마다 그 줄의 나머지를 **긴 쪽부터** 줄여 가며 «실제로 있는 파일» 인 가장 긴 것을 고른다 — 없는 것은 버린다.
+ *  (그래서 답에 적었어도 아직 만들지 않은 파일 · 지운 파일 · 다른 프로젝트의 파일은 여기서 걸러진다.)
+ *  접두사: 라이블리가 만든 폴더(`…/project/<번호>`)면 `project/<번호>/` — 터미널이 프로젝트 자료로 여는 꼴 그대로라 앞자리가
+ *  달라도(`~/…` · `/work/shared/…`) · 상대 경로여도 같은 파일이다. 사람이 `lively init` 한 자기 폴더면 그 절대 경로(와 `~` 꼴).
+ *  올리는 대상이 아닌 것은 뺀다(walk 와 같은 자): 숨김 · 폴더 밖(`..`) · 심볼릭 링크 · git 서브트리(코드) 밑 · 서버 생성물. */
+function answerFiles(reply, projDir, projectId) {
+  const text = String(reply || "");
+  const root = String(projDir || "").replace(/[\\/]+$/, "");
+  if (!text.trim() || !root) return [];
+  const fwd = root.replace(/\\/g, "/");
+  const home = os.homedir().replace(/\\/g, "/").replace(/\/+$/, "");
+  const heads = new RegExp(`(?:^|/)project/${Number(projectId)}$`).test(fwd)
+    ? [`project/${Number(projectId)}`]
+    : [fwd, home && fwd.startsWith(home + "/") ? "~" + fwd.slice(home.length) : null].filter(Boolean);
+  const re = new RegExp(`(?<![A-Za-z0-9_.-])(?:${heads.map((h) => escRe(h).replace(/\//g, "[\\\\/]")).join("|")})[\\\\/]`, "g");
+  const out = new Map();
+  let realRoot = null;   // 처음 쓸 때 한 번 구한다
+  for (let m, seen = 0; (m = re.exec(text)) && out.size < ANSWER_MAX && seen < 200; seen++) {
+    let rest = text.slice(re.lastIndex, re.lastIndex + ANSWER_LINE_MAX);
+    const nl = rest.search(/[\r\n]/);
+    if (nl >= 0) rest = rest.slice(0, nl);
+    if (path.sep === "\\") rest = rest.replace(/\\/g, "/");
+    // 끝날 수 있는 자리 — 끝 글자(PATH_STOP) 앞 · 확장자 바로 뒤(조사가 붙어 온 `a.html을` — 그 사이엔 끝 글자가 없다) · 줄 끝.
+    const ends = new Set([rest.length]);
+    for (let i = 1; i < rest.length; i++) if (PATH_STOP.test(rest[i])) ends.add(i);
+    for (const e of rest.matchAll(/\.[A-Za-z][A-Za-z0-9]{0,9}(?![A-Za-z0-9])/g)) ends.add(e.index + e[0].length);
+    const cuts = [...ends].sort((a, b) => a - b).slice(0, 80);       // 앞에서부터 80곳까지만 본다
+    for (let c = cuts.length - 1; c >= 0; c--) {                     // 긴 쪽부터
+      const rel = rest.slice(0, cuts[c]).replace(/[.,;:!?…]+$/, "");
+      const segs = rel.split("/");
+      if (!rel || segs.some((x) => !x || x.startsWith("."))) continue;   // 빈 마디 · 숨김 · `.`/`..`(폴더 밖)
+      const abs = path.join(root, ...segs);
+      let st;
+      try { st = fs.lstatSync(abs); } catch { continue; }
+      if (!st.isFile()) continue;
+      // 여기서 이 자리의 답은 정해졌다(가장 긴 실제 파일) — 대상이 아니면 더 짧게 줄여 보지 않는다.
+      let ok = !SERVER_OWNED.has(nk(rel));
+      for (let i = 1; ok && i < segs.length; i++) {
+        const dir = path.join(root, ...segs.slice(0, i));
+        try { if (!fs.lstatSync(dir).isDirectory()) ok = false; } catch { ok = false; }   // 심볼릭 링크 폴더는 walk 도 안 들어간다
+        if (ok && fs.existsSync(path.join(dir, ".git"))) ok = false;                      // 코드 — git 이 수렴시킨다
+      }
+      // 디스크의 실제 이름으로 고친다 — 대소문자를 가리지 않는 파일시스템(macOS · Windows 기본)에서는 답에 적힌 철자(`agents.md`)로도
+      //  파일이 잡힌다. 그 철자를 키로 쓰면 서버 생성물(AGENTS.md) 가림을 지나치고, 같은 파일이 다른 이름으로 한 벌 더 올라간다.
+      //  위에서 중간 폴더와 파일이 링크가 아님을 확인했으므로 realpath 가 바꾸는 것은 철자뿐이다.
+      let real = rel;
+      if (ok) {
+        try {
+          if (realRoot === null) realRoot = fs.realpathSync.native(root);
+          const ra = fs.realpathSync.native(abs);
+          if (ra.startsWith(realRoot + path.sep)) real = ra.slice(realRoot.length + 1).split(path.sep).join("/");
+          else ok = false;
+        } catch { ok = false; }
+        if (ok && SERVER_OWNED.has(nk(real))) ok = false;
+      }
+      const key = nk(real);
+      if (ok && !out.has(key)) out.set(key, { key, path: real, abs: path.join(root, ...real.split("/")), size: st.size, mtime: Math.floor(st.mtimeMs) });
+      break;
+    }
+  }
+  return [...out.values()];
+}
+
+/** 답에 적은 파일이 끝내 서버에 없을 때 AI 에게 돌려줄 말 — 어느 경로가 왜 없는지, 그리고 무엇을 할지. */
+function blockReason(list, projDir) {
+  return [
+    "[라이블리 — 답에 적은 파일이 서버에 없습니다] 방금 답에 적은 아래 파일은 지금 내용이 공유 폴더(서버)에 올라가 있지 않습니다(올라갔는지 확인하지 못한 것은 줄에 그렇게 적었습니다). 사람이 그 경로를 누르면 열리지 않거나, 지금 내용이 아닌 다른 판이 열립니다:",
+    ...list.slice(0, 8).map((x) => `  - ${path.join(projDir, ...x.path.split("/"))} — ${x.why}`),
+    "지금 한두 줄로 바로잡으세요 — 올라가게 할 수 있으면(파일을 줄이거나 나누기 · 충돌이면 `lively status` 가 알려 주는 순서대로 풀기) 그렇게 한 뒤 경로를 다시 알리고,",
+    "그럴 수 없으면 «이 파일은 서버에 올라가지 않아 눌러도 열리지 않는다(또는 다른 판이 열린다)» 는 사실과 그 까닭을 사람에게 그대로 알리세요. 올라갔는지는 `lively status` 의 «올린 변경» 줄에서 봅니다.",
+  ].join("\n");
 }
 
 (async () => {
@@ -296,7 +432,7 @@ async function localFiles(base) {
   // 1) 훅 입력(stdin JSON) — cwd 는 폴백 해석에만 쓴다(대상은 서버가 지목한다).
   const stdinData = await new Promise((resolve) => {
     let d = "", done = false; const fin = () => { if (!done) { done = true; resolve(d); } };
-    try { process.stdin.setEncoding("utf8"); process.stdin.on("data", (c) => { d += c; if (d.length > 262144) fin(); }); process.stdin.on("end", fin); process.stdin.on("error", fin); setTimeout(fin, 500); }
+    try { process.stdin.setEncoding("utf8"); process.stdin.on("data", (c) => { d += c; if (d.length > STDIN_MAX) fin(); }); process.stdin.on("end", fin); process.stdin.on("error", fin); setTimeout(fin, 500); }
     catch { fin(); }
   });
   let input = {}; try { input = JSON.parse(stdinData || "{}"); } catch { /* */ }
@@ -384,16 +520,20 @@ async function localFiles(base) {
 
   // 6) 판정 — 올릴 것 / 충돌
   const push = [], conflicts = [], tombDrop = [];
-  for (const f of local.files) {
-    if (f.size > MAX_BYTES) continue;
-    if (SERVER_OWNED.has(f.path)) continue;                          // 서버 생성물 — 위 SERVER_OWNED 주석 참조
+  const heldKeys = new Set();   // 전체를 못 봐서 올리지 않고 둔 새 파일(정본 키) — 기록에 수를 남긴다(#5952: 종전엔 이 보류가 안 보였다)
+  /** 로컬 파일 하나를 서버 목록 · 원장과 견줘 push / conflicts / heldKeys 에 넣는다(아무 데도 안 넣으면 «할 일 없음»).
+   *  known = { s } 를 주면 서버 목록 대신 **그 경로를 서버에 직접 물어 얻은 상태**(s: { size, mtime }, 없으면 null)로 판정한다 —
+   *  목록이 잘려 보류하던 파일도 그 경로의 상태를 알면 목록이 온전했을 때와 같은 결론이 나온다(아래 8-b). */
+  const judge = (f, known = null) => {
+    if (f.size > MAX_BYTES) return;
+    if (SERVER_OWNED.has(f.path)) return;                            // 서버 생성물 — 위 SERVER_OWNED 주석 참조
     const key = nk(f.path);                                          // 서버·원장 대조는 정본 키로(#1278b)
-    const s = server.get(key);
+    const s = known ? known.s : server.get(key);
     if (!s) {
       // 서버에 없다 — **세 가지가 이 모습이다**: ① 진짜 새 문서 ② 남이 중앙에서 지운 문서를 우리가 아직 들고 있는 것
       // ③ 매니페스트 상한에 잘려 안 보이는 서버 문서. ②③ 을 ① 로 오인해 올리면 각각 **남의 삭제를 되살리고**,
       // **남의 최신본을 우리 옛본으로 덮는다**. 원장과 truncated 가 셋을 가른다.
-      if (!complete) continue;                                       // ③ 가능성 — 모르면 안 올린다
+      if (!complete && !known) { heldKeys.add(key); return; }       // ③ 가능성 — 모르면 안 올린다(수는 센다)
       // ② 기준선이 있다 = 한때 서버에서 받은 파일이다. 그 기준선은 **두 자리에** 있을 수 있다:
       //   files — 아직 원장에 남아 있음(pull 이 삭제를 아직 못 봄. 지운 파일이 최신이었으면 manifest.newest 가
       //           내려가 pull 이 `newest <= last_pull` 로 조기 종료하므로 이 상태가 오래 간다)
@@ -405,14 +545,14 @@ async function localFiles(base) {
       if (baseline) {
         if (f.size === baseline.size && f.mtime === baseline.mtime) {
           conflicts.push({ path: f.path, why: "받아둔 문서인데 서버에서 사라짐(중앙에서 삭제된 듯) — 되살리지 않고 로컬에 그대로 둠(올리려면 파일을 고치세요)", held_mtime: baseline.mtime, last_pull: lastPull });
-          continue;
+          return;
         }
         if (tombs[key]) tombDrop.push(key);                          // 고쳤다 → 묘비를 걷고 올린다
       }
       push.push(f);                                                  // ① 진짜 새 문서(기준선 없음) 또는 삭제 뒤 새로 씀
-      continue;
+      return;
     }
-    if (f.size === s.size && f.mtime <= s.mtime) continue;           // 로컬이 서버와 같거나 더 옛것 → 할 일 없음
+    if (f.size === s.size && f.mtime <= s.mtime) return;             // 로컬이 서버와 같거나 더 옛것 → 할 일 없음
     // 여기부터 로컬이 서버와 다르다. 서버가 우리 기준선 이후로 바뀌었으면 **남이 고친 것**이다.
     //  ★ 기준선은 둘이다 (#4135, 2026-09-28).
     //   ① 원장의 그 파일 항목 — «마지막으로 양쪽이 일치한 서버 버전»(받았거나 · **우리가 올렸거나**, 위 ⑧ 이 적는다).
@@ -425,9 +565,10 @@ async function localFiles(base) {
     //   사람은 자료 칸에서 깨진 첫 판을 봤다.)
     const held = ledger[key];
     const serverIsBaseline = !!held && typeof held.mtime === "number" && held.mtime === s.mtime && held.size === s.size;
-    if (!serverIsBaseline && s.mtime > lastPull) { conflicts.push({ path: f.path, why: "서버도 우리가 마지막으로 받은 뒤에 바뀜(남의 작업일 수 있음)", server_mtime: s.mtime, local_mtime: f.mtime, last_pull: lastPull }); continue; }
+    if (!serverIsBaseline && s.mtime > lastPull) { conflicts.push({ path: f.path, why: "서버도 우리가 마지막으로 받은 뒤에 바뀜(남의 작업일 수 있음)", server_mtime: s.mtime, local_mtime: f.mtime, last_pull: lastPull }); return; }
     push.push(f);                                                    // 로컬만 바뀜 → 안전하게 올린다
-  }
+  };
+  for (const f of local.files) judge(f);
 
   // 7) 판정 — 지울 것. **원장에 있는 것만** 후보다(= pull 이 실제로 받아준 것 = '한때 우리가 들고 있던 것').
   //    (#4609 부터 pull 은 «바이트가 같다고 확인한» 로컬 파일도 원장에 적는다 — 같은 경로에 같은 내용이면 받은 파일과
@@ -450,20 +591,36 @@ async function localFiles(base) {
     }
   }
 
+  // 7-b) 답에 적어 준 파일(머리말 ⑥) — Stop 판에서만, 마지막 답을 주는 하네스에서만. 사람이 곧 누를 경로이므로
+  //    올릴 것 가운데 **먼저** 올린다(한 턴 상한 · 데드라인에 밀리지 않게).
+  const stopEvent = String(input.hook_event_name || input.hookEventName || "") === "Stop";
+  const reply = stopEvent ? (input.last_assistant_message ?? input.lastAssistantMessage) : null;
+  const mentioned = (typeof reply === "string" && reply.trim()) ? answerFiles(reply, projDir, projectId) : [];
+  if (mentioned.length) {
+    // walk 가 보지 않은 것(더미 폴더 밑 · 잘린 뒤쪽)도 위 6) 과 **같은 판정**에 태운다 — 서버에 이미 있는 파일을 로컬에서 고쳤으면
+    //  그 수정분이 올라가야 사람이 옛 판을 열지 않는다(남이 고친 것이면 충돌로 남는다).
+    const walked = new Set(local.files.map((f) => nk(f.path)));
+    for (const m of mentioned) if (!walked.has(m.key)) judge(m);
+    const first = new Set(mentioned.map((m) => m.key));
+    push.sort((a, b) => Number(first.has(nk(b.path))) - Number(first.has(nk(a.path))));   // 안정 정렬 — 나머지 순서는 그대로
+  }
+
   // 8) 업로드(원자적 PUT — 서버가 임시파일→rename, #797) → 삭제. 개별 실패는 다음 턴 재시도.
   //    상한(MAX_PUSH)·데드라인에 걸려 못 한 건 **개수를 남긴다** — 조용히 잘리면 "다 올라갔다"로 읽힌다.
-  const todo = push.length + del.length;
+  let todo = push.length + del.length;
   const ledgerSet = {};   // 올리기 성공분의 새 기준선 — 아래 ⑨ 에서 원장에 반영
-  let pushed = 0, deleted = 0, failed = 0;
-  for (const f of push.slice(0, MAX_PUSH)) {
-    if (left() <= 0) break;
+  const putKeys = new Set(), failedKeys = new Set();   // 이번 실행에서 올라간 것 · 올리다 실패한 것(정본 키)
+  let deleted = 0, delFailed = 0;
+  /** 파일 하나를 올리고 기준선을 맞춘다 → 성공했나. 정상 올리기와 8-b(답에 적힌 파일)가 **같은 길**을 쓴다. */
+  const putOne = async (f) => {
+    const key = nk(f.path);
     try {
       const body = await fsp.readFile(f.abs);
-      const r = await jfetch(`/api/ui/v6/projects/${projectId}/file?path=${encodeURIComponent(nk(f.path))}`, {
+      const r = await jfetch(`/api/ui/v6/projects/${projectId}/file?path=${encodeURIComponent(key)}`, {
         method: "PUT", headers: { "content-type": "application/octet-stream" }, body,
       });
-      if (!r.ok) { failed++; continue; }
-      pushed++;
+      if (!r.ok) { failedKeys.add(key); return false; }
+      putKeys.add(key); failedKeys.delete(key);
       // 🔴 올린 뒤 **로컬 mtime 을 서버 결과값에 맞추고 기준선으로 적는다** — pull 이 다운로드 후 utimes 로 하는 것과
       //  대칭이다. 불변식: *성공적으로 싱크된 파일은 로컬 mtime == 서버 mtime == 기준선 mtime*. 어긋난 것만이 변경이다.
       //  이걸 안 하면 우리가 올린 파일이 영원히 '기준선과 다른 로컬'로 남아 → 다음 pull 이 보호(=수렴 불가) → 그다음
@@ -473,21 +630,90 @@ async function localFiles(base) {
         // 초 단위 수 + 0.5ms 로 찍는다 — Date 를 넘기면 Node 18~22 에서 절반쯤이 1ms 내려 찍혀 «받은 그대로» 판정이
         //  어긋난다(#4609 실측, pull 훅 stampMtime 과 같은 이유).
         try { const s = (meta2.mtime + 0.5) / 1000; fs.utimesSync(f.abs, s, s); } catch { /* 실패해도 아래 기준선이 안 맞을 뿐 — 다음 pull 이 바로잡는다 */ }
-        ledgerSet[nk(f.path)] = { mtime: meta2.mtime, size: typeof meta2.size === "number" ? meta2.size : f.size };
+        ledgerSet[key] = { mtime: meta2.mtime, size: typeof meta2.size === "number" ? meta2.size : f.size };
       } else {
         // 구 게이트웨이(mtime 미반환) → 기준선을 **모른다**. 거짓 기준선을 적느니 지운다(원장 없음 = fail-safe).
         //  다음 pull 이 종전 휴리스틱으로 받아가며 기준선을 다시 세운다.
-        ledgerDropAfterPush.push(nk(f.path));
+        ledgerDropAfterPush.push(key);
       }
-    } catch { failed++; }
+      return true;
+    } catch { failedKeys.add(key); return false; }
+  };
+  for (const f of push.slice(0, MAX_PUSH)) {
+    if (left() <= 0) break;
+    await putOne(f);
   }
   for (const d of del.slice(0, MAX_DELETE)) {
     if (left() <= 0) break;
     try {
       const r = await jfetch(`/api/ui/v6/projects/${projectId}/file?path=${encodeURIComponent(d.path)}`, { method: "DELETE" });
-      if (r.ok) { deleted++; ledgerDrop.push(d.key); } else failed++;
-    } catch { failed++; }
+      if (r.ok) { deleted++; ledgerDrop.push(d.key); } else delFailed++;
+    } catch { delFailed++; }
   }
+
+  // 8-b) 답에 적어 준 파일은 **지금 내용이** 서버에 올라가 있어야 한다(머리말 ⑥, #5952).
+  //    위에서 못 올라간 것 — ④ 로 보류한 새 파일 · 크기 상한 · 충돌 · 실패 · 데드라인 — 을 하나씩 본다.
+  //    🔴 6) 이 보류한 것은 **그 경로 하나를 서버에 직접 묻는다**(HEAD — 있나 · 크기 · 시각). 목록이 잘렸으면 «목록에 없음» 은
+  //     «안 보임» 일 수 있고, 그때 그냥 올리면 남의 최신본을 우리 옛본으로 덮는다(④). 직접 물어 얻은 상태로 6) 과 **같은 판정**을
+  //     다시 한다 — 없으면 새 문서, 있으면 «같은 판 / 로컬만 바뀜 / 남도 고침(충돌)» 을 목록이 온전했을 때와 똑같이 가른다.
+  //     «있다» 만 보고 넘어가면 안 된다 — 서버의 판이 지금 내용과 다르면 사람은 그 경로에서 옛 판을 연다.
+  //     옛 자리에서 옮겨 간 파일을 따라가 준 200(X-File-Moved-To)은 «이 경로엔 없다» 로 읽는다.
+  const unopenable = [];   // 답에 적었는데 지금 내용이 끝내 서버에 없는 것 [{ path, why }]
+  if (mentioned.length) {
+    const localByKey = new Map(local.files.map((f) => [nk(f.path), f]));
+    const pushKeys = new Set(push.map((f) => nk(f.path)));           // 6) 이 «올려도 안전하다» 고 판정한 것
+    const UNFINISHED = "올리기를 마치지 못함(통신 실패 또는 시간 부족 — 다음 턴에 다시 시도)";
+    for (const m of mentioned) {
+      if (putKeys.has(m.key)) continue;                              // 방금 올렸다
+      const c = conflicts.find((x) => nk(x.path) === m.key);
+      if (c) { unopenable.push({ path: m.path, why: c.why }); continue; }   // 6) 이 «올리면 안 된다» 고 한 것 — 뒤집지 않고 알린다
+      const f = localByKey.get(m.key) || m;                          // walk 가 본 항목 우선
+      if (pushKeys.has(m.key)) {                                     // 올려야 하는데 위에서 못 올렸다(실패 · 데드라인) — 한 번 더
+        if (left() <= 0 || !(await putOne(f))) unopenable.push({ path: m.path, why: UNFINISHED });
+        continue;
+      }
+      // 여기부터는 6) 이 아무 데도 넣지 않은 것 — 서버와 같은 판 · 크기 상한 · ④ 보류.
+      let s = server.get(m.key) || null;
+      const listed = !!s;
+      if (!listed) {
+        let status = 0, stamp = null;
+        const num = (v) => (v == null || String(v).trim() === "" ? NaN : Number(v));   // 머리가 없거나 비었으면 «모른다»(Number("") 는 0 이다)
+        try {
+          const r = await jfetch(`/api/ui/v6/projects/${projectId}/file?path=${encodeURIComponent(m.key)}&download=1`, { method: "HEAD" });
+          status = r.status === 200 && r.headers.get("x-file-moved-to") ? 404 : r.status;
+          if (status === 200) stamp = { size: num(r.headers.get("x-file-size")), mtime: num(r.headers.get("x-file-mtime")) };
+        } catch { status = 0; }
+        if (!(status === 404 || (status === 200 && Number.isFinite(stamp.size) && Number.isFinite(stamp.mtime)))) {
+          // 모른다 — 있는지(권한 · 서버 오류 · 그 이름의 폴더(400) · 통신 실패 · 시간 부족), 또는 어느 판인지(크기 · 시각을 주지 않는 옛 게이트웨이).
+          //  조용히 넘어가면 사람은 열리지 않거나 옛 판이 열리는 경로를 받는다. 받은 그대로인 파일(원장 기준선과 같음)만 넘어간다.
+          const b = ledger[m.key];
+          const asReceived = !!b && f.size === b.size && f.mtime === b.mtime;
+          if (status === 200) { if (!asReceived) unopenable.push({ path: m.path, why: "서버에 있는 판이 지금 내용과 같은지 확인하지 못함(서버가 크기 · 시각을 주지 않음)" }); }
+          else if (!manifest.truncated) unopenable.push({ path: m.path, why: "서버에 없는데 " + UNFINISHED });   // 목록이 온전하면 «목록에 없음» 이 곧 «서버에 없음»
+          else if (!asReceived) unopenable.push({ path: m.path, why: `서버에 올라가 있는지 확인하지 못함(${status ? "서버 응답 " + status : "통신 실패 또는 시간 부족"} — 다음 턴에 다시 시도)` });
+          continue;
+        }
+        s = status === 200 ? stamp : null;
+        heldKeys.delete(m.key);                                      // 이 경로의 서버 상태를 직접 확인했다 — «못 봐서 둔 것» 이 아니다
+      }
+      if (f.size > MAX_BYTES) {                                      // 크기 상한 — 서버에 같은 판이 있을 때만 괜찮다
+        if (!(s && f.size === s.size && f.mtime <= s.mtime)) {
+          unopenable.push({ path: m.path, why: `${MAX_BYTES / 1048576}MiB 를 넘는 파일이라 올리지 않음(${(f.size / 1048576).toFixed(1)}MiB)${s ? " — 서버에는 다른 판이 있음" : ""}` });
+        }
+        continue;
+      }
+      if (listed) continue;                                          // 목록에서 본 것 — 6) 이 «서버와 같은 판» 으로 판정했다
+      const np = push.length, nc = conflicts.length;
+      judge(f, { s });                                               // 직접 물어 얻은 상태로 6) 과 같은 판정
+      if (push.length > np) {
+        pushKeys.add(m.key); todo++;                                 // 보류하던 것 — 이제 올릴 것에 든다(남은 수 계산)
+        if (left() <= 0 || !(await putOne(f))) unopenable.push({ path: m.path, why: UNFINISHED });
+      } else if (conflicts.length > nc) {
+        unopenable.push({ path: m.path, why: conflicts[conflicts.length - 1].why });   // 남도 고침 · 중앙에서 지움 — 뒤집지 않고 알린다
+      }                                                              // 둘 다 아니면 서버에 같은 판(또는 더 새 판)이 있다
+    }
+  }
+  const pushed = putKeys.size, failed = failedKeys.size + delFailed;
 
   // 9) 원장 갱신 — **우리가 방금 확인한 것만** 손댄다.
   //    · 올리기 성공분 → 서버가 돌려준 결과값을 기준선으로(위 ⑧ 불변식). 이건 '받은 적 있다'가 아니라
@@ -509,16 +735,49 @@ async function localFiles(base) {
   //    자동 up 은 확인할 사람이 없으므로(수동 업로드의 #877 confirm 과 다름) 기록이 유일한 표면이다.
   //    `lively status` 가 이 파일을 읽어 보여준다. **해결된 충돌이 남아 보이면 안 되므로** 조건 없이 덮어쓴다
   //    (여기까지 왔다는 건 판정을 끝냈다는 뜻 — 그때의 결론이 곧 현재 상태다).
+  //    unopenable 은 **지난 답**에 대한 기록이다 — 답을 판정한 판(Stop + 마지막 답)이 새로 쓴다. 그 밖의 판(PostToolUse 등)이
+  //    빈 값으로 덮으면 서버에 여전히 없는데 `lively status` 가 깨끗해 보이므로, 아직 풀리지 않은 것은 이어 적는다.
+  //    기록에서 빠지는 때: 올라갔을 때 · 로컬에서 없어졌을 때 · 서버에 같은 판이 생겼을 때 · **다음 답을 판정했을 때**(그 답에
+  //    다시 적히지 않았으면 풀리지 않았어도 빠진다 — 그 턴에 이미 한 번 붙잡아 사람에게 알렸다).
+  let unopenableKept = unopenable;
+  if (!(stopEvent && typeof reply === "string" && reply.trim())) {
+    try {
+      const prev = JSON.parse(await fsp.readFile(path.join(projDir, ".lively", "sync-up.json"), "utf8"));
+      unopenableKept = (Array.isArray(prev.unopenable) ? prev.unopenable : []).filter((x) => {
+        if (!x || typeof x.path !== "string" || typeof x.why !== "string") return false;
+        const segs = x.path.split("/");
+        if (segs.some((seg) => !seg || seg === "." || seg === "..")) return false;
+        const key = nk(x.path);
+        if (putKeys.has(key)) return false;                          // 이번에 올라갔다
+        let st; try { st = fs.lstatSync(path.join(projDir, ...segs)); } catch { return false; }   // 로컬에서 사라졌다
+        const sv = server.get(key);
+        return !(sv && st.size === sv.size && Math.floor(st.mtimeMs) <= sv.mtime);   // 서버에 같은 판이 있으면 풀렸다
+      }).slice(0, ANSWER_MAX).map((x) => ({ path: x.path, why: x.why }));
+    } catch { unopenableKept = []; /* 지난 기록이 없거나 깨짐 */ }
+  }
   try {
     await fsp.writeFile(path.join(projDir, ".lively", "sync-up.json"),
       JSON.stringify({
         at: new Date().toISOString(), pushed, deleted, failed,
         remaining: Math.max(0, todo - pushed - deleted - failed),   // 상한·데드라인에 걸려 다음 턴으로 밀린 것
         conflicts,
+        // ── 올리지 않고 둔 것(#5952) — 종전 기록은 «올림 0 · 실패 0 · 남음 0» 이라 «올릴 것이 없다» 와 구분되지 않았다 ──
+        held: heldKeys.size,                                         // 전체를 못 봐서(④) 올리지 않고 둔 새 파일 수
+        truncated: complete ? null : { local: !!local.truncated, server: !!manifest.truncated },   // 무엇을 다 못 봤나
+        bulk: local.bulk || [],                                      // 통째로 뺀 더미 폴더 [{ path, files }]
+        unopenable: unopenableKept,                                  // 지난 답에 적었는데 지금 내용이 서버에 없는 파일 [{ path, why }]
       }, null, 2) + "\n");
   } catch { /* 기록 실패는 무해 */ }
 
   // 11) 선검사 상태 저장(#3787) — **완주했을 때만** pushed_clean 을 세운다. 남은 게 있는데 clean 으로 적으면
   //    다음 PostToolUse·Stop 이 "로컬 무변경" 으로 오판해 밀린 업로드를 영영 안 한다(워터마크 규율과 같은 자).
   saveState({ pushed_clean: failed === 0 && todo - pushed - deleted === 0 });
+
+  // 12) 답에 적은 파일이 끝내 서버에 없으면 이 턴을 **한 번** 붙잡는다(머리말 ⑥). 기록 · 상태를 다 남긴 뒤다.
+  //    unopenable 은 Stop 판에서만 찬다 — 다른 판의 stdout 은 러너가 맥락으로 싣기 때문에 아무것도 쓰지 않는다.
+  //    이미 Stop 훅으로 한 번 이어 간 턴이면 쓰지 않는다(러너도 한 번 더 거른다 — 조직 훅 하나가 턴을 끝없이 붙잡지 않게).
+  if (unopenable.length && !(input.stop_hook_active === true || input.stopHookActive === true)) {
+    const line = JSON.stringify({ decision: "block", reason: blockReason(unopenable, projDir) }) + "\n";
+    await new Promise((resolve) => { try { process.stdout.write(line, () => resolve()); } catch { resolve(); } });   // 다 쓴 뒤에 끝낸다
+  }
 })().then(() => process.exit(0)).catch(() => process.exit(0));

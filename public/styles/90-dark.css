@@ -122,12 +122,16 @@
   --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #34B45B;
   --gi-c-src:   #E08A1E;  --gi-c-tags:  #E37EA3;  --gi-c-ctx:   #10ACD3;  --gi-c-sess:  #949EAF;
   --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #16B48C;  --gi-c-term:  #8E9EBC;
-  --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;
+  --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;  --gi-c-agent: #739DF5;
   --gi-c-deck:  #E8737F;
   --gi-c-builder: #C084FC;
+  --gi-c-link: #2DC5D1;  --gi-c-archive: #D0A862;  --gi-c-trash: #F08A5D;
+  --gi-c-lock: #8F98F5;
+  --gi-c-agile: #5FD3A6;
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);
   --tint-ink: 234, 240, 250;
+  --rail-bg: #1B2944;
 
   color-scheme: dark;
 }
@@ -247,12 +251,16 @@
   --gi-c-home:  #919EB8;  --gi-c-chat:  #739DF5;  --gi-c-proj:  #9D92EE;  --gi-c-wiki:  #34B45B;
   --gi-c-src:   #E08A1E;  --gi-c-tags:  #E37EA3;  --gi-c-ctx:   #10ACD3;  --gi-c-sess:  #949EAF;
   --gi-c-learn: #E7845B;  --gi-c-web:   #5DA3E6;  --gi-c-liv:   #16B48C;  --gi-c-term:  #8E9EBC;
-  --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;
+  --gi-c-sys:   #909EB8;  --gi-c-apps:  #909EB8;  --gi-c-bell:  #D0A1E4;  --gi-c-agent: #739DF5;
   --gi-c-deck:  #E8737F;
   --gi-c-builder: #C084FC;
+  --gi-c-link: #2DC5D1;  --gi-c-archive: #D0A862;  --gi-c-trash: #F08A5D;
+  --gi-c-lock: #8F98F5;
+  --gi-c-agile: #5FD3A6;
   --v2-pad-field: rgba(26, 36, 54, .62);
   --v2-pad-field-line: rgba(234, 240, 250, .15);
   --tint-ink: 234, 240, 250;
+  --rail-bg: #1B2944;
 
   color-scheme: dark;
   }
@@ -278,10 +286,12 @@
    다른 로고는 제 색(멀티컬러)이라 그대로 두고, 이 둘만 전경 잉크로 되칠한다. .off(grayscale)도 밝은 회색이 돼 보인다.
    DS-EXCEPTION: 외부 브랜드 자산(서비스 로고)의 다크 대비 보정 — svc-logos 예외와 같은 근거. ── */
 :root[data-theme="dark"] .svc-tile[data-svc="github"] svg path,
-:root[data-theme="dark"] .svc-tile[data-svc="linear"] svg path { fill: var(--ink); }
+:root[data-theme="dark"] .svc-tile[data-svc="linear"] svg path,
+:root[data-theme="dark"] .svc-tile[data-svc="aws"] svg path:first-child { fill: var(--ink); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .svc-tile[data-svc="github"] svg path,
-  :root:not([data-theme="light"]) .svc-tile[data-svc="linear"] svg path { fill: var(--ink); }
+  :root:not([data-theme="light"]) .svc-tile[data-svc="linear"] svg path,
+  :root:not([data-theme="light"]) .svc-tile[data-svc="aws"] svg path:first-child { fill: var(--ink); }
 }
 /*  #3830 — 같은 되칠하기가 흐름 지도의 출처 마크에도 필요하다(자료 역의 「깃허브」 줄). 타일이 아니라
     작은 사각이라 셀렉터가 다르고, 안 주면 다크에서 **검은 사각**으로 남는다(실측 2026-09-09). */
@@ -298,6 +308,13 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .cxr, :root:not([data-theme="light"]) .cxrp { --run-c: #3987e5; --run-d: #d95926; --run-x: #e0605f; --run-z: #3a4660; }
   :root:not([data-theme="light"]) .cxr-tip, :root:not([data-theme="light"]) .cxr-pop { --run-c: #3987e5; --run-d: #d95926; --run-x: #e0605f; }
+}
+/*  자료 사이드바 앱 줄 · 자료 목록 원천 칸의 로고(.v2-ptl-logo · .v2-srl-logo)도 GitHub·Linear 단색-검정 마크를 전경 잉크로(위 #2247 과 같은 근거). */
+:root[data-theme="dark"] :is(.v2-ptl-logo, .v2-srl-logo)[data-svc="github"] svg path,
+:root[data-theme="dark"] :is(.v2-ptl-logo, .v2-srl-logo)[data-svc="linear"] svg path { fill: var(--ink); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) :is(.v2-ptl-logo, .v2-srl-logo)[data-svc="github"] svg path,
+  :root:not([data-theme="light"]) :is(.v2-ptl-logo, .v2-srl-logo)[data-svc="linear"] svg path { fill: var(--ink); }
 }
 /*  #4135 — 자동 실행 패널 줄 로고(.cxr-tile)도 GitHub·Linear 단색-검정 마크를 전경 잉크로(위 #2247 과 같은 근거). */
 :root[data-theme="dark"] .cxr-tile[data-svc="github"] svg path,

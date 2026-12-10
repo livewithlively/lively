@@ -31,17 +31,23 @@ const eq = (got, want, n) => check(J(got) === J(want), n, `기대 ${J(want)} · 
 eq(L.touchRecent(["a", "b", "c"], "c"), ["c", "a", "b"], "R1 본 탭이 맨 앞으로 — 같은 열쇠는 하나만");
 eq(L.touchRecent(["a", "b"], "z", 2), ["z", "a"], "R2 길이는 cap 으로 자른다");
 
-// 닫은 뒤 켤 탭 (C1–C5)
+// 닫은 뒤 켤 탭 (C1–C7) — 원준 2026-12-06 «X로 쭉 눌러보면 다 삭제도 안됐는데 웹 브라우저 탭으로 옮겨짐» 뒤로 «최근에 본 탭» 을 걷었다.
 const tools = ["files", "tasks", "knowledge", "apps"];
-//  자료에서 파일 두 개를 차례로 열어 보고(자료 → 뷰어1 → 자료 → 뷰어2) 뷰어2 를 닫는다 → 자료로 돌아간다.
-const list1 = [...tools, "editor", "editor#2"];
-eq(L.landingAfterClose(list1, "editor#2", ["editor#2", "files", "editor"]), "files",
-  "C1 켜진 탭을 닫으면 가장 최근에 보던 탭(자료)으로 — 종전 규칙(왼쪽 이웃)이면 editor 였다");
-eq(L.landingAfterClose(["a", "b", "c", "d"], "b", []), "c", "C2 본 기록이 비었으면 오른쪽 이웃(크롬 — 닫힌 자리로 미끄러져 오는 탭)");
-eq(L.landingAfterClose(["a", "b", "c", "d"], "b", ["b"]), "c", "C2b 기록에 닫힌 탭 자신뿐이어도 오른쪽 이웃");
-eq(L.landingAfterClose(["a", "b", "c"], "c", []), "b", "C3 맨 끝을 닫으면 왼쪽");
-eq(L.landingAfterClose(["a"], "a", ["a"]), null, "C4 마지막 탭을 닫으면 칸이 빈다");
-eq(L.landingAfterClose(["a", "b", "c"], "a", ["a", "zz", "c"]), "c", "C5 최근 기록 중 이미 없는 탭(zz)은 건너뛴다");
+const kinOfViewer = [(k) => k.startsWith("editor"), (k) => k === "files"];   // 형제(다른 뷰어) → 연 탭(자료)
+//  곁칸: 도구 · 웹 칸 · 뷰어 셋. 뷰어를 × 로 차례로 닫는다 — 뷰어를 다 닫기 전에는 웹 칸으로 안 가고, 다 닫으면 자료로 돌아간다.
+const list1 = [...tools, "web", "editor", "editor#2", "editor#3"];
+eq(L.landingAfterClose(list1, "editor#2", kinOfViewer), "editor#3", "C1 뷰어를 닫으면 오른쪽 뷰어(닫힌 자리로 미끄러져 오는 탭)");
+eq(L.landingAfterClose(["files", "web", "editor", "editor#2"], "editor#2", kinOfViewer), "editor", "C1b 맨 끝 뷰어는 왼쪽 뷰어");
+eq(L.landingAfterClose(["files", "tasks", "web", "editor"], "editor", kinOfViewer), "files",
+  "C1c 마지막 뷰어를 닫으면 자료 — 바로 옆의 웹 칸이 아니다(종전 «최근 본 탭» 은 웹 칸을 봤으면 웹 칸이었다)");
+eq(L.landingAfterClose(["files", "editor", "web", "editor#2"], "editor", kinOfViewer), "editor#2",
+  "C1d 다른 뷰어가 남았으면 바로 옆 자료보다 뷰어 — 사이에 웹 칸이 끼어도(크롬: 형제 → 연 탭)");
+eq(L.landingAfterClose(["editor", "files", "editor#2", "editor#3"], "editor#2", kinOfViewer), "editor#3", "C1e 같은 단계에서 같은 거리면 오른쪽(미끄러져 오는 쪽)");
+eq(L.landingAfterClose(["a", "b", "c", "d"], "b"), "c", "C2 식구가 없는 탭은 오른쪽 이웃(크롬 — 닫힌 자리로 미끄러져 오는 탭)");
+eq(L.landingAfterClose(["a", "b", "c"], "c"), "b", "C3 맨 끝을 닫으면 왼쪽");
+eq(L.landingAfterClose(["a"], "a"), null, "C4 마지막 탭을 닫으면 칸이 빈다");
+eq(L.landingAfterClose(["tasks", "web", "editor"], "editor", kinOfViewer), "web", "C5 식구가 하나도 안 남았으면 이웃(맨 끝이라 왼쪽)");
+eq(L.landingAfterClose(["a", "b"], "zz"), "a", "C6 목록에 없는 탭이면 맨 앞");
 
 // 한꺼번에 닫기 (B1–B6)
 const pinned = new Set(["files"]);
@@ -192,25 +198,31 @@ const PANES = readFileSync(process.env.PANES_SRC || path.join(root, "web/v2/pane
 const fn = (head) => { const i = PANES.indexOf(head); if (i < 0) return ""; const j = PANES.indexOf("\n  }\n", i); return PANES.slice(i, j + 4); };
 const tabElFn = fn("  function tabEl(zone: Zone, key: TabKey, on: boolean): HTMLElement {");
 check(tabElFn.length > 0, "S0 (배선) tabEl 을 찾았다 — 아래 단언이 무언가를 보고 있다");
-check(/const x = pinned \|\| \(detachX && !on\) \? null : el\('button', \{\s*class: 'pn-tab-x'/.test(tabElFn), "S1 × 는 고정 탭과 «안 켠 붙은 앱 탭» 만 빼고 모든 탭에 선다 — 켜졌는지와 무관하다");
-check(/el\('span', \{ class: 'pn-tab-lead'[^)]*\}, pnIcon\(glyphAt\(ic, 14\), 'pn-i sm'\)\), el\('span', \{ class: 'pn-tab-t'/.test(tabElFn), "S1b 탭 = 아이콘 칸(pn-tab-lead) + 이름(pn-tab-t) — 런타임 기하 시험이 재는 그 구조(그림은 14px 자리 크기에 맞춘 이름, #4233)");
+//  #5713 — «요청» 탭도 × 가 없다(닫는 탭이 아니라 요청을 다 하면 사라지는 탭).
+check(/const x = pinned \|\| tabBase\(key\) === SESSASK_TAB \|\| \(detachX && !on\) \? null : el\('button', \{\s*class: 'pn-tab-x'/.test(tabElFn), "S1 × 는 고정 탭 · «요청» 탭 · «안 켠 붙은 앱 탭» 만 빼고 모든 탭에 선다 — 켜졌는지와 무관하다");
+//  #5982 — 아이콘 칸의 내용은 leadArt 가 채운다(종류 아이콘, 웹 칸은 그 사이트의 파비콘). 칸 + 이름의 구조와 14px 자리 크기는 그대로다.
+check(/const lead = el\('span', \{ class: 'pn-tab-lead'[^)]*\}\) as HTMLElement;\s*lead\.append\(leadArt\(key, 14, lead\)\);/.test(tabElFn)
+  && /\}, lead, el\('span', \{ class: 'pn-tab-t'/.test(tabElFn)
+  && /if \(!fav\) return pnIcon\(glyphAt\(ic, px\), 'pn-i sm'\);/.test(fn("  function leadArt(key: TabKey, px: number, lead?: HTMLElement): Node {")), "S1b 탭 = 아이콘 칸(pn-tab-lead) + 이름(pn-tab-t) — 런타임 기하 시험이 재는 그 구조(그림은 14px 자리 크기에 맞춘 이름, #4233)");
 check(/addEventListener\('auxclick'[\s\S]*?e\.button !== 1[\s\S]*?if \(!pinned && !\(detachX && !on\)\) closeTab\(zone, key, \{ pointer: true \}\)/.test(tabElFn), "S2 휠 클릭(가운데 버튼) = 닫기 · 고정 탭과 안 켠 붙은 앱 탭은 제외");
 check(/beginTabDrag\(dragHost, zone, key, w, e\)/.test(tabElFn) && !/draggable/.test(tabElFn), "S3 끌기는 포인터 끌기(pane-tabdrag) — HTML5 draggable 이 아니다");
 check(/if \(consumeDragClick\(\)\) return; (?:if \(reselect\(zone, key\)\) return; )?activate\(zone, key\)/.test(tabElFn), "S3b 끌기로 끝난 누름은 켜기로 치지 않는다(«처음으로»보다도 먼저 거른다 — X5)");
 check(!/data-n/.test(tabElFn), "S4 아이콘 어깨의 번호(data-n)는 걷혔다");
 const dropFn = fn("  function dropTab(zone: Zone, key: TabKey, o?: { paint?: boolean }): void {");
-check(/lay\.act\[real\] = landingAfterClose\(before, key, recent\[real\]\)/.test(dropFn), "S5 켜진 탭을 닫으면 최근 본 탭으로(landingAfterClose)");
+check(/lay\.act\[real\] = landingAfterClose\(before, key, kin\)/.test(dropFn) && /const kin = isFileTab\(key\) \? \[isFileTab, \(k: TabKey\) => tabBase\(k\) === 'files'\] : \[\]/.test(dropFn),
+  "S5 켜진 탭을 닫으면 landingAfterClose(자리 규칙) — 뷰어는 뷰어·자료가 식구");
+check(!/landingAfterClose\([^)]*recent/.test(PANES), "S5a «최근에 본 탭» 으로 가던 길은 걷혔다");
 check(!/list\[Math\.max\(0, i - 1\)\]/.test(PANES), "S5b 종전 규칙(왼쪽 이웃)은 걷혔다");
 check(dropFn.length > 0 && !/saveAct\(/.test(dropFn), "S5c dropTab 은 세션 기억(saveAct)을 쓰지 않는다 — 세션을 갈아 끼울 때도 불려 새 세션의 기억을 덮어썼다(격리 리뷰)");
 const removeFn = fn("  function removeTab(zone: Zone, key: TabKey): void {");
 check(/if \(DERIVED_TABS\.has\(tabBase\(key\)\)\) \{ const z = zoneOf\(key\) \|\| zone; revealZone\(z\); activate\(z, key\); return; \}/.test(removeFn),
   "S5d 안 켠 붙은 앱 탭의 닫기는 걷지 않고 켠다 — 걷기만 하면 곧 되살아나 아무 일도 안 한 것이 된다");
 const closeFn = fn("  function closeTab(zone: Zone, key: TabKey, o?: { pointer?: boolean }): void {");
-check(/if \(o\?\.pointer && pane && !narrow\(\)\) freeze\(pane\);/.test(closeFn), "S6 마우스로 닫으면 폭을 얼린다 — 다음 탭의 × 가 커서 밑에 온다");
+check(/if \(o\?\.pointer && pane && !narrow\(\)\) \{\n\s*freeze\(pane\);/.test(closeFn), "S6 마우스로 닫으면 폭을 얼린다 — 다음 탭의 × 가 커서 밑에 온다");
 check(/bar\.addEventListener\('pointerleave', \(\) => thaw\(p\)\)/.test(PANES), "S6b 줄에서 손을 떼면 푼다");
 check(/if \(pane\.frozen\) applyFreeze\(pane\); else fit\(pane\);/.test(PANES), "S6c 다시 그릴 때 얼려 둔 폭을 지킨다");
-const moreFn = fn("  function moreBtn(zone: Zone): HTMLElement {");
-check(/onclick: \(\) => \{ removeTab\(zone, t\); if \(zoneTabs\(zone\)\.length\) fill\(\); else close\(\); \}/.test(moreFn), "S7 ⌄ 목록의 × 는 목록을 닫지 않고 그 줄만 걷는다");
+const moreFn = fn("  function moreBtn(zone: Zone, only?: (k: TabKey) => boolean): HTMLElement {");
+check(/onclick: \(\) => \{ removeTab\(zone, t\); if \(zoneTabs\(zone\)\.some\(\(k\) => tabBase\(k\) !== 'sessions' && \(!only \|\| only\(k\)\)\)\) fill\(\); else close\(\); \}/.test(moreFn), "S7 ⌄ 목록의 × 는 목록을 닫지 않고 그 줄만 걷는다(#5319 파일 목록은 남은 파일이 없을 때만 닫힌다)");
 const menuFn = fn("  function tabMenu(e: MouseEvent, zone: Zone, key: TabKey): void {");
 for (const [label, n] of [["'다른 탭 닫기'", "S8a"], ["'오른쪽 탭 닫기'", "S8b"], ["'파일 탭 모두 닫기'", "S8c"], ["'탭 고정'", "S8d"], ["'닫은 탭 다시 열기'", "S8e"]]) {
   check(menuFn.includes(label), `${n} 탭 우클릭 메뉴에 ${label}`);

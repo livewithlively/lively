@@ -14,9 +14,9 @@
 //      안 불려 테스트가 "스텁 호출 0건"만 본다. PATH 구분자도 `:` 가 아니라 `;` 다.
 //
 //  두 관례를 여기 한 곳에 못박아, 다음 테스트가 같은 함정을 다시 열지 않게 한다.
-import { writeFileSync, readFileSync, readdirSync, chmodSync, mkdirSync } from "node:fs";
+import { writeFileSync, readFileSync, readdirSync, chmodSync, mkdirSync, symlinkSync, existsSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { join, delimiter } from "node:path";
+import { join, delimiter, dirname } from "node:path";
 
 export const WIN = process.platform === "win32";
 
@@ -35,6 +35,11 @@ export const offlineLivelyEnv = () => ({
   //  통째로 성립하지 않는다. 실측: 라이블리 세션 안에서 돌리면 LIVELY_SESSION_KIND=human 이 상속돼
   //  «위탁 세션엔 주입하지 않는다» 단언 2건이 그 기계에서만 빨간불이었다(CI 는 이 값이 없어 초록).
   LIVELY_SESSION_KIND: "",
+  // #5016 — `lively run` 표식(LIVELY_RUN)과 어댑터가 싣는 세션 폴더(LIVELY_SESSION_DIR)도 기록 범위 판정을 바꾸는 신원이다.
+  //  `lively run` 으로 띄운 세션 안에서 테스트를 돌리면 상속돼 «범위 밖» 시나리오가 통째로 «라이블리가 띄운 세션» 이 된다.
+  LIVELY_RUN: "", LIVELY_SESSION_DIR: "",
+  // `lively run <프로젝트#>` 가 싣는 프로젝트 번호 — 상속되면 «미연결 세션 → 새 프로젝트» 시나리오가 그 프로젝트에 붙이기로 바뀐다.
+  LIVELY_RUN_PROJECT: "",
   // 하네스의 비대화형 표식도 같은 부류다 — `claude -p`·SDK 안에서 테스트를 돌리면 sdk-cli 가 상속돼
   //  사람 세션 시나리오가 통째로 기계로 판정된다(project-auto-bind.org-hook.mjs 의 isWorkSessionEnv 첫 줄).
   CLAUDE_CODE_ENTRYPOINT: "",
@@ -72,6 +77,18 @@ export function closedPath(dir) {
   if (!WIN) return [dir, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
   const root = process.env.SystemRoot || "C:\\Windows";
   return [dir, join(root, "System32"), root, join(root, "System32", "Wbem")].join(delimiter);
+}
+
+// node 하나만 든 폴더 — closedPath() 의 첫 칸에 쓴다. `dirname(process.execPath)` 를 그 칸에 넣으면 **그 폴더의 다른
+//  실행 파일도 함께 잡힌다.** 중앙 박스(매니지드 세션 컨테이너)는 /usr/local/bin 에 node 와 claude·codex·grok·agy 를 함께 깔아,
+//  «하네스 없는 기계» 를 만들려던 닫힌 PATH 가 거기선 하네스 넷을 다 보여 줬다(self-update 가 «새 하네스» 를 보고 재설치했다, #5029).
+//  POSIX 는 링크 하나만 둔다. 윈도우는 링크에 권한이 필요하고 node 설치 폴더에 하네스가 같이 깔리지 않으므로 종전 그대로 둔다.
+export function nodeOnlyDir(root) {
+  if (WIN) return dirname(process.execPath);
+  const dir = join(root, "node-only-bin");
+  mkdirSync(dir, { recursive: true });
+  if (!existsSync(join(dir, "node"))) symlinkSync(process.execPath, join(dir, "node"));
+  return dir;
 }
 
 // 실 브라우저를 못 열게 하는 env 조각 — **lively CLI 를 프로세스로 띄우는 테스트는 반드시 얹는다.**

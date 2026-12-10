@@ -1,7 +1,7 @@
 // 외부 앱 연결 «길» 판정(org/connect-routes.ts) — 사양 R1~R18(#4970 — 설계 지식 onboarding-single-flow-connect-in-own-ai-4970 의 «길» 절).
 //  실행: npm run build && node dist/org/connect-routes.test.js
 import assert from "node:assert/strict";
-import { decideRoutes, type AppRouteFacts, type RouteState } from "./connect-routes.js";
+import { decideRoutes, pickMemberTokenRoute, type AppRouteFacts, type RouteState } from "./connect-routes.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -15,6 +15,60 @@ const view = (f: AppRouteFacts): { states: RouteState[]; rec: string | null; blo
   const d = decideRoutes(f);
   return { states: d.routes.map((r) => r.state), rec: d.recommended >= 0 ? d.routes[d.recommended]!.kind : null, blocked: d.blocked_before.map((i) => d.routes[i]!.kind) };
 };
+
+// ── (#5999 결정 6) 구성원 토큰 길(라이블리 앱 · 개인 토큰)은 한 사람에게 하나만 보인다 ──
+// 엣지 표(app 상태 × token 상태 × 워크스페이스 설정 → 보이는 길):
+//  M1 둘 다 연결 전                         → app(앞선 길) · token 은 숨김
+//  M2 app 준비 중(매니지드) · token 연결 전  → token(지금 쓸 수 있는 길) · 막힌 app 을 앞에 내밀지 않는다
+//  M3 app 관리자에게 요청 · token 연결 전    → token
+//  M4 app 앱 등록(관리자) · token 연결 전    → app(등록은 지금 할 수 있는 일)
+//  M5 token 으로 모으는 중 · app 연결 전     → token(쓰는 길) — 설정이 app 이어도 그대로
+//  M6 설정 token · 둘 다 연결 전             → token
+//  M7 설정 app · app 이 막힘                 → token(정한 길이 이 사람에게 막혀 있으면 지금 할 수 있는 길 — 막다른 길을 내밀지 않는다)
+//  M8 설정이 그 앱에 없는 길                 → 무시(자동)
+//  M9 Claude 커넥터는 구성원 토큰이 아니다   → 그대로 남는다(보이는 길 = 구성원 토큰 하나 + ai)
+//  M10 구성원 토큰 길이 하나뿐인 앱          → 그대로 · 숨김 없음
+const shownOf = (f: AppRouteFacts, pref?: "app" | "token" | null) => {
+  const d = decideRoutes(f, { pref });
+  return { shown: d.routes.map((r) => `${r.kind}:${r.state}`), hidden: d.hidden.map((r) => `${r.kind}:${r.state}`), rec: d.recommended >= 0 ? d.routes[d.recommended]!.kind : null, blocked: d.blocked_before.length };
+};
+t("M1 둘 다 연결 전 → 앞선 길(라이블리 앱) 하나만 보인다", () => {
+  assert.deepEqual(shownOf({ app: app(), token: token() }), { shown: ["app:connect"], hidden: ["token:connect"], rec: "app", blocked: 0 });
+});
+t("M2·M3 라이블리 앱이 막혔으면(준비 중 · 관리자에게 요청) 지금 쓸 수 있는 개인 토큰이 보인다 — 막힌 길을 앞에 내밀지 않는다", () => {
+  assert.deepEqual(shownOf({ app: app({ ready: false, heldBy: "lively" }), token: token() }), { shown: ["token:connect"], hidden: ["app:preparing"], rec: "token", blocked: 0 });
+  assert.deepEqual(shownOf({ app: app({ ready: false }), token: token() }), { shown: ["token:connect"], hidden: ["app:ask_admin"], rec: "token", blocked: 0 });
+});
+t("M4 관리자에게는 앱 등록이 지금 할 수 있는 일이다 → 라이블리 앱", () => {
+  assert.deepEqual(shownOf({ app: app({ ready: false, canRegister: true }), token: token() }).shown, ["app:register"]);
+});
+t("M5 이미 쓰는 길이 먼저다 — 개인 토큰으로 모으는 사람에게 라이블리 앱을 내밀지 않는다(설정이 app 이어도)", () => {
+  const f = { app: app(), token: token({ meConnected: true, collecting: true }) };
+  assert.deepEqual(shownOf(f).shown, ["token:collecting"]);
+  assert.deepEqual(shownOf(f, "app").shown, ["token:collecting"]);
+  assert.deepEqual(shownOf({ app: app(), token: token({ meConnected: true }) }, "app").shown, ["token:set_scope"], "연결만 해 둔 길도 쓰는 길이다");
+  assert.deepEqual(shownOf({ app: app({ meConnected: true, collecting: true }), token: token({ meConnected: true, collecting: true }) }).shown, ["app:collecting"], "둘 다 모으는 중이면 앞선 길");
+});
+t("M6·M7·M8 워크스페이스가 정한 길 — 있으면 그 길 · 그 길이 막혀 있으면 지금 할 수 있는 길 · 그 앱에 없는 길이면 무시", () => {
+  assert.deepEqual(shownOf({ app: app(), token: token() }, "token").shown, ["token:connect"]);
+  assert.deepEqual(shownOf({ app: app({ ready: false }), token: token() }, "app").shown, ["token:connect"], "★ 정한 길이 막혔는데 그 길만 내밀면 구성원은 아무것도 못 한다");
+  assert.deepEqual(shownOf({ app: app({ ready: false, heldBy: "lively" }), token: token() }, "app").shown, ["token:connect"]);
+  assert.deepEqual(shownOf({ app: app({ ready: false, canRegister: true }), token: token() }, "app").shown, ["app:register"], "등록할 수 있는 사람에게는 정한 길(앱 등록)이 보인다");
+  assert.deepEqual(shownOf({ app: app({ ready: false }), token: token({ meConnected: true, canCollect: false }) }, "app").shown, ["app:ask_admin"], "전부 막혔으면 첫 길 — 막힌 사정을 말한다");
+  assert.deepEqual(shownOf({ token: token() }, "app").shown, ["token:connect"]);
+  assert.deepEqual(shownOf({ app: app(), token: token() }, null).shown, ["app:connect"]);
+});
+t("M9 Claude 커넥터는 구성원 토큰 길이 아니다 — 구성원 토큰 길 하나와 함께 남는다", () => {
+  const d = shownOf({ app: app({ ready: false, heldBy: "lively" }), ai: ai(null), token: token() });
+  assert.deepEqual(d.shown, ["ai:connect", "token:connect"]);
+  assert.deepEqual(d.hidden, ["app:preparing"]);
+});
+t("M10 구성원 토큰 길이 하나뿐인 앱은 그대로다 · 숨기는 것이 없다", () => {
+  assert.deepEqual(shownOf({ token: token() }), { shown: ["token:connect"], hidden: [], rec: "token", blocked: 0 });
+  assert.deepEqual(decideRoutes({ app: app(), token: token() }).member_token_kinds, ["app", "token"]);
+  assert.deepEqual(decideRoutes({ app: app(), ai: ai(null) }).member_token_kinds, ["app"]);
+  assert.equal(pickMemberTokenRoute([]), null);
+});
 
 t("R1 매니지드 슬랙·라이블리 앱 준비 중·Claude 미연결 → 추천 ai · 앞에 «준비 중» app", () => {
   assert.deepEqual(view({ app: app({ ready: false, heldBy: "lively", canRegister: true }), ai: ai(null) }),
@@ -67,7 +121,8 @@ t("R9 정책 blocked·unknown(못 읽음) → ai «꺼짐» — 권하지 않는
 });
 
 t("R10 깃허브 셀프호스트·일반 구성원·앱 미등록 → 추천 token · 앞에 «관리자에게 요청» app", () => {
-  assert.deepEqual(view({ app: app({ ready: false }), token: token() }), { states: ["ask_admin", "connect"], rec: "token", blocked: ["app"] });
+  //  (#5999 결정 6) 막힌 라이블리 앱은 보이지 않는다 — 구성원 토큰 길은 지금 쓸 수 있는 하나(개인 토큰)만.
+  assert.deepEqual(view({ app: app({ ready: false }), token: token() }), { states: ["connect"], rec: "token", blocked: [] });
 });
 
 t("R11 깃허브 개인 토큰으로 모으는 중 → 추천 token(앱이 준비돼 있어도)", () => {

@@ -17,20 +17,25 @@ import { connectVariant } from "../org/delivery/connect-skills.js";
 import { decideConnectNext, type ConnectNext } from "../org/connect-next.js";
 import { slackCollectState } from "./slack-connect.js";
 import { notionCollectState } from "./notion-connect.js";
-import { googleCollectState } from "./google-connect.js";
+import { googleCollectState, memberGoogleConnection } from "./google-connect.js";
 import {
   clickupCollectCapabilities, figmaCollectCapabilities, githubCollectCapabilities, gitlabCollectCapabilities,
-  linearCollectCapabilities, outlookCollectCapabilities,
+  linearCollectCapabilities, outlookCollectCapabilities, zoteroCollectCapabilities,
 } from "./member-collect-apps.js";
 import { githubAppReady } from "../org/credentials/oauth-broker.js";
-import { decideRoutes, type AppRouteFacts, type ConnectRoute } from "../org/connect-routes.js";
+import { z } from "zod";
+import { decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectRoute, type MemberTokenRoute } from "../org/connect-routes.js";
+import { connectRoutePrefs, setConnectRoutePref } from "../org/store/connect-route-pref.js";
+import { TOGGLE_APPS, memberToolsOffApps, setMemberTools } from "../org/store/connect-pref.js";
 import { registrationView, type RegistrationView } from "../org/connect-registration.js";
+import { registrationEditable } from "../org/connect-unregister.js";
 import { memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
 import { connectorOfApp } from "../org/collect/connector-names.js";
 import { listMemberSecretsPublic, memberOwner } from "../org/credentials/member-secret-store.js";
 import { GITHUB_TOKEN_KIND, isGithubAppToken, pickGithubSlot } from "../org/credentials/github-token-source.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { getOrgProfile } from "../org/store.js";
+import { collectorStallNote, listCollectors, type CollectorView } from "../org/store/collectors.js";
 
 interface Probe {
   app_ready: boolean; me_connected: boolean; collecting: boolean; note?: string | null;
@@ -78,18 +83,29 @@ export function githubSlotKindOf(rows: ReadonlyArray<GithubRow>): "app" | "token
   return slot ? (isGithubAppToken(slot) ? "app" : "token") : null;
 }
 
+/** 켜져 있는데 켠 사람의 키가 금고에 없다 — «모으는 중» 대신 이 한 줄을 보인다(collector-orphans.ts). */
+export function orphanNote(runner: string | null, callerId: string): string {
+  return runner && runner !== callerId
+    ? `수집기는 켜져 있지만 켠 사람(${runner})의 연결이 지워져 모으지 못하고 있습니다 — 내 연결로 다시 켜면 이어서 모읍니다`
+    : "수집기는 켜져 있지만 연결이 지워져 모으지 못하고 있습니다 — 다시 연결하면 이어서 모읍니다";
+}
+
 /** makeMemberTokenCollect 가 만든 상태 도구(org_<앱>_collect)를 그대로 부른다 — 상태 계산을 여기서 다시 하지 않는다. */
-function memberCollectProbe(caps: Capability[], system: string): (user: LivelyUser) => Promise<Probe> {
+export function memberCollectProbe(caps: Capability[], system: string): (user: LivelyUser) => Promise<Probe> {
   const get = caps.find((c) => c.name === `org_${system}_collect`);
   if (!get) throw new Error(`org_${system}_collect 가 없다`);
   return async (user) => {
-    const s = await get.handler({}, user) as { enabled?: boolean; me_connected?: boolean; app_ready?: boolean; needs_scope?: boolean; member?: string | null };
+    const s = await get.handler({}, user) as { enabled?: boolean; me_connected?: boolean; app_ready?: boolean; needs_scope?: boolean; member?: string | null; member_connected?: boolean | null };
+    const runner = typeof s.member === "string" && s.member ? s.member : null;
+    //  켜진 깃발이 아니라 «켠 사람이 아직 키를 쥐고 있나» 로 모으는 중을 판정한다 — 키가 지워진 수집기를 «모으는 중» 이라 하지 않게.
+    const orphaned = !!s.enabled && s.member_connected === false;
     return {
       app_ready: s.app_ready === undefined ? true : !!s.app_ready,
       me_connected: !!s.me_connected,
-      collecting: !!s.enabled,
-      runner: typeof s.member === "string" && s.member ? s.member : null,
-      note: s.enabled && s.needs_scope ? "수집은 켜져 있지만 모을 범위가 비어 있습니다" : null,
+      collecting: !!s.enabled && !orphaned,
+      runner,
+      note: orphaned ? orphanNote(runner, user.userId)
+        : s.enabled && s.needs_scope ? "수집은 켜져 있지만 모을 범위가 비어 있습니다" : null,
     };
   };
 }
@@ -100,10 +116,13 @@ export const CONNECT_APPS: readonly AppSpec[] = [
     app: "slack", label: "슬랙", needsApp: true, registerBy: "admin", routes: { app: true, aiApp: "slack" },
     probe: async (user) => {
       const s = await slackCollectState(user.userId);
-      const collecting = s.search.enabled || s.bot.enabled;
+      //  검색 수집기는 켠 사람의 연결로 돈다 — 그 연결이 지워졌으면 모으는 중이 아니다(봇 수집기는 봇 토큰이 따로 지킨다).
+      const searchOrphaned = s.search.enabled && s.search.member_connected === false;
+      const collecting = (s.search.enabled && !searchOrphaned) || s.bot.enabled;
       return {
         app_ready: s.app_ready, me_connected: s.me_connected, collecting,
-        note: collecting && !s.bot.available ? "봇이 아직 설치되지 않아, 공개 채널만 모읍니다" : null,
+        note: searchOrphaned && !s.bot.enabled ? orphanNote(s.search.member, user.userId)
+          : collecting && !s.bot.available ? "봇이 아직 설치되지 않아, 공개 채널만 모읍니다" : null,
       };
     },
   },
@@ -136,12 +155,25 @@ export const CONNECT_APPS: readonly AppSpec[] = [
     app: "google", label: "구글", needsApp: true, registerBy: "admin", routes: { app: true, aiApp: "gmail" },
     probe: async (user) => {
       const s = await googleCollectState(user.userId);
-      return { app_ready: s.ready, me_connected: !!s.connected, collecting: s.collectors.some((c) => c.enabled) };
+      //  켜진 수집기마다 그 token_source 의 사람이 아직 구글 연결을 쥐고 있나 — 지워졌으면 모으는 중이 아니다.
+      const on = s.collectors.filter((c) => c.enabled);
+      const live = await Promise.all(on.map(async (c) => {
+        const m = c.token_source?.startsWith("member:") ? c.token_source.slice("member:".length) : null;
+        if (!m) return true;
+        return m === user.userId ? !!s.connected : !!(await memberGoogleConnection(m).catch(() => null));
+      }));
+      const collecting = live.some(Boolean);
+      const orphanOf = on.find((_, i) => !live[i])?.token_source?.slice("member:".length) ?? null;
+      return {
+        app_ready: s.ready, me_connected: !!s.connected, collecting,
+        note: !collecting && on.length ? orphanNote(orphanOf, user.userId) : null,
+      };
     },
   },
   { app: "outlook", label: "아웃룩", needsApp: true, registerBy: "admin", routes: { app: true }, probe: memberCollectProbe(outlookCollectCapabilities, "outlook") },
   { app: "clickup", label: "클릭업", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(clickupCollectCapabilities, "clickup") },
   { app: "figma", label: "피그마", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(figmaCollectCapabilities, "figma") },
+  { app: "zotero", label: "조테로", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(zoteroCollectCapabilities, "zotero") },
 ];
 
 export interface ConnectAppStatus {
@@ -161,9 +193,68 @@ export interface ConnectAppStatus {
   /** 권하는 길(routes 의 자리) · 그보다 앞의 막힌 길들(관리자에게 요청 · 라이블리 준비 중 · 꺼짐). */
   recommended: number | null;
   blocked_before: number[] | null;
+  /**
+   * (#5999 결정 6) 이 앱의 구성원 토큰 길이 둘 이상일 때만 — 관리자가 어느 길로 연결할지 정하는 칸의 사실.
+   *  kinds = 이 앱이 가진 길(우선순위 순) · pref = 워크스페이스가 정한 길(null = 정하지 않음 — 자동) · can_set = 이 사람이 바꿀 수 있나.
+   *  구성원에게 보이는 길(routes)은 어느 경우든 하나다. 바꾸기는 org_connect_route_set.
+   */
+  route_choice?: { kinds: MemberTokenRoute[]; pref: MemberTokenRoute | null; can_set: boolean } | null;
+  /**
+   * (#5999 결정 4) 이 사람이 이 앱의 «AI 가 내 계정으로 직접 사용» 을 켜 두었나 — 기본 true. false 면 연결은 그대로인데 이 사람의 도구 호출만 막힌다.
+   *  바꾸기는 me_connect_tools_set. 설정을 못 읽었으면 true(막지 않는 쪽 — 집행과 같은 판정).
+   */
+  tools_on?: boolean;
   /** 라이블리 앱 길이 «앱 등록»·«관리자에게 요청»(앱 미준비)일 때만 — 등록 안내(화면 앱 등록 칸 · 스킬 앱 등록 절과 같은 데이터). */
   registration?: RegistrationView | null;
+  /**
+   * (#4991) 등록한 뒤의 «앱 등록 보기 · 바꾸기 · 지우기» 를 이 사람에게 보이나 — 셀프호스트(회사가 앱을 쥔다) · 등록할 수 있는 사람 ·
+   *  앱이 준비됨 · 이 서버가 그 앱을 쥠(릴레이 아님). 매니지드는 라이블리 클라우드가 앱을 쥐어 늘 false 다.
+   */
+  can_edit_registration: boolean;
+  /**
+   * (#5040) 켜져 있는데 자동 수집이 멈춘 수집기 — 연속 실패로 서킷 브레이커가 그 주기 잡을 껐다. 비어 있으면 멈춘 것이 없다.
+   *  note 는 사람에게 할 말(무엇이 몇 번 실패 · 마지막 오류 · 다시 켜는 길). 다시 켜기 = org_collector_upsert {id, enabled:true}.
+   */
+  stalled_collectors: StalledCollector[];
   error?: string;
+}
+
+export interface StalledCollector { id: number; label: string; note: string }
+
+/** (#5999) 구성원 토큰 수집기가 사람마다 하나인 프리셋 — ClickUp 만 워크스페이스에 하나라 빠진다. */
+const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail"]);
+
+/** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 둘이다(드라이브·지메일 — google-connect.ts). */
+const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail"] };
+
+/**
+ * (#5040) 그 앱의 수집기 중 켜져 있는데 자동 수집이 멈춘 것. 순수 — 시험이 직접 부른다.
+ *  사람마다 하나인 수집기(perMember — instance_key `<instance>:<구성원 id>`, member-collect.ts memberInstanceKey)는
+ *  부른 사람의 것만 본다 — 남의 멈춘 수집기를 내 앱 상태로 말하면 남의 이름이 보이고, [다시 켜기]가 남의 수집기를 켠다.
+ */
+export function stalledOf(
+  app: string,
+  collectors: ReadonlyArray<Pick<CollectorView, "id" | "preset_key" | "instance_key" | "label" | "enabled" | "sync_job" | "last_run"> & { config?: Record<string, string> }>,
+  memberId: string,
+): StalledCollector[] {
+  const presets = PRESETS_OF_APP[app] ?? [app];
+  const out: StalledCollector[] = [];
+  for (const c of collectors) {
+    if (!presets.includes(c.preset_key)) continue;
+    if (c.instance_key.includes(":") && !c.instance_key.endsWith(`:${memberId}`)) continue;
+    //  (#5999) 사람마다 하나가 되기 전의 옛 단일 수집기(키에 구성원이 없다)도 주인이 있다 — 남의 연결로 도는 것은 내 것이 아니다.
+    const ts = String(c.config?.token_source ?? "");
+    if (!c.instance_key.includes(":") && ts.startsWith("member:") && ts !== `member:${memberId}` && PER_MEMBER_PRESETS.has(c.preset_key)) continue;
+    const note = collectorStallNote(c);
+    if (note) out.push({ id: c.id, label: c.label, note });
+  }
+  return out;
+}
+
+/** (#5040) 멈춘 수집기가 있으면 모으는 길(app·token)에 표시한다 — 상태·순위는 그대로. 순수. */
+export function markStalled(routes: ConnectRoute[], stalled: ReadonlyArray<StalledCollector>): ConnectRoute[] {
+  if (!stalled.length) return routes;
+  return routes.map((r) => r.state === "collecting" && r.kind !== "ai" ? { ...r, stalled: true as const } : r);
 }
 
 /**
@@ -224,10 +315,16 @@ const orgConnectStatus: Capability = {
     "외부 앱 연결 상태를 앱마다 한 번에 돌려준다 — 연결 스킬(liv-connect)의 첫 걸음. " +
     "prereq{vault_ready(자격 금고 키 — 없으면 어떤 연결도 저장 못 함)·callback_url(외부 앱에 등록할 콜백 주소, gateway_url 미설정이면 null)} · " +
     "can_collect(수집 켜기 가능) · apps[]{app·label·skill(넘길 스킬)·connect_url(라이블리 화면 절대 주소)·note · " +
-    "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 / " +
+    "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
+    "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
-    "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다)) · " +
-    "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만)}. " +
+    "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다) / " +
+    "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
+    "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
+    "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
+    "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
+    "route_choice{kinds·pref·can_set}(구성원 토큰 길이 둘 이상인 앱만 — 워크스페이스가 정한 길 · 바꾸기는 org_connect_route_set) · " +
+    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set)}. " +
     "옛 칸(variant·next·app_ready·me_connected·collecting·can_register)도 함께 온다. 앱 하나의 조회가 실패해도 나머지는 돌려준다(그 앱만 error · routes=null).",
   scope: "memory", input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/connect-status"], parse: () => ({}) }] },
@@ -252,10 +349,16 @@ const orgConnectStatus: Capability = {
     ]);
     const aiMine = aiMe === undefined ? null : aiStatusByName(aiMe?.connectors ?? []);
     const aiLogin = aiMe === undefined ? null : claudeLoginOf(aiMe?.scan);
+    //  (#5040) 자동 수집 멈춤 — 수집기 목록을 한 번 읽어 앱마다 가른다. 못 읽으면 멈춤 표시 없이 종전대로(fail-open).
+    const collectors = await listCollectors().catch(() => [] as CollectorView[]);
+    //  (#5999 결정 6) 워크스페이스가 정한 길 — 못 읽으면 정하지 않은 것으로(자동).
+    const prefs = await connectRoutePrefs().catch(() => ({} as Record<string, MemberTokenRoute>));
+    //  (#5999 결정 4) 이 사람이 꺼 둔 «내 계정으로 직접 사용» — 못 읽으면 꺼 둔 것이 없는 것으로.
+    const toolsOff = await memberToolsOffApps(user.userId).catch(() => new Set<string>());
     const apps = await Promise.all(CONNECT_APPS.map(async (a): Promise<ConnectAppStatus> => {
       const canRegister = a.registerBy === "admin" ? admin : canCollect;
       const common = {
-        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister,
+        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
       };
       try {
@@ -264,18 +367,27 @@ const orgConnectStatus: Capability = {
           variant, needsApp: a.needsApp, appReady: p.app_ready,
           canRegister, canCollect, meConnected: p.me_connected, collecting: p.collecting,
         });
-        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin }));
+        const pref = prefs[a.app] ?? null;
+        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin }), { pref });
+        const routeChoice = d.member_token_kinds.length > 1
+          ? { kinds: d.member_token_kinds, pref: pref && d.member_token_kinds.includes(pref) ? pref : null, can_set: admin } : null;
         const appRoute = d.routes.find((r) => r.kind === "app");
         const registration = appRoute && !p.app_ready && (appRoute.state === "register" || appRoute.state === "ask_admin")
           ? registrationView(a.app, { callbackUrl, gatewayUrl: profileUrl }) : null;
+        const canEditRegistration = registrationEditable({ app: a.app, heldBy, canRegister, appReady: p.app_ready });
+        const stalled = p.collecting ? stalledOf(a.app, collectors, user.userId) : [];
+        const note = [...stalled.map((s) => s.note), p.note].filter(Boolean).join(" ") || null;
         return {
-          ...common, app_ready: p.app_ready, me_connected: p.me_connected, collecting: p.collecting, next, note: p.note ?? null,
-          routes: d.routes, recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
+          ...common, app_ready: p.app_ready, me_connected: p.me_connected, collecting: p.collecting, next, note,
+          routes: markStalled(d.routes, stalled), recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
+          can_edit_registration: canEditRegistration, stalled_collectors: stalled,
+          ...(routeChoice ? { route_choice: routeChoice } : {}),
         };
       } catch (e) {
         return {
           ...common, app_ready: null, me_connected: null, collecting: null, next: null, note: null,
-          routes: null, recommended: null, blocked_before: null, error: (e as Error)?.message?.slice(0, 200) ?? "조회 실패",
+          routes: null, recommended: null, blocked_before: null, can_edit_registration: false, stalled_collectors: [],
+          error: (e as Error)?.message?.slice(0, 200) ?? "조회 실패",
         };
       }
     }));
@@ -283,4 +395,58 @@ const orgConnectStatus: Capability = {
   },
 };
 
-export const connectStatusCapabilities: Capability[] = [orgConnectStatus];
+const routeSetInput = {
+  app: z.string().describe("앱 키(org_connect_status 의 apps[].app — 예: github)"),
+  route: z.enum(["app", "token", "auto"]).describe("app = 라이블리 앱 · token = 개인 토큰 · auto = 정하지 않음(지금 쓸 수 있는 길 중 앞선 것)"),
+};
+type RouteSetInput = z.infer<z.ZodObject<typeof routeSetInput>>;
+
+const orgConnectRouteSet: Capability = {
+  name: "org_connect_route_set", title: "외부 앱 연결 길 정하기(관리자)",
+  description:
+    "외부 앱을 구성원 토큰으로 연결하는 길이 둘 이상인 앱(org_connect_status 의 route_choice 가 있는 앱 — 지금은 깃허브: 라이블리 앱 · 개인 토큰)에서 " +
+    "이 워크스페이스가 어느 길로 연결할지 정한다. 구성원에게는 늘 길 하나만 보인다 — 정하지 않으면(auto) 그 사람이 지금 쓸 수 있는 길 중 앞선 것, " +
+    "정하면 그 길. 이미 다른 길로 연결해 모으고 있는 사람의 연결은 그대로 둔다(그 사람에게는 쓰고 있는 길이 보인다). 관리자. " +
+    "REST 등가: POST /api/ui/org/connect/route {app, route}.",
+  scope: "admin", input: routeSetInput, mutates: true,
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/connect/route"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: RouteSetInput, user: LivelyUser, ctx) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    if (!isAdmin(user)) throw new HttpError(403, "연결 길은 관리자만 정할 수 있습니다");
+    const app = String(input.app ?? "").trim().toLowerCase();
+    const spec = CONNECT_APPS.find((a) => a.app === app);
+    if (!spec) throw new HttpError(404, `모르는 앱입니다: ${app}`);
+    const kinds = (["app", "token"] as const).filter((k) => spec.routes[k]);
+    if (kinds.length < 2) throw new HttpError(409, `${spec.label}은(는) 구성원 토큰으로 연결하는 길이 하나뿐이라 정할 것이 없습니다`);
+    const route = input.route === "auto" ? null : input.route;
+    if (route && !isMemberTokenRoute(route)) throw new HttpError(400, "route 는 app · token · auto 중 하나여야 합니다");
+    const changed = await setConnectRoutePref(app, route, { actor: user.userId, source: ctx?.source ?? "web" });
+    return { ok: true, app, route: route ?? "auto", changed };
+  },
+};
+
+const toolsSetInput = {
+  app: z.string().describe("앱 키(org_connect_status 의 apps[].app)"),
+  enabled: z.boolean().describe("true = AI 가 내 계정으로 이 앱을 직접 쓴다(기본) · false = 쓰지 않는다(연결과 자료 가져오기는 그대로)"),
+};
+type ToolsSetInput = z.infer<z.ZodObject<typeof toolsSetInput>>;
+
+const meConnectToolsSet: Capability = {
+  name: "me_connect_tools_set", title: "이 앱을 AI 가 내 계정으로 직접 쓰게 할지(나)",
+  description:
+    "내 연결은 그대로 두고, AI 가 이 앱을 **내 계정으로 직접 쓰는 것**(도구 호출)만 켜고 끈다. 끄면 내 세션의 그 앱 도구 호출이 나가지 않는다 — " +
+    "자료 가져오기(수집)는 계속 돌고 로그인 정보도 지워지지 않는다. 나에게만 적용된다(다른 구성원 · 워크스페이스 설정은 그대로). " +
+    "지금 값은 org_connect_status 의 apps[].tools_on. REST 등가: POST /api/ui/me/connect/tools {app, enabled}.",
+  scope: null, input: toolsSetInput, mutates: true,
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/me/connect/tools"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: ToolsSetInput, user: LivelyUser) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    const app = String(input.app ?? "").trim().toLowerCase();
+    if (!TOGGLE_APPS.has(app)) throw new HttpError(404, `이 앱에는 «내 계정으로 직접 사용» 스위치가 없습니다: ${app}`);
+    if (typeof input.enabled !== "boolean") throw new HttpError(400, "enabled 는 true 또는 false 여야 합니다");
+    const changed = await setMemberTools(user.userId, app, input.enabled);
+    return { ok: true, app, tools_on: input.enabled, changed };
+  },
+};
+
+export const connectStatusCapabilities: Capability[] = [orgConnectStatus, orgConnectRouteSet, meConnectToolsSet];

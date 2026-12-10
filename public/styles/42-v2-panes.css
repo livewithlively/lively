@@ -5,10 +5,55 @@
    ───────────────────────────────────────────────────────────────────────────── */
 
 /* ── 골격 ── */
-.pn-wrap { --pn-head-h: 42px; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.pn-wrap { --pn-head-h: 42px; --pn-bighead-h: 52px; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* #5858 기본 = 가장 얇은 한 줄 머리 52(상민님 2026-12-01 «지금 현재 최대로 줄였을때 모습이 디폴트로해주고, 드래그로 늘릴수있게 해줘») — head-grip.ts HEAD_H.def 와
+   같은 값이다(손잡이는 기본이면 값을 안 적고 이 줄에 맡긴다). 아래 · 42-v2-dock.css 주석의 «기본 113» 은 이제 사다리의 한 칸(두 줄 머리)을 말한다. */
+/* #5319 머리 줄 높이 사다리(원준 2026-11-06 «경계 드래그해서 높이 줄이거나 키울 수 있게 · 반응형으로») — 손잡이(v2/head-grip.ts)가 --pn-bighead-h 를
+   52~150 사이로 민다(#5858 부터 기본 52 · 80 아래는 한 줄 머리 hd-one). 큰 머리의 두 줄 높이(--hd-r)와 단추 높이(--hd-b)는 그 값에서 푼다:
+   ① 113 ↔ 150 · 97  줄 36 그대로, 위아래 공기만(28 ~ 8)   ② 97 → 89  공기 8 → 4   ③ 89 → 80  줄 · 단추 36 → 32.5(글자 15 그대로)
+   곁칸 머리 줄 독의 사다리는 42-v2-dock.css(--pn-dock-row). */
+.pn-wrap { --hd-r: clamp(32px, calc((var(--pn-bighead-h) - 15px) / 2), 36px); --hd-b: var(--hd-r); }
 /* #4443 — **머리 줄 높이는 한 값**(원준 2026-09-30: "상단 탭 부분 높이 … 터미널 세션의 상단 바 부분이랑 같게 맞춰라"). 곁칸 탭 줄과
    세션 머리줄(.sc-head)이 같은 --pn-head-h 를 읽어, 두 열의 아래선이 한 줄로 이어진다(종전 37px vs 42px 로 5px 어긋나 있었다). */
 @media (min-width: 901px) { .pn-wrap .sc-head { height: var(--pn-head-h); min-height: 0; padding-top: 0; padding-bottom: 0; } }
+/* #5319 큰 머리는 두 줄이라 위 한 줄 높이에 묶지 않는다. 넓은 화면(카드 아님)은 --pn-bighead-h(113 = 16 + 36 + 8 + 36 + 16 + 아랫선)로
+   못 박고(36-chat.css 큰 머리 격자) 곁칸 머리 줄 독(42-v2-dock.css .dock-top)도 같은 값을 읽어 두 열의 아랫선이 한 줄로 잇는다(원준 2026-11-05).
+   아래 auto 는 카드(.pn-body.cm)의 한 줄 머리 몫이다. */
+@media (min-width: 901px) { .pn-wrap .sc-head.sc-head--big { height: auto; min-height: var(--pn-head-h); padding-top: 14px; padding-bottom: 10px; } }
+@media (min-width: 901px) { .pn-body:not(.cm) .sc-head.sc-head--big { height: var(--pn-bighead-h); min-height: 0; padding-top: 16px; padding-bottom: 16px; } }
+/* #5319 높이 사다리 — 위아래 공기 = (높이 - 선 1 - 줄 둘 - 틈 8) / 2, 바닥 3. 150 을 넘는 공기는 가운데 정렬(align-content)이 나눈다. */
+@media (min-width: 901px) { .pn-wrap .pn-body:not(.cm) .sc-head.sc-head--big { position: relative; align-content: center;
+  padding-top: clamp(3px, calc((var(--pn-bighead-h) - 81px) / 2), 28px); padding-bottom: clamp(3px, calc((var(--pn-bighead-h) - 81px) / 2), 28px); } }
+/* 손잡이 — 머리 아랫선 위 6px 에 눕는다(머리는 overflow hidden 이라 밖으로 못 나간다). 넓은 화면의 큰 머리 · 곁칸 머리 줄 독에만. 끄는 동안 둘 다 파란 선. */
+.pn-head-grip { display: none; }
+@media (min-width: 901px) {
+  .pn-body:not(.cm) .sc-head.sc-head--big > .pn-head-grip, .pn-pane.dock-top > .pn-tabbar > .pn-head-grip { display: block; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; z-index: 8; cursor: row-resize; touch-action: none; }   /* 8 — 머리 줄 독(.pn-dock z 6) 위에(실측: 독 줄 안에 누운 손잡이를 독이 가로챘다) */
+  .pn-head-grip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--blue); opacity: 0; transition: opacity .12s; }
+  .pn-head-grip:hover::after, .pn-head-grip:focus-visible::after, body.pn-head-dragging .pn-head-grip::after { opacity: .7; }
+  .pn-head-grip:focus-visible { outline: none; }
+  body.pn-head-dragging { cursor: row-resize; user-select: none; -webkit-user-select: none; }
+  body.pn-head-dragging iframe, body.pn-head-dragging webview { pointer-events: none; }
+}
+/* 한 줄 머리(#5319, 원준 2026-11-06 «2열 이하로 댕겨서 줄이려면 줄일 수 있도록 · 우측 곁칸 라인도 같이») — 80 아래로 끌면(52까지, head-grip.ts ONE_ROW_BELOW)
+   두 줄 격자가 한 줄 flex 가 된다: [● 이름 #번호] [얼굴] [자료] │ [복제·옮기기 ▾] …… [모델 · 추론강도] [연결 상태 | 화면 복구] [⋯]. 단추는 36 그대로,
+   공기 = (H - 37) / 2. 폭은 두 줄 몫을 한 줄이 쓰니 접는 차례를 당긴다(아래 @container) — 이름은 14em 에서 …. 곁칸 독 줄은 H 를 따라 타일이 준다(42-v2-dock.css). */
+@media (min-width: 901px) {
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head.sc-head--big { display: flex; flex-wrap: nowrap; align-items: center; gap: 0 8px; --hd-r: 36px; --hd-b: 36px;
+    padding-top: clamp(2px, calc((var(--pn-bighead-h) - 37px) / 2), 20px); padding-bottom: clamp(2px, calc((var(--pn-bighead-h) - 37px) / 2), 20px); }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-head-top, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub { display: contents; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-titlebox { flex: 0 1 auto; min-width: 3em; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-titlebox .sc-title-t { max-width: 14em; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-lead, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-acts, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-sep { flex: none; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top { order: 8; margin-left: auto; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-head-r { order: 9; margin-left: 0; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-duo-t, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files > span { display: none; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files { width: 36px; padding: 0; justify-content: center; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-head-r .sc-termstat:not([hidden]) { max-width: 6.5em; }
+  @container schead (max-width: 1040px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top > .sc-ax-me:nth-child(n+5) { display: none; } }   /* 추론강도 */
+  @container schead (max-width: 860px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top .sc-ax-me:not([hidden]) { display: none; } }   /* 모델도 — [⋯ ▸ 이 세션 설정] 에 있다 */
+  @container schead (max-width: 720px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-faces { display: none; } }
+  @container schead (max-width: 620px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-acts, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-sep { display: none; } }
+}
 /* 사이드바 열의 폭 = 적어 둔 폭(--pn-side-w)과 상한 가운데 작은 쪽(#3870). 상한 = 격자 폭 - 세션 최소 폭 360px - 손잡이 6px,
    하한 220px(web/lib/side-card-geom.ts sideCap 과 같은 식). 상한을 **그릴 때** 맞추므로 격자가 잠깐 좁아져도 적어 둔 폭은
    깎이지 않고, 격자가 다시 넓어지면 제 폭으로 돌아온다. */
@@ -88,6 +133,8 @@
 .pn-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; border-radius: 6px; }
 .pn-tab-lead { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 7px; background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac, var(--muted-2)) 26%, var(--line)); color: var(--ac, var(--muted-2)); }
 .pn-tab-lead .pn-i.sm { width: 14px; height: 14px; }
+/* 웹 칸 탭 = 그 사이트의 파비콘(원준 2026-12-07) — 아이콘과 같은 자리 · 같은 크기. 작은 칩 안에서 제 비율로. */
+.pn-tab-lead .pn-tab-fav { display: block; width: 14px; height: 14px; object-fit: contain; border-radius: 3px; }
 .pn-tab-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pn-tab-x { position: absolute; left: 7px; top: 50%; margin-top: -10px; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted-2); cursor: pointer; opacity: 0; pointer-events: none; }
 .pn-tab-x:hover { background: var(--line); color: var(--ink); }
@@ -166,6 +213,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 /* (원준 2026-08-20) 알약 폐지 — 좌상단을 비워 둘 이유가 없다. */
 .pn-eyebrow { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-sub); flex: none; }
 .pn-eyebrow .sep { color: var(--muted-2); }
+/* #5598 문패의 «누가 보나» 꼬리표 — 누르면 프로젝트 [공유] 창 */
+.pn-door-acc { display: inline-flex; align-items: center; padding: 0; border: none; background: none; font: inherit; cursor: pointer; border-radius: 999px; }
+.pn-door-acc:hover .pj-acc-tag { background: rgba(var(--tint-ink), .12); color: var(--ink); }
 .pn-state.run { color: var(--blue); font-weight: 700; }
 .pn-state.done { color: var(--mint-deep); font-weight: 700; }
 .pn-state.todo { color: var(--muted); }
@@ -189,7 +239,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-door { container-type: inline-size; container-name: pndoor; }
 @container pndoor (max-width: 820px) { .pn-move { padding: 0 6px; } .pn-move .pn-move-t { display: none; } }
 /* 확인 창 — anchoredPopover 는 자리만 잡는다(배경·테두리·그림자는 패널이 갖는다, 45-v2-side-swap.css .sw-pop 과 같은 규약). */
-.fk-pop { width: 340px; padding: 16px 16px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+.fk-pop { width: 380px; padding: 16px 16px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 12px 32px rgba(var(--shadow-ink), .16);
   /* 한글은 낱말 단위로 줄을 바꾼다 — 글자 단위면 «만듭니/다.» 처럼 끝 글자 하나가 다음 줄로 떨어진다(스테이지 실측). */
   word-break: keep-all; overflow-wrap: anywhere; }
@@ -200,6 +250,17 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
   border-radius: 9px; background: var(--bg-tint); }
 .fk-list li { display: flex; align-items: flex-start; gap: 7px; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .fk-list li .pn-i { flex: none; margin-top: 3px; color: var(--blue); }
+/* #5925 — «원래 함께 보던 사람도 초대» 칸(기본 꺼짐 — 복제본은 처음엔 나만 본다) */
+.fk-share { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; font-size: 12.5px; color: var(--ink); cursor: pointer; }
+.fk-share input { margin: 0; flex: none; }
+/* 띄울 컴퓨터 — 이름표는 위, 칸은 대화창 폭 전체. 컴퓨터 이름(«laibeulliui-Macmini.local (공유) · 원래 세션이 있는 곳»)이 길어
+    옆에 두면 칸이 좁아 끝이 잘렸고, 높이를 28px 로 묶은 채 기본 select 의 위아래 여백(7px)이 남아 글자가 위아래로 잘렸다
+    (원준 2026-12-06 스크린샷). 높이는 글자에 맡기고 여백을 칸 안에서 다시 준다 · 오른쪽은 펼침 화살표 자리. */
+.fk-place { display: grid; gap: 5px; margin: 12px 0 2px; font-size: 12.5px; color: var(--ink); }
+.fk-place > span { color: var(--muted-2); }
+.fk-place .fk-place-sel { width: 100%; min-width: 0; box-sizing: border-box; height: auto; min-height: 34px;
+  padding: 7px 30px 7px 10px; font-size: 13px; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fk-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .fk-note.bad { color: var(--danger); }
 .fk-note[hidden] { display: none; }
@@ -207,7 +268,20 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .fk-go { gap: 6px; }
 .fk-go .pn-i { color: currentColor; }
 .fk-go[disabled], .fk-act .btn[disabled] { opacity: .6; cursor: default; }
-@media (max-width: 600px) { .fk-pop { width: min(340px, calc(100vw - 24px)); } }
+@media (max-width: 600px) { .fk-pop { width: min(380px, calc(100vw - 24px)); } }
+/* #6023 · #6024 «어느 컴퓨터에서 열까요» 창(v2/node-pick.ts) — 복제 창(.fk-*)의 틀에 줄 고르기만 더한다. */
+.nkp-lbl { margin: 12px 0 6px; font-size: 12.5px; color: var(--muted-2); }
+.nkp-opts { display: flex; flex-direction: column; gap: 6px; }
+.nkp-opt { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); cursor: pointer; min-width: 0; }
+.nkp-opt:hover { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
+.nkp-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.nkp-opt.off { opacity: .45; cursor: default; }
+.nkp-opt.off:hover { border-color: var(--line); }
+.nkp-radio { margin: 0; flex: none; accent-color: var(--blue); }
+.nkp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nkp-tag { margin-left: auto; flex: none; font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
+.nkp-tag.ok { color: var(--ok, #34d399); }
+.nkp-pop .fk-note { margin-top: 10px; }
 .pn-title { margin: 0; min-width: 0; font-size: 25px; font-weight: 800; letter-spacing: -.022em; line-height: 1.22; }
 /* 제목이 다시 왼쪽 끝이다(원준 2026-09-03, 순서 = 이름 › 번호 › 상태) — 링크 판의 좌측 패딩 8px 만큼
    당겨 **글자**가 문패 왼쪽에 딱 맞게 선다(패딩까지 맞추면 글자가 8px 안쪽으로 들어가 보인다). */
@@ -290,6 +364,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-pop-row .n { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pn-pop-row .n b { font-size: 12.5px; }
 .pn-pop-row svg { margin-top: 2px; color: var(--muted-head); }
+.pn-pop-row .pn-tab-fav { flex: none; width: 13px; height: 13px; margin-top: 3px; object-fit: contain; border-radius: 3px; }
 /* [모두 보기]의 한 줄 = **고르기(행) + 빼기(×)**. 띠에서 손이 안 닿는 탭도 여기선 늘 닿는다. */
 .pn-pop-line { display: flex; align-items: stretch; gap: 2px; border-radius: 8px; }
 .pn-pop-line.on { background: var(--bg-tint); }
@@ -757,7 +832,70 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-zoom.is-fit .pn-zoom-lbl { color: var(--blue); }
 /* 데스크톱 앱(#1829)에서는 이 칸이 <webview> 다 — 교체 요소라 내재 크기로 버티므로 flex 자식임을 명시한다. */
 webview.pn-webframe { display: flex; }
+
+/* ── AI 와 같이 쓰는 브라우저(#4993) — webview 는 칸 안이 아니라 body 아래 «브라우저 층»에 산다(v2/browser-tabs.ts) ──
+   층은 상자를 만들지 않는다(display: contents) — 탭마다 제 자리의 쌓임 높이로 뿌리 맥락에서 겨루게. 위치·크기·배율은
+   층이 매 틀 인라인으로 준다. 여기 규칙은 «모양»과 «끌기 보호»뿐이다. */
+.bt-layer { display: contents; }
+.bt-view { display: flex; border: 0; background: #fff; }
+/* 셸에서 시작한 끌기(경계·탭·글 선택)가 webview 위를 지나면 webview 가 마우스를 삼켜 끌기가 끊긴다 — 누르는 동안만 손을 뗀다. */
+.bt-layer.bt-passive .bt-view,
+body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt-view { pointer-events: none !important; }
+/* 겹침 판 — webview 와 같은 자리, 한 칸 위. 판 자체는 클릭을 통과시키고 안의 알약·안내만 받는다. */
+.bt-overlay { pointer-events: none; box-sizing: border-box; border-radius: 0; transition: box-shadow .2s ease; }
+.bt-overlay > * { pointer-events: auto; }
+/* AI 가 지금 이 탭을 조작하는 중 — 테두리 한 줄로 알린다(사람이 무엇이 움직이는지 안다). */
+.bt-overlay.bt-ai-on { box-shadow: inset 0 0 0 2px var(--purple); }
+.pn-web-live .pn-webstage { background: transparent; }
+/* 빈 탭 안내 — 겹침 판 가운데(webview 위). */
+.pn-web-empty { position: absolute; inset: 0; display: grid; place-content: center; gap: 6px; padding: 24px; text-align: center; background: var(--surface); pointer-events: none; }
+.pn-web-empty[hidden] { display: none; }
+.pn-web-empty-h { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+.pn-web-empty-p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.55; max-width: 320px; }
+/* 주소줄의 AI 표시 — 누르면 이 탭의 AI 조작을 멈춘다(사람은 계속 쓴다). */
+.pn-web-ai { flex: none; height: 24px; padding: 0 9px; border: 1px solid color-mix(in srgb, var(--purple) 45%, var(--line)); border-radius: 999px;
+  background: color-mix(in srgb, var(--purple) 10%, var(--bg)); color: var(--purple-text); font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.pn-web-ai[hidden] { display: none; }
+.pn-web-ai.busy::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--purple); vertical-align: 1px; animation: pn-web-ai-pulse 1s ease-in-out infinite; }
+.pn-web-ai.paused { border-color: color-mix(in srgb, var(--red, #E5484D) 45%, var(--line)); background: color-mix(in srgb, var(--red, #E5484D) 9%, var(--bg)); color: var(--red, #C8333A); }
+@keyframes pn-web-ai-pulse { 50% { opacity: .25; } }
+/* 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증)과 [완료]. 주소줄 바로 아래(무대를 덮지 않게 무대를 밀어낸다). */
+.pn-web-handoff { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--purple) 30%, var(--line));
+  background: color-mix(in srgb, var(--purple) 8%, var(--bg)); font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+.pn-web-handoff[hidden] { display: none; }
+.pn-web-ho-h { flex: none; font-weight: 800; color: var(--purple-text); }
+.pn-web-ho-t { flex: 1; min-width: 160px; word-break: keep-all; }
+.pn-web-ho-acts { flex: none; display: inline-flex; gap: 6px; }
+/* 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt. 앱 창 전체를 막는 시스템 창 대신 그 탭(겹침 판) 위에만 뜬다.
+   판이 탭 전체를 덮는다 — 떠 있는 동안 페이지는 멈춰 있어 눌러도 소용이 없다(시스템 창과 같은 뜻). 글은 페이지가 쓴 것이라 줄바꿈을 살린다. */
+.pn-web-dlg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 16px; background: rgba(var(--shadow-ink), .28); }
+.pn-web-dlg[hidden] { display: none; }
+.pn-web-dlg-card { box-sizing: border-box; width: min(420px, 100%); max-height: calc(100% - 8px); display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 16px 14px; border: 1px solid var(--line-net); border-radius: 12px; background: var(--bg); box-shadow: 0 12px 32px rgba(var(--shadow-ink), .22); }
+.pn-web-dlg-h { flex: none; margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
+.pn-web-dlg-m { min-height: 0; margin: 0; overflow: auto; font-size: 13.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }
+.pn-web-dlg-in { flex: none; box-sizing: border-box; width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line-net); border-radius: 8px;
+  background: var(--surface); font: inherit; font-size: 13px; color: var(--ink); }
+.pn-web-dlg-in[hidden] { display: none; }
+.pn-web-dlg-acts { flex: none; display: flex; justify-content: flex-end; gap: 6px; }
+.pn-web-dlg-acts .pn-web-btn[hidden] { display: none; }
 .pn-web-note { flex: none; padding: 6px 10px 8px; border-top: 1px solid var(--line); }
+/* ── 웹 판 원격 화면(#4993 (A)) — 데스크톱 앱 탭의 스크린샷을 그리고, 누르고 쓰는 것을 그 탭으로 보낸다(web/v2/remote-web.ts) ──
+   그림은 무대 안에 통째로 맞춰 넣는다(가로 · 세로 중 먼저 닿는 쪽, 가운데) — 무대가 구르지 않아야 휠이 전부 원격 페이지로 간다
+   (무대가 구르는데 휠을 막으면 세로로 긴 그림 아래에 영영 못 닿는다 — 격리 리뷰). 좌표는 그림 상자로 재므로 맞춤과 무관하다.
+   글은 숨긴 입력칸(sink)이 받는다 — 칸은 편집 칸이 아니라 한글 조합이 안 일어난다. 16px — 아이폰은 16px 미만 입력칸에
+   초점이 가면 화면을 확대한다(50-mobile.css 머리말). */
+.pn-remote-stage { overflow: hidden; }
+.pn-remote-img { position: absolute; inset: 0; margin: auto; display: block; max-width: 100%; max-height: 100%; width: auto; height: auto;
+  user-select: none; -webkit-user-select: none; -webkit-user-drag: none; cursor: default; }
+.pn-remote-sink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; margin: 0; resize: none; overflow: hidden; pointer-events: none; font-size: 16px; }
+.pn-remote-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+  text-align: center; font-size: 13px; line-height: 1.6; color: var(--muted); background: var(--surface); word-break: keep-all; }
+.pn-remote-msg[hidden] { display: none; }
+/* 아래 줄은 두 줄까지 — 긴 안내가 여러 줄로 서면 그림 칸이 줄어 같은 휠이 더 멀리 갔다(전문은 title). */
+.pn-remote-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* 화면이 굴리기를 따라오는 중 — 누르면 안 간다(«그림이 멈춘 뒤 다시»). 커서로 미리 알린다. */
+.pn-web-remote[data-behind] .pn-remote-img { cursor: progress; }
 /* ⚠ position: relative — 배율 알약이 이 칸의 오른쪽 아래에 선다(무대 안에 두면 내용과 함께 굴러간다). */
 .pn-ed-body { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
 /* ── 뷰어 무대 — 펴 놓은 것이 서는 자리 (#762) ─────────────────────────────────
@@ -984,6 +1122,24 @@ webview.pn-webframe { display: flex; }
 /* 초대받은 사람의 나가기 — 되돌리기가 내 손에 없는 동작이라 붉은 글자(채운 단추까지는 아니다 · 확인 창이 한 번 더 묻는다). */
 .pn-share-leave { color: var(--danger); }
 .pn-share-leave:hover { color: var(--danger-deep); background: var(--danger-bg); }
+/* #5598 프로젝트 [공유] 창 — 세션 [공유] 의 틀(.pn-share*)을 그대로 쓰고, 공개 범위 줄과 바꾸기 줄만 더한다. */
+.pj-share { width: 312px; }
+.pj-share-state { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink); }
+.pj-share-state .pj-acc-ic { width: 15px; height: 15px; color: var(--muted); }
+.pj-share-pending { color: var(--warn-deep, var(--muted)); }
+.pj-share-editor { display: flex; flex-direction: column; gap: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
+.pj-share-switch { display: flex; flex-direction: column; gap: 8px; }
+.pj-share-links { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.pj-share-link { align-self: flex-start; padding: 0; border: none; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--blue); cursor: pointer; }
+.pj-share-link:hover { text-decoration: underline; }
+.pj-share-leave { display: flex; flex-direction: column; gap: 8px; padding-top: 9px; border-top: 1px solid var(--line); }
+.pj-share-leave > .pn-share-leave { align-self: flex-start; }
+.pj-share-warn { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg-tint); font-size: 12px; line-height: 1.5; color: var(--ink); }
+/* 세션 [공유] · 새 세션 창 · 컴포저의 «프로젝트도 함께 보게 돼요» 안내 */
+.pn-share-projnote { padding: 7px 9px; border-radius: 8px; background: var(--bg-tint); color: var(--ink); }
+.pn-att-note { align-self: center; font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
+.term-invite-projnote { margin: 6px 0 0; }
+
 
 /* ── 타임라인 찾기 칸 (#762) ─────────────────────────────────────────────────
    머리 바의 [최신순][자세히] 과 같은 급이라 높이·반경을 맞춘다(28 · 8). 좁은 칸에서는 이 칸이 먼저 줄고
@@ -1039,3 +1195,33 @@ input.pn-ffind { flex: 0 1 200px; min-width: 96px; height: 28px; padding: 0 9px;
 .pn-tk-detail { padding: 6px 14px 14px 40px; }
 .pn-tk-add { margin: 10px 12px 12px; height: 36px; padding: 0 12px; border-radius: 10px; }
 .pn-tk-add .pn-tk-add-in { font-size: 13px; }
+
+/* ── #5319 세션 화면의 문패 — 한 줄 작은 글씨(원준 2026-11-04 v2 확정안) ─────────────────────────────────
+   세션을 보는 동안 이 화면의 제목은 세션 이름(머리줄 28px)이다. 문패는 «어느 프로젝트 안인가» 와 프로젝트에 하는 일
+   ([프로젝트 상세] · ⇄ · [새 세션])만 13px 한 줄로 말하고, 맨 오른쪽이 우측 사이드바 접기 · 펴기(.pn-door-side, ⌘⌥B)다.
+   프로젝트 화면(세션 없음)의 문패는 종전 그대로 크다. 폰은 이 문패를 통째로 접는다(50-mobile.css). */
+@media (min-width: 901px) {
+  .pn-door.in-sess { padding: 5px 12px 5px 24px; gap: 12px; }
+  .pn-door.in-sess .pn-door-l { align-items: center; gap: 8px; }
+  .pn-door.in-sess .pn-title { font-size: 13.5px; font-weight: 700; letter-spacing: 0; line-height: 1.4; }
+  .pn-door.in-sess .pn-title-btn { gap: 6px; padding: 2px 6px; border-radius: 7px; }
+  .pn-door.in-sess .pn-door-l .pn-title-btn { margin-left: -6px; }
+  .pn-door.in-sess .pn-title-ic { width: 15px; height: 15px; }
+  .pn-door.in-sess .pn-title-penbtn { width: 22px; height: 22px; }
+  .pn-door.in-sess .pn-eyebrow { font-size: 12px; }
+  .pn-door.in-sess .pn-door-r { gap: 6px; }
+  .pn-door.in-sess .pn-door-btn { height: 26px; padding-top: 0; padding-bottom: 0; font-size: 12px; }
+  .pn-door.in-sess .btn-ghost.pn-door-btn { border-color: transparent; color: var(--ink-sub); }
+  .pn-door.in-sess .btn-ghost.pn-door-btn:hover { border-color: var(--line-net); }
+  /* 4차 KRDS(원준 2026-11-05) — 프로젝트 이름 17/700 · 번호 · 상태 15 · 단추 15/500(칠한 [새 세션] 700). 줄 높이는 그대로(30px 단추). */
+  .pn-door.in-sess .pn-title { font-size: 17px; line-height: 1.5; }
+  .pn-door.in-sess .pn-eyebrow { font-size: 15px; }
+  .pn-door.in-sess .pn-door-btn { height: 30px; font-size: 15px; font-weight: 500; }
+  .pn-door.in-sess .btn-primary.pn-door-btn { font-weight: 700; }
+}
+.pn-door-side { display: inline-grid; place-items: center; width: 30px; height: 30px; margin-left: 2px; padding: 0; flex: none;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-head); cursor: pointer; }
+.pn-door-side:hover { background: var(--bg-tint); color: var(--ink); }
+.pn-door-side:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.pn-door-side .pn-i { width: 18px; height: 18px; }
+.pn-door-side:not(.on) { color: var(--ink-sub); }

@@ -17,7 +17,7 @@ import { api, el } from './core.js';
 /** 하네스별 자동화 기본값 — 서버 catalog.ts AUTOMATION_DEFAULTS 와 **같은 값**을 사람 말로 적는다.
  *  ⚠ 여기는 표시 전용이다(전송되는 값이 아니다). 서버가 정본이고, 화면은 «비우면 무엇이 되는지»만 말한다. */
 const AUTO_LABEL: Record<string, { model: string; effort: string }> = {
-  claude: { model: 'opus', effort: 'low' },
+  claude: { model: 'sonnet', effort: 'high' },
   codex: { model: 'gpt-5.6-sol', effort: 'medium' },
   antigravity: { model: 'gemini-3.8-flash-high', effort: 'high' },
   grok: { model: 'grok-4.6', effort: 'medium' },
@@ -102,7 +102,7 @@ export function runConfig(cur: Partial<RunConfigValue> | null, style: string): R
       const cfg = await api('/api/ui/terminal/config');
       //  shell(=AI 없음)은 무인 배치를 돌릴 수 없으니 뺀다. 위탁 규약을 아는 하네스만 남긴다
       //  (서버 HEADLESS 표와 같은 넷 — 여기 목록이 더 넓으면 고른 즉시 접수가 거부된다).
-      const HEADLESS_OK = ['claude', 'codex', 'antigravity', 'grok'];
+      const HEADLESS_OK = ['claude', 'codex', 'antigravity', 'grok', 'cursor'];
       cat = ((cfg && cfg.harnesses) || []).filter((h: any) => h && HEADLESS_OK.includes(h.key));
       if (cat.length) fillHarness();
     } catch { /* graceful — 제공자 «자동» 만으로도 폼은 성립한다 */ }

@@ -10,6 +10,8 @@ import { api, busy, cardHead, el, errorNote, profileAvatar, state, toast, uiText
 import { copyButton, field, overlay, skeleton } from './ui-primitives.js';
 import { loadAdmin, rerenderPanel } from './admin-rerender.js';
 import { ctxPath } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
+import { effectiveGrants, gainText, legacyCount, lossText, migrationSummary, planTargetText, sourceTexts } from './lib/permissions.js';   // #5799 옛 방식 구성원 이관
+import { CUSTOM_CHOICE, LEGACY_CHOICE, MEMBER_DEFAULT_ROLE, PERMISSION_KEYS, PERMISSION_INFO, ROLE_GRANTS, ROLE_INFO, abilityText, accessChoiceOf, accessChoices, accessPayload, extraChoices, extrasForChoice, grantsFor, levelText, roleOfChoice, suggestRole } from './lib/permissions.js';   // #5799 역할 · 권한
 
 // ── 섹션(강제규칙·회사맥락) markdown 에디터 — 기본은 구성원에게 보이는 읽기 전용 뷰, 관리자는 [수정]을 눌러야 편집 ──
 async function profilesEditor(detail) {
@@ -117,10 +119,86 @@ function membersEditor(detail, data) {
     onclick: () => { location.hash = '#/system/member-add'; } }) : null;
   const bar = el('div', { class: 'admin-member-searchbar' }, members.length ? searchInp : el('span', {}), addBtn);
 
+  // 옛 방식 구성원 안내(#5799) — scope 로 권한을 받는 구성원이 남아 있으면 관리자에게 역할로 옮기는 길을 보여 준다. 0명이면 아무것도 없다.
+  const legacy = canEdit ? legacyCount(members) : 0;
+  const legacyNote = legacy ? el('div', { class: 'legacy-note' },
+    el('span', { text: '옛 방식으로 권한을 받는 구성원이 ' + legacy + '명 있습니다. 역할로 옮기면 보기와 고치기를 따로 줄 수 있습니다.' }),
+    el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '역할로 옮기기', onclick: () => openRoleMigration(detail) })) : null;
+
   detail.replaceChildren(el('div', { class: 'card' },
     cardHead('구성원 목록'),
+    legacyNote,
     (members.length || canEdit) ? bar : null,
     listCol));
+}
+
+// ── 옛 방식 구성원을 역할로 옮기기(#5799) — 미리보기(누가 어느 역할로 · 얻는 것 · 잃는 것 · DB 소스) → 골라서 옮긴다.
+//  계획은 서버가 계산한다(org_member_role_plan). 여기서는 보여 주고, 고른 사람만 org_member_role_apply 로 보낸다.
+//  한 번에 여러 사람의 권한이 바뀌므로 두 번 눌러야 옮긴다(첫 누름은 «N명을 옮깁니다 — 한 번 더»).
+function openRoleMigration(detail) {
+  const body = el('div', { class: 'role-migration' });
+  let back: any = null;
+  let keep = false;
+  let plan: any = null;
+  const picked = new Set<string>();
+  const load = async () => {
+    body.replaceChildren(el('p', { class: 'admin-hint', text: '계획을 불러오는 중…' }));
+    try {
+      plan = await api('/api/ui/org/members/role-plan?keep=' + (keep ? '1' : '0'));
+      picked.clear();
+      for (const r of plan.members) if (r.role) picked.add(r.id);
+      draw();
+    } catch (e) { body.replaceChildren(errorNote(e, '이관 계획을 불러오지 못했습니다')); }
+  };
+  const draw = () => {
+    const rows = plan.members as any[];
+    const goBtn = el('button', { class: 'btn btn-primary', type: 'button' });
+    let armed = false;
+    const syncBtn = () => { goBtn.textContent = armed ? picked.size + '명을 옮깁니다 — 한 번 더 누르세요' : '고른 ' + picked.size + '명 옮기기'; goBtn.disabled = !picked.size; };
+    const keepChk = el('input', { type: 'checkbox' });
+    keepChk.checked = keep;
+    keepChk.addEventListener('change', () => { keep = keepChk.checked; load(); });
+    const trs = rows.map((r) => {
+      const chk = el('input', { type: 'checkbox', 'aria-label': (r.display_name || r.id) + ' 옮기기' });
+      chk.checked = picked.has(r.id);
+      chk.disabled = !r.role;
+      chk.addEventListener('change', () => { if (chk.checked) picked.add(r.id); else picked.delete(r.id); armed = false; syncBtn(); });
+      const gains = (r.gains || []).map(gainText).join(', ');
+      const losses = (r.losses || []).map(lossText).join(', ');
+      return el('tr', { class: r.role ? '' : 'mig-skip' },
+        el('td', {}, chk),
+        el('td', { class: 'mig-name' }, el('div', { text: r.display_name || r.id }), el('div', { class: 'mig-sub', text: (r.scopes || []).join(' · ') || '권한 없음' })),
+        el('td', { text: planTargetText(r) }),
+        el('td', { class: gains ? '' : 'mig-none', text: gains || '—' }),
+        el('td', { class: losses ? 'mig-loss' : 'mig-none', text: losses || '—' }),
+        el('td', { class: (r.db_sources || []).length ? '' : 'mig-none', text: (r.db_sources || []).join(', ') || '—' }));
+    });
+    const withApps = rows.filter((r) => r.role && r.app_consents > 0).length;
+    goBtn.addEventListener('click', async () => {
+      if (!armed) { armed = true; syncBtn(); return; }
+      goBtn.disabled = true;
+      try {
+        const res: any = await api('/api/ui/org/members/role-apply', { method: 'POST', body: JSON.stringify({ ids: [...picked], keep }) });
+        await loadAdmin(true);
+        toast(res.moved.length + '명을 역할로 옮겼습니다' + (res.remaining ? ' — 옛 방식 ' + res.remaining + '명 남음' : ''));
+        if (back) back.remove();
+        rerenderPanel(detail, 'members-list', state.admin.data);
+      } catch (e) { toast(e.message, true); armed = false; syncBtn(); }
+    });
+    syncBtn();
+    //  replaceChildren 은 null 을 «null» 글자로 그린다 — 없는 조각은 걸러서 넣는다.
+    body.replaceChildren(...[
+      el('p', { class: 'admin-hint', text: '옛 방식 구성원 ' + plan.total + '명 — ' + migrationSummary(plan.counts) }),
+      el('label', { class: 'admin-check' }, keepChk, ' 역할이 낮추는 권한을 개별 권한으로 남기기 (잃는 것이 없어집니다)'),
+      el('div', { class: 'mig-scroll' }, el('table', { class: 'perm-table mig-table' },
+        el('thead', {}, el('tr', {}, ...['', '구성원 · 지금 권한', '옮길 곳', '얻는 것', '잃는 것', '지정할 DB 소스'].map((h) => el('th', { text: h })))),
+        el('tbody', {}, ...trs))),
+      withApps ? el('p', { class: 'admin-hint', text: '연결한 앱이 있는 구성원 ' + withApps + '명: 옮긴 뒤 그 앱은 지식 · 메모리와 분류체계 · 공유폴더를 «맥락» 하나로 읽습니다(둘 중 하나만 허락했어도 둘 다).' }) : null,
+      el('p', { class: 'admin-hint', text: 'DB 는 지금 조회하던 소스에만 지정됩니다. 나중에 등록하는 소스는 따로 지정해야 열립니다. 옮기기 전의 권한은 감사 로그에 남습니다.' }),
+      el('div', { class: 'admin-actions' }, goBtn)].filter(Boolean));
+  };
+  back = overlay('옛 방식 구성원을 역할로 옮기기', body);
+  load();
 }
 
 // ── 구성원 상세/편집 모달(#613 후속) — 카드 클릭 시 그리드 위에 오버레이로 띄운다.
@@ -135,7 +213,7 @@ function openMemberModal(m, data, detail) {
   let editing = isNew;
   const refreshGrid = () => rerenderPanel(detail, 'members-list', state.admin.data);
   const closeModal = () => { if (back) { back.remove(); back = null; } };
-  const blank = { id: '', kind: 'human', display_name: '', email: '', identities: [], body_md: '', state: 'active', scopes: ['items', 'context'] };
+  const blank = { id: '', kind: 'human', display_name: '', email: '', identities: [], body_md: '', state: 'active', role: MEMBER_DEFAULT_ROLE, grants: {} };
   const rerender = () => {
     if (isNew) {
       memberForm(body, blank, data, detail, true, {
@@ -165,6 +243,49 @@ function openMemberModal(m, data, detail) {
   };
   rerender();
   back = overlay(isNew ? '구성원 추가' : ('구성원 · ' + (m.display_name || m.id)), body);
+}
+
+// 역할이 여는 일(#5799) — 권한 10개를 «이름 · 수준 · 할 수 있는 일» 한 줄씩. onExtra 를 주면(편집 폼) 역할보다 높은 수준을 얹는 고르기가 붙는다.
+//  custom(직접 고르기) 이면 고르기의 글이 «역할대로 / 얹기» 가 아니라 수준 그 자체다 — 역할에 얹는 것이 아니라 하나씩 정하는 것으로 읽히게.
+function permissionTable(role, extras, onExtra, custom = false) {
+  const g = grantsFor(role, extras);
+  const rows = PERMISSION_KEYS.map((pk) => {
+    const info = PERMISSION_INFO[pk];
+    const lv = g[pk];
+    const cells = [
+      el('td', { class: 'perm-name', text: info.label, title: info.definition }),
+      el('td', { class: 'perm-level' + (lv ? '' : ' perm-none'), text: levelText(pk, lv) + (!custom && extras && extras[pk] && extras[pk] === lv ? ' (개별 추가)' : '') }),
+      el('td', { class: 'perm-can', text: lv ? abilityText(pk, lv) : '—' }),
+    ];
+    if (onExtra) {
+      const choices = extraChoices(role, pk);
+      const sel = el('select', { 'aria-label': info.label + ' 개별 권한', disabled: choices.length ? undefined : '' });
+      sel.append(el('option', { value: '', text: custom ? levelText(pk, ROLE_GRANTS[role]?.[pk]) : '역할대로' }));
+      for (const c of choices) sel.append(el('option', { value: c, text: levelText(pk, c) + (custom ? '' : ' 얹기') }));
+      sel.value = (extras && extras[pk]) || '';
+      sel.addEventListener('change', () => onExtra(pk, sel.value));
+      cells.push(el('td', { class: 'perm-extra' }, sel));
+    }
+    return el('tr', {}, ...cells);
+  });
+  return el('table', { class: 'perm-table' }, el('tbody', {}, ...rows));
+}
+
+// 지금 권한과 출처(#5799) — 읽기 화면용. 본인 역할 ∪ 개별 권한 ∪ 소속 팀이 주는 것을 권한마다 «이름 · 수준 · 할 수 있는 일 · 어디서 왔나» 로.
+function effectiveTable(m) {
+  const g = effectiveGrants(m);
+  const rows = PERMISSION_KEYS.map((pk) => {
+    const info = PERMISSION_INFO[pk];
+    const lv = g[pk];
+    return el('tr', {},
+      el('td', { class: 'perm-name', text: info.label, title: info.definition }),
+      el('td', { class: 'perm-level' + (lv ? '' : ' perm-none'), text: levelText(pk, lv) }),
+      el('td', { class: 'perm-can', text: lv ? abilityText(pk, lv) : '—' }),
+      el('td', { class: 'perm-source' + (lv ? '' : ' perm-none'), text: sourceTexts(m, pk).join(', ') || '—' }));
+  });
+  return el('table', { class: 'perm-table' },
+    el('thead', {}, el('tr', {}, ...['권한', '수준', '할 수 있는 일', '어디서 왔나'].map((h) => el('th', { text: h })))),
+    el('tbody', {}, ...rows));
 }
 
 // 구성원 권한(scope) 옵션 — 보기/편집 공유. 서버 SCOPES(capabilities/scopes.ts) 전체와 일치시킨다.
@@ -231,7 +352,11 @@ function memberRead(root, m, data, detail, opts: any = {}) {
       roRow('종류', m.kind || 'human'),
       roRow('대표 이메일', m.email),
       roRow('상태', (m.state || 'active') === 'active' ? '활성' : '비활성'),
-      roRow('권한 (이 구성원 토큰의 scope)', scopeText),
+      //  #5799 — 역할을 받은 구성원은 역할과 그 역할이 여는 일을, 옛 방식 구성원은 고른 권한을 보여 준다.
+      m.role
+        ? field('권한', el('div', {}, el('div', { class: 'admin-ro', text: accessChoiceOf(m) === CUSTOM_CHOICE ? '직접 고른 권한' : '역할: ' + (ROLE_INFO[m.role]?.label || m.role) }),
+          effectiveTable(m)))
+        : roRow('권한 (직접 고른 권한 · 옛 방식)', scopeText),
       field('외부 계정 연결 (신원 매칭 키)', idnSummary(m.identities || [])),
       field('개인 레이어', el('div', { class: 'admin-ro admin-ro-pre', text: (m.body_md && m.body_md.trim()) || '—' })));
   } else {
@@ -288,6 +413,39 @@ function memberForm(root, m, data, detail, isNew, opts: any = {}) {
     scopeWrap.append(el('label', { class: 'admin-check scope-opt' }, chk, ' ' + label + ' (' + sk + ')'));
   }
 
+  // 권한 주는 방식(#5799) — 역할 넷 또는 «직접 고르기»(게스트 위에 권한을 하나씩 정한다). 고르면 그 방식이 여는 일을 권한마다 한 줄로 보여 준다.
+  //  옛 방식(scope 체크박스)은 **이미 옛 방식인 구성원을 고칠 때만** 남는다 — 새 구성원과 역할 구성원에게는 내놓지 않는다(옛 방식으로 들어가는 길을 닫는다).
+  //  옛 방식 구성원은 방식을 바꾸지 않고 저장하면 종전 그대로다(다른 칸만 고친 저장이 권한을 옮기지 않는다).
+  const CHOICE_TEXT = { [LEGACY_CHOICE]: '옛 방식 (바꾸지 않음)', [CUSTOM_CHOICE]: '직접 고르기' };
+  const roleSel = el('select', { 'aria-label': '역할' });
+  for (const ck of accessChoices(m, isNew)) roleSel.append(el('option', { value: ck, text: CHOICE_TEXT[ck] ?? ROLE_INFO[ck].label }));
+  roleSel.value = isNew && !m.role ? MEMBER_DEFAULT_ROLE : accessChoiceOf(m);
+  let extras = { ...(m.role ? (m.grants || {}) : {}) };
+  const roleBox = el('div', { class: 'role-box' });
+  const checkedScopes = () => SCOPE_OPTS.map(([sk]) => sk).filter((sk) => scopeChks[sk].checked);
+  const renderRole = () => {
+    const ck = roleSel.value;
+    const rk = roleOfChoice(ck);
+    scopeWrap.hidden = !!rk;
+    if (!rk) {
+      const near = suggestRole(checkedScopes());
+      const move = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '«' + ROLE_INFO[near].label + '» 역할로 옮기기' });
+      move.addEventListener('click', () => { roleSel.value = near; renderRole(); });
+      roleBox.replaceChildren(el('p', { class: 'admin-hint' },
+        ...uiText('권한을 하나씩 고르는 옛 방식입니다. 역할로 옮기면 보기와 고치기를 따로 줄 수 있고, DB 는 소스마다 지정한 사람만 조회합니다. '), move));
+      return;
+    }
+    extras = extrasForChoice(ck, extras);   // 역할이 이미 주는 것은 얹을 것이 아니다
+    const fromTeams = (m.team_access || []).map((t) => (t.name || '#' + t.team_id)).join(', ');
+    const custom = ck === CUSTOM_CHOICE;
+    roleBox.replaceChildren(...([
+      el('p', { class: 'admin-hint', text: custom ? '권한을 하나씩 정합니다. 맥락 보기는 모든 구성원의 바탕이라 뺄 수 없습니다.' : ROLE_INFO[rk].definition }),
+      permissionTable(rk, extras, (pk, lv) => { if (lv) extras[pk] = lv; else delete extras[pk]; renderRole(); }, custom),
+      fromTeams ? el('p', { class: 'admin-hint', text: '소속 팀(' + fromTeams + ')이 주는 권한은 여기에 더해집니다. 팀이 주는 권한은 [팀]에서 바꿉니다.' }) : null].filter(Boolean) as any[]));
+  };
+  roleSel.addEventListener('change', renderRole);
+  renderRole();
+
   // 외부 계정 연결(identities) — **여기선 읽기 전용**(#837).
   //  예전엔 여기서 system·external_id 를 **손으로 타이핑**했다. 그런데 ClickUp 숫자 id 를 어디서 찾는지 알 길이
   //  없고, 시스템명 오타는 조용히 매칭 실패로 끝났다. 매핑의 편집 SoT 는 [외부 자료 수집 ▸ 멤버 매핑]이다 —
@@ -304,8 +462,12 @@ function memberForm(root, m, data, detail, isNew, opts: any = {}) {
       id: isNew ? undefined : idIn.value.trim(), kind: kindSel.value, display_name: nameIn.value.trim(), nickname: nickIn.value.trim(),
       // identities 는 **보내지 않는다** — 서버가 보존하고, 편집은 [외부 자료 수집 ▸ 멤버 매핑]에서만 한다(#837).
       email: emailIn.value.trim(), body_md: bodyTa.value, state: stateSel.value,
-      // 체크된 권한 + 체크박스에 없는 권한은 보존 — 목록 누락으로 권한이 조용히 드롭되는 것 방지(안전망).
-      scopes: [...knownScopes.filter((sk) => scopeChks[sk].checked), ...(m.scopes || []).filter((sk) => !knownScopes.includes(sk))],
+      //  #5799 — 역할 방식이면 역할과 개별 권한만 보낸다(scopes 는 서버가 그 사본으로 정한다 — 함께 보내면 거절된다).
+      //   옛 방식(이미 옛 방식인 구성원만 고를 수 있다)이면 종전대로 scopes 를 보낸다.
+      ...(accessPayload(roleSel.value, extras) ?? {
+        // 체크된 권한 + 체크박스에 없는 권한은 보존 — 목록 누락으로 권한이 조용히 드롭되는 것 방지(안전망).
+        scopes: [...knownScopes.filter((sk) => scopeChks[sk].checked), ...(m.scopes || []).filter((sk) => !knownScopes.includes(sk))],
+      }),
     };
     // 사람(human) 구성원은 이메일이 로그인 아이디 → 신규 등록 시 필수(있어야 로그인 계정·초기 비번 발급). agent/system 은 불요.
     if (isNew && kindSel.value === 'human' && !payload.email) { toast('이메일을 입력하세요 — 로그인 아이디예요', true); return; }
@@ -354,7 +516,7 @@ function memberForm(root, m, data, detail, isNew, opts: any = {}) {
   root.replaceChildren(
     isNew ? el('span', { hidden: '' }, idIn) : field('아이디 (내부 식별자 · 변경 불가)', idIn), field('표시 이름', nameIn), field('닉네임 (활동 로그 등 표시 · 비우면 이름)', nickIn), field('종류', kindSel),
     field('대표 이메일', emailIn), field('상태', stateSel),
-    field('권한 (이 구성원 토큰의 scope)', scopeWrap),
+    field('권한 — 역할', el('div', {}, roleSel, roleBox, scopeWrap)),
     el('div', { class: 'field' }, el('label', { class: 'field-label', text: '외부 계정 연결 (신원 매칭 키)' }), idnWrap),
     field('개인 레이어', bodyTa),
     actions);

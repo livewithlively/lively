@@ -17,11 +17,13 @@ import { compactPicker } from './projects/popover.js';
 import { memberPicker } from './projects/files.js';
 import { sectionHead } from './admin-widgets.js';
 
-export async function sourceVisPolicyPanel(detail): Promise<void> {
-  const reload = () => sourceVisPolicyPanel(detail);
-  const head = () => sectionHead('자료 공개범위',
-    '슬랙·지메일 같은 커넥터로 수집되는 자료를 누가 볼 수 있는지 정합니다. 채널별로 예외를 둘 수 있어요.');
-  busy(detail, el('div', {}, head(), el('div', { class: 'card' }, skeleton('정책을 불러오는 중'))));
+//  bare(#5159) — [AI 주입기 설정 ▸ 공개범위] 페이지는 자기 상자·제목을 그린다. 그때는 머리·카드 없이 안쪽만 그린다.
+export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onChange?: () => void } = {}): Promise<void> {
+  const reload = () => { opts.onChange?.(); return sourceVisPolicyPanel(detail, opts); };
+  const head = () => (opts.bare ? null : sectionHead('자료 공개범위',
+    '슬랙·지메일 같은 커넥터로 수집되는 자료를 누가 볼 수 있는지 정합니다. 채널별로 예외를 둘 수 있어요.'));
+  const wrap = (...kids) => (opts.bare ? el('div', { class: 'svp-bare' }, ...kids) : el('div', { class: 'card' }, ...kids));
+  busy(detail, el('div', {}, head(), wrap(skeleton('정책을 불러오는 중'))));
 
   let data: any, targets: any;
   try { [data, targets] = await Promise.all([api('/api/ui/source-vis-policy'), api('/api/ui/source-vis-policy/targets')]); }
@@ -33,7 +35,7 @@ export async function sourceVisPolicyPanel(detail): Promise<void> {
           el('b', { text: '이 배포에는 자료 공개범위 정책 기능이 없어요' }),
           el('span', { text: String(e.message ?? '') }))
       : errorNote(e, '정책을 불러오지 못했습니다');
-    detail.replaceChildren(el('div', {}, head(), el('div', { class: 'card' }, body)));
+    replaceKids(detail, el('div', {}, head(), wrap(body)));
     return;
   }
 
@@ -51,11 +53,11 @@ export async function sourceVisPolicyPanel(detail): Promise<void> {
   const backfillBtn = el('button', { class: 'btn', type: 'button', text: '기존 자료에 소급 적용' });
   backfillBtn.onclick = () => openBackfill(reload);
 
-  detail.replaceChildren(el('div', {},
+  replaceKids(detail, el('div', {},
     head(),
-    el('div', { class: 'card' },
+    wrap(
       axisWarn,
-      el('p', { class: 'muted', text:
+      opts.bare ? null : el('p', { class: 'muted', text:
         '규칙은 앞으로 수집되는 자료에 적용됩니다. 채널을 지정한 규칙이 커넥터 전체 규칙보다 우선해요. ' +
         '이미 쌓인 자료에도 적용하려면 [기존 자료에 소급 적용]을 누르세요.' }),
       rules.length ? el('div', { class: 'svp-list' }, ...rules.map((r) => ruleRow(r, targets, reload)))
@@ -202,12 +204,16 @@ function openBackfill(reload) {
       const d = await api('/api/ui/source-vis-policy/backfill', { method: 'POST', body: JSON.stringify({}) });
       replaceKids(out,
         el('div', { class: 'svp-warn' },
-          el('b', { text: `${d.locked}건이 새로 잠깁니다` }),
-          el('span', { text: `검사 ${d.scanned}건 · 이미 잠김 ${d.already_locked}건 · 규칙 없음 ${d.no_rule}건` })),
+          el('b', { text: `${d.locked}건이 새로 잠기고 ${d.resynced ?? 0}건의 대상이 바뀝니다` }),
+          el('span', { text: `검사 ${d.scanned}건 · 이미 맞음 ${d.already_locked}건 · 규칙 없음 ${d.no_rule}건`
+            + (d.resync_refused ? ` · 볼 수 없어 넓히지 못함 ${d.resync_refused}건` : '')
+            + (d.unit_managed ? ` · 수집 단위가 정함 ${d.unit_managed}건` : '')
+            + (d.skipped_empty ? ` · 규칙 대상이 비어 건너뜀 ${d.skipped_empty}건` : '')
+            + (d.truncated ? ` · 한도에 걸려 오래된 자료는 못 봄` : '') })),
         (d.samples || []).length
           ? el('ul', { class: 'vax-samples' }, ...(d.samples || []).map((s) => el('li', { text: String(s) })))
           : null);
-      (go as any).disabled = !d.locked;
+      (go as any).disabled = !d.locked && !d.resynced;
     } catch (e: any) { out.replaceChildren(errorNote(e, '미리보기에 실패했습니다')); }
   })();
 
@@ -215,7 +221,11 @@ function openBackfill(reload) {
     (go as any).disabled = true;
     try {
       const d = await api('/api/ui/source-vis-policy/backfill', { method: 'POST', body: JSON.stringify({ dry_run: false }) });
-      toast(`${d.locked}건에 적용했습니다`); back.remove(); reload();
+      // 일부만 적용된 판을 «다 됐다» 로 읽지 않게 — 건너뛴 것·못 본 것이 있으면 같은 토스트에서 말하고, 읽을 수 있게 더 오래 띄운다.
+      const partial = (d.lock_busy ? ` · 다른 작업이 쥐고 있어 ${d.lock_busy}건은 건너뛰었습니다 — 다시 누르면 맞춥니다` : '')
+        + (d.truncated ? ' · 한도에 걸려 오래된 자료는 못 봤습니다' : '');
+      toast(`${d.locked}건을 잠그고 ${d.resynced ?? 0}건의 대상을 바꿨습니다` + partial, !!partial, partial ? 9000 : undefined);
+      back.remove(); reload();
     } catch (e: any) { (go as any).disabled = false; toast('적용하지 못했습니다 — ' + e.message, true); }
   };
 }

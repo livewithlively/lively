@@ -8,13 +8,13 @@
 //  두 축(read/write)이 아니라 '호출자가 그 작업의 성격으로 allowFallback 을 정한다'가 규약.
 import { itemsPool } from "../../db/client.js";
 import { encryptSecret, decryptSecret } from "./secret-box.js";
+import { KIND_RE, SCOPE_RE } from "./member-secret-rules.js";
 
 export const GATEWAY_OWNER = "gateway";
 export function memberOwner(memberId: string): string { return `member:${memberId}`; }
 
 // kind/scope_key 표면 위생 — 인젝션/키오염 방지(영숫자·._:-, 소문자 정규화). kind 는 필수, scope_key 는 ''(단일) 허용.
-const KIND_RE = /^[a-z0-9_]{1,40}$/;
-const SCOPE_RE = /^[A-Za-z0-9._:-]{0,120}$/;
+//  정규식은 입구 판정(member-secret-rules.ts)과 한 벌이다.
 export function normalizeKind(kind: unknown): string {
   const k = String(kind ?? "").trim().toLowerCase();
   if (!KIND_RE.test(k)) throw new Error(`자격 kind 형식 오류(소문자·숫자·_ 1~40자): ${k}`);
@@ -76,6 +76,15 @@ export async function listSecretsByKindPublic(kind: string): Promise<MemberSecre
   return (r.rows as Row[]).map(toPublic);
 }
 
+// 칸 하나의 공개 정보(시크릿 없음) — 목록이 숨기는 예약 칸(oauth:client)도 owner·kind·scope_key 로 콕 집으면 읽힌다.
+//  [외부 앱 연결]의 «앱 등록 보기» 가 등록한 때를 보이려고 쓴다(#4991). 관리자 판정은 호출자.
+export async function getMemberSecretPublic(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<MemberSecretPublic | null> {
+  const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3",
+    [owner, normalizeKind(kindRaw), normalizeScopeKey(scopeKeyRaw)]);
+  const row = r.rows[0] as Row | undefined;
+  return row ? toPublic(row) : null;
+}
+
 // upsert — secret 은 봉투 암호화(있을 때만; 없으면 기존 유지). meta 는 병합 아니라 교체(명시적). owner 검증은 호출자.
 export async function setMemberSecret(
   owner: string, kindRaw: unknown, scopeKeyRaw: unknown,
@@ -107,7 +116,17 @@ export async function deleteMemberSecret(owner: string, kindRaw: unknown, scopeK
   const kind = normalizeKind(kindRaw);
   const scopeKey = normalizeScopeKey(scopeKeyRaw);
   const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
-  return (r.rowCount ?? 0) > 0;
+  const deleted = (r.rowCount ?? 0) > 0;
+  //  그 칸으로 돌던 수집기를 끈다 — 안 그러면 키가 사라져도 «모으는 중» 깃발이 남는다(collector-orphans.ts).
+  //   지우는 길이 여럿(내 자격·관리자·OAuth 끊기)이라 여기 한 자리에서 한다. 동적 import 는 금고 ↔ 수집기 저장소 순환을 끊으려고.
+  //   best-effort — 끄기 실패가 삭제를 되돌리면 안 된다(그래도 상태 계산이 키 유무를 직접 보므로 화면은 맞다).
+  if (deleted) {
+    try {
+      const { stopOrphanedCollectors } = await import("./collector-orphans.js");
+      await stopOrphanedCollectors(owner, kind);
+    } catch (e) { console.warn(`stopOrphanedCollectors 실패(무시) owner=${owner} kind=${kind}: ${(e as Error).message}`); }
+  }
+  return deleted;
 }
 
 // 내부 — 복호 포함 조회(단일 owner). last_used_at 갱신(best-effort). 커넥터 주입 전용.

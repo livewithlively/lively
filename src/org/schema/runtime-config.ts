@@ -161,8 +161,23 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   //  (성능 때문에 껐는데 재부팅으로 되살아나면 안 된다). 기본 false=평소대로 자동 백필. 관리탭 ▸ 의미 검색 에서 사람이 토글.
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS embedding_backfill_paused BOOLEAN NOT NULL DEFAULT false;
+    -- #5204 지식 조각 검색 되돌리기. 끄면 찾기 · 자동 소환이 문서 벡터로 돌아간다(조각 색인과 임베딩은 계속 돈다).
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS knowledge_chunk_search BOOLEAN NOT NULL DEFAULT true;
+    -- 지식 연결 루프 스위치(키별 boolean). 키가 없으면 꺼짐 — 머지된 코드가 일일 반영으로 바로 배포되므로 켜는 시점은 조직이 정한다.
+    --  l2_autoresolve: 관리기(mismatch·outdated)가 실행 끝에 열린 발견을 다시 판정해 성립하지 않으면 닫는다.
+    --  l3_derive: 커밋 작업 기록의 변경 파일로 activity_touch 를 유도한다(activity/derive-touches.ts).
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS ontology_loops JSONB NOT NULL DEFAULT '{}'::jsonb;
+    -- #5827 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
+    --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT false;
+    -- #5918 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
+    --  꺼진 워크스페이스에는 주소 · 도구 · 앱이 없다(저장한 칸은 남는다). 읽기 · 쓰기는 vault/enabled.ts 가 따로 한다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT false;
     -- #1291 맥락 유형별 공개범위 켜기/끄기. 키가 없으면 '켜짐'(현행 동작) — 새 축이 추가돼도 자동으로 켜진 채 시작한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS visibility_axes JSONB NOT NULL DEFAULT '{}'::jsonb;
+    -- #5598 새 프로젝트 공개 방식 — 'invite'(초대제: 만든 사람과 초대한 사람만) | 'open'(전체 공개: 초안만 닫혔다가 풀리면 전원).
+    --  NULL = 아직 안 고름 = 초대제(v6/project-access.ts PROJECT_ACCESS_DEFAULT). 새 프로젝트의 기본값일 뿐, 있는 프로젝트는 안 바뀐다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS project_access TEXT;
   `);
 
   // ── org_runtime_config 확장(#1454 S2~S5): 매니지드 표면 노브 4종 — 전부 기본값이 '기존 동작 완전 불변'이라
@@ -227,6 +242,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     --   왜 워크스페이스 축인가: 사람이 안 보는 자리에서 도는 잡의 과금·귀속이 «누가 마지막으로 그 잡을 저장했나»
     --   (created_by)로 정해지면 안 된다(상민님 2026-09-16). 레인·잡의 명시 지정은 더 구체적이므로 여전히 이긴다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS context_job_policy JSONB NOT NULL DEFAULT '{}'::jsonb;
+    -- writing_format: AI 가 저장하는 서술(지식)의 형식 — 제목 길이·첫 줄 결론·강조 예산·금지어·문체 등.
+    --   빈 객체 = 제품 기본값(꺼짐). 조직이 바꾼 칸만 담는다 — 기본값을 여기 굳히면 제품 기본값 개선이 안 먹는다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS writing_format JSONB NOT NULL DEFAULT '{}'::jsonb;
   `);
   // ── org_runtime_config 확장(#4481 앱 v2-2): 앱 판 묶음 상한 — 판 하나 · 파일 하나 · 파일 수 · 워크스페이스 전체(MiB·개수).
   //  비면 '{}' = env LIVELY_APP_BUNDLE_POLICY → 코드 기본값(apps/app-bundle-policy.ts). 관리자 도구 app_bundle_limits 가 이 칸만 쓴다
@@ -246,7 +264,18 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS allow_member_ai_connectors BOOLEAN NOT NULL DEFAULT TRUE;
   `);
-  // ── org_runtime_config 확장(#4490 앱 v2-11): 작업 컨테이너 상한 — 워크스페이스 동시 · 실행 계정당 동시 · 대기열 · 대기 상한 · 실행 시간 ·
+  // ── org_runtime_config 확장(#5999 · 윤상민 2026-12-10 «B 방식»): 사람 없이 도는 작업(증류·분류·관리)을 구성원의 Claude **세션 로그인**으로
+  //  돌려도 되나. 기본 TRUE — 자료 정리 승인(setup-token)이 없어도 세션 로그인이 있으면 그것으로 돈다(구성원은 AI 로그인 한 번).
+  //  끄면 종전대로 자료 정리 승인이 있어야 돈다. 관리 도구 org_context_job_session_login_set 이 이 칸만 쓴다.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS context_job_session_login BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  // ── org_runtime_config 확장(#5999 결정 6): 외부 앱의 구성원 토큰 길을 워크스페이스가 정한다 — {앱 키: "app" | "token"}.
+  //  비면 '{}' = 정하지 않음(앱마다 지금 쓸 수 있는 길 중 앞선 것 하나가 보인다). 관리 도구 org_connect_route_set 이 이 칸만 쓴다.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS connect_route_pref JSONB NOT NULL DEFAULT '{}'::jsonb;
+  `);
+  // ── org_runtime_config 확장(#4490 앱 v2-11): 작업 컨테이너 상한 — 워크스페이스 동시 · 실행 계정당 동시 · 공용 시트당 동시(#5081) · 대기열 · 대기 상한 · 실행 시간 ·
   //  판 무응답 · 시작 상한. 비면 '{}' = env 시드 → 코드 기본값(org/policies/agent-job-policy.ts — 상민 2026-10-16 동시 2 · 대기 20 · 30분 ·
   //  15/60분 · 90초). 관리자 도구 agent_job_limits_set 이 이 칸만 쓴다(앱 판 상한과 같은 꼴).
   await pool.query(`
@@ -254,9 +283,22 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   `);
   // ── org_runtime_config 확장(#4488 앱 v2-9): 앱 AI 실행 — 상한(app_ai_policy: 사람당 동시 · 앱당 빈도 · 워크스페이스 동시 · 단발 시간 ·
   //  출력 토큰 · 앱당 하루 토큰 — org/policies/ai-run-policy.ts) · 실행 계정(app_ai_account: 워크스페이스 기본 실행 계정 + 앱별·작업별 덮어쓰기 ·
-  //  기본 모델 — ai-runs/plan.ts AiAccountSettings). 비면 '{}'. 관리 도구 app_ai_limits_set · app_ai_account_set 이 이 두 칸만 쓴다.
+  //  기본 모델 · 공용 시트 지정 service_seats(#5081) — ai-runs/plan.ts AiAccountSettings). 비면 '{}'. 관리 도구 app_ai_limits_set · app_ai_account_set ·
+  //  app_ai_service_seat_set 이 이 두 칸만 쓴다(app_ai_account 는 읽고 고쳐 쓰기를 한 트랜잭션 · 행 잠금으로 — ai-runs/store.updateAiAccountRow).
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS app_ai_policy JSONB NOT NULL DEFAULT '{}'::jsonb;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS app_ai_account JSONB NOT NULL DEFAULT '{}'::jsonb;
+  `);
+  // ── org_runtime_config 확장: record_scope_policy — 조직 기록 범위(#5016 후속). {scope: work_folders|anywhere, exclude_roots: [경로]}.
+  //  허용 목록은 종전 work_roots 칸이 그대로 맡는다(설치 때 ~/.lively/work-roots 로도 나간다). 비면 '{}' = 작업 폴더에서만 · 제외 목록 없음
+  //  (= 이 칸이 생기기 전 동작). 구성원은 컴퓨터마다 목록만 덮어쓴다(org_member.local_scope_pref) — 방식은 못 바꾼다.
+  //  관리자 도구 org_record_scope_set 이 이 칸과 work_roots 만 쓴다(store/runtime-config.ts — «한 칸 전용 입구» 규약).
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS record_scope_policy JSONB NOT NULL DEFAULT '{}'::jsonb;
+  `);
+  // ── org_runtime_config 확장: 하네스 자산 저장 시 위험 패턴 차단(org/harness-asset-risk.ts). 기본 FALSE — 끈 동안엔 저장 응답에
+  //  경고(risk_findings)만 싣는다. 관리자 도구 org_harness_asset_risk_policy_set 이 이 칸만 쓴다(«한 칸 전용 입구» 규약).
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS block_risky_harness_assets BOOLEAN NOT NULL DEFAULT FALSE;
   `);
 }

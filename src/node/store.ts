@@ -27,6 +27,9 @@ export interface OrgNode {
   platform: string | null; agent_ver: string | null; agent_caps: string[] | null; agent_harnesses: string[] | null; host: string | null;
   // #1849 — 노드가 hello 로 보고한 잠자기 억제 상태. NULL = **모름**(구 번들)이지 '안 걸림'이 아니다.
   keep_awake: KeepAwakeStatus | null;
+  // #5043 — 이 컴퓨터의 하네스 종료 규칙 값(sessions/node-stop-rule-policy.ts NodeStopRuleOverride). NULL·빈 칸 = 워크스페이스 기본값을 따른다.
+  //  읽는 쪽은 반드시 parseNodeStopRuleOverride 로 거른다(손으로 넣은 값·깨진 행이 끄는 시각을 흔들지 않게).
+  stop_rule?: unknown;
   last_seen: string | null; created_by: string | null; created_at: string; updated_at: string;
 }
 
@@ -97,8 +100,13 @@ export async function rotateNodeToken(id: string, actor?: string): Promise<{ nod
       { userId: node.owner_member, memberId: node.owner_member, scopes: [], label: `node:${id}` },
       actor ?? node.owner_member, "node-store", client,
     );
-    const r = await client.query(`UPDATE org_node SET token_hash=$2, updated_at=now() WHERE id=$1 RETURNING *`, [id, tokenHash]);
-    if (r.rowCount !== 1) throw new HttpError(404, `노드 없음: ${id}`);   // 회전 도중 삭제됐다 — 새 토큰도 롤백된다.
+    //  기대값 비교 — 위에서 읽은 토큰일 때만 바꾼다. 회전 둘이 겹치면 늦은 쪽이 앞 회전의 새 토큰을 모른 채 덮어, 그 토큰은 회수되지 않고
+    //   앞 호출자는 붙지 못하는 토큰을 받는다. 겹친 쪽은 롤백(새 토큰도 함께)하고 409 로 다시 하게 한다.
+    const r = await client.query(`UPDATE org_node SET token_hash=$2, updated_at=now() WHERE id=$1 AND token_hash IS NOT DISTINCT FROM $3 RETURNING *`, [id, tokenHash, node.token_hash]);
+    if (r.rowCount !== 1) {
+      if (!(await client.query(`SELECT 1 FROM org_node WHERE id=$1`, [id])).rowCount) throw new HttpError(404, `노드 없음: ${id}`);   // 회전 도중 삭제됐다 — 새 토큰도 롤백된다.
+      throw new HttpError(409, `노드 토큰이 그 사이 바뀌었습니다(다른 회전과 겹침) — 다시 시도하세요: ${id}`);
+    }
     // 구 토큰 회수는 **교체가 확정된 뒤**(같은 트랜잭션 안에서) — 순서가 뒤집히면 위 사고가 난다.
     if (node.token_hash) await revokeToken(node.token_hash, actor, "node-store", client).catch(() => { /* 이미 회수됐어도 계속 */ });
     return { node: r.rows[0] as OrgNode, token };
@@ -127,6 +135,11 @@ export async function revokeNodeToken(id: string, actor?: string): Promise<{ rev
   return { revoked: outcome === "revoked", outcome, node: id };
 }
 
+// 이름 바꾸기(#5965) — 보이는 이름만. 등록 뒤로 이 칸을 다시 쓰는 곳이 없어(createNode 만 넣는다) 에이전트가 다시 붙어도 덮이지 않는다.
+export async function setNodeName(id: string, name: string): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
+}
+
 export async function setNodeEnabled(id: string, enabled: boolean): Promise<void> {
   await itemsPool.query(`UPDATE org_node SET enabled=$2, updated_at=now() WHERE id=$1`, [id, enabled]);
 }
@@ -137,6 +150,11 @@ export async function setNodeEnabled(id: string, enabled: boolean): Promise<void
 //  중단시키면 결과를 잃는다). 즉시 끊어야 하면 enabled=false(연결 차단) 또는 태스크 취소를 쓴다.
 export async function setNodeShared(id: string, shared: boolean): Promise<void> {
   await itemsPool.query(`UPDATE org_node SET shared=$2, updated_at=now() WHERE id=$1`, [id, shared]);
+}
+
+/** #5043 — 이 컴퓨터의 하네스 종료 규칙 값. null = 전부 워크스페이스 기본값을 따른다. 합치기·검증은 부르는 쪽(node-stop-rule-policy.ts)이 끝냈다. */
+export async function setNodeStopRule(id: string, rule: Record<string, unknown> | null): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET stop_rule=$2::jsonb, updated_at=now() WHERE id=$1`, [id, rule === null ? null : JSON.stringify(rule)]);
 }
 
 /**

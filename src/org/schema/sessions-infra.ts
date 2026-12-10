@@ -30,6 +30,11 @@ export const CRON_ACTION_ALLOWLIST = [
   "agent_inject", "agent_headless",
   "ensure_managed_sessions", "wikilink_sweep", "preview_reconcile",
   "run_canary",            // #1657 — 상류 회귀 자동탐지(카나리)
+  "project_gc",            // 자동 생성 프로젝트 정리(방치·장기 미활동)
+  "app_server_job",        // 앱 v2 #121 — 앱 매니페스트 정기 작업의 server 갈래(행은 앱 설치만 만든다 — 부팅이 시드하지 않는다: 아래 #1289 롤백 메모)
+  "agent_routine",         // #5827 — 에이전트의 리듬(에이전트 기록 agent.routines). 행은 에이전트 변경안의 반영만 만든다(v6/record/agent-run.syncRoutineCrons — id agent:<key>:<리듬>).
+  "metric_measure",        // #5827 3단계 — 시스템이 재는 지표의 계산법 실행기. 행은 지표 계산법이 연다(v6/record/measure.ensureMeasureCron — id record:metric_measure).
+  "derive_activity_touches", // 커밋 작업 기록 → activity_touch 유도(ontology_loops.l3_derive)
 ] as const;
 
 /**
@@ -460,6 +465,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     --  그래서 #2592 의 겹침 판정(셀프 노드)에서 **면제**된다 — 사고로 생긴 셀프 노드와 갈리는 유일한 근거가
     --  이 선언이다. 그러므로 **관리자만** 켠다(routes 의 admin 게이트). 기본은 false = 종전 그대로.
     ALTER TABLE org_node ADD COLUMN IF NOT EXISTS session_host BOOLEAN NOT NULL DEFAULT false;
+    -- #5043 — 이 컴퓨터의 하네스 종료 규칙 값({enabled, done_minutes, asking_minutes, unknown_minutes}). NULL·빈 칸 = 워크스페이스 기본값
+    --  (session_reclaim_policy.node_stop_*)을 따른다. 판정은 sessions/node-stop-rule-policy.ts 한 곳이다.
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS stop_rule JSONB;
 
     -- shared 이관(#1540) — **컬럼을 방금 만든 경우에만** 백필한다.
     --  ⚠ 조건 없이 UPDATE 로 두면, 관리자가 공유를 끈 worker 노드가 게이트웨이 재시작마다 다시 공유로
@@ -616,6 +624,41 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  #4891 homeless — 사람 홈 없는 작업 컨테이너에서 도는 작업(앱 서버가 보낸 API 키 에이전트 작업). 그 작업 폴더는 앱 폴더뿐이고
   //   브로커는 멤버 홈을 붙이지 않는다(agent-jobs/launch.ts). 접수 때 정해지고 바뀌지 않는다.
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS homeless BOOLEAN NOT NULL DEFAULT false`);
+  //  #5081 shared_seat — 공용 시트로 도는 작업(앱 AI 실행이 접수). 자리(홈 · Claude 로그인)는 시트 계정 · 작업 AI 의 라이블리 신원은 보낸 사람.
+  //   접수 때 정해지고 바뀌지 않는다. ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽는다 — 롤 창에서 칸이 아직 없을 때(agent-jobs/store.ts SHARED_SEAT_COL).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS shared_seat BOOLEAN NOT NULL DEFAULT false`);
+  //  #1639 app_server_own — 앱 서버가 보낸, 물은 사람 본인의 구독 작업(앱 AI 실행이 접수). 자리는 그 사람의 홈 · 앱 폴더만 · 작업 AI 토큰은 앱 서버 급.
+  //   접수 때 정해지고 바뀌지 않는다. ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽는다 — 롤 창에서 칸이 아직 없을 때(agent-jobs/store.ts APP_SERVER_OWN_COL).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS app_server_own BOOLEAN NOT NULL DEFAULT false`);
+  //  #5082 app_instructions — 앱 판 지시(ai.instructions)의 글. 앱 AI 실행이 접수 때 부른 사람(주소)의 판에서 읽어 작업 행과 함께 적고, 판이 받아
+  //   하네스 시스템 지시로 싣는다(작업 폴더 지시는 읽지 않는다). 접수 때 정해지고 바뀌지 않는다 — 형식 재시도도 같은 글을 싣는다.
+  //   ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽는다 — 롤 창에서 칸이 아직 없을 때(agent-jobs/store.ts APP_INSTRUCTIONS_COL).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS app_instructions TEXT`);
+  //  mcp_only — 앱이 «라이블리 MCP 만» 으로 선언한 작업(ai.mcp_only). 판이 내장 도구를 끄고 앱 토큰의 MCP 만 싣는다(runner.claudeJobArgv).
+  //   접수 때 정해지고 바뀌지 않는다 — 이어받기 · 형식 재시도도 같은 값. ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽는다(agent-jobs/store.ts MCP_ONLY_COL).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS mcp_only BOOLEAN NOT NULL DEFAULT false`);
+  //  tool_allowlist — 앱이 그 작업의 에이전트가 쓸 라이블리 도구를 좁힌 목록(ai.tools · JSON 글 배열). 판이 뜰 때 작업 토큰의 도구 상한으로 싣는다
+  //   (agent-jobs/service.onBoot → auth_token.tool_ceiling). NULL = 좁히지 않음.
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS tool_allowlist JSONB`);
+  //  도구 호출 단계 — 판이 박동 · 결과에 싣는 최근 도구 호출(이름 · 입력 앞머리 · 시작 · 끝 · 오류 — agent-jobs/plan.ts AgentJobStep). 자기 작업 · 실행 보기가 준다.
+  //   ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽고 쓴다 — 롤 창에서 칸이 아직 없을 때(agent-jobs/store.ts STEPS_COL).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS steps JSONB`);
+  //  effort — 앱 AI 실행이 준 하네스 생각 깊이(`claude -p --effort` · agent-jobs/runner.EFFORT_LEVELS). 판이 하네스 인자로 싣는다(runner.claudeJobArgv).
+  //   NULL = 하네스 기본. 접수 때 정해지고 바뀌지 않는다 — 이어받기 · 형식 재시도는 앞 작업의 값을 잇는다.
+  //   ⚠ 코드는 이 칸을 COLS 에 넣지 않고 따로 읽는다 — 롤 창에서 칸이 아직 없을 때(agent-jobs/store.ts EFFORT_COL).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS effort TEXT`);
+  //  #5827 record_agent — 이 작업이 어느 에이전트의 실행인가(실행 행 org_app_ai_run.record_agent 와 같은 값). 판이 뜰 때 금지 도구를 그 에이전트 기준으로 빼고
+  //   (v6/record/denied-tools.deniedToolsOfJob), 작업 토큰이 기록 도구를 부르면 그 에이전트로 적는다(capabilities/record-identity). 없으면 종전(앱 기준).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS record_agent TEXT`);
+  //  #5101 transcript — API 키 작업의 하네스 대화 기록(gzip). API 키 작업은 이 작업만의 빈 설정 폴더에서 돌고 그 폴더는 끝나면 지워져, 그 대화를
+  //   이어받는 작업(형식 재시도 · 앱의 이어받기)이 읽을 기록이 남지 않는다 — 판이 끝에 올리고 이어받는 작업의 첫 말이 돌려받는다(agent-jobs/plan.TRANSCRIPT_GZ_MAX).
+  //   transcript_conv = 그 기록의 대화 id · transcript_bytes = 풀었을 때 크기. 보존은 정책 transcript_keep_days(지나면 비운다 · 행은 남는다).
+  //   ⚠ 이 칸들도 COLS 에 넣지 않는다(agent-jobs/store.setAgentJobTranscript 머리말 — 롤 창).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript BYTEA`);
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_conv TEXT`);
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_bytes INT`);
+  //  #5806 작업의 권한 상한 — 좁힌 토큰으로 시작한 작업만 적는다(agent-jobs/store.ts SCOPE_CEILING_COL · 롤 창에 COLS 밖).
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS scope_ceiling TEXT[]`);
   //  감시가 보는 것 — 열린 작업과, 끝났는데 아직 걷지 않은 작업만.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_job_open_idx ON org_agent_job(id) WHERE status IN ('queued','starting','running') OR reaped = false`);
   //  내 작업 · 그 앱의 작업 목록(최근 것부터).

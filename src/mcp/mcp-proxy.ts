@@ -11,7 +11,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
+import { UnauthorizedError, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { listProxyServers, getMcpServer, setMcpToolsSnapshot, getRuntimeConfig, getOrgProfile, type McpServer as McpServerRow } from "../org/store.js";
 import { resolveMemberSecret, GATEWAY_OWNER, getMemberSecret } from "../org/credentials/member-secret-store.js";
 import { makeSsrfFetch } from "../net/mcp-ssrf-fetch.js";
@@ -22,10 +22,12 @@ import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/chan
 import type { AwsCreds } from "../net/aws/aws-sigv4.js";
 import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { EXT_PREFIX, markExternalTool } from "../org/policies/tool-log.js";
-import { resolveUser, requireScope } from "../context.js";
+import { resolveUser, requireNeed } from "../context.js";
+import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireAppTool } from "../apps/principal.js";
-import { isScope } from "../auth/scopes.js";
+import { isScope, type Scope } from "../auth/scopes.js";
 import { jsonSchemaToZodShape, buildProxyAuthHeaders, proxyAuthFallback, CALLABLE_SCOPES } from "./dynamic-tools.js";
+import { appOfMcpServer, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { logger } from "../log.js";
 
 const NS = EXT_PREFIX; // 프록시 툴 네임스페이스 접두 — ext__<server>__<tool>. 빌트인·http_proxy 이름과 충돌 방지.
@@ -37,6 +39,25 @@ export interface ProxyTool { name: string; description?: string; inputSchema?: u
 // 주입 자격이 상류 응답/에러에 그대로 에코돼 로그·호출자에게 새는 것 방지(#746 리뷰) — 리터럴 스크럽. dynamic-tools 와 동일 패턴.
 export function redactSecret(text: string, secret: string | null | undefined): string {
   return secret && secret.length >= 8 ? text.split(secret).join("[REDACTED]") : text;
+}
+
+// 자격 여러 개를 스크럽한다 — 긴 것부터(한 값이 다른 값을 품어도 남김없이).
+function redactSecrets(text: string, secrets: readonly (string | null | undefined)[]): string {
+  return secrets.filter((s): s is string => !!s).sort((a, b) => b.length - a.length).reduce((t, s) => redactSecret(t, s), text);
+}
+
+/**
+ * 상류 오류 · 응답에서 지울 자격 — 주입한 값에 더해, oauth 는 **지금 금고에 있는 토큰**(access · refresh)까지.
+ *  연결 중 SDK 가 401 을 받고 토큰을 갱신하면(provider.saveTokens) 재시도 요청에는 새 access token 이 실린다 — 연결 전에 읽어 둔 값만
+ *  지우면 상류가 그 요청 헤더를 에코할 때 새 토큰이 남는다. 다시 읽기가 실패하면 주입한 값만 지운다.
+ */
+async function secretsToScrub(injected: string | null, authProvider?: OAuthClientProvider): Promise<string[]> {
+  const out: string[] = injected ? [injected] : [];
+  if (authProvider) {
+    const tk = await Promise.resolve().then(() => authProvider.tokens()).catch(() => undefined);
+    for (const s of [tk?.access_token, tk?.refresh_token]) if (s && !out.includes(s)) out.push(s);
+  }
+  return out;
 }
 
 // scope fail-closed 판정(#746 P2, B19 동형) — 미지정/무효/admin·runtime scope 는 프록시 등록 제외(기본 노출 금지). 순수, 테스트용 export.
@@ -83,6 +104,21 @@ async function connectUpstream(url: string, opts: { headers?: Record<string, str
   return client;
 }
 
+/**
+ * 새로고침 진단 탐침을 어디로 보내나(#5806, 순수 — 테스트용 export). 탐침은 자격을 `Bearer` 로 싣는다.
+ *  · SigV4 — 아무 탐침도 없다. 그 «자격» 은 AWS 비밀 키라 어디에도 싣지 않는다(서명에만 쓴다).
+ *  · 서버 주소로 보내는 탐침(url) — 정적 토큰(인증 방식 비어 있음 · bearer)일 때만. 그 토큰은 연결 때 이미 같은 주소로 간다.
+ *    oauth 는 SDK 가 토큰을 다룬다 — 진단이 따로 실어 보내지 않는다.
+ *  · 구글 Gmail 진단(gmail) — 서버 이름이 google-gmail 일 때만, 구글의 고정 주소(gmail.googleapis.com)로만 간다(그 토큰의 원래 받는 곳).
+ *  · 자격이 없으면 아무것도 없다.
+ */
+export function diagProbePlan(server: { name: string; auth_mode: McpServerRow["auth_mode"] }, secret: string | null): { url: boolean; gmail: boolean } {
+  if (!secret || server.auth_mode === "sigv4") return { url: false, gmail: false };
+  const gmail = server.name === "google-gmail";
+  const isStatic = server.auth_mode == null || server.auth_mode === "bearer";
+  return { url: isStatic && !gmail, gmail };
+}
+
 // 발행/새로고침 — 상류 tools/list 를 캡처해 스냅샷으로 저장(핀). 인증은 조직(gateway) 자격으로(목록은 계약이라 신원 무관, 있으면 사용).
 export async function refreshProxySnapshot(name: string, actor?: string): Promise<{ count: number; gmailWriteProbe?: string }> {
   const server = await getMcpServer(name);
@@ -111,7 +147,10 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
     const gw = await getMemberSecret(GATEWAY_OWNER, server.auth_kind, server.auth_scope_key ?? "");
     if (gw?.secret) { gwSecret = gw.secret; Object.assign(headers, buildProxyAuthHeaders(gw.meta, gw.secret).headers); }
   }
-  const client = await connectUpstream(server.url, { headers, authProvider, sigv4 });
+  const probe = diagProbePlan(server, gwSecret);   // #5806 — 진단 탐침이 자격을 어디로 싣는지는 이 한 판정이 정한다
+  let client: Client;
+  try { client = await connectUpstream(server.url, { headers, authProvider, sigv4 }); }
+  catch (err) { throw upstreamCallError(err, await secretsToScrub(gwSecret, authProvider)); }
   try {
     const { tools } = await client.listTools(undefined, { timeout: CALL_TIMEOUT_MS });
     const snap: ProxyTool[] = tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
@@ -119,7 +158,7 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
     // gmail create_draft "caller does not have permission" 규명(임시 진단): scope(compose)는 충분(구글 문서)한데 거부 →
     //  gmail MCP 가 하위 Gmail API 에러를 삼킨다. Gmail API 직접 drafts.create(dummy)로 구글 표준 error(reason) 확보.
     let gmailWriteProbe: string | undefined;
-    if (name === "google-gmail" && gwSecret) {
+    if (probe.gmail) {
       try {
         const raw = Buffer.from("To: probe@example.com\r\nSubject: lively-write-probe\r\n\r\nprobe", "utf8").toString("base64url");
         // gwSecret 은 auth() 갱신 전 캡처본(만료 가능 → 401 오염) → listTools 로 auth() 가 갱신한 vault 토큰을 다시 읽어 프로빙.
@@ -139,20 +178,21 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
     // 진단(#746 gmail 403): SDK 는 403 의 WWW-Authenticate(구글이 요구하는 scope 등)를 삼킨다. 상류가 403 이고
     //  토큰이 있으면 게이트웨이가 직접 tools/list 를 한 번 더 쳐서 그 응답 헤더/본문 앞부분을 캡처(원인 규명용).
     let diag = "";
-    if (code === 403 && gwSecret) {
+    if (code === 403 && gwSecret && (probe.gmail || probe.url)) {
       try {
-        const probe = makeSsrfFetch({ allowedInternalHosts: [], selfHosts: [], timeoutMs: CALL_TIMEOUT_MS });
-        if (name === "google-gmail") {
+        const probeFetch = makeSsrfFetch({ allowedInternalHosts: [], selfHosts: [], timeoutMs: CALL_TIMEOUT_MS });
+        if (probe.gmail) {
           // gmail MCP 껍데기는 하위 Gmail API 에러를 표준 error 로 안 노출(tools result + status 만) →
           //  Gmail API(gmail.googleapis.com) 를 게이트웨이 토큰으로 직접 호출해 구글 표준 error 원문을 확보한다.
           //  reason=SERVICE_DISABLED(프로젝트 API 미활성) vs PERMISSION_DENIED(org 정책) 판별용.
-          const pr = await probe("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
+          const pr = await probeFetch("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
             method: "GET", headers: { authorization: `Bearer ${gwSecret}`, accept: "application/json" },
           });
           const body = await pr.text();
           diag = ` [Gmail API 직접(users.getProfile) status=${pr.status} body=${body.slice(0, 800)}]`;
         } else {
-          const pr = await probe(server.url, {
+          //  정적 토큰일 때만 여기 온다(diagProbePlan) — 그 토큰은 연결 때 이미 같은 주소로 간다.
+          const pr = await probeFetch(server.url, {
             method: "POST",
             headers: { authorization: `Bearer ${gwSecret}`, "content-type": "application/json", accept: "application/json, text/event-stream", cookie: "probe=1" },
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
@@ -167,7 +207,7 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
         }
       } catch (e) { diag = ` [probe 실패: ${(e as Error).message}]`; }
     }
-    throw new Error(redactSecret(pfx + (err as Error).message + diag, gwSecret)); // 상류 에러 본문에 gateway 자격 에코 방지
+    throw new Error(redactSecrets(pfx + (err as Error).message + diag, await secretsToScrub(gwSecret, authProvider))); // 상류 에러 본문에 gateway 자격(· 연결 중 갱신된 oauth 토큰) 에코 방지
   } finally {
     await client.close().catch(() => { /* */ });
   }
@@ -179,9 +219,16 @@ export { channelSystemOf };
 // tools/call 프록시 — per-member 자격 해소·주입 → 상류 호출 → (옵션) 응답 PII 스크럽 + 주입자격 리터럴 스크럽. 통제는 등록 핸들러(scope)가 선행.
 //  #1226 채널 정책도 여기서 집행한다 — callProxyTool·등록 핸들러가 전부 이 함수를 지나므로 A 어댑터에선 우회로가 없는 유일한 자리.
 //  집행 순서(사전 게이트 → 상류 → 사후 필터)는 channel-enforce 가 정의하고 http_proxy(dynamic-tools)와 **같은 함수**를 쓴다(#1881).
-async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2"): Promise<{ content: unknown[]; isError: boolean }> {
+async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2", opts?: { skipPii?: boolean; collect?: boolean }): Promise<{ content: unknown[]; isError: boolean }> {
   if (!server.url) throw new Error("proxy url 미설정");
   const effLevel = level ?? server.level; // per-tool 등급 우선(없으면 서버 기본) — 폴백 정책 결정
+
+  //  (#5999 결정 4) 이 사람이 이 앱의 «내 계정으로 직접 사용» 을 꺼 두었으면 내보내지 않는다. 수집용 대리 호출은 보지 않는다
+  //   (수집은 이 스위치와 무관하다 — callProxyToolForCollect).
+  if (callerId && !opts?.collect) {
+    const app = appOfMcpServer(server.name);
+    if (!(await memberToolsAllowed(callerId, app))) return { content: [{ type: "text", text: toolsOffMessage(app!) }], isError: true };
+  }
 
   // ── 채널별 개인 열람/발송 정책(#1226 · 기본값 #1262) ── ① 인자 게이트. 조회 실패는 fail-closed(에러).
   const pre = await channelPreCheck({ callerId, system: channelSystemOf(server), toolName, level: effLevel, args });
@@ -218,28 +265,56 @@ async function callUpstream(server: McpServerRow, toolName: string, args: Record
     injectedSecret = resolved.secret;
     Object.assign(headers, buildProxyAuthHeaders(resolved.meta, resolved.secret).headers);
   }
-  const client = await connectUpstream(server.url, { headers, authProvider, sigv4 });
+  let client: Client;
+  try { client = await connectUpstream(server.url, { headers, authProvider, sigv4 }); }
+  catch (err) { throw upstreamCallError(err, await secretsToScrub(injectedSecret, authProvider)); }
   try {
     const res = await client.callTool({ name: toolName, arguments: args ?? {} }, undefined, { timeout: CALL_TIMEOUT_MS });
     let content = (res.content as unknown[]) ?? [];
     // 채널 정책 2차 방벽(#1226 · #1262) — ② 응답 필터. ⚠ PII 스크럽·자격 스크럽보다 **먼저**(구조 보존). 규칙은 channel-enforce.
     content = await channelPostFilter(enforcement, toolName, content);
-    // 응답 text 블록: 주입 자격 리터럴 스크럽(항상) + (옵션) 비정형 PII 마스킹(#746 P3). 구조는 보존.
+    // 응답 text 블록: 주입 자격 리터럴 스크럽(항상 — oauth 는 연결 중 갱신된 토큰까지) + (옵션) 비정형 PII 마스킹(#746 P3). 구조는 보존.
+    const secrets = await secretsToScrub(injectedSecret, authProvider);
     content = content.map((b) => {
       const blk = b as { type?: string; text?: string };
       if (!blk || blk.type !== "text" || typeof blk.text !== "string") return b;
-      let text = redactSecret(blk.text, injectedSecret);
-      if (server.pii_scrub) text = scrubPii(text).text;
+      let text = redactSecrets(blk.text, secrets);
+      if (server.pii_scrub && !opts?.skipPii) text = scrubPii(text).text;
       return { ...blk, text };
     });
     return { content, isError: res.isError === true };
   } catch (err) {
-    const code = (err as { code?: unknown }).code; // StreamableHTTPError.code = 상류 HTTP status(진단)
-    const pfx = (typeof code === "number" || typeof code === "string") ? `[HTTP ${code}] ` : "";
-    throw new Error(redactSecret(pfx + (err as Error).message, injectedSecret)); // 상류 에러 본문에 주입 자격 에코 방지(SDK 는 응답 body 를 에러메시지에 그대로 실음)
+    throw upstreamCallError(err, await secretsToScrub(injectedSecret, authProvider));
   } finally {
     await client.close().catch(() => { /* */ });
   }
+}
+
+/**
+ * 상류 호출(initialize·tools/call) 예외를 다시 던질 형태로 바꾼다. 상류 에러 본문에 주입 자격이 에코되지 않게 스크럽하고
+ *  (SDK 는 응답 body 를 에러메시지에 그대로 싣는다) 상류 HTTP status 를 `[HTTP n]` 으로 붙인다. UnauthorizedError 는 감싸지 않고
+ *  메시지만 스크럽한 새 인스턴스로 바꾼다 — 일반 Error 로 감싸면 타입이 사라져 [proxyCallFailureText] 가 재연결 안내를 못 붙인다.
+ *  지울 자격은 하나 또는 여러 개(oauth 는 연결 중 갱신된 토큰까지 — secretsToScrub).
+ */
+export function upstreamCallError(err: unknown, injectedSecret: string | null | readonly string[]): Error {
+  const secrets = typeof injectedSecret === "string" || injectedSecret === null ? [injectedSecret] : injectedSecret;
+  if (err instanceof UnauthorizedError) return new UnauthorizedError(redactSecrets(err.message, secrets));
+  const code = (err as { code?: unknown }).code; // StreamableHTTPError.code = 상류 HTTP status(진단)
+  const pfx = (typeof code === "number" || typeof code === "string") ? `[HTTP ${code}] ` : "";
+  return new Error(redactSecrets(pfx + (err instanceof Error ? err.message : String(err)), secrets));
+}
+
+/**
+ * 프록시 툴 호출 실패 문구. oauth 서버의 인증 실패면 다시 연결하는 법을 붙인다(SDK 는 갱신 거절에 "Unauthorized" 만 싣는다).
+ *  callUpstream 은 [upstreamCallError] 를 거친 형태로 던지고, 그 밖의 호출자는 SDK 예외(StreamableHTTPError 는 code 에 status)를
+ *  그대로 줄 수 있어 타입·code·`[HTTP 401]` 접두를 모두 본다.
+ */
+export function proxyCallFailureText(server: Pick<McpServerRow, "name" | "auth_mode">, err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  const text = `프록시 호출 실패: ${msg}`;
+  const authFailed = err instanceof UnauthorizedError || (err as { code?: unknown })?.code === 401 || /^\[HTTP 401\]/.test(msg);
+  if (server.auth_mode !== "oauth" || !authFailed) return text;
+  return `${text}\n${server.name} 인증이 거절됐습니다. 연결이 만료됐을 수 있으니 me_oauth_connect {server: "${server.name}"} 로 다시 연결한 뒤 같은 요청을 다시 하세요. 이미 연결됨으로 나오면 me_oauth_disconnect 로 끊고 다시 연결하세요. 그래도 같으면 관리자에게 알려 주세요.`;
 }
 
 // 이름으로 프록시 호출(등록 핸들러·테스트 공용) — getMcpServer + callUpstream. scope 게이트는 등록 핸들러가 담당.
@@ -247,6 +322,18 @@ export async function callProxyTool(serverName: string, toolName: string, args: 
   const server = await getMcpServer(serverName);
   if (!server || server.mode !== "proxy") throw new Error(`proxy MCP 서버 없음: ${serverName}`);
   return callUpstream(server, toolName, args, callerId);
+}
+
+/**
+ * (#5999) 수집용 대리 호출 — MCP 수집 드라이버(connectors/generic/mcp-driver.ts)가 부른다.
+ *  callProxyTool 과 같은 길(그 구성원의 연결 · 토큰 갱신 · 채널 정책 · 주입 자격 지우기)이되 **개인정보 가리기는 하지 않는다** —
+ *  세션 도구는 모델에게 가는 글이라 가리지만, 수집은 원문을 자료로 남기는 일이다(다른 수집기도 원문을 남기고 시크릿만 지운다).
+ *  가린 글을 저장하면 같은 문서가 수집 경로에 따라 다른 본문이 된다.
+ */
+export async function callProxyToolForCollect(serverName: string, toolName: string, args: Record<string, unknown>, callerId: string | null): Promise<{ content: unknown[]; isError: boolean }> {
+  const server = await getMcpServer(serverName);
+  if (!server || server.mode !== "proxy") throw new Error(`proxy MCP 서버 없음: ${serverName}`);
+  return callUpstream(server, toolName, args, callerId, undefined, { skipPii: true, collect: true });
 }
 
 // buildServer 후 호출 — pinned 스냅샷의 툴을 네임스페이스 붙여 /mcp 에 등록. fail-open(실패해도 게이트웨이 동작).
@@ -260,7 +347,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
       logger.warn({ server: srv.name, scope: srv.scope }, "허용되지 않은 호출 scope 의 프록시 MCP — 등록 제외(scope 미지정/무효)");
       continue;
     }
-    const callScope = srv.scope as string;
+    const callScope = srv.scope as Scope;   // proxyScopeAllowed 가 방금 isScope 로 확인했다
     const serverDefault = (srv.level === "L0" || srv.level === "L1" || srv.level === "L2") ? srv.level : "L1";
     for (const tool of (srv.tools_snapshot ?? [])) {
       if (!tool || typeof tool.name !== "string") continue;
@@ -280,7 +367,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
           },
           async (args: Record<string, unknown>, extra: unknown) => {
             const u = resolveUser(extra);
-            requireScope(u, callScope);          // scope 게이트(멤버 권한)
+            requireNeed(u, needForExternalTool(callScope, toolLevel), callScope);   // 권한 게이트(#5799 — 외부 앱 · 조회 등급은 보기로 충분)
             await requireAppTool(u, toolName);   // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
             try {
               const r = await callUpstream(srv, tool.name, args ?? {}, u.userId, toolLevel);
@@ -288,7 +375,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
             } catch (err) {
               const msg = (err as Error).message; // callUpstream 에서 주입 자격은 이미 스크럽됨
               logger.warn({ tool: toolName, err: msg }, "프록시 MCP 호출 실패");
-              return { content: [{ type: "text" as const, text: `프록시 호출 실패: ${msg}` }], isError: true };
+              return { content: [{ type: "text" as const, text: proxyCallFailureText(srv, err) }], isError: true };
             }
           },
         );

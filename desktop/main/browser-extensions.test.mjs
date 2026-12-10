@@ -177,8 +177,9 @@ t("E2 ★ 로드 직후 정적 룰셋을 켠다 — 안 켜면 '설치됨' 인�
   const seg = MAIN.slice(at, end);
   assert.match(seg, /manifestRulesets\(/, "매니페스트에서 켤 룰셋을 안 읽는다");
   assert.match(seg, /await enableRulesetsFor\(sess, ext, ids\)/, "★ 룰셋 활성화를 안 부른다");
-  // 실패를 조용히 넘기면 사용자는 영영 모른다
-  assert.match(seg, /send\(IPC\.LOG/, "★ 활성화 실패를 사람에게 안 알린다");
+  // 실패를 조용히 넘기면 사용자는 영영 모른다 — 로그 줄은 워크스페이스 화면의 «이 컴퓨터 설정» 으로 간다(#5965 2026-12-07 «창은 하나»:
+  //  종전의 `send(IPC.LOG` = 설치 창의 로그 칸은 그 창과 함께 없어졌다. logLine 이 `lively-web:computer:progress` 로 민다).
+  assert.match(seg, /logLine\(\{ stream: "raw", line: `확장 /, "★ 활성화 실패를 사람에게 안 알린다");
   // 활성화는 확장 오리진 페이지 경유여야 한다 — Electron 에 다른 통로가 없다(실측)
   const ea = MAIN.indexOf("async function enableRulesetsFor");
   assert.ok(ea >= 0, "활성화 함수가 없다");

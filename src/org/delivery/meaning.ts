@@ -82,7 +82,7 @@ export const MEANING: Record<string, FieldMeaning> = {
     reach: "모든 구성원의 로컬 훅(세션 시작·작업 플래그·종료 게이트)",
     when: "구성원의 다음 세션 시작 때 자동 반영(훅이 게이트웨이에서 받아 갱신).",
     where: "구성원 세션의 동작(컨텍스트 주입·기록 너지)을 켜고 끄거나, 어느 폴더에서 너지할지를 정합니다.",
-    example: "'writeback 게이트'를 끄면 모든 구성원의 종료 시 기록 너지가 사라집니다. work-roots에 회사 레포 경로를 넣으면 거기서 켠 세션은 MCP를 안 써도 라이블리 작업으로 인식됩니다.",
+    example: "'writeback 게이트'를 끄면 모든 구성원의 종료 시 기록 너지가 사라집니다. work-roots에 회사 레포 경로(예: ~/alphacut)를 넣으면 거기서 켠 세션은 라이블리 작업으로 인식되고, 조직 기록 범위가 «작업 폴더에서만»일 때 그 폴더에서 켠 AI가 라이블리에 연결됩니다(조직 기록 범위의 허용 목록 — [스킬 · 훅 ▸ 기록 범위]에서 방식·제외 목록과 함께 고칩니다. 구성원의 다음 세션 시작 때 전달됩니다).",
     tone: "infra",
   },
   "mcp": {
@@ -155,7 +155,7 @@ export const MEANING: Record<string, FieldMeaning> = {
     reach: "db 권한을 가진 구성원의 AI(해당 소스 접근 권한자).",
     when: "저장 즉시 — 재시작 없이 다음 db_query 부터 조회 가능합니다.",
     where: "구성원 AI가 'db_sources' 로 소스를 고르고 'db_query' 로 그 DB를 읽을 때 쓰입니다.",
-    example: "분석용 리플리카를 추가하면 다음 대화부터 그 DB를 조회할 수 있습니다. 접속 비밀번호는 저장하지 않고 환경변수 이름(auth_ref)으로만 참조하며, 읽기전용 role + RLS 전제입니다.",
+    example: "분석용 리플리카를 추가하면 다음 대화부터 그 DB를 조회할 수 있습니다. 접속 비밀번호는 저장하지 않고 참조(auth_ref)로만 가리키며 — 게이트웨이 환경변수 이름이나 시크릿 저장소(GCP Secret Manager · AWS Secrets Manager) — 읽기전용 role + RLS 전제입니다.",
     tone: "infra",
   },
   "display_name": {

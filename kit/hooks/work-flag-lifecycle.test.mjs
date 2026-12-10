@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @lively-test exclusive — 훅의 보고 요청은 1.2초에 끊긴다 · 가짜 게이트웨이가 그 안에 받아야 한다(혼자 돈다, scripts/test-runner-schedule.mjs).
 // work-flag 세션 라이프사이클 보고 유닛테스트 (#1059) — 훅을 실제 프로세스로 띄우고, 스텁 게이트웨이가 받은
 //  HTTP POST(부작용)로 단언한다. 로그 문자열이 아니라 **무엇이 어디로 나갔나**를 본다.
 //   - SessionEnd(reason=prompt_input_exit·logout) → POST …/exited (정상종료 표시 → 복원목록 '종료됨' 구분)
@@ -52,7 +53,7 @@ function runHook(input, env = {}) {
     const cp = spawn(process.execPath, [HOOK], {
       env: {
         ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }),
-        LIVELY_OFF: "", LIVELY_HOOKS_OFF: "",
+        LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
         LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW,
         LIVELY_SESSION_ID: BOX,
         ...env,
@@ -244,6 +245,16 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   fresh();
   const r4 = await runHook({ session_id: `ph${++n}`, hook_event_name: "Stop", prompt: "x" });
   lp(r4).length === 0 ? ok("E13b 다른 이벤트에선 보내지 않는다(UserPromptSubmit 만)") : bad("E13b other-event", `실제=${JSON.stringify(lp(r4))}`);
+  //  #5048 — 읽기전용·인코그니토(신·구 env)는 친 말을 보내지 않는다(서버에 저장되는 줄). 단계 보고(/active)는 내용이 없어 그대로 간다.
+  for (const env of [{ LIVELY_MODE: "readonly" }, { LIVELY_MODE: "incognito" }, { LIVELY_MODE: " ReadOnly " }, { LIVELY_READONLY: "1" }, { LIVELY_INCOGNITO: "1" }]) {
+    fresh();
+    const r = await runHook({ session_id: `ph${++n}`, hook_event_name: "UserPromptSubmit", prompt: "기밀 지시" }, env);
+    lp(r).length === 0 ? ok(`E13b ${JSON.stringify(env)} → /last-prompt 안 보냄`) : bad("E13b readonly", `${JSON.stringify(env)} 실제=${JSON.stringify(lp(r))}`);
+    states(r).length === 1 ? ok(`E13b ${JSON.stringify(env)} → /active 는 그대로`) : bad("E13b readonly active", `${JSON.stringify(env)} 실제=${JSON.stringify(states(r))}`);
+  }
+  fresh();
+  const r5 = await runHook({ session_id: `ph${++n}`, hook_event_name: "UserPromptSubmit", prompt: "평소 지시" }, { LIVELY_MODE: "normal" });
+  lp(r5)[0] === "평소 지시" ? ok("E13b 대조 — LIVELY_MODE=normal 은 종전대로 보낸다") : bad("E13b normal", `실제=${JSON.stringify(lp(r5))}`);
 }
 
 // ── E14: 턴 종료(Stop) → idle. **전이는 스로틀에 막히면 안 된다** ─────────────────────
@@ -257,6 +268,21 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   s1[0] === "busy" && s2.length === 1 && s2[0] === "idle"
     ? ok("E14 Stop → state=idle(턴 종료). 상태 전이는 60초 스로틀을 뚫는다")
     : bad("E14 전이", `busy=${JSON.stringify(s1)} idle=${JSON.stringify(s2)}`);
+}
+
+// ── E14b(#5964): 다른 훅이 막아 이어 간 턴의 끝(stop_hook_active)은 **같은 idle 이어도** 다시 보낸다 ────────────────
+//  막힌 첫 Stop 이 idle 을 보냈고 게이트웨이는 그걸 «이어 간다» 로 버린다. 이어 간 말에 도구가 없으면 사이 busy 가 없어, 스로틀이
+//   두 번째 idle 을 삼키면 그 턴의 «작업 끝» 이 영영 안 나간다. 이어 간 턴이 아닌 같은 idle 반복은 종전대로 스로틀한다(대조).
+{
+  fresh();
+  await runHook({ session_id: `ph${++n}`, hook_event_name: "PostToolUse", tool_name: "Edit" });
+  const r1 = await runHook({ session_id: `ph${n}`, hook_event_name: "Stop", stop_hook_active: false });
+  const r2 = await runHook({ session_id: `ph${n}`, hook_event_name: "Stop", stop_hook_active: true });
+  const r3 = await runHook({ session_id: `ph${n}`, hook_event_name: "Stop", stop_hook_active: false });
+  const s1 = states(r1), s2 = states(r2), s3 = states(r3);
+  s1[0] === "idle" && s2.length === 1 && s2[0] === "idle" && s3.length === 0
+    ? ok("E14b 이어 간 턴의 끝(stop_hook_active)은 스로틀을 뚫는다 · 그 밖의 같은 idle 은 스로틀")
+    : bad("E14b 이어 간 턴 끝", `첫=${JSON.stringify(s1)} 이어간=${JSON.stringify(s2)} 반복=${JSON.stringify(s3)}`);
 }
 
 // ── E15: 승인 대기(Notification) → waiting. 신·구 페이로드 형식 둘 다 ──────────────────

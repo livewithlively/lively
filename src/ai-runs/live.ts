@@ -1,10 +1,11 @@
 // 앱 AI 실행 — 살아 있는 의존(DB · 자격 금고 · 작업 컨테이너 · LLM · 정책)을 service.ts 에 잇는다 (#4488 앱 v2-9).
 import crypto from "node:crypto";
+import { grantsField, effectiveScopes } from "../auth/permissions.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { RateWindow } from "../apps/app-chat-send.js";
-import { PROXY_TOKEN_PREFIX, type AiRunDeps, type SubmitJobInput } from "./service.js";
+import { PROXY_TOKEN_PREFIX, callerUnattended, type AiRunDeps, type ResumeTarget, type SubmitJobInput } from "./service.js";
 import { parseAccountSettings } from "./plan.js";
 
 /** 워크스페이스 Anthropic API 키의 자격 금고 kind(org_credential_set kind=anthropic_api_key · owner=gateway). */
@@ -73,24 +74,28 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       //  작업 컨테이너 접수 — 입력 검증(앱 폴더 · 프로젝트 폴더)은 agent-jobs/service.submitAgentJob 과 같은 자.
       const svc = await import("../agent-jobs/service.js");
       const jobs = await (await import("../agent-jobs/live.js")).liveAgentJobDeps();
-      if (!(await jobs.available())) throw new HttpError(501, "작업 컨테이너는 매니지드 워크스페이스에서만 돕니다 — 이 실행은 단발(프록시)로만 됩니다");
+      if (!(await jobs.available())) throw new HttpError(501, `${jobs.unavailableMessage?.() ?? "이 배포에서는 에이전트 작업을 띄울 수 없습니다"} — 이 실행은 단발(프록시)로만 됩니다`);
       const plan = await import("../agent-jobs/plan.js");
       const p = await jobs.policy();
-      //  #4891 — 홈 없는 작업은 앱 폴더에서만 돈다(부르는 쪽이 이미 걸렀다 — 여기서도 프로젝트 폴더를 받지 않는다).
+      //  #4891 — 홈 없는 작업은 앱 폴더에서만 돈다(부르는 쪽이 이미 걸렀다 — 여기서도 프로젝트 폴더를 받지 않는다). #5081 공용 시트도 같다(시트 홈은 함께 쓴다).
       if (j.homeless && j.projectId != null) throw new HttpError(400, "홈 없는 작업은 앱 폴더에서만 돕니다");
+      if (j.sharedSeat && j.projectId != null) throw new HttpError(400, "공용 시트로 도는 작업은 앱 폴더에서만 돕니다");
       if (j.projectId != null) await jobs.assertProjectCwd(user, j.projectId);
       const cwd = j.projectId != null ? plan.projectFolderCwd(j.projectId) : plan.appFolderCwd(j.appId);
       let resumeConv: string | null = null;
       if (j.resumeJobId != null) {
-        const prev = await jobs.store.getAgentJob(j.resumeJobId);
-        if (!prev || !prev.conversation_id) throw new HttpError(409, "이어받을 작업의 대화가 없습니다");
-        resumeConv = prev.conversation_id;
+        //  #5101 이을 대화가 남았나 — 접수 전 판정(resumeTarget)과 같은 함수로 한 번 더 본다. API 키 작업의 대화는 게이트웨이가 보관한 기록뿐이다
+        //   (빈 설정 폴더는 끝나면 지워진다) — 없으면 띄워 봐야 «대화 없음» 으로 끝난다. 형식 재시도는 이 409 를 받아 «원문 붙여 실패» 로 끝낸다(syncRun).
+        const t = await resumeTargetOf(j.resumeJobId);
+        if (!t?.resumable || !t.conversation) throw new HttpError(409, `이어받을 작업의 대화가 없습니다${t?.why ? ` — ${t.why}` : ""}`);
+        resumeConv = t.conversation;
       }
       const ai = await import("./service.js");
       const row = await svc.enqueueAgentJob(ai.agentJobOfRun(j, { cwd, resumeConversation: resumeConv, timeoutSec: plan.timeoutSecOf(j.timeoutMin ?? undefined, p) }), p, jobs);
       return { id: row.id };
     },
     getJob: async (id) => (await import("../agent-jobs/store.js")).getAgentJob(id),
+    resumeTarget: (id) => resumeTargetOf(id),
     cancelJob: async (id, user) => {
       const svc = await import("../agent-jobs/service.js");
       const jobs = await (await import("../agent-jobs/live.js")).liveAgentJobDeps();
@@ -98,6 +103,48 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     },
     singleShot: async (key, i, signal) => (await import("./anthropic.js")).singleShot(key, i, signal),
     newProxyToken,
+    //  #5082 앱 판 지시 — 부른 사람(주소)의 판에서 그 작업 이름의 지시 파일(apps/app-job-instructions) · 형식 재시도는 원래 작업 행에 실린 글.
+    instructions: async (app, who, job) => (await import("../apps/app-job-instructions.js")).resolveJobInstructions(app, who, job),
+    jobInstructions: async (jobId) => (await import("../agent-jobs/store.js")).agentJobAppInstructions(jobId),
+    //  «라이블리 MCP 만»(ai.mcp_only) — 앱 판 지시와 같은 판에서 읽고 · 이어받기 · 형식 재시도는 원래 작업 행의 값.
+    mcpOnly: async (app, who, job) => (await import("../apps/app-job-mcp-only.js")).resolveJobMcpOnly(app, who, job),
+    jobMcpOnly: async (jobId) => (await import("../agent-jobs/store.js")).agentJobMcpOnly(jobId),
+    //  작업별 라이블리 도구 허용 목록(ai.tools) — 같은 판에서 읽고 · 이어받기는 겹치는 것만 · 형식 재시도는 원래 작업 행의 목록.
+    toolAllowlist: async (app, who, job) => (await import("../apps/app-job-tools.js")).resolveJobTools(app, who, job),
+    jobToolAllowlist: async (jobId) => (await import("../agent-jobs/store.js")).agentJobToolAllowlist(jobId),
+    //  생각 깊이(effort) — 이어받기(안 주면) · 형식 재시도는 원래 작업 행의 값(판이 하네스에 실은 그 값).
+    jobEffort: async (jobId) => (await import("../agent-jobs/store.js")).agentJobEffort(jobId),
+    //  #5827 에이전트 실행 — 지시 · 도구 · 리듬은 에이전트 기록(코어)의 설정에서 짓는다(앱 판을 올리지 않는다). 기본 기록 도구는 세션에 싣는 기록 도구 전부.
+    jobRecordAgent: async (jobId) => (await import("../agent-jobs/store.js")).agentJobRecordAgent(jobId),
+    agentRun: async (key, o) => {
+      const [{ planAgentRun, agentToolNames }, { RECORD_MCP_TOOL_NAMES }] = await Promise.all([import("../v6/record/agent-run.js"), import("../capabilities/record-spec.js")]);
+      const p = await planAgentRun(key, { appId: o.appId, routine: o.routine, trigger: o.trigger, wokenBy: o.wokenBy ?? null, requester: o.requester ?? null, ...(o.bridge ? { bridge: o.bridge } : {}) });
+      return { key: p.key, instructions: p.instructions, tools: p.tools, base: [...RECORD_MCP_TOOL_NAMES], routine: p.routine?.key ?? null, timeoutMin: p.routine?.timeout_min ?? null,
+        feedbackIds: p.feedbackIds, label: p.label, hasInstructions: p.hasInstructions,
+        //  #5827 1단계 — 구성원으로 도는 실행은 손발 · 앱 작업의 선언을 허용 목록 안으로 좁힌다(submitRun).
+        memberId: p.memberId, toolFilter: p.memberId ? [...await agentToolNames(RECORD_MCP_TOOL_NAMES)] : null };
+    },
+    //  #5827 1단계 — 실행에 박힌 에이전트 · 그 책임자(칸이 아직 없으면 null — 롤 창).
+    //   박힌 에이전트 읽기는 실패하면 던진다(이어받기를 막는 판정이라 못 읽은 채 열지 않는다) — 칸이 없는 롤 창은 to_jsonb 가 null 을 준다.
+    runRecordAgent: async (runId) => {
+      const { itemsPool } = await import("../db/client.js");
+      const r = (await itemsPool.query(`SELECT to_jsonb(r)->>'record_agent' AS a FROM org_app_ai_run r WHERE r.id = $1`, [runId])).rows[0] as { a?: string | null } | undefined;
+      return r?.a || null;
+    },
+    runAgentSponsor: async (runId) => {
+      try {
+        const { itemsPool } = await import("../db/client.js");
+        const r = (await itemsPool.query(
+          `SELECT a.sponsor_member AS s FROM org_app_ai_run r JOIN agent a ON a.key = to_jsonb(r)->>'record_agent' WHERE r.id = $1`, [runId])).rows[0] as { s?: string | null } | undefined;
+        //  #5827 2단계 — 비공개 채널 · DM 에서 다리가 넘긴 실행은 그 자리의 대화(스레드 앞 글)가 지시에 실린다. 책임자가 그 자리에 없을 수 있어
+        //   원문은 요청자 · 관리자만 본다(격리 리뷰 2단계 R1 F15). 표가 아직 없으면(롤 창) 비공개 실행도 없다.
+        const priv = (await itemsPool.query(`SELECT 1 FROM org_bridge_agent_run WHERE run_id = $1 AND private`, [runId]).catch(() => ({ rows: [] }))).rows[0];
+        return priv ? null : (r?.s || null);
+      } catch { return null; }
+    },
+    agentRunStarted: async (prep, runId) => { await (await import("../v6/record/agent-run.js")).markFeedbackDelivered(prep.feedbackIds, runId); },
+    //  작업 행의 도구 호출 단계 — 작업 실행 하나 보기가 싣는다.
+    jobSteps: async (jobId) => (await import("../agent-jobs/store.js")).agentJobSteps(jobId),
     inflight,
     rate,
     tenant: appSqlTenantId,
@@ -137,13 +184,92 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       const { getMember } = await import("../org/store/members.js");
       const m = await getMember(member);
       if (!m || m.state !== "active") return false;
-      const r = await aiLoginCheck({ userId: m.id, email: m.email ?? "", scopes: Array.isArray(m.scopes) ? m.scopes : [], projects: ["*"] } as LivelyUser, "claude");
+      const r = await aiLoginCheck({ userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m), ...grantsField(m), projects: ["*"] } as LivelyUser, "claude");
       return r.loggedIn;
     }),
     isAdmin,
     isJobToken: async (prefix) => (await import("../agent-jobs/store.js")).isAgentJobToken(prefix),
+    memberFacts: memberFactsOf,
+    //  #1639 — 앞단 서명 신원(사람의 브라우저 요청)에는 행이 없다. 도구 부르기 · 백그라운드 작업의 돌기 신원은 시작할 때 잰 표시를 읽는다.
+    appServerUnattended: async (user) => {
+      if (user.appCallId != null) return (await import("../apps/app-server-call-store.js")).appCallUnattended(user.appCallId);
+      if (user.appJobId != null) return (await import("../apps/app-jobs-store.js")).appJobUnattended(user.appJobId);
+      return false;
+    },
+    //  #1782 — 사람이 시키지 않은 작업(슬랙 다리의 run_as)은 백그라운드 작업 행에만 표시가 있다(도구 부르기 신원은 사람이 부른 것이다).
+    appServerAutomation: async (user) => {
+      if (user.appJobId != null) return (await import("../apps/app-jobs-store.js")).appJobAutomation(user.appJobId);
+      return false;
+    },
+    //  #1644 — 작업 컨테이너 실행을 띄우기 전, 그 사람의 동의가 앱의 지금 선언 전체를 덮나(판은 부른 주소의 판 · 아니면 그 사람이 보는 판).
+    //   판정을 읽지 못하면 종전대로 접수한다(null) — 안내를 위한 판정이고, 권한의 경계는 작업 토큰(그 사람 ∩ 동의)이 그대로 지킨다.
+    consentGap: async (user, appId, member) => (await import("../apps/app-consent-gap.js")).launchConsentGap(user, appId, member).catch((e: unknown) => {
+      logger.warn({ app: appId, member, err: (e as Error)?.message ?? String(e) }, "[ai-run] 동의 덮음 판정을 읽지 못했다 — 종전대로 접수한다(#1644)");
+      return null;
+    }),
   };
   return cached;
+}
+
+/** #1639 이 호출이 사람이 보지 않는 자리에서 왔나(service.callerUnattended) — 앱 도구 · 백그라운드 작업의 시작이 재서 그 행에 남긴다. */
+export async function appCallerUnattended(c: { member: string; tokenHashPrefix?: string | undefined; session?: string | undefined }): Promise<boolean> {
+  return callerUnattended(c, await liveAiRunDeps());
+}
+
+/**
+ * #5101 이어받을 작업(앞 실행의 작업 행)의 사실 — 작업 폴더 · 모델 · 이을 대화가 남았나. 작업 행이 없으면(보존 정리로 지워짐) null.
+ *  API 키 작업은 게이트웨이가 보관한 대화 기록이 그 작업의 대화 id 와 맞아야 잇는다(빈 설정 폴더는 끝나면 지워진다 — agent-jobs/plan.TRANSCRIPT_GZ_MAX).
+ *  구독 작업은 대화 파일이 그 사람(시트)의 홈에 남는다 — 대화 id 만 본다. 단 #5082 도커 실행면은 그 계정의 projects/ 를 작업마다 덮어 대화가 홈에
+ *  남지 않으니 API 키 작업과 같이 본다(agent-jobs/service.bundledTranscript · surface.subscriptionTranscripts).
+ *  o.subscriptionTranscripts — 시험이 실행면 대신 준다(없으면 이 배포의 실행면).
+ */
+export async function resumeTargetOf(jobId: number, o: { subscriptionTranscripts?: boolean } = {}): Promise<ResumeTarget | null> {
+  const store = await import("../agent-jobs/store.js");
+  const j = await store.getAgentJob(jobId);
+  if (!j) return null;
+  const base = { projectId: j.project_id, model: j.model, conversation: j.conversation_id };
+  if (!j.conversation_id) return { ...base, resumable: false, why: "그 작업에 대화가 남지 않았습니다 — 하네스가 대화를 시작하기 전에 끝났습니다" };
+  const { bundledTranscript } = await import("../agent-jobs/service.js");
+  const subscriptionTranscripts = o.subscriptionTranscripts ?? (j.account_kind === "subscription" && (await (await import("../agent-jobs/surface.js")).jobSurface()).subscriptionTranscripts);
+  const bundled = bundledTranscript(j.account_kind, { subscriptionTranscripts });
+  if (bundled && (await store.agentJobTranscriptConv(j.id)) !== j.conversation_id) {
+    return { ...base, resumable: false, why: "작업의 대화 기록이 없습니다 — 게이트웨이는 끝난 뒤 transcript_keep_days 동안만 두고, 이 기능 전에 끝난 작업 · 기록이 상한을 넘은 작업은 남지 않습니다" };
+  }
+  return { ...base, resumable: true, why: null };
+}
+
+/**
+ * #5081 구성원의 사실 — 이 워크스페이스의 활성 사람 구성원인가 · 기본 권한 밖의 권한이 있나(plan.seatElevated). 앱 서버 id(`app-server:…`)처럼
+ *  구성원 표에 없는 이름은 «아님». 공용 시트의 시트 계정과 보낸 사람(앱 서버가 실은 사람 신원이면 그 사람)을 같은 자로 본다 — agent-jobs/live 의
+ *  배차 직전 · 감시 재판정도 이것을 쓴다.
+ */
+export async function memberFactsOf(member: string): Promise<{ active: boolean; elevated: boolean }> {
+  const { getMember } = await import("../org/store/members.js");
+  const { workspaceAccessAllowed } = await import("../org/tenancy/gate.js");
+  const { seatElevated } = await import("./plan.js");
+  const m = member ? await getMember(member) : null;
+  if (!m || m.state !== "active" || m.kind !== "human" || !(await workspaceAccessAllowed(m.id))) return { active: false, elevated: false };
+  return { active: true, elevated: seatElevated(Array.isArray(m.scopes) ? m.scopes : []) };
+}
+
+/**
+ * #5081 구성원이 비활성 · 삭제되면 그 계정의 공용 시트 지정(관리자 승인 · 본인 동의)을 지운다 — 앱 동의(org_app_grant)를 거두는 것과 같은 까닭
+ *  (apps/member-deactivation 머리말): 남겨 두면 다시 활성화되거나 같은 id 로 다시 만들어질 때 두 동의가 되살아난다(동의한 적 없는 사람에게도).
+ *  지운 줄이 있으면 감사(op app_ai_service_seat · 쓰기와 같은 트랜잭션)에 남기고 true, 없으면 쓰지 않고 false.
+ */
+export async function dropServiceSeatOf(member: string): Promise<boolean> {
+  const store = await import("./store.js");
+  const { audit } = await import("../org/store/audit.js");
+  return store.updateAiAccountRow(async (cur, c) => {
+    const s = parseAccountSettings(cur);
+    const before = s.service_seats?.[member];
+    if (!before) return { next: null, out: false };
+    const seats = { ...s.service_seats };
+    delete seats[member];
+    if (Object.keys(seats).length) s.service_seats = seats; else delete s.service_seats;
+    await audit("org_runtime_config", "1", "app_ai_service_seat", { member, seat: before }, { member, seat: null }, undefined, "member-deactivation", c);
+    return { next: s, out: true };
+  });
 }
 
 /** 로그인 판정은 비싸다(원격 실행 2번) — 60초 기억(설계 §12 ④ «짧게 기억»). 모름(null)도 기억한다. */

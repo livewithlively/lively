@@ -26,6 +26,8 @@ import { logger } from "../../log.js";
 //   상류가 필드를 어떻게 바꾸든 정책은 그대로 선다. 예외(값도 저장)는 MCP 서버/툴 단위 토글이며, 그 단위 역시
 //   우리가 등록한 것이라 외부 변경에 무효화되지 않는다.
 export const EXT_PREFIX = "ext__"; // 프록시 툴 네임스페이스(SoT) — mcp-proxy.ts 의 NS 가 이 값을 쓴다.
+/** #5050 앱이 선언한 MCP 도구의 정의 _meta 에 다는 앱 표지 — server.ts 의 계측(instrument)이 그 호출을 그 앱에 귀속한다(mcp_call_log.app · org_app_activity). */
+export const TOOL_APP_META_KEY = "lively/app";
 
 const EXTERNAL_TOOLS = new Map<string, boolean>(); // 툴 이름 → logArgs(인자 값 저장 허용 여부)
 
@@ -59,6 +61,8 @@ export interface ToolCallRecord {
   error?: string | null;
   durationMs: number;
   app?: string | null;   // #1780 D3-5 — 앱 세션/UI 의 tools/call 귀속(관측 전용, 권한 판정 불사용). 없으면 null.
+  /** #5827 1단계 — 에이전트 작업 토큰의 호출이면 그 작업 번호(관측 전용). 감사의 actor(에이전트 구성원)를 작업 → 실행 → 요청자로 잇는다. */
+  agentJob?: number | null;
 }
 
 const MAX_STR = 500; // 인자 내 개별 문자열 값의 보존 상한(초과분은 절단 + 잔여 길이 표기)
@@ -185,7 +189,43 @@ export const SECRET_ARG_FIELDS: Readonly<Record<string, readonly string[]>> = {
   org_oauth_client_upsert: ["clientSecret"],
   workspace_link_set: ["token"],
   workspace_activate: ["app_dsn"],   // 앱 role 비밀번호가 든 Postgres 접속 문자열
+  org_member_reset_password: ["password"],   // 관리자가 정한 임시 비번 — 여러 사람이 같은 값일 수 있다
+  //  #1782 슬랙 다리 — 칸은 금고 «참조» 지만, 사람이 칸 대신 토큰 값(xapp- 는 redactDeep 의 모양 밖)을 붙여 넣을 수 있다.
+  org_slack_bridge_set: ["app_token_ref", "bot_token_ref"],
+  //  공통 다리 — 같은 까닭 + 웹훅 검증 칸(verify.secret_ref 자리에 비밀 값을 붙여 넣을 수 있다).
+  org_bridge_set: ["app_token_ref", "bot_token_ref", "verify"],
+  //  #4993 AI 브라우저 — 사람 대신 남의 사이트에 치는 글(인증 코드 · 개인정보) · 페이지에서 돌린 코드 · 올릴 파일의 받기 주소(짧은 수명 자격).
+  //   설명문이 «비밀은 직접 치지 말라» 고 해도 강제가 아니다 — 기록이 그 약속에 기대면 안 된다(#4993 격리 리뷰).
+  browser_act: ["text"],
+  browser_fill: ["value"],
+  browser_eval: ["code"],
+  browser_upload: ["urls"],
+  //  #5965 자료 정리 승인 — 승인 결과 화면의 일회용 인증 코드(받은 서버의 검증값 없이는 못 쓰지만, 기록에 남길 까닭이 없다).
+  me_headless_login: ["code"],
 };
+
+/**
+ * 주소 칸 — 어느 사이트에 갔는지(출처)만 남기고 경로 · 쿼리 · 조각은 남기지 않는다(#4993 격리 리뷰). 매직 링크 · 비밀번호 재설정 ·
+ *  OAuth `code` 는 주소 자체가 자격이다. 주소가 아닌 값(검색어)은 사람이 친 글이라 길이만 남긴다.
+ */
+export const ORIGIN_ONLY_ARG_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  browser_navigate: ["url"],
+  browser_tabs: ["url"],
+};
+
+function originOnly(v: unknown): string {
+  if (typeof v !== "string") return hiddenValue(v);
+  const raw = v.trim();
+  //  'github.com/x' 처럼 스킴 없이 온 주소도 사이트는 남긴다(브라우저 툴이 https 로 읽는 모양과 같게).
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/.test(raw) ? "https://" + raw : "");
+  if (withScheme) {
+    try {
+      const u = new URL(withScheme);
+      if (u.protocol === "http:" || u.protocol === "https:") return `${u.origin} (경로·쿼리 기록하지 않음)`;
+    } catch { /* 주소가 아니다 */ }
+  }
+  return hiddenValue(v);
+}
 
 function hiddenValue(v: unknown): string {
   if (v && typeof v === "object" && !Array.isArray(v)) {
@@ -203,6 +243,7 @@ function hiddenValue(v: unknown): string {
  *  · db_query → SQL 리터럴 스크럽(#705) 후 통상 가공. redactDeep(시크릿)만으론 PII 미포착이라 별도 처리.
  *  · agent_job_run → 지시(prompt) 값을 남기지 않고 길이만(#4490) — 작업 지시는 보낸 사람 것이다(관리자 API 도 남의 지시를 열지 않는다).
  *  · 비밀을 받는 툴(SECRET_ARG_FIELDS) → 그 칸은 칸 이름·크기만(#4970).
+ *  · 주소 칸(ORIGIN_ONLY_ARG_FIELDS) → 사이트(출처)만(#4993).
  *  · 그 외(빌트인) → 현행 그대로(시크릿 마스킹 + 절단 + 총량 캡).
  */
 export function argsForLog(tool: string, raw: unknown): unknown {
@@ -212,6 +253,12 @@ export function argsForLog(tool: string, raw: unknown): unknown {
   if (hide && args && typeof args === "object" && !Array.isArray(args)) {
     const o: Record<string, unknown> = { ...(args as Record<string, unknown>) };
     for (const k of hide) if (o[k] !== undefined && o[k] !== null) o[k] = hiddenValue(o[k]);
+    args = o;
+  }
+  const originKeys = ORIGIN_ONLY_ARG_FIELDS[tool];
+  if (originKeys && args && typeof args === "object" && !Array.isArray(args)) {
+    const o: Record<string, unknown> = { ...(args as Record<string, unknown>) };
+    for (const k of originKeys) if (o[k] !== undefined && o[k] !== null) o[k] = originOnly(o[k]);
     args = o;
   }
   if (tool === "agent_job_run" && args && typeof args === "object" && !Array.isArray(args)
@@ -234,11 +281,16 @@ export function logToolCall(rec: ToolCallRecord): void {
   }
   const error = errorForLog(rec.tool, rec.error);
   const durationMs = Number.isFinite(rec.durationMs) ? Math.round(rec.durationMs) : null;
-  itemsPool
-    .query(
-      `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`,
-      [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null],
-    )
-    .catch((err) => logger.warn({ err, tool: rec.tool }, "mcp_call_log INSERT 실패(무시)"));
+  //  작업 번호 칸은 실을 때만 적는다 — 롤 창(칸이 아직 없다)에 다른 호출 기록이 «없는 칸» 으로 깨지지 않게. 에이전트 호출의 기록은 그동안 칸 없이 다시 적는다.
+  const base = [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null];
+  const plain = (): Promise<unknown> => itemsPool.query(
+    `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`, base);
+  const write = rec.agentJob != null
+    ? itemsPool.query(
+      `INSERT INTO mcp_call_log(tool, harness, actor, args, ok, error, duration_ms, app, agent_job)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)`, [...base, rec.agentJob])
+      .catch((err) => ((err as { code?: string })?.code === "42703" ? plain() : Promise.reject(err)))
+    : plain();
+  write.catch((err) => logger.warn({ err, tool: rec.tool }, "mcp_call_log INSERT 실패(무시)"));
 }

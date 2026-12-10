@@ -11,6 +11,9 @@
 //  ⚠ pjvOpenTaskModal 은 **배럴(../projects.js) 경유**로 받는다 — 기존 projects↔taskmodal 순환을 새 직접
 //   엣지(rows→taskmodal)로 늘리지 않기 위해서다(순환 축소는 R56 소관).
 import { api, busy, el, personFace, toast } from '../core.js';
+import { projPeopleStack } from './people-ui.js';   // #5630 사람 한 벌
+import { DRAFT_LABEL, isDraftProj } from '../lib/proj-draft.js';
+import { draftTipFor } from '../lib/proj-access.js';   // #5598 초대제인 초안은 «공개됩니다» 라고 말하지 않는다
 import { trashProjectFlow } from '../session-actions.js';   // #3778 — 프로젝트 삭제 = 휴지통으로(어느 화면이든 같은 길)
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import {
@@ -140,23 +143,12 @@ function pjvColSortCmp(sortSpec) {
 // 그룹 안 프로젝트 정렬 — 컬럼 정렬 지정 시 그것, 아니면 수동/기본 순서. (기존 rank/최신순을 대체 — ClickUp 파리티)
 function pjvSortProjects(arr, colSort) { return arr.slice().sort(pjvColSortCmp(colSort)); }
 
-// ── 초안(#4170, 상민·원준 2026-09-21 회의) — 세션 첫 지시로 기계가 막 만든 프로젝트는 목록 기본 뷰에서 따로 뺀다. ──
-//  GitHub 의 Draft PR 처럼: 제목이나 본문을 정리하면(사람이든 AI 든) 서버가 draft 를 내리고 그때 제 상태 그룹에 선다.
-//  그래서 상태·담당자·우선순위 어느 그룹바이든 초안은 **맨 아래 한 묶음**으로만 선다 — 그룹 안에 섞이면 따로 뺀 뜻이 없다.
-//  기본은 접힘: 수십 개가 쌓여도 목록을 밀어내지 않는다(펼침은 그룹 접힘과 같은 자리에 저장).
-const pjvIsDraft = (p) => p && p.draft === true && p.status !== 'done';
-const PJV_DRAFT_HINT = '세션 첫 지시로 자동 생성된 프로젝트입니다. 제목이나 본문을 정리하면 목록에 올라갑니다.';
+// ── 초안(#4170 · #5522) — 세션 첫 지시로 생긴 프로젝트. 목록에서 **따로 묶지 않는다**(상민 2026-11-16 «초안만 묶어놓는게 무슨 말도
+//  안되는 선택지야? 초안 뱃지 하나 두고 프로젝트랑 똑같이 보이게»). 제 상태 · 담당자 · 우선순위 묶음에 그대로 서고 이름 뒤 «초안»
+//  뱃지만 단다(pjvProjRow). 숨기는 것은 툴바의 「초안 보기」 토글이다(board.ts — 꺼지면 이 함수에 오기 전에 빠진다).
+//  종전 #4170 은 어느 묶기 기준이든 맨 아래 접힌 「초안」 묶음 하나로만 세웠다 — 그 길을 걷었다.
+const pjvIsDraft = isDraftProj;
 function pjvRenderStatusGroups(main, shownProjects, selList, opts) {
-  const drafts = shownProjects.filter(pjvIsDraft);
-  if (!drafts.length) { pjvRenderStatusGroupsInner(main, shownProjects, selList, opts); return; }
-  pjvRenderStatusGroupsInner(main, shownProjects.filter((p) => !pjvIsDraft(p)), selList, { ...opts, hasDrafts: true });
-  const { reload, canDelete, fields, anchorId, meId, taskCtx } = opts;
-  // 컬럼 라벨은 첫 그룹 헤더에 붙는다(#470) — 위에서 아무 그룹도 안 섰으면(전부 초안) 이 묶음이 그 자리다.
-  const withCols = !main.querySelector('.pjv-tgroup-head-cols');
-  main.append(pjvProjGroup('초안', null, pjvSortProjects(drafts, opts.colSort), reload, null, canDelete, withCols,
-    fields, anchorId, meId, taskCtx, undefined, true, selList ? selList.id : null, undefined, { draft: true }));
-}
-function pjvRenderStatusGroupsInner(main, shownProjects, selList, opts) {
   const { reload, canDelete, fields, anchorId, meId, taskCtx, listIdForAdd } = opts;
   // 추가행을 뺄 조건 — '내 할당만'(예전부터) 또는 opts.noAdd(#req 폴더에서 리스트 그룹을 끈 경우:
   //  어느 리스트로 만들지 정할 수 없으니 만들기를 열어 두면 폴더 밖 '미분류'로 새는 프로젝트가 생긴다).
@@ -250,8 +242,7 @@ function pjvRenderFieldGroups(main, shownProjects, selList, opts, gb, sortArr, t
     return gb.dir === -1 ? -c : c;
   });
   if (!entries.length) {
-    // 전부 초안이면 아래 초안 묶음이 선다 — «아직 프로젝트가 없습니다» 는 틀린 말이다(#4170).
-    if (!opts.hasDrafts) main.append(el('div', { class: 'pjv-proj-empty', text: mineOnly ? '내가 할당된 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.' }));
+    main.append(el('div', { class: 'pjv-proj-empty', text: mineOnly ? '내가 할당된 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.' }));
     return;
   }
   for (const [, g] of entries) {
@@ -315,12 +306,18 @@ function pjvProjStatusDot(p, reload) {
 // 팀원 셀 — 멤버 페이스파일(클릭→전체 구성원 검색·다중토글 팝오버). 프로젝트의 '담당자'를 대체한다.
 //  currentMembers=[{member_id,display_name}](보드 listProjects 가 채움). applyIds(ids)= 저장(프로젝트 행) 또는 드래프트 갱신(추가행).
 //  태스크의 pjvAssigneeControl 과 같은 결(팝오버·아바타·체크) + 검색 인풋으로 전체 구성원에서 고른다.
-function pjvProjTeamControl(currentMembers, applyIds) {
+//  #5630(원준 2026-11-22 «팀원을 격상») — lead(만든 사람)를 주면 칸이 «사람 한 벌»(people-ui projPeopleStack)로 선다:
+//   리드 얼굴(테두리) + 함께 얼굴 + 이름 글, 닫힌 프로젝트는 자물쇠. 누르면 종전과 같은 팀원 고르기 창. 리드는 늘 있으니 칸이 비지 않는다.
+function pjvProjTeamControl(currentMembers, applyIds, lead?: string, proj?: any) {
   let members = (currentMembers || []).map((m) => ({ id: m.member_id, name: m.display_name || m.member_id }));
   const btn = el('button', { class: 'pjv-cell-btn', type: 'button', title: '팀원' });
   function render() {
-    btn.className = 'pjv-cell-btn' + (members.length ? '' : ' empty');
-    if (members.length) {
+    btn.className = 'pjv-cell-btn' + (members.length || lead ? '' : ' empty') + (lead ? ' pjv-ppl-btn' : '');
+    if (lead) {
+      const stack = projPeopleStack({ ...(proj || {}), created_by: lead, members: members.map((m) => ({ member_id: m.id, display_name: m.name })) }, { max: 3, size: 's' });
+      btn.replaceChildren(...(stack ? [stack] : []));
+      btn.title = '리드와 함께하는 사람 — 눌러서 함께할 사람을 넣고 뺍니다';
+    } else if (members.length) {
       const faces = el('span', { class: 'pjv-asg-faces' });
       for (const m of members.slice(0, 3)) faces.append(personFace(m.id, 'pjv-ava', m.name));
       if (members.length > 3) faces.append(el('span', { class: 'pjv-ava pjv-ava-more', text: '+' + (members.length - 3) }));
@@ -510,9 +507,14 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
   // 하위 태스크 아이콘(이름 옆 배지) — 클릭하면 캐럿과 동일하게 펼침/접힘(클릭업식). canExpand 일 때만 표시·클릭.
   const subcountEl = canExpand ? el('span', { class: 'pjv-trow-subcount pjv-subcount-ico clickable', role: 'button', tabindex: '0', title: nTasks + '개 태스크 — 클릭하여 펼치기' },
     pjvSubtaskIcon(), el('span', { text: String(nTasks) })) : null;
+  //  #5522 초안 표시 — 묶지 않는 표 · 상태 아닌 묶음에서도 초안이 한눈에 갈리게. 「초안」 묶음 안에서는 머리가 이미 말하므로 숨긴다(CSS).
+  const draftTag = pjvIsDraft(p) ? el('span', { class: 'pj-draft-tag', title: draftTipFor(p), text: DRAFT_LABEL }) : null;
+  //  #5598 «누가 보나» — 닫힌 프로젝트는 자물쇠와 «나만» · «N명과 공유», 초대제 워크스페이스의 열린 프로젝트는 지구본. 이름 바로 뒤에 선다
+  //   (이름을 읽는 눈이 그대로 읽게 — 멀리 떨어진 칸에 두면 «이게 공유되고 있나» 를 찾아야 한다).
+  //  #5630 — 이름 뒤 알약은 걷었다. 누가 보는지는 바로 옆 「사람」 칸(자물쇠 + 리드 + 함께)이 말한다.
   const titleCell = el('div', { class: 'pjv-trow-title-cell' },
     select ? null : pjvRowCheck('project', p, { reload }),
-    caret, lead, title,
+    caret, lead, title, draftTag,
     subcountEl,
     ptagsEl,
     select ? null : pjvRowActions([
@@ -530,7 +532,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
 
   const row = el('div', { class: 'pjv-trow pjv-proj-row' },
     titleCell,
-    el('div', { class: 'pjv-tcell', 'data-col': 'team' }, pjvProjTeamControl(p.members || [], (ids) => pjvSaveProjMembers(p.id, ids))),
+    el('div', { class: 'pjv-tcell', 'data-col': 'team' }, pjvProjTeamControl(p.members || [], (ids) => pjvSaveProjMembers(p.id, ids), String(p.created_by || '') || undefined, p)),
     el('div', { class: 'pjv-tcell', 'data-col': 'due' }, pjvDueControl(p, (patch) => projPatch(p.id, patch, reload))),
     el('div', { class: 'pjv-tcell pjv-datecell', 'data-col': 'start' }, el('span', { class: 'pjv-fval', text: p.start_date ? pjvFmtDate(p.start_date) : '' })),
     el('div', { class: 'pjv-tcell pjv-datecell', 'data-col': 'created' }, el('span', { class: 'pjv-fval', text: p.created_at ? pjvFmtDate(p.created_at) : '' })),
@@ -650,8 +652,7 @@ function pjvProjTaskRow(projectId, t, members, reload, depth, boardFields) {
 }
 
 // 상태 그룹(진행 중/완료) — 헤더(점·라벨·개수·캐럿[, withCols 면 컬럼 라벨]) + 행들. 빈 그룹은 안내.
-function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCols, fields, anchorId, meId, taskCtx?: any, sepTasks?: any, noAdd?: boolean, listId?: any, statusDef?: any, extra?: { draft?: boolean }) {
-  const isDraft = !!(extra && extra.draft);
+function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCols, fields, anchorId, meId, taskCtx?: any, sepTasks?: any, noAdd?: boolean, listId?: any, statusDef?: any) {
   fields = fields || [];
   sepTasks = sepTasks || [];
   // statusKey=null(#541 그룹바이 — 담당자/우선순위 등 비상태 그룹): 상태 점 없이 라벨만, 추가행 없음(noAdd 전제).
@@ -670,8 +671,8 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
   if (!select && cat !== 'done' && cat !== 'closed' && !noAdd) body.append(pjvProjAddRow(meta.key, reload, body, countEl, fields, select, canDelete, anchorId, meId, taskCtx, listId, statusDef));
 
   // 그룹 접힘 상태 — 리스트+그룹 단위로 localStorage 에 저장해 새로고침에도 유지(#req). 기본 펼침.
-  const gid = isDraft ? '__draft__' : (statusDef ? statusDef.key : (statusKey || label));
-  let gopen = pjvGrpOpenGet(listId, gid, !isDraft);   // 초안 묶음만 기본 접힘(#4170)
+  const gid = statusDef ? statusDef.key : (statusKey || label);
+  let gopen = pjvGrpOpenGet(listId, gid);
   body.hidden = !gopen;   // 저장된 상태가 접힘이면 로드 시점부터 접혀 보이게
   const gcaret = el('button', { class: 'pjv-tgroup-caret', type: 'button', text: gopen ? '▾' : '▸', 'aria-expanded': String(gopen) });
   gcaret.onclick = () => {
@@ -683,16 +684,12 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
     : statusKey ? pjvStatusIconStd(meta.key, 'sm')
     : el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' }); // 비상태 그룹 — 점 없이 정렬만 유지
   // 상태 그룹 헤더 라벨 — 커스텀이든 기본(inherit)이든 같은 색 pill 로 통일(#670). 비상태 그룹(statusKey=null: 담당자·우선순위 등)만 밋밋 라벨.
-  const labelEl = isDraft
-    ? el('span', { class: 'pjv-tgroup-label pjv-status-pill pjv-draft-pill', title: PJV_DRAFT_HINT, text: label })
-    : statusDef
+  const labelEl = statusDef
     ? el('span', { class: 'pjv-tgroup-label pjv-status-pill', style: '--sc:' + statusDef.color, text: label })
     : statusKey
       ? el('span', { class: 'pjv-tgroup-label pjv-status-pill', style: '--sc:' + pjvNativeStatusColor(statusKey), text: label })
       : el('span', { class: 'pjv-tgroup-label', text: label });
 
-  // 초안 묶음 헤더의 한 줄 설명(#4170) — 왜 여기 따로 서 있고 언제 올라가는지. 접혀 있을 때도 보인다.
-  const hintEl = () => isDraft ? el('span', { class: 'pjv-draft-hint', text: '첫 지시로 자동 생성 · 제목이나 본문을 정리하면 올라갑니다' }) : null;
   // 그룹 전체선택 체크박스(#664) — 헤더 좌측(행 체크박스와 같은 16px 자리). 레거시 선택(select) 모드에선 스페이서 유지.
   const headCheck = () => select
     ? el('span', { class: 'pjv-row-check-spacer', 'aria-hidden': 'true' })
@@ -700,8 +697,8 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
   let head;
   if (withCols) {
     head = el('div', { class: 'pjv-tgroup-head pjv-tgroup-head-cols ' + meta.cls },
-      el('div', { class: 'pjv-trow-title-cell' }, headCheck(), dot, labelEl, countEl, gcaret, hintEl(), pjvNameResizeHandle()),
-      pjvStdColHead('proj', 'team', '팀원'),
+      el('div', { class: 'pjv-trow-title-cell' }, headCheck(), dot, labelEl, countEl, gcaret, pjvNameResizeHandle()),
+      pjvStdColHead('proj', 'team', '사람'),   // #5630 — 리드 + 함께(종전 «팀원» 은 만든 사람을 빼고 그려 칸이 대개 비었다)
       pjvStdColHead('proj', 'due', '마감일'),
       pjvStdColHead('proj', 'start', '시작일'),
       pjvStdColHead('proj', 'created', '생성일'),
@@ -716,9 +713,9 @@ function pjvProjGroup(label, statusKey, list, reload, select, canDelete, withCol
   } else {
     // 2번째+ 상태 그룹(non-cols) 헤더도 첫 그룹(withCols)·행과 동일하게 체크박스 자리(#664 전체선택)를 둬 상태점 가로 위치를 맞춘다
     //  (#613 후속 — 첫 그룹만 spacer 가 있어 그룹 간 상태 아이콘 들여쓰기가 어긋나 있었다).
-    head = el('div', { class: 'pjv-tgroup-head ' + meta.cls }, headCheck(), dot, labelEl, countEl, gcaret, hintEl());
+    head = el('div', { class: 'pjv-tgroup-head ' + meta.cls }, headCheck(), dot, labelEl, countEl, gcaret);
   }
-  return el('div', { class: 'pjv-tgroup' + (isDraft ? ' pjv-tgroup-draft' : '') }, head, body);
+  return el('div', { class: 'pjv-tgroup' }, head, body);
 }
 
 // 프로젝트 인라인 추가행(클릭업식) — 태스크 add row 와 동형. 클릭→입력칸, Enter=생성(연속 추가 위해 입력 유지·낙관적 삽입), Esc/빈 blur=접기.

@@ -13,14 +13,32 @@
 //  이 러너는 하네스에 **훅 1개로 보이는 멀티플렉서**다(N개 org_hook → stdout 1개). 그래서 컨텍스트 이벤트는
 //   출력을 이어붙이면 되지만, **PreToolUse 는 '결정'이라 이어붙일 수 없어** 러너가 직접 병합한다(#892 — 하네스가
 //   훅들 사이에서 하는 일을 러너가 대신). 상세는 runbooks/hooks.md §1.5, 테스트는 run-custom.test.mjs.
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+//
+//  비용(#5034) — 이 러너는 프롬프트마다·툴 호출마다 돈다. 그래서 세 가지를 아낀다.
+//   ① 제품 시드 훅은 기본으로 이 러너 안의 **워커 스레드**에서 돈다(훅마다 node 프로세스를 새로 띄우지 않는다 — 맥미니
+//      실측 훅 하나 CPU 50~64ms → 14~20ms. gVisor 세션 노드에선 프로세스 기동이 그보다 훨씬 비싸다). 훅 본문은 그대로다 —
+//      stdin·stdout·stderr·process.exit·exitCode 가 프로세스 때와 같게 동작한다. 스레드로는 같게 못 도는 훅은 소스를
+//      보고 종전처럼 프로세스로 돈다(runtimeOf). 직접 만든 훅은 기본으로 종전처럼 프로세스다 — 스레드는 네이티브 호출에
+//      묶이면 끊을 수 없어서(execWorker), 우리가 시험하는 코드만 기본으로 넣는다. 본문에 `lively-hook-runtime: worker` 를
+//      넣으면 스레드로 간다. 되돌리기: 조직 runtime_config.hooks.runtime="process" · 이 머신만 LIVELY_HOOK_RUNTIME=process ·
+//      훅 하나만 본문에 `lively-hook-runtime: process`.
+//   ② 훅 목록을 LIST_TTL_MS 동안 다시 묻지 않는다(세션별 캐시). 관리자의 끄기·고치기는 그 시간 안에 반영된다.
+//   ③ 맥락 이벤트(UserPromptSubmit·SessionStart)는 하네스가 러너를 끊는 상한보다 앞서 끝낸다 — 상한에 걸리면 하네스가
+//      러너를 통째로 취소해 그때까지 모은 맥락도 전부 버리므로(실측 hook_cancelled timeoutMs 30000), 남은 훅을 건너뛰고
+//      모은 것을 싣는다. 상한은 하네스마다 다르다(harness-registry 의 runnerCapMs).
+import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import crypto from "node:crypto";
 // 주입 봉투는 하네스별 규약이다 — 표에서 파생한다. ⚠ HARNESS 상수는 종전 계산식 유지(빈 문자열 가능):
 //  이 값이 게이트웨이 질의(`?harness=`)에 그대로 실리므로 여기서 기본값을 채우면 서버가 받는 값이 바뀐다.
 import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
+import { inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
+import { isInjectedPrompt } from "./prompt-origin.mjs";
+import { reportStopHold } from "./stop-hold.mjs";
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
 const spawn = (...args) => hostEffects.spawn(...args);
@@ -83,6 +101,36 @@ const CHECK_MS = 5000;    // `node --check` 상한 — 실패한 훅에서만 �
 //  관리탭에서 org 단위로 넓힐 수 있다(runtime_config.hook_relay_decisions).
 const DEFAULT_RELAY = ["deny", "ask", "defer"];
 const cacheFile = () => join(LIVELY, `custom-hooks-${EVENT.replace(/[^A-Za-z]/g, "")}.json`);
+// 음이 아닌 ms 값을 env 에서 읽는다 — 비었거나 잡값이면 기본값(빈 문자열이 Number() 로 0 이 되어 «끔»으로 바뀌지 않게).
+const envMs = (name, dflt) => {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === "") return dflt;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : dflt;
+};
+// ② 훅 목록 재사용 시간(#5034). 러너는 툴 호출마다 돌아서 매번 묻으면 이벤트마다 왕복 1회(맥미니 실측 약 0.26초,
+//  CPU 116ms)가 붙는다. 0 이면 종전처럼 매번 묻는다.
+const LIST_TTL_MS = envMs("LIVELY_HOOK_LIST_TTL_MS", 60_000);
+const LIST_CACHE_DIR = join(LIVELY, "hook-list-cache");
+const LIST_CACHE_KEEP_MS = 60 * 60 * 1000;   // 이보다 오래된 세션별 캐시 파일은 저장할 때 걷는다(끝난 세션의 흔적)
+// ③ 이벤트 시간 예산(#5034) = 하네스가 러너를 끊는 상한 − 여유(5초, 상한이 짧으면 그 1/3). 상한보다 앞서 끝내야 의미가
+//  있고, 상한보다 짧게 잡으면 원래 상한까지 돌던 훅을 일찍 자른다(SessionStart 의 project-pull 은 timeout_sec 120).
+//  상한을 모르는 하네스·이벤트는 예산이 없다. 결정 이벤트(PreToolUse)엔 두지 않는다 — 막는 훅을 예산 때문에 건너뛰지 않는다.
+//  LIVELY_HOOK_EVENT_BUDGET_MS 로 이 머신만 바꾼다(0 = 끔).
+const BUDGETED = EVENT === "UserPromptSubmit" || EVENT === "SessionStart";
+const capOf = (h, ev) => { const c = h && h.runnerCapMs; return typeof c === "number" ? c : (c && typeof c[ev] === "number" ? c[ev] : 0); };
+const CAP_MS = BUDGETED ? capOf(harness(HARNESS), EVENT) : 0;
+const EVENT_BUDGET_MS = BUDGETED ? envMs("LIVELY_HOOK_EVENT_BUDGET_MS", CAP_MS > 0 ? CAP_MS - Math.min(5000, Math.floor(CAP_MS / 3)) : 0) : 0;
+// 훅 고르기(#5675) — 한 이벤트의 조직 훅을 «기다릴 몫» 과 «뒤에서 돌 몫» 으로 나눠 부를 때 쓴다(Cursor 어댑터의
+//  beforeSubmitPrompt: 맥락을 내는 훅은 기다려 싣고, 맥락이 없는 느린 동기화 훅은 뒤에서). 쉼표로 나눈 훅 id.
+//  ONLY 가 있으면 그 훅만, SKIP 은 그 훅을 뺀다. ONLY 로 부른 몫은 뒤 작업이라 늦은 조직 맥락(lateOrgContext)을 건드리지
+//  않는다 — 그건 «한 번만 싣고 지우는» 표시라서, 출력을 아무도 안 읽는 쪽이 먼저 지우면 맥락이 사라진다.
+const idSet = (name) => new Set(String(process.env[name] || "").split(",").map((x) => x.trim()).filter(Boolean));
+const HOOK_ONLY = idSet("LIVELY_HOOK_ONLY");
+const HOOK_SKIP = idSet("LIVELY_HOOK_SKIP");
+const picked = (hk) => (!HOOK_ONLY.size || HOOK_ONLY.has(hk.id)) && !HOOK_SKIP.has(hk.id);
+const MIN_WAVE_MS = 300;   // 남은 예산이 이보다 적으면 다음 묶음을 시작하지 않는다
+const MIN_SPAWN_MS = 100;  // 훅 하나를 띄우는 그 순간 남은 예산이 이보다 적으면 띄우지 않는다(묶음 안에서 줄 선 훅·재시도)
 
 const readLocal = (rel) => { try { return readFileSync(join(LIVELY, rel), "utf8").trim() || null; } catch { return null; } };
 // 자격·주소 — 사람이 연 셸이면 파일이, 라이블리가 띄운 pane(LIVELY_SESSION_ID)이면 env 가 이긴다(#959).
@@ -124,9 +172,11 @@ function readStdin(ms = 800) {
   });
 }
 
-// → { hooks, relay, concurrent } | null(게이트웨이 미도달). relay 는 org 정책(관리탭) — 구버전 게이트웨이면 기본값.
-//  concurrent 는 «같은 sort 의 훅을 동시에 돌려도 된다» 는 조직 설정(runtime_config.hooks.concurrent, 기본 꺼짐) —
-//  true 일 때만 겹친다. 필드가 없으면(구 게이트웨이) 종전처럼 하나씩.
+// → { hooks, relay, concurrent, runtime } | null(게이트웨이 미도달). relay 는 org 정책(관리탭) — 구버전 게이트웨이면 기본값.
+//  concurrent 는 «직접 만든 훅도 같은 sort 끼리 동시에 돌려도 된다» 는 조직 설정(runtime_config.hooks.concurrent, 기본 꺼짐).
+//   제품 시드 훅끼리는 이 설정과 무관하게 겹친다(wavesOf). 필드가 없으면(구 게이트웨이) 종전처럼 하나씩.
+//  runtime 은 조직의 실행 방식(runtime_config.hooks.runtime) — "process" 면 전부 종전처럼 프로세스로. 없으면 null(=스레드).
+//  hooks[].seed 는 «제품이 배포하는 시드 훅인가» — 없으면(구 게이트웨이·구 캐시) 전부 직접 만든 훅으로 본다.
 async function fetchHooks(input) {
   if (!TOKEN) return null;
   const ctl = new AbortController();
@@ -136,8 +186,9 @@ async function fetchHooks(input) {
     const res = await fetch(url, { signal: ctl.signal, headers: { authorization: `Bearer ${TOKEN}`, ...scopeHeaders(input) } });
     if (!res.ok) return null;
     const j = await res.json();
-    if (!Array.isArray(j?.hooks)) return { hooks: [], relay: DEFAULT_RELAY, concurrent: false };
-    return { hooks: j.hooks, relay: Array.isArray(j?.relay_decisions) ? j.relay_decisions : DEFAULT_RELAY, concurrent: j?.concurrent === true };
+    const runtime = RUNTIMES.has(j?.runtime) ? j.runtime : null;
+    if (!Array.isArray(j?.hooks)) return { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime };
+    return { hooks: j.hooks, relay: Array.isArray(j?.relay_decisions) ? j.relay_decisions : DEFAULT_RELAY, concurrent: j?.concurrent === true, runtime };
   } catch { return null; }
   finally { clearTimeout(t); }
 }
@@ -164,10 +215,13 @@ function throttleFailures(fails) {
 
 // 훅 실패를 게이트웨이에 보고(fire-and-forget) — 관리탭이 '이 훅이 어느 멤버 머신에서 죽는지' 보게 한다(#892 결함 C).
 //  실패했을 때만 호출되므로 정상 경로 비용 0. 보고 실패는 무시한다(관측이 세션을 막아선 안 된다).
-async function reportFailures(fails, input) {
+//  예산이 걸린 이벤트에선 남은 예산 안에서만 보낸다 — 보고 때문에 하네스 상한을 넘겨 모은 맥락까지 잃지 않게.
+async function reportFailures(fails, input, deadline = Infinity) {
   if (!TOKEN || !fails.length) return;
+  const ms = Math.min(REPORT_MS, deadline - Date.now());
+  if (!(ms > 100)) return;
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), REPORT_MS);
+  const t = setTimeout(() => ctl.abort(), ms);
   try {
     await fetch(`${GW}/api/ui/org/runner/hook-report`, {
       method: "POST", signal: ctl.signal,
@@ -178,8 +232,44 @@ async function reportFailures(fails, input) {
   finally { clearTimeout(t); }
 }
 
-function saveCache(hooks, relay, concurrent) {
-  try { mkdirSync(LIVELY, { recursive: true }); writeFileSync(cacheFile(), JSON.stringify({ at: Date.now(), hooks, relay, concurrent: concurrent === true }), { mode: 0o600 }); } catch { /* fail-open */ }
+// 세션별 목록 캐시의 열쇠 — 같은 홈이라도 게이트웨이·워크스페이스·하네스·신원·세션이 다르면 받는 목록이 다를 수 있다
+//  (#699 구성원별 대상 · #1750 세션이 가리키는 워크스페이스). 토큰이 없으면 묻지도 못하니 재사용도 없다.
+function listCacheKey(input) {
+  if (!TOKEN || !(LIST_TTL_MS > 0)) return null;
+  const parts = [GW, String(process.env.LVLY_TENANT_SLUG || "").trim(), HARNESS, TOKEN, executionSessionId(input)];
+  return crypto.createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 24);
+}
+const listCacheFile = (key) => join(LIST_CACHE_DIR, `${EVENT.replace(/[^A-Za-z]/g, "")}-${key}.json`);
+const cfgOf = (c) => ({ hooks: c.hooks, relay: Array.isArray(c.relay) ? c.relay : DEFAULT_RELAY, concurrent: c.concurrent === true, runtime: RUNTIMES.has(c.runtime) ? c.runtime : null });
+
+// 받은 목록을 남긴다 — 예전 자리(이벤트별 1개, 오프라인 폴백)와 세션별 자리(LIST_TTL_MS 재사용) 둘 다.
+//  세션별 자리를 따로 두는 이유: 한 홈에서 세션 여럿이 같은 파일을 번갈아 덮으면 열쇠가 매번 어긋나 재사용이 0이 된다
+//  (매니지드는 한 사람의 세션들이 홈 하나를 같이 쓴다). 끝난 세션의 파일은 저장할 때 LIST_CACHE_KEEP_MS 기준으로 걷는다.
+function saveCache(cfg, key) {
+  const body = JSON.stringify({ at: Date.now(), hooks: cfg.hooks, relay: cfg.relay, concurrent: cfg.concurrent === true, runtime: cfg.runtime ?? null });
+  try { mkdirSync(LIVELY, { recursive: true }); writeFileSync(cacheFile(), body, { mode: 0o600 }); } catch { /* fail-open */ }
+  if (!key) return;
+  try {
+    mkdirSync(LIST_CACHE_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(listCacheFile(key), body, { mode: 0o600 });
+    const now = Date.now();
+    for (const name of readdirSync(LIST_CACHE_DIR)) {
+      const p = join(LIST_CACHE_DIR, name);
+      try { if (now - statSync(p).mtimeMs > LIST_CACHE_KEEP_MS) rmSync(p, { force: true }); } catch { /* 다른 세션이 먼저 걷음 */ }
+    }
+  } catch { /* 캐시는 최적화일 뿐 — 못 써도 다음에 다시 묻는다 */ }
+}
+// 이 세션이 방금(LIST_TTL_MS 안) 받은 목록 — 있으면 게이트웨이에 다시 묻지 않는다. 없거나 낡았으면 null.
+function loadFreshCache(key) {
+  if (!key) return null;
+  try {
+    const c = JSON.parse(readFileSync(listCacheFile(key), "utf8"));
+    if (!c || typeof c.at !== "number" || !Array.isArray(c.hooks)) return null;
+    // 조직이 오프라인 유효기간(hook_grace_ms)을 재사용 시간보다 짧게 정했으면 그쪽을 따른다 — 회수창을 넓히지 않는다.
+    const ttl = Math.min(LIST_TTL_MS, graceMs() ?? Infinity);
+    const age = Date.now() - c.at;
+    return age >= 0 && age < ttl ? cfgOf(c) : null;
+  } catch { return null; }
 }
 // 캐시 유효기간(ms) — hooks-config.json 의 hook_grace_ms(runtime-config 발, session-preload 가 매 세션 미러)에서 읽는다.
 //  null/미설정/못읽음/잡값 = 무제한(마지막 접속 기준 영구 실행 — #1008 기본). 양수 = 그 ms 경과 후 fail-CLOSED(회수창).
@@ -199,7 +289,7 @@ function loadCache() {
     if (!c || typeof c.at !== "number" || !Array.isArray(c.hooks)) return null;
     const grace = graceMs();
     if (grace !== null && Date.now() - c.at > grace) return null; // grace 설정 + 만료 → fail-CLOSED. null(무제한)이면 나이 무관 사용.
-    return { hooks: c.hooks, relay: Array.isArray(c.relay) ? c.relay : DEFAULT_RELAY, concurrent: c.concurrent === true };
+    return cfgOf(c);
   } catch { return null; }
 }
 
@@ -216,28 +306,124 @@ function matches(hook, toolName) {
 //  ⚠ 주석만 지우면 안 된다: 문자열 안의 `"http://…"` 가 줄 주석으로 보여 뒷부분(진짜 require)을 통째로
 //   먹어버린다. 그래서 한 패스에서 문자열을 먼저 소비한다.
 //
-//  정규식 리터럴은 안 본다(`/\/*$/` 같은 게 블록주석 시작처럼 보여 과소비할 수 있다). **왜 그래도 되나 —
-//   오분류의 최악이 '1회 실패 보고'로 유계이기 때문**:
-//   · .cjs 로 잘못 가면 → 파일을 ESM 으로 만드는 건 전부 *문법*(static import·top-level await·import.meta)이라
-//     반드시 **파싱 단계**에서 죽는다 → 위 재시도가 .mjs 로 되살린다(파싱 실패라 부작용도 없다).
-//     ESM 전용 문법이 없는 파일이면 애초에 .cjs 로도 잘 돈다.
-//   · .mjs 로 잘못 가면 → 종전(항상 .mjs)과 **똑같이** 동작한다. 더 나빠질 수 없다.
-//   즉 어느 방향으로 틀려도 '부작용 중복'이나 '조용한 무력화'로는 번지지 않는다.
+//  정규식 리터럴도 걷어낸다. 그 안의 따옴표(`/['"]?x/`)를 문자열 시작으로 읽으면 뒤 코드가 짝 안 맞는 «문자열» 로
+//   통째로 지워져 `module.exports` 가 안 보이고, CJS 훅이 .mjs 로 가 그 줄에서 `module is not defined` 로 죽는다 —
+//   파싱이 아니라 실행 중 오류라 아래 재시도(parsesUnder)가 구하지 못한다(테스트 A6b).
+//   `/` 가 정규식 시작인지는 앞의 의미 있는 글자로 가른다: 값 뒤(식별자·숫자·`)`·`]`·문자열·후치 `++`)면 나눗셈, 연산자·여는
+//   괄호·`return` 같은 키워드 뒤면 정규식이다. 정규식은 줄을 넘지 못하므로 같은 줄에서 닫히지 않으면 나눗셈으로 되돌린다
+//   — 짐작이 빗나가도 지우는 범위가 그 줄 안이다.
+//   분류가 틀렸을 때: .cjs 로 잘못 가면 ESM 전용 문법은 전부 **파싱 단계**에서 죽으므로 재시도가 .mjs 로 되살린다(부작용 없음).
+//   .mjs 로 잘못 가면 CJS 마커가 처음 실행되는 줄에서 죽고 재시도가 없다 — 그래서 마커를 가리는 것을 걷어내는 일이 이 함수의 몫이다.
+const REGEX_AFTER_CHAR = /[(,=:[!&|?{};+\-*%<>~^]/;
+const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+// 같은 줄에서 정규식 리터럴이 닫히는 위치(플래그 다음) — 못 닫으면 -1.
+//  guessed 면(`}` 뒤처럼 나눗셈일 수도 있는 자리) 닫힌 자리 바로 뒤가 주석 시작일 때도 -1 이다 — 나눗셈을 정규식으로 잘못
+//  읽으면 주석의 첫 `/` 에서 닫혀 주석 본문(`// uses require(x)`)이 코드로 샌다.
+function regexEnd(s, i, guessed) {
+  let inClass = false;
+  for (let j = i + 1; j < s.length && s[j] !== "\n"; j++) {
+    if (s[j] === "\\") { if (s[j + 1] === "\n") return -1; j++; continue; }
+    if (s[j] === "[") inClass = true;
+    else if (s[j] === "]") inClass = false;
+    else if (s[j] === "/" && !inClass) {
+      if (guessed && (s[j + 1] === "/" || s[j + 1] === "*")) return -1;
+      j++; while (j < s.length && /[a-z]/i.test(s[j])) j++; return j;
+    }
+  }
+  return -1;
+}
 function stripNonCode(src) {
   const s = String(src || "");
-  let out = "", i = 0;
+  const out = [];
+  // 지금까지 남긴 코드의 꼬리 — `/` 가 정규식 시작인지 가르는 데만 쓴다. 이어붙인 out 문자열을 `/` 마다 인덱싱하면
+  //  매번 평탄화돼 큰 소스에서 느려진다(800KB 2.3초 실측) — 그래서 꼬리를 상태로 들고 다닌다.
+  let last = "", beforeLast = "", word = "", wordAfterDot = false, gap = false;
+  const emit = (t) => {
+    out.push(t);
+    for (const ch of t) {
+      if (/\s/.test(ch)) { gap = true; continue; }
+      if (/[\w$]/.test(ch)) {
+        if (!gap && /[\w$]/.test(last)) word += ch;
+        else { word = ch; wordAfterDot = last === "."; }
+      } else word = "";
+      beforeLast = gap ? "" : last;
+      last = ch; gap = false;
+    }
+  };
+  const regexStartsHere = () => {
+    if (!last) return true;
+    if ((last === "+" || last === "-") && beforeLast === last) return false; // 후치 i++ / i-- 뒤는 값이다
+    if (word) return !wordAfterDot && REGEX_AFTER_WORD.has(word);          // obj.in / x 는 속성 접근이다
+    return REGEX_AFTER_CHAR.test(last);
+  };
+  let i = 0;
   while (i < s.length) {
     const c = s[i], d = s[i + 1];
     if (c === "/" && d === "/") { while (i < s.length && s[i] !== "\n") i++; continue; }
-    if (c === "/" && d === "*") { i += 2; while (i < s.length && !(s[i] === "*" && s[i + 1] === "/")) i++; i += 2; continue; }
+    if (c === "/" && d === "*") { i += 2; while (i < s.length && !(s[i] === "*" && s[i + 1] === "/")) i++; i += 2; gap = true; continue; }
     if (c === '"' || c === "'" || c === "`") {
       const q = c; i++;
       while (i < s.length && s[i] !== q) { if (s[i] === "\\") i++; i++; }
-      i++; out += q + q; continue; // 빈 리터럴로 대체 — 위치는 보존하되 내용은 분류에서 뺀다
+      i++; emit(q + q); continue; // 빈 리터럴로 대체 — 위치는 보존하되 내용은 분류에서 뺀다
     }
-    out += c; i++;
+    if (c === "/" && regexStartsHere()) {
+      const end = regexEnd(s, i, last === "}");
+      if (end > 0) { i = end; emit("/r/"); continue; } // 문자열처럼 내용만 뺀다 — 뒤의 `/` 판정이 «값 뒤» 로 읽게 남긴다
+    }
+    emit(c); i++;
   }
-  return out;
+  return out.join("");
+}
+
+// 훅 하나를 어디서 돌리나(#5034) — 스레드 기본은 **제품 시드 훅만**(hooks[].seed — 우리가 시험하는 코드다). 직접 만든 훅은
+//  본문에 `lively-hook-runtime: worker` 가 있거나 이 머신이 LIVELY_HOOK_RUNTIME=worker 일 때만 스레드로 간다.
+//  왜 고객 코드는 기본 프로세스인가: 스레드는 네이티브 호출(FIFO·멈춘 네트워크 파일시스템의 동기 읽기 등)에 묶이면 끊을 수 없고
+//   러너가 끝날 때 그 스레드를 기다린다 — 프로세스면 상한에서 SIGKILL 로 끊고 러너는 제 갈 길을 간다(리뷰 실측: FIFO 를
+//   동기로 읽는 스레드 → terminate → 러너가 끝나지 않음). 아래 표는 정적 검사라 변수로 넘긴 fd 같은 것은 못 잡는다.
+//  그리고 스레드여도 프로세스 때와 다르게 동작하는 훅은 프로세스로 보낸다:
+//  · 자식 프로세스(child_process 전부): 스레드에서 띄운 자식은 **러너의** fd 를 물려받는다 — stdio:"inherit" 자식이
+//    하네스로 가는 러너 stdout 을 쥐고 살아 있으면 하네스가 그 자식이 끝날 때까지 기다린다(W6b·W6c 가 8초를 잡았다).
+//    동기 자식 실행(execFileSync 등)은 더 나쁘다 — 스레드가 그 호출에 묶이면 terminate 가 안 먹고, 러너가 끝날 때 그
+//    스레드를 기다린다(실측: execFileSync("sleep", ["10"]) 을 1초에 끊어도 러너 종료까지 10.2초). 프로세스면 상한에서 끊긴다.
+//  · fd 0~2 를 숫자로 직접 쓰는 호출·경로(writeSync(1, …)·writeFileSync(1, …)·/dev/stdout·/proc/self/fd/1 등): 스레드는
+//    러너와 fd 를 같이 쓴다 — 훅 출력이 러너의 수집·병합·전파 정책을 건너뛰고 하네스로 바로 나간다(결정 JSON 이 둘로
+//    겹치면 하네스가 둘 다 버린다 — #892 와 같은 조용한 무력화). project-pull 의 백그라운드 안내가 이 모양이다.
+//  · chdir·umask(값)·setuid 계열·abort·process.kill(process.pid): 스레드에선 막히거나 러너 전체에 걸린다.
+//  · «직접 실행일 때만» 관용구(require.main === module 등): 스레드에선 훅을 import 로 불러오므로 그 조건이 거짓이 되어
+//    본문이 한 줄도 안 돈다(R14).
+//  줄 머리의 주석만 지우고 본다(codeLines) — 줄 안의 주석·문자열·정규식은 그대로 두므로 틀리면 «프로세스로» 쪽(느려질 뿐)이다.
+//   stripNonCode 는 정규식 리터럴을 앞 글자로 짐작해 걷어내므로 짐작이 빗나가면 그 줄의 코드를 놓칠 수 있다 — 놓치면
+//   «스레드로» 쪽으로 틀리는 여기에는 쓰지 않는다.
+const PROCESS_ONLY = [
+  /\bchild_process\b/,
+  /["'](?:node:)?cluster["']/,
+  /\b(?:execFileSync|execSync|spawnSync)\s*\(/,
+  /\b(?:(?:write|read)(?:v|File)?|appendFile|close|fsync|fdatasync|ftruncate)(?:Sync)?\s*\(\s*[0-2]\s*[,)]/,
+  /\b(?:Write|Read)Stream\s*\(\s*[0-2]\s*[,)]/,
+  /\bfd\s*:\s*[0-2]\b/,
+  /\/(?:dev|proc\/[^/\s'"`]+)\/(?:stdin|stdout|stderr|fd\/[0-2])\b/,
+  /\bprocess\s*\.\s*std(?:in|out|err)\s*\.\s*fd\b/,
+  /\bprocess\s*\.\s*(?:chdir|abort|setuid|setgid|seteuid|setegid|setgroups|initgroups)\s*\(/,
+  /\bprocess\s*\.\s*umask\s*\(\s*[^)\s]/,
+  /\bprocess\s*\.\s*kill\s*\(\s*process\s*\.\s*pid\b/,
+  /\brequire\s*\.\s*main\b|\bprocess\s*\.\s*mainModule\b|\bimport\s*\.\s*meta\s*\.\s*main\b/,
+];
+// 줄 머리의 주석만 걷는다 — `// …` 는 줄 끝까지, `/* … */`·` * …`·` */` 는 닫는 `*/` 까지만(그 뒤 코드는 남긴다), 닫힘이 없으면 줄 끝까지.
+//  (`/* eslint-disable */ require("child_process")` 같은 줄의 코드를 놓치지 않는다 — 재리뷰 실측.)
+const codeLines = (src) => String(src || "").split("\n")
+  .map((l) => l.replace(/^\s*(?:\/\/.*|\*\/|(?:\/\*|\*)(?:(?!\*\/).)*(?:\*\/|$))/, "")).join("\n");
+const RUNTIME_PRAGMA = /lively-hook-runtime\s*:\s*(process|worker)\b/;
+const RUNTIMES = new Set(["worker", "process"]);
+function runtimeOf(hook, orgRuntime) {
+  const machine = String(process.env.LIVELY_HOOK_RUNTIME || "").trim().toLowerCase();
+  if (machine === "process") return "process";                       // 이 머신만 되돌리기
+  if (orgRuntime === "process") return "process";                    // 조직이 되돌림
+  const src = String(hook.source_code || "");
+  const pragma = (RUNTIME_PRAGMA.exec(src) || [])[1];
+  if (pragma === "process") return "process";                        // 훅이 스스로 원함
+  const code = codeLines(src);
+  if (PROCESS_ONLY.some((re) => re.test(code))) return "process";
+  return hook.seed === true || pragma === "worker" || machine === "worker" ? "worker" : "process";
 }
 
 // 훅 소스의 모듈 타입 — 임시파일 확장자가 곧 Node 의 모듈 해석이다. CJS 소스(`require`)를 .mjs 로 쓰면
@@ -280,26 +466,35 @@ function parsesUnder(file, expectHash) {
   catch { return true; }                  // 파일을 못 읽는다(훅이 지웠나) → 판정 불가 → 재시도 안 함
   if (actual !== expectHash) return true; // 우리가 쓴 그 파일이 아니다(훅이 덮어씀) → 판정 불가 → 재시도 안 함
   try {
-    execFileSync("node", ["--check", file], { stdio: "ignore", timeout: CHECK_MS, killSignal: "SIGKILL" });
+    // 러너 자신의 node 로 본다 — PATH 에 node 가 없어도(번들 node 로 띄운 러너) 판정이 선다.
+    execFileSync(process.execPath, ["--check", file], { stdio: "ignore", timeout: CHECK_MS, killSignal: "SIGKILL" });
     return true;
-  } catch { return false; } // 우리가 쓴 그 소스가 이 확장자로 파싱 안 됨 = 확장자를 잘못 골랐다(또는 훅 자체가 깨졌다)
+  } catch (e) {
+    // «안 된다» 는 `--check` 가 실제로 돌아 1 로 끝났을 때뿐이다(이 확장자로 파싱 안 됨 = 확장자를 잘못 골랐다, 또는 훅
+    //  자체가 깨졌다). 못 띄웠거나(ENOENT·EAGAIN) 시간 안에 못 끝냈으면(ETIMEDOUT) 판정 불가 → 재시도 안 함 —
+    //  판정 불가를 «안 됨» 으로 읽으면 이미 돈 훅을 한 번 더 돌린다(부작용 중복, #5034 리뷰).
+    return !(e && e.status === 1 && !e.signal);
+  }
 }
 
 // 훅 1개 실행 → { out, fail }. fail 은 관측용(#892 결함 C) — 종전엔 크래시를 통째로 삼켜(catch → "")
 //  '훅이 죽음'과 '훅이 출력 없음'이 구분 불가였고, 그래서 죽은 훅이 내내 발견되지 않았다.
-async function runHook(hook, stdin) {
+//  opts.orgRuntime — 조직 실행 방식(runtimeOf) · opts.deadline — 이벤트 예산의 마감 시각(spawnHook 이 띄우는 순간 남은 시간을 잰다) ·
+//  opts.firstWave — 첫 묶음인가(줄인 상한에 끊긴 이유를 가른다 — spawnHook 의 reason).
+async function runHook(hook, stdin, opts = {}) {
   // content_hash 무결성 — 해시가 없거나(변조 캐시) source 와 불일치면 실행 안 함(fail-CLOSED hard-gate).
   const h = crypto.createHash("sha256").update(hook.source_code || "").digest("hex");
   if (!hook.content_hash || hook.content_hash !== h) return { out: "", fail: { reason: "hash_mismatch" } };
+  const run = { runtime: runtimeOf(hook, opts.orgRuntime), deadline: opts.deadline, firstWave: opts.firstWave === true };
   const first = moduleExt(hook.source_code);
-  const r = await spawnHook(hook, stdin, first, h);
+  const r = await spawnHook(hook, stdin, first, h, run);
   // 실패했고 **그 확장자로는 파일이 파싱조차 안 되면** 확장자를 잘못 고른 것 → 반대로 딱 한 번 다시.
   //  파싱이 안 됐다 = 본문이 한 줄도 안 돌았다 → 부작용 중복이 원리적으로 불가능하다.
   //  분류(moduleExt)는 휴리스틱이라 변두리에서 틀리는데, 그때 훅을 죽이는 대신 자가교정한다
   //  (오분류의 비용이 '훅 사망'이면 안 된다 — 그게 #892 였다).
   //  훅 자체가 문법오류면 반대쪽도 파싱 실패라 재시도 1회로 끝나고 원래 실패를 보고한다.
   if (r.fail && r.parses === false) {
-    const retry = await spawnHook(hook, stdin, first === "mjs" ? "cjs" : "mjs", h);
+    const retry = await spawnHook(hook, stdin, first === "mjs" ? "cjs" : "mjs", h, run);
     if (!retry.fail) return retry;
   }
   return r;
@@ -314,7 +509,9 @@ const PIPE_GRACE_MS = 200;
 function execNode(file, { input, timeout, env }) {
   return new Promise((resolve) => {
     let child;
-    try { child = spawn("node", [file], { env, stdio: ["pipe", "pipe", "pipe"] }); }
+    // 러너 자신의 node 로 띄운다 — PATH 에 node 가 없는 기계(번들 node 로 러너를 띄운 설치)에선 "node" 가 ENOENT 로
+    //  모든 훅을 죽였다(health 의 «spawn node ENOENT»). 스레드로 도는 훅과 같은 판의 node 이기도 하다.
+    try { child = spawn(process.execPath, [file], { env, stdio: ["pipe", "pipe", "pipe"] }); }
     catch (e) { resolve({ stdout: "", stderr: String((e && e.message) || ""), status: null, signal: null }); return; }
     const out = []; const err = []; let outLen = 0; let errLen = 0; let settled = false; let killed = false; let overflow = false;
     const exited = () => child.exitCode !== null || child.signalCode !== null;
@@ -354,16 +551,86 @@ function execNode(file, { input, timeout, env }) {
   });
 }
 
-async function spawnHook(hook, stdin, ext, expectHash) {
+// 워커 부트스트랩 — 훅 파일을 스레드 안에서 불러오기 전에 process.stdin 을 «입력 한 덩어리 뒤 바로 끝나는» 스트림으로 바꾼다.
+//  Worker 의 stdin:true 는 메시지 포트라, 훅이 stdin 을 끝까지 안 읽으면 그 포트가 스레드를 상한까지 살려 둔다(실측).
+//  입력은 러너가 이미 다 읽어 두었으니 스트림으로 건네면 안 읽는 훅을 붙잡을 것이 없다.
+//  process.argv 도 프로세스 때 모양([node, 훅 파일])으로 맞춘다 — 그대로 두면 argv[1] 이 "[worker eval]" 이라
+//   자기 경로에 쓰는 훅이 cwd 에 그 이름의 파일을 만든다(실측: A10 시험 훅이 워크트리에 만들었다).
+//  eval 스레드는 `node -e` 처럼 require·module·exports·__filename·__dirname 을 **전역**에 둔다 — 그대로 두면 ESM 훅이
+//   프로세스 때는 죽을 require 를 스레드에서만 몰래 쓴다(두 실행 방식이 다르게 동작한다). 부트스트랩이 쓸 것을 챙긴 뒤 지운다.
+//   CJS 훅(.cjs)은 모듈 래퍼가 제 require 를 주므로 영향이 없다.
+//  모듈 로드 실패(문법 오류 등)는 다음 틱에 다시 던져 스레드의 잡히지 않은 오류로 만든다 — 프로세스 때처럼 «죽었다» 로 드러난다.
+const WORKER_BOOT = [
+  'const { workerData } = require("node:worker_threads");',
+  'const { Readable } = require("node:stream");',
+  'const stdin = Readable.from([Buffer.from(workerData.input, "utf8")], { objectMode: false });',
+  'Object.defineProperty(process, "stdin", { value: stdin, configurable: true, enumerable: true, writable: true });',
+  "process.argv.splice(1, process.argv.length, workerData.file);",
+  'for (const k of ["require", "module", "exports", "__filename", "__dirname"]) { try { delete globalThis[k]; } catch { /* */ } }',
+  "import(workerData.url).catch((e) => setImmediate(() => { throw e; }));",
+].join("\n");
+
+// execNode 와 같은 결과 모양으로 훅을 워커 스레드에서 돌린다(#5034). 다른 점만 적는다:
+//  · 상한·출력 초과에선 스레드를 끊고(terminate) 끝나기를 기다리지 않는다 — 네이티브 호출에 묶인 스레드엔 terminate 가
+//    그 호출이 돌아온 뒤에야 먹히고, 러너도 끝날 때 그 스레드를 기다린다(FIFO 동기 읽기면 영영). 그래서 스레드 기본은 우리가
+//    시험하는 시드 훅만이고, 아는 모양(동기 자식 실행 등)은 runtimeOf 가 시드여도 프로세스로 보낸다.
+//  · 잡히지 않은 오류는 'error' 이벤트로 온다 — 프로세스라면 stderr 에 찍혔을 덤프를 같은 자리에 둔다(errorHeadline 이 그대로 읽는다).
+//  · HostEffects 가 deny(격리 안 된 테스트)면 프로세스 경로처럼 띄우지 않는다 — 두 경로의 차단 의미를 맞춘다.
+function execWorker(file, { input, timeout, env }) {
+  return new Promise((resolve) => {
+    let w;
+    try {
+      if (hostEffects.mode === "deny") throw new Error("HostEffects denied worker: node");
+      w = new Worker(WORKER_BOOT, { eval: true, env, stdout: true, stderr: true, workerData: { file, url: pathToFileURL(file).href, input: String(input ?? "") } });
+    } catch (e) { resolve({ stdout: "", stderr: String((e && e.message) || ""), status: null, signal: null }); return; }
+    const out = []; const err = []; let outLen = 0; let errLen = 0;
+    let settled = false; let killed = false; let overflow = false; let exited = false; let exitCode = null; let open = 2; let grace = null;
+    const finish = () => {
+      if (settled) return; settled = true; clearTimeout(timer); clearTimeout(grace);
+      const cut = killed || overflow;
+      resolve({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), status: cut ? null : exitCode, signal: cut ? "SIGKILL" : null });
+    };
+    const kill = () => {
+      if (killed) return; killed = true;
+      w.terminate().catch(() => { /* 이미 끝남 */ });
+      clearTimeout(grace); grace = setTimeout(finish, PIPE_GRACE_MS);
+    };
+    const timer = setTimeout(kill, timeout);
+    const take = (buf, chunks, len) => { if (len + buf.length > HOOK_MAX_BUFFER) { overflow = true; kill(); return len; } chunks.push(buf); return len + buf.length; };
+    const doneIfDrained = () => { if (exited && open <= 0) finish(); };
+    w.stdout.on("data", (b) => { outLen = take(b, out, outLen); });
+    w.stderr.on("data", (b) => { errLen = take(b, err, errLen); });
+    for (const s of [w.stdout, w.stderr]) {
+      s.on("end", () => { open--; doneIfDrained(); });
+      s.on("error", () => { open--; doneIfDrained(); });
+    }
+    w.on("error", (e) => { errLen = take(Buffer.from(String((e && (e.stack || e.message)) || e) + "\n"), err, errLen); });
+    w.on("exit", (code) => {
+      exited = true; exitCode = typeof code === "number" ? code : null;
+      if (killed) { finish(); return; }
+      doneIfDrained();
+      // 스레드는 끝났는데 스트림 끝 신호가 늦는 경우의 안전판.
+      clearTimeout(grace); grace = setTimeout(finish, PIPE_GRACE_MS);
+    });
+  });
+}
+
+async function spawnHook(hook, stdin, ext, expectHash, run = {}) {
+  // 이벤트 예산이 남긴 시간보다 오래 기다리지 않는다 — 그 값이 곧 LIVELY_HOOK_TIMEOUT_MS 라 훅도 그 전에 스스로 멈춘다.
+  //  띄우는 **이 순간** 잰다: 묶음에서 줄 서 기다린 훅·확장자 재시도도 같은 마감을 지킨다.
+  const left = Number.isFinite(run.deadline) ? run.deadline - Date.now() : Infinity;
+  if (left < MIN_SPAWN_MS) return { out: "", fail: { reason: "budget" }, parses: true };
   const tmp = join(tmpdir(), `lively-hook-${crypto.randomBytes(8).toString("hex")}.${ext}`);
   try {
     writeFileSync(tmp, hook.source_code || "", { mode: 0o600 });
-    const timeout = Math.min(Math.max(Number(hook.timeout_sec) || 10, 1), 120) * 1000;
+    const limit = Math.min(Math.max(Number(hook.timeout_sec) || 10, 1), 120) * 1000;
+    const timeout = Math.max(1, Math.min(limit, Math.floor(left)));
     // SIGKILL 로 끊는다 — 훅이 SIGTERM 핸들러/동기 busy-loop 로 타임아웃을 살아남아 세션을 막는 것 방지(no-block 불변식).
     // LIVELY_HOOK_TIMEOUT_MS — 훅에게 **자기가 죽는 시각**을 알려준다(#905 C3). SIGKILL 은 정리 코드조차 못 돌게
     //  하므로, I/O 하는 훅은 그 전에 스스로 멈춰 결과를 남겨야 한다(project-push 의 충돌 기록이 그 예). 이 값이
     //  없으면 훅이 상한을 추측해 하드코딩하게 되고, 관리자가 timeout_sec 을 줄이는 순간 조용히 어긋난다.
-    const r = await execNode(tmp, {
+    const exec = run.runtime === "worker" ? execWorker : execNode;
+    const r = await exec(tmp, {
       input: stdin, timeout,
       env: {
         ...process.env,
@@ -379,7 +646,10 @@ async function spawnHook(hook, stdin, ext, expectHash) {
     if (r.status === 0 && !r.signal) return { out: r.stdout, fail: null, parses: true };
     // 타임아웃/비정상 종료여도 세션을 막지 않는다(fail-open) — 부분 stdout 만 회수하고 실패는 따로 보고한다.
     const fail = {
-      reason: r.signal === "SIGKILL" ? "timeout" : "crash",
+      // 예산이 상한을 줄였고 그 상한에 끊겼는데 **앞 묶음이 예산을 먹었으면** 훅 탓이 아니라 예산 탓이다(«budget» — 게이트웨이에
+      //  훅 실패로 보고하지 않는다). 첫 묶음이면 그 훅이 혼자 예산을 다 쓴 것이라 훅 탓(timeout)이다 — 상한이 짧은 하네스
+      //  (코덱스 10초)에서 혼자 멈춘 훅이 «budget» 으로 숨으면 관리탭이 영영 못 본다(재리뷰 재현).
+      reason: r.signal === "SIGKILL" ? (timeout < limit && !run.firstWave ? "budget" : "timeout") : "crash",
       exit_code: r.status,
       signal: r.signal,
       // 꼬리를 남긴다 — 훅이 자기 로그를 뱉고 나서 죽으면 정작 치명오류 덤프가 맨 뒤에 오기 때문.
@@ -387,7 +657,8 @@ async function spawnHook(hook, stdin, ext, expectHash) {
       stderr: r.stderr.slice(-STDERR_KEEP),
     };
     // 실패했을 때만 파서에게 묻는다(느린 경로) — tmp 가 아직 살아 있는 이 안에서 불러야 한다(finally 가 지운다).
-    return { out: r.stdout, fail, parses: parsesUnder(tmp, expectHash) };
+    //  상한에 끊긴 훅은 묻지 않는다: 돌고 있었다 = 파싱됐다. `--check` 는 동기(최대 CHECK_MS)라 그동안 러너의 다른 훅도 멈춘다.
+    return { out: r.stdout, fail, parses: r.signal === "SIGKILL" ? true : parsesUnder(tmp, expectHash) };
   } catch (e) { return { out: "", fail: { reason: "spawn_error", stderr: String((e && e.message) || "").slice(-STDERR_KEEP) }, parses: true }; }
   finally { try { rmSync(tmp, { force: true }); } catch { /* */ } }
 }
@@ -404,30 +675,49 @@ async function spawnHook(hook, stdin, ext, expectHash) {
 //  한 묶음에서 동시에 도는 훅은 HOOK_PARALLEL_MAX 개까지다(같은 sort 의 훅이 수십 개여도 프로세스가 한꺼번에 뜨지 않게).
 //  결과는 sort 오름차순, 같은 sort 안에서는 받은 순서로 돌려준다(끝난 순서가 아니다) — 컨텍스트 이어붙이기·결정
 //   병합이 매번 같아야 한다.
+//  ★ 제품 시드 훅끼리는 조직 설정과 무관하게 겹친다(#5034 — 모든 조직의 기본). 시드 훅은 제품 코드라 같은 sort 끼리
+//   서로의 결과에 기대지 않는다는 것을 우리가 보장한다(뒤에 돌아야 하는 것은 sort 를 나눠 두었다 — 프로젝트를 붙인 뒤에
+//   맥락을 싣는 project-agents-inject 10 · 내려받은 뒤에 올리는 push 20). 직접 만든 훅은 설정을 켜기 전까지 혼자 돈다 —
+//   받은 순서에서 «이어진 시드 훅 중 sort 가 같은 것» 만 한 묶음이라, 직접 만든 훅과 시드 훅 사이의 앞뒤는 종전 그대로다.
 const HOOK_PARALLEL_MAX = 8;
 // 훅 하나의 예외(예: 캐시가 깨져 source_code 가 문자열이 아님)가 같은 묶음의 이웃을 끌고 가지 않게 값으로 바꾼다.
-const runHookIsolated = (hk, stdin) => runHook(hk, stdin).catch((e) =>
+const runHookIsolated = (hk, stdin, opts) => runHook(hk, stdin, opts).catch((e) =>
   ({ out: "", fail: { reason: "spawn_error", stderr: String((e && e.message) || e).slice(-STDERR_KEEP) } }));
-async function runWave(wave, stdin) {
+async function runWave(wave, stdin, opts) {
   const rs = new Array(wave.length);
   let next = 0;
-  const worker = async () => { while (next < wave.length) { const i = next++; rs[i] = await runHookIsolated(wave[i], stdin); } };
+  const worker = async () => { while (next < wave.length) { const i = next++; rs[i] = await runHookIsolated(wave[i], stdin, opts); } };
   await Promise.all(Array.from({ length: Math.min(HOOK_PARALLEL_MAX, wave.length) }, worker));
   return rs;
 }
-async function runAll(hooks, stdin, concurrent) {
-  const ordered = concurrent === true && hooks.every((hk) => typeof hk.sort === "number" && Number.isFinite(hk.sort));
-  const waves = [];
-  if (!ordered) for (const hk of hooks) waves.push([hk]);
-  else {
+function wavesOf(hooks, concurrent) {
+  if (!hooks.every((hk) => typeof hk.sort === "number" && Number.isFinite(hk.sort))) return hooks.map((hk) => [hk]);
+  if (concurrent === true) {
     const bySort = new Map();
     for (const hk of hooks) { if (!bySort.has(hk.sort)) bySort.set(hk.sort, []); bySort.get(hk.sort).push(hk); }
-    for (const k of [...bySort.keys()].sort((a, b) => a - b)) waves.push(bySort.get(k));
+    return [...bySort.keys()].sort((a, b) => a - b).map((k) => bySort.get(k));
   }
+  const waves = [];
+  for (const hk of hooks) {
+    const last = waves[waves.length - 1];
+    if (hk.seed === true && last && last[0].seed === true && last[0].sort === hk.sort) last.push(hk);
+    else waves.push([hk]);
+  }
+  return waves;
+}
+// 예산(EVENT_BUDGET_MS)이 걸린 이벤트는 묶음을 시작하기 전에 남은 시간을 본다 — 모자라면 남은 훅을 건너뛰고(실패 «budget»
+//  으로 드러낸다) 지금까지 모은 출력으로 끝낸다. 도는 훅의 상한도 남은 시간으로 줄인다.
+async function runAll(hooks, stdin, cfg, deadline = Infinity) {
+  const waves = wavesOf(hooks, cfg.concurrent);
   const results = [];
-  for (const wave of waves) {
-    const rs = await runWave(wave, stdin);
-    wave.forEach((hk, i) => results.push({ hk, ...rs[i] }));
+  for (let i = 0; i < waves.length; i++) {
+    const left = deadline - Date.now();
+    if (left < MIN_WAVE_MS) {
+      for (const hk of waves.slice(i).flat()) results.push({ hk, out: "", fail: { reason: "budget" } });
+      break;
+    }
+    const rs = await runWave(waves[i], stdin, { orgRuntime: cfg.runtime, deadline, firstWave: i === 0 });
+    waves[i].forEach((hk, j) => results.push({ hk, ...rs[j] }));
   }
   return results;
 }
@@ -500,21 +790,155 @@ function mergePreToolUse(outputs, relay) {
   return out;
 }
 
+// Stop 훅들의 «막기» 를 하나로 — 이유는 이어 붙인다(하네스는 이 턴을 끝내지 않고 그 이유를 AI 에게 준다).
+//  claude · codex 의 Stop 계약이 같다(`{"decision":"block","reason":"…"}` — stop-writeback-gate 가 두 하네스에 같은 꼴로 낸다).
+//  JSON 이 아니거나 이유가 빈 막기는 버린다 — 이유 없는 막기는 AI 가 무엇을 고칠지 모른 채 턴만 늘린다.
+function mergeStop(outputs) {
+  const reasons = [];
+  for (const raw of outputs) {
+    let j; try { j = JSON.parse(raw); } catch { continue; }
+    if (j && j.decision === "block" && typeof j.reason === "string" && j.reason.trim()) reasons.push(j.reason.trim());
+  }
+  return reasons.length ? { decision: "block", reason: reasons.join("\n\n") } : null;
+}
+
+// 세션 중간 연결(#5016) — 작업 폴더 밖으로 시작한 세션(시작 훅이 표식을 남김)에서 이 폴더가 방금 등록됐으면,
+//  시작 때 빠진 회사 맥락을 이번 지시에 한 번 넣는다. 표식은 먼저 걷는다 — 못 받아 와도 지시마다 다시 왕복하지 않게.
+async function lateOrgContext(input) {
+  const sid = String(input.session_id || input.sessionId || "");
+  if (!TOKEN || !startedOutside(sid)) return "";
+  clearStartedOutside(sid);
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), FETCH_MS);
+  try {
+    const res = await fetch(`${GW}/api/ui/org/preview`, { signal: ctl.signal, headers: { authorization: `Bearer ${TOKEN}`, ...scopeHeaders(input) } });
+    const ctx = res.ok ? String((await res.json())?.context || "").trim() : "";
+    return ctx ? `## [라이블리] 이 폴더가 방금 작업 폴더로 등록돼 이 세션도 연결됐습니다 — 세션 시작 때 빠진 회사 맥락을 지금 넣습니다\n\n${ctx}` : "";
+  } catch { return ""; }
+  finally { clearTimeout(t); }
+}
+
+// 라이블리 MCP 도구인가(게이트웨이 프록시 lively · 로컬 조작 lively-local) — 이름 꼴은 하네스 표가 정한다.
+const isLivelyTool = (name) => ["lively", "lively-local"].some((srv) => String(name || "").startsWith(harness(HARNESS).tools.mcp(srv, "")));
+
+// ── 읽기전용에서 쓸 수 있는 도구(세션 안에서 읽기전용으로 바꾼 세션용) ─────────────────────────────
+//  무엇이 «쓰는 도구» 인지는 게이트웨이만 안다(src/capabilities/index.ts isReadOnlyBlocked — 읽기전용 헤더로 온 tools/list 에서 뺀다).
+//  그래서 같은 헤더로 tools/list 를 한 번 받아 «거기 있는 도구 = 써도 되는 도구» 로 판정한다 — 분류를 여기 한 벌 더 두지 않는다.
+//  받은 목록은 잠깐 사본으로 둔다(도구 호출마다 왕복하지 않게). 못 받았으면 묵은 사본으로, 그것도 없으면 "unknown"(부르는 쪽이 막는다).
+//  로컬 조작 도구(lively-local)는 보지 않는다 — env 로 연 읽기전용에서도 그 서버는 그대로 뜬다(같은 범위).
+//  ⚠ 이 판정은 «게이트웨이가 /mcp 의 tools/list 에서 x-lively-mode: readonly 를 지킨다» 는 서버 계약에 기댄다 — MCP 프록시(lively-mcp-gateway.mjs
+//   upstreamHeaders)가 env 로 연 읽기전용에서 쓰는 것과 같은 요청이다. 실측(2026-11-25, 매니지드): 일반 551개 → 읽기전용 247개(쓰는 도구 304개가 빠짐 ·
+//   읽기전용 ⊂ 일반 · nextCursor 없음 · 응답은 SSE). 그 헤더를 무시하는 게이트웨이면 전부 «써도 된다» 가 되므로, 헤더 처리를 바꿀 땐 이 자리를 함께 본다.
+//  플러그인만 깐 자리(도구 이름이 mcp__plugin_… 꼴)는 여기 안 걸린다 — 그 자리엔 표식을 세우는 CLI·커맨드가 없다(꺼짐 표식의 isLivelyTool 과 같은 범위).
+const GATEWAY_TOOL_PREFIX = () => harness(HARNESS).tools.mcp("lively", "");
+const isGatewayTool = (name) => String(name || "").startsWith(GATEWAY_TOOL_PREFIX());
+const bareToolName = (name) => String(name || "").slice(GATEWAY_TOOL_PREFIX().length);
+const RO_TOOLS_TTL_MS = 10 * 60 * 1000;
+//  사본의 열쇠는 조직 훅 목록 사본(listCacheKey)과 같은 축이다 — 게이트웨이·워크스페이스·하네스·신원·세션. 세션에 붙인 앱의 도구처럼
+//   목록이 세션마다 다를 수 있어 세션도 넣는다(남의 세션 목록으로 판정하지 않는다).
+const roToolsFile = (input) => join(LIST_CACHE_DIR, `readonly-tools-${crypto.createHash("sha256").update([GW, String(process.env.LVLY_TENANT_SLUG || "").trim(), HARNESS, TOKEN, executionSessionId(input)].join("\n")).digest("hex").slice(0, 24)}.json`);
+function readRoTools(input) {
+  try {
+    const j = JSON.parse(readFileSync(roToolsFile(input), "utf8"));
+    //  시각이 앞날인 사본(시계가 뒤로 감 · 손댄 파일)은 영영 안 낡으므로 없는 것으로 본다.
+    return Array.isArray(j?.names) && Number.isFinite(j?.at) && j.at <= Date.now() ? j : null;
+  } catch { return null; }
+}
+/** (순수) tools/list 응답 본문 → 도구 이름 배열. JSON 한 덩이 또는 SSE(data: 줄) 둘 다 받는다. 모양이 아니면 null. */
+function toolNamesFromMcpBody(text, contentType = "") {
+  const pick = (m) => (Array.isArray(m?.result?.tools) ? m.result.tools.map((t) => String(t?.name || "")).filter(Boolean) : null);
+  if (!String(contentType).includes("text/event-stream")) { try { return pick(JSON.parse(text)); } catch { return null; } }
+  for (const line of String(text).split(/\r?\n/)) {
+    if (!line.startsWith("data:")) continue;
+    try { const names = pick(JSON.parse(line.slice(5).trim())); if (names) return names; } catch { /* 부분 프레임 */ }
+  }
+  return null;
+}
+async function fetchRoTools(input) {
+  if (!TOKEN) return null;
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), FETCH_MS);
+  try {
+    const res = await fetch(`${GW}/mcp`, { method: "POST", signal: ctl.signal,
+      headers: { authorization: `Bearer ${TOKEN}`, ...scopeHeaders(input), "content-type": "application/json", accept: "application/json, text/event-stream",
+        "x-lively-mode": "readonly", "x-lively-harness": HARNESS || "claude-code" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: "ro-tools", method: "tools/list" }) });
+    if (!res.ok) return null;
+    return toolNamesFromMcpBody(await res.text(), String(res.headers.get("content-type") || ""));
+  } catch { return null; }
+  finally { clearTimeout(t); }
+}
+/** @returns {Promise<"allow"|"deny"|"unknown">} */
+async function readonlyVerdict(name, input) {
+  let c = readRoTools(input);
+  if (!c || Date.now() - c.at > RO_TOOLS_TTL_MS) {
+    const names = await fetchRoTools(input);
+    if (names) {
+      c = { at: Date.now(), names };
+      try { mkdirSync(LIST_CACHE_DIR, { recursive: true, mode: 0o700 }); writeFileSync(roToolsFile(input), JSON.stringify(c), { mode: 0o600 }); } catch { /* 사본은 best-effort */ }
+    }
+  }
+  if (!c) return "unknown";
+  return c.names.includes(name) ? "allow" : "deny";
+}
+
 async function main() {
   if (!EVENT) return;
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
   let input = {}, toolName = "";
   try { input = JSON.parse(stdin || "{}"); toolName = input.tool_name || input.toolName || ""; } catch { /* */ }
+  // 기록 범위(#5016) — 작업 폴더 밖에서 켠 세션이면 인코그니토와 같다: 게이트웨이 조회도 커스텀 훅 실행도 없이 끝낸다.
+  //  (대화 업로드·첫 지시 프로젝트·지식 회수 같은 조직 훅이 전부 이 러너 뒤에 있다.) 판정 규칙은 record-scope.mjs 하나.
+  const scope = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: LIVELY });
+  if (!scope.inScope) {
+    //  사람이 «이 세션만» 꺼 둔 세션 — 훅은 여기서 끝나지만, 라이블리 도구는 MCP 프록시가 이 세션이 꺼진 줄 모른다(프록시는 하네스가
+    //  뜰 때의 세션 id 만 안다 — record-scope.mjs «이 세션만 끄기» 머리말). 그래서 그 도구 호출을 여기서 막는다(다른 도구는 건드리지 않는다).
+    if (scope.reason === "session_off" && EVENT === "PreToolUse" && isLivelyTool(toolName)) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+        permissionDecisionReason: sessionOffToolText(harness(HARNESS).id) } }) + "\n");
+    }
+    return;
+  }
+  //  세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드») — env 로 연 읽기전용과 똑같이 굴게 한다:
+  //   ① 조직 훅(자식 프로세스)이 보는 env 에 모드를 싣는다 — 대화 업로드·첫 지시 프로젝트 같은 훅이 종전 판정(LIVELY_MODE) 그대로 비켜선다.
+  //   ② 쓰는 라이블리 도구는 여기서 막는다 — MCP 프록시는 이 세션의 모드가 바뀐 줄 모른다(env 는 뜰 때 값이다).
+  //  env 로 연 읽기전용은 건드리지 않는다(프록시가 헤더로 싣고 게이트웨이가 막는다 — 종전 경로).
+  if (sessionModeNow({ env: process.env, input, lively: LIVELY }).from === "mark") {
+    process.env.LIVELY_MODE = "readonly";
+    process.env.LIVELY_READONLY = "1";
+    if (EVENT === "PreToolUse" && isGatewayTool(toolName)) {
+      const verdict = await readonlyVerdict(bareToolName(toolName), input);
+      if (verdict !== "allow") {
+        const h = harness(HARNESS).id;
+        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny",
+          permissionDecisionReason: verdict === "deny" ? readonlyToolText(bareToolName(toolName), h) : readonlyUnknownToolText(h) } }) + "\n");
+        return;
+      }
+    }
+  }
+  const late = EVENT === "UserPromptSubmit" && !HOOK_ONLY.size ? await lateOrgContext(input) : "";
 
-  const fetched = await fetchHooks(input);
-  const cfg = fetched === null ? (loadCache() || { hooks: [], relay: DEFAULT_RELAY, concurrent: false }) : fetched; // 미도달 → grace 캐시
-  if (fetched !== null) saveCache(fetched.hooks, fetched.relay, fetched.concurrent);                                // 성공 → 캐시 갱신
+  // 예산의 기준은 이 프로세스가 뜬 시각이다 — 하네스의 상한도 러너를 띄운 순간부터 센다.
+  const deadline = EVENT_BUDGET_MS > 0 ? performance.timeOrigin + EVENT_BUDGET_MS : Infinity;
+  const key = listCacheKey(input);
+  let cfg = loadFreshCache(key);                                                   // 방금 받은 목록이면 다시 묻지 않는다
+  if (!cfg) {
+    const fetched = await fetchHooks(input);
+    cfg = fetched === null ? (loadCache() || { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime: null }) : fetched; // 미도달 → grace 캐시
+    if (fetched !== null) saveCache(fetched, key);                                 // 성공 → 캐시 갱신
+  }
   const relay = cfg.relay.filter((d) => RANK[d]); // 잡값 방어
-  const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName));
-  if (!hooks.length) return;
+  const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName) && picked(hk));
+  if (!hooks.length) { if (late) emitContext(late); return; }
 
+  // 하네스가 밀어 넣은 프롬프트(작업 끝 알림·하위 에이전트 보고 등)면 훅 입력에 표시를 싣는다. 걸러 내지는 않는다 —
+  //  공유폴더 동기화처럼 매 제출마다 돌아야 하는 훅이 있어서, 사람 의도에 반응하는 훅만 이 값을 보고 빠진다.
+  //  표시가 없던 때는 병렬 하위 에이전트 보고마다 라우터·지식 회수가 주입돼 세션 맥락이 불었다.
+  const hookStdin = EVENT === "UserPromptSubmit" && isInjectedPrompt(input.prompt)
+    ? JSON.stringify({ ...input, lively_prompt_injected: true })
+    : stdin;
   const outputs = []; const fails = [];
-  for (const { hk, out, fail } of await runAll(hooks, stdin, cfg.concurrent)) {
+  for (const { hk, out, fail } of await runAll(hooks, hookStdin, cfg, deadline)) {
     const trimmed = out && out.trim() ? out.trim() : "";
     if (trimmed) outputs.push(trimmed);
     // PreToolUse 에서 훅이 뭔가 뱉었는데 결정으로 못 읽히면(예: JSON 앞에 console.log 한 줄) 하네스는 그걸
@@ -540,8 +964,13 @@ async function main() {
   }
   // 게이트웨이 보고와 사용자 알림엔 스로틀을 건다 — 러너는 툴콜마다 도므로, 없으면 고장난 훅 하나가
   //  매 툴콜에 왕복 1회 + 배너 1개를 붙여 세션을 시끄럽고 느리게 만든다.
-  const notable = fails.length ? throttleFailures(fails) : [];
-  if (notable.length) await reportFailures(notable, input);
+  //  · «budget»(예산 때문에 건너뛰었거나, 앞 묶음이 예산을 먹어 줄어든 상한에 끊김)은 보고하지 않는다 — 훅 탓이 아니라 앞 훅들이 오래 걸린 탓이라,
+  //    올리면 그 훅의 진짜 실패 기록(health)을 덮고 엉뚱한 훅을 탓한다. 진단은 위 stderr 줄에 남는다.
+  //  · 보고할 시간이 없으면 스로틀 도장도 찍지 않는다 — 찍고 안 보내면 진짜 크래시가 10분간 묻힌다(다음 실행이 보낸다).
+  const reportable = fails.filter((f) => f.reason !== "budget");
+  const roomToReport = !Number.isFinite(deadline) || deadline - Date.now() > 100;
+  const notable = reportable.length && roomToReport ? throttleFailures(reportable) : [];
+  if (notable.length) await reportFailures(notable, input, deadline);
 
   // PreToolUse 는 결정 이벤트 — 파싱·병합해 단일 결정 JSON 으로 전파(exit 0 + JSON stdout = 하네스 계약).
   //  훅이 죽었으면 systemMessage 로 사용자에게도 알린다(조용한 죽음 방지 — 이 이벤트는 이미 JSON 출력이라 무위험).
@@ -552,12 +981,25 @@ async function main() {
     if (decision || notable.length) process.stdout.write(JSON.stringify(payload) + "\n");
     return;
   }
+  // Stop 은 «막기»(decision:block — 이 턴을 끝내지 말고 이유를 읽고 이어 가라) 하나만 전파한다(원준 2026-12-06 «파일은 경로로 —
+  //  요청하지 않는 한 url 로 주지 않게 하드하게»: 시드 훅 file-link-guard). 그 밖의 출력은 종전대로 버린다(부수효과 훅).
+  //  ⚠ 하네스가 이미 Stop 훅으로 한 번 이어 가게 한 턴(stop_hook_active)이면 전파하지 않는다 — 조직 훅 하나가 턴을 끝없이
+  //   붙잡아 토큰을 태우지 못하게 러너가 한 번 더 거른다(훅이 스스로 거르는 것과 별개).
+  if (EVENT === "Stop") {
+    const block = input.stop_hook_active === true || input.stopHookActive === true ? null : mergeStop(outputs);
+    if (block) {
+      process.stdout.write(JSON.stringify(block) + "\n");
+      //  #5964 — 조직 훅이 이 턴을 이어 가게 했다. work-flag 가 같은 Stop 에 보낸 idle 을 게이트웨이가 «작업 끝» 으로 밀지 않게(stop-hold.mjs).
+      await reportStopHold();
+    }
+    return;
+  }
   // SessionStart·UserPromptSubmit 의 stdout 은 컨텍스트로 주입(둘 다 Claude 가 raw stdout 을 additionalContext 로 받는 안전 이벤트).
   //  UserPromptSubmit 주입 = #172 관련지식 자동회수(knowledge-recall) + #637 도메인 라우팅(domain-recall).
   //  PostToolUse 도 주입(#637 Stage2): 코드파일 Read 즉시 leaf 주입(domain-recall-action). emitContext 가 이벤트별 포맷
   //   (PostToolUse 는 hookSpecificOutput.additionalContext JSON — Claude Code 계약, 담당자 검증). 실행결과 없으면 no-op.
-  //  나머지 이벤트(Stop·SessionEnd 등)는 여전히 부수효과만(stdout 미전파).
-  if ((EVENT === "SessionStart" || EVENT === "UserPromptSubmit" || EVENT === "PostToolUse") && outputs.length) emitContext(outputs.map((o) => unwrapContext(o).trim()).filter(Boolean).join("\n\n"));
+  //  나머지 이벤트(SessionEnd 등)는 여전히 부수효과만(stdout 미전파) — Stop 은 위에서 «막기» 만 전파한다.
+  if ((EVENT === "SessionStart" || EVENT === "UserPromptSubmit" || EVENT === "PostToolUse") && (outputs.length || late)) emitContext([late, ...outputs.map((o) => unwrapContext(o).trim())].filter(Boolean).join("\n\n"));
 }
 
 main().then(() => process.exit(0)).catch(() => process.exit(0));

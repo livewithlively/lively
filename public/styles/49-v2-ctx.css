@@ -5,6 +5,11 @@
    종전 120 은 모달 뒤였다 — 모달 안에서 우클릭하면 메뉴가 떴는데도 안 보였다(브라우저 메뉴는 이미 막은 뒤라 «아무 일도 없는» 것으로 읽혔다, #4135 2026-09-27). */
 .pn-ctx { min-width: 188px; max-width: 320px; padding: 5px; gap: 1px; outline: 0; z-index: 1600; user-select: none; -webkit-user-select: none; }
 .pn-ctx.pn-ctx-sub { z-index: 1601; }
+/* 등장 · 퇴장(lib/pop-motion.ts, #5869 안 05) — 메뉴 · 워크스페이스 메뉴 · 프로젝트 고르기 목록이 한 줄을 같이 쓴다. 하위 메뉴(손 얹어 열림)는 뺀다.
+   ⚠ 항목(.pn-ctx-i · .v2-wspop-row · .v2-dest-row)에는 transition 을 달지 않는다 — 손 얹음은 전환 없이. */
+.pn-ctx:not(.pn-ctx-sub), .v2-wspop, .v2-dest-pop { transition: transform var(--dur-2) var(--ease-out), opacity var(--dur-2) var(--ease-out); }
+.pop-out { opacity: 0; transform: scale(.95); transition-duration: 140ms !important; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .pn-ctx, .v2-wspop, .v2-dest-pop { transition: none; } }
 .pn-ctx-title { display: flex; flex-direction: column; gap: 1px; padding: 6px 9px 7px; margin: 0 0 3px; border-bottom: 1px solid var(--line-row); }
 .pn-ctx-title-t { font-size: 12px; font-weight: 650; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pn-ctx-title-s { font-size: 11px; color: var(--muted-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

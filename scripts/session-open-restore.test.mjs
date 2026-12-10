@@ -92,7 +92,9 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "③-i 멈춘 세션에 보내면 되살리기 경로로 간다");
   //  ⚠ 순서가 계약이다 — 되살리기 → **말 전달** → 라우팅. 옮겨 간 뒤에 보내면 이 컴포넌트는 destroy 된
   //   뒤라 실패해도 아무도 모른다. beforeRoute 훅이 그 순서를 강제한다.
-  ok(/if \(beforeRoute\) await beforeRoute\(nextId\);[\s\S]{0,200}?opts\.onResumed\(nextId\)/.test(chat),
+  //  #4996 — 같은 id 로 되살린 화면(stayIfSame)은 옮겨 가지 않는다 — 그때도 말 전달이 먼저고(beforeRoute(nextId, true)) 그 뒤엔 라우팅이 없다.
+  ok(/if \(beforeRoute\) await beforeRoute\(nextId, false\);[\s\S]{0,200}?opts\.onResumed\(nextId\)/.test(chat)
+    && /if \(hint\?\.stayIfSame && nextId === target\.id && !moved\) \{\s*\n\s*if \(beforeRoute\) await beforeRoute\(nextId, true\);\s*\n\s*return true;/.test(chat),
     "③-j 되살린 세션에 말을 넣는 일이 화면 이동보다 먼저다");
   ok(/rememberFirstPrompt\(newId, text\)/.test(chat) && /export function rememberFirstPrompt/.test(read("web/v2/quick-session.ts")),
     "③-k 방금 친 말이 옮겨 간 화면에서도 보이게 첫 지시로 등록된다");
@@ -136,8 +138,11 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "③-m 액자를 걷은 뒤 대화 화면으로 내려앉는다");
   ok(/const dead = \(\): boolean => goneByFrame \|\|/.test(chat),
     "③-n 프레임이 말한 '박스 없음'이 목록의 라이브 판정을 이긴다 — 그래야 입력창이 '보내면 이어서 열립니다'로 동작한다");
-  ok(/if \(goneByFrame && t\.live && t\.alive && !t\.raw\?\.restorable\) goneByFrame = false;/.test(chat),
-    "③-o ★ 얼리지 않는다 — 행이 다시 '살아 있다'고 오면 걸쇠가 풀린다(2026-09-08 의 영구 갇힘 재발 금지)");
+  //  #5620 — 단 **액자의 말보다 먼저 만들어진 낡은 행**으로는 풀지 않는다(멈춘 뒤 약 15초 동안 목록은 그 세션을 «살아 있다» 로 낸다 —
+  //   그 행이 걸쇠를 풀면 «아래에 말을 걸면 이어서 열려요» 를 보고 친 첫 말이 멈춘 세션의 큐에 묻혔다). 그래도 얼지는 않는다 —
+  //   목록이 «멈춤» 을 한 번 실어 온 뒤이거나 지연창(LIST_LAG_MS)이 지나면 반드시 풀린다(경계는 stop-latch.test.mjs L4·L5).
+  ok(/if \(goneByFrame\) \{\s*const l = latchAfterRow\(\{ gone: true, at: goneAt, listSaw: listSawGone \}, !!\(t\.live && t\.alive && !t\.raw\?\.restorable\), Date\.now\(\)\);\s*goneByFrame = l\.gone;/.test(chat),
+    "③-o ★ 얼리지 않는다 — 행이 다시 '살아 있다'고 오면 걸쇠가 풀린다(2026-09-08 의 영구 갇힘 재발 금지 · #5620 낡은 행은 지연창 안에서만 거른다)");
   ok(/if \(m === 'term'\) goneByFrame = false;/.test(chat),
     "③-p 사람이 터미널을 고르면 그 자리에서 걸쇠가 풀린다(수기 전환의 문은 늘 열려 있다)");
   ok(/termGoneN < 2 && mode === 'chat'/.test(chat),
@@ -328,8 +333,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   // C3 — 복원은 됐는데 말 전달만 실패해도 옮겨 간다. 그 글은 옮겨 간 화면의 입력칸으로.
   //  훅 본문은 **resumeSession 호출이 끝나는 자리**(finally)까지로 자른다 — 첫 `});` 로 자르면 api 호출 줄에서 끊겨
   //   catch 안의 throw 를 못 본다(뮤테이션으로 확인한 공허).
-  const hook = revive.slice(revive.indexOf("async (newId) =>"), revive.indexOf("} finally { reviving = false; }"));
-  ok(/try \{\s*\n\s*await api\(`\/api\/ui\/terminal\/sessions\/\$\{encodeURIComponent\(newId\)\}\/prompt`/.test(hook)
+  const hook = revive.slice(revive.indexOf("async (newId, stay) =>"), revive.indexOf("} finally { reviving = false; }"));
+  ok(/try \{\s*\n\s*(?:const r = )?await api\(`\/api\/ui\/terminal\/sessions\/\$\{encodeURIComponent\(newId\)\}\/prompt`/.test(hook)
     && /takeFirstPrompt\(newId\);/.test(hook) && /rememberUnsentDraft\(newId, text\);/.test(hook) && hook.length > 0 && !/\bthrow\b/.test(hook),
     "⑩-C3a ★ 말 전달 실패가 라우팅을 막지 않는다 — 제자리에 남으면 두 줄·갇힘이 그대로다(글은 새 화면 입력칸으로)");
   ok(/draft: takeUnsentDraft\(s\.id\)/.test(read("web/v2/views.ts")) && /if \(opts\.draft && !view\.input\.value\) \{\s*\n\s*view\.input\.value = opts\.draft;/.test(chat),

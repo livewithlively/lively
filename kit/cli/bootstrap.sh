@@ -28,12 +28,18 @@ case "$MODE" in cloud) ;; *) MODE="gateway" ;; esac
 # ⚠ LIVELY_HOME 은 **HOME 리다이렉트**다(.lively 디렉터리가 아니라) — user-install/uninstall/self-update 와 같은 계약.
 LIVELY_DIR="${LIVELY_HOME:-$HOME}/.lively"
 NODE_DIR="$LIVELY_DIR/runtime"
-NODE_FALLBACK="v22.14.0"   # nodejs.org/dist/index.json 해석 실패 시 폴백(공식 LTS · 실재 확인됨)
+# 전용 런타임은 «최신 LTS» 가 아니라 **CI 가 재는 줄의 최신 LTS** 다 — CLI·훅·MCP 심이 이 node 로 도는데 시험은 그 줄에서만 돈다.
+#  실측(2026-11-02): v26 이 LTS 가 되자(10-28) 새 설치가 시험한 적 없는 줄로 넘어갔고, 기본 Ubuntu WSL 이미지에서 깨졌다 — v26 은
+#  libatomic.so.1 을 요구하는데 그 이미지엔 없다(v24·v22 는 요구하지 않는다). 줄을 올릴 땐 .github/workflows/test.yml 과
+#  bootstrap.ps1 을 함께 올린다(bootstrap-node-gate 시험이 셋의 일치를 고정한다).
+NODE_LINE="22"
+NODE_FALLBACK="v22.14.0"   # nodejs.org/dist/index.json 해석 실패 시 폴백(같은 줄 · 실재 확인됨)
 NODE_MIN_MAJOR=20          # CLI·훅이 요구하는 최소 Node — package.json engines(">=20") · lively.mjs 의 NODE_MIN_MAJOR 와 같은 계약.
 
 say()  { printf '%s\n' "$*" >&2; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*" >&2; }
 info() { printf '  \033[2m·\033[0m %s\n' "$*" >&2; }
+warn() { printf '  \033[33m⚠\033[0m %s\n' "$*" >&2; }
 die()  { printf '\n\033[31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 
 case "$GW" in
@@ -72,16 +78,44 @@ say_old_sys_node() {
   [ -n "$SYS_NODE" ] && info "시스템 node($("$SYS_NODE" -v 2>/dev/null || echo '버전 확인 실패')) 는 Node ${NODE_MIN_MAJOR} 미만 — $1"
   return 0
 }
+# WSL(#5041) — 시스템 node 가 쓸 만해도 **전용 런타임을 먼저** 쓴다.
+#  Cursor 는 WSL 안의 훅·MCP 를 셸 설정(.bashrc) 없이 띄울 수 있다. 그러면 nvm 같은 도구로 깐 node 가 PATH 에 없어
+#  훅은 `node: not found`, MCP 심은 «Node 를 찾을 수 없습니다» 로 죽는다(실측: 같은 설치가 nvm PATH 가 있으면 도구 460개 ·
+#  맥락 7,010자, 없으면 0 · 0). 전용 런타임은 절대경로라 심과 훅(user-install.mjs NODEBIN)이 PATH 와 무관해진다.
+#  전용 런타임을 받거나 풀거나 돌리지 못하면 시스템 node 로 계속한다 — 설치를 막지 않는다(종전 동작으로 물러선다).
+#  판정: LIVELY_WSL(1|0 — 시험·사람이 강제) > 리눅스가 아니면 아님 > WSL 이 프로세스마다 거는 WSL_DISTRO_NAME >
+#  커널 이름의 microsoft(`su -` 처럼 env 를 지운 셸). 커널 이름은 WSL2 커널 위의 컨테이너(도커 데스크톱·dev container)도
+#  같으니 컨테이너 표식이 있으면 그 갈래는 WSL 로 치지 않는다(is-wsl 패키지와 같은 판단). CLI 의 isWsl(lively.mjs)과 같은 판정이다.
+is_wsl() {
+  case "${LIVELY_WSL:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  [ "$(uname -s 2>/dev/null)" = Linux ] || return 1
+  [ -n "${WSL_DISTRO_NAME:-}" ] && return 0
+  [ -f /.dockerenv ] && return 1
+  [ -f /run/.containerenv ] && return 1
+  grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null
+}
+PREFER_OWN=0
+if is_wsl; then PREFER_OWN=1; fi
+# 전용 런타임을 고른 이유를 남긴다 — WSL 이면서 시스템 node 가 멀쩡하면 «구버전» 이 아니라 WSL 때문이다.
+#  (say_old_sys_node 와 같은 이유로 `return 0` 으로 끝낸다.)
+say_why_own_node() {
+  if [ "$PREFER_OWN" = 1 ] && node_usable "$SYS_NODE"; then
+    info "WSL 에서는 시스템 node($("$SYS_NODE" -v 2>/dev/null || echo '버전 확인 실패')) 대신 $1 Cursor 가 셸 설정 없이 띄우는 훅·MCP 도 node 를 찾게 하려는 것입니다."
+  else
+    say_old_sys_node "$1"
+  fi
+  return 0
+}
 NODE=""
-if node_usable "$SYS_NODE"; then
+if [ "$PREFER_OWN" = 0 ] && node_usable "$SYS_NODE"; then
   NODE="$SYS_NODE"
   ok "Node: 시스템 설치 사용 ($("$NODE" -v))"
 elif node_usable "$BUNDLED_NODE"; then
   NODE="$BUNDLED_NODE"
-  say_old_sys_node "라이블리 전용 런타임을 씁니다(시스템 node 는 그대로 둡니다)."
+  say_why_own_node "라이블리 전용 런타임을 씁니다(시스템 node 는 그대로 둡니다)."
   ok "Node: 번들 런타임 재사용 ($("$NODE" -v))"
 else
-  say_old_sys_node "라이블리 전용 런타임을 설치합니다(시스템 node 는 그대로 둡니다)."
+  say_why_own_node "라이블리 전용 런타임을 설치합니다(시스템 node 는 그대로 둡니다)."
   case "$(uname -s)" in
     Darwin) NOS="darwin" ;;
     Linux)  NOS="linux" ;;
@@ -93,38 +127,74 @@ else
     *) die "지원하지 않는 CPU: $(uname -m) — Node 를 직접 설치한 뒤(https://nodejs.org) 다시 실행하세요." ;;
   esac
   NVER="$(curl -fsSL --max-time 15 https://nodejs.org/dist/index.json 2>/dev/null \
-        | tr '}' '\n' | grep -m1 '"lts":"' | sed -E 's/.*"version":"(v[0-9][0-9.]*)".*/\1/' || true)"
+        | tr '}' '\n' | grep "\"version\":\"v${NODE_LINE}\\." | grep -m1 '"lts":"' \
+        | sed -E 's/.*"version":"(v[0-9][0-9.]*)".*/\1/' || true)"
   case "${NVER:-}" in v[0-9]*) ;; *) NVER="$NODE_FALLBACK" ;; esac
   # 해석이 어긋나 최소 버전 미만을 집어오면 이 수정이 통째로 무의미해진다 — 그 땐 폴백(고정 LTS)으로.
   NMAJ="$(printf '%s' "${NVER#v}" | cut -d. -f1)"
   if ! { [ -n "$NMAJ" ] && [ "$NMAJ" -ge "$NODE_MIN_MAJOR" ] 2>/dev/null; }; then NVER="$NODE_FALLBACK"; fi
   BASE="node-${NVER}-${NOS}-${NARCH}"
+  # 여기 왔으면 current 가 가리키는 node 는 못 쓰는 것이다(위에서 node_usable 이 거절) — 깨진 링크를 걷는다. 남겨 두면 심(-x)과
+  #  설치기(existsSync)가 그 node 를 계속 고른다(#5041 격리 리뷰). 새로 받으면 다시 건다.
+  if [ -L "$NODE_DIR/current" ]; then rm -f "$NODE_DIR/current"; fi
   TMP="$(mktemp -d)"
-  trap 'rm -rf "$TMP"' EXIT INT TERM
+  # Ctrl-C·종료 신호는 설치를 **멈춘다**. 종전 트랩(`rm` 만 하고 계속)은 셸을 되살려서, 끊긴 내려받기를 WSL 에선 «실패» 로
+  #  읽고 시스템 node 로 계속 갔다(#5041 격리 리뷰 실측). 임시 폴더는 EXIT 가 치운다.
+  trap 'rm -rf "$TMP"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   info "Node ${NVER} (${NARCH}) 내려받는 중… (~30MB · 관리자 권한 불필요)"
-  curl -fsSL --max-time 300 "https://nodejs.org/dist/${NVER}/${BASE}.tar.gz" -o "$TMP/node.tgz" \
-    || die "Node 다운로드 실패 — 네트워크를 확인하고 다시 실행하세요."
-  # 무결성 검증(공급망 위생): SHASUMS256 을 받으면 **불일치 시 중단**. 못 받으면 TLS 다운로드로 진행(경고).
-  if curl -fsSL --max-time 30 "https://nodejs.org/dist/${NVER}/SHASUMS256.txt" -o "$TMP/sums" 2>/dev/null; then
-    if command -v shasum >/dev/null 2>&1; then GOT="$(shasum -a 256 "$TMP/node.tgz" | awk '{print $1}')"
-    elif command -v sha256sum >/dev/null 2>&1; then GOT="$(sha256sum "$TMP/node.tgz" | awk '{print $1}')"
-    else GOT=""; fi
-    WANT="$(awk -v f="${BASE}.tar.gz" '$2==f{print $1}' "$TMP/sums")"
-    if [ -n "$GOT" ] && [ -n "$WANT" ] && [ "$GOT" != "$WANT" ]; then
-      die "Node 체크섬 불일치 — 설치를 중단합니다(무결성 실패)."
+  RT_FAIL=""
+  RT_FIX="네트워크를 확인하고 다시 실행하세요. 계속 안 되면 Node ${NODE_MIN_MAJOR} 이상을 직접 설치한 뒤(https://nodejs.org) 다시 실행하세요."
+  RT_RETRY="네트워크를 확인하고"
+  if curl -fsSL --max-time 300 "https://nodejs.org/dist/${NVER}/${BASE}.tar.gz" -o "$TMP/node.tgz"; then
+    # 무결성 검증(공급망 위생): SHASUMS256 을 받으면 **불일치 시 중단**. 못 받으면 TLS 다운로드로 진행(경고).
+    #  ⚠ 불일치는 WSL 이어도 시스템 node 로 물러서지 않는다 — 내려받기 실패와 달리 변조 신호다.
+    if curl -fsSL --max-time 30 "https://nodejs.org/dist/${NVER}/SHASUMS256.txt" -o "$TMP/sums" 2>/dev/null; then
+      if command -v shasum >/dev/null 2>&1; then GOT="$(shasum -a 256 "$TMP/node.tgz" | awk '{print $1}')"
+      elif command -v sha256sum >/dev/null 2>&1; then GOT="$(sha256sum "$TMP/node.tgz" | awk '{print $1}')"
+      else GOT=""; fi
+      WANT="$(awk -v f="${BASE}.tar.gz" '$2==f{print $1}' "$TMP/sums")"
+      if [ -n "$GOT" ] && [ -n "$WANT" ] && [ "$GOT" != "$WANT" ]; then
+        die "Node 체크섬 불일치 — 설치를 중단합니다(무결성 실패)."
+      fi
+      [ -n "$WANT" ] && [ -n "$GOT" ] && info "체크섬 검증 통과"
+    else
+      info "SHASUMS256 확보 실패 — 체크섬 생략(TLS 다운로드로 진행)"
     fi
-    [ -n "$WANT" ] && [ -n "$GOT" ] && info "체크섬 검증 통과"
+    mkdir -p "$NODE_DIR"
+    rm -rf "${NODE_DIR:?}/$BASE"
+    # 풀고 **이 기계에서 실제로 도는지 본 뒤에만** current 를 건다. 받은 것이 프록시가 돌려준 HTML 이거나 여기서 못 도는
+    #  바이너리(musl·낡은 glibc)면 current 가 깨진 node 를 가리키고, 심·훅이 전부 그 node 를 쓰게 된다(#5041 격리 리뷰).
+    if ! RT_TAR="$(tar -xzf "$TMP/node.tgz" -C "$NODE_DIR" 2>&1)"; then
+      RT_WHY="$(printf '%s\n' "$RT_TAR" | head -n 1)"
+      RT_FAIL="내려받은 Node 를 풀지 못했습니다${RT_WHY:+ ($RT_WHY)}"
+    elif node_usable "$NODE_DIR/$BASE/bin/node"; then
+      ln -sfn "$NODE_DIR/$BASE" "$NODE_DIR/current"   # 버전 무관 안정 경로(심·훅·uninstall 이 참조)
+      NODE="$NODE_DIR/current/bin/node"
+      ok "Node 설치 완료: ~/.lively/runtime/$BASE ($("$NODE" -v))"
+    else
+      # 왜 못 도는지는 node 만 안다 — 네트워크 탓으로 돌리면 사람이 엉뚱한 곳을 본다(실측: libatomic.so.1 없음을 «네트워크를 확인» 으로 안내했다).
+      RT_WHY="$("$NODE_DIR/$BASE/bin/node" -v 2>&1 >/dev/null | head -n 1 || true)"
+      RT_FAIL="내려받은 Node 가 이 컴퓨터에서 실행되지 않습니다${RT_WHY:+ ($RT_WHY)}"
+      # nodejs.org 의 기본 LTS 는 방금 못 돈 줄일 수 있다 — 직접 설치도 이 스크립트가 고른 줄로 안내한다.
+      RT_FIX="Node ${NODE_LINE} 을 직접 설치한 뒤(https://nodejs.org) 다시 실행하세요."
+      RT_RETRY="위 오류를 해결하고"
+    fi
+    if [ -n "$RT_FAIL" ]; then rm -rf "${NODE_DIR:?}/$BASE"; fi
   else
-    info "SHASUMS256 확보 실패 — 체크섬 생략(TLS 다운로드로 진행)"
+    RT_FAIL="Node 다운로드 실패"
   fi
-  mkdir -p "$NODE_DIR"
-  rm -rf "${NODE_DIR:?}/$BASE"
-  tar -xzf "$TMP/node.tgz" -C "$NODE_DIR" || die "Node 압축 해제 실패."
-  ln -sfn "$NODE_DIR/$BASE" "$NODE_DIR/current"   # 버전 무관 안정 경로(심·훅·uninstall 이 참조)
-  NODE="$NODE_DIR/current/bin/node"
-  [ -x "$NODE" ] || die "Node 설치 확인 실패."
   rm -rf "$TMP"; trap - EXIT INT TERM
-  ok "Node 설치 완료: ~/.lively/runtime/$BASE ($("$NODE" -v))"
+  if [ -n "$RT_FAIL" ]; then
+    if [ "$PREFER_OWN" = 1 ] && node_usable "$SYS_NODE"; then
+      # WSL 인데 전용 런타임을 못 깔았다 — 시스템 node 로 계속한다(종전 동작). 훅·MCP 가 PATH 에 기대게 되니 다시 하라고 남긴다.
+      NODE="$SYS_NODE"
+      warn "$RT_FAIL — 시스템 node($("$NODE" -v))로 계속합니다. Cursor 에서 라이블리가 붙지 않으면 $RT_RETRY 이 명령을 다시 실행하세요."
+    else
+      die "$RT_FAIL — $RT_FIX"
+    fi
+  fi
 fi
 
 # ── [2] lively CLI ────────────────────────────────────────────────────────────

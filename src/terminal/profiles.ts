@@ -1,6 +1,7 @@
 // 중앙 박스 — 멤버 신원 파생(slug) + 멀티프로필(#346) + OS 유저 프로비저닝(#524) + AI 계정 상태/로그아웃(#1085).
 //  terminal-sessions.ts 분할(#1313 R15). "이 멤버의 세션이 누구 계정·어느 홈으로 뜨나"의 단일 소유 모듈.
 import { execFile } from "node:child_process";
+import { effectiveScopes } from "../auth/permissions.js";
 import { promisify } from "node:util";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { getMember } from "../org/store/members.js";
-import { mintToken, listTokens, revokeToken } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
+import { mintToken, listTokens, revokeToken, expireTokenSoon } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
 import { DANGEROUS_SCOPES, isScope } from "../auth/scopes.js";
 import { resolveMemberOsUser, osUsername, isolationInfraReady, osUserExists, memberSlug } from "./terminal-isolation.js";
@@ -35,7 +36,7 @@ export const memberOsUser = (memberId: string): string => osUsername(slug(member
 
 // 격리(#524) 루트 베이스 — 세션이 멤버 uid 로 돌면 작업 디렉터리도 그 uid 로 접근가능해야 한다.
 //  personal = 멤버 홈 하위(box_<slug> 소유), shared = lively-shared 그룹 공유 dir(게이트웨이·멤버 공동 rw).
-const MEMBER_HOME_BASE = process.env.LIVELY_MEMBER_HOME_BASE || "/home";              // useradd -m -d /home/box_<slug>
+export const MEMBER_HOME_BASE = process.env.LIVELY_MEMBER_HOME_BASE || "/home";       // useradd -m -d /home/box_<slug>
 const PERSONAL_SUBDIR = "box";                                                        // 멤버 홈/box = '개인 폴더'
 const SHARED_ISOLATED_BASE = process.env.LIVELY_SHARED_DIR || "/srv/lively/shared";   // root:lively-shared 2775(setgid)
 
@@ -109,7 +110,7 @@ export async function rootRelOf(user: LivelyUser, abs: string): Promise<{ root: 
 //    인증되는 구멍이었다(fail-open 임퍼스네이션). 그래서 공유 폴백을 폐기했다: 자기 dir 을 가리키면 claude /login
 //    자격도 lively MCP(멤버 토큰, provisionProfile 이 구움)도 이 멤버 dir 에만 격리된다.
 //    LIVELY_MULTIPROFILE=0 이면 전면 비활성(항상 공유) — 단일-유저 박스 전용 kill-switch(계정이 하나라 임퍼스네이션 위험 0).
-const PROFILES_ROOT = process.env.LIVELY_PROFILES_ROOT || path.join(os.homedir(), ".lively", "profiles");
+export const PROFILES_ROOT = process.env.LIVELY_PROFILES_ROOT || path.join(os.homedir(), ".lively", "profiles");
 export function profileConfigDir(user: LivelyUser): string {
   return path.join(PROFILES_ROOT, userSlug(user), "claude");
 }
@@ -202,7 +203,8 @@ const SESSION_MCP_TOKEN_LABEL = "session-mcp:";
 export async function sessionHookTokenIds(): Promise<Set<string>> {
   const out = new Set<string>();
   for (const t of await listTokens()) {
-    if (!t.revoked_at && t.label && t.label.startsWith(SESSION_TOKEN_LABEL)) out.add(t.label.slice(SESSION_TOKEN_LABEL.length));
+    //  만료가 걸린 훅 토큰은 **내려간 세션의 유예분**이다(retireSessionTokens · #5611) — 살아 있는 세션의 자격으로 세지 않는다.
+    if (!t.revoked_at && !t.expires_at && t.label && t.label.startsWith(SESSION_TOKEN_LABEL)) out.add(t.label.slice(SESSION_TOKEN_LABEL.length));
   }
   return out;
 }
@@ -228,12 +230,35 @@ async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Pro
 export async function revokeSessionHookToken(boxId: string): Promise<number> {
   return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession");
 }
+/** 세션이 내려간 뒤 훅 토큰이 더 사는 시간(초) — 세션 기록 캡처의 «뒤에서 올리는 판» 이 스스로 접는 시간(BG_HARD_MS 15분)과 같다. */
+export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
+/**
+ * 세션을 **내릴 때**(사람의 보관·끄기 · 자동 끄기 · 박스 kill) — MCP 자격은 즉시 회수하고, 훅 자격은
+ *  SESSION_HOOK_END_GRACE_SEC 뒤에 죽도록 만료를 당긴다(#5611).
+ *
+ * 왜 훅만 유예하나: 세션이 내려가며 뜨는 SessionEnd 훅(session-log-capture-end)이 **이 훅 토큰으로** 훅 목록을 받고
+ *  끊긴 턴·한도로 끝난 턴의 마지막 답을 중앙 기록에 올린다. 종전처럼 kill 직후 회수하면 러너의 목록 조회부터 401 이라
+ *  아무 훅도 안 돌았다(실측 2026-11-20 매니지드: 보관 직후 30초 동안 중앙 기록 0바이트 그대로 · SessionEnd 목록 캐시 미갱신).
+ *  훅 토큰은 세션 최소권한(admin/runtime 제외)이고 그 세션에서 뜬 프로세스만 들고 있다. MCP 토큰(구성원 권한 그대로)은 유예할 이유가 없다.
+ *
+ * 생성 실패 정리·과업 세션 회수처럼 «훅이 올릴 대화가 없는» 자리는 종전대로 revokeSessionHookToken(즉시)을 쓴다.
+ */
+export async function retireSessionTokens(boxId: string): Promise<{ revoked: number; expiring: number }> {
+  const hook = `${SESSION_TOKEN_LABEL}${boxId}`, mcp = `${SESSION_MCP_TOKEN_LABEL}${boxId}`;
+  let revoked = 0, expiring = 0;
+  for (const t of await listTokens()) {
+    if (t.revoked_at || !t.label) continue;
+    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions") === "revoked") revoked++; }
+    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions")) expiring++; }
+  }
+  return { revoked, expiring };
+}
 export async function mintSessionHookToken(memberId: string, boxId: string): Promise<string | null> {
   const member = await getMember(memberId);
   if (!member) return null;                       // 멤버 디렉터리에 없는 소유자 — 종전대로 공유 토큰(무회귀)
   await revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`]), "createSession");   // 같은 box id 재생성 — 옛 자격은 즉시 죽인다
   const dangerous = DANGEROUS_SCOPES as ReadonlySet<string>;
-  const scopes = (member.scopes || []).filter((s) => isScope(s) && !dangerous.has(s));   // 세션 최소권한(admin/runtime 제외)
+  const scopes = effectiveScopes(member).filter((s) => isScope(s) && !dangerous.has(s));   // 세션 최소권한(admin/runtime 제외)
   const { token } = await mintToken(
     { userId: memberId, memberId, scopes, label: `${SESSION_TOKEN_LABEL}${boxId}` },
     "createSession", "terminal-sessions",
@@ -262,7 +287,7 @@ export async function mintSessionMcpToken(memberId: string, boxId: string): Prom
   const member = await getMember(memberId);
   if (!member) return null;                       // 멤버 디렉터리에 없는 소유자 — 종전대로 공유 토큰(무회귀)
   await revokeSessionTokensLabeled(new Set([`${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "createSession");
-  const scopes = (member.scopes || []).filter((s) => isScope(s));
+  const scopes = effectiveScopes(member).filter((s) => isScope(s));
   if (!scopes.length) return null;                // 실어 봐야 아무것도 못 한다 — 종전 경로를 막지 않는다
   // #2174 — 추종으로 굽는다. 이 토큰은 세션 수명 내내 살아 있어서, 그 사이 멤버 권한이 바뀌면 세션만 옛 권한에
   //  묶인다(세션을 껐다 켜야 반영되는 건 사람이 알 길이 없다). 추종이면 다음 호출부터 바로 맞는다.
@@ -278,7 +303,7 @@ export async function provisionProfile(memberId: string): Promise<{ slug: string
   const member = await getMember(memberId);
   if (!member) throw new HttpError(404, `구성원 없음: ${memberId}`);
   const slug = userSlug(u);
-  const token = await mintCentralBoxToken(memberId, member.scopes || [], slug);
+  const token = await mintCentralBoxToken(memberId, effectiveScopes(member), slug);
 
   const script = path.join(REPO_ROOT, "deploy", "provision-profile.sh");
   // 게이트웨이 env 상속 + 멤버 토큰(프로필 .claude.json 에 구움) + KIT_PROFILE_ONLY(공유 ~/.lively 보존). 최대 3분(키트 다운로드+등록).
@@ -301,7 +326,7 @@ export async function provisionMemberOs(memberId: string): Promise<{ slug: strin
   const member = await getMember(memberId);
   if (!member) throw new HttpError(404, `구성원 없음: ${memberId}`);
   const slug = userSlug(u);
-  const token = await mintCentralBoxToken(memberId, member.scopes || [], slug);
+  const token = await mintCentralBoxToken(memberId, effectiveScopes(member), slug);
   await execFileAsync("sudo", ["-n", PROVISION_BIN, memberId], {
     timeout: 180_000,
     env: { ...process.env, LIVELY_TOKEN: token, MEMBER_NAME: member.display_name || slug, MEMBER_EMAIL: member.email || "" },
@@ -336,6 +361,9 @@ const HARNESS_CRED: Record<string, string> = {
 //  /api/ui/me/welcome 이 폴링하는 자리라 파일 표만 쓰고, 프로브는 사람이 «로그인했어요» 를 누른 그 순간에만 돈다.
 const HARNESS_PROBE: Record<string, string[]> = {
   antigravity: ["models"],
+  // Cursor 2026.11.19: `agent status` 는 로그아웃 상태에도 exit 0 이다.
+  // JSON 의 isAuthenticated 가 true 인 경우에만 성공으로 판정한다.
+  cursor: ["status", "--format", "json", "|", "grep", "-Eq", "'\"isAuthenticated\"[[:space:]]*:[[:space:]]*true'"],
 };
 const PROBE_TIMEOUT_MS = 25_000;   // 네트워크 왕복(실측 4.3초)의 여유배 — 넘으면 '미로그인'이 아니라 **모름**이다
 
@@ -648,6 +676,11 @@ export interface AiAccountStatus {
    *   `POST /api/ui/me/ai-accounts/check` 로 그 행만 따로 묻는다.
    */
   how: "file" | "probe";
+  /**
+   * (#5031) 이 사람의 서버 개인 계정(격리 박스의 box_<사람>)이 **아직 없다** — 그래서 어느 AI 에도 로그인돼 있을 수 없다(false 가 사실이다).
+   *  처음 설정은 이 줄의 [연결]을 누를 때 계정을 만든다(login-seat-prep). 격리 박스가 아니거나 계정이 있으면 없다(생략).
+   */
+  pending?: boolean;
 }
 // macOS 키체인의 Claude 자격 존재 확인 — Claude Code 는 **맥에서 자격을 파일이 아니라 키체인**
 //  ("Claude Code-credentials")에 넣는다. 그래서 `.credentials.json` 부재를 '미로그인'으로 읽으면 거짓말이 된다
@@ -663,7 +696,9 @@ async function macClaudeKeychainHas(): Promise<boolean> {
   } catch { return false; }
 }
 //  osSt — 호출자가 방금 잰 OS 격리 상태를 넘기면 다시 재지 않는다(drop-priv 확인을 아낀다 — memberLoggedInHarnessesAny).
-export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus): Promise<AiAccountStatus[]> {
+//  isMember — 계정을 만들 수 있는 사람인가(memberOsState 의 getMember 와 같은 축). 시험이 DB 없이 갈아 끼운다.
+export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus,
+  deps: { isMember?: (id: string) => Promise<boolean> } = {}): Promise<AiAccountStatus[]> {
   osSt ??= await memberOsStatus(ownerId(user));
   const isolated = osSt.ready && osSt.provisioned;
   //  #2232 — 매니지드(중앙 게이트웨이 + 노드의 세션 컨테이너, LIVELY_MEMBER_EXEC 중계)에선 게이트웨이에 멤버 OS 유저가 없어
@@ -672,6 +707,16 @@ export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus): 
   //   실측 2026-08-28(원준님): 로그인 창에서 /login 을 끝냈는데도 «아직 로그인이 안 보여요». 자격 파일은
   //   homes/box_<id>/.claude/.credentials.json 에 멀쩡히 있었다. 중계 배포도 멤버 축으로 본다.
   const relayed = !isolated && memberExecConfigured();
+  //  (#5031) 격리 박스인데 이 사람 계정이 아직 없다 — 종전엔 아래 프로필/공유 분기로 떨어져 **게이트웨이 공용 홈**의 자격을 그 사람 것처럼
+  //   «연결됨» 으로 보였다(그래서 처음 설정은 계정이 다 만들어질 때까지 목록을 숨겨야 했다). 계정이 없으면 그 사람 자격은 어디에도 없다 —
+  //   공용을 재지 않고 «연결 전» 으로 답한다. 계정은 [연결] 때 만든다. 판정은 memberOsState 의 absent 와 같은 축(격리 장치 · 사람 id ·
+  //   구성원) — 구성원이 아닌 주체(에이전트 토큰 등)는 계정이 만들어지지 않고 공용으로 돌므로 종전 판정 그대로다.
+  //   홈만 남은 계정(orphanHome — OS 유저는 지워졌는데 홈이 남음)은 다시 만들면 그 홈의 자격을 이어받을 수 있어 «모름»(null)이다.
+  const ownId = ownerId(user);
+  const isMember = deps.isMember ?? (async (id: string) => !!(await getMember(id)));
+  const pending = !isolated && !relayed && osSt.ready && !!ownId && await isMember(ownId).catch(() => false);
+  const pendingWhere = `내 격리 계정(${osSt.osUser}) — 아직 없어요. 이 서버에서 AI 를 연결할 때 만들어요`;
+  const pendingLogin: boolean | null = osSt.orphanHome ? null : false;
   const darwin = process.platform === "darwin";
   const out: AiAccountStatus[] = [];
   for (const h of HARNESSES) {
@@ -684,6 +729,7 @@ export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus): 
       //    «모름(null)» 으로 내보내고, 그 행이 궁금한 화면이 check 로 따로 묻는다. 모르는 것을 false 로
       //    접지 않는 것이 이 파일의 교리다(모르면서 «미로그인» 이라 하면 로그인한 사람을 막는다).
       if (!h.bin || !harnessLoginProbe(h.key)) continue;   // 셸 등 — 로그인 개념도 잴 방법도 없다
+      if (pending) { out.push({ key: h.key, label: h.label, scope: "isolated", where: pendingWhere, loggedIn: pendingLogin, canLogout: false, how: "probe", pending: true }); continue; }
       out.push({
         key: h.key, label: h.label,
         scope: isolated || relayed ? "isolated" : "shared",
@@ -695,6 +741,10 @@ export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus): 
     }
     let scope: AiAccountStatus["scope"]; let where: string;
     let loggedIn: boolean | null;
+    if (pending) {
+      out.push({ key: h.key, label: h.label, scope: "isolated", where: pendingWhere, loggedIn: pendingLogin, canLogout: false, how: "file", pending: true });
+      continue;
+    }
     if (isolated || relayed) {
       scope = "isolated"; where = relayed ? `내 세션 홈(${osSt.osUser})의 ${rel}` : `내 격리 계정(${osSt.osUser}) 홈의 ${rel}`;
       loggedIn = osSt.loggedInHarnesses.includes(h.key);   // memberOsStatus 가 같은 표(HARNESS_CRED)로 이미 drop-priv/중계 확인했다

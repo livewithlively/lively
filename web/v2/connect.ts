@@ -20,12 +20,10 @@ import { iconPath } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 �
 import { CRED_KINDS, openGitCredentialManager, svcTokenForm } from '../admin-credentials.js';
 import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from '../me-logins.js';
 //  #3778 — 상세 «연결 두 가지» 의 잣대(순수). 화면은 그리기만 하고 판정은 저기서 한다(그래서 시험된다).
-import { appAxes, collectTally, pendingAxes, skipKey,
-  type AppAxes, type CollectTally } from '../lib/connect-axes.js';
-import { shellPrefStore, shellPrefsTouch } from './shell-prefs.js';   // #2460 — «사람이 고른 것»의 정본은 서버다
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
-import { appRows, loadConnectStatus, otherRows, routesAppFor, routesSection } from './connect-routes.js';   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
+import { loadConnectStatus, routesAppFor, routeParts } from './connect-routes.js';
+import { routeLinked } from '../lib/connect-routes-view.js';   // (#5999) «이미 이어졌나» 의 잣대 — 길 칸과 한 벌   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
@@ -48,38 +46,7 @@ async function load(): Promise<{ v: SvcView }> {
   return { v: partition(oauth, creds) };
 }
 
-/**
- * 두 번째 축 — «자료 가져오기»가 앱마다 켜져 있나 (#3778).
- *  ⚠ 앱마다 `/api/ui/org/<app>/collect` 를 부르면 목록 한 장에 여덟 번 왕복이다. 목록은 수집기 레지스트리를
- *   **한 번** 읽어 preset 으로 앱에 배분한다(그 창구는 인증만 있으면 읽힌다 — scope null).
- *  못 읽어도 화면을 비우지 않는다: 빈 표면 카드가 «아직 꺼짐» 으로 떨어지는 대신, 아래 axesOf 가 그 사실을
- *   숨기지 않도록 목록 머리에 한 줄을 띄운다(collectErr).
- */
-async function loadCollect(): Promise<{ tally: Map<string, CollectTally>; ok: boolean }> {
-  try {
-    const r: any = await api('/api/ui/org/collectors');
-    return { tally: collectTally(r?.collectors), ok: true };
-  } catch (_) { return { tally: new Map(), ok: false }; }
-}
-
-// ══ «이 축은 안 쓴다» 는 결정 (#3778, 원준 2026-09-20) ═══════════════════════════
-//  수집기는 흔히 저절로 생기므로 «둘 중 하나만 켜진» 상태가 사실상 기본값이다. 그걸 «연결됨» 한 칸에
-//  섞어 두면 **덜 끝난 것이 끝난 것처럼** 보인다. 그래서 그 상태를 「연결 중」으로 따로 세우고, 끝내는
-//  길을 둘 준다 — 나머지를 켜거나, «안 쓴다»고 정하거나. 정한 것은 미완이 아니므로 둘 다 「연결 완료」다.
-//  ⚠ 이건 **정책이 아니라 표시**다 — «안 쓴다»가 서버의 무엇도 끄지 않는다(끄는 건 그 축의 스위치다).
-//   그래서 계정에 묶인 개인 결정으로 둔다(기기마다 다시 정하게 하면 그게 더 이상하다).
-const SKIP_STORE = shellPrefStore('lively_v2_connect_skip', 'list');
-function loadSkip(): Set<string> {
-  try { const a = JSON.parse(localStorage.getItem(SKIP_STORE) || '[]'); return new Set<string>(Array.isArray(a) ? a : []); }
-  catch (_) { return new Set<string>(); }
-}
-function saveSkip(s: Set<string>): void {
-  try { if (s.size) localStorage.setItem(SKIP_STORE, JSON.stringify([...s])); else localStorage.removeItem(SKIP_STORE); }
-  catch (_) { /* 못 남겨도 이번 화면은 된다 */ }
-  shellPrefsTouch(SKIP_STORE);   // 캐시는 즉시, 서버는 디바운스(#2460)
-}
-/** 축의 이름 — 목록 카드·상세·결정 줄이 **한 벌로** 쓴다. 한 사실을 세 자리가 다르게 부르면 안 된다. */
-const AXIS_LABEL: Record<'use' | 'get', string> = { use: '내 계정으로 직접 사용', get: '자료 가져오기' };
+//  (#5999 결정 4) 상세의 «두 축 · 안 쓴다» 결정 줄은 걷었다 — 연결은 한 번이고 그 뒤는 스위치가 곧 상태다. 목록의 셈은 connect-hub 가 한다.
 
 
 //  ⚠ 표(LOGIN_SERVICES)만 뒤지면 안 된다 — 관리자가 등록한 커넥터는 서버에서 와서 v.all 에만 있다.
@@ -98,58 +65,22 @@ function stateOf(v: SvcView, svc: Svc): State {
   return 'off';
 }
 
-// ══ 목록 (#/connect) ═══════════════════════════════════════════════════════════
-//  #4970 — 앱마다 한 줄(어떤 길로 연결돼 있나 · 다음 걸음)은 connect-routes.ts 가 그린다. 여기엔 그 밖의 칸(표에 없는 앱 ·
-//   코드와 데이터 · 상태를 못 읽었을 때의 앱 줄)만 남는다. 종전 «진열대» 카드(#2243 안 2)와 두 축 카드(#3778)는 걷었다.
 /** 우리 자산(코드 저장소·데이터베이스) 타일 — 앱 타일과 같은 라운드 스퀘어에 우리 색. 글자 «{ }»·«DB» 를 쓰지 않는다. */
 function assetTile(ic: string): HTMLElement {
   return el('span', { class: 'svc-tile cn-asset-tile', 'aria-hidden': 'true' }, icon(ic));
 }
 
-//  ★ #4970(상민님 2026-10-23) — 목록은 앱마다 한 줄: «어떤 길로 연결돼 있나 · 내가 할 다음 걸음». 길과 상태는 서버(org_connect_status)가
-//   정하고 connect-routes.ts 가 그린다. 종전 맨 위 «앱 × 구성원» 표(T13)는 앱 상세의 Claude 길 칸으로, 두 축 카드(#3778)는 상세의
-//   «연결 두 가지» 로 옮겼다 — 목록이 답할 물음은 «이 앱은 지금 어떻게 이어져 있고, 나는 무엇을 하면 되나» 하나다.
-export async function renderConnect(host: HTMLElement): Promise<void> {
-  host.replaceChildren(el('div', { class: 'v2-center' }, skeleton('연결 상태를 불러오는 중')));
-  //  내 연결 표(me-logins)도 같이 읽는다 — 관리자가 등록한 «표에 없는 앱»(원준 2026-08-21 «흘려보내지 않는다»)과,
-  //   연결 상태를 못 읽었을 때 앱 상세로 들어갈 줄이 거기서 나온다.
-  const [status, view] = await Promise.all([
-    loadConnectStatus().catch(() => null),
-    load().then((r) => r.v).catch(() => null),
-  ]);
+// ══ 목록 (#/connect) ═══════════════════════════════════════════════════════════
+//  #5965(2026-12-08) — 목록은 연결 화면(connect-hub.ts)이 그린다: AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소가 같은 모양의 칸으로 한 화면에 서고,
+//   칸을 누르면 오른쪽에 아래 상세(renderConnectApp · renderConnectData)가 열린다. 종전 목록(앱마다 한 줄 + 맨 아래 «코드와 데이터» 묶음)은 걷었다.
 
-  let q = '';
-  const listHost = el('div', { class: 'cn-groups' });
-  const paint = (): void => { listHost.replaceChildren(appRows(status, q), ...otherRows(view, status, q)); };
-  const search = el('input', {
-    class: 'cn-find', type: 'search', placeholder: '앱 이름으로 찾기', 'aria-label': '앱 찾기',
-    oninput: (e: any) => { q = String(e.target.value || '').trim().toLowerCase(); paint(); },
-  }) as HTMLInputElement;
-  paint();
-
-  const groupHead = (title: string, note: string): HTMLElement =>
-    el('div', { class: 'cn-gh' }, el('b', { text: title }), el('span', { class: 'h', text: note }));
-  //  앱이 아니라 **우리 자산**을 잇는 자리(#2556) — 코드 저장소와 데이터베이스. 앱 목록과 섞지 않고 그 아래 별도 묶음으로 둔다.
-  const gitCard = assetCard('_git', 'repo', '코드 저장소', '우리 저장소를 등록하고, 코드를 받아오고 올릴 때 쓰는 열쇠를 둡니다');
-  const dbCard = hasScope('admin')
-    ? assetCard('_db', 'db', '데이터베이스', 'AI가 조회할 수 있는 데이터베이스를 등록하고 어디까지 보여줄지 정합니다')
-    : null;
-  host.replaceChildren(el('div', { class: 'v2-wide v2-connect' },
-    el('h1', { class: 'v2-title', text: '외부 앱 연결' }),
-    //  ★ #4970 — 맨 위는 «연결을 시작하는 문» 이다. 처음 설정의 [연결할게요]와 같은 문: 서버에 로그인된 AI 가 있으면 연결 스킬(liv-connect)을
-    //   부르는 대화를 열고, 없으면 «쓰는 AI 에서 하기» 세 걸음을 이 자리에 그린다.
-    connectStarter(),
-    el('p', { class: 'v2-desc', text: '앱마다 지금 어떻게 연결돼 있는지와 내가 할 다음 걸음을 보여 줘요. 앱을 누르면 연결하는 길을 권하는 순서대로 볼 수 있어요.' }),
-    el('div', { class: 'cn-top' }, search),
-    listHost,
-    //  목록에 없는 앱 — 라이블리 전용 연결이 없어도 길이 있다(키로 읽기 · 웹훅 · 파일). 앱마다 되는 길이 달라 AI 가 그 앱 문서를 읽고 찾는다(liv-connect 4).
-    el('p', { class: 'v2-desc cn-rt-other', text: '목록에 없는 앱도 [연결 도와줘]를 누르고 앱 이름을 말하면, AI 가 그 앱에서 되는 길(키로 읽어 오기 · 웹훅으로 받기 · 파일 올리기)을 찾아 한 걸음씩 도와드려요.' }),
-    el('section', { class: 'cn-group cn-extra' },
-      groupHead('코드와 데이터', '앱이 아니라 우리 코드 저장소와 데이터베이스를 잇습니다'),
-      el('div', { class: 'cn-cards' }, gitCard.node, ...(dbCard ? [dbCard.node] : [])))));
-  //  개수는 화면이 선 뒤에 채운다 — 목록을 여는 속도가 관리 데이터 조회에 매달리면 안 된다(실패해도 카드는 산다).
-  void fillGitCounts(gitCard.stat);
-  if (dbCard) void fillDbCount(dbCard.stat);
+/** 연결 화면의 앱 칸에 보탤 것 — 내 연결 표(me-logins)의 앱. 관리자가 등록한 «표에 없는 앱»(dynamic)과, 연결 상태를 못 읽었을 때 쓸 기본 앱. 못 읽으면 null. */
+export async function loadMyApps(): Promise<Array<{ key: string; label: string; dynamic: boolean; connected: boolean }> | null> {
+  try {
+    const { v } = await load();
+    const on = new Set((v.connected as Svc[]).map((s) => s.key));
+    return (v.all as Svc[]).map((s) => ({ key: s.key, label: s.label, dynamic: (s as { dynamic?: boolean }).dynamic === true, connected: on.has(s.key) }));
+  } catch (_) { return null; }
 }
 
 /** (#4970) 계정 연결 길이 있어도 개인 토큰 칸을 늘 보이는 앱 — 위 «개인 토큰으로 연결» 주석. */
@@ -158,7 +89,7 @@ const PAT_ALWAYS = new Set(['gitlab', 'github']);
 /** (#4970) [연결 도와줘] — 리브에게 외부 앱 연결을 맡긴다(리브 세션이 없으면 연결 말로 열고, 있으면 그 세션에 넣는다 — me_liv_open).
  *  로그인된 AI 도 리브 세션도 없으면 «쓰는 AI 에서 하기» 를 그 자리에 펼친다. 다시 눌러도 같은 리브 세션으로 간다 — 같은 말은 1분 안에
  *  두 번 넣지 않는다(서버 LIV_REPEAT_MS). 실패는 서버 말 그대로 보여 준다. */
-function connectStarter(): HTMLElement {
+export function connectStarter(): HTMLElement {
   const out = el('div', { class: 'cn-start-out' });
   const btn = el('button', { class: 'btn btn-primary', type: 'button', text: '연결 도와줘' }) as HTMLButtonElement;
   btn.onclick = async () => {
@@ -179,46 +110,6 @@ function connectStarter(): HTMLElement {
   return el('section', { class: 'cn-start' },
     el('p', { class: 'v2-desc', text: '[연결 도와줘]를 누르면 AI가 앱마다 무엇이 준비됐는지 보고, 연결을 한 걸음씩 도와드려요.' }),
     btn, out);
-}
-
-/** [코드와 데이터] 카드 — 앱 카드와 **같은 껍데기**(타일·이름·설명·상태줄·발). 상태줄만 축 대신 «등록 개수»다. */
-function assetCard(page: string, ic: string, title: string, note: string): { node: HTMLElement; stat: HTMLElement } {
-  const stat = el('div', { class: 'cn-axes' }, el('div', { class: 'cn-ax cn-ax-load' },
-    el('span', { class: 'cn-ax-lb', text: '불러오는 중…' })));
-  const node = el('a', { class: 'cn-card cn-card-asset', href: '#/connect/' + page, title },
-    el('div', { class: 'cn-card-hd' }, assetTile(ic),
-      el('div', { class: 'cn-card-tt' },
-        el('div', { class: 'cn-card-nm' }, el('span', { text: title })),
-        el('div', { class: 'cn-card-st', text: '우리 것' }))),
-    el('p', { class: 'cn-card-bl', text: note }), stat,
-    el('div', { class: 'cn-card-ft' }, el('span', { class: 'cn-card-go', text: '관리 ›' })));
-  return { node, stat };
-}
-
-/** 상태줄 한 칸 — 앱 카드의 axisRow 와 같은 모양이라 두 묶음이 한 화면으로 읽힌다. */
-function statRow(ic: string, label: string, n: number | null, unit: string): HTMLElement {
-  const has = n != null && n > 0;
-  return el('div', { class: 'cn-ax cn-ax-' + (has ? 'on' : 'off') },
-    el('span', { class: 'cn-ax-ic', 'aria-hidden': 'true' }, icon(ic)),
-    el('span', { class: 'cn-ax-lb', text: label }),
-    el('span', { class: 'cn-ax-st' }, el('span', { class: 'cn-ax-dot', 'aria-hidden': 'true' }),
-      el('span', { text: n == null ? '알 수 없어요' : has ? `${n}${unit}` : '아직 없어요' })));
-}
-
-/** 코드 저장소 — 이 화면의 두 반쪽(등록된 저장소 · git 열쇠)을 그대로 센다. 둘 중 하나만 있으면 아직 못 가져온다. */
-async function fillGitCounts(stat: HTMLElement): Promise<void> {
-  const repos = await api('/api/ui/repos').then((r: any) => (Array.isArray(r?.repos) ? r.repos.length : null)).catch(() => null);
-  const keys = await api('/api/ui/me/git-credential').then((r: any) => (Array.isArray(r?.credentials) ? r.credentials.length : null)).catch(() => null);
-  stat.replaceChildren(statRow('repo', '등록된 저장소', repos, '개'), statRow('key', '내 git 열쇠', keys, '개'));
-}
-
-/** 데이터베이스 — 등록된 소스와, 그 중 몇 곳에 행 보안(RLS)이 걸려 있나. */
-async function fillDbCount(stat: HTMLElement): Promise<void> {
-  const r: any = await api('/api/ui/org/db-sources').catch(() => null);
-  const src: any[] | null = Array.isArray(r?.sources) ? r.sources : null;
-  stat.replaceChildren(
-    statRow('db', '등록된 데이터베이스', src ? src.length : null, '곳'),
-    statRow('shield', '행 보안(RLS) 켠 곳', src ? src.filter((s: any) => s?.rls).length : null, '곳'));
 }
 
 // ══ 코드와 데이터 (#/connect/_git · #/connect/_db) — #2556 ══════════════════════
@@ -252,9 +143,20 @@ function dataSect(title: string, note: string, body: Node): HTMLElement {
     el('div', { class: 'cn-gh' }, el('b', { text: title }), el('span', { class: 'h', text: note })), body);
 }
 
-export async function renderConnectData(host: HTMLElement, page: string): Promise<void> {
+/** (#5999) 상세의 연결을 AI 세션에 맡기는 길 — 연결 화면이 건넨다(데스크톱 앱 · 연결된 AI 가 있을 때만). label 은 맡길 줄의 이름. */
+export interface ConnectAiHook { connect(): void; label: string }
+
+export async function renderConnectData(host: HTMLElement, page: string, opts: { ai?: ConnectAiHook | null } = {}): Promise<void> {
   const git = page === '_git';
   const body = el('div', {});
+  //  (#5999) 맡길 길이 있으면 머리 아래에 한 줄 — 아래의 직접 등록 칸은 그대로 둔다(세션이 막혔을 때 · 손으로 고칠 때).
+  const aiBar = opts.ai ? el('div', { class: 'cn-aibar' },
+    el('div', { class: 'cn-aibar-t' },
+      el('b', { text: 'AI가 대신 연결해요' }),
+      el('span', { text: git
+        ? '저장소가 있는 곳에 로그인만 해 주시면, 열쇠를 만들어 등록하고 받아올 저장소를 찾아 둬요.'
+        : '데이터베이스가 있는 곳에 로그인만 해 주시면, 주소를 찾아 등록하고 조회되는지 확인해요. 비밀번호는 한 번만 안전 입력칸에 넣어요.' })),
+    el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '연결', onclick: () => opts.ai!.connect() })) : null;
   host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' },
     backLink(),
     el('div', { class: 'cn-head' },
@@ -264,6 +166,7 @@ export async function renderConnectData(host: HTMLElement, page: string): Promis
         el('p', { class: 'v2-desc', style: 'margin-top:4px', text: git
           ? '우리 코드 저장소를 등록하고, 코드를 받아오고 올릴 때 쓰는 열쇠를 여기 둡니다.'
           : 'AI가 조회할 수 있는 데이터베이스를 등록하고, 어느 테이블까지 어떻게 보여줄지 정합니다.' }))),
+    aiBar,
     body));
 
   const panel = el('div', {});
@@ -309,16 +212,10 @@ export async function renderConnectData(host: HTMLElement, page: string): Promis
 type CollectState = (text: string, on: boolean) => void;
 const SCOPE_NOUN: Record<string, string> = {
   notion: '페이지', linear: '이슈', slack: '대화', google: 'Drive 파일과 캘린더 일정', github: '저장소', gitlab: '프로젝트',
-  clickup: '작업', figma: '파일', prometheus: '지표', 'claude-headless': '분류·크론 실행', outlook: '메일과 일정',
+  clickup: '작업', figma: '파일', prometheus: '지표', 'claude-headless': '분류·크론 실행', outlook: '메일과 일정', zotero: '라이브러리',
 };
-const COLLECT_UNIT: Record<string, string> = { slack: '대화', notion: '페이지', google: '문서', figma: '파일의 코멘트', clickup: '작업', github: '저장소의 이슈·PR 대화', gitlab: '프로젝트의 이슈·MR 대화', linear: '이슈', outlook: '메일' };
+const COLLECT_UNIT: Record<string, string> = { slack: '대화', notion: '페이지', google: '문서', figma: '파일의 코멘트', clickup: '작업', github: '저장소의 이슈·PR 대화', gitlab: '프로젝트의 이슈·MR 대화', linear: '이슈', outlook: '메일', zotero: '논문의 주석·노트' };
 //  #4233: 이 화면의 그림도 lib/icon-paths.ts 한 벌에 있다(이름에 cn- 이 붙는다). 모양은 그대로다.
-/** 받침이 있으면 «은», 없으면 «는» — 한글 끝 글자로(한글이 아니면 «은(는)»). */
-function eunNeun(word: string): string {
-  const c = String(word || '').trim().slice(-1).charCodeAt(0);
-  if (!(c >= 0xac00 && c <= 0xd7a3)) return '은(는)';
-  return (c - 0xac00) % 28 ? '은' : '는';
-}
 
 /**
  * 목적격 조사 — 앞 글자 받침으로 «을/를». 화면에 «저장소을(를)» 같은 자리가 남으면 사람이 «기계가 쓴 글»로 읽는다.
@@ -422,7 +319,8 @@ function srow(k: string, v: string | Node[], acts: HTMLElement[] = [], cls = '')
  * 앱별 어댑터(slack·notion·google·memberToken) 넷이 전부 이걸로 만든다 — 한 자리를 고치면 넷이 같이 움직인다.
  * 종전엔 스위치·«누가 봐요»가 카드마다 따로 있어 화면에 같은 말이 세 번 나왔다.
  */
-export interface CollectFace { box: HTMLElement; row: HTMLElement }
+/** quiet — 지금은 켤 수 없는 얼굴(권한 · 연결 전 · 아직 없는 앱). 화면이 범위 칸을 펴 보이지 않는다. */
+export interface CollectFace { box: HTMLElement; row: HTMLElement; quiet?: boolean }
 function collectFace(onState: CollectState, teamSee = true, countKind = '', countSystem = ''): CollectFace & { body: HTMLElement; set: (chk: HTMLInputElement, stateText: string, notes: string[], extra: HTMLElement[]) => void } {
   const rowHost = el('div');
   //  ★ ② 는 어떤 앱에서도 같은 «카드 + 라벨 열» 이어야 한다(#2243 최우선 요구). 어댑터가 무엇을 넣든
@@ -462,6 +360,7 @@ function collectFace(onState: CollectState, teamSee = true, countKind = '', coun
 function quietCollectFace(stateText: string, note: string, onState: CollectState): CollectFace {
   onState(stateText, false);
   return {
+    quiet: true,
     row: actRow({
       kind: 'collect', verb: '자료 가져오기', detail: uiText(note), on: false,
       pill: { text: stateText, cls: 'cn-pill-off' },
@@ -475,37 +374,8 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
   };
 }
 
-/**
- * 「연결 중」을 끝내는 줄 (#3778, 원준 2026-09-20).
- *  하나만 켜진 앱은 목록에서 «연결 중»으로 서고, 여기 들어오면 **끝내는 길 둘**을 그 자리에서 고른다 —
- *   나머지를 켜거나(아래 스위치), «안 쓴다»고 정하거나(이 줄의 단추). 정한 것은 이 상세에만 남는다 — (#4970) 목록은 서버의 길 상태로 선다.
- *  ⚠ «안 쓴다»는 **표시일 뿐 아무것도 끄지 않는다** — 그래서 되돌리는 단추를 늘 같은 자리에 둔다.
- */
-function decideRows(label: string, a: AppAxes, skip: Set<string>, key: string, reload: () => void): HTMLElement[] {
-  const out: HTMLElement[] = [];
-  const set = (axis: 'use' | 'get', on: boolean) => {
-    if (on) skip.add(skipKey(key, axis)); else skip.delete(skipKey(key, axis));
-    saveSkip(skip);
-    toast(on ? `${AXIS_LABEL[axis]}${eunNeun(AXIS_LABEL[axis])} 안 쓰는 것으로 정했어요 — 이 칸은 더 묻지 않아요`
-             : `${AXIS_LABEL[axis]}${eulReul(AXIS_LABEL[axis])} 다시 «아직 안 정함»으로 되돌렸어요`);
-    reload();
-  };
-  for (const axis of pendingAxes(a)) {
-    out.push(el('div', { class: 'cn-decide' }, icon('zap'),
-      el('span', { class: 'm' }, ...uiText(`**${AXIS_LABEL[axis]}**${eulReul(AXIS_LABEL[axis])} 아직 안 정했어요 — 아래에서 켜면 연결이 완료돼요. 안 쓸 거면 그렇게 정해 두세요.`)),
-      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '안 쓸래요', onclick: () => set(axis, true) })));
-  }
-  for (const axis of ['use', 'get'] as const) {
-    if (a[axis] !== 'skip') continue;
-    out.push(el('div', { class: 'cn-decide done' }, icon('check'),
-      el('span', { class: 'm' }, ...uiText(`**${AXIS_LABEL[axis]}**${eunNeun(AXIS_LABEL[axis])} 안 쓰기로 했어요 — 켜 두진 않았어요. 다시 쓰려면 [다시 정하기]를 누르세요.`)),
-      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '다시 정하기', onclick: () => set(axis, false) })));
-  }
-  return out;
-}
-
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
-export async function renderConnectApp(host: HTMLElement, key: string): Promise<void> {
+export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   let v: SvcView;
@@ -515,14 +385,11 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   if (!svc) { host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), el('p', { class: 'v2-empty', text: '그런 앱이 없어요.' }))); return; }
 
   const st = stateOf(v, svc);
-  //  #3778 — 상세도 목록과 **같은 잣대**로 두 축을 읽는다. 여기서 «하나 남았다»를 말하고 그 자리에서 끝낸다.
-  //  (#4970) 연결 길은 서버가 정한다 — 수집기 집계와 같이 읽는다(못 읽어도 아래 칸은 그린다).
-  const [{ tally }, connStatus] = await Promise.all([loadCollect(), loadConnectStatus().catch(() => null)]);
+  //  (#4970) 연결 길은 서버가 정한다(못 읽어도 아래 칸은 그린다).
+  const connStatus = await loadConnectStatus().catch(() => null);
   //  길 목록에 원래 없는 앱(관리자가 등록한 앱 · 내려 둔 앱)은 길 칸을 세우지 않는다 — «못 읽음» 과 다르다(routesAppFor).
   const connApp = routesAppFor(connStatus, svc.key, svc.label);
-  const skip = loadSkip();
-  const axes = appAxes(svc.key, st === 'blocked' ? 'soon' : st, tally, skip);
-  const reload = () => { void renderConnectApp(host, key); };
+  const reload = () => { void renderConnectApp(host, key, opts); };
   const oc = svc.oauth ? v.oauthMap.get(svc.oauth) : null;
   const cred = svc.token ? v.credMap.get(svc.token) : null;
   const viaOAuth = !!oc?.connected;
@@ -545,7 +412,7 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
     el('b', { text: st === 'on' ? `${svc.label} 연결이 끝났어요. ` : `${svc.label} 연결을 아직 확인하지 못했어요. ` }),
     el('span', { text: st === 'on'
       ? '처음 설정이나 다른 화면에서 시작하셨다면 이 탭은 닫고 원래 탭으로 돌아가세요. 거기 화면이 «연결됨» 으로 저절로 바뀝니다.'
-      : '아래 [내 계정으로 직접 사용] 스위치로 한 번 더 해 보세요.' })) : null;
+      : '이 화면의 «연결» 에서 한 번 더 해 보세요.' })) : null;
   //  #2243 — 카탈로그에서 **내려 둔** 앱(LOGIN_SERVICES.hidden). 목록엔 없고 주소로만 들어온다 — 그 사실을 화면이 먼저 말한다.
   //   행을 지우지 않는 이유는 me-logins.ts 표 머리말에: 이미 등록한 토큰(헤드리스 크론이 그걸로 돈다)의 관리 창구를 없애면 안 된다.
   const hiddenNote = (svc as any).hidden ? el('div', { class: 'cn-arrived off' },
@@ -562,6 +429,8 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
     try {
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
       if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
+      //  (#5999) 꺼 둔 «직접 사용» 을 연결과 함께 푼다 — 남겨 두면 다시 연결했을 때 까닭 없이 꺼진 채로 돌아온다. 못 풀어도 해제는 끝났다.
+      await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: true }) }).catch(() => undefined);
       toast('연결을 해제했습니다'); reload();
     } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); reload(); }
   };
@@ -574,16 +443,34 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   //  왼쪽 목차는 걷었다 — 칸이 셋이라 목차가 화면보다 길었다.
 
   // ── 연결 ① 「내 계정으로 직접 사용」 — 켜면 계정 로그인·토큰 창, 끄면 자격 삭제. 쓰기는 이 연결의 성질이라 이 카드 안에 있다. ──
+  //  (#5999 결정 4) 연결(로그인)과 «직접 사용» 을 가른다 — 종전엔 이 스위치가 곧 연결이라 끄면 로그인 정보가 지워졌다.
+  //   이제 끄면 이 사람의 도구 호출만 막힌다(서버 me_connect_tools_set). 연결을 지우는 것은 «더 보기» 의 [연결 지우기] 하나다.
+  //   길 목록에 없는 앱(관리자가 붙인 커넥터)은 이 스위치가 서버에 없다 — 종전대로 스위치가 연결이다.
+  const canToggleTools = !!connApp && typeof (connApp as any).tools_on === 'boolean';
+  //  구성원 토큰 길로 이미 이어져 있나 — 길 칸(routeParts)과 같은 잣대(lib routeLinked). 길 칸은 아래에서 그린다(수집 줄이 먼저 있어야 한다).
+  const linkedNow = !!connApp && Array.isArray(connApp.routes) && routeLinked(connApp.routes.find((r) => r.kind !== 'ai'));
+  const toolsOn = !canToggleTools || (connApp as any).tools_on !== false;
+  const useOn = st === 'on' && toolsOn;
   const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '내 계정으로 직접 사용' }) as HTMLInputElement;
-  sw.checked = st === 'on';
+  sw.checked = useOn;
   if (st === 'blocked') sw.disabled = true;
+  const setTools = async (on: boolean): Promise<void> => {
+    sw.disabled = true;
+    try {
+      await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: on }) });
+      toast(on ? `이제 AI가 내 ${svc.label} 계정으로 직접 일해요` : `껐어요 — AI가 내 ${svc.label} 계정을 직접 쓰지 않아요. 연결과 자료 가져오기는 그대로예요.`);
+    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+    reload();
+  };
   sw.onchange = () => {
     if (sw.checked) {
-      //  켜짐은 서버가 확인해야 켜진 것 — 스위치는 되돌리고, 외부 동의(또는 토큰 창)로 보낸 뒤 돌아오면 다시 그린다.
+      if (st === 'on') { void setTools(true); return; }
+      //  아직 이 앱을 직접 쓸 로그인이 없다 — 스위치는 되돌리고, 외부 동의(또는 토큰 창)로 보낸 뒤 돌아오면 다시 그린다.
       sw.checked = false;
       if (account) { sw.disabled = true; void startOAuth(svc, reload); }
       else openToken(svc, reload);
-    } else { sw.checked = true; void disconnect(); }
+    } else if (canToggleTools) { void setTools(false); }
+    else { sw.checked = true; void disconnect(); }
   };
   //  #4211 — Outlook 은 어느 계정(회사/개인)으로 붙었는지가 곧 «누구 메일인지»다. 서버가 connectors[].account 로 준다.
   const acct = svc.key === 'outlook' && oc?.account?.email
@@ -591,8 +478,10 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   const howNow = viaOAuth ? '계정 로그인으로 연결했어요' + acct : viaToken ? '토큰으로 연결했어요' : '';
   const usedAt = viaToken && cred?.last_used_at ? ` · ${relTime(cred.last_used_at)}에 마지막으로 썼어요`
     : viaToken && cred?.updated_at ? ` · ${relTime(cred.updated_at)}에 연결했어요` : '';
-  const readDetail = st === 'on'
+  const readDetail = useOn
     ? `내가 요청할 때 AI가 내 ${svc.label} 계정으로 들어가 ${nounObj}**내 계정 권한 그대로** 다룹니다. 라이블리에는 남지 않아요.`
+    : st === 'on'
+      ? `꺼 두었어요 — AI가 라이블리를 거쳐 내 ${svc.label} 계정을 쓰지 않습니다. 연결과 자료 가져오기는 그대로예요.`
     : st === 'blocked'
       ? String((svc as any).soon || '라이블리가 이 앱을 준비하고 있어요 — 준비를 마치면 여기서 바로 켤 수 있어요.')
       : account ? `켜면 ${svc.label} 화면에서 «허용»을 한 번 누르는 것으로 끝나요.` : '켜면 토큰을 넣는 창이 열려요.';
@@ -613,16 +502,27 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   //  #4970 — 깃허브·깃랩은 개인 토큰 칸이 **늘** 있어야 한다. 깃랩은 계정 로그인 토큰으로는 자료를 못 읽고(수집은 read_api 개인 토큰),
   //   앱을 아직 등록하지 않은 셀프호스트의 깃허브는 계정 연결 길이 막혀 있다. 처음 설정의 토큰 단계가 없어진 뒤로는 이 자리가 웹의 유일한 입력칸이다.
   //   스위치는 계정 길(account)로 가므로, 토큰 길은 옆의 버튼으로 연다(svcTokenForm — 호스트·헤더 형식은 CRED_KINDS 가 정한다).
-  if (PAT_ALWAYS.has(svc.key) && svc.token && !viaToken) {
+  //   (#5999) 길 목록이 있는 앱은 서버가 길 하나를 정한다 — 토큰 길이면 위 «연결» 칸이 토큰을 받는다. 여기서 두 번째 길을 내밀지 않는다.
+  if (!canToggleTools && PAT_ALWAYS.has(svc.key) && svc.token && !viaToken) {
     readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '개인 토큰으로 연결', onclick: () => openToken(svc, reload) }));
   }
   //  쓰기 상자가 이 카드 «안»에 들어간다 — 연결은 하나인데 쓰기를 옆줄로 세우면 연결이 둘로 보인다(원준 2026-08-30).
   const writeBox = el('div');
+  //  딸린 것(쓰기 허용 · 다시 연결 · 토큰 교체)은 접어 둔다 — 줄에는 켜고 끄는 것 하나만 보인다. 켜져 있을 때만 편다.
+  //   꺼 두었으면 딸린 것도 보이지 않는다. 길 목록에 없는 앱(스위치가 곧 연결)은 종전대로 연결 단추를 보인다.
+  const useMore = useOn
+    ? el('details', { class: 'cn-rt-more' }, el('summary', { text: '쓰기 허용 · 연결 관리' }), el('div', { class: 'cn-act-more' }, writeBox, readActs))
+    : !canToggleTools && readActs.childNodes.length ? el('div', { class: 'cn-act-more' }, readActs) : undefined;
+  //  (#5999 결정 4) 아직 연결 전이면 이 줄에 스위치를 두지 않는다 — 연결은 위 «연결» 한 곳에서 한다(같은 연결을 두 군데서 시작하지 않는다).
+  //   연결은 됐는데 직접 사용에 허용이 한 번 더 필요한 앱(리니어 · 노션 — 도구가 그 서비스의 다른 문으로 들어간다)은 스위치가 그 허용을 연다.
+  const useSwitch = st === 'blocked' ? undefined : (!canToggleTools || st === 'on' || linkedNow) ? sw : undefined;
   const readRow = actRow({
-    kind: 'use', verb: '내 계정으로 직접 사용', detail: uiText(readDetail), on: st === 'on', sw: st === 'blocked' ? undefined : sw,
-    pill: st === 'on' ? { text: '나만 봐요', cls: 'cn-pill-me', ic: 'usr' }
-      : { text: st === 'blocked' ? '준비 중' : '아직 꺼짐', cls: 'cn-pill-off' },
-    sub: el('div', { class: 'cn-act-more' }, writeBox, readActs),
+    kind: 'use', verb: '내 계정으로 직접 사용',
+    detail: uiText(useSwitch || st === 'blocked' ? readDetail : `연결하면 AI가 내 ${svc.label} 계정으로 ${nounObj}직접 다룰 수 있어요.`),
+    on: useOn, sw: useSwitch,
+    pill: useOn ? { text: '나만 봐요', cls: 'cn-pill-me', ic: 'usr' }
+      : { text: st === 'blocked' ? '준비 중' : st === 'on' ? '꺼 둠' : useSwitch ? '아직 꺼짐' : '연결 전', cls: 'cn-pill-off' },
+    ...(useMore ? { sub: useMore } : {}),
   });
 
   // ── 쓰기 — 이 연결의 «되돌릴 수 없는 부분». 세 번째 연결이 아니라 ① 안의 상자다. ──
@@ -662,7 +562,7 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
       ...(isAdmin ? [el('span', { class: 'cn-write-m', style: 'margin-top:7px; opacity:.8',
         text: '쓰기를 끄고 켜는 것은 워크스페이스 전체에 적용돼요 — 사람마다 따로 끄는 건 아직 없습니다.' })] : [])));
   };
-  void paintWrite();
+  if (useOn) void paintWrite();   // 꺼져 있으면 쓰기 칸을 그리지 않는다(조회도 하지 않는다)
 
   // ── 연결 ② 「자료 가져오기」 줄 + 섹션 ② 설정 — 앱별 어댑터. 없는 앱도 칸을 비우지 않는다. ──
   const onCollect: CollectState = () => { /* 목차가 사라져 더 알릴 곳이 없다 — 줄 자체가 상태다 */ };
@@ -680,13 +580,18 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   else if (svc.key === 'linear') collect = isAdmin ? memberTokenCollectCard(svc.key, onCollect)
     : quietCollectFace('관리자만', '워크스페이스 관리자가 켤 수 있어요 — 켜면 이슈·댓글·문서가 함께 보는 자료함으로 들어옵니다.', onCollect);
   else if (svc.key === 'gitlab') collect = !isAdmin ? quietCollectFace('권한 필요', '이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 고른 프로젝트의 이슈·MR 대화가 함께 보는 자료함으로 들어옵니다.', onCollect)
-    : !(cred && cred.has_secret) ? quietCollectFace('꺼짐', 'GitLab 은 계정 로그인 토큰으로는 자료를 못 읽어요 — 위 [내 계정으로 직접 사용]에서 개인 액세스 토큰(read_api)을 저장하면 여기서 켤 수 있어요.', onCollect)
+    : !(cred && cred.has_secret) ? quietCollectFace('꺼짐', 'GitLab 은 개인 액세스 토큰(read_api)으로 자료를 읽어요 — 위 «연결» 에서 토큰을 넣으면 여기서 켤 수 있어요.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
   else if (svc.key === 'figma' || svc.key === 'clickup' || svc.key === 'github') collect = !isAdmin ? quietCollectFace('권한 필요', `이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 ${svc.label}의 ${unit}${eulReul(unit) === '을' ? '이' : '가'} 함께 보는 자료함으로 들어옵니다.`, onCollect)
-    : st !== 'on' ? quietCollectFace('꺼짐', svc.key === 'github' ? '위 [내 계정으로 직접 사용]을 먼저 켜면 여기서 켤 수 있어요 — 연결 화면에서 고른 저장소가 범위가 돼요.' : '위 [내 계정으로 직접 사용]에서 토큰을 저장하면 여기서 켤 수 있어요 — 내 토큰으로 읽어 와요.', onCollect)
+    : st !== 'on' ? quietCollectFace('꺼짐', svc.key === 'github' ? '위 «연결» 을 먼저 하면 여기서 켤 수 있어요 — 연결할 때 고른 저장소가 범위가 돼요.' : '위 «연결» 에서 토큰을 넣으면 여기서 켤 수 있어요 — 내 토큰으로 읽어 와요.', onCollect)
+    : memberTokenCollectCard(svc.key, onCollect);
+  //  Zotero — 수집기가 사람마다 하나다(내 라이브러리). 켤 수 있는 사람은 다른 토큰 앱과 같다(서버 org_zotero_collect_set 의 scope).
+  else if (svc.key === 'zotero') collect = !isAdmin ? quietCollectFace('권한 필요', '이 워크스페이스의 구성원이 켤 수 있어요 — 켜면 내 라이브러리의 논문과 주석·노트가 자료함으로 들어옵니다.', onCollect)
+    : st !== 'on'
+    ? quietCollectFace('꺼짐', '위 «연결» 에서 API 키를 넣으면 여기서 켤 수 있어요 — 내 키로 내 라이브러리를 읽어 와요.', onCollect)
     : memberTokenCollectCard(svc.key, onCollect);
   else collect = quietCollectFace('아직 없어요',
-    `${svc.label}에는 아직 자료 가져오기가 없어요. 위 [내 계정으로 직접 사용]으로 ${nounObj}그때그때 읽어요 — 준비되면 여기서 켤 수 있어요.`, onCollect);
+    `${svc.label}에는 아직 자료 가져오기가 없어요. 아래 [내 계정으로 직접 사용]으로 ${nounObj}그때그때 읽어요 — 준비되면 여기서 켤 수 있어요.`, onCollect);
 
   // ── ③ 보는 사람 ──
   const whos = el('div', { class: 'cn-whos' },
@@ -711,6 +616,10 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
     }).catch((e) => outbound.replaceChildren(errorNote(e, '내보내기 설정을 불러오지 못했습니다')));
   }
 
+  // ── 슬랙에서 앱 부르기(#1782 슬랙 다리 → 공통 다리의 slack_socket) — 관리자에게만. 다리마다 연결 상태 한 줄(만들고 고치는 것은 도구 org_bridge_set). ──
+  const bridgeBox = isAdmin && svc.key === 'slack' ? el('div', {}) : null;
+  if (bridgeBox) void paintSlackBridges(bridgeBox);
+
   // ── 연결 지우기 — 잃는 것만 말한다(#1582) ──
   const gone = st === 'on' ? el('div', { class: 'cn-gone' }, icon('x'),
     el('span', { class: 'm', text: '연결을 지우면 직접 사용도 자료 가져오기도 함께 멈추고, 이미 가져온 자료는 자료함에 남습니다.' }),
@@ -721,15 +630,43 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   //   구글 서비스 고르기 · 리니어·아웃룩 켜기)는 그 앱만의 단추가 있는 아래 «자료 가져오기» 칸으로 보낸다(같은 연결을 두 벌로 만들지 않는다).
   const toCollect = (): void => {
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    //  (#5999) 범위 칸은 접혀 있다 — 가리킬 때는 펴서 보인다.
+    const scope = document.getElementById('cn-collect-sect') as HTMLDetailsElement | null;
+    if (scope && 'open' in scope) scope.open = true;
     document.getElementById('cn-tool')?.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
     collect.row.classList.add('cn-flash');
     setTimeout(() => collect.row.classList.remove('cn-flash'), 1800);
   };
-  //  연결 상태를 못 읽었어도 길 칸은 선다(다시 불러오기 단추) — 아래 칸들이 «위 «연결하는 길» 을 봐 주세요» 라고 가리키는 자리가 늘 있게.
-  const routes = connApp ? routesSection(connApp, {
-    startAppConnect: account && (svc.key === 'slack' || svc.key === 'github') ? () => { void startOAuth(svc, reload); } : null,
-    toCollect, openToken: svc.token ? () => openToken(svc, reload) : null, reload, canManage: isAdmin,
+  //  연결 상태를 못 읽었어도 길 칸은 선다(다시 불러오기 단추) — 아래 칸들이 «위 «연결» 을 봐 주세요» 라고 가리키는 자리가 늘 있게.
+  //  (#5999 결정 4) [연결]은 어느 앱에서나 그 자리에서 시작한다 — 슬랙·깃허브는 계정 허용으로 바로, 나머지 라이블리 앱(노션 페이지 고르기 ·
+  //   구글 · 리니어 · 아웃룩)은 «자료 가져오기» 스위치가 곧 그 앱의 연결 시작이라 그 스위치를 대신 누른다(연결을 두 벌로 만들지 않는다).
+  const collectSwitch = (): HTMLInputElement | null => collect.row.querySelector('input[type="checkbox"]:not([disabled])');
+  const startAppConnect: (() => void) | null = account && (svc.key === 'slack' || svc.key === 'github')
+    ? () => { void startOAuth(svc, reload); }
+    : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
+  const parts = connApp ? routeParts(connApp, {
+    startAppConnect, toCollect, openToken: svc.token ? () => openToken(svc, reload) : null, reload, canManage: isAdmin,
+    aiConnect: opts.ai ? () => opts.ai!.connect() : null,
   }) : null;
+  //  «지식으로 정리» — 이 앱의 정리 규칙(증류기)이 있을 때만 줄이 선다. 워크스페이스 설정이라 관리 권한이 있는 사람만 켜고 끈다.
+  const distillHost = el('div');
+  void paintDistillRow(distillHost, svc.key, svc.label, isAdmin);
+  //  모을 범위 — 줄 아래에 접어 둔다. 범위를 정해야 시작하는 상태면 펴 둔다.
+  const needScope = !!connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => r.state === 'set_scope');
+  const scopeBox = el('details', { class: 'cn-rt-more', id: 'cn-collect-sect', ...(needScope ? { open: 'open' } : {}) },
+    el('summary', { text: '무엇을 · 얼마나 자주 가져올지 정하기' }), collect.box);
+  if (collect.quiet) scopeBox.hidden = true;   // 지금 켤 수 없는 줄 — 빈 범위 칸을 펴 보이지 않는다
+  const moreKids: HTMLElement[] = [];
+  if (parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
+  moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
+  if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 위키를 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
+  if (bridgeBox) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-bridge' }, el('b', { class: 'cn-more-h', text: '슬랙에서 앱 부르기' }), bridgeBox));
+  if (parts?.admin) moreKids.push(parts.admin);
+  if (gone) moreKids.push(gone);
+  const more = el('details', { class: 'cn-rt-more cn-more', id: 'cn-who' }, el('summary', { text: '더 보기' }), ...moreKids) as HTMLDetailsElement;
+  //  접힌 칸은 펼 때 불러온다 — Claude 길의 구성원·모으는 곳 조회를 아무도 안 보는 칸 때문에 매번 부르지 않게.
+  let moreLoaded = false;
+  more.addEventListener('toggle', () => { if (more.open && !moreLoaded) { moreLoaded = true; parts?.claude?.load?.(); } });
 
   host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' },
     backLink(),
@@ -738,21 +675,56 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
     el('div', { class: 'cn-head' }, svcTile(svc.key, svc.label, st === 'on'),
       el('div', { class: 'cn-head-tt' }, el('h1', { class: 'v2-title', text: svc.label }),
         el('p', { class: 'v2-desc', style: 'margin-top:4px', text: String((svc as any).blurb || '') }))),
-    ...(routes ? [routes] : []),
+    //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
+    //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
+    ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 돼요'), parts.connect)] : []),
     el('section', { class: 'cn-sect', id: 'cn-tool' },
-      sectHead('1', `${svc.label} 연결 두 가지`, '따로 켜고 끕니다'),
-      ...decideRows(svc.label, axes, skip, svc.key, reload),
-      el('div', { class: 'cn-actlist' }, readRow, collect.row)),
-    el('section', { class: 'cn-sect', id: 'cn-collect-sect' },
-      sectHead('2', '가져올 자료 정하기', '내 쓰임에 맞게 정합니다'),
-      collect.box),
-    ...(outbound ? [el('section', { class: 'cn-sect', id: 'cn-out' },
-      sectHead('3', '내보내기', svc.key === 'notion' ? '우리 위키의 지식을 노션으로 보냅니다' : '우리 프로젝트와 과업의 변경을 ClickUp으로 보냅니다'),
-      outbound)] : []),
-    el('section', { class: 'cn-sect', id: 'cn-who' },
-      sectHead(outbound ? '4' : '3', '보는 사람', '직접 사용은 나만, 가져온 자료는 워크스페이스가 함께'),
-      whos),
-    ...(gone ? [gone] : [])));
+      sectHead(parts?.connect ? '2' : '1', '켜고 끄기', '연결한 뒤에는 스위치만 쓰면 돼요'),
+      el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)),
+    more));
+}
+
+/** 앱 → 그 앱의 정리 규칙(증류기) 키. 깃허브·깃랩·리니어는 «이슈 대화» 규칙 하나를 함께 쓴다(서버 distill/github-preset). */
+const APP_DISTILLER: Readonly<Record<string, { key: string; shared?: string }>> = {
+  figma: { key: 'figma-comments' }, zotero: { key: 'zotero-papers' },
+  github: { key: 'issue-threads', shared: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' },
+  gitlab: { key: 'issue-threads', shared: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' },
+  linear: { key: 'issue-threads', shared: '깃허브 · 깃랩 · 리니어가 함께 쓰는 규칙이에요.' },
+};
+
+/**
+ * (#5999 결정 4) «지식으로 정리» 한 줄 — 가져온 자료를 지식으로 정리하는 규칙을 켜고 끈다.
+ *  그 앱의 규칙이 아직 없으면(자료 가져오기를 켠 적이 없다) 줄을 세우지 않는다 — 켜면 그때 생긴다. 전용 규칙이 없는 앱(슬랙 · 구글 · 노션 ·
+ *  아웃룩)은 워크스페이스의 공통 정리 규칙이 맡아서 여기 줄이 없다. 세부(기준 · 실행 계정 · 공개범위)는 [수집 · 증류] 화면이 맡는다.
+ */
+async function paintDistillRow(host: HTMLElement, app: string, label: string, canManage: boolean): Promise<void> {
+  const spec = APP_DISTILLER[app];
+  if (!spec) return;
+  let d: any = null;
+  try {
+    const r: any = await api('/api/ui/org/distillers');
+    d = ((r && r.distillers) || []).find((x: any) => x && x.key === spec.key) || null;
+  } catch (_) { d = null; }
+  if (!d) return;
+  const on = d.enabled === true;
+  const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '지식으로 정리' }) as HTMLInputElement;
+  sw.checked = on;
+  sw.disabled = !canManage;
+  sw.onchange = async () => {
+    sw.disabled = true;
+    try {
+      await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ key: spec.key, enabled: sw.checked }) });
+      toast(sw.checked ? `이제 ${label}에서 가져온 자료를 지식으로 정리해요` : '정리를 껐어요 — 자료는 계속 가져오고, 지식으로는 만들지 않아요');
+    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+    void paintDistillRow(host, app, label, canManage);
+  };
+  host.replaceChildren(actRow({
+    kind: 'collect', verb: '지식으로 정리',
+    detail: uiText((on ? `${label}에서 가져온 자료를 읽고 남길 것만 지식으로 정리해요.` : '꺼져 있어요 — 자료는 쌓이지만 지식으로 정리하지 않아요.')
+      + (spec.shared ? ` ${spec.shared}` : '') + (canManage ? '' : ' 워크스페이스 관리 권한이 있는 사람이 켜고 꺼요.')),
+    on, sw,
+    pill: on ? { text: '켜짐', cls: 'cn-pill-team', ic: 'team' } : { text: '꺼짐', cls: 'cn-pill-off' },
+  }));
 }
 
 // ── 자료 가져오기(#1881) — 슬랙 수집을 토글 하나로. 상태·토글·비공개 채널 안내를 한 카드에. ──
@@ -813,6 +785,35 @@ function githubReposCard(): HTMLElement {
   return box;
 }
 
+/**
+ * 슬랙 다리 상태(공통 다리 중 받는 방식이 slack_socket 인 것) — 다리마다 «무엇을 어디로 넘기나 · 지금 붙어 있나 · 받고 넘기고 거른 수 · 마지막 오류» 한 줄.
+ *  만들고 고치는 칸은 두지 않는다(금고 칸 참조 · 채널 id 를 고르는 일이라 AI 에게 맡긴다 — 도구 org_bridge_set · 순서는 org_bridges 의 setup.slack_socket).
+ */
+async function paintSlackBridges(box: HTMLElement): Promise<void> {
+  box.replaceChildren(skeleton('슬랙 다리를 불러오는 중'));
+  let r: any;
+  try { r = await api('/api/ui/org/bridges'); }
+  catch (e) { box.replaceChildren(errorNote(e, '슬랙 다리를 불러오지 못했습니다')); return; }
+  const list: any[] = (Array.isArray(r?.bridges) ? r.bridges : []).filter((b: any) => b.transport === 'slack_socket');
+  if (!list.length) {
+    box.replaceChildren(el('span', { class: 'cn-act-note',
+      text: '아직 다리가 없어요. 다리를 만들면 고른 채널의 글 · 봇 태그 · 버튼이 앱의 작업으로 넘어가고, 앱이 같은 스레드에 답합니다. AI 에게 «슬랙 다리 만들어 줘»라고 하면 순서대로 안내합니다.' }));
+    return;
+  }
+  box.replaceChildren(...list.map((b) => {
+    const st = b.status || {};
+    const now = !b.enabled ? '꺼져 있어요' : st.connected ? '슬랙에 붙어 있어요' : st.state === 'error' ? '붙지 못했어요' : st.state === 'waiting' ? '끊겨서 다시 붙는 중이에요' : '붙는 중이에요';
+    const last = st.last_event_at ? ` 마지막 이벤트는 ${relTime(st.last_event_at)}에 받았어요.` : '';
+    const counts = `받은 것 ${st.received ?? 0} · 넘긴 것 ${st.forwarded ?? 0} · 거른 것 ${st.filtered ?? 0}${st.failed ? ` · 넘기지 못한 것 ${st.failed}` : ''}`;
+    const where = Array.isArray(b.places) && b.places.length ? `채널 ${b.places.length}곳` : '봇이 들어간 모든 채널';
+    return el('div', { class: 'cn-act-row' },
+      el('span', { class: 'cn-act-note', style: 'flex:1 1 100%',
+        text: `${b.id} — ${where}의 ${(b.events || []).join(' · ')} 를 ${(b.agent_routes || []).length ? `에이전트 경로 ${(b.agent_routes || []).length}개(${[...new Set((b.agent_routes || []).map((x: { agent_key?: string }) => x.agent_key))].join(' · ')})${b.agent_only ? '로만' : '와'} ` : ''}${b.agent_only ? '' : `앱 ${b.app_id}(${b.route})로 `}넘깁니다. 지금 ${now}.${last}` }),
+      el('span', { class: 'cn-act-note', style: 'flex:1 1 100%; opacity:.8', text: counts }),
+      ...(st.last_error ? [el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: `마지막 오류: ${st.last_error}` })] : []));
+  }));
+}
+
 function slackTeamCollectCard(onState: CollectState): CollectFace {
   const panel = collectFace(onState, true, 'slack');
   const body = panel.body;
@@ -827,7 +828,7 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
     if (noCred) chk.disabled = true;
     const notes: string[] = [];
     if (noCred) {
-      notes.push('위 [내 계정으로 직접 사용]을 먼저 켜 주세요 — 내 Slack 연결로 공개 채널을 읽어 옵니다.');
+      notes.push('위 «연결» 을 먼저 해 주세요 — 내 Slack 연결로 공개 채널을 읽어 옵니다.');
     } else if (s.search && s.search.enabled) {
       const last = s.last_run?.finished_at || s.last_run?.started_at;
       notes.push(`**${everyLabel(s.sync_interval_sec)}마다** 저절로 미리 읽어 자료함에 둡니다.`
@@ -891,6 +892,10 @@ const MEMBER_COLLECT_TEXT: Record<string, { desc: string; on: string; off: strin
     on: '내 메일을 가져오고 있어요.', off: '켜면 Microsoft 화면이 열려요. «허용» 한 번이면 연결과 가져오기가 함께 켜집니다.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
   gitlab: { desc: '내가 고른 프로젝트의 이슈·MR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져와요. 워크스페이스가 함께 봐요.',
     on: '고른 프로젝트의 이슈·MR 대화를 가져오고 있어요.', off: '켜면 내 GitLab 개인 토큰으로 고른 프로젝트의 이슈·MR 대화를 읽어 옵니다.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
+  //  Zotero — 수집기가 사람마다 하나다. 개인 라이브러리는 «자료 공개범위» 가 켜진 워크스페이스에서만 나만 본다(꺼져 있으면 함께) — 사실 그대로 말한다.
+  zotero: { desc: '내 라이브러리의 논문마다 서지·초록과 내가 단 하이라이트·코멘트·노트를 한 자료로 묶어 자료함으로 가져와요. 주석·노트가 있는 논문만 지식으로 정리돼요.',
+    on: '논문과 주석·노트를 가져오고 있어요.', off: '켜면 내 Zotero 키로 내 라이브러리(개인·그룹)를 읽어 옵니다. 내 수집기라 다른 사람의 수집은 그대로예요.',
+    where: '그룹 라이브러리는 함께 · 개인 라이브러리는 자료 공개범위를 켜면 나만 봐요' },
   github: { desc: '내가 고른 저장소의 이슈·PR 대화와 릴리스 노트만 라이블리가 미리 읽어 자료함으로 가져와요. 워크스페이스가 함께 봐요.',
     on: '고른 저장소의 이슈·PR 대화를 가져오고 있어요.', off: '켜면 내 GitHub 연결로 고른 저장소의 이슈·PR 대화를 읽어 옵니다. 연결 화면에서 고른 저장소가 기본 범위예요.', where: '워크스페이스 함께 — 가져온 자료는 함께 검색해요' },
 };
@@ -907,9 +912,21 @@ const SCOPE_FIELD: Record<string, { ph: string; keys: string[]; parse: (t: strin
     missing: '', note: '' },
   gitlab: { ph: 'group/project — 여러 개면 공백으로. GitLab 주소를 그대로 붙여넣어도 돼요', keys: ['projects'], parse: (t): Record<string, string> => (t.trim() ? { projects: t.trim() } : {}),
     missing: '프로젝트 경로를 하나는 넣어 주세요(group/project)', note: '아직 범위가 없어요 — 아래에 프로젝트 경로(group/project)를 넣고 켜 주세요.' },
+  zotero: { ph: 'users/<id> · groups/<id> 또는 컬렉션 key(8자) — 비우면 이 키가 읽는 라이브러리 전부', keys: ['libraries', 'collections'], parse: (t) => zoteroScopeOf(t) as Record<string, string>,
+    missing: '', note: '' },
   github: { ph: 'owner/repo — 여러 개면 공백으로. GitHub 주소를 그대로 붙여넣어도 돼요', keys: ['repos'], parse: (t): Record<string, string> => (t.trim() ? { repos: t.trim() } : {}),
     missing: '저장소를 하나는 넣어 주세요(owner/repo)', note: '아직 범위가 없어요 — 아래에 저장소(owner/repo)를 넣고 켜 주세요. [계정으로 연결]에서 저장소를 골랐다면 켤 때 그게 기본값이 됩니다.' },
 };
+/** Zotero 범위 입력 → 서버 scope. 8자 영숫자(또는 collections/<8자> 주소)는 컬렉션, 나머지는 라이브러리(users/<id> · groups/<id> · 그룹 주소). */
+export function zoteroScopeOf(text: string): { libraries?: string; collections?: string } {
+  const toks = String(text || '').split(/\s+/).map((x) => x.trim()).filter(Boolean);
+  const isCol = (x: string): boolean => /collections\/[A-Z0-9]{8}/i.test(x) || /^[A-Z0-9]{8}$/i.test(x);
+  const cols = toks.filter(isCol), libs = toks.filter((x) => !isCol(x));
+  const out: { libraries?: string; collections?: string } = {};
+  if (libs.length) out.libraries = libs.join(' ');
+  if (cols.length) out.collections = cols.join(' ');
+  return out;
+}
 /** 피그마 범위 입력 → 서버 scope. 숫자만인 토막은 팀 id, 나머지는 파일 링크(키). */
 export function figmaScopeOf(text: string): { file_keys?: string; team_ids?: string } {
   const toks = String(text || '').split(/\s+/).map((x) => x.trim()).filter(Boolean);
@@ -1001,17 +1018,21 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
 //  멤버 창구뿐이라 이번에 뚫었다. 종류(include_*)·언제부터(backfill_since)도 커넥터가 이미 읽는 config 키다.
 
 /** 앱이 «무엇을» 고르게 하는 종류 — 값은 config 키. 없는 앱은 그 줄을 «전부» 한 줄로 대신한다. */
-const COLLECT_KINDS: Record<string, { always: string; opts: Array<{ id: string; label: string }> }> = {
+//  dflt — 저장값이 없을 때 화면이 보일 값(커넥터 기본값과 짝). 비면 'on'. Zotero 의 전문 색인·자동 태그는 기본 꺼짐이다.
+const COLLECT_KINDS: Record<string, { always: string; opts: Array<{ id: string; label: string; dflt?: 'on' | 'off' }> }> = {
   github: { always: '이슈 대화', opts: [{ id: 'include_prs', label: 'PR 리뷰 대화' }, { id: 'include_releases', label: '릴리스 노트' }] },
   gitlab: { always: '이슈 대화', opts: [{ id: 'include_mrs', label: 'MR 리뷰 대화' }, { id: 'include_releases', label: '릴리스 노트' }] },
   linear: { always: '이슈·댓글', opts: [{ id: 'include_documents', label: 'Linear 문서' }] },
+  zotero: { always: '서지·초록·손으로 단 태그', opts: [
+    { id: 'include_annotations', label: '하이라이트·코멘트' }, { id: 'include_notes', label: '노트' },
+    { id: 'include_fulltext', label: '본문 색인', dflt: 'off' }, { id: 'include_auto_tags', label: '자동 태그', dflt: 'off' }] },
 };
 /** «언제부터» 를 지원하는 앱(커넥터가 backfill_since 를 since 하한으로 쓴다). */
 const HAS_BACKFILL = new Set(['github', 'gitlab', 'linear', 'slack', 'outlook']);
 /** 자료함에 들어가는 kind — src/v6/mirror/mirror-source.ts 의 sourceKindOf 와 같은 표. ClickUp 은 프로젝트 미러라 없다. */
 export const COLLECT_KIND_OF: Record<string, string> = {
   github: 'github_issue', gitlab: 'gitlab_issue', linear: 'linear_issue', figma: 'figma_comment', slack: 'slack', notion: 'notion_doc',
-  outlook: 'email',
+  outlook: 'email', zotero: 'zotero_item',
 };
 /** kind 를 다른 앱과 나눠 쓰는 앱의 system(#4211 — email 은 Gmail·Outlook 이 같이 쓴다). 자료 수를 셀 때 좁힌다. */
 const COLLECT_SYSTEM_OF: Record<string, string> = { outlook: 'outlook' };
@@ -1054,7 +1075,7 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
   // ① 무엇을
   const K = COLLECT_KINDS[c.key];
   if (K) {
-    const cur = new Set(K.opts.filter((o) => String(c.s.scope?.[o.id] ?? 'on') !== 'off').map((o) => o.id));
+    const cur = new Set(K.opts.filter((o) => String(c.s.scope?.[o.id] ?? o.dflt ?? 'on') !== 'off').map((o) => o.id));
     rows.push(setRow('무엇을', '고른 종류만 가져옵니다', [
       el('div', { class: 'cn-chips' },
         el('span', { class: 'cn-chip on', style: 'cursor:default; opacity:.75' }, el('span', { text: K.always + ' (늘 모음)' })),
@@ -1091,6 +1112,14 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
           catch (e: any) { toast((e && e.message) || '시작하지 못했습니다', true); b2.disabled = false; }
         } }))] : []),
     ], '이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 [지금 전부 다시 읽기]를 눌러야 과거가 들어와요.'));
+  } else if (c.key === 'zotero' && c.s.collector_id) {
+    //  Zotero 는 바뀐 논문만 따라간다 — 종류·라이브러리·컬렉션을 바꿔도 이미 모은 논문은 그대로라, 다시 읽기를 여기 둔다.
+    rows.push(setRow('다시 읽기', '바꾼 설정을 이미 모은 논문에도', [
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '지금 전부 다시 읽기', onclick: async (ev: Event) => {
+        const b2 = ev.currentTarget as HTMLButtonElement; b2.disabled = true;
+        try { await api(`/api/ui/org/collectors/${c.s.collector_id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했어요'); }
+        catch (e: any) { toast((e && e.message) || '시작하지 못했습니다', true); b2.disabled = false; }
+      } })], '내 라이브러리 전체를 처음부터 훑고, 그 뒤로는 바뀐 논문만 따라갑니다. 무엇을·어디서를 바꿨으면 눌러 주세요.'));
   } else {
     rows.push(setRow('언제부터', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
       text: '이 앱은 내가 볼 수 있는 것 전체를 훑고, 그 뒤로는 바뀐 것만 따라갑니다 — 시작 시점을 정할 수 없어요.' })]));
@@ -1098,6 +1127,16 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
 
   // ④ 어디서
   rows.push(c.scopeNode);
+  //  Zotero — 라이브러리 안에서 컬렉션으로 한 번 더 좁힌다(개인 라이브러리엔 연구와 무관한 자료가 섞이기 쉽다). 목록 고르기와 별개 칸이다.
+  if (c.key === 'zotero') {
+    const inp = el('input', { type: 'text', class: 'cn-scope-in', value: String(c.s.scope?.collections ?? ''),
+      placeholder: '컬렉션 key(8자) — 웹 라이브러리에서 컬렉션을 열면 주소의 collections/ 뒤' }) as HTMLInputElement;
+    const btn = el('button', { class: 'btn btn-sm', type: 'button', text: '저장', onclick: () => {
+      void c.save({ scope: { collections: zoteroScopeOf(inp.value).collections ?? '' } });
+    } });
+    rows.push(setRow('컬렉션', '이 컬렉션만(하위 포함)', [el('div', { class: 'cn-scope-row' }, inp, btn)],
+      '컬렉션을 넣으면 그 컬렉션만 가져와요. 다른 라이브러리를 통째로 함께 가져오려면 위에서 그 라이브러리를 고르세요.'));
+  }
   return rows;
 }
 
@@ -1154,7 +1193,7 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
     //  (#4970) 셀프호스트의 앱 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다 — 여기엔 그리로 가라는 말만 남긴다.
     if (REG && s.app_ready === false) notes.splice(0, notes.length, s.managed === true
       ? `${key === 'outlook' ? 'Outlook' : 'Linear'} 연결은 라이블리가 준비하고 있어요 — 준비를 마치면 여기서 바로 켤 수 있습니다.`
-      : '앱 등록이 먼저예요 — 위 «연결하는 길» 의 앱 등록 칸에서 할 수 있어요.');
+      : '앱 등록이 먼저예요 — 위 «연결» 의 앱 등록 칸에서 할 수 있어요.');
     //  #4211 — Outlook 관리자 허용 링크는 ① «내 계정으로 직접 사용» 줄에 **한 번만** 둔다(연결은 하나라 안내도 하나 —
     //   두 칸에 같은 상자를 두면 화면에 같은 말이 두 번 선다. jsdom 실측으로 잡았다).
     //  #2247 Linear — 토글이 곧 연결. 자격이 없으면 서버가 동의 URL 을 준다: 새 탭으로 열고, 돌아온 것(me_connected)이 보이면 다시 켠다.
@@ -1228,24 +1267,47 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
       : '연결은 돼 있어요 — 켜면 바로 모으기 시작합니다.');
     else if (s && s.ready) notes.push(`켜면 노션 화면이 열려요. ${NOTION_PICK_TIP} 토큰이나 설정을 만질 일은 없어요.`);
     //  (#4970) 셀프호스트의 노션 통합 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다(종전 이 자리의 «통합 값 저장» 칸을 그리로 모았다).
-    else notes.push('노션 연결 준비가 아직 안 됐어요 — 위 «연결하는 길» 을 봐 주세요.');
+    else notes.push('노션 연결 준비가 아직 안 됐어요 — 위 «연결» 을 봐 주세요.');
     const extra: HTMLElement[] = [];
-    if (wsAll.length > 1) {
-      // 워크스페이스마다 한 줄 — 하나가 실패해도 나머지는 돈다(수집기가 워크스페이스당 하나, #1881 N7).
+    //  (#4991) 워크스페이스 하나의 연결을 걷는다 — 조직 칸을 지우고 그 수집을 멈춘다. 끄기(토글)와 달리 연결 자체가 사라진다.
+    const disconnectWs = async (w: any): Promise<void> => {
+      if (!await confirmDialog({
+        title: `'${wsName(w)}' 연결을 끊을까요?`, danger: true, confirmText: '연결 끊기',
+        message: '라이블리에 저장된 이 노션 워크스페이스의 연결을 지우고, 이 워크스페이스에서 가져오던 것을 멈춰요.',
+        lines: [
+          '이미 가져온 자료는 자료함에 남아요.',
+          '같은 워크스페이스를 다시 연결하고 켜면 멈춘 자리부터 이어서 가져와요.',
+          '노션 쪽에 남은 이 연결(통합)은 노션에서 지울 수 있어요.',
+        ],
+      })) return;
+      try {
+        await api('/api/ui/org/notion/workspace/disconnect', { method: 'POST', body: JSON.stringify({ workspace_id: w.id }) });
+        toast(`'${wsName(w)}' 연결을 끊었어요 — 이미 가져온 자료는 남아 있어요`);
+      } catch (e: any) { toast((e && e.message) || '연결을 끊지 못했습니다', true); }
+      await paint();
+    };
+    if (wsAll.length) {
+      // 워크스페이스마다 한 줄 — 둘 이상이면 따로 켜고 끈다(하나가 실패해도 나머지는 돈다 — 수집기가 워크스페이스당 하나, #1881 N7).
+      //  (#4991) 줄마다 [연결 끊기] — 하나뿐이어도 선다(켜고 끄기는 위 대표 토글이 한다).
       extra.push(el('div', { class: 'cn-ws-list' }, ...wsAll.map((w: any) => {
-        const c = el('input', { type: 'checkbox' }) as HTMLInputElement;
-        c.checked = !!w.enabled;
-        c.onchange = async () => {
-          c.disabled = true;
-          try {
-            await api('/api/ui/org/notion/collect', { method: 'POST', body: JSON.stringify({ enabled: c.checked, workspace_id: w.id }) });
-            toast(c.checked ? `'${wsName(w)}' 모으기를 켰어요` : `'${wsName(w)}' 모으기를 껐어요`);
-          } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
-          await paint();
-        };
         //  #1968 — 첫 수집이 끝난 워크스페이스는 모은 페이지 수를 이름 옆에 붙인다(어느 곳에서 빠졌는지 보이게).
         const counted = w.first_sync_done && typeof w.pages === 'number' ? ` · 페이지 ${w.pages.toLocaleString('ko-KR')}개` : '';
-        return el('label', { class: 'cn-toggle' }, c, el('span', { text: ' ' + wsName(w) + counted }));
+        let lead: HTMLElement;
+        if (wsAll.length > 1) {
+          const c = el('input', { type: 'checkbox' }) as HTMLInputElement;
+          c.checked = !!w.enabled;
+          c.onchange = async () => {
+            c.disabled = true;
+            try {
+              await api('/api/ui/org/notion/collect', { method: 'POST', body: JSON.stringify({ enabled: c.checked, workspace_id: w.id }) });
+              toast(c.checked ? `'${wsName(w)}' 모으기를 켰어요` : `'${wsName(w)}' 모으기를 껐어요`);
+            } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+            await paint();
+          };
+          lead = el('label', { class: 'cn-toggle' }, c, el('span', { text: ' ' + wsName(w) + counted }));
+        } else lead = el('span', { class: 'cn-toggle', text: wsName(w) + counted });
+        return el('div', { class: 'cn-ws-row' }, lead,
+          el('button', { class: 'btn btn-ghost btn-sm cn-dz-btn', type: 'button', text: '연결 끊기', 'aria-label': `'${wsName(w)}' 연결 끊기`, onclick: () => void disconnectWs(w) }));
       })));
     }
     if (wsAll.length) {
@@ -1411,7 +1473,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     }
     //  (#4970) 클라이언트 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다(종전 이 자리의 «클라이언트 값 저장» 칸을 그리로 모았다).
     //   ready 만 본다 — 조직에 클라이언트가 없는데 나는 예전 방식으로 연결돼 있어도 그 사실을 말해야 한다(2026-08-26 dev 실측).
-    if (!(s && s.ready)) extra.push(el('p', { class: 'cn-help', text: '구글 연결 준비가 아직 안 됐어요 — 위 «연결하는 길» 을 봐 주세요.' }));
+    if (!(s && s.ready)) extra.push(el('p', { class: 'cn-help', text: '구글 연결 준비가 아직 안 됐어요 — 위 «연결» 을 봐 주세요.' }));
 
     chk.onchange = async () => {
       chk.disabled = true;

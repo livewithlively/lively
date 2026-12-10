@@ -28,7 +28,9 @@
 //     스트림을 유지할 이유가 없고, 돌아오는 순간 visibilitychange 가 한 판 당긴다(main.ts).
 import { TOKEN_KEY, apiUrl } from '../core.js';
 import { parseSse, retryDelay, stableConnection } from './sse.js';
+import { refreshPeopleAvatars } from '../lib/avatar.js';
 import { setViewers, type Viewer } from './presence.js';
+import { BrowserRevealHub, type BrowserRevealEvent } from '../lib/browser-reveal.js';
 
 /** 서버가 미는 세션 전이 한 건(src/v6/notify-bus.ts NotifySessionEvent 와 같은 모양). */
 export interface LiveSessionEvent {
@@ -62,6 +64,29 @@ const appListeners = new Set<(ev: LiveAppEvent) => void>();
 export function onAppEvent(fn: (ev: LiveAppEvent) => void): () => void {
   appListeners.add(fn);
   return () => { appListeners.delete(fn); };
+}
+
+/** 세션 요청 사건(#5713, src/v6/notify-bus.ts NotifyAskEvent) — 세션의 AI 가 나에게 요청을 걸었다 · 그 요청이 끝났다. 내용은 없다(«다시 읽어라»). */
+export interface LiveAskEvent {
+  type: 'ask';
+  kind: 'open' | 'done' | 'dismissed' | 'canceled';
+  id: string;
+  session: string | null;
+  ask_kind?: string;
+  key?: string;
+  ts?: number;
+}
+const askListeners = new Set<(ev: LiveAskEvent) => void>();
+/** 세션 요청 사건을 받는다(곁칸 «요청» 칸 · 요청 화면 — web/asks/api.ts). 돌려주는 함수를 부르면 끊는다. 스트림이 없으면 아무것도 안 온다 — 받는 쪽이 느린 되묻기를 곁에 둔다. */
+export function onAskEvent(fn: (ev: LiveAskEvent) => void): () => void {
+  askListeners.add(fn);
+  return () => { askListeners.delete(fn); };
+}
+
+const browserRevealHub = new BrowserRevealHub();
+/** 다른 창의 브라우저 호스트가 요청한 웹 칸 표시를 받는다. 마운트 직전 사건은 짧게 재생한다. */
+export function onBrowserEvent(fn: (ev: BrowserRevealEvent) => void): () => void {
+  return browserRevealHub.subscribe(fn);
 }
 
 let started = false;
@@ -127,7 +152,7 @@ async function connect(onChange: () => void): Promise<void> {
       const { value, done } = await reader.read();
       if (done) break;
       buf += dec.decode(value, { stream: true });
-      const out = parseSse<LiveSessionEvent>(buf);
+      const out = parseSse<LiveSessionEvent | LiveAppEvent | BrowserRevealEvent>(buf);
       buf = out.rest;
       // 모르는 종류가 늘어도 **다시 읽으면 그만**이므로 종류를 좁혀 거르지 않는다 — 거르면 나중에 새 사건이 조용히 무시된다.
       //  예외는 앱 사건 하나(#4225): 사이드바에 보일 것이 바뀌지 않는다(AI 가 행을 쓸 때마다 목록을 다시 읽을 까닭이 없다).
@@ -137,9 +162,19 @@ async function connect(onChange: () => void): Promise<void> {
       for (const ev of out.events) {
         if (ev && ev.type === 'app') {
           for (const fn of [...appListeners]) { try { fn(ev as unknown as LiveAppEvent); } catch { /* 한 칸의 오류가 다른 칸을 막지 않는다 */ } }
+        } else if (ev && ev.type === 'browser') {
+          const b = ev as BrowserRevealEvent;
+          if (b.kind === 'reveal' && b.session && b.tab) browserRevealHub.push(b);
+        } else if (ev && (ev as { type?: string }).type === 'ask') {
+          //  세션 요청(#5713) — 사이드바 목록에 보일 것이 바뀌지 않는다. 요청 칸이 따로 받는다.
+          for (const fn of [...askListeners]) { try { fn(ev as unknown as LiveAskEvent); } catch { /* 한 칸의 오류가 다른 칸을 막지 않는다 */ } }
         } else if (ev && ev.type === 'presence') {
           const p = ev as unknown as { session?: string; viewers?: Viewer[] };
           if (p.session) setViewers(p.session, p.viewers);
+        } else if (ev && (ev as { type?: string }).type === 'people') {
+          //  #5918 누군가의 얼굴(이름 · 사진 · 글자 · 색)이 바뀌었다 — 명부를 다시 읽어 떠 있는 얼굴과 앱 화면(lively.people)에 넘긴다.
+          //   사이드바 목록을 다시 읽을 일은 아니다(얼굴은 명부에서 다시 칠한다).
+          void refreshPeopleAvatars();
         } else rest++;
       }
       if (rest) onChange();

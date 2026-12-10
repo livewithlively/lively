@@ -32,6 +32,12 @@ export interface ConnectRoute {
   needs?: "claude_login";
   /** off 일 때 왜 — blocked = 관리자가 이 길을 껐다 · unknown = 설정을 지금 못 읽었다(막음으로 읽는다, fail-closed). 사람에게 하는 말이 다르다. */
   off_reason?: "blocked" | "unknown";
+  /**
+   * (#5040) collecting 인데 자동 수집이 멈췄다 — 수집기는 켜져 있지만 그 주기 잡이 연속 실패로 자동 정지됐다.
+   *  상태는 collecting 그대로 둔다(길 순위·권하는 길은 바뀌지 않는다). 화면과 스킬은 이걸 보고 «모으는 중» 대신 멈춤과
+   *  다시 켜기를 말한다 — 앱의 stalled_collectors 가 무엇이 왜 멈췄는지 싣는다.
+   */
+  stalled?: true;
 }
 
 export interface AppRouteFacts {
@@ -98,8 +104,41 @@ const LINKED: ReadonlySet<RouteState> = new Set(["connected", "set_scope", "reco
 /** 이 사람이 지금 할 수 있는 새 연결. */
 const ACTIONABLE: ReadonlySet<RouteState> = new Set(["connect", "register"]);
 
+/**
+ * (#5999 결정 6 · 윤상민 2026-12-09) **구성원 토큰 길은 한 사람에게 하나만 보인다.**
+ *  라이블리 앱(app)과 개인 토큰(token)은 발급 절차만 다르고 발급 뒤는 같은 «구성원 토큰» 이다 — 둘을 선택지로 내밀면 사람은
+ *  차이를 모른 채 골라야 한다. 그래서 앱마다 지금 쓸 수 있는 것 중 앞선 것 하나만 길 목록에 싣는다(우선순위 app → token).
+ *  Claude 커넥터(ai)는 구성원 토큰이 아니라 «구성원 Claude 계정» 이라 따로 남는다.
+ *
+ *  고르는 순서:
+ *   1. 이미 쓰는 길(모으는 중 · 연결됨) — 돌고 있는 연결을 다른 길로 갈아타라고 하지 않는다. 설정보다도 앞선다.
+ *   2. 워크스페이스가 정한 길(pref) — 관리자가 앱마다 바꿀 수 있다(org_connect_route_set). 그 앱에 없는 길이면 무시.
+ *      그 길이 이 사람에게 **막혀 있으면**(관리자가 먼저 · 준비 중) 따르지 않는다 — 정해 둔 길 하나만 내밀면 그 사람은
+ *      아무것도 못 한다(격리 리뷰 2026-12-10 N4). 길이 열리면 그때부터 그 길이 보인다.
+ *   3. 이 사람이 지금 시작할 수 있는 첫 길(연결 · 앱 등록).
+ *   4. 전부 막혔으면 첫 길 — 막힌 사정을 말하려고.
+ */
+export type MemberTokenRoute = "app" | "token";
+const MEMBER_TOKEN: ReadonlySet<RouteKind> = new Set<RouteKind>(["app", "token"]);
+export function isMemberTokenRoute(v: unknown): v is MemberTokenRoute { return v === "app" || v === "token"; }
+
+export function pickMemberTokenRoute(routes: readonly ConnectRoute[], pref?: MemberTokenRoute | null): ConnectRoute | null {
+  const mine = routes.filter((r) => MEMBER_TOKEN.has(r.kind));
+  if (!mine.length) return null;
+  return mine.find((r) => r.state === "collecting")
+    ?? mine.find((r) => LINKED.has(r.state))
+    ?? (pref ? mine.find((r) => r.kind === pref && !BLOCKED.has(r.state)) : undefined)
+    ?? mine.find((r) => !BLOCKED.has(r.state))
+    ?? mine[0]!;
+}
+
 export interface RoutesDecision {
+  /** 보이는 길 — 구성원 토큰 길 하나(있으면) + Claude 커넥터(있으면). 우선순위 순서. */
   routes: ConnectRoute[];
+  /** 보이지 않는 구성원 토큰 길 — 선택지로 내밀지 않는다. 사실 기록용(진단 · 관리자 설정 칸). */
+  hidden: ConnectRoute[];
+  /** 이 앱이 가진 구성원 토큰 길의 종류(우선순위 순서) — 둘 이상이면 관리자가 어느 길을 쓸지 정할 수 있다. */
+  member_token_kinds: MemberTokenRoute[];
   /** 권하는 길 — routes 의 자리. 길이 하나도 없으면 -1. */
   recommended: number;
   /** 권하는 길보다 앞에 있는 막힌 길들(자리) — «관리자에게 요청» · «라이블리가 준비 중» 을 함께 말하려고. */
@@ -113,8 +152,9 @@ export interface RoutesDecision {
  *  3. 이 사람이 지금 할 수 있는 길(앞의 것).
  *  4. 모두 막혔으면 첫 길 — 막힌 사정을 말하려고.
  */
-export function decideRoutes(f: AppRouteFacts): RoutesDecision {
-  const routes: ConnectRoute[] = [];
+export function decideRoutes(f: AppRouteFacts, opts: { pref?: MemberTokenRoute | null } = {}): RoutesDecision {
+  const all: ConnectRoute[] = [];
+  const routes = all;   // 아래에서 길을 다 모은 뒤 보이는 것만 추린다
   if (f.app) routes.push({ kind: "app", state: appRouteState(f.app) });
   if (f.ai) {
     const state = aiRouteState(f.ai);
@@ -123,7 +163,15 @@ export function decideRoutes(f: AppRouteFacts): RoutesDecision {
     const off = state === "off" ? { off_reason: f.ai.policy === "blocked" ? "blocked" as const : "unknown" as const } : {};
     routes.push({ kind: "ai", state, ai_app: f.ai.aiApp, ...needs, ...off });
   }
-  if (f.token) routes.push({ kind: "token", state: tokenRouteState(f.token) });
+  if (f.token) all.push({ kind: "token", state: tokenRouteState(f.token) });
+  const member_token_kinds = all.filter((r) => MEMBER_TOKEN.has(r.kind)).map((r) => r.kind as MemberTokenRoute);
+  const picked = pickMemberTokenRoute(all, opts.pref ?? null);
+  const shown = all.filter((r) => !MEMBER_TOKEN.has(r.kind) || r === picked);
+  const hidden = all.filter((r) => MEMBER_TOKEN.has(r.kind) && r !== picked);
+  return { ...recommend(shown), hidden, member_token_kinds };
+}
+
+function recommend(routes: ConnectRoute[]): Pick<RoutesDecision, "routes" | "recommended" | "blocked_before"> {
   if (!routes.length) return { routes, recommended: -1, blocked_before: [] };
   const first = (pred: (r: ConnectRoute) => boolean): number => routes.findIndex(pred);
   let rec = first((r) => r.state === "collecting");

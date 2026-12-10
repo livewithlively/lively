@@ -38,11 +38,13 @@ import type express from "express";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
 import { canAttach, sessionGone } from "./terminal-sessions.js";
+import { sessionVisible } from "./write-cap.js";
+import { hiddenProjects } from "../v6/visibility.js";
 import { getSessionState, sessionConvsFor, dirSharedWithOtherSession, convsTakenByOtherSession, nodeSessionMapFor } from "../sessions/session-state.js";
 import { isChatKey, sendKeyToSession, type ChatKey } from "./send-keys.js";
 import { nodeOfSession, nodeCanAttach, nodeSupports, nodeRpc, remoteNodeOfSession, nodeSessionHarness } from "../node/registry.js";
 import { markSessionSeen } from "./phase.js";
-import { markViewing, viewersOf, leaveViewing, pushViewers, sweepPresence } from "./session-presence.js";   // #2116 — "지금 보고 있는 사람"(구글 문서식 얼굴 줄)
+import { markViewing, viewersOf, terminalViewersOf, leaveViewing, pushViewers, sweepPresence } from "./session-presence.js";   // #2116 — "지금 보고 있는 사람"(구글 문서식 얼굴 줄)
 import { listMembers } from "../org/store.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { transcriptRange } from "../sessions/transcript-range.js";
@@ -57,7 +59,12 @@ import { readNodeTranscript } from "./node-chat-transcript.js";
 const userOf = (req: express.Request): LivelyUser => (req.auth?.extra ?? {}) as unknown as LivelyUser;
 const idOf = (u: LivelyUser): string => u.userId || u.email || "";
 
-// 세션에 붙을 수 있나(라이브) 또는 죽었어도 그 기록을 볼 수 있나(restorable 규칙). 못 보면 throw.
+// 세션에 붙을 수 있나(라이브) 또는 죽었어도 그 기록을 볼 수 있나. 못 보면 throw.
+//  ★ #5598(2026-11-22) — 대화는 **세션을 볼 수 있는 사람만** 읽는다(#1876: 주인 · 초대받은 사람, 관리자 예외 없음).
+//   종전엔 «주인 · 관리자 · 프로젝트에 묶인 세션(project_id>0)» 이면 통과했다 — #1876 이전(#452 공동 세션) 규칙이 이 한 곳에 남아,
+//   세션 화면은 막히는데 이 주소로는 초대받지 않은 구성원이 프로젝트 세션의 대화 전체를, 관리자는 모든 세션의 대화를 읽었다
+//   (세션 id 는 태스크 상세의 sessions 에 그대로 나온다). 그 프로젝트가 나에게 감춰져 있어도 통과했다.
+//   죽은 세션도 같은 자(sessionVisible — 목록 · 입장과 한 벌)로 잰다. 관리자는 메타(이름 · 상태)와 멈추기 · 회수만 한다.
 async function gateRead(id: string, req: express.Request, allowRemoteNode = false): Promise<string | null> {
   const u = userOf(req); const uid = idOf(u);
   if (!uid) throw new HttpError(403, "사용자 신원이 없습니다");
@@ -76,9 +83,19 @@ async function gateRead(id: string, req: express.Request, allowRemoteNode = fals
   }
   if (await canAttach(id, uid)) return null;
   const st = await getSessionState(id);
-  const mine = !!st && (st.owner === uid || !!u.scopes?.includes("admin"));
-  if (st && (mine || (st.project_id ?? 0) > 0)) return null;
+  if (st && await deadSessionReadable(st, uid)) return null;
   throw new HttpError(403, "세션에 접근할 수 없습니다");
+}
+
+/** (#5598) 끝난 세션의 대화를 이 사람이 읽어도 되나 — 목록 · 입장과 같은 술어. 감춘 프로젝트 판정을 못 하면 초대자에겐 닫는다(sessionVisible 머리말). */
+export async function deadSessionReadable(
+  st: { owner?: string | null; invites?: string[] | null; dir?: string | null; project_id?: number | null },
+  uid: string,
+): Promise<boolean> {
+  if (!uid) return false;
+  if (st.owner === uid) return true;
+  const hidden = await hiddenProjects(uid).catch(() => undefined);
+  return sessionVisible({ owner: st.owner, invites: st.invites, dir: st.dir, projectId: st.project_id }, uid, hidden);
 }
 
 // #2116 — 지금 이 세션을 보고 있는 사람(얼굴 줄). **열람 도장(/seen)의 응답에 얹어** 돌려준다:
@@ -99,12 +116,21 @@ async function memberNames(): Promise<Map<string, string>> {
   if (m.size) nameMemo.set(ws, { at: Date.now(), m });   // 빈 결과(조회 실패)는 기억하지 않는다 — 1분 동안 이름을 잃는다
   return m;
 }
-async function viewerFaces(sessionId: string): Promise<Array<{ id: string; name: string }>> {
+async function viewerFaces(sessionId: string): Promise<Array<{ id: string; name: string; term: boolean }>> {
   if (!viewersOf(sessionId).length) return [];
   const names = await memberNames();
   //  ⚠ 줄은 명부를 **기다린 뒤에** 읽는다(#3870) — 이 줄을 곧바로 밀기 때문이다. 기다리기 전에 읽으면 거의 동시에 온
   //   다른 도장·떠남이 새 줄을 민 뒤에 이 요청이 옛 줄을 다시 밀어, 얼굴이 잠깐 빠지거나 자리가 바뀐다.
-  return viewersOf(sessionId).map((id) => ({ id, name: names.get(id) || id }));
+  //  #4996 — term = 터미널로 보고 있고 손길이 있다(session-presence Stamp.term). 들어오는 사람의 화면이 이걸 보고 대화창으로 비켜 선다.
+  const onTerm = new Set(terminalViewersOf(sessionId));
+  return viewersOf(sessionId).map((id) => ({ id, name: names.get(id) || id, term: onTerm.has(id) }));
+}
+
+/** #4996 열람 도장이 실어 온 «터미널로 보나 · 손길이 있나». 안 실어 왔으면(구 화면) undefined — 그 사람의 값을 건드리지 않는다. */
+function termOfStamp(body: unknown): boolean | undefined {
+  const b = (body && typeof body === "object") ? body as Record<string, unknown> : {};
+  if (b.view !== "term" && b.view !== "chat") return undefined;
+  return b.view === "term" && b.active === true;
 }
 
 // 구 화면(Enter|Escape 키 이름)도 받는다 — 하위호환. 뜻은 claude 대화상자 기준(Enter=승인, Esc=중단)이었으므로 그대로 옮긴다.
@@ -250,7 +276,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
       //  ⭐ 얼굴 줄(#2116)은 **게이트웨이가 기록한다** — 보고 있는 사람은 그 노드가 아니라 여기에 붙은 브라우저다.
       //   그래서 구 노드(markSeen 미지원)여도, 노드 왕복이 실패해도 얼굴은 정확하다.
-      markViewing(id, uid);
+      markViewing(id, uid, Date.now(), termOfStamp(req.body));
       const faces = await viewerFaces(id);
       pushViewers(id, faces);   // 노드 왕복보다 먼저 — 얼굴은 게이트웨이의 사실이라 노드가 느려도 늦출 이유가 없다
       if (!nodeSupports(nodeId, "markSeen")) { res.json({ ok: true, applied: false, reason: "node-old", viewers: faces }); return; }
@@ -259,7 +285,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       return;
     }
     if (!(await canAttach(id, uid))) throw new HttpError(403, "세션에 접근할 수 없습니다");
-    markViewing(id, uid);
+    markViewing(id, uid, Date.now(), termOfStamp(req.body));
     const faces = await viewerFaces(id);
     pushViewers(id, faces);
     await markSessionSeen(id);
@@ -317,5 +343,23 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     if (!Number.isFinite(oid) || oid <= 0) throw new HttpError(400, "outbox id 형식 오류");
     const { discardOutbox } = await import("../sessions/session-outbox.js");
     res.json({ ok: await discardOutbox(id, oid) });
+  }));
+  //  취소(#5835) — 사람이 **명시로** 거둔 말(대화창의 Esc·멈춤 · 터미널에서 누른 Esc)은 그 뒤로 들어가지 않는다. [지우기]와 달리
+  //   배달자가 이미 집은 행(sending)도 거둔다 — 배달자는 그 행이 없는 것을 보고 손을 뗀다(session-outbox cancelOutbox 머리말).
+  //   body: { ids?: number[] — 그 행들만 · typed_only?: boolean — 이미 치기 시작한 것만(터미널 Esc) }
+  //   답: { cancelled: [{ id, text, typed }] } — typed 면 글이 AI 입력칸에 닿았다(화면이 Escape 를 보낼지·글을 돌려줄지 가른다).
+  //  게이트 = 재시도·삭제와 같다(canAttach).
+  app.post("/api/ui/terminal/sessions/:id/outbox/cancel", auth, wrap(async (req, res) => {
+    const id = String(req.params.id ?? "");
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
+    if (!(await canAttach(id, idOf(userOf(req))))) throw new HttpError(403, "세션에 접근할 수 없습니다");
+    const body = (req.body ?? {}) as { ids?: unknown; typed_only?: unknown };
+    let ids: number[] | undefined;
+    if (body.ids !== undefined) {
+      if (!Array.isArray(body.ids) || body.ids.length > 100 || body.ids.some((n) => !Number.isInteger(n) || (n as number) <= 0)) throw new HttpError(400, "ids 형식 오류");
+      ids = body.ids as number[];
+    }
+    const { cancelOutbox } = await import("../sessions/session-outbox.js");
+    res.json({ ok: true, cancelled: await cancelOutbox(id, { ids, typedOnly: body.typed_only === true }) });
   }));
 }

@@ -21,12 +21,13 @@ export interface StoragePolicy {
   log_keep: number;
   /** 디스크 경고 임계(%) — /readyz 가 status=degraded 로 알린다(트래픽은 유지). */
   disk_warn_pct: number;
-  /** 디스크 위험 임계(%) — 신규 세션·클론 차단 대상(T5). */
+  /** 디스크 위험 임계(%) — 신규 세션·클론 차단 대상(T5). 0 = 비율을 보지 않고 남은 공간(disk_critical_free_gb)만으로 막는다(#5564). */
   disk_critical_pct: number;
   /**
    * #4780 — 위험 판정의 여유 바닥(GB). 사용률이 위험 임계를 넘어도 **이만큼 이상 남아 있으면** 막지 않고 경고로 둔다.
    *  0 = 끔(사용률만 — 종전). 큰 디스크에서 %만으로 막으면 수십 GB 가 남아도 세션이 안 열린다(ops/health.ts
    *  Thresholds.criticalFreeBytes 머리말). 작은 디스크에선 사용률이 먼저 걸리므로 이 값이 종전보다 일찍 막는 일은 없다.
+   *  소수 둘째 자리까지 받는다(0.5 = 512MB) — 위험 비율을 0 으로 두면 이 값이 유일한 기준이 된다(#5564).
    */
   disk_critical_free_gb: number;
   /** #1059 — 메모리 경고 임계(사용%). 0 = 끔(경보 안 함). box-watch 가 이 이상이면 warn 경보(디스크와 대칭). */
@@ -42,6 +43,23 @@ export interface StoragePolicy {
   /** ⚠ gradle/cargo **홈**까지 공유(기본 꺼짐) — 캐시뿐 아니라 설정·자격증명(gradle.properties·credentials.toml)도
    *  옮겨가 고객 빌드가 깨질 수 있다. 그래서 opt-in. (src/ops/build-cache.ts 의 homeRelocateEnv 참조) */
   shared_cache_relocate_home: boolean;
+  /**
+   * #5368 — 디스크가 경고 임계(disk_warn_pct)를 넘으면 쉬는 워크트리의 **파생물**(node_modules · dist · build …)을 오래 안 쓴 것부터
+   *  스스로 지운다. 워크트리 · 소스 · .env · data/ 는 대상이 아니다(다시 설치 · 빌드하면 돌아오는 것만). 규칙은 ops/workspace-evict.ts.
+   */
+  derived_evict_enabled: boolean;
+  /** #5368 — 이 기간(일) 안에 손댄 워크트리는 자동 정리에서 건너뛴다. 0 = 기간을 보지 않는다(살아 있는 세션이 쓰는 것만 건너뛴다). */
+  derived_evict_idle_days: number;
+  /**
+   * 세션 프로세스 트리가 쓸 수 있는 파일 하나의 최대 크기(GB, RLIMIT_FSIZE). 넘기면 그 쓰기가 SIGXFSZ 로 끊긴다.
+   *  0 = 끔. 격리 박스의 세션 표면(box-spawn)이 건다 — 값은 env 로 sudo 를 건넌다(terminal/session-file-limit.ts).
+   */
+  session_max_file_gb: number;
+  /**
+   * 디스크가 위험 단계일 때 직전 감시 주기에 가장 많이 쓴 세션 하나를 cgroup 으로 동결한다(kill 아님 — 되돌릴 수 있다).
+   *  규칙은 ops/session-disk-freeze.ts. 켜 두면 세션 판이 동결할 자리(scope)를 갖도록 캡이 없어도 cgroup 래퍼로 띄운다.
+   */
+  session_disk_freeze_enabled: boolean;
 }
 
 export type StoragePolicyPatch = Partial<StoragePolicy>;
@@ -66,6 +84,14 @@ export const DEFAULT_STORAGE_POLICY: StoragePolicy = {
   pty_critical_pct: 85,
   shared_cache_enabled: true, // 순수 캐시만 이동 — 위험 없고 빌드가 빨라진다
   shared_cache_relocate_home: false, // 자격증명이 딸려가므로 관리자가 명시적으로 켜야 한다
+  // #5368 — 기본 켬. 지우는 것은 다시 만들 수 있는 것뿐이고, 디스크가 가득 차면 전면 다운 + 수동 복구로 착지한다(disk-guard 머리말).
+  //  그 사고를 막는 장치가 꺼진 채 나가면 정작 필요한 박스에서 돌지 않는다. 디스크가 경고 임계 아래면 아무것도 하지 않는다.
+  derived_evict_enabled: true,
+  derived_evict_idle_days: 3,
+  // 20GB: 한 세션이 정상 작업(레포 · 의존성 · 빌드 산출물 · 덤프)으로 만드는 파일 하나보다 크고, 폭주한 쓰기 하나가 디스크를 다 먹기 전에 멈추는 자리.
+  //  넘기면 그 프로세스가 SIGXFSZ 로 끝난다(쓰기만 실패하는 게 아니다).
+  session_max_file_gb: 20,
+  session_disk_freeze_enabled: true,
 };
 
 // 노브 선언(#1313 R47) — 범위·env 시드는 여기 표 하나가 전부다. 클램프/시드/우선순위 골격은 knob.ts 가 맡는다.
@@ -76,20 +102,27 @@ const policy = definePolicy<StoragePolicy>({
     log_max_mb: { env: "LOG_MAX_MB", min: 0, max: 10_000, loose: true },
     log_keep: { env: "LOG_KEEP", min: 0, max: 50, loose: true },
     disk_warn_pct: { env: "DISK_WARN_PCT", min: 1, max: 99, loose: true },
-    disk_critical_pct: { env: "DISK_CRITICAL_PCT", min: 1, max: 100, loose: true },
+    disk_critical_pct: { env: "DISK_CRITICAL_PCT", min: 0, max: 100, loose: true }, // 0 = 비율 안 봄(#5564)
     // 노드(사람 컴퓨터)엔 DB 가 없어 관리탭 값이 안 닿는다 — 그 컴퓨터에서 바꾸려면 노드 env 의 이 시드뿐이다.
-    disk_critical_free_gb: { env: "DISK_CRITICAL_FREE_GB", min: 0, max: 10_000 },
+    disk_critical_free_gb: { env: "DISK_CRITICAL_FREE_GB", min: 0, max: 10_000, decimals: 2 },
     mem_warn_pct: { env: "MEM_WARN_PCT", min: 0, max: 99, loose: true },
     mem_critical_pct: { env: "MEM_CRITICAL_PCT", min: 0, max: 100, loose: true },
     pty_warn_pct: { env: "PTY_WARN_PCT", min: 0, max: 99, loose: true },
     pty_critical_pct: { env: "PTY_CRITICAL_PCT", min: 0, max: 100, loose: true },
     shared_cache_enabled: { kind: "bool", env: "SHARED_CACHE" },
     shared_cache_relocate_home: { kind: "bool", env: "SHARED_CACHE_RELOCATE_HOME" },
+    derived_evict_enabled: { kind: "bool", env: "DERIVED_EVICT" },
+    derived_evict_idle_days: { env: "DERIVED_EVICT_IDLE_DAYS", min: 0, max: 365 },
+    session_max_file_gb: { env: "SESSION_MAX_FILE_GB", min: 0, max: 100_000 },
+    session_disk_freeze_enabled: { kind: "bool", env: "SESSION_DISK_FREEZE" },
   },
   // 축 사이 불변식 — 한 칸짜리 범위(min/max)로는 표현이 안 되는 것만 남긴다.
   invariant(out) {
     // 경고 ≥ 위험이면 뒤집힌 설정 — 경고를 위험 바로 아래로 끌어내린다(경고 없이 위험만 뜨는 사고 방지).
-    if (out.disk_warn_pct >= out.disk_critical_pct) out.disk_warn_pct = Math.max(1, out.disk_critical_pct - 1);
+    //  위험 비율 0(비율 안 봄 #5564)이면 경고 비율과 견줄 것이 없다 — 경고는 그대로 둔다.
+    if (out.disk_critical_pct > 0 && out.disk_warn_pct >= out.disk_critical_pct) out.disk_warn_pct = Math.max(1, out.disk_critical_pct - 1);
+    // 비율도 바닥도 0 이면 막는 기준이 하나도 없다 — 디스크 가드를 통째로 끄는 설정은 두지 않는다(디스크풀 = 전면 다운).
+    if (out.disk_critical_pct === 0 && out.disk_critical_free_gb === 0) out.disk_critical_free_gb = DEFAULT_STORAGE_POLICY.disk_critical_free_gb;
     // #1059 메모리도 동일 불변식 — 단 0=끔이므로 **둘 다 켜졌을 때만** 강제(한쪽만 켜면 그 한 단계만 동작).
     if (out.mem_warn_pct > 0 && out.mem_critical_pct > 0 && out.mem_warn_pct >= out.mem_critical_pct) {
       out.mem_warn_pct = Math.max(1, out.mem_critical_pct - 1);
@@ -109,8 +142,21 @@ const policy = definePolicy<StoragePolicy>({
 function keepChosenCriticalPct(out: StoragePolicy, raw: unknown): StoragePolicy {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const floorGiven = r.disk_critical_free_gb !== undefined || policy.envSeed().disk_critical_free_gb !== undefined;
-  if (!floorGiven && out.disk_critical_pct !== DEFAULT_STORAGE_POLICY.disk_critical_pct) out.disk_critical_free_gb = 0;
+  //  비율 0(비율 안 봄 #5564)은 예외다 — 그때는 바닥이 유일한 기준이라 떼면 가드가 사라진다.
+  if (!floorGiven && out.disk_critical_pct > 0 && out.disk_critical_pct !== DEFAULT_STORAGE_POLICY.disk_critical_pct) out.disk_critical_free_gb = 0;
   return out;
+}
+
+/** #5368 — 자동 정리의 목표 사용률: 경고 임계에서 이만큼(%p) 내려간 자리. 임계 바로 아래까지만 지우면 다음 회차에 곧바로 다시 넘는다. */
+export const DERIVED_EVICT_HEADROOM_PCT = 10;
+/** 정책 → 파생물 자동 정리의 시작 기준 · 목표 · 쉰 기간. 시작 기준은 디스크 경고 임계를 그대로 쓴다(칸을 따로 두지 않는다). */
+export function derivedEvictPolicy(p: StoragePolicy): { enabled: boolean; pressurePct: number; targetPct: number; idleDays: number } {
+  return {
+    enabled: p.derived_evict_enabled,
+    pressurePct: p.disk_warn_pct,
+    targetPct: Math.max(1, p.disk_warn_pct - DERIVED_EVICT_HEADROOM_PCT),
+    idleDays: p.derived_evict_idle_days,
+  };
 }
 
 /** 잡값 방어 — 관리탭 입력이든 env 든 범위를 벗어나면 시드/기본값으로. '경고 < 위험' 불변식도 여기서 강제한다. */

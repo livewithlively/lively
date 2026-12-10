@@ -80,6 +80,20 @@ export const COVERAGE: readonly HarnessCoverage[] = [
       //   runtimeCmd 가 있으면 그 자리에서 슬래시로, 없으면 **같은 폴더의 새 세션으로 이어 연다**
       //   (핸드오프, POST …/handoff — 맥락을 넘긴다). 어느 쪽이든 사람은 드롭다운에서 고르고
       //   곧바로 이어 말한다. 「터미널에서만」이라고 적었던 것은 틀렸다 — 터미널도 in-place 로는 못 한다.
+      //  ★ 갱신 #5332(2026-11-04, codex-cli 0.166.0): 이제 **그 자리에서** 바뀐다 — `/model <모델> --reasoning=<강도>` 가 인자를 받는다
+      //   (catalog codex runtimeCmd). 핸드오프(새 세션)는 더 이상 codex 의 길이 아니다. 입력칸에 치던 글이 있으면 넣지 않고 알린다.
+    },
+  },
+  {
+    harness: "cursor",
+    axes: { read: "ok", send: "ok", tasks: "ok", ask: "ok", approve: "ok", slash: "ok", usage: "terminal", interrupt: "ok", model: "terminal" },
+    notes: {
+      read: "Cursor 기록 파서는 번들 규약·fixture로 확인했다. 로그인 계정의 실제 대화 파일 끝단은 미검증이다.",
+      send: "공식 ACP 규약과 가짜 전송 테스트로 확인했다. 로그인 계정으로 실제 응답을 주고받는 끝단은 미검증이다.",
+      ask: "공식 cursor/ask_question 응답 규약과 왕복 테스트 근거다. 실계정 끝단은 미검증이다.",
+      approve: "공식 ACP 승인 응답 규약과 왕복 테스트 근거다. 실계정 끝단은 미검증이다.",
+      usage: "Cursor ACP는 사용량 통지를 제공한다는 근거가 없어 웹 사용량을 표시할 수 없다. CLI·계정 화면에서 확인한다.",
+      model: "Cursor ACP의 실행 중 모델 변경은 공식 안정 계약이 확인되지 않았다. 터미널에서 새 세션을 모델과 함께 연다.",
     },
   },
   {

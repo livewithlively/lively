@@ -25,7 +25,7 @@
 
 ### 연결 — 사람 몫은 [허용] 한 번
 
-1. `org_linear_collect_connect {}` 를 부른다 → `authorization_url`. 그 링크를 주고 말한다: «이 링크를 열고 리니어 화면에서 [허용]을 눌러 주세요.» 리니어는 연결할 때마다 이 화면을 보여 준다. 링크는 10분 동안만 쓸 수 있다.
+1. `org_linear_collect_connect {}` 를 부른다 → `authorization_url`. 브라우저가 있으면 그 주소를 직접 열어 끝까지 진행한다(끝의 «브라우저로 대신 한다» — 고를 것이 있으면 묻는다). 없으면 그 링크를 주고 말한다: «이 링크를 열고 리니어 화면에서 [허용]을 눌러 주세요.» 리니어는 연결할 때마다 이 화면을 보여 준다. 링크는 10분 동안만 쓸 수 있다.
 2. 사람이 «했어요»라고 하면 `org_linear_collect` 로 `me_connected=true` 를 확인한다.
 - 연결만으로는 수집이 켜지지 않는다 — 아래 «모을 팀»에서 켠다.
 - 개인 AI 가 리니어를 직접 쓰는 연결(`me_oauth_connect { server:"linear" }`)은 이것과 별개다 — 그 연결로는 자료를 모으지 않는다.
@@ -41,7 +41,7 @@
 ### 확인
 
 - 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_linear_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"linear", limit:5 }`.
-- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 **꺼진 채로** 함께 만들어진다. 이슈 대화를 지식으로 정리하려면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다(깃허브·깃랩과 같이 쓰는 규칙이다).
+- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어져 이슈 대화가 지식으로 정리된다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다(깃허브·깃랩과 같이 쓰는 규칙이다).
 
 ### 함정
 

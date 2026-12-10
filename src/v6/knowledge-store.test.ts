@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import {
   resolveUpsertFacets, resolveWikiLinkTargets, appendBody, isDuplicateAppend, knowledgeListFilter,
   applyKnowledgeEdits,
-  listWikiPins, type KnowledgeFilter, type KnowledgeRow,
+  listWikiPins, pickKnowledgeName, slugify, type KnowledgeFilter, type KnowledgeRow,
 } from "./knowledge-store.js";
 
 let pass = 0;
@@ -71,6 +71,32 @@ t("before 에 is_wiki 없음 → 기본 false 폴백", () => {
   assert.equal(resolveUpsertFacets({}, { injection: "recalled" }).isWiki, false);
 });
 
+// ── #5169 검색 제외(searchable)도 같은 불변식 — 앱이 문서를 다시 올릴 때 칸을 안 실어도 «검색 제외» 가 풀리면 안 된다. ──
+//  사양 E15(미전송 = 기존 보존) · E19(경계 — 신규 기본 = 검색 대상) · 명시는 덮어쓴다 · before 에 칸이 없으면(옛 스냅샷) 기본값.
+t("#5169 E15: 본문만 다시 저장(searchable 미전송) → 검색 제외(false) 보존", () => {
+  assert.equal(resolveUpsertFacets({}, { ...pinned, searchable: false }).searchable, false, "다시 올릴 때마다 검색에 도로 나오면 안 됨");
+});
+t("#5169 E19: 신규(before=null)·칸 미전송 → 검색 대상(true)", () => {
+  assert.equal(resolveUpsertFacets({}, null).searchable, true);
+});
+t("#5169: searchable 명시 → 덮어쓰기(양방향)", () => {
+  assert.equal(resolveUpsertFacets({ searchable: true }, { ...pinned, searchable: false }).searchable, true);
+  assert.equal(resolveUpsertFacets({ searchable: false }, pinned).searchable, false);
+});
+t("#5169: before 에 searchable 칸 없음(옛 스냅샷) → 기본 true 폴백", () => {
+  assert.equal(resolveUpsertFacets({}, pinned).searchable, true);
+});
+
+// ── supersedes 도 같은 불변식 — 단 summary 처럼 3상(미전송=보존 · null=비움 · 값=설정). null 을 보존으로 읽으면 되돌리기가 값을 못 지운다. ──
+t("supersedes: 본문만 다시 저장(미전송) → 기존 값 보존", () => {
+  assert.equal(resolveUpsertFacets({}, { ...pinned, supersedes: "old-doc" }).supersedes, "old-doc");
+});
+t("supersedes: null 명시 → 비움 / 값 명시 → 교체 / 신규 → null", () => {
+  assert.equal(resolveUpsertFacets({ supersedes: null }, { ...pinned, supersedes: "old-doc" }).supersedes, null);
+  assert.equal(resolveUpsertFacets({ supersedes: "other-doc" }, { ...pinned, supersedes: "old-doc" }).supersedes, "other-doc");
+  assert.equal(resolveUpsertFacets({}, null).supersedes, null);
+});
+
 // ── #592: is_folder·parent_name 도 같은 불변식 — 본문만 편집(미전송)해도 폴더 플래그·트리 위치 유실 금지. ──
 const folder = { ...pinned, is_folder: true, parent_name: "parent-doc" };
 t("#592: 본문만 편집(is_folder/parent_name 미전송) → 폴더 플래그·트리 위치 보존", () => {
@@ -111,6 +137,54 @@ t("#907: 이름이 '-' 로 끝나는 실재 지식 — exact 우선이라 해소
   const real = "배포-장애-수정-고객사 A-";
   assert.deepEqual(resolveWikiLinkTargets("from", [real], K(real)),
     { linked: [real], unmatched: [] });
+});
+// ⚠ 회귀 방지 — 저장 경로도 링크 해석과 같은 exact 우선이어야 한다. slugify 를 바로 태우던 때 64자 절단 이름
+//  4건이 꼬리 '-' 를 잃고 '신규'로 판정돼 수정 저장이 400(category 필수)으로 실패했다.
+const has = (...names: string[]) => (n: string) => names.includes(n);
+t("저장 이름: '-' 로 끝나는 실재 이름은 그대로 쓴다", () => {
+  const real = "제휴-지역-사전조회-오픈-요청-서울-경기-2026-";
+  assert.notEqual(slugify(real), real);
+  assert.equal(pickKnowledgeName(real, has(real)), real);
+});
+t("저장 이름: 긴 원문이 '-' 로 끝나는 실재 절단 이름으로 접히면 그 문서를 고친다", () => {
+  const raw = "a".repeat(63) + " b", cut = slugify(raw);
+  assert.ok(cut.endsWith("-"));
+  assert.equal(pickKnowledgeName(raw, has(cut)), cut);
+});
+t("저장 이름: 대소문자 쌍둥이의 대문자 쪽을 지목하면 그쪽을 덮는다", () => {
+  const upper = "2026-06-11-PM툴-설계결정", lower = "2026-06-11-pm툴-설계결정";
+  assert.equal(pickKnowledgeName(upper, has(upper, lower)), upper);
+});
+t("저장 이름: 실재하지 않으면 slugify 로 정규화·절단하고 꼬리 '-' 를 뗀다", () => {
+  assert.equal(pickKnowledgeName("Some Title", has()), "some-title");
+  assert.equal(pickKnowledgeName("가".repeat(70), has()), "가".repeat(64));
+  assert.equal(pickKnowledgeName("a".repeat(63) + " b", has()), "a".repeat(63));
+});
+t("링크 해석도 저장과 같은 이름에 닿는다(긴 제목으로 새로 만든 문서)", () => {
+  const raw = "a".repeat(63) + " b", saved = pickKnowledgeName(raw, has());
+  assert.deepEqual(resolveWikiLinkTargets("from", [raw], K(saved)), { linked: [saved], unmatched: [] });
+});
+// 해석한 이름을 다시 해석해도 같아야 한다 — knowledge_save 는 핸들러가 해석한 이름을 게이트·store 에 넘기지만(다시 안 한다),
+//  다른 저장 경로(리비전 승인·이관)는 이미 정해진 이름을 store 에 넣어 store 가 한 번 더 해석한다. 갈리면 엉뚱한 행을 고친다.
+t("저장 이름: 다시 해석해도 같다(존재 여부와 무관)", () => {
+  const raws = ["a".repeat(63) + " b", "Some Title", "가".repeat(70), "abc-", "2026-06-11-PM툴-설계결정"];
+  for (const raw of raws) {
+    for (const exists of [has(), has(raw), has(slugify(raw)), has("a".repeat(63))]) {
+      const once = pickKnowledgeName(raw, exists);
+      assert.equal(pickKnowledgeName(once, exists), once, `${raw} → ${once}`);
+    }
+  }
+});
+// resolveKnowledgeName 이 정규형 이름(slugify(x) === x)이면 조회하지 않고 그대로 돌려주는 근거 — 정규형이면 어느 DB 상태에서도
+//  해석 결과가 원문 그대로라 조회가 결과를 바꿀 수 없다(slugify 가 꼬리 '-' 를 떼므로 정규형은 '-' 로 끝나지 않는다).
+t("저장 이름: 정규형(slugify(x) === x)이면 존재 여부와 무관하게 그대로다", () => {
+  const raws = ["some-title", "가".repeat(64), "a".repeat(63), "2026-06-11-pm툴-설계결정", "untitled", "a-b-c"];
+  for (const raw of raws) {
+    assert.equal(slugify(raw), raw, raw);
+    for (const exists of [has(), has(raw), has(raw + "-"), has(raw.toUpperCase()), has("a".repeat(63))]) {
+      assert.equal(pickKnowledgeName(raw, exists), raw, raw);
+    }
+  }
 });
 // ⚠ 회귀 방지 — 대소문자만 다른 동명 지식이 실재한다(2026-06-11-PM툴… / …-pm툴…, 같은 제목·둘 다 active).
 //  정규화를 먼저 태우면 작성자가 지목한 문서가 아닌 쪽에 엣지가 붙는다.
@@ -163,6 +237,20 @@ t("#921: chunk 의 앞 개행·뒤 공백 제거(빈 줄 폭주 방지)", () => 
 });
 t("#921: chunk 첫 줄의 들여쓰기는 보존 — 앞 '개행'만 지운다(들여쓴 코드블록이 깨지면 안 됨)", () => {
   assert.equal(appendBody("본문", "\n    code()"), "본문\n\n    code()");
+});
+t("표 끝에 표 행을 붙이면 빈 줄 없이 같은 표로 잇고, 표가 아닌 쪽이 하나라도 있으면 빈 줄로 잇는다", () => {
+  const table = "결론.\n\n| a | b |\n|---|---|\n| 1 | 2 |";
+  for (const [base, chunk, want] of [
+    [table, "| 3 | 4 |\n| 5 | 6 |", `${table}\n| 3 | 4 |\n| 5 | 6 |`],
+    [`${table}\n\n`, "\n| 3 | 4 |", `${table}\n| 3 | 4 |`],
+    ["| a | b |\n|---|---|", "| 1 | 2 |", "| a | b |\n|---|---|\n| 1 | 2 |"],
+    [table, "다음 문단이다.", `${table}\n\n다음 문단이다.`],
+    ["결론이다.", "| 1 | 2 |", "결론이다.\n\n| 1 | 2 |"],
+    [table, "|머리 없는 조각", `${table}\n\n|머리 없는 조각`],
+    [table, "| x | y |\n|---|---|\n| 7 | 8 |", `${table}\n\n| x | y |\n|---|---|\n| 7 | 8 |`],
+    [table, "| 3 | 4 |\n| --force | 5 |", `${table}\n| 3 | 4 |\n| --force | 5 |`],
+  ] as Array<[string, string, string]>) assert.equal(appendBody(base, chunk), want, JSON.stringify([base.slice(-20), chunk]));
+  assert.ok(isDuplicateAppend(appendBody(table, "| 3 | 4 |"), "| 3 | 4 |"), "재시도 감지는 이어 붙인 표에서도 된다");
 });
 // ── 핵심 불변식: base 는 끝 공백 말고 아무것도 안 바뀐다. append 의 존재 이유가 '원문유지'다. ──
 t("#921: base 원문 불변 — 내부 공백·빈 줄·마크다운이 그대로 남는다", () => {
@@ -251,7 +339,7 @@ t("#1091 ⑦: 미분류 + 다른 조건 → 둘 다 걸리고, 미분류 술어�
 //  그래서 부작용(가짜 lister 가 받은 필터·호출 횟수·offset)으로 잠근다 — 문구 매칭이 아니라 '무엇을 물어봤나'.
 const pinRow = (name: string): KnowledgeRow => ({
   name, title: name, body_md: "", injection: "recalled", provenance: "authored", lifecycle: "active",
-  confidence: "human", source: "authored", summary: null, sort: 0, is_wiki: true, is_folder: false,
+  confidence: "human", source: "authored", summary: null, sort: 0, is_wiki: true, searchable: true, is_folder: false,
   version: 1, updated_at: "2026-07-29T00:00:00.000Z",
 });
 // 호출 인자를 기록하는 가짜 lister — pageSizes[i] = i 번째 호출이 돌려줄 행 수(부족하면 0=끝).
@@ -435,4 +523,16 @@ console.log(`\n${pass} passed`);
 t("excludeSeed — 손 안 댄 시드(updated_by='system')를 WHERE 에서 뺀다 · 기본은 안 뺀다", () => {
   assert.match(knowledgeListFilter({ excludeSeed: true }).where, /COALESCE\(k\.updated_by,''\) <> 'system'/);
   assert.doesNotMatch(knowledgeListFilter({}).where, /updated_by/);
+});
+
+// edit 의 new 는 글자 그대로 들어가야 한다. String.prototype.replace 에 문자열을 넘기면 $&·$'·$`·$$ 를
+//  치환 패턴으로 해석해, 셸 예시·정규식·가격 표기($$)가 든 문단을 고치면 본문이 조용히 바뀐다.
+t("applyKnowledgeEdits: new 안의 $ 치환 패턴을 글자 그대로 넣는다", () => {
+  const base = "앞 문장. 바꿀 자리. 뒤 문장.";
+  for (const lit of ["$&", "$'", "$`", "$$", "echo $1 $$ cost"]) {
+    for (const replace_all of [false, true]) {
+      const out = applyKnowledgeEdits(base, [{ old: "바꿀 자리", new: `값 ${lit} 끝`, replace_all }]);
+      assert.equal(out, `앞 문장. 값 ${lit} 끝. 뒤 문장.`, `${lit} replace_all=${replace_all}`);
+    }
+  }
 });

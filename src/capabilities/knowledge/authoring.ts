@@ -7,9 +7,9 @@ import type { Capability, CapabilityCtx } from "../types.js";
 import type { LivelyUser } from "../../context.js";
 import {
   upsertKnowledge, setKnowledgeLifecycle, getKnowledgeGateFields, setKnowledgeWiki, deleteKnowledge,
-  findSimilarKnowledge, moveKnowledge, appendBody, isDuplicateAppend, stampSessionVisibility, slugify,
+  findSimilarKnowledge, moveKnowledge, appendBody, isDuplicateAppend, stampSessionVisibility, resolveKnowledgeName,
   applyKnowledgeEdits, type KnowledgeEdit,
-  setKnowledgeTitle, sessionStampListId, KnowledgeExistsError, patchKnowledgeFields,
+  setKnowledgeTitle, sessionStampListId, KnowledgeExistsError, patchKnowledgeFields, setKnowledgeSearchable,
 } from "../../v6/knowledge-store.js";
 import { isJsonObject } from "../../v6/knowledge-fields.js";
 // #4824 증류 저장 — 저장 · 원본 연결 · 공개범위를 한 트랜잭션에서(사양 R6) · 증류 배치는 원본 없이 못 쓴다(R7).
@@ -23,13 +23,21 @@ import { canSeeSource } from "../../v6/source-store.js";
 // #783 인입 허용선 게이트 — 에이전트(MCP) 저작 지식의 자동 검토대기 + 기존 지식 수정 검토 큐.
 import { resolveKnowledgeGate } from "../../v6/knowledge-gate.js";
 import { denyLifecycleChange } from "./lifecycle-guard.js";
+import { denyMirrorContentWrite } from "./mirror-guard.js";
 import { proposeRevision, pendingStagedRevisionId } from "../../v6/knowledge-revision-store.js";
 import {
-  assertKnowledgeWritable, BODY_MD_MAX, DEDUP_WARN_SIMILARITY, classificationInfo, seedSyncWarning, wikiLinkInfo,
+  assertKnowledgeWritable, assertKnowledgeAnnotatable, BODY_MD_MAX, DEDUP_WARN_SIMILARITY, classificationInfo, seedSyncWarning, wikiLinkInfo, withPointerMask,
 } from "./shared.js";
 // #1442 소프트캡 — 짧은 메타 필드의 길이 초과가 body_md 전체를 튕기지 않게 한다(서버 조정 + 응답 capped).
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "../soft-cap.js";
 import { assertNoContentSecrets, assertNoSecretKeys } from "../content-secrets.js";
+import { checkWriting, isHumanWriter, rejectWriting } from "../writing-style.js";
+import { assertExpectedVersion, assertStyleFixSafe, lastContentWrite, rethrowVersionConflict, versionConflictError } from "./save-guard.js";
+import { getKnowledgeVersion } from "../../v6/knowledge-store.js";   // 판 대조 — 수정 제안 접수 직전에 다시 본다
+import { knowledgeAnchors, type AnchorCache } from "./style-resolve.js";
+import { allowedAnchorDates, changedLineFilter, normalizeHomePathsCounted } from "../../v6/writing-resolve.js";
+import { isExemptKnowledge, ruleLevel } from "../../org/policies/writing-format.js";
+import { getWritingFormat } from "../../org/store/runtime-config.js";
 
 // #1442 소프트캡 — 아래 다섯 짧은 필드(name·title·supersedes·parent_name·change_note)엔 zod .max() 를 두지
 //  않는다. SDK 는 검증을 핸들러 앞에서 하므로 그 max 가 body_md(최대 200,000자)까지 통째로 튕겨 재전송을
@@ -74,8 +82,8 @@ const knowledgeSaveInput = {
     .describe("지식은 항상 recalled 고정이라 저작자가 지정할 수 없다(#335) — 보내지 않는 것이 정상이고, 보낸다면 recalled 만 허용된다. '세션마다 항상 주입'은 관리 ▸ 세션 주입 섹션 문서(org_update_section)로, WIKI 인덱스 핀은 knowledge_set_wiki 로 지정한다."),
   lifecycle: z.enum(["active", "pending"]).optional()
     .describe("#638 자동 인입(distill 등)이 검토대기로 저장할 때 pending — 기본 목록·검색·주입에서 격리(승인=set_lifecycle active). 미지정=active(사람 저작 기본). superseded/archived 는 set_lifecycle 로만."),
-  supersedes: z.string().optional()
-    .describe(`이 지식이 대체하는 기존 지식의 name. ${softCapHint(CAPS.supersedes)}`),
+  supersedes: z.string().nullable().optional()
+    .describe(`이 지식이 대체하는 기존 지식의 name(표시용 역방향 기록 — 옛 지식을 대체됨으로 만드는 것은 knowledge_set_lifecycle 의 superseded_by). 보내지 않으면 기존 값 유지, null 이면 비움. ${softCapHint(CAPS.supersedes)}`),
   type: z.enum(["decision", "concept", "how-to", "reference", "research", "entity"]).optional()
     .describe("page-type(#290, 신규 필수): decision(결정·ADR)|concept(개념·배경·도메인설명)|how-to(런북·절차)|reference(사양·참조)|research(조사·분석)|entity(사람·조직·제품)"),
   category: z.string().optional().describe("분류 key 1개(단일 — category_list). 신규 필수."),
@@ -83,6 +91,9 @@ const knowledgeSaveInput = {
     .describe("#592 폴더 노드 — true 면 트리 그룹핑용 폴더(title 필수, body_md 빈 문자열 허용). 미전송 시 기존값 보존."),
   parent_name: z.string().min(1).optional()
     .describe(`#592 트리 위치 — 부모 지식/폴더 name(생성 시 배치). 이동은 knowledge_move. 미전송 시 기존값 보존. ${softCapHint(CAPS.parent_name)}`),
+  searchable: z.boolean().optional()
+    .describe("#5169 검색 제외 — false 면 이 지식은 knowledge_get(이름)·knowledge_list(카테고리)·트리·링크로만 읽히고, 검색(knowledge_search·knowledge_grep·knowledge_similar·추천)·자동 소환·임베딩에서 빠진다. "
+      + "같은 사실이 검색용 문서에 이미 있는 재집계 문서·색인처럼 «이름으로만 읽는» 문서를 만들 때 싣는다(만들 때부터 임베딩하지 않는다). 미전송 시 기존값 보존(신규 기본 true). 나중에 바꾸려면 knowledge_set_searchable."),
   mode: z.enum(["replace", "append", "edit"]).optional()
     .describe("#921/#1531 replace(기본)=body_md 로 전문 교체(종전 동작) · append=body_md('조각')를 기존 본문 끝에 덧붙임(구분 빈 줄은 서버가 정규화) · edit=edits 로 본문 **일부만** 정확일치 치환(문서 중간을 고칠 때). append·edit 는 기존 지식 전용(name 필수)."),
   // #1531 edit — 문서 중간을 고치면서 전문을 되보내지 않는 유일한 길. append 는 끝에만 붙는다.
@@ -102,8 +113,17 @@ const knowledgeSaveInput = {
     .describe("이 지식이 나온 자료(source) id 목록 — **자료를 지식으로 증류할 땐 반드시 싣는다**. 저장과 원본 연결(derived_from)과 공개범위를 서버가 한 번에 한다(source_link_knowledge 를 따로 부를 필요 없다). "
       + "잠긴 자료(볼 수 있는 사람만)가 섞이면 이 지식도 그 사람들만 보게 된다. 그래서 **잠긴 자료를 이미 더 넓게 보이는 기존 지식에 합치는 저장은 거절된다(409)** — 그땐 새 이름으로 따로 저장하라. "
       + "볼 수 있는 사람이 서로 안 겹치는 잠긴 자료를 한 지식에 모으는 것도 거절된다(아무도 못 보게 되므로 — 자료별로 나눠라). 증류 배치 세션에서는 이 칸 없는 저장이 거절된다."),
+  style_fix: z.boolean().optional()
+    .describe("서술 형식만 고치는 저장이면 true — 서버가 원문과 대조해 코드·수치·링크·표 값·분량이 그대로인지 보고, 바뀌었으면 422 로 받지 않는다. 다른 사람이 24시간 안에 고친 지식이면 409 로 받지 않는다. 내용을 바꾸는 저장엔 보내지 않는다."),
+  expected_version: z.number().int().positive().optional()
+    .describe("읽었을 때의 version(knowledge_get 의 knowledge.version). 보내면 지금 판과 다를 때 저장하지 않고 409(current_version 포함)로 알린다 — 그 사이 남이 고친 내용을 덮지 않게 한다. "
+      + "없는 지식(새로 만드는 저장)에 보내도 409(current_version=null)다 — 새로 만들 땐 보내지 않는다."),
 };
 type KnowledgeSaveInput = z.infer<z.ZodObject<typeof knowledgeSaveInput>>;
+// 홈 경로 치환 응답 — 저장된 본문이 보낸 글과 달라진다는 것을 알린다. 모르면 다음 edit 의 old(보낸 글의 /Users/<계정>/…)가
+//  본문에서 안 찾아져 400 이 된다(append 응답엔 본문이 없어 에이전트가 저장된 꼴을 볼 길도 없다).
+const HOME_PATHS_NOTE = "개인 홈 경로를 $HOME(Windows 는 %USERPROFILE%)으로 바꿔 저장했습니다 — 저장된 본문은 보낸 글과 다릅니다. 이 지식을 다시 mode='edit' 로 고칠 때 old 에는 저장된 꼴($HOME/…·%USERPROFILE%\\…)을 쓰세요. 코드 펜스 안·URL 안의 경로와 한 글에 계정이 둘 이상인 경로는 바꾸지 않았습니다.";
+
 export const knowledgeSave: Capability = {
   name: "knowledge_save",
   title: "지식 저장",
@@ -113,7 +133,7 @@ export const knowledgeSave: Capability = {
     "문법은 Obsidian 과 동일: [[name]] · [[name|표시글]]('|' 뒤는 표시 텍스트지 관계가 아니다) · [[name#헤딩]] · ![[name]]. 자동 엣지는 전부 relation=related — **related 가 아닌 관계(refines·contradicts·depends_on)는 knowledge_link 로 명시**하라(그 엣지는 본문과 무관하게 보존된다). 코드펜스·인라인코드 안의 [[…]] 는 링크로 잡히지 않는다(문법 예시를 쓸 때 유용). " +
     "응답의 wikilink_warning 은 본문이 **없는 지식**을 가리켰다는 뜻이다(저장은 성공) — 오타면 고치고, 아직 없는 지식이면 그대로 둬도 대상이 생기는 대로 자동으로 이어진다. " +
     "**중복 방지(중요): 신규로 만들기 전에 knowledge_similar(또는 knowledge_search)로 같은 내용이 이미 있는지 먼저 확인하라.** 있으면 새로 만들지 말고 그 지식을 **같은 name 으로 갱신**하라(에이전트는 자기 글을 삭제할 수 없으니 사후 정리보다 사전 확인이 맞다). " +
-    "신규 저장 응답에 similar 가 오면(유사도 높음) 중복일 수 있으니 — 별개 주제가 아니라면 supersedes 로 기존을 대체하거나 한쪽으로 병합을 검토하라. " +
+    "신규 저장 응답에 similar 가 오면(유사도 높음) 중복일 수 있으니 — 별개 주제가 아니라면 기존을 knowledge_set_lifecycle(superseded, superseded_by=새 지식 name)로 대체하거나 한쪽으로 병합을 검토하라. " +
     "**검토 게이트(#783): 조직이 '에이전트 지식 검토'를 켜 두면** 네가 저장한 지식은 곧바로 유효해지지 않고 사람 승인 대기로 갈 수 있다 — 응답의 gate 필드가 그 결과를 알려준다(pending=검토대기 저장 · stage=수정 제안만 접수, 라이브 본문 미변경 · review=반영됐으나 사후검토 대상). " +
     "gate 가 오면 그 사실을 사용자에게 그대로 알려라(‘저장했다’가 아니라 ‘검토 대기로 접수됐다’). 게이트가 꺼져 있으면 gate 필드는 없고 종전처럼 즉시 반영된다. " +
     "**자료를 지식으로 증류할 땐 derived_from(자료 id 배열)을 실어라(#4824)** — 저장·원본 연결·공개범위가 한 번에 된다(source_link_knowledge 를 따로 부르지 않는다). 잠긴 자료(볼 수 있는 사람만)에서 나온 지식은 그 사람들만 보도록 저장되고, 잠긴 자료를 더 넓게 보이는 기존 지식에 합치는 저장은 409 로 거절된다(새 이름으로 따로 저장하라). 증류 배치에서는 derived_from 없는 저장이 거절된다. " +
@@ -124,10 +144,13 @@ export const knowledgeSave: Capability = {
     "**edit 모드(#1531): 문서 '중간'을 고칠 땐 mode='edit' + edits=[{old,new}] 를 써라** — append 는 끝에만 붙으므로 타임라인 중간 삽입·표의 수치 교체·낡은 항목 갱신엔 못 쓴다. " +
     "그때 replace 로 전문을 되보내면 네가 4만 자를 받아쓰게 되고, 그 전사 중에 **손대지 말아야 할 문장이 깨진다**(실측: 무관한 쉼표가 여는 괄호로 바뀌어 괄호가 닫히지 않았다). " +
     "edit 는 old 를 정확일치로 찾아 그 자리만 바꾸므로 나머지는 문자 단위로 보존된다. old 는 공백·줄바꿈까지 원문 그대로여야 하고, **못 찾거나 여러 곳에서 찾으면 저장이 실패한다**(조용히 넘어가지 않는다 — 여러 곳이면 앞뒤를 더 붙여 유일하게 만들거나 replace_all: true). " +
+    "**외부 미러 지식(노션·위키 레포 등 외부 좌표가 있는 지식)은 어떤 모드로도 저장할 수 없다** — 재싱크가 원본으로 덮기 때문이다. 원본에서 고치고, 해석은 별도 지식으로 써서 knowledge_link 로 잇는다. " +
     "**변경 요약(#968): 기존 지식을 고칠 땐 change_note(무엇을·왜 — 1~2문장)를 함께 보내라** — 검토 카드와 변화 기록에 그 문장이 그대로 표시된다. " +
     "**길이 상한(#1442): 짧은 필드(title 200 · name/supersedes/parent_name 64 · change_note 600자)를 넘겨도 이 호출은 실패하지 않는다** — " +
     "서버가 그 필드만 조정(자르기/참조 무시)하고 본문은 그대로 저장한 뒤 응답 capped 로 무엇을 어떻게 조정했는지 알려준다. " +
-    "그러니 **본문을 다시 실어 재시도하지 마라**(capped 가 왔다고 저장이 실패한 게 아니다). 잘린 제목을 고치려면 **knowledge_set_title**(name+title — 본문 불요)을 쓰고, 애초에 제목은 한 줄로 짧게 쓰고 긴 설명은 본문 첫 헤딩으로 내려라.",
+    "그러니 **본문을 다시 실어 재시도하지 마라**(capped 가 왔다고 저장이 실패한 게 아니다). 잘린 제목을 고치려면 **knowledge_set_title**(name+title — 본문 불요)을 쓰고, 애초에 제목은 한 줄로 짧게 쓰고 긴 설명은 본문 첫 헤딩으로 내려라. " +
+    "**서술 형식**: 조직이 서술 형식을 켜 두면 저장된 제목·본문을 그 형식에 비춰 본다. 어긋난 곳은 응답 style(findings·guide_md)로 알려 주니 뜻은 그대로 두고 mode='edit' 로 그 부분만 고쳐라. 조직이 저장 거부로 정한 규칙에 걸리면 저장되지 않고 422 에러 메시지에 고칠 곳과 가이드가 온다 — 고친 뒤 같은 호출로 다시 저장하라. " +
+    "**형식만 고치는 저장이면 style_fix:true 와 읽을 때의 expected_version 을 함께 보내라** — 서버가 원문의 사실이 그대로인지 확인해 준다. 제목을 knowledge_set_title 로 먼저 고쳤으면 판이 올랐으니 다시 읽은 version 을 보내라. 위반마다 style.findings 의 fix 에 고치는 법이 있고, 날짜가 필요한 항목엔 anchors(저장 기록에서 찾은 기준 날짜)가 붙는다 — 이번 저장에서 쓴 줄은 그 날로 고치고, 이미 있던 줄의 날은 쓴 날과 다를 수 있어 ask_human 이 붙는다. ask_human 이 붙은 위반만 사람에게 확인한 뒤 고치고(anchors 가 있으면 근거로 함께 보여 준다), 나머지는 묻지 않고 고친다. 에이전트가 보낸 글의 개인 홈 경로는 서버가 $HOME 으로 바꾼다(응답 home_paths).",
   scope: "memory",
   input: knowledgeSaveInput,
   expose: {
@@ -162,23 +185,38 @@ export const knowledgeSave: Capability = {
         if (provenance && !["authored", "observed"].includes(provenance)) throw new HttpError(400, "provenance 는 authored|observed");
         const lifecycle = b.lifecycle ? String(b.lifecycle) : undefined;   // #638 자동 인입 pending 저장(사람 web 저작은 미전송=active)
         if (lifecycle && !["active", "pending"].includes(lifecycle)) throw new HttpError(400, "lifecycle 은 active|pending (신규 저장)");
+        // style_fix 도 같은 이유로 boolean 만 받는다 — "true" 같은 값을 버리면 형식 정리 저장이 대조 없이 통과한다.
+        if (b.style_fix !== undefined && typeof b.style_fix !== "boolean") throw new HttpError(400, "style_fix 는 boolean");
+        // REST 는 zod 를 안 타므로 여기서 거른다 — 숫자가 아닌 값을 조용히 버리면 CAS 를 요청한 호출이 대조 없이 덮어쓴다.
+        //  Number() 로 바꾸지 않는다: true→1 · "0x10"→16 · [5]→5 · "1e1"→10 처럼 다른 판으로 대조하게 된다(knowledge_set_fields 와 같은 규칙).
+        let expected_version: number | undefined;
+        const ev = b.expected_version;
+        if (ev != null && ev !== "") {
+          expected_version = typeof ev === "number" ? ev : typeof ev === "string" && /^\d+$/.test(ev) ? Number(ev) : NaN;
+          if (!Number.isSafeInteger(expected_version) || expected_version < 1) throw new HttpError(400, "expected_version 은 1 이상의 정수");
+        }
         const category = b.category != null
           ? String(Array.isArray(b.category) ? (b.category[0] ?? "") : b.category) : undefined;  // 단일(#290), 배열 오면 첫 1개
+        // #5169 검색 제외 — 불리언만 받는다. 문자열 "false" 를 조용히 버리면 «검색에서 빼라» 를 실은 저장이 검색에 그대로 남는다.
+        if (b.searchable != null && typeof b.searchable !== "boolean") throw new HttpError(400, "searchable 은 true|false");
         return {
           name: b.name ? String(b.name) : undefined,
           title: b.title ? String(b.title) : undefined,
           body_md, provenance, lifecycle,
-          supersedes: b.supersedes ? String(b.supersedes) : undefined,
+          supersedes: b.supersedes === null ? null : b.supersedes ? String(b.supersedes) : undefined,   // null = 비움(미전송 = 기존 값 유지)
           type: b.type ? String(b.type) : undefined,
           category,
           is_folder,
           parent_name: b.parent_name ? String(b.parent_name) : undefined,   // #592 생성 시 트리 배치(이동은 /move)
+          searchable: typeof b.searchable === "boolean" ? b.searchable : undefined,   // #5169 검색 제외(미전송 = 기존값 보존)
           mode,                                                             // #921/#1531 replace(기본)|append|edit
           edits,                                                            // #1531 edit 전용(그 외 undefined)
           // #968 변경 요약(검토 카드·기록). 길이 조정은 여기서 하지 않는다 — 핸들러 소프트캡(#1442)이 유일한
           //  상한 지점이라야 REST 호출자도 '잘렸다'는 사실을 응답 capped 로 받는다(여기서 자르면 조용히 사라진다).
           change_note: b.change_note ? String(b.change_note) : undefined,
           derived_from: parseDerivedFrom(b.derived_from),                  // #4824 저장 + 원본 연결 한 번에
+          style_fix: b.style_fix as boolean | undefined,
+          expected_version,
         };
       } }],
   },
@@ -189,13 +227,18 @@ export const knowledgeSave: Capability = {
     //  조정된 값을 보게 하려면 여기여야 한다. capped(조정 보고)는 성공 return 마다 실어 호출자가 반드시 본다.
     //  MCP·REST 어느 경로로 와도 같은 판정을 받는다(REST 는 zod 를 안 타므로 이 자리가 유일한 상한 지점).
     const capped = applySoftCaps("knowledge_save", input, CAPS);
+    // append 는 원문 끝에 조각을 붙이는 저장이라 «형식만 고침»일 수 없다 — 불변식이 늘어난 수치·링크를 전부 위반으로 센다.
+    if (input.style_fix && input.mode === "append") {
+      throw new HttpError(400, "style_fix 는 replace·edit 에서만 쓸 수 있습니다 — append 는 내용을 덧붙이는 저장이라 형식 정리가 아닙니다.");
+    }
     // #1442 name 정규화 — 소프트캡 **다음에**(위에서 보낸 길이를 먼저 보고해야 하므로). store 가 upsert 직전
     //  slugify 로 정규화·절단하므로, 정규화를 store 에만 맡기면 아래 인입 게이트·공개범위 검사는 **원본 이름**을
     //  보고 store 는 **잘린 이름**을 쓰는 불일치가 생긴다: 65자 이름이면 게이트는 그 이름의 문서가 없으니 '신규'로
     //  판정하는데 store 는 잘린 이름의 기존 문서를 덮어쓴다(= create 정책으로 update 를 통과시키는 우회).
     //  zod .max(64) 가 그 입력을 튕겨 왔기에 지금까지 닿지 않던 경로다 — 상한을 소프트캡으로 바꾼 이 커밋이
-    //  경로를 열므로 같은 커밋에서 닫는다. slugify 는 멱등이라 store 가 한 번 더 불러도 결과가 같다.
-    if (input.name) input.name = slugify(input.name);
+    //  경로를 열므로 같은 커밋에서 닫는다. 해석한 이름은 게이트·store 에 그대로 넘긴다(nameResolved) — 다시 해석하지 않아
+    //  셋이 한 이름을 보고, 저장 1건의 이름 해석 조회도 많아야 한 번이다.
+    if (input.name) input.name = await resolveKnowledgeName(input.name);
     // #592: MCP 경로의 빈 본문 방어 — zod min(1) 완화 대신 여기서(폴더만 예외). REST 는 parse 가 이미 걸렀다.
     //  #1531 edit 는 예외 — 본문을 서버가 edits 로 만들므로 호출자는 body_md 를 보내지 않는다(보낼 수 있다면
     //  전문을 아는 것이고, 그럼 이 모드를 쓸 이유가 없다).
@@ -205,7 +248,7 @@ export const knowledgeSave: Capability = {
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     // 공개범위(#1291) — 이름을 명시해 **기존 문서를 고치는** 경우만 막는다(신규 생성은 그대로).
     //  안 그러면 이름만 알면 안 보이는 문서를 upsert 로 통째로 덮어쓸 수 있다.
-    if (input.name) await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    if (input.name) await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
 
     // ── #4824 증류 저장 — derived_from 정리 · 증류 배치 가드(사양 R7) · 볼 수 있는 자료인가. 전부 쓰기 **전에**. ──
     //  빈 배열은 «없음» 과 같다. 안 보이는 자료는 없는 자료와 같은 문구(존재 은닉 — source_link_knowledge 와 같은 규율).
@@ -231,12 +274,19 @@ export const knowledgeSave: Capability = {
     //  #1631 중복 증류 알림 — 두 번 호출 시절 source_link_knowledge 에만 있던 것을 이 길에도 싣는다(커밋 뒤에 잰다).
     const dupWarning = async (name: string): Promise<Record<string, unknown>> => {
       const notes = new Set<string>();
-      for (const id of derivedIds) { const n = await derivedDupNote(id, name).catch(() => null); if (n) notes.add(n); }
+      for (const id of derivedIds) { const n = await derivedDupNote(id, name, ctx?.viewer ?? null).catch(() => null); if (n) notes.add(n); }
       return notes.size ? { warning: [...notes].join(" ") } : {};
     };
 
     // ── #783 인입 허용선 게이트 — 정책 규칙 0개면 create=auto·update=auto(현행과 100% 동일). ──
-    const gate = await resolveKnowledgeGate(input, ctx);
+    const gate = await resolveKnowledgeGate(input, ctx, { nameResolved: true });
+    //  외부 미러는 어떤 저장 모드든(replace 포함) 다음 재싱크가 덮는다 — 쓰기 전에 거절(mirror-guard.ts).
+    //   edit·append 의 provenance 가드보다 앞이라, 좌표가 있는 미러는 이 문구로 거절된다.
+    const mirrorDenied = denyMirrorContentWrite(gate.before, "save");
+    if (mirrorDenied) throw new HttpError(400, mirrorDenied);
+    // CAS — edit·append 를 기존 본문 위에 계산하기 전에 본다(어긋난 판 위에 계산한 결과는 저장할 이유가 없다).
+    //  여기는 빠른 길이다. 이 뒤에 다른 저장이 끼는 것은 쓰는 자리에서 다시 막는다(upsertKnowledge expectedVersion · 수정 제안 직전 대조).
+    assertExpectedVersion(gate.before, input.expected_version);
 
     // ── #921 append — body_md('조각')를 기존 본문 끝에 붙인 **전문**으로 바꿔 아래 경로 전체가 종전처럼 전문만 다루게 한다. ──
     //  이 자리에서 한 번만 병합하는 게 핵심이다: 리비전 제안(next.body_md)에 조각이 들어가면 승인 시
@@ -246,6 +296,35 @@ export const knowledgeSave: Capability = {
     const isAppend = input.mode === "append";
     const isEdit = input.mode === "edit";
     let appendBase: string | null = null;
+    //  human 은 형식 정리 저장(style_fix)의 본인 판정 몫이고(assertStyleFixSafe — 웹 로그인 세션만), humanWriter 는 웹 화면 요청까지
+    //   사람으로 본다(isHumanWriter(user, ctx)) — 형식 판정·홈 경로 치환은 사람이 웹 화면에서 쓴 글에 걸지 않는다.
+    const human = isHumanWriter(user);
+    const humanWriter = isHumanWriter(user, ctx);
+    //  외부 관찰 기록인지는 저장된 행으로만 본다 — 입력 provenance 로 판정을 비껴가지 않게(checkWriting observed 와 같은 근거).
+    const observedSave = gate.before?.provenance === "observed";
+    // 개인 홈 경로(local_path)는 에이전트 저장에서 서버가 $HOME 으로 바꾼다 — 가리키는 곳은 같고 계정 이름만 빠진다.
+    //  조직이 그 규칙을 켰을 때만, 이번 저장이 쓴 줄(append 조각, replace·edit 에서 원문에 없던 줄)에만 건다. 손대지 않은 기존
+    //  줄까지 바꾸는 것은 형식 정리 저장(style_fix)뿐이다 — replace 는 전문을 다시 보내지만 원문에 있던 줄(사람이 쓴 경로 포함)은
+    //  이번 저장이 쓴 글이 아니다. 사람의 웹 편집·외부 관찰 기록·항상 주입 문서(조직 규칙·페르소나 — #1680 이 재작성 대상에서 뺐다)는
+    //  쓴 그대로 둔다. 펜스 안·URL 안·계정 둘 이상은 normalizeHomePaths 가 바꾸지 않는다.
+    const writingFmt = await getWritingFormat();
+    // 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge — 용어집·참조표 등). 형식 판정·홈 경로 치환을 걸지 않고,
+    //  에이전트의 형식 정리 저장(style_fix)은 받지 않는다 — «형식만 고친다» 는 저장이 곧 그 문서를 쪼개거나 다시 짜는 길이다.
+    //  내용을 고치는 저장(replace·edit·append)은 종전 그대로 받는다.
+    const exemptDoc = isExemptKnowledge(writingFmt, gate.name);
+    if (exemptDoc && input.style_fix && !humanWriter) {
+      throw new HttpError(400, `지식 '${gate.name}' 은 조직이 서술 형식 적용에서 뺀 글이라 형식 정리 저장(style_fix)을 받지 않습니다 — 형식을 고치거나 나누지 말고 그대로 두세요. 내용을 고치려면 style_fix 없이 그 부분만 저장하세요.`);
+    }
+    const homeFix = !humanWriter && !observedSave && !exemptDoc && gate.before?.injection !== "always"
+      && writingFmt.enabled && writingFmt.apply_to.includes("knowledge") && ruleLevel(writingFmt, "local_path") !== "off";
+    let homePaths = 0;
+    //  before 를 주면 그 글에 없던 줄만 바꾼다(changedLineFilter). 안 주면 전부(신규·append 조각·style_fix).
+    const fixHome = (text: string, before?: string | null): string => {
+      if (!homeFix) return text;
+      const r = normalizeHomePathsCounted(text, before == null ? undefined : changedLineFilter(text, before));
+      homePaths += r.replaced;
+      return r.text;
+    };
     // body_md 는 스키마상 optional(edit 가 안 보내므로)이라 하류(전문 string 필수)로 넘기기 전에 확정한다.
     //  edit/append 분기가 아래에서 각자 계산한 전문으로 덮는다.
     let saveInput: KnowledgeSaveInput & { body_md: string } = { ...input, body_md: String(input.body_md ?? "") };
@@ -266,6 +345,8 @@ export const knowledgeSave: Capability = {
       let edited: string;
       try {
         edited = applyKnowledgeEdits(appendBase, (input as { edits?: KnowledgeEdit[] }).edits ?? []);
+        //  편집은 보낸 그대로 적용한 뒤 바뀐 줄만 고친다 — new 를 미리 고치면 뒤 편집의 old 가 앞 편집이 넣은 글을 못 찾는다.
+        edited = fixHome(edited, input.style_fix ? null : appendBase);
       } catch (e) {
         // 앵커 불일치·모호는 **호출자 실수**다(400) — 조용히 넘기면 "저장은 됐는데 안 바뀐" 최악의 실패가 된다.
         throw new HttpError(400, (e as Error).message);
@@ -296,15 +377,63 @@ export const knowledgeSave: Capability = {
       appendBase = gate.before.body_md ?? "";
       // 중복 append(재시도) — replace 와 달리 append 는 멱등이 아니다. 응답을 잃은 호출자가 재시도하면 같은 단락이
       //  두 번 붙는데, 본문을 읽지 않는 호출자는 그걸 알 수 없다 → 이미 끝에 그대로 있으면 붙이지 않고 사실을 알린다.
-      if (isDuplicateAppend(appendBase, String(input.body_md ?? ""))) {
+      const chunk = fixHome(String(input.body_md ?? ""));
+      if (isDuplicateAppend(appendBase, chunk)) {
         throw new HttpError(409, "이 조각은 이미 본문 끝에 그대로 있습니다 — 앞선 append 가 이미 반영된 것으로 보입니다(응답을 못 받아 재시도한 경우라면 그 저장은 성공한 것입니다). 같은 내용을 한 번 더 붙이려는 게 정말 맞다면 mode 없이(replace) 전문으로 저장하세요.");
       }
-      const merged = appendBody(appendBase, String(input.body_md ?? ""));
+      const merged = appendBody(appendBase, chunk);
       if (merged.length > BODY_MD_MAX) {
         throw new HttpError(400, `append 결과가 본문 상한(${BODY_MD_MAX.toLocaleString()}자)을 넘습니다(현재 ${appendBase.length.toLocaleString()}자 + 조각 ${String(input.body_md ?? "").length.toLocaleString()}자) — 넘기면 그 문서는 전문 저장(replace·웹 편집기)이 영영 불가해집니다. 문서를 나누세요.`);
       }
       saveInput = { ...input, body_md: merged };
     }
+    if (!isEdit && !isAppend) saveInput = { ...saveInput, body_md: fixHome(saveInput.body_md, input.style_fix ? null : gate.before?.body_md ?? null) };
+
+    // 보호 창 판정에만 쓰는 조회라 style_fix 에이전트 저장일 때만 한다.
+    const styleFixAgent = !!input.style_fix && !!gate.before && !human;
+    const lastWrite = styleFixAgent ? await lastContentWrite(gate.before!.name, gate.before!.version) : null;
+    // 원문의 상대시간·상태 서술 줄에 기준 날짜를 적는 형식 정리는 사실 추가가 아니다 — 그 날짜만 새로 들어와도 받는다.
+    const anchorCache: AnchorCache = new Map();
+    //  형식이 켜져 있고 시점 규칙이 살아 있을 때만 찾는다 — 꺼진 조직(기본값)의 style_fix 저장에 감사 기록 훑기를 물리지 않는다.
+    const timeRulesOn = writingFmt.enabled && writingFmt.apply_to.includes("knowledge")
+      && (ruleLevel(writingFmt, "relative_time") !== "off" || ruleLevel(writingFmt, "undated_status") !== "off");
+    const allowedDates = styleFixAgent && timeRulesOn
+      ? allowedAnchorDates(await knowledgeAnchors({ name: gate.before!.name, body: gate.before!.body_md ?? "", updatedAt: gate.before!.updated_at, cache: anchorCache }).catch(() => []))
+      : undefined;
+    assertStyleFixSafe({
+      styleFix: input.style_fix, human, actor: writeCtx.actor,
+      before: gate.before ? { ...gate.before, last_write: lastWrite } : gate.before,
+      after: { title: input.title ?? gate.before?.title, body_md: saveInput.body_md }, now: Date.now(),
+      allowedDates,
+    });
+
+    // 서술 형식 — 최종 제목·본문을 조직 형식에 비춰 본다. reject 규칙에 **이번 저장이 새로 만든** 위반이 있으면 받지 않는다.
+    //  판정이 서버에 있으므로 클라이언트(훅·키트) 버전과 무관하게 걸린다. 기존 문서에 원래 있던 위반은 거부 사유가 아니다 —
+    //  그걸 막으면 깨끗한 조각을 붙이는 append 까지 전부 422 가 되고, 조각으로는 본문 위반을 고칠 수 없다.
+    const { info, rejects, guide } = await checkWriting("knowledge",
+      { title: input.title ?? gate.before?.title, body: saveInput.body_md },
+      {
+        // 외부 관찰 기록(observed)인지는 **저장된 행**으로 본다 — 입력 provenance:"observed" 하나로 판정을 건너뛰면 신규든 기존
+        //  authored 문서든 reject 를 비껴간다. 신규는 저장된 행이 없으니 판정한다(좌표가 있는 미러는 위 mirror-guard 가 400 으로
+        //  막아 여기 오지 않는다).
+        observed: observedSave,
+        name: gate.name,
+        // 폴더는 본문이 빌 때만 건너뛴다 — is_folder:true 를 실었다는 것만으로 본문까지 판정을 비껴가지 않게.
+        //  기존 폴더를 고칠 땐 input.is_folder 가 없을 수 있다 — 그때는 판정하고, 빈 본문엔 본문 규칙이 안 걸려 제목만 본다.
+        folder: input.is_folder === true && !String(saveInput.body_md ?? "").trim(),
+        proposed: !gate.isCreate && gate.update === "stage",
+        before: gate.before ? { title: gate.before.title, body: gate.before.body_md } : null,
+        human: humanWriter,
+        // 시점 표현 줄의 기준 날짜 — 이번 저장에 없던 줄은 오늘, 있던 줄은 처음 들어간 판의 날(감사 기록).
+        //  형식 정리 저장(style_fix)은 새 사실을 쓰지 않으므로 고친 줄도 오늘로 보지 않고 감사 기록에서 찾는다(읽기와 같은 판정).
+        //  판정이 시점 위반을 찾았을 때만 부른다(anchorsOf) — 꺼진 조직·시점 규칙을 끈 조직의 저장은 감사 기록을 훑지 않는다.
+        anchorsOf: humanWriter ? undefined : () => knowledgeAnchors({
+          name: gate.name, body: saveInput.body_md, updatedAt: gate.before?.updated_at, cache: anchorCache,
+          ...(input.style_fix && gate.before ? {} : { beforeBody: gate.before?.body_md ?? null }),
+        }),
+      });
+    const style = homePaths ? { ...info, home_paths: { replaced: homePaths, note: HOME_PATHS_NOTE } } : info;
+    if (rejects.length) throw await rejectWriting("knowledge", gate.name ?? input.name ?? null, input.title ?? gate.before?.title, rejects, guide, ctx);
 
     // #921 append 응답 — 본문 전문은 빼고 증분 요약만. json()(capabilities/index.ts)이 handler 결과를 통째로
     //  stringify 해 에이전트에 돌려주므로, 전문을 에코하면 '전문을 컨텍스트에 안 싣는다'는 이 모드의 목적이 무효가 된다.
@@ -347,7 +476,7 @@ export const knowledgeSave: Capability = {
           created = await withDerivedTx(async (client) => {
             const planned = await planNewDerivedKnowledge(client, derivedIds, stampList, enforced);
             const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
-              { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members" });
+              { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
             await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
             return { row, planned };
           });
@@ -370,7 +499,7 @@ export const knowledgeSave: Capability = {
           } : {}),
         };
       } else {
-        const r = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx);
+        const r = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx, { nameResolved: true });
         ({ wikilinks, ...knowledge } = r);
         // ── 세션 산출물 스탬핑(#1291 v2) — **신규 생성에만** 건다. ──
         //  기존 문서 수정에 걸면 남의 공개 문서를 잠긴 프로젝트 세션에서 한 글자 고치는 것만으로 조직에서 사라지게 만든다
@@ -389,15 +518,15 @@ export const knowledgeSave: Capability = {
             note: "검토 대기(pending)로 저장됐습니다 — 사람이 승인하기 전까지 검색·세션주입·목록에 노출되지 않습니다(knowledge_get·knowledge_list(lifecycle='pending')로는 조회 가능). 같은 name 으로 다시 저장하면 이 초안이 갱신됩니다." }
         : null;
       // 저장-시 중복감지(#172) — 신규(version=1)일 때만, 방금 저장된 임베딩으로 최근접 검색(재임베딩 X).
-      //  임베딩 off / 유사 없음이면 그냥 { knowledge }. 비차단 경고 — 중복이면 supersedes/병합을 사람·에이전트가 판단.
+      //  임베딩 off / 유사 없음이면 그냥 { knowledge }. 비차단 경고 — 중복이면 대체(set_lifecycle superseded_by)·병합을 사람·에이전트가 판단.
       if ((knowledge as any)?.version === 1) {
         // 중복경고도 뷰어 기준 — 안 보이는 문서를 "비슷한 게 있다"고 알려주면 그 제목·발췌가 그대로 나간다.
         const similar = await findSimilarKnowledge({ name: knowledge.name, limit: 3, minScore: DEDUP_WARN_SIMILARITY }, ctx?.viewer ?? null);
         if (similar.length) {
-          return { knowledge, ...visInfo, ...seedSyncWarning(knowledge.name), ...capped, ...(gateInfo ? { gate: gateInfo } : {}), ...wl, ...derivedOut, ...(await classificationInfo(knowledge.name)), similar, similar_note: "⚠ 비슷한 기존 지식이 있습니다(유사도순). 별개 주제가 아니라면 새로 만들지 말고 기존을 갱신하거나 supersedes 로 대체하세요 — 다음부터는 저장 전 knowledge_similar 로 먼저 확인하세요." };
+          return { knowledge, ...visInfo, ...seedSyncWarning(knowledge.name), ...capped, ...style, ...(gateInfo ? { gate: gateInfo } : {}), ...wl, ...derivedOut, ...(await classificationInfo(knowledge.name)), similar, similar_note: "⚠ 비슷한 기존 지식이 있습니다(유사도순). 별개 주제가 아니라면 새로 만들지 말고 기존을 갱신하거나 기존을 knowledge_set_lifecycle(superseded, superseded_by=새 지식 name)로 대체하세요 — 다음부터는 저장 전 knowledge_similar 로 먼저 확인하세요." };
         }
       }
-      return { knowledge, ...visInfo, ...seedSyncWarning(knowledge.name), ...capped, ...(gateInfo ? { gate: gateInfo } : {}), ...wl, ...derivedOut, ...(await classificationInfo(knowledge.name)) };
+      return { knowledge, ...visInfo, ...seedSyncWarning(knowledge.name), ...capped, ...style, ...(gateInfo ? { gate: gateInfo } : {}), ...wl, ...derivedOut, ...(await classificationInfo(knowledge.name)) };
     }
 
     // ② 기존 지식 수정 — 라이브(active) 대상일 때만 게이트(pending 초안 다듬기는 그대로 통과).
@@ -418,11 +547,14 @@ export const knowledgeSave: Capability = {
         const link = await linkDerivedSources(c, before.name, derivedIds, writeCtx, { mode: "save", enforced });
         const cur = await c.query(`SELECT version FROM knowledge WHERE name=$1`, [before.name]);
         if (Number(cur.rows[0]?.version) !== Number(before.version)) {
+          //  expected_version 을 보낸 호출엔 미리 한 대조와 같은 409(conflict·current_version)로 답한다.
+          if (input.expected_version != null) throw versionConflictError(input.expected_version, cur.rows[0] ? Number(cur.rows[0].version) : null);
           throw new HttpError(409, `지식 '${before.name}' 이(가) 그 사이 다른 저장으로 바뀌었습니다(판 ${before.version} → ${cur.rows[0]?.version}) — 아무것도 저장하지 않았습니다. knowledge_get 으로 지금 본문을 보고 다시 저장하세요.`);
         }
-        const row = gate.update === "stage" ? null : await upsertKnowledge(saveInput, writeCtx, { db: c, deferPost: true });
+        const row = gate.update === "stage" ? null
+          : await upsertKnowledge(saveInput, writeCtx, { db: c, deferPost: true, nameResolved: true, expectedVersion: input.expected_version });
         return { link, row };
-      });
+      }).catch(rethrowVersionConflict);
       derivedLink = res.link;
       written = res.row;
     }
@@ -433,6 +565,21 @@ export const knowledgeSave: Capability = {
         }
       : {};
     if (gate.update === "stage") {
+      // 판 대조 — 제안은 라이브를 안 바꾸지만 낡은 판 위에 만든 제안은 받지 않는다(미리 한 대조 뒤에 다른 저장이 끼었으면 여기서 409).
+      //  이 대조와 제안 쓰기(proposeRevision) 사이에 끼는 저장은 못 막지만 라이브를 덮지도 않는다 — 제안은 라이브를 바꾸지 않고,
+      //  승인은 사람이 하며, 검토 큐는 제안의 base_version 이 라이브 판과 다르면 충돌(conflict)로 표시한다(listRevisions).
+      if (input.expected_version != null) {
+        const current = await getKnowledgeVersion(before.name);
+        if (current !== input.expected_version) throw versionConflictError(input.expected_version, current);
+      }
+      //  #5169 검색 제외는 내용이 아니라 소환 설정이다(knowledge_set_searchable 과 같은 급 — 인입 허용선을 타지 않는다). 리비전엔 실을
+      //   자리도 없어(제목·본문만) 제안과 따로 바로 반영한다 — 안 하면 «검색에서 빼라» 를 실은 저장이 조용히 무시된다.
+      const searchableOut = input.searchable === undefined ? {} : {
+        searchable: {
+          value: input.searchable, changed: (await setKnowledgeSearchable(before.name, input.searchable, writeCtx)).changed,
+          note: "검색 제외 표시(searchable)는 본문 수정 제안과 따로 바로 반영했습니다 — 검토 대상이 아닙니다.",
+        },
+      };
       // 본문 미반영 — 라이브는 옛 승인본 유지, 제안만 큐로. (같은 지식의 pending 제안은 1건으로 coalesce.)
       const revision = await proposeRevision({
         name: before.name, mode: "staged",
@@ -445,8 +592,9 @@ export const knowledgeSave: Capability = {
       return {
         knowledge: null,
         ...seedSyncWarning(before.name),
-        ...capped,
+        ...capped, ...style,
         ...derivedOut,
+        ...searchableOut,
         gate: {
           action: "stage", state: "proposed", revision_id: revision.id, rule_id: gate.rule_id,
           note: "수정 제안으로 접수됐습니다 — 라이브 본문은 아직 바뀌지 않았습니다(사람이 승인해야 반영). 같은 지식을 다시 저장하면 이 제안이 갱신됩니다.",
@@ -462,7 +610,9 @@ export const knowledgeSave: Capability = {
       knowledge = row as typeof knowledge;
       wikilinks = await post?.();
     } else {
-      ({ wikilinks, ...knowledge } = await upsertKnowledge(saveInput, writeCtx));
+      //  판 대조 — 미리 한 대조 뒤에 다른 저장이 끼었으면 쓰는 순간 409(행을 잡고 대조한다). expected_version 이 없으면 종전과 같다.
+      ({ wikilinks, ...knowledge } = await upsertKnowledge(saveInput, writeCtx, { nameResolved: true, expectedVersion: input.expected_version })
+        .catch(rethrowVersionConflict));
     }
     const wl = wikiLinkInfo(wikilinks);
     if (gate.update === "review") {
@@ -477,7 +627,7 @@ export const knowledgeSave: Capability = {
       return {
         ...withBody(knowledge),
         ...seedSyncWarning(knowledge.name),
-        ...capped,
+        ...capped, ...style,
         ...wl,
         ...derivedOut,
         gate: {
@@ -486,19 +636,48 @@ export const knowledgeSave: Capability = {
         },
       };
     }
-    return { ...withBody(knowledge), ...seedSyncWarning(knowledge.name), ...capped, ...wl, ...derivedOut, ...(await classificationInfo(knowledge.name)) };
+    return { ...withBody(knowledge), ...seedSyncWarning(knowledge.name), ...capped, ...style, ...wl, ...derivedOut, ...(await classificationInfo(knowledge.name)) };
   },
 };
 
 const knowledgeSetLifecycleInput = {
   name: z.string().min(1).max(64),
   lifecycle: z.enum(["active", "pending", "superseded", "archived"]),
+  superseded_by: z.string().min(1).max(64).optional()
+    .describe("lifecycle='superseded' 일 때 이 지식을 대체하는 후속 지식의 name(지금 active 여야 한다). superseded 로 바꿀 때 필수 — 이미 superseded 이고 후속이 있으면 생략 시 유지, 다른 이름을 주면 교체. 다른 lifecycle 에는 보내지 않는다(그 전환이 후속을 비운다)."),
 };
 type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecycleInput>>;
+//  #5827 4단계 — 새로 만든 지식의 주인 에이전트(주입 대상만 가른다 — 권한 · 공개범위는 그대로). 에이전트의 작업 토큰이 만들었거나, 에이전트를 붙인 세션에서
+//   만들었으면 그 에이전트를 주인으로 적는다(판 1 · 비어 있을 때만 — 고칠 때는 그대로). 적지 못해도 저장의 결과는 그대로다.
+{
+  const save = knowledgeSave.handler;
+  knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    const out = await save(input, user, ctx) as Record<string, unknown>;
+    try {
+      const k = (out?.knowledge ?? out) as { name?: unknown; version?: unknown } | undefined;
+      const name = typeof k?.name === "string" ? k.name : null;
+      if (name && Number(k?.version ?? 1) === 1) {
+        const [{ agentOfMember }, { sessionAgentOf, sessionAgentUsable, stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
+        let owner: string | null = null;
+        if (!user.appId && user.toolCeiling != null) owner = (await agentOfMember(user.userId))?.key ?? null;
+        else if (!user.appId && ctx?.session) {
+          //  붙여 둔 에이전트로 지금도 일할 수 있을 때만(기능 꺼짐 · 멈춤 · 물러남 · 요청 관계 밖이면 사람의 지식 — 기록 신원과 같은 판정 · 격리 리뷰 4단계 R1 F8).
+          const k = await sessionAgentOf(String(ctx.session), user.userId);
+          owner = k && (await sessionAgentUsable(k, user.userId)) ? k : null;
+        }
+        //  주인을 찍었으면 응답에 싣는다 — 세션의 AI 가 «이 지식은 그 에이전트의 기억이 됐다» 를 알게(격리 리뷰 4단계 R2 N1).
+        if (owner && (await stampOwnerAgent(name, owner)) && out && typeof out === "object") out.owner_agent = owner;
+      }
+    } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
+    return out;
+  };
+}
+
 export const knowledgeSetLifecycle: Capability = {
   name: "knowledge_set_lifecycle",
   title: "지식 lifecycle",
   description: "active/pending/superseded/archived 전환. pending→active = 검토 승인(#638/#783 게이트). active→pending = 검토대기로 되돌림. 제거(반려)는 폐기 — 대신 knowledge_delete(휴지통, 복원가능). archived 는 외부 미러 원본 아카이브 전파에도 쓰인다(#551). " +
+    "superseded(새 지식으로 대체됨)는 superseded_by 에 후속 지식 name 을 함께 줘야 한다 — 후속이 없으면 400 이니 archived 로 보관한다. 외부 미러 지식은 superseded 로 바꿀 수 없다(원본이 상태를 정한다). " +
     "⚠ 승인(→active)과 '검토 대기 중 지식의 상태 변경'은 **사람 전용**(웹) — 에이전트(MCP)는 403. 자기가 쓴 지식을 스스로 승인할 수 없다. " +
     "외부 미러의 archived→active «복원» 은 사람도 403 — 원본에서 복원하면 싱크가 따라온다(#638). 미러의 pending→active 검토 승인은 정상 경로다.",
   scope: "memory",
@@ -507,13 +686,18 @@ export const knowledgeSetLifecycle: Capability = {
     mcp: true,
     rest: [{ method: "POST", paths: ["/api/ui/knowledge/:name/lifecycle"],
       parse: (req) => {
-        const lifecycle = String(((req.body ?? {}) as Record<string, unknown>).lifecycle ?? "");
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        const lifecycle = String(b.lifecycle ?? "");
         if (!["active", "pending", "superseded", "archived"].includes(lifecycle)) throw new HttpError(400, "lifecycle 은 active|pending|superseded|archived");
-        return { name: String(req.params?.name ?? ""), lifecycle };
+        //  REST 는 zod 를 타지 않으므로 MCP 입력(min 1 · max 64)과 같은 상한을 여기서 건다.
+        if (b.superseded_by != null && (typeof b.superseded_by !== "string" || !b.superseded_by || b.superseded_by.length > 64)) {
+          throw new HttpError(400, "superseded_by 는 지식 name(1~64자 문자열)");
+        }
+        return { name: String(req.params?.name ?? ""), lifecycle, superseded_by: (b.superseded_by as string | undefined) ?? undefined };
       } }],
   },
   handler: async (input: KnowledgeSetLifecycleInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     // 🔒 전환 가드(#783 자가승인 차단 · #638 미러 복원 금지) — 판정은 denyLifecycleChange 한 곳에.
     //  여기서 막아야 MCP·웹 REST·다른 클라이언트가 같은 규칙을 쓴다. UI 버튼 숨김은 안내일 뿐 규칙이 아니다.
     const gate = await getKnowledgeGateFields(input.name);
@@ -522,8 +706,12 @@ export const knowledgeSetLifecycle: Capability = {
       externalSystem: gate.external_system,
     });
     if (denied) throw new HttpError(403, denied);
+    //  후속은 가리키기만 하고 바꾸지 않는다 — 문서 자신을 바꾸는 쓰기 게이트(주입 문구는 관리자만)가 아니라 곁가지 게이트(공개범위)를
+    //   탄다(knowledge_link 의 to 끝과 같은 판정). 안 보이는 지식을 후속으로 걸면 그 이름이 포인터로 새고 존재 여부도 판정 문구로
+    //   새므로 없는 문서와 같은 404 로 막는다. 주입 문구를 후속으로 거는 것은 그 글을 바꾸지 않으니 비관리자도 된다.
+    if (input.superseded_by) await assertKnowledgeAnnotatable(input.superseded_by, ctx?.viewer ?? null);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
-    return { knowledge: await setKnowledgeLifecycle(input.name, input.lifecycle, writeCtx) };
+    return { knowledge: await setKnowledgeLifecycle(input.name, input.lifecycle, writeCtx, { supersededBy: input.superseded_by }) };
   },
 };
 
@@ -549,7 +737,8 @@ export const knowledgeSetTitle: Capability = {
     "이 툴은 name+title 만 받으므로 본문을 컨텍스트에 실을 필요가 없다 — **knowledge_save 응답에 capped(제목이 잘렸다)가 왔을 때 쓰라고 만든 경로다**(#1442). " +
     "제목은 검색·주입에 나가는 내용이라 version 이 올라가고 임베딩도 다시 계산된다(뷰 설정 토글과 다른 클래스). " +
     "조직이 '에이전트 지식 검토'를 켜 두면 이 변경도 게이트를 탄다 — 응답 gate 가 결과를 알려준다(pending 제안 접수 / 반영 후 사후검토). " +
-    "제목을 아예 비우거나 본문·분류를 함께 고치려면 knowledge_save 를 쓰라.",
+    "제목을 아예 비우거나 본문·분류를 함께 고치려면 knowledge_save 를 쓰라. 외부 미러 지식(외부 좌표가 있는 지식)의 제목은 원본이 정하므로 거절된다. " +
+    "조직이 서술 형식을 켜 두면 새 제목도 knowledge_save 와 같이 판정한다 — 어긋난 곳은 응답 style 로 알려 주고, 저장 거부로 정한 규칙에 새로 걸리면 저장하지 않고 422 에러 메시지에 고칠 곳과 가이드가 온다.",
   scope: "memory",
   input: knowledgeSetTitleInput,
   expose: {
@@ -568,15 +757,18 @@ export const knowledgeSetTitle: Capability = {
   handler: async (input: KnowledgeSetTitleInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     assertNoContentSecrets(input);   // #4501
     const capped = applySoftCaps("knowledge_set_title", input, KSET_CAPS);
-    // name 정규화는 공개범위 검사 **앞에서** — 아래 resolveKnowledgeGate 가 slugify 한 이름의 행을 고치므로 검사도
-    //  같은 이름을 봐야 한다(knowledge_save 의 #1442 정규화와 같은 이유). slugify 는 멱등이다.
-    input.name = slugify(input.name);
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
-    // 게이트는 knowledge_save 와 같은 함수로 판정한다(같은 '기존 지식 수정'이므로 같은 규칙을 받아야 한다).
-    const gate = await resolveKnowledgeGate({ name: input.name }, ctx);
+    // name 정규화는 공개범위 검사 **앞에서** — 아래 resolveKnowledgeGate 가 정규화한 이름의 행을 고치므로 검사도
+    //  같은 이름을 봐야 한다(knowledge_save 의 #1442 정규화와 같은 이유·같은 함수). resolveKnowledgeName 은 멱등이다.
+    //  slugify 를 바로 쓰면 대소문자만 다른 실재 이름이 소문자 쪽 행으로 간다(knowledge-common.ts pickKnowledgeName).
+    input.name = await resolveKnowledgeName(input.name);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
+    // 게이트는 knowledge_save 와 같은 함수로 판정한다(같은 '기존 지식 수정'이므로 같은 규칙을 받아야 한다). 이름은 위에서 해석했다.
+    const gate = await resolveKnowledgeGate({ name: input.name }, ctx, { nameResolved: true });
     if (gate.isCreate || !gate.before) {
       throw new HttpError(404, `지식 '${input.name}' 없음 — 제목 갱신은 기존 지식에만 됩니다(신규는 knowledge_save).`);
     }
+    const mirrorDenied = denyMirrorContentWrite(gate.before, "title");
+    if (mirrorDenied) throw new HttpError(400, mirrorDenied);
     if (gate.update === "drop") {
       throw new HttpError(403, "인입 허용선 정책상 이 지식은 수정할 수 없습니다(drop) — 관리탭 '인입 허용선'에서 규칙을 확인하세요.");
     }
@@ -586,6 +778,23 @@ export const knowledgeSetTitle: Capability = {
     if (staged) {
       throw new HttpError(409, `이 지식엔 검토 대기 중인 수정 제안(#${staged})이 있어 제목 갱신이 허용되지 않습니다 — 사람이 승인/반려한 뒤 다시 시도하세요(지금 바꾸면 검토 결과에 덮여 사라집니다).`);
     }
+    // 서술 형식 — knowledge_save 와 같은 판정. 이 툴이 빠지면 knowledge_save 로는 422 인 제목이 여기로는 저장된다(응답 안내가
+    //  제목 수정에 이 툴을 쓰라고 하므로 자주 지나는 길이다). 본문은 그대로라 저장된 본문으로 보고, 거부는 이번 변경이 새로 만든
+    //  위반에만 건다. 다른 거절(없음 · 미러 · drop · 제안 대기)보다 뒤 — 어차피 실패할 요청에 형식 안내를 먼저 주지 않는다.
+    const { info: style, rejects, guide } = await checkWriting("knowledge",
+      { title: input.title, body: gate.before.body_md },
+      {
+        observed: gate.before.provenance === "observed",
+        name: gate.before.name,
+        proposed: gate.update === "stage",
+        before: { title: gate.before.title, body: gate.before.body_md },
+        human: isHumanWriter(user, ctx),
+        // 본문 시점 위반의 기준 날짜 — knowledge_get·knowledge_save 와 같은 안내가 되게(없으면 같은 위반이 여기서만 사람 확인이 된다).
+        anchorsOf: isHumanWriter(user, ctx) ? undefined : () => knowledgeAnchors({
+          name: gate.before!.name, body: gate.before!.body_md ?? "", updatedAt: gate.before!.updated_at,
+        }),
+      });
+    if (rejects.length) throw await rejectWriting("knowledge", gate.before.name, input.title, rejects, guide, ctx);
     const before = gate.before;
     const revisionInput = {
       name: before.name,
@@ -599,7 +808,7 @@ export const knowledgeSetTitle: Capability = {
     if (gate.update === "stage") {
       const revision = await proposeRevision({ ...revisionInput, mode: "staged" });
       return {
-        knowledge: null, ...capped,
+        knowledge: null, ...capped, ...style,
         gate: { action: "stage", state: "proposed", revision_id: revision.id, rule_id: gate.rule_id,
           note: "제목 변경이 수정 제안으로 접수됐습니다 — 라이브 제목은 아직 그대로입니다(사람이 승인해야 반영)." },
       };
@@ -609,12 +818,12 @@ export const knowledgeSetTitle: Capability = {
     if (gate.update === "review") {
       const revision = await proposeRevision({ ...revisionInput, mode: "applied" });
       return {
-        knowledge, ...capped,
+        knowledge, ...capped, ...style,
         gate: { action: "review", state: "applied_pending_review", revision_id: revision.id, rule_id: gate.rule_id,
           note: "제목이 반영됐고(라이브), 사람 검토 큐에 diff 가 적재됐습니다 — 검토에서 되돌려질 수 있습니다." },
       };
     }
-    return { knowledge, ...capped };
+    return { knowledge, ...capped, ...style };
   },
 };
 
@@ -745,9 +954,9 @@ export const knowledgeSetFields: Capability = {
     assertNoContentSecrets(input);   // #4501 — patch 안쪽 문자열까지 본다
     const capped = applySoftCaps("knowledge_set_fields", input, KFIELDS_CAPS);
     // 이름 정규화 → 공개범위 검사 순서는 set_title 과 같다(정규화한 이름의 행을 고치므로 검사도 그 이름을 본다).
-    input.name = slugify(input.name);
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
-    const gate = await resolveKnowledgeGate({ name: input.name }, ctx);
+    input.name = await resolveKnowledgeName(input.name);   // 저장·set_title 과 같은 정규화(대소문자만 다른 실재 이름을 그 행으로)
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
+    const gate = await resolveKnowledgeGate({ name: input.name }, ctx, { nameResolved: true });
     if (gate.isCreate || !gate.before) {
       throw new HttpError(404, `지식 '${input.name}' 없음 — fields 갱신은 기존 지식에만 됩니다.`);
     }
@@ -805,9 +1014,51 @@ export const knowledgeSetWiki: Capability = {
       } }],
   },
   handler: async (input: KnowledgeSetWikiInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     return { knowledge: await setKnowledgeWiki(input.name, input.is_wiki, writeCtx) };
+  },
+};
+
+// 검색 제외 토글(#5169 · 이슈 #1619) — searchable 만 갱신. set_wiki 와 같은 급의 소환 설정이라 인입 허용선(#783)을 타지 않는다:
+//  본문·제목은 그대로이고, 검토 큐(리비전)는 이 값을 담을 자리가 없다. 공개범위 검사(assertKnowledgeWritable)는 탄다.
+//  ⚠ REST 는 불리언만 받는다 — set_wiki 처럼 `=== true` 로 읽으면 누락·"false" 문자열이 조용히 «검색 제외» 가 되어
+//   요청과 반대로 문서가 검색에서 사라진다.
+const knowledgeSetSearchableInput = {
+  name: z.string().min(1).max(64).describe("검색 제외를 켜거나 끌 지식 이름"),
+  searchable: z.boolean().describe("false = 검색 제외(이름으로만 읽힌다) · true = 다시 검색 대상"),
+};
+type KnowledgeSetSearchableInput = z.infer<z.ZodObject<typeof knowledgeSetSearchableInput>>;
+export const knowledgeSetSearchable: Capability = {
+  name: "knowledge_set_searchable",
+  title: "검색 제외 토글",
+  description:
+    "지식을 «검색 제외»로 두거나(searchable=false) 다시 검색 대상으로 돌린다(true). " +
+    "검색 제외 지식은 knowledge_get(이름 · 부분 읽기)·knowledge_list(카테고리 목록 · q 거르기)·트리·링크·WIKI 인덱스 핀으로는 종전처럼 읽히지만, " +
+    "knowledge_search·knowledge_grep·knowledge_similar·추천·자동 소환 훅에는 나오지 않고 임베딩도 하지 않는다(있던 벡터는 비운다). 사람이 화면에서 글로 찾을 때(⌘K · 링크 고르기)는 «검색 제외» 표시를 달고 나온다. " +
+    "같은 사실이 검색용 문서에 이미 있는 재집계 문서·색인처럼 «이름으로만 읽는» 문서가 대상이다 — 검색 결과에 같은 사실이 두 번 나와 자리를 나눠 먹지 않게 한다. " +
+    "true 로 돌리면 임베딩 대기로 돌아가 곧 다시 검색에 나온다. 값이 이미 같으면 아무것도 바꾸지 않는다(changed:false). 본문·제목·version 은 그대로다. " +
+    "새로 만들 때부터 빼려면 knowledge_save 의 searchable:false 를 쓴다.",
+  scope: "memory",
+  input: knowledgeSetSearchableInput,
+  expose: {
+    mcp: true,
+    rest: [{ method: "POST", paths: ["/api/ui/knowledge/:name/searchable"],
+      parse: (req) => {
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        if (typeof b.searchable !== "boolean") throw new HttpError(400, "searchable 은 true|false 로 보내세요");
+        return { name: String(req.params?.name ?? ""), searchable: b.searchable };
+      } }],
+  },
+  handler: async (input: KnowledgeSetSearchableInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    try {
+      return await setKnowledgeSearchable(input.name, input.searchable, writeCtx);
+    } catch (e) {
+      if (/없음$/.test((e as Error).message)) throw new HttpError(404, (e as Error).message);
+      throw e;
+    }
   },
 };
 
@@ -830,7 +1081,7 @@ export const knowledgeDelete: Capability = {
       parse: (req) => ({ name: String(req.params?.name ?? "") }) }],
   },
   handler: async (input: KnowledgeDeleteInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     if (ctx?.source === "mcp") {
       throw new HttpError(403, "지식 삭제는 사람(웹)만 가능합니다 — 에이전트는 거부됩니다(비가역). 정정은 같은 이름으로 덮어쓰기(저장)하세요");
     }
@@ -873,17 +1124,18 @@ export const knowledgeMove: Capability = {
       } }],
   },
   handler: async (input: KnowledgeMoveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null);
+    await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     return { knowledge: await moveKnowledge(input.name, input.parent_name ?? null, input.sort, writeCtx) };
   },
 };
 
-export const authoringCapabilities: Capability[] = [
+export const authoringCapabilities: Capability[] = withPointerMask([
   // #1442 knowledgeSetTitle 은 **맨 뒤**에 붙인다 — 앞에 끼우면 기존 op 들의 등록 순서(= tools/list 순 ·
   //  REST 마운트 순 · 표면 스냅샷)가 통째로 밀린다. 새 op 추가만이 표면 변화이도록 자리를 고른다.
   knowledgeSave, knowledgeSetLifecycle, knowledgeSetWiki, knowledgeDelete, knowledgeSetTitle, knowledgeSetFields,
-];
+  knowledgeSetSearchable,   // #5169 — 같은 까닭으로 맨 뒤(새 op 추가만이 표면 변화)
+]);
 // #592 트리 이동 — 원본 등록 배열에서 **맨 뒤**(다른 :name 하위 경로들 뒤)였다. 도메인은 저작이지만
 //  등록 순서(= tools/list 순 · REST 마운트 순 · 표면 스냅샷)를 바꾸지 않으려 자리를 지켜 따로 내보낸다.
-export const authoringMoveCapabilities: Capability[] = [knowledgeMove];
+export const authoringMoveCapabilities: Capability[] = withPointerMask([knowledgeMove]);

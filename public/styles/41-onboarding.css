@@ -100,6 +100,33 @@
 .ob-ai .ob-ai-ok{font-size:13px; font-weight:600; color:var(--ob-mint-ic); white-space:nowrap}
 .ob-ai .aiacct-login{margin-top:8px}
 .ob-ai .ob-ai-note{margin:10px 0 0}
+/* (#5965) [연결]을 누른 줄 — 카드와 그 아래 안내가 한 장으로 붙는다. 테두리는 줄(.ob-ai-item)이 갖고 카드는 그 윗칸이 된다. */
+.ob-ai .ob-ai-item.ob-ai-open{border:1px solid var(--line-net); border-radius:12px; background:var(--card); box-shadow:var(--shadow); overflow:hidden}
+.ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card{border-color:transparent; border-radius:0; box-shadow:none}
+.ob-ai .ob-ai-item.ob-ai-open > .aiacct-login{margin:0; border:0; border-top:1px solid var(--line); border-radius:0}
+/* 막 연결한 줄 — «연결됨» 을 잠깐 보이고 다음 단계로 넘어간다(onboarding-ai.ts AI_ADVANCE_MS). */
+.ob-ai .ob-ai-item .ob-ai-card.ob-ai-just{border-color:var(--ob-mint-ic); background:color-mix(in srgb, var(--mint) 9%, var(--card)); transition:background-color .2s, border-color .2s}
+.ob-ai .ob-ai-just .ob-ai-ok{font-weight:700}
+/* 번호 붙은 안내(ai-login-panel.ts paintGuide) — 할 일만 차례로, 할 일이 있는 걸음에 그 자리의 단추. */
+.ob-guide{background:var(--bg-tint)}
+.ob-guide-steps{list-style:none; margin:0; padding:16px 18px 14px; display:flex; flex-direction:column; gap:14px}
+.ob-gs{display:grid; grid-template-columns:24px minmax(0,1fr); column-gap:12px; align-items:start}
+.ob-gs-n{width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--blue) 14%, var(--card)); color:var(--blue); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums}
+.ob-gs-b{min-width:0; display:flex; flex-direction:column; gap:8px; padding-top:2px}
+.ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
+.ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.ob-gs-wait{font-size:12.5px; color:var(--muted)}
+/* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
+.ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
+/* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
+.ob-gs-fail{margin:0; padding:0 18px 16px 54px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
+.ob-gs-open{align-self:flex-start; text-decoration:none}
+.ob-gs-paste{display:flex; gap:6px; align-items:center}
+.ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}
+.ob-gs-paste .btn{flex:none; height:34px}
+.ob-guide .aiacct-coderow{margin:0}
+.ob-guide .aiacct-copy{background:var(--bg); border-color:var(--line); color:var(--ink)}
+.ob-guide .aiacct-foot{padding:9px 18px; background:var(--card)}
 .ob-btn{display:block; width:100%; text-align:center; border-radius:8px; padding:10px 14px; font-weight:600; font-size:14px; margin-top:18px}
 .ob-btn-pri{background:var(--blue-fill); color:var(--ob-on-fill)}
 .ob-btn-pri:hover{background:var(--blue-fill-deep)}
@@ -171,7 +198,7 @@
      민낯은 «가운데 한 칸» 이라 애초에 그리드가 필요 없다. display:block 이면 숨긴 형제는 그대로 빠지고
      본문만 폭을 다 쓴다 — 셸이 열을 어떻게 바꾸든 무관해진다. */
 #v2-root.ob-bare.has-topbar, #v2-root.ob-bare { display: block; padding-left: 0; }
-#v2-root.ob-bare > .v2-main { width: 100%; height: 100vh; }
+#v2-root.ob-bare > .v2-main { width: 100%; height: calc(100vh - var(--v2-pv-h, 0px)); }   /* --v2-pv-h: 미리보기 띠(#5581) */
 #v2-root.ob-bare .v2-side, #v2-root.ob-bare > .v2-split-x, #v2-root.ob-bare .v2-tabs, #v2-root.ob-bare .v2-tl-btn,
 #v2-root.ob-bare > .v2-rail,
 /* 맨 윗줄(뒤로·앞으로·검색·레일 토글)은 **사이드바 밖**에 산다 — 브라우저는 .v2-topbar, 데스크톱은 창 제목줄
@@ -192,6 +219,21 @@
   filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: no-preference) {
   .v2-side, #v2-root > .v2-rail, #v2-root > .v2-topbar { transition: filter .28s ease, opacity .28s ease; } }
+/* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
+   ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
+.ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;
+  max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px 8px 6px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--bg); box-shadow: 0 6px 22px -10px rgba(0,0,0,.28); font-size: 12.5px; color: var(--ink-sub); white-space: nowrap; }
+.ob-lockbar-t { overflow: hidden; text-overflow: ellipsis; }
+.ob-lockbar-later { flex: none; border: 1px solid var(--line); border-radius: 999px; background: var(--bg-tint); color: var(--ink);
+  font: inherit; font-size: 12px; padding: 4px 11px; cursor: pointer; }
+.ob-lockbar-later:hover { background: var(--bg-sel); }
+.ob-lockbar-later:disabled { opacity: .6; cursor: default; }
+.ob-lockbar-back { flex: none; color: var(--blue); font-weight: 600; text-decoration: none; padding-right: 2px; }
+.ob-lockbar-back:hover { text-decoration: underline; }
+/* 폰 — 윗줄(.v2-mbar: ☰ · 곁칸 단추) 바로 아래. 아래쪽은 대화 입력칸과 탭 막대(.v2-mtabs z 42 · 불투명)가 있어 띠가 가려지거나 입력칸을 덮는다(격리 리뷰). */
+@media (max-width: 900px) { .ob-lockbar { top: calc(var(--v2-tb-h, 48px) + env(safe-area-inset-top, 0px) + 6px); z-index: 43; white-space: normal; border-radius: 14px; width: calc(100vw - 32px); justify-content: space-between; }
+  #v2-root.ob-ghost > .v2-mtabs { filter: blur(2.5px); opacity: .45; pointer-events: none; } }
 /* ★ 막2·3 의 본문은 **창 전체의 가운데**에 선다(원준님 2026-09-13). 종전엔 셸의 가운데 열(레일·사이드바 오른쪽)
    안에서만 가운데였다 — 유령 셸이 왼쪽 398px(레일 76 + 사이드바 316 + 손잡이 6)을 먹은 채라 질문 기둥이 오른쪽으로
    치우쳐 보였다(실측 1440px 창: 기둥 중심 919px / 창 중심 720px). 유령을 흐려 두고 그 위에 얹는 구조이므로 기둥은
@@ -210,6 +252,10 @@
   #v2-root.ob-ghost.has-topbar.topbar-web:not(.app-ctx) .ob-root { top: 0; }
   /* #4533 — 사이드바를 닫아 둔 기기에서도 줄이 전폭이다(①-d) — app-ctx 와 같은 이유로 줄 아래에서 선다. */
   #v2-root.ob-ghost.has-topbar.topbar-web.side-closed .ob-root { top: var(--v2-tb-h, 42px); }
+  /* #5319 4차 — 레일이 보이면 사이드바를 닫아도 줄은 레일 칸 위에만 선다(47-v2-rail.css) — 기둥은 다시 창 꼭대기부터. 레일까지 걷으면 ①-d(전폭) 그대로. */
+  #v2-root.ob-ghost.has-topbar.topbar-web.side-closed:not(.rail-hidden) .ob-root { top: 0; }
+  /* #5568 — 사이드바가 없는 화면(app-ctx)도 레일이 보이면 줄이 레일 칸 위에만 선다(47-v2-rail.css) — 위 side-closed 와 같은 답. 레일까지 걷으면 ①-c(전폭) 그대로. */
+  #v2-root.ob-ghost.has-topbar.topbar-web.app-ctx:not(.rail-hidden) .ob-root { top: 0; }
   #v2-root.ob-ghost .ob-root .ob-crumb { width: min(560px, 92%); margin: 0 auto; padding-left: 0; padding-right: 0; }
   #v2-root.ob-ghost .ob-root[data-scene="sources"] .ob-crumb { width: min(820px, 94%); }
 }
@@ -594,3 +640,77 @@
 @keyframes obInRun{0%{opacity:0; transform:translateX(0)} 20%{opacity:1} 80%{opacity:1} 100%{opacity:0; transform:translateX(100%)}}
 @keyframes obInLit{0%{border-color:var(--line); background:var(--surface); color:var(--muted)} 45%{border-color:var(--mint); background:var(--bg-success); color:var(--ob-mint-ic)}}
 @keyframes obInPop{from{opacity:0; transform:scale(.6)}}
+/* (#5060) 파일 올리기 장면 — 끌어다 놓는 자리 하나와 고르기 단추 둘. 고른 뒤엔 몇 개를 받았는지 한 줄(ob-up-stat). */
+.ob-up-drop{border:1.5px dashed var(--line); border-radius:12px; padding:22px 16px 18px; text-align:center; background:var(--card); transition:border-color .15s, background .15s}
+.ob-up-drop.drop-active{border-color:var(--blue); background:var(--blue-soft)}
+.ob-up-hint{margin:0; color:var(--ink-sub); font-size:13.5px}
+.ob-up-btns{display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:12px}
+.ob-up-btns .ob-btn{margin-top:0}
+.ob-up-stat:empty{display:none}
+
+/* ── 영상 재생기(#5550) — 처음 설정을 지나 셸에 온 사람에게 뜨는 창 · 사용 가이드의 영상 다시 보기 (web/v2/welcome-film.ts) ──────────────
+   영상은 늘 밝은 제품 화면이다(테마와 무관) — 그 위의 단추 · 조작줄은 테마 토큰이 아니라 흰 잉크(--on-fill)와 검은 스크림만 쓴다.
+   DS-EXCEPTION: 영상 바탕색(#F3F6FB — 영상 첫 프레임의 바탕과 같은 값)과 영상 위 스크림의 검정 · 흰 알파. 영상이 뜨기 전 · 레터박스에
+   다른 색이 비치면 테두리가 번쩍인다. 근거: ui-design-system-agent ▸ exception-policy §1 '외부 자산 위의 오버레이'. 2026-11-16, #5550 */
+.wf{position:relative; width:100%; aspect-ratio:16 / 9; border-radius:16px; overflow:hidden; isolation:isolate; background:#F3F6FB; color:var(--on-fill);
+  box-shadow:0 26px 64px rgba(var(--shadow-ink), .30), 0 0 0 1px rgba(var(--shadow-ink), .14)}
+.wf-v{display:block; width:100%; height:100%; object-fit:cover; background:#F3F6FB; cursor:pointer; outline:none}
+.wf-big{position:absolute; inset:0; margin:auto; width:76px; height:76px; border:0; border-radius:50%; display:grid; place-items:center; cursor:pointer;
+  background:rgba(0, 0, 0, .5); color:var(--on-fill); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px);
+  box-shadow:0 10px 30px rgba(0, 0, 0, .35), inset 0 0 0 1px rgba(255, 255, 255, .22); opacity:0; pointer-events:none; transform:scale(.92); transition:opacity .18s ease, transform .18s ease, background .12s ease}
+.wf:not(.is-playing) .wf-big{opacity:1; pointer-events:auto; transform:none}
+.wf-big:hover{background:rgba(0, 0, 0, .64)}
+.wf-big:focus-visible, .wf-btn:focus-visible, .wf-track:focus-visible, .wf-close:focus-visible{outline:2px solid var(--on-fill); outline-offset:2px}
+.wf-big-ic{width:30px; height:30px; margin-left:3px; fill:currentColor; stroke:currentColor; stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round}
+.wf.is-ended .wf-big-ic{margin-left:0; fill:none; stroke-width:2}
+.wf-bar{position:absolute; left:0; right:0; bottom:0; display:flex; align-items:center; gap:8px; padding:30px 12px 9px;
+  background:linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, .58)); opacity:0; transition:opacity .18s ease}
+.wf:hover .wf-bar, .wf:focus-within .wf-bar, .wf:not(.is-playing) .wf-bar{opacity:1}
+.wf.is-idle .wf-bar{opacity:0}   /* 틀기 전에는 가운데 단추만 */
+.wf-btn{flex:none; width:32px; height:32px; border:0; border-radius:8px; display:grid; place-items:center; background:none; color:inherit; cursor:pointer}
+.wf-btn:hover{background:rgba(255, 255, 255, .16)}
+.wf-ic{width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+.wf-track{position:relative; flex:1; min-width:0; height:20px; display:flex; align-items:center; cursor:pointer; touch-action:none}
+.wf-track::before{content:''; position:absolute; left:0; right:0; height:4px; border-radius:999px; background:rgba(255, 255, 255, .28)}
+.wf-fill{position:absolute; left:0; right:0; height:4px; border-radius:999px; background:var(--on-fill); transform:scaleX(0); transform-origin:0 50%}
+.wf-time{flex:none; padding:0 4px; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; opacity:.88}
+/* [소리 켜기] — 음소거로 도는 동안만 오른쪽 위에 뜬다. 한 번 켜면 걷히고, 그 뒤로는 조작줄의 스피커로 켜고 끈다. */
+.wf-unmute{position:absolute; top:12px; right:12px; display:none; align-items:center; gap:6px; height:34px; padding:0 13px 0 10px; border:0; border-radius:999px; cursor:pointer;
+  background:rgba(0, 0, 0, .55); color:var(--on-fill); font:inherit; font-size:12.5px; font-weight:600; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+  box-shadow:0 6px 18px rgba(0, 0, 0, .25), inset 0 0 0 1px rgba(255, 255, 255, .18)}
+.wf-unmute:hover{background:rgba(0, 0, 0, .7)}
+.wf-unmute:focus-visible{outline:2px solid var(--on-fill); outline-offset:2px}
+.wf.is-muted.is-playing .wf-unmute{display:inline-flex}
+.wf:fullscreen{border-radius:0; aspect-ratio:auto; width:100vw; height:100vh}
+.wf:fullscreen .wf-v{object-fit:contain}
+@media (prefers-reduced-motion: reduce){ .wf-big, .wf-bar{transition:none} }
+
+/* (#5598, 상민 2026-11-24) 인사 장면의 안내 카드 — 문장 아래에 카드 5장이 선다. 카드가 서 있는 동안 [계속하기]는 숨는다(카드의 마지막 단추가 대신 누른다). */
+.ob-qcol.ob-has-guide{width:min(600px, 94%); padding-top:0; padding-bottom:24px}
+.ob-qcol.ob-has-guide .ob-in-title{margin-bottom:8px}
+.ob-qcol.ob-has-guide .ob-in-go{display:none}
+.ob-qcol.ob-has-guide .ob-in-p{font-size:14px; line-height:1.6; margin-bottom:4px}
+.ob-in-lead{color:var(--ink)}
+.ob-qcol:not(.ob-has-guide) .ob-in-lead{display:none}   /* 카드를 못 세웠으면 «다섯 장으로 보여 드릴게요» 도 뺀다 */
+.ob-in-guide{margin:12px auto 0; width:min(100%, max(340px, calc(100vh - 350px)))}   /* 낮은 화면에서도 카드의 [다음]이 접히지 않게 높이에 맞춰 줄인다(카드는 너비만큼 높다) */
+.ob-in-guide .sg-card{box-shadow:0 0 0 1px var(--line), 0 18px 44px -24px rgba(var(--shadow-ink), .32)}
+@media (prefers-reduced-motion: no-preference){ .ob-in-guide{animation:obInRise 250ms ease-out both; animation-delay:240ms} }
+@media (max-width: 640px){ .wf{border-radius:12px} .wf-time{display:none} }
+
+/* 다시 보기 창 */
+.wf-modal{position:fixed; inset:0; z-index:1200; display:grid; place-items:center; padding:56px 24px 24px; background:rgba(var(--shadow-ink), .66); -webkit-backdrop-filter:blur(6px); backdrop-filter:blur(6px)}
+.wf-modal-box{position:relative; width:min(1120px, 100%, calc((100vh - 110px) * 16 / 9))}
+.wf-close{position:absolute; right:0; top:-42px; width:34px; height:34px; border:0; border-radius:50%; display:grid; place-items:center; cursor:pointer; background:rgba(255, 255, 255, .16); color:var(--on-fill)}
+.wf-close:hover{background:rgba(255, 255, 255, .28)}
+.wf-note{margin:0; padding:40px 20px; text-align:center; font-size:14px; color:var(--on-fill)}
+/* 처음 뜨는 창(#5598) — 처음 설정을 지나 셸에 온 사람에게 한 번. 뒤의 워크스페이스가 비쳐 보이게 바탕을 옅게 깔고, 영상 위에 머리말을 세운다. */
+.wf-modal.wf-first{padding-top:92px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
+.wf-first .wf-modal-box{width:min(960px, 100%, calc((100vh - 150px) * 16 / 9))}
+.wf-first .wf{box-shadow:0 30px 80px -20px rgba(var(--shadow-ink), .6)}
+.wf-head{position:absolute; left:2px; right:48px; bottom:calc(100% + 12px); display:flex; flex-direction:column; gap:3px; color:var(--on-fill); text-shadow:0 1px 8px rgba(var(--shadow-ink), .5)}
+.wf-head b{font-size:19px; font-weight:800; letter-spacing:-.02em; color:inherit}
+.wf-head span{font-size:13px; opacity:.86; word-break:keep-all}
+.wf-first .wf-close{top:-44px}
+@media (prefers-reduced-motion: no-preference){ .wf-modal{animation:wfFade .18s ease-out both} .wf-modal-box{animation:wfRise .26s cubic-bezier(.16, 1, .3, 1) both} }
+@keyframes wfFade{ from{opacity:0} to{opacity:1} }
+@keyframes wfRise{ from{opacity:0; transform:translateY(14px) scale(.985)} to{opacity:1; transform:none} }

@@ -34,6 +34,7 @@ function deps(o: Partial<AppFrontApiDeps> & { tool?: (c: Call) => unknown } = {}
     prefsGet: async (who) => { prefs.push({ op: "get", who }); return { prefs: { a: 1 } }; },
     prefsSet: async (who, _app, patch) => { prefs.push({ op: "set", patch, who }); return { prefs: patch }; },
     gatewayBase: async () => "https://lively-46e3.app.lvly.io",
+    people: async () => [{ id: "alice", name: "앨리스", image: null, char: "앨", color: "hsl(1, 50%, 60%)" }],
     ...o,
   };
   return { d, calls, prefs };
@@ -60,6 +61,9 @@ const run = (d: AppFrontApiDeps, method: string, path: unknown, body?: unknown, 
     //  #4488 AI 실행(F1) — 입구 하나 + 둘레. 본문의 app_id 는 버리고 목록은 쿼리(status · limit)로 좁힌다.
     ["GET", "/ai/targets", undefined, "app_ai_targets", {}],
     ["POST", "/ai/runs", { prompt: "요약", schema: { type: "object" }, job: "summarize", wait: 5, app_id: "남의앱", bogus: 1 }, "app_ai_run", { prompt: "요약", schema: { type: "object" }, job: "summarize", wait: 5 }],
+    ["POST", "/ai/runs", { prompt: "깊이 비교", agent: true, model: "opus", effort: "xhigh", app_id: "남의앱" }, "app_ai_run", { prompt: "깊이 비교", agent: true, model: "opus", effort: "xhigh" }],
+    //  #5101 이어받기 — 앱 서버가 검사해 되돌릴 때 앞 실행 번호와 까닭을 싣는다(두 칸이 그대로 넘어간다 · 남의 앱 칸은 여전히 걸러진다).
+    ["POST", "/ai/runs", { prompt: "근거 id 를 다시 확인해", resume_run_id: 17, reason: "인용한 근거 id 3 이 조회 결과에 없다", app_id: "남의앱" }, "app_ai_run", { prompt: "근거 id 를 다시 확인해", resume_run_id: 17, reason: "인용한 근거 id 3 이 조회 결과에 없다" }],
     ["GET", "/ai/runs?status=done&limit=5&app_id=x", undefined, "app_ai_runs", { status: "done", limit: 5 }],
     ["GET", "/ai/runs", undefined, "app_ai_runs", {}],
     ["GET", "/ai/runs/42", undefined, "app_ai_run_get", { id: 42 }],
@@ -205,10 +209,23 @@ const run = (d: AppFrontApiDeps, method: string, path: unknown, body?: unknown, 
   const rt = readFileSync(new URL("../../web/v2/app-ui-runtime.ts", import.meta.url), "utf8");
   const tc = readFileSync(new URL("../../src/capabilities/app-tool-call.ts", import.meta.url), "utf8");
   assert.ok(rt.includes(`j.code === '${CONSENT_REQUIRED}'`), "SDK 런타임이 같은 글자로 가른다");
-  assert.ok(/body: \{ code: CONSENT_REQUIRED \}/.test(tc) && (tc.match(/code: CONSENT_REQUIRED/g) || []).length === 2, "도구 판정의 두 403(동의 없음 · 예전 범위)이 표지를 단다");
+  assert.ok(/body: \{ code: CONSENT_REQUIRED \}/.test(tc) && (tc.match(/code: CONSENT_REQUIRED/g) || []).length === 3,
+    "도구 판정의 세 403(동의 없음 · 예전 범위 도구 #4225 · 예전 범위 scope #1644)이 표지를 단다");
   const { d } = deps({ tool: () => { throw new HttpError(403, "x", { body: { code: CONSENT_REQUIRED } }); } });
   assert.ok("consent_url" in ((await run(d, "POST", "/store/sql", {})).json as object), "그 표지면 동의 자리가 붙는다");
   ok("세 자리 consent_required 일치");
+}
+
+// #5918 GET /people — 워크스페이스 얼굴 명부(lively.people 의 맨몸 길). 도구가 아니라 명부를 그대로 · GET 만 · 도구 실행 없이.
+{
+  const { d, calls } = deps();
+  const r = await run(d, "GET", "/people");
+  assert.equal(r.status, 200, "P1 /people 은 200");
+  assert.deepEqual(r.json, { people: [{ id: "alice", name: "앨리스", image: null, char: "앨", color: "hsl(1, 50%, 60%)" }] }, "P1 다 계산한 얼굴 그대로");
+  assert.equal(calls.length, 0, "P1 도구를 부르지 않는다(동의 · 도구 선언 없이)");
+  assert.equal((await run(d, "POST", "/people", {})).status, 405, "P2 GET 만");
+  assert.equal((routeAppFrontApi("GET", "/people", null) as { kind: string }).kind, "people", "P3 경로 표");
+  ok("P1~P3 /people 얼굴 명부");
 }
 
 console.log(`\n${pass} passed`);

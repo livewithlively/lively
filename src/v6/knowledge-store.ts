@@ -1,34 +1,35 @@
 // v6 knowledge 데이터 접근 — 구 knowledge_unit 대체(kind 폐기 → injection/provenance 직교축).
 //  injection=always(규칙·페르소나, 항상 주입) | recalled(검색 소환). provenance=authored | observed(외부 미러).
 //  knowledge_category(n:n)로 카테고리 매핑. 감사 org_content_audit(entity='knowledge'). 갱신 시 version+1.
-//  검색(grep·하이브리드·유사·추천)은 knowledge-search.ts, 링크·위키링크·그래프는 knowledge-links.ts 로 분리(#1313 R21).
+//  검색(grep·하이브리드)은 knowledge-search.ts, 유사·추천은 knowledge-similar.ts, 링크·위키링크·그래프는 knowledge-links.ts 로 분리(#1313 R21).
 //  둘 다 아래에서 **재수출**한다 — 이 모듈이 지식 표면의 배럴이라 기존 호출부(40+)는 무수정이다.
 import { itemsPool } from "../db/client.js";
 import { q, one, withTx, type Db } from "../db/client.js";
+import { HttpError } from "../http-error.js";
 import { isJsonObject, jsonEqual, mergeFieldsPatch } from "./knowledge-fields.js";
 import { restoreSnapshot, type WriteCtx } from "./content-audit.js";
 import { embeddingInputText } from "./embedding-provider.js";
 // 쓰기 경로 임베딩 비동기화(#1053) — 저장 시 인라인 임베딩 대신 pending 마킹 후 백그라운드 스윕에 위임.
-import { markEmbeddingPending, KNOWLEDGE_TARGET } from "./embedding-backfill.js";
+import { markEmbeddingPending, clearEmbedding, nudgeAutoBackfill, KNOWLEDGE_TARGET } from "./embedding-backfill.js";
+import { syncKnowledgeLexSoon } from "./knowledge-lex-store.js";
 // 검색 공용 유틸(#631 분리) — grep 매처를 목록 필터(knowledgeListFilter)가 knowledge_grep 과 같은 의미로 쓴다.
 import { parseGrep, grepWhere } from "./search-util.js";
 import { visibleListIds, projectRowListId, PUBLIC_VIEWER, type Viewer } from "./visibility.js";
 // 공용 프리미티브(#1313 R21) — 검색·링크와 함께 쓰는 슬러그·감사·가시성 술어·아이콘 표현식.
-import { knowledgeVisWhere, slugify, auditKnowledge, K_ICON_EXPR, forgetClassifierSeen } from "./knowledge-common.js";
+import { knowledgeVisWhere, slugify, resolveKnowledgeName, auditKnowledge, K_ICON_EXPR, forgetClassifierSeen } from "./knowledge-common.js";
 import { listKnowledgeLinks, materializeWikiLinksBestEffort, type WikiLinkResult } from "./knowledge-links.js";
+import { withDerivedTx } from "./derived-visibility.js";
 
 // PUBLIC_VIEWER 는 Viewer 개념이라 visibility.ts 로 옮겼다(#1291) — 여기 두면 상수 하나 때문에
 //  터미널·커넥터 같은 hot 모듈이 지식 스토어 전체를 끌어온다. 기존 import 경로는 아래 재export 로 유지.
 export { PUBLIC_VIEWER } from "./visibility.js";
 // 같은 이유로 슬러그·가시성 술어는 knowledge-common.ts(#1313 R21) — 기존 import 경로는 이 재수출로 유지.
-export { slugify, knowledgeVisWhere } from "./knowledge-common.js";
-// 검색(#1313 R21) — 구현은 knowledge-search.ts. 표면은 종전 그대로.
-export {
-  countKnowledgeGrep, searchKnowledge, hybridSearchKnowledge, findSimilarKnowledge, findRecommendedKnowledge,
-} from "./knowledge-search.js";
-export type {
-  KnowledgeSearchRow, KnowledgeGrepMode, KnowledgeSimilarRow, KnowledgeRecommendRow,
-} from "./knowledge-search.js";
+export { slugify, resolveKnowledgeName, pickKnowledgeName, knowledgeVisWhere } from "./knowledge-common.js";
+// 검색(#1313 R21) — 구현은 knowledge-search.ts · knowledge-similar.ts. 표면은 종전 그대로.
+export { countKnowledgeGrep, searchKnowledge, hybridSearchKnowledge } from "./knowledge-search.js";
+export { findSimilarKnowledge, findRecommendedKnowledge } from "./knowledge-similar.js";
+export type { KnowledgeSearchRow, KnowledgeGrepMode } from "./knowledge-search.js";
+export type { KnowledgeSimilarRow, KnowledgeRecommendRow } from "./knowledge-similar.js";
 // 링크·위키링크·그래프(#1313 R21) — 구현은 knowledge-links.ts. 표면은 종전 그대로.
 export {
   linkKnowledge, unlinkKnowledge, listKnowledgeLinks, resolveWikiLinkTargets, materializeWikiLinks,
@@ -41,10 +42,12 @@ export type { KnowledgeLinkRow, WikiLinkResult } from "./knowledge-links.js";
 // visibility(#1291) — **복원이 잠금을 되살리려면 스냅샷에 들어 있어야 한다.** restoreSnapshot 은 K_COLS 에
 //  있는 키만 INSERT 하므로, 여기 없으면 삭제된 members 지식이 복원될 때 DDL 기본값(open)으로 풀린다
 //  (grant 테이블은 CASCADE 로 이미 비어 있어 되돌릴 근거도 함께 사라진다).
+// searchable(#5169 검색 제외) — 같은 이유로 여기 둔다: 복원이 «검색 제외» 를 되살려야 하고, 목록·상세가 표시를 그린다.
+// superseded_by — 같은 이유: 복원이 후속 포인터를 되살려야 한다(끊긴 포인터 정리는 restoreKnowledge).
 const K_COLS =
-  `name, title, body_md, injection, provenance, lifecycle, supersedes, confidence, source,
+  `name, title, body_md, injection, provenance, lifecycle, supersedes, superseded_by, confidence, source,
    external_system, external_instance, external_id, external_url, occurred_at, last_synced_at,
-   as_of, parent_name, summary, author, source_ref, sort, is_wiki, type, is_folder, visibility, version, created_at, updated_at, updated_by`;
+   as_of, parent_name, summary, author, source_ref, sort, is_wiki, searchable, type, is_folder, visibility, version, created_at, updated_at, updated_by`;
 const K_SEL = K_COLS.split(",").map((c) => "k." + c.trim()).join(", ");
 // 목록 전용 경량 SELECT(#1091) — body_md 만 뺀다. 사이드바 트리·검색·홈 카드 보강은 본문을 한 글자도 안 쓰는데,
 //  전량(수백 건 × 평균 8KB)을 실어 나르고 있었다(위키 홈 첫 화면 ~4MB). 발췌(deck)를 그리는 화면만 full 을 쓴다.
@@ -54,7 +57,7 @@ export interface KnowledgeRow {
   name: string; title: string | null; body_md: string;
   injection: string; provenance: string; lifecycle: string;
   confidence: string; source: string; summary: string | null;
-  sort: number; is_wiki: boolean; is_folder: boolean; version: number; updated_at: string;
+  sort: number; is_wiki: boolean; searchable: boolean; is_folder: boolean; version: number; updated_at: string;
   [k: string]: unknown;
 }
 
@@ -65,6 +68,7 @@ export interface KnowledgeRow {
 export interface KnowledgeFilter {
   categoryId?: number; uncategorized?: boolean; injection?: string; provenance?: string;
   lifecycle?: string; q?: string; limit?: number; offset?: number; orderBy?: string; is_wiki?: boolean; type?: string;
+  searchable?: boolean;   // #5169 — false 면 «검색 제외» 지식만(어떤 문서가 빠져 있나). 미지정이면 둘 다(목록은 검색이 아니다)
   light?: boolean;   // #1091 본문(body_md) 제외 — 트리·검색·카드 보강처럼 발췌를 안 그리는 소비자용
   /** #3872 — 설치가 심은 «손 안 댄 시드»(updated_by='system', org/delivery/seed-content.ts)를 뺀다. 처음 설정의 «이미 쌓인
    *  지식 N건» 은 사람·AI 가 만든 것만 세야 한다 — 기본 탑재 사용 설명서 3건을 «팀이 쌓아 온 지식» 이라고 읽어 줬다
@@ -94,6 +98,7 @@ export function knowledgeListFilter(f: KnowledgeFilter): { join: string; where: 
   if (f.provenance) { params.push(f.provenance); wh.push(`k.provenance=$${params.length}`); }
   if (f.type) { params.push(f.type); wh.push(`k.type=$${params.length}`); }   // #290 page-type 필터
   if (f.is_wiki != null) { params.push(f.is_wiki); wh.push(`k.is_wiki=$${params.length}`); }
+  if (f.searchable != null) { params.push(f.searchable); wh.push(`k.searchable=$${params.length}`); }   // #5169 검색 제외 거르기
   if (f.excludeSeed) wh.push(`COALESCE(k.updated_by,'') <> 'system'`);   // #3872 시드 제외(onboarding.ts 와 같은 식)
   // lifecycle: 미지정=active(격리 불변식의 뿌리 — 검색·recall·주입이 전부 이 기본값에 기댄다).
   //  #783 콤마 다중값 허용('active,pending') — WIKI 사이드바 트리가 검토 대기 지식을 배지와 함께 띄우기 위함.
@@ -133,7 +138,7 @@ export async function listKnowledge(f: KnowledgeFilter = {}, viewer?: Viewer): P
   // icon/cover(#657, props_ui) — 목록 행 아이콘·갤러리 카드 커버용 얕은 노출(전체 props_ui 는 상세 전용 유지).
   // category_key/name(#783) — 목록 행에 소속 도메인 표시(검토 큐가 도메인별로 묶고, 에이전트도 목록에서 분류를 본다).
   //  단일 카테고리 정책(#290)이라 LATERAL LIMIT 1 — 행 증식 없음(DISTINCT 와도 무해).
-  return q(itemsPool,
+  return maskHiddenPointers(await q(itemsPool,
     `SELECT DISTINCT ${f.light ? K_SEL_LIGHT : K_SEL}, ${K_ICON_EXPR}, k.props_ui->>'cover' AS cover,
             cat.key AS category_key, cat.name AS category_name
      FROM knowledge k ${join}
@@ -141,7 +146,29 @@ export async function listKnowledge(f: KnowledgeFilter = {}, viewer?: Viewer): P
        SELECT cc.key, cc.name FROM knowledge_category kc2 JOIN category cc ON cc.id=kc2.category_id
         WHERE kc2.name=k.name AND kc2.state<>'rejected' ORDER BY kc2.category_id LIMIT 1
      ) cat ON true
-     ${where} AND ${vis} ORDER BY ${order} LIMIT ${limP} OFFSET ${offP}`, params);
+     ${where} AND ${vis} ORDER BY ${order} LIMIT ${limP} OFFSET ${offP}`, params) as KnowledgeRow[], viewer);
+}
+
+// 대체·후속 포인터(supersedes·superseded_by)는 다른 지식의 이름을 담는다. 행 단위 공개범위(knowledgeVisWhere)는 칸 안의 이름을
+//  거르지 않으므로, 보는 사람에게 안 보이는 지식을 가리키면 응답에서 비운다. 없는 지식을 가리키는 이름은 그대로 둔다 — 그래서
+//  null 과 이름으로 «없음» 과 «숨음» 이 갈리지만, 이름의 존재 여부는 knowledge_save 의 이름 충돌로 이미 알 수 있어 새로 새는 것은 없다.
+//  스냅샷·복원용 K_COLS 와 스토어 반환값은 손대지 않는다 — 응답에만 거는 거름이다(쓰기 도구 응답은 knowledge/shared.ts withPointerMask).
+export async function maskHiddenPointers<T extends Record<string, unknown>>(rows: T[], viewer: Viewer | undefined): Promise<T[]> {
+  if (viewer === null) return rows;
+  const refs = [...new Set(rows.flatMap((r) => [r.supersedes, r.superseded_by]).filter((v): v is string => typeof v === "string" && v !== ""))];
+  if (!refs.length) return rows;
+  const params: unknown[] = [refs];
+  const vis = await knowledgeVisWhere(viewer, params);
+  if (vis === "TRUE") return rows;
+  const hidden = new Set((await q(itemsPool,
+    `SELECT k.name FROM knowledge k WHERE k.name = ANY($1::text[]) AND NOT (${vis})`, params)).map((r) => String(r.name)));
+  if (!hidden.size) return rows;
+  return rows.map((r) => {
+    const out: Record<string, unknown> = { ...r };
+    if (hidden.has(r.supersedes as string)) out.supersedes = null;
+    if (hidden.has(r.superseded_by as string)) out.superseded_by = null;
+    return out as T;
+  });
 }
 
 // #709 총계 — 같은 필터의 전체 건수(페이징 메타 total/has_more 용). 목록의 DISTINCT 와 일치하도록 count(DISTINCT k.name).
@@ -193,8 +220,9 @@ export async function listWikiPins(
 export async function getKnowledge(name: string, viewer?: Viewer): Promise<(KnowledgeRow & { categories: unknown[]; links?: unknown; sources?: unknown[] }) | undefined> {
   // fields 는 목록(K_COLS)엔 무겁고 상세엔 필수(#551 노션 속성 패널) — 상세 조회에서만 포함.
   //  props_ui(#592 항목 단위 속성 노출 오버라이드)도 fields 와 같은 취급(상세 전용).
-  const k = await one(itemsPool, `SELECT ${K_SEL}, k.fields, k.props_ui FROM knowledge k WHERE k.name=$1`, [name]);
-  if (!k) return undefined;
+  const row = await one(itemsPool, `SELECT ${K_SEL}, k.fields, k.props_ui FROM knowledge k WHERE k.name=$1`, [name]);
+  if (!row) return undefined;
+  const [k] = await maskHiddenPointers([row], viewer);
   const categories = await q(itemsPool,
     `SELECT kc.category_id, kc.state, c.key, c.name
      FROM knowledge_category kc JOIN category c ON c.id=kc.category_id WHERE kc.name=$1`, [name]);
@@ -268,11 +296,13 @@ export async function knowledgeTreeData(system: string, limit = 20000, viewer?: 
 export interface UpsertFacetInput {
   injection?: string; provenance?: string; summary?: string | null; sort?: number; is_wiki?: boolean; type?: string | null;
   is_folder?: boolean; parent_name?: string | null;   // #592 폴더·트리 위치 — 본문만 편집해도 유실 금지(같은 불변식)
+  searchable?: boolean;   // #5169 검색 제외 — 앱이 문서를 다시 올릴 때마다 실지 않아도 «검색 제외» 가 풀리지 않게(같은 불변식)
+  supersedes?: string | null;   // summary 와 같은 3상 — 미전송=보존 · null=비움 · 값=설정
 }
 /** 병합 결과 — INSERT VALUES / ON CONFLICT DO UPDATE(is_wiki=EXCLUDED.is_wiki 등) 파라미터로 그대로 사용. */
 export interface ResolvedFacets {
   injection: string; provenance: string; summary: string | null; sort: number; isWiki: boolean; type: string | null;
-  isFolder: boolean; parentName: string | null;
+  isFolder: boolean; parentName: string | null; searchable: boolean; supersedes: string | null;
 }
 /**
  * upsert facet 병합 규칙 — "명시(undefined 아님) 우선 → 없으면 기존(before) 보존 → 신규(before=null)면 기본값".
@@ -291,6 +321,11 @@ export function resolveUpsertFacets(input: UpsertFacetInput, before: Record<stri
     // #592: 폴더 플래그·트리 위치도 같은 클래스 — 본문만 편집하는 저장이 폴더를 문서로 리셋하거나 트리에서 떼어내면 안 된다.
     isFolder: input.is_folder !== undefined ? input.is_folder : ((before?.is_folder as boolean) ?? false),
     parentName: input.parent_name !== undefined ? input.parent_name : ((before?.parent_name as string | null) ?? null),
+    // #5169 검색 제외 — 기본은 검색 대상(true). false 는 명시로만 생기고, 미전송 저장은 기존 값을 지킨다.
+    searchable: input.searchable !== undefined ? input.searchable : ((before?.searchable as boolean | undefined) ?? true),
+    // 종전엔 미전송이 곧 비움이라 본문만 고치는 저장(edit·append·리비전 승인)이 대체 표시를 지웠다. null 을 «비움» 으로 남겨 두는
+    //  까닭: 보존만 넣으면 되돌리기·«이 버전으로 되돌리기» 가 값을 지울 길이 없어진다(undo.ts knowledgeUpsertInput 이 null 을 그대로 넘긴다).
+    supersedes: input.supersedes !== undefined ? input.supersedes : ((before?.supersedes as string | null) ?? null),
   };
 }
 
@@ -309,8 +344,16 @@ export function appendBody(base: string, chunk: string): string {
   const c = normalizeAppendChunk(chunk);
   if (!b) return c;
   if (!c) return b;
+  // 표 끝에 표 행을 붙이면 빈 줄 없이 잇는다 — 빈 줄이 끼면 붙인 행이 머리 없는 별개 표가 되어 표로 보이지 않는다
+  //  (행을 쌓는 원장이 이렇게 깨져 있었다).
+  //  조각이 머리줄·구분줄로 시작하는 새 표면 따로 둔다.
+  const lastLine = b.slice(b.lastIndexOf("\n") + 1);
+  const [first, second = ""] = c.split("\n", 2);
+  if (TABLE_ROW_RE.test(lastLine) && TABLE_ROW_RE.test(first) && !TABLE_SEP_LINE_RE.test(second)) return `${b}\n${c}`;
   return `${b}\n\n${c}`;
 }
+const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
+const TABLE_SEP_LINE_RE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // 조각 정규화 — appendBody 와 isDuplicateAppend 가 반드시 같은 문자열을 봐야 해서 한 곳에 둔다
 //  (다르면 '붙인 것'과 '중복 판정 대상'이 어긋나 감지가 헛돈다).
@@ -366,7 +409,9 @@ export function applyKnowledgeEdits(base: string, edits: KnowledgeEdit[]): strin
       const head = oldText.slice(0, 60).replace(/\n/g, "⏎");
       throw new Error(`${at}: 본문에 ${count}곳 있어 어디를 바꿀지 모호합니다 — "${head}${oldText.length > 60 ? "…" : ""}". 앞뒤를 더 붙여 유일하게 만들거나, 전부 바꾸려면 replace_all: true 로 명시하세요.`);
     }
-    out = e.replace_all ? out.split(oldText).join(newText) : out.replace(oldText, newText);
+    // 함수로 넘겨 new 를 글자 그대로 넣는다 — 문자열로 넘기면 $&·$'·$`·$$ 를 치환 패턴으로 해석해
+    //  셸 예시·정규식·가격 표기가 든 문단이 조용히 바뀐다.
+    out = e.replace_all ? out.split(oldText).join(newText) : out.replace(oldText, () => newText);
   });
   return out;
 }
@@ -417,21 +462,45 @@ async function assertTreeParent(childName: string, parentName: string): Promise<
  *  · visibility: INSERT 때의 공개범위(수정엔 안 쓴다 — 공개범위는 이 함수가 바꾸지 않는다).
  *  · deferPost: 임베딩 표시·위키링크 엣지를 커밋 **뒤**로 미룬다(post 로 돌려준다). 위키링크는 제 연결로 knowledge_link 를
  *    쓰는데, 그 FK 가 아직 커밋 안 된 이 행을 기다려 트랜잭션이 스스로를 기다리게 된다.
+ *  · expectedVersion: 판 대조(CAS) — 지금 행의 version 이 이 값일 때만 고친다. 행이 없거나 판이 다르면 아무것도 쓰지 않고
+ *    KnowledgeVersionConflictError. 읽기(before)·대조·쓰기를 행을 잡은 한 트랜잭션에서 한다 — db 를 안 주면 여기서 트랜잭션을 열고,
+ *    주면 그 트랜잭션 안에서 잡는다(트랜잭션이 아닌 연결을 주지 마라 — 그땐 쓰기 문장의 조건만 남는다).
+ *  · nameResolved: input.name 이 이미 resolveKnowledgeName 을 거친 이름이다 — 다시 해석하지 않고 그 이름의 행을 쓴다.
+ *    knowledge_save 가 핸들러에서 해석한 이름을 넘긴다(공개범위 검사 · 게이트 · 쓰기가 한 이름을 보고, 저장마다 조회 하나가 준다).
  */
-export interface UpsertKnowledgeOpts { db?: Db; insertOnly?: boolean; visibility?: "open" | "members"; deferPost?: boolean }
+export interface UpsertKnowledgeOpts { db?: Db; insertOnly?: boolean; visibility?: "open" | "members"; deferPost?: boolean; expectedVersion?: number; nameResolved?: boolean }
 export class KnowledgeExistsError extends Error {
   constructor(public readonly knowledgeName: string) { super(`지식 '${knowledgeName}' 이(가) 이미 있습니다`); }
 }
+/** expectedVersion 대조가 어긋났다 — 아무것도 쓰지 않았다. currentVersion 은 지금 판(행이 없으면 null). */
+export class KnowledgeVersionConflictError extends Error {
+  constructor(
+    public readonly knowledgeName: string, public readonly expectedVersion: number, public readonly currentVersion: number | null,
+  ) {
+    // 문구에 '없음'·'허용' 같은 토큰을 넣지 않는다 — 호출부가 바꾸지 못하고 새면 rest-util 이 그 토큰으로 404·400 을 매긴다.
+    super(`지식 '${knowledgeName}' 의 판이 대조한 값과 달라 쓰지 않았습니다(기대 ${expectedVersion} · 지금 ${currentVersion ?? "-"})`);
+  }
+}
 
 export async function upsertKnowledge(
-  input: { name?: string; title?: string; body_md: string; injection?: string; provenance?: string; lifecycle?: string; confidence?: string; source?: string; supersedes?: string; summary?: string | null; sort?: number; is_wiki?: boolean; type?: string | null; category?: string | string[]; is_folder?: boolean; parent_name?: string | null },
+  input: { name?: string; title?: string; body_md: string; injection?: string; provenance?: string; lifecycle?: string; confidence?: string; source?: string; supersedes?: string | null; summary?: string | null; sort?: number; is_wiki?: boolean; type?: string | null; category?: string | string[]; is_folder?: boolean; parent_name?: string | null; searchable?: boolean },
   ctx?: WriteCtx,
   opts: UpsertKnowledgeOpts = {},
 ): Promise<KnowledgeRow & { wikilinks?: WikiLinkResult; post?: () => Promise<WikiLinkResult | undefined> }> {
+  const cas = opts.expectedVersion ?? null;
+  // 판 대조는 읽기·대조·쓰기를 한 트랜잭션에서 한다 — 풀로 불렸으면 트랜잭션을 열어 그 안에서 다시 부르고,
+  //  임베딩·위키링크(post)는 커밋 뒤에 돌린다(deferPost 와 같은 까닭).
+  if (cas != null && !opts.db) {
+    const r = await withTx((client) => upsertKnowledge(input, ctx, { ...opts, db: client, deferPost: true }));
+    if (opts.deferPost) return r;
+    const { post, ...row } = r;
+    const wikilinks = await post?.();
+    return wikilinks ? { ...row, wikilinks } : row;
+  }
   const db: Db = opts.db ?? itemsPool;
   let name: string;
   if (input.name) {
-    name = slugify(input.name);
+    name = opts.nameResolved ? input.name : await resolveKnowledgeName(input.name);
   } else {
     const base = slugify(input.title || input.body_md.slice(0, 40));
     name = base;
@@ -440,15 +509,28 @@ export async function upsertKnowledge(
       name = `${base}-${i}`;
     }
   }
-  const before = await one(db, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1`, [name]);
+  //  판 대조면 행을 잡고 읽는다 — 대조한 판 그대로 쓰게. FOR UPDATE 가 아니라 NO KEY 다: 이 행을 가리키는 FK 삽입(위키링크·
+  //   카테고리)의 KEY SHARE 와 부딪치지 않게(derived-visibility.ts 의 잠금 규칙). 아래 ON CONFLICT DO UPDATE 가 거는 잠금도 같은 세기다.
+  const before = await one(db, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1${cas != null ? " FOR NO KEY UPDATE" : ""}`, [name]);
   if (opts.insertOnly && before) throw new KnowledgeExistsError(name);
+  if (cas != null && Number(before?.version) !== cas) {
+    throw new KnowledgeVersionConflictError(name, cas, before ? Number(before.version) : null);
+  }
   // 단일 카테고리(#290): 단일 키 문자열 또는 배열(커넥터 호환) 정규화. 미존재 key 는 INSERT 전 차단(미분류·오타 방지).
   const catKeys = Array.isArray(input.category) ? input.category : (input.category != null ? [input.category] : []);
   const catIds: number[] = [];
   for (const key of catKeys) {
-    const cat = await one(db, `SELECT id FROM category WHERE key=$1 AND state<>'merged' LIMIT 1`, [key]);
+    const cat = await one(db, `SELECT id, state FROM category WHERE key=$1 AND state<>'merged' LIMIT 1`, [key]) as
+      { id: number; state: string } | undefined;
     if (!cat) throw new Error(`category '${key}' 없음 — category_list 로 확인하세요`);
-    catIds.push((cat as { id: number }).id);
+    //  비활성 분류는 새 지식을 받지 않는다 — 비활성 전환은 «활성 지식이 하나도 없다» 를 확인하고 하는데(assertDeprecatable),
+    //   저장이 비활성 분류를 받으면 그 약속이 뒤에서 깨진다. 이미 그 분류에 든 지식을 같은 분류로 다시 저장하는 것은 옮김이 아니라 받는다.
+    //   여기는 지식 행을 쓰기 전에 거절하려는 앞 검사다(잠금 없음). 경합까지 닫는 판정은 linkKnowledgeCategory 가 잠근 채로 다시 한다.
+    if (cat.state !== "active" && !(before && await one(db,
+      `SELECT 1 FROM knowledge_category WHERE name=$1 AND category_id=$2 AND state<>'rejected'`, [name, cat.id]))) {
+      throw new HttpError(400, inactiveCategoryMessage(key, cat.state));
+    }
+    catIds.push(cat.id);
   }
   // 신규 지식: category(단일) + type(page-type) 둘 다 필수(#290). 기존 편집은 보존(생략 허용).
   if (!before && !catIds.length) {
@@ -461,7 +543,7 @@ export async function upsertKnowledge(
   const confidence = input.confidence ?? (ctx?.source === "mcp" ? "ai" : "human");
   // injection/provenance/summary/sort/is_wiki/type/is_folder/parent_name: 명시 우선 → 없으면 기존(before) 보존 → 신규 기본값.
   //  편집 저장(본문만)이 WIKI 핀 is_wiki 등 미전송 facet 을 조용히 유실하지 않게 하는 불변식 — 단일 진실 resolveUpsertFacets(#345 회귀 방지, knowledge-store.test.ts).
-  const { injection, provenance, summary, sort, isWiki, type, isFolder, parentName } = resolveUpsertFacets(input, before);
+  const { injection, provenance, summary, sort, isWiki, type, isFolder, parentName, searchable, supersedes } = resolveUpsertFacets(input, before);
   // #592 폴더: 본문 없는 트리 노드라 title 이 유일한 표시명 — 신규 폴더는 title 필수(빈 body_md 완화는 capability 쪽).
   if (!before && isFolder && !input.title?.trim()) {
     throw new Error("폴더(is_folder) 생성에는 title 이 필수입니다.");
@@ -484,20 +566,25 @@ export async function upsertKnowledge(
   // #4824 $17 visibility — INSERT 때만(ON CONFLICT DO UPDATE 는 안 건드린다). 미지정이면 종전 DDL 기본값과 같은 'open'.
   //  insertOnly 면 겹친 이름을 덮어쓰지 않는다(DO NOTHING → 행 없음 → KnowledgeExistsError).
   const ins = await db.query(
-    `INSERT INTO knowledge(name, title, body_md, injection, provenance, lifecycle, supersedes, confidence, source, summary, sort, is_wiki, type, is_folder, parent_name, version, updated_at, updated_by, visibility)
-     VALUES($1,$2,$3,$4,$5,$16,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,now(),$15,$17)
+    `INSERT INTO knowledge(name, title, body_md, injection, provenance, lifecycle, supersedes, confidence, source, summary, sort, is_wiki, type, is_folder, parent_name, version, updated_at, updated_by, visibility, searchable)
+     VALUES($1,$2,$3,$4,$5,$16,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,now(),$15,$17,$18)
      ${opts.insertOnly ? "ON CONFLICT (tenant_id, name) DO NOTHING RETURNING name" : `ON CONFLICT (tenant_id, name) DO UPDATE SET
        title=COALESCE(EXCLUDED.title, knowledge.title), body_md=EXCLUDED.body_md,
        injection=EXCLUDED.injection, provenance=EXCLUDED.provenance, supersedes=EXCLUDED.supersedes,
        confidence=EXCLUDED.confidence, source=EXCLUDED.source,
        summary=EXCLUDED.summary, sort=EXCLUDED.sort, is_wiki=EXCLUDED.is_wiki, type=COALESCE(EXCLUDED.type, knowledge.type),
-       is_folder=EXCLUDED.is_folder, parent_name=EXCLUDED.parent_name,
-       version=knowledge.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`}`,
-    [name, input.title ?? null, input.body_md, injection, provenance, input.supersedes ?? null, confidence, input.source ?? "authored", summary, sort, isWiki, type, isFolder, parentName, ctx?.actor ?? null,
+       is_folder=EXCLUDED.is_folder, parent_name=EXCLUDED.parent_name, searchable=EXCLUDED.searchable,
+       version=knowledge.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by${cas != null ? `
+       WHERE knowledge.version = $19` : ""}`}`,
+    [name, input.title ?? null, input.body_md, injection, provenance, supersedes, confidence, input.source ?? "authored", summary, sort, isWiki, type, isFolder, parentName, ctx?.actor ?? null,
      // #638 $16 lifecycle — 신규는 input.lifecycle(자동 인입이 검토대기로 pending 지정) ?? 'active'. 재저장은 ON CONFLICT DO UPDATE 가 lifecycle 미포함이라 기존 보존(승인 전환은 set_lifecycle 로만).
      input.lifecycle ?? "active",
-     opts.visibility ?? "open"]);
+     opts.visibility ?? "open",
+     searchable,   // $18 #5169 검색 제외 — 미전송이면 기존 값(resolveUpsertFacets)
+     ...(cas != null ? [cas] : [])]);   // $19 판 대조 — 있을 때만
   if (opts.insertOnly && !ins.rowCount) throw new KnowledgeExistsError(name);
+  //  판 대조 — 잡은 행이라 보통 여기선 어긋나지 않는다. 0행이면 쓰지 않은 것이다(트랜잭션이 아닌 연결을 받았을 때의 마지막 대조).
+  if (cas != null && !ins.rowCount) throw new KnowledgeVersionConflictError(name, cas, await getKnowledgeVersion(name, db));
   const after = await one(db, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1`, [name]);
   await auditKnowledge(name, before ? "update" : "insert", before, after, ctx, db);
   // #290 단일 카테고리: 첫 카테고리만 적용(linkKnowledgeCategory 가 replace). 2+ 전달은 정책상 경고하고 무시.
@@ -514,13 +601,26 @@ export async function upsertKnowledge(
   // #907 본문 [[…]] → 자동 엣지. 스토어 층에 두는 이유: 리비전 승인(knowledge-revision-store)·undo 등 **모든 upsert
   //  writer** 가 본문을 바꾸면 엣지도 따라가야 한다(capability 에만 두면 그 경로들이 조용히 어긋난다).
   //  미매칭은 예외가 아니라 경고다 — 호출부가 응답에 실어 붕 뜬 링크를 알린다(#907 목표2).
+  //  #5169 검색 제외 — 벡터를 두지 않는다(남아 있던 것은 비운다). 검색 대상으로 돌아오면 비어 있는 벡터를 스윕이 채우므로
+  //   글이 그대로여도 한 번 깨운다(대상 필터 KNOWLEDGE_TARGET.activeFilter 가 searchable 을 본다).
+  const wasSearchable = (before?.searchable as boolean | undefined) !== false;
   const post = async (): Promise<WikiLinkResult | undefined> => {
-    if (newEmbedText && (!before || newEmbedText !== oldEmbedText)) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
+    if (!searchable) await clearEmbedding(KNOWLEDGE_TARGET, name);
+    else if (newEmbedText && (!before || newEmbedText !== oldEmbedText)) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
+    else if (!wasSearchable) nudgeAutoBackfill();
+    syncKnowledgeLexSoon(name);   // #5201 낱말 색인 — 저장하자마자 이름으로 찾는 길. 놓쳐도 스윕이 맞춘다
     return materializeWikiLinksBestEffort(name, input.body_md);
   };
   if (opts.deferPost) return { ...after, post };
   const wikilinks = await post();
   return wikilinks ? { ...after, wikilinks } : after;
+}
+
+// 지금 knowledge 행이 있는 이름만(#5100 — 지운 문서의 남은 행(감사 이력 · 수정 제안)을 앱 맥락 범위에서 가른다).
+export async function existingKnowledgeNames(names: readonly string[]): Promise<Set<string>> {
+  if (!names.length) return new Set();
+  const rows = await q(itemsPool, `SELECT name FROM knowledge WHERE name = ANY($1::text[])`, [[...names]]);
+  return new Set(rows.map((r) => String(r.name)));
 }
 
 // 얕은 게이트 필드 조회 — lifecycle 가드용(#783 자가승인 차단 · #638 미러 복원 금지).
@@ -530,12 +630,70 @@ export async function getKnowledgeGateFields(name: string): Promise<{ lifecycle?
   return (r as { lifecycle?: string; provenance?: string; external_system?: string | null } | undefined) ?? {};
 }
 
-export async function setKnowledgeLifecycle(name: string, lifecycle: string, ctx?: WriteCtx): Promise<KnowledgeRow> {
-  const before = await one(itemsPool, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1`, [name]);
-  if (!before) throw new Error(`지식 '${name}' 없음`);
-  const after = await one(itemsPool,
-    `UPDATE knowledge SET lifecycle=$2, updated_at=now() WHERE name=$1 RETURNING ${K_COLS}`, [name, lifecycle]);
-  await auditKnowledge(name, "set_lifecycle", before, after, ctx);
+/** 지금 판(행이 없으면 null) — 판 대조(expected_version)를 쓰기 자리에서 다시 볼 때. */
+export async function getKnowledgeVersion(name: string, db: Db = itemsPool): Promise<number | null> {
+  const r = await one(db, `SELECT version FROM knowledge WHERE name=$1`, [name]);
+  return r ? Number((r as { version: unknown }).version) : null;
+}
+
+/**
+ * lifecycle 전환 + 후속 포인터(superseded_by).
+ *  · superseded 로 바꾸려면 후속(supersededBy)이 있어야 한다 — 없으면 400. 이미 superseded 이고 포인터가 있으면 보내지 않아도
+ *    그대로 두고, 다른 이름을 보내면 바꾼다(포인터 없이 superseded 가 된 옛 행에 나중에 붙이는 길이기도 하다).
+ *  · 후속은 지금 active 이고 자기 자신이 아니어야 한다. 그래서 체인에 고리가 생길 수 없다(고리 검사는 따로 두지 않는다).
+ *  · 그 밖의 lifecycle 로 바꾸면 포인터를 비운다 — 포인터는 superseded 일 때만 뜻이 있다.
+ *  · 미러 행(external_system)은 superseded 로 못 바꾼다 — 다음 싱크가 원본 상태로 lifecycle 을 되돌려 포인터만 남는다.
+ *  옛 지식과 후속을 이름 순(COLLATE "C" — derived-visibility.ts 의 지식 잠금과 같은 순서)으로 행 잠금한 뒤 판정한다. 잠그지 않으면 A→B 와 B→A 가 동시에 «상대가 active» 를 보고 둘 다
+ *  superseded 가 되고, 후속을 지우는 쪽(deleteKnowledge)도 판정과 쓰기 사이에 끼어든다. 잠금 모드가 FOR NO KEY UPDATE 인 까닭은
+ *  지식을 가리키는 FK 삽입(링크·분류·자료 연결)이 거는 KEY SHARE 와 부딪치지 않게다(derived-visibility.ts 와 같은 선택).
+ *  판정 오류를 여기(스토어)에서 HttpError 로 던지는 까닭: 되돌리기(undo.ts)는 이 함수를 직접 불러 핸들러 가드를 거치지 않는다.
+ *  allowNoPointer — 되돌리기 전용. 스냅샷이 «포인터 없이 superseded»(이 칸 이전·배포 중 옛 버전이 만든 옛 행)일 때 그 상태 그대로
+ *   되살린다(후속을 안 주면 400 대신 포인터 없이). 새 전환의 길은 아니다 — 도구(knowledge_set_lifecycle)는 이 옵션을 넘기지 않는다.
+ *   후속을 준 경우(스냅샷에 포인터가 있는 경우)의 판정은 그대로라, 그 사이 후속이 사라졌으면 여전히 400 이다.
+ */
+export async function setKnowledgeLifecycle(
+  name: string, lifecycle: string, ctx?: WriteCtx, opts: { supersededBy?: string | null; allowNoPointer?: boolean } = {},
+): Promise<KnowledgeRow> {
+  const want = opts.supersededBy;
+  if (lifecycle !== "superseded" && want != null) {
+    throw new HttpError(400, "superseded_by 는 lifecycle='superseded' 로 바꿀 때만 받습니다 — 다른 상태로 바꾸면 후속 포인터는 비워집니다.");
+  }
+  const after = await withDerivedTx(async (client) => {
+    const lockNames = lifecycle === "superseded" && want && want !== name ? [name, want] : [name];
+    const rows = await q(client,
+      `SELECT ${K_SEL} FROM knowledge k WHERE k.name = ANY($1::text[]) ORDER BY k.name COLLATE "C" FOR NO KEY UPDATE`, [lockNames]) as KnowledgeRow[];
+    const before = rows.find((r) => r.name === name);
+    if (!before) throw new Error(`지식 '${name}' 없음`);
+    let pointer: string | null = null;
+    if (lifecycle === "superseded") {
+      if (before.external_system) {
+        throw new HttpError(400, "외부 미러 지식은 superseded 로 바꿀 수 없습니다 — 미러의 상태는 원본이 정하고, 다음 싱크가 되돌립니다. 원본에서 보관하세요.");
+      }
+      if (want === undefined && before.lifecycle === "superseded" && before.superseded_by) {
+        pointer = before.superseded_by as string;
+      } else if (!want) {
+        if (!opts.allowNoPointer) {
+          throw new HttpError(400, "superseded 로 바꾸려면 superseded_by(이 지식을 대체하는 후속 지식의 name)가 필요합니다. 후속이 없으면 archived 로 보관하세요.");
+        }
+        pointer = null;   // 되돌리기 — 포인터 없던 옛 superseded 스냅샷 그대로
+      } else if (want === name) {
+        throw new HttpError(400, "superseded_by 에 자기 자신을 지정할 수 없습니다.");
+      } else {
+        const succ = rows.find((r) => r.name === want);
+        if (!succ) throw new HttpError(400, `후속 지식 '${want}' 이(가) 없습니다.`);
+        if (succ.lifecycle !== "active") {
+          throw new HttpError(400, `후속 지식 '${want}' 은(는) active 여야 합니다(지금 ${succ.lifecycle}). 그 지식이 대체됐다면 그 지식의 후속을 지정하세요.`);
+        }
+        pointer = want;
+      }
+    }
+    const row = await one(client,
+      `UPDATE knowledge SET lifecycle=$2, superseded_by=$3, updated_at=now() WHERE name=$1 RETURNING ${K_COLS}`,
+      [name, lifecycle, pointer]) as KnowledgeRow;
+    await auditKnowledge(name, "set_lifecycle", before, row, ctx, client);
+    return row;
+  });
+  syncKnowledgeLexSoon(name);   // #5203 보관된 문서의 조각을 곧바로 걷는다
   return after;
 }
 
@@ -549,6 +707,31 @@ export async function setKnowledgeWiki(name: string, isWiki: boolean, ctx?: Writ
   return after;
 }
 
+// 검색 제외 토글(#5169 · 이슈 #1619) — searchable 만 갱신. 내용이 아니라 소환 설정이라 version·updated_at 을 안 올린다
+//  (props_ui 토글과 같은 까닭 — 최신 순 목록·도메인 소환 대표 지식의 순서를 설정 토글이 밀어올리지 않게).
+//  false 면 벡터도 비운다: 검색 표면은 searchable 로 거르지만, 벡터를 쓰는 다른 곳(중복 탐지·분류 어긋남)이 남은 벡터로
+//  이 문서를 계속 보지 않게. 비우기는 플래그와 따로 한다 — 벡터 칸이 없는 DB(임베딩 스키마 건너뜀)에서도 토글은 돼야 한다.
+//  true 로 돌아오면 비어 있는 벡터를 스윕이 채운다(곧바로 한 번 깨운다).
+//  값이 같으면 감사를 남기지 않는다(changed:false) — 앱이 문서를 다시 올릴 때마다 같은 값을 보내도 이력이 쌓이지 않게.
+//  읽고 판정하고 쓰는 사이를 행 잠금으로 묶는다(patchKnowledgeFields 와 같은 꼴) — 거의 동시에 온 끄기·켜기가 둘 다 옛 값을
+//  읽으면 뒤엣것이 «같은 값» 으로 끝나 나중 의도가 사라진다.
+export async function setKnowledgeSearchable(name: string, searchable: boolean, ctx?: WriteCtx): Promise<{ knowledge: KnowledgeRow; changed: boolean }> {
+  const r = await withTx(async (client) => {
+    const before = await one(client, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1 FOR UPDATE`, [name]) as KnowledgeRow | undefined;
+    if (!before) throw new Error(`지식 '${name}' 없음`);
+    if (before.searchable === searchable) return { knowledge: before, changed: false };
+    const after = await one(client,
+      `UPDATE knowledge SET searchable=$2 WHERE name=$1 RETURNING ${K_COLS}`, [name, searchable]) as KnowledgeRow;
+    await auditKnowledge(name, "set_searchable", before, after, ctx, client);
+    return { knowledge: after, changed: true };
+  });
+  //  같은 값이어도 false 면 비운다(멱등) — 어떤 길로든 벡터가 남아 있으면 이 호출이 바로잡는다.
+  if (!searchable) await clearEmbedding(KNOWLEDGE_TARGET, name);
+  else if (r.changed) nudgeAutoBackfill();
+  syncKnowledgeLexSoon(name);   // #5203 검색 제외의 조각을 곧바로 걷는다(켜면 다시 나눈다)
+  return r;
+}
+
 // 제목만 갱신(#1442) — 본문 불변. `knowledge_save` 는 body_md 가 필수라 제목 한 줄을 고치려면 전문을
 //  되보내야 했는데, 그건 소프트캡이 없애려던 바로 그 재전송이다(제목이 잘렸다고 알려주면서 고치는 길은
 //  전문 재전송뿐인 모순). 그래서 제목만 바꾸는 경로를 둔다.
@@ -559,9 +742,12 @@ export async function setKnowledgeWiki(name: string, isWiki: boolean, ctx?: Writ
 export async function setKnowledgeTitle(name: string, title: string, ctx?: WriteCtx): Promise<KnowledgeRow> {
   const before = await one(itemsPool, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1`, [name]);
   if (!before) throw new Error(`지식 '${name}' 없음`);
+  //  confidence 도 upsertKnowledge 처럼 저장 출처로 덮는다(mcp→ai, 그 밖→human) — 제목도 내용이라 «마지막으로 어느 쪽이 고쳤나» 에 든다.
+  //   안 덮으면 에이전트 저장 뒤 같은 계정의 사람이 웹에서 제목을 고쳐도 'ai' 로 남아, 형식 정리 저장의 사람 편집 보호 창
+  //   (capabilities/knowledge/save-guard.ts)이 그 편집을 «본인 에이전트의 마지막 저장» 으로 보고 비켜선다.
   const after = await one(itemsPool,
-    `UPDATE knowledge SET title=$2, version=version+1, updated_at=now(), updated_by=$3
-      WHERE name=$1 RETURNING ${K_COLS}`, [name, title, ctx?.actor ?? null]);
+    `UPDATE knowledge SET title=$2, version=version+1, updated_at=now(), updated_by=$3, confidence=$4
+      WHERE name=$1 RETURNING ${K_COLS}`, [name, title, ctx?.actor ?? null, ctx?.source === "mcp" ? "ai" : "human"]);
   await auditKnowledge(name, "set_title", before, after, ctx);
   if ((before as { title?: string | null }).title !== title) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
   return after as KnowledgeRow;
@@ -694,23 +880,45 @@ export async function stampSessionVisibility(name: string, sessionId?: string | 
 //  = "감사로그를 휴지통 삼는 소프트삭제" — restoreKnowledge 로 복원 가능. knowledge_category/project_knowledge/
 //  activity_knowledge 는 FK ON DELETE CASCADE 라 링크가 동반 삭제된다(복원 시 링크는 돌아오지 않음 — project 와 동형).
 //  사람전용 게이트(에이전트 403)는 capability 계층(knowledge_delete)에서 선행한다(여기는 순수 데이터).
+//  대체된 지식이 후속으로 가리키는(superseded_by) 지식은 지우지 않는다(409) — 포인터는 FK 가 없어 끊긴 채 남는다.
+//   행을 잠그고 센다: superseded 전환(setKnowledgeLifecycle)도 후속 행을 같은 모드로 잠그므로 «셈 뒤 전환 커밋 → 삭제» 틈이 없다.
 export async function deleteKnowledge(name: string, ctx?: WriteCtx): Promise<KnowledgeRow> {
-  //  fields 도 스냅샷에 싣는다 — knowledge_set_fields 로 사람·에이전트가 쓴 값은 커넥터 재싱크로 되살아나지 않는다.
-  const before = await one(itemsPool, `SELECT ${K_SEL}, k.fields FROM knowledge k WHERE k.name=$1`, [name]);
-  if (!before) throw new Error(`지식 '${name}' 없음`);
-  await itemsPool.query(`DELETE FROM knowledge WHERE name=$1`, [name]);
-  await auditKnowledge(name, "delete", before, null, ctx);
-  return before;
+  return withDerivedTx(async (client) => {
+    //  fields 도 스냅샷에 싣는다 — knowledge_set_fields 로 사람·에이전트가 쓴 값은 커넥터 재싱크로 되살아나지 않는다.
+    const before = await one(client, `SELECT ${K_SEL}, k.fields FROM knowledge k WHERE k.name=$1 FOR NO KEY UPDATE`, [name]) as KnowledgeRow | undefined;
+    if (!before) throw new Error(`지식 '${name}' 없음`);
+    //  이름은 싣지 않고 건수만 — 이 함수는 보는 사람을 모르고, 가리키는 쪽이 잠긴 문서일 수 있다.
+    const refs = Number((await one(client,
+      `SELECT count(*)::int AS n FROM knowledge WHERE superseded_by=$1 AND lifecycle='superseded'`, [name]))?.n ?? 0);
+    if (refs > 0) {
+      throw new HttpError(409, `이 지식을 후속으로 가리키는 대체된 지식이 ${refs}건 있어 지울 수 없습니다 — 그 지식들의 후속을 다른 지식으로 바꾸거나 archived 로 보관한 뒤 지우세요.`);
+    }
+    await client.query(`DELETE FROM knowledge WHERE name=$1`, [name]);
+    await auditKnowledge(name, "delete", before, null, ctx, client);
+    return before;
+  });
 }
 
 // 복원 — 마지막 delete 의 before 스냅샷(전문)을 그대로 재적재한다. 본문/메타는 삭제 시점 그대로,
 //  복원 사실(누가/언제)은 감사 op='restore' 로 기록된다. 이미 존재하면(삭제 상태 아님) 거부.
+//  후속 포인터: 이 지식이 지워진 사이 후속이 지워졌거나 더는 active 가 아니면 포인터를 비우고 archived 로 되살린다 —
+//   그대로 되살리면 없는 후속을 가리키는 superseded 가 생긴다. 후속 행을 잠그고 보므로 그 사이 후속 삭제와 엇갈리지 않는다.
+//   포인터가 없는 옛 superseded 스냅샷(이 칸이 생기기 전 삭제분)은 그대로 되살린다 — 가리키는 대상이 없으니 끊긴 것도 없다.
 export async function restoreKnowledge(before: Record<string, unknown>, ctx?: WriteCtx): Promise<KnowledgeRow> {
-  //  fields 는 스냅샷에 있을 때만 되살린다(restoreSnapshot 은 스냅샷에 있는 키만 쓴다 — fields 를 싣기 전의 옛 삭제분은 기본값).
-  //  jsonb 칸에 객체를 그대로 넘기면 pg 가 직렬화한다.
-  const after = await restoreSnapshot<KnowledgeRow>("knowledge", `${K_COLS}, fields`, "name", before);
+  const after = await withDerivedTx(async (client) => {
+    let snap = before;
+    const ptr = before.lifecycle === "superseded" && typeof before.superseded_by === "string" ? before.superseded_by : null;
+    if (ptr) {
+      const succ = await one(client, `SELECT lifecycle FROM knowledge WHERE name=$1 FOR NO KEY UPDATE`, [ptr]) as { lifecycle: string } | undefined;
+      if (succ?.lifecycle !== "active") snap = { ...before, superseded_by: null, lifecycle: "archived" };
+    }
+    //  fields 는 스냅샷에 있을 때만 되살린다(restoreSnapshot 은 스냅샷에 있는 키만 쓴다 — fields 를 싣기 전의 옛 삭제분은 기본값).
+    //  jsonb 칸에 객체를 그대로 넘기면 pg 가 직렬화한다.
+    const row = await restoreSnapshot<KnowledgeRow>("knowledge", `${K_COLS}, fields`, "name", snap, client);
+    await auditKnowledge(row.name, "restore", null, row, ctx, client);
+    return row;
+  });
   await forgetClassifierSeen([after.name]);   // #4194 — 링크 없이 돌아온다(위 주석) → 카테고리 붙이기 레인이 다시 봐야 한다
-  await auditKnowledge(after.name, "restore", null, after, ctx);
   return after;
 }
 
@@ -718,11 +926,34 @@ export async function restoreKnowledge(before: Record<string, unknown>, ctx?: Wr
 //  #1563: 그래서 **지우기 전에 기존 매핑을 읽어 before 에 싣는다.** 안 읽으면 감사에 '무엇에서 무엇으로'가
 //   없어 두 곳이 동시에 반쪽이 된다 — 이력 화면은 분류 변경을 '분류 지정'이라고만 쓸 수 있고,
 //   Cmd+Z(#702)는 아예 이 op 을 되돌릴 수 없다(그 한계 때문에 undo 행렬에서 제외돼 있었다).
+const inactiveCategoryMessage = (key: string, state: string): string =>
+  `category '${key}' 는 비활성(${state}) 분류라 지식을 새로 받지 않습니다 — category_list 에서 활성 분류를 골라 저장하세요.`;
+
 export async function linkKnowledgeCategory(name: string, categoryId: number, state = "confirmed", ctx?: WriteCtx, db: Db = itemsPool): Promise<void> {
+  //  교체(DELETE 뒤 INSERT)와 감사를 한 트랜잭션으로 한다. 따로 커밋하면 INSERT 가 실패할 때(없는 분류 · 경합의 23505) 옛 분류만
+  //   지워진 채 남아 지식이 미분류가 된다. client 를 받았으면 호출자의 트랜잭션 안이다 — 지식 행을 이미 잠근 트랜잭션에서는
+  //   반드시 그 client 를 넘긴다(풀로 부르면 아래 잠금이 제 트랜잭션을 기다린다).
+  if (db === itemsPool) return withTx((c) => linkKnowledgeCategory(name, categoryId, state, ctx, c));
+  //  linkKnowledgeCategory 끼리는 지식 행을 잠가 줄을 세운다 — 잠그지 않으면 나중 교체의 DELETE 가 먼저 교체의 커밋 전 행을 못 보고
+  //   INSERT 가 단일 분류 유니크(knowledge_category_single_uq)에 걸린다. FOR NO KEY UPDATE 는 매핑 FK 의 KEY SHARE 와 부딪치지 않는다.
+  //   이 잠금을 안 잡는 다른 매핑 쓰기(관리기 분류 보정 · 분류 제안)와 겹치면 여전히 23505 일 수 있다 — 그때도 트랜잭션이라 옛 분류는 남는다.
+  await db.query(`SELECT 1 FROM knowledge WHERE name=$1 FOR NO KEY UPDATE`, [name]);
   // single_uq 로 name 당 1행이지만 ORDER BY 로 결정적으로 고른다(이행기 다중 잔존 대비 — 비결정 스냅샷은 되돌리기를 복불복으로 만든다).
   const prev = await one(db,
     `SELECT category_id, state, mapped_by FROM knowledge_category WHERE name=$1 ORDER BY category_id LIMIT 1`,
     [name]) as { category_id: number; state: string; mapped_by: string } | undefined;
+  //  비활성 분류는 지식을 새로 받지 않는다(upsertKnowledge 의 같은 규칙이 여기서 최종으로 걸린다 — 직접 연결 · 되돌리기도 이 문을 지난다).
+  //   FOR KEY SHARE 는 비활성 전환의 FOR UPDATE 와 부딪쳐, 전환이 진행 중이면 기다렸다가 바뀐 state 를 본다.
+  //   없는 id(삭제와 겹친 연결 포함)는 404 다 — INSERT 의 FK 오류로 두면 REST 래퍼가 500 으로 덮는다.
+  //   rejected 매핑을 rejected 가 아닌 상태로 올리는 것은 «이미 든 지식» 으로 치지 않는다 — 비활성 전환 검사가 rejected 를
+  //   세지 않으므로, 허용하면 rejected 로 걸어 두고 전환한 뒤 confirmed 로 다시 거는 두 번의 호출로 비활성 분류에 지식이
+  //   들어간다(pg-test L5). rejected 를 그대로 두는 재호출(되돌리기 포함)은 새로 받는 것이 아니라 막지 않는다(L6).
+  const cat = await one(db, `SELECT key, state FROM category WHERE id=$1 FOR KEY SHARE`, [categoryId]) as { key: string; state: string } | undefined;
+  if (!cat) throw new HttpError(404, `category id ${categoryId} 가 없습니다(삭제됐을 수 있습니다) — category_list 에서 활성 분류를 골라 연결하세요.`);
+  const alreadyIn = prev && Number(prev.category_id) === categoryId && (prev.state !== "rejected" || state === "rejected");
+  if (cat.state !== "active" && !alreadyIn) {
+    throw new HttpError(400, inactiveCategoryMessage(cat.key, cat.state));
+  }
   // #290 단일 카테고리: 기존 다른 카테고리 매핑을 먼저 제거(replace) — knowledge_category_single_uq 와 정합(앱이 단일 강제, 인덱스 위반 대신 교체).
   await db.query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, categoryId]);
   await db.query(
@@ -800,22 +1031,56 @@ export async function listProposedClassifications(limit = 200, viewer?: Viewer):
 
 // ── LLM 분류 제안(#982, map_code_unit 의 지식판) — 미분류 지식에 카테고리를 mapped_by='llm'+evidence 로 건다. ──
 //  linkKnowledgeCategory 와 결정적 차이 3가지: ① DELETE 안 함(replace 아님 — 사람 분류 불가침) ② mapped_by='llm' ③ **이미 카테고리 행이 있으면 no-op**.
-//  state: 명시하면 그대로, 아니면 confidence≥0.8 → 'confirmed' 아니면 'proposed'. 소비쿼리는 state<>'rejected' 라 proposed 만으로 즉시 발견된다.
+//  state: 명시하면 그대로, 아니면 서버가 문턱으로 정한다(confidence≥문턱 → 'confirmed' 아니면 'proposed' — confirmThresholdFor). 소비쿼리는 state<>'rejected' 라 proposed 만으로 즉시 발견된다.
+/** 어느 레인도 배치로 낸 적 없는 지식의 확정 문턱 — org_classifier.confirm_threshold 의 기본값과 같다. */
+export const DEFAULT_CONFIRM_THRESHOLD = 0.8;
+
+/**
+ * 이 지식의 제안을 확정할 문턱(#5235) — 그 지식을 배치로 낸 «카테고리 붙이기» 레인의 confirm_threshold.
+ *
+ *  종전엔 레인 문턱이 프롬프트 문구로만 갔고 판정은 고정 0.8 이었다. 고객사 실측: 문턱 0.4 로 저장해도 confidence 0.7 이
+ *   proposed 로 남았다 — 저장은 200 인데 설정이 안 듣는다. 사람이 검토하지 않는 조직에선 검토 대기만 쌓인다.
+ *  ⚠ 어느 레인인지 LLM 에게 묻지 않는다. 인자로 받으면 LLM 이 빠뜨리는 순간 조용히 0.8 로 돌아가 같은 결함이 된다.
+ *   배치를 내는 시점에 서버가 org_classifier_seen 에 적은 기록을 읽는다(markClassifierSeen — LLM 자기보고가 아니다).
+ *  여러 레인이 봤으면(기준·우선순위를 바꿔 다시 낸 경우) 가장 최근 배치의 레인이다. 낸 레인이 없으면 기본 문턱.
+ */
+async function confirmThresholdFor(name: string): Promise<number> {
+  const r = await itemsPool.query(
+    `SELECT c.confirm_threshold
+       FROM org_classifier_seen s JOIN org_classifier c ON c.id = s.classifier_id
+      WHERE s.knowledge_name = $1
+      ORDER BY s.seen_at DESC, s.classifier_id DESC LIMIT 1`, [name]);
+  const t = r.rows[0]?.confirm_threshold;
+  return t === undefined || t === null ? DEFAULT_CONFIRM_THRESHOLD : Number(t);
+}
+
 export async function proposeKnowledgeCategory(
   name: string, categoryId: number,
   opts: { evidence: string; confidence?: number | null; state?: string }, ctx?: WriteCtx,
-): Promise<{ applied: boolean; state: string; skipped?: string }> {
-  const state = opts.state ?? ((opts.confidence ?? 0) >= 0.8 ? "confirmed" : "proposed");
+): Promise<{ applied: boolean; state: string; threshold?: number; skipped?: string }> {
+  let state = opts.state;
+  let threshold: number | undefined;
+  if (!state) {
+    threshold = await confirmThresholdFor(name);
+    //  확신도가 없으면 판정할 재료가 없다 — 문턱이 0 이어도 자동 확정하지 않는다.
+    state = opts.confidence != null && opts.confidence >= threshold ? "confirmed" : "proposed";
+  }
   // 분류기는 '빈 자리'만 채운다 — 이미 카테고리 행(어떤 state 든)이 있으면 건너뛴다(single_uq 위반 방지 + 사람/기존 판정 불가침).
   const ex = await itemsPool.query(`SELECT 1 FROM knowledge_category WHERE name=$1 LIMIT 1`, [name]);
-  if (ex.rowCount) return { applied: false, state, skipped: "already_has_category" };
-  await itemsPool.query(
+  if (ex.rowCount) return { applied: false, state, threshold, skipped: "already_has_category" };
+  //  비활성 분류에는 제안도 넣지 않는다 — 비활성 전환 검사는 proposed 도 세므로, 넣으면 «비활성 분류는 비어 있다» 가 깨진다.
+  //   FOR KEY SHARE 로 고르면 진행 중인 비활성 전환(FOR UPDATE)을 기다렸다가 바뀐 state 로 다시 거른다.
+  const ins = await itemsPool.query(
     `INSERT INTO knowledge_category(name, category_id, mapped_by, confidence, state, evidence, created_at)
-     VALUES($1,$2,'llm',$3,$4,$5,now())
+     SELECT $1, c.id, 'llm', $3, $4, $5, now() FROM category c WHERE c.id=$2 AND c.state='active' FOR KEY SHARE OF c
      ON CONFLICT (name, category_id) DO UPDATE SET state=EXCLUDED.state, confidence=EXCLUDED.confidence, evidence=EXCLUDED.evidence, mapped_by='llm'`,
     [name, categoryId, opts.confidence ?? null, state, opts.evidence]);
-  await auditKnowledge(name, "propose_category", null, { category_id: categoryId, state, mapped_by: "llm", confidence: opts.confidence ?? null }, ctx);
-  return { applied: true, state };
+  if (!ins.rowCount) {
+    const c = await one(itemsPool, `SELECT state FROM category WHERE id=$1`, [categoryId]) as { state: string } | undefined;
+    return { applied: false, state, threshold, skipped: c ? "inactive_category" : "missing_category" };
+  }
+  await auditKnowledge(name, "propose_category", null, { category_id: categoryId, state, mapped_by: "llm", confidence: opts.confidence ?? null, threshold: threshold ?? null }, ctx);
+  return { applied: true, state, threshold };
 }
 
 // ════════ #976/#984 지식 발행표식(knowledge_publication) — authored 지식을 외부 피드로 투영한 좌표(external_* 과 직교). ════════

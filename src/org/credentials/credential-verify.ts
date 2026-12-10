@@ -15,7 +15,7 @@
 import { CODEX_AUTH_KIND, describeCodexAuth, parseCodexAuth } from "./codex-auth.js";
 
 export interface VerifyResult {
-  /** true=상류가 이 토큰을 받아들였다. false=거부. null=확인 경로가 없는 kind(=건너뜀). */
+  /** true=상류가 이 토큰을 받아들였다. false=거부. null=확인 경로가 없거나 확인하지 못함(=판정 보류). */
   ok: boolean | null;
   /** 사람이 읽는 한 줄. 성공이면 누구인지, 실패면 무엇을 어떻게 고치는지. */
   message: string;
@@ -55,6 +55,8 @@ interface Verifier {
   /** 200 응답 → 표시할 계정 이름(없으면 null). */
   who: (body: unknown) => string | null;
   diagnose: (status: number, text: string) => string;
+  /** 200 이어도 사람이 알아야 할 것(예: Zotero 키에 노트 권한이 꺼짐) — 있으면 연결 문장 뒤에 붙는다. */
+  caveat?: (body: unknown) => string | null;
 }
 
 // 확장 지점 — kind 를 늘릴 땐 여기 한 줄. ⚠ 실제로 쳐 보고 넣어라(문서만 보고 넣으면 이 기능이 거짓말을 한다).
@@ -82,6 +84,37 @@ export function diagnoseClickup(status: number, text: string): string {
   if (status === 429) return "ClickUp 이 잠시 요청을 제한하고 있어요 — 잠깐 뒤 다시 시도해 주세요.";
   return `ClickUp 이 응답을 거부했어요(${status}). 토큰을 다시 확인해 주세요.`;
 }
+/** Zotero 응답 → 사람 말. 실측(2026-10-26): 틀린 키·지운 키는 /keys/current 가 403 «Forbidden» 이다(401 이 아니다). */
+export function diagnoseZotero(status: number, _text: string): string {
+  if (status === 403 || status === 401) {
+    return "키가 거부됐어요 — 지웠거나 앞뒤가 잘린 키입니다. zotero.org/settings/keys 에서 새 키를 만들어 다시 붙여넣어 주세요.";
+  }
+  if (status === 429) return "Zotero 가 잠시 요청을 제한하고 있어요 — 잠깐 뒤 다시 시도해 주세요.";
+  return `Zotero 가 응답을 거부했어요(${status}). 키를 다시 확인해 주세요.`;
+}
+/** 키 권한 중 수집에 빠지면 안 되는 것 — 노트 읽기(키를 만들 때 따로 켜는 칸이다). 개인 라이브러리가 열려 있을 때만 본다. */
+export function zoteroCaveat(body: unknown): string | null {
+  const a = ((body ?? {}) as { access?: { user?: { library?: unknown; notes?: unknown }; groups?: Record<string, unknown> } }).access ?? {};
+  const lib = !!a.user?.library;
+  const groups = Object.keys(a.groups ?? {}).length > 0;
+  if (!lib && !groups) return "다만 이 키로는 읽을 수 있는 라이브러리가 없어요 — 키를 만들 때 «Allow library access» 나 그룹 읽기 권한을 켜 주세요.";
+  if (lib && a.user?.notes !== true) return "다만 이 키에 «Allow notes access» 가 꺼져 있어 노트는 못 읽어요 — 노트도 모으려면 키 설정에서 켜 주세요.";
+  return null;
+}
+VERIFIERS.zotero_token = {
+  label: "Zotero",
+  url: "https://api.zotero.org/keys/current",   // 키의 주인·권한 — 읽기 전용·부작용 없음(zotero/dataserver Key::toJSON)
+  headers: (t) => ({ "Zotero-API-Key": t, "Zotero-API-Version": "3" }),
+  who: (b) => {
+    const o = (b ?? {}) as { username?: unknown; displayName?: unknown };
+    const name = typeof o.displayName === "string" && o.displayName ? o.displayName : null;
+    const user = typeof o.username === "string" && o.username ? o.username : null;
+    if (name && user && name !== user) return `${name} (${user})`;
+    return name ?? user;
+  },
+  diagnose: diagnoseZotero,
+  caveat: zoteroCaveat,
+};
 VERIFIERS.clickup_token = {
   label: "ClickUp",
   url: "https://api.clickup.com/api/v2/user",   // 토큰의 주인 — 읽기 전용·부작용 없음
@@ -104,9 +137,55 @@ const LOCAL_VERIFIERS: Record<string, (token: string) => VerifyResult> = {
   [CODEX_AUTH_KIND]: (token) => describeCodexAuth(parseCodexAuth(token)),
 };
 
+/**
+ * Claude setup-token 의 소속 조직. 관리 설정 forceLoginOrgUUID(회사 조직만 허용)를 켜면 조직 밖 토큰은 위탁 시작 단계에서
+ *  거부된다 — 켜기 전에 본인이 자기 토큰의 조직을 확인할 수 있게 하려고 있다.
+ *
+ *  경로는 Claude Code 번들이 토큰의 조직을 얻을 때 쓰는 것을 그대로 따랐다 — POST·빈 body·Bearer·Content-Type: application/json,
+ *  응답의 organization_uuid. 번들(2.1.327)은 forceLoginOrgUUID 검사에서 토큰 권한에 user:profile 이 없으면(setup-token 등) 이 경로를,
+ *  있으면 프로필 조회를 쓴다. 메시지 생성은 부르지 않으니 구독 사용량을 쓰지 않고 부작용도 없다[미확인 — 번들 코드 읽기 기준].
+ *  실측(2026-11-18, api.anthropic.com): 토큰 없음 401 «Missing Authorization header…» · 지어낸 토큰 401 «OAuth access token is
+ *   invalid.» · GET 405 · 없는 경로 404 — 경로·호스트·메서드는 맞다. 유효한 로그인 토큰(Max · 권한에 user:profile 있음)은
+ *   200 {organization_uuid} 만 돌려줬다(organization_name 없음). setup-token(user:profile 없음)의 200 은 아직 실측 전이다.
+ *  ⚠ 거부를 단정하지 않는다: 200 + organization_uuid 만 ok=true 이고, 401/403 을 포함한 나머지는 전부 null 이다.
+ *   문서 없는 경로의 401 이 «토큰이 틀렸다» 인지 «경로·헤더가 바뀌었다» 인지 모르는데 거부로 말하면 멀쩡한 토큰을 지우게 만든다.
+ *   해제 조건: 유효한 토큰·깨진 토큰으로 각 1회 실측해 401 이 깨진 토큰에서만 나오면 401 을 false 로 올린다. 깨진 토큰 쪽과
+ *   로그인 토큰 쪽은 위 실측으로 됐고, setup-token 의 200 이 남았다(권한이 달라 로그인 토큰 결과로 갈음하지 않는다).
+ */
+const CLAUDE_ORG_URL = "https://api.anthropic.com/api/oauth/org";
+async function verifyClaudeSetupToken(token: string): Promise<VerifyResult> {
+  const unknown = (why: string): VerifyResult => ({
+    ok: null,
+    message: `Claude 토큰의 조직을 확인하지 못했어요(${why}) — 확인되지 않은 경로라 토큰 문제로 단정하지 않습니다. 위탁이 실제로 시작되는지로 확인해 주세요.`,
+  });
+  let res: Response;
+  try {
+    res = await fetch(CLAUDE_ORG_URL, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    return { ok: null, message: "Claude 에 연결하지 못했어요(네트워크) — 토큰 문제는 아닙니다. 잠시 뒤 다시 확인해 주세요." };
+  }
+  if (res.status === 401 || res.status === 403) return unknown(`거부 응답 ${res.status} 을 받음`);
+  if (res.status === 429) return { ok: null, message: "Claude 가 잠시 요청을 제한하고 있어요 — 잠깐 뒤 다시 확인해 주세요." };
+  if (res.status !== 200) return unknown(`응답 ${res.status}`);
+  const body = (await res.json().catch(() => null)) as { organization_uuid?: unknown; organization_name?: unknown } | null;
+  const uuid = typeof body?.organization_uuid === "string" && body.organization_uuid ? body.organization_uuid : null;
+  if (!uuid) return unknown("응답 모양이 예상과 다름");
+  // organization_name 은 번들이 읽는 필드가 아니고 실측 응답(2026-11-18)에도 없었다. 응답에 있으면 사람이 알아보기 쉬우라고 붙일 뿐, 판정은 uuid 로만 한다.
+  const name = typeof body?.organization_name === "string" && body.organization_name ? body.organization_name : null;
+  const who = name ? `${name} (${uuid})` : uuid;
+  return { ok: true, who, message: `Claude 조직 ${who} 의 토큰이에요.` };
+}
+
+/** 표의 GET 판정 규칙을 따르지 않는 확인기 — 요청 모양·판정을 그 kind 가 직접 정한다. */
+const PROBE_VERIFIERS: Record<string, (token: string) => Promise<VerifyResult>> = {
+  claude_setup_token: verifyClaudeSetupToken,
+};
+
 export function verifierExists(kind: string): boolean {
   const k = String(kind ?? "").toLowerCase();
-  return Object.prototype.hasOwnProperty.call(VERIFIERS, k) || Object.prototype.hasOwnProperty.call(LOCAL_VERIFIERS, k);
+  return [VERIFIERS, LOCAL_VERIFIERS, PROBE_VERIFIERS].some((t) => Object.prototype.hasOwnProperty.call(t, k));
 }
 
 /**
@@ -114,10 +193,13 @@ export function verifierExists(kind: string): boolean {
  *  "우리가 못 물어본 것"을 "토큰이 틀린 것"으로 말하면 사용자가 멀쩡한 토큰을 지운다.
  */
 export async function verifyCredential(kind: string, token: string): Promise<VerifyResult> {
-  const local = Object.prototype.hasOwnProperty.call(LOCAL_VERIFIERS, String(kind ?? "").toLowerCase())
-    ? LOCAL_VERIFIERS[String(kind).toLowerCase()] : undefined;
+  const k = String(kind ?? "").toLowerCase();
+  const own = (t: object): boolean => Object.prototype.hasOwnProperty.call(t, k);
+  const local = own(LOCAL_VERIFIERS) ? LOCAL_VERIFIERS[k] : undefined;
   if (local) return token ? local(token) : { ok: false, message: "저장된 토큰이 없어요." };
-  const v = VERIFIERS[String(kind ?? "").toLowerCase()];
+  const probe = own(PROBE_VERIFIERS) ? PROBE_VERIFIERS[k] : undefined;
+  if (probe) return token ? probe(token) : { ok: false, message: "저장된 토큰이 없어요." };
+  const v = VERIFIERS[k];
   if (!v) return { ok: null, message: "이 종류는 자동 확인을 지원하지 않아요 — 저장은 정상입니다." };
   if (!token) return { ok: false, message: "저장된 토큰이 없어요." };
 
@@ -133,5 +215,7 @@ export async function verifyCredential(kind: string, token: string): Promise<Ver
   }
   const body = await res.json().catch(() => null);
   const who = v.who(body);
-  return { ok: true, who, message: who ? `${who} 계정으로 연결됐어요.` : `${v.label} 에 연결됐어요.` };
+  const caveat = v.caveat?.(body) ?? null;
+  const base = who ? `${who} 계정으로 연결됐어요.` : `${v.label} 에 연결됐어요.`;
+  return { ok: true, who, message: caveat ? `${base} ${caveat}` : base };
 }

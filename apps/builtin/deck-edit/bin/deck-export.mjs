@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { assembleHtml, APP_ID } from "./deck-pull.mjs";
+import { assembleHtml, fetchAssets, APP_ID } from "./deck-pull.mjs";
 import { attachPdf } from "./deck-push.mjs";
 
 /** 내보낼 의견만 고른다 — 글이 있는 것(의견이나 고친 글). 질문(ask) · 빈 행은 뺀다. */
@@ -248,13 +248,7 @@ async function main() {
   const ver = Number(a.ver) || Number(docs[0].latest_ver) || 1;
   const rows = (await q("versions", { doc: a.doc, ver }, 1000)).filter((r) => r.kind !== "pdf");   // 판에 붙은 PDF 행(2.2)은 장표가 아니다
   if (!rows.some((r) => r.kind === "head")) { console.error(`판 ${ver} 이 없습니다(문서 ${a.doc} 의 최신 판은 ${docs[0].latest_ver}).`); process.exit(1); }
-  const shas = new Set();
-  for (const r of rows) for (const m of String(r.body || "").matchAll(/__ASSET:([0-9a-f]{64})__/g)) shas.add(m[1]);
-  const assets = new Map();
-  for (const sha of shas) {
-    const parts = (await q("assets", { sha }, 200)).sort((x, y) => Number(x.seq) - Number(y.seq));
-    if (parts.length) assets.set(sha, parts.map((p) => p.body).join(""));
-  }
+  const assets = await fetchAssets(rows, q);
   const picks = {};
   if (!a.base) for (const p of await q("picks", { doc: a.doc, ver }, 500)) picks[p.slide_id] = p.variant || "";
   const comments = a.plain ? [] : pickComments(await q("comments", { doc: a.doc }, 1000), { ver, bundle: a.bundle != null ? Number(a.bundle) : null, draftOnly: !!a.draft });

@@ -29,6 +29,7 @@ import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
 import { mountSideSwap, type SideSwapHandle } from './side-swap.js';   // 곁칸이 절반을 넘으면 자리를 바꾼다(#1819)
 import { mountSideCard, type SideCardHandle } from './side-card.js';   // #3870: 사이드바가 화면을 다 차지하면 세션이 카드가 된다
+import { slideMark } from '../lib/slide-mark.js';   // #5869 안 07 — 독 아래 탭 줄의 밑줄이 옮겨 간다
 import { SIDE_DEF } from '../lib/side-card-geom.js';   // 곁칸 기본 폭 — 카드를 제자리로 돌릴 때도 이 폭으로 물러난다(한 값)
 import { sideLabels } from '../lib/side-label.js';   // 곁칸의 화면 이름. 자리바꿈으로 왼쪽에 서면 «우측» 이라 부르지 않는다(#4233)
 import { HANDSET_MQ, MOBILE_MQ } from './mobile.js';   // 좁은 폭(≤900)의 접힌 배치 — side-swap 과 같은 문턱을 읽는다(#4088 후속) · 폰 · 눕힌 폰(#4443 독을 안 세운다)
@@ -41,16 +42,21 @@ import { listSessionApps } from './app-session.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { appGlassIcon, installedAppFace } from './glass-icon.js';
 import { appColor } from '../lib/pane-dock.js';                              // #4443 앱마다 한 색 — 탭과 독이 같은 앱으로 읽히게
-import { VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, kindOf, pnIconName, rememberViewerPath, rememberedViewerPath, slotStoreKey } from './panes-kit.js';
+import { FILES_TO_EVT, KN_OPEN_EVT, VIEWER_EVT, VIEWER_TO_EVT, ctxMenu, filesPending, knPending, noteViewerTabs, pnIconName, rememberViewerPath, rememberedViewerPath, slotStoreKey, viewerTabsOf } from './panes-kit.js';
 import { bindCtx, bindCtxSurface } from './ctx-registry.js';   // #3784 곁칸 빈 자리 우클릭
 import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, foldBottom, landZone, landingAfterClose, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, touchRecent, unparkBottom, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, foldBottom, landZone, landingAfterClose, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
+import { onTabEvent, slotOfKey, tabsOfSession } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸
+import { onBrowserEvent } from './live-sync.js';
+import { ASK_FOCUS_EVT, SESSASK_TAB, pendingAskFocus, sessAskTabTitle } from './session-ask-pane.js';   // #5713 요청 = 곁칸의 파생 탭
+import { watchAsks } from '../asks/api.js';
+import { browserRevealSlot } from '../lib/browser-reveal.js';
 import { EMBEDDED } from './embed.js';
 import { openProjSettings } from './proj-settings.js';
 import { createTimeline, type TimelineHandle } from '../timeline.js';
@@ -58,11 +64,14 @@ import { loadSessionActivities } from '../timeline-sources.js';
 import { loadThinTrail } from '../session-trail.js';
 import type { TlOut } from '../timeline.js';
 import { isAbs, pathOpenPlans, pickTailHit, slash, type PathOpenPlan } from '../lib/path-open.js';
+import { PANE_LINK_EVENT, ourLinkPlan, type UiPaneLink } from '../lib/ui-link.js';   // #5583 대화창의 자료 링크(#/f · #/k/)를 곁칸에서
 import { type Sess, type V2Data } from './views.js';
-import { icon } from './icons.js';
 import { doorProjectName } from '../lib/door-name.js';   // #2579 — 문패 이름은 셸 목록이 정본(판이 든 사본은 안 늙는다)
+import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
+import { openProjectSharePopover, projAccessTag, setAccessConfig } from '../projects/access-ui.js';   // #5598 문패의 «누가 보나» 꼬리표 · 프로젝트 [공유] 창
 import { editHold } from '../lib/edit-hold.js';   // #3870 — 이름 칸이 열린 동안 문패를 다시 그리지 않는다
-import { appGlyphName, glyphAt } from '../lib/icon-paths.js';   // #4233 «프로젝트» 부품 그림을 그 자리 크기에 맞춘다(13px 이하 = 작은 과녁)
+import { appGlyphName, glyphAt } from '../lib/icon-paths.js';
+import { applyHeadH, headGrip, savedHeadH } from './head-grip.js';   // #5319 — 머리 줄 높이(세션 큰 머리 · 곁칸 독 줄이 같이 읽는 --pn-bighead-h)   // #4233 «프로젝트» 부품 그림을 그 자리 크기에 맞춘다(13px 이하 = 작은 과녁)
 
 export interface PanesOpts {
   data: () => V2Data;
@@ -106,6 +115,8 @@ export interface PanesHandle {
   /** 그 종류의 탭을 보이게 한다 — 있으면 켜고(접힌 칸·서랍은 편다), 없으면 곁칸에 만든다. 세션 머리줄 [자료]가 부른다.
    *  ⚠ «보이게 해 두기» 로 되풀이해 부르지 말 것 — 이미 보이고 켜져 있으면 «다시 누른 것» 이라 처음으로 간다(자료 = 맨 위 폴더, #4443). */
   showPart(type: PartType): void;
+  /** #5319 우측 사이드바(곁칸)를 접거나 편다 — 문패 맨 오른쪽 단추와 ⌘⌥B 가 같은 길. 좁은 폭(서랍)에선 아무 일도 안 한다. */
+  toggleSide(): void;
 }
 
 // ── 배치 ────────────────────────────────────────────────────────────────────
@@ -144,7 +155,7 @@ const ALL = new Set<string>(PART_DEFS.map((d) => d.type));
  *  이미 그렇게 저장된 배치는 여기서 되돌린다 — 갇힌 사람은 새로고침 한 번으로 풀린다. */
 /** #4225 — **배치에 저장하지 않는 탭**. 붙은 앱 탭은 지금 보는 세션에서 나온다(session-app-pane.ts 머리말) —
  *  저장하면 앱이 안 붙은 세션을 열 때 빈 탭이 한 번 떴다 사라진다. 읽을 때도 쓸 때도 걷는다. */
-const DERIVED_TABS: ReadonlySet<string> = new Set([SESSAPP_TAB]);
+const DERIVED_TABS: ReadonlySet<string> = new Set([SESSAPP_TAB, SESSASK_TAB]);   // #5713 — 요청 탭도 지금 보는 세션에서 나온다(같은 까닭)
 function stripDerived(lay: Layout): Layout {
   const keep = (k: TabKey | null): boolean => !!k && !DERIVED_TABS.has(tabBase(k));
   const out: Layout = { ...lay, main: lay.main.filter(keep), side: lay.side.filter(keep), bottom: lay.bottom.filter(keep), act: { ...lay.act }, pin: (lay.pin || []).filter(keep) };
@@ -253,13 +264,21 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   ⚠ 여기(함수 맨 앞)에 둔다 — 마운트 중 첫 paintAll 이 이 값들을 읽는다(위 panes 와 같은 TDZ 이유).
   const recent: Record<Zone, TabKey[]> = { main: [], side: [], bottom: [] };
   let closedStack: ClosedTab[][] = [];
+  //  #5577 뷰어 탭은 그 세션 것만 — 지금 배치의 뷰어 탭이 **어느 세션 것으로 맞춰져 있나**(syncSessViewers). 맞추기 전(마운트 중 ·
+  //   세션을 갈아 끼우는 도중)엔 배치의 뷰어가 아직 옛 세션 것이라, 그동안 saveLayout 이 그 목록을 새 세션 이름으로 적지 않게 한다.
+  let viewerMem: string | null = null;
+  //  기억하지 않는 파일(세션 폴더의 파일 중 프로젝트 사본이 없는 것 · 남의 프로젝트 파일)의 뷰어 탭 — «이미 열린 그 파일» 을 여기서 안다
+  //   (같은 링크를 세 번 누르면 탭 셋이 서던 것 · #5875). 탭을 걷으면 그 짝도 지운다(번호가 다시 쓰이면 엉뚱한 탭을 갈아입힌다).
+  const liveViewers = new Map<string, TabKey>();
   //  #4443 곁칸 독 — paintPane('side') 가 부른다. 세우는 것은 첫 그림 직전(아래 applyView 옆) — 여기엔 자리만(같은 TDZ 이유).
   let dock: DockHandle | null = null;
-  function isPinned(k: TabKey): boolean { return lay.pin.includes(k); }
+  function isPinned(k: TabKey): boolean { return lay.pin.includes(k) || isDefaultApp(k); }   // #5319 기본 앱은 고정 탭처럼(× 없음 · 묶어 닫기에서 빠진다)
   function pinSet(): Set<TabKey> { return new Set(lay.pin); }
   /** 한꺼번에 닫기에서 빠지는 탭 — 고정 탭 · 붙은 앱(닫기 = 이 세션에서 떼기라 다른 일이 생긴다). */
   function keepInBulk(k: TabKey): boolean { return isPinned(k) || DERIVED_TABS.has(tabBase(k)); }
   function isFileTab(k: TabKey): boolean { return tabBase(k) === 'editor'; }
+  /** 탭이 속한 앱 — 뷰어(파일) 탭은 «자료» 앱 것이다(거기서 열리고, 독엔 [뷰어] 칸이 없다). #5319 독 아래 줄 · 독의 켜진 칸이 이걸로 묶는다. */
+  function appOf(k: TabKey): string { return isFileTab(k) ? 'files' : tabBase(k); }
   //  끌어 옮기기(v2/pane-tabdrag)에 넘기는 손 — 보이는 칸 · 갈 수 있는 칸 · 고정 경계 · 놓은 자리.
   const dragHost: TabDragHost = {
     bars: (): DragBar[] => [...panes.values()]
@@ -295,6 +314,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
 
   function saveLayout(): void {
     if (loose) return;                          // 자투리 화면의 임시 배치를 정본으로 굳히지 않는다
+    //  #5577 이 세션이 열어 둔 뷰어 탭 — 배치가 이 세션 것으로 맞춰진 뒤에만 적는다(viewerMem). 세션을 다시 열면 이 목록으로 돌아온다.
+    if (viewerMem !== null && viewerMem === (curSession() || 'p' + id)) noteViewerTabs(viewerMem, viewerTabs().map((t) => t.key));
     if (EMBEDDED) return;                       // 끼워 넣은 판(미리보기 프레임 안) — 바깥 사람의 배치를 덮어쓰지 않는다
     try {
       const st = layoutStore();
@@ -304,6 +325,37 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...st, last: saved, p: map }));   // ...st — 표식(seeded)을 지우지 않는다
     } catch (_) { /* noop */ }
   }
+  // ── #5319 기본 앱(원준 2026-11-06 «앱 탭도 항상 보이게 · 디폴트로 콘솔은 항상 켜져 있게 · 보이는 기본앱도 사람마다 커스텀 · 콘솔은 못 빼고») ──
+  //  곁칸에 **늘 열려 있는 앱**. 브라우저(사람)마다 한 벌이라 프로젝트를 옮겨도 따라온다(배치 lay 는 프로젝트마다라 거기 안 적는다).
+  //  콘솔은 늘 들고 뺄 수 없다. 기본 앱의 탭은 고정 탭처럼 × 가 없고 «닫기» 가 꺼지며, 화면을 열 때 없으면 곁칸에 다시 선다.
+  //  더하기 · 빼기는 그 탭의 우클릭 [기본 앱으로 두기 / 기본 앱에서 빼기]. 자투리 화면(loose)은 곁칸에 앱이 없으니 건너뛴다.
+  const DEFAULT_APPS_KEY = 'v2.side.defaultApps';
+  const MUST_APP: TabKey = 'console';
+  let defaultApps: TabKey[] = (() => {
+    try {
+      const a = JSON.parse(localStorage.getItem(DEFAULT_APPS_KEY) || '[]');
+      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => typeof k === 'string' && k !== MUST_APP) : [];
+      return [MUST_APP, ...xs];
+    } catch (_) { return [MUST_APP]; }
+  })();
+  function isDefaultApp(k: TabKey): boolean { return defaultApps.includes(k); }
+  /** 기본 앱이 곁칸에 다 서 있게 — 없으면 **앞에** 세운다(켜지는 않는다). 다른 칸에 이미 있으면 거기 둔다.
+   *  앞인 까닭: 처음 배치(A1) · «기본 배치로»(A7) · #4876 걷기(M1)가 전부 콘솔을 앞에 세운다 — 옛 배치에 없던 콘솔도 같은 자리에. */
+  function ensureDefaultApps(): boolean {
+    if (loose) return false;
+    const miss = defaultApps.filter((k) => !lay.side.includes(k) && !lay.main.includes(k) && !lay.bottom.includes(k));
+    if (!miss.length) return false;
+    lay.side.unshift(...miss);
+    return true;
+  }
+  function setDefaultApp(k: TabKey, on: boolean): void {
+    if (k === MUST_APP && !on) return;
+    defaultApps = on ? [...defaultApps.filter((x) => x !== k), k] : defaultApps.filter((x) => x !== k);
+    try { localStorage.setItem(DEFAULT_APPS_KEY, JSON.stringify(defaultApps.filter((x) => x !== MUST_APP))); } catch (_) { /* 저장 못 해도 이번 화면은 바뀐다 */ }
+    ensureDefaultApps();
+    saveLayout(); paintAll();
+  }
+  ensureDefaultApps();
   saveLayout();   // loadLayout 의 교정(normalizeLayout)을 디스크에도 남긴다 — 갇힌 배치가 한 번 열고 끝나지 않게
 
   // ── 어느 탭을 보고 있었나는 **세션마다** 기억한다(원준 2026-08-20) ─────────────────
@@ -378,8 +430,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   `detail` 은 이 탭을 열 때 한 번 읽고 마는데(refreshDetail 은 마운트와 「프로젝트 상세」 변경에서만 돈다),
   //   이름은 다른 화면에서도 바뀐다 — 프로젝트 탭 상세, 사이드바 줄 더블클릭. 그래서 종전엔 이 문패만
   //   **탭을 닫았다 열기 전까지 옛 이름을 들고 있었다**(8초 틱은 옛 값으로 다시 그릴 뿐이다).
+  const looseCopy = () => {
+    const sid = curSession();
+    const row = sid ? opts.data().sessions.find((s) => s.id === sid || s.altIds?.includes(sid)) : null;
+    return unassignedSessionCopy(sessionLivelyMode(row?.raw));
+  };
   const pj = (): any => {
-    if (loose) return { id: 0, name: '프로젝트 없는 세션' };
+    if (loose) return { id: 0, name: looseCopy().title };
     const base = (detail && detail.project) || { id, name: '프로젝트 #' + id };
     const name = doorProjectName(opts.data().projects as any, id, String(base.name || ''));
     return name === base.name ? base : { ...base, name };
@@ -445,9 +502,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  노드 세션은 **노드의 파일을 직접** 읽는다(세션 출처) — 게이트웨이의 프로젝트 사본은 Stop 훅(project-push)이 밀어 올릴 때까지
     //   늦고, 방금 나온 산출물은 꼭 그 사이에 있다. 노드가 꺼져 있으면(online:false) 그 사본이 유일한 길이라 아래 프로젝트 갈래로.
     const node = sessNode(sid);
-    if (node && nodeOnline(sid)) { openViewerAt({ path: rel, sid, node }); return; }
     //  프로젝트 세션의 작업 폴더는 곧 프로젝트 폴더(또는 그 하위)다 — 그러면 프로젝트 자료로 연다(고치기·기억·살아 있는 미리보기가 산다).
     const off = id > 0 ? projectOffsetOfDir(sessDir(sid), id) : null;
+    //  #5869 — 노드에서 직접 읽되, 그 파일의 프로젝트 자료 경로(alt)를 함께 보낸다. 세션이 끝났거나 다시 이어 번호가 바뀌면
+    //   세션 파일 API 는 404(session-gone)를 준다 — 종전엔 그 자리에서 «파일을 읽지 못했어요» 로 끝났다(원준 2026-12-02).
+    //   뷰어가 못 읽으면 Stop 훅이 올려 둔 프로젝트 사본으로 넘어간다.
+    if (node && nodeOnline(sid)) { openViewerAt({ path: rel, sid, node, alt: off !== null ? (off ? off + '/' + rel : rel) : null }); return; }
     if (off !== null) { openViewerAt({ path: off ? off + '/' + rel : rel }); return; }
     //  옛 배치(세션 폴더 안의 ./project 링크) — 그 아래면 역시 프로젝트 자료.
     if (id > 0 && (rel === 'project' || rel.startsWith('project/'))) { openViewerAt({ path: rel.replace(/^project\/?/, '') }); return; }
@@ -504,13 +564,20 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   세션이 바뀌는 길이 생기는 순간 TDZ 로 화면이 통째로 죽는다 — panes 선언 머리말과 같은 함정).
   let sessAppOff: (() => void) | null = null;
   let sessAppSid: string | null = null;
+  //  #5713 요청 탭의 구독(syncSessAsks) — 같은 까닭으로 여기 선언한다.
+  let sessAskOff: (() => void) | null = null;
+  let sessAskSid: string | null = null;
+  let sessAskIds: ReadonlySet<string> = new Set();   // 지금 세션의 열린 요청 id — 주소에서 짚으러 왔을 때 «내 세션 것인가» 를 가른다
   function curSession(): string | null {
     const sp = panes.get('main')?.parts.get('sessions');
     return sp && sp.currentSession ? sp.currentSession() : (opts.sessionId || null);
   }
   function announceSession(sid: string | null): void {
+    //  #5577 뷰어 탭부터 그 세션 것으로 — 부품에게 알리기 **전에**. 걷힐 뷰어가 먼저 알림을 받으면 빈 안내를 한 번 그린다.
+    syncSessViewers();
     for (const fn of [...sessSubs]) { try { fn(sid); } catch (_) { /* 한 칸이 넘어져도 나머지는 간다 */ } }
     syncSessApps();
+    syncSessAsks();
   }
 
   const ctx: PartCtx = {
@@ -548,6 +615,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const colMain = el('div', { class: 'pn-col' });
   const body = el('div', { class: 'pn-body' });
   const wrap = el('div', { class: 'pn-wrap' }, door, body) as HTMLElement;
+  applyHeadH(wrap, savedHeadH());   // #5319 — 지난번에 끌어 둔 머리 줄 높이(기본이면 아무것도 안 적는다 — #5858 기본 = 가장 얇은 52)
   host.replaceChildren(wrap);
   // #3784 — 문패 우클릭 = 이 프로젝트의 메뉴(사이드바 행과 같은 것). 프로젝트 없는 세션 화면(loose)엔 안 단다.
   if (!loose) { door.dataset.ctx = 'project'; door.dataset.pid = String(id); }
@@ -621,8 +689,28 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   /** 띠가 넘치는가 — 넘칠 때만 손잡이 왼쪽 그늘을 켠다(안 넘치면 군더더기다). */
   function syncMore(p: Pane): void {
     p.bar.classList.toggle('has-more', p.tabs.scrollWidth > p.tabs.clientWidth + 1);
+    edgeFade(p.tabs);
   }
-  const wrapsOf = (p: Pane): HTMLElement[] => [...p.tabs.children].filter((n) => n.classList.contains('pn-tabwrap')) as HTMLElement[];
+  /** #5319 파일 탭 줄 — 켜진 탭을 통째로 보이는 자리로(그 × 까지). 폭을 다시 잰 뒤에 맞춰야 한다(먼저 맞추면 폭이 바뀌며 어긋난다).
+   *  scrollIntoView 는 쓰지 않는다 — 넘침을 감춘 조상 칸까지 밀어 화면이 통째로 비뚤어진다. */
+  function revealSubOn(p: Pane): void {
+    const on = p.tabs.querySelector('.pn-tabwrap.on:not(.pn-sub-off)') as HTMLElement | null;
+    if (!on) return;
+    const r = on.getBoundingClientRect();
+    const b = p.tabs.getBoundingClientRect();
+    if (r.right > b.right - 8) p.tabs.scrollLeft += r.right - b.right + 8;     // 줄 안 여백(4)까지 — 끝 탭이면 끝까지 민다
+    else if (r.left < b.left + 8) p.tabs.scrollLeft -= b.left - r.left + 8;
+    edgeFade(p.tabs);
+  }
+  /** #5319 옆으로 미는 줄(머리 줄 독 · 독 아래 탭 줄)의 잘린 쪽 끝을 흐린다 — 반쯤 잘린 이름표가 «깨진 것» 이 아니라 «더 있다» 로 읽히게. */
+  function edgeFade(sc: HTMLElement): void {
+    //  끝에서 몇 px(줄 안 여백) 모자란 것은 «다 밀었다» 로 친다 — 아니면 맨 끝 탭의 × 위에 흐림이 덮인다(실측: 2px 모자라 흐림이 남았다).
+    const max = sc.scrollWidth - sc.clientWidth;
+    sc.classList.toggle('fade-l', max > 6 && sc.scrollLeft > 6);
+    sc.classList.toggle('fade-r', max > 6 && max - sc.scrollLeft > 6);
+  }
+  //  #5319 머리 줄 독 아래 탭 줄은 켜진 앱의 탭만 세운다 — 나머지(pn-sub-off)는 폭을 나눠 갖지 않는다.
+  const wrapsOf = (p: Pane): HTMLElement[] => [...p.tabs.children].filter((n) => n.classList.contains('pn-tabwrap') && !n.classList.contains('pn-sub-off')) as HTMLElement[];
 
   /** 탭 폭을 **재서** 정한다(원준 2026-08-20: "충분히 다 보여줄 수 있는데 접는 일은 절대 없게").
    *
@@ -643,18 +731,31 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     restoreTitles(p);
     const full = p.tabs.clientWidth;
     if (!full || !wraps.length) { syncMore(p); return; }       // 접힌 칸·숨은 칸 — 보일 때 ResizeObserver 가 다시 부른다
-    const tabsIn = wraps.map((w) => ({ natural: w.getBoundingClientRect().width, active: w.classList.contains('on'), pinned: w.classList.contains('pinned') }));
+    //  #5319 독 아래 탭 줄(dock-sub)의 고정 탭(기본 앱)은 이름을 보인다 — 계획기에 «고정» 으로 넘기면 아이콘 폭(76)만 받아 «콘..» 이 된다(실측).
+    const subRow = p.root.classList.contains('dock-sub');
+    const tabsIn = wraps.map((w) => ({ natural: w.getBoundingClientRect().width, active: w.classList.contains('on'), pinned: !subRow && w.classList.contains('pinned') }));
     //  탭이 나눠 쓸 폭 = 띠 안 폭 − 좌우 안 여백 − 탭 사이 간격(#4443 탭 새 옷 — lib/pane-tabs stripRoom 머리말).
     const cs = getComputedStyle(p.tabs);
     const room = (cw: number): number => stripRoom(cw, parseFloat(cs.paddingLeft) || 0, parseFloat(cs.paddingRight) || 0, parseFloat(cs.columnGap) || 0, wraps.length);
-    let plan = planTabs(tabsIn, room(full));
+    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. 긴 이름부터 줄이되 아이콘으로 접지 않고 이름(글자 일곱 자쯤)을
+    //   남긴 바닥(minLabel)에서 멈춘다. 그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
+    const sub = p.root.classList.contains('dock-sub');
+    const met = sub ? SUB_TAB_METRICS : TAB_METRICS;
+    let plan = planTabs(tabsIn, room(full), met);
     if (plan.mode !== 'full') {
       p.bar.classList.add('shrunk');                            // ⌄ 가 선다 — 그 폭을 뺀 줄에 다시 앉힌다
-      plan = planTabs(tabsIn, room(p.tabs.clientWidth));
+      plan = planTabs(tabsIn, room(p.tabs.clientWidth), met);
     }
+    if (sub && plan.mode === 'icons') {
+      const pw = plan.widths;
+      plan = { ...plan, widths: tabsIn.map((t, i) => (t.active && !t.pinned ? pw[i] : Math.min(Math.max(met.icon, Math.ceil(t.natural)), met.minLabel))) };
+    }
+    //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
+    if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
     wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; });
-    p.bar.classList.toggle('compact', plan.mode === 'icons');
+    p.bar.classList.toggle('compact', plan.mode === 'icons' && !sub);
     fitTitles(p);
+    if (sub) revealSubOn(p);
     syncMore(p);        // 접고도 남는 넘침만 '더 있다'(그늘)로 말한다
   }
   //  파일 이름은 **가운데**를 줄인다(파인더 문법) — 끝을 줄이면 「붙여넣은 그림 20260930-….png」 여럿이 모두 「붙여넣은 그…」
@@ -739,6 +840,68 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const mainPane = makePane('main');
   const bottomPane = makePane('bottom');
   const sidePane = makePane('side');
+  //  #5319 곁칸 머리 줄 = 독(원준 2026-11-04 «독이랑 위에 하나로 합치자»). 넓은 화면에선 탭 줄 대신 독이 이 자리에 가로로 서고,
+  //   그 오른쪽에 켜진 앱 이름 · [열린 탭 ∨] 가 붙는다(paintPane). 좁은 폭(서랍)은 종전대로 탭 줄 + 바닥 독.
+  const dockSlot = el('div', { class: 'pn-dock-slot' }) as HTMLElement;
+  sidePane.bar.prepend(dockSlot);
+  //  #5319 3안(원준 2026-11-06) — 독 아래 파일 탭 줄의 오른쪽 끝: [n ▾](열어 둔 파일 목록) · 켜진 뷰어의 단추(고치기 · 다시 불러오기 ·
+  //   올리기 · 내려받기). 뷰어가 제 머리에 따로 세우던 이름 줄을 이 줄이 대신한다 — 이름은 탭이 말하고, 단추는 여기로 옮겨 온다.
+  //   곁칸이 좁으면 단추를 [⋯] 하나로 접고, 넓히면 원래처럼 늘어선다(42-v2-dock.css @container pnsidebar).
+  const subList = el('div', { class: 'pn-sub-listslot' }) as HTMLElement;
+  const subBarSlot = el('div', { class: 'pn-sub-barslot' }) as HTMLElement;
+  const subMore = el('button', { class: 'pn-web-btn ic pn-sub-more', type: 'button', title: '이 파일에 할 일 — 고치기 · 다시 불러오기 · 내려받기', 'aria-label': '이 파일에 할 일', hidden: true }, pnIcon('more', 'pn-i sm')) as HTMLButtonElement;
+  const subActs = el('div', { class: 'pn-sub-acts' }, subList, subBarSlot, subMore) as HTMLElement;
+  sidePane.bar.append(subActs, headGrip());   // #5319 — 곁칸 머리 줄 아랫선 손잡이(CSS 가 머리 줄 독일 때만 보인다)
+  const SUB_ICON: Record<string, string> = { '고치기': 'pencil', '다시 불러오기': 'undo', '파일 올리기': 'up', '내려받기': 'drop' };
+  subMore.onclick = (e: MouseEvent) => {
+    const btns = [...subBarSlot.querySelectorAll('button.pn-sub-fold')] as HTMLButtonElement[];
+    const r = subMore.getBoundingClientRect();
+    ctxMenu(r.left, r.bottom + 4, btns.map((b) => {
+      const label = b.getAttribute('aria-label') || b.title || '';
+      return { label, icon: SUB_ICON[label] || '', run: () => b.click() };
+    }), { title: tabName(sidePane.act || '') });
+    e.stopPropagation();
+  };
+  /** 켜진 뷰어의 머리(.pn-ed-bar)를 이 줄로 옮겨 온다 — 다른 탭이 켜지거나 줄이 걷히면 제 부품 맨 위로 돌려보낸다.
+   *  부품은 제 머리를 잡은 채 다시 그리므로(paintBar) 어디에 서 있든 내용은 늘 그 부품 것이다. */
+  let movedBar: { bar: HTMLElement; home: HTMLElement } | null = null;
+  function dockViewerBar(pane: Pane, key: TabKey | null): void {
+    const part = key ? pane.parts.get(key) : null;
+    const bar = part ? (part.root.querySelector(':scope > .pn-ed-bar') as HTMLElement | null) ?? (movedBar && movedBar.home === part.root ? movedBar.bar : null) : null;
+    if (movedBar && movedBar.bar !== bar) {
+      if (movedBar.home.isConnected) movedBar.home.prepend(movedBar.bar); else movedBar.bar.remove();
+      movedBar = null;
+    }
+    if (bar && part && !movedBar) { subBarSlot.append(bar); movedBar = { bar, home: part.root }; }
+    syncSubMore();
+  }
+  /** [⋯] 는 접힐 단추(아이콘 단추)가 있을 때만 선다 — 보이기는 폭이 정한다(CSS). 부품이 머리를 다시 그리면 다시 잰다. */
+  function syncSubMore(): void {
+    //  접을 단추 = 글자 없이 아이콘만 든 단추(고치기 · 다시 불러오기 · 올리기 · 내려받기). [← 보기] · [저장] 같은 글자 단추는 늘 선다.
+    for (const b of subBarSlot.querySelectorAll('button.pn-web-btn')) b.classList.toggle('pn-sub-fold', !(b.textContent || '').trim());
+    subMore.hidden = !subBarSlot.querySelector('button.pn-sub-fold');
+  }
+  if (typeof MutationObserver === 'function') new MutationObserver(syncSubMore).observe(subBarSlot, { childList: true, subtree: true });
+  const dockTop = (): boolean => !narrow();
+  //  곁칸 폭에 다 안 들어가면 독은 줄 안에서 옆으로 민다(pane-dock fit) — 세로 휠로도 밀고(탭 띠와 같은 문법), 잘린 쪽 끝은 흐린다.
+  dockSlot.addEventListener('wheel', (e: WheelEvent) => {
+    if (e.shiftKey || !e.deltaY || dockSlot.scrollWidth <= dockSlot.clientWidth + 1) return;
+    e.preventDefault();
+    dockSlot.scrollLeft += e.deltaY;
+  }, { passive: false });
+  dockSlot.addEventListener('scroll', () => edgeFade(dockSlot), { passive: true });
+  if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => revealDockOn()); ro.observe(dockSlot); ros.push(ro); }
+  /** 켜진 앱의 독 칸이 줄 밖으로 밀려 있으면 끌어온다(이름표가 아이콘보다 넓어 양옆 12px 를 더 본다). */
+  function revealDockOn(): void {
+    const on = dockSlot.querySelector('.pn-dock-it.on') as HTMLElement | null;
+    if (on && dockSlot.scrollWidth > dockSlot.clientWidth + 1) {
+      const r = on.getBoundingClientRect();
+      const b = dockSlot.getBoundingClientRect();
+      if (r.right + 12 > b.right) dockSlot.scrollLeft += r.right + 12 - b.right;
+      else if (r.left - 12 < b.left) dockSlot.scrollLeft -= b.left - (r.left - 12);
+    }
+    edgeFade(dockSlot);
+  }
 
   // 세로 경계(가운데|곁칸) · 가로 경계(가운데|아래 칸) — 폭·높이는 split.ts 가 기억한다.
   // 곁칸 경계 — 상한·부호를 side-swap 이 정한다(#1819). 곁칸이 왼쪽으로 가면 같은 손잡이의 부호가 반대가 된다.
@@ -845,6 +1008,19 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const tabTitles = new Map<TabKey, string>();
   //  탭이 스스로 단 얼굴(#4592) — 앱 아이콘 이름 하나가 그림과 색을 함께 정한다. 붙은 앱 탭이 쓴다(setTabFace). 없으면 종류의 기본.
   const tabFaces = new Map<TabKey, string>();
+  //  탭이 단 그림(웹 칸 = 그 사이트의 파비콘 · 원준 2026-12-07) — 열쇠마다 하나. 부품이 setTabFavicon 으로 적는다.
+  const tabFavs = new Map<TabKey, string>();
+  //  받지 못한 그림 주소 → 그 시각 — 다시 그릴 때마다 같은 404 를 다시 부르지 않고 곧바로 종류 아이콘으로 선다.
+  //   잠깐 끊긴 것(오프라인 · VPN · 5xx)이 영영 막히지 않게 BAD_FAV_MS 뒤엔 다시 시도한다(격리 리뷰).
+  const badFavs = new Map<string, number>();
+  const BAD_FAV_MS = 10 * 60_000;
+  const isBadFav = (f: string): boolean => {
+    const at = badFavs.get(f);
+    if (at === undefined) return false;
+    if (Date.now() - at < BAD_FAV_MS) return true;
+    badFavs.delete(f);
+    return false;
+  };
   /** 그 탭 앞으로 만든 ctx — 셸이 쥔 한 벌에 **이 탭의 정체**만 얹는다. */
   function ctxFor(slot: TabKey): PartCtx {
     return {
@@ -857,6 +1033,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         if (cur === next) return;                       // 같은 이름을 다시 적었다 — 띠를 다시 그릴 이유가 없다
         if (next) tabTitles.set(slot, next); else tabTitles.delete(slot);
         //  띠만 다시 그린다 — paintAll 이면 부품이 통째로 다시 서서 보던 자리가 튄다.
+        for (const z of ['main', 'side', 'bottom'] as Zone[]) if (zoneTabs(z).includes(slot)) paintTabs(z);
+      },
+      setTabFavicon: (href: string | null) => {
+        const next = String(href || '');
+        if ((tabFavs.get(slot) || '') === next) return;
+        if (next) tabFavs.set(slot, next); else tabFavs.delete(slot);
         for (const z of ['main', 'side', 'bottom'] as Zone[]) if (zoneTabs(z).includes(slot)) paintTabs(z);
       },
       setTabFace: (icon: string | null) => {
@@ -946,6 +1128,42 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     bringUp(z, key);
   };
   wrap.addEventListener('pn:open-web', onOpenWeb);
+  // #4993 — AI 가 이 세션의 브라우저 탭을 쓰기 시작했다(또는 사람에게 부탁했다) → 그 웹 칸을 켜서 사람이 보게 한다.
+  //  탭 열쇠의 번호가 곧 웹 칸의 번호다(첫 탭 = 'web', 둘째 = 'web#2' — browser-tabs slotOfKey). 이 세션을 보는 곁칸만 듣는다.
+  const liveBrowser = hasBrowserSurface() && !EMBEDDED;
+  const offReveal = liveBrowser ? onTabEvent((ev) => {
+    if (ev.type !== 'reveal' || dead || (curSession() || '') !== ev.session) return;
+    const slot = ev.slot as TabKey;
+    const z = (['side', 'main', 'bottom'] as Zone[]).find((zz) => lay[zz].includes(slot));
+    if (!z) { addTab('side', slot); return; }
+    bringUp(z, slot);
+  }) : null;
+  // 브라우저 호스트와 이 셸이 다른 데스크톱 창이면 로컬 탭 사건이 건너오지 않는다.
+  // 같은 사람의 서버 사건을 받아 정확한 세션·탭 칸을 연다. live-sync 가 마운트 직전 사건도 짧게 재생한다.
+  const offRemoteReveal = liveBrowser ? onBrowserEvent((ev) => {
+    if (dead) return;
+    const slot = browserRevealSlot(ev, curSession()) as TabKey | null;
+    if (!slot) return;
+    const z = (['side', 'main', 'bottom'] as Zone[]).find((zz) => lay[zz].includes(slot));
+    if (!z) { addTab('side', slot); return; }
+    bringUp(z, slot);
+  }) : null;
+  /** 이 세션을 보러 왔는데 AI 가 최근(30분)에 쓴 탭이 있다 — 그 웹 칸이 배치에 없으면 **켜지 않고** 탭만 들인다(사람이 보던 칸을 뺏지 않는다). */
+  const seatAiTabs = (sid: string | null): void => {
+    if (!liveBrowser || !sid || dead) return;
+    let changed = false;
+    for (const t of tabsOfSession(sid)) {
+      if (!t.aiAt || Date.now() - t.aiAt > 30 * 60_000) continue;
+      const slot = slotOfKey(t.key) as TabKey;
+      if (allKeys().includes(slot)) continue;
+      lay.side.push(slot);
+      if (!lay.act.side) lay.act.side = slot;
+      changed = true;
+    }
+    if (changed) { saveLayout(); paintAll(); }
+  };
+  sessSubs.add(seatAiTabs);
+  queueMicrotask(() => seatAiTabs(curSession()));
   // 자료 칸에서 파일을 누르면 뷰어 탭으로 (#762, 원준 2026-09-04) — 웹 칸과 같은 길이다.
   //  ⚠ 이미 뷰어가 있으면 **또 만들지 않고 그 칸을 켠다**(부품은 칸마다 한 벌이라 두 곳에 생기면 둘이 따로 논다).
   //   접혀 있던 칸이면 펴 준다 — 신호를 보냈는데 아무 일도 안 일어난 것처럼 보이면 안 된다.
@@ -970,8 +1188,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   파일 이름을 바꾸면 옛 이름을 기억한 탭은 404 를 받아 빈 화면으로 돌아가고(viewerPart showFail), 새 이름은 새 탭.
   //  ⚠ «이미 떠 있나» 는 탭마다 적어 둔 기억(rememberedViewerPath)으로 본다 — 뷰어가 지금 무엇을 펴 놓았는지 셸이
   //   달리 알 길이 없고, 그 기억은 뷰어가 열 때마다 제 열쇠로 적는다(panes-parts viewerPart remember).
-  //  sid 가 실리면 **세션 작업 폴더의 파일**이다(타임라인 산출물 · 세션 폴더 칸) — 기억하지 않으므로 늘 새 탭.
-  type ViewerOpen = { path?: string; sid?: string | null; node?: string | null };
+  //  sid 가 실리면 **세션 작업 폴더의 파일**이다(타임라인 산출물 · 세션 폴더 칸 · AI 답의 경로) — 그 프로젝트 사본(alt)이 있으면 그 경로로
+  //   기억하고(다시 열어도 그 파일 · 같은 파일은 같은 탭), 없으면 기억하지 않고 이 화면이 사는 동안만 같은 탭을 찾는다(#5577 · 아래 memPath).
+  //  alt = 그 파일의 프로젝트 자료 경로(#5869) · root = 이 곁칸 프로젝트 밖의 파일(남의 프로젝트 · 공유 폴더 · 개인)을 그 자리에서 직접 읽는다
+  //   (원준 2026-12-06 «앱 안 앱» — 종전엔 웹 칸에 자료 보기 화면을 실었다). path 는 그때 root 기준 경로다.
+  type ViewerOpen = { path?: string; sid?: string | null; node?: string | null; alt?: string | null; root?: string | null };
   function viewerTabs(): Array<{ zone: Zone; key: TabKey }> {
     const out: Array<{ zone: Zone; key: TabKey }> = [];
     for (const z of ['side', 'main', 'bottom'] as Zone[]) for (const k of lay[z]) if (tabBase(k) === 'editor') out.push({ zone: z, key: k });
@@ -979,7 +1200,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
   function openViewerAt(d: ViewerOpen | undefined): void {
     const path = String(d?.path || '');
-    const found = path && !d?.sid ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === path) ?? null : null;
+    //  기억할 경로 = 이 곁칸이 **프로젝트 자료로 다시 펼 수 있는 것**(#5577). 세션 폴더의 파일은 그 프로젝트 사본(alt)이 있으면 그 경로로 —
+    //   종전엔 세션 파일을 아예 기억하지 않아, 새로고침 · 세션 갈아타기 뒤 그 탭이 빈 «뷰어» 로 남았고 같은 파일도 누를 때마다 새 탭이었다.
+    //   남의 프로젝트(root) · 사본이 없는 세션 파일은 기억하지 않는다(다시 열면 이 프로젝트 자료 경로로 읽혀 «못 읽었어요» 가 된다) —
+    //   그 탭은 이 화면이 사는 동안 liveViewers 로 찾고, 다시 열면 걷힌다(syncSessViewers — 빈 탭으로 남지 않는다).
+    const memPath = !path || d?.root ? '' : d?.sid ? String(d?.alt || '') : path;
+    const liveKey = path && !memPath ? (d?.root ? 'f:' + d.root : 'sess:' + String(d?.sid || '')) + ':' + path : '';
+    const found = liveKey ? viewerTabs().find((t) => t.key === liveViewers.get(liveKey)) ?? null
+      : memPath ? viewerTabs().find((t) => rememberedViewerPath(ctx.memKey(), t.key) === memPath) ?? null : null;
     //  새 탭은 **이미 뷰어가 사는 칸**에 나란히 세운다(뷰어가 하나도 없으면 곁칸) — 단 아래 칸에는 새로 세우지 않는다
     //   (lib/pane-tabs landZone · 원준 10-05 «아래칸에 여는거 우리 안하기로»). 그 파일의 뷰어가 이미 있으면 그 탭을 켠다 —
     //   열린 아래 칸에 있으면 거기서, 닫힌 아래 칸이면 펼치지 않고 곁칸으로 데려온다(원준 10-01 «밑에서 나오는거 없게» · showZone).
@@ -987,15 +1215,71 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  ⚠ **열쇠를 먼저 잡고 기억을 적은 뒤에** 탭을 만든다 — 순서가 뒤면 갓 만들어진 뷰어가 빈 화면을
     //   한 번 그렸다가 신호를 받고 다시 그린다(화면이 깜빡인다).
     const key = found ? found.key : nextTabKey('editor', allKeys());
-    //  세션 폴더의 파일(sid)은 기억하지 않는다 — 다시 열 때 프로젝트 자료 경로로 읽혀 «못 읽었어요» 가 된다.
-    if (d?.path && !d?.sid) rememberViewerPath(ctx.memKey(), key, d.path);
+    //  새로 서는 탭의 번호가 앞서 닫힌 탭의 것이면, 그 번호를 가리키던 «같은 파일» 짝은 이제 남의 것이다 — 먼저 지운다.
+    //   (탭을 걷을 때 지우지 않는 까닭: 옮기기(moveTab)도 걷고 다시 세우는 길이라 그때 지우면 같은 파일이 또 새 탭으로 선다 — 격리 리뷰)
+    if (!found) forgetLiveViewer(key);
+    if (liveKey) liveViewers.set(liveKey, key);
+    if (memPath) rememberViewerPath(ctx.memKey(), key, memPath);
     if (!found) addTab(zone, key);
     else if (found.zone !== zone) moveTab(key, found.zone, zone);   // 닫힌 아래 칸에 살던 그 파일의 뷰어 — 곁칸으로 데려온다
     revealZone(zone);
     activate(zone, key);
     paintAll();
     //  이미 있던 탭은 이 신호로 그 파일을 편다(같은 파일이라 다시 그리지 않는다 — viewerPart open 의 첫 줄).
-    if (path) wrap.dispatchEvent(new CustomEvent(VIEWER_TO_EVT, { detail: { id, path, slot: key, sid: d?.sid || null, node: d?.node || null } }));
+    if (path) wrap.dispatchEvent(new CustomEvent(VIEWER_TO_EVT, { detail: { id, path, slot: key, sid: d?.sid || null, node: d?.node || null, alt: d?.alt || null, root: d?.root || null } }));
+  }
+  //  #5650 지식은 **[지식] 칸**에서 편다(원준 2026-11-24 «웹칸에서 띄울게 아니라 지식 칸에서») — 답 글·터미널의 지식 이름과 #/k/ 링크.
+  //   [지식] 칸이 없는 화면(프로젝트 없는 곁칸 — 그 칸을 세우지 않는다)이면 false — 부르는 쪽이 종전대로 웹 칸에 싣는다.
+  function openKnowledgeAt(name: string): boolean {
+    if (!name || loose) return false;
+    const hit = findTab('knowledge');
+    const zone: Zone = hit ? showZone(hit.zone, { bottomOn: lay.bottomOn, narrow: narrow() }) : landZone('side');
+    knPending.set(wrap, name);
+    if (!hit) addPart(zone, 'knowledge');
+    revealZone(zone);
+    activate(zone, hit ? hit.key : findTab('knowledge')!.key);
+    paintAll();
+    wrap.dispatchEvent(new CustomEvent(KN_OPEN_EVT, { detail: { name } }));
+    return true;
+  }
+  //  ── 우리 화면 링크는 웹 칸에 싣지 않는다(원준 2026-12-06 «링크 누르면 곁칸 웹 브라우저에 내 앱이 또 뜬다 — 앱 안 앱 … 반드시 자료나
+  //   지식이나 그런 식으로 곁칸에»). 판정은 lib/ui-link ourLinkPlan(순수 — 시험 대상). 터미널 알림 · 대화창 링크 · 경로를 못 연 폴백이 다 이 길을 탄다.
+  //   열 수 있나는 곧바로 정하고 일은 미뤄서 돌려준다(planPathOpen 과 같은 규약 — 터미널에 답을 먼저 보낸다). 우리 화면이 아니면 null.
+  /** 이 곁칸 프로젝트의 [자료] 칸을 그 폴더로 — 칸이 없으면 세운다. */
+  function openFilesAt(rel: string): void {
+    const hit = findTab('files');
+    const zone: Zone = hit ? showZone(hit.zone, { bottomOn: lay.bottomOn, narrow: narrow() }) : landZone('side');
+    //  대기표는 칸을 **새로 세울 때만** — 새 칸은 처음 그려질 때(좁은 폭이면 서랍을 열 때) 그것을 읽고 지운다. 이미 있는 칸은 아래 신호로
+    //   옮긴다(있는 칸에 대기표를 남기면 나중에 손으로 연 [자료] 가 엉뚱한 폴더에서 열린다).
+    if (!hit) filesPending.set(wrap, rel);
+    const key = hit ? hit.key : addPart(zone, 'files');
+    revealZone(zone);
+    activate(zone, key);
+    paintAll();
+    if (hit) wrap.dispatchEvent(new CustomEvent(FILES_TO_EVT, { detail: { dir: rel } }));
+  }
+  /** 곁칸에 못 싣는 우리 화면(다른 프로젝트의 폴더 · 프로젝트 없는 화면의 지식) — 데스크톱 앱은 셸 안에서 옮겨 가고, 브라우저는 새 탭(#4083 의 규칙). */
+  function shellGo(url: string, hash: string): void {
+    if (hasBrowserSurface()) location.hash = hash;
+    else window.open(url, '_blank', 'noopener');
+  }
+  function ourLinkRun(url: string): (() => void) | null {
+    const plan = ourLinkPlan(url, location.href, loose ? 0 : id);
+    if (!plan) return null;
+    let abs = url;
+    try { abs = new URL(url, location.href).href; } catch (_) { /* 판정이 이미 통과했다 — 글자 그대로 */ }
+    switch (plan.kind) {
+      case 'project-file': {
+        const path = 'project/' + id + '/' + plan.rel;
+        return planPathOpen({ path, target: { kind: 'project', id, rel: plan.rel } }) || (() => openViewerAt({ path, root: 'shared' }));
+      }
+      case 'file': return () => openViewerAt({ path: plan.path, root: plan.root });
+      case 'folder': return () => openFilesAt(plan.rel);
+      case 'knowledge': return () => { if (!openKnowledgeAt(plan.name)) shellGo(abs, '#/k/' + encodeURIComponent(plan.name)); };
+      case 'shell': return () => shellGo(abs, plan.hash);
+      case 'away': return () => { window.open(plan.url, '_blank', 'noopener'); };
+    }
+    return null;
   }
   const onOpenViewer = (e: Event): void => openViewerAt((e as CustomEvent).detail as ViewerOpen | undefined);
   wrap.addEventListener(VIEWER_EVT, onOpenViewer);
@@ -1095,18 +1379,29 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       return Array.isArray(j?.items) && j.items.some((x: any) => x && x.type !== 'dir' && String(x.name || '').normalize('NFC') === name);
     } catch (_) { return false; }
   }
+  //  남의 프로젝트 자료 경로(이 곁칸이 프로젝트 자료로 못 읽는다) — 뷰어가 공유 폴더 자리에서 직접 읽는다(원준 2026-12-06 «앱 안 앱»).
+  //   종전엔 못 연다고 답해 터미널이 웹 칸에 자료 보기 화면(#/f)을 실었다. 세션 폴더 경로는 여기 몫이 아니다(터미널이 안내한다).
+  const otherProjectRun = (t: any): (() => void) | null => {
+    const pid = Number(t && t.kind === 'project' ? t.id : 0), rel = String((t && t.rel) || '');
+    if (!(pid > 0) || !rel || rel.split('/').some((x) => x === '' || x === '.' || x === '..')) return null;
+    return () => openViewerAt({ path: 'project/' + pid + '/' + rel, root: 'shared' });
+  };
   const onMsg = (e: MessageEvent): void => {
     if (e.origin !== location.origin) return;
     const d: any = e.data;
     if (d && d.type === 'lively:open-file-in-pane' && typeof d.path === 'string') {
       if (!ownsFrame(e.source)) return;         // 남의 탭 터미널 — 그 탭의 곁칸이 받는다
-      const run = planPathOpen(d);
+      const run = planPathOpen(d) || otherProjectRun(d.target);
       try { (e.source as Window | null)?.postMessage({ type: 'lively:open-file-in-pane:ok', path: d.path, handled: !!run }, e.origin); } catch (_) { /* 이미 닫힘 */ }
       if (run) window.setTimeout(run, 0);   // 답을 먼저 — 위 머리말
       return;
     }
     if (!d || d.type !== 'lively:open-in-pane' || typeof d.url !== 'string') return;
     if (!ownsFrame(e.source)) return;           // 남의 탭 터미널이 보낸 것 — 그 탭의 곁칸이 받는다
+    const ack = (): void => { try { (e.source as Window | null)?.postMessage({ type: 'lively:open-in-pane:ok' }, e.origin); } catch (_) { /* 이미 닫힘 */ } };
+    //  우리 화면(자료 · 지식 · 그 밖의 화면)은 웹 칸에 싣지 않는다 — ourLinkRun(위). #5650 지식 주소의 [지식] 칸도 이 길이다.
+    const ours = ourLinkRun(d.url);
+    if (ours) { ack(); window.setTimeout(ours, 0); return; }   // 답을 먼저 — 칸 세우기는 미룬다
     // 남의 사이트(claude.ai 아티팩트 등)는 **앱에서만** 칸에 들어간다 — 브라우저 iframe 은 상대가 막는다
     //  (CSP frame-ancestors). 막힐 걸 알면서 칸에 넣으면 빈 화면만 남으므로 그때는 새 탭으로 연다.
     let cross = false;
@@ -1114,9 +1409,37 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (cross && !hasBrowserSurface()) window.open(d.url, '_blank', 'noopener');
     else { openInWebPart(ctx, d.url); addTab('side', 'web'); }
     // 어느 쪽이든 받았다고 답한다 — 안 그러면 터미널이 잠시 뒤 새 탭을 한 번 더 연다.
-    try { (e.source as Window | null)?.postMessage({ type: 'lively:open-in-pane:ok' }, e.origin); } catch (_) { /* 이미 닫힘 */ }
+    ack();
   };
   window.addEventListener('message', onMsg);
+  //  #5583 대화창(같은 문서 — 터미널은 iframe 이라 위 postMessage)의 **자료 링크**(원준 2026-11-22 «경로로 주는 것 눌렀을 때처럼 곁칸에서»).
+  //   터미널의 두 알림과 같은 일을 한다 — 프로젝트 자료 파일은 [자료] + 뷰어 탭(planPathOpen), 그 밖의 우리 화면은 ourLinkRun
+  //   (남의 프로젝트 파일 = 뷰어 · 폴더 = [자료] 칸 · 지식 = [지식] 칸 — 웹 칸에 앱을 싣지 않는다, 원준 2026-12-06).
+  //   받으면 handled 를 켠다 — 대화창은 그걸 보고서야 링크의 기본 이동(셸 해시 → 셸 탭 하나 더)을 막는다. 곁칸이 없는 화면이면 아무도
+  //   안 켜서 종전대로 간다. 이 곁칸 안(wrap)에서 올라온 것만 받는다 — 남의 탭 대화창은 그 탭의 곁칸 몫.
+  const onPaneLink = (e: Event): void => {
+    const d = (e as CustomEvent).detail as { link?: UiPaneLink; handled?: boolean } | null;
+    const link = d && d.link;
+    if (!d || d.handled || !link) return;
+    //  #5650 답 글 속 파일 경로 — 터미널 경로와 같은 길(planPathOpen). 못 열면 남의 프로젝트 자료는 뷰어가 직접 읽고, 세션 폴더 경로는
+    //   받지 않는다(대화창이 안내한다).
+    if (link.kind === 'path') {
+      const run = planPathOpen({ path: link.path, target: link.target, sid: link.sid, cands: link.cands })
+        || otherProjectRun(link.target) || (link.url ? ourLinkRun(link.url) : null);
+      if (run) { d.handled = true; window.setTimeout(run, 0); }
+      return;
+    }
+    const ours = ourLinkRun(link.url);
+    if (ours) { d.handled = true; window.setTimeout(ours, 0); return; }
+    //  #5699 남의 사이트는 칸에 넣을 수 있을 때(데스크톱 앱의 webview)만 받는다 — 브라우저 iframe 은 상대가 막아 빈 칸만 남는다.
+    //   안 받으면 대화창이 기본 이동을 그대로 둔다(종전).
+    let cross = false;
+    try { cross = new URL(link.url, location.href).origin !== location.origin; } catch (_) { /* 파싱 실패 — 같은 곳으로 본다 */ }
+    if (cross && !hasBrowserSurface()) return;
+    d.handled = true;
+    openInWebPart(ctx, link.url); addTab('side', 'web');
+  };
+  wrap.addEventListener(PANE_LINK_EVENT, onPaneLink);
 
   // ── 탭 닫기 · 옮기기 · 고정 · 되살리기 (#3870 «곁칸 탭 관리», 원준 2026-09-30) ──────────────────────
   //  "하나 닫고 하나씩 다 찾으러 다녀야 함 … 사파리나 크롬 탭들 닫거나 열거나 끌거나 드래그하는 거 최대한 참고해서."
@@ -1134,13 +1457,24 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  붙은 앱 탭인데 아직 한 번도 안 켰다 — 부품이 없으니 어느 앱을 뗄지 모른다. 걷기만 하면 syncSessApps 가 곧 되살린다
     //   (아무 일도 안 한 것). 그러니 먼저 켜서 무엇이 붙어 있는지 보이고, 떼기는 거기서(× 는 켜진 앱 탭에만 선다 — tabEl).
     if (DERIVED_TABS.has(tabBase(key))) { const z = zoneOf(key) || zone; revealZone(z); activate(z, key); return; }
+    if (isDefaultApp(key)) return;   // #5319 기본 앱(콘솔 …)은 늘 열려 있다 — 빼려면 우클릭 [기본 앱에서 빼기]
     recordClosed([key]);
     dropTab(zone, key);
   }
   /** 사람이 탭 하나를 닫았다(× · 휠 클릭 · 메뉴 · Delete). 마우스로 닫았으면 그 줄의 폭을 얼린다 — 다음 탭의 × 가 커서 밑에 온다. */
   function closeTab(zone: Zone, key: TabKey, o?: { pointer?: boolean }): void {
     const pane = panes.get(zone);
-    if (o?.pointer && pane && !narrow()) freeze(pane);
+    if (o?.pointer && pane && !narrow()) {
+      freeze(pane);
+      //  #5319 파일 탭 줄은 × 가 탭 오른쪽 끝이다 — 닫힌 자리로 미끄러져 들어올 오른쪽 탭이 닫힌 탭의 폭을 물려받아야 그 × 가
+      //   바로 커서 밑에 온다(크롬). 켜지더라도 그 폭을 지킨다(frozenAct). 줄에서 손을 떼면 풀려 제 폭으로 돌아간다(thaw).
+      if (pane.root.classList.contains('dock-sub') && pane.frozen) {
+        const ws = wrapsOf(pane);
+        const nx = ws[ws.findIndex((w) => w.dataset.tab === key) + 1]?.dataset.tab;
+        const px = pane.frozen.get(key);
+        if (nx && px != null) { pane.frozen.set(nx, px); if (pane.frozenAct === key) pane.frozenAct = nx; }
+      }
+    }
     removeTab(zone, key);
   }
   /** 닫은 탭을 [닫은 탭 다시 열기] 더미에 쌓는다 — 한 번에 닫은 것이 한 묶음(크롬: 한꺼번에 닫은 것은 한꺼번에 돌아온다). */
@@ -1151,6 +1485,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       const z = zoneOf(k);
       if (!z) continue;
       const path = isFileTab(k) ? rememberedViewerPath(ctx.memKey(), k) : '';
+      //  #5577 펴 둔 파일을 모르는 뷰어(기억 못 하는 세션 파일 · 남의 프로젝트 파일)는 되살릴 것이 없다 — 쌓으면 [닫은 탭 다시 열기] 가
+      //   빈 «뷰어» 를 세운다(격리 리뷰).
+      if (isFileTab(k) && !path) continue;
       batch.push({ key: k, zone: z, at: lay[z].indexOf(k), ...(path ? { path } : {}), ...(isPinned(k) ? { pinned: true } : {}) });
     }
     closedStack = pushClosed(closedStack, batch);
@@ -1168,12 +1505,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     for (const pane of panes.values()) dropPartFrom(pane, key);
     tabTitles.delete(key);
     tabFaces.delete(key);
-    //  켜진 탭을 닫았으면 **가장 최근에 보던 탭**으로 — 기록이 없으면 오른쪽 이웃(크롬), 그것도 없으면 왼쪽(lib/pane-tabs).
-    //   종전엔 늘 왼쪽 이웃이었다: 자료에서 파일을 열어 보고 닫으면 자료가 아니라 그 앞에 열어 둔 다른 파일이 켜졌다.
+    tabFavs.delete(key);                         // 다시 연 빈 웹 칸에 앞 사이트의 파비콘이 남지 않게(격리 리뷰)
+    //  켜진 탭을 닫았으면 **오른쪽 이웃**(크롬 — 맨 끝이면 왼쪽). 뷰어는 가까운 다른 뷰어 → 자료가 먼저다(lib/pane-tabs ①).
+    //   «가장 최근에 보던 탭» 은 걷었다(원준 2026-12-06 — 뷰어를 닫는 사이 웹 칸으로 넘어갔다).
     //  ⚠ 여기서 saveAct 를 부르지 않는다 — dropTab 은 세션을 갈아 끼울 때도 불린다(syncSessApps 가 옛 세션의 앱 탭을 걷는다).
     //   그 순간 actKey() 는 이미 **새 세션**이라, 여기서 적으면 새 세션이 기억하던 탭을 덮어쓴다(격리 리뷰 지적). lay.act 는 saveLayout 이 남긴다.
-    if (lay.act[real] === key) lay.act[real] = landingAfterClose(before, key, recent[real]);
-    if (sideActNarrow === key) sideActNarrow = drawn ? landingAfterClose(drawn, key, recent.side) : null;
+    const kin = isFileTab(key) ? [isFileTab, (k: TabKey) => tabBase(k) === 'files'] : [];   // 뷰어 → 다른 뷰어 → 자료
+    if (lay.act[real] === key) lay.act[real] = landingAfterClose(before, key, kin);
+    if (sideActNarrow === key) sideActNarrow = drawn ? landingAfterClose(drawn, key, kin) : null;
     for (const z of ['main', 'side', 'bottom'] as Zone[]) recent[z] = recent[z].filter((k) => k !== key);
     saveLayout();
     if (o?.paint !== false) paintAll();
@@ -1241,6 +1580,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (open) { last = open; continue; }
       //  열쇠 번호는 그 사이 다른 탭이 가져갔을 수 있다 — 그러면 새 번호로(뷰어는 파일 경로를 다시 적는다).
       const key = allKeys().includes(t.key) ? nextTabKey(base, allKeys()) : t.key;
+      forgetLiveViewer(key);   // 되살린 탭은 기억한 파일을 편다 — 그 번호를 가리키던 «같은 파일» 짝은 남의 것(openViewerAt 과 같은 까닭)
       if (t.path) rememberViewerPath(ctx.memKey(), key, t.path);
       if (t.pinned && !isPinned(key)) lay.pin = [...lay.pin, key];   // 고정했던 탭은 고정한 채로 돌아온다
       //  그 자리 숫자는 닫은 칸 줄의 것이다 — 다른 칸(아래 칸)에서 닫은 탭은 곁칸 맨 끝에(«곁칸으로 보내기» 와 같다).
@@ -1279,12 +1619,34 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const face = tabFaces.get(key);
     if (face) return appGlyphName(face);               // 붙은 앱 = 그 앱의 그림(앱 찾기와 같은 그림)
     const d = partDef(tabBase(key) as PartType);
-    if (tabBase(key) !== 'editor') return d.icon;
-    const nm = tabTitles.get(key) || rememberedViewerPath(ctx.memKey(), key);
-    if (!nm) return d.icon;
-    const k = kindOf(nm);
-    return k.kind === 'img' ? 'img' : k.kind === 'video' || k.kind === 'audio' ? 'play' : k.kind === 'page' ? 'window' : k.type === '코드' ? 'code' : 'doc';
+    //  #5319 파일(뷰어) 탭은 아이콘 하나 — 종류마다 모양(눈 · 네모 · 재생…)을 바꾸면 같은 줄이 어수선하고, 파일 이름이 서기 전엔
+    //   눈(뷰어)이었다가 이름이 서면 바뀌어 같은 탭이 모양을 갈아입었다. 종류는 이름의 확장자가 이미 말한다.
+    return tabBase(key) === 'editor' ? 'doc' : d.icon;
   }
+  /** 탭 아이콘 자리의 그림 주소 — 붙은 앱 얼굴이 먼저, 그다음 부품이 단 그림(파비콘). 받지 못한 그림이면 없다(종류 아이콘). */
+  function tabFav(key: TabKey): string {
+    if (tabFaces.get(key)) return '';
+    const f = tabFavs.get(key) || '';
+    return f && !isBadFav(f) ? f : '';
+  }
+  /** 아이콘 자리의 내용 — 파비콘이 있으면 그 그림, 없으면 종류 아이콘. 그림을 못 받으면(404 · 막힘) 그 자리에서 종류 아이콘으로 바꾼다.
+   *  lead 는 그 자리(띠의 pn-tab-lead) — 바꿀 때 data-ic 도 맞춰 paintTabs 가 같은 그림을 다시 부르지 않게 한다. */
+  function leadArt(key: TabKey, px: number, lead?: HTMLElement): Node {
+    const ic = tabIcon(key);
+    const fav = tabFav(key);
+    if (!fav) return pnIcon(glyphAt(ic, px), 'pn-i sm');
+    const img = el('img', { class: 'pn-tab-fav', src: fav, alt: '', referrerpolicy: 'no-referrer', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
+    img.addEventListener('error', () => {
+      badFavs.set(fav, Date.now());
+      //  그사이 그 자리가 다른 그림으로 갈렸으면(늦게 온 오류) 손대지 않는다 — 새 그림의 표시(data-ic)를 덮으면 한 번 더 그린다(격리 리뷰).
+      if (!img.parentNode) return;
+      img.replaceWith(pnIcon(glyphAt(ic, px), 'pn-i sm'));
+      if (lead) lead.dataset.ic = ic;
+    }, { once: true });
+    return img;
+  }
+  /** 띠의 아이콘 자리를 가리는 열쇠 — 그림이면 «fav:주소», 아니면 아이콘 이름. 같으면 다시 그리지 않는다. */
+  const leadKey = (key: TabKey): string => { const f = tabFav(key); return f ? 'fav:' + f : tabIcon(key); };
   /** 탭의 색 토큰 이름(--gi-c-<이름>) — 탭이 단 얼굴이 있으면 그 앱의 색, 없으면 종류의 색(lib/pane-dock appColor). */
   const tabColor = (key: TabKey): string => tabFaces.get(key) || appColor(tabBase(key));
   /** 탭 툴팁 — 이름이 줄어 있거나 아이콘만 남았을 때 여기서 온전한 이름을 읽는다. */
@@ -1297,7 +1659,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function tabEl(zone: Zone, key: TabKey, on: boolean): HTMLElement {
     const nm = tabName(key);
     const pinned = isPinned(key);
-    const ic = tabIcon(key);
+    const lk = leadKey(key);
+    const lead = el('span', { class: 'pn-tab-lead', 'data-ic': lk }) as HTMLElement;
+    lead.append(leadArt(key, 14, lead));
     const b = el('button', {
       class: 'pn-tab', type: 'button', role: 'tab', tabindex: on ? '0' : '-1',
       'aria-selected': String(on), title: tabTip(key), 'aria-label': nm,
@@ -1305,12 +1669,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       onclick: () => { if (consumeDragClick()) return; if (reselect(zone, key)) return; activate(zone, key); },
       //  우클릭 = 이 탭을 어떻게 할까(#762 · #3870) — 닫기 · 한꺼번에 닫기 · 고정 · 다른 칸으로 보내기 · 다시 열기.
       oncontextmenu: (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); tabMenu(e, zone, key); },
-    }, el('span', { class: 'pn-tab-lead', 'data-ic': ic }, pnIcon(glyphAt(ic, 14), 'pn-i sm')), el('span', { class: 'pn-tab-t', text: nm })) as HTMLElement;
+    }, lead, el('span', { class: 'pn-tab-t', text: nm })) as HTMLElement;
     const detachX = tabBase(key) === SESSAPP_TAB;   // #4225 붙은 앱 탭의 × 는 «닫기» 가 아니라 «이 세션에서 떼기»
     //  × 는 아이콘 자리에 겹쳐 선다(CSS: 마우스를 올리면 아이콘이 × 로 바뀐다). 고정 탭은 × 가 없다(크롬) — 메뉴로 닫는다.
     //  tabindex -1: 키보드는 탭 위에서 Delete 로 닫는다(× 마다 초점이 서면 탭 사이를 옮겨 다니기가 두 배로 길어진다).
     //  붙은 앱 탭은 **켜졌을 때만** × — 떼기는 그 앱 화면이 서 있어야 어느 앱인지 안다(removeTab 머리의 같은 사정).
-    const x = pinned || (detachX && !on) ? null : el('button', {
+    //  #5713 요청 탭은 × 가 없다 — 닫는 탭이 아니라 요청을 다 하면(또는 «나중에» 로 접으면) 사라지는 탭이다.
+    const x = pinned || tabBase(key) === SESSASK_TAB || (detachX && !on) ? null : el('button', {
       class: 'pn-tab-x', type: 'button', tabindex: '-1',
       title: detachX ? `${nm} 을(를) 이 세션에서 뗍니다 — 앱의 데이터는 그대로 남아요` : `${nm} 탭 닫기`,
       'aria-label': detachX ? `${nm} 떼기` : `${nm} 닫기`,
@@ -1359,13 +1724,17 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const canGo = (z: Zone): boolean => !narrow() && z !== zone && !(type === 'sessions' && z !== 'main') && z !== 'main';   // 좁은 폭엔 칸이 하나뿐
     ctxMenu(e.clientX, e.clientY, withSeps([
       [
-        { label: derived ? '이 세션에서 떼기' : '닫기', icon: 'x', hint: derived ? '' : '휠 클릭', run: () => closeTab(zone, key) },
+        { label: derived ? '이 세션에서 떼기' : '닫기', icon: 'x', off: !derived && isDefaultApp(key), hint: derived ? '' : isDefaultApp(key) ? '기본 앱은 늘 열려 있어요' : '휠 클릭', run: () => closeTab(zone, key) },
         { label: '다른 탭 닫기', off: !others, hint: others ? `${others}개` : '', run: () => closeMany(zone, key, 'others') },
         { label: '오른쪽 탭 닫기', off: !right, hint: right ? `${right}개` : '', run: () => closeMany(zone, key, 'right') },
         ...(files ? [{ label: '파일 탭 모두 닫기', hint: `${files}개`, run: () => closeMany(zone, null, 'files') }] : []),
       ],
       [
-        ...(derived ? [] : [{ label: pinned ? '고정 해제' : '탭 고정', icon: 'pin', hint: pinned ? '' : '아이콘만 남기고 맨 앞에', run: () => togglePin(zone, key) }]),
+        //  #5319 곁칸의 앱 탭(첫 탭)은 «기본 앱» 으로 — 사람마다 늘 열려 있는 앱 한 벌(콘솔은 못 뺀다). 파일 탭 · 다른 칸은 종전 «탭 고정».
+        ...(derived ? [] : zone === 'side' && !isFileTab(key) && tabBase(key) === key
+          ? [{ label: isDefaultApp(key) ? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin', off: key === MUST_APP,
+            hint: key === MUST_APP ? '콘솔은 늘 열려 있어요' : isDefaultApp(key) ? '' : '늘 열려 있고 닫히지 않아요', run: () => setDefaultApp(key, !isDefaultApp(key)) }]
+          : [{ label: pinned ? '고정 해제' : '탭 고정', icon: 'pin', hint: pinned ? '' : '아이콘만 남기고 맨 앞에', run: () => togglePin(zone, key) }]),
         //  하나 더 — 아래 칸의 옛 탭에서 불러도 새 탭은 곁칸에 선다(landZone).
         ...(d.multi && d.pickable !== false ? [{ label: `${d.name} 하나 더`, icon: 'plus', run: () => { addPart(landZone(zone), type); } }] : []),
         //  #4443(원준 10-05 «아래칸에 여는거 우리 안하기로 했잖음») — 아래 칸으로는 보내지 않는다. 아래 칸에 남은 옛 탭은 곁칸으로 보낼 수 있다.
@@ -1380,14 +1749,19 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   /** [모두 보기] — 탭 이름이 줄었거나 접혔거나 넘쳤을 때 서는 목록(CSS: .pn-tabbar.shrunk · .compact · .has-more).
    *  #3870 — × 를 눌러도 목록이 **열린 채** 그 줄만 사라진다(종전엔 × 한 번마다 목록이 닫혀 매번 다시 열어야 했다).
    *  발치에 [파일 탭 n개 모두 닫기] · [닫은 탭 다시 열기]. */
-  function moreBtn(zone: Zone): HTMLElement {
-    const b = el('button', { class: 'pn-tab-more', type: 'button', title: '이 칸에 열린 탭을 모두 봅니다', 'aria-label': '탭 모두 보기' }, pnIcon('chev', 'pn-i sm')) as HTMLElement;
+  function moreBtn(zone: Zone, only?: (k: TabKey) => boolean): HTMLElement {
+    //  only — #5319 독 아래 파일 탭 줄의 [n ▾]: 그 줄에 선 탭만(열어 둔 파일) 나열하고 단추에 그 수를 쓴다.
+    const n = only ? zoneTabs(zone).filter(only).length : 0;
+    const b = (only
+      ? el('button', { class: 'pn-tab-more pn-sub-list', type: 'button', title: '열어 둔 탭을 모두 봅니다 — 고르거나 닫아요', 'aria-label': `열어 둔 탭 ${n}개 모두 보기` },
+        el('span', { class: 'pn-sub-n', text: String(n) }), pnIcon('chev', 'pn-i sm'))
+      : el('button', { class: 'pn-tab-more', type: 'button', title: '이 칸에 열린 탭을 모두 봅니다', 'aria-label': '탭 모두 보기' }, pnIcon('chev', 'pn-i sm'))) as HTMLElement;
     b.onclick = () => {
       const listEl = el('div', { class: 'pn-pop-list' }) as HTMLElement;
       const foot = el('div', { class: 'pn-pop-foot' }) as HTMLElement;
       let close: () => void = () => { /* 아래에서 채운다 */ };
       const fill = (): void => {
-        const list = zoneTabs(zone).filter((t) => tabBase(t) !== 'sessions');
+        const list = zoneTabs(zone).filter((t) => tabBase(t) !== 'sessions' && (!only || only(t)));
         const act = panes.get(zone)?.act ?? lay.act[zone];
         listEl.replaceChildren(...list.map((t) => {
           const d = partDef(tabBase(t) as PartType);
@@ -1395,11 +1769,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
           const pinned = isPinned(t);
           return el('div', { class: 'pn-pop-line' + (act === t ? ' on' : '') },
             el('button', { class: 'pn-pop-row', type: 'button', title: nm, onclick: () => { close(); activate(zone, t); } },
-              pnIcon(glyphAt(tabIcon(t), 13), 'pn-i sm'),
-              el('span', { class: 'n' }, el('b', { text: nm }), el('span', { class: 'pn-fine', text: pinned ? '고정한 탭' : nm === d.name ? d.hint : d.name }))),
+              leadArt(t, 13),
+              el('span', { class: 'n' }, el('b', { text: nm }), el('span', { class: 'pn-fine', text: isDefaultApp(t) ? '기본 앱 — 늘 열려 있어요' : pinned ? '고정한 탭' : nm === d.name ? d.hint : d.name }))),
             pinned ? null : el('button', {
               class: 'pn-pop-x', type: 'button', title: `${nm} 탭 닫기`, 'aria-label': `${nm} 닫기`,
-              onclick: () => { removeTab(zone, t); if (zoneTabs(zone).length) fill(); else close(); },
+              onclick: () => { removeTab(zone, t); if (zoneTabs(zone).some((k) => tabBase(k) !== 'sessions' && (!only || only(k)))) fill(); else close(); },
             }, pnIcon('x', 'pn-i xs')));
         }));
         const files = bulkTargets(zoneTabs(zone), null, 'files', { keep: keepInBulk, isFile: isFileTab }).length;
@@ -1411,7 +1785,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       };
       fill();
       close = anchoredPopover(b, el('div', { class: 'pn-pop' },
-        el('p', { class: 'pn-pop-h', text: '이 칸에 열린 탭이에요. 누르면 그 탭이 켜지고, × 를 누르면 목록은 그대로 둔 채 닫혀요.' }),
+        el('p', { class: 'pn-pop-h', text: only ? '이 줄에 열린 탭이에요. 누르면 그 탭이 켜지고, × 를 누르면 목록은 그대로 둔 채 닫혀요.' : '이 칸에 열린 탭이에요. 누르면 그 탭이 켜지고, × 를 누르면 목록은 그대로 둔 채 닫혀요.' }),
         listEl, foot));
     };
     return b;
@@ -1548,36 +1922,72 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     // 손잡이는 띠 **밖**이라 탭이 몇 개가 되든 밀려나지 않는다(위 makePane 주석). [모두 보기]는 탭이 둘 이상일
     //  때만 만들고, 실제로 보이는 건 띠가 넘칠 때뿐이다(syncMore).
     // ⚠ replaceChildren 은 el() 과 달리 null 을 걸러 주지 않는다 — 넣으면 'null' 이 글자로 찍힌다.
-    pane.tail.replaceChildren(...[
-      pane.tabs.childElementCount > 1 ? moreBtn(zone) : null,
-      sessionOnly || zone === 'bottom' ? null : addBtn(zone),   // #4443 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)
-      hideBtn,
-    ].filter(Boolean) as HTMLElement[]);
-    // 세션만 든 칸에는 탭도 손잡이도 없다 → 줄 자체를 감춘다(빈 띠가 남으면 그게 더 이상하다).
-    pane.bar.hidden = pane.tabs.childElementCount === 0 && pane.tail.childElementCount === 0;
+    //  #5319 넓은 화면의 곁칸 머리 줄은 독이다(dockSlot) — 탭 띠 · 접기는 감추고 [열린 탭 ∨] · [＋](앱 서랍)만 남긴다.
+    //   4차(원준 2026-11-05): 켜진 앱 이름은 독 아이콘 아래 이름표가 말한다. [∨] 는 한 앱이 둘 넘게 떴을 때만 — 아니면 독 아이콘이 탭 하나하나다.
+    //   독의 아이콘(누르면 그 앱 · 여럿이면 돌아가며)이 탭 띠를, 문패의 접기 단추(⌘⌥B)가 접기를 맡는다. 독의 [모든 앱] 칸은 이 줄에선
+    //   세우지 않는다 — [＋] 와 같은 일이다(한 줄에 «앱 더하기» 가 둘이면 무엇이 다른지 읽히지 않는다).
+    //   탭 띠는 그대로 채워 둔다(부품을 살려 두는 길 · 탭 끌어 놓기가 그 띠를 읽는다) — 보이기만 CSS 가 끈다(42-v2-dock.css).
+    const top = zone === 'side' && dockTop();
+    pane.root.classList.toggle('dock-top', top);
+    //  #5319 독 아래 탭 줄(2026-11-05 — 뷰어를 여럿 띄우면 독의 [뷰어] 한 칸이 돌아가며 보여 줄 뿐 «그 파일» 을 골라 갈 수 없었다).
+    //   독 = 앱(한 앱에 한 칸), 이 줄 = **파일**과 여럿 뜬 앱의 하나하나. 뷰어(파일) 탭은 하나라도 늘 이 줄에 서고 독에는 [뷰어] 칸을
+    //   세우지 않는다(dockKeys — 같은 것이 두 번 서지 않게, 그리고 곁칸이 좁을 때 독이 넘치지 않게). 켜진 앱과 무관하게 선다: 자료를
+    //   보다가 PDF 셋 중 둘째로 한 번에 간다(자료 ↔ 파일 오가기).
+    //  ★ 줄엔 **켜진 앱의 탭만** 선다(원준 2026-11-06 «특정 앱 누르면 특정 앱의 탭만 보이게 해야지 위계상 그게 맞을 듯 · 없으면 하나 새로 여는 거고»)
+    //   — 독 = 앱, 줄 = 그 앱의 탭들. 뷰어(파일) 탭은 «자료» 앱 몫이라 자료를 누르면 [자료] 뒤에 열어 둔 파일들이 선다(appOf). 그 전엔 열린 탭 전부를
+    //   세웠는데 자료부터 웹까지 섞여 «정신이 없다». 탭이 없는 앱을 누르면 독이 하나 연다(pane-dock dockClick 'open').
+    const actK = pane.act ?? lay.act[zone];
+    const actApp = actK ? appOf(actK) : null;
+    const inSub = (k: TabKey): boolean => tabBase(k) !== 'sessions' && !!actApp && appOf(k) === actApp;
+    const sub = top && list.some(inSub);
+    pane.root.classList.toggle('dock-sub', sub);
+    for (const [k, w] of tabNodes(pane)) w.classList.toggle('pn-sub-off', top && !inSub(k));
+    if (zone === 'side') subList.replaceChildren(...(sub && list.filter(inSub).length >= 2 ? [moreBtn(zone, inSub)] : []));
+    if (top) {
+      sideHide = null;
+      //  [열린 탭 ∨] 은 세우지 않는다 — 독 아래 탭 줄이 줄을 바꿔 하나하나를 다 보인다(같은 것을 두 번 말하지 않게 · 독 줄 폭도 아낀다).
+      pane.tail.replaceChildren(...[
+        sessionOnly ? null : addBtn(zone),
+      ].filter(Boolean) as HTMLElement[]);
+      pane.bar.hidden = false;
+    } else {
+      pane.tail.replaceChildren(...[
+        pane.tabs.childElementCount > 1 ? moreBtn(zone) : null,
+        sessionOnly || zone === 'bottom' ? null : addBtn(zone),   // #4443 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)
+        hideBtn,
+      ].filter(Boolean) as HTMLElement[]);
+      // 세션만 든 칸에는 탭도 손잡이도 없다 → 줄 자체를 감춘다(빈 띠가 남으면 그게 더 이상하다).
+      pane.bar.hidden = pane.tabs.childElementCount === 0 && pane.tail.childElementCount === 0;
+    }
     //  마우스로 막 닫은 줄이면 얼려 둔 폭 그대로(다음 × 가 커서 밑에 남는다), 아니면 새로 잰다.
     if (pane.frozen) applyFreeze(pane); else fit(pane);
+    //  #5869 안 07 — 독 아래 탭 줄의 밑줄은 폭을 다시 잰 뒤(켜진 탭은 × 자리만큼 넓다) 같은 앱의 탭 사이에서만 옮겨 간다
+    //   (앱이 바뀌면 전에 켜져 있던 탭이 이 줄에 없어 바로 선다).
+    if (zone === 'side' && sub) slideMark(pane.tabs, wrapsOf(pane), (w) => w.dataset.tab || '');
     // 켜진 탭이 띠 밖으로 밀려 있으면 끌어온다(셸 탭 줄과 같은 문법 — tabs.ts). 'nearest' 라 이미 보이면 안 움직인다.
     const onTab = pane.tabs.querySelector('.pn-tabwrap.on') as HTMLElement | null;
-    if (onTab && pane.tabs.scrollWidth > pane.tabs.clientWidth + 1) onTab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    if (onTab && (pane.tabs.scrollWidth > pane.tabs.clientWidth + 1 || pane.tabs.scrollHeight > pane.tabs.clientHeight + 1)) onTab.scrollIntoView({ inline: 'nearest', block: 'nearest' });   // 큰 탭 줄은 세 줄 넘으면 세로로 민다
 
     // 켜진 부품만 보이게(나머지는 살려 둔 채 숨긴다 — 탭을 오가도 대화·스크롤이 그대로다).
     if (act) ensurePart(pane, act);
     for (const [t, p] of pane.parts) p.root.hidden = t !== act;
+    if (zone === 'side') dockViewerBar(pane, top && pane.root.classList.contains('dock-sub') && !!act && isFileTab(act) ? act : null);
     pane.bodyEl.classList.toggle('empty', !act);
     if (!act) {
       let ph = pane.bodyEl.querySelector('.pn-pane-empty') as HTMLElement | null;
       if (!ph) {
-        ph = el('div', { class: 'pn-pane-empty' },
-          el('p', { class: 'pn-fine', text: '이 칸이 비어 있어요 — 위의 ＋ 로 넣을 것을 고르세요.' })) as HTMLElement;
+        ph = el('div', { class: 'pn-pane-empty' }, el('p', { class: 'pn-fine' })) as HTMLElement;
         pane.bodyEl.append(ph);
       }
+      const hint = '이 칸이 비어 있어요 — 위의 ＋ 로 넣을 것을 고르세요.';
+      const p = ph.querySelector('p') as HTMLElement | null;
+      if (p && p.textContent !== hint) p.textContent = hint;
       ph.hidden = false;
     } else {
       const ph = pane.bodyEl.querySelector('.pn-pane-empty') as HTMLElement | null;
       if (ph) ph.hidden = true;
     }
-    if (zone === 'side') dock?.sync();   // #4443 — 떠 있는 탭·켜진 탭이 바뀌면 독의 점·켜짐도 맞춘다
+    if (zone === 'side') { dock?.sync(); if (top) requestAnimationFrame(revealDockOn); }   // #4443 — 떠 있는 탭·켜진 탭이 바뀌면 독의 점·켜짐도 맞춘다
   }
 
   /** 탭 **띠만** 다시 그린다 — 부품이 자기 이름을 바꿨을 때(뷰어가 다른 파일을 폈을 때) 쓴다.
@@ -1594,15 +2004,23 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (span && (span.dataset.full ?? span.textContent) !== nm) { span.textContent = nm; delete span.dataset.full; }
       if (b) { b.setAttribute('aria-label', nm); b.title = tabTip(key); }
       //  뷰어는 파일 이름이 서야 종류(그림·문서…)를 안다 — 이름이 바뀌면 아이콘도 갈아 낀다.
+      //  웹 칸은 사이트가 바뀌면 파비콘도 갈아 낀다.
       const lead = b?.querySelector('.pn-tab-lead') as HTMLElement | null;
-      const ic = tabIcon(key);
-      if (lead && lead.dataset.ic !== ic) { lead.dataset.ic = ic; lead.replaceChildren(pnIcon(glyphAt(ic, 14), 'pn-i sm')); }
+      const lk = leadKey(key);
+      if (lead && lead.dataset.ic !== lk) { lead.dataset.ic = lk; lead.replaceChildren(leadArt(key, 14, lead)); }
       //  얼굴이 바뀌면 색도 같이 바뀐다(붙은 앱이 바뀌었다) — 단추와 감싼 칸 둘 다(끌 때 뜨는 조각은 단추만 복제한다).
       const ac = `--ac: var(--gi-c-${tabColor(key)})`;
       if (b && b.getAttribute('style') !== ac) { b.setAttribute('style', ac); wrapEl.style.setProperty('--ac', `var(--gi-c-${tabColor(key)})`); }
       wrapEl.classList.toggle('on', key === act);
     }
     fit(pane);
+    if (zone === 'side' && pane.root.classList.contains('dock-sub')) slideMark(pane.tabs, wrapsOf(pane), (w) => w.dataset.tab || '');   // #5869 안 07
+  }
+
+  /** #5319 우측 사이드바 접기 · 펴기 — 문패 단추 · ⌘⌥B. 칸 머리의 접기(sideHide)와 같은 일을 양방향으로 한다. */
+  function toggleSideZone(): void {
+    if (narrow() || dead) return;
+    lay.sideOn = !lay.sideOn; saveLayout(); saveView({ sideOn: lay.sideOn }); paintAll();
   }
 
   function paintAll(): void {
@@ -1613,7 +2031,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  좁은 폭: 곁칸은 서랍이라 **접힘(sideOn)과 무관하게** 서 있고(보이기는 CSS m-aside 가 정한다), 아래 칸은 접혀 들어갔다.
     sidePane.root.hidden = n ? false : !lay.sideOn;
     splitX.hidden = !lay.sideOn;
-    sideReopen.hidden = n || lay.sideOn;
+    //  #5319 — 접힌 곁칸을 펴는 길은 문패 맨 오른쪽 단추(paintDoor sideTg)다. 떠 있는 손잡이는 문패가 없을 때만(지금은 늘 있다) — 자리만 남긴다.
+    sideReopen.hidden = true;
     bottomPane.root.hidden = !bShow;
     splitY.hidden = !bShow;
     paintPane('main'); paintPane('side'); paintPane('bottom');
@@ -1639,29 +2058,20 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     titleEdit.paid();
     const p = pj();
     const st = p.status_category === 'done' ? { t: '끝남', c: 'done' } : p.status_category === 'unstarted' ? { t: '시작 전', c: 'todo' } : { t: '진행 중', c: 'run' };
-    // ── [세션 옮기기] (#3778, 원준 2026-09-19: «[⋯] 안에만 있지 말고 밖에도 빼놓은 버튼이 있고 싶다») ──
-    //  자리는 꼬리표(#번호 · 상태) 바로 뒤다 — 그 꼬리표가 곧 «이 세션이 지금 어디 있나» 이고, 단추는 그걸 바꾼다.
-    //  ⚠ 이름에 **«세션»** 을 넣는다: 이 줄은 프로젝트를 말하는 줄이라 «바꾸기» 만 두면 «프로젝트를 바꾼다(다른
-    //   프로젝트로 간다)» 로 읽힌다 — 옮겨지는 것은 지금 보는 세션이다(문패 [공유] 가 프로젝트 공유로 읽혔던 것과
-    //   같은 함정, 원준 2026-09-09). 세션이 없는 새 세션 자리·남의 세션이면 단추를 안 단다([⋯] 과 같은 조건).
+    //  ⚠ #5319 — [세션 복제] · [세션 옮기기] 는 문패에서 내려가 **세션 머리줄**(session-chat.ts forkBtn · moveBtn)에 선다
+    //   (원준 2026-11-04 v2 확정안: 문패는 프로젝트를 말하고, 세션에 하는 일은 세션 머리줄이 쥔다). 술어 · 실행은 그대로(셸 main.ts mountSession).
     const sid = curSession();
-    const move = sid && opts.onMoveSession && opts.canMoveSession?.(sid)
-      ? el('button', { class: 'pn-move', type: 'button', 'aria-label': loose ? '이 세션을 프로젝트에 붙이기' : '이 세션을 다른 프로젝트로 옮기기',
-          title: loose ? '이 세션을 프로젝트에 붙입니다' : '이 세션을 다른 프로젝트로 옮기거나 프로젝트에서 뗍니다',
-          onclick: () => opts.onMoveSession!(sid) },
-          icon('sessMove', 'pn-i sm'), el('span', { class: 'pn-move-t', text: loose ? '프로젝트에 붙이기' : '세션 옮기기' }))   // #4233 — 칸 옮기기(moveto)와 나눈다
-      : null;
-    // ── [세션 복제] (#4135, 원준 2026-09-27: «세션 옮기기 버튼 … 비슷한 느낌으로, 이 세션 내용을 아는 새로운 세션») ──
-    //  [세션 옮기기] 와 같은 꼴·같은 자리 규칙(내 세션에만). 옮기기보다 **앞**에 선다 — 둘 다 «이 세션» 에 하는 일이고,
-    //  하나 더 만드는 일이 자리를 바꾸는 일보다 먼저 읽히는 편이 순서에 맞다(만든 뒤에 옮긴다).
-    const fork = sid && opts.onForkSession && opts.canForkSession?.(sid)
-      ? el('button', { class: 'pn-move pn-fork', type: 'button', 'aria-label': '이 세션을 복제하기',
-          title: '지금까지의 대화를 아는 새 세션을 하나 더 만듭니다. 이 세션은 그대로 남습니다.',
-          onclick: (e: MouseEvent) => opts.onForkSession!(sid, e.currentTarget as HTMLElement) },
-          icon('copy', 'pn-i sm'), el('span', { class: 'pn-move-t', text: '세션 복제' }))
-      : null;
-    // 세션을 보는 중인지 표시한다. 데스크톱 문패 크기는 프로젝트 화면과 같고, 폰에서만 이 표식으로 문패를 접는다(50-mobile.css).
+    // 세션을 보는 중인지 표시한다. 폰은 이 표식으로 문패를 접고(50-mobile.css), #5319 부터 데스크톱은 문패를 한 줄 작은 글씨로
+    //  낮춘다 — 이 화면의 제목은 세션 이름이고(머리줄이 크게 쓴다), 문패는 «어느 프로젝트 안인가» 만 말한다(42-v2-panes.css .pn-door.in-sess).
     door.classList.toggle('in-sess', !!sid);
+    //  #5319 우측 사이드바 접기 · 펴기 — 문패 맨 오른쪽(원준 2026-11-04 «사이드바 다 접거나 펴는거 언제든 쉽게»). 좁은 폭은 서랍이라 없다.
+    const left = isLeft();
+    const sideTg = narrow() ? null : el('button', {
+      class: 'pn-door-side' + (lay.sideOn ? ' on' : ''), type: 'button', 'aria-pressed': String(lay.sideOn),
+      title: (lay.sideOn ? sideLabels(left).hideTitle : sideLabels(left).reopenTitle) + ' (⌘⌥B)',
+      'aria-label': lay.sideOn ? sideLabels(left).hideAria : sideLabels(left).reopenAria,
+      onclick: () => toggleSideZone(),
+    }, pnIcon(left ? 'panel' : 'panelR', 'pn-i'));
     door.replaceChildren(
       el('div', { class: 'pn-door-l' },
         // ⭐ 순서는 **이름 › 번호 › 상태**(원준 2026-09-03: "프로젝트 이름이 제일 왼쪽으로 가야 밸런스가 맞는다").
@@ -1670,10 +2080,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         //  좌표·상태는 그 뒤 꼬리표로 붙인다(같은 줄인 것은 그대로 — 문패는 한 줄이라는 결정은 유효하다).
         titleNode(String(p.name || '프로젝트 #' + id)),
         el('div', { class: 'pn-eyebrow' },
-          loose ? el('span', { text: '아직 어느 프로젝트에도 붙지 않았어요.' }) : el('span', { class: 'mono', text: '#' + p.id }),
+          loose ? el('span', { text: looseCopy().detail }) : el('span', { class: 'mono', text: '#' + p.id }),
           loose ? null : el('span', { class: 'sep', text: '·' }),
           loose ? null : el('span', { class: 'pn-state ' + st.c, text: st.t }),
-          fork, move)),
+          //  #5598 «누가 보나» — 좌표 · 상태 다음 꼬리표. 일하는 화면에서 «이 프로젝트는 나만 본다» 가 늘 보여야
+          //   적어 둔 것이 부지불식간에 공유된다는 불안이 없다. 누르면 프로젝트 [공유] 창(초대 · 공개 범위).
+          loose ? null : doorAccess(p))),
       el('div', { class: 'pn-door-r' },
         // ⭐ #3778 — 얼굴 줄과 [공유] 는 여기 없다. **세션의 머리줄**(session-chat.ts sc-head)로 내려갔다.
         //  이 줄의 왼쪽은 프로젝트 이름인데 그 둘만 세션에 작용해서, 한 줄이 «프로젝트 → 세션 → 프로젝트» 로
@@ -1686,11 +2098,28 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         //  흰 문패 위에서 회색 글자로 흩어졌고, 나란히 있으니 무엇이 주된 동작인지도 말하지 않았다.
         //  그래서 **크기·글자크기는 그대로 두고 채움만** 바꾼다 — 이 칸에서 사람이 제일 자주 하는 일(세션 열기)은
         //  칠한 버튼, 가끔 보는 것(상세)은 테두리 버튼. 위계가 색으로 먼저 읽힌다.
-        swap ? swap.button() : null,
-        el('button', { class: 'btn btn-primary btn-sm pn-door-btn', type: 'button', title: '이 프로젝트에서 새 세션을 엽니다', onclick: () => newSession() }, pnIcon('sessNew', 'pn-i sm'), el('span', { text: '세션' })),   // #4233 — 새 세션 = 말풍선과 더하기
+        //  #5319 순서 = [프로젝트 상세] · ⇄ · [새 세션] · 접기(원준 2026-11-04 v2 확정안) — 칠한 단추(가장 자주 하는 일)가 접기 바로 앞, 맨 끝에 선다.
         // 이름은 '정보'가 아니라 **프로젝트 상세** — 개요 부품을 없앤 뒤로 본문·할 일·상태를 보는 유일한 입구다.
         //  '정보'만 있으면 무엇에 대한 정보인지 안 말해 준다(원준 2026-08-20).
-        loose ? null : el('button', { class: 'btn btn-ghost btn-sm pn-door-btn', type: 'button', title: '본문·할 일·상태·이름을 보고 고칩니다', onclick: () => openSettings() }, pnIcon('info', 'pn-i sm'), el('span', { text: '프로젝트 상세' }))));
+        loose ? null : el('button', { class: 'btn btn-ghost btn-sm pn-door-btn', type: 'button', title: '본문·할 일·상태·이름을 보고 고칩니다', onclick: () => openSettings() }, pnIcon('info', 'pn-i sm'), el('span', { text: '프로젝트 상세' })),
+        swap ? swap.button() : null,
+        el('button', { class: 'btn btn-primary btn-sm pn-door-btn', type: 'button', title: '이 프로젝트에서 새 세션을 엽니다', onclick: () => newSession() }, pnIcon('sessNew', 'pn-i sm'), el('span', { text: '새 세션' })),   // #4233 — 새 세션 = 말풍선과 더하기
+        sideTg));
+  }
+
+  // ── 문패의 «누가 보나» 꼬리표(#5598) ────────────────────────────────────────
+  //  판이 든 사본(detail.project)에는 팀원과 초대제 표시가 있다 — 그것으로 그리고, [공유] 창이 바꾸면 그 사본을 고쳐 다시 그린다.
+  //  사본이 없으면(상세를 못 읽은 판) 그리지 않는다 — 모르는 것을 «나만» 이라고 말하지 않는다.
+  function doorAccess(p: any): HTMLElement | null {
+    if (!detail || !detail.project) return null;
+    setAccessConfig(detail.access);
+    const tag = projAccessTag(detail.project);
+    if (!tag) return null;
+    //  설명은 꼬리표가 든다(올렸을 때 명부로 새로 적는다 — access-ui freshTip). 단추에는 이름표만 단다.
+    const btn = el('button', { class: 'pn-door-acc', type: 'button', 'aria-label': (tag.getAttribute('aria-label') || '공개 범위') + ' — 프로젝트 공유 창 열기', 'aria-haspopup': 'dialog' }, tag) as HTMLButtonElement;
+    btn.onclick = () => openProjectSharePopover(btn, detail.project, () => { paintDoor(); opts.onProjectChanged?.(); });
+    void p;
+    return btn;
   }
 
   // ── 문패 제목 = **프로젝트 전체 화면으로 가는 문**(원준 2026-08-26) ─────────────────
@@ -1793,6 +2222,32 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //  «새로 붙음»(목록에 없던 앱이 생겼다 — 사람이 [앱]에서 붙였거나 AI 가 붙였다)이면 곁칸을 펴고(폰은 서랍) 그 탭을 켠다.
   //  세션을 갈아 끼워 원래 붙어 있던 앱이 보이는 것은 새로 붙은 게 아니다 — 탭만 세우고, 이 세션에서 마지막에 그 탭을
   //  보고 있었으면 그때만 켠다(sessionAct 규칙과 같다). 목록은 탭 부품과 한 벌을 나눠 본다(watchSessionApps).
+  // ── #5577 뷰어 탭은 그 세션 것만(원준 2026-12-08 «뷰어가 12개씩 열려 있고 … 원하는 탭에 가려면 하나씩 다 삭제») ──────────
+  //  배치는 프로젝트마다 한 벌인데 뷰어가 펴 둔 파일은 세션마다라, 다른 세션 · 물려받은 배치의 뷰어가 빈 탭으로 섰다(lib/pane-tabs ⑦).
+  //  보는 세션이 바뀔 때마다(그리고 첫 그림 전에 한 번) 그 세션이 펴 둔 파일이 있는 뷰어만 남기고, 그 세션이 열어 두었던 뷰어를 되살린다.
+  //  걷는 것은 «닫기» 가 아니다 — 닫은 탭 더미에 안 쌓고, 기억(그 세션의 것)도 안 지운다.
+  function syncSessViewers(): void {
+    if (dead) return;
+    const mem = curSession() || 'p' + id;
+    if (mem === viewerMem) return;
+    viewerMem = mem;
+    //  «같은 파일 = 같은 탭» 짝(liveViewers)은 한 세션 안에서만 뜻이 있다 — 세션이 바뀌면 그 탭은 걷히거나(새 세션이 펴 둔 것이 없다)
+    //   새 세션이 기억한 **다른 파일**을 편다. 남겨 두면 옛 세션의 링크를 눌렀을 때 새 세션의 뷰어를 갈아입힌다(격리 리뷰).
+    liveViewers.clear();
+    const r = viewerTabsFor(lay, { isViewer: isFileTab, want: viewerTabsOf(mem), has: (k) => !!rememberedViewerPath(mem, k), kin: [isFileTab, (k) => tabBase(k) === 'files'] });
+    if (!r.removed.length && !r.added.length) { if (!loose) noteViewerTabs(mem, viewerTabs().map((t) => t.key)); return; }
+    lay = r.lay;
+    for (const k of r.removed) {
+      for (const pane of panes.values()) dropPartFrom(pane, k);
+      tabTitles.delete(k); tabFaces.delete(k); tabFavs.delete(k);
+      for (const z of ['main', 'side', 'bottom'] as Zone[]) recent[z] = recent[z].filter((x) => x !== k);
+      if (sideActNarrow === k) sideActNarrow = lay.act.side;
+    }
+    //  돌아온 뷰어가 이 세션이 마지막으로 보던 탭이면 켠다(applySessionAct 는 칸에 있는 탭만 되살린다 — 돌아오기 전엔 없었다).
+    if (r.added.length) { const mine = readActs()[actKey()]; for (const z of ['main', 'side', 'bottom'] as Zone[]) { const t = mine?.[z]; if (t && r.added.includes(t) && lay[z].includes(t)) lay.act[z] = t; } }
+    saveLayout();
+  }
+  function forgetLiveViewer(key: TabKey): void { for (const [k, v] of liveViewers) if (v === key) liveViewers.delete(k); }
   function syncSessApps(): void {
     if (dead) return;
     const sid = curSession();
@@ -1820,6 +2275,44 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       } else paintTabs(z);
     });
   }
+  // ── 요청 탭(#5713) — 지금 보는 세션의 AI 가 나에게 걸어 둔 요청이 있으면 곁칸에 세우고, 다 끝나면 걷는다 ──────────────
+  //  붙은 앱 탭과 같은 결이되 **켜는 때가 다르다**: 요청은 AI 가 사람을 기다리며 멈춰 있는 것이라, 새로 걸렸을 때(added)뿐 아니라
+  //   이 세션을 막 열었는데 열린 요청이 있을 때(탭이 처음 선다)도 곁칸을 펴고 그 탭을 켠다 — 안 켜면 사람은 AI 가 왜 멈췄는지 모른다.
+  //   이미 서 있는 탭은 목록이 바뀌어도(하나를 답해 줄었다) 사람이 보던 탭을 뺏지 않는다.
+  function syncSessAsks(): void {
+    if (dead) return;
+    const sid = curSession();
+    if (sid === sessAskSid && sessAskOff) return;
+    sessAskOff?.(); sessAskOff = null; sessAskSid = sid; sessAskIds = new Set();
+    //  세션이 바뀌면 옛 세션의 탭부터 걷는다 — 새 세션에 열린 요청이 있으면 아래 구독이 다시 세운다.
+    { const z = zoneOf(SESSASK_TAB); if (z) dropTab(z, SESSASK_TAB); }
+    if (!sid) return;
+    sessAskOff = watchAsks(sid, (asks, added) => {
+      if (dead || sid !== sessAskSid) return;
+      sessAskIds = new Set(asks.map((a) => a.id));
+      const had = zoneOf(SESSASK_TAB);
+      if (!asks.length) { if (had) dropTab(had, SESSASK_TAB); return; }
+      if (!had) lay.side.unshift(SESSASK_TAB);   // 맨 앞 — 사람을 기다리는 것이 곁칸의 첫 탭이다
+      const z = zoneOf(SESSASK_TAB)!;
+      tabTitles.set(SESSASK_TAB, sessAskTabTitle(asks.length));
+      //  주소(#/ask/<id>)에서 그 요청을 짚으러 왔으면 탭이 이미 서 있어도 켠다.
+      const wanted = pendingAskFocus();
+      if (added.length || !had || (wanted && asks.some((a) => a.id === wanted))) { bringUp(z, SESSASK_TAB); return; }
+      paintTabs(z);
+    });
+  }
+
+  //  주소(#/ask/<id>)에서 짚으러 왔다 — 그 요청이 이 세션 것이고 탭이 이미 서 있으면 켠다. 목록이 그대로면 위 구독은 다시 불리지 않으므로
+  //   (바뀐 만큼만 알린다) 신호를 따로 듣는다. 다른 세션 탭의 셸은 제 목록에 그 id 가 없어 움직이지 않는다.
+  const onAskFocus = (ev: Event): void => {
+    if (dead) return;
+    const id = String((ev as CustomEvent).detail?.id || '');
+    if (!id || !sessAskIds.has(id)) return;
+    const z = zoneOf(SESSASK_TAB);
+    if (z) bringUp(z, SESSASK_TAB);
+  };
+  window.addEventListener(ASK_FOCUS_EVT, onAskFocus);
+
   //  곁칸 [앱]에서 이미 붙은 앱을 다시 눌렀다. 그 탭을 켠다(없으면 곧 올 목록이 «새로 붙음»으로 켠다). 세션 머리줄 [붙은 앱](#4443)도 이 함수를 부른다.
   function openSessAppTab(): void {
     const z = zoneOf(SESSAPP_TAB);
@@ -1850,7 +2343,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //  여기(모든 선언이 끝난 뒤 · 첫 그림 직전)에 세운다 — 독은 세우자마자 한 번 그리며 tabName(tabTitles) 까지 읽는다.
   //  독이 아는 «떠 있는 것» = 곁칸 + 아래 칸의 탭(좁은 폭이면 서랍의 줄). 하나만 사는 앱이 아래 칸에 있으면 곁칸에 둘째를 세우지 않고 그리로 간다.
   //  옛 [앱] 부품(설치 앱 목록)은 독에 세우지 않는다 — 독의 [더보기]가 같은 일을 한다(둘을 나란히 두면 같은 격자 아이콘 둘이 선다, 실측).
-  const dockKeys = (): TabKey[] => (narrow() ? zoneTabs('side') : [...lay.side, ...lay.bottom]).filter((k) => tabBase(k) !== 'sessions' && tabBase(k) !== 'apps');
+  //  #5319 넓은 화면의 곁칸 뷰어(파일) 탭은 독 아래 탭 줄이 하나하나 맡는다(paintPane inSub) — 독엔 [뷰어] 칸을 세우지 않는다.
+  const dockKeys = (): TabKey[] => (narrow() ? zoneTabs('side') : [...lay.side, ...lay.bottom])
+    .filter((k) => tabBase(k) !== 'sessions' && tabBase(k) !== 'apps' && !(!narrow() && isFileTab(k) && lay.side.includes(k)));
   const dockApps = (): DockApp[] => PART_DEFS.filter((d) => d.type !== 'sessions').map((d) => ({
     type: d.type, name: d.name, glyph: d.icon, hint: d.hint, multi: !!d.multi,
     //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일·리브가 없다([+] 목록과 같은 규칙).
@@ -1861,6 +2356,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     apps: dockApps,
     tabs: () => dockKeys().map((k) => ({ key: k, type: tabBase(k) })),
     act: () => panes.get('side')?.act ?? null,
+    actApp: () => { const a = panes.get('side')?.act ?? null; return a ? appOf(a) : null; },   // #5319 파일 탭이 켜져 있으면 독의 [자료] 가 켜진다
     recent: () => [...recent.side, ...recent.bottom],
     title: (k) => tabName(k),
     face: (k) => tabFaces.get(k) ?? null,
@@ -1886,11 +2382,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     narrow: () => narrow(),
     //  #4443 폰 · 눕힌 폰의 서랍엔 독을 안 세운다. 서랍 위 탭 줄과 그 [＋](앱 서랍)가 같은 일을 하고, 앱 화면이 그 높이를 쓴다.
     off: () => handsetMq.matches,
+    //  #5319 넓은 화면에선 곁칸 머리 줄에 선다(dockSlot) — 이음매 · 곁칸 아래는 좁은 폭(서랍)에서만.
+    top: () => (dockTop() ? dockSlot : null),
   });
 
+  syncSessViewers();    // #5577 첫 그림 전에 뷰어 탭을 이 세션 것으로 — 물려받은 배치 · 다른 세션의 뷰어가 빈 탭으로 서지 않게
   applyView();          // 첫 그림 전에 이 세션의 폭·높이·접힘을 입힌다(swap 이 선 뒤라 상한 판정이 산다)
   paintAll();
   syncSessApps();       // #4225 — 이 세션에 붙은 앱이 있으면 곁칸에 그 탭을 세운다(목록이 오면)
+  syncSessAsks();       // #5713 — 이 세션의 AI 가 걸어 둔 요청이 있으면 곁칸에 «요청» 탭을 세우고 켠다
   if (!loose && !detail) void refreshDetail();
 
   // [보관한 세션]에서 [탭에 꺼내기]를 누르면 이 줄을 그 자리에서 다시 그린다(8초 틱을 기다리지 않게).
@@ -1916,10 +2416,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   return {
     newSession,
     showPart,
+    toggleSide: () => toggleSideZone(),
     repaintDoor(): void { paintDoor(); },
     destroy(): void {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
+      offReveal?.();   // #4993
+      offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건
       wrap.removeEventListener(SHOW_SESSAPP_EVT, onShowSessApp);
       wrap.removeEventListener(VIEWER_EVT, onOpenViewer);
       window.removeEventListener('message', onMsg);
@@ -1927,6 +2430,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       window.removeEventListener('pn:sessions-view', onViewChanged);
       window.clearInterval(timer);
       sessAppOff?.(); sessAppOff = null;
+      sessAskOff?.(); sessAskOff = null;   // #5713
+      window.removeEventListener(ASK_FOCUS_EVT, onAskFocus);
       cancelTabDrag(); thawAll();   // #3870 — 끄는 중이던 탭 · 얼림 감시(window pointermove)를 걷는다
       dock?.destroy(); dock = null;   // #4443
       card?.destroy();

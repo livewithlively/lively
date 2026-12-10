@@ -2,11 +2,12 @@
 //  홈은 **입력창 하나**(claude.ai 홈처럼 — Enter 로 프로젝트 없는 세션이 열린다, v2/quick-session.ts)이고,
 //  프로젝트는 v2/panes.ts(칸 셸 — main.ts mountProjectShell 이 그걸 마운트한다), 세션은 그 세션 자체(대화창 — 라이브 또는 중앙 기록)를 실는다. 리브 대화는 #/liv 와 칸 「리브」(panes-parts.ts)에 있다.
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
-import { el, personName, state, sv, toast } from '../core.js';
+import { el, personName, spin12, state, sv, toast } from '../core.js';
 import { composerAttach } from './compose-attach.js';
 import { projMatches } from '../lib/proj-match.js';
+import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
-import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeUnsentDraft } from './quick-session.js';
+import { isCreatingQuickSession, openQuickSession, takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
 import { createRunPicker } from './run-picker.js';
 import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
@@ -26,6 +27,8 @@ export interface Proj {
   archived_at?: string | null;
   // #1851 휴지통 — 통째로 버린 시각. 있으면 어디에도 안 보이고 「휴지통」 화면(#/trash)의 '프로젝트' 묶음에만(그 아래 내 세션과 함께).
   trashed_at?: string | null;
+  // #5522 초안 — 세션 첫 지시로 생겨 아직 아무것도 남기지 않은 프로젝트(만든 사람과 팀원만 본다). 서버 목록이 늘 싣는 값(PROJECT_COLS).
+  draft?: boolean | null;
 }
 export interface ProjList { id: number; name: string; folder_id?: number | null; category?: { name?: string | null } | null; }
 export interface ProjFolder { id: number; name: string; parent_id?: number | null; settings?: Record<string, unknown> | null; external_id?: string | null; }
@@ -178,7 +181,8 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     const pop = el('div', { class: 'v2-dest-pop', hidden: true }, hd, list);
     const box = el('div', { class: 'v2-dest' }, el('span', { class: 'v2-dest-lbl', text: o.label }), input, slot);
     const wrap = el('div', { class: 'v2-dest-wrap' }, box, pop);
-    const close = (): void => { pop.hidden = true; };
+    //  #5869 안 05 — 포인터로 연 목록만 140ms 에 닫힌다(Esc · Enter 로 고르기는 바로). 닫히는 중엔 다시 부르지 않는다.
+    const close = (): void => { if (!pop.hidden && !pop.classList.contains('pop-out')) popOut(pop, () => { pop.hidden = true; }); };
     function set(next: Dest): void {
       dest = next;
       close();
@@ -218,7 +222,9 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
         onclick: () => set(q ? { kind: 'new', name: q } : { kind: 'none' }) },
         el('span', { class: 'n', text: q ? `「${q}」 이름으로 새 프로젝트 만들기` : '＋ 이름 없이 새 프로젝트로 열기' })));
       list.replaceChildren(...kids.filter(Boolean) as HTMLElement[]);
+      const was = pop.hidden || pop.classList.contains('pop-out');
       pop.hidden = false;
+      if (was) popIn(pop);   // 글자를 칠 때마다 오는 paint 에는 부르지 않는다 — 닫혀 있다가 열릴 때만
     }
     input.addEventListener('focus', paint);
     input.addEventListener('input', paint);
@@ -260,7 +266,9 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
     onPick: () => destPre.lock(destMain.get().kind === 'proj' ? '프로젝트 상세에서 바꿔요' : null) });
   const destWrap = el('div', { class: 'v2-dest-grid' }, destMain.wrap, destPre.wrap);
   const dest = (): Dest => destMain.get();
-  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요' }, el('span', { text: '시키기' })) as HTMLButtonElement;
+  //  버튼은 글자와 스피너를 처음부터 함께 갖는다(Emil 안 13) — 보내는 동안 글자를 갈아 끼우면 폭이 바뀌어 옆 단추가 밀린다.
+  const send = el('button', { class: 'btn btn-primary v2-launch-send', type: 'button', title: 'Enter 로도 보낼 수 있어요' },
+    el('span', { class: 'v2-send-t', text: '시키기' }), spin12()) as HTMLButtonElement;
   // [시키기] 왼쪽 네 칸 — 실행 컴퓨터·제공자(어느 회사 모델)·모델·추론강도(#1758·#3778). 기본은 내가 지난번에 고른 값이고,
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
   const runPicker = createRunPicker();
@@ -285,13 +293,21 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   att.wireDrop(card, card);
 
   const grow = (): void => { ta.style.height = 'auto'; ta.style.height = Math.min(220, ta.scrollHeight) + 'px'; };
-  const submit = async (): Promise<void> => {
+  /** 보내는 중 켜고 끄기(Emil 안 13). viaKey — Enter 로 보냈나. 그때는 버튼 상태를 전환 없이 바꾼다(.kbd). */
+  const sending = (on: boolean, viaKey = false): void => {
+    card.classList.toggle('sending', on); card.classList.toggle('kbd', on && viaKey);
+    send.disabled = on; runPicker.disable(on);
+    //  ⚠ 글 칸은 disabled 가 아니라 readOnly — 꺼진 칸은 opacity .55(40-v2.css .v2-launch-in:disabled)라 방금 쓴 글이 흐려진다.
+    ta.readOnly = on;
+    if (on) { send.setAttribute('aria-busy', 'true'); send.setAttribute('aria-label', '세션을 여는 중'); }
+    else { send.removeAttribute('aria-busy'); send.removeAttribute('aria-label'); }
+  };
+  const submit = async (viaKey = false): Promise<void> => {
     const text = ta.value.trim();
     if (!text || isCreatingQuickSession()) return;
     // 올리는 중 전송 금지 — 막지 않으면 아직 안 올라간 파일이 지시에서 조용히 빠진다.
     if (att.busy()) { toast('파일을 올리는 중이에요 — 다 올라가면 보내주세요.'); return; }
-    send.disabled = true; ta.disabled = true; runPicker.disable(true);
-    send.replaceChildren(el('span', { text: '여는 중…' }));
+    sending(true, viaKey);
     // ⚠ 초안은 **보내기 전에** 비운다. 이 글은 이제 세션의 것이고, 홈 탭이 그대로 그 세션 화면이 되어야 하기
     //  때문이다 — 초안이 남아 있으면 라우터가 '쓰던 홈'으로 보고 세션을 새 탭에 연다(main.ts onHash).
     draft?.onChange('');
@@ -304,13 +320,13 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       invites: mention.invites(),
       predecessorId: pre.kind === 'proj' ? pre.id : null,
     });
-    if (!ok) { draft?.onChange(ta.value); send.disabled = false; ta.disabled = false; runPicker.disable(false); send.replaceChildren(el('span', { text: '시키기' })); ta.focus(); }
+    if (!ok) { draft?.onChange(ta.value); sending(false); ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
   };
-  send.onclick = () => { void submit(); };
+  send.onclick = () => { void submit(false); };
   //  ⚠ 값만 밖으로 넘긴다 — 이 칸을 다시 그리지 않는다(한글 조합이 흩어진다, [[ime-safe-search-input-no-full-rerender]]).
   ta.addEventListener('input', () => { grow(); draft?.onChange(ta.value); });
   ta.addEventListener('keydown', (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void submit(true); }
   });
 
   host.replaceChildren(
@@ -461,8 +477,16 @@ export interface SessionViewOpts {
   onResumed?: (newId: string) => void;
   /** 대화 보기가 본자리인 화면 — session-chat.ts chatHome 주석(#4940 부터 리브 세션은 일반 세션 보기라 쓰지 않는다). */
   chatHome?: boolean;
-  /** 리브 세션이다(#4970) — 리브의 물음을 입력칸 바로 위(터미널을 볼 땐 머리줄 아래)에 띄운다(session-chat.ts livAsks 주석). */
-  livAsks?: boolean;
+  /** 못 읽는 기록(403 · 404)에 촘촘히 되묻지 않는다 — session-chat.ts slowOnMissing 주석(앱빌더 시험 세션). */
+  slowOnMissing?: boolean;
+  /** #5319 머리줄 [복제] · [옮기기] — 프로젝트 문패에서 내려온 세션 단추(session-chat.ts onFork · onMove 주석). 칸 셸이 준다. */
+  onFork?: (anchor: HTMLElement) => void;
+  /** [복제] 를 세울지 — 셸이 우클릭 메뉴와 같은 술어(ctx-shell canForkSess)로 답한다(views 가 ctx-shell 을 부르면 순환이라 셸이 넘긴다). */
+  canFork?: (t: SessionChatTarget) => boolean;
+  onMove?: () => void;
+  moveLabel?: string;
+  /** #5319 큰 머리(session-chat.ts bigHead) — 칸 셸의 세션 화면. */
+  bigHead?: boolean;
 }
 export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts: SessionViewOpts = {}): SessionChatHandle | null {
   // 기록(uuid) 링크로 들어왔는데 그 대화를 도는 박스가 있으면 그 박스가 정본이다(mergeSessions 가 기록을 박스에 접었다) — 옛 링크가 산다.
@@ -482,10 +506,12 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
   const termSrc = (t: SessionChatTarget): string | null => (t.live && t.alive ? terminalUrl(t.id, t.label, t.node, { embed: true }) : null);
   return mountSessionChat(host, { ...s, projectName: projName(data, s.projectId) }, {
     terminalSrc: termSrc,
+    awaitViewers: true,   // #4996 — 셸이 열람 도장을 찍는 화면이다 — 다른 사람이 터미널로 보고 있으면 대화창으로 비켜 선다(session-chat.ts yieldTerm)
     // 나가는 문: 본 화면이면 이 세션만 담은 **팝아웃 창**(같은 컴포넌트, 사이드바만 없다), 팝아웃 창이면 반대로 전체 화면.
     openHref: vopts.solo ? location.pathname + '#/s/' + encodeURIComponent(s.id) : soloSessionUrl(s.id),
     // 홈 입력창이 방금 연 세션이면 그 첫 지시를 낙관적으로 먼저 그린다(서버가 하네스 입력창이 뜬 뒤 실제로 넣는다).
     firstPrompt: takeFirstPrompt(s.id),
+    fresh: takeJustSpawned(s.id),   // 방금 새로 만든 세션인가 — 그러면 첫 지시를 화면을 세우는 그 프레임에 그린다(Emil 안 13)
     // #3891 — 멈춘 세션에서 보내 되살렸는데 말 전달만 실패했으면, 그 글이 이 화면의 입력칸으로 돌아온다(보낸 척 그리지 않는다).
     draft: takeUnsentDraft(s.id),
     trail: vopts.trail || null,
@@ -509,7 +535,15 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     isVisible: vopts.isVisible,
     onResumed: vopts.onResumed,
     chatHome: vopts.chatHome,
-    livAsks: vopts.livAsks,
+    slowOnMissing: vopts.slowOnMissing,
+    //  #5319 [복제] · [옮기기] — 술어는 문패 · 우클릭과 같은 한 벌(canForkSess · canMoveSess)을 지금의 행으로 다시 잰다.
+    onFork: vopts.onFork,
+    canFork: vopts.canFork,
+    onMove: vopts.onMove,
+    canMove: (t) => canMoveSess(t),
+    canRename: (t) => canMoveSess(t),
+    moveLabel: vopts.moveLabel,
+    bigHead: vopts.bigHead,
   });
 }
 

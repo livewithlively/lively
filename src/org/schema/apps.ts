@@ -267,6 +267,9 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   (작업 신원 확인 · 사람 요청 시간 끊기 · 함수 시간 15분) — 그 전 판(빈 칸)이면 다시 올리라고 말한다(app_server_outdated 와 같은 안내).
   await pool.query(`ALTER TABLE org_app_server ADD COLUMN IF NOT EXISTS cur_guard INT;`);
   await pool.query(`ALTER TABLE org_app_server ADD COLUMN IF NOT EXISTS pub_guard INT;`);
+  //  #4487(v2-8) idle_sleep_min — 자가호스팅 박스에서 이 앱의 서버 컨테이너를 재우기까지의 한가한 시간(분 · 0 = 안 재움 · NULL = 워크스페이스 기본
+  //   app_server_policy.idle_sleep_min). 책임자 · 관리자가 app_server_idle_set 으로 정한다. 매니지드(Lambda)는 쓰지 않는다.
+  await pool.query(`ALTER TABLE org_app_server ADD COLUMN IF NOT EXISTS idle_sleep_min INT CHECK (idle_sleep_min IS NULL OR (idle_sleep_min >= 0 AND idle_sleep_min <= 1440));`);
   //  org_app_job(#4486 앱 v2-7) — 앱 백그라운드 작업 한 건: 앱 서버의 라우트 하나를 게이트웨이가 함수에 비동기로 맡긴 것(함수 시간 15분까지).
   //   흐름: queued(줄) → dispatched(함수를 불렀다 · call_hash = 그 부르기의 한 번 쓰는 비밀) → running(검사 층이 claim — run_hash = 도는 동안의 신원)
   //   → done · failed · canceled(검사 층의 결과 보고 · 감시). 판정은 apps/app-jobs-plan.ts · 흐름은 apps/app-jobs.ts.
@@ -314,6 +317,52 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_job_app_idx ON org_app_job(app_id, id DESC);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_job_requester_idx ON org_app_job(requester, id DESC);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_job_ended_idx ON org_app_job(ended_at) WHERE ended_at IS NOT NULL;`);
+  //  #5053 scope_ceiling — 앱 선언 MCP 도구 부르기에서 비롯된 작업(server 실행기의 background · 그 부르기나 그런 작업 안에서 앱이 시작한 작업)의
+  //   권한 상한(부른 연결의 권한 ∩ 그 사람의 앱 동의 — 앱이 시작한 작업은 시작한 주체의 권한을 물려받는다). 다른 작업은 NULL.
+  //   돌기 신원을 풀 때 source 'mcp-tool' 인 작업만 이 칸을 따로 읽는다(apps/app-jobs.ts resolveJobRunPrincipal — 칸 묶음 밖이라 롤 창에도 다른 작업이 안 깨진다).
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS scope_ceiling TEXT[];`);
+  //  #1639 unattended — 이 작업의 사람 신원이 사람이 보지 않는 자리(위탁 · 상시 세션 · 작업 AI)에서 왔다. 그 신원으로는 구독을 쓰지 못한다(ai-runs/service.callerUnattended).
+  //   시작할 때 정해지고 바뀌지 않는다 · 작업이 시작한 작업은 물려받는다. ⚠ 칸 묶음(LIGHT)에 넣지 않고 그 작업일 때만 적고 따로 읽는다(apps/app-jobs-store.ts 머리말 — 롤 창).
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS unattended BOOLEAN NOT NULL DEFAULT false;`);
+  //  #1782 automation — 사람이 시키지 않은 작업(슬랙 다리가 워크플로 · 봇 글을 run_as 구성원 이름으로 시작한 것 · 앱 v2 #121 앱 정기 작업). 그 돌기 신원으로는
+  //   개인 구독을 쓰지 못한다 — 공용 시트 · 워크스페이스 API 키만(ai-runs/plan.subscriptionRefusal · 공용 시트는 상민 2026-11-22 부터 받는다). 시작할 때 정해지고 작업이 시작한 작업은 물려받는다.
+  //   unattended 와 같은 까닭으로 칸 묶음(LIGHT) 밖에 두고 그 작업일 때만 적는다(롤 창).
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS automation BOOLEAN NOT NULL DEFAULT false;`);
+  //  org_app_call(#5053 앱 v2-42) — 게이트웨이가 앱 서버의 라우트 하나를 **동기로** 부른 한 건(지금은 앱이 선언한 MCP 도구 · run.kind "server").
+  //   흐름: dispatched(함수를 불렀다 · call_hash = 그 부르기의 한 번 쓰는 비밀) → running(검사 층이 claim — run_hash = 도는 동안의 신원) → done · failed
+  //   (게이트웨이가 답을 다 받았을 때 · 하우스키핑이 끝맺지 못한 줄을 닫는다). 판정은 apps/app-server-call-plan.ts · 흐름은 apps/app-server-call.ts.
+  //   ⚠ 비밀 **값**은 없다 — sha256 만. 인자 · 답도 적지 않는다(누가 · 어느 앱의 · 어느 도구를 · 어느 판으로 · 언제 · 어떻게 끝났나만).
+  //   scopes = 부른 연결(토큰)의 권한 ∩ 그 사람의 앱 동의 — 돌기 신원이 그보다 넓어지지 않게. 끝난 지 7일(CALL_KEEP_DAYS)이 지나면 행째 지운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_app_call(
+      id BIGSERIAL PRIMARY KEY,
+      app_id TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      tool TEXT,
+      requester TEXT NOT NULL,
+      requester_name TEXT,
+      variant TEXT NOT NULL CHECK (variant IN ('pub','draft')),
+      alias TEXT NOT NULL CHECK (alias IN ('cur','pub')),
+      function_name TEXT NOT NULL,
+      level TEXT NOT NULL CHECK (level IN ('L0','L1')),
+      scopes TEXT[] NOT NULL DEFAULT '{}',
+      timeout_s INT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'dispatched' CHECK (status IN ('dispatched','running','done','failed')),
+      call_hash TEXT,
+      run_hash TEXT,
+      status_code INT,
+      error TEXT,
+      duration_ms INT,
+      bytes INT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      claimed_at TIMESTAMPTZ,
+      ended_at TIMESTAMPTZ
+    );
+  `);
+  //  #1639 unattended — org_app_job 의 같은 칸과 같은 뜻(사람이 보지 않는 자리에서 부른 도구). ⚠ COLS 에 넣지 않는다(apps/app-server-call-store.ts — 롤 창).
+  await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS unattended BOOLEAN NOT NULL DEFAULT false;`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_app_call_open_idx ON org_app_call(id) WHERE status IN ('dispatched','running');`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_app_call_ended_idx ON org_app_call(ended_at) WHERE ended_at IS NOT NULL;`);
   //  #4791 org_app_server_build.keep_until — 걷은 함수가 쓰던 빌드의 정리 유예(그때까지 30일 정리에서 뺀다 · 되돌리면 빌드 없이 다시 만든다).
   await pool.query(`ALTER TABLE org_app_server_build ADD COLUMN IF NOT EXISTS keep_until TIMESTAMPTZ;`);
   //  #4801 org_app_server_build.zip_version — 빌드가 올린 zip 의 S3 판 번호(버킷이 판 번호를 켰을 때). Lambda 가 코드를 복사하지 않고 이 판을
@@ -515,10 +564,30 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_session_app_live_idx ON org_session_app(session_id) WHERE detached_at IS NULL;`);
 
+  //  #5827 4단계 — 대화 세션에 붙인 에이전트(세션 = 에이전트). 세션 · 사람마다 붙은 것 하나(새로 붙이면 앞의 것을 뗀다).
+  //   붙이면 그 세션의 기록 도구는 그 에이전트로 적고(도구 권한은 그 사람의 것), 붙일 때 그 에이전트의 지시 · 기억 · 자산이 세션에 실린다(capabilities/session-agent.ts).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_session_agent(
+      id BIGSERIAL PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      agent_key TEXT NOT NULL,
+      attached_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      detached_at TIMESTAMPTZ
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_agent_live_idx ON org_session_agent(session_id, member_id) WHERE detached_at IS NULL;`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_agent_agent_idx ON org_session_agent(agent_key) WHERE detached_at IS NULL;`);
+
   //  #4785 — 앱 폴더 상한(GiB). NULL = 무제한(기본 — 상민님 2026-10-16). 관리자 · 앱 책임자가 앱마다 건다(app_folder_limit_set).
   //   실제로 거는 것은 CP 의 5분 쿼터 정비다(JuiceFS `/<워크스페이스>/apps/<앱>` — lvly-cloud appfolderquota.ts). 이 열은 «원하는 상한» 이고,
   //   지금 걸려 있는 값은 아래 사용량 행(limit_gb)이 말한다.
   await pool.query(`ALTER TABLE org_app ADD COLUMN IF NOT EXISTS folder_limit_gb INT;`);
+
+  //  조직 동의 — 관리자가 워크스페이스 구성원 모두를 대신해 한 앱 동의({scopes, tools, granted_at, granted_by} · 그때의 공개 판 선언). NULL = 없음(기본 —
+  //   사람마다 동의한다). 동의를 읽는 자리(store/apps getActiveGrant)가 본인 동의(org_app_grant)에 이것을 합친다. 앱 행에 두는 까닭: 앱마다 하나뿐이고,
+  //   앱이 지워지면 같이 사라지며, 설치 · 업데이트는 이 칸을 건드리지 않아(적어 둔 선언이 그대로 남아) «앱이 그 뒤에 넓어졌나» 를 견줄 수 있다.
+  await pool.query(`ALTER TABLE org_app ADD COLUMN IF NOT EXISTS org_grant JSONB;`);
 
   // ── org_app_folder_usage — 앱 폴더 사용량(#4785) ──
   //  CP 가 5분마다 JuiceFS 쿼터 목록에서 읽어 보낸다(app_folder_usage_report). limit_gb = 잰 때 걸려 있던 상한(NULL = 무제한).
@@ -614,6 +683,27 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
     );
   `);
 
+  // ── org_app_spec — 앱 「개발 정보」 의 쉬운 말 설명(#4632, 원준 2026-10-26 «코드를 SSOT로 해서 자연어로 번역해준 시트 … 자동으로 바뀌도록») ──
+  //  판의 코드 지문(content_hash — 옛 판은 'v<판 번호>')마다 한 줄. AI 가 코드를 읽고 쓴 설명(spec JSONB · apps/app-spec.ts AppSpecDoc)과 그 상태
+  //   (running 쓰는 중 · ok · failed). 새 판이 저장되면 apps/app-spec-run.ts 가 뒤에서 쓴다. 같은 지문은 다시 쓰지 않는다(되돌리기로 같은 코드가 와도).
+  //  앱마다 최근 30줄만 남긴다. v2.1 K 규칙대로 FK 없음 — 앱 제거(remove-run)가 명시로 지운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_app_spec(
+      app_id TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      version_no INT,
+      status TEXT NOT NULL CHECK (status IN ('running','ok','failed')),
+      spec JSONB,
+      model TEXT,
+      error TEXT,
+      input_tokens INT,
+      output_tokens INT,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      made_at TIMESTAMPTZ,
+      PRIMARY KEY (app_id, content_hash)
+    );
+  `);
+
   // ── app_launch_code — 앱 주소 로그인의 일회용 코드(#4480 v2-1) ──
   //  라이블리 화면(로그인한 구성원)이 받아 앱 주소(<앱>-<워크스페이스>.lvly.app)에 붙이고, 앱 주소 앞단(CP 라우터)이 앱 주소 전용
   //   쿠키로 바꾼다. 평문 코드는 저장하지 않고 sha256 만(code_hash) · TTL 60초 · used_at 으로 1회. host = 그 코드가 열 수 있는
@@ -642,9 +732,15 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   사람 홈 없는 작업 컨테이너의 작업 AI 토큰이 쓴다 — 그 AI 를 부린 것은 앱 서버 코드라 사람의 다른 길(세션 · 파일 · 계정)을 열지 않는다.
   //   app_id 없이는 뜻이 없다(검증이 거부한다 — tokens.verifyDbToken).
   await pool.query(`ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS app_server_principal BOOLEAN NOT NULL DEFAULT false;`);
+  //  tool_ceiling — 이 토큰으로 부를 수 있는 도구 상한(JSON 글 배열, 정확한 이름). 앱 AI 작업 토큰이 앱의 작업별 허용 목록(ai.tools)을 싣는다.
+  //   앱 동의와 둘 다 통과해야 한다(apps/principal.appToolAllowed). NULL = 상한 없음. 배열이 아니면 아무것도 허락하지 않는다(tokens.verifyDbToken).
+  await pool.query(`ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS tool_ceiling JSONB;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS auth_token_app_idx ON auth_token(app_id) WHERE app_id IS NOT NULL;`);
   //  org_session_state.app_id — 세션이 어느 앱으로 떴나(desired-state 미러).
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS app_id TEXT;`);
   //  mcp_call_log.app — 호출 귀속(관측 전용, 권한 판정 불사용 — design D3-5).
   await pool.query(`ALTER TABLE mcp_call_log ADD COLUMN IF NOT EXISTS app TEXT;`);
+  //  #5827 1단계 — 에이전트 작업 토큰의 호출이면 그 작업 번호(관측 전용). 감사의 actor 가 에이전트 구성원이라, 이 칸으로 작업 → 실행 → 요청자를 잇는다
+  //   (실행 행은 지우지 않는다 · 격리 리뷰 R2 S8).
+  await pool.query(`ALTER TABLE mcp_call_log ADD COLUMN IF NOT EXISTS agent_job BIGINT;`);
 }

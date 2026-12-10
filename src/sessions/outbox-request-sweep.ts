@@ -44,6 +44,12 @@ export interface SweepJob {
    *  `schedulerTargets()` 로 하고 각각을 `withTenant` 로 감싼다(`scheduler/tenant-fanout.ts`).
    */
   readonly scope?: "tenant" | "global";
+  /**
+   * 하우스키핑이 도는 배포(셀프호스트 · registry)에서도 **이 정의 그대로** 건다(#5082) — `boot/housekeeping` 의 `startBackgroundSweeps` 가
+   * 이 표시가 붙은 정비를 같은 run · 같은 주기(jobIntervalMs)로 워크스페이스마다 돌린다. 이 표는 그 배포에서 무동작이라(maybeSweep) 표시가 없으면
+   * 그 정비는 거기서 한 번도 안 돈다. 하우스키핑에 제 타이머가 따로 있는 종전 정비는 표시하지 않는다(두 번 돈다).
+   */
+  readonly housekeeping?: true;
   /** 실제 정비. **여기서 새로 정의하지 않고** 원래 함수를 그대로 부른다(복제하면 한쪽만 고쳐진다). */
   readonly run: () => Promise<unknown>;
 }
@@ -58,8 +64,15 @@ export const SIX_HOURS_MS = 6 * 60 * 60_000;
 /** 대화 검색 색인 정비 주기(#4517). 업로드 직후 색인이 따로 있어 이건 **밀린 것**(배포 직후 옛 기록 · 놓친 업로드)을 줍는 몫이다 —
  *  한 판에 SWEEP_MAX_BYTES 까지만 풀므로 1분마다 돌면 한 사람 몫(실측 2GB 대)이 십여 분 안에 따라잡힌다. */
 export const CONV_INDEX_SWEEP_MS = 60_000;
+/** 지식 낱말 색인 정비 주기(#5201). 저장 길 밖의 쓰기가 낱말 검색에 잡히기까지의 지연이다. 한 판 상한은 knowledge-lex-store 의 LEX_SWEEP_BUDGET_MS. */
+export const KNOWLEDGE_LEX_SWEEP_MS = 60_000;
 /** 하네스 종료 규칙(#4695 T5) 판정 주기. 시계가 분 단위(N 기본 3분)라 «N분 ± 이 주기» 가 실제 끄는 시각이 된다 — 대기 알림과 같은 30초. */
 export const STOP_RULE_SWEEP_MS = 30_000;
+/**
+ * 원격 PC 하네스 종료 규칙(#5043) 판정 주기(정본 — 셀프호스트 boot/housekeeping.ts 의 타이머도 같은 값). 시계가 분 단위(완료 기본 30분)라
+ *  «N분 ± 1분» 이면 충분하고, 컴퓨터마다 RPC 를 묻는 판이라 매니지드(30초)보다 느슨하게 둔다.
+ */
+export const NODE_STOP_RULE_SWEEP_MS = 60_000;
 
 export const SWEEP_JOBS: readonly SweepJob[] = [
   // 아웃박스 — 좀비 회수 + 끝난 행 청소 + 대기 세션 재-kick. RLS 가 이 테넌트로 스코프한다.
@@ -78,6 +91,23 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  provider off 면 설정 조회 후 no-op 이라 켜 두어도 비용이 없다.
   { key: "embedding-backfill", intervalMs: TEN_MIN_MS,
     run: () => import("../v6/embedding-backfill.js").then((m) => m.runAutoBackfillSweep()) },
+  // 지식 낱말 색인(#5201) — 저장 길은 nudge 로 곧바로 맞고, 커넥터 미러 · 수정 승인 · 세션 기록처럼 다른 쓰기 길과 밀린 것을 이 정비가 줍는다.
+  //  밀린 것이 없으면 조회 한 번이다. 셀프호스트도 같은 정의로 돈다(housekeeping).
+  { key: "knowledge-lex", intervalMs: KNOWLEDGE_LEX_SWEEP_MS, housekeeping: true,
+    run: () => import("../v6/knowledge-lex-store.js").then((m) => m.sweepKnowledgeLex()) },
+  // 지식 조각 임베딩(#5203) — 조각의 빈 벡터를 판마다 조금씩 채운다. 저장이 깨우지 않고 이 표로만 돈다(그 까닭은 embedding-backfill 의 절 머리말). 셀프호스트도 같다.
+  { key: "knowledge-chunk-embed", intervalMs: TEN_MIN_MS, housekeeping: true,
+    run: () => import("../v6/embedding-backfill.js").then((m) => m.sweepChunkEmbeddings()) },
+  // 초안 풀기(#5522) — 지식 · 작업기록 · 코멘트 · 파일 · 리스트를 남기고도 초안인 프로젝트를 푼다. 쓰는 자리의 풀기(releaseProjectDraft)가
+  //  놓친 것과 이 기능 이전에 쌓인 초안을 줍는다. 초안은 만든 사람과 팀원만 보므로, 안 주우면 일한 프로젝트가 동료에게 안 보인다.
+  //  멱등이고 풀 것이 없으면 조회 한 번이다. 셀프호스트도 같은 정의로 돈다(housekeeping — 부팅 2분 반 뒤 1회 + 10분마다).
+  { key: "draft-release", intervalMs: TEN_MIN_MS, housekeeping: true,
+    run: () => import("../v6/project-draft.js").then((m) => m.sweepDraftReleases()) },
+  // 옛 방식 구성원 이관 정비(#5799 · org/role-migration-apply.ts sweepLegacyMembers) — 자동 이관이 꺼뜨린 공용 시트를 이관 전 권한으로 되돌린다.
+  //  새로 옮기는 자동 이관은 **기본 끔**(2026-12-02 셀프호스트 사고 — 게이트웨이를 올리기만 해도 구성원 권한이 바뀌었다). 켜기: LIVELY_ROLE_MIGRATION=auto.
+  //  할 일이 없으면 조회 한두 번이다. 셀프호스트도 같은 정의로 돈다(housekeeping — 부팅 2분 반 뒤 1회 + 10분마다).
+  { key: "member-role-migration", intervalMs: TEN_MIN_MS, housekeeping: true,
+    run: () => import("../org/role-migration-apply.js").then((m) => m.sweepLegacyMembers()) },
   // device-auth 리퍼(#880) — 만료 1h 지난 pending 정리(user_code 회수). 실측 2건 잔존.
   { key: "device-auth-reap", intervalMs: TEN_MIN_MS,
     run: () => import("../org/auth/device-auth.js").then((m) => m.reapDeviceAuth()) },
@@ -93,7 +123,9 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
       .then((cfg) => import("../v6/session-log-store.js")
         .then((m) => m.reapSessionLogs(cfg.session_share.retention_days)))
       //  검색 기록(#4530)도 같은 박자로 — 180일 넘은 검색어를 지운다. 앞의 정리가 실패해도 이건 돈다.
-      .finally(() => import("../v6/search-log-store.js").then((m) => m.reapSearchLog()).catch(() => { /* 다음 판에 다시 */ })) },
+      .finally(() => import("../v6/search-log-store.js").then((m) => m.reapSearchLog()).catch(() => { /* 다음 판에 다시 */ }))
+      //  세션의 지식 찾기 기록(#5201)도 — 90일 넘은 줄을 지운다.
+      .finally(() => import("../v6/knowledge-search-log-store.js").then((m) => m.reapKnowledgeSearchLog()).catch(() => { /* 다음 판에 다시 */ })) },
   // 세션 제목 소급 채움(#905 C1) — 멱등이고 다 채우면 no-op. 원래는 부팅 35초 후 1회였는데,
   //  요청에 얹는 세계에는 '부팅 1회'가 없다 — 긴 주기로 두면 같은 뜻이 된다(다 채우면 아무것도 안 한다).
   { key: "session-title-backfill", intervalMs: SIX_HOURS_MS,
@@ -141,17 +173,19 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //   (service.reapJob 의 JOB_SESSION_ID_RE), 사람 세션(`box-`)엔 닿지 않는다. 작업 컨테이너의 수명 주인은 이 흐름이다(#4490).
   //  사람이 아무도 없어도 돈다: CP 가 60초마다 테넌트를 부르고, 도는 작업의 판은 5초마다 박동한다(둘 다 요청이라 이 정비를 깨운다).
   //  ⚠ 테넌트 스코프 — 작업 행은 RLS 로 그 워크스페이스 것만 보이고, 동시 상한도 워크스페이스마다다.
-  { key: "agent-job-sweep", intervalMs: STOP_RULE_SWEEP_MS,
+  //  #5082 — 셀프호스트 실행면(LIVELY_AGENT_JOBS=docker · host)도 이 감시가 끝내고 걷는다 → 하우스키핑에도 건다(housekeeping).
+  { key: "agent-job-sweep", intervalMs: STOP_RULE_SWEEP_MS, housekeeping: true,
     run: () => import("../agent-jobs/live.js").then(async (m) => (await import("../agent-jobs/service.js")).sweepAgentJobs(await m.liveAgentJobDeps())) },
   // 작업 기록 보존 정리(#4828 앱 v2-29) — 끝났고 걷은 작업 행을 보존 기간(agent_job_policy.keep_days · 기본 90일 · 0 = 무기한)이 지나면 행째 지운다.
   //  일 단위 보존이라 6시간이면 넉넉하다(세션 기록 정리 session-log-reap 과 같은 박자). 한 판에 1,000 행씩 10 판까지 — 더 밀리면 다음 정비가 잇는다.
   //  DB 행만 지운다(컨테이너 · 토큰은 감시 agent-job-sweep 이 먼저 걷는다 — 걷기 전 행은 지우지 않는다). 보존 기간을 못 읽으면 이 정비만 실패한다.
-  //  ⚠ 테넌트 스코프 — 작업 행도 보존 기간 설정도 그 워크스페이스 것이다(RLS).
-  { key: "job-record-prune", intervalMs: SIX_HOURS_MS,
+  //  ⚠ 테넌트 스코프 — 작업 행도 보존 기간 설정도 그 워크스페이스 것이다(RLS). #5082 — 하우스키핑에도 건다(위 감시와 짝).
+  { key: "job-record-prune", intervalMs: SIX_HOURS_MS, housekeeping: true,
     run: () => import("../agent-jobs/live.js").then(async (m) => (await import("../agent-jobs/service.js")).pruneAgentJobRecords(await m.liveAgentJobDeps())) },
   // 앱 AI 실행 정비(#4488 앱 v2-9) — 작업 컨테이너에 붙은 열린 실행을 작업 상태에 맞추고(결과 형식 판정 · 재시도), 게이트웨이가 죽어 끝맺지 못한 단발(프록시)
   //  실행을 끝낸다. 파괴적 동작 없음(DB 행만). ⚠ 테넌트 스코프 — 실행 행은 RLS 로 그 워크스페이스 것만 보인다.
-  { key: "ai-run-sweep", intervalMs: STOP_RULE_SWEEP_MS,
+  //  #5082 — 하우스키핑에도 건다: 셀프호스트도 단발(프록시) 실행이 돌고(끝맺지 못한 행을 닫는 길이 이것뿐) 박스 위 작업에 붙은 실행을 맞춘다.
+  { key: "ai-run-sweep", intervalMs: STOP_RULE_SWEEP_MS, housekeeping: true,
     run: () => import("../ai-runs/live.js").then(async (m) => (await import("../ai-runs/service.js")).sweepAiRuns(await m.liveAiRunDeps())) },
   // 앱 백그라운드 작업 감시(#4486 앱 v2-7) — 대기 초과 · 부른 뒤 시작 없음(다시 부름) · 박동 없음 · 시간 초과를 끝내고, 자리가 나면 기다린 작업을 함수에 비동기로 부른다.
   //  파괴적 동작 없음(DB 행 · 함수 부르기만 — 함수 안에서 도는 작업을 멈추지는 못한다). 사람이 없어도 돈다(CP 가 60초마다 테넌트를 부르고, 도는 작업의
@@ -163,6 +197,19 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 테넌트 스코프 — 작업 행은 그 워크스페이스 것이다(RLS).
   { key: "app-job-prune", intervalMs: SIX_HOURS_MS,
     run: () => import("../apps/app-jobs.js").then((m) => m.pruneAppJobRecords()) },
+  // 앱 서버 동기 부르기 기록(#5053 앱 v2-42 — 앱이 선언한 MCP 도구) — 게이트웨이가 끝맺지 못한 부르기(답을 기다리다 교대 · 재시작)를 닫고,
+  //  끝난 지 7일(CALL_KEEP_DAYS)이 지난 행을 지운다. 돌기 신원은 그 전에도 수명 판정이 막는다 — 이것은 기록 정리다. DB 행만(파괴적 동작 없음).
+  //  ⚠ 테넌트 스코프 — 부르기 행은 그 워크스페이스 것이다(RLS).
+  //  자가호스팅(#4487 · #5102)이 이 기능의 주 사용처라 하우스키핑에도 건다(housekeeping) — 함수 실행면을 부르지 않는 DB 정비라 실행면과 무관하다.
+  { key: "app-call-sweep", intervalMs: TEN_MIN_MS, housekeeping: true,
+    run: () => import("../apps/app-server-call.js").then((m) => m.sweepAppCalls()) },
+  // 다리(#1782 슬랙 다리 → 공통 다리) — 켜진 슬랙 다리마다 이 프로세스가 소켓 모드 연결을 하나 쥐게 맞춘다(없으면 붙이고 · 꺼졌으면 내리고 · 금고의 토큰이
+  //  바뀌면 다시 붙인다). 웹훅 다리는 쥔 받는 쪽의 행만 새로 고친다(받는 쪽은 첫 요청 때 생긴다). 연결은 프로세스 메모리에 있어 게이트웨이가 다시 뜨면 이 정비가
+  //  다시 붙인다(셀프호스트 30초 안 · 매니지드는 그 워크스페이스의 다음 요청 — CP 틱은 깨어 있는 워크스페이스에만 5분마다). 다리가 없는 워크스페이스는 조회 한 번이다.
+  //  ⚠ 테넌트 스코프 — 다리 · 한 번만 넘기기 기록은 그 워크스페이스 것이고(RLS), 받는 쪽의 이벤트 처리는 이 정비가 돌던 테넌트로 감싼다(org/bridge/core.ts).
+  //  housekeeping 표시 — 셀프호스트(사내 IP 로 막아 둔 고객사 게이트웨이가 주 사용처)는 boot/housekeeping 이 같은 정의 · 같은 주기로 돌린다.
+  { key: "bridge", intervalMs: STOP_RULE_SWEEP_MS, housekeeping: true,
+    run: () => import("../org/bridge/manager.js").then((m) => m.reconcileBridges()) },
   // 대화 검색 색인(#4517) — 중앙 세션 기록에서 사람 말·AI 말을 풀어 ⌘K 가 찾을 표(session_msg)에 담는다. 밀린 세션을 최근 것부터.
   //  ⚠ 테넌트 스코프 — 세션 기록도 색인도 그 워크스페이스 것이다(RLS). 같은 테넌트의 판이 겹치면 뒤 판은 그냥 돌아간다.
   { key: "conv-index", intervalMs: CONV_INDEX_SWEEP_MS,
@@ -182,11 +229,24 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //  ⚠ 테넌트 스코프 — 세션 목록·장부·얼굴 줄 전부 그 워크스페이스 것이다.
   { key: "session-stop-rule", intervalMs: STOP_RULE_SWEEP_MS,
     run: () => import("./session-stop-rule.js").then((m) => m.sweepSessionStopRule()) },
+  // 원격 PC 하네스 종료 규칙(#5043) — 위 규칙을 구성원이 연결한 컴퓨터(노드)의 세션에도. 컴퓨터마다 켜고(기본 꺼짐) 분을 정한다(org_node.stop_rule).
+  //  ⚠ 위와 같은 파괴적 예외의 같은 판단(그 규칙의 주인 #4690 의 후속 #5043 — 상민님 2026-10-27 «원격 PC 도 매니지드처럼»). 판정은 «모르면 안 끈다» 로
+  //   닫혀 있다(그 PC 터미널 클라이언트를 못 가르면 그 컴퓨터를 통째로 건너뜀 · 다시 열 수 없는 세션 제외 — node-stop-rule.ts 머리말).
+  //  ⓘ 컴퓨터마다 RPC 를 묻는 판이라 1분 — 시계(기본 30분)엔 넉넉하다. 마감 깨움은 그 모듈이 스스로 건다.
+  //  ⚠ 테넌트 스코프 — 노드 스냅샷·장부·정책 전부 그 워크스페이스 것이다.
+  { key: "node-stop-rule", intervalMs: NODE_STOP_RULE_SWEEP_MS,
+    run: () => import("./node-stop-rule.js").then((m) => m.sweepNodeStopRule()) },
   // 앱 폴더 주기 재조정(#4786) — 사건(붙이기 · 떼기 · 앱 끄기 · 동의 회수 …)으로 맞추다 실패한 세션(브로커 무응답 · 시간초과 · 노드 재기동)을
   //  다시 맞춘다. 대상 고르기 · 동시 수 · 고친 횟수는 apps/session-app-folders.ts 의 «주기 재조정» 절. 요약(대상 · 고침 · 실패 …)이 이 로그에 찍힌다.
   //  ⚠ 테넌트 스코프 — 세션 · 붙은 앱 · 맞춘 기록 전부 그 워크스페이스 것이고(RLS), 브로커 중계도 tenantSlug() 로 그 워크스페이스에 간다.
   { key: "app-folders", intervalMs: SWEEP_MIN_INTERVAL_MS,
     run: () => import("../apps/session-app-folders.js").then((m) => m.sweepAppFolders()) },
+  // 워크스페이스 간 옮기기 배치 정리(#5458) — 적용하지 않고 둔 미리보기의 파일 바이트(잠긴 파일이면 풀린 사본)를 하루 뒤 비우고,
+  //  멈춘 적용·되돌리기를 «일부만 들임» 으로 내린다. 옮기기 화면·API 를 열 때도 돌지만 아무도 다시 안 열면 올린 파일이 DB 에 남는다.
+  //  ⚠ 테넌트 스코프 — 배치 행이 그 워크스페이스 것이다(RLS). DB 행만 바꾼다(파괴적 동작 없음 — 들인 지식은 건드리지 않는다).
+  //  housekeeping 표시 — 셀프호스트 · registry 에서도 boot/housekeeping 이 같은 정의 · 같은 주기로 워크스페이스마다 돌린다(#5082).
+  { key: "transfer-housekeeping", intervalMs: TEN_MIN_MS, housekeeping: true,
+    run: () => import("../transfer/apply.js").then((m) => m.transferHousekeeping()) },
 ];
 
 //  ⚠ 인메모리다. 게이트웨이가 재기동하면 비는데, **그게 맞다**: 재기동이야말로 배달 루프를 죽여

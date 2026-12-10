@@ -11,11 +11,15 @@
 //
 // ⚠ org_ingest_policy(#638)와 직교 — 저건 '지식이 되고 나서 auto/confirm/drop 어디로 보내나'(허용선 밸브),
 //  이건 '무엇을 집어 무슨 기준·형식으로 증류하나'(생산 라인). 증류기 산출도 그 밸브를 그대로 탄다.
+import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
+import { ENTRY_GENERATED } from "../../v6/source-group.js";
+import { buildWritingGuideBlock, ruleLevel, type WritingFormat } from "../policies/writing-format.js";
 import { itemsPool, q } from "../../db/client.js";
 import { normList, normText, sanitizePromptSections } from "../store/ingest.js";   // 저장 경로와 **같은** 입력 정규화(#1557)
 import { sourceVisSql, resolveSourceViewer, S_LIST_SEL, AUD_KEY_SQL } from "../../v6/source-store.js";
 import { PUBLIC_VIEWER } from "../../v6/visibility.js";
 import { isAutoDisabledLane } from "./lanes.js";
+import { bumpCoverageVersion } from "./coverage-version.js";
 
 export interface DistillerRow {
   id: number;
@@ -32,6 +36,8 @@ export interface DistillerRow {
   exclude_authors: string[] | null;
   exclude_bots: boolean;
   min_chars: number;
+  /** (#5999) 자료의 공개범위로 거른다 — null = 가리지 않음 · open = 모두에게 열린 자료만 · members = 잠긴 자료만. */
+  match_visibility?: "open" | "members" | null;
   lookback_days: number | null;
   // ② 기준 ③ 형식
   criteria_md: string | null;
@@ -62,7 +68,7 @@ export interface DistillerRow {
 
 export const DISTILLER_SEL = `id, key, label, enabled, priority,
   match_kinds, match_system, include_channels, exclude_channels, include_authors, exclude_authors,
-  exclude_bots, min_chars, lookback_days,
+  exclude_bots, min_chars, lookback_days, match_visibility,
   criteria_md, format_md, target_category, default_type, name_prefix, thread_aware,
   prefilter_level, prefilter_rules, prompt_sections,
   batch_size, batch_max_msgs, mode, session_ref, harness, model, effort, requester,
@@ -114,6 +120,10 @@ export function distillerScopeSql(d: DistillerRow, p: Params, alias = "s", owner
   const kinds = nonEmpty(d.match_kinds);
   if (kinds) c.push(`${alias}.kind = ANY(${p.add(kinds)}::text[])`);
   if (d.match_system && d.match_system.trim()) c.push(`${alias}.external_system = ${p.add(d.match_system.trim())}`);
+
+  //  (#5999) 공개범위 — 담당(스코프)의 축이다: «열린 자료만» 레인은 잠긴 자료를 맡지 않고, 그 자료는 다른 레인(그 자료를 볼 수 있는
+  //   실행 계정의 «잠긴 자료만» 레인)이나 방치 폴백으로 간다. 어느 쪽이든 실행 계정이 볼 수 있는 자료 안에서다(조회가 먼저 거른다).
+  if (d.match_visibility === "open" || d.match_visibility === "members") c.push(`${alias}.visibility = ${p.add(d.match_visibility)}`);
 
   const inc = nonEmpty(d.include_channels);
   if (inc) c.push(`${alias}.fields->>'container_name' = ANY(${p.add(inc)}::text[])`);
@@ -205,9 +215,18 @@ export function prefilterThresholds(level: number, rules?: Record<string, unknow
 // 정규식 메타문자 이스케이프 — 사람이 넣은 키워드가 패턴으로 오작동하지 않게(그리고 주입 표면이 되지 않게).
 const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// 스레드 스코어 술어. 통과 조건이 하나도 없으면(레버 0) null 을 돌려 호출부가 절을 아예 안 붙이게 한다.
+// 스레드 스코어 판정. 통과 조건이 하나도 없으면(레버 0) null 을 돌려 호출부가 절을 아예 안 붙이게 한다.
 //  ⚠ 자료 자체가 아니라 **그 자료가 속한 스레드**의 집계를 본다 — 같은 스레드는 통째로 통과하거나 통째로 걸러진다.
-export function prefilterSql(d: DistillerRow, p: Params, alias = "s"): string | null {
+//  돌려주는 것은 «통과한 스레드 키(_ch, _tid) 목록» 서브쿼리다. threads 는 후보를 스레드로 묶은 CTE 이름이고,
+//   호출부가 그 CTE 와 이 목록을 조인한다 — 판정은 판정 기록까지 거른 남은 스레드에만, 스레드마다 한 번 한다.
+//   자료 줄마다 걸면 같은 스레드의 집계를 메시지 수만큼 되풀이한다(2026-11-07 운영 사례: 15,275번).
+//  ⚠ **source 와의 조인이어야 한다(스레드마다 도는 상관 서브쿼리 금지).** 게이트웨이는 앱 역할로 돌아 source 에
+//   행 수준 보안(tenant_isolation)이 걸린다. 그러면 leakproof 가 아닌 jsonb `->>` 가 든 키 비교를 보안 조건보다 먼저
+//   평가할 수 없어 표현식 인덱스를 못 쓰고, 상관 서브쿼리는 스레드마다 source 전체를 읽는다
+//   (2026-11-07 운영 앱 역할 실측: 스레드 195개 × 전체 스캔, 버퍼 읽기 448만, 21초 — 소유자 역할로 재면 0.8초라 안 보였다).
+//   조인이면 RLS 를 거친 source 를 한 번 훑어 해시로 맞춘다. 측정은 반드시 앱 역할(SET ROLE)로 한다.
+//  스레드 키 = (채널, threadIdSql) — 양쪽이 **같은 표현식**이어야 같은 스레드로 맞물린다(한쪽만 폴백을 주면 전량 탈락).
+export function prefilterSql(d: DistillerRow, p: Params, threads: string): string | null {
   const th = prefilterThresholds(d.prefilter_level ?? 0, d.prefilter_rules as Record<string, unknown> | null);
   const kwRe = th.keywords.map(reEscape).join("|");
   // 집계식을 처음부터 HAVING 형태로 만든다(문자열 치환으로 뒤바꾸지 않는다 — 치환은 컬럼명이 겹치면 조용히 깨진다).
@@ -218,17 +237,12 @@ export function prefilterSql(d: DistillerRow, p: Params, alias = "s"): string | 
   if (th.min_decisive > 0) conds.push(`count(*) FILTER (WHERE x.body_md ~ ${p.add(kwRe)}) >= ${p.add(th.min_decisive)}`);
   if (!conds.length) return null;   // 레버 0 = 필터 끔
   const join = th.match === "any" ? " OR " : " AND ";
-  // ⚠ **비상관(uncorrelated) 서브쿼리여야 한다.** 처음엔 바깥 행(s)을 참조하는 EXISTS 로 썼는데, 그러면 자료 한 건마다
-  //  source 전체를 다시 스캔한다(O(n×m)) — 310건짜리 작은 채널에서도 statement timeout 이 났다(실측 2026-07-31).
-  //  s 를 참조하지 않는 형태면 Postgres 가 **스레드 집계를 한 번만** 하고 해시로 조인한다.
-  //  스레드 키 = (채널, threadIdSql) — 양쪽이 **같은 표현식**이어야 튜플 IN 이 성립한다(한쪽만 폴백을 주면 전량 탈락).
-  return `(COALESCE(${alias}.fields->>'container_name',''), ${threadIdSql(alias)}) IN (
-      SELECT COALESCE(x.fields->>'container_name',''), ${threadIdSql("x")}
-      FROM source x
-      WHERE x.lifecycle='active'
-      GROUP BY 1, 2
-      HAVING ${conds.join(join)}
-    )`;
+  return `SELECT t._ch, t._tid FROM ${threads} t
+      JOIN source x ON x.lifecycle='active'
+        AND COALESCE(x.fields->>'container_name','') = t._ch
+        AND ${threadIdSql("x")} = t._tid
+      GROUP BY t._ch, t._tid
+      HAVING ${conds.join(join)}`;
 }
 
 // 스레드 식별자 — thread_ts 가 없으면 자기 ts(단독 메시지 = 1건짜리 스레드), **그것도 없으면 자기 id**.
@@ -307,36 +321,42 @@ export function buildInboxQuery(d: DistillerRow, all: DistillerRow[], limitThrea
   let visWhere = "TRUE";
   if (viewer != null) { p.add(viewer); visWhere = sourceVisSql(p.values.length); }
   const where = distillerExclusiveSql(d, higherThan(d, all), p);
-  const pre = prefilterSql(d, p);
+  const pre = prefilterSql(d, p, "th");
   const nThreads = Math.min(Math.max(1, limitThreads ?? d.batch_size ?? 3), 200);
   const maxMsgs = Math.min(Math.max(1, d.batch_max_msgs ?? 20), 2000);
-  const cand = `SELECT ${INBOX_SEL},
+  //  cand 는 스레드를 고르는 데 필요한 열만 담는다 — 본문(body_md)까지 담으면 후보가 큰 레인에서 CTE 가 디스크로 넘친다
+  //   (2026-11-07 운영 사례: 후보 2.2만 행 레인에서 CTE 17MB 가 디스크로 넘쳤다). 본문은 고른 스레드의 행에서만 다시 읽는다.
+  const cand = `SELECT s.id, s.occurred_at, s.updated_at,
              COALESCE(s.fields->>'container_name','') AS _ch,
              ${threadIdSql("s")} AS _tid
         FROM source s
         WHERE s.lifecycle='active'
           AND ${unprocessedSql(d, p)}
           AND ${visWhere}
-          AND ${where}${pre ? "\n          AND " + pre : ""}`;
+          AND ${where}`;
   // 스레드를 최근 활동순으로 누적하다 스레드 상한·메시지 상한 중 먼저 걸리는 데서 멈춘다.
   //  `rn = 1` 예외가 핵심 — 첫 스레드는 메시지 상한을 넘어도 담는다(스레드를 자르면 대화가 끊겨 증류가 안 된다).
+  //  사전필터는 후보를 스레드로 묶은 뒤, 그 스레드 목록과 source 의 조인으로 한 번에 판정한다(왜 = prefilterSql 머리말).
+  //   MATERIALIZED 는 묶은 스레드 목록을 한 번만 계산해 판정과 순위 매기기가 같이 쓰게 하는 울타리다.
+  //   모양은 단위테스트 F13(distiller.test.ts)이, 실행계획은 prefilter-thread-index.pg-test.mjs 가 지킨다.
   const sql = `WITH cand AS (${cand}),
-     th AS (
+     th AS MATERIALIZED (
        SELECT _ch, _tid, count(*)::int AS n, max(COALESCE(occurred_at, updated_at)) AS last_at
-       FROM cand GROUP BY _ch, _tid),
+       FROM cand GROUP BY _ch, _tid)${pre ? `,
+     thp AS (SELECT g.* FROM th g JOIN (${pre}) ok ON ok._ch = g._ch AND ok._tid = g._tid)` : ""},
      ranked AS (
        SELECT _ch, _tid, n,
               row_number() OVER (ORDER BY last_at DESC) AS rn,
               sum(n) OVER (ORDER BY last_at DESC ROWS UNBOUNDED PRECEDING) AS cum
-       FROM th),
+       FROM ${pre ? "thp" : "th"}),
      picked AS (
        SELECT _ch, _tid FROM ranked
        WHERE rn <= ${p.add(nThreads)} AND (cum <= ${p.add(maxMsgs)} OR rn = 1))
-     SELECT c.id, c.name, c.kind, c.title, c.provenance, c.external_system, c.external_url,
-            c.occurred_at, c.updated_at, c.fields, c.parent_external_id, c.body_md, c.visibility,
+     SELECT ${INBOX_SEL},
             -- #4824 대상 열쇠(oneAudienceGroup) — 후보 전부가 아니라 고른 행에만 잰다(잠긴 행마다 상관 질의라 후보가 큰 레인에서 비싸다).
-            (SELECT ${AUD_KEY_SQL} FROM source s WHERE s.id = c.id) AS aud_key
+            ${AUD_KEY_SQL} AS aud_key
      FROM cand c JOIN picked pk ON pk._ch = c._ch AND pk._tid = c._tid
+     JOIN source s ON s.id = c.id
      ORDER BY c._tid, COALESCE(c.occurred_at, c.updated_at)`;
   return { sql, values: p.values };
 }
@@ -409,6 +429,15 @@ export async function listStrandedSources(enabled: DistillerRow[], limit = 50, r
   const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER);
   const { sql, values } = buildStrandedQuery(enabled, viewer, limit);
   return q(itemsPool, sql, values);
+}
+
+/** 기본 기준 배치가 앞으로 집을 자료 수 — listStrandedSources 와 같은 술어·같은 신원을 상한 없이 센다(#5235 실행 전 안내). */
+export async function countStrandedSources(enabled: DistillerRow[], requester?: string | null): Promise<number> {
+  const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER);
+  const p = new Params();
+  const where = strandedWhereSql(enabled, p, viewer);
+  const rows = await q(itemsPool, `SELECT count(*)::int AS n FROM source s WHERE ${where}`, p.values);
+  return Number(rows[0]?.n ?? 0);
 }
 
 /** 지금 이 워크스페이스에 남아 있는 미증류 자료 수 — «없다» 고 말하기 전에 실제로 세려고 쓴다. */
@@ -523,7 +552,122 @@ export async function markStrandedSeen(sourceIds: number[], taskId: number | str
 export async function clearDistillerSeen(distillerId: number): Promise<number> {
   if (!distillerId) return 0;
   const r = await itemsPool.query(`DELETE FROM org_distiller_seen WHERE distiller_id=$1`, [distillerId]);
+  bumpCoverageVersion();   // 판정 기록을 비우면 잔량이 되살아난다 — 커버리지 캐시의 옛 숫자를 버린다(#5147)
   return r.rowCount ?? 0;
+}
+
+// 고른 배치의 판정 기록만 되돌린다 — 레인 전체를 비우는 clearDistillerSeen 대신.
+//  task-store 는 실패(!ok)로 끝난 배치의 기록을 스스로 지운다. 그런데 헤드리스 판이 일을 못 하고도 exit 0 으로 끝나면
+//  (도구 없음·인증 실패 등) 배치는 «done» 이고, 그 배치가 가져간 자료는 아무도 안 본 채 인박스에서 영구히 빠진다
+//  (2026-10-19 실측 — lively MCP 가 안 붙은 판 수십 개). 그 배치만 골라 되돌리는 길이다.
+//  지식이 이미 연결된 자료(knowledge_source)는 건드리지 않는다 — 실제로 증류된 것을 «다시 볼 것» 으로 세지 않게.
+//  방치 배치(org_stranded_seen)도 같은 task_id 로 함께 되돌린다(task-store 의 실패 되돌리기와 같은 짝).
+export interface RequeueSelection {
+  taskIds?: number[] | null;
+  requester?: string | null;
+  since?: string | null;
+  until?: string | null;
+  distillerKey?: string | null;
+}
+export interface RequeueResult {
+  dry_run: boolean;
+  tasks: number;
+  requeued: number;
+  kept_with_knowledge: number;
+  by_task: Array<{ task_id: number; requeued: number }>;
+}
+export const REQUEUE_MAX_TASKS = 1000;
+
+/** 대상 배치를 고르는 술어(순수 — 테스트 seam). 배치 id 목록이나 «의뢰자 + 시작 시각» 이 없으면 고르지 않는다(null) —
+ *  아무 조건 없이 부르면 판정 기록 전체가 지워진다(= reset_seen 을 레인 구분 없이 한 것과 같다). */
+export function buildRequeueTaskWhere(sel: RequeueSelection, p: Params): string | null {
+  const ids = (sel.taskIds ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const requester = (sel.requester ?? "").trim();
+  const since = (sel.since ?? "").trim();
+  if (!ids.length && !(requester && since)) return null;
+  const until = (sel.until ?? "").trim();
+  for (const [label, v] of [["since", since], ["until", until]] as const) {
+    if (v && Number.isNaN(Date.parse(v))) throw new RangeError(`${label} 가 ISO 8601 시각이 아니다: ${v}`);
+  }
+  //  실패·취소로 끝난 배치는 task-store 가 이미 되돌렸고, 끝나지 않은 배치는 지금 그 자료를 읽고 있다 — «성공으로 끝난» 배치만.
+  const c: string[] = ["t.status = 'done'"];
+  if (ids.length) c.push(`t.id = ANY(${p.add(ids)}::bigint[])`);
+  if (requester) c.push(`t.requester = ${p.add(requester)}`);
+  if (since) c.push(`t.created_at >= ${p.add(since)}::timestamptz`);
+  if (until) c.push(`t.created_at < ${p.add(until)}::timestamptz`);
+  const key = (sel.distillerKey ?? "").trim();
+  //  레인 배치의 requester_session 은 `cron:<잡>#<레인 key>` 다(auto-runs 와 같은 규약).
+  //  ⚠ LIKE 로 비교하지 마라 — 레인 key 에 `_` 가 허용돼(slug) 다른 레인의 배치까지 지운다(auth-failure-response.ts #1675 와 같은 함정).
+  if (key) c.push(`split_part(t.requester_session, '#', 2) = ${p.add(key)}`);
+  return c.join(" AND ");
+}
+
+/** org_distiller_requeue 입력(REST 본문·MCP 인자)을 고르기 조건으로 바꾼다. 틀린 값은 RangeError(호출부가 400).
+ *  REST 는 zod 를 거치지 않는다 — 여기서 엄격히 보지 않으면 틀린 값이 «없는 값» 으로 떨어져 대상이 넓어진다:
+ *   · task_ids 에 숫자가 아닌 원소(`["12a"]`)만 있으면 id 고르기가 빠지고 requester+since 기간 전체가 대상이 된다.
+ *   · until 이 문자열이 아니면 무시돼 since 이후 전부가 대상이 된다.
+ *  그래서 «준 값은 맞는 모양이어야 한다» 로 막는다. dry_run 도 boolean 만 받는다(문자열 "false" 를 실행으로 읽지 않는다). */
+export function requeueInputFromRest(input: Record<string, unknown>): { sel: RequeueSelection; dryRun: boolean } {
+  let taskIds: number[] | null = null;
+  if (input.task_ids !== undefined && input.task_ids !== null) {
+    const raw = input.task_ids;
+    if (!Array.isArray(raw) || raw.length === 0) throw new RangeError("task_ids 는 배치 id(양의 정수)를 하나 이상 담은 배열이어야 한다");
+    const bad = raw.filter((v) => typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0);
+    if (bad.length) throw new RangeError(`task_ids 에 양의 정수가 아닌 값이 있다: ${JSON.stringify(bad.slice(0, 5))}`);
+    taskIds = raw as number[];
+  }
+  const text = (k: "requester" | "since" | "until" | "distiller"): string | null => {
+    const v = input[k];
+    if (v === undefined || v === null) return null;
+    if (typeof v !== "string") throw new RangeError(`${k} 는 문자열이어야 한다`);
+    return v.trim() || null;
+  };
+  if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") throw new RangeError("dry_run 은 true 또는 false 여야 한다");
+  return {
+    sel: { taskIds, requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
+    dryRun: input.dry_run !== false,
+  };
+}
+
+/** 고르기 조건이 틀리면 RangeError(호출부가 400 으로 바꾼다). DB 오류는 그대로 올라간다. */
+export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolean): Promise<RequeueResult> {
+  const p = new Params();
+  const where = buildRequeueTaskWhere(sel, p);
+  if (!where) throw new RangeError("task_ids 또는 requester+since 가 필요하다");
+  const tasks = await itemsPool.query(`SELECT t.id FROM org_task t WHERE ${where} ORDER BY t.id LIMIT ${REQUEUE_MAX_TASKS + 1}`, p.values);
+  const taskIds = tasks.rows.map((r: { id: unknown }) => Number(r.id));
+  if (taskIds.length > REQUEUE_MAX_TASKS) throw new RangeError(`대상 배치가 ${REQUEUE_MAX_TASKS}개를 넘는다 — 기간을 좁혀라`);
+  const empty: RequeueResult = { dry_run: dryRun, tasks: 0, requeued: 0, kept_with_knowledge: 0, by_task: [] };
+  if (!taskIds.length) return empty;
+  const hasKnowledge = `EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = x.source_id)`;
+  const noKnowledge = `NOT ${hasKnowledge}`;
+  const kept = await itemsPool.query(
+    `SELECT count(DISTINCT source_id)::int AS n FROM (
+       SELECT source_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
+       UNION ALL SELECT source_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
+     WHERE ${hasKnowledge}`, [taskIds]);
+  const keptN = Number(kept.rows[0]?.n ?? 0);
+  let rows: Array<{ task_id: unknown; n: unknown }>;
+  if (dryRun) {
+    rows = (await itemsPool.query(
+      `SELECT task_id, count(*)::int AS n FROM (
+         SELECT source_id, task_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
+         UNION ALL SELECT source_id, task_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
+       WHERE ${noKnowledge} GROUP BY task_id`, [taskIds])).rows;
+  } else {
+    const a = await itemsPool.query(
+      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+    const b = await itemsPool.query(
+      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+    //  판정 기록을 지우면 잔량이 되살아난다 — clearDistillerSeen 과 같이 커버리지 캐시의 옛 숫자를 버린다(#5147).
+    //   안 하면 «requeued: N» 을 받고도 org_distiller_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아 되돌림이 안 먹은 것처럼 보인다.
+    if ((a.rowCount ?? 0) + (b.rowCount ?? 0) > 0) bumpCoverageVersion();
+    const count = new Map<number, number>();
+    for (const r of [...a.rows, ...b.rows]) count.set(Number(r.task_id), (count.get(Number(r.task_id)) ?? 0) + 1);
+    rows = [...count].map(([task_id, n]) => ({ task_id, n }));
+  }
+  const byTask = rows.map((r) => ({ task_id: Number(r.task_id), requeued: Number(r.n) })).sort((x, y) => x.task_id - y.task_id);
+  return { dry_run: dryRun, tasks: taskIds.length, requeued: byTask.reduce((s, r) => s + r.requeued, 0), kept_with_knowledge: keptN, by_task: byTask };
 }
 
 // 이 증류기의 남은 백로그(배타 배정 기준). 진척은 이 수치가 줄어드는 것으로 관측한다
@@ -533,11 +677,19 @@ export async function clearDistillerSeen(distillerId: number): Promise<number> {
 export function buildBacklogQuery(d: DistillerRow, all: DistillerRow[], withPrefilter = true): { sql: string; values: unknown[] } {
   const p = new Params();
   const where = distillerExclusiveSql(d, higherThan(d, all), p);
-  const pre = withPrefilter ? prefilterSql(d, p) : null;
-  const sql = `SELECT count(*)::int AS n FROM source s
+  const pre = withPrefilter ? prefilterSql(d, p, "g") : null;
+  const base = `FROM source s
       WHERE s.lifecycle='active'
         AND ${unprocessedSql(d, p)}
-        AND ${where}${pre ? "\n        AND " + pre : ""}`;
+        AND ${where}`;
+  //  사전필터는 인박스와 같이 스레드로 묶은 뒤 건다(왜 = prefilterSql 머리말 · MATERIALIZED = buildInboxQuery 주석).
+  const sql = pre
+    ? `WITH g AS MATERIALIZED (
+        SELECT COALESCE(s.fields->>'container_name','') AS _ch, ${threadIdSql("s")} AS _tid, count(*)::int AS n
+        ${base}
+        GROUP BY 1, 2)
+      SELECT COALESCE(sum(g.n), 0)::int AS n FROM g JOIN (${pre}) ok ON ok._ch = g._ch AND ok._tid = g._tid`
+    : `SELECT count(*)::int AS n ${base}`;
   return { sql, values: p.values };
 }
 
@@ -826,29 +978,41 @@ export interface DistillerCoverage {
   uncovered_channels: Array<{ channel: string | null; n: number }>;
 }
 
-// 커버리지 — 증류기별 잔량 + **어느 증류기에도 안 걸리는 자료**(그대로 두면 영영 증류 안 되는 사각지대).
+const COVERAGE_CONCURRENCY = 4;
+
+/** 순서를 지키며 최대 limit 개씩 동시에 돌린다(결과 배열은 입력 순서 그대로). */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i]); }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+// 커버리지 — 증류기별 잔량 + **어느 증류기에도 안 걸리는 자료**(사각지대 — 레인을 지정하지 않은 잡이 돌 때 기본 기준으로 나간다 · #1631).
 //  관리탭이 이걸 그대로 보여준다: "증류기를 켰는데 왜 안 줄지?" 를 묻기 전에 사각지대가 먼저 보이도록.
 export async function distillerCoverage(): Promise<DistillerCoverage> {
   const all = await listDistillers();
   //  폴백(scheduler/actions/distill.pickDistillerBatch)과 같은 «맡은 레인» 집합 — 아래 사각지대 정의를 공유하는 이유와 같다.
   const enabled = all.filter((d) => d.enabled || isAutoDisabledLane(d));
 
-  const totalRows = await q(itemsPool,
+  const totalP = q(itemsPool,
     `SELECT count(*)::int AS n FROM source s
       WHERE s.lifecycle='active' AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
-  const total = Number(totalRows[0]?.n ?? 0);
 
-  const distillers = [];
-  for (const d of all) {
-    distillers.push({
-      id: d.id, key: d.key, label: d.label, enabled: d.enabled, priority: d.priority,
-      //  자동 정지 레인의 잔량도 센다 — 그 몫은 사각지대에도 다른 레인 잔량에도 안 잡히므로(맡은 레인), 0 으로 두면
-      //   붙잡힌 자료가 화면에서 통째로 사라진다(«0건 켜면 읽음»). 사람이 끈 레인은 몫을 넘기므로 종전대로 0.
-      backlog: (d.enabled || isAutoDisabledLane(d)) ? await countDistillerBacklog(d, all) : 0,
-      // 잔량이 준 이유를 가른다 — 증류돼서(지식 생김) vs 보고 버려서(seen). 둘을 못 가르면 '왜 줄었지?'를 못 답한다.
-      reviewed: await countDistillerSeen(d.id),
-    });
-  }
+  //  레인별 잔량·판정 수는 서로 독립이라 동시에 센다(#5147) — 종전엔 레인 27개를 한 줄로 세어 응답이 3초를 넘었다.
+  //   동시 수는 COVERAGE_CONCURRENCY 로 묶는다. 공용 풀(max 20)을 이 화면 하나가 다 차지하면 다른 요청이 줄을 선다.
+  const distillers = await mapLimit(all, COVERAGE_CONCURRENCY, async (d) => ({
+    id: d.id, key: d.key, label: d.label, enabled: d.enabled, priority: d.priority,
+    //  자동 정지 레인의 잔량도 센다 — 그 몫은 사각지대에도 다른 레인 잔량에도 안 잡히므로(맡은 레인), 0 으로 두면
+    //   붙잡힌 자료가 화면에서 통째로 사라진다(«0건 켜면 읽음»). 사람이 끈 레인은 몫을 넘기므로 종전대로 0.
+    backlog: (d.enabled || isAutoDisabledLane(d)) ? await countDistillerBacklog(d, all) : 0,
+    // 잔량이 준 이유를 가른다 — 증류돼서(지식 생김) vs 보고 버려서(seen). 둘을 못 가르면 '왜 줄었지?'를 못 답한다.
+    reviewed: await countDistillerSeen(d.id),
+  }));
+  const total = Number((await totalP)[0]?.n ?? 0);
 
   // 사각지대 — **폴백이 실제로 집을 자료**와 같은 정의를 써야 한다.
   //  ⚠ 종전엔 여기서 distillerScopeSql 전체 술어를 다시 조립했다. 그래서 buildStrandedQuery(담당 축만 +
@@ -856,15 +1020,15 @@ export async function distillerCoverage(): Promise<DistillerCoverage> {
   //   지표와 동작이 갈리면 사각지대를 줄이는 판단 자체가 불가능해지므로 빌더를 공유한다(단일 출처).
   const p = new Params();
   const strandedWhere = strandedWhereSql(enabled, p, null);
-  const uncoveredRows = await q(itemsPool,
-    `SELECT count(*)::int AS n FROM source s WHERE ${strandedWhere}`, p.values);
-
   const p2 = new Params();
   const strandedWhere2 = strandedWhereSql(enabled, p2, null);
-  const chRows = await q(itemsPool,
-    `SELECT s.fields->>'container_name' AS channel, count(*)::int AS n FROM source s
-      WHERE ${strandedWhere2}
-      GROUP BY 1 ORDER BY 2 DESC LIMIT 20`, p2.values);
+  const [uncoveredRows, chRows] = await Promise.all([
+    q(itemsPool, `SELECT count(*)::int AS n FROM source s WHERE ${strandedWhere}`, p.values),
+    q(itemsPool,
+      `SELECT s.fields->>'container_name' AS channel, count(*)::int AS n FROM source s
+        WHERE ${strandedWhere2}
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 20`, p2.values),
+  ]);
 
   //  «사각지대 0» 의 뜻을 가른다 — 판정 기록을 빼고 세므로, 폴백이 보고 버린 자료도 0 에 기여한다.
   //   레인 쪽은 backlog(잔량)와 reviewed(판정)를 이미 갈라 놓았다("왜 줄었지?"를 답할 수 있게).
@@ -916,6 +1080,8 @@ export function describeScope(d: DistillerRow): string {
   if (incA) parts.push(`작성자 ${incA.join("·")}`);
   const excA = nonEmpty(d.exclude_authors);
   if (excA) parts.push(`제외작성자 ${excA.join("·")}`);
+  if (d.match_visibility === "open") parts.push("모두에게 열린 자료만");
+  if (d.match_visibility === "members") parts.push("잠긴 자료만(실행 계정이 볼 수 있는 것)");
   if (d.exclude_bots) parts.push("봇 제외");
   if (d.min_chars > 0) parts.push(`본문 ${d.min_chars}자 이상`);
   if (d.lookback_days) parts.push(`최근 ${d.lookback_days}일`);
@@ -944,7 +1110,29 @@ export const DIGEST_TOTAL_BYTES = 64_000;       // 전체(바이트) — 상한�
 
 const bytes = (s: string): number => Buffer.byteLength(s, "utf8");
 
-function digestLine(r: Record<string, unknown>): { head: string; body: string; truncated: boolean } {
+// #5012 — 이슈 트래커 자료(리니어·깃허브·깃랩)의 판정 재료를 머리줄에 싣는다: 이슈 키(댓글이면 어느 이슈의 댓글인지)·
+//  프로젝트·마일스톤·상태·라벨. 종전엔 본문만 실려, «프로젝트 1 = 지식 1» 같은 개체 레인이 매핑표를 쓰려면 자료마다
+//  source_get 을 다시 불러야 했다(위시스트 리니어 4,351건 실측 — 배치당 호출이 자료 수만큼 늘어난다).
+//  값이 있는 칸만 붙으므로 슬랙·문서 자료의 머리줄은 그대로다.
+function issueMeta(r: Record<string, unknown>, f: Record<string, unknown>): string[] {
+  const str = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+  const kind = str(f.kind);
+  const comment = /comment|note/.test(kind);
+  const num = str(f.number);
+  const ref = comment ? str(r.parent_external_id) : /^\d+$/.test(num) ? `#${num}` : num;
+  const project = str(f.project) !== str(f.container_name) ? str(f.project) : ""; // 깃랩은 project 가 곧 채널(저장소)이다
+  const states = [...new Set([str(f.state), str(f.state_type)].filter(Boolean))];
+  const labels = Array.isArray(f.labels) ? f.labels.map(str).filter(Boolean) : [];
+  return [
+    ref && (comment ? `댓글→${ref}` : ref),
+    project && `프로젝트 ${project}`,
+    str(f.milestone) && `마일스톤 ${str(f.milestone)}`,
+    !comment && states.length ? `상태 ${states.join("/")}` : "",
+    labels.length ? `라벨 ${labels.join("·")}` : "",
+  ];
+}
+
+function digestLine(r: Record<string, unknown>, lockEnforced = true): { head: string; body: string; truncated: boolean } {
   const f = (r.fields ?? {}) as Record<string, unknown>;
   const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
   const when = s(r.occurred_at ?? r.updated_at).slice(0, 19).replace("T", " ");
@@ -954,9 +1142,12 @@ function digestLine(r: Record<string, unknown>): { head: string; body: string; t
   // #4824 — 잠긴 자료(볼 수 있는 사람만)는 머리줄에 그 사실을 단다. 안 알려주면 증류기가 그 내용을 더 넓게 보이는
   //  기존 지식에 합치려 한다(서버가 거절하지만, 미리 알아야 처음부터 새 지식으로 따로 쓴다). 판정은 자료의 공개범위 하나다 —
   //  #1881 의 «개인 폴더(올린 사람만 봄)» 는 #4007 이 개인 업로드 자동 잠금을 걷어낸 뒤로 사실이 아니어서 자리만 남긴다.
-  const lock = s(r.visibility) === "members" ? "잠김(볼 수 있는 사람만 봄)" : "";
+  //  지식 축이 꺼진 조직(lockEnforced=false)에선 합쳐도 거절되지 않고 지식도 좁혀지지 않는다 — 표시를 달면 증류기가
+  //   매핑된 기존 문서 대신 새 지식을 따로 만들어 문서가 쪼개진다(절차 ③ 의 같은 조건 참조).
+  const lock = lockEnforced && s(r.visibility) === "members" ? "잠김(볼 수 있는 사람만 봄)" : "";
   const priv = s(f.root) === "personal" ? "개인 폴더" : "";
-  const meta = [when, who && `@${who}`, ch && `#${ch}`, priv, lock, tid && `thread=${tid}`].filter(Boolean).join(" · ");
+  const made = f.entry === ENTRY_GENERATED ? "AI 세션이 만든 파일" : "";
+  const meta = [when, who && `@${who}`, ch && `#${ch}`, priv, made, lock, tid && `thread=${tid}`, ...issueMeta(r, f)].filter(Boolean).join(" · ");
   const raw = s(r.body_md);
   const truncated = raw.length > DIGEST_PER_SOURCE;
   return {
@@ -968,13 +1159,13 @@ function digestLine(r: Record<string, unknown>): { head: string; body: string; t
 
 // 자료 본문 동봉부 — 서버가 배치를 고르며 이미 읽은 행을 그대로 싣는다(재조회 제거).
 //  ⚠ 본문을 프롬프트에 직접 넣는 순간 **주입 표면이 넓어진다** — 경고를 본문 **직전**에 두고 울타리로 감싼다.
-export function buildSourceDigest(rows: Record<string, unknown>[]): string {
+export function buildSourceDigest(rows: Record<string, unknown>[], lockEnforced = true): string {
   if (!rows.length) return "";
   const out: string[] = [];
   let used = 0, dropped = 0;
   const cut: number[] = [];
   for (const r of rows) {
-    const { head, body, truncated } = digestLine(r);
+    const { head, body, truncated } = digestLine(r, lockEnforced);
     const chunk = `${head}\n${body || "(본문 없음)"}`;
     const n = bytes(chunk);
     if (used + n > DIGEST_TOTAL_BYTES && out.length) { dropped++; continue; }
@@ -1026,9 +1217,9 @@ export function buildThreadKnowledgeBlock(kn: Record<string, unknown>[]): string
   ].join("\n");
 }
 
-export function buildDistillerTargeting(d: DistillerRow, rows: Record<string, unknown>[], threadKnowledge: Record<string, unknown>[] = []): string {
+export function buildDistillerTargeting(d: DistillerRow, rows: Record<string, unknown>[], threadKnowledge: Record<string, unknown>[] = [], lockEnforced = true): string {
   const ids = rows.map((r) => Number(r.id)).filter(Number.isFinite);
-  const digest = buildSourceDigest(rows);
+  const digest = buildSourceDigest(rows, lockEnforced);
   return [
     `대상 자료 id(이것만 다뤄, 목록을 새로 조회하지 마 — 서버가 이 증류기 스코프[${describeScope(d)}]로 이미 골라 배정한 것이다): ${ids.join(",")}.`,
     `⚠ source_undistilled 를 부르지 마 — 그건 조직 전체 미증류 목록이라 이 증류기의 담당 범위를 벗어난다(다른 증류기 몫을 침범한다).`,
@@ -1047,9 +1238,9 @@ export function buildDistillerTargeting(d: DistillerRow, rows: Record<string, un
  *   스코프 밖)로 고른 id 를 '판정함'으로 기록한다. 두 집합이 다르므로 에이전트가 보지도 않은 자료가
  *   판정 기록돼 인박스에서 영구히 빠진다(유실). 대상을 못박아 두 집합을 일치시킨다.
  *  ⚠ 레인 몫 침범도 같이 막는다 — 전역 목록에는 켜진 레인이 담당하는 자료가 섞여 있다. */
-export function buildStrandedTargeting(rows: Record<string, unknown>[]): string {
+export function buildStrandedTargeting(rows: Record<string, unknown>[], lockEnforced = true): string {
   const ids = rows.map((r) => Number(r.id)).filter(Number.isFinite);
-  const digest = buildSourceDigest(rows);
+  const digest = buildSourceDigest(rows, lockEnforced);
   return [
     "대상 자료 id(이것만 다뤄, 목록을 새로 조회하지 마 — 서버가 '켜진 어느 레인 스코프에도 안 드는 자료'로 "
       + `이미 골라 배정한 것이다): ${ids.join(",")}.`,
@@ -1096,7 +1287,10 @@ export interface PromptSectionView { id: PromptSectionId; label: string; def: st
 export const distillerDisplayName = (d: DistillerRow): string => d.label || d.key || "(이름 없음)";
 
 // 각 조각의 **기본값**. 관리탭이 이걸 그대로 보여준다 — 무엇을 덮어쓰는지 모르면 덮어쓸 수 없다.
-export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o: { count: number; policySummary: string }): string {
+/** lockEnforced = 잠긴 자료를 공개 지식에 합치는 저장을 서버가 거절하는가(derivedEnforced — 자료·지식 축 둘 다 켜짐). 생략 시 true. */
+export interface SectionOpts { count: number; policySummary: string; lockEnforced?: boolean }
+
+export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o: SectionOpts): string {
   const name = distillerDisplayName(d);
   switch (id) {
     case "intro":
@@ -1127,12 +1321,14 @@ export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o:
       return ["[절차]",
         "① 자료 본문은 **위에 이미 주어져 있다** — 그것부터 읽어라(source_get 재조회는 잘렸다고 표시된 것·못 실린 것만). "
         + "본문이 '[BINARY]' 로 시작하면 바이너리(PDF·이미지 등, 내용 미추출) — "
-        + "스텁의 filename·mime·channel 로 볼 가치부터 판단하고(밈·UI캡처 등 노이즈면 fetch 없이 skip), 가치 있으면 "
-        + "source_artifact(source_id)로 원본을 받아 그 path 를 Read 해 내용을 확보한다(unavailable=삭제/이동이면 skip).",
+        + BINARY_TRIAGE_RULE,
         "② 위 기준에 걸리면 knowledge_similar 로 중복을 먼저 확인한다 — 이미 있으면 새로 만들지 말고 그 지식을 갱신한다.",
         "③ knowledge_save 로 저장한다(위 형식 규칙대로) — **derived_from: [이 지식이 나온 자료 id 전부]** 를 꼭 실어라. 저장과 자료↔지식 연결을 서버가 한 번에 한다"
-        + "(source_link_knowledge 를 따로 부르지 마라 — 이 배치에서 derived_from 없는 저장은 거절된다). "
-        + "머리줄에 «잠김(볼 수 있는 사람만 봄)» 이 붙은 자료는 그 자료를 볼 수 있는 사람만 보는 지식이 된다 — 그 내용을 잠기지 않은(더 넓게 보이는) 기존 지식에 합치지 말고 새 지식으로 따로 써라(합치려 하면 서버가 409 로 거절한다).",
+        + "(source_link_knowledge 를 따로 부르지 마라 — 이 배치에서 derived_from 없는 저장은 거절된다)."
+        //  축이 꺼진 조직에선 409 도 좁히기도 없다 — 이 문장이 남으면 증류기가 있지도 않은 거절을 피하려고
+        //   매핑된 기존 문서 대신 새 지식을 만들거나 skip 한다.
+        + (!(o.lockEnforced ?? true) ? ""
+          : " 머리줄에 «잠김(볼 수 있는 사람만 봄)» 이 붙은 자료는 그 자료를 볼 수 있는 사람만 보는 지식이 된다 — 그 내용을 잠기지 않은(더 넓게 보이는) 기존 지식에 합치지 말고 새 지식으로 따로 써라(합치려 하면 서버가 409 로 거절한다)."),
         `④ ⚠ 자동화 허용선 — 저장 전 이 지식을 정책에 대입해 lifecycle 을 정한다. ${o.policySummary} `
         + "lifecycle='pending' 으로 저장하면 오너 검토 큐로 격리된다(승인 전엔 검색·주입에 안 뜸). drop 이면 저장하지 않는다(skip).",
         "⑤ 기준에 안 걸리면 skip 한다(저장도 연결도 하지 마). skip 도 판정으로 기록돼 그 자료는 다음 배치에 다시 올라오지 않는다(원문이 고쳐지면 그때 다시 본다).",
@@ -1156,7 +1352,7 @@ const SECTION_LABEL: Record<PromptSectionId, string> = {
 };
 
 // 관리탭용 — 조각별 기본값·현재 덮어쓴 값을 함께 낸다(B6).
-export function distillerSectionViews(d: DistillerRow, o: { count: number; policySummary: string }): PromptSectionView[] {
+export function distillerSectionViews(d: DistillerRow, o: SectionOpts): PromptSectionView[] {
   return PROMPT_SECTIONS.map((id) => ({
     id, label: SECTION_LABEL[id], editable: true as const,
     def: distillerSectionDefault(id, d, o),
@@ -1164,26 +1360,47 @@ export function distillerSectionViews(d: DistillerRow, o: { count: number; polic
   }));
 }
 
+// 증류 산출은 지식 저장이다 — 지식을 형식 적용 표면에서 뺀 조직엔 블록을 붙이지 않는다(그 저장은 판정하지 않는다).
+function orgWritingBlock(fmt: WritingFormat): string {
+  const w = buildWritingGuideBlock(fmt, "knowledge");
+  if (!w) return "";
+  const head = ["[조직 서술 형식 — 레인 형식보다 우선]"];
+  if (ruleLevel(fmt, "lead_missing") !== "off") head.push("레인 형식의 섹션은 결론 문장 뒤에 둔다: 본문 첫 줄은 헤딩 없이 결론 1~3문장이다.");
+  return [...head, w].join("\n");
+}
+
 export function buildDistillerPrompt(o: {
   distiller: DistillerRow;
   rows: Record<string, unknown>[];
   policySummary: string;
   threadKnowledge?: Record<string, unknown>[];
+  /** 조직 서술 형식. 켜져 있으면 레인 형식 뒤에 조직 공통 블록을 붙인다(꺼져 있으면 출력 불변). */
+  writingFormat?: WritingFormat;
+  lockEnforced?: boolean;
 }): string {
   const d = o.distiller;
-  const opt = { count: o.rows.length, policySummary: o.policySummary };
+  const lockEnforced = o.lockEnforced ?? true;
+  const opt: SectionOpts = { count: o.rows.length, policySummary: o.policySummary, lockEnforced };
   const lines: string[] = [];
 
   // 도입부 + 대상 지정(불변) — 순서 고정.
   const intro = sectionOverride(d, "intro") ?? distillerSectionDefault("intro", d, opt);
   if (intro) lines.push(intro);
-  lines.push(buildDistillerTargeting(d, o.rows, o.threadKnowledge ?? []));
+  lines.push(buildDistillerTargeting(d, o.rows, o.threadKnowledge ?? [], lockEnforced));
 
+  // 조직 서술 형식은 레인이 format 을 덮어쓰거나 비워도(B3) 빠지지 않게 조각 밖에서 만든다 — 레인 형식은 레인마다
+  //  달라도 저장소에 들어오는 글의 모양은 조직 하나로 같아야 한다. 레인의 섹션 순서와 부딪히면 이 블록이 이긴다.
+  const orgWriting = o.writingFormat ? orgWritingBlock(o.writingFormat) : "";
   for (const id of ["criteria", "format", "thread", "procedure"] as PromptSectionId[]) {
     const text = sectionOverride(d, id) ?? distillerSectionDefault(id, d, opt);
-    if (!text.trim()) continue;   // 빈 문자열 = 그 조각을 뺀다(B3)
-    lines.push("");
-    lines.push(text);
+    if (text.trim()) {   // 빈 문자열 = 그 조각을 뺀다(B3)
+      lines.push("");
+      lines.push(text);
+    }
+    if (id === "format" && orgWriting) {
+      lines.push("");
+      lines.push(orgWriting);
+    }
   }
 
   // ⚠ 안전 문구는 절차 바로 뒤에 붙는다(빈 줄 없음) — 조각화 전 출력과 바이트 동일해야 한다(B1).

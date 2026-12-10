@@ -34,7 +34,6 @@ import { avatarColor } from './files.js';
 // ⚠ 보기 상태 싱글턴은 projects/state.ts 소유(#1313 R31) — 여기선 읽고 프로퍼티만 바꾸며, 통째 교체는 세터 경유.
 import { consumeKeepScroll, pjvApplyView, pjvBoardMineOnly, pjvBoardView, pjvClosedView, pjvDefaultView, pjvExitAreaMode, pjvFolderDrag, pjvGroupCtx, pjvIsFolderOpen, pjvKeepScopeOnCollapse, pjvKnownFolderIds, pjvListOpen, pjvLoadScopeView, pjvOwnSideAllowed, pjvPersistSideOpen, pjvProjClosedView, pjvProjTaskMode, pjvReloadKeepScroll, pjvRestoreScroll, pjvSaveScopeView, pjvSavedView, pjvScopeIsFolder, pjvScrollHost, pjvScrollTop, pjvScopeKept, pjvSetFolderOpen, pjvSideDrag, pjvSidePrefsEnsure, pjvSidebarSel, pjvSnapshotView, pjvSubtaskMode, pjvSyncUrl, setGroupCtx, setSortCtx } from './state.js';
 import { PJV_DEFAULT_STATUS_DEFS, PJV_PRIORITY, pjvFmtDate, pjvIsOverdue, pjvListIsCustomStatus, pjvListStatusDefs, pjvApplyStatusTemplates, pjvLoadStatusTemplates, pjvNativeStatusOf, pjvResolveProjStatus, pjvSetStatusRegistry, pjvStatusIcon, pjvStatusIconStd } from './status.js';
-import { pjvAssignees } from './task-controls.js';
 import { PJV_STD_COLS, PJV_STD_COL_VAR, PJV_STD_COL_W, pjvApplyColOrder, pjvApplyColWidths, pjvApplyHiddenCols, pjvFieldsForList, pjvGetColSort, pjvGetShownCols, pjvInitNameResize, pjvNameResizeHandle, pjvProjGridTemplate, pjvSetListRegistry, pjvStdColHead, pjvWireColReorder, setBoardFieldsCur } from './columns.js';
 import { pjvAddColumnButton, pjvColumnHead } from './fields.js';
 import { pjvApplyToolbarFilters, pjvAsgFilter, pjvAssigneePopover, pjvBoardSearch, pjvBoardSettingsPopover, pjvClosedPopover, pjvColumnsPopover, pjvFilterCount, pjvFilterPopover, pjvMeModeOn, pjvMeModePopover, pjvSavedViewMenu, pjvSetFilterUniverse, pjvViewTabsRow } from './filters.js';
@@ -46,7 +45,17 @@ import { isMyProject } from '../lib/board-view.js';   // #4865 — '내 할당' 
 import { readListFavMsg } from '../lib/list-fav.js';   // #3870 — 바깥 셸이 알려 온 리스트 즐겨찾기 변경
 import { PJV_ARCHIVE_FOLDER_NAME, pjvArchiveDropTarget, pjvArchiveFolderIds, pjvBuildListGroups, pjvFavListCacheSet, pjvFavSecOpen, pjvFindArchiveFolder, pjvFolderDropTarget, pjvFolderTreeMenu, pjvListGlyph, pjvListGroup, pjvListSettingsMenu, pjvMoveFolderToParent, pjvMoveListToFolder, pjvMoveNear, pjvReorderFolders, pjvReorderLists, pjvSetFavSecOpen, pjvSetFavorite, pjvSideIndent, pjvSideNavDrop, pjvTrashDropTarget, pjvVisLock, setFavListCache } from './sidebar.js';
 import { openProjectV2Form } from './project-form.js';
+import { DRAFT_HINT, DRAFT_LABEL, draftsShown, isDraftProj, setDraftsShown, withDraftToggle } from '../lib/proj-draft.js';   // #5522 초안 잣대 · 말 · 「초안 보기」 토글 한 벌
+import { draftTipFor } from '../lib/proj-access.js';                // #5598
+import { setAccessConfig } from './access-ui.js';
+import { projPeopleStack } from './people-ui.js';                    // #5630 사람 한 벌(리드 + 함께)
+import { projRelation, RELATION_LABEL } from '../lib/proj-relation.js';   // #5630 관계 스코프     // #5598 «누가 보나» 표시 · 워크스페이스 설정
 import { pjvMySessionCounts, pjvPrefetchSessions, pjvSessGroupLabel, pjvSessGroupMenu, pjvSessionListView } from './session-list.js';   // #4865 「리스트」 뷰 = 스코프 안 프로젝트(줄마다 세션 요약)
+
+/** #5522 「초안」 스코프가 비었을 때 — 초안은 무언가를 남기면 풀려 제 리스트 · 「기타 (미분류)」로 간다. */
+const PJV_NO_DRAFTS = '초안이 없습니다. 세션 첫 지시로 생긴 프로젝트가 아무것도 남기기 전까지 여기 섭니다.';
+/** 초안은 있는데 툴바 좁히기(검색 · 필터 · 담당자 · 내 할당만)에 모두 걸러졌을 때 — «초안이 없다» 고 하면 틀린 말이다(격리 리뷰 지적). */
+const PJV_NO_DRAFTS_FILTERED = '이 조건에 맞는 초안이 없습니다. 검색어 · 필터 · 담당자를 바꿔 보세요.';
 
 // ════════════════════════════════════════════
 // 프로젝트(v2) #/projects2 — 맥락 = 카테고리 + 지식 + 프로젝트 중 '프로젝트'(= 맥락의 *변화*).
@@ -149,6 +158,11 @@ function pjvKanbanBoard(projects, selList, ctx) {
     const body = el('div', { class: 'pjv-kb-body' });
     for (const p of cards) {
       const card = el('div', { class: 'pjv-kb-card' + (p.status === 'done' ? ' done' : ''), draggable: 'true', role: 'link', tabindex: '0' });
+      //  #5522 초안 표시 — 칸반은 상태 칸으로만 나뉘어 초안이 제 칸에 섞인다. 이름 위에 작은 표시로 가른다(이름은 두 줄에서 잘리므로 따로).
+      //  #5598 «누가 보나» 도 같은 줄에 — 닫힌 프로젝트의 자물쇠가 카드마다 보여야 «이 칸에 올린 게 공유되나» 를 안 묻는다.
+      //  #5630 — «누가 보나» 알약(나만 · N명과 공유)은 걷었다. 사람(리드 + 함께 얼굴)은 카드 아래 얼굴 자리(종전엔 프로젝트에 담당자가 없어 늘 비었다).
+      const kbDraft = isDraftProj(p) ? el('span', { class: 'pj-draft-tag', title: draftTipFor(p), text: DRAFT_LABEL }) : null;
+      if (kbDraft) card.append(el('div', { class: 'pjv-kb-draft pjv-kb-marks' }, kbDraft));
       card.append(el('div', { class: 'pjv-kb-name', text: p.name }));
       const tags = Array.isArray(p.tags) ? p.tags.slice(0, 3) : [];
       if (tags.length) {
@@ -162,7 +176,8 @@ function pjvKanbanBoard(projects, selList, ctx) {
       const pr = p.priority && PJV_PRIORITY[p.priority];
       if (pr) meta.append(el('span', { class: 'pjv-kb-prio ' + pr.cls, text: '⚑ ' + pr.label }));
       const faces = el('span', { class: 'pjv-kb-faces' });
-      for (const mid of pjvAssignees(p).slice(0, 3)) faces.append(personFace(mid, 'pjv-kb-face', mid));
+      const kbPpl = projPeopleStack(p, { max: 4, size: 's' });
+      if (kbPpl) faces.append(kbPpl);
       meta.append(faces);
       card.append(meta);
       card.onclick = () => { location.hash = '#/projects2/p/' + p.id; };
@@ -272,7 +287,7 @@ async function renderProjectV2Board(view, scopeKey?, fresh?: boolean) {
     //  ⚠ 종전엔 '내 프로젝트'(mine=1)도 따로 받았다 — 서버가 프로젝트 목록을 한 벌 더 만들고 tmux 목록까지 훑어 가장 늦게 왔다(0.6초).
     //   그 응답이 주던 둘(내 세션 수 · '내 할당' 집합)은 이미 받는 재료로 같은 셈을 한다(paint).
     const [projects, mySess, lists, folders, fav, st] = await Promise.all([
-      api('/api/ui/v6/projects?slim=1').then((d) => (d && d.projects) || []),
+      api('/api/ui/v6/projects?slim=1').then((d) => { setAccessConfig(d && d.access); return (d && d.projects) || []; }),   // access — #5598 «누가 보나» 표시의 재료
       pjvMySessionCounts(),
       api('/api/ui/v6/project-lists').then((d) => (d && d.lists) || []).catch(() => []),
       api('/api/ui/v6/project-folders').then((d) => (d && d.folders) || []).catch(() => []),
@@ -360,6 +375,22 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     personFace(meId, 'pjv-ava', '나'), el('span', { class: 'pjv-mine-btn-label', text: '내 항목' }));
   // '완료 표시' — 닫힌(완료) 프로젝트/태스크 노출 스위치 팝오버.
   const closedBtn = iconBtn('pjv-closed-btn', '완료된 항목 표시', pjvTbIcon('check'));
+  // '초안 보기'(#5522, 상민 2026-11-16 «위쪽에 토글 하나 두고 초안 안 볼지 볼지 고르게») — 글 + 작은 스위치. 기본은 꺼짐(#5794).
+  //  끄면 초안이 이 보드의 모든 뷰 · 묶음 · 수에서 빠진다(셸 [프로젝트] 사이드바 수도 같은 값을 따른다 — lib/proj-draft).
+  //  「초안」 스코프에선 숨긴다 — 거기선 토글과 상관없이 초안을 본다.
+  const draftSw = el('span', { class: 'pjv-switch', 'aria-hidden': 'true' }, el('span', { class: 'pjv-switch-knob' }));
+  const draftBtn = el('button', { class: 'pjv-tb-btn pjv-tb-pill pjv-draft-toggle', type: 'button', role: 'switch', 'aria-label': '초안 보기' },
+    el('span', { text: DRAFT_LABEL }), draftSw);
+  draftBtn.onclick = (e) => { e.stopPropagation(); setDraftsShown(!draftsShown()); syncToggles(); render(); };
+  //  켜짐 표시 · 「초안」 스코프에서 숨기기 — syncToggles 뿐 아니라 render() · 스코프 해소 뒤에도 부른다(클래식 사이드바의 selectArea 는
+  //   render() 만 부르므로, 거기서만 맞추면 「초안」 줄을 눌러도 토글이 남았다 — 격리 리뷰 지적).
+  const syncDraftBtn = () => {
+    const draftOn = draftsShown();
+    draftBtn.setAttribute('aria-checked', String(draftOn));
+    draftSw.classList.toggle('on', draftOn);
+    draftBtn.title = draftOn ? '초안 보는 중 — 누르면 초안 프로젝트를 목록에서 숨깁니다' : '초안 숨김 — 누르면 초안 프로젝트도 함께 봅니다';
+    draftBtn.style.display = pjvSidebarSel.key === '__drafts__' ? 'none' : '';
+  };
   // '필터' — 필드 조건(상태·담당자·우선순위·태그·마감일·이름)으로 좁히기. 걸린 조건 수를 배지로.
   const filterBtn = iconBtn('pjv-filter-btn', '필터 — 조건으로 좁혀 보기', pjvTbIcon('filter'));
   const filterBadge = el('span', { class: 'pjv-tb-badge', 'aria-hidden': 'true' });
@@ -411,6 +442,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     subtaskBtn.classList.toggle('active', pjvProjTaskMode.mode !== 'collapsed');
     subtaskBtn.title = '하위 태스크 표시 — ' + PJV_SUBTASK_BTNLABEL[pjvProjTaskMode.mode];
     closedBtn.classList.toggle('active', pjvProjClosedView.done || pjvClosedView.tasks);
+    syncDraftBtn();
     const meOn = pjvMeModeOn();
     mineBtn.classList.toggle('active', meOn);
     mineBtn.setAttribute('aria-pressed', String(meOn));
@@ -476,12 +508,18 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
   //  noNav(#662) — 사이드바를 닫아도 고른 스코프(리스트/폴더)만 계속 보여줘야 하므로, 같은 본문을 nav 없이 렌더한다.
   //   이때 페이지크롬·툴바 배치는 사이드바-꺼짐 레이아웃(전폭 크롬 + card-head 툴바)을 따르므로 main 에 넣지 않는다.
   const renderArea = (byStatus, noNav?) => {
-    const groups = pjvBuildListGroups(projects, lists, mineIds, meId);
+    //  #5522 「초안 보기」 토글 — 끄면 초안이 묶음 · 수 · 본문 어디에도 없다(초안은 따로 묶지 않고 제 묶음에 선다).
+    const showDrafts = draftsShown();
+    const groups = pjvBuildListGroups(withDraftToggle<any>(projects, showDrafts), lists, mineIds, meId);
     // 좌측 사이드바 카운트/표시는 '보이는 것'과 일치 — 완료(done)는 Closed 토글일 때만(본문 필터·그룹 헤더 visibleCount 동형).
     const visCount = (arr) => pjvProjClosedView.done ? arr.length : arr.filter((p) => p.status !== 'done').length;
     const groupByList = new Map<number, any>();
     let unGroup: any = null;
     for (const g of groups) { if (g.list) groupByList.set(g.list.id, g); else unGroup = g; }
+    //  초안만 모은 것 — 「초안」 스코프(__drafts__)와 클래식 사이드바 「초안」 줄이 쓴다. 토글과 상관없이 모으되 툴바 좁히기
+    //   (검색 · 필터 · 담당자 · 내 할당만)는 같이 걸린다. 초안은 리스트를 정하면 풀리지만(src/v6/project-draft.ts) 옛 행을 위해 모든 묶음에서 모은다.
+    const draftsAll: any[] = showDrafts ? groups.flatMap((g) => g.projects).filter(isDraftProj)
+      : pjvBuildListGroups(projects.filter(isDraftProj), lists, mineIds, meId).flatMap((g) => g.projects);
     // 트리 검색용 원본 프로젝트(#1154) — 사이드바 검색은 '어디로 갈지'를 찾는 내비게이션이라 툴바 좁히기
     //  (검색어·필터·담당자·'내 할당만')의 영향을 받으면 안 된다. groupByList 는 그 관문(pjvBuildListGroups → filterProj)을
     //  이미 지난 뒤라 검색 소스로 쓰면 두 검색이 조용히 AND 로 겹쳤다 — 툴바에 '결제'가 남아 있으면 트리에서 '온보딩'을
@@ -553,7 +591,9 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     const selCandidates = [
       ...folderList.filter((f) => !archiveFolderIds.has(Number(f.id))).map((f) => ({ key: 'F' + f.id, has: folderHasVis(f) })),
       ...topLists.map((l) => ({ key: 'L' + l.id, has: listHasVis(l.id) })),
-      ...(showUn ? [{ key: '__none__', has: visCount(unGroup.projects) > 0 }] : []),
+      ...(showUn ? [{ key: '__none__', has: true }] : []),
+      //  #5522 — 초안만 있는 사람(리스트 · 일반 프로젝트 없음)이 빈 「기타」에 착지하지 않게 맨 끝 후보로 둔다.
+      ...(draftsAll.length ? [{ key: '__drafts__', has: true }] : []),
     ];
     // ⭐ 즐겨찾기 우선(#1114) — 즐겨찾기한 리스트가 있으면 트리 순서 대신 그게 기본 진입(사이드바 맨 위 '즐겨찾기' 구역과 같은 순서).
     //  내용(보이는 프로젝트) 있는 즐겨찾기 우선, 전부 비었으면 첫 즐겨찾기 — 사용자가 직접 꽂은 핀이라 빈 리스트여도 트리 휴리스틱보다 앞선다.
@@ -568,12 +608,18 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     else if (typeof sel === 'string' && sel[0] === 'F' && !folderExists(sel.slice(1))) sel = defaultSel();
     if (sel !== pjvSidebarSel.key) pjvSidebarSel.explicit = false; // 자동 해소된 스코프 — 사용자가 고른 게 아님(#662)
     pjvSidebarSel.key = sel;
+    //  #5522 초안만 보는 스코프 — 비어 있어도 다른 스코프로 옮기지 않는다(초안이 모두 풀린 것이 «여기 없다» 의 뜻이다).
+    //   여기선 초안을 맨 아래 묶음으로 빼지 않고(전부가 초안이다) 새 프로젝트 줄도 두지 않는다(사람이 만든 것은 초안이 아니라 곧 빠진다).
+    const draftScope = sel === '__drafts__';
+    //  #5630 관계 스코프 — 셸 사이드바 「초대받은」(__invited__) · 「내가 만든」(__mine__). 리스트 · 폴더를 가로질러 모든 뷰가 좁혀진다.
+    const relScope = sel === '__invited__' ? 'invited' : sel === '__mine__' ? 'mine' : null;
     // 스코프별 뷰 로드(#541) — 이 스코프의 저장 뷰(없으면 기본: 폴더/스페이스=개요, 리스트=상태)를 globals 로.
     //  byStatus 파라미터도 여기서 재동기(render() 가 넘긴 값은 로드 전 스냅샷이므로).
     pjvApplyView(pjvLoadScopeView(sel) || pjvDefaultView(sel));
     byStatus = pjvBoardView.byStatus;
     pjvSyncUrl(sel, true); // 자동 해소된 스코프를 URL 에 replace(히스토리 오염 없이 새로고침 복원용)
     syncCrumbs(); // 브레드크럼 재동기(#1067) — render() 시점엔 sel 이 '__all__' 일 수 있어, 자동 해소된 실제 스코프로 다시 그린다
+    syncDraftBtn(); // 같은 이유로 「초안 보기」 토글도(자동 해소가 「초안」 으로 착지할 수 있다 — 초안만 있는 사람)
     (viewTabs as any)._sync(); // 뷰 탭도 재동기 — 위 pjvApplyView 가 스코프 저장뷰(칸반 등)로 갈아탔을 수 있다
     card.classList.toggle('pjv-sess-mode', !!pjvBoardView.sessions); // 같은 이유로 리스트(세션) 뷰 표식도(#4865 — render() 가 세운 값은 로드 전 것)
     // 필터·담당자 값 후보를 **이 스코프**로 재수집(#1067) — 전체 기준이면 "윤상민 216" 처럼 화면(59개)과 안 맞는
@@ -581,8 +627,13 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     //  (#4865) 이 원본 스코프 집합은 「리스트」(세션) 뷰의 재료이기도 하다 — 세션을 좁히는 것은 그 뷰의 줄과 검색이지 프로젝트 필터가 아니다.
     const inScope = sel[0] === 'F' ? new Set(folderListsDeep(Number(sel.slice(1))).map((l) => Number(l.id)))
       : sel[0] === 'L' ? new Set([Number(sel.slice(1))]) : null;
-    const scopeRaw = inScope ? projects.filter((p) => p.list_id != null && inScope.has(Number(p.list_id)))
-      : sel === '__none__' ? projects.filter((p) => p.list_id == null) : projects;
+    const scopeAll = inScope ? projects.filter((p) => p.list_id != null && inScope.has(Number(p.list_id)))
+      : sel === '__none__' ? projects.filter((p) => p.list_id == null)
+      : sel === '__drafts__' ? projects.filter(isDraftProj)
+      : relScope ? projects.filter((p) => projRelation(p, meId) === relScope) : projects;
+    //  #5522 「초안 보기」 토글을 끄면 초안이 빠진다(「초안」 스코프는 그대로). 숨긴 수는 「리스트」 뷰 개수 글이 말한다.
+    const scopeRaw = draftScope ? scopeAll : withDraftToggle<any>(scopeAll, showDrafts);
+    const hiddenDrafts = scopeAll.length - scopeRaw.length;
     pjvSetFilterUniverse(scopeRaw, lists);
     const selectArea = (key) => {
       // 스코프 전환 — URL push(뒤로가기 가능) + 인메모리 render(리페치 없음). 뷰 로드는 renderArea 재진입이 처리.
@@ -601,6 +652,8 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     else if (sel[0] === 'F') { const fid = sel.slice(1); shownProjects = folderListsDeep(Number(fid)).flatMap((l) => (groupByList.get(l.id)?.projects) || []); }
     else if (sel[0] === 'L') { selList = lists.find((l) => String(l.id) === sel.slice(1)); shownProjects = (groupByList.get(Number(sel.slice(1)))?.projects) || []; }
     else if (sel === '__none__') shownProjects = unGroup ? unGroup.projects : [];
+    else if (sel === '__drafts__') shownProjects = draftsAll;
+    else if (relScope) shownProjects = groups.flatMap((g) => g.projects).filter((p) => projRelation(p, meId) === relScope);
     const listIdForAdd = selList ? selList.id : null; // 특정 리스트 선택 시 새 프로젝트는 그 리스트로
     const mineOnly = pjvBoardMineOnly.on;
 
@@ -665,7 +718,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     setGroupCtx({ selList, groupBy, rerender: render, enabled: true, scopeKey: sel });
     if (groupBtn) pjvSyncGroupBtn(groupBtn, groupBy, true, sel);
 
-    const main = el('div', { class: 'pjv-side-main' + (noNav ? ' pjv-side-main-nonav' : '') + (pjvBoardView.table ? ' pjv-table-mode' : '') });
+    const main = el('div', { class: 'pjv-side-main' + (noNav ? ' pjv-side-main-nonav' : '') + (pjvBoardView.table ? ' pjv-table-mode' : '') + (draftScope ? ' pjv-drafts-scope' : '') });
     // 셸의 우측 컬럼 상단에 페이지 크롬(제목·하위탭·보드헤드) + 툴바를 얹는다 — 사이드바는 좌측에서 y=64 부터 풀하이트(#607).
     //  noNav(#662)여도 같은 자리에 얹는다(#1067) — 사이드바를 접어도 '사이드바만 사라지고' 나머지는 그대로여야 한다.
     if (pageChrome) main.append(pageChrome);
@@ -677,7 +730,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     const selFolder = sel[0] === 'F' ? folderList.find((x) => String(x.id) === sel.slice(1)) : null;
     if (pjvBoardView.sessions) {
       // 리스트(#4865) — 이 스코프 프로젝트들의 세션. 세션 목록 화면과 같은 열 · 프로젝트 표의 결.
-      main.append(pjvSessionListView({ projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch.q, lists }));
+      main.append(pjvSessionListView({ projects: scopeRaw, scopeKey: sel, query: pjvBoardSearch.q, lists, hiddenDrafts }));
     } else if (pjvBoardView.overview && selFolder) {
       // 개요(Overview) 뷰(#541) — 폴더/스페이스 진입 기본. 하위 폴더·리스트를 카드로 요약(개수·상태 미니바). 클릭→진입.
       const isSpace = pjvFolderIsSpace(selFolder);
@@ -764,7 +817,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
         boardBox.append(pjvListGroup(og, reload, canDelete, effFields, anchorId, meId, taskCtx, true, false, { boxed: true, crumb: crumbOf(l), groupBy }));
       }
       if (!any) boardBox.append(el('div', { class: 'pjv-proj-empty', text: scoped.length ? (mineOnly ? '내가 할당된 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.') : '이 폴더에 리스트가 없습니다.' }));
-    } else if (pjvBoardView.byFolder) {
+    } else if (pjvBoardView.byFolder && !draftScope) {
       // 리스트로 나누기(#756) — 사이드바를 닫지 않고(상태로·칸반과 동일하게 유지) 우측 컬럼에 '리스트별 접이식 그룹'으로.
       //  폴더 뷰(위 selFolder 분기)와 동형: 전체 스코프면 모든 리스트(+미분류), 단일 리스트 스코프면 그 리스트만.
       //  byStatus 는 false 라 리스트 안 상태 중첩 없음(순수 리스트 그룹).
@@ -782,7 +835,9 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       if (!anyL) boardBox.append(el('div', { class: 'pjv-proj-empty', text: mineOnly ? '내가 할당된 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.' }));
     } else if (byStatus) {
       // 컬럼 라벨은 별도 헤더 행이 아니라 첫 상태 그룹 헤더에 합친다(#470). 단일 리스트면 커스텀 상태로 그룹핑(#475).
-      pjvRenderStatusGroups(boardBox, shownProjects, selList, { reload, canDelete, fields: effFields, anchorId, meId, taskCtx, mineOnly, listIdForAdd, groupBy, colSort });
+      if (draftScope && !shownProjects.length) boardBox.append(el('div', { class: 'pjv-proj-empty', text: scopeRaw.length ? PJV_NO_DRAFTS_FILTERED : PJV_NO_DRAFTS }));
+      else pjvRenderStatusGroups(boardBox, shownProjects, selList, { reload, canDelete, fields: effFields, anchorId, meId, taskCtx, mineOnly, listIdForAdd, groupBy, colSort,
+        ...(draftScope ? { noAdd: true } : {}) });
     } else {
       boardBox.append(pjvListColHead(effFields, anchorId, reload, selList ? selList.id : null)); // #607/D 리스트별 필드 추가
       const rank = (p) => p.status === 'done' ? 2 : (p.status === 'todo' ? 1 : 0);
@@ -794,8 +849,8 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
           : (savedCmp || (colSort ? pjvColSortCmp(colSort) : ((a, b) => rank(a) - rank(b) || pjvManualCmp(a, b)))));
       const flatBody = el('div', { class: 'pjv-tgroup-body pjv-flat-body' });
       for (const p of rows) flatBody.append(pjvProjRow(p, reload, null, canDelete, effFields, anchorId, taskCtx));
-      if (!rows.length) flatBody.append(el('div', { class: 'pjv-proj-empty', text: mineOnly ? '내가 할당된 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.' }));
-      if (!mineOnly) flatBody.append(pjvProjAddRow('in_progress', reload, flatBody, null, effFields, null, canDelete, anchorId, meId, taskCtx, listIdForAdd));
+      if (!rows.length) flatBody.append(el('div', { class: 'pjv-proj-empty', text: draftScope ? (scopeRaw.length ? PJV_NO_DRAFTS_FILTERED : PJV_NO_DRAFTS) : mineOnly ? '내가 할당된 프로젝트가 없습니다.' : '아직 프로젝트가 없습니다.' }));
+      if (!mineOnly && !draftScope) flatBody.append(pjvProjAddRow('in_progress', reload, flatBody, null, effFields, null, canDelete, anchorId, meId, taskCtx, listIdForAdd));
       boardBox.append(flatBody);
     }
     if (boardBox.childNodes.length) main.append(boardBox); // 표 뷰만 가로 스크롤 박스로(개요·칸반은 main 에 직접)
@@ -1141,7 +1196,10 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
       // 미분류('기타') — 검색 중엔 '기타/미분류' 문자열 매칭 또는 미분류 프로젝트 매칭(#665)일 때.
       //  (#1154) 검색 중 노출 판정은 showUn(툴바 필터를 지난 값)이 아니라 원본 미분류 프로젝트로 한다 —
       //   필터에 걸려 보드에서 빠진 미분류 프로젝트도 트리 검색으로는 찾아갈 수 있어야 한다. 카운트는 그대로 '보이는 수'.
-      const unSearchHit = sideSearchActive() && (sideSearchNorm('기타 미분류').includes(sideQ()) || searchProjsUn.some(projMatchesQ));
+      //  #5522 — 초안은 「기타」 가 아니라 아래 「초안」 줄 밑에서 찾아진다(「기타」 스코프가 초안을 그리지 않으므로).
+      const searchUnReal = searchProjsUn.filter((p) => !isDraftProj(p));
+      const searchDrafts = projects.filter(isDraftProj);
+      const unSearchHit = sideSearchActive() && (sideSearchNorm('기타 미분류').includes(sideQ()) || searchUnReal.some(projMatchesQ));
       if (sideSearchActive() ? unSearchHit : showUn) {
         const unKey = '__none__';
         const uit = el('div', { class: 'pjv-side-navitem pjv-side-navlist' + (sel === unKey ? ' active' : ''), role: 'button', tabindex: '0' },
@@ -1149,7 +1207,19 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
         uit.addEventListener('click', (e) => { e.stopPropagation(); selectArea(unKey); });
         pjvFolderDropTarget(uit, null, reload);
         treeWrap.append(uit);
-        appendProjMatches(searchProjsUn, 1, '__none__');
+        appendProjMatches(searchUnReal, 1, '__none__');
+      }
+      //  #5522 「초안」 — 셸 사이드바와 같은 줄. 초안이 있을 때만(지금 보고 있으면 0 이어도).
+      //   검색 중엔 「초안」 이라는 말이나 초안 프로젝트가 걸릴 때만 서고, 걸린 초안을 그 밑에 둔다(「기타」 와 같은 규칙).
+      const draftSearchHit = sideSearchActive() && (sideSearchNorm(DRAFT_LABEL).includes(sideQ()) || searchDrafts.some(projMatchesQ));
+      if (sideSearchActive() ? draftSearchHit : (draftsAll.length || sel === '__drafts__')) {
+        const dKey = '__drafts__';
+        const dit = el('div', { class: 'pjv-side-navitem pjv-side-navlist' + (sel === dKey ? ' active' : ''), role: 'button', tabindex: '0', title: DRAFT_HINT },
+          pjvBundleIcon(null, 'draft'), el('span', { class: 'pjv-side-navlabel', text: DRAFT_LABEL }), el('span', { class: 'pjv-side-navcount', text: String(draftsAll.length) }));
+        dit.addEventListener('click', (e) => { e.stopPropagation(); selectArea(dKey); });
+        dit.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectArea(dKey); } });
+        treeWrap.append(dit);
+        appendProjMatches(searchDrafts, 1, dKey);
       }
       // 📦 아카이브(#1067) — 평소엔 늘 고정 노출(휴지통 바로 위), 검색 중엔 안에 매칭이 있을 때만(펼친 채로).
       if (!sideSearchActive() || archiveHasMatch()) renderArchiveNode();
@@ -1183,7 +1253,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
   // 본문에 폴더별 접이식 구역을 인라인으로 쌓기(#455) — '상태로 나누기'의 폴더판. 사이드바(byArea)와 달리 모든 폴더를 한 화면에.
   //  byStatus 면 각 폴더를 상태로 다시 나눔(폴더 › 상태 중첩). 빈 폴더도 노출(추가·드롭 타깃). 각 폴더 헤더의 ⋯ 로 설정/삭제(#453).
   const renderByFolder = (byStatus) => {
-    const groups = pjvBuildListGroups(boardProjects(), boardLists(), mineIds, meId); // 아카이브 안 리스트는 제외(#1067)
+    const groups = pjvBuildListGroups(withDraftToggle<any>(boardProjects(), draftsShown()), boardLists(), mineIds, meId); // 아카이브 안 리스트는 제외(#1067) · 「초안 보기」 토글(#5522)
     const visCount = (arr) => pjvProjClosedView.done ? arr.length : arr.filter((p) => p.status !== 'done').length;
     // 실제 폴더는 비어도 노출(추가·드롭 타깃), '기타(미분류)'는 보일 게 있을 때만.
     const shown = groups.filter((g) => g.list || visCount(g.projects) > 0);
@@ -1205,6 +1275,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     pjvSyncGroupBtn(groupBtn, allGb, true, '__all__'); // 전체 보기 — 폴더 스코프가 아니라 '리스트로도 묶기'는 해당 없음
     const byArea = pjvBoardView.byArea, byStatus = pjvBoardView.byStatus, byFolder = pjvBoardView.byFolder;
     syncScopeChip();
+    syncDraftBtn();   // #5522 「초안」 스코프에선 토글을 숨긴다(스코프가 바뀌는 모든 길이 render 를 지난다)
     syncCrumbs();   // 브레드크럼(#1067) — 현재 스코프를 위치로 표시
     (viewTabs as any)._sync();  // 뷰 탭 활성 표시(#1067) — 설정 팝오버로 바꿔도 탭이 따라온다
     // 테이블 껍데기는 CSS 모드 하나로 — 어느 렌더 경로로 가든 여기서 한 번만 정한다(다른 뷰로 나갈 때 확실히 벗겨진다).
@@ -1226,8 +1297,9 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     mainNo.append(headerStack);
     mainNo.append(body);
     shellHost.replaceChildren(mainNo);
-    const base = boardProjects(); // 아카이브 안(#1067)은 전체 보기에서 제외 — 아카이브 스코프로 들어가야 보인다
-    if (pjvBoardView.sessions) { body.replaceChildren(pjvSessionListView({ projects: base, scopeKey: '__all__', query: pjvBoardSearch.q, lists })); return; } // 리스트(#4865) — 세션
+    const baseAll = boardProjects(); // 아카이브 안(#1067)은 전체 보기에서 제외 — 아카이브 스코프로 들어가야 보인다
+    const base = withDraftToggle<any>(baseAll, draftsShown());   // #5522 「초안 보기」 토글
+    if (pjvBoardView.sessions) { body.replaceChildren(pjvSessionListView({ projects: base, scopeKey: '__all__', query: pjvBoardSearch.q, lists, hiddenDrafts: baseAll.length - base.length })); return; } // 리스트(#4865) — 세션
     if (byFolder) { renderByFolder(byStatus); return; }
     // 툴바 좁히기(#1067 필터·담당자·검색)는 '내 할당만' 과 같은 자리에서 한 번에 — 모든 하위 뷰가 같은 목록을 본다.
     const shown = pjvApplyToolbarFilters(pjvBoardMineOnly.on ? base.filter((p) => mineIds.has(p.id)) : base);
@@ -1242,6 +1314,9 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
   const scopeChip = el('span', { class: 'pjv-scope-chip', title: '사이드바에서 고른 범위만 보는 중 — × 로 전체 보기' });
   const scopeName = (key) => {
     if (key === '__none__') return '기타 (미분류)';
+    if (key === '__drafts__') return DRAFT_LABEL;
+    if (key === '__invited__') return RELATION_LABEL.invited;
+    if (key === '__mine__') return RELATION_LABEL.mine;
     if (typeof key === 'string' && key[0] === 'L') { const l = lists.find((x) => String(x.id) === key.slice(1)); return l ? l.name : null; }
     if (typeof key === 'string' && key[0] === 'F') { const f = (folders || []).find((x) => String(x.id) === key.slice(1)); return f ? f.name : null; }
     return null;
@@ -1379,6 +1454,8 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
     }
     if (leafList) items.push(mkCrumb(pjvListGlyph(leafList), leafList.name, 'L' + leafList.id, 'is-leaf'));
     if (sel === '__none__') items.push(mkCrumb(pjvBundleIcon(null, 'none'), '기타 (미분류)', '__none__', 'is-leaf'));
+    if (sel === '__drafts__') items.push(mkCrumb(pjvBundleIcon(null, 'draft'), DRAFT_LABEL, '__drafts__', 'is-leaf'));
+    if (sel === '__invited__' || sel === '__mine__') items.push(mkCrumb(pjvBundleIcon(null, sel === '__invited__' ? 'invited' : 'mine'), RELATION_LABEL[sel === '__invited__' ? 'invited' : 'mine'], sel, 'is-leaf'));
     // 구분자(/)를 끼워 넣고, 잎 옆에 ⌄(설정 메뉴)·☆(즐겨찾기)를 붙인다.
     // 경로(조상)와 잎(지금 자리)을 따로 감싼다(#4231) — 데스크톱은 둘 다 display:contents 라 종전과 한 픽셀도 다르지 않고,
     //  폰(50-mobile.css ≤640)에서만 «작은 경로 한 줄 + 큰 제목 한 줄» 두 층으로 선다(클릭업 모바일의 리스트 머리).
@@ -1434,7 +1511,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
   //  좌(데이터 구조: 그룹·계층·열) / 우(데이터 좁히기 + 생성) 로 역할을 가른다.
   const toolbar = el('div', { class: 'card-head pjv-board-toolbar' },
     el('div', { class: 'pjv-tasks-head-left' }, groupBtn, subtaskBtn, colsBtn, scopeChip),
-    el('div', { class: 'card-head-actions' }, filterBtn, closedBtn, asgBtn, mineBtn, searchBox,
+    el('div', { class: 'card-head-actions' }, draftBtn, filterBtn, closedBtn, asgBtn, mineBtn, searchBox,
       el('span', { class: 'pjv-tb-sep', 'aria-hidden': 'true' }), gearBtn, savedViewBtn, addGroup));
   // 상단 헤더 스택 — ① 브레드크럼 ② 뷰 탭 ③ 툴바.
   //  뷰 탭은 rerenderScoped 로 전환한다(설정 팝오버의 '보기 방식'과 같은 경로 — 스코프별 뷰 영속 포함).
@@ -1449,7 +1526,7 @@ function pjvProjectListBoard(projects, lists, mineIds, reload, canDelete, fields
 function pjvListColHead(fields, anchorId, reload, listId?) {
   const headEl = el('div', { class: 'pjv-tgroup-head pjv-tgroup-head-cols pjv-list-colhead' },
     el('div', { class: 'pjv-trow-title-cell' }, el('span', { class: 'pjv-list-colhead-name', text: '프로젝트' }), pjvNameResizeHandle()),
-    pjvStdColHead('proj', 'team', '팀원'),
+    pjvStdColHead('proj', 'team', '사람'),
     pjvStdColHead('proj', 'due', '마감일'),
     pjvStdColHead('proj', 'start', '시작일'),
     pjvStdColHead('proj', 'created', '생성일'),

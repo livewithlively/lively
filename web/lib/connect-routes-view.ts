@@ -13,7 +13,8 @@ export type RouteState =
   | 'collecting' | 'set_scope' | 'connect' | 'register' | 'ask_admin' | 'preparing'
   | 'connected' | 'reconnect' | 'off';
 
-export interface RouteIn { kind: RouteKind; state: RouteState; ai_app?: string; needs?: 'claude_login'; off_reason?: 'blocked' | 'unknown' }
+/** stalled — (#5040) collecting 인데 자동 수집이 연속 실패로 멈췄다(서버 org/connect-routes.ts). «모으는 중» 이라 말하지 않는다. */
+export interface RouteIn { kind: RouteKind; state: RouteState; ai_app?: string; needs?: 'claude_login'; off_reason?: 'blocked' | 'unknown'; stalled?: true }
 
 export interface RegistrationIn {
   who: string; minutes: number; what: string;
@@ -23,9 +24,13 @@ export interface RegistrationIn {
   notes: string[];
 }
 
+/** (#5999 결정 6) 구성원 토큰 길이 둘 이상인 앱에서 관리자가 어느 길로 연결할지 정하는 칸의 사실(서버 org_connect_status.route_choice). */
+export interface RouteChoiceIn { kinds: Array<'app' | 'token'>; pref: 'app' | 'token' | null; can_set: boolean }
+
 export interface ConnectAppIn {
   app: string;
   label: string;
+  route_choice?: RouteChoiceIn | null;
   app_ready: boolean | null;
   routes: RouteIn[] | null;
   recommended: number | null;
@@ -77,6 +82,8 @@ export function rowView(a: ConnectAppIn): RowView {
   const name = ROUTE_NAME[r.kind];
   switch (r.state) {
     case 'collecting':
+      //  (#5040) 수집기는 켜져 있는데 자동 수집이 멈췄으면 «모으는 중» 이 거짓이다 — 셀프호스트에서 이틀 동안 그렇게 보였다.
+      if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄어요 — 원인을 보고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 모으는 중`, button: null, bucket: 'on' };
     case 'connected':
       return { blockedNote, word: `${name}로 연결됨`, button: null, bucket: 'on' };
@@ -102,18 +109,49 @@ export function rowView(a: ConnectAppIn): RowView {
   }
 }
 
-/** 상세의 길 칸 — 그 길이 무엇인가(고를 때 알아야 할 차이 한 줄). */
-export function routeBlurb(r: RouteIn, label: string): string {
-  if (r.kind === 'app') return `${label}의 공식 연결이에요. 한 사람이 연결하면 워크스페이스가 함께 모아요.`;
+/** 연결이 사람이 아니라 그 앱의 워크스페이스 단위인 앱 — 한 사람이 연결하면 다 같이 모은다(노션: 동의 화면에서 고른 페이지가 범위). */
+const WORKSPACE_LINKED: ReadonlySet<string> = new Set(['notion']);
+
+/**
+ * 상세의 길 칸 — 그 길이 무엇인가 한 줄.
+ *  (#5999) 구성원 토큰으로 모으는 앱은 **연결한 사람이 볼 수 있는 것**을 모은다 — 사람마다 수집기가 하나라, 각자 연결하면 그 사람이 보는 것까지 모인다.
+ *   종전 문장 «한 사람이 연결하면 워크스페이스가 함께 모아요» 는 노션처럼 워크스페이스 단위로 연결하는 앱에만 맞다.
+ */
+export function routeBlurb(r: RouteIn, label: string, app?: string): string {
+  if (r.kind === 'app') {
+    return app && WORKSPACE_LINKED.has(app)
+      ? `${label}의 공식 연결이에요. 한 사람이 연결하면 워크스페이스가 함께 모아요.`
+      : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
+  }
   if (r.kind === 'ai') return `내가 Claude 에 연결해 둔 ${aiName(r, label)} 커넥터로 모아요. 내가 볼 수 있는 것만 모아요.`;
   return `${label}에서 만든 토큰으로 연결해요. 그 토큰이 볼 수 있는 것을 모아요.`;
+}
+
+/**
+ * (#5999 결정 4) 상세 «연결» 칸의 머리말 — 길 이름(라이블리 앱 · 개인 토큰)이 아니라 **지금 연결됐나** 를 말한다.
+ *  길은 서버가 하나로 추려 사람이 고를 것이 없다 — 이름을 내밀면 «이게 뭐지» 만 남는다.
+ */
+export function connectHeadWord(r: RouteIn): string {
+  switch (r.state) {
+    case 'collecting': case 'set_scope': case 'connected': return '연결됨';
+    case 'reconnect': return '다시 연결이 필요해요';
+    case 'register': return '앱 등록부터 해요';
+    case 'ask_admin': return '관리자가 먼저 해야 해요';
+    case 'preparing': return '준비 중';
+    case 'off': return '쓰지 않아요';
+    case 'connect': default: return '아직 연결 전';
+  }
+}
+/** 그 길로 이미 이어져 있나 — 화면이 «연결한 뒤에만 서는 것»(스위치 · 설명 줄임)을 가르는 잣대. */
+export function routeLinked(r: Pick<RouteIn, 'state'> | null | undefined): boolean {
+  return !!r && (r.state === 'collecting' || r.state === 'set_scope' || r.state === 'connected');
 }
 
 /** 상세의 길 칸 — 지금 상태 한 마디. */
 export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_ready' | 'registration'>): string {
   const L = a.label;
   switch (r.state) {
-    case 'collecting': return '모으고 있어요.';
+    case 'collecting': return r.stalled ? '자동 수집이 멈췄어요 — 같은 실패가 이어져 자동으로 껐어요.' : '모으고 있어요.';
     case 'connected': return `Claude 에 ${aiName(r, L)} 커넥터가 연결돼 있어요.`;
     case 'set_scope': return '연결됐어요. 무엇을 모을지 정하면 시작해요.';
     case 'reconnect': return r.kind === 'ai' ? `Claude 에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 해요.` : '다시 로그인해야 해요.';
@@ -140,6 +178,22 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
   const i = typeof a.recommended === 'number' && a.recommended >= 0 && a.recommended < routes.length ? a.recommended : -1;
   if (i < 0) return { first: null, rest: routes.slice() };
   return { first: routes[i]!, rest: routes.filter((_, j) => j !== i) };
+}
+
+/**
+ * (#5999 결정 6) 관리자의 «연결 방식» 칸 — 고를 수 있는 값과 지금 값. 구성원 토큰 길이 하나뿐이거나 바꿀 수 없는 사람이면 null(칸을 그리지 않는다).
+ *  auto = 정하지 않음(사람마다 지금 쓸 수 있는 길 중 앞선 것).
+ */
+export function routeChoiceView(a: Pick<ConnectAppIn, 'route_choice'>): { value: 'auto' | 'app' | 'token'; options: Array<{ value: 'auto' | 'app' | 'token'; text: string }> } | null {
+  const c = a.route_choice;
+  if (!c || !c.can_set || !Array.isArray(c.kinds) || c.kinds.length < 2) return null;
+  return {
+    value: c.pref && c.kinds.includes(c.pref) ? c.pref : 'auto',
+    options: [
+      { value: 'auto', text: '자동 — 지금 쓸 수 있는 길 중 앞선 것(권장)' },
+      ...c.kinds.map((k) => ({ value: k, text: ROUTE_NAME[k] })),
+    ],
+  };
 }
 
 /** 목록 요약 — 묶음별 개수(0 은 빼지 않는다 — 화면이 고른다). */

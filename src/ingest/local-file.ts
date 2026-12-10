@@ -17,6 +17,8 @@ import type { LivelyUser } from "../context.js";
 import { mirrorSourceV6 } from "../v6/mirror/mirror-source.js";
 import { normalizeExternalInstance } from "../org/ingest/external-identity.js";
 import { getProjectRow } from "../v6/project-store.js";
+import { releaseProjectDraft } from "../v6/project-draft.js";
+import { ENTRY_GENERATED } from "../v6/source-group.js";
 import { projectStorage } from "../project/project-storage.js";   // #4064 — 프로젝트 파일의 자리·실행 주체
 import { isGitRepoRoot } from "../project/project-manifest.js";
 import { extractOoxml, ooxmlKindFromName, printableRatio } from "../connectors/ooxml.js";
@@ -78,8 +80,12 @@ async function statOf(abs: string, osUser: string | null): Promise<{ size: numbe
   if (osUser) {
     const st = await memberStat(osUser, abs);
     if (!st?.file) return null;
-    // 멤버 소유 파일의 mtime 은 게이트웨이가 stat 못 할 수 있다 — 되면 쓰고, 안 되면 null(occurred_at 은 비운다).
-    const m = await fsp.stat(abs).then((s) => s.mtime.toISOString()).catch(() => null);
+    // 멤버 소유 파일의 mtime 은 게이트웨이가 stat 못 할 수 있다(매니지드는 아예 다른 기계의 저장소다) — 멤버 경계가 잰 값을
+    //  먼저 쓴다(#5790: 그 값이 없어 매니지드 자료 행의 occurred_at 이 비었고, 세션 결과물 등록이 «이미 있나» 를 못 갈랐다).
+    //  옛 멤버 경계(mtime 미보고)면 종전대로 게이트웨이 stat → 안 되면 null(occurred_at 은 비운다).
+    const m = typeof st.mtime === "number" && Number.isFinite(st.mtime) && st.mtime > 0
+      ? new Date(st.mtime).toISOString()
+      : await fsp.stat(abs).then((s) => s.mtime.toISOString()).catch(() => null);
     return { size: st.size, mtime: m };
   }
   const st = await fsp.stat(abs).catch(() => null);
@@ -182,6 +188,7 @@ export async function ingestLocalUpload(u: LocalUploadInput): Promise<LocalInges
     if (pname) item.fields = { ...item.fields, project_name: pname };
   }
 
+  let finalEntry: string | null = null;
   const id = await withTx(async (client) => {
     //  들어온 길은 처음 한 번 정해진다(#4233): 사람이 올린 파일을 AI 가 고쳐 다시 올려도 「올린 자료」에 남는다.
     //   mirror 의 upsert 는 fields 를 통째로 바꾸므로 기존 값을 먼저 읽어 이어 준다.
@@ -189,7 +196,9 @@ export async function ingestLocalUpload(u: LocalUploadInput): Promise<LocalInges
       `SELECT fields->>'entry' AS entry, fields->>'entry_session' AS entry_session FROM source
         WHERE external_system=$1 AND external_instance=$2 AND external_id=$3`,
       [LOCAL_SYSTEM, normalizeExternalInstance(LOCAL_INSTANCE), extId]);
-    item.fields = { ...item.fields, ...entryFields(keepEntry(prev.rows[0] as { entry?: unknown; entry_session?: unknown } | undefined, u.entry)) };
+    const entry = entryFields(keepEntry(prev.rows[0] as { entry?: unknown; entry_session?: unknown } | undefined, u.entry));
+    finalEntry = entry.entry;
+    item.fields = { ...item.fields, ...entry };
     await mirrorSourceV6(client, item, LOCAL_SYSTEM, extId);
     const r = await client.query(
       `SELECT id, lifecycle FROM source WHERE external_system=$1 AND external_instance=$2 AND external_id=$3`,
@@ -212,6 +221,12 @@ export async function ingestLocalUpload(u: LocalUploadInput): Promise<LocalInges
   });
   // 자료가 생겼으면 그걸 지식으로 만들 증류기가 있어야 한다 — 없으면 꺼진 채로 만들어 둔다(승인 때 켠다). 실패해도 자료 등록엔 무관.
   void ensureLocalFilesDistillerOnce(u.uploader.id);
+  // #5522 — **세션이 만든 파일**이 프로젝트 폴더에 들어왔다 = 그 프로젝트가 산출물을 남겼다 → 초안이면 푼다.
+  //  사람이 올린 파일(upload)은 세지 않는다: 첫 지시에 붙인 첨부가 프로젝트 폴더로 옮겨지는 것(attach-relocate)이
+  //  세션 첫 턴에 저절로 일어나, 그걸 세면 첨부가 있는 세션의 초안이 생기자마자 풀린다.
+  if (u.root.kind === "project" && finalEntry === ENTRY_GENERATED) {
+    await releaseProjectDraft(u.root.id, "file", { actor: u.uploader.id, source: "upload" });
+  }
   return { ingested: true, kind: built.kind, reason: built.reason, source_id: id, external_id: extId };
 }
 
