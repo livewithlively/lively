@@ -38,7 +38,8 @@ import { startSetupWatch } from './setup-watch.js';
 import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
 import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
 import { autoFolders, type AutoFolder } from './auto-folders.js';
-import { GUIDE_FILM, openWelcomeFilm } from './welcome-film.js';
+import { WELCOME_FILM, openWelcomeFilm } from './welcome-film.js';
+import { skipShareGuideAuto } from './share-guide.js';
 import { bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState } from './bg-upload.js';
 import { setRailImportBadge } from './rail.js';
 import { KIND_LABEL, unitDisplayName, type UnitIn } from '../lib/connect-board.js';
@@ -171,7 +172,7 @@ export const HUB_COPY = {
   wAll: '준비가 끝났어요', wAllS: '언제든 왼쪽 가져오기로 다시 오면 이 화면 그대로예요.',
   wChecks: ['AI 연결', '파일 올리기', '쓰던 앱 연결'], wOpt: '선택',
   later: '나중에 할게요', home: '홈으로', starting: '준비하고 있어요…',
-  guideTitle: '라이블리 사용 가이드', guideNote: 'AI는 언제든 왼쪽 가져오기에서 연결할 수 있어요.',
+  guideTitle: '라이블리 화면은 이렇게 생겼어요', guideNote: '1분 40초 · 소리 없음 · 닫아도 [사용 가이드]에서 다시 볼 수 있어요',
   noAiTitle: 'AI 계정 없이 시작할까요?',
   noAiLines: ['AI 계정을 연결하지 않으면 올린 파일 정리와 자료 수집 뒤의 정리가 시작되지 않습니다.', '나중에 왼쪽 가져오기에서 언제든 연결할 수 있어요.'],
 } as const;
@@ -1210,7 +1211,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const onFocus = (): void => { void reloadTiles(); };
   window.addEventListener('focus', onFocus);
 
-  /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 홈으로 가서 사용 가이드 영상을 띄운다 ── */
+  /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 홈으로 가서 온보딩 영상(기초)을 띄운다 ── */
   let finishing = false;
   async function finish(later: boolean): Promise<void> {
     if (finishing) return;
@@ -1234,9 +1235,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (up.uploaded) startSetupWatch();
       firstRun = false;
       //  가져오는 중인 차례는 그대로 둔다 — 처음 설정이 끝나도 가져오기는 이어진다(맨 위 한 줄이 남는다).
+      skipShareGuideAuto();
+      //  이 경로는 새 영상으로 안내를 마친다. 옛 안내와 자동 영상이 다음 접속에 다시 뜨지 않게 두 표식을 함께 남긴다.
+      await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ share_guide_seen: true, welcome_film_seen: true }) }).catch(() => null);
       opts.onDone?.();
       location.hash = '#/';
-      openWelcomeFilm(GUIDE_FILM, { title: HUB_COPY.guideTitle, note: HUB_COPY.guideNote });
+      openWelcomeFilm(WELCOME_FILM, { title: HUB_COPY.guideTitle, note: HUB_COPY.guideNote });
     } catch (e: any) {
       toast(`마무리하다 막혔어요. ${(e && e.message) || '알 수 없는 오류'} — 잠시 뒤 다시 눌러 주세요.`, true);
     } finally {
