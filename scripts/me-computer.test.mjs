@@ -10,6 +10,8 @@
 // ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
 //  C. 머리말 — 겹치면 먼저 풀 것부터
 //   C1  도는 작업이 있다(다른 문제가 겹쳐도)              → busy · 버튼 없음
+//   C1b 도는 작업의 글 — 아는 이름(설치 · 설정 · AI 로그인 · 점검 · 업데이트 · 켜기 · 끄기)은 저마다의 말 · 이름을 그대로 보이지 않는다
+//       모르는 이름 · 객체에 원래 있는 이름(toString · constructor)도 이름을 보이지 않는다(기다려 달라고만)
 //   C2  도구를 못 찾음                                    → warn · 설정
 //   C3  도구가 손상됨(C2 와 말이 다르다)                  → warn · 설정
 //   C4  설정 전                                           → todo · 설정
@@ -68,7 +70,7 @@ const out = mkdtempSync(path.join(tmpdir(), "computer-rules-"));
 execFileSync(path.join(HERE, "node_modules/.bin/tsc"),
   [path.join(ROOT, "web/lib/computer-rules.ts"), path.join(ROOT, "web/lib/my-computers.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
-const { actionResult, boundElsewhere, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction } = await import(path.join(out, "computer-rules.js"));
+const { actionResult, boundElsewhere, busyText, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction } = await import(path.join(out, "computer-rules.js"));
 const MY = await import(path.join(out, "my-computers.js"));
 
 let pass = 0, fail = 0;
@@ -91,7 +93,26 @@ const head = (o) => computerHead(st(o), HERE_URL);
 
 t("C1 ★ 도는 작업이 있으면 그것만 말한다 — 다른 문제가 겹쳐도 버튼을 권하지 않는다", () => {
   const h = head({ busy: "이 컴퓨터 설정", cli: { found: false, outdated: true, broken: true }, setup: { done: false, skipped: false } });
-  assert.equal(h.tone, "busy"); assert.equal(h.action, null); assert.equal(h.body, "이 컴퓨터 설정");
+  assert.equal(h.tone, "busy"); assert.equal(h.action, null);
+});
+t("C1b ★ 도는 작업의 글 — 앱이 보낸 동작 이름을 그대로 보이지 않는다 · 아는 이름은 저마다의 말이다", () => {
+  const KNOWN = ["tool-install", "setup", "ai-login", "doctor", "kit-update", "node-start", "node-stop"];
+  const body = (busy) => head({ busy }).body;
+  for (const k of KNOWN) {
+    const b = body(k);
+    assert.ok(b.length > 0, `${k} — 글이 비었다`);
+    assert.ok(!b.includes(k), `${k} — 동작 이름을 그대로 보인다: ${b}`);
+    assert.ok(/[가-힣]/.test(b), `${k} — 사람 말이 아니다: ${b}`);
+  }
+  assert.equal(new Set(KNOWN.map(body)).size, KNOWN.length, "서로 다른 작업을 같은 말로 적는다");
+  //  모르는 이름(새 앱의 새 동작) · 객체에 원래 있는 이름 — 이름을 보이지 않는다
+  const unknown = body("install-multi");
+  for (const k of ["install-multi", "toString", "constructor", "__proto__", "이름 모를 작업"]) {
+    assert.equal(body(k), unknown, `${k} — 모르는 이름의 글이 따로 논다`);
+    assert.ok(!body(k).includes(k), `${k} — 모르는 이름을 그대로 보인다`);
+  }
+  assert.ok(unknown.length > 0 && !KNOWN.map(body).includes(unknown));
+  assert.equal(typeof busyText("setup"), "string");
 });
 t("C2·C3 도구를 못 찾았거나 손상됐다 — 고쳐야 한다 · 설정을 권한다 · 두 경우의 말이 다르다", () => {
   const none = head({ cli: { found: false, outdated: false, broken: false } });

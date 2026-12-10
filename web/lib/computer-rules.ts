@@ -80,11 +80,29 @@ export interface ComputerHead {
 }
 
 /**
+ * 도는 작업의 이름(앱이 보낸 `busy` — desktop main 의 computerBusy · 도는 명령의 종류) → 사람에게 보일 글.
+ *  종전엔 이름을 그대로 보였다(«setup»). 모르는 이름(새 앱의 새 동작)은 이름을 보이지 않고 기다려 달라고만 한다.
+ */
+const BUSY_TEXT: Record<string, string> = {
+  'tool-install': '라이블리 도구를 설치하고 있습니다.',
+  setup: '이 PC를 설정하고 있습니다.',
+  'ai-login': 'AI 계정에 로그인하고 있습니다.',
+  doctor: '이 PC를 점검하고 있습니다.',
+  'kit-update': '라이블리 도구를 업데이트하고 있습니다.',
+  update: '라이블리 도구를 업데이트하고 있습니다.',
+  'node-start': '웹에서 이 PC 쓰기를 켜고 있습니다.',
+  'node-stop': '웹에서 이 PC 쓰기를 끄고 있습니다.',
+};
+export function busyText(busy: string): string {
+  return Object.prototype.hasOwnProperty.call(BUSY_TEXT, busy) ? BUSY_TEXT[busy] : '잠시만 기다려 주세요.';
+}
+
+/**
  * 머리말 — 지금 이 컴퓨터의 상태를 **한 가지**로 말한다. 여러 가지가 겹치면 먼저 풀어야 하는 것부터(위에서 아래로):
  *   도는 중 → 도구가 없거나 망가짐 → 설정 전 → 다른 워크스페이스에 매임 → 도구가 낡음 → 연결됨 → 연결 중 → 꺼짐
  */
 export function computerHead(s: ComputerState, hereOrigin: string): ComputerHead {
-  if (s.busy) return { tone: 'busy', title: '작업하는 중입니다', body: s.busy, action: null };
+  if (s.busy) return { tone: 'busy', title: '작업하는 중입니다', body: busyText(s.busy), action: null };
   if (!s.cli.found || s.cli.broken) {
     return {
       tone: 'warn', action: 'setup',

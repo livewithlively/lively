@@ -36,10 +36,11 @@ import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploa
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
-  computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec,
+  computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
+import { createAutoTool, cliRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
 import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
@@ -908,6 +909,7 @@ async function enterWorkspaceInApp(workspaceId, hash = null) {
     await appWin.loadURL(exchange.href);
     resetNotifyBinding();
     appWin.show(); appWin.focus();
+    kickAutoTool();   // 새 PC 면 라이블리 도구 설치를 권한다 — 입장은 그것을 기다리지 않는다
     return;
   }
   throw enterError("network", "워크스페이스가 아직 준비되지 않았습니다. 잠시 뒤 다시 시도해 주세요.");
@@ -2132,7 +2134,7 @@ async function workspaceLogin(target) {
  * @param {{ tools:string[], target:{mode:"account", gateway:string, workspaceId:string}|{mode:"token", gateway:string}, rows:object[] }} o
  * @returns {Promise<{ok:boolean, error?:string}>}
  */
-async function applySetup({ tools, target, rows: rows0 }) {
+async function applySetup({ tools, target, rows: rows0, still }) {
   let rows = rows0;
   const markRow = (id, status, extra) => {
     rows = rows.map((r) => (r.id === id ? { ...r, status, ...(extra || {}) } : r));
@@ -2155,34 +2157,39 @@ async function applySetup({ tools, target, rows: rows0 }) {
   let c;
   try { c = await ensureCli({ url: login.cloud ? cloudUrl() : login.gateway, cloud: login.cloud }); } catch (e) { c = { ok: false, error: e.message }; }
   if (!c.ok) { markRow("cli", "fail", { reason: c.error }); return finish(); }
+  //  앱이 권한 설치(auto-tool)는 저장 직전에 «아직 그 워크스페이스를 보고 있나» 를 본다 — 명령어를 까는 몇 분 사이 옮겼으면 매지 않는다(확인 창에 적은 곳에만 맨다).
+  if (still && !still()) { markRow("cli", "fail", { reason: "워크스페이스가 바뀌어 로그인 정보를 저장하지 않았습니다." }); return finish(); }
   // 로그인 정보를 이 PC 에 저장한다 — 토큰은 argv 가 아니라 env 로(ipc-contract login-token 주석).
   const lr = await start("login-token", { gateway: login.gateway }, { internal: true, env: { LIVELY_TOKEN: login.token } });
   if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }
   markRow("cli", "done");
 
-  // ③ AI 도구 설치·연결 — 여러 개를 한 번에(새 CLI). 구 CLI 면 첫 도구만 종전 명령으로.
-  markRow("connect", "run");
-  const multi = (state.cliCaps || []).includes("install-multi");
-  const onStep = (e) => {
-    const m = /^harness-install:(.+)$/.exec(String(e.id || ""));
-    if (!m) return;
-    const st = e.status === "start" ? "run" : e.status === "done" ? "done" : e.status === "fail" ? "fail" : null;
-    if (st) markRow(`install:${m[1]}`, st, st === "fail" ? { reason: e.reason || e.extra?.reason || null } : undefined);
-  };
-  const ir = multi
-    ? await start("install-multi", { harnesses: tools }, { internal: true, onStep })
-    : await start("install", { harness: tools[0] });
-  const after = detectNow();
-  for (const r of [...rows]) {
-    if (!r.id.startsWith("install:") || r.status === "fail") continue;
-    if (!after.includes(r.harness)) markRow(r.id, "fail", { reason: r.reason || "설치를 마쳤지만 실행 파일을 찾지 못했습니다." });
-    else markRow(r.id, "done");
-  }
-  if (ir.ok) markRow("connect", "done");
-  else markRow("connect", "fail", { reason: ir.error || "AI 도구를 연결하지 못했습니다." });
-
-  //  ④ · ⑤ 는 **줄이 있을 때만** 밟는다 — 확인 창에 적지 않은 일은 하지 않는다(#6015 AI 로그인의 도구 설치는 이 둘이 없다 — setupRows toolsOnly).
+  //  ③ ~ ⑤ 는 **줄이 있을 때만** 밟는다 — 확인 창에 적지 않은 일은 하지 않는다(#6015 AI 로그인의 도구 설치는 ④ · ⑤ 가 없고 — setupRows toolsOnly,
+  //   앱이 권한 도구 설치는 ③ 도 없다 — auto-tool.cliRows).
   const hasRow = (id) => rows.some((r) => r.id === id);
+  // ③ AI 도구 설치·연결 — 여러 개를 한 번에(새 CLI). 구 CLI 면 첫 도구만 종전 명령으로.
+  if (hasRow("connect")) {
+    markRow("connect", "run");
+    const multi = (state.cliCaps || []).includes("install-multi");
+    const onStep = (e) => {
+      const m = /^harness-install:(.+)$/.exec(String(e.id || ""));
+      if (!m) return;
+      const st = e.status === "start" ? "run" : e.status === "done" ? "done" : e.status === "fail" ? "fail" : null;
+      if (st) markRow(`install:${m[1]}`, st, st === "fail" ? { reason: e.reason || e.extra?.reason || null } : undefined);
+    };
+    const ir = multi
+      ? await start("install-multi", { harnesses: tools }, { internal: true, onStep })
+      : await start("install", { harness: tools[0] });
+    const after = detectNow();
+    for (const r of [...rows]) {
+      if (!r.id.startsWith("install:") || r.status === "fail") continue;
+      if (!after.includes(r.harness)) markRow(r.id, "fail", { reason: r.reason || "설치를 마쳤지만 실행 파일을 찾지 못했습니다." });
+      else markRow(r.id, "done");
+    }
+    if (ir.ok) markRow("connect", "done");
+    else markRow("connect", "fail", { reason: ir.error || "AI 도구를 연결하지 못했습니다." });
+  }
+
   // ④ 작업 폴더 — 고정 자리(~/workspace)다. 웹 화면이 경로를 정하지 못한다.
   if (hasRow("workroot")) {
     markRow("workroot", "run");
@@ -2213,6 +2220,7 @@ async function computerSetupApply(arg) {
   const fail = (error) => ({ ok: false, error, state: computerState() });
   const v = parseSetupTools(arg);
   if (!v.ok) return fail(v.error);
+  await autoTool.wait();   // 앱이 권한 도구 설치가 도는 중이면(묻는 중 포함) «작업 중» 으로 거절하지 않고 끝나길 기다린다
   if (running || computerBusy || signingIn) return fail(COMPUTER_BUSY);
   let cloud;
   try { cloud = cloudUrl(); } catch (e) { return fail(e.message); }
@@ -2237,6 +2245,38 @@ async function computerSetupApply(arg) {
   await refreshState({ deep: true });   // 방금 깐 것을 실측으로 되읽는다(도구 연결 · 노드) — 바뀐 값이 화면으로도 간다
   return { ...out, state: computerState() };
 }
+// ── 새 PC 에서 라이블리 도구 설치를 먼저 권한다 (#6015) — 판단 · 순서는 auto-tool.mjs, 여기는 배선 ────────────────
+//  실행 창을 없앤 뒤로(057502a95) 도구 설치는 설정 칸의 [설정 시작] 을 찾아 눌러야만 시작됐다 — 앱을 받아 처음 설정을 끝낸 사람이
+//   «라이블리 도구가 아직 설치되지 않았습니다» 를 봤다. 계정으로 워크스페이스에 들어온 직후 명령어가 없으면 한 번 묻고 «명령어 설치 · 로그인 저장» 만 밟는다.
+//  ⚠ 묻지 않고 깔지 않는다(CB14) — 입장은 앱 주소(lively://open)로도 일어나고, 그 링크는 누구나 만들어 보낼 수 있다.
+const autoTool = createAutoTool({
+  facts: () => ({
+    target: aiLoginTargetNow(), cliFound: !!state.cliFound, boundGateway: state.gatewayUrl || null, skipped: !!state.setupSkipped,
+    busy: !!(running || computerBusy || aiLoginSlot.current()),
+  }),
+  //  창이 안 보이면 묻지 못한 것이다("unseen" — 다음 입장에서 다시 본다). 묻는 동안에도 «작업 중» 이다 — 그 사이 화면의 요청이 겹치지 않게.
+  ask: async (target) => {
+    if (!appWinVisible() || appWin.isMinimized()) return "unseen";
+    computerBusy = "tool-install"; pushComputerChange();
+    return (await confirmOnApp(autoToolConfirmSpec({ target: hostOf(target.gateway) }))) ? "yes" : "no";
+  },
+  later: () => markSetupLater(),
+  apply: (target) => applySetup({ tools: [], target, rows: cliRows(), still: () => sameLoginTarget(target, aiLoginTargetNow()) }),
+  end: async () => {
+    if (computerBusy === "tool-install") computerBusy = null;
+    await refreshState({ deep: true }).catch(() => { /* 다음 폴링이 되읽는다 */ });
+    pushComputerChange();
+  },
+});
+/** 워크스페이스에 들어온 직후 부른다 — 기다리지 않고, 던지지 않는다. 사실(명령어 유무 · «나중에»)은 지금 다시 잰다. */
+function kickAutoTool() {
+  void refreshState().then(() => autoTool.kick()).catch(() => { /* 조용히 — 설정 칸이 종전대로 [설정 시작] 을 보인다 */ });
+}
+/** «나중에» 표시를 남긴다(아무것도 깔지 않는다) — 설정 칸의 [나중에 하기] 와 앱이 권한 설치의 [나중에] 가 같이 쓴다. */
+function markSetupLater() {
+  try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(SETUP_SKIPPED_FILE, new Date().toISOString() + "\n"); }
+  catch { /* 못 적으면 다음에 다시 권할 뿐이다 */ }
+}
 // ── 이 컴퓨터에서 받는 AI 로그인 (#6015) — 규약 · 판단은 ai-login-local.mjs, 여기는 배선 ────────────────
 const AI_LOGIN_DIR = join(LIVELY_DIR, "ai-login");   // 로그인마다 그 아래 난수 폴더 하나(0700) — 끝나면 지운다. 앱이 뜰 때도 통째로 치운다(중간에 죽은 판의 찌꺼기).
 const aiLoginSlot = createAiLoginSlot();             // 한 번에 하나 — 도는 판 { ctl:AbortController, url:string|null, done:Promise }
@@ -2260,6 +2300,7 @@ async function computerAiLogin(arg) {
   const v = parseAiLoginArg(arg);
   if (!v.ok) return fail("input", v.error);
   await aiLoginSlot.clear();
+  await autoTool.wait();   // 앱이 권한 도구 설치가 도는 중이면(묻는 중 포함) 거절하지 않고 끝나길 기다린다 — 처음 온 사람이 곧바로 [연결] 을 누른다
   if (running || computerBusy || signingIn || aiLoginSlot.current()) return fail("busy", COMPUTER_BUSY);
   if (!appWinVisible() || appWin.isMinimized()) return fail("busy", "라이블리 창을 연 뒤 다시 시도하세요.");
   let target;
@@ -2400,9 +2441,8 @@ onComputer(IPC_WEB.COMPUTER_AI_LOGIN_REOPEN, async () => {
   return { ok };
 });
 onComputer(IPC_WEB.COMPUTER_SETUP_SKIP, async () => {
-  // «나중에» — 표시만 남긴다(아무것도 깔지 않는다). 설정 칸이 다시 권할지에만 쓰인다.
-  try { mkdirSync(LIVELY_DIR, { recursive: true }); writeFileSync(SETUP_SKIPPED_FILE, new Date().toISOString() + "\n"); }
-  catch { /* 못 적으면 다음에 다시 권할 뿐이다 */ }
+  // «나중에» — 표시만 남긴다(아무것도 깔지 않는다). 설정 칸과 앱이 다시 권할지에만 쓰인다.
+  markSetupLater();
   await refreshState();
   return computerState();
 });

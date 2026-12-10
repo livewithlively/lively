@@ -180,6 +180,16 @@ export function accountSwitchConfirmSpec({ current, next }) {
     detail: `이 앱은 지금 ${cur ? `${cur} 계정` : "다른 계정"}으로 로그인돼 있습니다. 바꾸면 워크스페이스 화면과 이 컴퓨터 설정이 새 계정을 따릅니다.\n\n방금 직접 [라이블리 앱 열기] 를 누른 것이 아니라면 [취소] 를 누르세요.` };
 }
 
+/**
+ * 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치» 의 확인 창(#6015 auto-tool.mjs) — 화면이 청한 일이 아니라 앱이 권하는 일이라
+ *  CONFIRM_TAIL(«워크스페이스 화면이 요청한 작업») 을 붙이지 않는다. 어느 워크스페이스에 매이는지 적고, 기본 단추는 [나중에] 다.
+ */
+export function autoToolConfirmSpec({ target }) {
+  return { type: "question", buttons: ["설치", "나중에"], defaultId: 1, cancelId: 1, noLink: true,
+    message: "이 컴퓨터에 라이블리 도구를 설치할까요?",
+    detail: `${target ? `워크스페이스: ${target}\n\n` : ""}이 컴퓨터의 AI 도구를 라이블리에 연결할 때 필요합니다. 나중에 설정의 내 컴퓨터에서 설치할 수 있습니다.` };
+}
+
 /** setupApply 전에 띄우는 확인 창 — **무엇을 까는지 전부** 적는다(줄 목록은 setupRows 와 같은 것). target = 연결할 워크스페이스 주소의 호스트. */
 export function setupConfirmSpec({ rows, target }) {
   const lines = (rows || []).map((r) => `· ${r.label}`);
