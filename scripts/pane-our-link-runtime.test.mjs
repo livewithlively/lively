@@ -202,7 +202,8 @@ const { L1, L2, L3, L4, L5, L6, L7, L8, L9 } = R;
 check(noWeb(L1) && L1.handled && L1.tabs.includes("자료") && L1.text, "L1 이 곁칸 프로젝트 파일 → [자료] + 뷰어 · 웹 없음", L1);
 check(noWeb(L2) && L2.handled && L2.text && L2.browse, "L2 남의 프로젝트 파일 → 뷰어가 공유 폴더 자리를 직접 읽는다 · 웹 없음", L2);
 check(!!R.L2b && R.L2b.viewers === 1 && R.L2b.act === "other.txt", "L2b 같은 남의 프로젝트 파일을 또 누르면 그 뷰어 탭을 켠다(탭이 늘지 않는다)", R.L2b);
-check(noWeb(L3) && L3.handled && L3.hadFiles === false && L3.tabs.includes("자료") && L3.act === "자료" && L3.inDocs, "L3 이 곁칸 프로젝트 폴더 → [자료] 칸을 세워 그 폴더로 · 웹 없음", L3);
+//  #5577(원준 2026-12-11 «자료탭을 삭제할 수는 없어야할듯») — 자료 탭은 × 가 없어 닫히지 않는다(hadFiles 가 참으로 남는다). 칸을 새로 세우는 길은 사라졌다.
+check(noWeb(L3) && L3.handled && L3.hadFiles === true && L3.tabs.includes("자료") && L3.act === "자료" && L3.inDocs, "L3 이 곁칸 프로젝트 폴더 → [자료] 칸이 그 폴더로(자료 탭은 닫히지 않는다 #5577) · 웹 없음", L3);
 check(noWeb(L4) && L4.handled && L4.opened.length === 1 && /#\/k\/kn-a$/.test(L4.opened[0]), "L4 지식 링크 → 새 탭 하나(곁칸 웹 칸 아님 — stage 엔 [지식] 칸 문서 열기가 없다) · 웹 없음", L4);
 check(noWeb(L5) && L5.acks.includes("lively:open-in-pane:ok") && L5.text, "L5 터미널 open-in-pane 남의 프로젝트 파일 → 받았다고 답하고 뷰어 · 웹 없음", L5);
 check(noWeb(L6) && L6.acks.length === 1 && L6.acks[0].handled === true && L6.text, "L6 터미널 open-file-in-pane 남의 프로젝트 경로 → handled:true · 뷰어 · 웹 없음", L6);

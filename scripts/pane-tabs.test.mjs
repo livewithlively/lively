@@ -48,6 +48,18 @@ eq(L.landingAfterClose(["a", "b", "c"], "c"), "b", "C3 맨 끝을 닫으면 왼�
 eq(L.landingAfterClose(["a"], "a"), null, "C4 마지막 탭을 닫으면 칸이 빈다");
 eq(L.landingAfterClose(["tasks", "web", "editor"], "editor", kinOfViewer), "web", "C5 식구가 하나도 안 남았으면 이웃(맨 끝이라 왼쪽)");
 eq(L.landingAfterClose(["a", "b"], "zz"), "a", "C6 목록에 없는 탭이면 맨 앞");
+//  #5577(원준 2026-12-11 «그 큰 앱 로고 … 마지막 탭을 지웠을 때 다른 앱으로 넘어가지 않게 해줘. 그니까 기본 페이지가 있게»)
+//   곁칸(머리 줄 독)은 **같은 앱 안에서만** 고른다 — landingInApp. 같은 앱 탭이 하나도 안 남으면 null(셸이 그 앱의 빈 화면을 세운다).
+const appOf = (k) => k.startsWith("editor") ? "files" : k.startsWith("kdoc") ? "knowledge" : k.split("#")[0];
+const sameAs = (key) => (k) => appOf(k) === appOf(key);
+const kinOfKdoc = [(k) => k.startsWith("kdoc"), (k) => k === "knowledge"];
+eq(L.landingInApp(["console", "files", "web", "tasks"], "web", sameAs("web")), null, "C7 웹 탭이 하나뿐이면 닫아도 이웃 앱(자료 · 프로젝트)으로 안 넘어간다 — null");
+eq(L.landingInApp(["console", "web", "files", "web#2"], "web#2", sameAs("web#2")), "web", "C8 같은 앱의 다른 탭이 멀리 있어도 그 탭(바로 옆의 자료가 아니라)");
+eq(L.landingInApp(["files", "web", "editor", "tasks", "editor#2"], "editor#2", sameAs("editor#2"), kinOfViewer), "editor", "C9 뷰어 → 다른 뷰어(사이에 다른 앱이 끼어 있어도)");
+eq(L.landingInApp(["console", "files", "web", "editor"], "editor", sameAs("editor"), kinOfViewer), "files", "C10 마지막 뷰어 → 자료(옆의 웹이 아니라)");
+eq(L.landingInApp(["knowledge", "web", "kdoc"], "kdoc", sameAs("kdoc"), kinOfKdoc), "knowledge", "C11 마지막 지식 문서 → 지식 목록(옆의 웹이 아니라)");
+eq(L.landingInApp(["knowledge", "kdoc", "web", "kdoc#2"], "kdoc", sameAs("kdoc"), kinOfKdoc), "kdoc#2", "C12 지식 문서 → 다른 지식 문서가 목록보다 먼저");
+eq(L.landingInApp(["web"], "web", sameAs("web")), null, "C13 칸에 그 탭 하나뿐 — null");
 
 // 한꺼번에 닫기 (B1–B6)
 const pinned = new Set(["files"]);
@@ -208,8 +220,11 @@ check(/beginTabDrag\(dragHost, zone, key, w, e\)/.test(tabElFn) && !/draggable/.
 check(/if \(consumeDragClick\(\)\) return; (?:if \(reselect\(zone, key\)\) return; )?activate\(zone, key\)/.test(tabElFn), "S3b 끌기로 끝난 누름은 켜기로 치지 않는다(«처음으로»보다도 먼저 거른다 — X5)");
 check(!/data-n/.test(tabElFn), "S4 아이콘 어깨의 번호(data-n)는 걷혔다");
 const dropFn = fn("  function dropTab(zone: Zone, key: TabKey, o?: { paint?: boolean }): void {");
-check(/lay\.act\[real\] = landingAfterClose\(before, key, kin\)/.test(dropFn) && /const kin = isFileTab\(key\) \? \[isFileTab, \(k: TabKey\) => tabBase\(k\) === 'files'\] : \[\]/.test(dropFn),
-  "S5 켜진 탭을 닫으면 landingAfterClose(자리 규칙) — 뷰어는 뷰어·자료가 식구");
+check(/const kin = isFileTab\(key\) \? \[isFileTab, \(k: TabKey\) => tabBase\(k\) === 'files'\]\s*: isKdocTab\(key\) \? \[isKdocTab, \(k: TabKey\) => tabBase\(k\) === 'knowledge'\] : \[\];/.test(dropFn)
+  && /const inApp = real === 'side' && !DERIVED_TABS\.has\(tabBase\(key\)\);/.test(dropFn)
+  && /lay\.act\[real\] = inApp \? landingInApp\(before, key, \(k\) => appOf\(k\) === app, kin\) : landingAfterClose\(before, key, kin\);/.test(dropFn)
+  && /if \(inApp && !lay\.act\[real\]\) blankApp = app;/.test(dropFn),
+  "S5 켜진 탭을 닫으면 자리 규칙 — 곁칸은 같은 앱 안에서만(landingInApp, 없으면 그 앱의 빈 화면 #5577) · 뷰어는 뷰어·자료, 지식 문서는 지식 문서·목록이 식구");
 check(!/landingAfterClose\([^)]*recent/.test(PANES), "S5a «최근에 본 탭» 으로 가던 길은 걷혔다");
 check(!/list\[Math\.max\(0, i - 1\)\]/.test(PANES), "S5b 종전 규칙(왼쪽 이웃)은 걷혔다");
 check(dropFn.length > 0 && !/saveAct\(/.test(dropFn), "S5c dropTab 은 세션 기억(saveAct)을 쓰지 않는다 — 세션을 갈아 끼울 때도 불려 새 세션의 기억을 덮어썼다(격리 리뷰)");
@@ -227,7 +242,7 @@ for (const [label, n] of [["'다른 탭 닫기'", "S8a"], ["'오른쪽 탭 닫�
   check(menuFn.includes(label), `${n} 탭 우클릭 메뉴에 ${label}`);
 }
 const manyFn = fn("  function closeMany(zone: Zone, anchor: TabKey | null, kind: BulkKind): void {");
-check(/bulkTargets\(zoneTabs\(zone\), anchor, kind, \{ keep: keepInBulk, isFile: isFileTab \}\)/.test(manyFn) && /lay\.act\[real\] = anchor;/.test(manyFn), "S8f 한꺼번에 닫기는 bulkTargets 로 고르고, 우클릭한 탭을 켠다");
+check(/bulkTargets\(rowTabs\(zone, anchor\), anchor, kind, \{ keep: keepInBulk, isFile: isFileTab \}\)/.test(manyFn) && /lay\.act\[real\] = anchor;/.test(manyFn), "S8f 한꺼번에 닫기는 bulkTargets 로 고르고(#5577 머리 줄 독이면 그 앱의 줄 안에서만 — rowTabs), 우클릭한 탭을 켠다");
 const keyFn = fn("  function onTabsKey(p: Pane, e: KeyboardEvent): void {");
 check(/e\.key === 'Delete' \|\| e\.key === 'Backspace'/.test(keyFn) && /if \(isPinned\(key\)\) return;/.test(keyFn) && /'ArrowRight'/.test(keyFn) && /'Home'/.test(keyFn), "S9 키보드 — ←/→/Home/End 로 옮기고 Delete 로 닫는다(고정 탭 제외)");
 //  마운트 중 첫 paintAll 이 읽는 값은 그보다 앞에 선언돼야 한다(TDZ — mount-time-tdz-panes-declaration-order-762).
