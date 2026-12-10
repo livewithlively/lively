@@ -26,8 +26,11 @@ import { logger } from "../log.js";
 
 /** 빌려 줄 토큰에 남아 있어야 하는 시간 — 이보다 적으면 그 사람 자리에서 갱신을 시도한다(판 하나의 상한이 1시간이다). */
 export const LEASE_WANT_MS = 75 * 60_000;
-/** 갱신을 시도한 뒤에도 이만큼은 남아야 빌려 준다 — 판이 뜨자마자 만료되는 토큰은 주지 않는다. */
-export const LEASE_MIN_MS = 10 * 60_000;
+/**
+ * 갱신을 못 했을 때에도 이만큼은 남아야 빌려 준다 — 판 도중에 만료될 토큰은 주지 않는다. 증류 한 판은 보통 몇 분이고 길어도
+ *  수십 분이라 30분을 바닥으로 둔다(판 상한 1시간을 다 쓰는 판은 드물고, 그 경우는 인증 실패로 끝나 다음 실행이 새 토큰으로 돈다).
+ */
+export const LEASE_MIN_MS = 30 * 60_000;
 /** 갱신 한 번의 상한(자리 확보 + claude 한 판). */
 const REFRESH_TIMEOUT_MS = 150_000;
 /** 갱신 자리 이름 — 대화형 로그인(`claude`) · 커넥터 확인(`ac-claude`) · 자료 정리 승인(`hl-claude`) 자리와 섞지 않는다. */
@@ -146,6 +149,21 @@ async function defaultDeps(): Promise<LeaseDeps> {
 
 /** 사람마다 한 번에 하나 — 같은 사람의 판 여럿이 겹쳐도 갱신을 두 번 돌리지 않는다. */
 const inflight = new Map<string, Promise<string | null>>();
+/** 뒤에서 도는 갱신 — 배차 경로가 기다리지 않는 갱신이다(background). 끝나면 지운다. */
+const refreshing = new Map<string, Promise<void>>();
+/** 이 사람의 갱신이 지금 뒤에서 돌고 있나 — 배차 쪽이 «자격 없음» 으로 끝내지 않고 다음 틱을 기다리는 근거다. */
+export function sessionLeaseRefreshing(key: string): boolean { return refreshing.has(key); }
+
+/**
+ * 이 구성원에게 Claude 세션 로그인이 **있나**(읽기만 — 갱신하지 않는다). 하네스 고르기 같은 «있나» 확인이 쓴다:
+ *  그 확인이 갱신(자리 확보 · 최대 2분 반)을 일으키면 배차 판단이 그동안 막힌다(격리 리뷰 2026-12-10).
+ */
+export async function claudeSessionLoginPresent(memberId: string, inject?: Partial<LeaseDeps>): Promise<boolean> {
+  try {
+    const d = { ...(inject?.read ? {} : await defaultDeps()), ...inject } as LeaseDeps;
+    return !!parseClaudeLogin((await d.read(memberId)) ?? "");
+  } catch { return false; }
+}
 /** 갱신을 시도했는데도 못 빌린 사람은 이 동안 다시 갱신하지 않는다 — 배치마다 자리(컨테이너)를 띄우지 않게. */
 export const REFRESH_BACKOFF_MS = 15 * 60_000;
 const refreshFailedAt = new Map<string, number>();
@@ -153,8 +171,12 @@ const refreshFailedAt = new Map<string, number>();
 /**
  * 이 구성원의 Claude 정식 로그인에서 지금 쓸 수 있는 접근 토큰. 없으면 null(로그인 없음 · 만료됐고 갱신도 못 함 · 읽기 실패).
  *  던지지 않는다 — 부르는 쪽(샌드박스 자격 빌려 주기)은 null 을 «자격 없음» 으로 접는다(fail-closed).
+ *  opts.background — 갱신을 **기다리지 않는다**(배차 경로): 모자라면 갱신을 뒤에서 시작해 두고, 지금 쓸 수 있는 토큰이 있으면 그것을,
+ *   없으면 null 을 곧바로 돌려준다. 그동안 sessionLeaseRefreshing(key) 가 참이다 — 다음 판정에서 새 토큰을 읽는다.
  */
-export async function claudeSessionAccessToken(memberId: string, inject?: Partial<LeaseDeps>, key = memberId): Promise<string | null> {
+export async function claudeSessionAccessToken(
+  memberId: string, inject?: Partial<LeaseDeps>, key = memberId, opts: { background?: boolean } = {},
+): Promise<string | null> {
   const pending = inflight.get(key);
   if (pending) return pending;
   const p = (async (): Promise<string | null> => {
@@ -166,6 +188,17 @@ export async function claudeSessionAccessToken(memberId: string, inject?: Partia
       if (v === "ok") return first!.accessToken;
       //  모자라다 — 그 사람 자리에서 갱신을 시도한다(최근에 실패했으면 건너뛴다).
       const failed = refreshFailedAt.get(key) ?? 0;
+      if (opts.background) {
+        if (d.now() - failed >= REFRESH_BACKOFF_MS && !refreshing.has(key)) {
+          const job = (async () => {
+            await d.refresh(memberId).catch((e) => { logger.warn({ memberId, err: (e as Error)?.message }, "세션 로그인 토큰 갱신 시도 실패(#5999)"); });
+            const again = parseClaudeLogin((await d.read(memberId).catch(() => null)) ?? "");
+            if (leaseVerdict(again, d.now(), LEASE_MIN_MS) === "ok") refreshFailedAt.delete(key); else refreshFailedAt.set(key, d.now());
+          })().catch(() => { refreshFailedAt.set(key, d.now()); }).finally(() => { refreshing.delete(key); });
+          refreshing.set(key, job);
+        }
+        return leaseVerdict(first, d.now(), LEASE_MIN_MS) === "ok" ? first!.accessToken : null;
+      }
       if (d.now() - failed >= REFRESH_BACKOFF_MS) {
         await d.refresh(memberId).catch((e) => { logger.warn({ memberId, err: (e as Error)?.message }, "세션 로그인 토큰 갱신 시도 실패(#5999)"); });
         const again = parseClaudeLogin((await d.read(memberId)) ?? "");
@@ -185,4 +218,6 @@ export async function claudeSessionAccessToken(memberId: string, inject?: Partia
 }
 
 /** (시험용) 겹침 · 쉬는 표를 비운다. */
-export function _resetLeaseStateForTest(): void { inflight.clear(); refreshFailedAt.clear(); }
+export function _resetLeaseStateForTest(): void { inflight.clear(); refreshFailedAt.clear(); refreshing.clear(); }
+/** (시험용) 뒤에서 도는 갱신이 끝날 때까지 기다린다. */
+export async function _settleLeaseRefreshForTest(key: string): Promise<void> { await refreshing.get(key); }

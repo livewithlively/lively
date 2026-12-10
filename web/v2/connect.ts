@@ -417,6 +417,8 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
     try {
       if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
       if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
+      //  (#5999) 꺼 둔 «직접 사용» 을 연결과 함께 푼다 — 남겨 두면 다시 연결했을 때 까닭 없이 꺼진 채로 돌아온다. 못 풀어도 해제는 끝났다.
+      await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: true }) }).catch(() => undefined);
       toast('연결을 해제했습니다'); reload();
     } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); reload(); }
   };
@@ -467,7 +469,7 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   const readDetail = useOn
     ? `내가 요청할 때 AI가 내 ${svc.label} 계정으로 들어가 ${nounObj}**내 계정 권한 그대로** 다룹니다. 라이블리에는 남지 않아요.`
     : st === 'on'
-      ? `꺼 두었어요 — AI가 내 ${svc.label} 계정을 직접 쓰지 않습니다.`
+      ? `꺼 두었어요 — AI가 라이블리를 거쳐 내 ${svc.label} 계정을 쓰지 않습니다. 연결과 자료 가져오기는 그대로예요.`
     : st === 'blocked'
       ? String((svc as any).soon || '라이블리가 이 앱을 준비하고 있어요 — 준비를 마치면 여기서 바로 켤 수 있어요.')
       : account ? `켜면 ${svc.label} 화면에서 «허용»을 한 번 누르는 것으로 끝나요.` : '켜면 토큰을 넣는 창이 열려요.';

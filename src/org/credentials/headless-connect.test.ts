@@ -6,7 +6,7 @@ import {
   decideRunnerFill, validateHeadlessSecret, storeHeadlessCredential, pickFailures, headlessNotice,
   notifyHeadlessCredentialProblem, HEADLESS_NOTICE_COOLDOWN_MS, HEADLESS_NOTICE_HREF, HEADLESS_NOTICE_APP,
   isActiveAdminMember, memberIsAdminNow, headlessAdminFor, claimRunnerFromScreen, hasHeadlessCredential, headlessCredentialRow,
-  headlessAdminBasis, adminFromBasis, HEADLESS_ADMIN_BASES, headlessNeedOf,
+  headlessAdminBasis, adminFromBasis, HEADLESS_ADMIN_BASES, headlessNeedOf, sessionFailingOf, SESSION_FAIL_WINDOW_MS,
   type StoreDeps, type ClaimDeps,
 } from "./headless-connect.js";
 
@@ -434,8 +434,25 @@ await t("Q10~Q16 세션 로그인이 있으면 두 번째 승인을 묻지 않�
   assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: true }), { needed: false, reason: "runner_covers" });
   assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: false }), { needed: false, reason: "runner_not_ready" });
   assert.deepEqual(headlessNeedOf({ ...base, connected: true, failing: true }), { needed: true, reason: "failing" });
+  //  Q17 ★ 세션 로그인으로 돈 작업이 자격 때문에 실패하고 있으면 «필요 없음» 이라 말하지 않는다 — 종전 판정으로 내려가 승인을 권한다.
+  assert.deepEqual(headlessNeedOf({ ...base, sessionFailing: true }), { needed: true, reason: "no_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "kim", sessionFailing: true }), { needed: true, reason: "i_am_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", lanesNamingMe: 1, sessionFailing: true }), { needed: true, reason: "lane_names_me" });
+  //  실행 계정이 다른 사람이면 내 실패 여부와 무관하다(내 계정으로 도는 일이 아니다).
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: true, sessionFailing: true }), { needed: false, reason: "runner_covers" });
   //  이미 승인된 사람은 레인·실행 계정과 무관하게 다시 묻지 않는다.
   assert.deepEqual(headlessNeedOf({ ...base, connected: true, runner: null, lanesNamingMe: 3 }), { needed: false, reason: "stored" });
+});
+
+await t("Q18 «지금도 실패 중» — 가장 최근 자격 실패가 하루 안이고 그 뒤 성공이 없을 때만", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  assert.equal(sessionFailingOf({ at: at(1) }, null, NOW), true);
+  assert.equal(sessionFailingOf({ at: at(1) }, at(5), NOW), true, "성공이 실패보다 앞이면 여전히 실패 중");
+  assert.equal(sessionFailingOf({ at: at(5) }, at(1), NOW), false, "그 뒤에 성공했으면 풀린다");
+  assert.equal(sessionFailingOf({ at: at(SESSION_FAIL_WINDOW_MS / 3_600_000 + 1) }, null, NOW), false, "하루 넘은 실패는 지난 일");
+  assert.equal(sessionFailingOf(null, null, NOW), false);
+  assert.equal(sessionFailingOf({ at: "garbage" }, null, NOW), false);
 });
 
 console.log(`\n${pass} passed`);

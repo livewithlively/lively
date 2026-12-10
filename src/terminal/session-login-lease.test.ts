@@ -16,9 +16,13 @@
 //  L7 같은 사람의 요청이 겹쳐도 갱신은 한 번
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
-  LEASE_MIN_MS, LEASE_WANT_MS, REFRESH_BACKOFF_MS, _resetLeaseStateForTest, claudeSessionAccessToken, leaseVerdict, parseClaudeLogin,
-  readLoginScript, refreshLoginScript,
+  LEASE_MIN_MS, LEASE_WANT_MS, REFRESH_BACKOFF_MS, _resetLeaseStateForTest, _settleLeaseRefreshForTest, claudeSessionAccessToken,
+  claudeSessionLoginPresent, leaseVerdict, parseClaudeLogin, readLoginScript, refreshLoginScript, sessionLeaseRefreshing,
 } from "./session-login-lease.js";
 
 const NOW = 1_800_000_000_000;
@@ -122,4 +126,54 @@ test("L7 같은 사람의 요청이 겹쳐도 갱신은 한 번이다", async ()
   const [a, b] = await Promise.all([claudeSessionAccessToken("kim", d), claudeSessionAccessToken("kim", d)]);
   assert.equal(a, "at-new"); assert.equal(b, "at-new");
   assert.equal(calls.refresh, 1);
+});
+
+test("S1b ★ 읽기 셸을 실제로 돌려도 갱신 토큰이 나오지 않는다 — 접근 토큰과 만료 시각만", () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "lease-home-"));
+  try {
+    mkdirSync(path.join(home, ".claude"));
+    writeFileSync(path.join(home, ".claude", ".credentials.json"), file("at-REAL", 3_600_000, { subscriptionType: "max" }));
+    const out = execFileSync("sh", ["-c", readLoginScript(home)], { encoding: "utf8" });
+    assert.ok(!out.includes("rt-SECRET"), "★ 출력에 갱신 토큰이 있다");
+    assert.deepEqual(JSON.parse(out), { claudeAiOauth: { accessToken: "at-REAL", expiresAt: NOW + 3_600_000 } });
+    assert.deepEqual(parseClaudeLogin(out), { accessToken: "at-REAL", expiresAt: NOW + 3_600_000 });
+    //  파일이 없거나 깨졌으면 빈 출력(로그인 없음으로 접힌다) — 오류로 끝나지 않는다.
+    assert.equal(execFileSync("sh", ["-c", readLoginScript(path.join(home, "nope"))], { encoding: "utf8" }), "");
+    writeFileSync(path.join(home, ".claude", ".credentials.json"), "{not json");
+    assert.equal(execFileSync("sh", ["-c", readLoginScript(home)], { encoding: "utf8" }), "");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("L8 배차 경로(background)는 갱신을 기다리지 않는다 — 뒤에서 갱신하고, 그동안 «갱신 중» 이다", async () => {
+  _resetLeaseStateForTest();
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => { release = r; });
+  const calls = { read: 0, refresh: 0 };
+  let fresh = false;
+  const d = {
+    now: () => NOW,
+    read: async () => { calls.read++; return fresh ? file("at-new", 8 * 3_600_000) : file("at-dead", -1000); },
+    refresh: async () => { calls.refresh++; await gate; fresh = true; },
+  };
+  assert.equal(await claudeSessionAccessToken("kim", d, "t|kim", { background: true }), null, "만료된 토큰은 주지 않는다 — 기다리지도 않는다");
+  assert.equal(sessionLeaseRefreshing("t|kim"), true, "★ 뒤에서 갱신 중이라고 말하지 않으면 배차가 «자격 없음» 으로 끝낸다");
+  assert.equal(await claudeSessionAccessToken("kim", d, "t|kim", { background: true }), null);
+  assert.equal(calls.refresh, 1, "갱신이 도는 동안 또 시작하지 않는다");
+  release(); await _settleLeaseRefreshForTest("t|kim");
+  assert.equal(sessionLeaseRefreshing("t|kim"), false);
+  assert.equal(await claudeSessionAccessToken("kim", d, "t|kim", { background: true }), "at-new", "갱신이 끝난 뒤의 판정은 새 토큰을 읽는다");
+  //  아직 넉넉히 살아 있는 토큰은 갱신을 걸어 두고 그대로 빌려 준다.
+  _resetLeaseStateForTest();
+  const ok = deps([file("at-ok", LEASE_MIN_MS + 60_000)]);
+  assert.equal(await claudeSessionAccessToken("lee", ok.d, "t|lee", { background: true }), "at-ok");
+  await _settleLeaseRefreshForTest("t|lee");
+});
+
+test("L9 «있나» 확인은 읽기만 한다 — 갱신을 일으키지 않는다(만료된 로그인도 «있다»)", async () => {
+  _resetLeaseStateForTest();
+  const dead = deps([file("at-dead", -1000)]);
+  assert.equal(await claudeSessionLoginPresent("kim", dead.d), true);
+  assert.equal(dead.calls.refresh, 0);
+  assert.equal(await claudeSessionLoginPresent("kim", deps([""]).d), false);
+  assert.equal(await claudeSessionLoginPresent("kim", deps([file("x", 1)], { readThrows: true }).d), false);
 });

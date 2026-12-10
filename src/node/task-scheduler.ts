@@ -40,7 +40,7 @@ import {
   sandboxAvailable, isContextJob, isSandboxTaskDir, schedulingRoute, spawnSandboxTask, checkSandboxTask,
   stopSandboxTask, reapSandboxTask, SandboxBusyError, SANDBOX_HARNESSES, sandboxDataRoot,
 } from "./sandbox-task.js";
-import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn } from "./sandbox-credentials.js";
+import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn, sessionLeasePending } from "./sandbox-credentials.js";
 import { redactTaskError, redactTaskText, taskSecretValues } from "./task-secrets.js";   // #4422 — 배치 실패 문장에서 리스 값 가림
 
 export const CENTRAL_NODE_ID = "central";
@@ -511,10 +511,14 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       if (pick.id === CENTRAL_NODE_ID && sandboxJob) {
         //  자격이 없으면 **지금** 끝낸다 — 기다려도 안 풀리고, 종전엔 이 경우가 10분 뒤 «적합 노드 없음» 으로만 드러났다.
         //   실패로 닫으면 증류 «판정함» 기록도 되돌아가(markFinished) 자료가 인박스로 돌아온다.
+        //  (#5999) 세션 로그인의 토큰을 뒤에서 갱신하는 중이면 끝내지 않는다 — 기다리면 풀리는 것이라 배압이다(다음 틱이 새 토큰을 읽는다).
+        if (!env && t.harness === "claude" && await sessionLeasePending(t.requester).catch(() => false)) {
+          return { assigned: false, code: "capacity", reason: `실행 멤버(${t.requester})의 Claude 로그인 토큰을 갱신하는 중 — 끝나면 이어서 배정한다` };
+        }
         if (!env) {
           const cred = Object.hasOwn(SANDBOX_CREDS, t.harness) ? SANDBOX_CREDS[t.harness] : undefined;
           const reason = cred
-            ? `실행 멤버(${t.requester})의 ${t.harness} 자격(${cred.kind})이 없거나 멤버가 비활성이다 — 그 멤버가 내 자격(me_credential_set)에서 등록하세요`
+            ? `실행 멤버(${t.requester})의 ${t.harness} 자격(${cred.kind}${t.harness === "claude" ? " · Claude 세션 로그인" : ""})이 없거나 멤버가 비활성이다 — 그 멤버가 [내 설정 ▸ AI 계정]에서 로그인하거나 연결하세요`
             : `${t.harness} 는 중앙 샌드박스 자격이 없는 하네스다 — 맥락 잡 실행 하네스를 claude·codex 로 두세요`;
           await markFinished(t.id, false, { reason: "no_credential", last_assign: { code: "no_credential", reason } }, reason);
           logger.warn({ task: t.id, requester: t.requester, harness: t.harness }, "맥락 잡 자격 없음 — 접수 즉시 실패");
