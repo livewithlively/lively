@@ -24,6 +24,7 @@ import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
+import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
@@ -944,13 +945,19 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   function handoffContext(): string {
     return sessionHandoffContext(recs);
   }
-  async function handoff(next: RunHarness, flags: Record<string, string>): Promise<void> {
-    const body = { harness: next.key, flags, context: handoffContext() };
+  //  #6024 — 이어 열기 전에 «어느 컴퓨터에서 열까요»(v2/node-pick.ts). 기본은 지금 이 세션이 도는 자리 · 그 AI 가 없는 컴퓨터는 잠근다.
+  //   고를 컴퓨터가 중앙뿐이면 묻지 않고 node 를 안 싣는다(서버가 원래 자리로 — 종전). 그만두면 false(부르는 쪽이 고른 티를 되돌린다).
+  async function handoff(next: RunHarness, flags: Record<string, string>, anchor: HTMLElement | null, note: string): Promise<boolean> {
+    const node = await pickRunNode(anchor, { title: `${next.label}로 이어 열기`, name: String(target.label || ''), go: '이어 열기', harness: next.key, here: remoteNode() || '' });
+    if (node === null) return false;
+    view.setNote(note);
+    const body = { harness: next.key, flags, context: handoffContext(), ...(typeof node === 'string' ? { node } : {}) };
     const r: any = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/handoff`, { method: 'POST', body: JSON.stringify(body) });
     if (!r?.session?.id) throw new Error('전환된 세션 id를 받지 못했습니다.');
     rememberCreated(r.session);
     if (opts.onResumed) opts.onResumed(String(r.session.id));
     else location.hash = '#/s/' + encodeURIComponent(String(r.session.id));
+    return true;
   }
   async function switchAxis(a: Axis, box: HTMLSelectElement): Promise<void> {
     const v = box.value;
@@ -963,7 +970,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       // 사용자가 보는 조작과 결과는 동일하다: 이 선택창에서 고르고, 곧바로 이어 입력한다.
       if (!hcat) throw new Error('현재 AI 설정을 찾지 못했습니다.');
       if (!hcat.runtime?.[a]) {
-        view.setNote(`${AXIS[a].obj} 바꿔 이어 여는 중…`);
         const flags: Record<string, string> = {};
         if (selModel.value) flags['--model'] = selModel.value;
         // 모델을 바꾸는 순간 기존 추론강도가 새 모델에서 유효하지 않을 수 있다(예: Sol Ultra → Luna).
@@ -972,7 +978,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         const effortModel = a === 'model' ? v : selModel.value;
         if (effort && effortChoices(hcat, effortModel).includes(effort)) flags['--effort'] = effort;
         flags[AXIS[a].flag] = v;
-        await handoff(hcat, flags);
+        if (!(await handoff(hcat, flags, box, `${AXIS[a].obj} 바꿔 이어 여는 중…`))) paintRun();   // 창에서 그만뒀다 — 고른 티를 되돌린다
         return;
       }
       //  #5332 — 두 축을 한 줄로 바꾸는 하네스(codex)는 모델만 바꾸면 추론강도가 그 모델의 기본으로 돌아간다(실측). 그래서 모델을 바꿀 때
@@ -1021,8 +1027,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const next = findHarness(hcats, selHarness.value);
     if (!next || next.key === hcat?.key || switching) { paintRun(); return; }
     switching = true; selHarness.disabled = true; selModel.disabled = true; selEffort.disabled = true;
-    view.setNote(`${next.label}로 이어 여는 중…`);
-    void handoff(next, {}).catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
+    void handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`)
+      .then((went) => { if (!went) { selHarness.value = hcat?.key || ''; paintRun(); } })   // 창에서 그만뒀다
+      .catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
       .finally(() => { switching = false; selHarness.disabled = false; selModel.disabled = false; selEffort.disabled = false; });
   });
   //  #5962 — 그 세션이 도는 컴퓨터(멤버 PC · 아니면 중앙)의 모델 목록을 입힌 카탈로그. 카탈로그엔 늦게 들어오는 새 모델(gpt-6.2-sol)도 그 컴퓨터의 codex 가 알면 고를 수 있다.

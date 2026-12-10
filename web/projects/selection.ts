@@ -27,7 +27,9 @@ import { pjvFolderDrag, pjvLocalSortOverride, pjvSortCtx } from './state.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, pjvStatusIconStd } from './status.js';
 import { pjvAssigneeWrite, pjvSaveProjMembers } from './task-controls.js';
 import { termAutoApprovePref } from '../terminal.js';
-import { effortKo, flagChoices, providerLabel, runCatalog, type RunHarness } from '../v2/run-picker.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
+import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type RunHarness } from '../v2/run-picker.js';
+import { nodePickDefault, nodePickNeeded, pickRunNode } from '../v2/node-pick.js';   // #6023 «클로드로 실행» 의 컴퓨터 칩
+import { runPrefs, type RunNode } from '../v2/run-prefs.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
 
 // ════════════════════════════════════════════════════════════════════════════
 // 클릭업식 다중선택 — 행 호버 시 좌측 체크박스 + 제목 우측 아이콘 3개(추가·태그·이름변경),
@@ -42,7 +44,37 @@ function pjvSelDomClear() {
   document.querySelectorAll('.pjv-row-check.on').forEach((c) => c.classList.remove('on'));
   document.querySelectorAll('.pjv-trow-wrap.pjv-row-selected').forEach((w) => w.classList.remove('pjv-row-selected'));
 }
+// #6023 «클로드로 실행» 옆 컴퓨터 칩 — 이번 선택 동안만 고른 자리를 쥔다(선택을 풀면 잊는다 · 기본값은 홈 «실행 컴퓨터» 설정).
+//  pjvBulkNodes 는 칩을 그리려고 받아 둔 목록(처음 바를 그릴 때 한 번 받는다). 고를 컴퓨터가 중앙뿐이면 칩을 세우지 않는다.
+let pjvBulkNode: string | undefined;
+let pjvBulkNodes: RunNode[] = [];
+let pjvBulkNodesAsked = false;
+function pjvBulkRd() {
+  try { return pjvRunDefaults(pjvSel.ctx ? pjvSel.ctx.projectId : '', []); } catch (_) { return { where: 'web', harness: 'claude' }; }
+}
+function pjvBulkNodeNow(harness) {
+  if (pjvBulkNode !== undefined) return pjvBulkNode;
+  return nodePickDefault(pjvBulkNodes, { pref: String(runPrefs().nodeDefault || ''), harness });
+}
+function pjvBulkNodeChip() {
+  const rd = pjvBulkRd();
+  const harness = rd.harness || 'claude';
+  //  실행 위치가 «내 PC(로컬)» 이면 세션을 만들지 않는다(클립보드 안내) — 칩도 없다.
+  if (rd.where === 'local' || !nodePickNeeded(pjvBulkNodes, harness)) return null;
+  const id = pjvBulkNodeNow(harness);
+  const n = id ? pjvBulkNodes.find((x) => x.id === id) : null;
+  const name = id ? ((n && n.name) || id) : '중앙 컴퓨터';
+  return el('button', { class: 'pjv-bulk-cfg pjv-bulk-node', type: 'button', title: '어느 컴퓨터에서 실행할지 고릅니다 — 지금: ' + name,
+    onclick: async (e) => {
+      e.stopPropagation();
+      const b = e.currentTarget as HTMLElement;
+      const got = await pickRunNode(b, { title: '클로드로 실행 — 어느 컴퓨터에서', name: pjvSel.ids.size + '개 태스크', go: '이 컴퓨터로', harness });
+      if (typeof got === 'string') { pjvBulkNode = got; pjvSelRenderBar(); }
+    } },
+    el('span', { text: '🖥 ' + name + ' ▾' }));
+}
 function pjvSelReset() {
+  pjvBulkNode = undefined;
   pjvSelDomClear();
   pjvSel.kind = null; pjvSel.ids.clear(); pjvSel.items.clear(); pjvSel.ctx = null;
   pjvSelLastEl = null;
@@ -80,6 +112,10 @@ function pjvSelRenderBar() {
   if (!n) { pjvBulkBarEl.classList.remove('show'); pjvBulkBarEl.replaceChildren(); return; }
   pjvBulkBarEl.classList.add('show');
   const isTask = pjvSel.kind === 'task';
+  if (isTask && !pjvBulkNodesAsked) {   // 칩을 그릴 목록 — 처음 한 번 받고 다시 그린다
+    pjvBulkNodesAsked = true;
+    void refreshNodes(30000).then((ns) => { pjvBulkNodes = ns; if (pjvSel.ids.size) pjvSelRenderBar(); }).catch(() => { pjvBulkNodesAsked = false; });
+  }
   const mk = (label, icon, fn, danger?) => {
     const b = el('button', { class: 'pjv-bulk-btn' + (danger ? ' danger' : ''), type: 'button' }, pjvBulkIcon(icon), el('span', { text: label }));
     b.onclick = (e) => { e.stopPropagation(); fn(b); };
@@ -103,6 +139,7 @@ function pjvSelRenderBar() {
     isTask ? el('button', { class: 'pjv-bulk-run', type: 'button', title: '선택한 태스크로 내 새 클로드 세션을 만들고 바로 실행을 맡깁니다',
       onclick: (e) => { e.stopPropagation(); pjvBulkRunClaude(e.currentTarget); } },
       pjvBulkIcon('run'), el('span', { text: '클로드로 실행' })) : null,
+    isTask ? pjvBulkNodeChip() : null,
     // '클로드로 실행' 오른쪽의 보조 버튼 — 원클릭 실행이 쓰는 기본값(레포·워크트리·실행기·모델·실행 위치)을 보고 수정. 실행 버튼보다 덜 강조.
     isTask ? el('button', { class: 'pjv-bulk-cfg', type: 'button', title: '클로드로 실행 기본값 — 레포·워크트리·실행기·모델·실행 위치를 설정',
       onclick: (e) => { e.stopPropagation(); pjvBulkRunDefaultsModal(pjvSel.ctx); } },
@@ -231,6 +268,10 @@ async function pjvBulkRunClaude(btn?) {
     if (rd.model) rdFlags['--model'] = rd.model;
     if (rd.effort) rdFlags['--effort'] = rd.effort;
     if (Object.keys(rdFlags).length) sbody.flags = rdFlags;
+    //  #6023 — 칩에서 고른 컴퓨터(안 골랐으면 기본값). 고를 컴퓨터가 중앙뿐이면 싣지 않는다(서버 종전 규칙).
+    const runNodes = await refreshNodes(5000).catch(() => pjvBulkNodes);
+    pjvBulkNodes = runNodes;
+    if (nodePickNeeded(runNodes, sbody.harness)) sbody.node = pjvBulkNodeNow(sbody.harness);
     const r = await api(B + '/sessions', { method: 'POST', body: JSON.stringify(sbody) });
     const sid = r && r.session && r.session.id;
     if (!sid) throw new Error('세션 생성 실패');

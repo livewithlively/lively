@@ -10,6 +10,8 @@
 //  셸이 제 탭에 해 주는 일(20초 상태 갱신 · 되살린 뒤 새 id 로 옮기기)은 여기서 한다 — 셸 목록엔 이 세션이 없다.
 import { api, el } from '../core.js';
 import { spawnSession } from './quick-session.js';
+import { pickRunNode } from './node-pick.js';   // #6023 새로 띄울 때만 «어느 컴퓨터에서 열까요»
+import { runPrefs } from './run-prefs.js';
 import { attachAppToSession, preferSessAppTab, refreshSessionApps, SHOW_SESSAPP_EVT } from './session-app-pane.js';
 import { takeCreated } from './created-cache.js';
 import { findTrySession, trySessionLabel } from '../lib/builder-flow.js';
@@ -36,7 +38,11 @@ export async function ensureTrySession(o: { appId: string; title: string; projec
   if (o.prevSid && (!live || live.some((x: any) => x && x.id === o.prevSid))) sid = o.prevSid;
   if (!sid && live) sid = findTrySession(live, label, o.projectId);
   if (!sid) {
-    const s = await spawnSession(tryBrief(o.title, o.appId), { projectId: o.projectId, label });
+    //  #6023 — 새로 띄울 때만 컴퓨터를 묻는다(있던 시험 세션을 다시 쓰면 묻지 않는다). 그만두면 null(부르는 쪽은 조용히 멈춘다).
+    const p = runPrefs();
+    const node = await pickRunNode(null, { title: '써 보는 세션 열기', name: o.title, harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude' });
+    if (node === null) return null;
+    const s = await spawnSession(tryBrief(o.title, o.appId), { projectId: o.projectId, label, ...(typeof node === 'string' ? { node } : {}) });
     if (!s) return null;   // 실패면 spawnSession 이 까닭을 말했다(다른 세션을 막 띄우는 중이면 조용히 — 다시 누르면 된다)
     sid = s.id;
   }

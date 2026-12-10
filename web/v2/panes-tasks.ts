@@ -20,6 +20,8 @@ import { lsGet, lsSet, pnIcon, seedSessName } from './panes-kit.js';
 import { bindCtx, requestOpenRoute } from './ctx-registry.js';
 import { copyText, showCtxMenu, type CtxRow } from './ctx-menu.js';
 import { spawnSession } from './quick-session.js';
+import { pickRunNode } from './node-pick.js';
+import { runPrefs } from './run-prefs.js';
 import { dotCls, type Sess } from './views.js';
 import type { Part, PartCtx } from './panes-parts.js';
 import { pjvPopover } from '../projects/popover.js';
@@ -434,12 +436,16 @@ export function tasksPart(ctx: PartCtx): Part {
   const goSession = (sid: string): void => requestOpenRoute('#/s/' + encodeURIComponent(sid));
 
   /** 이 태스크를 맡은 **새** 세션을 연다(첫 지시는 서버가 태스크 번호·본문으로). */
-  async function openTaskSession(t: any): Promise<void> {
+  //  #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). anchor = 그 태스크 줄(메뉴는 누르면 닫히므로 줄에 붙인다).
+  async function openTaskSession(t: any, anchor?: HTMLElement | null): Promise<void> {
     const tid = Number(t && t.id);
     if (!(tid > 0) || opening) return;
+    const p = runPrefs();
+    const node = await pickRunNode(anchor && anchor.isConnected ? anchor : null, { title: '이 태스크로 세션 열기', name: String(t.name || ''), harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude' });
+    if (node === null || opening) return;
     opening = tid; paintList(true);
     try {
-      const made = await spawnSession('', { projectId: ctx.id, taskId: tid });
+      const made = await spawnSession('', { projectId: ctx.id, taskId: tid, ...(typeof node === 'string' ? { node } : {}) });
       if (!made) return;
       seedSessName(made.id, String(t.name || ''));
       ctx.onSessionCreated?.(made.session);
@@ -823,7 +829,7 @@ export function tasksPart(ctx: PartCtx): Part {
       ...(mode === 'new'
         ? [{ label: pickN ? '담은 것에서 빼기' : '새 세션에 담기', icon: pickN ? 'x' : 'plus', run: () => toggleTaskPick(picksRoot(), tid) }]
         : [{ label: '이 세션에 넣기', icon: 'insert', hint: '다음 번호로', run: () => void takeIntoThis(t) }]),
-      { label: refsOf(t).length ? '새 세션으로 이어 하기' : '새 세션 열기', icon: 'plus', run: () => void openTaskSession(t) },
+      { label: refsOf(t).length ? '새 세션으로 이어 하기' : '새 세션 열기', icon: 'plus', run: () => void openTaskSession(t, row) },
       { sep: true, label: '' },
       { label: '고치기', icon: 'pencil', hint: '제목·본문', run: () => startEdit(t, 'title') },
       { label: '본문 복사', icon: 'copy', run: () => copyTaskBody(t) },
