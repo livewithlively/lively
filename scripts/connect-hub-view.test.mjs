@@ -246,6 +246,47 @@ t("P4 빈 글 · null · undefined · 공백은 «고른 것 없음», 앞뒤 �
   assert.equal(need().hubPane("  slack ", g), "slack");
 });
 
+// ── 2026-12-10 원준 «AI 계정 -> 외부 앱 … 그 앞에 파일 업로드 하는 경로도» — 단계가 셋이다 ──
+t("FN1 다음 단계 — 파일 올리기 → AI 계정 → 외부 앱. 마지막 단계는 그대로다", () => {
+  assert.deepEqual(need().HUB_STAGES, ["files", "ai", "apps"]);
+  assert.equal(need().nextStage("files"), "ai"); assert.equal(need().nextStage("ai"), "apps"); assert.equal(need().nextStage("apps"), "apps");
+});
+t("FI1 ★ 처음 설 단계 — 올린 것이 없으면 파일 올리기, 정확히 1 이면(경계) AI 계정. 모르는 수는 올린 것 없음", () => {
+  assert.equal(need().firstStage(0), "files"); assert.equal(need().firstStage(1), "ai"); assert.equal(need().firstStage(7), "ai");
+  for (const n of [NaN, -1, undefined, null]) assert.equal(need().firstStage(n), "files", String(n));
+});
+t("FV1 고른 것이 없으면 파일 올리기 단계에서도 그 단계 그대로다", () => {
+  assert.deepEqual(need().hubView(null, "files"), { stage: "files", detail: null });
+  assert.deepEqual(need().hubView("", "files"), { stage: "files", detail: null });
+});
+t("FV2 파일 올리기 단계에서 _ai 는 AI 단계, 앱 키는 그 앱의 상세다", () => {
+  assert.deepEqual(need().hubView("_ai", "files"), { stage: "ai", detail: null });
+  assert.deepEqual(need().hubView("slack", "files"), { stage: "apps", detail: "slack" });
+});
+t("FA1 파일 올리기 단계 · 올린 것 0 → 건너뛰기(주 단추가 아니다) — 연결된 AI 가 있어도 그렇다", () => {
+  assert.deepEqual(need().stageAction("files", 0, 0), { kind: "skip", primary: false });
+  assert.deepEqual(need().stageAction("files", 3, 0), { kind: "skip", primary: false });
+});
+t("FA2 ★ 경계 — 올린 것이 정확히 1 이면 다음(주 단추)", () => assert.deepEqual(need().stageAction("files", 0, 1), { kind: "next", primary: true }));
+t("FA3 ★ 올린 수를 모르면(NaN · 음수 · 없음) 0 으로 본다 — 연결된 AI 수로 정하지 않는다", () => {
+  for (const n of [NaN, -1, undefined]) assert.deepEqual(need().stageAction("files", 3, n), { kind: "skip", primary: false }, String(n));
+});
+t("FA4 AI · 앱 단계의 단추는 올린 수와 무관하다", () => {
+  assert.deepEqual(need().stageAction("ai", 0, 5), { kind: "skip", primary: false });
+  assert.deepEqual(need().stageAction("ai", 1, 0), { kind: "next", primary: true });
+  assert.deepEqual(need().stageAction("apps", 0, 5), { kind: "finish", primary: true });
+});
+t("FS1 단계 표시 — 셋(파일 올리기 → AI 계정 → 외부 앱). 파일 단계에 서 있고 아무것도 안 됐다", () => {
+  assert.deepEqual(need().hubSteps("files", { ai: 0, apps: 0, data: 0, files: 0 }),
+    [{ stage: "files", current: true, done: false }, { stage: "ai", current: false, done: false }, { stage: "apps", current: false, done: false }]);
+});
+t("FS2 ★ 경계 — 올린 것이 정확히 1 이면 파일 단계가 «됨» 이다(지나쳐 있어도)", () => {
+  assert.deepEqual(need().hubSteps("ai", { ai: 0, apps: 0, data: 0, files: 1 })[0], { stage: "files", current: false, done: true });
+});
+t("FS3 ★ 올린 수를 모르면(없음 · NaN · 음수) 파일 단계는 «됨» 이 아니다", () => {
+  for (const files of [undefined, NaN, -2]) assert.equal(need().hubSteps("ai", { ai: 1, apps: 1, data: 0, files })[0].done, false, String(files));
+});
+
 t("V1 고른 것이 없으면 지금 단계의 목록이다", () => {
   assert.deepEqual(need().hubView(null, "ai"), { stage: "ai", detail: null });
   assert.deepEqual(need().hubView(null, "apps"), { stage: "apps", detail: null });
@@ -277,17 +318,17 @@ t("T5 ★ AI 수를 모르면(NaN · 음수 · undefined) 0 으로 본다", () =
   for (const n of [NaN, -1, undefined, null]) assert.deepEqual(need().stageAction("ai", n), { kind: "skip", primary: false }, String(n));
 });
 
-t("Q1 단계 표시 — AI 단계 · 아무것도 연결 안 됨: 차례는 늘 AI → 외부 앱", () => {
-  assert.deepEqual(need().hubSteps("ai", { ai: 0, apps: 0, data: 0 }), [{ stage: "ai", current: true, done: false }, { stage: "apps", current: false, done: false }]);
+t("Q1 단계 표시 — AI 단계 · 아무것도 연결 안 됨: 파일 올리기 뒤의 차례는 늘 AI → 외부 앱", () => {
+  assert.deepEqual(need().hubSteps("ai", { ai: 0, apps: 0, data: 0 }).slice(1), [{ stage: "ai", current: true, done: false }, { stage: "apps", current: false, done: false }]);
 });
-t("Q2 AI 가 하나 연결되면 첫 단계가 «됨» 이다", () => {
-  assert.deepEqual(need().hubSteps("ai", { ai: 1, apps: 0, data: 0 })[0], { stage: "ai", current: true, done: true });
+t("Q2 AI 가 하나 연결되면 AI 단계가 «됨» 이다", () => {
+  assert.deepEqual(need().hubSteps("ai", { ai: 1, apps: 0, data: 0 })[1], { stage: "ai", current: true, done: true });
 });
 t("Q3 ★ 지나쳤다고 «됨» 으로 치지 않는다 — 앱 단계에 와 있어도 AI 가 0 이면 첫 단계는 안 됨", () => {
-  assert.deepEqual(need().hubSteps("apps", { ai: 0, apps: 0, data: 0 }), [{ stage: "ai", current: false, done: false }, { stage: "apps", current: true, done: false }]);
+  assert.deepEqual(need().hubSteps("apps", { ai: 0, apps: 0, data: 0 }).slice(1), [{ stage: "ai", current: false, done: false }, { stage: "apps", current: true, done: false }]);
 });
 t("Q4 둘째 단계는 코드 저장소 · 데이터베이스가 연결돼도 «됨» 이다 — 모르는 수(NaN)는 0 으로 본다", () => {
-  assert.deepEqual(need().hubSteps("apps", { ai: 1, apps: 0, data: 1 }), [{ stage: "ai", current: false, done: true }, { stage: "apps", current: true, done: true }]);
+  assert.deepEqual(need().hubSteps("apps", { ai: 1, apps: 0, data: 1 }).slice(1), [{ stage: "ai", current: false, done: true }, { stage: "apps", current: true, done: true }]);
   assert.equal(need().hubSteps("apps", { ai: NaN, apps: NaN, data: NaN }).some((s) => s.done), false);
 });
 

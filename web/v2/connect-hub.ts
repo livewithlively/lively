@@ -23,6 +23,10 @@
 //   깃허브 · 깃랩은 코드 저장소 묶음에만 선다(앱 줄처럼 세션에 맡긴다).
 //  2026-12-10(원준 · #6015) — 앱을 고르지 않고 끝내도([건너뛰기]) 자료 정리 승인이 남았으면 그 승인부터 받는다(seatFirst · 판정은 seatAtFinish).
 //   종전엔 [건너뛰기] 가 곧바로 처음 설정을 끝내 «한 번 더 로그인» 을 묻지 않았다.
+//  2026-12-10(원준) — 처음 설정은 **세 단계**다: 파일 올리기 → AI 계정 → 외부 앱. 파일 올리기는 종전에 웹에서 앱을 받는 동안 하던 것이다
+//   («파일 올리는 것도 앱에 들어가서 시작하는 게 좋을 것 같음»). 고른 수와 «다 올라갔나» 는 hub-upload.ts 가 쥔다(화면이 걷힌 뒤에도 이어진다).
+//  2026-12-10(원준) — 외부 앱 단계의 아래 띠는 [다음] **하나**다. 고른 앱이 없어도 눌린다 — 그때는 종전 [건너뛰기] 와 같은 일을 한다
+//   («외부 앱 0개 연결하는 거랑 건너뛰는 거랑은 같은 작업» — 종전엔 0개면 [다음] 이 죽어 있고 [건너뛰기] 가 따로 있었다).
 //  판정(무슨 줄 · 어느 단계 · 단계 단추 · [연결] 이 무엇을 하나 · 차례의 얼굴 · 끝낼 때 무엇을 보내나)은 lib/connect-hub-view.ts(순수)에 있다.
 //
 //  ── 지식 만들기(상민) 자리 ──
@@ -34,9 +38,9 @@ import { svcTile } from '../svc-icons.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
 import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
-import { readGateUpload, readPrior } from '../lib/app-gate-rules.js';
+import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, connectWay, hubApps, hubCounts, hubFinishBody, hubLink, hubPane, hubSteps, hubTiles, hubView, pickable, planFaces, planItemDone, planSay,
+  appLinked, connectWay, firstStage, hubApps, hubCounts, hubFinishBody, hubLink, hubPane, hubSteps, hubTiles, hubView, nextStage, pickable, planFaces, planItemDone, planSay,
   rowFace, runBoard, runHead, runNotice, runPlan, seatAtFinish, seatFor, stageAction, SEAT_SUB,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubStage, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -46,6 +50,8 @@ import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-ow
 import { mountAiList, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_COPY, OB_DONE_KEY, onboardingDone } from './onboarding.js';
 import { startSetupWatch } from './setup-watch.js';
+import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
+import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
 export interface HubDrive {
@@ -107,6 +113,12 @@ export const HUB_COPY = {
   //  묶음 이름 — 단계 표시와 묶음 머리가 같은 말을 쓴다.
   //  묶음은 넷이다 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스(2026-12-08 원준 «쓰던 앱이라는 표현 별로다. 외부 앱으로 하자»).
   sAi: 'AI 계정', sApps: '외부 앱', sCode: '코드 저장소', sDb: '데이터베이스',
+  //  처음 설정 1단계 — 파일 올리기(2026-12-10 원준). 안 해도 된다.
+  sFiles: '파일 올리기',
+  filesTitle: '회사 자료를 올려 주세요',
+  filesHelp: '올린 자료는 AI가 지식으로 정리합니다. 지금 안 해도 됩니다.',
+  filesDrop: '파일이나 폴더를 끌어다 놓으세요', filesPick: '파일 고르기', dirPick: '폴더 고르기',
+  filesNone: '올릴 파일을 찾지 못했습니다.',
   appsTitle: '외부 앱을 연결해 주세요',
   appsHelp: '연결한 앱의 자료를 라이블리가 모아 옵니다. 지금 안 해도 됩니다.',
   next: '다음', skip: '건너뛰기',
@@ -195,8 +207,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let groups: HubGroups | null = null;
   /** 자료 정리 승인 현황 — 차례의 승인 칸 · AI 줄의 «자료 정리» 표시. */
   let hl: HlState | null = null;
-  /** 처음 설정의 지금 단계 — 처음엔 늘 AI 계정이다. 평상시에는 쓰지 않는다(묶음이 한 장에 다 선다). */
-  let stage: HubStage = 'ai';
+  /** 처음 설정의 지금 단계 — 처음엔 파일 올리기다(이미 올린 사람은 AI 계정 — 첫 읽기에서 정한다). 평상시에는 쓰지 않는다(묶음이 한 장에 다 선다). */
+  let stage: HubStage = onb ? 'files' : 'ai';
   /** 지금 보이는 것 — 목록 · 상세(띠 + 그 줄의 상세) · 연결하는 중(띠 + 세션 + 브라우저). */
   let view: 'list' | 'detail' | 'run' = 'list';
   /** 지금 열린 상세(앱 키 · _git · _db). */
@@ -239,6 +251,29 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const dbRows = el('div', { class: 'cnh-rows' }) as HTMLElement;
   //  줄 · 로그인 칸은 처음 설정 · [AI 계정 연결]과 같은 것이다(onboarding-ai.ts). 그 글자 · 색 토큰은 .ob-root 에 걸려 있다.
   //  평상시에는 같은 줄을 외부 앱 줄과 같은 칸 모양으로 입힌다(57-connect-hub.css .cnh-normal .cnh-ai — 2026-12-09 원준 «AI 계정 영역이 앱 타일과 다르게 생겼다»).
+  //  처음 설정 1단계 — 파일 올리기(2026-12-10 원준). 끌어다 놓는 자리 하나와 고르기 단추. 고르면 곧바로 올라가기 시작한다(기다리지 않는다 — bg-upload).
+  const upStat = el('p', { class: 'cnh-up-stat', role: 'status', 'aria-live': 'polite' }) as HTMLElement;
+  const takeFiles = (items: UpItem[]): void => {
+    if (gone) return;
+    const n = hubUploadAdd(items.map((u) => ({ file: u.file as File, rel: u.rel })));
+    if (!n) toast(HUB_COPY.filesNone);
+  };
+  const pickFiles = (dir: boolean): void => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.multiple = true; inp.hidden = true;
+    if (dir) inp.setAttribute('webkitdirectory', '');
+    inp.addEventListener('change', () => { takeFiles(upFromInput(inp)); inp.remove(); });
+    inp.addEventListener('cancel', () => inp.remove());   // 고르지 않고 닫았다 — 입력 칸을 남기지 않는다
+    document.body.append(inp); inp.click();
+  };
+  const upDrop = el('div', { class: 'cnh-up-drop' },
+    el('p', { class: 'cnh-up-hint', text: HUB_COPY.filesDrop }),
+    el('div', { class: 'cnh-up-btns' },
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.filesPick, 'data-up': 'files', onclick: () => pickFiles(false) }),
+      upDirSupported() ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.dirPick, 'data-up': 'dir', onclick: () => pickFiles(true) }) : null)) as HTMLElement;
+  const secFiles = onb ? el('section', { class: 'cnh-sec cnh-files', 'data-sec': 'files' },
+    head(HUB_COPY.filesTitle, HUB_COPY.filesHelp, true), upDrop, upStat) as HTMLElement : null;
+  if (secFiles) { secFiles.hidden = true; upDropZone(upDrop, upDrop, (items) => takeFiles(items)); }
   const secAi = el('section', { class: 'cnh-sec', 'data-sec': 'ai' },
     head(onb ? OB_COPY.aiTitle : HUB_COPY.sAi, onb ? OB_COPY.aiHelp : null, onb),
     el('div', { class: 'ob-root cnh-ai' }, aiHost)) as HTMLElement;
@@ -260,7 +295,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const planHost = el('section', { class: 'cnh-plan', 'aria-label': HUB_COPY.planLabel }) as HTMLElement;
   planHost.hidden = true;
   const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('연결 상태를 불러오는 중')) as HTMLElement;
-  const listHost = el('div', { class: 'cnh-list' }, el('div', { class: 'cnh-col' }, loading, planHost, secAi, stageHead, secApps, secCode, secDb)) as HTMLElement;
+  const listHost = el('div', { class: 'cnh-list' }, el('div', { class: 'cnh-col' }, loading, planHost, secFiles, secAi, stageHead, secApps, secCode, secDb)) as HTMLElement;
   secAi.hidden = true; secApps.hidden = true; secCode.hidden = true; secDb.hidden = true;
   const detailHost = el('div', { class: 'cnh-detail-wrap' }) as HTMLElement;
   const termHost = el('div', { class: 'cnh-term' }) as HTMLElement;
@@ -276,11 +311,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const helpBtn = !onb ? el('button', { class: 'btn btn-ghost btn-sm cnh-help', type: 'button', text: HUB_COPY.help }) as HTMLButtonElement : null;
   const backBtn = !onb ? el('button', { class: 'btn btn-ghost btn-sm cnh-backtop', type: 'button', text: HUB_COPY.back }) as HTMLButtonElement : null;
   if (backBtn) backBtn.hidden = true;
-  //  처음 설정 2단계 아래 띠 — 고른 수 · [건너뛰기] · [다음](0 이면 못 누름). 세션에 맡길 길이 있을 때만(앱 안) 선다.
+  //  외부 앱 단계의 아래 띠 — 고른 수 · [다음]. 고른 것이 없어도 눌린다(그때는 끝내기 — 남은 자료 정리 승인이 있으면 그 창이 먼저다). 세션에 맡길 길이 있을 때만(앱 안) 선다.
   const pickN = el('span', { class: 'cnh-pick-n', role: 'status', 'aria-live': 'polite' }) as HTMLElement;
-  const pickSkip = el('button', { class: 'btn btn-ghost cnh-pick-skip', type: 'button', text: HUB_COPY.skip }) as HTMLButtonElement;
   const pickNext = el('button', { class: 'btn btn-primary cnh-pick-next', type: 'button', text: HUB_COPY.next }) as HTMLButtonElement;
-  const pickBar = onb && drive ? el('div', { class: 'cnh-pickbar' }, pickN, el('div', { class: 'cnh-pick-a' }, pickSkip, pickNext)) as HTMLElement : null;
+  const pickBar = onb && drive ? el('div', { class: 'cnh-pickbar' }, pickN, el('div', { class: 'cnh-pick-a' }, pickNext)) as HTMLElement : null;
   if (pickBar) pickBar.hidden = true;
   const root = el('div', { class: 'cnh cnh-' + opts.mode, 'data-mode': opts.mode, 'data-view': 'list' },
     el('header', { class: 'cnh-top' },
@@ -297,7 +331,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     try { if (state.me && !onboardingDone()) (state.me as { welcome_pending?: boolean }).welcome_pending = true; } catch (_) { /* 비치명 */ }
   }
 
-  const counts = (): { ai: number; apps: number; data: number } => (groups ? hubCounts(groups) : { ai: 0, apps: 0, data: 0 });
+  const counts = (): { ai: number; apps: number; data: number; files: number } => ({ ...(groups ? hubCounts(groups) : { ai: 0, apps: 0, data: 0 }), files: hubUploadNow().uploaded });
   /** 차례가 볼 줄(외부 앱 · 코드 저장소). */
   const runTiles = (): HubTile[] => (groups ? [...groups.apps, ...groups.code] : []);
   /** 고르는 화면인가 — 처음 설정 2단계 목록 · 세션에 맡길 길이 있음 · 도는 차례가 없음. */
@@ -325,16 +359,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       el('li', { class: 'cnh-step' + (s.current ? ' cnh-step-on' : '') + (s.done ? ' cnh-step-done' : '') },
         el('button', { type: 'button', class: 'cnh-step-b', 'data-stage': s.stage, 'aria-current': s.current ? 'step' : null, onclick: () => go(s.stage) },
           el('span', { class: 'cnh-step-n', 'aria-hidden': 'true', text: s.done ? '✓' : String(i + 1) }),
-          el('span', { class: 'cnh-step-t', text: s.stage === 'ai' ? HUB_COPY.sAi : HUB_COPY.sApps })))));
+          el('span', { class: 'cnh-step-t', text: s.stage === 'files' ? HUB_COPY.sFiles : s.stage === 'ai' ? HUB_COPY.sAi : HUB_COPY.sApps })))));
     if (busy) return;   // 끝내는 중 — 단추 글(준비하고 있어요…)을 덮지 않는다
-    const a = stageAction(stage, n.ai);
+    const a = stageAction(stage, n.ai, n.files);
     //  고르는 화면에서는 아래 띠가 단계를 넘긴다(머리 단추를 걷는다). 차례가 도는 동안의 끝내기 단추는 흐리게 — 차례가 주인공이다.
     actBtn.hidden = !groups || pickMode();
     actBtn.className = 'btn cnh-act ' + (a.primary && !(view === 'run' && planLive()) ? 'btn-primary' : 'btn-ghost');
     actBtn.dataset.kind = a.kind;
     actBtn.textContent = a.kind === 'finish' ? HUB_COPY.start : a.kind === 'next' ? HUB_COPY.next : HUB_COPY.skip;
   };
-  /** 아래 띠 — 고른 수 · [다음](0 이면 못 누름). */
+  /** 아래 띠 — 고른 수 · [다음](고른 것이 없어도 눌린다 — 그때는 끝내기다). */
   function paintPick(): void {
     if (!pickBar) return;
     const on = !!groups && pickMode();
@@ -343,8 +377,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!on) return;
     const n = pickedTiles().length;
     pickN.textContent = n ? `${n}${HUB_COPY.pickN}` : HUB_COPY.pickNone;
-    pickNext.disabled = n === 0 || modalOpen;
-    pickSkip.disabled = busy;
+    pickNext.disabled = modalOpen || busy;
+    pickNext.textContent = busy ? HUB_COPY.starting : HUB_COPY.next;
   }
 
   /* ── 줄 ── */
@@ -533,6 +567,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     loading.hidden = true;
     root.dataset.stage = stage; root.dataset.view = view;
     //  띠(상세 · 연결하는 중)에는 앱 · 데이터 묶음만 선다. 처음 설정의 띠는 늘 둘째 단계다. 차례가 있는 연결하는 중은 차례만 선다.
+    if (secFiles) secFiles.hidden = side || stage !== 'files';
+    if (secFiles && !secFiles.hidden) upStat.textContent = hubUploadLine();
     secAi.hidden = side || (onb && stage !== 'ai');
     if (stageHead) stageHead.hidden = side || stage !== 'apps';   // 띠(상세 · 연결하는 중)에서는 묶음 머리만 남긴다
     secApps.hidden = planOn || (onb && stage !== 'apps');
@@ -553,7 +589,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     paint();
     if (!moved) return;
     listHost.scrollTop = 0;
-    const t = (next === 'ai' ? secAi : (stageHead ?? secApps)).querySelector<HTMLElement>('.cnh-sec-t');
+    const t = (next === 'files' && secFiles ? secFiles : next === 'ai' ? secAi : (stageHead ?? secApps)).querySelector<HTMLElement>('.cnh-sec-t');
     try { t?.focus({ preventScroll: true }); } catch (_) { /* 비치명 */ }
   }
 
@@ -701,7 +737,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   async function pickGo(): Promise<void> {
     if (gone || !groups || modalOpen || planLive()) return;
     const list = pickedTiles();
-    if (!list.length) return;
+    //  고른 것이 없다 — 끝내기와 같은 일이다(AI 가 없으면 그 확인 · 자료 정리 승인이 남았으면 그 창 · 아니면 그대로 끝낸다).
+    if (!list.length) { void finish(); return; }
     if (counts().ai < 1) { needAi(); return; }
     const seat = seatFor(groups.ai, hl, HEADLESS_INLINE);
     const plan = runPlan(seat, list);
@@ -710,7 +747,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     startPlan(plan);
   }
   pickNext.onclick = () => { void pickGo(); };
-  pickSkip.onclick = () => { void finish(); };
 
   /**
    * (#6015 · 2026-12-10 원준) 끝내기 전에 남은 자료 정리 승인 — 앱을 고르지 않고 [건너뛰기] 를 눌러도 그 승인은 받는다.
@@ -796,9 +832,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (reloading) { again = true; return; }
     reloading = true;
     try {
-      const r = await loadAll();
-      if (gone) return;
       const first = !groups;
+      //  처음 한 번 — 이미 올린 파일(웹에서 · 지난번에)을 함께 읽는다. 올린 것이 있으면 AI 계정 단계부터 선다(못 읽으면 파일 올리기부터).
+      const [r, had] = await Promise.all([loadAll(), first && onb ? hubUploadLoad() : Promise.resolve(null)]);
+      if (gone) return;
+      if (had && stage === 'files') stage = firstStage(had.uploaded);
+      if (had) hadFiles = had.uploaded >= 1;
       groups = r.groups;
       //  승인 현황은 못 읽었으면 지난 값을 둔다(한 번 못 읽었다고 승인 칸이 끝났다고 치지 않는다 · 표가 사라지지 않는다).
       if (r.hl) hl = r.hl;
@@ -835,7 +874,15 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   root.addEventListener('click', onClick);
 
   /* ── 처음 설정 끝내기 ── */
+  //  끝내기는 한 번에 하나다 — 확인 · 승인 현황을 기다리는 사이에 한 번 더 눌려도 끝내기 요청은 한 번만 나간다
+  //   (아래 띠의 [다음] 이 고른 것 없이 눌리면 끝내기다 — 연달아 누르기 쉽다).
+  let finishing = false;
   async function finish(): Promise<void> {
+    if (finishing) return;
+    finishing = true;
+    try { await finishOnce(); } finally { finishing = false; }
+  }
+  async function finishOnce(): Promise<void> {
     if (busy || !actBtn) return;
     if (groups && hubCounts(groups).ai === 0) {
       const ok = await confirmDialog({ title: HUB_COPY.noAiTitle, lines: [...HUB_COPY.noAiLines], confirmText: HUB_COPY.start, cancelText: 'AI 계정 연결하기' });
@@ -845,9 +892,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (await seatFirst()) return;
     busy = true; actBtn.disabled = true; actBtn.textContent = HUB_COPY.starting; paintPick();
     try {
-      //  웹에서 앱을 받는 동안 올린 파일 — 그 탭이 진행에 남겨 두었다. 못 읽으면 «올린 것 없음» 으로 간다(끝내기를 막지 않는다).
+      //  올린 파일 — 이 화면의 첫 단계에서 고른 것(hub-upload)과 서버의 진행에 적힌 것(웹에서 올린 사람) 가운데 더 나아간 쪽.
+      //   서버를 못 읽으면 이 화면이 아는 값으로 간다(끝내기를 막지 않는다).
       const w: any = await api('/api/ui/me/welcome').catch(() => null);
-      const up = readGateUpload(readPrior(w?.progress)?.state);
+      const up = laterUpload(hubUploadNow(), readGateUpload(readPrior(w?.progress)?.state));
       await api('/api/ui/me/welcome', { method: 'POST', body: JSON.stringify(hubFinishBody(up)) });
       try { localStorage.setItem(OB_DONE_KEY, '1'); } catch (_) { /* 사파리 프라이빗 */ }
       try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; } } catch (_) { /* 비치명 */ }
@@ -863,9 +911,20 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   if (actBtn) actBtn.onclick = () => {
     if (!groups) return;
-    if (stageAction(stage, counts().ai).kind === 'finish') void finish();
-    else go('apps');
+    const n = counts();
+    if (stageAction(stage, n.ai, n.files).kind === 'finish') void finish();
+    else go(nextStage(stage));
   };
+
+  //  올리기가 바뀌면(고름 · 올라감 · 다 올라감) 그 줄을 고친다. 값은 hub-upload 가 쥔다 — 이 화면이 걷혀도 올리기는 이어진다.
+  //   단계 표시 · 단추는 «올린 것이 있나» 가 바뀔 때만 다시 그린다 — 파일마다 그리면 수천 번이고, 그때마다 단계 단추의 초점이 날아간다.
+  let hadFiles = hubUploadNow().uploaded >= 1;
+  const offUpload = onb ? hubUploadOnChange(() => {
+    if (gone || !groups) return;
+    if (secFiles && !secFiles.hidden) upStat.textContent = hubUploadLine();
+    const has = hubUploadNow().uploaded >= 1;
+    if (has !== hadFiles) { hadFiles = has; paintTop(); }
+  }) : null;
 
   void reloadTiles();
   return {
@@ -875,6 +934,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (gone) return; gone = true;
       window.removeEventListener('focus', onFocus);
       root.removeEventListener('click', onClick);
+      offUpload?.();
       if (poll) { window.clearInterval(poll); poll = 0; }
       dropRun();
       void aiList;

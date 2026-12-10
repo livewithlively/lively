@@ -38,6 +38,13 @@
 .cnh-sec-h-big { margin-bottom: 20px; }
 .cnh-sec-h-big .cnh-sec-t { font-size: 24px; line-height: 1.35; font-weight: 800; letter-spacing: -.01em; }
 .cnh-sec-d { margin: 6px 0 0; max-width: 60ch; font-size: 14.5px; line-height: 1.6; color: var(--ink-sub); }
+/* 처음 설정 1단계 — 파일 올리기(2026-12-10). 끌어다 놓는 자리 하나 · 고르기 단추 · 올린 수 한 줄. */
+.cnh-up-drop { max-width: 620px; padding: 44px 20px; border: 1.5px dashed var(--line-net-2); border-radius: 14px; text-align: center; transition: border-color .12s, background .12s; }
+.cnh-up-drop.drop-active { border-color: var(--blue); background: var(--bg-tint); }
+.cnh-up-hint { margin: 0 0 14px; font-size: 14.5px; line-height: 1.6; color: var(--ink-sub); }
+.cnh-up-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.cnh-up-stat { margin: 14px 2px 0; font-size: 14px; line-height: 1.6; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.cnh-up-stat:empty { display: none; }
 .cnh-ownai { margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); }
 .cnh-ownai[hidden] { display: none; }
 .cnh-empty, .cnh-other { margin: 10px 2px 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
@@ -82,7 +89,7 @@ a.cnh-row-main, button.cnh-row-main { cursor: pointer; }
 .cnh-chk svg { width: 13px; height: 13px; }
 .cnh-row-pick[data-picked="true"] { border-color: var(--blue); background: var(--bg-sel); box-shadow: 0 0 0 1px var(--blue) inset; }
 .cnh-row-pick[data-picked="true"] .cnh-chk { border-color: var(--blue-fill); background: var(--blue-fill); color: var(--on-fill); }
-/* 아래 띠 — 고른 수 · [건너뛰기] · [다음] */
+/* 아래 띠 — 고른 수 · [다음](고른 것이 없어도 눌린다 — 2026-12-10) */
 .cnh-pickbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 64px; padding: 12px 28px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); background: var(--bg); }
 .cnh-pickbar[hidden] { display: none; }
 .cnh-pick-n { font-size: 14px; font-weight: 600; color: var(--ink-sub); font-variant-numeric: tabular-nums; }
