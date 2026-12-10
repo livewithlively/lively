@@ -12,7 +12,7 @@
 //                        (run_managers)·에이전트 잡(agent_*)·상시 세션 유지(ensure_managed_sessions)·도메인맵·base 갱신(refresh_*)
 //                        이 전부 이 안에서 돈다.
 //    - liv-second-turn : 리브 2턴 — 세션에 증류 지시를 넣는다.
-//  · 정비 = 워크스페이스를 건강하게 두는 단계 — 휴면이어도 돈다. 회수(session-reaper·session-stop-rule·
+//  · 정비 = 워크스페이스를 건강하게 두는 단계 — 휴면이어도 돈다. 회수(session-reaper·session-stop-rule·node-stop-rule·
 //    session-pressure-reaper·session-end-lost) · 스냅숏(app-data-snapshot) · 정리(call-log-prune·app-folder-archive·
 //    app-bundles·app-servers) · 백필(session-backfill) · 시딩(seed-default-content).
 //  · 모르는 이름은 정비로 본다. 분류를 잊은 새 단계가 휴면 워크스페이스에서 조용히 멈추지 않게 한다 — 이 방향으로 틀리면
@@ -39,6 +39,7 @@ export const TICK_STEP_GROUPS: ReadonlyMap<string, TickStepGroup> = new Map<stri
   ["app-servers", "maintenance"],
   ["session-reaper", "maintenance"],
   ["session-stop-rule", "maintenance"],
+  ["node-stop-rule", "maintenance"],
   ["session-pressure-reaper", "maintenance"],
   ["session-end-lost", "maintenance"],
 ]);
