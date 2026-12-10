@@ -11,6 +11,7 @@
 import { appIconSpecOf, type AppIconSpec } from './glass-icon.js';   // #4769 앱 아이콘 선언
 import { api, el, state, toast } from '../core.js';
 import { runPrefs } from './run-picker.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { pickRunNode } from './node-pick.js';   // #6023 «어느 컴퓨터에서 열까요»
 import { toolExplain } from '../lib/tool-explain.js';   // #4632 동의 창 도구 칩의 쉬운 설명
 import { aiRunConsentText, type AiAccountSnapshot } from '../lib/ai-run-consent.js';   // 동의 창 «AI 실행» 줄 — 이 앱이 실제로 쓰는 실행 계정
@@ -186,7 +187,7 @@ export async function spawnAppSession(
 //  #6023 — 띄우기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). anchor 가 없으면 지금 초점이 있는 단추에 붙는다. 그만두면 false.
 export async function openAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string } & { anchor?: HTMLElement | null }): Promise<boolean> {
   const p = runPrefs();
-  const node = await pickRunNode(opts?.anchor || null, { title: '앱 세션 열기', name: opts?.title || appId, harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude' });
+  const node = await pickRunNode(opts?.anchor || null, { title: '앱 세션 열기', name: opts?.title || appId, harness: await runAi(p) });
   if (node === null) return false;
   const s = await spawnAppSession(appId, { title: opts?.title, projectId: opts?.projectId, initialPrompt: opts?.initialPrompt, ...(typeof node === 'string' ? { node } : {}) });
   if (!s) return false;
@@ -202,7 +203,7 @@ async function postAppSession(appId: string, opts?: { title?: string; projectId?
     method: 'POST',
     body: JSON.stringify({
       label: (opts?.title || appId).slice(0, 28),
-      harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude',
+      harness: await runAi(p),
       flags: p.flags && typeof p.flags === 'object' ? p.flags : {},
       autoApprove: !!p.autoApprove, appId,
       ...(projectId > 0 ? {} : { rootKey: 'personal' }),

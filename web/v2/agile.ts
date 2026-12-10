@@ -17,6 +17,7 @@ import { icon } from './icons.js';
 import { spawnSession } from './quick-session.js';
 import { pickRunNode } from './node-pick.js';
 import { runPrefs } from './run-prefs.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { showAgile } from './agile-sr.js';
 import {
   CYCLE_STATUS_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
@@ -97,7 +98,7 @@ async function openItemSession(b: HTMLButtonElement, x: J): Promise<void> {
   if (b.disabled) return;
   //  #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). 그만두면 아무것도 안 한다.
   const p = runPrefs();
-  const node = await pickRunNode(b, { title: '이 항목으로 세션 열기', name: x.statement, harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude' });
+  const node = await pickRunNode(b, { title: '이 항목으로 세션 열기', name: x.statement, harness: await runAi(p) });
   if (node === null || b.disabled) return;
   b.disabled = true;
   let made: Awaited<ReturnType<typeof spawnSession>> = null;

@@ -11,6 +11,7 @@ import { rememberFirstPrompt, spawnSession, takeFirstPrompt } from '../v2/quick-
 import { openRouteMsg } from '../lib/open-route.js';
 import { pickRunNode } from '../v2/node-pick.js';
 import { runPrefs } from '../v2/run-prefs.js';
+import { runAi } from '../v2/ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 
 // #4084 세션 = 태스크 — 세션 화면으로 간다. 보드는 새 셸 안의 액자로 떠 있으므로 주소는 **바깥 셸**이 연다
 //  (context-map.ts 와 같은 'lively:open-route' 규약). 액자가 아니면(구 셸 단독) 제 주소를 바꾼다.
@@ -29,10 +30,10 @@ function pjvOpenSessionRoute(sid: string): void {
 // #4084 — 이 태스크를 **맡은 새 세션**을 연다. 첫 지시는 서버가 «태스크 #<id> 진행해» + 본문으로 채우고, 세션 이름은
 //  태스크 이름이 된다. 잇는 순간 태스크는 «진행 중», 세션이 일을 끝내면 «완료»로 바꾼다(v6/session-task.ts).
 // #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(v2/node-pick.ts). 고를 컴퓨터가 중앙뿐이면 묻지 않고 undefined(node 를 안 싣는다).
-//  null = 그만두기. 띄울 AI 는 spawnSession 이 쓸 것과 같은 값(기억된 하네스 · 없으면 claude) — 그 AI 가 없는 컴퓨터는 잠근다.
-function pjvPickTaskNode(anchor, t) {
+//  null = 그만두기. 띄울 AI 는 spawnSession 이 쓸 것과 같은 값(기억된 하네스 · 없으면 연결한 AI · 그것도 없으면 claude — runAi) — 그 AI 가 없는 컴퓨터는 잠근다.
+async function pjvPickTaskNode(anchor, t) {
   const p = runPrefs();
-  return pickRunNode(anchor || null, { title: '이 태스크로 세션 열기', name: String((t && t.name) || ''), harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude' });
+  return pickRunNode(anchor || null, { title: '이 태스크로 세션 열기', name: String((t && t.name) || ''), harness: await runAi(p) });
 }
 
 // node: 이미 골랐으면 그 값(태스크 모달 — 창을 닫기 전에 묻는다) · 안 줬으면 여기서 묻는다(anchor 에 붙여).

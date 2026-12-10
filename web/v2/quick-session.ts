@@ -7,6 +7,7 @@
 import { api, toast } from '../core.js';
 import { runPrefs, type RunPick } from './run-picker.js';
 import { rememberCreated } from './created-cache.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 
 /** 이 화면이 만든 세션의 첫 지시 — 세션 화면이 마운트될 때 꺼내 낙관적으로 그린다(서버가 실제 주입). */
 const firstPrompts = new Map<string, string>();
@@ -94,7 +95,7 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
   try {
     const p = runPrefs();
     const run = opts && opts.run;
-    const harness = run?.harness || (p.harness && p.harness !== 'shell' ? p.harness : 'claude');
+    const harness = run?.harness || await runAi(p);
     const flags = run ? run.flags : (p.flags && typeof p.flags === 'object' ? p.flags : {});
     // 실행 노드(#1744) — '' = 중앙 컴퓨터(기본, 필드 생략). 노드면 그 PC 에서 세션이 뜨고 첫 지시는 노드가 로컬로 넣는다
     //  (server createSession 이 노드에선 injectFirstPrompt 로, DB 아웃박스 대신). 노드가 없거나 안 고른 경우 run.node 는 ''.
