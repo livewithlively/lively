@@ -9,7 +9,7 @@ import {
   GATEWAY_OWNER, memberOwner, listMemberSecretsPublic, listSecretsByKindPublic,
   setMemberSecret, deleteMemberSecret, getMemberSecret, type MemberSecretPublic,
 } from "../org/credentials/member-secret-store.js";
-import { selfCredentialTargetVerdict } from "../org/credentials/member-secret-rules.js";
+import { selfCredentialTargetVerdict, isReservedKind, RESERVED_KIND_MESSAGE } from "../org/credentials/member-secret-rules.js";
 import { verifyCredential, verifierExists } from "../org/credentials/credential-verify.js";
 import { CODEX_AUTH_KIND, CREDENTIAL_SECRET_MAX, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { lastAuthFailureFor } from "../node/auth-failure-response.js"; // #1675 ③ 자격 건강 상태
@@ -58,6 +58,14 @@ export function validateMemberSecret(kind: string, secret: unknown): string | nu
   return v;
 }
 
+/**
+ * 예약 kind(#5999 — DB 소스 비밀번호 등)는 이 파일의 어느 도구로도 다루지 못한다 — 전용 길만 닿는다(member-secret-rules.ts RESERVED_KINDS).
+ *  저장소(member-secret-store.ts)가 같은 것을 다시 막지만, 거기서는 500 으로 나간다. 여기서 400 과 갈 곳을 말한다.
+ */
+function assertNotReservedKind(kind: unknown): void {
+  if (isReservedKind(kind)) throw new HttpError(400, RESERVED_KIND_MESSAGE);
+}
+
 function metaOf(v: unknown): Record<string, unknown> {
   if (v === undefined || v === null) return {};
   if (typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "meta 는 객체여야 합니다");
@@ -77,6 +85,7 @@ export async function saveOwnCredential(
   const v = selfCredentialTargetVerdict(i.kind, i.scope_key);
   if (!v.ok) {
     if (v.reason === "no-kind") throw new HttpError(400, "kind 는 필수입니다");
+    if (v.reason === "reserved") throw new HttpError(400, RESERVED_KIND_MESSAGE);
     // ⚠ aws_role_arn 은 멤버 개인 등록 금지(관리자 org_credential 전용) — 게이트웨이 공용 신원이 가정할 role 을
     //  멤버가 지정하면 confused-deputy/권한상승. AWS 단기자격은 me_aws_credentials 로 발급받는다(role 은 org 만).
     if (v.reason === "admin-only") {
@@ -172,6 +181,7 @@ const meCredentialVerify: Capability = {
     const i = (input ?? {}) as Record<string, unknown>;
     const kind = s(i.kind);
     if (!kind) throw new HttpError(400, "kind 는 필수입니다");
+    assertNotReservedKind(kind);
     if (!verifierExists(kind)) return { ok: null, supported: false, message: "이 종류는 자동 확인을 지원하지 않아요 — 저장은 정상입니다." };
     const cred = await getMemberSecret(memberOwner(user.userId), kind, s(i.scope_key) || "");
     if (!cred?.secret) return { ok: false, supported: true, message: "저장된 토큰이 없어요 — 먼저 토큰을 저장해 주세요." };
@@ -188,6 +198,7 @@ const meCredentialDelete: Capability = {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
+    assertNotReservedKind(i.kind);
     return { deleted: await deleteMemberSecret(memberOwner(user.userId), i.kind, i.scope_key) };
   },
 };
@@ -200,6 +211,7 @@ const orgCredentials: Capability = {
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/credentials"], parse: (req) => ({ kind: req.query?.kind }) }] },
   handler: async (input) => {
     const kind = s((input as Record<string, unknown> | undefined)?.kind, 40);
+    assertNotReservedKind(kind);   // 빈 목록으로 답하면 «없다» 로 읽힌다 — 이 길로 보는 것이 아니라고 말한다
     if (kind) return { kind, credentials: await listSecretsByKindPublic(kind) };
     return { credentials: await listMemberSecretsPublic(GATEWAY_OWNER), encryption_ready: secretsEnabled() };
   },
@@ -212,6 +224,7 @@ const orgCredentialSet: Capability = {
   handler: async (input, user) => {
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
+    assertNotReservedKind(i.kind);
     if (i.secret !== undefined && s(i.secret) && !secretsEnabled()) {
       throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
     }
@@ -233,6 +246,7 @@ const orgCredentialDelete: Capability = {
   handler: async (input) => {
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
+    assertNotReservedKind(i.kind);
     const target = s(i.member);
     return { deleted: await deleteMemberSecret(target ? memberOwner(target) : GATEWAY_OWNER, i.kind, i.scope_key) };
   },

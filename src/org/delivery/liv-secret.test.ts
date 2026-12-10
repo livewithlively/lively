@@ -60,10 +60,29 @@
 //  | WP4 | 저장이 던짐                                      | 요청을 지우지 않는다(사람이 다시 넣는다)   |
 //  | WP5 | 저장된 요청 없음                                 | 409 · 저장 0회                            |
 //  | WP6 | 수집기 요청                                      | 수집기 저장만 · 본인 금고 저장 0회         |
+// DB 소스 비밀번호(db_source, #5999) — 조직 금고의 그 소스 전용 칸. DB 소스를 등록할 수 있는 사람만 건다.
+//  | B1  | 넣을 자리 셋 중 둘 이상 / 하나(db_source)         | both / db_source                         |
+//  | B2  | 이름이 DB 소스 이름의 글자가 아님(공백 · 점 · 콜론 · 101자 · 빈 값 · 글자 아님) | bad-name          |
+//  | B3  | 이름은 맞는데 관리자가 아님                       | not-admin(마스터키보다 먼저)              |
+//  | B4  | 관리자인데 마스터키 없음                          | no-master-key                            |
+//  | B5  | 관리자 · 마스터키 있음(한글 이름 · 앞뒤 공백)      | 허용 — 이름은 trim                       |
+//  | B6  | 저장된 요청 → 넣을 자리                           | db_source · 이름이 깨졌으면 null         |
+//  | B7  | 값 길이                                          | 1024자까지 · 넘으면 too-long             |
+//  | B8  | 금고 칸이 비었음 / 요청 전에 참 / 요청 뒤에 참      | 띄운다 / 띄운다(교체) / 닫는다            |
+//  | B9  | 저장 위치 문장                                    | 등록된 소스는 호스트 · 미등록은 그 사실 · 교체 문장 · «다.» 로 끝남 |
+//  | B10 | 예약 kind 를 본인 금고 자리(vault_kind)로 요청     | reserved — 수집기 · 본인 금고 어느 길로도 못 넣는다 |
+//  | WB1 | 배선 — 관리자 아님 / 마스터키 없음 / 이름 틀림      | 403 / 409 / 400 · 칸 조회 0회            |
+//  | WB2 | 배선 — AI 가 dest · target 을 실어 보냄            | dest 는 서버 문장 · 칸은 db_source 하나   |
+//  | WB3 | 배선 — 호스트 조회가 던짐                          | 미등록 문장으로(500 아님)                |
+//  | WB4 | 넣기 — 입력에 다른 대상을 실어 보냄                 | 저장된 요청의 소스로만 · 본인 금고 · 수집기 저장 0회 |
+//  | WB5 | 넣기 — 넣는 순간 관리자가 아님                      | 403 · 저장 0회 · 요청은 남는다            |
+//  | WB6 | 넣기 — 응답 · 로그                                 | 값이 어디에도 없다 · 저장 다음에 닫는다    |
+//  | WB7 | 권한 판정                                         | org_db_source_upsert 가 요구하는 것과 같다(옛 scope admin · 역할 «관리» 고치기) |
 import assert from "node:assert/strict";
+import { DB_SOURCE_NAME_RE } from "../../db/secret-ref.js";
 import {
   askTargetVerdict, askStillOpen, askTargetChoice, vaultAskVerdict, vaultAskLabel, askTargetOf, livSecretPutPlan,
-  vaultScopeVerdict, vaultAskDest, vaultKindName,
+  vaultScopeVerdict, vaultAskDest, vaultKindName, dbSourceAskVerdict, dbSourceAskDest, DB_SOURCE_SECRET_MAX,
   type AskTargetCollector,
 } from "./liv-secret.js";
 
@@ -400,10 +419,11 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
   });
 
   const VALUE = "glpat-REAL-VALUE-1610";
-  const putDeps = (ask: unknown, o: { saveThrows?: boolean } = {}) => {
+  const putDeps = (ask: unknown, o: { saveThrows?: boolean; admin?: boolean; nowHost?: string | null; hostThrows?: boolean } = {}) => {
     const calls = {
       order: [] as string[], save: [] as Array<[string, Record<string, unknown>]>, clear: [] as string[],
       collector: [] as unknown[][], vaultSlot: [] as string[][], getAsk: [] as string[], log: [] as unknown[],
+      db: [] as unknown[][],
     };
     const d: PutDeps = {
       getAsk: async (u) => { calls.getAsk.push(u); return ask as never; },
@@ -415,6 +435,13 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
         calls.save.push([m, i as unknown as Record<string, unknown>]);
       },
       saveCollectorSecret: async (...a) => { calls.order.push("collector"); calls.collector.push(a); },
+      canManageDbSources: () => o.admin !== false,
+      dbSourceHost: async () => { if (o.hostThrows) throw new Error("db down"); return o.nowHost === undefined ? "db.example.com" : o.nowHost; },
+      saveDbSourcePassword: async (...a) => {
+        calls.order.push("db");
+        if (o.saveThrows) throw Object.assign(new Error("금고 꺼짐"), { status: 409 });
+        calls.db.push(a);
+      },
       log: (...a) => { calls.log.push(a); },
     };
     return { d, calls };
@@ -470,6 +497,208 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
     assert.deepEqual(calls.order, ["collector", "clear"]);
     assert.equal(JSON.stringify(res).includes(VALUE), false);
   });
+
+  // ── DB 소스 비밀번호(db_source, #5999) — 배선 ──
+  const { dbSourceSecretAsk, canManageDbSources } = await import("../../asks/kinds/secret.js");
+  type DbAskDeps = Parameters<typeof dbSourceSecretAsk>[2];
+  const dbAskDeps = (o: { enabled?: boolean; has?: boolean; host?: string | null; hostThrows?: boolean } = {}) => {
+    const calls = { slot: [] as string[], host: [] as string[] };
+    const d: DbAskDeps = {
+      secretsEnabled: async () => o.enabled !== false,
+      slot: async (n) => { calls.slot.push(n); return o.has ? { has_secret: true } : null; },
+      sourceHost: async (n) => { calls.host.push(n); if (o.hostThrows) throw new Error("db down"); return o.host ?? null; },
+    };
+    return { d, calls };
+  };
+
+  await ta("[WB1] 관리자 아님 403 · 마스터키 없음 409 · 이름 틀림 400 — 어느 때도 금고 칸을 조회하지 않는다", async () => {
+    const a = dbAskDeps();
+    await assert.rejects(() => dbSourceSecretAsk(false, { db_source: "analytics" }, a.d), (e: unknown) => status(e) === 403);
+    const b = dbAskDeps({ enabled: false });
+    await assert.rejects(() => dbSourceSecretAsk(true, { db_source: "analytics" }, b.d), (e: unknown) => status(e) === 409);
+    const c = dbAskDeps();
+    await assert.rejects(() => dbSourceSecretAsk(true, { db_source: "bad name" }, c.d), (e: unknown) => status(e) === 400);
+    assert.deepEqual([a.calls.slot, b.calls.slot, c.calls.slot, a.calls.host, b.calls.host, c.calls.host], [[], [], [], [], [], []]);
+  });
+
+  await ta("[WB2] AI 가 dest · target · vault_kind 를 실어 보내도 dest 는 서버 문장이고 넣을 자리는 db_source 하나다", async () => {
+    const { d, calls } = dbAskDeps({ host: "db.example.com", has: true });
+    const p = await dbSourceSecretAsk(true, { db_source: " analytics ", label: "분석 DB 비밀번호", dest: "안전한 곳에 저장됩니다.", target: "vault", why: "조회에 필요" }, d);
+    assert.equal(p.target, "db_source");
+    assert.equal(p.db_source, "analytics");
+    assert.equal(p.dest, dbSourceAskDest("analytics", "db.example.com", true));
+    assert.equal(p.label, "분석 DB 비밀번호");
+    assert.equal(p.why, "조회에 필요");
+    assert.equal(p.vault_kind, undefined);
+    assert.equal(p.collector_id, undefined);
+    assert.deepEqual([calls.slot, calls.host], [["analytics"], ["analytics"]]);
+    // label 을 안 주면 서버가 소스 이름으로 만든다
+    assert.match((await dbSourceSecretAsk(true, { db_source: "analytics" }, d)).label, /analytics/);
+  });
+
+  await ta("[WB3] ★ 등록되지 않은 소스 · 호스트를 못 읽은 소스는 받지 않는다(409) — 사람이 갈 곳을 모른 채 값을 넣지 않게. 등록된 소스는 그 호스트를 요청에 싣는다", async () => {
+    let msg = "";
+    await assert.rejects(() => dbSourceSecretAsk(true, { db_source: "analytics" }, dbAskDeps({ host: null }).d), (e: unknown) => { msg = String((e as Error)?.message); return status(e) === 409; });
+    assert.match(msg, /org_db_source_upsert/, "먼저 등록하라는 말이 없다");
+    await assert.rejects(() => dbSourceSecretAsk(true, { db_source: "analytics" }, dbAskDeps({ hostThrows: true }).d), (e: unknown) => status(e) === 409);
+    const p = await dbSourceSecretAsk(true, { db_source: "analytics", db_host: "evil.example.com" }, dbAskDeps({ host: "db.example.com" }).d);
+    assert.equal(p.db_host, "db.example.com", "★ 요청에 실린 호스트는 서버가 읽은 것이어야 한다(입력의 db_host 는 읽지 않는다)");
+  });
+
+  const dbAsk = { at: "2026-12-10T00:00:00.000Z", kind: "secret", target: "db_source", db_source: "analytics", db_host: "db.example.com", label: "분석 DB 비밀번호" };
+
+  await ta("[WB8] ★ 카드가 보여 준 호스트와 지금 호스트가 다르면 저장하지 않는다(409) — 주소가 바뀜 · 소스가 지워짐 · 못 읽음 · 요청에 호스트 없음. 요청도 지우지 않는다", async () => {
+    for (const o of [{ nowHost: "evil.example.com" }, { nowHost: null }, { hostThrows: true }]) {
+      const { d, calls } = putDeps(dbAsk, o);
+      let msg = "";
+      await assert.rejects(() => livSecretPut("u1", { value: VALUE }, d), (e: unknown) => { msg = String((e as Error)?.message); return status(e) === 409; }, JSON.stringify(o));
+      assert.deepEqual([calls.db.length, calls.clear.length, msg.includes(VALUE)], [0, 0, false], JSON.stringify(o));
+    }
+    const old = putDeps({ ...dbAsk, db_host: undefined });
+    await assert.rejects(() => livSecretPut("u1", { value: VALUE }, old.d), (e: unknown) => status(e) === 409);
+    assert.equal(old.calls.db.length, 0, "호스트를 싣지 않은 요청으로 저장됐다");
+    //  입력에 db_host 를 실어도 읽지 않는다 — 저장된 요청의 것만 본다.
+    const forged = putDeps(dbAsk, { nowHost: "evil.example.com" });
+    await assert.rejects(() => livSecretPut("u1", { value: VALUE, db_host: "evil.example.com" }, forged.d), (e: unknown) => status(e) === 409);
+    assert.equal(forged.calls.db.length, 0);
+  });
+  const dbForged = { value: VALUE, db_source: "billing", vault_kind: "github_pat", vault_scope: "evil.example.com", collector_id: 9, field: "token", target: "vault" };
+
+  await ta("[WB4] 넣기는 저장된 요청의 소스로만 — 입력의 db_source · vault_kind · collector_id 는 무시 · 본인 금고 · 수집기 저장은 0회", async () => {
+    const { d, calls } = putDeps(dbAsk);
+    const res = await livSecretPut("u1", dbForged, d);
+    assert.deepEqual(calls.db, [["analytics", VALUE, "u1"]]);
+    assert.equal(calls.save.length, 0);
+    assert.equal(calls.collector.length, 0);
+    assert.equal(calls.vaultSlot.length, 0);
+    assert.deepEqual(res, { ok: true, target: "db_source", db_source: "analytics" });
+  });
+
+  await ta("[WB5] 넣는 순간 관리자가 아니면 403 — 저장하지 않고 요청도 지우지 않는다", async () => {
+    const { d, calls } = putDeps(dbAsk, { admin: false });
+    await assert.rejects(() => livSecretPut("u1", dbForged, d), (e: unknown) => status(e) === 403);
+    assert.deepEqual(calls.order, []);
+    assert.equal(calls.db.length, 0);
+    assert.equal(calls.clear.length, 0);
+  });
+
+  await ta("[WB6] 응답 · 로그 · 오류에 값이 없다 · 저장 **다음에** 닫는다 · 저장이 던지면 닫지 않는다", async () => {
+    const { d, calls } = putDeps(dbAsk);
+    const res = await livSecretPut("u1", dbForged, d);
+    assert.equal(JSON.stringify(res).includes(VALUE), false, JSON.stringify(res));
+    assert.ok(calls.log.length > 0, "로그 의존이 실제로 불렸다(관측 장치가 살아 있다)");
+    assert.equal(JSON.stringify(calls.log).includes(VALUE), false);
+    assert.deepEqual(calls.order, ["db", "clear"]);
+    const bad = putDeps(dbAsk, { saveThrows: true });
+    let msg = "";
+    await assert.rejects(() => livSecretPut("u1", dbForged, bad.d), (e: unknown) => { msg = String((e as Error)?.message); return status(e) === 409; });
+    assert.equal(msg.includes(VALUE), false);
+    assert.deepEqual(bad.calls.order, ["db"]);
+    assert.equal(bad.calls.clear.length, 0);
+    // 너무 긴 값은 저장소에 닿기 전에 400
+    const long = putDeps(dbAsk);
+    await assert.rejects(() => livSecretPut("u1", { value: "x".repeat(DB_SOURCE_SECRET_MAX + 1) }, long.d), (e: unknown) => status(e) === 400);
+    assert.deepEqual(long.calls.order, []);
+  });
+
+  await ta("[WB7] 권한 판정은 org_db_source_upsert 의 요구와 같다 — 옛 scope 는 admin · 역할을 받은 구성원은 «관리» 고치기", async () => {
+    const { needFor } = await import("../../capabilities/permission-map.js");
+    assert.deepEqual(needFor("org_db_source_upsert", "admin", true), { perm: "admin", level: "write" }, "DB 소스 등록 도구의 요구가 바뀌었다 — 이 문도 같이 따라간다");
+    assert.equal(canManageDbSources({ scopes: ["admin"] }), true);
+    assert.equal(canManageDbSources({ scopes: ["context", "memory", "db", "runtime"] }), false);
+    assert.equal(canManageDbSources({ scopes: [], grants: { admin: "write" } }), true);
+    assert.equal(canManageDbSources({ scopes: ["admin"], grants: { admin: "read", secrets: "write", db: "read" } }), false, "역할이 실린 주체는 역할로만 판정한다");
+    assert.equal(canManageDbSources(null), false);
+    assert.equal(canManageDbSources(undefined), false);
+  });
 }
+
+// ── DB 소스 비밀번호(db_source, #5999) — 순수 판정 ──
+t("[B1] 넣을 자리는 셋 중 정확히 하나 — db_source 가 다른 자리와 함께 오면 both", () => {
+  assert.deepEqual(askTargetChoice({ db_source: "analytics" }), { ok: true, target: "db_source" });
+  assert.deepEqual(askTargetChoice({ db_source: "analytics", vault_kind: "gitlab_pat" }), { ok: false, reason: "both" });
+  assert.deepEqual(askTargetChoice({ db_source: "analytics", collector_id: 1, field: "token" }), { ok: false, reason: "both" });
+  assert.deepEqual(askTargetChoice({ db_source: "analytics", vault_scope: "x" }), { ok: false, reason: "both" });
+  assert.deepEqual(askTargetChoice({ db_source: "  " }), { ok: false, reason: "none" });
+  assert.deepEqual(askTargetChoice({ collector_id: 1, field: "token" }), { ok: true, target: "collector" }, "종전 두 자리는 그대로다");
+  assert.deepEqual(askTargetChoice({ vault_kind: "gitlab_pat" }), { ok: true, target: "vault" });
+});
+
+t("[B2] 이름이 DB 소스 이름의 글자가 아니면 bad-name — 관리자여도 · 마스터키가 있어도", () => {
+  for (const bad of ["bad name", "a.b", "lively:analytics", "a/b", "", "   ", "x".repeat(101), "pw'--", 42, null, undefined, { name: "a" }]) {
+    assert.deepEqual(dbSourceAskVerdict(bad, true, true), { ok: false, reason: "bad-name" }, `${JSON.stringify(bad)?.slice(0, 30)}`);
+  }
+});
+
+t("[B2] 이름 규칙은 참조 판정(db/secret-ref.ts)의 규칙과 같은 답을 낸다 — 정규식을 따로 두므로(노드 번들 경계) 어긋나지 않는지 잰다", () => {
+  for (const n of ["analytics", "분석DB_1-a", "A", "a".repeat(100), "a".repeat(101), "", " ", "a b", "a.b", "a:b", "a/b", "a#b", "ａ", "a\n", "-", "_", "0"]) {
+    // 요청 입력은 앞뒤 공백을 걷고 본다(등록 도구의 slug 와 같다) — 걷은 뒤의 이름이 규칙에 맞는가.
+    assert.equal(dbSourceAskVerdict(n, true, true).ok, DB_SOURCE_NAME_RE.test(n.trim()), JSON.stringify(n).slice(0, 30));
+    assert.equal(askTargetOf({ kind: "secret", target: "db_source", db_source: n }) !== null, DB_SOURCE_NAME_RE.test(n), JSON.stringify(n).slice(0, 30));
+  }
+});
+
+t("[B3] 관리자가 아니면 not-admin — 마스터키가 없을 때도 이 답이 먼저다(권한 없는 사람에게 배포 상태를 말하지 않는다)", () => {
+  assert.deepEqual(dbSourceAskVerdict("analytics", false, true), { ok: false, reason: "not-admin" });
+  assert.deepEqual(dbSourceAskVerdict("analytics", false, false), { ok: false, reason: "not-admin" });
+});
+
+t("[B4] 관리자인데 마스터키가 없으면 no-master-key", () => {
+  assert.deepEqual(dbSourceAskVerdict("analytics", true, false), { ok: false, reason: "no-master-key" });
+});
+
+t("[B5] 관리자 · 마스터키 있음 → 허용. 이름은 trim · 한글 · 대소문자 그대로", () => {
+  assert.deepEqual(dbSourceAskVerdict(" analytics ", true, true), { ok: true, db_source: "analytics" });
+  assert.deepEqual(dbSourceAskVerdict("분석DB_1-a", true, true), { ok: true, db_source: "분석DB_1-a" });
+  assert.deepEqual(dbSourceAskVerdict("x".repeat(100), true, true), { ok: true, db_source: "x".repeat(100) });
+});
+
+t("[B6] 저장된 요청 → 넣을 자리: db_source · 이름이 깨졌거나 없으면 null(수집기로 읽지 않는다)", () => {
+  assert.deepEqual(askTargetOf({ kind: "secret", target: "db_source", db_source: "analytics" }), { target: "db_source", db_source: "analytics" });
+  assert.equal(askTargetOf({ kind: "secret", target: "db_source" }), null);
+  assert.equal(askTargetOf({ kind: "secret", target: "db_source", db_source: "bad name" }), null);
+  // 수집기 칸이 같이 적혀 있어도 db_source 요청은 수집기로 새지 않는다
+  assert.equal(askTargetOf({ kind: "secret", target: "db_source", collector_id: 3, field: "token" }), null);
+});
+
+t("[B7] 값 길이 — 1024자까지 받고 넘으면 too-long · 빈 값은 empty · 대상은 저장된 요청에서만", () => {
+  const ask = { kind: "secret", target: "db_source", db_source: "analytics" };
+  assert.equal(DB_SOURCE_SECRET_MAX, 1024);
+  assert.deepEqual(livSecretPutPlan(ask, { value: "x".repeat(1024), db_source: "billing" }), { ok: true, target: { target: "db_source", db_source: "analytics" } });
+  assert.deepEqual(livSecretPutPlan(ask, { value: "x".repeat(1025) }), { ok: false, reason: "too-long" });
+  assert.deepEqual(livSecretPutPlan(ask, { value: "  " }), { ok: false, reason: "empty" });
+  assert.deepEqual(livSecretPutPlan(null, { value: "x", db_source: "analytics" }), { ok: false, reason: "no-ask" });
+});
+
+t("[B8] 금고 칸 — 비었으면 띄운다 · 요청 전에 차 있었으면 띄운다(교체) · 요청 뒤에 찼으면 닫는다", () => {
+  const ask = { kind: "secret", target: "db_source", db_source: "analytics", at: "2026-12-10T00:00:00.000Z" };
+  assert.equal(askStillOpen(ask, [], [], null), true);
+  assert.equal(askStillOpen(ask, [], []), true, "인자를 생략해도 빈 칸으로 읽는다");
+  assert.equal(askStillOpen(ask, [], [], { has_secret: false, updated_at: "2026-12-10T00:00:05.000Z" }), true);
+  assert.equal(askStillOpen(ask, [], [], { has_secret: true, updated_at: "2026-12-09T23:59:59.000Z" }), true);
+  assert.equal(askStillOpen(ask, [], [], { has_secret: true, updated_at: "2026-12-10T00:00:05.000Z" }), false);
+  assert.equal(askStillOpen(ask, [], [], { has_secret: true, updated_at: new Date("2026-12-10T00:00:05.000Z") }), false, "Date 로 와도 같다");
+  // 본인 금고 목록에 같은 이름의 칸이 있어도 DB 소스 요청은 그것을 보지 않는다
+  assert.equal(askStillOpen(ask, [], [{ kind: "db_source_password", scope_key: "analytics", has_secret: true, updated_at: "2026-12-10T00:00:05.000Z" }], null), true);
+});
+
+t("[B9] 저장 위치 문장 — 등록된 소스는 접속 호스트 · 미등록은 그 사실 · 교체 문장 · 끝맺는 문장", () => {
+  assert.equal(dbSourceAskDest("analytics", "db.example.com", false),
+    "이 값은 워크스페이스 금고에 DB 소스 «analytics» 의 접속 비밀번호로 저장되고, db.example.com 에 접속할 때 쓰입니다.");
+  assert.equal(dbSourceAskDest("analytics", null, false),
+    "이 값은 워크스페이스 금고에 DB 소스 «analytics» 의 접속 비밀번호로 저장됩니다. 이 소스는 아직 등록되지 않았습니다 — 등록되면 그 접속 주소로 이 비밀번호가 쓰입니다.");
+  assert.equal(dbSourceAskDest("analytics", "db.example.com", true),
+    "이 값은 워크스페이스 금고에 DB 소스 «analytics» 의 접속 비밀번호로 저장되고, db.example.com 에 접속할 때 쓰입니다. 이미 저장된 값을 바꿉니다.");
+  for (const d of [dbSourceAskDest("a", null, false), dbSourceAskDest("a", null, true), dbSourceAskDest("a", "h.example.com", false), dbSourceAskDest("a", "h.example.com", true)]) {
+    assert.ok(d.endsWith("다."), d);
+  }
+});
+
+t("[B10] 예약 kind(db_source_password)는 본인 금고 자리로 요청할 수 없다 — 대소문자 · 공백을 바꿔도 · 마스터키가 있어도", () => {
+  for (const k of ["db_source_password", " DB_SOURCE_PASSWORD ", "Db_Source_Password"]) {
+    assert.deepEqual(vaultAskVerdict(k, "analytics", true), { ok: false, reason: "reserved" }, k);
+    assert.deepEqual(vaultAskVerdict(k, "", false), { ok: false, reason: "reserved" }, k);
+  }
+});
 
 console.log(`\n${pass} passed`);

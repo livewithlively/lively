@@ -456,6 +456,104 @@ t("참조: 형식이 틀린 저장소 참조는 참조 형식 오류", async () 
   setup();
   assert.equal((await reasonOf(readDbSecret("gcp-sm:Bad/x"))).reason, "bad_ref");
 });
+// ── 라이블리 금고(lively:<소스 이름>, #5999) — 가짜 금고를 끼워 읽기 · 기억 · 다시 읽기 · 까닭을 본다(실제 금고 표는 pg 시험) ──
+//  사양: 값은 사람이 넣은 그대로 비밀번호다(JSON 해석 없음). 5분 기억 · fresh · forget · 판 번호는 클라우드 참조와 한 벌.
+//   칸이 비었으면 not_found · 금고가 꺼졌으면 vault_off · 값을 못 풀면 bad_value · 금고 표에 닿지 못하면 unavailable(옛 값으로 버틴다).
+const LREF = "lively:analytics";
+type VaultRead = Awaited<ReturnType<SecretStoreDeps["livelyVault"]>>;
+let vaultCalls: string[] = [];
+const vaultOf = (answer: () => VaultRead | Promise<VaultRead>): Partial<SecretStoreDeps> => {
+  vaultCalls = [];
+  return { livelyVault: async (name) => { vaultCalls.push(name); return answer(); } };
+};
+t("lively: 금고의 값을 그 소스 이름으로 읽는다 — 클라우드 저장소에는 묻지 않는다", async () => {
+  setup(vaultOf(() => ({ ok: true, password: MARKER })));
+  assert.deepEqual(await readDbSecret(LREF), { password: MARKER });
+  assert.deepEqual(vaultCalls, ["analytics"]);
+  assert.equal(meta.calls.length + sm.calls.length + awsCalls.length, 0);
+});
+t("lively: 값은 그대로 비밀번호다 — «{» 로 시작해도 JSON 으로 읽지 않는다 · 사용자 이름을 꺼내지 않는다", async () => {
+  const json = `{"username":"u","password":"${MARKER}"}`;
+  setup(vaultOf(() => ({ ok: true, password: json })));
+  assert.deepEqual(await readDbSecret(LREF), { password: json });
+  setup(vaultOf(() => ({ ok: true, password: `{${MARKER}` })));
+  assert.deepEqual(await readDbSecret(LREF), { password: `{${MARKER}` });
+});
+t("lively: 5분 안에는 금고에 다시 묻지 않고, 지나면 다시 묻는다 · fresh 는 바로 묻는다 · forget 하면 다시 묻는다", async () => {
+  setup(vaultOf(() => ({ ok: true, password: MARKER })));
+  await readDbSecret(LREF);
+  clock += SECRET_TTL_MS - 1;
+  await readDbSecret(LREF);
+  assert.equal(vaultCalls.length, 1);
+  clock += 1;
+  await readDbSecret(LREF);
+  assert.equal(vaultCalls.length, 2);
+  await readDbSecret(LREF, { fresh: true });
+  assert.equal(vaultCalls.length, 3);
+  forgetDbSecret(LREF);
+  await readDbSecret(LREF);
+  assert.equal(vaultCalls.length, 4);
+});
+t("lively: 사람이 값을 바꾸면 판 번호가 오른다(풀이 «다시 붙어 볼 만한가» 를 이것으로 가린다) · 같은 값이면 그대로", async () => {
+  let value = MARKER;
+  setup(vaultOf(() => ({ ok: true, password: value })));
+  assert.equal(secretVersion(LREF), 0);
+  await readDbSecret(LREF);
+  assert.equal(secretVersion(LREF), 1);
+  await readDbSecret(LREF, { fresh: true });
+  assert.equal(secretVersion(LREF), 1);
+  value = `${MARKER}-new`;
+  assert.deepEqual(await readDbSecret(LREF), { password: MARKER }, "기억한 값이 아직 쓰인다(넣는 쪽이 forget 을 부르기 전)");
+  forgetDbSecret(LREF);
+  assert.deepEqual(await readDbSecret(LREF), { password: `${MARKER}-new` });
+  assert.equal(secretVersion(LREF), 2);
+});
+t("lively: 칸이 비었으면 not_found — 받는 방법(session_ask_secret · 소스 이름)을 말한다", async () => {
+  setup(vaultOf(() => ({ ok: false, why: "empty" })));
+  const r = await reasonOf(readDbSecret(LREF));
+  assert.equal(r.reason, "not_found");
+  assert.match(r.message, /session_ask_secret \{ db_source: "analytics" \}/);
+  assert.match(r.message, /lively:analytics/);
+});
+t("lively: 금고가 꺼졌으면 vault_off · 값을 못 풀면 bad_value — 둘 다 기억한 옛 값으로 버티지 않는다", async () => {
+  let answer: VaultRead = { ok: true, password: MARKER };
+  setup(vaultOf(() => answer));
+  await readDbSecret(LREF);
+  clock += SECRET_TTL_MS;
+  answer = { ok: false, why: "vault-off" };
+  const off = await reasonOf(readDbSecret(LREF));
+  assert.equal(off.reason, "vault_off");
+  assert.match(off.message, /금고 꺼짐/);
+  answer = { ok: false, why: "undecryptable" };
+  const bad = await reasonOf(readDbSecret(LREF));
+  assert.equal(bad.reason, "bad_value");
+  assert.match(bad.message, /다시 받으세요/);
+});
+t("lively: 금고 표에 닿지 못하면 unavailable — 기억한 값이 있으면 그것으로 버티고(1시간까지), fresh 는 버티지 않는다", async () => {
+  let down = false;
+  setup({ livelyVault: async () => { if (down) throw new Error(`connect ECONNREFUSED ${MARKER.length}`); return { ok: true, password: MARKER }; } });
+  await readDbSecret(LREF);
+  down = true;
+  clock += SECRET_TTL_MS;
+  assert.deepEqual(await readDbSecret(LREF), { password: MARKER });
+  assert.equal((await reasonOf(readDbSecret(LREF, { fresh: true }))).reason, "unavailable");
+  clock += SECRET_MAX_STALE_MS;
+  assert.equal((await reasonOf(readDbSecret(LREF))).reason, "unavailable");
+});
+t("lively: 첫 읽기가 실패하면 버틸 값이 없어 그대로 낸다 · 다른 소스의 기억을 쓰지 않는다", async () => {
+  setup({ livelyVault: async (name) => (name === "analytics" ? { ok: true, password: MARKER } : { ok: false, why: "empty" }) });
+  await readDbSecret(LREF);
+  assert.equal((await reasonOf(readDbSecret("lively:billing"))).reason, "not_found");
+  assert.equal(secretVersion("lively:billing"), 0);
+});
+t("lively: 꼴이 깨진 참조는 금고에 묻지 않고 bad_ref", async () => {
+  setup(vaultOf(() => ({ ok: true, password: MARKER })));
+  assert.equal((await reasonOf(readDbSecret("lively:"))).reason, "bad_ref");
+  assert.equal((await reasonOf(readDbSecret("lively:a b"))).reason, "bad_ref");
+  assert.equal((await reasonOf(readDbSecret("Lively:analytics"))).reason, "bad_ref");
+  assert.deepEqual(vaultCalls, []);
+});
+
 t("오류에 소스 이름 붙이기(withSource)", async () => {
   const e = new DbSecretError("permission_denied", GREF, "d", { providerCode: "403 PERMISSION_DENIED" }).withSource("analytics");
   assert.equal(e.reason, "permission_denied");

@@ -21,7 +21,7 @@ import mysql from "mysql2/promise";
 import awsSslProfiles from "aws-ssl-profiles";
 import { getSourceConfig, readSourceSecret, type DbSource } from "./sources.js";
 import { getRuntimeConfig } from "../org/store.js";
-import { inspectMysqlUrl, isSecretRefAllowed, pinHost, type MysqlSslMode } from "./source-guard.js";
+import { inspectMysqlUrl, assertSecretRefUsable, pinHost, type MysqlSslMode } from "./source-guard.js";
 import { isSecretStoreRef } from "./secret-ref.js";
 import { secretAuthRetryFailed } from "./secret-store.js";
 import { logger } from "../log.js";
@@ -163,7 +163,7 @@ export function invalidateMysqlPool(source: string): void {
 }
 
 // url(mysql://user@host:port/db[?ssl=require]) → mysql2 풀 옵션. 비번은 auth_ref 화이트리스트 해소(환경변수 이름 =
-//  process.env · gcp-sm:/aws-sm: = 시크릿 저장소, #1764), host 는 pinHost 로 IP 핀(DNS 리바인딩 차단 — allowed_db_hosts 면
+//  process.env · gcp-sm:/aws-sm: = 시크릿 저장소, #1764 · lively:<소스 이름> = 라이블리 금고, #5999), host 는 pinHost 로 IP 핀(DNS 리바인딩 차단 — allowed_db_hosts 면
 //  사설도 허용). pg resolvePgPoolSpec 미러. freshSecret = 기억한 시크릿을 건너뛰고 다시 읽는다(인증 실패 뒤).
 async function resolveMysqlPoolOptions(src: DbSource, freshSecret = false): Promise<MysqlResolved> {
   if (src.authMode !== "password") {
@@ -177,9 +177,7 @@ async function resolveMysqlPoolOptions(src: DbSource, freshSecret = false): Prom
   const storeRef = isSecretStoreRef(src.secretSource) ? src.secretSource : null;
   let password: string | undefined;
   if (src.secretSource) {
-    if (!isSecretRefAllowed(src.secretSource, rc.allowed_db_secret_refs)) {
-      throw new Error(`db source '${src.name}' auth_ref '${src.secretSource}' 가 허용목록(allowed_db_secret_refs)에 없습니다`);
-    }
+    assertSecretRefUsable(src.name, src.secretSource, rc.allowed_db_secret_refs); // 허용 목록 또는 lively:<이 소스 이름>(#5999) — pg 와 한 판정
     if (!storeRef) password = process.env[src.secretSource] || undefined;
   }
   const ip = await pinHost(mi.host, rc.allowed_db_hosts); // 검증 + IP 핀

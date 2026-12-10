@@ -106,6 +106,11 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "코드를 받아올 열쇠를 만들어 등록하고, 받아올 저장소를 찾습니다.",
     description: "코드 저장소를 라이블리에 잇는다 — SSH 키를 만들어 깃허브·깃랩·다른 Git 서버 계정에 등록하고 받아올 저장소를 찾는다. 이슈·PR 수집은 liv-connect-github·gitlab. 트리거 «코드 저장소 연결» / «git 인증» / «레포 등록».",
   },
+  {
+    id: "liv-connect-db", source: "db", label: "데이터베이스 연결",
+    summary: "AI가 조회할 데이터베이스를 등록하고 조회되는지 확인합니다.",
+    description: "데이터베이스(PostgreSQL·MySQL·Supabase·Neon·RDS·Cloud SQL)를 AI 가 조회하게 등록한다 — 접속 주소 찾기, 등록, 비밀번호는 안전 입력칸으로, 조회 확인. 관리자만. 트리거 «DB 연결» / «데이터베이스 연결» / «Supabase 연결».",
+  },
   // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
   //  두지 않는다: 대소문자를 가리지 않는 파일시스템(macOS)에서 CLAUDE.md 로 읽혀 이 폴더를 만지는 AI 세션에 지시문으로 주입된다.
   {
@@ -119,7 +124,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
  * 앱 스킬이 아닌 것 — 상태 도구(org_connect_status)의 앱 목록과 짝이 없고 «길 고르기» 절도 없다: 입구(liv-connect) ·
  *  Claude 커넥터 길 · 코드 저장소(#5999). 시험이 «앱 스킬» 을 셀 때 이 표를 뺀다.
  */
-export const CONNECT_NON_APP_SKILLS: ReadonlySet<string> = new Set(["liv-connect", "liv-connect-claude", "liv-connect-git"]);
+export const CONNECT_NON_APP_SKILLS: ReadonlySet<string> = new Set(["liv-connect", "liv-connect-claude", "liv-connect-git", "liv-connect-db"]);
 
 /** 모든 연결 스킬 끝에 붙는 공통 부분의 원본 키. */
 export const CONNECT_COMMON_SOURCE = "_common";

@@ -419,6 +419,11 @@ async function PAGE_MAIN() {
     out.app = { start: D2.start.map((x) => x.text), view: a.view };
     //  브라우저가 없는 화면(브라우저로 연 웹) — 맡기는 줄이 서지 않는다.
     await mount("normal", { pane: "_git" }); await sleep(160); out.webBar = !!bar();
+    //  데이터베이스 줄(관리자) — [연결] 이 데이터베이스 스킬의 말로 세션에 맡긴다.
+    const D3 = mkDrive();
+    srv = base(); await mount("normal", { drive: D3, admin: true }); await sleep(120);
+    await press(row("db:supabase").querySelector(".cnh-row-go"), 200); const dbs = snap();
+    out.db = { start: D3.start.map((x) => x.text), view: dbs.view, plan: dbs.plan.steps.map((x) => x[0]) };
     return out;
   });
   D = mkDrive();
@@ -948,6 +953,7 @@ t("D1 ★ 상세의 [연결] 도 세션에 맡긴다 — 코드 저장소 상세
   assert.equal(r.view, "run"); assert.equal(r.plan.length, 1); assert.notEqual(r.plan[0][1], "done", "★ 맡기자마자 끝난 칸이 됐다");
   assert.equal(r.appBtn, "연결"); assert.deepEqual(r.app, { start: ["라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW], view: "run" });
   assert.equal(r.webBar, false, "브라우저가 없는 화면에 맡기는 줄이 섰다");
+  assert.deepEqual(r.db, { start: ["라이블리 liv-connect-db 스킬로 Supabase 데이터베이스를 연결해 줘." + HOW], view: "run", plan: ["db:supabase"] }, "★ 데이터베이스 줄이 세션에 맡겨지지 않는다");
 });
 //  (#5999 · 2026-12-10 상민) 종전 S2 «코드 저장소 줄은 세션에 맡기지 않는다» 를 갈음한다 — 평상시에는 그 줄도 세션에 맡긴다.
 t("S2 ★ 코드 저장소 줄의 [연결] 도 세션에 맡긴다(저장소 스킬의 말) — 브라우저가 없는 화면에서는 등록 화면을 연다(지금 줄은 누른 줄 하나)", () => {
