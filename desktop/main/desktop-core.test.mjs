@@ -4199,7 +4199,11 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.match(sa, /return \{ \.\.\.out, state: computerState\(\) \};/, "답에 새 상태를 안 싣는다");
     //  그 동작들을 부르는 다른 길이 없다 — 설치는 확인 뒤 한 곳, 키트 업데이트는 다리 한 곳.
     //  #6015 — AI 로그인이 그 도구가 없을 때 도구만 깐다(computerAiLogin). 그 자리도 확인 뒤다(ai-login-local.test.mjs L21 이 순서를 동작으로 본다).
-    assert.equal(main.split("applySetup(").length - 1, 3, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 로그인의 도구 설치여야 한다)");
+    //  #6015 — 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치»(auto-tool.mjs). 그 자리도 네이티브 확인 뒤다(auto-tool.test.mjs B1 · B10 · B11 이 순서를 동작으로 보고, D2 가 묻는 창을 본다).
+    assert.equal(main.split("applySetup(").length - 1, 4, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 로그인의 도구 설치 + 앱이 권한 도구 설치여야 한다)");
+    const at = main.indexOf("const autoTool = createAutoTool({"); assert.ok(at > 0);
+    const auto = main.slice(at, main.indexOf("\n});\n", at));
+    order(auto, "confirm: (target) => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "apply: (target) => applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");
     assert.equal(main.split('start("update"').length - 1, 1, "키트 업데이트를 부르는 자리가 다리 말고도 있다");
     //  노드 시작은 세 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
     //  자리마다 그 줄을 품은 최상위 구문(0열에서 시작하는 주석 아닌 줄)을 찾아 이름을 댄다.
