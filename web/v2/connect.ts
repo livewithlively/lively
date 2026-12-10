@@ -143,9 +143,20 @@ function dataSect(title: string, note: string, body: Node): HTMLElement {
     el('div', { class: 'cn-gh' }, el('b', { text: title }), el('span', { class: 'h', text: note })), body);
 }
 
-export async function renderConnectData(host: HTMLElement, page: string): Promise<void> {
+/** (#5999) 상세의 연결을 AI 세션에 맡기는 길 — 연결 화면이 건넨다(데스크톱 앱 · 연결된 AI 가 있을 때만). label 은 맡길 줄의 이름. */
+export interface ConnectAiHook { connect(): void; label: string }
+
+export async function renderConnectData(host: HTMLElement, page: string, opts: { ai?: ConnectAiHook | null } = {}): Promise<void> {
   const git = page === '_git';
   const body = el('div', {});
+  //  (#5999) 맡길 길이 있으면 머리 아래에 한 줄 — 아래의 직접 등록 칸은 그대로 둔다(세션이 막혔을 때 · 손으로 고칠 때).
+  const aiBar = opts.ai ? el('div', { class: 'cn-aibar' },
+    el('div', { class: 'cn-aibar-t' },
+      el('b', { text: 'AI가 대신 연결해요' }),
+      el('span', { text: git
+        ? '저장소가 있는 곳에 로그인만 해 주시면, 열쇠를 만들어 등록하고 받아올 저장소를 찾아 둬요.'
+        : '데이터베이스가 있는 곳에 로그인만 해 주시면, 주소를 찾아 등록하고 조회되는지 확인해요. 비밀번호는 한 번만 안전 입력칸에 넣어요.' })),
+    el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '연결', onclick: () => opts.ai!.connect() })) : null;
   host.replaceChildren(el('div', { class: 'v2-wide v2-connect-app' },
     backLink(),
     el('div', { class: 'cn-head' },
@@ -155,6 +166,7 @@ export async function renderConnectData(host: HTMLElement, page: string): Promis
         el('p', { class: 'v2-desc', style: 'margin-top:4px', text: git
           ? '우리 코드 저장소를 등록하고, 코드를 받아오고 올릴 때 쓰는 열쇠를 여기 둡니다.'
           : 'AI가 조회할 수 있는 데이터베이스를 등록하고, 어느 테이블까지 어떻게 보여줄지 정합니다.' }))),
+    aiBar,
     body));
 
   const panel = el('div', {});
@@ -363,7 +375,7 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
 }
 
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
-export async function renderConnectApp(host: HTMLElement, key: string): Promise<void> {
+export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   let v: SvcView;
@@ -377,7 +389,7 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   const connStatus = await loadConnectStatus().catch(() => null);
   //  길 목록에 원래 없는 앱(관리자가 등록한 앱 · 내려 둔 앱)은 길 칸을 세우지 않는다 — «못 읽음» 과 다르다(routesAppFor).
   const connApp = routesAppFor(connStatus, svc.key, svc.label);
-  const reload = () => { void renderConnectApp(host, key); };
+  const reload = () => { void renderConnectApp(host, key, opts); };
   const oc = svc.oauth ? v.oauthMap.get(svc.oauth) : null;
   const cred = svc.token ? v.credMap.get(svc.token) : null;
   const viaOAuth = !!oc?.connected;
@@ -634,6 +646,7 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
     : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
   const parts = connApp ? routeParts(connApp, {
     startAppConnect, toCollect, openToken: svc.token ? () => openToken(svc, reload) : null, reload, canManage: isAdmin,
+    aiConnect: opts.ai ? () => opts.ai!.connect() : null,
   }) : null;
   //  «지식으로 정리» — 이 앱의 정리 규칙(증류기)이 있을 때만 줄이 선다. 워크스페이스 설정이라 관리 권한이 있는 사람만 켜고 끈다.
   const distillHost = el('div');

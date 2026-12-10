@@ -369,9 +369,51 @@ t("W3 ★ AI 가 조작할 브라우저가 없으면(브라우저로 연 웹) �
   assert.equal(need().connectWay({ kind: "app" }, { aiOn: 1, canDrive: false }), "detail");
   assert.equal(need().connectWay({ kind: "app" }, { aiOn: 0, canDrive: false }), "detail");
 });
-t("W4 ★ 앱이 아닌 줄(코드 저장소 · 데이터베이스)은 늘 상세다 — 세션에 맡기지 않는다", () => {
-  assert.equal(need().connectWay({ kind: "data" }, { aiOn: 1, canDrive: true }), "detail");
-  assert.equal(need().connectWay({ kind: "data" }, { aiOn: 0, canDrive: true }), "detail");
+//  (#5999 · 2026-12-10 상민 «모든 외부 앱 + 코드 저장소 + DB 에 대해 사람이 할 일 없게») — 종전 W4 «앱이 아닌 줄은 늘 상세» 를 갈음한다.
+t("W4 ★ 평상시에는 코드 저장소 줄도 세션에 맡긴다 — AI 가 없으면 AI 계정부터 · 브라우저가 없으면 상세 · 데이터베이스 줄은 아직 상세", () => {
+  const git = { kind: "data", pane: "_git" }, db = { kind: "data", pane: "_db" };
+  assert.equal(need().connectWay(git, { aiOn: 1, canDrive: true }), "session");
+  assert.equal(need().connectWay(git, { aiOn: 0, canDrive: true }), "need-ai");
+  assert.equal(need().connectWay(git, { aiOn: 1, canDrive: false }), "detail");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: true }), "detail", "★ 데이터베이스 스킬이 서기 전에 세션에 맡긴다");
+  assert.equal(need().connectWay({ kind: "data" }, { aiOn: 1, canDrive: true }), "detail", "어느 묶음인지 모르는 데이터 줄은 상세");
+});
+t("W5 처음 설정의 데이터 줄은 종전대로 상세다 — 그 화면의 고르기 · 차례는 앱 줄만 다룬다 · AI 계정 줄은 어디서나 상세", () => {
+  assert.equal(need().connectWay({ kind: "data", pane: "_git" }, { aiOn: 1, canDrive: true, onboarding: true }), "detail");
+  assert.equal(need().connectWay({ kind: "app" }, { aiOn: 1, canDrive: true, onboarding: true }), "session");
+  assert.equal(need().connectWay({ kind: "ai" }, { aiOn: 1, canDrive: true }), "detail");
+});
+t("W6 데이터 줄을 맡기는 말 — 스킬 이름과 그 줄의 이름을 싣는다 · 이름이 없어도 스킬은 부른다", () => {
+  const db = need().connectSayData("db", "Supabase"), git = need().connectSayData("git", "다른 Git 서버");
+  assert.ok(db.includes("liv-connect-db") && db.includes("Supabase"), db);
+  assert.ok(git.includes("liv-connect-git") && git.includes("다른 Git 서버"), git);
+  assert.ok(need().connectSayData("db", "").includes("liv-connect-db"));
+  assert.ok(!db.includes("liv-connect-git") && !git.includes("liv-connect-db"));
+  for (const x of [db, git]) assert.ok(x.includes("브라우저"), "브라우저로 대신 한다는 말이 빠졌다");
+});
+t("W7 ★ 데이터 줄의 차례 칸 — 묶음(db · git)과 맡길 때의 글을 싣고, 말도 그 묶음의 스킬로 간다", () => {
+  const g = need().hubTiles(IN({ apps: [], repos: [], canDb: true, dbs: [{ driver: "postgres", host: "db.abc.supabase.co" }] }));
+  const supa = g.db.find((x) => x.key === "db:supabase"), pg = g.db.find((x) => x.key === "db:postgres"), other = g.code.find((x) => x.key === "code:other");
+  const plan = need().runPlan(null, [supa, pg, other]);
+  assert.deepEqual(plan.map((x) => [x.key, x.kind, x.from]), [["db:supabase", "db", "1곳 연결됨"], ["db:postgres", "db", "연결 전"], ["code:other", "git", "연결 전"]]);
+  assert.ok(need().planSay(plan[0]).includes("liv-connect-db"));
+  assert.ok(need().planSay(plan[2]).includes("liv-connect-git"));
+  //  앱 줄은 종전 그대로(from 없음).
+  assert.deepEqual(need().runPlan(null, [{ key: "app:slack", label: "슬랙", icon: "slack", kind: "app", pane: "slack", word: "x" }]), [{ key: "app:slack", kind: "app", label: "슬랙", icon: "slack" }]);
+});
+t("W8 ★ 데이터 칸의 끝 — 연결됨이고 맡길 때의 글과 달라져야 끝이다(이미 한 곳 있는 줄에 하나 더 맡겨도 곧바로 끝나지 않는다)", () => {
+  const it = { key: "db:supabase", kind: "db", label: "Supabase", icon: "supabase", from: "1곳 연결됨" };
+  assert.equal(need().planItemDone(it, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), false, "★ 글이 그대로인데 끝났다고 한다");
+  assert.equal(need().planItemDone(it, [{ key: "db:supabase", tone: "on", word: "2곳 연결됨" }], null), true);
+  const fresh = { ...it, from: "연결 전" };
+  assert.equal(need().planItemDone(fresh, [{ key: "db:supabase", tone: "off", word: "연결 전" }], null), false);
+  assert.equal(need().planItemDone(fresh, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), true);
+  assert.equal(need().planItemDone(fresh, [], null), false, "줄이 사라졌는데 끝났다고 한다");
+});
+t("W9 데이터 칸도 목록에 «연결 중» 얼굴이 선다(아직 연결 전인 줄) — 승인 칸은 줄이 없다", () => {
+  const steps = [{ item: { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" }, state: "done" }, { item: { key: "db:neon", kind: "db", label: "Neon", icon: "neon", from: "연결 전" }, state: "doing" },
+    { item: { key: "code:other", kind: "git", label: "다른 Git 서버", icon: "git", from: "연결 전" }, state: "wait" }];
+  assert.deepEqual(need().planFaces(steps, [{ key: "db:neon", tone: "off" }, { key: "code:other", tone: "off" }]), { "db:neon": "doing", "code:other": "next" });
 });
 t("W5 ★ AI 수를 모르면(NaN · 음수 · undefined) 연결된 것이 없다고 본다", () => {
   for (const n of [NaN, -1, undefined]) assert.equal(need().connectWay({ kind: "app" }, { aiOn: n, canDrive: true }), "need-ai", String(n));
@@ -443,13 +485,14 @@ t("LK5 linked 를 안 주면 연결됨 묶음(on)인지로 본다", () => {
 
 const GH = (bucket, word, linked) => ({ app: "github", label: "깃허브", bucket, word, ...(linked == null ? {} : { linked }) });
 const GL = (bucket, word, linked) => ({ app: "gitlab", label: "깃랩", bucket, word, ...(linked == null ? {} : { linked }) });
-t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태가 있으면 그 줄이 앱 줄(세션에 맡긴다 · 상세는 그 앱), 다른 Git 서버는 등록 줄 그대로", () => {
+t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태가 있으면 그 줄이 앱 줄(세션에 맡긴다 · 상세는 그 앱), 다른 Git 서버는 처음 설정에서 등록 줄 그대로", () => {
   const g = need().hubTiles(IN({ apps: [APPS[0], GH("off", "아직 연결 전", false), GL("off", "아직 연결 전 — 개인 토큰으로 연결해요", false)], repos: [] }));
   assert.deepEqual(g.apps.map((x) => x.key), ["app:slack"], "★ 외부 앱 묶음에 깃허브 · 깃랩이 또 선다");
   assert.deepEqual(g.code.map((x) => [x.key, x.kind, x.pane, x.tone, x.linked]), [
     ["code:github", "app", "github", "off", false], ["code:gitlab", "app", "gitlab", "off", false], ["code:other", "data", "_git", "off", undefined]]);
   assert.equal(need().connectWay(g.code[0], { aiOn: 1, canDrive: true }), "session", "깃허브 줄을 세션에 못 맡긴다");
-  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true }), "detail", "다른 Git 서버가 세션으로 간다");
+  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true }), "session", "(#5999) 다른 Git 서버도 평상시에는 세션에 맡긴다");
+  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 다른 Git 서버는 등록 줄 그대로");
   assert.equal(need().pickable(g.code[0]), true); assert.equal(need().pickable(g.code[2]), false);
 });
 t("CA2 깃허브 줄 — 등록된 저장소가 있으면 연결됨(아랫줄에 저장소 수) · 앱만 연결돼도 연결됨", () => {

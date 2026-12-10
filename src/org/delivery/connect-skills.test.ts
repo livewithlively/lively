@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CONNECT_SKILL_SOURCES } from "./connect-skills.sources.js";
 import {
-  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
+  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_NON_APP_SKILLS, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
   effectiveAsset, isLockedSkill, lockedSkillIds, withLockedAssets,
 } from "./connect-skills.js";
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
@@ -326,7 +326,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──
 {
   for (const spec of CONNECT_SKILL_SPECS) {
-    if (!/^liv-connect-/.test(spec.id) || spec.id === "liv-connect-claude") continue;
+    if (!/^liv-connect-/.test(spec.id) || CONNECT_NON_APP_SKILLS.has(spec.id)) continue;
     const body = assembleConnectBody(spec);
     assert.match(body, /^## 길 고르기$/m, `'${spec.id}' 에 «길 고르기» 절이 없다`);
     assert.ok(body.includes("`routes`") || body.includes("길은 개인 토큰(`token`) 하나"), `'${spec.id}' 가 길 목록을 안 읽는다`);

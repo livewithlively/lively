@@ -393,8 +393,12 @@ async function PAGE_MAIN() {
   D = mkDrive();
   await step("s2", async () => {
     srv = base(); await mount("normal", { drive: D });
-    await press(row("code:gitlab").querySelector(".cnh-row-go"), 120); const s = snap();
-    return { start: D.start.length, view: s.view, detail: s.detail, cur: curKeys(s), hash: location.hash };
+    await press(row("code:gitlab").querySelector(".cnh-row-go"), 160); const s = snap();
+    const out = { start: D.start.map((x) => x.text), view: s.view, plan: s.plan.steps.map((x) => x[0]) };
+    //  AI 가 조작할 브라우저가 없는 화면(브라우저로 연 웹)에서는 종전대로 등록 화면을 연다.
+    await mount("normal", {}); await press(row("code:gitlab").querySelector(".cnh-row-go"), 120); const w = snap();
+    out.web = { view: w.view, detail: w.detail, cur: curKeys(w), hash: location.hash };
+    return out;
   });
   D = mkDrive();
   await step("c2n", async () => {
@@ -448,9 +452,10 @@ async function PAGE_MAIN() {
     srv = base(); srv.apps = GHAPPS(); srv.repos = []; await mount("normal", { drive: D }); const s = snap();
     const gh = s.rows.find((x) => x.key === "code:github");
     await press(row("code:other").querySelector(".cnh-row-go"), 120); const o = snap();
-    const r = { apps: s.rows.filter((x) => x.key.startsWith("app:")).map((x) => x.key), code: s.rows.filter((x) => x.key.startsWith("code:")).map((x) => [x.key, x.tag, x.href, x.go]), ghLogo: gh.logo, otherStart: D.start.length, other: { view: o.view, detail: o.detail, hash: location.hash } };
+    const r = { apps: s.rows.filter((x) => x.key.startsWith("app:")).map((x) => x.key), code: s.rows.filter((x) => x.key.startsWith("code:")).map((x) => [x.key, x.tag, x.href, x.go]), ghLogo: gh.logo, otherStart: D.start.map((x) => x.text), other: { view: o.view, plan: o.plan.steps.map((x) => x[0]) } };
+    const before = D.start.length;
     await mount("normal", { drive: D }); await press(row("code:github").querySelector(".cnh-row-go"), 160); const g = snap();
-    r.gh = { start: D.start.slice(), view: g.view, plan: g.plan };
+    r.gh = { start: D.start.slice(before), view: g.view, plan: g.plan };
     return r;
   });
   await step("g2", async () => {
@@ -915,8 +920,12 @@ t("S1 ★ 묶음은 AI 계정 · 외부 앱 · 코드 저장소 · 데이터베�
   for (const x of a.rows.filter((y) => /^(code|db):/.test(y.key))) assert.deepEqual([x.logo, x.ini], [true, false], `${x.key} — 로고가 아니라 첫 글자 타일이다`);
   assert.deepEqual(keys(m, "app:"), ["app:google", "app:clickup", "app:slack", "app:notion", "app:linear"], "앱 차례 — 확인 필요 → 연결됨 → 연결 전 → 준비 필요");
 });
-t("S2 ★ 코드 저장소 줄의 [연결] 은 세션에 맡기지 않고 등록 화면을 연다 — 지금 줄은 누른 줄 하나다", () => {
-  assert.deepEqual(got("s2"), { start: 0, view: "detail", detail: true, cur: ["code:gitlab"], hash: "#/connect/_git" });
+//  (#5999 · 2026-12-10 상민) 종전 S2 «코드 저장소 줄은 세션에 맡기지 않는다» 를 갈음한다 — 평상시에는 그 줄도 세션에 맡긴다.
+t("S2 ★ 코드 저장소 줄의 [연결] 도 세션에 맡긴다(저장소 스킬의 말) — 브라우저가 없는 화면에서는 등록 화면을 연다(지금 줄은 누른 줄 하나)", () => {
+  const r = got("s2");
+  assert.deepEqual(r.start, ["라이블리 liv-connect-git 스킬로 깃랩의 코드 저장소를 연결해 줘." + HOW]);
+  assert.equal(r.view, "run"); assert.deepEqual(r.plan, ["code:gitlab"]);
+  assert.deepEqual(r.web, { view: "detail", detail: true, cur: ["code:gitlab"], hash: "#/connect/_git" });
 });
 t("N1 ★ 평상시 AI 계정 — 접지 않고 AI 마다 칸 하나(외부 앱 칸과 같은 모양 · 한 줄에 셋). 연결 전은 [연결], «다른 AI 연결» 글줄이 없다", () => {
   const r = got("n1");
@@ -934,12 +943,13 @@ t("N2 ★ 자료 정리 승인이 저장된 AI 에만 작은 표 «자료 정리
 });
 
 const SEAT = "라이블리 liv-connect 스킬로 Claude 자료 정리 승인을 해 줘. 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
-t("G1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 깃허브 줄 [연결] 은 세션에 맡기고(깃허브 말), 다른 Git 서버 [연결] 은 등록 화면이다", () => {
+t("G1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 깃허브 줄 [연결] 은 세션에 맡기고(깃허브 말), 다른 Git 서버 [연결] 도 세션에 맡긴다(저장소 스킬의 말 · #5999)", () => {
   const r = got("g1");
   assert.deepEqual(r.apps.filter((k) => /github|gitlab/.test(k)), [], "★ 외부 앱 묶음에 깃허브 · 깃랩이 또 선다");
   assert.deepEqual(r.code, [["code:github", "A", "#/connect/github", "연결"], ["code:gitlab", "A", "#/connect/gitlab", "연결"], ["code:other", "A", "#/connect/_git", "연결"]]);
   assert.equal(r.ghLogo, true);
-  assert.deepEqual({ start: r.otherStart, ...r.other }, { start: 0, view: "detail", detail: true, hash: "#/connect/_git" });
+  assert.deepEqual(r.otherStart, ["라이블리 liv-connect-git 스킬로 다른 Git 서버의 코드 저장소를 연결해 줘." + HOW]);
+  assert.deepEqual(r.other, { view: "run", plan: ["code:other"] });
   assert.deepEqual(r.gh.start, [{ text: "라이블리 liv-connect 스킬로 깃허브 연결해 줘." + HOW, fromWelcome: false }]);
   assert.equal(r.gh.view, "run"); assert.deepEqual(r.gh.plan.steps.map((x) => x[0]), ["code:github"]);
 });
