@@ -219,12 +219,13 @@ check(/addEventListener\('auxclick'[\s\S]*?e\.button !== 1[\s\S]*?if \(!pinned &
 check(/beginTabDrag\(dragHost, zone, key, w, e\)/.test(tabElFn) && !/draggable/.test(tabElFn), "S3 끌기는 포인터 끌기(pane-tabdrag) — HTML5 draggable 이 아니다");
 check(/if \(consumeDragClick\(\)\) return; (?:if \(reselect\(zone, key\)\) return; )?activate\(zone, key\)/.test(tabElFn), "S3b 끌기로 끝난 누름은 켜기로 치지 않는다(«처음으로»보다도 먼저 거른다 — X5)");
 check(!/data-n/.test(tabElFn), "S4 아이콘 어깨의 번호(data-n)는 걷혔다");
-const dropFn = fn("  function dropTab(zone: Zone, key: TabKey, o?: { paint?: boolean }): void {");
+const dropFn = fn("  function dropTab(zone: Zone, key: TabKey, o?: { paint?: boolean; move?: boolean }): void {");
 check(/const kin = isFileTab\(key\) \? \[isFileTab, \(k: TabKey\) => tabBase\(k\) === 'files'\]\s*: isKdocTab\(key\) \? \[isKdocTab, \(k: TabKey\) => tabBase\(k\) === 'knowledge'\] : \[\];/.test(dropFn)
-  && /const inApp = real === 'side' && !DERIVED_TABS\.has\(tabBase\(key\)\);/.test(dropFn)
+  && /const inApp = real === 'side' && !narrow\(\) && !o\?\.move && !DERIVED_TABS\.has\(tabBase\(key\)\);/.test(dropFn)
+  && /dropTab\(from, key, \{ paint: false, move: true \}\);/.test(PANES)
   && /lay\.act\[real\] = inApp \? landingInApp\(before, key, \(k\) => appOf\(k\) === app, kin\) : landingAfterClose\(before, key, kin\);/.test(dropFn)
   && /if \(inApp && !lay\.act\[real\]\) blankApp = app;/.test(dropFn),
-  "S5 켜진 탭을 닫으면 자리 규칙 — 곁칸은 같은 앱 안에서만(landingInApp, 없으면 그 앱의 빈 화면 #5577) · 뷰어는 뷰어·자료, 지식 문서는 지식 문서·목록이 식구");
+  "S5 켜진 탭을 닫으면 자리 규칙 — 곁칸은 같은 앱 안에서만(landingInApp, 없으면 그 앱의 빈 화면 #5577 — 좁은 폭 · 옮기기는 종전대로) · 뷰어는 뷰어·자료, 지식 문서는 지식 문서·목록이 식구");
 check(!/landingAfterClose\([^)]*recent/.test(PANES), "S5a «최근에 본 탭» 으로 가던 길은 걷혔다");
 check(!/list\[Math\.max\(0, i - 1\)\]/.test(PANES), "S5b 종전 규칙(왼쪽 이웃)은 걷혔다");
 check(dropFn.length > 0 && !/saveAct\(/.test(dropFn), "S5c dropTab 은 세션 기억(saveAct)을 쓰지 않는다 — 세션을 갈아 끼울 때도 불려 새 세션의 기억을 덮어썼다(격리 리뷰)");

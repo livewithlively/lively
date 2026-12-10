@@ -65,7 +65,7 @@
 //  E6 기본 탭 넷(콘솔 · 프로젝트 · 자료 · 지식)엔 × 가 없다 · E6b 독 메뉴 «닫기» 에서도 빠진다 · E6c «다른 탭 닫기» 는 그 앱의 줄 안에서만
 //  E2 웹 둘 — 켜진 것을 닫으면 다른 웹(옆 뷰어가 아니라) · E1 마지막 웹 → 웹의 빈 화면(독 [웹] 그대로 · 주소칸 · [＋ 새 탭]) · E1b 다시 그려도 그대로
 //  E8 빈 화면 주소칸 Enter → 새 웹 탭(E8b 조합 중 Enter 는 아님) · E9 빈 화면에서 독의 다른 앱 → 그 앱 · E3 · E4 뷰어 → 다른 뷰어 → 자료
-//  E14 좁은 폭(서랍)은 종전대로 · E17 곁칸 자료 탭엔 «자료» 글자가 없다(맨 위면 경로 칸이 비고, 하위면 맨 위 칸이 아이콘만)
+//  E14 좁은 폭(서랍)은 종전대로(저장되는 켜진 탭까지) · E18 다른 세션으로 갈아 끼우면 빈 화면은 걷힌다 · E19 «기본 배치로» 는 문서 탭의 기억도 지운다 · E17 곁칸 자료 탭엔 «자료» 글자가 없다(맨 위면 경로 칸이 비고, 하위면 맨 위 칸이 아이콘만)
 //  (E7 옛 배치에 없던 기본 탭이 서는 것은 B0 · B3c · M1 이, E12 답 글의 지식 링크 → 문서 탭은 pane-our-link-runtime L4 가, E15 아래 칸의 옛 규칙은 B4 · B4b 가,
 //   E16 landingInApp 의 값은 pane-tabs C7–C13 이 본다)
 //  E1 페이지 오류 없음(그리는 중에 던진 것). 마운트 자체가 던지면(TDZ 등) 그 장면이 «장면이 던졌다» 로 실패한다
@@ -551,6 +551,12 @@ async function PAGE_MAIN() {
       w.querySelector(".pn-tab").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); await sleep(60);
       w.querySelector(".pn-tab-x")?.click(); await sleep(100); kn.E5last = { was: k, act: actTab("side"), dock: dockOn(), left: kdocKeys().length };
     }
+    //  E19 «기본 배치로» 로 걷힌 문서 탭은 기억도 지워진다(닫은 탭 더미를 거치지 않는 길 — 기억만 남아 쌓이지 않게)
+    await openRow("문서 B");
+    const memKeys = () => Object.keys(JSON.parse(localStorage.getItem("pn_kdoc_v1") || "{}")).filter((k) => k.startsWith("7:"));
+    kn.E19pre = memKeys().length;
+    await openAdd(); await clickFoot("기본 배치로"); await sleep(150);
+    kn.E19 = { mem: memKeys().length, kdocs: kdocKeys().length, tabs: tabNames("side") };
     window.__kn = null;
   } catch (e) { R.errK = String(e && e.stack || e); }
 
@@ -625,8 +631,16 @@ async function PAGE_MAIN() {
       await mount();
       w.E14pre = actKey();
       xOf("web")?.click(); await sleep(150);
-      w.E14 = { act: actKey(), blank: blank(), keys: keys() };
+      w.E14 = { act: actKey(), blank: blank(), keys: keys(), saved: store().p[7].act.side };
     } finally { window.matchMedia = realMM; }
+    //  E18 다른 세션으로 갈아 끼우면 빈 화면은 걷힌다(셸은 그대로 살고 세션만 바뀐다 — 앞 세션의 빈 화면이 남지 않게)
+    const lay4 = { main: ["sessions"], side: ["console", "files", "tasks", "knowledge", "web"], bottom: [], act: { main: "sessions", side: "web", bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+    const st4 = store(); st4.p[7] = lay4; st4.last = lay4; localStorage.setItem(LAYOUT, JSON.stringify(st4)); localStorage.removeItem("pn_act_by_sess");
+    await mount(7, "s1");
+    w.E18pre = actKey();
+    xOf("web")?.click(); await sleep(150); w.E18blank = blank();
+    handle.newSession(); await sleep(250);
+    w.E18 = { act: actKey(), blank: blank() };
   } catch (e) { R.errW = String(e && e.stack || e); }
 
   R.pageErrors = pageErrors;
@@ -747,6 +761,7 @@ check(/첫 판/.test(kn.K19a || "") && /둘째 판/.test(kn.K19b || "") && kn.K1
 check(kn.K15 === "37px", "K15 떠 있는 독이 마지막 줄을 가리지 않는다 — 읽기 스크롤 끝에 독 높이만큼 빈자리", kn.K15);
 check(!!kn.E13 && kn.E13.before.length >= 5 && J(kn.E13.after) === J(kn.E13.before) && !kn.E13.after.includes("kdoc#99") && kn.E13.tabs.includes("문서 A") && kn.E13doc === "문서 A",
   "E13 다시 열어도 문서 탭은 이름 · 펴 둔 문서까지 그대로 · 무엇을 펼지 모르는 문서 탭은 걷힌다", { e13: kn.E13, doc: kn.E13doc });
+check(kn.E19pre === 1 && !!kn.E19 && kn.E19.mem === 0 && kn.E19.kdocs === 0 && J(kn.E19.tabs) === J(["콘솔", "자료", "프로젝트", "지식"]), "E19 «기본 배치로» — 문서 탭이 걷히며 그 기억도 지워진다 · 기본 탭 넷은 그대로", { pre: kn.E19pre, E19: kn.E19 });
 check(!!kn.E5last && kn.E5last.left === 0 && kn.E5last.act === "지식" && kn.E5last.dock === "knowledge", "E5 마지막 문서 탭을 닫으면 [지식](목록)으로 — 다른 앱으로 넘어가지 않는다", kn.E5last);
 const w = R.w || {};
 check(Array.isArray(w.E6x) && w.E6x.length === 4 && w.E6x.every(([, has, x]) => has && !x), "E6 기본 탭 넷(콘솔 · 프로젝트 · 자료 · 지식)엔 × 가 없다", w.E6x);
@@ -762,7 +777,9 @@ check(Array.isArray(w.E6menu1) && w.E6menu1.length > 0 && !w.E6menu1.some((x) =>
   "E6b 독 메뉴 «닫기» — 자료가 기본 탭 하나뿐이면 그 줄이 없다 · 둘째 자료가 있으면 그것만 닫는다(첫 자료는 그대로)", { m1: w.E6menu1, m2: w.E6menu2, after: w.E6after });
 check(/^다른 탭 닫기/.test(w.E6cLabel || "") && J(w.E6cPre) === J(["console", "files", "tasks", "knowledge", "web", "editor", "web#2"]) && !!w.E6c && J(w.E6c.keys) === J(["console", "files", "tasks", "knowledge", "web", "editor"]) && w.E6c.act === "web",
   "E6c 웹 탭 우클릭 «다른 탭 닫기» — 그 줄(웹)의 다른 탭만 닫는다 · 뷰어 · 기본 탭은 그대로", { label: w.E6cLabel, pre: w.E6cPre, E6c: w.E6c });
-check(w.E14pre === "web" && !!w.E14 && w.E14.blank === null && !!w.E14.act && w.E14.act !== "web", "E14 좁은 폭(서랍)은 종전대로 — 마지막 웹을 닫으면 다른 탭이 켜진다(빈 화면 없음)", { pre: w.E14pre, E14: w.E14 });
+check(w.E14pre === "web" && !!w.E14 && w.E14.blank === null && !!w.E14.act && w.E14.act !== "web" && !!w.E14.saved && w.E14.saved !== "web",
+  "E14 좁은 폭(서랍)은 종전대로 — 마지막 웹을 닫으면 다른 탭이 켜진다(빈 화면 없음) · 저장되는 켜진 탭도 종전대로(비지 않는다)", { pre: w.E14pre, E14: w.E14 });
+check(w.E18pre === "web" && w.E18blank === "web" && !!w.E18 && w.E18.blank === null && !!w.E18.act, "E18 다른 세션으로 갈아 끼우면 앞 세션의 빈 화면은 걷힌다", { pre: w.E18pre, blank: w.E18blank, E18: w.E18 });
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음(마운트 · 그리기)", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);

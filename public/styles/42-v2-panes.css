@@ -199,8 +199,8 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-pane-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .pn-pane-empty { margin: auto; padding: 24px; text-align: center; }
 /* #5577 앱의 빈 화면 — 곁칸에서 그 앱의 마지막 탭을 닫았을 때(panes.ts blankPage). 다른 앱으로 넘어가지 않고 여기 머문다.
-   웹은 크롬 새 탭처럼 주소칸 하나, 다른 앱은 다시 여는 단추. 아이콘 칩은 독 타일과 같은 앱 색(--ac). */
-.pn-blank { margin: auto; width: 100%; max-width: 420px; padding: 32px 22px 48px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+   웹은 크롬 새 탭처럼 주소칸 하나(위쪽 삼분의 일 — 키 큰 곁칸 한가운데면 눈이 안 간다), 다른 앱은 다시 여는 단추. 아이콘 칩은 독 타일과 같은 앱 색(--ac). */
+.pn-blank { margin: max(40px, 12vh) auto auto; width: 100%; max-width: 420px; padding: 0 22px 48px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
 .pn-blank[hidden] { display: none; }
 .pn-blank-ic { width: 52px; height: 52px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 4px;
   color: var(--ac, var(--blue)); background: color-mix(in srgb, var(--ac, var(--blue)) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac, var(--blue)) 28%, transparent); }
