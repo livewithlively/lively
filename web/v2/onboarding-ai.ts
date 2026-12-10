@@ -10,7 +10,8 @@
 //  · [연결]을 누르면 줄 아래에 **번호 붙은 안내** 가 펼쳐진다(ai-login-panel 의 guide) — 줄글 대신 할 일만 차례로.
 //  · 로그인 뒤의 «자동 정리 승인»(#5167 headless) 칸은 이 목록에서 걷었다 — 다음 단계의 AI 세션이 대신 받는다. [내 설정 ▸ AI 계정](me-ai.ts)의
 //    승인 칸은 그대로다. 그래서 «다 됐다» 는 로그인 하나다(aiStepReady).
-//  · 이 화면에서 AI 하나를 막 연결하면 잠깐(AI_ADVANCE_MS) «연결됨» 을 보인 뒤 **한 번만** 다음으로 넘긴다(hooks.onConnected · 없으면 advanceHub).
+//  · 이 화면에서 AI 하나를 막 연결하면 잠깐(AI_ADVANCE_MS) «연결됨» 을 보인 뒤 **한 번만** hooks.onConnected 를 부른다.
+//    (#6065) 가져오기는 한 페이지라 넘길 단계가 없다 — 종전의 advanceHub(처음 설정 연결 화면의 2단계로 넘기기)는 걷었다.
 //  (#6015 2026-12-09 원준 «지피티 그 방식으로 바꾸자»)
 //  · 데스크톱 앱 안에서 ChatGPT 의 [연결]은 기기 코드가 아니라 **그 컴퓨터의 브라우저 로그인**으로 간다(서버가 그 줄에 appLogin 을 줄 때 —
 //    ai-login-panel 의 runApp · lib/app-ai-login.ts). 그 길에서는 자료 정리용 승인도 이 자리에서 이어 받는다(허용을 두 번 묻는다).
@@ -39,7 +40,7 @@ export interface AiListHooks {
   alive(): boolean;
   /**
    * (#5965) 이 화면에서 AI 하나를 **막** 연결했다(그리기 시작할 때 이미 연결돼 있던 줄은 아니다) — «연결됨» 을 AI_ADVANCE_MS 보인 뒤
-   *  목록이 살아 있는 동안 한 번만 부른다. 없으면 처음 설정 연결 화면의 다음 단계로 넘긴다(advanceHub — 다른 화면에선 아무 일도 없다).
+   *  목록이 살아 있는 동안 한 번만 부른다.
    */
   onConnected?(key: string): void;
   esc(s: unknown): string;
@@ -58,20 +59,6 @@ export const AI_ADVANCE_MS = 1000;
  */
 export function aiStepReady(rows: ReadonlyArray<{ key: string; loggedIn: boolean | null }>): boolean {
   return rows.some((a) => a.loggedIn === true);
-}
-
-/**
- * (#5965) 처음 설정 연결 화면(connect-hub 의 onboarding 모드 · 1단계)이면 다음 단계로 넘긴다 — 그 화면의 단계 표시 «2» 를 누른 것과 같다.
- *  그 화면이 1단계 목록을 보이고 있을 때만(사람이 이미 넘겼거나 다른 것을 열었으면 그대로 둔다). 다른 화면(평상시 · #/welcome)에서는 아무 일도 없다.
- *  넘겼으면 true.
- */
-export function advanceHub(list: HTMLElement): boolean {
-  const root = list.closest<HTMLElement>('.cnh-onboarding');
-  if (!root || root.dataset.stage !== 'ai' || (root.dataset.view && root.dataset.view !== 'list')) return false;
-  const b = root.querySelector<HTMLButtonElement>('.cnh-step-b[data-stage="apps"]');
-  if (!b) return false;
-  b.click();
-  return true;
 }
 
 /** (순수) 목록 응답 → 보일 줄. 순서는 [AI 계정 연결] 표와 같고, 설치가 확인된 «없음» 만 뺀다. */
@@ -186,7 +173,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     advanced = true;
     setTimeout(() => {
       if (!hooks.alive()) return;
-      if (hooks.onConnected) hooks.onConnected(it.a.key); else advanceHub(list);
+      hooks.onConnected?.(it.a.key);
     }, AI_ADVANCE_MS);
   };
 

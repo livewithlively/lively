@@ -11,10 +11,11 @@
 //  N4  자동 안내 카드 팝업은 문과 상관없이 부팅 끝에 한 번 시도한다
 //  N5  app-gate.ts 는 상태 읽기만 — 화면(모달)을 그리지 않는다
 //  W6  앱 소개를 넘기는 콜백(onAppIntroDone)이 남아 있지 않다
-//  W8  처음 설정(#/welcome) — 문 상태를 읽어, 앱 문 대상이면 연결 화면(처음 설정 모드)을 세우고 셸을 민낯으로(사이드바 없음), 떠날 때 되돌린다.
+//  W8  처음 설정(#/welcome) — 문 상태를 읽어, 앱 문 대상이면 가져오기 페이지(처음 설정 띠가 서는 모드)를 셸 안에 그대로 세운다(#6065 — 사이드바를 걷지 않는다).
 //      대상이 아니면 종전 처음 설정이 선다(같은 가지의 뒤쪽)
-//  W8b ★ 처음 설정을 끝내면(onDone) 그 자리에서 셸을 되돌린다 — 홈은 다른 탭 칸에서 열려 «떠날 때 걷기» 가 돌지 않는다(사이드바 없는 홈이 남던 결함)
-//  W9  [연결](#/connect · #/connect/<칸>) — 연결 화면(평상시 모드) 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다
+//  W8b ★ (#6065) 처음 설정도 셸을 민낯으로 만들지 않는다 — 평소 가져오기와 같은 화면이다(왼쪽 메뉴는 가져오기에 켜진다)
+//  W9  [가져오기](#/connect · #/connect/<칸>) — 가져오기 화면 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다.
+//      웹에서 넘어온 칸(?take=)은 한 번만 쓴다 — 주소에서 걷고 화면을 새로 세워 곧바로 시작한다
 //  W9b 연결을 세션에 맡기는 길(drive)은 두 모드 모두 셸이 준다 — AI 가 조작할 브라우저가 없는 화면에는 주지 않고, 그 안의 세션 화면은 스스로 주소를 바꾸지 않는다
 //  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
@@ -57,12 +58,13 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 앱 소개를 넘기는 콜백이 남아 �
   const iGate = wel.indexOf("const gate = await appGateOnce();"), iHub = wel.indexOf("renderConnectHub(hubHost, { mode: 'onboarding'"), iOld = wel.indexOf("renderOnboarding(host, {");
   ok(iGate > 0 && iHub > iGate && iOld > iHub, "W8 ★ 처음 설정은 문 상태를 먼저 읽고, 대상이면 연결 화면(처음 설정 모드) · 아니면 종전 처음 설정", `gate@${iGate} hub@${iHub} old@${iOld}`);
   ok(/const gate = await appGateOnce\(\);\s*\n\s*if \(seq !== tab\.seq\) return;\s*\n\s*if \(gate\.state != null\) \{/.test(wel), "W8 ★ 기다리는 사이에 다른 화면으로 갔으면 그리지 않는다 · 대상 판정은 문 상태가 있나(null 이 아닌가)");
-  ok(/root\?\.classList\.add\('ob-bare'\);/.test(wel) && /\(tab as any\)\.ob = \{ destroy: \(\) => \{ obHub\.destroy\(\); root\?\.classList\.remove\('ob-bare'\); \} \};\s*\n\s*return;/.test(wel),
-    "W8 ★ 화면 전체를 쓴다(사이드바 없음) · 떠날 때 셸을 되돌린다 · 종전 처음 설정을 함께 세우지 않는다");
-  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: \(\) => \{ root\?\.classList\.remove\('ob-bare'\);/.test(wel),
-    "W8b ★ [라이블리 시작하기] 로 끝내면 그 자리에서 셸을 되돌린다 — 홈이 다른 탭 칸에서 열려도 사이드바가 돌아온다");
+  ok(!/ob-bare/.test(wel.slice(0, iOld)) && /markActive\('connect'\);/.test(wel.slice(iGate, iOld)) && /\(tab as any\)\.ob = \{ destroy: \(\) => \{ obHub\.destroy\(\); \} \};\s*\n\s*return;/.test(wel),
+    "W8 ★ 셸 안에 그대로 선다(사이드바를 걷지 않는다) · 떠날 때 걷는다 · 종전 처음 설정을 함께 세우지 않는다");
+  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: /.test(wel),
+    "W8b ★ 처음 설정 주소도 같은 가져오기 화면을 부른다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
-  ok(/if \(hub && hub\.alive\(\)\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\) \}\); \}/.test(con),
+  ok(/if \(hub && hub\.alive\(\) && !take\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
+    && /const take = params\.get\('take'\);/.test(con) && /location\.replace\(location\.pathname \+ location\.search \+ to\)/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
   //  W9b — 연결을 세션에 맡기는 길(세션 화면 · AI 가 조작하는 브라우저)은 셸이 준다. 그 브라우저가 없는 화면(브라우저로 연 웹 · 한 화면 모드)에는 주지 않는다.

@@ -59,6 +59,8 @@ let doneSet: Set<string> | null = null;
 let doneFor = '';
 
 const jobKey = (f: File, rel: string): string => `${rel}|${f.size}|${f.lastModified}`;
+/** 이미 올린 파일인가(경로 · 크기 · 수정 시각) — 자동으로 가져올 폴더(auto-folders.ts)가 파일을 읽기 **전에** 거른다(수천 개를 매번 읽지 않게). */
+export function bgUploadKnown(rel: string, size: number, mtime: number): boolean { return loadDone().has(`${rel}|${size}|${mtime}`); }
 
 function loadDone(): Set<string> {
   const name = doneKeyName();

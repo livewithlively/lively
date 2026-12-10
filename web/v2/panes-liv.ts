@@ -30,7 +30,7 @@ export function livDeskPart(ctx: PartCtx): Part {
     letter,
     el('section', { class: 'pn-livdesk-sec' },
       el('div', { class: 'pn-livdesk-h' },
-        el('b', { text: '외부 앱 연결' }),
+        el('b', { text: '가져오기' }),
         el('a', { class: 'pn-livdesk-more', href: '#/connect', text: '현황판 →' })),
       appsList));
 
