@@ -21,6 +21,8 @@ export const SANDBOX_CREDS: Readonly<Record<string, { kind: string; env: string 
 });
 
 type Lookup = (owner: string, kind: string, scope: string) => Promise<{ secret: string | null } | null>;
+/** (#5999) 세션 로그인에서 빌리는 접근 토큰 — 없으면 null. 워크스페이스가 껐으면 부르지 않는다. */
+type SessionLease = (memberId: string) => Promise<string | null>;
 type StateOf = (memberId: string) => Promise<string | null>;
 
 const memberOwnerOf = (id: string): string => `member:${id}`;
@@ -28,6 +30,33 @@ const memberOwnerOf = (id: string): string => `member:${id}`;
 async function defaultLookup(owner: string, kind: string, scope: string): Promise<{ secret: string | null } | null> {
   const { getMemberSecret } = await import("../org/credentials/member-secret-store.js");
   return getMemberSecret(owner, kind, scope);
+}
+/**
+ * (#5999) 워크스페이스가 세션 로그인으로 자료 정리를 돌리게 했나 — 기본 켬. 못 읽으면 **끈 것으로**(닫힌 쪽: 끈 워크스페이스일 수 있다).
+ */
+export async function sessionLoginLeaseAllowed(): Promise<boolean> {
+  try {
+    const { itemsPool } = await import("../db/client.js");
+    const r = await itemsPool.query(`SELECT context_job_session_login FROM org_runtime_config WHERE id=1`);
+    return r.rows[0]?.context_job_session_login !== false;
+  } catch { return false; }
+}
+export async function setSessionLoginLeaseAllowed(allowed: boolean, ctx: { actor?: string; source?: string } = {}): Promise<boolean> {
+  const { itemsPool } = await import("../db/client.js");
+  const { audit } = await import("../org/store/audit.js");
+  const r = await itemsPool.query(`SELECT context_job_session_login FROM org_runtime_config WHERE id=1`);
+  const before = r.rows[0]?.context_job_session_login !== false;
+  if (before === allowed) return false;
+  const u = await itemsPool.query(`UPDATE org_runtime_config SET context_job_session_login=$1 WHERE id=1`, [allowed]);
+  if (!(u.rowCount ?? 0)) throw new Error("워크스페이스 설정 행이 없어 저장하지 못했습니다");
+  await audit("org_runtime_config", "1", "context_job_session_login", before, allowed, ctx.actor, ctx.source);
+  return true;
+}
+async function defaultSessionLease(memberId: string): Promise<string | null> {
+  if (!(await sessionLoginLeaseAllowed())) return null;
+  const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js");
+  const { tenantSlug } = await import("../terminal/catalog.js");
+  return claudeSessionAccessToken(memberId, undefined, `${tenantSlug() ?? ""}|${memberId}`);
 }
 async function defaultStateOf(id: string): Promise<string | null> {
   const { getMember } = await import("../org/store/members.js");
@@ -37,11 +66,16 @@ async function defaultStateOf(id: string): Promise<string | null> {
 /**
  * 샌드박스 판에 빌려 줄 자격(env 모양). `leaseEnvFor` 와 같은 규율이다 —
  *  **활성 멤버일 때만**, 조회 실패·삭제·빈 값은 전부 «자격 없음»(undefined)으로 접는다(fail-closed).
+ *
+ *  (#5999 «B 방식») claude 는 자료 정리 승인(setup-token)이 없으면 그 사람의 **세션 로그인**에서 단기 접근 토큰을 빌린다
+ *   (terminal/session-login-lease — 갱신 토큰은 옮기지 않는다). 순서는 늘 setup-token 먼저 — 이미 승인해 둔 사람은 종전 그대로다.
+ *   codex 는 빌리지 않는다: 정식 로그인의 auth.json 은 갱신할 때마다 바뀌어 평소 로그인과 나눠 쓰면 한쪽이 무효가 된다(위 머리말).
  */
 export async function sandboxLeaseFor(
   t: { requester: string; harness: string },
   lookup: Lookup = defaultLookup,
   stateOf: StateOf = defaultStateOf,
+  sessionLease: SessionLease = defaultSessionLease,
 ): Promise<Record<string, string> | undefined> {
   const spec = Object.hasOwn(SANDBOX_CREDS, t.harness) ? SANDBOX_CREDS[t.harness] : undefined;
   if (!spec) return undefined;
@@ -49,7 +83,10 @@ export async function sandboxLeaseFor(
   if (state !== "active") return undefined;
   const sec = await lookup(memberOwnerOf(t.requester), spec.kind, "").catch(() => null);
   const v = typeof sec?.secret === "string" ? sec.secret.trim() : "";
-  return v ? { [spec.env]: v } : undefined;
+  if (v) return { [spec.env]: v };
+  if (t.harness !== "claude") return undefined;
+  const tok = String((await sessionLease(t.requester).catch(() => null)) ?? "").trim();
+  return tok ? { [spec.env]: tok } : undefined;
 }
 
 export type HarvestOutcome = "stored" | "none" | "rejected" | "skipped" | "error";

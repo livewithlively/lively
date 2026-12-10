@@ -264,6 +264,12 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS allow_member_ai_connectors BOOLEAN NOT NULL DEFAULT TRUE;
   `);
+  // ── org_runtime_config 확장(#5999 · 윤상민 2026-12-10 «B 방식»): 사람 없이 도는 작업(증류·분류·관리)을 구성원의 Claude **세션 로그인**으로
+  //  돌려도 되나. 기본 TRUE — 자료 정리 승인(setup-token)이 없어도 세션 로그인이 있으면 그것으로 돈다(구성원은 AI 로그인 한 번).
+  //  끄면 종전대로 자료 정리 승인이 있어야 돈다. 관리 도구 org_context_job_session_login_set 이 이 칸만 쓴다.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS context_job_session_login BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
   // ── org_runtime_config 확장(#5999 결정 6): 외부 앱의 구성원 토큰 길을 워크스페이스가 정한다 — {앱 키: "app" | "token"}.
   //  비면 '{}' = 정하지 않음(앱마다 지금 쓸 수 있는 길 중 앞선 것 하나가 보인다). 관리 도구 org_connect_route_set 이 이 칸만 쓴다.
   await pool.query(`
