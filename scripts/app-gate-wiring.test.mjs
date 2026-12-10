@@ -86,7 +86,10 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소�
 // ── 처음 설정 = 가져오기 셸 ──
 {
   const chrome = (MAIN.match(/function applyTabChrome\(tab: ShellTab\): void \{[\s\S]*?\n\}/) || [""])[0];
-  const iWant = chrome.indexOf("const wantImport = !!(tab as any).ob?.importShell && isWelcomeRoute(tab.route);");
+  const iWant = chrome.indexOf("const wantImport = (!!(tab as any).ob?.importShell && isWelcomeRoute(tab.route))");
+  //  원준 2026-12-11 — 평소 주소(#/connect)라도 처음 설정 띠가 서 있으면 같은 잠금(Hub.firstRun).
+  ok(/\|\| \(\/\^#\\\/connect\(\?:\[\/\?\]\|\$\)\/\.test\(tab\.route\) && !!hubNow && hubNow\.alive\(\) && hubNow\.firstRun\(\)\);/.test(chrome),
+    "G5b ★ 가져오기 주소에 처음 설정 띠가 서 있어도 잠근다");
   const iSet = chrome.indexOf("if (wantImport || obImport) setObImport(wantImport);");
   const iSide = chrome.indexOf("sideOwnerOfShell(tab.route)");
   ok(chrome.length > 500 && iWant > 0 && iSet > iWant && iSide > iSet,
@@ -133,7 +136,8 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: /.test(wel),
     "W8b ★ 처음 설정 주소도 같은 가져오기 화면을 부른다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
-  ok(/if \(hub && hub\.alive\(\) && !take\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
+  ok(/if \(hub && hub\.alive\(\) && !take\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
+    && /onFirstRun: \(\) => \{ if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \} \}/.test(con)
     && /const take = params\.get\('take'\);/.test(con) && /location\.replace\(location\.pathname \+ location\.search \+ to\)/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");

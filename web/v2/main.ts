@@ -1641,7 +1641,11 @@ function applyTabChrome(tab: ShellTab): void {
   //  가져오기 처음 설정의 잠금은 **지금 탭**의 것이다 — 그 화면을 그린 탭이 앞에 있을 때만 켠다. 알림 · 딥링크로 다른 탭이 켜지면 풀리고,
   //   돌아오면 다시 걸린다(격리 리뷰 2026-12-11: 전역 표식을 그린 쪽만 끄면 다른 탭을 켜도 레일 · 탭 줄이 잠긴 채 남아 돌아갈 길이 없었다).
   //   켜진 채 다시 칠할 때도 부른다 — 그 사이 새로 선 탭 줄 · 손잡이에도 inert 를 건다. 사이드바 주인(아래)이 이 값을 읽으니 그보다 먼저.
-  const wantImport = !!(tab as any).ob?.importShell && isWelcomeRoute(tab.route);
+  //  평소 주소(#/connect)로 왔어도 처음 설정 띠가 서 있으면 같은 잠금이다(원준 2026-12-11 «[나중에 할게요]를 누르기 전까지는 레일에서 홈으로 가는 거 막아») —
+  //   처음 설정 주소로의 자동 진입은 평생 한 번(#2171)이라, 새로 고침 · 앱을 다시 켠 뒤에는 가져오기 탭으로 돌아와 이어 간다.
+  const hubNow = (tab as any).hub as Hub | null | undefined;
+  const wantImport = (!!(tab as any).ob?.importShell && isWelcomeRoute(tab.route))
+    || (/^#\/connect(?:[/?]|$)/.test(tab.route) && !!hubNow && hubNow.alive() && hubNow.firstRun());
   if (wantImport || obImport) setObImport(wantImport);
   const hasSide = sideOwnerOfShell(tab.route) !== 'none';
   root!.classList.toggle('app-ctx', !hasSide);
@@ -2016,7 +2020,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       }
       const hub = (tab as any).hub as Hub | null | undefined;
       if (hub && hub.alive() && !take) hub.select(seg1 || null);
-      else { hub?.destroy(); (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, onDone: () => { void loadData().then(() => drawSide()); } }); }
+      else {
+        hub?.destroy();
+        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, onDone: () => { void loadData().then(() => drawSide()); },
+          onFirstRun: () => { if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } } });
+      }
     } else if (page === 'liv') {
       //  #4970 «리브 = 세션 하나» — 레일 [리브]·리브 알림이 여기로 온다. 리브 세션이 있으면 **그 세션 화면**으로 간다(보통 세션 화면 + 오른쪽 «리브» 칸).
       //   없으면 리브 화면(단독) — 지금 손볼 것 · 물음 · 외부 앱 연결 상태와 [리브와 대화 시작]. `?board=1` 이면 세션이 있어도 이 화면

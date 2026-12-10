@@ -2,7 +2,7 @@
 //
 //  한 페이지다. 처음 온 사람도 평소의 사람도 **같은 화면**을 본다 — 처음 온 사람에게는 맨 위에 띠 하나(처음 설정)가 더 설 뿐이다.
 //   · AI 칸 — 쓰는 AI 계정으로 로그인(앱 가져오기와 지식 정리를 이 AI 가 한다). 연결된 AI 가 없으면 «먼저» 표시.
-//   · 파일 칸 — 끌어 놓기 · 파일 고르기 · 폴더 고르기(한 번). 데스크톱 앱이면 «자동으로 가져올 폴더»(정해 둔 폴더의 새 파일 · 고친 파일을 앱이 켜져 있는 동안 저절로).
+//   · 파일 칸 — 끌어 놓기 · 파일 고르기 · 폴더째 올리기(한 번). 데스크톱 앱이면 따로 선 «자동으로 가져올 폴더» 줄(정해 둔 폴더의 새 파일 · 고친 파일을 앱이 켜져 있는 동안 저절로).
 //   · 쓰던 앱 — 칸마다 체크. 여러 개를 골라 아래 띠의 [N개 한 번에 가져오기]. 코드 저장소 · 데이터베이스도 같은 칸 모양.
 //  ★ 목록은 접히지 않는다(2026-12-10 원준 «뭐 하나 누르면 외부앱 목록이 싹 다 사이드바로 넘어가는데 … 완전 맘에 안 든다»):
 //   · 가져오는 중 — 페이지 **위에 덮는 창**(왼쪽 지금 할 일 · 차례, 오른쪽 AI 가 조작하는 브라우저). [작게 보기] 면 페이지 맨 위 한 줄로 접힌다.
@@ -66,6 +66,8 @@ export interface HubOpts {
   onDone?: () => void;
   /** 연결을 세션에 맡기는 길 — 없으면(브라우저로 연 웹) 고른 칸은 데스크톱 앱으로 넘긴다. */
   drive?: HubDrive | null;
+  /** 처음 설정 띠가 서거나 걷혔다 — 셸이 잠금을 다시 정한다(Hub.firstRun). */
+  onFirstRun?: () => void;
 }
 
 /**
@@ -87,6 +89,8 @@ export interface Hub {
   /** 다른 것을 연다(주소가 바뀌었다) — 화면을 새로 짜지 않는다. null 이면 상세를 닫는다. */
   select(pane: string | null): void;
   alive(): boolean;
+  /** 처음 설정 띠가 서 있나 — 서 있는 동안 셸은 다른 곳으로 못 가게 잠근다([나중에 할게요] · [홈으로]가 유일한 나가는 문 · 원준 2026-12-11). */
+  firstRun(): boolean;
   destroy(): void;
 }
 
@@ -112,24 +116,21 @@ export const HUB_COPY = {
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  처음 설정 따라하기(#6065) — 위 띠의 1 · 2 · 3 을 차례로 밝힌다
   tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개 골라 한 번에 가져와요', tourSkip: '건너뛰기',
-  tourFolder: '폴더를 고르면 새로 생기는 파일도 계속 가져와요', tourBg: ' 설치는 뒤에서 계속돼요',
+  tourFolder: '아래에서 자동으로 가져올 폴더도 정할 수 있어요', tourBg: ' 설치는 뒤에서 계속돼요',
   //  파일 칸
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
-  filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더를 고르면 안의 파일까지 다 가져와요.',
-  filesDropSApp: '문서 · 시트 · PDF · 슬라이드. 폴더를 고르면 새로 생기는 파일도 계속 가져와요.',
-  filesPick: '파일 고르기', dirPick: '폴더 고르기', filesNone: '올릴 파일을 찾지 못했습니다.',
+  filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더째 올리면 안의 파일까지 다 가져와요.',
+  filesPick: '파일 고르기', dirPick: '폴더째 올리기', filesNone: '올릴 파일을 찾지 못했습니다.',
   filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
   autoName: '자동으로 가져올 폴더',
+  //  자동으로 가져올 폴더 정하기 — 한 번 올리기([폴더째 올리기])와 떨어진 줄. 내 컴퓨터의 경로를 정해 두고 계속 가져온다(원준 2026-12-11).
+  syncT: '자동으로 가져올 폴더', syncD: '내 컴퓨터의 폴더를 정해 두면,\n폴더에 있는 파일을 계속 가져와요', syncGo: '폴더 경로 정하기', syncMore: '경로 더하기',
   autoOn: '파일을 넣거나 고치면 자동으로 가져와요',
   autoStop: '그만 가져오기',
   autoWebHint: '자동으로 가져올 폴더는 Lively 앱에서 정할 수 있어요.',
-  fqTitle: '이 폴더를 어떻게 가져올까요?',
-  fqAuto: '자동으로 가져오기', fqAutoD: '지금 있는 파일을 가져오고, 앞으로 이 폴더에 넣거나 고친 파일도 자동으로 가져와요.', fqRec: '추천',
-  fqOnce: '지금 있는 것만 한 번', fqOnceD: '지금 있는 파일만 가져와요. 나중에 바뀐 건 가져오지 않아요.',
-  fqNote: 'Lively 앱이 켜져 있을 때 가져와요. 언제든 멈출 수 있어요.',
-  fqGo: '가져오기', cancel: '취소',
+  cancel: '취소',
   //  쓰던 앱
   sApps: '쓰던 앱', appsHint: '여러 개 골라 한 번에', sCode: '코드 저장소', sDb: '데이터베이스', sCodeDb: '코드 · 데이터베이스',
   fAll: '전체', fWork: '협업 · 문서', fCode: '코드', fDb: '데이터베이스',
@@ -176,6 +177,9 @@ export const HUB_COPY = {
   wAll: '준비가 끝났어요', wAllS: '언제든 왼쪽 가져오기로 다시 오면 이 화면 그대로예요.',
   wChecks: ['AI 연결', '파일 올리기', '쓰던 앱 연결'], wOpt: '선택',
   later: '나중에 할게요', home: '홈으로', starting: '준비하고 있어요…',
+  //  [나중에 할게요] 확인 — 아직 다 안 끝났고, 끝내면 이 안내로 돌아올 수 없다(원준 2026-12-11). 가져오기 자체는 언제든 된다.
+  laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.',
+  laterL2: '가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요.', laterGo: '끝내기', laterBack: '계속하기',
   guideTitle: '라이블리 화면은 이렇게 생겼어요', guideNote: '1분 40초 · 소리 없음 · 닫아도 [사용 가이드]에서 다시 볼 수 있어요',
   noAiTitle: 'AI 계정 없이 시작할까요?',
   noAiLines: ['AI 계정을 연결하지 않으면 올린 파일 정리와 자료 수집 뒤의 정리가 시작되지 않습니다.', '나중에 왼쪽 가져오기에서 언제든 연결할 수 있어요.'],
@@ -190,6 +194,8 @@ const M_ICON = {
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>',
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></svg>',
+  //  폴더 + 도는 화살표 — 계속 가져오는 폴더
+  sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M15.2 11.2a3.4 3.4 0 0 0-5.9-.4"/><path d="M9 9.3v1.6h1.6"/><path d="M8.8 14.8a3.4 3.4 0 0 0 5.9.4"/><path d="M15 16.7v-1.6h-1.6"/></svg>',
 } as const;
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
 const svgNode = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };
@@ -207,9 +213,19 @@ function tileIcon(t: HubTile): HTMLElement {
 }
 
 type HlState = { needed: boolean; ok: string[] };
-interface Loaded { groups: HubGroups; hl: HlState | null }
+interface Loaded { groups: HubGroups }
+/** 자료 정리 자리(헤드리스) — 칸을 그리는 데는 필요 없다. 따로 읽어 늦게 채운다(실측 1초 남짓 · #6065 원준 2026-12-11 «가져오기 로딩이 미친듯이 오래»). */
+function loadHl(): Promise<HlState | null> {
+  return api('/api/ui/me/headless').then((r: any): HlState => ({
+    needed: r?.needed === true,
+    ok: (Array.isArray(r?.harnesses) ? r.harnesses as any[] : []).filter((h) => h && h.connected && !h.failure).map((h) => String(h.key)),
+  })).catch(() => null);
+}
+/** 지난번에 읽은 칸 — 가져오기를 다시 열면 이걸 먼저 그리고 새로 읽어 바꾼다(같은 워크스페이스 · 같은 사람만). */
+let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = null;
+const hubWho = (): string => String(location.host) + ':' + String((state.me && (state.me as { userId?: unknown }).userId) || '');
 async function loadAll(): Promise<Loaded> {
-  const [ai, status, mine, repos, dbs, hl] = await Promise.all([
+  const [ai, status, mine, repos, dbs] = await Promise.all([
     api('/api/ui/me/ai-accounts').then((r: any) => visibleAiRows((Array.isArray(r?.accounts) ? r.accounts : []) as AiAccountRow[])).catch(() => null),
     loadConnectStatus().catch(() => null),
     loadMyApps(),
@@ -217,10 +233,6 @@ async function loadAll(): Promise<Loaded> {
     hasScope('admin')
       ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
-    api('/api/ui/me/headless').then((r: any): HlState => ({
-      needed: r?.needed === true,
-      ok: (Array.isArray(r?.harnesses) ? r.harnesses as any[] : []).filter((h) => h && h.connected && !h.failure).map((h) => String(h.key)),
-    })).catch(() => null),
   ]);
   return {
     groups: hubTiles({
@@ -228,7 +240,6 @@ async function loadAll(): Promise<Loaded> {
       apps: hubApps(status ? status.apps.map((a) => { const v = rowView(a); return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a) }; }) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
-    hl,
   };
 }
 
@@ -327,8 +338,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!n) toast(HUB_COPY.filesNone);
   };
   const pickFiles = (dir: boolean): void => {
-    //  데스크톱 앱의 폴더 고르기 — 이 컴퓨터의 폴더를 정하고, 자동으로 가져올지 한 번만 가져올지 묻는다.
-    if (dir && folders) { void pickFolder(); return; }
+    //  [폴더째 올리기] 는 앱에서도 한 번 올리기다 — 계속 가져오는 것은 아래 «자동으로 가져올 폴더» 줄에서 따로 정한다.
     const inp = document.createElement('input');
     inp.type = 'file'; inp.multiple = true; inp.hidden = true;
     if (dir) inp.setAttribute('webkitdirectory', '');
@@ -340,12 +350,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const upDrop = el('div', { class: 'cnh-drop' },
     svgNode('cnh-drop-ic', M_ICON.up),
     el('b', { text: HUB_COPY.filesDrop }),
-    el('div', { class: 'cnh-drop-s', text: folders ? HUB_COPY.filesDropSApp : HUB_COPY.filesDropS }),
+    el('div', { class: 'cnh-drop-s', text: HUB_COPY.filesDropS }),
     el('div', { class: 'cnh-drop-btns' },
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.filesPick, 'data-up': 'files', onclick: () => pickFiles(false) }),
       canDir ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.dirPick, 'data-up': 'dir', onclick: () => pickFiles(true) }) : null)) as HTMLElement;
   upDropZone(upDrop, upDrop, (items) => takeFiles(items));
-  //  파일이 있으면 끌어 놓는 자리는 한 줄로 접힌다(시안 «파일을 더 끌어 놓거나 폴더 고르기»).
+  //  파일이 있으면 끌어 놓는 자리는 한 줄로 접힌다(시안 «파일을 더 끌어 놓거나 폴더째 올리기»).
   const upMoreN = el('span', { class: 'cnh-more-n' }) as HTMLElement;
   const upMore = el('div', { class: 'cnh-more' },
     svgNode('cnh-more-ic', M_ICON.folder),
@@ -357,9 +367,15 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   upDropZone(upMore, upMore, (items) => takeFiles(items));
   upMore.hidden = true;
   const filesR = el('span', { class: 'cnh-ph-r', text: HUB_COPY.wOpt }) as HTMLElement;
+  //  자동으로 가져올 폴더 — 앱에서만(이 컴퓨터의 폴더를 앱이 지켜본다). 한 번 올리기와 모양부터 다르게: 아이콘 · 설명 · [폴더 경로 정하기].
+  const syncGo = el('button', { class: 'btn btn-sm cnh-sync-go', type: 'button', 'data-up': 'auto', text: HUB_COPY.syncGo, onclick: () => { void pickAuto(); } }) as HTMLButtonElement;
+  const syncRow = folders ? el('div', { class: 'cnh-sync' },
+    svgNode('cnh-sync-ic', M_ICON.sync),
+    el('div', { class: 'cnh-sync-m' }, el('b', { text: HUB_COPY.syncT }), el('span', { text: HUB_COPY.syncD })),
+    syncGo) as HTMLElement : null;
   const secFiles = el('section', { class: 'cnh-panel', 'data-sec': 'files' },
     ph(HUB_COPY.sFiles, null, filesR), el('p', { class: 'cnh-pd', text: HUB_COPY.filesPd }),
-    upDrop, fileList, upMore, autoList, upStat) as HTMLElement;
+    upDrop, fileList, upMore, upStat, syncRow, autoList) as HTMLElement;
 
   //  쓰던 앱 · 코드 저장소 · 데이터베이스 — 같은 칸 모양. 머리에 거르기(전체 · 협업 · 문서 · 코드 · 데이터베이스)와 앱 찾기.
   type Filter = 'all' | 'work' | 'code' | 'db';
@@ -636,9 +652,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     autoList.replaceChildren(...auto.map((f) => el('div', { class: 'cnh-auto-row', 'data-path': f.path },
       svgNode('cnh-auto-ic', M_ICON.folder),
       el('div', { class: 'cnh-auto-m' },
-        el('span', { class: 'cnh-auto-txt' }, el('b', { text: f.name, title: f.path }), ` · ${HUB_COPY.autoName}`),
+        el('span', { class: 'cnh-auto-txt', title: f.path }, el('b', { text: f.name }), ` · ${f.path.replace(/^\/Users\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')}`),
         el('span', { class: 'cnh-auto-on', text: f.line || HUB_COPY.autoOn })),
       el('button', { class: 'cnh-auto-stop', type: 'button', title: HUB_COPY.autoStop, 'aria-label': `${f.name} ${HUB_COPY.autoStop}`, text: '✕', onclick: () => { void stopFolder(f); } }))));
+    syncGo.textContent = auto.length ? HUB_COPY.syncMore : HUB_COPY.syncGo;
+    syncGo.classList.toggle('btn-primary', !auto.length);
     if (tour === 'files') paintSpot();
   }
   async function reloadFolders(): Promise<void> {
@@ -651,48 +669,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     await folders.remove(f.path).catch(() => false);
     await reloadFolders();
   }
-  /** 데스크톱 앱 — 폴더를 정하고(이 컴퓨터의 창) 어떻게 가져올지 묻는다. */
-  async function pickFolder(): Promise<void> {
+  /** 자동으로 가져올 폴더 정하기 — 이 컴퓨터의 창으로 폴더를 고르면 곧바로 지금 것을 가져오고, 앞으로 넣거나 고친 파일도 계속 가져온다.
+   *  무엇을 하는지는 줄의 이름과 설명이 이미 말했다 — 고른 뒤 다시 묻지 않는다. 멈추기는 그 폴더 줄의 ✕. */
+  async function pickAuto(): Promise<void> {
     if (!folders || modalOpen) return;
     const f = await folders.pick().catch(() => null);
     if (!f || gone) return;
-    const how = await folderModal(f);
-    if (how === null) { await folders.remove(f.path).catch(() => false); await reloadFolders(); return; }
-    if (how === 'once') { await folders.syncOnce(f.path).catch(() => 0); await folders.remove(f.path).catch(() => false); }
-    else void folders.sync(f.path);
+    void folders.sync(f.path);
     await reloadFolders();
-  }
-  function folderModal(f: AutoFolder): Promise<'auto' | 'once' | null> {
-    return new Promise((resolve) => {
-      let pick: 'auto' | 'once' = 'auto';
-      const opt = (k: 'auto' | 'once', t: string, d: string, rec: boolean): HTMLElement => el('button', { class: 'cnh-fq-opt', type: 'button', role: 'radio', 'data-k': k, 'aria-checked': k === pick ? 'true' : 'false',
-        onclick: () => { pick = k; box.querySelectorAll<HTMLElement>('.cnh-fq-opt').forEach((b) => b.setAttribute('aria-checked', b.dataset.k === k ? 'true' : 'false')); } },
-        el('span', { class: 'cnh-fq-dot', 'aria-hidden': 'true' }),
-        el('span', { class: 'cnh-fq-txt' }, el('b', {}, t, rec ? el('span', { class: 'cnh-fq-rec', text: HUB_COPY.fqRec }) : null), el('span', { text: d }))) as HTMLElement;
-      const cancel = el('button', { class: 'btn btn-ghost', type: 'button', text: HUB_COPY.cancel }) as HTMLButtonElement;
-      const ok = el('button', { class: 'btn btn-primary cnh-fq-go', type: 'button', text: HUB_COPY.fqGo }) as HTMLButtonElement;
-      const box = el('div', { class: 'ov-box cnh-modal cnh-fq', role: 'dialog', 'aria-modal': 'true', 'aria-label': HUB_COPY.fqTitle },
-        el('div', { class: 'cnh-fq-h' }, svgNode('cnh-fq-ic', M_ICON.folder), el('div', {}, el('b', { class: 'cnh-fq-name', text: f.name }), el('div', { class: 'cnh-fq-path', text: f.path }))),
-        el('p', { class: 'cnh-fq-q', text: HUB_COPY.fqTitle }),
-        el('div', { role: 'radiogroup', class: 'cnh-fq-opts' }, opt('auto', HUB_COPY.fqAuto, HUB_COPY.fqAutoD, true), opt('once', HUB_COPY.fqOnce, HUB_COPY.fqOnceD, false)),
-        el('p', { class: 'cnh-fq-note', text: HUB_COPY.fqNote }),
-        el('div', { class: 'cnh-modal-a' }, cancel, ok)) as HTMLElement;
-      const back = el('div', { class: 'ov-back ov-confirm-back cnh-modal-back' }, box) as HTMLElement;
-      let done = false;
-      const close = (v: 'auto' | 'once' | null): void => {
-        if (done) return; done = true; modalOpen = false;
-        closeOverlay(back); document.removeEventListener('keydown', onKey, true);
-        resolve(v);
-      };
-      const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(null); } };
-      back.addEventListener('click', (e) => { if (e.target === back) close(null); });
-      cancel.onclick = () => close(null);
-      ok.onclick = () => close(pick);
-      document.addEventListener('keydown', onKey, true);
-      modalOpen = true;
-      document.body.append(back); openOverlay(back);
-      try { ok.focus(); } catch (_) { /* 비치명 */ }
-    });
   }
 
   /* ── 칸 ── */
@@ -1145,6 +1129,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!list.length) return;
     if (!drive) { openInApp(list); return; }
     if (counts().ai < 1) { reserved = true; paintSel(); needAi(); return; }
+    if (!hl) await hlWait;
+    if (gone || !groups) return;
     const seat = planLive() ? null : seatFor(groups.ai, hl, HEADLESS_INLINE);
     if (seat) seatTried = true;
     const plan = runPlan(seat, list);
@@ -1179,6 +1165,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
   async function seatFirst(): Promise<boolean> {
     if (!groups) return false;
+    if (!hl) await hlWait;
+    if (gone || !groups) return false;
     const seat = seatAtFinish(seatFor(groups.ai, hl, HEADLESS_INLINE), { plan: RUN.plan, canDrive: !!drive, tried: seatTried });
     if (!seat) return false;
     if (modalOpen) return true;
@@ -1239,35 +1227,55 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   helpBtn.onclick = () => { askFind(); };
 
-  /** 칸 상태만 다시 읽는다(AI 목록 · 열린 상세 · 세션은 건드리지 않는다). */
+  /** 처음 그릴 때 한 번 — 연 주소의 칸 · 팀이 이어 둔 앱 · 웹에서 넘어온 칸. */
+  let shown = false;
+  function firstShow(): void {
+    if (!groups) return;
+    shown = true;
+    if (firstRun) opts.onFirstRun?.();
+    aiAtLoad = hubCounts(groups).ai > 0;
+    //  처음 온 사람이 AI 도 없이 왔는데 이미 이어진 앱 — 팀이 이어 둔 것이다(초대받은 사람). 이 화면에서 새로 이은 것은 내 것이다.
+    if (firstRun && !aiAtLoad) teamKeys = new Set(groups.apps.filter((t) => t.linked || t.tone === 'on').map((t) => t.key));
+    const p = hubPane(wantPane, groups);
+    detail = p && p !== PANE_AI ? p : null;
+    paint();
+    if (p === PANE_AI) { try { secAi.scrollIntoView({ block: 'start' }); } catch (_) { /* 비치명 */ } }
+    //  웹에서 넘어온 칸 — 고른 채로 세우고 곧바로 시작한다(웹에서 이미 [앱에서 가져오기] 로 정했다 — 창을 다시 묻지 않는다).
+    if (pendingTake.length) {
+      const want = new Set(pendingTake); pendingTake = [];
+      for (const t of runTiles()) if (want.has(takeToken(t)) && pickable(t)) picked.add(t.key);
+      paintTiles(); paintSel();
+      if (picked.size) void selGoNow({ ask: false });
+    }
+  }
+  /** 자료 정리 자리 — 늦게 와도 된다. 차례를 정할 때(selGoNow · seatFirst)만 기다린다. */
+  let hlWait: Promise<HlState | null> = Promise.resolve(null);
+  function reloadHl(): void {
+    hlWait = loadHl().then((h) => {
+      if (gone || !h) return hl;
+      hl = h;
+      if (HUB_LAST && HUB_LAST.who === hubWho()) HUB_LAST.hl = h;
+      if (groups) { decorateAi(); if (planLive()) void advance(); }
+      return h;
+    });
+  }
+
+  /** 칸 상태만 다시 읽는다(AI 목록 · 열린 상세 · 세션은 건드리지 않는다). 처음 그리기는 칸 목록만 기다린다 —
+   *  처음 설정 진행(올린 수)과 자동 폴더 · 자료 정리 자리는 따로 읽어 오는 대로 채운다(#6065 로딩). */
   let reloading = false; let again = false;
   async function reloadTiles(): Promise<void> {
     if (gone) return;
     if (reloading) { again = true; return; }
     reloading = true;
     try {
-      const first = !groups;
-      const [r] = await Promise.all([loadAll(), first ? hubUploadLoad().catch(() => null) : Promise.resolve(null), first ? reloadFolders() : Promise.resolve()]);
+      reloadHl();
+      const r = await loadAll();
       if (gone) return;
       const hadAi = groups ? hubCounts(groups).ai : 0;
       groups = r.groups;
-      if (r.hl) hl = r.hl;
-      if (first) {
-        aiAtLoad = hubCounts(groups).ai > 0;
-        //  처음 온 사람이 AI 도 없이 왔는데 이미 이어진 앱 — 팀이 이어 둔 것이다(초대받은 사람). 이 화면에서 새로 이은 것은 내 것이다.
-        if (firstRun && !aiAtLoad) teamKeys = new Set(groups.apps.filter((t) => t.linked || t.tone === 'on').map((t) => t.key));
-        const p = hubPane(wantPane, groups);
-        detail = p && p !== PANE_AI ? p : null;
-        paint();
-        if (p === PANE_AI) { try { secAi.scrollIntoView({ block: 'start' }); } catch (_) { /* 비치명 */ } }
-        //  웹에서 넘어온 칸 — 고른 채로 세우고 곧바로 시작한다(웹에서 이미 [앱에서 가져오기] 로 정했다 — 창을 다시 묻지 않는다).
-        if (pendingTake.length) {
-          const want = new Set(pendingTake); pendingTake = [];
-          for (const t of runTiles()) if (want.has(takeToken(t)) && pickable(t)) picked.add(t.key);
-          paintTiles(); paintSel();
-          if (picked.size) void selGoNow({ ask: false });
-        }
-      } else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
+      HUB_LAST = { who: hubWho(), groups: r.groups, hl };
+      if (!shown) firstShow();
+      else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
       //  예약해 둔 칸 — AI 가 막 연결됐으면 이어서 시작한다.
       if (reserved && hadAi < 1 && hubCounts(groups).ai >= 1 && picked.size) void selGoNow({ ask: false });
       if (planLive()) void advance();
@@ -1289,6 +1297,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   async function finishOnce(later: boolean): Promise<void> {
     if (busy) return;
+    if (later) {
+      const ok = await confirmDialog({ title: HUB_COPY.laterT, lines: [HUB_COPY.laterL1, HUB_COPY.laterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack });
+      if (!ok || gone) return;
+    }
     if (!later && groups && hubCounts(groups).ai === 0) {
       const ok = await confirmDialog({ title: HUB_COPY.noAiTitle, lines: [...HUB_COPY.noAiLines], confirmText: HUB_COPY.home, cancelText: 'AI 계정 연결하기' });
       if (!ok) { needAi(); return; }
@@ -1303,6 +1315,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; } } catch (_) { /* 비치명 */ }
       if (up.uploaded) startSetupWatch();
       firstRun = false;
+      opts.onFirstRun?.();
       //  가져오는 중인 차례는 그대로 둔다 — 처음 설정이 끝나도 가져오기는 이어진다(맨 위 한 줄이 남는다).
       skipShareGuideAuto();
       //  이 경로는 새 영상으로 안내를 마친다. 옛 안내와 자동 영상이 다음 접속에 다시 뜨지 않게 두 표식을 함께 남긴다.
@@ -1323,10 +1336,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const offFiles = bgUploadOnChange(() => { if (!gone && groups) { paintFiles(); paintWelcome(); } });
   const offFolders = folders ? folders.onChange(() => { void reloadFolders(); }) : null;
 
+  //  다시 열면 지난번 칸을 곧바로 그린다(같은 사람 · 평소 주소 · 처음 설정을 끝낸 사람 · 웹에서 넘어온 칸이 없을 때). 새로 읽으면 바뀐다.
+  //  처음 설정이 남은 사람은 «처음 왔을 때 AI 가 있었나 · 팀이 이어 둔 앱» 을 지난 값으로 정하면 안 된다 — 늘 새로 읽고 그린다.
+  if (!onb && !firstRun && !pendingTake.length && HUB_LAST && HUB_LAST.who === hubWho()) { groups = HUB_LAST.groups; hl = HUB_LAST.hl; firstShow(); }
+  void hubUploadLoad().catch(() => null).then(() => { if (!gone && groups) { paintFiles(); paintWelcome(); } });
+  void reloadFolders();
   void reloadTiles();
   return {
     select,
     alive: () => !gone && root.isConnected,
+    firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
       if (gone) return; gone = true;
       window.removeEventListener('focus', onFocus);
