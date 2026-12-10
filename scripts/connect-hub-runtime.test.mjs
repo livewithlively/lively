@@ -319,17 +319,16 @@ async function PAGE_MAIN() {
     } };
     puts.length = 0;
     await mount("normal", { drive: mkDrive(), desk });
-    const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "" };
-    await press(q('[data-up="dir"]'), 120);
-    const fq = document.querySelector(".cnh-fq");
-    const b = fq ? { text: fq.innerText.replace(/\s+/g, " "), checked: Array.from(fq.querySelectorAll(".cnh-fq-opt")).map((o) => o.dataset.k + ":" + o.getAttribute("aria-checked")) } : null;
-    if (fq) fq.querySelector(".cnh-fq-go").click();
+    const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "",
+      sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "" };
+    await press(q('[data-up="auto"]'), 120);
+    const b = { modal: !!document.querySelector(".cnh-fq, .cnh-modal") };
     await sleep(500);
     const c = { calls: F.calls.slice(), puts: puts.slice(), rows: qa(".cnh-auto-row").length, ws: F.ws };
     await press(q(".cnh-auto-stop"), 200);
     return { a, b, c, d: { rows: qa(".cnh-auto-row").length, calls: F.calls.filter((x) => x.startsWith("remove")) } };
   });
-  await step("a2", async () => { await mount("normal", {}); return { hint: vis(".cnh-auto-web"), dir: !!q('[data-up="dir"]') }; });
+  await step("a2", async () => { await mount("normal", {}); return { hint: vis(".cnh-auto-web"), dir: !!q('[data-up="dir"]'), sync: !!q(".cnh-sync") }; });
 
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -452,17 +451,20 @@ t("D1 ★ 상세는 오른쪽 칸 — 목록은 그대로 · ✕ 로 닫는다",
 });
 t("D2 주소 #/connect/_git → 오른쪽 칸", () => assert.equal(got("d2").drawer, true));
 const q0 = (x) => String(x ?? "");
-t("A1 ★ 자동으로 가져올 폴더 — 고르기 · 묻기 · 올리기 · 그만", () => {
+//  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].
+//  줄이 이미 무엇을 하는지 말했으니 고른 뒤 다시 묻지 않는다.
+t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
-  assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사.*자동으로 가져올 폴더.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
-  assert.ok(r.b, "폴더를 고른 뒤 묻는 창이 없다"); assert.deepEqual(r.b.checked, ["auto:true", "once:false"]); assert.match(r.b.text, /자동으로 가져오기/);
+  assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
+  assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면.*계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));
   assert.equal(r.c.rows, 2); assert.match(r.c.ws, /^[A-Za-z0-9._:-]{1,80}$/);
   assert.equal(r.d.rows, 1); assert.equal(r.d.calls.length, 1);
 });
 //  #6065 시안 — 웹의 파일 칸은 앱과 같다(폴더째 올리기는 된다). 자동으로 가져올 폴더 안내 줄은 두지 않는다 — 위의 파란 안내 띠가 앱으로 보낸다.
-t("A2 웹 — 폴더째 올리기는 되고, 자동 폴더 안내 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true }));
+t("A2 웹 — 폴더째 올리기는 되고, 자동으로 가져올 폴더 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: false }));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
