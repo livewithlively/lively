@@ -13,6 +13,7 @@ import { cronStaggerOffsetMs, cronStaggerSec } from "./cron-stagger.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron 벽시계 = 조직 시간대(서버 로컬 TZ 아님)
 import { CRON_ACTIONS, type CronJob } from "./registry.js";
 import { cronBreakerDecision } from "./cron-breaker.js";
+import { cronMaxConcurrency, pickCronRunnable, rotate } from "./cron-concurrency.js";
 import { sendBoxAlert } from "../ops/alerts.js";
 import { logger } from "../log.js";
 import { withTenant } from "../org/tenant-context.js";
@@ -52,6 +53,18 @@ async function tripBreaker(job: CronJob, streak: number): Promise<void> {
 
 const TICK_MS = 30_000;             // 폴 주기(잡 due 판정 해상도). interval 잡 최소 60s 앱 강제. cron 은 분당 2틱이라 매치분 안 놓침.
 const running = new Set<string>();  // 잡당 인메모리 락 — 느린 잡이 다음 틱과 중첩되지 않게.
+
+const DEFER_LOG_EVERY_MS = 5 * 60_000;
+const capStats = { deferralsTotal: 0, lastDeferredAt: null as string | null, lastDeferLogAt: 0 };
+let tenantRotation = 0;
+
+/**
+ * 크론 동시 실행 현황 — /readyz 가 싣는다. deferralsTotal 은 «틱마다 미룬 잡 수» 의 누계다(한 잡이 세 틱 밀리면 3).
+ *  계속 늘면 상한이 부하에 비해 낮거나 잡이 한 시각에 몰려 있다.
+ */
+export function cronConcurrencySnapshot(): { running: number; cap: number; deferralsTotal: number; lastDeferredAt: string | null } {
+  return { running: running.size, cap: cronMaxConcurrency(), deferralsTotal: capStats.deferralsTotal, lastDeferredAt: capStats.lastDeferredAt };
+}
 
 // 한 잡 실행 — 레지스트리(CRON_ACTIONS) lookup 디스패치(allowlist). 반환 summary 는 org_cron.last_summary 에 기록(관측성).
 async function runJob(job: CronJob): Promise<{ status: string; summary: unknown }> {
@@ -143,7 +156,7 @@ export async function runSchedulerTickOnce(): Promise<void> { return tick(); }
 async function tickAllTenants(): Promise<void> {
   const targets = await schedulerTargets();
   if (targets === null) return tick();     // 단일 테넌트 배포 — 종전 경로
-  for (const t of targets) {
+  for (const t of rotate(targets, tenantRotation++)) {
     // 한 워크스페이스의 실패가 나머지를 막지 않는다(잡 단위 격리는 executeAndRecord 가 이미 한다).
     try { await withTenant(t, () => tick()); }
     catch (e) { logger.warn({ err: e, workspace: t.slug }, "scheduler tick failed (workspace)"); }
@@ -164,10 +177,18 @@ async function tick(): Promise<void> {
 
   const tz = await orgTimezone(); // 틱당 1회(캐시) — cron_expr 벽시계 기준.
   const now = Date.now();
-  for (const job of jobs) {
-    if (running.has(job.id)) continue; // 진행 중 → 중첩 skip.
-    if (!isDue(job, now, tz)) continue;
-    void executeAndRecord(job); // fire-and-forget — 락이 중첩을 막는다.
+  const due = jobs.filter((job) => !running.has(job.id) && isDue(job, now, tz));
+  const cap = cronMaxConcurrency();
+  const { run, deferred } = pickCronRunnable(due, running.size, cap);
+  for (const job of run) void executeAndRecord(job); // fire-and-forget — 락이 중첩을 막는다.
+  if (deferred.length) {
+    capStats.deferralsTotal += deferred.length;
+    capStats.lastDeferredAt = new Date(now).toISOString();
+    if (now - capStats.lastDeferLogAt >= DEFER_LOG_EVERY_MS) {
+      capStats.lastDeferLogAt = now;
+      logger.warn({ deferred: deferred.map((j) => j.id), running: running.size, cap, pool_waiting: itemsPool.waitingCount },
+        "크론 동시 실행 상한에 걸려 잡을 다음 틱으로 미뤘다(CRON_MAX_CONCURRENCY)");
+    }
   }
 }
 
@@ -194,6 +215,13 @@ export function startScheduler(): void {
     logger.warn({ raw: staggerRaw, applied_sec: staggerSec }, "CRON_STAGGER_SEC 를 읽지 못해 기본값으로 적용했다(0 이상의 수만 쓴다 · 0 이면 끔)");
   } else {
     logger.info({ applied_sec: staggerSec }, "시각형 크론 고정 지연 폭(CRON_STAGGER_SEC · 0 이면 끔)");
+  }
+  const capRaw = process.env.CRON_MAX_CONCURRENCY;
+  const cap = cronMaxConcurrency();
+  if (capRaw != null && capRaw.trim() !== "" && Math.floor(Number(capRaw)) !== cap) {
+    logger.warn({ raw: capRaw, applied: cap }, "CRON_MAX_CONCURRENCY 를 읽지 못해 기본값으로 적용했다(0 이상의 정수 · 0 이면 끔)");
+  } else {
+    logger.info({ applied: cap }, "크론 동시 실행 상한(CRON_MAX_CONCURRENCY · 0 이면 끔)");
   }
   timer = setInterval(() => { tickAllTenants().catch((e) => logger.warn({ err: e }, "scheduler tick failed")); }, TICK_MS);
   if (timer.unref) timer.unref(); // 스케줄러 타이머가 프로세스 정상 종료를 막지 않게.

@@ -6,7 +6,7 @@
 //   ② **min_severity 게이트** — '위험만' 으로 설정했는데 경고까지 오면 사람이 채널을 음소거한다(늑대소년).
 //   ③ **페이로드 호환** — 슬랙(text)·디스코드(content)를 한 페이로드로 커버해야 채널마다 코드가 갈리지 않는다.
 import assert from "node:assert/strict";
-import { shouldSend, alertPayload, webhookReason, ALERT_KIND, ALERT_SCOPE } from "./alerts.js";
+import { shouldSend, alertPayload, webhookReason, readWithFallback, lastKnownByKey, ALERT_KIND, ALERT_SCOPE } from "./alerts.js";
 import type { BoxAlert } from "./box-watch.js";
 
 const alert = (severity: BoxAlert["severity"]): BoxAlert => ({
@@ -78,6 +78,61 @@ const alert = (severity: BoxAlert["severity"]): BoxAlert => ({
   const unknown = webhookReason("connect ETIMEDOUT https://hooks.slack.com/services/T0/B0/SUPERSECRET");
   assert.ok(!/SUPERSECRET/.test(unknown), "알 수 없는 에러의 원문을 그대로 주면 웹훅 토큰이 샌다");
   assert.ok(!/https?:\/\//.test(unknown), "실패 사유에 URL 이 들어가면 안 된다");
+}
+
+// ── DB 가 죽어도 경보가 나간다: 마지막으로 읽은 설정으로 대신한다 ──
+//  웹훅 URL 은 DB 에 있다. 조회 실패를 그대로 «못 보냄» 으로 끝내면 정작 DB 장애 경보가 조용히 사라진다.
+{
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  assert.deepEqual(await readWithFallback(async () => "new", "old", 50), { ok: true, value: "new", stale: false }, "조회가 되면 새 값");
+  assert.deepEqual(await readWithFallback(async () => { throw new Error("ECONNREFUSED"); }, "old", 50),
+    { ok: true, value: "old", stale: true }, "조회 실패면 읽어 둔 값으로 대신한다");
+  assert.deepEqual(await readWithFallback(() => { throw new Error("sync"); }, "old", 50),
+    { ok: true, value: "old", stale: true }, "동기 throw 도 같은 실패로 본다");
+
+  const noCache = await readWithFallback(async () => { throw new Error("ECONNREFUSED"); }, undefined, 50);
+  assert.equal(noCache.ok, false, "읽어 둔 값이 없으면 실패를 그대로 알린다(지어낸 값으로 보내지 않는다)");
+
+  assert.deepEqual(await readWithFallback(() => sleep(300).then(() => "late"), "old", 30),
+    { ok: true, value: "old", stale: true }, "늦는 조회는 기다리지 않고 읽어 둔 값으로 보낸다");
+
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: unknown) => unhandled.push(e);
+  process.on("unhandledRejection", onUnhandled);
+  await readWithFallback(() => sleep(20).then(() => { throw new Error("late fail"); }), "old", 5);
+  await sleep(60);
+  process.off("unhandledRejection", onUnhandled);
+  assert.equal(unhandled.length, 0, "시간 제한으로 버린 조회가 나중에 실패해도 unhandled rejection 이 아니다");
+  assert.deepEqual(await readWithFallback(() => sleep(60).then(() => "late"), undefined, 10),
+    { ok: true, value: "late", stale: false }, "대신할 값이 없으면 시간 제한 없이 끝까지 기다린다");
+  assert.deepEqual(await readWithFallback(async () => null, { url: "x" }, 50), { ok: true, value: null, stale: false },
+    "«설정 없음» 도 정상 조회 결과다 — 캐시로 덮지 않는다");
+}
+
+// ── 캐시가 바뀐·지운 웹훅으로 보내지 않는다 ──
+//  저장·삭제 직후 DB 가 죽으면 캐시가 곧 진실이 된다. 옛 URL 이 남으면 관리자가 치운 채널로 장애 경보가 간다.
+{
+  let dbUp = true;
+  let stored: string | null = "https://hooks.example/OLD";
+  let tenant = "a";
+  const lk = lastKnownByKey(async () => { if (!dbUp) throw new Error("ECONNREFUSED"); return stored; }, () => tenant, 20);
+
+  assert.deepEqual(await lk.read(), { ok: true, value: "https://hooks.example/OLD", stale: false });
+  dbUp = false;
+  assert.deepEqual(await lk.read(), { ok: true, value: "https://hooks.example/OLD", stale: true }, "DB 가 죽으면 읽어 둔 값");
+
+  lk.forget();
+  assert.equal((await lk.read()).ok, false, "잊은 뒤에는 옛 값으로 대신하지 않는다(저장 직후 장애)");
+
+  dbUp = true; stored = "https://hooks.example/NEW";
+  await lk.read();
+  lk.remember(null);
+  dbUp = false;
+  assert.deepEqual(await lk.read(), { ok: true, value: null, stale: true }, "지운 채널은 장애 중에도 «설정 없음» 으로 남는다");
+
+  tenant = "b";
+  assert.equal((await lk.read()).ok, false, "다른 워크스페이스의 캐시를 빌려 쓰지 않는다");
 }
 
 console.log("alerts.test.ts ok — min_severity 게이트 · 슬랙/디스코드 동시 호환 페이로드 · 웹훅 URL 미노출 · 실패사유 번역+무유출");

@@ -14,6 +14,7 @@ import { bearerWithResourceMetadata } from "./auth/http-auth.js";
 import { oauthAuthorizationServer, clientSecretGate } from "./org/auth/oauth-router.js";
 import { registerOAuthConsent } from "./org/auth/oauth-consent.js";
 import { itemsPool } from "./db/client.js";
+import { cronConcurrencySnapshot } from "./scheduler/engine.js";
 import { buildToolCandidates, registry } from "./capabilities/index.js";
 import { installTenantBinding } from "./db/tenant-binding-boot.js";
 import { tenantContextMiddleware } from "./org/tenant-middleware.js";
@@ -275,6 +276,9 @@ app.get("/readyz", async (_req, res) => {
       ...(degraded && report.ok ? { status: "degraded" as const } : {}),
       ...(sync ? { stageSync: sync } : {}),
       build: buildInfo(),
+      // 풀 대기(waiting)가 0 보다 크게 머물면 크론·요청이 커넥션을 기다리고 있다 — 크론 상한(cron.cap)과 함께 본다.
+      dbPool: { total: itemsPool.totalCount, idle: itemsPool.idleCount, waiting: itemsPool.waitingCount },
+      cron: cronConcurrencySnapshot(),
       schemaSince: new Date(schemaBootChangedAt()).toISOString(),   // «얼마나 오래 pending 인가»를 밖에서 보게
     }, schema, schedulerBootPhase());
     res.status(gated.httpStatus).json(gated.body);

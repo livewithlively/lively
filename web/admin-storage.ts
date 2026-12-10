@@ -639,7 +639,7 @@ function storageEditor(detail, data) {
 
     const minSel = el('select', { class: 'input' },
       el('option', { value: 'warn', text: `경고부터 (경고 임계 ${alertPolicy.disk_warn_pct ?? 85}% 도달 시 알림)` }),
-      el('option', { value: 'critical', text: `위험만 (${diskBlockLabel(alertPolicy)}·DB 연결 불가 시 알림)` }));
+      el('option', { value: 'critical', text: `위험만 (${diskBlockLabel(alertPolicy)}·DB 응답 없음 시 알림)` }));
     minSel.value = a.min_severity || 'warn';
     minSel.disabled = !canEdit;
 
@@ -696,7 +696,7 @@ function storageEditor(detail, data) {
           el('label', { style: 'flex:1 1 320px' }, el('span', { text: '웹훅 주소' }), secretRow(urlIn)),
           el('label', {}, el('span', { text: '알림 기준' }), minSel),
           el('label', {}, el('span', { text: '이름(선택)' }), labelIn)),
-        el('p', { class: 'admin-hint' }, ...uiText('슬랙·디스코드의 incoming webhook 주소를 그대로 넣으면 됩니다. 전송되는 알림: 디스크 경고/위험 진입, DB 연결 불가, 그리고 각각의 복구. 저장된 주소는 암호화되어 다시 표시되지 않습니다(변경할 때만 다시 입력).')),
+        el('p', { class: 'admin-hint' }, ...uiText('슬랙·디스코드의 incoming webhook 주소를 그대로 넣으면 됩니다. 전송되는 알림: 디스크 경고/위험 진입, DB 응답 없음, 그리고 각각의 복구. 저장된 주소는 암호화되어 다시 표시되지 않습니다(변경할 때만 다시 입력).')),
         el('div', { class: 'ws-actions' }, a.configured ? el('span', {}, testA, ' ', delA) : el('span', {}), saveA)),
     );
   }
