@@ -61,6 +61,20 @@
 .cnh-panel { position: relative; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .cnh-panel.cnh-need { border: 2px solid var(--blue); padding: 17px 17px 15px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 8%, transparent); }
 .cnh-panel.cnh-flash { box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 35%, transparent); transition: box-shadow 200ms ease; }
+/* 처음 설정 — AI 칸만 밝힌다(2026-12-11 원준 «AI 부분에만 스포트라이트 · 튜토리얼처럼»). 나머지는 흐리고 눌리지 않는다(connect-hub.ts paintSpot 의 inert).
+   안내는 AI 칸 바로 위의 말풍선 하나 — 꼬리가 AI 칸을 가리킨다. */
+.cnh-coach { position: relative; display: flex; align-items: center; gap: 14px; width: fit-content; max-width: 100%; margin: 0 0 14px; padding: 10px 10px 10px 16px;
+  border-radius: 12px; background: var(--ink); color: var(--surface); font-size: 14px; line-height: 1.4; box-shadow: 0 10px 28px -12px rgba(var(--shadow-ink), .45); }
+.cnh-coach::after { content: ''; position: absolute; left: 30px; bottom: -6px; width: 12px; height: 12px; background: var(--ink); transform: rotate(45deg); border-radius: 2px; }
+.cnh-coach .cnh-coach-t { font-weight: 700; color: var(--surface); }   /* 페이지의 굵은 글 색(진한 글)을 받으면 말풍선 위에서 안 보인다 — 실측 2026-12-11 */
+.cnh-coach-later { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 8px; font-size: 13px; color: inherit; opacity: .72; }
+.cnh-coach-later:hover { opacity: 1; background: color-mix(in srgb, var(--surface) 14%, transparent); }
+.cnh-coach-later:focus-visible { outline: 2px solid var(--surface); outline-offset: 1px; }
+.cnh.cnh-spot .cnh-welcome, .cnh.cnh-spot .cnh-hd, .cnh.cnh-spot .cnh-lede, .cnh.cnh-spot .cnh-note, .cnh.cnh-spot .cnh-attn-list, .cnh.cnh-spot .cnh-qbar,
+.cnh.cnh-spot .cnh-duo > [data-sec]:not([data-sec="ai"]), .cnh.cnh-spot .cnh-body > [data-sec] {   /* 바깥 칸만 — 안에 든 칸(코드 · 데이터베이스)까지 흐리면 두 번 흐려진다 */ filter: blur(2px); opacity: .32; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.cnh.cnh-spot [data-sec="ai"] { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 28%, transparent), 0 18px 40px -18px rgba(var(--shadow-ink), .4); }
+@media (prefers-reduced-motion: no-preference) {
+  .cnh-welcome, .cnh-hd, .cnh-lede, .cnh-note, .cnh-attn-list, .cnh-qbar, .cnh [data-sec] { transition: filter .25s ease, opacity .25s ease, box-shadow .25s ease; } }
 .cnh-ph { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
 .cnh-ph h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.03em; }
 .cnh-chip-need { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; background: var(--bg-punch); color: var(--blue); font-size: 12px; font-weight: 800; }

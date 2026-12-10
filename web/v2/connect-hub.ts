@@ -26,7 +26,7 @@ import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
   appLinked, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
-  runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, tileFace, welcomeFace,
+  runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -107,6 +107,8 @@ export const HUB_COPY = {
   //  AI 칸
   sAi: 'AI', aiFirst: '먼저', aiNeedR: '하나만 있으면 됩니다', aiOkR: '라이블리가 이 AI로 일합니다',
   aiPd: '쓰고 있는 AI 계정으로 로그인합니다. 앱 가져오기와 지식 정리를 이 AI가 합니다.',
+  //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
+  spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  파일 칸
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더를 고르면 안의 파일까지 다 가져와요.',
@@ -379,8 +381,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       el('div', { class: 'cnh-fchips', role: 'group', 'aria-label': '거르기' }, chips.all, chips.work, chips.code, chips.db), find),
     appGrid, findNone, ownAi, secData) as HTMLElement;
 
+  //  처음 설정 — AI 칸만 밝히고 나머지는 흐린다(AI 가 없는 동안). 안내는 AI 칸 바로 위 말풍선 하나 · [나중에] 는 밝힘만 걷는다(이 화면에 남는다).
+  const spotLater = el('button', { class: 'cnh-coach-later', type: 'button', text: HUB_COPY.spotLater }) as HTMLButtonElement;
+  const coach = el('div', { class: 'cnh-coach', role: 'note' }, el('b', { class: 'cnh-coach-t', text: HUB_COPY.spotT }), spotLater) as HTMLElement;
+  coach.hidden = true;
   const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('가져오기 상태를 불러오는 중')) as HTMLElement;
-  const body = el('div', { class: 'cnh-body' }, el('div', { class: 'cnh-duo' }, secAi, secFiles), secApps) as HTMLElement;
+  const body = el('div', { class: 'cnh-body' }, coach, el('div', { class: 'cnh-duo' }, secAi, secFiles), secApps) as HTMLElement;
   body.hidden = true;
   const wrap = el('div', { class: 'cnh-wrap' }, welcome, head, lede, attn, qbar, webNote, loading, body) as HTMLElement;
   const scroll = el('div', { class: 'cnh-scroll' }, wrap) as HTMLElement;
@@ -436,7 +442,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   const counts = (): { ai: number; apps: number; data: number; files: number } =>
     ({ ...(groups ? hubCounts(groups) : { ai: 0, apps: 0, data: 0 }), files: hubUploadNow().uploaded + auto.length });
-  const runTiles = (): HubTile[] => (groups ? [...groups.apps, ...groups.code] : []);
+  const runTiles = (): HubTile[] => (groups ? [...groups.apps, ...groups.code, ...groups.db] : []);   // 데이터베이스 줄도 골라 맡긴다(2026-12-11)
   const allTiles = (): HubTile[] => (groups ? [...groups.apps, ...groups.code, ...groups.db] : []);
   const pickedTiles = (): HubTile[] => {
     const all = runTiles();
@@ -493,7 +499,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiChip.hidden = any;
     secAi.classList.toggle('cnh-need', !any);
     aiR.textContent = any ? HUB_COPY.aiOkR : HUB_COPY.aiNeedR;
+    paintSpot(!any);
   }
+  /** 처음 설정에서 AI 가 아직 없으면 AI 칸만 밝힌다 — 나머지는 흐리고 inert(눌리지 않는다 · Tab 도 안 간다). AI 가 생기면 저절로 걷힌다. */
+  let spotOff = false;
+  function paintSpot(noAi: boolean): void {
+    const on = onb && firstRun && noAi && !spotOff && !!groups;
+    root.classList.toggle('cnh-spot', on);
+    coach.hidden = !on;
+    for (const n of [welcome, head, lede, attn, qbar, webNote, secFiles, secApps]) n?.toggleAttribute('inert', on);
+  }
+  spotLater.onclick = () => { spotOff = true; paintAiHead(); };
   const decorateAi = (): void => {
     if (!groups) return;
     for (const w of Array.from(aiHost.querySelectorAll<HTMLElement>('.ob-ai-item'))) {
@@ -663,7 +679,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     appGrid.replaceChildren(...(apps.length ? apps.map((t) => tileNode(t, faces[t.key], t.key === curKey))
       : showApps && !query && !groups.apps.length ? [el('p', { class: 'cnh-empty', text: HUB_COPY.noApps })] : []));
     appGrid.hidden = !appGrid.childElementCount;
-    dataGrid.replaceChildren(...code.map((t) => tileNode(t, faces[t.key], t.key === curKey)), ...db.map((t) => tileNode(t, undefined, t.key === curKey)));
+    dataGrid.replaceChildren(...code.map((t) => tileNode(t, faces[t.key], t.key === curKey)), ...db.map((t) => tileNode(t, faces[t.key], t.key === curKey)));   // 데이터베이스도 체크칸(2026-12-11)
     secData.hidden = !code.length && !db.length;
     dataLabel.textContent = groups.db.length ? HUB_COPY.sCodeDb : HUB_COPY.sCode;
     secData.classList.toggle('cnh-data-top', appGrid.hidden);
@@ -1071,7 +1087,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   /** 웹 — 고른 칸을 데스크톱 앱으로 넘긴다(lively://open?ws=&take=). 앱이 안 열린 것 같으면 [앱 받기] 를 한 줄로. */
   function openInApp(list: HubTile[], note: HTMLElement = selSub): void {
-    const keys = takeKeys(list.map((t) => t.pane).join(','));
+    const keys = takeKeys(list.map((t) => takeToken(t)).join(','));
     void api('/api/ui/me/app-gate').catch(() => null).then((g: any) => {
       const ws = typeof g?.workspace?.id === 'string' ? g.workspace.id : null;
       const q = [ws ? 'ws=' + encodeURIComponent(ws) : '', keys.length ? 'take=' + encodeURIComponent(keys.join(',')) : ''].filter(Boolean).join('&');
@@ -1177,7 +1193,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         //  웹에서 넘어온 칸 — 고른 채로 세우고 곧바로 시작한다(웹에서 이미 [앱에서 가져오기] 로 정했다 — 창을 다시 묻지 않는다).
         if (pendingTake.length) {
           const want = new Set(pendingTake); pendingTake = [];
-          for (const t of runTiles()) if (want.has(t.pane) && pickable(t)) picked.add(t.key);
+          for (const t of runTiles()) if (want.has(takeToken(t)) && pickable(t)) picked.add(t.key);
           paintTiles(); paintSel();
           if (picked.size) void selGoNow({ ask: false });
         }

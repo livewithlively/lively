@@ -1,0 +1,92 @@
+/* 56-app-gate.css — 앱 문(#5965): 브라우저에서 앱을 받기 전까지 서는 화면(web/v2/app-gate.ts).
+   ★ 전체 화면이다(2026-12-11 원준 — 홈 위에 뒤가 비치는 모달은 없앤다 · 앱을 다 깐 뒤에 처음 설정). 이 층이 화면을 불투명하게 덮고 셸에는 inert 를 건다.
+   색·모양은 제품 토큰(--surface · --ink · --ink-sub · --muted · --line · --blue)을 그대로 쓴다.
+   z-index: 셸의 창들(.v2me-back 70 · 100) 위, 확인창(.ov-back 200) 아래 — 초대 확인창이 이 위에 떠야 한다. */
+.apg-back { position: fixed; inset: 0; z-index: 150; background: var(--bg); overflow: auto;
+  display: flex; flex-direction: column; align-items: center;
+  padding-block: calc(24px + var(--v2-desk-tb, 0px) + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-bottom, 0px));
+  padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+.apg-card { width: min(460px, 100%); margin-block: auto; padding: 40px 40px 24px; text-align: center; }
+
+/* 얼굴(2026-12-08 원준 — 슬랙의 앱 열기 화면 꼴): 워크스페이스 타일 · 큰 제목 · 한두 줄 · 단추 하나 · 작은 링크.
+   모달은 한 겹이다: 안에 자기 테두리 · 그림자를 가진 상자를 또 세우지 않는다. */
+.apg-tile { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 22px; border-radius: 14px;
+  background: var(--ink-sub); color: var(--surface); font-size: 26px; line-height: 1; font-weight: 800; }
+.apg-title { margin: 0; font-size: 28px; line-height: 1.3; font-weight: 800; color: var(--ink); letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.apg-body { margin: 12px 0 0; font-size: 15.5px; line-height: 1.6; color: var(--ink-sub); }
+.apg-body b { font-weight: 700; color: var(--ink); }
+.apg-sub { margin: 16px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); text-wrap: balance; }
+.apg-note { margin: 10px 0 0; min-height: 1.2em; font-size: 13px; line-height: 1.55; color: var(--muted); }
+/* 글 안의 작은 링크 — 단추(주소가 없다)를 링크 꼴로 */
+.apg-a { all: unset; cursor: pointer; color: var(--blue); font-weight: 600; border-radius: 4px; }
+.apg-a:hover { text-decoration: underline; }
+.apg-a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.apg-a[disabled] { color: var(--muted-3); cursor: default; text-decoration: none; }
+
+.apg-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; }
+.apg-acts .btn { min-height: 42px; padding-inline: 22px; font-size: 14.5px; }
+.apg-get, .apg-card[data-step="install"] .apg-acts .btn-primary { min-width: 220px; }
+
+/* 걸음 — 글 없이 점으로만 */
+.apg-dots { display: flex; justify-content: center; gap: 6px; margin: 28px 0 0; padding: 0; list-style: none; }
+.apg-dots li { width: 6px; height: 6px; border-radius: 50%; background: var(--line-net-2); }
+.apg-dots .apg-done { background: var(--muted-3-line); }
+.apg-dots .apg-on { width: 18px; border-radius: 3px; background: var(--blue-fill); }
+
+/* 초대 — 주소 칸은 왼쪽 정렬 */
+.apg-emails { display: block; width: 100%; margin-top: 20px; padding: 11px 13px; border: 1px solid var(--line-net-2); border-radius: 10px;
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 14.5px; line-height: 1.55; resize: vertical; text-align: left; }
+.apg-emails:focus { outline: 2px solid var(--blue); outline-offset: 1px; border-color: transparent; }
+.apg-card[data-step="invite"] .apg-note { text-align: left; }
+.apg-sent { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.7; color: var(--ink-sub); text-align: left; }
+.apg-sent b { color: var(--ink); font-weight: 600; }
+.apg-link { display: block; margin-top: 2px; padding: 6px 8px; border-radius: 8px; background: var(--bg-tint); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+
+/* 설치 안내 — 맥은 «설치 창» 그림(앱 → Applications), 그 아래 걸음 두 줄. 세 번째 걸음은 단추다. */
+.apg-card[data-step="install"] { width: min(500px, 100%); }
+.apg-art { width: min(360px, 100%); margin: 22px auto 0; }
+.apg-art svg { display: block; width: 100%; height: auto; }
+.apg-art-win { fill: var(--bg-tint); stroke: var(--line-net); }
+.apg-art-dot { fill: var(--line-net-2); }
+.apg-art-cap { font-size: 11px; font-weight: 600; fill: var(--muted); }
+.apg-art-app { fill: var(--mint); }
+.apg-art-ring { fill: none; stroke: var(--on-fill); stroke-width: 8; }
+.apg-art-arrow { fill: none; stroke: var(--muted-3-line); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.apg-art-dir { fill: var(--node-blue-soft); }
+.apg-art-name { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+.apg-next { display: inline-grid; gap: 10px; margin: 20px 0 0; padding: 0; list-style: none; text-align: left; }
+.apg-next li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; }
+.apg-next-n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--bg-tint-2); color: var(--ink-sub); font-size: 12px; font-weight: 800; }
+.apg-next-t { font-size: 15px; line-height: 22px; color: var(--ink); }
+
+@media (max-width: 640px) {
+  .apg-back { padding: 0; }
+  .apg-card { width: 100%; min-height: 100%; margin: 0; padding: calc(56px + env(safe-area-inset-top, 0px)) 22px 24px; }
+  .apg-card[data-step="install"] { width: 100%; }
+  .apg-title { font-size: 24px; }
+  .apg-acts .btn { flex: 1 1 auto; }
+}
+
+/* ── 받는 중 — 받은 양 고리 하나(2026-12-10: 곁에 있던 파일 올리기는 앱의 처음 설정으로 갔다). ── */
+.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 28px; }
+.apg-ring { position: relative; width: 168px; height: 168px; }
+.apg-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.apg-ring-bg { fill: none; stroke: var(--bg-tint-2); stroke-width: 10; }
+.apg-ring-arc { fill: none; stroke: var(--blue-fill); stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .5s ease; }
+.apg-ring.apg-spin .apg-ring-svg { animation: apg-spin 1.4s linear infinite; }
+.apg-ring[data-face="stopped"] .apg-ring-arc { stroke: var(--muted); }
+/* 숫자가 고리 한가운데 선다 — 아랫줄(받은 양 · 완료)은 그 밑에 매달려 숫자를 밀어 올리지 않는다. */
+.apg-ring-mid { position: absolute; inset: 0; display: grid; place-items: center; }
+.apg-ring-pct { font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.apg-ring[data-face="counting"] .apg-ring-pct, .apg-ring[data-face="stopped"] .apg-ring-pct { font-size: 20px; }
+.apg-ring-sub { position: absolute; left: 0; right: 0; top: calc(50% + 20px); text-align: center; font-size: 12.5px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-ring[data-face="counting"] .apg-ring-sub { top: calc(50% + 14px); }
+.apg-dl-say { margin-top: 12px; text-align: center; }
+@keyframes apg-spin { to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { .apg-ring.apg-spin .apg-ring-svg { animation: none; } .apg-ring-arc { transition: none; } }
+
+.apg-miss { margin-top: 14px; color: var(--ink); font-weight: 600; }
+
+/* 열린 뒤 «N초 뒤에 이 탭을 닫아요» — 숫자가 바뀌어도 줄이 흔들리지 않게(2026-12-09 원준 · 카운트다운). */
+.apg-count { font-variant-numeric: tabular-nums; }

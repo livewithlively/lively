@@ -301,10 +301,13 @@ export function connectSaySeat(brand: string): string {
 
 /**
  * 처음 설정 2단계에서 고를 수 있는 줄인가 — 연결 세션이 맡을 수 있는 앱 줄(깃허브 · 깃랩 줄 포함)이고 아직 연결 전인 것.
- *  이미 연결됨(linked · on) · 준비 필요(soon) · 못 읽음(err) · 누를 곳 없음 · 데이터베이스 · 다른 Git 서버는 고르지 않는다.
+ *  이미 연결됨(linked · on) · 준비 필요(soon) · 못 읽음(err) · 누를 곳 없음 · 다른 Git 서버는 고르지 않는다.
  *  «확인 필요»(half)라도 연결이 끝나지 않았으면(다시 로그인 필요) 고를 수 있다.
+ *  ★ 데이터베이스 줄도 고른다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») —
+ *   #5999 부터 데이터베이스도 연결 세션이 맡는다(차례 칸 kind 'db'). 아직 한 곳도 없는 줄(연결 전)만 — 이미 연결된 줄에 하나 더는 상세에서.
  */
 export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>): boolean {
+  if (t.kind === 'data') return t.pane === PANE_DB && (t.tone === 'off' || t.tone === 'unknown');
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
 
@@ -438,6 +441,13 @@ export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepStat
  *  desktop/main/deep-link.mjs 의 take 와 같은 꼴이다(두 곳이 갈리면 넘긴 칸이 조용히 사라진다).
  */
 export const TAKE_KEY = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+/**
+ * 칸 하나의 넘기는 열쇠 — 앱 줄은 앱 키(그 칸의 pane), 데이터베이스 줄은 `db-<종류>`.
+ *  데이터베이스 줄은 pane 이 모두 `_db` 라 그 글자로는 어느 줄인지 모르고, 밑줄로 시작해 열쇠 꼴(TAKE_KEY)도 아니다 — 앱이 버린다.
+ */
+export function takeToken(t: Pick<HubTile, 'key' | 'kind' | 'pane'>): string {
+  return t.kind === 'data' && t.key.startsWith('db:') ? 'db-' + t.key.slice(3) : t.pane;
+}
 export function takeKeys(raw: string | null | undefined): string[] {
   const out: string[] = [];
   for (const k of String(raw ?? '').split(',')) {

@@ -21,6 +21,15 @@
 //   S4   ★ 웹에서 넘어온 칸(take) → 창 없이 곧바로 시작 · 꼴이 틀린 열쇠는 버린다
 //  웹
 //   W1   ★ 브라우저 — 안내 한 줄 · 띠 단추 [앱에서 가져오기] → lively://open?ws=<워크스페이스>&take=slack,notion
+//  처음 설정 — AI 칸만 밝힌다(2026-12-11 원준 «AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결 · 안내도 적당한 위치에»)
+//   O1   ★ 처음 설정 · AI 0 — AI 칸만 밝다(띠 · 파일 · 쓰던 앱 · 코드 저장소는 inert) · AI 칸 위 말풍선 하나 · [나중에] → 밝힘만 걷히고 이 화면에 남는다
+//   O2   평소 주소(가져오기) · 처음 설정이 남은 사람 · AI 0 — 밝히지 않는다(처음 설정 주소에서만 — 띠는 서도)
+//   O3   처음 설정 · AI 1 — 밝히지 않는다
+//   O4   ★ 처음 설정 · AI 0 → AI 가 연결되면(창으로 돌아옴) 밝힘이 저절로 걷힌다
+//  데이터베이스도 골라 맡긴다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네»)
+//   B1   ★ 연결 전 데이터베이스 칸에 체크칸(연결된 칸은 연결됨 그대로) · 앱 칸과 함께 골라 [가져오기] → 첫 말 = 그 데이터베이스 연결
+//   B2   ★ 웹 — 고른 데이터베이스 칸을 앱으로 넘기는 열쇠는 db-<종류>(앱이 받는 꼴)
+//   B3   ★ 앱 — 웹에서 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · 꼴이 아닌 열쇠(_db)는 버린다
 //  상세
 //   D1   ★ 연결된 칸 → 오른쪽 칸 · 주소 #/connect/<앱> · 목록은 그대로 · ✕ → 닫힘 · 주소 #/connect · 맡기기 0
 //   D2   주소 #/connect/_git → 오른쪽 칸
@@ -28,7 +37,7 @@
 //   A1   ★ 데스크톱 — 정해 둔 폴더 줄 · [폴더 고르기] → 고르기 창 → 묻는 창(자동이 기본) → [가져오기] → 훑고 읽고 올린다(경로 = 폴더 이름/…) · [그만 가져오기] → 뺀다
 //   A2   웹 — 앱에서 정할 수 있다는 한 줄
 //
-//  크롬이 없는 면에서는 건너뛴다(크롬을 쓰는 다른 화면 시험과 같은 규약).
+//  크롬이 없는 면에서는 건너뛴다(app-gate-modal.test.mjs 와 같은 규약).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -230,6 +239,51 @@ async function PAGE_MAIN() {
     return { s, opened: opened.slice() };
   });
 
+  /* ── 처음 설정 — AI 칸만 밝힌다 ── */
+  const spot = () => ({
+    on: q(".cnh").classList.contains("cnh-spot"), coach: vis(".cnh-coach") ? q(".cnh-coach-t").textContent : null,
+    //  #6065(시안) 뒤로 코드 · 데이터베이스는 앱 칸 안의 한 줄이다 — 앱 칸이 잠기면 함께 잠긴다(inert 는 자손까지).
+    inert: ["welcome", "files", "apps"].filter((k) => { const n = k === "welcome" ? q(".cnh-welcome") : q('[data-sec="' + k + '"]'); return !!n && n.hasAttribute("inert"); }),
+    aiInert: !!q('[data-sec="ai"]').closest("[inert]"),
+    //  말풍선은 AI 칸 바로 위에 선다(위 · 아래 순서와 간격)
+    coachAbove: (() => { const c = q(".cnh-coach"), a = q('[data-sec="ai"]'); if (!vis(c)) return null; const cr = c.getBoundingClientRect(), ar = a.getBoundingClientRect(); return cr.bottom <= ar.top && ar.top - cr.bottom < 40 && cr.left < ar.left + ar.width / 2; })(),
+  });
+  await step("o1", async () => {
+    srv = base(); srv.claude = false; await mount("onboarding", { drive: mkDrive() }); const a = spot();
+    await press(q(".cnh-coach-later"), 80); const b = spot();
+    srv = base(); return { a, b, hash: location.hash };
+  });
+  await step("o2", async () => { srv = base(); srv.claude = false; await mount("normal", { first: true, drive: mkDrive() }); const r = spot(); srv = base(); return r; });
+  await step("o3", async () => { await mount("onboarding", { drive: mkDrive() }); return spot(); });
+  await step("o4", async () => {
+    srv = base(); srv.claude = false; await mount("onboarding", { drive: mkDrive() }); const a = spot();
+    srv.claude = true; window.dispatchEvent(new Event("focus")); await sleep(500); const b = spot();
+    srv = base(); return { a, b };
+  });
+
+  /* ── 데이터베이스도 골라 맡긴다 ── */
+  const face = (k) => { const n = tile(k); return n ? { state: n.dataset.state, role: n.getAttribute("role"), cbx: !!n.querySelector(".cnh-cbx") } : null; };
+  await step("b1", async () => {
+    const D = mkDrive(); await mount("normal", { drive: D, admin: true });
+    const a = { mysql: face("db:mysql"), postgres: face("db:postgres") };
+    await press(tile("db:mysql")); await press(tile("app:slack"));
+    const sel = snap().sel;
+    await press(q(".cnh-sel-go"), 120);
+    const m = modal(); if (m) await press(m.go, 300);
+    return { a, sel, start: D.start.map((x) => x.text) };
+  });
+  await step("b2", async () => {
+    await mount("normal", { admin: true });
+    await press(tile("db:mysql")); opened.length = 0;
+    await press(q(".cnh-sel-go"), 200);
+    return { opened: opened.slice() };
+  });
+  await step("b3", async () => {
+    const D = mkDrive(); await mount("normal", { drive: D, admin: true, take: ["db-mysql", "_db"] });
+    await sleep(300);
+    return { start: D.start.map((x) => x.text), modal: !!modal() };
+  });
+
   /* ── 상세 — 오른쪽에서 열리는 칸 · 목록은 그대로 ── */
   await step("d1", async () => {
     const D = mkDrive(); await mount("normal", { drive: D });
@@ -351,6 +405,29 @@ t("W1 ★ 웹 — [앱에서 가져오기] 가 고른 칸을 앱으로 넘긴다
   const r = got("w1");
   assert.equal(r.s.note, true); assert.deepEqual([r.s.sel.go, r.s.sel.s], ["앱에서 가져오기", "Lively 앱이 열리면서 바로 시작해요"]);
   assert.deepEqual(r.opened, ["lively://open?ws=11111111-2222-3333-4444-555555555555&take=slack%2Cnotion"]);
+});
+const OFF = { on: false, coach: null, inert: [], aiInert: false, coachAbove: null };
+t("O1 ★ 처음 설정 · AI 0 — AI 칸만 밝고 말풍선 하나 · [나중에] 는 밝힘만 걷는다", () => {
+  const r = got("o1");
+  assert.deepEqual(r.a, { on: true, coach: "AI 계정부터 연결하세요", inert: ["welcome", "files", "apps"], aiInert: false, coachAbove: true });
+  assert.deepEqual(r.b, OFF);
+  assert.equal(r.hash, "#/welcome", "[나중에] 가 처음 설정을 떠났다");
+});
+t("O2 평소 주소 · 처음 설정이 남은 사람 · AI 0 — 밝히지 않는다(처음 설정 주소에서만)", () => assert.deepEqual(got("o2"), OFF));
+t("O3 처음 설정 · AI 1 — 밝히지 않는다", () => assert.deepEqual(got("o3"), OFF));
+t("O4 ★ AI 가 연결되면 밝힘이 저절로 걷힌다", () => { const r = got("o4"); assert.equal(r.a.on, true); assert.deepEqual(r.b, OFF); });
+const MYSQL = "라이블리 liv-connect-db 스킬로 MySQL 데이터베이스를 연결해 줘." + HOW;
+t("B1 ★ 연결 전 데이터베이스 칸에 체크칸 · 앱 칸과 함께 골라 맡긴다", () => {
+  const r = got("b1");
+  assert.deepEqual(r.a, { mysql: { state: "pick", role: "checkbox", cbx: true }, postgres: { state: "ok", role: null, cbx: false } });
+  assert.equal(r.sel.n, "MySQL · 슬랙");
+  assert.deepEqual(r.start, [MYSQL]);
+});
+t("B2 ★ 웹 — 데이터베이스 칸은 db-<종류> 열쇠로 앱에 넘긴다", () => {
+  assert.deepEqual(got("b2").opened, ["lively://open?ws=11111111-2222-3333-4444-555555555555&take=db-mysql"]);
+});
+t("B3 ★ 앱 — 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · _db 는 버린다", () => {
+  assert.deepEqual(got("b3"), { start: [MYSQL], modal: false });
 });
 t("D1 ★ 상세는 오른쪽 칸 — 목록은 그대로 · ✕ 로 닫는다", () => {
   const r = got("d1");
