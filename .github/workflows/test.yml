@@ -228,3 +228,27 @@ jobs:
         env:
           LIVELY_HOST_EFFECTS: allow
         run: node scripts/windows-host-effects.ci.mjs
+
+  # 앱 삭제 = 로그아웃(#6004) — 진짜 설치기(NSIS)를 만들어 설치 → 업데이트 → 삭제를 돌린다.
+  #  삭제기 안의 일(desktop/installer/uninstall-logout.nsh)은 맥 단위 시험으로는 못 본다: 업데이트 때 건너뛰는지,
+  #  멈춘 CLI 를 끊는지, 쿠키가 정말 그 폴더에 있는지는 Windows 에서 진짜 삭제기를 돌려야 드러난다.
+  #  서명·게시 없이 빌드하고 버린다. 이 러너의 %APPDATA%·%USERPROFILE%\.lively·HKCU 를 실제로 쓴다(버려지는 러너).
+  test-windows-uninstall:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 설치기 빌드 (서명·게시 없음)
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run icon
+          npx electron-builder --win --x64 --publish never
+      - name: 설치 → 업데이트 → 삭제 실물 시험
+        shell: pwsh
+        env:
+          LIVELY_HOST_EFFECTS: allow
+        run: node scripts/windows-uninstall-logout.ci.mjs
