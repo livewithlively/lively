@@ -209,36 +209,48 @@ export function hubPane(pane: string | null | undefined, g: HubGroups): string |
 }
 
 /** 처음 설정의 단계 — ① AI 계정 · ② 외부 앱(코드 저장소 · 데이터베이스 포함). 차례가 곧 뜻이다(AI 가 먼저). */
-export type HubStage = 'ai' | 'apps';
-export const HUB_STAGES: readonly HubStage[] = ['ai', 'apps'];
+//  2026-12-10(원준 «AI 계정 -> 외부 앱 … 그 앞에 파일 업로드 하는 경로도») — 파일 올리기가 맨 앞에 선다(종전엔 웹에서 앱을 받는 동안 올렸다).
+export type HubStage = 'files' | 'ai' | 'apps';
+export const HUB_STAGES: readonly HubStage[] = ['files', 'ai', 'apps'];
+/** 다음 단계 — 마지막 단계는 그대로(거기서는 끝내기다). */
+export function nextStage(stage: HubStage): HubStage {
+  const i = HUB_STAGES.indexOf(stage);
+  return HUB_STAGES[Math.min((i < 0 ? 0 : i) + 1, HUB_STAGES.length - 1)]!;
+}
+/** 처음 설 단계 — 이미 올린 파일이 있으면(웹에서 올렸다 · 지난번에 올렸다) AI 계정부터, 없으면 파일 올리기부터. */
+export function firstStage(uploaded: number): HubStage {
+  return Number.isFinite(uploaded) && uploaded >= 1 ? 'ai' : 'files';
+}
 
 /**
  * 지금 보일 것 — 어느 단계의 목록인가, 아니면 상세 하나인가.
- *  · 고른 것이 없으면 지금 단계의 목록  · `_ai` 는 AI 단계의 목록(상세가 따로 없다 — AI 줄이 곧 연결하는 자리다)
+ *  · 고른 것이 없으면 지금 단계의 목록(파일 올리기 포함)  · `_ai` 는 AI 단계의 목록(상세가 따로 없다 — AI 줄이 곧 연결하는 자리다)
  *  · 그 밖(앱 키 · `_git` · `_db`)은 그것의 상세 — 그 줄들은 둘째 단계에 있으므로 단계도 거기로 맞춘다(되돌아가면 그 목록이 선다).
  *  pane 은 hubPane 을 거친 값이다(모르는 이름은 이미 null).
  */
 export function hubView(pane: string | null | undefined, cur: HubStage): { stage: HubStage; detail: string | null } {
   const p = String(pane ?? '');
-  if (!p) return { stage: cur === 'apps' ? 'apps' : 'ai', detail: null };
+  if (!p) return { stage: (HUB_STAGES as readonly string[]).includes(cur) ? cur : 'ai', detail: null };
   if (p === PANE_AI) return { stage: 'ai', detail: null };
   return { stage: 'apps', detail: p };
 }
 
 /**
  * 단계의 단추 — 처음 설정 화면 머리의 단추 하나가 무엇인가.
+ *  · 파일 단계: 올린 것이 하나라도 있으면 [다음](주 단추), 없으면 [건너뛰기](흐린 단추).
  *  · AI 단계: 연결된 AI 가 하나라도 있으면 [다음](주 단추), 없으면 [건너뛰기](흐린 단추) — 가두지는 않되 «먼저 할 일» 이 남았음을 보인다.
  *  · 앱 단계: [라이블리 시작하기](처음 설정을 끝낸다).
  */
-export function stageAction(stage: HubStage, aiOn: number): { kind: 'next' | 'skip' | 'finish'; primary: boolean } {
+export function stageAction(stage: HubStage, aiOn: number, uploaded = 0): { kind: 'next' | 'skip' | 'finish'; primary: boolean } {
   if (stage === 'apps') return { kind: 'finish', primary: true };
-  return Number.isFinite(aiOn) && aiOn >= 1 ? { kind: 'next', primary: true } : { kind: 'skip', primary: false };
+  const n = stage === 'files' ? uploaded : aiOn;
+  return Number.isFinite(n) && n >= 1 ? { kind: 'next', primary: true } : { kind: 'skip', primary: false };
 }
 
-/** 단계 표시(1 · 2) — 지금 단계인가 · 그 단계의 것이 하나라도 연결됐나. 지나쳤다고 «됨» 으로 치지 않는다. */
-export function hubSteps(stage: HubStage, n: { ai: number; apps: number; data: number }): Array<{ stage: HubStage; current: boolean; done: boolean }> {
-  const got = (v: number): number => (Number.isFinite(v) && v > 0 ? v : 0);
-  const done: Record<HubStage, boolean> = { ai: got(n.ai) >= 1, apps: got(n.apps) + got(n.data) >= 1 };
+/** 단계 표시(1 · 2 · 3) — 지금 단계인가 · 그 단계의 것이 하나라도 됐나(올린 파일 · 연결한 AI · 연결한 앱). 지나쳤다고 «됨» 으로 치지 않는다. */
+export function hubSteps(stage: HubStage, n: { ai: number; apps: number; data: number; files?: number }): Array<{ stage: HubStage; current: boolean; done: boolean }> {
+  const got = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const done: Record<HubStage, boolean> = { files: got(n.files) >= 1, ai: got(n.ai) >= 1, apps: got(n.apps) + got(n.data) >= 1 };
   return HUB_STAGES.map((s) => ({ stage: s, current: s === stage, done: done[s] }));
 }
 

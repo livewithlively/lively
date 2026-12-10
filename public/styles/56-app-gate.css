@@ -69,10 +69,8 @@
   .apg-acts .btn { flex: 1 1 auto; }
 }
 
-/* ── 받는 중(2026-12-08) — 왼쪽: 받은 양 고리 · 오른쪽: 그동안 파일 올리기. 모달은 한 겹이다: 두 칸은 가는 선 하나로만 나눈다. ── */
-.apg-card[data-step="recv"] { width: min(760px, 100%); }
-.apg-two { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 28px; margin-top: 28px; align-items: center; text-align: left; }
-.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; }
+/* ── 받는 중 — 받은 양 고리 하나(2026-12-10: 곁에 있던 파일 올리기는 앱의 처음 설정으로 갔다). ── */
+.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 28px; }
 .apg-ring { position: relative; width: 168px; height: 168px; }
 .apg-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .apg-ring-bg { fill: none; stroke: var(--bg-tint-2); stroke-width: 10; }
@@ -89,20 +87,7 @@
 @keyframes apg-spin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .apg-ring.apg-spin .apg-ring-svg { animation: none; } .apg-ring-arc { transition: none; } }
 
-.apg-up { min-width: 0; padding-left: 28px; border-left: 1px solid var(--line); }
-.apg-pane-t { display: block; font-size: 15px; line-height: 1.4; font-weight: 700; color: var(--ink); }
-.apg-opt { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted-3); }
-.apg-pane-d { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-sub); }
-.apg-up-drop { margin-top: 12px; padding: 18px 14px; border: 1.5px dashed var(--line-net-2); border-radius: 12px; text-align: center; transition: border-color .12s, background .12s; }
-.apg-up-drop.drop-active { border-color: var(--blue); background: var(--bg-tint); }
-.apg-up-hint { margin: 0 0 10px; font-size: 13.5px; color: var(--ink-sub); }
-.apg-up-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.apg-up-stat:empty { display: none; }
-
-@media (max-width: 640px) {
-  .apg-two { grid-template-columns: minmax(0, 1fr); gap: 20px 0; }
-  .apg-up { padding-left: 0; padding-top: 18px; border-left: 0; border-top: 1px solid var(--line); }
-}
+.apg-miss { margin-top: 14px; color: var(--ink); font-weight: 600; }
 
 /* 열린 뒤 «N초 뒤에 이 탭을 닫아요» — 숫자가 바뀌어도 줄이 흔들리지 않게(2026-12-09 원준 · 카운트다운). */
 .apg-count { font-variant-numeric: tabular-nums; }

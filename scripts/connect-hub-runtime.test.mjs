@@ -96,7 +96,8 @@ const CSS = ["01-base.css", "03-components.css", "34-service-logins.css", "41-on
 if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U0 web/v2/connect-hub.ts 가 없다 — 연결 화면이 없다\n\n0 passed, 1 failed"); process.exit(1); }
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
-  stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -105,6 +106,14 @@ async function PAGE_MAIN() {
   const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
   const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
   const calls = [];
+  //  파일 올리기는 XHR 로 나간다 — 가짜로 받아 적는다(putDelay 뒤 200).
+  const puts = [];
+  let putDelay = 30;
+  window.XMLHttpRequest = class {
+    open(m, u) { this.m = m; this.u = String(u); }
+    setRequestHeader() {}
+    send() { const u = new URL(this.u, location.href); puts.push(this.m + " " + u.pathname + u.search); setTimeout(() => { this.status = 200; this.responseText = "{}"; this.onload && this.onload(); }, putDelay); }
+  };
   const APP = (app, label, st, ready) => ({ app, label, app_ready: ready !== false, routes: [{ kind: "app", state: st }], recommended: 0, blocked_before: [] });
   const base = () => ({
     claude: true, codex: false, noAi: false,
@@ -155,6 +164,7 @@ async function PAGE_MAIN() {
     o = o || {};
     if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } if (host) host.remove();
     if (HUB.resetHubRun && !o.keepRun) HUB.resetHubRun();
+    if (HUB.resetHubUpload && !o.keepUp) HUB.resetHubUpload();
     try { localStorage.removeItem("lively_ob_done"); } catch (_) { /* */ }
     document.getElementById("toasts").replaceChildren();
     me(!!o.admin); location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
@@ -163,6 +173,8 @@ async function PAGE_MAIN() {
     cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, drive: o.drive ? o.drive.api : null, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
+    //  2026-12-10 — 처음 설정의 첫 단계는 파일 올리기다. 그 단계를 보는 행(o.files)이 아니면 [건너뛰기] 로 지나 AI 계정 단계에서 시작한다(종전 행들의 출발점).
+    if (mode === "onboarding" && !o.files && host.querySelector(".cnh").dataset.stage === "files") { host.querySelector(".cnh-act").click(); await sleep(60); }
     return log;
   };
   const q = (s) => host.querySelector(s);
@@ -507,12 +519,12 @@ async function PAGE_MAIN() {
   await step("k1", async () => {
     GPT(); await mount("onboarding", { drive: D });
     await press(q(".cnh-act")); const n0 = posts(W).length;          // [다음] → 2단계(고르기 · 고른 것 0)
-    await press(q(".cnh-pick-skip"), 140);
+    await press(q(".cnh-pick-next"), 140);
     const r = { m: modal(), sent: posts(W).length - n0, start: D.start.length, view: snap().view, hash: location.hash };
-    await press(q(".cnh-pick-skip"), 140); r.modals = modalN();      // K12
+    await press(q(".cnh-pick-next"), 140); r.modals = modalN();      // K12
     await press(document.querySelector(".cnh-m-cancel"), 160);
     const s = snap(); r.cancel = { modal: !!modal(), sent: posts(W).length - n0, start: D.start.length, view: s.view, stage: s.stage, bar: s.bar, hash: location.hash, done: done() };
-    await press(q(".cnh-pick-skip"), 140); r.again = modalN();
+    await press(q(".cnh-pick-next"), 140); r.again = modalN();
     return r;
   });
   await step("k3", async () => {
@@ -528,7 +540,7 @@ async function PAGE_MAIN() {
   });
   await step("k5", async () => {
     const X = mkDrive(); GPT(); await mount("onboarding", { drive: X });
-    await press(q(".cnh-act")); await press(q(".cnh-pick-skip"), 140); await press(document.querySelector(".cnh-m-go"), 220);
+    await press(q(".cnh-act")); await press(q(".cnh-pick-next"), 140); await press(document.querySelector(".cnh-m-go"), 220);
     await press(q(".cnh-plan-skip"), 200); const s = snap(); const n0 = posts(W).length;
     await press(q(".cnh-plan-fin"), 340);
     return { plan: s.plan, start: X.start.length, modal: !!modal(), sent: posts(W).length - n0, hash: location.hash };
@@ -537,7 +549,7 @@ async function PAGE_MAIN() {
   const skipOnce = async (setup, o) => {
     const X = mkDrive(); GPT(); setup(); await mount("onboarding", { drive: o && o.web ? null : X });
     await press(q(".cnh-act")); const n0 = posts(W).length;
-    await press(q(o && o.web ? ".cnh-act" : ".cnh-pick-skip"), 340);
+    await press(q(o && o.web ? ".cnh-act" : ".cnh-pick-next"), 340);
     const r = { modal: modalN(), sent: posts(W).length - n0, hash: location.hash, start: X.start.length, bar: !!q(".cnh-pickbar") };
     const m = document.querySelector(".cnh-m-cancel"); if (m) { m.click(); await sleep(120); }
     return r;
@@ -549,7 +561,7 @@ async function PAGE_MAIN() {
   await step("k10", async () => {
     const X = mkDrive(); GPT(); srv.codex = false; await mount("onboarding", { drive: X });
     await press(q(".cnh-act")); const n0 = posts(W).length;          // AI 0 — [건너뛰기] → 2단계
-    await press(q(".cnh-pick-skip"), 160);
+    await press(q(".cnh-pick-next"), 160);
     const r = { confirm: !!confirmBox(), modal: modalN(), sentBefore: posts(W).length - n0 };
     { const ok = Array.from(document.querySelectorAll(".ov-confirm-acts button")).find((b) => !b.classList.contains("btn-ghost")); if (ok) ok.click(); } await sleep(340);
     r.after = { modal: modalN(), sent: posts(W).length - n0, hash: location.hash, start: X.start.length };
@@ -559,9 +571,9 @@ async function PAGE_MAIN() {
   await step("k11", async () => {
     const X = mkDrive("throw"); GPT(); await mount("onboarding", { drive: X });
     await press(q(".cnh-act")); const n0 = posts(W).length;
-    await press(q(".cnh-pick-skip"), 140); await press(document.querySelector(".cnh-m-go"), 260);
+    await press(q(".cnh-pick-next"), 140); await press(document.querySelector(".cnh-m-go"), 260);
     const s = snap(); const r = { first: { start: X.start.length, sent: posts(W).length - n0, view: s.view, plan: s.plan, hash: location.hash, toast: toasts(), want: HUB.HUB_COPY.openFail } };
-    await press(q(".cnh-pick-skip"), 340);
+    await press(q(".cnh-pick-next"), 340);
     r.second = { modal: modalN(), start: X.start.length, sent: posts(W).length - n0, hash: location.hash };
     const m = document.querySelector(".cnh-m-cancel"); if (m) { m.click(); await sleep(120); }
     return r;
@@ -597,6 +609,113 @@ async function PAGE_MAIN() {
     const r = { alive0, alive: cur.alive(), reread: gets(ST) - b }; cur = null; return r;
   });
 
+  /* ── (2026-12-10 원준) 처음 설정 1단계 — 파일 올리기 ── */
+  const PROG = "/api/ui/me/welcome/progress", LIVP = "/api/ui/me/liv-profile";
+  const fsnap = () => {
+    const s = snap(); const f = q('.cnh-sec[data-sec="files"]'); const tt = f && f.querySelector(".cnh-sec-t");
+    return { stage: s.stage, view: s.view, steps: s.steps, act: s.act ? { kind: s.act.kind, text: s.act.text, primary: s.act.primary, hidden: s.act.hidden } : null,
+      files: f ? { hidden: f.hidden, tag: tt ? tt.tagName : null, title: tt ? tt.textContent : null, btns: Array.from(f.querySelectorAll("[data-up]")).map((b) => b.dataset.up + ":" + b.textContent.trim()),
+        drop: !!f.querySelector(".cnh-up-drop"), stat: (f.querySelector(".cnh-up-stat") || {}).textContent || "" } : null,
+      shown: ["ai", "apps", "code", "db"].filter((k) => { const x = q('.cnh-sec[data-sec="' + k + '"]'); return !!x && !x.hidden; }), stageH: s.stageH && !s.stageH.hidden };
+  };
+  const pickFiles = async (names) => {
+    q('.cnh-sec[data-sec="files"] [data-up="files"]').click(); await sleep(20);
+    const inp = Array.from(document.querySelectorAll('body > input[type="file"]')).pop();
+    const dt = new DataTransfer(); for (const n of names) dt.items.add(new File([n], n, { type: "text/plain" }));
+    if (inp) { inp.files = dt.files; inp.dispatchEvent(new Event("change")); }
+    await sleep(30);
+    return !!inp;
+  };
+  const upSaves = (n0) => posts(PROG).slice(n0);
+  await step("f1", async () => {
+    srv = base(); const w0 = gets(W); await mount("onboarding", { files: true });
+    return { s: fsnap(), text: q(".cnh").innerText, readW: gets(W) - w0 };
+  });
+  await step("f2", async () => {
+    const n0 = posts(PROG).length, x0 = puts.length, l0 = posts(LIVP).length;
+    await press(q(".cnh-act")); const s = fsnap();
+    return { s, saves: posts(PROG).length - n0, puts: puts.length - x0, marks: posts(LIVP).length - l0, focus: document.activeElement && document.activeElement.textContent };
+  });
+  await step("f10", async () => {
+    srv = base(); await mount("onboarding", { files: true });
+    const n0 = posts(PROG).length, x0 = puts.length;
+    const input = await pickFiles([]);
+    return { input, s: fsnap(), saves: posts(PROG).length - n0, puts: puts.length - x0, toast: toasts(), want: HUB.HUB_COPY.filesNone };
+  });
+  await step("f3", async () => {
+    srv = base(); srv.progress = { at: "x", scene: "name", state: { scene: "name", name: "김하나", nameSet: true, gate: { step: "handoff", slide: 0 } } };
+    await mount("onboarding", { files: true });
+    const n0 = posts(PROG).length, x0 = puts.length, l0 = posts(LIVP).length;
+    putDelay = 200;
+    const input = await pickFiles(["회사소개-f3.txt", "매출-f3.csv"]);
+    const early = { s: fsnap(), saves: upSaves(n0), marks: posts(LIVP).length - l0 };
+    await sleep(700); putDelay = 30;
+    return { input, early, end: { s: fsnap(), saves: upSaves(n0), marks: posts(LIVP).slice(l0), puts: puts.slice(x0) } };
+  });
+  await step("f11", async () => {
+    await press(q(".cnh-act")); const atAi = fsnap().stage;                       // [다음] → AI 계정
+    await press(q('.cnh-step-b[data-stage="files"]')); const s = fsnap();        // 단계 표시 1 → 파일 올리기로 돌아옴
+    return { atAi, s };
+  });
+  await step("f6", async () => {
+    const n0 = posts(W).length;
+    await press(q(".cnh-act")); await press(q(".cnh-act")); const st = fsnap().stage;   // → AI → 외부 앱
+    await press(q(".cnh-act"), 340);                                                    // [라이블리 시작하기]
+    return { st, sent: posts(W).slice(n0), hash: location.hash };
+  });
+  await step("f5", async () => {
+    srv = base(); await mount("onboarding", { files: true });
+    const n0 = posts(W).length, l0 = posts(LIVP).length, p0 = posts(PROG).length;
+    putDelay = 2500;
+    await pickFiles(["제품소개-f5.txt", "고객-f5.csv"]);
+    await press(q(".cnh-act")); const a = fsnap().stage; await press(q(".cnh-act")); const b = fsnap().stage;
+    await press(q(".cnh-act"), 340);
+    const atFinish = { sent: posts(W).slice(n0), marks: posts(LIVP).length - l0, hash: location.hash };
+    cur.destroy(); host.remove(); cur = null;                                            // 셸이 처음 설정을 걷는다
+    await sleep(4000); putDelay = 30;
+    return { a, b, atFinish, after: { marks: posts(LIVP).slice(l0), last: upSaves(p0).slice(-1)[0] } };
+  });
+  await step("f7", async () => {
+    srv = base(); srv.progress = { at: "x", scene: "name", state: { scene: "name", uploaded: 3, uploadDone: true, gate: { step: "handoff", slide: 0 } } };
+    await mount("onboarding", { files: true });
+    const s = fsnap(); const x0 = puts.length, p0 = posts(PROG).length;
+    await press(q('.cnh-step-b[data-stage="files"]')); const back = fsnap();
+    await press(q(".cnh-act")); await press(q(".cnh-act")); const n0 = posts(W).length; await press(q(".cnh-act"), 340);
+    return { s, back, sent: posts(W).slice(n0), puts: puts.length - x0, saves: posts(PROG).length - p0 };
+  });
+  await step("f8", async () => {
+    srv = base(); srv.welcomeGetFail = true; await mount("onboarding", { files: true });
+    const s = fsnap(); const n0 = posts(PROG).length, x0 = puts.length;
+    await pickFiles(["혼자-f8.txt"]); await sleep(300);
+    return { s, first: upSaves(n0)[0], last: upSaves(n0).slice(-1)[0], puts: puts.length - x0, after: fsnap() };
+  });
+  await step("f9", async () => { srv = base(); await mount("normal"); return { files: !!q('.cnh-sec[data-sec="files"]'), up: host.querySelectorAll("[data-up], .cnh-up-drop").length, steps: host.querySelectorAll(".cnh-step").length }; });
+
+  /* ── (2026-12-10 원준) 외부 앱 단계의 아래 띠는 [다음] 하나 — 고른 것이 없어도 눌리고, 그때는 끝내기다 ── */
+  await step("bar1", async () => {
+    const X = mkDrive(); srv = base(); await mount("onboarding", { drive: X });
+    await press(q(".cnh-act")); const s = snap();
+    const r = { stage: s.stage, bar: s.bar, skip: host.querySelectorAll(".cnh-pick-skip").length, btns: Array.from(q(".cnh-pickbar").querySelectorAll("button")).map((b) => b.textContent.trim()), actHidden: s.act.hidden };
+    //  B4 — 정확히 하나를 고르고 [다음] → 차례 창(끝내기 요청 없음)
+    const n0 = posts(W).length;
+    await press(pickTile("app:slack"), 40); await press(q(".cnh-pick-next"), 120);
+    const m = modal(); r.one = { title: m && m.title, sent: posts(W).length - n0, start: X.start.length, nextOff: q(".cnh-pick-next").disabled };
+    await press(document.querySelector(".cnh-m-cancel"), 160);
+    r.afterCancel = { nextOff: q(".cnh-pick-next").disabled, modal: modalN() };
+    //  B2 — 고른 것을 풀고(0개) [다음] 을 연달아 두 번 → 창 없이 끝내기 요청 한 번
+    await press(pickTile("app:slack"), 40);
+    const b0 = snap().bar; q(".cnh-pick-next").click(); q(".cnh-pick-next").click(); await sleep(400);
+    r.zero = { bar: b0, modal: modalN(), sent: posts(W).slice(n0), start: X.start.length, hash: location.hash, done: done() };
+    return r;
+  });
+  await step("bar8", async () => {
+    const X = mkDrive(); srv = base(); srv.finishFail = true; await mount("onboarding", { drive: X });
+    await press(q(".cnh-act")); const n0 = posts(W).length;
+    await press(q(".cnh-pick-next"), 340);
+    const b = q(".cnh-pick-next");
+    return { tried: posts(W).length - n0, btn: { disabled: b.disabled, text: b.textContent.trim() }, hash: location.hash, done: done(), toast: toasts() };
+  });
+
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -618,19 +737,19 @@ const sec = (s, k) => s.secs.find((x) => x[0] === k);
 const HOW = " 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
 const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, NOTION = "라이블리 liv-connect 스킬로 노션 연결해 줘." + HOW;
 
-t("U1 처음 설정 첫 화면 — 1단계 · 단계 표시 둘(AI 계정 · 외부 앱) · AI 줄만 보이고 단추는 [다음]", () => {
+t("U1 처음 설정의 AI 계정 단계 — 단계 표시 셋(파일 올리기 · AI 계정 · 외부 앱) · AI 줄만 보이고 단추는 [다음]", () => {
   const { s, intro } = got("u1");
   assert.equal(s.mode, "onboarding"); assert.equal(s.stage, "ai"); assert.equal(s.view, "list");
   //  둘째 단계의 «됨» 은 연결된 앱 · 저장소가 있어서다(이 판의 서버에는 클릭업과 저장소 둘이 연결돼 있다).
-  assert.deepEqual(s.steps, [{ stage: "ai", on: true, done: true, text: "AI 계정" }, { stage: "apps", on: false, done: true, text: "외부 앱" }]);
+  assert.deepEqual(s.steps, [{ stage: "files", on: false, done: false, text: "파일 올리기" }, { stage: "ai", on: true, done: true, text: "AI 계정" }, { stage: "apps", on: false, done: true, text: "외부 앱" }]);
   assert.equal(sec(s, "ai")[1], true); assert.deepEqual([sec(s, "apps")[1], sec(s, "code")[1], sec(s, "db")[1]], [false, false, false], "★ 1단계에 앱 묶음이 보인다 — AI 보다 먼저 누른다");
   assert.deepEqual({ kind: s.act.kind, text: s.act.text, primary: s.act.primary, hidden: s.act.hidden }, { kind: "next", text: "다음", primary: true, hidden: false });
   assert.deepEqual(s.ai.map((x) => x.ok), [true, false]); assert.equal(intro, false, "소개 문단이 있다");
 });
-t("U1b ★ 연결된 AI 가 0 이면 단추는 흐린 [건너뛰기] 이고 1단계는 «안 됨» 이다", () => {
+t("U1b ★ 연결된 AI 가 0 이면 단추는 흐린 [건너뛰기] 이고 AI 계정 단계는 «안 됨» 이다", () => {
   const s = got("u1b");
   assert.deepEqual({ kind: s.act.kind, text: s.act.text, primary: s.act.primary }, { kind: "skip", text: "건너뛰기", primary: false });
-  assert.equal(s.steps[0].done, false);
+  assert.deepEqual([s.steps[1].stage, s.steps[1].done], ["ai", false]);
 });
 t("U2 ★ 끝내기 — [다음] → [라이블리 시작하기]: 확인창 없이 한 번 보낸다. 끝냄 표식을 남기고 홈으로 간다", () => {
   const r = got("u2");
@@ -685,7 +804,7 @@ t("U14 ★ 앱도 AI 도 하나 없어도 화면이 서고 단계 단추가 눌�
 t("S4 처음 설정 2단계 — 외부 앱 · 코드 저장소 · 데이터베이스(관리자)가 보이고 AI 계정은 안 보인다", () => {
   const s = got("s4");
   assert.deepEqual(s.secs.map((x) => [x[0], x[1]]), [["ai", false], ["apps", true], ["code", true], ["db", true]]);
-  assert.equal(s.steps[1].text, "외부 앱"); assert.equal(sec(s, "code")[2], "코드 저장소"); assert.equal(sec(s, "db")[2], "데이터베이스");
+  assert.equal(s.steps[2].text, "외부 앱"); assert.equal(sec(s, "code")[2], "코드 저장소"); assert.equal(sec(s, "db")[2], "데이터베이스");
 });
 
 t("S5 ★ 처음 설정 2단계 — 단계 머리(h1) 하나 아래에 묶음 머리(h2) 셋이 차례로 선다: 외부 앱 · 코드 저장소 · 데이터베이스", () => {
@@ -779,10 +898,10 @@ t("G2 처음 설정 고르기 — 깃허브 · 깃랩 줄은 고르는 칸, 다�
   assert.equal(r.otherTag, "BUTTON"); assert.ok(r.db > 0);
   assert.deepEqual(r.d, { view: "detail", detail: true, cur: ["code:other"] });
 });
-t("P1 ★ 고르기 — 아래 띠가 서고 머리 단추는 숨는다. [다음] 은 0 이면 못 누르고, 누르면 체크 · 다시 누르면 풀린다. 연결된 줄은 고르는 칸이 아니다", () => {
+t("P1 ★ 고르기 — 아래 띠가 서고 머리 단추는 숨는다. [다음] 은 0 이어도 눌리고(2026-12-10), 줄을 누르면 체크 · 다시 누르면 풀린다. 연결된 줄은 고르는 칸이 아니다", () => {
   const r = got("p1");
   assert.equal(r.a.stage, "apps"); assert.equal(r.a.act.hidden, true, "고르는 화면에 머리 단추가 남았다");
-  assert.deepEqual(r.a.bar, { hidden: false, n: "연결할 앱을 골라 주세요", next: false }, "★ 0개인데 [다음] 이 눌린다");
+  assert.deepEqual(r.a.bar, { hidden: false, n: "연결할 앱을 골라 주세요", next: true }, "★ 0개라고 [다음] 이 죽어 있다 — 고르지 않고는 못 넘어간다");
   assert.deepEqual(r.a.picks, [["app:slack", false], ["app:notion", false]], "고르는 칸이 연결 전 앱 둘이 아니다");
   assert.deepEqual(r.a.faces, ["ok", "warn", "none"].map((x, i) => (i === 0 ? "ok" : i === 1 ? "go:확인 필요" : "none")), "연결됨 · 확인 필요(연결 끝) · 준비 필요 줄의 얼굴이 다르다");
   assert.deepEqual(r.b.slack, { key: "app:slack", on: true, aria: "true", shown: true }); assert.deepEqual(r.b.bar, { hidden: false, n: "1개 골랐어요", next: true });
@@ -846,7 +965,7 @@ t("P7 ★ 지난 화면이 남긴 차례 — 세션이 사라졌으면 걷고(�
 });
 
 const SEAT_GPT = "라이블리 liv-connect 스킬로 ChatGPT 자료 정리 승인을 해 줘." + HOW;
-t("K1 ★ 앱을 고르지 않고 [건너뛰기] — 자료 정리 승인이 남았으면 끝내지 않고 창을 먼저 보인다(그때까지 끝내기 요청도 맡기기도 없다)", () => {
+t("K1 ★ 앱을 고르지 않고 [다음] — 자료 정리 승인이 남았으면 끝내지 않고 창을 먼저 보인다(그때까지 끝내기 요청도 맡기기도 없다)", () => {
   const r = got("k1");
   assert.ok(r.m, "★ 승인을 묻지 않고 넘어간다 — 창이 없다");
   assert.deepEqual({ sent: r.sent, start: r.start, view: r.view, hash: r.hash }, { sent: 0, start: 0, view: "list", hash: "#/welcome" }, "★ 창이 떠 있는데 끝냈거나 맡겼다");
@@ -855,13 +974,13 @@ t("K1 ★ 앱을 고르지 않고 [건너뛰기] — 자료 정리 승인이 남
   assert.deepEqual([r.m.go, r.m.cancel, r.m.logos], ["시작하기", "취소", 1]);
   assert.doesNotMatch(r.m.text, /[«»]/, "창에 겹화살괄호"); assert.doesNotMatch(r.m.text, /1개를 차례로/, "승인 하나를 «1개를 차례로» 라고 말한다");
 });
-t("K12 창이 떠 있는데 [건너뛰기] 를 또 눌러도 창은 하나다", () => {
+t("K12 창이 떠 있는데 [다음] 을 또 눌러도 창은 하나다", () => {
   assert.equal(got("k1").modals, 1);
 });
-t("K2 [취소] 는 아무것도 하지 않는다 — 그 자리 · 요청 0 · 맡기기 0. 다시 [건너뛰기] 를 누르면 창이 다시 뜬다", () => {
+t("K2 [취소] 는 아무것도 하지 않는다 — 그 자리 · 요청 0 · 맡기기 0. 다시 [다음] 을 누르면 창이 다시 뜬다", () => {
   const r = got("k1");
-  assert.deepEqual(r.cancel, { modal: false, sent: 0, start: 0, view: "list", stage: "apps", bar: { hidden: false, n: "연결할 앱을 골라 주세요", next: false }, hash: "#/welcome", done: null });
-  assert.equal(r.again, 1, "★ 취소한 뒤의 [건너뛰기] 가 승인을 묻지 않고 넘어간다");
+  assert.deepEqual(r.cancel, { modal: false, sent: 0, start: 0, view: "list", stage: "apps", bar: { hidden: false, n: "연결할 앱을 골라 주세요", next: true }, hash: "#/welcome", done: null });
+  assert.equal(r.again, 1, "★ 취소한 뒤의 [다음] 이 승인을 묻지 않고 넘어간다");
 });
 t("K3 ★ [시작하기] — 승인 칸 하나짜리 차례가 시작된다(첫 말 = 자료 정리 승인) · 연결하는 중 · 끝내기 요청은 아직 없다", () => {
   const r = got("k3");
@@ -882,10 +1001,10 @@ t("K5 ★ 승인 칸을 건너뛴 사람은 갇히지 않는다 — [라이블�
   assert.deepEqual(r.plan.steps.map((x) => [x[0], x[1]]), [["seat:codex", "skip"]]); assert.equal(r.plan.end, "모두 끝났어요");
   assert.deepEqual({ start: r.start, modal: r.modal, sent: r.sent, hash: r.hash }, { start: 1, modal: false, sent: 1, hash: "#/" });
 });
-t("K6 승인이 필요 없으면 [건너뛰기] 는 종전대로 곧바로 끝낸다", () => {
+t("K6 승인이 필요 없으면 고르지 않은 [다음] 은 곧바로 끝낸다", () => {
   assert.deepEqual(got("k6"), { modal: 0, sent: 1, hash: "#/", start: 0, bar: true });
 });
-t("K7 승인이 이미 저장돼 있으면 [건너뛰기] 는 곧바로 끝낸다", () => {
+t("K7 승인이 이미 저장돼 있으면 고르지 않은 [다음] 은 곧바로 끝낸다", () => {
   assert.deepEqual(got("k7"), { modal: 0, sent: 1, hash: "#/", start: 0, bar: true });
 });
 t("K8 ★ 승인 현황을 못 읽었으면 묻지 않고 끝낸다(처음 설정을 막지 않는다)", () => {
@@ -899,7 +1018,7 @@ t("K10 연결된 AI 가 없으면 종전 확인창만 뜬다 — 승인 창은 �
   assert.deepEqual({ confirm: r.confirm, modal: r.modal, sentBefore: r.sentBefore }, { confirm: true, modal: 0, sentBefore: 0 });
   assert.deepEqual(r.after, { modal: 0, sent: 1, hash: "#/", start: 0 });
 });
-t("K11 ★ [시작하기] 를 눌렀는데 세션을 못 열었다 — 그때는 끝내지 않고 이유를 말하고, 다시 [건너뛰기] 를 누르면 묻지 않고 끝낸다", () => {
+t("K11 ★ [시작하기] 를 눌렀는데 세션을 못 열었다 — 그때는 끝내지 않고 이유를 말하고, 다시 [다음] 을 누르면 묻지 않고 끝낸다", () => {
   const r = got("k11");
   assert.deepEqual({ start: r.first.start, sent: r.first.sent, view: r.first.view, plan: r.first.plan, hash: r.first.hash }, { start: 1, sent: 0, view: "list", plan: null, hash: "#/welcome" });
   assert.ok(r.first.toast.includes(r.first.want), r.first.toast);
@@ -930,10 +1049,107 @@ t("C1 ★ [연결] — 그 앱을 연결 세션에 맡기고 화면은 연결하
 t("C1b 처음 설정에서 맡기면 처음 설정에서 왔다고 싣고, 머리(단계 표시 · 끝내기)가 그대로 남는다", () => {
   const r = got("c1b");
   assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: true }]);
-  assert.deepEqual({ view: r.view, stage: r.stage, steps: r.steps, term: r.term, web: r.web, slack: r.slack, hash: r.hash }, { view: "run", stage: "apps", steps: 2, term: "box-1", web: true, slack: "run:doing", hash: "#/welcome" });
+  assert.deepEqual({ view: r.view, stage: r.stage, steps: r.steps, term: r.term, web: r.web, slack: r.slack, hash: r.hash }, { view: "run", stage: "apps", steps: 3, term: "box-1", web: true, slack: "run:doing", hash: "#/welcome" });
   assert.equal(r.act.hidden, false);
   assert.deepEqual({ kind: r.act.kind, hidden: r.act.hidden }, { kind: "finish", hidden: false }, "★ 연결하는 중에 끝내기 단추가 사라졌다 — 사람이 갇힌다");
 });
+// ── 2026-12-10 원준 «파일 올리는 것도 앱에 들어가서 … AI 계정 -> 외부 앱 … 그 앞에 파일 업로드 하는 경로도» ──
+const STEP3 = (on, done) => [{ stage: "files", on: on === "files", done: done.includes("files"), text: "파일 올리기" }, { stage: "ai", on: on === "ai", done: done.includes("ai"), text: "AI 계정" }, { stage: "apps", on: on === "apps", done: done.includes("apps"), text: "외부 앱" }];
+t("F1 ★ 처음 설정의 첫 화면은 파일 올리기다 — 단계 표시 셋 · 끌어다 놓는 자리와 고르기 단추 · AI 줄과 앱 줄은 안 보이고 단추는 흐린 [건너뛰기]", () => {
+  const { s, text, readW } = got("f1");
+  assert.equal(s.stage, "files", "★ 파일 올리기 단계에 서지 않는다"); assert.equal(s.view, "list");
+  assert.deepEqual(s.steps, STEP3("files", ["ai", "apps"]));
+  assert.deepEqual({ hidden: s.files.hidden, tag: s.files.tag, drop: s.files.drop, stat: s.files.stat }, { hidden: false, tag: "H1", drop: true, stat: "" });
+  assert.equal(s.files.btns[0], "files:파일 고르기"); assert.ok(s.files.btns.length <= 2);
+  assert.deepEqual(s.shown, [], "★ 파일 올리기 단계에 AI · 앱 묶음이 보인다"); assert.equal(s.stageH, false);
+  assert.deepEqual(s.act, { kind: "skip", text: "건너뛰기", primary: false, hidden: false });
+  assert.doesNotMatch(text, /[«»]/); assert.equal(readW, 1, "이미 올린 파일을 한 번 읽어야 한다");
+});
+t("F2 [건너뛰기] → AI 계정 단계 — 올리기도 저장도 나가지 않는다", () => {
+  const r = got("f2");
+  assert.equal(r.s.stage, "ai"); assert.deepEqual(r.s.shown, ["ai"]); assert.equal(r.s.files.hidden, true);
+  assert.deepEqual({ saves: r.saves, puts: r.puts, marks: r.marks }, { saves: 0, puts: 0, marks: 0 });
+});
+t("F10 ★ 올릴 것을 못 찾았으면(0개) 알리고 아무것도 바꾸지 않는다", () => {
+  const r = got("f10");
+  assert.equal(r.input, true, "파일 고르기가 입력 칸을 세우지 않는다");
+  assert.deepEqual({ saves: r.saves, puts: r.puts }, { saves: 0, puts: 0 }); assert.ok(r.toast.includes(r.want), r.toast);
+  assert.deepEqual(r.s.act, { kind: "skip", text: "건너뛰기", primary: false, hidden: false }); assert.equal(r.s.files.stat, ""); assert.equal(r.s.steps[0].done, false);
+});
+t("F3 ★ 파일을 고르면 곧바로 올라가기 시작한다 — 고른 수를 진행에 남기고(다른 칸은 그대로), 단추는 [다음](주 단추) · 단계는 «됨»", () => {
+  const r = got("f3"); const e = r.early;
+  assert.equal(r.input, true);
+  assert.deepEqual(e.saves[0], { scene: "name", state: { scene: "name", name: "김하나", nameSet: true, gate: { step: "handoff", slide: 0 }, uploaded: 2, uploadDone: false } }, "★ 고른 수를 남기지 않았거나 진행의 다른 칸을 건드렸다");
+  assert.equal(e.marks, 0, "올리기도 전에 «다 올렸다» 를 남겼다");
+  assert.deepEqual(e.s.act, { kind: "next", text: "다음", primary: true, hidden: false });
+  assert.equal(e.s.steps[0].done, true); assert.equal(e.s.stage, "files", "고르자마자 단계가 넘어갔다");
+  assert.match(e.s.files.stat, /2개 올리는 중/);
+});
+t("F4 ★ 다 올라가면 «끝» 을 진행과 프로필에 한 번씩 남긴다 — 올리기 요청은 파일마다 하나", () => {
+  const e = got("f3").end;
+  assert.equal(e.puts.length, 2, `올리기 요청 수: ${e.puts.length}`);
+  for (const p of e.puts) assert.match(p, /^PUT \/api\/ui\/terminal\/browse\/file\?root=personal&path=uploads%2F/, p);
+  assert.deepEqual(e.saves.map((b) => [b.state.uploaded, b.state.uploadDone]), [[2, false], [2, true]]);
+  assert.deepEqual(e.saves[1].state.gate, { step: "handoff", slide: 0 }, "«끝» 을 남기며 다른 칸을 지웠다");
+  assert.deepEqual(e.marks, [{ upload_done: true }], "★ 정리(리브)가 기다리는 «다 올렸다» 를 한 번 남겨야 한다");
+  assert.match(e.s.files.stat, /2개 올림/);
+});
+t("F11 단계 표시의 1 을 눌러 돌아오면 올린 수가 그대로 보이고 단추는 [다음] 이다", () => {
+  const r = got("f11");
+  assert.equal(r.atAi, "ai"); assert.equal(r.s.stage, "files"); assert.match(r.s.files.stat, /2개 올림/);
+  assert.deepEqual(r.s.act, { kind: "next", text: "다음", primary: true, hidden: false }); assert.deepEqual(r.s.shown, []);
+});
+t("F6 다 올린 뒤 끝내면 올린 것이 끝났다고 싣는다", () => {
+  const r = got("f6");
+  assert.equal(r.st, "apps"); assert.deepEqual(r.sent, [{ name: null, next: "later", upload: "done" }]); assert.equal(r.hash, "#/");
+});
+t("F5 ★ 올리는 중에 다음 단계로 가고 끝내도 올리기는 이어진다 — 끝낼 때는 «올리는 중», 화면이 걷힌 뒤 다 올라가면 «다 올렸다» 를 남긴다", () => {
+  const r = got("f5");
+  assert.deepEqual([r.a, r.b], ["ai", "apps"]);
+  assert.deepEqual(r.atFinish.sent, [{ name: null, next: "later", upload: "running" }], "★ 올린 것이 있다는 사실을 싣지 않았다(정리가 시작되지 않는다)");
+  assert.equal(r.atFinish.marks, 0, "이 행의 전제 — 끝낼 때 아직 올리는 중이어야 한다"); assert.equal(r.atFinish.hash, "#/");
+  assert.deepEqual(r.after.marks, [{ upload_done: true }], "★ 화면이 걷힌 뒤 다 올라갔는데 «다 올렸다» 를 남기지 않는다");
+  assert.deepEqual([r.after.last.state.uploaded, r.after.last.state.uploadDone], [2, true]);
+});
+t("F7 ★ 이미 올린 사람(웹에서 · 지난번에)은 AI 계정 단계부터 선다 — 파일 단계는 «됨», 끝낼 때 그 사실을 싣는다. 다시 올리지 않는다", () => {
+  const r = got("f7");
+  assert.equal(r.s.stage, "ai", "★ 이미 올린 사람에게 파일 올리기를 다시 세운다"); assert.deepEqual(r.s.steps, STEP3("ai", ["files", "ai", "apps"]));
+  assert.equal(r.back.stage, "files"); assert.match(r.back.files.stat, /3개 올림/); assert.equal(r.back.act.kind, "next");
+  assert.deepEqual(r.sent, [{ name: null, next: "later", upload: "done" }]);
+  assert.deepEqual({ puts: r.puts, saves: r.saves }, { puts: 0, saves: 0 });
+});
+t("F8 ★ 진행을 못 읽어도 파일 올리기는 선다 — 고르면 올라가고, 앞선 진행 없이 새로 적는다", () => {
+  const r = got("f8");
+  assert.equal(r.s.stage, "files"); assert.equal(r.puts, 1);
+  assert.deepEqual(r.first, { scene: "name", state: { scene: "name", uploaded: 1, uploadDone: false } });
+  assert.deepEqual(r.last, { scene: "name", state: { scene: "name", uploaded: 1, uploadDone: true } });
+  assert.equal(r.after.act.kind, "next");
+});
+t("F9 평상시 [외부 앱 연결] 화면에는 파일 올리기가 없다", () => assert.deepEqual(got("f9"), { files: false, up: 0, steps: 0 }));
+
+// ── 2026-12-10 원준 «외부앱 0개 연결하는거랑 건너뛰는거랑은 같은 작업인거잖아» ──
+t("B1 ★ 외부 앱 단계의 아래 띠는 [다음] 하나다 — [건너뛰기] 가 없고, 고른 것이 없어도 [다음] 이 눌린다", () => {
+  const r = got("bar1");
+  assert.equal(r.stage, "apps"); assert.equal(r.skip, 0, "★ [건너뛰기] 가 따로 있다"); assert.deepEqual(r.btns, ["다음"]);
+  assert.deepEqual(r.bar, { hidden: false, n: "연결할 앱을 골라 주세요", next: true }); assert.equal(r.actHidden, true);
+});
+t("B4 경계 — 정확히 하나를 고르고 [다음] 이면 차례 창이 뜬다(끝내지 않는다). 창이 떠 있는 동안 [다음] 은 죽고, 닫으면 다시 눌린다", () => {
+  const r = got("bar1");
+  assert.deepEqual(r.one, { title: "1개를 차례로 연결해요", sent: 0, start: 0, nextOff: true });
+  assert.deepEqual(r.afterCancel, { nextOff: false, modal: 0 });
+});
+t("B2 ★ 고른 것이 없는 [다음] 은 끝내기다 — 창 없이 끝내기 요청 한 번(연달아 눌러도 한 번) · 홈으로", () => {
+  const r = got("bar1").zero;
+  assert.equal(r.bar.n, "연결할 앱을 골라 주세요", "이 행의 전제 — 고른 것이 0 이어야 한다");
+  assert.equal(r.modal, 0); assert.deepEqual(r.sent, [{ name: null, next: "later" }], "★ 끝내기 요청이 한 번이 아니다");
+  assert.equal(r.start, 0); assert.equal(r.hash, "#/"); assert.equal(r.done, "1");
+});
+t("B8 ★ 고르지 않은 [다음] 의 끝내기가 실패하면 — 그 자리에 남고 [다음] 이 다시 눌린다(갇히지 않는다)", () => {
+  const r = got("bar8");
+  assert.equal(r.tried, 1); assert.deepEqual(r.btn, { disabled: false, text: "다음" }, "★ 실패한 뒤 [다음] 이 죽은 채다");
+  assert.equal(r.hash, "#/welcome"); assert.equal(r.done, null); assert.match(r.toast, /마무리하다 막혔어요/);
+});
+
 t("C2 ★ 연결된 AI 가 없으면 세션을 열지 않는다 — 처음 설정은 1단계로, 평상시는 목록에서 이유를 말한다", () => {
   const n = got("c2n"), o = got("c2o");
   assert.deepEqual({ start: n.start, view: n.view, session: n.session, slack: n.slack }, { start: 0, view: "list", session: 0, slack: "go:연결" }); assert.ok(n.toast.includes(n.want), n.toast);
