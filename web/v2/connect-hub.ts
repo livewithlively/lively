@@ -40,7 +40,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, connectWay, firstStage, hubApps, hubCounts, hubFinishBody, hubLink, hubPane, hubSteps, hubTiles, hubView, nextStage, pickable, planFaces, planItemDone, planSay,
+  appLinked, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, firstStage, hubApps, hubCounts, hubFinishBody, hubLink, hubPane, hubSteps, hubTiles, hubView, nextStage, pickable, planFaces, planItemDone, planSay,
   rowFace, runBoard, runHead, runNotice, runPlan, seatAtFinish, seatFor, stageAction, SEAT_SUB,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubStage, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -520,7 +520,21 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!want) return;
     const box = el('div', { class: 'cnh-detail' }) as HTMLElement;
     detailHost.append(box);
-    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want) : renderConnectApp(box, want));
+    //  (#5999) 상세의 [연결] 도 세션에 맡긴다 — 맡길 수 있을 때만 길을 건넨다(없으면 상세가 종전의 직접 연결을 한다).
+    //   어느 줄에서 열었는지 알면 그 줄을, 모르면(주소로 바로 열었다) 그 칸의 첫 줄을 맡긴다. 연결할 줄이 없으면 건네지 않는다.
+    //   ★ 줄은 **누를 때** 다시 찾는다 — 상세는 줄이 바뀌어도 다시 그리지 않아(painted), 그릴 때의 줄을 쥐고 있으면 옛 글로 맡기게 된다.
+    //   처음 설정에서는 건네지 않는다(detailHandsOff).
+    const all = (): HubTile[] => (groups ? [...groups.apps, ...groups.code, ...groups.db] : []);
+    const named = all().find((t) => t.pane === want && t.key === detailRow) || null;
+    const first = named || all().find((t) => t.pane === want) || null;
+    const ai = first && detailHandsOff(first, { aiOn: counts().ai, canDrive: !!drive, onboarding: onb })
+      ? { label: first.label, connect: () => {
+        const now = all().find((t) => t.key === first.key) || first;
+        //  어느 줄에서 열었는지 모르는 데이터 상세(주소로 바로 열었다)는 그 묶음 이름으로 맡긴다 — 첫 줄의 이름(깃허브)으로 좁히지 않는다.
+        const dk = dataKindOf(now);
+        void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
+      } } : null;
+    void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai }));
   };
 
   /* ── 연결하는 중 ── */
@@ -773,12 +787,20 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 줄의 [연결] · 머리의 [연결 도와줘](t 없음) — 세션에 맡기거나, 맡길 수 없는 줄이면 그 줄의 상세를 연다. */
   async function begin(t: HubTile | null): Promise<void> {
     if (gone || !groups) return;
-    const way = connectWay(t || { kind: 'app' }, { aiOn: counts().ai, canDrive: !!drive });
+    //  줄은 지금 것으로 다시 읽는다(이름은 부른 쪽이 준 것을 지킨다) — 차례 칸이 싣는 글(from)이 지금 글이어야 끝을 바로 잰다.
+    if (t) { const asked = t; const now = [...groups.apps, ...groups.code, ...groups.db].find((x) => x.key === asked.key); if (now) t = { ...now, label: asked.label }; }
+    const way = connectWay(t || { kind: 'app' }, { aiOn: counts().ai, canDrive: !!drive, onboarding: onb });
     if (way === 'detail') { if (t) openDetail(t); return; }
     if (way === 'need-ai') { needAi(); return; }
     if (t) {
-      //  앱 줄 — 차례에 올린다. 도는 차례가 있으면 뒤에 붙이고(앞 칸이 끝나면 그 차례에 말이 간다), 없으면 새 차례로 시작한다.
+      //  줄 하나 — 차례에 올린다. 도는 차례가 있으면 뒤에 붙이고(앞 칸이 끝나면 그 차례에 말이 간다), 없으면 새 차례로 시작한다.
       const item = runPlan(null, [t])[0]!;
+      //  (#5999) 데이터 줄은 여러 곳을 잇는다 — 같은 줄을 앞서 끝냈으면 그 칸을 걷고 새로 올린다(끝난 칸에 묶여 «이미 했다» 가 되지 않게).
+      if ((item.kind === 'db' || item.kind === 'git') && (RUN.done.has(item.key) || RUN.skipped.has(item.key))) {
+        RUN.plan = RUN.plan.filter((x) => x.key !== item.key);
+        RUN.done.delete(item.key); RUN.skipped.delete(item.key);
+        if (RUN.sent === item.key) RUN.sent = null;
+      }
       if (planLive()) {
         if (!RUN.plan.some((x) => x.key === item.key)) RUN.plan.push(item);
         if (RUN.sessionId) showRun(); else { paintRows(); paintPlan(); }

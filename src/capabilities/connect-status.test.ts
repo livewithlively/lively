@@ -17,7 +17,7 @@ const { decideRoutes, appRouteState } = await import("../org/connect-routes.js")
 const { APP_REGISTRATIONS, registrationView, registrationMarkdown } = await import("../org/connect-registration.js");
 const { REGISTER_SAVE, slackServerPayload, slackServerUsable } = await import("./connect-register.js");
 const { MCP_SERVER_PRESETS } = await import("../org/delivery/mcp-server-presets.js");
-const { CONNECT_SKILL_SPECS } = await import("../org/delivery/connect-skills.js");
+const { CONNECT_SKILL_SPECS, CONNECT_NON_APP_SKILLS } = await import("../org/delivery/connect-skills.js");
 
 let pass = 0;
 const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
@@ -49,7 +49,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const skillIds = new Set(CONNECT_SKILL_SPECS.map((s) => s.id));
   for (const a of CONNECT_APPS) assert.ok(skillIds.has(`liv-connect-${a.app}`), `상태 도구의 앱 '${a.app}' 에 맞는 스킬 liv-connect-${a.app} 이 카탈로그에 없다`);
-  const appSkills = CONNECT_SKILL_SPECS.filter((s) => /^liv-connect-/.test(s.id) && s.id !== "liv-connect-claude").map((s) => s.id.slice("liv-connect-".length));
+  const appSkills = CONNECT_SKILL_SPECS.filter((s) => /^liv-connect-/.test(s.id) && !CONNECT_NON_APP_SKILLS.has(s.id)).map((s) => s.id.slice("liv-connect-".length));
   assert.deepEqual(CONNECT_APPS.map((a) => a.app).sort(), appSkills.sort(), "앱 스킬과 상태 도구의 앱 목록이 같아야 한다(한쪽만 늘리면 입구가 넘길 곳을 잃는다)");
   ok(`N13 상태 도구 앱 ${CONNECT_APPS.length}개 ↔ 연결 스킬 카탈로그 일치`);
 }

@@ -99,6 +99,13 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "Zotero API 키를 저장하고 논문의 주석·노트를 모을 라이브러리를 정합니다.",
     description: "Zotero 를 라이블리에 연결한다 — 개인 API 키 저장, 모을 라이브러리·컬렉션과 종류(주석·노트·전문) 정하기, 첫 수집. 트리거 «조테로 연결» / «Zotero 연결» / «논문 주석 모아 줘».",
   },
+  // (#5999) 앱이 아닌 묶음 — 코드 저장소(열쇠 · 등록). 연결 화면의 그 줄 [연결] 이 이 스킬을 이름으로 부른다
+  //  (web/lib/connect-hub-view.ts connectSayData). 데이터베이스(liv-connect-db)는 비밀번호를 금고에 받는 길이 선 뒤에 더한다.
+  {
+    id: "liv-connect-git", source: "git", label: "코드 저장소 연결",
+    summary: "코드를 받아올 열쇠를 만들어 등록하고, 받아올 저장소를 찾습니다.",
+    description: "코드 저장소를 라이블리에 잇는다 — SSH 키를 만들어 깃허브·깃랩·다른 Git 서버 계정에 등록하고 받아올 저장소를 찾는다. 이슈·PR 수집은 liv-connect-github·gitlab. 트리거 «코드 저장소 연결» / «git 인증» / «레포 등록».",
+  },
   // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
   //  두지 않는다: 대소문자를 가리지 않는 파일시스템(macOS)에서 CLAUDE.md 로 읽혀 이 폴더를 만지는 AI 세션에 지시문으로 주입된다.
   {
@@ -107,6 +114,12 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나 라이블리 수집기가 없는 앱일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
   },
 ];
+
+/**
+ * 앱 스킬이 아닌 것 — 상태 도구(org_connect_status)의 앱 목록과 짝이 없고 «길 고르기» 절도 없다: 입구(liv-connect) ·
+ *  Claude 커넥터 길 · 코드 저장소(#5999). 시험이 «앱 스킬» 을 셀 때 이 표를 뺀다.
+ */
+export const CONNECT_NON_APP_SKILLS: ReadonlySet<string> = new Set(["liv-connect", "liv-connect-claude", "liv-connect-git"]);
 
 /** 모든 연결 스킬 끝에 붙는 공통 부분의 원본 키. */
 export const CONNECT_COMMON_SOURCE = "_common";

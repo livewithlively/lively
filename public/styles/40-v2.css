@@ -3701,3 +3701,8 @@ html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
   .v2-home-app-ico { transition: none; }
   .btn:active, .v2-launch-gear:active, .v2-launch-att:active, .v2-home-apps-all:active, .v2-home-app:active .v2-home-app-ico { transform: none; }
 }
+/* (#5999) 코드 저장소 · 데이터베이스 상세 — «AI가 대신 연결» 한 줄(맡길 길이 있을 때만 선다). */
+.cn-aibar { display: flex; align-items: center; gap: 16px; margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.cn-aibar-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cn-aibar-t b { font-size: 14px; font-weight: 650; color: var(--ink); }
+.cn-aibar-t span { font-size: 13px; line-height: 1.5; color: var(--ink-sub); }

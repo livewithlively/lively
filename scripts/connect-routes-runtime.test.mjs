@@ -172,6 +172,27 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     R.c1_no_dead = dead.length === 0;
     R.c1_no_null = nulls.length === 0;
     R.c1_dead = dead.slice(0, 3);
+    // A1 (#5999) — 맡길 길(aiConnect)이 있으면 «연결» 칸의 [연결] 은 세션에 맡기고, 직접 연결은 옆의 작은 단추로 남는다
+    {
+      const box = document.createElement('div'); document.body.appendChild(box);
+      let aiN = 0, ownN = 0, tokN = 0;
+      const actx = { ...ctx(), aiConnect: () => { aiN++; }, startAppConnect: () => { ownN++; }, openToken: () => { tokN++; } };
+      const mk = (routes) => ({ app: 'x', label: '엑스', app_ready: true, routes, recommended: 0, blocked_before: [], can_register: false });
+      const pa = CR.routeParts(mk([{ kind: 'app', state: 'connect' }]), actx);
+      const pt = CR.routeParts(mk([{ kind: 'token', state: 'connect' }]), actx);
+      const ps = CR.routeParts(mk([{ kind: 'app', state: 'set_scope' }]), actx);
+      const pn = CR.routeParts(mk([{ kind: 'app', state: 'connect' }]), ctx());
+      const pl = CR.routeParts(mk([{ kind: 'app', state: 'collecting' }]), actx);
+      for (const x of [pa, pt, ps, pn, pl]) box.appendChild(x.connect);
+      const names = (x) => Array.from(x.connect.querySelectorAll('.cn-rt-acts button')).map((b) => b.textContent);
+      const primary = (x) => x.connect.querySelector('.cn-rt-acts .btn-primary');
+      primary(pa).click(); primary(pt).click(); primary(ps).click();
+      const aiAfter = aiN;
+      pa.connect.querySelectorAll('.cn-rt-acts button')[1].click(); pt.connect.querySelectorAll('.cn-rt-acts button')[1].click();
+      R.a1 = { app: names(pa), token: names(pt), scope: names(ps), plain: names(pn), linked: names(pl), aiAfter, aiN, ownN, tokN,
+        blurb: (pa.connect.querySelector('.cn-rt-bl') || {}).textContent || '', plainBlurb: (pn.connect.querySelector('.cn-rt-bl') || {}).textContent || '' };
+      box.remove();
+    }
     // C2 — 권하는 Claude 길이 구성원·모으는 곳을 다 그린 뒤
     const ai = document.getElementById('ai');
     ai.appendChild(CR.routesSection(${JSON.stringify(PRIMARY_AI)}, ctx()));
@@ -400,6 +421,16 @@ let fails = 0, total = 0;
 const check = (k, why) => { total++; const ok = R[k] === true; console.log(`${ok ? "ok  " : "FAIL"}  ${k} — ${why}`); if (!ok) fails++; };
 check("c1_no_dead", `C1 서버가 낼 수 있는 길·상태 ${R.c1_count}가지 — 칸마다 상태 문장 · 준비 중·꺼짐이 아니면 누를 것 하나`);
 check("c1_no_null", "C1 어느 칸에도 «null» · «undefined» 글자가 없다");
+{
+  const a1 = R.a1 || {};
+  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+  R.a1_app = same(a1.app, ["연결", "직접 연결"]) && same(a1.token, ["연결", "토큰 직접 넣기"]) && same(a1.scope, ["AI에게 맡기기", "직접 정하기 ↓"]);
+  R.a1_click = a1.aiAfter === 3 && a1.aiN === 3 && a1.ownN === 1 && a1.tokN === 1;
+  R.a1_plain = same(a1.plain, ["연결"]) && same(a1.linked, []) && /AI가 옆 브라우저/.test(a1.blurb) && !/AI가 옆 브라우저/.test(a1.plainBlurb);
+}
+check("a1_app", `A1 ★ 맡길 길이 있으면 [연결] 이 앞이고 직접 연결은 옆에 남는다 — ${JSON.stringify([R.a1 && R.a1.app, R.a1 && R.a1.token, R.a1 && R.a1.scope])}`);
+check("a1_click", "A1 ★ [연결] 은 세션에 맡기고(직접 연결을 부르지 않는다), 옆 단추는 종전의 직접 연결 · 토큰 창을 연다");
+check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어진 칸에는 단추가 서지 않는다 · 맡길 때만 «AI가 대신» 을 말한다");
 check("c2_loaded", "C2 (배선) 권하는 Claude 길이 구성원·모으는 곳을 실제로 그렸다");
 check("c2_no_null", "★C2 다 그린 뒤에도 «null» 이 없다(숨은 곳 0)");
 check("c3_lazy", "C3 접힌 «다른 길» 의 Claude 칸은 펼 때 불러온다");

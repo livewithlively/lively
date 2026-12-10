@@ -298,21 +298,62 @@ export function hubFinishBody(up: { uploaded: number; uploadDone: boolean }): { 
 
 /**
  * 줄의 [연결] 을 눌렀을 때 무엇을 하나.
- *  · session — 연결 세션에 그 앱을 맡긴다(화면은 «연결하는 중» 이 된다)
- *  · detail — 그 줄의 상세(직접 설정)를 연다: 앱이 아닌 줄(데이터베이스 · 코드 저장소)이거나, AI 가 조작할 브라우저가 없는 화면(브라우저로 연 웹)
+ *  · session — 연결 세션에 그 줄을 맡긴다(화면은 «연결하는 중» 이 된다)
+ *  · detail — 그 줄의 상세(직접 설정)를 연다: AI 가 조작할 브라우저가 없는 화면(브라우저로 연 웹)이거나, 처음 설정의 데이터베이스 · 저장소 줄
  *  · need-ai — 연결된 AI 가 없다. 세션을 열지 않고 AI 계정부터 연결하게 한다
+ *  (#5999 · 2026-12-10 상민 «모든 외부 앱 + 코드 저장소 + DB 에 대해 사람이 할 일 없게») 평상시에는 코드 저장소 줄도 세션에 맡긴다.
+ *   데이터베이스 줄은 아직 상세다 — 비밀번호를 금고에 받는 길이 서버에 선 뒤에 맡긴다(SESSION_DATA 에 db 를 더하면 된다).
+ *   처음 설정(onboarding)의 데이터 줄은 종전대로 상세다 — 그 화면의 고르기 · 차례는 앱 줄만 다룬다.
  */
 export type ConnectWay = 'session' | 'detail' | 'need-ai';
-export function connectWay(t: Pick<HubTile, 'kind'>, env: { aiOn: number; canDrive: boolean }): ConnectWay {
-  if (t.kind !== 'app' || !env.canDrive) return 'detail';
+/** 세션에 맡기는 데이터 묶음 — 그 묶음의 연결 스킬(liv-connect-git …)이 있는 것만. */
+export const SESSION_DATA: ReadonlySet<'db' | 'git'> = new Set<'db' | 'git'>(['git']);
+export function connectWay(t: Pick<HubTile, 'kind'> & Partial<Pick<HubTile, 'pane'>>, env: { aiOn: number; canDrive: boolean; onboarding?: boolean }): ConnectWay {
+  if (!env.canDrive) return 'detail';
+  if (t.kind !== 'app') {
+    const dk = dataKindOf({ kind: t.kind, pane: t.pane ?? '' });
+    if (!dk || !SESSION_DATA.has(dk) || env.onboarding) return 'detail';
+  }
   return Number.isFinite(env.aiOn) && env.aiOn >= 1 ? 'session' : 'need-ai';
 }
 
+const SAY_HOW = '옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.';
 /** 연결 세션에 넣을 말 — 앱 이름을 그대로 싣는다(세션의 연결 스킬이 그 앱의 길을 고른다). */
 export function connectSay(label: string): string {
   const name = String(label ?? '').trim();
-  const how = '옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.';
-  return name ? `라이블리 liv-connect 스킬로 ${name} 연결해 줘. ${how}` : `라이블리 liv-connect 스킬로 외부 앱 연결 도와줘. ${how}`;
+  return name ? `라이블리 liv-connect 스킬로 ${name} 연결해 줘. ${SAY_HOW}` : `라이블리 liv-connect 스킬로 외부 앱 연결 도와줘. ${SAY_HOW}`;
+}
+/**
+ * 데이터베이스 · 코드 저장소 줄을 맡기는 말(#5999) — 스킬 이름과 그 줄의 이름(Supabase · 다른 Git 서버 …)을 그대로 싣는다.
+ *  줄을 정하지 않았으면(상세 머리의 단추) 이름 없이 맡긴다 — 스킬이 어느 곳인지부터 잰다.
+ */
+export function connectSayData(kind: 'db' | 'git', label: string): string {
+  //  묶음 이름 그대로(DATA_GROUP_LABEL — 줄을 정하지 않고 상세 머리에서 맡겼다)면 이름 없이 맡긴다.
+  const raw = String(label ?? '').trim();
+  const name = raw === DATA_GROUP_LABEL[kind] ? '' : raw;
+  return kind === 'db'
+    ? `라이블리 liv-connect-db 스킬로 ${name ? name + ' ' : ''}데이터베이스를 연결해 줘. ${SAY_HOW}`
+    : `라이블리 liv-connect-git 스킬로 ${name ? name + '의 ' : ''}코드 저장소를 연결해 줘. ${SAY_HOW}`;
+}
+/** 묶음의 이름 — 어느 줄인지 모르고 맡길 때의 차례 칸 이름(상세를 주소로 바로 열었다). */
+export const DATA_GROUP_LABEL: Readonly<Record<'db' | 'git', string>> = { db: '데이터베이스', git: '코드 저장소' };
+/**
+ * 상세의 [연결] 을 세션에 맡길까 — 평상시이고 그 줄을 세션에 맡길 수 있을 때만(AI 가 없으면 AI 계정부터 — 그것도 맡기는 길이다).
+ *  ★ 처음 설정에서는 맡기지 않는다: 그 화면의 연결은 «고르기 → 창 → 차례» 를 거쳐서만 시작하고(자료 정리 승인 칸이 앞선다), 상세의 단추가
+ *   그 순서를 건너뛰면 안 된다(격리 리뷰 2026-12-10).
+ */
+export function detailHandsOff(t: (Pick<HubTile, 'kind'> & Partial<Pick<HubTile, 'pane'>>) | null | undefined, env: { aiOn: number; canDrive: boolean; onboarding?: boolean }): boolean {
+  return !!t && !env.onboarding && connectWay(t, env) !== 'detail';
+}
+/** 줄 글의 «몇 곳» — «2곳 연결됨» · «저장소 3개» → 그 수, 수가 없으면(«연결 전») 0. */
+export function tileCount(word: string | null | undefined): number {
+  const m = /(\d+)/.exec(String(word ?? ''));
+  return m ? Number(m[1]) : 0;
+}
+/** 데이터 줄이 어느 묶음인가 — 데이터베이스(db) · 코드 저장소(git). 앱 줄 · 그 밖은 null. */
+export function dataKindOf(t: Pick<HubTile, 'kind' | 'pane'>): 'db' | 'git' | null {
+  if (t.kind !== 'data') return null;
+  return t.pane === PANE_DB ? 'db' : t.pane === PANE_GIT ? 'git' : null;
 }
 
 /**
@@ -335,8 +376,11 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
 
-/** 차례 한 칸 — 자료 정리 승인(seat) 또는 연결할 줄(app — 열쇠는 그 줄의 열쇠). */
-export interface PlanItem { key: string; kind: 'seat' | 'app'; label: string; icon: string }
+/**
+ * 차례 한 칸 — 자료 정리 승인(seat) · 연결할 앱 줄(app) · 데이터베이스 줄(db) · 코드 저장소 줄(git). 열쇠는 그 줄의 열쇠.
+ *  from — 데이터 줄을 맡길 때의 그 줄 글(«연결 전» · «2곳 연결됨»). 그 줄은 여러 곳을 셀 수 있어 «연결됨» 만으로는 끝을 알 수 없다 — 글이 바뀌어야 끝이다.
+ */
+export interface PlanItem { key: string; kind: 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -372,25 +416,35 @@ export function seatAtFinish<T extends { harness: string; label: string }>(seat:
 }
 
 /** 차례를 짠다 — 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
-export function runPlan(seat: { harness: string; label: string } | null, picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'>>): PlanItem[] {
+export function runPlan(seat: { harness: string; label: string } | null,
+  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word'>>>): PlanItem[] {
   const out: PlanItem[] = seat ? [{ key: 'seat:' + seat.harness, kind: 'seat', label: seat.label, icon: seat.harness }] : [];
-  for (const t of picked) if (!out.some((x) => x.key === t.key)) out.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon });
+  for (const t of picked) {
+    if (out.some((x) => x.key === t.key)) continue;
+    const dk = t.kind ? dataKindOf({ kind: t.kind, pane: t.pane ?? '' }) : null;
+    out.push(dk ? { key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' } : { key: t.key, kind: 'app', label: t.label, icon: t.icon });
+  }
   return out;
 }
 
 /** 차례 칸에 넣을 말. */
 export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
-  return it.kind === 'seat' ? connectSaySeat(it.label) : connectSay(it.label);
+  if (it.kind === 'seat') return connectSaySeat(it.label);
+  return it.kind === 'db' || it.kind === 'git' ? connectSayData(it.kind, it.label) : connectSay(it.label);
 }
 
 /**
  * 차례가 끝났나 — 칸 하나를 «끝» 으로 치는 잣대.
  *  · 승인 칸: 그 AI 의 승인이 저장됐다(ok) · 또는 서버가 더는 요구하지 않는다(needed 거짓).
  *  · 앱 칸: 그 줄이 연결됐다(linked 또는 on). 줄이 목록에서 사라졌으면 끝이 아니다(사람이 건너뛸 수 있다).
+ *  · 데이터 칸(db · git): 그 줄이 연결됨이고 **맡길 때보다 수가 늘었다**(«연결 전» → «1곳 연결됨» · «1곳» → «2곳»). 이미 한 곳이 연결된 줄에
+ *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
+ *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   const t = tiles.find((x) => x.key === it.key);
+  if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   return !!t && (t.linked === true || t.tone === 'on');
 }
 
@@ -438,7 +492,7 @@ export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepStat
   const linked = new Set(tiles.filter((t) => t.linked === true || t.tone === 'on').map((t) => t.key));
   const faces: Record<string, RunFace> = {};
   for (const s of steps) {
-    if (s.item.kind !== 'app' || linked.has(s.item.key)) continue;
+    if (s.item.kind === 'seat' || linked.has(s.item.key)) continue;
     if (s.state === 'doing' || s.state === 'turn') faces[s.item.key] = s.state;
     else if (s.state === 'wait') faces[s.item.key] = 'next';
   }
