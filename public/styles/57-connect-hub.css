@@ -376,9 +376,12 @@
 @media (max-width: 1100px) {
   .cnh-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cnh-welcome { flex-wrap: wrap; }
-  .cnh-ai .ob-opt-cards { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
   .cnh-steps { display: none; }
   .cnh-sheet { inset: 16px; }
+}
+/* AI 다섯 칸은 칸 너비가 1440 때와 같은 동안 한 줄로 둔다 — 아주 좁을 때만 세 칸씩 */
+@media (max-width: 560px) {
+  .cnh-ai .ob-opt-cards { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
 }
 @media (max-width: 860px) {
   .cnh-wrap { padding: 20px 16px 120px; }
