@@ -424,3 +424,26 @@
   .cnh-sh-left { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
   .cnh-sheet { inset: 0; border-radius: 0; }
 }
+
+/* ── AI 가 하는 동안의 움직임(#6065 원준 2026-12-11) — 멈춘 건지 하는 중인지 보이게 ──
+   · 흐르는 막대: 지금 할 일 칸 · 가져오는 중인 칸의 아래 가장자리 · 접은 한 줄
+   · 숨 쉬는 점: «AI가 하는 중» 머리 · 차례 목록의 지금 줄 · 단계 표시의 지금 단계 */
+.cnh-flow { position: relative; height: 4px; margin-top: 12px; border-radius: 2px; background: color-mix(in srgb, var(--blue) 14%, transparent); overflow: hidden; }
+.cnh-flow::before { content: ''; position: absolute; top: 0; bottom: 0; left: -40%; width: 40%; border-radius: 2px; background: var(--blue); animation: cnh-flow 1.4s ease-in-out infinite; }
+@keyframes cnh-flow { 0% { left: -40%; } 100% { left: 100%; } }
+.cnh-live { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--blue); vertical-align: 1px; animation: cnh-live 1.2s ease-in-out infinite; }
+@keyframes cnh-live { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+.cnh-plan-i[data-state="doing"] .cnh-plan-st::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; animation: cnh-live 1.2s ease-in-out infinite; }
+.cnh-step[data-state="ai"] i { animation: cnh-ring 1.6s ease-out infinite; }
+@keyframes cnh-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--blue) 45%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+.cnh-tile[data-state="doing"] { overflow: hidden; }
+.cnh-tile[data-state="doing"]::after { content: ''; position: absolute; left: -40%; bottom: 0; width: 40%; height: 3px; border-radius: 2px; background: var(--blue); animation: cnh-flow 1.4s ease-in-out infinite; }
+.cnh-qbar[data-who="ai"] { position: relative; overflow: hidden; }
+.cnh-qbar[data-who="ai"]::after { content: ''; position: absolute; left: -40%; bottom: 0; width: 40%; height: 2px; background: var(--blue); animation: cnh-flow 1.4s ease-in-out infinite; }
+/* 움직임을 줄인 사람 — 흐르지 않고 천천히 밝아졌다 어두워진다(멈춘 화면처럼 보이지 않게) */
+@media (prefers-reduced-motion: reduce) {
+  .cnh-flow::before, .cnh-tile[data-state="doing"]::after, .cnh-qbar[data-who="ai"]::after { left: 0; width: 100%; animation: cnh-fade 2.4s ease-in-out infinite; }
+  .cnh-live, .cnh-plan-i[data-state="doing"] .cnh-plan-st::before { animation: cnh-fade 2.4s ease-in-out infinite; }
+  .cnh-step[data-state="ai"] i { animation: none; }
+}
+@keyframes cnh-fade { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }

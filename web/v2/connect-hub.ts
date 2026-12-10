@@ -951,7 +951,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const [t, sub] = !it ? [allOk ? HUB_COPY.allDone : HUB_COPY.allOver, '']
       : handoff ? [it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS] : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
     nowHost.dataset.who = handoff ? 'me' : 'ai';
-    nowHost.replaceChildren(el('div', { class: 'cnh-now-h', text: handoff ? HUB_COPY.nowK : HUB_COPY.nowKAi }), el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'));
+    //  AI 차례에는 움직이는 막대를 둔다 — 멈춘 건지 하는 중인지 사람이 알 수 있게(원준 2026-12-11). 얼마나 남았는지는 모르니 흐르는 막대다.
+    const aiNow = !!it && !handoff;
+    nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, handoff ? HUB_COPY.nowK : HUB_COPY.nowKAi),
+      el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
+      aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'));
     if (!talk) paintPlan(b);
   }
   function paintPlan(b = board()): void {
