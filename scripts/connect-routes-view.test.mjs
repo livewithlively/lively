@@ -111,6 +111,17 @@ eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: null, can_
 eq(V.routeChoiceView({ route_choice: { kinds: ["token"], pref: null, can_set: true } }), null, "V23d 길이 하나뿐인 앱은 정할 것이 없다");
 eq(V.routeChoiceView({}), null, "V23e 옛 서버(칸 없음)는 그리지 않는다");
 eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: "mcp", can_set: true } }).value, "auto", "V23f 그 앱에 없는 값이면 자동으로 읽는다");
+// ── (#5999 결정 4) 상세 «연결» 칸 — 길 이름이 아니라 «연결됐나» 를 말한다 · 이미 이어졌나의 잣대 ──
+{
+  const want = { collecting: "연결됨", set_scope: "연결됨", connected: "연결됨", connect: "아직 연결 전", reconnect: "다시 연결이 필요해요",
+    register: "앱 등록부터 해요", ask_admin: "관리자가 먼저 해야 해요", preparing: "준비 중", off: "쓰지 않아요" };
+  for (const [state, word] of Object.entries(want)) eq(V.connectHeadWord({ kind: "app", state }), word, `V24 연결 칸 머리말 — ${state}`);
+  ok(!Object.values(want).some((w) => /라이블리 앱|개인 토큰/.test(w)), "V24b 머리말에 길 이름이 없다 — 사람이 고를 것이 없는 이름을 내밀지 않는다");
+  eq(["collecting", "set_scope", "connected"].map((state) => V.routeLinked({ state })), [true, true, true], "V25 이어진 상태");
+  eq(["connect", "reconnect", "register", "ask_admin", "preparing", "off"].map((state) => V.routeLinked({ state })), [false, false, false, false, false, false],
+    "V25b 이어지지 않은 상태 — 다시 연결이 필요한 것도 «이어짐» 이 아니다");
+  eq([V.routeLinked(null), V.routeLinked(undefined)], [false, false], "V25c 길이 없으면 이어지지 않은 것");
+}
 
 // V22 (#5040) 자동 수집 멈춤 — 수집기는 켜져 있는데 주기 잡이 연속 실패로 꺼졌다. «모으는 중» 이라 말하면 거짓이다(셀프호스트 이틀).
 {

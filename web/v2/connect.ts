@@ -22,7 +22,8 @@ import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from 
 //  #3778 — 상세 «연결 두 가지» 의 잣대(순수). 화면은 그리기만 하고 판정은 저기서 한다(그래서 시험된다).
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
-import { loadConnectStatus, routesAppFor, routeParts } from './connect-routes.js';   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
+import { loadConnectStatus, routesAppFor, routeParts } from './connect-routes.js';
+import { routeLinked } from '../lib/connect-routes-view.js';   // (#5999) «이미 이어졌나» 의 잣대 — 길 칸과 한 벌   // #4970 — 앱마다 연결 길(목록 한 줄 · 상세 길 칸 · 앱 등록)
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
@@ -306,7 +307,8 @@ function srow(k: string, v: string | Node[], acts: HTMLElement[] = [], cls = '')
  * 앱별 어댑터(slack·notion·google·memberToken) 넷이 전부 이걸로 만든다 — 한 자리를 고치면 넷이 같이 움직인다.
  * 종전엔 스위치·«누가 봐요»가 카드마다 따로 있어 화면에 같은 말이 세 번 나왔다.
  */
-export interface CollectFace { box: HTMLElement; row: HTMLElement }
+/** quiet — 지금은 켤 수 없는 얼굴(권한 · 연결 전 · 아직 없는 앱). 화면이 범위 칸을 펴 보이지 않는다. */
+export interface CollectFace { box: HTMLElement; row: HTMLElement; quiet?: boolean }
 function collectFace(onState: CollectState, teamSee = true, countKind = '', countSystem = ''): CollectFace & { body: HTMLElement; set: (chk: HTMLInputElement, stateText: string, notes: string[], extra: HTMLElement[]) => void } {
   const rowHost = el('div');
   //  ★ ② 는 어떤 앱에서도 같은 «카드 + 라벨 열» 이어야 한다(#2243 최우선 요구). 어댑터가 무엇을 넣든
@@ -346,6 +348,7 @@ function collectFace(onState: CollectState, teamSee = true, countKind = '', coun
 function quietCollectFace(stateText: string, note: string, onState: CollectState): CollectFace {
   onState(stateText, false);
   return {
+    quiet: true,
     row: actRow({
       kind: 'collect', verb: '자료 가져오기', detail: uiText(note), on: false,
       pill: { text: stateText, cls: 'cn-pill-off' },
@@ -430,6 +433,8 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   //   이제 끄면 이 사람의 도구 호출만 막힌다(서버 me_connect_tools_set). 연결을 지우는 것은 «더 보기» 의 [연결 지우기] 하나다.
   //   길 목록에 없는 앱(관리자가 붙인 커넥터)은 이 스위치가 서버에 없다 — 종전대로 스위치가 연결이다.
   const canToggleTools = !!connApp && typeof (connApp as any).tools_on === 'boolean';
+  //  구성원 토큰 길로 이미 이어져 있나 — 길 칸(routeParts)과 같은 잣대(lib routeLinked). 길 칸은 아래에서 그린다(수집 줄이 먼저 있어야 한다).
+  const linkedNow = !!connApp && Array.isArray(connApp.routes) && routeLinked(connApp.routes.find((r) => r.kind !== 'ai'));
   const toolsOn = !canToggleTools || (connApp as any).tools_on !== false;
   const useOn = st === 'on' && toolsOn;
   const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '내 계정으로 직접 사용' }) as HTMLInputElement;
@@ -483,19 +488,26 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   //  #4970 — 깃허브·깃랩은 개인 토큰 칸이 **늘** 있어야 한다. 깃랩은 계정 로그인 토큰으로는 자료를 못 읽고(수집은 read_api 개인 토큰),
   //   앱을 아직 등록하지 않은 셀프호스트의 깃허브는 계정 연결 길이 막혀 있다. 처음 설정의 토큰 단계가 없어진 뒤로는 이 자리가 웹의 유일한 입력칸이다.
   //   스위치는 계정 길(account)로 가므로, 토큰 길은 옆의 버튼으로 연다(svcTokenForm — 호스트·헤더 형식은 CRED_KINDS 가 정한다).
-  if (PAT_ALWAYS.has(svc.key) && svc.token && !viaToken) {
+  //   (#5999) 길 목록이 있는 앱은 서버가 길 하나를 정한다 — 토큰 길이면 위 «연결» 칸이 토큰을 받는다. 여기서 두 번째 길을 내밀지 않는다.
+  if (!canToggleTools && PAT_ALWAYS.has(svc.key) && svc.token && !viaToken) {
     readActs.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '개인 토큰으로 연결', onclick: () => openToken(svc, reload) }));
   }
   //  쓰기 상자가 이 카드 «안»에 들어간다 — 연결은 하나인데 쓰기를 옆줄로 세우면 연결이 둘로 보인다(원준 2026-08-30).
   const writeBox = el('div');
   //  딸린 것(쓰기 허용 · 다시 연결 · 토큰 교체)은 접어 둔다 — 줄에는 켜고 끄는 것 하나만 보인다. 켜져 있을 때만 편다.
+  //   꺼 두었으면 딸린 것도 보이지 않는다. 길 목록에 없는 앱(스위치가 곧 연결)은 종전대로 연결 단추를 보인다.
   const useMore = useOn
     ? el('details', { class: 'cn-rt-more' }, el('summary', { text: '쓰기 허용 · 연결 관리' }), el('div', { class: 'cn-act-more' }, writeBox, readActs))
-    : readActs.childNodes.length ? el('div', { class: 'cn-act-more' }, readActs) : undefined;
+    : !canToggleTools && readActs.childNodes.length ? el('div', { class: 'cn-act-more' }, readActs) : undefined;
+  //  (#5999 결정 4) 아직 연결 전이면 이 줄에 스위치를 두지 않는다 — 연결은 위 «연결» 한 곳에서 한다(같은 연결을 두 군데서 시작하지 않는다).
+  //   연결은 됐는데 직접 사용에 허용이 한 번 더 필요한 앱(리니어 · 노션 — 도구가 그 서비스의 다른 문으로 들어간다)은 스위치가 그 허용을 연다.
+  const useSwitch = st === 'blocked' ? undefined : (!canToggleTools || st === 'on' || linkedNow) ? sw : undefined;
   const readRow = actRow({
-    kind: 'use', verb: '내 계정으로 직접 사용', detail: uiText(readDetail), on: useOn, sw: st === 'blocked' ? undefined : sw,
+    kind: 'use', verb: '내 계정으로 직접 사용',
+    detail: uiText(useSwitch || st === 'blocked' ? readDetail : `연결하면 AI가 내 ${svc.label} 계정으로 ${nounObj}직접 다룰 수 있어요.`),
+    on: useOn, sw: useSwitch,
     pill: useOn ? { text: '나만 봐요', cls: 'cn-pill-me', ic: 'usr' }
-      : { text: st === 'blocked' ? '준비 중' : st === 'on' ? '꺼 둠' : '아직 꺼짐', cls: 'cn-pill-off' },
+      : { text: st === 'blocked' ? '준비 중' : st === 'on' ? '꺼 둠' : useSwitch ? '아직 꺼짐' : '연결 전', cls: 'cn-pill-off' },
     ...(useMore ? { sub: useMore } : {}),
   });
 
@@ -628,6 +640,7 @@ export async function renderConnectApp(host: HTMLElement, key: string): Promise<
   const needScope = !!connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => r.state === 'set_scope');
   const scopeBox = el('details', { class: 'cn-rt-more', id: 'cn-collect-sect', ...(needScope ? { open: 'open' } : {}) },
     el('summary', { text: '무엇을 · 얼마나 자주 가져올지 정하기' }), collect.box);
+  if (collect.quiet) scopeBox.hidden = true;   // 지금 켤 수 없는 줄 — 빈 범위 칸을 펴 보이지 않는다
   const moreKids: HTMLElement[] = [];
   if (parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
   moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
