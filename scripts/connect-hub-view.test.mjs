@@ -404,11 +404,28 @@ t("W7 ★ 데이터 줄의 차례 칸 — 묶음(db · git)과 맡길 때의 글
 t("W8 ★ 데이터 칸의 끝 — 연결됨이고 맡길 때의 글과 달라져야 끝이다(이미 한 곳 있는 줄에 하나 더 맡겨도 곧바로 끝나지 않는다)", () => {
   const it = { key: "db:supabase", kind: "db", label: "Supabase", icon: "supabase", from: "1곳 연결됨" };
   assert.equal(need().planItemDone(it, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), false, "★ 글이 그대로인데 끝났다고 한다");
+  assert.equal(need().planItemDone({ ...it, from: "2곳 연결됨" }, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), false, "★ 줄어든 것을 끝으로 친다(누가 하나를 지웠다)");
+  assert.equal(need().planItemDone({ key: "code:other", kind: "git", label: "x", icon: "git", from: "저장소 9개" }, [{ key: "code:other", tone: "on", word: "저장소 10개" }], null), true, "두 자리 수를 못 센다");
   assert.equal(need().planItemDone(it, [{ key: "db:supabase", tone: "on", word: "2곳 연결됨" }], null), true);
   const fresh = { ...it, from: "연결 전" };
   assert.equal(need().planItemDone(fresh, [{ key: "db:supabase", tone: "off", word: "연결 전" }], null), false);
   assert.equal(need().planItemDone(fresh, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), true);
   assert.equal(need().planItemDone(fresh, [], null), false, "줄이 사라졌는데 끝났다고 한다");
+});
+t("W10 ★ 상세의 [연결] 을 세션에 맡길까 — 평상시이고 맡길 수 있는 줄일 때만. 처음 설정에서는 앱 줄도 맡기지 않는다(고르기 → 창 → 차례를 건너뛰지 않는다)", () => {
+  const app = { kind: "app", pane: "slack" }, git = { kind: "data", pane: "_git" }, db = { kind: "data", pane: "_db" };
+  const on = { aiOn: 1, canDrive: true };
+  assert.equal(need().detailHandsOff(app, on), true); assert.equal(need().detailHandsOff(git, on), true);
+  assert.equal(need().detailHandsOff(app, { ...on, aiOn: 0 }), true, "AI 가 없으면 AI 계정부터 — 그것도 맡기는 길이다");
+  assert.equal(need().detailHandsOff(app, { ...on, onboarding: true }), false, "★ 처음 설정의 상세가 세션을 바로 연다");
+  assert.equal(need().detailHandsOff(git, { ...on, onboarding: true }), false);
+  assert.equal(need().detailHandsOff(db, on), false); assert.equal(need().detailHandsOff(app, { aiOn: 1, canDrive: false }), false);
+  assert.equal(need().detailHandsOff(null, on), false);
+});
+t("W11 줄을 모르고 맡길 때(묶음 이름)는 이름 없는 말이다 · 줄 글의 수 읽기", () => {
+  assert.equal(need().connectSayData("git", need().DATA_GROUP_LABEL.git), need().connectSayData("git", ""));
+  assert.ok(!need().connectSayData("git", "코드 저장소").includes("코드 저장소의"));
+  assert.deepEqual(["연결 전", "1곳 연결됨", "저장소 12개", "", null].map((w) => need().tileCount(w)), [0, 1, 12, 0, 0]);
 });
 t("W9 데이터 칸도 목록에 «연결 중» 얼굴이 선다(아직 연결 전인 줄) — 승인 칸은 줄이 없다", () => {
   const steps = [{ item: { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" }, state: "done" }, { item: { key: "db:neon", kind: "db", label: "Neon", icon: "neon", from: "연결 전" }, state: "doing" },

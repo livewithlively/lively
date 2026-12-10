@@ -400,6 +400,27 @@ async function PAGE_MAIN() {
     out.web = { view: w.view, detail: w.detail, cur: curKeys(w), hash: location.hash };
     return out;
   });
+  //  (#5999) 상세의 [연결] — 평상시에는 세션에 맡긴다. 상세를 연 뒤 줄이 바뀌어도(저장소가 하나 등록됐다) 지금 글로 맡긴다.
+  D = mkDrive();
+  await step("d1", async () => {
+    srv = base(); srv.repos = []; await mount("normal", { drive: D, pane: "_git" }); await sleep(160);
+    const bar = () => host.querySelector(".cn-aibar button");
+    const had = !!bar();
+    //  상세가 쥔 줄(그 칸의 첫 줄 = 깃허브)의 글이 «연결 전» → «1개 연결됨» 으로 바뀐다.
+    srv.repos = [{ name: "web", clone_url: "https://github.com/acme/web.git" }];
+    window.dispatchEvent(new Event("focus")); await sleep(220);
+    await press(bar(), 200); const s = snap();
+    const out = { had, start: D.start.map((x) => x.text), view: s.view, plan: s.plan.steps.map((x) => [x[0], x[1]]) };
+    //  앱 상세 — 슬랙 «연결» 칸의 [연결].
+    const D2 = mkDrive();
+    await mount("normal", { drive: D2, pane: "slack" }); await sleep(220);
+    const b = host.querySelector(".cn-rt-acts .btn-primary"); out.appBtn = b ? b.textContent : null;
+    if (b) await press(b, 200); const a = snap();
+    out.app = { start: D2.start.map((x) => x.text), view: a.view };
+    //  브라우저가 없는 화면(브라우저로 연 웹) — 맡기는 줄이 서지 않는다.
+    await mount("normal", { pane: "_git" }); await sleep(160); out.webBar = !!bar();
+    return out;
+  });
   D = mkDrive();
   await step("c2n", async () => {
     srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -919,6 +940,14 @@ t("S1 ★ 묶음은 AI 계정 · 외부 앱 · 코드 저장소 · 데이터베�
     ["Amazon RDS · Aurora", "✓ 1곳 연결됨", null], ["Supabase", null, "연결"], ["Neon", null, "연결"], ["Google Cloud SQL", null, "연결"]]);
   for (const x of a.rows.filter((y) => /^(code|db):/.test(y.key))) assert.deepEqual([x.logo, x.ini], [true, false], `${x.key} — 로고가 아니라 첫 글자 타일이다`);
   assert.deepEqual(keys(m, "app:"), ["app:google", "app:clickup", "app:slack", "app:notion", "app:linear"], "앱 차례 — 확인 필요 → 연결됨 → 연결 전 → 준비 필요");
+});
+t("D1 ★ 상세의 [연결] 도 세션에 맡긴다 — 코드 저장소 상세(줄을 모르면 묶음 이름으로) · 앱 상세. 상세를 연 뒤 줄이 바뀌어도 지금 글로 맡겨 곧바로 끝나지 않는다", () => {
+  const r = got("d1");
+  assert.equal(r.had, true, "코드 저장소 상세에 맡기는 줄이 없다");
+  assert.deepEqual(r.start, ["라이블리 liv-connect-git 스킬로 코드 저장소를 연결해 줘." + HOW], "★ 세션이 시작되지 않았다(옛 글로 맡겨 곧바로 끝났다) 또는 말이 다르다");
+  assert.equal(r.view, "run"); assert.equal(r.plan.length, 1); assert.notEqual(r.plan[0][1], "done", "★ 맡기자마자 끝난 칸이 됐다");
+  assert.equal(r.appBtn, "연결"); assert.deepEqual(r.app, { start: ["라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW], view: "run" });
+  assert.equal(r.webBar, false, "브라우저가 없는 화면에 맡기는 줄이 섰다");
 });
 //  (#5999 · 2026-12-10 상민) 종전 S2 «코드 저장소 줄은 세션에 맡기지 않는다» 를 갈음한다 — 평상시에는 그 줄도 세션에 맡긴다.
 t("S2 ★ 코드 저장소 줄의 [연결] 도 세션에 맡긴다(저장소 스킬의 말) — 브라우저가 없는 화면에서는 등록 화면을 연다(지금 줄은 누른 줄 하나)", () => {

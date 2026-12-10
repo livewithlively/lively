@@ -16,7 +16,8 @@
 
 1. 그 호스트의 열쇠가 이미 있으면(`me_git_credential_get`) 새로 만들지 않고 3으로 간다.
 2. `me_git_credential_set { kind:"ssh", host:"<호스트>", label:"Lively" }` → 응답의 공개키(`ssh-ed25519 …`).
-3. 브라우저가 있으면 그 공개키를 그 호스트의 **내 계정 SSH 키**에 당신이 등록한다(로그인만 `browser_handoff`).
+3. 등록하기 전에 한 줄로 알린다: «이 키는 내 계정이 볼 수 있는 저장소를 라이블리가 받아오고 올리는 데 쓰여요. 저장소 하나만 열고 싶으면 말해 주세요.» 하나만 열겠다고 하면 아래 «함정» 의 Deploy key 로 한다.
+   브라우저가 있으면 그 공개키를 그 호스트의 **내 계정 SSH 키**에 당신이 등록한다(로그인만 `browser_handoff`).
    - 깃허브: `https://github.com/settings/ssh/new` — Title `Lively`, Key 에 공개키, [Add SSH key].
    - 깃랩: `https://<호스트>/-/user_settings/ssh_keys`(옛 깃랩은 `/-/profile/keys`) — Key 에 공개키, Title `Lively`, 만료일은 넉넉하게, [Add key].
    - Bitbucket: `https://bitbucket.org/account/settings/ssh-keys/` — [Add key].

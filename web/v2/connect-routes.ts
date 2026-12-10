@@ -256,7 +256,7 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
       el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
     //  이미 이어진 «연결» 칸에는 길 설명을 되풀이하지 않는다 — 연결할 때만 읽을 글이다.
     //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
-    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: ctx.aiConnect && (r.state === 'connect' || r.state === 'set_scope' || r.state === 'register')
+    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: ctx.aiConnect && (r.state === 'connect' || r.state === 'set_scope' || (r.state === 'register' && !!a.registration))
       ? aiConnectBlurb(a.label, r.state) : routeBlurb(r, a.label, a.app) }),
     body);
   return { node, load: fillRouteBody(body, r, a, ctx, plain) };

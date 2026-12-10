@@ -328,10 +328,27 @@ export function connectSay(label: string): string {
  *  줄을 정하지 않았으면(상세 머리의 단추) 이름 없이 맡긴다 — 스킬이 어느 곳인지부터 잰다.
  */
 export function connectSayData(kind: 'db' | 'git', label: string): string {
-  const name = String(label ?? '').trim();
+  //  묶음 이름 그대로(DATA_GROUP_LABEL — 줄을 정하지 않고 상세 머리에서 맡겼다)면 이름 없이 맡긴다.
+  const raw = String(label ?? '').trim();
+  const name = raw === DATA_GROUP_LABEL[kind] ? '' : raw;
   return kind === 'db'
     ? `라이블리 liv-connect-db 스킬로 ${name ? name + ' ' : ''}데이터베이스를 연결해 줘. ${SAY_HOW}`
     : `라이블리 liv-connect-git 스킬로 ${name ? name + '의 ' : ''}코드 저장소를 연결해 줘. ${SAY_HOW}`;
+}
+/** 묶음의 이름 — 어느 줄인지 모르고 맡길 때의 차례 칸 이름(상세를 주소로 바로 열었다). */
+export const DATA_GROUP_LABEL: Readonly<Record<'db' | 'git', string>> = { db: '데이터베이스', git: '코드 저장소' };
+/**
+ * 상세의 [연결] 을 세션에 맡길까 — 평상시이고 그 줄을 세션에 맡길 수 있을 때만(AI 가 없으면 AI 계정부터 — 그것도 맡기는 길이다).
+ *  ★ 처음 설정에서는 맡기지 않는다: 그 화면의 연결은 «고르기 → 창 → 차례» 를 거쳐서만 시작하고(자료 정리 승인 칸이 앞선다), 상세의 단추가
+ *   그 순서를 건너뛰면 안 된다(격리 리뷰 2026-12-10).
+ */
+export function detailHandsOff(t: (Pick<HubTile, 'kind'> & Partial<Pick<HubTile, 'pane'>>) | null | undefined, env: { aiOn: number; canDrive: boolean; onboarding?: boolean }): boolean {
+  return !!t && !env.onboarding && connectWay(t, env) !== 'detail';
+}
+/** 줄 글의 «몇 곳» — «2곳 연결됨» · «저장소 3개» → 그 수, 수가 없으면(«연결 전») 0. */
+export function tileCount(word: string | null | undefined): number {
+  const m = /(\d+)/.exec(String(word ?? ''));
+  return m ? Number(m[1]) : 0;
 }
 /** 데이터 줄이 어느 묶음인가 — 데이터베이스(db) · 코드 저장소(git). 앱 줄 · 그 밖은 null. */
 export function dataKindOf(t: Pick<HubTile, 'kind' | 'pane'>): 'db' | 'git' | null {
@@ -420,13 +437,14 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
  * 차례가 끝났나 — 칸 하나를 «끝» 으로 치는 잣대.
  *  · 승인 칸: 그 AI 의 승인이 저장됐다(ok) · 또는 서버가 더는 요구하지 않는다(needed 거짓).
  *  · 앱 칸: 그 줄이 연결됐다(linked 또는 on). 줄이 목록에서 사라졌으면 끝이 아니다(사람이 건너뛸 수 있다).
- *  · 데이터 칸(db · git): 그 줄이 연결됨이고 **맡길 때의 글과 달라졌다**(«연결 전» → «1곳 연결됨» · «1곳» → «2곳»). 이미 한 곳이 연결된 줄에
- *    하나를 더 맡기면, 글이 그대로인 동안은 끝이 아니다.
+ *  · 데이터 칸(db · git): 그 줄이 연결됨이고 **맡길 때보다 수가 늘었다**(«연결 전» → «1곳 연결됨» · «1곳» → «2곳»). 이미 한 곳이 연결된 줄에
+ *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
+ *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
 export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   const t = tiles.find((x) => x.key === it.key);
-  if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && String(t.word ?? '') !== String(it.from ?? '');
+  if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
   return !!t && (t.linked === true || t.tone === 'on');
 }
 
