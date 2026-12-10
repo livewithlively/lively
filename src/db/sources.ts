@@ -14,10 +14,10 @@
 import pg from "pg";
 import { parse } from "pg-connection-string";
 import { listDbSources, getRuntimeConfig } from "../org/store.js";
-import { inspectMysqlUrl, assertSecretRefUsable, pinHost } from "./source-guard.js";
+import { inspectMysqlUrl, assertSecretRefUsable, pinHost, sourceHostOf } from "./source-guard.js";
 import { SELF_SOURCE } from "./self-source.js";
 import { isSecretStoreRef } from "./secret-ref.js";
-import { readDbSecret, DbSecretError, type DbSecret } from "./secret-store.js";
+import { readDbSecret, assertBoundHost, DbSecretError, type DbSecret } from "./secret-store.js";
 
 export type AuthMode = "password" | "iam" | "mtls" | "vault";
 
@@ -172,12 +172,20 @@ export interface PgPoolSpec {
   secretRef: string | null;
   /** 접속 사용자 이름을 시크릿 JSON 의 username 에서 가져왔는가(주소에 사용자 이름이 없을 때) — 다시 읽으면 함께 바꾼다. */
   userFromSecret: boolean;
+  /** 이 풀이 붙는 호스트(source-guard.sourceHostOf 꼴) — 인증 실패 뒤 다시 읽을 때도 금고의 값을 이 호스트와 견준다. */
+  connectHost: string | null;
 }
 
-/** 저장소 시크릿 읽기 — 오류에 소스 이름을 붙인다(값은 어디에도 싣지 않는다). */
-export async function readSourceSecret(source: string, ref: string, fresh = false): Promise<DbSecret> {
+/**
+ * 저장소 시크릿 읽기 — 오류에 소스 이름을 붙인다(값은 어디에도 싣지 않는다).
+ *  connectHost — 지금 접속하려는 호스트(source-guard.sourceHostOf 꼴). 라이블리 금고의 값(lively:)은 그 값이 묶인 호스트로만 쓴다:
+ *   기억한 값이든 새로 읽은 값이든 **돌려주기 직전에** 견준다(secret-store.assertBoundHost). 다른 꼴에는 영향이 없다.
+ */
+export async function readSourceSecret(source: string, ref: string, fresh = false, connectHost: string | null = null): Promise<DbSecret> {
   try {
-    return await readDbSecret(ref, { fresh });
+    const s = await readDbSecret(ref, { fresh });
+    assertBoundHost(ref, s, connectHost);
+    return s;
   } catch (e) {
     throw e instanceof DbSecretError ? e.withSource(source) : e;
   }
@@ -232,9 +240,11 @@ export async function resolvePgPoolSpec(src: DbSource): Promise<PgPoolSpec> {
   let secretUser: string | undefined;
   let passwordFn: (() => Promise<string>) | undefined;
   if (storeRef) {
-    const first = await readSourceSecret(src.name, storeRef);
+    //  금고의 값(lively:)은 이 주소의 호스트에 묶인 것일 때만 쓴다 — 견주는 호스트는 카드 · 금고가 쓰는 것과 같은 함수로 읽는다.
+    const bound = sourceHostOf("postgres", src.url);
+    const first = await readSourceSecret(src.name, storeRef, false, bound);
     secretUser = first.username;
-    passwordFn = async () => (await readSourceSecret(src.name, storeRef)).password;
+    passwordFn = async () => (await readSourceSecret(src.name, storeRef, false, bound)).password;
   }
   const urlUser = typeof p.user === "string" && p.user !== "" ? p.user : undefined;
 
@@ -252,7 +262,7 @@ export async function resolvePgPoolSpec(src: DbSource): Promise<PgPoolSpec> {
   }
   if (passwordFn) out.password = passwordFn;
   else if (password) out.password = password;
-  return { config: out, secretRef: storeRef, userFromSecret: !urlUser && secretUser !== undefined };
+  return { config: out, secretRef: storeRef, userFromSecret: !urlUser && secretUser !== undefined, connectHost: sourceHostOf("postgres", src.url) };
 }
 
 // 테스트 전용 — 모듈 캐시 무효화.

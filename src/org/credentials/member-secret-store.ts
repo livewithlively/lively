@@ -204,10 +204,10 @@ function reservedSlot(kindRaw: unknown, scopeKeyRaw: unknown): { kind: string; s
 }
 
 /** 예약 칸에 값을 넣는다(암호화 저장). 값이 비면 던진다 — 예약 칸에는 «meta 만 고치기» 가 없다. */
-export async function setReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown, secret: string, actor: string): Promise<MemberSecretPublic> {
+export async function setReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown, secret: string, actor: string, meta: Record<string, unknown> = {}): Promise<MemberSecretPublic> {
   const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
   if (typeof secret !== "string" || !secret.trim()) throw new Error("값이 비어 있습니다");
-  return upsertSecretRow(owner, kind, scopeKey, { secret, meta: {}, label: null }, actor);
+  return upsertSecretRow(owner, kind, scopeKey, { secret, meta, label: null }, actor);
 }
 
 /**
@@ -215,14 +215,16 @@ export async function setReservedSecret(owner: string, kindRaw: unknown, scopeKe
  *  값이 들어 있는데 풀지 못하면(암호화 키가 바뀜 · 암호문이 깨짐) has_secret=true · secret=null 로 돌려준다 — 던지지 않는 까닭:
  *   부르는 쪽이 «DB 에 닿지 못함»(일시 오류 — 던져진다)과 «값을 못 품»(다시 넣어야 하는 확정 오류)을 갈라야 한다.
  */
-export async function getReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<{ has_secret: boolean; secret: string | null } | null> {
+export async function getReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<{ has_secret: boolean; secret: string | null; meta: Record<string, unknown> } | null> {
   const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
-  const r = await itemsPool.query("SELECT secret_enc FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
-  const row = r.rows[0] as { secret_enc: string | null } | undefined;
+  //  값과 부속(meta)을 **한 행에서 함께** 읽는다 — 값에 묶인 것(DB 비밀번호의 접속 호스트)이 값과 따로 읽혀 어긋나지 않게.
+  const r = await itemsPool.query("SELECT secret_enc, meta FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  const row = r.rows[0] as { secret_enc: string | null; meta: unknown } | undefined;
   if (!row) return null;
-  if (!row.secret_enc) return { has_secret: false, secret: null };
+  const meta = row.meta && typeof row.meta === "object" && !Array.isArray(row.meta) ? row.meta as Record<string, unknown> : {};
+  if (!row.secret_enc) return { has_secret: false, secret: null, meta };
   itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
-  return { has_secret: true, secret: tryDecryptSecret(row.secret_enc) };
+  return { has_secret: true, secret: tryDecryptSecret(row.secret_enc), meta };
 }
 
 /** 예약 칸의 공개 정보(값 없음) — 없으면 null. */

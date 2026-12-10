@@ -101,8 +101,8 @@ const reasonOf = async (p) => { try { await p; return null; } catch (e) { keep(`
 try {
   // ── S 저장소 ──
   {
-    await SP.saveDbSourcePassword("analytics", V1, "boss");
-    await SP.saveDbSourcePassword("분석DB_1-a", V3, "boss");
+    await SP.saveDbSourcePassword("analytics", V1, "boss", "8.8.8.8");
+    await SP.saveDbSourcePassword("분석DB_1-a", V3, "boss", "1.2.3.4");
     const rows = await slots();
     const r1 = await SP.readDbSourcePassword("analytics");
     const r3 = await SP.readDbSourcePassword("분석DB_1-a");
@@ -113,7 +113,7 @@ try {
     const slot = await SP.dbSourcePasswordSlot("analytics");
     chk("S1 칸의 공개 정보 — 값 없이 «들어 있다» 만", slot?.has_secret === true && !J(slot).includes(V1) && (await SP.dbSourcePasswordSlot("nope")) === null, J(slot));
 
-    await SP.saveDbSourcePassword("analytics", `  ${V2}\n`, "boss");
+    await SP.saveDbSourcePassword("analytics", `  ${V2}\n`, "boss", "8.8.8.8");
     const r2 = await SP.readDbSourcePassword("analytics");
     chk("S2 다시 넣으면 값이 바뀐다 · 칸은 하나 · 붙여 넣을 때 딸려 온 앞뒤 공백 · 줄바꿈은 걷는다", r2.ok && r2.password === V2 && (await slots()).length === 2, J({ ok: r2.ok, n: (await slots()).length }));
 
@@ -124,10 +124,10 @@ try {
 
     const before = J(await slots());
     const bad = [
-      await errOf(SP.saveDbSourcePassword("bad name", VX, "boss")), await errOf(SP.saveDbSourcePassword("a.b", VX, "boss")),
-      await errOf(SP.saveDbSourcePassword("", VX, "boss")), await errOf(SP.saveDbSourcePassword("lively:analytics", VX, "boss")),
+      await errOf(SP.saveDbSourcePassword("bad name", VX, "boss", "1.2.3.4")), await errOf(SP.saveDbSourcePassword("a.b", VX, "boss", "1.2.3.4")),
+      await errOf(SP.saveDbSourcePassword("", VX, "boss", "1.2.3.4")), await errOf(SP.saveDbSourcePassword("lively:analytics", VX, "boss", "1.2.3.4")),
       await errOf(SP.saveDbSourcePassword("x".repeat(101), VX, "boss")),
-      await errOf(SP.saveDbSourcePassword("analytics", "   ", "boss")), await errOf(SP.saveDbSourcePassword("analytics", VX + "x".repeat(1100), "boss")),
+      await errOf(SP.saveDbSourcePassword("analytics", "   ", "boss", "8.8.8.8")), await errOf(SP.saveDbSourcePassword("analytics", VX + "x".repeat(1100), "boss", "8.8.8.8")),
       await errOf(SP.readDbSourcePassword("bad name")), await errOf(SP.deleteDbSourcePassword("a/b")),
     ];
     chk("S4 이름이 규칙 밖 · 값이 비었음 · 값이 너무 김 → 던진다 · 칸은 그대로 · 오류 문장에 값이 없다",
@@ -208,7 +208,7 @@ try {
       up.source?.auth_ref === "lively:analytics" && up.source?.host === "8.8.8.8", J(up.source));
     chk("U1 ★ 새로 등록하는 이름에 금고 값이 남아 있었으면 비운다 — 사람이 그 접속 주소를 보고 넣은 값이 아니다(password_cleared)",
       up.password_cleared === true && up.source?.password_in_vault === false && (await SP.readDbSourcePassword("analytics")).ok === false, J({ cleared: up.password_cleared, inVault: up.source?.password_in_vault }));
-    await SP.saveDbSourcePassword("analytics", V2, "boss");   // 등록된 뒤에 받은 것으로 되돌린다(아래 단언들의 전제)
+    await SP.saveDbSourcePassword("analytics", V2, "boss", "8.8.8.8");   // 등록된 뒤에 받은 것으로 되돌린다(아래 단언들의 전제)
     const sameHost = keep(await call("org_db_source_upsert", { name: "analytics", url: "postgres://ro2@8.8.8.8:6543/other", note: "주소의 사용자 · 포트 · DB 만 바뀜" }));
     chk("U7 접속 호스트가 그대로면 금고의 값을 건드리지 않는다(사용자 · 포트 · DB 이름 · 메모만 바뀜)",
       sameHost.password_cleared === undefined && sameHost.source?.password_in_vault === true && (await SP.readDbSourcePassword("analytics")).password === V2, J(sameHost));
@@ -216,7 +216,7 @@ try {
     chk("U7 ★ 접속 호스트가 바뀌면 금고의 값을 비운다 — 저장된 비밀번호가 다른 곳으로 실려 가지 않는다",
       moved.password_cleared === true && moved.source?.password_in_vault === false && moved.source?.host === "9.9.9.9" && (await SP.readDbSourcePassword("analytics")).ok === false, J(moved));
     keep(await call("org_db_source_upsert", { name: "analytics", url: "postgres://ro@8.8.8.8:5432/app" }));
-    await SP.saveDbSourcePassword("analytics", V2, "boss");
+    await SP.saveDbSourcePassword("analytics", V2, "boss", "8.8.8.8");
     const upEmpty = keep(await call("org_db_source_upsert", { name: "billing", driver: "postgres", url: "postgres://ro@8.8.4.4:5432/app", auth_ref: "lively:billing" }));
     chk("U1 비밀번호를 받기 전에 등록해도 된다 — password_in_vault 가 거짓", upEmpty.source?.auth_ref === "lively:billing" && upEmpty.source?.password_in_vault === false, J(upEmpty.source));
 
@@ -238,7 +238,7 @@ try {
       envNo?.status === 400 && /허용목록\(allowed_db_secret_refs\)에 없습니다/.test(envNo.message) && envOk.source?.auth_ref === "OPS_DB_PW" && envOk.source?.password_in_vault === false, J([envNo?.message, envOk.source]));
     chk("U4 런타임 설정 허용 목록에 lively: 는 적지 못한다 — 400(몇 번째 항목인지 말한다)", listNo?.status === 400 && /2번째 항목/.test(listNo.message) && /lively:/.test(listNo.message), String(listNo?.message));
 
-    await SP.saveDbSourcePassword("not-yet", V3, "boss");   // 비밀번호만 받고 아직 등록하지 않은 이름
+    await SP.saveDbSourcePassword("not-yet", V3, "boss", "1.2.3.4");   // 비밀번호만 받고 아직 등록하지 않은 이름
     const list = keep(await call("org_db_sources", {}));
     const by = Object.fromEntries(list.sources.map((s) => [s.name, s.password_in_vault]));
     chk("U5 목록 — 소스마다 password_in_vault · vaultReady · 등록 전 이름(값은 없다)",
@@ -309,7 +309,7 @@ try {
     chk("A6 ★ 요청을 건 뒤 소스의 접속 호스트가 바뀌면 값을 저장하지 않는다(409) — 금고는 비어 있고(주소 변경이 비웠다) 오류에 값이 없다",
       late?.status === 409 && (await SP.readDbSourcePassword("billing")).ok === false && !String(late?.message).includes(VX) && /8\.8\.4\.4/.test(openedC.ask.payload.dest), J([late?.status, openedC.ask.payload.dest]));
     keep(await call("org_db_source_upsert", { name: "billing", url: "postgres://ro@8.8.4.4:5432/app" }));
-    await SP.saveDbSourcePassword("billing", V1, "boss"); // 아래 R 을 위해 되돌린다(이 길은 기억을 비우지 않는다 — 아래에서 직접 비운다)
+    await SP.saveDbSourcePassword("billing", V1, "boss", "8.8.4.4"); // 아래 R 을 위해 되돌린다(이 길은 기억을 비우지 않는다 — 아래에서 직접 비운다)
     __resetSecretStoreForTest();
     invalidatePool("billing");
   }
@@ -332,12 +332,35 @@ try {
       pgEmpty instanceof DbSecretError && pgEmpty.reason === "not_found" && /^db source 'empty' /.test(pgEmpty.message) && /session_ask_secret \{ db_source: "empty" \}/.test(pgEmpty.message)
       && myEmpty instanceof DbSecretError && myEmpty.reason === "not_found" && /^db source 'shop' /.test(myEmpty.message), J([pgEmpty?.message, myEmpty?.message]));
 
-    await SP.saveDbSourcePassword("shop", V4, "boss");
+    await SP.saveDbSourcePassword("shop", V4, "boss", "9.9.9.9");
     __resetSecretStoreForTest();
     const my = await getMysqlPool("shop");
     chk("R4 mysql — 칸에 값이 들어오면 풀이 만들어진다(허용 목록 없이)", !!my && typeof my.getConnection === "function");
     await my.end().catch(() => {});
     invalidatePool("shop");
+
+    //  ★ 값은 받을 때의 호스트에 묶여 있다 — 표의 주소만 다른 길로 바뀌어도(금고 비우기를 거치지 않았다) · 다른 벌이 옛 값을 기억하고 있어도
+    //   새 주소로는 그 비밀번호를 쓰지 않는다. 기억을 비우지 않은 채(= 옛 값이 기억에 있는 채) 잰다.
+    await getPool("analytics");                                        // 기억에 V2(8.8.8.8 에 묶임)가 들어 있다
+    await q(`UPDATE org_db_source SET url='postgres://ro@7.7.7.7:5432/app' WHERE name='analytics'`);
+    await q(`UPDATE org_db_source SET url='mysql://ro@7.7.7.7:3306/shop' WHERE name='shop'`);
+    await refreshSources(true);
+    invalidatePool("analytics"); invalidatePool("shop");
+    const pgMoved = await errOf(getPool("analytics"));
+    const myMoved = await errOf(getMysqlPool("shop"));
+    chk("R5 ★ 소스의 호스트가 금고 값이 묶인 호스트와 다르면 접속을 만들지 않는다(pg · mysql) — 기억한 값이 있어도 · 오류에 값이 없다",
+      pgMoved instanceof DbSecretError && pgMoved.reason === "not_found" && /접속 주소용으로 받은 것이 아닙니다/.test(pgMoved.message)
+      && myMoved instanceof DbSecretError && myMoved.reason === "not_found" && !ALL.some((v) => String(pgMoved?.message).includes(v) || String(myMoved?.message).includes(v)),
+      J([pgMoved?.message, myMoved?.message]));
+    await q(`UPDATE org_db_source SET url='postgres://ro@8.8.8.8:5432/app' WHERE name='analytics'`);
+    await q(`UPDATE org_db_source SET url='mysql://ro@9.9.9.9:3306/shop' WHERE name='shop'`);
+    await refreshSources(true);
+    invalidatePool("analytics"); invalidatePool("shop");
+    const back = await getPool("analytics");
+    chk("R5 주소가 묶인 호스트로 돌아오면 다시 붙는다", (typeof back.options.password === "function" ? await back.options.password() : null) === V2);
+    //  호스트를 적지 않고 저장하는 길은 없다.
+    const noHost = await errOf(SP.saveDbSourcePassword("analytics", VX, "boss"));
+    chk("R6 호스트 없이는 금고에 넣지 못한다 — 묶이지 않은 비밀번호를 만들지 않는다", noHost?.code === "no-host" && (await SP.readDbSourcePassword("analytics")).password === V2, J(noHost?.code));
 
     //  표가 다른 길로 고쳐져 다른 소스의 칸을 가리키게 됐다 — 등록 도구는 이것을 막지만, 접속 때도 다시 본다.
     await q(`UPDATE org_db_source SET auth_ref='lively:analytics' WHERE name IN ('empty','shop')`);
@@ -372,7 +395,7 @@ try {
     const before = J(await slots());
     delete process.env.CONNECTOR_SECRET_KEY;
     __resetSecretStoreForTest();
-    const save = await errOf(SP.saveDbSourcePassword("analytics", VX, "boss"));
+    const save = await errOf(SP.saveDbSourcePassword("analytics", VX, "boss", "8.8.8.8"));
     const ask = await errOf(call("session_ask_secret", { db_source: "analytics" }, boss, { session: "box-v" }));
     const reg = await errOf(call("org_db_source_upsert", { name: "late", driver: "postgres", url: "postgres://ro@1.0.0.1:5432/app", auth_ref: "lively:late" }));
     const read = await SP.readDbSourcePassword("analytics");

@@ -38,6 +38,21 @@ export function hostOfUrl(url: string): string | null {
   return inspectConnString(url).host;
 }
 
+/**
+ * DB 소스의 **접속 호스트 한 벌**(#5999) — 드라이버에 맞는 파서로 읽어 소문자 · 끝 점 · IPv6 대괄호를 걷는다. 없으면 null.
+ *  금고의 비밀번호는 이 값에 묶인다: 사람이 카드에서 본 호스트(asks/kinds/secret.ts) · 금고에 적는 호스트(source-password.ts) ·
+ *  접속할 때 견주는 호스트(sources.ts · mysql-engine.ts) · 주소가 바뀌었나(db-sources.ts)가 **모두 이 함수 하나**를 쓴다 —
+ *  자리마다 다르게 읽으면 «같은 호스트» 의 뜻이 어긋난다.
+ */
+export function sourceHostOf(driver: string | null | undefined, url: string | null | undefined): string | null {
+  if (typeof url !== "string" || !url.trim()) return null;
+  let h: string | null | undefined;
+  try { h = driver === "mysql" ? inspectMysqlUrl(url).host : inspectConnString(url).host; } catch { return null; }
+  if (typeof h !== "string") return null;
+  const n = h.trim().replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  return n || null;
+}
+
 // host 가 사설/메타데이터 대역인지(SSRF). IP 리터럴은 즉시, 도메인은 resolve 후.
 //  멀티앤서: A 레코드 중 '하나라도' 사설이면 차단(pg 기본 lookup 이 사설 응답을 고를 수 있어 fail-closed).
 //  resolve 실패/결과 없음 = true(fail-closed).

@@ -28,6 +28,11 @@ import type { DbSourcePasswordRead } from "./source-password.js";
 
 export interface DbSecret {
   password: string;
+  /**
+   * (lively: 만) 이 비밀번호가 묶인 접속 호스트 — 받을 때 사람이 카드에서 본 곳(source-guard.sourceHostOf 꼴). 옛 칸이면 null.
+   *  다른 꼴(env · gcp-sm · aws-sm)에는 없다(undefined). 접속 조립이 assertBoundHost 로 견준다.
+   */
+  boundHost?: string | null;
   /** 시크릿이 {"username": …, "password": …} JSON 일 때만. */
   username?: string;
 }
@@ -376,6 +381,19 @@ async function readAwsSecret(ref: Extract<SecretRef, { kind: "aws-sm" }>): Promi
 }
 
 // ── 라이블리 금고(#5999) ──
+/**
+ * 금고의 비밀번호를 **그 값이 묶인 호스트로만** 쓰게 한다 — 접속하려는 호스트(connectHost)가 값에 묶인 호스트와 다르면 던진다.
+ *  기억한 값(5분 · 여러 벌의 다른 프로세스 · 진행 중이던 읽기)에도 똑같이 적용된다: 기억에는 값과 묶인 호스트가 함께 들어 있고, 견주는 것은
+ *  읽을 때마다다. 그래서 소스의 주소가 바뀐 뒤 어느 벌이 옛 값을 기억하고 있어도 새 주소로는 실려 가지 않는다.
+ *  lively: 가 아닌 꼴(boundHost 가 undefined)은 그대로 둔다 — 그 값의 주인은 운영자의 시크릿 저장소이고 허용 목록이 경계다.
+ */
+export function assertBoundHost(raw: string, secret: DbSecret, connectHost: string | null): void {
+  if (secret.boundHost === undefined) return;
+  if (secret.boundHost && connectHost && secret.boundHost === connectHost) return;
+  throw new DbSecretError("not_found", raw,
+    "금고의 비밀번호는 이 소스의 지금 접속 주소용으로 받은 것이 아닙니다(주소가 바뀌었거나 옛 방식으로 저장된 값입니다) — session_ask_secret { db_source } 로 다시 받으세요");
+}
+
 /** lively:<소스 이름> 의 값 — 금고의 그 소스 칸. 못 읽은 까닭을 DbSecretError 로 옮긴다(값은 싣지 않는다). */
 async function readLivelySecret(ref: Extract<SecretRef, { kind: "lively" }>): Promise<DbSecret> {
   let r: DbSourcePasswordRead;
@@ -385,7 +403,7 @@ async function readLivelySecret(ref: Extract<SecretRef, { kind: "lively" }>): Pr
     // 금고 표(items DB)에 닿지 못했다 — 일시 오류로 본다(기억한 값이 있으면 그것으로 버틴다).
     throw new DbSecretError("unavailable", ref.raw, `라이블리 금고를 읽지 못했습니다(${netWhy(e)})`);
   }
-  if (r.ok) return { password: r.password };
+  if (r.ok) return { password: r.password, boundHost: r.host };
   if (r.why === "vault-off") {
     throw new DbSecretError("vault_off", ref.raw,
       "이 게이트웨이는 금고가 꺼져 있습니다(암호화 키 CONNECTOR_SECRET_KEY 미설정) — lively: 참조를 쓸 수 없습니다. 운영자가 키를 설정하거나 다른 참조 꼴을 쓰세요");
@@ -411,7 +429,7 @@ const inflight = new Map<string, { p: Promise<DbSecret>; fresh: boolean }>();
 /** 참조별 값 판 번호 — 값이 바뀌어 기억할 때마다 1 오른다. 풀이 «내 접속이 실패한 뒤 값이 바뀌었나» 를 가리는 데 쓴다. */
 const versions = new Map<string, number>();
 
-const sameSecret = (a: DbSecret, b: DbSecret): boolean => a.password === b.password && a.username === b.username;
+const sameSecret = (a: DbSecret, b: DbSecret): boolean => a.password === b.password && a.username === b.username && a.boundHost === b.boundHost;
 
 /** 참조의 지금 값 판 번호(아직 읽은 적 없으면 0). 값 자체는 내주지 않는다. */
 export function secretVersion(raw: string): number {

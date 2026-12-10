@@ -21,7 +21,7 @@ import mysql from "mysql2/promise";
 import awsSslProfiles from "aws-ssl-profiles";
 import { getSourceConfig, readSourceSecret, type DbSource } from "./sources.js";
 import { getRuntimeConfig } from "../org/store.js";
-import { inspectMysqlUrl, assertSecretRefUsable, pinHost, type MysqlSslMode } from "./source-guard.js";
+import { inspectMysqlUrl, assertSecretRefUsable, pinHost, sourceHostOf, type MysqlSslMode } from "./source-guard.js";
 import { isSecretStoreRef } from "./secret-ref.js";
 import { secretAuthRetryFailed } from "./secret-store.js";
 import { logger } from "../log.js";
@@ -187,7 +187,7 @@ async function resolveMysqlPoolOptions(src: DbSource, freshSecret = false): Prom
   let user = mi.user;
   let credKey = "";
   if (storeRef) {
-    const s = await readSourceSecret(src.name, storeRef, freshSecret);
+    const s = await readSourceSecret(src.name, storeRef, freshSecret, sourceHostOf("mysql", src.url));
     password = s.password;
     if (!user && s.username) user = s.username;
     credKey = crypto.createHash("sha256").update(`${user ?? ""}\0${s.password}`).digest("hex");

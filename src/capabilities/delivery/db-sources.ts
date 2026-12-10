@@ -9,7 +9,7 @@ import {
   getRuntimeConfig, listDbSources, getDbSource, upsertDbSource, removeDbSource, upsertTablePolicy, removeTablePolicy, upsertColumnMask,
   removeColumnMask, type DbSourceInput, type DbSourceRow
 } from "../../org/store.js";
-import { hostOfUrl, isHostBlocked, secretRefVerdict, inspectConnString, inspectMysqlUrl } from "../../db/source-guard.js";
+import { hostOfUrl, isHostBlocked, secretRefVerdict, inspectConnString, inspectMysqlUrl, sourceHostOf } from "../../db/source-guard.js";
 import { parseSecretRef, livelyRefOf, SECRET_REF_FORMS, SECRET_REF_MAX } from "../../db/secret-ref.js";
 import { forgetDbSecret } from "../../db/secret-store.js";
 import { listDbSourcePasswordNames, deleteDbSourcePassword, dbSourceVaultReady } from "../../db/source-password.js";
@@ -191,10 +191,9 @@ export const dbSourcesCapabilities: Capability[] = [
       //  ★ (#5999) 금고의 비밀번호는 **사람이 카드에서 본 접속 호스트**에 묶여 있다 — 그 호스트가 바뀌면(또는 그 이름의 소스가 새로 생기면)
       //   금고의 값을 비운다. 안 비우면 관리 권한의 AI 가 주소만 바꿔 저장된 비밀번호를 다른 곳으로 보낼 수 있다. 사람은 새 주소를 카드에서
       //   보고 다시 넣는다(주소 오타를 고칠 때도 다시 넣어야 한다 — 그 비용을 받아들인 결정이다).
-      const hostOf = (drv: string, u: string | null | undefined): string | null =>
-        (!u ? null : (drv === "mysql" ? inspectMysqlUrl(u).host : hostOfUrl(u)) ?? null);
-      const oldHost = existing ? hostOf(existing.driver === "mysql" ? "mysql" : "postgres", existing.url) : null;
-      const newHost = url === undefined ? oldHost : hostOf(driver, url);
+      //   (새지 않게 막는 것 자체는 값에 묶인 호스트다 — secret-store.assertBoundHost. 여기서 비우는 것은 «받았나» 표시와 금고를 사실에 맞추는 정리다.)
+      const oldHost = existing ? sourceHostOf(existing.driver, existing.url) : null;
+      const newHost = url === undefined ? oldHost : sourceHostOf(driver, url);
       let passwordCleared = false;
       if (!existing || oldHost !== newHost) {
         passwordCleared = await deleteDbSourcePassword(name).catch((e) => {

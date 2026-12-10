@@ -567,7 +567,7 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
   await ta("[WB4] 넣기는 저장된 요청의 소스로만 — 입력의 db_source · vault_kind · collector_id 는 무시 · 본인 금고 · 수집기 저장은 0회", async () => {
     const { d, calls } = putDeps(dbAsk);
     const res = await livSecretPut("u1", dbForged, d);
-    assert.deepEqual(calls.db, [["analytics", VALUE, "u1"]]);
+    assert.deepEqual(calls.db, [["analytics", VALUE, "u1", "db.example.com"]], "★ 값은 카드가 보여 준 호스트에 묶여 저장된다");
     assert.equal(calls.save.length, 0);
     assert.equal(calls.collector.length, 0);
     assert.equal(calls.vaultSlot.length, 0);

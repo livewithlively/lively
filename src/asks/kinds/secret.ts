@@ -167,8 +167,8 @@ export const realDbSourceAskDeps: DbSourceAskDeps = {
     const { getDbSource } = await import("../../org/store.js");
     const src = await getDbSource(name);
     if (!src?.url) return null;
-    const g = await import("../../db/source-guard.js");
-    return (src.driver === "mysql" ? g.inspectMysqlUrl(src.url).host : g.hostOfUrl(src.url)) ?? null;
+    //  카드 · 금고 · 접속이 같은 함수로 호스트를 읽는다(source-guard.sourceHostOf).
+    return (await import("../../db/source-guard.js")).sourceHostOf(src.driver, src.url);
   },
 };
 
@@ -188,7 +188,7 @@ export interface SecretPutDeps {
   /** (#5999) 그 소스의 **지금** 접속 호스트(없거나 주소가 없으면 null) — 카드가 보여 준 호스트와 견준다. */
   dbSourceHost: (name: string) => Promise<string | null>;
   /** (#5999) 조직 금고의 그 소스 칸에 넣고, 그 소스의 기억한 값 · 연결 풀을 비운다(다음 접속이 새 값으로 붙는다). */
-  saveDbSourcePassword: (name: string, value: string, actor: string) => Promise<unknown>;
+  saveDbSourcePassword: (name: string, value: string, actor: string, host: string) => Promise<unknown>;
   log: (o: Record<string, unknown>, msg: string) => void;
 }
 
@@ -234,7 +234,9 @@ export async function secretAskPut(userId: string, input: Record<string, unknown
     if (!shown || !nowHost || shown !== nowHost) {
       throw new HttpError(409, "이 DB 소스의 접속 주소가 요청한 뒤에 바뀌었거나 소스가 없습니다 — 비밀번호를 저장하지 않았습니다. 비밀번호를 다시 요청해 주세요");
     }
-    await d.saveDbSourcePassword(target.db_source, value, userId);
+    //  값은 **카드가 보여 준 호스트(shown)** 에 묶어 저장한다 — 위의 확인과 이 저장 사이에 소스의 주소가 바뀌어도, 접속은 그 값이 묶인
+    //   호스트로만 한다(secret-store.assertBoundHost). 위 확인은 사람에게 바로 알리기 위한 것이고, 새지 않게 막는 것은 이 묶음이다.
+    await d.saveDbSourcePassword(target.db_source, value, userId, shown);
     d.log({ member: userId, db_source: target.db_source, source: "session-ask" }, "안전 입력칸으로 DB 소스 비밀번호 저장");
     await d.clearAsk(userId);
     return { ok: true, target: "db_source", db_source: target.db_source };  // 값은 절대 되돌려주지 않는다
@@ -258,10 +260,10 @@ export const realPutDeps: Omit<SecretPutDeps, "getAsk" | "clearAsk" | "canManage
     return upsertCollector({ id: collectorId, secrets: { [field]: value } }, actor, "liv");
   },
   dbSourceHost: (name) => realDbSourceAskDeps.sourceHost(name),
-  saveDbSourcePassword: async (name, value, actor) => {
+  saveDbSourcePassword: async (name, value, actor, host) => {
     const { saveDbSourcePassword, DbSourcePasswordError } = await import("../../db/source-password.js");
     try {
-      await saveDbSourcePassword(name, value, actor);
+      await saveDbSourcePassword(name, value, actor, host);
     } catch (e) {
       //  저장소가 스스로 거절한 것(너무 김 · 금고 꺼짐)만 사람이 고칠 수 있는 말로 옮긴다 — 그 문장에 값은 없다. 그 밖(DB 고장)은 그대로 던진다.
       if (e instanceof DbSourcePasswordError) throw new HttpError(e.code === "vault-off" ? 409 : 400, e.message);
