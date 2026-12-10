@@ -370,7 +370,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
   //  #5577 지식 문서 탭 — 무엇을 펴 둔 탭인지 모르는 것(기억이 지워진 판 · 다른 브라우저에서 물려받은 배치)은 걷는다. 빈 «지식 문서» 가 서지 않게.
   function dropUnknownKdocs(): void {
-    for (const z of ['side', 'bottom'] as const) {
+    for (const z of ['main', 'side', 'bottom'] as const) {
       const keep = lay[z].filter((k) => !isKdocTab(k) || !!kdocOf(id, k));
       if (keep.length === lay[z].length) continue;
       lay[z] = keep;
@@ -412,6 +412,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
   /** 이 세션이 마지막으로 보던 탭을 되살린다 — 지금 칸에 실제로 들어 있는 것만(빠진 탭은 무시). */
   function applySessionAct(): void {
+    blankApp = null;                              // #5577 빈 화면은 그 세션에서 탭을 닫은 결과다 — 다른 세션으로 갈아 끼우면 걷는다(격리 리뷰)
     if (loose) return;
     const mine = readActs()[actKey()];
     if (!mine) return;
@@ -1533,7 +1534,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     }
     closedStack = pushClosed(closedStack, batch);
   }
-  function dropTab(zone: Zone, key: TabKey, o?: { paint?: boolean }): void {
+  function dropTab(zone: Zone, key: TabKey, o?: { paint?: boolean; move?: boolean }): void {
     const real = zoneOf(key) || zone;            // 접힌 탭(좁은 폭)은 서랍에서 빼도 아래 칸의 것이다
     const list = lay[real];
     const i = list.indexOf(key);
@@ -1556,9 +1557,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       : isKdocTab(key) ? [isKdocTab, (k: TabKey) => tabBase(k) === 'knowledge'] : [];
     //  #5577(원준 2026-12-11) 곁칸은 **같은 앱 안에서만** 고른다 — 그 앱의 탭이 하나도 안 남으면 그 앱의 빈 화면(blankApp)이다. 웹 탭을 다 닫았다고
     //   콘솔로 넘어가지 않는다. 세션에서 나오는 탭(붙은 앱 · 요청)은 종전대로 옆 탭 — 그 탭은 세션이 걷는 것이라(요청을 다 하면 사라진다)
-    //   빈 «요청» 화면을 남길 까닭이 없다. 아래 칸 · 좁은 폭(서랍)도 종전대로(그 줄은 앱으로 가르지 않는다).
+    //   빈 «요청» 화면을 남길 까닭이 없다. 아래 칸 · 좁은 폭(서랍)도 종전대로(그 줄은 앱으로 가르지 않는다 — 저장되는 lay.act 까지 종전대로라야
+    //   넓은 폭으로 돌아왔을 때 엉뚱한 첫 탭으로 떨어지지 않는다). 옮기기(moveTab)도 닫기가 아니라 종전대로 — 옮긴 자리에 빈 화면을 남기지 않는다(격리 리뷰).
     const app = appOf(key);
-    const inApp = real === 'side' && !DERIVED_TABS.has(tabBase(key));
+    const inApp = real === 'side' && !narrow() && !o?.move && !DERIVED_TABS.has(tabBase(key));
     if (lay.act[real] === key) {
       lay.act[real] = inApp ? landingInApp(before, key, (k) => appOf(k) === app, kin) : landingAfterClose(before, key, kin);
       if (inApp && !lay.act[real]) blankApp = app;
@@ -1574,7 +1576,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  ⚠ removeTab 이 아니라 dropTab — removeTab 은 «사람이 × 를 눌렀다» 라 부품의 뜻(붙은 앱 탭 = 떼기)을 따른다.
     //   옮기기는 닫기가 아니다: 거기로 가면 앱이 떨어지고 탭은 두 칸에 겹쳐 선다(#4225 격리 리뷰가 잡았다).
     const wasPinned = isPinned(key);
-    dropTab(from, key, { paint: false });
+    dropTab(from, key, { paint: false, move: true });
     if (wasPinned) lay.pin = [...lay.pin, key];                  // 고정은 따라간다(크롬: 고정 탭을 다른 창으로 옮겨도 고정)
     lay[to] = placeKey(lay[to], key, at ?? lay[to].length, pinSet());
     addTab(to, key);
@@ -1957,7 +1959,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const face = el('span', { class: 'pn-blank-ic', style: `--ac: var(--gi-c-${appColor(app)})` }, pnIcon(d.icon, 'pn-i')) as HTMLElement;
     const page = el('div', { class: 'pn-blank', 'data-app': app, role: 'region', 'aria-label': `${d.name} — 열린 탭 없음` }) as HTMLElement;
     if (app === 'web') {
-      const input = el('input', { class: 'pn-blank-in', type: 'text', placeholder: '주소 또는 검색어 — 예: docs.google.com', 'aria-label': '주소 또는 검색어', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+      const input = el('input', { class: 'pn-blank-in', type: 'text', placeholder: '주소 또는 검색어', 'aria-label': '주소 또는 검색어', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
       //  한글 조합 중의 Enter 는 글자 확정이다(열지 않는다 — 조합이 끝난 뒤의 Enter 로 연다).
       input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); openFromBlank('web', input.value.trim()); } });
       page.append(face,
@@ -2303,8 +2305,12 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       for (const p of pane.parts.values()) { p.destroy?.(); p.root.remove(); }
       pane.parts.clear();
     }
+    //  #5577 걷히는 지식 문서 탭의 기억도 지운다(닫은 탭 더미에 안 쌓으니 recordClosed 가 지우지 않는다 — 격리 리뷰).
+    for (const z of ['main', 'side', 'bottom'] as Zone[]) for (const k of lay[z]) if (isKdocTab(k)) rememberKdoc(id, k, '');
     lay = DEF_LAYOUT();
     sideActNarrow = null;
+    blankApp = null;
+    ensureDefaultApps();                          // 사람이 더한 기본 앱도 늘 열려 있다(#5319)
     saveLayout(); paintAll();
     toast('기본 배치로 되돌렸어요.');
   }
