@@ -270,18 +270,18 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .fk-go[disabled], .fk-act .btn[disabled] { opacity: .6; cursor: default; }
 @media (max-width: 600px) { .fk-pop { width: min(380px, calc(100vw - 24px)); } }
 /* #6023 · #6024 «어느 컴퓨터에서 열까요» 창(v2/node-pick.ts) — 복제 창(.fk-*)의 틀에 줄 고르기만 더한다. */
-.np-lbl { margin: 12px 0 6px; font-size: 12.5px; color: var(--muted-2); }
-.np-opts { display: flex; flex-direction: column; gap: 6px; }
-.np-opt { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); cursor: pointer; min-width: 0; }
-.np-opt:hover { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
-.np-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
-.np-opt.off { opacity: .45; cursor: default; }
-.np-opt.off:hover { border-color: var(--line); }
-.np-radio { margin: 0; flex: none; accent-color: var(--blue); }
-.np-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.np-tag { margin-left: auto; flex: none; font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
-.np-tag.ok { color: var(--ok, #34d399); }
-.np-pop .fk-note { margin-top: 10px; }
+.nkp-lbl { margin: 12px 0 6px; font-size: 12.5px; color: var(--muted-2); }
+.nkp-opts { display: flex; flex-direction: column; gap: 6px; }
+.nkp-opt { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); cursor: pointer; min-width: 0; }
+.nkp-opt:hover { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
+.nkp-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+.nkp-opt.off { opacity: .45; cursor: default; }
+.nkp-opt.off:hover { border-color: var(--line); }
+.nkp-radio { margin: 0; flex: none; accent-color: var(--blue); }
+.nkp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nkp-tag { margin-left: auto; flex: none; font-size: 11.5px; color: var(--muted-2); white-space: nowrap; }
+.nkp-tag.ok { color: var(--ok, #34d399); }
+.nkp-pop .fk-note { margin-top: 10px; }
 .pn-title { margin: 0; min-width: 0; font-size: 25px; font-weight: 800; letter-spacing: -.022em; line-height: 1.22; }
 /* 제목이 다시 왼쪽 끝이다(원준 2026-09-03, 순서 = 이름 › 번호 › 상태) — 링크 판의 좌측 패딩 8px 만큼
    당겨 **글자**가 문패 왼쪽에 딱 맞게 선다(패딩까지 맞추면 글자가 8px 안쪽으로 들어가 보인다). */

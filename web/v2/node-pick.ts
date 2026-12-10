@@ -93,7 +93,7 @@ export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): 
   if (!nodePickNeeded(nodes, o.harness)) return undefined;
   const rows = nodePickRows(nodes, { harness: o.harness, here: o.here });
   let pick = nodePickDefault(nodes, { pref: String(runPrefs().nodeDefault || ''), harness: o.harness, here: o.here });
-  const group = 'np-' + Math.random().toString(36).slice(2, 8);
+  const group = 'nkp-' + Math.random().toString(36).slice(2, 8);
   return new Promise((resolve) => {
     let settled = false;
     let close: () => void = () => {};
@@ -103,42 +103,42 @@ export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): 
       if (settled) return;
       settled = true; mo?.disconnect(); close(); fallback?.remove(); resolve(v);
     };
-    const note = el('p', { class: 'fk-note np-note' }) as HTMLElement;
+    const note = el('p', { class: 'fk-note nkp-note' }) as HTMLElement;
     const paintNote = (): void => {
       const here = o.here === undefined ? null : o.here;
       note.textContent = o.note || (here !== null && pick !== here
         ? '원래 세션과 다른 컴퓨터예요. 그 컴퓨터에만 있던 파일은 새 세션에서 볼 수 없어요.'
         : '기본값은 홈 입력창의 «실행 컴퓨터» 와 같은 규칙이에요(켜진 내 PC → 공유 PC → 중앙).');
     };
-    const list = el('div', { class: 'np-opts', role: 'radiogroup', 'aria-label': '어느 컴퓨터에서 열까요' },
+    const list = el('div', { class: 'nkp-opts', role: 'radiogroup', 'aria-label': '어느 컴퓨터에서 열까요' },
       ...rows.map((r) => {
-        const input = el('input', { type: 'radio', name: group, value: r.v, class: 'np-radio' }) as HTMLInputElement;
+        const input = el('input', { type: 'radio', name: group, value: r.v, class: 'nkp-radio' }) as HTMLInputElement;
         input.checked = r.v === pick && !r.off;
         if (r.off) input.disabled = true;
         input.addEventListener('change', () => {
           if (!input.checked) return;
           pick = r.v;
-          list.querySelectorAll('.np-opt').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.v === pick));
+          list.querySelectorAll('.nkp-opt').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.v === pick));
           paintNote();
         });
-        return el('label', { class: 'np-opt' + (input.checked ? ' on' : '') + (r.off ? ' off' : ''), 'data-v': r.v },
-          input, el('span', { class: 'np-name', text: r.name, title: r.name }), el('span', { class: 'np-tag' + (r.ok && !r.off ? ' ok' : ''), text: r.tag }));
+        return el('label', { class: 'nkp-opt' + (input.checked ? ' on' : '') + (r.off ? ' off' : ''), 'data-v': r.v },
+          input, el('span', { class: 'nkp-name', text: r.name, title: r.name }), el('span', { class: 'nkp-tag' + (r.ok && !r.off ? ' ok' : ''), text: r.tag }));
       })) as HTMLElement;
     paintNote();
     const go = el('button', { class: 'btn btn-primary btn-sm fk-go', type: 'button', onclick: () => finish(pick) },
       el('span', { text: o.go || '세션 열기' })) as HTMLButtonElement;
     const cancel = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => finish(null) }, el('span', { text: '취소' }));
-    const panel = el('div', { class: 'fk-pop np-pop', role: 'dialog', 'aria-label': o.title },
+    const panel = el('div', { class: 'fk-pop nkp-pop', role: 'dialog', 'aria-label': o.title },
       el('div', { class: 'fk-h' }, el('b', { text: o.title })),
       o.name ? el('p', { class: 'fk-name', title: o.name, text: o.name }) : null,
       o.sub ? el('p', { class: 'fk-sub', text: o.sub }) : null,
-      el('div', { class: 'np-lbl', text: '어느 컴퓨터에서 열까요' }),
+      el('div', { class: 'nkp-lbl', text: '어느 컴퓨터에서 열까요' }),
       list, note,
       el('div', { class: 'fk-act' }, cancel, go)) as HTMLElement;
     panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); finish(pick); } });
     const at = anchor && anchor.isConnected ? anchor
       : (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null);
-    if (!at) { fallback = el('span', { class: 'np-anchor', style: 'position:fixed;left:50%;top:96px;width:0;height:0' }) as HTMLElement; document.body.append(fallback); }
+    if (!at) { fallback = el('span', { class: 'nkp-anchor', style: 'position:fixed;left:50%;top:96px;width:0;height:0' }) as HTMLElement; document.body.append(fallback); }
     close = anchoredPopover(at || fallback!, panel);
     //  바깥을 누르거나 Esc 로 닫히면(anchoredPopover 가 패널을 뗀다) «그만두기» 다 — 떼어진 것을 보고 알아챈다.
     mo = new MutationObserver(() => { if (!panel.isConnected) finish(null); });
