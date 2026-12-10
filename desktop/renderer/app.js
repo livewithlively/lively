@@ -19,7 +19,9 @@ function render() {
   $("gw-err").textContent = scr === "server" ? (view.error || "") : "";
   // 연결 코드는 서버가 줬을 때만 보인다 — 브라우저 화면의 코드와 같은지 사람이 견줘 본다.
   const code = String(view.code || "");
+  //  코드가 없으면(#6004 브라우저의 로그인을 넘겨받는 길) 견줘 볼 것도 기한도 없다 — 코드 칸과 기한 안내를 숨긴다.
   $("wait-chip").classList.toggle("hidden", !code);
+  $("wait-ttl").classList.toggle("hidden", !code);
   $("wait-code").textContent = code;
   $("wait-p").textContent = code
     ? "브라우저가 열렸습니다. 아래 코드가 브라우저 화면의 코드와 같은지 확인한 뒤 승인하세요."

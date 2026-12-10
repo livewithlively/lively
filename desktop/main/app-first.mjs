@@ -8,7 +8,7 @@
 //               새 워크스페이스가 아직 준비 중이면 기다린다.
 //
 //  서버 계약(lvly-cloud control/src/appfirst.ts · apphandoff.ts) — POST JSON, 실패는 { ok:false, reason, message }:
-//   /app/v1/exchange  { code }                         → { account_session, session_cookie:"lvly_sid", expires_in, account:{email,name}, workspaces:[{id,name,state}] }
+//   /app/v1/exchange  { code, code_verifier? }         → { account_session, session_cookie:"lvly_sid", expires_in, account:{email,name}, workspaces:[{id,name,state}] }
 //                                                        401 bad_code(틀림 · 이미 씀 · 기한 지남)
 //   /app/v1/grant     (계정 세션 쿠키) { workspace_id } → { gateway_url, token, workspace }
 //                                                        401 app_session · 404 workspace · 503 provisioning|error
@@ -63,13 +63,14 @@ const okBody = (r) => r.status === 200 && r.body && r.body.ok === true;
  * 브라우저의 로그인을 넘겨받는다 — 코드 하나를 계정 세션으로 바꾼다.
  *  실패 사유: "bad_code"(틀림 · 이미 씀 · 기한 지남 · 꼴이 아님 — 서버에 보내지 않는다) · "network"(못 닿음 · 5xx) · "bad"(답이 계약과 다름).
  *  ⚠ 돌려주는 값 어디에도 코드가 없다 — 부른 쪽이 결과를 기록해도 코드가 새지 않는다.
- * @param {{ base:string, code:string, fetchImpl:Function }} o
+ *  verifier 를 주면 함께 보낸다 — 앱의 [브라우저에서 로그인](#6004 browser-login.mjs)이 받은 코드는 그 challenge 에 묶여 있어 verifier 없이는 안 바뀐다.
+ * @param {{ base:string, code:string, verifier?:string, fetchImpl:Function }} o
  * @returns {Promise<{ok:true, session:{name:string, value:string, expiresIn:number|null}, account:{email:string|null, name:string|null}, workspaces:Array<{id:string, name:string, state:string}>} | {ok:false, reason:"bad_code"|"network"|"bad"}>}
  */
-export async function exchangeCode({ base, code, fetchImpl }) {
+export async function exchangeCode({ base, code, verifier, fetchImpl }) {
   if (typeof code !== "string" || !HANDOFF_CODE.test(code)) return { ok: false, reason: "bad_code" };
   const root = String(base || "").replace(/\/+$/, "");
-  const r = await post(fetchImpl, root + "/app/v1/exchange", { code });
+  const r = await post(fetchImpl, root + "/app/v1/exchange", typeof verifier === "string" && verifier ? { code, code_verifier: verifier } : { code });
   if (!okBody(r)) {
     if (r.status === 0 || r.status >= 500) return { ok: false, reason: "network" };
     return { ok: false, reason: r.status === 200 ? "bad" : "bad_code" };
