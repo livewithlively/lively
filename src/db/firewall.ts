@@ -131,6 +131,7 @@ const DENIED_TABLES = new Set([
   "member_credential", "web_session", "git_credential", "org_connector", "mcp_call_log",
   "db_access_log", "org_db_subject_key", // P5(#746) 감사 기록·감사 설정 — 조회는 전용 표면(db_audit_list)으로만
   "member_secret", // P1(#746) per-user 자격 vault(secret_enc) — git_credential 과 동급 시크릿 테이블(db_query 자유 SELECT·self 소스 정책우회 차단)
+  "member_connect_pref", // #5999 구성원이 앱마다 끈 «내 계정으로 직접 사용» — 누가 무엇을 껐는지는 그 사람의 설정이다
   "member_channel_policy", // #1226 개인이 숨긴 대화 채널 — '누가 어떤 채널을 가렸는지'도 그 사람의 사생활(시크릿은 아니지만 열람 금지)
   "member_channel_meta",   // #1262 대화 종류 캐시 — '누가 어떤 대화(비공개 채널·DM)에 속해 있는지' 도 같은 급의 사생활
   "collect_unit",          // #4742 수집 단위 — 비공개 채널·DM·메일함의 이름·설명. 조회는 볼 수 있는 구성원 기준으로 거르는 collect_units 로만

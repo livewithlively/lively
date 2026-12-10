@@ -13,6 +13,7 @@ import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
 import { resolveProxyBearer, resolveOAuthMemberSecret } from "../org/credentials/oauth-proxy-auth.js";
 import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/channels/channel-enforce.js";
+import { appOfToolName, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { resolveUser, requireScope, type LivelyUser } from "../context.js";
 import { requireAppTool } from "../apps/principal.js";
 import { isScope } from "../auth/scopes.js";
@@ -184,6 +185,11 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
   const cfg = await getRuntimeConfig();
 
   // ── 채널별 개인 열람/발송 정책 ① 인자 게이트 — 설정 조회 실패도, 정책 거부도 호출을 내보내지 않는다(fail-closed).
+  //  (#5999 결정 4) 이 사람이 이 앱의 «내 계정으로 직접 사용» 을 꺼 두었으면 내보내지 않는다(연결은 그대로 — 수집은 계속 돈다).
+  if (tool.auth_kind && callerId) {
+    const app = appOfToolName(tool.name);
+    if (!(await memberToolsAllowed(callerId, app))) throw new Error(toolsOffMessage(app!));
+  }
   const pre = await channelPreCheck({ callerId, system: channelSystemOf(tool), toolName: tool.name, level: tool.level, args });
   if (!pre.ok) throw new Error(pre.reason);
   const enforcement = pre.enf;
