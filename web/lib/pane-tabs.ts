@@ -58,6 +58,19 @@ export function landingAfterClose(list: readonly Key[], closed: Key, kin: Readon
   //  오른쪽 이웃 — 닫힌 자리로 미끄러져 들어오는 탭(크롬). 맨 끝이었으면 왼쪽.
   return i < rest.length ? rest[i] : rest[rest.length - 1];
 }
+//  왜 «같은 앱 안에서만» 인가(원준 2026-12-11 «그 큰 앱 로고 … 마지막 탭을 지웠을 때 다른 앱으로 넘어가지 않게 해줘. 그니까 기본 페이지가 있게»):
+//   곁칸 머리 줄은 독(앱)이고, 그 아래 줄은 켜진 앱의 탭뿐이다(#5319). 웹 탭을 다 닫았는데 콘솔이 켜지면 사람은 웹을 보다가 영문도 모르고
+//   다른 앱에 와 있다. 그래서 곁칸은 같은 앱의 탭에서만 고르고, 하나도 안 남으면 null — 셸이 그 앱의 빈 화면을 세운다.
+/**
+ * 곁칸에서 켜진 탭 `closed` 를 닫은 뒤 켤 탭 — **같은 앱의 탭에서만**.
+ * @param list    닫기 **전**의 그 칸 탭 순서(closed 를 포함한다 — 다른 앱의 탭이 섞여 있어도 된다).
+ * @param sameApp closed 와 같은 앱인가(뷰어는 자료 앱, 지식 문서는 지식 앱).
+ * @param kin     그 앱 안에서 먼저 볼 것(landingAfterClose 와 같다 — 뷰어 → [다른 뷰어, 자료]).
+ * @returns 켤 탭. 그 앱의 탭이 안 남으면 null(빈 화면).
+ */
+export function landingInApp(list: readonly Key[], closed: Key, sameApp: (k: Key) => boolean, kin: ReadonlyArray<(k: Key) => boolean> = []): Key | null {
+  return landingAfterClose(list.filter((k) => k === closed || sameApp(k)), closed, kin);
+}
 
 // ── ② 여러 개 닫기 ───────────────────────────────────────────────────────────
 export type BulkKind = 'others' | 'right' | 'files' | 'all';
