@@ -38,6 +38,8 @@
 //  PK  고를 수 있나 (PK1 연결 전 앱 · PK2 ★ 연결됨 · 준비 필요 · 못 읽음 · 데이터 줄은 아님)
 //  ST  자료 정리 승인을 둘까 (ST1 필요 · 클로드 로그인 · 승인 없음 → Claude  ST2 ★ 승인 있음 · 필요 없음 · 모름 → 없음  ST3 승인 못 하는 AI 만 → 없음)
 //  PL  차례 = 승인 칸(있으면) → 고른 줄   SY 넣을 말(자료 정리 승인)
+//  SF  (#6015 · 2026-12-10 원준) 끝내기 전에 받아 둘 승인이 남았나 — SF1 남음 · 빈 차례 → 그 AI  SF2 ★ 남은 승인 없음(null)  SF3 ★ 세션에 맡길 길 없음
+//      SF4 ★ 경계 — 차례에 승인 칸이 정확히 하나  SF5 앱 칸만 있는 차례 → 그 AI  SF6 ★ 이미 한 번 맡겼다  SF7 승인 칸이 맨 앞이 아닐 때
 //  RB  한 번에 하나 — RB1 처음엔 맨 앞에 말  RB2 ★ 앞 칸이 안 끝났으면 다음 말 없음  RB3 끝나면 다음 칸 · 앞 칸이 알림 재료  RB4 건너뛰기  RB5 전부 끝  RB6 넘김 = 내 차례  RB7 ★ 미리 끝난 칸은 건너간다
 //  RN  알림 한 줄 · RH 머리 한 줄
 import assert from "node:assert/strict";
@@ -449,6 +451,32 @@ t("ST2 ★ 두지 않는다 — 승인이 이미 있다(어느 AI 든) · 서버
 t("ST3 ★ 로그인한 AI 가 화면에서 승인할 수 없는 것(제미나이 등)뿐이거나 로그인 안 됨이면 두지 않는다", () => {
   assert.equal(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("claude", "Claude", "off")], { needed: true, ok: [] }, INL), null);
   assert.equal(need().seatFor([], { needed: true, ok: [] }, INL), null);
+});
+const SEATC = { harness: "codex", label: "ChatGPT" };
+const SFO = (o) => ({ plan: [], canDrive: true, tried: false, ...(o || {}) });
+const sf = (seat, o) => { const f = need().seatAtFinish; assert.equal(typeof f, "function", "seatAtFinish 가 없다 — 끝내기 전에 승인이 남았는지 보는 판정이 없다"); return f(seat, SFO(o)); };
+t("SF1 ★ 승인이 남았고 차례가 비었다(앱을 고르지 않고 끝낸다) → 그 AI 의 승인부터", () => {
+  assert.deepEqual(sf(SEATC), SEATC);
+});
+t("SF2 ★ 남은 승인이 없으면(null) 그대로 끝낸다", () => {
+  assert.equal(sf(null), null);
+  assert.equal(sf(null, { plan: [P("app:slack")] }), null);
+});
+t("SF3 ★ 세션에 맡길 길이 없으면(브라우저로 연 웹) 묻지 않는다", () => {
+  assert.equal(sf(SEATC, { canDrive: false }), null);
+});
+t("SF4 ★ 경계 — 이번 차례에 승인 칸이 정확히 하나 올라 있으면 다시 묻지 않는다", () => {
+  assert.equal(sf(SEATC, { plan: [P("seat:codex", "seat", "ChatGPT", "codex")] }), null);
+});
+t("SF5 앱 칸만 있는 차례(줄의 [연결] 로 시작한 차례)면 승인은 아직 안 물었다 → 그 AI", () => {
+  assert.deepEqual(sf(SEATC, { plan: [P("app:slack"), P("app:notion")] }), SEATC);
+});
+t("SF6 ★ 이 화면에서 이미 한 번 맡겼으면(세션을 못 열었어도) 다시 묻지 않는다 — 사람이 갇히지 않게", () => {
+  assert.equal(sf(SEATC, { tried: true }), null);
+  assert.equal(sf(SEATC, { tried: true, plan: [P("app:slack")] }), null);
+});
+t("SF7 승인 칸이 맨 앞이 아니어도(도는 차례 뒤에 붙였다) 올라 있으면 다시 묻지 않는다", () => {
+  assert.equal(sf(SEATC, { plan: [P("app:slack"), P("seat:claude", "seat", "Claude", "claude")] }), null);
 });
 t("PL 차례 — 승인 칸(있으면)이 맨 앞, 그 뒤 고른 줄(고른 차례 · 겹치면 한 번)", () => {
   const picked = [tile({ key: "app:slack", label: "슬랙", icon: "slack" }), tile({ key: "code:github", label: "깃허브", icon: "github" }), tile({ key: "app:slack", label: "슬랙", icon: "slack" })];

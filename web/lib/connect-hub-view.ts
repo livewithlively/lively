@@ -345,6 +345,20 @@ export function seatFor(ai: ReadonlyArray<Pick<HubTile, 'icon' | 'label' | 'tone
   return { harness: on[0]!.icon, label: on[0]!.label };
 }
 
+/**
+ * 처음 설정을 끝내려는 순간 — 먼저 받아 둘 자료 정리 승인이 남았나(#6015 · 2026-12-10 원준 «건너뛰기 누르니까 … 그냥 넘어가버림»).
+ *  종전엔 앱을 골라 [다음] 을 누른 사람만 그 승인을 차례 맨 앞에서 받았다 — 고르지 않고 끝내면 승인을 묻지 않았다.
+ *  · seat — seatFor 의 답(승인이 필요한데 아직 없는 AI). 없으면 그대로 끝낸다.
+ *  · canDrive — 세션에 맡길 길이 없으면(브라우저로 연 웹) 묻지 않는다(맡길 데가 없다).
+ *  · plan — 이번 차례에 승인 칸이 이미 올라 있으면(도는 중 · 끝남 · 사람이 건너뜀) 다시 묻지 않는다.
+ *  · tried — 이 화면에서 이미 한 번 맡겼다(세션을 못 열었어도). 다시 묻지 않는다 — 사람이 처음 설정에 갇히지 않게.
+ */
+export function seatAtFinish<T extends { harness: string; label: string }>(seat: T | null,
+  o: { plan: ReadonlyArray<Pick<PlanItem, 'kind'>>; canDrive: boolean; tried: boolean }): T | null {
+  if (!seat || !o.canDrive || o.tried) return null;
+  return o.plan.some((x) => x.kind === 'seat') ? null : seat;
+}
+
 /** 차례를 짠다 — 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
 export function runPlan(seat: { harness: string; label: string } | null, picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'>>): PlanItem[] {
   const out: PlanItem[] = seat ? [{ key: 'seat:' + seat.harness, kind: 'seat', label: seat.label, icon: seat.harness }] : [];

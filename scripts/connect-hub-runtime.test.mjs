@@ -63,6 +63,20 @@
 //   N1   (개편) 평상시 AI 계정 — 접지 않고 AI 마다 칸(외부 앱 칸 모양 · 3열) · «다른 AI 연결» 줄 없음 · 연결 전은 [연결]
 //   N2   승인이 저장된 AI 에만 «자료 정리» 표
 //
+//  ── 2026-12-10 원준(#6015 «건너뛰기 누르니까 … 그냥 넘어가버림») — 앱을 고르지 않고 끝내도 자료 정리 승인은 받는다 ──
+//   K1   ★ 승인 필요 · AI 1 · 고른 앱 0 · [건너뛰기] → 창이 먼저(끝내기 요청 0 · 맡기기 0) · 제목 = 승인이 남았다 · 번호 셋 · 로고 1
+//   K12  창이 떠 있는데 [건너뛰기] 를 또 눌러도 창은 하나
+//   K2   [취소] → 그 자리(요청 0 · 맡기기 0) · 다시 [건너뛰기] → 창 다시
+//   K3   ★ [시작하기] → 맡기기 1(승인 말 · 처음 설정에서 옴) · 연결하는 중 · 차례 = 승인 칸 하나 · 끝내기 요청 0
+//   K4   ★ 승인이 저장됨 → 칸 ✓ · 끝 표시 · [라이블리 시작하기] → 창 없이 요청 1 · 홈
+//   K5   ★ 승인 칸 [건너뛰기] → [라이블리 시작하기] → 다시 묻지 않고 요청 1 · 홈(사람이 갇히지 않는다)
+//   K6   승인 필요 없음 · [건너뛰기] → 창 없이 요청 1   K7 승인이 이미 저장됨 → 창 없이 요청 1   K8 ★ 승인 현황을 못 읽음(500) → 창 없이 요청 1
+//   K9   ★ 세션에 맡길 길이 없다(웹) · 승인 필요 · 머리 [라이블리 시작하기] → 창 없이 요청 1
+//   K10  AI 0 · 승인 필요 · [건너뛰기] → 종전 확인창(AI 없이 시작) · 승인 창 없음 · [시작] → 요청 1
+//   K11  ★ [시작하기] 를 눌렀는데 세션을 못 열었다 → 요청 0 · 이유 한 줄 · 다시 [건너뛰기] → 창 없이 요청 1(갇히지 않는다)
+//   K13  ★ 도는 차례(앱 칸만)가 있는데 머리 [라이블리 시작하기] → [시작하기] → 차례를 걷지 않고 승인 칸이 뒤에 붙는다 · 요청 0 · 맡기기 그대로 · 앞 칸이 끝나면 승인 말
+//   K14  고른 차례의 승인 칸을 건너뛰고 다 끝낸 뒤 [라이블리 시작하기] → 창 없이 요청 1
+//
 //  크롬이 없는 면에서는 건너뛴다(app-gate-modal.test.mjs 와 같은 규약).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -112,7 +126,7 @@ async function PAGE_MAIN() {
     if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
-    if (p === "/api/ui/me/headless") return J(srv.hl);
+    if (p === "/api/ui/me/headless") return srv.hlFail ? J({ error: "x" }, 500) : J(srv.hl);
     if (p === W && !post) return srv.welcomeGetFail ? J({ error: "x" }, 500) : J({ done: false, progress: srv.progress });
     if (p === W && post) return srv.finishFail ? J({ error: "서버가 바빠요" }, 500) : J({ ok: true });
     return J({ ok: true });
@@ -486,6 +500,95 @@ async function PAGE_MAIN() {
     return { kept, gone };
   });
 
+  /* ── (#6015) 앱을 고르지 않고 끝내도 자료 정리 승인은 받는다 ── */
+  const GPT = () => { srv = base(); srv.claude = false; srv.codex = true; srv.hl = SEAT_HL(); };
+  const modalN = () => document.querySelectorAll(".ov-back:not(.closing) > .cnh-modal").length;
+  D = mkDrive();
+  await step("k1", async () => {
+    GPT(); await mount("onboarding", { drive: D });
+    await press(q(".cnh-act")); const n0 = posts(W).length;          // [다음] → 2단계(고르기 · 고른 것 0)
+    await press(q(".cnh-pick-skip"), 140);
+    const r = { m: modal(), sent: posts(W).length - n0, start: D.start.length, view: snap().view, hash: location.hash };
+    await press(q(".cnh-pick-skip"), 140); r.modals = modalN();      // K12
+    await press(document.querySelector(".cnh-m-cancel"), 160);
+    const s = snap(); r.cancel = { modal: !!modal(), sent: posts(W).length - n0, start: D.start.length, view: s.view, stage: s.stage, bar: s.bar, hash: location.hash, done: done() };
+    await press(q(".cnh-pick-skip"), 140); r.again = modalN();
+    return r;
+  });
+  await step("k3", async () => {
+    const n0 = posts(W).length;
+    await press(document.querySelector(".cnh-m-go"), 220); const s = snap();
+    return { modal: !!modal(), start: D.start.slice(), view: s.view, stage: s.stage, plan: s.plan, term: s.term, web: s.web, bar: s.bar, sent: posts(W).length - n0, hash: location.hash };
+  });
+  await step("k4", async () => {
+    srv.hl = { needed: true, harnesses: [{ key: "codex", label: "Codex", connected: true }] };
+    window.dispatchEvent(new Event("focus")); await sleep(280); const s = snap(); const n0 = posts(W).length;
+    await press(q(".cnh-plan-fin"), 340);
+    return { plan: s.plan, start: D.start.length, modal: !!modal(), sent: posts(W).length - n0, hash: location.hash, done: done() };
+  });
+  await step("k5", async () => {
+    const X = mkDrive(); GPT(); await mount("onboarding", { drive: X });
+    await press(q(".cnh-act")); await press(q(".cnh-pick-skip"), 140); await press(document.querySelector(".cnh-m-go"), 220);
+    await press(q(".cnh-plan-skip"), 200); const s = snap(); const n0 = posts(W).length;
+    await press(q(".cnh-plan-fin"), 340);
+    return { plan: s.plan, start: X.start.length, modal: !!modal(), sent: posts(W).length - n0, hash: location.hash };
+  });
+  //  [건너뛰기] 한 번 — 창이 떴나 · 끝내기 요청이 갔나.
+  const skipOnce = async (setup, o) => {
+    const X = mkDrive(); GPT(); setup(); await mount("onboarding", { drive: o && o.web ? null : X });
+    await press(q(".cnh-act")); const n0 = posts(W).length;
+    await press(q(o && o.web ? ".cnh-act" : ".cnh-pick-skip"), 340);
+    const r = { modal: modalN(), sent: posts(W).length - n0, hash: location.hash, start: X.start.length, bar: !!q(".cnh-pickbar") };
+    const m = document.querySelector(".cnh-m-cancel"); if (m) { m.click(); await sleep(120); }
+    return r;
+  };
+  await step("k6", () => skipOnce(() => { srv.hl = { needed: false, harnesses: [] }; }));
+  await step("k7", () => skipOnce(() => { srv.hl = { needed: true, harnesses: [{ key: "codex", label: "Codex", connected: true }] }; }));
+  await step("k8", () => skipOnce(() => { srv.hlFail = true; }));
+  await step("k9", () => skipOnce(() => { /* 승인 필요 그대로 */ }, { web: true }));
+  await step("k10", async () => {
+    const X = mkDrive(); GPT(); srv.codex = false; await mount("onboarding", { drive: X });
+    await press(q(".cnh-act")); const n0 = posts(W).length;          // AI 0 — [건너뛰기] → 2단계
+    await press(q(".cnh-pick-skip"), 160);
+    const r = { confirm: !!confirmBox(), modal: modalN(), sentBefore: posts(W).length - n0 };
+    { const ok = Array.from(document.querySelectorAll(".ov-confirm-acts button")).find((b) => !b.classList.contains("btn-ghost")); if (ok) ok.click(); } await sleep(340);
+    r.after = { modal: modalN(), sent: posts(W).length - n0, hash: location.hash, start: X.start.length };
+    const m = document.querySelector(".cnh-m-cancel"); if (m) { m.click(); await sleep(120); }
+    return r;
+  });
+  await step("k11", async () => {
+    const X = mkDrive("throw"); GPT(); await mount("onboarding", { drive: X });
+    await press(q(".cnh-act")); const n0 = posts(W).length;
+    await press(q(".cnh-pick-skip"), 140); await press(document.querySelector(".cnh-m-go"), 260);
+    const s = snap(); const r = { first: { start: X.start.length, sent: posts(W).length - n0, view: s.view, plan: s.plan, hash: location.hash, toast: toasts(), want: HUB.HUB_COPY.openFail } };
+    await press(q(".cnh-pick-skip"), 340);
+    r.second = { modal: modalN(), start: X.start.length, sent: posts(W).length - n0, hash: location.hash };
+    const m = document.querySelector(".cnh-m-cancel"); if (m) { m.click(); await sleep(120); }
+    return r;
+  });
+  await step("k13", async () => {
+    const X = mkDrive(); GPT(); await mount("onboarding", { drive: X });
+    await press(q(".cnh-act"));
+    await press(row("app:clickup").querySelector(".cnh-row-main"), 140);     // 고르는 칸이 아닌 줄 → 상세(띠)
+    await press(row("app:slack").querySelector(".cnh-row-go"), 200);         // 띠의 [연결] → 앱 칸만 있는 차례
+    const a = snap(); const n0 = posts(W).length;
+    await press(q(".cnh-act"), 160);                                         // 머리 [라이블리 시작하기]
+    const r = { before: { plan: a.plan && a.plan.steps, start: X.start.length, act: a.act }, m: modal(), sentAtModal: posts(W).length - n0 };
+    await press(document.querySelector(".cnh-m-go"), 220); const b = snap();
+    r.go = { modal: modalN(), plan: b.plan && b.plan.steps, head: b.plan && b.plan.head, start: X.start.slice(), sent: posts(W).length - n0, view: b.view, session: X.session.length, hash: location.hash };
+    srv.apps = srv.apps.map((x) => (x.app === "slack" ? APP("slack", "슬랙", "collecting") : x));
+    window.dispatchEvent(new Event("focus")); await sleep(300); const c = snap();
+    r.next = { plan: c.plan && c.plan.steps, start: X.start.map((x) => x.text) };
+    return r;
+  });
+  await step("k14", async () => {
+    const X = mkDrive(); GPT(); await mount("onboarding", { drive: X });
+    await press(q(".cnh-act")); await press(pickTile("app:slack"), 40); await press(q(".cnh-pick-next"), 80); await press(document.querySelector(".cnh-m-go"), 220);
+    await press(q(".cnh-plan-skip"), 200); await press(q(".cnh-plan-skip"), 200); const s = snap(); const n0 = posts(W).length;
+    await press(q(".cnh-plan-fin"), 340);
+    return { plan: s.plan && s.plan.steps.map((x) => [x[0], x[1]]), end: s.plan && s.plan.end, modal: modalN(), sent: posts(W).length - n0, hash: location.hash };
+  });
+
   // U9 — 걷은 뒤에는 읽지 않는다
   await step("u9b", async () => {
     srv = base(); await mount("normal");
@@ -740,6 +843,80 @@ t("P6 승인이 필요 없으면 창은 두 줄 · 차례에 승인 칸이 없�
 });
 t("P7 ★ 지난 화면이 남긴 차례 — 세션이 사라졌으면 걷고(줄은 다시 [연결]), 모르면 남긴다", () => {
   assert.deepEqual(got("p7"), { kept: "run:doing", gone: "go:연결" });
+});
+
+const SEAT_GPT = "라이블리 liv-connect 스킬로 ChatGPT 자료 정리 승인을 해 줘." + HOW;
+t("K1 ★ 앱을 고르지 않고 [건너뛰기] — 자료 정리 승인이 남았으면 끝내지 않고 창을 먼저 보인다(그때까지 끝내기 요청도 맡기기도 없다)", () => {
+  const r = got("k1");
+  assert.ok(r.m, "★ 승인을 묻지 않고 넘어간다 — 창이 없다");
+  assert.deepEqual({ sent: r.sent, start: r.start, view: r.view, hash: r.hash }, { sent: 0, start: 0, view: "list", hash: "#/welcome" }, "★ 창이 떠 있는데 끝냈거나 맡겼다");
+  assert.equal(r.m.title, "자료 정리 승인이 남았어요");
+  assert.deepEqual(r.m.pts.map((x) => [x[0], x[1]]), [["1", "ChatGPT에 한 번 더 로그인해 주세요"], ["2", "AI가 페이지를 열고 직접 화면을 조작해요"], ["3", "로그인은 직접 해 주셔야 해요"]]);
+  assert.deepEqual([r.m.go, r.m.cancel, r.m.logos], ["시작하기", "취소", 1]);
+  assert.doesNotMatch(r.m.text, /[«»]/, "창에 겹화살괄호"); assert.doesNotMatch(r.m.text, /1개를 차례로/, "승인 하나를 «1개를 차례로» 라고 말한다");
+});
+t("K12 창이 떠 있는데 [건너뛰기] 를 또 눌러도 창은 하나다", () => {
+  assert.equal(got("k1").modals, 1);
+});
+t("K2 [취소] 는 아무것도 하지 않는다 — 그 자리 · 요청 0 · 맡기기 0. 다시 [건너뛰기] 를 누르면 창이 다시 뜬다", () => {
+  const r = got("k1");
+  assert.deepEqual(r.cancel, { modal: false, sent: 0, start: 0, view: "list", stage: "apps", bar: { hidden: false, n: "연결할 앱을 골라 주세요", next: false }, hash: "#/welcome", done: null });
+  assert.equal(r.again, 1, "★ 취소한 뒤의 [건너뛰기] 가 승인을 묻지 않고 넘어간다");
+});
+t("K3 ★ [시작하기] — 승인 칸 하나짜리 차례가 시작된다(첫 말 = 자료 정리 승인) · 연결하는 중 · 끝내기 요청은 아직 없다", () => {
+  const r = got("k3");
+  assert.equal(r.modal, false);
+  assert.deepEqual(r.start, [{ text: SEAT_GPT, fromWelcome: true }], "★ 승인을 세션에 맡기지 않았다");
+  assert.deepEqual({ view: r.view, stage: r.stage, term: r.term, web: r.web, sent: r.sent, hash: r.hash }, { view: "run", stage: "apps", term: "box-1", web: true, sent: 0, hash: "#/welcome" });
+  assert.equal(r.plan.head, "1개 중 0개 완료");
+  assert.deepEqual(r.plan.steps, [["seat:codex", "doing", "ChatGPT", "자료 정리 승인 · 연결 중", true]]);
+  assert.equal(r.bar.hidden, true);
+});
+t("K4 ★ 승인이 저장되면 그 칸이 끝나고 [라이블리 시작하기] 가 선다 — 누르면 다시 묻지 않고 끝낸다", () => {
+  const r = got("k4");
+  assert.deepEqual(r.plan.steps.map((x) => [x[0], x[1]]), [["seat:codex", "done"]]); assert.equal(r.plan.end, "모두 연결했어요"); assert.equal(r.plan.fin, true);
+  assert.deepEqual({ start: r.start, modal: r.modal, sent: r.sent, hash: r.hash, done: r.done }, { start: 1, modal: false, sent: 1, hash: "#/", done: "1" });
+});
+t("K5 ★ 승인 칸을 건너뛴 사람은 갇히지 않는다 — [라이블리 시작하기] 가 다시 묻지 않고 끝낸다", () => {
+  const r = got("k5");
+  assert.deepEqual(r.plan.steps.map((x) => [x[0], x[1]]), [["seat:codex", "skip"]]); assert.equal(r.plan.end, "모두 끝났어요");
+  assert.deepEqual({ start: r.start, modal: r.modal, sent: r.sent, hash: r.hash }, { start: 1, modal: false, sent: 1, hash: "#/" });
+});
+t("K6 승인이 필요 없으면 [건너뛰기] 는 종전대로 곧바로 끝낸다", () => {
+  assert.deepEqual(got("k6"), { modal: 0, sent: 1, hash: "#/", start: 0, bar: true });
+});
+t("K7 승인이 이미 저장돼 있으면 [건너뛰기] 는 곧바로 끝낸다", () => {
+  assert.deepEqual(got("k7"), { modal: 0, sent: 1, hash: "#/", start: 0, bar: true });
+});
+t("K8 ★ 승인 현황을 못 읽었으면 묻지 않고 끝낸다(처음 설정을 막지 않는다)", () => {
+  assert.deepEqual(got("k8"), { modal: 0, sent: 1, hash: "#/", start: 0, bar: true });
+});
+t("K9 ★ 세션에 맡길 길이 없는 화면(브라우저로 연 웹)은 승인이 남아도 묻지 않고 끝낸다", () => {
+  assert.deepEqual(got("k9"), { modal: 0, sent: 1, hash: "#/", start: 0, bar: false });
+});
+t("K10 연결된 AI 가 없으면 종전 확인창만 뜬다 — 승인 창은 없고 [시작] 이면 끝낸다", () => {
+  const r = got("k10");
+  assert.deepEqual({ confirm: r.confirm, modal: r.modal, sentBefore: r.sentBefore }, { confirm: true, modal: 0, sentBefore: 0 });
+  assert.deepEqual(r.after, { modal: 0, sent: 1, hash: "#/", start: 0 });
+});
+t("K11 ★ [시작하기] 를 눌렀는데 세션을 못 열었다 — 그때는 끝내지 않고 이유를 말하고, 다시 [건너뛰기] 를 누르면 묻지 않고 끝낸다", () => {
+  const r = got("k11");
+  assert.deepEqual({ start: r.first.start, sent: r.first.sent, view: r.first.view, plan: r.first.plan, hash: r.first.hash }, { start: 1, sent: 0, view: "list", plan: null, hash: "#/welcome" });
+  assert.ok(r.first.toast.includes(r.first.want), r.first.toast);
+  assert.deepEqual(r.second, { modal: 0, start: 1, sent: 1, hash: "#/" }, "★ 세션을 못 여는 동안 처음 설정에 갇힌다");
+});
+t("K13 ★ 도는 차례(앱 칸만)가 있을 때 끝내려 하면 — 차례를 걷지 않고 승인 칸을 뒤에 붙인다. 앞 칸이 끝나면 승인 말이 간다", () => {
+  const r = got("k13");
+  assert.deepEqual(r.before.plan, [["app:slack", "doing", "슬랙", "연결 중", true]]); assert.equal(r.before.start, 1); assert.equal(r.before.act.hidden, false);
+  assert.ok(r.m, "★ 승인을 묻지 않고 끝낸다"); assert.equal(r.sentAtModal, 0); assert.equal(r.m.title, "자료 정리 승인이 남았어요");
+  assert.deepEqual(r.go.plan, [["app:slack", "doing", "슬랙", "연결 중", true], ["seat:codex", "wait", "ChatGPT", "자료 정리 승인 · 대기", false]], "★ 도는 차례를 걷었거나 승인 칸이 안 붙었다");
+  assert.deepEqual({ modal: r.go.modal, head: r.go.head, start: r.go.start.map((x) => x.text), sent: r.go.sent, view: r.go.view, session: r.go.session, hash: r.go.hash },
+    { modal: 0, head: "2개 중 0개 완료", start: [SLACK], sent: 0, view: "run", session: 1, hash: "#/welcome" });
+  assert.deepEqual(r.next.plan.map((x) => [x[0], x[1]]), [["app:slack", "done"], ["seat:codex", "doing"]]);
+  assert.deepEqual(r.next.start, [SLACK, SEAT_GPT]);
+});
+t("K14 고른 차례의 승인 칸을 건너뛰고 다 끝낸 사람에게는 다시 묻지 않는다", () => {
+  assert.deepEqual(got("k14"), { plan: [["seat:codex", "skip"], ["app:slack", "skip"]], end: "모두 끝났어요", modal: 0, sent: 1, hash: "#/" });
 });
 
 t("C1 ★ [연결] — 그 앱을 연결 세션에 맡기고 화면은 연결하는 중이 된다(세션 · 브라우저를 한 번씩 세운다)", () => {
