@@ -268,11 +268,11 @@ export function microsoftScopeCovers(scope: string | null | undefined, what: "ma
  */
 export function microsoftToolAuthHint(authKind: string | null | undefined, scope: string | null, toolName = ""): string | null {
   if (String(authKind ?? "").toLowerCase() !== MICROSOFT_KIND) return null;
-  if (scope === null) return "Outlook 연결이 없습니다 — [외부 앱 연결 ▸ Outlook]에서 [Outlook 연결]을 누르세요(토큰을 복사할 일은 없습니다).";
+  if (scope === null) return "Outlook 연결이 없습니다 — [가져오기 ▸ Outlook]에서 [Outlook 연결]을 누르세요(토큰을 복사할 일은 없습니다).";
   if (!scope) return null;
   const what = /calendar/i.test(toolName) ? "calendar" : /mail/i.test(toolName) ? "mail" : null;
   if (!what || microsoftScopeCovers(scope, what)) return null;
-  return `이 Outlook 연결에는 ${what === "mail" ? "메일" : "캘린더"} 권한이 없습니다 — [외부 앱 연결 ▸ Outlook]에서 [다시 연결]하세요.`;
+  return `이 Outlook 연결에는 ${what === "mail" ? "메일" : "캘린더"} 권한이 없습니다 — [가져오기 ▸ Outlook]에서 [다시 연결]하세요.`;
 }
 
 /**

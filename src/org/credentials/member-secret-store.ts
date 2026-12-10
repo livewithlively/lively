@@ -89,7 +89,7 @@ export async function listSecretsByKindPublic(kind: string): Promise<MemberSecre
 }
 
 // 칸 하나의 공개 정보(시크릿 없음) — 목록이 숨기는 예약 칸(oauth:client)도 owner·kind·scope_key 로 콕 집으면 읽힌다.
-//  [외부 앱 연결]의 «앱 등록 보기» 가 등록한 때를 보이려고 쓴다(#4991). 관리자 판정은 호출자.
+//  [가져오기]의 «앱 등록 보기» 가 등록한 때를 보이려고 쓴다(#4991). 관리자 판정은 호출자.
 export async function getMemberSecretPublic(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<MemberSecretPublic | null> {
   if (isReservedKind(kindRaw)) return null;
   const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3",

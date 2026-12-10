@@ -1509,7 +1509,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
 }
 
 function backLink(): HTMLElement {
-  return el('a', { class: 'cn-back', href: '#/connect' }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: '외부 앱 연결' }));
+  return el('a', { class: 'cn-back', href: '#/connect' }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: '가져오기' }));
 }
 
 // ── 연결 동작 — me-logins 와 같은 경로다(엔드포인트·복귀 감지 모두). ──

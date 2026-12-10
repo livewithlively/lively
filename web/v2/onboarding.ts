@@ -384,7 +384,7 @@ export function renderOnboarding(host: HTMLElement, ctx: Ctx = {}): { destroy():
           if (await finishOnboarding('later')) {
             //  (#5060) 올린 파일이 있으면 그 파일이 어떻게 되는지까지 말한다 — 서버 AI 가 없으면(PC 의 AI 를 고름) 정리할 자리가 없다는 것도.
             const filesLine = S.uploaded ? ' ' + filesFate() : '';
-            say(el, esc('준비됐어요. 외부 앱은 왼쪽 [외부 앱 연결]에서 언제든 연결하실 수 있어요.' + filesLine));
+            say(el, esc('준비됐어요. 외부 앱은 왼쪽 [가져오기]에서 언제든 연결하실 수 있어요.' + filesLine));
             await sleep(S.uploaded ? 3200 : 1400); location.hash = '#/';
           }
           else { yes.disabled = false; later.disabled = false; }
