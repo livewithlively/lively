@@ -13,7 +13,7 @@ import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { appGateOnce } from './app-gate.js';   // #5965 앱 문 상태 — 처음 설정(#/welcome)이 연결 화면을 세울지 정한다. 브라우저 · 앱 같은 화면(#6055)
-import { renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
+import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { getTab, onTabEvent } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
@@ -662,6 +662,7 @@ export async function bootV2(): Promise<void> {
       onSearch: () => omniOpen(),   // #5319 사이드바를 접었을 때 레일 맨 위 [검색] 칸
     });
     syncRailBtn();
+    void refreshImportBadge();   // #6065 레일 가져오기 칸의 숫자 배지(손볼 앱 수)
   }
 
   // 실험장(#1719 원준): 크롬식 탭 줄은 걷는다 — 사이드바(프로젝트·열린 세션)가 이미 그 역할을 한다.
