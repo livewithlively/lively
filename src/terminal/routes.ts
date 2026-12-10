@@ -102,7 +102,7 @@ import { getOpt } from "./tmux-exec.js";                             // #1758 �
 import { deadSessionMeta, nodeSessionMetaMode, nodeMetaRestorable, unknownStateMeta, type DeadSessionStateLike } from "./session-meta.js";  // #1820 죽은 세션 '복원 가능' 단일 판정 + #2111 생사 갈래 + #2108 확답 게이트
 import { registerSessionTrashRoutes } from "../sessions/session-trash-routes.js";   // #1851 — 세션 휴지통
 import { trashMapFor } from "../sessions/session-trash.js";                        // #1851 — 목록 행에 휴지통 표식
-import { sessionHandoffInput } from "./session-handoff.js";
+import { handoffPlace, sessionHandoffInput } from "./session-handoff.js";
 import { forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkPlace, forkRefusal, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
 import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, openLocalForkSource, placeForkCopy, removeForkCopy, waitForkPlaced, wholeLines, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
 import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — 주인 자리 읽기가 주인 uid(중계)인지 게이트웨이 권한(로컬)인지
@@ -1570,7 +1570,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  #2592 — 셀프 좌표는 중앙 경로로. #2600 T2 d6 — **세션 호스트 좌표도** 저쪽 기계가 아니다(remoteNodeOfSession):
     //   종전 `nodeOfSession(id)` 는 매니지드 세션의 호스트를 새 세션을 만들 노드로 골라, 멤버에게는 «본인이 등록한 노드가
     //   아니고 공유 노드도 아닙니다» 403 이 났다(2026-09-11 실측) — «다른 AI 로 전환» 이 매니지드에서 통째로 막혀 있었다.
-    const nodeId = relayNodeId(st.node_id, isSelfNode) || (await remoteNodeOfSession(id, sessionGone)) || "";
+    const source = relayNodeId(st.node_id, isSelfNode) || (await remoteNodeOfSession(id, sessionGone)) || "";
+    //  #6024 — 전환 창의 «어느 컴퓨터에서 열까요»(b.node — '' = 중앙 · 노드 id · 안 보냄 = 종전대로 원래 자리). 판정은 session-handoff.handoffPlace.
+    const { target: nodeId, moved } = handoffPlace({ source, requested: b.node });
     if (nodeId) {
       await requireCreatableNode(me, nodeId);
       const hostProfile = await getNode(nodeId).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
@@ -1583,7 +1585,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       res.json({ ok: true, from: id, session: { ...session, node: { id: nodeId, online: true } } });
       return;
     }
-    if (!(await canAttach(id, me))) throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
+    //  원래 세션이 중앙에 있을 때만 «아직 이 컴퓨터에 있나» 를 본다 — 다른 컴퓨터의 세션을 중앙으로 옮겨 여는 전환(#6024)은 이 컴퓨터의 tmux 에 원래 세션이 없다.
+    if (!moved && !(await canAttach(id, me))) throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
     const session = await createSession(userOf(req), input);
     await recordSessionTenant(session.id, () => killSession(userOf(req), session.id, {}));
     await registerSessionInstance(session.id, idOf(userOf(req)), { appId: input.appId, projectId: input.projectId, title: session.label });
