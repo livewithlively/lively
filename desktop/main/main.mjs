@@ -1989,9 +1989,22 @@ async function loginStart({ mode, url } = {}) {
     setSignin({ screen: "start", error: null, code: "" });
     hideSignIn();
     //  로그인은 브라우저에서 끝났다 — 앞에 있는 것은 브라우저다. 앱 창을 앞으로 올려 온보딩을 이어 가게 한다.
-    try { app.focus({ steal: true }); if (appWin && !appWin.isDestroyed()) { appWin.show(); appWin.focus(); } } catch { /* 앞으로 못 와도 로그인은 됐다 */ }
+    bringAppFront();
     return { ok: true };
   } finally { signingIn = false; }
+}
+/**
+ * 브라우저 뒤에 있는 앱 창을 앞으로 — 로그인이 브라우저에서 끝난 뒤에 부른다.
+ *  Windows 는 다른 앱이 앞에 있을 때 창을 앞으로 가져오지 못하게 막는다(작업 표시줄만 깜박인다) — 잠깐 맨 위로 올렸다 내린다.
+ */
+function bringAppFront() {
+  try {
+    if (process.platform === "darwin") app.focus({ steal: true });
+    if (!appWin || appWin.isDestroyed()) return;
+    if (appWin.isMinimized()) appWin.restore();
+    if (process.platform === "win32") { appWin.setAlwaysOnTop(true); appWin.show(); appWin.focus(); appWin.setAlwaysOnTop(false); }
+    else { appWin.show(); appWin.focus(); }
+  } catch { /* 앞으로 못 와도 로그인은 됐다 */ }
 }
 /** 회사 서버 로그인을 이 컴퓨터에 저장한다 — CLI 가 쓰는 자리와 같다(`~/.lively/token` 0600 · `gateway-url`). 나중에 CLI 를 깔면 그대로 이어 쓴다. */
 function saveGatewayLogin(gateway, token) {

@@ -108,12 +108,41 @@ test("A7 시간이 지나면 사유를 말하고 포트를 닫는다", async () 
   await assert.rejects(() => hit(port, "/lively-login"), /ECONNREFUSED/);
 });
 
+test("A13 ★ 브라우저 열기가 늦게 돌아와도 — 그 전에 온 코드를 받는다(이미 로그인된 브라우저는 곧바로 보낸다)", async () => {
+  const m = await mod();
+  const log = { exchanged: [] };
+  const r = await m.browserLogin({
+    base: "https://cp.test/", createServer, randomBytes, createHash, timeoutMs: 3000,
+    //  openUrl 이 돌아오기 전에 브라우저의 요청이 앱에 닿는다(Windows 에서 열기가 늦게 돌아오는 경우). 답은 그 뒤에 온다.
+    openUrl: async (url) => { log.browsing = good(url, log); await new Promise((res) => setTimeout(res, 150)); },
+    exchange: async (a) => { log.exchanged.push(a); return { ok: true, session: { name: "lvly_sid", value: "S", expiresIn: 1 }, account: {}, workspaces: [] }; },
+  });
+  await log.browsing;
+  assert.equal(r.ok, true, `열기 전에 온 코드를 놓쳤다: ${JSON.stringify(r)}`);
+  assert.equal(log.exchanged.length, 1);
+  assert.equal(log.page.status, 200, "탭에 실패 화면을 줬다");
+});
+
 test("A9 이 컴퓨터에서 기다릴 수 없으면(포트를 못 연다) fallback — 브라우저를 열지 않는다", async () => {
   const m = await mod();
   const broken = (h) => { const s = createServer(h); s.listen = function () { setImmediate(() => s.emit("error", new Error("EACCES"))); return s; }; return s; };
   const { r, log } = await run(m, { createServerImpl: broken });
   assert.equal(r.ok, false); assert.equal(r.fallback, true);
   assert.equal(log.opened.length, 0, "기다리지 못하는데 브라우저를 열었다");
+});
+
+test("A14 OS 가 준 포트가 계정 서버가 받는 범위(32768~) 밖이면 fallback — 브라우저를 열지 않고 포트를 닫는다", async () => {
+  const m = await mod();
+  assert.equal(m.EPHEMERAL_MIN, 32768);
+  let closed = 0;
+  const low = (port) => (h) => { const sv = createServer(h); const real = sv.address.bind(sv); sv.address = () => ({ ...real(), port }); const c = sv.close.bind(sv); sv.close = (...a) => { closed++; return c(...a); }; return sv; };
+  const { r, log } = await run(m, { createServerImpl: low(32767) });
+  assert.equal(r.ok, false); assert.equal(r.fallback, true);
+  assert.equal(log.opened.length, 0, "계정 서버가 받지 않을 포트로 브라우저를 열었다");
+  assert.equal(closed, 1, "열어 둔 포트를 닫지 않았다");
+  //  경계: 32768 은 받는다(브라우저를 연다).
+  const ok = await run(m, { createServerImpl: low(32768), timeoutMs: 50 });
+  assert.equal(ok.log.opened.length, 1);
 });
 
 test("A10′ 교환이 실패하면 탭에 «로그인하지 못했습니다» 를 주고 사유를 말한다(네트워크와 그 밖을 가른다)", async () => {
@@ -149,7 +178,11 @@ test("W1 ★ [브라우저에서 로그인](cloud) 은 넘겨받기로 시작하
   assert.match(fn, /if \(handed\) r = \{ ok: true, accountSession: handed\.session\.value, handoff: handed \};\s*else \{/);
   assert.match(fn, /switchAccountSession\(r\.handoff \? r\.handoff\.session : \{ value: r\.accountSession, expiresIn: null \}\)/, "받은 세션의 수명을 버린다");
   assert.match(fn, /openSignedIn\(r\.handoff \? \{ list: r\.handoff\.workspaces \} : \{\}\)/, "받은 워크스페이스 목록으로 고르지 않는다");
-  assert.ok(i("hideSignIn();") < i("app.focus({ steal: true })"), "브라우저 뒤의 앱 창을 앞으로 올리지 않는다");
+  assert.ok(i("hideSignIn();") < i("bringAppFront();"), "브라우저 뒤의 앱 창을 앞으로 올리지 않는다");
+  //  Windows 는 창 가로채기를 막는다 — 잠깐 맨 위로 올렸다 내린다(올린 채로 두지 않는다).
+  const front = main.slice(main.indexOf("function bringAppFront()"), main.indexOf("\n}\n", main.indexOf("function bringAppFront()")));
+  assert.match(front, /if \(process\.platform === "win32"\) \{ appWin\.setAlwaysOnTop\(true\); appWin\.show\(\); appWin\.focus\(\); appWin\.setAlwaysOnTop\(false\); \}/);
+  assert.match(front, /if \(process\.platform === "darwin"\) app\.focus\(\{ steal: true \}\);/);
   //  넘겨받기의 기다림도 [취소] · [브라우저 다시 열기] 가 닿는 자리(loginAbort · loginUrl)를 쓴다.
   assert.match(fn, /onUrl: \(u\) => \{ loginUrl = u; \},/);
   assert.ok(i("loginAbort = ctl;") < i("handed = await browserLogin({"));

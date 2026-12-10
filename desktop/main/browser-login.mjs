@@ -25,6 +25,8 @@ export const BROWSER_LOGIN_PATH = "/app/desktop-login";
 /** 앱이 기다리는 경로 — lvly-cloud appdl.ts LOOPBACK_PATH 와 같은 값. */
 export const LOOPBACK_PATH = "/lively-login";
 /** 기다리는 시간 — 브라우저가 로그인돼 있지 않아 비밀번호를 치는 시간까지. 넘으면 다시 누르게 한다. */
+/** 계정 서버가 받는 가장 낮은 포트 — lvly-cloud control/src/appdl.ts DESKTOP_LOGIN_PORT_MIN 과 같은 값. */
+export const EPHEMERAL_MIN = 32768;
 export const BROWSER_LOGIN_WAIT_MS = 10 * 60 * 1000;
 
 const CODE_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -92,6 +94,8 @@ export function openLoopback({ createServer, state }) {
     let port = 0, waiter = null, pending = null;
     const server = createServer((req, res) => {
       const j = judgeCallback({ method: req.method, url: req.url, host: req.headers.host, port, state });
+      //  state 가 맞고 꼴이 맞는 첫 코드 하나만 받는다. 그 코드가 교환에 실패하면 이 판은 끝난다 — state 를 아는 쪽(이 컴퓨터에서
+      //  브라우저 실행 인자를 읽을 수 있는 프로그램)은 판을 끝낼 수 있지만, verifier 는 이 프로세스 밖으로 나가지 않으니 남의 세션을 얻지는 못한다.
       if (!j.code || pending || !waiter) {
         //  받을 수 없거나 · 이미 하나를 받았거나 · 아직 기다리지 않는다 — 기다림은 그대로 둔다.
         res.writeHead(j.code ? 409 : j.status, PAGE_HEADERS);
@@ -153,11 +157,15 @@ export async function browserLogin({ base, createServer, randomBytes, createHash
   const keys = loginKeys({ randomBytes, createHash });
   const lb = await openLoopback({ createServer, state: keys.state });
   if (!lb.ok) return { ok: false, fallback: true, error: lb.error };
+  //  계정 서버는 OS 가 앱에 주는 범위의 포트로만 코드를 보낸다(lvly-cloud appdl.ts DESKTOP_LOGIN_PORT_MIN). 그 밖이면 기기 코드로.
+  if (!(lb.port >= EPHEMERAL_MIN)) { lb.close(); return { ok: false, fallback: true, error: "port" }; }
   try {
     const url = browserLoginUrl({ base, port: lb.port, challenge: keys.challenge, state: keys.state });
     try { onUrl?.(url); } catch { /* 기록 못 해도 로그인은 계속한다 */ }
+    //  기다림을 먼저 건다 — 이미 로그인된 브라우저는 openUrl 이 돌아오기 전에 코드를 보낼 수 있다(그때 기다림이 없으면 탭에 실패를 준다).
+    const waiting = lb.next({ signal, timeoutMs, setTimer, clearTimer });
     try { await openUrl(url); } catch { /* 브라우저가 안 열렸다 — 창의 [브라우저 다시 열기] 가 남는다 */ }
-    const got = await lb.next({ signal, timeoutMs, setTimer, clearTimer });
+    const got = await waiting;
     if (!got.ok) return got.cancelled ? { ok: false, cancelled: true } : { ok: false, error: ERR.timeout };
     let x;
     try { x = await exchange({ code: got.code, verifier: keys.verifier }); } catch { x = { ok: false, reason: "network" }; }
