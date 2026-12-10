@@ -318,6 +318,8 @@ if (!chrome) {
         reopen: shown(g && g.querySelector(".ob-gs-reopen")),
         wait: g && shown(g.querySelector(".ob-gs-wait:not(.ob-gs-twice)")) ? g.querySelector(".ob-gs-wait:not(.ob-gs-twice)").textContent.trim() : null,
         panel: !!g,
+        //  설치 막대(#6065) — 설치 도구의 걸음 글 · 글줄은 비추지 않고 막대 하나만
+        inst: g && shown(g.querySelector(".ob-gs-inst")) ? { t: g.querySelector(".ob-gs-inst-t").textContent.trim(), w: g.querySelector(".ob-gs-bar i").style.width } : null,
         //  허용을 두 번 요청한다는 말 · 끝나지 않은 사유 — 글과 보이는 모습(색 · 크기).
         twice: shown(g && g.querySelector(".ob-gs-twice")) ? { text: g.querySelector(".ob-gs-twice").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-twice")).color } : null,
         fail: shown(g && g.querySelector(".ob-gs-fail")) ? { text: g.querySelector(".ob-gs-fail").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-fail")).color, size: getComputedStyle(g.querySelector(".ob-gs-fail")).fontSize, inFoot: !!g.querySelector(".aiacct-foot .ob-gs-fail") } : null,
@@ -410,15 +412,20 @@ if (!chrome) {
       await press(gpt(), ".ob-ai-go"); await sleep(150);
       const start = view(gpt());
       if (br.progress) br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" });
+      if (br.progress) br.progress({ step: "log", text: "npm WARN deprecated foo@1.0.0" });
+      if (br.progress) br.progress({ step: "notice", text: "PATH 에 추가했습니다" });
       await sleep(60);
       const installing = view(gpt());
+      if (br.progress) br.progress({ step: "install:codex", text: "Codex 설치 — 완료" });
+      await sleep(60);
+      const installed = view(gpt());
       if (br.progress) br.progress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." });
       await sleep(60);
       const opening = view(gpt());
       await sleep(4300);
       const waited = view(gpt());
       await press(gpt(), ".ob-gs-reopen");
-      return { start, installing, opening, waited, after: view(gpt()), subscribed: !!br.progress };
+      return { start, installing, installed, opening, waited, after: view(gpt()), subscribed: !!br.progress };
     });
 
     /* D11 — 자료 정리용이 필요 없는 서버 */
@@ -542,10 +549,15 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     const d = ok("d9");
     assert.deepEqual(d.starts, ["claude"]); assert.deepEqual(d.calls, []);
   });
-  await t("D10 진행 알림 — 설치 걸음의 글 · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번", () => {
+  await t("D10 진행 알림 — 설치는 막대 하나(설치 글 없음) · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번", () => {
     const d = ok("d10");
     assert.equal(d.start.reopen, false, "브라우저를 띄우기도 전에 다시 열기를 준다");
-    assert.equal(d.installing.wait, "Codex 설치 — 진행 중", `설치 걸음이 안 보인다: ${d.installing.wait}`);
+    //  #6065 — 설치 도구의 글(걸음 이름 · 글줄 · 알림)은 화면에 나오지 않는다. «설치하는 중» 막대 하나가 걸음이 끝날 때마다 찬다.
+    assert.equal(d.installing.wait, null, `설치 글이 보인다: ${d.installing.wait}`);
+    assert.ok(d.installing.inst && d.installing.inst.t === "설치하는 중", JSON.stringify(d.installing.inst));
+    assert.ok(!/npm|PATH|Codex 설치/.test(d.installing.text), d.installing.text);
+    assert.ok(parseInt(d.installed.inst.w) > parseInt(d.installing.inst.w), `막대가 차지 않는다: ${d.installing.inst.w} → ${d.installed.inst.w}`);
+    assert.equal(d.opening.inst, null, "브라우저를 띄웠는데 설치 막대가 남았다");
     assert.equal(d.installing.reopen, false);
     assert.equal(d.opening.reopen, false, "띄우자마자 다시 열기를 준다");
     assert.equal(d.waited.reopen, true, "잠깐 지나도 다시 열 길이 없다");

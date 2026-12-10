@@ -258,8 +258,10 @@ async function PAGE_MAIN() {
   });
   await step("o1", async () => {
     srv = base(); srv.claude = false; await mount("onboarding", { drive: mkDrive() }); const a = spot();
-    await press(q(".cnh-coach-later"), 80); const b = spot();
-    srv = base(); return { a, b, hash: location.hash };
+    await press(q(".cnh-coach-later"), 120); const b = spot();
+    await press(q(".cnh-coach-later"), 120); const c = spot();
+    await press(q(".cnh-coach-later"), 120); const d = spot();
+    srv = base(); return { a, b, c, d, hash: location.hash };
   });
   await step("o2", async () => { srv = base(); srv.claude = false; await mount("normal", { first: true, drive: mkDrive() }); const r = spot(); srv = base(); return r; });
   await step("o3", async () => { await mount("onboarding", { drive: mkDrive() }); return spot(); });
@@ -418,15 +420,18 @@ t("W1 ★ 웹 — [앱에서 가져오기] 가 고른 칸을 앱으로 넘긴다
   assert.deepEqual(r.opened, ["lively://open?ws=11111111-2222-3333-4444-555555555555&take=slack%2Cnotion"]);
 });
 const OFF = { on: false, coach: null, inert: [], aiInert: false, coachAbove: null };
-t("O1 ★ 처음 설정 · AI 0 — AI 칸만 밝고 말풍선 하나 · [나중에] 는 밝힘만 걷는다", () => {
+//  #6065 따라하기 — 위 띠의 1 · 2 · 3 을 차례로 밝힌다. 띠는 흐리지 않는다(몇 번째인지 거기서 보인다).
+t("O1 ★ 처음 설정 · AI 0 — 1 AI → [나중에] → 2 파일 → [건너뛰기] → (이어진 앱이 있어 3 은 건너뜀) 끝", () => {
   const r = got("o1");
-  assert.deepEqual(r.a, { on: true, coach: "AI 계정부터 연결하세요", inert: ["welcome", "files", "apps"], aiInert: false, coachAbove: true });
-  assert.deepEqual(r.b, OFF);
+  assert.deepEqual(r.a, { on: true, coach: "AI 계정부터 연결하세요", inert: ["files", "apps"], aiInert: false, coachAbove: true });
+  assert.deepEqual({ ...r.b, coachAbove: null }, { on: true, coach: "내 파일을 올려 두세요", inert: ["apps"], aiInert: true, coachAbove: null });
+  //  이 서버는 이미 이어진 앱이 있다 — 끝난 3 은 건너뛰고 따라하기가 끝난다
+  assert.deepEqual([r.c, r.d], [OFF, OFF]);
   assert.equal(r.hash, "#/welcome", "[나중에] 가 처음 설정을 떠났다");
 });
 t("O2 평소 주소 · 처음 설정이 남은 사람 · AI 0 — 밝히지 않는다(처음 설정 주소에서만)", () => assert.deepEqual(got("o2"), OFF));
-t("O3 처음 설정 · AI 1 — 밝히지 않는다", () => assert.deepEqual(got("o3"), OFF));
-t("O4 ★ AI 가 연결되면 밝힘이 저절로 걷힌다", () => { const r = got("o4"); assert.equal(r.a.on, true); assert.deepEqual(r.b, OFF); });
+t("O3 처음 설정 · AI 1 — 끝난 1 은 건너뛰고 2 파일부터", () => { const r = got("o3"); assert.deepEqual([r.on, r.coach, r.aiInert], [true, "내 파일을 올려 두세요", true]); });
+t("O4 ★ AI 가 연결되면 저절로 2 파일로 넘어간다", () => { const r = got("o4"); assert.equal(r.a.coach, "AI 계정부터 연결하세요"); assert.deepEqual([r.b.on, r.b.coach], [true, "내 파일을 올려 두세요"]); });
 const MYSQL = "라이블리 liv-connect-db 스킬로 MySQL 데이터베이스를 연결해 줘." + HOW;
 t("B1 ★ 연결 전 데이터베이스 칸에 체크칸 · 앱 칸과 함께 골라 맡긴다", () => {
   const r = got("b1");
