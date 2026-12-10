@@ -182,13 +182,16 @@ export function accountSwitchConfirmSpec({ current, next }) {
 
 /**
  * 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치» 의 확인 창(#6015 auto-tool.mjs) — 화면이 청한 일이 아니라 앱이 권하는 일이라
- *  CONFIRM_TAIL(«워크스페이스 화면이 요청한 작업») 을 붙이지 않는다. 어느 워크스페이스에 매이는지 적고, 기본 단추는 [나중에] 다.
- *  ⚠ 단추 순서가 곧 답의 번호다 — auto-tool.mjs 의 ANSWER_INSTALL(0) · ANSWER_LATER(1) 과 같아야 한다(auto-tool.test.mjs C3 · B10).
+ *  CONFIRM_TAIL(«워크스페이스 화면이 요청한 작업») 을 붙이지 않는다. 링크로 로그인된 판이면 뒤의 앱 창에 그 워크스페이스가 떠 있다.
+ *  ⚠ 단추 순서가 곧 답의 번호다 — auto-tool.mjs 의 ANSWER_INSTALL(0) · ANSWER_CANCEL(1) 과 같아야 한다(auto-tool.test.mjs C3 · B10).
  */
-export function autoToolConfirmSpec({ target }) {
-  return { type: "question", buttons: ["설치", "나중에"], defaultId: 1, cancelId: 1, noLink: true,
-    message: "이 컴퓨터에 라이블리 도구를 설치할까요?",
-    detail: `${target ? `워크스페이스: ${target}\n\n` : ""}라이블리 명령어를 설치하고 웹에서 이 PC 쓰기를 켭니다. 라이블리의 AI는 이 PC에서 실행됩니다.\n\n설정의 내 컴퓨터에서 언제든 바꿀 수 있습니다.` };
+export function autoToolConfirmSpec({ canCancel = true } = {}) {
+  //  원준 2026-12-10 — 한 줄로 무엇이 되는지만. 작은 부연 글(detail)은 두지 않는다. [나중에] 는 없다.
+  //  canCancel — 앱 주소(링크)로 로그인된 계정일 때만 [취소] 를 준다(auto-tool.mjs 머리말 ⚠). 그때는 Enter · Esc 가 [취소] 다.
+  const message = "이 PC에서 라이블리 AI를 쓸 수 있게 설정합니다";
+  return canCancel
+    ? { type: "question", buttons: ["설정하기", "취소"], defaultId: 1, cancelId: 1, noLink: true, message }
+    : { type: "info", buttons: ["설정하기"], defaultId: 0, cancelId: 0, noLink: true, message };
 }
 
 /** setupApply 전에 띄우는 확인 창 — **무엇을 까는지 전부** 적는다(줄 목록은 setupRows 와 같은 것). target = 연결할 워크스페이스 주소의 호스트. */

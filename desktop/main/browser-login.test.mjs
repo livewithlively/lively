@@ -58,7 +58,7 @@ test("A1 · A8 · A10 ★ 맞는 요청 — 코드를 한 번 받아 verifier �
   assert.equal(s256(log.exchanged[0].verifier), p.challenge, "주소에 실은 challenge 와 교환에 낸 verifier 가 짝이 아니다");
   assert.ok(!log.opened[0].includes(log.exchanged[0].verifier), "verifier 를 주소에 실었다");
   assert.equal(log.page.status, 200);
-  assert.match(log.page.body, /로그인했습니다/);
+  assert.match(log.page.body, /<h1[^>]*>Lively 앱에 로그인하는 중입니다<\/h1>/, "탭 글이 원준 2026-12-10 문구가 아니다");
   assert.match(log.page.body, /<script>window\.close\(\)<\/script>/);
   assert.equal(log.page.headers["cache-control"], "no-store");
   assert.match(String(log.page.headers["content-security-policy"]), /default-src 'none'/);
@@ -163,6 +163,12 @@ test("A12 판정 함수 — 경계: localhost 이름도 받는다 · 포트가 �
   assert.equal(m.judgeCallback({ ...base, host: "127.0.0.1:5001" }).code, null);
   assert.equal(m.judgeCallback({ ...base, host: "" }).code, null);
   assert.equal(m.judgeCallback({ ...base, host: "127.0.0.1:5000", state: "ssss" }).code, null, "길이가 다른 상태값");
+});
+
+test("A15 앱 로그인 창의 단추 이름은 [Lively 앱 열기] 다(원준 2026-12-10)", () => {
+  const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
+  assert.match(html, /<button class="btn pri wide" id="go-cloud">Lively 앱 열기<\/button>/);
+  assert.ok(!html.includes(">브라우저에서 로그인<"), "옛 단추 이름이 남았다");
 });
 
 // ── 배선(main.mjs loginStart) ───────────────────────────────────────────────
