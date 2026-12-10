@@ -214,12 +214,38 @@ function routeChoiceRow(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement | null
       el('div', { class: 'cn-rt-body' }, sel)));
 }
 
-function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boolean): { node: HTMLElement; load: (() => void) | null } {
+/**
+ * (#5999 결정 4) 상세 화면의 길 칸들을 **자리별로** 내준다 — 화면은 «연결 한 번 → 켜고 끄기» 로 선다(v2/connect.ts).
+ *  · connect — 구성원 토큰 길 하나(서버가 이미 하나로 추렸다). 이 앱을 잇는 유일한 «연결» 칸이다. 없으면 null.
+ *  · claude  — 내 Claude 계정으로 모으는 길. 연결이 아니라 켜고 끄는 것 쪽이라 화면이 «더 보기» 아래에 둔다. 없으면 null.
+ *  · admin   — 관리자의 «연결 방식 정하기»(길이 둘 이상인 앱만). 없으면 null.
+ *  상태를 못 읽었으면 connect 에 «다시 불러오기» 칸이 온다(막다른 칸으로 두지 않는다).
+ */
+export function routeParts(a: ConnectAppStatus, ctx: RoutesCtx): {
+  connect: HTMLElement | null; claude: { node: HTMLElement; load: (() => void) | null } | null; admin: HTMLElement | null;
+} {
+  if (a.error || !Array.isArray(a.routes)) {
+    return {
+      connect: el('div', { class: 'cn-rt-card' },
+        el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했어요.` }),
+        el('div', { class: 'cn-rt-body' }, el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', ctx.reload, true)))),
+      claude: null, admin: null,
+    };
+  }
+  const mine = a.routes.find((r) => r.kind !== 'ai') ?? null;
+  const ai = a.routes.find((r) => r.kind === 'ai') ?? null;
+  const c = mine ? routeCard(mine, a, ctx, true, true) : null;
+  c?.load?.();
+  return { connect: c ? c.node : null, claude: ai ? routeCard(ai, a, ctx, false) : null, admin: routeChoiceRow(a, ctx) };
+}
+
+function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boolean, plain = false): { node: HTMLElement; load: (() => void) | null } {
   const body = el('div', { class: 'cn-rt-body' });
   const node = el('div', { class: 'cn-rt-card' + (primary ? ' primary' : '') + ' s-' + r.state },
     el('div', { class: 'cn-rt-hd' },
       el('b', { text: ROUTE_NAME[r.kind] }),
-      primary ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
+      //  plain — 길이 하나뿐인 «연결» 칸에는 «권하는 길» 딱지를 달지 않는다(고를 것이 없다).
+      primary && !plain ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
       el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
     el('p', { class: 'cn-rt-bl', text: routeBlurb(r, a.label, a.app) }),
     body);
@@ -443,7 +469,7 @@ function regForm(a: ConnectAppStatus, reg: RegistrationIn, ctx: RoutesCtx, mode:
     try {
       await api('/api/ui/org/connect/register', { method: 'POST', body: JSON.stringify({ app: a.app, values: v.values }) });
       for (const k of Object.keys(vals)) vals[k] = '';
-      toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨어요.` : `${a.label} 앱을 등록했어요 — 위 «연결하는 길» 의 다음 단추를 누르면 돼요.`);
+      toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨어요.` : `${a.label} 앱을 등록했어요 — 위 «연결» 의 다음 단추를 누르면 돼요.`);
       ctx.reload();
     } catch (e: any) {
       toast((e && e.message) || (mode === 'replace' ? '바꾸지 못했어요' : '등록하지 못했어요'), true);
@@ -551,7 +577,7 @@ async function removeRegistration(a: ConnectAppStatus, loaded: RegistrationInfo,
     const r: any = await api('/api/ui/org/connect/unregister', { method: 'POST', body: JSON.stringify({ app: a.app }) });
     if (!r?.deleted) toast('지울 앱 등록이 없었어요.');
     else if (r.app_ready) toast(`${a.label} 앱 등록을 지웠어요 — 서버 설정(환경 변수)의 앱으로 계속 연결해요.`);
-    else toast(`${a.label} 앱 등록을 지웠어요 — 위 «연결하는 길» 에서 다시 등록할 수 있어요.`);
+    else toast(`${a.label} 앱 등록을 지웠어요 — 위 «연결» 에서 다시 등록할 수 있어요.`);
   } catch (e: any) { toast((e && e.message) || '지우지 못했어요', true); }
   ctx.reload();
 }

@@ -5345,6 +5345,16 @@
   "input_hash": "eda5aed230108fa0"
  },
  {
+  "name": "me_connect_tools_set",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/tools"
+  ],
+  "input_hash": "f48572336db7e32a"
+ },
+ {
   "name": "app_instance_list",
   "scope": null,
   "mcp": false,

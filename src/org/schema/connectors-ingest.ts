@@ -119,6 +119,14 @@ export async function initCollectorRegistry(pool: Pool): Promise<void> {
     --  collect_unit.read_at 에 적힌다. 단위의 read_at 이 이 값보다 이르면 그 단위는 한동안 이 수집기 몫이 아니었던 것이라
     --  (그 사이 수집기의 읽은 위치는 다른 단위의 글로 앞서 갔다) 수집기의 읽은 위치가 아니라 단위의 읽은 위치부터 다시 읽는다.
     ALTER TABLE org_collector ADD COLUMN IF NOT EXISTS unit_read_at TIMESTAMPTZ;
+    -- (#5999 결정 4) 구성원이 앱마다 «AI 가 내 계정으로 직접 사용» 을 끈 자리. 줄이 없으면 켬. 연결(로그인)은 그대로 둔다 —
+    --  이 스위치는 그 사람의 도구 호출만 막는다(mcp/dynamic-tools · mcp/mcp-proxy). 수집과는 무관하다.
+    CREATE TABLE IF NOT EXISTS member_connect_pref(
+      member_id TEXT NOT NULL,
+      app TEXT NOT NULL,
+      tools_off BOOLEAN NOT NULL DEFAULT false,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (member_id, app));
   `);
 }
 

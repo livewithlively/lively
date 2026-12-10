@@ -26,6 +26,7 @@ import { githubAppReady } from "../org/credentials/oauth-broker.js";
 import { z } from "zod";
 import { decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectRoute, type MemberTokenRoute } from "../org/connect-routes.js";
 import { connectRoutePrefs, setConnectRoutePref } from "../org/store/connect-route-pref.js";
+import { TOGGLE_APPS, memberToolsOffApps, setMemberTools } from "../org/store/connect-pref.js";
 import { registrationView, type RegistrationView } from "../org/connect-registration.js";
 import { registrationEditable } from "../org/connect-unregister.js";
 import { memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
@@ -198,6 +199,11 @@ export interface ConnectAppStatus {
    *  구성원에게 보이는 길(routes)은 어느 경우든 하나다. 바꾸기는 org_connect_route_set.
    */
   route_choice?: { kinds: MemberTokenRoute[]; pref: MemberTokenRoute | null; can_set: boolean } | null;
+  /**
+   * (#5999 결정 4) 이 사람이 이 앱의 «AI 가 내 계정으로 직접 사용» 을 켜 두었나 — 기본 true. false 면 연결은 그대로인데 이 사람의 도구 호출만 막힌다.
+   *  바꾸기는 me_connect_tools_set. 설정을 못 읽었으면 true(막지 않는 쪽 — 집행과 같은 판정).
+   */
+  tools_on?: boolean;
   /** 라이블리 앱 길이 «앱 등록»·«관리자에게 요청»(앱 미준비)일 때만 — 등록 안내(화면 앱 등록 칸 · 스킬 앱 등록 절과 같은 데이터). */
   registration?: RegistrationView | null;
   /**
@@ -317,7 +323,8 @@ const orgConnectStatus: Capability = {
     "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
     "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
-    "route_choice{kinds·pref·can_set}(구성원 토큰 길이 둘 이상인 앱만 — 워크스페이스가 정한 길 · 바꾸기는 org_connect_route_set)}. " +
+    "route_choice{kinds·pref·can_set}(구성원 토큰 길이 둘 이상인 앱만 — 워크스페이스가 정한 길 · 바꾸기는 org_connect_route_set) · " +
+    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set)}. " +
     "옛 칸(variant·next·app_ready·me_connected·collecting·can_register)도 함께 온다. 앱 하나의 조회가 실패해도 나머지는 돌려준다(그 앱만 error · routes=null).",
   scope: "memory", input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/connect-status"], parse: () => ({}) }] },
@@ -346,10 +353,12 @@ const orgConnectStatus: Capability = {
     const collectors = await listCollectors().catch(() => [] as CollectorView[]);
     //  (#5999 결정 6) 워크스페이스가 정한 길 — 못 읽으면 정하지 않은 것으로(자동).
     const prefs = await connectRoutePrefs().catch(() => ({} as Record<string, MemberTokenRoute>));
+    //  (#5999 결정 4) 이 사람이 꺼 둔 «내 계정으로 직접 사용» — 못 읽으면 꺼 둔 것이 없는 것으로.
+    const toolsOff = await memberToolsOffApps(user.userId).catch(() => new Set<string>());
     const apps = await Promise.all(CONNECT_APPS.map(async (a): Promise<ConnectAppStatus> => {
       const canRegister = a.registerBy === "admin" ? admin : canCollect;
       const common = {
-        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister,
+        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
       };
       try {
@@ -416,4 +425,28 @@ const orgConnectRouteSet: Capability = {
   },
 };
 
-export const connectStatusCapabilities: Capability[] = [orgConnectStatus, orgConnectRouteSet];
+const toolsSetInput = {
+  app: z.string().describe("앱 키(org_connect_status 의 apps[].app)"),
+  enabled: z.boolean().describe("true = AI 가 내 계정으로 이 앱을 직접 쓴다(기본) · false = 쓰지 않는다(연결과 자료 가져오기는 그대로)"),
+};
+type ToolsSetInput = z.infer<z.ZodObject<typeof toolsSetInput>>;
+
+const meConnectToolsSet: Capability = {
+  name: "me_connect_tools_set", title: "이 앱을 AI 가 내 계정으로 직접 쓰게 할지(나)",
+  description:
+    "내 연결은 그대로 두고, AI 가 이 앱을 **내 계정으로 직접 쓰는 것**(도구 호출)만 켜고 끈다. 끄면 내 세션의 그 앱 도구 호출이 나가지 않는다 — " +
+    "자료 가져오기(수집)는 계속 돌고 로그인 정보도 지워지지 않는다. 나에게만 적용된다(다른 구성원 · 워크스페이스 설정은 그대로). " +
+    "지금 값은 org_connect_status 의 apps[].tools_on. REST 등가: POST /api/ui/me/connect/tools {app, enabled}.",
+  scope: null, input: toolsSetInput, mutates: true,
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/me/connect/tools"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: ToolsSetInput, user: LivelyUser) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    const app = String(input.app ?? "").trim().toLowerCase();
+    if (!TOGGLE_APPS.has(app)) throw new HttpError(404, `이 앱에는 «내 계정으로 직접 사용» 스위치가 없습니다: ${app}`);
+    if (typeof input.enabled !== "boolean") throw new HttpError(400, "enabled 는 true 또는 false 여야 합니다");
+    const changed = await setMemberTools(user.userId, app, input.enabled);
+    return { ok: true, app, tools_on: input.enabled, changed };
+  },
+};
+
+export const connectStatusCapabilities: Capability[] = [orgConnectStatus, orgConnectRouteSet, meConnectToolsSet];
