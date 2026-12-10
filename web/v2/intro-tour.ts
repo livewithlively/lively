@@ -304,6 +304,8 @@ let checked = false;
 export async function maybeOpenIntroTour(): Promise<void> {
   if (checked) return;
   checked = true;
+  //  앱 안에서만 — 이 카드는 앱이 이 컴퓨터를 준비하는 몇 분을 채운다(브라우저엔 그 준비가 없다).
+  if (!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop) return;
   let p: unknown = null;
   try { p = await api('/api/ui/me/liv-profile'); } catch (_) { return; }
   if (!introDue(p)) return;

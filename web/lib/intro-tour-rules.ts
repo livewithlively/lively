@@ -29,9 +29,10 @@ export function readPrepProgress(p: unknown): { id: string; status: RowStatus } 
   const o = p as { step?: unknown; text?: unknown };
   if (typeof o.step !== 'string' || typeof o.text !== 'string') return null;
   if (!PREP_STEPS.some((s) => s.id === o.step)) return null;
-  const m = / — (진행 중|완료|실패)(?::|$)/.exec(o.text);
+  //  건너뜀(그 걸음이 할 일이 없었다)은 끝난 것으로 읽는다 — 아니면 «진행 중» 에 머문다.
+  const m = / — (진행 중|완료|실패|건너뜀)(?::|$)/.exec(o.text);
   if (!m) return null;
-  return { id: o.step, status: m[1] === '완료' ? 'done' : m[1] === '실패' ? 'fail' : 'run' };
+  return { id: o.step, status: m[1] === '완료' || m[1] === '건너뜀' ? 'done' : m[1] === '실패' ? 'fail' : 'run' };
 }
 
 export interface PrepFacts {

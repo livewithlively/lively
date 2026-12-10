@@ -7,7 +7,7 @@
 //   D2 intro_seen_at 이 있다                                     → 안 띄운다
 //   D3 프로필을 못 읽었다(null · 배열 · 글)                       → 안 띄운다(본 사람에게 또 뜨는 쪽이 더 나쁘다)
 //  P. 진행 한 줄 읽기(readPrepProgress)
-//   P1 «이름 — 진행 중 | 완료 | 실패: 사유» → run | done | fail    P2 준비 걸음이 아닌 step(log · bootstrap · error) · 모양이 아님 → null
+//   P1 «이름 — 진행 중 | 완료 | 실패: 사유 | 건너뜀» → run | done | fail | done    P2 준비 걸음이 아닌 step(log · bootstrap · error) · 모양이 아님 → null
 //  V. 무엇을 말할까(prepView · prepText · finishNote)
 //   V1 브라우저(다리 없음) → none(무엇이 와도)
 //   V2 앱 · 한가함 · 걸음 없음(준비할 것 없음 · 확인 창에서 [취소]) → none
@@ -19,7 +19,7 @@
 //   V8 글 — 겹화살괄호 없음 · run 은 n/total · 마지막 장 덧말은 run 일 때만
 //  W. 배선
 //   W1 서버 표식 intro_seen — 그 표식만 와도 400 이 아니다 · 저장으로 넘긴다 · 처음 시각을 지킨다 · GET 이 돌려준다
-//   W2 처음 설정(가져오기 페이지)이 선 뒤에 띄운다 — 종전 처음 설정(셀프호스트)에는 띄우지 않는다
+//   W2 처음 설정(가져오기 페이지)이 선 뒤에 띄운다 — 종전 처음 설정(셀프호스트)에는 띄우지 않는다 · 앱 안에서만
 //   W3 끝까지 넘기면 intro_seen 을 남긴다 · 마지막 단추는 연결 시작하기 · 닫기 단추가 없다 · 못 읽으면 안 띄운다
 //      · 다 넘겼을 때 준비가 돌거나 실패했으면 구석 줄로 남긴다
 //   W4 카드는 시안의 생성물(마크업 · CSS)을 쓴다 — 아이콘은 it- 로 바뀌었고, CSS 는 전부 .it-tour 아래다 · index.html 이 싣는다
@@ -51,6 +51,7 @@ test("P1 · P2 진행 한 줄 읽기", async () => {
   assert.deepEqual(readPrepProgress({ step: "cli", text: "라이블리 명령어 설치 · 로그인 저장 — 진행 중" }), { id: "cli", status: "run" });
   assert.deepEqual(readPrepProgress({ step: "workroot", text: "작업 폴더 등록 · ~/lively — 완료" }), { id: "workroot", status: "done" });
   assert.deepEqual(readPrepProgress({ step: "node", text: "웹에서 이 컴퓨터 쓰기 켜기 — 실패: 노드를 켜지 못했습니다" }), { id: "node", status: "fail" });
+  assert.deepEqual(readPrepProgress({ step: "workroot", text: "작업 폴더 등록 — 건너뜀" }), { id: "workroot", status: "done" }, "건너뛴 걸음이 진행 중에 머문다");
   for (const p of [{ step: "log", text: "x — 완료" }, { step: "bootstrap", text: "받는 중…" }, { step: "error", text: "실패" },
     { step: "cli", text: "라이블리 명령어 설치" }, { step: "cli" }, null, "cli", { step: 1, text: "— 완료" }]) {
     assert.equal(readPrepProgress(p), null, JSON.stringify(p));
@@ -64,7 +65,7 @@ test("P3 앱이 실제로 보내는 줄 모양과 맞물린다(computer-bridge p
   const bridge = await load2(new URL("../../desktop/main/computer-bridge.mjs", import.meta.url).href);
   const autoTool = await load2(new URL("../../desktop/main/auto-tool.mjs", import.meta.url).href);
   for (const row of autoTool.firstRunRows({ workRoot: "~/lively" }) as Array<Record<string, unknown>>) {
-    for (const [status, want] of [["run", "run"], ["done", "done"], ["fail", "fail"]] as const) {
+    for (const [status, want] of [["run", "run"], ["done", "done"], ["fail", "fail"], ["skip", "done"]] as const) {
       const p = bridge.progressOfRow({ ...row, status, reason: status === "fail" ? "이유" : undefined });
       assert.deepEqual(readPrepProgress(p), { id: row.id, status: want }, `${row.id} ${status} 를 못 읽는다: ${JSON.stringify(p)}`);
     }
@@ -122,6 +123,10 @@ test("W2 · W3 화면 배선", () => {
   assert.match(tour, /next\.textContent = last\(\) \? '연결 시작하기' : '다음';/);
   assert.ok(!/sg-close|'Escape'/.test(tour), "닫기(✕ · Esc)가 있다 — 처음 설정의 소개는 넘겨서 끝낸다");
   assert.match(tour, /if \(!introDue\(p\)\) return;/);
+  //  앱 안에서만 띄운다(브라우저엔 이 카드가 채울 준비가 없다) — 프로필을 묻기 전에 본다.
+  const mo = tour.slice(tour.indexOf("export async function maybeOpenIntroTour"));
+  const app = mo.indexOf("livelyDesktop) return;");
+  assert.ok(app > 0 && app < mo.indexOf("/api/ui/me/liv-profile"), "브라우저에서도 띄운다");
   assert.match(tour, /try \{ p = await api\('\/api\/ui\/me\/liv-profile'\); \} catch \(_\) \{ return; \}/, "프로필을 못 읽었는데 띄운다");
   //  카드를 다 넘겼는데 준비가 돌거나 실패했으면 구석에 남긴다 — 아니면 듣기를 놓는다.
   assert.match(tour, /if \(k === 'run' \|\| k === 'fail'\) keepPrepChip\(prep\); else prep\.stop\(\);/);
@@ -132,7 +137,7 @@ test("W4 시안의 생성물", () => {
   assert.ok(!/(?:id="|href="#)(?:sg-i-|sg-lg-|ai-)/.test(mk), "아이콘 아이디가 안내 카드(share-guide)와 겹친다");
   const used = new Set([...mk.matchAll(/href="#([a-z0-9-]+)"/g)].map((m) => m[1]));
   assert.ok(used.size > 10);
-  for (const id of used) assert.ok(mk.includes(`<symbol id="${id}"`), `그림 없음: ${id}`);
+  for (const id of used) assert.equal(mk.split(`<symbol id="${id}"`).length - 1, 1, `그림이 없거나 겹친다: ${id}`);
   for (const k of ["card", "stage", "title", "lead", "prev", "next", "dots"]) assert.ok(mk.includes(`data-sg="${k}"`), `뼈대 없음: ${k}`);
   const css = readFileSync("public/styles/58-intro-tour.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   //  규칙 머리마다 .it-tour 아래다(@keyframes 안은 머리가 아니다 · @media 는 안쪽 규칙을 본다)
