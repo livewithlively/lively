@@ -4155,6 +4155,16 @@
   "input_hash": "b192b6b4091c9508"
  },
  {
+  "name": "org_context_job_session_login_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/context-job/session-login"
+  ],
+  "input_hash": "73090e904240d18d"
+ },
+ {
   "name": "preview_env_list",
   "scope": "code",
   "mcp": true,

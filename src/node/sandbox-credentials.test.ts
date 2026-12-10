@@ -8,22 +8,41 @@ import { LEASE_SECRET } from "./task-scheduler.js";
   const calls: Array<[string, string, string]> = [];
   const lookup = (secret: string | null) => async (owner: string, kind: string, scope: string) => { calls.push([owner, kind, scope]); return { secret }; };
   const active = async () => "active";
+  //  (#5999 «B 방식») 세션 로그인 빌리기 — 아래 L1~L3 은 «세션 로그인 없음» 으로 종전 계약을 잰다.
+  const noSession = async () => null;
 
-  assert.deepEqual(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("sk-ant"), active), { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant" }, "L1");
+  assert.deepEqual(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("sk-ant"), active, noSession), { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant" }, "L1");
   assert.deepEqual(calls.at(-1), ["member:sm", "claude_setup_token", ""], "L1 조회 좌표");
-  assert.deepEqual(await sandboxLeaseFor({ requester: "sm", harness: "codex" }, lookup(' {"tokens":1} '), active), { CODEX_AUTH_JSON: '{"tokens":1}' }, "L2");
+  assert.deepEqual(await sandboxLeaseFor({ requester: "sm", harness: "codex" }, lookup(' {"tokens":1} '), active, noSession), { CODEX_AUTH_JSON: '{"tokens":1}' }, "L2");
   assert.deepEqual(calls.at(-1), ["member:sm", "codex_auth_json", ""], "L2 조회 좌표");
 
   const n = calls.length;
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "grok" }, lookup("x"), active), undefined, "L3 표 밖 하네스");
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "toString" }, lookup("x"), active), undefined, "L3 프로토타입 이름");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "grok" }, lookup("x"), active, noSession), undefined, "L3 표 밖 하네스");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "toString" }, lookup("x"), active, noSession), undefined, "L3 프로토타입 이름");
   assert.equal(calls.length, n, "L3 표 밖이면 조회도 안 한다");
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("x"), async () => "suspended"), undefined, "L3 비활성");
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("x"), async () => { throw new Error("db"); }), undefined, "L3 상태 조회 실패");
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup(null), active), undefined, "L3 시크릿 없음");
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("   "), active), undefined, "L3 빈 값");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("x"), async () => "suspended", noSession), undefined, "L3 비활성");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("x"), async () => { throw new Error("db"); }, noSession), undefined, "L3 상태 조회 실패");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup(null), active, noSession), undefined, "L3 시크릿 없음");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("   "), active, noSession), undefined, "L3 빈 값");
   assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, async () => { throw new Error("x"); }, active), undefined, "L3 조회 실패");
-  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, async () => null, active), undefined, "L3 행 없음");
+  assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, async () => null, active, noSession), undefined, "L3 행 없음");
+
+  // ── L5(#5999 «B 방식») 자료 정리 승인이 없으면 Claude 세션 로그인에서 접근 토큰을 빌린다 ──
+  //  엣지: 승인 있음 → 승인이 먼저(세션은 묻지도 않는다) · 승인 없음 + 세션 있음 → 세션 토큰 · 둘 다 없음 → 없음 ·
+  //        codex 는 빌리지 않는다 · 비활성 구성원은 세션이 있어도 없음 · 세션 조회가 던져도 없음(던지지 않는다)
+  {
+    let asked = 0;
+    const session = (tok: string | null) => async (id: string) => { asked++; assert.equal(id, "sm"); return tok; };
+    assert.deepEqual(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup("sk-setup"), active, session("at-session")), { CLAUDE_CODE_OAUTH_TOKEN: "sk-setup" }, "L5 승인이 먼저");
+    assert.equal(asked, 0, "L5 승인이 있으면 세션 로그인을 읽지 않는다");
+    assert.deepEqual(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup(null), active, session(" at-session ")), { CLAUDE_CODE_OAUTH_TOKEN: "at-session" }, "★ L5 승인이 없으면 세션 로그인");
+    assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup(null), active, session(null)), undefined, "L5 둘 다 없음");
+    const before = asked;
+    assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "codex" }, lookup(null), active, session("at-session")), undefined, "L5 codex 는 빌리지 않는다");
+    assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup(null), async () => "inactive", session("at-session")), undefined, "L5 비활성 구성원");
+    assert.equal(asked, before, "L5 codex · 비활성은 세션 로그인을 읽지도 않는다");
+    assert.equal(await sandboxLeaseFor({ requester: "sm", harness: "claude" }, lookup(null), active, async () => { throw new Error("relay"); }), undefined, "L5 세션 조회 실패");
+  }
 
   //  ★ L4 — 원격 노드 리스 표에는 codex 가 없다(공유 노드가 노드 주인 로그인으로 codex 판을 도는 구멍).
   assert.deepEqual(Object.keys(LEASE_SECRET), ["claude"], "L4 원격 리스 표는 claude 만");

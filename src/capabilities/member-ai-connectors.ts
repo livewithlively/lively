@@ -112,4 +112,38 @@ const memberAiConnectorsPolicySet: Capability = {
   },
 };
 
-export const memberAiConnectorCapabilities: Capability[] = [memberAiConnectorsList, memberAiConnectorsRefresh, memberAiConnectorsPolicySet];
+const sessionLoginInput = {
+  allowed: z.boolean().describe("true = Claude 세션 로그인으로 자료 정리까지 돌린다(기본) · false = 자료 정리 승인이 있어야 돈다(종전)"),
+};
+type SessionLoginInput = z.infer<z.ZodObject<typeof sessionLoginInput>>;
+
+const contextJobSessionLoginSet: Capability = {
+  name: "org_context_job_session_login_set",
+  title: "자료 정리를 Claude 세션 로그인으로 돌리기(관리자)",
+  description:
+    "사람 없이 도는 작업(증류·분류·관리)을 실행 계정의 Claude **세션 로그인**으로 돌려도 되나. " +
+    "allowed:true(기본) — 자료 정리 승인(사람 없이 도는 작업 연결)이 없어도 그 사람이 Claude 에 로그인해 두었으면 그 로그인에서 몇 시간짜리 접근 토큰만 빌려 돈다" +
+    "(갱신 토큰은 옮기지 않는다 · 승인이 있으면 늘 그것이 먼저다). 구성원은 AI 로그인을 한 번만 하면 된다. " +
+    "allowed:false — 종전대로 자료 정리 승인이 있어야 돈다. 바꾼 값은 다음 실행부터 적용된다. 관리자. " +
+    "REST 등가: POST /api/ui/org/context-job/session-login {allowed}.",
+  scope: "admin",
+  input: sessionLoginInput,
+  mutates: true,
+  expose: {
+    mcp: true,
+    rest: [{ method: "POST", paths: ["/api/ui/org/context-job/session-login"], parse: (req) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (typeof b.allowed !== "boolean") throw new HttpError(400, "allowed 는 true 또는 false 여야 합니다");
+      return { allowed: b.allowed };
+    } }],
+  },
+  handler: async (input: SessionLoginInput, user: LivelyUser, ctx) => {
+    const { setSessionLoginLeaseAllowed } = await import("../node/sandbox-credentials.js");
+    const changed = await setSessionLoginLeaseAllowed(input.allowed === true, {
+      actor: user?.userId || user?.email || "unknown", source: ctx?.source ?? "web",
+    });
+    return { ok: true, changed, allowed: input.allowed === true };
+  },
+};
+
+export const memberAiConnectorCapabilities: Capability[] = [memberAiConnectorsList, memberAiConnectorsRefresh, memberAiConnectorsPolicySet, contextJobSessionLoginSet];

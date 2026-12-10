@@ -373,7 +373,7 @@ export async function spawnSandboxTask(
   const creds: TaskOpPart[] = [];
   if (harness === "claude") {
     const tok = input.env?.CLAUDE_CODE_OAUTH_TOKEN;
-    if (!tok) throw new Error(`실행 멤버(${runner})의 claude 자격(claude_setup_token)이 없다`);
+    if (!tok) throw new Error(`실행 멤버(${runner})의 claude 자격이 없다 — 자료 정리 승인(claude_setup_token)도 Claude 세션 로그인도 없다`);
     creds.push({ name: "anthropic", data: Buffer.from(tok, "utf8") });
   } else {
     const auth = input.env?.CODEX_AUTH_JSON;

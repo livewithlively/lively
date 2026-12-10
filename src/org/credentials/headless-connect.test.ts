@@ -411,6 +411,27 @@ await t("Q1~Q8 자료 정리 승인이 필요한가 — 내 계정으로 돌 일
   assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: 1 }), { needed: true, reason: "lane_names_me" });
   assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: null }), { needed: true, reason: "unknown" }, "★ 못 읽었는데 «필요 없음» 이라 말한다");
   assert.deepEqual(headlessNeedOf({ ...base, connected: true, lanesNamingMe: null }), { needed: false, reason: "stored" }, "이미 승인된 사람은 못 읽어도 다시 묻지 않는다");
+});
+
+// ── (#5999 «B 방식») Claude 세션 로그인이 있으면 내 계정으로 도는 일도 따로 승인할 것이 없다 ──
+//  Q10 실행 계정 없음 + 세션 로그인        → 안 묻는다(session_login)
+//  Q11 내가 실행 계정 + 세션 로그인        → 안 묻는다(session_login)
+//  Q12 나를 적은 레인 + 세션 로그인        → 안 묻는다(session_login)
+//  Q13 못 읽음 + 세션 로그인              → 안 묻는다(session_login) — 무엇이 내 계정으로 돌든 그 로그인으로 돈다
+//  Q14 세션 로그인을 모름(null) · 없음     → 종전 판정 그대로(묻는다)
+//  Q15 실행 계정이 다른 사람               → 내 세션 로그인과 무관하게 그 사람 쪽 판정(runner_covers · runner_not_ready)
+//  Q16 저장된 승인이 실패 중               → 세션 로그인이 있어도 묻는다(failing) — 승인이 늘 먼저 쓰이므로 그것을 고쳐야 한다
+await t("Q10~Q16 세션 로그인이 있으면 두 번째 승인을 묻지 않는다 — 내 계정으로 도는 경우에만", () => {
+  const base = { me: "kim", connected: false, failing: false, runner: null as string | null, runnerReady: null as boolean | null, lanesNamingMe: 0 as number | null, sessionLogin: true as boolean | null };
+  assert.deepEqual(headlessNeedOf(base), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "kim" }), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", lanesNamingMe: 2 }), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: null }), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, sessionLogin: null }), { needed: true, reason: "no_runner" }, "★ 모르는데 «필요 없음» 이라 말한다");
+  assert.deepEqual(headlessNeedOf({ ...base, sessionLogin: false, runner: "kim" }), { needed: true, reason: "i_am_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: true }), { needed: false, reason: "runner_covers" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: false }), { needed: false, reason: "runner_not_ready" });
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true, failing: true }), { needed: true, reason: "failing" });
   //  이미 승인된 사람은 레인·실행 계정과 무관하게 다시 묻지 않는다.
   assert.deepEqual(headlessNeedOf({ ...base, connected: true, runner: null, lanesNamingMe: 3 }), { needed: false, reason: "stored" });
 });
