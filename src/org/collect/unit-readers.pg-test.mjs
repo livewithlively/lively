@@ -293,7 +293,7 @@ try {
     chk("R15 토큰 주인이 나가면(비활성 구성원) 그 수집기는 끊김이다 — 다음 인증이 이어받고, 돌아오면 다시 맡는다",
       w2 === colA && (await who()) === colB, JSON.stringify({ w2 }));
     await itemsPool.query(`INSERT INTO connector_run(system, status, finished_at, log, collector_id) VALUES('github','error',now(),$1,$2)`,
-      [`${B} 의 GitHub 연결이 없습니다 [외부 앱 연결 ▸ GitHub]`, colB]);
+      [`${B} 의 GitHub 연결이 없습니다 [가져오기 ▸ GitHub]`, colB]);
     const w3 = await who();
     await itemsPool.query(`DELETE FROM connector_run WHERE collector_id=$1`, [colB]);
     chk("R15b 주인이 연결을 지워 «연결이 없습니다» 로 끝난 수집기도 끊김이다", w3 === colA, JSON.stringify({ w3 }));

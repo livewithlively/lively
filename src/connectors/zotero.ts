@@ -519,7 +519,7 @@ export const zoteroConnector: Connector = {
     const token = cfg.token;
     if (!token) {
       throw new Error(
-        "Zotero API 키가 없습니다 — [외부 앱 연결 ▸ Zotero]에서 개인 API 키를 저장하거나, '키 출처'를 member:<구성원 id> 로 지정하세요(자격 금고의 zotero_token 을 씁니다).",
+        "Zotero API 키가 없습니다 — [가져오기 ▸ Zotero]에서 개인 API 키를 저장하거나, '키 출처'를 member:<구성원 id> 로 지정하세요(자격 금고의 zotero_token 을 씁니다).",
       );
     }
     yield* zoteroItems(token, cfg, opts?.since);

@@ -329,14 +329,14 @@ app.get("/install", bearerWithResourceMetadata(verifier, "deny"), async (_req, r
 const escHtml = (s: string): string => String(s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] as string));
 //  link — 사람이 **다음에 보낼 주소**(#4211 Outlook 관리자 허용 링크). 우리가 만든 https 주소만 오지만 그래도 이스케이프하고 https 만 받는다.
 const oauthPage = (msg: string, ok = false, link?: { label: string; href: string } | null): string =>
-  `<!doctype html><meta charset="utf-8"><title>Lively 커넥터</title><body style="font-family:system-ui;max-width:34rem;margin:4rem auto;padding:0 1rem;line-height:1.6"><h2>Lively 커넥터</h2><p>${escHtml(msg)}</p>${link && /^https:\/\//.test(link.href) ? `<p><b>${escHtml(link.label)}</b><br><a href="${escHtml(link.href)}" style="word-break:break-all">${escHtml(link.href)}</a></p>` : ''}${ok ? '<p style="color:#666">처음 설정이나 [외부 앱 연결] 화면에서 시작하셨다면 이 창을 닫고 원래 탭으로 돌아가세요. 거기 화면이 «연결됨» 으로 저절로 바뀝니다.</p><script>try{var b=new BroadcastChannel("lively-connect");b.postMessage({ok:true});b.close()}catch(e){}</script>' : ''}</body>`;
+  `<!doctype html><meta charset="utf-8"><title>Lively 커넥터</title><body style="font-family:system-ui;max-width:34rem;margin:4rem auto;padding:0 1rem;line-height:1.6"><h2>Lively 커넥터</h2><p>${escHtml(msg)}</p>${link && /^https:\/\//.test(link.href) ? `<p><b>${escHtml(link.label)}</b><br><a href="${escHtml(link.href)}" style="word-break:break-all">${escHtml(link.href)}</a></p>` : ''}${ok ? '<p style="color:#666">처음 설정이나 [가져오기] 화면에서 시작하셨다면 이 창을 닫고 원래 탭으로 돌아가세요. 거기 화면이 «연결됨» 으로 저절로 바뀝니다.</p><script>try{var b=new BroadcastChannel("lively-connect");b.postMessage({ok:true});b.close()}catch(e){}</script>' : ''}</body>`;
 app.get("/oauth/callback", async (req, res) => {
   const q = req.query as Record<string, string | undefined>;
   //  #4211 — Microsoft «조직 전체 허용»(adminconsent)에서 돌아온 관리자. code 가 없고 아무것도 저장하지 않는다 —
   //   허용은 Microsoft 쪽(그 회사 테넌트)에 기록됐고, 구성원은 이제 [Outlook 연결]에서 막히지 않는다.
   if (q.admin_consent !== undefined || q.state === MICROSOFT_ADMIN_STATE) {
     if (q.error) return res.status(400).send(oauthPage(`조직 전체 허용이 끝나지 않았습니다 — ${q.error}${/AADSTS\d+/.exec(String(q.error_description ?? ""))?.[0] ? ` (${/AADSTS\d+/.exec(String(q.error_description))![0]})` : ""}. 전역 관리자·클라우드 앱 관리자 계정으로 다시 열어 주세요.`));
-    return res.send(oauthPage("조직 전체 허용이 끝났습니다 — 이제 이 회사 사람들이 라이블리 [외부 앱 연결 ▸ Outlook]에서 [Outlook 연결]을 누르면 바로 연결됩니다. 이 창은 닫아도 됩니다."));
+    return res.send(oauthPage("조직 전체 허용이 끝났습니다 — 이제 이 회사 사람들이 라이블리 [가져오기 ▸ Outlook]에서 [Outlook 연결]을 누르면 바로 연결됩니다. 이 창은 닫아도 됩니다."));
   }
   if (q.error) {
     //  Microsoft 연결이면 «관리자 허용이 먼저»인지 가려 **다음 한 걸음**(관리자에게 보낼 링크)을 함께 준다.

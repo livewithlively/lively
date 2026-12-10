@@ -28,7 +28,7 @@ export interface HostScopedKind { emptyOk: boolean; connect: string }
  *  ⚠ scope_key 로 접속하는 소비처가 새로 생기면 여기에 더한다 — 빠지면 리브 안전 입력칸이 AI 가 고른 호스트로 사람의 토큰을 보낸다.
  */
 export const HOST_SCOPED_KINDS: ReadonlyMap<string, HostScopedKind> = new Map([
-  ["gitlab_pat", { emptyOk: true, connect: "[외부 앱 연결 ▸ GitLab]" }],
+  ["gitlab_pat", { emptyOk: true, connect: "[가져오기 ▸ GitLab]" }],
   ["lively_workspace", { emptyOk: false, connect: "[팀 워크스페이스 연결]" }],
 ]);
 

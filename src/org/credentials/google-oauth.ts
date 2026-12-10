@@ -102,13 +102,13 @@ export function googleToolAuthHint(authKind: string | null | undefined, scope: s
   const kind = String(authKind ?? "").toLowerCase();
   if (kind !== GOOGLE_KIND && !googleServiceForKind(kind)) return null;
   if (scope === null) {
-    return "Google 연결이 없습니다 — [외부 앱 연결 ▸ Google]에서 [Google 연결]을 누르세요(토큰을 복사할 일은 없습니다).";
+    return "Google 연결이 없습니다 — [가져오기 ▸ Google]에서 [Google 연결]을 누르세요(토큰을 복사할 일은 없습니다).";
   }
   const svc = googleServiceForKind(kind);
   if (!svc || !scope || googleScopeCovers(scope, svc)) return null; // 모르면 막지 않는다
   const label = GOOGLE_SERVICE_LABEL[svc];
   return isGoogleServiceOffered(svc)
-    ? `이 Google 연결에는 ${label} 권한이 없습니다 — [외부 앱 연결 ▸ Google]의 [권한 넓히기]로 한 번 더 허용하면 바로 됩니다.`
+    ? `이 Google 연결에는 ${label} 권한이 없습니다 — [가져오기 ▸ Google]의 [권한 넓히기]로 한 번 더 허용하면 바로 됩니다.`
     : `${label} 은 아직 준비 중입니다 — 구글 심사 범위라 1차 공개에서 제외했습니다.`;
 }
 

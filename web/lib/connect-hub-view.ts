@@ -208,81 +208,10 @@ export function hubPane(pane: string | null | undefined, g: HubGroups): string |
   return unread || g.apps.some((t) => t.pane === p) || g.code.some((t) => t.pane === p) ? p : null;
 }
 
-/** 처음 설정의 단계 — ① AI 계정 · ② 외부 앱(코드 저장소 · 데이터베이스 포함). 차례가 곧 뜻이다(AI 가 먼저). */
-//  2026-12-10(원준 «AI 계정 -> 외부 앱 … 그 앞에 파일 업로드 하는 경로도») — 파일 올리기가 맨 앞에 선다(종전엔 웹에서 앱을 받는 동안 올렸다).
-export type HubStage = 'files' | 'ai' | 'apps';
-export const HUB_STAGES: readonly HubStage[] = ['files', 'ai', 'apps'];
-/** 다음 단계 — 마지막 단계는 그대로(거기서는 끝내기다). */
-export function nextStage(stage: HubStage): HubStage {
-  const i = HUB_STAGES.indexOf(stage);
-  return HUB_STAGES[Math.min((i < 0 ? 0 : i) + 1, HUB_STAGES.length - 1)]!;
-}
-/** 처음 설 단계 — 이미 올린 파일이 있으면(웹에서 올렸다 · 지난번에 올렸다) AI 계정부터, 없으면 파일 올리기부터. */
-export function firstStage(uploaded: number): HubStage {
-  return Number.isFinite(uploaded) && uploaded >= 1 ? 'ai' : 'files';
-}
 
-/**
- * 지금 보일 것 — 어느 단계의 목록인가, 아니면 상세 하나인가.
- *  · 고른 것이 없으면 지금 단계의 목록(파일 올리기 포함)  · `_ai` 는 AI 단계의 목록(상세가 따로 없다 — AI 줄이 곧 연결하는 자리다)
- *  · 그 밖(앱 키 · `_git` · `_db`)은 그것의 상세 — 그 줄들은 둘째 단계에 있으므로 단계도 거기로 맞춘다(되돌아가면 그 목록이 선다).
- *  pane 은 hubPane 을 거친 값이다(모르는 이름은 이미 null).
- */
-export function hubView(pane: string | null | undefined, cur: HubStage): { stage: HubStage; detail: string | null } {
-  const p = String(pane ?? '');
-  if (!p) return { stage: (HUB_STAGES as readonly string[]).includes(cur) ? cur : 'ai', detail: null };
-  if (p === PANE_AI) return { stage: 'ai', detail: null };
-  return { stage: 'apps', detail: p };
-}
 
-/**
- * 단계의 단추 — 처음 설정 화면 머리의 단추 하나가 무엇인가.
- *  · 파일 단계: 올린 것이 하나라도 있으면 [다음](주 단추), 없으면 [건너뛰기](흐린 단추).
- *  · AI 단계: 연결된 AI 가 하나라도 있으면 [다음](주 단추), 없으면 [건너뛰기](흐린 단추) — 가두지는 않되 «먼저 할 일» 이 남았음을 보인다.
- *  · 앱 단계: [라이블리 시작하기](처음 설정을 끝낸다).
- */
-export function stageAction(stage: HubStage, aiOn: number, uploaded = 0): { kind: 'next' | 'skip' | 'finish'; primary: boolean } {
-  if (stage === 'apps') return { kind: 'finish', primary: true };
-  const n = stage === 'files' ? uploaded : aiOn;
-  return Number.isFinite(n) && n >= 1 ? { kind: 'next', primary: true } : { kind: 'skip', primary: false };
-}
 
-/** 단계 표시(1 · 2 · 3) — 지금 단계인가 · 그 단계의 것이 하나라도 됐나(올린 파일 · 연결한 AI · 연결한 앱). 지나쳤다고 «됨» 으로 치지 않는다. */
-export function hubSteps(stage: HubStage, n: { ai: number; apps: number; data: number; files?: number }): Array<{ stage: HubStage; current: boolean; done: boolean }> {
-  const got = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
-  const done: Record<HubStage, boolean> = { files: got(n.files) >= 1, ai: got(n.ai) >= 1, apps: got(n.apps) + got(n.data) >= 1 };
-  return HUB_STAGES.map((s) => ({ stage: s, current: s === stage, done: done[s] }));
-}
 
-/**
- * 줄의 오른쪽 끝과 아랫줄 — 줄 하나가 «지금 할 일» 또는 «상태» 를 하나만 말한다.
- *  · 연결됨 → «연결됨»(어떻게 연결됐는지가 따로 있으면 아랫줄에)  · 하나만 더 → «확인 필요» + 무엇이 남았는지
- *  · 연결 전 → «연결»(긴 준비 말은 줄에 싣지 않는다 — 누르면 상세가 이끈다)  · 준비 필요 · 못 읽음 → 오른쪽 없이 그 말만
- *  · 데이터 · 코드의 연결됨은 수가 곧 상태다(«2개 연결됨»).
- */
-export interface RowFace { act: string; kind: 'ok' | 'warn' | 'go' | 'none'; sub: string }
-export function rowFace(t: HubTile): RowFace {
-  if (t.tone === 'on') return t.kind === 'data' ? { act: t.word, kind: 'ok', sub: '' } : { act: '연결됨', kind: 'ok', sub: t.word === '연결됨' ? '' : t.word };
-  if (t.tone === 'half') return { act: '확인 필요', kind: 'warn', sub: t.word };
-  if (t.tone === 'off' || t.tone === 'unknown') return t.pane ? { act: '연결', kind: 'go', sub: '' } : { act: '', kind: 'none', sub: t.word };
-  return { act: '', kind: 'none', sub: t.word };
-}
-
-/**
- * 연결 화면 안의 링크를 어떻게 다룰까(처음 설정 모드). 화면을 떠나는 링크가 처음 설정을 끊지 않게 한다.
- *  · `#/connect` → 고른 것을 푼다  · `#/connect/<pane>` → 그 칸을 연다  · 그 밖의 앱 안 주소(`#/…`) → 막는다(처음 설정을 끝낸 뒤 연다)
- *  · 바깥 주소(http …) · 주소 없음 → 건드리지 않는다(브라우저가 연다).
- */
-export type HubLink = { do: 'clear' } | { do: 'open'; pane: string } | { do: 'block' } | { do: 'pass' };
-export function hubLink(href: string | null | undefined): HubLink {
-  const h = String(href ?? '');
-  if (!h.startsWith('#')) return { do: 'pass' };
-  const m = /^#\/connect(?:\/([^/?#]*))?\/?(?:[?#].*)?$/.exec(h);
-  if (!m) return { do: 'block' };
-  let seg = '';
-  try { seg = decodeURIComponent(m[1] ?? ''); } catch (_) { return { do: 'block' }; }
-  return seg ? { do: 'open', pane: seg } : { do: 'clear' };
-}
 
 /**
  * 처음 설정을 끝낼 때 서버에 보낼 것(me_welcome_apply).
@@ -293,6 +222,7 @@ export function hubLink(href: string | null | undefined): HubLink {
 export function hubFinishBody(up: { uploaded: number; uploadDone: boolean }): { name: null; next: 'later'; upload?: 'running' | 'done' } {
   return up.uploaded > 0 ? { name: null, next: 'later', upload: up.uploadDone ? 'done' : 'running' } : { name: null, next: 'later' };
 }
+
 
 // ── 연결은 세션이 한다(2026-12-08 원준 «터미널 세션을 띄워서 걔가 브라우저를 조작하면서») ──────────────────────────
 
@@ -497,4 +427,56 @@ export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepStat
     else if (s.state === 'wait') faces[s.item.key] = 'next';
   }
   return faces;
+}
+
+// ── 가져오기(#6065 · 2026-12-10 원준) — 한 페이지 · 칸마다 상태 · 처음 설정 띠 ─────────────────────────────
+
+/**
+ * 웹에서 고른 칸을 앱으로 넘기는 열쇠(lively://open?take=… · #/connect?take=…) — 앱 키 꼴만 · 겹치지 않게 · 12개까지.
+ *  desktop/main/deep-link.mjs 의 take 와 같은 꼴이다(두 곳이 갈리면 넘긴 칸이 조용히 사라진다).
+ */
+export const TAKE_KEY = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+export function takeKeys(raw: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const k of String(raw ?? '').split(',')) {
+    const v = k.trim().toLowerCase();
+    if (TAKE_KEY.test(v) && !out.includes(v)) out.push(v);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+/** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
+export const APP_WHAT: Readonly<Record<string, string>> = {
+  slack: '채널 대화', notion: '페이지 · 데이터베이스', google: '드라이브 · 지메일 · 캘린더', linear: '이슈 · 프로젝트',
+  clickup: '태스크 · 문서', figma: '파일 코멘트', outlook: '메일 · 일정', zotero: '논문 · 주석',
+  github: '저장소 · PR · 이슈', gitlab: '저장소 · MR',
+};
+
+/**
+ * 칸 하나의 얼굴 — 상태는 여섯(연결 전 · 고름 · AI 가 하는 중 · 내 차례 · 연결됨 · 손볼 것) + 등록 칸(코드 · 데이터베이스) · 못 씀.
+ *  ★ 연결됨이 늘 앞선다(차례 얼굴보다). 연결은 끝났는데 확인이 남은 칸(half)은 손볼 것이다.
+ *  mark — 오른쪽 끝 표시(체크칸 · 연결됨 · 손볼 것 · 도는 중). sub — 아랫줄(doing · turn · next 는 화면이 말로 바꾼다).
+ */
+export type TileState = 'pick' | 'sel' | 'doing' | 'turn' | 'next' | 'ok' | 'fix' | 'add' | 'off';
+export interface TileFace { state: TileState; mark: 'check' | 'ok' | 'fix' | 'spin' | null; sub: string; act: string }
+export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean }): TileFace {
+  const what = APP_WHAT[t.icon] || APP_WHAT[t.pane] || '';
+  if (t.tone === 'on') return { state: 'ok', mark: 'ok', sub: t.word === '연결됨' ? what : t.word, act: '' };
+  if (t.linked) return t.tone === 'half' ? { state: 'fix', mark: 'fix', sub: t.word, act: '확인 필요' } : { state: 'ok', mark: 'ok', sub: what || t.word, act: '' };
+  if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: o.run === 'doing' ? 'spin' : null, sub: o.run, act: '' };
+  if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: t.tone === 'half' ? t.word : (what || t.word), act: '' };
+  if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };
+  return { state: 'off', mark: null, sub: t.word, act: '' };
+}
+
+/**
+ * 처음 설정 띠 — 칸 상태에서 센다(따로 진행 값을 들지 않는다 — 나갔다 와도 그대로다).
+ *  체크 셋: AI 연결(필수) · 파일 올리기 · 쓰던 앱 연결(둘은 선택). AI 가 있으면 단추가 [홈으로](주), 없으면 [나중에 할게요].
+ *  team — 처음 온 사람인데 이미 연결된 앱이 있다(팀이 이어 두었다 — 초대받은 사람).
+ */
+export function welcomeFace(n: { ai: number; files: number; apps: number; team: boolean }): { title: 'wNew' | 'wTeam' | 'wAi' | 'wAll'; checks: Array<'done' | 'cur' | ''>; home: boolean } {
+  const ai = n.ai > 0, files = n.files > 0, apps = n.apps > 0;
+  const title = !ai ? (n.team ? 'wTeam' : 'wNew') : files && apps ? 'wAll' : 'wAi';
+  return { title, checks: [ai ? 'done' : 'cur', files ? 'done' : ai ? 'cur' : '', apps ? 'done' : ai ? 'cur' : ''], home: ai };
 }

@@ -301,11 +301,10 @@ if (!chrome) {
       cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
       for (let i = 0; i < 80; i++) { if (host.querySelector("#cnhAiList .ob-ai-go, #cnhAiList .ob-ai-ok")) break; await sleep(25); }
       await sleep(100);
-      //  2026-12-10 — 처음 설정의 첫 단계는 파일 올리기다. 이 시험은 AI 계정 단계부터 본다 — [건너뛰기] 로 지난다.
-      if (stage() === "files") { host.querySelector(".cnh-act").click(); await sleep(60); }
     };
     const q = (s) => host.querySelector(s);
-    const stage = () => (q(".cnh") ? q(".cnh").dataset.stage || null : null);
+    //  (#6065) 가져오기는 한 페이지다 — 단계 대신 «AI 칸이 보이나 · 먼저 표시가 있나» 를 본다. 연결해도 화면이 다른 곳으로 넘어가지 않는다.
+    const stage = () => { const p = q('.cnh-panel[data-sec="ai"]'); return p && p.getClientRects().length ? (p.querySelector(".cnh-chip-need") && !p.querySelector(".cnh-chip-need").hidden ? "ai" : "ai-ok") : null; };
     const item = (re) => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => re.test(x.querySelector(".ob-oc-t") ? x.querySelector(".ob-oc-t").textContent : ""));
     const shown = (n) => !!n && !n.hidden && n.getClientRects().length > 0;
     const view = (it) => {
@@ -470,7 +469,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
     assert.equal(d.stage, "ai"); assert.equal(d.connected, false);
   });
-  await t("D2 ★ 첫 허용이 끝나면 다리 {codex, login} · 아직 1단계 · 줄은 연결 전", () => {
+  await t("D2 ★ 첫 허용이 끝나면 다리 {codex, login} · 줄은 연결 전", () => {
     const d = ok("d2");
     assert.deepEqual(d.calls, [HL, LG]);
     assert.deepEqual(d.starts, []);
@@ -480,12 +479,12 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.twice && d.twice.text, "두 번 요청합니다. 한 번 더 허용해 주세요.", `둘째 허용의 말이 다르다: ${JSON.stringify(d.twice)}`);
     assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
   });
-  await t("D3 ★ 둘째가 끝나면 줄이 연결됨 → 잠깐 뒤 2단계", () => {
+  await t("D3 ★ 둘째가 끝나면 줄이 연결됨 · 같은 페이지에 남고 AI 칸의 «먼저» 가 걷힌다", () => {
     const d = ok("d3");
     assert.equal(d.connected, true, `줄이 연결됨이 되지 않았다: ${d.text}`);
     assert.deepEqual(d.calls, [HL, LG], "끝났는데 다리를 더 불렀다");
     assert.deepEqual(d.starts, []);
-    assert.equal(d.later, "apps", `연결했는데 다음 단계로 안 넘어간다: ${d.later}`);
+    assert.equal(d.later, "ai-ok", `연결했는데 AI 칸이 그대로 «먼저» 이거나 화면이 넘어갔다: ${d.later}`);
   });
   await t("D4 실패(도구 없음) → 칸 유지 · 사유가 보인다 · login 은 안 부름 · [다시 시도] 가 다시 부른다", () => {
     const d = ok("d4");

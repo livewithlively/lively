@@ -417,9 +417,9 @@ test("PC10 토큰 수집기 단위의 첫 공개범위 — 기본은 모두 · �
 test("PC9 자격이 없어진 수집기도 끊김이다 — 주인이 연결을 지웠을 때 커넥터·토큰 출처 해소가 쓰는 문장", () => {
   for (const t of [
     "GitHub 토큰이 없습니다 — '토큰 출처'를 member:<구성원 id> 로 지정하거나",
-    "sangmin 의 GitHub 연결이 없습니다 [외부 앱 연결 ▸ GitHub]",
-    "구성원 'a' 의 Slack 연결이 없습니다 — [외부 앱 연결 ▸ Slack] 에서 다시 연결하거나",
-    "Zotero API 키가 없습니다 — [외부 앱 연결 ▸ Zotero]에서",
+    "sangmin 의 GitHub 연결이 없습니다 [가져오기 ▸ GitHub]",
+    "구성원 'a' 의 Slack 연결이 없습니다 — [가져오기 ▸ Slack] 에서 다시 연결하거나",
+    "Zotero API 키가 없습니다 — [가져오기 ▸ Zotero]에서",
   ]) assert.equal(collectorAuthFailed(t), true, t);
   //  «없다» 가 자격이 아닌 것은 끊김이 아니다.
   for (const t of ["볼 수 있는 저장소가 하나도 없습니다", "수집할 파일이 없습니다", "slack conversations.history error: ratelimited"]) {
