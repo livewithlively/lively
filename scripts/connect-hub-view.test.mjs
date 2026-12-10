@@ -256,12 +256,15 @@ t("W3 ★ AI 가 조작할 브라우저가 없으면(브라우저로 연 웹) �
   assert.equal(need().connectWay({ kind: "app" }, { aiOn: 0, canDrive: false }), "detail");
 });
 //  (#5999 · 2026-12-10 상민 «모든 외부 앱 + 코드 저장소 + DB 에 대해 사람이 할 일 없게») — 종전 W4 «앱이 아닌 줄은 늘 상세» 를 갈음한다.
-t("W4 ★ 평상시에는 코드 저장소 줄도 세션에 맡긴다 — AI 가 없으면 AI 계정부터 · 브라우저가 없으면 상세 · 데이터베이스 줄은 아직 상세", () => {
+t("W4 ★ 평상시에는 코드 저장소 · 데이터베이스 줄도 세션에 맡긴다 — AI 가 없으면 AI 계정부터 · 브라우저가 없으면 상세", () => {
   const git = { kind: "data", pane: "_git" }, db = { kind: "data", pane: "_db" };
   assert.equal(need().connectWay(git, { aiOn: 1, canDrive: true }), "session");
   assert.equal(need().connectWay(git, { aiOn: 0, canDrive: true }), "need-ai");
   assert.equal(need().connectWay(git, { aiOn: 1, canDrive: false }), "detail");
-  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: true }), "detail", "★ 데이터베이스 스킬이 서기 전에 세션에 맡긴다");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: true }), "session");
+  assert.equal(need().connectWay(db, { aiOn: 0, canDrive: true }), "need-ai");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: false }), "detail");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 데이터베이스 줄이 세션으로 간다");
   assert.equal(need().connectWay({ kind: "data" }, { aiOn: 1, canDrive: true }), "detail", "어느 묶음인지 모르는 데이터 줄은 상세");
 });
 t("W5 처음 설정의 데이터 줄은 종전대로 상세다 — 그 화면의 고르기 · 차례는 앱 줄만 다룬다 · AI 계정 줄은 어디서나 상세", () => {
@@ -305,7 +308,8 @@ t("W10 ★ 상세의 [연결] 을 세션에 맡길까 — 평상시이고 맡길
   assert.equal(need().detailHandsOff(app, { ...on, aiOn: 0 }), true, "AI 가 없으면 AI 계정부터 — 그것도 맡기는 길이다");
   assert.equal(need().detailHandsOff(app, { ...on, onboarding: true }), false, "★ 처음 설정의 상세가 세션을 바로 연다");
   assert.equal(need().detailHandsOff(git, { ...on, onboarding: true }), false);
-  assert.equal(need().detailHandsOff(db, on), false); assert.equal(need().detailHandsOff(app, { aiOn: 1, canDrive: false }), false);
+  assert.equal(need().detailHandsOff(db, on), true); assert.equal(need().detailHandsOff(db, { ...on, onboarding: true }), false);
+  assert.equal(need().detailHandsOff(app, { aiOn: 1, canDrive: false }), false);
   assert.equal(need().detailHandsOff(null, on), false);
 });
 t("W11 줄을 모르고 맡길 때(묶음 이름)는 이름 없는 말이다 · 줄 글의 수 읽기", () => {

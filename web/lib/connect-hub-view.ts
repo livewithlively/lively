@@ -231,13 +231,13 @@ export function hubFinishBody(up: { uploaded: number; uploadDone: boolean }): { 
  *  · session — 연결 세션에 그 줄을 맡긴다(화면은 «연결하는 중» 이 된다)
  *  · detail — 그 줄의 상세(직접 설정)를 연다: AI 가 조작할 브라우저가 없는 화면(브라우저로 연 웹)이거나, 처음 설정의 데이터베이스 · 저장소 줄
  *  · need-ai — 연결된 AI 가 없다. 세션을 열지 않고 AI 계정부터 연결하게 한다
- *  (#5999 · 2026-12-10 상민 «모든 외부 앱 + 코드 저장소 + DB 에 대해 사람이 할 일 없게») 평상시에는 코드 저장소 줄도 세션에 맡긴다.
- *   데이터베이스 줄은 아직 상세다 — 비밀번호를 금고에 받는 길이 서버에 선 뒤에 맡긴다(SESSION_DATA 에 db 를 더하면 된다).
+ *  (#5999 · 2026-12-10 상민 «모든 외부 앱 + 코드 저장소 + DB 에 대해 사람이 할 일 없게») 평상시에는 코드 저장소 · 데이터베이스 줄도 세션에 맡긴다.
+ *   데이터베이스는 비밀번호를 금고에 받는 길(lively:<소스 이름> · session_ask_secret { db_source })이 선 뒤에 더했다.
  *   처음 설정(onboarding)의 데이터 줄은 종전대로 상세다 — 그 화면의 고르기 · 차례는 앱 줄만 다룬다.
  */
 export type ConnectWay = 'session' | 'detail' | 'need-ai';
 /** 세션에 맡기는 데이터 묶음 — 그 묶음의 연결 스킬(liv-connect-git …)이 있는 것만. */
-export const SESSION_DATA: ReadonlySet<'db' | 'git'> = new Set<'db' | 'git'>(['git']);
+export const SESSION_DATA: ReadonlySet<'db' | 'git'> = new Set<'db' | 'git'>(['git', 'db']);
 export function connectWay(t: Pick<HubTile, 'kind'> & Partial<Pick<HubTile, 'pane'>>, env: { aiOn: number; canDrive: boolean; onboarding?: boolean }): ConnectWay {
   if (!env.canDrive) return 'detail';
   if (t.kind !== 'app') {

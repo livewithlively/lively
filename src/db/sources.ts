@@ -7,16 +7,17 @@
 //
 // 시크릿: DB 소스의 url 은 비번 없는 접속문자열이고 인증은 authMode(password|iam|mtls|vault) + secretSource
 //   (참조)로 — 비번은 런타임에 해소(resolvePgPoolSpec, allowed_db_secret_refs 화이트리스트). 참조는 환경변수 이름이거나
-//   시크릿 저장소(gcp-sm: · aws-sm: — #1764, secret-ref.ts · secret-store.ts)다. 저장소가 어디든 authMode 는 password 다
+//   시크릿 저장소(gcp-sm: · aws-sm: — #1764, secret-ref.ts · secret-store.ts)이거나 라이블리 금고의 그 소스 칸(lively:<소스 이름> —
+//   #5999, source-password.ts · 허용 목록 대신 «이름이 소스 자신의 이름» 으로 판정)이다. 저장소가 어디든 authMode 는 password 다
 //   (DB 가 비밀번호로 인증한다는 뜻이고, 비밀번호를 어디서 꺼내는지는 참조 꼴이 가른다).
 //   사설/localhost host 는 allowed_db_hosts 화이트리스트로만 허용. 1차 구현은 authMode='password' 만.
 import pg from "pg";
 import { parse } from "pg-connection-string";
 import { listDbSources, getRuntimeConfig } from "../org/store.js";
-import { inspectMysqlUrl, isSecretRefAllowed, pinHost } from "./source-guard.js";
+import { inspectMysqlUrl, assertSecretRefUsable, pinHost, sourceHostOf } from "./source-guard.js";
 import { SELF_SOURCE } from "./self-source.js";
 import { isSecretStoreRef } from "./secret-ref.js";
-import { readDbSecret, DbSecretError, type DbSecret } from "./secret-store.js";
+import { readDbSecret, assertBoundHost, DbSecretError, type DbSecret } from "./secret-store.js";
 
 export type AuthMode = "password" | "iam" | "mtls" | "vault";
 
@@ -29,7 +30,7 @@ export interface DbSource {
   maxRows: number;
   timeoutMs: number;
   authMode: AuthMode;
-  secretSource: string | null; // password: 비번 참조(DB 소스 — env 이름 | gcp-sm:… | aws-sm:…, #1764) | null(env 소스 — url 에 비번 포함) | null(builtin — itemsPool 직결)
+  secretSource: string | null; // password: 비번 참조(DB 소스 — env 이름 | gcp-sm:… | aws-sm:…, #1764 | lively:<소스 이름>, #5999) | null(env 소스 — url 에 비번 포함) | null(builtin — itemsPool 직결)
   origin: "env" | "db" | "builtin"; // builtin = 내장 self 소스(#604) — getPool 이 itemsPool 로 단락, resolveConnectionString 미경유
   tableDefault: "allow" | "deny"; // 테이블 기본자세 — allow=deny-list(후방호환) / deny=allow-list(컴플라이언스) (#186)
 }
@@ -160,22 +161,31 @@ export function resolveSourceName(given?: string): string {
 }
 
 // ── auth_mode 별 pg 접속 설정 조립 ── DB 엔 비번 미저장: password 면 secretSource 에서 런타임 해소.
-//  secretSource 꼴(#1764 — secret-ref.ts): 환경변수 이름 = process.env(종전 그대로) · gcp-sm:/aws-sm: = 시크릿 저장소.
+//  secretSource 꼴(#1764 — secret-ref.ts): 환경변수 이름 = process.env(종전 그대로) · gcp-sm:/aws-sm: = 시크릿 저장소 ·
+//   lively:<소스 이름> = 라이블리 금고(#5999 — 아래 «저장소 참조» 와 같은 길을 탄다).
 //  저장소 참조면 비밀번호를 **함수**로 넘긴다 — pg 는 새 연결마다 그 함수를 불러(pg/lib/client.js _getPassword) 5분 기억한
 //  값을 받으므로, 교체된 값이 재시작 없이 다음 새 연결부터 쓰인다. 인증이 실패하면 풀(pool.ts SecretRefPgPool)이 fresh 로
 //  다시 읽어 한 번 더 붙는다.
 export interface PgPoolSpec {
   config: pg.PoolConfig;
-  /** 시크릿 저장소 참조(gcp-sm: · aws-sm:)면 그 문자열 — 환경변수 · 비밀번호 없음이면 null. */
+  /** 시크릿 저장소 참조(gcp-sm: · aws-sm: · lively:)면 그 문자열 — 환경변수 · 비밀번호 없음이면 null. */
   secretRef: string | null;
   /** 접속 사용자 이름을 시크릿 JSON 의 username 에서 가져왔는가(주소에 사용자 이름이 없을 때) — 다시 읽으면 함께 바꾼다. */
   userFromSecret: boolean;
+  /** 이 풀이 붙는 호스트(source-guard.sourceHostOf 꼴) — 인증 실패 뒤 다시 읽을 때도 금고의 값을 이 호스트와 견준다. */
+  connectHost: string | null;
 }
 
-/** 저장소 시크릿 읽기 — 오류에 소스 이름을 붙인다(값은 어디에도 싣지 않는다). */
-export async function readSourceSecret(source: string, ref: string, fresh = false): Promise<DbSecret> {
+/**
+ * 저장소 시크릿 읽기 — 오류에 소스 이름을 붙인다(값은 어디에도 싣지 않는다).
+ *  connectHost — 지금 접속하려는 호스트(source-guard.sourceHostOf 꼴). 라이블리 금고의 값(lively:)은 그 값이 묶인 호스트로만 쓴다:
+ *   기억한 값이든 새로 읽은 값이든 **돌려주기 직전에** 견준다(secret-store.assertBoundHost). 다른 꼴에는 영향이 없다.
+ */
+export async function readSourceSecret(source: string, ref: string, fresh = false, connectHost: string | null = null): Promise<DbSecret> {
   try {
-    return await readDbSecret(ref, { fresh });
+    const s = await readDbSecret(ref, { fresh });
+    assertBoundHost(ref, s, connectHost);
+    return s;
   } catch (e) {
     throw e instanceof DbSecretError ? e.withSource(source) : e;
   }
@@ -205,9 +215,9 @@ export async function resolvePgPoolSpec(src: DbSource): Promise<PgPoolSpec> {
   const rc = await getRuntimeConfig(); // 시크릿참조(allowed_db_secret_refs)·host(allowed_db_hosts) 화이트리스트 공용
   const storeRef = isSecretStoreRef(src.secretSource) ? src.secretSource : null;
   if (src.secretSource) {
-    if (!isSecretRefAllowed(src.secretSource, rc.allowed_db_secret_refs)) {
-      throw new Error(`db source '${src.name}' auth_ref '${src.secretSource}' 가 허용목록(allowed_db_secret_refs)에 없습니다`);
-    }
+    // 허용 목록(환경변수 · gcp-sm · aws-sm) 또는 이름 일치(lively:<이 소스 이름>, #5999) — 등록 때와 같은 판정을 접속 때 다시 본다
+    //  (등록 뒤 허용 목록이 바뀌었거나, 표가 다른 길로 고쳐졌을 수 있다).
+    assertSecretRefUsable(src.name, src.secretSource, rc.allowed_db_secret_refs);
     if (!storeRef) password = process.env[src.secretSource] || undefined;
   }
 
@@ -230,9 +240,11 @@ export async function resolvePgPoolSpec(src: DbSource): Promise<PgPoolSpec> {
   let secretUser: string | undefined;
   let passwordFn: (() => Promise<string>) | undefined;
   if (storeRef) {
-    const first = await readSourceSecret(src.name, storeRef);
+    //  금고의 값(lively:)은 이 주소의 호스트에 묶인 것일 때만 쓴다 — 견주는 호스트는 카드 · 금고가 쓰는 것과 같은 함수로 읽는다.
+    const bound = sourceHostOf("postgres", src.url);
+    const first = await readSourceSecret(src.name, storeRef, false, bound);
     secretUser = first.username;
-    passwordFn = async () => (await readSourceSecret(src.name, storeRef)).password;
+    passwordFn = async () => (await readSourceSecret(src.name, storeRef, false, bound)).password;
   }
   const urlUser = typeof p.user === "string" && p.user !== "" ? p.user : undefined;
 
@@ -250,7 +262,7 @@ export async function resolvePgPoolSpec(src: DbSource): Promise<PgPoolSpec> {
   }
   if (passwordFn) out.password = passwordFn;
   else if (password) out.password = password;
-  return { config: out, secretRef: storeRef, userFromSecret: !urlUser && secretUser !== undefined };
+  return { config: out, secretRef: storeRef, userFromSecret: !urlUser && secretUser !== undefined, connectHost: sourceHostOf("postgres", src.url) };
 }
 
 // 테스트 전용 — 모듈 캐시 무효화.

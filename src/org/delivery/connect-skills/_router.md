@@ -46,7 +46,7 @@
 
 고른 앱의 `skill`(예: `liv-connect-slack`)을 불러 그 절차를 따른다. 스킬을 직접 부를 수 없는 AI 라면 그 스킬 파일을 읽고 따른다. 앱 스킬의 «길 고르기»가 `recommended` 길부터 시작한다 — 여기서 길을 다시 판정하지 않는다.
 
-코드 저장소(받아오고 올릴 열쇠 · 저장소 등록)는 `liv-connect-git` 이다 — `org_connect_status` 목록에는 없지만 사람이 말하면 그 스킬로 넘긴다.
+코드 저장소(받아오고 올릴 열쇠 · 저장소 등록)는 `liv-connect-git`, 데이터베이스(AI 가 조회할 DB 등록)는 `liv-connect-db` 다 — `org_connect_status` 목록에는 없지만 사람이 말하면 그 스킬로 넘긴다.
 
 ## 4. 목록에 없는 앱
 
