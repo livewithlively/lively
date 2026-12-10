@@ -26,6 +26,9 @@
 //         → apply 0번 · «나중에» 0번 · 다음 kick 에 다시 묻는다
 //    B12 «나중에» 적기 · 놓기 · 잡기 · 보이나 판정이 던져도 답은 그대로다(던지지 않는다 · 자리가 남지 않는다)
 //    B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다(kick 이 돌아오기 전) — 잡은 판마다 놓기는 한 번
+//   E. (#6066) 앱에서 로그인한 판은 묻지 않는다
+//    E1 askless 참 → 확인 창 없이 잡기 → 깔기 → 놓기 · 다시 하지 않는다 · 판정이 막으면 깔지 않는다
+//    E2 askless 가 참이 아니거나 던진다 → 묻는다          E3 배선 — askless 는 accountByApp · 묻는 판엔 [취소] 가 있다
 //   C. C1 · C2 · N1 줄 목록(firstRunRows) — 명령어 · 작업 폴더 · 웹에서 이 PC 쓰기(#6004), 도구 줄 없음
 //      C3 확인 창(autoToolConfirmSpec) — 기본 단추는 [나중에] · 워크스페이스를 적는다 · «화면이 요청한 작업» 꼬리가 없다
 //   D. 배선(main.mjs)
@@ -122,6 +125,7 @@ function rig(over = {}) {
     facts: () => (typeof s.facts === "function" ? s.facts() : s.facts),
     visible: over.visible || (() => s.visible),
     hold: over.hold || (() => { log.push(["hold"]); }),
+    ...(over.askless ? { askless: over.askless } : {}),
     confirm: over.confirm || (async (target) => { log.push(["confirm", target]); if (s.askGate) await s.askGate; return s.answer; }),
     declined: over.declined || (() => { log.push(["declined"]); }),
     apply: over.apply || (async (target) => { log.push(["apply", target]); if (s.gate) await s.gate; return s.result; }),
@@ -294,6 +298,23 @@ test("B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다 — kick �
 });
 
 // ── C. 줄 목록 ────────────────────────────────────────────────────────────
+test("E1 ★ (#6066) 앱에서 로그인한 판(askless) → 묻지 않고 곧바로 깐다 — 잡기 → 깔기 → 놓기 · 그 실행에서 다시 하지 않는다", async () => {
+  const r = rig({ askless: () => true });
+  assert.deepEqual(await r.slot.kick(), { ran: true, ok: true });
+  assert.deepEqual(r.log, [["hold"], ["apply", TARGET], ["release"]], "묻지 않는 판에서 확인 창을 띄웠거나 순서가 다르다");
+  assert.deepEqual(await r.slot.kick(), { ran: false, why: "tried" }, "한 실행에서 두 번 깐다");
+  //  조건이 안 맞으면 묻지 않는 판이어도 깔지 않는다(판정이 먼저다).
+  const no = rig({ askless: () => true }); no.s.facts = { ...FRESH, skipped: true };
+  assert.deepEqual(await no.slot.kick(), { ran: false, why: "skipped" });
+  assert.equal(no.n("apply"), 0);
+});
+test("E2 ★ (#6066) askless 가 참이 아니거나(거짓 · 참 같은 값 · 없음) 던지면 묻는다 — 모르면 묻는다", async () => {
+  for (const askless of [() => false, () => "true", () => 1, () => { throw new Error("x"); }, undefined]) {
+    const r = rig(askless ? { askless } : {});
+    await r.slot.kick();
+    assert.equal(r.n("confirm"), 1, `묻지 않았다: ${String(askless)}`);
+  }
+});
 test("C1 · C2 · N1 (#6004) 밟는 줄은 명령어 · 작업 폴더 · 웹에서 이 PC 쓰기(그 순서) — 도구 줄은 없다", () => {
   const rows = firstRunRows({ workRoot: "~/workspace" });
   assert.deepEqual(rows.map((r) => [r.id, r.status]), [["cli", "wait"], ["workroot", "wait"], ["node", "wait"]], "처음 설치가 웹에서 이 PC 쓰기를 켜지 않는다");
@@ -344,8 +365,10 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  판단 · 순서(보이나 → 잡기 → 묻기 → 깔기 → 놓기)는 auto-tool.mjs 가 한다(B 행). 여기는 그 칸들에 무엇을 이었나만 본다.
   assert.match(blk, /visible: \(\) => appWinVisible\(\) && !appWin\.isMinimized\(\),/, "숨긴 · 내린 창에도 묻는다");
   assert.match(blk, /hold: \(\) => \{ computerBusy = "tool-install"; pushComputerChange\(\); \},/);
-  assert.match(blk, /confirm: \(\) => dialog\.showMessageBox\(appWin, autoToolConfirmSpec\(\{ canCancel: !accountByApp \}\)\)\.then\(\(r\) => r\.response, \(\) => null\),/,
-    "네이티브 확인이 아니거나, 누른 단추 번호를 그대로 돌려주지 않는다(창 오류를 [취소] 로 읽으면 사람이 고르지 않은 취소가 남는다) · 또는 [취소] 를 줄 판을 가르지 않는다");
+  assert.match(blk, /confirm: \(\) => dialog\.showMessageBox\(appWin, autoToolConfirmSpec\(\{ canCancel: true \}\)\)\.then\(\(r\) => r\.response, \(\) => null\),/,
+    "네이티브 확인이 아니거나, 누른 단추 번호를 그대로 돌려주지 않는다(창 오류를 [취소] 로 읽으면 사람이 고르지 않은 취소가 남는다) · 또는 묻는 판에 [취소] 가 없다");
+  //  E3 (#6066) 묻지 않는 판은 앱의 로그인 하나뿐이다 — 다른 값(링크 · 다시 켬)이면 묻는다.
+  assert.match(blk, /askless: \(\) => accountByApp,/, "묻지 않는 판이 앱의 로그인이 아니다");
   assert.match(blk, /declined: \(\) => markSetupLater\(\),/, "[취소] 를 적지 않는다");
   //  N5 — 노드 상태: 이번 실행에서 읽은 적이 없으면 null(모름 → 묻지 않는다). 게이트웨이 박스면 묻지 않는다.
   assert.match(blk, /nodeRegistered: nodeKnown \? !!state\.nodeRegistered : null,/);

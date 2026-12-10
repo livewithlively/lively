@@ -2007,7 +2007,7 @@ async function loginStart({ mode, url } = {}) {
       if (!state.accountLoggedIn) return fail("로그인 정보를 이 앱에 저장하지 못했습니다. 다시 시도하세요.");
       //  넘겨받기는 계정과 워크스페이스 목록을 함께 준다 — 목록을 다시 묻지 않고 그것으로 고른다(하나면 곧장 그곳).
       if (r.handoff) { accountEmail = r.handoff.account.email; accountEmailFor = r.handoff.session.value; }
-      accountByApp = true;   // 사람이 이 앱에서 시작한 로그인이다 — 이 PC 설정 확인 창에 [취소] 를 두지 않는다
+      accountByApp = true;   // 사람이 이 앱에서 시작한 로그인이다 — 이 PC 준비를 묻지 않고 곧바로 시작한다(#6066 auto-tool askless)
     } else {
       // 워크스페이스 토큰 — 회사 서버, 또는 계정 로그인을 모르는 옛 계정 서버가 준 답. 이 컴퓨터에 저장하면 그 토큰으로 화면이 열린다.
       const gw = normGateway(cloud ? r.gateway : base);
@@ -2332,7 +2332,8 @@ async function computerSetupApply(arg) {
 //  실행 창을 없앤 뒤로(057502a95) 도구 설치는 설정 칸의 [설정 시작] 을 찾아 눌러야만 시작됐다 — 앱을 받아 처음 설정을 끝낸 사람이
 //   «라이블리 도구가 아직 설치되지 않았습니다» 를 봤다. 계정으로 워크스페이스에 들어온 직후 명령어가 없거나 노드가 등록된 적 없으면 한 번 묻고
 //   명령어 · 작업 폴더 · 웹에서 이 PC 쓰기를 밟는다(#6004 — AI 는 이 PC 에서 돈다).
-//  ⚠ 묻지 않고 깔지 않는다(CB14) — 입장은 앱 주소(lively://open)로도 일어나고, 그 링크는 누구나 만들어 보낼 수 있다. 그 판이면 [취소] 가 있다(accountByApp).
+//  ⚠ 묻지 않고 깔지 않는다(CB14) — 입장은 앱 주소(lively://open)로도 일어나고, 그 링크는 누구나 만들어 보낼 수 있다. 그 판이면 [취소] 가 있다.
+//   예외는 하나 — 사람이 이 앱에서 로그인을 시작한 판(accountByApp)은 묻지 않는다(#6066 — 고를 단추가 하나뿐인 창이었다).
 const autoTool = createAutoTool({
   //  사실은 그 자리에서 다시 잰다(파일 유무 — 싸다). 30초 폴링의 옛 값으로 판단하지 않는다.
   facts: () => ({
@@ -2347,7 +2348,10 @@ const autoTool = createAutoTool({
   visible: () => appWinVisible() && !appWin.isMinimized(),
   hold: () => { computerBusy = "tool-install"; pushComputerChange(); },
   //  네이티브 확인 — 워크스페이스 창에 붙여 띄우고, 사람이 누른 단추 번호를 그대로 돌려준다(창을 못 띄웠으면 null — «묻지 못했다»).
-  confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec({ canCancel: !accountByApp })).then((r) => r.response, () => null),
+  //  사람이 이 앱에서 로그인을 시작했으면 묻지 않고 곧바로 준비한다 — 그동안 화면은 소개 카드와 그 아래 진행 줄을 보인다(#6066).
+  //   링크로 들어온 판(누가 시작했는지 모른다)만 [설정하기] · [취소] 로 묻는다.
+  askless: () => accountByApp,
+  confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec({ canCancel: true })).then((r) => r.response, () => null),
   declined: () => markSetupLater(),
   apply: (target) => applySetup({ tools: [], target, rows: firstRunRows({ workRoot: tildePath(WORK_ROOT) }), still: () => sameLoginTarget(target, aiLoginTargetNow()) }),
   release: async () => {

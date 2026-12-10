@@ -127,7 +127,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
     "W8 ★ 셸 안에 선다(민낯으로 만들지 않는다) · 떠날 때 걷고 가져오기 셸을 푼다 · 종전 처음 설정을 함께 세우지 않는다");
   //  G3 — 켜는 자리: 표식을 단 뒤 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(이 탭은 이미 «모르는 화면» 으로 칠해진 뒤다). 직접 켜는 자리는 없다(G5 가 켠다).
   { const seg = wel.slice(wel.indexOf("(tab as any).ob = { importShell: true"), iOld);
-    ok(/\(tab as any\)\.ob = \{ importShell: true,[^\n]*\n\s*markActive\('connect'\);\s*\n\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n\s*return;/.test(seg)
+    ok(/\(tab as any\)\.ob = \{ importShell: true,[^\n]*\n\s*markActive\('connect'\);\s*\n\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n(?:\s*\/\/[^\n]*\n)*(?:\s*void maybeOpenIntroTour\(\);\s*\n)?\s*return;/.test(seg)
       && !/setObImport\(true\)/.test(MAIN),
       "G3 ★ 처음 설정 가지는 표식을 달고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(잠금을 직접 켜지 않는다)"); }
   ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: /.test(wel),

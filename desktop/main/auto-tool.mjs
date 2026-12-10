@@ -9,7 +9,10 @@
 //   온보딩을 다 끝냈는데 그 토글이 꺼져 있으면 AI 를 돌릴 곳이 없다. 그래서 묻는 때는 둘이다:
 //    · 명령어가 없는 PC
 //    · 명령어는 있는데 이 PC 가 웹에서 이 PC 쓰기에 한 번도 등록된 적이 없는 PC(노드 미등록). 등록됐는데 꺼져 있으면 사람이 끈 것이다 — 묻지 않는다.
-//  ★ [나중에] 는 없다(원준 2026-12-10). 사람이 앱의 [Lively 앱 열기] 로 로그인했으면 단추는 [설정하기] 하나다.
+//  ★ [나중에] 는 없다(원준 2026-12-10). 사람이 앱의 [Lively 앱 열기] 로 로그인했으면 단추는 [설정하기] 하나였다 —
+//  ★ (#6066, 원준 2026-12-11) 그 판은 이제 **묻지 않고 곧바로** 준비를 시작한다(askless). 고를 단추가 하나뿐인 창은 동의가 아니라 멈춤이었고,
+//   로그인 자체를 이 앱에서 사람이 시작했다. 그동안 워크스페이스 화면이 소개 카드를 띄우고 그 아래에 이 준비의 진행을 보인다(web/v2/intro-tour.ts).
+//   링크로 들어온 판(누가 시작했는지 모른다)은 그대로 [설정하기] · [취소] 로 묻는다.
 //
 //  ⚠ 묻지 않고 깔지 않는다 — 설치는 네이티브 확인 뒤에만 한다(#5650 «로그인은 로그인만» · desktop-core.test.mjs CB14).
 //   워크스페이스 입장은 앱 주소(lively://open)로도 일어나고 그 링크는 누구나 만들어 보낼 수 있다. 그 링크로 로그인된 계정(또는 앱을 다시 켜
@@ -74,6 +77,8 @@ export const ANSWER_CANCEL = 1;
  *  · facts()        지금의 사실 `{ target, cliFound, nodeRegistered, nodeSelfBox, boundGateway, skipped, busy }`
  *  · visible()      워크스페이스 창을 사람이 보고 있나 — 아니면 묻지 않는다(안 보이는 창에 확인을 띄우지 않는다)
  *  · hold()         «작업 중» 을 잡는다 — **판정과 같은 순간에**(kick 안에서 곧바로). 묻는 동안 다른 동작이 끼어들지 않게.
+ *  · askless()      묻지 않고 시작해도 되는 판인가(사람이 이 앱에서 로그인을 시작했다) — 참이면 confirm 을 부르지 않고 [설정하기] 로 친다.
+ *                   던지거나 참이 아니면 묻는다(모르면 묻는다).
  *  · confirm(target) 네이티브 확인 — 사람이 누른 단추 번호(ANSWER_*). 창을 못 띄웠거나 모르는 값이면 «묻지 못했다» 로 읽는다.
  *  · declined()     [취소] 를 적는다(다음 실행에서도 묻지 않게). 못 적어도 거절은 거절이다.
  *  · apply(target)  실제로 까는 일(main applySetup)
@@ -103,8 +108,10 @@ export function createAutoTool(d) {
       const target = f.target;
       const run = Promise.resolve().then(async () => {
         try {
-          let answer;
-          try { answer = await d.confirm(target); } catch { answer = null; }
+          let answer, askless = false;
+          try { askless = typeof d.askless === "function" && d.askless() === true; } catch { askless = false; }
+          if (askless) answer = ANSWER_INSTALL;
+          else { try { answer = await d.confirm(target); } catch { answer = null; } }
           if (answer !== ANSWER_INSTALL && answer !== ANSWER_CANCEL) return { ran: false, why: "unseen" };
           tried = true;
           if (answer === ANSWER_CANCEL) {
