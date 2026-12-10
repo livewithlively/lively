@@ -1956,7 +1956,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   }
   function blankPage(app: string): HTMLElement {
     const d = partDef(app as PartType);
-    const face = el('span', { class: 'pn-blank-ic', style: `--ac: var(--gi-c-${appColor(app)})` }, pnIcon(d.icon, 'pn-i')) as HTMLElement;
+    const face = el('span', { class: 'pn-blank-ic', style: `--ac: var(--gi-c-${appColor(app)})` }, pnIcon(glyphAt(d.icon, 26), 'pn-i')) as HTMLElement;   // 26px 칸 — 크기 규칙(glyphAt)
     const page = el('div', { class: 'pn-blank', 'data-app': app, role: 'region', 'aria-label': `${d.name} — 열린 탭 없음` }) as HTMLElement;
     if (app === 'web') {
       const input = el('input', { class: 'pn-blank-in', type: 'text', placeholder: '주소 또는 검색어', 'aria-label': '주소 또는 검색어', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
