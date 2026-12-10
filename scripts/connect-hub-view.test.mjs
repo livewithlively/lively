@@ -37,6 +37,10 @@
 //  ── 2026-12-10 원준(#6065 가져오기 — 한 페이지 · 단계 · 줄 오른쪽 끝 · 링크 판정은 걷었다) ──
 //  K1  ★ 웹 → 앱으로 넘기는 열쇠(꼴 · 소문자 · 겹침 · 12개 · 하나씩 버림)   K2 ★ 칸의 얼굴(체크 · 고름 · 연결됨이 앞선다 · 손볼 것)   K3 연결 전 아랫줄
 //  K4  ★ 처음 설정 띠(나중에 할게요 · 홈으로 · 준비 끝 · 팀 환영 · 경계)
+//  ── 데이터베이스도 골라 맡긴다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») ──
+//  PK3 ★ 연결 전(모름 포함) 데이터베이스 줄은 고를 수 있다 · 이미 연결된 줄 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸
+//  K5  ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류>(밑줄로 시작하는 _db 는 열쇠 꼴이 아니라 앱이 버린다) · 열쇠 꼴을 지난다
+//  K6  고른 데이터베이스 줄은 차례에서 데이터베이스 칸이 된다(맡길 때의 줄 글을 들고 간다)
 //  SF  (#6015 · 2026-12-10 원준) 끝내기 전에 받아 둘 승인이 남았나 — SF1 남음 · 빈 차례 → 그 AI  SF2 ★ 남은 승인 없음(null)  SF3 ★ 세션에 맡길 길 없음
 //      SF4 ★ 경계 — 차례에 승인 칸이 정확히 하나  SF5 앱 칸만 있는 차례 → 그 AI  SF6 ★ 이미 한 번 맡겼다  SF7 승인 칸이 맨 앞이 아닐 때
 //  RB  한 번에 하나 — RB1 처음엔 맨 앞에 말  RB2 ★ 앞 칸이 안 끝났으면 다음 말 없음  RB3 끝나면 다음 칸 · 앞 칸이 알림 재료  RB4 건너뛰기  RB5 전부 끝  RB6 넘김 = 내 차례  RB7 ★ 미리 끝난 칸은 건너간다
@@ -425,6 +429,24 @@ t("PK2 ★ 고를 수 없다 — 연결됨 · 연결 끝난 확인 필요 · 준
   for (const x of [tile({ tone: "on", linked: true }), tile({ tone: "half", linked: true }), tile({ tone: "soon" }), tile({ tone: "err" }), tile({ tone: "off", pane: "" }), tile({ kind: "data", tone: "off", pane: "_git" })]) {
     assert.equal(need().pickable(x), false, JSON.stringify(x));
   }
+});
+
+const DBT = (id, o) => ({ key: "db:" + id, kind: "data", icon: id, label: id, word: "연결 전", tone: "off", pane: "_db", ...o });
+t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸", () => {
+  assert.deepEqual([DBT("mysql"), DBT("neon", { tone: "unknown" })].map((x) => need().pickable(x)), [true, true]);
+  assert.deepEqual([DBT("postgres", { tone: "on", word: "1곳 연결됨" }), DBT("_", { tone: "err", word: "상태를 불러오지 못했어요" }), tile({ kind: "data", tone: "off", pane: "_git" })].map((x) => need().pickable(x)), [false, false, false]);
+  assert.deepEqual(need().tileFace(DBT("mysql"), { run: null, picked: false }), { state: "pick", mark: "check", sub: "연결 전", act: "" });
+  assert.equal(need().tileFace(DBT("mysql"), { run: null, picked: true }).state, "sel");
+  assert.equal(need().tileFace(DBT("postgres", { tone: "on", word: "1곳 연결됨" }), { run: null, picked: false }).mark, "ok");
+});
+t("K5 ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류> · 둘 다 열쇠 꼴을 지난다", () => {
+  const toks = [tile({ pane: "slack" }), tile({ key: "code:github", pane: "github" }), DBT("mysql"), DBT("gcloud")].map((x) => need().takeToken(x));
+  assert.deepEqual(toks, ["slack", "github", "db-mysql", "db-gcloud"]);
+  assert.deepEqual(need().takeKeys(toks.join(",")), toks, "넘기는 열쇠가 열쇠 꼴에서 버려진다");
+  assert.deepEqual(need().takeKeys("_db"), [], "옛 꼴(_db)은 열쇠가 아니다");
+});
+t("K6 고른 데이터베이스 줄은 차례의 데이터베이스 칸이 된다", () => {
+  assert.deepEqual(need().runPlan(null, [DBT("mysql", { label: "MySQL" })]), [{ key: "db:mysql", kind: "db", label: "MySQL", icon: "mysql", from: "연결 전" }]);
 });
 
 const AIT = (icon, label, tone) => ({ key: "ai:" + icon, kind: "ai", icon, label, word: "", tone, pane: "_ai" });
