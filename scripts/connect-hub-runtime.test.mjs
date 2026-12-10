@@ -97,7 +97,7 @@ if (!existsSync(path.join(ROOT, "web/v2/connect-hub.ts"))) { console.log("FAIL U
 //  없는 이름(고치기 전 코드의 resetHubRun 등)은 undefined 로 둔다 — 묶기에서 죽지 않고 행마다 빨갛게 떨어지게.
 const bundle = buildSync({
   //  hub-upload.ts 는 2026-12-10 에 생겼다 — 고치기 전 나무(SRC_ROOT)에 없으면 빈 것으로 묶는다(묶기에서 죽지 않고 행마다 빨갛게 떨어지게).
-  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: (existsSync(path.join(ROOT, "web/v2/hub-upload.ts")) ? "import * as U from './web/v2/hub-upload.ts';" : "const U = {};") + " import * as H from './web/v2/connect-hub.ts'; export { bgUploadRetry } from './web/v2/bg-upload.ts'; export const renderConnectHub = H.renderConnectHub, HUB_COPY = H.HUB_COPY, resetHubRun = H.resetHubRun, HUB_POLL_MS = H.HUB_POLL_MS, resetHubUpload = U.resetHubUpload; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -109,10 +109,15 @@ async function PAGE_MAIN() {
   //  파일 올리기는 XHR 로 나간다 — 가짜로 받아 적는다(putDelay 뒤 200).
   const puts = [];
   let putDelay = 30;
+  let putFail = null;   // { n, status } — 다음 n 건을 그 상태로 답한다(5xx = 일시 오류 · 4xx = 다시 보내도 같다)
   window.XMLHttpRequest = class {
     open(m, u) { this.m = m; this.u = String(u); }
     setRequestHeader() {}
-    send() { const u = new URL(this.u, location.href); puts.push(this.m + " " + u.pathname + u.search); setTimeout(() => { this.status = 200; this.responseText = "{}"; this.onload && this.onload(); }, putDelay); }
+    send() {
+      const u = new URL(this.u, location.href); puts.push(this.m + " " + u.pathname + u.search);
+      const bad = putFail && putFail.n > 0 ? (putFail.n--, putFail.status) : 0;
+      setTimeout(() => { this.status = bad || 200; this.responseText = "{}"; this.onload && this.onload(); }, putDelay);
+    }
   };
   const APP = (app, label, st, ready) => ({ app, label, app_ready: ready !== false, routes: [{ kind: "app", state: st }], recommended: 0, blocked_before: [] });
   const base = () => ({
@@ -167,7 +172,7 @@ async function PAGE_MAIN() {
     if (HUB.resetHubUpload && !o.keepUp) HUB.resetHubUpload();
     try { localStorage.removeItem("lively_ob_done"); } catch (_) { /* */ }
     document.getElementById("toasts").replaceChildren();
-    me(!!o.admin); location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
+    me(!!o.admin); if (o.userId) HUB.state.me.userId = o.userId; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
     cur = HUB.renderConnectHub(host, { mode, pane: o.pane || null, drive: o.drive ? o.drive.api : null, onDone: () => { log.done++; } });
@@ -685,9 +690,56 @@ async function PAGE_MAIN() {
   });
   await step("f8", async () => {
     srv = base(); srv.welcomeGetFail = true; await mount("onboarding", { files: true });
-    const s = fsnap(); const n0 = posts(PROG).length, x0 = puts.length;
+    const s = fsnap(); const n0 = posts(PROG).length, x0 = puts.length, l0 = posts(LIVP).length, w0 = gets(W);
     await pickFiles(["혼자-f8.txt"]); await sleep(300);
-    return { s, first: upSaves(n0)[0], last: upSaves(n0).slice(-1)[0], puts: puts.length - x0, after: fsnap() };
+    const r = { s, saves: upSaves(n0).length, puts: puts.length - x0, marks: posts(LIVP).slice(l0), reread: gets(W) - w0, after: fsnap() };
+    await press(q(".cnh-act")); await press(q(".cnh-act")); const f0 = posts(W).length; await press(q(".cnh-act"), 340);
+    r.sent = posts(W).slice(f0);
+    return r;
+  });
+  await step("f8b", async () => {
+    //  처음 읽기는 실패했고, 적기 전에 다시 읽으니 더 나아간 진행이 있다 — 그 위에 얹는다
+    srv = base(); srv.welcomeGetFail = true; await mount("onboarding", { files: true });
+    const st = fsnap().stage; const n0 = posts(PROG).length;
+    srv.welcomeGetFail = false; srv.progress = { at: "x", scene: "ai", state: { scene: "ai", name: "김하나", nameSet: true } };
+    await pickFiles(["다시읽기-f8b.txt"]); await sleep(300);
+    return { st, saves: upSaves(n0) };
+  });
+  await step("f12", async () => {
+    //  같은 문서에서 사람이 바뀌면 올린 수를 처음부터 센다 · 같은 사람이면 그대로다
+    srv = base(); await mount("onboarding", { files: true, userId: "u1" });
+    await pickFiles(["내것-f12.txt"]); await sleep(200);
+    await mount("onboarding", { files: true, keepUp: true, userId: "u1" }); const same = fsnap();
+    await mount("onboarding", { files: true, keepUp: true, userId: "u2" }); const other = fsnap();
+    return { same: { stage: same.stage, done: same.steps[0].done }, other: { stage: other.stage, done: other.steps[0].done, stat: other.files.stat, act: other.act.kind } };
+  });
+  await step("f13", async () => {
+    //  못 올린 것이 남아 있는 동안은 «다 올렸다» 를 남기지 않는다 — 다시 올려 다 올라가면 그때 남긴다
+    srv = base(); await mount("onboarding", { files: true });
+    const l0 = posts(LIVP).length, n0 = posts(PROG).length, x0 = puts.length;
+    putFail = { n: 1, status: 403 };
+    await pickFiles(["막힘-f13.txt", "통과-f13.txt"]); await sleep(400);
+    const failed = { marks: posts(LIVP).length - l0, stat: fsnap().files.stat, dones: upSaves(n0).map((b) => b.state.uploadDone) };
+    HUB.bgUploadRetry(); await sleep(400);
+    const r = { failed, marks: posts(LIVP).slice(l0), last: upSaves(n0).slice(-1)[0].state, stat: fsnap().files.stat, puts: puts.length - x0 };
+    //  일시 오류(5xx)는 스스로 다시 보낸다
+    await mount("onboarding", { files: true });
+    const l1 = posts(LIVP).length, x1 = puts.length;   // 화면을 세우며 나가는 프로필 요청 뒤부터 센다
+    putFail = { n: 1, status: 503 };
+    await pickFiles(["잠깐-f13.txt"]); await sleep(300);
+    const mid = { marks: posts(LIVP).length - l1, stat: fsnap().files.stat };
+    await sleep(2500); putFail = null;
+    r.auto = { mid, marks: posts(LIVP).slice(l1), puts: puts.length - x1, stat: fsnap().files.stat };
+    return r;
+  });
+  await step("f14", async () => {
+    srv = base(); await mount("onboarding", { files: true });
+    const before = document.querySelectorAll('body > input[type="file"]').length;
+    q('.cnh-sec[data-sec="files"] [data-up="files"]').click(); await sleep(20);
+    const open = document.querySelectorAll('body > input[type="file"]').length - before;
+    const inp = Array.from(document.querySelectorAll('body > input[type="file"]')).pop();
+    if (inp) inp.dispatchEvent(new Event("cancel")); await sleep(20);
+    return { open, left: document.querySelectorAll('body > input[type="file"]').length - before, saves: 0 };
   });
   await step("f9", async () => { srv = base(); await mount("normal"); return { files: !!q('.cnh-sec[data-sec="files"]'), up: host.querySelectorAll("[data-up], .cnh-up-drop").length, steps: host.querySelectorAll(".cnh-step").length }; });
 
@@ -1118,13 +1170,35 @@ t("F7 ★ 이미 올린 사람(웹에서 · 지난번에)은 AI 계정 단계부
   assert.deepEqual(r.sent, [{ name: null, next: "later", upload: "done" }]);
   assert.deepEqual({ puts: r.puts, saves: r.saves }, { puts: 0, saves: 0 });
 });
-t("F8 ★ 진행을 못 읽어도 파일 올리기는 선다 — 고르면 올라가고, 앞선 진행 없이 새로 적는다", () => {
+t("F8 ★ 진행을 못 읽어도 파일 올리기는 선다 — 고르면 올라가지만, 모르는 채로 진행을 적지는 않는다(더 나아간 자리를 덮지 않게). «다 올렸다» 와 끝내기는 그대로 간다", () => {
   const r = got("f8");
   assert.equal(r.s.stage, "files"); assert.equal(r.puts, 1);
-  assert.deepEqual(r.first, { scene: "name", state: { scene: "name", uploaded: 1, uploadDone: false } });
-  assert.deepEqual(r.last, { scene: "name", state: { scene: "name", uploaded: 1, uploadDone: true } });
-  assert.equal(r.after.act.kind, "next");
+  assert.equal(r.saves, 0, "★ 서버의 진행을 못 읽었는데 진행을 적었다 — 더 나아간 사람의 장면을 덮는다");
+  assert.ok(r.reread >= 1, "적기 전에 다시 읽어 보지 않았다");
+  assert.deepEqual(r.marks, [{ upload_done: true }]); assert.equal(r.after.act.kind, "next");
+  assert.deepEqual(r.sent, [{ name: null, next: "later", upload: "done" }], "★ 진행을 못 적었다고 올린 사실을 끝내기에 싣지 않았다");
 });
+t("F8b ★ 처음 읽기가 실패했어도 적기 전에 다시 읽는다 — 읽히면 그 진행(더 나아간 장면 · 다른 칸) 위에 얹는다", () => {
+  const r = got("f8b");
+  assert.equal(r.st, "files");
+  assert.deepEqual(r.saves[0], { scene: "ai", state: { scene: "ai", name: "김하나", nameSet: true, uploaded: 1, uploadDone: false } }, "★ 장면을 되돌렸거나 다른 칸을 지웠다");
+  assert.deepEqual(r.saves.map((b) => [b.scene, b.state.uploaded, b.state.uploadDone]), [["ai", 1, false], ["ai", 1, true]]);
+});
+t("F12 ★ 같은 문서에서 사람이 바뀌면 올린 수를 처음부터 센다 — 같은 사람이면 그대로다", () => {
+  const r = got("f12");
+  assert.deepEqual(r.same, { stage: "ai", done: true }, "같은 사람인데 올린 것을 잊었다");
+  assert.deepEqual(r.other, { stage: "files", done: false, stat: "", act: "skip" }, "★ 다른 사람이 올린 수를 내 것으로 읽는다");
+});
+t("F13 ★ 못 올린 것이 남아 있으면 «다 올렸다» 를 남기지 않는다 — 다시 올려 다 올라가면 그때 한 번 남긴다. 일시 오류는 스스로 다시 보낸다", () => {
+  const r = got("f13");
+  assert.equal(r.failed.marks, 0, "★ 못 올린 파일이 있는데 «다 올렸다» 를 남겼다(정리가 빠진 채 시작한다)");
+  assert.match(r.failed.stat, /2개 중 1개를 올리지 못했습니다/); assert.deepEqual(r.failed.dones, [false]);
+  assert.deepEqual(r.marks, [{ upload_done: true }]); assert.deepEqual([r.last.uploaded, r.last.uploadDone], [2, true]); assert.match(r.stat, /2개 올림/);
+  assert.equal(r.puts, 3, "올리기 요청 — 둘 + 다시 올린 하나");
+  assert.equal(r.auto.mid.marks, 0); assert.match(r.auto.mid.stat, /1개 올리는 중/);
+  assert.deepEqual(r.auto.marks, [{ upload_done: true }]); assert.equal(r.auto.puts, 2); assert.match(r.auto.stat, /1개 올림/);
+});
+t("F14 파일 고르기를 취소하면 세워 둔 입력 칸을 걷는다", () => assert.deepEqual(got("f14"), { open: 1, left: 0, saves: 0 }));
 t("F9 평상시 [외부 앱 연결] 화면에는 파일 올리기가 없다", () => assert.deepEqual(got("f9"), { files: false, up: 0, steps: 0 }));
 
 // ── 2026-12-10 원준 «외부앱 0개 연결하는거랑 건너뛰는거랑은 같은 작업인거잖아» ──

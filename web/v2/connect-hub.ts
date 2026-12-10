@@ -263,6 +263,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     inp.type = 'file'; inp.multiple = true; inp.hidden = true;
     if (dir) inp.setAttribute('webkitdirectory', '');
     inp.addEventListener('change', () => { takeFiles(upFromInput(inp)); inp.remove(); });
+    inp.addEventListener('cancel', () => inp.remove());   // 고르지 않고 닫았다 — 입력 칸을 남기지 않는다
     document.body.append(inp); inp.click();
   };
   const upDrop = el('div', { class: 'cnh-up-drop' },

@@ -301,6 +301,8 @@ if (!chrome) {
       cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
       for (let i = 0; i < 80; i++) { if (host.querySelector("#cnhAiList .ob-ai-go, #cnhAiList .ob-ai-ok")) break; await sleep(25); }
       await sleep(100);
+      //  2026-12-10 — 처음 설정의 첫 단계는 파일 올리기다. 이 시험은 AI 계정 단계부터 본다 — [건너뛰기] 로 지난다.
+      if (stage() === "files") { host.querySelector(".cnh-act").click(); await sleep(60); }
     };
     const q = (s) => host.querySelector(s);
     const stage = () => (q(".cnh") ? q(".cnh").dataset.stage || null : null);

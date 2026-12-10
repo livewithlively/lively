@@ -8,11 +8,19 @@
 //   · 진행(POST /api/ui/me/welcome/progress)의 uploaded · uploadDone — 다시 열어도 고른 수가 남는다. 다른 칸은 건드리지 않는다(lib/app-gate-rules.ts uploadProgress).
 //   · 프로필(POST /api/ui/me/liv-profile { upload_done })— 처음 설정을 이미 끝냈으면 진행 저장은 거절된다. 정리가 기다리는 신호는 이쪽이다.
 import { api } from '../core.js';
+import { wsKey } from '../lib/net.js';
+import { state } from '../lib/state.js';
 import { bgUploadAdd, bgUploadOnChange, bgUploadState, uploadVerdict, type BgUploadItem } from './bg-upload.js';
 import { laterUpload, readGateUpload, readPrior, uploadProgress, type GateUpload, type PriorProgress } from '../lib/app-gate-rules.js';
 
-/** 서버에서 읽은 진행 — 올린 수를 얹어 다시 적을 때의 바탕. 못 읽었으면 null. */
+/** 서버에서 읽은 진행 — 올린 수를 얹어 다시 적을 때의 바탕. 진행이 없으면 null. */
 let prior: PriorProgress | null = null;
+/** 서버의 진행을 읽었나(«진행 없음» 이라는 답도 읽은 것이다). ★ 못 읽은 채로는 진행을 적지 않는다 — 바탕 없이 적으면
+ *  더 나아간 사람의 장면 · 다른 칸을 덮는다(읽기가 한 번 실패했다고 자리를 잃게 하지 않는다). */
+let known = false;
+/** 이 값의 주인(워크스페이스 · 사람). 같은 문서에서 주인이 바뀌면 처음부터 다시 센다 — 남이 올린 수를 내 것으로 읽지 않는다. */
+let owner = '';
+const ownerNow = (): string => wsKey('lively-hub-upload') + ':' + String((state.me && state.me.userId) || '');
 let up: GateUpload = { uploaded: 0, uploadDone: false };
 /** 이 화면(문서)이 직접 줄 세운 수 — «다 올라갔나» 를 재는 근거(새로고침 전의 것은 이 문서가 모른다). */
 let page = 0;
@@ -25,18 +33,33 @@ export function hubUploadNow(): GateUpload { return up; }
 /** 값이 바뀔 때(고름 · 올라감 · 다 올라감) 부른다. 돌려주는 것은 그만 듣기. */
 export function hubUploadOnChange(fn: () => void): () => void { subs.add(fn); return () => { subs.delete(fn); }; }
 
+/** 서버의 진행을 읽어 바탕에 둔다. 돌려주는 것은 거기 적힌 올린 파일 — 못 읽었으면 null. */
+async function readServer(): Promise<GateUpload | null> {
+  try {
+    const w = await api('/api/ui/me/welcome') as { progress?: unknown } | null;
+    prior = readPrior(w?.progress); known = true;
+    return readGateUpload(prior?.state);
+  } catch (_) { return null; }
+}
 /** 서버의 진행을 읽어 맞춘다 — 웹에서 올렸거나 지난번에 올린 수가 여기서 온다. 못 읽으면 지금 값 그대로(끝내기 · 올리기를 막지 않는다). */
 export async function hubUploadLoad(): Promise<GateUpload> {
-  const w = await api('/api/ui/me/welcome').catch(() => null) as { progress?: unknown } | null;
-  const p = readPrior(w?.progress);
-  if (p) { prior = p; up = laterUpload(up, readGateUpload(p.state)); }
+  const me = ownerNow();
+  if (me !== owner) { resetHubUpload(); owner = me; }
+  const was = await readServer();
+  if (was) up = laterUpload(up, was);
   return up;
 }
 
+/** 진행에 올린 수를 남긴다 — 차례대로 하나씩(뒤에 부른 것이 앞의 것을 덮지 않게), 적는 순간의 값으로. */
+let saving: Promise<void> = Promise.resolve();
 function save(): void {
-  const body = uploadProgress(prior, up);
-  prior = body;   // 다음에 적을 때 방금 적은 것 위에 얹는다
-  void api('/api/ui/me/welcome/progress', { method: 'POST', body: JSON.stringify(body) }).catch(() => { /* 비치명 — 끝내기가 이 화면이 아는 값을 싣는다 */ });
+  saving = saving.then(async () => {
+    if (!known) await readServer();   // 처음 읽기가 실패했다 — 적기 전에 한 번 더 읽는다
+    if (!known) return;               // 여전히 모른다 — 적지 않는다. 끝내기가 이 화면이 아는 값을 싣고, «다 올렸다» 는 프로필로 간다
+    const body = uploadProgress(prior, up);
+    prior = body;                     // 다음에 적을 때 방금 적은 것 위에 얹는다
+    await api('/api/ui/me/welcome/progress', { method: 'POST', body: JSON.stringify(body) }).catch(() => { /* 비치명 */ });
+  });
 }
 /** 고른 것이 다 올라갔으면 그 사실을 남긴다(한 번). */
 function settle(): void {
@@ -72,4 +95,4 @@ export function hubUploadLine(): string {
 }
 
 /** 읽어 둔 값을 버린다(시험 · 계정이 바뀜). 올리던 것은 bg-upload 가 계속 올린다. */
-export function resetHubUpload(): void { prior = null; up = { uploaded: 0, uploadDone: false }; page = 0; }
+export function resetHubUpload(): void { prior = null; known = false; up = { uploaded: 0, uploadDone: false }; page = 0; owner = ''; }
