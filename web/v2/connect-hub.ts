@@ -21,6 +21,8 @@
 //  2026-12-09(원준) — 처음 설정 2단계는 **고르는 화면**(줄을 눌러 체크 · 아래 띠 [다음] → 창 → [시작하기]). 차례(자료 정리 승인 → 고른 앱)를
 //   **한 번에 하나씩** 같은 연결 세션에 맡기고, 연결하는 중의 왼쪽은 그 차례만 보인다. 연결이 끝난 줄(appLinked)은 늘 «연결 중» 보다 앞선다.
 //   깃허브 · 깃랩은 코드 저장소 묶음에만 선다(앱 줄처럼 세션에 맡긴다).
+//  2026-12-10(원준 · #6015) — 앱을 고르지 않고 끝내도([건너뛰기]) 자료 정리 승인이 남았으면 그 승인부터 받는다(seatFirst · 판정은 seatAtFinish).
+//   종전엔 [건너뛰기] 가 곧바로 처음 설정을 끝내 «한 번 더 로그인» 을 묻지 않았다.
 //  판정(무슨 줄 · 어느 단계 · 단계 단추 · [연결] 이 무엇을 하나 · 차례의 얼굴 · 끝낼 때 무엇을 보내나)은 lib/connect-hub-view.ts(순수)에 있다.
 //
 //  ── 지식 만들기(상민) 자리 ──
@@ -35,7 +37,7 @@ import { rowView } from '../lib/connect-routes-view.js';
 import { readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
   appLinked, connectWay, hubApps, hubCounts, hubFinishBody, hubLink, hubPane, hubSteps, hubTiles, hubView, pickable, planFaces, planItemDone, planSay,
-  rowFace, runBoard, runHead, runNotice, runPlan, seatFor, stageAction, SEAT_SUB,
+  rowFace, runBoard, runHead, runNotice, runPlan, seatAtFinish, seatFor, stageAction, SEAT_SUB,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubStage, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
 import { loadConnectStatus } from './connect-routes.js';
@@ -114,6 +116,8 @@ export const HUB_COPY = {
   pickNone: '연결할 앱을 골라 주세요', pickN: '개 골랐어요',
   //  [다음] 을 누르면 뜨는 창 — 짧게, 할 일만.
   mTitle: '차례로 연결해요', mCancel: '취소', mGo: '시작하기',
+  //  (#6015) 앱을 고르지 않고 끝내려는데 자료 정리 승인이 남았을 때의 창 제목 — 번호 셋은 같은 것을 쓴다.
+  mSeatOnly: '자료 정리 승인이 남았어요',
   //  2026-12-09 원준 — 아직 화면에 없는 «오른쪽 브라우저» 를 있는 것처럼 말하지 않는다(어디에 열리는지를 먼저 말한다). 꾸미는 말 없이 할 일만.
   mSeat: '에 한 번 더 로그인해 주세요', mSeatD: '워크스페이스 관리에 필요해요.',
   mDrive: 'AI가 페이지를 열고 직접 화면을 조작해요', mDriveD: '시작하면 오른쪽에 브라우저가 열려요.',
@@ -217,6 +221,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 차례 칸에 말을 넣는 중(한 번에 하나). */
   let sending = false;
   let modalOpen = false;
+  /** (#6015) 끝내기 전에 자료 정리 승인을 한 번 맡겼다 — 세션을 못 열었어도 다시 묻지 않는다(사람이 갇히지 않게). */
+  let seatTried = false;
 
   //  ★ 지난 화면이 남긴 차례 — 다 끝났거나 세션이 사라졌으면 가져오지 않는다(평상시 화면에 «연결 중» 이 남지 않게).
   if (planOver() || (RUN.sessionId && drive?.exists?.(RUN.sessionId) === false)) resetHubRun();
@@ -661,7 +667,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const logos = el('div', { class: 'cnh-modal-logos', 'aria-hidden': 'true' }, ...plan.slice(0, 7).map((it) => planIcon(it, true)));
       const box = el('div', { class: 'ov-box cnh-modal', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'cnhModalT' },
         logos,
-        el('h2', { class: 'cnh-modal-t', id: 'cnhModalT', text: `${plan.length}개를 ${HUB_COPY.mTitle}` }),
+        el('h2', { class: 'cnh-modal-t', id: 'cnhModalT', text: plan.every((it) => it.kind === 'seat') ? HUB_COPY.mSeatOnly : `${plan.length}개를 ${HUB_COPY.mTitle}` }),
         el('ol', { class: 'cnh-modal-pts' }, ...pts),
         el('div', { class: 'cnh-modal-a' }, cancel, ok)) as HTMLElement;
       const back = el('div', { class: 'ov-back ov-confirm-back cnh-modal-back' }, box) as HTMLElement;
@@ -705,6 +711,28 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   pickNext.onclick = () => { void pickGo(); };
   pickSkip.onclick = () => { void finish(); };
+
+  /**
+   * (#6015 · 2026-12-10 원준) 끝내기 전에 남은 자료 정리 승인 — 앱을 고르지 않고 [건너뛰기] 를 눌러도 그 승인은 받는다.
+   *  남았으면 창을 보이고, [시작하기] 면 승인 칸 하나를 차례에 올린다(도는 차례가 있으면 걷지 않고 뒤에 붙인다).
+   *  true — 지금은 끝내지 않는다(창이 떠 있다 · 취소했다 · 승인을 맡겼다). false — 남은 승인이 없다(그대로 끝낸다).
+   */
+  async function seatFirst(): Promise<boolean> {
+    if (!groups) return false;
+    const seat = seatAtFinish(seatFor(groups.ai, hl, HEADLESS_INLINE), { plan: RUN.plan, canDrive: !!drive, tried: seatTried });
+    if (!seat) return false;
+    if (modalOpen) return true;
+    const plan = runPlan(seat, []);
+    const ok = await planModal(plan, seat);
+    if (!ok || gone) return true;
+    seatTried = true;
+    if (planLive()) {
+      RUN.plan.push(plan[0]!);
+      if (RUN.sessionId) showRun(); else { paintRows(); paintPlan(); }
+      void advance();
+    } else startPlan(plan);
+    return true;
+  }
 
   /** 줄의 [연결] · 머리의 [연결 도와줘](t 없음) — 세션에 맡기거나, 맡길 수 없는 줄이면 그 줄의 상세를 연다. */
   async function begin(t: HubTile | null): Promise<void> {
@@ -813,6 +841,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const ok = await confirmDialog({ title: HUB_COPY.noAiTitle, lines: [...HUB_COPY.noAiLines], confirmText: HUB_COPY.start, cancelText: 'AI 계정 연결하기' });
       if (!ok) { go('ai'); return; }
     }
+    //  (#6015) 자료 정리 승인이 남았다 — 끝내기 전에 그 승인부터 맡긴다.
+    if (await seatFirst()) return;
     busy = true; actBtn.disabled = true; actBtn.textContent = HUB_COPY.starting; paintPick();
     try {
       //  웹에서 앱을 받는 동안 올린 파일 — 그 탭이 진행에 남겨 두었다. 못 읽으면 «올린 것 없음» 으로 간다(끝내기를 막지 않는다).
