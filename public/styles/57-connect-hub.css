@@ -59,8 +59,9 @@
 
 /* AI | 파일 */
 .cnh-duo { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 18px; margin-bottom: 26px; }
-/* AI 로그인 안내가 펼쳐져 AI 칸이 길어지면 파일 칸은 따라 늘지 않는다(빈 칸이 길게 남지 않게) */
-.cnh-duo:has(.ob-ai-open) { align-items: start; }
+
+/* AI 칸과 파일 칸은 늘 위 · 아래가 같다(원준 2026-12-11) — 안내가 펼쳐져도 둘이 함께 늘어난다 */
+.cnh-duo { align-items: stretch; }
 .cnh-ai .aiacct-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .cnh-panel { position: relative; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .cnh-panel.cnh-need { border: 2px solid var(--blue); padding: 17px 17px 15px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 8%, transparent); }
@@ -125,6 +126,7 @@
 .cnh-sync-ic svg { width: 21px; height: 21px; }
 .cnh-sync-m { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; font-size: 12.5px; line-height: 1.45; color: var(--ink-sub); word-break: keep-all; }
 .cnh-sync-m b { font-size: 13.5px; color: var(--ink); }
+.cnh-sync-m span { white-space: pre-line; }
 .cnh-sync-go { flex: none; }
 .cnh-sync + .cnh-auto { margin-top: 8px; }
 /* 자동으로 가져올 폴더 — 한 줄 */

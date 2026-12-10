@@ -66,6 +66,8 @@ export interface HubOpts {
   onDone?: () => void;
   /** 연결을 세션에 맡기는 길 — 없으면(브라우저로 연 웹) 고른 칸은 데스크톱 앱으로 넘긴다. */
   drive?: HubDrive | null;
+  /** 처음 설정 띠가 서거나 걷혔다 — 셸이 잠금을 다시 정한다(Hub.firstRun). */
+  onFirstRun?: () => void;
 }
 
 /**
@@ -87,6 +89,8 @@ export interface Hub {
   /** 다른 것을 연다(주소가 바뀌었다) — 화면을 새로 짜지 않는다. null 이면 상세를 닫는다. */
   select(pane: string | null): void;
   alive(): boolean;
+  /** 처음 설정 띠가 서 있나 — 서 있는 동안 셸은 다른 곳으로 못 가게 잠근다([나중에 할게요] · [홈으로]가 유일한 나가는 문 · 원준 2026-12-11). */
+  firstRun(): boolean;
   destroy(): void;
 }
 
@@ -122,7 +126,7 @@ export const HUB_COPY = {
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
   autoName: '자동으로 가져올 폴더',
   //  자동으로 가져올 폴더 정하기 — 한 번 올리기([폴더째 올리기])와 떨어진 줄. 내 컴퓨터의 경로를 정해 두고 계속 가져온다(원준 2026-12-11).
-  syncT: '자동으로 가져올 폴더', syncD: '내 컴퓨터의 폴더를 정해 두면, 거기에 넣거나 고친 파일을 계속 가져와요', syncGo: '폴더 경로 정하기', syncMore: '경로 더하기',
+  syncT: '자동으로 가져올 폴더', syncD: '내 컴퓨터의 폴더를 정해 두면,\n폴더에 있는 파일을 계속 가져와요', syncGo: '폴더 경로 정하기', syncMore: '경로 더하기',
   autoOn: '파일을 넣거나 고치면 자동으로 가져와요',
   autoStop: '그만 가져오기',
   autoWebHint: '자동으로 가져올 폴더는 Lively 앱에서 정할 수 있어요.',
@@ -173,6 +177,9 @@ export const HUB_COPY = {
   wAll: '준비가 끝났어요', wAllS: '언제든 왼쪽 가져오기로 다시 오면 이 화면 그대로예요.',
   wChecks: ['AI 연결', '파일 올리기', '쓰던 앱 연결'], wOpt: '선택',
   later: '나중에 할게요', home: '홈으로', starting: '준비하고 있어요…',
+  //  [나중에 할게요] 확인 — 아직 다 안 끝났고, 끝내면 이 안내로 돌아올 수 없다(원준 2026-12-11). 가져오기 자체는 언제든 된다.
+  laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.',
+  laterL2: '가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요.', laterGo: '끝내기', laterBack: '계속하기',
   guideTitle: '라이블리 화면은 이렇게 생겼어요', guideNote: '1분 40초 · 소리 없음 · 닫아도 [사용 가이드]에서 다시 볼 수 있어요',
   noAiTitle: 'AI 계정 없이 시작할까요?',
   noAiLines: ['AI 계정을 연결하지 않으면 올린 파일 정리와 자료 수집 뒤의 정리가 시작되지 않습니다.', '나중에 왼쪽 가져오기에서 언제든 연결할 수 있어요.'],
@@ -206,9 +213,19 @@ function tileIcon(t: HubTile): HTMLElement {
 }
 
 type HlState = { needed: boolean; ok: string[] };
-interface Loaded { groups: HubGroups; hl: HlState | null }
+interface Loaded { groups: HubGroups }
+/** 자료 정리 자리(헤드리스) — 칸을 그리는 데는 필요 없다. 따로 읽어 늦게 채운다(실측 1초 남짓 · #6065 원준 2026-12-11 «가져오기 로딩이 미친듯이 오래»). */
+function loadHl(): Promise<HlState | null> {
+  return api('/api/ui/me/headless').then((r: any): HlState => ({
+    needed: r?.needed === true,
+    ok: (Array.isArray(r?.harnesses) ? r.harnesses as any[] : []).filter((h) => h && h.connected && !h.failure).map((h) => String(h.key)),
+  })).catch(() => null);
+}
+/** 지난번에 읽은 칸 — 가져오기를 다시 열면 이걸 먼저 그리고 새로 읽어 바꾼다(같은 워크스페이스 · 같은 사람만). */
+let HUB_LAST: { who: string; groups: HubGroups; hl: HlState | null } | null = null;
+const hubWho = (): string => String(location.host) + ':' + String((state.me && (state.me as { userId?: unknown }).userId) || '');
 async function loadAll(): Promise<Loaded> {
-  const [ai, status, mine, repos, dbs, hl] = await Promise.all([
+  const [ai, status, mine, repos, dbs] = await Promise.all([
     api('/api/ui/me/ai-accounts').then((r: any) => visibleAiRows((Array.isArray(r?.accounts) ? r.accounts : []) as AiAccountRow[])).catch(() => null),
     loadConnectStatus().catch(() => null),
     loadMyApps(),
@@ -216,10 +233,6 @@ async function loadAll(): Promise<Loaded> {
     hasScope('admin')
       ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
-    api('/api/ui/me/headless').then((r: any): HlState => ({
-      needed: r?.needed === true,
-      ok: (Array.isArray(r?.harnesses) ? r.harnesses as any[] : []).filter((h) => h && h.connected && !h.failure).map((h) => String(h.key)),
-    })).catch(() => null),
   ]);
   return {
     groups: hubTiles({
@@ -227,7 +240,6 @@ async function loadAll(): Promise<Loaded> {
       apps: hubApps(status ? status.apps.map((a) => { const v = rowView(a); return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a) }; }) : null, mine),
       repos, dbs, canDb: hasScope('admin'),
     }),
-    hl,
   };
 }
 
@@ -1117,6 +1129,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!list.length) return;
     if (!drive) { openInApp(list); return; }
     if (counts().ai < 1) { reserved = true; paintSel(); needAi(); return; }
+    if (!hl) await hlWait;
+    if (gone || !groups) return;
     const seat = planLive() ? null : seatFor(groups.ai, hl, HEADLESS_INLINE);
     if (seat) seatTried = true;
     const plan = runPlan(seat, list);
@@ -1151,6 +1165,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 끝내기 전에 남은 자료 정리 승인(#6015). true — 지금은 끝내지 않는다. */
   async function seatFirst(): Promise<boolean> {
     if (!groups) return false;
+    if (!hl) await hlWait;
+    if (gone || !groups) return false;
     const seat = seatAtFinish(seatFor(groups.ai, hl, HEADLESS_INLINE), { plan: RUN.plan, canDrive: !!drive, tried: seatTried });
     if (!seat) return false;
     if (modalOpen) return true;
@@ -1211,35 +1227,55 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   helpBtn.onclick = () => { askFind(); };
 
-  /** 칸 상태만 다시 읽는다(AI 목록 · 열린 상세 · 세션은 건드리지 않는다). */
+  /** 처음 그릴 때 한 번 — 연 주소의 칸 · 팀이 이어 둔 앱 · 웹에서 넘어온 칸. */
+  let shown = false;
+  function firstShow(): void {
+    if (!groups) return;
+    shown = true;
+    if (firstRun) opts.onFirstRun?.();
+    aiAtLoad = hubCounts(groups).ai > 0;
+    //  처음 온 사람이 AI 도 없이 왔는데 이미 이어진 앱 — 팀이 이어 둔 것이다(초대받은 사람). 이 화면에서 새로 이은 것은 내 것이다.
+    if (firstRun && !aiAtLoad) teamKeys = new Set(groups.apps.filter((t) => t.linked || t.tone === 'on').map((t) => t.key));
+    const p = hubPane(wantPane, groups);
+    detail = p && p !== PANE_AI ? p : null;
+    paint();
+    if (p === PANE_AI) { try { secAi.scrollIntoView({ block: 'start' }); } catch (_) { /* 비치명 */ } }
+    //  웹에서 넘어온 칸 — 고른 채로 세우고 곧바로 시작한다(웹에서 이미 [앱에서 가져오기] 로 정했다 — 창을 다시 묻지 않는다).
+    if (pendingTake.length) {
+      const want = new Set(pendingTake); pendingTake = [];
+      for (const t of runTiles()) if (want.has(takeToken(t)) && pickable(t)) picked.add(t.key);
+      paintTiles(); paintSel();
+      if (picked.size) void selGoNow({ ask: false });
+    }
+  }
+  /** 자료 정리 자리 — 늦게 와도 된다. 차례를 정할 때(selGoNow · seatFirst)만 기다린다. */
+  let hlWait: Promise<HlState | null> = Promise.resolve(null);
+  function reloadHl(): void {
+    hlWait = loadHl().then((h) => {
+      if (gone || !h) return hl;
+      hl = h;
+      if (HUB_LAST && HUB_LAST.who === hubWho()) HUB_LAST.hl = h;
+      if (groups) { decorateAi(); if (planLive()) void advance(); }
+      return h;
+    });
+  }
+
+  /** 칸 상태만 다시 읽는다(AI 목록 · 열린 상세 · 세션은 건드리지 않는다). 처음 그리기는 칸 목록만 기다린다 —
+   *  처음 설정 진행(올린 수)과 자동 폴더 · 자료 정리 자리는 따로 읽어 오는 대로 채운다(#6065 로딩). */
   let reloading = false; let again = false;
   async function reloadTiles(): Promise<void> {
     if (gone) return;
     if (reloading) { again = true; return; }
     reloading = true;
     try {
-      const first = !groups;
-      const [r] = await Promise.all([loadAll(), first ? hubUploadLoad().catch(() => null) : Promise.resolve(null), first ? reloadFolders() : Promise.resolve()]);
+      reloadHl();
+      const r = await loadAll();
       if (gone) return;
       const hadAi = groups ? hubCounts(groups).ai : 0;
       groups = r.groups;
-      if (r.hl) hl = r.hl;
-      if (first) {
-        aiAtLoad = hubCounts(groups).ai > 0;
-        //  처음 온 사람이 AI 도 없이 왔는데 이미 이어진 앱 — 팀이 이어 둔 것이다(초대받은 사람). 이 화면에서 새로 이은 것은 내 것이다.
-        if (firstRun && !aiAtLoad) teamKeys = new Set(groups.apps.filter((t) => t.linked || t.tone === 'on').map((t) => t.key));
-        const p = hubPane(wantPane, groups);
-        detail = p && p !== PANE_AI ? p : null;
-        paint();
-        if (p === PANE_AI) { try { secAi.scrollIntoView({ block: 'start' }); } catch (_) { /* 비치명 */ } }
-        //  웹에서 넘어온 칸 — 고른 채로 세우고 곧바로 시작한다(웹에서 이미 [앱에서 가져오기] 로 정했다 — 창을 다시 묻지 않는다).
-        if (pendingTake.length) {
-          const want = new Set(pendingTake); pendingTake = [];
-          for (const t of runTiles()) if (want.has(takeToken(t)) && pickable(t)) picked.add(t.key);
-          paintTiles(); paintSel();
-          if (picked.size) void selGoNow({ ask: false });
-        }
-      } else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
+      HUB_LAST = { who: hubWho(), groups: r.groups, hl };
+      if (!shown) firstShow();
+      else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
       //  예약해 둔 칸 — AI 가 막 연결됐으면 이어서 시작한다.
       if (reserved && hadAi < 1 && hubCounts(groups).ai >= 1 && picked.size) void selGoNow({ ask: false });
       if (planLive()) void advance();
@@ -1261,6 +1297,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   async function finishOnce(later: boolean): Promise<void> {
     if (busy) return;
+    if (later) {
+      const ok = await confirmDialog({ title: HUB_COPY.laterT, lines: [HUB_COPY.laterL1, HUB_COPY.laterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack });
+      if (!ok || gone) return;
+    }
     if (!later && groups && hubCounts(groups).ai === 0) {
       const ok = await confirmDialog({ title: HUB_COPY.noAiTitle, lines: [...HUB_COPY.noAiLines], confirmText: HUB_COPY.home, cancelText: 'AI 계정 연결하기' });
       if (!ok) { needAi(); return; }
@@ -1275,6 +1315,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       try { if (state.me) { (state.me as { welcome_pending?: boolean }).welcome_pending = false; (state.me as { first_run?: boolean }).first_run = false; } } catch (_) { /* 비치명 */ }
       if (up.uploaded) startSetupWatch();
       firstRun = false;
+      opts.onFirstRun?.();
       //  가져오는 중인 차례는 그대로 둔다 — 처음 설정이 끝나도 가져오기는 이어진다(맨 위 한 줄이 남는다).
       skipShareGuideAuto();
       //  이 경로는 새 영상으로 안내를 마친다. 옛 안내와 자동 영상이 다음 접속에 다시 뜨지 않게 두 표식을 함께 남긴다.
@@ -1295,10 +1336,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const offFiles = bgUploadOnChange(() => { if (!gone && groups) { paintFiles(); paintWelcome(); } });
   const offFolders = folders ? folders.onChange(() => { void reloadFolders(); }) : null;
 
+  //  다시 열면 지난번 칸을 곧바로 그린다(같은 사람 · 평소 주소 · 처음 설정을 끝낸 사람 · 웹에서 넘어온 칸이 없을 때). 새로 읽으면 바뀐다.
+  //  처음 설정이 남은 사람은 «처음 왔을 때 AI 가 있었나 · 팀이 이어 둔 앱» 을 지난 값으로 정하면 안 된다 — 늘 새로 읽고 그린다.
+  if (!onb && !firstRun && !pendingTake.length && HUB_LAST && HUB_LAST.who === hubWho()) { groups = HUB_LAST.groups; hl = HUB_LAST.hl; firstShow(); }
+  void hubUploadLoad().catch(() => null).then(() => { if (!gone && groups) { paintFiles(); paintWelcome(); } });
+  void reloadFolders();
   void reloadTiles();
   return {
     select,
     alive: () => !gone && root.isConnected,
+    firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
       if (gone) return; gone = true;
       window.removeEventListener('focus', onFocus);

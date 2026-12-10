@@ -101,6 +101,8 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
+    //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
+    if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
     if (p === "/api/ui/me/headless") return srv.hlFail ? J({ error: "x" }, 500) : J(srv.hl);
     if (p === W && !post) return srv.welcomeGetFail ? J({ error: "x" }, 500) : J({ done: false, progress: srv.progress });
     if (p === W && post) return srv.finishFail ? J({ error: "서버가 바빠요" }, 500) : J({ ok: true });
@@ -171,14 +173,30 @@ async function PAGE_MAIN() {
   await step("p2", async () => { await mount("onboarding", { drive: mkDrive() }); return snap(); });
   await step("p3", async () => { srv = base(); srv.claude = false; await mount("onboarding", { drive: mkDrive() }); const r = snap(); srv = base(); return r; });
   await step("p4", async () => { await mount("normal", { first: true, drive: mkDrive() }); return snap(); });
+  await step("l1", async () => {
+    let release; srv = base(); srv.hang = new Promise((r) => { release = r; });
+    const t0 = Date.now(); await mount("normal", { drive: mkDrive() });
+    const r = { shown: q(".cnh-loading")?.hidden === true, tiles: qa(".cnh-tile").length, ms: Date.now() - t0 };
+    release(); srv = base(); await sleep(80);
+    return r;
+  });
   await step("p5", async () => { await mount("onboarding", { drive: mkDrive(), admin: true }); return { a: snap(), sameAsNormal: null }; });
 
   /* ── 처음 설정 끝내기 ── */
   await step("f1", async () => {
     srv = base(); srv.claude = false; const log = await mount("onboarding", { drive: mkDrive() }); const n0 = posts(W).length, p0 = posts('/api/ui/me/liv-profile').length;
-    await press(q(".cnh-w-btn"), 300);
+    const lockOn = cur.firstRun();
+    //  [나중에 할게요] → 가운데 확인 창. [계속하기] 면 그대로 남는다.
+    await press(q(".cnh-w-btn"), 120);
+    const cf = document.querySelector(".ov-confirm");
+    const ask = cf ? { title: cf.querySelector("h3").textContent, lines: Array.from(cf.querySelectorAll(".ov-confirm-line")).map((x) => x.textContent), btns: Array.from(cf.querySelectorAll(".ov-confirm-acts button")).map((b) => b.textContent) } : null;
+    if (cf) cf.querySelector(".ov-confirm-acts .btn-ghost").click(); await sleep(80);
+    const stay = { posts: posts(W).length - n0, hash: location.hash, lock: cur.firstRun() };
+    await press(q(".cnh-w-btn"), 120);
+    document.querySelector(".ov-confirm .btn-primary")?.click();
+    await sleep(300);
     const film = document.querySelector(".wf-modal"); const head = film && film.querySelector(".wf-head b");
-    const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, src: film?.querySelector('video')?.getAttribute('src'), head: head ? head.textContent : null, oldGuide: !!document.querySelector('.sg-back'), marks: posts('/api/ui/me/liv-profile').slice(p0), confirm: !!document.querySelector(".ov-confirm") };
+    const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, src: film?.querySelector('video')?.getAttribute('src'), head: head ? head.textContent : null, oldGuide: !!document.querySelector('.sg-back'), marks: posts('/api/ui/me/liv-profile').slice(p0), confirm: !!document.querySelector(".ov-confirm"), lockOn, lockOff: cur.firstRun() === false, ask, stay };
     if (film) film.querySelector(".wf-close").click();
     srv = base(); return r;
   });
@@ -370,8 +388,12 @@ t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
 t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
 
-t("F1 ★ [나중에 할게요] → 확인창 없이 끝내고 홈 · 온보딩 영상(기초)", () => {
-  assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: true, src: 'media/welcome-film.mp4', head: "라이블리 화면은 이렇게 생겼어요", oldGuide: false, marks: [{ share_guide_seen: true, welcome_film_seen: true }], confirm: false });
+//  원준 2026-12-11 — [나중에 할게요] 를 누르기 전까지 셸은 잠기고(firstRun), 누르면 가운데 확인 창 하나: 아직 안 끝났다 · 이 안내로 못 돌아온다.
+t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그대로) → [끝내기]로 끝내고 홈 · 온보딩 영상(기초) · 잠금 풀림", () => {
+  assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: true, src: 'media/welcome-film.mp4', head: "라이블리 화면은 이렇게 생겼어요", oldGuide: false, marks: [{ share_guide_seen: true, welcome_film_seen: true }], confirm: false,
+    lockOn: true, lockOff: true,
+    ask: { title: "처음 설정을 여기서 끝낼까요?", lines: ["아직 다 끝나지 않았어요. 지금 끝내면 이 안내 화면으로 다시 돌아올 수 없어요.", "가져오기는 나중에도 왼쪽 가져오기에서 할 수 있어요."], btns: ["계속하기", "끝내기"] },
+    stay: { posts: 0, hash: "#/welcome", lock: true } });
 });
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
   assert.deepEqual(got("f2"), { kind: "home", modal: "자료 정리 승인이 남았어요", posts: 0 });
@@ -453,10 +475,12 @@ t("D2 주소 #/connect/_git → 오른쪽 칸", () => assert.equal(got("d2").dra
 const q0 = (x) => String(x ?? "");
 //  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].
 //  줄이 이미 무엇을 하는지 말했으니 고른 뒤 다시 묻지 않는다.
+//  원준 2026-12-11 «가져오기 탭 로딩이 미친듯이 오래» — 처음 설정 진행(GET /me/welcome 실측 3초)과 자료 정리 자리(/me/headless 1초)를 기다리지 않고 칸을 그린다.
+t("L1 ★ 느린 진행 · 자료 정리 자리를 기다리지 않고 칸부터 그린다", () => { const r = got("l1"); assert.equal(r.shown, true, JSON.stringify(r)); assert.ok(r.tiles > 0, JSON.stringify(r)); });
 t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
-  assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면.*계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면, 폴더에 있는 파일을 계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));
