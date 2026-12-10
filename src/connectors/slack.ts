@@ -278,7 +278,7 @@ export function scopeHint(method: string, err: unknown, needed?: string): string
   if (missing.some((s) => UNOBTAINABLE_SCOPES.has(s))) {
     return `${what} 라이블리 슬랙 앱은 이 옛 권한을 받을 수 없어 다시 연결해도 풀리지 않습니다 — 공개 채널은 channels:history·channels:read 권한으로 모으니 그 권한이 있는 연결을 쓰세요.`;
   }
-  return `${what} [외부 앱 연결 ▸ Slack]에서 다시 연결하면 권한을 새로 받습니다 — 권한이 그대로면 다음 실행도 같은 자리에서 멈춥니다.`;
+  return `${what} [가져오기 ▸ Slack]에서 다시 연결하면 권한을 새로 받습니다 — 권한이 그대로면 다음 실행도 같은 자리에서 멈춥니다.`;
 }
 
 async function slackCall<T extends SlackEnvelope>(

@@ -186,7 +186,7 @@ async function graphGet(url: string, token: () => Promise<string>): Promise<unkn
 
 async function* backfill(opts?: BackfillOpts): AsyncIterable<RawItem> {
   const cfg = await resolveConnectorConfig("outlook");
-  if (!cfg.token_source) throw new Error("Outlook 수집기에 토큰 출처가 없습니다 — [외부 앱 연결 ▸ Outlook ▸ 자료 가져오기]로 켜세요(token_source=member:<id>).");
+  if (!cfg.token_source) throw new Error("Outlook 수집기에 토큰 출처가 없습니다 — [가져오기 ▸ Outlook ▸ 자료 가져오기]로 켜세요(token_source=member:<id>).");
   const token = async (): Promise<string> => {
     const r = await resolveMicrosoftTokenSource(cfg.token_source, microsoftVaultDeps);
     if (!r?.token) throw new Error(r?.warning ?? "Outlook 연결을 찾지 못했습니다");

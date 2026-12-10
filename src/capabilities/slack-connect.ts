@@ -137,7 +137,7 @@ const orgSlackCollectSet: Capability = {
     }
 
     if (!(await memberConnected(actor))) {
-      throw new HttpError(400, "먼저 [외부 앱 연결 ▸ Slack] 에서 내 계정을 연결하세요 — 자료 가져오기은 그 연결로 돕니다.");
+      throw new HttpError(400, "먼저 [가져오기 ▸ Slack] 에서 내 계정을 연결하세요 — 자료 가져오기은 그 연결로 돕니다.");
     }
     // 공개채널 수집기 — (#5999) 호출자의 것을 만들거나 켠다(구성원마다 하나 · 단위 관리). 남의 수집기를 갈아끼우지 않는다.
     await upsertCollector({

@@ -25,7 +25,7 @@ export interface GitlabVaultDeps {
   bearer: (secret: string) => Promise<string>;
 }
 
-const CONNECT = "— [외부 앱 연결 ▸ GitLab]에서 개인 액세스 토큰(read_api)을 저장하세요";
+const CONNECT = "— [가져오기 ▸ GitLab]에서 개인 액세스 토큰(read_api)을 저장하세요";
 
 export async function resolveGitlabTokenSource(
   source: string | undefined, host: string | undefined, deps: GitlabVaultDeps,

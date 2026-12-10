@@ -1,4 +1,4 @@
-// org_connect_register — 외부 앱 «앱 등록» 값을 한 곳에서 저장(#4970). [외부 앱 연결] ▸ 그 앱 ▸ 앱 등록 칸과 연결 스킬이 함께 쓴다.
+// org_connect_register — 외부 앱 «앱 등록» 값을 한 곳에서 저장(#4970). [가져오기] ▸ 그 앱 ▸ 앱 등록 칸과 연결 스킬이 함께 쓴다.
 //
 //  왜 따로 있나: 앱마다 저장 자리가 달랐다 — 노션·구글·리니어·아웃룩은 금고 한 줄(org_credential_set), 슬랙은 금고 + 연결 창구
 //   (MCP 서버 항목 — 관리 ▸ 도구 화면의 프리셋), 깃허브는 GitHub App 다섯 값(org_github_app_register · 화면 입력칸 없음).
@@ -85,7 +85,7 @@ const registerInput = {
 const orgConnectRegister: Capability = {
   name: "org_connect_register", title: "외부 앱 앱 등록 값 저장(관리자)",
   description:
-    "셀프호스트에서 외부 앱의 «앱 등록» 값(OAuth 클라이언트 · GitHub App)을 금고에 저장한다 — [외부 앱 연결] ▸ 그 앱 ▸ 앱 등록 칸과 같은 저장. " +
+    "셀프호스트에서 외부 앱의 «앱 등록» 값(OAuth 클라이언트 · GitHub App)을 금고에 저장한다 — [가져오기] ▸ 그 앱 ▸ 앱 등록 칸과 같은 저장. " +
     "app: slack(+ 슬랙 연결 창구도 함께) · notion · google · linear · outlook(관리자) · github(워크스페이스 관리, App ID·Client ID·Client secret·Private key·앱 주소 이름). " +
     "⚠ 비밀 값은 화면에서 넣게 하는 것이 원칙이다 — 대화로 받을 때는 사람에게 먼저 경고한다(연결 스킬 공통 규칙 6). 저장된 값은 다시 볼 수 없다. " +
     "이미 등록돼 있으면 덮어쓴다(바꾸기) — 그 전에 org_connect_registration 의 impact.replace 를 말한다. 매니지드·릴레이는 409. " +
@@ -246,7 +246,7 @@ const orgConnectUnregister: Capability = {
   name: "org_connect_unregister", title: "외부 앱 앱 등록 지우기(관리자)",
   description:
     "셀프호스트에서 등록해 둔 외부 앱 «앱 등록» 값을 금고에서 지운다(그 앱의 준비 판정이 읽는 칸 전부 — 구글 옛 칸 · 깃허브 앱 키 포함). " +
-    "그 뒤로는 라이블리 앱 길로 새로 연결하거나 다시 연결할 수 없고(다른 길 — Claude 커넥터·개인 토큰 — 은 그대로), [외부 앱 연결] 의 등록 칸이 다시 열린다. " +
+    "그 뒤로는 라이블리 앱 길로 새로 연결하거나 다시 연결할 수 없고(다른 길 — Claude 커넥터·개인 토큰 — 은 그대로), [가져오기] 의 등록 칸이 다시 열린다. " +
     "이미 된 연결·수집기·모은 자료는 지우지 않는다. 지운 값은 되살릴 수 없다. " +
     "⚠ 부르기 전에 org_connect_registration 의 impact.remove 를 사람에게 그대로 말하고 확인을 받는다. 매니지드는 409. " +
     "응답 deleted(지운 칸 수 — 0 이면 지울 것이 없었다) · app_ready(지운 뒤에도 준비면 서버 설정의 앱이 남았다). REST 등가: POST /api/ui/org/connect/unregister {app}.",

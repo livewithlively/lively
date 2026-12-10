@@ -63,7 +63,7 @@ const sha = (s: string): string => crypto.createHash("sha256").update(s).digest(
 const nowIso = (d: CoreDeps): string => new Date(d.now()).toISOString();
 
 // ── 갈고리 ──────────────────────────────────────────────────────────────────────────────
-const LINK_HINT = "라이블리 계정을 찾지 못했어요 — 라이블리 구성원 이메일이 슬랙 이메일과 같거나, 라이블리 [외부 앱 연결 ▸ Slack] 으로 이 슬랙 계정을 연결해야 슬랙에서 앱을 쓸 수 있어요.";
+const LINK_HINT = "라이블리 계정을 찾지 못했어요 — 라이블리 구성원 이메일이 슬랙 이메일과 같거나, 라이블리 [가져오기 ▸ Slack] 으로 이 슬랙 계정을 연결해야 슬랙에서 앱을 쓸 수 있어요.";
 
 export const slackHooks: BridgeTransportHooks<SlackMeta> = {
   transport: "slack_socket",

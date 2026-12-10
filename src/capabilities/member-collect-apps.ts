@@ -28,7 +28,7 @@ export const figmaCollectCapabilities = makeMemberTokenCollect({
   system: "figma", preset: "figma", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: FIGMA_TOKEN_KIND, appLabel: "Figma",
   label: "Figma — 내 파일의 코멘트",
   note: "[Figma 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 Figma 토큰으로 고른 파일의 코멘트를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
-  connectHint: "[외부 앱 연결 ▸ Figma]에서 개인 액세스 토큰을 저장하세요",
+  connectHint: "[가져오기 ▸ Figma]에서 개인 액세스 토큰을 저장하세요",
   scopeKeys: ["file_keys", "team_ids"], requireScope: true,
   scopeHint: "모을 피그마 파일 링크(또는 팀 id)를 하나는 넣어 주세요 — 피그마엔 목록이 없어서 링크로 범위를 정합니다.",
   outcome: "고른 파일의 코멘트가 자료함에 들어오고, 코멘트 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로).",
@@ -40,7 +40,7 @@ export const clickupCollectCapabilities = makeMemberTokenCollect({
   system: "clickup", preset: "clickup", instance: MEMBER_INSTANCE, credKind: CLICKUP_TOKEN_KIND, appLabel: "ClickUp",
   label: "ClickUp — 내 워크스페이스",
   note: "[ClickUp 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 ClickUp 토큰으로 워크스페이스의 작업·댓글을 가져옵니다(#2247). API Token 칸은 비워 두세요.",
-  connectHint: "[외부 앱 연결 ▸ ClickUp]에서 API 토큰을 저장하세요",
+  connectHint: "[가져오기 ▸ ClickUp]에서 API 토큰을 저장하세요",
   // ClickUp 은 구조 엔티티(스페이스·리스트·작업)라 자료함이 아니라 **프로젝트 탭의 미러**로 들어온다 — 문구가 그것을 말해야 한다.
   scopeKeys: ["include_list_ids", "exclude_list_ids"],
   outcome: "작업·댓글·시간기록이 프로젝트 탭의 미러로 들어온다(자료함이 아니다 — 구조 엔티티는 output_mode 로 못 바꾼다).",
@@ -53,7 +53,7 @@ export const zoteroCollectCapabilities = makeMemberTokenCollect({
   system: "zotero", preset: "zotero", instance: MEMBER_INSTANCE, perMember: true, credKind: ZOTERO_TOKEN_KIND, appLabel: "Zotero",
   label: "Zotero — 내 라이브러리",
   note: "[Zotero 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 Zotero API 키로 그 사람의 라이브러리(개인·그룹)에서 논문마다 서지·주석·노트를 모읍니다. 사람마다 하나씩 생깁니다. 키 칸은 비워 두세요.",
-  connectHint: "[외부 앱 연결 ▸ Zotero]에서 API 키를 저장하세요",
+  connectHint: "[가져오기 ▸ Zotero]에서 API 키를 저장하세요",
   //  비면 전체 — 이 키가 읽을 수 있는 라이브러리 전부(키가 울타리다). 좁히기는 라이브러리·컬렉션으로.
   scopeKeys: ["libraries", "collections"],
   optionKeys: ["include_annotations", "include_notes", "include_fulltext", "include_auto_tags"],
@@ -66,7 +66,7 @@ export const githubCollectCapabilities = makeMemberTokenCollect({
   system: "github", preset: "github", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: GITHUB_TOKEN_KIND, credAnyScope: true, appLabel: "GitHub",
   label: "GitHub — 내 저장소의 이슈·PR",
   note: "[GitHub 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 GitHub 연결로 고른 저장소의 이슈·PR 대화와 릴리스를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
-  connectHint: "[외부 앱 연결 ▸ GitHub]에서 계정을 연결하거나 토큰을 저장하세요",
+  connectHint: "[가져오기 ▸ GitHub]에서 계정을 연결하거나 토큰을 저장하세요",
   //  #2232 — requireScope 를 걷었다: 범위가 비면 커넥터가 «이 토큰이 보는 전부»를 열거한다(비공개 포함).
   //  고르기는 옵션이다 — 화면은 org_collect_scope_options 목록으로 좁히기를 «원하는 사람에게만» 보여 준다.
   scopeKeys: ["repos"],
@@ -83,7 +83,7 @@ export const gitlabCollectCapabilities = makeMemberTokenCollect({
   system: "gitlab", preset: "gitlab", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: GITLAB_TOKEN_KIND, credAnyScope: true, appLabel: "GitLab",
   label: "GitLab — 내 프로젝트의 이슈·MR",
   note: "[GitLab 자료 가져오기] 토글로 만들어진 가져오기 — 켠 사람의 개인 토큰(read_api)으로 고른 프로젝트의 이슈·MR 대화와 릴리스를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
-  connectHint: "[외부 앱 연결 ▸ GitLab]에서 개인 액세스 토큰(read_api)을 저장하세요 — 계정 로그인 토큰으로는 GitLab 이 자료 읽기를 막습니다",
+  connectHint: "[가져오기 ▸ GitLab]에서 개인 액세스 토큰(read_api)을 저장하세요 — 계정 로그인 토큰으로는 GitLab 이 자료 읽기를 막습니다",
   scopeKeys: ["projects"],   // #2232 — github 와 같은 결정: 비면 전체(membership=true 열거)
   optionKeys: ["include_mrs", "include_releases", "backfill_since"],
   scopeHint: "비워 두면 내 계정이 구성원인 프로젝트 전부를 가져옵니다 — 좁히려면 group/project 를 넣으세요(주소 그대로도 됩니다).",
@@ -101,7 +101,7 @@ export const linearCollectCapabilities = makeMemberTokenCollect({
   system: "linear", preset: "linear", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: LINEAR_APP_KIND, appLabel: "Linear",
   label: "Linear — 워크스페이스 이슈·문서",
   note: "[Linear 자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 라이블리 Linear 앱 연결로 이슈·댓글·문서를 모읍니다(#2247). 토큰 칸은 비워 두세요.",
-  connectHint: "[외부 앱 연결 ▸ Linear ▸ 자료 가져오기]를 켜서 Linear 화면에서 [허용]하세요",
+  connectHint: "[가져오기 ▸ Linear ▸ 자료 가져오기]를 켜서 Linear 화면에서 [허용]하세요",
   scopeKeys: ["teams"],
   optionKeys: ["include_documents", "backfill_since"],
   outcome: "이슈·댓글·문서가 자료함에 들어오고, 이슈 대화 증류기가 함께 준비된다(처음이면 켜진 채로 — 이미 있으면 그대로). 자격이 없으면 needs_connect 와 함께 Linear 동의 URL 을 준다(토글이 곧 연결).",
@@ -120,7 +120,7 @@ export const outlookCollectCapabilities = makeMemberTokenCollect({
   system: "outlook", preset: "outlook", instance: MEMBER_INSTANCE, perMember: true, unitManaged: true, credKind: MICROSOFT_KIND, appLabel: "Outlook",
   label: "Outlook — 내 메일",
   note: "[Outlook 자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 Outlook 연결로 메일을 모읍니다(#4211). 토큰 칸은 없습니다.",
-  connectHint: "[외부 앱 연결 ▸ Outlook]에서 [Outlook 연결]을 눌러 Microsoft 화면에서 [허용]하세요",
+  connectHint: "[가져오기 ▸ Outlook]에서 [Outlook 연결]을 눌러 Microsoft 화면에서 [허용]하세요",
   optionKeys: ["backfill_since"],
   outcome: "켠 사람의 메일(받은·보낸 편지함 등, 지운 편지함·정크·임시 보관함 제외)이 자료함에 들어온다. 자격이 없으면 needs_connect 와 함께 Microsoft 동의 URL 을 준다(토글이 곧 연결).",
   connectStart: async (actor) => { const c = await startMicrosoftConsent(actor); return { authorization_url: c.authorizationUrl ?? "" }; },

@@ -12,7 +12,7 @@ export interface NotionVaultReader {
   orgTokens(): Promise<Array<{ workspace_id: string; token: string | null }>>;
 }
 
-const RECONNECT = "— [외부 앱 연결 ▸ Notion ▸ 팀 자료로 모으기]에서 다시 연결하세요";
+const RECONNECT = "— [가져오기 ▸ Notion ▸ 팀 자료로 모으기]에서 다시 연결하세요";
 
 export async function resolveNotionTokenSource(source: string | undefined, vault: NotionVaultReader): Promise<NotionTokenResolution | null> {
   const s = String(source ?? "").trim();

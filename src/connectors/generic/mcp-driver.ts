@@ -145,7 +145,7 @@ export function makeMcpConnector(
       //  연결이 없거나 거절된 것은 «연결이 없습니다» 로 말한다 — 수집 단위 표가 이 수집기를 끊김으로 보고 다음 인증에 넘긴다
       //   (unit-plan.collectorAuthFailed).
       if (/OAuth 미연결|Unauthorized|\[HTTP 401\]|자격 없음/i.test(msg)) {
-        throw new Error(`${caller} 의 ${cfg.server} MCP 연결이 없습니다 — [외부 앱 연결]에서 다시 연결하세요 (${msg.slice(0, 200)})`);
+        throw new Error(`${caller} 의 ${cfg.server} MCP 연결이 없습니다 — [가져오기]에서 다시 연결하세요 (${msg.slice(0, 200)})`);
       }
       throw new Error(`${cfg.server} MCP ${c.tool} 호출 실패: ${msg.slice(0, 300)}`);
     }
@@ -153,7 +153,7 @@ export function makeMcpConnector(
       const body = errText(res.content);
       //  도구가 오류 답으로 인증 실패를 말하는 서버도 있다 — 던져진 예외와 같은 문장으로 맞춘다(끊김 판정).
       if (/\bunauthori[sz]ed\b|invalid[_ ]token|token (has )?expired|\b401\b/i.test(body)) {
-        throw new Error(`${caller} 의 ${cfg.server} MCP 연결이 없습니다 — [외부 앱 연결]에서 다시 연결하세요 (${body.slice(0, 200)})`);
+        throw new Error(`${caller} 의 ${cfg.server} MCP 연결이 없습니다 — [가져오기]에서 다시 연결하세요 (${body.slice(0, 200)})`);
       }
       throw new Error(`${cfg.server} MCP ${c.tool} 오류: ${body || "(본문 없음)"}`);
     }
