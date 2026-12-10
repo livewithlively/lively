@@ -853,7 +853,7 @@ test("L14 배선 — 메인: 입력 · 자리 · 창을 본 뒤 순서 함수에
   order('if (target.error) return fail("target", target.error);', "const run = aiLoginSlot.start(", "걸 곳이 없는데 시작한다");
   assert.match(fn, /const run = aiLoginSlot\.start\(\(r\) => aiLoginFlow\(\{\s*harness: v\.harness, purpose: v\.purpose, signal: r\.ctl\.signal,/, "순서 함수에 취소 신호 · 입력을 잇지 않는다");
   //  까는 일은 네이티브 확인이 적은 그 목록으로, 도구만.
-  assert.match(fn, /confirmInstall: \(\) => \{[\s\S]*?node: false, toolsOnly: true,[\s\S]*?return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service: spec\.label, tool: spec\.tool \}\)\);\s*\},/, "확인 창이 다르거나 도구만 까는 판이 아니다");
+  assert.match(fn, /confirmInstall: \(\) => \{[\s\S]*?const firstRun = !state\.cliFound;[\s\S]*?node: firstRun, toolsOnly: !firstRun,[\s\S]*?return confirmOnApp\(aiToolInstallConfirmSpec\(\{ rows, target: hostOf\(target\.gateway\), service: spec\.label, tool: spec\.tool \}\)\);\s*\},/, "(#6004 N3·N4 — 처음 설정이면 작업 폴더 · 웹에서 이 PC 쓰기까지) 확인 창이 다르거나 도구만 까는 판이 아니다");
   assert.match(fn, /install: async \(\) => \{\s*const done = await applySetup\(\{ tools, target, rows \}\);/, "확인 창에 적은 것과 다른 것을 깐다");
   //  올리는 곳 · 토큰은 workspaceLogin(target) 이 준 것, 대상 재확인은 처음 대상과 지금 대상을 견준다.
   assert.match(fn, /sameTarget: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\),/);

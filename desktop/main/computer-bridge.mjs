@@ -188,7 +188,7 @@ export function accountSwitchConfirmSpec({ current, next }) {
 export function autoToolConfirmSpec({ target }) {
   return { type: "question", buttons: ["설치", "나중에"], defaultId: 1, cancelId: 1, noLink: true,
     message: "이 컴퓨터에 라이블리 도구를 설치할까요?",
-    detail: `${target ? `워크스페이스: ${target}\n\n` : ""}이 컴퓨터의 AI 도구를 라이블리에 연결할 때 필요합니다. 나중에 설정의 내 컴퓨터에서 설치할 수 있습니다.` };
+    detail: `${target ? `워크스페이스: ${target}\n\n` : ""}라이블리 명령어를 설치하고 웹에서 이 PC 쓰기를 켭니다. 라이블리의 AI는 이 PC에서 실행됩니다.\n\n설정의 내 컴퓨터에서 언제든 바꿀 수 있습니다.` };
 }
 
 /** setupApply 전에 띄우는 확인 창 — **무엇을 까는지 전부** 적는다(줄 목록은 setupRows 와 같은 것). target = 연결할 워크스페이스 주소의 호스트. */

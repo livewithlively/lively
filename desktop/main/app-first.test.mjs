@@ -447,7 +447,8 @@ test("W4 ★ 계정 세션을 심는 자리는 하나 — httpOnly · 유한한 
   assert.match(sw, /enteredWorkspaces\.clear\(\);/);
   //  바꿔 심는 곳 — 넘겨받기(앱 주소)와 [브라우저에서 로그인] 둘뿐이다.
   assert.match(fnBody("routeDeepLink"), /await switchAccountSession\(x\.session\);/);
-  assert.match(fnBody("loginStart"), /await switchAccountSession\(\{ value: r\.accountSession, expiresIn: null \}\)/);
+  //  #6004 — [브라우저에서 로그인] 은 넘겨받은 세션(수명 포함)을, 기기 코드 길은 받은 값을 심는다. 한 자리에서 고른다.
+  assert.match(fnBody("loginStart"), /await switchAccountSession\(r\.handoff \? r\.handoff\.session : \{ value: r\.accountSession, expiresIn: null \}\)/);
   assert.equal(MAIN.split("switchAccountSession(").length - 1, 3, "세션을 바꿔 심는 곳이 늘었다 — 새 곳도 위 규약(코드 · 세션 비노출)을 지키는지 보고 이 수를 고친다");
 });
 
@@ -537,5 +538,16 @@ test("W9 ★ [브라우저에서 로그인] — 계정 서버에만 계정 세�
   const top = ls.indexOf("if (signedInOf(state)) { hideSignIn(); showMain(); return { ok: true }; }");
   assert.ok(top > 0 && top < ls.indexOf("deviceStart("), "로그인된 사람의 [브라우저에서 로그인] 이 로그인 창 · 브라우저 승인을 다시 띄운다");
   //  끝은 워크스페이스 화면이다.
-  assert.ok(ls.indexOf("await openSignedIn()") > plantAt && ls.indexOf("hideSignIn();", ls.indexOf("await openSignedIn()")) > 0, "로그인 뒤 워크스페이스 화면을 열고 로그인 창을 내리지 않는다");
+  assert.ok(ls.indexOf("await openSignedIn(") > plantAt && ls.indexOf("hideSignIn();", ls.indexOf("await openSignedIn(")) > 0, "로그인 뒤 워크스페이스 화면을 열고 로그인 창을 내리지 않는다");
+});
+
+test("EX7 (#6004) verifier 를 주면 함께 보낸다 — 앱의 브라우저 로그인이 받은 코드는 그 challenge 에 묶여 있다 · 안 주면 종전 그대로 {code}", async () => {
+  const sv = fakeServer({ "/app/v1/exchange": [200, EXCHANGED] });
+  const V = "v".repeat(43);
+  assert.equal((await exchangeCode({ base: "https://cp.test", code: HC, verifier: V, fetchImpl: sv.fetchImpl })).ok, true);
+  assert.deepEqual(sv.calls[0].body, { code: HC, code_verifier: V });
+  for (const verifier of [undefined, null, ""]) {
+    await exchangeCode({ base: "https://cp.test", code: HC, verifier, fetchImpl: sv.fetchImpl });
+    assert.deepEqual(sv.calls.at(-1).body, { code: HC }, `빈 verifier(${verifier}) 를 실었다`);
+  }
 });

@@ -4,7 +4,9 @@
 //   사람이 찾아 눌러야만 시작됐고, 앱을 받아 처음 설정을 끝낸 사람이 «라이블리 도구가 아직 설치되지 않았습니다» 를 봤다.
 //
 //  무엇을: 계정으로 워크스페이스에 들어온 직후, 명령어가 **아예 없는** PC 면 한 번 묻고(네이티브 확인) «명령어 설치 · 로그인 저장»
-//   한 줄만 밟는다. AI 도구 · 작업 폴더 · 웹에서 이 PC 쓰기는 하지 않는다(설정 칸에서 사람이 고른다).
+//   · 작업 폴더 등록 · 웹에서 이 PC 쓰기 켜기를 밟는다. AI 도구는 깔지 않는다(설정 칸 · AI 계정 연결에서 사람이 고른다).
+//  ★ 웹에서 이 PC 쓰기를 처음부터 켠다(원준 2026-12-10, #6004) — AI 는 중앙 컴퓨터가 아니라 그 사람의 PC 에서 돈다.
+//   온보딩을 다 끝냈는데 그 토글이 꺼져 있으면 AI 를 돌릴 곳이 없다.
 //
 //  ⚠ 묻지 않고 깔지 않는다 — 설치는 네이티브 확인 뒤에만 한다(#5650 «로그인은 로그인만» · desktop-core.test.mjs CB14).
 //   워크스페이스 입장은 앱 주소(lively://open)로도 일어나고 그 링크는 누구나 만들어 보낼 수 있다. 묻지 않으면 링크 하나로
@@ -40,9 +42,17 @@ export function autoToolPlan(o) {
   return { run: true };
 }
 
-/** 밟는 걸음(줄) — 한 줄뿐이다. applySetup 은 줄이 있는 걸음만 밟는다(도구 · 작업 폴더 · 노드 줄이 없다). */
-export function cliRows() {
-  return [{ id: "cli", label: "라이블리 명령어 설치 · 로그인 저장", status: "wait" }];
+/**
+ * 밟는 걸음(줄) — 명령어 · 작업 폴더 · 웹에서 이 PC 쓰기(그 순서). applySetup 은 줄이 있는 걸음만 밟는다(도구 줄이 없다).
+ *  작업 폴더를 노드보다 먼저 둔다 — 웹이 이 PC 에서 세션을 열 자리다. 줄 이름은 설정 칸의 줄(computer-bridge setupRows)과 같다.
+ */
+export function firstRunRows({ workRoot } = {}) {
+  const root = typeof workRoot === "string" && workRoot.trim() ? ` · ${workRoot.trim()}` : "";
+  return [
+    { id: "cli", label: "라이블리 명령어 설치 · 로그인 저장", status: "wait" },
+    { id: "workroot", label: `작업 폴더 등록${root}`, status: "wait" },
+    { id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" },
+  ];
 }
 
 /** 확인 창의 단추 번호 — computer-bridge.autoToolConfirmSpec 의 단추 순서와 같다([설치] · [나중에]). Esc 도 [나중에] 다(cancelId). */
