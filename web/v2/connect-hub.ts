@@ -109,9 +109,13 @@ export const HUB_COPY = {
   aiPd: '쓰고 있는 AI 계정으로 로그인합니다. 앱 가져오기와 지식 정리를 이 AI가 합니다.',
   //  처음 설정 — AI 칸만 밝히는 안내(2026-12-11 원준 «첫 온보딩 때는 AI 부분에만 스포트라이트 · 튜토리얼처럼 · AI 먼저 연결»)
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
+  //  처음 설정 따라하기(#6065) — 위 띠의 1 · 2 · 3 을 차례로 밝힌다
+  tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개 골라 한 번에 가져와요', tourSkip: '건너뛰기',
+  tourFolder: '폴더를 고르면 새로 생기는 파일도 계속 가져와요', tourBg: ' 설치는 뒤에서 계속돼요',
   //  파일 칸
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더를 고르면 안의 파일까지 다 가져와요.',
+  filesDropSApp: '문서 · 시트 · PDF · 슬라이드. 폴더를 고르면 새로 생기는 파일도 계속 가져와요.',
   filesPick: '파일 고르기', dirPick: '폴더 고르기', filesNone: '올릴 파일을 찾지 못했습니다.',
   filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
@@ -335,7 +339,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const upDrop = el('div', { class: 'cnh-drop' },
     svgNode('cnh-drop-ic', M_ICON.up),
     el('b', { text: HUB_COPY.filesDrop }),
-    el('div', { class: 'cnh-drop-s', text: HUB_COPY.filesDropS }),
+    el('div', { class: 'cnh-drop-s', text: folders ? HUB_COPY.filesDropSApp : HUB_COPY.filesDropS }),
     el('div', { class: 'cnh-drop-btns' },
       el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.filesPick, 'data-up': 'files', onclick: () => pickFiles(false) }),
       canDir ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.dirPick, 'data-up': 'dir', onclick: () => pickFiles(true) }) : null)) as HTMLElement;
@@ -383,7 +387,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   //  처음 설정 — AI 칸만 밝히고 나머지는 흐린다(AI 가 없는 동안). 안내는 AI 칸 바로 위 말풍선 하나 · [나중에] 는 밝힘만 걷는다(이 화면에 남는다).
   const spotLater = el('button', { class: 'cnh-coach-later', type: 'button', text: HUB_COPY.spotLater }) as HTMLButtonElement;
-  const coach = el('div', { class: 'cnh-coach', role: 'note' }, el('b', { class: 'cnh-coach-t', text: HUB_COPY.spotT }), spotLater) as HTMLElement;
+  const coachN = el('span', { class: 'cnh-coach-n', 'aria-hidden': 'true' }) as HTMLElement;
+  const coachT = el('b', { class: 'cnh-coach-t', text: HUB_COPY.spotT }) as HTMLElement;
+  const coachS = el('span', { class: 'cnh-coach-s' }) as HTMLElement;
+  const coach = el('div', { class: 'cnh-coach', role: 'note' }, coachN, el('span', { class: 'cnh-coach-m' }, coachT, coachS), spotLater) as HTMLElement;
   coach.hidden = true;
   const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('가져오기 상태를 불러오는 중')) as HTMLElement;
   const body = el('div', { class: 'cnh-body' }, coach, el('div', { class: 'cnh-duo' }, secAi, secFiles), secApps) as HTMLElement;
@@ -485,7 +492,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     wChecks.replaceChildren(...f.checks.map((c, i) => {
       const i2 = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
       if (c === 'done') i2.innerHTML = CHECK_SVG; else i2.textContent = String(i + 1);
-      return el('span', { class: 'cnh-ck', 'data-state': c }, i2, HUB_COPY.wChecks[i]!, i > 0 ? el('span', { class: 'cnh-ck-opt', text: HUB_COPY.wOpt }) : null);
+      return el('span', { class: 'cnh-ck', 'data-state': c, 'data-tour': tour && TOUR.indexOf(tour) === i && root.classList.contains('cnh-spot') ? 'true' : null }, i2, HUB_COPY.wChecks[i]!, i > 0 ? el('span', { class: 'cnh-ck-opt', text: HUB_COPY.wOpt }) : null);
     }));
     if (busy) return;
     wBtn.className = 'btn cnh-w-btn ' + (f.home ? 'btn-primary' : 'btn-ghost');
@@ -499,17 +506,74 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     aiChip.hidden = any;
     secAi.classList.toggle('cnh-need', !any);
     aiR.textContent = any ? HUB_COPY.aiOkR : HUB_COPY.aiNeedR;
-    paintSpot(!any);
+    paintSpot();
   }
-  /** 처음 설정에서 AI 가 아직 없으면 AI 칸만 밝힌다 — 나머지는 흐리고 inert(눌리지 않는다 · Tab 도 안 간다). AI 가 생기면 저절로 걷힌다. */
-  let spotOff = false;
-  function paintSpot(noAi: boolean): void {
-    const on = onb && firstRun && noAi && !spotOff && !!groups;
+  /* ── 처음 설정 따라하기(#6065) — 위 띠의 1 AI · 2 파일 · 3 쓰던 앱을 차례로 밝힌다. 밝힌 칸 말고는 흐리고 inert(눌리지 않는다 · Tab 도 안 간다).
+   *  · 이미 끝난 걸음은 건너뛴다(팀이 앱을 이어 둔 사람 · 지난번에 AI 까지 한 사람).
+   *  · AI 는 [연결] 을 누르고 앱이 설치를 시작하면(로그인 안내가 펼쳐지면) 곧바로 파일로 넘어간다 — 설치를 기다리지 않는다(원준 2026-12-11).
+   *    설치 · 로그인은 뒤에서 계속되고 브라우저는 앱이 연다. 코드로 로그인하는 AI 는 그 칸에서 할 일이 있어 연결될 때까지 머문다.
+   *  · 파일은 하나라도 올리거나 폴더를 정하면, 쓰던 앱은 [가져오기] 를 누르면 다음으로. [나중에] · [건너뛰기] 는 그 걸음만 넘긴다. */
+  type Tour = 'ai' | 'files' | 'apps';
+  const TOUR: Tour[] = ['ai', 'files', 'apps'];
+  const tourHost: Record<Tour, HTMLElement> = { ai: secAi, files: secFiles, apps: secApps };
+  let tour: Tour | null | undefined;           // undefined = 아직 정하지 않았다(칸을 읽기 전)
+  let aiBg = '';                               // 뒤에서 설치 중인 AI 이름
+  let filesTimer: ReturnType<typeof setTimeout> | undefined;
+  const filesDone = (): boolean => counts().files > 0 || bgUploadFiles().length > 0 || auto.length > 0;
+  const tourOver = (t: Tour): boolean => t === 'ai' ? counts().ai > 0 : t === 'files' ? filesDone() : counts().apps + counts().data > 0;
+  function tourNext(): void {
+    if (!tour) return;
+    const at = TOUR.indexOf(tour);
+    tour = TOUR.slice(at + 1).find((t) => !tourOver(t)) ?? null;
+    paintWelcome(); paintSpot();
+    if (tour) requestAnimationFrame(() => tourHost[tour!]?.scrollIntoView({ block: tour === 'apps' ? 'center' : 'nearest', behavior: 'smooth' }));
+  }
+  function placeCoach(): void {
+    if (coach.hidden || !tour) return;
+    const b = body.getBoundingClientRect(), r = tourHost[tour].getBoundingClientRect();
+    //  오른쪽 칸이면 말풍선이 화면 밖으로 나가지 않게 안으로 당기고, 꼬리는 칸의 왼쪽 위를 그대로 가리킨다.
+    const want = r.left - b.left, left = Math.max(0, Math.min(want, b.width - coach.offsetWidth));
+    coach.style.left = `${Math.round(left)}px`;
+    coach.style.setProperty('--tail', `${Math.round(want - left + 24)}px`);
+    coach.style.top = `${Math.round(r.top - b.top - coach.offsetHeight - 12)}px`;
+  }
+  function paintSpot(): void {
+    if (tour === undefined && groups && onb && firstRun) tour = TOUR.find((t) => !tourOver(t)) ?? null;
+    if (tour === 'ai' && counts().ai > 0) { tourNext(); return; }
+    if (tour === 'files' && filesDone() && !filesTimer) filesTimer = setTimeout(() => { filesTimer = undefined; if (!gone && tour === 'files') tourNext(); }, 1200);
+    const on = !!tour && !!groups && onb && firstRun;
     root.classList.toggle('cnh-spot', on);
     coach.hidden = !on;
-    for (const n of [welcome, head, lede, attn, qbar, webNote, secFiles, secApps]) n?.toggleAttribute('inert', on);
+    for (const n of [head, lede, attn, qbar, webNote]) n?.toggleAttribute('inert', on);
+    for (const t of TOUR) { tourHost[t].toggleAttribute('inert', on && t !== tour); tourHost[t].classList.toggle('cnh-lit', on && t === tour); }
+    if (!on) return;
+    const n = TOUR.indexOf(tour!) + 1;
+    coachN.textContent = String(n);
+    coachT.textContent = tour === 'ai' ? HUB_COPY.spotT : tour === 'files' ? HUB_COPY.tourFiles : HUB_COPY.tourApps;
+    const sub = tour === 'files' ? [aiBg ? aiBg + HUB_COPY.tourBg : '', folders ? HUB_COPY.tourFolder : ''].filter(Boolean).join(' · ')
+      : tour === 'apps' ? [aiBg && counts().ai === 0 ? aiBg + HUB_COPY.tourBg : '', HUB_COPY.tourAppsS].filter(Boolean).join(' · ') : '';
+    coachS.textContent = sub; coachS.hidden = !sub;
+    spotLater.textContent = tour === 'ai' ? HUB_COPY.spotLater : HUB_COPY.tourSkip;
+    requestAnimationFrame(placeCoach);
   }
-  spotLater.onclick = () => { spotOff = true; paintAiHead(); };
+  spotLater.onclick = () => { tourNext(); };
+  //  AI [연결] — 앱이 설치를 맡는 길이면(안내 걸음이 펼쳐진다) 기다리지 않고 파일로 넘어간다.
+  aiHost.addEventListener('click', (e) => {
+    if (tour !== 'ai') return;
+    const go = (e.target as HTMLElement | null)?.closest?.('.ob-ai-go');
+    const item = go?.closest('.ob-ai-item');
+    if (!item) return;
+    const name = item.querySelector('.ob-oc-t')?.textContent?.trim() || '';
+    let tries = 0;
+    const look = (): void => {
+      if (gone || tour !== 'ai') return;
+      //  앱이 설치를 맡는 길에만 있는 설치 막대(.ob-gs-inst)로 가른다 — 코드로 로그인하는 안내도 같은 걸음 목록을 써서 그것으로는 못 가른다.
+      if (item.querySelector('.ob-gs-inst')) { aiBg = name; tourNext(); return; }
+      if (++tries < 16) setTimeout(look, 250);
+    };
+    setTimeout(look, 150);
+  });
+  window.addEventListener('resize', placeCoach);
   const decorateAi = (): void => {
     if (!groups) return;
     for (const w of Array.from(aiHost.querySelectorAll<HTMLElement>('.ob-ai-item'))) {
@@ -574,6 +638,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         el('span', { class: 'cnh-auto-txt' }, el('b', { text: f.name, title: f.path }), ` · ${HUB_COPY.autoName}`),
         el('span', { class: 'cnh-auto-on', text: f.line || HUB_COPY.autoOn })),
       el('button', { class: 'cnh-auto-stop', type: 'button', title: HUB_COPY.autoStop, 'aria-label': `${f.name} ${HUB_COPY.autoStop}`, text: '✕', onclick: () => { void stopFolder(f); } }))));
+    if (tour === 'files') paintSpot();
   }
   async function reloadFolders(): Promise<void> {
     if (!folders) return;
@@ -715,7 +780,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     selGo.disabled = modalOpen || (!!drive && noAi && reserved);
   }
   selOff.onclick = () => { picked.clear(); reserved = false; paintTiles(); paintSel(); };
-  selGo.onclick = () => { void selGoNow(); };
+  selGo.onclick = () => { if (tour === 'apps') tourNext(); void selGoNow(); };
 
   /* ── 상세(오른쪽 칸) ── */
   function openDetail(t: HubTile): void {
@@ -1257,7 +1322,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     destroy(): void {
       if (gone) return; gone = true;
       window.removeEventListener('focus', onFocus);
-      offUpload(); offFiles(); offFolders?.();
+      offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); clearTimeout(filesTimer);
       if (poll) { window.clearInterval(poll); poll = 0; }
       dropRun();
       void aiList;

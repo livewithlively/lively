@@ -23,6 +23,7 @@
 .cnh-ck[data-state="cur"] { border-color: #fff; background: #fff; color: #1d2440; }
 .cnh-ck[data-state="cur"] i { background: #3d5afe; color: #fff; }
 .cnh-ck-opt { margin-left: 2px; font-weight: 500; opacity: .6; }
+.cnh-ck[data-tour="true"] { box-shadow: 0 0 0 3px color-mix(in srgb, #7c9bff 70%, transparent); }
 .cnh-welcome .cnh-w-btn { flex: none; border-color: rgba(255, 255, 255, .25); background: transparent; color: #fff; }
 .cnh-welcome .cnh-w-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .1); color: #fff; }
 .cnh-welcome .cnh-w-btn.btn-primary { border-color: #fff; background: #fff; color: #1d2440; }
@@ -58,21 +59,31 @@
 
 /* AI | 파일 */
 .cnh-duo { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 18px; margin-bottom: 26px; }
+/* AI 로그인 안내가 펼쳐져 AI 칸이 길어지면 파일 칸은 따라 늘지 않는다(빈 칸이 길게 남지 않게) */
+.cnh-duo:has(.ob-ai-open) { align-items: start; }
+.cnh-ai .aiacct-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .cnh-panel { position: relative; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .cnh-panel.cnh-need { border: 2px solid var(--blue); padding: 17px 17px 15px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 8%, transparent); }
 .cnh-panel.cnh-flash { box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 35%, transparent); transition: box-shadow 200ms ease; }
 /* 처음 설정 — AI 칸만 밝힌다(2026-12-11 원준 «AI 부분에만 스포트라이트 · 튜토리얼처럼»). 나머지는 흐리고 눌리지 않는다(connect-hub.ts paintSpot 의 inert).
    안내는 AI 칸 바로 위의 말풍선 하나 — 꼬리가 AI 칸을 가리킨다. */
-.cnh-coach { position: relative; display: flex; align-items: center; gap: 14px; width: fit-content; max-width: 100%; margin: 0 0 14px; padding: 10px 10px 10px 16px;
+.cnh-body { position: relative; }
+/* 말풍선은 밝힌 칸 바로 위로 옮겨 다닌다(connect-hub.ts placeCoach) — 흐린 칸 위에 떠 있어도 된다 */
+.cnh-coach { position: absolute; z-index: 4; left: 0; top: -60px; display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(560px, 100%); margin: 0; padding: 10px 10px 10px 12px;
   border-radius: 12px; background: var(--ink); color: var(--surface); font-size: 14px; line-height: 1.4; box-shadow: 0 10px 28px -12px rgba(var(--shadow-ink), .45); }
-.cnh-coach::after { content: ''; position: absolute; left: 30px; bottom: -6px; width: 12px; height: 12px; background: var(--ink); transform: rotate(45deg); border-radius: 2px; }
-.cnh-coach .cnh-coach-t { font-weight: 700; color: var(--surface); }   /* 페이지의 굵은 글 색(진한 글)을 받으면 말풍선 위에서 안 보인다 — 실측 2026-12-11 */
+.cnh-coach::after { content: ''; position: absolute; left: var(--tail, 24px); bottom: -6px; width: 12px; height: 12px; background: var(--ink); transform: rotate(45deg); border-radius: 2px; }
+.cnh-coach .cnh-coach-t { font-weight: 700; color: var(--surface); }
+.cnh-coach-n { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; background: var(--blue-fill); color: var(--on-fill); font-size: 12px; font-weight: 800; }
+.cnh-coach-m { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cnh-coach-s { font-size: 12px; opacity: .72; }   /* 페이지의 굵은 글 색(진한 글)을 받으면 말풍선 위에서 안 보인다 — 실측 2026-12-11 */
 .cnh-coach-later { all: unset; cursor: pointer; padding: 4px 10px; border-radius: 8px; font-size: 13px; color: inherit; opacity: .72; }
 .cnh-coach-later:hover { opacity: 1; background: color-mix(in srgb, var(--surface) 14%, transparent); }
 .cnh-coach-later:focus-visible { outline: 2px solid var(--surface); outline-offset: 1px; }
-.cnh.cnh-spot .cnh-welcome, .cnh.cnh-spot .cnh-hd, .cnh.cnh-spot .cnh-lede, .cnh.cnh-spot .cnh-note, .cnh.cnh-spot .cnh-attn-list, .cnh.cnh-spot .cnh-qbar,
-.cnh.cnh-spot .cnh-duo > [data-sec]:not([data-sec="ai"]), .cnh.cnh-spot .cnh-body > [data-sec] {   /* 바깥 칸만 — 안에 든 칸(코드 · 데이터베이스)까지 흐리면 두 번 흐려진다 */ filter: blur(2px); opacity: .32; pointer-events: none; user-select: none; -webkit-user-select: none; }
-.cnh.cnh-spot [data-sec="ai"] { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 28%, transparent), 0 18px 40px -18px rgba(var(--shadow-ink), .4); }
+/* 위의 띠(1 · 2 · 3)는 흐리지 않는다 — 지금 몇 번째인지 거기서 보인다 */
+.cnh.cnh-spot .cnh-hd, .cnh.cnh-spot .cnh-lede, .cnh.cnh-spot .cnh-note, .cnh.cnh-spot .cnh-attn-list, .cnh.cnh-spot .cnh-qbar,
+.cnh.cnh-spot .cnh-duo > [data-sec]:not(.cnh-lit), .cnh.cnh-spot .cnh-body > [data-sec]:not(.cnh-lit) {   /* 바깥 칸만 — 안에 든 칸(코드 · 데이터베이스)까지 흐리면 두 번 흐려진다 */ filter: blur(2px); opacity: .32; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.cnh.cnh-spot .cnh-lit { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 28%, transparent), 0 18px 40px -18px rgba(var(--shadow-ink), .4); }
+.cnh.cnh-spot .cnh-gal.cnh-lit { margin: -14px -14px 12px; padding: 14px; border-radius: 18px; background: var(--surface); }
 @media (prefers-reduced-motion: no-preference) {
   .cnh-welcome, .cnh-hd, .cnh-lede, .cnh-note, .cnh-attn-list, .cnh-qbar, .cnh [data-sec] { transition: filter .25s ease, opacity .25s ease, box-shadow .25s ease; } }
 .cnh-ph { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
@@ -366,13 +377,18 @@
 .cnh-ai-tick { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ok); color: var(--on-fill); }
 .cnh-ai-tick svg { width: 11px; height: 11px; }
 /* 로그인 칸 · 승인 칸이 펼쳐진 줄은 한 줄을 다 쓰고, 그 줄의 칸은 가로로 눕는다(승인을 마쳐 숨긴 칸은 세지 않는다). */
-.cnh-ai .ob-ai-item:has(> :nth-child(2):not(.ob-ai-hl)), .cnh-ai .ob-ai-item:has(> .ob-ai-hl:not(:has(.ob-ai-hl-ok))) { grid-column: 1 / -1; }
-.cnh-ai .ob-ai-item:has(> :nth-child(2):not(.ob-ai-hl)) .ob-ai-card, .cnh-ai .ob-ai-item:has(> .ob-ai-hl:not(:has(.ob-ai-hl-ok))) .ob-ai-card { flex-direction: row; justify-content: flex-start; min-height: 60px; padding: 9px 12px; text-align: left; }
-.cnh-ai .ob-ai-item:has(> :nth-child(2):not(.ob-ai-hl)) .ob-ai-txt, .cnh-ai .ob-ai-item:has(> .ob-ai-hl:not(:has(.ob-ai-hl-ok))) .ob-ai-txt { align-items: flex-start; }
-.cnh-ai .ob-ai-item:has(> :nth-child(2):not(.ob-ai-hl)) .ob-ai-act, .cnh-ai .ob-ai-item:has(> .ob-ai-hl:not(:has(.ob-ai-hl-ok))) .ob-ai-act { margin-left: auto; }
+/* 로그인 안내가 펼쳐진 줄(.ob-ai-open — onboarding-ai.ts 가 붙인다)은 한 줄을 다 쓰고, 그 줄의 칸은 가로로 눕는다.
+   ⚠ :has() 안에 :has() 를 넣으면 규칙 전체가 버려진다 — 그래서 안내가 좁은 칸 안에 세로로 찌그러졌었다(2026-12-11 원준 캡처). 붙은 표지로만 고른다. */
+.cnh-ai .ob-ai-item.ob-ai-open { grid-column: 1 / -1; }
+.cnh-ai .ob-ai-item.ob-ai-open .ob-ai-card { flex-direction: row; justify-content: flex-start; min-height: 60px; padding: 9px 12px; text-align: left; }
+.cnh-ai .ob-ai-item.ob-ai-open .ob-ai-txt { align-items: flex-start; }
+.cnh-ai .ob-ai-item.ob-ai-open .ob-ai-act { margin-left: auto; }
+/* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
+.ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 320px; margin-top: 4px; }
+.ob-gs-inst-t { font-size: 12.5px; color: var(--ink-sub); }
+.ob-gs-bar { height: 6px; border-radius: 3px; background: var(--bg-tint-2); overflow: hidden; }
+.ob-gs-bar i { display: block; height: 100%; width: 12%; border-radius: 3px; background: var(--blue); transition: width .6s ease; }
 .cnh-ai .ob-ai-note { grid-column: 1 / -1; }
-/* 승인을 마친 줄의 긴 초록 글은 걷는다 — 표(자료 정리)가 대신 말한다. */
-.cnh-ai .ob-ai-hl:has(.ob-ai-hl-ok) { display: none; }
 .cnh-ai-chips { display: flex; gap: 4px; }
 .cnh-ai-chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
 /* AI 로고 칸(차례 · 창) — 앱 로고 칸(.svc-tile)과 같은 크기 · 무채 바탕. */
