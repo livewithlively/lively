@@ -52,11 +52,40 @@ export async function setSessionLoginLeaseAllowed(allowed: boolean, ctx: { actor
   await audit("org_runtime_config", "1", "context_job_session_login", before, allowed, ctx.actor, ctx.source);
   return true;
 }
-async function defaultSessionLease(memberId: string): Promise<string | null> {
-  if (!(await sessionLoginLeaseAllowed())) return null;
+const leaseKey = async (memberId: string): Promise<string> => `${(await import("../terminal/catalog.js")).tenantSlug() ?? ""}|${memberId}`;
+/**
+ * 배차 경로의 세션 로그인 빌리기 — 갱신을 **기다리지 않는다**(background). 모자라면 뒤에서 갱신을 시작해 두고 지금은 null 을 돌려준다.
+ *  그동안 sessionLeasePending 이 참이라 배차 쪽이 그 판을 «자격 없음» 으로 끝내지 않고 다음 틱으로 넘긴다(task-scheduler).
+ */
+/** (시험 이음매) 워크스페이스 스위치를 먼저 보고, 켜져 있을 때만 빌린다 — 스위치가 꺼졌으면 세션 로그인을 읽지도 않는다. */
+export function gatedSessionLease(allowed: () => Promise<boolean>, lease: SessionLease): SessionLease {
+  return async (memberId) => ((await allowed().catch(() => false)) ? lease(memberId) : null);
+}
+const defaultSessionLease: SessionLease = gatedSessionLease(sessionLoginLeaseAllowed, async (memberId) => {
   const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js");
-  const { tenantSlug } = await import("../terminal/catalog.js");
-  return claudeSessionAccessToken(memberId, undefined, `${tenantSlug() ?? ""}|${memberId}`);
+  return claudeSessionAccessToken(memberId, undefined, await leaseKey(memberId), { background: true });
+});
+/** 이 구성원의 세션 로그인 토큰을 지금 뒤에서 갱신하는 중인가 — 참이면 «자격 없음» 이 아니라 «곧 생긴다» 다. */
+export async function sessionLeasePending(memberId: string): Promise<boolean> {
+  const { sessionLeaseRefreshing } = await import("../terminal/session-login-lease.js");
+  return sessionLeaseRefreshing(await leaseKey(memberId));
+}
+/**
+ * 이 구성원에게 샌드박스 판이 쓸 자격이 **있나**(읽기만) — 하네스 고르기가 쓴다. 빌려 주기(sandboxLeaseFor)와 달리 갱신을 일으키지 않는다.
+ *  claude 는 자료 정리 승인 또는 세션 로그인(워크스페이스가 켰을 때), codex 는 저장된 자격.
+ */
+export async function sandboxCredPresent(
+  t: { requester: string; harness: string },
+  lookup: Lookup = defaultLookup, stateOf: StateOf = defaultStateOf,
+  sessionPresent: (memberId: string) => Promise<boolean> = async (id) => {
+    if (!(await sessionLoginLeaseAllowed())) return false;
+    return (await import("../terminal/session-login-lease.js")).claudeSessionLoginPresent(id);
+  },
+): Promise<boolean> {
+  if (await sandboxLeaseFor(t, lookup, stateOf, async () => null)) return true;
+  if (t.harness !== "claude") return false;
+  if ((await stateOf(t.requester).catch(() => null)) !== "active") return false;
+  return sessionPresent(t.requester).catch(() => false);
 }
 async function defaultStateOf(id: string): Promise<string | null> {
   const { getMember } = await import("../org/store/members.js");

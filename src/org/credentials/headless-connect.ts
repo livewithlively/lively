@@ -305,11 +305,17 @@ export function headlessNeedOf(o: {
    *  따로 승인할 것이 없다. 모르거나(null) 없으면(false) 종전 판정. claude 만 해당한다.
    */
   sessionLogin?: boolean | null;
+  /**
+   * 승인 없이(세션 로그인으로) 돈 내 작업이 **최근에 자격 때문에 실패했고 그 뒤 성공이 없다** — 그러면 «세션 로그인으로 돈다» 고
+   *  말하지 않는다(격리 리뷰 2026-12-10: 세션 로그인의 토큰이 판에서 받아들여지는지는 실제로 재지 못한 길이다. 실패하는데 화면이
+   *  «따로 연결하지 않아도 됩니다» 라고 하면 그 사람은 고칠 길을 모른다). 종전 판정으로 내려가 승인을 권한다.
+   */
+  sessionFailing?: boolean;
 }): { needed: boolean; reason: HeadlessNeedReason } {
   if (o.connected) return o.failing ? { needed: true, reason: "failing" } : { needed: false, reason: "stored" };
-  //  내 계정으로 도는 경우(모름 포함) — 세션 로그인이 있으면 그것으로 돈다.
+  //  내 계정으로 도는 경우(모름 포함) — 세션 로그인이 있으면 그것으로 돈다. 그 길이 실패하고 있으면 아니다.
   const runsAsMe = o.lanesNamingMe == null || o.lanesNamingMe > 0 || !o.runner || o.runner === o.me;
-  if (runsAsMe && o.sessionLogin === true) return { needed: false, reason: "session_login" };
+  if (runsAsMe && o.sessionLogin === true && !o.sessionFailing) return { needed: false, reason: "session_login" };
   if (o.lanesNamingMe == null) return { needed: true, reason: "unknown" };
   if (o.lanesNamingMe > 0) return { needed: true, reason: "lane_names_me" };
   if (!o.runner) return { needed: true, reason: "no_runner" };
@@ -322,10 +328,13 @@ export function headlessNeedOf(o: {
  *  공용 계정(이 서버에 Claude 계정이 하나뿐인 박스 · 맥 키체인)은 «그 사람의 로그인» 이 아니라 false 다(빌려 주지도 않는다 —
  *  terminal/session-login-lease 와 같은 선). 워크스페이스가 껐으면 false.
  */
-export async function claudeSessionLoginOf(memberId: string): Promise<boolean | null> {
+export async function claudeSessionLoginOf(memberId: string, allowed?: boolean): Promise<boolean | null> {
   try {
-    const { sessionLoginLeaseAllowed } = await import("../../node/sandbox-credentials.js");
-    if (!(await sessionLoginLeaseAllowed())) return false;
+    if (allowed === false) return false;
+    if (allowed === undefined) {
+      const { sessionLoginLeaseAllowed } = await import("../../node/sandbox-credentials.js");
+      if (!(await sessionLoginLeaseAllowed())) return false;
+    }
     const { aiAccountStatus } = await import("../../terminal/profiles.js");
     const rows = await aiAccountStatus({ userId: memberId, email: "", scopes: [], projects: [] } as never);
     const row = rows.find((a) => a.key === "claude");
@@ -444,27 +453,56 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
       const c = headlessCredentialRow(runnerCreds, h);
       return [h, c?.has_secret && c.updated_at ? new Date(c.updated_at as unknown as string).toISOString() : null];
     }))) : {};
-  const lanesNamingMe = await lanesNaming(user.memberId).catch(() => null);
-  //  (#5999 «B 방식») Claude 세션 로그인 — 내 것, 그리고 실행 계정이 다른 사람이면 그 사람 것.
-  const mySession = await claudeSessionLoginOf(user.memberId);
-  const runnerSession = member && member !== user.memberId ? await claudeSessionLoginOf(member) : null;
+  //  (#5999 «B 방식») Claude 세션 로그인 — 내 것, 그리고 실행 계정이 다른 사람이면 그 사람 것. 서로 독립이라 함께 묻는다(화면이 자주 읽는다).
+  const sessionAllowed = await import("../../node/sandbox-credentials.js").then((m) => m.sessionLoginLeaseAllowed()).catch(() => false);
+  const [lanesNamingMe, mySession, runnerSession, lastOk] = await Promise.all([
+    lanesNaming(user.memberId).catch(() => null),
+    claudeSessionLoginOf(user.memberId, sessionAllowed),
+    member && member !== user.memberId ? claudeSessionLoginOf(member, sessionAllowed) : Promise.resolve(null),
+    lastSuccessAt(user.memberId),
+  ]);
   return {
     harnesses: rowsBase.map((r) => {
       const failure = failures[r.key] ?? null;
       const rc0 = runnerCreds ? headlessCredentialRow(runnerCreds, r.key) : null;
       const need = headlessNeedOf({
         me: user.memberId, connected: r.connected, failing: !!failure, runner: member,
-        runnerReady: (runnerCreds && !!rc0?.has_secret && !runnerFailures[r.key]) || (r.key === "claude" && runnerSession === true)
-          ? true : (runnerCreds ? false : null),
+        //  실행 계정의 준비 — 저장된 승인이 있으면 판은 늘 그것을 먼저 쓴다: 그 승인이 실패 중이면 세션 로그인이 있어도 준비가 아니다.
+        runnerReady: !runnerCreds ? (r.key === "claude" && runnerSession === true ? true : null)
+          : rc0?.has_secret ? !runnerFailures[r.key] : (r.key === "claude" && runnerSession === true),
         lanesNamingMe,
         sessionLogin: r.key === "claude" ? mySession : false,
+        sessionFailing: !r.connected && sessionFailingOf(failure, lastOk, Date.now()),
       });
       return { ...r, failure, needed: need.needed, need_reason: need.reason };
     }),
     runner: { member, name, source, is_me: member === user.memberId },
     can_set_runner: user.isAdmin,
-    session_login_allowed: await import("../../node/sandbox-credentials.js").then((m) => m.sessionLoginLeaseAllowed()).catch(() => false),
+    session_login_allowed: sessionAllowed,
   };
+}
+
+/** 자격 실패를 «지금도 실패 중» 으로 보는 창 — 이보다 오래된 실패는 지난 일로 본다(연결 전의 옛 «자격 없음» 이 영영 따라다니지 않게). */
+export const SESSION_FAIL_WINDOW_MS = 24 * 60 * 60_000;
+/**
+ * (순수) 승인 없이 돈 작업이 지금도 자격 때문에 실패하고 있나 — 가장 최근 자격 실패가 하루 안이고, 그 뒤에 성공한 작업이 없다.
+ *  한 번이라도 그 뒤에 성공했으면 풀린다(세션 로그인으로 실제로 돈 것이다).
+ */
+export function sessionFailingOf(failure: { at?: string | null } | null | undefined, lastOkIso: string | null, now: number): boolean {
+  const at = failure?.at ? new Date(failure.at).getTime() : NaN;
+  if (!Number.isFinite(at)) return false;
+  if (now - at > SESSION_FAIL_WINDOW_MS) return false;
+  const ok = lastOkIso ? new Date(lastOkIso).getTime() : NaN;
+  return !(Number.isFinite(ok) && ok > at);
+}
+/** 이 구성원 이름으로 돈 작업이 마지막으로 성공한 때(없거나 못 읽으면 null). */
+async function lastSuccessAt(memberId: string): Promise<string | null> {
+  try {
+    const { itemsPool } = await import("../../db/client.js");
+    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND finished_at > now() - interval '30 days'`, [memberId]);
+    const v = r.rows[0]?.at;
+    return v ? new Date(v as string).toISOString() : null;
+  } catch { return null; }
 }
 
 /**
