@@ -12,8 +12,7 @@ import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화�
 import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.js'; // #/welcome 처음 설정(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
-import { unlockDest } from '../lib/app-gate-rules.js';
-import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기 · 설치 · 앱 열기까지. 앱에서는 모달 없이 곧장 연결 화면
+import { appGateOnce } from './app-gate.js';   // #5965 앱 문 상태 — 처음 설정(#/welcome)이 연결 화면을 세울지 정한다. 브라우저 · 앱 같은 화면(#6055)
 import { renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { getTab, onTabEvent } from './browser-tabs.js';
@@ -829,22 +828,17 @@ export async function bootV2(): Promise<void> {
   //   (원준님 신고 2026-08-27 — 데스크톱 앱에서 워크스페이스 전환 중). 전환은 처음 오는 것이 아니라
   //   있던 곳으로 가는 것이다 — 그 자리는 홈이어야 한다. 필요한 사람에겐 홈의 «이어서 하기»가 남는다.
   //  (전환 표식 wsSwitched 는 부팅 맨 앞에서 한 번 읽어 둔다 — 이 함수 머리 참조.)
-  //  ★ #5965 — 앱 문. 가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다(v2/app-gate.ts).
-  //   · 브라우저 + 아직 앱을 거치지 않은 사람 → 처음 설정으로 보내지 않고 **홈에 세운 뒤** 그 위에 모달을 띄워 잠근다.
-  //   · 앱 → 모달이 없다(2026-12-08 원준). 처음 오는 사람은 아래 종전 판정대로 곧장 처음 설정(#/welcome)으로 가고, 그 화면이
-  //     앱 문 대상에게는 연결 화면(처음 설정 모드)을 세운다 — 환영 모달 · 이름 · 파일 장면은 없다.
-  //   문 상태는 계정 서버가 준다 — 한도(3.5초) 안에 못 읽으면 종전대로 간다(잠그지 않는다). 계정 체계가 없는 워크스페이스는 묻지 않는다.
-  const gateBoot = await planAppGate();
-  const gateMode = gateBoot.plan.mode;
-  if (gateMode !== 'none') { if (boot && routeKey(boot) === 'raw:welcome') boot = null; }
-  else if (!boot && !wsSwitched && state.me && state.me.first_run === true && !onboardingDone()) {
+  //  ★ #6055(2026-12-10 원준 «홈 위에 뒤 비치는 모달은 싹 없애 · 전체 화면 연결 화면으로 통일») — 브라우저도 앱과 같다.
+  //   종전(#5965)엔 브라우저에서 아직 앱을 거치지 않은 사람에게 홈 위로 앱 받기 모달(초대 · 받기 · 설치 · 앱 열기)을 띄워 잠갔다.
+  //   이제 어디서 열든 처음 오는 사람은 곧장 처음 설정(#/welcome)으로 가고, 앱 문 대상이면 그 화면이 연결 화면(처음 설정 모드)이다.
+  //   문 상태는 미리 물어 둔다 — 처음 설정 화면이 같은 답을 쓴다(appGateOnce).
+  if (state.me?.first_run === true) void appGateOnce();
+  if (!boot && !wsSwitched && state.me && state.me.first_run === true && !onboardingDone()) {
     boot = '#/welcome';
     markWelcomeSeen();
   }
   //  #5058 — 처음 설정이 리브 대화에서 이어지는 중이면 그 대화가 시작 자리다(주소에 다른 화면이 있어도 — 외부 앱 연결 화면만 예외).
   { const lockSid = obLockSid(); if (lockSid && !(boot && obLockAllows(boot, lockSid))) boot = '#/s/' + encodeURIComponent(lockSid); }
-  //  #5965 — 주소에 갈 화면이 있었나(딥링크 · 이어 가던 대화). 모달이 풀릴 때 쓴다 — 부팅이 끝난 뒤에는 알 길이 없어 여기서 적어 둔다.
-  const gateHadBoot = !!boot;
   //  ★ #4989 — 세션에 서는 부팅은 목록 전량을 기다리지 않는다. 1Mbps 폰 실측(상민님 2026-10-25): 세션 주소로 켜도 세션 화면은 61초 뒤였다 —
   //   여기서 목록(프로젝트 5.5MB 가 57초)을 다 받은 뒤에야 탭을 켰다. 세션 화면에 필요한 건 그 세션 행 하나다.
   //   착지는 아래 활성화와 같은 규칙이다 — 주소가 있으면 그 주소, 없으면 전환 부팅은 홈 · 그 밖은 되살린 활성 탭.
@@ -905,26 +899,12 @@ export async function bootV2(): Promise<void> {
     const back = tabsApi.active().route || '#/';
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
     openWelcomeFilm(openFilm);
-  } else if (gateMode === 'none') {
+  } else {
     // #5598 — 아직 확인하지 않은 사람에게 한 번. 처음 설정 · 앱 전체 화면 같은 지나가는 자리에선 셸로 돌아올 때까지 미룬다(share-guide.ts).
     void maybeShowShareGuide();
   }
   //  #5965 «창은 하나» — 앱의 «이 컴퓨터 설정…»(트레이 · 메뉴)은 설정 창의 «이 컴퓨터» 를 연다. 다리가 없으면(브라우저 · 구 앱) 아무 일도 없다.
   onOpenComputerSettings(() => openMeModal({ tab: 'computer' }));
-  //  #5965 — 앱 문 모달. 셸이 다 선 뒤에 그 위로 띄운다(뒤 화면은 보이되 조작할 수 없다). 모달이 떠 있는 동안에는 위의 자동 안내를 건너뛴다.
-  if (gateMode !== 'none') {
-    startAppGate({
-      gate: gateBoot.gate, plan: gateBoot.plan,
-      shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
-      //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
-      //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
-      onUnlock: (why) => {
-        const dest = unlockDest({ why, firstRun: state.me?.first_run === true, onboardingDone: onboardingDone(), hadBoot: gateHadBoot, wsSwitched });
-        if (dest === 'welcome') { markWelcomeSeen(); location.hash = '#/welcome'; }
-        else void maybeShowShareGuide();
-      },
-    });
-  }
 
   window.addEventListener('hashchange', () => { histStamp(); void onHash(); });
   //  #3870 — 다른 화면으로 옮기면 그 자리에서 열람 도장·떠남을 맞춘다(8초 틱을 기다리면 그만큼 얼굴 줄이 늦다).

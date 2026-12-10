@@ -77,7 +77,7 @@
 //   K13  ★ 도는 차례(앱 칸만)가 있는데 머리 [라이블리 시작하기] → [시작하기] → 차례를 걷지 않고 승인 칸이 뒤에 붙는다 · 요청 0 · 맡기기 그대로 · 앞 칸이 끝나면 승인 말
 //   K14  고른 차례의 승인 칸을 건너뛰고 다 끝낸 뒤 [라이블리 시작하기] → 창 없이 요청 1
 //
-//  크롬이 없는 면에서는 건너뛴다(app-gate-modal.test.mjs 와 같은 규약).
+//  크롬이 없는 면에서는 건너뛴다(크롬을 쓰는 다른 화면 시험과 같은 규약).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
