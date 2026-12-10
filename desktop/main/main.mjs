@@ -2250,27 +2250,29 @@ async function computerSetupApply(arg) {
 //   «라이블리 도구가 아직 설치되지 않았습니다» 를 봤다. 계정으로 워크스페이스에 들어온 직후 명령어가 없으면 한 번 묻고 «명령어 설치 · 로그인 저장» 만 밟는다.
 //  ⚠ 묻지 않고 깔지 않는다(CB14) — 입장은 앱 주소(lively://open)로도 일어나고, 그 링크는 누구나 만들어 보낼 수 있다.
 const autoTool = createAutoTool({
+  //  사실은 그 자리에서 다시 잰다(파일 유무 — 싸다). 30초 폴링의 옛 값으로 판단하지 않는다.
   facts: () => ({
-    target: aiLoginTargetNow(), cliFound: !!state.cliFound, boundGateway: state.gatewayUrl || null, skipped: !!state.setupSkipped,
+    target: aiLoginTargetNow(),
+    cliFound: !!locateCli(existsSync),
+    boundGateway: readTrim(join(LIVELY_DIR, "gateway-url")),
+    skipped: existsSync(SETUP_SKIPPED_FILE),
     busy: !!(running || computerBusy || aiLoginSlot.current()),
   }),
-  //  창이 안 보이면 묻지 못한 것이다("unseen" — 다음 입장에서 다시 본다). 묻는 동안에도 «작업 중» 이다 — 그 사이 화면의 요청이 겹치지 않게.
-  ask: async (target) => {
-    if (!appWinVisible() || appWin.isMinimized()) return "unseen";
-    computerBusy = "tool-install"; pushComputerChange();
-    return (await confirmOnApp(autoToolConfirmSpec({ target: hostOf(target.gateway) }))) ? "yes" : "no";
-  },
+  visible: () => appWinVisible() && !appWin.isMinimized(),
+  hold: () => { computerBusy = "tool-install"; pushComputerChange(); },
+  //  네이티브 확인 — 워크스페이스 창에 붙여 띄우고, 사람이 누른 단추 번호를 그대로 돌려준다(창을 못 띄웠으면 null — «묻지 못했다»).
+  confirm: (target) => dialog.showMessageBox(appWin, autoToolConfirmSpec({ target: hostOf(target.gateway) })).then((r) => r.response, () => null),
   later: () => markSetupLater(),
   apply: (target) => applySetup({ tools: [], target, rows: cliRows(), still: () => sameLoginTarget(target, aiLoginTargetNow()) }),
-  end: async () => {
+  release: async () => {
     if (computerBusy === "tool-install") computerBusy = null;
     await refreshState({ deep: true }).catch(() => { /* 다음 폴링이 되읽는다 */ });
     pushComputerChange();
   },
 });
-/** 워크스페이스에 들어온 직후 부른다 — 기다리지 않고, 던지지 않는다. 사실(명령어 유무 · «나중에»)은 지금 다시 잰다. */
+/** 워크스페이스에 들어온 직후 부른다 — 기다리지 않는다. kick 은 던지지 않는다(auto-tool.mjs). */
 function kickAutoTool() {
-  void refreshState().then(() => autoTool.kick()).catch(() => { /* 조용히 — 설정 칸이 종전대로 [설정 시작] 을 보인다 */ });
+  void autoTool.kick();
 }
 /** «나중에» 표시를 남긴다(아무것도 깔지 않는다) — 설정 칸의 [나중에 하기] 와 앱이 권한 설치의 [나중에] 가 같이 쓴다. */
 function markSetupLater() {

@@ -45,20 +45,27 @@ export function cliRows() {
   return [{ id: "cli", label: "라이블리 명령어 설치 · 로그인 저장", status: "wait" }];
 }
 
+/** 확인 창의 단추 번호 — computer-bridge.autoToolConfirmSpec 의 단추 순서와 같다([설치] · [나중에]). Esc 도 [나중에] 다(cancelId). */
+export const ANSWER_INSTALL = 0;
+export const ANSWER_LATER = 1;
+
 /**
- * 한 판의 순서 — 한 번에 하나. 사실을 보고(autoToolPlan) → 묻고(ask) → 깐다(apply). 답을 들은 뒤에는 그 실행에서 다시 묻지 않는다.
- *  · facts()      지금의 사실 `{ target, cliFound, boundGateway, skipped, busy }`
- *  · ask(target)  네이티브 확인. "yes" · "no" · 그 밖(창이 안 보여 묻지 못했다 — «해 봤다» 로 치지 않는다)
- *  · later()      «나중에» 를 적는다(다음 실행에서도 묻지 않게). 못 적어도 거절은 거절이다.
- *  · apply(target) 실제로 까는 일(main applySetup)
- *  · end()        한 판이 끝났다(«작업 중» 을 내린다) — 물어본 판마다 한 번, 어떤 끝이든.
+ * 한 판의 순서 — 한 번에 하나. 사실(autoToolPlan) → 창이 보이나 → «작업 중» 을 잡고 → 묻고 → 깔고 → «작업 중» 을 놓는다.
+ *  · facts()        지금의 사실 `{ target, cliFound, boundGateway, skipped, busy }`
+ *  · visible()      워크스페이스 창을 사람이 보고 있나 — 아니면 묻지 않는다(안 보이는 창에 확인을 띄우지 않는다)
+ *  · hold()         «작업 중» 을 잡는다 — **판정과 같은 순간에**(kick 안에서 곧바로). 묻는 동안 다른 동작이 끼어들지 않게.
+ *  · confirm(target) 네이티브 확인 — 사람이 누른 단추 번호(ANSWER_*). 창을 못 띄웠거나 모르는 값이면 «묻지 못했다» 로 읽는다.
+ *  · later()        «나중에» 를 적는다(다음 실행에서도 묻지 않게). 못 적어도 거절은 거절이다.
+ *  · apply(target)  실제로 까는 일(main applySetup)
+ *  · release()      «작업 중» 을 놓는다 — 잡은 판마다 한 번, 어떤 끝이든.
  *  kick 은 던지지 않는다. 답: 안 깔았으면 `{ ran:false, why }`(why = 판정의 사유 · unseen · declined), 깔았으면 `{ ran:true, ok, error? }`.
+ *   «묻지 못했다»(unseen)는 «해 봤다» 로 치지 않는다 — 다음 입장에서 다시 본다. 사람이 답했으면(설치든 나중에든) 그 실행에서 다시 묻지 않는다.
  *  wait 은 도는 판이 끝나길 기다린다(없으면 곧바로) — AI 로그인 · 설정 시작이 «작업 중» 으로 거절하지 않고 이어 가게.
- * @param {{ facts:() => object, ask:(target:object) => Promise<string>, later:() => any, apply:(target:object) => Promise<{ok:boolean, error?:string}>, end?:() => any }} d
  */
 export function createAutoTool(d) {
   let cur = null;
   let tried = false;
+  const unseen = () => Promise.resolve({ ran: false, why: "unseen" });
   return {
     running: () => !!cur,
     async wait() { const c = cur; if (c) { try { await c; } catch { /* kick 은 던지지 않는다 */ } } },
@@ -68,15 +75,19 @@ export function createAutoTool(d) {
       try { f = d.facts(); } catch { f = null; }
       const plan = autoToolPlan({ ...(f && typeof f === "object" ? f : {}), tried });
       if (!plan.run) return Promise.resolve({ ran: false, why: plan.why });
+      let seen = false;
+      try { seen = d.visible() === true; } catch { seen = false; }
+      if (!seen) return unseen();
+      //  판정(busy 아님)과 잡기 사이에 틈을 두지 않는다 — 한 틱 뒤에 잡으면 그 사이 시작한 다른 동작의 표시를 덮어쓰고, 그 동작이 끝나며 이 판의 표시를 지운다.
+      try { d.hold(); } catch { return unseen(); }
       const target = f.target;
-      //  자리를 먼저 잡고 일을 시작한다 — 묻는 사이의 kick 이 창을 또 띄우지 않고, 곧바로 던져도 자리가 남지 않게(끝에서 한 번 비운다).
       const run = Promise.resolve().then(async () => {
         try {
           let answer;
-          try { answer = await d.ask(target); } catch { answer = null; }
-          if (answer !== "yes" && answer !== "no") return { ran: false, why: "unseen" };
+          try { answer = await d.confirm(target); } catch { answer = null; }
+          if (answer !== ANSWER_INSTALL && answer !== ANSWER_LATER) return { ran: false, why: "unseen" };
           tried = true;
-          if (answer === "no") {
+          if (answer === ANSWER_LATER) {
             try { await d.later(); } catch { /* 못 적으면 다음 실행에서 다시 물을 뿐이다 */ }
             return { ran: false, why: "declined" };
           }
@@ -86,7 +97,7 @@ export function createAutoTool(d) {
         } catch (e) {
           return { ran: true, ok: false, error: String((e && e.message) || e) };
         } finally {
-          try { if (d.end) await d.end(); } catch { /* 끝 처리가 던져도 답은 그대로다 */ }
+          try { await d.release(); } catch { /* 놓다가 던져도 답은 그대로다 */ }
         }
       }).finally(() => { cur = null; });
       cur = run;

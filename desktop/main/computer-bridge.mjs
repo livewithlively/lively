@@ -183,6 +183,7 @@ export function accountSwitchConfirmSpec({ current, next }) {
 /**
  * 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치» 의 확인 창(#6015 auto-tool.mjs) — 화면이 청한 일이 아니라 앱이 권하는 일이라
  *  CONFIRM_TAIL(«워크스페이스 화면이 요청한 작업») 을 붙이지 않는다. 어느 워크스페이스에 매이는지 적고, 기본 단추는 [나중에] 다.
+ *  ⚠ 단추 순서가 곧 답의 번호다 — auto-tool.mjs 의 ANSWER_INSTALL(0) · ANSWER_LATER(1) 과 같아야 한다(auto-tool.test.mjs C3 · B10).
  */
 export function autoToolConfirmSpec({ target }) {
   return { type: "question", buttons: ["설치", "나중에"], defaultId: 1, cancelId: 1, noLink: true,

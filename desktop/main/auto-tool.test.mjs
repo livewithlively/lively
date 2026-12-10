@@ -13,29 +13,31 @@
 //    A8 다른 작업 중 → busy               A9 이미 답을 들었다 → tried
 //    A10 사유가 겹치면 위에서부터(tried > busy > target > mode > has-cli > skipped > bound-elsewhere)
 //   B. 한 판의 순서(createAutoTool)
-//    B1 [설치] → 물음 1번 · apply 1번(그때 본 대상) · {ran:true, ok:true} · 순서는 묻기 → 깔기 → 끝
+//    B1 [설치] → 잡기 → 물음 1번 → apply 1번(그때 본 대상) → 놓기 · {ran:true, ok:true}
 //    B2 도는 중(묻는 중 포함)의 kick → 물음 · apply 여전히 1번(같은 판)
 //    B3 끝난 뒤 kick → 다시 묻지 않는다(실패로 끝났어도)
-//    B4 조건이 안 맞는 kick → 묻지도 않는다 · 그 뒤 조건이 맞으면 묻는다
-//    B5 바쁠 때 kick → 한가해진 뒤 kick 에 묻는다
-//    B6 wait — 도는 판 없음 → 곧바로       B7 wait — 도는 중 → 끝난 뒤
-//    B8 apply 가 던진다(곧바로 · 나중에) · 빈 답 → kick 은 던지지 않고 {ran:true, ok:false, error} · 자리를 비운다 · 끝 처리는 한다
+//    B4 조건이 안 맞는 kick → 잡지도 묻지도 않는다 · 그 뒤 조건이 맞으면 묻는다
+//    B5 바쁠 때 kick → 남의 «작업 중» 을 건드리지 않는다 · 한가해진 뒤 kick 에 묻는다
+//    B6 wait — 도는 판 없음 → 곧바로       B7 wait — 도는 중 → 놓기까지 끝난 뒤
+//    B8 apply 가 던진다(곧바로 · 나중에) · 빈 답 → kick 은 던지지 않고 {ran:true, ok:false, error} · 놓고 · 자리를 비운다
 //    B9 **새로 들인 값이 비었을 때** — facts 가 던진다 · 빈 값 → 묻지 않는다 · 던지지 않는다
-//    B10 ★ [나중에] → apply 0번 · «나중에» 를 1번 적는다 · {ran:false, why:"declined"} · 그 실행에서 다시 묻지 않는다
-//    B11 ★ 묻지 못했다(창이 안 보임 · 묻기가 던짐 · 이상한 답) → apply 0번 · «나중에» 0번 · 다음 kick 에 다시 묻는다
-//    B12 «나중에» 적기 · 끝 처리가 던져도 답은 그대로다
+//    B10 ★ [나중에](Esc 포함) → apply 0번 · «나중에» 를 1번 적는다 · {ran:false, why:"declined"} · 그 실행에서 다시 묻지 않는다
+//    B11 ★ 묻지 못했다 — 창이 안 보임(잡지도 않는다) / 창을 못 띄움 · 모르는 답 · 묻기가 던짐(잡았다가 놓는다)
+//         → apply 0번 · «나중에» 0번 · 다음 kick 에 다시 묻는다
+//    B12 «나중에» 적기 · 놓기 · 잡기 · 보이나 판정이 던져도 답은 그대로다(던지지 않는다 · 자리가 남지 않는다)
+//    B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다(kick 이 돌아오기 전) — 잡은 판마다 놓기는 한 번
 //   C. C1 · C2 줄 목록(cliRows) — 한 줄(cli · 대기), 도구 · 작업 폴더 · 노드 줄 없음
 //      C3 확인 창(autoToolConfirmSpec) — 기본 단추는 [나중에] · 워크스페이스를 적는다 · «화면이 요청한 작업» 꼬리가 없다
 //   D. 배선(main.mjs)
 //    D1 워크스페이스 화면을 실은 뒤 kick(기다리지 않는다)
-//    D2 묻기는 네이티브 확인(confirmOnApp) · 창이 안 보이면 묻지 않는다 · 묻는 동안 «작업 중»
+//    D2 묻기는 워크스페이스 창에 붙인 네이티브 확인이고 단추 번호를 그대로 돌려준다 · 사실은 그때 다시 잰다(파일)
 //    D3 applySetup 은 연결 줄이 있을 때만 도구 설치 · 연결   D4 로그인 저장 전에 «아직 그 워크스페이스인가»
 //    D5 AI 로그인 · 설정 시작은 «작업 중» 판정 전에 기다린다   D6 깔 때는 tools: [] · cliRows · «나중에» 는 표시를 적는다
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { autoToolPlan, cliRows, createAutoTool } from "./auto-tool.mjs";
+import { autoToolPlan, cliRows, createAutoTool, ANSWER_INSTALL, ANSWER_LATER } from "./auto-tool.mjs";
 import { autoToolConfirmSpec } from "./computer-bridge.mjs";
 
 const GW = "https://ws-1.example.test";
@@ -96,16 +98,18 @@ test("A10 사유가 겹치면 위에서부터 하나만 말한다", () => {
 });
 
 // ── B. 한 판의 순서 ───────────────────────────────────────────────────────
-/** 가짜 배선 — 무엇을 어떤 순서로 불렀는지 적는다. answer = 사람의 답, gate = apply 를 붙잡아 두는 문. */
+/** 가짜 배선 — 무엇을 어떤 순서로 불렀는지 적는다. answer = 사람이 누른 단추, gate = apply 를 붙잡아 두는 문. */
 function rig(over = {}) {
   const log = [];
-  const s = { facts: { ...FRESH }, answer: "yes", askGate: null, gate: null, result: { ok: true }, log };
+  const s = { facts: { ...FRESH }, visible: true, answer: ANSWER_INSTALL, askGate: null, gate: null, result: { ok: true }, log };
   const slot = createAutoTool({
     facts: () => (typeof s.facts === "function" ? s.facts() : s.facts),
-    ask: over.ask || (async (target) => { log.push(["ask", target]); if (s.askGate) await s.askGate; return s.answer; }),
+    visible: over.visible || (() => s.visible),
+    hold: over.hold || (() => { log.push(["hold"]); }),
+    confirm: over.confirm || (async (target) => { log.push(["confirm", target]); if (s.askGate) await s.askGate; return s.answer; }),
     later: over.later || (() => { log.push(["later"]); }),
     apply: over.apply || (async (target) => { log.push(["apply", target]); if (s.gate) await s.gate; return s.result; }),
-    end: over.end || (() => { log.push(["end"]); }),
+    release: over.release || (() => { log.push(["release"]); }),
   });
   const n = (k) => log.filter((e) => e[0] === k).length;
   return { s, slot, log, n };
@@ -115,7 +119,7 @@ const gate = () => { let open; const p = new Promise((res) => { open = res; }); 
 test("B1 [설치] → 한 번 묻고 한 번 깐다 — 그때 본 대상이 그대로 가고, 묻기 전에는 깔지 않는다", async () => {
   const { slot, log } = rig();
   assert.deepEqual(await slot.kick(), { ran: true, ok: true });
-  assert.deepEqual(log, [["ask", TARGET], ["apply", TARGET], ["end"]], "순서가 묻기 → 깔기 → 끝이 아니다");
+  assert.deepEqual(log, [["hold"], ["confirm", TARGET], ["apply", TARGET], ["release"]], "순서가 잡기 → 묻기 → 깔기 → 놓기가 아니다");
   assert.equal(slot.running(), false, "끝났는데 자리가 남았다");
 });
 test("B2 도는 중에 또 불러도 한 번만 묻고 한 번만 깐다 — 묻는 창이 떠 있는 동안에도", async () => {
@@ -124,45 +128,45 @@ test("B2 도는 중에 또 불러도 한 번만 묻고 한 번만 깐다 — 묻
   const a = asking.slot.kick(); const b = asking.slot.kick();
   await tick();
   assert.equal(asking.slot.running(), true);
-  assert.equal(asking.n("ask"), 1, "확인 창을 겹쳐 띄웠다");
+  assert.deepEqual([asking.n("hold"), asking.n("confirm")], [1, 1], "확인 창을 겹쳐 띄웠다");
   q.open();
   assert.deepEqual([await a, await b], [{ ran: true, ok: true }, { ran: true, ok: true }]);
   const installing = rig();
   const g = gate(); installing.s.gate = g.p;
   const c = installing.slot.kick(); await tick(); const d = installing.slot.kick(); await tick();
-  assert.deepEqual([installing.n("ask"), installing.n("apply")], [1, 1], "겹쳐 깔았다");
+  assert.deepEqual([installing.n("confirm"), installing.n("apply")], [1, 1], "겹쳐 깔았다");
   g.open(); await c; await d;
-  assert.deepEqual([installing.n("ask"), installing.n("apply"), installing.n("end")], [1, 1, 1]);
+  assert.deepEqual([installing.n("hold"), installing.n("confirm"), installing.n("apply"), installing.n("release")], [1, 1, 1, 1]);
 });
 test("B3 끝난 뒤에는 다시 묻지 않는다 — 실패로 끝났어도(입장할 때마다 되풀이하지 않는다)", async () => {
   const ok = rig();
   await ok.slot.kick();
   assert.deepEqual(await ok.slot.kick(), { ran: false, why: "tried" });
-  assert.deepEqual([ok.n("ask"), ok.n("apply")], [1, 1]);
+  assert.deepEqual([ok.n("confirm"), ok.n("apply"), ok.n("hold")], [1, 1, 1]);
   const bad = rig(); bad.s.result = { ok: false, error: "네트워크에 연결하지 못했습니다." };
   assert.deepEqual(await bad.slot.kick(), { ran: true, ok: false, error: "네트워크에 연결하지 못했습니다." });
   assert.deepEqual(await bad.slot.kick(), { ran: false, why: "tried" });
-  assert.deepEqual([bad.n("ask"), bad.n("apply")], [1, 1], "실패한 설치를 같은 실행에서 다시 묻거나 되풀이했다");
+  assert.deepEqual([bad.n("confirm"), bad.n("apply")], [1, 1], "실패한 설치를 같은 실행에서 다시 묻거나 되풀이했다");
 });
-test("B4 조건이 안 맞으면 묻지도 않는다 — «해 봤다» 로 치지 않아 조건이 맞게 바뀌면 그때 묻는다", async () => {
+test("B4 조건이 안 맞으면 잡지도 묻지도 않는다 — «해 봤다» 로 치지 않아 조건이 맞게 바뀌면 그때 묻는다", async () => {
   const { s, slot, n } = rig();
   s.facts = { ...FRESH, target: { error: "워크스페이스를 먼저 연 뒤에 설정하세요." } };
   assert.deepEqual(await slot.kick(), { ran: false, why: "target" });
   s.facts = { ...FRESH, cliFound: true };
   assert.deepEqual(await slot.kick(), { ran: false, why: "has-cli" });
-  assert.deepEqual([n("ask"), n("apply"), n("end")], [0, 0, 0], "명령어가 이미 있는 PC 에 물었다");
+  assert.deepEqual([n("hold"), n("confirm"), n("apply"), n("release")], [0, 0, 0, 0], "명령어가 이미 있는 PC 에 물었다");
   s.facts = { ...FRESH };
   assert.deepEqual(await slot.kick(), { ran: true, ok: true });
-  assert.deepEqual([n("ask"), n("apply")], [1, 1]);
+  assert.deepEqual([n("confirm"), n("apply")], [1, 1]);
 });
-test("B5 바쁠 때는 미루고, 한가해진 뒤의 입장에서 묻는다", async () => {
+test("B5 바쁠 때는 미룬다 — 남의 «작업 중» 을 잡지도 놓지도 않는다. 한가해진 뒤의 입장에서 묻는다", async () => {
   const { s, slot, n } = rig();
   s.facts = { ...FRESH, busy: true };
   assert.deepEqual(await slot.kick(), { ran: false, why: "busy" });
-  assert.equal(n("ask"), 0);
+  assert.deepEqual([n("hold"), n("confirm"), n("release")], [0, 0, 0], "다른 작업이 도는 중인데 그 표시를 건드렸다");
   s.facts = { ...FRESH };
   assert.deepEqual(await slot.kick(), { ran: true, ok: true });
-  assert.deepEqual([n("ask"), n("apply")], [1, 1]);
+  assert.deepEqual([n("confirm"), n("apply")], [1, 1]);
 });
 test("B6 wait — 도는 판이 없으면 곧바로 끝난다", async () => {
   const { slot } = rig();
@@ -170,7 +174,7 @@ test("B6 wait — 도는 판이 없으면 곧바로 끝난다", async () => {
   await Promise.race([slot.wait().then(() => { done = true; }), tick(50)]);
   assert.equal(done, true);
 });
-test("B7 wait — 도는 중이면 설치가 끝난 뒤에 끝난다", async () => {
+test("B7 wait — 도는 중이면 설치가 끝나고 «작업 중» 을 놓은 뒤에 끝난다", async () => {
   const { s, slot, log } = rig();
   const g = gate(); s.gate = g.p;
   void slot.kick();
@@ -180,19 +184,19 @@ test("B7 wait — 도는 중이면 설치가 끝난 뒤에 끝난다", async () 
   assert.equal(done, false, "설치가 끝나기 전에 기다림이 풀렸다");
   g.open(); await w;
   assert.equal(done, true);
-  assert.deepEqual(log.map((e) => e[0]), ["ask", "apply", "end"], "끝 처리가 끝나기 전에 기다림이 풀렸다");
+  assert.deepEqual(log.map((e) => e[0]), ["hold", "confirm", "apply", "release"], "놓기 전에 기다림이 풀렸다 — 기다리던 쪽이 «작업 중» 에 걸린다");
   assert.equal(slot.running(), false);
 });
-test("B8 설치가 던져도 kick 은 던지지 않는다 — 실패로 답하고, 끝 처리를 하고, 자리를 비운다", async () => {
+test("B8 설치가 던져도 kick 은 던지지 않는다 — 실패로 답하고, «작업 중» 을 놓고, 자리를 비운다", async () => {
   const sync = rig({ apply: () => { throw new Error("곧바로 던짐"); } });
   assert.deepEqual(await sync.slot.kick(), { ran: true, ok: false, error: "곧바로 던짐" });
   assert.equal(sync.slot.running(), false, "던진 뒤에 자리가 남았다 — 기다리는 쪽이 영영 걸린다");
-  assert.equal(sync.n("end"), 1, "던진 판의 «작업 중» 을 내리지 않는다");
+  assert.equal(sync.n("release"), 1, "던진 판의 «작업 중» 을 놓지 않는다");
   const late = rig({ apply: async () => { await tick(); throw new Error("나중에 던짐"); } });
   const k = late.slot.kick();
   await tick(); await late.slot.wait();
   assert.deepEqual(await k, { ran: true, ok: false, error: "나중에 던짐" });
-  assert.deepEqual([late.slot.running(), late.n("end")], [false, 1]);
+  assert.deepEqual([late.slot.running(), late.n("release")], [false, 1]);
   const odd = rig(); odd.s.result = null;
   assert.deepEqual(await odd.slot.kick(), { ran: true, ok: false, error: "라이블리 도구를 설치하지 못했습니다." }, "답이 비었는데 성공으로 읽는다");
 });
@@ -202,47 +206,75 @@ test("B9 사실을 못 구하면(던짐 · 빈 값) 묻지 않는다 · 던지�
   assert.deepEqual(await slot.kick(), { ran: false, why: "target" });
   s.facts = () => null;
   assert.deepEqual(await slot.kick(), { ran: false, why: "target" });
-  assert.deepEqual([n("ask"), n("apply")], [0, 0]);
+  assert.deepEqual([n("hold"), n("confirm"), n("apply")], [0, 0, 0]);
 });
 test("B10 ★ [나중에] → 깔지 않는다 · «나중에» 를 한 번 적는다 · 그 실행에서 다시 묻지 않는다", async () => {
   const { s, slot, log, n } = rig();
-  s.answer = "no";
+  s.answer = ANSWER_LATER;
   assert.deepEqual(await slot.kick(), { ran: false, why: "declined" });
-  assert.deepEqual(log, [["ask", TARGET], ["later"], ["end"]], "거절했는데 깔았거나 «나중에» 를 적지 않았다");
+  assert.deepEqual(log, [["hold"], ["confirm", TARGET], ["later"], ["release"]], "거절했는데 깔았거나 «나중에» 를 적지 않았다");
   assert.deepEqual(await slot.kick(), { ran: false, why: "tried" });
-  assert.deepEqual([n("ask"), n("apply"), n("later")], [1, 0, 1], "거절한 사람에게 같은 실행에서 또 물었다");
+  assert.deepEqual([n("confirm"), n("apply"), n("later")], [1, 0, 1], "거절한 사람에게 같은 실행에서 또 물었다");
+  assert.deepEqual([ANSWER_INSTALL, ANSWER_LATER], [0, 1], "단추 번호가 확인 창(C3)의 순서와 어긋난다");
 });
-test("B11 ★ 묻지 못했으면(창이 안 보임 · 묻기가 던짐 · 이상한 답) 깔지도 «나중에» 를 적지도 않는다 — 다음 입장에서 다시 묻는다", async () => {
-  for (const [name, ask] of [
-    ["창이 안 보임", async () => "unseen"],
-    ["묻기가 던짐", async () => { throw new Error("창이 사라졌습니다."); }],
-    ["참인 다른 값", async () => true],
+test("B11 ★ 묻지 못했으면 깔지도 «나중에» 를 적지도 않는다 — 다음 입장에서 다시 묻는다", async () => {
+  //  창이 안 보인다 — 잡지도 묻지도 않는다
+  const hidden = rig(); hidden.s.visible = false;
+  assert.deepEqual(await hidden.slot.kick(), { ran: false, why: "unseen" });
+  assert.deepEqual(hidden.log, [], "안 보이는 창에 «작업 중» 을 잡거나 확인을 띄웠다");
+  hidden.s.visible = true;
+  assert.deepEqual(await hidden.slot.kick(), { ran: true, ok: true }, "창이 안 보였던 것을 «해 봤다» 로 쳤다");
+  //  창을 못 띄웠다 · 모르는 답 · 묻기가 던졌다 — 사람이 답한 것이 아니다. 잡았던 «작업 중» 은 놓는다.
+  for (const [name, confirm] of [
+    ["창을 못 띄움(null)", async () => null],
+    ["오류 번호(-1)", async () => -1],
+    ["모르는 단추(2)", async () => 2],
+    ["글자 0", async () => "0"],
+    ["참", async () => true],
     ["빈 답", async () => undefined],
+    ["던짐", async () => { throw new Error("창이 사라졌습니다."); }],
   ]) {
     const calls = [];
-    let mode = "blind";
+    let blind = true;
     const slot = createAutoTool({
-      facts: () => ({ ...FRESH }),
-      ask: async (t) => { calls.push("ask"); return mode === "blind" ? ask(t) : "yes"; },
-      later: () => { calls.push("later"); }, apply: async () => { calls.push("apply"); return { ok: true }; }, end: () => { calls.push("end"); },
+      facts: () => ({ ...FRESH }), visible: () => true, hold: () => { calls.push("hold"); },
+      confirm: async (t) => { calls.push("confirm"); return blind ? confirm(t) : ANSWER_INSTALL; },
+      later: () => { calls.push("later"); }, apply: async () => { calls.push("apply"); return { ok: true }; }, release: () => { calls.push("release"); },
     });
     assert.deepEqual(await slot.kick(), { ran: false, why: "unseen" }, name);
-    assert.deepEqual(calls.filter((c) => c === "apply" || c === "later"), [], `${name} — 사람이 답하지 않았는데 깔거나 «나중에» 를 적었다`);
+    assert.deepEqual(calls, ["hold", "confirm", "release"], `${name} — 사람이 답하지 않았는데 깔거나 «나중에» 를 적었다(또는 «작업 중» 을 놓지 않았다)`);
     assert.equal(slot.running(), false, name);
-    mode = "seen";
+    blind = false;
     assert.deepEqual(await slot.kick(), { ran: true, ok: true }, `${name} — 묻지 못한 것을 «해 봤다» 로 쳤다`);
     assert.equal(calls.filter((c) => c === "apply").length, 1, name);
   }
 });
-test("B12 «나중에» 적기나 끝 처리가 던져도 답은 그대로다(던지지 않는다)", async () => {
-  const a = rig({ later: () => { throw new Error("디스크가 가득 찼습니다."); } }); a.s.answer = "no";
+test("B12 «나중에» 적기 · 놓기 · 잡기 · 보이나 판정이 던져도 답은 그대로다(던지지 않는다 · 자리가 남지 않는다)", async () => {
+  const a = rig({ later: () => { throw new Error("디스크가 가득 찼습니다."); } }); a.s.answer = ANSWER_LATER;
   assert.deepEqual(await a.slot.kick(), { ran: false, why: "declined" });
-  assert.equal(a.n("apply"), 0);
-  const b = rig({ end: () => { throw new Error("상태를 읽지 못했습니다."); } });
+  assert.deepEqual([a.n("apply"), a.n("release")], [0, 1]);
+  const b = rig({ release: () => { throw new Error("상태를 읽지 못했습니다."); } });
   assert.deepEqual(await b.slot.kick(), { ran: true, ok: true });
-  assert.equal(b.slot.running(), false, "끝 처리가 던진 뒤에 자리가 남았다");
-  const c = createAutoTool({ facts: () => ({ ...FRESH }), ask: async () => "yes", later: () => {}, apply: async () => ({ ok: true }) });
-  assert.deepEqual(await c.kick(), { ran: true, ok: true }, "끝 처리를 주지 않으면 던진다");
+  assert.equal(b.slot.running(), false, "놓다가 던진 뒤에 자리가 남았다");
+  const c = rig({ hold: () => { throw new Error("잡지 못했습니다."); } });
+  assert.deepEqual(await c.slot.kick(), { ran: false, why: "unseen" });
+  assert.deepEqual([c.n("confirm"), c.n("apply"), c.slot.running()], [0, 0, false], "«작업 중» 을 못 잡았는데 물었다");
+  const d = rig({ visible: () => { throw new Error("창이 없습니다."); } });
+  assert.deepEqual(await d.slot.kick(), { ran: false, why: "unseen" });
+  assert.deepEqual(d.log, []);
+  const e = rig({ visible: () => "yes" });
+  assert.deepEqual(await e.slot.kick(), { ran: false, why: "unseen" }, "참이 아닌 값을 «보인다» 로 읽는다");
+});
+test("B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다 — kick 이 돌아왔을 때 이미 잡혀 있고, 묻기는 그 뒤다", async () => {
+  const { s, slot, log, n } = rig();
+  const q = gate(); s.askGate = q.p;
+  const k = slot.kick();
+  assert.deepEqual(log, [["hold"]], "한 틱 뒤에 잡는다 — 그 사이 시작한 다른 동작의 표시를 덮어쓴다");
+  assert.equal(slot.running(), true, "잡았는데 자리가 비어 있다 — 겹쳐 묻는다");
+  await tick();
+  assert.equal(n("confirm"), 1);
+  q.open(); await k;
+  assert.deepEqual([n("hold"), n("release")], [1, 1], "잡은 판마다 놓기는 한 번이다");
 });
 
 // ── C. 줄 목록 ────────────────────────────────────────────────────────────
@@ -256,6 +288,8 @@ test("C1 · C2 밟는 줄은 «명령어 설치 · 로그인 저장» 하나다 
 test("C3 확인 창 — 기본 단추는 [나중에] 다 · 어느 워크스페이스에 매이는지 적는다 · «화면이 요청한 작업» 꼬리가 없다", () => {
   const spec = autoToolConfirmSpec({ target: "ws-1.example.test" });
   assert.equal(spec.buttons.length, 2);
+  assert.notEqual(spec.buttons[ANSWER_INSTALL], spec.buttons[ANSWER_LATER]);
+  assert.equal(spec.cancelId, ANSWER_LATER, "Esc 가 [나중에] 가 아니다 — 순서 함수가 그 번호를 설치로 읽는다");
   assert.deepEqual([spec.defaultId, spec.cancelId], [1, 1], "엔터 · Esc 가 설치로 간다");
   assert.ok(spec.detail.includes("ws-1.example.test"), "어디에 매이는지 적지 않는다");
   assert.ok(!spec.detail.includes("워크스페이스 화면이 요청한"), "앱이 권하는 일인데 화면이 청했다고 적는다");
@@ -278,22 +312,28 @@ test("D1 워크스페이스 화면을 실은 뒤에 설치를 권한다 — 입�
   assert.ok(load > 0 && kick > load, "화면을 싣기 전에 걸거나 걸지 않는다");
   assert.ok(!/await\s+kickAutoTool\(\)/.test(fn), "입장이 설치가 끝나길 기다린다");
 });
-test("D2 · D6 묻기는 네이티브 확인이다 — 창이 안 보이면 묻지 않고, 깔 때는 도구 목록이 비고 줄은 cliRows 다", () => {
+test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이다 — 사실은 그때 다시 재고, 깔 때는 도구 목록이 비고 줄은 cliRows 다", () => {
   const at = main.indexOf("const autoTool = createAutoTool({");
   assert.ok(at > 0, "권하는 자리가 없다");
   const blk = main.slice(at, main.indexOf("\n});\n", at));
-  const ask = blk.slice(blk.indexOf("ask: async (target) => {"), blk.indexOf("later:"));
-  const seen = ask.indexOf('if (!appWinVisible() || appWin.isMinimized()) return "unseen";');
-  const busy = ask.indexOf('computerBusy = "tool-install"; pushComputerChange();');
-  const conf = ask.indexOf('return (await confirmOnApp(autoToolConfirmSpec({ target: hostOf(target.gateway) }))) ? "yes" : "no";');
-  assert.ok(seen > 0 && busy > seen && conf > busy, "창이 보이는지 → «작업 중» → 네이티브 확인 순서가 아니다");
+  //  판단 · 순서(보이나 → 잡기 → 묻기 → 깔기 → 놓기)는 auto-tool.mjs 가 한다(B 행). 여기는 그 칸들에 무엇을 이었나만 본다.
+  assert.match(blk, /visible: \(\) => appWinVisible\(\) && !appWin\.isMinimized\(\),/, "숨긴 · 내린 창에도 묻는다");
+  assert.match(blk, /hold: \(\) => \{ computerBusy = "tool-install"; pushComputerChange\(\); \},/);
+  assert.match(blk, /confirm: \(target\) => dialog\.showMessageBox\(appWin, autoToolConfirmSpec\(\{ target: hostOf\(target\.gateway\) \}\)\)\.then\(\(r\) => r\.response, \(\) => null\),/,
+    "네이티브 확인이 아니거나, 누른 단추 번호를 그대로 돌려주지 않는다(창 오류를 [나중에] 로 읽으면 사람이 고르지 않은 «나중에» 가 남는다)");
   assert.match(blk, /later: \(\) => markSetupLater\(\),/, "[나중에] 를 적지 않는다");
   assert.match(blk, /apply: \(target\) => applySetup\(\{ tools: \[\], target, rows: cliRows\(\), still: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\) \}\),/);
-  assert.match(blk, /if \(computerBusy === "tool-install"\) computerBusy = null;/, "끝난 뒤에도 «작업 중» 이 남는다");
+  assert.match(blk, /if \(computerBusy === "tool-install"\) computerBusy = null;/, "끝난 뒤에도 «작업 중» 이 남는다(또는 남의 표시를 지운다)");
+  //  사실은 그 자리에서 다시 잰다(파일 유무) — 30초 폴링의 옛 값으로 판단하지 않고, 입장마다 상태 전체를 다시 읽지도 않는다.
+  assert.match(blk, /cliFound: !!locateCli\(existsSync\),/);
+  assert.match(blk, /skipped: existsSync\(SETUP_SKIPPED_FILE\),/);
+  assert.match(blk, /boundGateway: readTrim\(join\(LIVELY_DIR, "gateway-url"\)\),/);
   //  «다른 작업» 은 이 컴퓨터의 작업(명령어 실행 · 설정 칸의 동작 · AI 로그인)이다. 로그인 · 앱 주소 처리 중은 넣지 않는다 —
   //   처음 온 사람은 바로 그 흐름 안에서 들어오므로, 넣으면 정작 그 사람에게 권하지 않는다.
   assert.match(blk, /busy: !!\(running \|\| computerBusy \|\| aiLoginSlot\.current\(\)\)/, "다른 작업이 도는 중에도 묻는다");
   assert.ok(!/signingIn|linkBusy/.test(blk), "로그인 · 앱 주소 처리 중이라고 미룬다 — 처음 온 사람이 그 흐름으로 들어온다");
+  const kick = main.slice(main.indexOf("function kickAutoTool() {"), main.indexOf("function markSetupLater() {"));
+  assert.ok(kick.includes("void autoTool.kick();") && !kick.includes("refreshState"), "입장마다 상태 전체를 다시 읽는다");
   //  «나중에» 표시는 설정 칸의 [나중에 하기] 와 같은 파일이다 — 적는 자리는 하나.
   assert.equal(main.split("writeFileSync(SETUP_SKIPPED_FILE").length - 1, 1, "«나중에» 를 적는 자리가 둘이다");
   //  applySetup 을 부르는 자리는 셋(설정 · AI 로그인의 도구 설치 · 이 자리)이고 셋 다 네이티브 확인 뒤다(desktop-core.test.mjs CB14 가 수를 못박는다).
