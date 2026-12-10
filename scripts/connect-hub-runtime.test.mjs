@@ -189,6 +189,14 @@ async function PAGE_MAIN() {
     if (m) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
     srv = base(); return r;
   });
+  await step("f3", async () => {
+    srv = base(); const log = await mount("onboarding", { drive: mkDrive() });
+    await press(q(".cnh-w-btn"), 300);
+    const film = document.querySelector('.wf-modal');
+    const r = { hash: location.hash, done: log.done, src: film?.querySelector('video')?.getAttribute('src'), oldGuide: !!document.querySelector('.sg-back') };
+    film?.querySelector('.wf-close')?.click();
+    return r;
+  });
 
   /* ── 여러 개 골라 한 번에 ── */
   await step("s1", async () => {
@@ -366,6 +374,9 @@ t("F1 ★ [나중에 할게요] → 확인창 없이 끝내고 홈 · 온보딩 
 });
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
   assert.deepEqual(got("f2"), { kind: "home", modal: "자료 정리 승인이 남았어요", posts: 0 });
+});
+t("F3 ★ AI 연결 후 [홈으로] → 구 안내 없이 온보딩 영상(기초)", () => {
+  assert.deepEqual(got("f3"), { hash: '#/', done: 1, src: 'media/welcome-film.mp4', oldGuide: false });
 });
 
 t("S1 ★ 칸을 눌러 여러 개 고른다 — 아래 띠 · 풀기 · 선택 해제", () => {
