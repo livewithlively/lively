@@ -175,10 +175,10 @@ async function PAGE_MAIN() {
 
   /* ── 처음 설정 끝내기 ── */
   await step("f1", async () => {
-    srv = base(); srv.claude = false; const log = await mount("onboarding", { drive: mkDrive() }); const n0 = posts(W).length;
+    srv = base(); srv.claude = false; const log = await mount("onboarding", { drive: mkDrive() }); const n0 = posts(W).length, p0 = posts('/api/ui/me/liv-profile').length;
     await press(q(".cnh-w-btn"), 300);
     const film = document.querySelector(".wf-modal"); const head = film && film.querySelector(".wf-head b");
-    const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, head: head ? head.textContent : null, confirm: !!document.querySelector(".ov-confirm") };
+    const r = { posts: posts(W).length - n0, hash: location.hash, done: done(), onDone: log.done, film: !!film, src: film?.querySelector('video')?.getAttribute('src'), head: head ? head.textContent : null, oldGuide: !!document.querySelector('.sg-back'), marks: posts('/api/ui/me/liv-profile').slice(p0), confirm: !!document.querySelector(".ov-confirm") };
     if (film) film.querySelector(".wf-close").click();
     srv = base(); return r;
   });
@@ -361,8 +361,8 @@ t("P3 ★ AI 0 — [나중에 할게요](주 아님) · AI 칸 먼저 · 팀이 
 t("P4 ★ 평소 주소 · 처음 설정이 남은 사람 — 같은 띠가 선다", () => assert.deepEqual(got("p4").welcome, got("p2").welcome));
 t("P5 관리자 — 데이터베이스 칸도 같은 페이지에(이름표 · 거르기 알약)", () => assert.deepEqual([got("p5").a.data, got("p5").a.chips], ["코드 · 데이터베이스", ["all", "work", "code", "db"]]));
 
-t("F1 ★ [나중에 할게요] → 확인창 없이 끝내고 홈 · 사용 가이드 영상", () => {
-  assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: true, head: "라이블리 사용 가이드", confirm: false });
+t("F1 ★ [나중에 할게요] → 확인창 없이 끝내고 홈 · 온보딩 영상(기초)", () => {
+  assert.deepEqual(got("f1"), { posts: 1, hash: "#/", done: "1", onDone: 1, film: true, src: 'media/welcome-film.mp4', head: "라이블리 화면은 이렇게 생겼어요", oldGuide: false, marks: [{ share_guide_seen: true, welcome_film_seen: true }], confirm: false });
 });
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
   assert.deepEqual(got("f2"), { kind: "home", modal: "자료 정리 승인이 남았어요", posts: 0 });
