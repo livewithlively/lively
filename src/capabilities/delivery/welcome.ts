@@ -446,10 +446,10 @@ export const welcomeCapabilities: Capability[] = [
     }),
 
   // ── ③′ 앱 문 상태(#5965) ──────────────────────────────────────────────────
-  //  웹 화면이 부팅 때 한 번 묻는다 — pending 이면 홈 위에 «동료 초대 → 앱 받기 → 소개» 모달을 띄우고 뒤 화면을 잠근다(web/v2/app-gate.ts).
-  //  판정은 계정 서버가 한다(멤버십의 app_gate). 여기는 읽어서 화면에 줄 모양으로만 고른다 — 못 읽으면 잠그지 않는다.
+  //  웹 화면이 처음 설정을 세울 때 묻는다 — 상태가 있으면(pending · done) 처음 설정은 연결 화면이다(web/v2/app-gate.ts). #6055 부터 홈 위 모달은 없다.
+  //  판정은 계정 서버가 한다(멤버십의 app_gate). 여기는 읽어서 화면에 줄 모양으로만 고른다 — 못 읽으면 대상 아님(null).
   restRead("me_app_gate", "앱 문 상태",
-    "이 워크스페이스에서 내가 **데스크톱 앱을 한 번 거쳤는지**를 준다. state: pending(아직 — 웹 화면이 앱 받기 안내로 잠긴다) · " +
+    "이 워크스페이스에서 내가 **데스크톱 앱을 한 번 거쳤는지**를 준다. state: pending(아직) · " +
     "done(거쳤다) · null(대상 아님 — 셀프호스트이거나 이 정책 전에 들어온 구성원). open_url 은 «앱에서 열기» 화면 주소다.",
     [{ method: "GET", paths: ["/api/ui/me/app-gate"], parse: () => ({}) }],
     async (_input: Record<string, unknown>, user: LivelyUser) => {
