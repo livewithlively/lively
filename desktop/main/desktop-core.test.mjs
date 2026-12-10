@@ -21,7 +21,7 @@ import { normalizeGatewayInput, gatewayAdvice, isControlPlane, CONTROL_PLANE_HOS
 import { trayMenuModel, statusLabel } from "./tray-menu.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { shouldCheckForUpdates, updateFailureNote, updateCheckDelayMs, UPDATE_INTERVAL_MS, UPDATE_RETRY_DELAYS_MS, UPDATE_CHECK_JITTER_MS, UPDATE_OPT_OUT_ENV, shouldAutoApplyUpdate, updateReadyNote, AUTO_APPLY_DELAY_MS, downloadProgressNote, PROGRESS_NOTE_MIN_MS, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, MAC_UPDATE_HANDOFF_MS } from "./update-policy.mjs";
-import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, uninstallerPath, uninstallerArgs, staleCleanupPs, staleInstallNote, psQuote, APP_ID, APP_GUID, UNINSTALLER_NAME, uuidV5 } from "./win-stale-install.mjs";
+import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, uninstallerPath, uninstallerArgs, staleCleanupPs, staleInstallNote, psQuote, APP_ID, APP_GUID, UNINSTALLER_NAME, KEEP_LOGIN_ARG, uuidV5 } from "./win-stale-install.mjs";
 import { createRequire } from "node:module";
 import { normalizeBounds, pickBounds, MIN_SIZE, DEFAULT_SIZE, MIN_VISIBLE } from "./window-bounds.mjs";
 import { hideWindow, LEAVE_FULLSCREEN_TIMEOUT_MS } from "./window-hide.mjs";
@@ -1148,7 +1148,9 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
   t('S2 ★ 정리 스크립트 — 권한상승·조용히·모드 토큰 유지·끝나면 우리를 다시 띄운다 (옛 언인스톨러가 우리를 죽이므로)', () => {
     const st = pickStaleInstalls(parseStaleQuery(JSON.stringify(rows)), ownExe);
     const ps = staleCleanupPs({ stale: st, ownExe });
-    assert.match(ps, /Start-Process -Verb RunAs -Wait -FilePath 'C:\\Program Files\\Lively\\Uninstall Lively\.exe' -ArgumentList @\('\/S','\/allusers'\)/);
+    assert.match(ps, /Start-Process -Verb RunAs -Wait -FilePath 'C:\\Program Files\\Lively\\Uninstall Lively\.exe' -ArgumentList @\('\/S','\/allusers','--keep-login'\)/);
+    // ★ 옛 설치본 정리는 로그인을 지켜야 한다(#6004) — 지금 쓰는 앱이 따로 있다. 레지스트리에 같은 인자가 있어도 한 번만.
+    assert.match(staleCleanupPs({ stale: [{ uninstaller: "C:\\u.exe", uninstallArgs: ["--keep-login"] }], ownExe: "C:\\a.exe" }), /@\('\/S','--keep-login'\)/);
     assert.ok(ps.indexOf("Uninstall Lively.exe") < ps.indexOf("Start-Process -FilePath 'C:\\Users\\a"), '언인스톨 뒤에 우리를 띄워야 한다');
     assert.match(ps, /try \{[^}]*RunAs[^}]*\} catch/, 'UAC 거절(예외)해도 스크립트가 끝까지 가서 앱을 다시 띄워야 한다');
     // 인용부호 안전 — 값의 따옴표는 두 배로(레지스트리 값이 스크립트를 깨지 못한다)
@@ -1162,6 +1164,35 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     assert.match(STALE_QUERY_PS, /HKLM:\\SOFTWARE\\Microsoft/); assert.match(STALE_QUERY_PS, /WOW6432Node/); assert.match(STALE_QUERY_PS, /HKCU:/);
     assert.ok(!/\$\{/.test(STALE_QUERY_PS), '쿼리에 JS 보간 흔적이 있다(GUID 는 이미 치환된 hex 상수여야 한다)');
     assert.match(STALE_QUERY_PS, /ConvertTo-Json/);
+  });
+  t('S4 ★ 앱 삭제 = 로그아웃 (#6004) — 삭제기 약속이 앱·CLI·정리 스크립트와 맞물린다 (실물은 CI test-windows-uninstall)', () => {
+    const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
+    const incRel = pkg.build?.nsis?.include;
+    assert.equal(incRel, 'installer/uninstall-logout.nsh', '설치기 설정이 삭제 시 로그아웃 파일을 포함하지 않는다');
+    const nsh = readFileSync(fileURLToPath(new URL('../' + incRel, import.meta.url)), 'utf8');
+    const code = nsh.split(/\r?\n/).filter((l) => !/^\s*;/.test(l)).join('\n');   // 주석 말고 실제 줄만
+    // A1 삭제기 매크로 이름 — 설치기 템플릿(app-builder-lib uninstaller.nsh)이 이 이름만 부른다
+    assert.match(code, /!macro customUnInstall\b/);
+    // A2 업데이트·옛 설치본 정리는 건너뛴다 — 두 판정이 지우는 줄보다 먼저 나온다
+    const firstDelete = code.indexOf('Delete ');
+    assert.ok(code.indexOf('${isUpdated}') > 0 && code.indexOf('${isUpdated}') < firstDelete, '업데이트 판정이 지우기보다 앞에 없다');
+    assert.ok(code.indexOf(`"${KEEP_LOGIN_ARG}"`) > 0 && code.indexOf(`"${KEEP_LOGIN_ARG}"`) < firstDelete, '옛 설치본 정리 표시를 지우기 전에 읽지 않는다');
+    // A3 쿠키 폴더 = Electron 앱 이름 = package.json name. productName 을 넣는 순간 앱 데이터 폴더가 바뀌어 이 줄이 헛돈다
+    assert.equal(pkg.productName, undefined, 'package.json 에 productName 이 생겼다 — 앱 데이터 폴더가 바뀐다(삭제기 쿠키 경로를 함께 고칠 것)');
+    assert.match(code, /Delete "\$APPDATA\\\$\{APP_PACKAGE_NAME\}\\Network\\Cookies"/);
+    // A4 .lively 자리는 앱과 같다(LIVELY_HOME 또는 홈) · 지난 워크스페이스 파일 이름도 앱과 같다
+    const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
+    assert.match(main, /const LIVELY_DIR = join\(process\.env\.LIVELY_HOME \|\| homedir\(\), "\.lively"\)/);
+    assert.match(code, /ReadEnvStr \$1 LIVELY_HOME/);
+    const lastWs = /LAST_WORKSPACE_FILE = join\(LIVELY_DIR, "([^"]+)"\)/.exec(main)?.[1];
+    assert.ok(lastWs && code.includes(`Delete "$1\\${lastWs}"`), `지난 워크스페이스 파일(${lastWs})을 지우지 않는다`);
+    // A5 CLI 가 있으면 logout 에 맡기고(노드 연결까지 끊는다) 시간 제한을 둔다 · 그 뒤 토큰은 무조건 지운다
+    assert.match(code, /nsExec::ExecToLog \/TIMEOUT=\d+ '"\$SYSDIR\\cmd\.exe" \/d \/s \/c ""\$1\\bin\\lively\.cmd" logout"'/);
+    assert.ok(code.indexOf('lively.cmd" logout') < code.indexOf('Delete "$1\\token"'), '토큰을 CLI 로그아웃보다 먼저 지운다 — 서버 회수를 못 한다');
+    // A6 CLI 심 이름·자리가 설치 규약과 같다
+    assert.equal(cliShimName('win32'), 'lively.cmd');
+    // A7 지우면 안 되는 것 — 이 컴퓨터에만 둔 개인 로그인, 앱 데이터 폴더 통째
+    assert.doesNotMatch(code, /vault-local|RMDir/i, '삭제기가 개인 로그인이나 앱 데이터 폴더를 통째로 지운다');
   });
   t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');

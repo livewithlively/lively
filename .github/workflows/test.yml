@@ -228,3 +228,47 @@ jobs:
         env:
           LIVELY_HOST_EFFECTS: allow
         run: node scripts/windows-host-effects.ci.mjs
+
+  # 앱 삭제 = 로그아웃(#6004) — 진짜 설치기(NSIS)를 만들어 설치 → 업데이트 → 삭제를 돌린다.
+  #  삭제기 안의 일(desktop/installer/uninstall-logout.nsh)은 맥 단위 시험으로는 못 본다: 업데이트 때 건너뛰는지,
+  #  멈춘 CLI 를 끊는지, 쿠키가 정말 그 폴더에 있는지는 Windows 에서 진짜 삭제기를 돌려야 드러난다.
+  #  서명·게시 없이 빌드하고 버린다. 이 러너의 %APPDATA%·%USERPROFILE%\.lively·HKCU 를 실제로 쓴다(버려지는 러너).
+  test-windows-uninstall:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 설치기 빌드 (서명·게시 없음)
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run icon
+          npx electron-builder --win --x64 --publish never
+      - name: 설치 → 업데이트 → 삭제 실물 시험
+        shell: pwsh
+        env:
+          LIVELY_HOST_EFFECTS: allow
+        run: node scripts/windows-uninstall-logout.ci.mjs
+
+  # (임시 · red 입증) 고치기 전 설치기(v0.1.441)로 같은 시험을 돌려 실패하는 것을 본다. 확인 뒤 이 잡은 지운다.
+  red-proof-uninstall-logout:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: v0.1.441 설치기 받기
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.1.441 --repo "$GITHUB_REPOSITORY" --pattern "Lively-Setup-0.1.441.exe" --dir old
+      - name: 고치기 전 설치기로 실물 시험 (실패해야 한다)
+        shell: pwsh
+        env:
+          LIVELY_HOST_EFFECTS: allow
+        run: node scripts/windows-uninstall-logout.ci.mjs old/Lively-Setup-0.1.441.exe
