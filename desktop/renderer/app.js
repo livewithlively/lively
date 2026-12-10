@@ -23,9 +23,10 @@ function render() {
   $("wait-chip").classList.toggle("hidden", !code);
   $("wait-ttl").classList.toggle("hidden", !code);
   $("wait-code").textContent = code;
+  //  글 속 줄바꿈(\n)은 화면이 그대로 따른다(style.css .p pre-line) — 두 줄로 끊어 읽히게(2026-12-11 원준 «줄바꿈 좀»).
   $("wait-p").textContent = code
-    ? "브라우저가 열렸습니다. 아래 코드가 브라우저 화면의 코드와 같은지 확인한 뒤 승인하세요."
-    : "브라우저가 열렸습니다. 거기서 로그인을 마치면 이 창은 저절로 닫힙니다.";
+    ? "브라우저 화면의 코드가 아래와 같은지 확인하고\n승인하세요."
+    : "브라우저에서 로그인을 마치면\n이 창은 저절로 닫힙니다.";
   $("ver").textContent = view.appVersion ? `버전 ${view.appVersion}` : "";
   document.body.classList.toggle("mac", view.platform === "darwin");
   for (const id of ["go-cloud", "go-server", "gw-go"]) $(id).disabled = busy;
