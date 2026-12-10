@@ -711,6 +711,8 @@ export async function bootV2(): Promise<void> {
     },
     onClose: (tab) => {
       if (tab.chat) { tab.chat.destroy(); tab.chat = null; }
+      //  처음 설정 화면도 탭과 함께 걷는다 — 가져오기 처음 설정이면 셸 잠금도 여기서 풀린다(남은 탭이 켜지며 applyTabChrome 이 다시 맞춘다).
+      if ((tab as any).ob) { try { (tab as any).ob.destroy(); } catch (_) { /* 비치명 */ } (tab as any).ob = null; }
       dropTabGuest(tab);   // 그 탭이 연 미리보기는 탭과 함께 걷는다(고정 문서는 어느 탭의 것도 아니라 남는다)
       if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
       // 탭 닫기 = AppWindow 연결 해제. AppInstance·세션·worker 생애주기는 별도라 여기서 종료 API를 부르지 않는다.
@@ -1635,6 +1637,11 @@ function applyTabChrome(tab: ShellTab): void {
   //   누가 사이드바를 갖나는 lib/side-owner 의 표 한 자리가 정한다 — 맥락 관리(#3830) · 사용 가이드 · 앱 화면(#/i · #732) · 설정(제 왼쪽 목록이 그 앱의 사이드바) ·
   //   리브 · 확인할 것 · 외부 앱 연결 · 대시보드처럼 표에 없는 앱은 다 «없음» 이다.
   //   ⚠ 접기는 **열 폭 0** 이다(47-v2-rail.css rail-hidden 과 같은 규율) — display:none 으로 빼면 그리드 열이 한 칸씩 밀려 본문이 0px 열에 앉는다.
+  //  가져오기 처음 설정의 잠금은 **지금 탭**의 것이다 — 그 화면을 그린 탭이 앞에 있을 때만 켠다. 알림 · 딥링크로 다른 탭이 켜지면 풀리고,
+  //   돌아오면 다시 걸린다(격리 리뷰 2026-12-11: 전역 표식을 그린 쪽만 끄면 다른 탭을 켜도 레일 · 탭 줄이 잠긴 채 남아 돌아갈 길이 없었다).
+  //   켜진 채 다시 칠할 때도 부른다 — 그 사이 새로 선 탭 줄 · 손잡이에도 inert 를 건다. 사이드바 주인(아래)이 이 값을 읽으니 그보다 먼저.
+  const wantImport = !!(tab as any).ob?.importShell && isWelcomeRoute(tab.route);
+  if (wantImport || obImport) setObImport(wantImport);
   const hasSide = sideOwnerOfShell(tab.route) !== 'none';
   root!.classList.toggle('app-ctx', !hasSide);
   syncRailBtn();   // #5807 맨 윗줄 맨 왼쪽 단추의 이름 — 사이드바 없는 앱에선 검색, 그 밖엔 사이드바 접기 · 펴기
@@ -2087,14 +2094,14 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       const gate = await appGateOnce();
       if (seq !== tab.seq) return;
       if (gate.state != null) {
-        //  가져오기와 같은 셸로 — 레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다(위 setObImport). 떠날 때 푼다.
-        setObImport(true);
-        markActive('connect');
-        applyTabChrome(tab); drawRail();
         const hubHost = el('div', { class: 'cnh-host' });
         tab.center.append(hubHost);
         const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { void loadData().then(() => drawSide()); } });
-        (tab as any).ob = { destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
+        //  가져오기와 같은 셸로 — 레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다. 잠금은 이 탭이 앞에 있는 동안만이다
+        //   (applyTabChrome 이 지금 탭의 importShell 표식을 보고 켜고 끈다 — 위 setObImport). 떠날 때 푼다.
+        (tab as any).ob = { importShell: true, destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
+        markActive('connect');
+        if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); }
         return;
       }
       const host = el('div', { class: 'ob-root' });
