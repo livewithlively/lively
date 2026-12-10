@@ -4,6 +4,7 @@
 import { showCtxMenu, type CtxOpts, type CtxRow } from './ctx-menu.js';   // #3784 우클릭 메뉴 엔진
 import { TOKEN_KEY, el, sv } from '../core.js';
 import { EMBEDDED } from './embed.js';
+import { deviceStore } from './shell-prefs.js';
 import { tabNum, type TabKey } from '../lib/tab-key.js';
 import { noteViewerList, viewerListOf } from '../lib/pane-tabs.js';   // #5577 세션마다 열어 둔 뷰어 탭의 저장 꼴
 import { iconPath } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
@@ -208,14 +209,41 @@ export const VIEWER_TO_EVT = 'pn-viewer-to';
 /** "이 주소를 웹 칸에 실어라" — 칸이 아직 없으면 셸(panes.ts)이 듣고 칸부터 켠다. 세 웹 칸(iframe · 데스크톱 탭 · 웹 판 원격 화면)이 다 듣는다.
  *  ⚠ 이 신호는 **곁칸 한 벌 안에서만** 돈다(ctx.paneRoot). 문서 전체로 뿌리면 다른 세션 탭까지 물든다. */
 export const WEB_OPEN_EVT = 'pn:open-web';
-/** #5650 «이 지식을 [지식] 칸에서 펴라» — 셸(panes.ts openKnowledgeAt)이 칸을 세운 뒤 곁칸 한 벌(ctx.paneRoot) 안에서 쏜다.
- *  원준 2026-11-24 «지식 이름만 보여주고 누르면 곁칸에서 — 웹칸이 아니라 지식 칸에서». 칸이 막 생겼으면 신호보다 늦게 들을 수 있어
- *  같은 이름을 knPending 에도 적어 둔다(칸이 생길 때 읽고 지운다). */
-export const KN_OPEN_EVT = 'pn-kn-open';
-export const knPending = new WeakMap<HTMLElement, string>();
+/** «이 지식을 문서 탭으로 열어 달라» — [지식] 목록이 곁칸 한 벌(ctx.paneRoot) 안에서 쏘고 셸(panes.ts openKnowledgeAt)이 듣는다. detail = { name, title? }.
+ *  #5650(원준 2026-11-24 «지식 이름만 보여주고 누르면 곁칸에서 — 웹칸이 아니라 지식 칸에서») 땐 셸이 [지식] 칸에 «이 문서를 펴라» 를 쏘고(옛 KN_OPEN_EVT)
+ *  칸이 목록 자리에 문서를 폈다. #5577(원준 2026-12-11 «지식을 하나 열어도 그 지식이 탭이 추가가 안되고 … 목록이 있는게 지식 탭으로 옮겨짐») —
+ *  이제 목록은 늘 목록이고 문서마다 탭이 하나씩 선다(자료 → 뷰어와 같은 꼴). 답 글 · 터미널의 지식 이름도 셸이 같은 길로 연다. */
+export const KDOC_EVT = 'pn-kdoc-open';
+/** 지식 문서 탭이 펴 둔 문서 — 프로젝트마다 · 탭마다. 지식은 프로젝트의 세션들이 같이 보는 공용물이라(자료와 같다) 세션이 아니라
+ *  프로젝트로 기억한다 — 배치(어느 탭이 떠 있나)도 프로젝트 공용이라 다른 세션에서 열어도 그 탭이 같은 문서를 편다.
+ *  t = 마지막으로 본 제목(부품이 서기 전 탭 이름 · 닫은 탭 되살리기). 끼워 넣은 판은 이 판 안에서만 기억한다(바깥 사람의 것을 덮지 않는다). */
+export const KDOC_KEY = deviceStore('pn_kdoc_v1');   // 프로젝트 번호로 키를 잡으므로 워크스페이스별(#1875 — 배치와 같다)
+type KdocMem = { n: string; t?: string };
+const embeddedKdocs = new Map<string, KdocMem>();
+const kdocSlot = (pid: number, slot: TabKey): string => pid + ':' + slot;
+function readKdocs(): Record<string, KdocMem> {
+  try { const m = JSON.parse(localStorage.getItem(KDOC_KEY) || '{}'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; } catch (_) { return {}; }
+}
+/** 그 탭이 펴 둔 지식 — 없으면 null. */
+export function kdocOf(pid: number, slot: TabKey): KdocMem | null {
+  const k = kdocSlot(pid, slot);
+  const v = EMBEDDED ? embeddedKdocs.get(k) : readKdocs()[k];
+  return v && typeof v.n === 'string' && v.n ? { n: v.n, ...(typeof v.t === 'string' && v.t ? { t: v.t } : {}) } : null;
+}
+/** 그 탭이 이 지식을 편다(name 이 비면 기억을 지운다). */
+export function rememberKdoc(pid: number, slot: TabKey, name: string, title?: string): void {
+  const k = kdocSlot(pid, slot);
+  const v: KdocMem | null = name ? { n: name, ...(title ? { t: title } : {}) } : null;
+  if (EMBEDDED) { if (v) embeddedKdocs.set(k, v); else embeddedKdocs.delete(k); return; }
+  try {
+    const m = readKdocs();
+    if (v) m[k] = v; else delete m[k];
+    localStorage.setItem(KDOC_KEY, JSON.stringify(m));
+  } catch (_) { /* 저장이 막혀도 지금 떠 있는 탭은 그대로다 */ }
+}
 /** «[자료] 칸을 이 폴더로» — 셸(panes.ts ourLinkRun)이 이 곁칸 프로젝트의 폴더 링크를 받으면 칸을 세운 뒤 곁칸 한 벌 안에서 쏜다
  *  (원준 2026-12-06 «앱 안 앱» — 종전엔 웹 칸에 자료 보기 화면을 실었다). detail = { dir: 프로젝트 루트 기준 폴더('' = 맨 위) }.
- *  칸이 막 생겼으면 신호보다 늦게 들을 수 있어 filesPending 에도 적어 둔다(KN_OPEN_EVT · knPending 과 같은 꼴). */
+ *  칸이 막 생겼으면 신호보다 늦게 들을 수 있어 filesPending 에도 적어 둔다(칸이 생길 때 읽고 지운다). */
 export const FILES_TO_EVT = 'pn-files-to';
 export const filesPending = new WeakMap<HTMLElement, string>();
 /** 어떤 파일을 펴 두었나 — 세션마다 따로(곁칸 부품은 그 세션의 것). */
