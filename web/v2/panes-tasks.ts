@@ -22,6 +22,7 @@ import { copyText, showCtxMenu, type CtxRow } from './ctx-menu.js';
 import { spawnSession } from './quick-session.js';
 import { pickRunNode } from './node-pick.js';
 import { runPrefs } from './run-prefs.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { dotCls, type Sess } from './views.js';
 import type { Part, PartCtx } from './panes-parts.js';
 import { pjvPopover } from '../projects/popover.js';
@@ -441,7 +442,7 @@ export function tasksPart(ctx: PartCtx): Part {
     const tid = Number(t && t.id);
     if (!(tid > 0) || opening) return;
     const p = runPrefs();
-    const node = await pickRunNode(anchor && anchor.isConnected ? anchor : null, { title: '이 태스크로 세션 열기', name: String(t.name || ''), harness: p.harness && p.harness !== 'shell' ? p.harness : 'claude' });
+    const node = await pickRunNode(anchor && anchor.isConnected ? anchor : null, { title: '이 태스크로 세션 열기', name: String(t.name || ''), harness: await runAi(p) });
     if (node === null || opening) return;
     opening = tid; paintList(true);
     try {
