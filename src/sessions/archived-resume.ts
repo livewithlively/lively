@@ -21,9 +21,18 @@
 /** 그 컴퓨터(convProbe)가 돌려준 사실 — node/conv-probe.ts ConvProbeReply 와 같은 꼴(게이트웨이는 노드 코드를 import 하지 않는다). */
 export interface ProbeAnswer {
   present: boolean | null;
-  running: { pid: number } | null;
+  running: { pid: number; name?: string } | null;
+  /** #6101 — 그 컴퓨터가 «열려 있나» 를 재지 못했다(Windows · lsof 도 /proc 도 없음) — 열되 경고를 싣는다 */
+  runningUnknown?: boolean;
+  /** #6101 — 이 판정이 생기기 전의 노드 번들이 답했다(새 칸이 없다) — Claude 밖 하네스는 그 답을 믿을 수 없다 */
+  legacy?: boolean;
   coord: { rootKey: string; subpath: string } | null;
   dirExists: boolean;
+  /** #6101 — 그 컴퓨터가 쓴(게이트웨이가 몰랐으면 찾아낸) 그 대화의 폴더 */
+  cwd?: string | null;
+  /** #6101 — 그 컴퓨터에서 그 하네스를 실제로 띄울 수 있나(false = 다른 프로그램이 뜬다 · null = 모른다) */
+  harnessReady?: boolean | null;
+  harnessNote?: string | null;
 }
 
 /** 후보 컴퓨터 하나에 대해 게이트웨이가 아는 것 + (물었으면) 그 답. */
@@ -54,7 +63,7 @@ export type StartPlan =
   | Refusal;
 
 export type NodePlan =
-  | { kind: "node"; nodeId: string; nodeName: string; coord: { rootKey: string; subpath: string } }
+  | { kind: "node"; nodeId: string; nodeName: string; coord: { rootKey: string; subpath: string }; cwd: string; warning?: string }
   | Refusal;
 
 const refuse = (status: number, message: string, canNewSession: boolean, node?: { id: string; name: string }): Refusal =>
@@ -67,18 +76,34 @@ const refuse = (status: number, message: string, canNewSession: boolean, node?: 
  */
 export function archivedResumeStart(f: {
   nodeId: string; cwd: string | null; underShared: boolean; newSession: boolean; canNewSession: boolean;
+  /** 그 대화를 연 하네스(중앙 기록의 harness — 옛 기록은 비어 있고 그건 claude 다) */
+  harness?: string | null;
 }): StartPlan {
   if (f.newSession) {
     return f.canNewSession ? { kind: "newSession" }
       : refuse(409, "이 대화에 연결된 프로젝트가 없어 새 세션을 만들 자리가 없어요.", false);
   }
-  if (f.nodeId === "" && f.underShared && f.cwd) return { kind: "central" };
-  if (!f.cwd) return refuse(409, "이 대화를 연 폴더가 기록에 없어 이어 열 수 없어요.", f.canNewSession);
+  const harness = f.harness || "claude";
+  if (f.nodeId === "" && f.underShared && f.cwd) {
+    //  #6101 — 중앙에서 잇는 길(대화 파일을 Claude 자리에 되살려 `--resume`)은 Claude 대화 전용이다. Codex 대화를 그 길로 보내면
+    //   rollout 바이트가 Claude 대화 파일로 놓이고 claude 가 뜬다. 종전엔 Codex 기록의 폴더를 못 읽어 이 갈래에 안 왔다.
+    if (harness === "claude") return { kind: "central" };
+    return refuse(409, `중앙 컴퓨터에서 연 ${harnessLabel(harness)} 대화는 아직 이어 열지 못해요.`, f.canNewSession);
+  }
+  //  폴더를 모르면 — 그 컴퓨터가 대화 id 로 폴더를 찾을 수 있는 하네스만 묻는다(Cursor 는 대화 파일에 폴더를 안 적는다).
+  if (!f.cwd && !NODE_FINDS_CWD.has(harness)) return refuse(409, "이 대화를 연 폴더가 기록에 없어 이어 열 수 없어요.", f.canNewSession);
   return { kind: "probe", scope: f.nodeId ? "origin" : "mine" };
 }
 
-/** 이 하네스의 대화를 원래 컴퓨터에서 이어 열 수 있나 — convProbe 가 대화 파일 자리를 아는 하네스만(지금은 claude). */
-export const RESUMABLE_ON_NODE: ReadonlySet<string> = new Set(["claude"]);
+/** 이 하네스의 대화를 원래 컴퓨터에서 이어 열 수 있나 — convProbe 가 대화 파일 자리를 아는 하네스만(#6089 claude · #6101 codex · cursor). */
+export const RESUMABLE_ON_NODE: ReadonlySet<string> = new Set(["claude", "codex", "cursor"]);
+/** 폴더를 몰라도 그 컴퓨터가 대화 id 로 폴더를 찾아내는 하네스 — Codex(대화 파일 첫 줄) · Cursor(chats/…/meta.json). */
+export const NODE_FINDS_CWD: ReadonlySet<string> = new Set(["codex", "cursor"]);
+const HARNESS_LABEL: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode", grok: "Grok Build", antigravity: "Antigravity" };
+export const harnessLabel = (h: string): string => HARNESS_LABEL[h] || h || "알 수 없는 AI";
+/** 그 컴퓨터 터미널에서 직접 잇는 명령 — 카탈로그 resumeArgv 와 같은 모양(사람에게 안내하는 글이라 여기 적는다). */
+const resumeHint = (h: string, id: string): string =>
+  h === "codex" ? `codex resume ${id}` : h === "cursor" ? `agent --resume=${id}` : `claude --resume ${id}`;
 
 const isAnswer = (p: NodeFacts["probe"]): p is ProbeAnswer => !!p && !("error" in p);
 
@@ -102,7 +127,7 @@ export function pickProbeTargets(nodes: ReadonlyArray<NodeFacts & { own?: boolea
  *  라우트는 «켜져 있고 · 열 수 있고 · convProbe 를 선언한» 노드에만 묻는다 — 그 밖의 노드는 probe 가 비어 온다.
  */
 export function archivedResumeDecide(f: {
-  scope: "origin" | "mine"; harness: string; convId: string; cwd: string; canNewSession: boolean; nodes: NodeFacts[];
+  scope: "origin" | "mine"; harness: string; convId: string; cwd: string | null; canNewSession: boolean; nodes: NodeFacts[];
 }): NodePlan {
   const later = f.canNewSession;
   if (f.scope === "origin") {
@@ -151,23 +176,38 @@ export function archivedResumeDecide(f: {
 
 function refuseHarness(harness: string, n: NodeFacts | null, later: boolean): Refusal {
   const where = n ? `${n.name}에서` : "그 컴퓨터에서";
-  return refuse(409, `이 대화는 ${harness || "알 수 없는 AI"}로 연 대화라 아직 원래 컴퓨터에서 이어 열지 못해요. ${where} 직접 이어 주세요.`, later,
+  return refuse(409, `이 대화는 ${harnessLabel(harness)}로 연 대화라 아직 원래 컴퓨터에서 이어 열지 못해요. ${where} 직접 이어 주세요.`, later,
     n ? { id: n.id, name: n.name } : undefined);
 }
 
-/** 그 컴퓨터의 답으로 정한다 — 열려 있으면 막고, 파일·폴더·좌표 중 하나라도 없으면 막는다. */
-function judgeAnswer(n: NodeFacts, p: ProbeAnswer, f: { convId: string; cwd: string; canNewSession: boolean }): NodePlan {
+/** 그 컴퓨터의 답으로 정한다 — 열려 있으면 막고, 파일·폴더·좌표 중 하나라도 없으면 막는다. 그 하네스를 띄울 수 없는 PC 도 막는다. */
+function judgeAnswer(n: NodeFacts, p: ProbeAnswer, f: { convId: string; cwd: string | null; harness: string; canNewSession: boolean }): NodePlan {
   const who = { id: n.id, name: n.name };
   const later = f.canNewSession;
+  const label = harnessLabel(f.harness);
+  //  그 컴퓨터가 찾은 폴더가 정본이다(게이트웨이가 몰랐던 Cursor · 대화 파일이 말하는 Codex). 둘 다 없으면 «그 폴더».
+  const cwd = p.cwd || f.cwd || "";
+  const at = cwd ? `(${cwd})` : "";
+  //  이전 판 노드는 Claude 밖 하네스를 모른다(present=null · 빈 폴더면 던진다) — «파일이 없다» 로 읽으면 거짓이다(격리 리뷰 지적).
+  if (p.legacy && f.harness !== "claude") {
+    return refuse(409, `${n.name}의 라이블리가 이전 판이라 이 ${label} 대화를 확인하지 못했어요. 그 컴퓨터에서 lively 노드를 다시 시작하면 새 판으로 바뀌어요.`, later, who);
+  }
   if (p.running) {
-    return refuse(409, `이 대화는 지금 ${n.name}에서 열려 있어요(프로세스 ${p.running.pid}). 같은 대화를 두 곳에서 이으면 기록이 섞이니, 열려 있는 그 창에서 이어 주세요.`, later, who);
+    const what = p.running.name ? `${p.running.name} 프로세스 ${p.running.pid}` : `프로세스 ${p.running.pid}`;
+    return refuse(409, `이 대화는 지금 ${n.name}에서 열려 있어요(${what}). 같은 대화를 두 곳에서 이으면 기록이 섞이니, 열려 있는 그 창에서 이어 주세요.`, later, who);
   }
   if (p.present !== true) {
-    return refuse(409, `${n.name}에서 이 대화 파일을 찾지 못했어요. 오래된 대화는 Claude Code 가 스스로 지웠을 수 있어요.`, later, who);
+    return refuse(409, `${n.name}에서 이 ${label} 대화 파일을 찾지 못했어요. 오래된 대화는 지워졌을 수 있어요.`, later, who);
   }
-  if (!p.dirExists) return refuse(409, `이 대화를 연 폴더(${f.cwd})가 지금 ${n.name}에 없어요.`, later, who);
+  if (p.harnessReady === false) {
+    return refuse(409, `${n.name}에서 ${label}를 띄울 수 없어요(${p.harnessNote || "실행 파일 확인 실패"}). 그 컴퓨터에 ${label}를 설치하거나 고친 뒤 다시 눌러 주세요.`, later, who);
+  }
+  if (!cwd) return refuse(409, `${n.name}에서 이 대화를 연 폴더를 찾지 못했어요.`, later, who);
+  if (!p.dirExists) return refuse(409, `이 대화를 연 폴더${at}가 지금 ${n.name}에 없어요.`, later, who);
   if (!p.coord) {
-    return refuse(409, `이 대화를 연 폴더(${f.cwd})는 라이블리가 세션을 열 수 있는 폴더 밖이에요. ${n.name}의 터미널에서 그 폴더로 가서 claude --resume ${f.convId} 로 이어 주세요.`, later, who);
+    return refuse(409, `이 대화를 연 폴더${at}는 라이블리가 세션을 열 수 있는 폴더 밖이에요. ${n.name}의 터미널에서 그 폴더로 가서 ${resumeHint(f.harness, f.convId)} 로 이어 주세요.`, later, who);
   }
-  return { kind: "node", nodeId: n.id, nodeName: n.name, coord: p.coord };
+  //  열려 있는지 재지 못했으면 열되 사람에게 말한다 — 다른 창에서 같은 대화가 돌고 있으면 그 창을 닫아야 한다.
+  const warning = p.runningUnknown ? `${n.name}에서 이 대화가 다른 창에 열려 있는지 확인하지 못했어요. 열려 있으면 한쪽을 닫아 주세요.` : undefined;
+  return { kind: "node", nodeId: n.id, nodeName: n.name, coord: p.coord, cwd, ...(warning ? { warning } : {}) };
 }

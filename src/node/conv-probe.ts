@@ -15,12 +15,23 @@
 //               resolveRootPath 로 푼다). 루트 밖(예: ~/Desktop)이면 null — 게이트웨이가 «그 컴퓨터 터미널에서 이어 달라» 고 말한다.
 //  ④ dirExists — 그 폴더가 지금 있나. 없으면 createSession 이 빈 폴더를 새로 만든다 — 지워진 자리에 몰래 세우지 않는다.
 //
-// ⚠ «모르면 모른다» 다: 규약을 모르는 하네스(claude 밖)는 present=null 로 답한다. 게이트웨이는 null 을 «있다» 로 읽지 않는다.
+// ⚠ «모르면 모른다» 다: 규약을 모르는 하네스는 present=null 로 답한다. 게이트웨이는 null 을 «있다» 로 읽지 않는다.
+//
+// ── #6101 Codex · Cursor (상민님 2026-12-11 «b만 지금 ㄱ») ────────────────────────
+//  · Codex  — 대화 파일은 `<codex 홈>/sessions/YYYY/MM/DD/rollout-<시각>-<대화 id>.jsonl`(0.172 실측). 폴더는 그 첫 줄
+//             session_meta 의 payload.cwd. 실행 중인 codex(터미널 · app-server)는 그 파일을 **열어 둔다**(맥미니 실측: codex
+//             프로세스마다 rollout 1~2개를 쥐고 있었다) — 그래서 «지금 열려 있나» 는 그 파일을 쥔 프로세스(lsof)로 잰다.
+//  · Cursor — 대화 상태는 `~/.cursor/chats/<해시>/<대화 id>/{meta.json, store.db}`. meta.json 에 cwd 가 있다(대화 파일
+//             `projects/<폴더 이름>/agent-transcripts/…` 에는 폴더가 없다). 도는 동안 store.db(sqlite)를 쥔다.
+//             ⚠ 카탈로그의 실행 파일 이름은 `agent` 인데, Grok 설치기가 `~/.local/bin/agent` 를 제 것으로 덮는다(맥미니 실측:
+//             `agent --version` → `grok 1.0.60`). 그 PC 에서 Cursor 대화를 이어 열면 Grok 이 뜬다 — 그래서 실행 파일이 정말 Cursor
+//             인지도 잰다(harnessReady).
 import { execFile } from "node:child_process";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
-import { RESUME_ID_RE, roots } from "../terminal/catalog.js";
+import { HARNESSES, RESUME_ID_RE, roots } from "../terminal/catalog.js";
 import { rootRelOf } from "../terminal/profiles.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { forkHomes } from "../terminal/session-fork-copy.js";
@@ -29,12 +40,23 @@ export interface ConvProbeReply {
   ok: true;
   /** 대화 파일이 그 사람의 하네스 자리에 있나 — null = 이 하네스는 규약을 몰라 못 본다(«있다» 로 읽지 않는다) */
   present: boolean | null;
-  /** 지금 이 대화를 쥐고 도는 하네스 프로세스 — 없으면 null */
-  running: { pid: number } | null;
+  /** 지금 이 대화를 쥐고 도는 하네스 프로세스 — 없으면 null(name 은 #6101 — 파일을 쥔 프로세스의 명령 이름) */
+  running: { pid: number; name?: string } | null;
+  /** #6101 — «열려 있나» 를 재지 못했다(Windows · lsof 도 /proc 도 없음). running 이 null 이어도 «안 열려 있다» 가 아니다 */
+  runningUnknown?: boolean;
   /** 그 폴더의 세션 좌표 — 이 PC 가 세션을 열 수 있는 루트 밖이면 null */
   coord: { rootKey: string; subpath: string } | null;
   /** 그 폴더가 지금 있나 */
   dirExists: boolean;
+  /**
+   * #6101 — 이 PC 가 쓴 그 대화의 폴더. 게이트웨이가 폴더를 몰라 비워 보냈으면 이 PC 가 찾은 값이다
+   *  (Cursor 는 대화 파일에 폴더를 안 적고 `chats/<해시>/<대화 id>/meta.json` 에 적는다 · Codex 는 대화 파일 첫 줄). 못 찾으면 null.
+   */
+  cwd?: string | null;
+  /** #6101 — 이 PC 에서 그 하네스를 실제로 띄울 수 있나. false = 띄우면 다른 프로그램이 뜬다(예: agent 가 Grok) · null = 모른다 */
+  harnessReady?: boolean | null;
+  /** harnessReady 가 false 일 때 사람에게 보일 까닭 */
+  harnessNote?: string | null;
 }
 
 /** 프로세스가 살아 있나 — 신호 0 은 보내지 않고 존재만 묻는다. 권한이 없다(EPERM)는 «있다» 다. */
@@ -115,30 +137,222 @@ export async function runningClaude(
   return null;
 }
 
+export interface Holder { pid: number; name: string }
+
+/** 파일을 열어 둔다고 «그 대화가 열려 있다» 는 아닌 프로세스 — 색인·백업(맥 Spotlight 가 대화 파일을 잠깐 연다). 격리 리뷰 지적. */
+const NOT_A_HARNESS = /^(mds|mds_stores|mdworker|mdworker_shared|backupd|fseventsd|mdsync|corespotlightd)$/;
+
+/** 쥔 프로세스 목록에서 고른다 — 이 노드 자신과 색인·백업은 빼고 첫째. 아무도 없으면 null. */
+export function pickHolder(list: readonly Holder[], self = process.pid): Holder | null {
+  return list.find((h) => h.pid > 0 && h.pid !== self && !NOT_A_HARNESS.test(h.name)) ?? null;
+}
+
+/**
+ * lsof `-Fpc` 출력 → [{pid, name}]. 줄마다 첫 글자가 칸 이름이다(p = pid · c = 명령 이름).
+ *  lsof 는 아무도 안 쥐었으면 종료코드 1 에 출력이 없다(맥미니 실측) — 그건 «안 열려 있다» 다.
+ */
+export function parseLsofF(out: string): Holder[] {
+  const list: Holder[] = [];
+  for (const line of String(out || "").split("\n")) {
+    if (line.startsWith("p")) { const pid = Number(line.slice(1)); if (Number.isSafeInteger(pid) && pid > 0) list.push({ pid, name: "" }); }
+    else if (line.startsWith("c") && list.length) list[list.length - 1].name = line.slice(1).trim();
+  }
+  return list;
+}
+
+function lsofHolders(file: string): Promise<Holder[] | undefined> {
+  return new Promise((resolve) => {
+    execFile("lsof", ["-Fpc", "--", file], { timeout: 4000 }, (err, out) => {
+      const list = parseLsofF(String(out || ""));
+      if (list.length) return resolve(list);
+      const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+      if (e && (e.code === "ENOENT" || e.killed)) return resolve(undefined);   // lsof 가 없다 · 시간 초과 — 못 쟀다
+      resolve([]);
+    });
+  });
+}
+
+/** lsof 가 없는 리눅스 — /proc/<pid>/fd 링크로 잰다(같은 사용자 프로세스만 보인다 — 그 대화를 쥘 하네스도 같은 사용자다). */
+async function procHolders(file: string): Promise<Holder[] | undefined> {
+  const target = await fsp.realpath(file).catch(() => file);
+  let pids: string[];
+  try { pids = (await fsp.readdir("/proc")).filter((n) => /^\d+$/.test(n)); } catch { return undefined; }
+  const list: Holder[] = [];
+  for (const pid of pids) {
+    const fds = await fsp.readdir(`/proc/${pid}/fd`).catch(() => [] as string[]);
+    for (const fd of fds) {
+      if ((await fsp.readlink(`/proc/${pid}/fd/${fd}`).catch(() => "")) !== target) continue;
+      list.push({ pid: Number(pid), name: (await fsp.readFile(`/proc/${pid}/comm`, "utf8").catch(() => "")).trim() });
+      break;
+    }
+  }
+  return list;
+}
+
+/**
+ * 이 파일을 지금 쥐고 있는 프로세스 — {pid, name} · null(아무도 안 쥠) · undefined(못 잼: Windows · lsof 도 /proc 도 없음 · 시간 초과).
+ *  macOS · 리눅스는 lsof, lsof 가 없는 리눅스(컨테이너 등)는 /proc 으로 잰다(격리 리뷰 지적 — 못 재면 «안 열려 있다» 로 뭉개지 않는다).
+ */
+export async function fileHolder(file: string): Promise<Holder | null | undefined> {
+  if (process.platform === "win32") return undefined;
+  const viaLsof = await lsofHolders(file);
+  if (viaLsof) return pickHolder(viaLsof);
+  if (process.platform === "linux") {
+    const viaProc = await procHolders(file);
+    if (viaProc) return pickHolder(viaProc);
+  }
+  return undefined;
+}
+
+const isNonEmptyFile = (file: string): Promise<boolean> => fsp.stat(file).then((s) => s.isFile() && s.size > 0).catch(() => false);
+const lsDir = (dir: string): Promise<string[]> => fsp.readdir(dir).catch(() => [] as string[]);
+
+/** Codex 대화 파일 이름 — `rollout-<YYYY-MM-DDTHH-MM-SS>-<대화 id>.jsonl`(0.172 실측). */
+const ROLLOUT_NAME_RE = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
+
+/** Codex 대화 파일 — `<codex 홈>/sessions/YYYY/MM/DD/rollout-<시각>-<대화 id>.jsonl`. 날짜 칸을 다 돈다(한 PC 에 수백 개 수준). */
+export async function findCodexRollout(codexHome: string, convId: string): Promise<string | null> {
+  const root = path.join(codexHome, "sessions");
+  for (const y of await lsDir(root)) {
+    for (const m of await lsDir(path.join(root, y))) {
+      for (const d of await lsDir(path.join(root, y, m))) {
+        //  이름의 대화 id 칸이 **통째로** 같아야 한다 — 꼬리만 견주면 짧은 id 가 긴 id 의 끝과 맞는다(격리 리뷰 지적).
+        const hit = (await lsDir(path.join(root, y, m, d))).find((n) => ROLLOUT_NAME_RE.exec(n)?.[1] === convId);
+        if (hit) return path.join(root, y, m, d, hit);
+      }
+    }
+  }
+  return null;
+}
+
+/** Codex 대화 파일 첫 줄(session_meta)의 폴더. 첫 줄엔 지시문이 통째로 실려 길다 — 앞 1MB 안에서 줄을 끊어 읽는다. */
+export async function codexRolloutCwd(file: string): Promise<string | null> {
+  const fh = await fsp.open(file, "r").catch(() => null);
+  if (!fh) return null;
+  try {
+    const buf = Buffer.alloc(1024 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const text = buf.subarray(0, bytesRead).toString("utf8");
+    const nl = text.indexOf("\n");
+    const o = JSON.parse(nl >= 0 ? text.slice(0, nl) : text) as { type?: unknown; payload?: { cwd?: unknown } };
+    const cwd = o?.type === "session_meta" && typeof o.payload?.cwd === "string" ? o.payload.cwd.trim() : "";
+    return cwd && path.isAbsolute(cwd) ? cwd : null;
+  } catch { return null; }
+  finally { await fh.close().catch(() => undefined); }
+}
+
+/** Cursor 대화 상태 — `<cursor 홈>/chats/<해시>/<대화 id>/`. meta.json 의 cwd · store.db 가 있어야 이어 열 대화가 있다. */
+export async function findCursorChat(cursorHome: string, convId: string): Promise<{ dir: string; cwd: string | null; has: boolean } | null> {
+  const root = path.join(cursorHome, "chats");
+  for (const h of await lsDir(root)) {
+    const dir = path.join(root, h, convId);
+    let meta: { cwd?: unknown; hasConversation?: unknown } | null = null;
+    try { meta = JSON.parse(await fsp.readFile(path.join(dir, "meta.json"), "utf8")); } catch { continue; }
+    const cwd = typeof meta?.cwd === "string" && path.isAbsolute(meta.cwd) ? meta.cwd : null;
+    return { dir, cwd, has: meta?.hasConversation !== false && (await isNonEmptyFile(path.join(dir, "store.db"))) };
+  }
+  return null;
+}
+
+/**
+ * 이 PC 의 `agent` 가 정말 Cursor CLI 인가 — 카탈로그의 실행 파일 이름이 Grok 의 `agent` 와 겹친다(맥미니 실측: `grok 1.0.60`).
+ *  Cursor CLI 의 판 표시는 날짜 꼴(`2026.10.19-6bbf2c4` — harness-io/cursor.ts 머리말)이다. Grok 이면 false, 없으면 false,
+ *  모르는 꼴이면 null(모른다 — 막지 않는다).
+ */
+let cursorReadyMemo: { at: number; v: { ready: boolean | null; note: string | null } } | null = null;
+const CURSOR_READY_TTL_MS = 60_000;
+
+export async function cursorBinReady(readVersion?: (bin: string) => Promise<string | null>): Promise<{ ready: boolean | null; note: string | null }> {
+  //  실제 실행(주입 없음)은 1분 기억한다 — 기록에 컴퓨터가 없을 때 여러 대화를 연달아 물어도 `agent --version` 을 매번 띄우지 않게.
+  if (!readVersion && cursorReadyMemo && Date.now() - cursorReadyMemo.at < CURSOR_READY_TTL_MS) return cursorReadyMemo.v;
+  const v = await judgeCursorBin(readVersion);
+  if (!readVersion) cursorReadyMemo = { at: Date.now(), v };
+  return v;
+}
+
+async function judgeCursorBin(readVersion?: (bin: string) => Promise<string | null>): Promise<{ ready: boolean | null; note: string | null }> {
+  const bin = HARNESSES.find((h) => h.key === "cursor")?.bin || "agent";
+  const out = await (readVersion ?? binVersion)(bin);
+  if (out === "") return { ready: false, note: `${bin} 명령이 없어요(Cursor CLI 가 설치돼 있지 않아요)` };
+  if (out === null) return { ready: null, note: null };
+  const first = out.split("\n")[0].trim().slice(0, 80);
+  if (/^\d{4}\.\d{1,2}\.\d{1,2}/.test(first) || /cursor/i.test(first)) return { ready: true, note: null };
+  if (/^grok\b/i.test(first)) return { ready: false, note: `${bin} 명령이 Cursor 가 아니라 «${first}» 를 띄워요` };
+  return { ready: null, note: null };
+}
+
+/** 실행 파일의 판 표시. "" = 그 명령이 없다 · null = 못 잼(시간 초과 등). */
+export function binVersion(bin: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(bin, ["--version"], { timeout: 5000, shell: process.platform === "win32" }, (err, out, errOut) => {
+      const text = String(out || errOut || "").trim();
+      const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+      if (e && e.code === "ENOENT") return resolve("");
+      if (e && e.killed) return resolve(null);
+      resolve(text || null);   // 돌았는데 아무것도 안 찍었으면 «모른다»
+    });
+  });
+}
+
 export interface ProbeFacts {
   harness: string;
   convId: string;
+  /** 게이트웨이가 아는 그 대화의 폴더 — 모르면 ""(Codex · Cursor 는 이 PC 가 찾는다 · Claude 는 꼭 있어야 한다) */
   cwd: string;
   /** 그 사람의 하네스 설정 폴더 — createSession 이 그 사람 세션을 띄우는 규칙과 같아야 한다(forkHomes) */
   claudeRoot: string;
+  codexHome?: string;
+  cursorHome?: string;
   /** 이 PC 의 세션 좌표 — 세션을 열 수 없는 루트(앱 폴더)는 null 로 돌려줘야 한다 */
   coordOf: (abs: string) => Promise<{ rootKey: string; subpath: string } | null>;
   running?: (claudeRoot: string, convId: string) => Promise<{ pid: number } | null>;
+  /** 파일을 쥔 프로세스(Codex · Cursor 의 실행 중 판정) — 기본 fileHolder. 시험은 pid 숫자만 줘도 된다 */
+  holder?: (file: string) => Promise<Holder | number | null | undefined>;
+  /** Cursor 실행 파일 판정 — 기본 cursorBinReady */
+  cursorReady?: () => Promise<{ ready: boolean | null; note: string | null }>;
 }
 
-/** 넷을 잰다(순수에 가깝다 — 파일 시스템 말고는 주입으로 받는다). 입력이 틀리면 던진다(게이트웨이가 보낸 봉투가 깨졌다). */
+/** 잰다(순수에 가깝다 — 파일 시스템 말고는 주입으로 받는다). 입력이 틀리면 던진다(게이트웨이가 보낸 봉투가 깨졌다). */
 export async function probeConversationAt(f: ProbeFacts): Promise<ConvProbeReply> {
   if (!RESUME_ID_RE.test(f.convId)) throw new Error("대화 확인: 대화 id 형식이 잘못되었습니다");
-  if (!f.cwd || !path.isAbsolute(f.cwd)) throw new Error("대화 확인: 작업 폴더는 절대 경로여야 합니다");
-  const cwd = path.resolve(f.cwd);
-  const dirExists = await fsp.stat(cwd).then((s) => s.isDirectory()).catch(() => false);
-  const coord = await f.coordOf(cwd).catch(() => null);
-  if (f.harness !== "claude") return { ok: true, present: null, running: null, coord, dirExists };
-  //  규약이 그 폴더를 정확히 못 짚으면(200자 초과) 파일 자리를 모른다 — «없다» 가 아니라 «모른다» 다.
-  const file = forkCopyDest({ harness: "claude", convId: f.convId, cwd, claudeRoot: f.claudeRoot, codexHome: "" });
-  const present = file ? await fsp.stat(file).then((s) => s.isFile() && s.size > 0).catch(() => false) : null;
-  const running = await (f.running ?? runningClaude)(f.claudeRoot, f.convId).catch(() => null);
-  return { ok: true, present, running, coord, dirExists };
+  if (f.cwd && !path.isAbsolute(f.cwd)) throw new Error("대화 확인: 작업 폴더는 절대 경로여야 합니다");
+  if (!f.cwd && f.harness === "claude") throw new Error("대화 확인: 작업 폴더는 절대 경로여야 합니다");   // Claude 의 대화 파일 자리는 폴더로 정해진다
+  let cwd = f.cwd ? path.resolve(f.cwd) : "";
+  let present: boolean | null = null;
+  let running: { pid: number; name?: string } | null = null;
+  let runningUnknown = false;
+  let harnessReady: boolean | null = null;
+  let harnessNote: string | null = null;
+  const held = async (file: string): Promise<{ pid: number; name?: string } | null> => {
+    const h = await (f.holder ?? fileHolder)(file).catch(() => undefined);
+    if (h === undefined) { runningUnknown = true; return null; }   // 못 쟀다 — 막지는 않되 «모른다» 를 알린다(게이트웨이가 경고를 싣는다)
+    if (h === null) return null;
+    return typeof h === "number" ? { pid: h } : { pid: h.pid, ...(h.name ? { name: h.name } : {}) };
+  };
+  if (f.harness === "claude") {
+    //  규약이 그 폴더를 정확히 못 짚으면(200자 초과) 파일 자리를 모른다 — «없다» 가 아니라 «모른다» 다.
+    const file = forkCopyDest({ harness: "claude", convId: f.convId, cwd, claudeRoot: f.claudeRoot, codexHome: "" });
+    present = file ? await isNonEmptyFile(file) : null;
+    running = await (f.running ?? runningClaude)(f.claudeRoot, f.convId).catch(() => null);
+  } else if (f.harness === "codex") {
+    const file = f.codexHome ? await findCodexRollout(f.codexHome, f.convId) : null;
+    present = file ? await isNonEmptyFile(file) : false;
+    if (file && !cwd) cwd = (await codexRolloutCwd(file)) ?? "";
+    if (file) running = await held(file);
+  } else if (f.harness === "cursor") {
+    const chat = f.cursorHome ? await findCursorChat(f.cursorHome, f.convId) : null;
+    present = chat ? chat.has : false;
+    if (chat?.cwd && !cwd) cwd = path.resolve(chat.cwd);
+    if (chat) running = await held(path.join(chat.dir, "store.db"));
+    //  실행 파일 판정은 이을 대화가 있을 때만 한다(없으면 어차피 안 연다 — `agent --version` 한 번이 수 초 걸릴 수 있다).
+    if (present) {
+      const r = await (f.cursorReady ?? (() => cursorBinReady()))().catch(() => ({ ready: null, note: null }));
+      harnessReady = r.ready; harnessNote = r.note;
+    }
+  }
+  const dirExists = cwd ? await fsp.stat(cwd).then((s) => s.isDirectory()).catch(() => false) : false;
+  const coord = cwd ? await f.coordOf(cwd).catch(() => null) : null;
+  return { ok: true, present, running, runningUnknown, coord, dirExists, cwd: cwd || null, harnessReady, harnessNote };
 }
 
 /** 이 PC 의 세션 좌표 — rootRelOf(resolveRootPath 의 역함수)에 «세션을 열 수 있는 루트» 거르기를 더한다. */
@@ -156,9 +370,11 @@ async function sessionCoordOf(user: LivelyUser, abs: string): Promise<{ rootKey:
  *  ⚠ 노드는 격리 OS 계정이 없다(격리는 리눅스 중앙 박스 전용) — 하네스 자리는 forkHomes(user, null, hostProfile) 로 정한다.
  */
 export async function runConvProbe(user: LivelyUser, a: Record<string, unknown>): Promise<ConvProbeReply> {
-  const { claudeRoot } = forkHomes(user, null, a.hostProfile === true);
+  const { claudeRoot, codexHome } = forkHomes(user, null, a.hostProfile === true);
+  //  Cursor 는 설정 폴더를 env 로 못 바꾼다(~/.cursor 고정 — lively-onboarding 도구별 자리 표).
+  const cursorHome = path.join(process.env.HOME || os.homedir(), ".cursor");
   return probeConversationAt({
     harness: String(a.harness || ""), convId: String(a.convId || ""), cwd: String(a.cwd || ""),
-    claudeRoot, coordOf: (abs) => sessionCoordOf(user, abs),
+    claudeRoot, codexHome, cursorHome, coordOf: (abs) => sessionCoordOf(user, abs),
   });
 }

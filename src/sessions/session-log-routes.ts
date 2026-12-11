@@ -48,7 +48,7 @@ export function sessionLogProjectClaim(
     ? { projectId: legacyProject, bindingEpoch: undefined }
     : null;
 }
-import { renderTranscript, firstTranscriptCwd, materializeTranscriptIfMissing, deleteTranscriptFiles } from "../terminal/terminal-transcript.js";
+import { renderTranscript, firstTranscriptCwd, transcriptHarnessHint, materializeTranscriptIfMissing, deleteTranscriptFiles } from "../terminal/terminal-transcript.js";
 import { createSession, editSession, sharedRoot } from "../terminal/terminal-sessions.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
 import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, nodeSessionGone } from "../node/registry.js";
@@ -188,14 +188,27 @@ async function probeResumeNode(f: ResumeNode, requester: string, q: { harness: s
     });
     const probe: ProbeAnswer = {
       present: typeof a?.present === "boolean" ? a.present : null,
-      running: a?.running && Number(a.running.pid) > 0 ? { pid: Number(a.running.pid) } : null,
+      running: a?.running && Number(a.running.pid) > 0
+        ? { pid: Number(a.running.pid), ...(typeof a.running.name === "string" && a.running.name ? { name: a.running.name.slice(0, 40) } : {}) } : null,
+      runningUnknown: a?.runningUnknown === true,
+      //  #6101 — 새 번들은 cwd 칸을 늘 싣는다(null 이어도). 없으면 이전 판(#6089)의 답이다.
+      legacy: !!a && typeof a === "object" && !("cwd" in a),
       coord: a?.coord && typeof a.coord.rootKey === "string" && typeof a.coord.subpath === "string"
         ? { rootKey: a.coord.rootKey, subpath: a.coord.subpath } : null,
       dirExists: a?.dirExists === true,
+      //  #6101 — 그 컴퓨터가 찾은 폴더(절대 경로만) · 그 하네스를 띄울 수 있나(옛 번들은 이 칸이 없다 = 모른다)
+      cwd: typeof a?.cwd === "string" && (path.posix.isAbsolute(a.cwd) || path.win32.isAbsolute(a.cwd)) ? a.cwd : null,   // 윈도우 노드도 있다
+      harnessReady: typeof a?.harnessReady === "boolean" ? a.harnessReady : null,
+      harnessNote: typeof a?.harnessNote === "string" ? a.harnessNote.slice(0, 200) : null,
     };
     return { ...f, probe };
   } catch (e) {
-    return { ...f, probe: { error: probeFailWords(e) } };
+    //  이전 판 노드는 폴더 없이 물으면 «작업 폴더는 절대 경로여야» 로 던진다(Cursor 는 폴더를 노드가 찾아야 한다) — 그건 실패가 아니라 이전 판이다.
+    const words = probeFailWords(e);
+    if (q.harness !== "claude" && /작업 폴더는 절대 경로여야/.test(words)) {
+      return { ...f, probe: { present: null, running: null, coord: null, dirExists: false, legacy: true } };
+    }
+    return { ...f, probe: { error: words } };
   }
 }
 
@@ -699,14 +712,20 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
 
     const log = await readSessionLog(nodeId, sessionId, 0);
     if (!log.bytes) throw new HttpError(404, "이어받을 중앙 기록이 없습니다(내용 0).");
-    const cwd = firstTranscriptCwd(log.data.toString("utf8"));
+    const logText = log.data.toString("utf8");
+    const cwd = firstTranscriptCwd(logText);
     const proj = await latestProjectForSession(sessionId);
     const user = userOf(req);
     const sharedBase = sharedRoot().base;
     const underShared = !!cwd && (cwd === sharedBase || cwd.startsWith(sharedBase + "/"));
     //  #6089 — 대화 없는 새 세션은 사람이 명시로 청할 때만 만든다(화면의 «대화 없이 새 세션 열기»). 종전엔 이어 열지 못하는 모든 경우에 말없이 만들었다.
     const canNewSession = !!proj?.folder;
-    const start = archivedResumeStart({ nodeId, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession });
+    //  #6101 — 하네스를 먼저 안다: 중앙에서 잇는 길은 Claude 대화 전용이고, 폴더를 몰라도 그 컴퓨터가 찾아내는 하네스(Codex · Cursor)가 있다.
+    //  기록 내용이 Codex rollout 이면 그게 정본이다(transcriptHarnessHint 머리말 — harness 칸은 훅 env 기본값 "claude" 일 수 있다).
+    const harness = transcriptHarnessHint(logText)
+      || (await sessionHarness(nodeId, sessionId).catch(() => null))
+      || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
+    const start = archivedResumeStart({ nodeId, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 
     // 원본이 이 박스이고 cwd 가 공유 루트 아래 → 원본 경로에서 이어받기(로컬 없으면 중앙본 물질화).
@@ -743,13 +762,12 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       res.json({ mode: "fallback", session, projectId: proj.id, reason: "같은 프로젝트에 대화 없는 새 세션을 만들었어요. 이전 대화는 이어지지 않아요." });
       return;
     }
-    if (start.kind !== "probe" || !cwd) throw new HttpError(409, "이어 열 자리를 정하지 못했습니다.");   // 판정상 오지 않는 자리 — 말없이 새 세션을 만들지 않는다
+    if (start.kind !== "probe") throw new HttpError(409, "이어 열 자리를 정하지 못했습니다.");   // 판정상 오지 않는 자리 — 말없이 새 세션을 만들지 않는다
 
     // #6089 — 원래 컴퓨터(노드)에서 잇는다. 기록이 노드로 적혀 있으면 그 노드에, 중앙으로 적혔는데 폴더가 공유 루트 밖이면
     //  이 사람이 쓸 수 있는 켜진 노드 전부에 묻는다(터미널에서 직접 연 세션 — 훅이 노드 id 를 몰라 '' 로 적었다).
-    const harness = (await sessionHarness(nodeId, sessionId).catch(() => null))
-      || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    const q = { harness, cwd, convId: sessionId };
+    //  #6101 — 폴더를 모르면 비워 보낸다. Codex · Cursor 는 그 컴퓨터가 대화 id 로 폴더를 찾는다(archived-resume NODE_FINDS_CWD).
+    const q = { harness, cwd: cwd || "", convId: sessionId };
     const key = `${currentTenant()?.id ?? ""}|${sessionId}`;
     const reply = await resumeSerial.run(key, async (): Promise<Record<string, unknown>> => {
       //  방금(이 대화로) 띄운 세션이 아직 살아 있으면 그리로 보낸다 — 두 번째 claude 를 띄우지 않는다(resumeSerial 머리말).
@@ -790,7 +808,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         .catch((e) => logger.warn({ err: e, id: session.id, convId: sessionId }, "resume(node): 내구 맵 기록 실패(비치명)"));
       await setClaudeSessionId(session.id, sessionId, requester, null)
         .catch((e) => logger.warn({ err: e, id: session.id, convId: sessionId }, "resume(node): 대화 id 기록 실패(비치명)"));
-      const out = { mode: "resume", session, projectId: proj?.id ?? null, cwd, node: { id: plan.nodeId, name: plan.nodeName } };
+      const out = { mode: "resume", session, projectId: proj?.id ?? null, cwd: plan.cwd, node: { id: plan.nodeId, name: plan.nodeName },
+        ...(plan.warning ? { warning: plan.warning } : {}) };
       rememberNodeResume(key, { nodeId: plan.nodeId, sessionId: session.id, body: out });
       return out;
     });
