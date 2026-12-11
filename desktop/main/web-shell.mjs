@@ -197,7 +197,9 @@ export function webBootPayload({ gatewayUrl, token, appVersion, platform }) {
 }
 
 /** 웹 창 기본 크기 — 로그인 창(작다)과 다르다. 웹 UI 는 3열 셸이라 좁으면 접힌다. */
-export const SIGNIN_WINDOW = { width: 460, height: 600 };   // 로그인 창 — 단추 둘과 주소 한 칸뿐이라 작고, 크기를 바꾸지 않는다
+//  로그인 창 — 단추 하나와 작은 링크뿐이라 작고, 크기를 바꾸지 않는다. 460×600 은 단추 아래가 휑했다(원준 2026-12-11 «여백이 너무 많다»).
+//   높이는 가장 긴 화면(서버 주소로 연결 — 설명 세 줄 · 입력칸 · 아래 단추 줄)이 들어가는 만큼이다.
+export const SIGNIN_WINDOW = { width: 420, height: 470 };
 export const APP_WINDOW_DEFAULT = { width: 1280, height: 840 };
 export const APP_WINDOW_MIN = { width: 900, height: 600 };
 
