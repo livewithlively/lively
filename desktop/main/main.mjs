@@ -46,7 +46,7 @@ import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   //
 import { BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
-import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
+import { VAULT_KEY_FILE, createVaultKeys, fillUrlDecision, askDialogSpec, elementCheckSource, keychainSwitchFor } from "./vault-device.mjs";   // #5918 암호 관리 — 이 컴퓨터의 열쇠
 import {
   VAULT_LOCAL_FILE, normalizeHosts, createLocalVault, localFillFor, normalizeSaveInput, siteOfTabUrl, metaOf, localMetaMessage, whereText, loosens, POLICY_LABEL, AI_POLICIES, LocalInputError,
 } from "./vault-local.mjs";   // #5918 암호 관리 — 이 컴퓨터에만 두는 개인 로그인
@@ -3245,6 +3245,9 @@ ipcMain.handle(IPC_WEB.LOGOUT, async (e) => {
 // 가려진 창·다른 데스크톱 공간의 창도 숨김으로 치지 않는다 — 사람이 다른 공간에 있는 동안 AI 가 웹 칸에서 연 페이지가
 //  그려지고 찍히게(browser-surface OCCLUDED_WINDOW_SWITCH 머리말). 스위치는 앱이 준비되기 **전에** 걸어야 먹는다.
 app.commandLine.appendSwitch(OCCLUDED_WINDOW_SWITCH);
+// 개발 실행은 진짜 키체인을 쓰지 않는다(#6087 · vault-device keychainSwitchFor 머리말) — 설치한 앱의 열쇠를 묻는 창이 뜨지 않게. 이것도 준비 전에.
+const keychainSwitch = keychainSwitchFor({ packaged: app.isPackaged, platform: process.platform });
+if (keychainSwitch) app.commandLine.appendSwitch(keychainSwitch);
 function macUpdateStillInstalling() {
   if (process.platform !== "darwin" || !existsSync(MAC_UPDATE_HANDOFF_FILE)) return false;
   let action = "clear";
