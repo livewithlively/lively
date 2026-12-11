@@ -124,7 +124,7 @@ export const HUB_COPY = {
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  처음 설정 따라하기(#6065) — 위 띠의 1 · 2 · 3 을 차례로 밝힌다
   tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개 골라 한 번에 가져와요', tourSkip: '건너뛰기',
-  tourFolder: '아래에서 자동으로 가져올 폴더도 정할 수 있어요', tourBg: ' 설치는 뒤에서 계속돼요',
+  tourFolder: '아래에서 폴더 동기화도 설정할 수 있어요', tourBg: ' 설치는 뒤에서 계속돼요',
   //  파일 칸
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더째 올리면 안의 파일까지 다 가져와요.',
@@ -132,12 +132,12 @@ export const HUB_COPY = {
   filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개', filesSee: '올린 파일 보기',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
-  autoName: '자동으로 가져올 폴더',
+  autoName: '폴더 동기화',
   //  자동으로 가져올 폴더 정하기 — 한 번 올리기([폴더째 올리기])와 떨어진 줄. 내 컴퓨터의 경로를 정해 두고 계속 가져온다(원준 2026-12-11).
-  syncT: '자동으로 가져올 폴더', syncD: '폴더에서 자동으로 파일을 계속 가져와요', syncGo: '폴더 정하기', syncMore: '폴더 더하기',
+  syncT: '폴더 동기화', syncD: '폴더에서 자동으로 파일을 계속 가져와요', syncGo: '폴더 정하기', syncMore: '폴더 더하기',
   autoOn: '파일을 넣거나 고치면 자동으로 가져와요',
   autoStop: '그만 가져오기',
-  autoWebHint: '자동으로 가져올 폴더는 Lively 앱에서 정할 수 있어요.',
+  autoWebHint: '폴더 동기화는 Lively 앱에서 설정할 수 있어요.',
   cancel: '취소',
   //  쓰던 앱
   sApps: '쓰던 앱', appsHint: '여러 개 골라 한 번에', sCode: '코드 저장소', sDb: '데이터베이스', sCodeDb: '코드 · 데이터베이스',
@@ -209,7 +209,8 @@ const M_ICON = {
   folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></svg>',
   //  폴더 + 도는 화살표 — 계속 가져오는 폴더
-  sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M15.2 11.2a3.4 3.4 0 0 0-5.9-.4"/><path d="M9 9.3v1.6h1.6"/><path d="M8.8 14.8a3.4 3.4 0 0 0 5.9.4"/><path d="M15 16.7v-1.6h-1.6"/></svg>',
+  //  폴더 동기화 — 폴더 외곽 + 오른쪽 아래 꽉 찬 원 배지(흰 순환 화살표). 폴더 안에 화살표를 넣으면 21px 에서 뭉개졌다(원준 2026-12-11).
+  sync: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v2"/><circle cx="17.5" cy="17" r="5.5" fill="currentColor" stroke="none"/><g stroke="#fff" stroke-width="1.6"><path d="M15 16.2a2.7 2.7 0 0 1 4.8-.9"/><path d="M20 13.9v1.6h-1.6"/><path d="M20 17.8a2.7 2.7 0 0 1-4.8.9"/><path d="M15 20.1v-1.6h1.6"/></g></svg>',
 } as const;
 const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
 const svgNode = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };
