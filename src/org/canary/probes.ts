@@ -96,6 +96,8 @@ export interface InstallerProbeSpec {
   url: string;
   /** 이 스크립트가 여전히 **우리가 아는 그것**임을 알리는 지문. 2026-08-28 본문에서 뽑았다. */
   marker: string;
+  /** #6120 — 함께 남아 있어야 하는 계약(우리가 그 이름에 기대는 것). 하나라도 빠지면 알린다. */
+  also?: string[];
   why: string;
 }
 
@@ -125,9 +127,11 @@ export const HARNESS_INSTALLERS: InstallerProbeSpec[] = [
   { id: "grok", os: "win", label: "Grok Build", url: "https://x.ai/cli/install.ps1",
     marker: "x.ai/cli", why: "위와 같음 — ps1 판도 체크섬을 안 본다." },
   { id: "cursor", os: "posix", label: "Cursor CLI", url: "https://cursor.com/install",
-    marker: "downloads.cursor.com", why: "체크섬 없이 패키지를 받아 ~/.local/bin 에 심링크만 거는 설치기다(rc 는 안 건드린다 — 실측, #4927)." },
+    //  #6120 — 게이트웨이·노드는 Cursor 를 `cursor-agent` 로 찾고 띄운다(`agent` 는 Grok 이 덮는 이름). 설치기가 그 이름을 빼면 알린다.
+    //   `bin/agent` 는 deploy/install-harness-clis.sh 가 설치기 결과의 `.local/bin/agent` 에서 실제 파일을 꺼내 쓰기 때문이다.
+    marker: "downloads.cursor.com", also: ["bin/cursor-agent", "bin/agent"], why: "체크섬 없이 패키지를 받아 ~/.local/bin 에 심링크만 거는 설치기다(rc 는 안 건드린다 — 실측, #4927)." },
   { id: "cursor", os: "win", label: "Cursor CLI", url: "https://cursor.com/install?win32=true",
-    marker: "downloads.cursor.com", why: "윈도우 자리는 %LOCALAPPDATA%\\cursor-agent — 표의 binDir 이 이 스크립트에서 왔다(User PATH 를 스스로 심는다)." },
+    marker: "downloads.cursor.com", also: ["cursor-agent.cmd"], why: "윈도우 자리는 %LOCALAPPDATA%\\cursor-agent — 표의 binDir 이 이 스크립트에서 왔다(User PATH 를 스스로 심는다)." },
 ];
 
 const installerProbes: CanaryProbe[] = HARNESS_INSTALLERS.map((s) => ({
@@ -137,7 +141,7 @@ const installerProbes: CanaryProbe[] = HARNESS_INSTALLERS.map((s) => ({
   tier: "plain" as const,
   target: { url: s.url },
   args: {},
-  expect: { contains: [s.marker], notContains: SCRIPT_ROT_MARKERS },
+  expect: { contains: [s.marker, ...(s.also ?? [])], notContains: SCRIPT_ROT_MARKERS },
   why: s.why,
 }));
 

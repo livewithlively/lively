@@ -222,6 +222,12 @@ test("G10 · G11 · G12 — 폴더를 끝내 모르면 막는다 · 좌표 밖 �
   refusal(decideH([node()], { harness: "opencode" }), 409, "G12");
 });
 
+test("G11' (#6120) — Cursor 좌표 밖 안내는 cursor-agent 명령이다(맨 agent 는 Grok 이 덮는 이름이라 그대로 치면 Grok 이 뜬다)", () => {
+  const r = refusal(decideH([node({ probe: { ...ok, cwd: "/Users/lively", coord: null } })], { harness: "cursor" }), 409, "G11'");
+  assert.match(r.message, /cursor-agent --resume=/);
+  assert.doesNotMatch(r.message, /(^|[^\w-])agent --resume/);
+});
+
 test("배선 W2 — 라우트는 하네스를 판정 전에 넘기고, 폴더를 모르면 빈 값으로 묻고, 응답 폴더는 그 컴퓨터가 쓴 폴더다", () => {
   const src = fs.readFileSync(new URL("./session-log-routes.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
   const route = src.slice(src.indexOf('app.post("/api/ui/v6/sessions/:id/resume"'), src.indexOf("app.get(\"/api/ui/v6/sessions/:id/footprint\""));
