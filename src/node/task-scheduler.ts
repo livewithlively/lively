@@ -43,6 +43,7 @@ import {
 import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn, sessionLeasePending } from "./sandbox-credentials.js";
 import { redactTaskError, redactTaskText, taskSecretValues } from "./task-secrets.js";   // #4422 — 배치 실패 문장에서 리스 값 가림
 import { sanitizeRunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록 — result.metrics 로 남긴다
+import { distillHarnessArgs, isDistillMarker } from "../org/distill/distill-tools.js";   // #6114 증류 판은 증류 도구만
 
 export const CENTRAL_NODE_ID = "central";
 const TICK_MS = 5_000;
@@ -589,6 +590,10 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       tenantSlug: tenantSlug(),
       ...(await effectiveStoragePolicy(loadStoragePolicy).then((sp) => ({ maxFileGb: sp.session_max_file_gb, freezableScope: sp.session_disk_freeze_enabled }))),
     };
+    //  #6114 — 증류 배치 판이면 하네스 기본 도구 중 증류와 무관한 것을 닫는다(claude `--disallowedTools` · 그 밖의 하네스는 같은 축이 없어 빈 배열).
+    //   판정을 못 하면(조회 실패) 붙이지 않는다 — 종전 그대로 돈다. 라이블리 도구는 게이트웨이가 판의 머리글(x-lively-task)로 좁힌다.
+    const toolArgs = (await isDistillMarker(t.requester_session)) ? distillHarnessArgs(t.harness) : [];
+    if (toolArgs.length) runArgs.extraFlags = toolArgs;
     let r: RunTaskResult;
     //  #4422 — 판·노드가 돌려준 오류 문장은 last_assign·위탁 응답·크론 요약·게이트웨이 로그로 나간다. 이번 위탁이 실은 값(리스·레포 자격)을
     //   **리터럴로** 가린 뒤 던진다. 새 번들은 스폰 쪽에서 이미 가리지만, 구 번들 노드는 "Command failed: <argv 전체>" 원문을 그대로
