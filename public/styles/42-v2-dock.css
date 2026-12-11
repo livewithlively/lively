@@ -245,7 +245,7 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
    2026-11-05: 뷰어를 여럿 띄우면 독의 [뷰어] 한 칸이 돌아가며 보여 줄 뿐 그 파일을 골라 갈 수 없었다 · «가시성 감안해서 탭 사이즈가 충분히 크게».
    독 줄 높이(--pn-bighead-h)는 그대로 — 이 줄의 윗선이 세션 머리줄 아랫선과 한 줄로 잇는다. 격자로 세운다(flex-wrap 이면 독 아이콘이
    많을 때 [＋] 가 둘째 줄로 떨어진다). 탭은 KRDS 크기: 높이 40 · 글자 15/500 · 아이콘 18. 쉴 때는 글자만, 켜진 탭 = 굵게 + 밑줄 3px
-   (독 이름표와 같은 말 — 색만으로 말하지 않는다). 아이콘으로 접지 않고 이름을 남긴 채 미끄러진다(lib/pane-tabs SUB_TAB_METRICS). */
+   (독 이름표와 같은 말 — 색만으로 말하지 않는다). 폭은 lib/pane-tabs SUB_TAB_METRICS — #5577 상한 176/216 · 바닥 112 · 그다음 다른 탭은 이름만(아래 «이름만 남은 탭»). */
 .pn-pane.dock-top.dock-sub > .pn-tabbar { display: flex; flex-wrap: wrap; align-items: stretch; align-content: flex-start;
   height: auto; column-gap: 4px;
   background: linear-gradient(var(--line), var(--line)) 0 calc(var(--pn-bighead-h, 113px) - 1px) / 100% 1px no-repeat, var(--bg); }   /* 두 줄 사이 선 — 줄 끝 흐림(mask)에 같이 흐려지지 않게 바탕에 긋는다 */
@@ -323,6 +323,17 @@ html.pn-dock-dragging iframe, html.pn-dock-dragging webview { pointer-events: no
 .pn-pane.dock-top.dock-sub .pn-tab-lead .pn-tab-fav { width: 18px; height: 18px; }
 .pn-pane.dock-top.dock-sub .pn-tab-x { left: auto; right: 8px; margin-top: -13px; width: 26px; height: 26px; border-radius: 7px; }
 .pn-pane.dock-top.dock-sub .pn-tab-x .pn-i { width: 14px; height: 14px; }
+/* ── 이름만 남은 탭(#5577, 원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편») — 바닥(112)으로도 줄이 모자라면
+   켜진 탭만 아이콘을 지키고, 나머지는 아이콘을 빼고 **이름만**(84 — lib/pane-tabs SUB_TAB_METRICS.icon · 사파리 탭). 이 줄의 파일 탭은 아이콘이
+   하나라 아이콘만 남기면 어느 파일인지 모른다 — 가르는 것은 이름이다(셸 fitTitles 가 끝을 더 남겨 줄인다). 온전한 이름은 툴팁 · [n ▾] 목록.
+   × 는 다른 탭과 같은 자리(오른쪽 끝 · 올렸을 때). 옛 곁칸 줄의 접힘 규칙(42-v2-panes «아이콘만 남은 탭»)과 엇갈리지 않게 한 단 높여 적는다. */
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab { gap: 0; padding: 0 10px; justify-content: center; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab-lead { display: none; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab-t { display: block; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab-x { left: auto; right: 4px; top: 50%; margin-top: -13px; width: 26px; height: 26px;
+  border-radius: 7px; background: var(--bg-punch); color: var(--muted-2); box-shadow: -8px 0 8px var(--bg-punch); }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab-x .pn-i { width: 14px; height: 14px; stroke-width: 2; }
+.pn-pane.dock-top.dock-sub > .pn-tabbar.compact .pn-tabwrap:not(.on) .pn-tab-x:hover { color: var(--ink); }
 .pn-dock[data-home="top"] .pn-dock-shelf:empty { display: none; }
 .pn-dock[data-home="top"] { position: relative; width: auto; height: 100%; pointer-events: auto; }
 .pn-dock[data-home="top"] .pn-dock-shelf { position: relative; left: auto; height: 100%; flex-direction: row; align-items: flex-end; gap: 0; cursor: default;
