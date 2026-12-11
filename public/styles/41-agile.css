@@ -704,7 +704,7 @@
 .aj-page .aj-pl-addrow { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; border: 1px dashed var(--line); border-radius: var(--r2); color: var(--faint); transition: border-color .12s; }
 .aj-page .aj-pl-addrow:focus-within { border-style: solid; border-color: var(--mint); }
 .aj-page .aj-pl-addrow svg { flex: none; width: 15px; height: 15px; margin-top: 13px; }
-.aj-page .aj-pl-add { flex: 1; min-width: 0; min-height: 42px; padding: 11px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-in); line-height: 1.4; outline: 0; resize: none; overflow: hidden; overflow-wrap: anywhere; box-sizing: border-box; }
+.aj-page .aj-pl-add { flex: none; width: 100%; min-width: 0; min-height: 42px; padding: 11px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-in); line-height: 1.4; outline: 0; resize: none; overflow: hidden; overflow-wrap: anywhere; box-sizing: border-box; }
 .aj-page .aj-pl-add::placeholder { color: var(--faint); }
 .aj-page .aj-pl-addcol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .aj-page .aj-pl-addgo { flex: none; align-self: flex-end; margin: 0 0 8px; min-height: 30px; padding: 0 12px; border: 1px solid var(--mint); border-radius: 999px; background: var(--mint-bg); color: var(--mint2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
