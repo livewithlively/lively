@@ -16,7 +16,7 @@
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
 import { app, BrowserWindow, Tray, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, renameSync, realpathSync, watch as fsWatch } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, rmSync, renameSync, realpathSync, watch as fsWatch } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +38,7 @@ import { AI_LOGIN_LOCAL, parseAiLoginArg, findHarnessBin, runLocalAiLogin, uploa
 import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
-  computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, kitUpdateConfirmSpec, nodeStartConfirmSpec,
+  computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
@@ -2379,7 +2379,25 @@ const autoTool = createAutoTool({
 });
 /** 워크스페이스에 들어온 직후 부른다 — 기다리지 않는다. kick 은 던지지 않는다(auto-tool.mjs). */
 function kickAutoTool() {
-  void autoTool.kick();
+  //  ★ 결과를 버리지 않는다(#6095) — 실패하면 사유를 창으로 알리고 기록 파일에 남긴다. 입장은 여전히 기다리지 않는다.
+  void autoTool.kick().then(reportAutoToolFail, () => { /* kick 은 던지지 않는다 */ });
+}
+/** (#6095) 이 PC 설정 실패를 사람에게 — 기록 파일 · 화면 진행 줄 · 알림 창. 실패가 아니면 아무것도 안 한다. */
+function reportAutoToolFail(r) {
+  const spec = autoToolFailSpec(r);
+  if (!spec) return;
+  appendSetupLog("이 PC 설정", spec.reason);
+  //  진행 줄은 applySetup 이 그 줄의 실패로 이미 보냈다 — 여기서 또 보내면 같은 실패가 두 번 보인다.
+  //  창은 사람이 보고 있을 때만 — 설치는 몇 분 걸려 그사이 창을 숨기거나 내렸을 수 있다(숨은 창에 붙은 알림을 띄우지 않는다). 기록은 늘 남는다.
+  if (!appWin || appWin.isDestroyed() || !appWinVisible() || appWin.isMinimized()) return;
+  const { reason: _r, ...box } = spec;
+  void dialog.showMessageBox(appWin, box).catch(() => { /* 창을 못 띄워도 기록은 남았다 */ });
+}
+/** (#6095) 설정 실패 기록 — `~/.lively/logs/desktop-setup.log`. 앱은 CLI 출력을 화면에만 흘려 실패 사유가 어디에도 안 남았다. */
+const SETUP_LOG_FILE = join(LIVELY_DIR, "logs", "desktop-setup.log");
+function appendSetupLog(what, error) {
+  try { mkdirSync(dirname(SETUP_LOG_FILE), { recursive: true }); appendFileSync(SETUP_LOG_FILE, setupFailLogLine(new Date(), what, error)); }
+  catch { /* 못 적어도 화면 알림은 간다 */ }
 }
 /** «나중에» 표시를 남긴다(아무것도 깔지 않는다) — 설정 칸의 [나중에 하기] 와 앱이 권한 설치의 [나중에] 가 같이 쓴다. */
 function markSetupLater() {
@@ -2486,8 +2504,8 @@ async function computerRun(name, fn) {
   try {
     const r = await fn();
     //  사유는 CLI 가 만든 글이다 — 원격 페이지로 가므로 진행 줄과 같은 규칙(토큰 꼴 가림)을 거친다(computer-bridge.progressOfError).
-    if (r && r.ok === false && r.error) webProgress(progressOfError(String(r.error)));
-  } catch (e) { webProgress(progressOfError(e)); }
+    if (r && r.ok === false && r.error) { appendSetupLog(name, String(r.error)); webProgress(progressOfError(String(r.error))); }
+  } catch (e) { appendSetupLog(name, String((e && e.message) || e)); webProgress(progressOfError(e)); }
   finally { computerBusy = null; pushComputerChange(); }
 }
 
