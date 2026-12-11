@@ -49,7 +49,7 @@ export function loginEnvFor(o: {
   osUser: string | null; harness: AiLoginHarness; profileDir: string | null;
   platform?: string; multiprofile?: string | undefined;
 }): Record<string, string> {
-  // Cursor 2026.11.19 실측: NO_OPEN_BROWSER=1 agent login 은 원격 자리에서도
+  // Cursor 2026.11.19 실측: NO_OPEN_BROWSER=1 cursor-agent login(#6120 전엔 agent login — Grok 이 덮는 이름) 은 원격 자리에서도
   // cursor.com 로그인 URL을 출력하고 브라우저 인증을 기다린다.
   if (o.harness === "cursor") return { NO_OPEN_BROWSER: "1" };
   if (o.osUser || o.harness !== "claude" || !o.profileDir) return {};
