@@ -21,7 +21,7 @@ import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan,
 } from './browser-host-kit.js';
-import { createFocusGuard } from './browser-focus-guard.js';
+import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
@@ -45,7 +45,15 @@ const shotScale = new Map<string, number>();
 /** 탭 → 마지막으로 셸에 «보이게 해 달라» 한 시각(계속 화면을 뺏지 않게). */
 const revealedAt = new Map<string, number>();
 /** AI 의 클릭이 사람의 키보드 초점을 가져가지 않게(#5577 — browser-focus-guard 머리말). */
-const focusGuard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { window.setTimeout(fn, ms); } });
+/** (#6106) 이 요소가 AI 웹 칸이면 지금 사람에게 보이는지 — 자리에 겹친(docked) 칸만 보인다. warm(거의 투명 · pointer-events:none) · cold(display:none) 칸은 사람이 누를 수 없다. */
+const viewOf = (el: FocusEl): 'shown' | 'hidden' | null => {
+  const h = el as unknown as HTMLElement;
+  const key = h?.dataset?.btKey;
+  if (!key || String(h.tagName || '').toUpperCase() !== 'WEBVIEW') return null;
+  const t = getTab(key);
+  return t && tabVisible(t) ? 'shown' : 'hidden';
+};
+const focusGuard = createFocusGuard({ doc: document, now: () => performance.now(), later: (fn, ms) => { window.setTimeout(fn, ms); }, viewOf });
 
 /** 셸이 부른다 — 데스크톱 앱 안의 본 창에서 한 번. */
 export function startBrowserHost(): void {
