@@ -58,7 +58,7 @@ import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
 import { resolveLogPath, tailText } from "./log-view.mjs";
 import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, staleCleanupPs, staleInstallNote } from "./win-stale-install.mjs";
-import { CHANNEL, isProdChannel, channelHomeEnv, channelTitle, channelTrayItems, channelNodeBlock } from "./channel.mjs";   // #6074 빌드 채널 — 운영 앱 옆에 깔리는 시험용 번들
+import { CHANNEL, isProdChannel, channelHomeEnv, homeBoundElsewhere, channelTitle, channelTrayItems, channelNodeBlock } from "./channel.mjs";   // #6074 빌드 채널 — 운영 앱 옆에 깔리는 시험용 번들
 import { NOTIFY_DEFAULTS, snapshotSessions, diffSessions, planBanners, bannerFor, pickPersonEvents, planPersonBanners, rememberSeen, streamEvent, parseSse, reconnectDelay, stableStream, SEEN_MAX, keepBanner, wsLabelOf, clickTarget, bannerHome, shouldFollowGateway, sessionHash, personLink, streamUrl, READ_WEB_WORKSPACE_JS } from "./notify.mjs";
 import { enrichPathFromLoginShell } from "./login-path.mjs";
 import { workspaceEnterRequest, workspaceExchange, accountHomeNavigation, accountLoginNavigation, pickWorkspace, parseLastWorkspace } from "./account-workspace.mjs";
@@ -68,10 +68,18 @@ import { execFileSync } from "node:child_process";
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** 이 앱의 식별자(Windows AppUserModelID) — 채널이 정한다(#6074). 운영 번들은 종전 값(package.json build.appId), 시험용 번들은 그 빌드의 appId 다. */
 const APP_ID = CHANNEL.appId;
-// 운영 아닌 채널(시험용 번들 #6074)은 CLI 의 홈을 따로 쓴다 — **여기서 한 번** process.env 에 넣는다. 아래의 LIVELY_DIR(앱이 읽는
-//  토큰 · 주소 · 노드 접속정보)과 앱이 띄우는 모든 자식(CLI · 부트스트랩 — 전부 process.env 를 물려받는다)이 같은 홈을 본다.
-//  운영 번들 · 개발 실행에서는 아무것도 넣지 않는다(channel.mjs channelHomeEnv).
-Object.assign(process.env, channelHomeEnv(process.env, homedir()));
+// 운영 아닌 채널(시험용 번들 #6074)은 이 계정의 진짜 ~/.lively 가 **다른 서버(운영)에 묶여 있으면** CLI 의 홈을 따로 쓴다 —
+//  **여기서 한 번** process.env 에 넣는다. 아래의 LIVELY_DIR(앱이 읽는 토큰 · 주소 · 노드 접속정보)과 앱이 띄우는 모든 자식
+//  (CLI · 부트스트랩 — 전부 process.env 를 물려받는다)이 같은 홈을 본다. 깨끗한 계정이면 운영 앱과 똑같이 진짜 홈을 쓴다
+//  (노드 세션이 진짜 홈을 보기 때문 — channel.mjs channelHomeEnv). 운영 번들 · 개발 실행은 진짜 홈을 읽지도 않는다.
+if (!isProdChannel()) {
+  const real = join(homedir(), ".lively");
+  let gatewayUrl = "";
+  try { gatewayUrl = readFileSync(join(real, "gateway-url"), "utf8").trim(); } catch { /* 없으면 묶인 주소가 없다 */ }
+  Object.assign(process.env, channelHomeEnv(process.env, homedir(), CHANNEL, homeBoundElsewhere({
+    gatewayUrl, hasToken: existsSync(join(real, "token")), hasNodeEnv: existsSync(join(real, "node-agent.env")),
+  })));
+}
 const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively");
 
 const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 워크스페이스 창의 크기·자리(로그인 창은 작고 고정이라 기억하지 않는다)

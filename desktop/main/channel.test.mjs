@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PROD_CHANNEL, CHANNEL, channelFrom, readChannelMeta, isProdChannel, channelHomeEnv, channelNodeBlock, channelTitle, channelTrayItems } from "./channel.mjs";
+import { PROD_CHANNEL, CHANNEL, channelFrom, readChannelMeta, isProdChannel, channelHomeEnv, homeBoundElsewhere, channelNodeBlock, channelTitle, channelTrayItems } from "./channel.mjs";
 import { cloudUrl, argvFor, DEFAULT_CLOUD_URL } from "./ipc-contract.mjs";
 import { DEEP_LINK_SCHEME } from "./deep-link.mjs";
 import { shouldCheckForUpdates, updateStatusNote } from "./update-policy.mjs";
@@ -144,9 +144,14 @@ t("U3 ★ 자동 업데이트 — 운영 아닌 채널은 확인하지 않고, �
   for (const other of ["ok", "opt-out", "dev-run", "no-publish-config", "mac-unsigned"]) assert.notEqual(note, updateStatusNote(other));
 });
 
-t("U4 ★ CLI 홈 — 운영 아닌 채널에만 LIVELY_HOME 을 준다, 이미 있는 값은 건드리지 않는다", () => {
+t("U4 ★ CLI 홈 — 운영 아닌 채널이 «다른 서버에 묶인 계정» 에서만 LIVELY_HOME 을 준다, 이미 있는 값은 건드리지 않는다", () => {
   assert.deepEqual(channelHomeEnv({}, "/Users/yoon"), {}, "운영 번들이 CLI 홈을 돌렸다");
   assert.deepEqual(channelHomeEnv({}, "/Users/yoon", PROD_CHANNEL), {});
+  assert.deepEqual(channelHomeEnv({}, "/Users/yoon", PROD_CHANNEL, true), {}, "운영 번들은 어느 경우에도 돌리지 않는다");
+  //  ★ 깨끗한 계정(또는 이 채널이 전에 묶어 둔 계정) — 운영 앱과 똑같이 진짜 홈을 쓴다. 노드 · AI 도구 세션이 진짜 홈을 보기 때문이다.
+  assert.deepEqual(channelHomeEnv({}, "/Users/yoon", QA, false), {}, "깨끗한 계정에서 홈을 돌렸다 — 노드 세션이 QA 훅을 못 본다");
+  //  묶였는지 모르면(인자를 안 주면) 따로 둔다 — 운영 연결을 덮는 쪽보다 낫다.
+  assert.deepEqual(channelHomeEnv({}, "/Users/yoon", QA), { LIVELY_HOME: join("/Users/yoon", ".lively-qa-home") }, "기본은 따로 둔다");
   assert.deepEqual(channelHomeEnv({ PATH: "/usr/bin" }, "/Users/yoon", QA), { LIVELY_HOME: join("/Users/yoon", ".lively-qa-home") });
   assert.deepEqual(channelHomeEnv({ LIVELY_HOME: "   " }, "/Users/yoon", QA), { LIVELY_HOME: join("/Users/yoon", ".lively-qa-home") }, "빈 값은 없는 것이다");
   assert.deepEqual(channelHomeEnv({ LIVELY_HOME: "/tmp/sandbox" }, "/Users/yoon", QA), {}, "시험 샌드박스가 정한 홈을 덮었다");
@@ -158,7 +163,29 @@ t("U4 ★ CLI 홈 — 운영 아닌 채널에만 LIVELY_HOME 을 준다, 이미 
   assert.deepEqual({ ...env }, { PATH: "/usr/bin" });
 });
 
-t("U5 ★ CLI 찾기 — 운영 아닌 채널은 **자기 홈의 CLI 만** 본다(다른 자리의 CLI 는 운영 것이다)", () => {
+t("U9 ★ 다른 서버에 묶인 계정인가 — 흔적이 없으면 아니다, 이 채널의 계정 서버(그 아래 워크스페이스)면 아니다, 그 밖은 그렇다", () => {
+  //  깨끗한 계정
+  assert.equal(homeBoundElsewhere({}, QA), false);
+  assert.equal(homeBoundElsewhere(undefined, QA), false);
+  assert.equal(homeBoundElsewhere({ gatewayUrl: "  " }, QA), false);
+  //  이 채널이 묶어 둔 계정 — 계정 서버 자신 · 그 아래 워크스페이스
+  for (const gw of ["https://qa.example.test", "https://acme.qa.example.test", "https://acme.qa.example.test/", "HTTPS://ACME.QA.EXAMPLE.TEST"]) {
+    assert.equal(homeBoundElsewhere({ gatewayUrl: gw, hasToken: true, hasNodeEnv: true }, QA), false, gw);
+  }
+  //  ★ 다른 서버 — 운영 워크스페이스 · 운영 계정 서버 · 셀프호스트 · 이름만 닮은 다른 서버
+  for (const gw of ["https://lively-46e3.app.lvly.io", "https://app.lvly.io", "https://olddev.lvly.io", "https://qa.example.test.evil.test",
+    "https://evilqa.example.test", "http://localhost:8080"]) {
+    assert.equal(homeBoundElsewhere({ gatewayUrl: gw }, QA), true, gw);
+  }
+  //  ★ 주소를 모르는데 토큰 · 노드 접속정보가 있다 — 누구 것인지 모르니 운영 것으로 본다
+  assert.equal(homeBoundElsewhere({ hasToken: true }, QA), true);
+  assert.equal(homeBoundElsewhere({ hasNodeEnv: true }, QA), true);
+  assert.equal(homeBoundElsewhere({ gatewayUrl: "not a url", hasToken: false }, QA), true, "읽을 수 없는 주소는 모르는 것이다");
+  //  운영 번들은 이 판정을 쓰지 않는다
+  assert.equal(homeBoundElsewhere({ gatewayUrl: "https://lively-46e3.app.lvly.io", hasToken: true }, PROD_CHANNEL), false);
+});
+
+t("U5 ★ CLI 찾기 — 운영 아닌 채널은 **자기 홈의 CLI 하나만** 본다(다른 자리의 CLI 는 운영 것이다)", () => {
   const MAC = { HOME: "/Users/yoon" };
   const WIN = { USERPROFILE: "C:\\Users\\yoon", LOCALAPPDATA: "C:\\Users\\yoon\\AppData\\Local" };
   //  운영: 종전 목록 그대로.
@@ -166,16 +193,18 @@ t("U5 ★ CLI 찾기 — 운영 아닌 채널은 **자기 홈의 CLI 만** 본�
   assert.deepEqual(cliCandidates("darwin", MAC, PROD_CHANNEL), cliCandidates("darwin", MAC));
   assert.deepEqual(cliCandidates("win32", WIN, PROD_CHANNEL), ["C:\\Users\\yoon\\.lively\\bin\\lively.cmd", "C:\\Users\\yoon\\AppData\\Local\\Programs\\lively\\lively.cmd"]);
   assert.deepEqual(cliCandidates("darwin", { ...MAC, LIVELY_HOME: "/tmp/box" }, PROD_CHANNEL)[0], "/tmp/box/.lively/bin/lively");
-  //  QA: 홈을 돌린 자리 하나뿐 — env 에 LIVELY_HOME 이 없어도(넘기는 걸 빠뜨려도) 운영 자리를 보지 않는다.
-  assert.deepEqual(cliCandidates("darwin", MAC, QA), ["/Users/yoon/.lively-qa-home/.lively/bin/lively"]);
-  assert.deepEqual(cliCandidates("win32", WIN, QA), ["C:\\Users\\yoon\\.lively-qa-home\\.lively\\bin\\lively.cmd"]);
+  //  QA: 자기 홈의 자리 하나뿐 — 홈을 돌렸으면(LIVELY_HOME · main 이 다른 서버에 묶인 계정에서 넣는다) 그 홈, 아니면 진짜 홈.
+  //   진짜 홈의 다른 자리(~/.local/bin · /usr/local/bin …)는 보지 않는다 — 거기 CLI 는 운영 것이다.
+  assert.deepEqual(cliCandidates("darwin", MAC, QA), ["/Users/yoon/.lively/bin/lively"]);
+  assert.deepEqual(cliCandidates("win32", WIN, QA), ["C:\\Users\\yoon\\.lively\\bin\\lively.cmd"]);
   assert.deepEqual(cliCandidates("darwin", { ...MAC, LIVELY_HOME: "/Users/yoon/.lively-qa-home" }, QA), ["/Users/yoon/.lively-qa-home/.lively/bin/lively"]);
   assert.deepEqual(cliCandidates("darwin", { ...MAC, LIVELY_HOME: "/tmp/box" }, QA), ["/tmp/box/.lively/bin/lively"], "시험 샌드박스의 홈을 따르지 않는다");
   assert.deepEqual(cliCandidates("darwin", {}, QA), [], "홈을 모르면 후보가 없다(운영 자리로 떨어지지 않는다)");
-  //  운영 CLI 만 깔린 PC — QA 앱은 «CLI 없음» 으로 본다(그래야 자기 것을 새로 받는다).
+  //  운영에 묶인 PC — main 이 홈을 돌려 두므로 QA 앱은 «CLI 없음» 으로 본다(그래야 자기 것을 새로 받는다).
   const prodOnly = new Set(["/Users/yoon/.lively/bin/lively", "/usr/local/bin/lively"]);
   assert.equal(locateCli((p) => prodOnly.has(p), "darwin", MAC), "/Users/yoon/.lively/bin/lively");
-  assert.equal(locateCli((p) => prodOnly.has(p), "darwin", MAC, QA), null);
+  assert.equal(locateCli((p) => prodOnly.has(p), "darwin", { ...MAC, LIVELY_HOME: "/Users/yoon/.lively-qa-home" }, QA), null);
+  assert.equal(locateCli((p) => p === "/usr/local/bin/lively", "darwin", MAC, QA), null, "진짜 홈 밖의 CLI 를 집었다");
   //  개발의 지목(LIVELY_CLI)은 채널보다 앞선다(종전 규칙).
   assert.deepEqual(cliCandidates("darwin", { ...MAC, LIVELY_CLI: "/tmp/build/lively" }, QA), ["/tmp/build/lively"]);
 });
@@ -236,9 +265,14 @@ t("U8 ★ 노드 켜기 · 끄기 — 운영 노드가 등록된 컴퓨터의 �
 
 t("W1 ★ main — CLI 홈을 LIVELY_DIR 보다 **먼저** process.env 에 넣고, CLI · 부트스트랩이 그 env 를 물려받는다", () => {
   const main = read("./main.mjs");
-  const put = main.indexOf("Object.assign(process.env, channelHomeEnv(process.env, homedir()));");
+  const put = main.indexOf("Object.assign(process.env, channelHomeEnv(process.env, homedir(), CHANNEL, homeBoundElsewhere({");
   const dir = main.indexOf('const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively")');
   assert.ok(put > 0, "CLI 홈을 process.env 에 넣지 않는다");
+  //  ★ 묶였나는 진짜 홈의 .lively 세 흔적으로 잰다 — CLI 가 쓰는 이름 그대로(kit/cli/lively.mjs · cmd-node.mjs)
+  const start = main.lastIndexOf("if (!isProdChannel()) {", put);
+  assert.ok(start > 0 && put - start < 600, "운영 번들도 진짜 홈을 읽는다 — 묶임 판정은 운영 아닌 채널의 블록 안에서만 돈다");
+  const judge = main.slice(start, main.indexOf("const LIVELY_DIR", put));
+  for (const f of ['"gateway-url"', '"token"', '"node-agent.env"']) assert.ok(judge.includes(f), `묶임 판정이 ${f} 를 보지 않는다`);
   assert.ok(dir > put, "LIVELY_DIR 을 CLI 홈보다 먼저 정한다 — 앱이 운영 ~/.lively 의 토큰 · 주소를 읽는다");
   //  앱이 띄우는 CLI 는 전부 process.env 를 편 것을 받는다(자리마다 env 를 새로 짓지 않는다).
   const envs = [...main.matchAll(/runCli\(\{[\s\S]{0,200}?env: (\{[^}]*\})/g)].map((m) => m[1]);
@@ -313,7 +347,14 @@ await ta("P1 ★ 번들의 package.json 에 칸이 있으면 스킴 · 주소 ·
     const ipc = await qa("ipc-contract.mjs");
     assert.equal(ipc.cloudUrl({}), "https://qa.example.test");
     assert.deepEqual(ipc.argvFor("setup-cloud", {}), ["setup", "--cloud", "https://qa.example.test"]);
-    assert.deepEqual((await qa("cli-locate.mjs")).cliCandidates("darwin", { HOME: "/Users/yoon" }), ["/Users/yoon/.lively-qa-home/.lively/bin/lively"]);
+    //  CLI 는 자기 홈의 자리 하나 — 깨끗한 계정은 진짜 홈, 운영에 묶인 계정은 main 이 넣은 LIVELY_HOME
+    assert.deepEqual((await qa("cli-locate.mjs")).cliCandidates("darwin", { HOME: "/Users/yoon" }), ["/Users/yoon/.lively/bin/lively"]);
+    assert.deepEqual((await qa("cli-locate.mjs")).cliCandidates("darwin", { HOME: "/Users/yoon", LIVELY_HOME: "/Users/yoon/.lively-qa-home" }), ["/Users/yoon/.lively-qa-home/.lively/bin/lively"]);
+    const qch = await qa("channel.mjs");
+    assert.equal(qch.homeBoundElsewhere({ gatewayUrl: "https://acme.qa.example.test" }), false, "번들의 채널로 자기 워크스페이스를 알아본다");
+    assert.equal(qch.homeBoundElsewhere({ gatewayUrl: "https://lively-46e3.app.lvly.io" }), true);
+    assert.deepEqual(qch.channelHomeEnv({}, "/Users/yoon", qch.CHANNEL, true), { LIVELY_HOME: join("/Users/yoon", ".lively-qa-home") });
+    assert.deepEqual(qch.channelHomeEnv({}, "/Users/yoon", qch.CHANNEL, false), {});
 
     // 칸이 깨진 번들 — 통째로 운영 값(주소만 QA 인 앱이 되지 않는다)
     const broken = stage("broken", pkgWith({ ...META, scheme: "lively" }));

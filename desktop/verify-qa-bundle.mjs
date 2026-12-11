@@ -51,8 +51,12 @@ const { existsSync } = require("node:fs");
     scheme: dl.DEEP_LINK_SCHEME,
     cloud: ipc.cloudUrl({}),
     setupCloud: ipc.argvFor("setup-cloud", {}),
-    homeEnv: ch.channelHomeEnv({}, "/home/u"),
-    cli: loc.cliCandidates("darwin", { HOME: "/home/u" }),
+    homeEnv: ch.channelHomeEnv({}, "/home/u", ch.CHANNEL, true),
+    homeEnvClean: ch.channelHomeEnv({}, "/home/u", ch.CHANNEL, false),
+    boundSelf: ch.homeBoundElsewhere({ gatewayUrl: "https://acme." + new URL(ch.CHANNEL.cloudUrl).hostname }),
+    boundProd: ch.homeBoundElsewhere({ gatewayUrl: "https://lively-46e3.app.lvly.io" }),
+    cli: loc.cliCandidates("darwin", { HOME: "/home/u", LIVELY_HOME: "/home/u/" + ch.CHANNEL.home }),
+    cliClean: loc.cliCandidates("darwin", { HOME: "/home/u" }),
     pkgName: require(join(asar, "package.json")).name,
   }) + "\\n");
 })().catch((e) => { console.error(String((e && e.stack) || e)); process.exit(1); });
@@ -76,8 +80,11 @@ chk(same(got.channel, want), "① 채널 칸이 패키지에 실렸고 앱이 �
 chk(got.scheme === want.scheme && cfg.protocols.some((p) => p.schemes.includes(got.scheme)), "② 앱 주소 스킴 = 설치본이 등록하는 스킴", got.scheme);
 chk(got.cloud === want.cloudUrl, "③ 계정 서버 기본 주소", got.cloud);
 chk(same(got.setupCloud, ["setup", "--cloud", want.cloudUrl]), "④ 클라우드 설치가 그 주소를 CLI 에 넘긴다", JSON.stringify(got.setupCloud));
-chk(typeof got.homeEnv.LIVELY_HOME === "string" && got.homeEnv.LIVELY_HOME.endsWith(want.home), "⑤ CLI 홈을 돌린다", JSON.stringify(got.homeEnv));
-chk(got.cli.length === 1 && got.cli[0].includes(want.home), "⑥ CLI 는 자기 홈의 것만 찾는다", JSON.stringify(got.cli));
+chk(typeof got.homeEnv.LIVELY_HOME === "string" && got.homeEnv.LIVELY_HOME.endsWith(want.home), "⑤ 운영에 묶인 계정에서는 CLI 홈을 돌린다", JSON.stringify(got.homeEnv));
+chk(same(got.homeEnvClean, {}), "⑤b 깨끗한 계정에서는 돌리지 않는다(운영 앱과 똑같이 돈다)", JSON.stringify(got.homeEnvClean));
+chk(got.boundSelf === false && got.boundProd === true, "⑤c 자기 서버의 워크스페이스와 운영 연결을 가른다", JSON.stringify([got.boundSelf, got.boundProd]));
+chk(got.cli.length === 1 && got.cli[0].includes(want.home), "⑥ 돌린 홈에서는 그 홈의 CLI 하나만 찾는다", JSON.stringify(got.cli));
+chk(same(got.cliClean, ["/home/u/.lively/bin/lively"]), "⑥b 깨끗한 계정에서는 진짜 홈의 CLI 하나만(다른 자리의 운영 CLI 는 보지 않는다)", JSON.stringify(got.cliClean));
 chk(got.pkgName === cfg.extraMetadata.name, "⑦ 앱 이름(앱 데이터 폴더)이 운영과 다르다", got.pkgName);
 chk(!existsSync(join(app.resources, "app-update.yml")), "⑧ 자동 업데이트 설정(app-update.yml)이 번들에 없다");
 console.log(`\n${fail === 0 ? "✓ QA 번들 채널 확인" : `✗ ${fail}건 실패`}  (${app.bin})`);

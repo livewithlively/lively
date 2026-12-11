@@ -63,9 +63,10 @@ export function cliLaunchSpec(o) {
  * `LIVELY_CLI` 가 있으면 그것만 본다: 개발·테스트가 특정 빌드를 정확히 지목할 수 있어야 하고,
  * 그 의도를 아래 폴백들이 덮어써서는 안 된다.
  *
- * 운영 아닌 채널(시험용 번들 #6074)은 **자기 홈의 CLI 하나만** 본다 — 홈은 `LIVELY_HOME`(main 이 뜰 때 넣는다 · channel.mjs
- *  channelHomeEnv), 없으면 여기서 같은 자리를 다시 짓는다(env 를 빠뜨린 호출이 운영 `~/.lively` 를 집지 않게). 아래 폴백 자리의
- *  CLI 는 운영 것이라 집으면 안 된다: 그 심은 `LIVELY_HOME` 아래의 lib 을 띄우려다 죽고, 앱은 그걸 «있는 CLI» 로 믿어 자기 것을 받지 않는다.
+ * 운영 아닌 채널(시험용 번들 #6074)은 **자기 홈의 CLI 하나만** 본다 — 홈은 `LIVELY_HOME`(운영 라이블리에 묶인 계정에서 main 이
+ *  뜰 때 넣는다 · channel.mjs channelHomeEnv), 없으면 진짜 홈(깨끗한 계정 — 운영 앱과 똑같이 돈다). 아래 폴백 자리의 CLI 는 운영
+ *  것이라 집으면 안 된다: 그 심은 `LIVELY_HOME` 아래의 lib 을 띄우려다 죽고, 앱은 그걸 «있는 CLI» 로 믿어 자기 것을 받지 않는다.
+ *  ⚠ 그래서 이 함수는 기본 인자(process.env)로만 부른다 — 홈을 돌린 판에서 env 를 빠뜨리면 진짜 홈(운영)의 CLI 를 본다(channel.test W1).
  */
 export function cliCandidates(platform = process.platform, env = process.env, channel = CHANNEL) {
   const explicit = String(env.LIVELY_CLI || "").trim();
@@ -74,7 +75,7 @@ export function cliCandidates(platform = process.platform, env = process.env, ch
   const p = win ? pwin : pposix;
   const own = !isProdChannel(channel);
   const osHome = (win ? env.USERPROFILE : env.HOME) || "";
-  const home = env.LIVELY_HOME || (own ? (osHome && p.join(osHome, channel.home)) : osHome) || "";
+  const home = env.LIVELY_HOME || osHome || "";
   const shim = cliShimName(platform);
   const out = [];
   if (home) out.push(p.join(home, ".lively", "bin", shim));   // 설치 규약이 정한 자리(1순위)

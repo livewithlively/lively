@@ -11,7 +11,8 @@
 //  채널이 바꾸는 것(바꾸는 자리마다 이 모듈의 값을 본다):
 //   · 계정 서버 주소의 기본값(ipc-contract cloudUrl · argvFor "setup-cloud") — env LIVELY_CLOUD_URL 은 여전히 이긴다
 //   · 앱 주소 스킴(deep-link DEEP_LINK_SCHEME) · Windows AppUserModelID(main)
-//   · CLI 의 홈(channelHomeEnv · cli-locate cliCandidates) — 운영 CLI(~/.lively)와 AI 도구 설정을 건드리지 않게
+//   · CLI 의 홈(channelHomeEnv · cli-locate cliCandidates) — 운영 라이블리에 묶인 계정이면 따로 둔다(운영 CLI · AI 도구 설정을
+//     건드리지 않게), 깨끗한 계정이면 운영 앱과 똑같이 진짜 홈을 쓴다(homeBoundElsewhere)
 //   · 자동 업데이트(update-policy shouldCheckForUpdates) — 운영 아닌 채널은 하지 않는다(새 번들을 다시 받는다)
 //   · 노드 켜기 · 끄기(channelNodeBlock) — 운영 노드가 있는 컴퓨터에서는 하지 않는다(서비스 이름이 운영과 같다)
 //   · 사람이 두 앱을 가려 보게 하는 표시(channelTitle · channelTrayItems)
@@ -77,19 +78,45 @@ export const CHANNEL = channelFrom(readChannelMeta());
 export const isProdChannel = (channel = CHANNEL) => channel.channel === PROD_CHANNEL.channel;
 
 /**
- * CLI 의 홈을 돌리는 env(#6074) — 운영 아닌 채널이면 `{ LIVELY_HOME: <사용자 홈>/<channel.home> }`, 아니면 `{}`. **순수**.
+ * 이 OS 사용자의 진짜 `~/.lively` 가 **다른 서버**에 묶여 있나(#6074) — 시험용 앱이 CLI 홈을 따로 둘지 정하는 재료. **순수**.
+ *  재료는 CLI 가 남기는 세 흔적이다(kit/cli/lively.mjs · cmd-node.mjs): gateway-url(묶인 워크스페이스 주소) · token · node-agent.env.
+ *   · 흔적이 하나도 없다 → false(깨끗한 계정)
+ *   · gateway-url 이 이 채널의 계정 서버 자신이나 그 아래 워크스페이스(`<slug>.<계정 서버 호스트>`)다 → false(이 앱이 전에 묶어 둔 것)
+ *   · 그 밖 — 다른 서버 · 읽을 수 없는 주소 · 주소 없이 토큰이나 노드 접속정보만 있다 → true(운영 연결로 본다 · 건드리지 않는다)
+ *  운영 번들은 이 판정을 쓰지 않는다(늘 false).
+ * @param {{ gatewayUrl?: string, hasToken?: boolean, hasNodeEnv?: boolean }} [found]
+ */
+export function homeBoundElsewhere(found = {}, channel = CHANNEL) {
+  if (isProdChannel(channel)) return false;
+  const f = found && typeof found === "object" ? found : {};
+  const gw = String(f.gatewayUrl || "").trim();
+  if (!gw) return !!(f.hasToken || f.hasNodeEnv);
+  let host = "", own = "";
+  try { host = new URL(gw).hostname.toLowerCase(); own = new URL(channel.cloudUrl).hostname.toLowerCase(); } catch { return true; }
+  return !(host === own || host.endsWith("." + own));
+}
+
+/**
+ * CLI 의 홈을 돌리는 env(#6074) — 운영 아닌 채널이 **다른 서버에 묶인 계정**에서 돌 때만
+ *  `{ LIVELY_HOME: <사용자 홈>/<channel.home> }`, 아니면 `{}`. **순수**.
  *
  *  CLI(kit/cli/lively.mjs)는 `~/.lively` 에 로그인 · 노드 접속정보를 두고 AI 도구 설정(`~/.claude` …)에 훅 · MCP 를 심는다.
- *  시험용 앱이 그 자리를 그대로 쓰면 그 사람의 **운영** 연결이 시험 서버로 바뀐다. `LIVELY_HOME` 은 CLI 와 부트스트랩이
- *  함께 지키는 «홈 돌리기» 다(.lively 도, AI 도구 설정도 그 아래로 간다 — kit/cli/lively.mjs 머리말 · bootstrap.sh · bootstrap.ps1).
+ *  운영 라이블리를 쓰는 계정에서 시험용 앱이 그 자리를 그대로 쓰면 그 사람의 **운영** 연결이 시험 서버로 바뀐다 — 그래서 그때는
+ *  홈을 돌린다. `LIVELY_HOME` 은 CLI 와 부트스트랩이 함께 지키는 «홈 돌리기» 다(kit/cli/lively.mjs 머리말 · bootstrap.sh · bootstrap.ps1).
+ *  ★ 깨끗한 계정(또는 이 채널이 전에 묶어 둔 계정)에서는 돌리지 **않는다** — 운영 앱과 똑같이 돈다. 노드의 백그라운드 에이전트는
+ *   이 env 를 물려받지 않고 진짜 홈으로 AI 도구 세션을 띄운다(kit/cli/cmd-node.mjs 의 node-agent.env · src/node/agent.ts 의 home).
+ *   돌린 홈에 훅 · 로그인을 심어 두면 그 세션이 못 본다 — 시험이 운영에서는 나지 않는 고장을 보여 준다.
+ *   그래서 처음 설정을 끝까지(노드 · AI 연결까지) 시험하려면 운영 라이블리를 쓰지 않는 OS 사용자 계정에서 쓴다.
+ *   · 묶였는지 모르면(isolate 를 안 주면) 돌린다 — 운영 연결을 덮는 쪽보다 낫다.
  *   · 이미 `LIVELY_HOME` 이 있으면 그대로 둔다(개발 · 시험 샌드박스가 정한 값 — desktop/verify-packaged.mjs).
  *   · main.mjs 가 뜨자마자 이 값을 process.env 에 넣는다 — 앱이 띄우는 **모든** 자식(CLI · 부트스트랩)과 앱 자신의
  *     `.lively` 읽기(LIVELY_DIR)가 같은 홈을 본다. 자리마다 따로 넘기면 한 곳만 빠져도 운영 CLI 를 몬다.
- *  ⚠ 이걸로도 안 갈리는 것이 있다 — OS 에 **이름으로** 등록되는 것(노드의 백그라운드 서비스 이름 등)은 홈을 돌려도 운영과 같은
- *   이름을 쓴다(kit/cli/cmd-node.mjs). 그건 CLI 쪽 계약이라 앱에서 못 바꾼다.
+ *  ⚠ 돌려도 안 갈리는 것이 있다 — OS 에 **이름으로** 등록되는 것(노드의 백그라운드 서비스 이름 등)은 운영과 같은 이름을 쓴다
+ *   (kit/cli/cmd-node.mjs). 그래서 돌린 홈에서는 노드를 켜고 끄지 않는다(channelNodeBlock).
+ * @param {boolean} [isolate] 진짜 홈이 다른 서버에 묶여 있나(homeBoundElsewhere) — 안 주면 true
  */
-export function channelHomeEnv(env, osHome, channel = CHANNEL) {
-  if (isProdChannel(channel) || !channel.home || !osHome) return {};
+export function channelHomeEnv(env, osHome, channel = CHANNEL, isolate = true) {
+  if (isProdChannel(channel) || !channel.home || !osHome || !isolate) return {};
   if (String((env && env.LIVELY_HOME) || "").trim()) return {};
   return { LIVELY_HOME: join(osHome, channel.home) };
 }

@@ -270,7 +270,8 @@ jobs:
           notes="ref: ${SOURCE_REF}
           sha: ${BUILD_SHA}
           version: ${BUILD_VERSION}
-          built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          built: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+          (태그 desktop-qa 는 처음 만든 커밋에 머문다 — 이 번들의 커밋은 위 sha 다)"
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --prerelease --latest=false --title "Lively QA (시험용 데스크톱 앱)" --notes "$notes"
           else
