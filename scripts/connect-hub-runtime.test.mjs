@@ -358,7 +358,7 @@ async function PAGE_MAIN() {
     const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "",
       sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "",
       lay: (() => { const R = (sel) => q(sel)?.getBoundingClientRect(); const ai = R('[data-sec="ai"]'), fi = R('[data-sec="files"]'), up = R(".cnh-fcol"), sy = R(".cnh-fcol-sync");
-        return { inFiles: !!q('[data-sec="files"] .cnh-fcol-sync .cnh-sync'), stacked: !!(ai && fi && fi.top >= ai.bottom), side: !!(up && sy && sy.left >= up.right && Math.abs(sy.top - up.top) < 2 && Math.abs(sy.height - up.height) < 2) }; })() };
+        return { inFiles: !!q('[data-sec="files"] .cnh-fcol-sync .cnh-sync'), duo: !!(ai && fi && fi.left >= ai.right && Math.abs(fi.top - ai.top) < 2 && Math.abs(fi.height - ai.height) < 2), below: !!(up && sy && sy.top >= up.bottom && Math.abs(sy.left - up.left) < 2) }; })() };
     await press(q('[data-up="auto"]'), 120);
     const b = { modal: !!document.querySelector(".cnh-fq, .cnh-modal") };
     await sleep(500);
@@ -534,7 +534,7 @@ t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 �
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
   assert.match(r.a.sync, /^자동으로 가져올 폴더 폴더에서 자동으로 파일을 계속 가져와요 폴더 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
   //  원준 2026-12-11 «자동으로 가져올 폴더는 파일 안에» · 나란히 둔 AI | 파일은 한쪽이 길면 다른 쪽이 비었다 — AI 위 · 파일 아래로 쌓고, 파일 칸 안에서 올리기 | 자동 폴더를 같은 높이로 나란히.
-  assert.deepEqual(r.a.lay, { inFiles: true, stacked: true, side: true });
+  assert.deepEqual(r.a.lay, { inFiles: true, duo: true, below: true }, "AI · 파일이 같은 높이로 나란히 · 자동 폴더는 파일 칸 안 올리기 아래(원준 2026-12-11 «다시 2열로»)");
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));

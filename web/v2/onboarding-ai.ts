@@ -179,9 +179,12 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
   const make = (a: AiAccountRow): Item => {
     const wrap = document.createElement('div');
     wrap.className = 'ob-ai-item';
+    //  아래 작은 줄은 실제로 깔리는 도구(Claude → Claude Code · ChatGPT → Codex). 이름과 같으면 두 번 쓰지 않는다(Gemini 밑에 Gemini).
+    const brand = AI_BRAND[a.key] || a.label;
+    const sub = [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : ''].filter(Boolean).join(' · ');
     wrap.innerHTML = `<div class="ob-opt-card ob-ai-card">
         <span class="ob-oc-ic">${AI_LOGO[a.key] || ''}</span>
-        <span class="ob-ai-txt"><span class="ob-oc-t">${esc(AI_BRAND[a.key] || a.label)}</span><span class="ob-oc-d">${esc(a.label)}${a.scope === 'shared' ? ' · 이 서버 공용 계정' : ''}</span></span>
+        <span class="ob-ai-txt"><span class="ob-oc-t">${esc(brand)}</span>${sub ? `<span class="ob-oc-d">${esc(sub)}</span>` : ''}</span>
         <span class="ob-ai-act"></span>
       </div>`;
     const card = wrap.querySelector<HTMLElement>('.ob-ai-card')!;
