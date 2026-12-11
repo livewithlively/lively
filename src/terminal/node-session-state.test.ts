@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { nodeSessionStateInput, nodeBusyAdvances, mirrorNodeBusy, busySecOf } from "./node-session-state.js";
+import { nodeSessionStateInput, nodeBusyAdvances, mirrorNodeBusy, busySecOf, forgetNodeBusy, NODE_BUSY_MIRROR_STEP_SEC } from "./node-session-state.js";
 import type { CreateInput, SessionInfo } from "./catalog.js";
 
 const sess = (over: Partial<SessionInfo> = {}): SessionInfo => ({
@@ -155,7 +155,7 @@ test("N7 셀프 노드(게이트웨이 자신의 tmux)는 쓰지 않는다 — �
   assert.equal(n, 0); assert.equal(calls.length, 0);
 });
 
-test("N1·N2 배선 — 남의 노드 push 는 앞으로 간 것만 한 번에 쓴다(쓰기 호출 인자로 본다)", async () => {
+test("N1 배선 — 남의 노드 push 는 처음 보거나 앞으로 간 것만 한 번에 쓴다(쓰기 호출 인자로 본다)", async () => {
   const calls: Array<Array<{ id: string; sec: number }>> = [];
   const prev = new Map<string, number>();
   const deps = { isSelf: () => false, prev, write: async (r: Array<{ id: string; sec: number }>) => { calls.push(r); } };
@@ -186,4 +186,25 @@ test("N9 배선 — 노드 스냅샷 구독이 미러를 부르고 · 발견 행
   assert.match(fn, /if \(onNode\(\) \|\| !rows\.length\) return 0;/);
   assert.match(fn, /WHERE s\.id = v\.id AND COALESCE\(s\.last_busy, 0\) < v\.b/);
   assert.doesNotMatch(fn, /INSERT/);
+});
+
+test("N10 30초 스로틀(중앙 경로와 같다) — 30초 안쪽의 전진은 안 적고 · 정확히 30초면 적는다(경계)", () => {
+  assert.equal(NODE_BUSY_MIRROR_STEP_SEC, 30);
+  const prev = new Map<string, number>([["a", 1000]]);
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1003)]), [], "3초 push 마다 쓰지 않는다");
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1029)]), [], "29초 — 아직");
+  assert.equal(prev.get("a"), 1000, "안 적은 값은 기억하지 않는다(다음 비교의 기준은 마지막으로 적은 값)");
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1030)]), [{ id: "a", sec: 1030 }], "30초 — 적는다");
+});
+
+test("N11 행이 새로 서면(노드 create · 복원 upsert 가 last_busy 를 비운다) 기억을 잊어 다음 push 가 다시 적는다", async () => {
+  const calls: Array<Array<{ id: string; sec: number }>> = [];
+  const deps = { isSelf: () => false, write: async (r: Array<{ id: string; sec: number }>) => { calls.push(r); } };   // prev = 모듈 기억(기본값)
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("n11", 5000)], deps), 1);
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("n11", 5000)], deps), 0, "같은 값 — 안 적는다");
+  forgetNodeBusy("n11");
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("n11", 5000)], deps), 1, "잊은 뒤엔 같은 값도 다시 적는다");
+  const src = readFileSync(new URL("./node-session-state.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
+  const fn = src.slice(src.indexOf("export async function mirrorNodeSession("), src.indexOf("export async function mirrorNodeSession(") + 400);
+  assert.match(fn, /forgetNodeBusy\(session\.id\);/, "배선 — 노드 create·복원 미러가 기억을 잊는다");
 });

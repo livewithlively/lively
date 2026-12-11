@@ -58,6 +58,7 @@ const withLabelSource = (src: ReturnType<typeof carriedLabelSource>): Pick<Sessi
 
 /** 노드 create 릴레이 직후 — 행을 쓴다(best-effort). 실패해도 세션은 떠 있다(로그만). */
 export async function mirrorNodeSession(session: SessionInfo, nodeId: string, input: CreateInput, ownerId: string): Promise<void> {
+  forgetNodeBusy(session.id);   // #5577 — 이 upsert 가 행의 last_busy 를 비운다(새 판) — 적어 둔 기억도 잊어야 다음 push 가 다시 적는다
   try { await upsertSessionState(nodeSessionStateInput(session, nodeId, input, ownerId)); }
   catch (e) { logger.warn({ err: e, id: session.id, node: nodeId }, "노드 세션 desired-state 기록 실패(비치명 — 이 세션은 죽으면 복원 카드가 안 남는다)"); }
 }
@@ -124,8 +125,14 @@ export async function discoverNodeSessions(nodeId: string, sessions: SessionInfo
 //  그래서 노드 세션이 꺼져 목록이 DB 행으로 서는 순간 시각이 비고, 화면은 «만든 때» 로 폴백했다 —
 //  12/9 까지 일한 세션이 왼쪽 칸 12/4 자리에 섰다(원준 2026-12-11 신고 · 매니지드 실측: 꺼진 세션 44건, 전부 노드 세션).
 //  ⇒ push 마다 **앞으로 간 값만** 골라 한 번에 적는다. 정상 상태(아무도 일 안 함)에선 쓰기가 0 이다.
+//   일하는 세션은 관측마다 시각이 오르므로(3초) 중앙 경로와 같은 **30초 스로틀**을 둔다(sessions.ts markBusyNow — 격리 리뷰).
+//   복원 카드 시간은 분 단위면 족하다. 처음 보는 세션은 바로 적는다.
 //   셀프 노드(게이트웨이 자신의 tmux)는 중앙 경로(touchSessionBusy)가 이미 적으므로 건너뛴다.
 const busyMirrored = new Map<string, number>();   // 세션 id → 마지막으로 적은(또는 적으려 한) 시각(초)
+/** 중앙 경로(sessions.ts markBusyNow)와 같은 스로틀 — 이 만큼 앞으로 가야 다시 적는다. */
+export const NODE_BUSY_MIRROR_STEP_SEC = 30;
+/** 그 세션을 적어 둔 기억을 잊는다 — 행이 새로 서거나(upsert 가 last_busy 를 비운다) 되살아날 때. 다음 push 가 다시 적는다. */
+export function forgetNodeBusy(id: string): void { busyMirrored.delete(id); }
 
 /** 순수 — 활동 시각 값을 epoch 초로(ms 로 오면 초로). 없거나 0 이하 · 숫자가 아니면 0. */
 export function busySecOf(v: unknown): number {
@@ -134,12 +141,13 @@ export function busySecOf(v: unknown): number {
   return raw > 1e11 ? Math.floor(raw / 1000) : Math.floor(raw);
 }
 
-/** 순수 — 이번 스냅샷에서 활동 시각이 **앞으로 간** 세션만 고르고 prev 를 그 값으로 올린다. 값은 epoch 초(ms 로 오면 초로). */
+/** 순수 — 이번 스냅샷에서 활동 시각이 **앞으로 간**(처음 보거나 30초 이상) 세션만 고르고 prev 를 그 값으로 올린다. 값은 epoch 초(ms 로 오면 초로). */
 export function nodeBusyAdvances(prev: Map<string, number>, sessions: ReadonlyArray<Pick<SessionInfo, "id" | "lastActive">>): Array<{ id: string; sec: number }> {
   const out: Array<{ id: string; sec: number }> = [];
   for (const s of sessions) {
     const sec = s && s.id ? busySecOf(s.lastActive) : 0;
-    if (!sec || sec <= (prev.get(s.id) ?? 0)) continue;
+    const had = prev.get(s.id);
+    if (!sec || (had !== undefined && sec - had < NODE_BUSY_MIRROR_STEP_SEC)) continue;   // 뒤로 · 제자리 · 30초 안쪽은 건너뛴다
     prev.set(s.id, sec);
     out.push({ id: s.id, sec });
   }
