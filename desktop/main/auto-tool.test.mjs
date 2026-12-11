@@ -43,7 +43,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { autoToolPlan, firstRunRows, createAutoTool, ANSWER_INSTALL, ANSWER_CANCEL } from "./auto-tool.mjs";
-import { autoToolConfirmSpec } from "./computer-bridge.mjs";
+import { autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine } from "./computer-bridge.mjs";
 
 const GW = "https://ws-1.example.test";
 const TARGET = { mode: "account", gateway: GW, workspaceId: "ws-1" };
@@ -386,7 +386,7 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   assert.match(blk, /busy: !!\(running \|\| computerBusy \|\| aiLoginSlot\.current\(\)\)/, "다른 작업이 도는 중에도 묻는다");
   assert.ok(!/signingIn|linkBusy/.test(blk), "로그인 · 앱 주소 처리 중이라고 미룬다 — 처음 온 사람이 그 흐름으로 들어온다");
   const kick = main.slice(main.indexOf("function kickAutoTool() {"), main.indexOf("function markSetupLater() {"));
-  assert.ok(kick.includes("void autoTool.kick();") && !kick.includes("refreshState"), "입장마다 상태 전체를 다시 읽는다");
+  assert.ok(kick.includes("void autoTool.kick().then(reportAutoToolFail") && !kick.includes("refreshState"), "입장마다 상태 전체를 다시 읽는다 · 결과를 버린다");
   //  «나중에» 표시는 설정 칸의 [나중에 하기] 와 같은 파일이다 — 적는 자리는 하나.
   assert.equal(main.split("writeFileSync(SETUP_SKIPPED_FILE").length - 1, 1, "«나중에» 를 적는 자리가 둘이다");
   //  applySetup 을 부르는 자리는 셋(설정 · AI 로그인의 도구 설치 · 이 자리)이고 셋 다 네이티브 확인 뒤다(desktop-core.test.mjs CB14 가 수를 못박는다).
@@ -454,4 +454,60 @@ test("E5 ★ (#6066 격리 리뷰) 그 곳 표식의 수명 — 첫 입장이 �
   assert.ok(link.indexOf("appLoginArmed = false; appLoginGateway = null;") > 0 && link.indexOf("appLoginArmed = false; appLoginGateway = null;") < link.indexOf("if (linkBusy) return;"), "링크가 와도 표식이 남는다");
   assert.match(src, /accountByApp = false; appLoginArmed = false; appLoginGateway = null; enteredWorkspaces\.clear\(\);/, "로그아웃해도 표식이 남는다");
   assert.match(src, /\{ accountByApp = false; appLoginArmed = false; appLoginGateway = null; \}/, "링크가 계정을 바꿔도 표식이 남는다");
+});
+
+//   F. (#6095) 앱이 시작한 이 PC 설정이 실패하면 사람에게 알리고 기록을 남긴다
+//    F1 실패(ran · !ok) → 알림 창 · 사유를 그대로 · 다시 할 곳을 말한다      F2 성공 · 안 돎(묻지 않음 · 취소) · 빈 답 → null(창 없음)
+//    F3 ★ 새로 들인 값이 빈 때 — 사유가 비었다 · 문자열이 아니다 → 빈 창이 아니라 «확인하지 못했다»
+//    F4 사유의 토큰 꼴은 가린다(창 · 기록 둘 다)                              F5 기록 한 줄 — 시각 · 무엇 · 사유(줄바꿈은 한 줄로) · 잘못된 시각
+//    F6 배선 — 입장 직후 kick 의 결과를 받아 기록 · 진행 줄 · 창 / 설정 칸 동작 실패도 기록 / 켜기 · 끄기 뒤 «내 컴퓨터» 목록을 다시 읽는다
+test("F1 실패한 이 PC 설정 → 알림 창에 사유와 다시 할 곳", () => {
+  const why = "psmux(윈도우용 tmux) 자동 설치에 실패했습니다.";
+  const spec = autoToolFailSpec({ ran: true, ok: false, error: why });
+  assert.ok(spec, "실패인데 창이 없다");
+  assert.equal(spec.message, "이 PC 설정을 마치지 못했습니다");
+  assert.ok(spec.detail.startsWith(why), "사유가 창에 없다");
+  assert.match(spec.detail, /설정 > 내 컴퓨터/, "다시 할 곳을 말하지 않는다");
+  assert.equal(spec.reason, why);
+  assert.deepEqual(spec.buttons, ["확인"]);
+  assert.ok(!/[«»]/.test(spec.message + spec.detail), "겹화살괄호");
+});
+test("F2 성공 · 안 돎 · 빈 답이면 창이 없다", () => {
+  for (const r of [{ ran: true, ok: true }, { ran: false, why: "declined" }, { ran: false, why: "unseen" }, { ran: false, why: "has-node" }, null, undefined, "x", {}]) {
+    assert.equal(autoToolFailSpec(r), null, JSON.stringify(r));
+  }
+});
+test("F3 사유가 비었거나 문자열이 아니어도 빈 창을 띄우지 않는다", () => {
+  for (const error of ["", "   ", undefined, null, 42]) {
+    const spec = autoToolFailSpec({ ran: true, ok: false, error });
+    assert.ok(spec && spec.reason && spec.reason.trim(), `사유가 빈 창: ${String(error)}`);
+    assert.ok(spec.detail.startsWith(spec.reason));
+  }
+});
+test("F4 사유 속 토큰 꼴은 창 · 기록 모두 가린다", () => {
+  const tok = "lvk_" + "a1B2c3D4e5F6g7H8";
+  const spec = autoToolFailSpec({ ran: true, ok: false, error: `노드 등록 실패 ${tok}` });
+  assert.ok(!spec.detail.includes(tok) && !spec.reason.includes(tok), "창에 토큰이 보인다");
+  assert.ok(!setupFailLogLine(new Date(0), "이 PC 설정", `x ${tok}`).includes(tok), "기록에 토큰이 남는다");
+});
+test("F5 기록 한 줄 — 시각 · 무엇 · 사유, 줄바꿈은 한 줄로", () => {
+  const at = new Date("2026-12-11T07:00:00Z");
+  const line = setupFailLogLine(at, "이 PC 설정", "첫 줄\r\n  둘째 줄\n\n");
+  assert.equal(line, "2026-12-11T07:00:00.000Z 이 PC 설정 실패: 첫 줄 / 둘째 줄\n");
+  assert.equal(line.split("\n").length, 2, "한 건이 여러 줄이다");
+  assert.match(setupFailLogLine(new Date("x"), "node-start", ""), /^1970-01-01T00:00:00\.000Z node-start 실패: 이유 없음\n$/);
+  assert.match(setupFailLogLine(undefined, undefined, undefined), /^1970-01-01T00:00:00\.000Z 작업 실패: 이유 없음\n$/);
+});
+test("F6 배선 — 결과를 버리지 않는다 · 설정 칸 실패도 기록 · 켜기 뒤 목록 다시 읽기", () => {
+  const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+  const rep = main.slice(main.indexOf("function reportAutoToolFail("), main.indexOf("function appendSetupLog("));
+  assert.ok(rep.length > 0, "reportAutoToolFail 이 없다");
+  const a = rep.indexOf("autoToolFailSpec(r)"), l = rep.indexOf("appendSetupLog("), w = rep.indexOf("webProgress(progressOfError("), d = rep.indexOf("dialog.showMessageBox(appWin");
+  assert.ok(a >= 0 && l > a && w > a && d > l, "판정 → 기록 · 진행 줄 → 창 순서가 아니다");
+  assert.match(main, /const SETUP_LOG_FILE = join\(LIVELY_DIR, "logs", "desktop-setup\.log"\);/);
+  const run = main.slice(main.indexOf("async function computerRun("), main.indexOf("async function computerRun(") + 900);
+  assert.equal(run.split("appendSetupLog(name").length - 1, 2, "설정 칸 동작의 실패(답 · 던짐)를 둘 다 기록하지 않는다");
+  const web = readFileSync(fileURLToPath(new URL("../../web/v2/me-computer.ts", import.meta.url)), "utf8");
+  const sn = web.slice(web.indexOf("async function setNode("), web.indexOf("let settled:"));
+  assert.ok(sn.indexOf("void loadPcs()") > sn.indexOf("nodeOp = null;"), "켜기 · 끄기 뒤 «내 컴퓨터» 목록을 다시 읽지 않는다");
 });
