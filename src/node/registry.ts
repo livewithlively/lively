@@ -922,6 +922,10 @@ export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void {
 //  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
 let nodeHelloHandler: ((nodeId: string) => void | Promise<void>) | null = null;
 export function onNodeHello(cb: (nodeId: string) => void | Promise<void>): void { nodeHelloHandler = cb; }
+// 능력 훅(#6097) — hello 와 capsUpdate 때 그 노드가 선언한 능력으로 부른다. 노드 작업 기본 켬(저장소 자동 정리)이 이걸로 «이 노드가
+//  정리를 할 줄 안다» 를 처음 알게 된다. kit 은 번들과 따로 갱신되므로 hello 만으로는 늦게 배운 능력을 놓친다(capsUpdate 도 부른다).
+let nodeCapsHandler: ((nodeId: string, caps: string[]) => void | Promise<void>) | null = null;
+export function onNodeCaps(cb: (nodeId: string, caps: string[]) => void | Promise<void>): void { nodeCapsHandler = cb; }
 
 // worker 복구 훅 — registry가 앱/DB 계층을 import하지 않게 단일 콜백으로 역전한다.
 // 최신 에이전트 hello가 확정된 뒤 호출돼, 연결 단절 때 fail-closed 정지한 AppInstance worker를 다시 맞춘다.
@@ -1041,6 +1045,8 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     catch { /* 전송 실패는 비치명 — 다음 재연결에 다시 알린다 */ }
     void Promise.resolve(nodeHelloHandler?.(c.node.id)).catch((err) =>
       logger.warn({ err, node: c.node.id }, "노드 hello 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
+    void Promise.resolve(nodeCapsHandler?.(c.node.id, [...c.caps])).catch((err) =>
+      logger.warn({ err, node: c.node.id }, "노드 능력 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
     const latest = servedAgentVersion();
     if (c.caps.has("startWorker") && c.caps.has("stageWorkerChunk") && (!latest || m.agentVer === latest)) {
       void Promise.resolve(nodeReadyHandler?.(c.node.id)).catch((err) =>
@@ -1050,6 +1056,15 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   }
   if (m.t === "taskdone") {
     try { taskDoneHandler?.(c.node.id, m); } catch { /* 스케줄러 오류는 태스크 1건에 한정 */ }
+    return;
+  }
+  //  #6097 — hello 뒤 능력이 바뀌었다(노드 kit 갱신으로 새 노드 작업을 알게 됨 등). hello 와 같은 규칙으로 받아 DB 미러까지 갱신한다 —
+  //   스케줄러는 연결이 아니라 DB(org_node.agent_caps)를 읽는다. 없으면 kit 이 갱신돼도 재연결 전까지 «작업 모름» 으로 남는다.
+  if (m.t === "capsUpdate") {
+    c.caps = nodeCaps(Array.isArray(m.caps) ? m.caps.filter((x) => typeof x === "string") : null);
+    void touchNode(c.node.id, { caps: [...c.caps] }).catch(() => { /* 비치명 — 다음 hello 가 다시 싣는다 */ });
+    void Promise.resolve(nodeCapsHandler?.(c.node.id, [...c.caps])).catch((err) =>
+      logger.warn({ err, node: c.node.id }, "노드 능력 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
     return;
   }
   if (m.t === "workerState") {

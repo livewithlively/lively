@@ -96,3 +96,25 @@ export async function recordCronTaskOutcome(o: {
     await itemsPool.query(sql, params);
   } catch { /* 표 부재·권한 등 — 되먹임은 관측일 뿐이라 위탁 종결을 깨뜨리지 않는다 */ }
 }
+
+/**
+ * (순수) 노드 작업(#6097)의 결과 수치를 `last_summary.node_action` 에 덧대는 UPDATE — 위 되먹임과 **같은 순서 가드**(task_id 가
+ *  요약의 것보다 크지 않을 때만)를 쓴다. 상태 낱말(last_status)은 위 되먹임의 몫이라 건드리지 않는다.
+ *  수치만 받는다(task-store.nodeActionFeedback) — 노드 화면이 이 값을 읽는다.
+ */
+export function buildCronNodeActionUpdate(o: { jobId: string; taskId: number; nodeAction: Record<string, unknown> }): CronFeedbackUpdate {
+  return {
+    sql: `UPDATE org_cron
+             SET last_summary=COALESCE(last_summary,'{}'::jsonb) || $2::jsonb,
+                 updated_at=now()
+           WHERE id=$1
+             AND ((last_summary->>'task_id') IS NULL OR (last_summary->>'task_id')::bigint <= $3)`,
+    params: [o.jobId, JSON.stringify({ node_action: o.nodeAction }), o.taskId],
+  };
+}
+
+/** 노드 작업 수치 되먹임. 던지지 않는다. */
+export async function recordCronNodeAction(o: { jobId: string; taskId: number; nodeAction: Record<string, unknown> }): Promise<void> {
+  const { sql, params } = buildCronNodeActionUpdate(o);
+  try { await itemsPool.query(sql, params); } catch { /* 관측일 뿐 */ }
+}

@@ -19,7 +19,7 @@ import { getRuntimeConfig } from "../org/store.js";
 import { diagnoseLink, type LinkDiagnosis, type LinkEvent } from "./sleep-pattern.js";   // #1849 — 링크 이력으로 원인 추정
 import { linkDiagMessage, linkDiagSummary, keepAwakeLine, staleAgentNote } from "./link-advice.js";     // #1849 — 그 판정을 사람의 말로 · #2127 낡은 인스턴스
 import { nodeOpenTo, shareChangeVerdict, normalizeNodeName, NODE_NAME_MAX } from "./node-access.js";
-import { liveNodes, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost } from "./registry.js";
+import { liveNodes, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
 import { AGENT_BUNDLE, AGENT_BUNDLE_ROOT, servedAgentVersion, agentBundleExists } from "./agent-bundle.js";
@@ -310,6 +310,77 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     logger.info({ node: n.id, by: idOf(userOf(req)), stop_rule: merged.value }, "노드 하네스 종료 규칙 변경");
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, id: n.id, ...stopRuleView(n, merged.value, policy) });
+  }));
+
+  // ── 저장 공간(#6097) — 노드 작업(저장소 자동 정리 · 보고). 권한 술어는 scheduler/node-action-jobs 한 곳(자동화 목록 토글과 같다).
+  //  requireOwn(주인 ∪ 관리자)로 문을 열고, 켜기·기준·정리는 그 안에서 다시 가른다(개인 노드 = 주인만 · 끄기는 관리자도).
+  app.get("/api/ui/nodes/:id/storage", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    const { nodeStorageView } = await import("../scheduler/node-action-jobs.js");
+    const { defaultThresholdsGb } = await import("./node-storage-view.js");
+    const view = await nodeStorageView(n.id);
+    const live = schedulableRemotes().find((x) => x.id === n.id);
+    const disk = live?.res ? { total_mb: live.res.disk_total_mb ?? null, free_mb: live.res.disk_free_mb ?? null } : null;
+    const u = userOf(req);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ...view, online: nodeOnline(n.id), disk,
+      defaults: defaultThresholdsGb(disk?.total_mb != null ? disk.total_mb * 1048576 : null),
+      can: {
+        widen: n.shared === true ? (n.owner_member === idOf(u) || isAdmin(u)) : n.owner_member === idOf(u),
+        narrow: n.owner_member === idOf(u) || isAdmin(u),
+        read_paths: n.shared === true ? (n.owner_member === idOf(u) || isAdmin(u)) : n.owner_member === idOf(u),
+      },
+    });
+  }));
+  app.post("/api/ui/nodes/:id/storage/auto", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    const u = userOf(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const { setNodeEvictAuto } = await import("../scheduler/node-action-jobs.js");
+    const thresholds: Record<string, unknown> = {};
+    for (const k of ["pressure_free_gb", "target_free_gb", "idle_days"]) if (k in b) thresholds[k] = b[k];
+    const job = await setNodeEvictAuto({
+      nodeId: n.id, actor: idOf(u), admin: isAdmin(u),
+      ...(typeof b.enabled === "boolean" ? { enable: b.enabled } : {}),
+      ...(Object.keys(thresholds).length ? { thresholds } : {}),
+    });
+    logger.info({ node: n.id, by: idOf(u), enabled: job.enabled }, "노드 저장소 자동 정리 설정 변경");
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, job_id: job.id, enabled: job.enabled });
+  }));
+  app.post("/api/ui/nodes/:id/storage/run", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    const u = userOf(req);
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const kind = b.kind === "preview" || b.kind === "apply_plan" || b.kind === "report" ? b.kind : null;
+    if (!kind) throw new HttpError(400, "kind 는 preview · apply_plan · report 중 하나여야 합니다");
+    const { runNodeActionNow } = await import("../scheduler/node-action-jobs.js");
+    const r = await runNodeActionNow({ nodeId: n.id, actor: idOf(u), admin: isAdmin(u), kind, planTaskId: b.plan_task_id == null ? null : Number(b.plan_task_id) });
+    logger.info({ node: n.id, by: idOf(u), kind, task: r.task_id }, "노드 작업 수동 실행");
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, ...r });
+  }));
+  app.get("/api/ui/nodes/:id/storage/artifact", auth, wrap(async (req, res) => {
+    const n = await requireOwn(req);
+    const u = userOf(req);
+    const name = String(req.query.name ?? "");
+    const taskId = Number(req.query.task);
+    if (!["plan", "evicted", "report"].includes(name)) throw new HttpError(400, "name 은 plan · evicted · report 중 하나입니다");
+    if (!Number.isInteger(taskId) || taskId <= 0) throw new HttpError(400, "task 가 필요합니다");
+    const { artifactReadAllowed } = await import("../scheduler/node-action-jobs.js");
+    if (!artifactReadAllowed({ node: n, actor: idOf(u), admin: isAdmin(u), name })) {
+      throw new HttpError(403, "정리 상세(프로젝트 경로)는 이 컴퓨터의 주인만 볼 수 있습니다");
+    }
+    const { getTask, ACTION_PROFILE } = await import("./task-store.js");
+    const t = await getTask(taskId);
+    if (!t || t.node_pref !== n.id || t.exec_profile !== ACTION_PROFILE) throw new HttpError(404, "이 컴퓨터의 노드 작업이 아닙니다");
+    if (!nodeOnline(n.id)) throw new HttpError(409, "컴퓨터가 오프라인입니다 — 상세는 그 컴퓨터에 남아 있습니다");
+    if (!nodeSupports(n.id, "actionArtifact")) throw new HttpError(409, "이 컴퓨터의 노드 에이전트가 옛 버전입니다 — 곧 스스로 갱신됩니다");
+    const action = String((t.flags as Record<string, unknown> | null)?.action ?? "");
+    const r = await nodeRpc<{ content: unknown }>(n.id, "actionArtifact", { action, taskId, name } as never);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, task_id: taskId, name, content: r?.content ?? null });
   }));
 
   app.delete("/api/ui/nodes/:id", auth, wrap(async (req, res) => {

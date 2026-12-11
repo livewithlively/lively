@@ -30,6 +30,8 @@ export interface OrgNode {
   // #5043 — 이 컴퓨터의 하네스 종료 규칙 값(sessions/node-stop-rule-policy.ts NodeStopRuleOverride). NULL·빈 칸 = 워크스페이스 기본값을 따른다.
   //  읽는 쪽은 반드시 parseNodeStopRuleOverride 로 거른다(손으로 넣은 값·깨진 행이 끄는 시각을 흔들지 않게).
   stop_rule?: unknown;
+  /** #6097 — 노드 작업 기본 켬(저장소 자동 정리)을 깐 시각. null = 아직(scheduler/node-action-defaults). */
+  action_defaults_at?: string | null;
   last_seen: string | null; created_by: string | null; created_at: string; updated_at: string;
 }
 

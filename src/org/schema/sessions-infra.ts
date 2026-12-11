@@ -470,6 +470,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     -- #5043 — 이 컴퓨터의 하네스 종료 규칙 값({enabled, done_minutes, asking_minutes, unknown_minutes}). NULL·빈 칸 = 워크스페이스 기본값
     --  (session_reclaim_policy.node_stop_*)을 따른다. 판정은 sessions/node-stop-rule-policy.ts 한 곳이다.
     ALTER TABLE org_node ADD COLUMN IF NOT EXISTS stop_rule JSONB;
+    -- #6097 — 이 노드에 노드 작업 기본 켬(저장소 자동 정리 · 상민님 D1)을 깐 시각. NULL = 아직. 한 번 깔면 다시 깔지 않는다 —
+    --  사람이 끄거나 지운 잡을 hello 마다 되살리지 않게(기본 켬은 부팅 시드가 아니라 이 «한 번» 의 사건이다).
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS action_defaults_at TIMESTAMPTZ;
 
     -- shared 이관(#1540) — **컬럼을 방금 만든 경우에만** 백필한다.
     --  ⚠ 조건 없이 UPDATE 로 두면, 관리자가 공유를 끈 worker 노드가 게이트웨이 재시작마다 다시 공유로
@@ -527,6 +530,21 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  이 표지가 붙은 태스크만 중앙 샌드박스로 가고, 멤버 PC·워커 노드로 나가지 않는다(상민님 2026-09-16 결정).
   //  NULL = 종전 위탁(사람의 delegate_run 등).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS exec_profile TEXT`);
+  // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
+  //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는
+  //  부분 유니크를 DROP→재생성으로 바꿔 쓰며 org_task 를 잠근다(db/tenant-column.ts). 다만 새 DB 의 첫 부팅엔 tenant_id 가
+  //  이 스키마 **뒤**에 붙으므로(boot/schemas.ts) 그땐 node_pref 만으로 만들고, ensureTenantColumn 이 한 번 바꿔 쓴다.
+  //  INSERT 는 대상 없는 ON CONFLICT DO NOTHING 을 쓴다(task-store.createActionTask). 인덱스 추가는 구버전 롤백에 무해하다.
+  await pool.query(`
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='org_task' AND column_name='tenant_id' AND table_schema = current_schema()) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS org_task_action_node_uniq ON org_task(tenant_id, node_pref)
+          WHERE exec_profile = 'action' AND status IN ('queued','running');
+      ELSE
+        CREATE UNIQUE INDEX IF NOT EXISTS org_task_action_node_uniq ON org_task(node_pref)
+          WHERE exec_profile = 'action' AND status IN ('queued','running');
+      END IF;
+    END $$;`);
   // #1675 리뷰 — '내 로그인' 화면이 매 렌더마다 그 사람의 마지막 자격 실패를 찾는다(lastAuthFailureFor).
   //  org_task 는 지우는 경로가 없어 계속 자라는 테이블이라(증류 크론만으로 하루 ~1,300행), 인덱스 없이
   //  seq scan 하면 그 조회가 곧 부하다 — 이미 Postgres 타임아웃을 겪은 박스에서는 특히.

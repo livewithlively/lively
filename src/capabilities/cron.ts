@@ -139,8 +139,16 @@ const cronSet: Capability = {
     //  #6097 — node_action(노드 작업)은 노드 화면만 깐다. 이 도구는 일반 구성원도 부르므로 여기서 받으면 남의 노드에 남의 이름으로
     //   삭제 작업을 걸 수 있다. 생성·수정 모두 — 기존 잡을 node_action 으로 바꾸는 길도 막는다(updateCronJob 은 action 을 바꾼다).
     //   `nodeact-` id 이름공간도 노드 화면 몫이다(결정적 id 를 남이 먼저 차지하면 켜기가 막히거나 엉뚱한 잡이 켜진다).
+    //   단 **켜기/끄기만**은 받는다(자동화 목록의 토글이 정확히 이 모양이다) — 권한은 노드 화면과 같은 술어(node-action-jobs).
+    const enabledOnly = !!existing && input.enabled != null
+      && [input.label, input.action, input.params, input.interval_sec, input.cron_expr, input.note, input.run_once, input.max_fail_streak].every((v) => v === undefined);
+    if (existing?.action === "node_action" && enabledOnly) {
+      const { setNodeActionJobEnabled } = await import("../scheduler/node-action-jobs.js");
+      const job = await setNodeActionJobEnabled({ jobId: id, enable: !!input.enabled, actor: String(actor ?? ""), admin: isAdmin(user) });
+      return { job, ...(await firstRunOf(job)) };
+    }
     if (input.action === "node_action" || existing?.action === "node_action" || (!existing && id.startsWith(NODE_ACTION_ID_PREFIX))) {
-      throw new HttpError(400, "node_action 은 노드 화면(내 설정 ▸ 내 컴퓨터 · 관리 ▸ 컴퓨터)이 까는 잡입니다 — 여기서 만들거나 고칠 수 없습니다");
+      throw new HttpError(400, "node_action 은 노드 화면(내 설정 ▸ 내 컴퓨터 · 관리 ▸ 컴퓨터)이 까는 잡입니다 — 여기서는 켜고 끄기만 할 수 있습니다");
     }
     //  #6097 — 노드를 지정한 잡(node-pin.ts 머리말). 개인 노드는 그 주인만 만들고 고치며 주인 이름으로만 돈다 · 공유 노드는
     //   위탁과 같은 술어. 실행 신원(requester)과 켠 사람(enabled_by)은 서버가 다시 쓴다(입력값을 믿지 않는다).
