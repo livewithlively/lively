@@ -324,6 +324,10 @@
 .cnh-now[data-who="me"] .cnh-now-h { color: var(--warn-text); }
 .cnh-now-t { display: block; margin: 4px 0 6px; font-size: 18px; line-height: 1.35; letter-spacing: -.03em; word-break: keep-all; }
 .cnh-now-s { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
+/* 오래 걸릴 때 — 지난 시간과 기다려 달라는 말(원준 2026-12-11). 내 차례의 암호 키 안내는 주의 상자. */
+.cnh-now-time { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
+.cnh-now-time b { color: var(--blue); }
+.cnh-now-key { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--warn-line); border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink); font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
 .cnh-help-foot { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); }
 .cnh-help-cap { font-size: 12px; color: var(--muted); }
 .cnh-trouble { width: 100%; }
@@ -417,7 +421,7 @@
 /* 안내를 연 AI 칸 — 파란 테두리로 어느 것의 안내인지 보인다 */
 .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card:hover { border: 2px solid var(--blue); border-radius: 14px; padding: 11px 11px 11px 13px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); background: var(--surface); }
 /* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
-.ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 320px; margin-top: 4px; }
+.ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 440px; margin-top: 4px; }
 .ob-gs-inst-t { font-size: 12.5px; color: var(--ink-sub); }
 .ob-gs-bar { height: 6px; border-radius: 3px; background: var(--bg-tint-2); overflow: hidden; }
 .ob-gs-bar i { display: block; height: 100%; width: 12%; border-radius: 3px; background: var(--blue); transition: width .6s ease; }

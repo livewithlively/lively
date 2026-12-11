@@ -311,6 +311,8 @@ if (!chrome) {
       const g = it && it.querySelector(".aiacct-login");
       return {
         steps: g ? Array.from(g.querySelectorAll(".ob-gs")).map((s) => (s.querySelector(".ob-gs-t") || s).textContent.trim()) : [],
+        states: g ? Array.from(g.querySelectorAll(".ob-gs")).map((s) => s.dataset.state || "") : [],
+        win: g && shown(g.querySelector(".ob-gs-win")) ? g.querySelector(".ob-gs-win").textContent.trim() : null,
         text: g ? g.innerText.replace(/\s+/g, " ") : "",
         note: g && g.querySelector(".aiacct-note") ? g.querySelector(".aiacct-note").textContent.trim() : "",
         code: shown(g && g.querySelector(".aiacct-coderow")) ? g.querySelector(".aiacct-code").textContent.trim() : null,
@@ -406,10 +408,29 @@ if (!chrome) {
     bridge(); srv.appLogin = true; await mount();
     await step("d9", async () => { const it = item(/Claude/); await press(it, ".ob-ai-go"); await sleep(300); return view(it); });
 
+    /* T1 (#6065) — 안내는 한 번에 하나: ChatGPT 를 연 채로 Claude 를 열면 ChatGPT 안내는 숨고(걷지 않는다) «진행 중» · 그 칸을 누르면 다시 편다 */
+    bridge(); srv.appLogin = true; await mount();
+    await step("t1", async () => {
+      const vis = () => ({ gpt: shown(gpt().querySelector(".aiacct-login")), claude: shown(item(/Claude/).querySelector(".aiacct-login")),
+        open: Array.from(document.querySelectorAll(".ob-ai-item.ob-ai-open .ob-oc-t")).map((x) => x.textContent.trim()),
+        busy: Array.from(document.querySelectorAll(".ob-ai-busy")).map((x) => x.closest(".ob-ai-item").querySelector(".ob-oc-t").textContent.trim()) });
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      const a = vis();
+      await press(item(/Claude/), ".ob-ai-go"); await sleep(300);
+      const b = { ...vis(), kept: !!gpt().querySelector(".aiacct-login"), calls: br.calls.length };
+      gpt().querySelector(".ob-ai-card").click(); await sleep(80);
+      const c = vis();
+      return { a, b, c };
+    });
+
     /* D10 — 진행 알림 · [브라우저 다시 열기] */
     bridge(); await mount();
     await step("d10", async () => {
+      //  Windows 에서 — 설치 중 확인 창(UAC)이 뜬다는 말이 막대 아래에 선다.
+      const ua = Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent");
+      Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
       await press(gpt(), ".ob-ai-go"); await sleep(150);
+      delete navigator.userAgent; void ua;
       const start = view(gpt());
       if (br.progress) br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" });
       if (br.progress) br.progress({ step: "log", text: "npm WARN deprecated foo@1.0.0" });
@@ -464,14 +485,15 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
   const RED = "rgb(229, 72, 77)";   // --danger(#E5484D) — 밝은 테마에서 계산된 값
   const HL = { harness: "codex", purpose: "headless" }, LG = { harness: "codex", purpose: "login" };
 
-  await t("D1 ★ 앱 + appLogin → [연결] → 2걸음 안내 · 다리 {codex, headless} 1번 · 서버 로그인 시작 0번 · 코드 칸 없음", () => {
+  await t("D1 ★ 앱 + appLogin → [연결] → 3걸음 안내(설치 · 브라우저 로그인 1/2 · 허용) · 다리 {codex, headless} 1번 · 서버 로그인 시작 0번 · 코드 칸 없음", () => {
     const d = ok("d1");
     assert.deepEqual(d.calls, [HL], `★ 다리를 부르지 않았다(또는 순서가 다르다): ${JSON.stringify(d.calls)}`);
     assert.deepEqual(d.starts, [], `★ 기기 코드 로그인을 시작했다: ${JSON.stringify(d.starts)}`);
-    assert.deepEqual(d.steps, ["브라우저에서 로그인", "권한 허용"]);
+    //  #6065 원준 «윈도우 확인 창이 뜬 줄 몰랐다 · 브라우저 로그인 안내가 없다 · 로그인 창이 한 번 더 뜬다» — 지금 할 걸음을 끝까지 알린다.
+    assert.deepEqual(d.steps, ["이 컴퓨터에 설치", "브라우저에서 ChatGPT 로그인 (1/2)", "권한 허용"]);
     assert.equal(d.code, null, "코드 칸이 보인다");
     assert.equal(d.toCode, true, "[코드로 로그인] 이 없다");
-    assert.equal(d.twice && d.twice.text, "두 번 요청합니다. 모두 허용해 주세요.", `허용을 두 번 요청한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice && d.twice.text, "로그인을 두 번 해요. 첫 번째가 끝나면 로그인 창이 한 번 더 열려요.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
     assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
     assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
     assert.equal(d.stage, "ai"); assert.equal(d.connected, false);
@@ -483,7 +505,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.connected, false, "둘째가 끝나기 전에 연결됨이 됐다");
     assert.equal(d.stage, "ai", "★ 둘째 허용 전에 다음 단계로 넘어갔다");
     assert.equal(d.panel, true);
-    assert.equal(d.twice && d.twice.text, "두 번 요청합니다. 한 번 더 허용해 주세요.", `둘째 허용의 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice && d.twice.text, "두 번째 로그인이에요. 같은 ChatGPT 계정으로 한 번 더 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
     assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
   });
   await t("D3 ★ 둘째가 끝나면 줄이 연결됨 · 같은 페이지에 남고 AI 칸의 «먼저» 가 걷힌다", () => {
@@ -545,6 +567,13 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     const c = ok("d8c");
     assert.deepEqual(c.starts, ["codex"]); assert.equal(c.code, "GTMY-691A5");
   });
+  await t("T1 ★ 안내는 한 번에 하나 — 다른 AI 를 열면 앞 안내는 숨고 «진행 중» · 그 칸을 누르면 다시 편다 · 앞 로그인은 그대로", () => {
+    const d = ok("t1");
+    assert.deepEqual(d.a, { gpt: true, claude: false, open: ["ChatGPT"], busy: [] });
+    assert.deepEqual({ gpt: d.b.gpt, claude: d.b.claude, open: d.b.open, busy: d.b.busy }, { gpt: false, claude: true, open: ["Claude"], busy: ["ChatGPT"] });
+    assert.equal(d.b.kept, true, "다른 AI 를 열었더니 앞 로그인을 걷었다"); assert.equal(d.b.calls, 1, "앞 로그인을 다시 불렀다");
+    assert.deepEqual(d.c, { gpt: true, claude: false, open: ["ChatGPT"], busy: ["Claude"] });
+  });
   await t("D9 Claude 는 앱 안에서도 종전 길", () => {
     const d = ok("d9");
     assert.deepEqual(d.starts, ["claude"]); assert.deepEqual(d.calls, []);
@@ -563,6 +592,12 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.waited.reopen, true, "잠깐 지나도 다시 열 길이 없다");
     assert.equal(d.after.reopens, 1);
     assert.equal(d.subscribed, true);
+    //  #6065 — 지금 할 걸음: 설치 중엔 1번, 브라우저가 뜨면 1번 체크 · 2 · 3번. Windows 면 확인 창 안내가 설치 막대와 함께.
+    assert.deepEqual(d.installing.states, ["on", "", ""]);
+    assert.deepEqual(d.opening.states, ["done", "on", "on"]);
+    assert.equal(d.installing.win, "Windows 확인 창이 뜨면 [예]를 눌러 주세요. 안 보이면 작업 표시줄에서 찾아 주세요.");
+    assert.equal(d.opening.win, null, "설치가 끝났는데 확인 창 안내가 남았다");
+    assert.match(d.waited.text, /열린 브라우저에서 ChatGPT 계정으로 로그인해 주세요/, d.waited.text);
   });
   await t("D11 자료 정리용이 필요 없는 서버 → 다리 {codex, login} 1번 · «두 번» 말 없음", () => {
     const d = ok("d11");

@@ -116,6 +116,16 @@
 .ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
 .ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .ob-gs-wait{font-size:12.5px; color:var(--muted)}
+/* (#6065) 앱이 깔고 브라우저로 로그인하는 길 — 지금 할 걸음은 파란 번호, 끝난 걸음은 초록 체크 */
+.ob-gs[data-state="on"] .ob-gs-n{background:var(--blue); color:var(--on-fill)}
+.ob-gs[data-state="done"] .ob-gs-n{background:var(--ok-bg); color:var(--ok)}
+.ob-gs[data-state="done"] .ob-gs-t{color:var(--ink-sub); font-weight:500}
+.ob-gs-hint{font-size:12.5px; line-height:1.5; color:var(--ink-sub); word-break:keep-all}
+/* Windows 확인 창 안내 — 설치 막대 아래 눈에 띄게(확인 창이 작업 표시줄에 숨어 뜨면 사람이 못 보고 기다린다) */
+.ob-gs-win{display:block; margin-top:4px; padding:8px 10px; border:1px solid var(--warn-line); border-radius:8px; background:var(--warn-bg); color:var(--warn-ink); font-weight:600}
+/* 안내는 한 번에 하나 — 숨은 안내가 있는 칸은 «진행 중» · 누르면 그 안내가 펴진다 */
+.ob-ai-item.ob-ai-has:not(.ob-ai-open) > .ob-ai-card{cursor:pointer}
+.ob-ai-busy{font-size:11.5px; font-weight:700; color:var(--blue); white-space:nowrap}
 /* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
 .ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
 /* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */

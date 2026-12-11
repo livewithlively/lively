@@ -125,6 +125,20 @@ test("C7 명령엔 부른 세션이 실리고 안 준 인자는 빠진다 · 세
   } finally { h.detach(); }
 });
 
+test("C7b Codex 는 넘기기를 50초씩 나눠 기다린다 — 단추를 남겨 두라(keep)고 화면에 싣는다 · 다른 하네스·짧은 기다림은 그대로", async () => {
+  //  Codex 는 MCP 도구 하나를 60초에서 끊는다 — 300초를 통째로 기다리면 AI 가 먼저 떠나 사람이 누른 [완료]가 버려진다(원준 2026-12-11).
+  const h = host("host-cap-c7b");
+  try {
+    const S = { session: "box-s-12345678" };
+    await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, { ...S, agent: "codex" });
+    assert.deepEqual([h.got[0].args.wait_seconds, h.got[0].args.keep], [50, true], "Codex 인데 한 번에 50초로 나누지 않았다");
+    await cap("browser_handoff").handler({ message: "로그인해 주세요", wait_seconds: 30 }, alice, { ...S, agent: "codex" });
+    assert.deepEqual([h.got[1].args.wait_seconds, "keep" in h.got[1].args], [30, false], "50초보다 짧게 달라는 부름까지 나눴다");
+    await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, { ...S, agent: "claude-code" });
+    assert.deepEqual([h.got[2].args.wait_seconds, "keep" in h.got[2].args], [300, false], "Claude 의 기다림까지 줄였다");
+  } finally { h.detach(); }
+});
+
 test("C8 화면의 실패 답은 툴 오류(502)로 그 문구 그대로", async () => {
   const h = host("host-cap-c8", () => ({ ok: false, error: "ref e9 를 찾지 못했습니다 — browser_read 로 다시 읽으세요" }));
   try {

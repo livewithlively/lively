@@ -16,7 +16,7 @@
 //  여러 개 골라 한 번에
 //   S1   ★ 칸을 누르면 체크 · 아래 띠 «2개 한 번에 가져오기» · 다시 누르면 풂 · [선택 해제] → 띠 사라짐 · 맡기기 0
 //   S2   ★ [가져오기] → 창 → [시작하기] → 첫 말 = 슬랙 · 덮는 창(지금 할 일 · 차례) · ★ 목록은 그대로 보인다 · 대화는 숨김 · 브라우저 1
-//        · 넘김 → 내 차례 · [작게 보기] → 맨 위 한 줄 · 누르면 다시 창 · [문제가 있어요] → 대화
+//        · 넘김 → 내 차례 · [작게 보기] → 맨 위 한 줄 · 누르면 다시 창 · [AI에게 물어보기] → 대화
 //   S3   ★ AI 0 → [1개 가져오기 예약] → 맡기기 0 · AI 가 연결되면 창 없이 이어서 시작
 //   S4   ★ 웹에서 넘어온 칸(take) → 창 없이 곧바로 시작 · 꼴이 틀린 열쇠는 버린다
 //  웹
@@ -242,13 +242,21 @@ async function PAGE_MAIN() {
     await press(q(".cnh-sel-go"), 120);
     const m = modal(); const before = D.start.length;
     await press(m.go, 260);
-    const s = snap();
-    D.handoff(true); await sleep(60); const turn = snap();
+    const s = snap(); s.time = vis(".cnh-now-time");
+    //  내 차례 — Windows 면 암호 키 창 안내가 같이 뜬다(원준 2026-12-11)
+    Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
+    D.handoff(true); await sleep(60); const turn = snap(); turn.key = q(".cnh-now-key")?.textContent ?? null;
+    delete navigator.userAgent;
+    //  AI 차례로 돌아왔을 때 2분이 지났다 — 지난 시간과 기다려 달라는 말
+    const realNow = Date.now; Date.now = () => realNow() + 125_000;
     D.handoff(false); await sleep(60);
+    const late = { time: vis(".cnh-now-time") ? q(".cnh-now-time").textContent : null, key: !!q(".cnh-now-key") };
+    Date.now = realNow;
     await press(q(".cnh-mini"), 100); const mini = snap();
     await press(q(".cnh-qbar"), 100); const back = snap();
-    await press(q(".cnh-trouble"), 80); const talk = snap(); talk.head = vis(".cnh-talk-h"); talk.nowShown = vis(".cnh-now");
-    return { modal: m.title, before, start: D.start.slice(), session: D.session.length, browser: D.browser.length, s, turn, mini, back, talk };
+    const troubleT = q(".cnh-trouble").textContent;
+    await press(q(".cnh-trouble"), 80); const talk = snap(); talk.troubleT = troubleT; talk.head = vis(".cnh-talk-h"); talk.nowShown = vis(".cnh-now");
+    return { modal: m.title, before, start: D.start.slice(), session: D.session.length, browser: D.browser.length, s, turn, late, mini, back, talk, troubleT: talk.troubleT };
   });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -447,7 +455,7 @@ t("S1 ★ 칸을 눌러 여러 개 고른다 — 아래 띠 · 풀기 · 선택 
   assert.deepEqual(r.a.s.sel, { n: "슬랙 · 노션", s: "로그인만 차례로 해 주시면 나머지는 AI가 합니다", go: "2개 한 번에 가져오기", off: false });
   assert.equal(r.b.go, "1개 한 번에 가져오기"); assert.equal(r.c, null); assert.equal(r.start, 0);
 });
-t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내 차례 · 작게 보기 · 문제가 있어요", () => {
+t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내 차례 · 작게 보기 · AI에게 물어보기 · 지난 시간 · 암호 키", () => {
   const r = got("s2");
   assert.equal(r.modal, "2개를 차례로 가져와요"); assert.equal(r.before, 0);
   assert.deepEqual(r.start, [{ text: SLACK, fromWelcome: false }], "★ 한 번에 하나가 아니다");
@@ -458,9 +466,15 @@ t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내
   assert.deepEqual([r.s.tiles["app:slack"].split(":")[0], r.s.tiles["app:notion"].split(":")[0]], ["doing", "next"]);
   assert.equal(r.s.sel, null, "시작한 칸이 아래 띠에 남았다");
   assert.deepEqual([r.turn.sheet.now, r.turn.sheet.nowT, r.turn.tiles["app:slack"].split(":")[0]], ["me", "슬랙에 로그인해 주세요", "turn"]);
+  //  오래 걸릴 때 · 암호 키 창 — 1분 전엔 조용하고, 2분째엔 지난 시간과 기다려 달라는 말. 내 차례(Windows)엔 [취소]를 눌러도 된다고 미리 말한다.
+  assert.equal(r.s.time, false, "막 시작했는데 지난 시간을 보였다");
+  assert.equal(r.late.time, "2분째 하고 있어요 · 처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.");
+  assert.equal(r.turn.key, "Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.");
+  assert.equal(r.late.key, false, "AI 차례인데 암호 키 안내가 남았다");
+  assert.equal(r.troubleT, "AI에게 물어보기", "도움 단추가 «문제가 있어요» 로 남았다");
   assert.equal(r.mini.sheet, null); assert.match(r.mini.qbar, /가져오는 중.*슬랙.*다음 노션.*열기/);
   assert.ok(r.back.sheet && r.back.qbar === null);
-  //  [문제가 있어요] — 왼쪽이 AI 와의 대화로 바뀐다(머리 «문제 해결 · AI와 대화», 지금 할 일 · 차례는 접힌다)
+  //  [AI에게 물어보기] — 왼쪽이 AI 와의 대화로 바뀐다(머리 «문제 해결 · AI와 대화», 지금 할 일 · 차례는 접힌다)
   assert.deepEqual([r.talk.sheet.term, r.talk.head, r.talk.nowShown], [true, true, false]);
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
@@ -518,7 +532,7 @@ t("L1 ★ 느린 진행 · 자료 정리 자리를 기다리지 않고 칸부터
 t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
-  assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면, 폴더에 있는 파일을 계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  assert.match(r.a.sync, /^자동으로 가져올 폴더 폴더에서 자동으로 파일을 계속 가져와요 폴더 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
   //  원준 2026-12-11 «자동으로 가져올 폴더는 파일 안에» · 나란히 둔 AI | 파일은 한쪽이 길면 다른 쪽이 비었다 — AI 위 · 파일 아래로 쌓고, 파일 칸 안에서 올리기 | 자동 폴더를 같은 높이로 나란히.
   assert.deepEqual(r.a.lay, { inFiles: true, stacked: true, side: true });
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");

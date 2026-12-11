@@ -1063,6 +1063,8 @@ function noticeDialog(key: string): void {
   requestReveal(t);
 }
 
+/** 떠 있는 넘기기의 답 — 탭 열쇠마다. 나눠 기다리는 다음 부름이 같은 답을 기다린다. */
+const handoffWaits = new Map<string, Promise<{ done: boolean; declined?: boolean }>>();
 async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   //  세션 밖 호출의 탭('mcp')은 어느 칸에도 안 붙는다 — 사람은 그 탭을 볼 수도 [완료]를 누를 수도 없다(툴도 같은 판정으로 막는다).
   if (S === SESSIONLESS) throw new Error('browser_handoff 는 세션 안에서만 부를 수 있습니다 — 사람이 [완료]를 누를 자리가 그 세션 화면입니다.');
@@ -1071,13 +1073,23 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   reveal(t);
   revealedAt.set(t.key, Date.now());
   const msg = String(a.message || '').slice(0, 500);
-  notifyHuman(S, msg);
   const wait = Math.max(0, Math.min(880, Number(a.wait_seconds) || 0));   // 게이트웨이 한도(15분)가 기다림+20초를 품게
-  const p = requestHandoff(t, msg);
+  //  나눠 기다리기(keep) — 도구를 짧게 끊는 하네스(Codex)는 같은 부탁을 여러 번 불러 이어서 기다린다.
+  //  단추가 아직 떠 있으면 새로 띄우지 않고(알림도 다시 안 울린다) 그 부탁의 답을 그대로 기다린다.
+  const was = t.handoff ? handoffWaits.get(t.key) : undefined;
+  let p: Promise<{ done: boolean; declined?: boolean }>;
+  if (was) p = was;
+  else {
+    notifyHuman(S, msg);
+    p = requestHandoff(t, msg);
+    handoffWaits.set(t.key, p);
+    void p.finally(() => { if (handoffWaits.get(t.key) === p) handoffWaits.delete(t.key); });
+  }
   if (!wait) return { ...summary(t), done: false, waiting: true, note: '사람에게 알렸습니다 — 그 탭에 부탁 글과 [완료] 단추가 떠 있습니다.' };
   let timer = 0;
   const r = await Promise.race([p, new Promise<{ timeout: true }>((res) => { timer = window.setTimeout(() => res({ timeout: true }), wait * 1000); })]);
   clearTimeout(timer);
+  if ('timeout' in r && a.keep) return { ...summary(t), done: false, waiting: true, note: '사람이 아직 하는 중입니다 — [완료] 단추는 그대로 떠 있습니다. 같은 탭으로 browser_handoff 를 다시 불러 이어서 기다리세요.' };
   if ('timeout' in r) { cancelHandoff(t); return { ...summary(t), done: false, timeout: true, note: `${wait}초 동안 사람이 [완료]를 누르지 않았습니다.` }; }
   return { ...summary(t), done: r.done, ...(r.declined ? { declined: true } : {}) };
 }
