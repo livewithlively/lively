@@ -21,7 +21,7 @@ import { normalizeGatewayInput, gatewayAdvice, isControlPlane, CONTROL_PLANE_HOS
 import { trayMenuModel, statusLabel } from "./tray-menu.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { shouldCheckForUpdates, updateFailureNote, updateCheckDelayMs, UPDATE_INTERVAL_MS, UPDATE_RETRY_DELAYS_MS, UPDATE_CHECK_JITTER_MS, UPDATE_OPT_OUT_ENV, shouldAutoApplyUpdate, updateReadyNote, AUTO_APPLY_DELAY_MS, downloadProgressNote, PROGRESS_NOTE_MIN_MS, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, MAC_UPDATE_HANDOFF_MS } from "./update-policy.mjs";
-import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, uninstallerPath, uninstallerArgs, staleCleanupPs, staleInstallNote, psQuote, APP_ID, APP_GUID, UNINSTALLER_NAME, uuidV5 } from "./win-stale-install.mjs";
+import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, uninstallerPath, uninstallerArgs, staleCleanupPs, staleInstallNote, psQuote, APP_ID, APP_GUID, UNINSTALLER_NAME, KEEP_LOGIN_ARG, uuidV5 } from "./win-stale-install.mjs";
 import { createRequire } from "node:module";
 import { normalizeBounds, pickBounds, MIN_SIZE, DEFAULT_SIZE, MIN_VISIBLE } from "./window-bounds.mjs";
 import { hideWindow, LEAVE_FULLSCREEN_TIMEOUT_MS } from "./window-hide.mjs";
@@ -1148,7 +1148,9 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
   t('S2 ★ 정리 스크립트 — 권한상승·조용히·모드 토큰 유지·끝나면 우리를 다시 띄운다 (옛 언인스톨러가 우리를 죽이므로)', () => {
     const st = pickStaleInstalls(parseStaleQuery(JSON.stringify(rows)), ownExe);
     const ps = staleCleanupPs({ stale: st, ownExe });
-    assert.match(ps, /Start-Process -Verb RunAs -Wait -FilePath 'C:\\Program Files\\Lively\\Uninstall Lively\.exe' -ArgumentList @\('\/S','\/allusers'\)/);
+    assert.match(ps, /Start-Process -Verb RunAs -Wait -FilePath 'C:\\Program Files\\Lively\\Uninstall Lively\.exe' -ArgumentList @\('\/S','\/allusers','--keep-login'\)/);
+    // ★ 옛 설치본 정리는 로그인을 지켜야 한다(#6004) — 지금 쓰는 앱이 따로 있다. 레지스트리에 같은 인자가 있어도 한 번만.
+    assert.match(staleCleanupPs({ stale: [{ uninstaller: "C:\\u.exe", uninstallArgs: ["--keep-login"] }], ownExe: "C:\\a.exe" }), /@\('\/S','--keep-login'\)/);
     assert.ok(ps.indexOf("Uninstall Lively.exe") < ps.indexOf("Start-Process -FilePath 'C:\\Users\\a"), '언인스톨 뒤에 우리를 띄워야 한다');
     assert.match(ps, /try \{[^}]*RunAs[^}]*\} catch/, 'UAC 거절(예외)해도 스크립트가 끝까지 가서 앱을 다시 띄워야 한다');
     // 인용부호 안전 — 값의 따옴표는 두 배로(레지스트리 값이 스크립트를 깨지 못한다)
@@ -1162,6 +1164,35 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     assert.match(STALE_QUERY_PS, /HKLM:\\SOFTWARE\\Microsoft/); assert.match(STALE_QUERY_PS, /WOW6432Node/); assert.match(STALE_QUERY_PS, /HKCU:/);
     assert.ok(!/\$\{/.test(STALE_QUERY_PS), '쿼리에 JS 보간 흔적이 있다(GUID 는 이미 치환된 hex 상수여야 한다)');
     assert.match(STALE_QUERY_PS, /ConvertTo-Json/);
+  });
+  t('S4 ★ 앱 삭제 = 로그아웃 (#6004) — 삭제기 약속이 앱·CLI·정리 스크립트와 맞물린다 (실물은 CI test-windows-uninstall)', () => {
+    const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
+    const incRel = pkg.build?.nsis?.include;
+    assert.equal(incRel, 'installer/uninstall-logout.nsh', '설치기 설정이 삭제 시 로그아웃 파일을 포함하지 않는다');
+    const nsh = readFileSync(fileURLToPath(new URL('../' + incRel, import.meta.url)), 'utf8');
+    const code = nsh.split(/\r?\n/).filter((l) => !/^\s*;/.test(l)).join('\n');   // 주석 말고 실제 줄만
+    // A1 삭제기 매크로 이름 — 설치기 템플릿(app-builder-lib uninstaller.nsh)이 이 이름만 부른다
+    assert.match(code, /!macro customUnInstall\b/);
+    // A2 업데이트·옛 설치본 정리는 건너뛴다 — 두 판정이 지우는 줄보다 먼저 나온다
+    const firstDelete = code.indexOf('Delete ');
+    assert.ok(code.indexOf('${isUpdated}') > 0 && code.indexOf('${isUpdated}') < firstDelete, '업데이트 판정이 지우기보다 앞에 없다');
+    assert.ok(code.indexOf(`"${KEEP_LOGIN_ARG}"`) > 0 && code.indexOf(`"${KEEP_LOGIN_ARG}"`) < firstDelete, '옛 설치본 정리 표시를 지우기 전에 읽지 않는다');
+    // A3 쿠키 폴더 = Electron 앱 이름 = package.json name. productName 을 넣는 순간 앱 데이터 폴더가 바뀌어 이 줄이 헛돈다
+    assert.equal(pkg.productName, undefined, 'package.json 에 productName 이 생겼다 — 앱 데이터 폴더가 바뀐다(삭제기 쿠키 경로를 함께 고칠 것)');
+    assert.match(code, /Delete "\$APPDATA\\\$\{APP_PACKAGE_NAME\}\\Network\\Cookies"/);
+    // A4 .lively 자리는 앱과 같다(LIVELY_HOME 또는 홈) · 지난 워크스페이스 파일 이름도 앱과 같다
+    const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
+    assert.match(main, /const LIVELY_DIR = join\(process\.env\.LIVELY_HOME \|\| homedir\(\), "\.lively"\)/);
+    assert.match(code, /ReadEnvStr \$1 LIVELY_HOME/);
+    const lastWs = /LAST_WORKSPACE_FILE = join\(LIVELY_DIR, "([^"]+)"\)/.exec(main)?.[1];
+    assert.ok(lastWs && code.includes(`Delete "$1\\${lastWs}"`), `지난 워크스페이스 파일(${lastWs})을 지우지 않는다`);
+    // A5 CLI 가 있으면 logout 에 맡기고(노드 연결까지 끊는다) 시간 제한을 둔다 · 그 뒤 토큰은 무조건 지운다
+    assert.match(code, /nsExec::ExecToLog \/TIMEOUT=\d+ '"\$SYSDIR\\cmd\.exe" \/d \/s \/c ""\$1\\bin\\lively\.cmd" logout"'/);
+    assert.ok(code.indexOf('lively.cmd" logout') < code.indexOf('Delete "$1\\token"'), '토큰을 CLI 로그아웃보다 먼저 지운다 — 서버 회수를 못 한다');
+    // A6 CLI 심 이름·자리가 설치 규약과 같다
+    assert.equal(cliShimName('win32'), 'lively.cmd');
+    // A7 지우면 안 되는 것 — 이 컴퓨터에만 둔 개인 로그인, 앱 데이터 폴더 통째
+    assert.doesNotMatch(code, /vault-local|RMDir/i, '삭제기가 개인 로그인이나 앱 데이터 폴더를 통째로 지운다');
   });
   t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
@@ -2477,7 +2508,7 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     assert.ok(cAt > 0, "웹 preload 에 computer 다리가 없다");
     const comp = src.slice(cAt, src.indexOf("\n  },", cAt));
     assert.deepEqual([...comp.matchAll(/^ {4}(\w+): /gm)].map((m) => m[1]).sort(),
-      ["checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
+      ["aiLogin", "aiLoginCancel", "aiLoginReopen", "checkUpdate", "doctor", "kitUpdate", "logTail", "nodeStart", "nodeStop", "onChange", "onProgress", "setAutolaunch", "setupApply", "setupSkip", "state"],
       "computer 다리의 함수가 계약과 다르다");
     //  페이지가 주는 값은 그 칸만 골라 넘긴다 — 켬/끔은 boolean 이 아니면 null(메인이 거절), 도구는 id 글자 목록만.
     assert.match(comp, /setAutolaunch: \(on\) => ipcRenderer\.invoke\("lively-web:computer:set-autolaunch", \{ on: typeof on === "boolean" \? on : null \}\)/);
@@ -2677,13 +2708,22 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const fn = main.slice(main.indexOf("async function applySetup("), main.indexOf("async function computerSetupApply("));
     assert.ok(fn.length > 500, "applySetup 을 못 잘랐다");
     const at = (k) => { const i = fn.indexOf(k); assert.ok(i >= 0, `applySetup 에 없다: ${k}`); return i; };
-    const grantFail = at('if (!g.ok) { markRow("cli", "fail", { reason: g.error || "로그인 정보를 받지 못했습니다." }); return finish(); }');
-    const gwFail = at('if (normGateway(g.gateway) !== normGateway(target.gateway)) { markRow("cli", "fail", { reason: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." }); return finish(); }');
+    //  #6015 — 로그인 걸음(토큰 받기 · 화면의 워크스페이스와 서버의 답이 같은가)은 workspaceLogin 으로 나왔다(AI 로그인도 같이 쓴다).
+    //   멈추는 자리는 그대로다: 토큰을 못 받았거나 주소가 다르면 그 사유로 실패를 답하고, applySetup 은 그 자리에서 결과를 돌려준다.
+    const wl = main.slice(main.indexOf("async function workspaceLogin(target) {"), main.indexOf("async function applySetup("));
+    assert.ok(wl.length > 300, "workspaceLogin 을 못 잘랐다");
+    const wat = (k) => { const i = wl.indexOf(k); assert.ok(i >= 0, `workspaceLogin 에 없다: ${k}`); return i; };
+    const grantFail = wat('if (!g.ok) return { ok: false, error: g.error || "로그인 정보를 받지 못했습니다." };');
+    const gwFail = wat('if (normGateway(g.gateway) !== normGateway(target.gateway)) return { ok: false, error: "워크스페이스 주소가 화면과 다릅니다. 워크스페이스를 다시 연 뒤 시도하세요." };');
+    const grantOk = wat("return { ok: true, cloud: true, gateway: g.gateway, token: g.token };");
+    assert.ok(grantFail < gwFail && gwFail < grantOk, "주소를 견주기 전에 토큰을 내준다");
+    const loginStop = at('if (!login.ok) { markRow("cli", "fail", { reason: login.error }); return finish(); }');
+    assert.ok(at("const login = await workspaceLogin(target);") < loginStop, "로그인 걸음을 밟기 전에 결과를 본다");
     const cliFail = at('if (!c.ok) { markRow("cli", "fail", { reason: c.error }); return finish(); }');
     const loginFail = at('if (!lr.ok) { markRow("cli", "fail", { reason: lr.error || "로그인 정보를 저장하지 못했습니다." }); return finish(); }');
     const chainAt = at("if (!nextAfterSetup(state))");
     const nodeAt = at('await start("node-start", {})');
-    assert.ok(grantFail < gwFail && gwFail < cliFail && cliFail < loginFail, "멈추는 자리의 순서가 틀렸다");
+    assert.ok(loginStop < cliFail && cliFail < loginFail, "멈추는 자리의 순서가 틀렸다");
     assert.ok(loginFail < chainAt && chainAt < nodeAt, "실패 가드보다 먼저 노드를 시작하려 한다");
   });
 }
@@ -3512,6 +3552,47 @@ t("CL4b ★ 로그인 창 시작 화면 — 주 단추는 하나. 자체 서버 
   assert.match(server, /<h1>서버 주소로 연결<\/h1><p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 씁니다\./, "주소칸 화면이 누구를 위한 것인지 말하지 않는다");
 });
 
+// #6004 2026-12-11 원준(윈도우 실기 캡처 «승인을 기다리는 중입니다») — «위에 동그란 로딩이 계속 움직이는 거 거슬린다 · 여백이 말이 안 된다 ·
+//  "브라우저가 열렸습니다. 거기서" 가 이상하다 · "브라우저에서 로그인을 마치면 이 창은 저절로 닫힙니다." 처럼 · 줄바꿈 좀».
+//  넘겨받기 길에는 승인할 것이 없다 — 창이 저절로 닫히는 것이 곧 끝났다는 신호다(main.mjs loginStart 성공 → hideSignIn · browser-login W1).
+//   L1  대기 화면에 도는 것(spin · 애니메이션)도 «승인을 기다리는 중» 줄도 없다
+//   L2  넘겨받기 글 = «브라우저에서 로그인을 마치면 ⏎ 이 창은 저절로 닫힙니다.» (화면 기본값과 그리는 글이 같다) · 로그인 창 어디에도 «거기서» 가 없다
+//   L3  단추는 글 바로 아래 본문 안에 선다 — 아래 띠(mfoot)로 밀려나지 않고, 본문은 세로 가운데로 늘이지 않는다. 다시 열기(넓은 보조) → 취소(글 링크)
+//   L4  기기 코드 길(회사 서버 · 포트를 못 열 때) 글 = «브라우저 화면의 코드가 아래와 같은지 확인하고 ⏎ 승인하세요.» · 코드 칸과 기한 안내는 그대로 숨기고 보인다
+//   L5  글은 낱말 중간에서 끊기지 않고(keep-all) 글 속 줄바꿈을 따른다(pre-line)
+//   L6  시작 화면 글도 같은 꼴 — «브라우저에서 로그인하면 ⏎ 이 앱에 워크스페이스가 열립니다.»
+t("CL4c ★ 로그인 대기 화면 — 도는 것 없이 글 두 줄 · 단추는 글 바로 아래 · «거기서» 없이", () => {
+  const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
+  const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
+  const css = readFileSync(fileURLToPath(new URL("../renderer/style.css", import.meta.url)), "utf8");
+  const at = html.indexOf('id="scr-wait"'), wait = html.slice(at, html.indexOf("</section>", at));
+  assert.ok(at > 0 && wait.length > 100, "전제: 대기 화면이 있다");
+  // L1
+  assert.ok(!/class="[^"]*\bspin\b/.test(wait) && !/class="waiting"/.test(wait), "★ 대기 화면에 도는 표시가 남아 있다");
+  assert.ok(!/animation\s*:/.test(css) && !/@keyframes/.test(css), "★ 로그인 창에 움직이는 것이 있다");
+  assert.ok(!html.includes("승인을 기다리는"), "«승인을 기다리는 중» 줄이 남아 있다");
+  // L2
+  const HAND = "브라우저에서 로그인을 마치면\n이 창은 저절로 닫힙니다.";
+  assert.ok(app.includes(`: ${JSON.stringify(HAND)};`), "★ 넘겨받기 글이 원준 안과 다르다");
+  assert.ok(wait.includes(`<p class="p" id="wait-p">${HAND}</p>`), "화면 기본 글이 그리는 글과 다르다(첫 그림에 옛 글이 비친다)");
+  assert.ok(!html.includes("거기서") && !app.includes("거기서"), "★ «거기서» 가 남아 있다");
+  // L3
+  assert.ok(!wait.includes('class="mfoot"'), "★ 단추가 아래 띠로 밀려나 있다 — 글과 단추 사이가 창 높이만큼 빈다");
+  assert.ok(!/class="mbody center"/.test(wait), "본문을 세로 가운데로 늘인다 — 빈 자리가 생긴다");
+  const body = wait.slice(wait.indexOf('<div class="mbody">'));
+  const iTtl = body.indexOf('id="wait-ttl"'), iRe = body.indexOf('<button class="btn sec wide" id="wait-reopen">브라우저 다시 열기</button>'), iCx = body.indexOf('<button class="lnk" id="wait-cancel" type="button">취소</button>');
+  assert.ok(iTtl > 0 && iRe > iTtl && iCx > iRe, "단추 차례가 기한 안내 → 다시 열기(넓은 보조) → 취소(글 링크)가 아니다");
+  // L4
+  const CODE = "브라우저 화면의 코드가 아래와 같은지 확인하고\n승인하세요.";
+  assert.ok(app.includes(`? ${JSON.stringify(CODE)}`), "기기 코드 길의 글이 다르다");
+  assert.match(app, /\$\("wait-chip"\)\.classList\.toggle\("hidden", !code\);\s*\$\("wait-ttl"\)\.classList\.toggle\("hidden", !code\);/, "코드 칸 · 기한 안내를 코드가 있을 때만 보이지 않는다");
+  // L5
+  assert.match(css, /\nbody \{[^}]*word-break: keep-all;[^}]*\}/, "★ 낱말 중간에서 줄이 끊긴다(«닫힙 ⏎ 니다»)");
+  assert.match(css, /\n\.p \{[^}]*white-space: pre-line;[^}]*\}/, "글 속 줄바꿈을 따르지 않는다");
+  // L6
+  assert.ok(html.includes('<p class="p">브라우저에서 로그인하면\n이 앱에 워크스페이스가 열립니다.</p>'), "시작 화면 글이 같은 꼴이 아니다");
+});
+
 // ── #5520 — 준비 전 첫 화면이 클라우드 로그인으로 직행해 셀프호스팅 입구(주소 입력)가 사라졌던 것 ──────────
 // 실측(2026-11-11): #5430 뒤 앱을 처음 켜면 곧장 app.lvly.io/login 이 떴다 — «회사에 직접 설치했어요» 를 누를 화면이 없다.
 //  #5965 2026-12-07 «창은 하나»: «준비 전 = 설치 창» 이 «로그인 전 = 로그인 창» 으로 바뀌었다. 두 갈래(클라우드 · 회사 서버)는 그 창에 그대로 있다(CL4).
@@ -3599,9 +3680,13 @@ t("CL7 ★ 부트스트랩 출처는 경로가 정한다 — 계정(클라우드
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
   const fn = setupFlow(main);
   assert.match(fn, /ensureCli\(\{ url: login\.cloud \? cloudUrl\(\) : login\.gateway, cloud: login\.cloud \}\)/, "클라우드 경로가 클라우드에서 받지 않는다(또는 출처를 명시하지 않는다)");
-  assert.match(fn, /login = \{ cloud: true, gateway: g\.gateway, token: g\.token \};/, "계정 경로를 클라우드로 표시하지 않는다");
-  assert.match(fn, /login = \{ cloud: false, gateway: target\.gateway, token \};/, "회사 서버 경로가 그 서버 주소를 안 쓴다 [E5]");
-  assert.ok(!/state\.gatewayUrl/.test(fn), "저장된 게이트웨이 주소를 본다 — 새 PC 엔 그 값이 null 이라 제자리다");
+  //  #6015 — 경로를 정하는 자리(계정이면 클라우드 · 회사 서버면 그 서버)는 workspaceLogin 으로 나왔다. 설치 흐름은 그 답(login)을 그대로 쓴다.
+  const wl = main.slice(main.indexOf("async function workspaceLogin(target) {"), main.indexOf("async function applySetup("));
+  assert.ok(wl.length > 300, "workspaceLogin 을 못 잘랐다");
+  assert.match(fn, /const login = await workspaceLogin\(target\);/, "설치 흐름이 로그인 걸음의 답을 쓰지 않는다");
+  assert.match(wl, /return \{ ok: true, cloud: true, gateway: g\.gateway, token: g\.token \};/, "계정 경로를 클라우드로 표시하지 않는다");
+  assert.match(wl, /return \{ ok: true, cloud: false, gateway: target\.gateway, token \};/, "회사 서버 경로가 그 서버 주소를 안 쓴다 [E5]");
+  assert.ok(!/state\.gatewayUrl/.test(fn) && !/state\.gatewayUrl/.test(wl), "저장된 게이트웨이 주소를 본다 — 새 PC 엔 그 값이 null 이라 제자리다");
   // 확보 단계는 **한 벌**이어야 한다(두 벌이 되면 한쪽만 낡는다) — 부르는 자리도 설치 흐름 하나뿐이다.
   assert.equal(main.split("ensureCli(").length - 1, 2, "CLI 확보를 부르는 자리가 둘 이상이다(선언 + 설치 흐름 하나여야 한다)");
   // '쓸 수 있는 CLI' 판정(P2)은 확보 단계 안에 한 자리로 있어야 한다.
@@ -4158,7 +4243,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.ok(main.indexOf("const fromGateway =") < main.indexOf("const onComputer ="), "판정이 선언되기 전에 등록한다");
     const PUSH = ["COMPUTER_CHANGE", "COMPUTER_PROGRESS"];
     const invoke = Object.keys(IPC_WEB).filter((k) => k.startsWith("COMPUTER_") && !PUSH.includes(k));
-    assert.equal(invoke.length, 10, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);
+    assert.equal(invoke.length, 13, `computer 호출 채널 수가 계약과 다르다: ${invoke}`);   // #6015 — AI 로그인 셋(AI_LOGIN · _CANCEL · _REOPEN)이 늘었다
     for (const k of invoke) {
       assert.equal(main.split(`onComputer(IPC_WEB.${k},`).length - 1, 1, `${k} 가 onComputer 로 한 번 등록되지 않았다`);
       assert.ok(!new RegExp(`ipcMain\\.(handle|on|once|handleOnce)\\(IPC_WEB\\.${k}\\b`).test(main), `${k} 를 출처 확인 없이 등록했다`);
@@ -4172,7 +4257,10 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     const handler = (k) => { const at = main.indexOf(`onComputer(IPC_WEB.${k},`); assert.ok(at > 0, k); return main.slice(at, main.indexOf("\n});", at) + 4); };
     const order = (src, a, b, why) => { const i = src.indexOf(a), j = src.indexOf(b); assert.ok(i >= 0 && j >= 0 && i < j, why); };
     const ns = handler("COMPUTER_NODE_START");
-    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };", 'return start("node-start", {});', "노드를 확인 없이 켠다");
+    order(ns, "if (!(await confirmOnApp(nodeStartConfirmSpec({ target: hostOf(state.gatewayUrl) })))) return { ok: false };", 'const r = await start("node-start", {});', "노드를 확인 없이 켠다");
+    //  켜기 · 끄기 뒤엔 그 상태가 될 때까지 다시 잰다 — 안 그러면 30초 폴링까지 화면이 옛 상태로 남는다(원준 2026-12-09)
+    order(ns, 'const r = await start("node-start", {});', "if (r.ok) await settleNode(true);", "켠 뒤 다시 재지 않는다");
+    order(handler("COMPUTER_NODE_STOP"), 'const r = await start("node-stop", {});', "if (r.ok) await settleNode(false);", "끈 뒤 다시 재지 않는다");
     const ku = handler("COMPUTER_KIT_UPDATE");
     order(ku, 'if (!(await confirmOnApp(kitUpdateConfirmSpec({ kitVersion: state.kitVersion })))) return { ok: false, cancelled: true, text: "취소했습니다." };', 'await start("update", {})', "키트를 확인 없이 바꾼다(또는 [취소] 의 답이 계약과 다르다)");
     assert.match(main, /onComputer\(IPC_WEB\.COMPUTER_SETUP_APPLY, \(arg\) => computerSetupApply\(arg\)\);/);
@@ -4182,7 +4270,12 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     order(sa, 'out = { ok: false, cancelled: true, error: "취소했습니다." };', "else out = await applySetup({ tools: v.tools, target, rows });", "설치를 확인 없이 한다(또는 [취소] 의 답이 계약과 다르다)");
     assert.match(sa, /return \{ \.\.\.out, state: computerState\(\) \};/, "답에 새 상태를 안 싣는다");
     //  그 동작들을 부르는 다른 길이 없다 — 설치는 확인 뒤 한 곳, 키트 업데이트는 다리 한 곳.
-    assert.equal(main.split("applySetup(").length - 1, 2, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 한 곳이어야 한다)");
+    //  #6015 — AI 로그인이 그 도구가 없을 때 도구만 깐다(computerAiLogin). 그 자리도 확인 뒤다(ai-login-local.test.mjs L21 이 순서를 동작으로 본다).
+    //  #6015 — 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치»(auto-tool.mjs). 그 자리도 네이티브 확인 뒤다(auto-tool.test.mjs B1 · B10 · B11 이 순서를 동작으로 보고, D2 가 묻는 창을 본다).
+    assert.equal(main.split("applySetup(").length - 1, 4, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 로그인의 도구 설치 + 앱이 권한 도구 설치여야 한다)");
+    const at = main.indexOf("const autoTool = createAutoTool({"); assert.ok(at > 0);
+    const auto = main.slice(at, main.indexOf("\n});\n", at));
+    order(auto, "confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "apply: (target) => applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");
     assert.equal(main.split('start("update"').length - 1, 1, "키트 업데이트를 부르는 자리가 다리 말고도 있다");
     //  노드 시작은 세 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
     //  자리마다 그 줄을 품은 최상위 구문(0열에서 시작하는 주석 아닌 줄)을 찾아 이름을 댄다.
@@ -4223,7 +4316,9 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     }
     assert.ok(args.length >= 7, `webProgress 자리를 못 셌다(${args.length})`);
     for (const a of args) {
-      assert.ok(/^progressOf(CliEvent|Row|Log|Error)\(/.test(a) || /^\{ step: "(bootstrap|cli)", text: (`\$\{label\}…`|why === "provisioning" \? "[^"]+" : "[^"]+") \}/.test(a),
+      //  #6015 — AI 로그인이 브라우저 로그인을 띄웠다는 알림도 메인이 지은 고정 글이다(CLI 가 찍은 글 · 주소를 싣지 않는다).
+      assert.ok(/^progressOf(CliEvent|Row|Log|Error)\(/.test(a) || /^\{ step: "(bootstrap|cli)", text: (`\$\{label\}…`|why === "provisioning" \? "[^"]+" : "[^"]+") \}/.test(a)
+        || a === '{ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }',
         `가림 규칙을 안 거친 진행 줄: webProgress(${a})`);
     }
     assert.match(main, /onEvent: \(e\) => \{ webProgress\(progressOfCliEvent\(e\)\);/, "CLI 이벤트가 웹으로 안 간다");

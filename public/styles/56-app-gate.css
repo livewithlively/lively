@@ -1,13 +1,12 @@
-/* 56-app-gate.css — 앱 문(#5965): 워크스페이스 홈 위의 모달(web/v2/app-gate.ts).
-   뒤 화면(홈)은 보이되 조작할 수 없다 — 셸에 inert 를 걸고 이 층이 화면을 덮는다.
+/* 56-app-gate.css — 앱 문(#5965): 브라우저에서 앱을 받기 전까지 서는 화면(web/v2/app-gate.ts).
+   ★ 전체 화면이다(2026-12-11 원준 — 홈 위에 뒤가 비치는 모달은 없앤다 · 앱을 다 깐 뒤에 처음 설정). 이 층이 화면을 불투명하게 덮고 셸에는 inert 를 건다.
    색·모양은 제품 토큰(--surface · --ink · --ink-sub · --muted · --line · --blue)을 그대로 쓴다.
    z-index: 셸의 창들(.v2me-back 70 · 100) 위, 확인창(.ov-back 200) 아래 — 초대 확인창이 이 위에 떠야 한다. */
-.apg-back { position: fixed; inset: 0; z-index: 150; background: rgba(var(--shadow-ink), .46); overflow: auto;
+.apg-back { position: fixed; inset: 0; z-index: 150; background: var(--bg); overflow: auto;
   display: flex; flex-direction: column; align-items: center;
   padding-block: calc(24px + var(--v2-desk-tb, 0px) + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-bottom, 0px));
   padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
-.apg-card { width: min(460px, 100%); margin-block: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 20px;
-  padding: 40px 40px 24px; box-shadow: 0 18px 48px rgba(var(--shadow-ink), .24); text-align: center; }
+.apg-card { width: min(460px, 100%); margin-block: auto; padding: 40px 40px 24px; text-align: center; }
 
 /* 얼굴(2026-12-08 원준 — 슬랙의 앱 열기 화면 꼴): 워크스페이스 타일 · 큰 제목 · 한두 줄 · 단추 하나 · 작은 링크.
    모달은 한 겹이다: 안에 자기 테두리 · 그림자를 가진 상자를 또 세우지 않는다. */
@@ -63,16 +62,14 @@
 
 @media (max-width: 640px) {
   .apg-back { padding: 0; }
-  .apg-card { width: 100%; min-height: 100%; margin: 0; border: 0; border-radius: 0; padding: calc(56px + env(safe-area-inset-top, 0px)) 22px 24px; }
+  .apg-card { width: 100%; min-height: 100%; margin: 0; padding: calc(56px + env(safe-area-inset-top, 0px)) 22px 24px; }
   .apg-card[data-step="install"] { width: 100%; }
   .apg-title { font-size: 24px; }
   .apg-acts .btn { flex: 1 1 auto; }
 }
 
-/* ── 받는 중(2026-12-08) — 왼쪽: 받은 양 고리 · 오른쪽: 그동안 파일 올리기. 모달은 한 겹이다: 두 칸은 가는 선 하나로만 나눈다. ── */
-.apg-card[data-step="recv"] { width: min(760px, 100%); }
-.apg-two { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 28px; margin-top: 28px; align-items: center; text-align: left; }
-.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; }
+/* ── 받는 중 — 받은 양 고리 하나(2026-12-10: 곁에 있던 파일 올리기는 앱의 처음 설정으로 갔다). ── */
+.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 28px; }
 .apg-ring { position: relative; width: 168px; height: 168px; }
 .apg-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
 .apg-ring-bg { fill: none; stroke: var(--bg-tint-2); stroke-width: 10; }
@@ -89,20 +86,7 @@
 @keyframes apg-spin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .apg-ring.apg-spin .apg-ring-svg { animation: none; } .apg-ring-arc { transition: none; } }
 
-.apg-up { min-width: 0; padding-left: 28px; border-left: 1px solid var(--line); }
-.apg-pane-t { display: block; font-size: 15px; line-height: 1.4; font-weight: 700; color: var(--ink); }
-.apg-opt { margin-left: 6px; font-size: 12px; font-weight: 600; color: var(--muted-3); }
-.apg-pane-d { margin: 4px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink-sub); }
-.apg-up-drop { margin-top: 12px; padding: 18px 14px; border: 1.5px dashed var(--line-net-2); border-radius: 12px; text-align: center; transition: border-color .12s, background .12s; }
-.apg-up-drop.drop-active { border-color: var(--blue); background: var(--bg-tint); }
-.apg-up-hint { margin: 0 0 10px; font-size: 13.5px; color: var(--ink-sub); }
-.apg-up-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.apg-up-stat:empty { display: none; }
-
-@media (max-width: 640px) {
-  .apg-two { grid-template-columns: minmax(0, 1fr); gap: 20px 0; }
-  .apg-up { padding-left: 0; padding-top: 18px; border-left: 0; border-top: 1px solid var(--line); }
-}
+.apg-miss { margin-top: 14px; color: var(--ink); font-weight: 600; }
 
 /* 열린 뒤 «N초 뒤에 이 탭을 닫아요» — 숫자가 바뀌어도 줄이 흔들리지 않게(2026-12-09 원준 · 카운트다운). */
 .apg-count { font-variant-numeric: tabular-nums; }

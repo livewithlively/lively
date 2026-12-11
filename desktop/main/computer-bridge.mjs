@@ -149,14 +149,18 @@ export function setupTargetOf({ account, selected, cloud, workspaceId, gatewayUr
 }
 
 /** 설정이 밟을 걸음(줄) — 확인 창의 글과 진행 알림이 같은 목록을 쓴다(창에 안 적은 것을 깔지 않는다). */
-export function setupRows({ tools, detected, cliUsable, workRoot, node }) {
+/**
+ *  toolsOnly(#6015) — AI 로그인에 그 도구가 없어 **도구만** 깔 때. 작업 폴더 · 노드 줄이 없다(그 일은 하지 않는다 — main applySetup 이
+ *   줄이 있는 걸음만 밟는다). 사람이 누른 것은 «ChatGPT 연결» 이지 «이 컴퓨터를 웹에서 쓰기» 가 아니다.
+ */
+export function setupRows({ tools, detected, cliUsable, workRoot, node, toolsOnly }) {
   const found = Array.isArray(detected) ? detected : [];
   return [
     { id: "cli", label: cliUsable ? "라이블리 명령어 확인 · 로그인 저장" : "라이블리 명령어 설치 · 로그인 저장", status: "wait" },
     ...tools.filter((h) => !found.includes(h)).map((h) => ({ id: `install:${h}`, label: `${label(h)} 설치`, status: "wait", harness: h })),
     { id: "connect", label: `AI 도구 연결 · ${tools.map(label).join(", ")}`, status: "wait" },
-    { id: "workroot", label: `작업 폴더 등록 · ${workRoot}`, status: "wait" },
-    ...(node ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
+    ...(toolsOnly ? [] : [{ id: "workroot", label: `작업 폴더 등록 · ${workRoot}`, status: "wait" }]),
+    ...(node && !toolsOnly ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
   ];
 }
 
@@ -176,11 +180,34 @@ export function accountSwitchConfirmSpec({ current, next }) {
     detail: `이 앱은 지금 ${cur ? `${cur} 계정` : "다른 계정"}으로 로그인돼 있습니다. 바꾸면 워크스페이스 화면과 이 컴퓨터 설정이 새 계정을 따릅니다.\n\n방금 직접 [라이블리 앱 열기] 를 누른 것이 아니라면 [취소] 를 누르세요.` };
 }
 
+/**
+ * 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치» 의 확인 창(#6015 auto-tool.mjs) — 화면이 청한 일이 아니라 앱이 권하는 일이라
+ *  CONFIRM_TAIL(«워크스페이스 화면이 요청한 작업») 을 붙이지 않는다. 링크로 로그인된 판이면 뒤의 앱 창에 그 워크스페이스가 떠 있다.
+ *  ⚠ 단추 순서가 곧 답의 번호다 — auto-tool.mjs 의 ANSWER_INSTALL(0) · ANSWER_CANCEL(1) 과 같아야 한다(auto-tool.test.mjs C3 · B10).
+ */
+export function autoToolConfirmSpec({ canCancel = true } = {}) {
+  //  원준 2026-12-10 — 한 줄로 무엇이 되는지만. 작은 부연 글(detail)은 두지 않는다. [나중에] 는 없다.
+  //  canCancel — 앱 주소(링크)로 로그인된 계정일 때만 [취소] 를 준다(auto-tool.mjs 머리말 ⚠). 그때는 Enter · Esc 가 [취소] 다.
+  const message = "이 PC에서 라이블리 AI를 쓸 수 있게 설정합니다";
+  return canCancel
+    ? { type: "question", buttons: ["설정하기", "취소"], defaultId: 1, cancelId: 1, noLink: true, message }
+    : { type: "info", buttons: ["설정하기"], defaultId: 0, cancelId: 0, noLink: true, message };
+}
+
 /** setupApply 전에 띄우는 확인 창 — **무엇을 까는지 전부** 적는다(줄 목록은 setupRows 와 같은 것). target = 연결할 워크스페이스 주소의 호스트. */
 export function setupConfirmSpec({ rows, target }) {
   const lines = (rows || []).map((r) => `· ${r.label}`);
   return confirmSpec("설정하기", "이 컴퓨터에 라이블리를 설정할까요?",
     `${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
+}
+/**
+ * (#6015) AI 로그인에 그 도구가 이 컴퓨터에 없을 때 띄우는 확인 창 — 무엇을 까는지 전부 적는다(줄 목록 = setupRows 의 toolsOnly).
+ *  service = 사람이 연결하려는 것(ChatGPT) · tool = 깔 도구(Codex). 둘 다 메인의 고정 표에서 온다(ai-login-local AI_LOGIN_LOCAL).
+ */
+export function aiToolInstallConfirmSpec({ rows, target, service, tool }) {
+  const lines = (rows || []).map((r) => `· ${r.label}`);
+  return confirmSpec("설치", `${tool}를 설치할까요?`,
+    `${service} 로그인에 ${tool}가 필요합니다.\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
 }
 /** kitUpdate 전에 띄우는 확인 창. */
 export function kitUpdateConfirmSpec({ kitVersion }) {

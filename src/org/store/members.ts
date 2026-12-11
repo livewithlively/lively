@@ -376,6 +376,8 @@ export interface LivProfile {
   welcome_film_due_at?: string | null;
   /** #5598 — 그 영상 창을 띄웠다. 처음 시각을 지킨다 — 있으면 다시 자동으로 뜨지 않는다. */
   welcome_film_seen_at?: string | null;
+  /** #6066 — 처음 설정의 소개 카드(라이블리가 무엇이고 왜 연결하나, 6장)를 끝까지 넘겼다. 처음 시각을 지킨다 — 있으면 다시 자동으로 뜨지 않는다. */
+  intro_seen_at?: string | null;
   /**
    * 이 워크스페이스에 **어떻게 들어왔나**(#1631, 원준 결정 2026-09-13) — 처음 설정의 갈래(주인 / 초대로 들어온 사람)와
    *  «터미널 → 내 컴퓨터 / 앱 받기» 장면을 보일지의 재료. 매니지드에선 계정 서버만 아는 사실이라, 처음 설정 현황(폴링 자리)이
@@ -389,7 +391,7 @@ export interface LivProfile {
   /** 사람이 고른 답들. 뒤에 쌓인다. */
   answers?: LivAnswer[];
   /**
-   * 리브 세션(#4032). 레일 [리브] · 처음 설정 [연결할게요] · [외부 앱 연결] [연결 도와줘]가 모두 이 세션으로 간다(#4970 «리브 = 세션 하나» —
+   * 리브 세션(#4032). 레일 [리브] · 처음 설정 [연결할게요] · [가져오기] [연결 도와줘]가 모두 이 세션으로 간다(#4970 «리브 = 세션 하나» —
    *  me_liv_open). 없으면 그 문의 첫 말이 새로 연다 — 옛 처음 설정 킥오프가 연 세션(welcome.session_id)이 폴백이다.
    */
   liv_session?: LivSessionRef | null;
@@ -652,7 +654,7 @@ export function withUploadDone(welcome: LivWelcome | null | undefined, at: Date)
 }
 
 export async function appendLivProfile(
-  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean },
+  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean; introSeen?: boolean },
 ): Promise<LivProfile> {
   const cur = await getLivProfile(id);
   const next: LivProfile = { ...cur };
@@ -670,6 +672,8 @@ export async function appendLivProfile(
   // #5598 — 온보딩 영상(기초) 창: «띄울 차례» 와 «띄웠다». 둘 다 처음 시각을 지킨다.
   if (patch.welcomeFilmDue && !cur.welcome_film_due_at) next.welcome_film_due_at = new Date().toISOString();
   if (patch.welcomeFilmSeen && !cur.welcome_film_seen_at) next.welcome_film_seen_at = new Date().toISOString();
+  // #6066 — 처음 설정의 소개 카드를 끝까지 넘겼다. 처음 시각을 지킨다.
+  if (patch.introSeen && !cur.intro_seen_at) next.intro_seen_at = new Date().toISOString();
   // #2039 — 처음 설정을 끝냈다는 표식. 처음 찍힌 시각을 지킨다(다시 둘러봐도 '처음'이 뒤로 밀리지 않게).
   if (patch.onboarded && !cur.onboarded_at) next.onboarded_at = new Date().toISOString();
   // #2171 — 자동으로 처음 설정에 **보냈다**는 표식. 끝냈다는 뜻이 아니다(위와 별개 사실).

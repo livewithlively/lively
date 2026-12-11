@@ -214,9 +214,10 @@ if (M) {
   ok(!!pkg && planTools.every((t) => pkg.permissions?.tools?.includes(t)), "S9 빌트인 패키지의 도구 목록에 계획 도구 열이 다 있다", pkg && planTools.filter((t) => !pkg.permissions?.tools?.includes(t)));
   //  계획 항목에서 세션 열기 — 세션은 홈 입력창과 같은 길(spawnSession)로 열고, 그 프로젝트를 «이 항목에서 연 세션» 으로 잇는다.
   const sess = (UI.match(/async function openItemSession[\s\S]*?\n\}/) || [""])[0];
-  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '\.\/quick-session\.js'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement \}\)/.test(sess)
+  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '\.\/quick-session\.js'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : \{\}\) \}\)/.test(sess)
+    && /pickRunNode\(b, /.test(sess) && /if \(node === null/.test(sess)
     && /\/links`, \{ add_project_ids: \[pid\], via: 'session' \}/.test(sess) && /location\.hash = '#\/s\/'/.test(sess) && /openItemSession\(/.test(UI.replace(sess, "")),
-    "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
+    "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트 · #6023 먼저 실행 컴퓨터를 묻고 그만두면 멈춘다) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
   //  옮겨 온 화면은 이름마다 aj- 가 붙는다(h() 가 붙인다) — 찾는 쪽 글이 이름을 맨 채로 적으면 null 이라 화면이 통째로 죽는다(2026-12-09 프리뷰에서 실측).
   const SR = code(read("web/v2/agile-sr.ts"));
   const bare = [...SR.matchAll(/(?:\$|querySelector(?:All)?)\(\s*'([^']*)'/g)].map((m) => m[1]).filter((q) => /[#.][A-Za-z]/.test(q) && /[#.](?!aj-)[A-Za-z]/.test(q.replace(/\[[^\]]*\]/g, "")));

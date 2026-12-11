@@ -6,7 +6,7 @@ import {
   decideRunnerFill, validateHeadlessSecret, storeHeadlessCredential, pickFailures, headlessNotice,
   notifyHeadlessCredentialProblem, HEADLESS_NOTICE_COOLDOWN_MS, HEADLESS_NOTICE_HREF, HEADLESS_NOTICE_APP,
   isActiveAdminMember, memberIsAdminNow, headlessAdminFor, claimRunnerFromScreen, hasHeadlessCredential, headlessCredentialRow,
-  headlessAdminBasis, adminFromBasis, HEADLESS_ADMIN_BASES,
+  headlessAdminBasis, adminFromBasis, HEADLESS_ADMIN_BASES, headlessNeedOf, sessionFailingOf, SESSION_FAIL_WINDOW_MS,
   type StoreDeps, type ClaimDeps,
 } from "./headless-connect.js";
 
@@ -388,6 +388,71 @@ await t("★ K29 관리자 근거(#4067) — 판의 결과는 토큰 없이 온�
       assert.equal(await adminFromBasis(headlessAdminBasis(u), who, lk), await headlessAdminFor(u, who, lk), `${who} ${JSON.stringify(u)}`);
     }
   }
+});
+
+// ── (#5999 결정 8) 구성원은 AI 로그인 한 번이면 된다 — 자료 정리 승인은 그 사람 계정으로 돌 때만 묻는다 ──
+// 엣지 표(내 승인 × 워크스페이스 실행 계정 × 그 계정의 승인 × 나를 적은 레인 → 묻나 · 왜):
+//  Q1 이미 승인됨                                   → 안 묻는다(stored)
+//  Q2 승인됐지만 실패 중                             → 묻는다(failing) — 다시 받아야 풀린다
+//  Q3 실행 계정 = 다른 사람 · 그 사람 승인 살아 있음   → 안 묻는다(runner_covers)
+//  Q4 실행 계정 = 다른 사람 · 그 사람 승인 없음/실패   → 안 묻는다(runner_not_ready) — 내가 승인해도 소용없다
+//  Q5 실행 계정 = 다른 사람 · 그 사람 상태를 못 읽음   → 안 묻는다(runner_not_ready) — «덮인다» 고 말하지 않는다
+//  Q6 실행 계정 = 나                                 → 묻는다(i_am_runner)
+//  Q7 실행 계정 없음                                 → 묻는다(no_runner) — 잡을 만든 사람 계정으로 돈다
+//  Q8 나를 실행 계정으로 적은 레인·예약 작업이 켜져 있음 → 묻는다(lane_names_me) — 실행 계정이 따로 있어도
+//  Q9 나를 적은 레인·작업이 있는지 못 읽음            → 묻는다(unknown) — 필요한 사람에게 «필요 없음» 이라 말하지 않는다
+await t("Q1~Q8 자료 정리 승인이 필요한가 — 내 계정으로 돌 일이 없는 구성원에게는 묻지 않는다", () => {
+  const base = { me: "kim", connected: false, failing: false, runner: "boss" as string | null, runnerReady: true as boolean | null, lanesNamingMe: 0 };
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true }), { needed: false, reason: "stored" });
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true, failing: true }), { needed: true, reason: "failing" });
+  assert.deepEqual(headlessNeedOf(base), { needed: false, reason: "runner_covers" });
+  assert.deepEqual(headlessNeedOf({ ...base, runnerReady: false }), { needed: false, reason: "runner_not_ready" });
+  assert.deepEqual(headlessNeedOf({ ...base, runnerReady: null }), { needed: false, reason: "runner_not_ready" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "kim" }), { needed: true, reason: "i_am_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: null }), { needed: true, reason: "no_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: 1 }), { needed: true, reason: "lane_names_me" });
+  assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: null }), { needed: true, reason: "unknown" }, "★ 못 읽었는데 «필요 없음» 이라 말한다");
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true, lanesNamingMe: null }), { needed: false, reason: "stored" }, "이미 승인된 사람은 못 읽어도 다시 묻지 않는다");
+});
+
+// ── (#5999 «B 방식») Claude 세션 로그인이 있으면 내 계정으로 도는 일도 따로 승인할 것이 없다 ──
+//  Q10 실행 계정 없음 + 세션 로그인        → 안 묻는다(session_login)
+//  Q11 내가 실행 계정 + 세션 로그인        → 안 묻는다(session_login)
+//  Q12 나를 적은 레인 + 세션 로그인        → 안 묻는다(session_login)
+//  Q13 못 읽음 + 세션 로그인              → 안 묻는다(session_login) — 무엇이 내 계정으로 돌든 그 로그인으로 돈다
+//  Q14 세션 로그인을 모름(null) · 없음     → 종전 판정 그대로(묻는다)
+//  Q15 실행 계정이 다른 사람               → 내 세션 로그인과 무관하게 그 사람 쪽 판정(runner_covers · runner_not_ready)
+//  Q16 저장된 승인이 실패 중               → 세션 로그인이 있어도 묻는다(failing) — 승인이 늘 먼저 쓰이므로 그것을 고쳐야 한다
+await t("Q10~Q16 세션 로그인이 있으면 두 번째 승인을 묻지 않는다 — 내 계정으로 도는 경우에만", () => {
+  const base = { me: "kim", connected: false, failing: false, runner: null as string | null, runnerReady: null as boolean | null, lanesNamingMe: 0 as number | null, sessionLogin: true as boolean | null };
+  assert.deepEqual(headlessNeedOf(base), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "kim" }), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", lanesNamingMe: 2 }), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, lanesNamingMe: null }), { needed: false, reason: "session_login" });
+  assert.deepEqual(headlessNeedOf({ ...base, sessionLogin: null }), { needed: true, reason: "no_runner" }, "★ 모르는데 «필요 없음» 이라 말한다");
+  assert.deepEqual(headlessNeedOf({ ...base, sessionLogin: false, runner: "kim" }), { needed: true, reason: "i_am_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: true }), { needed: false, reason: "runner_covers" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: false }), { needed: false, reason: "runner_not_ready" });
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true, failing: true }), { needed: true, reason: "failing" });
+  //  Q17 ★ 세션 로그인으로 돈 작업이 자격 때문에 실패하고 있으면 «필요 없음» 이라 말하지 않는다 — 종전 판정으로 내려가 승인을 권한다.
+  assert.deepEqual(headlessNeedOf({ ...base, sessionFailing: true }), { needed: true, reason: "no_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "kim", sessionFailing: true }), { needed: true, reason: "i_am_runner" });
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", lanesNamingMe: 1, sessionFailing: true }), { needed: true, reason: "lane_names_me" });
+  //  실행 계정이 다른 사람이면 내 실패 여부와 무관하다(내 계정으로 도는 일이 아니다).
+  assert.deepEqual(headlessNeedOf({ ...base, runner: "boss", runnerReady: true, sessionFailing: true }), { needed: false, reason: "runner_covers" });
+  //  이미 승인된 사람은 레인·실행 계정과 무관하게 다시 묻지 않는다.
+  assert.deepEqual(headlessNeedOf({ ...base, connected: true, runner: null, lanesNamingMe: 3 }), { needed: false, reason: "stored" });
+});
+
+await t("Q18 «지금도 실패 중» — 가장 최근 자격 실패가 하루 안이고 그 뒤 성공이 없을 때만", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const at = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  assert.equal(sessionFailingOf({ at: at(1) }, null, NOW), true);
+  assert.equal(sessionFailingOf({ at: at(1) }, at(5), NOW), true, "성공이 실패보다 앞이면 여전히 실패 중");
+  assert.equal(sessionFailingOf({ at: at(5) }, at(1), NOW), false, "그 뒤에 성공했으면 풀린다");
+  assert.equal(sessionFailingOf({ at: at(SESSION_FAIL_WINDOW_MS / 3_600_000 + 1) }, null, NOW), false, "하루 넘은 실패는 지난 일");
+  assert.equal(sessionFailingOf(null, null, NOW), false);
+  assert.equal(sessionFailingOf({ at: "garbage" }, null, NOW), false);
 });
 
 console.log(`\n${pass} passed`);

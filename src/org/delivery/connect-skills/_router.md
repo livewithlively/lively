@@ -6,6 +6,7 @@
 
 사람이 자리에 없을 때 자료를 정리하는 AI 의 승인이다. Claude 면 `harness:"claude"`, ChatGPT 면 `harness:"codex"` — 이름이 없으면 claude. 아래 «1. 지금 상태를 한 번에 본다» 부터는 하지 않는다.
 1. `me_headless_login { action:"state", harness:"claude" }`. `stored` 가 true 이고 `failure` 가 없으면 «자료 정리 승인은 이미 돼 있어요.» 한 줄로 끝낸다.
+   - `needed` 가 false 면 **이 사람에게 승인을 받지 않는다** — 자료 정리가 이 사람의 Claude 로그인으로 돌거나, 워크스페이스 실행 계정으로 돌아서 이 사람의 승인이 쓰이지 않는다. `need_reason` 이 `session_login` 이면 «자료 정리는 이미 해 둔 Claude 로그인으로 돌아요 — 따로 승인할 것이 없어요.», `runner_covers` 면 «자료 정리는 워크스페이스 실행 계정으로 돌아요 — 따로 승인할 것이 없어요.», `runner_not_ready` 면 «자료 정리는 워크스페이스 실행 계정으로 도는데 그 계정의 승인이 아직 없어요 — 그분이나 관리자가 [내 설정 ▸ AI 계정]에서 승인하면 돼요.» 한 줄로 끝낸다. 아래 걸음은 하지 않는다.
 2. `browser_status` 를 부른다. `connected` 가 false 면 7로 간다.
 3. `me_headless_login { action:"start", harness:"claude", restart:true }` → `url`. `browser_navigate` 로 열고 `browser_read` 로 화면을 본다. 주소를 대화에 쓰지 않는다.
 4. 로그인 화면(이메일 · Google · SSO)이면 `browser_handoff` 로 한 줄만 부탁한다: «Claude에 로그인해 주세요. 끝나면 [완료]를 눌러 주세요.» 로그인 뒤 승인 화면이 나오면 [승인](Authorize · 허용)을 `browser_act` 로 누른다.
@@ -18,7 +19,8 @@
 ## 1. 지금 상태를 한 번에 본다
 
 `org_connect_status` 를 부른다. 앱마다 `routes` 에 **연결할 수 있는 길**이 우선순위 순서로 들어 있다:
-- `app` 라이블리 앱(그 서비스의 공식 연결 — 워크스페이스 전체를 모은다) → `ai` 구성원 Claude 커넥터(이 사람이 Claude 에 연결해 둔 앱 — 그 사람이 볼 수 있는 것만) → `token` 개인 토큰.
+- `app` 라이블리 앱(그 서비스의 공식 연결) → `ai` 구성원 Claude 커넥터(이 사람이 Claude 에 연결해 둔 앱) → `token` 개인 토큰. 어느 길이든 **연결한 사람이 볼 수 있는 것**을 모은다(노션만 워크스페이스 단위 연결이다) — 구성원마다 각자 연결하면 그 사람이 보는 것까지 모인다.
+- **구성원 토큰 길(`app` · `token`)은 한 사람에게 하나만 온다.** 둘 다 되는 앱이어도 `routes` 에는 이 사람이 지금 쓸 길 하나만 들어 있다(이미 쓰는 길 → 워크스페이스가 정한 길 → 지금 시작할 수 있는 앞선 길). 다른 길을 선택지로 꺼내지 않는다. 관리자가 «다른 길로 연결하게 하고 싶다» 고 하면 `org_connect_route_set { app, route:"app"|"token"|"auto" }` 로 워크스페이스의 길을 바꾼다(앱의 `route_choice` 가 있을 때만 — `kinds` 가 그 앱이 가진 길).
 - 길마다 `state` 가 있다: `collecting` 모으는 중(단 `stalled:true` 면 자동 수집이 연속 실패로 멈췄다 — 앱의 `stalled_collectors[].note` 가 이유) · `set_scope` 연결됨(모을 범위만 남음) · `connected` 연결됨 · `connect` 지금 연결할 수 있음 · `register` 앱 등록부터(이 사람이 할 수 있음) · `reconnect` 다시 로그인 · `ask_admin` 관리자가 먼저(`app_ready=false` 면 앱 등록 · 아니면 수집 켜기) · `preparing` 라이블리가 준비 중 · `off` 안 씀(`off_reason` 이 `blocked` 면 관리자 설정 · `unknown` 이면 설정을 지금 못 읽었다).
 - `recommended` 가 그 앱에서 **이 사람이 지금 할 수 있는 가장 좋은 길**이고, `blocked_before` 는 그보다 앞에 있는데 막힌 길이다(관리자가 먼저 · 라이블리 준비 중).
 - `ai` 길에 `needs:"claude_login"` 이 있으면 서버에서 이 사람의 Claude 로그인이 확인되지 않은 것이다 — 그 길은 «Claude 로그인부터»다.
@@ -43,6 +45,8 @@
 ## 3. 그 앱의 스킬로 넘긴다
 
 고른 앱의 `skill`(예: `liv-connect-slack`)을 불러 그 절차를 따른다. 스킬을 직접 부를 수 없는 AI 라면 그 스킬 파일을 읽고 따른다. 앱 스킬의 «길 고르기»가 `recommended` 길부터 시작한다 — 여기서 길을 다시 판정하지 않는다.
+
+코드 저장소(받아오고 올릴 열쇠 · 저장소 등록)는 `liv-connect-git`, 데이터베이스(AI 가 조회할 DB 등록)는 `liv-connect-db` 다 — `org_connect_status` 목록에는 없지만 사람이 말하면 그 스킬로 넘긴다.
 
 ## 4. 목록에 없는 앱
 

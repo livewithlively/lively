@@ -11,7 +11,7 @@ import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js
 import { audit } from "./audit.js";
 import { logger } from "../../log.js";
 
-export type PresetDriver = "builtin" | "clone" | "http" | "rss" | "webhook";
+export type PresetDriver = "builtin" | "clone" | "http" | "rss" | "webhook" | "mcp";
 
 /** 내장·커스텀을 한 모양으로 접은 프리셋. */
 export interface ResolvedPreset {
@@ -138,7 +138,7 @@ export async function upsertCollectorPreset(
   if (CONNECTOR_SPECS[key]) throw new Error(`'${key}' 는 내장 프리셋 이름이라 쓸 수 없습니다 — 다른 식별자를 정하세요`);
 
   const driver = (input.driver ?? cur?.driver ?? "http") as PresetDriver;
-  if (!["clone", "http", "rss", "webhook"].includes(driver)) throw new Error(`알 수 없는 방식: ${driver}`);
+  if (!["clone", "http", "rss", "webhook", "mcp"].includes(driver)) throw new Error(`알 수 없는 방식: ${driver}`);
   const basePreset = input.base_preset === undefined ? ((cur?.base_preset as string) ?? null) : input.base_preset;
   if (driver === "clone") {
     if (!basePreset) throw new Error("복제 방식은 어떤 내장 프리셋을 복제할지 골라야 합니다");

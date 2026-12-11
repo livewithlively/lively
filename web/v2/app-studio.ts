@@ -34,6 +34,7 @@ import { closeReview, openReview, type ReviewApi } from './app-review.js';   // 
 import { getAppInstance } from './app-instance.js';   // ③ 「앱 화면으로 보기」 — 한 번 연 인스턴스 탭(#/i/<id>)을 다시 쓴다
 import { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './run-picker.js';
 import { nodeOptions, nodeWhere, resolveNodeChoice, sessionDefaults, type RunNode } from './run-prefs.js';
+import { pickRunNode } from './node-pick.js';   // #6023 고치기 · 사본도 «어느 컴퓨터에서 열까요»
 import { pickStudioAi, studioAiFlags, studioAiInputs, type StudioLogins } from '../lib/studio-ai.js';
 import { BUILDER_PROJECT_NAME, builderRoute, builderSessionLabel } from '../lib/builder-flow.js';
 import type { SessionChatHandle } from '../session-chat.js';
@@ -437,14 +438,20 @@ export async function openAppStudioFor(app: { id: string; title: string; by: str
         fresh = nextCopyId(have, ids);
       }
     }
+    //  #6023 — 사본을 뜨기 전에 컴퓨터를 묻는다(그만두면 사본도 안 만든다). 물을 까닭이 없으면(중앙뿐) undefined → 종전대로 중앙.
+    //   AI 는 고른 컴퓨터가 띄울 수 있는 것으로 고르므로(studioAi) 여기선 AI 로 거르지 않는다.
+    const picked = await pickRunNode(null, { title: how === 'copy' ? '사본 만들기' : '앱 고치기', name: app.title || NEW_APP_NAME, go: '시작' });
+    if (picked === null) { closeAppStudio(); return; }
+    if (root !== r) return;
+    const nodeId = typeof picked === 'string' ? picked : '';
     const target = how === 'copy' ? await makeCopy(app, place, fresh) : { id: app.id, title: app.title };
     if (!root) return;
     const known = (await listApps()).map((a) => String(a.id));
     const pid = await studioProject();
     const brief = how === 'copy' ? copyBrief(target.id, target.title, app.title, app.by, place) : editBrief(app.id, app.title, place);
-    //  고치기 · 사본도 새로 만들기와 같은 AI · 모델 · 생각 깊이로 연다(종전엔 run 없이 직전 세션 설정으로 열렸다). 컴퓨터는 종전대로 중앙.
-    forgetAiLogins(); const ai = await studioAi([], '');
-    const run: RunPick = { harness: ai.harness, flags: ai.flags, node: '', mode: 'normal', autoApprove: sessionDefaults().autoApprove, writeVis: '' };
+    //  고치기 · 사본도 새로 만들기와 같은 AI · 모델 · 생각 깊이로 연다(종전엔 run 없이 직전 세션 설정으로 열렸다). 컴퓨터는 위에서 고른 곳(#6023).
+    forgetAiLogins(); const ai = await studioAi(nodeId ? await refreshNodes(5000).catch(() => [] as RunNode[]) : [], nodeId);
+    const run: RunPick = { harness: ai.harness, flags: ai.flags, node: nodeId, mode: 'normal', autoApprove: sessionDefaults().autoApprove, writeVis: '' };
     const s = await spawnSession(brief, { ...(pid > 0 ? { projectId: pid } : { projectName: PROJECT_NAME }), run, label: builderSessionLabel(target.title, how) });
     //  실패면 까닭은 spawnSession 이 이미 알렸다 — 같은 알림을 두 번 띄우지 않는다(점검 7-1). 다른 세션을 여는 중이라 말없이 null 이면(두 번 누름) 여기서 알린다.
     if (!s) { if (isCreatingQuickSession()) toast('세션을 여는 중이에요. 열리면 다시 눌러 주세요.'); closeAppStudio(); return; }

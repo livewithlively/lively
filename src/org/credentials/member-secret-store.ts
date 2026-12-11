@@ -7,8 +7,8 @@
 //   · write/외부발신/raw-PII(MR push·slack send·google write) → allowFallback=false: member 자격만(사칭·통합오용 방지).
 //  두 축(read/write)이 아니라 '호출자가 그 작업의 성격으로 allowFallback 을 정한다'가 규약.
 import { itemsPool } from "../../db/client.js";
-import { encryptSecret, decryptSecret } from "./secret-box.js";
-import { KIND_RE, SCOPE_RE } from "./member-secret-rules.js";
+import { encryptSecret, decryptSecret, tryDecryptSecret } from "./secret-box.js";
+import { KIND_RE, SCOPE_RE, RESERVED_KINDS, isReservedKind, RESERVED_KIND_MESSAGE } from "./member-secret-rules.js";
 
 export const GATEWAY_OWNER = "gateway";
 export function memberOwner(memberId: string): string { return `member:${memberId}`; }
@@ -24,6 +24,16 @@ export function normalizeScopeKey(scopeKey: unknown): string {
   const s = String(scopeKey ?? "").trim();
   if (!SCOPE_RE.test(s)) throw new Error(`자격 scope_key 형식 오류: ${s}`);
   return s;
+}
+
+// ── 예약 kind(#5999, member-secret-rules.ts RESERVED_KINDS) ──
+//  아래 일반 함수는 예약 kind 를 **전부** 거절한다: 쓰기 · 지우기는 던지고, 읽기는 «없음» 으로 답하고, 목록에서는 뺀다.
+//  읽기가 던지지 않는 까닭: 읽는 쪽(MCP 대리 · http 도구 · 앱 자격)은 kind 를 설정에서 받아 그대로 넘긴다 — «없음» 이면 그 도구가
+//   이미 가진 «자격 없음» 안내로 끝나고, 값은 어디로도 나가지 않는다.
+//  예약 칸에 닿는 길은 이 파일 맨 아래의 …Reserved… 함수뿐이고, 그것을 부르는 곳은 그 kind 의 전용 모듈 하나다(db/source-password.ts).
+const RESERVED_KIND_LIST = [...RESERVED_KINDS];
+function assertNotReserved(kind: string): void {
+  if (isReservedKind(kind)) throw new Error(RESERVED_KIND_MESSAGE);
 }
 
 // 웹 노출용(시크릿 없음) — 존재 플래그·meta·라벨만.
@@ -65,20 +75,23 @@ export const PKCE_SCOPE = "oauth:pkce";     // owner=member — 콜백까지만 
 const HIDDEN_SCOPE_KEYS = [PKCE_SCOPE, CLIENT_SCOPE];
 
 export async function listMemberSecretsPublic(owner: string): Promise<MemberSecretPublic[]> {
-  const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND scope_key <> ALL($2) ORDER BY kind, scope_key", [owner, HIDDEN_SCOPE_KEYS]);
+  const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND scope_key <> ALL($2) AND kind <> ALL($3) ORDER BY kind, scope_key",
+    [owner, HIDDEN_SCOPE_KEYS, RESERVED_KIND_LIST]);
   return (r.rows as Row[]).map(toPublic);
 }
 
 // 특정 kind 전체(owner 무관) — 관리자 개관용(시크릿 없음). member_id 는 owner 에서 파생.
 export async function listSecretsByKindPublic(kind: string): Promise<MemberSecretPublic[]> {
   const k = normalizeKind(kind);
+  if (isReservedKind(k)) return [];   // 예약 칸은 이 개관에 없다 — 있는지는 전용 표면이 말한다(org_db_sources 의 password_in_vault)
   const r = await itemsPool.query("SELECT * FROM member_secret WHERE kind=$1 AND scope_key <> ALL($2) ORDER BY owner, scope_key", [k, HIDDEN_SCOPE_KEYS]);
   return (r.rows as Row[]).map(toPublic);
 }
 
 // 칸 하나의 공개 정보(시크릿 없음) — 목록이 숨기는 예약 칸(oauth:client)도 owner·kind·scope_key 로 콕 집으면 읽힌다.
-//  [외부 앱 연결]의 «앱 등록 보기» 가 등록한 때를 보이려고 쓴다(#4991). 관리자 판정은 호출자.
+//  [가져오기]의 «앱 등록 보기» 가 등록한 때를 보이려고 쓴다(#4991). 관리자 판정은 호출자.
 export async function getMemberSecretPublic(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<MemberSecretPublic | null> {
+  if (isReservedKind(kindRaw)) return null;
   const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3",
     [owner, normalizeKind(kindRaw), normalizeScopeKey(scopeKeyRaw)]);
   const row = r.rows[0] as Row | undefined;
@@ -91,7 +104,16 @@ export async function setMemberSecret(
   input: { secret?: string | null; meta?: Record<string, unknown>; label?: string | null }, actor: string,
 ): Promise<MemberSecretPublic> {
   const kind = normalizeKind(kindRaw);
+  assertNotReserved(kind);
   const scopeKey = normalizeScopeKey(scopeKeyRaw);
+  return upsertSecretRow(owner, kind, scopeKey, input, actor);
+}
+
+/** 칸 하나 쓰기(일반 · 예약 공용 몸통) — kind · scope_key 검증은 부르는 쪽이 끝냈다. */
+async function upsertSecretRow(
+  owner: string, kind: string, scopeKey: string,
+  input: { secret?: string | null; meta?: Record<string, unknown>; label?: string | null }, actor: string,
+): Promise<MemberSecretPublic> {
   // secret: undefined/null=변경 안 함(기존 유지), 빈 문자열도 "변경 안 함"으로 취급(실수로 비우기 방지 — 삭제는 delete 로).
   //  ⚠ trim 필수 — 여기 오는 건 전부 한 줄 API 토큰(PAT·xoxp·refresh token·ARN)인데, 사람이 복붙하면
   //  꼬리 개행/공백이 딸려온다. 그대로 저장하면 헤더에 실려 나가 원격이 401 을 내고, 값이 비노출이라
@@ -114,6 +136,7 @@ export async function setMemberSecret(
 
 export async function deleteMemberSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<boolean> {
   const kind = normalizeKind(kindRaw);
+  assertNotReserved(kind);
   const scopeKey = normalizeScopeKey(scopeKeyRaw);
   const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
   const deleted = (r.rowCount ?? 0) > 0;
@@ -131,6 +154,12 @@ export async function deleteMemberSecret(owner: string, kindRaw: unknown, scopeK
 
 // 내부 — 복호 포함 조회(단일 owner). last_used_at 갱신(best-effort). 커넥터 주입 전용.
 export async function getMemberSecret(owner: string, kind: string, scopeKey: string): Promise<MemberSecretResolved | null> {
+  if (isReservedKind(kind)) return null;   // 예약 칸은 일반 길로 읽히지 않는다(위 머리말) — resolveMemberSecret 도 이 함수를 거친다
+  return readSecretRow(owner, kind, scopeKey);
+}
+
+/** 칸 하나 읽기(복호 포함 · 일반 · 예약 공용 몸통). */
+async function readSecretRow(owner: string, kind: string, scopeKey: string): Promise<MemberSecretResolved | null> {
   const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
   const row = r.rows[0] as Row | undefined;
   if (!row) return null;
@@ -160,4 +189,63 @@ export async function resolveMemberSecret(
   }
   if (!allowFallback) return null; // per-user 필수 경로 — 통합 폴백 금지
   return getMemberSecret(GATEWAY_OWNER, kind, scopeKey);
+}
+
+// ── 예약 칸 전용(#5999) — 예약 kind(RESERVED_KINDS)의 칸만 다룬다. 일반 kind 를 주면 던진다(이 길로 일반 칸의 검사를 돌아가지 못하게). ──
+//  ⚠ 부르는 곳은 그 kind 의 전용 모듈 하나여야 한다(db_source_password → db/source-password.ts). 다른 곳에서 부르면 위의 막음이 뜻을 잃는다.
+//  scope_key 는 일반 칸의 글자 규칙(SCOPE_RE)을 쓰지 않는다 — DB 소스 이름은 한글이 들어갈 수 있다. 전용 모듈이 자기 규칙으로 검증해 넘긴다
+//   (여기서는 비었는지 · 지나치게 긴지 · 제어 문자가 있는지만 본다).
+function reservedSlot(kindRaw: unknown, scopeKeyRaw: unknown): { kind: string; scopeKey: string } {
+  const kind = normalizeKind(kindRaw);
+  if (!isReservedKind(kind)) throw new Error(`예약 kind 가 아닙니다: ${kind}`);
+  const scopeKey = String(scopeKeyRaw ?? "");
+  if (!scopeKey || scopeKey.length > 200 || /[\u0000-\u001f\u007f]/.test(scopeKey)) throw new Error("예약 칸의 scope_key 형식 오류");
+  return { kind, scopeKey };
+}
+
+/** 예약 칸에 값을 넣는다(암호화 저장). 값이 비면 던진다 — 예약 칸에는 «meta 만 고치기» 가 없다. */
+export async function setReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown, secret: string, actor: string, meta: Record<string, unknown> = {}): Promise<MemberSecretPublic> {
+  const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
+  if (typeof secret !== "string" || !secret.trim()) throw new Error("값이 비어 있습니다");
+  return upsertSecretRow(owner, kind, scopeKey, { secret, meta, label: null }, actor);
+}
+
+/**
+ * 예약 칸의 값(복호 포함) — 칸이 없으면 null. **응답 · 로그로 내보내지 않는다.**
+ *  값이 들어 있는데 풀지 못하면(암호화 키가 바뀜 · 암호문이 깨짐) has_secret=true · secret=null 로 돌려준다 — 던지지 않는 까닭:
+ *   부르는 쪽이 «DB 에 닿지 못함»(일시 오류 — 던져진다)과 «값을 못 품»(다시 넣어야 하는 확정 오류)을 갈라야 한다.
+ */
+export async function getReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<{ has_secret: boolean; secret: string | null; meta: Record<string, unknown> } | null> {
+  const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
+  //  값과 부속(meta)을 **한 행에서 함께** 읽는다 — 값에 묶인 것(DB 비밀번호의 접속 호스트)이 값과 따로 읽혀 어긋나지 않게.
+  const r = await itemsPool.query("SELECT secret_enc, meta FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  const row = r.rows[0] as { secret_enc: string | null; meta: unknown } | undefined;
+  if (!row) return null;
+  const meta = row.meta && typeof row.meta === "object" && !Array.isArray(row.meta) ? row.meta as Record<string, unknown> : {};
+  if (!row.secret_enc) return { has_secret: false, secret: null, meta };
+  itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
+  return { has_secret: true, secret: tryDecryptSecret(row.secret_enc), meta };
+}
+
+/** 예약 칸의 공개 정보(값 없음) — 없으면 null. */
+export async function getReservedSecretPublic(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<MemberSecretPublic | null> {
+  const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
+  const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  const row = r.rows[0] as Row | undefined;
+  return row ? toPublic(row) : null;
+}
+
+/** 그 예약 kind 의 칸 전부(값 없음) — owner 하나. */
+export async function listReservedSecretsPublic(owner: string, kindRaw: unknown): Promise<MemberSecretPublic[]> {
+  const kind = normalizeKind(kindRaw);
+  if (!isReservedKind(kind)) throw new Error(`예약 kind 가 아닙니다: ${kind}`);
+  const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 ORDER BY scope_key", [owner, kind]);
+  return (r.rows as Row[]).map(toPublic);
+}
+
+/** 예약 칸을 지운다 — 지웠으면 true. (수집기 끄기 같은 일반 칸의 뒤처리는 없다 — 예약 칸으로 도는 수집기가 없다.) */
+export async function deleteReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<boolean> {
+  const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
+  const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  return (r.rowCount ?? 0) > 0;
 }

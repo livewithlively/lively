@@ -107,15 +107,35 @@ const RECENT_N = 4;
 //   메인 줄의 기본 고정은 홈 + 수집·증류(context) 둘이다. 자료(#5319 4차에 홈 뒤에 고정했던 것)는 ⊞ 앱 찾기로 내려간다.
 //   ⚠ 종전 #5319 의 두 장치 — 구역 셋(세션 목록 · 프로젝트 · 위키)을 최근 기록에 끼우기 · 자료를 홈 뒤에 고정 — 는 걷었다.
 //   이 기기에서 **한 번** 자료를 내리고 수집·증류를 홈 뒤에 세운다. 그 뒤엔 사람의 결정(끌기 · 독에서 빼기)이 이긴다(SRC_UNPIN_STORE 와 같은 꼴).
-const CTX_PIN_STORE = deviceStore('lively_v2_rail_ctx_pinned_5550');
-const CTX_PIN_KEY = 'context';
-/** 자료를 내리고 수집·증류를 홈 바로 뒤(없으면 맨 앞)에 끼운 순서 — 이미 있으면 그 자리 그대로. */
+//  #6065(2026-12-10 원준 «외부 앱 연결 앱을 격상하고 수집·증류 앱을 격하») — 고정 둘째 자리는 이제 가져오기(connect)다.
+//   수집·증류는 독에서 내려가 가져오기 › 수집 · 지식 설정 과 ⊞ 앱 찾기에서 연다. 이 기기에서 **한 번** 바꾸고(표식 키를 새로 — 5550 을 이미 밟은 기기도 한 번 더),
+//   그 뒤엔 사람의 결정(끌기 · 다시 고정)이 이긴다.
+const CTX_PIN_STORE = deviceStore('lively_v2_rail_import_pinned_6065');
+const CTX_PIN_KEY = 'connect';
+/** 자료 · 수집·증류를 내리고 가져오기를 홈 바로 뒤(없으면 맨 앞)에 끼운 순서 — 이미 있으면 그 자리 그대로. */
 function withCtxPinned(list: readonly string[]): string[] {
-  const out = list.filter((k) => k !== 'sources');
+  const out = list.filter((k) => k !== 'sources' && k !== 'context');
   if (out.includes(CTX_PIN_KEY)) return out;
   const h = out.indexOf('home');
   out.splice(h >= 0 ? h + 1 : 0, 0, CTX_PIN_KEY);
   return out;
+}
+/**
+ * 가져오기 칸의 숫자 배지(#6065 시안 «손볼 것이 맨 위 한 줄과 레일 배지로») — 다시 로그인 · 범위 정하기 · 멈춘 수집처럼 손볼 앱 수.
+ *  가져오기 화면이 칸 상태를 읽을 때마다, 그리고 부팅 때 한 번 알려 준다(setRailImportBadge). 0 이면 배지가 없다.
+ */
+let importFix = 0;
+function paintImportBadge(it: HTMLElement): void {
+  let b = it.querySelector<HTMLElement>('.v2-rail-bd');
+  if (!importFix) { b?.remove(); return; }
+  if (!b) { b = el('span', { class: 'v2-rail-bd', 'aria-hidden': 'true' }) as HTMLElement; it.append(b); }
+  b.textContent = importFix > 9 ? '9+' : String(importFix);
+}
+export function setRailImportBadge(n: number): void {
+  const v = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  if (v === importFix) return;
+  importFix = v;
+  for (const it of Array.from(document.querySelectorAll<HTMLElement>(`.v2-rail-it[data-app="${CTX_PIN_KEY}"]`))) paintImportBadge(it);
 }
 const NARROW_MQ = '(max-width: 900px)';   // mobile.ts MOBILE_MQ 와 같은 값 — 좁은 폭에선 레일이 늘 아이콘으로 선다(47-v2-rail.css)
 
@@ -1039,6 +1059,7 @@ export function drawRail(): void {
       null, sec ? () => openRailApp(a) : () => { /* href 가 간다 */ }, sec ? undefined : appHref(a));
     it.classList.add(kind === 'pin' ? 'pinned' : 'recent');
     it.dataset.app = a.key; it.dataset.kind = kind;
+    if (a.key === CTX_PIN_KEY) paintImportBadge(it);
     it.title = a.title + (kind === 'pin' ? ' — 독에 고정됨 · 꾹 눌러 끌면 순서, 레일 밖으로 끌어내면 빼기' : ' — 최근에 연 앱 · 꾹 눌러 위로 끌어 올리면 고정');
     it.addEventListener('contextmenu', (e) => { e.preventDefault(); if (drag?.lifted) return; dockMenu(e.clientX, e.clientY, a, kind === 'pin'); });
     wireDrag(it, a.key, kind);   // #5011 설치한 앱(팀 채널 …)도 끌어 고정 · 순서 · 빼기가 된다

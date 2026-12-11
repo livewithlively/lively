@@ -15,6 +15,9 @@ import { api, el, featureOn, personFace, replaceKids, toast } from '../core.js';
 import { peopleFaces } from '../lib/avatar.js';
 import { icon } from './icons.js';
 import { spawnSession } from './quick-session.js';
+import { pickRunNode } from './node-pick.js';
+import { runPrefs } from './run-prefs.js';
+import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { showAgile } from './agile-sr.js';
 import {
   CYCLE_STATUS_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
@@ -93,9 +96,13 @@ function cycleNav(cycle: Cycle | null, cycles: Cycle[]): HTMLElement {
 /** 계획 항목에서 세션을 연다 — 그 항목의 이름으로 프로젝트를 만들어 세션을 띄우고, 그 프로젝트를 이 항목의 실행으로 잇는다(via session). */
 async function openItemSession(b: HTMLButtonElement, x: J): Promise<void> {
   if (b.disabled) return;
+  //  #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). 그만두면 아무것도 안 한다.
+  const p = runPrefs();
+  const node = await pickRunNode(b, { title: '이 항목으로 세션 열기', name: x.statement, harness: await runAi(p) });
+  if (node === null || b.disabled) return;
   b.disabled = true;
   let made: Awaited<ReturnType<typeof spawnSession>> = null;
-  try { made = await spawnSession(sessionPromptFor(x), { projectName: x.statement }); }
+  try { made = await spawnSession(sessionPromptFor(x), { projectName: x.statement, ...(typeof node === 'string' ? { node } : {}) }); }
   catch (e) { toast(errText(e), true); }
   if (!made) { b.disabled = false; return; }   // 까닭은 spawnSession(또는 위)이 이미 말했다
   const pid = Number(made.session?.projectId) || 0;

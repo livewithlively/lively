@@ -10,7 +10,7 @@
 </head>
 <body>
 <!-- 로그인 창(#5965 2026-12-07 «창은 하나») — 로그인 안 된 사람만 본다. 하는 일은 로그인 하나다.
-     · [브라우저에서 로그인]      브라우저가 열리고 거기서 승인한다(앱에는 아무것도 치지 않는다 — main.mjs loginStart "cloud").
+     · [Lively 앱 열기]          브라우저에 된 로그인을 넘겨받아 워크스페이스를 연다(원준 2026-12-10 — main.mjs loginStart "cloud").
      · [서버 주소로 연결]         회사가 라이블리를 자체 서버에 설치한 경우 — 그 주소만 넣는다(loginStart "gateway").
                                   흔한 길이 아니라 단추가 아닌 맨 아래 작은 글 링크로 둔다(2026-12-08 원준 — 헷갈리는 사람이 누르지 않게).
      가입 · 초대 · 비밀번호는 브라우저의 웹이 하고, 설치 · 노드 · 점검은 로그인 뒤 워크스페이스 화면의 «이 컴퓨터 설정» 이 한다.
@@ -24,9 +24,10 @@
 
   <!-- 1 시작 — 단추 하나 · 맨 아래에 자체 서버 링크 -->
   <section class="screen hidden" id="scr-start">
-    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저가 열리면 거기서 로그인하세요. 끝나면 이 앱에 워크스페이스가 열립니다.</p></div>
+    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저에서 로그인하면
+이 앱에 워크스페이스가 열립니다.</p></div>
     <div class="mbody">
-      <button class="btn pri wide" id="go-cloud">브라우저에서 로그인</button>
+      <button class="btn pri wide" id="go-cloud">Lively 앱 열기</button>
       <p class="err" id="start-err"></p>
       <p class="hint">계정이 없으면 브라우저에서 바로 만들 수 있습니다.</p>
     </div>
@@ -48,18 +49,15 @@
     </div>
   </section>
 
-  <!-- 2 승인 대기 -->
+  <!-- 2 로그인 대기 — 도는 표시 없이 글 두 줄과 단추(2026-12-11 원준). 끝나면 메인이 이 창을 내린다 — 창이 닫히는 것이 곧 끝났다는 신호다. -->
   <section class="screen hidden" id="scr-wait">
-    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저가 열렸습니다. 거기서 로그인을 마치면 이 창은 저절로 닫힙니다.</p></div>
-    <div class="mbody center">
+    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저에서 로그인을 마치면
+이 창은 저절로 닫힙니다.</p></div>
+    <div class="mbody">
       <div class="codechip hidden" id="wait-chip"><div class="k">연결 코드</div><div class="c" id="wait-code"></div></div>
-      <div class="waiting"><span class="spin"></span>승인을 기다리는 중입니다</div>
-      <p class="hint">15분 안에 승인하지 않으면 다시 시작해야 합니다.</p>
-    </div>
-    <div class="mfoot">
-      <span class="grow"></span>
-      <button class="btn sec" id="wait-cancel">취소</button>
-      <button class="btn pri" id="wait-reopen">브라우저 다시 열기</button>
+      <p class="hint" id="wait-ttl">15분 안에 승인하지 않으면 다시 시작해야 합니다.</p>
+      <button class="btn sec wide" id="wait-reopen">브라우저 다시 열기</button>
+      <button class="lnk" id="wait-cancel" type="button">취소</button>
     </div>
   </section>
 

@@ -29,6 +29,8 @@ export const APP_ID = "io.lvly.desktop";
 const ELECTRON_BUILDER_NS_UUID = "50e065bc-3134-11e6-9bab-38c9862bdaf3";
 /** 언인스톨러 파일명 — app-builder-lib common.nsh `UNINSTALL_FILENAME "Uninstall ${PRODUCT_FILENAME}.exe"`. */
 export const UNINSTALLER_NAME = "Uninstall Lively.exe";
+/** 삭제기에 «로그인은 지켜라»를 알리는 인자 — desktop/installer/uninstall-logout.nsh 가 같은 글자를 읽는다(#6004). */
+export const KEEP_LOGIN_ARG = "--keep-login";
 
 /** RFC 4122 UUID v5 — electron-builder 가 `nsis.guid` 미지정 시 `UUID.v5(appId, NS)` 로 만드는 값과 같다(테스트가 builder-util-runtime 과 대조). */
 export function uuidV5(name, nsUuid) {
@@ -125,6 +127,8 @@ export const psQuote = (s) => "'" + String(s ?? "").replace(/'/g, "''") + "'";
  * 정리 스크립트(PowerShell). 앱 **밖**에서 돈다 — 옛 언인스톨러가 우리(같은 exe 이름)를 죽이므로 기다렸다 다시 띄운다.
  *  · 권한상승(RunAs) 1회 — HKLM 설치본은 관리자만 지운다. 사람이 UAC 를 거절하면 그냥 넘어가고 앱을 다시 띄운다.
  *  · /S 조용히. --updated 를 주지 않는다 = 옛 바로가기까지 지운다(그게 목적). 앱 데이터는 기본적으로 남는다.
+ *  · --keep-login — 지금 쓰는 앱이 따로 있으니 로그인은 지키라는 표시다. 새 삭제기는 진짜 삭제 때 로그인을 지운다
+ *    (desktop/installer/uninstall-logout.nsh, #6004). 옛 삭제기는 모르는 인자를 그냥 넘긴다.
  * @param {{stale:Array<{uninstaller:string, uninstallArgs?:string[]}>, ownExe:string}} o
  */
 export function staleCleanupPs(o) {
@@ -137,7 +141,7 @@ export function staleCleanupPs(o) {
   ];
   for (const e of o.stale || []) {
     // /S 가 먼저, 그 뒤에 등록돼 있던 모드 토큰(/allusers 등). 각 인자는 PS 리터럴로 — 값은 레지스트리에서 왔다.
-    const args = ["/S", ...(e.uninstallArgs || []).filter((a) => a !== "/S")].map(psQuote).join(",");
+    const args = ["/S", ...(e.uninstallArgs || []).filter((a) => a !== "/S" && a !== KEEP_LOGIN_ARG), KEEP_LOGIN_ARG].map(psQuote).join(",");
     lines.push(`try { Start-Process -Verb RunAs -Wait -FilePath ${psQuote(e.uninstaller)} -ArgumentList @(${args}) } catch { }`);
   }
   lines.push("Start-Sleep -Seconds 2");

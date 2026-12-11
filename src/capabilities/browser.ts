@@ -389,6 +389,9 @@ const browserDialog: Capability = {
 };
 
 // ── browser_handoff ────────────────────────────────────────────────────────
+/** 도구 한 번을 짧게(60초) 끊는 하네스 — 이들에겐 넘기기 기다림을 나눠서 한다. */
+export const SHORT_TOOL_AGENTS: ReadonlySet<string> = new Set(["codex"]);
+export const SHORT_WAIT_S = 50;
 const handoffInput = {
   message: z.string().min(1).max(500).describe("사람에게 부탁할 일 — 예: «구글 로그인을 해 주세요(2단계 인증 포함). 끝나면 [완료]를 눌러 주세요.»"),
   wait_seconds: z.number().int().min(0).max(880).optional().describe("사람이 [완료]를 누를 때까지 기다릴 최대 초(기본 300 · 0 이면 알리기만 하고 바로 돌아온다)"),
@@ -400,15 +403,20 @@ const browserHandoff: Capability = {
   description:
     "브라우저에서 사람이 해야 하는 일(로그인·2단계 인증 코드·결제 승인·권한 동의 확인, 그리고 AI 가 대신 누르도록 지정되지 않은 사람 확인 체크)을 사람에게 넘기고 기다린다. " +
     "사람의 데스크톱 앱에서 그 탭이 보이게 되고 부탁 글과 [완료] 단추가 뜬다. 사람이 [완료]를 누르면 그때의 주소·제목과 함께 돌아온다(done=true). " +
-    "거절하거나 시간이 지나면 done=false. 세션 안에서만 부를 수 있다(사람이 [완료]를 누를 자리가 그 세션 화면이다)." + RULES,
+    "거절하거나 시간이 지나면 done=false. waiting=true 로 돌아오면 사람이 아직 하는 중이다 — 단추는 그대로 떠 있으니 같은 탭으로 다시 불러 이어서 기다린다. 세션 안에서만 부를 수 있다(사람이 [완료]를 누를 자리가 그 세션 화면이다)." + RULES,
   scope: "memory",
   input: handoffInput,
   expose: { mcp: true, rest: restOf("handoff", handoffInput) },
   handler: async (input: z.infer<z.ZodObject<typeof handoffInput>>, user: LivelyUser, ctx?: CapabilityCtx) => {
     //  세션 밖 호출의 탭('mcp')은 어느 화면에도 안 붙는다 — 사람이 그 탭을 보지도 [완료]를 누르지도 못한 채 AI 만 기다리다 끝난다.
     if (!ctx?.session) throw new HttpError(400, "browser_handoff 는 세션 안에서만 부를 수 있습니다 — 사람이 [완료]를 누를 자리가 그 세션 화면입니다.");
-    const w = input.wait_seconds ?? 300;
-    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w }), (w + 20) * 1_000);
+    const asked = input.wait_seconds ?? 300;
+    //  Codex 는 MCP 도구 하나를 60초에서 끊는다(tool_timeout_sec 기본 60). 그보다 길게 기다리면 AI 는 이미 떠났고,
+    //  사람이 로그인을 마치고 누른 [완료]는 받을 곳이 없어 연결이 그 자리에서 멈춘다(원준 2026-12-11, 슬랙 연결).
+    //  그래서 그런 하네스면 한 번에 50초만 기다리고, 그 사이 안 눌렀으면 단추를 띄운 채(keep) «다시 부르라» 고 돌려준다.
+    const w = SHORT_TOOL_AGENTS.has(ctx.agent ?? "") && asked > SHORT_WAIT_S ? SHORT_WAIT_S : asked;
+    const keep = w < asked ? { keep: true } : {};
+    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w, ...keep }), (w + 20) * 1_000);
     const hint = await saveHintAfterHandoff(out, user);
     return hint ? { ...(out as Record<string, unknown>), save_hint: hint } : out;
   },

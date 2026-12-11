@@ -28,7 +28,7 @@ await t("member:<id> → 그 사람 슬롯을 resolve 하고 bearer(묶음/정�
 await t("연결이 없으면 토큰 없이 warning(저장 화면을 말한다) · 갱신 실패도 warning(옛 토큰으로 계속 긁지 않는다)", async () => {
   const none: GithubVaultDeps = { list: async () => [], resolve: async () => null, bearer: async () => "" };
   const r1 = await resolveGithubTokenSource("member:yoon", "github.com", none);
-  assert.equal(r1?.token, undefined); assert.match(String(r1?.warning), /외부 앱 연결/);
+  assert.equal(r1?.token, undefined); assert.match(String(r1?.warning), /가져오기/);
   const fail: GithubVaultDeps = { list: async () => [row("")], resolve: async () => ({ secret: "x", meta: {} } as unknown as MemberSecretResolved), bearer: async () => { throw new Error("refresh 401"); } };
   const r2 = await resolveGithubTokenSource("member:yoon", "github.com", fail);
   assert.equal(r2?.token, undefined); assert.match(String(r2?.warning), /갱신에 실패/);

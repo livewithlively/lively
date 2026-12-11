@@ -1,11 +1,15 @@
-// app-gate.ts — 앱 문(#5965 · 2026-12-07 셀프서브 온보딩): 워크스페이스 홈 위의 모달.
+// app-gate.ts — 앱 문(#5965 · 2026-12-07 셀프서브 온보딩): 브라우저에서 앱을 받기 전까지 서는 전체 화면.
 //
 //  한 줄: **가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다.**
+//  ★ 2026-12-11 원준(윈도우 실가입 신고 «앱 깔기 유도도 전에 웹브라우저에서 #/welcome 뜸 · 우리 다 이거 앱에서 띄우기로 했잖아») —
+//   #6055 가 이 문을 걷어 브라우저에서도 처음 설정이 곧장 섰다. 문을 되살리되, 그때 지시(«홈 위에 뒤 비치는 모달은 없앤다»)대로
+//   뒤가 비치지 않는 **전체 화면**으로 세운다(56-app-gate.css). 아래 «모달» 은 이 화면을 말한다.
 //   브라우저에서 — 아직 앱을 거치지 않은 사람에게 홈 위로 모달을 띄우고 뒤 화면을 잠근다(2026-12-08 원준 — 걸음을 다시 짰다):
 //     ① 동료 초대(관리자만 · 건너뛸 수 있다)
 //     ② 앱 받기(받기를 눌러야 넘어간다)
-//     ③ 받는 중 — 왼쪽에 받은 양(퍼센트 고리), 오른쪽에 그동안 파일 올리기. 다 받아도 저절로 넘어가지 않는다 — [다음] 이 앞에 선다
-//        (2026-12-09 원준 «파일 올리려고 찾고 있는데 다운이 끝나면 페이지가 넘어가 버림»).
+//     ③ 받는 중 — 받은 양(퍼센트 고리) 하나. 다 받아도 저절로 넘어가지 않는다 — [다음] 이 앞에 선다.
+//        2026-12-10(원준 «앱 받는 파이차트 뜨는 거에 동시에 굳이 파일 올리는 거 있을 필요 없을 것 같음») — 여기 있던 파일 올리기는
+//        앱의 처음 설정 첫 단계로 옮겼다(connect-hub.ts · hub-upload.ts). 이 화면은 이미 남은 올린 수를 지우지 않을 뿐, 올리지 않는다.
 //     ④ 설치 안내(맥 · 윈도우가 다르다) + [라이블리 열기] — 누르면 **계정 서버 화면을 거치지 않고** 앱이 로그인된 채 열린다.
 //     ⑤ 앱에서 이어 하기 — 앱이 열리기를 기다린다. 열린 것을 보면 «앱에서 열렸습니다 · 브라우저에서 계속 사용» 으로 바뀐다(슬랙처럼).
 //   ★ 얼굴(2026-12-08 원준 — «글이 너무 많다 · 슬랙과 똑같이»): 슬랙의 앱 열기 화면 꼴이다. 워크스페이스 타일 · 큰 제목 · 한두 줄 · 단추 하나 · 작은 링크.
@@ -19,20 +23,23 @@
 //   설치 파일은 GitHub 릴리스에 있고, GitHub 은 다른 사이트의 화면이 그 응답을 읽게 해 주지 않는다. 그래서 계정 서버가 파일을 중계해
 //   내려보내며 보낸 양을 적어 두고(GET /dl/desktop/<os>?pid=), 이 화면은 그 양을 읽는다(GET /dl/progress?pid=). 주소는 서버가 준다
 //   (gate.download). 옛 계정 서버면 주소가 없다 — 그때는 종전대로 원본에서 받고, 받은 양 대신 «브라우저의 내려받기 표시를 보세요» 라고 말한다.
-//   받기는 숨긴 프레임으로 시작한다 — 이 화면이 다른 주소로 떠나지 않아야 올리기가 이어지고, 탭 닫기 경고도 뜨지 않는다.
+//   받기는 숨긴 프레임으로 시작한다 — 이 화면이 다른 주소로 떠나지 않아야 받은 양을 이어 보인다.
 //  ── 앱은 어떻게 열리나 ──
 //   [라이블리 열기] 는 이 탭을 계정 서버의 «바로 열기» 주소(gate.launch_url)로 보낸다. 계정 서버는 로그인을 확인하고 곧장 앱 주소
 //   (lively://open?ws=&code=)로 돌려보낸다 — 브라우저는 보던 화면에 남고 앱이 열린다. 로그인 코드는 이 화면의 스크립트가 볼 수 없다.
 //   옛 계정 서버면(launch_url 없음) 종전 «앱에서 열기» 화면(open_url)으로 간다.
+//   ★ 누른 뒤 «여는 중» 장면으로 넘어가는 것은 **앱이 열린 기색이 있을 때만**이다(2026-12-10 원준 «설치 안 하면 앱 열기가 작동 안 하고
+//     자동으로 마지막 페이지로 넘어가더라»). 브라우저가 앱을 열거나 «열까요?» 창을 띄우면 이 창이 초점을 잃는다 — 그것을 본다.
+//     잠깐 기다려도 그대로면 앱이 없는 것으로 보고 그 자리에 남아 한 줄로 말한다. 웹 화면은 내려받은 설치 파일을 실행할 수 없다(브라우저가 막는다).
+//     초점을 못 봤는데 실제로는 열린 경우에도 갇히지 않는다 — 문 상태를 계속 물어 «앱에서 열렸습니다» 로 바뀐다.
 //
 //  판정은 lib/app-gate-rules.ts(순수), 문 상태는 서버(GET /api/ui/me/app-gate — 계정 서버의 멤버십 app_gate)가 준다.
 //  ⚠ 이 잠금은 «앱을 쓰게 이끄는» 것이지 접근 통제가 아니다. 계정 서버는 웹 입장을 막지 않는다 — 사람은 이미 이 워크스페이스의 구성원이다.
 //  ⚠ 못 읽으면 잠그지 않는다 — 계정 서버가 잠깐 죽었다고 화면이 통째로 막히면 안 된다.
-import { api, el, state, sv, toast } from '../core.js';
+import { api, el, state, sv } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { desktopDownloader, desktopOs } from './connect-own-ai.js';
-import { bgUploadAdd, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState, uploadVerdict } from './bg-upload.js';
-import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
+import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
   dlFace, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installSteps, markWebChosen, nextGateStep, parseInviteEmails, readGateSaved, readGateUpload, readPrior,
   readWebChosen, wsInitial, PID_RE,
@@ -71,18 +78,16 @@ export const AG_COPY = {
   recvStopped: '내려받기가 멈췄습니다. 다시 받아 주세요.',
   recvDone: '완료', recvCounting: '받는 중',
   recvAgain: '다시 받기', recvNext: '다음',
-  upTitle: '받는 동안 회사 자료 올리기', upOptional: '선택',
-  upBody: '올린 자료는 AI가 지식으로 정리합니다.',
-  upDrop: '파일이나 폴더를 끌어다 놓으세요',
   installTitle: '앱 설치',
   installOpen: '라이블리 열기', installLost: '파일이 없나요? ', installAgain: '다시 받기',
+  launching: '여는 중…',
+  launchMiss: '앱이 열리지 않았나요? 설치를 끝낸 뒤 다시 눌러 주세요.',
   handAsk: 'Lively 열기', handTail: '를 눌러 데스크톱 앱을 실행합니다.',
   handTrouble: '작동하지 않나요? ', handOpen: '다시 열기', handBack: '설치 방법 보기', handWeb: '브라우저에서 사용',
   openedTitle: '앱에서 열렸습니다',
   openedBody: '이 탭은 닫아도 됩니다.',
   openedClose: '탭 닫기',
   openedCount: (s: number) => `${s}초 뒤에 이 탭을 닫아요`,
-  openedWaitUp: '올리는 중이에요. 다 올리면 이 탭을 닫아요.',
   openedCant: (mac: boolean) => `브라우저가 막았어요. ${mac ? '⌘W' : 'Ctrl+W'} 로 닫아 주세요.`,
   openedWeb: '브라우저에서 계속 사용',
 } as const;
@@ -190,6 +195,8 @@ export interface AppGateOpts {
   /** 열린 뒤 탭을 닫기까지(기본 10초) · 한 번 세는 간격(기본 1초) — 시험이 줄인다. */
   closeAfterMs?: number;
   closeTickMs?: number;
+  /** [라이블리 열기] 를 누른 뒤 앱이 열린 기색(이 창이 초점을 잃음)을 기다리는 시간(기본 3초) — 시험이 줄인다. */
+  launchWaitMs?: number;
 }
 
 //  이 프레임은 모달이 사라져도 남는다 — 받고 있던 파일은 끝까지 받아야 한다.
@@ -262,9 +269,12 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   const legacyGet = desktopDownloader();   // 받기 주소를 지금 물어 둔다 — 누른 순간에 물으면 사용자 제스처가 풀려 막힌다
   /** 이 탭이 시작한 받기(번호 · 누른 시각). 새로고침해도 같은 탭이면 이어 본다. */
   let dl: DlMark | null = loadDl();
-  /** 받는 동안 올린 파일 — 서버에 남은 값에서 시작한다. page 는 이 화면이 직접 줄 세운 수(«다 올라갔나» 를 재는 근거). */
-  let up: GateUpload = readGateUpload(prior?.state);
-  let pageUploads = 0;
+  /** 이미 올린 파일(서버에 남은 값) — 이 화면은 올리지 않는다. 자리를 남길 때 그 수를 지우지 않으려고 쥔다. */
+  const up: GateUpload = readGateUpload(prior?.state);
+  /** [라이블리 열기] 를 누르고 앱이 열린 기색을 기다리는 중 · 기다렸는데 기색이 없었다(그 자리에 한 줄로 말한다). */
+  let trying = false;
+  let launchMiss = false;
+  let tryOff: (() => void) | null = null;
 
   const relayBase = (): string | null => {
     const os = desktopOs();
@@ -293,15 +303,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   document.addEventListener('keydown', onKey, true);
 
   const stopDl = (): void => { if (dlT) clearInterval(dlT); dlT = null; };
-  const offUploads = bgUploadOnChange(() => { onUploads(); });
   const destroy = (): void => {
     if (gone) return; gone = true;
     if (pollT) clearTimeout(pollT);
-    stopDl(); stopCount(); offUploads();
-    //  올리던 것이 남았으면 «다 올렸다» 는 모달이 사라진 뒤에도 남긴다 — 정리(리브)와 앱의 연결 화면이 그 신호를 기다린다. 화면은 더 건드리지 않는다.
-    if (pageUploads > 0 && !up.uploadDone) {
-      const off = bgUploadOnChange(() => { if (up.uploadDone || uploadVerdict(bgUploadState(), pageUploads) !== 'done') return; off(); markUploaded(); });
-    }
+    stopDl(); stopCount(); tryOff?.();
     document.removeEventListener('keydown', onKey, true);
     back.remove();
     o.shell.lock(false);
@@ -322,7 +327,8 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   const link = (text: string, act: string, run: () => void): HTMLElement => el('button', { class: 'apg-a', type: 'button', text, 'data-act': act, onclick: run }) as HTMLElement;
   /** «브라우저에서 사용» — 모달을 닫고 뒤 화면을 푼다. 이 탭 세션 동안은 다시 잠그지 않는다. 서버의 문 상태 · 자리는 그대로다. */
   const useWeb = (): void => { if (gone) return; markWebChosen(tabStore()); destroy(); o.onUnlock?.('web'); };
-  const go = (next: GateStep): void => { step = next; void saveGate(step, up); paint(); };
+  //  걸음을 옮기면 «앱이 열렸나» 를 보던 것도 그만 본다(옮긴 뒤에 «열리지 않았나요» 가 뒤늦게 뜨지 않게) — 열렸다면 문 상태 읽기가 알아챈다.
+  const go = (next: GateStep): void => { tryOff?.(); trying = false; launchMiss = false; step = next; void saveGate(step, up); paint(); };
 
   function paintInvite(): HTMLElement[] {
     const ws = o.gate.workspace;
@@ -387,61 +393,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const alt = canLaunch()
       ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ' · ', web)
       : line('apg-sub', AG_COPY.getCant, web);
-    return [tile(), title(gateTitle(o.gate.workspace?.name)), say, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt];
+    return [tile(), title(gateTitle(o.gate.workspace?.name)), say, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
   }
 
-  /* ── 받는 중 — 왼쪽: 받은 양 · 오른쪽: 그동안 파일 올리기 ── */
-  let upStat: HTMLElement | null = null;
-  const upLine = (): string => {
-    if (!up.uploaded) return '';
-    const s = bgUploadState();
-    const n = up.uploaded.toLocaleString('ko-KR');
-    if (s.running) return `${n}개 올리는 중`;
-    if (s.failed > 0) return `${n}개 중 ${s.failed.toLocaleString('ko-KR')}개를 올리지 못했습니다. 화면 구석의 올리기 표시에서 다시 시도하세요.`;
-    return `${n}개 올림`;
-  };
-  /** 올리기가 바뀔 때마다 — 글을 고치고, 고른 것이 다 올라갔으면 그 사실을 서버에 남긴다(앱의 연결 화면과 리브가 읽는다). */
-  function onUploads(): void {
-    if (gone) return;
-    if (upStat && upStat.isConnected) upStat.textContent = upLine();
-    if (!pageUploads || up.uploadDone) return;
-    if (uploadVerdict(bgUploadState(), pageUploads) !== 'done') return;
-    markUploaded();
-  }
-  /** 고른 것이 다 올라갔다 — 자리(같은 걸음)에 그 사실을 얹고, 정리가 기다리는 신호를 남긴다. 모달이 사라진 뒤에도 불린다(destroy). */
-  function markUploaded(): void {
-    up = { uploaded: up.uploaded, uploadDone: true };
-    void saveGate(step, up);
-    //  처음 설정을 이미 끝낸 사람이면(앱에서 먼저 끝냈다) 진행 저장은 거절된다 — 정리(리브 2턴)가 기다리는 신호는 이쪽이다. 서버는 처음 시각을 지킨다.
-    void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ upload_done: true }) }).catch(() => { /* 비치명 */ });
-  }
-  const takeFiles = (items: UpItem[]): void => {
-    if (!items.length) { toast('올릴 파일을 찾지 못했습니다.'); return; }
-    const r = bgUploadAdd(items.map((u) => ({ file: u.file as File, rel: u.rel })));
-    pageUploads += r.added + r.skipped;
-    up = { uploaded: up.uploaded + r.added + r.skipped, uploadDone: false };
-    void saveGate(step, up);
-    onUploads();
-  };
-  function uploadPane(): HTMLElement {
-    const pick = (dir: boolean): void => {
-      const inp = document.createElement('input');
-      inp.type = 'file'; inp.multiple = true; inp.hidden = true;
-      if (dir) inp.setAttribute('webkitdirectory', '');
-      inp.addEventListener('change', () => { takeFiles(upFromInput(inp)); inp.remove(); });
-      document.body.append(inp); inp.click();
-    };
-    const drop = el('div', { class: 'apg-up-drop' },
-      el('p', { class: 'apg-up-hint', text: AG_COPY.upDrop }),
-      el('div', { class: 'apg-up-btns' },
-        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '파일 고르기', 'data-up': 'files', onclick: () => pick(false) }),
-        upDirSupported() ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '폴더 고르기', 'data-up': 'dir', onclick: () => pick(true) }) : null)) as HTMLElement;
-    upDropZone(drop, drop, (items) => takeFiles(items));
-    upStat = el('p', { class: 'apg-note apg-up-stat', 'aria-live': 'polite', text: upLine() }) as HTMLElement;
-    return el('section', { class: 'apg-up', 'aria-label': AG_COPY.upTitle },
-      el('b', { class: 'apg-pane-t' }, AG_COPY.upTitle, el('span', { class: 'apg-opt', text: AG_COPY.upOptional })), el('p', { class: 'apg-pane-d', text: AG_COPY.upBody }), drop, upStat) as HTMLElement;
-  }
-
+  /* ── 받는 중 — 받은 양 ── */
   function paintRecv(): HTMLElement[] {
     const ring = ringNode();
     const say = el('p', { class: 'apg-note apg-dl-say', 'aria-live': 'polite' }) as HTMLElement;
@@ -453,7 +408,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStopped : '';
       if (face.kind === lastKind) return;
       lastKind = face.kind;
-      //  받은 양을 모르거나 다 받았으면 [다음] 이 앞에 선다 — 사람이 직접 넘어간다(올리던 사람을 끊지 않는다). 멈췄으면 [다시 받기] 가 앞에 선다.
+      //  받은 양을 모르거나 다 받았으면 [다음] 이 앞에 선다 — 사람이 직접 넘어간다. 멈췄으면 [다시 받기] 가 앞에 선다.
       //  다 받았을 때 고리 아래에는 아무 말도 두지 않는다 — 고리의 «100% · 완료» 가 이미 말한다(2026-12-09 원준).
       next.className = face.kind === 'blind' || face.kind === 'done' ? 'btn btn-primary' : 'btn btn-ghost';
       again.className = face.kind === 'stopped' ? 'btn btn-primary' : 'btn btn-ghost';
@@ -473,21 +428,44 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     again.onclick = () => { startDownload(); watch(); };
     watch();
     const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, ring.node, say) as HTMLElement;
-    return [title(AG_COPY.recvTitle),
-      el('div', { class: 'apg-two' }, left, uploadPane()) as HTMLElement,
-      el('div', { class: 'apg-acts' }, again, next) as HTMLElement];
+    return [title(AG_COPY.recvTitle), left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement];
   }
 
-  /** 앱을 연다 — 이 탭을 «바로 열기» 주소로 보낸다(계정 서버가 앱 주소로 돌려보낸다 · 화면은 그대로 남는다). */
+  /**
+   * 앱을 연다 — 이 탭을 «바로 열기» 주소로 보낸다(계정 서버가 앱 주소로 돌려보낸다 · 화면은 그대로 남는다).
+   *  «여는 중» 장면으로는 앱이 열린 기색이 있을 때만 넘어간다 — 브라우저가 앱을 열거나 «열까요?» 를 물으면 이 창이 초점을 잃는다.
+   *  기다려도 그대로면 그 자리에 남아 말한다(launchMiss). 옛 길(«앱에서 열기» 화면)은 이 화면을 떠나므로 종전대로 곧장 넘긴다.
+   */
   const launch = (): void => {
     const url = o.gate.launch_url || o.gate.open_url;
-    if (!url) return;
-    step = 'handoff';
-    void saveGate('handoff', up, true);   // 옛 길(«앱에서 열기» 화면)이면 곧 이 화면을 떠난다 — 끝까지 가게 keepalive
-    paint();
+    if (!url || trying || gone) return;
     fastUntil = Date.now() + 120_000;
     schedulePoll(1500);
     bgUploadLeaveOnce();   // 앱 주소로 가는 이동은 탭을 떠나는 것이 아니다 — 올리는 중이어도 묻지 않는다
+    if (!o.gate.launch_url) {
+      step = 'handoff'; launchMiss = false;
+      void saveGate('handoff', up, true);   // 곧 이 화면을 떠난다 — 끝까지 가게 keepalive
+      paint();
+      goTo(url);
+      return;
+    }
+    trying = true; launchMiss = false;
+    paint();
+    let waitT: ReturnType<typeof setTimeout> | null = null;
+    const onAway = (): void => settle(true);
+    const onHide = (): void => { if (document.visibilityState === 'hidden') settle(true); };
+    const off = (): void => { if (waitT) clearTimeout(waitT); waitT = null; window.removeEventListener('blur', onAway); document.removeEventListener('visibilitychange', onHide); tryOff = null; };
+    function settle(seen: boolean): void {
+      if (!trying) return;
+      off(); trying = false;
+      if (gone || opened) return;
+      if (seen) { step = 'handoff'; void saveGate('handoff', up); } else launchMiss = true;
+      paint();
+    }
+    tryOff = off;
+    window.addEventListener('blur', onAway);
+    document.addEventListener('visibilitychange', onHide);
+    waitT = setTimeout(() => settle(false), o.launchWaitMs ?? 3000);
     goTo(url);
   };
   const canLaunch = (): boolean => !!(o.gate.launch_url || o.gate.open_url);
@@ -507,38 +485,36 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
         t(102, 138, 'apg-art-name', 'Lively'), t(258, 138, 'apg-art-name', 'Applications'))) as HTMLElement;
   }
 
+  /** 눌렀는데 앱이 열린 기색이 없었다 — 그 자리에 한 줄. 없으면 null. */
+  const missLine = (): HTMLElement | null => (launchMiss ? el('p', { class: 'apg-note apg-miss', role: 'status', text: AG_COPY.launchMiss }) as HTMLElement : null);
+
   function paintInstall(): HTMLElement[] {
     const os = desktopOs();
     const list = el('ol', { class: 'apg-next' }, ...installSteps(os).map((x, i) =>
       el('li', {}, el('span', { class: 'apg-next-n', 'aria-hidden': 'true', text: String(i + 1) }), el('span', { class: 'apg-next-t', text: x.t })))) as HTMLElement;
-    const open = el('button', { class: 'btn btn-primary', type: 'button', text: AG_COPY.installOpen, 'data-act': 'open', onclick: () => launch() }) as HTMLButtonElement;
-    open.disabled = !canLaunch();
+    const open = el('button', { class: 'btn btn-primary', type: 'button', text: trying ? AG_COPY.launching : AG_COPY.installOpen, 'data-act': 'open', onclick: () => launch() }) as HTMLButtonElement;
+    open.disabled = !canLaunch() || trying;
     const again = link(AG_COPY.installAgain, 'again', () => { startDownload(); go('recv'); });
-    upStat = el('p', { class: 'apg-note apg-up-stat', 'aria-live': 'polite', text: upLine() }) as HTMLElement;
     return [title(AG_COPY.installTitle), installArt(os) === 'dmg' ? dmgArt() : null, list, el('div', { class: 'apg-acts' }, open) as HTMLElement,
-      line('apg-sub', AG_COPY.installLost, again), upStat].filter(Boolean) as HTMLElement[];
+      missLine(), line('apg-sub', AG_COPY.installLost, again)].filter(Boolean) as HTMLElement[];
   }
 
   /** 앱을 여는 중 — 슬랙의 그 화면 그대로: 브라우저가 띄운 묻는 창의 단추를 누르라고만 말하고, 안 될 때의 길을 작게 둔다. */
   function paintHandoff(): HTMLElement[] {
     const open = link(AG_COPY.handOpen, 'open', () => launch()) as HTMLButtonElement;
-    open.disabled = !canLaunch();
-    upStat = el('p', { class: 'apg-note apg-up-stat', 'aria-live': 'polite', text: upLine() }) as HTMLElement;
+    open.disabled = !canLaunch() || trying;
     return [tile(), title(gateTitle(o.gate.workspace?.name)),
       line('apg-body', el('b', { text: AG_COPY.handAsk }), AG_COPY.handTail),
       line('apg-sub', AG_COPY.handTrouble, open, ' · ', link(AG_COPY.handBack, 'install', () => go('install')), ' · ', link(AG_COPY.handWeb, 'web', useWeb)),
-      upStat];
+      missLine()].filter(Boolean) as HTMLElement[];
   }
 
   /** 앱으로 들어온 것을 봤다 — 앱에서 이어 쓰라고 말하고, 브라우저에서 계속 쓰는 길은 작게 둔다. 누르면 풀린다. */
   //  2026-12-09 원준 «닫기 버튼 만들어 주고, 아무것도 안 누르면 10초 뒤에 자동으로 닫기 · 카운트다운 · 그 브라우저 탭만».
   //   window.close() 는 이 탭만 닫는다. 브라우저는 스크립트가 연 탭이거나 기록이 한 칸인 탭만 닫게 해 준다 — 못 닫았으면 단축키를 알려 준다.
-  //   올리는 중이면 세지 않는다(닫으면 올리기가 끊긴다) — 다 올라가면 그때부터 센다.
   function paintOpened(): HTMLElement[] {
-    upStat = el('p', { class: 'apg-note apg-up-stat', 'aria-live': 'polite', text: upLine() }) as HTMLElement;
     const say = el('p', { class: 'apg-body apg-count', 'aria-live': 'polite' }) as HTMLElement;
     const close = el('button', { class: 'btn btn-primary', type: 'button', text: AG_COPY.openedClose, 'data-act': 'close' }) as HTMLButtonElement;
-    const uploading = (): boolean => pageUploads > 0 && !up.uploadDone;
     const tryClose = (): void => {
       stopCount();
       try { window.close(); } catch (_) { /* 막힌 문맥 */ }
@@ -547,8 +523,6 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     };
     const count = (): void => {
       stopCount();
-      if (uploading()) { say.textContent = AG_COPY.openedWaitUp; close.disabled = true; countT = setInterval(() => { if (!uploading()) count(); }, 1000); return; }
-      close.disabled = false;
       let left = Math.max(1, Math.round((o.closeAfterMs ?? 10_000) / 1000));
       say.textContent = AG_COPY.openedCount(left);
       countT = setInterval(() => {
@@ -560,13 +534,12 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     close.onclick = () => tryClose();
     count();
     return [tile(), title(AG_COPY.openedTitle), say, el('div', { class: 'apg-acts' }, close) as HTMLElement,
-      line('apg-sub', link(AG_COPY.openedWeb, 'web', () => { destroy(); o.onUnlock?.('opened'); })), upStat];
+      line('apg-sub', link(AG_COPY.openedWeb, 'web', () => { destroy(); o.onUnlock?.('opened'); }))];
   }
 
   function paint(): void {
     if (step !== 'recv') stopDl();
     stopCount();
-    upStat = null;
     card.replaceChildren();
     card.dataset.step = opened ? 'opened' : step;
     const body = opened ? paintOpened()

@@ -26,7 +26,7 @@ export async function resolveSlackTokenSource(source: string | undefined, vault:
     const id = s.slice("member:".length).trim();
     if (!id) return { warning: "token_source 'member:' 뒤에 구성원 id 가 없습니다" };
     const tok = await vault.memberUserToken(id);
-    return tok ? { user_token: tok } : { warning: `구성원 '${id}' 의 Slack 연결이 없습니다 — [외부 앱 연결 ▸ Slack] 에서 다시 연결하거나 다른 관리자로 바꾸세요` };
+    return tok ? { user_token: tok } : { warning: `구성원 '${id}' 의 Slack 연결이 없습니다 — [가져오기 ▸ Slack] 에서 다시 연결하거나 다른 관리자로 바꾸세요` };
   }
   if (s === "bot" || s.startsWith("bot:")) {
     const want = s.startsWith("bot:") ? s.slice(4).trim() : "";

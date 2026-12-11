@@ -6,6 +6,20 @@ import type { RawItem } from "../../items/store.js";
 import { auditConnector, pgDeep, pgText } from "./mirror-common.js";
 import { stampSourceAudience, stampSourceVisibility } from "../source-vis-policy.js";
 
+/**
+ * (#5999) 자료 미러 훅 — 단위 관리 수집기의 실행 프로세스(connectors/run-sync)가 건다. 수집기가 넣는 자료를 수집 단위에 잇고
+ *  단위의 공개범위대로 여는 일을, 적재 경로(인입 정책 · 산출 정책 · 수집기 표식)를 그대로 둔 채 이 한 자리에서 한다.
+ *  · before — 자료 행을 건드리기 **전**에 부른다(잠금 순서 단위 → 자료). 돌려준 값이 그대로 after 로 간다(null 이면 after 를 안 부른다).
+ *  · after  — 자료가 들어간 뒤(같은 트랜잭션). 새 자료면 isInsert.
+ *  ⚠ 프로세스 전역이다 — 장수 게이트웨이에서 걸지 마라(동시 요청이 서로의 훅을 덮는다). 수집기 실행은 프로세스가 따로다.
+ */
+export interface SourceMirrorHook {
+  before(client: pg.PoolClient, it: RawItem, system: string): Promise<unknown>;
+  after(client: pg.PoolClient, token: unknown, src: { id: number; isInsert: boolean }): Promise<void>;
+}
+let _hook: SourceMirrorHook | null = null;
+export function setSourceMirrorHook(h: SourceMirrorHook | null): void { _hook = h; }
+
 // system → source.kind 매핑(표준 kind 준수 — SOURCE_KINDS). 그 외는 'other'(raw 에 system 보존).
 export function sourceKindOf(system: string): string {
   switch (system) {
@@ -38,6 +52,8 @@ function slackMessageChangeKey(text: string): string {
 //  external 좌표(source_external_uidx) ON CONFLICT. 본문 실변경 시에만 audit(노이즈 게이트 — knowledge 미러와 동일).
 //  🔴H1 redact — title/body/raw 평문 시크릿 마스킹. provenance=observed(외부 수집물). knowledge_search 에 자동 미포함(별 테이블).
 export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string): Promise<boolean> {
+  //  (#5999) 단위 관리 수집기의 실행이면 단위 행을 먼저 잡는다 — 자료 행보다 앞(잠금 순서 단위 → 자료).
+  const hookToken = _hook ? await _hook.before(client, it, system) : null;
   const instance = normalizeExternalInstance(it.provenance.instance);
   const kind = sourceKindOf(system);
   //  pgText·pgDeep — Postgres 가 못 받는 글자(NUL·외톨이 서로게이트)를 걷는다(#5040, mirror-common).
@@ -109,6 +125,8 @@ export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system:
     //   ⚠ 지금은 이 표시를 내는 커넥터가 없다(Zotero 개인 라이브러리는 #2202 에서 걷었다 — 연결 = 팀과 함께 쓰기).
     if (it.audience?.length) await stampSourceAudience(client, id, it.audience);
   }
+  //  (#5999) 단위에 잇고 단위의 공개범위대로 맞춘다 — 정책 도장 **뒤**라 단위 공개범위 ∩ 정책이 최종값이다.
+  if (_hook && hookToken != null) await _hook.after(client, hookToken, { id, isInsert });
 
   if (contentChanged) {
     const beforeSnap = isInsert ? null : { id, title: prevRow!.title, body_md: prevRow!.body_md };

@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import type { SessionState } from "../sessions/session-state.js";
-import { HANDOFF_CONTEXT_MAX, HANDOFF_PROMPT_MAX, sessionHandoffInput, sessionHandoffPrompt } from "./session-handoff.js";
+import { HANDOFF_CONTEXT_MAX, HANDOFF_PROMPT_MAX, handoffPlace, sessionHandoffInput, sessionHandoffPrompt } from "./session-handoff.js";
+import { readFileSync } from "node:fs";
 
 test("하네스 전환 프롬프트는 선택 설정과 이전 대화를 함께 넘긴다", () => {
   const out = sessionHandoffPrompt("codex", "antigravity", { "--model": "gemini-3.7-flash-high", "--effort": "high" }, "사용자: 계속해\nAI: 진행 중");
@@ -58,4 +59,30 @@ test("#4418 전환은 이름의 출처도 잇는다 — 받아 온 이름이라 
   for (const [stored, want] of [["agent", "agent"], ["human", "human"], ["rule", "rule"], ["id", "id"], [null, undefined], ["", undefined], ["???", "rule"]] as const) {
     assert.equal(sessionHandoffInput({ ...base, label_source: stored }, "codex", {}, "").labelSource, want, `출처 ${stored}`);
   }
+});
+
+// #6024 — 전환한 새 세션을 띄울 자리. 엣지 표: (원래 자리 × 화면이 보낸 값) → (띄울 자리, 옮기나)
+test("전환 자리: 안 보내면 원래 자리, 보내면 그 자리('' = 중앙)", () => {
+  const rows: Array<[string, unknown, string, boolean, string]> = [
+    ["", undefined, "", false, "옛 화면 · 중앙 세션 → 중앙 그대로"],
+    ["mac", undefined, "mac", false, "옛 화면 · 노드 세션 → 그 노드 그대로"],
+    ["mac", null, "mac", false, "null 은 «안 보냄» 과 같다"],
+    ["mac", 7, "mac", false, "문자열이 아닌 값은 무시한다"],
+    ["mac", "", "", true, "노드 세션을 중앙으로"],
+    ["", "mac", "mac", true, "중앙 세션을 노드로"],
+    ["mac", "mini", "mini", true, "다른 노드로"],
+    ["mac", " mac ", "mac", false, "같은 자리를 고르면 옮기지 않는다(공백 접기)"],
+    ["", "", "", false, "중앙에서 중앙"],
+  ];
+  for (const [source, requested, target, moved, why] of rows) {
+    assert.deepEqual(handoffPlace({ source, requested }), { target, moved }, why);
+  }
+});
+
+test("전환 라우트는 화면이 고른 자리를 쓰고, 옮길 때는 중앙의 «원래 세션이 있나» 확인을 건너뛴다", () => {
+  const src = readFileSync(new URL("../../src/terminal/routes.ts", import.meta.url), "utf8");
+  const at = src.indexOf('app.post("/api/ui/terminal/sessions/:id/handoff"');
+  const body = src.slice(at, src.indexOf("app.post(", at + 10));
+  assert.match(body, /handoffPlace\(\{ source, requested: b\.node \}\)/, "자리는 handoffPlace 가 정한다");
+  assert.match(body, /if \(!moved && !\(await canAttach\(id, me\)\)\)/, "옮기는 전환엔 중앙 tmux 확인을 하지 않는다");
 });

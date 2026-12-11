@@ -253,7 +253,8 @@ async function defaultClaimDeps(): Promise<ClaimDeps> {
   const rc = await import("../store/runtime-config.js");
   const base = await defaultStoreDeps();
   return {
-    hasCredential: async (id) => hasHeadlessCredential(await store.listMemberSecretsPublic(`member:${id}`)),
+    //  (#5999 «B 방식») Claude 세션 로그인도 자격이다 — 자료 정리 승인이 없어도 그 로그인으로 판이 돈다.
+    hasCredential: async (id) => hasHeadlessCredential(await store.listMemberSecretsPublic(`member:${id}`)) || (await claudeSessionLoginOf(id)) === true,
     policy: base.policy,
     //  감사 출처를 자동 채우기("headless-connect")와 가른다 — 둘 중 어느 길이 정했는지가 진단의 시작이다(리뷰 #4051).
     fillRunner: (memberId, actor) => rc.fillContextJobRunnerIfUnset(memberId, actor, "headless-claim"),
@@ -272,7 +273,80 @@ export interface HeadlessFailure {
   task_id: number;
 }
 
+/**
+ * 이 사람의 «자료 정리 승인» 이 필요한가 — 왜(#5999 결정 8: 구성원은 AI 로그인 한 번이면 된다).
+ *  stored = 이미 승인됨 · runner_covers = 워크스페이스 실행 계정(다른 사람)의 승인으로 돈다 ·
+ *  runner_not_ready = 실행 계정(다른 사람)의 승인이 없거나 실패 중 — 내가 승인해도 소용없다(그 사람이 해야 한다) ·
+ *  i_am_runner = 내가 실행 계정 · no_runner = 실행 계정이 없다(잡을 만든 사람 계정으로 돈다) ·
+ *  lane_names_me = 나를 실행 계정으로 적은 레인(증류기·분류기·관리기)이나 예약 작업이 켜져 있다 · failing = 저장된 승인이 실패하고 있다 ·
+ *  session_login = 내 계정으로 돌지만 내 Claude 세션 로그인으로 돈다(#5999 «B 방식» — 따로 승인할 것이 없다) ·
+ *  unknown = 나를 적은 레인·작업이 있는지 지금 못 읽었다 — 묻는 쪽으로 닫는다(필요한 사람에게 «필요 없음» 이라 말하는 것이 더 나쁘다).
+ */
+export type HeadlessNeedReason = "stored" | "session_login" | "runner_covers" | "runner_not_ready" | "i_am_runner" | "no_runner" | "lane_names_me" | "failing" | "unknown";
+
+/**
+ * (순수) 자료 정리(증류·분류·관리)는 실행 계정으로 돈다 — 증류기에 적은 계정 → 워크스페이스 실행 계정 → 잡을 만든 사람
+ *  (scheduler/actions/_headless.resolveJobRunner). 그래서 **내 계정으로 돌 일이 없는 구성원에게는 두 번째 승인을 묻지 않는다.**
+ *  종전에는 수집을 켜는 사람마다 승인을 받게 했다 — 그 승인이 쓰이지 않는 사람에게도.
+ */
+export function headlessNeedOf(o: {
+  me: string; connected: boolean; failing: boolean;
+  /** 워크스페이스 실행 계정(없으면 null). */
+  runner: string | null;
+  /** 그 실행 계정의 이 하네스 승인이 살아 있나 — 모르면 null(닫힌 쪽: 준비되지 않은 것으로 읽는다). */
+  runnerReady: boolean | null;
+  /**
+   * 나를 실행 계정으로 **명시한** 켜진 것의 수 — 레인(증류기·분류기·관리기)의 requester 와 예약 작업의 params.requester.
+   *  둘 다 워크스페이스 실행 계정보다 앞선다(resolveJobRunner 의 explicit). 못 읽었으면 null.
+   */
+  lanesNamingMe: number | null;
+  /**
+   * (#5999 «B 방식») 내 Claude 세션 로그인이 있고 워크스페이스가 그것으로 자료 정리를 돌리게 했나 — 그러면 내 계정으로 도는 일도
+   *  따로 승인할 것이 없다. 모르거나(null) 없으면(false) 종전 판정. claude 만 해당한다.
+   */
+  sessionLogin?: boolean | null;
+  /**
+   * 승인 없이(세션 로그인으로) 돈 내 작업이 **최근에 자격 때문에 실패했고 그 뒤 성공이 없다** — 그러면 «세션 로그인으로 돈다» 고
+   *  말하지 않는다(격리 리뷰 2026-12-10: 세션 로그인의 토큰이 판에서 받아들여지는지는 실제로 재지 못한 길이다. 실패하는데 화면이
+   *  «따로 연결하지 않아도 됩니다» 라고 하면 그 사람은 고칠 길을 모른다). 종전 판정으로 내려가 승인을 권한다.
+   */
+  sessionFailing?: boolean;
+}): { needed: boolean; reason: HeadlessNeedReason } {
+  if (o.connected) return o.failing ? { needed: true, reason: "failing" } : { needed: false, reason: "stored" };
+  //  내 계정으로 도는 경우(모름 포함) — 세션 로그인이 있으면 그것으로 돈다. 그 길이 실패하고 있으면 아니다.
+  const runsAsMe = o.lanesNamingMe == null || o.lanesNamingMe > 0 || !o.runner || o.runner === o.me;
+  if (runsAsMe && o.sessionLogin === true && !o.sessionFailing) return { needed: false, reason: "session_login" };
+  if (o.lanesNamingMe == null) return { needed: true, reason: "unknown" };
+  if (o.lanesNamingMe > 0) return { needed: true, reason: "lane_names_me" };
+  if (!o.runner) return { needed: true, reason: "no_runner" };
+  if (o.runner === o.me) return { needed: true, reason: "i_am_runner" };
+  return o.runnerReady === true ? { needed: false, reason: "runner_covers" } : { needed: false, reason: "runner_not_ready" };
+}
+
+/**
+ * (#5999 «B 방식») 이 구성원에게 자료 정리에 빌려 줄 수 있는 Claude 세션 로그인이 있나 — true · false · 모름(null).
+ *  공용 계정(이 서버에 Claude 계정이 하나뿐인 박스 · 맥 키체인)은 «그 사람의 로그인» 이 아니라 false 다(빌려 주지도 않는다 —
+ *  terminal/session-login-lease 와 같은 선). 워크스페이스가 껐으면 false.
+ */
+export async function claudeSessionLoginOf(memberId: string, allowed?: boolean): Promise<boolean | null> {
+  try {
+    if (allowed === false) return false;
+    if (allowed === undefined) {
+      const { sessionLoginLeaseAllowed } = await import("../../node/sandbox-credentials.js");
+      if (!(await sessionLoginLeaseAllowed())) return false;
+    }
+    const { aiAccountStatus } = await import("../../terminal/profiles.js");
+    const rows = await aiAccountStatus({ userId: memberId, email: "", scopes: [], projects: [] } as never);
+    const row = rows.find((a) => a.key === "claude");
+    if (!row || row.scope === "shared") return false;
+    return row.loggedIn;
+  } catch { return null; }
+}
+
 export interface HeadlessRow {
+  /** (#5999) 이 사람의 승인이 필요한가 · 왜 — 화면과 연결 스킬이 이것으로 «묻나 · 안 묻나» 를 가른다. */
+  needed: boolean;
+  need_reason: HeadlessNeedReason;
   key: HeadlessLoginHarness;
   label: string;
   kind: string;
@@ -296,6 +370,8 @@ export interface HeadlessStatus {
   };
   /** 이 사람이 실행 멤버를 바꿀 수 있나(관리자). 화면이 안내 문구를 가른다. */
   can_set_runner: boolean;
+  /** (#5999 «B 방식») 이 워크스페이스가 Claude 세션 로그인으로 자료 정리를 돌리게 했나(기본 켬 — org_context_job_session_login_set). */
+  session_login_allowed: boolean;
 }
 
 interface FailureRowRaw { id: number; harness: string | null; finished_at: string | Date | null; reason: string | null; auth_label: string | null }
@@ -369,11 +445,88 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
       name = m ? (m.use_nickname && m.nickname ? m.nickname : m.display_name) || m.id : null;
     } catch { /* 이름은 덤이다 */ }
   }
+  //  (#5999) 이 사람의 승인이 필요한가 — 실행 계정이 다른 사람이면 그 사람의 승인 상태, 그리고 나를 실행 계정으로 적은 레인.
+  const runnerCreds = member && member !== user.memberId
+    ? await store.listMemberSecretsPublic(`member:${member}`).catch(() => null) : null;
+  const runnerFailures = member && member !== user.memberId && runnerCreds
+    ? pickFailures(await recentFailures(member).catch(() => []), Object.fromEntries(HEADLESS_LOGIN_HARNESSES.map((h) => {
+      const c = headlessCredentialRow(runnerCreds, h);
+      return [h, c?.has_secret && c.updated_at ? new Date(c.updated_at as unknown as string).toISOString() : null];
+    }))) : {};
+  //  (#5999 «B 방식») Claude 세션 로그인 — 내 것, 그리고 실행 계정이 다른 사람이면 그 사람 것. 서로 독립이라 함께 묻는다(화면이 자주 읽는다).
+  const sessionAllowed = await import("../../node/sandbox-credentials.js").then((m) => m.sessionLoginLeaseAllowed()).catch(() => false);
+  const [lanesNamingMe, mySession, runnerSession, lastOk] = await Promise.all([
+    lanesNaming(user.memberId).catch(() => null),
+    claudeSessionLoginOf(user.memberId, sessionAllowed),
+    member && member !== user.memberId ? claudeSessionLoginOf(member, sessionAllowed) : Promise.resolve(null),
+    lastSuccessAt(user.memberId),
+  ]);
   return {
-    harnesses: rowsBase.map((r) => ({ ...r, failure: failures[r.key] ?? null })),
+    harnesses: rowsBase.map((r) => {
+      const failure = failures[r.key] ?? null;
+      const rc0 = runnerCreds ? headlessCredentialRow(runnerCreds, r.key) : null;
+      const need = headlessNeedOf({
+        me: user.memberId, connected: r.connected, failing: !!failure, runner: member,
+        //  실행 계정의 준비 — 저장된 승인이 있으면 판은 늘 그것을 먼저 쓴다: 그 승인이 실패 중이면 세션 로그인이 있어도 준비가 아니다.
+        runnerReady: !runnerCreds ? (r.key === "claude" && runnerSession === true ? true : null)
+          : rc0?.has_secret ? !runnerFailures[r.key] : (r.key === "claude" && runnerSession === true),
+        lanesNamingMe,
+        sessionLogin: r.key === "claude" ? mySession : false,
+        sessionFailing: !r.connected && sessionFailingOf(failure, lastOk, Date.now()),
+      });
+      return { ...r, failure, needed: need.needed, need_reason: need.reason };
+    }),
     runner: { member, name, source, is_me: member === user.memberId },
     can_set_runner: user.isAdmin,
+    session_login_allowed: sessionAllowed,
   };
+}
+
+/** 자격 실패를 «지금도 실패 중» 으로 보는 창 — 이보다 오래된 실패는 지난 일로 본다(연결 전의 옛 «자격 없음» 이 영영 따라다니지 않게). */
+export const SESSION_FAIL_WINDOW_MS = 24 * 60 * 60_000;
+/**
+ * (순수) 승인 없이 돈 작업이 지금도 자격 때문에 실패하고 있나 — 가장 최근 자격 실패가 하루 안이고, 그 뒤에 성공한 작업이 없다.
+ *  한 번이라도 그 뒤에 성공했으면 풀린다(세션 로그인으로 실제로 돈 것이다).
+ */
+export function sessionFailingOf(failure: { at?: string | null } | null | undefined, lastOkIso: string | null, now: number): boolean {
+  const at = failure?.at ? new Date(failure.at).getTime() : NaN;
+  if (!Number.isFinite(at)) return false;
+  if (now - at > SESSION_FAIL_WINDOW_MS) return false;
+  const ok = lastOkIso ? new Date(lastOkIso).getTime() : NaN;
+  return !(Number.isFinite(ok) && ok > at);
+}
+/** 이 구성원 이름으로 돈 작업이 마지막으로 성공한 때(없거나 못 읽으면 null). */
+async function lastSuccessAt(memberId: string): Promise<string | null> {
+  try {
+    const { itemsPool } = await import("../../db/client.js");
+    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND finished_at > now() - interval '30 days'`, [memberId]);
+    const v = r.rows[0]?.at;
+    return v ? new Date(v as string).toISOString() : null;
+  } catch { return null; }
+}
+
+/**
+ * 이 구성원을 실행 계정으로 **명시한** 켜진 것의 수 — 레인(증류기 · 분류기 · 관리기)의 requester 와 예약 작업(org_cron)의 params.requester.
+ *  둘 다 워크스페이스 실행 계정보다 앞선다(scheduler/actions/_headless — explicitRunner(레인, 잡) → resolveJobRunner). 격리 리뷰 2026-12-10 B1:
+ *  레인만 세면 «잡에 계정을 박아 둔» 배포에서 그 사람 계정으로 도는데 «필요 없음» 이라 말한다.
+ *  레인은 저장 때 다듬지 않는 표가 있어 btrim 으로 견준다(auth-failure-response.stopLanes 와 같은 규칙).
+ *  표·칸이 없는 배포(42P01 · 42703)만 0 으로 센다 — 그 밖의 실패는 **던진다**(부른 쪽이 «모름 → 묻는다» 로 닫는다).
+ */
+async function lanesNaming(memberId: string): Promise<number> {
+  const { itemsPool } = await import("../../db/client.js");
+  const count = async (sql: string): Promise<number> => {
+    try { return Number((await itemsPool.query(sql, [memberId])).rows[0]?.n ?? 0); }
+    catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === "42P01" || code === "42703") return 0;
+      throw e;
+    }
+  };
+  const ns = await Promise.all([
+    ...["org_distiller", "org_classifier", "org_manager"].map((t) => count(`SELECT count(*)::int AS n FROM ${t} WHERE enabled AND btrim(requester) = $1`)),
+    count(`SELECT count(*)::int AS n FROM org_cron WHERE enabled AND btrim(params->>'requester') = $1`),
+  ]);
+  return ns.reduce((a, b) => a + b, 0);
 }
 
 // ── 실패 알림 ────────────────────────────────────────────────────────────────
@@ -393,7 +546,7 @@ export function headlessNotice(o: { harness: string; reason: "no_credential" | "
   return {
     title: "사람 없이 도는 작업이 멈췄어요",
     body: o.reason === "no_credential"
-      ? `증류·점검 같은 자동 작업을 내 ${name} 계정으로 돌려야 하는데, 연결된 자격이 없어 실행하지 못했어요. 내 AI 계정에서 [연결]을 누르면 다시 돕니다.`
+      ? `증류·점검 같은 자동 작업을 내 ${name} 계정으로 돌려야 하는데, 쓸 수 있는 로그인이 없어 실행하지 못했어요. 내 AI 계정에서 ${name} 에 로그인하면 다시 돕니다.`
       : `증류·점검 같은 자동 작업이 내 ${name} 계정 인증에 실패해 멈췄어요${o.label ? `(${o.label})` : ""}. 내 AI 계정에서 다시 연결해 주세요.`,
     href: HEADLESS_NOTICE_HREF,
     dedupe_key: `headless-cred:${o.harness}:${o.reason}`,

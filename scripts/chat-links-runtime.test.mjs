@@ -113,16 +113,18 @@ t("U6 하네스 코드 색(256색 105·153) → 파랑이 아닌 코드 색 · �
   assert.equal(base.extendedAnsi, undefined);
   assert.equal(th.extendedAnsi[69 - 16], undefined);
 });
-t("W5 지식은 [지식] 칸에서 — 곁칸이 답 글·터미널의 지식 주소를 openKnowledgeAt 으로, [지식] 칸이 신호를 듣는다", () => {
+t("W5 지식은 곁칸에서 — 답 글·터미널의 지식 주소를 openKnowledgeAt 으로(#5577 문서마다 [지식 문서] 탭), [지식] 목록도 같은 길(KDOC_EVT)", () => {
   const pn = src("web/v2/panes.ts");
   //  2026-12-06 우리 화면 링크는 한 판정(ourLinkRun)을 탄다 — 지식은 [지식] 칸, 못 열면(프로젝트 없는 화면) 셸로(웹 칸 아님).
   //   칸까지 이어졌는지는 pane-our-link-runtime L4 가 셸을 세워 본다.
   assert.match(pn, /case 'knowledge': return \(\) => \{ if \(!openKnowledgeAt\(plan\.name\)\) shellGo\(abs, '#\/k\/' \+ encodeURIComponent\(plan\.name\)\); \};/);
   assert.match(pn, /const ours = ourLinkRun\(d\.url\);\n\s+if \(ours\) \{ ack\(\); window\.setTimeout\(ours, 0\); return; \}/);
   assert.match(pn, /const ours = ourLinkRun\(link\.url\);\n\s+if \(ours\) \{ d\.handled = true; window\.setTimeout\(ours, 0\); return; \}/);
+  //  #5577 목록 줄은 셸에 «문서 탭으로» 를 부탁하고(곁칸 한 벌 안에서만), 셸이 그 신호로 openKnowledgeAt 을 부른다.
   const pk = src("web/v2/panes-knowledge.ts");
-  assert.match(pk, /ctx\.paneRoot\(\)\.addEventListener\(KN_OPEN_EVT, onKnOpen\);/);
-  assert.match(pk, /const pending = knPending\.get\(ctx\.paneRoot\(\)\);/);
+  assert.match(pk, /ctx\.paneRoot\(\)\.dispatchEvent\(new CustomEvent\(KDOC_EVT, \{ detail: \{ name: k\.name, title: k\.title \|\| '' \} \}\)\);/);
+  assert.match(pn, /wrap\.addEventListener\(KDOC_EVT, onKdoc\);/);
+  assert.match(pn, /wrap\.removeEventListener\(KDOC_EVT, onKdoc\);/);
 });
 t("W6 답 글 링크 우클릭 — 경로·파일 이름·지식 이름·링크 복사", () => {
   const cv = src("web/chat-view.ts");

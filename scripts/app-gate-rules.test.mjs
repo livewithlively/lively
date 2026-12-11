@@ -71,6 +71,8 @@ const { gatePlan, gateProgress, nextGateStep, parseInviteEmails, readGateSaved, 
 //  새 함수는 이름으로 꺼낸다 — 고치기 전 코드에는 없어서, 없으면 그 행이 «함수가 아니다» 로 빨갛게 떨어진다.
 const { readGateUpload, dlFace, fmtBytes, installSteps, PID_RE, DL_WAIT_MS } = M;
 const { installArt, wsInitial, gateTitle, readWebChosen, markWebChosen, WEB_CHOSEN_KEY, unlockDest } = M;
+//  2026-12-10 — 파일 올리기가 앱의 처음 설정으로 갔다. 그 화면이 진행에 올린 수를 얹는 규칙.
+const { uploadProgress, laterUpload } = M;
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -209,6 +211,46 @@ t("T8 경계 — 앞선 수와 정확히 같으면 이 탭의 «끝» 이 이긴
   assert.equal(gateProgress("install", prior, { uploaded: 4, uploadDone: true }).state.uploaded, 5);
 });
 
+// ── 2026-12-10 원준 «파일 올리는 것도 앱에 들어가서» — 앱의 파일 올리기 단계가 진행에 남기는 것 ──
+t("FP1 ★ 앞선 진행이 없다 — 받기를 누른 뒤의 장면(name)으로 적고 올린 수를 얹는다", () => {
+  assert.deepEqual(uploadProgress(null, { uploaded: 2, uploadDone: false }), { scene: "name", state: { scene: "name", uploaded: 2, uploadDone: false } });
+  assert.deepEqual(uploadProgress(undefined, { uploaded: 2, uploadDone: true }), { scene: "name", state: { scene: "name", uploaded: 2, uploadDone: true } });
+});
+t("FP2 ★ 앞선 진행의 다른 칸(웹 모달의 자리 · 이름)은 그대로 둔다 — 올린 파일 칸만 얹는다", () => {
+  const prior = { scene: "name", state: { scene: "name", name: "김하나", nameSet: true, gate: { step: "handoff", slide: 0 } } };
+  assert.deepEqual(uploadProgress(prior, { uploaded: 2, uploadDone: false }),
+    { scene: "name", state: { scene: "name", name: "김하나", nameSet: true, gate: { step: "handoff", slide: 0 }, uploaded: 2, uploadDone: false } });
+  assert.deepEqual(prior.state, { scene: "name", name: "김하나", nameSet: true, gate: { step: "handoff", slide: 0 } }, "받은 진행을 고쳐 썼다");
+});
+t("FP3 ★ 올린 파일 수는 줄이지 않는다 — 앞선 진행의 수가 크면 그 수와 그 «끝» 을 지킨다", () => {
+  const prior = { scene: "name", state: { scene: "name", uploaded: 5, uploadDone: true } };
+  assert.deepEqual(uploadProgress(prior, { uploaded: 2, uploadDone: false }).state, { scene: "name", uploaded: 5, uploadDone: true });
+  assert.deepEqual(uploadProgress(prior, { uploaded: 6, uploadDone: false }).state, { scene: "name", uploaded: 6, uploadDone: false }, "더 올렸는데 앞선 «끝» 이 남았다");
+});
+t("FP4 경계 — 앞선 수와 정확히 같으면 이 화면의 «끝» 이 이긴다(하나 적으면 앞선 것이 이긴다)", () => {
+  const prior = { scene: "name", state: { scene: "name", uploaded: 3, uploadDone: false } };
+  assert.deepEqual(uploadProgress(prior, { uploaded: 3, uploadDone: true }).state, { scene: "name", uploaded: 3, uploadDone: true });
+  assert.deepEqual(uploadProgress(prior, { uploaded: 2, uploadDone: true }).state, { scene: "name", uploaded: 3, uploadDone: false });
+});
+t("FP5 ★ 더 나아간 사람의 장면을 되돌리지 않는다", () => {
+  const prior = { scene: "ai", state: { scene: "ai", name: "김하나" } };
+  assert.deepEqual(uploadProgress(prior, { uploaded: 1, uploadDone: false }), { scene: "ai", state: { scene: "ai", name: "김하나", uploaded: 1, uploadDone: false } });
+});
+t("FP6 ★ 올린 것이 없으면 올린 파일 칸을 만들지 않는다(앞선 것도 없을 때)", () => {
+  assert.deepEqual(uploadProgress(null, { uploaded: 0, uploadDone: false }), { scene: "name", state: { scene: "name" } });
+  const prior = { scene: "name", state: { scene: "name", gate: { step: "install", slide: 0 } } };
+  assert.deepEqual(uploadProgress(prior, { uploaded: 0, uploadDone: true }).state, { scene: "name", gate: { step: "install", slide: 0 } });
+});
+t("FM1 더 나아간 쪽 — 수가 큰 쪽, 같으면 끝난 쪽. 둘 다 0 이면 «올린 것 없음»", () => {
+  const z = { uploaded: 0, uploadDone: false };
+  assert.deepEqual(laterUpload(z, z), z);
+  assert.deepEqual(laterUpload(z, { uploaded: 2, uploadDone: true }), { uploaded: 2, uploadDone: true });
+  assert.deepEqual(laterUpload({ uploaded: 3, uploadDone: false }, { uploaded: 2, uploadDone: true }), { uploaded: 3, uploadDone: false }, "더 고른 쪽이 아직 올라가는 중이면 끝이 아니다");
+  //  경계 — 같은 수
+  assert.deepEqual(laterUpload({ uploaded: 2, uploadDone: false }, { uploaded: 2, uploadDone: true }), { uploaded: 2, uploadDone: true });
+  assert.deepEqual(laterUpload({ uploaded: 2, uploadDone: true }, { uploaded: 2, uploadDone: false }), { uploaded: 2, uploadDone: true });
+});
+
 t("G 올린 파일 읽기 — 수가 없거나 0 · 음수 · 글자면 «올린 것 없음», 수 없이 끝만 있으면 끝이 아니다, 소수는 내림", () => {
   assert.deepEqual(readGateUpload({ uploaded: 3, uploadDone: true }), { uploaded: 3, uploadDone: true });
   assert.deepEqual(readGateUpload({ uploaded: 3 }), { uploaded: 3, uploadDone: false });
@@ -296,6 +338,8 @@ t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화�
   const mac = installSteps("mac"), win = installSteps("win");
   assert.equal(mac.length, 2); assert.equal(win.length, 2);
   assert.match(mac[0].t, /\.dmg/); assert.match(mac[1].t, /Applications/, "맥의 둘째 줄이 설치 창의 폴더 이름을 말하지 않는다");
+  //  2026-12-10 원준 «다운 받은 앱을 내가 따로 … 찾아서» — 첫 줄이 받은 파일이 어디 있는지 말한다
+  for (const x of [mac[0].t, win[0].t]) assert.match(x, /브라우저의 다운로드 목록/, x);
   assert.doesNotMatch(mac.map((x) => x.t).join(" "), /Setup|\.exe/);
   assert.match(win[0].t, /Lively-Setup/); assert.doesNotMatch(win.map((x) => x.t).join(" "), /\.dmg|Applications|응용 프로그램/);
   assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), null);

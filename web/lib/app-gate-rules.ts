@@ -15,7 +15,7 @@
 
 /** 문 상태 — null = 대상 아님(셀프호스트 · 이 정책 전의 멤버십 · 스위치 꺼짐 · 못 읽음). */
 export type GateState = 'pending' | 'done' | null;
-/** 웹 모달의 장면. recv = 받는 중(받은 양 + 파일 올리기) · install = 설치 안내 · handoff = [라이블리 열기] 를 누른 뒤 — 앱이 열리기를 기다리는 장면. */
+/** 웹 모달의 장면. recv = 받는 중(받은 양) · install = 설치 안내 · handoff = [라이블리 열기] 를 누른 뒤 — 앱이 열리기를 기다리는 장면. */
 export type GateStep = 'invite' | 'get' | 'recv' | 'install' | 'handoff';
 export const GATE_STEPS: readonly GateStep[] = ['invite', 'get', 'recv', 'install', 'handoff'];
 /** 옛 저장 꼴의 장면 이름 → 지금 장면. 종전 «설치 안내(intro)» 는 받기를 이미 누른 자리라 설치 안내로 읽는다. */
@@ -103,7 +103,7 @@ export function readPrior(raw: unknown): PriorProgress | null {
   return { scene: o.scene, state: o.state as Record<string, unknown> };
 }
 
-/** 받는 동안 올린 파일 — 고른 수(새로 줄 선 것 + 이미 올려 건너뛴 것)와 «다 올라갔나». 앱의 연결 화면이 끝낼 때 이 값으로 정리 지시의 갈래를 정한다. */
+/** 올린 파일 — 고른 수(새로 줄 선 것 + 이미 올려 건너뛴 것)와 «다 올라갔나». 앱의 처음 설정 첫 단계가 남기고(2026-12-10 — 종전엔 웹 모달), 끝낼 때 이 값으로 정리 지시의 갈래를 정한다. */
 export interface GateUpload { uploaded: number; uploadDone: boolean }
 /** 진행 상태에서 올린 파일 칸을 읽는다 — 모양이 아니면 «올린 것 없음». */
 export function readGateUpload(state: unknown): GateUpload {
@@ -126,6 +126,24 @@ export function gateProgress(step: GateStep, prior?: PriorProgress | null, up?: 
   if (prior && !BEFORE_ANSWER.includes(prior.scene)) return { scene: prior.scene, state: { ...prior.state, ...upload, gate } };
   const scene = step === 'invite' || step === 'get' ? 'intro' : 'name';
   return { scene, state: { ...(prior?.state ?? {}), ...upload, scene, gate } };
+}
+
+/**
+ * 앱의 처음 설정(파일 올리기 단계)이 서버에 남길 진행 — **올린 파일 칸만** 얹는다(2026-12-10 원준 «파일 올리는 것도 앱에 들어가서»).
+ *  앞선 진행의 장면과 다른 칸(웹 모달의 자리 gate 등)은 그대로 둔다. 앞선 진행이 없으면 받기를 누른 뒤의 장면(name)으로 적는다(gateProgress 와 같은 자리).
+ *  ⚠ 올린 파일 수는 **줄이지 않는다**(gateProgress 와 같은 규칙) — 큰 쪽을 지키고, 그 «끝» 도 큰 쪽 것을 따른다.
+ */
+export function uploadProgress(prior: PriorProgress | null | undefined, up: GateUpload): { scene: string; state: Record<string, unknown> } {
+  const was = readGateUpload(prior?.state);
+  const uploaded = Math.max(was.uploaded, up.uploaded);
+  const upload = uploaded > 0 ? { uploaded, uploadDone: up.uploaded >= was.uploaded ? up.uploadDone : was.uploadDone } : {};
+  if (prior) return { scene: prior.scene, state: { ...prior.state, ...upload } };
+  return { scene: 'name', state: { scene: 'name', ...upload } };
+}
+/** 두 «올린 파일» 가운데 더 나아간 쪽 — 수가 큰 쪽, 같으면 끝난 쪽(끝낼 때 이 화면이 아는 값과 서버에 적힌 값을 맞춘다). */
+export function laterUpload(a: GateUpload, b: GateUpload): GateUpload {
+  if (a.uploaded !== b.uploaded) return a.uploaded > b.uploaded ? a : b;
+  return a.uploadDone ? a : b;
 }
 
 // ── 받는 중 — 받은 양을 무엇으로 보일까 ──────────────────────────────────────────
@@ -180,14 +198,15 @@ export interface InstallStep { t: string }
  *    폴더 이름은 그 창에 적힌 대로 쓴다(Applications — 설치 창의 바로 가기는 한글 맥에서도 이 이름이다).
  *  · 윈도우: 설치기는 한 번 실행하면 끝난다(desktop/package.json nsis.oneClick) — «설치 창의 안내를 따라» 같은 걸음이 없다.
  *  · 그 밖(리눅스 · 모름): 받는 곳에서 고른 파일을 설치한다.
+ *  · 첫 줄은 파일이 **어디 있는지**(브라우저의 다운로드 목록) 말한다 — 웹 화면은 받은 파일을 대신 실행해 줄 수 없다(2026-12-10 원준).
  */
 export function installSteps(os: 'mac' | 'win' | 'linux' | null): InstallStep[] {
   if (os === 'mac') return [
-    { t: '내려받은 Lively .dmg 파일을 엽니다.' },
+    { t: '브라우저의 다운로드 목록에서 Lively .dmg 파일을 엽니다.' },
     { t: 'Lively를 Applications 폴더로 끌어다 놓습니다.' },
   ];
   if (os === 'win') return [
-    { t: '내려받은 Lively-Setup 파일을 실행합니다.' },
+    { t: '브라우저의 다운로드 목록에서 Lively-Setup 파일을 엽니다.' },
     { t: '설치가 끝나면 아래 버튼을 누릅니다.' },
   ];
   return [

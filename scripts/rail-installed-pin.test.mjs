@@ -69,13 +69,14 @@ check(/installedAppId: \(\) => \{ const t = tabsApi\?\.current\(\); return t && 
 
 //  #5550(원준 2026-11-16 «고정 앱을 <홈>, <수집·증류> 이거만 · 최근 앱도 처음엔 아무것도 안 뜨게 · 우클릭에 독에서 삭제») —
 //   자료를 내리고 수집·증류를 홈 바로 뒤에 기기당 한 번 고정한다. #2423 청소 뒤에 돌고, 정본이 도착하면 그 한 번만 정본에도 끼운다.
+//  #6065(원준 2026-12-10 «외부 앱 연결 격상 · 수집·증류 격하») — 그 자리는 이제 가져오기(connect)다. 수집·증류도 내린다. 표식 키를 새로 해 한 번 더 돈다.
 {
   const railTs = read("web/v2/rail.ts");
   const initAt = railTs.indexOf("if (!localStorage.getItem(SRC_UNPIN_STORE))"), pinAt = railTs.indexOf("if (!localStorage.getItem(CTX_PIN_STORE))");
-  check(initAt > 0 && pinAt > initAt && /const CTX_PIN_STORE = deviceStore\('lively_v2_rail_ctx_pinned_5550'\);/.test(railTs),
-    "C1 수집·증류 고정은 기기당 한 번 · #2423 청소 뒤에 돈다");
-  check(/const out = list\.filter\(\(k\) => k !== 'sources'\);/.test(railTs) && /out\.splice\(h >= 0 \? h \+ 1 : 0, 0, CTX_PIN_KEY\);/.test(railTs),
-    "C2 자료는 내려가고 수집·증류는 홈 바로 뒤(홈이 없으면 맨 앞)");
+  check(initAt > 0 && pinAt > initAt && /const CTX_PIN_STORE = deviceStore\('lively_v2_rail_import_pinned_6065'\);/.test(railTs) && /const CTX_PIN_KEY = 'connect';/.test(railTs),
+    "C1 가져오기 고정은 기기당 한 번 · #2423 청소 뒤에 돈다");
+  check(/const out = list\.filter\(\(k\) => k !== 'sources' && k !== 'context'\);/.test(railTs) && /out\.splice\(h >= 0 \? h \+ 1 : 0, 0, CTX_PIN_KEY\);/.test(railTs),
+    "C2 자료 · 수집·증류는 내려가고 가져오기는 홈 바로 뒤(홈이 없으면 맨 앞)");
   check(/const pinNow = pinnedCtxThisLoad;\n\s*pinnedCtxThisLoad = false;\n\s*if \(pinNow\)/.test(railTs),
     "C3 정본이 도착하면 이번 로드에 처음 고정한 경우에만 정본에도 끼운다");
   check(!/seedRecent|SEED_APPS|SRC_PIN_STORE/.test(railTs), "C4 #5319 의 최근 칸 씨앗 · 자료 고정은 걷혔다");

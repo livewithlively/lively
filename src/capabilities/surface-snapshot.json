@@ -833,7 +833,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "1a057888cc7535c5"
+  "input_hash": "ae99c8a807da02ed"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1214,7 +1214,7 @@
   "rest": [
    "POST /api/ui/org/collector-presets"
   ],
-  "input_hash": "d4d5431151b320f2"
+  "input_hash": "b0bef97ff61d9bfb"
  },
  {
   "name": "org_collector_preset_remove",
@@ -1314,7 +1314,7 @@
   "rest": [
    "POST /api/ui/org/distillers"
   ],
-  "input_hash": "956e70dc90f98370"
+  "input_hash": "87c86c26dc67641f"
  },
  {
   "name": "org_distiller_remove",
@@ -1553,7 +1553,7 @@
   "rest": [
    "POST /api/ui/me/liv-profile"
   ],
-  "input_hash": "aae7e7b31cf119b7"
+  "input_hash": "e8ea89a67c829c77"
  },
  {
   "name": "me_liv_profile_get",
@@ -1994,7 +1994,7 @@
   "rest": [
    "POST /api/ui/org/db-source"
   ],
-  "input_hash": "701b633e500d3ce4"
+  "input_hash": "a56022bb9074ebde"
  },
  {
   "name": "org_db_source_access",
@@ -4162,7 +4162,7 @@
   "rest": [
    "POST /api/ui/me/asks/open/secret"
   ],
-  "input_hash": "05ba00360ed1908b"
+  "input_hash": "93bb28428b96d748"
  },
  {
   "name": "me_liv_ask_secret",
@@ -4172,7 +4172,7 @@
   "rest": [
    "POST /api/ui/me/liv-secret-ask"
   ],
-  "input_hash": "05ba00360ed1908b"
+  "input_hash": "93bb28428b96d748"
  },
  {
   "name": "session_ask_choice",
@@ -4403,6 +4403,16 @@
    "POST /api/ui/member-ai-connectors/policy"
   ],
   "input_hash": "b192b6b4091c9508"
+ },
+ {
+  "name": "org_context_job_session_login_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/context-job/session-login"
+  ],
+  "input_hash": "73090e904240d18d"
  },
  {
   "name": "preview_env_list",
@@ -5323,6 +5333,26 @@
    "GET /api/ui/org/connect-status"
   ],
   "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_connect_route_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/connect/route"
+  ],
+  "input_hash": "eda5aed230108fa0"
+ },
+ {
+  "name": "me_connect_tools_set",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/tools"
+  ],
+  "input_hash": "f48572336db7e32a"
  },
  {
   "name": "app_instance_list",

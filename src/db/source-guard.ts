@@ -8,6 +8,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { parse } from "pg-connection-string";
 import { isBlockedIp } from "../net/ssrf.js";
+import { isLivelyVaultRef, livelyRefOf, parseSecretRef } from "./secret-ref.js";
 
 export interface ConnInspect {
   host: string | null;
@@ -37,6 +38,21 @@ export function hostOfUrl(url: string): string | null {
   return inspectConnString(url).host;
 }
 
+/**
+ * DB 소스의 **접속 호스트 한 벌**(#5999) — 드라이버에 맞는 파서로 읽어 소문자 · 끝 점 · IPv6 대괄호를 걷는다. 없으면 null.
+ *  금고의 비밀번호는 이 값에 묶인다: 사람이 카드에서 본 호스트(asks/kinds/secret.ts) · 금고에 적는 호스트(source-password.ts) ·
+ *  접속할 때 견주는 호스트(sources.ts · mysql-engine.ts) · 주소가 바뀌었나(db-sources.ts)가 **모두 이 함수 하나**를 쓴다 —
+ *  자리마다 다르게 읽으면 «같은 호스트» 의 뜻이 어긋난다.
+ */
+export function sourceHostOf(driver: string | null | undefined, url: string | null | undefined): string | null {
+  if (typeof url !== "string" || !url.trim()) return null;
+  let h: string | null | undefined;
+  try { h = driver === "mysql" ? inspectMysqlUrl(url).host : inspectConnString(url).host; } catch { return null; }
+  if (typeof h !== "string") return null;
+  const n = h.trim().replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  return n || null;
+}
+
 // host 가 사설/메타데이터 대역인지(SSRF). IP 리터럴은 즉시, 도메인은 resolve 후.
 //  멀티앤서: A 레코드 중 '하나라도' 사설이면 차단(pg 기본 lookup 이 사설 응답을 고를 수 있어 fail-closed).
 //  resolve 실패/결과 없음 = true(fail-closed).
@@ -57,8 +73,41 @@ export async function isHostBlocked(host: string, allowedHosts: string[] = []): 
 
 // 시크릿 참조(auth_ref — env 이름 · gcp-sm: · aws-sm:, #1764)가 운영자 화이트리스트에 있는지. deny-all 기본.
 //  문자열 그대로 비교한다 — 같은 시크릿이라도 꼴이 다르면 다른 항목(운영자가 적은 그대로만 연다).
+//  ⚠ lively: 꼴(#5999)은 이 목록으로 판정하지 않는다 — 소스가 참조를 써도 되는지는 아래 secretRefVerdict 로 본다.
 export function isSecretRefAllowed(ref: string, allowed: string[]): boolean {
   return allowed.includes(ref);
+}
+
+/**
+ * 이 소스가 이 auth_ref 를 써도 되는가(#5999) — 등록(org_db_source_upsert)과 접속 조립(sources.ts · mysql-engine.ts)이 같은 판정을 쓴다.
+ *  · lively:<이름> — 허용 목록을 보지 않는다. 그 목록은 auth_ref 가 인프라 환경변수 · 남의 시크릿을 가리키는 것을 막으려고 있는데, 이 꼴이
+ *    읽는 것은 라이블리 금고의 DB 소스 전용 칸뿐이다. 대신 **이름이 그 소스 자신의 이름과 글자 그대로 같아야** 한다 — 소스 A 를 등록할 수
+ *    있는 사람이 소스 B 의 비밀번호를 A 의 접속 주소(자기가 고른 호스트)로 보내게 하지 못하게.
+ *  · 그 밖(환경변수 이름 · gcp-sm: · aws-sm:) — 종전 그대로 허용 목록에 문자열 그대로 있어야 한다.
+ *  형식 검사(parseSecretRef)는 lively: 꼴에만 한다 — 다른 꼴은 종전에도 여기서 형식을 보지 않았다(등록 도구와 읽는 쪽이 본다).
+ */
+export type SecretRefVerdict =
+  | { ok: true; vault: boolean }
+  | { ok: false; reason: "bad-ref" | "name-mismatch" | "not-allowed" };
+
+export function secretRefVerdict(sourceName: string, ref: string, allowed: string[]): SecretRefVerdict {
+  if (isLivelyVaultRef(ref)) {
+    const p = parseSecretRef(ref);
+    if (!p.ok || p.ref.kind !== "lively") return { ok: false, reason: "bad-ref" };
+    return p.ref.name === sourceName ? { ok: true, vault: true } : { ok: false, reason: "name-mismatch" };
+  }
+  return isSecretRefAllowed(ref, allowed) ? { ok: true, vault: false } : { ok: false, reason: "not-allowed" };
+}
+
+/** 접속 조립이 쓰는 판 — 안 되면 사람이 읽을 문장으로 던진다(pg · mysql 이 같은 문장을 낸다). 허용 목록 문장은 종전 그대로다. */
+export function assertSecretRefUsable(sourceName: string, ref: string, allowed: string[]): void {
+  const v = secretRefVerdict(sourceName, ref, allowed);
+  if (v.ok) return;
+  if (v.reason === "not-allowed") throw new Error(`db source '${sourceName}' auth_ref '${ref}' 가 허용목록(allowed_db_secret_refs)에 없습니다`);
+  if (v.reason === "name-mismatch") {
+    throw new Error(`db source '${sourceName}' auth_ref '${ref}' 는 다른 소스의 금고 칸을 가리킵니다 — 이 소스는 ${livelyRefOf(sourceName)} 만 쓸 수 있습니다`);
+  }
+  throw new Error(`db source '${sourceName}' auth_ref 형식 오류 — lively:<소스 이름> 꼴이어야 합니다`);
 }
 
 // ── mysql 접속 URL 검사(#715) — pg 와 달리 쿼리파라미터 스머글링 표면이 없도록 엄격 화이트리스트. ──

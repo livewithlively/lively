@@ -102,7 +102,7 @@ import { getOpt } from "./tmux-exec.js";                             // #1758 �
 import { deadSessionMeta, nodeSessionMetaMode, nodeMetaRestorable, unknownStateMeta, type DeadSessionStateLike } from "./session-meta.js";  // #1820 죽은 세션 '복원 가능' 단일 판정 + #2111 생사 갈래 + #2108 확답 게이트
 import { registerSessionTrashRoutes } from "../sessions/session-trash-routes.js";   // #1851 — 세션 휴지통
 import { trashMapFor } from "../sessions/session-trash.js";                        // #1851 — 목록 행에 휴지통 표식
-import { sessionHandoffInput } from "./session-handoff.js";
+import { handoffPlace, sessionHandoffInput } from "./session-handoff.js";
 import { forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkPlace, forkRefusal, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
 import { FORK_STAGE_CHUNK, forkHomes, forkSourceChunks, openLocalForkSource, placeForkCopy, removeForkCopy, waitForkPlaced, wholeLines, type ForkSource, type ForkStageReply } from "./session-fork-copy.js";
 import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — 주인 자리 읽기가 주인 uid(중계)인지 게이트웨이 권한(로컬)인지
@@ -447,7 +447,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const accounts = await aiAccountStatus(userOf(req));
     //  (#4970) 설치 여부 — 처음 설정 «AI 연결» 은 이 서버에서 띄울 수 있는 AI 만 보인다(harness-installed.ts). 모르면 null.
     const installed = await Promise.all(accounts.map((a) => harnessInstalled(a.key).catch(() => null)));
-    res.json({ accounts: accounts.map((a, i) => ({ ...a, installed: installed[i] })) });
+    //  (#6015) appLogin — 데스크톱 앱이 그 사람 컴퓨터에서 받은 로그인을 이 서버가 넘겨받나(ai-login-import.ts). 참일 때만 싣는다:
+    //   화면은 이 칸과 앱의 다리(livelyDesktop.computer.aiLogin)가 **둘 다** 있을 때만 그 길을 쓰고, 아니면 종전 길(기기 코드)이다.
+    const { IMPORT_HARNESSES, aiLoginImportUsable } = await import("./ai-login-import.js");
+    const appLogin = new Set<string>();
+    for (const h of IMPORT_HARNESSES) if (accounts.some((a) => a.key === h) && await aiLoginImportUsable(h)) appLogin.add(h);
+    res.json({ accounts: accounts.map((a, i) => ({ ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}) })) });
   }));
   // ── AI 로그인을 **터미널 없이** (#2055 후속, 2026-08-28) ─────────────────────────────────
   //  종전엔 «로그인 전용 세션 + 그 터미널을 새 탭»(웹) / **새 창**(데스크톱 앱)이었다. 사람이 실제로 할 일은
@@ -570,6 +575,13 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     await pasteAiLogin(await loginSeat(req), h, code, userOf(req));
     await touchHarnessSeat(userOf(req), h);   // #3894 — 사람의 조작이다(위 state 와 같은 이유)
     res.json({ ok: true });
+  }));
+  //  (#6015) 데스크톱 앱이 그 사람 컴퓨터에서 받은 로그인을 넘겨받는다 — ChatGPT 를 기기 코드 없이 잇는 길(ai-login-import.ts 머리말).
+  //   본문 { harness:"codex", purpose:"login"|"headless", auth:"<auth.json>" }. 값은 응답 · 로그에 싣지 않는다.
+  app.post("/api/ui/me/ai-login/import", auth, wrap(async (req, res) => {
+    const { importAiLogin } = await import("./ai-login-import.js");
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await importAiLogin(userOf(req), req.body));
   }));
   app.post("/api/ui/me/ai-login/cancel", auth, wrap(async (req, res) => {
     const h = loginHarnessOf(req);
@@ -1558,7 +1570,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  #2592 — 셀프 좌표는 중앙 경로로. #2600 T2 d6 — **세션 호스트 좌표도** 저쪽 기계가 아니다(remoteNodeOfSession):
     //   종전 `nodeOfSession(id)` 는 매니지드 세션의 호스트를 새 세션을 만들 노드로 골라, 멤버에게는 «본인이 등록한 노드가
     //   아니고 공유 노드도 아닙니다» 403 이 났다(2026-09-11 실측) — «다른 AI 로 전환» 이 매니지드에서 통째로 막혀 있었다.
-    const nodeId = relayNodeId(st.node_id, isSelfNode) || (await remoteNodeOfSession(id, sessionGone)) || "";
+    const source = relayNodeId(st.node_id, isSelfNode) || (await remoteNodeOfSession(id, sessionGone)) || "";
+    //  #6024 — 전환 창의 «어느 컴퓨터에서 열까요»(b.node — '' = 중앙 · 노드 id · 안 보냄 = 종전대로 원래 자리). 판정은 session-handoff.handoffPlace.
+    const { target: nodeId, moved } = handoffPlace({ source, requested: b.node });
     if (nodeId) {
       await requireCreatableNode(me, nodeId);
       const hostProfile = await getNode(nodeId).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
@@ -1571,7 +1585,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       res.json({ ok: true, from: id, session: { ...session, node: { id: nodeId, online: true } } });
       return;
     }
-    if (!(await canAttach(id, me))) throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
+    //  원래 세션이 중앙에 있을 때만 «아직 이 컴퓨터에 있나» 를 본다 — 다른 컴퓨터의 세션을 중앙으로 옮겨 여는 전환(#6024)은 이 컴퓨터의 tmux 에 원래 세션이 없다.
+    if (!moved && !(await canAttach(id, me))) throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
     const session = await createSession(userOf(req), input);
     await recordSessionTenant(session.id, () => killSession(userOf(req), session.id, {}));
     await registerSessionInstance(session.id, idOf(userOf(req)), { appId: input.appId, projectId: input.projectId, title: session.label });

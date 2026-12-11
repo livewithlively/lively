@@ -65,8 +65,9 @@ export async function resolveSandboxHarness(
 }
 
 async function defaultHasSandboxCred(memberId: string, harness: string): Promise<boolean> {
-  const { sandboxLeaseFor } = await import("./sandbox-credentials.js");
-  return !!(await sandboxLeaseFor({ requester: memberId, harness }));
+  //  «있나» 만 본다(sandboxCredPresent) — 빌려 주기는 세션 로그인 토큰의 갱신을 일으킬 수 있어 이 확인에 쓰지 않는다(#5999).
+  const { sandboxCredPresent } = await import("./sandbox-credentials.js");
+  return sandboxCredPresent({ requester: memberId, harness });
 }
 
 /**

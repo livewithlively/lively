@@ -52,7 +52,7 @@ export interface GoogleVaultReader {
   oauthClient(kind: string): Promise<{ client_id: string; client_secret: string } | null>;
 }
 
-const RECONNECT = "— [외부 앱 연결 ▸ Google] 에서 다시 연결하거나 다른 관리자로 바꾸세요";
+const RECONNECT = "— [가져오기 ▸ Google] 에서 다시 연결하거나 다른 관리자로 바꾸세요";
 
 export async function resolveGoogleTokenSource(
   source: string | undefined, system: string, vault: GoogleVaultReader,

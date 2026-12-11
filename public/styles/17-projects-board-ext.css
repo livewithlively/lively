@@ -107,6 +107,9 @@
 
 .np-meta { display: flex; flex-direction: column; gap: 9px; padding-top: 14px; border-top: 1px solid var(--line); }
 .np-meta-cap { font-size: 12px; color: var(--muted); margin: 1px 0 2px; }
+/* #6023 새 프로젝트 «실행 컴퓨터» 줄 — 고르는 칸 아래 한 줄 설명 */
+.np-node-box { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.np-node-sel { max-width: 100%; }
 /* 세부 설정의 컴팩트 메타 — 새 프로젝트 폼과 같은 cf-row 피커를 쓰되, ps-block 이 구분선을 이미 주므로 상단 보더는 뺀다(#473). */
 .ps-meta { display: flex; flex-direction: column; gap: 9px; max-width: 560px; }
 
