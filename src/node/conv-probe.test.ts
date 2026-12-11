@@ -8,7 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { probeConversationAt, runningClaude, sameProcess, startInstant, pidAlive, runConvProbe } from "./conv-probe.js";
+import { probeConversationAt, runningClaude, sameProcess, startInstant, pidAlive, runConvProbe, cursorBinReady, fileHolder, parseLsofF, pickHolder, binVersion, findCodexRollout } from "./conv-probe.js";
 
 const CONV = "69def989-8dcb-44f6-9679-862edf214ad6";
 const enc = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, "-");   // Claude Code 폴더 규약(terminal-transcript.ts 머리말 — 번들에서 읽은 것)
@@ -33,7 +33,7 @@ test("P1 — 파일·폴더·좌표가 있고 도는 프로세스가 없으면 �
   const seen: string[] = [];
   const r = await probeConversationAt({ harness: "claude", convId: CONV, cwd: w.cwd, claudeRoot: w.claudeRoot,
     coordOf: async (abs) => { seen.push(abs); return coord; }, running: noRun });
-  assert.deepEqual(r, { ok: true, present: true, running: null, coord, dirExists: true });
+  assert.deepEqual(r, { ok: true, present: true, running: null, runningUnknown: false, coord, dirExists: true, cwd: w.cwd, harnessReady: null, harnessNote: null });
   assert.deepEqual(seen, [w.cwd], "좌표는 그 폴더(절대 경로)로 묻는다");
 });
 
@@ -47,10 +47,10 @@ test("P2 · P3 — 파일이 없거나 비었으면 없다", async () => {
 
 test("P4 · P5 — 규약을 모르는 하네스 · 200자 넘는 폴더는 «모른다»(null) 다", async () => {
   const w = await world();
-  const codex = await probeConversationAt({ harness: "codex", convId: CONV, cwd: w.cwd, claudeRoot: w.claudeRoot, coordOf: async () => coord,
-    running: async () => ({ pid: 1 }) });
-  assert.equal(codex.present, null, "P4");
-  assert.equal(codex.running, null, "P4 claude 가 아니면 실행 기록도 보지 않는다");
+  const other = await probeConversationAt({ harness: "opencode", convId: CONV, cwd: w.cwd, claudeRoot: w.claudeRoot, coordOf: async () => coord,
+    running: async () => ({ pid: 1 }), holder: async () => 1 });
+  assert.equal(other.present, null, "P4 규약을 모르는 하네스(#6101 부터 Codex · Cursor 는 안다)");
+  assert.equal(other.running, null, "P4 모르는 하네스는 실행 중 판정도 하지 않는다");
   const long = path.join(w.root, "x".repeat(220));
   await fsp.mkdir(long, { recursive: true });
   const r = await probeConversationAt({ harness: "claude", convId: CONV, cwd: long, claudeRoot: w.claudeRoot, coordOf: async () => coord, running: noRun });
@@ -171,4 +171,158 @@ test("C1 · C2 · C3 — 공유 루트 아래는 좌표, 앱 폴더·루트 밖�
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   }
+});
+
+// ── #6101 — Codex · Cursor (사양 spec.md 엣지 표 F: CX1~CX6 · CU1~CU6) ─────────────────────────────
+const CX = "01a2401d-f18f-7cd3-91f8-426491f49cfb";
+async function codexWorld(o: { body?: string; cwd?: string } = {}): Promise<{ root: string; codexHome: string; cwd: string; file: string }> {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "conv-probe-codex-"));
+  const codexHome = path.join(root, ".codex");
+  const cwd = o.cwd ?? path.join(root, "workspace", "project", "5827");
+  await fsp.mkdir(cwd, { recursive: true });
+  const day = path.join(codexHome, "sessions", "2026", "12", "10");
+  await fsp.mkdir(day, { recursive: true });
+  await fsp.mkdir(path.join(codexHome, "sessions", "2026", "11", "04"), { recursive: true });   // 다른 날짜 칸(비어 있음)
+  const file = path.join(day, `rollout-2026-12-10T20-26-41-${CX}.jsonl`);
+  await fsp.writeFile(file, o.body ?? JSON.stringify({ timestamp: "t", type: "session_meta", payload: { id: CX, cwd, base_instructions: { text: "x".repeat(5000) } } }) + "\n");
+  return { root, codexHome, cwd, file };
+}
+const codexProbe = (w: { codexHome: string }, o: Partial<Parameters<typeof probeConversationAt>[0]> = {}) =>
+  probeConversationAt({ harness: "codex", convId: CX, cwd: "", claudeRoot: "/없음", codexHome: w.codexHome, coordOf: async () => coord,
+    holder: async () => null, ...o });
+
+test("CX1 · CX6 — Codex 대화 파일을 날짜 칸에서 찾고, 폴더를 모르면 파일 첫 줄에서 읽는다 · 주면 그대로 쓴다", async () => {
+  const w = await codexWorld();
+  const seen: string[] = [];
+  const r = await codexProbe(w, { coordOf: async (abs) => { seen.push(abs); return coord; } });
+  assert.equal(r.present, true, "CX1 있다");
+  assert.equal(r.cwd, w.cwd, "CX1 폴더는 rollout 첫 줄 session_meta 의 payload.cwd");
+  assert.equal(r.dirExists, true);
+  assert.deepEqual(seen, [w.cwd], "그 폴더로 좌표를 묻는다");
+  const other = path.join(w.root, "elsewhere");
+  await fsp.mkdir(other);
+  assert.equal((await codexProbe(w, { cwd: other })).cwd, other, "CX6 게이트웨이가 준 폴더를 쓴다");
+});
+
+test("CX2 · CX3 — Codex 대화 파일이 없거나 비었으면 없다", async () => {
+  const w = await codexWorld();
+  const none = await codexProbe(w, { convId: "01a2401d-0000-0000-0000-000000000000" });
+  assert.equal(none.present, false, "CX2");
+  assert.equal(none.cwd, null, "CX2 파일이 없으면 폴더도 모른다");
+  const empty = await codexWorld({ body: "" });
+  assert.equal((await codexProbe(empty)).present, false, "CX3 0바이트");
+});
+
+test("CX4 · CX5 — Codex 는 그 대화 파일을 쥔 프로세스로 «열려 있나» 를 잰다 · 못 재면 막지 않는다", async () => {
+  const w = await codexWorld();
+  const asked: string[] = [];
+  const r = await codexProbe(w, { holder: async (f) => { asked.push(f); return 27182; } });
+  assert.deepEqual(r.running, { pid: 27182 }, "CX4");
+  assert.deepEqual(asked, [w.file], "그 대화 파일을 쥐었나 묻는다");
+  assert.equal((await codexProbe(w, { holder: async () => null })).running, null, "CX5 아무도 안 쥠");
+  assert.equal((await codexProbe(w, { holder: async () => undefined })).running, null, "CX5 못 잼 — 막지 않는다");
+});
+
+test("fileHolder — 실제로 잰다: 아무도 안 쥐면 null · 다른 프로세스가 쥐면 그 pid(macOS lsof · 리눅스 lsof 또는 /proc)", { skip: process.platform === "win32" }, async () => {
+  const w = await codexWorld();
+  assert.equal(await fileHolder(w.file), null, "아무도 안 쥠(lsof 종료코드 1 · /proc 에도 없음)");
+  //  다른 프로세스가 그 파일을 열어 둔 채 잠깐 산다 — 그 pid 가 나와야 한다(부하에 대비해 나올 때까지 잰다).
+  const { spawn } = await import("node:child_process");
+  const child = spawn(process.execPath, ["-e", `const fs=require("fs");const fd=fs.openSync(${JSON.stringify(w.file)},"r");setTimeout(()=>fs.closeSync(fd),15000)`]);
+  try {
+    let got: Awaited<ReturnType<typeof fileHolder>> = null;
+    for (let i = 0; i < 40 && !(got && got.pid === child.pid); i++) { await new Promise((r) => setTimeout(r, 250)); got = await fileHolder(w.file); }
+    assert.equal(got?.pid, child.pid, "쥔 프로세스의 pid");
+  } finally { child.kill(); }
+});
+
+test("R12 — 쥔 프로세스 고르기: 이 노드 자신 · 색인(Spotlight)·백업은 빼고 첫째 · lsof -Fpc 출력 읽기", () => {
+  assert.deepEqual(parseLsofF("p27182\nccodex\np903\ncmdworker_shared\n"), [{ pid: 27182, name: "codex" }, { pid: 903, name: "mdworker_shared" }]);
+  assert.deepEqual(parseLsofF(""), [], "아무도 안 쥠");
+  assert.deepEqual(pickHolder([{ pid: 903, name: "mdworker_shared" }, { pid: 27182, name: "codex" }]), { pid: 27182, name: "codex" }, "색인 프로세스는 대화를 쥔 것이 아니다");
+  assert.equal(pickHolder([{ pid: 903, name: "mds" }]), null, "색인뿐이면 안 열려 있다");
+  assert.equal(pickHolder([{ pid: 4242, name: "node" }], 4242), null, "이 노드 자신은 뺀다");
+});
+
+test("CX5' · R13 — 못 쟀으면 «모른다» 를 알린다 · 쥔 프로세스의 이름을 싣는다", async () => {
+  const w = await codexWorld();
+  const unknown = await codexProbe(w, { holder: async () => undefined });
+  assert.equal(unknown.running, null, "막지는 않는다");
+  assert.equal(unknown.runningUnknown, true, "CX5' 못 쟀다고 알린다(격리 리뷰 지적 — «안 열려 있다» 로 뭉개지 않는다)");
+  assert.equal((await codexProbe(w, { holder: async () => null })).runningUnknown, false, "재서 없으면 모르는 게 아니다");
+  assert.deepEqual((await codexProbe(w, { holder: async () => ({ pid: 27182, name: "codex" }) })).running, { pid: 27182, name: "codex" }, "R13");
+});
+
+test("N5 — Codex 대화 파일은 이름의 대화 id 칸이 통째로 같아야 한다(짧은 id 가 긴 id 의 끝과 맞지 않게)", async () => {
+  const w = await codexWorld();
+  assert.equal(await findCodexRollout(w.codexHome, "426491f49cfb"), null, "꼬리만 같은 짧은 id");
+  assert.equal(await findCodexRollout(w.codexHome, CX), w.file, "정확한 id");
+});
+
+test("binVersion — 실제 실행: 판 표시를 읽는다 · 없는 명령은 «없다»(\"\")", async () => {
+  assert.match(String(await binVersion(process.execPath)), /^v\d+\./, "node --version");
+  assert.equal(await binVersion(path.join(os.tmpdir(), "없는-명령-6101")), "", "없는 명령");
+});
+
+const CU = "fd03a22a-0c33-4c18-9f56-a04107378143";
+async function cursorWorld(meta: Record<string, unknown> | null, store = "sqlite"): Promise<{ root: string; cursorHome: string; cwd: string; dir: string }> {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "conv-probe-cursor-"));
+  const cursorHome = path.join(root, ".cursor");
+  const cwd = path.join(root, "workspace", "project", "5675", "cursor-ctx-test");
+  await fsp.mkdir(cwd, { recursive: true });
+  await fsp.mkdir(path.join(cursorHome, "chats", "e1949465078d1d1ceba5335e20dec2b3"), { recursive: true });   // 다른 해시 칸(이 대화 없음)
+  const dir = path.join(cursorHome, "chats", "ccfad14de817701519da228ff20b8651", CU);
+  await fsp.mkdir(dir, { recursive: true });
+  if (meta) await fsp.writeFile(path.join(dir, "meta.json"), JSON.stringify({ schemaVersion: 1, cwd, hasConversation: true, ...meta }));
+  if (store) await fsp.writeFile(path.join(dir, "store.db"), store);
+  return { root, cursorHome, cwd, dir };
+}
+const cursorProbe = (w: { cursorHome: string }, o: Partial<Parameters<typeof probeConversationAt>[0]> = {}) =>
+  probeConversationAt({ harness: "cursor", convId: CU, cwd: "", claudeRoot: "/없음", cursorHome: w.cursorHome, coordOf: async () => coord,
+    holder: async () => null, cursorReady: async () => ({ ready: true, note: null }), ...o });
+
+test("CU1 · CU2 · CU3 · CU6 — Cursor 는 chats/<해시>/<대화 id>/meta.json 의 폴더 · store.db 로 판정한다", async () => {
+  const w = await cursorWorld({});
+  const r = await cursorProbe(w);
+  assert.equal(r.present, true, "CU1");
+  assert.equal(r.cwd, w.cwd, "CU1 폴더는 meta.json");
+  assert.equal(r.harnessReady, true);
+  assert.equal((await cursorProbe(await cursorWorld({ hasConversation: false }))).present, false, "CU2 대화가 아직 없다");
+  assert.equal((await cursorProbe(await cursorWorld({}, ""))).present, false, "CU3 store.db 없음");
+  const rel = await cursorProbe(await cursorWorld({ cwd: "workspace/x" }));
+  assert.equal(rel.cwd, null, "CU6 상대 경로 폴더는 폴더로 치지 않는다");
+  assert.equal(rel.coord, null);
+  assert.equal((await cursorProbe(await cursorWorld(null))).present, false, "meta.json 이 없으면 그 대화가 없다");
+});
+
+test("CU7 — Cursor 대화가 이 PC 에 없으면 실행 파일 판정을 하지 않는다(그 판정은 수 초 걸릴 수 있다)", async () => {
+  const w = await cursorWorld(null);
+  let asked = 0;
+  const r = await cursorProbe(w, { cursorReady: async () => { asked++; return { ready: false, note: "x" }; } });
+  assert.equal(r.present, false);
+  assert.equal(asked, 0, "대화가 없으면 묻지 않는다");
+  assert.equal(r.harnessReady, null);
+});
+
+test("CU4 — Cursor 는 store.db 를 쥔 프로세스로 «열려 있나» 를 잰다", async () => {
+  const w = await cursorWorld({});
+  const asked: string[] = [];
+  const r = await cursorProbe(w, { holder: async (f) => { asked.push(f); return 4321; } });
+  assert.deepEqual(r.running, { pid: 4321 });
+  assert.deepEqual(asked, [path.join(w.dir, "store.db")]);
+});
+
+test("CU5 — Cursor 실행 파일이 정말 Cursor 인가(agent 가 Grok 이면 거짓 · 날짜 판이면 참 · 없으면 거짓 · 모르는 꼴이면 null)", async () => {
+  const at = (out: string | null) => cursorBinReady(async () => out);
+  const grok = await at("grok 1.0.60 (01a8e1c591c0) [stable]");
+  assert.equal(grok.ready, false, "Grok");
+  assert.match(String(grok.note), /grok 1\.0\.60/, "무엇이 뜨는지 말한다");
+  assert.equal((await at("2026.10.19-6bbf2c4")).ready, true, "Cursor CLI 날짜 판");
+  assert.equal((await at("")).ready, false, "명령 없음");
+  assert.equal((await at("1.2.3")).ready, null, "모르는 꼴 — 막지 않는다");
+  assert.equal((await at(null)).ready, null, "못 잼 — 막지 않는다");
+  const w = await cursorWorld({});
+  const r = await cursorProbe(w, { cursorReady: async () => ({ ready: false, note: "agent 명령이 Cursor 가 아니라 «grok» 를 띄워요" }) });
+  assert.equal(r.harnessReady, false, "probe 가 판정을 싣는다");
+  assert.match(String(r.harnessNote), /grok/);
 });

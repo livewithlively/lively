@@ -194,6 +194,29 @@ export function autoToolConfirmSpec({ canCancel = true } = {}) {
     : { type: "info", buttons: ["설정하기"], defaultId: 0, cancelId: 0, noLink: true, message };
 }
 
+/**
+ * (#6095) 입장 직후 앱이 시작한 이 PC 설정(auto-tool)이 **실패했을 때** 띄우는 알림 창 — 실패가 아니면 null.
+ *  왜: 종전엔 그 결과를 버려서(main kickAutoTool) 실패해도 아무 말이 없었고, 다음 실행에서 같은 확인 창만 다시 떴다
+ *   (2026-12-11 새 Windows PC 실측 — psmux 를 깐 뒤 못 찾아 노드를 못 켰는데 사람은 이유를 볼 길이 없었다. 세션은 중앙에서 떴다).
+ *  사유는 CLI 가 만든 글이라 토큰 꼴을 가린다(redact). 사유가 비었으면 그렇다고 말한다(빈 창을 띄우지 않는다).
+ * @param {{ran?:boolean, ok?:boolean, error?:string}|null|undefined} r  autoTool.kick 의 답
+ */
+export function autoToolFailSpec(r) {
+  if (!r || typeof r !== "object" || r.ran !== true || r.ok === true) return null;
+  const reason = redact(typeof r.error === "string" ? r.error : "").trim() || "이유를 확인하지 못했습니다.";
+  return {
+    type: "warning", buttons: ["확인"], defaultId: 0, cancelId: 0, noLink: true,
+    message: "이 PC 설정을 마치지 못했습니다",
+    detail: `${reason}\n\n설정 > 내 컴퓨터에서 다시 켤 수 있습니다.`,
+    reason,
+  };
+}
+/** (#6095) 설정 실패를 남기는 기록 파일의 한 줄 — `<ISO 시각> <무엇> 실패: <사유 한 줄>`. 사유의 줄바꿈은 « / » 로 잇는다(한 줄 = 한 건). */
+export function setupFailLogLine(at, what, error) {
+  const iso = at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : new Date(0).toISOString();
+  const reason = redact(typeof error === "string" ? error : String(error ?? "")).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(" / ") || "이유 없음";
+  return `${iso} ${String(what || "작업")} 실패: ${reason}\n`;
+}
 /** setupApply 전에 띄우는 확인 창 — **무엇을 까는지 전부** 적는다(줄 목록은 setupRows 와 같은 것). target = 연결할 워크스페이스 주소의 호스트. */
 export function setupConfirmSpec({ rows, target }) {
   const lines = (rows || []).map((r) => `· ${r.label}`);

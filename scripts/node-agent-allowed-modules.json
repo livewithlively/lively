@@ -27,6 +27,7 @@
   "dist/node/protocol.js",
   "dist/node/reconnect-delay.js",
   "dist/node/rpc-error.js",
+  "dist/node/run-metrics.js",
   "dist/node/state-freshness.js",
   "dist/node/stop-step.js",
   "dist/node/task-secrets.js",

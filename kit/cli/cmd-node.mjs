@@ -127,7 +127,52 @@ export function muxCandidates(platform = process.platform, env = process.env) {
     h && pwin.join(h, "scoop", "shims", "psmux.exe"),
     "C:\\ProgramData\\chocolatey\\bin\\psmux.exe",
     pwin.join(pf, "psmux", "psmux.exe"),
+    pwin.join(pf, "WinGet", "Links", "psmux.exe"),                      // winget PC 전체 범위(--scope machine)
   ].filter(Boolean);
+}
+
+// winget 이 **Links 없이** 패키지 폴더에만 깐 psmux (#6095).
+//  실측(2026-12-11 · 새 Windows PC · psmux 3.4.0): `%LOCALAPPDATA%\Microsoft\WinGet\Packages\marlocarlo.psmux_<소스>\psmux.exe`
+//   에만 있었고 `WinGet\Links\psmux.exe` 는 없었다. 설치 직후 그 프로세스의 PATH 는 옛것이라 where 로도 못 찾는다 →
+//   «psmux 설치 실패» 로 노드 등록 전에 멈췄다(앱은 매번 같은 확인 창만 다시 띄웠고 세션은 중앙에서 떴다).
+//  폴더 이름 뒤쪽(`_<소스 이름>_<게시자 해시>`)은 소스마다 달라 고정할 수 없다 — 앞부분 `marlocarlo.psmux_` 로 고른다
+//   (winInstallArgv 의 id 와 같은 값. `psmux.TerminalMap` 같은 다른 패키지를 고르지 않는다). winget 은 패키지마다 폴더를 하나 두므로
+//   여럿일 일은 드물다 — 여럿이면 이름 순 첫 것이다(최신을 고르지 않는다).
+//  readdir 를 주입받는 이유는 muxCandidates 와 같다(#1510 §5) — mac/linux CI 에서도 Windows 배치를 시험한다.
+export function wingetMuxPaths(env = process.env, readdir = readdirSync) {
+  const h = env.LIVELY_HOME || env.USERPROFILE || env.HOME || "";
+  const local = env.LOCALAPPDATA || (h ? pwin.join(h, "AppData", "Local") : "");
+  const pf = env.ProgramFiles || "C:\\Program Files";
+  const roots = [local && pwin.join(local, "Microsoft", "WinGet", "Packages"), pwin.join(pf, "WinGet", "Packages")].filter(Boolean);
+  const out = [];
+  for (const root of roots) {
+    let names = [];
+    try { names = readdir(root) || []; } catch { continue; }   // 없음 · 권한 — 못 찾음일 뿐이다
+    for (const e of names) {
+      const name = typeof e === "string" ? e : e && e.name;
+      if (typeof name === "string" && /^marlocarlo\.psmux_/i.test(name)) out.push(pwin.join(root, name, "psmux.exe"));
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * env 를 복사해 PATH 만 바꾼다(#6095 리뷰). Windows 의 process.env 는 키 대소문자를 그대로 두어 보통 `Path` 다 —
+ *  `{ ...env, PATH }` 로 덮으면 `Path`(옛 값)와 `PATH`(새 값)가 둘 다 남고, 어느 쪽이 자식에게 가는지는 Node 내부 순서에 달린다.
+ *  그래서 대소문자 무시로 path 키를 전부 지운 뒤 `PATH` 하나만 넣는다.
+ */
+export function envWithPath(env, path) {
+  const out = {};
+  for (const [k, v] of Object.entries(env || {})) { if (!/^path$/i.test(k)) out[k] = v; }
+  out.PATH = path;
+  return out;
+}
+/** 정해 둔 자리 → winget 패키지 폴더 순으로 처음 있는 psmux/tmux. 없으면 null. fs 를 주입받는다(시험 seam). */
+export function findMux({ platform = process.platform, env = process.env, exists = existsSync, readdir = readdirSync } = {}) {
+  for (const c of muxCandidates(platform, env)) { if (exists(c)) return c; }
+  if (platform !== "win32") return null;
+  for (const c of wingetMuxPaths(env, readdir)) { if (exists(c)) return c; }
+  return null;
 }
 
 // 멀티플렉서 절대경로 해석.
@@ -140,16 +185,22 @@ function resolveTmux() {
     //  ⚠ stderr 는 반드시 버린다(실측 #1541): 못 찾으면 where 가 "지정된 파일에 해당되는 파일을 찾지 못했습니다"
     //   를 콘솔에 그대로 뱉는데, 이건 **정상 경로**(설치 전 탐지)다. 게다가 cp949 로 나와 UTF-8 콘솔에선 깨진
     //   글자로 보인다 — 사용자는 그걸 크래시로 읽는다. 여기선 '없음' 이 답이지 에러가 아니다.
-    try {
-      const out = execFileSync("where", [MUX_EXE], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-      const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
-      if (first && existsSync(first)) return first;
-    } catch { /* PATH 에 없음 */ }
+    //  ★ 두 번 본다(#6095): 이 프로세스의 PATH, 그다음 레지스트리에서 다시 읽은 PATH. 방금 winget 이 깔면 PATH 는
+    //   레지스트리에만 바뀌고 이미 떠 있던 프로세스(데스크톱 앱 → 이 CLI)는 옛 PATH 를 물려받아 못 찾는다.
+    const whereIn = (envPath) => {
+      try {
+        const out = execFileSync("where", [MUX_EXE], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], ...(envPath ? { env: envWithPath(process.env, envPath) } : {}) });
+        const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+        return first && existsSync(first) ? first : null;
+      } catch { return null; }   // PATH 에 없음
+    };
+    let hit = whereIn(null);
+    if (!hit) { const fresh = bakedNodePath(); if (fresh && fresh !== (process.env.PATH || "")) hit = whereIn(fresh); }   // 같으면 다시 볼 까닭이 없다
+    if (hit) return hit;
   } else {
     try { const p = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim(); if (p) return p; } catch { /* not on PATH */ }
   }
-  for (const c of muxCandidates()) { if (existsSync(c)) return c; }
-  return null;
+  return findMux();
 }
 
 // 멀티플렉서 확보 — 있으면 절대경로, 없으면 **자동 설치**(안내 말고 자동 — 사용자 요청). 그래도 없으면 die.
@@ -186,7 +237,9 @@ async function autoInstallTmux() {
   }
   if (process.platform === "win32") {
     // 패키지 매니저가 있으면 그쪽이 낫다 — 설치·갱신·제거가 표준 경로에 남는다(#869 의 '공급망 표면 최소' 취지).
-    if (has("winget") && run(winInstallArgv())) return true;
+    //  종료코드가 아니라 **찾아지는지**로 판정한다(#6095) — 이미 깔려 있으면 winget 은 비-0(업그레이드 없음)으로 끝나고,
+    //   그걸 실패로 읽으면 멀쩡한 psmux 를 두고 zip 폴백으로 떨어진다.
+    if (has("winget")) { run(winInstallArgv()); if (resolveTmux()) return true; }
     // scoop 은 **공식 Main 버킷**에 psmux 가 있다(bucket/psmux.json → 같은 GitHub 릴리스 zip + sha256).
     //  업스트림 README 는 전용 버킷 추가를 안내하지만 그건 대안 경로다 — 남의 버킷을 사용자 scoop 설정에
     //  영구히 등록하는 부작용을 낼 이유가 없다.

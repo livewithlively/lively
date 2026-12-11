@@ -420,6 +420,10 @@ function installCli() {
   //  ⚠ 빠지면 `lively reclaim` 만 ERR_MODULE_NOT_FOUND 로 못 뜬다(dynamic import 라 다른 명령은 정상).
   const reclaimCore = cloneAbs(join("cli", "workspace-reclaim-core.mjs"));
   if (existsSync(reclaimCore)) { copyFileSync(reclaimCore, join(lib, "workspace-reclaim-core.mjs")); chmodSync(join(lib, "workspace-reclaim-core.mjs"), 0o755); }
+  // 노드 작업 러너 코어(#6097) — lively.mjs(`lively node-action`)가 dynamic import 한다. 노드 에이전트가 `--list` 로 이 PC 가 아는 작업을
+  //  묻고(caps 선언) 저장소 자동 정리를 이걸로 돌린다. ⚠ 빠지면 그 노드는 «작업 모름» 이 되어 자동 정리가 영영 안 깔린다.
+  const nodeActionCore = cloneAbs(join("cli", "node-action-core.mjs"));
+  if (existsSync(nodeActionCore)) { copyFileSync(nodeActionCore, join(lib, "node-action-core.mjs")); chmodSync(join(lib, "node-action-core.mjs"), 0o755); }
   // 서브커맨드 모듈(#1313 R52) — lively.mjs 가 `node`·`delegate`·`resume/backfill/share` 에서 dynamic import 한다.
   //  ⚠ 이게 빠지면 그 서브커맨드만 ERR_MODULE_NOT_FOUND 로 못 뜬다(다른 명령은 정상 — 부트스트랩 경로가
   //   lively.mjs 단독이라 설치 이전 표면은 애초에 이 파일들을 안 쓴다). 구버전 번들엔 없으면 조용히 스킵.

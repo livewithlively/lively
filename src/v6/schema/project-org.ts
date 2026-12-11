@@ -199,6 +199,9 @@ export async function initV6ProjectOrg(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (node_id, session_id));
     ALTER TABLE session_msg_cursor ADD COLUMN IF NOT EXISTS ver INT NOT NULL DEFAULT 0;
+    -- 멈춘 꼬리(#6049): 기록 끝이 줄바꿈 없이 끝나 더 읽을 줄이 없던 때의 기록 크기. 기록이 이보다 자랄 때까지 정비가 다시 읽지 않는다
+    --  (종전엔 멈춘 세션의 꼬리를 정비마다 통째로 다시 받아 왔다). 읽는 쪽은 to_jsonb 로 읽어 칸이 없는 롤 창도 견딘다(conv-index-store).
+    ALTER TABLE session_msg_cursor ADD COLUMN IF NOT EXISTS stalled_bytes BIGINT;
 
     -- ⑦ search_log — 통합검색(⌘K)에서 무엇을 쳤고 무엇을 열었나(#4530 검색 품질, 원준 2026-10-05). 종전엔 «어떤 검색이 0건이었나 ·
     --  몇 째 줄을 열었나» 를 잴 길이 없어 품질을 감으로만 말했다. 한 번의 찾기(검색 창을 열어 닫을 때까지)에 한 줄 —

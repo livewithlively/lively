@@ -101,7 +101,13 @@ export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; err
 export interface OpenedMsg { t: "opened"; chan: number }
 export interface OpenFailMsg { t: "openfail"; chan: number; code: number; reason: string }
 // 위탁 태스크 종결 보고(P2) — 노드가 exit 파일 감지·결과 수집 후 1회 push. summary 는 상한 잘라 전송.
-export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string }
+//  metrics(#6111) — 노드가 스트림에서 잰 실행 기록(run-metrics.ts RunMetrics). 구 노드는 안 싣는다. 게이트웨이는 받은 값을
+//   sanitizeRunMetrics 로 다시 만들어 남긴다(노드가 보낸 모양을 그대로 믿지 않는다).
+// sessionId(#6097) — 이 보고를 낸 판의 세션 id. 게이트웨이는 **있을 때만** 행의 session_id 와 대조해 다른 판의 늦은 보고를 버린다.
+//  옛 번들은 이 칸을 안 싣는다 — 없으면 종전대로 받는다(옛 번들의 보고를 버리면 위탁이 timeout 까지 멈춘다).
+// capsUpdate(#6097) — hello 뒤에 능력이 바뀌었다(노드의 kit 이 갱신돼 새 작업을 알게 됐다 등). 옛 게이트웨이는 모르는 t 를 무시한다.
+export interface CapsUpdateMsg { t: "capsUpdate"; caps: string[] }
+export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: unknown; sessionId?: string }
 export interface WorkerStateMsg { t: "workerState"; snapshot: WorkerRunSnapshot }
 /**
  * 노드에서 도는 **대화 런타임의 사건**을 게이트웨이로 올린다 (#2439).
@@ -180,7 +186,10 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //   지금 그 대화를 쥐고 도는 하네스 프로세스가 있나 · 그 폴더를 세션 좌표(루트 + 하위 경로)로 말할 수 있나 · 그 폴더가 있나(node/conv-probe.ts).
 //   읽기만 한다. 판정은 게이트웨이가 한다(sessions/archived-resume.ts). 선언하지 않은 옛 번들엔 보내지 않는다 — 게이트웨이가
 //   «그 컴퓨터의 라이블리를 갱신해야 한다» 고 말하고, 종전처럼 중앙에 대화 없는 세션을 몰래 만들지 않는다.
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe"] as const;
+//  runAction(#6097) = 노드 작업(등록 작업 — 첫 작업 저장소 정리)을 tmux 판으로 띄운다. 무엇을 할 줄 아는지는 caps 의 `action:<key>@<v>` 로
+//   따로 선언한다(kit 이 그 작업을 아는지 확인한 뒤에만). actionArtifact = 그 판이 노드에 남긴 상세(plan · evicted · report)를 읽는다.
+//   둘 다 선언하지 않은 옛 번들 노드엔 보내지 않는다 — 게이트웨이는 그 노드에 노드 작업을 배정하지 않는다.
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
@@ -244,7 +253,20 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg;
+export type NodeToGwMsg = HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg;
+
+// ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
+//  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.
+export const NODE_ACTION_CONTRACT = 1;
+export const NODE_ACTION_KEYS = ["storage.evict", "storage.report"] as const;
+export type NodeActionKey = typeof NODE_ACTION_KEYS[number];
+export function actionCap(key: string, v: number = NODE_ACTION_CONTRACT): string { return `action:${key}@${v}`; }
+/** (순수) 이 노드가 그 노드 작업을 받을 수 있나 — runAction 선언 ∧ 그 작업의 지원 계약 버전. */
+export function nodeSupportsAction(caps: Iterable<string> | null | undefined, key: string, versions: readonly number[] = [NODE_ACTION_CONTRACT]): boolean {
+  const set = new Set(caps ?? []);
+  if (!set.has("runAction")) return false;
+  return versions.some((v) => set.has(actionCap(key, v)));
+}
 export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg;
 
 export function parseMsg<T>(raw: unknown): T | null {

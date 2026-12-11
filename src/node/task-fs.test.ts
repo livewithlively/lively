@@ -109,6 +109,10 @@ test("★★ 저장소 분리면 작업 폴더 준비·종료 감지·tail 이 *
     const out = await checkTask(w);
     assert.equal(out?.ok, true, "종료 파일을 봐야 끝난 걸 안다 — 못 보면 1시간 타임아웃까지 매달린다");
     assert.equal(out?.exit, 0);
+    //  #6111 — 같은 스트림에서 실행 기록도 잰다(멤버 경계로 읽은 스트림). result 줄만 있는 판이라 토큰 칸은 모른다(null).
+    assert.ok(out?.metrics, "끝난 판엔 실행 기록이 붙는다");
+    assert.equal(out?.metrics?.harness, "claude");
+    assert.equal(out?.metrics?.tool_calls, 0);
     assert.equal((await tailTask(dir, t1.next, "box_tester")).done, true);
     assert.equal(await taskDirDone(dir, "box_tester"), true);
     assert.equal(await taskDirDone(path.join(root, "nope"), "box_tester"), null, "폴더가 없으면 관측 불가");
