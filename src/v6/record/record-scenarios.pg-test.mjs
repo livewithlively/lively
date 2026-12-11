@@ -616,6 +616,44 @@ try {
       && g7e?.imported_from === "시트2" && JSON.stringify(g7e.plan.map((l) => l.body)) === '["시트에서 경합한 줄"]', { waited, w6, g7e });
   }
 
+  // ── A 관리자 세션의 바로 확정(#6107 · 상민 2026-12-11 «사람이 일일히 판정이 의무인 건 너무 별로 · 네가 만들고 확인하고 이 플로우가 너 스스로 못하자나») ──
+  //  꺼짐(기본): 세션의 «바로 확정» 은 막힌다(종전). 켜짐: 관리자의 대화 세션(에이전트로 일하지 않는 세션)이 낸 변경은 바로 반영되고 그렇게 적힌다.
+  //  관리자가 아닌 세션 · 에이전트로 일하는 세션은 켜져도 판정을 받는다.
+  {
+    const { setRecordSessionApply, recordSessionApplyEnabled } = await import(`${D}/v6/record/enabled.js`);
+    const now = T("2027-08-02");
+    const adminSess = { surface: "mcp", member: "m-ceo", admin: true, session_id: "sess-a1", now };
+    const memberSess = { surface: "mcp", member: "m-growth", session_id: "sess-a2", now };
+    const def = (key) => ({ key, name: `세션 확정 ${key}`, sponsor_member: "m-growth", charter_md: "세션에서 바로 확정되는지 본다", reason: "A 시험", apply: true });
+    const crOf = async (id) => (await itemsPool.query(`SELECT status, reviewed_by, decision_note FROM change_request WHERE id = $1`, [id])).rows[0];
+    const agentOf = async (key) => (await itemsPool.query(`SELECT key FROM agent WHERE key = $1`, [key])).rows[0];
+
+    await setRecordSessionApply(false);
+    const a1 = await h.blocked(adminSess, "agent_define", def("sa-off"), "human_only", "A1 꺼진 워크스페이스 — 관리자 세션의 바로 확정");
+    chk("A1 꺼져 있으면 그 까닭(관리자가 판정함 위에서 켠다)을 말하고, 에이전트는 만들어지지 않는다", /관리자 세션의 바로 확정/.test(a1.message) && !(await agentOf("sa-off")), a1.message);
+
+    const on = await setRecordSessionApply(true, "m-ceo", "pgt");
+    chk("A2 켠다 — 읽는 함수가 켜짐", on.enabled === true && on.changed === true && (await recordSessionApplyEnabled()) === true, on);
+    const a2 = await h.call(adminSess, "agent_define", def("sa-on"));
+    const cr2 = await crOf(a2.change_request_id);
+    chk("A2 ★ 관리자의 대화 세션이 낸 변경이 판정함을 거치지 않고 반영된다 — 판정한 사람 = 그 관리자 · «대화 세션에서 바로 확정» 으로 적힌다",
+      a2.status === "applied" && a2.confirmed_via === "session" && !!(await agentOf("sa-on")) && cr2?.status === "applied" && cr2?.reviewed_by === "m-ceo" && /대화 세션에서 바로 확정/.test(cr2?.decision_note ?? ""), { a2, cr2 });
+
+    await h.blocked(memberSess, "agent_define", def("sa-member"), "human_only", "A3 켜져 있어도 관리자가 아닌 세션의 바로 확정");
+    chk("A3 관리자가 아닌 세션은 켜져 있어도 만들지 못한다", !(await agentOf("sa-member")));
+
+    //  에이전트로 일하는 세션(대화의 관리자가 방금 만든 에이전트 sa-on 으로) — via agent 라 사람의 바로 확정 갈래에 오지 않는다. 켜져 있어도 판정을 기다린다.
+    const steeredCtx = { surface: "mcp", member: "m-ceo", admin: true, agent: "sa-on", steered_by: "m-ceo", session_id: "sess-a3", now };
+    const steered = await h.call(steeredCtx, "goal_propose", { intent: "new", owner: { agent: "sa-on" }, statement: "A4 세션에서 에이전트로 낸 목적", criteria_md: "세션에서 낸 목적이 판정을 기다리면 된다", reason: "A 시험", apply: true });
+    chk("A4 에이전트로 일하는 세션이 낸 변경은 켜져 있어도 바로 반영되지 않는다(판정을 기다린다)", steered.status !== "applied" && steered.confirmed_via !== "session", steered);
+
+    const w5 = await h.call(who.ceo(now), "agent_define", def("sa-web"));
+    chk("A5 사람의 화면(web)에서의 바로 확정은 종전 그대로 — «낸 사람이 바로 확정»", w5.status === "applied" && w5.confirmed_via === undefined && /낸 사람이 바로 확정/.test((await crOf(w5.change_request_id))?.decision_note ?? ""), w5);
+
+    await setRecordSessionApply(false, "m-ceo", "pgt");
+    await h.blocked(adminSess, "agent_define", def("sa-off2"), "human_only", "A6 다시 끄면 관리자 세션의 바로 확정도 다시 막힌다");
+  }
+
   // ── T1 번호와 날짜 ──
   {
     const g = await call("goal_get", who.growth(T("2027-04-06")), { id: ids.goal });

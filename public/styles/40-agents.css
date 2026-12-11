@@ -197,6 +197,8 @@ button.ag-li:hover { background: var(--d3-sunken); }
 .ag-judge > p.ag-mute { color: var(--d3-ink-3); }
 .ag-judge > small + h3 { margin-top: -6px; }
 .ag-judge-f { display: flex; gap: 8px; margin-top: 6px; }
+/* #6107 판정함 맨 위의 «관리자 세션의 바로 확정» 스위치 — 아래 판정 카드 목록과 띄운다 */
+.ag-session-apply { margin-bottom: 16px; }
 .ag-why { width: 100%; padding: 10px 12px; border: 1px solid var(--d3-line-2); border-radius: var(--d3-r2); background: var(--d3-surface); font: inherit; color: var(--d3-ink); resize: vertical; }
 .ag-why:focus { outline: 2px solid var(--d3-blue); outline-offset: -1px; }
 .ag-why[hidden], .ag-seg[hidden] { display: none; }

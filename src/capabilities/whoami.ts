@@ -18,7 +18,7 @@ import { managedMode, registryModeActive } from "../org/tenancy/state.js"; // #1
 import { appDomainFor } from "../apps/app-address.js"; // #4480 v2-1 — 앱 주소 도메인(LIVELY_APP_DOMAIN · 워크스페이스 단위 스위치 LIVELY_APP_DOMAIN_TENANTS)
 import { getWorkspaceBySlug, PRIMARY_SLUG } from "../org/tenancy/registry.js"; // 스위처 버튼 이름·종류(registry 가 이름의 SoT)
 import { currentTenant } from "../org/tenant-context.js";
-import { agentRecordEnabledSafe } from "../v6/record/enabled.js";
+import { agentRecordEnabledSafe, recordSessionApplyEnabled } from "../v6/record/enabled.js";
 import { vaultEnabledSafe } from "../vault/enabled.js";
 import { memberWelcomeState } from "../org/delivery/first-run.js"; // #2039·#2171 — 처음 설정(#/welcome) 노출 판정은 서버가 한다
 
@@ -38,7 +38,7 @@ const me: Capability = {
     const memberId = u.userId ?? "";
     // 소속 팀 — 실패해도 게이트 확인은 막지 않는다(팀 미설정/스키마 초기 등 — 빈 배열 폴백).
     //  (#4233: '우리 팀' 카테고리 id(team_category_ids · team_owner_category_ids)는 분류 담당 개념과 함께 걷었다.)
-    const [teams, member, org, ui, welcome, agentRecord, vaultOn] = memberId
+    const [teams, member, org, ui, welcome, agentRecord, vaultOn, sessionApply] = memberId
       ? await Promise.all([
           memberTeams(memberId).catch(() => []),
           getMember(memberId).catch(() => null), // 표시 이름 — 우측 상단 '내 프로필' 라벨(이메일보다 우선)
@@ -48,8 +48,9 @@ const me: Capability = {
           memberWelcomeState(memberId).catch(() => ({ firstRun: false, pending: false, lockSession: null })),
           agentRecordEnabledSafe(),              // #5827 — 에이전트 기록의 워크스페이스 스위치(읽지 못하면 꺼짐)
           vaultEnabledSafe(),                    // #5918 — 암호 관리의 워크스페이스 스위치(읽지 못하면 꺼짐)
+          recordSessionApplyEnabled(),           // #6107 — 관리자 세션의 바로 확정(읽지 못하면 꺼짐)
         ])
-      : [[], null, null, null, { firstRun: false, pending: false, lockSession: null }, false, false];
+      : [[], null, null, null, { firstRun: false, pending: false, lockSession: null }, false, false, false];
     //  (#5965) 처음 설정을 끝낸 사람이면 계정 서버에 알린다 — 끝내던 순간의 신호가 유실됐어도 다음 부팅에 문이 닫힌다(managed-cp.ts).
     //   기다리지 않는다(부팅을 늦추지 않는다) · 이미 알린 사람은 프로세스 안에서 다시 묻지 않는다 · 셀프호스트에선 아무 일도 없다.
     //   모를 때의 폴백(위 두 줄)은 onboarded 를 싣지 않는다 — «모름» 은 «끝냈다» 가 아니다(=== true 만 알린다).
@@ -85,6 +86,8 @@ const me: Capability = {
       agent_record: agentRecord === true,
       // #5918 — 암호 관리가 이 워크스페이스에서 켜져 있나(기본 꺼짐). 화면은 true 일 때만 「암호 관리」 앱 · [나] 창의 줄을 세운다(featureOn).
       vault: vaultOn === true,
+      // #6107 — 관리자 세션의 바로 확정이 켜져 있나(기본 꺼짐). 「에이전트 ▸ 판정함」 이 관리자에게 그 스위치를 그린다.
+      record_session_apply: sessionApply === true,
       // #2039 — 처음 설정(#/welcome) 으로 **자동으로 보낼까**. **판정은 서버가 한다.**
       //  종전엔 화면이 브라우저 localStorage 하나로 정해서, 몇 달째 쓰던 사람도 새 브라우저·다른 기기에서
       //  열면 홈 대신 처음 설정이 떴다(원준님 신고 2026-08-26). 판정 근거는 org/delivery/first-run.ts.
