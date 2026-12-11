@@ -39,6 +39,7 @@ import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnCh
 import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
 import { autoFolders, type AutoFolder } from './auto-folders.js';
 import { openUploadFiles } from './upload-files.js';
+import { myAiAccountsGrid } from '../me-ai.js';   // AI 계정 페이지 — 내 설정 [AI 계정 연결] 표 그대로(두 로그인)
 import { WELCOME_FILM, openWelcomeFilm } from './welcome-film.js';
 import { skipShareGuideAuto } from './share-guide.js';
 import { bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState } from './bg-upload.js';
@@ -77,6 +78,8 @@ export interface HubOpts {
  *  turned — 브라우저가 사람에게 넘어온 적이 있는 칸(로그인을 지났다 — 창 머리의 단계가 «범위 정하기» 로 넘어간다).
  *  ★ 다 끝난 차례 · 사라진 세션의 차례는 새 화면에 가져가지 않는다.
  */
+/** 상세 페이지 열쇠 — AI 계정(앱 키와 겹치지 않게 밑줄로 시작). */
+const PAGE_AI = '_ai_accounts';
 const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string> } =
   { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set() };
 const resetPlan = (): void => { RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); };
@@ -174,6 +177,7 @@ export const HUB_COPY = {
   //  연결된 앱의 서랍
   dOk: '연결됨', dGot: '가져옴', dWhere: '모으는 곳', dWay: '가져오는 길', dLast: '마지막으로 가져온 때', dNone: '아직 가져온 것이 없어요',
   dScope: '범위를 바꾸려면 말로 하세요.', dScopeGo: 'AI에게 바꿔 달라고 하기', dScopeEx: '예: 비공개 채널도 모아 줘',
+  pageBack: '가져오기', aiPageT: 'AI 계정', aiPageD: 'AI 세션과 수집·증류는 따로 로그인해요. 둘 다 연결돼야 라이블리가 이 AI로 모든 일을 합니다.',
   dAdv: '수집 · 지식 설정 (고급)', dRe: '다시 로그인', dOff: '연결 끊기', dMore: '연결 방법 자세히', dBack: '‹ 요약으로',
   qbar: '가져오는 중', qNext: '다음',
   needAi: 'AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.',
@@ -274,6 +278,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let detailRow: string | null = null;
   let wantPane: string | null = opts.pane || null;
   let painted: string | null | undefined;
+  /** AI 계정 페이지가 열렸다(연결한 AI 칸을 눌렀다). */
+  let aiPage = false;
   /** 가져오는 중 창 — open(크게) · mini(맨 위 한 줄) · 없음. help — 왼쪽에 세션 대화를 연다. */
   let sheet: 'open' | 'mini' | null = null;
   let help = false;
@@ -426,7 +432,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('가져오기 상태를 불러오는 중')) as HTMLElement;
   const body = el('div', { class: 'cnh-body' }, coach, el('div', { class: 'cnh-duo' }, secAi, secFiles), secApps) as HTMLElement;
   body.hidden = true;
-  const wrap = el('div', { class: 'cnh-wrap' }, welcome, head, lede, attn, qbar, webNote, loading, body) as HTMLElement;
+  //  상세 — 한 페이지(원준 2026-12-11 «오른쪽에서 튀어나오는 칸 말고, 가져오기 전 외부 앱 연결 화면처럼»).
+  //   앱을 누르면 이 화면 자리에 그 앱의 상세(옛 외부 앱 연결의 앱 상세 그대로)가 서고, 맨 위 [← 가져오기] 로 돌아온다.
+  //   연결한 AI 를 누르면 AI 계정 표(내 설정의 것 그대로 — AI 세션 · 수집·증류 두 로그인)가 선다.
+  const pageBack = el('button', { class: 'cnh-page-back', type: 'button' }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: HUB_COPY.pageBack })) as HTMLButtonElement;
+  const detailBox = el('div', { class: 'cnh-page-body' }) as HTMLElement;
+  const page = el('div', { class: 'cnh-page' }, pageBack, detailBox) as HTMLElement;
+  page.hidden = true;
+  const wrap = el('div', { class: 'cnh-wrap' }, welcome, head, lede, attn, qbar, webNote, loading, body, page) as HTMLElement;
   const scroll = el('div', { class: 'cnh-scroll' }, wrap) as HTMLElement;
 
   //  아래 띠 — 고른 칸
@@ -439,11 +452,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   selbar.hidden = true;
 
   //  오른쪽에서 열리는 상세
-  const detailBox = el('div', { class: 'cnh-drawer-body' }) as HTMLElement;
-  const drawerX = el('button', { class: 'cnh-x', type: 'button', 'aria-label': HUB_COPY.close, text: '✕' }) as HTMLButtonElement;
-  const drawer = el('aside', { class: 'cnh-drawer', role: 'dialog', 'aria-label': '상세' }, drawerX, detailBox) as HTMLElement;
-  const drawerScrim = el('div', { class: 'cnh-scrim cnh-drawer-scrim' }) as HTMLElement;
-  drawer.hidden = true; drawerScrim.hidden = true;
 
   //  가져오는 중 — 덮는 창. 머리: 지금 앱 · 단계(열기 · 로그인 · 범위 정하기 · 첫 수집) · [작게 보기].
   //   왼쪽: 지금 할 일 · 이번에 가져오는 것 · 맨 아래 [문제가 있어요](누르면 왼쪽이 AI 와의 대화로 바뀐다). 오른쪽: AI 가 조작하는 브라우저.
@@ -471,7 +479,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   sheetEl.hidden = true; sheetScrim.hidden = true;
 
   const root = el('div', { class: 'cnh', 'data-mode': opts.mode, 'data-web': drive ? 'false' : 'true' },
-    scroll, selbar, drawerScrim, drawer, sheetScrim, sheetEl) as HTMLElement;
+    scroll, selbar, sheetScrim, sheetEl) as HTMLElement;
   host.replaceChildren(root);
   if (onb) {
     markWelcomeSeen();
@@ -634,6 +642,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       alive: () => !gone && aiHost.isConnected,
       onRows: () => { decorateAi(); void reloadTiles(); },
       onEmpty: () => { /* 줄이 없다는 말은 목록이 스스로 한다 */ },
+      onOpen: () => openAiPage(),
     });
   };
 
@@ -791,26 +800,51 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     select(t.pane);
   }
   function closeDetail(): void {
-    if (!detail) return;
-    detail = null; detailRow = null; wantPane = null;
+    if (!detail && !aiPage) return;
+    detail = null; detailRow = null; wantPane = null; aiPage = false;
     paint();
     if (/^#\/connect\/.+/.test(location.hash)) location.hash = '#/connect';
   }
-  drawerX.onclick = () => closeDetail();
-  drawerScrim.onclick = () => closeDetail();
+  pageBack.onclick = () => closeDetail();
+  /** AI 계정 페이지를 연다(연결한 AI 칸을 눌렀다). 주소는 바꾸지 않는다 — #/connect/_ai 는 AI 칸으로 데려가는 주소다. */
+  function openAiPage(): void {
+    if (gone) return;
+    aiPage = true; detail = null; detailRow = null;
+    paint();
+  }
   function paintDetail(): void {
-    const want = detail;
-    drawer.hidden = !want; drawerScrim.hidden = !want;
+    const want = aiPage ? PAGE_AI : detail;
+    const on = !!want;
+    page.hidden = !on;
+    root.dataset.page = on ? 'true' : 'false';
     if (painted === want) return;
     painted = want;
     detailBox.replaceChildren();
     if (!want) return;
+    try { scroll.scrollTop = 0; } catch (_) { /* 비치명 */ }
     const box = el('div', { class: 'cnh-detail' }) as HTMLElement;
     detailBox.append(box);
+    if (want === PAGE_AI) {
+      box.append(el('div', { class: 'cnh-pg-h' }, el('h1', { class: 'v2-title', text: HUB_COPY.aiPageT }), el('p', { class: 'v2-desc', text: HUB_COPY.aiPageD })),
+        myAiAccountsGrid());
+      return;
+    }
     const named = allTiles().find((t) => t.pane === want && t.key === detailRow) || null;
     const first = named || allTiles().find((t) => t.pane === want) || null;
-    //  연결된 앱(연결됨 · 손볼 것) — 시안의 서랍: 상태 한 줄 · 모으는 곳 · 말로 범위 바꾸기 · 고급 · 다시 로그인 · 연결 끊기.
-    if (first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first))) { appDrawer(box, first); return; }
+    const linked = !!first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
+    //  연결된 앱 — 옛 상세 위에 «지금» 한 칸(모으는 곳 · 마지막으로 가져온 때 · 말로 범위 바꾸기 · 다시 로그인)을 얹는다.
+    if (linked) {
+      const now = el('div', { class: 'cnh-pg-now' }) as HTMLElement;
+      const rest = el('div') as HTMLElement;
+      box.append(now, rest);
+      appDrawer(now, first!);
+      void renderConnectApp(rest, want, { ai: null }).then(() => {
+        //  옛 상세의 머리(로고 · 이름)를 «지금» 칸 위로 올린다 — 이름이 두 번 서지 않게 «지금» 칸의 머리는 걷는다.
+        const h = rest.querySelector('.cn-head');
+        if (h && box.isConnected) { now.querySelector('.cnh-d-h')?.remove(); box.insertBefore(h, now); }
+      });
+      return;
+    }
     const ai = first && detailHandsOff(first, { aiOn: counts().ai, canDrive: !!drive })
       ? { label: first.label, connect: () => {
         const now = allTiles().find((t) => t.key === first.key) || first;
@@ -842,14 +876,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       el('div', { class: 'cnh-d-links' },
         el('a', { class: 'cnh-d-link cnh-d-adv', href: '#/context' }, HUB_COPY.dAdv, arrow()),
         el('button', { class: 'cnh-d-link', type: 'button', onclick: () => { closeDetail(); if (drive) void begin(t); else openInApp([t], webNoteSub); } }, HUB_COPY.dRe, arrow()),
-        el('button', { class: 'cnh-d-link', type: 'button', onclick: () => more() }, HUB_COPY.dMore, arrow()),
         offLink) as HTMLElement,
     ].filter((x): x is HTMLElement => !!x);
-    const more = (): void => {
-      const inner = el('div', { class: 'cnh-detail' }) as HTMLElement;
-      box.replaceChildren(el('button', { class: 'cnh-link cnh-d-back', type: 'button', text: HUB_COPY.dBack, onclick: () => box.replaceChildren(...summary()) }), inner);
-      void renderConnectApp(inner, t.pane, { ai: null });
-    };
     box.classList.add('cnh-d');
     box.replaceChildren(...summary());
     const cell = (b: string, sub: string): HTMLElement => el('div', {}, el('b', { text: b }), el('span', { text: sub })) as HTMLElement;
@@ -1033,6 +1061,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function select(next: string | null): void {
     if (gone) return;
     wantPane = next || null;
+    aiPage = false;
     if (!groups) return;
     const p = hubPane(next, groups);
     //  AI 주소(#/connect/_ai)는 상세가 아니다 — 페이지의 AI 칸으로 데려간다.

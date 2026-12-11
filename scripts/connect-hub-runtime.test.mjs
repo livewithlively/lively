@@ -31,7 +31,7 @@
 //   B2   ★ 웹 — 고른 데이터베이스 칸을 앱으로 넘기는 열쇠는 db-<종류>(앱이 받는 꼴)
 //   B3   ★ 앱 — 웹에서 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · 꼴이 아닌 열쇠(_db)는 버린다
 //  상세
-//   D1   ★ 연결된 칸 → 오른쪽 칸 · 주소 #/connect/<앱> · 목록은 그대로 · ✕ → 닫힘 · 주소 #/connect · 맡기기 0
+//   D1   ★ 연결된 칸 → 한 페이지 상세 · 주소 #/connect/<앱> · 목록은 숨음 · [← 가져오기] → 주소 #/connect · 맡기기 0 · 연결된 AI 칸 → AI 계정 페이지
 //   D2   주소 #/connect/_git → 오른쪽 칸
 //  자동으로 가져올 폴더
 //   A1   ★ 데스크톱 — 정해 둔 폴더 줄 · [폴더 고르기] → 고르기 창 → 묻는 창(자동이 기본) → [가져오기] → 훑고 읽고 올린다(경로 = 폴더 이름/…) · [그만 가져오기] → 뺀다
@@ -174,7 +174,7 @@ async function PAGE_MAIN() {
     sel: vis(".cnh-selbar") ? { n: q(".cnh-sel-n").textContent, s: q(".cnh-sel-s").textContent, go: q(".cnh-sel-go").textContent, off: q(".cnh-sel-go").disabled } : null,
     sheet: vis(".cnh-sheet") ? { name: q(".cnh-sh-name").textContent, now: q(".cnh-now").dataset.who, nowT: q(".cnh-now-t").textContent, term: vis(".cnh-term"), web: !!q(".cnh-web .stub-web"), plan: qa(".cnh-plan-i").map((i) => i.dataset.key + ":" + i.dataset.state) } : null,
     qbar: vis(".cnh-qbar") ? q(".cnh-qbar").textContent : null,
-    drawer: vis(".cnh-drawer"), listShown: vis(".cnh-gal") && qa(".cnh-tile").filter(vis).length > 0,
+    drawer: vis(".cnh-page"), pageT: vis(".cnh-page") ? (q(".cnh-page .v2-title")?.textContent || "") : null, listShown: vis(".cnh-gal") && qa(".cnh-tile").filter(vis).length > 0,
     note: vis(".cnh-note"), hash: location.hash,
   });
 
@@ -330,14 +330,20 @@ async function PAGE_MAIN() {
     return { start: D.start.map((x) => x.text), modal: !!modal() };
   });
 
-  /* ── 상세 — 오른쪽에서 열리는 칸 · 목록은 그대로 ── */
+  /* ── 상세 — 한 페이지(목록 자리를 쓴다) ── */
   await step("d1", async () => {
     const D = mkDrive(); await mount("normal", { drive: D });
     const okKey = Object.entries(snap().tiles).find(([, v]) => v.startsWith("ok:"))[0];
-    await press(tile(okKey), 200);
+    await press(tile(okKey), 300);
     const a = snap();
-    await press(q(".cnh-x"), 100);
-    return { okKey, a, b: snap(), start: D.start.length };
+    await press(q(".cnh-page-back"), 100);
+    const b = snap();
+    //  AI 칸 — 연결된 AI 를 누르면 AI 계정 페이지, 다시 [← 가져오기]
+    const aiOk = Array.from(document.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => x.querySelector(".ob-ai-ok"));
+    aiOk?.querySelector(".ob-oc-t")?.click(); await sleep(150);
+    const ai = snap();
+    await press(q(".cnh-page-back"), 100);
+    return { okKey, a, b, ai, aiBack: snap(), hadAi: !!aiOk, start: D.start.length };
   });
   await step("d2", async () => { await mount("normal", { drive: mkDrive(), pane: "_git" }); return snap(); });
 
@@ -518,12 +524,16 @@ t("B2 ★ 웹 — 데이터베이스 칸은 db-<종류> 열쇠로 앱에 넘긴�
 t("B3 ★ 앱 — 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · _db 는 버린다", () => {
   assert.deepEqual(got("b3"), { start: [MYSQL], modal: false });
 });
-t("D1 ★ 상세는 오른쪽 칸 — 목록은 그대로 · ✕ 로 닫는다", () => {
+t("D1 ★ 상세는 한 페이지 — 목록 자리를 쓰고 [← 가져오기] 로 돌아온다 · 연결된 AI 를 누르면 AI 계정 페이지", () => {
   const r = got("d1");
-  assert.deepEqual({ drawer: r.a.drawer, list: r.a.listShown, hash: r.a.hash }, { drawer: true, list: true, hash: "#/connect/" + r.okKey.split(":")[1] });
+  assert.deepEqual({ drawer: r.a.drawer, list: r.a.listShown, hash: r.a.hash }, { drawer: true, list: false, hash: "#/connect/" + r.okKey.split(":")[1] });
+  assert.equal(r.b.listShown, true, "돌아왔는데 목록이 안 보인다");
+  assert.equal(r.hadAi, true, "연결된 AI 줄이 없다(시험 전제)");
+  assert.deepEqual({ page: r.ai.drawer, list: r.ai.listShown, title: r.ai.pageT }, { page: true, list: false, title: "AI 계정" }, "★ 연결된 AI 칸을 눌러도 반응이 없다");
+  assert.deepEqual({ page: r.aiBack.drawer, list: r.aiBack.listShown }, { page: false, list: true });
   assert.deepEqual({ drawer: r.b.drawer, hash: r.b.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 });
 });
-t("D2 주소 #/connect/_git → 오른쪽 칸", () => assert.equal(got("d2").drawer, true));
+t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").drawer, true));
 const q0 = (x) => String(x ?? "");
 //  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].
 //  줄이 이미 무엇을 하는지 말했으니 고른 뒤 다시 묻지 않는다.

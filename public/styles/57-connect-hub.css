@@ -250,16 +250,23 @@
 .cnh-selbar .cnh-sel-off:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .cnh-selbar .cnh-sel-go { flex: none; height: 38px; padding: 0 18px; font-size: 13.5px; }
 
-/* 상세 — 오른쪽에서 열리는 칸 */
+/* 상세 — 한 페이지(원준 2026-12-11). 열리면 가져오기 목록 자리를 상세가 쓴다 — 가져오는 중 한 줄(qbar)만 남긴다. */
 .cnh-scrim { position: absolute; inset: 0; z-index: 8; background: rgba(18, 24, 38, .2); }
-.cnh-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 9; width: min(560px, 92%); overflow-y: auto; background: var(--surface); box-shadow: -12px 0 40px rgba(18, 24, 38, .13); }
-.cnh-drawer-body { padding: 18px 22px 40px; }
-.cnh-x { position: sticky; top: 14px; float: right; z-index: 1; display: grid; place-items: center; width: 32px; height: 32px; margin: 14px 14px 0 0; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; }
-.cnh-x:hover { background: var(--bg-tint); color: var(--ink); }
-/* 연결된 앱의 서랍(시안) — 머리 · 상자 · 키값 · 말로 범위 · 아래 링크 */
-.cnh-drawer:has(.cnh-d) { width: min(440px, 92%); }
-.cnh-drawer:has(.cnh-d) .cnh-drawer-body { display: flex; flex-direction: column; min-height: 100%; padding: 22px; }
+.cnh[data-page="true"] .cnh-wrap > :not(.cnh-page):not(.cnh-qbar), .cnh[data-page="true"] .cnh-selbar { display: none !important; }
+.cnh-page { max-width: 860px; }
+.cnh-page-back { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 18px; padding: 4px 8px 4px 0; border: 0; background: none; color: var(--ink-sub); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.cnh-page-back:hover { color: var(--ink); }
+/* 옛 외부 앱 연결 상세를 그대로 쓴다 — 그 화면의 [← 외부 앱 연결] 과 바깥 여백만 걷는다 */
+.cnh-page .cn-back { display: none; }
+.cnh-page .v2-wide, .cnh-page .v2-center { max-width: none; margin: 0; padding: 0; }
+.cnh-pg-h { margin-bottom: 18px; }
+.cnh-pg-h .v2-desc { margin-top: 6px; }
+/* 연결된 앱 — 옛 상세 머리 아래 «지금» 한 칸(모으는 곳 · 마지막으로 가져온 때 · 말로 범위 · 다시 로그인 · 끊기) */
+.cnh-pg-now { margin: 16px 0 22px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.cnh-pg-now .cnh-d-box { padding: 0; border: 0; }
 .cnh-detail.cnh-d { display: flex; flex-direction: column; gap: 16px; flex: 1 1 auto; }
+/* AI 칸은 어디를 눌러도 반응한다 */
+.cnh-ai .ob-ai-card { cursor: pointer; }
 .cnh-d-h { display: flex; align-items: center; gap: 12px; padding-right: 36px; }
 .cnh-d-h > .svc-tile { width: 44px; height: 44px; border-radius: 12px; background: var(--bg-tint); flex: none; }
 .cnh-d-h > .svc-tile svg { width: 26px; height: 26px; }
