@@ -68,6 +68,10 @@
 //  E14 좁은 폭(서랍)은 종전대로(저장되는 켜진 탭까지) · E18 다른 세션으로 갈아 끼우면 빈 화면은 걷힌다 · E19 «기본 배치로» 는 문서 탭의 기억도 지운다 · E17 곁칸 자료 탭엔 «자료» 글자가 없다(맨 위면 경로 칸이 비고, 하위면 맨 위 칸이 아이콘만)
 //  (E7 옛 배치에 없던 기본 탭이 서는 것은 B0 · B3c · M1 이, E12 답 글의 지식 링크 → 문서 탭은 pane-our-link-runtime L4 가, E15 아래 칸의 옛 규칙은 B4 · B4b 가,
 //   E16 landingInApp 의 값은 pane-tabs C7–C13 이 본다)
+//  ★ 독 아래 탭 줄의 폭(#5577 원준 2026-12-11 «그 탭에 제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → «너 생각대로»)
+//  TW0 (배선) 곁칸 720 · 파일 탭 둘 · TW1 상한 216/176 — 이름은 줄어 탭 안에 · TW1b 툴팁 = 온전한 이름
+//  TW2 파일 여덟 — 켜진 탭만 아이콘, 다른 탭은 이름만 84 · [n ▾] · TW4 끝만 다른 두 이름이 서로 다르게 줄어든다
+//  TW3 곁칸 340 · 자료 + 파일 일곱(신고 그 자리) — 줄 안에 온전히 보이는 탭 둘 이상 · 켜진 탭이 그중
 //  E1 페이지 오류 없음(그리는 중에 던진 것). 마운트 자체가 던지면(TDZ 등) 그 장면이 «장면이 던졌다» 로 실패한다
 //
 //  fail-first(2026-10-01): 변경 전 판(SRC_ROOT 로 cc81bfd7~1 을 세움)에서 A1–A3 · A5 · A7 · A8 · M1 · M2 · R1 · R2 · H1 · H2 · I1 빨강,
@@ -643,6 +647,44 @@ async function PAGE_MAIN() {
     w.E18 = { act: actKey(), blank: blank() };
   } catch (e) { R.errW = String(e && e.stack || e); }
 
+  // ── TW — 독 아래 탭 줄의 폭(#5577 원준 2026-12-11 «그 탭에 제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → «너 생각대로») ──
+  //  크롬처럼 나눠 줄인다 — 상한 176/216 · 바닥 112 · 그다음 켜진 탭만 아이콘, 다른 탭은 이름만(84). 값은 pane-tabs SW · FN 이 보고, 여기는
+  //  실제 CSS · 셸 fit 이 그 값을 화면에 입히는지(접힘 클래스 · 아이콘 숨김 · 이름 줄임 · 툴팁)를 잰다.
+  try {
+    const tw = {}; R.tw = tw;
+    const LONG = ["세션복제_띄울컴퓨터_지금라이브.png", "세션복제_띄울컴퓨터_고친판.png", "붙여넣은 그림 20261206-151117.png", "붙여넣은 그림 20261202-174151.png",
+      "세션_생성경로_노드선택_조사.md", "장표_그리는방식_비교.png", "AGENTS.md", "온보딩영상_밝은판_v3.mp4"];
+    const setup = async (n, sideW, actIdx) => {
+      fresh();
+      for (const f of LONG) FS.set(f, { type: "file", size: 5, mtime: 1000 });
+      const eds = LONG.slice(0, n).map((_, i) => (i ? "editor#" + (i + 1) : "editor"));
+      const paths = {}; LONG.slice(0, n).forEach((f, i) => { paths["p7" + (i ? "#" + (i + 1) : "")] = f; });
+      const lay = { main: ["sessions"], side: ["console", "files", "tasks", "knowledge", ...eds], bottom: [], act: { main: "sessions", side: eds[actIdx], bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+      localStorage.setItem(LAYOUT, JSON.stringify({ last: lay, p: { 7: lay }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }));
+      localStorage.setItem("pn_ed_path", JSON.stringify(paths));
+      localStorage.setItem(VIEW, JSON.stringify({ p7: { sideW } }));
+      await mount();
+      await sleep(250);
+    };
+    //  toEnd — 줄을 끝까지 민 뒤에 잰다(켜진 탭이 맨 끝이다). 이 장치엔 ResizeObserver 가 없어(가짜) 줄 오른쪽 단추가 늦게 서며 줄이 좁아진 뒤의
+    //   «켜진 탭을 보이는 자리로»(revealSubOn — 실제 브라우저에선 RO 가 다시 부른다)가 안 돈다. 끝까지 밀어 그 자리를 대신 만든다.
+    const row = (toEnd = false) => {
+      const p = zone("side"); const ts = $(".pn-tabs", p);
+      if (toEnd) ts.scrollLeft = ts.scrollWidth;
+      const b = ts.getBoundingClientRect();
+      const tabs = $$(".pn-tabwrap:not(.pn-sub-off)", p).map((w) => {
+        const r = w.getBoundingClientRect(); const t = $(".pn-tab-t", w); const lead = $(".pn-tab-lead", w);
+        return { k: w.dataset.tab, w: Math.round(r.width), on: w.classList.contains("on"), inRow: r.left >= b.left - 0.5 && r.right <= b.right + 0.5,
+          text: t && shown(t) ? t.textContent : null, over: t && shown(t) ? t.scrollWidth > t.clientWidth + 1 : null, lead: shown(lead), tip: $(".pn-tab", w).title };
+      });
+      return { side: Math.round(p.getBoundingClientRect().width), sub: p.classList.contains("dock-sub"), compact: $(".pn-tabbar", p).classList.contains("compact"),
+        rowW: ts.clientWidth, slides: ts.scrollWidth > ts.clientWidth + 1, more: shown($(".pn-tab-more", p)), tabs };
+    };
+    await setup(2, 720, 0); tw.R1 = row();
+    await setup(8, 720, 7); tw.R2 = row();
+    await setup(7, 340, 6); tw.R3 = row(true);
+  } catch (e) { R.errTW = String(e && e.stack || e); }
+
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -663,7 +705,7 @@ const J = (v) => JSON.stringify(v);
 const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} — 실제 ${J(got)}`); } };
 const down = (b) => !!b && !b.pane && b.split === false && !b.col;       // 칸 · 경계선 · 가운데 열 모두 «없음»
 const up = (b) => !!b && b.pane && b.split === true && b.col;
-for (const k of ["errA", "errB", "errM", "errR", "errH", "errI", "errD", "errT", "errK", "errW", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
+for (const k of ["errA", "errB", "errM", "errR", "errH", "errI", "errD", "errT", "errK", "errW", "errTW", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
 const kn = R.k || {};
 const a = R.a || {}, b = R.b || {}, m = R.m || {}, r = R.r || {}, h = R.h || {}, i = R.i || {}, d = R.d || {}, t = R.t || {};
 
@@ -780,6 +822,21 @@ check(/^다른 탭 닫기/.test(w.E6cLabel || "") && J(w.E6cPre) === J(["console
 check(w.E14pre === "web" && !!w.E14 && w.E14.blank === null && !!w.E14.act && w.E14.act !== "web" && !!w.E14.saved && w.E14.saved !== "web",
   "E14 좁은 폭(서랍)은 종전대로 — 마지막 웹을 닫으면 다른 탭이 켜진다(빈 화면 없음) · 저장되는 켜진 탭도 종전대로(비지 않는다)", { pre: w.E14pre, E14: w.E14 });
 check(w.E18pre === "web" && w.E18blank === "web" && !!w.E18 && w.E18.blank === null && !!w.E18.act, "E18 다른 세션으로 갈아 끼우면 앞 세션의 빈 화면은 걷힌다", { pre: w.E18pre, blank: w.E18blank, E18: w.E18 });
+//  TW — 독 아래 탭 줄의 폭(#5577 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편»)
+const tw = R.tw || {};
+const files = (x) => (x && x.tabs ? x.tabs.filter((t) => /^editor/.test(t.k)) : []);
+const T1 = tw.R1, f1 = files(T1);
+check(!!T1 && T1.sub && T1.side >= 700 && f1.length === 2 && !T1.slides && !T1.compact, "TW0 (배선) 곁칸 720 · 독 아래 줄에 파일 탭 둘이 섰고 한 줄에 다 들어간다", T1 && { side: T1.side, sub: T1.sub, n: f1.length, slides: T1.slides });
+check(f1.length === 2 && f1.every((t) => t.w <= (t.on ? 216 : 176)) && f1.every((t) => /…/.test(t.text || "") && t.over === false),
+  "TW1 자리가 넉넉해도 긴 이름은 상한(켜진 탭 216 · 다른 탭 176)까지 — 이름은 줄어 탭 안에 든다(종전 380 · 320 으로 거의 다 폈다)", f1);
+check(f1.length === 2 && f1.every((t, i) => t.tip.includes(["세션복제_띄울컴퓨터_지금라이브.png", "세션복제_띄울컴퓨터_고친판.png"][i])), "TW1b 줄어든 이름의 온전한 이름은 툴팁에", f1.map((t) => t.tip));
+const T2 = tw.R2, f2 = files(T2), on2 = f2.find((t) => t.on), off2 = (T2 ? T2.tabs : []).filter((t) => !t.on);
+check(!!T2 && T2.compact && f2.length === 8 && !!on2 && on2.lead && !!on2.text && off2.length === 8 && off2.every((t) => !t.lead && !!t.text && t.over === false && t.w === 84) && T2.more,
+  "TW2 파일 여덟 — 켜진 탭만 아이콘을 지키고 다른 탭은 아이콘 없이 이름만(84 · 이름이 탭 안에 든다) · [n ▾]", T2 && { compact: T2.compact, on: on2, off: off2.map((t) => [t.w, t.lead, t.text, t.over]), more: T2.more });
+const live = off2.find((t) => t.k === "editor"), fixed = off2.find((t) => t.k === "editor#2");
+check(!!live && !!fixed && live.text !== fixed.text, "TW4 이름만 남은 두 탭(끝만 다른 이름)의 글자가 서로 다르다 — 확장자를 빼고 끝을 남긴다", live && fixed && [live.text, fixed.text]);
+const T3 = tw.R3, in3 = T3 ? T3.tabs.filter((t) => t.inRow) : [];
+check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 온전히 보이는 탭이 둘 이상이고 켜진 탭이 그중(종전 하나)", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음(마운트 · 그리기)", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);
