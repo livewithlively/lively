@@ -398,6 +398,11 @@ if (M) {
   //  X8(#5827 4단계 R1) — 기본 에이전트 카드는 만든 에이전트가 없어도 보인다 · 세션 수는 최근 7일 · 판정 카드는 대화에서 낸 사람을 보인다
   ok(/el\('div', \{\}, el\('div', \{ class: 'ag-cards' \}, base\)/.test(UI) && /최근 7일 이 에이전트로 일한 세션/.test(UI) && /님의 대화 세션에서/.test(UI) && !/지금 붙은 세션/.test(UI),
     "X8 기본 에이전트 카드 늘 · 세션 수 말 · 대화에서 낸 사람");
+  //  X9(#6107) — 판정함 맨 위의 «관리자 세션의 바로 확정» 스위치: 관리자에게만 · 사람의 화면에서 그 주소로 켜고 끈다 · 판정함 머리 다음에 선다
+  const sa = UI.slice(UI.indexOf("function sessionApplyCard("), UI.indexOf("function sessionApplyCard(") + 1600);
+  ok(/if \(!hasScope\('admin'\)\) return null;/.test(sa) && /featureOn\('record_session_apply'\)/.test(sa) && /api\('\/api\/ui\/org\/record-session-apply', \{ method: 'POST'/.test(sa)
+    && /enabled: !on/.test(sa) && /'판정함'[\s\S]{0,200}\)\)\),\s*sessionApplyCard\(redraw\),/.test(UI),
+    "X9 관리자 세션의 바로 확정 스위치 — 관리자만 · 그 주소로 켜고 끔 · 판정함 머리 다음");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

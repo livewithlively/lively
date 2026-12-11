@@ -24,6 +24,7 @@ import { HttpError } from "../../http-error.js";
 import { logger } from "../../log.js";
 import { RECORD_TABLES } from "../schema/record.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
+import { recordSessionApplyEnabled } from "./enabled.js";
 
 /** 동적 SQL 이 돌려주는 행 · 도구가 받는 입력 — 칸 이름은 스키마(v6/schema/record.ts)와 도구 정의(spec.ts)가 정한다. 이 모듈 밖으로는 이 꼴을 내보내지 않는다. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -300,11 +301,20 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
     return { change_request_id: cr.id, by_right: g.right.id, tier: g.tier, monitor: g.monitor, ...r, status: "applied" };
   }
   const judge = await judgeOf(q, cr);
-  if (via === "human" && apply) {                 // 사람이 화면에서 «바로 확정» — 그 변경의 판정 주체이거나 관리자일 때만
-    if (c.surface !== "web") fail("human_only", "바로 확정은 사람이 화면에서만 한다. 세션에서는 변경안까지만 내고, 확정은 판정함에서 누른다");
+  if (via === "human" && apply) {                 // 사람이 «바로 확정» — 그 변경의 판정 주체이거나 관리자일 때만
+    //  화면(web)에서 한다. (#6107) 조직 설정 «관리자 세션의 바로 확정» 이 켜진 워크스페이스에서는 관리자의 대화 세션(에이전트로 일하지 않는 세션)도 —
+    //   사람이 세션에 시킨 변경을 판정함에서 한 번 더 누르지 않게(상민 2026-12-11 «사람이 일일히 판정이 의무인 건 너무 별로»). 에이전트의 실행은 이 갈래에 오지 않는다(via agent).
+    const fromSession = c.surface !== "web";
+    if (fromSession) {
+      const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steered;
+      if (!adminSession) fail("human_only", "바로 확정은 사람이 화면에서만 한다. 세션에서는 변경안까지만 내고, 확정은 판정함에서 누른다");
+      if (!(await recordSessionApplyEnabled())) {
+        fail("human_only", "바로 확정은 사람이 화면에서만 한다 — 관리자의 세션에서도 바로 확정하려면 관리자가 「에이전트 ▸ 판정함」 위의 «관리자 세션의 바로 확정» 을 켠다. 지금은 변경안까지만 내고, 확정은 판정함에서 누른다");
+      }
+    }
     if (c.admin || c.member === judge) {
-      const r = await review(q, c, cr, { action: "approve", by: String(c.member), note: "낸 사람이 바로 확정" });
-      return { change_request_id: cr.id, ...r, status: "applied" };
+      const r = await review(q, c, cr, { action: "approve", by: String(c.member), note: fromSession ? "관리자가 대화 세션에서 바로 확정(조직 설정 «관리자 세션의 바로 확정»)" : "낸 사람이 바로 확정" });
+      return { change_request_id: cr.id, ...r, status: "applied", ...(fromSession ? { confirmed_via: "session" } : {}) };
     }
     return { change_request_id: cr.id, status: "proposed", judge, note: "이 변경의 판정 주체가 아니어서 바로 확정하지 않고 판정을 기다린다" };
   }
