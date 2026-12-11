@@ -18,6 +18,8 @@
 //
 // 이 파일은 판정만 한다(입력 = 사실, 출력 = 할 일). 노드에 묻기·세션 만들기는 라우트(session-log-routes.ts)가 한다.
 
+import { CURSOR_BIN } from "../terminal/catalog.js";   // #6120 — Cursor 이어 열기 안내의 명령 이름
+
 /** 그 컴퓨터(convProbe)가 돌려준 사실 — node/conv-probe.ts ConvProbeReply 와 같은 꼴(게이트웨이는 노드 코드를 import 하지 않는다). */
 export interface ProbeAnswer {
   present: boolean | null;
@@ -103,7 +105,7 @@ const HARNESS_LABEL: Readonly<Record<string, string>> = { claude: "Claude Code",
 export const harnessLabel = (h: string): string => HARNESS_LABEL[h] || h || "알 수 없는 AI";
 /** 그 컴퓨터 터미널에서 직접 잇는 명령 — 카탈로그 resumeArgv 와 같은 모양(사람에게 안내하는 글이라 여기 적는다). */
 const resumeHint = (h: string, id: string): string =>
-  h === "codex" ? `codex resume ${id}` : h === "cursor" ? `agent --resume=${id}` : `claude --resume ${id}`;
+  h === "codex" ? `codex resume ${id}` : h === "cursor" ? `${CURSOR_BIN} --resume=${id}` : `claude --resume ${id}`;
 
 const isAnswer = (p: NodeFacts["probe"]): p is ProbeAnswer => !!p && !("error" in p);
 

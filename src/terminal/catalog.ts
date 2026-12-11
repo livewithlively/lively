@@ -249,6 +249,16 @@ export interface Harness {
 //  ⚠ `_` 를 허용한다: 종전 정규식(sessions.ts)엔 없어서 opencode 세션 id 가 형식 오류로 400 이 날 자리였다(#1711).
 //  셸 인젝션 표면은 없다(argv 로만 전달) — 이 검증은 하네스에 쓰레기 값을 넘기지 않기 위한 것이다.
 export const RESUME_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/**
+ * #6120 — Cursor CLI 의 실행 파일 이름. `agent` 가 아니라 **`cursor-agent`** 다.
+ *  왜: `agent` 는 Grok Build 설치기도 `ln -sf` 로 제 것으로 덮는 이름이라(맥미니 실측 `agent --version` → `grok 1.0.60`),
+ *   그 이름으로 찾고 띄우면 Cursor 가 없는 PC 를 «Cursor 있음» 으로 보고하고 Cursor 세션 자리에 Grok 이 뜬다.
+ *   `cursor-agent` 는 Cursor 가 까는 모든 길에 있다 — 공식 설치기(POSIX · Windows 둘 다 두 이름) · Homebrew cask cursor-cli
+ *   (이 이름 **만** 만든다 — 종전 `agent` 로는 감지조차 안 됐다) · 매니지드 세션 이미지 · deploy/install-harness-clis.sh.
+ *   키트(harness-registry · lively CLI)는 #4927 부터 이 이름이다. Cursor 가 이 옛 이름을 설치기에서 빼면 설치기 감시(canary)가 알린다.
+ */
+export const CURSOR_BIN = "cursor-agent";
+
 export const HARNESSES: Harness[] = [
   {
     key: "claude", label: "Claude Code", bin: "claude", provider: { id: "anthropic", label: "Anthropic" },
@@ -395,12 +405,12 @@ export const HARNESSES: Harness[] = [
     resumeArgv: (id) => (id ? ["--conversation", id] : ["--continue"]),
   },
   {
-    key: "cursor", label: "Cursor", bin: "agent", provider: { id: "cursor", label: "Cursor" },
+    key: "cursor", label: "Cursor", bin: CURSOR_BIN, provider: { id: "cursor", label: "Cursor" },   // #6120 — agent 아님(CURSOR_BIN 머리말)
     autoApproveFlag: "--force",      // Cursor 2026.11.19 --help: 명시적 거부를 제외하고 명령 자동 허용
     autoModeArgv: ["--auto-review"], // 같은 CLI 도움말: 안전한 도구는 자동 실행, 나머지는 질문
-    flags: [{ name: "--model", label: "모델", desc: "agent --list-models 에 나오는 모델 ID를 입력합니다", type: "text" }],
-    failHint: ["로그인이 필요하면 터미널에  agent login  을 입력하세요."],
-    loginSteps: ["터미널에  NO_OPEN_BROWSER=1 agent login  을 입력합니다", "표시된 주소를 브라우저에서 열고 Cursor 계정으로 로그인합니다"],
+    flags: [{ name: "--model", label: "모델", desc: `${CURSOR_BIN} --list-models 에 나오는 모델 ID를 입력합니다`, type: "text" }],
+    failHint: [`로그인이 필요하면 터미널에  ${CURSOR_BIN} login  을 입력하세요.`],
+    loginSteps: [`터미널에  NO_OPEN_BROWSER=1 ${CURSOR_BIN} login  을 입력합니다`, "표시된 주소를 브라우저에서 열고 Cursor 계정으로 로그인합니다"],
     resumeArgv: (id) => (id ? [`--resume=${id}`] : ["--continue"]),
   },
   {
@@ -1101,8 +1111,8 @@ export function harnessLoginArgv(harnessKey: string): string[] | null {
   if (harnessKey === "cursor") {
     const script = [
       "printf '\\nCursor 로그인을 시작합니다. 표시되는 주소를 브라우저에서 열어 주세요.\\n\\n'",
-      "NO_OPEN_BROWSER=1 agent login || true",
-      "printf '\\n다시 확인하려면  agent status  를 입력하세요.\\n'",
+      `NO_OPEN_BROWSER=1 ${CURSOR_BIN} login || true`,
+      `printf '\\n다시 확인하려면  ${CURSOR_BIN} status  를 입력하세요.\\n'`,
       "exec \"${SHELL:-/bin/sh}\" -il",
     ].join("\n");
     return ["sh", "-c", script];
