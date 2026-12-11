@@ -1,6 +1,6 @@
 // 위탁 태스크 스토어(P2 #869) — org_task CRUD + 리소스-적합 노드 매칭(순수 함수, 테스트 대상).
 import { itemsPool } from "../db/client.js";
-import type { NodeResources } from "./protocol.js";
+import { nodeSupportsAction, type NodeResources } from "./protocol.js";
 import { redactTaskResult, redactTaskText } from "./task-secrets.js";   // #4422 저장 직전 가림
 
 export type DelegateStatus = "queued" | "running" | "done" | "failed" | "canceled";
@@ -86,8 +86,11 @@ export async function runningTasks(): Promise<DelegateTask[]> {
   return r.rows as DelegateTask[];
 }
 // 노드별 점유 슬롯(스케줄 시 용량 계산) — running + 이번 tick 에 막 배정된 것 포함(호출부 인메모리 가산).
+//  #6097 — 노드 작업(exec_profile='action')은 **세지 않는다**. 하네스 위탁과 슬롯을 따로 쓴다: 멤버 노드 슬롯은 1 이라 같이 세면
+//   디스크가 찰 때(대개 LLM 위탁이 돌고 있다) 정리가 10분 대기 뒤 실패하고, 반대로 정리가 위탁을 막는다. 노드 작업의 상한(노드당 1)은
+//   DB 부분 유니크 인덱스가 지킨다(org_task_action_node_uniq).
 export async function runningCountByNode(): Promise<Map<string, number>> {
-  const r = await itemsPool.query(`SELECT node_id, count(*)::int AS n FROM org_task WHERE status='running' GROUP BY node_id`);
+  const r = await itemsPool.query(`SELECT node_id, count(*)::int AS n FROM org_task WHERE status='running' AND COALESCE(exec_profile,'') <> 'action' GROUP BY node_id`);
   return new Map((r.rows as Array<{ node_id: string; n: number }>).map((x) => [x.node_id, x.n]));
 }
 
@@ -131,6 +134,42 @@ export async function markRunning(id: number, nodeId: string, sessionId: string,
   }
   return true;
 }
+/** #6097 노드 작업 행의 실행 프로필 값. */
+export const ACTION_PROFILE = "action";
+
+/**
+ * 노드 작업 행을 넣는다(#6097). 같은 노드에 queued/running 노드 작업이 이미 있으면 **넣지 않고 null** —
+ *  부분 유니크 인덱스(org_task_action_node_uniq)가 원자적으로 가른다(메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
+ *  청/녹 이중 발사를 서로 못 본다). 대상 없는 ON CONFLICT DO NOTHING — `ON CONFLICT (node_pref)` 는 tenant_id 가 붙은 인덱스를
+ *  추론하지 못한다(db/tenant-column.ts 머리말).
+ */
+export async function createActionTask(input: {
+  requester: string; requesterSession: string | null; nodeId: string; action: string; params: Record<string, unknown>;
+  timeoutSec?: number;
+}): Promise<DelegateTask | null> {
+  const r = await itemsPool.query(
+    `INSERT INTO org_task(requester, requester_session, prompt, harness, subpath, flags, node_pref, timeout_sec, max_attempts, exec_profile)
+       VALUES($1, $2, $3, 'action', '', $4::jsonb, $5, $6, 1, $7)
+     ON CONFLICT DO NOTHING RETURNING *`,
+    [input.requester, input.requesterSession, JSON.stringify(input.params), JSON.stringify({ action: input.action }),
+     input.nodeId, Math.min(Math.max(60, input.timeoutSec ?? 900), 3600), ACTION_PROFILE]);
+  return (r.rows[0] as DelegateTask | undefined) ?? null;
+}
+
+/** (순수) 노드 작업 결과 줄(요약 문자열 = 러너의 마지막 result JSON)에서 크론·화면에 실을 수치만 뽑는다. 못 읽으면 null. */
+export function nodeActionFeedback(summary: unknown): Record<string, unknown> | null {
+  if (typeof summary !== "string" || !summary.trim().startsWith("{")) return null;
+  try {
+    const j = JSON.parse(summary) as Record<string, unknown>;
+    if (j?.type !== "result") return null;
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const out: Record<string, unknown> = { outcome: typeof j.outcome === "string" ? j.outcome.slice(0, 40) : null, ok: j.ok === true };
+    for (const k of ["need_bytes", "picked_bytes", "freed_bytes", "shortfall_bytes", "total_bytes", "free_bytes"]) if (num(j[k]) != null) out[k] = num(j[k]);
+    if (j.cached === true) out.cached = true;
+    return out;
+  } catch { return null; }
+}
+
 export async function markFinished(id: number, ok: boolean, result: Record<string, unknown>, error?: string | null): Promise<void> {
   //  저장 직전 가림(#4422) — 결과·실패 문장은 delegate_status·delegate_list·크론 화면으로 그대로 읽힌다. 배정 실패 기록(last_assign)을
   //   옮겨 싣는 자리(대기 상한)도 여기를 지나므로, 가림이 들어가기 전에 쌓인 옛 행의 원문도 이 겹에서 걸러진다.
@@ -138,7 +177,7 @@ export async function markFinished(id: number, ok: boolean, result: Record<strin
   const safeError = error == null ? null : redactTaskText(error);
   const r = await itemsPool.query(
     `UPDATE org_task SET status=$2, result=$3::jsonb, error=$4, finished_at=now(), updated_at=now() WHERE id=$1
-      RETURNING requester_session`,
+      RETURNING requester_session, exec_profile`,
     [id, ok ? "done" : "failed", JSON.stringify(redactTaskResult(result)), safeError]);
   // 크론 되먹임 — 이 태스크를 낸 잡이 있으면 **실제 결과**를 org_cron 에 적는다(cron-task-feedback 머리말:
   //  헤드리스 액션은 «접수 성공»을 ok 로 반환하므로, 이 되먹임이 없으면 죽은 잡이 계속 정상으로 보인다).
@@ -146,11 +185,15 @@ export async function markFinished(id: number, ok: boolean, result: Record<strin
   //  동적 import — 스케줄러는 게이트웨이 쪽 모듈이고 이 파일은 노드 경계 가까이에 있다(같은 파일의 관례).
   //  ⚠ 실패 문장은 **가린 것**(safeError)만 넘긴다 — 되먹임은 org_cron.last_summary(크론 화면)와 경보 웹훅(조직 밖 채널)으로
   //   나간다. 원문을 넘기면 위 #4422 가림을 이 길로 우회해 토큰이 새어 나간다.
-  const row = r.rows[0] as { requester_session?: string | null } | undefined;
+  const row = r.rows[0] as { requester_session?: string | null; exec_profile?: string | null } | undefined;
   try {
-    const { cronJobIdOf, recordCronTaskOutcome } = await import("../scheduler/cron-task-feedback.js");
+    const { cronJobIdOf, recordCronTaskOutcome, recordCronNodeAction } = await import("../scheduler/cron-task-feedback.js");
     const jobId = cronJobIdOf(row?.requester_session);
     if (jobId) await recordCronTaskOutcome({ jobId, taskId: id, ok, error: safeError });
+    //  #6097 노드 작업이면 결과 수치(outcome · 확보 · 부족)를 별도 키(node_action)로 덧댄다 — 기존 `summary.skipped` 는
+    //   «이번 회차 건너뜀» 문자열 뜻이라 쓰지 않는다. 노드 화면이 이 값을 읽는다. 수치만이라 가림과 무관하다.
+    const nodeAction = row?.exec_profile === ACTION_PROFILE ? nodeActionFeedback(result?.summary) : null;
+    if (jobId && nodeAction) await recordCronNodeAction({ jobId, taskId: id, nodeAction });
   } catch { /* 되먹임은 관측일 뿐 — 실패해도 태스크 종결은 유효하다 */ }
   // #1289 증류 배치가 실패하면 '판정함' 기록을 되돌린다 — 안 그러면 그 자료들이 아무도 안 본 채로 인박스에서
   //  영구히 빠진다(유실). 배치를 낸 시점에 기록하는 대가로 여기서 되돌려 균형을 맞춘다.
@@ -217,14 +260,22 @@ export async function setNodeLost(id: number, lost: boolean): Promise<void> {
 export interface SchedulableNode {
   id: string; kind: string; central?: boolean; hasDocker: boolean;
   res: NodeResources | null; capacity: number; running: number;
+  /** #6097 — 노드가 선언한 능력(org_node.agent_caps). 노드 작업 행은 하네스 대신 이것으로 거른다(`action:<key>@<v>` ∧ runAction). */
+  caps?: readonly string[];
   /** 이 노드가 실제로 띄울 수 있는 하네스(#1884) — 원격=hello 가 보고한 agent_harnesses(미보고면 기준선) · 중앙=detectHarnesses.
    *  종전엔 이 축이 없어 codex 위탁이 claude 만 깔린 노드에 배정돼 즉사했다(리소스는 남아도 바이너리가 없다). */
   harnesses: readonly string[];
 }
-export function matchNode(task: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need_disk_mb" | "needs_docker" | "node_pref" | "harness">,
+export function matchNode(task: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need_disk_mb" | "needs_docker" | "node_pref" | "harness"> & { exec_profile?: string | null; flags?: Record<string, string> | null },
   nodes: SchedulableNode[]): SchedulableNode | null {
+  const isAction = task.exec_profile === ACTION_PROFILE;
   const fit = nodes.filter((n) => {
     if (task.node_pref && n.id !== task.node_pref) return false;
+    if (isAction) {
+      //  #6097 노드 작업 — 하네스가 아니라 그 작업을 받겠다고 선언했는가(runAction ∧ action:<key>@<v>). 중앙은 받지 않는다.
+      if (n.central || !nodeSupportsAction(n.caps, String(task.flags?.action ?? ""))) return false;
+      return true;   // 슬롯 상한은 DB 유니크 인덱스가 지킨다 · 자원 조건은 없다(정리는 공간을 쓰지 않고 만든다)
+    }
     if (!n.harnesses.includes(task.harness)) return false;   // 그 하네스가 없는 노드 — "모르면 못 한다고 본다"(protocol.nodeHarnesses)
     if (task.needs_docker && !n.hasDocker) return false;
     if (n.running >= n.capacity) return false;

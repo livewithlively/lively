@@ -13,6 +13,7 @@
 import { api, busy, el, errorNote, state, toast } from './core.js';
 import { confirmDialog, copyText, field, overlay, skeleton } from './ui-primitives.js';
 import { psInputStyle, sectionHead } from './admin-widgets.js';
+import { openNodeStorage } from './admin-node-storage.js';   // #6097 — 저장 공간(자동 정리 · 미리 보기 · 보고)
 
 const GUIDE = '#/learn/docs/nodes';   // 사용가이드 '컴퓨터 연결(노드)' — 설명·연결 명령의 단일 출처
 
@@ -251,6 +252,8 @@ function nodeActions(reload) {
     },
     // #5043 — 하네스 자동 종료 설정 창(주인·관리자). 저장하면 목록을 다시 그린다.
     stopRule(n) { return openStopRuleForm(n, reload); },
+    // #6097 — 저장 공간 창(자동 정리 · 미리 보기 · 보고). 권한은 서버가 가르고 창은 서버가 준 can 으로 버튼을 가린다.
+    storage(n) { return openNodeStorage(n, reload); },
     async setEnabled(n, on) {
       try {
         await api('/api/ui/nodes/' + encodeURIComponent(n.id) + '/enable', { method: 'POST', body: JSON.stringify({ enabled: on }) });
@@ -302,6 +305,9 @@ const ownerActs = (act, n) => el('div', { class: 'wikicat-row-acts' },
   el('button', { class: 'btn btn-ghost btn-sm', text: '하네스 자동 종료',
     title: '아무도 보지 않는 세션의 AI 를 이 컴퓨터에서 언제 끌지 정합니다.',
     onclick: () => act.stopRule(n) }),
+  el('button', { class: 'btn btn-ghost btn-sm', text: '저장 공간',
+    title: '쉬는 프로젝트의 다시 만들 수 있는 파일(node_modules · 빌드 결과물)을 자동으로 정리합니다. 미리 보고 직접 정리할 수도 있습니다.',
+    onclick: () => act.storage(n) }),
   el('button', { class: 'btn btn-ghost btn-sm', text: '접속 열쇠 재발급', onclick: () => act.rotate(n) }),
   el('button', { class: 'btn btn-ghost btn-sm', text: '지우기', onclick: () => act.remove(n) }));
 
@@ -429,6 +435,9 @@ export async function orgNodesPanel(detail, data) {
     el('button', { class: 'btn btn-ghost btn-sm', text: '하네스 자동 종료',
       title: '아무도 보지 않는 세션의 AI 를 이 컴퓨터에서 언제 끌지 정합니다.',
       onclick: () => act.stopRule(n) }),
+    el('button', { class: 'btn btn-ghost btn-sm', text: '저장 공간',
+      title: '이 공유 컴퓨터의 자동 정리 · 미리 보기 · 저장 공간 보기.',
+      onclick: () => act.storage(n) }),
     el('button', { class: 'btn btn-ghost btn-sm', text: '접속 열쇠 재발급', onclick: () => act.rotate(n) }),
     el('button', { class: 'btn btn-ghost btn-sm', text: '공유 해제',
       title: '공유를 거두고 등록한 사람 전용으로 되돌립니다. 그 사람이 [내 설정 ▸ 내 컴퓨터]에서 다시 켤 수 있습니다.',

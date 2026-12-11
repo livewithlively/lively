@@ -22,11 +22,11 @@ import { effectiveStoragePolicy } from "../org/policies/storage-policy.js";
 import { loadStoragePolicy } from "../org/policies/runtime-loaders.js";
 import { getMember } from "../org/store/members.js";
 import { resolveRepoInject, type RepoProvisionAuth } from "../project/project-provision.js";
-import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone, onNodeHello } from "./registry.js";
+import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone, onNodeHello, onNodeCaps } from "./registry.js";
 import { getNode, listNodes } from "./store.js";
 import { remoteDelegateAllowed } from "./node-access.js";
 import {
-  queuedTasks, runningTasks, runningCountByNode, runningCountFor, markRunning, markFinished, requeue, setNodeLost, getTask,
+  queuedTasks, runningTasks, runningCountByNode, runningCountFor, markRunning, markFinished, requeue, setNodeLost, getTask, ACTION_PROFILE,
   noteAssignFailure, matchNode, type DelegateTask, type SchedulableNode,
 } from "./task-store.js";
 import type { AssignFailCode } from "./assign-outcome.js";
@@ -270,7 +270,8 @@ async function notifyHeadless(o: { memberId: string; harness: string; reason: "n
 async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary?: string, error?: string, metrics?: unknown): Promise<void> {
   liveSeen.delete(t.id);
   // 자격 실패 판정(#1675 ②③) — markFinished **전에** 해서 결과에 함께 남긴다(사후 조회로 원인이 보이게).
-  const auth = ok ? null : detectAuthFailure({ error, summary });
+  //  #6097 노드 작업은 하네스 로그인을 안 쓴다 — 실패 문장이 우연히 인증 실패 모양이어도 크론 정지·자격 알림을 울리지 않는다.
+  const auth = ok || t.exec_profile === ACTION_PROFILE ? null : detectAuthFailure({ error, summary });
   const runMetrics = metrics == null ? null : sanitizeRunMetrics(metrics);
   await markFinished(t.id, ok, {
     exit, node: t.node_id, session: t.session_id, task_dir: t.task_dir,
@@ -297,6 +298,10 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
     } else await nodeRpc(t.node_id, "kill", { user: { userId: t.requester }, id: t.session_id }).catch(() => { /* 노드 이탈 등 */ });
   }
   logger.info({ task: t.id, ok, node: t.node_id, auth: auth?.label ?? null }, "위탁 태스크 종결");
+  //  #6097 노드 작업 — 실패 · 목표 미달을 노드 주인 ∪ 의뢰자에게(매니지드엔 cron-watch 가 없어 이게 유일한 통로다).
+  if (t.exec_profile === ACTION_PROFILE && t.node_id) {
+    void notifyNodeActionOutcome({ task: t, nodeId: t.node_id, ok, reason: null, message: error ?? null, summary: summary ?? null });
+  }
 
   // 자격 실패 대응 — 크론 정지 + 대기분 취소 + 알림. 실패해도 종결 자체는 이미 끝났다.
   //  #4051 — 맥락 잡이면 실행 멤버의 화면에도 올린다(조직 웹훅은 관리자만 본다 — 고칠 사람은 그 멤버다).
@@ -311,6 +316,29 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
   // 실패 세션이 하나 늘었으니 그 자리에서 상한을 다시 적용한다 — tick 을 기다리면 그 사이 또 쌓인다
   //  (사고 당시 한 주기에 9건이 동시에 죽었다).
   if (!ok) await reapFailedSessions();
+}
+
+/** #6097 노드 작업 배정 재판정 — 개인 노드면 의뢰자 = 지금의 주인, 공유 노드면 주인 ∪ 관리자. */
+async function nodeActionAssignable(row: { owner_member: string | null; shared?: boolean | null }, requester: string): Promise<boolean> {
+  if (!requester) return false;
+  if (row.owner_member === requester) return true;
+  if (row.shared !== true) return false;
+  //  구성원의 실제 역할로 잰다 — 헤드리스 경로와 같은 판정 한 벌(headless-connect.memberIsAdminNow · isActiveAdminMember).
+  const { memberIsAdminNow } = await import("../org/credentials/headless-connect.js");
+  return memberIsAdminNow(requester);
+}
+
+/** #6097 노드 작업 결과 알림 — 실패 · 목표 미달만. 던지지 않는다(스케줄러 tick 을 깨면 안 된다). */
+async function notifyNodeActionOutcome(o: {
+  task: Pick<DelegateTask, "id" | "requester" | "flags">; nodeId: string; ok: boolean; reason: string | null;
+  message?: string | null; summary?: string | null;
+}): Promise<void> {
+  try {
+    const { nodeActionFeedback } = await import("./task-store.js");
+    const fb = o.summary ? nodeActionFeedback(o.summary) : null;
+    const { notifyNodeActionOwner } = await import("../scheduler/node-action-notify.js");
+    await notifyNodeActionOwner({ nodeId: o.nodeId, requester: o.task.requester, action: String(o.task.flags?.action ?? ""), ok: o.ok, reason: o.reason, feedback: fb });
+  } catch (err) { logger.warn({ err: (err as Error)?.message, task: o.task.id }, "노드 작업 알림 실패(비치명)"); }
 }
 
 /** (순수) 이 taskdone 보고를 받아 종결해도 되나. 재큐·취소 뒤 늦게 온 보고 · 다른 노드의 보고는 버린다.
@@ -354,6 +382,19 @@ export function armNodeHelloRewatch(): void {
   });
 }
 
+/**
+ * #6097 노드 작업 기본 켬 — 노드가 정리 작업을 할 줄 안다고 (처음) 알리면 그 노드에 저장소 자동 정리 잡을 한 번 깐다(상민님 D1).
+ *  hello · capsUpdate 둘 다에서 불린다(registry.onNodeCaps). 깔지 말지는 node-action-defaults 가 정한다(원자적 «한 번»).
+ *  ⚠ 노드 메시지는 inTenant 안에서 오므로(registry) 그 노드의 워크스페이스에 깐다.
+ */
+export function armNodeActionDefaults(): void {
+  onNodeCaps(async (nodeId, caps) => {
+    const { ensureNodeActionDefaults } = await import("../scheduler/node-action-defaults.js");
+    const r = await ensureNodeActionDefaults(nodeId, caps);
+    if (r === "installed") logger.info({ node: nodeId }, "노드 작업 기본 켬 — 저장소 자동 정리 잡을 깔았다(#6097 D1)");
+  });
+}
+
 // 큐 대기 상한(⑤) — queue:true 로 등록한 태스크가 적합 노드를 이 시간 안에 못 얻으면 no_capacity 로 실패.
 //  무한 대기(사용자 지적) 방지. 기본 10분, env 로 조정.
 const QUEUE_MAX_MS = Math.max(0, Number(process.env.LIVELY_TASK_QUEUE_MAX_MS ?? 600_000));
@@ -361,7 +402,11 @@ const QUEUE_MAX_MS = Math.max(0, Number(process.env.LIVELY_TASK_QUEUE_MAX_MS ?? 
 // 배치 불가 사유(하네스에게 '왜 안 되는지'를 즉답 — 로컬 폴백 판단 재료). 각 후보 노드의 탈락 이유를 모은다.
 //  ★ 문장 옆에 **코드**를 함께 낸다(#3994 T5 · #968) — 호출부가 «기다리면 풀리는 것(capacity)»과
 //   «영영 못 도는 것»을 가르려면 판정 축이 필요한데, 문장을 파싱해 가르면 문구를 다듬는 순간 조용히 깨진다.
-function capacityReason(t: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need_disk_mb" | "needs_docker" | "harness">, nodes: SchedulableNode[]): { code: AssignFailCode; text: string } {
+function capacityReason(t: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need_disk_mb" | "needs_docker" | "harness"> & { exec_profile?: string | null; flags?: Record<string, string> | null; node_pref?: string | null }, nodes: SchedulableNode[]): { code: AssignFailCode; text: string } {
+  //  #6097 노드 작업 — 하네스 안내(«lively node --daemon» · 하네스 바꾸기)가 나가면 엉뚱하다. 그 작업을 받을 노드가 없다고 말한다.
+  if (t.exec_profile === ACTION_PROFILE) {
+    return { code: "no_nodes", text: `노드 작업 ${t.flags?.action ?? "?"} 을 받을 노드가 없다(${t.node_pref ?? "?"} — 오프라인 · 권한 없음 · 그 컴퓨터의 lively 가 이 작업을 모름(lively update))` };
+  }
   if (!nodes.length) return { code: "no_nodes", text: "가용 노드 없음(쓸 수 있는 노드가 없음 — 위탁은 중앙 + 본인이 등록한 노드 + 관리자가 공유 노드로 지정한 노드에만 갑니다. 공유 노드를 쓰려면 내 셋업토큰 등록이 필요합니다)" };
   // #1884 — 하네스를 못 띄우는 건 용량 문제가 아니다. 후보 전부가 그 사유면 그렇게 말한다(셋업토큰 안내로 헛다리 짚지 않게).
   if (!nodes.some((n) => n.harnesses.includes(t.harness))) {
@@ -448,13 +493,19 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
   }
   if (!route.remotes) return { nodes, env };
   const rows = new Map((await listNodes().catch(() => [])).map((n) => [n.id, n]));
+  const isAction = t.exec_profile === ACTION_PROFILE;
   for (const r of schedulableRemotes()) {
     const row = rows.get(r.id);
     if (!row || !row.enabled) continue;                                          // 삭제·비활성(스냅샷은 모를 수 있다)
-    if (!remoteDelegateAllowed(row, t.requester, Boolean(env))) continue;         // 남의 비공유 노드 · 자격 없는 공유 노드
+    if (isAction) {
+      //  #6097 노드 작업 — 리스(하네스 로그인)를 안 본다. 배정 때 다시 판정: 개인 노드면 의뢰자 = 지금의 주인,
+      //   공유 노드면 주인 ∪ 관리자(게이트웨이 저장소 정책을 관리자가 정하는 것과 같은 수준).
+      if (!(await nodeActionAssignable(row, t.requester))) continue;
+    } else if (!remoteDelegateAllowed(row, t.requester, Boolean(env))) continue;  // 남의 비공유 노드 · 자격 없는 공유 노드
     nodes.push({
       id: r.id, kind: row.kind, hasDocker: r.hasDocker, res: r.res, capacity: row.kind === "worker" ? CAP_WORKER : CAP_MEMBER, running: running(r.id),
       harnesses: nodeHarnesses(row.agent_harnesses),   // #1884 — hello 가 보고한 것(DB 미러) · 미보고(구 번들)면 기준선
+      caps: row.agent_caps ?? [],                       // #6097 — 노드 작업은 이걸로 거른다(DB 미러)
     });
   }
   return { nodes, env };
@@ -543,7 +594,25 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
     //   **리터럴로** 가린 뒤 던진다. 새 번들은 스폰 쪽에서 이미 가리지만, 구 번들 노드는 "Command failed: <argv 전체>" 원문을 그대로
     //   돌려준다(2026-09-22 윈도우 노드 — 토큰 평문이 delegate_status 로 읽혔다). 값을 아는 곳은 여기뿐이다.
     try {
-      if (pick.id === CENTRAL_NODE_ID && sandboxJob) {
+      if (t.exec_profile === ACTION_PROFILE) {
+        //  #6097 노드 작업 — 노드에 runAction(caps 선언 노드만). 접수 거절(kit_outdated · disk_full 등)은 백오프 재시도로 돌리지 않고
+        //   **즉시 실패로 닫는다** — 기다려도 안 풀리고, 그 10분 동안 queued 행이 유니크 인덱스로 그 노드의 다른 노드 작업을 막는다.
+        try {
+          const params = JSON.parse(t.prompt || "{}") as Record<string, unknown>;
+          r = await nodeRpc<RunTaskResult>(pick.id, "runAction", {
+            user: { userId: t.requester }, taskId: t.id, action: String(t.flags?.action ?? ""), params,
+            gatewayUrl: runArgs.gatewayUrl, tenantSlug: runArgs.tenantSlug,
+          } as never);
+        } catch (e) {
+          const msg = String((e as Error)?.message ?? e).slice(0, 500);
+          const code = /^kit_outdated:/.test(msg) ? "kit_outdated" : /^disk_full:/.test(msg) ? "disk_full" : "spawn_error";
+          //  보냈지만 답을 못 받았다(sent) — 노드가 판을 띄웠을 수 있다. 재배정하지 않는다(재시도 없음 · max_attempts=1).
+          //   떴다면 러너가 기계 잠금을 쥔 채 끝나고, 다음 회차가 그 잠금을 보고 «건너뜀» 이 된다(낡으면 탈취).
+          await markFinished(t.id, false, { reason: code, node: pick.id }, msg);
+          void notifyNodeActionOutcome({ task: t, nodeId: pick.id, ok: false, reason: code, message: msg });
+          return { assigned: false, code: "spawn_error", reason: msg };
+        }
+      } else if (pick.id === CENTRAL_NODE_ID && sandboxJob) {
         //  자격이 없으면 **지금** 끝낸다 — 기다려도 안 풀리고, 종전엔 이 경우가 10분 뒤 «적합 노드 없음» 으로만 드러났다.
         //   실패로 닫으면 증류 «판정함» 기록도 되돌아가(markFinished) 자료가 인박스로 돌아온다.
         //  (#5999) 세션 로그인의 토큰을 뒤에서 갱신하는 중이면 끝내지 않는다 — 기다리면 풀리는 것이라 배압이다(다음 틱이 새 토큰을 읽는다).
@@ -594,7 +663,8 @@ async function assignOne(t: DelegateTask, counts: Map<string, number>, extra: Ma
       logger.warn({ task: t.id, node: pick.id, session: r.sessionId }, "위탁 배정 경합 — 행이 이미 queued 가 아니라 방금 띄운 판을 거둔다");
       return NOT_QUEUED;
     }
-    extra.set(pick.id, (extra.get(pick.id) ?? 0) + 1);
+    //  #6097 노드 작업은 하네스 위탁 슬롯을 쓰지 않는다(runningCountByNode 와 같은 규칙) — 같은 tick 의 위탁 배정을 막지 않게.
+    if (t.exec_profile !== ACTION_PROFILE) extra.set(pick.id, (extra.get(pick.id) ?? 0) + 1);
     logger.info({ task: t.id, node: pick.id, session: r.sessionId }, "위탁 태스크 배정");
     return { assigned: true, nodeId: pick.id };
   });

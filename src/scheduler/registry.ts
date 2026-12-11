@@ -164,11 +164,11 @@ export const CRON_ACTIONS: CronActionDef[] = [
   // #5827 3단계 — 시스템이 재는 지표의 계산법을 정해진 때 돌린다. 행은 지표 계산법이 연다(id record:metric_measure — cron_set 은 이 액션을 받지 않는다).
   { key: "metric_measure", label: "지표 계산법 실행 (지표 계산법이 깐다)", params: [], run: runMetricMeasure },
   // #6097 노드 작업 — 노드에서 도는 등록 작업(첫 작업 저장소 정리). 행은 노드 화면만 만든다(id nodeact-* · cron_set 은 거절).
-  //  이 릴리스는 실행기 스텁(skipped) — 값을 먼저 올려 두는 릴리스다(actions/node-action.ts 머리말).
+  //  판정·큐 적재는 actions/node-action.ts, 노드 배정은 task-scheduler(exec_profile='action').
   { key: "node_action", label: "노드 작업 (노드 화면이 깐다)", params: [
     { name: "node", label: "노드", kind: "text", hint: "노드 화면이 채운다." },
     { name: "action_key", label: "작업", kind: "text", hint: "노드 화면이 채운다." },
-  ], run: runNodeAction },
+  ], run: (p, job) => runNodeAction(p, job) },
   // #1036 프리뷰 환경 — 유휴 TTL 회수 + auto 트리거 stage 재-merge(작업 브랜치 갱신 반영). 정지된 건 안 켬(온디맨드).
   { key: "preview_reconcile", label: "프리뷰 환경 reconcile (유휴 회수 + auto stage 재-merge)", params: [], run: runPreviewReconcile },
 ];
