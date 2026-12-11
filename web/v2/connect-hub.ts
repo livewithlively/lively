@@ -51,8 +51,11 @@ import { relayReturnOf } from '../lib/relay-return.js';
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
 export interface HubDrive {
-  /** 연결 세션에 말을 맡긴다(text 가 null 이면 «가져오기» 일감). 로그인한 AI 가 없으면 ai:false. 실패는 던진다. */
-  start(text: string | null, o: { fromWelcome: boolean }): Promise<{ ai: true; sessionId: string } | { ai: false }>;
+  /**
+   * 연결 세션에 말을 맡긴다(text 가 null 이면 «가져오기» 일감). 로그인한 AI 가 없으면 ai:false. 실패는 던진다 — 넣지 못한 말을 넣은 척하지 않는다.
+   *  o.sessionId — 이번 차례의 세션. 떠 있으면 거기 넣고, 멈췄거나 없으면 서버가 새로 연다(돌려주는 sessionId 가 바뀐다 — #5999 2026-12-12).
+   */
+  start(text: string | null, o: { fromWelcome: boolean; sessionId?: string | null }): Promise<{ ai: true; sessionId: string } | { ai: false }>;
   /** 그 세션의 화면을 세운다. moved — 세션이 되살아나 id 가 바뀌었다(이 화면이 새 id 로 다시 세운다). */
   session(host: HTMLElement, sessionId: string, moved: (sessionId: string) => void): { destroy(): void } | null;
   /** 그 세션의 AI 가 조작하는 브라우저를 세운다. handoff — 브라우저가 사람에게 넘긴 동안 true. nav — 탭의 주소가 바뀌었다(빈 탭이면 ''). */
@@ -1141,11 +1144,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     RUN.sent = it.key; RUN.sentAt = Date.now(); sending = true;
     paintTiles(); paintSheet(); paintQbar();
     try {
-      const r = await drive.start(planSay(it), { fromWelcome: firstRun });
+      const r = await drive.start(planSay(it), { fromWelcome: firstRun, sessionId: RUN.sessionId });
       if (gone) return;
       if (!r.ai) { resetPlan(); needAi(); return; }
+      //  세션이 바뀌었으면(멈춘 세션 대신 새로 열었다) 창의 대화 · 브라우저를 새 세션으로 다시 세운다.
+      const moved = !!RUN.sessionId && RUN.sessionId !== r.sessionId;
       RUN.sessionId = r.sessionId;
       if (first) { for (const x of RUN.plan) picked.delete(x.key); reserved = false; sheet = 'open'; paint(); }
+      else if (moved && sheet === 'open') ensureRun();
     } catch (e: any) {
       if (gone) return;
       toast(`${HUB_COPY.openFail} — ${(e && e.message) || '알 수 없는 오류'}`, true);
@@ -1302,7 +1308,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (starting.has(key)) return;
     starting.add(key); helpBtn.disabled = true;
     try {
-      const r = await drive!.start(say, { fromWelcome: firstRun });
+      const r = await drive!.start(say, { fromWelcome: firstRun, sessionId: RUN.sessionId });
       if (gone) return;
       if (!r.ai) { needAi(); return; }
       RUN.sessionId = r.sessionId;

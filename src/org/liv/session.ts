@@ -134,7 +134,14 @@ export async function resolveLivHarness(userId: string, remembered?: readonly st
  *  첫 지시는 initialPrompt 로 넘긴다(입력창이 뜨면 아웃박스가 넣는다 — 여기서 send-keys 를 치지 않는다).
  *  연 세션을 이 워크스페이스의 리브 좌표로 적는다. 실패는 던진다(부르는 쪽이 사람에게 이유를 말한다).
  */
-export async function openLivSession(user: LivelyUser, o: { prompt: string; label: string; harness?: string | null; remembered?: readonly string[] | null }): Promise<OpenedLivSession> {
+export async function openLivSession(user: LivelyUser, o: {
+  prompt: string; label: string; harness?: string | null; remembered?: readonly string[] | null;
+  /**
+   * 이 세션을 이 사람의 리브 좌표(liv_profile.liv_session)로 적나 — 기본 true. 가져오기의 AI 세션(connect-run.ts)은 false 다:
+   *  리브는 제품에서 걷혔고(2026-12-12 상민), 가져오기 세션이 리브 좌표를 덮으면 남아 있는 리브 문(곁칸 · 처음 설정 2턴)이 엉뚱한 세션을 연다.
+   */
+  recordAsLiv?: boolean;
+}): Promise<OpenedLivSession> {
   const userId = user?.userId;
   if (!userId) throw new Error("인증된 사용자가 아닙니다");
   const prompt = String(o.prompt ?? "").trim();
@@ -161,9 +168,11 @@ export async function openLivSession(user: LivelyUser, o: { prompt: string; labe
     harness, flags: { ...sessionFlagDefaults(harness), [AUTO_MODE_FLAG]: "1" }, autoApprove: false,
     initialPrompt: prompt,
   }, { nodeId: "", invites: [] });
-  const { setLivSession } = await import("../store.js");
-  await setLivSession(userId, { id: session.id, at: new Date().toISOString() })
-    .catch((err) => logger.warn({ err, member: userId, session: session.id }, "리브 세션 좌표 기록 실패 — 다음 리브 탭 첫 말이 세션을 또 열 수 있다"));
+  if (o.recordAsLiv !== false) {
+    const { setLivSession } = await import("../store.js");
+    await setLivSession(userId, { id: session.id, at: new Date().toISOString() })
+      .catch((err) => logger.warn({ err, member: userId, session: session.id }, "리브 세션 좌표 기록 실패 — 다음 리브 탭 첫 말이 세션을 또 열 수 있다"));
+  }
   return { session_id: session.id, harness, label: session.label, session };
 }
 

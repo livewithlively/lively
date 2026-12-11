@@ -33,7 +33,8 @@ import { askHash, renderAskPage } from './ask-page.js';   // #5713 — 요청 �
 import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
 import { getAsk } from '../asks/api.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
-import { knownLivSessionId, livSessionId, livSessionIdWithin, openLiv } from './liv-open.js';
+import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
+import { openConnectRun } from './connect-own-ai.js';   // #5999 — 가져오기의 AI 세션(리브 세션이 아니다)
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, setLaunchpadContext } from './apps.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
@@ -1330,15 +1331,16 @@ const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id)
 
 /**
  * 연결 화면이 연결을 세션에 맡기는 길(#5965 — «연결은 터미널 세션이 브라우저를 조작하면서 한다»). 연결 화면(connect-hub.ts)은 세션 화면 · 웹 칸을
- *  모른다 — 여기서 셸의 부품을 그대로 건넨다: 리브에게 맡기는 문(openLiv) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(panes-parts).
+ *  모른다 — 여기서 셸의 부품을 그대로 건넨다: 가져오기에 맡기는 문(openConnectRun) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(panes-parts).
  *  AI 가 조작할 브라우저는 데스크톱 앱 안에만 있다 — 없는 화면(브라우저로 연 웹 · 팝아웃 · 끼워 넣은 판)에서는 null 을 주고, 연결 화면은
  *  그때 [연결] 로 종전의 직접 연결 상세를 연다.
  */
 function hubDrive(): HubDrive | null {
   if (SOLO || EMBEDDED || !hasBrowserSurface()) return null;
   return {
+    //  (#5999 · 2026-12-12) 리브 세션이 아니라 가져오기 세션에 맡긴다 — 이번 차례의 세션이 멈췄으면 서버가 새로 연다(connect-own-ai openConnectRun).
     start: async (text, o) => {
-      const r = await openLiv(text ? { text, fromWelcome: o.fromWelcome } : { job: 'connect', fromWelcome: o.fromWelcome });
+      const r = await openConnectRun({ text, sessionId: o.sessionId ?? null, fromWelcome: o.fromWelcome });
       return r.ai ? { ai: true, sessionId: r.sessionId } : { ai: false };
     },
     session: (host, sid, moved) => {

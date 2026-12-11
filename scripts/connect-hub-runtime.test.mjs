@@ -130,9 +130,9 @@ async function PAGE_MAIN() {
   document.addEventListener("click", (e) => { const a = e.target && e.target.closest && e.target.closest("a[href]"); if (!a) return; lastPrevented = e.defaultPrevented; if (/^lively:/.test(a.getAttribute("href"))) opened.push(a.getAttribute("href")); e.preventDefault(); });
   //  셸이 주는 것(세션 화면 · 브라우저)의 가짜 — 몇 번 · 무엇으로 불렸나를 적는다.
   const mkDrive = (mode) => {
-    const D = { start: [], session: [], browser: [], sDestroy: 0, bDestroy: 0, handoff: null, mode: mode || "ok", sid: "box-1", exists: undefined };
+    const D = { start: [], sids: [], session: [], browser: [], sDestroy: 0, bDestroy: 0, handoff: null, mode: mode || "ok", sid: "box-1", exists: undefined };
     D.api = {
-      start: async (text, o) => { D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); await sleep(20); if (D.mode === "throw") throw new Error("서버가 바빠요"); if (D.mode === "noai") return { ai: false }; return { ai: true, sessionId: D.sid }; },
+      start: async (text, o) => { D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); D.sids.push((o && o.sessionId) || null); await sleep(20); if (D.mode === "throw") throw new Error("서버가 바빠요"); if (D.mode === "noai") return { ai: false }; return { ai: true, sessionId: D.sid }; },
       session: (h, sid) => { D.session.push(sid); if (D.mode === "nosession") throw new Error("세션 화면 고장"); const n = document.createElement("div"); n.className = "stub-term"; n.dataset.sid = sid; h.replaceChildren(n); return { destroy() { D.sDestroy++; } }; },
       browser: (h, sid, handoff, nav) => { D.browser.push(sid); const n = document.createElement("div"); n.className = "stub-web"; h.replaceChildren(n); D.handoff = handoff; D.nav = nav; return { destroy() { D.bDestroy++; } }; },
       exists: () => D.exists,
@@ -301,6 +301,19 @@ async function PAGE_MAIN() {
     await mount("normal", { drive: D, keepRun: true }); await press(q(".cnh-qbar"), 400);
     const ask = { dock: vis(".cnh-ask"), q: q(".cnh-ask")?.innerText.includes("어느 노션 페이지를 가져올까요?"), now: q(".cnh-now").dataset.who, nowT: q(".cnh-now-t").textContent, who: q(".cnh-sheet").dataset.who, term: vis(".cnh-term"), cover: cov() };
     srv = base(); return { blank, page, same, next, gone, ask };
+  });
+  //  (#5999 · 2026-12-12 상민 «리니어 가져오는 중 창만 뜨고 진행이 안 돼») — 차례의 다음 칸은 이번 차례의 세션을 함께 준다(떠 있으면 거기 넣는다).
+  //   서버가 멈춘 세션 대신 새 세션을 열어 다른 id 를 돌려주면, 창의 대화 · 브라우저가 새 세션으로 다시 선다(옛 세션 화면에 갇히지 않는다).
+  await step("s7", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    const first = { sids: D.sids.slice(), term: q(".stub-term")?.dataset.sid ?? null };
+    D.sid = "box-2";      //  이제 서버는 «멈춘 box-1 대신 새로 열었다» 고 답한다
+    srv.apps = srv.apps.map((a) => a.app === "slack" ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a);
+    window.dispatchEvent(new Event("focus")); await sleep(500);
+    const r = { first, sids: D.sids.slice(), name: q(".cnh-sh-name").textContent, term: q(".stub-term")?.dataset.sid ?? null,
+      session: D.session.slice(-1)[0], browser: D.browser.slice(-1)[0], sDestroy: D.sDestroy, bDestroy: D.bDestroy, sheet: vis(".cnh-sheet") };
+    srv = base(); return r;
   });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -535,6 +548,15 @@ t("S6 ★ 빈 탭 · 앞 앱의 끝 화면은 덮는다 · 새 주소면 걷는�
     next: { name: "노션", cover: "노션 여는 중이에요", stage: "true" }, gone: null,
     ask: { dock: true, q: true, now: "me", nowT: "노션 — 골라 주세요", who: "me", term: false, cover: null },
   });
+});
+t("S7 ★ 다음 칸은 이번 차례의 세션을 함께 준다 · 서버가 새 세션을 열어 주면 창의 대화 · 브라우저가 새 세션으로 다시 선다", () => {
+  const r = got("s7");
+  assert.deepEqual(r.first, { sids: [null], term: "box-1" }, "첫 칸에 세션을 줬거나(새 차례인데) 창이 첫 세션으로 서지 않았다");
+  assert.deepEqual(r.sids, [null, "box-1"], "★ 다음 칸에 이번 차례의 세션을 주지 않았다 — 서버가 떠 있는 세션에 넣을 수 없다");
+  assert.equal(r.name, "노션");
+  assert.deepEqual({ term: r.term, session: r.session, browser: r.browser }, { term: "box-2", session: "box-2", browser: "box-2" }, "★ 새 세션으로 다시 서지 않았다 — 옛(멈춘) 세션 화면에 갇힌다");
+  assert.ok(r.sDestroy >= 1 && r.bDestroy >= 1, "옛 세션의 대화 · 브라우저를 걷지 않았다");
+  assert.equal(r.sheet, true);
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");
