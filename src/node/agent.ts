@@ -24,6 +24,7 @@ import { type AttachSocket } from "../terminal/terminal-pty.js";
 // #2600 T1 — 세션을 소유하는 살림과 세션 op 는 **코어 한 곳**이다. 이 파일에 남는 것은 WS 중계 전송뿐.
 import { SessionHost } from "../terminal/session-host.js";
 import { isSessionOp, runSessionOp } from "../terminal/session-ops.js";
+import type { LivelyUser } from "../context.js";
 import { sessionPrompts } from "../terminal/terminal-transcript.js";
 import { isConfined, probeLocal } from "../terminal/path-jail.js";   // #3668 T1 — 심링크 해소 뒤 봉쇄(게이트웨이 파일 API 와 같은 사양)
 import {
@@ -391,6 +392,11 @@ async function runOp(op: string, args: Record<string, unknown>): Promise<unknown
     case "stopStep": {
       const { runStopStep } = await import("./stop-step.js");
       return runStopStep(args);
+    }
+    // #6089 — 기록만 남은 대화를 이 PC 에서 이어 열어도 되나(파일 · 실행 중 · 좌표 · 폴더). 읽기만 한다 — 판정은 게이트웨이.
+    case "convProbe": {
+      const { runConvProbe } = await import("./conv-probe.js");
+      return runConvProbe((args.user ?? {}) as LivelyUser, args);
     }
     // 실제 답은 이 노드의 하네스 대화 파일에 남는다. 게이트웨이가 보관한 threadId만 받고, session id를
     // 이 노드의 tmux 메타와 다시 결합해 제한 청크를 돌려준다 — 사용자 입력 경로나 셸은 이 표면에 없다(#3982·#3870).

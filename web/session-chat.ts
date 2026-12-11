@@ -1202,8 +1202,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     const btn = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '이어서 대화하기' }) as HTMLButtonElement;
     btn.addEventListener('click', () => { void resumeSession(btn); });
+    //  #6089 — 종전 문구(대화를 그대로 잇는다는 약속)는 원본이 다른 컴퓨터(노드)면 사실이 아니었다(중앙에 대화 없는 새 세션이 열렸다).
+    //   이제 서버가 그 대화가 있던 컴퓨터에서 잇고, 못 하면 이유를 말한다 — 문구도 그 사실만 말한다(해요체 · «—» 없이).
     view.setFooter(el('div', { class: 'sc-bar' },
-      el('span', { class: 'sc-bar-t', text: `${why}이에요 — 대화는 그대로 이어받을 수 있어요.` }), btn));
+      el('span', { class: 'sc-bar-t', text: `${why}이에요. 대화가 있던 컴퓨터에서 이어서 열어요.` }), btn));
     view.busy(false);
     // ★ #2439 — **보기만 해서는 되살리지 않는다.** 이게 이 프로젝트의 첫 요구사항이다(상민님):
     //  «중단된 세션 눌러서 보려고 하기만 해도 복구가 필요하니까 세션 컨테이너 하나가 떠야 한다 —
@@ -3218,13 +3220,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    *  돌려주는 값 = **옮겨 갔나**(#3891) — 부른 쪽이 실패를 제자리에서 마감할 수 있게 한다. 종전엔 실패를 토스트로
    *  삼키고 아무것도 안 돌려줘서, 말로 되살리던 화면(reviveWithPrompt)이 «여는 중…» 에 영영 멈췄다.
    */
-  async function resumeSession(btn?: HTMLButtonElement | null, hint?: { canRestore?: boolean; onRetry?: () => void; stayIfSame?: boolean; fresh?: boolean }, beforeRoute?: (newId: string, stay: boolean) => Promise<void>): Promise<boolean> {
+  async function resumeSession(btn?: HTMLButtonElement | null, hint?: { canRestore?: boolean; onRetry?: () => void; stayIfSame?: boolean; fresh?: boolean; newSession?: boolean }, beforeRoute?: (newId: string, stay: boolean) => Promise<void>): Promise<boolean> {
     const orig = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = '여는 중…'; }
     try {
       let nextId = '';
       let moved = '';                            // #2231 — 이 세션은 이미 이어졌다(서버가 알려준 새 id)
       let revivedInPlace = false;                // #4694 — 서버가 새 세션이 아니라 **이 id 그대로** 다시 띄웠다
+      let resumedOn = '';                        // #6089 — 서버가 그 대화가 있던 컴퓨터(노드)에서 이었다(그 이름)
       // ⚠ hint.canRestore — **프레임이 방금 서버에게 들은 말**이다(lively-term-gone). 종전엔 이 분기가 목록 행의
       //  restorable 만 봤는데, 목록은 좌표를 접으면서 그 값을 못 받는 경우가 있다(session-merge.ts) — 그래서
       //  되살릴 좌표(desired-state)가 멀쩡히 있는 세션이 **대화록 기반 이어받기**로 흘렀고, 서버는 그 대화의 cwd 를
@@ -3249,9 +3252,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         const sid = !isBox() ? target.id : String(target.logId || target.raw?.claudeSessionId || '');
         const node = !isBox() ? String(target.node ?? '') : String(target.logNode ?? '');
         if (!sid) throw new Error('이어받을 대화 id 를 모릅니다.');
-        const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/resume?node=${encodeURIComponent(node)}`, { method: 'POST', body: '{}' });
+        //  #6089 — 대화 없는 새 세션은 사람이 [대화 없이 새 세션 열기]를 눌렀을 때만 청한다(newSession). 서버는 그 밖엔 만들지 않는다.
+        const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/resume?node=${encodeURIComponent(node)}`, { method: 'POST', body: JSON.stringify(hint?.newSession ? { newSession: true } : {}) });
         if (r?.session) rememberCreated(r.session);
         nextId = String(r?.session?.id || '');
+        resumedOn = r?.mode === 'resume' && r?.node?.name ? String(r.node.name) : '';
         if (r?.mode === 'fallback' && r?.reason) toast(String(r.reason));
       }
       if (!nextId) throw new Error('새 세션 번호를 받지 못했어요.');
@@ -3273,6 +3278,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       toast(moved && moved !== target.id ? '이 세션은 이미 이어져 있어요 — 이어진 세션으로 옮겼습니다.'
         : revivedInPlace ? '세션을 다시 띄웠어요 — 대화가 이어집니다.'
         : stillHere ? '서버가 이 세션을 아직 살아 있다고 봐요 — 그대로 다시 붙습니다. 화면이 바뀌지 않으면 잠시 뒤 다시 보내 주세요.'
+        : resumedOn ? `${resumedOn}에서 이 대화를 이어서 열었어요.`
         : '이어받기 세션을 열었어요.');
       //  ⚠ 라우팅 **전에** 훅을 부른다(#2439) — 되살린 세션에 말을 넣는 일이 여기서 일어나야 한다. 옮겨 간 뒤에
       //   넣으면 이 컴포넌트는 이미 destroy 된 뒤라 실패해도 아무도 모른다.
@@ -3283,11 +3289,24 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return true;
     } catch (e: any) {
       toast(e?.message || '이어받기 세션을 만들지 못했습니다.');
+      //  #6089 — 그 대화가 있던 컴퓨터에서 못 열었고(꺼짐 · 열려 있음 · 파일 없음 …) 같은 프로젝트에 새 세션을 둘 자리가 있으면,
+      //   [대화 없이 새 세션 열기]를 옆에 둔다. 종전엔 서버가 이걸 묻지 않고 만들었다 — 이제 사람이 고른다.
+      if (btn && !hint?.newSession && e?.body?.canNewSession === true) offerNewSession(btn);
       // ⚠ **자동** 복원 실패는 잠근 채로 둔다(#1834 후속) — 종전엔 여기서 풀어 줘, 실패가 반복되는 동안
       //  (노드가 잠깐 오프라인인 때 등) 같은 화면이 계속 되살리기를 시도했다. 사람이 버튼을 누르면 다시 된다.
       if (btn) { resumeAuto = false; btn.disabled = false; btn.textContent = orig || '이어서 대화하기'; }
       return false;
     }
+  }
+
+  /** #6089 — 이어 열기에 실패한 바에 [대화 없이 새 세션 열기]를 한 번만 단다(같은 프로젝트 폴더 · 이전 대화는 이어지지 않는다). */
+  function offerNewSession(btn: HTMLButtonElement): void {
+    const bar = btn.parentElement;
+    if (!bar || bar.querySelector('.sc-new-session')) return;
+    const b = el('button', { class: 'btn btn-sm sc-new-session', type: 'button', text: '대화 없이 새 세션 열기',
+      title: '같은 프로젝트에 새 세션을 열어요. 이전 대화는 이어지지 않아요.' }) as HTMLButtonElement;
+    b.addEventListener('click', () => { void resumeSession(b, { newSession: true }); });
+    bar.append(b);
   }
 
   // 목차 — 이 창에서 읽은 질문들. 누르면 그 턴으로.

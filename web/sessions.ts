@@ -258,13 +258,15 @@ export interface TranscriptOpts {
   onClose?: () => void;
 }
 
-/** 이어 질문하기 — 원본 박스에서 이 세션을 잇는다(원격·불가면 같은 프로젝트 새 세션 폴백). 만든 세션으로 간다. */
+/** 이어 질문하기 — 그 대화가 있던 자리(중앙 · 원래 컴퓨터)에서 이 세션을 잇는다. 못 열면 서버가 이유를 말한다(#6089 — 종전엔
+ *  같은 프로젝트에 대화 없는 새 세션을 말없이 만들었다). 만든 세션으로 간다. */
 export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLButtonElement): Promise<void> {
   const orig = btn ? (btn.querySelector('.shx-btn-l')?.textContent ?? btn.textContent) : null;
   if (btn) { btn.disabled = true; setBtnLabel(btn, '여는 중…'); }
   try {
     const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/resume?node=${encodeURIComponent(node)}`, { method: 'POST', body: '{}' });
-    if (r?.mode === 'resume') toast('이어서 대화할 세션을 열었습니다.');
+    if (r?.mode === 'resume' && r?.node?.name) toast(`${String(r.node.name)}에서 이어서 대화할 세션을 열었습니다.`);
+    else if (r?.mode === 'resume') toast('이어서 대화할 세션을 열었습니다.');
     else toast(r?.reason || '같은 프로젝트에 새 세션을 만들었습니다.');
     //  셸 안(액자)이면 만든 세션 화면으로 간다 — 액자 안 주소를 바꾸면 세션 이력 앱 자리에 다른 화면이 그려진다(#3870 과 같은 자리).
     const newId = r?.session?.id ? String(r.session.id) : '';
