@@ -518,7 +518,7 @@ t("L1 ★ 느린 진행 · 자료 정리 자리를 기다리지 않고 칸부터
 t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
-  assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면, 폴더에 있는 파일을 계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  assert.match(r.a.sync, /^자동으로 가져올 폴더 폴더에서 자동으로 파일을 계속 가져와요 폴더 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
   //  원준 2026-12-11 «자동으로 가져올 폴더는 파일 안에» · 나란히 둔 AI | 파일은 한쪽이 길면 다른 쪽이 비었다 — AI 위 · 파일 아래로 쌓고, 파일 칸 안에서 올리기 | 자동 폴더를 같은 높이로 나란히.
   assert.deepEqual(r.a.lay, { inFiles: true, stacked: true, side: true });
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");

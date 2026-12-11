@@ -92,6 +92,31 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     go.disabled = !!seating;
     go.onclick = () => { if (it.a.pending) seatThenOpen(it.a.key); else openLogin(it); };
   };
+  /** (#6065) 안내는 한 번에 하나만 보인다 — 로고 칸이 가로 탭처럼 고른 AI 의 안내만 편다(원준 2026-12-11 «지피티 위에 클로드가 또 열린다»).
+   *  다른 AI 의 로그인은 걷지 않고 숨긴다 — 설치 · 로그인은 뒤에서 이어지고, 그 칸을 누르면 그 안내가 다시 보인다. */
+  let shown = '';
+  const BUSY = '진행 중';
+  const showPanel = (key: string): void => {
+    shown = key;
+    for (const [k, it] of items) {
+      const on = !!it.panel && k === key;
+      if (it.panel) it.panel.panel.hidden = !on;
+      it.wrap.classList.toggle('ob-ai-open', on);
+      it.wrap.classList.toggle('ob-ai-has', !!it.panel);
+      //  숨은 안내가 있는 칸 — [연결] 대신 «진행 중» 을 보인다(눌러서 다시 펼친다).
+      let busy = it.act.querySelector<HTMLElement>('.ob-ai-busy');
+      if (it.panel && !on) { if (!busy) { busy = document.createElement('span'); busy.className = 'ob-ai-busy'; busy.textContent = BUSY; it.act.append(busy); } }
+      else busy?.remove();
+    }
+  };
+  const wireCard = (it: Item): void => {
+    it.card.addEventListener('click', (e) => {
+      if (!it.panel || shown === it.a.key) return;
+      if ((e.target as HTMLElement | null)?.closest?.('button, a')) return;
+      showPanel(it.a.key);
+    });
+  };
+
   /** 그 줄의 로그인 칸을 연다. */
   const openLogin = (it: Item): void => {
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
@@ -101,9 +126,9 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     //  headless(#6015) — 앱의 브라우저 로그인으로 갈 때는 자료 정리용도 이 자리에서 이어 받는다(다음 단계의 AI 세션은 그 승인을 기기 코드로만 받을 수 있다).
     it.panel = aiLoginPanel(it.a, () => { asked.add(it.a.key); return reload(); }, { guide: true, headless: true });
     it.wrap.append(it.panel.panel);   // 칸은 이 줄에 한 번 붙이고 다시 옮기지 않는다(액자가 새로 뜨지 않게)
-    it.wrap.classList.add('ob-ai-open');
     go.hidden = true;
-    it.panel.run(true);   // 사람이 눌렀다 = 지금 새로(지난 시도의 코드는 이미 죽었다 — #2232)
+    it.panel.run(true);
+    showPanel(it.a.key);   // 사람이 눌렀다 = 지금 새로(지난 시도의 코드는 이미 죽었다 — #2232)
   };
 
   //  (#5031) 계정이 없는 줄의 [연결] — 서버 개인 계정을 만들고(그동안 안내 · 다른 [연결]은 막는다) 다 되면 목록을 다시 읽어 **누른 그 AI** 의
@@ -161,7 +186,9 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
       </div>`;
     const card = wrap.querySelector<HTMLElement>('.ob-ai-card')!;
     const act = wrap.querySelector<HTMLElement>('.ob-ai-act')!;
-    return { a, wrap, card, act, panel: null };
+    const it: Item = { a, wrap, card, act, panel: null };
+    wireCard(it);
+    return it;
   };
 
   //  (#5965) 막 연결 → «연결됨» 을 잠깐 보이고 다음으로. 한 목록에 한 번만 — 사람이 단계 표시로 1단계에 돌아와 둘째 AI 를 이어도 다시 밀지 않는다.
@@ -183,7 +210,11 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     it.a = a;
     const on = a.loggedIn === true;
     it.card.classList.toggle('ob-on', on);
-    if (on && it.panel) { it.panel.panel.remove(); it.panel = null; it.wrap.classList.remove('ob-ai-open'); }
+    if (on && it.panel) {
+      it.panel.panel.remove(); it.panel = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
+      //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
+      if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
+    }
     if (on !== was || !it.act.firstElementChild) { it.act.innerHTML = actHtml(a); wireGo(it); }
     if (on && !was) connected(it);
   };
@@ -204,12 +235,13 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
       for (const a of rows) {
         const prev = old.get(a.key);
         const it = make(a);
-        if (prev?.panel) { it.panel = prev.panel; it.wrap.append(prev.panel.panel); it.wrap.classList.add('ob-ai-open'); }
+        if (prev?.panel) { it.panel = prev.panel; it.wrap.append(prev.panel.panel); }
         if (prev) it.a = prev.a;   // 옮긴 줄은 옛 상태에서 고친다 — 그 사이 막 연결됐으면 그것도 «막 연결» 이다
         items.set(a.key, it);
         update(it, a);
       }
       list.replaceChildren(...[...items.values()].map((it) => it.wrap), note);
+      if (shown) showPanel(shown);
     } else {
       for (const a of rows) update(items.get(a.key)!, a);
     }

@@ -127,7 +127,7 @@ export const HUB_COPY = {
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
   autoName: '자동으로 가져올 폴더',
   //  자동으로 가져올 폴더 정하기 — 한 번 올리기([폴더째 올리기])와 떨어진 줄. 내 컴퓨터의 경로를 정해 두고 계속 가져온다(원준 2026-12-11).
-  syncT: '자동으로 가져올 폴더', syncD: '내 컴퓨터의 폴더를 정해 두면,\n폴더에 있는 파일을 계속 가져와요', syncGo: '폴더 경로 정하기', syncMore: '경로 더하기',
+  syncT: '자동으로 가져올 폴더', syncD: '폴더에서 자동으로 파일을 계속 가져와요', syncGo: '폴더 정하기', syncMore: '폴더 더하기',
   autoOn: '파일을 넣거나 고치면 자동으로 가져와요',
   autoStop: '그만 가져오기',
   autoWebHint: '자동으로 가져올 폴더는 Lively 앱에서 정할 수 있어요.',
@@ -369,7 +369,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   upDropZone(upMore, upMore, (items) => takeFiles(items));
   upMore.hidden = true;
   const filesR = el('span', { class: 'cnh-ph-r', text: HUB_COPY.wOpt }) as HTMLElement;
-  //  자동으로 가져올 폴더 — 앱에서만(이 컴퓨터의 폴더를 앱이 지켜본다). 한 번 올리기와 모양부터 다르게: 아이콘 · 설명 · [폴더 경로 정하기].
+  //  자동으로 가져올 폴더 — 앱에서만(이 컴퓨터의 폴더를 앱이 지켜본다). 한 번 올리기와 모양부터 다르게: 아이콘 · 설명 · [폴더 정하기].
   const syncGo = el('button', { class: 'btn btn-sm cnh-sync-go', type: 'button', 'data-up': 'auto', text: HUB_COPY.syncGo, onclick: () => { void pickAuto(); } }) as HTMLButtonElement;
   const syncRow = folders ? el('div', { class: 'cnh-sync' },
     svgNode('cnh-sync-ic', M_ICON.sync),

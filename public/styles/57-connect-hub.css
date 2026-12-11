@@ -417,7 +417,7 @@
 /* 안내를 연 AI 칸 — 파란 테두리로 어느 것의 안내인지 보인다 */
 .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card:hover { border: 2px solid var(--blue); border-radius: 14px; padding: 11px 11px 11px 13px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); background: var(--surface); }
 /* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
-.ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 320px; margin-top: 4px; }
+.ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 440px; margin-top: 4px; }
 .ob-gs-inst-t { font-size: 12.5px; color: var(--ink-sub); }
 .ob-gs-bar { height: 6px; border-radius: 3px; background: var(--bg-tint-2); overflow: hidden; }
 .ob-gs-bar i { display: block; height: 100%; width: 12%; border-radius: 3px; background: var(--blue); transition: width .6s ease; }
