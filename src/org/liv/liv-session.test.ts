@@ -168,7 +168,7 @@ test("★★ 세션을 못 열면 원인을 말하는 503 — 500 «internal_err
 });
 
 test("★★ 리브 세션 = 보통 세션 — 생성 관문(launchSession) · task 종류 · liv 폴더 · 도구 제한 없음 · 좌표 기록 · 한 줄로 선 확보", () => {
-  assert.match(SESSION, /const session = await launchSession\(user, \{\s*kind: "task",\s*label: o\.label,\s*rootKey: "personal", subpath: LIV_SUBPATH,\s*harness, flags: \{ \.\.\.sessionFlagDefaults\(harness\), \[AUTO_MODE_FLAG\]: "1" \}, autoApprove: false,\s*initialPrompt: prompt,\s*\}, \{ nodeId: "", invites: \[\] \}\);/,
+  assert.match(SESSION, /const session = await launchSession\(user, \{\s*kind: "task",\s*label: o\.label,\s*rootKey: "personal", subpath: LIV_SUBPATH,\s*harness, flags: \{ \.\.\.livSessionFlags\(harness, o\.tier \?\? "chat"\), \[AUTO_MODE_FLAG\]: "1" \}, autoApprove: false,\s*initialPrompt: prompt,\s*\}, \{ nodeId: "", invites: \[\] \}\);/,
     "★ 리브 세션이 생성 관문(launchSession)을 안 탄다");
   assert.doesNotMatch(SESSION, /disallowedTools|livTurnArgs|spawnTaskSession|bypassPermissions/, "리브 세션에 헤드리스 도구 제한이 남아 있다(결정: 두지 않는다)");
   assert.match(SESSION, /await setLivSession\(userId, \{ id: session\.id, at: new Date\(\)\.toISOString\(\) \}\)/, "연 세션을 리브 좌표로 안 적는다");
@@ -252,6 +252,13 @@ test("★★ 리브 세션 하네스 배선 — openLivSession 이 claude 기본
   assert.match(sess, /await resolveLivHarness\(userId, o\.remembered\)/);
   const sweep = code(readFileSync("src/org/liv/second-turn-sweep.ts", "utf8"));
   assert.match(sweep, /remembered: c\.welcome\.harnesses \?\? null/, "★ 2턴 스윕이 기억해 둔 AI 를 안 넘긴다");
+  //  #6080 — 2턴은 증류 등급: 새로 여는 자리는 distill 로 열고, 떠 있는 세션은 넣기 직전에 올린다(배달보다 먼저).
+  assert.match(sweep, /remembered: c\.welcome\.harnesses \?\? null, tier: "distill"/, "★ 2턴으로 새로 여는 리브가 대화 등급으로 뜬다");
+  const raiseAt = sweep.indexOf("raiseLivForDistill(sid, c.id)"), deliverAt = sweep.indexOf("deliverPrompt(sid, prompt, { owner: c.id })");
+  assert.ok(raiseAt > 0 && deliverAt > raiseAt, "★ 떠 있는 리브 세션을 올리지 않고(또는 넣은 뒤에) 2턴을 넣는다");
+  assert.match(sweep, /if \(!h \|\| h\.key === "codex"\) return \[\];/, "codex 리브 세션을 떠 있는 채로 올리려 한다(#5332 — 판에 따라 다시 열어야 한다)");
+  const kick = code(readFileSync("src/org/liv/kickoff.ts", "utf8"));
+  assert.match(kick, /tier: o\.tier \?\? "chat"/, "킥오프가 등급을 안 넘긴다");
   const welcome = code(readFileSync("src/capabilities/delivery/welcome.ts", "utf8"));
   assert.match(welcome, /harnesses: loggedAi\.length \? loggedAi : \(priorWelcome\?\.harnesses \?\? null\)/, "처음 설정이 로그인한 AI 를 안 적는다");
 });

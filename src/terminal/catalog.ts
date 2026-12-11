@@ -451,6 +451,61 @@ export function sessionFlagDefaults(harnessKey: string, list: readonly Harness[]
   return out;
 }
 
+// ── 리브 세션의 두 등급(#6080) ───────────────────────────────────────────────────────────
+//
+// 왜: 리브 세션은 #4970 부터 새 세션 화면 기본(claude opus/high)으로 떴다 — 품질 판단이 아니라 «무엇으로 도는지 보이게» 가
+//  목적이었다(지식 liv-second-turn-effort-medium-vs-high-2026-10-26 «경위»). 리브가 온보딩에서 하는 일 가운데 그 값이
+//  필요한 것은 **2턴 증류 세팅**(카테고리·레인 설계 — 이후 자동 증류 품질을 정한다) 하나다. 인사·현황 보고·앱 연결은
+//  스킬 절차를 따르는 일이라 무인 자동화 수준(claude sonnet/high)이면 된다(원준님 결정 2026-12-11).
+//  그래서 리브는 **대화 등급(chat)** 으로 뜨고, 2턴 지시를 넣을 때만 **증류 등급(distill = 새 세션 화면 기본)** 으로 올린다.
+//
+//  · 대화 등급은 하네스마다 «새 세션 기본 위에 덮을 값» 만 적는다. 없으면 두 등급이 같다(올릴 것도 없다).
+//  · 지금은 claude 만 나눈다 — 떠 있는 세션에서 모델·강도를 슬래시로 바꿀 수 있고(runtimeCmd), 모델 값이 하나뿐인 grok 은
+//    나눌 이유가 없다. codex 는 판에 따라 바꾸려면 세션을 다시 열어야 해서(#5332) 2턴 직전에 올릴 수 없다 — 나누면
+//    떠 있던 세션의 2턴이 낮은 등급으로 돈다.
+export const LIV_CHAT_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  claude: { "--model": "sonnet", "--effort": "high" },
+};
+export type LivTier = "chat" | "distill";
+
+/**
+ * 리브 세션을 띄울 플래그 — distill 은 새 세션 화면 기본 그대로, chat 은 그 위에 LIV_CHAT_OVERRIDES 를 덮는다.
+ *  덮는 값도 그 하네스의 choices·effortsByModel 로 거른다(낡은 값으로 세션 생성이 400 나면 리브가 안 열린다).
+ */
+export function livSessionFlags(harnessKey: string, tier: LivTier, list: readonly Harness[] = HARNESSES,
+  overrides: Readonly<Record<string, Readonly<Record<string, string>>>> = LIV_CHAT_OVERRIDES): Record<string, string> {
+  const out = sessionFlagDefaults(harnessKey, list);
+  if (tier === "distill") return out;
+  const h = list.find((x) => x.key === harnessKey);
+  for (const [flag, v] of Object.entries(overrides[harnessKey] ?? {})) {
+    const def = h?.flags.find((f) => f.name === flag);
+    if (!def || def.type !== "select" || !v || (def.choices && !def.choices.includes(v))) continue;
+    out[flag] = v;
+  }
+  const allowed = out["--model"] ? h?.effortsByModel?.[out["--model"]] : undefined;
+  if (out["--effort"] && allowed && !allowed.includes(out["--effort"])) delete out["--effort"];
+  return out;
+}
+
+/**
+ * 2턴 직전에 떠 있는 리브 세션을 증류 등급으로 올릴 값 — 지금 세션 플래그(current)와 다른 축만.
+ *  올릴 것이 없거나 그 하네스가 그 축을 떠 있는 채로 못 바꾸면(runtimeCmd 없음) 그 축은 뺀다. 순서는 모델 → 강도.
+ *  ⚠ current 를 모르면(옛 세션 — 장부에 flags 없음) 올리지 않는다: #6080 이전에 연 리브 세션은 이미 증류 등급이다.
+ */
+export function livDistillRaise(harnessKey: string, current: Readonly<Record<string, string>> | null | undefined,
+  list: readonly Harness[] = HARNESSES): Array<{ axis: "model" | "effort"; value: string }> {
+  if (!current) return [];
+  const h = list.find((x) => x.key === harnessKey);
+  const want = livSessionFlags(harnessKey, "distill", list);
+  const out: Array<{ axis: "model" | "effort"; value: string }> = [];
+  for (const [axis, flag] of [["model", "--model"], ["effort", "--effort"]] as const) {
+    const v = want[flag];
+    if (!v || current[flag] === v || !h?.runtimeCmd?.[axis]) continue;
+    out.push({ axis, value: v });
+  }
+  return out;
+}
+
 // ── 무인 자동화의 모델·추론강도 기본값(#4008) ─────────────────────────────────────────────
 //
 // 왜 별도 표인가: 위 `FlagDef.default` 는 **사람이 여는 새 세션 화면**의 기본값이다(claude=opus/high).

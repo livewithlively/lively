@@ -1404,73 +1404,34 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       }
     }
 
-    //  ★ #2439 — **대화 런타임 세션은 pane 이 셸이다.** 그 tmux 에 `/model …` 을 타이핑하면
-    //   하네스가 아니라 **bash 가 받는다**(`/model: command not found`). 사람 눈엔 «바꿨다는데 안 바뀜» 이다.
-    //   그래서 chat 모드면 프롬프트와 **같은 통로**(대화 런타임)로 보낸다 — claude·grok 은 슬래시를
-    //   그 통로에서 처리한다(실측: stream-json 안에서 is_meta 로 돌고 API 비용 0).
-    const { sessionRuntimeMode } = await import("./session-runtime-mode.js");
-    if (sessionRuntimeMode({ harness: h.key }) === "chat") {
-      const { deliverPrompt } = await import("./deliver-prompt.js");
-      for (const c of cmds) await deliverPrompt(req.params.id, c, { owner: uid, nodeId });
-      res.json({ ok: true, harness: h.key, sent: cmds, via: "chat" });
-      return;
-    }
-
-    //  여기부터는 터미널 입력칸에 치는 길이다 — 사람이 치던 글을 치워 두는 키를 앞에 붙인다(catalog runtimeDraftStash).
-    const typed = cmds.map((c) => (h.runtimeDraftStash ?? "") + c);
-    if (nodeId) {
-      // 노드 세션은 아웃박스 배달자가 닿지 않는다(tmux 가 그 컴퓨터에 있다) — 프롬프트와 같은 릴레이 경로.
-      const { injectPrompt } = await import("../node/session-inject.js");
-      //  #4772 — 그 컴퓨터의 화면을 읽고(outboxStep peek) 확인창이면 Enter(outboxStep keys)를 눌러 준다. 노드 op 라
-      //   옛 번들은 지원하지 않을 수 있어 **best-effort** 다(못 읽으면 "unknown" 으로 조용히 포기 — 명령은 이미 나갔다).
-      const { nodeRpc } = await import("../node/registry.js");
-      const { confirmRuntimeSwitch } = await import("./runtime-switch-confirm.js");
-      const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-      const nodeSwitchExec = {
-        peek: async (): Promise<{ ok: boolean; pane?: string }> => {
-          const r = await nodeRpc<{ ok?: boolean; pane?: string }>(nodeId, "outboxStep", { step: "peek", id: req.params.id }).catch(() => null);
-          return r && r.ok ? { ok: true, pane: String(r.pane ?? "") } : { ok: false };
-        },
-        enter: async (): Promise<void> => { await nodeRpc(nodeId, "outboxStep", { step: "keys", id: req.params.id, down: 0, enter: true }).catch(() => undefined); },
-      };
+    //  배달은 runtime-switch-send.ts 한 벌(#6080 — 리브 2턴 스윕이 같은 통로로 리브 세션을 올린다). 세 갈래:
+    //   ★ #2439 대화 런타임 세션(pane 이 셸 — tmux 에 치면 bash 가 받는다)은 프롬프트와 같은 통로 · 노드 세션은 릴레이 +
+    //   #4772 확인창 · 이 박스의 세션은 아웃박스 control(세션당 직렬) 후 잠깐 결말을 본다.
+    const { sendRuntimeCommands, nodeSwitchExec } = await import("./runtime-switch-send.js");
+    const sent = await sendRuntimeCommands(req.params.id, {
+      harness: h, cmds, owner: uid, nodeId, waitMs: 8_000,
       //  #5332 — codex 는 입력칸이 비었다고 확인될 때만 친다(아웃박스와 같은 판정 — codex.ts codexComposerState). 그 컴퓨터의 화면을
       //   못 읽으면(옛 번들) 종전대로 친다 — 읽을 수 있는데 비어 있지 않으면 치지 않는다(치면 사람의 글과 한 메시지로 나간다).
-      if (h.key === "codex") {
+      beforeNodeInject: h.key === "codex" ? async () => {
         const { codexComposerState, CODEX_DRAFT_REFUSAL, CODEX_NOT_READY_REFUSAL } = await import("./harness-io/codex.js");
-        const seen = await nodeSwitchExec.peek();
+        const seen = await (await nodeSwitchExec(nodeId, req.params.id)).peek();
         const comp = seen.ok ? codexComposerState(String(seen.pane ?? "")) : "empty";
         if (comp !== "empty") throw new HttpError(409, comp === "draft" ? CODEX_DRAFT_REFUSAL : CODEX_NOT_READY_REFUSAL);
-      }
-      for (const c of typed) {
-        try { await injectPrompt(req.params.id, c); }
-        catch (e) {
-          const msg = (e as Error)?.message ?? String(e);
-          if (msg === "node-offline") throw new HttpError(503, "그 컴퓨터가 지금 연결돼 있지 않습니다.");
-          if (msg.startsWith("node-unsupported-op:")) throw new HttpError(409, "그 컴퓨터의 라이블리가 오래돼 받지 못합니다. 업데이트가 필요합니다.");
-          if (msg === "node-rpc-timeout") throw new HttpError(504, "그 컴퓨터가 응답하지 않습니다.");
-          throw e;
-        }
-        // 다음 명령을 넣기 전에 이 명령의 확인창을 닫는다(두 번째 명령이 첫 창에 타이핑되는 것 방지).
-        if (h.key === "claude") await confirmRuntimeSwitch(nodeSwitchExec, { sleep }).catch(() => undefined);
-      }
+      } : undefined,
+    });
+    if (sent.via === "chat") { res.json({ ok: true, harness: h.key, sent: cmds, via: "chat" }); return; }
+    if (sent.via === "node") {
       //  #5332 — 바꾼 값을 장부에도 적는다: 이 세션을 다시 열면(복원·이어 열기) 띄울 때 플래그가 아니라 지금 고른 값으로 뜬다.
       //   안 적으면 복원이 옛 `--model` 로 띄워 바꾼 것이 조용히 되돌아가고, 화면은 옛 기록의 바꾼 값을 계속 보인다.
       if (codexFlags) await updateSessionStateMeta(req.params.id, { flags: codexFlags }).catch(() => undefined);
       res.json({ ok: true, harness: h.key, sent: cmds });
       return;
     }
-    const { enqueuePrompt, waitOutboxSettled } = await import("../sessions/session-outbox.js");
-    const ids: number[] = [];
-    for (const c of typed) ids.push((await enqueuePrompt(req.params.id, c, { kind: "control" })).id);
-    // 큐에 넣고 끝내지 않고 **잠깐 결말을 본다** — 입력창이 떠 있는 보통의 경우 몇 초 안에 끝나고, 그때 화면이
-    //  '바꿨다/못 바꿨다'를 그 자리에서 말할 수 있다. 아직 대기 중이면 그 사실 그대로(pending) 돌려준다 —
-    //  로그인 화면에 멈춘 세션은 뜨는 즉시 배달자가 넣는다(아웃박스가 들고 있다).
-    const done = await waitOutboxSettled(ids, 8_000);
     //  #5332 — 아웃박스가 «넣지 않은 까닭» 을 사람 말로 적어 둔 경우(codex 입력칸에 치던 글 등)는 그 문장 그대로 보인다.
-    if (done.failed) throw new HttpError(409, /[가-힣]/.test(done.failed) ? done.failed : `바꾸지 못했어요 — ${done.failed}`);
+    if (sent.failed) throw new HttpError(409, /[가-힣]/.test(sent.failed) ? sent.failed : `바꾸지 못했어요 — ${sent.failed}`);
     //  #5332 — 들어갔으면 장부에도 적는다(위 노드 갈래와 같은 까닭). 아직 대기 중이면 적지 않는다 — 안 들어갈 수도 있다.
-    if (codexFlags && done.settled) await updateSessionStateMeta(req.params.id, { flags: codexFlags }).catch(() => undefined);
-    res.json({ ok: true, harness: h.key, sent: cmds, pending: !done.settled });
+    if (codexFlags && sent.settled) await updateSessionStateMeta(req.params.id, { flags: codexFlags }).catch(() => undefined);
+    res.json({ ok: true, harness: h.key, sent: cmds, pending: !sent.settled });
   }));
   // 여러 세션 통합 '내 질문' 검색(#745) — 내가 접근 가능한 세션(개인 소유/초대 + 내 프로젝트 세션)의 질문을 grep, 어느 세션인지와 함께.
   app.get("/api/ui/terminal/prompts/search", auth, wrap(async (req, res) => {
