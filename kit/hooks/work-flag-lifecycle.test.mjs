@@ -434,6 +434,47 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   b3.length === 1 && b3[0].state === "idle" ? ok("E20 Stop 은 그대로 idle(회귀)") : bad("E20 Stop 회귀", `실제=${JSON.stringify(b3)}`);
 }
 
+// ── E21(#6123): 보고마다 **자기 하네스를 밝힌다** — 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)도 박스의 env 를
+//  물려받아 같은 보고를 보내므로, 게이트웨이가 박스 하네스와 대 보고 가르려면 보고가 제 하네스를 말해야 한다(src/sessions/nested-harness.ts).
+//  관측: 스텁 게이트웨이가 받은 본문의 harness — 표시 없는 훅은 claude · LIVELY_HARNESS=codex 로 뜬 훅은 codex. 세 보고 모두.
+{
+  const posted = (r, tail) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/${tail}`)
+    .map((x) => { try { return JSON.parse(x.body); } catch { return null; } });
+  fresh();
+  const s1 = `h${++n}-uuid`;
+  const ua = posted(await runHook({ session_id: s1, hook_event_name: "SessionStart", source: "startup" }), "claude-uuid");
+  ua.length === 1 && ua[0] && ua[0].uuid === s1 && ua[0].harness === "claude"
+    ? ok("E21 Claude 훅(하네스 표시 없음) → /claude-uuid 에 harness=claude") : bad("E21 claude /claude-uuid", JSON.stringify(ua));
+  fresh();
+  const s2 = `h${++n}-uuid`;
+  const ub = posted(await runHook({ session_id: s2, hook_event_name: "SessionStart", source: "startup" }, { LIVELY_HARNESS: "codex" }), "claude-uuid");
+  ub.length === 1 && ub[0] && ub[0].uuid === s2 && ub[0].harness === "codex"
+    ? ok("E21 Codex 훅 → /claude-uuid 에 harness=codex") : bad("E21 codex /claude-uuid", JSON.stringify(ub));
+  fresh();
+  const rc = await runHook({ session_id: `h${++n}`, hook_event_name: "UserPromptSubmit", prompt: "echo hi 하고 whoami 불러" }, { LIVELY_HARNESS: "codex" });
+  const act = posted(rc, "active"), lp = posted(rc, "last-prompt");
+  act.length >= 1 && act.every((x) => x && x.harness === "codex")
+    ? ok("E21 Codex 훅 → /active 에 harness=codex") : bad("E21 codex /active", JSON.stringify(act));
+  lp.length === 1 && lp[0] && lp[0].harness === "codex"
+    ? ok("E21 Codex 훅 → /last-prompt 에 harness=codex") : bad("E21 codex /last-prompt", JSON.stringify(lp));
+}
+
+// ── E22(#6123): 안쪽 하네스의 보고가 바깥 하네스의 같은 단계 보고를 **삼키지 않는다** ──
+//  스로틀 파일은 박스당 하나다. 박스 안 Codex 의 턴 끝(idle)이 «보냈다» 를 적은 직후(60초 안) 박스 Claude 의 턴이 idle 로 끝나면,
+//  하네스를 안 가르는 스로틀은 그 idle 을 «같은 보고의 반복» 으로 버린다 — 게이트웨이는 Codex 의 idle 을 버리므로(다른 하네스)
+//  박스가 «작업 중» 에 남는다. 관측: Claude Stop 직후 스텁이 받은 /active 본문(harness=claude · state=idle) 1건.
+{
+  const actives = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/active`)
+    .map((x) => { try { return JSON.parse(x.body); } catch { return null; } });
+  fresh();
+  const outer = `o${++n}`, inner = `i${++n}`;
+  await runHook({ session_id: outer, hook_event_name: "UserPromptSubmit", prompt: "모든 태스크 진행" });          // 바깥 Claude 턴 시작(busy)
+  await runHook({ session_id: inner, hook_event_name: "Stop", stop_hook_active: false }, { LIVELY_HARNESS: "codex" });   // 안쪽 Codex 턴 끝(idle)
+  const got = actives(await runHook({ session_id: outer, hook_event_name: "Stop", stop_hook_active: false }));            // 바깥 Claude 턴 끝(idle)
+  got.length === 1 && got[0] && got[0].state === "idle" && got[0].harness === "claude"
+    ? ok("E22 안쪽 Codex 의 idle 뒤에도 바깥 Claude 의 idle 이 나간다") : bad("E22 바깥 idle 삼켜짐", JSON.stringify(got));
+}
+
 server.close();
 rmSync(SANDBOX, { recursive: true, force: true });
 console.log(`work-flag-lifecycle tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);

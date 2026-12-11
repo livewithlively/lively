@@ -42,6 +42,7 @@ import { resolveSessionDir } from "../sessions/session-desired.js";
 import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수)
 import { adoptVerdict, createKeyedSerializer, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
+import { foreignReportReply } from "../sessions/nested-harness.js";   // #6123 — 세션 안에서 띄운 다른 AI 의 보고는 박스의 것이 아니다
 import { convIdFromTranscriptPath, mayForgetOldState, mappingReportStatus } from "../sessions/conv-mapping.js";   // #2122 — 복원이 대화 매핑을 잃지 않게 하는 순수 규칙 · #2151 — 매핑 보고 응답 규약 // #1059 E — restorable 세션 복원(+정밀 UUID 매핑·정상종료 표시)
 import { currentTenant } from "../org/tenant-context.js";
 import { restoreMeasureMiddleware } from "./restore-measure.js";   // #4697 T7 — 복원 측정 한 줄
@@ -2436,6 +2437,12 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     });
     const me = idOf(userOf(req));
     const st = await getSessionState(id);
+    //  #6123 — 박스 안에서 띄운 다른 하네스의 단계 보고(그 하네스의 턴 시작·끝)는 박스의 단계가 아니다. 받으면 일하는 박스가
+    //   «대기» 로 보이거나 «작업 중» 이 엉뚱하게 남는다(sessions/nested-harness.ts 머리말). 훅이 하네스를 밝혔을 때만 가린다 —
+    //   이 보고엔 대화 파일 경로가 없어, 하네스를 안 밝히는 그 전 훅의 보고는 종전대로 받는다. 아무것도 적지 않으므로 200 이다.
+    //   ⚠ 주인의 보고만 여기서 가른다 — 남의 보고는 아래 두 갈래의 403 이 종전대로 막는다(/claude-uuid · /last-prompt 와 같은 순서).
+    const foreign = st && st.owner === me ? foreignReportReply(st, body.harness) : null;
+    if (foreign) { res.json(foreign); return; }
     // #1791 — 노드 세션도 이제 행이 있다(node_id). 그 세션의 tmux 는 노드에 있으니 아래 릴레이 분기로(여기서 로컬 tmux 를 만지면 안 된다).
     //  #2592 — 단, 셀프 노드 좌표는 좌표가 아니다(같은 tmux) → 중앙 분기로 접는다.
     const stNodeId = relayNodeId(st?.node_id, isSelfNode);
@@ -2507,6 +2514,10 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const st = await getSessionState(id);
     if (!st) throw new HttpError(404, "세션 상태 기록이 없습니다");
     if (st.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
+    //  #6123 — 박스 안에서 띄운 다른 하네스에게 준 지시(예: `codex exec "…"`)는 사람이 박스에 시킨 말이 아니다 — 사이드바 둘째 줄이
+    //   그 지시로 바뀐다(sessions/nested-harness.ts 머리말). 훅이 하네스를 밝혔을 때만 가린다. 아무것도 적지 않으므로 200 이다.
+    const foreign = foreignReportReply(st, ((req.body ?? {}) as Record<string, unknown>).harness);
+    if (foreign) { res.json(foreign); return; }
     //  #5048 — 읽기전용·인코그니토 세션의 말은 저장하지 않는다(훅도 안 보내지만, env 가 빠진 경로의 둘째 겹). 판정은 대화 기록과 한 벌.
     if (captureMode(modeFromHeaders(req.headers), st) !== "normal") throw new HttpError(403, "읽기전용·인코그니토 세션은 지시를 기록하지 않습니다");
     await setLastPrompt(id, prompt, me);
@@ -2577,6 +2588,15 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       if (io0?.convIdOk && !io0.convIdOk(uuid)) throw new HttpError(400, `${io0.label} 의 대화 id 형식이 아닙니다`);
     }
     if (st0 && st0.owner !== idOf(userOf(req))) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
+    //  #6123 — 박스 안에서 띄운 **다른 하네스**(Claude 박스 안의 `codex exec` 등)의 보고는 박스의 대화가 아니다(sessions/nested-harness.ts 머리말).
+    //   그 하네스는 박스의 env(LIVELY_SESSION_ID·토큰)를 물려받아 이 자리를 친다. 받으면 진짜 대화의 매핑이 덮이고(last-write-wins),
+    //   진짜 하네스는 (박스, 대화)당 한 번만 보고하므로 다시 덮지 않는다(실측 2026-12-12: 같은 세션이 사이드바에 두 줄 · 기록 줄의
+    //   이어받기가 «이 대화는 지금 열려 있어요» 로 막힘). 위의 «id·경로 짝» 검사는 이걸 못 막는다 — Codex 경로엔 Codex id 가 들어 있다.
+    //   보고한 하네스 = 훅이 밝힌 값(#6123 이후 훅) · 없으면 대화 파일 경로의 꼴(그 전 훅 — 노드의 훅이 갈리기 전에도 막는다).
+    //  ⚠ 200 으로 답한다. #2151 의 «못 적었으면 200 금지» 는 **다시 보내면 적힐 수 있는** 실패 얘기다. 이건 영영 적지 않을 보고라
+    //   훅이 그 (박스, 그 대화) 짝을 «보고 끝» 으로 적고 그만 보내는 게 맞다 — 박스 하네스의 대화(다른 짝)는 영향이 없다.
+    const foreign0 = foreignReportReply(st0, body.harness, transcriptPath);
+    if (foreign0) { res.json(foreign0); return; }
     const rowOk = await setClaudeSessionId(req.params.id, uuid, idOf(userOf(req)), transcriptPath);
     // #1752 갭2 — 노드 세션의 전용 매핑(org_node_session_map): 이 uuid 가 곧 중앙 세션 기록(session_log)의 키라, 매핑이 있어야
     //  채팅창이 노드 오프라인에도 기록을 읽는다. #1791 뒤 노드 세션도 org_session_state 행이 있어 위 UPDATE 가 성공하지만,
