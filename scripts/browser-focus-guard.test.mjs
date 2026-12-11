@@ -25,6 +25,13 @@
 //  | G16 | 꼬리가 지났는데 정리 타이머가 아직 안 돈 지킴(숨은 창)          | 지킴으로 안 친다 — 사람이 쥔 웹 칸이다 |
 //  | G17 | settle — 자리를 잡기 전에 쉬기를 기다린다 · 뒤이은 press 는 안 기다린다 | |
 //  | W1  | 배선 — browser-host 는 누를 자리(point)를 잡기 전에 settle      | |
+//  | H1  | ★ 숨은 웹 칸(#6106) — 꼬리가 지난 뒤 늦게 가져간 초점              | 사람 자리로 돌려준다 |
+//  | H2  | 숨은 웹 칸 · 초점 흉내 — focus 사건 없이 사람 자리의 focusout 만   | 다음 박자에 돌려준다 |
+//  | H3  | 숨은 웹 칸 · 사람이 머문 자리가 없었다                           | 웹 칸만 놓는다 |
+//  | H4  | ★ 보이는 웹 칸 — 꼬리 밖 사람 클릭                               | 그대로 둔다(같이 쓰기) |
+//  | H5  | 숨은 웹 칸에 남은 초점(보일 때 사람이 눌렀다)                     | «사람이 쥔 칸» 아님 — AI 누르기를 지킨다 |
+//  | H6  | 숨은 웹 칸 · 돌려줄 자리가 사라졌다                               | 웹 칸만 놓는다 |
+//  | W2  | 배선(#6106) — browser-host 가 viewOf(웹 칸 · 보이나)를 넘긴다       | |
 //  | T*  | isTextEntry 표 — 글 칸만 «치는 자리»                          | |
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
@@ -39,7 +46,7 @@ let pass = 0;
 const ok = async (name, fn) => { await fn(); pass++; console.log(`ok  ${name}`); };
 
 /** 가짜 셸 — 초점은 문서 한 칸, 시계·타이머는 손으로 돌린다. */
-function world() {
+function world(extraEnv = {}) {
   let clock = 1_000;
   const timers = [];
   const listeners = new Map();
@@ -76,7 +83,7 @@ function world() {
   };
   /** 타이머를 안 돌리고 시간만 보낸다(숨은 창 — 타이머가 묶였다). */
   const skip = (ms) => { clock += ms; };
-  const env = { doc, now: () => clock, later: (fn, ms) => { timers.push({ fn, at: clock + ms }); } };
+  const env = { doc, now: () => clock, later: (fn, ms) => { timers.push({ fn, at: clock + ms }); }, ...extraEnv };
   const guard = createFocusGuard(env);
   guard.install();
   /** 사람이 키를 친다(셸 문서의 keydown). */
@@ -348,6 +355,94 @@ await ok("W1 배선 — browser-host 는 누르는 동작의 자리(point)를 �
   }
   assert.equal(blocks.length, 2, "누르기 블록이 클릭·끌기 둘이 아니다");
   for (const d of downs) assert.ok(blocks.some(([b, e]) => b < d && d < e), "지킴(pressing) 밖에서 mouseDown 을 보낸다");
+});
+
+// ── 숨은 웹 칸 (#6106) ────────────────────────────────────────────────────────
+//  상민 2026-12-11: 다른 세션 프롬프트에 치던 중 AI 가 안 보이는 웹 칸(warm)의 슬랙 시각 칸을 눌렀다 — 슬랙이 누르기를 꼬리보다 늦게 처리해
+//   초점을 가져갔고, 지킴이 끝나 있어 치던 글이 그 칸으로 들어갔다. 안 보이는 웹 칸은 사람이 누를 수 없다 → 그 칸의 초점은 언제든 돌려준다.
+/** viewOf 를 준 셸 — views = AI 웹 칸, hidden = 그 가운데 사람에게 안 보이는 칸. */
+function worldV() {
+  const views = new Set(), hidden = new Set();
+  const w = world({ viewOf: (el) => (views.has(el) ? (hidden.has(el) ? "hidden" : "shown") : null) });
+  return { ...w, views, hidden };
+}
+
+await ok("H1 ★ 숨은 웹 칸 — 꼬리가 지난 뒤 늦게 가져간 초점도 사람 자리로 돌려준다(#6106 · 다른 세션에 치던 글이 슬랙 칸으로 샜다)", async () => {
+  const w = worldV();
+  const comp = w.el("comp", { tagName: "TEXTAREA" }), view = w.el("view");
+  w.views.add(view); w.hidden.add(view);
+  comp.focus();
+  await w.guard.press(view, async () => {}, w.wait);   // 무거운 페이지 — 누르는 동안엔 아직 초점이 안 왔다
+  w.run(FOCUS_TAIL_MS + 700);                           // 지킴(꼬리)이 끝났다
+  w.steal(view);                                        // 이제야 게스트가 앱 창 초점을 가져간다
+  w.run(100);
+  assert.equal(w.doc.activeElement, comp, "숨은 웹 칸이 꼬리 밖에서 쥔 초점을 그대로 두었다 — 사람이 치던 글이 그 페이지로 간다");
+  assert.deepEqual(w.doc.focusLog.at(-1), ["comp", { preventScroll: true }]);
+});
+
+await ok("H2 숨은 웹 칸 · 초점 흉내 — webview 의 focus 사건 없이 사람 자리의 focusout 만 와도 다음 박자에 돌려준다", async () => {
+  const w = worldV();
+  const comp = w.el("comp", { tagName: "TEXTAREA" }), view = w.el("view");
+  w.views.add(view); w.hidden.add(view);
+  comp.focus();
+  w.run(5_000);                                         // AI 누르기와 상관없는 때
+  w.doc.activeElement = view; w.fire("focusout");       // 실측: 초점 흉내가 걸린 게스트는 사람 자리의 focusout 만 준다
+  w.run(60);
+  assert.equal(w.doc.activeElement, comp);
+});
+
+await ok("H3 숨은 웹 칸 · 사람이 머문 자리가 없었다 → 웹 칸만 놓는다(키가 안 보이는 페이지로 가지 않게)", async () => {
+  const w = worldV();
+  const view = w.el("view");
+  w.views.add(view); w.hidden.add(view);
+  w.steal(view);
+  w.run(60);
+  assert.equal(w.doc.activeElement, w.doc.body);
+});
+
+await ok("H4 ★ 보이는 웹 칸 — 꼬리 밖 사람 클릭은 그대로 둔다(같이 쓰기 · 종전 G6)", async () => {
+  const w = worldV();
+  const comp = w.el("comp", { tagName: "TEXTAREA" }), view = w.el("view");
+  w.views.add(view);
+  comp.focus();
+  await w.guard.press(view, async () => { w.steal(view); }, w.wait);
+  w.run(FOCUS_TAIL_MS + 50);
+  view.focus();   // 사람의 클릭
+  w.run(1_000);
+  assert.equal(w.doc.activeElement, view, "보이는 웹 칸을 사람이 눌렀는데 되돌렸다");
+});
+
+await ok("H5 숨은 웹 칸에 남은 초점은 «사람이 쥔 칸» 이 아니다 — AI 누르기를 지키고 사람이 마지막에 있던 자리로 돌려준다", async () => {
+  const w = worldV();
+  const comp = w.el("comp", { tagName: "TEXTAREA" }), view = w.el("view");
+  w.views.add(view);
+  comp.focus();
+  view.focus();          // 보일 때 사람이 눌렀다(같이 쓰기)
+  w.hidden.add(view);    // 그 뒤 칸이 숨었다 — 초점은 사건 없이 남았다
+  assert.equal(w.doc.activeElement, view);
+  await w.guard.press(view, async () => { w.steal(view); }, w.wait);
+  w.run(100);
+  assert.equal(w.doc.activeElement, comp, "숨은 웹 칸을 «사람이 쥔 칸» 으로 보고 AI 누르기를 지키지 않았다");
+});
+
+await ok("H6 숨은 웹 칸 · 돌려줄 자리가 그새 사라졌다 → 웹 칸만 놓는다", async () => {
+  const w = worldV();
+  const comp = w.el("comp", { tagName: "TEXTAREA" }), view = w.el("view");
+  w.views.add(view); w.hidden.add(view);
+  comp.focus();
+  comp.isConnected = false;
+  w.steal(view);
+  w.run(60);
+  assert.equal(w.doc.activeElement, w.doc.body);
+});
+
+await ok("W2 배선(#6106) — browser-host 는 viewOf 를 넘긴다: data-bt-key 가 있는 webview 만 웹 칸 · tabVisible 이면 shown, 아니면 hidden", () => {
+  const src = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  assert.match(src, /const focusGuard = createFocusGuard\(\{.*\bviewOf \}\);/);
+  const fn = src.slice(src.indexOf("const viewOf = "), src.indexOf("const focusGuard = "));
+  assert.match(fn, /dataset\?\.btKey/);
+  assert.match(fn, /'WEBVIEW'/);
+  assert.match(fn, /tabVisible\(t\) \? 'shown' : 'hidden'/);
 });
 
 // ── 글 칸 ──────────────────────────────────────────────────────────────────
