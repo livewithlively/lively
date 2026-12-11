@@ -21,13 +21,13 @@ const root = path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "older-autoload-"));
 writeFileSync(path.join(out, "package.json"), '{"type":"module"}');
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/older-autoload.ts"), "--outDir", path.join(out, "web"),
    "--module", "esnext", "--target", "es2022", "--lib", "es2022,dom", "--skipLibCheck"],
   { stdio: "inherit" },
 );
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "src/terminal/harness-io/window.ts"), path.join(root, "src/sessions/transcript-range.ts"),
    "--rootDir", path.join(root, "src"), "--outDir", path.join(out, "src"),
    "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--types", "node", "--skipLibCheck"],

@@ -42,7 +42,9 @@ const OLD = path.join(root, "public", ".app-old"); // 직전 세대(스왑 직�
 //  bin/tsc 는 typescript 의 exports 에 열려 있지 않아 서브패스로 resolve 되지 않는다 — 패키지
 //  진입점(lib/typescript.js)을 짚고 거기서 올라간다.
 const require = createRequire(import.meta.url);
-const tsc = path.join(path.dirname(path.dirname(require.resolve("typescript"))), "bin", "tsc");
+//  #6122 — 웹 컴파일도 TypeScript 7(네이티브 · typescript-native 별칭)로 한다. 설정 읽기(아래 ts)는 라이브러리가 있는 5.x 그대로다
+//   (7 패키지에는 JS 라이브러리 기능이 없다 — scripts/build-compiler.test.mjs 머리말).
+const tsc = path.join(path.dirname(require.resolve("typescript-native/package.json")), "bin", "tsc");
 
 // ── 소스 목록은 tsconfig 에게 묻는다 ─────────────────────────────────────────────────────────
 //  include/exclude(standalone 제외 등)를 여기서 다시 구현하면 tsconfig 와 어긋난다 — tsc 자신의

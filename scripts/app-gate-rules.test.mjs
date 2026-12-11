@@ -63,7 +63,7 @@ import path from "node:path";
 
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "app-gate-rules-"));
-execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/.bin/tsc"),
+execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/app-gate-rules.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
 const M = await import(path.join(out, "app-gate-rules.js"));

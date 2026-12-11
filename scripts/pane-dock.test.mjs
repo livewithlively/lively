@@ -19,7 +19,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.PANE_DOCK_SRC || path.join(root, "web/lib/pane-dock.ts");
 const out = mkdtempSync(path.join(tmpdir(), "pane-dock-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const D = await import(path.join(out, path.basename(SRC).replace(/\.ts$/, ".js")));

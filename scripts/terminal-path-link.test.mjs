@@ -21,7 +21,7 @@ for (const f of [pathLinkTarget, linkMatches, urlAtColumn, urlAtCell, urlSpansAt
 
 const LIB = process.env.PATH_OPEN_SRC || join(root, "web/lib/path-open.ts");
 const out = mkdtempSync(join(tmpdir(), "path-open-"));
-execFileSync(join(root, "node_modules/.bin/tsc"), [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
+execFileSync(join(root, "node_modules/typescript/bin/tsc"), [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
 const { pathOpenPlan, pathOpenPlans, pickTailHit } = await import(join(out, path.basename(LIB).replace(/\.ts$/, ".js")));
 
 let pass = 0;
