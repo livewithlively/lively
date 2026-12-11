@@ -24,7 +24,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
-import { CONNECT_RUN_LABEL, connectRunMemo, openConnectRun, stoppedOrGone, type ConnectRunDeps } from "./connect-run.js";
+import { CONNECT_RUN_LABEL, connectRunMemo, openConnectRun, stoppedOrGone, welcomeRebindOf, type ConnectRunDeps } from "./connect-run.js";
 import { LIV_JOBS } from "./liv-chat.js";
 
 let pass = 0, fail = 0;
@@ -143,6 +143,9 @@ await t("C7 ★ 멈춤 밖의 실패 → 던진다 · 새로 열지 않는다", 
   }
   assert.equal(stoppedOrGone(STOPPED()), true); assert.equal(stoppedOrGone(NOT_FOUND()), true);
   assert.equal(stoppedOrGone(UNREACHABLE()), false); assert.equal(stoppedOrGone(new Error("x")), false);
+  //  이어진(moved) 세션도 «멈춤» 이다 — 넣기 통로가 같은 모양(409 stopped:true · moved:true)을 던진다. 새로 열어 말은 들어간다.
+  assert.equal(stoppedOrGone(new HttpError(409, "이미 다른 세션으로 이어졌어요", { body: { stopped: true, canRevive: false, moved: true } })), true);
+  assert.equal(stoppedOrGone(new HttpError(409, "그 밖의 충돌")), false, "몸통 없는 409 를 멈춤으로 본다");
 });
 
 await t("C8 로그인한 AI 가 없다 → ai:false · 열지 않는다 · 멈춘 기억은 지운다", async () => {
@@ -240,6 +243,20 @@ await t("C16 ★ 리브 좌표를 쓰지 않는다 — 배선은 recordAsLiv:fal
   const open = sess.slice(sess.indexOf("export async function openLivSession"), sess.indexOf("export function serialByKey"));
   assert.match(open, /if \(o\.recordAsLiv !== false\) \{\s*const \{ setLivSession \}/, "recordAsLiv:false 여도 좌표를 적는다");
   assert.equal(CONNECT_RUN_LABEL, "가져오기");
+});
+
+await t("C17 ★ 처음 설정 2턴 묶음 — 묶인 세션이 갈음됐으면 새 세션으로 옮긴다 · 다른 세션 · 2턴 뒤 · connect 밖 · 같은 id 는 그대로", () => {
+  const w = { flow: "connect", session_id: "box-a", distill_at: null, done_at: "x" };
+  assert.deepEqual(welcomeRebindOf(w, "box-a", "box-b"), { ...w, session_id: "box-b" }, "★ 묶음이 멈춘 세션에 남아 2턴이 거기로 간다");
+  assert.equal(welcomeRebindOf(w, "box-z", "box-b"), null, "다른 세션을 갈음했는데 묶음을 옮긴다");
+  assert.equal(welcomeRebindOf({ ...w, distill_at: "2026-12-12" }, "box-a", "box-b"), null, "2턴이 이미 나갔는데 옮긴다");
+  assert.equal(welcomeRebindOf({ ...w, flow: "files" }, "box-a", "box-b"), null);
+  assert.equal(welcomeRebindOf(w, "box-a", "box-a"), null);
+  assert.equal(welcomeRebindOf(null, "box-a", "box-b"), null);
+  assert.equal(welcomeRebindOf(w, null, "box-b"), null);
+  //  배선 — 처음 설정에서 갈음했으면 옮긴 뒤 묶는다(소스 단언).
+  const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.match(run, /if \(r\.created && r\.replaced\) await rebindWelcomeSession\(uid, r\.replaced, r\.session_id\);\s*await markWelcomeSession\(uid, r\.session_id\);/, "처음 설정에서 갈음해도 2턴 묶음을 옮기지 않는다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

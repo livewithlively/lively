@@ -145,6 +145,30 @@ export async function openConnectRun(
   });
 }
 
+/**
+ * (순수) 처음 설정의 2턴(정리 지시)이 묶인 세션이 방금 갈음됐으면 새 세션으로 옮긴 welcome 을 돌려준다 — 아니면 null(그대로 둔다).
+ *  2턴은 welcome.session_id 로 간다(org/liv/second-turn.ts). 처음 설정의 첫 칸이 연 세션이 멈춘 뒤 다음 칸이 새 세션을 열면, 묶음이 멈춘 세션에
+ *  남아 2턴이 거기로 가려 한다(격리 리뷰 2026-12-12). 이미 2턴이 나갔으면(distill_at) 옮기지 않는다.
+ */
+export function welcomeRebindOf<W extends { flow?: string | null; session_id?: string | null; distill_at?: string | null }>(
+  w: W | null | undefined, replaced: string | null | undefined, next: string | null | undefined,
+): W | null {
+  if (!w || !replaced || !next || replaced === next) return null;
+  if (w.flow !== "connect" || w.distill_at || w.session_id !== replaced) return null;
+  return { ...w, session_id: next };
+}
+
+/** 처음 설정 2턴의 묶음을 갈음된 세션에서 새 세션으로 옮긴다(welcomeRebindOf). 실패해도 맡기기는 끝났다(비치명 — 로그만). */
+async function rebindWelcomeSession(userId: string, replaced: string, next: string): Promise<void> {
+  try {
+    const { getLivProfile, appendLivProfile } = await import("../../org/store.js");
+    const w = welcomeRebindOf((await getLivProfile(userId))?.welcome, replaced, next);
+    if (w) await appendLivProfile(userId, { welcome: w });
+  } catch (err) {
+    logger.warn({ err, member: userId, from: replaced, to: next }, "처음 설정 2턴 묶음을 새 가져오기 세션으로 옮기지 못함(비치명)");
+  }
+}
+
 const memo = connectRunMemo();
 
 const realDeps: ConnectRunDeps = {
@@ -177,7 +201,12 @@ export const connectRunCapabilities: Capability[] = [
     [{ method: "POST", paths: ["/api/ui/me/connect/open"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const r = await openConnectRun(user, input, realDeps);
-      if (input?.from === "welcome" && r.ai) await markWelcomeSession(String(user?.userId ?? ""), r.session_id);
+      if (input?.from === "welcome" && r.ai) {
+        const uid = String(user?.userId ?? "");
+        //  갈음했으면 2턴 묶음을 새 세션으로 옮긴 뒤, 아직 안 묶였으면 묶는다(markWelcomeSession 은 이미 묶였으면 건드리지 않는다).
+        if (r.created && r.replaced) await rebindWelcomeSession(uid, r.replaced, r.session_id);
+        await markWelcomeSession(uid, r.session_id);
+      }
       return r;
     },
     false,
