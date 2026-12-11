@@ -521,7 +521,7 @@ t("M1 decodeConsoleText — utf8 그대로 · cp949 는 euc-kr 로 복원 · 못
         fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(home, { recursive: true });
         const exe = pj(dir, "psmux.exe"); fs.writeFileSync(exe, "");
         const got = need(findMux, "findMux")({ platform: "win32", env: { LOCALAPPDATA: local, USERPROFILE: home, ProgramFiles: pf }, exists: fs.existsSync, readdir: fs.readdirSync });
-        assert.equal(String(got).toLowerCase(), exe.toLowerCase());
+        assert.equal(fs.realpathSync.native(String(got)).toLowerCase(), fs.realpathSync.native(exe).toLowerCase());
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     });
     t("P14 (win32 실물) envWithPath 로 준 PATH 의 폴더에서 where 가 psmux.exe 를 찾는다(옛 Path 가 이기지 않는다)", () => {
@@ -533,7 +533,9 @@ t("M1 decodeConsoleText — utf8 그대로 · cp949 는 euc-kr 로 복원 · 못
         //  옛 PATH 자리에 psmux 없는 폴더. 실 env 를 통째로 넘기지 않는다(시험 격리 R6) — where 에 필요한 SystemRoot 만.
         const base = { SystemRoot: process.env.SystemRoot, Path: pj(root, "empty") };
         const out = execFileSync("where", ["psmux.exe"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: mod.envWithPath(base, `${dir};${process.env.SystemRoot}\\System32`) });
-        assert.equal(out.split(/\r?\n/)[0].trim().toLowerCase(), exe.toLowerCase());
+        //  실경로로 풀어 비교한다 — 임시 폴더가 짧은 이름(RUNNER~1)과 긴 이름으로 달리 적힌다(CI 실측).
+        const real = (x) => fs.realpathSync.native(x).toLowerCase();
+        assert.equal(real(out.split(/\r?\n/)[0].trim()), real(exe));
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     });
   }
