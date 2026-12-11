@@ -647,6 +647,8 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       goal_id: int("이어진 목적 id"),
       measure_id: int("그 목적의 지표 id(goal_measure)"),
       owner: obj("{agent} | {member} | {none:true} — 맡은 쪽(새 항목에서 생략 = 부른 쪽)"),
+      with: objs("[{member} | {agent}] — 맡은 쪽 말고 같이 하는 쪽(통째로 맞춘다 · [] 이면 비운다 · 8까지). 끝냄은 맡은 쪽이 적는다"),
+      copied_from_id: int("앞 주기의 이 항목을 복사해 와서 적는다(새 항목만) — 주기를 닫으며 못 끝낸 일을 넘길 때, 넘겨받을 주기에 복사본이 있으면 또 넘기지 않는다"),
       status: str("proposed | planned | active | done | dropped | carried_over"),
       priority: str("urgent | high | normal | low"),
       due_on: str("주기 안의 기한 YYYY-MM-DD"),

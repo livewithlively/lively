@@ -323,6 +323,32 @@ try {
     //  끝낸 항목은 넘기지 못한다 — 넘기면 끝낸 일이 다음 주기의 계획으로 다시 선다(넘겨받을 주기는 열려 있는 다른 주기다 — 막는 까닭이 상태뿐이게).
     await h.blocked(g, "plan_item_set", { id: i1.item_id, status: "carried_over", carry_to: c3.cycle_id }, "bad_state", "P7 끝낸 항목을 다음 주기로 넘긴다(계획 · 진행인 항목만 넘긴다)");
 
+    // P7b 함께 하는 쪽 · 지난 계획 복사(#6081) — 맡은 쪽 말고 같이 하는 쪽 · 복사해 온 일은 앞 주기를 닫으며 또 넘기지 않는다(앞의 수 세기와 섞이지 않게 먼 주기로)
+    const cA = await h.call(ceo, "plan_cycle_set", { period_start: "2027-07-05", status: "active" });
+    const cB = await h.call(ceo, "plan_cycle_set", { period_start: "2027-07-12" });
+    const w1 = await h.call(ceo, "plan_item_set", { cycle_id: cA.cycle_id, statement: "온보딩을 같이 검수한다", with: [{ member: "m-sales" }, { member: "m-ceo" }, { member: "m-sales" }] });
+    const w1v = await h.call(g, "plan_item_get", { id: w1.item_id });
+    chk("P7b 함께 하는 쪽 — 맡은 쪽과 겹친 사람은 빼고 한 번씩만 남는다", w1v.owner?.id === "m-ceo" && w1v.with?.length === 1 && w1v.with[0].id === "m-sales" && w1v.with[0].kind === "member", { owner: w1v.owner, with: w1v.with });
+    const salesBoard = await h.call(who.sales(T("2027-07-06")), "plan_board", { cycle_id: cA.cycle_id, owner: "me" });
+    chk("P7b 맡은 쪽으로 거르면 함께 하는 항목도 나온다", salesBoard.items.some((x) => x.id === w1.item_id), salesBoard.items.map((x) => x.id));
+    await h.blocked(ceo, "plan_item_set", { id: w1.item_id, with: [{ none: true }] }, "invalid", "P7b 함께 하는 쪽에 «없음»을 넣는다");
+    const w3 = await h.call(ceo, "plan_item_set", { cycle_id: cA.cycle_id, statement: "가입 화면 문구를 고친다", with: [{ member: "m-growth" }] });
+    await h.call(ceo, "plan_item_set", { id: w3.item_id, owner: { member: "m-growth" } });
+    const w3v = await h.call(g, "plan_item_get", { id: w3.item_id });
+    chk("P7b 함께 하던 쪽이 맡은 쪽이 되면 함께 하는 쪽에서 빠진다", w3v.owner?.id === "m-growth" && (w3v.with ?? []).length === 0, { owner: w3v.owner, with: w3v.with });
+    const w2 = await h.call(ceo, "plan_item_set", { cycle_id: cA.cycle_id, statement: "가격표를 고친다" });
+    const cp = await h.call(ceo, "plan_item_set", { cycle_id: cB.cycle_id, statement: "가격표를 고친다", copied_from_id: w2.item_id });
+    await h.blocked(ceo, "plan_item_set", { id: cp.item_id, copied_from_id: w2.item_id }, "incomplete", "P7b 있는 항목에 복사해 온 출처를 단다(새 항목만)");
+    await h.blocked(ceo, "plan_item_set", { cycle_id: cB.cycle_id, statement: "없는 항목의 복사", copied_from_id: 999999 }, "not_found", "P7b 없는 항목을 복사해 온다");
+    const closedA = await h.call(ceo, "plan_cycle_set", { id: cA.cycle_id, status: "closed", carry_unfinished: true });
+    const nextB = await h.call(g, "plan_board", { cycle_id: cB.cycle_id });
+    const carriedW1 = nextB.items.find((x) => x.carried_from_id === w1.item_id);
+    chk("P7b 주기를 닫으며 넘길 때 넘겨받을 주기에 복사본이 있는 일은 또 넘기지 않는다 · 넘긴 항목에 함께 하는 쪽도 따라간다",
+      closedA.already_copied?.length === 1 && closedA.already_copied[0].item_id === w2.item_id && closedA.already_copied[0].copy_id === cp.item_id && closedA.carried_item_ids?.length === 2
+      && nextB.items.filter((x) => x.statement === "가격표를 고친다").length === 1 && nextB.items.find((x) => x.id === cp.item_id)?.copied_from_id === w2.item_id
+      && carriedW1?.with?.length === 1 && carriedW1.with[0].id === "m-sales" && closedA.unfinished === 1 && /복사본/.test(closedA.note ?? ""),
+      { closedA, items: nextB.items.map((x) => [x.id, x.statement, x.copied_from_id, x.carried_from_id, (x.with ?? []).map((w) => w.id)]) });
+
     // P8 다음 회고 — 앞 회고의 Try 를 곁에 두고 지켰는지 적는다 · 못 지킨 것은 이어 적는다
     const g3 = who.growth(T("2027-05-14"));
     const rg = await h.call(g3, "retro_get", { on: "2027-05-14" });

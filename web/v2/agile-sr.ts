@@ -1747,7 +1747,9 @@ function buildRetroEditor(key: string): any {
   ctx.el = h('section', { class: 'card compose rcompose', 'aria-label': '내 회고 쓰기' });
   ctx.el.appendChild(h('div', { class: 'c-head' },
     h('div', { class: 'c-tt' }, h('span', { class: 'c-title' }, '내 회고'), h('span', { class: 'c-date' }, (isCurCycle(cy) ? '이번 주기 · ' : '') + periodText(cy))),
-    h('div', { class: 'c-acts' }, h('button', { type: 'button', class: 'chip primary copy', title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(retroText(me, key), retroHtml(me, key)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사'))));
+    h('div', { class: 'c-acts' },
+      earlierCycles(cy).length ? h('button', { type: 'button', class: 'chip copy-last', title: '내가 가장 최근에 쓴 회고의 Keep · Problem · Try 를 이번 회고에 붙입니다. 붙인 뒤 고쳐 쓰세요.', onclick: function (e: any) { copyLastRetro(ctx, e.currentTarget); } }, h('span', { html: ICON.copy }), '지난 회고 복사') : null,
+      h('button', { type: 'button', class: 'chip primary copy', title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(retroText(me, key), retroHtml(me, key)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사'))));
   // Keep · Problem · Try 를 가로 세 칸으로 — 스크럼의 «직전 영업일 → 오늘» 두 칸과 같은 판(칸 머리는 검은 동그라미 글자)
   var row = h('div', { class: 'c-grid c3' });
   KPT.forEach(function (k: any, idx: number) {
@@ -1764,6 +1766,47 @@ function buildRetroEditor(key: string): any {
     h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' }, h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Z'), ' 되돌리기. 슬랙의 회고 글(Keep · Problem · Try)을 통째로 붙여 넣으면 칸마다 나눠 담습니다.')),
     tipsBox()));
   return ctx;
+}
+/** 이 주기보다 앞선 주기들 — 가까운 것부터. */
+function earlierCycles(cy: any): any[] {
+  if (!cy) return [];
+  return (S.cycles || []).filter(function (c: any) { return c && c.id !== cy.id && c.period[0] < cy.period[0]; })
+    .sort(function (a: any, b: any) { return a.period[0] < b.period[0] ? 1 : -1; });
+}
+/** 지난 회고 복사(#6081 · 12/11 회의 «이전 회고를 복사해 오면 편할 듯 — 거기서 수정하는 게 편하니까»).
+ *  앞 주기부터 거슬러 올라가며(여섯 주기까지) 내가 쓴 회고를 찾아 Keep · Problem · Try 를 이번 회고 끝에 붙인다. 이미 같은 글이 있는 줄은 건너뛴다.
+ *  Try 는 못 지킨 것이면 «이어 온 Try»(앞 Try 를 가리킴)로 붙여 지켰는지가 이어진다. 붙이면 바로 저장되고, 알림의 [되돌리기]로 한 번에 거둔다. */
+function copyLastRetro(ctx: any, btn: any): void {
+  var list = earlierCycles(S.cycle).slice(0, 6);
+  if (!list.length) { toast('앞 주기가 없습니다.'); return; }
+  btn.disabled = true;
+  var me = String(S.me.id);
+  function at(i: number): Promise<any> {
+    if (i >= list.length) return Promise.resolve(null);
+    return api('/api/ui/record/retro?cycle_id=' + encodeURIComponent(String(list[i].id))).then(function (res: any) {
+      var mine = ((res && res.authors) || []).filter(function (a: any) { return a && a.author && String(a.author.id) === me; })[0];
+      var any = mine && KPT.some(function (k: any) { return (mine[k[0]] || []).length; });
+      return any ? { cycle: list[i], lines: mine } : at(i + 1);
+    });
+  }
+  at(0).then(function (hit: any) {
+    btn.disabled = false;
+    if (!hit) { toast('앞 주기에 쓴 회고가 없습니다.'); return; }
+    var n = 0, used: any[] = [];
+    KPT.forEach(function (k: any) {
+      var sec = k[0], ed = ctx.eds[sec]; if (!ed) return;
+      var have: any = {}; ed.texts().forEach(function (t: string) { have[t] = 1; });
+      var add = (hit.lines[sec] || []).filter(function (l: any) { return l && l.body && !have[norm(l.body)]; }).map(function (l: any) {
+        var x: any = { t: l.body, l: l.depth ? 1 : 0 };
+        if (sec === 'tries' && !l.done && l.id != null) { x.cf = l.id; x.c = hit.cycle.period[0]; }
+        return x;
+      });
+      if (add.length) { ed.append(add); n += add.length; used.push(ed); }
+    });
+    updateTryBtn(ctx);
+    if (!n) { toast(cycleName(hit.cycle) + ' 회고의 글이 이미 다 들어 있습니다.'); return; }
+    toast(cycleName(hit.cycle) + ' 회고에서 ' + n + '줄을 복사했습니다. 고쳐 쓰세요.', '되돌리기', function () { used.forEach(function (ed: any) { ed.undo(); }); updateTryBtn(ctx); });
+  }, function (err: any) { btn.disabled = false; toast('앞 회고를 읽지 못했습니다. ' + ((err && err.message) || '')); });
 }
 /** 앞 회고(바로 앞 주기를 건너뛰었으면 그 전 것)의 열쇠 — who 를 주면 그 사람이 Try 를 적었을 때만. */
 function lastRetroWeek(_key: string, who?: string): string | null {

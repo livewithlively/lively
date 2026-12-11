@@ -1031,6 +1031,11 @@ ALTER TABLE scrum_entry ADD COLUMN IF NOT EXISTS imported_from text`,
   `ALTER TABLE scrum_entry ADD COLUMN IF NOT EXISTS imported_by text`,
   `ALTER TABLE retro_note ADD COLUMN IF NOT EXISTS imported_from text`,
   `ALTER TABLE retro_note ADD COLUMN IF NOT EXISTS imported_by text`,
+  `-- 계획 항목의 «함께 하는 쪽»과 «복사해 온 항목» (#6081 · 2026-12-11 회고 · 계획 회의 «이거 한 명밖에 지정이 안 되나?» · «이전 계획 복사해 오면 편할 듯»)
+--   co_owners: 맡은 쪽 말고 같이 하는 주체들(구성원 id 또는 'agent:<key>' 의 배열) — 둘이 같이 하는 검수 같은 일. 맡은 쪽(owner)은 그대로 하나다(끝냄을 적는 쪽).
+--   copied_from_id: 앞 주기 계획을 복사해 와서 만든 항목이면 그 원래 항목 — 주기를 닫으며 못 끝낸 일을 넘길 때, 넘겨받을 주기에 이미 복사해 온 일은 또 넘기지 않는다.
+ALTER TABLE plan_item ADD COLUMN IF NOT EXISTS co_owners jsonb NOT NULL DEFAULT '[]'::jsonb`,
+  `ALTER TABLE plan_item ADD COLUMN IF NOT EXISTS copied_from_id bigint REFERENCES plan_item(id) ON DELETE SET NULL`,
 ];
 
 /** 표 이름 — 시험과 칸 자료형 읽기가 쓴다. */
