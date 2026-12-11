@@ -3228,6 +3228,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       let moved = '';                            // #2231 — 이 세션은 이미 이어졌다(서버가 알려준 새 id)
       let revivedInPlace = false;                // #4694 — 서버가 새 세션이 아니라 **이 id 그대로** 다시 띄웠다
       let resumedOn = '';                        // #6089 — 서버가 그 대화가 있던 컴퓨터(노드)에서 이었다(그 이름)
+      let resumeWarning = '';                    // #6101 — 열긴 했지만 사람이 알아야 할 것(그 대화가 다른 창에 열려 있는지 못 쟀다 등)
       // ⚠ hint.canRestore — **프레임이 방금 서버에게 들은 말**이다(lively-term-gone). 종전엔 이 분기가 목록 행의
       //  restorable 만 봤는데, 목록은 좌표를 접으면서 그 값을 못 받는 경우가 있다(session-merge.ts) — 그래서
       //  되살릴 좌표(desired-state)가 멀쩡히 있는 세션이 **대화록 기반 이어받기**로 흘렀고, 서버는 그 대화의 cwd 를
@@ -3257,6 +3258,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (r?.session) rememberCreated(r.session);
         nextId = String(r?.session?.id || '');
         resumedOn = r?.mode === 'resume' && r?.node?.name ? String(r.node.name) : '';
+        resumeWarning = r?.warning ? String(r.warning) : '';
         if (r?.mode === 'fallback' && r?.reason) toast(String(r.reason));
       }
       if (!nextId) throw new Error('새 세션 번호를 받지 못했어요.');
@@ -3280,6 +3282,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         : stillHere ? '서버가 이 세션을 아직 살아 있다고 봐요 — 그대로 다시 붙습니다. 화면이 바뀌지 않으면 잠시 뒤 다시 보내 주세요.'
         : resumedOn ? `${resumedOn}에서 이 대화를 이어서 열었어요.`
         : '이어받기 세션을 열었어요.');
+      if (resumeWarning) toast(resumeWarning);
       //  ⚠ 라우팅 **전에** 훅을 부른다(#2439) — 되살린 세션에 말을 넣는 일이 여기서 일어나야 한다. 옮겨 간 뒤에
       //   넣으면 이 컴포넌트는 이미 destroy 된 뒤라 실패해도 아무도 모른다.
       if (beforeRoute) await beforeRoute(nextId, false);

@@ -52,7 +52,7 @@ test("S6 · S7 — 대화를 연 폴더가 기록에 없으면 어디서도 열�
 
 // ── 표 B — 기록이 적힌 그 노드(origin) ─────────────────────────────────────────
 test("D13 — 다 갖췄으면 그 노드의 원래 폴더 좌표로 연다", () => {
-  assert.deepEqual(decide([node()]), { kind: "node", nodeId: "macmini", nodeName: "맥미니", coord: { rootKey: "shared", subpath: "project/5954" } });
+  assert.deepEqual(decide([node()]), { kind: "node", nodeId: "macmini", nodeName: "맥미니", coord: { rootKey: "shared", subpath: "project/5954" }, cwd: "/Users/lively/workspace/project/5954" });
 });
 
 test("D1 · D2 · D3 — 등록 안 됨 · 게이트웨이 자신 · 남의 컴퓨터면 열지 않는다", () => {
@@ -70,7 +70,7 @@ test("D4 — 꺼져 있으면 열지 않고 그 컴퓨터를 알려 준다", () 
 });
 
 test("D5 · D6 · D7 · D14 — claude 아님 · 옛 판 · 물었는데 실패 · 답이 비었음", () => {
-  refusal(decide([node()], { harness: "codex" }), 409, "D5 claude 아님");
+  refusal(decide([node()], { harness: "opencode" }), 409, "D5 지원하지 않는 하네스(#6101 부터 Codex · Cursor 는 지원)");
   refusal(decide([node({ probeable: false, probe: undefined })]), 409, "D6 옛 판");
   refusal(decide([node({ probe: { error: "응답 시간이 지났습니다" } })]), 502, "D7 실패");
   refusal(decide([node({ probe: undefined })]), 502, "D14 답이 비었음");
@@ -123,7 +123,7 @@ test("M4 — 두 곳에 있으면 추측하지 않는다", () => {
 
 test("M5 · M6 — 한 곳에 있는데 열려 있거나, claude 가 아니면 열지 않는다", () => {
   refusal(mine([node({ probe: { ...ok, running: { pid: 7 } } })]), 409, "M5");
-  refusal(mine([node()], { harness: "cursor" }), 409, "M6");
+  refusal(mine([node()], { harness: "opencode" }), 409, "M6 지원하지 않는 하네스");
 });
 
 test("M9 — 켜져 있는 내 컴퓨터가 이전 판뿐이면 «내 컴퓨터가 없다» 가 아니라 다시 시작하라고 말한다", () => {
@@ -176,4 +176,85 @@ test("배선 — /resume 은 판정을 거치고, 대화 없는 새 세션은 ne
   assert.doesNotMatch(route, /liveNodes\(\)[^\n]*\.slice\(/, "W1 켜진 노드 목록을 거르기 전에 자르지 않는다");
   assert.match(route, /resumeSerial\.run\(key,/, "W1 같은 대화의 이어 열기는 한 줄로 선다");
   assert.match(route, /catch \(e\) \{[\s\S]{0,600}canNewSession, node: \{ id: plan\.nodeId/, "W1 띄우기 실패에도 새 세션 선택지를 싣는다");
+});
+
+// ── #6101 — Codex · Cursor (사양 spec.md 엣지 표 F: G1~G13 · W2) ──────────────────────────────────
+test("G1 · G2 — 중앙에서 잇는 길은 Claude 대화 전용 · 옛 기록(하네스 빈 값)은 Claude 로 본다", () => {
+  const g1 = start({ harness: "codex" });
+  assert.equal(g1.kind, "refuse", "G1 Codex 대화를 Claude 자리에 되살리지 않는다");
+  if (g1.kind === "refuse") { assert.match(g1.message, /Codex/); assert.equal(g1.canNewSession, true); }
+  assert.deepEqual(start({ harness: "" }), { kind: "central" }, "G2 옛 기록");
+  assert.deepEqual(start({ harness: null }), { kind: "central" }, "G2' 하네스를 모름");
+  assert.deepEqual(start({ harness: "claude" }), { kind: "central" });
+});
+
+test("G3 · G4 · G5 · G6 — 폴더를 몰라도 그 컴퓨터가 찾는 하네스(Codex · Cursor)만 묻는다", () => {
+  assert.deepEqual(start({ nodeId: "macmini", cwd: null, underShared: false, harness: "cursor" }), { kind: "probe", scope: "origin" }, "G3");
+  assert.deepEqual(start({ nodeId: "", cwd: null, underShared: false, harness: "cursor" }), { kind: "probe", scope: "mine" }, "G4");
+  assert.deepEqual(start({ nodeId: "macmini", cwd: null, underShared: false, harness: "codex" }), { kind: "probe", scope: "origin" }, "G4' Codex");
+  assert.equal(start({ nodeId: "macmini", cwd: null, underShared: false, harness: "claude" }).kind, "refuse", "G5 Claude 는 폴더가 있어야 파일 자리를 안다");
+  assert.equal(start({ nodeId: "macmini", cwd: null, underShared: false, harness: "opencode" }).kind, "refuse", "G6");
+});
+
+const decideH = (nodes: NodeFacts[], o: { harness: string; cwd?: string | null; scope?: "origin" | "mine" }) =>
+  archivedResumeDecide({ scope: o.scope ?? "origin", harness: o.harness, convId: "01a2401d-f18f-7cd3-91f8-426491f49cfb",
+    cwd: o.cwd === undefined ? null : o.cwd, canNewSession: true, nodes });
+
+test("G7 · G13 — Codex: 그 컴퓨터가 찾아 준 폴더로 연다 · 기록에 컴퓨터가 없으면 그 대화를 가진 한 곳", () => {
+  const found = { ...ok, cwd: "/Users/lively/workspace/project/5827", coord: { rootKey: "shared", subpath: "project/5827" } };
+  assert.deepEqual(decideH([node({ probe: found })], { harness: "codex" }),
+    { kind: "node", nodeId: "macmini", nodeName: "맥미니", coord: { rootKey: "shared", subpath: "project/5827" }, cwd: "/Users/lively/workspace/project/5827" }, "G7");
+  const air = node({ id: "air", name: "에어", probe: { ...ok, present: false } });
+  assert.equal((decideH([air, node({ probe: found })], { harness: "codex", scope: "mine" }) as { nodeId?: string }).nodeId, "macmini", "G13");
+});
+
+test("G8 · G9 — Cursor: 그 컴퓨터의 실행 파일이 Cursor 가 아니면 막고 까닭을 말한다 · 모르면 연다", () => {
+  const r = refusal(decideH([node({ probe: { ...ok, cwd: "/p", harnessReady: false, harnessNote: "agent 명령이 Cursor 가 아니라 «grok 1.0.60» 를 띄워요" } })], { harness: "cursor" }), 409, "G8");
+  assert.match(r.message, /grok 1\.0\.60/, "G8 무엇이 뜨는지 말한다");
+  assert.equal(decideH([node({ probe: { ...ok, cwd: "/p", harnessReady: null } })], { harness: "cursor" }).kind, "node", "G9");
+});
+
+test("G10 · G11 · G12 — 폴더를 끝내 모르면 막는다 · 좌표 밖 안내는 그 하네스의 명령 · 지원 밖 하네스는 종전대로", () => {
+  refusal(decideH([node({ probe: { ...ok, cwd: null } })], { harness: "cursor", cwd: null }), 409, "G10");
+  const g11 = refusal(decideH([node({ probe: { ...ok, cwd: "/Users/lively", coord: null } })], { harness: "codex" }), 409, "G11");
+  assert.match(g11.message, /codex resume 01a2401d-f18f-7cd3-91f8-426491f49cfb/, "G11 Codex 명령으로 안내한다");
+  assert.doesNotMatch(g11.message, /claude --resume/);
+  refusal(decideH([node()], { harness: "opencode" }), 409, "G12");
+});
+
+test("배선 W2 — 라우트는 하네스를 판정 전에 넘기고, 폴더를 모르면 빈 값으로 묻고, 응답 폴더는 그 컴퓨터가 쓴 폴더다", () => {
+  const src = fs.readFileSync(new URL("./session-log-routes.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
+  const route = src.slice(src.indexOf('app.post("/api/ui/v6/sessions/:id/resume"'), src.indexOf("app.get(\"/api/ui/v6/sessions/:id/footprint\""));
+  const h = route.indexOf("const harness = ");
+  const s = route.indexOf("archivedResumeStart(");
+  assert.ok(h > 0 && s > h, "하네스를 판정 전에 정한다");
+  assert.match(route.slice(s, s + 300), /harness \}\)/, "판정에 하네스를 넘긴다");
+  assert.match(route, /const q = \{ harness, cwd: cwd \|\| "", convId: sessionId \}/, "폴더를 모르면 빈 값으로 묻는다");
+  assert.match(route, /cwd: plan\.cwd, node:/, "응답 폴더 = 그 컴퓨터가 쓴 폴더");
+  assert.doesNotMatch(route, /start\.kind !== "probe" \|\| !cwd/, "폴더를 몰라도 묻는 갈래로 간다");
+});
+
+// ── #6101 격리 리뷰 반영 — 이전 판 노드 · 못 잰 «열려 있나» · 프로세스 이름 · 내용으로 하네스 가리기(배선) ─────────
+test("N4 — 이전 판 노드의 답(새 칸 없음)은 Claude 밖 하네스에선 믿지 않는다 · Claude 는 종전대로", () => {
+  const r = refusal(decideH([node({ probe: { ...ok, present: null, legacy: true } })], { harness: "codex" }), 409, "N4 Codex");
+  assert.match(r.message, /이전 판/, "«파일이 없다» 가 아니라 «이전 판 — 다시 시작» 이다");
+  assert.doesNotMatch(r.message, /찾지 못했어요/);
+  assert.equal(decide([node({ probe: { ...ok, legacy: true } })]).kind, "node", "N4 Claude 는 이전 판도 제대로 답한다");
+});
+
+test("N1 · N2 — 열려 있는지 못 쟀으면 열되 경고를 싣는다 · 열려 있으면 그 프로세스 이름을 말한다", () => {
+  const p = decideH([node({ probe: { ...ok, cwd: "/p", runningUnknown: true } })], { harness: "codex" });
+  assert.equal(p.kind, "node", "N1 막지는 않는다");
+  assert.match(String((p as { warning?: string }).warning), /확인하지 못했어요/, "N1 사람에게 알린다");
+  assert.equal((decideH([node({ probe: { ...ok, cwd: "/p" } })], { harness: "codex" }) as { warning?: string }).warning, undefined, "재서 없으면 경고 없음");
+  const r = refusal(decideH([node({ probe: { ...ok, running: { pid: 27182, name: "codex" } } })], { harness: "codex" }), 409, "N2");
+  assert.match(r.message, /codex 프로세스 27182/);
+});
+
+test("배선 W3 — 하네스는 기록 내용(Codex rollout)이 먼저 · 이전 판 답을 가린다 · 경고를 응답에 싣는다", () => {
+  const src = fs.readFileSync(new URL("./session-log-routes.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
+  const route = src.slice(src.indexOf('app.post("/api/ui/v6/sessions/:id/resume"'), src.indexOf("app.get(\"/api/ui/v6/sessions/:id/footprint\""));
+  assert.match(route, /const harness = transcriptHarnessHint\(logText\)\s*\n\s*\|\| \(await sessionHarness\(/, "내용이 harness 칸보다 먼저");
+  assert.match(src, /legacy: !!a && typeof a === "object" && !\("cwd" in a\)/, "새 칸이 없으면 이전 판");
+  assert.match(route, /\.\.\.\(plan\.warning \? \{ warning: plan\.warning \} : \{\}\)/, "경고를 응답에 싣는다");
 });

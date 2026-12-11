@@ -268,6 +268,7 @@ export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLB
     if (r?.mode === 'resume' && r?.node?.name) toast(`${String(r.node.name)}에서 이어서 대화할 세션을 열었습니다.`);
     else if (r?.mode === 'resume') toast('이어서 대화할 세션을 열었습니다.');
     else toast(r?.reason || '같은 프로젝트에 새 세션을 만들었습니다.');
+    if (r?.warning) toast(String(r.warning));   // #6101 — 열긴 했지만 알아야 할 것(다른 창에 열려 있는지 못 쟀다 등)
     //  셸 안(액자)이면 만든 세션 화면으로 간다 — 액자 안 주소를 바꾸면 세션 이력 앱 자리에 다른 화면이 그려진다(#3870 과 같은 자리).
     const newId = r?.session?.id ? String(r.session.id) : '';
     if (EMBEDDED && newId) requestOpenRoute('#/s/' + encodeURIComponent(newId), true);
