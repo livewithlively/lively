@@ -49,6 +49,10 @@ const HIDE_MS = 8_000;
 
 type Job = { file: File; rel: string; key: string; tries: number };
 const queue: Job[] = [];
+/** 보내는 중인 것 — 올린 파일 창에서 지우면 곧바로 끊는다(bgUploadForget). */
+const sending = new Map<Job, XMLHttpRequest>();
+/** 지워서 끊은 것 — 끊김을 «못 올림» 으로 세지 않는다. */
+const dropped = new WeakSet<Job>();
 const failedJobs: Job[] = [];
 /** waiting — 다시 보내려고 잠깐 쉬는 중인 수(그동안도 «도는 중» 이다). */
 let total = 0, done = 0, skipped = 0, notSource = 0, active = 0, waiting = 0;
@@ -141,6 +145,33 @@ export function bgUploadAdd(items: BgUploadItem[]): { added: number; skipped: nu
   return { added, skipped: skip };
 }
 
+/**
+ * 올린 것을 지웠다(#6065 올린 파일 창) — rel 과 그 아래(폴더면 안의 전부)를 잊는다.
+ *  · 아직 줄 서 있거나 보내는 중인 것은 빼고 끊는다(잘못 고른 큰 폴더를 지우면 나머지도 더 올리지 않는다).
+ *  · 파일 칸의 줄에서 걷고, «이미 올렸다» 표지도 지운다 — 같은 파일을 다시 고르면 다시 올라가야 한다.
+ *  돌려주는 값은 올리기 전에 뺀 수(줄 선 것 + 끊은 것) — 부르는 쪽이 «고른 수» 에서 뺀다.
+ */
+export function bgUploadForget(rel: string): number {
+  const under = (r: string): boolean => r === rel || r.startsWith(rel + '/');
+  let n = 0;
+  for (let i = queue.length - 1; i >= 0; i--) if (under(queue[i].rel)) { dropped.add(queue[i]); queue.splice(i, 1); n++; }
+  for (const [job, xhr] of sending) if (under(job.rel)) { dropped.add(job); n++; try { xhr.abort(); } catch (_) { /* 비치명 */ } }
+  for (let i = failedJobs.length - 1; i >= 0; i--) if (under(failedJobs[i].rel)) { failedJobs.splice(i, 1); n++; }
+  total = Math.max(0, total - n);
+  for (const [k, f] of files) if (under(f.rel)) files.delete(k);
+  //  표지는 «경로|크기|시각» — 경로에 | 가 들어 있어도 뒤의 두 칸을 떼고 본다.
+  const relOfKey = (k: string): string => { const b = k.lastIndexOf('|'); return k.slice(0, b < 0 ? k.length : k.lastIndexOf('|', b - 1)); };
+  loadDone();
+  const keep = doneKeys!.filter((k) => !under(relOfKey(k)));
+  if (keep.length !== doneKeys!.length) {
+    doneKeys = keep; doneSet = new Set(keep);
+    try { localStorage.setItem(doneFor, JSON.stringify(doneKeys)); } catch (_) { /* 꽉 참·프라이빗 */ }
+  }
+  if (!bgUploadState().running) guardUnload(false);
+  emit();
+  return n;
+}
+
 /** 실패한 것을 다시 줄 세운다. */
 export function bgUploadRetry(): void {
   if (!failedJobs.length) return;
@@ -157,6 +188,7 @@ function pump(): void {
     void send(job).then(
       (r) => { done++; if (r.notSource) notSource++; markDone(job.key); track(job.key, { st: 'ok', pct: 100 }); },
       (e: SendError) => {
+        if (dropped.has(job)) return;
         //  일시 오류면 잠깐 쉬었다 뒤에 다시 세운다(두 번까지). 4xx(권한·크기·경로)는 다시 보내도 같다 — 곧바로 실패로 쥔다.
         if (e && e.transient && job.tries < AUTO_RETRY) {
           job.tries++; waiting++; track(job.key, { st: 'wait', pct: 0 });
@@ -164,6 +196,7 @@ function pump(): void {
         } else { failedJobs.push(job); track(job.key, { st: 'fail' }); }
       },
     ).finally(() => {
+      sending.delete(job);
       active--;
       if (!bgUploadState().running) guardUnload(false);
       pump(); emit();
@@ -182,6 +215,7 @@ const notSourceOf = (text: string): boolean => {
 function send(job: Job): Promise<SendResult> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    sending.set(job, xhr);
     xhr.open('PUT', apiUrl('/api/ui/terminal/browse/file?root=personal&path=' + encodeURIComponent('uploads/' + job.rel)));
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     const token = localStorage.getItem(TOKEN_KEY);

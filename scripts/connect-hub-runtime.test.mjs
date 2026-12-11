@@ -87,6 +87,7 @@ async function PAGE_MAIN() {
     dbs: [{ name: "main", driver: "postgres", host: "db.internal.example.test" }, { name: "ro", driver: "mysql", host: "ro.cluster-ro-abc123.ap-northeast-2.rds.amazonaws.com" }],
     progress: null, welcomeGetFail: false, finishFail: false,
     hl: { needed: false, harnesses: [] },
+    fs: {}, fsDel: [],
   });
   let srv = base();
   const W = "/api/ui/me/welcome", ST = "/api/ui/org/connect-status";
@@ -99,6 +100,15 @@ async function PAGE_MAIN() {
     ] });
     if (p === ST) return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: srv.apps });
     if (p === "/api/ui/repos") return J({ repos: srv.repos });
+    //  개인 폴더 uploads/ — 올린 파일 창이 읽고 지운다. 지우면 목록에서도 빠진다.
+    if (p === "/api/ui/terminal/browse") {
+      const at = u.searchParams.get("path") || "";
+      if (init && init.method === "DELETE") {
+        srv.fsDel.push(at); const cut = at.lastIndexOf("/"); const dir = at.slice(0, cut), name = at.slice(cut + 1);
+        srv.fs[dir] = (srv.fs[dir] || []).filter((i) => i.name !== name); return J({ ok: true, trashed: 1 });
+      }
+      return J({ root: "personal", path: at, items: srv.fs[at] || [] });
+    }
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
@@ -338,13 +348,41 @@ async function PAGE_MAIN() {
     puts.length = 0;
     await mount("normal", { drive: mkDrive(), desk });
     const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "",
-      sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "" };
+      sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "",
+      lay: (() => { const R = (sel) => q(sel)?.getBoundingClientRect(); const ai = R('[data-sec="ai"]'), fi = R('[data-sec="files"]'), up = R(".cnh-fcol"), sy = R(".cnh-fcol-sync");
+        return { inFiles: !!q('[data-sec="files"] .cnh-fcol-sync .cnh-sync'), stacked: !!(ai && fi && fi.top >= ai.bottom), side: !!(up && sy && sy.left >= up.right && Math.abs(sy.top - up.top) < 2 && Math.abs(sy.height - up.height) < 2) }; })() };
     await press(q('[data-up="auto"]'), 120);
     const b = { modal: !!document.querySelector(".cnh-fq, .cnh-modal") };
     await sleep(500);
     const c = { calls: F.calls.slice(), puts: puts.slice(), rows: qa(".cnh-auto-row").length, ws: F.ws };
     await press(q(".cnh-auto-stop"), 200);
     return { a, b, c, d: { rows: qa(".cnh-auto-row").length, calls: F.calls.filter((x) => x.startsWith("remove")) } };
+  });
+  //  원준 2026-12-11 «잘못 올렸는데 여기서 지울 수가 없다» — 올린 파일 창: 서버의 uploads/ 를 보고 골라 지운다 · 고른 수가 준다.
+  await step("u1", async () => {
+    srv = base(); srv.progress = { scene: "files", state: { uploaded: 17 } };
+    srv.fs = { uploads: [{ name: "사진", type: "dir", size: 0 }, { name: "a.pdf", type: "file", size: 2048 }, { name: "b.xlsx", type: "file", size: 10 }],
+      "uploads/사진": [{ name: "x.jpg", type: "file", size: 1 }, { name: "z", type: "dir", size: 0 }, { name: "y.jpg", type: "file", size: 1 }], "uploads/사진/z": [{ name: "w.jpg", type: "file", size: 1 }] };
+    await mount("normal", {});
+    const D = (s) => document.querySelector(s), DA = (s) => Array.from(document.querySelectorAll(s));
+    const see = q('[data-up="see"]'); const a = { see: see?.textContent || "", seen: !!see && !see.closest("[hidden]") };
+    await press(see, 500);
+    a.rows = DA(".upf-row").map((r) => r.dataset.rel); a.dirMeta = D('.upf-row[data-rel="사진"] .upf-meta')?.textContent || "";
+    a.delOff = D('[data-upf="del"]').disabled;
+    D('.upf-row[data-rel="사진"] .upf-open').click(); await sleep(300);
+    const inDir = { rows: DA(".upf-row").map((r) => r.dataset.rel), crumb: (D(".upf-crumb")?.innerText || "").replace(/\s+/g, " ").trim() };
+    D(".upf-cr").click(); await sleep(300);
+    D('.upf-row[data-rel="사진"] .upf-ck').click(); D('.upf-row[data-rel="b.xlsx"] .upf-ck').click(); await sleep(30);
+    const delT = D('[data-upf="del"]').textContent;
+    await press(D('[data-upf="del"]'), 200);
+    const ask = { t: D(".ov-confirm h3")?.textContent || "", lines: DA(".ov-confirm .ov-confirm-line").map((x) => x.textContent) };
+    const n0 = posts(W + "/progress").length;
+    D(".ov-confirm .btn-danger").click(); await sleep(700);
+    const pr = posts(W + "/progress").slice(n0);
+    const b = { del: srv.fsDel.slice(), rows: DA(".upf-row").map((r) => r.dataset.rel), uploaded: pr.length ? pr[pr.length - 1].state.uploaded : null };
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(300);
+    b.closed = !D(".upf");
+    return { a, inDir, delT, ask, b };
   });
   await step("a2", async () => { await mount("normal", {}); return { hint: vis(".cnh-auto-web"), dir: !!q('[data-up="dir"]'), sync: !!q(".cnh-sync") }; });
 
@@ -481,11 +519,22 @@ t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 �
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
   assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면, 폴더에 있는 파일을 계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  //  원준 2026-12-11 «자동으로 가져올 폴더는 파일 안에» · 나란히 둔 AI | 파일은 한쪽이 길면 다른 쪽이 비었다 — AI 위 · 파일 아래로 쌓고, 파일 칸 안에서 올리기 | 자동 폴더를 같은 높이로 나란히.
+  assert.deepEqual(r.a.lay, { inFiles: true, stacked: true, side: true });
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));
   assert.equal(r.c.rows, 2); assert.match(r.c.ws, /^[A-Za-z0-9._:-]{1,80}$/);
   assert.equal(r.d.rows, 1); assert.equal(r.d.calls.length, 1);
+});
+t("U1 ★ 올린 파일 창 — 서버의 uploads/ · 폴더는 들어가 보고 · 골라 지우면 묻고 · 휴지통 안내 · 고른 수가 준다 · Esc 로 닫힌다", () => {
+  const r = got("u1");
+  assert.deepEqual(r.a, { see: "올린 파일 보기", seen: true, rows: ["사진", "a.pdf", "b.xlsx"], dirMeta: "파일 3개", delOff: true });
+  assert.deepEqual(r.inDir, { rows: ["사진/z", "사진/x.jpg", "사진/y.jpg"], crumb: "올린 파일 › 사진" });
+  assert.equal(r.delT, "2개 지우기"); assert.equal(r.ask.t, "2개를 지울까요?");
+  assert.deepEqual(r.ask.lines, ["폴더는 안에 든 파일까지 함께 지워져요.", "자료로 만든 파일은 휴지통에서 되살릴 수 있어요. 영상 · 압축처럼 자료가 아닌 파일은 되살릴 수 없어요."]);
+  assert.deepEqual(r.b.del, ["uploads/사진", "uploads/b.xlsx"]); assert.deepEqual(r.b.rows, ["a.pdf"]);
+  assert.equal(r.b.uploaded, 13, "17개에서 지운 4개(폴더 안 3 + 1)를 뺀다"); assert.equal(r.b.closed, true);
 });
 //  #6065 시안 — 웹의 파일 칸은 앱과 같다(폴더째 올리기는 된다). 자동으로 가져올 폴더 안내 줄은 두지 않는다 — 위의 파란 안내 띠가 앱으로 보낸다.
 t("A2 웹 — 폴더째 올리기는 되고, 자동으로 가져올 폴더 줄은 없다", () => assert.deepEqual(got("a2"), { hint: false, dir: true, sync: false }));
