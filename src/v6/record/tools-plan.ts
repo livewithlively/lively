@@ -26,6 +26,8 @@ const ITEM_LIVE = ['proposed', 'planned', 'active'];
 const TRACKS = ['sprint', 'fundamental'];
 const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const ITEM_CLEARABLE = ['detail_md', 'goal_id', 'measure_id', 'priority', 'due_on', 'cycle_id', 'owner'];
+/** 함께 하는 쪽의 수 — 맡은 쪽 말고 같이 하는 주체들. 두 사람이 같이 하는 검수 같은 일이 대부분이다. */
+const CO_OWNERS_MAX = 8;
 /** 에이전트가 스스로 옮길 수 있는 길 — 출발 상태 → 도착 상태. 제안은 거둘 수만 있고(사람이 받는다), 닫힌 항목을 다시 여는 것 · 계획으로 받는 것은 사람의 일이다.
  *  «제안 → 버림 → 계획» 처럼 돌아가는 길로 자기 제안을 스스로 계획으로 만들지 못하게, 막을 것을 적지 않고 되는 것만 적는다(격리 검토 2026-12-07). */
 const AGENT_MOVES: Readonly<Record<string, readonly string[]>> = { proposed: ['dropped'], planned: ['active', 'done', 'dropped', 'carried_over'], active: ['done', 'dropped', 'carried_over'] };
@@ -95,6 +97,22 @@ async function ownerOf(q: Q, x: V): Promise<string | null | undefined> {
   }
   return fail('invalid', 'owner 는 {agent} · {member} · {none:true} 가운데 하나다');
 }
+/** 입력의 «함께 하는 쪽»([{member} | {agent}]) → 주체 표기의 목록. 같은 주체 · 맡은 쪽은 뺀다. undefined = 주지 않았다 · [] = 비운다. */
+async function coOwnersOf(q: Q, x: V, owner: string | null): Promise<string[] | undefined> {
+  if (x === undefined) return undefined;
+  if (x === null) return [];
+  if (!Array.isArray(x)) fail('invalid', 'with 는 [{member} | {agent}] 목록이다 — 비우려면 []');
+  if (x.length > CO_OWNERS_MAX) fail('invalid', `함께 하는 쪽은 ${CO_OWNERS_MAX}까지다`);
+  const out: string[] = [];
+  for (const one of x) {
+    if (!one || typeof one !== 'object' || Array.isArray(one) || one.none) fail('invalid', 'with 의 줄은 {member} · {agent} 가운데 하나다');
+    const who = await ownerOf(q, one);
+    if (who && who !== owner && !out.includes(who)) out.push(who);
+  }
+  return out;
+}
+/** 저장된 «함께 하는 쪽» — jsonb 배열(옛 행 · 칸이 아직 없는 롤 창은 비어 있다). */
+const coOwnersRow = (r: Row): string[] => (Array.isArray(r.co_owners) ? r.co_owners.filter((x: unknown): x is string => typeof x === 'string' && !!x) : []);
 /** 걸러 볼 주체(글자) — 'me' 는 부른 쪽. */
 const whoFilter = (c: RecordCtx, x: V): string | null => (x == null || x === '' ? null : x === 'me' ? actorOf(c) : String(x));
 
@@ -150,8 +168,10 @@ async function itemViews(q: Q, c: RecordCtx, rows: Row[], faces: Faces): Promise
     const measure = r.measure_id != null && goal && !goal.hidden ? measures.get(Number(r.measure_id)) ?? null : null;
     out.push({
       id: r.id, cycle_id: r.cycle_id, statement: r.statement, detail_md: r.detail_md, track: r.track, status: r.status, priority: r.priority, due_on: day(r.due_on), sort: r.sort,
-      owner: await face(q, r.owner, faces), goal, measure: measure ? { id: measure.id, metric: measure.metric, label: measure.label, unit: measure.unit } : null,
-      carried_from_id: r.carried_from_id, carried_to_id: next.get(Number(r.id)) ?? null,
+      owner: await face(q, r.owner, faces),
+      with: (await Promise.all(coOwnersRow(r).map((w) => face(q, w, faces)))).filter((f): f is Row => !!f),
+      goal, measure: measure ? { id: measure.id, metric: measure.metric, label: measure.label, unit: measure.unit } : null,
+      carried_from_id: r.carried_from_id, carried_to_id: next.get(Number(r.id)) ?? null, copied_from_id: r.copied_from_id ?? null,
       //  볼 수 없는 프로젝트는 «있다» 만 싣는다(이름을 싣지 않는다 — 프로젝트의 공개범위를 계획 화면이 넘지 않게).
       projects: mine.map((l: V) => (l.visible === false ? { id: l.project_id, hidden: true, linked_via: l.linked_via }
         : { id: l.project_id, level: l.level, name: l.name, status_category: l.status_category, parent_id: l.parent_id, parent_name: l.parent_name,
@@ -168,7 +188,7 @@ async function itemViews(q: Q, c: RecordCtx, rows: Row[], faces: Faces): Promise
 async function carryItem(q: Q, c: RecordCtx, it: Row, to: Row): Promise<Row> {
   await q.upd('plan_item', { id: it.id }, { status: 'carried_over', closed_at: c.now, close_note: it.close_note ?? `«${to.title}» 주기로 넘김`, updated_at: c.now });
   const n = await q.ins('plan_item', { cycle_id: to.id, statement: it.statement, detail_md: it.detail_md, track: it.track, goal_id: it.goal_id, measure_id: it.measure_id, owner: it.owner,
-    status: 'planned', priority: it.priority, sort: it.sort, carried_from_id: it.id, created_by: actorOf(c), created_at: c.now, updated_at: c.now });
+    co_owners: coOwnersRow(it), status: 'planned', priority: it.priority, sort: it.sort, carried_from_id: it.id, created_by: actorOf(c), created_at: c.now, updated_at: c.now });
   await q.all(`INSERT INTO plan_item_project (plan_item_id, project_id, linked_by, linked_via, note, created_at)
                SELECT $1, project_id, linked_by, linked_via, note, created_at FROM plan_item_project WHERE plan_item_id = $2`, [n.id, it.id]);
   q.note('plan_item_project', ['plan_item_id', 'project_id', 'linked_by', 'linked_via', 'note', 'created_at']);
@@ -215,7 +235,8 @@ export function registerPlan(def: Def): void {
     const faces: Faces = new Map();
     const conds: string[] = [], p: unknown[] = [];
     const owner = whoFilter(c, i.owner);
-    if (owner) { p.push(owner); conds.push(`pi.owner = $${p.length}`); }
+    //  맡은 쪽으로 거르면 함께 하는 쪽으로 든 항목도 나온다 — «내가 이번 주기에 할 일» 이다.
+    if (owner) { p.push(owner); conds.push(`(pi.owner = $${p.length} OR pi.co_owners @> jsonb_build_array($${p.length}::text))`); }
     if (i.goal_id != null) {
       //  볼 수 없는 목적으로는 거르지 못한다 — 그 목적에 어떤 일이 걸려 있는지가 드러난다.
       if (!(await canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [i.goal_id])))) fail('not_found', `목적 ${i.goal_id} 없음`);
@@ -404,12 +425,19 @@ export function registerPlan(def: Def): void {
         }
         if (Number(to.id) === Number(cy.id) || to.status === 'closed') fail('bad_state', `주기 «${to.title}» 로는 넘기지 못한다(같은 주기이거나 닫혔다)`);
         const moved: number[] = [];
-        for (const it of await q.all(`SELECT * FROM plan_item WHERE cycle_id = $1 AND status IN ('planned','active') ORDER BY sort, id`, [cy.id])) moved.push(Number((await carryItem(q, c, it, to)).id));
+        const copied: Row[] = [];
+        for (const it of await q.all(`SELECT * FROM plan_item WHERE cycle_id = $1 AND status IN ('planned','active') ORDER BY sort, id`, [cy.id])) {
+          //  넘겨받을 주기에 이미 복사해 온 일(계획 회의의 «지난 계획 복사»)은 또 만들지 않는다 — 그 복사본이 이어 간다.
+          const copy = await q.one(`SELECT id FROM plan_item WHERE copied_from_id = $1 AND cycle_id = $2 AND status <> 'dropped' ORDER BY id LIMIT 1`, [it.id, to.id]);
+          if (copy) { copied.push({ item_id: it.id, copy_id: copy.id }); continue; }
+          moved.push(Number((await carryItem(q, c, it, to)).id));
+        }
         out.carried_to = { cycle_id: to.id, title: to.title };
         out.carried_item_ids = moved;
+        if (copied.length) out.already_copied = copied;
       }
       out.unfinished = Number((await q.one(`SELECT count(*)::int AS n FROM plan_item WHERE cycle_id = $1 AND status = ANY($2::text[])`, [cy.id, ITEM_LIVE])).n);
-      if (out.unfinished) out.note = `못 끝낸 항목 ${out.unfinished}개가 이 주기에 남아 있다 — 넘기려면 plan_item_set {id, status:'carried_over', carry_to}, 그만두려면 {id, status:'dropped'}`;
+      if (out.unfinished) out.note = `못 끝낸 항목 ${out.unfinished}개가 이 주기에 남아 있다${out.already_copied ? `(그 가운데 ${out.already_copied.length}개는 넘겨받을 주기에 복사본이 있어 넘기지 않았다)` : ''} — 넘기려면 plan_item_set {id, status:'carried_over', carry_to}, 그만두려면 {id, status:'dropped'}`;
     }
     return out;
   });
@@ -428,6 +456,7 @@ export function registerPlan(def: Def): void {
     if (i.due_on !== undefined) m.req(isDay(i.due_on), 'due_on', 'YYYY-MM-DD');
     m.req(clear.every((k) => ITEM_CLEARABLE.includes(k)), 'clear', `비울 수 있는 칸: ${ITEM_CLEARABLE.join(' · ')}`);
     if (i.status === 'carried_over') m.req(it && i.carry_to != null, 'carry_to', '넘겨받을 주기 id(있는 항목만 넘긴다)');
+    if (i.copied_from_id != null) m.req(!it && isId(i.copied_from_id), 'copied_from_id', '복사해 온 원래 계획 항목 id — 새로 적을 때만 단다');
     m.stop(it ? '계획 항목을 고치려면' : '계획 항목을 적으려면');
     if (it && agent && it.owner !== me && it.created_by !== me) fail('not_yours', '에이전트는 자기가 맡았거나 자기가 적은 계획 항목만 고친다');
 
@@ -462,6 +491,12 @@ export function registerPlan(def: Def): void {
     const owner = await ownerOf(q, i.owner);
     if (owner !== undefined) patch.owner = owner;
     for (const k of clear) { patch[k] = null; if (k === 'goal_id') patch.measure_id = null; }
+    //  함께 하는 쪽 — 맡은 쪽과 겹치면 뺀다. 맡은 쪽만 바꿨는데 그 쪽이 함께 하는 쪽에 있었으면 거기서 뺀다(한 사람이 두 번 서지 않게).
+    const ownerNow: string | null = patch.owner !== undefined ? patch.owner : it ? it.owner : me;
+    const co = await coOwnersOf(q, i.with, ownerNow);
+    if (co !== undefined) patch.co_owners = co;
+    else if (it && ownerNow && coOwnersRow(it).includes(ownerNow)) patch.co_owners = coOwnersRow(it).filter((w) => w !== ownerNow);
+    if (i.copied_from_id != null) patch.copied_from_id = ((await q.one(`SELECT id FROM plan_item WHERE id=$1`, [i.copied_from_id])) ?? fail('not_found', `계획 항목 ${i.copied_from_id} 없음`)).id;
 
     if (!it) {
       if (agent && i.status !== undefined && i.status !== 'proposed') fail('forbidden', '에이전트가 적는 계획 항목은 제안(proposed)으로 들어간다 — 사람이 계획으로 받는다');

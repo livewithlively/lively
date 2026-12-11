@@ -54,6 +54,9 @@ if (M) {
   eq(pg.map((g) => [g.label, g.items.map((x) => x.id)]), [["나래", [1, 4]], ["가람", [2]], ["라온", [5]], ["맡은 쪽 없음", [3, 6, 7]]], "P1 많은 쪽부터 · 같으면 이름순 · 맡은 쪽 없는 묶음은 가장 많아도 맨 뒤");
   eq(pg.map((g) => g.owner?.kind ?? null), ["member", "member", "agent", null], "P2 묶음이 맡은 쪽을 그대로 지닌다(사람 · 에이전트 · 없음)");
   eq(M.peopleGroups([]), [], "P3 항목이 없으면 묶음도 없다");
+  //  #6081 함께 하는 쪽 — 맡은 쪽의 묶음과 함께 하는 쪽의 묶음에 둘 다 들고, 한 묶음에 두 번 들지 않는다
+  const pw = M.peopleGroups([item(1, "planned", { owner: A, with: [B] }), item(2, "planned", { owner: B }), item(3, "active", { owner: A, with: [A, B, B] }), item(4, "planned", { with: [R] })]);
+  eq(pw.map((g) => [g.label, g.items.map((x) => x.id)]), [["나래", [1, 2, 3]], ["가람", [1, 3]], ["라온", [4]], ["맡은 쪽 없음", [4]]], "P4 함께 하는 쪽의 묶음에도 그 항목이 들고 · 한 묶음에 한 번만 · 맡은 쪽 없는 항목은 그 묶음에도 남는다");
 
   // G — 목적별
   const gg = M.goalGroups([item(1, "planned"), item(2, "planned", { goal: { id: 9, statement: "전환을 늘린다" } }), item(3, "planned", { goal: { id: 4, hidden: true } }), item(4, "done", { goal: { id: 2, statement: "지식을 지킨다" } }),
