@@ -91,7 +91,7 @@ const h = {
 };
 
 try {
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 50, recordCapabilities.length);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*) · 옮겨 적기(plan_import)
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 51, recordCapabilities.length);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*) · 옮겨 적기(plan_import) · #6081 슬랙 맞추기(scrum_slack_sync)
 
   // ── S1 · S2 ──
   const ids = await main(h);
@@ -480,6 +480,141 @@ try {
     }
   }
   chk(`S1 · S2 — 호출 ${calls.length}번이 성공했고 막혀야 하는 호출 ${blocks.length}번이 그 까닭으로 막혔다`, calls.length >= 150 && blocks.length >= 20, { calls: calls.length, blocks: blocks.length });
+
+  // ── L 슬랙 맞추기(#6081 scrum_slack_sync) — 수집기가 자료로 옮겨 둔 슬랙 스크럼 글로 스크럼을 채우고 고친다.
+  //  주인이 앱에서 적었거나 손댄 날 · 다른 곳에서 옮겨 온 날은 건드리지 않는다 · 같은 채널에서 옮겨 온 날은 셈이 달라졌을 때만 갈아 끼운다 ·
+  //  부른 쪽이 볼 수 있는 자료만 읽는다 · 관리자와 에이전트의 실행만 부른다.
+  {
+    const CH = "C0TEST01", NAME = "scrum", INST = "T0TEST01";
+    const at = (isoT) => (Date.parse(isoT) / 1000).toFixed(6);
+    const iso = (x) => (x == null ? null : new Date(x).toISOString());
+    const now = T("2027-07-08");                                   // 7/8(목) 18:00 KST — 기본 기간의 끝(오늘)
+    const adm = who.ceo(now), job = { surface: "mcp", member: "m-growth", agent: "dyn-cfg", agent_job_id: 9005, now };
+    //  수집기(v6/mirror/mirror-source)가 남기는 칸 그대로 — external_id '<채널>:<ts>' · 답글이면 parent_external_id '<채널>:<스레드 ts>' · raw = 슬랙 글 원본
+    const put = async (when, user, text, { root = null, bot = false, vis = "open" } = {}) => {
+      const ts = at(when), thread = root ? at(root) : bot ? ts : null;
+      const raw = { ts, text, ...(bot ? { bot_id: "B0BOT001", subtype: "bot_message" } : { user }), ...(thread ? { thread_ts: thread } : {}) };
+      const fields = { ts, ...(thread ? { thread_ts: thread } : {}), container_ref: CH, container_name: NAME, author_external_id: bot ? "B0BOT001" : user, author_is_bot: bot, _item_type: "message" };
+      return (await itemsPool.query(`INSERT INTO source (kind, title, body_md, raw, fields, provenance, external_system, external_instance, external_id, parent_external_id, occurred_at, author, visibility)
+        VALUES ('slack', $1, $2, $3::jsonb, $4::jsonb, 'observed', 'slack', $5, $6, $7, $8, 'connector:slack', $9) RETURNING id`,
+        [text.split("\n")[0], text, JSON.stringify(raw), JSON.stringify(fields), INST, `${CH}:${ts}`, root ? `${CH}:${thread}` : null, when, vis])).rows[0].id;
+    };
+    const R5 = "2027-07-05T01:00:00Z", R6 = "2027-07-06T01:00:00Z", R7 = "2027-07-07T01:00:00Z";
+    for (const r of [R5, R6, R7]) await put(r, null, "10:30까지 스크럼 내용을 적어주세요.", { bot: true });
+    const S5 = "2027-07-05T01:30:00Z", S6 = "2027-07-06T01:30:00Z", G5 = "2027-07-05T01:40:00Z", G6 = "2027-07-06T01:40:00Z", LATE = "2027-07-08T15:00:00Z", S7 = "2027-07-07T01:30:00Z";
+    await put(S5, "U0SALES01", "직전 영업일 한 일\n [고객] 덱 논의 w/ m-ceo\n\n오늘 할 일\n [고객] 견적서 보내기\n [제품] 로그인 고치기 (w/ m-growth)", { root: R5 });
+    await put(G5, "U0GROWTH1", "오늘 할 일\n• 회의록 정리\n• 채용 공고 올리기", { root: R5 });
+    await put("2027-07-05T01:45:00Z", "U0STRANGE", "오늘 할 일\n• 남의 일", { root: R5 });                 // 신원이 없는 사람
+    await put("2027-07-05T01:47:00Z", "U0PROPOSE", "오늘 할 일\n• 확정 안 된 사람의 일", { root: R5 });     // 신원이 제안(proposed)뿐인 사람
+    await put("2027-07-05T01:50:00Z", "U0ADMIN02", "오늘 할 일\n• 슬랙에 쓴 줄", { root: R5 });           // m-admin2 의 7/5 는 시트에서 옮겨 왔다
+    const s6id = await put(S6, "U0SALES01", "직전 영업일 한 일\n• 견적서 보내기\n• 고객 전화\n\n오늘 할 일\n• 로그인 고치기\n• 계약서 검토", { root: R6 });
+    await put(G6, "U0GROWTH1", "직전 영업일 한 일\n• 회의록 정리\n\n오늘 할 일\n• 슬랙에만 쓴 줄", { root: R6 });    // m-growth 는 7/6 을 앱에서 적었다
+    await put(LATE, "U0ADMIN02", "오늘 할 일\n• 늦게 단 답", { root: R6 });                             // 7/9 00:00 KST — 7/6 스레드에 이틀 늦게 단 답
+    const s7id = await put(S7, "U0SALES01", "직전 영업일 한 일\n• 계약서 검토\n\n오늘 할 일\n• 잠긴 글의 줄", { root: R7, vis: "members" });
+    await h.sql(`INSERT INTO source_member (source_id, subject_kind, member_id) VALUES (${Number(s7id)}, 'member', 'm-growth');
+      INSERT INTO person (id, display_name) VALUES ('m-sales', 'm-sales'), ('m-growth', 'm-growth'), ('m-admin2', 'm-admin2'), ('m-ceo', 'm-ceo') ON CONFLICT DO NOTHING;
+      INSERT INTO person_identity (person_id, system, external_id, origin, state) VALUES ('m-sales', 'slack', 'U0SALES01', 'manual', 'confirmed'),
+        ('m-growth', 'slack', 'U0GROWTH1', 'manual', 'confirmed'), ('m-admin2', 'slack', 'U0ADMIN02', 'manual', 'confirmed'), ('m-ceo', 'slack', 'U0PROPOSE', 'observed', 'proposed');`);
+    //  주인이 앱에서 적은 날(m-growth 7/6) · 다른 곳(시트)에서 옮겨 온 날(m-admin2 7/5)
+    await h.call(who.growth(T("2027-07-06")), "scrum_write", { day: "2027-07-06", plan: [{ body: "앱에서 적은 줄" }] });
+    await h.call(adm, "plan_import", { source: "시트", scrum: [{ owner: { member: "m-admin2" }, day: "2027-07-05", plan: [{ body: "시트에서 옮긴 줄" }] }] });
+    const ours = async () => (await itemsPool.query(`SELECT count(*)::int AS n FROM scrum_entry WHERE imported_from LIKE '슬랙 #scrum · %'`)).rows[0].n;
+    const entry = async (owner, d) => (await h.call(adm, "scrum_get", { from: d, to: d, owner })).entries[0];
+
+    // L1 누가 · 무엇을 — 관리자가 아닌 사람(대화에서 에이전트로 일해도)은 막힌다 · 빠진 것은 한 번에 · 기간의 상한(31일 · 경계 30일은 된다)
+    await h.blocked(who.growth(now), "scrum_slack_sync", { channel: CH }, "forbidden", "L1 관리자가 아닌 사람이 슬랙 맞추기를 부른다");
+    await h.blocked({ surface: "mcp", member: "m-growth", agent: "dyn-cfg", steered_by: "m-growth", session_id: "sess-l1", now }, "scrum_slack_sync", { channel: CH }, "forbidden",
+      "L1 관리자가 아닌 사람이 대화에서 에이전트로 슬랙 맞추기를 부른다");
+    const miss = await h.blocked(adm, "scrum_slack_sync", { channel: "general", from: "2027-02-30" }, "incomplete", "L1 채널 id 가 아니고 달력에 없는 날");
+    chk("L1 빠진 것을 한 번에 — 채널 · 날", ["channel", "from"].every((f) => (miss.extra?.missing ?? []).some((x) => x.field === f)), miss.extra?.missing);
+    await h.blocked(adm, "scrum_slack_sync", { channel: CH, from: "2027-07-08", to: "2027-07-05" }, "invalid", "L1 from 이 to 보다 뒤");
+    await h.blocked(adm, "scrum_slack_sync", { channel: CH, from: "2027-06-01", to: "2027-07-02" }, "invalid", "L1 한 번에 32일을 맞춘다(31일 미만까지)");
+    const edge = await h.call(adm, "scrum_slack_sync", { channel: CH, from: "2027-06-02", to: "2027-07-02", dry_run: true });
+    chk("L1 경계 — 31일(from + 30)은 된다 · 기간에 글이 없으면 적을 날이 없다(끝냄을 맞추려고 다음 영업일 7/5 의 글까지 읽지만 그 날은 세지 않는다 — 못 맞춘 사람도)",
+      edge.window?.from === "2027-06-02" && edge.window.to === "2027-07-02" && edge.window.read_to === "2027-07-05" && edge.created === 0 && edge.skipped.length === 0
+      && edge.messages === 5 && edge.unknown_slack_users.length === 0, edge);
+
+    // L2 세어 보기 — 기본 기간(오늘까지 열 영업일) · 적힌 것 없음 · 주인의 날 · 다른 곳에서 옮긴 날 · 못 맞춘 사람(신원 없음 · 제안뿐) · 잠긴 자료는 못 본다
+    const dry = await h.call(adm, "scrum_slack_sync", { channel: CH, dry_run: true });
+    chk("L2 dry_run 은 세기만 한다 — 기본 기간 6/25 ~ 7/8 · 새로 넷 · 주인의 날(own) · 시트에서 옮긴 날(other_source) · 못 맞춘 사람 둘 · 잠긴 글은 안 읽는다 · 적힌 것 없음",
+      dry.dry_run === true && dry.window?.from === "2027-06-25" && dry.window.to === "2027-07-08" && dry.window.read_to === "2027-07-09" && dry.channel_name === NAME
+      && dry.created === 4 && dry.replaced === 0 && dry.unchanged === 0 && dry.messages === 8
+      && JSON.stringify(dry.skipped.map((s) => [s.owner, s.day, s.why])) === JSON.stringify([["m-admin2", "2027-07-05", "other_source"], ["m-growth", "2027-07-06", "own"]])
+      && JSON.stringify(dry.unknown_slack_users) === '["U0PROPOSE","U0STRANGE"]' && (await ours()) === 0, { dry, written: await ours() });
+
+    // L3 적기 — 좁은 기간(7/5 ~ 7/6)이라 7/6 스레드에 늦게 단 답은 읽은 끝 뒤의 글이다(스레드의 답으로 한 번 더 읽는다)
+    const w1 = await h.call(adm, "scrum_slack_sync", { channel: CH, from: "2027-07-05", to: "2027-07-06", op_key: "l3-sync-1" });
+    const s5e = await entry("m-sales", "2027-07-05"), s6e = await entry("m-sales", "2027-07-06"), g5e = await entry("m-growth", "2027-07-05"), g6e = await entry("m-growth", "2027-07-06");
+    const a5e = await entry("m-admin2", "2027-07-05"), a6e = await entry("m-admin2", "2027-07-06");
+    const s5row = (await itemsPool.query(`SELECT written_at, imported_by FROM scrum_entry WHERE owner='m-sales' AND day='2027-07-05'`)).rows[0];
+    chk("L3 새로 넷 — 끝냄은 다음 영업일 글의 «직전 영업일 한 일» 로(끝낸 때 = 그 글을 쓴 때) · 맞지 않은 줄은 계획 밖 · 처음 쓴 때 · 원문 «슬랙 #채널 · 스레드 · 글» · 옮긴 사람",
+      w1.created === 4 && w1.replaced === 0 && w1.window.read_to === "2027-07-07"
+      && JSON.stringify(s5e.plan.map((l) => [l.body, l.done])) === JSON.stringify([["[고객] 견적서 보내기", true], ["[제품] 로그인 고치기 (w/ m-growth)", false]])
+      && iso(s5e.plan[0].done_at) === S6.replace("Z", ".000Z") && s5e.plan[1].done_at === null && JSON.stringify(s5e.extra.map((l) => [l.body, l.done])) === '[["고객 전화",false]]'
+      && iso(s5row.written_at) === S5.replace("Z", ".000Z") && s5row.imported_by === "m-ceo" && s5e.imported_from === `슬랙 #scrum · 스레드 ${at(R5)} · 글 ${at(S5)}`
+      && JSON.stringify(g5e.plan.map((l) => [l.body, l.done])) === '[["회의록 정리",true],["채용 공고 올리기",false]]', { w1, s5e, s5row, g5e });
+    chk("L3 넘겨 온 날 · 늦게 단 답 — 7/6 의 «로그인 고치기» 는 7/5 의 안 끝낸 같은 일에서(처음 계획한 날 7/5) · 이틀 늦게 단 답도 7/6 스레드의 스크럼",
+      JSON.stringify(s6e.plan.map((l) => [l.body, l.first_day, l.done])) === JSON.stringify([["로그인 고치기", "2027-07-05", false], ["계약서 검토", null, false]])
+      && JSON.stringify(a6e?.plan.map((l) => l.body)) === '["늦게 단 답"]' && a6e.imported_from === `슬랙 #scrum · 스레드 ${at(R6)} · 글 ${at(LATE)}`, { s6e, a6e });
+    chk("L3 주인이 앱에서 적은 날 · 시트에서 옮겨 온 날은 그대로 — 슬랙 글이 그 날에 적히지 않는다",
+      JSON.stringify(g6e.plan.map((l) => l.body)) === '["앱에서 적은 줄"]' && g6e.imported_from === null && JSON.stringify(a5e.plan.map((l) => l.body)) === '["시트에서 옮긴 줄"]' && a5e.imported_from === "시트"
+      && w1.skipped.some((s) => s.owner === "m-growth" && s.day === "2027-07-06" && s.why === "own") && w1.skipped.some((s) => s.owner === "m-admin2" && s.day === "2027-07-05" && s.why === "other_source"), { g6e, a5e, skipped: w1.skipped });
+
+    // L4 다시 맞추기 — 같은 글이면 아무것도 다시 적지 않는다(줄 번호 그대로) · 같은 열쇠는 처음 응답
+    const ids0 = (await itemsPool.query(`SELECT l.id FROM scrum_line l JOIN scrum_entry e ON e.id = l.entry_id WHERE e.imported_from LIKE '슬랙 #scrum · %' ORDER BY l.id`)).rows.map((r) => r.id);
+    const w2 = await h.call(adm, "scrum_slack_sync", { channel: CH });
+    const w2b = await h.call(adm, "scrum_slack_sync", { channel: CH, from: "2027-07-05", to: "2027-07-06", op_key: "l3-sync-1" });
+    const ids1 = (await itemsPool.query(`SELECT l.id FROM scrum_line l JOIN scrum_entry e ON e.id = l.entry_id WHERE e.imported_from LIKE '슬랙 #scrum · %' ORDER BY l.id`)).rows.map((r) => r.id);
+    chk("L4 같은 글로 다시 맞추면 넷 다 unchanged — 줄 번호가 그대로다 · 같은 열쇠의 재시도는 처음 응답",
+      w2.created === 0 && w2.replaced === 0 && w2.unchanged === 4 && ids0.length === 8 && JSON.stringify(ids0) === JSON.stringify(ids1) && w2b.replayed === true && w2b.created === 4, { w2, ids0, ids1 });
+
+    // L5 슬랙 글을 고치면(수집기가 본문을 갈아 씀) 그 셈이 바뀐 날만 갈아 끼운다
+    await itemsPool.query(`UPDATE source SET body_md = $2, raw = jsonb_set(raw, '{text}', to_jsonb($2::text)) WHERE id = $1`,
+      [s6id, "직전 영업일 한 일\n• 고객 전화\n\n오늘 할 일\n• 로그인 고치기\n• 계약서 검토"]);
+    const w3 = await h.call(adm, "scrum_slack_sync", { channel: CH });
+    const s5f = await entry("m-sales", "2027-07-05");
+    chk("L5 7/6 글에서 «견적서 보내기» 를 지우면 7/5 만 갈아 끼운다 — 그 줄은 다시 안 끝냄 · 나머지는 unchanged",
+      w3.replaced === 1 && w3.unchanged === 3 && w3.created === 0 && s5f.plan[0].done === false && s5f.plan[0].done_at === null && s5f.extra.map((l) => l.body).join() === "고객 전화", { w3, s5f });
+
+    // L6 옮겨 온 날을 주인이 손대면(끝냄 표시) 주인의 것 — 그 뒤 맞추기는 건너뛴다(own) · 손질이 남는다
+    await h.call(who.sales(T("2027-07-08")), "scrum_write", { check: [{ id: s5f.plan[0].id, done: true }] });
+    const w4 = await h.call(adm, "scrum_slack_sync", { channel: CH });
+    const s5g = await entry("m-sales", "2027-07-05");
+    chk("L6 주인이 끝냄을 표시한 날은 주인의 것 — 맞추기가 건너뛰고(own) 표시가 남는다",
+      w4.skipped.some((s) => s.owner === "m-sales" && s.day === "2027-07-05" && s.why === "own") && w4.replaced === 0 && s5g.plan[0].done === true && s5g.imported_from === null, { w4, s5g });
+
+    // L7 공개범위 — 잠긴 자료(7/7 m-sales 글 · m-growth 만 본다)는 관리자의 맞추기에 안 읽혔다. 그 자료를 보는 에이전트 실행은 읽어 적는다(옮긴 쪽 = 에이전트)
+    const w5 = await h.call(job, "scrum_slack_sync", { channel: CH });
+    const s7e = await entry("m-sales", "2027-07-07"), s6g = await entry("m-sales", "2027-07-06");
+    const s7row = (await itemsPool.query(`SELECT imported_by FROM scrum_entry WHERE owner='m-sales' AND day='2027-07-07'`)).rows[0];
+    chk("L7 잠긴 글은 그것을 보는 쪽만 읽는다 — 에이전트 실행이 7/7 을 새로 적고(옮긴 쪽 agent:dyn-cfg) 7/6 의 «계약서 검토» 를 끝냄으로 갈아 끼운다",
+      w5.created === 1 && w5.replaced === 1 && s7row?.imported_by === "agent:dyn-cfg" && JSON.stringify(s7e?.plan.map((l) => l.body)) === '["잠긴 글의 줄"]'
+      && JSON.stringify(s6g.plan.map((l) => [l.body, l.done])) === JSON.stringify([["로그인 고치기", false], ["계약서 검토", true]]) && w5.messages === 9, { w5, s7e, s6g });
+
+    // L8 셈과 적기 사이 — 셀 때 비어 있던 날이 잠금을 기다리는 동안 다른 곳에서 옮겨 왔으면, 잠근 뒤 다시 읽어 건너뛴다(other_source).
+    //  다른 연결이 스크럼 쓰기와 같은 열쇠(scrum:<주인>:<날>)를 쥐고 있는 동안 맞추기가 그 날에서 기다리는 것도 함께 본다.
+    await put("2027-07-07T01:40:00Z", "U0GROWTH1", "오늘 할 일\n• 경합 시험 줄", { root: R7 });
+    const rival = new pg.Client({ connectionString: process.env.ITEMS_DATABASE_URL });
+    await rival.connect();
+    let waited = false, w6 = null;
+    try {
+      await rival.query("BEGIN");
+      await rival.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["scrum:m-growth:2027-07-07"]);
+      const pending = h.call(job, "scrum_slack_sync", { channel: CH });
+      for (let k = 0; k < 100 && !waited; k++) {
+        waited = (await itemsPool.query(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`)).rows[0].n > 0;
+        if (!waited) await new Promise((r) => setTimeout(r, 100));
+      }
+      await rival.query(`WITH e AS (INSERT INTO scrum_entry (owner, day, imported_from, imported_by, written_at) VALUES ('m-growth', '2027-07-07', '시트2', 'm-ceo', now()) RETURNING id)
+        INSERT INTO scrum_line (entry_id, section, seq, body) SELECT id, 'plan', 0, '시트에서 경합한 줄' FROM e`);
+      await rival.query("COMMIT");
+      w6 = await pending;
+    } finally { await rival.query("ROLLBACK").catch(() => {}); await rival.end().catch(() => {}); }
+    const g7e = await entry("m-growth", "2027-07-07");
+    chk("L8 잠금을 기다리는 동안 다른 곳(시트)에서 옮겨 온 날은 잠근 뒤 다시 읽어 건너뛴다(other_source) — 그 날은 시트의 것 그대로",
+      waited && w6?.skipped.some((s) => s.owner === "m-growth" && s.day === "2027-07-07" && s.why === "other_source") && w6.created === 0
+      && g7e?.imported_from === "시트2" && JSON.stringify(g7e.plan.map((l) => l.body)) === '["시트에서 경합한 줄"]', { waited, w6, g7e });
+  }
 
   // ── T1 번호와 날짜 ──
   {
