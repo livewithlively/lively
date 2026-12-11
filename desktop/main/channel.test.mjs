@@ -423,28 +423,63 @@ t("Q1 ★ QA 빌드 설정 — 운영 설정을 물려받되 이름 · 식별자
   assert.ok(base.linux && base.mac.target.some((x) => x.target === "zip"));
 });
 
-t("Q2 ★ QA 삭제기 — 운영 로그인(~/.lively)을 건드리지 않고 QA 홈의 것만 지운다", () => {
+t("Q2 ★ QA 삭제기 — 운영 로그인은 늘 남기고, 시험용 앱이 쓴 자리(따로 둔 홈 · QA 서버에 묶인 진짜 홈)의 로그인만 지운다", () => {
   const cfg = require("../electron-builder.qa.cjs");
   assert.equal(cfg.nsis.include, "installer/uninstall-logout.qa.nsh");
   const qa = codeOf(read("../" + cfg.nsis.include), /^\s*;/);
-  // 홈 이름은 채널 칸과 같은 글자다 — 다르면 삭제기가 엉뚱한 폴더를 보고 QA 로그인이 남는다.
+  // 홈 이름 · 서버 호스트는 채널 칸과 같은 글자다 — 다르면 삭제기가 엉뚱한 폴더 · 서버를 보고 QA 로그인이 남는다.
   const home = /!define LIVELY_CHANNEL_HOME "([^"]+)"/.exec(qa)?.[1];
   assert.equal(home, cfg.extraMetadata.lively.home);
+  const host = /!define LIVELY_CHANNEL_HOST "([^"]+)"/.exec(qa)?.[1];
+  assert.equal(host, new URL(cfg.extraMetadata.lively.cloudUrl).hostname, "삭제기의 QA 서버 호스트가 채널 주소와 다르다");
   assert.match(qa, /!include "\$\{PROJECT_DIR\}\\installer\\uninstall-logout\.nsh"/, "운영과 같은 삭제 절차를 쓰지 않는다");
-  assert.ok(qa.indexOf("!define LIVELY_CHANNEL_HOME") < qa.indexOf("!include"), "홈을 정하기 전에 절차를 포함한다");
-  // 함께 쓰는 절차 — 채널 홈이 정해져 있으면 그 아래를 보고, CLI(lively.cmd)에도 같은 홈을 준다.
-  //  심(lively.cmd)은 LIVELY_HOME 이 없으면 %USERPROFILE%\.lively 를 쓴다 — 안 주면 QA 삭제가 **운영** CLI 로 로그아웃한다.
+  assert.ok(qa.indexOf("!define LIVELY_CHANNEL_HOME") < qa.indexOf("!include") && qa.indexOf("!define LIVELY_CHANNEL_HOST") < qa.indexOf("!include"),
+    "채널을 정하기 전에 절차를 포함한다");
+
   const shared = codeOf(read("../installer/uninstall-logout.nsh"), /^\s*;/);
-  const at = (s) => { const i = shared.indexOf(s); assert.ok(i >= 0, `삭제 절차에 «${s}» 가 없다`); return i; };
-  const order = [
-    at("ReadEnvStr $1 LIVELY_HOME"), at("!ifdef LIVELY_CHANNEL_HOME"), at('StrCpy $1 "$PROFILE\\${LIVELY_CHANNEL_HOME}"'),
-    at("Kernel32::SetEnvironmentVariable(t, t)i (\"LIVELY_HOME\", \"$1\")"), at("!else"), at('StrCpy $1 "$PROFILE"\n'), at("!endif"),
-    at('StrCpy $1 "$1\\.lively"'), at('lively.cmd" logout'), at('Delete "$1\\token"'),
-  ];
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "홈을 정하는 순서가 틀렸다");
-  // 운영 삭제기는 이 표시를 정하지 않는다(= 종전 그대로 사용자 홈).
-  assert.ok(!shared.includes("!define LIVELY_CHANNEL_HOME"));
+  // 운영 삭제기는 채널 표시를 정하지 않는다(= 종전 그대로 LIVELY_HOME 또는 사용자 홈 하나).
+  assert.ok(!shared.includes("!define LIVELY_CHANNEL_HOME") && !shared.includes("!define LIVELY_CHANNEL_HOST"));
   assert.equal(pkg.build.nsis.include, "installer/uninstall-logout.nsh");
+  const macro = (name) => {
+    const i = shared.indexOf(`!macro ${name}`);
+    assert.ok(i >= 0, `삭제 절차에 !macro ${name} 가 없다`);
+    return shared.slice(i, shared.indexOf("!macroend", i));
+  };
+
+  // 한 자리(.lively — $1)의 로그아웃 — 운영 · QA 가 같은 것을 쓴다. 여러 번 끼우므로 라벨이 없어야 한다(겹치면 컴파일이 깨진다).
+  const one = macro("livelyLogoutDotLively");
+  assert.ok(!/^\s*[A-Za-z_][\w.]*:\s*$/m.test(one), "여러 번 끼우는 매크로에 라벨이 있다");
+  const inOne = (x) => { const i = one.indexOf(x); assert.ok(i >= 0, `로그아웃 매크로에 «${x}» 가 없다`); return i; };
+  const steps = [inOne('${FileExists} "$1\\token"'), inOne('lively.cmd" logout'), inOne('Delete "$1\\token"'), inOne('Delete "$1\\desktop-last-workspace.json"')];
+  assert.deepEqual([...steps].sort((a, b) => a - b), steps, "로그아웃 순서가 틀렸다(CLI → 토큰 → 지난 워크스페이스)");
+
+  // customUnInstall — LIVELY_HOME 을 읽은 뒤 채널(QA) 갈래와 운영 갈래로 나뉜다.
+  const un = macro("customUnInstall");
+  const read0 = un.indexOf("ReadEnvStr $1 LIVELY_HOME"), ifq = un.indexOf("!ifdef LIVELY_CHANNEL_HOME", read0);
+  const els = un.indexOf("!else", ifq), end = un.indexOf("!endif", els);
+  assert.ok(read0 >= 0 && ifq > read0 && els > ifq && end > els, "LIVELY_HOME 을 읽고 갈래가 나뉘지 않는다");
+  const prodPart = un.slice(els, end).replace(/\s+/g, " ");
+  const qaPart = un.slice(ifq, els);
+  // 운영 갈래 — 종전 그대로: LIVELY_HOME 이 없으면 사용자 홈, 그 .lively 하나.
+  assert.match(prodPart, /\$\{if\} \$1 == "" StrCpy \$1 "\$PROFILE" \$\{endIf\} StrCpy \$1 "\$1\\\.lively" !insertmacro livelyLogoutDotLively/,
+    "운영 삭제기의 홈 정하기가 바뀌었다");
+  assert.ok(!prodPart.includes("SetEnvironmentVariable") && !prodPart.includes("livelyRealHomeOnChannel"), "운영 갈래가 채널 일을 한다");
+  // QA 갈래 — LIVELY_HOME 이 없으면 ① 진짜 홈(이 서버에 묶였을 때만 · CLI 는 홈을 돌리지 않고) ② 따로 둔 홈(CLI 에도 그 홈).
+  //  LIVELY_HOME 이 있으면(시험 · 샌드박스) 그 하나만.
+  const at = (x, from = 0) => { const i = qaPart.indexOf(x, from); assert.ok(i >= 0, `QA 갈래에 «${x}» 가 없다`); return i; };
+  const order = [
+    at('${if} $1 == ""'), at("!insertmacro livelyRealHomeOnChannel"), at('${if} $R8 == "1"'), at('StrCpy $1 "$PROFILE\\.lively"'),
+    at("!insertmacro livelyLogoutDotLively"), at('StrCpy $1 "$PROFILE\\${LIVELY_CHANNEL_HOME}"'),
+    at("Kernel32::SetEnvironmentVariable(t, t)i (\"LIVELY_HOME\", \"$1\")"), at('StrCpy $1 "$1\\.lively"'),
+  ];
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "QA 삭제의 순서가 틀렸다(진짜 홈은 홈을 돌리기 전에)");
+  assert.equal(qaPart.split("!insertmacro livelyLogoutDotLively").length - 1, 2, "QA 갈래의 로그아웃은 두 자리다(진짜 홈 · 따로 둔 홈 또는 LIVELY_HOME)");
+  // 진짜 홈 판정 — gateway-url 의 호스트가 채널 호스트이거나 «.채널 호스트» 로 끝날 때만(앱의 homeBoundElsewhere 와 같은 자).
+  const judge = macro("livelyRealHomeOnChannel");
+  for (const x of ['"$PROFILE\\.lively\\gateway-url"', '"://"', '== "${LIVELY_CHANNEL_HOST}"', '== ".${LIVELY_CHANNEL_HOST}"', 'StrCpy $R8 "0"']) {
+    assert.ok(judge.includes(x), `진짜 홈 판정에 «${x}» 가 없다`);
+  }
+  assert.ok(judge.indexOf('StrCpy $R8 "0"') < judge.indexOf('StrCpy $R8 "1"'), "판정의 기본값이 «묶이지 않음» 이 아니다");
 });
 
 t("Q3 ★ QA 워크플로 — 굴러가는 사전 릴리스 하나에 고정 이름 둘만 올리고, 운영 릴리스 · 업데이트 재료는 건드리지 않는다", () => {

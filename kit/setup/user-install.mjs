@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WORK_ROOTS_HEADER } from "./work-roots-header.mjs";
-import { addWindowsUserPath, entrypointHostEffects, hostEffectsAllowed } from "./host-effects.mjs";
+import { addWindowsUserPath, entrypointHostEffects, hostEffectsAllowed, userPathSkippedForRedirectedHome } from "./host-effects.mjs";
 import { HOOK_SCRIPTS, LIB_FILES } from "./kit-manifest.mjs";
 
 const hostEffects = entrypointHostEffects();
@@ -350,6 +350,8 @@ function wireCliPath() {
   if (WIN) {
     // Windows 는 rc 가 없다 — User PATH(레지스트리)에 넣는다. 영속 호스트 효과는 명시 capability가 있어야 한다.
     const binDir = join(LIVELY, "bin");
+    //  #6074 — 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않는다(bootstrap.ps1 [3] 과 같은 규칙 · host-effects.mjs).
+    if (userPathSkippedForRedirectedHome()) { console.log("  · User PATH 변경 생략(홈을 돌린 설치 — LIVELY_HOME)"); return; }
     const r = addWindowsUserPath(binDir, { allowed: hostEffectsAllowed({ args }) });
     if (r.status === "changed") console.log("  ✓ User PATH 에 ~/.lively/bin 추가(새 창부터 적용)");
     else if (r.status === "unchanged") console.log("  · User PATH 에 ~/.lively/bin 이미 있음");
