@@ -2204,7 +2204,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         return;
       }
       //  #2022 — 목록에 아직·영영 없는 세션이어도 서버가 아는 소속으로 셸을 두른다(종전엔 무조건 0 = 프로젝트 없음).
-      await mountProjectShell(tab, s ? (s.projectId ? Number(s.projectId) : 0) : sessFallback(id).projectId, id, seq);
+      //  #6123 — 곁칸(콘솔·타임라인·세션 파일)에는 그 세션의 **정본 id** 를 넘긴다. 주소는 세션의 어느 이름(대화 uuid · 옛 박스 id)이어도
+      //   열리는데, 그 이름을 그대로 넘기면 곁칸이 세션을 못 찾아 «이름 없는 세션» 이 되고 발자취를 엉뚱한 길로 읽었다(상민님 2026-12-12 신고).
+      await mountProjectShell(tab, s ? (s.projectId ? Number(s.projectId) : 0) : sessFallback(id).projectId, s ? s.id : id, seq);
     } else if (page === 'open' && segs[1]) {
       //  #/open/<앱 id>?<앱에 줄 값> — #4769 설치한 앱의 **문**. 레일 · 홈의 최근 줄 · 앱 알림의 href 가 이 주소로 온다(인스턴스 id 는 사람마다 달라
       //   주소가 될 수 없다). 인스턴스를 확보해 #/i/<인스턴스> 로 넘기고(replace — 뒤로 가기에 이 자리를 남기지 않는다), 물음표 뒤 값은 인스턴스

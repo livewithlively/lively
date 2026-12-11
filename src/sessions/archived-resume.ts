@@ -23,7 +23,8 @@ import { CURSOR_BIN } from "../terminal/catalog.js";   // #6120 — Cursor 이�
 /** 그 컴퓨터(convProbe)가 돌려준 사실 — node/conv-probe.ts ConvProbeReply 와 같은 꼴(게이트웨이는 노드 코드를 import 하지 않는다). */
 export interface ProbeAnswer {
   present: boolean | null;
-  running: { pid: number; name?: string } | null;
+  /** box(#6123) — 그 프로세스가 도는 라이블리 세션 id(그 컴퓨터가 프로세스 env 에서 읽었다). 새 번들만 싣는다. */
+  running: { pid: number; name?: string; box?: string } | null;
   /** #6101 — 그 컴퓨터가 «열려 있나» 를 재지 못했다(Windows · lsof 도 /proc 도 없음) — 열되 경고를 싣는다 */
   runningUnknown?: boolean;
   /** #6101 — 이 판정이 생기기 전의 노드 번들이 답했다(새 칸이 없다) — Claude 밖 하네스는 그 답을 믿을 수 없다 */
@@ -66,6 +67,9 @@ export type StartPlan =
 
 export type NodePlan =
   | { kind: "node"; nodeId: string; nodeName: string; coord: { rootKey: string; subpath: string }; cwd: string; warning?: string }
+  //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션(sessionId) 안에서 돌고 있다 → 새로 띄우지 않고 **그 세션을 연다**.
+  //   라우트가 그 세션이 이 사람의 것인지 재고, 아니면 fallback(종전의 «열려 있어요» 거절)을 던진다.
+  | { kind: "open"; nodeId: string; nodeName: string; sessionId: string; fallback: Refusal }
   | Refusal;
 
 const refuse = (status: number, message: string, canNewSession: boolean, node?: { id: string; name: string }): Refusal =>
@@ -176,6 +180,21 @@ export function archivedResumeDecide(f: {
   return judgeAnswer(n, n.probe as ProbeAnswer, f);
 }
 
+/**
+ * #6123 — «그 세션 열기» 의 마지막 칸: 그 대화를 돌리는 라이블리 세션이 **이 사람의 것일 때만** 연다.
+ *  남의 세션 · 행 없음 · 신원 없음이면 종전의 «열려 있어요» 거절(plan.fallback)이다 — 남의 세션 주소를 알려 주지 않는다.
+ *  라우트(session-log-routes.ts)가 세션 행을 읽어 넘기고, 이 답 그대로 응답하거나 거절을 던진다.
+ */
+export function openLiveReply(
+  plan: Extract<NodePlan, { kind: "open" }>,
+  live: { owner?: string | null; label?: string | null; project_id?: number | null } | null | undefined,
+  requester: string, fallbackProjectId: number | null,
+): { ok: true; body: { mode: "open"; open: { id: string; label: string | null }; projectId: number | null; node: { id: string; name: string } } } | { ok: false; refusal: Refusal } {
+  if (!live || !requester || live.owner !== requester) return { ok: false, refusal: plan.fallback };
+  return { ok: true, body: { mode: "open", open: { id: plan.sessionId, label: live.label ?? null },
+    projectId: live.project_id ?? fallbackProjectId, node: { id: plan.nodeId, name: plan.nodeName } } };
+}
+
 function refuseHarness(harness: string, n: NodeFacts | null, later: boolean): Refusal {
   const where = n ? `${n.name}에서` : "그 컴퓨터에서";
   return refuse(409, `이 대화는 ${harnessLabel(harness)}로 연 대화라 아직 원래 컴퓨터에서 이어 열지 못해요. ${where} 직접 이어 주세요.`, later,
@@ -196,7 +215,11 @@ function judgeAnswer(n: NodeFacts, p: ProbeAnswer, f: { convId: string; cwd: str
   }
   if (p.running) {
     const what = p.running.name ? `${p.running.name} 프로세스 ${p.running.pid}` : `프로세스 ${p.running.pid}`;
-    return refuse(409, `이 대화는 지금 ${n.name}에서 열려 있어요(${what}). 같은 대화를 두 곳에서 이으면 기록이 섞이니, 열려 있는 그 창에서 이어 주세요.`, later, who);
+    const held = refuse(409, `이 대화는 지금 ${n.name}에서 열려 있어요(${what}). 같은 대화를 두 곳에서 이으면 기록이 섞이니, 열려 있는 그 창에서 이어 주세요.`, later, who);
+    //  #6123 — 그 «창» 이 라이블리 세션이면(상민님 2026-12-12 신고 — 사이드바에 다른 이름으로 서 있던 자기 웹 터미널 세션) 막지 않고 그 세션을 연다.
+    //   같은 대화를 두 곳에서 잇지 않는다는 원칙은 그대로다 — 새로 띄우는 게 아니라 이미 도는 그 자리로 가는 것이다.
+    if (p.running.box) return { kind: "open", nodeId: n.id, nodeName: n.name, sessionId: p.running.box, fallback: held };
+    return held;
   }
   if (p.present !== true) {
     return refuse(409, `${n.name}에서 이 ${label} 대화 파일을 찾지 못했어요. 오래된 대화는 지워졌을 수 있어요.`, later, who);

@@ -7,6 +7,8 @@
 //   C5 머리글 세션이 없음(세션 밖 호출) → 종전대로
 //   C6 세션 행을 못 읽음(던짐) · C7 행이 없음 → 종전대로
 //   C8 셸 박스 → 종전대로 · C9 모르는 하네스 이름 → 종전대로
+//   C10 ★같은 하네스의 안쪽 실행(x-lively-nested — Claude 세션 안의 `claude -p`)이 머리글 세션을 가리킴 → 적용 안 함(세션 행을 안 읽는다)
+//   C11 안쪽 실행이라도 다른 세션을 명시로 가리킴 → 종전대로
 // 실행: npm run build && node dist/capabilities/nested-caller.test.js
 import assert from "node:assert/strict";
 import { foreignSessionCaller } from "./nested-caller.js";
@@ -51,6 +53,16 @@ await t("C8 셸 박스 → 종전대로(사람이 손으로 무엇이든 띄우�
 });
 await t("C9 모르는 하네스 이름 → 종전대로", async () => {
   assert.equal(await foreignSessionCaller(BOX, { agent: "gpt-cli", session: BOX }, stub("claude").load), null);
+});
+
+await t("C10 ★같은 하네스의 안쪽 실행(nested) → 적용 안 함 · 하네스를 비교하지 않는다(세션 행을 안 읽는다)", async () => {
+  const s = stub("claude");
+  const r = await foreignSessionCaller(BOX, { agent: "claude-code", session: BOX, nested: true }, s.load);
+  assert.ok(r && /비대화 실행/.test(r.note), JSON.stringify(r));
+  assert.equal(s.calls(), 0);
+});
+await t("C11 안쪽 실행이라도 다른 세션을 명시로 가리킴 → 종전대로", async () => {
+  assert.equal(await foreignSessionCaller(OTHER, { agent: "claude-code", session: BOX, nested: true }, stub("claude").load), null);
 });
 
 console.log(`nested-caller tests passed (${pass})`);
