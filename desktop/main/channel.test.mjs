@@ -452,7 +452,8 @@ t("Q3 ★ QA 워크플로 — 굴러가는 사전 릴리스 하나에 고정 이
   const on = wf.slice(wf.indexOf("\non:"), wf.indexOf("\npermissions:"));
   assert.match(on, /\n  workflow_dispatch:\n    inputs:\n      ref:/);
   assert.match(on, /\n  workflow_call:\n    inputs:\n      ref:/);
-  assert.match(on, /\n  push:\n    branches: \['qa-desktop\/\*\*'\]/);
+  //  브랜치 푸시로는 돌지 않는다 — 운영 서명으로 굽는 일은 사람이 고른 ref(수동 실행) · 운영 릴리스 태그로만 한다(리뷰 지적 · #6074).
+  assert.doesNotMatch(on, /\n  push:/, "브랜치 푸시만으로 운영 서명 번들이 나간다");
   assert.ok(!/tags:/.test(on), "태그로 직접 돈다 — 태그 때는 release-desktop 이 부른다");
   // 빌드 — QA 설정으로만, 게시 없이.
   const builds = [...wf.matchAll(/npx electron-builder [^\n]*/g)].map((m) => m[0]);
