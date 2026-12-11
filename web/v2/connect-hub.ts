@@ -38,6 +38,7 @@ import { startSetupWatch } from './setup-watch.js';
 import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
 import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
 import { autoFolders, type AutoFolder } from './auto-folders.js';
+import { openUploadFiles } from './upload-files.js';
 import { WELCOME_FILM, openWelcomeFilm } from './welcome-film.js';
 import { skipShareGuideAuto } from './share-guide.js';
 import { bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState } from './bg-upload.js';
@@ -121,7 +122,7 @@ export const HUB_COPY = {
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더째 올리면 안의 파일까지 다 가져와요.',
   filesPick: '파일 고르기', dirPick: '폴더째 올리기', filesNone: '올릴 파일을 찾지 못했습니다.',
-  filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개',
+  filesMore: '파일을 더 끌어 놓거나', filesUp: '올리는 중', filesN: '개', filesSee: '올린 파일 보기',
   fWait: '대기', fOk: '올렸어요', fFail: '못 올렸어요',
   //  자동으로 가져올 폴더(데스크톱 앱만) — 2026-12-10 원준 «내 컴퓨터의 특정 경로를 정해놓고 지속적으로 가져온다는 느낌 · 사용자는 일반인».
   autoName: '자동으로 가져올 폴더',
@@ -356,7 +357,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       canDir ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: HUB_COPY.dirPick, 'data-up': 'dir', onclick: () => pickFiles(true) }) : null)) as HTMLElement;
   upDropZone(upDrop, upDrop, (items) => takeFiles(items));
   //  파일이 있으면 끌어 놓는 자리는 한 줄로 접힌다(시안 «파일을 더 끌어 놓거나 폴더째 올리기»).
-  const upMoreN = el('span', { class: 'cnh-more-n' }) as HTMLElement;
+  //  올린 파일 창 — 잘못 올린 것을 보고 지운다(원준 2026-12-11 «잘못 누르면 되돌릴 수가 없고 여기서 삭제할 수도 없고»).
+  const upMoreN = el('button', { class: 'btn btn-ghost btn-sm cnh-more-n', type: 'button', 'data-up': 'see', text: HUB_COPY.filesSee, onclick: () => { void openUploadFiles(); } }) as HTMLButtonElement;
   const upMore = el('div', { class: 'cnh-more' },
     svgNode('cnh-more-ic', M_ICON.folder),
     el('span', {}, HUB_COPY.filesMore + ' ',
@@ -647,7 +649,6 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     fileList.replaceChildren(...show.map(fileRow),
       ...(list.length > show.length ? [el('p', { class: 'cnh-files-more', text: `외 ${(list.length - show.length).toLocaleString('ko-KR')}개` })] : []));
     const n = Math.max(list.length, uploaded);
-    upMoreN.textContent = n ? `${n.toLocaleString('ko-KR')}${HUB_COPY.filesN}` : '';
     filesR.textContent = st.running ? `${HUB_COPY.filesUp} ${(st.done + st.skipped).toLocaleString('ko-KR')}/${(st.total + st.skipped).toLocaleString('ko-KR')}`
       : n ? `${n.toLocaleString('ko-KR')}${HUB_COPY.filesN}` : auto.length ? '' : HUB_COPY.wOpt;
     //  아래 한 줄은 못 올린 것이 있을 때만(다시 시도할 곳을 말한다) — 진행은 줄과 머리가 말한다.

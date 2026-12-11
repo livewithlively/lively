@@ -49,12 +49,14 @@ function PAGE_PREP() {
     constructor() { this.h = {}; this.status = 0; }
     open(m, u) { this.m = m; this.u = u; }
     setRequestHeader(k, v) { this.h[k.toLowerCase()] = v; }
+    abort() { this.aborted = true; net.aborted = (net.aborted || 0) + 1; this.onabort && this.onabort(); }
     send(body) {
       net.live++; net.peak = Math.max(net.peak, net.live);
       const name = body && body.name;
       net.sent.push({ m: this.m, u: this.u, h: this.h, name });
       setTimeout(() => {
         net.live--;
+        if (this.aborted) return;
         const q = net.fail[name];
         const st = q && q.length ? q.shift() : 200;
         if (st === 0) { this.onerror && this.onerror(); return; }   // 네트워크 오류
@@ -162,6 +164,26 @@ async function PAGE_MAIN() {
   BG.bgSetupLine(null);
   R.b12.cleared = !setupText();
 
+  //  B13 (#6065 올린 파일 창) — 지운 자리를 잊는다: 줄 선 것은 빼고 보내는 중인 것은 끊는다 · 못 올림으로 세지 않는다 · 표지도 지운다
+  {
+    const s0 = BG.bgUploadState(), sent0 = net.sent.length;
+    const mk = (i) => ({ file: new File(["y".repeat(5 + i)], `p${i}.jpg`, { lastModified: 77 }), rel: "잘못/" + `p${i}.jpg` });
+    BG.bgUploadAdd([0, 1, 2, 3, 4, 5].map(mk));
+    const live = net.live;
+    const n = BG.bgUploadForget("잘못");
+    await sleep(250);
+    const s1 = BG.bgUploadState();
+    R.b13 = { live, n, started: net.sent.length - sent0, aborted: net.aborted || 0, failedDelta: s1.failed - s0.failed, doneDelta: s1.done - s0.done,
+      running: s1.running, rows: BG.bgUploadFiles().filter((x) => x.rel.startsWith("잘못/")).length };
+    //  다 올라간 것을 지우면 같은 파일을 다시 골랐을 때 다시 올린다(건너뛰지 않는다) — 이웃 이름(잘못된/)은 그대로.
+    const again = { file: new File(["zz"], "a.txt", { lastModified: 5 }), rel: "다시/a.txt" };
+    const near = { file: new File(["zz"], "b.txt", { lastModified: 5 }), rel: "다시2/b.txt" };
+    BG.bgUploadAdd([again, near]); await sleep(200);
+    BG.bgUploadForget("다시");
+    const r2 = BG.bgUploadAdd([again, near]); await sleep(200);
+    R.b13.readd = r2;
+  }
+
   //  B5′ — 워크스페이스 미선택(primary): 머리글 없음
   localStorage.removeItem("lively.workspace");
   BG.bgUploadAdd([f("primary.md")]);
@@ -231,6 +253,13 @@ t("B12 둘째 줄 — 올리기 없이도 띄운다 · 닫은 단계는 안 되�
   assert.equal(R.b12.newPhase, true, "★ 단계가 바뀌었는데(승인 필요) 안 띄운다");
   assert.equal(R.b12.text2, "승인이 필요해요");
   assert.equal(R.b12.cleared, true, "null 인데 둘째 줄이 남는다");
+});
+t("B13 지운 자리를 잊는다 — 줄 선 것은 빼고 보내는 중은 끊고, 못 올림으로 세지 않고, 다시 고르면 다시 올린다", () => {
+  const r = R.b13;
+  assert.equal(r.live, 3, "셋이 보내는 중이어야 한다"); assert.equal(r.n, 6); assert.equal(r.started, 3, "줄 서 있던 셋을 보냈다");
+  assert.equal(r.aborted, 3); assert.equal(r.failedDelta, 0, "끊은 것을 못 올림으로 셌다"); assert.equal(r.doneDelta, 0);
+  assert.equal(r.running, false); assert.equal(r.rows, 0);
+  assert.deepEqual(r.readd, { added: 1, skipped: 1 }, "지운 것은 다시 올리고 이웃(다시2/)은 건너뛴다");
 });
 t("B10 건너뛰기 표지는 사람마다", () => {
   assert.deepEqual(R.b10, { added: 1, skipped: 0, sends: 1 }, "★ 다른 계정이 올린 것을 «이미 올렸다» 로 건너뛴다");

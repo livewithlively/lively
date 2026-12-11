@@ -84,6 +84,18 @@ export function hubUploadAdd(items: BgUploadItem[]): number {
   return n;
 }
 
+/** 올린 파일 창에서 지웠다 — 고른 수에서 뺀다. notSent 는 올리기 전에 뺀 수(bgUploadForget) — «다 올라갔나» 의 기준에서도 뺀다. */
+export function hubUploadForget(removed: number, notSent: number): void {
+  if (removed <= 0 && notSent <= 0) return;
+  page = Math.max(0, page - Math.max(0, notSent));
+  up = { uploaded: Math.max(0, up.uploaded - Math.max(0, removed)), uploadDone: up.uploadDone };
+  //  진행에 적는 수는 늘 «더 큰 쪽» 이다(uploadProgress — 늦게 온 옛 값이 덮지 않게). 지운 것은 줄어야 하니 바탕부터 낮춘다.
+  if (prior) prior = { scene: prior.scene, state: { ...prior.state, uploaded: up.uploaded, uploadDone: up.uploadDone } };
+  save();
+  settle();
+  emit();
+}
+
 /** 한 줄 — 몇 개를 올리는 중인지 · 올렸는지 · 못 올린 것이 있는지. 올린 것이 없으면 빈 글. */
 export function hubUploadLine(): string {
   if (!up.uploaded) return '';
