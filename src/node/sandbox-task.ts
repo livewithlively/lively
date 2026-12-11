@@ -211,7 +211,8 @@ export function sandboxRunScript(i: SandboxScriptInput): string {
       "--skip-git-repo-check",
       `-c 'mcp_servers.lively.url="${i.gatewayUrl}/mcp"'`,
       `-c 'mcp_servers.lively.bearer_token_env_var="LIVELY_MCP_TOKEN"'`,
-      `-c 'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID"}'`,
+      //  x-lively-task(#6114) — 게이트웨이가 «증류 판이면 증류 도구만» 을 가르는 머리글(claude 쪽 mcp.json 과 같다). 실측 0.172.0 해석 확인.
+      `-c 'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID","x-lively-task"="LIVELY_TASK_ID"}'`,
       `-c 'mcp_servers.lively.http_headers={"x-lively-harness"="${HARNESS_STAMP.codex}"}'`,
     ].join(" ");
     lines.push(
@@ -242,6 +243,8 @@ export function sandboxMcpConfig(gatewayUrl: string, harness: string = "claude")
         headers: {
           Authorization: "Bearer ${LIVELY_MCP_TOKEN}",
           "x-lively-session": "${LIVELY_SESSION_ID}",
+          //  #6114 — 이 판이 어느 위탁인지. 게이트웨이가 증류 잡의 판이면 도구를 증류에 쓰는 것만으로 좁힌다(distill-tools.ts).
+          "x-lively-task": "${LIVELY_TASK_ID}",
           "x-lively-harness": HARNESS_STAMP[harness] ?? harness,
         },
       },
@@ -396,7 +399,8 @@ export async function spawnSandboxTask(
     const files: TaskOpPart[] = [
       { name: "prompt.txt", data: Buffer.from(input.prompt ?? "", "utf8") },
       { name: "run.sh", data: Buffer.from(sandboxRunScript({
-        harness, flags: harnessFlagArgs(harness, input.flags), systemPrompt,
+        //  extraFlags(#6114) — 코드가 만든 인자만(증류 판의 기본 도구 좁히기). tmux 판(spawnTaskSession)과 같은 자리 · 같은 값이다.
+        harness, flags: [...harnessFlagArgs(harness, input.flags), ...(input.extraFlags ?? [])], systemPrompt,
         bypassPermissions: input.bypassPermissions !== false, gatewayUrl: gw,
       }), "utf8") },
     ];
