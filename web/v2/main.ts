@@ -1357,14 +1357,19 @@ function hubDrive(): HubDrive | null {
       }
       return { destroy: () => { dead = true; try { h?.destroy(); } catch (_) { /* 비치명 */ } } };
     },
-    browser: (host, sid, handoff) => {
+    browser: (host, sid, handoff, nav) => {
       //  웹 칸은 «자리와 주소줄» 만 갖고 페이지는 브라우저 층에 산다 — 이 세션의 첫 탭(열쇠 = 세션 id)이 곧 AI 의 browser_* 툴이 쓰는 탭이다.
       const ctx = { slot: 'web', slotKey: () => sid, memKey: () => sid, curSession: () => sid, onSession: () => () => { /* 세션이 바뀌지 않는 자리 */ }, paneRoot: () => host } as unknown as PartCtx;
       const part = makePart('web', ctx);
       host.replaceChildren(part.root);
       const tell = (): void => { const t = getTab(sid); handoff(!!(t && t.handoff)); };
-      const off = onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') tell(); });
-      tell();
+      //  주소 — 연결 화면이 «앞 앱의 끝 화면 · 빈 탭» 을 덮는 데 쓴다.
+      const where = (): void => { if (!nav) return; const t = getTab(sid); nav(t ? String(t.url || '') : ''); };
+      const off = onTabEvent((ev) => {
+        if (ev.type === 'handoff' || ev.type === 'tabs') tell();
+        if (ev.type === 'tabs' || (ev.type === 'nav' && ev.key === sid)) where();
+      });
+      tell(); where();
       return { destroy: () => { off(); try { part.destroy?.(); } catch (_) { /* 비치명 */ } } };
     },
     //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).

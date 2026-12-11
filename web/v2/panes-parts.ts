@@ -1023,7 +1023,7 @@ function liveWebPart(ctx: PartCtx): Part {
   // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
   const hoText = el('span', { class: 'pn-web-ho-t' });
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
-    el('span', { class: 'pn-web-ho-h', text: 'AI 의 부탁' }), hoText,
+    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText,
     el('span', { class: 'pn-web-ho-acts' },
       el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
       el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));
