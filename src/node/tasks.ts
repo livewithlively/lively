@@ -104,8 +104,9 @@ export interface RunTaskInput {
   repo?: string | null;        // 지정 시 게이트웨이가 공유 base clone→worktree 자동 provision, cwd=worktree(#458 재사용)
   gitRef?: string | null;      // worktree 분기 기준 브랜치(origin/<ref>) — 없으면 base HEAD
   flags?: Record<string, string>;  // 화이트리스트(--model/--effort)만 적용
-  // 리브 계열 헤드리스 턴 전용 축 — **사람이 준 값이 아니라 코드가 만든 인자**를 화이트리스트 밖으로 싣는다
-  //  (--disallowedTools 거부 목록 · --session-id/--resume). 위탁은 안 쓴다(undefined).
+  // **사람이 준 값이 아니라 코드가 만든 인자**를 화이트리스트 밖으로 싣는 축 — 리브 계열 헤드리스 턴(--disallowedTools 거부 목록 ·
+  //  --session-id/--resume)과 증류 배치 위탁(#6114 — claude 기본 도구 닫기 `--disallowedTools …`, 스케줄러가 붙인다).
+  //  그 밖의 위탁은 안 쓴다(undefined). 샌드박스 판(sandbox-task.ts)도 같은 값을 받는다.
   //  ⚠ 여기 사람 텍스트를 넣지 마라 — 이 배열은 셸 명령줄에 그대로 펼쳐진다. 사람 텍스트는 프롬프트 파일뿐이다.
   extraFlags?: string[];
   // 승인 우회(기본 true = 위탁). 리브는 false — 사람이 화면에서 보고 있다(taskScript 주석 참조).

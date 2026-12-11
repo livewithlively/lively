@@ -91,7 +91,7 @@ assert.deepEqual(schedulingRoute(true, false), { central: null, remotes: true },
   assert.ok(codex.includes('install -m 600 "$CREDENTIALS_DIRECTORY/codex-auth" "$CODEX_HOME/auth.json"'), "S5 auth.json 0600");
   for (const piece of [
     `mcp_servers.lively.url="${GW}/mcp"`, 'mcp_servers.lively.bearer_token_env_var="LIVELY_MCP_TOKEN"',
-    'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID"}', '"x-lively-harness"="codex"',
+    'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID","x-lively-task"="LIVELY_TASK_ID"}', '"x-lively-harness"="codex"',
     "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "exec --json",
   ]) assert.ok(codex.includes(piece), `S5 ${piece}`);
   assert.ok(codex.includes('exit "$rc"'), "S5 종료코드 보존");
@@ -197,6 +197,7 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   assert.equal(m.mcpServers.lively.url, `${GW}/mcp`, "M1");
   assert.equal(m.mcpServers.lively.headers.Authorization, "Bearer ${LIVELY_MCP_TOKEN}", "M1 토큰은 자리표시");
   assert.equal(m.mcpServers.lively.headers["x-lively-session"], "${LIVELY_SESSION_ID}", "M1 세션 자리표시");
+  assert.equal(m.mcpServers.lively.headers["x-lively-task"], "${LIVELY_TASK_ID}", "M2 #6114 위탁 자리표시 — 게이트웨이가 증류 판의 도구를 좁힌다");
   assert.equal(m.mcpServers.lively.headers["x-lively-harness"], "claude-code", "M1 하네스 도장");
   assert.throws(() => sandboxMcpConfig("https://x/mcp"), /주소/, "M1 형식 밖");
 }
@@ -312,7 +313,7 @@ function fakeOp(reply: (req: Req) => TaskOpReply | "silent" | "close" | "garbage
 }
 
 // ── P: 스폰 ─────────────────────────────────────────────────────────────────
-interface SpawnLog { order: string[]; minted: number; revoked: string[]; calls: Array<Record<string, unknown>>; parts: Array<{ files: string[]; creds: Array<[string, string]> }> }
+interface SpawnLog { order: string[]; minted: number; revoked: string[]; calls: Array<Record<string, unknown>>; parts: Array<{ files: string[]; creds: Array<[string, string]>; data: Record<string, string> }> }
 function deps(script: (head: Record<string, unknown>, n: number) => TaskOpReply, over: Partial<SandboxSpawnDeps> = {}): { d: Partial<SandboxSpawnDeps>; log: SpawnLog } {
   const log: SpawnLog = { order: [], minted: 0, revoked: [], calls: [], parts: [] };
   const d: Partial<SandboxSpawnDeps> = {
@@ -322,7 +323,8 @@ function deps(script: (head: Record<string, unknown>, n: number) => TaskOpReply,
     call: async (head, parts = {}) => {
       log.order.push(`call:${String(head.op)}`);
       log.calls.push(head);
-      log.parts.push({ files: (parts.files ?? []).map((f) => f.name), creds: (parts.creds ?? []).map((c) => [c.name, c.data.toString("utf8")]) });
+      log.parts.push({ files: (parts.files ?? []).map((f) => f.name), creds: (parts.creds ?? []).map((c) => [c.name, c.data.toString("utf8")]),
+        data: Object.fromEntries((parts.files ?? []).map((f) => [f.name, f.data.toString("utf8")])) });
       return script(head, log.calls.length);
     },
     ...over,
@@ -349,6 +351,15 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   assert.deepEqual(log.parts[0]!.files, ["prompt.txt", "run.sh", "mcp.json"], "P1 파일");
   assert.deepEqual(log.parts[0]!.creds, [["anthropic", "sk-ant-lease"], ["lively", "lvk_session_token"]], "P1 자격(리스·판 전용 토큰)");
   assert.ok(!JSON.stringify(h).includes("sk-ant-lease") && !JSON.stringify(h).includes("lvk_session_token"), "P1 자격 값은 머리말에 없다");
+  assert.ok(!log.parts[0]!.data["run.sh"]!.includes("--disallowedTools"), "P11 덧붙일 인자가 없으면 판 명령은 종전 그대로");
+}
+{
+  //  P11 #6114 — 스케줄러가 증류 판에 붙인 인자(extraFlags)가 판 명령에 실린다. 가변인자 플래그라 뒤에 다른 `--플래그` 가 와야 끊긴다.
+  const { d, log } = deps(() => ({ ok: true, task_dir: "/x/acme/80-a1" }));
+  await spawnSandboxTask(INPUT({ taskId: 80, extraFlags: ["--disallowedTools", "Task,Write"] }), d);
+  const sh = log.parts[0]!.data["run.sh"]!;
+  assert.ok(sh.includes("--model sonnet --disallowedTools Task,Write --mcp-config /task/in/mcp.json --strict-mcp-config"),
+    "P11 화이트리스트 플래그 뒤 · --mcp-config 앞에 실린다: " + sh.split("\n").find((l) => l.includes("--mcp-config")));
 }
 {
   const { d, log } = deps(() => ({ ok: true, task_dir: "/x/acme/78-a2" }));
