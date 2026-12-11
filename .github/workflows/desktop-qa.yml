@@ -1,0 +1,280 @@
+name: desktop-qa
+# 시험용 데스크톱 번들(QA)을 빌드·서명해 **굴러가는 사전 릴리스 `desktop-qa`** 에 올린다 (#6074).
+#
+# 왜 있나 — 매니지드(클라우드) 변경을 운영에 올리기 전에 볼 앱이 없었다. 이 번들은 운영 앱 **옆에** 깔리고
+#  시험 서버하고만 말한다(desktop/electron-builder.qa.cjs · desktop/main/channel.mjs). 소스는 운영 번들과 같다.
+#
+# 올라가는 자리 — 사전 릴리스(prerelease) `desktop-qa` 의 고정 이름 둘. 새로 돌 때마다 같은 주소를 덮어쓴다:
+#  https://github.com/livewithlively/lively/releases/download/desktop-qa/Lively-QA-universal.dmg
+#  https://github.com/livewithlively/lively/releases/download/desktop-qa/Lively-QA-Setup.exe
+#
+# ⚠ **운영 릴리스(v*)와 업데이트 재료를 건드리지 않는다.** 운영 앱의 자동 업데이트(electron-updater — /releases/latest)와
+#  «앱 받기» 중계(최신 릴리스의 첫 `.dmg`·`.exe`)는 최신 v* 릴리스를 읽는다. 그래서
+#   · 사전 릴리스로만 올린다(`--prerelease --latest=false` — «최신 릴리스» 가 될 수 없다. desktop-installer-helper.yml 과 같은 방식).
+#   · 올리는 파일은 위 둘뿐이다 — `latest*.yml` · `.blockmap` · `.zip` 은 만들지도 올리지도 않는다(QA 번들은 자동 업데이트가 없다).
+#   · 릴리스 액션(softprops/action-gh-release)을 쓰지 않는다 — 태그 문맥에서 돌면 그 v* 릴리스에 올린다. `gh release … desktop-qa` 로만 한다.
+#
+# 언제 도나
+#  · 수동 실행(ref 를 고른다 — 기본 main)
+#  · `qa-desktop/**` 브랜치에 푸시(시험하려는 변경을 그 이름으로 올리면 번들이 나온다)
+#  · 운영 릴리스 태그(v*) — release-desktop.yml 이 이 워크플로를 부른다(운영 번들과 같은 커밋의 QA 번들)
+#
+# 빌드 · 서명 단계는 release-desktop.yml 의 것과 같다(같은 시크릿 · 같은 함정 — 그쪽 주석이 정본이다). 다른 점은 셋:
+#  `--config electron-builder.qa.cjs` · 산출물 폴더 `release-qa/` · 업데이트 매니페스트 검증이 없다(매니페스트가 없다).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "빌드할 브랜치 · 태그 · 커밋"
+        type: string
+        default: main
+  workflow_call:
+    inputs:
+      ref:
+        description: "빌드할 브랜치 · 태그 · 커밋"
+        type: string
+        default: main
+  push:
+    branches: ['qa-desktop/**']
+
+permissions:
+  contents: write             # 사전 릴리스 만들기·자산 올리기
+
+env:
+  RELEASE_TAG: desktop-qa
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: mac
+            asset: Lively-QA-universal.dmg
+          - os: windows-latest
+            name: win
+            asset: Lively-QA-Setup.exe
+    runs-on: ${{ matrix.os }}
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
+      sha: ${{ steps.stamp.outputs.sha }}
+    steps:
+      # 푸시로 돌면 inputs.ref 가 비어 있다 — 그땐 푸시된 커밋. 태그를 읽으려고 이력을 다 받는다(버전 스탬프).
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 의존성
+        working-directory: desktop
+        run: npm ci
+
+      # ── 버전 스탬프 = 이 커밋에서 닿는 가장 최근 운영 태그 ─────────────────────────────
+      # QA 번들은 «운영 버전 X 를 바탕으로 한 시험판» 이다 — 앱 화면의 버전이 그 X 를 말한다(정확한 커밋은 릴리스 노트에 적는다).
+      #  닿는 v* 태그가 없으면 `0.0.0-qa.g<커밋>` — electron-builder 는 semver 만 받는다. 커밋 앞에 g 를 붙이는 이유:
+      #  숫자뿐인 커밋 약어가 0 으로 시작하면 semver 의 사전 릴리스 칸 규칙(숫자 칸은 0 으로 시작 못 한다)에 걸린다.
+      # ⚠ `npm ci` 뒤에 찍는다(release-desktop.yml 과 같은 이유 — 먼저 바꾸면 package-lock.json 과 어긋난다).
+      - name: 버전 스탬프
+        id: stamp
+        shell: bash
+        working-directory: desktop
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+          if [ -n "$TAG" ]; then V="${TAG#v}"; else V="0.0.0-qa.g$(git rev-parse --short=8 HEAD)"; fi
+          node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            j.version = process.argv[1];
+            fs.writeFileSync("package.json", JSON.stringify(j, null, 2) + "\n");
+          ' "$V"
+          echo "desktop version = $(node -p "require(\"./package.json\").version") · commit $SHA"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      # 앱 로직 검증 — Electron 을 띄우지 않는 층. 채널 시험은 QA 빌드 설정 · 삭제기 · 이 워크플로의 약속도 본다.
+      - name: 코어 테스트
+        working-directory: desktop
+        run: node main/desktop-core.test.mjs
+      - name: 채널 테스트
+        working-directory: desktop
+        run: node main/channel.test.mjs
+
+      - name: 서명 상태
+        shell: bash
+        run: |
+          if [ "${{ matrix.name }}" = "mac" ]; then
+            if [ -n "${{ secrets.MAC_CSC_LINK }}" ]; then echo "mac: 서명 O"; else echo "::warning::mac 서명 시크릿 없음 — 미서명 QA 번들(Gatekeeper 경고)."; fi
+            if [ -n "${{ secrets.APPLE_API_KEY_ID }}" ] || [ -n "${{ secrets.APPLE_ID }}" ]; then echo "mac: 공증 O"; else echo "::warning::mac 공증 자격 없음 — 서명해도 Gatekeeper 는 막는다."; fi
+          elif [ "${{ matrix.name }}" = "win" ]; then
+            if [ -n "${{ secrets.AZURE_CLIENT_ID }}" ]; then echo "win: 서명 O (Azure Artifact Signing)"; else echo "::warning::win 서명 자격(AZURE_*) 없음 — 미서명 QA 번들(SmartScreen 경고)."; fi
+          fi
+
+      # ── mac — release-desktop.yml 「빌드 (mac)」과 같은 절차(빈 시크릿 unset · .p8 내용 → 파일 · 인증서 없으면 ad-hoc 재봉인) ──
+      - name: 빌드 (mac)
+        if: matrix.name == 'mac'
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        shell: bash
+        run: |
+          # 없는 시크릿은 빈 문자열 env 로 온다 — electron-builder 가 빈 CSC_LINK 를 파일 경로로 읽고 죽는다(release-desktop.yml 주석).
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER \
+                   APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          # APPLE_API_KEY 는 notarytool 에 파일 경로로 간다 — 시크릿에 든 .p8 내용을 파일로 바꿔 낀다.
+          if [ -n "${APPLE_API_KEY:-}" ] && printf '%s' "$APPLE_API_KEY" | grep -q "BEGIN PRIVATE KEY"; then
+            mkdir -p "$HOME/private_keys"
+            printf '%s' "$APPLE_API_KEY" > "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID:-key}.p8"
+            export APPLE_API_KEY="$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID:-key}.p8"
+            echo "APPLE_API_KEY: 내용 감지 → 파일로 변환($APPLE_API_KEY)"
+          fi
+          npm run icon
+          if [ -n "${CSC_LINK:-}" ]; then
+            npx electron-builder --mac --publish never --config electron-builder.qa.cjs
+          else
+            # 인증서가 없으면 ad-hoc 으로 다시 봉인한다 — 안 하면 내려받은 사람이 «손상되었습니다» 를 본다(release-desktop.yml 주석).
+            npx electron-builder --mac --publish never --config electron-builder.qa.cjs -c.mac.identity=- -c.mac.hardenedRuntime=false
+          fi
+
+      - name: 서명 유효성 (mac)
+        if: matrix.name == 'mac'
+        shell: bash
+        working-directory: desktop
+        run: |
+          APP="$(find release-qa -maxdepth 2 -name '*.app' | head -1)"
+          [ -n "$APP" ] || { echo "::error::mac .app 산출물을 찾지 못했다"; exit 1; }
+          codesign -dv --verbose=2 "$APP" 2>&1 | sed 's/^/  /'
+          codesign --verify --deep --strict "$APP" || { echo "::error::서명이 무효하다 — 내려받은 사용자는 '손상되었습니다' 를 본다"; exit 1; }
+          echo "✓ 서명 유효"
+
+      # ── win — release-desktop.yml 「서명 모듈 (win)」·「빌드 (win)」과 같은 절차 ──
+      - name: 서명 모듈 (win)
+        if: matrix.name == 'win'
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+        run: |
+          if (-not "$env:AZURE_CLIENT_ID".Trim()) { "서명 자격 없음 — 모듈 설치 건너뜀"; exit 0 }
+          $ok = $false
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              Install-Module -Name TrustedSigning -MinimumVersion 0.5.0 -Force -Repository PSGallery -Scope CurrentUser -ErrorAction Stop
+            } catch { Write-Warning "TrustedSigning 설치 실패($i/5): $($_.Exception.Message)" }
+            pwsh -NoProfile -NonInteractive -Command 'if (-not (Get-Command Invoke-TrustedSigning -ErrorAction SilentlyContinue)) { exit 1 }'
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            if ($i -lt 5) { Start-Sleep -Seconds (10 * $i) }
+          }
+          if (-not $ok) {
+            "::error::TrustedSigning 모듈을 깔지 못했다 — 서명 단계가 Invoke-TrustedSigning 을 못 찾는다"
+            Get-Module -ListAvailable TrustedSigning | Format-Table Name, Version, ModuleBase -AutoSize | Out-String | Write-Host
+            "PSModulePath=$env:PSModulePath"
+            exit 1
+          }
+          $m = Get-Module -ListAvailable TrustedSigning | Sort-Object Version -Descending | Select-Object -First 1
+          "TrustedSigning $($m.Version) 준비 ($($m.ModuleBase))"
+      - name: 빌드 (win)
+        if: matrix.name == 'win'
+        working-directory: desktop
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          # 계정·프로필·엔드포인트·게시자는 release-desktop.yml 「빌드 (win)」과 같은 값이다(같은 인증서로 서명한다).
+          WIN_SIGN_ENDPOINT: https://krc.codesigning.azure.net
+          WIN_SIGN_ACCOUNT: lively
+          WIN_SIGN_PROFILE: livelydesktop
+          WIN_SIGN_PUBLISHER: "CN=라이블리, O=라이블리"
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          # configure 는 package.json 의 build.win 에 서명 설정을 끼운다 — QA 설정이 빌드 때 그 package.json 을 읽어 물려받는다.
+          node win-signing.mjs configure
+          npm run icon
+          npx electron-builder --win --publish never --config electron-builder.qa.cjs
+
+      # 설치기와 앱 exe 가 우리 서명 · 타임스탬프를 갖췄는지 본다(win-signing.mjs verify-files — 유효 · 타임스탬프 · 게시자 일치).
+      #  운영의 `verify` 를 쓰지 않는 이유: 그건 release/ 의 `<productName>-Setup-<버전>.exe` 와 app-update.yml 의 게시자 이름
+      #  (다음 업데이트를 받아들이는지)을 본다 — QA 번들은 이름이 고정이고 자동 업데이트가 없어 그 파일이 없다.
+      #  자격이 없으면 건너뛴다(미서명 번들 — 위 「서명 상태」가 경고했다).
+      - name: 서명 유효성 (win)
+        if: matrix.name == 'win'
+        working-directory: desktop
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          WIN_SIGN_PUBLISHER: "CN=라이블리, O=라이블리"
+        run: |
+          if [ -z "${AZURE_CLIENT_ID:-}" ]; then echo "win: 서명 자격 없음 — 무서명 번들이라 서명 검증을 건너뛴다"; exit 0; fi
+          node win-signing.mjs verify-files "release-qa/Lively-QA-Setup.exe" "release-qa/win-unpacked/Lively QA.exe"
+
+      # ★ 번들이 **정말 QA 채널로 뜨는지** 본다 — 채널 칸이 안 실렸거나 앱이 못 읽으면 조용히 운영 값으로 뜬다(이름만 QA 인 운영 앱).
+      #  패키지된 실행 파일을 창 없이(ELECTRON_RUN_AS_NODE) 띄워 패키지 안의 모듈이 읽은 값을 빌드 설정과 대 본다(desktop/verify-qa-bundle.mjs).
+      #  실패하면 올리지 않는다(continue-on-error 금지).
+      - name: 채널 확인 (패키지된 앱)
+        working-directory: desktop
+        run: node verify-qa-bundle.mjs
+
+      # 올릴 파일은 이 잡의 고정 이름 **하나**다 — 폴더를 통째로 넘기지 않는다(다른 산출물이 릴리스에 딸려 가지 않게).
+      - name: 산출물 확인
+        shell: bash
+        working-directory: desktop
+        run: |
+          ls -la release-qa/ || true
+          [ -f "release-qa/${{ matrix.asset }}" ] || { echo "::error::release-qa/${{ matrix.asset }} 가 없다 — electron-builder.qa.cjs 의 고정 이름과 어긋났다"; exit 1; }
+      - name: 아티팩트
+        uses: actions/upload-artifact@v4
+        with:
+          name: lively-desktop-qa-${{ matrix.name }}
+          path: desktop/release-qa/${{ matrix.asset }}
+          if-no-files-found: error
+
+  # 두 OS 가 **다** 나왔을 때만 올린다 — 한쪽만 바꾸면 릴리스 노트의 커밋과 다른 파일이 섞인다.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: desktop-qa-publish     # 굴러가는 릴리스 하나를 두 실행이 동시에 덮지 않게
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lively-desktop-qa-*
+          path: qa-out
+          merge-multiple: true
+      - name: 게시 (사전 릴리스 desktop-qa)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ inputs.ref || github.ref_name }}
+          BUILD_SHA: ${{ needs.build.outputs.sha }}
+          BUILD_VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -la qa-out/
+          for f in Lively-QA-universal.dmg Lively-QA-Setup.exe; do
+            [ -f "qa-out/$f" ] || { echo "::error::qa-out/$f 가 없다"; exit 1; }
+          done
+          notes="ref: ${SOURCE_REF}
+          sha: ${BUILD_SHA}
+          version: ${BUILD_VERSION}
+          built: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --prerelease --latest=false --title "Lively QA (시험용 데스크톱 앱)" --notes "$notes"
+          else
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --notes "$notes"
+          fi
+          gh release upload "$RELEASE_TAG" qa-out/Lively-QA-universal.dmg qa-out/Lively-QA-Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
+          printf '### QA 번들\n\n```\n%s\n```\n' "$notes" >> "$GITHUB_STEP_SUMMARY"

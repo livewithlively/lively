@@ -58,7 +58,7 @@ import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
 import { resolveLogPath, tailText } from "./log-view.mjs";
 import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, staleCleanupPs, staleInstallNote } from "./win-stale-install.mjs";
-import { APP_ID } from "./win-stale-install.mjs";
+import { CHANNEL, isProdChannel, channelHomeEnv, channelTitle, channelTrayItems, channelNodeBlock } from "./channel.mjs";   // #6074 빌드 채널 — 운영 앱 옆에 깔리는 시험용 번들
 import { NOTIFY_DEFAULTS, snapshotSessions, diffSessions, planBanners, bannerFor, pickPersonEvents, planPersonBanners, rememberSeen, streamEvent, parseSse, reconnectDelay, stableStream, SEEN_MAX, keepBanner, wsLabelOf, clickTarget, bannerHome, shouldFollowGateway, sessionHash, personLink, streamUrl, READ_WEB_WORKSPACE_JS } from "./notify.mjs";
 import { enrichPathFromLoginShell } from "./login-path.mjs";
 import { workspaceEnterRequest, workspaceExchange, accountHomeNavigation, accountLoginNavigation, pickWorkspace, parseLastWorkspace } from "./account-workspace.mjs";
@@ -66,6 +66,12 @@ import { AUTO_FOLDERS_FILENAME, wsKeyOf, foldersOf, registeredFolder, addFolder,
 import { execFileSync } from "node:child_process";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/** 이 앱의 식별자(Windows AppUserModelID) — 채널이 정한다(#6074). 운영 번들은 종전 값(package.json build.appId), 시험용 번들은 그 빌드의 appId 다. */
+const APP_ID = CHANNEL.appId;
+// 운영 아닌 채널(시험용 번들 #6074)은 CLI 의 홈을 따로 쓴다 — **여기서 한 번** process.env 에 넣는다. 아래의 LIVELY_DIR(앱이 읽는
+//  토큰 · 주소 · 노드 접속정보)과 앱이 띄우는 모든 자식(CLI · 부트스트랩 — 전부 process.env 를 물려받는다)이 같은 홈을 본다.
+//  운영 번들 · 개발 실행에서는 아무것도 넣지 않는다(channel.mjs channelHomeEnv).
+Object.assign(process.env, channelHomeEnv(process.env, homedir()));
 const LIVELY_DIR = join(process.env.LIVELY_HOME || homedir(), ".lively");
 
 const APP_BOUNDS_FILE = join(LIVELY_DIR, "desktop-app-window.json");   // 워크스페이스 창의 크기·자리(로그인 창은 작고 고정이라 기억하지 않는다)
@@ -304,14 +310,15 @@ function trayImage() {
 function renderTray() {
   if (!tray) return;
   const model = trayMenuModel(state);
-  tray.setToolTip(`라이블리 — ${model[0]?.label ?? ""}`);
+  tray.setToolTip(`${channelTitle("라이블리")} — ${model[0]?.label ?? ""}`);
   // 서브메뉴(알림 #1842)를 위해 재귀로 그린다 — 항목이 submenu 를 가지면 클릭이 아니라 펼침이다.
   const toTemplate = (m) => (m.type === "separator"
     ? { type: "separator" }
     : m.submenu
       ? { label: m.label, enabled: m.enabled !== false, submenu: m.submenu.map(toTemplate) }
       : { label: m.label, type: m.type, checked: m.checked, enabled: m.enabled !== false, click: () => onMenu(m.id) });
-  tray.setContextMenu(Menu.buildFromTemplate(model.map(toTemplate)));
+  //  시험용 번들이면 맨 위에 «어느 서버를 보는 앱인지» 한 줄을 둔다(#6074 — 운영은 빈 목록이다).
+  tray.setContextMenu(Menu.buildFromTemplate([...channelTrayItems(), ...model].map(toTemplate)));
 }
 function onMenu(id) {
   if (id === "open") return showMain();          // 로그인됐으면 워크스페이스 화면, 아니면 로그인 창
@@ -396,6 +403,7 @@ async function checkUpdates() {
     // mac 서명 여부는 런타임에 확실히 알기 어렵다 — 서명된 앱만 통과하는 게이트키퍼 판정을 대신 쓴다.
     macSigned: process.platform !== "darwin" || app.isPackaged && !!process.mas === false && isMacSigned(),
     optOut: process.env[UPDATE_OPT_OUT_ENV],
+    channel: CHANNEL.channel,   // #6074 — 시험용 번들은 자동 업데이트를 하지 않는다(새 번들을 다시 받는다)
   });
   // 왜 안 하는지도 **화면에** 남긴다 — 로그에만 적으면 사용자는 '업데이트가 되는 앱인지'조차 모른다.
   updateNote = updateStatusNote(verdict.reason);
@@ -558,6 +566,9 @@ const anyWindowVisible = () => signinVisible() || appWinVisible();
 /** 감지 — 패키지된 Windows 앱에서만. 실패는 '없음' 으로(감지 못 한다고 앱을 막지 않는다). 5분에 한 번이면 충분하다. */
 async function detectStaleInstall({ force = false } = {}) {
   if (process.platform !== "win32" || !app.isPackaged) return;
+  // 운영 앱만 한다(#6074) — 이 감지는 운영 설치본의 등록(앱 식별자 · 삭제기 이름)을 찾는다. 시험용 번들이 돌리면 옆에 깔린
+  //  **운영 앱**을 «옛 버전» 으로 집어 지우자고 한다. 시험용 번들은 처음부터 현재 사용자 자리에만 깔려 옛 자리가 없다.
+  if (!isProdChannel()) return;
   if (!force && Date.now() - staleCheckedAt < 5 * 60_000) return;
   staleCheckedAt = Date.now();
   const out = await new Promise((resolve) => {
@@ -593,6 +604,7 @@ function repointToSelf() {
  */
 async function cleanupStaleInstall() {
   if (process.platform !== "win32") return { ok: false, error: "Windows 에서만 필요한 작업입니다." };
+  if (!isProdChannel()) return { ok: false, error: "시험용 앱은 옛 설치본을 정리하지 않습니다." };   // detectStaleInstall 과 같은 이유 — 바로가기 · 자동 시작도 운영 앱 것을 건드리지 않는다
   if (!staleInstalls.length) return { ok: false, error: "정리할 옛 설치본이 없습니다." };
   if (running) return { ok: false, error: "작업이 끝난 뒤에 정리합니다." };
   const notes = repointToSelf();
@@ -629,7 +641,7 @@ function showSignIn() {
   if (win && !win.isDestroyed()) { win.show(); win.focus(); return win; }
   win = new BrowserWindow({
     ...frameOptions(process.platform, osTheme()), width: SIGNIN_WINDOW.width, height: SIGNIN_WINDOW.height,
-    resizable: false, maximizable: false, fullscreenable: false, center: true, title: "라이블리", show: false,
+    resizable: false, maximizable: false, fullscreenable: false, center: true, title: channelTitle("라이블리"), show: false,
     backgroundColor: osThemeBg(),   // #1683 — 첫 그림 전 흰 번쩍임 방지(로그인 창은 OS 설정을 따른다)
     autoHideMenuBar: true,   // frameless 에서 메뉴 막대가 남으면 그게 곧 '이상한 바' 다 — Alt 로는 나온다
     webPreferences: {
@@ -650,7 +662,7 @@ function showSignIn() {
 function hideSignIn() { if (win && !win.isDestroyed() && win.isVisible()) hideWindow(win); }
 const send = (ch, payload) => { try { win?.webContents.send(ch, payload); } catch { /* 창 없음 */ } };
 /** 로그인 창이 그릴 것 — 화면 이름 · 사유 · 연결 코드 · 버전뿐이다(세션 · 토큰 · 승인 주소는 싣지 않는다). */
-const signinPayload = () => ({ ...signinView, appVersion: safeAppVersion(), platform: process.platform });
+const signinPayload = () => ({ ...signinView, appVersion: safeAppVersion(), platform: process.platform, channel: CHANNEL.label || null });   // channel = 시험용 번들의 표시(#6074) — 운영은 null
 function setSignin(patch) { signinView = { ...signinView, ...patch }; send(IPC.SIGNIN, signinPayload()); }
 
 // ── 웹 UI 창들에 밀기 (#1838) ───────────────────────────────────────────────
@@ -1220,7 +1232,7 @@ function createAppWindow() {
   {
     const b = loadAppBounds();
     appWin = new BrowserWindow({
-      ...b, ...frameOptions(process.platform, osTheme()), minWidth: APP_WINDOW_MIN.width, minHeight: APP_WINDOW_MIN.height, title: "라이블리", show: false,
+      ...b, ...frameOptions(process.platform, osTheme()), minWidth: APP_WINDOW_MIN.width, minHeight: APP_WINDOW_MIN.height, title: channelTitle("라이블리"), show: false,
       backgroundColor: loadWebBg(),   // #1683 — 지난번 웹 화면의 실제 배경색(테마 선택 반영)으로 시작한다
       autoHideMenuBar: true,   // Windows·Linux: 메뉴 막대를 숨긴다(Alt 로 나온다) — 웹 화면 위에 File/Edit 줄이 얹히면 웹이 아니다
       webPreferences: {
@@ -1743,7 +1755,7 @@ app.on("web-contents-created", (_e, wc) => {
     return {
       action: "allow",
       overrideBrowserWindowOptions: {
-        width: 1100, height: 760, autoHideMenuBar: true, title: "라이블리",
+        width: 1100, height: 760, autoHideMenuBar: true, title: channelTitle("라이블리"),
         ...frameOptions(process.platform, osTheme()),   // 자식 창(터미널 새 창)도 같은 타이틀바 규약 — 섞이면 그게 버그로 보인다
         webPreferences: { preload: WEB_PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: true, webviewTag: true },
       },
@@ -1812,6 +1824,11 @@ async function start(kind, opts, { internal = false, env = {}, onStep = null } =
   if (!cli) return { ok: false, error: cliMissingHelp(state.gatewayUrl) };
   let args;
   try { args = argvFor(kind, opts); } catch (e) { return { ok: false, error: e.message }; }
+  // 시험용 번들(#6074)은 운영 노드가 등록된 컴퓨터에서 노드를 켜고 끄지 않는다 — 노드의 백그라운드 서비스 이름이 운영과 같아
+  //  운영 연결을 끊는다(channel.mjs channelNodeBlock). 운영 번들에서는 늘 null 이다.
+  const prodDir = join(homedir(), ".lively");
+  const blocked = channelNodeBlock(kind, prodDir !== LIVELY_DIR && existsSync(join(prodDir, "node-agent.env")));
+  if (blocked) return { ok: false, error: blocked };
 
   state = { ...state, busy: true };
   running = { kind, handle: null };
@@ -3248,6 +3265,13 @@ app.commandLine.appendSwitch(OCCLUDED_WINDOW_SWITCH);
 // 개발 실행은 진짜 키체인을 쓰지 않는다(#6087 · vault-device keychainSwitchFor 머리말) — 설치한 앱의 열쇠를 묻는 창이 뜨지 않게. 이것도 준비 전에.
 const keychainSwitch = keychainSwitchFor({ packaged: app.isPackaged, platform: process.platform });
 if (keychainSwitch) app.commandLine.appendSwitch(keychainSwitch);
+// 시험용 번들(#6074)의 창은 제목에 표시를 단다 — 페이지가 제목을 바꿔도 남게(작업 표시줄 · 창 목록에서 운영 앱과 가려 본다).
+//  웹 칸의 팝업 창은 뒤에 거는 자기 규칙(surfacePopupTitle — 그 사이트의 주소)이 이긴다. 운영 번들은 아무것도 걸지 않는다.
+if (CHANNEL.label) {
+  app.on("browser-window-created", (_e, w) => {
+    w.on("page-title-updated", (e, title) => { e.preventDefault(); w.setTitle(channelTitle(title)); });
+  });
+}
 function macUpdateStillInstalling() {
   if (process.platform !== "darwin" || !existsSync(MAC_UPDATE_HANDOFF_FILE)) return false;
   let action = "clear";
