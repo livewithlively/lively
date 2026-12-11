@@ -110,6 +110,8 @@ async function PAGE_MAIN() {
       return J({ root: "personal", path: at, items: srv.fs[at] || [] });
     }
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
+    //  연결 세션이 건 물음(session_ask_choice) — 가져오는 중 창이 브라우저 아래에 그린다.
+    if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
     if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
@@ -132,7 +134,7 @@ async function PAGE_MAIN() {
     D.api = {
       start: async (text, o) => { D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); await sleep(20); if (D.mode === "throw") throw new Error("서버가 바빠요"); if (D.mode === "noai") return { ai: false }; return { ai: true, sessionId: D.sid }; },
       session: (h, sid) => { D.session.push(sid); if (D.mode === "nosession") throw new Error("세션 화면 고장"); const n = document.createElement("div"); n.className = "stub-term"; n.dataset.sid = sid; h.replaceChildren(n); return { destroy() { D.sDestroy++; } }; },
-      browser: (h, sid, handoff) => { D.browser.push(sid); const n = document.createElement("div"); n.className = "stub-web"; h.replaceChildren(n); D.handoff = handoff; return { destroy() { D.bDestroy++; } }; },
+      browser: (h, sid, handoff, nav) => { D.browser.push(sid); const n = document.createElement("div"); n.className = "stub-web"; h.replaceChildren(n); D.handoff = handoff; D.nav = nav; return { destroy() { D.bDestroy++; } }; },
       exists: () => D.exists,
     };
     return D;
@@ -218,10 +220,15 @@ async function PAGE_MAIN() {
     srv = base(); return r;
   });
   await step("f3", async () => {
-    srv = base(); const log = await mount("onboarding", { drive: mkDrive() });
+    srv = base(); const log = await mount("onboarding", { drive: mkDrive() }); const n0 = posts(W).length;
     await press(q(".cnh-w-btn"), 300);
+    //  원준 2026-12-11 — 먼저 축하 창. 닫기 전에는 끝내지 않는다(홈 · 영상 0).
+    const cel = document.querySelector('.cnh-celeb');
+    const before = { celeb: cel ? [cel.querySelector('.cnh-celeb-t').textContent, cel.querySelector('.cnh-celeb-go').textContent] : null, posts: posts(W).length - n0, film: !!document.querySelector('.wf-modal') };
+    cel?.querySelector('.cnh-celeb-go')?.click();
+    await sleep(300);
     const film = document.querySelector('.wf-modal');
-    const r = { hash: location.hash, done: log.done, src: film?.querySelector('video')?.getAttribute('src'), oldGuide: !!document.querySelector('.sg-back') };
+    const r = { before, hash: location.hash, done: log.done, src: film?.querySelector('video')?.getAttribute('src'), oldGuide: !!document.querySelector('.sg-back'), celebGone: !document.querySelector('.cnh-celeb') };
     film?.querySelector('.wf-close')?.click();
     return r;
   });
@@ -257,6 +264,43 @@ async function PAGE_MAIN() {
     const troubleT = q(".cnh-trouble").textContent;
     await press(q(".cnh-trouble"), 80); const talk = snap(); talk.troubleT = troubleT; talk.head = vis(".cnh-talk-h"); talk.nowShown = vis(".cnh-now");
     return { modal: m.title, before, start: D.start.slice(), session: D.session.length, browser: D.browser.length, s, turn, late, mini, back, talk, troubleT: talk.troubleT };
+  });
+  //  원준 2026-12-11 — 다 끝나면 끝 칸 하나만(지금 할 일 · [AI에게 물어보기] 는 걷는다) · [닫기] → 처음 설정이면 축하 창 → 홈 · 영상.
+  await step("s5", async () => {
+    const D = mkDrive(); srv = base(); await mount("onboarding", { drive: D }); const n0 = posts(W).length;
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    const mid = { now: vis(".cnh-now"), help: vis(".cnh-help-foot"), end: vis(".cnh-plan-end") };
+    srv.apps = srv.apps.map((a) => a.app === "slack" ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a);
+    window.dispatchEvent(new Event("focus")); await sleep(500);
+    const fin = { name: q(".cnh-sh-name").textContent, now: vis(".cnh-now"), help: vis(".cnh-help-foot"), end: vis(".cnh-plan-end") ? [q(".cnh-plan-end-t").textContent, q(".cnh-plan-end-s").textContent] : null,
+      allDoneTimes: (q(".cnh-sheet").innerText.match(/가져왔어요/g) || []).length, posts: posts(W).length - n0 };
+    await press(q(".cnh-plan-fin"), 150);
+    const cel = document.querySelector(".cnh-celeb"); const celeb = cel ? cel.querySelector(".cnh-celeb-t").textContent : null;
+    const mid2 = { posts: posts(W).length - n0, hash: location.hash };
+    cel?.querySelector(".cnh-celeb-go")?.click(); await sleep(300);
+    const film = document.querySelector(".wf-modal");
+    const r = { mid, fin, celeb, mid2, after: { posts: posts(W).length - n0, hash: location.hash, film: !!film, sheet: vis(".cnh-sheet") } };
+    film?.querySelector(".wf-close")?.click();
+    srv = base(); return r;
+  });
+  //  다음 앱으로 넘어갔는데 브라우저에 앞 앱의 끝 화면이 남았다(원준 2026-12-11) — 덮는 판 · 새 주소가 오면 걷힌다.
+  //  AI 가 물음을 걸면(session_ask_choice) 대화창이 아니라 브라우저 아래에 고르는 칸이 뜨고 내 차례가 된다.
+  await step("s6", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 260);
+    const cov = () => (vis(".cnh-web-cover") ? q(".cnh-cover-t").textContent : null);
+    const blank = cov();
+    D.nav("https://slack.com/signin"); await sleep(40); const page = cov();
+    srv.apps = srv.apps.map((a) => a.app === "slack" ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a);
+    D.nav("https://w.example.test/ui/?slack=ok#/connect/slack"); await sleep(40); const same = cov();
+    window.dispatchEvent(new Event("focus")); await sleep(500);
+    const next = { name: q(".cnh-sh-name").textContent, cover: cov(), stage: q(".cnh-web-frame").dataset.cover };
+    D.nav("https://api.notion.com/v1/oauth/authorize?x=1"); await sleep(40); const gone = cov();
+    srv.asks = [{ id: "a1", kind: "choice", kind_label: "고르기", title: "어느 페이지?", session_id: "box-1", status: "open", created_at: "2026-12-11T00:00:00Z", resolved_at: null, result: null,
+      payload: { question: "어느 노션 페이지를 가져올까요?", options: [{ id: "all", label: "전부" }, { id: "team", label: "팀 위키" }], allow_other: true } }];
+    await mount("normal", { drive: D, keepRun: true }); await press(q(".cnh-qbar"), 400);
+    const ask = { dock: vis(".cnh-ask"), q: q(".cnh-ask")?.innerText.includes("어느 노션 페이지를 가져올까요?"), now: q(".cnh-now").dataset.who, nowT: q(".cnh-now-t").textContent, who: q(".cnh-sheet").dataset.who, term: vis(".cnh-term"), cover: cov() };
+    srv = base(); return { blank, page, same, next, gone, ask };
   });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -444,8 +488,8 @@ t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그�
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
   assert.deepEqual(got("f2"), { kind: "home", modal: "자료 정리 승인이 남았어요", posts: 0 });
 });
-t("F3 ★ AI 연결 후 [홈으로] → 구 안내 없이 온보딩 영상(기초)", () => {
-  assert.deepEqual(got("f3"), { hash: '#/', done: 1, src: 'media/welcome-film.mp4', oldGuide: false });
+t("F3 ★ AI 연결 후 [홈으로] → 축하 창 → [닫기] → 구 안내 없이 홈 · 온보딩 영상(기초)", () => {
+  assert.deepEqual(got("f3"), { before: { celeb: ["환영해요! 준비를 모두 마쳤어요", "닫기"], posts: 0, film: false }, hash: '#/', done: 1, src: 'media/welcome-film.mp4', oldGuide: false, celebGone: true });
 });
 
 t("S1 ★ 칸을 눌러 여러 개 고른다 — 아래 띠 · 풀기 · 선택 해제", () => {
@@ -476,6 +520,21 @@ t("S2 ★ 가져오기 → 덮는 창 · 목록은 그대로 · 하나씩 · 내
   assert.ok(r.back.sheet && r.back.qbar === null);
   //  [AI에게 물어보기] — 왼쪽이 AI 와의 대화로 바뀐다(머리 «문제 해결 · AI와 대화», 지금 할 일 · 차례는 접힌다)
   assert.deepEqual([r.talk.sheet.term, r.talk.head, r.talk.nowShown], [true, true, false]);
+});
+t("S5 ★ 다 끝나면 끝 칸 하나 · 지금 할 일 · [AI에게 물어보기] 걷힘 → [닫기] → 축하 창 → [닫기] → 홈 · 영상", () => {
+  assert.deepEqual(got("s5"), {
+    mid: { now: true, help: true, end: false },
+    fin: { name: "가져오기 완료", now: false, help: false, end: ["다 가져왔어요", "가져온 자료는 AI가 정리해 둘게요."], allDoneTimes: 1, posts: 0 },
+    celeb: "환영해요! 준비를 모두 마쳤어요", mid2: { posts: 0, hash: "#/welcome" },
+    after: { posts: 1, hash: "#/", film: true, sheet: false },
+  });
+});
+t("S6 ★ 빈 탭 · 앞 앱의 끝 화면은 덮는다 · 새 주소면 걷는다 · AI 물음은 브라우저 아래에(대화창 아님)", () => {
+  assert.deepEqual(got("s6"), {
+    blank: "슬랙 여는 중이에요", page: null, same: "슬랙 연결을 확인하고 있어요",
+    next: { name: "노션", cover: "노션 여는 중이에요", stage: "true" }, gone: null,
+    ask: { dock: true, q: true, now: "me", nowT: "노션 — 골라 주세요", who: "me", term: false, cover: null },
+  });
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");
