@@ -12,7 +12,10 @@
 //     카테고리 붙이기 레인은 org_classifier_seen × knowledge_category(mapped_by='llm').
 //  목록(org_auto_runs)은 **수치만** 준다 — 제목을 싣지 않으니 가시성 판정이 필요 없다(org_connector_runs 가 이미 주는 수준).
 //  제목은 한 건을 펼칠 때(org_auto_run_detail) 자료·지식 가시성 술어를 **그대로** 태워서만 준다(#1291 — 잠긴 것은 세지도 않는다).
+//  #6111 실행 기록 — 증류 배치마다 판이 끝날 때 스트림에서 잰 토큰 · 비용 · 왕복 · 도구 호출(org_task.result.metrics, node/run-metrics.ts)을
+//   목록 줄(usage 요약) · 한 건 펼치기(도구별 내역) · 날짜별 합계(날짜별 · 레인별 합)에 싣는다. 원문은 없다(수 · 도구 이름뿐).
 import { failReason } from "../../org/store/run-fail-reason.js";
+import { sanitizeRunMetrics, type RunMetrics, type ToolTally } from "../../node/run-metrics.js";
 import type { Capability } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
@@ -34,7 +37,24 @@ type AutoRunRow = {
   inserted: number; updated: number; read: number | null;
   /** 걸린 시간(초) — 끝나지 않았으면 null. */
   duration_sec: number | null;
+  /** #6111 증류 배치의 실행 기록 요약 — 기록 없음(옛 판 · 끝나지 않음 · 시간 상한으로 닫힘)이면 null. 수집 줄엔 칸이 없다. */
+  usage?: RunUsage | null;
 };
+/** 실행 기록(#6111)의 줄 요약 — 토큰 네 종류 · 비용 · 왕복 · 도구 호출. 도구별 내역은 org_auto_run_detail 에서. */
+type RunUsage = {
+  model: string | null; input: number | null; output: number | null; cache_write: number | null; cache_read: number | null;
+  cost_usd: number | null; api_calls: number | null; turns: number | null; tool_calls: number; tool_errors: number;
+  /** 합계의 출처(run-metrics totals_from) — messages 면 출력 토큰이 모자랄 수 있다. */
+  totals_from: RunMetrics["totals_from"];
+  /** 판이 받은 도구 수(기본 · MCP)와 하네스 판 — 도구를 좁힌 변경(#6114)이 먹혔는지 줄마다 본다. 모르면 null. */
+  tools_offered: { builtin: number; mcp: number } | null;
+  harness_version: string | null;
+};
+const usageOf = (m: RunMetrics | null): RunUsage | null => (m ? {
+  model: m.model, input: m.input_tokens, output: m.output_tokens, cache_write: m.cache_creation_tokens, cache_read: m.cache_read_tokens,
+  cost_usd: m.cost_usd, api_calls: m.api_calls, turns: m.turns, tool_calls: m.tool_calls, tool_errors: m.tool_errors, totals_from: m.totals_from,
+  tools_offered: m.tools_offered ?? null, harness_version: m.harness_version ?? null,
+} : null);
 const durSec = (a: unknown, b: unknown): number | null => (a && b ? Math.max(0, Math.round((new Date(b as string).getTime() - new Date(a as string).getTime()) / 1000)) : null);
 const isChanged = (r: AutoRunRow): boolean => r.status === "error" || r.status === "canceled" || r.inserted + r.updated > 0;
 
@@ -86,12 +106,17 @@ async function collectorRuns(since: Date, until: Date, limit = MAX_COLLECT): Pro
 
 /** 증류 배치(작업 상자) — 레인 key 로 증류기·카테고리 붙이기 증류기를 찾는다. 점검·지도 등 다른 크론 작업은 뺀다. */
 async function distillRuns(since: Date, until: Date): Promise<AutoRunRow[]> {
+  return (await distillRunsWithMetrics(since, until)).rows;
+}
+/** distillRuns + 줄마다 실행 기록 전체(도구별 내역 포함 — 날짜별 합계가 레인별 도구 합을 낸다). 목록 줄에는 요약(usage)만 싣는다. */
+async function distillRunsWithMetrics(since: Date, until: Date): Promise<{ rows: AutoRunRow[]; metrics: Map<number, RunMetrics> }> {
+  const metrics = new Map<number, RunMetrics>();
   const t = await itemsPool.query(
-    `SELECT id, requester_session, status, created_at, started_at, finished_at, error
+    `SELECT id, requester_session, status, created_at, started_at, finished_at, error, result->'metrics' AS metrics
        FROM org_task
       WHERE created_at >= $1 AND created_at < $2 AND requester_session LIKE 'cron:%#%'
       ORDER BY created_at DESC LIMIT ${MAX_TASKS}`, [since, until]);
-  if (!t.rows.length) return [];
+  if (!t.rows.length) return { rows: [], metrics };
   const [ds, cs] = await Promise.all([
     itemsPool.query(`SELECT id, key, label FROM org_distiller`),
     itemsPool.query(`SELECT id, key, label FROM org_classifier`),
@@ -107,7 +132,7 @@ async function distillRuns(since: Date, until: Date): Promise<AutoRunRow[]> {
     const m = isCat ? cByKey.get(key) : dByKey.get(key);
     if (m) tasks.push({ row, lane: isCat ? "category" : "source", m });
   }
-  if (!tasks.length) return [];
+  if (!tasks.length) return { rows: [], metrics };
   const srcIds = tasks.filter((x) => x.lane === "source").map((x) => Number(x.row.id));
   const catIds = tasks.filter((x) => x.lane === "category").map((x) => Number(x.row.id));
   const [srcRead, srcMade, catRead, catMade] = await Promise.all([
@@ -137,10 +162,12 @@ async function distillRuns(since: Date, until: Date): Promise<AutoRunRow[]> {
   const byTask = (q: any, col = "n") => new Map(((q?.rows || []) as any[]).map((x) => [Number(x.task_id), x[col] ?? x]));
   const sRead = byTask(srcRead), cRead = byTask(catRead), cMade = byTask(catMade);
   const sMade = new Map(((srcMade?.rows || []) as any[]).map((x) => [Number(x.task_id), x]));
-  return tasks.map(({ row, lane, m }) => {
+  const rows = tasks.map(({ row, lane, m }) => {
     const id = Number(row.id);
     const made = sMade.get(id) as any;
     const st = String(row.status);
+    const mt = sanitizeRunMetrics(row.metrics);
+    if (mt) metrics.set(id, mt);
     return {
       key: "d" + id, kind: "d" as const, id, machine_id: (lane === "category" ? "cat:" : "src:") + m.id,
       name: lane === "category" ? "카테고리 붙이기 · " + String(m.label || m.key) : String(m.label || m.key),
@@ -153,8 +180,10 @@ async function distillRuns(since: Date, until: Date): Promise<AutoRunRow[]> {
       updated: lane === "category" ? Number(cMade.get(id) || 0) : Number(made?.updated || 0),
       read: Number((lane === "category" ? cRead : sRead).get(id) || 0),
       duration_sec: durSec(row.started_at, row.finished_at),
+      usage: usageOf(mt),
     };
   });
+  return { rows, metrics };
 }
 
 /** 한 건 펼치기 — 수집: 그 실행이 넣은/바꾼 자료·지식 / 증류: 그 배치가 만든·고친 지식(가시성 술어 그대로). */
@@ -163,7 +192,7 @@ type RunItem = { tag: "new" | "mod"; title: string; where: string | null; href: 
 //  종전 #/knowledge/<이름> 은 WIKI 의 하위 화면 자리(new · review · sources …)라, 모르는 이름이면 WIKI 첫 화면으로 떨어졌다
 //  (원준 2026-10-30: "자동 실행 기록에서 새 지식을 누르면 그 지식이 아니라 위키 첫 페이지로 간다").
 const knowledgeHref = (name: string): string => "#/k/" + encodeURIComponent(name).replace(/\(/g, "%28").replace(/\)/g, "%29");
-type RunDetail = { items: RunItem[]; log?: string | null; summary?: string | null };
+type RunDetail = { items: RunItem[]; log?: string | null; summary?: string | null; usage?: RunMetrics | null };
 async function runDetail(kind: string, id: number, user: LivelyUser): Promise<RunDetail> {
   const viewer = viewerOf(user);
   const items: RunItem[] = [];
@@ -207,7 +236,7 @@ async function runDetail(kind: string, id: number, user: LivelyUser): Promise<Ru
     }
     return { items, log };
   }
-  const t = await itemsPool.query(`SELECT id, requester, requester_session, created_at, started_at, finished_at, left(result->>'summary', 2000) AS summary FROM org_task WHERE id = $1`, [id]);
+  const t = await itemsPool.query(`SELECT id, requester, requester_session, created_at, started_at, finished_at, left(result->>'summary', 2000) AS summary, result->'metrics' AS metrics FROM org_task WHERE id = $1`, [id]);
   const task = t.rows[0] as any;
   if (!task) throw new HttpError(404, "그 실행이 없습니다");
   //  그 배치 AI 의 마지막 말(요약)은 읽은 자료 내용을 담을 수 있다 — 자료 가시성을 우회하지 않도록 관리자·그 레인의 실행 계정에게만.
@@ -233,11 +262,69 @@ async function runDetail(kind: string, id: number, user: LivelyUser): Promise<Ru
   for (const x of r.rows as any[]) {
     items.push({ tag: x.is_new ? "new" : "mod", title: String(x.title || x.name), where: x.where_ ? String(x.where_) : null, href: knowledgeHref(x.name) });
   }
-  return { items, summary };
+  //  #6111 실행 기록 전체(도구별 호출 · 오류 · 결과 글자 수) — 수와 도구 이름뿐이라 요약(summary)과 달리 가리지 않는다.
+  return { items, summary, usage: sanitizeRunMetrics(task.metrics) };
 }
 
 type DayKind = { runs: number; failed: number; inserted: number; updated: number; read: number };
 type DayRow = { day: string; c: DayKind; d: DayKind };
+
+/** #6111 실행 기록 합 — runs = 배치 수 · measured = 그중 실행 기록이 있는 배치 수(토큰 · 비용 · 왕복 · 도구 칸은 이 배치들의 합) ·
+ *  duration_sec = 끝난 배치 전부의 걸린 시간 합(org_task 시각 — 기록 유무와 무관). */
+type UsageSum = {
+  runs: number; measured: number; input: number; output: number; cache_write: number; cache_read: number; cost_usd: number;
+  api_calls: number; turns: number; tool_calls: number; tool_errors: number; duration_sec: number;
+};
+export type UsageRollup = {
+  by_day: Array<{ day: string } & UsageSum>;
+  by_lane: Array<{ machine_id: string; name: string; lane: "source" | "category" | null; tools: Record<string, ToolTally> } & UsageSum>;
+};
+const zeroUsage = (): UsageSum => ({ runs: 0, measured: 0, input: 0, output: 0, cache_write: 0, cache_read: 0, cost_usd: 0, api_calls: 0, turns: 0, tool_calls: 0, tool_errors: 0, duration_sec: 0 });
+function addUsage(u: UsageSum, duration: number | null, m: RunMetrics | undefined): void {
+  u.runs++;
+  u.duration_sec += duration ?? 0;
+  if (!m) return;
+  u.measured++;
+  u.input += m.input_tokens ?? 0; u.output += m.output_tokens ?? 0;
+  u.cache_write += m.cache_creation_tokens ?? 0; u.cache_read += m.cache_read_tokens ?? 0;
+  u.cost_usd += m.cost_usd ?? 0; u.api_calls += m.api_calls ?? 0; u.turns += m.turns ?? 0;
+  u.tool_calls += m.tool_calls; u.tool_errors += m.tool_errors;
+}
+const roundCost = <T extends { cost_usd: number }>(x: T): T => ({ ...x, cost_usd: Math.round(x.cost_usd * 10000) / 10000 });
+
+/**
+ * 증류 배치의 실행 기록을 날짜별 · 레인(증류기)별로 합친다(#6111 — «증류기별 · 날짜별로 합쳐 볼 수 있다»). 순수 함수.
+ *  레인별 합에는 도구 이름별 호출 · 오류 · 결과 글자 수도 더한다 — 어느 도구를 실제로 부르는지(#6114)를 기록으로 본다.
+ *  dayOf = 보는 사람의 시간대로 날짜를 가르는 함수(dailyRuns 의 fmt 와 같은 것).
+ */
+export function usageRollup(
+  rows: ReadonlyArray<Pick<AutoRunRow, "id" | "machine_id" | "name" | "lane" | "started_at" | "duration_sec">>,
+  metrics: ReadonlyMap<number, RunMetrics>, dayOf: (iso: string) => string,
+): UsageRollup {
+  const days = new Map<string, UsageSum>();
+  const lanes = new Map<string, { machine_id: string; name: string; lane: "source" | "category" | null; sum: UsageSum; tools: Map<string, ToolTally> }>();
+  for (const r of rows) {
+    const m = metrics.get(r.id);
+    const day = dayOf(r.started_at);
+    let du = days.get(day);
+    if (!du) { du = zeroUsage(); days.set(day, du); }
+    addUsage(du, r.duration_sec, m);
+    let ln = lanes.get(r.machine_id);
+    if (!ln) { ln = { machine_id: r.machine_id, name: r.name, lane: r.lane, sum: zeroUsage(), tools: new Map() }; lanes.set(r.machine_id, ln); }
+    addUsage(ln.sum, r.duration_sec, m);
+    for (const [name, t] of Object.entries(m?.tools ?? {})) {
+      const acc = ln.tools.get(name) ?? { calls: 0, errors: 0, result_chars: 0 };
+      acc.calls += t.calls; acc.errors += t.errors; acc.result_chars += t.result_chars;
+      ln.tools.set(name, acc);
+    }
+  }
+  return {
+    by_day: [...days].sort((a, b) => a[0].localeCompare(b[0])).map(([day, u]) => roundCost({ day, ...u })),
+    by_lane: [...lanes.values()].sort((a, b) => b.sum.runs - a.sum.runs || a.machine_id.localeCompare(b.machine_id))
+      .map((l) => roundCost({ machine_id: l.machine_id, name: l.name, lane: l.lane, ...l.sum,
+        tools: Object.fromEntries([...l.tools].sort((a, b) => b[1].calls - a[1].calls)) })),
+  };
+}
 
 /**
  * 날짜별 합계 — 7일·30일 그래프와 목록 페이지의 요약줄(#4135 3판). 실행 수천 건을 다 내려보내지 않는다.
@@ -246,8 +333,8 @@ type DayRow = { day: string; c: DayKind; d: DayKind };
  *  같은 계열 두 수집기가 겹쳐 돈 구간도 한 번만 센다). 증류 배치는 하루 수십 건이라 줄 단위(distillRuns)를 받아 JS 에서 묶는다.
  *  날짜 경계는 보는 사람의 시간대(tz) — 자정이 사람마다 다르다.
  */
-async function dailyRuns(since: Date, until: Date, tz: string): Promise<{ days: DayRow[]; machines: Array<{ id: string; kind: "c" | "d"; name: string; system: string | null }>; recent: AutoRunRow[] }> {
-  const [cr, au, ms, d] = await Promise.all([
+async function dailyRuns(since: Date, until: Date, tz: string): Promise<{ days: DayRow[]; machines: Array<{ id: string; kind: "c" | "d"; name: string; system: string | null }>; recent: AutoRunRow[]; usage: UsageRollup }> {
+  const [cr, au, ms, dm] = await Promise.all([
     itemsPool.query(
       `SELECT to_char((started_at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS day, count(*)::int AS runs,
               count(*) FILTER (WHERE status IN ('error','canceled'))::int AS failed
@@ -264,8 +351,9 @@ async function dailyRuns(since: Date, until: Date, tz: string): Promise<{ days: 
       `SELECT DISTINCT r.collector_id, r.system, c.label, c.key
          FROM connector_run r LEFT JOIN org_collector c ON c.id = r.collector_id
         WHERE r.started_at >= $1 AND r.started_at < $2`, [since, until]),
-    distillRuns(since, until),
+    distillRunsWithMetrics(since, until),
   ]);
+  const d = dm.rows;
   const zero = (): DayKind => ({ runs: 0, failed: 0, inserted: 0, updated: 0, read: 0 });
   const days = new Map<string, DayRow>();
   const at = (day: string): DayRow => { let r = days.get(day); if (!r) { r = { day, c: zero(), d: zero() }; days.set(day, r); } return r; };
@@ -286,7 +374,8 @@ async function dailyRuns(since: Date, until: Date, tz: string): Promise<{ days: 
   const rc = await collectorRuns(recentSince, until, 3000);
   const changedAll = [...rc, ...d].filter(isChanged).sort((a, b) => b.started_at.localeCompare(a.started_at));
   const recent = bothKinds(changedAll, 5);
-  return { days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), machines: dedupeMachines(machines), recent };
+  const usage = usageRollup(d, dm.metrics, (iso) => fmt.format(new Date(iso)));
+  return { days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)), machines: dedupeMachines(machines), recent, usage };
 }
 /**
  * 앞에서 n 줄을 고르되 두 기계(수집 · 증류)가 다 서게 — 없는 쪽에 바뀐 실행이 있으면 그 최신 것이 다른 쪽의 가장 오래된 줄 자리를 받는다.
@@ -315,7 +404,8 @@ export const autoRunsCapabilities: Capability[] = [
   restWork("org_auto_runs", "자동 실행 기록(수집·증류)",
     "since~until(ISO, 기본 최근 24시간 · 창은 최대 3일 · 최근 31일 안) 의 자동 실행 — 수집기 실행(connector_run)과 증류기·카테고리 붙이기 배치(org_task) 한 줄씩. " +
     "줄마다 inserted(수집: 새로 들어온 자료·지식 / 증류: 새 지식) · updated(수집: 내용이 바뀐 것 / 증류: 고친 지식 · 카테고리 붙인 수) · read(증류가 읽은 수) · duration_sec. " +
-    "제목은 org_auto_run_detail, 7일·30일 합계는 org_auto_runs_daily.",
+    "증류 줄의 usage = 그 배치의 실행 기록(토큰 input·output·cache_write·cache_read · cost_usd · api_calls(모델 왕복) · turns · tool_calls · tool_errors · model) — 기록이 없는 배치(옛 판 · 끝나지 않음 · 시간 상한)는 null. " +
+    "제목·도구별 내역은 org_auto_run_detail, 7일·30일 합계는 org_auto_runs_daily.",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs"], parse: (req) => ({
       since: req.query?.since ? String(req.query.since) : undefined, until: req.query?.until ? String(req.query.until) : undefined,
     }) }],
@@ -329,7 +419,8 @@ export const autoRunsCapabilities: Capability[] = [
     }, false),
   restWork("org_auto_runs_daily", "자동 실행 날짜별 합계",
     "since~until(ISO, 창 최대 31일) 을 보는 사람의 시간대(tz, IANA 예 Asia/Seoul)로 하루씩 묶은 합계 — 날마다 수집·증류 각각 runs · failed · inserted · updated · read. " +
-    "machines(그 창에 돈 수집기·증류기) · recent(최근 바뀐 실행 다섯, org_auto_runs 줄 모양)를 함께 준다.",
+    "machines(그 창에 돈 수집기·증류기) · recent(최근 바뀐 실행 다섯, org_auto_runs 줄 모양)를 함께 준다. " +
+    "usage = 증류 배치 실행 기록의 합 — by_day(날짜별) · by_lane(증류기별, 도구 이름별 호출·오류·결과 글자 수 포함). measured 는 실행 기록이 있는 배치 수(토큰·비용·왕복·도구 칸은 그 배치들의 합).",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs/daily"], parse: (req) => ({
       since: req.query?.since ? String(req.query.since) : undefined, until: req.query?.until ? String(req.query.until) : undefined,
       tz: req.query?.tz ? String(req.query.tz) : undefined,
@@ -345,7 +436,7 @@ export const autoRunsCapabilities: Capability[] = [
     }, false),
   restWork("org_auto_run_detail", "자동 실행 한 건 — 무엇이 바뀌었나",
     "kind=c(수집 실행 id) · kind=d(증류 배치 = 작업 id). 수집은 그 실행이 새로 넣거나 바꾼 자료·지식과 로그 끝부분, 증류는 그 배치가 만들거나 고친 지식(카테고리 붙이기는 붙인 칸)과 " +
-    "배치 AI 의 마지막 말(관리자·그 레인의 실행 계정에게만). 보는 사람의 공개범위로 거른다 — 못 보는 것은 목록에 없다.",
+    "배치 AI 의 마지막 말(관리자·그 레인의 실행 계정에게만) · usage(실행 기록 전체 — 토큰 네 종류 · 비용 · 시간 · 왕복 · 도구 이름별 호출·오류·결과 글자 수). 보는 사람의 공개범위로 거른다 — 못 보는 것은 목록에 없다.",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs/:kind/:id"], parse: (req) => ({ kind: String(req.params?.kind || ""), id: Number(req.params?.id) }) }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const kind = String(input.kind || "");

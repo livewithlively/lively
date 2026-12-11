@@ -552,7 +552,7 @@ function connect(): void {
         const out = await checkTask(w).catch(() => null);
         if (!out) continue;
         trackedTasks.delete(w.taskId);
-        ws.send(JSON.stringify({ t: "taskdone", taskId: out.taskId, ok: out.ok, exit: out.exit, summary: out.summary, error: out.error, sessionId: w.sessionId } satisfies NodeToGwMsg));
+        ws.send(JSON.stringify({ t: "taskdone", taskId: out.taskId, ok: out.ok, exit: out.exit, summary: out.summary, error: out.error, metrics: out.metrics ?? undefined, sessionId: w.sessionId } satisfies NodeToGwMsg));
       }
     } catch (err) {
       // 다음 주기에 재시도 — 조용히 삼키면 배치 불가 원인을 못 찾는다(e2e 교훈: freemem 과소보고 진단 지연).

@@ -28,6 +28,7 @@ import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
 import { memAvailableMb } from "../ops/host-mem.js"; // #1059 공용 메모리 지표(백필 게이트와 단일 소스)
+import { tryRunMetrics, type RunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출)
 
 const execFileAsync = promisify(execFile);
 
@@ -689,7 +690,8 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
 //  구 레코드(값 없음)는 claude 로 본다 — 그때는 claude 전용이었으므로 그게 사실이다.
 //  osUser — 작업 폴더를 읽을 경계. 격리 사용자면 넘긴다(저장소 분리 배포에선 게이트웨이가 그 폴더를 직접 못 본다).
 export interface TaskWatch { taskId: number; sessionId: string; taskDir: string; harness?: string; osUser?: string | null }
-export interface TaskOutcome { taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string }
+//  metrics(#6111) — 스트림에서 잰 실행 기록(토큰 · 비용 · 왕복 · 도구 호출). 못 쟀으면 null, 구 노드는 칸 자체가 없다.
+export interface TaskOutcome { taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: RunMetrics | null }
 
 export const SUMMARY_CAP = 8 * 1024;
 
@@ -721,9 +723,11 @@ export async function checkTask(w: TaskWatch): Promise<TaskOutcome | null> {
   ]).catch(() => ({} as Record<string, TaskRead | null>));   // 결과 없음 — 종결 판정은 이미 섰다
   const stream = rest.stream ? rest.stream.buf.toString("utf8") : "";
   const summary = extractResult(stream, w.harness).slice(0, SUMMARY_CAP);
-  if (code === 0) return { taskId: w.taskId, ok: true, exit: code, summary };
+  //  #6111 실행 기록 — 이미 끝까지 읽은 스트림에서 같이 잰다. 던지지 않는다(못 재면 null).
+  const metrics = tryRunMetrics(stream, w.harness);
+  if (code === 0) return { taskId: w.taskId, ok: true, exit: code, summary, metrics };
   const err = rest.stderr ? rest.stderr.buf.toString("utf8").slice(-2048) : "";
-  return { taskId: w.taskId, ok: false, exit: code, summary, error: err || `exit=${exitRaw}` };
+  return { taskId: w.taskId, ok: false, exit: code, summary, error: err || `exit=${exitRaw}`, metrics };
 }
 
 /** buf 끝에서 잘린 UTF-8 문자(멀티바이트 선두만 있고 뒤가 안 온 것)를 뺀 길이. 온전하면 buf.length.

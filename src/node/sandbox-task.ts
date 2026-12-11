@@ -24,6 +24,7 @@ import {
   type RunTaskInput, type RunTaskResult, type TaskOutcome,
 } from "./tasks.js";
 import { sessionPrefix } from "../terminal/terminal-sessions.js";
+import { tryRunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록 — 성공한 판은 폴더째 치워지므로 끝나는 이 자리가 유일한 기회다
 
 // ── 자리 ────────────────────────────────────────────────────────────────────
 /** op 소켓 — lvly-cloud `lvly-task-op.socket` 의 ListenStream 과 같은 값(root:lvly-gw 0660). */
@@ -467,10 +468,13 @@ export async function checkSandboxTask(
     { key: "stream", path: path.join(w.taskDir, "stream.jsonl"), max: 64 * 1024 * 1024 },
     { key: "stderr", path: path.join(w.taskDir, "stderr.log"), max: 16 * 1024, tail: true },
   ]).catch(() => ({} as Record<string, { buf: Buffer } | null>));
-  const summary = extractResult(rest.stream ? rest.stream.buf.toString("utf8") : "", w.harness ?? undefined).slice(0, SUMMARY_CAP);
-  if (v.ok) return { taskId: w.taskId, ok: true, exit: v.exit, summary };
+  const stream = rest.stream ? rest.stream.buf.toString("utf8") : "";
+  const summary = extractResult(stream, w.harness ?? undefined).slice(0, SUMMARY_CAP);
+  //  #6111 — 판 안 끝 줄(lvly_task_end)은 claude·codex 규칙이 알아보지 못하는 줄이라 건너뛴다. 던지지 않는다(못 재면 null).
+  const metrics = tryRunMetrics(stream, w.harness ?? undefined);
+  if (v.ok) return { taskId: w.taskId, ok: true, exit: v.exit, summary, metrics };
   const stderr = rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "";
-  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — ") };
+  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — "), metrics };
 }
 
 /** 판을 멈춘다(비대기). `gone` 은 «멈추라고 전했다». 못 닿았으면 false — 회수기가 다시 본다. */
