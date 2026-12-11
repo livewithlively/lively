@@ -19,7 +19,7 @@ let pass = 0;
 const ok = (cond, name, detail = "") => { assert.ok(cond, `${name}${detail ? " — " + detail : ""}`); pass++; console.log(`ok  ${name}`); };
 const tmp = mkdtempSync(path.join(tmpdir(), "outbox-typed-"));
 try {
-  execFileSync(path.join(distRoot, "node_modules/.bin/tsc"),
+  execFileSync(path.join(distRoot, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/outbox-echo.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { promptHead, PROMPT_HEAD } = await import(pathToFileURL(path.join(tmp, "outbox-echo.js")).href);

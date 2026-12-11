@@ -24,7 +24,7 @@ const show = (v) => JSON.stringify(v);
 
 const tmp = mkdtempSync(path.join(tmpdir(), "restore-force-"));
 try {
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/restore-force.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const lib = await import(path.join(tmp, "restore-force.js"));
@@ -70,7 +70,7 @@ try {
   ok(lib.RESTORE_FORCE_LABEL === "강제로 되살리기", "P10e 버튼 글자는 서버 안내 문구가 지목하는 그 이름이다");
 
   // ── E — HttpError 구조화 본문이 응답에 실린다 ───────────────────────────
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "src/http-error.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { HttpError } = await import(path.join(tmp, "http-error.js"));

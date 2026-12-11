@@ -34,7 +34,7 @@ const ok = (cond, name, why = "") => { if (cond) { pass++; console.log(`ok  ${na
 let lib = null;
 try {
   const out = mkdtempSync(path.join(tmpdir(), "proj-none-"));
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/proj-none.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "ignore" });
   lib = await import(path.join(out, "proj-none.js"));
 } catch { /* 아래 V0 가 빨간불 */ }

@@ -16,7 +16,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.PANE_TABS_SRC || path.join(root, "web/lib/pane-tabs.ts");
 const out = mkdtempSync(path.join(tmpdir(), "pane-tabs-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const L = await import(path.join(out, path.basename(SRC).replace(/\.ts$/, ".js")));

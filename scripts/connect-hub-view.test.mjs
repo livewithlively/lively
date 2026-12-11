@@ -58,7 +58,7 @@ const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "connect-hub-view-"));
 let M = null;
 try {
-  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/.bin/tsc"),
+  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/connect-hub-view.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
     { stdio: "pipe" });
   M = await import(path.join(out, "connect-hub-view.js"));

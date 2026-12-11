@@ -25,7 +25,7 @@ const LOGINS = strip(readFileSync(path.join(root, "web/me-logins.ts"), "utf8"));
 
 // connect-axes 는 순수 모듈 — 그대로 컴파일해 규약 자체를 돌려 본다.
 const out = mkdtempSync(path.join(tmpdir(), "ob-gsoon-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/connect-axes.ts"), "--rootDir", path.join(root, "web"),
    "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
 const { catalogSoon } = await import(path.join(out, "lib/connect-axes.js"));

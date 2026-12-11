@@ -10,13 +10,13 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node --max-old-space-size=2000 node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/build-web.mjs && tsc -p web/standalone/tsconfig.json && node scripts/build-node-agent.mjs && node scripts/build-standalone.mjs && node scripts/stamp-assets.mjs",
+    "build": "node node_modules/typescript-native/bin/tsc -p tsconfig.json && node scripts/build-web.mjs && node node_modules/typescript-native/bin/tsc -p web/standalone/tsconfig.json && node scripts/build-node-agent.mjs && node scripts/build-standalone.mjs && node scripts/stamp-assets.mjs",
     "build:web": "node scripts/build-web.mjs",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "typecheck": "tsc --noEmit && npm run typecheck:web && npm run typecheck:standalone",
-    "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
-    "typecheck:standalone": "tsc -p web/standalone/tsconfig.json --noEmit",
+    "typecheck": "node node_modules/typescript-native/bin/tsc --noEmit && npm run typecheck:web && npm run typecheck:standalone",
+    "typecheck:web": "node node_modules/typescript-native/bin/tsc -p web/tsconfig.json --noEmit",
+    "typecheck:standalone": "node node_modules/typescript-native/bin/tsc -p web/standalone/tsconfig.json --noEmit",
     "test": "node scripts/run-tests.mjs --build",
     "test:itest": "node scripts/run-tests.mjs --build --itest",
     "test:ci": "node scripts/run-tests.mjs --build -j 4 --budget=45",
@@ -54,6 +54,7 @@
     "esbuild": "^0.28.0",
     "mermaid": "11.17.2",
     "tsx": "^4.19.2",
-    "typescript": "^5.6.3"
+    "typescript": "^5.6.3",
+    "typescript-native": "npm:typescript@7.0.2"
   }
 }

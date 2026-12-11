@@ -55,7 +55,7 @@ import { importTerminalModule } from "./standalone-terminal-env.mjs";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const compile = (src) => {
   const out = mkdtempSync(join(tmpdir(), "ui-link-"));
-  execFileSync(join(root, "node_modules/.bin/tsc"), [src, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
+  execFileSync(join(root, "node_modules/typescript/bin/tsc"), [src, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
   return join(out, path.basename(src).replace(/\.ts$/, ".js"));
 };
 const COPIES = {

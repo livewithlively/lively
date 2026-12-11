@@ -67,7 +67,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 const HERE = path.resolve(import.meta.dirname, "..");
 const ROOT = process.env.SRC_ROOT || HERE;
 const out = mkdtempSync(path.join(tmpdir(), "computer-rules-"));
-execFileSync(path.join(HERE, "node_modules/.bin/tsc"),
+execFileSync(path.join(HERE, "node_modules/typescript/bin/tsc"),
   [path.join(ROOT, "web/lib/computer-rules.ts"), path.join(ROOT, "web/lib/my-computers.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
 const { actionResult, boundElsewhere, busyText, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction } = await import(path.join(out, "computer-rules.js"));

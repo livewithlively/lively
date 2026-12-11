@@ -292,7 +292,14 @@ if (M) {
   const plCss = (read("public/styles/41-agile.css").match(/\.aj-pl-col[^{]*\{[^}]*\}/g) || []).join("\n");
   ok(plCss.length > 50 && !/border-top-color|border-top-width/.test(plCss), "P6 보드 칸에 윗선 색을 칠하지 않는다", plCss.match(/[^\n]*border-top[^\n]*/)?.[0]);
   //  회고 — 한 쪽(내 회고 · 곁 · 팀 회고). 팀 회고는 스크럼 팀 보기의 판, 내 회고는 «오늘 스크럼» 판의 칸
-  ok(/if \(scrum\) bar\.appendChild\(seg\('스크럼 보기'/.test(SR) && !/\['mine', '내 회고 쓰기'\]/.test(SR), "R4 회고는 보기를 가르지 않는다(팀 회고 · 내 회고를 한 쪽에)");
+  //  원준 2026-12-11 «회고도 스크럼이랑 똑같이 팀 보기랑 내 회고 쓰기 이렇게 두 개로» — 예전 R4(가르지 않는다)를 뒤집는다
+  ok(/seg\('회고 보기', \[\['team', '팀 보기'\], \['mine', '내 회고 쓰기'\]\], S\.rmode, setRMode/.test(SR), "R4 회고도 두 보기 — 팀 보기 / 내 회고 쓰기");
+  const ra = fnOf(SR, "renderAll");
+  ok(/\$\('#aj-retroTeam'\)\.hidden = !rteam; \$\('#aj-retroMine'\)\.hidden = rteam; \$\('#aj-retroSide'\)\.hidden = rteam;/.test(ra) && /else if \(rteam\) renderRetroTeam\(\);\n\s*else \{ ensureRetroEditor\(\); renderRetroSide\(\); \}/.test(ra), "R4 팀 보기는 팀 회고만, 쓰기는 내 회고 + 곁만 그린다", ra.slice(0, 200));
+  ok(/rmode: S\.rmode/.test(SR) && /p\.rmode === 'team' \|\| p\.rmode === 'mine'/.test(SR), "R4 고른 회고 보기를 기억한다");
+  const rv = fnOf(SR, "renderReview"), et = fnOf(SR, "editReviewText");
+  ok(/closest\('\.aj-rv-t'\); if \(tx\) \{ editReviewText\(ctx, i, tx\); return; \}/.test(rv) && /if \(ctx\.editing\) return;/.test(rv), "S15 직전 영업일 줄의 글을 누르면 그 자리에서 고친다(고치는 중엔 다시 그리지 않는다)", rv.slice(0, 160));
+  ok(/e\.key === 'Enter' && !e\.shiftKey/.test(et) && /e\.key === 'Escape'/.test(et) && /isComposing/.test(et) && /setScrumItemText\(S\.me\.id, ctx\.pd, i, v\)/.test(et), "S15 Enter · 벗어나면 저장, Esc 취소, 한글 조합 중 Enter 는 넘긴다", et.slice(0, 160));
   const rt = fnOf(SR, "renderRetroTeam"), re = fnOf(SR, "buildRetroEditor");
   ok(/class: 'wk rk', style: '--n:3'/.test(rt) && /class: 'wk-p'/.test(rt) && /class: 'card wkc'/.test(rt), "R5 팀 회고는 스크럼 팀 보기와 같은 판 — 칸 머리 줄 · 사람 띠 · 세 칸", rt.slice(0, 120));
   ok(/class: 'c-grid c3'/.test(re) && /class: 'step'/.test(re), "R6 내 회고는 «오늘 스크럼» 판과 같은 칸 — 세 칸을 가로로, 칸 머리는 동그라미 글자", re.slice(0, 120));
