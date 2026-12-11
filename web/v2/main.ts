@@ -46,6 +46,7 @@ import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-u
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
 import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
 import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
+import { sessRowKey } from '../lib/sess-find.js';   // #6123 — 좌측 목록 세션 줄 키를 세션의 정본 id 로 접는다
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
 import { mergeLogRows } from './log-rows.js';     // #2022 후속 — 기록 목록 두 겹(얕은 판 + 깊은 캐시) 합치기(순수)
 import { keepObserved, type ObsMemory } from './obs-carry.js';
@@ -2510,10 +2511,12 @@ function projectPath(id: number): { id: number; name: string } | null {
   return { id, name: (p && p.name) || `프로젝트 #${id}` };
 }
 
-/** 좌측 목록의 행 키 — 창·인스턴스·세션 중 무엇에서 왔든 **같은 대상이면 같은 한 행**으로 접힌다(#1883). */
+/** 좌측 목록의 행 키 — 창·인스턴스·세션 중 무엇에서 왔든 **같은 대상이면 같은 한 행**으로 접힌다(#1883).
+ *  #6123 — 세션 주소는 그 세션의 어느 이름(박스 id · 대화 uuid · 접힌 옛 박스 id)으로든 열린다. 주소의 id 를 그대로 키로 쓰면
+ *   대화 uuid 로 연 창이 같은 세션의 실행 줄 옆에 **한 줄 더** 선다(2026-12-12 상민님 신고) — 그 세션 줄의 정본 id 로 접는다(lib/sess-find.ts). */
 function sideRowKey(route: string): string {
   const { segs } = parseRoute(route);
-  if (segs[0] === 's') return 'sess:' + decodeURIComponent(segs[1] || '');
+  if (segs[0] === 's') return sessRowKey(decodeURIComponent(segs[1] || ''), findSess);
   if (segs[0] === 'i') return 'inst:' + decodeURIComponent(segs[1] || '');
   return 'route:' + routeKey(route);
 }
@@ -3024,7 +3027,7 @@ function sideInstances(): SideInstance[] {
   //   가리키는 active 인스턴스 2건이 그렇게 쌓여 있었다). 행이 다 선 뒤에 붙이면 두 경우가 같은 규칙을 탄다.
   for (const inst of appInstances) {
     if (inst.status !== 'active' || inst.subject_kind !== 'session' || !inst.subject_ref) continue;
-    const key = 'sess:' + inst.subject_ref;
+    const key = sessRowKey(inst.subject_ref, findSess);   // #6123 — 대화 uuid 로 연 인스턴스도 그 세션 줄에 붙는다(sideRowKey 와 같은 자)
     if (rows.has(key)) sideRowInstance.set(key, inst.id);
   }
 

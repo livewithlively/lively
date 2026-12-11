@@ -16,6 +16,7 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { getSessionState } from "../sessions/session-state.js";
+import { foreignSessionCaller } from "./nested-caller.js";   // #6123
 import { ensureSessionTask, sessionTaskList, sessionTaskOf, setSessionTaskStatus, type SessionTask } from "../v6/session-task.js";
 
 const idOf = (u: LivelyUser): string => u.userId || u.email || "";
@@ -35,7 +36,9 @@ export interface SessionTaskResult {
   /** 이 세션이 맡은 태스크. 프로젝트 밖 세션이거나 이름이 아직 없으면 null. */
   task: (SessionTask & { created?: boolean }) | null;
   /** task 가 null 인 이유(모델이 헛돌지 않게 한 줄로). */
-  reason?: "no-project" | "no-name" | "no-task";
+  reason?: "no-project" | "no-name" | "no-task" | "foreign-harness";
+  /** #6123 — reason=foreign-harness 일 때 그 AI 에게 돌려주는 말(세션 안에서 띄운 다른 AI 는 바깥 세션의 태스크를 다루지 않는다). */
+  note?: string;
   /** #4135 — 끝냈더니(done) 이 세션의 순서 목록에서 넘어간 다음 태스크. 없으면 null(다 끝났다) · 목록이 하나면 생략. */
   next?: SessionTask | null;
   /** #4135 — 이 세션이 순서대로 맡은 태스크(둘 이상일 때만). */
@@ -70,6 +73,9 @@ const sessionTask: Capability = {
     if (!sid) throw new HttpError(400, "세션을 특정할 수 없습니다 — 라이블리 세션 안에서 호출하거나 session_id 를 넘기세요");
     const me = idOf(user);
     if (!me) throw new HttpError(403, "사용자 신원이 없습니다");
+    //  #6123 — 세션 안에서 띄운 다른 AI 의 호출은 바깥 세션의 태스크를 만들지도 끝내지도 않는다(nested-caller.ts 머리말).
+    const foreign = await foreignSessionCaller(sid, ctx);
+    if (foreign) return { ok: true, task: null, reason: "foreign-harness", note: foreign.note };
 
     let task: (SessionTask & { created?: boolean }) | null = await sessionTaskOf(sid, me);
     //  #3870 — 사이드바 ✓(완료)는 **있는 태스크만** 끝낸다. 없다고 만들어서 끝내면, 예전 세션에 ✓ 를 누를 때마다 프로젝트 보드에

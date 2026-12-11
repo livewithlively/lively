@@ -19,6 +19,8 @@ import {
 } from "../../v6/derived-visibility.js";
 import { derivedDupNote } from "../../v6/knowledge-links.js";
 import { distillBatchOf } from "../../org/distill/distill-batch.js";
+// #6112 · #6113 증류 배치 세션의 저장 규약 — 기존 지식 전체 교체 거절 · 다음 행동에 쓰이는 칸만 돌려주기.
+import { distillReplaceRefusal, slimDistillSaveResponse } from "../../org/distill/distill-save.js";
 import { canSeeSource } from "../../v6/source-store.js";
 // #783 인입 허용선 게이트 — 에이전트(MCP) 저작 지식의 자동 검토대기 + 기존 지식 수정 검토 큐.
 import { resolveKnowledgeGate } from "../../v6/knowledge-gate.js";
@@ -287,6 +289,16 @@ export const knowledgeSave: Capability = {
     // CAS — edit·append 를 기존 본문 위에 계산하기 전에 본다(어긋난 판 위에 계산한 결과는 저장할 이유가 없다).
     //  여기는 빠른 길이다. 이 뒤에 다른 저장이 끼는 것은 쓰는 자리에서 다시 막는다(upsertKnowledge expectedVersion · 수정 제안 직전 대조).
     assertExpectedVersion(gate.before, input.expected_version);
+    // #6112 — 증류 배치는 이미 있는 지식을 전체 교체로 저장하지 못한다(덧붙이기 · 부분 고치기만). 쓰기 **전에** — 아무것도 바뀌지 않는다.
+    //  새 지식 저장과 append · edit 는 그대로고, 사람 세션 · 다른 자동화는 이 판정을 받지 않는다(distillBatchOf = 헤드리스 증류 배치만).
+    //  판정 실패(구 스키마 등)는 «증류 배치 아님» 이다 — 저장을 막지 않는다(distill-batch.ts 와 같은 규율).
+    if (gate.before && input.mode !== "append" && input.mode !== "edit" && await distillBatchOf(ctx?.session)) {
+      const body = String(gate.before.body_md ?? "");
+      throw new HttpError(400, distillReplaceRefusal({
+        name: gate.before.name, version: gate.before.version == null ? null : Number(gate.before.version),
+        lines: body ? body.split("\n").length : 0,
+      }));
+    }
 
     // ── #921 append — body_md('조각')를 기존 본문 끝에 붙인 **전문**으로 바꿔 아래 경로 전체가 종전처럼 전문만 다루게 한다. ──
     //  이 자리에서 한 번만 병합하는 게 핵심이다: 리비전 제안(next.body_md)에 조각이 들어가면 승인 시
@@ -670,6 +682,15 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
       }
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
     return out;
+  };
+}
+//  #6113 — 증류 배치 세션엔 다음 행동에 쓰이는 칸만 돌려준다(distill-save.ts slimDistillSaveResponse 머리말). 저장 자체는 이미 끝났다 —
+//   여기서는 응답 모양만 바꾼다. 맨 바깥 겹이라 주인 라벨(owner_agent)까지 다 붙은 뒤에 고른다. 사람 세션 · 다른 자동화의 응답은 그대로다.
+{
+  const save = knowledgeSave.handler;
+  knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
+    const out = await save(input, user, ctx);
+    return (await distillBatchOf(ctx?.session)) ? slimDistillSaveResponse(out) : out;
   };
 }
 

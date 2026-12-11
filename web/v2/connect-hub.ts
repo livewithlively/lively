@@ -153,6 +153,8 @@ export const HUB_COPY = {
   //  칸의 얼굴
   doing: 'AI가 가져오는 중', queued: '차례 기다리는 중', turn: '로그인해 주세요',
   //  아래 띠
+  //  (#5999 · 상민 2026-12-12) 자동 연결이 막히면 사람이 돌아갈 길 — 한 앱만 골랐을 때 그 앱의 연결 화면을 AI 없이 연다.
+  selManual: '직접 연결', selManualT: 'AI 없이 연결 화면을 열어 직접 연결해요',
   selOff: '선택 해제', selGo: '개 한 번에 가져오기', selReserve: '개 가져오기 예약', selReserved: '개 예약됨', selApp: '앱에서 가져오기',
   selSub: '로그인만 차례로 해 주시면 나머지는 AI가 합니다',
   selSubReserve: 'AI 연결이 끝나면 바로 이어서 가져옵니다',
@@ -287,6 +289,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 열린 상세(앱 키 · _git · _db) — 오른쪽 칸. */
   let detail: string | null = null;
   let detailRow: string | null = null;
+  /** [직접 연결]로 연 칸 — 그 상세는 AI 에게 맡기지 않는다(연결 화면의 [연결]이 사람이 직접 하는 길). */
+  let manualRow: string | null = null;
   let wantPane: string | null = opts.pane || null;
   let painted: string | null | undefined;
   /** 가져오는 중 창 — open(크게) · mini(맨 위 한 줄) · 없음. help — 왼쪽에 세션 대화를 연다. */
@@ -452,8 +456,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const selNames = el('b', { class: 'cnh-sel-n' }) as HTMLElement;
   const selSub = el('div', { class: 'cnh-sel-s' }) as HTMLElement;
   const selOff = el('button', { class: 'btn btn-ghost cnh-sel-off', type: 'button', text: HUB_COPY.selOff }) as HTMLButtonElement;
+  const selManual = el('button', { class: 'btn btn-ghost cnh-sel-manual', type: 'button', text: HUB_COPY.selManual, title: HUB_COPY.selManualT }) as HTMLButtonElement;
+  selManual.hidden = true;
   const selGo = el('button', { class: 'btn btn-primary cnh-sel-go', type: 'button' }) as HTMLButtonElement;
-  const selbar = el('div', { class: 'cnh-selbar', role: 'region', 'aria-label': '고른 앱' }, selLogos, el('div', { class: 'cnh-sel-txt' }, selNames, selSub), selOff, selGo) as HTMLElement;
+  const selbar = el('div', { class: 'cnh-selbar', role: 'region', 'aria-label': '고른 앱' }, selLogos, el('div', { class: 'cnh-sel-txt' }, selNames, selSub), selOff, selManual, selGo) as HTMLElement;
   selbar.hidden = true;
 
   //  오른쪽에서 열리는 상세
@@ -804,21 +810,27 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     else if (noAi) { selSub.textContent = HUB_COPY.selSubReserve; selGo.textContent = `${list.length}${reserved ? HUB_COPY.selReserved : HUB_COPY.selReserve}`; }
     else { selSub.textContent = HUB_COPY.selSub; selGo.textContent = `${list.length}${HUB_COPY.selGo}`; }
     selGo.disabled = modalOpen || (!!drive && noAi && reserved);
+    //  한 앱만 골랐을 때만 — 직접 연결은 한 번에 한 앱이다(코드 · 데이터 줄은 상세가 따로 있다).
+    const one = list.length === 1 && list[0]!.kind === 'app' && !!list[0]!.pane ? list[0]! : null;
+    selManual.hidden = !one;
+    selManual.onclick = one ? () => { picked.clear(); reserved = false; paintTiles(); paintSel(); openDetail(one, true); } : null;
   }
   selOff.onclick = () => { picked.clear(); reserved = false; paintTiles(); paintSel(); };
   selGo.onclick = () => { if (tour === 'apps') tourNext(); void selGoNow(); };
 
   /* ── 상세(오른쪽 칸) ── */
-  function openDetail(t: HubTile): void {
+  function openDetail(t: HubTile, manual = false): void {
     if (!t.pane) return;
     detailRow = t.key;
+    manualRow = manual ? t.key : null;
+    if (manual) painted = null;   // 같은 앱의 상세가 AI 길로 그려져 있어도 사람 길로 다시 그린다
     const h = '#/connect/' + encodeURIComponent(t.pane);
     if (location.hash !== h && /^#\/(connect|welcome)/.test(location.hash) && !onb) location.hash = h;
     select(t.pane);
   }
   function closeDetail(): void {
     if (!detail) return;
-    detail = null; detailRow = null; wantPane = null;
+    detail = null; detailRow = null; manualRow = null; wantPane = null;
     paint();
     if (/^#\/connect\/.+/.test(location.hash)) location.hash = '#/connect';
   }
@@ -837,13 +849,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const first = named || allTiles().find((t) => t.pane === want) || null;
     //  연결된 앱(연결됨 · 손볼 것) — 시안의 서랍: 상태 한 줄 · 모으는 곳 · 말로 범위 바꾸기 · 고급 · 다시 로그인 · 연결 끊기.
     if (first && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first))) { appDrawer(box, first); return; }
-    const ai = first && detailHandsOff(first, { aiOn: counts().ai, canDrive: !!drive })
+    const ai = first && manualRow !== first.key && detailHandsOff(first, { aiOn: counts().ai, canDrive: !!drive })
       ? { label: first.label, connect: () => {
         const now = allTiles().find((t) => t.key === first.key) || first;
         const dk = dataKindOf(now);
         closeDetail();
         void begin(!named && dk ? { ...now, label: DATA_GROUP_LABEL[dk] } : now);
       } } : null;
+    box.dataset.way = ai ? 'ai' : 'manual';   // 어느 길로 연 상세인가 — AI 에게 맡김 · 사람이 직접(시험 · 진단이 읽는다)
     void (want === PANE_GIT || want === PANE_DB ? renderConnectData(box, want, { ai }) : renderConnectApp(box, want, { ai }));
   }
   /** 연결된 앱의 서랍. 모으는 곳은 수집 단위(/api/ui/collect/units)에서 센다 — 못 읽으면 그 줄만 비운다. */
