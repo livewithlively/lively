@@ -62,7 +62,7 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "slack",
     label: "Slack",
     guide: {
-      intro: "가장 쉬운 길: [외부 앱 연결 ▸ Slack] 에서 계정을 연결한 뒤 '자료 가져오기'를 켜면 이 수집기가 자동으로 만들어집니다(토큰 칸 비움, '토큰 출처'가 그 연결을 가리킴). 아래는 토큰을 직접 넣는 경우입니다. 토큰 종류가 수집 방식을 결정합니다. **유저 토큰(xoxp-)** 은 공개 채널 기록을 읽어 봇 초대 없이 전 공개채널을 모읍니다(비공개는 가져오지 않습니다). **봇 토큰(xoxb-)** 은 봇이 초대된 채널만 읽는 대신 **비공개 채널을 수집할 수 있습니다**. 둘 다 필요하면 수집기를 두 개 만드세요 — 각자 커서를 가지므로 서로 간섭하지 않습니다.",
+      intro: "가장 쉬운 길: [가져오기 ▸ Slack] 에서 계정을 연결한 뒤 '자료 가져오기'를 켜면 이 수집기가 자동으로 만들어집니다(토큰 칸 비움, '토큰 출처'가 그 연결을 가리킴). 아래는 토큰을 직접 넣는 경우입니다. 토큰 종류가 수집 방식을 결정합니다. **유저 토큰(xoxp-)** 은 공개 채널 기록을 읽어 봇 초대 없이 전 공개채널을 모읍니다(비공개는 가져오지 않습니다). **봇 토큰(xoxb-)** 은 봇이 초대된 채널만 읽는 대신 **비공개 채널을 수집할 수 있습니다**. 둘 다 필요하면 수집기를 두 개 만드세요 — 각자 커서를 가지므로 서로 간섭하지 않습니다.",
       steps: [
         "api.slack.com/apps ▸ 앱 선택(없으면 [Create New App] ▸ From scratch — 워크스페이스 선택)",
         "[공개채널 전체를 훑을 때] OAuth & Permissions ▸ 'User Token Scopes': channels:history, channels:read, users:read, users:read.email(파일까지 받으려면 files:read) → [Install to Workspace] → 'User OAuth Token'(xoxp-…) 을 아래 User Token 에 저장. 채널 초대 불필요.",
@@ -104,7 +104,7 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "notion",
     label: "Notion",
     guide: {
-      intro: "가장 쉬운 길: [외부 앱 연결 ▸ Notion] 에서 '자료 가져오기'를 켜면 노션이 여는 화면에서 모을 페이지만 고르면 됩니다 — 이 수집기가 자동으로 만들어지고 토큰 칸은 비워 둡니다('토큰 출처'가 그 연결을 가리킴). 아래는 토큰을 직접 넣는 경우(셀프호스팅 등)입니다. 노션은 '내부(Internal) 통합'의 시크릿 토큰으로 읽습니다. 통합 생성은 워크스페이스 오너만 가능합니다.",
+      intro: "가장 쉬운 길: [가져오기 ▸ Notion] 에서 '자료 가져오기'를 켜면 노션이 여는 화면에서 모을 페이지만 고르면 됩니다 — 이 수집기가 자동으로 만들어지고 토큰 칸은 비워 둡니다('토큰 출처'가 그 연결을 가리킴). 아래는 토큰을 직접 넣는 경우(셀프호스팅 등)입니다. 노션은 '내부(Internal) 통합'의 시크릿 토큰으로 읽습니다. 통합 생성은 워크스페이스 오너만 가능합니다.",
       steps: [
         "notion.so/profile/integrations → [+ 새 통합] — 이름 자유, 연결된 워크스페이스 = 싱크할 워크스페이스, 종류 = 내부(Internal). (Internal 이 안 보이면 그 워크스페이스 오너가 아닌 것 — 오너에게 생성을 요청하세요)",
         "통합 ▸ 기능(Capabilities): '콘텐츠 읽기' 필수 + '댓글 읽기'·'사용자 정보(이메일 포함) 읽기' 권장",
@@ -141,7 +141,7 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     },
     fields: [
       { key: "api_token", env: "CLICKUP_API_TOKEN", secret: true, label: "API Token", hint: "personal token (pk_...) — 아래 '토큰 출처'를 쓰면 비워 둡니다" },
-      { key: "token_source", env: "CLICKUP_TOKEN_SOURCE", secret: false, label: "토큰 출처", hint: "org = 관리탭 자격 금고의 조직 공용 clickup_token · member:<구성원 id> = 그 사람이 [외부 앱 연결 ▸ ClickUp]에 저장한 토큰 · 비우면 위 API Token 칸을 씁니다" },
+      { key: "token_source", env: "CLICKUP_TOKEN_SOURCE", secret: false, label: "토큰 출처", hint: "org = 관리탭 자격 금고의 조직 공용 clickup_token · member:<구성원 id> = 그 사람이 [가져오기 ▸ ClickUp]에 저장한 토큰 · 비우면 위 API Token 칸을 씁니다" },
       { key: "include_list_ids", env: "CLICKUP_INCLUDE_LIST_IDS", secret: false, label: "포함 리스트", picker: "clickup_lists", hint: "설정 시 이 리스트만 싱크 (쉼표구분)" },
       { key: "exclude_list_ids", env: "CLICKUP_EXCLUDE_LIST_IDS", secret: false, label: "제외 리스트", picker: "clickup_lists", hint: "노이즈/샘플 리스트 (쉼표구분)" },
       { key: "container_list_id", env: "CLICKUP_CONTAINER_LIST_ID", secret: false, label: "컨테이너 리스트", picker: "clickup_lists", hint: "아웃바운드 create 대상 List" },
@@ -152,9 +152,9 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "github",
     label: "GitHub",
     guide: {
-      intro: "고른 저장소의 이슈·PR 본문과 댓글, 릴리스 노트를 자료로 모읍니다. 토큰은 [외부 앱 연결 ▸ GitHub]에서 계정을 연결하면 그걸 그대로 씁니다(토큰 출처 member:<내 구성원 id>).",
+      intro: "고른 저장소의 이슈·PR 본문과 댓글, 릴리스 노트를 자료로 모읍니다. 토큰은 [가져오기 ▸ GitHub]에서 계정을 연결하면 그걸 그대로 씁니다(토큰 출처 member:<내 구성원 id>).",
       steps: [
-        "[외부 앱 연결 ▸ GitHub]에서 [계정으로 연결](저장소 고르기)하거나 PAT 를 저장합니다",
+        "[가져오기 ▸ GitHub]에서 [계정으로 연결](저장소 고르기)하거나 PAT 를 저장합니다",
         "'토큰 출처'에 member:<내 구성원 id> 를 적습니다(토큰 칸은 비워 둡니다)",
         "'저장소'에 owner/repo 를 넣습니다(공백·줄바꿈으로 여러 개, 주소를 그대로 붙여넣어도 됩니다) — 비우면 연결 화면에서 고른 저장소가 기본값입니다",
       ],
@@ -177,9 +177,9 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "gitlab",
     label: "GitLab",
     guide: {
-      intro: "고른 프로젝트의 이슈·MR 본문과 노트, 릴리스 노트를 자료로 모읍니다. 토큰은 [외부 앱 연결 ▸ GitLab]에 저장한 개인 액세스 토큰(read_api)을 그대로 씁니다 — 계정 로그인으로 받은 토큰으로는 GitLab 이 자료 읽기를 막습니다.",
+      intro: "고른 프로젝트의 이슈·MR 본문과 노트, 릴리스 노트를 자료로 모읍니다. 토큰은 [가져오기 ▸ GitLab]에 저장한 개인 액세스 토큰(read_api)을 그대로 씁니다 — 계정 로그인으로 받은 토큰으로는 GitLab 이 자료 읽기를 막습니다.",
       steps: [
-        "GitLab ▸ 프로필 ▸ Preferences ▸ Access Tokens 에서 read_api 범위의 토큰을 만들어 [외부 앱 연결 ▸ GitLab]에 저장합니다(회사 GitLab 이면 호스트도 함께)",
+        "GitLab ▸ 프로필 ▸ Preferences ▸ Access Tokens 에서 read_api 범위의 토큰을 만들어 [가져오기 ▸ GitLab]에 저장합니다(회사 GitLab 이면 호스트도 함께)",
         "'토큰 출처'에 member:<내 구성원 id> 를 적습니다(토큰 칸은 비워 둡니다) — 호스트는 그 토큰의 호스트를 따라갑니다",
         "'프로젝트'에 group/project 경로를 넣습니다(공백·줄바꿈으로 여러 개, 주소를 그대로 붙여넣어도 됩니다)",
       ],
@@ -202,9 +202,9 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     system: "linear",
     label: "Linear",
     guide: {
-      intro: "워크스페이스의 이슈·댓글과 문서를 자료로 모읍니다. [외부 앱 연결 ▸ Linear ▸ 자료 가져오기]를 켜면 Linear 화면에서 [허용] 한 번으로 연결됩니다(토큰 출처 member:<내 구성원 id>).",
+      intro: "워크스페이스의 이슈·댓글과 문서를 자료로 모읍니다. [가져오기 ▸ Linear ▸ 자료 가져오기]를 켜면 Linear 화면에서 [허용] 한 번으로 연결됩니다(토큰 출처 member:<내 구성원 id>).",
       steps: [
-        "[외부 앱 연결 ▸ Linear]에서 자료 가져오기를 켜면 Linear 동의 화면이 열립니다 — [허용]",
+        "[가져오기 ▸ Linear]에서 자료 가져오기를 켜면 Linear 동의 화면이 열립니다 — [허용]",
         "'토큰 출처'에 member:<내 구성원 id> 를 적습니다(토큰 칸은 비워 둡니다)",
         "팀을 좁히려면 '팀'에 팀 키(예 ENG PRD)를 넣습니다 — 비우면 워크스페이스 전체",
       ],
@@ -227,7 +227,7 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     label: "Gmail",
     guide: {
       intro:
-        "★ 보통은 이 칸을 채울 일이 없습니다 — [외부 앱 연결 ▸ Google] 에서 [자료 가져오기]를 켜면 " +
+        "★ 보통은 이 칸을 채울 일이 없습니다 — [가져오기 ▸ Google] 에서 [자료 가져오기]를 켜면 " +
         "그 연결로 수집이 돌고(token_source=member:<켠 사람>), 토큰을 복사할 일이 없습니다(#1881 G3). " +
         "아래 3칸은 **셀프호스팅·기존 배포용 수동 경로**입니다.",
       steps: [
@@ -253,10 +253,10 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     label: "Outlook",
     guide: {
       intro:
-        "[외부 앱 연결 ▸ Outlook]에서 [자료 가져오기]를 켜면 Microsoft 화면에서 [허용] 한 번으로 연결되고, 그 연결로 메일이 자료함에 쌓입니다" +
+        "[가져오기 ▸ Outlook]에서 [자료 가져오기]를 켜면 Microsoft 화면에서 [허용] 한 번으로 연결되고, 그 연결로 메일이 자료함에 쌓입니다" +
         "(token_source=member:<켠 사람>). 회사 계정(Microsoft 365)은 회사 관리자가 먼저 «조직 전체 허용»을 해야 합니다 — 링크는 같은 화면에 있습니다.",
       steps: [
-        "[외부 앱 연결 ▸ Outlook]에서 [Outlook 연결] — Microsoft 화면에서 계정을 고르고 [허용]",
+        "[가져오기 ▸ Outlook]에서 [Outlook 연결] — Microsoft 화면에서 계정을 고르고 [허용]",
         "«관리자 승인 필요»가 뜨면 같은 화면의 [관리자에게 보낼 링크]를 회사 관리자에게 보냅니다(관리자가 한 번 [수락])",
         "[자료 가져오기]를 켭니다 — 지운 편지함·정크·임시 보관함은 가져오지 않습니다",
       ],
@@ -272,7 +272,7 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
     label: "Google Drive",
     guide: {
       intro:
-        "★ 보통은 이 칸을 채울 일이 없습니다 — [외부 앱 연결 ▸ Google] 의 [자료 가져오기] 토글이 " +
+        "★ 보통은 이 칸을 채울 일이 없습니다 — [가져오기 ▸ Google] 의 [자료 가져오기] 토글이 " +
         "연결 하나로 드라이브·Gmail 을 함께 켭니다(#1881 G3). 아래는 셀프호스팅·기존 배포용 수동 경로입니다.",
       steps: [
         "Gmail 가이드와 같은 OAuth 클라이언트를 쓰면 됩니다(1개 토큰이 Drive·Gmail 공용)",
@@ -351,14 +351,14 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       steps: [
         "zotero.org/settings/keys 를 엽니다(로그인 필요) ▸ [Create new private key] — 설정 메뉴 이름은 계정마다 «Feeds/API»·«Security» 로 다르게 보여 주소로 가는 편이 확실합니다",
         "Personal Library 의 «Allow library access» 와 «Allow notes access» 를 켭니다 — 노트 권한이 없으면 노트가 빠집니다. 연구실 그룹도 모으려면 Default Group Permissions 를 «Read Only» 로 둡니다",
-        "[Save Key] 를 누르면 나오는 키를 아래 'API 키' 칸에 저장합니다. (이미 [외부 앱 연결 ▸ Zotero]에 저장해 뒀다면 키 칸을 비우고 '키 출처'에 member:<내 구성원 id> 를 적으세요)",
+        "[Save Key] 를 누르면 나오는 키를 아래 'API 키' 칸에 저장합니다. (이미 [가져오기 ▸ Zotero]에 저장해 뒀다면 키 칸을 비우고 '키 출처'에 member:<내 구성원 id> 를 적으세요)",
         "모을 라이브러리를 정합니다 — 비우면 이 키가 읽을 수 있는 라이브러리 전부(개인 + 그룹)입니다. 좁히려면 users/<id> · groups/<id> 를 적고, 컬렉션만 모으려면 컬렉션 key 를 적습니다(컬렉션을 적으면 그 컬렉션만 — 다른 라이브러리를 통째로 함께 모으려면 라이브러리 칸에도 적습니다).",
       ],
       url: "https://www.zotero.org/settings/keys/new",
     },
     fields: [
       { key: "token", env: "ZOTERO_API_KEY", secret: true, label: "API 키", hint: "zotero.org/settings/keys 에서 만든 개인 키. 아래 '키 출처'를 쓰면 비워 둡니다" },
-      { key: "token_source", env: "ZOTERO_TOKEN_SOURCE", secret: false, label: "키 출처", hint: "org = 관리탭 자격 금고의 조직 공용 zotero_token · member:<구성원 id> = 그 사람이 [외부 앱 연결 ▸ Zotero]에 저장한 키 · 비우면 위 키 칸을 씁니다" },
+      { key: "token_source", env: "ZOTERO_TOKEN_SOURCE", secret: false, label: "키 출처", hint: "org = 관리탭 자격 금고의 조직 공용 zotero_token · member:<구성원 id> = 그 사람이 [가져오기 ▸ Zotero]에 저장한 키 · 비우면 위 키 칸을 씁니다" },
       { key: "libraries", env: "ZOTERO_LIBRARIES", secret: false, label: "라이브러리", hint: "users/<id> · groups/<id> (공백 구분, 그룹 주소 그대로도 됩니다). 비우면 이 키가 읽을 수 있는 라이브러리 전부" },
       { key: "collections", env: "ZOTERO_COLLECTIONS", secret: false, label: "컬렉션", hint: "컬렉션 key(8자) — 넣으면 그 컬렉션(하위 포함)만 모읍니다. 다른 라이브러리를 통째로 함께 모으려면 위 라이브러리 칸에도 적으세요. 비우면 라이브러리 전체" },
       { key: "include_annotations", env: "ZOTERO_INCLUDE_ANNOTATIONS", secret: false, label: "주석", hint: "PDF 하이라이트·코멘트 — on/off (기본 on)" },

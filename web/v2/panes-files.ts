@@ -928,8 +928,15 @@ export function filesPart(ctx: FilesCtx): Part {
   function crumbBar(): void {
     const segs = cwd ? cwd.split('/') : [];
     const kids: HTMLElement[] = [];
-    const rootBtn = el('button', { class: 'pn-fcrumb' + (segs.length ? '' : ' on') + (appDoor ? ' app' : ''), type: 'button', title: '맨 위 폴더', onclick: () => goto('') },
-      appDoor ? pnIcon('src', 'pn-i sm pn-fapp-ic') : null, el('span', { text: ctx.rootLabel || '자료' })) as HTMLElement;
+    //  #5577(원준 2026-12-11 «곁칸에서 자료 탭에서 자료는 아예 안보이게 해줘») — 곁칸에선 독 · 탭이 이미 «자료» 라 맨 위 칸에 이름을 세우지 않는다.
+    //   맨 위 폴더면 경로 칸이 비고(개수 · 자료 앱 문 · 도구는 그대로), 하위 폴더면 맨 위로 가는 칸이 자료 앱 아이콘만 남는다.
+    //   곁칸 밖(프로젝트 화면의 공유 폴더 창 — appDoor 가 없다)은 종전대로 이름까지.
+    const bare = !!appDoor;
+    if (bare && !segs.length) { crumbs.replaceChildren(); return; }
+    const rootName = ctx.rootLabel || '자료';
+    const rootBtn = el('button', { class: 'pn-fcrumb' + (segs.length ? '' : ' on') + (appDoor ? ' app' : '') + (bare ? ' bare' : ''), type: 'button',
+      title: bare ? `맨 위 폴더(${rootName})로` : '맨 위 폴더', 'aria-label': bare ? `맨 위 폴더(${rootName})` : null, onclick: () => goto('') },
+      appDoor ? pnIcon('src', 'pn-i sm pn-fapp-ic') : null, bare ? null : el('span', { text: rootName })) as HTMLElement;
     wireCrumbDrop(rootBtn, '');
     kids.push(rootBtn);
     let acc = '';

@@ -144,6 +144,20 @@ export const IPC_WEB = {
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",
   OPEN_SETTINGS: "lively-web:open-settings",
+  // ── 자동으로 가져올 폴더(#6065) — 웹의 `livelyDesktop.folders`. 판정은 auto-folders.mjs, 올리기는 웹(web/v2/bg-upload.ts)이 한다. ──
+  //  워크스페이스 화면(computerSenderOk)만 부른다. ws = 화면이 정한 워크스페이스 열쇠(꼴이 아니면 거절). 경로를 페이지가 정하지 못한다:
+  //   FOLDERS_LIST    (ws) → [{ path, name }]
+  //   FOLDERS_PICK    (ws) → { path, name } | null — 메인이 네이티브 폴더 선택창을 띄운다. 사람이 고른 것만 목록에 오른다(이미 있으면 그 칸)
+  //   FOLDERS_REMOVE  (ws, path) → boolean — 그 목록에 있는 경로만
+  //   FOLDERS_SCAN    (ws, path) → { files: [{ rel, size, mtime }], truncated } | null — 그 목록에 있는 경로만
+  //   FOLDERS_READ    (ws, path, rel) → ArrayBuffer | null — 그 폴더 안의 보통 파일만(200MB 까지)
+  //   FOLDERS_CHANGE  메인 → 웹, { ws, path } — 지켜보던 폴더에 변화가 있었다(폴더마다 2초 모아서)
+  FOLDERS_LIST: "lively-web:folders:list",
+  FOLDERS_PICK: "lively-web:folders:pick",
+  FOLDERS_REMOVE: "lively-web:folders:remove",
+  FOLDERS_SCAN: "lively-web:folders:scan",
+  FOLDERS_READ: "lively-web:folders:read",
+  FOLDERS_CHANGE: "lively-web:folders:change",
 };
 
 /**

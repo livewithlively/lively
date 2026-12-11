@@ -13,6 +13,27 @@ export const SCOPE_RE = /^[A-Za-z0-9._:-]{0,120}$/;
  */
 export const ADMIN_ONLY_KINDS: ReadonlySet<string> = new Set(["aws_role_arn"]);
 
+/** DB 소스 비밀번호의 금고 종류(#5999) — owner 는 조직(gateway), scope_key 는 소스 이름. 쓰고 읽는 길은 db/source-password.ts 하나다. */
+export const DB_SOURCE_PASSWORD_KIND = "db_source_password";
+
+/**
+ * **예약 kind** — 금고의 일반 길(me_credential_* · org_credential_* · 동적 도구 · MCP 대리 · 앱 자격의 자격 해소)로는 쓰지도 읽지도 못한다.
+ *  db_source_password: 등록된 DB 의 접속 비밀번호다. 일반 길에 열려 있으면 «외부 도구 서버의 인증 종류를 db_source_password 로 적기»
+ *   한 줄로 그 비밀번호가 Authorization 머리에 실려 남의 서버로 나간다(MCP 대리 · http 도구 · 앱 자격이 모두 kind 를 설정에서 읽는다).
+ *   그래서 입구마다 막지 않고 저장소(member-secret-store.ts)가 일반 함수 전부에서 이 kind 를 거절한다 — 전용 함수(…Reserved…)만 닿는다.
+ *  ⚠ 여기에 kind 를 더하면 그 kind 는 일반 길에서 통째로 사라진다(목록에도 안 보인다). 전용 모듈을 먼저 만든다.
+ */
+export const RESERVED_KINDS: ReadonlySet<string> = new Set([DB_SOURCE_PASSWORD_KIND]);
+
+/** 예약 kind 인가 — 정규화(앞뒤 공백 · 대소문자)한 뒤 본다. 원문으로 비교하면 공백 하나로 빠져나간다. */
+export function isReservedKind(kind: unknown): boolean {
+  return RESERVED_KINDS.has(String(kind ?? "").trim().toLowerCase());
+}
+
+/** 예약 kind 를 일반 길로 건드렸을 때의 말(입구들이 같은 문장을 쓴다). */
+export const RESERVED_KIND_MESSAGE =
+  "이 자격 종류는 라이블리가 전용 길로만 다룹니다 — DB 소스 비밀번호는 session_ask_secret { db_source } 로 받고 org_db_source_upsert · org_db_source_remove 로 관리합니다";
+
 /** 호스트 kind 한 줄 — 빈 scope 가 뜻이 있나(기본 칸) · 사람이 그 칸을 직접 등록하는 화면. */
 export interface HostScopedKind { emptyOk: boolean; connect: string }
 
@@ -28,13 +49,13 @@ export interface HostScopedKind { emptyOk: boolean; connect: string }
  *  ⚠ scope_key 로 접속하는 소비처가 새로 생기면 여기에 더한다 — 빠지면 리브 안전 입력칸이 AI 가 고른 호스트로 사람의 토큰을 보낸다.
  */
 export const HOST_SCOPED_KINDS: ReadonlyMap<string, HostScopedKind> = new Map([
-  ["gitlab_pat", { emptyOk: true, connect: "[외부 앱 연결 ▸ GitLab]" }],
+  ["gitlab_pat", { emptyOk: true, connect: "[가져오기 ▸ GitLab]" }],
   ["lively_workspace", { emptyOk: false, connect: "[팀 워크스페이스 연결]" }],
 ]);
 
 export type SelfCredentialVerdict =
   | { ok: true; kind: string; scope_key: string }
-  | { ok: false; reason: "no-kind" | "bad-kind" | "bad-scope" | "admin-only" };
+  | { ok: false; reason: "no-kind" | "bad-kind" | "bad-scope" | "admin-only" | "reserved" };
 
 /**
  * 본인 금고의 이 칸(kind·scope_key)에 넣어도 되는가. 통과하면 저장소가 쓸 모양(kind 소문자·trim, scope trim)을 돌려준다.
@@ -46,6 +67,7 @@ export function selfCredentialTargetVerdict(kindRaw: unknown, scopeRaw: unknown)
   if (!KIND_RE.test(kind)) return { ok: false, reason: "bad-kind" };
   const scope = String(scopeRaw ?? "").trim();
   if (!SCOPE_RE.test(scope)) return { ok: false, reason: "bad-scope" };
+  if (RESERVED_KINDS.has(kind)) return { ok: false, reason: "reserved" };   // 본인 칸에도 두지 않는다 — 같은 이름의 칸이 둘이면 어느 것이 쓰이는지 헷갈린다
   if (ADMIN_ONLY_KINDS.has(kind)) return { ok: false, reason: "admin-only" };
   return { ok: true, kind, scope_key: scope };
 }

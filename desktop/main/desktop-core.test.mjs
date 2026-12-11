@@ -21,7 +21,7 @@ import { normalizeGatewayInput, gatewayAdvice, isControlPlane, CONTROL_PLANE_HOS
 import { trayMenuModel, statusLabel } from "./tray-menu.mjs";
 import { TRAY_ICON_1X, TRAY_ICON_2X } from "./tray-icon.mjs";
 import { shouldCheckForUpdates, updateFailureNote, updateCheckDelayMs, UPDATE_INTERVAL_MS, UPDATE_RETRY_DELAYS_MS, UPDATE_CHECK_JITTER_MS, UPDATE_OPT_OUT_ENV, shouldAutoApplyUpdate, updateReadyNote, AUTO_APPLY_DELAY_MS, downloadProgressNote, PROGRESS_NOTE_MIN_MS, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, MAC_UPDATE_HANDOFF_MS } from "./update-policy.mjs";
-import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, uninstallerPath, uninstallerArgs, staleCleanupPs, staleInstallNote, psQuote, APP_ID, APP_GUID, UNINSTALLER_NAME, uuidV5 } from "./win-stale-install.mjs";
+import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, uninstallerPath, uninstallerArgs, staleCleanupPs, staleInstallNote, psQuote, APP_ID, APP_GUID, UNINSTALLER_NAME, KEEP_LOGIN_ARG, uuidV5 } from "./win-stale-install.mjs";
 import { createRequire } from "node:module";
 import { normalizeBounds, pickBounds, MIN_SIZE, DEFAULT_SIZE, MIN_VISIBLE } from "./window-bounds.mjs";
 import { hideWindow, LEAVE_FULLSCREEN_TIMEOUT_MS } from "./window-hide.mjs";
@@ -1148,7 +1148,9 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
   t('S2 ★ 정리 스크립트 — 권한상승·조용히·모드 토큰 유지·끝나면 우리를 다시 띄운다 (옛 언인스톨러가 우리를 죽이므로)', () => {
     const st = pickStaleInstalls(parseStaleQuery(JSON.stringify(rows)), ownExe);
     const ps = staleCleanupPs({ stale: st, ownExe });
-    assert.match(ps, /Start-Process -Verb RunAs -Wait -FilePath 'C:\\Program Files\\Lively\\Uninstall Lively\.exe' -ArgumentList @\('\/S','\/allusers'\)/);
+    assert.match(ps, /Start-Process -Verb RunAs -Wait -FilePath 'C:\\Program Files\\Lively\\Uninstall Lively\.exe' -ArgumentList @\('\/S','\/allusers','--keep-login'\)/);
+    // ★ 옛 설치본 정리는 로그인을 지켜야 한다(#6004) — 지금 쓰는 앱이 따로 있다. 레지스트리에 같은 인자가 있어도 한 번만.
+    assert.match(staleCleanupPs({ stale: [{ uninstaller: "C:\\u.exe", uninstallArgs: ["--keep-login"] }], ownExe: "C:\\a.exe" }), /@\('\/S','--keep-login'\)/);
     assert.ok(ps.indexOf("Uninstall Lively.exe") < ps.indexOf("Start-Process -FilePath 'C:\\Users\\a"), '언인스톨 뒤에 우리를 띄워야 한다');
     assert.match(ps, /try \{[^}]*RunAs[^}]*\} catch/, 'UAC 거절(예외)해도 스크립트가 끝까지 가서 앱을 다시 띄워야 한다');
     // 인용부호 안전 — 값의 따옴표는 두 배로(레지스트리 값이 스크립트를 깨지 못한다)
@@ -1162,6 +1164,35 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     assert.match(STALE_QUERY_PS, /HKLM:\\SOFTWARE\\Microsoft/); assert.match(STALE_QUERY_PS, /WOW6432Node/); assert.match(STALE_QUERY_PS, /HKCU:/);
     assert.ok(!/\$\{/.test(STALE_QUERY_PS), '쿼리에 JS 보간 흔적이 있다(GUID 는 이미 치환된 hex 상수여야 한다)');
     assert.match(STALE_QUERY_PS, /ConvertTo-Json/);
+  });
+  t('S4 ★ 앱 삭제 = 로그아웃 (#6004) — 삭제기 약속이 앱·CLI·정리 스크립트와 맞물린다 (실물은 CI test-windows-uninstall)', () => {
+    const pkg = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
+    const incRel = pkg.build?.nsis?.include;
+    assert.equal(incRel, 'installer/uninstall-logout.nsh', '설치기 설정이 삭제 시 로그아웃 파일을 포함하지 않는다');
+    const nsh = readFileSync(fileURLToPath(new URL('../' + incRel, import.meta.url)), 'utf8');
+    const code = nsh.split(/\r?\n/).filter((l) => !/^\s*;/.test(l)).join('\n');   // 주석 말고 실제 줄만
+    // A1 삭제기 매크로 이름 — 설치기 템플릿(app-builder-lib uninstaller.nsh)이 이 이름만 부른다
+    assert.match(code, /!macro customUnInstall\b/);
+    // A2 업데이트·옛 설치본 정리는 건너뛴다 — 두 판정이 지우는 줄보다 먼저 나온다
+    const firstDelete = code.indexOf('Delete ');
+    assert.ok(code.indexOf('${isUpdated}') > 0 && code.indexOf('${isUpdated}') < firstDelete, '업데이트 판정이 지우기보다 앞에 없다');
+    assert.ok(code.indexOf(`"${KEEP_LOGIN_ARG}"`) > 0 && code.indexOf(`"${KEEP_LOGIN_ARG}"`) < firstDelete, '옛 설치본 정리 표시를 지우기 전에 읽지 않는다');
+    // A3 쿠키 폴더 = Electron 앱 이름 = package.json name. productName 을 넣는 순간 앱 데이터 폴더가 바뀌어 이 줄이 헛돈다
+    assert.equal(pkg.productName, undefined, 'package.json 에 productName 이 생겼다 — 앱 데이터 폴더가 바뀐다(삭제기 쿠키 경로를 함께 고칠 것)');
+    assert.match(code, /Delete "\$APPDATA\\\$\{APP_PACKAGE_NAME\}\\Network\\Cookies"/);
+    // A4 .lively 자리는 앱과 같다(LIVELY_HOME 또는 홈) · 지난 워크스페이스 파일 이름도 앱과 같다
+    const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
+    assert.match(main, /const LIVELY_DIR = join\(process\.env\.LIVELY_HOME \|\| homedir\(\), "\.lively"\)/);
+    assert.match(code, /ReadEnvStr \$1 LIVELY_HOME/);
+    const lastWs = /LAST_WORKSPACE_FILE = join\(LIVELY_DIR, "([^"]+)"\)/.exec(main)?.[1];
+    assert.ok(lastWs && code.includes(`Delete "$1\\${lastWs}"`), `지난 워크스페이스 파일(${lastWs})을 지우지 않는다`);
+    // A5 CLI 가 있으면 logout 에 맡기고(노드 연결까지 끊는다) 시간 제한을 둔다 · 그 뒤 토큰은 무조건 지운다
+    assert.match(code, /nsExec::ExecToLog \/TIMEOUT=\d+ '"\$SYSDIR\\cmd\.exe" \/d \/s \/c ""\$1\\bin\\lively\.cmd" logout"'/);
+    assert.ok(code.indexOf('lively.cmd" logout') < code.indexOf('Delete "$1\\token"'), '토큰을 CLI 로그아웃보다 먼저 지운다 — 서버 회수를 못 한다');
+    // A6 CLI 심 이름·자리가 설치 규약과 같다
+    assert.equal(cliShimName('win32'), 'lively.cmd');
+    // A7 지우면 안 되는 것 — 이 컴퓨터에만 둔 개인 로그인, 앱 데이터 폴더 통째
+    assert.doesNotMatch(code, /vault-local|RMDir/i, '삭제기가 개인 로그인이나 앱 데이터 폴더를 통째로 지운다');
   });
   t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
@@ -3521,6 +3552,47 @@ t("CL4b ★ 로그인 창 시작 화면 — 주 단추는 하나. 자체 서버 
   assert.match(server, /<h1>서버 주소로 연결<\/h1><p class="p">회사가 라이블리를 자체 서버에 설치한 경우에만 씁니다\./, "주소칸 화면이 누구를 위한 것인지 말하지 않는다");
 });
 
+// #6004 2026-12-11 원준(윈도우 실기 캡처 «승인을 기다리는 중입니다») — «위에 동그란 로딩이 계속 움직이는 거 거슬린다 · 여백이 말이 안 된다 ·
+//  "브라우저가 열렸습니다. 거기서" 가 이상하다 · "브라우저에서 로그인을 마치면 이 창은 저절로 닫힙니다." 처럼 · 줄바꿈 좀».
+//  넘겨받기 길에는 승인할 것이 없다 — 창이 저절로 닫히는 것이 곧 끝났다는 신호다(main.mjs loginStart 성공 → hideSignIn · browser-login W1).
+//   L1  대기 화면에 도는 것(spin · 애니메이션)도 «승인을 기다리는 중» 줄도 없다
+//   L2  넘겨받기 글 = «브라우저에서 로그인을 마치면 ⏎ 이 창은 저절로 닫힙니다.» (화면 기본값과 그리는 글이 같다) · 로그인 창 어디에도 «거기서» 가 없다
+//   L3  단추는 글 바로 아래 본문 안에 선다 — 아래 띠(mfoot)로 밀려나지 않고, 본문은 세로 가운데로 늘이지 않는다. 다시 열기(넓은 보조) → 취소(글 링크)
+//   L4  기기 코드 길(회사 서버 · 포트를 못 열 때) 글 = «브라우저 화면의 코드가 아래와 같은지 확인하고 ⏎ 승인하세요.» · 코드 칸과 기한 안내는 그대로 숨기고 보인다
+//   L5  글은 낱말 중간에서 끊기지 않고(keep-all) 글 속 줄바꿈을 따른다(pre-line)
+//   L6  시작 화면 글도 같은 꼴 — «브라우저에서 로그인하면 ⏎ 이 앱에 워크스페이스가 열립니다.»
+t("CL4c ★ 로그인 대기 화면 — 도는 것 없이 글 두 줄 · 단추는 글 바로 아래 · «거기서» 없이", () => {
+  const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
+  const app = readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8");
+  const css = readFileSync(fileURLToPath(new URL("../renderer/style.css", import.meta.url)), "utf8");
+  const at = html.indexOf('id="scr-wait"'), wait = html.slice(at, html.indexOf("</section>", at));
+  assert.ok(at > 0 && wait.length > 100, "전제: 대기 화면이 있다");
+  // L1
+  assert.ok(!/class="[^"]*\bspin\b/.test(wait) && !/class="waiting"/.test(wait), "★ 대기 화면에 도는 표시가 남아 있다");
+  assert.ok(!/animation\s*:/.test(css) && !/@keyframes/.test(css), "★ 로그인 창에 움직이는 것이 있다");
+  assert.ok(!html.includes("승인을 기다리는"), "«승인을 기다리는 중» 줄이 남아 있다");
+  // L2
+  const HAND = "브라우저에서 로그인을 마치면\n이 창은 저절로 닫힙니다.";
+  assert.ok(app.includes(`: ${JSON.stringify(HAND)};`), "★ 넘겨받기 글이 원준 안과 다르다");
+  assert.ok(wait.includes(`<p class="p" id="wait-p">${HAND}</p>`), "화면 기본 글이 그리는 글과 다르다(첫 그림에 옛 글이 비친다)");
+  assert.ok(!html.includes("거기서") && !app.includes("거기서"), "★ «거기서» 가 남아 있다");
+  // L3
+  assert.ok(!wait.includes('class="mfoot"'), "★ 단추가 아래 띠로 밀려나 있다 — 글과 단추 사이가 창 높이만큼 빈다");
+  assert.ok(!/class="mbody center"/.test(wait), "본문을 세로 가운데로 늘인다 — 빈 자리가 생긴다");
+  const body = wait.slice(wait.indexOf('<div class="mbody">'));
+  const iTtl = body.indexOf('id="wait-ttl"'), iRe = body.indexOf('<button class="btn sec wide" id="wait-reopen">브라우저 다시 열기</button>'), iCx = body.indexOf('<button class="lnk" id="wait-cancel" type="button">취소</button>');
+  assert.ok(iTtl > 0 && iRe > iTtl && iCx > iRe, "단추 차례가 기한 안내 → 다시 열기(넓은 보조) → 취소(글 링크)가 아니다");
+  // L4
+  const CODE = "브라우저 화면의 코드가 아래와 같은지 확인하고\n승인하세요.";
+  assert.ok(app.includes(`? ${JSON.stringify(CODE)}`), "기기 코드 길의 글이 다르다");
+  assert.match(app, /\$\("wait-chip"\)\.classList\.toggle\("hidden", !code\);\s*\$\("wait-ttl"\)\.classList\.toggle\("hidden", !code\);/, "코드 칸 · 기한 안내를 코드가 있을 때만 보이지 않는다");
+  // L5
+  assert.match(css, /\nbody \{[^}]*word-break: keep-all;[^}]*\}/, "★ 낱말 중간에서 줄이 끊긴다(«닫힙 ⏎ 니다»)");
+  assert.match(css, /\n\.p \{[^}]*white-space: pre-line;[^}]*\}/, "글 속 줄바꿈을 따르지 않는다");
+  // L6
+  assert.ok(html.includes('<p class="p">브라우저에서 로그인하면\n이 앱에 워크스페이스가 열립니다.</p>'), "시작 화면 글이 같은 꼴이 아니다");
+});
+
 // ── #5520 — 준비 전 첫 화면이 클라우드 로그인으로 직행해 셀프호스팅 입구(주소 입력)가 사라졌던 것 ──────────
 // 실측(2026-11-11): #5430 뒤 앱을 처음 켜면 곧장 app.lvly.io/login 이 떴다 — «회사에 직접 설치했어요» 를 누를 화면이 없다.
 //  #5965 2026-12-07 «창은 하나»: «준비 전 = 설치 창» 이 «로그인 전 = 로그인 창» 으로 바뀌었다. 두 갈래(클라우드 · 회사 서버)는 그 창에 그대로 있다(CL4).
@@ -4203,7 +4275,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.equal(main.split("applySetup(").length - 1, 4, "applySetup 을 확인 없이 부르는 자리가 있다(선언 + 설정 + AI 로그인의 도구 설치 + 앱이 권한 도구 설치여야 한다)");
     const at = main.indexOf("const autoTool = createAutoTool({"); assert.ok(at > 0);
     const auto = main.slice(at, main.indexOf("\n});\n", at));
-    order(auto, "confirm: (target) => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "apply: (target) => applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");
+    order(auto, "confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec(", "apply: (target) => applySetup(", "앱이 권한 설치가 확인 창 없이 깐다");
     assert.equal(main.split('start("update"').length - 1, 1, "키트 업데이트를 부르는 자리가 다리 말고도 있다");
     //  노드 시작은 세 곳뿐이다 — 트레이(사람이 이 컴퓨터에서 직접 누른다) · 다리(확인 뒤) · 설치의 끝(설치 확인 창에 «웹에서 이 컴퓨터 쓰기 켜기» 로 적었다).
     //  자리마다 그 줄을 품은 최상위 구문(0열에서 시작하는 주석 아닌 줄)을 찾아 이름을 댄다.

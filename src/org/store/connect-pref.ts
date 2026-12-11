@@ -36,7 +36,7 @@ export function appOfMcpServer(name: string): string | null {
 
 /** 꺼 둔 사람에게 돌려주는 말 — 도구 결과로 AI 가 읽는다. */
 export function toolsOffMessage(app: string): string {
-  return `이 사람은 ${app} 의 «내 계정으로 직접 사용» 을 꺼 두었습니다 — 라이블리 [외부 앱 연결] ▸ ${app} 에서 켜면 쓸 수 있습니다. 대신 켜지 말고 그 사실을 알리세요.`;
+  return `이 사람은 ${app} 의 «내 계정으로 직접 사용» 을 꺼 두었습니다 — 라이블리 [가져오기] ▸ ${app} 에서 켜면 쓸 수 있습니다. 대신 켜지 말고 그 사실을 알리세요.`;
 }
 
 const CACHE_MS = 20_000;

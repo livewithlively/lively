@@ -22,6 +22,7 @@ body {
   margin: 0; background: var(--bg); color: var(--ink); overflow: hidden;
   font: 14px/1.55 Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  word-break: keep-all; overflow-wrap: anywhere;   /* 한글을 낱말 중간에서 끊지 않는다(«닫힙 ⏎ 니다» — 2026-12-11 윈도우 실기) */
 }
 .hidden { display: none !important; }
 
@@ -34,10 +35,9 @@ body.mac .drag { height: 34px; }
 .screen { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mhead { flex: none; margin-bottom: 20px; text-align: center; }
 h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
-.p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+.p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; white-space: pre-line; }
 .mbody { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .mbody > * { flex-shrink: 0; }
-.mbody.center { align-items: center; justify-content: center; text-align: center; }
 .mfoot { flex: none; display: flex; align-items: center; gap: 10px; padding: 14px 0 6px; border-top: 1px solid var(--line-row); }
 .grow { flex: 1; }
 .hint { margin: 0; color: var(--muted); font-size: 12.5px; }
@@ -62,10 +62,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--blue-fill);
 .lnk:hover { text-decoration: underline; }
 .lnk:disabled { opacity: .45; cursor: default; }
 
-/* 승인 대기 */
-.codechip { padding: 16px 28px; border: 1px solid var(--line-note); background: var(--sel); border-radius: 14px; }
+/* 로그인 대기 — 도는 표시를 두지 않는다(2026-12-11 원준 «거슬린다»). 단추는 글 바로 아래, 코드 칸은 가운데. */
+#scr-wait .mbody { flex: none; }
+#scr-wait .hint { text-align: center; }
+#wait-cancel { align-self: center; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.codechip { align-self: center; text-align: center; padding: 16px 28px; border: 1px solid var(--line-note); background: var(--sel); border-radius: 14px; }
 .codechip .k { font-size: 12px; color: var(--muted); }
 .codechip .c { font: 700 28px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .12em; }
-.waiting { margin-top: 18px; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
-.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-note); border-top-color: var(--blue-fill); animation: spin 1s linear infinite; display: inline-block; }
-@keyframes spin { to { transform: rotate(360deg); } }

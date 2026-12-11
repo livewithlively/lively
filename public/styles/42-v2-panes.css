@@ -200,6 +200,27 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 
 .pn-pane-body { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .pn-pane-empty { margin: auto; padding: 24px; text-align: center; }
+/* #5577 앱의 빈 화면 — 곁칸에서 그 앱의 마지막 탭을 닫았을 때(panes.ts blankPage). 다른 앱으로 넘어가지 않고 여기 머문다.
+   웹은 크롬 새 탭처럼 주소칸 하나(위쪽 삼분의 일 — 키 큰 곁칸 한가운데면 눈이 안 간다), 다른 앱은 다시 여는 단추. 아이콘 칩은 독 타일과 같은 앱 색(--ac). */
+.pn-blank { margin: max(40px, 12vh) auto auto; width: 100%; max-width: 420px; padding: 0 22px 48px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+.pn-blank[hidden] { display: none; }
+.pn-blank-ic { width: 52px; height: 52px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 4px;
+  color: var(--ac, var(--blue)); background: color-mix(in srgb, var(--ac, var(--blue)) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac, var(--blue)) 28%, transparent); }
+.pn-blank-ic .pn-i { width: 26px; height: 26px; }
+.pn-blank-t { font-size: 15px; font-weight: 700; color: var(--ink); }
+.pn-blank .pn-fine { margin: 0 0 6px; line-height: 1.6; max-width: 320px; }
+.pn-blank-row { display: flex; gap: 6px; width: 100%; }
+.pn-blank-in { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; background: var(--bg-input, var(--bg));
+  font: inherit; font-size: 14px; color: var(--ink); }
+.pn-blank-in:focus { outline: 2px solid var(--blue); outline-offset: -1px; border-color: transparent; }
+.pn-blank-row .btn { height: 36px; padding: 0 14px; }
+.pn-blank .btn .pn-i { width: 14px; height: 14px; }
+.pn-blank > .btn { display: inline-flex; align-items: center; gap: 6px; }
+/* 독 아래 줄의 [＋ 새 탭](빈 화면일 때 · 여럿 띄우는 앱) */
+.pn-blank-new { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
+.pn-blank-new:hover { background: var(--bg-punch); color: var(--ink); }
+.pn-blank-new .pn-i { width: 14px; height: 14px; }
 .pn-part { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pn-part[hidden] { display: none; }
 
@@ -1008,7 +1029,8 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-editpol-person .pn-fine { margin-left: auto; font-size: 11px; }
 
 /* ══ 지식 읽기 — 그 칸 안에서 (#4443 원준 10-05 «오른쪽에서 칸 튀어나오듯이 … 하지말고 그냥 곁칸에서 마크다운 이쁘게») ══
-   목록과 읽기는 한 칸의 두 화면이다(.pn-kn.reading). 본문은 위키와 같은 렌더러 · 같은 모양(md-rendered)을 사이드바 폭으로 줄인다. */
+   #5577 목록은 [지식] 탭, 읽기는 문서마다 [지식 문서] 탭(.pn-kn.pn-kdoc.reading — 읽기 화면만 든다). 종전엔 한 칸의 두 화면이었다.
+   본문은 위키와 같은 렌더러 · 같은 모양(md-rendered)을 사이드바 폭으로 줄인다. */
 .pn-kn.reading > .pn-fnote, .pn-kn.reading > .pn-knlist { display: none; }
 .pn-kn:not(.reading) > .pn-knr { display: none; }
 .pn-knr { flex: 1; min-height: 0; display: flex; flex-direction: column; }

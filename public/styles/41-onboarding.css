@@ -219,6 +219,12 @@
   filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: no-preference) {
   .v2-side, #v2-root > .v2-rail, #v2-root > .v2-topbar { transition: filter .28s ease, opacity .28s ease; } }
+/* 처음 설정 = 가져오기 페이지(#6065 · 2026-12-11 원준 «다른 곳 클릭해서 들어갈 수도 있을 것 같은 환경 · 블러 씌우든 해서 못 건드리게»).
+   셸은 가져오기와 같다(사이드바 없음 · 레일은 가져오기에 켜짐). 레일 · 맨윗줄 · 탭 줄은 자리를 지키되 흐리고 만질 수 없다 —
+   막는 본체는 main.ts setObImport 의 inert, 여기 pointer-events 는 이중 잠금이다. 나가는 문은 화면 안의 띠 단추뿐. */
+#v2-root.ob-import > .v2-rail, #v2-root.ob-import > .v2-topbar, #v2-root.ob-import .v2-tabs, #v2-root.ob-import > .v2-split-x {
+  filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
+@media (max-width: 900px) { #v2-root.ob-import > .v2-mtabs { filter: blur(2.5px); opacity: .45; pointer-events: none; } }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
    ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
 .ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;

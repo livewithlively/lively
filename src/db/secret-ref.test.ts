@@ -4,7 +4,10 @@
 //   모르는 접두 · 대문자 접두 · 빈 칸 · «#» 두 번 · 600자 초과는 거절. 어느 꼴도 아닌 값(붙여 넣은 비밀번호)은 오류 문장에 되싣지 않는다.
 // 실행: npm run build && node dist/db/secret-ref.test.js
 import assert from "node:assert/strict";
-import { parseSecretRef, isSecretStoreRef, SECRET_REF_MAX, type SecretRef } from "./secret-ref.js";
+import {
+  parseSecretRef, isSecretStoreRef, isLivelyVaultRef, livelyRefOf, DB_SOURCE_NAME_RE, SECRET_REF_FORMS, SECRET_REF_MAX, type SecretRef,
+} from "./secret-ref.js";
+import { slug } from "../http/rest-util.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -102,5 +105,47 @@ t("isSecretStoreRef: 저장소 접두만 참", () => {
   assert.equal(isSecretStoreRef(undefined), false);
   assert.equal(isSecretStoreRef(""), false);
 });
+
+// ── 라이블리 금고(#5999) — lively:<소스 이름> ──
+//  사양: 이름은 DB 소스 이름의 글자(등록 도구의 슬러그 규칙 — 영문 · 숫자 · 한글 · _ · - 100자까지)만. 버전 꼬리 · 경로 · 공백 · 빈 이름 · 대문자 접두는 거절.
+//   규칙 밖의 이름은 오류 문장에 되싣지 않는다(«lively:» 뒤에 비밀번호를 붙여 넣었을 수 있다).
+t("lively: 소스 이름", () => assert.deepEqual(okRef("lively:analytics"), { kind: "lively", raw: "lively:analytics", name: "analytics" }));
+t("lively: 한글 · 대문자 · _ · - 이름", () => assert.equal((okRef("lively:분석DB_1-a") as { name: string }).name, "분석DB_1-a"));
+t("lively: 이름 100자까지", () => {
+  assert.equal(okRef(`lively:${"a".repeat(100)}`).kind, "lively");
+  bad(`lively:${"a".repeat(101)}`, /100자/);
+});
+t("lively 거절: 이름이 비었다", () => bad("lively:", /비어/));
+t("lively 거절: 대문자 접두", () => bad("Lively:analytics", /소문자/));
+t("lively 거절: 버전 꼬리 · 경로 · 점 · 콜론 · 공백", () => {
+  for (const raw of ["lively:analytics#2", "lively:prod/analytics", "lively:a.b", "lively:a:b", "lively:a b", "lively: analytics", "lively:analytics "]) bad(raw, /lively 참조 형식 오류/);
+});
+t("lively 거절: 규칙 밖의 이름은 오류에 되싣지 않는다(붙여 넣은 비밀번호)", () => {
+  const e = bad("lively:Hunter2!secret pw");
+  assert.ok(!e.includes("Hunter2"), `오류 문장에 입력값이 실렸다: ${e}`);
+});
+t("lively: 이름 규칙은 등록 도구의 슬러그 규칙(http/rest-util.slug)과 같은 답을 낸다", () => {
+  const samples = ["analytics", "분석DB_1-a", "A", "a".repeat(100), "a".repeat(101), "", " ", "a b", "a.b", "a:b", "a/b", "a#b", "ａ", "a\n", "-", "_", "0"];
+  for (const n of samples) {
+    let viaSlug = true;
+    try { viaSlug = slug(n, "name") === n; } catch { viaSlug = false; } // slug 는 trim 한다 — 그대로 돌아오지 않으면 다른 이름이다
+    assert.equal(DB_SOURCE_NAME_RE.test(n), viaSlug, `이름 ${JSON.stringify(n).slice(0, 30)} — 두 규칙이 어긋났다`);
+    assert.equal(parseSecretRef(`lively:${n}`).ok, viaSlug, `lively:${JSON.stringify(n).slice(0, 30)}`);
+  }
+});
+t("lively: isSecretStoreRef 도 참 — 접속 조립이 «다시 읽기» 길로 태운다 · 종전 꼴의 답은 그대로", () => {
+  assert.equal(isSecretStoreRef("lively:analytics"), true);
+  assert.equal(isLivelyVaultRef("lively:analytics"), true);
+  assert.equal(isLivelyVaultRef("gcp-sm:my-project/db"), false);
+  assert.equal(isLivelyVaultRef("aws-sm:ap-northeast-2/db"), false);
+  assert.equal(isLivelyVaultRef("LIVELY"), false, "환경변수 이름 LIVELY 는 금고 참조가 아니다");
+  assert.equal(okRef("LIVELY").kind, "env");
+  assert.equal(okRef("lively").kind, "env", "콜론이 없으면 환경변수 이름이다(종전 그대로)");
+  assert.equal(isLivelyVaultRef(null), false);
+  assert.equal(isLivelyVaultRef(undefined), false);
+  assert.equal(livelyRefOf("analytics"), "lively:analytics");
+  assert.deepEqual(okRef(livelyRefOf("분석")), { kind: "lively", raw: "lively:분석", name: "분석" });
+});
+t("lively: 꼴 안내(SECRET_REF_FORMS)에 들어 있다", () => assert.match(SECRET_REF_FORMS, /lively:<소스 이름>/));
 
 console.log(`\n${pass} passed`);

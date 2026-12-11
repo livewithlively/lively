@@ -73,7 +73,7 @@ const manifestFiles = (id, extra = {}, more = []) => [
 
 const notion = MCP_SERVER_PRESETS.find((p) => p.name === "notion");
 const v2Notion = {
-  name: "notion", transport: "http", url: notion.url, command: null, auth_env: null, note: "Notion — [외부 앱 연결]에서 열었습니다", enabled: true,
+  name: "notion", transport: "http", url: notion.url, command: null, auth_env: null, note: "Notion — [가져오기]에서 열었습니다", enabled: true,
   mode: "proxy", scope: notion.scope, level: notion.level, auth_mode: "oauth", auth_kind: notion.auth_kind, auth_scope_key: null,
   pii_scrub: !!notion.pii_scrub, log_args: false,
 };

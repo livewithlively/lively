@@ -45,19 +45,29 @@
 //  AD4 치면 거르고 Enter 로 연다(그 칸에 탭 · 서랍 닫힘) · AD5 한글 조합 중의 Enter 는 열지 않는다 · AD6 없는 이름 — 타일 0 · 안내 한 줄
 //  AD7 ↓ 로 타일에 들어가 → 로 옮기면 설명이 따라간다 · 첫 줄에서 ↑ 면 검색칸 · AD8 올리면 설명 · 이미 열린 자료를 누르면 «자료 2» · AD9 Esc 로 닫힌다
 //  T1 세션이 있으면 «이 세션에 붙이기» 타일을 고를 수 있고, 누르면 그 세션에 붙이기 요청(POST …/apps/attach {app_id})이 나가고 서랍이 닫힌다
-//  ★ 지식은 그 칸 안에서 읽는다(원준 10-05 «오른쪽에서 칸 튀어나오듯이 나오는데 이렇게 하지말고 그냥 곁칸에서 마크다운 이쁘게»)
-//  K1 줄을 누르면 그 칸 안에 읽기 화면 — 앱 위 시트(.pn-modal) · 덮개 없음 · 목록은 숨는다
+//  ★ 지식(#5577 원준 2026-12-11 «지식을 하나 열어도 그 지식이 탭이 추가가 안되고 … 지식 목록이있는게 지식 탭으로 옮겨짐») — [지식] 탭은 늘 목록,
+//    문서는 **문서마다 [지식 문서] 탭**. 읽기 화면 자체(원준 10-05 «곁칸에서 마크다운 이쁘게»)는 그 탭 안에서 종전대로.
+//  K1(E10) 줄을 누르면 그 문서의 탭이 서서 켜진다 — 목록 탭은 목록 그대로 · 시트 · 덮개 없음 · 독은 [지식]
 //  K2 짧은 제목 · 원 제목 · 메타 · 요약 · 본문(md-rendered — 제목 · 목록 · 코드 · 표) · 이름 · 위키에서 열기 · K3 첫 줄 H1(제목 되풀이)은 턴다
 //  K4 6000자 넘는 본문도 끝까지 · K6 [[이름]] · [[이름|라벨]] 은 링크, 코드 안의 [[…]] 는 글자 그대로
-//  K5 본문 링크는 주소를 안 바꾸고 그 자리에서 이어 읽는다 · 뒤로는 한 칸씩 · K7 목록에 돌아오면 보던 자리
-//  K8 켜진 지식 탭 다시 누르기 — 읽던 중 → 목록 · 목록 → 맨 위 · K9 마우스 뒤로 단추 · K10 실패 안내 + 위키에서 열기
-//  K11 늦게 온 응답은 지금 화면을 덮지 않는다 · K12 우클릭 «여기서 읽기» · K15 떠 있는 독 높이만큼 스크롤 끝 빈자리
-//  K16 제목의 마크다운 강조 표식(** · `)은 글자로 안 선다(목록 줄 · 읽기 머리) · 원 제목은 세 줄까지, 누르면 펼친다
-//  K0 연결된 지식이 없으면 첫 그림부터 안내 · K3b 제목과 다른 맨 앞 H1 은 남는다 · K5s 뒤로 오면 앞 문서의 스크롤 자리
+//  K5 본문 링크는 주소를 안 바꾸고 같은 탭에서 이어 읽는다 · [뒤로] 는 한 칸씩 · 첫 문서엔 [뒤로] 가 없다 · K5s 뒤로 오면 앞 문서의 스크롤 자리
+//  K7 [지식] 탭으로 돌아오면 보던 목록 자리 · K8 켜진 탭 다시 누르기 — 목록은 맨 위 · 문서는 처음으로 · E11 같은 문서는 그 탭(새 탭 없음)
+//  K9 마우스 뒤로 단추 · K10 실패 안내 + 위키에서 열기 · E5a 문서 탭을 닫으면 다른 문서 탭 · E5 마지막 문서 탭을 닫으면 [지식](목록)
+//  K11 열자마자 닫은 느린 문서는 아무것도 그리지 않는다 · K12 우클릭 «탭으로 열기» · K15 떠 있는 독 높이만큼 스크롤 끝 빈자리
+//  K16 제목의 마크다운 강조 표식(** · `)은 글자로 안 선다(목록 줄 · 탭 이름 · 문서 머리) · 원 제목은 세 줄까지, 누르면 펼친다
+//  K0 연결된 지식이 없으면 첫 그림부터 안내 · K3b 제목과 다른 맨 앞 H1 은 남는다
 //  K18 바깥 주소(새 탭) · 메일 · 위키 단추 · 보조키는 가로채지 않는다 · 같은 문서 링크는 맨 위로만
 //  K19 열어 둔 문서가 서버에서 고쳐지면 다음 확인(30초 · 셸 8초 틱)에 새 판으로
-//  (K13 위키에서 열기 주소는 K2 가, K14 위키 링크 변환 도우미는 kn-links.test.mjs 가 본다)
-//  K17 초점 — 줄에서 열면 [‹] 에, 돌아오면 그 문서 줄에(숨는 칸에 초점이 남으면 키보드가 길을 잃는다)
+//  E13 다시 열어도 문서 탭은 그대로(이름 · 펴 둔 문서) · 무엇을 펼지 모르는 문서 탭은 걷힌다
+//  (K13 위키에서 열기 주소는 K2 가, K14 위키 링크 변환 도우미는 kn-links.test.mjs 가 본다. 옛 K17 «목록 ↔ 읽기 초점» 은 두 화면이 한 칸에 있을 때의 것이라 걷었다)
+//  ★ 곁칸 앱의 마지막 탭(#5577 원준 2026-12-11 «마지막 탭을 지웠을 때 다른 앱으로 넘어가지 않게 … 기본 페이지가 있게 · 웹브라우저 로고에서 탭 없을 때 화면 하나»
+//    «프로젝트는 왜 끌 수 있는거야 … 자료탭을 삭제할 수는 없어야할듯»)
+//  E6 기본 탭 넷(콘솔 · 프로젝트 · 자료 · 지식)엔 × 가 없다 · E6b 독 메뉴 «닫기» 에서도 빠진다 · E6c «다른 탭 닫기» 는 그 앱의 줄 안에서만
+//  E2 웹 둘 — 켜진 것을 닫으면 다른 웹(옆 뷰어가 아니라) · E1 마지막 웹 → 웹의 빈 화면(독 [웹] 그대로 · 주소칸 · [＋ 새 탭]) · E1b 다시 그려도 그대로
+//  E8 빈 화면 주소칸 Enter → 새 웹 탭(E8b 조합 중 Enter 는 아님) · E9 빈 화면에서 독의 다른 앱 → 그 앱 · E3 · E4 뷰어 → 다른 뷰어 → 자료
+//  E14 좁은 폭(서랍)은 종전대로(저장되는 켜진 탭까지) · E18 다른 세션으로 갈아 끼우면 빈 화면은 걷힌다 · E19 «기본 배치로» 는 문서 탭의 기억도 지운다 · E17 곁칸 자료 탭엔 «자료» 글자가 없다(맨 위면 경로 칸이 비고, 하위면 맨 위 칸이 아이콘만)
+//  (E7 옛 배치에 없던 기본 탭이 서는 것은 B0 · B3c · M1 이, E12 답 글의 지식 링크 → 문서 탭은 pane-our-link-runtime L4 가, E15 아래 칸의 옛 규칙은 B4 · B4b 가,
+//   E16 landingInApp 의 값은 pane-tabs C7–C13 이 본다)
 //  E1 페이지 오류 없음(그리는 중에 던진 것). 마운트 자체가 던지면(TDZ 등) 그 장면이 «장면이 던졌다» 로 실패한다
 //
 //  fail-first(2026-10-01): 변경 전 판(SRC_ROOT 로 cc81bfd7~1 을 세움)에서 A1–A3 · A5 · A7 · A8 · M1 · M2 · R1 · R2 · H1 · H2 · I1 빨강,
@@ -166,7 +176,8 @@ async function PAGE_MAIN() {
   const tileOf = (nm) => $$(DR + " .pn-dock-tile").find((x) => x.querySelector(".pn-dock-tile-n")?.textContent.trim() === nm) || null;
   const clickRow = async (nm) => { const b = tileOf(nm); if (!b) return false; b.click(); await sleep(120); return true; };
   const descNow = () => $(DR + " .pn-adraw-desc")?.textContent || null;
-  const crumb = (root) => (root ? $$(".pn-fcrumb", root).map((b) => b.textContent).join("/") : null);
+  //  #5577 곁칸 자료는 맨 위 칸에 «자료» 이름을 세우지 않는다 — 맨 위면 경로 칸이 비고(""), 하위면 맨 위 칸이 아이콘만(⌂ 로 적는다).
+  const crumb = (root) => (root ? $$(".pn-fcrumb", root).map((b) => b.textContent || "⌂").join("/") : null);
   const fpOrder = (root) => (root ? $$("[data-fp]", root).map((n) => n.dataset.fp) : []);
   const filesRoot = () => $$('#app .pn-pane[data-zone="side"] .pn-files').find((n) => !n.hidden) || null;
   //  ⚠ 폴더 열기 · 뒤로는 **플랫폼과 무관한 손**으로 — 자료 칸은 모듈을 읽을 때 맥/윈도 단축키 표를 고른다(finder-keys isMacPlatform).
@@ -178,7 +189,7 @@ async function PAGE_MAIN() {
   };
   const goBack = (root) => root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 3 }));   // 마우스 옆 단추(뒤로)
   const clk = async (el) => { el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); await sleep(150); };
-  const fresh = () => { for (const k of [LAYOUT, VIEW, "pn_act_by_sess", "pn_ed_path", "pn_ed_tabs"]) localStorage.removeItem(k); seedFs(); };   // 장면끼리 기억을 물려주지 않는다
+  const fresh = () => { for (const k of [LAYOUT, VIEW, "pn_act_by_sess", "pn_ed_path", "pn_ed_tabs", "pn_kdoc_v1", "pn_web_url", "v2.side.defaultApps"]) localStorage.removeItem(k); seedFs(); };   // 장면끼리 기억을 물려주지 않는다
 
   // ── A — 처음 쓰는 브라우저 · 아래 칸에는 새로 열지 않는다 ──
   try {
@@ -299,7 +310,11 @@ async function PAGE_MAIN() {
     const r = {}; R.r = r;
     await clk(tabBtn("side", "자료"));   // 기본 켜진 탭은 콘솔(#4876) — 자료 장면은 자료를 먼저 켠다
     let root = filesRoot(); await waitFor(() => fpOrder(root).length > 0);
+    //  E17 맨 위 — 경로 칸에 «자료» 글자가 없다(독 · 탭이 이미 «자료»). 머리 줄의 개수 · 자료 앱 문은 그대로.
+    r.E17top = { kids: $(".pn-fcrumbs", root)?.childElementCount ?? null, word: /자료/.test($(".pn-frow1", root)?.textContent || ""), door: !!$(".pn-fapp", root) };
     await enterDocs(root); r.in = crumb(root);
+    //  E17 하위 폴더 — 맨 위로 가는 칸은 아이콘만 · 이름은 aria-label · title 에만
+    { const c0 = $(".pn-fcrumb", root); r.E17sub = c0 ? { text: c0.textContent, aria: c0.getAttribute("aria-label"), icon: !!c0.querySelector("svg") } : null; }
     await clk(tabBtn("side", "자료")); r.R1 = crumb(root);
     goBack(root); await waitFor(() => fpOrder(root).includes("docs/inner.txt")); r.R1back = crumb(root);
     await clk(tabBtn("side", "자료")); await waitFor(() => !fpOrder(root).includes("docs/inner.txt"));
@@ -348,7 +363,7 @@ async function PAGE_MAIN() {
     fresh(); await mount();
     const d = {}; R.d = d;
     for (const nm of ["콘솔", "프로젝트", "지식", "앱"]) { const b = tabBtn("side", nm); if (b) { b.parentElement.querySelector(".pn-tab-x")?.click(); await sleep(80); } }
-    d.sideTabs = tabNames("side");                                              // 원준 화면과 같게 — 곁칸에 자료만
+    d.sideTabs = tabNames("side");                                              // #5577 기본 탭 넷은 × 가 없다 — 그대로 남는다
     await openAdd();
     const dr = $(DR); const inp = dr && dr.querySelector("input");
     const add = $('#app .pn-pane[data-zone="side"] .pn-tab-add').getBoundingClientRect(), pr = zone("side").getBoundingClientRect(), rr = dr ? dr.getBoundingClientRect() : null;
@@ -397,14 +412,19 @@ async function PAGE_MAIN() {
     t.closed = !$(DR); t.calls = window.__attach.slice();
   } catch (e) { R.errT = String(e && e.stack || e); }
 
-  // ── K — 지식은 그 칸 안에서 읽는다(원준 10-05 «오른쪽에서 칸 튀어나오듯이 … 하지말고 그냥 곁칸에서 마크다운 이쁘게») ──
+  // ── K — 지식: [지식] 탭은 목록, 문서는 문서마다 [지식 문서] 탭(#5577 원준 2026-12-11 «지식을 하나 열어도 그 지식이 탭이 추가가 안되고 …
+  //   맨 처음 그 지식 목록이있는게 지식 탭으로 옮겨짐»). 읽기 화면 자체(원준 10-05 «곁칸에서 마크다운 이쁘게»)는 그대로 — 그 탭 안에서 읽는다.
   try {
     const kn = {}; R.k = kn;
-    const part = () => $('#app .pn-pane[data-zone="side"] .pn-kn');
+    const listPart = () => $('#app .pn-pane[data-zone="side"] .pn-kn:not(.pn-kdoc)');
+    //  켜진 지식 문서 탭의 부품(곁칸엔 문서 탭이 여럿 설 수 있다 — 보이는 것 하나)
+    const docPart = () => $$('#app .pn-pane[data-zone="side"] .pn-kdoc').find((n) => shown(n)) || null;
+    const kdocKeys = () => $$('#app .pn-pane[data-zone="side"] .pn-tabwrap').map((w) => w.dataset.tab).filter((k) => /^kdoc/.test(k));
+    const dockOn = () => $("#app .pn-dock-it.on")?.dataset.type || null;
     //  K0 연결된 지식이 없으면 안내 — 첫 그림부터(빈 서명이 첫 그림을 막던 옛 결함)
     fresh(); window.__kn = { required: [], produced: [] }; await mount();
     await clk(tabBtn("side", "지식")); await sleep(60);
-    kn.K0 = !!part() && !!$(".pn-empty", part()) && /연결된 지식이 아직 없어요/.test(part().textContent);
+    kn.K0 = !!listPart() && !!$(".pn-empty", listPart()) && /연결된 지식이 아직 없어요/.test(listPart().textContent);
     fresh();
     const longTail = "가".repeat(6200) + " 끝 문장 표식";
     window.__kn = {
@@ -429,102 +449,199 @@ async function PAGE_MAIN() {
     window.__knColl = 0;
     await mount();
     const rowOf = (nm) => $$('#app .pn-pane[data-zone="side"] .pn-knrow').find((r) => r.querySelector(".n")?.textContent.trim() === nm) || null;
-    const rd = () => { const p = part(); return { reading: !!p && p.classList.contains("reading"), listShown: !!p && shown($(".pn-knlist", p)), readerShown: !!p && shown($(".pn-knr", p)),
-      title: (p && $(".pn-knr-t", p)?.textContent) || null, back: (p && $(".pn-knr-back", p)?.textContent.trim()) || null }; };
-    const backBtn = async () => { $(".pn-knr-back", part())?.click(); await sleep(40); };
-    await clk(tabBtn("side", "지식")); await waitFor(() => rowOf("문서 A"));
-    const list = $(".pn-knlist", part()); list.scrollTop = 200; kn.listTop0 = list.scrollTop;
-    rowOf("문서 A").click(); await waitFor(() => $(".pn-knr-md", part()));
-    const p = part();
-    kn.K1 = { ...rd(), modal: !!document.querySelector(".pn-modal, .pn-modal-back") };
+    const rd = () => { const p = docPart(); return { act: actTab("side"), doc: !!p, title: (p && $(".pn-knr-t", p)?.textContent) || null, back: (p && $(".pn-knr-back", p)?.textContent.trim()) || null }; };
+    const backBtn = async () => { const b = docPart() && $(".pn-knr-back", docPart()); b?.click(); await sleep(40); };
+    const toList = () => clk(tabBtn("side", "지식"));
+    //  목록에서 연다 — 그 문서의 탭이 켜지고 본문(또는 실패 안내)이 설 때까지
+    const openRow = async (nm, ready = () => !!$(".pn-knr-md", docPart())) => { await toList(); rowOf(nm)?.click(); await waitFor(() => rd().act === nm && ready()); };
+    const xOf = (nm) => tabBtn("side", nm)?.parentElement?.querySelector(".pn-tab-x") || null;
+    await toList(); await waitFor(() => rowOf("문서 A"));
+    const list = $(".pn-knlist", listPart()); list.scrollTop = 200; kn.listTop0 = list.scrollTop;
+    rowOf("문서 A").click(); await waitFor(() => !!$(".pn-knr-md", docPart()));
+    const p = docPart();
+    //  K1 줄을 누르면 [지식 문서] 탭이 서서 켜진다 — 목록 탭은 목록 그대로(읽기 화면으로 바뀌지 않는다) · 시트 · 덮개 없음 · 독은 [지식]
+    kn.K1 = { ...rd(), kdocs: kdocKeys(), tabs: tabNames("side"), listStill: !!listPart() && !listPart().classList.contains("reading") && !!$(".pn-knlist", listPart()) && !$(".pn-knr", listPart()),
+      modal: !!document.querySelector(".pn-modal, .pn-modal-back"), dock: dockOn() };
     const md = $(".pn-knr-md", p);
     kn.K2 = { full: $(".pn-knr-full", p)?.textContent || null, meta: $$(".pn-knr-meta > *", p).map((n) => n.textContent), sum: $(".pn-knr-sum", p)?.textContent || null,
       h2: !!md && $$(".md-h2", md).map((n) => n.textContent).includes("절 하나"), list: !!md && !!$(".md-list", md), pre: !!md && !!$(".md-pre", md), table: !!md && !!$(".md-table", md),
       name: $(".pn-knr-name", p)?.textContent || null, open: $(".pn-knr-open", p)?.getAttribute("href") || null, mdCls: md ? md.className : null };
     kn.K3 = !!md && !$$(".md-h1", md).some((n) => n.textContent.includes("문서 A"));
-    //  K5s 앞 문서의 스크롤 자리 — A 를 900 까지 굴리고 링크로 B → 뒤로 오면 900
     kn.K4 = { tail: !!md && md.textContent.includes("끝 문장 표식"), cut: /여기까지만/.test(p.textContent) };
     kn.K6 = { links: md ? $$("a", md).map((a) => [a.getAttribute("href"), a.textContent]) : [],
       codeKept: !!md && $$("code", md).some((c) => c.textContent.includes("[[kn-x]]")), preKept: !!md && $$(".md-pre", md).some((c) => c.textContent.includes("[[kn-y]]")) };
-    //  K5 본문의 [[kn-b]] 링크 — 주소는 그대로, 그 자리에서 B · 뒤로는 한 칸씩
+    //  K5 본문의 [[kn-b]] 링크 — 주소는 그대로, 같은 탭에서 B(탭이 늘지 않는다) · [뒤로] 로 A · 첫 문서엔 [뒤로] 가 없다
     const hash0 = location.hash;
-    $(".pn-knr-scroll", part()).scrollTop = 900; kn.K5s0 = $(".pn-knr-scroll", part()).scrollTop;
+    $(".pn-knr-scroll", docPart()).scrollTop = 900; kn.K5s0 = $(".pn-knr-scroll", docPart()).scrollTop;
     md && $$("a", md).find((a) => a.getAttribute("href") === "#/k/kn-b")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
     await waitFor(() => rd().title === "문서 B");
-    kn.K5b = { ...rd(), hashSame: location.hash === hash0 };
-    await backBtn(); await waitFor(() => rd().title === "문서 A"); kn.K5a = rd(); kn.K5s = $(".pn-knr-scroll", part()).scrollTop;
-    //  K7 목록 자리 — 크롬은 display:none 을 지나도 자리를 지키므로, 자리를 잃은 상황을 손으로 만든 뒤 돌아온다
-    { const L = $(".pn-knlist", part()); L.style.display = "block"; L.scrollTop = 0; L.style.removeProperty("display"); }
-    await backBtn(); kn.K5list = rd();
-    kn.K7 = $(".pn-knlist", part()).scrollTop;
-    //  K8 켜진 지식 탭 다시 누르기 — 읽던 중 → 목록 · 목록 → 맨 위
-    rowOf("문서 A").click(); await waitFor(() => rd().reading && rd().title === "문서 A");
-    await clk(tabBtn("side", "지식")); kn.K8a = rd();
-    await clk(tabBtn("side", "지식")); kn.K8b = $(".pn-knlist", part()).scrollTop;
-    //  K9 마우스 뒤로 단추
-    rowOf("문서 B").click(); await waitFor(() => rd().title === "문서 B"); kn.K9pre = rd().reading;
-    part().dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 3 })); await sleep(60);
+    kn.K5b = { ...rd(), hashSame: location.hash === hash0, kdocs: kdocKeys().length };
+    await backBtn(); await waitFor(() => rd().title === "문서 A"); kn.K5a = rd(); kn.K5s = $(".pn-knr-scroll", docPart()).scrollTop;
+    //  K7 목록 탭으로 돌아가면 보던 스크롤 자리 그대로
+    await toList(); kn.K7 = { act: actTab("side"), top: $(".pn-knlist", listPart()).scrollTop };
+    //  K8 켜진 탭 다시 누르기 — 목록 탭은 맨 위로 · 문서 탭은 문서 처음으로
+    await toList(); kn.K8list = $(".pn-knlist", listPart()).scrollTop;
+    //  E11 같은 문서를 또 누르면 그 탭이 켜진다(새 탭 없음)
+    await openRow("문서 A"); kn.E11 = { kdocs: kdocKeys().length, act: actTab("side") };
+    $(".pn-knr-scroll", docPart()).scrollTop = 500; await clk(tabBtn("side", "문서 A")); kn.K8doc = $(".pn-knr-scroll", docPart()).scrollTop;
+    //  K9 마우스 뒤로 단추 — 따라온 문서에서 한 칸 뒤로
+    $$("a", $(".pn-knr-md", docPart())).find((a) => a.getAttribute("href") === "#/k/kn-b")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    await waitFor(() => rd().title === "문서 B"); kn.K9pre = rd().back;
+    docPart().dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, button: 3 })); await waitFor(() => rd().title === "문서 A");
     kn.K9 = rd();
-    //  K10 불러오기 실패(서버 500)
-    rowOf("못 읽는 문서").click(); await waitFor(() => $(".pn-knr-err", part()));
-    kn.K10 = { err: $(".pn-knr-err", part())?.textContent || null, href: $(".pn-knr-err a", part())?.getAttribute("href") || null };
-    await backBtn();
-    //  K11 느린 문서 → 곧바로 목록 → B: B 가 남는다 · 느린 문서 → 목록에 머물면 늦은 응답이 아무것도 안 연다
-    rowOf("느린 문서").click(); await sleep(30); await backBtn();
-    rowOf("문서 B").click(); await sleep(700); kn.K11 = rd();
-    await backBtn();
-    rowOf("느린 문서").click(); await sleep(30); await backBtn(); await sleep(700);
-    kn.K11b = { ...rd(), readerKids: $(".pn-knr", part()).children.length, coll: window.__knColl };
-    //  K12 우클릭 «여기서 읽기» — 배선(mountCtxMenus)은 main.ts 몫이라 여기서 이 마운트의 모듈로 건다
+    //  K10 불러오기 실패(서버 500) — 그 문서의 탭에 안내와 위키에서 열기
+    await openRow("못 읽는 문서", () => !!$(".pn-knr-err", docPart()));
+    kn.K10 = { err: $(".pn-knr-err", docPart())?.textContent || null, href: $(".pn-knr-err a", docPart())?.getAttribute("href") || null, kdocs: kdocKeys().length };
+    //  E5a 문서 탭을 닫으면 다른 문서 탭으로(이웃 앱이 아니라)
+    xOf("못 읽는 문서")?.click(); await sleep(150); kn.E5a = { act: actTab("side"), kdocs: kdocKeys().length };
+    //  K11 느린 문서 탭을 열자마자 닫으면 — 늦게 온 응답이 아무것도 그리지 않는다(본문의 모음 조회 0건) · 탭이 되살아나지 않는다
+    await toList(); rowOf("느린 문서").click(); await sleep(40);
+    kn.K11open = actTab("side");
+    xOf("느린 문서")?.click(); await sleep(700);
+    kn.K11 = { coll: window.__knColl, tabs: tabNames("side").includes("느린 문서"), kdocs: kdocKeys().length };
+    //  K12 우클릭 «탭으로 열기»
     const unCtx = window.__PN.mountCtxMenus(document.body, {});
+    await toList();
     rowOf("문서 B").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 60 })); await sleep(80);
-    const item = $$(".pn-ctx .pn-ctx-i, .pn-ctx button").find((x) => x.textContent.trim().startsWith("여기서 읽기"));
-    kn.K12item = !!item; item?.click(); await waitFor(() => rd().title === "문서 B"); kn.K12 = rd(); unCtx();
-    //  K16 제목의 마크다운 강조 표식 · 표식을 뗀 자리의 «이름 : 설명» — 목록 줄과 읽기 머리 모두 글자로
-    await backBtn();
-    const mdRow = rowOf("원인·수정: 이름 굵게 · 코드");
-    kn.K16row = !!mdRow;
-    mdRow?.click(); await waitFor(() => $(".pn-knr-full", part()));
-    const fullEl = $(".pn-knr-full", part());
-    kn.K16 = { title: rd().title, full: fullEl?.textContent || null, tip: fullEl?.getAttribute("title") || null };
+    const item = $$(".pn-ctx .pn-ctx-i, .pn-ctx button").find((x) => x.textContent.trim().startsWith("탭으로 열기"));
+    kn.K12item = !!item; item?.click(); await waitFor(() => rd().act === "문서 B" && !!$(".pn-knr-md", docPart())); kn.K12 = { ...rd(), kdocs: kdocKeys().length }; unCtx();
+    //  K16 제목의 마크다운 강조 표식 · «이름 : 설명» — 목록 줄과 문서 머리 모두 글자로
+    await toList(); const mdRow = rowOf("원인·수정: 이름 굵게 · 코드"); kn.K16row = !!mdRow;
+    mdRow?.click(); await waitFor(() => !!$(".pn-knr-full", docPart()));
+    const fullEl = $(".pn-knr-full", docPart());
+    kn.K16 = { title: rd().title, tab: actTab("side"), full: fullEl?.textContent || null, tip: fullEl?.getAttribute("title") || null };
     fullEl?.click(); kn.K16open = !!fullEl && fullEl.classList.contains("open");
-    //  K17 초점 — 줄에서 열면 [‹] 로(누른 줄은 숨는다) · [‹] 로 돌아오면 그 문서 줄로
-    await backBtn();
-    const fRow = rowOf("문서 B"); fRow.focus(); fRow.click(); await waitFor(() => rd().title === "문서 B" && $(".pn-knr-md", part()));
-    kn.K17open = document.activeElement?.classList.contains("pn-knr-back") || false;
-    $(".pn-knr-back", part()).click(); await sleep(40);
-    kn.K17back = document.activeElement?.getAttribute?.("data-kn") || null;
-    //  K3b 제목과 다른 맨 앞 H1 은 남는다(긴 설명이 본문 첫 헤딩일 수 있다)
-    await backBtn(); rowOf("제목 하나").click(); await waitFor(() => $(".pn-knr-md", part()));
-    kn.K3b = $$(".pn-knr-md .md-h1", part()).map((n) => n.textContent);
-    //  K18 가로채지 않는 것 — 바깥 주소 · 메일 · 위키 단추 · 보조키는 그대로 둔다(문서 바닥에서 기록하고 실제 이동만 막는다) · 같은 문서 링크는 맨 위로만
-    await backBtn(); rowOf("링크 모음").click(); await waitFor(() => $(".pn-knr-md", part()));
+    //  K3b 제목과 다른 맨 앞 H1 은 남는다
+    await openRow("제목 하나"); kn.K3b = $$(".pn-knr-md .md-h1", docPart()).map((n) => n.textContent);
+    //  K18 가로채지 않는 것 — 바깥 주소 · 메일 · 위키 단추 · 보조키 · 같은 문서 링크는 맨 위로만
+    await openRow("링크 모음");
     const rec = []; const onDoc = (e) => { const a = e.target.closest?.("a[href]"); if (a) { rec.push([a.getAttribute("href") + (e.ctrlKey ? " +ctrl" : ""), e.defaultPrevented]); e.preventDefault(); } };
     document.addEventListener("click", onDoc);
-    const A = (h) => $$(".pn-knr-md a", part()).find((a) => a.getAttribute("href") === h);
+    const A = (h) => $$(".pn-knr-md a", docPart()).find((a) => a.getAttribute("href") === h);
     const hit = (a, ctrl = false) => a?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: ctrl }));
     kn.K18ext = { target: A("https://example.com/x")?.getAttribute("target") || null, rel: A("https://example.com/x")?.getAttribute("rel") || null };
-    hit(A("https://example.com/x")); hit(A("mailto:a@b.c")); hit($(".pn-knr-open", part())); hit(A("#/k/kn-b"), true); await sleep(30);
+    hit(A("https://example.com/x")); hit(A("mailto:a@b.c")); hit($(".pn-knr-open", docPart())); hit(A("#/k/kn-b"), true); await sleep(30);
     kn.K18keep = rd().title;
-    $(".pn-knr-scroll", part()).scrollTop = 300; hit(A("#/k/kn-links")); await sleep(30);
-    kn.K18self = { title: rd().title, back: rd().back, top: $(".pn-knr-scroll", part()).scrollTop };
+    $(".pn-knr-scroll", docPart()).scrollTop = 300; hit(A("#/k/kn-links")); await sleep(30);
+    kn.K18self = { title: rd().title, back: rd().back, top: $(".pn-knr-scroll", docPart()).scrollTop };
     hit(A("#/k/kn-b")); await waitFor(() => rd().title === "문서 B");
     kn.K18 = rec.slice(); kn.K18follow = rd().title;
     document.removeEventListener("click", onDoc);
-    //  K19 열어 둔 문서가 서버에서 고쳐지면 — 다음 확인(30초 간격 · 셸 8초 틱)에 보던 자리를 지키며 새 판으로
-    await backBtn(); await backBtn(); rowOf("고쳐지는 문서").click(); await waitFor(() => $(".pn-knr-md", part()));
-    kn.K19a = $(".pn-knr-md", part()).textContent;
+    //  K19 열어 둔 문서가 서버에서 고쳐지면 — 다음 확인(30초 간격 · 셸 8초 틱)에 새 판으로
+    await openRow("고쳐지는 문서"); kn.K19a = $(".pn-knr-md", docPart()).textContent;
     window.__knDocs["kn-live"] = { ...window.__knDocs["kn-live"], body_md: "둘째 판", updated_at: "2026-10-05T01:00:00Z" };
     const realNow = Date.now; Date.now = () => realNow() + 31000;
-    try { await waitFor(() => /둘째 판/.test($(".pn-knr-md", part())?.textContent || ""), 9500); } finally { Date.now = realNow; }
-    kn.K19b = $(".pn-knr-md", part())?.textContent || null; kn.K19reading = rd().reading;
-    //  K15 떠 있는 독 — 독 높이(--pn-dock-b)만큼 읽기 스크롤 끝에 빈자리가 선다
-    if (!$(".pn-knr-scroll", part())) { await backBtn(); rowOf("문서 B")?.click(); await waitFor(() => $(".pn-knr-scroll", part())); }   // 앞 행이 깨져도 이 행은 제 힘으로 잰다
+    try { await waitFor(() => /둘째 판/.test($(".pn-knr-md", docPart())?.textContent || ""), 9500); } finally { Date.now = realNow; }
+    kn.K19b = $(".pn-knr-md", docPart())?.textContent || null; kn.K19act = actTab("side");
+    //  K15 떠 있는 독 — 독 높이(--pn-dock-b)만큼 읽기 스크롤 끝에 빈자리
     zone("side").style.setProperty("--pn-dock-b", "37px"); await sleep(20);
-    kn.K15 = getComputedStyle($(".pn-knr-scroll", part()), "::after").height;
+    kn.K15 = docPart() ? getComputedStyle($(".pn-knr-scroll", docPart()), "::after").height : null;
     zone("side").style.removeProperty("--pn-dock-b");
+    //  E13 다시 열어도 문서 탭은 그대로 — 이름 · 펴 둔 문서까지. 무엇을 펼지 모르는 문서 탭(기억이 없다)은 걷힌다.
+    const before = kdocKeys();
+    const st = store(); st.p[7].side.push("kdoc#99"); st.last = st.p[7]; localStorage.setItem(LAYOUT, JSON.stringify(st));
+    await mount();
+    kn.E13 = { before, after: kdocKeys(), tabs: tabNames("side").filter((n) => /문서|모음|제목|원인/.test(n)) };
+    await clk(tabBtn("side", "문서 A")); await waitFor(() => !!$(".pn-knr-md", docPart()));
+    kn.E13doc = rd().title;
+    //  E5 문서 탭을 차례로 다 닫으면 마지막엔 [지식](목록)으로 — 다른 앱으로 넘어가지 않는다
+    for (let g = 0; g < 12 && kdocKeys().length; g++) {
+      const k = actTab("side"); const w = $(`#app .pn-pane[data-zone="side"] .pn-tabwrap[data-tab="${kdocKeys().at(-1)}"]`);
+      if (!/^kdoc/.test(w?.dataset.tab || "")) break;
+      w.querySelector(".pn-tab").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); await sleep(60);
+      w.querySelector(".pn-tab-x")?.click(); await sleep(100); kn.E5last = { was: k, act: actTab("side"), dock: dockOn(), left: kdocKeys().length };
+    }
+    //  E19 «기본 배치로» 로 걷힌 문서 탭은 기억도 지워진다(닫은 탭 더미를 거치지 않는 길 — 기억만 남아 쌓이지 않게)
+    await openRow("문서 B");
+    const memKeys = () => Object.keys(JSON.parse(localStorage.getItem("pn_kdoc_v1") || "{}")).filter((k) => k.startsWith("7:"));
+    kn.E19pre = memKeys().length;
+    await openAdd(); await clickFoot("기본 배치로"); await sleep(150);
+    kn.E19 = { mem: memKeys().length, kdocs: kdocKeys().length, tabs: tabNames("side") };
     window.__kn = null;
   } catch (e) { R.errK = String(e && e.stack || e); }
+
+  // ── W — 곁칸 앱의 마지막 탭을 닫아도 다른 앱으로 넘어가지 않는다(#5577 원준 2026-12-11 «기본 페이지가 있게 · 웹브라우저 로고에서 탭 없을 때 화면 하나») ──
+  try {
+    fresh();
+    //  일부러 앱을 섞어 둔다 — 자리 규칙(옆 탭)이었으면 웹을 닫을 때 이웃(프로젝트 · 뷰어)으로 넘어간다.
+    const lay = { main: ["sessions"], side: ["console", "files", "web", "tasks", "knowledge", "editor", "web#2", "editor#2"], bottom: [], act: { main: "sessions", side: "web#2", bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+    localStorage.setItem(LAYOUT, JSON.stringify({ last: lay, p: { 7: lay }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }));
+    localStorage.setItem("pn_ed_path", JSON.stringify({ p7: "readme.md", "p7#2": "notes.txt" }));
+    await mount();
+    const w = {}; R.w = w;
+    const keys = () => $$('#app .pn-pane[data-zone="side"] .pn-tabwrap').map((x) => x.dataset.tab);
+    const actKey = () => $$('#app .pn-pane[data-zone="side"] .pn-tabwrap').find((x) => x.querySelector('.pn-tab[aria-selected="true"]'))?.dataset.tab || null;
+    const wrapOf = (k) => $(`#app .pn-pane[data-zone="side"] .pn-tabwrap[data-tab="${k}"]`);
+    const xOf = (k) => wrapOf(k)?.querySelector(".pn-tab-x") || null;
+    const tapTab = async (k) => { wrapOf(k).querySelector(".pn-tab").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 })); await sleep(120); };
+    const dockOn = () => $("#app .pn-dock-it.on")?.dataset.type || null;
+    const blank = () => { const b = $('#app .pn-pane[data-zone="side"] .pn-blank'); return b && shown(b) ? b.dataset.app : null; };
+    const snap = () => ({ act: actKey(), blank: blank(), dock: dockOn(), keys: keys() });
+    //  E6 기본 탭 넷엔 × 가 없다
+    w.E6x = ["console", "tasks", "files", "knowledge"].map((k) => [k, !!wrapOf(k), !!xOf(k)]);
+    w.start = snap();
+    //  E2 웹 둘 — 켜진 web#2 를 닫으면 다른 웹(web) · 이웃 뷰어(editor#2)가 아니라
+    xOf("web#2").click(); await sleep(150); w.E2 = snap();
+    //  E1 마지막 웹을 닫으면 웹의 빈 화면 — 독은 [웹] 그대로 · 아래 줄에 [＋ 새 탭] · 주소칸
+    xOf("web").click(); await sleep(150);
+    w.E1 = { ...snap(), newBtn: !!$('#app .pn-pane[data-zone="side"] .pn-blank-new'), input: !!$('#app .pn-pane[data-zone="side"] .pn-blank .pn-blank-in'), title: $('#app .pn-blank .pn-blank-t')?.textContent || null };
+    //  빈 화면은 다시 그려도(곁칸을 접었다 펴도) 그대로 — 치던 글도 남는다
+    const inp = $('#app .pn-pane[data-zone="side"] .pn-blank-in');
+    if (inp) { inp.value = "http://127.0.0.1:9/x"; }
+    handle.toggleSide(); await sleep(80); handle.toggleSide(); await sleep(120);   // 접었다 펴서 곁칸을 통째로 다시 그린다
+    w.E1keep = { ...snap(), typed: $('#app .pn-pane[data-zone="side"] .pn-blank-in')?.value || null };
+    //  E8 주소칸 Enter(조합 중이 아닐 때) → 그 주소로 새 웹 탭 · 빈 화면 걷힘. 조합 중 Enter 는 열지 않는다.
+    const inp2 = $('#app .pn-pane[data-zone="side"] .pn-blank-in');
+    inp2?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true })); await sleep(80);
+    w.E8ime = snap();
+    inp2?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); await sleep(200);
+    const urls = JSON.parse(localStorage.getItem("pn_web_url") || "{}");
+    w.E8 = { ...snap(), url: Object.values(urls).find((u) => /127\.0\.0\.1:9\/x/.test(String(u))) || null };
+    //  E9 빈 화면에서 독의 다른 앱을 누르면 그 앱으로 — 빈 화면은 걷힌다
+    xOf(actKey())?.click(); await sleep(150); w.E9pre = snap();
+    $('#app .pn-dock-it[data-type="files"]')?.click(); await sleep(150); w.E9 = snap();
+    //  E3 · E4 뷰어 — 켜진 뷰어를 닫으면 다른 뷰어, 마지막 뷰어를 닫으면 자료(이웃 앱이 아니라)
+    await tapTab("editor#2"); xOf("editor#2")?.click(); await sleep(150); w.E3 = snap();
+    xOf("editor")?.click(); await sleep(150); w.E4 = snap();
+    //  E6b 독 메뉴의 «닫기» — 기본 탭만 떠 있으면 그 줄이 없다 · 둘째 자료가 있으면 그것만 닫는다(첫 자료는 그대로)
+    const unCtx = window.__PN.mountCtxMenus(document.body, {});
+    const dockMenu = async (type) => { $('#app .pn-dock-it[data-type="' + type + '"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 80, clientY: 80 })); await sleep(80); return $$(".pn-ctx .pn-ctx-i, .pn-ctx button").filter((x) => x.textContent.trim()); };
+    w.E6menu1 = (await dockMenu("files")).map((x) => x.textContent.trim()); popClose();
+    await openAdd(); await clickRow("자료"); await sleep(150);
+    const close2 = (await dockMenu("files")).find((x) => /^닫기|^모두 닫기/.test(x.textContent.trim()));
+    w.E6menu2 = close2 ? close2.textContent.trim() : null; close2?.click(); await sleep(150);
+    w.E6after = { keys: keys(), act: actKey() };
+    unCtx();
+    //  E6c 웹 탭 우클릭 «다른 탭 닫기» — 그 줄(웹)의 다른 탭만 · 뷰어 · 기본 탭은 그대로
+    localStorage.setItem("pn_ed_path", JSON.stringify({ p7: "readme.md" })); localStorage.removeItem("pn_ed_tabs");   // 앞에서 뷰어를 다 닫은 기억(#5990)이 새 뷰어를 걷지 않게
+    const lay2 = { main: ["sessions"], side: ["console", "files", "tasks", "knowledge", "web", "editor", "web#2"], bottom: [], act: { main: "sessions", side: "web", bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+    const st2 = store(); st2.p[7] = lay2; st2.last = lay2; localStorage.setItem(LAYOUT, JSON.stringify(st2));
+    await mount();
+    w.E6cPre = keys();
+    wrapOf("web").querySelector(".pn-tab").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 60 })); await sleep(80);
+    const others = $$(".pn-ctx .pn-ctx-i, .pn-ctx button").find((x) => x.textContent.trim().startsWith("다른 탭 닫기"));
+    w.E6cLabel = others ? others.textContent.trim() : null; others?.click(); await sleep(150);
+    w.E6c = { keys: keys(), act: actKey() };
+    //  E14 좁은 폭(서랍) — 탭 줄이 앱을 가리지 않으니 종전대로: 마지막 웹을 닫으면 다른 탭이 켜진다(빈 화면 없음)
+    const realMM = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (/max-width/.test(q) ? { matches: true, media: q, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent() { return false; } } : realMM(q));
+    try {
+      const lay3 = { main: ["sessions"], side: ["console", "files", "tasks", "knowledge", "web"], bottom: [], act: { main: "sessions", side: "web", bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+      const st3 = store(); st3.p[7] = lay3; st3.last = lay3; localStorage.setItem(LAYOUT, JSON.stringify(st3));
+      await mount();
+      w.E14pre = actKey();
+      xOf("web")?.click(); await sleep(150);
+      w.E14 = { act: actKey(), blank: blank(), keys: keys(), saved: store().p[7].act.side };
+    } finally { window.matchMedia = realMM; }
+    //  E18 다른 세션으로 갈아 끼우면 빈 화면은 걷힌다(셸은 그대로 살고 세션만 바뀐다 — 앞 세션의 빈 화면이 남지 않게)
+    const lay4 = { main: ["sessions"], side: ["console", "files", "tasks", "knowledge", "web"], bottom: [], act: { main: "sessions", side: "web", bottom: null }, sideOn: true, bottomOn: false, pin: [] };
+    const st4 = store(); st4.p[7] = lay4; st4.last = lay4; localStorage.setItem(LAYOUT, JSON.stringify(st4)); localStorage.removeItem("pn_act_by_sess");
+    await mount(7, "s1");
+    w.E18pre = actKey();
+    xOf("web")?.click(); await sleep(150); w.E18blank = blank();
+    handle.newSession(); await sleep(250);
+    w.E18 = { act: actKey(), blank: blank() };
+  } catch (e) { R.errW = String(e && e.stack || e); }
 
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -546,7 +663,7 @@ const J = (v) => JSON.stringify(v);
 const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} — 실제 ${J(got)}`); } };
 const down = (b) => !!b && !b.pane && b.split === false && !b.col;       // 칸 · 경계선 · 가운데 열 모두 «없음»
 const up = (b) => !!b && b.pane && b.split === true && b.col;
-for (const k of ["errA", "errB", "errM", "errR", "errH", "errI", "errD", "errT", "errK", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
+for (const k of ["errA", "errB", "errM", "errR", "errH", "errI", "errD", "errT", "errK", "errW", "fatal"]) if (R[k]) { fail++; console.error(`FAIL  장면이 던졌다(${k}) — ${R[k].split("\n")[0]}`); }
 const kn = R.k || {};
 const a = R.a || {}, b = R.b || {}, m = R.m || {}, r = R.r || {}, h = R.h || {}, i = R.i || {}, d = R.d || {}, t = R.t || {};
 
@@ -559,9 +676,9 @@ check(down(a.lastClosed), "A6 아래 칸의 마지막 탭을 닫으면 빈 칸�
 check(!!a.reset && down(a.reset.b) && J(a.reset.bottom) === "[]" && J(a.reset.side) === J(["콘솔", "자료", "프로젝트", "지식"]), "A7 «기본 배치로» — 아래 칸이 비고 숨는다 · 곁칸 = 콘솔 · 자료 · 프로젝트 · 지식", a.reset);
 check(down(a.remembered), "A8 다른 세션의 «열림» 기억 + 빈 내용 → 아무것도 안 올라온다", a.remembered);
 const B0 = ["timeline", "web", "editor"];
-check(!!b.start && J(b.start.bottom) === J(B0) && up(b.start.up) && J(b.start.side) === J(["console", "files", "knowledge"]), "B0 (배선) 옛 배치 — 아래 칸에 타임라인 · 웹 · 뷰어가 보인다 · 기본 앱 콘솔이 앞에 선다(#5319)", b.start);
-check(b.moreItem === true && !!b.B1 && J(b.B1.bottom) === J(B0) && J(b.B1.side) === J(["console", "files", "knowledge", "web#2"]) && b.B1.actSide === "web#2", "B1 아래 칸 «웹 하나 더» — 새 웹 탭은 곁칸에 서고 켜진다 · 아래 칸 그대로", { item: b.moreItem, B1: b.B1 });
-check(!!b.B3 && J(b.B3.bottom) === J(B0) && b.B3.side.length === 5 && /^editor#\d+$/.test(b.B3.side[4]) && b.B3.actSide === b.B3.side[4], "B3 열린 아래 칸에 뷰어가 있어도 다른 파일의 새 뷰어는 곁칸에 선다", b.B3);
+check(!!b.start && J(b.start.bottom) === J(B0) && up(b.start.up) && J(b.start.side) === J(["console", "tasks", "files", "knowledge"]), "B0 (배선) 옛 배치 — 아래 칸에 타임라인 · 웹 · 뷰어가 보인다 · 기본 탭(콘솔 · 프로젝트 — #5577 E7 옛 배치에 없던 것)이 앞에 선다", b.start);
+check(b.moreItem === true && !!b.B1 && J(b.B1.bottom) === J(B0) && J(b.B1.side) === J(["console", "tasks", "files", "knowledge", "web#2"]) && b.B1.actSide === "web#2", "B1 아래 칸 «웹 하나 더» — 새 웹 탭은 곁칸에 서고 켜진다 · 아래 칸 그대로", { item: b.moreItem, B1: b.B1 });
+check(!!b.B3 && J(b.B3.bottom) === J(B0) && b.B3.side.length === 6 && /^editor#\d+$/.test(b.B3.side[5]) && b.B3.actSide === b.B3.side[5], "B3 열린 아래 칸에 뷰어가 있어도 다른 파일의 새 뷰어는 곁칸에 선다", b.B3);
 check(!!b.B3b && J(b.B3b.bottom) === J(B0) && J(b.B3b.side) === J(b.B3 && b.B3.side) && b.B3b.actBottom === "editor", "B3b 같은 파일을 다시 열면 아래 칸의 그 뷰어를 켠다 — 새 탭 없음 · 옮기지 않음", b.B3b);
 check(b.litToBottom === false && !!b.B2 && J(b.B2.bottom) === J(B0) && b.B2.side.includes("knowledge"), "B2 곁칸 탭을 끌어 아래 칸 줄에 놓아도 아무 일 없다 — 놓기 표시도 안 뜬다", { lit: b.litToBottom, B2: b.B2 });
 check(b.litToSide === true && !!b.B2w && J(b.B2w.bottom) === J(["timeline", "editor"]) && b.B2w.side.includes("web"), "B2w (배선) 아래 칸의 옛 탭은 끌어서 곁칸으로 옮길 수 있다 — 끌기 장치가 실제로 돈다", { lit: b.litToSide, B2w: b.B2w });
@@ -569,33 +686,36 @@ check(!!b.B4closed && J(b.B4closed.bottom) === J(["editor"]) && b.reopen1 === tr
   "B4 아래 칸에서 닫은 탭을 다시 열면 곁칸 맨 끝으로 돌아온다 · 아래 칸 다른 탭 그대로", { closed: b.B4closed, B4: b.B4 });
 check(b.lastKey === "editor" && !!b.B4bClosed && down(b.B4bClosed.up) && b.reopen2 === true && !!b.B4b && J(b.B4b.bottom) === "[]" && down(b.B4b.up) && b.B4b.side.at(-1) === "editor" && b.B4b.actSide === "editor",
   "B4b 마지막 탭(경계)을 닫고 다시 열어도 아래 칸은 다시 서지 않는다 — 곁칸 맨 끝으로", { closed: b.B4bClosed, B4b: b.B4b });
-check(!!b.B3c0 && J(b.B3c0.side) === J(["console", "files"]) && down(b.B3c0.up) && !!b.B3c && J(b.B3c.bottom) === J(["timeline"]) && down(b.B3c.up) && J(b.B3c.side) === J(["console", "files", "editor"]) && b.B3c.actSide === "editor",
+check(!!b.B3c0 && J(b.B3c0.side) === J(["console", "tasks", "knowledge", "files"]) && down(b.B3c0.up) && !!b.B3c && J(b.B3c.bottom) === J(["timeline"]) && down(b.B3c.up) && J(b.B3c.side) === J(["console", "tasks", "knowledge", "files", "editor"]) && b.B3c.actSide === "editor",
   "B3c 닫힌 아래 칸에 그 파일의 뷰어가 있으면 펼치지 않고 그 뷰어만 곁칸으로 데려와 켠다(남은 타임라인은 닫힌 칸에 그대로)", { before: b.B3c0, after: b.B3c });
-check(!!b.B50 && J(b.B50.side) === J(["console", "files", "editor#2"]) && b.reopen5 === true && !!b.B5 && down(b.B5.up) && J(b.B5.bottom) === J(["timeline"]) && b.B5.side.includes("editor") && b.B5.actSide === "editor" && !b.B5.side.includes("editor#2"),
+check(!!b.B50 && J(b.B50.side) === J(["console", "tasks", "knowledge", "files", "editor#2"]) && b.reopen5 === true && !!b.B5 && down(b.B5.up) && J(b.B5.bottom) === J(["timeline"]) && b.B5.side.includes("editor") && b.B5.actSide === "editor" && !b.B5.side.includes("editor#2"),
   "B5 다시 열 탭과 같은 파일의 뷰어가 닫힌 아래 칸에 있으면 — 펼치지 않고 그 뷰어를 곁칸으로 데려와 켠다", { before: b.B50, after: b.B5 });
-check(!!b.B6 && down(b.B6.up) && J(b.B6.bottom) === "[]" && J(b.B6.side) === J(["console", "files", "knowledge", "timeline", "web"]) && !!b.B6store && J(b.B6store.p9) === "[]" && J(b.B6store.p7) === J(["timeline", "web"]),
+check(!!b.B6 && down(b.B6.up) && J(b.B6.bottom) === "[]" && J(b.B6.side) === J(["console", "tasks", "files", "knowledge", "timeline", "web"]) && !!b.B6store && J(b.B6store.p9) === "[]" && J(b.B6store.p7) === J(["timeline", "web"]),
   "B6 저장한 적 없는 프로젝트가 옛 아래 칸을 물려받으면 — 아래 칸은 서지 않고 그 탭은 곁칸 뒤에 · 원래 프로젝트(p7)는 그대로", { ui: b.B6, store: b.B6store });
-check(b.N1narrow === true && !!b.N1 && J(b.N1.bottom) === J(["timeline", "editor"]) && b.N1.side.length === 3 && /^editor#\d+$/.test(b.N1.side[2]),
+check(b.N1narrow === true && !!b.N1 && J(b.N1.bottom) === J(["timeline", "editor"]) && b.N1.side.length === 5 && /^editor#\d+$/.test(b.N1.side[4]),
   "N1 좁은 폭 — 저장된 아래 칸은 그대로, 새 뷰어는 곁칸 배치에 적힌다", { narrow: b.N1narrow, N1: b.N1 });
-check(!!m.store && J(m.store.last) === "[]" && J(m.store.p7) === "[]" && J(m.store.p8) === J(["timeline"]) && m.store.seeded?.bottom === 1 && J(m.store.side) === J(["console", "files", "knowledge"]) && m.store.seeded?.apps === 1 && m.store.seeded?.console === 1, "M1 옛 기본을 걷는다 — 열린 프로젝트(p8)는 그대로 · «앱» 탭도 한 번 걷는다 · 콘솔은 한 번 앞에 선다(#4876)", m.store);
+check(!!m.store && J(m.store.last) === "[]" && J(m.store.p7) === "[]" && J(m.store.p8) === J(["timeline"]) && m.store.seeded?.bottom === 1 && J(m.store.side) === J(["console", "tasks", "files", "knowledge"]) && m.store.seeded?.apps === 1 && m.store.seeded?.console === 1, "M1 옛 기본을 걷는다 — 열린 프로젝트(p8)는 그대로 · «앱» 탭도 한 번 걷는다 · 콘솔은 한 번 앞에 선다(#4876) · 빠진 기본 탭(프로젝트)은 콘솔 뒤에(#5577)", m.store);
 check(down(m.b), "M2 이 세션이 «열림» 을 기억해도 걷은 뒤엔 아무것도 안 올라온다", m.b);
 check(m.same === true && J(m.afterMarker) === J(["timeline"]) && !!m.p8 && up(m.p8.b) && J(m.p8.tabs) === J(["타임라인"]), "M3 한 번 걷으면 저장소를 다시 쓰지 않는다 · 표식 뒤 둔 타임라인 · 열린 p8 은 그대로", { same: m.same, afterMarker: m.afterMarker, p8: m.p8 });
-check(r.in === "자료/docs" && r.R1 === "자료" && r.R1back === "자료/docs", "R1 켜진 자료 탭을 다시 누르면 맨 위 폴더 · «뒤로» 로 하위 폴더에 돌아간다", { in: r.in, R1: r.R1, back: r.R1back });
-check(r.scrolled > 0 && !!r.R2 && r.R2.top === 0 && r.R2.crumb === "자료", "R2 이미 맨 위면 목록만 맨 위로(폴더 그대로)", { scrolled: r.scrolled, R2: r.R2 });
-check(!!r.R3 && r.R3.act === "자료" && r.R3.crumb === "자료/docs", "R3 다른 탭에서 자료 탭으로 돌아오면 보던 폴더 그대로", r.R3);
-check(r.in4 === "자료/docs" && r.R4 === "자료/docs", "R4 끌고 놓은 뒤의 click 은 «다시 누르기» 가 아니다", { in: r.in4, R4: r.R4 });
+check(r.in === "⌂/docs" && r.R1 === "" && r.R1back === "⌂/docs", "R1 켜진 자료 탭을 다시 누르면 맨 위 폴더 · «뒤로» 로 하위 폴더에 돌아간다", { in: r.in, R1: r.R1, back: r.R1back });
+check(r.scrolled > 0 && !!r.R2 && r.R2.top === 0 && r.R2.crumb === "", "R2 이미 맨 위면 목록만 맨 위로(폴더 그대로)", { scrolled: r.scrolled, R2: r.R2 });
+check(!!r.R3 && r.R3.act === "자료" && r.R3.crumb === "⌂/docs", "R3 다른 탭에서 자료 탭으로 돌아오면 보던 폴더 그대로", r.R3);
+check(r.in4 === "⌂/docs" && r.R4 === "⌂/docs", "R4 끌고 놓은 뒤의 click 은 «다시 누르기» 가 아니다", { in: r.in4, R4: r.R4 });
+check(!!r.E17top && r.E17top.kids === 0 && r.E17top.word === false && r.E17top.door === true && !!r.E17sub && r.E17sub.text === "" && /자료/.test(r.E17sub.aria || "") && r.E17sub.icon === true,
+  "E17 곁칸 자료 탭엔 «자료» 글자가 없다 — 맨 위면 경로 칸이 비고(자료 앱 문은 그대로), 하위 폴더면 맨 위 칸이 아이콘만(이름은 aria-label)", { top: r.E17top, sub: r.E17sub });
 check(r.R7 === "프로젝트", "R7 «처음으로» 가 없는 탭은 다시 눌러도 켜진 채 그대로", r.R7);
-check(h.H1 === "자료", "H1 머리줄 [자료] — 보이고 켜져 있으면 맨 위 폴더", h.H1);
-check(h.collapsed === true && !!h.H2a && h.H2a.side && h.H2a.crumb === "자료/docs" && !!h.H2b && h.H2b.act === "자료" && h.H2b.crumb === "자료/docs", "H2 곁칸이 접혀 있거나 다른 탭이 켜져 있으면 보이게만(폴더 그대로)", { a: h.H2a, b: h.H2b });
-check(i.count === 2 && i.first === "자료" && i.second === "자료/docs", "I1 자료가 둘이면 누른 탭의 자료만 맨 위로", i);
+check(h.H1 === "", "H1 머리줄 [자료] — 보이고 켜져 있으면 맨 위 폴더", h.H1);
+check(h.collapsed === true && !!h.H2a && h.H2a.side && h.H2a.crumb === "⌂/docs" && !!h.H2b && h.H2b.act === "자료" && h.H2b.crumb === "⌂/docs", "H2 곁칸이 접혀 있거나 다른 탭이 켜져 있으면 보이게만(폴더 그대로)", { a: h.H2a, b: h.H2b });
+check(i.count === 2 && i.first === "" && i.second === "⌂/docs", "I1 자료가 둘이면 누른 탭의 자료만 맨 위로", i);
 //  (#4970) 옛 «리브»(프로젝트 대화)는 이름이 «프로젝트 대화» 다 — «리브» 는 워크스페이스 담당자(리브 세션의 곁칸 livdesk, [+] 로 못 넣는다)만 가리킨다.
 //  (#5319) 콘솔은 기본 앱이라 늘 열려 있고 하나뿐(multi 아님) — 서랍에는 서지 않는다(«콘솔은 늘 열려 있어요»). 곁칸은 콘솔이 앞.
-const WANT = ["자료", "세션 파일", "지식", "프로젝트", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
-check(J(d.sideTabs) === J(["콘솔", "자료"]) && !!d.open && d.open.has && d.open.focus && d.open.top >= 0 && d.open.top <= 12 && d.open.inPane, "AD1 [＋] = 앱 서랍 — [＋] 바로 아래 · 곁칸 안 · 열리면 검색칸에 초점", d.open);
+//  (#5577) 프로젝트 · 지식도 늘 열려 있는 하나뿐인 앱이 됐다 — 서랍에 서지 않는다. 자료는 둘 이상 띄울 수 있어 «하나 더» 로 남는다.
+const WANT = ["자료", "세션 파일", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
+check(J(d.sideTabs) === J(["콘솔", "자료", "프로젝트", "지식"]) && !!d.open && d.open.has && d.open.focus && d.open.top >= 0 && d.open.top <= 12 && d.open.inPane, "AD1 [＋] = 앱 서랍 — [＋] 바로 아래 · 곁칸 안 · 열리면 검색칸에 초점 · (E6) 기본 탭 넷엔 × 가 없어 그대로 남는다", { tabs: d.sideTabs, open: d.open });
 const s1 = (d.secs || [])[0] || { tiles: [] }, s2 = (d.secs || [])[1] || { tiles: [] };
 check(J((d.secs || []).map((x) => x.t)) === J(["사이드바 앱", "이 세션에 붙이기"]) && J(s1.tiles.map((x) => x.n)) === J(WANT) && s1.tiles.every((x) => x.gi && !x.off)
   && s1.tiles.filter((x) => x.plus).map((x) => x.n).join() === "자료" && s1.tiles[0].sel && s1.tiles.filter((x) => x.sel).length === 1 && /^자료/.test(d.desc0 || ""),
-  "AD2 묶음 둘 — «사이드바 앱» 열(콘솔은 늘 열려 있어 서랍에 없다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
+  "AD2 묶음 둘 — «사이드바 앱» 열(콘솔 · 프로젝트 · 지식은 늘 열려 있어 서랍에 없다 · 독과 같은 타일 · 이미 열린 자료엔 ＋ · 첫 타일이 Enter 의 과녁 · 설명 한 줄)", { secs: d.secs && d.secs.map((x) => [x.t, x.tiles.map((y) => y.n + (y.plus ? "+" : "") + (y.sel ? "*" : "") + (y.off ? "~" : ""))]), desc: d.desc0 });
 check(J(s2.tiles.map((x) => x.n)) === J(["메모", "보고서 점검표"]) && s2.tiles.every((x) => x.off && !x.sel) && s2.note === "세션을 열면 붙일 수 있어요",
   "AD2b «이 세션에 붙이기» — 화면 · 데이터가 있는 설치 앱만(시스템 · ai-session · 도구만 · 꺼짐 제외) · 세션이 없으면 흐리고 고를 수 없다", s2);
 check(d.noNewTab === true, "AD3 «새 탭으로 여는 앱» 도, «앱» 칸도 없다 — 여기서 여는 것은 모두 사이드바에 선다");
@@ -609,7 +729,8 @@ check(d.esc === true, "AD9 Esc 로 닫힌다");
 check(t.enabled === true && t.note === "AI 도 같이 써요 · 누르면 사이드바에 붙어요" && /^메모/.test(t.desc || "") && t.closed === true && J(t.calls) === J([{ sid: "s1", body: { app_id: "memo" } }]),
   "T1 세션이 있으면 «이 세션에 붙이기» 를 고른다 — 누르면 그 세션에 붙이기 요청이 나가고 서랍이 닫힌다", t);
 check(kn.K0 === true, "K0 연결된 지식이 없으면 첫 그림부터 안내가 선다", kn.K0);
-check(!!kn.K1 && kn.K1.reading && !kn.K1.listShown && kn.K1.readerShown && !kn.K1.modal && kn.K1.title === "문서 A", "K1 지식 줄을 누르면 그 칸 안에서 읽는다 — 앱 위에 시트 · 덮개가 없다 · 목록은 숨는다", kn.K1);
+check(!!kn.K1 && kn.K1.act === "문서 A" && kn.K1.doc && kn.K1.title === "문서 A" && kn.K1.kdocs.length === 1 && kn.K1.tabs.includes("지식") && kn.K1.listStill && !kn.K1.modal && kn.K1.dock === "knowledge",
+  "K1 (E10) 지식 줄을 누르면 그 문서의 탭이 서서 켜진다 — [지식] 탭은 목록 그대로 · 시트 · 덮개 없음 · 독은 [지식]", kn.K1);
 check(!!kn.K2 && kn.K2.full === "as-built(#4443): 문서 A — 긴 설명이 붙은 원 제목" && J(kn.K2.meta.slice(0, 4)) === J(["필요", "decision", "분류1", "분류2"]) && kn.K2.meta.length === 5 && /갱신$/.test(kn.K2.meta[4] || "")
   && kn.K2.sum === "문서 A 의 요약입니다." && kn.K2.h2 && kn.K2.list && kn.K2.pre && kn.K2.table && kn.K2.name === "kn-a" && kn.K2.open === "#/k/kn-a" && /\bmd-rendered\b/.test(kn.K2.mdCls || ""),
   "K2 짧은 제목 · 원 제목 · 메타(필요 · 유형 · 분류 2개 · 갱신) · 요약 · 본문(위키와 같은 렌더러 · 모양) · 이름 · 위키에서 열기", kn.K2);
@@ -617,26 +738,48 @@ check(kn.K3 === true, "K3 본문 첫 줄의 H1(제목 되풀이)은 안 보인�
 check(J(kn.K3b) === J(["개요 설명"]), "K3b 제목과 다른 맨 앞 H1 은 남는다(긴 설명이 본문 첫 헤딩일 수 있다)", kn.K3b);
 check(!!kn.K4 && kn.K4.tail && !kn.K4.cut, "K4 6000자 넘는 본문도 끝까지 — 잘림 안내 없음", kn.K4);
 check(!!kn.K6 && J(kn.K6.links) === J([["#/k/kn-b", "kn-b"], ["#/k/kn-c", "라벨 C"], ["#/k/kn-b", "B 로"]]) && kn.K6.codeKept && kn.K6.preKept, "K6 [[이름]] · [[이름|라벨]] 은 링크 · 코드 안의 [[…]] 는 글자 그대로", kn.K6);
-check(!!kn.K5b && kn.K5b.title === "문서 B" && kn.K5b.hashSame && kn.K5b.back === "뒤로" && !!kn.K5a && kn.K5a.title === "문서 A" && kn.K5a.back === "지식" && !!kn.K5list && !kn.K5list.reading && kn.K5list.listShown,
-  "K5 본문 링크는 주소를 안 바꾸고 그 자리에서 이어 읽는다 · 뒤로는 한 칸씩 · 마지막이면 목록", { b: kn.K5b, a: kn.K5a, list: kn.K5list });
+check(!!kn.K5b && kn.K5b.title === "문서 B" && kn.K5b.hashSame && kn.K5b.back === "뒤로" && kn.K5b.kdocs === 1 && !!kn.K5a && kn.K5a.title === "문서 A" && kn.K5a.back === null,
+  "K5 본문 링크는 주소를 안 바꾸고 같은 탭에서 이어 읽는다(탭이 늘지 않는다) · [뒤로] 로 한 칸씩 · 첫 문서엔 [뒤로] 가 없다", { b: kn.K5b, a: kn.K5a });
 check(kn.K5s0 >= 890 && Math.abs((kn.K5s || 0) - kn.K5s0) <= 2, "K5s 뒤로 오면 앞 문서의 스크롤 자리 그대로", { before: kn.K5s0, after: kn.K5s });
-check(kn.listTop0 > 0 && kn.K7 === kn.listTop0, "K7 목록에 돌아오면 보던 스크롤 자리 그대로(브라우저가 자리를 잃어도)", { before: kn.listTop0, after: kn.K7 });
-check(!!kn.K8a && !kn.K8a.reading && kn.K8a.listShown && kn.K8b === 0, "K8 켜진 지식 탭 다시 누르기 — 읽던 중이면 목록 · 목록이면 맨 위", { a: kn.K8a, top: kn.K8b });
-check(kn.K9pre === true && !!kn.K9 && !kn.K9.reading && kn.K9.listShown, "K9 마우스 뒤로 단추 — 읽던 문서에서 한 칸 뒤로", { pre: kn.K9pre, k9: kn.K9 });
-check(!!kn.K10 && /불러오지 못했어요/.test(kn.K10.err || "") && kn.K10.href === "#/k/kn-err", "K10 불러오기 실패 — 안내와 위키에서 열기", kn.K10);
-check(!!kn.K11 && kn.K11.reading && kn.K11.title === "문서 B" && !!kn.K11b && !kn.K11b.reading && kn.K11b.readerKids === 0 && kn.K11b.coll === 0,
-  "K11 늦게 온 응답은 지금 화면을 덮지 않고, 버려진 문서는 그리지도 않는다(본문의 모음 조회 0건)", { k11: kn.K11, k11b: kn.K11b });
-check(kn.K12item === true && !!kn.K12 && kn.K12.reading && kn.K12.title === "문서 B", "K12 우클릭 «여기서 읽기» — 그 칸 안에서 읽는다", kn.K12);
-check(kn.K16row === true && !!kn.K16 && kn.K16.title === "원인·수정: 이름 굵게 · 코드" && kn.K16.full === "원인·수정(#9, 2026-09-12): 이름 굵게 · 코드 — 긴 설명 강조"
+check(!!kn.K7 && kn.K7.act === "지식" && kn.listTop0 > 0 && kn.K7.top === kn.listTop0, "K7 [지식] 탭으로 돌아오면 목록 · 보던 스크롤 자리 그대로", { before: kn.listTop0, k7: kn.K7 });
+check(kn.K8list === 0 && kn.K8doc === 0, "K8 켜진 탭 다시 누르기 — [지식] 은 목록 맨 위로 · 문서 탭은 문서 처음으로", { list: kn.K8list, doc: kn.K8doc });
+check(!!kn.E11 && kn.E11.kdocs === 1 && kn.E11.act === "문서 A", "E11 이미 탭으로 연 문서를 또 누르면 그 탭이 켜진다 — 새 탭 없음", kn.E11);
+check(kn.K9pre === "뒤로" && !!kn.K9 && kn.K9.title === "문서 A", "K9 마우스 뒤로 단추 — 따라온 문서에서 한 칸 뒤로", { pre: kn.K9pre, k9: kn.K9 });
+check(!!kn.K10 && /불러오지 못했어요/.test(kn.K10.err || "") && kn.K10.href === "#/k/kn-err" && kn.K10.kdocs === 2, "K10 불러오기 실패 — 그 문서의 탭에 안내와 위키에서 열기", kn.K10);
+check(!!kn.E5a && kn.E5a.act === "문서 A" && kn.E5a.kdocs === 1, "E5a 문서 탭을 닫으면 남은 다른 문서 탭으로(이웃 앱이 아니라)", kn.E5a);
+check(kn.K11open === "느린 문서" && !!kn.K11 && kn.K11.coll === 0 && kn.K11.tabs === false && kn.K11.kdocs === 1,
+  "K11 느린 문서 탭을 열자마자 닫으면 — 늦게 온 응답은 아무것도 그리지 않는다(본문의 모음 조회 0건) · 탭이 되살아나지 않는다", { open: kn.K11open, k11: kn.K11 });
+check(kn.K12item === true && !!kn.K12 && kn.K12.act === "문서 B" && kn.K12.title === "문서 B" && kn.K12.kdocs === 2, "K12 우클릭 «탭으로 열기» — 그 문서의 탭이 선다", kn.K12);
+check(kn.K16row === true && !!kn.K16 && kn.K16.title === "원인·수정: 이름 굵게 · 코드" && kn.K16.tab === "원인·수정: 이름 굵게 · 코드" && kn.K16.full === "원인·수정(#9, 2026-09-12): 이름 굵게 · 코드 — 긴 설명 강조"
   && kn.K16.tip === "원인·수정(#9, 2026-09-12): 이름 **굵게** · `코드` — 긴 설명 **강조**" && kn.K16open === true,
-  "K16 제목의 마크다운 강조 표식(** · `)은 글자로 안 선다 · «이름 : 설명» 띄어쓰기 · 원 제목은 눌러 펼친다(전문은 title)", { row: kn.K16row, k16: kn.K16, open: kn.K16open });
+  "K16 제목의 마크다운 강조 표식(** · `)은 글자로 안 선다(목록 줄 · 탭 이름 · 문서 머리) · 원 제목은 눌러 펼친다(전문은 title)", { row: kn.K16row, k16: kn.K16, open: kn.K16open });
 check(!!kn.K18ext && kn.K18ext.target === "_blank" && /noopener/.test(kn.K18ext.rel || "") && kn.K18keep === "링크 모음"
   && J(kn.K18) === J([["https://example.com/x", false], ["mailto:a@b.c", false], ["#/k/kn-links", false], ["#/k/kn-b +ctrl", false], ["#/k/kn-links", true], ["#/k/kn-b", true]])
-  && !!kn.K18self && kn.K18self.title === "링크 모음" && kn.K18self.back === "지식" && kn.K18self.top === 0 && kn.K18follow === "문서 B",
-  "K18 바깥 주소(새 탭) · 메일 · 위키 단추 · 보조키는 가로채지 않는다 · 같은 문서 링크는 맨 위로만 · 본문의 지식 링크만 이 칸에서 연다", { ext: kn.K18ext, rec: kn.K18, self: kn.K18self, keep: kn.K18keep, follow: kn.K18follow });
-check(/첫 판/.test(kn.K19a || "") && /둘째 판/.test(kn.K19b || "") && kn.K19reading === true, "K19 열어 둔 문서가 고쳐지면 다음 확인에 새 판으로 — 읽기 화면에 머문 채", { a: kn.K19a, b: kn.K19b, reading: kn.K19reading });
-check(kn.K17open === true && kn.K17back === "kn-b", "K17 초점 — 줄에서 열면 [‹] 에 · 돌아오면 그 문서 줄에(숨는 칸에 초점이 남지 않는다)", { open: kn.K17open, back: kn.K17back });
+  && !!kn.K18self && kn.K18self.title === "링크 모음" && kn.K18self.back === null && kn.K18self.top === 0 && kn.K18follow === "문서 B",
+  "K18 바깥 주소(새 탭) · 메일 · 위키 단추 · 보조키는 가로채지 않는다 · 같은 문서 링크는 맨 위로만 · 본문의 지식 링크만 이 탭에서 연다", { ext: kn.K18ext, rec: kn.K18, self: kn.K18self, keep: kn.K18keep, follow: kn.K18follow });
+check(/첫 판/.test(kn.K19a || "") && /둘째 판/.test(kn.K19b || "") && kn.K19act === "고쳐지는 문서", "K19 열어 둔 문서가 고쳐지면 다음 확인에 새 판으로 — 그 탭에 머문 채", { a: kn.K19a, b: kn.K19b, act: kn.K19act });
 check(kn.K15 === "37px", "K15 떠 있는 독이 마지막 줄을 가리지 않는다 — 읽기 스크롤 끝에 독 높이만큼 빈자리", kn.K15);
+check(!!kn.E13 && kn.E13.before.length >= 5 && J(kn.E13.after) === J(kn.E13.before) && !kn.E13.after.includes("kdoc#99") && kn.E13.tabs.includes("문서 A") && kn.E13doc === "문서 A",
+  "E13 다시 열어도 문서 탭은 이름 · 펴 둔 문서까지 그대로 · 무엇을 펼지 모르는 문서 탭은 걷힌다", { e13: kn.E13, doc: kn.E13doc });
+check(kn.E19pre === 1 && !!kn.E19 && kn.E19.mem === 0 && kn.E19.kdocs === 0 && J(kn.E19.tabs) === J(["콘솔", "자료", "프로젝트", "지식"]), "E19 «기본 배치로» — 문서 탭이 걷히며 그 기억도 지워진다 · 기본 탭 넷은 그대로", { pre: kn.E19pre, E19: kn.E19 });
+check(!!kn.E5last && kn.E5last.left === 0 && kn.E5last.act === "지식" && kn.E5last.dock === "knowledge", "E5 마지막 문서 탭을 닫으면 [지식](목록)으로 — 다른 앱으로 넘어가지 않는다", kn.E5last);
+const w = R.w || {};
+check(Array.isArray(w.E6x) && w.E6x.length === 4 && w.E6x.every(([, has, x]) => has && !x), "E6 기본 탭 넷(콘솔 · 프로젝트 · 자료 · 지식)엔 × 가 없다", w.E6x);
+check(!!w.start && w.start.act === "web#2" && !!w.E2 && w.E2.act === "web" && w.E2.blank === null && w.E2.dock === "web", "E2 웹 탭이 둘이면 켜진 것을 닫을 때 다른 웹 탭으로(바로 옆의 뷰어가 아니라)", { start: w.start, E2: w.E2 });
+check(!!w.E1 && w.E1.act === null && w.E1.blank === "web" && w.E1.dock === "web" && !w.E1.keys.some((k) => /^web/.test(k)) && w.E1.newBtn && w.E1.input && w.E1.title === "열린 웹 탭이 없어요",
+  "E1 마지막 웹 탭을 닫으면 웹의 빈 화면 — 다른 앱(프로젝트)으로 안 넘어간다 · 독은 [웹] 그대로 · 주소칸 · 아래 줄 [＋ 새 탭]", w.E1);
+check(!!w.E1keep && w.E1keep.blank === "web" && w.E1keep.act === null && w.E1keep.typed === "http://127.0.0.1:9/x", "E1b 곁칸을 접었다 펴도 빈 화면 그대로 · 치던 주소도 남는다", w.E1keep);
+check(!!w.E8ime && w.E8ime.blank === "web" && w.E8ime.act === null, "E8b 한글 조합 중의 Enter 는 열지 않는다", w.E8ime);
+check(!!w.E8 && /^web/.test(w.E8.act || "") && w.E8.blank === null && w.E8.dock === "web" && !!w.E8.url, "E8 빈 화면의 주소칸에 Enter — 그 주소로 새 웹 탭이 서서 켜진다 · 빈 화면 걷힘", w.E8);
+check(!!w.E9pre && w.E9pre.blank === "web" && !!w.E9 && w.E9.act === "files" && w.E9.blank === null && w.E9.dock === "files", "E9 빈 화면에서 독의 다른 앱을 누르면 그 앱으로 — 빈 화면은 걷힌다", { pre: w.E9pre, E9: w.E9 });
+check(!!w.E3 && w.E3.act === "editor" && !!w.E4 && w.E4.act === "files" && w.E4.blank === null, "E3 · E4 뷰어 — 다른 뷰어 → 마지막이면 자료", { E3: w.E3, E4: w.E4 });
+check(Array.isArray(w.E6menu1) && w.E6menu1.length > 0 && !w.E6menu1.some((x) => /닫기/.test(x)) && w.E6menu2 === "닫기" && !!w.E6after && w.E6after.keys.includes("files") && !w.E6after.keys.some((k) => /^files#/.test(k)),
+  "E6b 독 메뉴 «닫기» — 자료가 기본 탭 하나뿐이면 그 줄이 없다 · 둘째 자료가 있으면 그것만 닫는다(첫 자료는 그대로)", { m1: w.E6menu1, m2: w.E6menu2, after: w.E6after });
+check(/^다른 탭 닫기/.test(w.E6cLabel || "") && J(w.E6cPre) === J(["console", "files", "tasks", "knowledge", "web", "editor", "web#2"]) && !!w.E6c && J(w.E6c.keys) === J(["console", "files", "tasks", "knowledge", "web", "editor"]) && w.E6c.act === "web",
+  "E6c 웹 탭 우클릭 «다른 탭 닫기» — 그 줄(웹)의 다른 탭만 닫는다 · 뷰어 · 기본 탭은 그대로", { label: w.E6cLabel, pre: w.E6cPre, E6c: w.E6c });
+check(w.E14pre === "web" && !!w.E14 && w.E14.blank === null && !!w.E14.act && w.E14.act !== "web" && !!w.E14.saved && w.E14.saved !== "web",
+  "E14 좁은 폭(서랍)은 종전대로 — 마지막 웹을 닫으면 다른 탭이 켜진다(빈 화면 없음) · 저장되는 켜진 탭도 종전대로(비지 않는다)", { pre: w.E14pre, E14: w.E14 });
+check(w.E18pre === "web" && w.E18blank === "web" && !!w.E18 && w.E18.blank === null && !!w.E18.act, "E18 다른 세션으로 갈아 끼우면 앞 세션의 빈 화면은 걷힌다", { pre: w.E18pre, blank: w.E18blank, E18: w.E18 });
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음(마운트 · 그리기)", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);

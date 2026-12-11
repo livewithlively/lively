@@ -569,6 +569,11 @@ export const runtimeConfigCapabilities: Capability[] = [
         patch.allowed_db_secret_refs.forEach((e, i) => {
           const pr = parseSecretRef(e);
           if (!pr.ok) throw new HttpError(400, `allowed_db_secret_refs ${i + 1}번째 항목 — ${pr.error}`);
+          // lively:<소스 이름>(#5999)은 이 목록으로 판정하지 않는다(그 소스 자신의 이름이면 목록 없이 허용 — source-guard.secretRefVerdict).
+          //  적어도 아무 일도 하지 않는 항목이라 받지 않는다 — «적어 두었으니 다른 소스도 쓸 수 있겠지» 라는 오해를 남기지 않게.
+          if (pr.ref.kind === "lively") {
+            throw new HttpError(400, `allowed_db_secret_refs ${i + 1}번째 항목 — lively: 참조는 허용 목록에 적지 않습니다(그 소스 자신의 이름이면 목록 없이 쓸 수 있습니다)`);
+          }
         });
       }
       if (input.write_tools !== undefined) {
@@ -786,7 +791,7 @@ export const runtimeConfigCapabilities: Capability[] = [
       url_allowlist: z.array(z.string()).optional().describe("http_proxy 허용 호스트"),
       allowed_db_hosts: z.array(z.string()).optional().describe("db 소스 허용 host"),
       allowed_internal_hosts: z.array(z.string()).optional().describe("MCP 프록시 허용 내부(사설/localhost) host — SSRF 면제(#746)"),
-      allowed_db_secret_refs: z.array(z.string()).optional().describe(`db 소스 auth_ref 가 참조 가능한 비번 참조 화이트리스트(값 아님) — ${SECRET_REF_FORMS}. 여기 적은 비밀은 등록한 DB 접속에 비밀번호로 쓰이니 DB 비밀번호 참조만 적는다(비밀이 나가는 경계)`),
+      allowed_db_secret_refs: z.array(z.string()).optional().describe(`db 소스 auth_ref 가 참조 가능한 비번 참조 화이트리스트(값 아님) — ${SECRET_REF_FORMS}. (lively: 는 여기 적지 않는다 — 그 소스 자신의 이름이면 목록 없이 허용된다.) 여기 적은 비밀은 등록한 DB 접속에 비밀번호로 쓰이니 DB 비밀번호 참조만 적는다(비밀이 나가는 경계)`),
       write_tools: z.array(z.string()).optional().describe("writeback 인정 툴 이름"),
       pull_tools: z.array(z.string()).optional().describe("외부 맥락 인입으로 볼 MCP 툴 이름 prefix(#906) — 비우면 끔"),
       session_share: z.object({

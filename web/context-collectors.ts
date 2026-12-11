@@ -106,9 +106,9 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
     list.append(el('div', { class: 'cxc-empty' },
       el('p', { class: 'cxc-empty-t', text: '아직 수집기가 없습니다' }),
       el('p', { class: 'cxc-empty-d', text: canEdit
-        ? '[외부 앱 연결]에서 슬랙·노션 같은 앱을 연결하면 리브가 첫 수집기를 만들어 둡니다.'
-        : '외부 앱이 아직 연결되지 않았습니다 — 외부 앱 연결에서 연결하면 수집기가 자동으로 생깁니다.' }),
-      canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '외부 앱 연결 열기 →' }) : null));
+        ? '[가져오기]에서 슬랙·노션 같은 앱을 연결하면 리브가 첫 수집기를 만들어 둡니다.'
+        : '외부 앱이 아직 연결되지 않았습니다 — 가져오기에서 연결하면 수집기가 자동으로 생깁니다.' }),
+      canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '가져오기 열기 →' }) : null));
   }
   for (const c of collectors) {
     list.append(collectorRow(c, presets, reload, canEdit, runs));
@@ -280,7 +280,7 @@ function presetChooser(presets: any[], reload: () => void) {
   cancel.addEventListener('click', () => { choosingPreset = false; reload(); });
   card.append(el('div', { class: 'cxc-chooser-head' },
     el('div', {}, el('b', { class: 'cxc-chooser-t', text: '어느 앱의 수집기를 만들까요?' }),
-      el('p', { class: 'cxc-lead' }, ...uiText('이미 [외부 앱 연결]에서 연결한 앱이라면 거기서 「자료 가져오기」를 켜는 쪽이 쉽습니다 — 토큰 없이 리브가 만들어 둡니다.'))),
+      el('p', { class: 'cxc-lead' }, ...uiText('이미 [가져오기]에서 연결한 앱이라면 거기서 「자료 가져오기」를 켜는 쪽이 쉽습니다 — 토큰 없이 리브가 만들어 둡니다.'))),
     cancel));
   if (builtin.length) card.append(el('p', { class: 'cxc-sub', text: '기본 제공' }), grid(builtin));
   if (custom.length) card.append(el('p', { class: 'cxc-sub', text: '직접 정의한 방식' }), grid(custom));
@@ -412,7 +412,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
     box.append(el('div', { class: 'cxc-note' },
       livIcon('cxc-ic'),
       el('div', {},
-        el('p', {}, ...uiText(`리브가 [외부 앱 연결 ▸ ${preset.label}]에서 연결할 때 자동으로 만든 수집기입니다. 계정과 토큰은 그 연결을 그대로 쓰므로 여기서 넣을 것이 없습니다.`)),
+        el('p', {}, ...uiText(`리브가 [가져오기 ▸ ${preset.label}]에서 연결할 때 자동으로 만든 수집기입니다. 계정과 토큰은 그 연결을 그대로 쓰므로 여기서 넣을 것이 없습니다.`)),
         el('a', { class: 'btn btn-ghost btn-sm', href: connectHref(c.preset_key), text: '연결 관리 →' }))));
   } else if (preset.guide?.steps?.length) {
     // 토큰 발급 안내 — 직접 만드는 사람 기준. 이미 토큰이 있으면 접어 둔다.
@@ -501,7 +501,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       const ok = await confirmDialog({
         title: `‘${c.label || c.key}’ 수집기를 삭제할까요?`,
         lines: ['이미 모인 자료와 지식은 그대로 남습니다.',
-          liv ? '[외부 앱 연결]에서 「자료 가져오기」를 다시 켜면 리브가 다시 만듭니다.' : '같은 식별자로 다시 만들면 중단된 지점부터 이어서 모읍니다.'],
+          liv ? '[가져오기]에서 「자료 가져오기」를 다시 켜면 리브가 다시 만듭니다.' : '같은 식별자로 다시 만들면 중단된 지점부터 이어서 모읍니다.'],
         confirmText: '삭제', danger: true,
       });
       if (!ok) return;

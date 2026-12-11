@@ -13,12 +13,13 @@ import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
-import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 홈 위 모달로 앱 받기 · 설치 · 앱 열기까지. 앱에서는 모달 없이 곧장 연결 화면
-import { renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
+import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
+import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { getTab, onTabEvent } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
+import { startAutoFolders } from './auto-folders.js';
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
 import { $view, api, el, featureOn, state, takeShellSwitch, toast } from '../core.js';
 import { EMBEDDED } from './embed.js';   // #1898 — 끼워 넣은 판은 셸 전환 도장을 소비하지 않는다
@@ -128,7 +129,26 @@ function setObGhost(on: boolean): void {
   root.classList.toggle('ob-ghost', on);
   //  #5058 — 폰의 아래 탭 막대(.v2-mtabs)도 잠근다. 안 잠그면 누를 수는 있는데 잠금이 그 대화로 되돌려 «눌러도 안 된다» 가 된다.
   const parts: (Element | null)[] = [sideEl, railEl, root.querySelector(':scope > .v2-topbar'), root.querySelector(':scope > .v2-mtabs'), ...Array.from(root.querySelectorAll(':scope > .v2-split-x'))];
-  for (const p of parts) if (p) p.toggleAttribute('inert', on);
+  for (const p of parts) if (p) p.toggleAttribute('inert', on || obImport);   // 가져오기 처음 설정의 잠금(아래)은 그 화면이 걷힐 때 함께 풀린다
+}
+/* ── 처음 설정 = 가져오기 페이지(#6065 · 2026-12-11 원준 실가입 신고) ─────────────────────────────────────────
+ *  앱 문 대상의 처음 설정(#/welcome)은 가져오기 페이지 그 자체다. 그런데 주소가 #/welcome 이라 셸은 그 화면을 «모르는 앱» 으로 보고
+ *  레일은 홈에 켜고 사이드바를 세웠다(원준 «[레일][사이드바][가져오기 창] · 레일은 홈이 선택돼 있고 · 쓸데없는 사이드바»).
+ *  그 화면이 서 있는 동안 처음 설정 주소는 **가져오기와 같은 셸**이다 — 레일은 가져오기에 켜지고, 사이드바는 없다(activeKeyOf · sideOwnerOfShell).
+ *  그리고 다른 곳으로 빠질 수 없다(«다른 곳 클릭해서 들어갈 수도 있을 것 같은 환경 · 블러 씌우든 해서 못 건드리게») —
+ *  레일 · 맨윗줄 · 탭 줄 · 폰 아래 탭을 흐리고 inert 로 잠근다(41-onboarding.css ob-import). 나가는 문은 화면 안의 띠 단추([나중에 할게요] · [홈으로])뿐이다. */
+let obImport = false;
+const isWelcomeRoute = (route: string): boolean => routeKey(route) === 'raw:welcome';
+function setObImport(on: boolean): void {
+  obImport = on;
+  if (!root) return;
+  root.classList.toggle('ob-import', on);
+  const parts: (Element | null)[] = [railEl, root.querySelector(':scope > .v2-topbar'), root.querySelector(':scope > .v2-mtabs'), root.querySelector('.v2-tabs'), ...Array.from(root.querySelectorAll(':scope > .v2-split-x'))];
+  for (const p of parts) if (p) p.toggleAttribute('inert', on || root.classList.contains('ob-ghost'));
+}
+/** 이 주소의 사이드바 주인 — 셸이 묻는 자리는 모두 이 함수다(가져오기 처음 설정이 서 있으면 처음 설정 주소도 가져오기처럼 «없음»). */
+function sideOwnerOfShell(route: string): ReturnType<typeof sideOwnerOfRoute> {
+  return obImport && isWelcomeRoute(route) ? 'none' : sideOwnerOfRoute(route);
 }
 /* ── #5058 처음 설정 잠금 — [연결할게요] 뒤 리브와 앱을 잇는 대화까지가 한 처음 설정이다(원준님 2026-10-27) ─────────────
  *  종전엔 화면의 처음 설정(#/welcome)이 [연결할게요]에서 끝나, 그 뒤 리브 대화 도중 새로고침·창 닫기·오른쪽 칸의 앱 한 줄만으로
@@ -172,7 +192,7 @@ function paintObLock(tab: ShellTab | null): void {
       ? '처음 설정 중이에요. 여기서 할 일을 마치면 리브 대화로 돌아가 주세요.'
       : '처음 설정 중이에요. 리브와 앱 연결을 마치면 전체 화면이 열려요.' }),
     onConnect ? null : el('button', { type: 'button', class: 'ob-lockbar-later', text: '앱 연결은 나중에 할게요',
-      title: '처음 설정을 여기서 마칩니다. 앱 연결은 나중에 [외부 앱 연결]이나 리브 대화에서 이어 하실 수 있어요.',
+      title: '처음 설정을 여기서 마칩니다. 앱 연결은 나중에 [가져오기]이나 리브 대화에서 이어 하실 수 있어요.',
       onclick: (ev: Event) => { void deferObLock(ev.currentTarget as HTMLButtonElement); } }));
   if (obLockBar) obLockBar.replaceWith(bar); else root.append(bar);
   obLockBar = bar;
@@ -199,7 +219,7 @@ async function deferObLock(b: HTMLButtonElement): Promise<void> {
   b.disabled = true; b.textContent = '마치는 중…';
   try {
     await api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ welcome_deferred: true }) });
-    releaseObLock('처음 설정을 마쳤어요. 앱 연결은 리브 대화나 [외부 앱 연결]에서 언제든 이어 하실 수 있어요.');
+    releaseObLock('처음 설정을 마쳤어요. 앱 연결은 리브 대화나 [가져오기]에서 언제든 이어 하실 수 있어요.');
   } catch (e) {
     b.disabled = false; b.textContent = '앱 연결은 나중에 할게요';
     toast('지금은 마치지 못했어요 — ' + ((e as Error)?.message ?? e), true);
@@ -496,8 +516,8 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
       el('p', { class: 'v2-relay-sub', text: l.ok
         ? '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.'
-        : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 원래 탭의 «외부 앱 연결»에서 [Outlook 연결]을 한 번 더 누르세요.'
-        : '원래 탭으로 돌아가 «외부 앱 연결»에서 다시 시도해 주세요.' }),
+        : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 원래 탭의 가져오기에서 [Outlook 연결]을 한 번 더 누르세요.'
+        : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
       ...(l.ok ? [] : [el('p', { class: 'v2-relay-err', text: l.err })]),
       //  #4211 — 회사 계정이 관리자 허용에 막혔다. «다시 시도»로는 영영 안 풀린다 — 관리자에게 보낼 링크가 곧 다음 한 걸음이다.
       ...(l.admin && l.app === 'outlook' ? [outlookAdminConsentBox(null, { strong: true })] : []),
@@ -651,7 +671,7 @@ export async function bootV2(): Promise<void> {
     mountRail(railEl!, {
       counts: railCounts,
       activeKey: () => activeKey(),
-      sideOwner: () => sideOwnerOfRoute(tabsApi?.current()?.route || location.hash),   // #4632 앱 화면에선 구역 칸을 켜지 않는다
+      sideOwner: () => sideOwnerOfShell(tabsApi?.current()?.route || location.hash),   // #4632 앱 화면에선 구역 칸을 켜지 않는다
       //  #5011 설치한 앱 화면(#/i/…)이면 그 앱 — 레일의 그 앱 칸(팀 채널 …)이 켜진다. 세션 화면도 appId 를 들고 있어 주소로 가른다.
       installedAppId: () => { const t = tabsApi?.current(); return t && /^#\/i\//.test(t.route) ? t.appId : null; },
       onSection: (sec, o) => {
@@ -662,6 +682,7 @@ export async function bootV2(): Promise<void> {
       onSearch: () => omniOpen(),   // #5319 사이드바를 접었을 때 레일 맨 위 [검색] 칸
     });
     syncRailBtn();
+    void refreshImportBadge();   // #6065 레일 가져오기 칸의 숫자 배지(손볼 앱 수)
   }
 
   // 실험장(#1719 원준): 크롬식 탭 줄은 걷는다 — 사이드바(프로젝트·열린 세션)가 이미 그 역할을 한다.
@@ -691,6 +712,8 @@ export async function bootV2(): Promise<void> {
     },
     onClose: (tab) => {
       if (tab.chat) { tab.chat.destroy(); tab.chat = null; }
+      //  처음 설정 화면도 탭과 함께 걷는다 — 가져오기 처음 설정이면 셸 잠금도 여기서 풀린다(남은 탭이 켜지며 applyTabChrome 이 다시 맞춘다).
+      if ((tab as any).ob) { try { (tab as any).ob.destroy(); } catch (_) { /* 비치명 */ } (tab as any).ob = null; }
       dropTabGuest(tab);   // 그 탭이 연 미리보기는 탭과 함께 걷는다(고정 문서는 어느 탭의 것도 아니라 남는다)
       if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
       // 탭 닫기 = AppWindow 연결 해제. AppInstance·세션·worker 생애주기는 별도라 여기서 종료 API를 부르지 않는다.
@@ -1025,6 +1048,7 @@ export async function bootV2(): Promise<void> {
   if (!EMBEDDED && takeShellSwitch()) openMeModal({ tab: 'look' });
   //  (#5167) 처음 설정에서 올린 파일이 지식이 되기까지 — 이 브라우저가 그 처음 설정을 끝냈으면(표지) 새로고침 뒤에도 구석 띠로 잇는다.
   if (!EMBEDDED) resumeSetupWatch();
+  if (!EMBEDDED) startAutoFolders();   // #6065 자동으로 가져올 폴더 — 데스크톱 앱에서만(웹이면 아무것도 안 한다)
 }
 
 /**
@@ -1535,7 +1559,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
   if (p === 'trash') return { title: '휴지통', noAside: true };
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
-  if (p === 'connect') return { title: !segs[1] ? '외부 앱 연결' : segs[1] === '_git' ? '코드 저장소' : segs[1] === '_db' ? '데이터베이스' : '앱 연결', noAside: true };
+  if (p === 'connect') return { title: !segs[1] ? '가져오기' : segs[1] === '_git' ? '코드 저장소' : segs[1] === '_db' ? '데이터베이스' : '앱 연결', noAside: true };
   if (p === 'full') return { title: parseRoute(route).params.get('t') || '앱', noAside: true };   // 새 탭으로 연 앱(크게 보기)
   if (p === 'app-open') return { title: '앱 여는 중', noAside: true };   // #4480 앱 주소로 직접 들어온 사람을 앱 주소로 돌려보내는 자리
   if (p === 'open') return { title: '앱 여는 중', noAside: true };   // #4769 설치한 앱의 문(#/open/<앱 id>) — 인스턴스를 확보해 #/i/ 로 넘긴다
@@ -1614,7 +1638,16 @@ function applyTabChrome(tab: ShellTab): void {
   //   누가 사이드바를 갖나는 lib/side-owner 의 표 한 자리가 정한다 — 맥락 관리(#3830) · 사용 가이드 · 앱 화면(#/i · #732) · 설정(제 왼쪽 목록이 그 앱의 사이드바) ·
   //   리브 · 확인할 것 · 외부 앱 연결 · 대시보드처럼 표에 없는 앱은 다 «없음» 이다.
   //   ⚠ 접기는 **열 폭 0** 이다(47-v2-rail.css rail-hidden 과 같은 규율) — display:none 으로 빼면 그리드 열이 한 칸씩 밀려 본문이 0px 열에 앉는다.
-  const hasSide = sideOwnerOfRoute(tab.route) !== 'none';
+  //  가져오기 처음 설정의 잠금은 **지금 탭**의 것이다 — 그 화면을 그린 탭이 앞에 있을 때만 켠다. 알림 · 딥링크로 다른 탭이 켜지면 풀리고,
+  //   돌아오면 다시 걸린다(격리 리뷰 2026-12-11: 전역 표식을 그린 쪽만 끄면 다른 탭을 켜도 레일 · 탭 줄이 잠긴 채 남아 돌아갈 길이 없었다).
+  //   켜진 채 다시 칠할 때도 부른다 — 그 사이 새로 선 탭 줄 · 손잡이에도 inert 를 건다. 사이드바 주인(아래)이 이 값을 읽으니 그보다 먼저.
+  //  평소 주소(#/connect)로 왔어도 처음 설정 띠가 서 있으면 같은 잠금이다(원준 2026-12-11 «[나중에 할게요]를 누르기 전까지는 레일에서 홈으로 가는 거 막아») —
+  //   처음 설정 주소로의 자동 진입은 평생 한 번(#2171)이라, 새로 고침 · 앱을 다시 켠 뒤에는 가져오기 탭으로 돌아와 이어 간다.
+  const hubNow = (tab as any).hub as Hub | null | undefined;
+  const wantImport = (!!(tab as any).ob?.importShell && isWelcomeRoute(tab.route))
+    || (/^#\/connect(?:[/?]|$)/.test(tab.route) && !!hubNow && hubNow.alive() && hubNow.firstRun());
+  if (wantImport || obImport) setObImport(wantImport);
+  const hasSide = sideOwnerOfShell(tab.route) !== 'none';
   root!.classList.toggle('app-ctx', !hasSide);
   syncRailBtn();   // #5807 맨 윗줄 맨 왼쪽 단추의 이름 — 사이드바 없는 앱에선 검색, 그 밖엔 사이드바 접기 · 펴기
   //  좁은 폭(≤900)엔 접을 열이 없다 — 사이드바는 ☰ 서랍이다. 사이드바가 없는 앱이면 그 ☰ 를 걷는다(원준 2026-10-19 «아니 각자 앱 사이드바로»):
@@ -1967,9 +2000,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       if (seq !== tab.seq) return;
     } else if (page === 'connect') {
       markActive('connect');
-      noteAppUse('connect');   // #5568 — 외부 앱 연결도 앱이다(위 지난 세션 · 휴지통과 같은 이유)
+      noteAppUse('connect');   // #5568 — 가져오기도 앱이다(위 지난 세션 · 휴지통과 같은 이유)
       tab.aside.replaceChildren();
-      void ensureSingletonAppInstance('connect', '외부 앱 연결')
+      void ensureSingletonAppInstance('connect', '가져오기')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       // 목록과 앱 상세는 같은 라우트의 두 깊이 — seq 로 늦은 응답을 버린다(빠르게 오가면 옛 화면이 덮는다).
@@ -1977,9 +2010,21 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       //   언젠가 같은 이름의 커넥터가 생겨도 서로 가리지 않는다.
       //  #5965(2026-12-08) — 목록과 상세가 한 화면이다(왼쪽 칸 · 오른쪽 고른 칸의 연결). 주소의 둘째 마디가 고른 칸이다.
       const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
+      //  #6065 — 웹에서 고르고 [앱에서 가져오기] 로 넘어온 칸(#/connect?take=slack,notion). 한 번만 쓴다 — 주소에서 걷어 새로 고침이 다시 시작하지 않게.
+      const take = params.get('take');
+      if (take) {
+        const to = '#/connect' + (seg1 ? '/' + encodeURIComponent(seg1) : '');
+        tab.route = to;
+        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
+        tabsApi?.routed(tab);
+      }
       const hub = (tab as any).hub as Hub | null | undefined;
-      if (hub && hub.alive()) hub.select(seg1 || null);
-      else { hub?.destroy(); (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive() }); }
+      if (hub && hub.alive() && !take) hub.select(seg1 || null);
+      else {
+        hub?.destroy();
+        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, onDone: () => { void loadData().then(() => drawSide()); },
+          onFirstRun: () => { if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } } });
+      }
     } else if (page === 'liv') {
       //  #4970 «리브 = 세션 하나» — 레일 [리브]·리브 알림이 여기로 온다. 리브 세션이 있으면 **그 세션 화면**으로 간다(보통 세션 화면 + 오른쪽 «리브» 칸).
       //   없으면 리브 화면(단독) — 지금 손볼 것 · 물음 · 외부 앱 연결 상태와 [리브와 대화 시작]. `?board=1` 이면 세션이 있어도 이 화면
@@ -2052,18 +2097,20 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       // 처음 설정(#1813) — 리브가 이름·무대·자료·AI 를 묻고 채팅으로 이어진다. 막1(이름)에서는 사이드바·탭 줄을 숨긴다(노션 p1).
       tab.center.replaceChildren();
       markActive('liv');
-      //  #5965(2026-12-08) — 앱 문 대상(관리형 · 이 정책의 멤버십)의 처음 설정은 **연결 화면 하나** 다: 화면 전체 · 사이드바 없음.
-      //   이름 · 파일 · AI 연결 · 외부 앱 물음의 여러 장면 대신, AI 계정과 쓰던 앱을 한 화면에서 연결하고 [라이블리 시작하기] 로 끝낸다.
+      //  #6065(2026-12-10 원준 «온보딩 퍼널은 외부 앱 연결과 같게 — 온보딩에서 그냥 가져오기로 보낸다고 생각하면 됨») —
+      //   앱 문 대상(관리형)의 처음 설정은 **가져오기 페이지 그 자체**다. 셸(왼쪽 줄)도 그대로 서고, 페이지 맨 위에 처음 설정 띠 하나가 더 선다.
       //   문 상태를 못 읽었거나 대상이 아니면(셀프호스트) 종전 처음 설정이 선다.
       const gate = await appGateOnce();
       if (seq !== tab.seq) return;
       if (gate.state != null) {
         const hubHost = el('div', { class: 'cnh-host' });
         tab.center.append(hubHost);
-        root?.classList.add('ob-bare');
-        //  끝냈으면 셸을 곧장 되돌린다 — 홈은 다른 탭 칸에서 열려 이 칸을 다시 그리지 않으므로, «떠날 때 걷기» 만 믿으면 사이드바 없는 홈이 남는다.
-        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { root?.classList.remove('ob-bare'); void loadData().then(() => drawSide()); } });
-        (tab as any).ob = { destroy: () => { obHub.destroy(); root?.classList.remove('ob-bare'); } };
+        const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { void loadData().then(() => drawSide()); } });
+        //  가져오기와 같은 셸로 — 레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다. 잠금은 이 탭이 앞에 있는 동안만이다
+        //   (applyTabChrome 이 지금 탭의 importShell 표식을 보고 켜고 끈다 — 위 setObImport). 떠날 때 푼다.
+        (tab as any).ob = { importShell: true, destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
+        markActive('connect');
+        if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); }
         return;
       }
       const host = el('div', { class: 'ob-root' });
@@ -2414,7 +2461,7 @@ function activeKey(): string {
 /** 주소 하나가 갖는 활성 키 — activeKey() 는 '지금 탭'의 것을 묻고, 이 함수는 **아무 주소나** 묻는다.
  *  탭 크롬(applyTabChrome)은 그 탭의 주소로 물어야 한다: 부팅 중엔 tabsApi.current() 가 아직 그 탭이 아니다. */
 //  #4632 — 판정은 lib/side-owner activeKeyOfRoute 한 벌(사이드바 주인 표와 같은 자리 · 실제 주소로 시험한다).
-function activeKeyOf(route: string): string { return activeKeyOfRoute(route); }
+function activeKeyOf(route: string): string { return obImport && isWelcomeRoute(route) ? 'connect' : activeKeyOfRoute(route); }
 // ── 좌측 사이드바는 **늘 있다**(원준 2026-08-20) ──────────────────────────────────
 //  이력: 3차(2026-08-19)에 좌측 열을 걷고 떠다니는 알약으로 여닫게 했는데, 그 알약이 ⓐ 자리를 가리고
 //  ⓑ 새로고침·상태에 따라 목록이 사라져 "왜 없어졌나"를 매번 되찾아야 했다(원준 신고). 목록은 셸의 뼈대다 —
@@ -2534,7 +2581,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'agile') { icon = 'agile'; meta = '계획 · 스크럼 · 회고'; }
   else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
-  else if (page === 'connect') { icon = 'link'; meta = '외부 앱 연결'; }
+  else if (page === 'connect') { icon = 'link'; meta = '가져오기'; }
   else if (page === 'passwords') { icon = 'lock'; meta = '사이트 로그인 · AI 가 값을 보지 않고 넣기'; }
   //  치워 둔 곳(#1851)은 클래식 지식 앱으로 접히므로(CLASSIC_PAGES) 여기서 먼저 가른다 — 아니면 '지식 트리…'가 붙는다.
   else if (page === 'archive') { icon = 'archive'; meta = '멈춘 세션 · 치운 세션'; }
@@ -3312,7 +3359,7 @@ function drawSide(): void {
     //   #4632 — 기억한 구역 가운데 이 화면의 것이 아닌 것은 비킨다(railShownSection — 구역과 같은 문 · 세션 화면의 위키). 폰 탭 바로 연 목록은 그 구역 그대로.
     section: () => mobile?.sheetSection() || railShownSection(),
     //  #4632 사이드바의 주인 — 앱이면 그 앱의 사이드바(앱빌더 · 자료 · 분류체계 · 세션 이력). 폰 탭 바로 연 목록은 사람이 고른 구역이 앞선다.
-    owner: () => (mobile?.sheetSection() ? 'section' : sideOwnerOfRoute(tabsApi?.current()?.route || location.hash)),
+    owner: () => (mobile?.sheetSection() ? 'section' : sideOwnerOfShell(tabsApi?.current()?.route || location.hash)),
     onSessProject: showSessAll,   // #4158 — [AI 세션] 사이드바의 프로젝트 줄 → 가운데 전체 목록을 그 프로젝트로
     onHistPick: (o) => { if (!o?.keepDrawer) mobile?.closeAll(); },   // #4553 — 「세션 이력」 사이드바에서 골랐다: 범위는 액자가 받는다, 셸은 폰 서랍만 닫는다
     onToggleRail: () => { toggleRail(); syncRailBtn(); },

@@ -290,10 +290,21 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       try { const r = await bridge.aiLoginReopen?.() as { ok?: unknown } | undefined; ok = !!r && r.ok === true; } catch (_) { ok = false; }
       if (!ok && live()) note('브라우저를 열지 못했어요.');
     };
+    //  설치 — 앱이 설치 도구의 걸음 · 글줄을 그대로 보내온다. 사람에게는 막대 하나만 보인다(CLI 글을 비추지 않는다 — 원준 2026-12-11).
+    const instBar = el('i');
+    const inst = el('div', { class: 'ob-gs-inst', hidden: true }, el('span', { class: 'ob-gs-inst-t', text: '설치하는 중' }), el('div', { class: 'ob-gs-bar', 'aria-hidden': 'true' }, instBar));
+    const instDone = new Set<string>();
+    const installing = (step: string, text: string): void => {
+      if (!instDone.has(step) && /— (완료|건너뜀)$/.test(text)) instDone.add(step);
+      //  모두 몇 걸음인지 앱이 말하지 않는다 — 끝난 걸음마다 남은 길의 반씩 채워 90% 에서 멈춘다(로그인 화면이 뜨면 걷힌다).
+      const pct = Math.min(90, Math.round(100 - 88 * Math.pow(0.55, instDone.size)));
+      instBar.style.width = pct + '%';
+      wait.hidden = true; inst.hidden = false;
+    };
     const twice = el('span', { class: 'ob-gs-wait ob-gs-twice', hidden: true });   // 빨간색(41-onboarding.css) — 한 번만 허용하면 연결이 끝나지 않는다
     //  끝나지 않은 사유 — 걸음 아래에 걸음 제목 크기로 적는다(바닥줄의 작은 글씨로는 안 보였다 — 원준 2026-12-09).
     const failEl = el('p', { class: 'ob-gs-fail', role: 'alert', hidden: true });
-    step(AI_GUIDE_STEPS.browser[0]!, el('div', { class: 'ob-gs-row' }, wait, reopen));
+    step(AI_GUIDE_STEPS.browser[0]!, el('div', { class: 'ob-gs-row' }, wait, reopen), inst);
     step(AI_GUIDE_STEPS.browser[1]!, twice);
     noteEl = el('span', { class: 'aiacct-note' });
     let ended = false;
@@ -311,7 +322,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     //   브라우저는 앱이 연다. 띄우고 잠깐 뒤에도 사람이 여기 있으면 다시 열 길을 준다.
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
     const browserUp = () => {
-      wait.hidden = false; wait.textContent = '브라우저를 여는 중…'; reopen.hidden = true;
+      inst.hidden = true; wait.hidden = false; wait.textContent = '브라우저를 여는 중…'; reopen.hidden = true;
       clearTimeout(reopenTimer);
       reopenTimer = setTimeout(() => { if (live() && !ended) { wait.hidden = true; reopen.hidden = false; } }, 4000);
     };
@@ -321,7 +332,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         const p = readAppLoginProgress(raw);
         if (!p) return;
         if (p.step === APP_LOGIN_STEP) browserUp();
-        else if (p.step !== 'error') { clearTimeout(reopenTimer); reopen.hidden = true; wait.hidden = false; wait.textContent = p.text; }
+        //  글줄(log) · 알림(notice) · 오류는 비추지 않는다 — 실패는 끝난 뒤 사유 한 줄로 적힌다. 나머지는 설치 걸음이다.
+        else if (p.step !== 'error' && p.step !== 'log' && p.step !== 'notice') { clearTimeout(reopenTimer); reopen.hidden = true; installing(p.step, p.text); }
       });
     } catch (_) { off = undefined; }
     void runAppAiLogin({
@@ -339,7 +351,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       if (!mine) return;
       if (out.state === 'done') { finish(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); return; }
       if (out.state === 'unsupported') { toCode(); return; }
-      wait.hidden = true; reopen.hidden = true; twice.hidden = true;
+      wait.hidden = true; reopen.hidden = true; twice.hidden = true; inst.hidden = true;
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
       if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
       else note('취소했어요.');

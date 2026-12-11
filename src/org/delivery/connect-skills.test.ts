@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CONNECT_SKILL_SOURCES } from "./connect-skills.sources.js";
 import {
-  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
+  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_NON_APP_SKILLS, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
   effectiveAsset, isLockedSkill, lockedSkillIds, withLockedAssets,
 } from "./connect-skills.js";
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
@@ -326,7 +326,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──
 {
   for (const spec of CONNECT_SKILL_SPECS) {
-    if (!/^liv-connect-/.test(spec.id) || spec.id === "liv-connect-claude") continue;
+    if (!/^liv-connect-/.test(spec.id) || CONNECT_NON_APP_SKILLS.has(spec.id)) continue;
     const body = assembleConnectBody(spec);
     assert.match(body, /^## 길 고르기$/m, `'${spec.id}' 에 «길 고르기» 절이 없다`);
     assert.ok(body.includes("`routes`") || body.includes("길은 개인 토큰(`token`) 하나"), `'${spec.id}' 가 길 목록을 안 읽는다`);
@@ -350,7 +350,10 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
     for (const m of sk.body.matchAll(/`([a-z][a-z0-9_]+) \{/g)) names.add(m[1]!);   // 부르는 모양: `org_x_set { … }`
     for (const m of sk.body.matchAll(/`(org_[a-z0-9_]+)`/g)) names.add(m[1]!);      // 이름만: `org_connect_status`
   }
-  const missing = [...names].filter((n) => !registry.get(n));
+  //  (#5999) DB 조회 도구(db_schema · db_query)는 레지스트리 밖(src/tools/db.ts)에 등록된다 — 그 파일에 그 이름으로 있는지를 직접 본다.
+  const dbTools = fs.readFileSync(path.join(REPO_ROOT, "src", "tools", "db.ts"), "utf8");
+  const outside = (n: string): boolean => /^db_[a-z_]+$/.test(n) && dbTools.includes(`name: "${n}"`);
+  const missing = [...names].filter((n) => !registry.get(n) && !outside(n));
   assert.deepEqual(missing, [], `연결 스킬이 없는 도구를 부르라고 한다: ${missing.join(", ")}`);
   assert.ok(names.size >= 20, `도구 이름을 충분히 찾았다(배선) — ${names.size}개`);
   ok(`E20 스킬이 부르는 도구 ${names.size}개 전부 레지스트리에 있다`);
