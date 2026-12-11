@@ -77,9 +77,13 @@ export interface HubOpts {
  *  turned — 브라우저가 사람에게 넘어온 적이 있는 칸(로그인을 지났다 — 창 머리의 단계가 «범위 정하기» 로 넘어간다).
  *  ★ 다 끝난 차례 · 사라진 세션의 차례는 새 화면에 가져가지 않는다.
  */
-const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; note: string; turned: Set<string> } =
-  { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, note: '', turned: new Set() };
-const resetPlan = (): void => { RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.note = ''; RUN.turned.clear(); };
+const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string> } =
+  { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set() };
+const resetPlan = (): void => { RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); };
+/** 오래 걸린다고 말하기 시작하는 때 · 지난 시간을 다시 쓰는 간격. */
+const NOW_LONG_MS = 60_000;
+const NOW_TICK_MS = 15_000;
+const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
 /** 차례를 비운다(시험 · 로그아웃 · 처음 설정을 끝냄). */
 export function resetHubRun(): void { RUN.sessionId = null; resetPlan(); }
 const planOver = (): boolean => RUN.plan.length > 0 && RUN.plan.every((i) => RUN.done.has(i.key) || RUN.skipped.has(i.key));
@@ -157,8 +161,13 @@ export const HUB_COPY = {
   planLabel: '이번에 가져오는 것', allDone: '모두 가져왔어요', allOver: '모두 끝났어요', seatChip: '자료 정리',
   nowAi: ' 가져오는 중', nowAiS: 'AI가 하고 있어요. 로그인이 필요하면 알려 드릴게요.',
   nowMe: '에 로그인해 주세요', nowMeS: '오른쪽 브라우저에서 직접 로그인해 주세요. 나머지는 AI가 합니다.',
+  //  Windows 의 브라우저는 로그인 화면에서 암호 키(패스키) 창을 먼저 띄우기도 한다 — 취소해도 된다는 것을 미리 말한다(원준 2026-12-11).
+  nowPasskey: 'Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.',
+  //  처음 연결은 몇 분 걸린다 — 멈춘 게 아니라는 것을 지난 시간으로 보인다(원준 2026-12-11 «슬랙 첫 연결이 생각보다 오래 걸려 답답»).
+  nowFor: (m: number): string => `${m}분째 하고 있어요`,
+  nowLong: '처음 연결은 몇 분 걸려요. 조금만 기다려 주세요. 이 창을 닫아도 계속돼요.',
   nowHelp: 'AI와 대화', nowHelpS: '막힌 곳을 말해 주세요. AI가 이어서 합니다.',
-  trouble: '문제가 있어요', showPlan: '차례 보기', mini: '작게 보기', open: '열기', close: '닫기', skip: '건너뛰기',
+  trouble: 'AI에게 물어보기', showPlan: '차례 보기', mini: '작게 보기', open: '열기', close: '닫기', skip: '건너뛰기',
   nowK: '지금 할 일', nowKAi: 'AI가 하는 중', helpCap: '막혔거나 이상해 보이면', helpCapAi: '이 창은 닫아도 계속됩니다', talkHead: '문제 해결 · AI와 대화',
   tagMe: '지금 내 차례', tagAi: 'AI가 조작 중', stepsApp: ['열기', '로그인', '범위 정하기', '첫 수집'], stepsSeat: ['로그인', '확인'],
   qNextUp: '다음', connected: ' 연결됨',
@@ -446,6 +455,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const helpFoot = el('div', { class: 'cnh-help-foot' }, troubleCap, troubleBtn) as HTMLElement;
   const miniBtn = el('button', { class: 'btn btn-sm cnh-mini', type: 'button', text: HUB_COPY.mini }) as HTMLButtonElement;
   const nowHost = el('div', { class: 'cnh-now' }) as HTMLElement;
+  const nowTime = el('p', { class: 'cnh-now-time', role: 'status' }) as HTMLElement;
+  let nowTick: number | undefined;
   const planHost = el('section', { class: 'cnh-plan', 'aria-label': HUB_COPY.planLabel }) as HTMLElement;
   const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
   const talkHead = el('div', { class: 'cnh-talk-h' }, el('b', { text: HUB_COPY.talkHead }), talkX) as HTMLElement;
@@ -944,8 +955,21 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const aiNow = !!it && !handoff;
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, handoff ? HUB_COPY.nowK : HUB_COPY.nowKAi),
       el('b', { class: 'cnh-now-t', text: t }), sub ? el('p', { class: 'cnh-now-s', text: sub }) : el('span'),
-      aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'));
+      it && handoff && onWindows() ? el('p', { class: 'cnh-now-key', text: HUB_COPY.nowPasskey }) : el('span'),
+      aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'),
+      aiNow ? nowTime : el('span'));
+    paintNowTime();
+    if (aiNow && !nowTick) nowTick = window.setInterval(paintNowTime, NOW_TICK_MS);
+    if (!aiNow && nowTick) { clearInterval(nowTick); nowTick = undefined; }
     if (!talk) paintPlan(b);
+  }
+  /** AI 차례가 얼마나 됐나 — 1분이 지나면 «N분째» 와 기다려 달라는 말. */
+  function paintNowTime(): void {
+    if (gone) { if (nowTick) clearInterval(nowTick); nowTick = undefined; return; }
+    const ms = RUN.sentAt ? Date.now() - RUN.sentAt : 0;
+    const m = Math.floor(ms / 60_000);
+    nowTime.replaceChildren(...(ms >= NOW_LONG_MS ? [el('b', { text: HUB_COPY.nowFor(m) }), el('span', { text: ' · ' + HUB_COPY.nowLong })] : []));
+    nowTime.hidden = ms < NOW_LONG_MS;
   }
   function paintPlan(b = board()): void {
     if (!RUN.plan.length) { planHost.replaceChildren(); return; }
@@ -1039,7 +1063,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const was = RUN.sent;
     const first = was === null;
     if (b.prev) RUN.note = runNotice(b.prev, !RUN.done.has(b.prev.key), it);
-    RUN.sent = it.key; sending = true;
+    RUN.sent = it.key; RUN.sentAt = Date.now(); sending = true;
     paintTiles(); paintSheet(); paintQbar();
     try {
       const r = await drive.start(planSay(it), { fromWelcome: firstRun });
@@ -1355,6 +1379,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       window.removeEventListener('focus', onFocus);
       offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); clearTimeout(filesTimer);
       if (poll) { window.clearInterval(poll); poll = 0; }
+      if (nowTick) { window.clearInterval(nowTick); nowTick = undefined; }
       dropRun();
       void aiList;
     },
