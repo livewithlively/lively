@@ -70,10 +70,20 @@ ok(status.sessIsDead(deadBox()) === true && status.sessIsDead(aliveBox()) === fa
   const now = at(11, 12);
   ok(sessGroupKey({ ...s, owner: "me" }, "day", now) === "이번 주", "F9 ★[AI 세션] 시간별 — 12/11 에 보면 «이번 주»(만든 날 기준이면 «이전»)", sessGroupKey({ ...s, owner: "me" }, "day", now)); }
 
+//  H1 홈 목록(오늘 · 날짜 묶음) — 홈은 이 lastSeen 으로 «오늘 것» 을 가른다(main.ts sessRowVerdict · put(…, s.lastSeen)).
+{ const vis = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(read("web/v2/sess-visibility.ts"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString("base64")}`);
+  const s = one([deadBox()], [logRow()]);   // 12/4 생성 · 12/9 17:00 까지 대화 · 지금 꺼짐
+  const v = vis.sessRowVerdict({ ids: [s.id, s.logId || "", ...(s.altIds || [])], live: false, lastSeen: s.lastSeen, dayStart: at(9, 0), kept: new Set(), dismissed: new Set() });
+  ok(v === "today", "H1 ★12/9 저녁 홈 — 그날 일하고 꺼진 세션은 «오늘» 에 선다(만든 날 기준이면 잘린다)", v);
+  const gone = vis.sessRowVerdict({ ids: [s.id, s.logId || ""], live: false, lastSeen: s.lastSeen, dayStart: at(9, 0), kept: new Set(), dismissed: new Set(["conv-a"]) });
+  ok(gone === "dismissed", "H1 치운 세션은 시각이 올라도 치운 채다(되살리지 않는다)", gone); }
+
 //  배선 — 두 목록이 이 lastSeen 을 그대로 쓴다([AI 세션] 표는 side.ts · bins.ts 가 넘기고, 홈 날짜 묶음은 main.ts 가 그 시각으로 가른다)
 { const SIDE = read("web/v2/side.ts"), BINS = read("web/v2/bins.ts");
-  ok(/lastSeen: s\.lastSeen, stateKey: s\.stateKey/.test(SIDE) && /trashedAt: s\.trashedAt \|\| null, lastSeen: s\.lastSeen/.test(BINS),
-    "배선 — [AI 세션] 목록이 세션 행의 lastSeen 으로 묶는다"); }
+  const MAIN = read("web/v2/main.ts");
+  ok(/lastSeen: s\.lastSeen, stateKey: s\.stateKey/.test(SIDE) && /trashedAt: s\.trashedAt \|\| null, lastSeen: s\.lastSeen/.test(BINS)
+    && /put\(key, '#\/s\/' \+ encodeURIComponent\(s\.id\), s\.lastSeen \|\| 0, s\.stateKey\);/.test(MAIN),
+    "배선 — [AI 세션] 목록 · 홈 목록이 세션 행의 lastSeen 으로 묶는다"); }
 
 console.log(`\n${pass}건 통과${fail ? ` · ${fail}건 실패` : ""}`);
 if (fail) process.exit(1);
