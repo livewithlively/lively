@@ -769,8 +769,22 @@ export async function claimSessionLabel(id: string, label: string, source: Label
 // 마지막 작업 시각 갱신(#1059 E) — collectSessions 의 @box_last_busy 30초 스로틀 쓰기부에 편승(같은 주기).
 //  restorable 카드의 '마지막 작업' 표시가 정확하도록. 레코드 없으면 no-op(비치명). last_seen 도 함께(라이브 관측).
 export async function touchSessionBusy(id: string, lastBusy: number): Promise<void> {
-  if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션의 last_busy 는 상태 push 로 게이트웨이가 알고 있다)
+  if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션의 last_busy 는 상태 push 로 게이트웨이가 알고 있다 → mirrorSessionsBusy)
   await itemsPool.query("UPDATE org_session_state SET last_busy=$2, last_seen=now(), updated_at=now() WHERE id=$1", [id, lastBusy]);
+}
+
+/** #5577 — 노드 세션의 활동 시각(상태 push 의 lastActive, epoch 초)을 한 번에 DB 에 적는다(node-session-state.ts mirrorNodeBusy 가 부른다).
+ *  종전엔 그 값이 게이트웨이 메모리에만 있어, 노드 세션이 꺼지면 행의 last_busy 가 비어 목록이 «만든 때» 자리에 세웠다.
+ *  ⚠ **더 늦은 값이 이미 있으면 덮지 않는다**(조건) — 늦게 도착한 옛 push 가 시각을 과거로 되돌리지 않게. 행을 새로 만들지 않는다. */
+export async function mirrorSessionsBusy(rows: ReadonlyArray<{ id: string; sec: number }>): Promise<number> {
+  if (onNode() || !rows.length) return 0;
+  const r = await itemsPool.query(
+    `UPDATE org_session_state s SET last_busy = v.b, updated_at = now()
+       FROM unnest($1::text[], $2::bigint[]) AS v(id, b)
+      WHERE s.id = v.id AND COALESCE(s.last_busy, 0) < v.b`,
+    [rows.map((x) => x.id), rows.map((x) => x.sec)],
+  );
+  return r.rowCount ?? 0;
 }
 
 // #2231 — 복원이 성공했다: 옛 행을 **지우는 대신** 새 id 로 가는 이정표로 바꾼다.

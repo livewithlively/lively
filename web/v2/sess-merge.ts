@@ -105,6 +105,12 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
       //  되살린 박스는 `created` 가 **다시 연 시각**이라 대화가 시작된 때보다 늦다 — 이른 쪽이 「만든 때」다.
       const firstMs = r.first_seen ? new Date(r.first_seen).getTime() : 0;
       if (firstMs && (!owner.createdAt || firstMs < owner.createdAt)) owner.createdAt = firstMs;
+      //  #5577 — 시간 자리(lastSeen)는 **그 대화가 마지막으로 움직인 때**까지 올린다(늦은 쪽 — 앞당기지는 않는다).
+      //   꺼진 노드 세션은 박스 활동 시각이 DB 에 없어(lastActive 없음) 만든 때로 폴백했다 — 12/9 까지 일한 세션이
+      //   꺼져 있는 동안 왼쪽 칸 12/4 자리에 섰다(원준 2026-12-11 신고 · 매니지드 실측 꺼진 세션 44건이 그랬다).
+      //   기록의 last_seen 은 대화 기록이 말하는 마지막 활동 시각이다(session-log-store #2050).
+      const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
+      if (Number.isFinite(lastMs) && lastMs > owner.lastSeen) owner.lastSeen = lastMs;
       if (r.title) owner.logTitle = String(r.title);   // 이름 자리의 폴백(위 logTitle 주석)
       if (!owner.projectId && r.project_id != null) owner.projectId = Number(r.project_id);
       if (!owner.trashedAt && r.trashed_at) { owner.trashedAt = String(r.trashed_at); owner.trashedWith = r.trashed_with != null ? Number(r.trashed_with) : null; }   // 두 이름 중 한쪽에만 표식이 있어도 그 세션은 휴지통
@@ -139,6 +145,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     const lose = win === s ? prev : s;
     win.altIds = [...(win.altIds || []), ...(lose.altIds || []), lose.id];
     if (!win.projectId && lose.projectId) win.projectId = lose.projectId;
+    if (lose.lastSeen > win.lastSeen) win.lastSeen = lose.lastSeen;   // #5577 같은 대화다 — 마지막으로 일한 때는 둘 중 늦은 쪽(대화 기록은 먼저 선 박스에 접힌다)
     if (!win.trashedAt && lose.trashedAt) { win.trashedAt = lose.trashedAt; win.trashedWith = lose.trashedWith ?? null; }
     out.delete(lose.id);
     byConv.set(conv, win);
