@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -1249,8 +1249,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const keys = takeKeys(list.map((t) => takeToken(t)).join(','));
     void api('/api/ui/me/app-gate').catch(() => null).then((g: any) => {
       const ws = typeof g?.workspace?.id === 'string' ? g.workspace.id : null;
-      const q = [ws ? 'ws=' + encodeURIComponent(ws) : '', keys.length ? 'take=' + encodeURIComponent(keys.join(',')) : ''].filter(Boolean).join('&');
-      const url = 'lively://open' + (q ? '?' + q : '');
+      //  스킴은 계정 서버가 정한다(#6074) — QA 서버는 시험용 번들(lively-qa)을 연다. 못 읽으면 lively.
+      const url = appOpenUrl(g?.scheme, ws, keys);
       let left = false;
       const onBlur = (): void => { left = true; };
       window.addEventListener('blur', onBlur, { once: true });

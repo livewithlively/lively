@@ -45,9 +45,12 @@
 //      SF4 ★ 경계 — 차례에 승인 칸이 정확히 하나  SF5 앱 칸만 있는 차례 → 그 AI  SF6 ★ 이미 한 번 맡겼다  SF7 승인 칸이 맨 앞이 아닐 때
 //  RB  한 번에 하나 — RB1 처음엔 맨 앞에 말  RB2 ★ 앞 칸이 안 끝났으면 다음 말 없음  RB3 끝나면 다음 칸 · 앞 칸이 알림 재료  RB4 건너뛰기  RB5 전부 끝  RB6 넘김 = 내 차례  RB7 ★ 미리 끝난 칸은 건너간다
 //  RN  알림 한 줄 · RH 머리 한 줄
+//  AO  (#6074) 웹에서 앱을 여는 주소 — AO1 스킴 없음 = 종전 lively:// 그대로  AO2 ★ 계정 서버가 준 lively-qa 면 그 스킴  AO3 ★ 앱 스킴 꼴이 아니면 lively
+//      AO4 워크스페이스 · 열쇠가 없으면 질의 없이  AO5 열쇠는 takeKeys 를 지난 것만(꼴 · 겹침 · 12개)
+//      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -625,6 +628,31 @@ t("K4 ★ 처음 설정 띠 — AI 가 없으면 [나중에 할게요] · 있으
   assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 0, team: false, busy: { files: true, apps: true } }), { title: "wBusy", checks: ["cur", "cur", "cur"], home: false });
   assert.equal(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false, back: true }).title, "wBack");
   assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 1, team: false, back: true }).title, "wAll", "다 했으면 이어서가 아니라 준비 끝");
+});
+
+t("AO1~AO5 ★ 웹에서 앱을 여는 주소 — 스킴은 계정 서버가 정한다(QA 서버 = lively-qa), 꼴이 어긋나면 lively", () => {
+  const WS = "11111111-2222-3333-4444-555555555555";
+  //  AO1 — 종전 화면이 만들던 글자 그대로(connect-hub-runtime W1 · B2 가 같은 값을 본다)
+  assert.equal(need().appOpenUrl(null, WS, ["slack", "notion"]), "lively://open?ws=11111111-2222-3333-4444-555555555555&take=slack%2Cnotion");
+  assert.equal(need().appOpenUrl(undefined, WS, ["db-mysql"]), "lively://open?ws=11111111-2222-3333-4444-555555555555&take=db-mysql");
+  //  AO2
+  assert.equal(need().appOpenUrl("lively-qa", WS, ["slack"]), "lively-qa://open?ws=11111111-2222-3333-4444-555555555555&take=slack");
+  assert.equal(need().appOpenUrl("lively", WS, []), "lively://open?ws=11111111-2222-3333-4444-555555555555");
+  //  AO3 — 다른 앱 · 웹 주소 · 스크립트로 보내지 않는다
+  for (const bad of ["https", "javascript", "data", "slack", "Lively-QA", "lively_qa", "lively-", "lively-qa:", "lively-" + "a".repeat(21), "", 1, {}, ["lively-qa"]]) {
+    assert.ok(need().appOpenUrl(bad, WS, []).startsWith("lively://open"), `받은 값: ${JSON.stringify(bad)}`);
+  }
+  //  AO4
+  assert.equal(need().appOpenUrl("lively-qa", null, []), "lively-qa://open");
+  assert.equal(need().appOpenUrl(null, null, ["slack"]), "lively://open?take=slack");
+  //  AO5 — 열쇠는 앱이 받는 꼴만(takeKeys 와 같은 거르개)
+  assert.equal(need().appOpenUrl(null, null, ["Slack", "../x", "slack", "a b", "github"]), "lively://open?take=slack%2Cgithub");
+});
+
+t("AO6 ★ 배선 — 화면은 계정 서버의 스킴으로 appOpenUrl 을 부르고, 앱 주소를 손으로 짓지 않는다", () => {
+  const src = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(src, /appOpenUrl\(g\?\.scheme, ws, keys\)/, "앱을 여는 자리가 계정 서버의 스킴을 넘기지 않는다");
+  assert.doesNotMatch(src, /['"`]lively:\/\//, "화면이 lively:// 를 손으로 짓는다 — QA 서버에서 운영 앱이 열린다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
