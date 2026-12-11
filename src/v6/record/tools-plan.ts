@@ -663,10 +663,6 @@ export function registerPlan(def: Def): void {
     }
     m.stop('옮겨 적으려면');
     const me = actorOf(c), source = String(i.source).trim(), dry = !!i.dry_run, replace = !!i.replace;
-    const lineRow = (l: V, n: number, at: string): Row => {
-      const done = !!l.done;
-      return { seq: n, body: String(l.body).trim(), depth: n > 0 && l.depth ? 1 : 0, done, done_at: done ? (l.done_at ?? at) : null };
-    };
     const out: Row = { dry_run: dry, scrum: { created: 0, replaced: 0, skipped: [] as Row[] }, retro: { created: 0, replaced: 0, skipped: [] as Row[] } };
     //  주인 · 주기를 먼저 풀고(같은 사람의 같은 날이 두 번 오면 거절 — 뒤의 것이 앞의 것을 «옮겨 온 것» 으로 읽어 셈이 어긋난다),
     //  잠금 열쇠 차례로 적는다(옮겨 적기 둘이 동시에 돌아도 서로 다른 차례로 잠가 교착하지 않게).
@@ -686,27 +682,12 @@ export function registerPlan(def: Def): void {
       seen.add(`r|${cy.id}|${author}`);
       retroJobs.push({ x, author, cy });
     }
-    scrumJobs.sort((a, b) => `${a.owner}:${a.x.day}`.localeCompare(`${b.owner}:${b.x.day}`));
     retroJobs.sort((a, b) => Number(a.cy.id) - Number(b.cy.id) || a.author.localeCompare(b.author));
 
-    for (const { x, owner } of scrumJobs) {
-      const lines = [...(x.plan ?? []), ...(x.extra ?? [])];
-      for (const id of new Set(lines.map((l: V) => l.plan_item_id).filter((v: V) => v != null).map(Number)))
-        if (!(await q.one(`SELECT 1 AS x FROM plan_item WHERE id=$1`, [id]))) fail('not_found', `계획 항목 ${id} 없음`);
-      await serialize(q, `scrum:${owner}:${x.day}`);
-      const e = await q.one(`SELECT * FROM scrum_entry WHERE owner=$1 AND day=$2::date`, [owner, x.day]);
-      if (e && !e.imported_from) { out.scrum.skipped.push({ owner, day: x.day, why: 'own', note: '주인이 이 앱에서 적었거나 손댄 스크럼이다 — 덮지 않는다' }); continue; }
-      if (e && !replace) { out.scrum.skipped.push({ owner, day: x.day, why: 'imported', note: '이미 옮겨 온 것이 있다 — 갈아 끼우려면 replace:true' }); continue; }
-      out.scrum[e ? 'replaced' : 'created'] += 1;
-      if (dry) continue;
-      const at = x.written_at ?? c.now;
-      const row: Row = { note_md: typeof x.note_md === 'string' && x.note_md.trim() ? x.note_md : null, written_at: at, imported_from: x.ref?.trim() || source, imported_by: me, updated_at: c.now };
-      const entry = e ? await q.upd('scrum_entry', { id: e.id }, row) : await q.ins('scrum_entry', { owner, day: x.day, ...row, created_at: c.now });
-      if (e) await q.del('scrum_line', { entry_id: e.id });
-      for (const section of ['plan', 'extra'] as const)
-        for (const [n, l] of ((x[section] ?? []) as V[]).entries())
-          await q.ins('scrum_line', { entry_id: entry.id, section, ...lineRow(l, n, at), first_day: l.first_day ?? null, plan_item_id: l.plan_item_id ?? null, created_at: c.now });
-    }
+    //  스크럼은 슬랙 맞추기(scrum_slack_sync)와 같은 몸통(putImportedScrum — 아래)으로 적는다. 옮겨 온 날은 replace 일 때만 갈아 끼운다.
+    const sw = await putImportedScrum(q, c, scrumJobs, { source, dry,
+      holdImported: () => (replace ? null : { why: 'imported', note: '이미 옮겨 온 것이 있다 — 갈아 끼우려면 replace:true' }) });
+    out.scrum = { created: sw.created, replaced: sw.replaced, skipped: sw.skipped };
 
     for (const { x, author, cy } of retroJobs) {
       await serialize(q, `retro:${cy.id}:${author}`);
@@ -719,9 +700,70 @@ export function registerPlan(def: Def): void {
       for (const r of ex) await q.del('retro_note', { id: r.id });
       for (const [kind, xs] of [['keep', x.keep], ['problem', x.problem], ['try', x.tries]] as Array<[string, V[] | undefined]>)
         for (const [n, l] of (xs ?? []).entries())
-          await q.ins('retro_note', { cycle_id: cy.id, author, kind, ...lineRow(l, n, at), imported_from: x.ref?.trim() || source, imported_by: me, created_at: at });
+          await q.ins('retro_note', { cycle_id: cy.id, author, kind, ...importedLine(l, n, at), imported_from: x.ref?.trim() || source, imported_by: me, created_at: at });
     }
     if (dry) out.note = '세어 보기만 했다 — 아무것도 적지 않았다(dry_run)';
     return out;
   });
 }
+
+// =====================================================================
+// 옮겨 온 스크럼 적기 — 옮겨 적기(plan_import)와 슬랙 맞추기(scrum_slack_sync · tools-slack-sync.ts)가 함께 쓰는 몸통.
+// =====================================================================
+/** 옮겨 적을 스크럼 하루 — owner 는 푼 주체 표기, x 는 plan_import 의 scrum[] 한 칸 꼴({day, plan, extra, note_md, written_at, ref}). 값은 부르는 쪽이 미리 검사했다. */
+export interface ScrumImportJob { owner: string; x: V }
+export interface ScrumImportOpts {
+  /** 출처 이름 — 하루에 ref 가 없으면 이것이 imported_from 이 된다. */
+  source: string;
+  dry: boolean;
+  /** 이미 옮겨 온 날(imported_from 이 있는 날)을 갈아 끼우지 않을 까닭(null = 갈아 끼운다). 주인의 날(imported_from 없음)은 묻지 않고 건너뛴다(own). */
+  holdImported: (importedFrom: string) => { why: string; note: string } | null;
+  /** 적을 것이 이미 적힌 것과 같으면 건드리지 않고 unchanged 로 센다 — 같은 글로 거듭 맞춰도 줄 번호 · 때가 그대로다. */
+  keepSame?: boolean;
+}
+export interface ScrumImportResult { created: number; replaced: number; unchanged: number; skipped: Row[] }
+
+/**
+ * 옮겨 온 스크럼을 그 주인의 것으로 적는다. 주인 · 날마다 스크럼 쓰기(scrum_write)와 같은 열쇠로 잠그고 그 날을 다시 읽어 가른다 —
+ *  주인이 이 앱에서 적었거나 손댄 날은 언제나 건너뛰고(own), 옮겨 온 날은 holdImported 가 막지 않을 때만 갈아 끼운다.
+ *  잠금 열쇠 차례로 적는다(둘이 동시에 돌아도 서로 다른 차례로 잠가 교착하지 않게). 어디서(ref · 없으면 source) · 누가 옮겼는지와 처음 쓴 때를 남긴다.
+ */
+export async function putImportedScrum(q: Q, c: RecordCtx, jobs: readonly ScrumImportJob[], o: ScrumImportOpts): Promise<ScrumImportResult> {
+  const me = actorOf(c);
+  const out: ScrumImportResult = { created: 0, replaced: 0, unchanged: 0, skipped: [] };
+  for (const { x, owner } of [...jobs].sort((a, b) => `${a.owner}:${a.x.day}`.localeCompare(`${b.owner}:${b.x.day}`))) {
+    const lines = [...(x.plan ?? []), ...(x.extra ?? [])];
+    for (const id of new Set(lines.map((l: V) => l.plan_item_id).filter((v: V) => v != null).map(Number)))
+      if (!(await q.one(`SELECT 1 AS x FROM plan_item WHERE id=$1`, [id]))) fail('not_found', `계획 항목 ${id} 없음`);
+    await serialize(q, `scrum:${owner}:${x.day}`);
+    const e = await q.one(`SELECT * FROM scrum_entry WHERE owner=$1 AND day=$2::date`, [owner, x.day]);
+    if (e && !e.imported_from) { out.skipped.push({ owner, day: x.day, why: 'own', note: '주인이 이 앱에서 적었거나 손댄 스크럼이다 — 덮지 않는다' }); continue; }
+    const hold = e ? o.holdImported(String(e.imported_from)) : null;
+    if (hold) { out.skipped.push({ owner, day: x.day, ...hold }); continue; }
+    const at = x.written_at ?? c.now;
+    const note = typeof x.note_md === 'string' && x.note_md.trim() ? x.note_md : null;
+    const want: Row[] = (['plan', 'extra'] as const).flatMap((section) => ((x[section] ?? []) as V[])
+      .map((l, n) => ({ section, ...importedLine(l, n, at), first_day: l.first_day ?? null, plan_item_id: l.plan_item_id ?? null })));
+    if (e && o.keepSame && sameImported(e, note, await q.all(`SELECT * FROM scrum_line WHERE entry_id=$1 ORDER BY seq, id`, [e.id]), want)) { out.unchanged += 1; continue; }
+    out[e ? 'replaced' : 'created'] += 1;
+    if (o.dry) continue;
+    const row: Row = { note_md: note, written_at: at, imported_from: x.ref?.trim() || o.source, imported_by: me, updated_at: c.now };
+    const entry = e ? await q.upd('scrum_entry', { id: e.id }, row) : await q.ins('scrum_entry', { owner, day: x.day, ...row, created_at: c.now });
+    if (e) await q.del('scrum_line', { entry_id: e.id });
+    for (const l of want) await q.ins('scrum_line', { entry_id: entry.id, ...l, created_at: c.now });
+  }
+  return out;
+}
+/** 옮겨 온 줄 한 줄 — 맨 앞 줄은 세부 항목이 될 수 없다 · 끝낸 때가 없으면 처음 쓴 때(at). */
+function importedLine(l: V, n: number, at: string): Row {
+  const done = !!l.done;
+  return { seq: n, body: String(l.body).trim(), depth: n > 0 && l.depth ? 1 : 0, done, done_at: done ? (l.done_at ?? at) : null };
+}
+/** 적을 것이 적힌 것과 같은가 — 메모와 칸마다의 줄(차례 · 글 · 세부 항목 · 끝냄 · 처음 계획한 날 · 계획 항목)을 본다. 끝낸 때 · 처음 쓴 때 · 원문 표시는 보지 않는다. */
+function sameImported(e: Row, note: string | null, have: Row[], want: Row[]): boolean {
+  const key = (l: Row): string => JSON.stringify([String(l.body), Number(l.depth) ? 1 : 0, !!l.done, l.first_day ? day(l.first_day) : null, l.plan_item_id == null ? null : Number(l.plan_item_id)]);
+  const of = (xs: Row[], section: string): string => xs.filter((l) => l.section === section).map(key).join('\n');
+  return (e.note_md ?? null) === note && have.length === want.length && ['plan', 'extra'].every((s) => of(have, s) === of(want, s));
+}
+//  슬랙 맞추기(tools-slack-sync.ts)가 옮겨 적기와 같은 날짜 · 상한 규칙을 쓰게 내보낸다.
+export { isDay, todayOf, LINES_MAX, LINE_BODY_MAX, IMPORT_NOTE_MAX };

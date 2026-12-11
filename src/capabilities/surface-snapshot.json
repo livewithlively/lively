@@ -7167,6 +7167,16 @@
   "input_hash": "2a893c5bdbefc895"
  },
  {
+  "name": "scrum_slack_sync",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/scrum/slack-sync"
+  ],
+  "input_hash": "ef19f04ba4377fa8"
+ },
+ {
   "name": "scrum_slack_read",
   "scope": "memory",
   "mcp": false,
