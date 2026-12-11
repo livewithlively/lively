@@ -1613,7 +1613,7 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "8af9b6ab2587a710"
+  "input_hash": "791706bec1f0d9b4"
  },
  {
   "name": "me_welcome_get",

@@ -141,6 +141,8 @@ export async function openLivSession(user: LivelyUser, o: {
    *  리브는 제품에서 걷혔고(2026-12-12 상민), 가져오기 세션이 리브 좌표를 덮으면 남아 있는 리브 문(곁칸 · 처음 설정 2턴)이 엉뚱한 세션을 연다.
    */
   recordAsLiv?: boolean;
+  /** 띄울 컴퓨터(노드 id) — 비우면 중앙. 가져오기 세션은 켜 둔 내 컴퓨터에서 연다(connect-run.ts chooseConnectPlace). */
+  nodeId?: string;
 }): Promise<OpenedLivSession> {
   const userId = user?.userId;
   if (!userId) throw new Error("인증된 사용자가 아닙니다");
@@ -167,7 +169,7 @@ export async function openLivSession(user: LivelyUser, o: {
     rootKey: "personal", subpath: LIV_SUBPATH,
     harness, flags: { ...sessionFlagDefaults(harness), [AUTO_MODE_FLAG]: "1" }, autoApprove: false,
     initialPrompt: prompt,
-  }, { nodeId: "", invites: [] });
+  }, { nodeId: String(o.nodeId ?? "").trim(), invites: [] });
   if (o.recordAsLiv !== false) {
     const { setLivSession } = await import("../store.js");
     await setLivSession(userId, { id: session.id, at: new Date().toISOString() })

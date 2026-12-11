@@ -9,6 +9,7 @@ import { api, toast } from '../core.js';
 import { managedWorkspaces } from './switcher.js';   // 매니지드면 데스크톱 앱의 로그인 문이 다르다(클라우드 로그인 vs 주소 입력)
 import { rememberCreated } from './created-cache.js';
 import { rememberFirstPrompt } from './quick-session.js';
+import { sessionDefaults } from './run-prefs.js';   // «실행 컴퓨터» 설정값 — 새 세션 화면과 같은 자리에서 연다(#5999 · 상민 2026-12-12)
 
 /** 쓰는 AI 에 그대로 말할 한 마디 — 스킬 이름을 넣어 자동 호출이 빗나가도 사람과 AI 가 알아본다. */
 export const SAY_IN_AI = '라이블리 liv-connect 스킬로 외부 앱 연결 도와줘';
@@ -77,6 +78,8 @@ export async function openConnectRun(o: { text?: string | null; sessionId?: stri
   const body: Record<string, unknown> = o.text ? { text: o.text } : { job: 'connect' };
   if (o.sessionId) body.session_id = o.sessionId;
   if (o.fromWelcome) body.from = 'welcome';
+  //  사람이 정해 둔 «실행 컴퓨터»('central' · 노드 id) — 비어 있으면(자동) 보내지 않는다: 서버가 같은 규칙(켜 둔 내 컴퓨터 → 공유 → 중앙)으로 정한다.
+  try { const pref = sessionDefaults().nodeDefault; if (pref) body.node = pref; } catch (_) { /* 기억을 못 읽으면 자동 */ }
   const r: any = await api('/api/ui/me/connect/open', { method: 'POST', body: JSON.stringify(body) });
   if (!(r && r.ai === true && r.session_id)) return { ai: false, reason: r && r.reason ? String(r.reason) : undefined };
   const id = String(r.session_id);

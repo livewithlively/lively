@@ -21,10 +21,20 @@
 //   C14 워크스페이스마다 기억이 따로다
 //   C15 기억은 시간이 지나면 잊는다(경계: ttl-1 남음 · ttl 잊음)
 //   C16 ★ 리브 좌표를 쓰지 않는다 — 실제 배선이 recordAsLiv:false 로 열고, openLivSession 은 그때 좌표를 적지 않는다(소스 단언)
+//  실행 컴퓨터(2026-12-12 상민 «연결된 노드 있는데 중앙에서 실행되면 안 되지») — chooseConnectPlace · nodeHarnessFor(P) · 문(C18~)
+//   P1 노드 0 → 중앙 · P2 ★ 켜진 내 것 · P3 내 것 꺼짐 → 공유 · P4 내 것 > 공유 · P5 내 것끼리 세션 많은 쪽 · P6 세션 같으면 최근 연결
+//   P7 셸만 있는 노드는 후보 아님 · P8 'central' → 중앙 · P9 설정 노드(켜짐) 우선 · P10~11b 설정 노드를 못 쓰면 규칙 + 까닭(offline · gone · no-ai)
+//   P12 하네스는 로그인 순서 · P13 로그인 없음 → 그 PC 의 첫 AI · P14 교집합 없음 → 노드 첫 AI · P15 셸은 고르지 않는다
+//   C18 ★ 내 컴퓨터가 켜져 있으면 거기서 연다 · C19 ★ 기억한 세션이 다른 자리 → 넣지 않고 새로(replaced) · C20 같은 자리면 거기 넣는다
+//   C21 화면이 준 세션은 자리 무관 · C22 node 꼴 · C23 'central' · C24 설정 노드 꺼짐 → node_fell_back · C25 목록 실패 → 중앙
+//   C26 화면이 준 다른 세션에 넣은 뒤엔 그 자리를 모른다 → 다음은 새로 · C27 노드 하네스 · C28 배선(소스) · C29 화면이 설정값을 보낸다(소스)
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
-import { CONNECT_RUN_LABEL, connectRunMemo, openConnectRun, stoppedOrGone, welcomeRebindOf, type ConnectRunDeps } from "./connect-run.js";
+import {
+  CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, nodeHarnessFor, openConnectRun, stoppedOrGone, welcomeRebindOf,
+  type ConnectRunDeps, type PlaceNode,
+} from "./connect-run.js";
 import { LIV_JOBS } from "./liv-chat.js";
 
 let pass = 0, fail = 0;
@@ -42,8 +52,9 @@ const NOT_FOUND = () => new HttpError(404, "세션을 찾을 수 없습니다");
 function fake(o: {
   alive?: string[]; fails?: Record<string, () => unknown>; usable?: string[]; launchable?: string[];
   openThrows?: unknown; tenant?: string; memo?: ConnectRunDeps["memo"]; openDelayMs?: number;
+  nodes?: PlaceNode[]; nodesThrow?: boolean;
 } = {}) {
-  const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string }>, usable: 0 };
+  const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string; nodeId: string }>, usable: 0, nodes: 0 };
   const alive = new Set(o.alive ?? []);
   let n = 0;
   const deps: ConnectRunDeps = {
@@ -54,8 +65,8 @@ function fake(o: {
       if (!alive.has(sid)) throw NOT_FOUND();
       return { ok: true };
     },
-    open: async (_u, text, harness) => {
-      log.open.push({ text, harness });
+    open: async (_u, text, harness, nodeId) => {
+      log.open.push({ text, harness, nodeId });
       if (o.openThrows) throw o.openThrows;
       if (o.openDelayMs) await new Promise((r) => setTimeout(r, o.openDelayMs));
       const id = `box-u1-new${++n}`;
@@ -63,6 +74,7 @@ function fake(o: {
       return { session_id: id, harness, session: { id } };
     },
     usable: async () => { log.usable++; return o.usable ?? ["claude"]; },
+    nodes: async () => { log.nodes++; if (o.nodesThrow) throw new Error("노드 목록 DB 오류"); return o.nodes ?? []; },
     launchable: async () => o.launchable ?? ["claude", "codex"],
     memo: o.memo ?? connectRunMemo(),
     tenant: () => o.tenant ?? "t1",
@@ -103,7 +115,7 @@ await t("C3 ★ 맡길 세션이 없다 → 새로 연다(그 말이 첫 지시)
   assert.ok(r1.ai);
   assert.deepEqual({ created: r1.created, sid: r1.session_id, harness: r1.harness, first: r1.initialPrompt, replaced: r1.replaced },
     { created: true, sid: "box-u1-new1", harness: "codex", first: "리니어 연결해 줘", replaced: undefined });
-  assert.deepEqual(log.open, [{ text: "리니어 연결해 줘", harness: "codex" }]);
+  assert.deepEqual(log.open, [{ text: "리니어 연결해 줘", harness: "codex", nodeId: "" }]);
   assert.equal(log.deliver.length, 0, "새로 열었는데 또 넣었다(첫 지시가 두 번 간다)");
   const r2 = await openConnectRun(user, { text: "노션 연결해 줘" }, deps);
   assert.ok(r2.ai);
@@ -125,7 +137,7 @@ await t("C5 ★ 화면이 준 세션이 멈췄다 → 새로 연다 · replaced 
   const r = await openConnectRun(user, { text: "리니어 연결해 줘", session_id: "box-u1-old" }, deps);
   assert.ok(r.ai);
   assert.deepEqual({ created: r.created, sid: r.session_id, replaced: r.replaced }, { created: true, sid: "box-u1-new1", replaced: "box-u1-old" });
-  assert.deepEqual(log.open, [{ text: "리니어 연결해 줘", harness: "claude" }]);
+  assert.deepEqual(log.open, [{ text: "리니어 연결해 줘", harness: "claude", nodeId: "" }]);
 });
 
 await t("C6 화면이 준 세션이 없다 · 남의 것(404) → 새로 연다", async () => {
@@ -257,6 +269,141 @@ await t("C17 ★ 처음 설정 2턴 묶음 — 묶인 세션이 갈음됐으면 
   //  배선 — 처음 설정에서 갈음했으면 옮긴 뒤 묶는다(소스 단언).
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
   assert.match(run, /if \(r\.created && r\.replaced\) await rebindWelcomeSession\(uid, r\.replaced, r\.session_id\);\s*await markWelcomeSession\(uid, r\.session_id\);/, "처음 설정에서 갈음해도 2턴 묶음을 옮기지 않는다");
+});
+
+// ── 실행 컴퓨터 ──
+const N = (id: string, o: Partial<PlaceNode> = {}): PlaceNode =>
+  ({ id, name: `${id}.local`, mine: true, online: true, sessions: 0, connectedAt: 1, harnesses: ["claude", "codex", "shell"], ...o });
+
+await t("P1~P7 자동 규칙 — 노드 0 중앙 · 켜진 내 것 · 꺼지면 공유 · 내 것 우선 · 세션 많은 쪽 · 최근 연결 · 셸만은 후보 아님", () => {
+  assert.equal(chooseConnectPlace([], "").nodeId, "", "P1 노드가 없으면 중앙");
+  const p2 = chooseConnectPlace([N("mac")], "");
+  assert.deepEqual([p2.nodeId, p2.nodeName, p2.fellBack], ["mac", "mac.local", null], "P2 ★ 켜진 내 컴퓨터에서");
+  assert.equal(chooseConnectPlace([N("mine", { online: false }), N("shared", { mine: false })], "").nodeId, "shared", "P3 내 것이 꺼졌으면 공유");
+  assert.equal(chooseConnectPlace([N("shared", { mine: false, sessions: 99, connectedAt: 9 }), N("mine")], "").nodeId, "mine", "P4 내 것이 공유보다 앞선다");
+  assert.equal(chooseConnectPlace([N("a", { sessions: 3, connectedAt: 9 }), N("b", { sessions: 10, connectedAt: 1 })], "").nodeId, "b", "P5 내 것끼리 세션 많은 쪽");
+  assert.equal(chooseConnectPlace([N("a", { connectedAt: 100 }), N("b", { connectedAt: 200 })], "").nodeId, "b", "P6 세션이 같으면 최근 연결");
+  assert.equal(chooseConnectPlace([N("sh", { harnesses: ["shell"] })], "").nodeId, "", "P7 AI 를 못 띄우는 노드는 후보가 아니다");
+});
+
+await t("P8~P11b 설정값 — central 은 중앙 · 켜진 설정 노드 우선 · 못 쓰면 규칙으로 돌아오고 까닭(offline · gone · no-ai)", () => {
+  assert.equal(chooseConnectPlace([N("mac")], "central").nodeId, "", "P8 늘 중앙을 골랐는데 노드에서 연다");
+  assert.equal(chooseConnectPlace([N("mac", { sessions: 50 }), N("shared", { mine: false })], "shared").nodeId, "shared", "P9 설정 노드(1등 아님)를 따르지 않는다");
+  const off = chooseConnectPlace([N("mac"), N("air", { online: false })], "air");
+  assert.deepEqual([off.nodeId, off.fellBack], ["mac", { id: "air", why: "offline" }], "P10");
+  const gone = chooseConnectPlace([N("mac")], "someone-elses");
+  assert.deepEqual([gone.nodeId, gone.fellBack], ["mac", { id: "someone-elses", why: "gone" }], "P11");
+  const noai = chooseConnectPlace([N("sh", { harnesses: ["shell"] })], "sh");
+  assert.deepEqual([noai.nodeId, noai.fellBack], ["", { id: "sh", why: "no-ai" }], "P11b 규칙 자리가 없으면 중앙 + 까닭");
+});
+
+await t("P12~P15 노드 하네스 — 로그인 순서 · 로그인 없으면 그 PC 의 첫 AI · 교집합 없으면 노드 첫 AI · 셸은 고르지 않는다", () => {
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "codex"] }), ["codex", "claude"]), "codex", "P12");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude"] }), []), "claude", "P13");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["claude", "shell"] }), ["grok"]), "claude", "P14");
+  assert.equal(nodeHarnessFor(N("m", { harnesses: ["shell", "claude"] }), ["shell", "claude"]), "claude", "P15 셸을 AI 로 골랐다");
+});
+
+await t("C18 ★ 내 컴퓨터가 켜져 있으면 새 가져오기 세션을 그 컴퓨터에서 연다 — 결과에 그 컴퓨터", async () => {
+  const { deps, log } = fake({ nodes: [N("laibeulliui-macmini")] });
+  const r = await openConnectRun(user, { text: "리니어 연결해 줘" }, deps);
+  assert.ok(r.ai && r.created);
+  assert.deepEqual(log.open.map((x) => x.nodeId), ["laibeulliui-macmini"], "★ 연결된 노드가 있는데 중앙에서 열었다");
+  assert.deepEqual(r.ai && r.node, { id: "laibeulliui-macmini", name: "laibeulliui-macmini.local" });
+});
+
+await t("C19 ★ 기억한 세션이 중앙에 있는데 지금은 내 컴퓨터가 켜져 있다 → 넣지 않고 내 컴퓨터에서 새로 연다(replaced)", async () => {
+  const memo = connectRunMemo();
+  memo.set("t1|u1", "box-u1-central", "");
+  const { deps, log } = fake({ alive: ["box-u1-central"], nodes: [N("mac")], memo });
+  const r = await openConnectRun(user, { text: "다음 앱" }, deps);
+  assert.equal(log.deliver.length, 0, "다른 자리의 기억한 세션에 넣었다");
+  assert.deepEqual(log.open.map((x) => x.nodeId), ["mac"]);
+  assert.ok(r.ai && r.created && r.replaced === "box-u1-central");
+  assert.deepEqual([memo.get("t1|u1"), memo.nodeOf("t1|u1")], [r.ai ? r.session_id : null, "mac"], "새 세션과 그 자리를 기억하지 않는다");
+});
+
+await t("C20 기억한 세션이 지금 자리와 같은 컴퓨터에 있으면 거기 넣는다 — 열기 0회", async () => {
+  const memo = connectRunMemo();
+  memo.set("t1|u1", "box-u1-mac", "mac");
+  const { deps, log } = fake({ alive: ["box-u1-mac"], nodes: [N("mac")], memo });
+  const r = await openConnectRun(user, { text: "다음 앱" }, deps);
+  assert.ok(r.ai && !r.created && r.session_id === "box-u1-mac");
+  assert.deepEqual([log.deliver.length, log.open.length], [1, 0]);
+  assert.equal(memo.nodeOf("t1|u1"), "mac", "다시 적으며 자리를 잃었다");
+});
+
+await t("C21 화면이 준 이번 차례의 세션은 자리와 무관하게 먼저 잇는다", async () => {
+  const { deps, log } = fake({ alive: ["box-u1-central"], nodes: [N("mac")] });
+  const r = await openConnectRun(user, { text: "다음 앱", session_id: "box-u1-central" }, deps);
+  assert.ok(r.ai && !r.created && r.session_id === "box-u1-central");
+  assert.deepEqual([log.deliver.length, log.open.length], [1, 0]);
+});
+
+await t("C22 node 꼴 — '' · 'central' · 노드 id 는 통과 / '../x' · 숫자 · 빈칸 섞인 값은 400(아무것도 부르지 않음)", async () => {
+  for (const node of ["", "central", "laibeulliui-macmini"]) {
+    const { deps } = fake();
+    assert.equal(await status(openConnectRun(user, { text: "x", node }, deps)), "ok", `node=${JSON.stringify(node)}`);
+  }
+  for (const node of ["../x", 7, "a b"]) {
+    const { deps, log } = fake();
+    assert.equal(await status(openConnectRun(user, { text: "x", node } as never, deps)), 400, `node=${JSON.stringify(node)}`);
+    assert.deepEqual([log.deliver.length, log.open.length, log.nodes, log.usable], [0, 0, 0, 0]);
+  }
+});
+
+await t("C23 설정 'central' 이면 내 컴퓨터가 켜져 있어도 중앙 — 하네스는 중앙 규칙(로그인한 것 가운데 띄울 수 있는 첫째)", async () => {
+  const { deps, log } = fake({ nodes: [N("mac", { harnesses: ["claude"] })], usable: ["codex", "claude"], launchable: ["claude", "codex"] });
+  const r = await openConnectRun(user, { text: "x", node: "central" }, deps);
+  assert.deepEqual(log.open.map((x) => [x.nodeId, x.harness]), [["", "codex"]]);
+  assert.ok(r.ai && r.node === null);
+});
+
+await t("C24 설정 노드가 꺼져 있으면 규칙 자리에서 열고 그 사실(node_fell_back)을 돌려준다", async () => {
+  const { deps, log } = fake({ nodes: [N("mac"), N("air", { online: false })] });
+  const r = await openConnectRun(user, { text: "x", node: "air" }, deps);
+  assert.deepEqual(log.open.map((x) => x.nodeId), ["mac"]);
+  assert.ok(r.ai && r.created);
+  assert.deepEqual(r.ai && r.node_fell_back, { id: "air", why: "offline" });
+});
+
+await t("C25 컴퓨터 목록을 못 읽으면 막지 않고 중앙에서 연다", async () => {
+  const { deps, log } = fake({ nodesThrow: true });
+  const r = await openConnectRun(user, { text: "x" }, deps);
+  assert.ok(r.ai && r.created && r.node === null);
+  assert.deepEqual(log.open.map((x) => x.nodeId), [""]);
+});
+
+await t("C26 화면이 준 다른 세션에 넣은 뒤엔 그 자리를 모른다 — 다음 요청(세션 안 줌)은 그 세션에 넣지 않고 지금 자리에서 새로", async () => {
+  const memo = connectRunMemo();
+  const { deps, log } = fake({ alive: ["box-u1-screen"], nodes: [N("mac")], memo });
+  await openConnectRun(user, { text: "a", session_id: "box-u1-screen" }, deps);
+  assert.deepEqual([memo.get("t1|u1"), memo.nodeOf("t1|u1")], ["box-u1-screen", NODE_UNKNOWN]);
+  const r = await openConnectRun(user, { text: "b" }, deps);
+  assert.deepEqual(log.deliver.map((x) => x.sid), ["box-u1-screen"], "자리를 모르는 세션에 또 넣었다");
+  assert.ok(r.ai && r.created);
+  assert.deepEqual(log.open.map((x) => x.nodeId), ["mac"]);
+});
+
+await t("C27 노드에서 열 때 하네스 — 로그인 순서 [codex, claude] · 노드는 claude 만 → claude 로 그 노드에서", async () => {
+  const { deps, log } = fake({ nodes: [N("mac", { harnesses: ["claude", "shell"] })], usable: ["codex", "claude"] });
+  await openConnectRun(user, { text: "x" }, deps);
+  assert.deepEqual(log.open.map((x) => [x.nodeId, x.harness]), [["mac", "claude"]]);
+});
+
+await t("C28 배선 — 실제 의존이 openLivSession 에 nodeId 를, openLivSession 이 launchSession 에 그 nodeId 를 넘긴다 · 후보에서 세션 호스트 · 게이트웨이 자신 · 남의 비공유 · 꺼 둔 노드를 뺀다", () => {
+  const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.match(run, /openLivSession\(user, \{ prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId \}\)/, "nodeId 를 넘기지 않는다");
+  assert.match(run, /\.filter\(\(n\) => n\.enabled && !n\.session_host && !isSelfNode\(n\.id\) && nodeOpenTo\(n, userId\)\)/, "후보 필터가 바뀌었다");
+  const liv = readFileSync(new URL("../../../src/org/liv/session.ts", import.meta.url), "utf8");
+  assert.match(liv, /\}, \{ nodeId: String\(o\.nodeId \?\? ""\)\.trim\(\), invites: \[\] \}\);/, "openLivSession 이 여전히 중앙 하드코딩");
+});
+
+await t("C29 화면 — 가져오기 문을 부를 때 «실행 컴퓨터» 설정값을 node 로 보낸다(비어 있으면 안 보낸다)", () => {
+  const web = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
+  const body = web.slice(web.indexOf("export async function openConnectRun("), web.indexOf("export async function openConnectSession("));
+  assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) body\.node = pref;/, "설정값을 보내지 않는다");
+  assert.ok(body.indexOf("body.node = pref") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
