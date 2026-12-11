@@ -57,11 +57,8 @@
 .cnh-q-open { margin-left: auto; color: var(--blue); font-weight: 700; font-size: 13px; }
 .cnh-q-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
 
-/* AI | 파일 */
-.cnh-duo { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 18px; margin-bottom: 26px; }
-
-/* AI 칸과 파일 칸은 늘 위 · 아래가 같다(원준 2026-12-11) — 안내가 펼쳐져도 둘이 함께 늘어난다 */
-.cnh-duo { align-items: stretch; }
+/* AI · 파일 — 위아래로 쌓는다(처음 설정 1 · 2 · 3 차례와 같은 순서). 나란히 두면 한쪽이 길어질 때마다 다른 쪽에 빈자리가 생겼다(원준 2026-12-11) */
+.cnh-duo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 26px; }
 .cnh-ai .aiacct-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .cnh-panel { position: relative; min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
 .cnh-panel.cnh-need { border: 2px solid var(--blue); padding: 17px 17px 15px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 8%, transparent); }
@@ -120,19 +117,31 @@
 .cnh-more-n { margin-left: auto; color: var(--muted); white-space: nowrap; }
 .cnh-up-stat { margin: 10px 0 0; font-size: 12.5px; font-weight: 600; color: var(--danger); }
 .cnh-up-stat:empty { display: none; }
+/* 파일 칸 안 두 자리 — 왼쪽 한 번 올리기 · 오른쪽 자동으로 가져올 폴더(앱에서만). 둘은 늘 같은 높이 */
+.cnh-fcols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+/* 웹은 자동으로 가져올 폴더가 없다 — 한 번 올리기가 칸을 다 쓴다 */
+.cnh-fcols:not(:has(> .cnh-fcol-sync)) { grid-template-columns: minmax(0, 1fr); }
+.cnh-fcol { display: flex; flex-direction: column; min-width: 0; }
+.cnh-fcol > .cnh-drop { flex: 1 1 auto; }
 /* 자동으로 가져올 폴더 정하기 — 한 번 올리기(점선 자리)와 다른 모양: 파란 바탕 · 도는 폴더 아이콘 · 설명 · 단추 */
-.cnh-sync { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 12px 12px 14px; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-note); }
+.cnh-fcol-sync { padding: 14px; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-note); }
+.cnh-sync { display: flex; align-items: center; gap: 12px; }
+/* 정한 폴더가 없으면 옆 점선 자리와 같은 짜임 — 가운데에 아이콘 · 제목 · 설명 · 단추 */
+.cnh-fcol-sync:not(:has(.cnh-auto-row)) { justify-content: center; }
+.cnh-fcol-sync:not(:has(.cnh-auto-row)) .cnh-sync { flex-direction: column; gap: 8px; text-align: center; }
+.cnh-fcol-sync:not(:has(.cnh-auto-row)) .cnh-sync-m { flex: none; align-items: center; gap: 6px; }
+.cnh-fcol-sync:not(:has(.cnh-auto-row)) .cnh-sync-m b { font-size: 14px; }
+.cnh-fcol-sync:not(:has(.cnh-auto-row)) .cnh-sync-ic { width: 40px; height: 40px; border-radius: 12px; }
 .cnh-sync-ic { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: var(--surface); color: var(--blue); }
 .cnh-sync-ic svg { width: 21px; height: 21px; }
 .cnh-sync-m { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; font-size: 12.5px; line-height: 1.45; color: var(--ink-sub); word-break: keep-all; }
 .cnh-sync-m b { font-size: 13.5px; color: var(--ink); }
 .cnh-sync-m span { white-space: pre-line; }
 .cnh-sync-go { flex: none; }
-.cnh-sync + .cnh-auto { margin-top: 8px; }
 /* 자동으로 가져올 폴더 — 한 줄 */
-.cnh-auto { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.cnh-auto { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .cnh-auto:empty { display: none; }
-.cnh-auto-row { display: flex; align-items: center; gap: 10px; padding: 9px 8px 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); font-size: 12.5px; }
+.cnh-auto-row { display: flex; align-items: center; gap: 10px; padding: 9px 8px 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 12.5px; }
 .cnh-auto-ic { display: grid; place-items: center; color: var(--muted); flex: none; }
 .cnh-auto-ic svg { width: 20px; height: 20px; }
 .cnh-auto-m { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
@@ -354,20 +363,21 @@
 /* .ob-root(41-onboarding)는 화면 전체를 쓰는 판이다 — 이 칸 안에서는 높이 · 바탕을 걷는다(안 걷으면 칸이 늘어나 아래 묶음을 덮는다). */
 .ob-root.cnh-ai { max-width: none; height: auto; flex: none; min-height: 0; background: transparent; }
 .cnh-ai .ob-opt-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) !important; gap: 10px; }
-.cnh-ai .ob-ai-card, .cnh-ai .ob-ai-card.ob-on { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 150px; padding: 14px 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: center; }
+/* 다섯 칸은 한 줄 · 칸마다 아이콘 | 이름 | 단추로 눕는다(AI 칸이 위 한 줄을 다 쓴다) */
+.cnh-ai .ob-ai-card, .cnh-ai .ob-ai-card.ob-on { position: relative; display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; min-height: 68px; padding: 12px 12px 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); text-align: left; }
 .cnh-ai .ob-ai-card.ob-on { border-color: var(--ok-line-2); box-shadow: none; background: color-mix(in srgb, var(--ok) 3%, var(--surface)); }
 .cnh-ai .ob-ai-card:hover { box-shadow: none; }
-.cnh-ai .ob-oc-ic { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 0; background: none; color: var(--ink); }
-.cnh-ai .ob-oc-ic svg { width: 34px; height: 34px; }
-.cnh-ai .ob-ai-txt { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.cnh-ai .ob-oc-ic { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border-radius: 0; background: none; color: var(--ink); }
+.cnh-ai .ob-oc-ic svg { width: 30px; height: 30px; }
+.cnh-ai .ob-ai-txt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; flex: 1 1 auto; }
 .cnh-ai .ob-oc-t { font-size: 14px; line-height: 1.4; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .cnh-ai .ob-oc-d { display: none; }
-.cnh-ai .ob-ai-act { flex: none; display: flex; align-items: center; justify-content: center; margin: 0; }
+.cnh-ai .ob-ai-act { flex: none; display: flex; align-items: center; justify-content: flex-end; margin: 0 0 0 auto; }
 .cnh-ai .ob-ai-ok { font-size: 11.5px; font-weight: 700; color: var(--ok); }
 .cnh-ai .ob-ai-act .ob-ai-go { width: auto; height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--line-net-2); border-radius: 8px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 700; }
 .cnh-ai .ob-ai-act .ob-ai-go:hover:not(:disabled) { border-color: var(--blue); color: var(--blue); background: var(--surface); }
 .cnh-ai .ob-ai-act .ob-ai-go:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cnh-ai-tick { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--ok); color: var(--on-fill); }
+.cnh-ai-tick { position: absolute; top: 8px; left: 38px; display: grid; place-items: center; width: 16px; height: 16px; box-shadow: 0 0 0 2px var(--surface); border-radius: 50%; background: var(--ok); color: var(--on-fill); }
 .cnh-ai-tick svg { width: 11px; height: 11px; }
 /* 로그인 칸 · 승인 칸이 펼쳐진 줄은 한 줄을 다 쓰고, 그 줄의 칸은 가로로 눕는다(승인을 마쳐 숨긴 칸은 세지 않는다). */
 /* 로그인 안내 — 다섯 칸은 제자리에 두고, 펼친 안내는 칸 줄 아래의 넓은 상자 하나에 쓴다(한 번에 하나만 연다 — 원준 2026-12-11).
@@ -377,7 +387,7 @@
 .cnh-ai .ob-ai .ob-ai-item > .aiacct-login, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .aiacct-login { grid-column: 1 / -1; order: 2; margin: 4px 0 0; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-tint); overflow: hidden; }
 .cnh-ai .ob-ai-note { order: 3; }
 /* 안내를 연 AI 칸 — 파란 테두리로 어느 것의 안내인지 보인다 */
-.cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card:hover { border: 2px solid var(--blue); border-radius: 14px; padding: 13px 9px 11px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); background: var(--surface); }
+.cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card, .cnh-ai .ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card:hover { border: 2px solid var(--blue); border-radius: 14px; padding: 11px 11px 11px 13px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 14%, transparent); background: var(--surface); }
 /* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
 .ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 320px; margin-top: 4px; }
 .ob-gs-inst-t { font-size: 12.5px; color: var(--ink-sub); }
@@ -410,7 +420,7 @@
 }
 @media (max-width: 860px) {
   .cnh-wrap { padding: 20px 16px 120px; }
-  .cnh-duo { grid-template-columns: minmax(0, 1fr); }
+  .cnh-fcols { grid-template-columns: minmax(0, 1fr); }
   .cnh-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cnh-w-checks { flex-wrap: wrap; }
   .cnh-gh { flex-wrap: wrap; }

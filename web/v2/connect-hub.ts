@@ -116,7 +116,7 @@ export const HUB_COPY = {
   spotT: 'AI 계정부터 연결하세요', spotLater: '나중에',
   //  처음 설정 따라하기(#6065) — 위 띠의 1 · 2 · 3 을 차례로 밝힌다
   tourFiles: '내 파일을 올려 두세요', tourApps: '쓰던 앱을 골라 두세요', tourAppsS: '여러 개 골라 한 번에 가져와요', tourSkip: '건너뛰기',
-  tourFolder: '아래에서 자동으로 가져올 폴더도 정할 수 있어요', tourBg: ' 설치는 뒤에서 계속돼요',
+  tourFolder: '오른쪽에서 자동으로 가져올 폴더도 정할 수 있어요', tourBg: ' 설치는 뒤에서 계속돼요',
   //  파일 칸
   sFiles: '파일', filesPd: '내 컴퓨터의 파일과 폴더를 AI가 읽게 합니다.',
   filesDrop: '파일을 여기로 끌어다 놓으세요', filesDropS: '문서 · 시트 · PDF · 슬라이드. 폴더째 올리면 안의 파일까지 다 가져와요.',
@@ -375,7 +375,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     syncGo) as HTMLElement : null;
   const secFiles = el('section', { class: 'cnh-panel', 'data-sec': 'files' },
     ph(HUB_COPY.sFiles, null, filesR), el('p', { class: 'cnh-pd', text: HUB_COPY.filesPd }),
-    upDrop, fileList, upMore, upStat, syncRow, autoList) as HTMLElement;
+    //  한 번 올리기(왼쪽)와 자동으로 가져올 폴더(오른쪽 · 앱에서만)를 한 칸 안에 나란히 둔다 — 같은 «파일» 이지만 하는 일이 달라 자리부터 나눈다(원준 2026-12-11).
+    el('div', { class: 'cnh-fcols' },
+      el('div', { class: 'cnh-fcol' }, upDrop, fileList, upMore, upStat),
+      syncRow ? el('div', { class: 'cnh-fcol cnh-fcol-sync' }, syncRow, autoList) : null)) as HTMLElement;
 
   //  쓰던 앱 · 코드 저장소 · 데이터베이스 — 같은 칸 모양. 머리에 거르기(전체 · 협업 · 문서 · 코드 · 데이터베이스)와 앱 찾기.
   type Filter = 'all' | 'work' | 'code' | 'db';
