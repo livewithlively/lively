@@ -26,7 +26,7 @@
 //   ③ 맥락 이벤트(UserPromptSubmit·SessionStart)는 하네스가 러너를 끊는 상한보다 앞서 끝낸다 — 상한에 걸리면 하네스가
 //      러너를 통째로 취소해 그때까지 모은 맥락도 전부 버리므로(실측 hook_cancelled timeoutMs 30000), 남은 훅을 건너뛰고
 //      모은 것을 싣는다. 상한은 하네스마다 다르다(harness-registry 의 runnerCapMs).
-import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,6 +39,13 @@ import { hostEffects } from "./host-effects-port.mjs";
 import { inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
 import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportStopHold } from "./stop-hold.mjs";
+import { nestedRun, orgHookEnv } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
+
+//  #6123 — 이번 호출이 사람 세션 안에서 띄운 **안쪽 실행**(AI 가 셸로 돌린 `claude -p` · `codex exec`)인가. main() 이 입력을 읽고 정한다.
+//   참이면 조직 훅에 LIVELY_SESSION_KIND=nested 를 넘긴다 — 이름 짓기 안내 · 첫 지시 프로젝트처럼 «사람의 작업 세션» 만 하는 훅이
+//   (isWorkSessionEnv: kind=human) 저절로 비켜선다. 실측 2026-12-12: 안쪽 Codex 가 이름 짓기 안내를 받고 바깥 세션 이름을 바꿨다.
+let NESTED = false;
+const readHead4k = (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } };
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
 const spawn = (...args) => hostEffects.spawn(...args);
@@ -632,7 +639,7 @@ async function spawnHook(hook, stdin, ext, expectHash, run = {}) {
     const exec = run.runtime === "worker" ? execWorker : execNode;
     const r = await exec(tmp, {
       input: stdin, timeout,
-      env: {
+      env: orgHookEnv({
         ...process.env,
         // 본문 훅도 러너가 고른 **같은 신원·같은 주소**로 나가게 한다(#959). 훅 본문은 대개 «env 먼저» 로 고르므로,
         //  사람이 연 셸에서 rc 가 심은 옛 LIVELY_TOKEN 을 그대로 물려받으면 러너만 새 신원이고 본문은 옛 신원이 된다.
@@ -641,7 +648,7 @@ async function spawnHook(hook, stdin, ext, expectHash, run = {}) {
         ...(GW_PICKED ? { LIVELY_GATEWAY_URL: GW_PICKED } : {}),
         ...(HARNESS ? { LIVELY_HARNESS: HARNESS } : {}),
         LIVELY_HOOK_TIMEOUT_MS: String(timeout),
-      },
+      }, NESTED),   // #6123 — 안쪽 실행이면 세션 종류를 nested 로(위 NESTED 머리말)
     });
     if (r.status === 0 && !r.signal) return { out: r.stdout, fail: null, parses: true };
     // 타임아웃/비정상 종료여도 세션을 막지 않는다(fail-open) — 부분 stdout 만 회수하고 실패는 따로 보고한다.
@@ -887,6 +894,7 @@ async function main() {
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
   let input = {}, toolName = "";
   try { input = JSON.parse(stdin || "{}"); toolName = input.tool_name || input.toolName || ""; } catch { /* */ }
+  try { NESTED = nestedRun({ harnessId: harness(HARNESS).id, payload: input, env: process.env, readHead: readHead4k }); } catch { NESTED = false; }
   // 기록 범위(#5016) — 작업 폴더 밖에서 켠 세션이면 인코그니토와 같다: 게이트웨이 조회도 커스텀 훅 실행도 없이 끝낸다.
   //  (대화 업로드·첫 지시 프로젝트·지식 회수 같은 조직 훅이 전부 이 러너 뒤에 있다.) 판정 규칙은 record-scope.mjs 하나.
   const scope = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: LIVELY });
