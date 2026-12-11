@@ -315,6 +315,26 @@ async function PAGE_MAIN() {
       session: D.session.slice(-1)[0], browser: D.browser.slice(-1)[0], sDestroy: D.sDestroy, bDestroy: D.bDestroy, sheet: vis(".cnh-sheet") };
     srv = base(); return r;
   });
+  //  (#5999 · 2026-12-12 상민) 자동 연결이 막히면 사람이 돌아갈 길 — 한 앱만 고르면 띠에 [직접 연결]. 누르면 고른 것을 풀고 그 앱의 상세를
+  //   AI 없이(사람 길) 연다. 둘 이상이면 숨는다. 대조: 같은 앱 상세를 주소(#/connect/slack)로 열면 앱 안에선 AI 길이다.
+  await step("s8", async () => {
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack"));
+    const one = { manual: vis(".cnh-sel-manual"), text: q(".cnh-sel-manual")?.textContent ?? null };
+    await press(tile("app:notion"));
+    const two = { manual: vis(".cnh-sel-manual") };
+    await press(tile("app:notion"));
+    const back = { manual: vis(".cnh-sel-manual") };
+    await press(q(".cnh-sel-manual"), 400);
+    const opened = { way: q(".cnh-detail")?.dataset.way ?? null, hash: location.hash, sel: vis(".cnh-selbar"), drawer: vis(".cnh-drawer"), start: D.start.length };
+    await mount("normal", { drive: D, pane: "slack" }); await sleep(300);
+    const viaHash = { way: q(".cnh-detail")?.dataset.way ?? null };
+    await mount("normal", {}); await press(tile("app:slack"));
+    const web = { manual: vis(".cnh-sel-manual") };
+    await press(q(".cnh-sel-manual"), 400);
+    web.way = q(".cnh-detail")?.dataset.way ?? null;
+    srv = base(); return { one, two, back, opened, viaHash, web };
+  });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
     await press(tile("app:slack"));
@@ -557,6 +577,15 @@ t("S7 ★ 다음 칸은 이번 차례의 세션을 함께 준다 · 서버가 �
   assert.deepEqual({ term: r.term, session: r.session, browser: r.browser }, { term: "box-2", session: "box-2", browser: "box-2" }, "★ 새 세션으로 다시 서지 않았다 — 옛(멈춘) 세션 화면에 갇힌다");
   assert.ok(r.sDestroy >= 1 && r.bDestroy >= 1, "옛 세션의 대화 · 브라우저를 걷지 않았다");
   assert.equal(r.sheet, true);
+});
+t("S8 ★ 한 앱만 고르면 띠에 [직접 연결] — 누르면 고른 것을 풀고 그 앱 상세를 AI 없이 연다 · 둘이면 숨는다 · 웹에서도", () => {
+  const r = got("s8");
+  assert.deepEqual(r.one, { manual: true, text: "직접 연결" }, "★ 한 앱을 골랐는데 직접 연결 길이 없다 — 자동 연결이 막히면 돌아갈 길이 없다");
+  assert.equal(r.two.manual, false, "둘을 골랐는데 직접 연결이 보인다(한 번에 한 앱)");
+  assert.equal(r.back.manual, true, "다시 하나가 됐는데 직접 연결이 돌아오지 않는다");
+  assert.deepEqual(r.opened, { way: "manual", hash: "#/connect/slack", sel: false, drawer: true, start: 0 }, "★ 직접 연결이 AI 에게 맡겼거나 상세를 안 열었다");
+  assert.equal(r.viaHash.way, "ai", "대조가 무너졌다 — 앱 안에서 주소로 연 상세는 AI 길이어야 한다(표식이 길을 가르지 못한다)");
+  assert.deepEqual(r.web, { manual: true, way: "manual" }, "웹에서 직접 연결이 없다");
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");

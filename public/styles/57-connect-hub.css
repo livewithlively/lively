@@ -255,6 +255,8 @@
 .cnh-sel-s .cnh-link { color: #9db4ff; }
 .cnh-selbar .cnh-sel-off { flex: none; border-color: transparent; background: transparent; color: #aab3c5; }
 .cnh-selbar .cnh-sel-off:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.cnh-selbar .cnh-sel-manual { flex: none; border-color: rgba(255, 255, 255, .18); background: transparent; color: #dfe5f1; }
+.cnh-selbar .cnh-sel-manual:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .cnh-selbar .cnh-sel-go { flex: none; height: 38px; padding: 0 18px; font-size: 13.5px; }
 
 /* 상세 — 오른쪽에서 열리는 칸 */
