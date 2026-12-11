@@ -159,8 +159,21 @@ try {
     chk("D62a 첫 색인은 온전한 줄까지 담고 멈춤을 알린다",
       r1.done === false && r1.stalled === true && (await msgs(SID(35))).map((x) => x.body).join("|") === "멈춘 꼬리 앞 말", JSON.stringify(r1));
     chk("D62b 멈춘 크기(그때의 기록 크기)를 커서에 적는다", Number(await stalledOf(SID(35))) === await wm(SID(35)), String(await stalledOf(SID(35))));
+    //  «다시 읽지 않는다» 를 가르는 장치 — 기록 크기는 그대로 두고 저장된 꼬리의 마지막 바이트만 줄바꿈으로 바꿔 둔다. 다시 읽으면
+    //   그 꼬리가 «온전한 줄» 이 되어 커서가 끝까지 간다(= 읽었다는 증거). 읽지 않으면 커서가 그 자리에 있다. 확인 뒤 원래대로 되돌린다.
+    //   (반환값만 보면 다시 읽어도 같은 자리에서 멈춰 {read:0, stalled:true} 라 앞머리 가드를 지워도 초록이었다 — 리뷰 지적)
+    const chunks = (await itemsPool.query(
+      `SELECT at_offset, data, codec, raw_len FROM session_log_chunk WHERE node_id='' AND session_id=$1 ORDER BY at_offset`, [SID(35)])).rows;
+    const raw = (await S.readSessionLog("", SID(35), 0)).data;
+    const nlTail = Buffer.from(raw); nlTail[nlTail.length - 1] = 0x0a;
+    await itemsPool.query(`UPDATE session_log_chunk SET data=$2, codec=NULL, raw_len=$3 WHERE node_id='' AND session_id=$1 AND at_offset=0`, [SID(35), nlTail, nlTail.length]);
+    const cur1 = Number(await cursorOf(SID(35)));
     const r2 = await C.indexConvSession("", SID(35));
-    chk("D62c 기록이 자라지 않았으면 다시 읽지 않는다", r2.read === 0 && r2.done === false && r2.stalled === true, JSON.stringify(r2));
+    const cur2 = Number(await cursorOf(SID(35)));
+    await itemsPool.query(`UPDATE session_log_chunk SET data=$2, codec=$3, raw_len=$4 WHERE node_id='' AND session_id=$1 AND at_offset=0`,
+      [SID(35), chunks[0].data, chunks[0].codec, chunks[0].raw_len]);
+    chk("D62c 기록이 자라지 않았으면 다시 읽지 않는다(바꿔 둔 꼬리를 읽지 않아 커서가 그대로다)",
+      chunks.length === 1 && r2.read === 0 && r2.stalled === true && cur2 === cur1 && cur1 < await wm(SID(35)), JSON.stringify({ n: chunks.length, r2, cur1, cur2 }));
     await put(SID(35), A, '마저"}}\n' + U("자란 뒤 말"));
     const r3 = await C.indexConvSession("", SID(35));
     chk("D62d 기록이 자라면 이어 읽어 끝까지 간다", r3.done === true && !r3.stalled && Number(await cursorOf(SID(35))) === await wm(SID(35)), JSON.stringify(r3));
@@ -171,6 +184,30 @@ try {
     const r4 = await C.indexConvSession("", SID(36));
     const pAfter = await C.convIndexPending({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID });
     chk("D62f 큰 꼬리에서 멈춘 세션은 밀린 수에서 빠진다", r4.stalled === true && pAfter === pBefore - 1, JSON.stringify({ r4, pBefore, pAfter }));
+    //  정비 — 밀린 것을 한 번 비운 뒤 다시 돌면 멈춘 세션(36)만 남는다. 정비가 그것을 집지 않아야 0 이다(집으면 앞머리 가드로
+    //   읽지는 않아도 «밀린 세션 40개» 자리를 차지해 새 세션의 색인을 굶긴다 — 실측 34개).
+    await C.sweepConvIndex();
+    const sw = await C.sweepConvIndex();
+    chk("D62g 정비는 멈춘 세션을 집지 않는다", sw.sessions === 0, JSON.stringify(sw));
+    //  롤 창 — 새 게이트웨이가 마이그레이션보다 먼저 뜨면 칸이 없다. 색인·밀린 수·정비가 깨지지 않고 종전처럼 돌아야 한다.
+    await itemsPool.query(`ALTER TABLE session_msg_cursor DROP COLUMN stalled_bytes`);
+    try {
+      await put(SID(37), A, U("롤 창 앞 말") + '{"type":"user"');
+      const r5 = await C.indexConvSession("", SID(37));
+      const p5 = await C.convIndexPending({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID });
+      const s5 = await C.sweepConvIndex();
+      chk("D62h 칸이 없는 DB(롤 창)에서도 색인·밀린 수·정비가 깨지지 않는다",
+        r5.stalled === true && (await msgs(SID(37))).map((x) => x.body).join("|") === "롤 창 앞 말" && Number.isInteger(p5) && Number.isInteger(s5.sessions), JSON.stringify({ r5, p5, s5 }));
+    } finally {
+      await itemsPool.query(`ALTER TABLE session_msg_cursor ADD COLUMN IF NOT EXISTS stalled_bytes BIGINT`);
+    }
+    //  칸이 돌아오면(마이그레이션 끝) 다음 색인이 멈춘 크기를 다시 적는다 — 칸을 지우며 사라진 36 의 표시도 함께 되살아난다
+    //   (되살리지 않으면 아래 D13 의 밀린 수가 하나씩 는다).
+    const r6 = await C.indexConvSession("", SID(36));
+    await C.indexConvSession("", SID(37));
+    chk("D62i 칸이 돌아오면 다음 색인이 멈춘 크기를 다시 적는다",
+      r6.stalled === true && Number(await stalledOf(SID(36))) === await wm(SID(36)) && Number(await stalledOf(SID(37))) === await wm(SID(37)),
+      JSON.stringify({ r6, s36: await stalledOf(SID(36)), s37: await stalledOf(SID(37)) }));
   }
 
   // ── D5~D8 볼 수 있는 세션 = 주인 + (attach) 초대받은 사람 ──

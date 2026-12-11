@@ -144,11 +144,15 @@ export function indexConvSession(nodeId: string, sessionId: string, opts: IndexO
 //  칸(stalled_bytes)은 to_jsonb 로 읽는다 — 롤 창(새 게이트웨이가 먼저 · 마이그레이션은 끝에)에 칸이 아직 없어도 쿼리가 깨지지 않게.
 const STALLED_SQL = (c: string): string => `COALESCE((to_jsonb(${c}) ->> 'stalled_bytes')::bigint, -1)`;
 
-/** 멈춘 크기를 적는다 — 커서가 아직 at 에 있을 때만(그새 다른 색인기가 옮겼으면 그쪽이 맞다). 칸이 없는 DB(롤 창)는 넘어간다. */
+/** 멈춘 크기를 적는다 — 커서가 아직 at 에 있을 때만(그새 다른 색인기가 옮겼으면 그쪽이 맞다). 칸이 없는 DB(롤 창)는 조용히 넘어간다.
+ *  그 밖의 실패(풀·시간초과)는 남긴다 — 조용히 삼키면 «매분 같은 꼬리를 다시 읽는» 종전 동작이 말없이 돌아온다. */
 async function markStalled(nodeId: string, sessionId: string, at: number, total: number): Promise<void> {
   await itemsPool.query(
     `UPDATE session_msg_cursor SET stalled_bytes = $4 WHERE node_id = $1 AND session_id = $2 AND indexed_to = $3`,
-    [nodeId, sessionId, at, total]).catch(() => { /* 칸이 아직 없다(롤 창) — 다음 판이 다시 적는다 */ });
+    [nodeId, sessionId, at, total]).catch((e) => {
+    if ((e as { code?: string })?.code === "42703") return;   // undefined_column — 칸이 아직 없다(롤 창). 다음 판이 다시 적는다
+    console.warn(`[conv-index] ${sessionId} 멈춘 꼬리 기록 실패(비치명 — 다음 정비가 다시 읽는다):`, (e as Error)?.message ?? e);
+  });
 }
 
 async function indexConvSessionNow(nodeId: string, sessionId: string, opts: IndexOpts): Promise<IndexResult> {
