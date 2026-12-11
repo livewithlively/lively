@@ -42,7 +42,7 @@ const eq = (got, want, name) => ok(JSON.stringify(got) === JSON.stringify(want),
 let L = null, P = null, F = null;
 try {
   const out = mkdtempSync(path.join(tmpdir(), "liv-work-"));
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     ["web/lib/liv-work.ts", "web/lib/home-pins.ts", "web/lib/sess-fold.ts"].map((f) => path.join(root, f)).concat(["--rootDir", path.join(root, "web"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"]), { stdio: "ignore" });
   L = await import(path.join(out, "lib/liv-work.js")); P = await import(path.join(out, "lib/home-pins.js")); F = await import(path.join(out, "lib/sess-fold.js"));
 } catch { /* V0 가 빨간불 */ }

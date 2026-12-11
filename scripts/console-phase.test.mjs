@@ -26,7 +26,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const read = (p) => readFileSync(path.join(root, p), "utf8");
 const out = mkdtempSync(path.join(tmpdir(), "console-phase-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/console-phase.ts"), path.join(root, "web/lib/pane-tabs.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const L = await import(path.join(out, "console-phase.js"));

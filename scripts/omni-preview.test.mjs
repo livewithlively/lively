@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "omni-preview-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/omni-preview.ts"), path.join(root, "web/lib/omni-rank.ts"), "--rootDir", path.join(root, "web/lib"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
 const M = await import(path.join(out, "omni-preview.js"));
 
