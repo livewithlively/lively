@@ -2,7 +2,7 @@
 // Windows User PATH host-effect 경계 단위테스트. 실제 PowerShell/HKCU는 절대 호출하지 않고 순수 포트+fake executor만 쓴다.
 import {
   addWindowsUserPath, createHostEffects, entrypointHostEffects, hostEffectsAllowed,
-  mutateWindowsUserPath, removeWindowsUserPath, sandboxPortLowerBound, sandboxPortMin,
+  mutateWindowsUserPath, removeWindowsUserPath, sandboxPortLowerBound, sandboxPortMin, userPathSkippedForRedirectedHome,
 } from "./host-effects.mjs";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -287,6 +287,20 @@ eq("E2 adapter allow → changed 상태",
       schedulerStub: bootstrap.includes('kind === "scheduler" && inlineSandboxProcessAllowed'),
     },
     { lowerBound: PORT_RANGE_ROWS.map(([, text]) => sandboxPortLowerBound(text)), reads: true, gate: true, schedulerStub: true });
+}
+
+// ── #6074 — 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않는다(kit/cli/bootstrap.ps1 [3] 과 같은 규칙) ──
+//  시험 샌드박스 · 운영 계정 옆에 따로 둔 시험용 데스크톱 앱의 홈이다. 판정은 user-install 의 HOME(LIVELY_HOME || homedir)과 같은 자다.
+eq("P1 홈을 돌린 설치만 사용자 PATH 를 건너뛴다(값이 있으면 · 빈 값은 돌린 게 아니다)",
+  [{ LIVELY_HOME: "C:\\Users\\u\\.lively-qa-home" }, { LIVELY_HOME: "/tmp/box" }, {}, { LIVELY_HOME: "" }, { HOME: "/home/u" }]
+    .map((env) => userPathSkippedForRedirectedHome(env)),
+  [true, true, false, false, false]);
+{
+  const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "user-install.mjs"), "utf8");
+  const at = src.indexOf("function wireCliPath()");
+  const win = at >= 0 ? src.slice(at, src.indexOf("const block = [", at)) : "";
+  const skip = win.indexOf("userPathSkippedForRedirectedHome()"), add = win.indexOf("addWindowsUserPath(");
+  eq("P2 user-install 의 윈도우 PATH 배선은 그 판정을 먼저 보고 건너뛴다", [skip >= 0, add >= 0, skip < add], [true, true, true]);
 }
 
 console.log(`host-effects tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
