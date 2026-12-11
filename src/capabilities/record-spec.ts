@@ -647,6 +647,8 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       goal_id: int("이어진 목적 id"),
       measure_id: int("그 목적의 지표 id(goal_measure)"),
       owner: obj("{agent} | {member} | {none:true} — 맡은 쪽(새 항목에서 생략 = 부른 쪽)"),
+      with: objs("[{member} | {agent}] — 맡은 쪽 말고 같이 하는 쪽(통째로 맞춘다 · [] 이면 비운다 · 8까지). 끝냄은 맡은 쪽이 적는다"),
+      copied_from_id: int("앞 주기의 이 항목을 복사해 와서 적는다(새 항목만) — 주기를 닫으며 못 끝낸 일을 넘길 때, 넘겨받을 주기에 복사본이 있으면 또 넘기지 않는다"),
       status: str("proposed | planned | active | done | dropped | carried_over"),
       priority: str("urgent | high | normal | low"),
       due_on: str("주기 안의 기한 YYYY-MM-DD"),
@@ -707,6 +709,19 @@ export const RECORD_TOOL_SPECS: readonly RecordToolSpec[] = [
       scrum: objs("스크럼 [{owner:{member}|{agent}, day, plan?:[{body, depth?, done?, done_at?, first_day?, plan_item_id?}], extra?:[같은 꼴], note_md?, written_at?(처음 쓴 시각 ISO), ref?(원문 주소)}]"),
       retro: objs("회고 [{author:{member}|{agent}, cycle_id? | on?(그 주기에 든 날), keep?:[{body, depth?}], problem?:[같은 꼴], tries?:[{body, depth?, done?}], written_at?, ref?}]"),
       replace: bool("이미 옮겨 온 것을 갈아 끼운다(주인이 직접 적은 것은 이래도 덮지 않는다)"),
+      dry_run: bool("세어 보기만 하고 적지 않는다"),
+      op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
+    },
+  },
+  // #6081 슬랙 맞추기 — 수집된 슬랙 스크럼 글로 스크럼을 채우고 고친다. 구현은 v6/record/tools-slack-sync.ts(셈은 scrum-slack.ts · 적기는 옮겨 적기의 몸통)
+  {
+    name: "scrum_slack_sync", tool: "scrum_slack_sync", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/scrum/slack-sync" },
+    title: "스크럼 — 슬랙 글로 맞추기",
+    description: "슬랙 채널의 스크럼 글(사람마다 «오늘 할 일» · 다음 영업일 글의 «직전 영업일 한 일»)로 그 기간의 스크럼을 채우고 고친다 — 슬랙에만 스크럼을 쓰는 사람의 날이 비지 않게. 관리자와 에이전트의 실행(정기 작업)이 부른다 · 관리자가 아닌 사람은 못 한다. 슬랙을 다시 부르지 않고 수집기가 자료로 옮겨 둔 그 채널의 글을 부른 쪽이 볼 수 있는 만큼 읽는다(답글의 날 = 스레드를 연 글의 날 · 워크스페이스 시간대). 슬랙 사람은 구성원에 이어진 신원(슬랙 · 확정)으로 맞춘다(못 맞춘 사람은 unknown_slack_users). 셈은 화면의 «슬랙에서 가져오기» 와 같다 — 끝냄은 다음 영업일 글의 «직전 영업일 한 일» 로(한 줄은 가장 닮은 할 일 하나에만 · 맞지 않은 줄은 계획 밖에 한 일), 넘겨 온 날은 직전 영업일의 안 끝낸 같은 일에서. 적기는 옮겨 적기와 같다 — 주인이 이 앱에서 적었거나 손댄 날 · 다른 곳에서 옮겨 온 날은 건드리지 않고(skipped · why own · other_source), 같은 채널에서 옮겨 온 날은 셈이 달라졌을 때만 갈아 끼운다(같으면 unchanged). 원문 표시는 «슬랙 #채널 · 스레드 <ts> · 글 <ts>». from · to 를 안 주면 오늘까지 열 영업일 · 한 번에 31일까지. dry_run 이면 세어 보기만 한다.",
+    input: {
+      channel: str("슬랙 채널 id(C… · G…) — 스크럼 스레드가 서는 채널"),
+      from: str("YYYY-MM-DD — 이 날부터(생략 = to 까지 열 영업일의 첫날)"),
+      to: str("YYYY-MM-DD — 이 날까지(생략 = 오늘 · 워크스페이스 시간대)"),
       dry_run: bool("세어 보기만 하고 적지 않는다"),
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
     },

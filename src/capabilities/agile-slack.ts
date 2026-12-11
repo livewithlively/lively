@@ -11,6 +11,9 @@ import { orgTimezone } from "../org/timezone.js";
 import { getTool } from "../org/store/tools.js";
 import { runHttpProxyTool } from "../mcp/dynamic-tools.js";
 import { itemsPool } from "../db/client.js";
+//  글 고르기 · 글의 날은 슬랙 맞추기(v6/record/tools-slack-sync — 수집된 자료로 같은 일을 한다)와 함께 쓴다.
+import { dayOfTs, isPersonMessage } from "../v6/record/scrum-slack.js";
+export { dayOfTs, isPersonMessage };
 
 /** 한 번에 읽는 날 — 한 주와 그 다음 영업일(끝냄을 맞추려면 다음 글의 «직전 영업일 한 일» 이 있어야 한다)을 넉넉히 품는다. */
 const RANGE_MAX_DAYS = 31;
@@ -23,14 +26,6 @@ const addDays = (d: string, n: number): string => new Date(Date.parse(`${d}T00:0
 type SlackBody = Record<string, any>;
 export interface SlackScrumMessage { ts: string; day: string; written_at: string; slack_user: string; member: string | null; text: string; in_thread: boolean }
 
-/** 슬랙 글의 시각(ts) → 그 워크스페이스 시간대의 날. */
-export function dayOfTs(ts: string, tz: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Number(ts) * 1000));
-}
-/** 사람이 쓴 글인가 — 봇 · 앱(리마인더 · 라온 같은 에이전트) · 입장 알림 같은 것은 스크럼이 아니다. */
-export function isPersonMessage(m: SlackBody): boolean {
-  return !!m && typeof m.user === "string" && !m.bot_id && !m.app_id && (!m.subtype || m.subtype === "thread_broadcast") && typeof m.text === "string" && !!m.text.trim();
-}
 /**
  * 채널의 글과 스레드 답글 → 사람이 쓴 글. 답글의 날은 **스레드를 연 글의 날**이다 — 그날 스크럼 스레드(«10:30까지 스크럼을 적어주세요»)에 늦게 단 답도 그날 스크럼이다.
  *  스레드 답을 채널에도 함께 보낸 글(thread_broadcast)은 채널 목록과 스레드 답 목록 양쪽에 온다 — 그 스레드를 읽었으면 스레드 쪽에서 스레드의 날로 한 번만 센다.

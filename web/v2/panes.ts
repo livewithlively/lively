@@ -48,7 +48,7 @@ import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, fitName, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
@@ -756,14 +756,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     restoreTitles(p);
     const full = p.tabs.clientWidth;
     if (!full || !wraps.length) { syncMore(p); return; }       // 접힌 칸·숨은 칸 — 보일 때 ResizeObserver 가 다시 부른다
-    //  #5319 독 아래 탭 줄(dock-sub)의 고정 탭(기본 앱)은 이름을 보인다 — 계획기에 «고정» 으로 넘기면 아이콘 폭(76)만 받아 «콘..» 이 된다(실측).
+    //  #5319 독 아래 탭 줄(dock-sub)의 고정 탭(기본 앱)은 이름을 보인다 — 계획기에 «고정» 으로 넘기면 접힌 폭만 받아 «콘..» 이 된다(실측 — 그땐 76).
     const subRow = p.root.classList.contains('dock-sub');
     const tabsIn = wraps.map((w) => ({ natural: w.getBoundingClientRect().width, active: w.classList.contains('on'), pinned: !subRow && w.classList.contains('pinned') }));
     //  탭이 나눠 쓸 폭 = 띠 안 폭 − 좌우 안 여백 − 탭 사이 간격(#4443 탭 새 옷 — lib/pane-tabs stripRoom 머리말).
     const cs = getComputedStyle(p.tabs);
     const room = (cw: number): number => stripRoom(cw, parseFloat(cs.paddingLeft) || 0, parseFloat(cs.paddingRight) || 0, parseFloat(cs.columnGap) || 0, wraps.length);
-    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. 긴 이름부터 줄이되 아이콘으로 접지 않고 이름(글자 일곱 자쯤)을
-    //   남긴 바닥(minLabel)에서 멈춘다. 그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
+    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. 치수만 다르고 단계는 같다(#5577 — 상한 176/216 · 바닥 112 ·
+    //   그다음 다른 탭은 아이콘을 빼고 이름만 84). 그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
     const sub = p.root.classList.contains('dock-sub');
     const met = sub ? SUB_TAB_METRICS : TAB_METRICS;
     let plan = planTabs(tabsIn, room(full), met);
@@ -771,14 +771,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       p.bar.classList.add('shrunk');                            // ⌄ 가 선다 — 그 폭을 뺀 줄에 다시 앉힌다
       plan = planTabs(tabsIn, room(p.tabs.clientWidth), met);
     }
-    if (sub && plan.mode === 'icons') {
-      const pw = plan.widths;
-      plan = { ...plan, widths: tabsIn.map((t, i) => (t.active && !t.pinned ? pw[i] : Math.min(Math.max(met.icon, Math.ceil(t.natural)), met.minLabel))) };
-    }
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
     wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; });
-    p.bar.classList.toggle('compact', plan.mode === 'icons' && !sub);
+    //  #5577 독 아래 줄도 접는다 — 이 줄에선 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
+    p.bar.classList.toggle('compact', plan.mode === 'icons');
     fitTitles(p);
     if (sub) revealSubOn(p);
     syncMore(p);        // 접고도 남는 넘침만 '더 있다'(그늘)로 말한다
@@ -790,21 +787,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function midEllipsis(full: string, px: number, font: string): string {
     if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
     if (!measureCtx || px <= 0) return full;
-    measureCtx.font = font;
-    if (measureCtx.measureText(full).width <= px) return full;
-    //  확장자(.png · .html)는 통째로 남긴다 — «…tml» 처럼 잘리면 종류도 못 읽는다. 남은 글자는 앞 절반 · 뒤(날짜 쪽) 절반.
-    const ext = (/\.[A-Za-z0-9]{1,6}$/.exec(full) || [''])[0];
-    const stem = [...full.slice(0, full.length - ext.length)];
-    const tailOf = (k: number): string => { const head = Math.ceil(k / 2); return stem.slice(0, head).join('') + '…' + stem.slice(stem.length - (k - head)).join('') + ext; };
-    let lo = 1, hi = stem.length - 1, best = '';
-    while (lo <= hi) {
-      const keep = (lo + hi) >> 1;
-      const t = tailOf(keep);
-      if (measureCtx.measureText(t).width <= px) { best = t; lo = keep + 1; } else hi = keep - 1;
-    }
-    //  확장자까지 넣을 자리도 없으면 끝 말줄임(앞 글자라도 남긴다).
-    if (!best) { const chars = [...full]; let n = chars.length - 1; while (n > 1 && measureCtx.measureText(chars.slice(0, n).join('') + '…').width > px) n--; best = chars.slice(0, n).join('') + '…'; }
-    return best;
+    const ctx = measureCtx;
+    ctx.font = font;
+    return fitName(full, px, (t) => ctx.measureText(t).width);   // 줄이는 규칙(확장자 · 본 이름 · 끝 말줄임)은 lib/pane-tabs fitName
   }
   /** 폭을 입힌 뒤 — 넘친 파일 이름을 가운데 말줄임으로 바꾼다(온전한 이름은 툴팁·읽어 주는 이름이 그대로 갖는다). */
   function fitTitles(p: Pane): void {
