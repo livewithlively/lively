@@ -23,15 +23,15 @@
 //             프로세스마다 rollout 1~2개를 쥐고 있었다) — 그래서 «지금 열려 있나» 는 그 파일을 쥔 프로세스(lsof)로 잰다.
 //  · Cursor — 대화 상태는 `~/.cursor/chats/<해시>/<대화 id>/{meta.json, store.db}`. meta.json 에 cwd 가 있다(대화 파일
 //             `projects/<폴더 이름>/agent-transcripts/…` 에는 폴더가 없다). 도는 동안 store.db(sqlite)를 쥔다.
-//             ⚠ 카탈로그의 실행 파일 이름은 `agent` 인데, Grok 설치기가 `~/.local/bin/agent` 를 제 것으로 덮는다(맥미니 실측:
-//             `agent --version` → `grok 1.0.60`). 그 PC 에서 Cursor 대화를 이어 열면 Grok 이 뜬다 — 그래서 실행 파일이 정말 Cursor
-//             인지도 잰다(harnessReady).
+//             ⚠ #6101 때 카탈로그의 실행 파일 이름이 `agent` 였고, Grok 설치기가 `~/.local/bin/agent` 를 제 것으로 덮는다(맥미니
+//             실측: `agent --version` → `grok 1.0.60`). #6120 에서 이름을 `cursor-agent` 로 바꿨다(catalog CURSOR_BIN). 그래도
+//             그 실행 파일이 정말 Cursor 인지 판 표시로 한 번 더 잰다(harnessReady).
 import { execFile } from "node:child_process";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
-import { HARNESSES, RESUME_ID_RE, roots } from "../terminal/catalog.js";
+import { CURSOR_BIN, HARNESSES, RESUME_ID_RE, roots } from "../terminal/catalog.js";
 import { rootRelOf } from "../terminal/profiles.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { forkHomes } from "../terminal/session-fork-copy.js";
@@ -53,7 +53,7 @@ export interface ConvProbeReply {
    *  (Cursor 는 대화 파일에 폴더를 안 적고 `chats/<해시>/<대화 id>/meta.json` 에 적는다 · Codex 는 대화 파일 첫 줄). 못 찾으면 null.
    */
   cwd?: string | null;
-  /** #6101 — 이 PC 에서 그 하네스를 실제로 띄울 수 있나. false = 띄우면 다른 프로그램이 뜬다(예: agent 가 Grok) · null = 모른다 */
+  /** #6101 — 이 PC 에서 그 하네스를 실제로 띄울 수 있나. false = 명령이 없거나 띄우면 다른 프로그램이 뜬다 · null = 모른다 */
   harnessReady?: boolean | null;
   /** harnessReady 가 false 일 때 사람에게 보일 까닭 */
   harnessNote?: string | null;
@@ -255,7 +255,8 @@ export async function findCursorChat(cursorHome: string, convId: string): Promis
 }
 
 /**
- * 이 PC 의 `agent` 가 정말 Cursor CLI 인가 — 카탈로그의 실행 파일 이름이 Grok 의 `agent` 와 겹친다(맥미니 실측: `grok 1.0.60`).
+ * 이 PC 의 Cursor 실행 파일(catalog CURSOR_BIN = cursor-agent)이 정말 Cursor CLI 인가 — #6101 때는 그 이름이 Grok 이 덮는 `agent`
+ *  였다(맥미니 실측: `grok 1.0.60`, #6120 에서 바꿈). 이름을 바꾼 뒤에도 판 표시로 한 번 더 본다.
  *  Cursor CLI 의 판 표시는 날짜 꼴(`2026.10.19-6bbf2c4` — harness-io/cursor.ts 머리말)이다. Grok 이면 false, 없으면 false,
  *  모르는 꼴이면 null(모른다 — 막지 않는다).
  */
@@ -263,7 +264,7 @@ let cursorReadyMemo: { at: number; v: { ready: boolean | null; note: string | nu
 const CURSOR_READY_TTL_MS = 60_000;
 
 export async function cursorBinReady(readVersion?: (bin: string) => Promise<string | null>): Promise<{ ready: boolean | null; note: string | null }> {
-  //  실제 실행(주입 없음)은 1분 기억한다 — 기록에 컴퓨터가 없을 때 여러 대화를 연달아 물어도 `agent --version` 을 매번 띄우지 않게.
+  //  실제 실행(주입 없음)은 1분 기억한다 — 기록에 컴퓨터가 없을 때 여러 대화를 연달아 물어도 `cursor-agent --version` 을 매번 띄우지 않게.
   if (!readVersion && cursorReadyMemo && Date.now() - cursorReadyMemo.at < CURSOR_READY_TTL_MS) return cursorReadyMemo.v;
   const v = await judgeCursorBin(readVersion);
   if (!readVersion) cursorReadyMemo = { at: Date.now(), v };
@@ -271,7 +272,7 @@ export async function cursorBinReady(readVersion?: (bin: string) => Promise<stri
 }
 
 async function judgeCursorBin(readVersion?: (bin: string) => Promise<string | null>): Promise<{ ready: boolean | null; note: string | null }> {
-  const bin = HARNESSES.find((h) => h.key === "cursor")?.bin || "agent";
+  const bin = HARNESSES.find((h) => h.key === "cursor")?.bin || CURSOR_BIN;
   const out = await (readVersion ?? binVersion)(bin);
   if (out === "") return { ready: false, note: `${bin} 명령이 없어요(Cursor CLI 가 설치돼 있지 않아요)` };
   if (out === null) return { ready: null, note: null };
@@ -344,7 +345,7 @@ export async function probeConversationAt(f: ProbeFacts): Promise<ConvProbeReply
     present = chat ? chat.has : false;
     if (chat?.cwd && !cwd) cwd = path.resolve(chat.cwd);
     if (chat) running = await held(path.join(chat.dir, "store.db"));
-    //  실행 파일 판정은 이을 대화가 있을 때만 한다(없으면 어차피 안 연다 — `agent --version` 한 번이 수 초 걸릴 수 있다).
+    //  실행 파일 판정은 이을 대화가 있을 때만 한다(없으면 어차피 안 연다 — `cursor-agent --version` 한 번이 수 초 걸릴 수 있다).
     if (present) {
       const r = await (f.cursorReady ?? (() => cursorBinReady()))().catch(() => ({ ready: null, note: null }));
       harnessReady = r.ready; harnessNote = r.note;

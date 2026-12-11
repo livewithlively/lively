@@ -285,7 +285,17 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     if (!verdict.ok) throw new HttpError(verdict.status, verdict.message);
     await setNodeShared(n.id, verdict.shared);
     logger.info({ node: n.id, by: me, shared: verdict.shared }, verdict.shared ? "노드 공유 지정" : "노드 공유 해제");
-    res.json({ ok: true, id: n.id, shared: verdict.shared });
+    //  #6097 공유 → 개인 전이(node-pin.ts 규칙 3) — 그 노드를 지정한 잡 중 주인이 켜지 않은 것 · 주인 이름이 아닌 것을 끈다.
+    //   실패해도 공유 해제는 이미 됐다 — 남은 잡은 울릴 때 판정(개인 노드 = 주인 이름만)이 error 로 막는다.
+    let disabledJobs: string[] = [];
+    if (!verdict.shared && n.shared === true) {
+      const { disablePinnedJobsOnUnshare } = await import("../scheduler/node-pin-store.js");
+      disabledJobs = await disablePinnedJobsOnUnshare(n.id, n.owner_member).catch((err) => {
+        logger.warn({ err: (err as Error)?.message, node: n.id }, "공유 해제 — 노드 지정 잡 끄기 실패(울릴 때 판정이 막는다)");
+        return [];
+      });
+    }
+    res.json({ ok: true, id: n.id, shared: verdict.shared, ...(disabledJobs.length ? { disabled_jobs: disabledJobs } : {}) });
   }));
 
   // #5043 — 이 컴퓨터의 하네스 종료 규칙 값(켜기 · 완료 뒤 · 질의 뒤 · 상태 모름 안전망 — 분). 본문의 칸만 바뀌고(null = 워크스페이스
@@ -312,7 +322,13 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     //  없는 키를 지우는 것은 무해하다. 「지웠을 때만」으로 좁히면 그 창이 정확히 이 결함으로 되돌아온다.
     forgetNode(n.id);
     logger.info({ node: n.id }, "노드 삭제(토큰 회수)");
-    res.json(r);
+    //  #6097 — 그 노드를 지정한 잡 정리(노드 작업은 지우고 · LLM 잡은 끄고 · 대기 위탁 취소). deleteNode 는 org_cron 을 안 건드린다.
+    const { cleanupJobsOfDeletedNode } = await import("../scheduler/node-pin-store.js");
+    const jobs = await cleanupJobsOfDeletedNode(n.id).catch((err) => {
+      logger.warn({ err: (err as Error)?.message, node: n.id }, "노드 삭제 — 노드 지정 잡 정리 실패(울릴 때 판정이 «노드 없음» 으로 막는다)");
+      return null;
+    });
+    res.json({ ...r, ...(jobs ? { jobs } : {}) });
   }));
 
   // 자가 갱신용 번들 배달(#1713) — **노드 토큰**으로 받는다. 멤버 인증 경로(/api/ui/node-agent)는 사람이 설치할

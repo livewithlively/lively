@@ -35,6 +35,8 @@ export const CRON_ACTION_ALLOWLIST = [
   "agent_routine",         // #5827 — 에이전트의 리듬(에이전트 기록 agent.routines). 행은 에이전트 변경안의 반영만 만든다(v6/record/agent-run.syncRoutineCrons — id agent:<key>:<리듬>).
   "metric_measure",        // #5827 3단계 — 시스템이 재는 지표의 계산법 실행기. 행은 지표 계산법이 연다(v6/record/measure.ensureMeasureCron — id record:metric_measure).
   "derive_activity_touches", // 커밋 작업 기록 → activity_touch 유도(ontology_loops.l3_derive)
+  "node_action",           // #6097 — 노드 작업(노드에서 도는 등록 작업 · 첫 작업 저장소 정리). 행은 노드 화면만 만든다(cron_set 은 거절).
+                           //  ⚠ 값 추가(이 줄)와 행을 만드는 화면은 **다른 릴리스**다 — 이 줄이 먼저 나가야 그 뒤 롤백이 구버전 부팅을 깨지 않는다(아래 #1289 메모).
 ] as const;
 
 /**
