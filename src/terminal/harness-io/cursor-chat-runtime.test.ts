@@ -29,7 +29,7 @@ const first = fakeCursor(true);
 let argv: string[] = [];
 const entry = await ensureCursorChat({ sessionId: "cursor-new-test", cwd: "/tmp", osUser: null, model: "sample-model",
   spawnFn: (a) => { argv = a; return first.child; } });
-assert.deepEqual(argv, ["agent", "--model", "sample-model", "acp"]);
+assert.deepEqual(argv, ["cursor-agent", "--model", "sample-model", "acp"]);   // #6120 — agent 는 Grok 이 덮는 이름
 assert.deepEqual(first.requests.map((r) => r.method), ["initialize", "authenticate", "session/new"]);
 assert.equal(entry.convId, "new-cursor-id");
 assert.equal(sendCursorChat(entry, "안녕", 9), true);

@@ -495,11 +495,13 @@ export function sessionFailingOf(failure: { at?: string | null } | null | undefi
   const ok = lastOkIso ? new Date(lastOkIso).getTime() : NaN;
   return !(Number.isFinite(ok) && ok > at);
 }
-/** 이 구성원 이름으로 돈 작업이 마지막으로 성공한 때(없거나 못 읽으면 null). */
+/** 이 구성원 이름으로 돈 작업이 마지막으로 성공한 때(없거나 못 읽으면 null).
+ *  #6097 노드 작업(exec_profile='action' — 저장소 정리 등)은 하네스 로그인을 안 쓰므로 세지 않는다. 세면 30분마다 도는 정리의
+ *  성공이 «로그인이 살아 있다» 로 읽혀 자격 실패 경고를 덮는다. */
 async function lastSuccessAt(memberId: string): Promise<string | null> {
   try {
     const { itemsPool } = await import("../../db/client.js");
-    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND finished_at > now() - interval '30 days'`, [memberId]);
+    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND COALESCE(exec_profile,'') <> 'action' AND finished_at > now() - interval '30 days'`, [memberId]);
     const v = r.rows[0]?.at;
     return v ? new Date(v as string).toISOString() : null;
   } catch { return null; }
@@ -524,7 +526,8 @@ async function lanesNaming(memberId: string): Promise<number> {
   };
   const ns = await Promise.all([
     ...["org_distiller", "org_classifier", "org_manager"].map((t) => count(`SELECT count(*)::int AS n FROM ${t} WHERE enabled AND btrim(requester) = $1`)),
-    count(`SELECT count(*)::int AS n FROM org_cron WHERE enabled AND btrim(params->>'requester') = $1`),
+    //  #6097 노드 작업 잡(node_action)은 주인 이름으로 돌지만 하네스 로그인을 안 쓴다 — 세면 모든 노드 주인에게 «로그인 필요» 가 뜬다.
+    count(`SELECT count(*)::int AS n FROM org_cron WHERE enabled AND action <> 'node_action' AND btrim(params->>'requester') = $1`),
   ]);
   return ns.reduce((a, b) => a + b, 0);
 }

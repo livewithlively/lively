@@ -28,6 +28,7 @@ import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
 import { memAvailableMb } from "../ops/host-mem.js"; // #1059 공용 메모리 지표(백필 게이트와 단일 소스)
+import { tryRunMetrics, type RunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출)
 
 const execFileAsync = promisify(execFile);
 
@@ -684,12 +685,85 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
   return { sessionId: id, taskDir, workspace };
 }
 
+// ── 노드 작업 판(#6097) — 등록 작업을 tmux 판으로 띄운다. 위탁 판(spawnTaskSession)과 같은 종결 계약(exit 파일 · stream.jsonl ·
+//  trackedTasks → taskdone)을 탄다. 하네스·프롬프트·레포·자격 리스가 없고, 명령은 kit 러너 `lively node-action <key>` 다.
+//  ★ 세션 메타(@box_owner · @box_kind · @box_task)는 위탁 판과 같은 블록이다 — 모든 kill 이 assertManage 의 소유자 대조를 타므로
+//   (sessions.ts) 메타가 빠지면 timeout · 경합 정리 · 실패 판 회수기가 전부 403 을 받는다.
+//  ★ 작업 폴더는 `delegated/task-<id>` 가 아니라 `~/.lively/node-actions/<key>/runs/<taskId>/` — 30분 주기면 노드당 하루 48개가 쌓인다.
+//   러너가 최근 회차만 남기고 정리한다(node-action-core pruneRuns).
+//  ★ 디스크가 100% 면 판을 띄우기 전 쓰기(params · stream · exit)가 먼저 실패한다 — 예비 파일(64MB)을 **먼저** 지운 뒤 쓰고,
+//   그래도 안 되면 `disk_full:` 로 던진다(게이트웨이가 timeout 까지 매달리지 않고 즉시 실패로 닫는다). 러너가 끝날 때 예비를 다시 만든다.
+export const NODE_ACTION_KEY_RE = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)*$/;
+export function nodeActionsRoot(): string { return path.join(os.homedir(), ".lively", "node-actions"); }
+export function nodeActionRunDir(action: string, taskId: number): string { return path.join(nodeActionsRoot(), action, "runs", String(taskId)); }
+export function livelyCliPath(): string { return path.join(os.homedir(), ".lively", "bin", "lively"); }
+
+export async function spawnActionSession(input: {
+  user: LivelyUser; taskId: number; action: string; params: Record<string, unknown>;
+  /** 이 노드에 배정돼 도는 위탁 폴더(러너가 작업 중으로 본다). */
+  openTaskDirs?: string[];
+  gatewayUrl?: string | null; tenantSlug?: string | null;
+}): Promise<{ sessionId: string; taskDir: string; workspace: string }> {
+  if (!NODE_ACTION_KEY_RE.test(input.action)) throw new Error(`노드 작업 이름이 규칙 밖입니다: ${JSON.stringify(input.action)}`);
+  if (!Number.isInteger(input.taskId) || input.taskId <= 0) throw new Error(`노드 작업은 숫자 taskId 가 필요합니다: ${input.taskId}`);
+  const cli = livelyCliPath();
+  try { await fsp.access(cli); } catch { throw new Error(`kit_outdated: 이 컴퓨터에 lively CLI 가 없습니다(${cli}) — lively update`); }
+  await fsp.rm(path.join(nodeActionsRoot(), ".reserve"), { force: true }).catch(() => { /* 없음 */ });
+  const runDir = nodeActionRunDir(input.action, input.taskId);
+  try {
+    await fsp.mkdir(runDir, { recursive: true, mode: 0o700 });
+    await fsp.writeFile(path.join(runDir, "params.json"), JSON.stringify(input.params), { mode: 0o600 });
+    for (const f of ["exit", "stream.jsonl", "stderr.log"]) await fsp.rm(path.join(runDir, f), { force: true });
+  } catch (e) {
+    throw new Error(`disk_full: 노드 작업 폴더를 쓰지 못했습니다(${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.message ?? e})`);
+  }
+  //  공유 루트 — 러너가 이 아래 project · legacy-project · delegated 만 본다(게이트웨이가 준 경로를 믿지 않는다).
+  const { base: sharedBase } = await resolveRootPath(input.user, "shared", "", null);
+  const user = input.user;
+  const id = `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`;
+  const q = (v: string) => `"${v.replace(/(["\\$`])/g, "\\$1")}"`;
+  const script = `${q(cli)} node-action ${input.action} --params ${q(path.join(runDir, "params.json"))} --json`
+    + ` > ${q(path.join(runDir, "stream.jsonl"))} 2> ${q(path.join(runDir, "stderr.log"))}; echo $? > ${q(path.join(runDir, "exit"))}; exec "\${SHELL:-sh}"`;
+  const args = ["new-session", "-d", "-s", id];
+  args.push("-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`);
+  args.push("-e", `LIVELY_TASK_ID=${input.taskId}`, "-e", `${SESSION_KIND_ENV}=task`, "-e", `LIVELY_SESSION_ID=${id}`);
+  args.push("-e", `LIVELY_NODE_SHARED_ROOT=${sharedBase}`);
+  args.push("-e", `LIVELY_NODE_OPEN_TASK_DIRS=${JSON.stringify((input.openTaskDirs ?? []).filter((x) => typeof x === "string").slice(0, 200))}`);
+  args.push(...taskGatewayEnvArgs(input.gatewayUrl, input.tenantSlug));
+  args.push("-c", runDir, "sh", "-lc", script);
+  await tmux(args);
+  const ownerId = user.userId || user.email || "";
+  await tmux(["set-option", "-t", id, "@box_owner", ownerId]);
+  await tmux(["set-option", "-t", id, "@box_kind", "task"]);
+  await tmux(["set-option", "-t", id, "@box_label", `노드 작업 ${input.action} #${input.taskId}`]);
+  await tmux(["set-option", "-t", id, "@box_harness", "action"]);
+  await tmux(["set-option", "-t", id, "@box_dir", runDir]);
+  await tmux(["set-option", "-t", id, "@box_auto", "1"]);
+  await tmux(["set-option", "-t", id, "@box_task", String(input.taskId)]);
+  await tmux(["set-option", "-t", id, "@box_invites", "[]"]);
+  return { sessionId: id, taskDir: runDir, workspace: runDir };
+}
+
+/** 노드 작업 판이 남긴 상세(plan · evicted · report)를 읽는다(#6097) — 자리는 노드가 정한다(게이트웨이는 작업·태스크·이름만 보낸다). */
+export const NODE_ACTION_ARTIFACTS = ["plan", "evicted", "report"] as const;
+export async function readActionArtifact(action: string, taskId: number, name: string): Promise<unknown> {
+  if (!NODE_ACTION_KEY_RE.test(action)) throw new Error("노드 작업 이름이 규칙 밖입니다");
+  if (!Number.isInteger(taskId) || taskId <= 0) throw new Error("taskId 가 숫자가 아닙니다");
+  if (!(NODE_ACTION_ARTIFACTS as readonly string[]).includes(name)) throw new Error(`모르는 상세입니다: ${name}`);
+  const file = path.join(nodeActionRunDir(action, taskId), `${name}.json`);
+  const st = await fsp.stat(file).catch(() => null);
+  if (!st) return null;
+  if (st.size > 2 * 1024 * 1024) throw new Error("상세가 너무 큽니다(2MB 초과)");
+  return JSON.parse(await fsp.readFile(file, "utf8"));
+}
+
 // ── 완료 감지·수집 — exit 파일 등장 = 종결. 결과는 상한(8KB)으로 잘라 보고(전문은 taskDir 에 남는다). ──
 //  harness — 결과 스키마가 하네스마다 다르므로 **무엇으로 돌렸는지**를 함께 들고 다녀야 최종 텍스트를 뽑을 수 있다(#1710).
 //  구 레코드(값 없음)는 claude 로 본다 — 그때는 claude 전용이었으므로 그게 사실이다.
 //  osUser — 작업 폴더를 읽을 경계. 격리 사용자면 넘긴다(저장소 분리 배포에선 게이트웨이가 그 폴더를 직접 못 본다).
 export interface TaskWatch { taskId: number; sessionId: string; taskDir: string; harness?: string; osUser?: string | null }
-export interface TaskOutcome { taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string }
+//  metrics(#6111) — 스트림에서 잰 실행 기록(토큰 · 비용 · 왕복 · 도구 호출). 못 쟀으면 null, 구 노드는 칸 자체가 없다.
+export interface TaskOutcome { taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: RunMetrics | null }
 
 export const SUMMARY_CAP = 8 * 1024;
 
@@ -697,6 +771,8 @@ export const SUMMARY_CAP = 8 * 1024;
 //  종전엔 claude 의 `type=result` 하나만 알아서, 다른 하네스로 돌린 위탁은 요약이 통째로 빈 값이 됐다.
 //  못 찾으면 마지막 비어있지 않은 줄(진행 중 크래시 등) — 요약 목적이라 근사로 충분.
 export function extractResult(streamJsonl: string, harnessKey?: string): string {
+  //  #6097 노드 작업(harness "action")은 표에 없어 claude 규칙으로 읽힌다 — 러너의 마지막 `{"type":"result",…}` 줄엔 문자열 result 칸이
+  //   없으므로 그 줄 JSON 전체가 요약이 된다(수치만 — markFinished 가 nodeActionFeedback 으로 읽는다). node-action.test [X1~X4] 가 지킨다.
   const spec = HEADLESS[harnessKey || "claude"] ?? HEADLESS.claude;
   const got = spec.extract(streamJsonl);
   if (got) return got;
@@ -721,9 +797,11 @@ export async function checkTask(w: TaskWatch): Promise<TaskOutcome | null> {
   ]).catch(() => ({} as Record<string, TaskRead | null>));   // 결과 없음 — 종결 판정은 이미 섰다
   const stream = rest.stream ? rest.stream.buf.toString("utf8") : "";
   const summary = extractResult(stream, w.harness).slice(0, SUMMARY_CAP);
-  if (code === 0) return { taskId: w.taskId, ok: true, exit: code, summary };
+  //  #6111 실행 기록 — 이미 끝까지 읽은 스트림에서 같이 잰다. 던지지 않는다(못 재면 null).
+  const metrics = tryRunMetrics(stream, w.harness);
+  if (code === 0) return { taskId: w.taskId, ok: true, exit: code, summary, metrics };
   const err = rest.stderr ? rest.stderr.buf.toString("utf8").slice(-2048) : "";
-  return { taskId: w.taskId, ok: false, exit: code, summary, error: err || `exit=${exitRaw}` };
+  return { taskId: w.taskId, ok: false, exit: code, summary, error: err || `exit=${exitRaw}`, metrics };
 }
 
 /** buf 끝에서 잘린 UTF-8 문자(멀티바이트 선두만 있고 뒤가 안 온 것)를 뺀 길이. 온전하면 buf.length.
