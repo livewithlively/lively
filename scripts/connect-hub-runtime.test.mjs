@@ -338,7 +338,8 @@ async function PAGE_MAIN() {
     puts.length = 0;
     await mount("normal", { drive: mkDrive(), desk });
     const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "",
-      sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "" };
+      sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "",
+      band: q(".cnh-sync")?.closest("[data-sec]")?.getAttribute("data-sec") || "", inFiles: !!q('[data-sec="files"] .cnh-sync, [data-sec="files"] .cnh-auto-row') };
     await press(q('[data-up="auto"]'), 120);
     const b = { modal: !!document.querySelector(".cnh-fq, .cnh-modal") };
     await sleep(500);
@@ -481,6 +482,8 @@ t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 �
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
   assert.match(r.a.sync, /^자동으로 가져올 폴더 내 컴퓨터의 폴더를 정해 두면, 폴더에 있는 파일을 계속 가져와요 경로 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  //  원준 2026-12-11 «파일 칸만 길어져 AI 칸에 빈자리» — 자동으로 가져올 폴더는 파일 칸 밖, 두 칸 아래 가로 띠다.
+  assert.equal(r.a.band, "sync"); assert.equal(r.a.inFiles, false, "자동으로 가져올 폴더가 파일 칸 안에 있다");
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));

@@ -93,6 +93,9 @@
 .cnh-ph-r { margin-left: auto; font-size: 12.5px; color: var(--muted); }
 .cnh-pd { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
 .cnh-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 150px; padding: 16px; border: 2px dashed var(--line-net-2); border-radius: 14px; background: var(--bg-tint); text-align: center; }
+/* 옆 AI 칸이 길어지면(로그인 안내가 펼쳐질 때) 끌어 놓는 자리가 함께 늘어나 빈자리를 채운다 */
+.cnh-panel[data-sec="files"] { display: flex; flex-direction: column; }
+.cnh-panel[data-sec="files"] > .cnh-drop { flex: 1 1 auto; }
 .cnh-drop.drop-active, .cnh-more.drop-active { border-color: var(--blue); background: var(--bg-punch); }
 .cnh-drop-ic { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--bg-punch); color: var(--blue); }
 .cnh-drop-ic svg { width: 22px; height: 22px; }
@@ -121,18 +124,20 @@
 .cnh-up-stat { margin: 10px 0 0; font-size: 12.5px; font-weight: 600; color: var(--danger); }
 .cnh-up-stat:empty { display: none; }
 /* 자동으로 가져올 폴더 정하기 — 한 번 올리기(점선 자리)와 다른 모양: 파란 바탕 · 도는 폴더 아이콘 · 설명 · 단추 */
-.cnh-sync { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 12px 12px 14px; border: 1px solid var(--line-note); border-radius: 14px; background: var(--bg-note); }
+/* 자동으로 가져올 폴더 — AI · 파일 두 칸 아래 가로 띠(앱에서만). 정한 폴더는 띠 안에 옆으로 늘어선다 */
+.cnh-duo:has(+ .cnh-syncband) { margin-bottom: 14px; }
+.cnh-syncband { margin-bottom: 26px; padding: 14px 14px 14px 16px; border: 1px solid var(--line-note); border-radius: 18px; background: var(--bg-note); }
+.cnh-sync { display: flex; align-items: center; gap: 12px; }
 .cnh-sync-ic { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px; background: var(--surface); color: var(--blue); }
 .cnh-sync-ic svg { width: 21px; height: 21px; }
 .cnh-sync-m { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; font-size: 12.5px; line-height: 1.45; color: var(--ink-sub); word-break: keep-all; }
 .cnh-sync-m b { font-size: 13.5px; color: var(--ink); }
 .cnh-sync-m span { white-space: pre-line; }
 .cnh-sync-go { flex: none; }
-.cnh-sync + .cnh-auto { margin-top: 8px; }
 /* 자동으로 가져올 폴더 — 한 줄 */
-.cnh-auto { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.cnh-auto { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-top: 12px; }
 .cnh-auto:empty { display: none; }
-.cnh-auto-row { display: flex; align-items: center; gap: 10px; padding: 9px 8px 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); font-size: 12.5px; }
+.cnh-auto-row { display: flex; align-items: center; gap: 10px; padding: 9px 8px 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 12.5px; }
 .cnh-auto-ic { display: grid; place-items: center; color: var(--muted); flex: none; }
 .cnh-auto-ic svg { width: 20px; height: 20px; }
 .cnh-auto-m { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }

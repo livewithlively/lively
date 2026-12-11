@@ -375,7 +375,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     syncGo) as HTMLElement : null;
   const secFiles = el('section', { class: 'cnh-panel', 'data-sec': 'files' },
     ph(HUB_COPY.sFiles, null, filesR), el('p', { class: 'cnh-pd', text: HUB_COPY.filesPd }),
-    upDrop, fileList, upMore, upStat, syncRow, autoList) as HTMLElement;
+    upDrop, fileList, upMore, upStat) as HTMLElement;
+  //  자동으로 가져올 폴더는 AI · 파일 두 칸 아래 가로 띠로 둔다 — 파일 칸 안에 두면 파일 칸만 길어져 옆 AI 칸에 빈자리가 생긴다(원준 2026-12-11).
+  const secSync = syncRow ? el('section', { class: 'cnh-syncband', 'data-sec': 'sync' }, syncRow, autoList) as HTMLElement : null;
 
   //  쓰던 앱 · 코드 저장소 · 데이터베이스 — 같은 칸 모양. 머리에 거르기(전체 · 협업 · 문서 · 코드 · 데이터베이스)와 앱 찾기.
   type Filter = 'all' | 'work' | 'code' | 'db';
@@ -410,7 +412,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const coach = el('div', { class: 'cnh-coach', role: 'note' }, coachN, el('span', { class: 'cnh-coach-m' }, coachT, coachS), spotLater) as HTMLElement;
   coach.hidden = true;
   const loading = el('div', { class: 'v2-center cnh-loading' }, skeleton('가져오기 상태를 불러오는 중')) as HTMLElement;
-  const body = el('div', { class: 'cnh-body' }, coach, el('div', { class: 'cnh-duo' }, secAi, secFiles), secApps) as HTMLElement;
+  const body = el('div', { class: 'cnh-body' }, coach, el('div', { class: 'cnh-duo' }, secAi, secFiles), secSync, secApps) as HTMLElement;
   body.hidden = true;
   const wrap = el('div', { class: 'cnh-wrap' }, welcome, head, lede, attn, qbar, webNote, loading, body) as HTMLElement;
   const scroll = el('div', { class: 'cnh-scroll' }, wrap) as HTMLElement;
@@ -563,6 +565,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     coach.hidden = !on;
     for (const n of [head, lede, attn, qbar, webNote]) n?.toggleAttribute('inert', on);
     for (const t of TOUR) { tourHost[t].toggleAttribute('inert', on && t !== tour); tourHost[t].classList.toggle('cnh-lit', on && t === tour); }
+    //  자동으로 가져올 폴더 띠는 파일 걸음과 함께 밝힌다.
+    if (secSync) { secSync.toggleAttribute('inert', on && tour !== 'files'); secSync.classList.toggle('cnh-lit', on && tour === 'files'); }
     if (!on) return;
     const n = TOUR.indexOf(tour!) + 1;
     coachN.textContent = String(n);
