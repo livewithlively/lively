@@ -20,7 +20,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const read = (p) => readFileSync(path.join(root, p), "utf8");
 const code = (s) => s.split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
 const out = mkdtempSync(path.join(tmpdir(), "liv-desk-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/liv-desk.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const L = await import(path.join(out, "liv-desk.js"));
