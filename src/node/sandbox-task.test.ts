@@ -416,8 +416,27 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
 
   const d1 = mk(101, '{"type":"system"}\n{"type":"result","subtype":"success","result":"지식 3건"}\n' + endLine());
   const o1 = await checkSandboxTask({ taskId: 101, taskDir: d1, harness: "claude" }, 1_000_000);
-  assert.deepEqual(o1, { taskId: 101, ok: true, exit: 0, summary: "지식 3건" }, "K1 종료 줄 → 성공 · 결과 추출");
+  const { metrics: m1, ...rest1 } = o1 ?? ({} as NonNullable<typeof o1>);
+  assert.deepEqual(rest1, { taskId: 101, ok: true, exit: 0, summary: "지식 3건" }, "K1 종료 줄 → 성공 · 결과 추출");
+  assert.equal(m1?.totals_from, null, "K1 #6111 usage 없는 result 줄 — 실행 기록은 있되 토큰 칸은 모른다(null)");
   assert.equal(statusCalls(), 0, "K1 op 호출 없음");
+
+  //  K6 #6111 — 판이 끝나면 스트림에서 실행 기록을 잰다(성공한 판은 폴더째 치워지므로 이 자리가 유일한 기회다).
+  const usageStream = [
+    JSON.stringify({ type: "system", subtype: "init", model: "claude-sonnet-5-5" }),
+    JSON.stringify({ type: "assistant", message: { id: "msg_1", content: [{ type: "tool_use", id: "tu1", name: "mcp__lively__knowledge_save", input: {} }], usage: { input_tokens: 3, output_tokens: 1 } } }),
+    JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } }),
+    JSON.stringify({ type: "result", subtype: "success", result: "증류 1", total_cost_usd: 0.21, duration_ms: 9000, num_turns: 3,
+      usage: { input_tokens: 4, cache_creation_input_tokens: 38000, cache_read_input_tokens: 74000, output_tokens: 600 } }),
+  ].join("\n") + "\n";
+  const d6 = mk(106, usageStream + endLine());
+  const o6 = await checkSandboxTask({ taskId: 106, taskDir: d6, harness: "claude" }, 1_500_000);
+  assert.equal(o6?.ok, true, "K6");
+  assert.equal(o6?.summary, "증류 1");
+  assert.deepEqual(
+    [o6?.metrics?.input_tokens, o6?.metrics?.output_tokens, o6?.metrics?.cache_creation_tokens, o6?.metrics?.cache_read_tokens, o6?.metrics?.cost_usd, o6?.metrics?.api_calls],
+    [4, 600, 38000, 74000, 0.21, 1], "K6 토큰 네 종류 · 비용 · 왕복");
+  assert.deepEqual(o6?.metrics?.tools["mcp__lively__knowledge_save"], { calls: 1, errors: 0, result_chars: 2 }, "K6 도구별");
 
   const d2 = mk(102, '{"type":"system"}\n');
   assert.equal(await checkSandboxTask({ taskId: 102, taskDir: d2, harness: "claude" }, 2_000_000), null, "K2 진행 중");
@@ -434,7 +453,8 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
     return { ok: true, load: "not-found", active: "inactive", result: "success", exec_code: "0", exec_status: "0" };
   };
   const o3 = await checkSandboxTask({ taskId: 103, taskDir: d3, harness: "claude" }, 3_000_000);
-  assert.deepEqual(o3, { taskId: 103, ok: true, exit: 0, summary: "끝" }, "K3 ★ 두 번째 읽기로 성공 — «사라짐» 오판 없음");
+  const { metrics: _m3, ...rest3 } = o3 ?? ({} as NonNullable<typeof o3>);
+  assert.deepEqual(rest3, { taskId: 103, ok: true, exit: 0, summary: "끝" }, "K3 ★ 두 번째 읽기로 성공 — «사라짐» 오판 없음");
 
   const d4 = mk(104, '{"type":"system"}\n' + endLine({ exit_status: "69", result: "exit-code" }), "lvly-task: 게이트웨이(https://acme.app.lvly.io)에 닿지 않는다\n");
   const o4 = await checkSandboxTask({ taskId: 104, taskDir: d4, harness: "claude" }, 4_000_000);
