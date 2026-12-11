@@ -50,7 +50,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 const HERE = path.resolve(import.meta.dirname, "..");
 const ROOT = process.env.SRC_ROOT || HERE;
 const out = mkdtempSync(path.join(tmpdir(), "app-ai-login-"));
-execFileSync(path.join(HERE, "node_modules/.bin/tsc"),
+execFileSync(path.join(HERE, "node_modules/typescript/bin/tsc"),
   [path.join(ROOT, "web/lib/app-ai-login.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
 const { appLoginRoute, readAppLoginBridge, readAppLoginReply, headlessWanted, runAppAiLogin, readAppLoginProgress, APP_LOGIN_STEP } = await import(path.join(out, "app-ai-login.js"));
