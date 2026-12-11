@@ -157,7 +157,7 @@ const recentDeliveries = livRecentMemo();
  * (#5060) 처음 설정의 연결 대화를 2턴 대상으로 묶는다 — 반영(me_welcome_apply)이 갈래를 connect 로 찍었고 아직 세션이 없을 때만.
  *  그 밖(갈래가 다르다 · 이미 묶였다 · 2턴이 이미 나갔다)은 건드리지 않는다. 실패해도 연결은 연 것이다(비치명 — 로그만).
  */
-async function markWelcomeSession(userId: string, sessionId: string): Promise<void> {
+export async function markWelcomeSession(userId: string, sessionId: string): Promise<void> {
   if (!userId || !sessionId) return;
   try {
     const { getLivProfile, appendLivProfile } = await import("../../org/store.js");
