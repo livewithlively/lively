@@ -1606,6 +1606,16 @@
   "input_hash": "1964b38072182cb5"
  },
  {
+  "name": "me_connect_open",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/open"
+  ],
+  "input_hash": "8af9b6ab2587a710"
+ },
+ {
   "name": "me_welcome_get",
   "scope": null,
   "mcp": false,

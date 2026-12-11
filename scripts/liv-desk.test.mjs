@@ -6,7 +6,7 @@
 //   W2 리브 세션인가: 이름들(id·기록 id·대화 id) 가운데 하나가 리브 id 와 같으면 참 · 리브 id 를 모르면(빈 값·null) 거짓 · 이름이 비어 있으면 거짓
 //      + 셸 배선: 프로젝트 없는 세션 화면이고 리브 세션이면 곁칸 맨 앞 «리브» 칸 · 켜짐 / 아니면 종전 그대로
 //   W3 물음 자리: 세션 대화창 입력칸 바로 위(liveDock)와 리브 화면 · 오른쪽 «리브» 칸은 한 줄만(물음 카드를 그리지 않는다)
-//   W4 연결 문: me_liv_open job:connect · 새로 열었으면 첫 지시를 먼저 그린다 · 못 넣었으면(delivered:false) 입력칸에 돌려 둔다
+//   W4 연결 문: 가져오기 문 me_connect_open(#5999 2026-12-12 — 종전 me_liv_open job:connect) · 리브 문(liv-open)은 새로 열었으면 첫 지시를 먼저 그린다 · 못 넣었으면(delivered:false) 입력칸에 돌려 둔다
 //   W5 리브 입구 스위치 켜짐(onboarding-single-flow.test E18 이 네 자리를 잰다)
 //   W6 외부 앱 상태 말: 여섯 값 + 그 밖(null·모름) → «확인하지 못했어요»
 //   W7 이름: 곁칸 livdesk = «리브»(pickable:false) · 옛 liv(프로젝트 대화) = «프로젝트 대화»
@@ -101,7 +101,9 @@ check(!/askCard|syncAskCards|secretAsk/.test(DESK), "W3 ★ 오른쪽 «리브»
 check(!/askCard|syncAskCards|secretAsk/.test(BOARD), "W3 리브 화면(단독)은 요청 카드를 그리지 않는다 — 로컬 AI 링크는 요청 화면(#/ask)으로 간다");
 check(/if \(board\) \{\s*const to = askHash\(\);/.test(MAIN_SRC), "W3 ★ 옛 로컬 AI 링크(#/liv?board=1)가 요청 화면으로 안 넘어간다 — 물음 카드가 없는 리브 화면에서 막힌다");
 
-check(/const r = await openLiv\(\{ job: 'connect', fromWelcome: !!o\.fromWelcome \}\);/.test(OWN), "W4 ★ 연결 문이 리브에게 맡기지 않는다");
+//  (#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다») 연결 문은 리브가 아니라 가져오기 세션에 맡긴다(me_connect_open) — 종전 «리브에게 맡긴다» 를 갈음한다.
+check(/const r = await openConnectRun\(\{ fromWelcome: !!o\.fromWelcome \}\);/.test(OWN) && /api\('\/api\/ui\/me\/connect\/open', \{ method: 'POST'/.test(OWN) && !/openLiv\(/.test(OWN),
+  "W4 ★ 연결 문이 가져오기 문(me_connect_open)으로 맡기지 않는다 — 리브 세션에 맡기면 멈춘 리브 세션에 말이 묻힌다");
 check(/if \(r\.created\) \{\s*rememberCreated\(r\.session\);\s*if \(r\.initialPrompt\) rememberFirstPrompt\(id, String\(r\.initialPrompt\)\);/.test(OPEN), "W4 새로 열었으면 첫 지시를 먼저 그린다");
 check(/\} else if \(r\.delivered === false && r\.text\) \{\s*if \(!putIntoSession\(\[id\], String\(r\.text\)\)\) rememberUnsentDraft\(id, String\(r\.text\)\);/.test(OPEN), "W4 ★ 못 넣은 말을 입력칸에 안 돌려 둔다(누른 일이 사라진다)");
 check(/rememberLivSessionId\(id\);/.test(OPEN), "W4 맡긴 세션을 리브 세션으로 기억한다(곧바로 그 화면을 리브 세션으로 그린다)");

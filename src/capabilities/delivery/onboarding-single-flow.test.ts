@@ -1,7 +1,7 @@
 // 처음 설정 단일화(#4970 PR2) — 반영의 관리 권한 가드 · 처음 설정 차례 · [연결할게요] 순서 · 리브 입구.
 //  사양·엣지 표: <스크래치패드>/spec-onboarding.md (PR2 의 E12~E18 — PR2 는 connect-session.test 에 있었다). PR3(#4970 «리브 = 세션 하나»)이
 //   따로 열던 연결 세션 문을 리브에게 일 맡기기(me_liv_open)로 합치면서 그 파일을 걷어, 처음 설정 쪽 행만 여기로 옮겼다(행 번호 그대로).
-//   바뀐 행: E17 의 마지막 줄(연결 문 = openLiv job:connect) · E18(리브 입구 스위치 — 이제 켜짐).
+//   바뀐 행: E17 의 마지막 줄(연결 문 = 가져오기 문 me_connect_open — #5999 2026-12-12, 종전 openLiv job:connect) · E18(리브 입구 스위치 — 이제 켜짐).
 //  실행: npm run build && node dist/capabilities/delivery/onboarding-single-flow.test.js
 //  ⚠ 반영(B)·화면(C)은 DB·브라우저가 필요해 소스 구조로 못박는다(레포 선례 — welcome.test W1~W7).
 import assert from "node:assert/strict";
@@ -82,11 +82,12 @@ await t("E17 [연결할게요] — 반영 성공 뒤에만 연결 세션 문 · 
   assert.match(FIN, /api\('\/api\/ui\/me\/welcome', \{ method: 'POST'/, "반영 문(POST /api/ui/me/welcome)을 안 부른다");
   //  승인받은 적 없는 분류(서랍)를 조용히 만들지 않는다 — 처음 설정은 서랍을 묻지 않으므로 보내지도 않는다(옛 onboarding-no-chat ③).
   assert.doesNotMatch(FIN, /drawers|stage:|job:/, "묻지 않은 서랍·용도·직무를 반영에 싣는다");
-  //  (PR3) 연결은 리브에게 맡긴다 — 리브 세션이 있으면 그 세션, 없으면 연결 말로 연다(me_liv_open job:connect).
+  //  (#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다») 연결은 리브가 아니라 가져오기 세션에 맡긴다(me_connect_open) — 리브 좌표의 세션이
+  //   멈춰 있으면 말이 숨은 입력칸에 묻혀 «가져오는 중» 만 떠 있었다. 종전(PR3)의 «리브에게 맡긴다» 단언을 갈음한다.
   const OWN = code(readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
-  assert.match(OWN, /const r = await openLiv\(\{ job: 'connect', fromWelcome: !!o\.fromWelcome \}\);/, "★ [연결할게요]가 리브에게 맡기지 않는다(연결이 리브와 다른 세션으로 갈린다)");
-  const OPEN = code(readFileSync(new URL("../../../web/v2/liv-open.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
-  assert.match(OPEN, /api\('\/api\/ui\/me\/liv\/open', \{ method: 'POST'/, "리브에게 일 맡기기 문을 안 부른다");
+  assert.match(OWN, /const r = await openConnectRun\(\{ fromWelcome: !!o\.fromWelcome \}\);/, "★ [연결할게요]가 가져오기 문으로 맡기지 않는다");
+  assert.match(OWN, /api\('\/api\/ui\/me\/connect\/open', \{ method: 'POST'/, "가져오기에 일 맡기기 문(POST /api/ui/me/connect/open)을 안 부른다");
+  assert.doesNotMatch(OWN, /openLiv\(|\/api\/ui\/me\/liv\/open/, "★ 연결 문이 아직 리브 세션에 맡긴다");
 });
 
 await t("E18 리브 진입점 세 자리가 한 스위치를 본다 — 켜짐 · 레일엔 [리브]가 없다(#5319)", () => {
