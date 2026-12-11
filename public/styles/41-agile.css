@@ -248,6 +248,8 @@
 .aj-page .aj-rv:hover{background:var(--hover)}
 .aj-page .aj-rv-t{padding:5px 8px 5px 4px;font-size:var(--fs-in);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all;min-height:34px}
 .aj-page .aj-rv.aj-done .aj-rv-t{color:var(--sub)}
+.aj-page .aj-rv-t{cursor:text}
+.aj-page .aj-rv .aj-rv-ed{display:block;width:100%;box-sizing:border-box;margin:0;padding:5px 8px 5px 4px;border:0;border-radius:6px;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--mint);font:inherit;font-size:var(--fs-in);line-height:1.6;color:var(--ink,inherit);resize:none;overflow:hidden;outline:0}
 .aj-page .aj-rv .aj-mini{align-self:center}
 .aj-page .aj-mini{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--muted);font-size:12.5px;font-weight:700;border-radius:6px;padding:3px 8px;cursor:pointer;white-space:nowrap;min-height:28px}
 .aj-page .aj-mini:hover{background:var(--mint-bg);color:var(--mint2)}
@@ -577,12 +579,14 @@
    내 회고: «오늘 스크럼» 판처럼 칸 머리는 검은 동그라미 글자(K · P · T), 세 칸을 가는 선으로 나눈다.
    팀 회고: 스크럼 팀 보기(요일별)의 판 그대로 — 칸 머리 줄 · 사람마다 옅은 띠 · 그 아래 세 칸.
    곁(앞 회고의 Try · 이 주기에 끝낸 일): 넓으면 오른쪽, 좁으면 내 회고 아래 두 칸. */
-.aj-page .aj-retro{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"mine" "side" "team";gap:24px;align-items:start}
+.aj-page .aj-retro{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"mine" "side";gap:24px;align-items:start}
 .aj-page #aj-retroMine{grid-area:mine;min-width:0}
 .aj-page #aj-retroTeam{grid-area:team;min-width:0}
 .aj-page .aj-retro>.aj-side{grid-area:side;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start}
+/* 팀 보기 — 팀 회고 한 장이 판 전체를 쓴다(쓰는 칸 · 곁은 숨는다). 원준 2026-12-11 */
+.aj-page .aj-retro.aj-rteam{display:block}
 @container aj (min-width:1400px){
-  .aj-page .aj-retro{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"mine side" "team side";column-gap:28px}
+  .aj-page .aj-retro{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"mine side";column-gap:28px}
   .aj-page .aj-retro>.aj-side{display:flex;flex-direction:column;align-items:stretch}
 }
 .aj-page .aj-c-grid.aj-c3{grid-template-columns:repeat(3,minmax(0,1fr))}
