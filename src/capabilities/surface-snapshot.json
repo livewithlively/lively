@@ -7165,5 +7165,15 @@
    "POST /api/ui/record/plan/import"
   ],
   "input_hash": "2a893c5bdbefc895"
+ },
+ {
+  "name": "scrum_slack_read",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/scrum/slack"
+  ],
+  "input_hash": "b74c47872785ce21"
  }
 ]

@@ -142,9 +142,6 @@ export function sessionPromptFor(x: Pick<PlanItem, 'id' | 'statement'> & { detai
     `\n이 세션의 프로젝트는 이 계획 항목에 이어져 있다 — 목적 · 붙은 실행 · 스크럼에 적힌 줄은 plan_item_get {id:${x.id}} 로 본다.`,
   ].join('');
 }
-/** 옮겨 온 기록의 원문 — 주소면 누를 수 있게(https 만), 아니면 출처 이름. */
-export const importedLink = (from: string | null | undefined): { href: string | null; label: string } | null =>
-  (from && from.trim() ? { href: /^https:\/\//.test(from.trim()) ? from.trim() : null, label: from.trim() } : null);
 
 /** 한 날의 끝낸 비율(윗줄만 센다 — 세부 항목은 그 일을 쪼갠 것이다). 줄이 없으면 null. */
 export function doneRatio(lines: readonly Line[]): number | null {
@@ -234,6 +231,84 @@ export function parseLines(text: string): Pasted[] {
     out.push({ t: s, l, d, head: cm ? null : headOf(s) });   // 슬랙 KPT 틀은 제목도 «• Keep — …» 처럼 글머리가 붙어 있다
   }
   return out;
+}
+
+// ── 슬랙에서 가져오기 — 슬랙 채널의 스크럼 글로 빈 날을 채운다(원준 2026-12-09 «빈거만 채우고 있는걸 수정하진 못하게») ──
+/** 서버(scrum_slack_read)가 돌려주는 글 하나 — day 는 스레드를 연 글의 날(워크스페이스 시간대). */
+export interface SlackMsg { ts: string; day: string; written_at: string; member: string | null; text: string; slack_user?: string }
+/** 슬랙 원문의 표기(사람 · 채널 · 주소 · &amp;)를 글로 푼다. */
+export function slackPlain(s: string): string {
+  return String(s || '')
+    .replace(/<@[UW][A-Z0-9]+\|([^>]+)>/g, '@$1').replace(/<@[UW][A-Z0-9]+>/g, '')
+    .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g, '#$1').replace(/<!(?:here|channel|everyone)[^>]*>/g, '')
+    .replace(/<((?:https?|mailto):[^|>]+)\|([^>]+)>/g, '$2').replace(/<((?:https?|mailto):[^>]+)>/g, '$1')
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+export interface ScrumPost { member: string; day: string; ts: string; written_at: string; prev: Pasted[]; today: Pasted[]; note: string }
+/** 슬랙 글 하나 → 스크럼(«오늘 할 일» 제목과 그 아래 줄이 있어야 스크럼이다). 들여쓰기는 제목이 아닌 줄 가운데 가장 얕은 것을 0 으로 잰다 — 줄마다 앞에 빈칸 하나를 둔 글이 통째로 세부 항목이 되지 않게. */
+export function scrumPostOf(text: string): { prev: Pasted[]; today: Pasted[]; note: string } | null {
+  const lines = slackPlain(text).replace(/\r\n?/g, '\n').split('\n');
+  const indOf = (l: string): number => (/^[ \t ]*/.exec(l)?.[0] ?? '').replace(/\t/g, '    ').length;
+  const body = lines.filter((l) => l.trim() && !headOf(cleanSlack(l.trim().replace(/^>\s?/, '').trim())));
+  const min = body.length ? Math.min(...body.map(indOf)) : 0;
+  const out = { prev: [] as Pasted[], today: [] as Pasted[], note: [] as string[] };
+  let sec: string | null = null;
+  for (const x of parseLines(lines.map((l) => (l.trim() ? l.slice(Math.min(min, indOf(l))) : l)).join('\n'))) {
+    if (x.head) { sec = x.head; continue; }
+    if (sec === 'done') out.prev.push(x); else if (sec === 'plan') out.today.push(x); else if (sec === 'note') out.note.push(x.t);
+  }
+  if (!out.today.length) return null;
+  for (const xs of [out.prev, out.today]) if (xs[0]?.l) xs[0] = { ...xs[0], l: 0 };
+  return { prev: out.prev, today: out.today, note: out.note.join('\n') };
+}
+/** 글들 → 사람 · 날마다 스크럼 글 하나(같은 날 둘이면 나중 글). 구성원과 이어지지 않은 사람의 글은 뺀다. */
+export function scrumPosts(msgs: readonly SlackMsg[]): ScrumPost[] {
+  const by = new Map<string, ScrumPost>();
+  for (const m of [...msgs].sort((a, b) => Number(a.ts) - Number(b.ts))) {
+    if (!m.member) continue;
+    const p = scrumPostOf(m.text);
+    if (p) by.set(`${m.member}|${m.day}`, { member: m.member, day: m.day, ts: m.ts, written_at: m.written_at, ...p });
+  }
+  return [...by.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.member.localeCompare(b.member)));
+}
+export interface SlackRow { owner: { member: string }; day: string; plan: Line[]; extra: Line[]; note_md?: string; written_at: string; ref: string }
+/**
+ * 빈 날을 채울 스크럼 — [from, to] 안의 날 가운데 그 사람의 스크럼이 아직 없는 날만(existing 이 null). 이미 있으면(빈 스크럼이라도) 건너뛰고 셈만 한다.
+ *  끝냄은 그 사람의 바로 다음 영업일 글의 «직전 영업일 한 일» 로 맞추고(한 줄은 가장 닮은 할 일 하나에만), 맞지 않은 줄은 계획 밖에 한 일로 둔다.
+ *  넘겨 온 날은 직전 영업일 스크럼(이번에 채울 것 · 이미 있던 것)의 안 끝낸 윗줄과 같은 일이면 단다.
+ */
+export function slackScrumRows(msgs: readonly SlackMsg[], existing: (member: string, day: string) => readonly Item[] | null, from: string, to: string, ref: (p: ScrumPost) => string):
+  { rows: SlackRow[]; skipped: Array<{ member: string; day: string }>; unknown: number } {
+  const posts = scrumPosts(msgs);
+  const made = new Map<string, Item[]>(), rows: SlackRow[] = [], skipped: Array<{ member: string; day: string }> = [];
+  const unknown = new Set(msgs.filter((m) => !m.member && scrumPostOf(m.text)).map((m) => m.slack_user ?? m.ts)).size;
+  for (const p of posts) {
+    if (p.day < from || p.day > to) continue;
+    if (existing(p.member, p.day) !== null) { skipped.push({ member: p.member, day: p.day }); continue; }
+    const plan: Item[] = p.today.map((x) => ({ t: x.t, l: x.l, d: x.d, c: null }));
+    const extra: Item[] = [];
+    //  끝냄 — 바로 다음 영업일 글만 이 날을 말한다(사이에 쓴 글이 없는 날을 건너뛰면 그 글의 «직전 영업일» 은 이 날이 아니다).
+    const nx = posts.find((q) => q.member === p.member && q.day > p.day);
+    if (nx && prevBusinessDay(nx.day) === p.day) {
+      const used = new Set<number>();
+      for (const x of nx.prev) {
+        let best = -1, score = SIM;
+        plan.forEach((it, i) => { if (used.has(i)) return; const s = simText(x.t, it.t); if (s >= score) { best = i; score = s; } });
+        if (best >= 0) { used.add(best); plan[best].d = true; } else extra.push({ t: x.t, l: extra.length ? x.l : 0, d: false, c: null });
+      }
+    }
+    //  넘겨 온 날 — 직전 영업일의 안 끝낸 윗줄(이번에 채운 줄이 먼저 · 없으면 이미 있던 줄).
+    const pd = prevBusinessDay(p.day), before = made.get(`${p.member}|${pd}`) ?? existing(p.member, pd) ?? [];
+    for (const it of plan) {
+      if (it.l) continue;
+      const hit = before.find((b) => !b.l && !b.d && simText(b.t, it.t) >= SIM);
+      if (hit) it.c = hit.c || pd;
+    }
+    made.set(`${p.member}|${p.day}`, plan);
+    const line = (x: Item): Line => ({ body: x.t, depth: x.l ? 1 : 0, ...(x.d ? { done: true } : {}), ...(x.c ? { first_day: x.c } : {}) });
+    rows.push({ owner: { member: p.member }, day: p.day, plan: plan.map(line), extra: extra.map(line), ...(p.note ? { note_md: p.note } : {}), written_at: p.written_at, ref: ref(p) });
+  }
+  return { rows, skipped, unknown };
 }
 
 // ── 슬랙에 붙여 넣을 글 — 보통 글(text)과 서식 글(html, 굵은 제목 · 글머리 목록) ──

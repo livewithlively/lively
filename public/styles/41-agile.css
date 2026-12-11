@@ -49,8 +49,6 @@
 .aj-page .aj-av.aj-agent { background: var(--ink); color: var(--card); }
 .aj-page .aj-av.aj-noone { background: var(--bg2); color: var(--faint); }
 .aj-page .aj-av.aj-noone svg { width: 13px; height: 13px; }
-.aj-page .aj-imp { display: inline-block; flex: none; font-size: 12px; font-weight: 600; line-height: 19px; color: var(--muted); background: var(--bg2); border-radius: 5px; padding: 0 6px; text-decoration: none; white-space: nowrap; }
-.aj-page a.aj-imp:hover { color: var(--blue); }
 .aj-page .aj-pi-badge { display: inline-block; max-width: 240px; margin-left: 8px; vertical-align: 1px; font-size: 12px; font-weight: 600; line-height: 19px; color: var(--violet); background: var(--violet-bg); border-radius: 5px; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .aj-page .aj-chip:disabled, .aj-page .aj-ib:disabled { opacity: .4; cursor: default; }
 .aj-page .aj-ib:disabled:hover { background: transparent; color: var(--muted); }
@@ -790,3 +788,15 @@
   .aj-page .aj-pl-db { padding: 4px 18px 20px; }
   .aj-page .aj-pl-df { padding: 12px 18px calc(12px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* 스크럼 · 슬랙에서 가져오기 카드(원준 2026-12-09) — 팀 보기 위에 한 장. 빈 날만 채운다 */
+.aj-page .aj-slk { margin: 0 0 16px; }
+.aj-page .aj-slk-row { display: flex; align-items: center; gap: 10px; margin: 8px 0 10px; }
+.aj-page .aj-slk-row label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.aj-page .aj-slk-row select { min-width: 220px; max-width: 100%; font: inherit; font-size: 14px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+.aj-page .aj-slk-msg { margin: 4px 0; font-size: 14px; color: var(--ink2); }
+.aj-page .aj-slk-msg.aj-err { color: var(--red); }
+.aj-page .aj-slk-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.aj-page .aj-slk-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; color: var(--ink2); }
+.aj-page .aj-slk-note { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.aj-page .aj-slk-acts { display: flex; gap: 8px; margin-top: 12px; }

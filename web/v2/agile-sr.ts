@@ -15,8 +15,8 @@ import { api, loadPeopleAvatars, personDisplayName, personFace, state, toast as 
 import { onPeopleChanged } from '../lib/avatar.js';
 import {
   C_SIM, KPT_SECS, SIM,
-  addDays, bizBetween, importedLink, itemOfLine, linesOfItems, mondayOf, parseLines, prevBusinessDay, retroSlackHtml, retroSlackText, scrumParts, scrumSlackHtml, scrumSlackText, simText, weekDays,
-  type Cycle,
+  addDays, bizBetween, itemOfLine, linesOfItems, mondayOf, parseLines, prevBusinessDay, retroSlackHtml, retroSlackText, scrumParts, scrumSlackHtml, scrumSlackText, simText, slackScrumRows, weekDays,
+  type Cycle, type SlackMsg,
 } from '../lib/agile-model.js';
 
 
@@ -729,6 +729,10 @@ function toggleScrumItem(m?: any, day?: any, sec?: any, n?: any) {
   saveScrum(day, f);
   renderSoon();
 }
+/** 팀 보기의 할 일 동그라미 — 내 줄이면 눌러서 끝냄을 바꾸고, 남의 줄이면 null(그림으로만 그린다). */
+function ownToggle(m: string, day: string): ((n: number) => void) | null {
+  return isMe(m) ? function (n: number) { toggleScrumItem(m, day, 'plan', n); } : null;
+}
 function removeScrumItem(m?: any, day?: any, sec?: any, n?: any) {
   if (!isMe(m)) return;
   var ed = sec === 'plan' ? linkedPlanEditor(day) : (compose && sec === 'extra' ? (compose.pd === day ? compose.extra : compose.day === day ? compose.todayExtra : null) : null);
@@ -769,7 +773,7 @@ function carryToToday(list?: any, fromDay?: any) {
 function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   var r = scrumOf(m, day), it = parseItems(r && r[sec])[n]; if (!it) return null;
   var own = isMe(m), write = own && S.mode === 'mine', out: any = [];
-  if (write && sec === 'plan') out.push({ label: it.d ? '끝냄 취소' : '끝냄 표시', run: function () { toggleScrumItem(m, day, sec, n); } });
+  if (own && sec === 'plan') out.push({ label: it.d ? '끝냄 취소' : '끝냄 표시', run: function () { toggleScrumItem(m, day, sec, n); } });
   if (write && sec === 'plan' && !it.d && day < todayKey()) out.push({ label: '오늘 할 일로 넘기기', run: function () { carryToToday([it], day); } });
   if (!own) out.push({ label: '내 오늘 할 일에 넣기', run: function () { carryToToday([{ t: it.t, l: 0, c: null }], null); } });
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
@@ -1189,13 +1193,14 @@ function boardCell(m?: any, d?: any, flow?: any, t?: any) {
     if (isMe(m) && d === planDay()) c.appendChild(h('button', { type: 'button', class: 'chip', onclick: function () { editDay(d); } }, '스크럼 쓰기'));
     return c;
   }
-  var e = r, head = h('div', { class: 'wk-ch' }, who, e && e.imported_from ? importedMark(e.imported_from, shortName(m) + '의 ' + mdw(d) + ' 스크럼') : null);
+  var head = h('div', { class: 'wk-ch' }, who);
   if (plan.length) head.appendChild(progEl(plan));
   if (r && r.written_at && plan.length) head.appendChild(h('span', { class: 'pc-time', title: '처음 쓴 시각입니다.' }, hhmm(r.written_at)));
   head.appendChild(h('span', { class: 'grow' }));
   head.appendChild(moreBtn(shortName(m) + ' ' + mdw(d) + ' 메뉴'));
   c.appendChild(head);
-  if (plan.length) c.appendChild(itemList(plan, { m: m, day: d, sec: 'plan', mark: 'status', fold: true, flow: flow }));
+  // 내 줄은 동그라미를 눌러 끝냄을 바꾼다(남의 줄은 보기만 — 원준 2026-12-09 «내 줄은 눌러서 체크되게»)
+  if (plan.length) c.appendChild(itemList(plan, { m: m, day: d, sec: 'plan', mark: 'status', fold: true, flow: flow, toggle: ownToggle(m, d) }));
   if (S.showExtra && ex.length) c.appendChild(h('div', { class: 'wk-x' }, h('div', { class: 'wk-xt' }, '계획에 없이 한 일'), itemList(ex, { m: m, day: d, sec: 'extra', mark: 'tick', fold: true })));
   if (note) c.appendChild(h('div', { class: 'wk-note', title: note }, note));
   return c;
@@ -1363,7 +1368,7 @@ function dayBlock(m?: any, d?: any) {
     return b;
   }
   if (done.length) b.appendChild(h('div', { class: 'db-sec', 'data-sec': 'done' }, h('div', { class: 'db-t' }, '직전 영업일 한 일', h('span', null, mdw(pd))), itemList(done, { m: m, day: pd, sec: 'done', kind: 'x', mark: 'tick', fold: true })));
-  if (plan.length) b.appendChild(h('div', { class: 'db-sec', 'data-sec': 'plan' }, h('div', { class: 'db-t' }, d === t ? '오늘 할 일' : '할 일'), itemList(plan, { m: m, day: d, sec: 'plan', mark: 'status', fold: true })));
+  if (plan.length) b.appendChild(h('div', { class: 'db-sec', 'data-sec': 'plan' }, h('div', { class: 'db-t' }, d === t ? '오늘 할 일' : '할 일'), itemList(plan, { m: m, day: d, sec: 'plan', mark: 'status', fold: true, toggle: ownToggle(m, d) })));
   var ex = parseItems(r && r.extra);
   if (S.showExtra && ex.length) b.appendChild(h('div', { class: 'db-sec xsec', 'data-sec': 'extra' }, h('div', { class: 'db-t' }, '계획에 없이 한 일'), itemList(ex, { m: m, day: d, sec: 'extra', mark: 'tick', fold: true })));
   if (note) b.appendChild(h('div', { class: 'note' }, h('b', null, '메모'), note));
@@ -1481,6 +1486,7 @@ var S: any = {
   prev: null,          // 앞 회고({cycle, authors:[{author, tries}]})
   doneItems: [],       // 이 주기에 끝낸 계획 항목
   myItems: [], myItemsDay: null, itemNames: {},
+  slack: null,         // 슬랙에서 가져오기 카드({ch, chs, busy, err, plan}) — 닫혀 있으면 null
 };
 /** 지금 붙어 있는 페이지 · 그 페이지를 품은 셸 칸 · 계획을 그리는 쪽(agile.ts) · 주소의 물음표 뒤. */
 var P: any = { page: null, center: null, hooks: null, params: null, applied: {} };
@@ -1561,13 +1567,6 @@ function members(): string[] {
   return out;
 }
 function noteOwner(o: any): void { if (o && o.id) S.owners[String(o.id)] = o; }
-/** 옮겨 온 기록(관리자가 슬랙 스레드 등에서 옮겨 적은 것)의 표 — 원문 주소면 그리로 간다. */
-function importedMark(from: string | null | undefined, what: string): any {
-  var l = importedLink(from);
-  if (!l) return null;
-  var title = what + ' — ' + l.label + ' 에서 옮겨 온 기록이에요';
-  return l.href ? h('a', { class: 'imp', href: l.href, target: '_blank', rel: 'noopener noreferrer', title: title }, '옮겨 옴') : h('span', { class: 'imp', title: title }, '옮겨 옴');
-}
 
 // ───────── 쓰기 — 묶어 둔 고침을 코어 기록에 보낸다(scrum_write · retro_write)
 const post = (path: string, body: Record<string, unknown>): Promise<any> => api(path, { method: 'POST', body: JSON.stringify(body) });
@@ -1870,7 +1869,7 @@ function renderRetroTeam(): void {
   wrote.forEach(function (m, pi) {
     var a = retroOf(m, key);
     grid.appendChild(h('div', { class: 'wk-p', 'data-menu': 'rc', 'data-m': m, 'data-week': key, 'aria-label': shortName(m) + ' 회고' },
-      h('div', { class: 'wk-pin' }, person(m), importedMark(a.imported_from, shortName(m) + '의 회고'),
+      h('div', { class: 'wk-pin' }, person(m),
         h('span', { class: 'wk-ps' }, KPT.map(function (k: any) { return k[1] + ' ' + parseItems(a[k[0]]).filter(function (x) { return !x.l; }).length; }).join(' · '))),
       moreBtn(shortName(m) + ' 회고 메뉴')));
     KPT.forEach(function (k: any, ci: number) {
@@ -1964,6 +1963,90 @@ function buildPage(): any {
   page.appendChild(main);
   return page;
 }
+// ───────── 슬랙에서 가져오기 — 보는 주의 빈 날만 슬랙 채널의 스크럼 글로 채운다. 이미 적힌 날은 건드리지 않는다(원준 2026-12-09 «빈거만 채우고 있는걸 수정하진 못하게»).
+//  슬랙은 누른 사람의 슬랙 연결로 읽고(서버 scrum_slack_read), 줄 나누기 · 끝냄 · 넘겨 온 날은 slackScrumRows 가 맞추고, 적기는 옮겨 적기(replace 없이 — 이미 있는 날은 서버가 건너뛴다)가 한다.
+var SLACK_CH_KEY = 'aj.slackChannel';
+/** [채울 첫날, 채울 끝날, 읽을 끝날] — 끝냄을 맞추려고 다음 주 월요일 글까지 읽는다(오늘을 넘지 않는다). */
+function slackRange(): [string, string, string] {
+  var t = todayKey(), end = addDays(S.week, 6), next = addDays(S.week, 7);
+  return [S.week, end < t ? end : t, next < t ? next : t];
+}
+function errText(e: any): string { return String((e && e.message) || e || '알 수 없는 오류'); }
+function openSlack(): void {
+  var s: any = S.slack = { ch: null, chs: null, busy: '슬랙 채널을 불러오고 있습니다.', err: null, plan: null };
+  renderSlack(); renderBar();
+  api('/api/ui/record/scrum/slack').then(function (b: any) {
+    if (S.slack !== s) return;
+    var chs = (b && b.channels) || [], saved: string | null = null;
+    try { saved = localStorage.getItem(SLACK_CH_KEY); } catch (x) { /* 저장소 없음 */ }
+    var pick = chs.find(function (c: any) { return c.id === saved; }) || chs.find(function (c: any) { return /애자일|스크럼|scrum|standup|agile/i.test(c.name); }) || null;
+    s.chs = chs; s.ch = pick ? pick.id : null; s.busy = null;
+    if (pick) previewSlack(); else renderSlack();
+  }).catch(function (e: any) { if (S.slack !== s) return; s.busy = null; s.err = errText(e); renderSlack(); });
+}
+function previewSlack(): void {
+  var s = S.slack; if (!s || !s.ch) { renderSlack(); return; }
+  var r = slackRange(), ch = s.ch, week = S.week;
+  s.busy = '슬랙 글을 읽고 있습니다.'; s.err = null; s.plan = null; renderSlack();
+  api(`/api/ui/record/scrum/slack?channel=${encodeURIComponent(ch)}&from=${r[0]}&to=${r[2]}`).then(function (b: any) {
+    if (S.slack !== s || s.ch !== ch || S.week !== week) return;
+    var name = ((s.chs || []).find(function (c: any) { return c.id === ch; }) || {}).name || ch;
+    var res = slackScrumRows((b && b.messages) || [] as SlackMsg[], function (m: string, d: string) { var row = scrumOf(m, d); return row ? parseItems(row.plan) : null; },
+      r[0], r[1], function (p: any) { return '슬랙 #' + name + ' · 글 ' + p.ts; });
+    s.plan = { rows: res.rows, skipped: res.skipped, unknown: res.unknown, truncated: !!(b && b.truncated), name: name, week: week };
+    s.busy = null; renderSlack();
+  }).catch(function (e: any) { if (S.slack !== s) return; s.busy = null; s.err = errText(e); renderSlack(); });
+}
+function fillSlack(): void {
+  var s = S.slack, pl = s && s.plan; if (!pl || !pl.rows.length || s.busy) return;
+  s.busy = '채우고 있습니다.'; renderSlack();
+  post('/api/ui/record/plan/import', { source: '슬랙 #' + pl.name, scrum: pl.rows, op_key: 'slack-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) }).then(function (b: any) {
+    var made = (b && b.scrum && b.scrum.created) || 0, kept = (b && b.scrum && b.scrum.skipped && b.scrum.skipped.length) || 0;
+    try { localStorage.setItem(SLACK_CH_KEY, s.ch); } catch (x) { /* 저장소 없음 */ }
+    if (S.slack === s) S.slack = null;
+    renderSlack(); renderBar(); refreshSoon(0);
+    toast('슬랙에서 ' + made + '개 날을 채웠습니다.' + (kept ? ' 그사이 적힌 ' + kept + '개는 그대로 두었습니다.' : ''));
+  }).catch(function (e: any) { if (S.slack !== s) return; s.busy = null; s.err = errText(e); renderSlack(); });
+}
+function renderSlack(): void {
+  var slot = $('#aj-slackSlot'); if (!slot) return;
+  var s = S.slack; slot.textContent = '';
+  slot.hidden = !s || S.tab !== 'scrum' || S.mode !== 'team';
+  if (!s) return;
+  if (s.plan && s.plan.week !== S.week && !s.busy) { previewSlack(); return; }   // 주를 옮겼으면 그 주를 다시 읽는다
+  var r = slackRange();
+  var card = h('section', { class: 'card scard slk', 'aria-label': '슬랙에서 가져오기' },
+    h('h3', null, '슬랙에서 가져오기', h('span', null, md(r[0]) + ' – ' + md(r[1]) + ' · 빈 날만 채우고, 이미 적힌 날은 건드리지 않습니다')));
+  if (s.chs) {
+    card.appendChild(h('div', { class: 'slk-row' }, h('label', { for: 'aj-slkCh' }, '채널'),
+      h('select', { id: 'slkCh', disabled: !!s.busy, onchange: function (e: any) { s.ch = e.target.value || null; previewSlack(); } },
+        h('option', { value: '' }, s.chs.length ? '채널을 고르세요' : '읽을 수 있는 채널이 없습니다'),
+        s.chs.map(function (c: any) { return h('option', { value: c.id, selected: c.id === s.ch }, '#' + c.name); }))));
+  }
+  var pl = s.plan;
+  if (s.busy) card.appendChild(h('p', { class: 'slk-msg' }, s.busy));
+  else if (s.err) card.appendChild(h('p', { class: 'slk-msg err', role: 'alert' }, s.err));
+  else if (pl) {
+    var by: any = {};
+    pl.rows.forEach(function (x: any) { (by[x.owner.member] = by[x.owner.member] || []).push(x); });
+    var who = Object.keys(by);
+    card.appendChild(h('p', { class: 'slk-msg' }, pl.rows.length ? '#' + pl.name + ' 의 스크럼 글로 빈 날 ' + pl.rows.length + '개를 채웁니다.' : '#' + pl.name + ' 에서 채울 빈 날을 찾지 못했습니다.'));
+    if (who.length) card.appendChild(h('ul', { class: 'slk-list' }, who.map(function (m: string) {
+      return h('li', null, person(m), h('span', null, by[m].map(function (x: any) { return mdw(x.day) + ' 할 일 ' + x.plan.length + '개' + (x.plan.some(function (l: any) { return l.done; }) ? '(끝냄 ' + x.plan.filter(function (l: any) { return l.done; }).length + ')' : ''); }).join(' · ')));
+    })));
+    var notes: string[] = [];
+    if (pl.skipped.length) notes.push('이미 적힌 ' + pl.skipped.length + '개 날은 그대로 둡니다.');
+    if (pl.unknown) notes.push('구성원과 이어지지 않은 슬랙 사람 ' + pl.unknown + '명의 글은 뺐습니다.');
+    if (pl.truncated) notes.push('글이 많아 앞부분만 읽었습니다.');
+    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 «직전 영업일 한 일» 로 맞춥니다.');
+    if (notes.length) card.appendChild(h('p', { class: 'slk-note' }, notes.join(' ')));
+  }
+  var n = pl && !s.busy && !s.err ? pl.rows.length : 0;
+  card.appendChild(h('div', { class: 'slk-acts' },
+    h('button', { type: 'button', class: 'chip primary', disabled: !n, onclick: fillSlack }, n ? '빈 날 ' + n + '개 채우기' : '채울 빈 날 없음'),
+    h('button', { type: 'button', class: 'chip', onclick: function () { S.slack = null; renderSlack(); renderBar(); } }, '닫기')));
+  slot.appendChild(card);
+}
 function renderAll(): void {
   if (!S.me || !P.page) return;
   var t0 = todayKey();
@@ -1974,6 +2057,7 @@ function renderAll(): void {
     view.appendChild(h('div', { class: 'bar', id: 'bar' }));
     view.appendChild(h('div', { id: 'planView' }));
     view.appendChild(h('div', { id: 'scrumView' },
+      h('div', { id: 'slackSlot', hidden: true }),
       h('div', { id: 'scrumTeam' }),
       h('div', { class: 'write', id: 'scrumWrite' }, h('div', { id: 'composeSlot' }), h('aside', { class: 'side', id: 'writeSide', 'aria-label': '내 한 주' }))));
     view.appendChild(h('div', { class: 'retro', id: 'retroView' },
@@ -1993,6 +2077,7 @@ function renderAll(): void {
   $('#aj-scrumTeam').hidden = !reading; $('#aj-scrumWrite').hidden = reading;
   view.classList.toggle('aj-doc', scrum && !reading);
   renderBar();
+  renderSlack();
   if (scrum) { if (reading) renderTeam(); else { ensureCompose(); loadMyItems(compose.day); renderWriteSide(); } }
   else { ensureRetroEditor(); renderRetroTeam(); renderRetroSide(); }
   updateNudges();
@@ -2020,6 +2105,8 @@ function renderBar(): void {
   if (scrum && S.mode === 'team') tools.appendChild(seg('팀 보기 꼴', [['days', '요일별'], ['thread', '일 이어 보기']], S.tview, function (v: string) { S.tview = v; S.day = null; savePrefs(); renderAll(); }, 'sm tview'));
   if (scrum && S.mode === 'team') tools.appendChild(h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(S.showExtra), title: '계획에 없이 한 일을 보이거나 숨깁니다.',
     onclick: function () { S.showExtra = !S.showExtra; savePrefs(); renderAll(); } }, h('i'), '계획 밖에 한 일'));
+  if (scrum && S.mode === 'team') tools.appendChild(h('button', { type: 'button', class: 'chip', 'aria-expanded': String(!!S.slack), title: '슬랙 채널의 스크럼 글로 이 주의 빈 날을 채웁니다. 이미 적힌 날은 건드리지 않습니다.',
+    onclick: function () { if (S.slack) { S.slack = null; renderSlack(); renderBar(); } else openSlack(); } }, '슬랙에서 가져오기'));
   if (tools.firstChild) bar.appendChild(tools);
 }
 function weekNav(): any {
