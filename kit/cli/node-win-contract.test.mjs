@@ -491,11 +491,28 @@ t("M1 decodeConsoleText — utf8 그대로 · cp949 는 euc-kr 로 복원 · 못
     const w = ai.slice(ai.indexOf('if (process.platform === "win32")'));
     assert.match(w.slice(0, 700), /run\(winInstallArgv\(\)\);[\s\S]{0,80}resolveTmux\(\)/, "winget 뒤에 찾아지는지 보지 않는다(이미 설치됨 · 비-0 종료를 실패로 읽는다)");
   });
+  t("P12 envWithPath — 대소문자가 다른 path 키(Path)를 지우고 PATH 하나만 남긴다 · 다른 키는 그대로 · 원본 불변", () => {
+    const f = need(mod.envWithPath, "envWithPath");
+    const src = { Path: "C:\\old", SystemRoot: "C:\\Windows", path: "x", HOME: "h" };
+    const out = f(src, "C:\\new;C:\\old");
+    assert.deepEqual(Object.keys(out).filter((k) => /^path$/i.test(k)), ["PATH"], "path 키가 둘 이상 남는다");
+    assert.equal(out.PATH, "C:\\new;C:\\old");
+    assert.equal(out.SystemRoot, "C:\\Windows"); assert.equal(out.HOME, "h");
+    assert.equal(src.Path, "C:\\old", "원본 env 를 바꿨다");
+    assert.deepEqual(f(undefined, "p"), { PATH: "p" });
+  });
+  t("P13 배선 — 레지스트리 PATH 로 다시 찾을 때 envWithPath 를 쓴다(그냥 펼쳐 덮지 않는다)", () => {
+    const src = readFileSync(new URL("./cmd-node.mjs", import.meta.url), "utf8");
+    const rt = src.slice(src.indexOf("function resolveTmux("), src.indexOf("async function ensureTmux("));
+    assert.match(rt, /env: envWithPath\(process\.env, envPath\)/);
+    assert.ok(!/\.\.\.process\.env, PATH:/.test(rt), "Path · PATH 가 둘 다 남는 꼴이다");
+  });
   //  실물(Windows 러너만) — 진짜 폴더를 만들고 진짜 fs 로 찾는다. 경로 조립 · readdir 가 Windows 에서 맞물리는지.
   if (process.platform === "win32") {
     const fs = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { join: pj } = await import("node:path");
+    const require_cp = await import("node:child_process");
     t("P11 (win32 실물) Packages 에만 깔린 psmux 를 진짜 파일 시스템에서 찾는다", () => {
       const root = fs.mkdtempSync(pj(tmpdir(), "lv-6095-"));
       try {
@@ -505,6 +522,17 @@ t("M1 decodeConsoleText — utf8 그대로 · cp949 는 euc-kr 로 복원 · 못
         const exe = pj(dir, "psmux.exe"); fs.writeFileSync(exe, "");
         const got = need(findMux, "findMux")({ platform: "win32", env: { LOCALAPPDATA: local, USERPROFILE: home, ProgramFiles: pf }, exists: fs.existsSync, readdir: fs.readdirSync });
         assert.equal(String(got).toLowerCase(), exe.toLowerCase());
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    t("P14 (win32 실물) envWithPath 로 준 PATH 의 폴더에서 where 가 psmux.exe 를 찾는다(옛 Path 가 이기지 않는다)", () => {
+      const { execFileSync } = require_cp;
+      const root = fs.mkdtempSync(pj(tmpdir(), "lv-6095w-"));
+      try {
+        const dir = pj(root, "fresh"); fs.mkdirSync(dir, { recursive: true });
+        const exe = pj(dir, "psmux.exe"); fs.writeFileSync(exe, "");
+        const base = { ...process.env, Path: pj(root, "empty") };   // 옛 PATH 자리에 psmux 없는 폴더
+        const out = execFileSync("where", ["psmux.exe"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: mod.envWithPath(base, `${dir};${process.env.SystemRoot}\\System32`) });
+        assert.equal(out.split(/\r?\n/)[0].trim().toLowerCase(), exe.toLowerCase());
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
     });
   }

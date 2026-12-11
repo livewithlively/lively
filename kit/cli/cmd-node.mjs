@@ -136,7 +136,8 @@ export function muxCandidates(platform = process.platform, env = process.env) {
 //   에만 있었고 `WinGet\Links\psmux.exe` 는 없었다. 설치 직후 그 프로세스의 PATH 는 옛것이라 where 로도 못 찾는다 →
 //   «psmux 설치 실패» 로 노드 등록 전에 멈췄다(앱은 매번 같은 확인 창만 다시 띄웠고 세션은 중앙에서 떴다).
 //  폴더 이름 뒤쪽(`_<소스 이름>_<게시자 해시>`)은 소스마다 달라 고정할 수 없다 — 앞부분 `marlocarlo.psmux_` 로 고른다
-//   (winInstallArgv 의 id 와 같은 값. `psmux.TerminalMap` 같은 다른 패키지를 고르지 않는다).
+//   (winInstallArgv 의 id 와 같은 값. `psmux.TerminalMap` 같은 다른 패키지를 고르지 않는다). winget 은 패키지마다 폴더를 하나 두므로
+//   여럿일 일은 드물다 — 여럿이면 이름 순 첫 것이다(최신을 고르지 않는다).
 //  readdir 를 주입받는 이유는 muxCandidates 와 같다(#1510 §5) — mac/linux CI 에서도 Windows 배치를 시험한다.
 export function wingetMuxPaths(env = process.env, readdir = readdirSync) {
   const h = env.LIVELY_HOME || env.USERPROFILE || env.HOME || "";
@@ -155,6 +156,17 @@ export function wingetMuxPaths(env = process.env, readdir = readdirSync) {
   return out.sort();
 }
 
+/**
+ * env 를 복사해 PATH 만 바꾼다(#6095 리뷰). Windows 의 process.env 는 키 대소문자를 그대로 두어 보통 `Path` 다 —
+ *  `{ ...env, PATH }` 로 덮으면 `Path`(옛 값)와 `PATH`(새 값)가 둘 다 남고, 어느 쪽이 자식에게 가는지는 Node 내부 순서에 달린다.
+ *  그래서 대소문자 무시로 path 키를 전부 지운 뒤 `PATH` 하나만 넣는다.
+ */
+export function envWithPath(env, path) {
+  const out = {};
+  for (const [k, v] of Object.entries(env || {})) { if (!/^path$/i.test(k)) out[k] = v; }
+  out.PATH = path;
+  return out;
+}
 /** 정해 둔 자리 → winget 패키지 폴더 순으로 처음 있는 psmux/tmux. 없으면 null. fs 를 주입받는다(시험 seam). */
 export function findMux({ platform = process.platform, env = process.env, exists = existsSync, readdir = readdirSync } = {}) {
   for (const c of muxCandidates(platform, env)) { if (exists(c)) return c; }
@@ -177,12 +189,13 @@ function resolveTmux() {
     //   레지스트리에만 바뀌고 이미 떠 있던 프로세스(데스크톱 앱 → 이 CLI)는 옛 PATH 를 물려받아 못 찾는다.
     const whereIn = (envPath) => {
       try {
-        const out = execFileSync("where", [MUX_EXE], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], ...(envPath ? { env: { ...process.env, PATH: envPath } } : {}) });
+        const out = execFileSync("where", [MUX_EXE], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], ...(envPath ? { env: envWithPath(process.env, envPath) } : {}) });
         const first = out.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
         return first && existsSync(first) ? first : null;
       } catch { return null; }   // PATH 에 없음
     };
-    const hit = whereIn(null) || whereIn(bakedNodePath());
+    let hit = whereIn(null);
+    if (!hit) { const fresh = bakedNodePath(); if (fresh && fresh !== (process.env.PATH || "")) hit = whereIn(fresh); }   // 같으면 다시 볼 까닭이 없다
     if (hit) return hit;
   } else {
     try { const p = execFileSync("sh", ["-c", "command -v tmux"], { encoding: "utf8" }).trim(); if (p) return p; } catch { /* not on PATH */ }

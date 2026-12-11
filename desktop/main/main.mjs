@@ -2387,8 +2387,9 @@ function reportAutoToolFail(r) {
   const spec = autoToolFailSpec(r);
   if (!spec) return;
   appendSetupLog("이 PC 설정", spec.reason);
-  webProgress(progressOfError(spec.reason));
-  if (!appWin || appWin.isDestroyed()) return;
+  //  진행 줄은 applySetup 이 그 줄의 실패로 이미 보냈다 — 여기서 또 보내면 같은 실패가 두 번 보인다.
+  //  창은 사람이 보고 있을 때만 — 설치는 몇 분 걸려 그사이 창을 숨기거나 내렸을 수 있다(숨은 창에 붙은 알림을 띄우지 않는다). 기록은 늘 남는다.
+  if (!appWin || appWin.isDestroyed() || !appWinVisible() || appWin.isMinimized()) return;
   const { reason: _r, ...box } = spec;
   void dialog.showMessageBox(appWin, box).catch(() => { /* 창을 못 띄워도 기록은 남았다 */ });
 }

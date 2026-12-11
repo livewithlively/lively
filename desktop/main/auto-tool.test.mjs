@@ -460,7 +460,7 @@ test("E5 ★ (#6066 격리 리뷰) 그 곳 표식의 수명 — 첫 입장이 �
 //    F1 실패(ran · !ok) → 알림 창 · 사유를 그대로 · 다시 할 곳을 말한다      F2 성공 · 안 돎(묻지 않음 · 취소) · 빈 답 → null(창 없음)
 //    F3 ★ 새로 들인 값이 빈 때 — 사유가 비었다 · 문자열이 아니다 → 빈 창이 아니라 «확인하지 못했다»
 //    F4 사유의 토큰 꼴은 가린다(창 · 기록 둘 다)                              F5 기록 한 줄 — 시각 · 무엇 · 사유(줄바꿈은 한 줄로) · 잘못된 시각
-//    F6 배선 — 입장 직후 kick 의 결과를 받아 기록 · 진행 줄 · 창 / 설정 칸 동작 실패도 기록 / 켜기 · 끄기 뒤 «내 컴퓨터» 목록을 다시 읽는다
+//    F6 배선 — 입장 직후 kick 의 결과를 받아 기록(늘) · 창(보일 때만) / 설정 칸 동작 실패도 기록 / 켜기 · 끄기 뒤 «내 컴퓨터» 목록을 다시 읽는다
 test("F1 실패한 이 PC 설정 → 알림 창에 사유와 다시 할 곳", () => {
   const why = "psmux(윈도우용 tmux) 자동 설치에 실패했습니다.";
   const spec = autoToolFailSpec({ ran: true, ok: false, error: why });
@@ -502,8 +502,9 @@ test("F6 배선 — 결과를 버리지 않는다 · 설정 칸 실패도 기록
   const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
   const rep = main.slice(main.indexOf("function reportAutoToolFail("), main.indexOf("function appendSetupLog("));
   assert.ok(rep.length > 0, "reportAutoToolFail 이 없다");
-  const a = rep.indexOf("autoToolFailSpec(r)"), l = rep.indexOf("appendSetupLog("), w = rep.indexOf("webProgress(progressOfError("), d = rep.indexOf("dialog.showMessageBox(appWin");
-  assert.ok(a >= 0 && l > a && w > a && d > l, "판정 → 기록 · 진행 줄 → 창 순서가 아니다");
+  const a = rep.indexOf("autoToolFailSpec(r)"), l = rep.indexOf("appendSetupLog("), v = rep.indexOf("appWinVisible()"), d = rep.indexOf("dialog.showMessageBox(appWin");
+  assert.ok(a >= 0 && l > a && v > l && d > v, "판정 → 기록(늘) → 창이 보일 때만 알림 순서가 아니다");
+  assert.ok(!rep.includes("webProgress("), "applySetup 이 이미 보낸 실패 줄을 또 보낸다");
   assert.match(main, /const SETUP_LOG_FILE = join\(LIVELY_DIR, "logs", "desktop-setup\.log"\);/);
   const run = main.slice(main.indexOf("async function computerRun("), main.indexOf("async function computerRun(") + 900);
   assert.equal(run.split("appendSetupLog(name").length - 1, 2, "설정 칸 동작의 실패(답 · 던짐)를 둘 다 기록하지 않는다");
