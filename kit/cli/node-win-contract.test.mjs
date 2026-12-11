@@ -530,7 +530,8 @@ t("M1 decodeConsoleText — utf8 그대로 · cp949 는 euc-kr 로 복원 · 못
       try {
         const dir = pj(root, "fresh"); fs.mkdirSync(dir, { recursive: true });
         const exe = pj(dir, "psmux.exe"); fs.writeFileSync(exe, "");
-        const base = { ...process.env, Path: pj(root, "empty") };   // 옛 PATH 자리에 psmux 없는 폴더
+        //  옛 PATH 자리에 psmux 없는 폴더. 실 env 를 통째로 넘기지 않는다(시험 격리 R6) — where 에 필요한 SystemRoot 만.
+        const base = { SystemRoot: process.env.SystemRoot, Path: pj(root, "empty") };
         const out = execFileSync("where", ["psmux.exe"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: mod.envWithPath(base, `${dir};${process.env.SystemRoot}\\System32`) });
         assert.equal(out.split(/\r?\n/)[0].trim().toLowerCase(), exe.toLowerCase());
       } finally { fs.rmSync(root, { recursive: true, force: true }); }
