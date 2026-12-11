@@ -1866,19 +1866,22 @@ const loginEscapeToken = ({ flagToken = "", envToken = "", fileToken = "", isInt
 //  ⚠ 한계는 그대로다 — global 은 **새 pane** 에만 물려진다. 이미 떠 있는 pane 과 그 안의 MCP·codex 는
 //   자기가 물려받은 env 를 계속 쓴다(그래서 아래 '이 셸은 못 고친다' 경고는 남는다).
 //
-//  ★ 안전선 셋 — 이 함수는 **이미 있는 값을 고치기만** 한다.
+//  ★ 안전선 넷 — 이 함수는 **이미 있는 값을 고치기만** 한다.
 //   ① 매니지드 박스 pane(LIVELY_SESSION_ID=box-*)에선 **아무것도 안 한다**. 그 tmux 서버는 멤버들이
 //      공유하고, 신원은 sessions.ts 가 pane 마다 세션스코프 `-e` 로 심는 게 정본이다(global 은 세션 간
 //      누수라고 거기 명시돼 있다) — 여기서 global 에 쓰면 로그인한 사람 토큰이 남의 새 pane 에 샌다.
 //   ② tmux 서버가 안 떠 있으면 건드리지 않는다(없는 서버를 새로 띄우지 않는다).
 //   ③ **전역에 그 변수가 이미 있을 때만** 덮는다. 없던 변수를 새로 심지 않는다 — 설치기가 심어 둔 값을
 //      최신으로 되돌리는 '수리'이지, 노출면을 넓히는 게 아니다.
-//  판정은 순수 함수로 떼어 둔다 — 위 안전선 셋이 이 함수의 전부라서, 부수효과 없이 표로 검증할 수 있어야 한다.
+//   ④ **홈을 돌린 실행(LIVELY_HOME)에선 아무것도 안 한다**(#6074). 그 로그인은 이 컴퓨터의 진짜 `~/.lively` 가 아니라 따로 둔
+//      홈의 신원이다(시험용 데스크톱 앱 · 샌드박스) — tmux 서버는 홈을 따라 갈리지 않으므로, 덮으면 운영 세션의 새 창이 그 서버로 붙는다.
+//  판정은 순수 함수로 떼어 둔다 — 위 안전선 넷이 이 함수의 전부라서, 부수효과 없이 표로 검증할 수 있어야 한다.
 //   showOutput = `tmux show-environment -g` 의 stdout(서버가 없으면 호출자가 아예 안 부른다).
 //   돌려주는 값 = 실제로 칠 [이름, 값] 목록(빈 배열이면 아무것도 안 친다).
-export function planTmuxGlobalEnvFix({ showOutput = "", gw, tok, sessionId = "", normalizeGw = (u) => u } = {}) {
+export function planTmuxGlobalEnvFix({ showOutput = "", gw, tok, sessionId = "", normalizeGw = (u) => u, homeRedirected = false } = {}) {
   if (!gw || !tok) return [];
   if (/^box-/.test(String(sessionId || ""))) return [];                    // 안전선 ①
+  if (homeRedirected) return [];                                           // 안전선 ④
   const seen = new Map();
   for (const line of String(showOutput).split("\n")) {
     const i = line.indexOf("=");
@@ -1936,6 +1939,7 @@ function syncTmuxGlobalEnv(gw, tok) {
       const plan = planTmuxGlobalEnvFix({
         showOutput: cur.out, gw, tok,
         sessionId: process.env.LIVELY_SESSION_ID, normalizeGw: normGw,
+        homeRedirected: !!process.env.LIVELY_HOME,
       });
       for (const [name, want] of plan) {
         const r = run(bin, [...flags, "set-environment", "-g", name, want], { quiet: true, allowFail: true });

@@ -458,6 +458,19 @@ export function takeKeys(raw: string | null | undefined): string[] {
   return out;
 }
 
+/**
+ * 웹에서 고른 칸을 데스크톱 앱으로 넘기는 주소(`<스킴>://open?ws=&take=`). **순수**.
+ *  스킴은 계정 서버가 정한다(#6074) — 운영은 `lively`, QA 서버는 `lively-qa`(시험용 번들). GET /api/ui/me/app-gate 의 scheme 을 넘긴다.
+ *  앱 스킴 꼴(`lively` · `lively-<소문자·숫자 1~20>`)이 아니면 `lively` 로 연다 — 이 값은 브라우저가 여는 주소의 맨 앞이라
+ *  다른 앱 · 웹 주소 · 스크립트로 보내는 통로가 되면 안 된다. 열쇠는 takeKeys 를 한 번 더 지난다(앱이 받는 꼴만).
+ */
+export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly string[]): string {
+  const s = typeof scheme === 'string' && /^lively(-[a-z0-9]{1,20})?$/.test(scheme) ? scheme : 'lively';
+  const k = takeKeys(keys.join(','));
+  const q = [ws ? 'ws=' + encodeURIComponent(ws) : '', k.length ? 'take=' + encodeURIComponent(k.join(',')) : ''].filter(Boolean).join('&');
+  return s + '://open' + (q ? '?' + q : '');
+}
+
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
 export const APP_WHAT: Readonly<Record<string, string>> = {
   slack: '채널 대화', notion: '페이지 · 데이터베이스', google: '드라이브 · 지메일 · 캘린더', linear: '이슈 · 프로젝트',

@@ -277,3 +277,14 @@ jobs:
           name: lively-desktop-${{ matrix.name }}
           path: desktop/release/
           if-no-files-found: warn
+
+  # ── 시험용 번들(QA)도 같은 커밋으로 새로 낸다 (#6074) ──────────────────────────────────────
+  #  운영 릴리스가 나갈 때마다 사전 릴리스 `desktop-qa` 의 QA 번들을 그 태그의 커밋으로 덮는다(desktop-qa.yml) — QA 앱이
+  #  운영보다 뒤처지지 않게. 위 build 잡과 **서로 기다리지 않는다**: QA 가 깨져도 운영 자산은 나가고, 그 반대도 같다.
+  #  QA 워크플로는 이 릴리스(v*)에 아무것도 올리지 않는다 — 자기 사전 릴리스에 고정 이름 둘만 올린다.
+  qa:
+    if: startsWith(github.ref, 'refs/tags/')
+    uses: ./.github/workflows/desktop-qa.yml
+    with:
+      ref: ${{ github.ref_name }}
+    secrets: inherit

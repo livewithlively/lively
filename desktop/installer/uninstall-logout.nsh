@@ -46,9 +46,18 @@
     ${endIf}
 
     ; ② .lively — 앱과 같은 자리를 본다(desktop/main/main.mjs LIVELY_DIR = LIVELY_HOME 또는 홈).
+    ;  시험용 번들(#6074 — uninstall-logout.qa.nsh 가 LIVELY_CHANNEL_HOME 을 정한다)은 앱이 CLI 홈을 돌려 쓴다
+    ;  (desktop/main/channel.mjs channelHomeEnv). 삭제기도 그 홈만 본다 — 운영 앱의 %USERPROFILE%\.lively 를 건드리지 않는다.
+    ;  아래 lively.cmd 는 LIVELY_HOME 이 없으면 %USERPROFILE%\.lively 의 CLI 를 띄우므로(kit/cli/bootstrap.ps1 의 심),
+    ;  같은 홈을 이 삭제기의 환경에도 넣는다 — 안 넣으면 시험용 앱을 지울 때 **운영** 로그인이 로그아웃된다.
     ReadEnvStr $1 LIVELY_HOME
     ${if} $1 == ""
+!ifdef LIVELY_CHANNEL_HOME
+      StrCpy $1 "$PROFILE\${LIVELY_CHANNEL_HOME}"
+      System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("LIVELY_HOME", "$1")'
+!else
       StrCpy $1 "$PROFILE"
+!endif
     ${endIf}
     StrCpy $1 "$1\.lively"
 

@@ -16,6 +16,8 @@
 //   K9  워크스페이스 없음 · id 가 빔 · id 가 문자열 아님 · 이름 없음   → 워크스페이스 null
 //   K10 역할 없음 · 모르는 값                                          → 초대 불가
 //   K11 배선 — 알릴 곳 없음 · 조회 실패는 «대상 아님» 이고 던지지 않는다 · 창구는 로그인부터 본다
+//   K14 (#6074) 앱을 여는 스킴 — 계정 서버가 준 lively · lively-<꼬리> 는 그대로, 칸 없음 · 꼴이 어긋남은 null(화면이 lively 로 연다)
+//   K15 (#6074) 문 상태가 대상 아님이어도 스킴은 준다 — 웹이 «앱에서 가져오기» 로 앱을 열 때도 이 서버의 앱(QA 번들)을 연다
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -30,7 +32,7 @@ const answer = (over: Record<string, unknown> = {}): Record<string, unknown> => 
 });
 
 test("K1 ★ 대기 중인 관리자 — 상태 · 여는 주소 · 워크스페이스를 그대로 주고 초대할 수 있다", () => {
-  assert.deepEqual(appGateView(answer(), BASE), { state: "pending", open_url: `${BASE}/get-app?ws=${WS.id}`, launch_url: null, download: null, workspace: WS, can_invite: true });
+  assert.deepEqual(appGateView(answer(), BASE), { state: "pending", open_url: `${BASE}/get-app?ws=${WS.id}`, launch_url: null, download: null, workspace: WS, can_invite: true, scheme: null });
 });
 
 test("K2 마침 · 구성원 — 마침으로 주고 초대할 수 없다", () => {
@@ -83,6 +85,24 @@ test("K13 ★ 바로 여는 주소 · 내려받기 주소가 그 계정 서버�
   //  서버 주소가 비면 둘 다 없다
   const none = appGateView(answer({ app_launch_url: "/app/open", app_download: { base: "/dl/desktop", progress: "/dl/progress" } }), "");
   assert.equal(none.launch_url, null); assert.equal(none.download, null);
+});
+
+test("K14 ★ 앱을 여는 스킴 — 계정 서버가 준 lively · lively-<꼬리> 만 받는다(QA 서버는 lively-qa 로 QA 번들을 연다)", () => {
+  assert.equal(appGateView(answer(), BASE).scheme, null, "옛 계정 서버(칸 없음)는 null — 화면이 lively 로 연다");
+  assert.equal(appGateView(answer({ app_link_scheme: "lively" }), BASE).scheme, "lively");
+  assert.equal(appGateView(answer({ app_link_scheme: "lively-qa" }), BASE).scheme, "lively-qa");
+  //  ★ 이 값은 브라우저가 여는 주소의 맨 앞에 그대로 실린다 — 앱 스킴 꼴이 아니면 버린다(다른 앱 · 웹 주소 · 스크립트로 보내는 통로가 되지 않는다)
+  for (const bad of ["https", "http", "javascript", "data", "slack", "Lively-QA", "lively_qa", "lively-", "lively-qa:", "lively-qa://", " lively-qa",
+    "lively-" + "a".repeat(21), "", 1, true, null, { s: "lively-qa" }, ["lively-qa"]]) {
+    assert.equal(appGateView(answer({ app_link_scheme: bad }), BASE).scheme, null, `받은 값: ${JSON.stringify(bad)}`);
+  }
+});
+
+test("K15 ★ 문 상태가 대상 아님이어도 스킴은 준다 — 그 밖의 칸은 «대상 아님» 그대로", () => {
+  for (const g of [undefined, null, "locked"]) {
+    assert.deepEqual(appGateView(answer({ app_gate: g, app_link_scheme: "lively-qa" }), BASE), { ...NO_APP_GATE, scheme: "lively-qa" }, `app_gate=${String(g)}`);
+  }
+  assert.equal(NO_APP_GATE.scheme, null, "못 읽음 · 알릴 곳 없음은 스킴도 없다");
 });
 
 test("K6 질의가 없는 «앱에서 열기» 주소도 받는다(경계 — 정확히 그 경로)", () => {
