@@ -28,6 +28,9 @@
 //   C18 ★ 내 컴퓨터가 켜져 있으면 거기서 연다 · C19 ★ 기억한 세션이 다른 자리 → 넣지 않고 새로(replaced) · C20 같은 자리면 거기 넣는다
 //   C21 화면이 준 세션은 자리 무관 · C22 node 꼴 · C23 'central' · C24 설정 노드 꺼짐 → node_fell_back · C25 목록 실패 → 중앙
 //   C26 화면이 준 다른 세션에 넣은 뒤엔 그 자리를 모른다 → 다음은 새로 · C27 노드 하네스 · C28 배선(소스) · C29 화면이 설정값을 보낸다(소스)
+//  격리 리뷰(2026-12-12) 반영 — P16 공유 컴퓨터에 내 로그인이 없으면 null · C30 그때 중앙에서 · C31 로그인 하나도 없으면 ai:false(공유에서 멈추지 않게)
+//   C32 고른 컴퓨터가 여는 순간 꺼졌다(409 · 404) → 중앙에서 한 번 더 · C33 중앙 하네스도 없으면 그 오류 그대로 · C34 그 밖의 오류(403)는 그대로
+//   C35 컴퓨터 목록을 못 읽으면 기억한 세션을 버리지 않는다
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
@@ -52,7 +55,7 @@ const NOT_FOUND = () => new HttpError(404, "세션을 찾을 수 없습니다");
 function fake(o: {
   alive?: string[]; fails?: Record<string, () => unknown>; usable?: string[]; launchable?: string[];
   openThrows?: unknown; tenant?: string; memo?: ConnectRunDeps["memo"]; openDelayMs?: number;
-  nodes?: PlaceNode[]; nodesThrow?: boolean;
+  nodes?: PlaceNode[]; nodesThrow?: boolean; openThrowsOn?: Record<string, () => unknown>;
 } = {}) {
   const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string; nodeId: string }>, usable: 0, nodes: 0 };
   const alive = new Set(o.alive ?? []);
@@ -68,6 +71,8 @@ function fake(o: {
     open: async (_u, text, harness, nodeId) => {
       log.open.push({ text, harness, nodeId });
       if (o.openThrows) throw o.openThrows;
+      const onNode = o.openThrowsOn?.[nodeId];
+      if (onNode) throw onNode();
       if (o.openDelayMs) await new Promise((r) => setTimeout(r, o.openDelayMs));
       const id = `box-u1-new${++n}`;
       alive.add(id);
@@ -404,6 +409,62 @@ await t("C29 화면 — 가져오기 문을 부를 때 «실행 컴퓨터» 설�
   const body = web.slice(web.indexOf("export async function openConnectRun("), web.indexOf("export async function openConnectSession("));
   assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) body\.node = pref;/, "설정값을 보내지 않는다");
   assert.ok(body.indexOf("body.node = pref") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
+});
+
+await t("P16 공유 컴퓨터 — 내 로그인과 겹치는 하네스가 없으면 null(그 PC 의 첫 AI 를 고르지 않는다) · 겹치면 그것", () => {
+  assert.equal(nodeHarnessFor(N("sh", { mine: false, harnesses: ["claude"] }), ["codex"]), null, "공유 컴퓨터에서 내 자격 없이 띄운다");
+  assert.equal(nodeHarnessFor(N("sh", { mine: false, harnesses: ["claude"] }), []), null);
+  assert.equal(nodeHarnessFor(N("sh", { mine: false, harnesses: ["claude", "codex"] }), ["codex"]), "codex");
+  assert.equal(nodeHarnessFor(N("mine", { harnesses: ["claude"] }), []), "claude", "내 컴퓨터는 그 PC 의 로그인 — 바뀌면 안 된다");
+});
+
+await t("C30 켜진 것이 공유 컴퓨터뿐인데 내 로그인이 거기 없다 → 중앙에서 연다(중앙 규칙의 하네스)", async () => {
+  const { deps, log } = fake({ nodes: [N("shared", { mine: false, harnesses: ["claude", "shell"] })], usable: ["codex"], launchable: ["claude", "codex"] });
+  const r = await openConnectRun(user, { text: "x" }, deps);
+  assert.deepEqual(log.open.map((x) => [x.nodeId, x.harness]), [["", "codex"]], "공유 컴퓨터에서 내 자격 없이 열었다");
+  assert.ok(r.ai && r.node === null);
+});
+
+await t("C31 ★ 로그인한 AI 가 하나도 없고 켜진 것이 공유 컴퓨터뿐 → ai:false(공유에서 로그인 없이 열어 멈추게 하지 않는다)", async () => {
+  const { deps, log } = fake({ nodes: [N("shared", { mine: false })], usable: [] });
+  const r = await openConnectRun(user, { text: "x" }, deps);
+  assert.deepEqual(r, { ai: false, reason: "ai-not-connected" });
+  assert.equal(log.open.length, 0);
+});
+
+await t("C32 ★ 고른 컴퓨터가 여는 순간 꺼졌다(409 · 404) → 중앙에서 한 번 더 연다 · 기억 · 결과의 자리는 중앙", async () => {
+  for (const err of [() => new HttpError(409, "노드가 오프라인입니다(에이전트 연결 대기)"), () => new HttpError(404, "노드 없음: mac")]) {
+    const memo = connectRunMemo();
+    const { deps, log } = fake({ nodes: [N("mac")], openThrowsOn: { mac: err }, memo });
+    const r = await openConnectRun(user, { text: "x" }, deps);
+    assert.deepEqual(log.open.map((x) => x.nodeId), ["mac", ""], "꺼진 컴퓨터에서 실패하고 끝냈다");
+    assert.ok(r.ai && r.created && r.node === null);
+    assert.equal(memo.nodeOf("t1|u1"), "", "중앙에서 열었는데 노드로 기억한다");
+  }
+});
+
+await t("C33 고른 컴퓨터가 꺼졌는데 중앙에서 띄울 하네스도 없다 → 그 오류를 그대로(넣은 척 · 다른 자리 시도 없음)", async () => {
+  const { deps, log } = fake({ nodes: [N("mac", { harnesses: ["claude"] })], usable: [], launchable: ["claude"], openThrowsOn: { mac: () => new HttpError(409, "노드가 오프라인입니다") } });
+  assert.equal(await status(openConnectRun(user, { text: "x" }, deps)), 409);
+  assert.deepEqual(log.open.map((x) => x.nodeId), ["mac"]);
+});
+
+await t("C34 고른 컴퓨터에서 그 밖의 오류(403 · 일반 오류) → 중앙으로 돌리지 않고 그대로 말한다", async () => {
+  const a = fake({ nodes: [N("mac")], openThrowsOn: { mac: () => new HttpError(403, "본인 노드가 아닙니다") } });
+  assert.equal(await status(openConnectRun(user, { text: "x" }, a.deps)), 403);
+  assert.deepEqual(a.log.open.map((x) => x.nodeId), ["mac"]);
+  const b = fake({ nodes: [N("mac")], openThrowsOn: { mac: () => new Error("relay 끊김") } });
+  assert.equal(await status(openConnectRun(user, { text: "x" }, b.deps)), 503);
+  assert.deepEqual(b.log.open.map((x) => x.nodeId), ["mac"]);
+});
+
+await t("C35 컴퓨터 목록을 못 읽으면 기억한 세션(내 컴퓨터)을 버리지 않고 거기 넣는다", async () => {
+  const memo = connectRunMemo();
+  memo.set("t1|u1", "box-u1-mac", "mac");
+  const { deps, log } = fake({ alive: ["box-u1-mac"], nodesThrow: true, memo });
+  const r = await openConnectRun(user, { text: "다음 앱" }, deps);
+  assert.ok(r.ai && !r.created && r.session_id === "box-u1-mac", "목록 실패로 내 컴퓨터의 세션을 버렸다");
+  assert.deepEqual([log.deliver.length, log.open.length], [1, 0]);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

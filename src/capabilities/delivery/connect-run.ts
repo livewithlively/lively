@@ -61,6 +61,8 @@ export interface PlaceNode {
 export interface ConnectPlace {
   nodeId: string; nodeName: string | null; node: PlaceNode | null;
   fellBack: { id: string; why: "offline" | "gone" | "no-ai" } | null;
+  /** 컴퓨터 목록을 못 읽어 자리를 모른다 — 중앙으로 열되, 기억한 세션은 «다른 자리» 로 가르지 않는다(격리 리뷰 2026-12-12). */
+  unknown?: boolean;
 }
 
 const aiHarnessesOf = (n: PlaceNode): string[] => n.harnesses.filter((k) => !!k && k !== "shell");
@@ -88,10 +90,16 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): C
   return best ? { nodeId: best.id, nodeName: best.name, node: best, fellBack } : { ...central, fellBack };
 }
 
-/** (순수) 노드에서 띄울 하네스 — 이 사람이 로그인한 순서대로 그 노드가 띄울 수 있는 첫째, 없으면 그 노드의 첫 AI 하네스(그 PC 의 로그인). */
+/**
+ * (순수) 노드에서 띄울 하네스 — 이 사람이 로그인한 순서대로 그 노드가 띄울 수 있는 첫째.
+ *  없으면 내 컴퓨터는 그 PC 의 첫 AI(그 PC 의 로그인으로 돈다) · 공유 컴퓨터는 null — 거기엔 내 자격이 없어 로그인에서 멈춘다
+ *  (node-access #1101 — 멈춤 감시가 5분쯤 뒤에 죽인다). null 이면 부르는 쪽이 중앙으로 돌아간다(격리 리뷰 2026-12-12).
+ */
 export function nodeHarnessFor(n: PlaceNode, usable: readonly string[]): string | null {
   const ai = aiHarnessesOf(n);
-  return usable.find((k) => k !== "shell" && ai.includes(k)) ?? ai[0] ?? null;
+  const hit = usable.find((k) => k !== "shell" && ai.includes(k));
+  if (hit) return hit;
+  return n.mine ? (ai[0] ?? null) : null;
 }
 
 /** 최근에 연 가져오기 세션을 기억하는 시간 — 그 사이 다시 맡기면 같은 세션에 넣는다(멈췄으면 새로 연다). */
@@ -190,14 +198,15 @@ export async function openConnectRun(
     //  자리는 한 번만 정한다(노드 목록 한 번) — 기억한 세션을 가를 때 · 새로 열 때 같은 답을 쓴다.
     let placeP: Promise<ConnectPlace> | null = null;
     const place = (): Promise<ConnectPlace> =>
-      (placeP ??= d.nodes(userId).catch((err) => {
-        logger.warn({ err, member: userId }, "가져오기 — 컴퓨터 목록을 못 읽어 중앙으로 정한다");
-        return [] as PlaceNode[];
-      }).then((nodes) => chooseConnectPlace(nodes, pref)));
+      (placeP ??= d.nodes(userId).then((nodes) => chooseConnectPlace(nodes, pref), (err) => {
+        logger.warn({ err, member: userId }, "가져오기 — 컴퓨터 목록을 못 읽어 중앙으로 정한다(기억한 세션은 그대로 둔다)");
+        return { ...chooseConnectPlace([], ""), unknown: true };
+      }));
     let replaced: string | undefined;
     let remembered = d.memo.get(key);
     //  기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 넣지 않는다(상민 2026-12-12). 화면이 준 이번 차례의 세션은 그대로 잇는다.
-    if (remembered && remembered !== asked && (d.memo.nodeOf(key) ?? "") !== (await place()).nodeId) {
+    //   자리를 모르면(목록 실패) 가르지 않는다 — 잠깐의 목록 실패로 내 컴퓨터의 세션을 버리고 중앙(로그인이 풀린 자리)에서 새로 열지 않게.
+    if (remembered && remembered !== asked && !(await place()).unknown && (d.memo.nodeOf(key) ?? "") !== (await place()).nodeId) {
       logger.info({ member: userId, session: remembered, at: d.memo.nodeOf(key) || "central", want: (await place()).nodeId || "central" },
         "가져오기 — 기억한 세션이 다른 컴퓨터에 있어 새로 연다");
       d.memo.drop(key);
@@ -220,22 +229,37 @@ export async function openConnectRun(
       }
     }
     const [usable, launchable, at] = await Promise.all([d.usable(userId).catch(() => [] as string[]), d.launchable(), place()]);
-    //  노드면 그 컴퓨터가 띄울 수 있는 하네스(이 사람이 로그인한 순서 → 그 PC 의 첫 AI) · 중앙이면 로그인한 것 가운데 띄울 수 있는 첫째.
-    const harness = at.node ? nodeHarnessFor(at.node, usable) : pickLivHarness(usable, launchable);
+    //  노드면 그 컴퓨터가 띄울 수 있는 하네스(이 사람이 로그인한 순서 → 내 PC 면 그 PC 의 첫 AI) · 중앙이면 로그인한 것 가운데 띄울 수 있는 첫째.
+    //   공유 컴퓨터에 내 로그인이 없으면(null) 중앙으로 돌아간다 — 거기서 열면 로그인에서 멈춘다.
+    const centralHarness = (): string | null => pickLivHarness(usable, launchable);
+    let nodeId = at.nodeId, nodeName = at.nodeName;
+    let harness = at.node ? nodeHarnessFor(at.node, usable) : null;
+    if (!harness) {
+      if (at.node) logger.info({ member: userId, node: at.nodeId }, "가져오기 — 공유 컴퓨터에 내 AI 로그인이 없어 중앙에서 연다");
+      nodeId = ""; nodeName = null; harness = centralHarness();
+    }
     if (!harness) return { ai: false, reason: "ai-not-connected" };
+    //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
+    const failed = (e: unknown): never => {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(503, `가져오기 세션을 열지 못했습니다 — ${(e as Error)?.message ?? e}`, { cause: e });
+    };
     let made: { session_id: string; harness: string; session?: unknown };
     try {
-      made = await d.open(user, text, harness, at.nodeId);
+      made = await d.open(user, text, harness, nodeId);
     } catch (e) {
-      if (e instanceof HttpError) throw e;
-      //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
-      throw new HttpError(503, `가져오기 세션을 열지 못했습니다 — ${(e as Error)?.message ?? e}`, { cause: e });
+      //  목록과 여는 순간 사이에 그 컴퓨터가 꺼졌다(관문 404 · 409) — 중앙에서 한 번 더 연다(격리 리뷰 2026-12-12). 그 밖은 그대로 말한다.
+      const fallback = nodeId && e instanceof HttpError && (e.status === 404 || e.status === 409) ? centralHarness() : null;
+      if (!fallback) failed(e);
+      logger.warn({ member: userId, node: nodeId, err: (e as Error)?.message }, "가져오기 — 고른 컴퓨터에서 열지 못해 중앙에서 연다");
+      nodeId = ""; nodeName = null; harness = fallback!;
+      try { made = await d.open(user, text, harness, ""); } catch (e2) { failed(e2); }
     }
-    d.memo.set(key, made.session_id, at.nodeId);
+    d.memo.set(key, made!.session_id, nodeId);
     return {
-      ai: true, session_id: made.session_id, href: livSessionHref(made.session_id), created: true,
-      harness: made.harness, session: made.session, initialPrompt: text, ...(replaced ? { replaced } : {}),
-      node: at.nodeId ? { id: at.nodeId, name: at.nodeName } : null,
+      ai: true, session_id: made!.session_id, href: livSessionHref(made!.session_id), created: true,
+      harness: made!.harness, session: made!.session, initialPrompt: text, ...(replaced ? { replaced } : {}),
+      node: nodeId ? { id: nodeId, name: nodeName } : null,
       ...(at.fellBack ? { node_fell_back: at.fellBack } : {}),
     };
   });
