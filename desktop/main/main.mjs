@@ -955,7 +955,11 @@ function takeHere() {
   const h = takeArmed();
   if (h) hashNav.open(appWin.webContents, h);
 }
-/** 계정 홈(워크스페이스 고르기 — 계정 서버의 웹 화면)을 워크스페이스 창에 싣는다. */
+/**
+ * 계정 서버의 문(`/home`)을 워크스페이스 창에 싣는다 — 열 곳을 앱이 정하지 못했을 때의 마지막 길이다.
+ *  ⚠ 2026-12-10 부터 그 주소는 **화면이 아니다**: 계정 서버가 마지막에 쓴 워크스페이스 입장(아래 will-redirect 가 받아 앱 안에서 연다) ·
+ *   워크스페이스 만들기 · 로그인(세션이 끊겼다 — accountLoginNavigation) 중 하나로 넘긴다. 워크스페이스 목록을 고르는 화면은 없어졌다.
+ */
 function showAccountHome() {
   const cloud = cloudUrl();
   if (selectedGatewayUrl !== cloud) { selectedGatewayUrl = cloud; lastGen = null; resetNotifyBinding(); }
@@ -989,7 +993,9 @@ async function refreshAccountEmail() {
 }
 /**
  * 로그인된 사람의 첫 화면을 연다 — 곧장 워크스페이스로(#5965 2026-12-07 «창은 하나»). 차례는 account-workspace.pickWorkspace:
- *  지정한 곳(로그인 전에 온 «그 워크스페이스 열기») → 지난번에 쓰던 곳 → 하나뿐인 곳 → 계정 홈(거기서 고른다).
+ *  지정한 곳(로그인 전에 온 «그 워크스페이스 열기») → 지난번에 쓰던 곳 → 하나뿐인 곳 → 여럿이면 계정 서버가 마지막 입장으로 적어 둔 곳.
+ *  고를 곳이 없으면(워크스페이스가 없다 · 목록을 못 물었다) 계정 서버의 문(showAccountHome)을 싣는다 — 계정 서버는 그 주소에서 화면을 그리지 않고
+ *  워크스페이스 입장 · 만들기 · 로그인 중 하나로 넘긴다(2026-12-10 — 계정 홈 화면은 없어졌다. lvly-cloud ui.ts `/home`).
  *  회사 서버에 직접 로그인한 판(토큰)은 그 서버 하나뿐이다.
  * @param {{ wanted?:string|null, hash?:string|null, list?:Array<{id:string}>|null }} [o]  list = 이미 아는 내 워크스페이스 목록(넘겨받기 응답)
  */
