@@ -63,7 +63,7 @@ const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { RECORD_TOOL_SPECS, RECORD_MCP_TOOL_NAMES } = await import(`${D}/capabilities/record-spec.js`);
 const { recordSwitchCapabilities } = await import(`${D}/capabilities/record-switch.js`);
-const { agentRecordEnabled, agentRecordEnabledSafe } = await import(`${D}/v6/record/enabled.js`);
+const { agentRecordEnabled, agentRecordEnabledSafe, recordSessionApplyEnabled } = await import(`${D}/v6/record/enabled.js`);
 const { deniedToolsOfJobApp, forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
 const { listAutoApproveToolIds } = await import(`${D}/org/delivery/auto-approve.js`);
 const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
@@ -226,6 +226,30 @@ try {
   const OTHER_WS = "11111111-1111-4111-8111-111111111111";
   installTenantResolver(() => currentTenant()?.id ?? null);
   chk("W21 이 워크스페이스가 켜져 있어도 다른 워크스페이스의 맥락에서는 꺼짐이다(그 워크스페이스의 행이 없다)", (await withTenant({ id: OTHER_WS, slug: "other" }, () => agentRecordEnabled())) === false);
+
+  // ══════════ S 관리자 세션의 바로 확정(#6107) — 사람이 화면에서만 켜고 끈다 ══════════
+  const setApply = (tok, body) => call("POST", "/api/ui/org/record-session-apply", tok, body);
+  const auditsApply = async () => (await itemsPool.query(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND after::text LIKE '%record_session_apply%'`)).rows[0].n;
+  const sMe0 = await call("GET", "/api/ui/me", loginA);
+  chk("S1 기본은 꺼짐 — 내 정보 record_session_apply=false · 읽는 함수도 false", sMe0.json?.record_session_apply === false && (await recordSessionApplyEnabled()) === false, sMe0.json?.record_session_apply);
+  const sM = await setApply(loginM, { enabled: true }), sApp = await setApply(appTok, { enabled: true });
+  chk("S2 관리자가 아니면 403 · 앱의 자격도 403 — 켜지지 않는다", sM.status === 403 && sApp.status === 403 && (await recordSessionApplyEnabled()) === false, [sM, sApp]);
+  //  같은 관리자 토큰이라도 화면 표식이 없으면(스크립트 · AI 의 REST) 사람의 화면이 아니다 — AI 가 스스로 켜고 스스로 확정하는 길을 막는다.
+  const sRaw = await fetch(`http://127.0.0.1:${port}/api/ui/org/record-session-apply`, { method: "POST", headers: { authorization: `Bearer ${loginA}`, "content-type": "application/json" }, body: JSON.stringify({ enabled: true }) });
+  const sRawJson = await sRaw.json().catch(() => null);
+  chk("S3 화면 표식이 없는 관리자 토큰(스크립트 · AI)은 403 human_only — 켜지지 않는다", sRaw.status === 403 && sRawJson?.code === "human_only" && (await recordSessionApplyEnabled()) === false, [sRaw.status, sRawJson]);
+  const sTools = await toolNames(loginA);
+  chk("S4 세션의 도구 목록에 이 스위치가 없다", sTools.status === 200 && sTools.names.length > 0 && !sTools.names.includes("org_record_session_apply_set"), sTools.names.length);
+  const sA0 = await auditsApply();
+  const sOn = await setApply(loginA, { enabled: true }), sMe1 = await call("GET", "/api/ui/me", loginA);
+  chk("S5 관리자가 화면에서 켠다 — 켜짐 · 내 정보 true · 감사 기록 한 줄", sOn.status === 200 && sOn.json?.enabled === true && sOn.json?.changed === true && sMe1.json?.record_session_apply === true
+    && (await recordSessionApplyEnabled()) === true && (await auditsApply()) === sA0 + 1, [sOn, sMe1.json?.record_session_apply, await auditsApply()]);
+  const sAgain = await setApply(loginA, { enabled: true });
+  chk("S6 같은 값으로 다시 — 바뀐 것 없음 · 감사 기록이 늘지 않는다", sAgain.status === 200 && sAgain.json?.changed === false && (await auditsApply()) === sA0 + 1, sAgain);
+  const sBad = await setApply(loginA, { enabled: "true" });
+  chk("S7 enabled 가 불이 아니면 400 — 값은 그대로", sBad.status === 400 && (await recordSessionApplyEnabled()) === true, sBad);
+  const sOff = await setApply(loginA, { enabled: false });
+  chk("S8 끈다 — 꺼짐 · 감사 기록 한 줄 더", sOff.status === 200 && sOff.json?.enabled === false && (await recordSessionApplyEnabled()) === false && (await auditsApply()) === sA0 + 2, sOff);
 
   // ══════════ 끔 ══════════
   const offAgain = await setSwitch(loginA, { enabled: false });
