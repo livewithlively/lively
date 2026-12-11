@@ -51,9 +51,14 @@ export function sessionLogProjectClaim(
 import { renderTranscript, firstTranscriptCwd, materializeTranscriptIfMissing, deleteTranscriptFiles } from "../terminal/terminal-transcript.js";
 import { createSession, editSession, sharedRoot } from "../terminal/terminal-sessions.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
-import { nodeRpc } from "../node/registry.js";
+import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, nodeSessionGone } from "../node/registry.js";
+import { getNode } from "../node/store.js";
+import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
+import { launchSession } from "../terminal/session-launch.js";   // #6089 — 기록만 남은 대화를 원래 컴퓨터(노드)에서 잇는다
+import { createKeyedSerializer } from "../terminal/restore-adopt.js";
+import { archivedResumeStart, archivedResumeDecide, askable, pickProbeTargets, RESUMABLE_ON_NODE, type NodeFacts, type ProbeAnswer, type Refusal } from "./archived-resume.js";
 import path from "node:path";
-import { getSessionState, sessionStateByClaudeUuid, updateSessionStateMeta } from "./session-state.js";
+import { getSessionState, sessionStateByClaudeUuid, updateSessionStateMeta, setClaudeSessionId, setNodeSessionMap } from "./session-state.js";
 import { transcriptRange } from "./transcript-range.js";   // #1719 — 창 읽기(대화창)
 
 export const MAX_DELTA = 8 * 1024 * 1024;   // 한 번에 받는 델타 상한(8MB) — 큰 트랜스크립트도 청크로 나눠 보내게.
@@ -139,6 +144,75 @@ const idOf = (u: LivelyUser): string => u.userId || u.email || "";
 // 세션 uuid 형식(claude/codex) — 경로 인젝션·잡값 차단. 관대하게: 영숫자·-·_ (40자 이하).
 const SID_RE = SESSION_ID_RE;   // 세션 id 의 꼴 — 맞은 말 검색의 `sessions`(conv-search.ts parseSessionIds)와 한 벌
 const NODE_RE = /^[A-Za-z0-9._-]{0,64}$/;   // 빈 문자열('' = 게이트웨이 로컬) 허용
+
+// ── #6089 기록만 남은 대화를 원래 컴퓨터에서 잇기 — 라우트 쪽 재료 모으기(판정은 archived-resume.ts) ──
+/** 기록에 컴퓨터가 없을 때 묻는 켜진 노드의 상한 — 한 사람이 쓰는 컴퓨터는 몇 대다. 묻기는 동시에 간다. */
+const RESUME_PROBE_MAX_NODES = 8;
+
+/** 거절 판정 → 응답. 화면이 «대화 없이 새 세션 열기» 를 보일지(canNewSession)와 그 컴퓨터(node)를 함께 싣는다. */
+const refusalError = (r: Refusal): HttpError =>
+  new HttpError(r.status, r.message, { body: { canNewSession: r.canNewSession, ...(r.node ? { node: r.node } : {}) } });
+
+/** 노드 RPC 실패를 사람 말로 — 응답에 그대로 실린다(«…확인하지 못했어요(이유)»). */
+function probeFailWords(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (m === "node-offline") return "연결이 끊겼습니다";
+  if (m === "node-rpc-timeout") return "응답 시간이 지났습니다";
+  if (m.startsWith("node-unsupported-op")) return "이 기능을 모르는 판입니다";
+  return m.slice(0, 200);
+}
+
+type ResumeNode = NodeFacts & { hostProfile: boolean; own: boolean };
+
+/** 후보 노드 하나에 대해 게이트웨이가 아는 사실(묻기 전). hostProfile 은 **세션을 띄울 때와 같은 값**이다(launchSession 에 그대로 넘긴다). */
+async function resumeNodeBase(id: string, requester: string): Promise<ResumeNode> {
+  const n = await getNode(id).catch(() => undefined);
+  return {
+    id, name: String(n?.name || id).replace(/\.local$/i, "") || id,
+    known: !!n && n.enabled, open: !!n && nodeOpenTo(n, requester), self: isSelfNode(id),
+    online: nodeOnline(id), probeable: nodeOnline(id) && nodeSupports(id, "convProbe"),
+    hostProfile: !!n && nodeHostProfile(n, requester), own: !!n && n.owner_member === requester,
+  };
+}
+
+/**
+ * 그 노드에 묻는다(convProbe) — 물을 수 있는 노드(askable)이고 하네스 규약을 알 때만. 묻지 않았으면 사실만 그대로 돌려준다.
+ *  hostProfile 을 함께 실어 그 사람의 하네스 자리(대화 파일을 찾는 곳)를 세션을 띄울 때와 같게 맞춘다.
+ */
+async function probeResumeNode(f: ResumeNode, requester: string, q: { harness: string; cwd: string; convId: string }): Promise<ResumeNode> {
+  if (!askable(f) || !RESUMABLE_ON_NODE.has(q.harness)) return f;
+  const id = f.id;
+  try {
+    const a = await nodeRpc<Partial<ProbeAnswer>>(id, "convProbe", {
+      user: { userId: requester }, harness: q.harness, cwd: q.cwd, convId: q.convId, hostProfile: f.hostProfile,
+    });
+    const probe: ProbeAnswer = {
+      present: typeof a?.present === "boolean" ? a.present : null,
+      running: a?.running && Number(a.running.pid) > 0 ? { pid: Number(a.running.pid) } : null,
+      coord: a?.coord && typeof a.coord.rootKey === "string" && typeof a.coord.subpath === "string"
+        ? { rootKey: a.coord.rootKey, subpath: a.coord.subpath } : null,
+      dirExists: a?.dirExists === true,
+    };
+    return { ...f, probe };
+  } catch (e) {
+    return { ...f, probe: { error: probeFailWords(e) } };
+  }
+}
+
+/**
+ * 같은 대화를 **두 번 띄우지 않는다** — 묻기와 띄우기를 대화마다 한 줄로 세우고, 방금 띄운 세션은 잠깐 기억해 둔다.
+ *  왜 기억까지: 띄운 claude 가 제 실행 기록(`~/.claude/sessions/<pid>.json`)을 적기까지 몇 초가 걸린다. 그 사이 다른 탭에서
+ *   다시 누르면 convProbe 는 «열려 있지 않다» 고 답해 같은 대화가 두 곳에서 돈다(격리 리뷰 지적). 그 창에는 방금 띄운 세션으로 보낸다.
+ *  기억은 그 세션이 살아 있는 동안만 쓴다(nodeSessionGone 이 «끝났다» 고 확답하면 버린다).
+ */
+const resumeSerial = createKeyedSerializer();
+const RECENT_RESUME_MS = 120_000;
+const recentNodeResumes = new Map<string, { at: number; nodeId: string; sessionId: string; body: Record<string, unknown> }>();
+function rememberNodeResume(key: string, v: { nodeId: string; sessionId: string; body: Record<string, unknown> }): void {
+  const now = Date.now();
+  for (const [k, r] of recentNodeResumes) if (now - r.at > RECENT_RESUME_MS) recentNodeResumes.delete(k);
+  recentNodeResumes.set(key, { at: now, ...v });
+}
 
 // raw 바디를 Buffer 로 수집(상한 초과 시 413). 이 라우트는 octet-stream 전용(핸들러가 content-type 게이트)이라 전역
 //  express.json 이 스트림을 소진하지 않는다. 그래도 방어적으로 처리한다:
@@ -604,9 +678,12 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     res.json({ subagents: await listSubagentsForSession(nodeId, sessionId) });
   }));
 
-  // 이어 질문하기(#905 C1) — 이 세션을 **원본 박스에서** claude --resume 로 잇는 새 터미널 세션을 만든다.
-  //  소유자만(이어받기는 열람보다 강한 게이트). 원본이 박스(node_id='')·cwd 가 공유 루트 아래면 그 경로로 열어
-  //  로컬 기록을 잇고(없으면 중앙본을 그 경로로 물질화). 원격 노드/경로불명이면 같은 프로젝트에 '새 세션' 폴백(이력 없음).
+  // 이어 질문하기(#905 C1) · [이어서 대화하기](#6089) — 기록만 남은 대화를 **그 대화가 있던 자리**에서 잇는 새 터미널 세션을 만든다.
+  //  소유자만(이어받기는 열람보다 강한 게이트). 어디서 열지는 archived-resume.ts 가 정한다:
+  //   · 원본이 박스(node_id='')·cwd 가 공유 루트 아래 → 그 경로로 열어 로컬 기록을 잇는다(없으면 중앙본을 그 경로로 물질화) — 종전 그대로.
+  //   · 원본이 노드 · 또는 중앙으로 적혔는데 cwd 가 공유 루트 밖(터미널에서 직접 연 노드 세션) → 그 컴퓨터에 묻고(convProbe)
+  //     **그 컴퓨터의 원래 폴더**에서 `--resume` 한다(#6089 — 종전엔 중앙에 대화 없는 새 세션을 말없이 만들었다).
+  //   · 못 열면 이유를 말하고 멈춘다(409 등 · body.canNewSession). 대화 없는 «새 세션(원본 기반)» 은 body.newSession=true 일 때만.
   app.post("/api/ui/v6/sessions/:id/resume", auth, wrap(async (req, res) => {
     const requester = idOf(userOf(req));
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
@@ -627,9 +704,13 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const user = userOf(req);
     const sharedBase = sharedRoot().base;
     const underShared = !!cwd && (cwd === sharedBase || cwd.startsWith(sharedBase + "/"));
+    //  #6089 — 대화 없는 새 세션은 사람이 명시로 청할 때만 만든다(화면의 «대화 없이 새 세션 열기»). 종전엔 이어 열지 못하는 모든 경우에 말없이 만들었다.
+    const canNewSession = !!proj?.folder;
+    const start = archivedResumeStart({ nodeId, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession });
+    if (start.kind === "refuse") throw refusalError(start);
 
     // 원본이 이 박스이고 cwd 가 공유 루트 아래 → 원본 경로에서 이어받기(로컬 없으면 중앙본 물질화).
-    if (nodeId === "" && underShared && cwd) {
+    if (start.kind === "central" && cwd) {
       await materializeTranscriptIfMissing(cwd, sessionId, log.data);
       // 원본 세션의 모드·기록범위를 승계한다(#1291 v2) — 안 넘기면 읽기전용으로 만든 세션이 일반 모드로 환생하고,
       //  좁혀둔 기록 범위도 풀린다. '이어보기'는 그 세션을 잇는 것이지 새로 여는 게 아니다.
@@ -648,8 +729,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       return;
     }
 
-    // 폴백 — 원격 노드/경로불명: 같은 프로젝트에 '원본 기반' 새 세션(이력 없음). 프로젝트도 없으면 만들 수 없음.
-    if (proj?.folder) {
+    // 사람이 명시로 청한 새 세션 — 같은 프로젝트에 '원본 기반' 새 세션(이력 없음). 프로젝트 폴더가 없으면 위에서 거절했다.
+    if (start.kind === "newSession" && proj?.folder) {
       const prevF = await getSessionState(sessionId).catch(() => undefined);
       const session = await createSession(user, {
         kind: "human",   // #2162 — 사람이 원본을 바탕으로 새로 여는 세션
@@ -659,11 +740,62 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         writeVis: prevF?.write_vis ?? undefined, restrictRead: !!prevF?.restrict_read,
       });
       res.setHeader("Cache-Control", "no-store");
-      res.json({ mode: "fallback", session, projectId: proj.id,
-        reason: nodeId ? "원본이 원격 노드라 여기서 바로 이어받을 수 없어, 같은 프로젝트에 새 세션을 만들었습니다." : "원본 실행 경로를 찾지 못해 같은 프로젝트에 새 세션을 만들었습니다." });
+      res.json({ mode: "fallback", session, projectId: proj.id, reason: "같은 프로젝트에 대화 없는 새 세션을 만들었어요. 이전 대화는 이어지지 않아요." });
       return;
     }
-    throw new HttpError(409, "원본 머신을 열 수 없고 연결된 프로젝트도 없어 이어받기 세션을 만들 수 없습니다.");
+    if (start.kind !== "probe" || !cwd) throw new HttpError(409, "이어 열 자리를 정하지 못했습니다.");   // 판정상 오지 않는 자리 — 말없이 새 세션을 만들지 않는다
+
+    // #6089 — 원래 컴퓨터(노드)에서 잇는다. 기록이 노드로 적혀 있으면 그 노드에, 중앙으로 적혔는데 폴더가 공유 루트 밖이면
+    //  이 사람이 쓸 수 있는 켜진 노드 전부에 묻는다(터미널에서 직접 연 세션 — 훅이 노드 id 를 몰라 '' 로 적었다).
+    const harness = (await sessionHarness(nodeId, sessionId).catch(() => null))
+      || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
+    const q = { harness, cwd, convId: sessionId };
+    const key = `${currentTenant()?.id ?? ""}|${sessionId}`;
+    const reply = await resumeSerial.run(key, async (): Promise<Record<string, unknown>> => {
+      //  방금(이 대화로) 띄운 세션이 아직 살아 있으면 그리로 보낸다 — 두 번째 claude 를 띄우지 않는다(resumeSerial 머리말).
+      const recent = recentNodeResumes.get(key);
+      if (recent && Date.now() - recent.at < RECENT_RESUME_MS
+        && (await nodeSessionGone(recent.nodeId, recent.sessionId).catch(() => null)) !== true) {
+        return { ...recent.body, already: true };
+      }
+      //  묻기 전 사실 — origin 은 그 노드 하나, mine 은 켜진 노드 전부. mine 은 **물을 수 있는 노드만 고른 뒤** 상한을 건다(내 컴퓨터 먼저).
+      const base = start.scope === "origin" ? [await resumeNodeBase(nodeId, requester)]
+        : await Promise.all(liveNodes().filter((n) => n.online).map((n) => resumeNodeBase(n.id, requester)));
+      const targets = new Set(start.scope === "origin" ? [nodeId] : pickProbeTargets(base, RESUME_PROBE_MAX_NODES));
+      const facts = await Promise.all(base.map((f) => (targets.has(f.id) ? probeResumeNode(f, requester, q) : f)));
+      const plan = archivedResumeDecide({ scope: start.scope, harness, convId: sessionId, cwd, canNewSession, nodes: facts });
+      if (plan.kind === "refuse") throw refusalError(plan);
+      const at = facts.find((f) => f.id === plan.nodeId);
+      const prev = await getSessionState(sessionId).catch(() => undefined);
+      let session: Awaited<ReturnType<typeof launchSession>>;
+      try {
+        session = await launchSession(user, {
+          kind: "human",   // #2162 — 사람이 기록을 이어 여는 세션
+          label: `이어보기 · ${sessionId.slice(0, 8)}`, rootKey: plan.coord.rootKey, subpath: plan.coord.subpath,
+          harness, flags: {}, autoApprove: false, resume: sessionId, projectId: proj?.id, projectSrc: "v6",
+          readOnly: !!prev?.read_only, incognito: !!prev?.incognito,
+          writeVis: prev?.write_vis ?? undefined, restrictRead: !!prev?.restrict_read,
+        }, { nodeId: plan.nodeId, hostProfile: !!at?.hostProfile, invites: [] });
+      } catch (e) {
+        //  물은 뒤 띄우다 실패했다(그 사이 꺼짐 · 노드 실행 실패 …) — 앞의 거절과 같은 꼴로, 새 세션 선택지를 함께 싣는다.
+        const status = e instanceof HttpError ? e.status : 502;
+        const why = e instanceof Error ? e.message : String(e);
+        throw new HttpError(status, `${plan.nodeName}에서 이 대화를 띄우지 못했어요(${why}).`, {
+          body: { ...(e instanceof HttpError ? e.body ?? {} : {}), canNewSession, node: { id: plan.nodeId, name: plan.nodeName } },
+        });
+      }
+      //  새 세션이 이 대화를 «돈다» 고 적어 둔다(복원 경로 #2122 와 같은 두 자리) — 그래야 목록이 이 기록과 새 세션을 한 줄로 잇고,
+      //   새 세션이 멈춘 뒤 [이어서 열기]가 같은 대화로 정밀 복원된다. 실패해도 세션은 떠 있다(로그만).
+      await setNodeSessionMap(session.id, plan.nodeId, sessionId, requester, null)
+        .catch((e) => logger.warn({ err: e, id: session.id, convId: sessionId }, "resume(node): 내구 맵 기록 실패(비치명)"));
+      await setClaudeSessionId(session.id, sessionId, requester, null)
+        .catch((e) => logger.warn({ err: e, id: session.id, convId: sessionId }, "resume(node): 대화 id 기록 실패(비치명)"));
+      const out = { mode: "resume", session, projectId: proj?.id ?? null, cwd, node: { id: plan.nodeId, name: plan.nodeName } };
+      rememberNodeResume(key, { nodeId: plan.nodeId, sessionId: session.id, body: out });
+      return out;
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(reply);
   }));
 
   // 이 세션이 조직에 남긴 것(#1850 P2) — 확인창이 "무엇을 지울지" 사람에게 고르게 하려면 먼저 보여줘야 한다.

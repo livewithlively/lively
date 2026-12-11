@@ -176,7 +176,11 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //   화면(색 포함 캡처) · 키 하나(질문 탭 넘기기) · 하네스가 띄운 작업 판정 · 그 PC 터미널에서 직접 붙은 클라이언트 · 한도 자동 이어감 대기 ·
 //   안 본 결과. 판정·정책은 게이트웨이가 하고(sessions/node-stop-rule.ts) 노드는 실행만 한다(F7). 선언하지 않은 옛 번들 노드엔 보내지 않는다 —
 //   그 노드의 세션은 이 규칙에서 빠진다(종전 그대로 아무도 안 끈다).
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage"] as const;
+//  convProbe(#6089) = 기록만 남은 대화를 **원래 컴퓨터에서** 이어 열기 전에 그 PC 만 아는 사실을 잰다 — 그 대화 파일이 있나 ·
+//   지금 그 대화를 쥐고 도는 하네스 프로세스가 있나 · 그 폴더를 세션 좌표(루트 + 하위 경로)로 말할 수 있나 · 그 폴더가 있나(node/conv-probe.ts).
+//   읽기만 한다. 판정은 게이트웨이가 한다(sessions/archived-resume.ts). 선언하지 않은 옛 번들엔 보내지 않는다 — 게이트웨이가
+//   «그 컴퓨터의 라이블리를 갱신해야 한다» 고 말하고, 종전처럼 중앙에 대화 없는 세션을 몰래 만들지 않는다.
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
