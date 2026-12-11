@@ -3570,8 +3570,11 @@ async function reclaimEvict({ core, ops, o, roots, activeSessionDirs }) {
 async function cmdNodeAction(rest) {
   const nac = await import(new URL("./node-action-core.mjs", import.meta.url));
   const emit = (o) => process.stdout.write(JSON.stringify(o) + "\n");
-  if (rest.includes("--list")) { emit({ actions: nac.NODE_ACTIONS, contract: nac.NODE_ACTION_CONTRACT }); return; }
+  //  윈도우는 노드 작업을 내세우지 않는다 — 작업 중 판정(tmux · lsof)을 할 수 없어 지우기가 안전하지 않다. 목록이 비면 노드 에이전트가
+  //   능력을 선언하지 않고, 게이트웨이는 그 노드에 노드 작업을 보내지 않는다(기본 켬도 안 깔린다).
+  if (rest.includes("--list")) { emit({ actions: WIN ? [] : nac.NODE_ACTIONS, contract: nac.NODE_ACTION_CONTRACT }); return; }
   const bad = (outcome) => { emit({ type: "result", v: nac.NODE_ACTION_CONTRACT, ok: false, outcome }); process.exitCode = 2; };
+  if (WIN) return bad("unsupported_platform");
   const key = rest.find((t) => !t.startsWith("--") && rest[rest.indexOf(t) - 1] !== "--params");
   const pIdx = rest.indexOf("--params");
   const paramsFile = pIdx >= 0 ? rest[pIdx + 1] : null;

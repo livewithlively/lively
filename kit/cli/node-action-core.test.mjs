@@ -15,6 +15,10 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
 
+//  POSIX 전용 — 노드 작업은 윈도우에서 내세우지도 돌지도 않는다(lively.mjs cmdNodeAction · agent probeActionCaps). 작업 중 판정에
+//   tmux · lsof 가 필요하고, 시험은 심링크 · git clean 출력의 경로 모양에 기댄다.
+if (process.platform === "win32") { console.log("skip — 노드 작업은 POSIX 전용"); process.exit(0); }
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const nac = await import(pathToFileURL(path.join(HERE, "node-action-core.mjs")));
 const core = await import(pathToFileURL(path.join(HERE, "workspace-reclaim-core.mjs")));

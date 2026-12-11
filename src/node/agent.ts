@@ -252,6 +252,8 @@ class ChanSocket implements AttachSocket {
 //  **절대경로**로 부른다 — 에이전트 PATH 와 판의 `sh -lc` PATH 가 다를 수 있다(cmd-node · tasks). 못 부르면 빈 목록(= 작업 모름).
 let actionCaps: string[] = [];
 async function probeActionCaps(): Promise<string[]> {
+  //  윈도우는 노드 작업을 하지 않는다(kit 의 --list 도 비어 온다 — 작업 중 판정을 못 한다). 묻지도 않는다.
+  if (process.platform === "win32") return [];
   return new Promise((resolve) => {
     import("node:child_process").then(({ execFile }) => {
       execFile(livelyCliPath(), ["node-action", "--list", "--json"], { timeout: 15_000, maxBuffer: 256 * 1024 }, (err, stdout) => {
