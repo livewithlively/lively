@@ -1,0 +1,29 @@
+/* 처음 설정 소개 카드(#6066)의 «이 컴퓨터 준비» 줄과 구석 표시 — 앱이 뒤에서 이 컴퓨터를 준비하는 동안(v2/intro-tour.ts).
+   카드 그림(58-intro-tour.css)은 시안에서 뽑은 생성물이라, 시안에 없는 이 부품은 따로 둔다. */
+.it-prep, .it-chip { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.it-prep[hidden], .it-chip[hidden], .it-fnote[hidden] { display: none; }
+.it-prep { justify-content: center; margin-top: 10px; padding: 7px 12px; border-radius: 10px; background: var(--surface-2, #F6F8FD); align-self: stretch; }
+.it-prep-i { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--team, #10A37F) 30%, transparent); border-top-color: var(--team, #10A37F); animation: it-spin .9s linear infinite; }
+.it-prep[data-kind="done"] .it-prep-i, .it-chip[data-kind="done"] .it-prep-i { animation: none; border: 0; background: var(--team, #10A37F); display: grid; place-items: center; }
+.it-prep[data-kind="done"] .it-prep-i::after, .it-chip[data-kind="done"] .it-prep-i::after { content: "✓"; color: #fff; font-size: 10px; font-weight: 900; line-height: 1; }
+.it-prep[data-kind="fail"] .it-prep-i, .it-chip[data-kind="fail"] .it-prep-i { animation: none; border: 0; background: var(--bad, #E0517A); width: 8px; height: 8px; margin: 3px; }
+.it-prep[data-kind="done"], .it-chip[data-kind="done"] { color: var(--team-ink, #0B7F63); }
+.it-fnote { margin: 8px 0 0; align-self: flex-end; font-size: 12.5px; color: var(--muted); text-align: right; }
+@keyframes it-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .it-prep-i { animation-duration: 2.4s; } }
+
+/* 카드를 다 넘겼는데 아직 준비 중 — 오른쪽 아래에 같은 줄이 남는다 */
+.it-chip { position: fixed; right: 20px; bottom: 20px; z-index: 1400; max-width: min(420px, calc(100vw - 40px)); padding: 10px 12px 10px 14px; border-radius: 14px;
+  background: var(--surface, #fff); box-shadow: 0 18px 40px -18px rgba(20, 33, 58, .45), 0 0 0 1px var(--line, #E5E7EC); }
+.it-chip-x { margin-left: 4px; border: 0; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; padding: 2px 4px; }
+.it-chip-x[hidden] { display: none; }
+
+/* 어두운 화면 — 환영 장의 흰 빛을 바탕색으로 · 로고 칩은 밝게 둔다(검은 로고 — ChatGPT · Cursor · GitHub · Linear 가 묻히지 않게). 90-dark.css 와 같은 두 길(명시 · 시스템 따름) */
+:root[data-theme="dark"] .it-tour .nx-welcome { background: radial-gradient(60% 70% at 50% 50%, var(--surface) 0, transparent 70%); }
+:root[data-theme="dark"] .it-tour :is(.nx-tile:not(.nx-more), .nx-aitile, .nx-stack span, .nx-rl) { background: #F6F7F9; }
+:root[data-theme="dark"] .it-tour .nx-chat-ai svg { filter: invert(.92); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .it-tour .nx-welcome { background: radial-gradient(60% 70% at 50% 50%, var(--surface) 0, transparent 70%); }
+  :root:not([data-theme="light"]) .it-tour :is(.nx-tile:not(.nx-more), .nx-aitile, .nx-stack span, .nx-rl) { background: #F6F7F9; }
+  :root:not([data-theme="light"]) .it-tour .nx-chat-ai svg { filter: invert(.92); }
+}
