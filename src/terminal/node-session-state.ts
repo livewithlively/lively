@@ -12,7 +12,7 @@
 //  (sessions.ts 가 이걸 import 하지 않는 이유. routes 가 부른다).
 import type { CreateInput, SessionInfo } from "./catalog.js";
 import { carriedLabelSource } from "../sessions/session-label-source.js";
-import { upsertSessionState, insertDiscoveredSessionState, getSessionStates, clearSelfNodeSessionRows, type SessionStateInput } from "../sessions/session-state.js";
+import { upsertSessionState, insertDiscoveredSessionState, getSessionStates, clearSelfNodeSessionRows, mirrorSessionsBusy, type SessionStateInput } from "../sessions/session-state.js";
 import { liveNodes, onNodeSessions, onSelfNodeJudged, isSelfNode } from "../node/registry.js";
 import { selfNodeMessage } from "../node/self-node.js";
 import { listNodes } from "../node/store.js";
@@ -103,7 +103,8 @@ export async function discoverNodeSessions(nodeId: string, sessions: SessionInfo
         invites: Array.isArray(s.invites) ? s.invites : [],
         project_id: s.projectId || null, project_src: s.projectId ? "v6" : null,
         read_only: false, incognito: false, write_vis: null, restrict_read: false,
-        created: s.created || Math.floor(Date.now() / 1000), last_busy: null,
+        created: s.created || Math.floor(Date.now() / 1000),
+        last_busy: busySecOf(s.lastActive) || null,   // #5577 — 처음 본 때의 활동 시각부터(이 행이 서기 전에 온 미러는 갈 데가 없었다)
         node_id: nodeId, app_id: s.appId || null,
       });
       if (ok) wrote++;
@@ -115,6 +116,55 @@ export async function discoverNodeSessions(nodeId: string, sessions: SessionInfo
   }
   if (wrote) logger.info({ node: nodeId, wrote }, "노드가 직접 띄운 세션을 desired-state 에 기록(좌표 미상)");
   return wrote;
+}
+
+// ── #5577 노드 세션의 활동 시각을 DB 에 남긴다 ──────────────────────────────
+//  노드 세션의 마지막 작업 시각(@box_last_busy)은 노드의 3초 상태 push 로만 온다 — 게이트웨이는 그걸 메모리에서 쓰고
+//  DB 행(org_session_state.last_busy)에는 적지 않았다(touchSessionBusy 는 노드에서 부르면 아무것도 안 한다).
+//  그래서 노드 세션이 꺼져 목록이 DB 행으로 서는 순간 시각이 비고, 화면은 «만든 때» 로 폴백했다 —
+//  12/9 까지 일한 세션이 왼쪽 칸 12/4 자리에 섰다(원준 2026-12-11 신고 · 매니지드 실측: 꺼진 세션 44건, 전부 노드 세션).
+//  ⇒ push 마다 **앞으로 간 값만** 골라 한 번에 적는다. 정상 상태(아무도 일 안 함)에선 쓰기가 0 이다.
+//   셀프 노드(게이트웨이 자신의 tmux)는 중앙 경로(touchSessionBusy)가 이미 적으므로 건너뛴다.
+const busyMirrored = new Map<string, number>();   // 세션 id → 마지막으로 적은(또는 적으려 한) 시각(초)
+
+/** 순수 — 활동 시각 값을 epoch 초로(ms 로 오면 초로). 없거나 0 이하 · 숫자가 아니면 0. */
+export function busySecOf(v: unknown): number {
+  const raw = Number(v);
+  if (v == null || !Number.isFinite(raw) || raw <= 0) return 0;
+  return raw > 1e11 ? Math.floor(raw / 1000) : Math.floor(raw);
+}
+
+/** 순수 — 이번 스냅샷에서 활동 시각이 **앞으로 간** 세션만 고르고 prev 를 그 값으로 올린다. 값은 epoch 초(ms 로 오면 초로). */
+export function nodeBusyAdvances(prev: Map<string, number>, sessions: ReadonlyArray<Pick<SessionInfo, "id" | "lastActive">>): Array<{ id: string; sec: number }> {
+  const out: Array<{ id: string; sec: number }> = [];
+  for (const s of sessions) {
+    const sec = s && s.id ? busySecOf(s.lastActive) : 0;
+    if (!sec || sec <= (prev.get(s.id) ?? 0)) continue;
+    prev.set(s.id, sec);
+    out.push({ id: s.id, sec });
+  }
+  return out;
+}
+
+/** 스냅샷 한 판 — 앞으로 간 시각을 DB 에 적는다(best-effort). 실패하면 그 값들을 잊어 다음 push 가 다시 적는다. */
+export async function mirrorNodeBusy(nodeId: string, sessions: ReadonlyArray<Pick<SessionInfo, "id" | "lastActive">>, deps: {
+  write?: (rows: Array<{ id: string; sec: number }>) => Promise<unknown>;
+  isSelf?: (nodeId: string) => boolean;
+  prev?: Map<string, number>;
+} = {}): Promise<number> {
+  if ((deps.isSelf ?? isSelfNode)(nodeId)) return 0;
+  const prev = deps.prev ?? busyMirrored;
+  const before = new Map<string, number | undefined>();
+  for (const s of sessions) if (s && s.id) before.set(s.id, prev.get(s.id));
+  const rows = nodeBusyAdvances(prev, sessions);
+  if (!rows.length) return 0;
+  try { await (deps.write ?? mirrorSessionsBusy)(rows); }
+  catch (e) {
+    for (const r of rows) { const b = before.get(r.id); if (b === undefined) prev.delete(r.id); else prev.set(r.id, b); }
+    logger.warn({ err: e, node: nodeId, n: rows.length }, "노드 세션 활동 시각 기록 실패(비치명 — 다음 상태 보고에 재시도)");
+    return 0;
+  }
+  return rows.length;
 }
 
 /** 부팅 때 한 번 — 노드 상태 push 를 구독한다(registry 는 DB 를 모르므로 이쪽에서 건다). */
@@ -131,6 +181,7 @@ export function armNodeSessionDiscovery(): void {
         "노드 세션 스냅샷 구독 — 부팅 뒤 첫 호출");
     }
     void discoverNodeSessions(nodeId, sessions);
+    void mirrorNodeBusy(nodeId, sessions);   // #5577 — 꺼진 뒤에도 «마지막으로 일한 때» 가 남게
     void backfill.run(nodeId, sessions).catch((e) => logger.warn({ err: e, node: nodeId }, "노드 세션 토큰 되채우기 실패(비치명)"));
   });
   // #2592 — 판정이 **새로 설 때** 그 노드 이름으로 쌓인 거짓 좌표를 치운다. 부팅 훅이 아닌 이유: 판정은

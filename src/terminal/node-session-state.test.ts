@@ -3,7 +3,8 @@
 //  이 행이 틀리면 복원(restore)이 엉뚱한 폴더·하네스·소유자로 세션을 다시 띄운다 — 눈으로 보기 비싼 갈림길이라 표로 박는다.
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { nodeSessionStateInput } from "./node-session-state.js";
+import { readFileSync } from "node:fs";
+import { nodeSessionStateInput, nodeBusyAdvances, mirrorNodeBusy, busySecOf } from "./node-session-state.js";
 import type { CreateInput, SessionInfo } from "./catalog.js";
 
 const sess = (over: Partial<SessionInfo> = {}): SessionInfo => ({
@@ -114,4 +115,75 @@ test("A2 앱 세션 — app_id만 desired-state에 남고 원격 준비 봉투�
   assert.equal(a.app_id, "review-app");
   assert.ok(!("appSession" in a));
   assert.doesNotMatch(JSON.stringify(a), /secret/);
+});
+
+// ── #5577 노드 세션의 활동 시각 → DB last_busy (사양 · 엣지 표 N1~N9 = 스크래치패드 spec.md) ──
+//  꺼진 노드 세션이 목록에서 «만든 때» 자리에 서던 것 — 활동 시각이 push 로만 오고 DB 에 안 남았다.
+const pushed = (id: string, lastActive?: number) => ({ id, lastActive }) as Pick<SessionInfo, "id" | "lastActive">;
+
+test("N1 처음 보는 세션 — 그 활동 시각을 적는다", () => {
+  const prev = new Map<string, number>();
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1000)]), [{ id: "a", sec: 1000 }]);
+  assert.equal(prev.get("a"), 1000);
+});
+
+test("N2·N3·N4 같으면 안 적고 · 앞으로 가면 적고 · 뒤로 가면 안 적는다", () => {
+  const prev = new Map<string, number>([["a", 1000]]);
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1000)]), [], "N2 같은 값 — 3초 push 마다 쓰지 않는다");
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1060)]), [{ id: "a", sec: 1060 }], "N3 앞으로 갔다");
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 900)]), [], "N4 뒤로 간 값은 버린다");
+  assert.equal(prev.get("a"), 1060);
+});
+
+test("N5 활동 시각이 없거나 0 · 음수 · 숫자 아님 — 적지 않는다(새로 도입한 값의 부재)", () => {
+  const prev = new Map<string, number>();
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a"), pushed("b", 0), pushed("c", -5), pushed("d", Number.NaN), pushed("", 1000)]), []);
+  assert.equal(prev.size, 0);
+  assert.equal(busySecOf(undefined), 0); assert.equal(busySecOf(null), 0); assert.equal(busySecOf("x"), 0);
+});
+
+test("N6 ms 로 온 값은 초로 바꿔 적는다(경계: 1e11 이하는 초)", () => {
+  const prev = new Map<string, number>();
+  assert.deepEqual(nodeBusyAdvances(prev, [pushed("a", 1_787_000_000_123)]), [{ id: "a", sec: 1_787_000_000 }]);
+  assert.equal(busySecOf(1e11), 1e11);
+  assert.equal(busySecOf(1e11 + 1000), Math.floor((1e11 + 1000) / 1000));
+});
+
+test("N7 셀프 노드(게이트웨이 자신의 tmux)는 쓰지 않는다 — 쓰기 0회", async () => {
+  const calls: unknown[] = [];
+  const n = await mirrorNodeBusy("self", [pushed("a", 1000)], { isSelf: () => true, prev: new Map(), write: async (r) => { calls.push(r); } });
+  assert.equal(n, 0); assert.equal(calls.length, 0);
+});
+
+test("N1·N2 배선 — 남의 노드 push 는 앞으로 간 것만 한 번에 쓴다(쓰기 호출 인자로 본다)", async () => {
+  const calls: Array<Array<{ id: string; sec: number }>> = [];
+  const prev = new Map<string, number>();
+  const deps = { isSelf: () => false, prev, write: async (r: Array<{ id: string; sec: number }>) => { calls.push(r); } };
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("a", 1000), pushed("b"), pushed("c", 2000)], deps), 2);
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("a", 1000), pushed("c", 2000)], deps), 0);   // 다음 push — 변화 없음
+  assert.deepEqual(calls, [[{ id: "a", sec: 1000 }, { id: "c", sec: 2000 }]]);
+});
+
+test("N8 쓰기에 실패하면 다음 push 가 같은 값을 다시 쓴다", async () => {
+  const prev = new Map<string, number>([["a", 500]]);
+  let fail = true;
+  const got: Array<Array<{ id: string; sec: number }>> = [];
+  const deps = { isSelf: () => false, prev, write: async (r: Array<{ id: string; sec: number }>) => { got.push(r); if (fail) throw new Error("db down"); } };
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("a", 1000), pushed("b", 700)], deps), 0);
+  assert.equal(prev.get("a"), 500, "실패한 값은 잊는다(전 값으로)"); assert.equal(prev.has("b"), false, "처음 본 것은 아예 잊는다");
+  fail = false;
+  assert.equal(await mirrorNodeBusy("pc-1", [pushed("a", 1000), pushed("b", 700)], deps), 2);
+  assert.deepEqual(got[1], [{ id: "a", sec: 1000 }, { id: "b", sec: 700 }]);
+});
+
+test("N9 배선 — 노드 스냅샷 구독이 미러를 부르고 · 발견 행도 활동 시각으로 서고 · SQL 은 더 늦은 값을 덮지 않는다", () => {
+  const src = (p: string) => readFileSync(new URL(p, import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8");
+  const ME = src("./node-session-state.js"), ST = src("../sessions/session-state.js");
+  const sub = ME.slice(ME.indexOf("onNodeSessions((nodeId, sessions) => {"), ME.indexOf("onSelfNodeJudged("));
+  assert.match(sub, /void mirrorNodeBusy\(nodeId, sessions\);/);
+  assert.match(ME, /last_busy: busySecOf\(s\.lastActive\) \|\| null,/);
+  const fn = ST.slice(ST.indexOf("export async function mirrorSessionsBusy("), ST.indexOf("export async function mirrorSessionsBusy(") + 900);
+  assert.match(fn, /if \(onNode\(\) \|\| !rows\.length\) return 0;/);
+  assert.match(fn, /WHERE s\.id = v\.id AND COALESCE\(s\.last_busy, 0\) < v\.b/);
+  assert.doesNotMatch(fn, /INSERT/);
 });
