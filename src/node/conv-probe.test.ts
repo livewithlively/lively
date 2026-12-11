@@ -8,7 +8,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { probeConversationAt, runningClaude, sameProcess, startInstant, pidAlive, runConvProbe, cursorBinReady, fileHolder, parseLsofF, pickHolder, binVersion, findCodexRollout } from "./conv-probe.js";
+import { probeConversationAt, runningClaude, sameProcess, startInstant, pidAlive, runConvProbe, cursorBinReady, fileHolder, parseLsofF, pickHolder, binVersion, findCodexRollout, boxFromEnvText, boxOfPid } from "./conv-probe.js";
 
 const CONV = "69def989-8dcb-44f6-9679-862edf214ad6";
 const enc = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, "-");   // Claude Code 폴더 규약(terminal-transcript.ts 머리말 — 번들에서 읽은 것)
@@ -26,6 +26,44 @@ async function world(): Promise<{ root: string; claudeRoot: string; cwd: string;
 }
 const coord = { rootKey: "shared", subpath: "project/5954" };
 const noRun = async (): Promise<null> => null;
+
+// ── B(#6123) — 그 대화를 쥔 프로세스가 도는 라이블리 세션 ──────────────────────────────────
+//  B1 리눅스 /proc environ(NUL 구분) · B2 맥 `ps -E -ww`(공백 구분) → 세션 id · B3 꼴이 아닌 값 · 비슷한 이름의 다른 변수 · 없음 → null
+//  B4 pid 가 꼴이 아니면 읽지도 않는다 · B5 쥔 프로세스가 있으면 그 세션 id 를 running.box 로 싣는다 · 못 찾으면 칸이 없다 · 도는 게 없으면 묻지 않는다
+const BOXID = "box-sangmin-yoon-370e8bc3";
+test("B1 · B2 · B3 — 프로세스 env 원문에서 라이블리 세션 id 를 꺼낸다(꼴만 받는다)", () => {
+  assert.equal(boxFromEnvText(`PATH=/usr/bin\0LIVELY_SESSION_ID=${BOXID}\0LIVELY_SESSION_KIND=human\0`), BOXID, "B1 리눅스 environ");
+  assert.equal(boxFromEnvText(`claude --model opus --effort max LIVELY_GATEWAY_URL=https://x LIVELY_SESSION_ID=${BOXID} PATH=/usr/bin`), BOXID, "B2 맥 ps -E");
+  assert.equal(boxFromEnvText("LIVELY_SESSION_ID=box-x"), null, "B3 꼴이 아님");
+  assert.equal(boxFromEnvText("LIVELY_SESSION_ID=${LIVELY_SESSION_ID}"), null, "B3 확장 안 된 글자");
+  assert.equal(boxFromEnvText(`XLIVELY_SESSION_ID=${BOXID}`), null, "B3 비슷한 이름의 다른 변수");
+  assert.equal(boxFromEnvText("PATH=/usr/bin"), null, "B3 없음");
+  assert.equal(boxFromEnvText(null), null, "B3 못 읽음");
+});
+
+test("B4 — pid 가 꼴이 아니면 env 를 읽지도 않는다", async () => {
+  let read = 0;
+  const reader = async () => { read++; return `LIVELY_SESSION_ID=${BOXID}`; };
+  assert.equal(await boxOfPid(0, reader), null);
+  assert.equal(await boxOfPid(-3, reader), null);
+  assert.equal(read, 0);
+  assert.equal(await boxOfPid(71183, reader), BOXID);
+  assert.equal(await boxOfPid(71183, async () => { throw new Error("EPERM"); }), null, "못 읽으면 null");
+});
+
+test("B5 ★ — 쥔 프로세스가 라이블리 세션 안에서 돌면 running.box · 못 찾으면 칸 없음 · 도는 게 없으면 묻지 않는다", async () => {
+  const w = await world();
+  let asked = 0;
+  const base = { harness: "claude" as const, convId: CONV, cwd: w.cwd, claudeRoot: w.claudeRoot, coordOf: async () => coord };
+  const held = await probeConversationAt({ ...base, running: async () => ({ pid: 71183 }), boxOf: async (pid) => { asked++; return pid === 71183 ? BOXID : null; } });
+  assert.deepEqual(held.running, { pid: 71183, box: BOXID });
+  const outside = await probeConversationAt({ ...base, running: async () => ({ pid: 4242 }), boxOf: async () => null });
+  assert.deepEqual(outside.running, { pid: 4242 }, "라이블리 밖(사람이 터미널에서 직접 연 것) — box 칸이 없다");
+  asked = 0;
+  const idle = await probeConversationAt({ ...base, running: noRun, boxOf: async () => { asked++; return BOXID; } });
+  assert.equal(idle.running, null);
+  assert.equal(asked, 0, "도는 프로세스가 없으면 묻지 않는다");
+});
 
 // ── P — 파일 · 폴더 · 좌표 ────────────────────────────────────────────────────
 test("P1 — 파일·폴더·좌표가 있고 도는 프로세스가 없으면 그대로 말한다", async () => {
@@ -143,7 +181,8 @@ test("pidAlive — 살아 있는 pid 는 참, 끝난 pid 는 거짓(실제 프�
 test("probeConversationAt — 기본 실행 판정이 실제로 그 폴더의 기록을 읽는다(배선)", async () => {
   const w = await world();
   await sessions(w.claudeRoot, { [`${process.pid}.json`]: rec(process.pid, CONV) });   // 이 시험 프로세스 = 살아 있는 pid · 시작 시각 기록 없음
-  const r = await probeConversationAt({ harness: "claude", convId: CONV, cwd: w.cwd, claudeRoot: w.claudeRoot, coordOf: async () => coord });
+  //  #6123 — 세션 id 조회는 대역으로 끈다: 이 시험 프로세스가 라이블리 세션 안에서 돌면(맥미니 실측) 진짜 env 의 세션 id 가 붙는다(B5 가 그 축을 잰다).
+  const r = await probeConversationAt({ harness: "claude", convId: CONV, cwd: w.cwd, claudeRoot: w.claudeRoot, coordOf: async () => coord, boxOf: async () => null });
   assert.deepEqual(r.running, { pid: process.pid });
 });
 
@@ -189,7 +228,7 @@ async function codexWorld(o: { body?: string; cwd?: string } = {}): Promise<{ ro
 }
 const codexProbe = (w: { codexHome: string }, o: Partial<Parameters<typeof probeConversationAt>[0]> = {}) =>
   probeConversationAt({ harness: "codex", convId: CX, cwd: "", claudeRoot: "/없음", codexHome: w.codexHome, coordOf: async () => coord,
-    holder: async () => null, ...o });
+    holder: async () => null, boxOf: async () => null, ...o });   // #6123 — 가짜 pid 의 진짜 env 를 읽지 않게(B5 가 그 축을 잰다)
 
 test("CX1 · CX6 — Codex 대화 파일을 날짜 칸에서 찾고, 폴더를 모르면 파일 첫 줄에서 읽는다 · 주면 그대로 쓴다", async () => {
   const w = await codexWorld();
@@ -279,7 +318,7 @@ async function cursorWorld(meta: Record<string, unknown> | null, store = "sqlite
 }
 const cursorProbe = (w: { cursorHome: string }, o: Partial<Parameters<typeof probeConversationAt>[0]> = {}) =>
   probeConversationAt({ harness: "cursor", convId: CU, cwd: "", claudeRoot: "/없음", cursorHome: w.cursorHome, coordOf: async () => coord,
-    holder: async () => null, cursorReady: async () => ({ ready: true, note: null }), ...o });
+    holder: async () => null, cursorReady: async () => ({ ready: true, note: null }), boxOf: async () => null, ...o });   // #6123 — B5 와 같은 까닭
 
 test("CU1 · CU2 · CU3 · CU6 — Cursor 는 chats/<해시>/<대화 id>/meta.json 의 폴더 · store.db 로 판정한다", async () => {
   const w = await cursorWorld({});

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { archivedResumeStart, archivedResumeDecide, pickProbeTargets, type NodeFacts, type ProbeAnswer } from "./archived-resume.js";
+import { archivedResumeStart, archivedResumeDecide, openLiveReply, pickProbeTargets, type NodeFacts, type ProbeAnswer } from "./archived-resume.js";
 
 const ok: ProbeAnswer = { present: true, running: null, coord: { rootKey: "shared", subpath: "project/5954" }, dirExists: true };
 const node = (o: Partial<NodeFacts> = {}): NodeFacts => ({
@@ -51,6 +51,32 @@ test("S6 · S7 — 대화를 연 폴더가 기록에 없으면 어디서도 열�
 });
 
 // ── 표 B — 기록이 적힌 그 노드(origin) ─────────────────────────────────────────
+test("D14 ★#6123 — 그 대화가 그 컴퓨터의 라이블리 세션 안에서 돌면 막지 않고 그 세션을 연다(새로 띄우지 않는다)", () => {
+  const p = decide([node({ probe: { ...ok, running: { pid: 71183, box: "box-sangmin-yoon-370e8bc3" } } })]);
+  assert.equal(p.kind, "open");
+  if (p.kind !== "open") return;
+  assert.equal(p.sessionId, "box-sangmin-yoon-370e8bc3");
+  assert.equal(p.fallback.status, 409, "그 세션이 이 사람 것이 아니면 라우트가 던질 종전 거절");
+  assert.match(p.fallback.message, /열려 있어요\(프로세스 71183\)/);
+});
+
+test("O1 · O2 · O3 · O4 ★#6123 — 그 세션은 이 사람의 것일 때만 연다(남의 세션 · 행 없음 · 신원 없음은 종전 거절)", () => {
+  const p = decide([node({ probe: { ...ok, running: { pid: 71183, box: "box-sangmin-yoon-370e8bc3" } } })]);
+  assert.equal(p.kind, "open");
+  if (p.kind !== "open") return;
+  const mine = openLiveReply(p, { owner: "sangmin-yoon", label: "명령·신원 확인", project_id: 6110 }, "sangmin-yoon", 1);
+  assert.deepEqual(mine, { ok: true, body: { mode: "open", open: { id: "box-sangmin-yoon-370e8bc3", label: "명령·신원 확인" }, projectId: 6110,
+    node: { id: p.nodeId, name: p.nodeName } } }, "O1 내 세션 → 그 세션을 연다(그 세션의 프로젝트)");
+  for (const [live, who, what] of [
+    [{ owner: "wonjoon-jang", label: "x", project_id: 1 }, "sangmin-yoon", "O2 남의 세션"],
+    [undefined, "sangmin-yoon", "O3 행 없음"],
+    [{ owner: "", label: "x" }, "", "O4 신원 없음(빈 주인 = 빈 요청자도 열지 않는다)"],
+  ] as const) {
+    const r = openLiveReply(p, live as never, who, 1);
+    assert.ok(!r.ok && r.refusal === p.fallback, what);
+  }
+});
+
 test("D13 — 다 갖췄으면 그 노드의 원래 폴더 좌표로 연다", () => {
   assert.deepEqual(decide([node()]), { kind: "node", nodeId: "macmini", nodeName: "맥미니", coord: { rootKey: "shared", subpath: "project/5954" }, cwd: "/Users/lively/workspace/project/5954" });
 });

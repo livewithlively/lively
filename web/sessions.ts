@@ -265,6 +265,15 @@ export async function resumeSessionRecord(sid: string, node: string, btn?: HTMLB
   if (btn) { btn.disabled = true; setBtnLabel(btn, '여는 중…'); }
   try {
     const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/resume?node=${encodeURIComponent(node)}`, { method: 'POST', body: '{}' });
+    //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션에서 돈다(서버 mode=open) — 새로 띄우지 않고 그 세션으로 간다.
+    if (r?.mode === 'open' && r?.open?.id) {
+      const liveId = String(r.open.id);
+      toast(`이 대화는 이미 ${r.open.label ? `«${String(r.open.label)}» ` : ''}세션에서 돌고 있어요 — 그 세션을 열었어요.`);
+      if (EMBEDDED) requestOpenRoute('#/s/' + encodeURIComponent(liveId), true);
+      else location.hash = '#/s/' + encodeURIComponent(liveId);
+      if (btn) { btn.disabled = false; setBtnLabel(btn, orig || '이어 질문하기'); }
+      return;
+    }
     if (r?.mode === 'resume' && r?.node?.name) toast(`${String(r.node.name)}에서 이어서 대화할 세션을 열었습니다.`);
     else if (r?.mode === 'resume') toast('이어서 대화할 세션을 열었습니다.');
     else toast(r?.reason || '같은 프로젝트에 새 세션을 만들었습니다.');

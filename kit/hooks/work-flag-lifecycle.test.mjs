@@ -56,6 +56,9 @@ function runHook(input, env = {}) {
         LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
         LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW,
         LIVELY_SESSION_ID: BOX,
+        //  #6123 — 시험을 띄운 자리의 신호를 물려받지 않는다: 사람 세션(kind=human) 안의 `claude -p` 에서 이 시험을 돌리면 훅이
+        //   «안쪽 실행» 으로 보고 보고를 끊어 시험 전부가 빨개진다(nested-run.mjs). 그 판정은 E23 이 env 를 직접 줘서 잰다.
+        LIVELY_SESSION_KIND: "", CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
         ...env,
       },
       stdio: ["pipe", "ignore", "ignore"],
@@ -473,6 +476,28 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   const got = actives(await runHook({ session_id: outer, hook_event_name: "Stop", stop_hook_active: false }));            // 바깥 Claude 턴 끝(idle)
   got.length === 1 && got[0] && got[0].state === "idle" && got[0].harness === "claude"
     ? ok("E22 안쪽 Codex 의 idle 뒤에도 바깥 Claude 의 idle 이 나간다") : bad("E22 바깥 idle 삼켜짐", JSON.stringify(got));
+}
+
+// ── E23(#6123): 사람 세션 안에서 띄운 **안쪽 실행**(`claude -p`)은 박스 이름으로 아무것도 보고하지 않는다 ──
+//  같은 하네스의 중첩이라 게이트웨이의 하네스 비교로는 못 가린다 — 훅이 스스로 비켜선다(kit/hooks/nested-run.mjs).
+//  관측: 스텁이 받은 박스 경로 POST(/claude-uuid · /active · /last-prompt) 0건. 대조군: 같은 env 에 대화형 진입점(cli)이면 셋 다 나간다.
+{
+  const boxPosts = (r) => r.filter((x) => x.method === "POST" && x.path.startsWith(`/api/ui/terminal/sessions/${BOX}/`)).map((x) => x.path.slice(`/api/ui/terminal/sessions/${BOX}`.length));
+  const human = { LIVELY_SESSION_KIND: "human" };
+  fresh();
+  const inner = [
+    ...await runHook({ session_id: `n${++n}-uuid`, hook_event_name: "SessionStart", source: "startup" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" }),
+    ...await runHook({ session_id: `n${n}-uuid`, hook_event_name: "UserPromptSubmit", prompt: "echo hi 하고 whoami" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" }),
+  ];
+  boxPosts(inner).length === 0 ? ok("E23 사람 세션 안의 `claude -p` → 박스 보고 0건") : bad("E23 안쪽 실행이 박스로 보고", JSON.stringify(boxPosts(inner)));
+  fresh();
+  const outer = [
+    ...await runHook({ session_id: `n${++n}-uuid`, hook_event_name: "SessionStart", source: "startup" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" }),
+    ...await runHook({ session_id: `n${n}-uuid`, hook_event_name: "UserPromptSubmit", prompt: "모든 태스크 진행하자" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" }),
+  ];
+  const got = boxPosts(outer);
+  ["/claude-uuid", "/active", "/last-prompt"].every((p) => got.includes(p))
+    ? ok("E23 대조 — 같은 사람 세션의 본 Claude(cli)는 세 보고 모두 나간다") : bad("E23 대조", JSON.stringify(got));
 }
 
 server.close();

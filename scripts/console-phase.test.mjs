@@ -129,5 +129,23 @@ check(/recommend-knowledge/.test(con) && /\/link`/.test(con) && /\/knowledge`/.t
 check(/허가/.test(con) === false || !/permission\.asked/.test(con), "W8 허가 카드 없음");
 check(/49-v2-console\.css/.test(read("public/index.html")), "W9 스타일시트 등록");
 
+// ── «처음 시킨 것»(#6123 — 상민님 2026-12-12: 8MB 대화의 콘솔이 «처음 시킨 것: 승인» 이었다. 실제 첫 지시는 «모든 태스크 진행하자») ──
+//  FT1 ★발자취 앞이 잘렸으면(뒤쪽만 불러옴) 대화 기록 제목(첫 지시)을 쓴다 · FT2 앞이 안 잘렸으면 발자취의 첫 말(옛 대화의 첫 말까지 담는다)
+//  FT3 잘렸는데 제목이 없으면 보이지 않는다 · FT4 잘리지 않았고 말이 없으면 제목 · FT5 둘 다 없으면 null
+const asks = [{ text: "승인" }, { text: "계속" }];
+eq(L.firstAskText(asks, { headCut: true, logTitle: "모든 태스크 진행하자" }), "모든 태스크 진행하자", "FT1 ★앞이 잘린 발자취 → 대화 기록의 첫 지시");
+eq(L.firstAskText([{ text: "옛 대화의 첫 말" }], { headCut: false, logTitle: "지금 대화의 첫 지시" }), "옛 대화의 첫 말", "FT2 앞이 온전하면 발자취의 첫 말");
+eq(L.firstAskText(asks, { headCut: true, logTitle: "" }), null, "FT3 잘렸는데 제목이 없으면 보이지 않는다(틀린 «처음» 금지)");
+eq(L.firstAskText([], { headCut: false, logTitle: "모든 태스크 진행하자" }), "모든 태스크 진행하자", "FT4 말이 없으면 제목");
+eq(L.firstAskText([], { headCut: true, logTitle: null }), null, "FT5 둘 다 없음 → null");
+//  배선 — 콘솔은 세션을 그 세션의 어느 이름으로든 찾고(«이름 없는 세션» 의 뿌리) · 발자취가 앞이 잘렸는지를 셸에서 받는다
+const con6123 = read("web/v2/panes-console.ts");
+check(/const row = \(\): any => \(sid \? findSessIn\(/.test(con6123), "W10 콘솔 세션 찾기 = findSessIn(대화 uuid · 옛 박스 id 로 열린 창)");
+check(/firstAskText\(asks, \{ headCut: !!ctx\.trailHeadCut\?\.\(\), logTitle: s\?\.logTitle/.test(con6123), "W11 «처음 시킨 것» = firstAskText(잘림 · 기록 제목)");
+const panes6123 = read("web/v2/panes.ts");
+check(/trailCut = !!\(r\.ok && r\.from > 0\)/.test(panes6123) && /trailHeadCut: \(\) => !!trailW && trailCut/.test(panes6123), "W12 셸이 발자취 앞 잘림을 콘솔에 넘긴다");
+check(/loadThinTrail\(w, \{ id: \(row && row\.id\) \|\| sid,/.test(panes6123) && /const row = findSessIn\(opts\.data\(\)\.sessions, sid\) as any;/.test(panes6123), "W13 발자취는 세션의 정본 id 로 묻는다(대화 uuid 주소여도)");
+check(/mountProjectShell\(tab, s \? \(s\.projectId \? Number\(s\.projectId\) : 0\) : sessFallback\(id\)\.projectId, s \? s\.id : id, seq\)/.test(read("web/v2/main.ts")), "W14 곁칸에는 세션의 정본 id 를 넘긴다");
+
 console.log(`\n${fail ? "✗" : "✓"} console-phase: ${pass} 통과 · ${fail} 실패`);
 process.exit(fail ? 1 : 0);

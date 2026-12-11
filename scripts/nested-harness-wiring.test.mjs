@@ -53,5 +53,36 @@ ok(g3.ok, "G3 /last-prompt — 판정이 마지막 말 저장(setLastPrompt)보�
 
 ok(returnsEarly(cu) && returnsEarly(act) && returnsEarly(lp), "G4 세 처리기 모두 걸리면 그 답을 보내고 끝낸다", { cu: returnsEarly(cu), act: returnsEarly(act), lp: returnsEarly(lp) });
 
+// ── #6123 2차 — (나) 이어받기가 «열려 있어요» 대신 그 세션을 연다 · (가)(라) 안쪽 실행 표식 ──
+//   G5 이어받기 라우트: 판정이 «open» 이면 새로 띄우기(launchSession) 전에 그 세션이 이 사람의 것인지 재고, 아니면 종전 거절(fallback)을 던진다
+//   G6 노드 답의 세션 id 는 박스 id 꼴일 때만 받는다(화면이 그 주소로 옮겨 가므로)
+//   G7 MCP 의 x-lively-nested 표식이 세션 도구의 ctx 로 간다
+//   G8 훅: 조직 훅에 안쪽 실행이면 세션 종류 nested 를 넘기고(run-custom) · 박스 보고는 안쪽 실행이면 건너뛴다(work-flag)
+//   G9 화면: 이어받기 답이 mode=open 이면 그 세션으로 옮겨 간다(세션 화면 · 세션 기록 화면 두 입구)
+const rd = (p) => readFileSync(join(SRC_ROOT, p), "utf8");
+const slr = rd("src/sessions/session-log-routes.ts");
+const iOpen = slr.indexOf('if (plan.kind === "open")');
+const iLaunch = slr.indexOf("session = await launchSession(user, {", iOpen < 0 ? 0 : iOpen);
+ok(iOpen > 0 && iLaunch > iOpen && /const decided = openLiveReply\(plan, await getSessionState\(plan\.sessionId\)/.test(slr.slice(iOpen, iLaunch))
+  && /if \(!decided\.ok\) throw refusalError\(decided\.refusal\);\n\s*return decided\.body;/.test(slr.slice(iOpen, iLaunch)),
+  "G5 이어받기 — open 이면 띄우기 전에 openLiveReply(주인 판정 — archived-resume.test O1~O4)로 답하거나 종전 거절", { iOpen, iLaunch });
+ok(/typeof a\.running\.box === "string" && BOX_ID_RE\.test\(a\.running\.box\) \? \{ box: a\.running\.box \}/.test(slr), "G6 노드 답의 세션 id 는 박스 꼴일 때만");
+ok(/const nested = nestedFromExtra\(extra\) \|\| undefined;/.test(rd("src/capabilities/index.ts")) && /\.\.\.\(nested \? \{ nested \} : \{\}\)/.test(rd("src/capabilities/index.ts")),
+  "G7 x-lively-nested → 세션 도구의 ctx.nested");
+const rc = rd("kit/hooks/run-custom.mjs");
+ok(/env: orgHookEnv\(\{[\s\S]{0,1200}\}, NESTED\)/.test(rc) && /NESTED = nestedRun\(\{ harnessId: harness\(HARNESS\)\.id, payload: input/.test(rc)
+  && /if \(!nested\) try \{\n    const boxId = \(process\.env\.LIVELY_SESSION_ID/.test(rd("kit/hooks/work-flag.mjs")),
+  "G8 조직 훅 env 는 안쪽 실행이면 nested · 박스 보고는 안쪽 실행이면 건너뛴다");
+ok(/if \(r\?\.mode === 'open' && r\?\.open\?\.id\) liveAt = /.test(rd("web/session-chat.ts")) && /nextId = String\(r\?\.session\?\.id \|\| \(r\?\.mode === 'open' \? r\?\.open\?\.id : ''\)/.test(rd("web/session-chat.ts"))
+  && /if \(r\?\.mode === 'open' && r\?\.open\?\.id\) \{\n      const liveId = String\(r\.open\.id\);/.test(rd("web/sessions.ts")),
+  "G9 화면 — 이어받기 답이 open 이면 그 세션으로(두 입구 모두)");
+
+//   G10 세션 도구 셋이 머리글 세션을 바꾸기 **전에** 안쪽·다른 하네스 판정(foreignSessionCaller)을 지난다(판정 값은 nested-caller.test.ts)
+for (const [f, before] of [["src/capabilities/session-rename.ts", "return await relabelSession("], ["src/capabilities/session-task.ts", "let task:"], ["src/capabilities/session-project.ts", "return await setSessionProject("]]) {
+  const src = rd(f);
+  const g = src.indexOf("const foreign = await foreignSessionCaller(sid, ctx);");
+  ok(g > 0 && src.indexOf(before) > g && /if \(foreign\) return \{ ok: true,/.test(src.slice(g, src.indexOf(before))), `G10 ${f} — 적용 전에 판정하고 걸리면 적용 없이 돌려준다`, { g });
+}
+
 console.log(`\nnested-harness-wiring: ${pass} ok · ${fail} fail`);
 if (fail) process.exit(1);
