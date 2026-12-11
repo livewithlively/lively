@@ -4,11 +4,33 @@
 import { z } from "zod";
 import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
-import { listCronJobs, getCronJob, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
+import { listCronJobs, getCronJob, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
 import { planDistillRun, DISTILL_ACTIONS } from "../scheduler/actions/distill.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
+import { isAdmin } from "./principal.js";
+import { getNode } from "../node/store.js";
+import { nodeHarnesses } from "../node/protocol.js";
+import { nodePinTarget, pinSaveVerdict, pinSaveRequester, pinHandleAllowed } from "../scheduler/node-pin.js";
+import { toPinNode } from "../scheduler/node-pin-store.js";
+
+/** #6097 node_action 잡의 id 이름공간 — 노드 화면만 쓴다. */
+const NODE_ACTION_ID_PREFIX = "nodeact-";
+
+/** 노드 지정 잡의 손잡이 판정(run_now · delete) — 통과 못 하면 403. 노드 지정이 아니면 아무것도 안 한다. */
+async function assertPinHandle(job: { action: string; params: Record<string, unknown> | null } | undefined, user: any, ctx: any, kind: "narrow" | "widen"): Promise<void> {
+  const target = job ? nodePinTarget(job.action, job.params) : null;
+  if (!target || !job) return;
+  const actor = String(ctx?.actor ?? user?.userId ?? "");
+  const node = toPinNode(await getNode(target));
+  const requester = typeof job.params?.requester === "string" ? job.params.requester.trim() : "";
+  if (!pinHandleAllowed({ action: job.action, node, actor, admin: isAdmin(user), requester, kind })) {
+    throw new HttpError(403, kind === "widen"
+      ? `노드 '${target}' 를 지정한 잡은 그 노드 주인만 실행·변경할 수 있습니다(공유하지 않은 개인 컴퓨터)`
+      : `노드 '${target}' 를 지정한 잡은 그 노드 주인 · 관리자 · 잡의 의뢰자만 끄거나 지울 수 있습니다`);
+  }
+}
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -113,11 +135,54 @@ const cronSet: Capability = {
     const cronProvided = input.cron_expr !== undefined;
     const cronVal: string | null = input.cron_expr === "" ? null : (input.cron_expr ?? null);
 
-    const existing = await getCronJob(id);
+    const existing = await getCronJobState(id);
+    //  #6097 — node_action(노드 작업)은 노드 화면만 깐다. 이 도구는 일반 구성원도 부르므로 여기서 받으면 남의 노드에 남의 이름으로
+    //   삭제 작업을 걸 수 있다. 생성·수정 모두 — 기존 잡을 node_action 으로 바꾸는 길도 막는다(updateCronJob 은 action 을 바꾼다).
+    //   `nodeact-` id 이름공간도 노드 화면 몫이다(결정적 id 를 남이 먼저 차지하면 켜기가 막히거나 엉뚱한 잡이 켜진다).
+    if (input.action === "node_action" || existing?.action === "node_action" || (!existing && id.startsWith(NODE_ACTION_ID_PREFIX))) {
+      throw new HttpError(400, "node_action 은 노드 화면(내 설정 ▸ 내 컴퓨터 · 관리 ▸ 컴퓨터)이 까는 잡입니다 — 여기서 만들거나 고칠 수 없습니다");
+    }
+    //  #6097 — 노드를 지정한 잡(node-pin.ts 머리말). 개인 노드는 그 주인만 만들고 고치며 주인 이름으로만 돈다 · 공유 노드는
+    //   위탁과 같은 술어. 실행 신원(requester)과 켠 사람(enabled_by)은 서버가 다시 쓴다(입력값을 믿지 않는다).
+    const actorId = String(actor ?? "");
+    const finalAction: string | undefined = input.action ?? existing?.action;
+    const inputParams: Record<string, unknown> | null = input.params != null ? (input.params as Record<string, unknown>) : null;
+    const finalParams: Record<string, unknown> = inputParams ?? ((existing?.params as Record<string, unknown> | null) ?? {});
+    const oldTarget = existing ? nodePinTarget(existing.action, existing.params) : null;
+    const newTarget = nodePinTarget(finalAction, finalParams);
+    //  «끄기만» — 기존 잡에 enabled:false 만 보냈다(목록의 켬/끔 토글이 정확히 이 모양이다). 좁히는 방향이라 판정이 넓다.
+    const narrowingOnly = !!existing && input.enabled === false
+      && [input.label, input.action, input.params, input.interval_sec, input.cron_expr, input.note, input.run_once, input.max_fail_streak].every((v) => v === undefined);
+    let saveParams: Record<string, unknown> | null = inputParams;
+    if (oldTarget && existing) {
+      await assertPinHandle({ action: existing.action, params: existing.params }, user, ctx, narrowingOnly ? "narrow" : "widen");
+    }
+    if (newTarget && !narrowingOnly) {
+      const nodeRow = await getNode(newTarget);
+      const node = toPinNode(nodeRow);
+      if (node?.shared === true) await assertPinHandle({ action: finalAction ?? "", params: finalParams }, user, ctx, "widen");
+      const harness = typeof finalParams.harness === "string" ? finalParams.harness.trim() : "";
+      const leaseRequester = pinSaveRequester(finalParams, actorId);
+      let hasLease = false;
+      if (node?.shared === true && harness) {
+        const { leaseEnvFor } = await import("../node/task-scheduler.js");
+        hasLease = !!(await leaseEnvFor({ requester: leaseRequester, harness }).catch(() => undefined));
+      }
+      const enabledAfter = input.enabled != null ? !!input.enabled : (existing ? !!existing.enabled : true);
+      const enabling = enabledAfter && (!existing || !existing.enabled || input.enabled === true);
+      const existingEnabledBy = existing && typeof existing.params?.enabled_by === "string" ? String(existing.params.enabled_by) : null;
+      const v = pinSaveVerdict({
+        node, actor: actorId, params: finalParams, enabledAfter, enabling, existingEnabledBy,
+        harness, harnesses: nodeHarnesses(nodeRow?.agent_harnesses), hasLease,
+      });
+      if (!v.ok) throw new HttpError(v.status, v.message);
+      saveParams = v.params;
+    }
+
     if (!existing) {
       if (!input.action) throw new HttpError(400, "신규 잡은 action 이 필요합니다");
       const job = await insertCronJob({
-        id, label: input.label ?? null, action: input.action, params: JSON.stringify(input.params ?? {}),
+        id, label: input.label ?? null, action: input.action, params: JSON.stringify(saveParams ?? {}),
         interval_sec: input.interval_sec ?? 600, cron_expr: cronVal,
         enabled: input.enabled ?? null, note: input.note ?? null, run_once: input.run_once ?? null,
         max_fail_streak: input.max_fail_streak ?? null, actor,
@@ -126,7 +191,7 @@ const cronSet: Capability = {
     }
     const job = await updateCronJob({
       id, label: input.label ?? null, action: input.action ?? null,
-      params: input.params != null ? JSON.stringify(input.params) : null,
+      params: saveParams != null ? JSON.stringify(saveParams) : null,
       interval_sec: input.interval_sec ?? null, cron_provided: cronProvided, cron_expr: cronVal,
       enabled: input.enabled ?? null, note: input.note ?? null, run_once: input.run_once ?? null,
       max_fail_streak: input.max_fail_streak ?? null, actor,
@@ -146,8 +211,11 @@ const cronDelete: Capability = {
     mcp: true,
     rest: [{ method: "POST", paths: ["/api/ui/cron/:id/delete"], parse: (req) => ({ id: req.params?.id }) }],
   },
-  handler: async (input: any) => {
+  handler: async (input: any, user: any, ctx: any) => {
     const id = parseCronId(input.id);
+    //  #6097 — 노드를 지정한 잡은 그 노드 주인 · 관리자 · 잡의 의뢰자만 지운다(좁히는 방향). node_action 은 노드 화면의 몫이지만
+    //   지우는 것은 끄는 것과 같은 방향이라 같은 판정으로 연다.
+    await assertPinHandle(await getCronJobState(id), user, ctx, "narrow");
     return { deleted: await deleteCronJob(id), id };
   },
 };
@@ -176,8 +244,13 @@ const cronRunNow: Capability = {
     mcp: true,
     rest: [{ method: "POST", paths: ["/api/ui/cron/:id/run"], parse: (req) => ({ id: req.params?.id, lanes_only: (req.body as { lanes_only?: unknown } | undefined)?.lanes_only === true }) }],
   },
-  handler: async (input: any) => {
+  handler: async (input: any, user: any, ctx: any) => {
     const id = parseCronId(input.id);
+    //  #6097 — 노드를 지정한 잡은 실행도 넓히는 손잡이다(개인 노드면 주인만). node_action 은 [정리](미리보기 → 승인) 를 쓴다 —
+    //   즉시 실행은 곧 적용이라 «미리 보고 고른 것만 지운다» 를 건너뛴다.
+    const state = await getCronJobState(id);
+    if (state?.action === "node_action") throw new HttpError(400, "노드 작업은 즉시 실행하지 않습니다 — 노드 화면의 [정리](미리보기 → 적용)를 쓰세요");
+    await assertPinHandle(state, user, ctx, "widen");
     if (input.lanes_only !== true) return runCronById(id);
     await distillJob(id);
     return runCronById(id, { lanes_only: true });

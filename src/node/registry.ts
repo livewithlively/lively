@@ -916,6 +916,13 @@ function applyState(c: NodeConn, sessions: SessionInfo[], res?: NodeResources | 
 let taskDoneHandler: ((nodeId: string, m: TaskDoneMsg) => void) | null = null;
 export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void { taskDoneHandler = cb; }
 
+// hello 훅(#6097) — 노드가 (재)접속해 hello 를 마칠 때마다 부른다(버전·능력 무관). 위탁 스케줄러가 그 노드의
+//  running 위탁에 watchTask 를 다시 보낸다 — 에이전트가 tick 안에 재접속하면(자가갱신 등) 오프라인 판정이 없어
+//  재장전이 안 일어나고, 노드의 추적 목록이 비어 taskdone 이 안 와서 timeout 까지 멈췄다.
+//  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
+let nodeHelloHandler: ((nodeId: string) => void | Promise<void>) | null = null;
+export function onNodeHello(cb: (nodeId: string) => void | Promise<void>): void { nodeHelloHandler = cb; }
+
 // worker 복구 훅 — registry가 앱/DB 계층을 import하지 않게 단일 콜백으로 역전한다.
 // 최신 에이전트 hello가 확정된 뒤 호출돼, 연결 단절 때 fail-closed 정지한 AppInstance worker를 다시 맞춘다.
 let nodeReadyHandler: ((nodeId: string) => void | Promise<void>) | null = null;
@@ -1032,6 +1039,8 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     //  구 노드는 모르는 t 를 무시하므로 안전하다(무회귀).
     try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion() } satisfies GwToNodeMsg)); }
     catch { /* 전송 실패는 비치명 — 다음 재연결에 다시 알린다 */ }
+    void Promise.resolve(nodeHelloHandler?.(c.node.id)).catch((err) =>
+      logger.warn({ err, node: c.node.id }, "노드 hello 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
     const latest = servedAgentVersion();
     if (c.caps.has("startWorker") && c.caps.has("stageWorkerChunk") && (!latest || m.agentVer === latest)) {
       void Promise.resolve(nodeReadyHandler?.(c.node.id)).catch((err) =>
