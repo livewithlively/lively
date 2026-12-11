@@ -128,22 +128,40 @@ export interface IndexOpts {
   longLineMax?: number;
 }
 
+/** 한 세션 색인의 결과. stalled = 기록 끝이 줄바꿈 없이 끝나 더 읽을 온전한 줄이 없다(멈춘 꼬리 — 아래 markStalled). */
+export interface IndexResult { read: number; done: boolean; stalled?: boolean }
+
 /** 한 세션을 이어 색인한다. 반환: 이번에 읽은 바이트 · 끝까지 따라잡았나. 동시 실행 상한(INDEX_SLOTS) 안에서 돈다. */
-export function indexConvSession(nodeId: string, sessionId: string, opts: IndexOpts = {}): Promise<{ read: number; done: boolean }> {
+export function indexConvSession(nodeId: string, sessionId: string, opts: IndexOpts = {}): Promise<IndexResult> {
   return withIndexSlot(() => indexConvSessionNow(nodeId, sessionId, opts));
 }
 
-async function indexConvSessionNow(nodeId: string, sessionId: string, opts: IndexOpts): Promise<{ read: number; done: boolean }> {
+// ── 멈춘 꼬리(#6049) ───────────────────────────────────────────────────────────────
+//  기록 끝이 줄바꿈 없이 끝나면(쓰는 중에 세션이 끝났다 · 업로드가 줄 중간에서 멈췄다) 더 읽을 온전한 줄이 없다. 종전엔 그 세션이
+//   «밀림» 으로 영영 남아, 정비(1분마다)와 검색이 깨우는 정비가 돌 때마다 **같은 꼬리를 DB 에서 통째로 다시 받아 왔다** — 꼬리가 창보다
+//   길면 nextLineStart 가 남은 기록 전체를 8MB 씩 훑는다. 실측(2026-12-11, 매니지드): 세션 34개가 32~124일째 멈춘 채
+//   매분 다시 읽혔다(꼬리 합 약 28MB · 최대 16MB). 그래서 멈춘 그 크기를 커서에 적고, 기록이 **그보다 자랄 때만** 다시 읽는다.
+//  칸(stalled_bytes)은 to_jsonb 로 읽는다 — 롤 창(새 게이트웨이가 먼저 · 마이그레이션은 끝에)에 칸이 아직 없어도 쿼리가 깨지지 않게.
+const STALLED_SQL = (c: string): string => `COALESCE((to_jsonb(${c}) ->> 'stalled_bytes')::bigint, -1)`;
+
+/** 멈춘 크기를 적는다 — 커서가 아직 at 에 있을 때만(그새 다른 색인기가 옮겼으면 그쪽이 맞다). 칸이 없는 DB(롤 창)는 넘어간다. */
+async function markStalled(nodeId: string, sessionId: string, at: number, total: number): Promise<void> {
+  await itemsPool.query(
+    `UPDATE session_msg_cursor SET stalled_bytes = $4 WHERE node_id = $1 AND session_id = $2 AND indexed_to = $3`,
+    [nodeId, sessionId, at, total]).catch(() => { /* 칸이 아직 없다(롤 창) — 다음 판이 다시 적는다 */ });
+}
+
+async function indexConvSessionNow(nodeId: string, sessionId: string, opts: IndexOpts): Promise<IndexResult> {
   const maxBytes = opts.maxBytes ?? 64 * 1024 * 1024;
   const window = opts.window ?? CONV_WINDOW;
   const longLineMax = opts.longLineMax ?? LONG_LINE_MAX;
   const head = await itemsPool.query(
-    `SELECT l.bytes, s.harness, c.indexed_to, c.state, c.ver
+    `SELECT l.bytes, s.harness, c.indexed_to, c.state, c.ver, ${STALLED_SQL("c")} AS stalled_bytes
        FROM session_log l
        JOIN session s ON s.node_id = l.node_id AND s.session_id = l.session_id
        LEFT JOIN session_msg_cursor c ON c.node_id = l.node_id AND c.session_id = l.session_id
       WHERE l.node_id = $1 AND l.session_id = $2`, [nodeId, sessionId]);
-  const row = head.rows[0] as { bytes: string | number; harness: string | null; indexed_to: string | number | null; state: ParseState | null; ver: number | null } | undefined;
+  const row = head.rows[0] as { bytes: string | number; harness: string | null; indexed_to: string | number | null; state: ParseState | null; ver: number | null; stalled_bytes: string | number } | undefined;
   if (!row) return { read: 0, done: true };
   const total = Number(row.bytes) || 0;
   let at = row.indexed_to == null ? 0 : Number(row.indexed_to);
@@ -152,6 +170,9 @@ async function indexConvSessionNow(nodeId: string, sessionId: string, opts: Inde
   if (!fresh && (at > total || Number(row.ver) !== CONV_INDEX_VER)) { await resetConvIndex(nodeId, sessionId); at = 0; state = {}; fresh = true; }
   if (fresh) {
     await itemsPool.query(`INSERT INTO session_msg_cursor(node_id, session_id, ver) VALUES($1, $2, $3) ON CONFLICT DO NOTHING`, [nodeId, sessionId, CONV_INDEX_VER]);
+  } else if (at < total && total <= Number(row.stalled_bytes)) {
+    //  지난번 이 크기에서 멈췄고 기록이 그 뒤로 자라지 않았다 — 다시 읽어도 같은 자리에서 멈춘다(읽지 않는다).
+    return { read: 0, done: false, stalled: true };
   }
   const parse = convParserFor(row.harness);
   if (!parse) {
@@ -160,6 +181,7 @@ async function indexConvSessionNow(nodeId: string, sessionId: string, opts: Inde
     return { read: total - at, done: true };
   }
   let read = 0;
+  let stalled = false;                                           // 더 읽을 온전한 줄이 없어 멈췄다(예산·마감·CAS 로 멈춘 것과 구분)
   while (at < total && read < maxBytes && !(opts.deadline && Date.now() >= opts.deadline)) {
     const end = Math.min(total, at + window);
     const reader = prefetchReader((s, e) => readSessionLog(nodeId, sessionId, s, e).then((r) => r.data), total);
@@ -173,9 +195,9 @@ async function indexConvSessionNow(nodeId: string, sessionId: string, opts: Inde
       nextState = r.state ?? {};
       next = w.to;
     } else {
-      if (end >= total) break;                                   // 끝의 반 줄 — 쓰는 중이다. 다음에 이어 읽는다
+      if (end >= total) { stalled = true; break; }               // 끝의 반 줄 — 쓰는 중이다. 기록이 자라면 이어 읽는다
       const lineEnd = await nextLineStart(reader, total, end);   // 창보다 긴 한 줄 — 어디서 끝나나
-      if (lineEnd <= at) break;                                  // 개행이 아직 안 왔다(쓰는 중)
+      if (lineEnd <= at) { stalled = true; break; }              // 개행이 아직 안 왔다(쓰는 중)
       if (lineEnd - at <= longLineMax) {
         //  그 줄만 따로 읽어 글을 뽑는다 — 대개 스크린샷을 붙인 지시다(그림은 버리고 글만 남는다).
         const one = (await readSessionLog(nodeId, sessionId, at, lineEnd)).data;
@@ -191,6 +213,10 @@ async function indexConvSessionNow(nodeId: string, sessionId: string, opts: Inde
     state = nextState;
     await new Promise<void>((r) => setImmediate(r));             // 큰 기록을 풀 때 이벤트 루프를 잠깐씩 돌려준다
   }
+  if (stalled && at < total) {
+    await markStalled(nodeId, sessionId, at, total);
+    return { read, done: false, stalled: true };
+  }
   return { read, done: at >= total };
 }
 
@@ -202,14 +228,16 @@ export const SWEEP_MAX_MS = 8_000;
 const sweeping = new Set<string>();
 const tenantKey = (): string => currentTenant()?.id ?? "-";
 
-/** 색인이 밀린 세션(판이 다른 것 포함) — 서브에이전트·작업 상자 세션은 검색에서 빠지므로 색인도 하지 않는다. */
+/** 색인이 밀린 세션(판이 다른 것 포함) — 서브에이전트·작업 상자 세션은 검색에서 빠지므로 색인도 하지 않는다.
+ *  멈춘 꼬리(#6049)는 기록이 멈춘 크기보다 자랐을 때만 다시 집는다 — 아니면 매분 같은 꼬리를 다시 받아 온다. */
 async function pendingSessions(limit: number): Promise<Array<{ node_id: string; session_id: string }>> {
   const r = await itemsPool.query(
     `SELECT l.node_id, l.session_id
        FROM session_log l
        JOIN session s ON s.node_id = l.node_id AND s.session_id = l.session_id
        LEFT JOIN session_msg_cursor c ON c.node_id = l.node_id AND c.session_id = l.session_id
-      WHERE (l.bytes > COALESCE(c.indexed_to, 0) OR (c.session_id IS NOT NULL AND c.ver IS DISTINCT FROM $2))
+      WHERE ((l.bytes > COALESCE(c.indexed_to, 0) AND l.bytes > ${STALLED_SQL("c")})
+             OR (c.session_id IS NOT NULL AND c.ver IS DISTINCT FROM $2))
         AND s.parent_session_id IS NULL AND s.run_kind IS DISTINCT FROM 'task'
       ORDER BY l.updated_at DESC
       LIMIT $1`, [limit, CONV_INDEX_VER]);
@@ -384,7 +412,8 @@ export async function convIndexPending(input: Pick<ConvSearchInput, "requester" 
        JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id
        LEFT JOIN session_msg_cursor c ON c.node_id = s.node_id AND c.session_id = s.session_id
       WHERE l.bytes > 0
-        AND (c.session_id IS NULL OR c.ver IS DISTINCT FROM ${ver} OR l.bytes - c.indexed_to > ${gap})
+        AND (c.session_id IS NULL OR c.ver IS DISTINCT FROM ${ver}
+             OR (l.bytes - c.indexed_to > ${gap} AND l.bytes > ${STALLED_SQL("c")}))   -- 멈춘 꼬리(#6049)는 밀림이 아니다
         AND ${v.where}`, params);
   const rows = r.rows.map((x) => ({ session_id: String(x.session_id), owner: (x.owner as string | null) ?? null }));
   const ok = await allowedInvites([...new Set(rows.filter((x) => x.owner !== input.requester).map((x) => x.session_id))], input.requester);

@@ -149,6 +149,30 @@ try {
     chk("D4 그 지시를 대화 검색으로 찾는다", ids(await search(A, "얼룩말")).includes(SID(17)));
   }
 
+  // ── D62 멈춘 꼬리(#6049) — 기록 끝이 줄바꿈 없이 끝나면 한 번 멈추고 그 크기를 적는다. 기록이 자라기 전엔 다시 읽지 않고
+  //   (종전: 정비마다 같은 꼬리를 DB 에서 통째로 다시 받아 왔다) 밀린 수에서도 빠진다. 자라면 이어 읽어 끝까지 간다 ──
+  {
+    const stalledOf = async (sid) => (await itemsPool.query(
+      `SELECT stalled_bytes FROM session_msg_cursor WHERE node_id='' AND session_id=$1`, [sid])).rows[0]?.stalled_bytes ?? null;
+    await put(SID(35), A, U("멈춘 꼬리 앞 말") + '{"type":"user","message":{"role":"user","content":"반쯤');
+    const r1 = await C.indexConvSession("", SID(35));
+    chk("D62a 첫 색인은 온전한 줄까지 담고 멈춤을 알린다",
+      r1.done === false && r1.stalled === true && (await msgs(SID(35))).map((x) => x.body).join("|") === "멈춘 꼬리 앞 말", JSON.stringify(r1));
+    chk("D62b 멈춘 크기(그때의 기록 크기)를 커서에 적는다", Number(await stalledOf(SID(35))) === await wm(SID(35)), String(await stalledOf(SID(35))));
+    const r2 = await C.indexConvSession("", SID(35));
+    chk("D62c 기록이 자라지 않았으면 다시 읽지 않는다", r2.read === 0 && r2.done === false && r2.stalled === true, JSON.stringify(r2));
+    await put(SID(35), A, '마저"}}\n' + U("자란 뒤 말"));
+    const r3 = await C.indexConvSession("", SID(35));
+    chk("D62d 기록이 자라면 이어 읽어 끝까지 간다", r3.done === true && !r3.stalled && Number(await cursorOf(SID(35))) === await wm(SID(35)), JSON.stringify(r3));
+    chk("D62e 이어 읽은 줄도 색인된다", (await msgs(SID(35))).map((x) => x.body).includes("자란 뒤 말"));
+    //  밀린 수 — 큰 꼬리(문턱 256KB 보다 길다)라도 멈춘 세션은 세지 않는다(세면 «색인 중» 안내가 영영 안 걷히고 검색마다 정비를 깨운다).
+    await put(SID(36), A, U("큰 꼬리 앞 말") + "x".repeat(300 * 1024));
+    const pBefore = await C.convIndexPending({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID });
+    const r4 = await C.indexConvSession("", SID(36));
+    const pAfter = await C.convIndexPending({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID });
+    chk("D62f 큰 꼬리에서 멈춘 세션은 밀린 수에서 빠진다", r4.stalled === true && pAfter === pBefore - 1, JSON.stringify({ r4, pBefore, pAfter }));
+  }
+
   // ── D5~D8 볼 수 있는 세션 = 주인 + (attach) 초대받은 사람 ──
   await put(SID(5), B, U("B 가 A 를 초대한 세션의 슬랙 이야기"));
   await put(SID(6), B, U("B 혼자 쓰는 세션의 슬랙 이야기"));
