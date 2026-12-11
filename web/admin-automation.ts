@@ -124,6 +124,7 @@ async function openCronForm(job, actions, reload, tz) {
   let distillers: any[] | null = null;   // #1289 증류기 피커 — 한 번만 받아 재사용(액션 전환 시 재요청 안 함)
   let classifiers: any[] | null = null;  // #1419 T4 → #4194 카테고리 붙이기 레인 피커(옛 분류기) — 같은 캐시 규칙
   let managers: any[] | null = null;     // #1419 T5 관리기 피커 — 같은 캐시 규칙
+  let usableNodes: any[] | null = null;  // #6097 실행 노드 피커 — 내 노드 ∪ 공유 노드(게이트와 같은 술어 · usable=1)
   async function renderParams() {
     const a = (actions || []).find((x) => x.key === actionSel.value);
     paramsWrap.replaceChildren();
@@ -170,6 +171,21 @@ async function openCronForm(job, actions, reload, tz) {
         for (const g of (managers || [])) inp.append(el('option', { value: g.key, text: (g.label || g.key) + ' · ' + g.kind + (g.enabled ? '' : ' (꺼짐)') }));
         if (jp[p.name] && !(managers || []).some((g) => g.key === jp[p.name])) {
           inp.append(el('option', { value: jp[p.name], text: jp[p.name] + ' (등록되지 않음 — 확인 필요)' }));
+        }
+        if (jp[p.name]) inp.value = jp[p.name];
+      } else if (p.kind === 'node') {
+        // #6097 실행 노드 피커 — 목록은 노드 게이트와 같은 술어(usable=1: 내 노드 ∪ 공유 노드)라 고르고 403 을 보는 일이 없다.
+        //  개인 컴퓨터는 주인만 걸 수 있고 주인 이름으로 돈다 · 공유 노드는 위탁과 같은 자격(서버 cron_set 이 다시 판정한다).
+        inp = el('select', { style: psInputStyle });
+        inp.append(el('option', { value: '', text: '(비움 — 노드 지정 없음: 스케줄러가 고른다)' }));
+        if (usableNodes == null) { try { const r = await api('/api/ui/nodes?usable=1'); usableNodes = (r && r.nodes) || []; } catch { usableNodes = []; } }
+        for (const n of (usableNodes || [])) {
+          const hs = Array.isArray(n.harnesses) && n.harnesses.length ? ' · ' + n.harnesses.join('/') : '';
+          inp.append(el('option', { value: n.id, text: (n.name || n.id) + (n.shared ? ' (공유)' : ' (내 컴퓨터)') + (n.online ? '' : ' (오프라인)') + hs }));
+        }
+        // 잡이 가리키던 노드가 목록에 없으면(지워졌거나 공유가 꺼졌다) 조용히 «지정 없음» 으로 바뀌지 않게 — 그대로 보이고 말해 준다.
+        if (jp[p.name] && !(usableNodes || []).some((n) => n.id === jp[p.name])) {
+          inp.append(el('option', { value: jp[p.name], text: jp[p.name] + ' (쓸 수 없는 노드 — 확인 필요)' }));
         }
         if (jp[p.name]) inp.value = jp[p.name];
       } else if (p.kind === 'select') {

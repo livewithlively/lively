@@ -101,7 +101,9 @@ export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; err
 export interface OpenedMsg { t: "opened"; chan: number }
 export interface OpenFailMsg { t: "openfail"; chan: number; code: number; reason: string }
 // 위탁 태스크 종결 보고(P2) — 노드가 exit 파일 감지·결과 수집 후 1회 push. summary 는 상한 잘라 전송.
-export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string }
+// sessionId(#6097) — 이 보고를 낸 판의 세션 id. 게이트웨이는 **있을 때만** 행의 session_id 와 대조해 다른 판의 늦은 보고를 버린다.
+//  옛 번들은 이 칸을 안 싣는다 — 없으면 종전대로 받는다(옛 번들의 보고를 버리면 위탁이 timeout 까지 멈춘다).
+export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; sessionId?: string }
 export interface WorkerStateMsg { t: "workerState"; snapshot: WorkerRunSnapshot }
 /**
  * 노드에서 도는 **대화 런타임의 사건**을 게이트웨이로 올린다 (#2439).

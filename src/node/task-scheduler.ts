@@ -22,7 +22,7 @@ import { effectiveStoragePolicy } from "../org/policies/storage-policy.js";
 import { loadStoragePolicy } from "../org/policies/runtime-loaders.js";
 import { getMember } from "../org/store/members.js";
 import { resolveRepoInject, type RepoProvisionAuth } from "../project/project-provision.js";
-import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone } from "./registry.js";
+import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone, onNodeHello } from "./registry.js";
 import { getNode, listNodes } from "./store.js";
 import { remoteDelegateAllowed } from "./node-access.js";
 import {
@@ -31,7 +31,7 @@ import {
 } from "./task-store.js";
 import type { AssignFailCode } from "./assign-outcome.js";
 import { spawnTaskSession, checkTask, killTaskSession, sampleResources, detectDocker, detectHarnesses, tailTask, type RunTaskResult, type TailResult } from "./tasks.js";
-import { nodeHarnesses } from "./protocol.js";
+import { nodeHarnesses, type TaskDoneMsg } from "./protocol.js";
 import { detectAuthFailure, cronJobIdFromMarker, cronLaneFromMarker } from "./task-failure.js";
 import { handleAuthFailure } from "./auth-failure-response.js";
 import { reapFailedTaskSessions, decideReap, type FailedTaskRow, type ReapAttempt } from "./failed-session-reaper.js";
@@ -308,14 +308,44 @@ async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary
   if (!ok) await reapFailedSessions();
 }
 
+/** (순수) 이 taskdone 보고를 받아 종결해도 되나. 재큐·취소 뒤 늦게 온 보고 · 다른 노드의 보고는 버린다.
+ *  sessionId(#6097)는 **보고에 있을 때만** 대조한다 — 옛 번들은 안 싣는데, 그 보고를 버리면 위탁이 timeout 까지 멈춘다. */
+export function taskDoneAccepted(
+  t: Pick<DelegateTask, "status" | "node_id" | "session_id"> | null | undefined,
+  nodeId: string, m: Pick<TaskDoneMsg, "sessionId">,
+): boolean {
+  if (!t || t.status !== "running" || t.node_id !== nodeId) return false;
+  if (m.sessionId && t.session_id && m.sessionId !== t.session_id) return false;
+  return true;
+}
+
 // 원격 taskdone push 수신(레지스트리 훅).
-function armTaskDoneHook(): void {
+//  ★ #6097 — **LISTEN_STEPS 에서 건다**(boot/housekeeping). 종전엔 startTaskScheduler(DB 체인 · gate scheduler)에서만
+//   걸려, 요청별 테넌시(매니지드 중앙 게이트웨이)에선 한 번도 안 걸렸다 — 배차는 task-dispatch 스윕이 돌리는데
+//   완료 보고는 받을 사람이 없어 버려지고(registry 의 taskDoneHandler 가 null) 원격 위탁은 timeout 으로만 끝났다.
+//   셀프호스트도 노드 WS 수신(LISTEN)보다 늦게 걸려 부팅 직후 보고가 버려질 수 있었다. 단일 슬롯 대입이라 두 번 걸어도 덮어쓸 뿐이다.
+//   노드 메시지는 registry 가 이미 그 연결의 테넌트 문맥 안에서 부른다(onNodeMessage → inTenant).
+export function armTaskDoneHook(): void {
   onTaskDone((nodeId, m) => {
     void (async () => {
       const t = await getTask(m.taskId);
-      if (!t || t.status !== "running" || t.node_id !== nodeId) return; // 재큐/취소 뒤 늦게 온 보고 — 무시
-      await finish(t, m.ok, m.exit, m.summary, m.error);
+      if (!taskDoneAccepted(t, nodeId, m)) return; // 재큐/취소 뒤 늦게 온 보고 · 다른 판의 보고 — 무시
+      await finish(t!, m.ok, m.exit, m.summary, m.error);
     })().catch((err) => logger.warn({ err, task: m.taskId }, "taskdone 처리 실패"));
+  });
+}
+
+// 노드가 (재)접속해 hello 를 마치면 그 노드의 running 위탁에 watchTask 를 다시 보낸다(#6097 · 멱등).
+//  종전 재장전은 tick 이 그 노드를 오프라인으로 본 경우(node_lost_at)에만 일어났다 — 에이전트가 tick(5초) 안에
+//  재접속하면(자가갱신 등) 노드의 추적 목록이 빈 채로 남아 taskdone 이 안 오고, 위탁이 timeout 까지 멈췄다.
+//  같은 LISTEN_STEPS 에서 건다(매니지드에서도 걸리게).
+export function armNodeHelloRewatch(): void {
+  onNodeHello(async (nodeId) => {
+    const mine = (await runningTasks()).filter((t) => t.node_id === nodeId && t.session_id && t.task_dir);
+    for (const t of mine) {
+      await nodeRpc(nodeId, "watchTask", { taskId: t.id, sessionId: t.session_id, taskDir: t.task_dir, harness: t.harness })
+        .catch(() => { /* 다음 재연결·tick 이 다시 본다 */ });
+    }
   });
 }
 
