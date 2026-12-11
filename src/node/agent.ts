@@ -29,13 +29,13 @@ import { sessionPrompts } from "../terminal/terminal-transcript.js";
 import { isConfined, probeLocal } from "../terminal/path-jail.js";   // #3668 T1 — 심링크 해소 뒤 봉쇄(게이트웨이 파일 API 와 같은 사양)
 import {
   nodeWsUrl, PROTO_VER, NODE_OPS, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
-  selfUpdateBlockedForever,
+  selfUpdateBlockedForever, actionCap,
   type GwToNodeMsg, type NodeToGwMsg, type ReqMsg,
 } from "./protocol.js";
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
-import { sampleResources, detectDocker, detectHarnesses, spawnTaskSession, checkTask, tailTask, type TaskWatch, type RunTaskInput } from "./tasks.js";
+import { sampleResources, detectDocker, detectHarnesses, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
 import { freezeExecTopology, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
@@ -247,6 +247,33 @@ class ChanSocket implements AttachSocket {
   }
 }
 
+// ── 노드 작업 능력(#6097) — 이 PC 의 kit 이 아는 등록 작업을 `action:<key>@<v>` 로 선언한다. kit 은 번들과 따로(세션 시작 때
+//  self-update · `lively update`) 갱신되므로 hello 한 번으로 끝내지 않고 10분마다 다시 보고, 달라지면 capsUpdate 로 알린다.
+//  **절대경로**로 부른다 — 에이전트 PATH 와 판의 `sh -lc` PATH 가 다를 수 있다(cmd-node · tasks). 못 부르면 빈 목록(= 작업 모름).
+let actionCaps: string[] = [];
+async function probeActionCaps(): Promise<string[]> {
+  //  윈도우는 노드 작업을 하지 않는다(kit 의 --list 도 비어 온다 — 작업 중 판정을 못 한다). 묻지도 않는다.
+  if (process.platform === "win32") return [];
+  return new Promise((resolve) => {
+    import("node:child_process").then(({ execFile }) => {
+      execFile(livelyCliPath(), ["node-action", "--list", "--json"], { timeout: 15_000, maxBuffer: 256 * 1024 }, (err, stdout) => {
+        if (err) return resolve([]);
+        try {
+          const j = JSON.parse(String(stdout).trim().split("\n").pop() || "{}") as { actions?: Array<{ key?: unknown; versions?: unknown }> };
+          const out: string[] = [];
+          for (const a of j.actions ?? []) {
+            const key = typeof a?.key === "string" ? a.key : "";
+            if (!NODE_ACTION_KEY_RE.test(key) || !Array.isArray(a.versions)) continue;
+            for (const v of a.versions) if (Number.isInteger(v) && v > 0) out.push(actionCap(key, v));
+          }
+          resolve(out.sort());
+        } catch { resolve([]); }
+      });
+    }).catch(() => resolve([]));
+  });
+}
+const ACTION_CAPS_RECHECK_MS = 10 * 60_000;
+
 // 위탁 태스크 감시 목록(P2) — 상태 push 주기에 exit 파일을 확인해 taskdone 을 보고한다.
 //  에이전트 재시작 시 비워지지만, 게이트웨이가 재연결 때 watchTask 로 재장전한다(복구 경로).
 const trackedTasks = new Map<number, TaskWatch>();
@@ -359,6 +386,26 @@ async function runOp(op: string, args: Record<string, unknown>): Promise<unknown
       return { ok: true };
     }
     case "tailTask": return tailTask(String(args.taskDir), Number(args.from) || 0);
+    //  #6097 노드 작업 — 등록 작업을 tmux 판으로 띄운다(위탁과 같은 종결 계약 · trackedTasks → taskdone).
+    //   kit 이 그 작업을 모르면(갱신 지연) 한 번 다시 묻고, 그래도 모르면 `kit_outdated:` 로 던진다 — 게이트웨이가 즉시 실패로 닫고
+    //   노드 줄에 «lively update 필요» 를 띄운다.
+    case "runAction": {
+      const action = String(args.action ?? "");
+      const taskId = Number(args.taskId);
+      const knows = () => actionCaps.some((c) => c.startsWith(`action:${action}@`));
+      if (!knows()) { actionCaps = await probeActionCaps(); }
+      if (!knows()) throw new Error(`kit_outdated: 이 컴퓨터의 lively 가 노드 작업 ${action} 을 모릅니다 — lively update`);
+      const params = args.params && typeof args.params === "object" ? args.params as Record<string, unknown> : {};
+      //  이 노드에 배정돼 도는 위탁의 폴더 — 러너가 작업 중으로 본다(위탁 워크트리의 바로 위 폴더 = 작업 폴더의 할아버지).
+      const openTaskDirs = [...trackedTasks.values()].flatMap((w) => (w.taskDir ? [w.taskDir, path.dirname(path.dirname(w.taskDir))] : []));
+      const r = await spawnActionSession({
+        user: args.user as LivelyUser, taskId, action, params, openTaskDirs,
+        gatewayUrl: typeof args.gatewayUrl === "string" ? args.gatewayUrl : GW_URL, tenantSlug: typeof args.tenantSlug === "string" ? args.tenantSlug : null,
+      });
+      trackedTasks.set(taskId, { taskId, sessionId: r.sessionId, taskDir: r.taskDir, harness: "action" });
+      return r;
+    }
+    case "actionArtifact": return { content: await readActionArtifact(String(args.action ?? ""), Number(args.taskId), String(args.name ?? "")) };
     // 프로젝트 레포 provision(#905 C4) — clone 은 RPC 15s 를 넘기므로 **백그라운드로 시작만 하고 즉답**한다.
     //  게이트웨이가 provisionStatus 로 폴링해 완료를 기다린다. 게이트웨이가 레지스트리 git_url·자격을 spec.inject 로
     //  실어 보내므로(노드엔 DB 없음) provisionProjectRepos 가 그대로 돈다 — 경로모델(PROJECT_SHARED_BASE·
@@ -476,6 +523,7 @@ function connect(): void {
   const chans = new Map<number, ChanSocket>();
   let pusher: NodeJS.Timeout | null = null;
   let modelsWatch: NodeJS.Timeout | null = null;   // #5962 — 모델 목록 파일이 바뀌면 다시 보고한다
+  let actionCapsWatch: NodeJS.Timeout | null = null;   // #6097 — kit 의 노드 작업 능력이 바뀌면 다시 알린다
   let lastPushed = "";
   // 링크 생존 감시(#1541 · link-liveness.ts 머리말) — 게이트웨이는 10초마다 ping 한다. 그게(또는 어떤 메시지든) LINK_STALE_MS
   //  동안 안 오면 **우리가 먼저 끊는다**(terminate → close → 아래 teardown 의 재연결). 안 그러면 PC 절전 뒤 소켓이
@@ -552,7 +600,7 @@ function connect(): void {
         const out = await checkTask(w).catch(() => null);
         if (!out) continue;
         trackedTasks.delete(w.taskId);
-        ws.send(JSON.stringify({ t: "taskdone", taskId: out.taskId, ok: out.ok, exit: out.exit, summary: out.summary, error: out.error, metrics: out.metrics ?? undefined } satisfies NodeToGwMsg));
+        ws.send(JSON.stringify({ t: "taskdone", taskId: out.taskId, ok: out.ok, exit: out.exit, summary: out.summary, error: out.error, metrics: out.metrics ?? undefined, sessionId: w.sessionId } satisfies NodeToGwMsg));
       }
     } catch (err) {
       // 다음 주기에 재시도 — 조용히 삼키면 배치 불가 원인을 못 찾는다(e2e 교훈: freemem 과소보고 진단 지연).
@@ -587,11 +635,13 @@ function connect(): void {
       const statMs = (): number => { try { return fs.statSync(modelsFile).mtimeMs; } catch { return 0; } };
       let modelsAt = statMs();
       const models = await readModelMenus((f) => fsp.readFile(f, "utf8"));
+      actionCaps = await probeActionCaps();   // #6097 — 이 PC 의 kit 이 아는 노드 작업
       ws.send(JSON.stringify({
         t: "hello", ver: PROTO_VER, node: NODE_ID, platform: process.platform, host: os.hostname(), hasDocker,
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
-        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...NODE_OPS], harnesses,
+        //  #6097 — 노드 작업 능력(`action:<key>@<v>`)도 함께 싣는다(kit 이 아는 것만).
+        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...NODE_OPS, ...actionCaps], harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
         ...(models ? { models } : {}),
@@ -611,6 +661,16 @@ function connect(): void {
           if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: m ?? {} } satisfies NodeToGwMsg));
         });
       }, 60_000);
+      //  #6097 — kit 이 갱신돼 노드 작업 능력이 바뀌면 다시 알린다(hello 는 연결 때 한 번뿐이다).
+      if (actionCapsWatch) clearInterval(actionCapsWatch);
+      if (ws.readyState === WebSocket.OPEN) actionCapsWatch = setInterval(() => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        void probeActionCaps().then((caps) => {
+          if (caps.join("|") === actionCaps.join("|")) return;
+          actionCaps = caps;
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...NODE_OPS, ...actionCaps] } satisfies NodeToGwMsg));
+        });
+      }, ACTION_CAPS_RECHECK_MS);
       await pushState(true);
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
     })();
@@ -661,6 +721,7 @@ function connect(): void {
     if (chatEventSocket === ws) chatEventSocket = null;
     if (pusher) { clearInterval(pusher); pusher = null; }
     if (modelsWatch) { clearInterval(modelsWatch); modelsWatch = null; }
+    if (actionCapsWatch) { clearInterval(actionCapsWatch); actionCapsWatch = null; }
     if (watch) { clearInterval(watch); watch = null; }
     for (const sock of chans.values()) sock.feedClose(); // attach pty 정리(#687 — 고아 방지)
     chans.clear();

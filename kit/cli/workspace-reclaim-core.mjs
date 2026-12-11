@@ -102,8 +102,9 @@ export const EVICT_DEFAULTS = { pressurePct: 85, targetPct: 75, idleDays: 3 };
 /**
  * @param {{
  *   candidates: Array<{ worktree: string, reclaimableBytes: number, lastUsedMs: number|null, active: boolean }>,
- *   disk: { usedPct: number, totalBytes: number } | null,
- *   policy?: { pressurePct?: number, targetPct?: number, idleDays?: number, force?: boolean },
+ *   disk: { usedPct: number, totalBytes: number, freeBytes?: number } | null,
+ *   policy?: { pressurePct?: number, targetPct?: number, idleDays?: number, force?: boolean,
+ *              pressureFreeBytes?: number, targetFreeBytes?: number },
  *   now?: number,
  * }} input
  */
@@ -113,16 +114,29 @@ export function planEviction({ candidates, disk, policy = {}, now = Date.now() }
   const targetPct = Math.min(num(policy.targetPct, EVICT_DEFAULTS.targetPct, 0, 100), pressurePct);
   const idleDays = num(policy.idleDays, EVICT_DEFAULTS.idleDays, 0, 3650);
   const force = policy.force === true;
+  //  #6097 — 남은 공간(절대값) 기준. 둘 다 주면 퍼센트 대신 이걸 쓴다(#5564 «% 말고 절대 수치» · APFS 사용률은 스왑·Preboot 가 끌어올린다).
+  //   안 주면 종전 퍼센트 그대로다(게이트웨이 자동 축출은 이 칸을 주지 않는다 — 동작 불변).
+  const absP = Number(policy.pressureFreeBytes), absT = Number(policy.targetFreeBytes);
+  const absolute = Number.isFinite(absP) && absP > 0 && Number.isFinite(absT) && absT > 0;
   const out = { pressure: false, forced: force, pressurePct, targetPct, idleDays, needBytes: 0, picks: [], pickedBytes: 0,
-    skipped: { active: 0, fresh: 0, unknown_age: 0, empty: 0 }, reason: null };
+    skipped: { active: 0, fresh: 0, unknown_age: 0, empty: 0 }, reason: null, shortfallBytes: 0,
+    ...(absolute ? { pressureFreeBytes: absP, targetFreeBytes: Math.max(absT, absP) } : {}) };
   // 디스크를 못 쟀으면 고르지 않는다 — «압박 없음» 으로 읽는 것이지 «다 지워라» 가 아니다. force 는 사람이 준 것이라 그대로 간다.
   if (!force) {
-    if (!disk || !Number.isFinite(disk.usedPct) || !Number.isFinite(disk.totalBytes) || disk.totalBytes <= 0) {
-      out.reason = "디스크 사용률을 재지 못했습니다"; return out;
+    if (absolute) {
+      const free = Number(disk?.freeBytes);
+      if (!disk || !Number.isFinite(free) || free < 0) { out.reason = "남은 공간을 재지 못했습니다"; return out; }
+      if (free >= absP) { out.reason = `남은 공간 ${(free / 1e9).toFixed(1)}GB — 기준 ${(absP / 1e9).toFixed(1)}GB 이상이라 지우지 않습니다`; return out; }
+      out.pressure = true;
+      out.needBytes = Math.ceil(Math.max(absT, absP) - free);
+    } else {
+      if (!disk || !Number.isFinite(disk.usedPct) || !Number.isFinite(disk.totalBytes) || disk.totalBytes <= 0) {
+        out.reason = "디스크 사용률을 재지 못했습니다"; return out;
+      }
+      if (disk.usedPct < pressurePct) { out.reason = `디스크 사용률 ${disk.usedPct.toFixed(1)}% — 기준 ${pressurePct}% 미만이라 지우지 않습니다`; return out; }
+      out.pressure = true;
+      out.needBytes = Math.ceil(((disk.usedPct - targetPct) / 100) * disk.totalBytes);
     }
-    if (disk.usedPct < pressurePct) { out.reason = `디스크 사용률 ${disk.usedPct.toFixed(1)}% — 기준 ${pressurePct}% 미만이라 지우지 않습니다`; return out; }
-    out.pressure = true;
-    out.needBytes = Math.ceil(((disk.usedPct - targetPct) / 100) * disk.totalBytes);
   }
   const cutoff = now - idleDays * 86_400_000;
   const idle = [];
@@ -139,6 +153,8 @@ export function planEviction({ candidates, disk, policy = {}, now = Date.now() }
     if (!force && out.pickedBytes >= out.needBytes) break;
     out.picks.push(c); out.pickedBytes += c.reclaimableBytes;
   }
+  //  #6097 — 목표에 못 닿은 몫. 0 보다 크면 «파생물로는 목표에 못 닿는다» 는 뜻이다(호출자가 사람에게 드러낸다).
+  out.shortfallBytes = Math.max(0, out.needBytes - out.pickedBytes);
   return out;
 }
 
@@ -350,6 +366,8 @@ async function worktreeLastUsed(wt) {
  *  회수를 통째로 막는다 — 빌드 중인 워크트리의 node_modules 를 지우면 그 세션이 깨진다. */
 async function planReclaim(wt, opts = {}) {
   const sizeBudgetMs = opts.sizeBudgetMs ?? 4000;
+  //  #6097 skipCheck — 파생물 축출은 워크트리를 지우지 않으므로 checkWorktree(status · branch · rev-list 세 번의 git)가 필요 없다.
+  //   주면 그 셋을 건너뛰고 worktree_check 는 null 이다. 안 주면 종전 그대로(게이트웨이·사람용 reclaim 은 안 준다).
   const active = isWorktreeActive(wt, opts.activeSessionDirs ?? []);
   const entries = [];
   // git 에게 '삭제'를 시키지 않는다 — **후보 나열만**(-n) 시키고, 무엇을 지울지는 우리가 필터링해서 정한다.
@@ -385,9 +403,9 @@ async function planReclaim(wt, opts = {}) {
   }
   entries.sort((a, b) => b.bytes - a.bytes);
   const reclaimableBytes = entries.filter((e) => e.kind === "derived").reduce((s, e) => s + e.bytes, 0);
-  const check = await checkWorktree(wt);
+  const check = opts.skipCheck ? null : await checkWorktree(wt);
   // 활성 세션이 붙어 있으면 워크트리 제거도 당연히 불가 — 이유를 그 문장으로 덮어쓴다(사용자가 바로 이해하게).
-  const worktree_check = active
+  const worktree_check = check === null ? null : active
     ? { ...check, removable: false, reason: "이 워크트리에서 작업 중인 세션이 있습니다" }
     : check;
   return { worktree: wt, entries, reclaimableBytes, worktree_check, active_session: active };

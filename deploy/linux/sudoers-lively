@@ -130,6 +130,12 @@ lively ALL=(LIVELY_BOX_MEMBERS,LIVELY_BROKERS) NOPASSWD: /opt/lively/libexec/box
 #      격리(sudo → box-spawn)에는 애초에 싣지 않는다 — 멤버 홈이 로컬 파일시스템이라 SQLite 잠금이 서고, codex 의 SQLite(기억·목표 포함)를 홈에 두는 종전 동작이
 #      맞다.
 #
+#  ✖ 노드 작업 판 전용 — 보존 금지  [never]
+#      LIVELY_NODE_SHARED_ROOT LIVELY_NODE_OPEN_TASK_DIRS
+#      #6097 — 노드 에이전트가 노드 작업(저장소 자동 정리) 판을 띄울 때만 싣는다(node/tasks.ts spawnActionSession). 그 판은 멤버 컴퓨터에서 그 주인으로 바로 돌고
+#      sudo(box-spawn)를 타지 않는다 — 격리 세션에는 애초에 싣지 않는다. 앞의 것은 정리 러너가 볼 라이블리 루트, 뒤의 것은 그 노드에 배정돼 도는 위탁 폴더(작업 중 판정 재료)라
+#      비밀 아님.
+#
 #  ✖ 비격리 전용 — 보존 금지  [never]
 #      CLAUDE_CONFIG_DIR LIVELY_TOKEN LIVELY_MCP_TOKEN
 #      셋 다 코어가 **비격리 분기에서만** 싣는다(sessions.ts else). 격리 세션은 uid 로 홈이 갈려 이 값들이 필요 없다 — CLAUDE_CONFIG_DIR 은 멤버 자기

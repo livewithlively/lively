@@ -1,5 +1,7 @@
 // 크론 액션: 일반 에이전트 태스크(agent_inject·agent_headless) — R16 원문 이동.
 import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
+import { nodePinTarget } from "../node-pin.js";
+import { pinFireGate } from "../node-pin-store.js";
 
 // 일반 에이전트 태스크 — (세션=환경·맥락) × (params.prompt=작업)을 그대로 세션에 주입. 인박스 체크 없음(스케줄될 때마다 수행).
 //  (세션=격리 워크스페이스·계정·하네스 = 작업 환경) × (prompt=작업 지시) → 잡마다 완전히 다른 recurring 에이전트 태스크.
@@ -22,11 +24,28 @@ export async function runAgentInject(params: Record<string, unknown>): Promise<{
 // #1058 agent_inject 의 헤드리스판 — 임의 프롬프트를 헤드리스 claude -p 로. 인박스 체크 없음(스케줄될 때마다 접수).
 //  상시세션 tmux 주입 대신 위탁(delegate) 헤드리스 claude -p one-shot 을 배치. fire-and-forget: 접수·배치까지가
 //  잡 책임(실행·결과수집은 위탁 스케줄러). 매 실행 fresh 컨텍스트(관성 없음).
-export async function runAgentHeadless(params: Record<string, unknown>, jobId: string, createdBy: string | null): Promise<{ status: string; summary: unknown }> {
+//  #6097 노드 지정(params.node) — 큐에 넣기 **전에** 판정한다(node-pin.ts 머리말): 영구 불가면 error(브레이커가 센다) ·
+//   오프라인이면 skipped(중립) · 1회성 잡이 오프라인이면 deferred(엔진이 기록하지 않고 다음 틱에 다시 본다).
+//   노드 지정 잡은 실행 멤버·created_by 폴백을 쓰지 않는다 — 실행 신원은 저장 때 서버가 적은 requester 뿐이다.
+export async function runAgentHeadless(params: Record<string, unknown>, jobId: string, createdBy: string | null, job?: { run_once?: boolean }): Promise<{ status: string; summary: unknown }> {
   const prompt = typeof params.prompt === "string" ? params.prompt.trim() : "";
   if (!prompt) return { status: "error", summary: { error: "params.prompt 미설정 — 잡 입력값에 작업 지시(프롬프트)가 필요합니다." } };
-  const requester = await resolveJobRunner(params.requester, createdBy);
-  if (!requester) return HEADLESS_REQUESTER_MISSING;
+  const nodePref = nodePinTarget("agent_headless", params);
+  let requester: string;
+  if (nodePref) {
+    const gate = await pinFireGate({ action: "agent_headless", nodeId: nodePref, params, runOnce: !!job?.run_once, checkHarness: true });
+    if (gate.kind === "error") return { status: "error", summary: { error: gate.reason, node: nodePref } };
+    if (gate.kind === "defer") return { status: "deferred", summary: { deferred: gate.reason, node: nodePref } };
+    if (gate.kind === "skip") return { status: "skipped", summary: { skipped: gate.reason, node: nodePref } };
+    requester = gate.requester;
+  } else {
+    requester = await resolveJobRunner(params.requester, createdBy);
+    if (!requester) return HEADLESS_REQUESTER_MISSING;
+  }
   const repo = (typeof params.repo === "string" && params.repo.trim()) ? params.repo.trim() : null;
-  return enqueueHeadlessTask({ prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params), extra: { repo, prompt_chars: prompt.length } });
+  return enqueueHeadlessTask({
+    prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params),
+    ...(nodePref ? { nodePref } : {}),
+    extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}) },
+  });
 }
