@@ -143,7 +143,8 @@ function quickAdd(cycleId: number | null, placeholder: string): HTMLElement {
   //  손가락 화면처럼 Enter 가 어색한 곳에서도 이 단추로 더한다.
   const go2 = el('button', { type: 'button', class: 'aj-pl-addgo', title: '더하기 (Enter)' }, '더하기') as HTMLButtonElement;
   go2.hidden = true;
-  const fit = (): void => { input.style.height = 'auto'; input.style.height = `${input.scrollHeight}px`; go2.hidden = !input.value.trim(); };
+  //  단추를 먼저 보이거나 숨긴 뒤 높이를 잰다 — 순서가 바뀌면 글 칸 폭이 달라져 첫 줄이 잘린다.
+  const fit = (): void => { go2.hidden = !input.value.trim(); input.style.height = 'auto'; input.style.height = `${input.scrollHeight}px`; };
   input.addEventListener('input', () => {
     //  붙여 넣은 글의 줄바꿈은 빈칸 하나로 — 항목은 한 줄이다.
     if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/\s*[\r\n]+\s*/g, ' ');
@@ -162,7 +163,7 @@ function quickAdd(cycleId: number | null, placeholder: string): HTMLElement {
     submit();
   });
   go2.addEventListener('click', submit);
-  return el('div', { class: 'aj-pl-addrow' }, icon('plus'), input, go2);
+  return el('div', { class: 'aj-pl-addrow' }, icon('plus'), el('div', { class: 'aj-pl-addcol' }, input, go2));
 }
 function boardView(items: PlanItem[], cycle: Cycle): HTMLElement {
   const open = cycle.status !== 'closed';
