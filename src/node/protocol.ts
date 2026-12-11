@@ -101,7 +101,9 @@ export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; err
 export interface OpenedMsg { t: "opened"; chan: number }
 export interface OpenFailMsg { t: "openfail"; chan: number; code: number; reason: string }
 // 위탁 태스크 종결 보고(P2) — 노드가 exit 파일 감지·결과 수집 후 1회 push. summary 는 상한 잘라 전송.
-export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string }
+//  metrics(#6111) — 노드가 스트림에서 잰 실행 기록(run-metrics.ts RunMetrics). 구 노드는 안 싣는다. 게이트웨이는 받은 값을
+//   sanitizeRunMetrics 로 다시 만들어 남긴다(노드가 보낸 모양을 그대로 믿지 않는다).
+export interface TaskDoneMsg { t: "taskdone"; taskId: number; ok: boolean; exit: number | null; summary?: string; error?: string; metrics?: unknown }
 export interface WorkerStateMsg { t: "workerState"; snapshot: WorkerRunSnapshot }
 /**
  * 노드에서 도는 **대화 런타임의 사건**을 게이트웨이로 올린다 (#2439).

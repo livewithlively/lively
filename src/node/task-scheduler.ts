@@ -42,6 +42,7 @@ import {
 } from "./sandbox-task.js";
 import { SANDBOX_CREDS, sandboxLeaseFor, harvestSandboxReturn, sessionLeasePending } from "./sandbox-credentials.js";
 import { redactTaskError, redactTaskText, taskSecretValues } from "./task-secrets.js";   // #4422 — 배치 실패 문장에서 리스 값 가림
+import { sanitizeRunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록 — result.metrics 로 남긴다
 
 export const CENTRAL_NODE_ID = "central";
 const TICK_MS = 5_000;
@@ -264,14 +265,18 @@ async function notifyHeadless(o: { memberId: string; harness: string; reason: "n
 }
 
 // 상태 전이만 DB 에 기록한다 — 의뢰 세션 통지는 하지 않는다(§11: 흐름은 CLI 프로세스가 pull/스트림).
-async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary?: string, error?: string): Promise<void> {
+//  metrics(#6111) — 판의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출). 스트림을 읽고 끝난 판(정상 · exit 비0)만 있다 —
+//   시간 상한 · 무출력 · 노드 유실로 닫는 판은 스트림을 안 읽으므로 없다. 원격 노드가 보낸 값도 여기서 다시 만든다(sanitize).
+async function finish(t: DelegateTask, ok: boolean, exit: number | null, summary?: string, error?: string, metrics?: unknown): Promise<void> {
   liveSeen.delete(t.id);
   // 자격 실패 판정(#1675 ②③) — markFinished **전에** 해서 결과에 함께 남긴다(사후 조회로 원인이 보이게).
   const auth = ok ? null : detectAuthFailure({ error, summary });
+  const runMetrics = metrics == null ? null : sanitizeRunMetrics(metrics);
   await markFinished(t.id, ok, {
     exit, node: t.node_id, session: t.session_id, task_dir: t.task_dir,
     summary: (summary ?? "").slice(0, 8192),
     ...(auth ? { auth_failure: { label: auth.label, from: auth.from } } : {}),
+    ...(runMetrics ? { metrics: runMetrics } : {}),
   }, error ?? null);
   // 성공 = 세션 즉시 정리 · 실패 = 세션 보존(사후 검시 — 웹터미널로 열람)하되 **상한 안에서만**(#1675 ①).
   //  종전엔 실패 세션이 무기한 남았고, 그게 어니스트 2026-08-12 에 2,300개까지 쌓여 박스를 무너뜨렸다.
@@ -314,7 +319,7 @@ function armTaskDoneHook(): void {
     void (async () => {
       const t = await getTask(m.taskId);
       if (!t || t.status !== "running" || t.node_id !== nodeId) return; // 재큐/취소 뒤 늦게 온 보고 — 무시
-      await finish(t, m.ok, m.exit, m.summary, m.error);
+      await finish(t, m.ok, m.exit, m.summary, m.error, m.metrics);
     })().catch((err) => logger.warn({ err, task: m.taskId }, "taskdone 처리 실패"));
   });
 }
@@ -731,7 +736,7 @@ async function watchRunning(): Promise<void> {
         const out = isSandboxTaskDir(t.task_dir)
           ? await checkSandboxTask({ taskId: t.id, taskDir: t.task_dir ?? "", harness: t.harness ?? null })
           : await checkTask({ taskId: t.id, sessionId: t.session_id ?? "", taskDir: t.task_dir ?? "", harness: t.harness ?? undefined, osUser: await requesterOsUser(t.requester) });   // #1710 — 하네스별 결과 스키마
-        if (out) await finish(t, out.ok, out.exit, out.summary, out.error);
+        if (out) await finish(t, out.ok, out.exit, out.summary, out.error, out.metrics);
         continue;
       }
       // 원격 노드 생존 처리(③) — 오프라인이면 grace, 복귀면 감시 재장전.
