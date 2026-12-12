@@ -593,6 +593,64 @@ t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받�
   const over = V.noteFeedNext(V.noteFeedEmpty(), { text: many(K + 1), to: 1, bytes: 1, uuid: "c" }).feed;
   assert.deepEqual([over.lines.length, texts(over)[0]], [K, "말1"], "상한을 넘겨 들거나 새 줄을 버렸다");
 });
+t("DR1 ★ 바로 연결 칸이 차례 맨 앞 — 고른 순서는 묶음 안에서 · 승인 칸은 AI 칸 앞 · AI 가 맡을 칸이 없으면 승인 칸도 없다", () => {
+  const T = (key, o = {}) => ({ key, label: key, icon: key.split(":")[1], kind: "app", pane: key.split(":")[1], word: "", ...o });
+  const seat = { harness: "claude", label: "Claude" };
+  const plan = need().runPlan(seat, [T("app:figma"), T("app:slack", { direct: true }), T("app:clickup"), T("app:notion", { direct: true })]);
+  assert.deepEqual(plan.map((x) => x.key + (x.way ? ":" + x.way : "")), ["app:slack:direct", "app:notion:direct", "seat:claude", "app:figma", "app:clickup"], "★ AI 를 기다리는 칸이 사람만 하면 되는 칸 앞에 섰다");
+  assert.deepEqual(need().runPlan(seat, [T("app:slack", { direct: true })]).map((x) => x.key), ["app:slack"], "★ 바로 연결만 골랐는데 AI 가 하는 승인 칸을 얹었다");
+  assert.deepEqual(need().runPlan(seat, [T("app:figma")]).map((x) => x.key), ["seat:claude", "app:figma"], "AI 칸만일 때의 종전 순서가 바뀌었다");
+  assert.deepEqual(need().runPlan(null, [T("app:slack", { direct: true }), T("app:slack", { direct: true })]).length, 1, "같은 칸을 두 번 올렸다");
+  //  데이터 칸(코드 저장소 · 데이터베이스)은 direct 표시가 있어도 AI 가 맡는다
+  const g = need().hubTiles(IN({ apps: [], repos: [], canDb: true, dbs: [] }));
+  const pg = g.db.find((x) => x.key === "db:postgres");
+  assert.equal(need().runPlan(null, [{ ...pg, direct: true }])[0].way, undefined, "데이터 칸을 바로 연결로 올렸다");
+  assert.deepEqual([need().planNeedsAi(plan), need().planNeedsAi([{ way: "direct" }]), need().planNeedsAi([])], [true, false, false]);
+});
+t("DR2 ★ 타일 — 앱 줄에만 «바로 연결» 표시가 실린다(없으면 칸이 없다)", () => {
+  const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "Slack", bucket: "off", word: "x", direct: true }, { app: "figma", label: "Figma", bucket: "off", word: "x", direct: false }, { app: "notion", label: "Notion", bucket: "off", word: "x" }] }));
+  assert.deepEqual(g.apps.map((x) => [x.key, x.direct ?? null]), [["app:slack", true], ["app:figma", null], ["app:notion", null]]);
+});
+t("DR3 ★ 허용 화면 주소를 받는 문 — 다섯 앱 · 바로 연결 칸만 · 모르는 앱 · 프로토타입 열쇠는 null", () => {
+  const f = need().directStartOf;
+  assert.deepEqual(f({ key: "app:slack", way: "direct" }), { app: "slack", path: "/api/ui/me/oauth/connect", body: { server: "slack" } });
+  assert.deepEqual(f({ key: "app:google", way: "direct" }), { app: "google", path: "/api/ui/org/google/collect/connect", body: { services: ["drive"] } }, "★ 구글이 드라이브 밖의 권한(지메일)까지 요청한다");
+  assert.deepEqual(["notion", "linear", "outlook"].map((a) => f({ key: "app:" + a, way: "direct" }).path), ["/api/ui/org/notion/collect/connect", "/api/ui/org/linear/collect/connect", "/api/ui/org/outlook/connect"]);
+  assert.equal(f({ key: "app:slack" }), null, "★ 바로 연결 칸이 아닌데 문을 준다(AI 칸이 허용 화면을 연다)");
+  for (const k of ["app:figma", "app:constructor", "app:__proto__", "app:toString", "db:postgres", "seat:claude", "slack"]) assert.equal(f({ key: k, way: "direct" }), null, `모르는 칸에 문을 준다: ${k}`);
+  assert.deepEqual(Object.keys(need().DIRECT_START).sort(), ["google", "linear", "notion", "outlook", "slack"]);
+});
+t("DR4 ★ 문의 답 풀이 — https 주소만 연다 · 이미 연결됨 · 그 밖은 null", () => {
+  const f = need().directAnswer;
+  assert.deepEqual(f({ ok: true, authorization_url: "https://slack.com/oauth/v2/authorize?x=1" }), { url: "https://slack.com/oauth/v2/authorize?x=1" });
+  assert.deepEqual(f({ url: "https://a.example/x" }), { url: "https://a.example/x" });
+  assert.deepEqual(f({ authorized: true, authorization_url: "https://a.example/x" }), { authorized: true });
+  for (const bad of ["javascript:alert(1)", "http://a.example/x", "file:///etc/passwd", "data:text/html,x", "", "///x", 7]) {
+    assert.equal(f({ authorization_url: bad }), null, `★ https 가 아닌 주소를 브라우저 칸에 연다: ${bad}`);
+  }
+  for (const bad of [null, undefined, "x", {}, { authorized: "true" }]) assert.equal(f(bad), null);
+});
+t("DR5 ★ 허용을 마치고 돌아왔나 — 중계 결과 표지(성공 · 실패 사유) · 직결 콜백 · 허용 화면 자체는 아니다", () => {
+  const relay = (search) => { const q = new URLSearchParams(search); if (q.get("slack") === "ok") return { ok: true, err: "" }; if (q.get("slack_error") != null) return { ok: false, err: q.get("slack_error") }; return null; };
+  const f = (u) => need().directReturned(u, relay);
+  assert.deepEqual(f("https://ws.example/ui/?slack=ok#/connect/slack"), { ok: true, err: "" });
+  assert.deepEqual(f("https://ws.example/ui/?slack_error=access_denied#/connect/slack"), { ok: false, err: "access_denied" }, "★ 실패로 돌아온 것을 성공으로 읽는다");
+  assert.deepEqual(f("https://gw.example/oauth/callback?code=a&state=b"), { ok: true, err: "" });
+  assert.deepEqual(f("https://gw.example/oauth/callback/"), { ok: true, err: "" });
+  for (const u of ["https://slack.com/oauth/v2/authorize?client_id=1&redirect_uri=https%3A%2F%2Fgw.example%2Foauth%2Fcallback", "https://slack.com/signin", "about:blank", "", "not a url", "https://gw.example/oauth/callback-x"]) {
+    assert.equal(f(u), null, `★ 아직 허용 전인 화면을 «돌아왔다» 로 읽는다: ${u}`);
+  }
+});
+t("DR6 ★ 바로 연결 칸의 끝 — 연결만 되면 끝(범위를 정할 AI 가 없다 — halfOk)", () => {
+  const it = { key: "app:outlook", kind: "app", label: "Outlook", icon: "outlook", way: "direct" };
+  const half = [{ key: "app:outlook", tone: "half", linked: true }];
+  assert.equal(need().planItemDone(it, half, null, true), true);
+  assert.equal(need().planItemDone(it, half, null, false), false, "대조 — 유예 없이는 끝이 아니어야 한다(화면이 바로 연결 칸에만 halfOk 를 준다)");
+  assert.equal(need().planItemDone(it, [{ key: "app:outlook", tone: "off", linked: false }], null, true), false, "★ 연결되지 않았는데 끝났다고 한다");
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /planItemDone\(it, tiles, hl, it\.way === 'direct' \|\| halfGraceOver\(/, "★ 화면이 바로 연결 칸을 3분 유예에 묶어 둔다(연결됐는데 창이 넘어가지 않는다)");
+  assert.match(hub, /const runOn = \(\): boolean => !!RUN\.sessionId \|\| RUN\.plan\.some\(\(i\) => i\.way === 'direct'\);/, "세션 없는 차례의 창 판정이 달라졌다");
+});
 t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
   const G = need().HALF_GRACE_MS;
   assert.equal(G, 180000, "유예가 3분이 아니다");
