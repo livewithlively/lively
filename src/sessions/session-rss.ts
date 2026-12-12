@@ -111,7 +111,7 @@ export function parsePsTable(stdout: string, opts: { sid?: boolean } = {}): Map<
 export const PS_COLUMNS_WITH_SID = "pid=,ppid=,pgid=,tpgid=,rss=,sid=,comm=";
 
 /**
- * pid → {ppid, rssKb, name, pgid, tpgid} 표를 뜬다. 읽기에 실패하면 **빈 맵**(절대 throw 안 함 — 회수 tick 을
+ * pid → {ppid, rssKb, name, pgid, tpgid, sid(리눅스만)} 표를 뜬다. 읽기에 실패하면 **빈 맵**(절대 throw 안 함 — 회수 tick 을
  * 죽이면 안 된다). 스캔 중 사라진 pid(ENOENT)는 건너뛴다 — 프로세스 목록은 본질적으로 경합한다.
  *
  * ⚠ **macOS 를 여기서 처음 지원한다**(종전엔 비-Linux 면 무조건 빈 맵). 그 공백은 조용하지 않았다: 맥미니
@@ -340,7 +340,12 @@ export function sessionJobDetails(table: Map<number, ProcEntry>, panePids: Map<s
  *   로 본다 — setsid 한 자식은 제어 터미널이 없고(tpgid 0), PTY 로 뜬 자식은 다른 터미널이라 값이 다르다.
  *  ⚠ 이름을 여기 적는 이유: 다른 하네스가 명령을 «새 그룹 · 같은 세션» 으로 돌린다면(재 보지 않았다) 이 규칙이 그 **작업**을 도우미로 읽어
  *   도는 일을 끈다. 그래서 프로세스 모양을 실제로 잰 하네스에만 건다 — 모르는 하네스는 종전대로(새 그룹 = 작업) 남는다.
- *  ⓘ 실패 방향: 세션을 못 가리면(sid 도 tpgid 도 없음) 도우미로 치지 않는다 = 종전 동작(그 세션은 남는다).
+ *  ⓘ 실패 방향: 세션을 못 가리면(sid 도 tpgid 도 없음) 도우미로 치지 않는다 = 종전 동작(그 세션은 남는다). 부모의 실행파일 이름이 정확히
+ *   `codex` 가 아닐 때도 같다(잰 모양: 매니지드 npm 설치본의 네이티브 바이너리 comm = `codex` · 맥 standalone = `codex`).
+ *  ⓘ 잰 판: codex-cli 0.172.0(맥미니 · 매니지드 세션 이미지 session-f0b9069e) · 소스는 openai/codex main 640a5d9(2026-12-12).
+ *   codex 가 명령을 «새 그룹 · 같은 세션» 으로 띄우게 바뀌면 이 규칙이 그 작업을 도우미로 읽는다 — codex 판을 크게 올릴 때 다시 잰다
+ *   (세션 컨테이너 안 `ps -eo pid,ppid,pgid,sid,comm` 에서 명령을 돌리는 동안 그 자식의 sid 가 pane 과 다른지).
+ *  ⓘ 남는 한계(종전과 같다): 도우미가 다시 새 그룹으로 띄운 후손(예: MCP 서버가 띄운 브라우저)은 작업으로 남는다.
  */
 const SAME_SESSION_HELPER_HARNESSES: ReadonlySet<string> = new Set(["codex"]);
 

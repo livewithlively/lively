@@ -144,6 +144,21 @@ test("K7 pane 의 sid 는 아는데 그 프로세스의 sid 만 없으면(섞인
   ]);
   assert.deepEqual(jobsOf(t, 10), ["node(pgid 20)"]);
 });
+test("K8 부모의 실행파일 이름이 정확히 codex 가 아니면(15자로 잘린 다른 이름 등) 규칙이 서지 않는다 — 종전대로 작업", () => {
+  const t = managedNative();
+  t.set(63, { ppid: 36, rssKb: 497_064, name: "codex-x86_64-un", pgid: 63, tpgid: 0, sid: 36 });
+  assert.equal(jobsOf(t, 36)?.length, 3);
+});
+test("K9 pane 이 둘인 세션 — codex pane 의 도우미는 빠지고, 다른 pane(claude)의 작업은 그대로 잡힌다", () => {
+  const t = managedNative([
+    [50, { ppid: 35, rssKb: 2_000, name: "sh", pgid: 50, tpgid: 0, sid: 50 }],
+    [51, { ppid: 50, rssKb: 700_000, name: "claude", pgid: 51, tpgid: 0, sid: 50 }],
+    [52, { ppid: 51, rssKb: 1_200, name: "zsh", pgid: 52, tpgid: 0, sid: 52 }],
+  ]);
+  assert.deepEqual(sessionJobDetails(t, new Map([["box-x", [36, 50]]])).get("box-x"), ["zsh(pgid 52)"]);
+  t.delete(52);
+  assert.equal(sessionJobDetails(t, new Map([["box-x", [36, 50]]])).get("box-x"), undefined);
+});
 
 // ── P. 재료 — 세션 id 칸 ─────────────────────────────────────────────────────────────────────────
 test("P1 세션 컨테이너 프로브 칸의 출력을 sid 까지 읽는다 · comm 의 공백은 그대로 · 쓰레기 줄은 버린다", () => {
