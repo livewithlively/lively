@@ -198,7 +198,7 @@ export const meSelfCapabilities: Capability[] = [
   // ── 로컬 하네스 관측(#891 온보딩 C) — 세션훅 채널로 로컬↔라이블리 하네스를 웹에서 한눈에. 노드 불요. ──
   //  ⚠ 인벤토리는 **메타만**(id·kind·managed) — 스킬 본문·메모리는 서버로 안 온다(사생활·용량). 관측이지 보고 아님.
   restRead("me_harness_report", "로컬 하네스 인벤토리 보고(세션훅)",
-    "멤버 세션훅(session-preload)이 매 세션 로컬 하네스 자산 메타(id·kind·managed 여부)를 push 한다. 서버는 마지막 관측만 보관하고 웹이 라이블리 자산과 대조한다. 스킬 본문·메모리 내용은 담지 않는다(hard).",
+    "멤버 세션훅(session-preload)이 매 세션 로컬 하네스 자산 메타(id·kind·managed 여부)를 push 한다. 서버는 컴퓨터마다 마지막 관측만 보관하고 웹이 라이블리 자산과 대조한다 — 저장할 때 30일 넘게 관측이 없는 컴퓨터는 지우고 최근 50대까지만 둔다(지금 보고한 컴퓨터는 늘 남긴다). 스킬 본문·메모리 내용은 담지 않는다(hard).",
     [{ method: "POST", paths: ["/api/ui/me/harness-report"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const userId = user?.userId;
@@ -242,7 +242,7 @@ export const meSelfCapabilities: Capability[] = [
     }),
 
   restRead("me_harness_get", "내 하네스 한눈에(로컬+라이블리)",
-    "라이블리가 배포하는 하네스 자산(me_assets)과 이 멤버의 **머신별** 로컬 관측을 함께 반환하고 겹치는 것을 대조한다 — 웹 '내 하네스' 화면용. machines[]: PC 마다 하나. overlap: managed(라이블리가 깐 것) · shadow(로컬 동명 파일이 라이블리 자산을 가림) · local-only(내 것).",
+    "라이블리가 배포하는 하네스 자산(me_assets)과 이 멤버의 **머신별** 로컬 관측을 함께 반환하고 겹치는 것을 대조한다 — 웹 '내 하네스' 화면용. machines[]: PC 마다 하나(보고할 때 30일 넘게 관측이 없는 PC 는 빠지고 최근 50대까지만 남는다). overlap: managed(라이블리가 깐 것) · shadow(로컬 동명 파일이 라이블리 자산을 가림) · local-only(내 것).",
     [{ method: "GET", paths: ["/api/ui/me/harness"], parse: () => ({}) }],
     async (_input: unknown, user: LivelyUser) => {
       const userId = user?.userId;
