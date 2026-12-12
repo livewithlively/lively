@@ -1,10 +1,15 @@
 // 크론 동시 실행 상한 — due 잡을 한 틱에 전부 띄우면 DB 풀을 크론이 다 차지해 대화형 요청(검색·도구 호출)이
-//  풀 대기로 멈춘다. 상한을 넘는 잡은 띄우지 않고 due 로 남겨 다음 틱이 다시 본다(last_run_at 을 쓰지 않으므로 한 주기를 잃지 않는다).
+//  풀 대기로 멈출 수 있다. 상한을 켜면 넘는 잡은 띄우지 않고 due 로 남겨 다음 틱이 다시 본다(last_run_at 을 쓰지 않으므로 한 주기를 잃지 않는다).
 //  판정은 순수 함수로 두어 테스트가 상한·순서 규칙을 직접 고정한다.
+//
+//  기본은 끔(0)이다. 상한은 잡 «수»만 센다 — 오래 기다리는 잡(connector_sync 는 수집 자식이 끝날 때까지 쥔다)이 풀은 거의 안 쓰면서
+//   자리를 차지하고, 잡마다 시간 제한이 없어 멈춘 잡은 자리를 놓지 않으며(미룸은 실패가 아니라 경보도 없다), 실행 중 집합이
+//   프로세스 전역이라 요청별 테넌시(공유 게이트웨이)에서는 모든 워크스페이스에 상한 하나가 걸린다. 잡이 많아 풀 대기가 보이는
+//   설치만 env 로 켠다(예: 8). 현황은 /readyz 의 cron·dbPool.
 
-export const DEFAULT_CRON_MAX_CONCURRENCY = 8;
+export const DEFAULT_CRON_MAX_CONCURRENCY = 0;
 
-/** `CRON_MAX_CONCURRENCY` → 상한. 0 = 끔(무제한). 음수·숫자 아님·빈 값·0 과 1 사이 값은 기본값. 소수는 내린다. */
+/** `CRON_MAX_CONCURRENCY` → 상한. 0 = 끔(무제한 · 기본). 음수·숫자 아님·빈 값·0 과 1 사이 값은 기본값(끔). 소수는 내린다. */
 export function cronMaxConcurrency(raw: string | undefined = process.env.CRON_MAX_CONCURRENCY): number {
   const s = (raw ?? "").trim();
   if (s === "") return DEFAULT_CRON_MAX_CONCURRENCY;

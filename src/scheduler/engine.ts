@@ -59,8 +59,8 @@ const capStats = { deferralsTotal: 0, lastDeferredAt: null as string | null, las
 let tenantRotation = 0;
 
 /**
- * 크론 동시 실행 현황 — /readyz 가 싣는다. deferralsTotal 은 «틱마다 미룬 잡 수» 의 누계다(한 잡이 세 틱 밀리면 3).
- *  계속 늘면 상한이 부하에 비해 낮거나 잡이 한 시각에 몰려 있다.
+ * 크론 동시 실행 현황 — /readyz 가 싣는다. cap 0 = 상한 끔(기본). deferralsTotal 은 «틱마다 미룬 잡 수» 의 누계다(한 잡이 세 틱
+ *  밀리면 3). 계속 늘면 상한이 부하에 비해 낮거나 잡이 한 시각에 몰려 있다.
  */
 export function cronConcurrencySnapshot(): { running: number; cap: number; deferralsTotal: number; lastDeferredAt: string | null } {
   return { running: running.size, cap: cronMaxConcurrency(), deferralsTotal: capStats.deferralsTotal, lastDeferredAt: capStats.lastDeferredAt };
@@ -219,9 +219,9 @@ export function startScheduler(): void {
   const capRaw = process.env.CRON_MAX_CONCURRENCY;
   const cap = cronMaxConcurrency();
   if (capRaw != null && capRaw.trim() !== "" && Math.floor(Number(capRaw)) !== cap) {
-    logger.warn({ raw: capRaw, applied: cap }, "CRON_MAX_CONCURRENCY 를 읽지 못해 기본값으로 적용했다(0 이상의 정수 · 0 이면 끔)");
+    logger.warn({ raw: capRaw, applied: cap }, "CRON_MAX_CONCURRENCY 를 읽지 못해 기본값(끔)으로 적용했다(켜려면 1 이상의 정수 · 0 이면 끔)");
   } else {
-    logger.info({ applied: cap }, "크론 동시 실행 상한(CRON_MAX_CONCURRENCY · 0 이면 끔)");
+    logger.info({ applied: cap }, "크론 동시 실행 상한(CRON_MAX_CONCURRENCY · 0 이면 끔 · 기본 끔)");
   }
   timer = setInterval(() => { tickAllTenants().catch((e) => logger.warn({ err: e }, "scheduler tick failed")); }, TICK_MS);
   if (timer.unref) timer.unref(); // 스케줄러 타이머가 프로세스 정상 종료를 막지 않게.
