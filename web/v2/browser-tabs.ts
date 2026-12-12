@@ -93,7 +93,7 @@ export interface BTab {
   secretAt: number;
   console: ConsoleLine[];
   lastError: string;
-  handoff: { message: string; resolve: (r: { done: boolean; declined?: boolean }) => void } | null;
+  handoff: { message: string; resolve: (r: { done: boolean; declined?: boolean; byHuman?: boolean }) => void } | null;
   /** 마지막으로 입힌 인라인 스타일 — 매 틀 같은 값을 다시 쓰지 않게(읽은 cssText 는 브라우저가 정규화해 내 문자열과 늘 다르다). */
   lastCss: string;
   lastOverlayCss: string;
@@ -364,7 +364,7 @@ export function aiBusy(t: BTab, d: 1 | -1): void {
 export function setPaused(t: BTab, on: boolean): void { t.paused = on; emit({ type: 'ai', key: t.key }); }
 
 /** 사람에게 넘기기 — 탭에 부탁 글을 걸고 [완료]·[못 해요]를 기다린다. 새 부탁이 오면 앞 부탁은 거절로 끝낸다. */
-export function requestHandoff(t: BTab, message: string): Promise<{ done: boolean; declined?: boolean }> {
+export function requestHandoff(t: BTab, message: string): Promise<{ done: boolean; declined?: boolean; byHuman?: boolean }> {
   if (t.handoff) { const prev = t.handoff; t.handoff = null; prev.resolve({ done: false, declined: true }); }
   return new Promise((resolve) => {
     t.handoff = { message, resolve };
@@ -375,7 +375,8 @@ export function answerHandoff(t: BTab, done: boolean): void {
   const h = t.handoff;
   if (!h) return;
   t.handoff = null;
-  h.resolve(done ? { done: true } : { done: false, declined: true });
+  //  byHuman — 사람이 단추를 눌러 낸 답이다. 탭이 닫히거나 비워져 끝난 부탁(destroyTab · blankTab)과 가른다 — 그건 사람의 답이 아니다.
+  h.resolve(done ? { done: true, byHuman: true } : { done: false, declined: true, byHuman: true });
   emit({ type: 'handoff', key: t.key });
 }
 export function cancelHandoff(t: BTab): void {

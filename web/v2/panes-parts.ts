@@ -95,6 +95,8 @@ export interface PartCtx {
   trailHost: () => HTMLElement;
   /** 지금 세션의 발자취 **항목**(시간순 사본) — 그릇은 한 자리뿐이지만 재료는 여러 칸이 읽는다(#4876 콘솔). 세션이 없으면 빈 배열. */
   trailItems: () => TlItem[];
+  /** #6123 — 지금 세션의 발자취가 **뒤쪽만** 담았나(얇은 판 상한을 넘어 앞이 잘렸다 — loadThinTrail 의 from>0). 콘솔의 «처음 시킨 것» 이 그 첫 말을 «처음» 으로 믿지 않게. */
+  trailHeadCut?: () => boolean;
   /** 그 세션에만 딸리는 값의 저장 열쇠 — 세션이 있으면 세션, 없으면(새 세션 자리) 프로젝트로 떨어진다. */
   memKey: () => string;
   /** **이 곁칸 한 벌의 뿌리**. 부품끼리의 신호는 여기서만 오간다 — `document` 에 뿌리면 열려 있는 **모든
@@ -1023,7 +1025,7 @@ function liveWebPart(ctx: PartCtx): Part {
   // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
   const hoText = el('span', { class: 'pn-web-ho-t' });
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
-    el('span', { class: 'pn-web-ho-h', text: 'AI 의 부탁' }), hoText,
+    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText,
     el('span', { class: 'pn-web-ho-acts' },
       el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
       el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));

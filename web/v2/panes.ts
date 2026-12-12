@@ -48,7 +48,7 @@ import { type CtxRow } from './ctx-menu.js';
 //  ★ 탭 = 부품의 **인스턴스**(#762) — 배치가 드는 것은 '종류'가 아니라 '탭 열쇠'다(lib/tab-key 머리말).
 import { isTabKey, nextTabKey, tabBase, tabNum, type TabKey } from '../lib/tab-key.js';
 //  #3870 «곁칸 탭 관리» — 닫은 뒤 갈 곳 · 한꺼번에 닫기 · 끌어 옮길 자리 · 폭 · 닫은 탭 다시 열기(규칙은 lib, 끌기 손은 v2/pane-tabdrag).
-import { bottomShown, bulkTargets, dropAppsTab, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
+import { bottomShown, bulkTargets, dropAppsTab, fitName, foldBottom, landZone, landingAfterClose, landingInApp, normalizePins, placeKey, planTabs, popClosed, pushClosed, seedConsoleTab, showZone, stripRoom, SUB_TAB_METRICS, TAB_METRICS, touchRecent, unparkBottom, viewerTabsFor, type BulkKind, type ClosedTab } from '../lib/pane-tabs.js';
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
@@ -66,6 +66,7 @@ import type { TlOut } from '../timeline.js';
 import { isAbs, pathOpenPlans, pickTailHit, slash, type PathOpenPlan } from '../lib/path-open.js';
 import { PANE_LINK_EVENT, ourLinkPlan, type UiPaneLink } from '../lib/ui-link.js';   // #5583 대화창의 자료 링크(#/f · #/k/)를 곁칸에서
 import { type Sess, type V2Data } from './views.js';
+import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션의 어느 이름(박스 id · 대화 uuid · 옛 박스 id)으로 열려도 그 세션
 import { doorProjectName } from '../lib/door-name.js';   // #2579 — 문패 이름은 셸 목록이 정본(판이 든 사본은 안 늙는다)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { openProjectSharePopover, projAccessTag, setAccessConfig } from '../projects/access-ui.js';   // #5598 문패의 «누가 보나» 꼬리표 · 프로젝트 [공유] 창
@@ -457,7 +458,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   **탭을 닫았다 열기 전까지 옛 이름을 들고 있었다**(8초 틱은 옛 값으로 다시 그릴 뿐이다).
   const looseCopy = () => {
     const sid = curSession();
-    const row = sid ? opts.data().sessions.find((s) => s.id === sid || s.altIds?.includes(sid)) : null;
+    const row = sid ? findSessIn(opts.data().sessions, sid) : null;   // #6123 — 대화 uuid 로 열린 창도 그 세션(lib/sess-find)
     return unassignedSessionCopy(sessionLivelyMode(row?.raw));
   };
   const pj = (): any => {
@@ -475,12 +476,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const trailHost = el('div', { class: 'pn-tlhost' });
   let trailSid: string | null = null;
   let trailW: TimelineHandle | null = null;
+  let trailCut = false;   // #6123 — 지금 발자취가 뒤쪽만 담았나(얇은 판 상한)
 
   // ── 산출물 열기(#1819 안 A) ─────────────────────────────────────────────────
   //  타임라인은 '무엇이 나왔나'만 안다. **어디로 여는지는 여기가 안다** — 세션 폴더·프로젝트 자료·곁칸을 아는 건 셸이다.
   //  ⚠ 도구가 준 경로는 절대·상대가 섞여 온다. 세션 폴더(row.dir) 기준으로 상대화해야 파일 API 가 연다.
   //  ⚠ any 로 두지 않는다 — 종전의 `row.dir`(목록 행에 없는 필드)이 any 라서 조용히 '' 로 컴파일됐다. Sess 면 없는 필드는 빌드가 막는다.
-  const sessRow = (sid: string): Sess | null => opts.data().sessions.find((x) => x.id === sid) ?? null;
+  const sessRow = (sid: string): Sess | null => findSessIn(opts.data().sessions, sid) ?? null;   // #6123 — 세션의 어느 이름으로든
   /** 세션 폴더 기준 상대경로. 그 밖(다른 폴더의 절대경로)이면 null — 열 수 없는 것에 버튼을 달지 않기 위해서다. */
   /** 경로 구분자 무관 정규화 — 노드가 윈도우면 `C:\Users\…\project\3966` 처럼 온다(src/terminal/node-upload-coord.ts 와 같은 규칙). */
   //  (slash · isAbs 는 lib/path-open 의 것 — 터미널 경로 열기와 한 벌이다.)
@@ -559,7 +561,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (trailSid === sid && trailW) return trailW;
     trailSid = sid; trailW = null;
     trailHost.replaceChildren();
-    const nm = opts.data().sessions.find((x) => x.id === sid);
+    const nm = findSessIn(opts.data().sessions, sid);   // #6123
     const w = createTimeline(trailHost, {
       onOpen: (o) => openOut(sid, o),
       thumb: (o) => thumbOf(sid, o),
@@ -572,10 +574,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     // ★ 세션 **전체**를 얇은 판으로 한 번에 붓는다(#1819 원준 2026-08-21).
     //  종전엔 재료가 대화창이 읽은 창(꼬리 1.5MB)뿐이라, 20MB 세션에서 질문 15개 중 14개가 창 밖이었다 —
     //  화면엔 2줄만 떴고 그게 "누락이 엄청 많다"의 실체다. 얇은 판은 같은 내용의 2.24% 라 통째로 받아도 가볍다.
-    const row = opts.data().sessions.find((x) => x.id === sid) as any;
-    void loadThinTrail(w, { id: sid, node: (row && row.node) || null, logId: (row && row.raw && row.raw.claudeSessionId) || null })
+    //  #6123 — 대화 uuid 주소로 연 창이면 정확한 id 로는 행을 못 찾아, 노드 세션인데도 박스 경로로 **뒤쪽만** 읽었다(콘솔의 «처음 시킨 것:
+    //   승인» · 상민님 2026-12-12 신고). 세션의 어느 이름으로든 찾고, 주소는 그 세션의 정본 id 로 묻는다.
+    const row = findSessIn(opts.data().sessions, sid) as any;
+    trailCut = false;
+    void loadThinTrail(w, { id: (row && row.id) || sid, node: (row && row.node) || null, logId: (row && row.raw && row.raw.claudeSessionId) || null })
       .then((r) => {
         if (dead || trailW !== w) return;
+        trailCut = !!(r.ok && r.from > 0);
         // 얇은 판마저 상한을 넘긴 초대형 세션 — 앞이 잘렸다는 사실만 조용히 밝힌다.
         if (r.ok && r.from > 0) w.setNote('이 세션이 아주 커서 뒤쪽만 불러왔어요. 앞부분은 가운데 대화에서 보실 수 있습니다.');
       });
@@ -628,6 +634,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     onSession: (fn) => { sessSubs.add(fn); return () => { sessSubs.delete(fn); }; },
     trailHost: () => trailHost,
     trailItems: () => (trailW ? trailW.items() : []),   // #4876 콘솔 — 발자취 재료를 읽기만(그릇은 타임라인 칸의 것)
+    trailHeadCut: () => !!trailW && trailCut,            // #6123 — 콘솔의 «처음 시킨 것» 이 뒤쪽만 담은 발자취를 믿지 않게
     // 세션에 딸린 값(웹 주소·편집 중인 파일)의 저장 열쇠. 세션이 없을 때만 프로젝트로 떨어진다(새 세션 자리).
     memKey: () => curSession() || 'p' + id,
     // 부품끼리의 신호가 도는 **울타리**. 아래 wrap 은 이 객체보다 나중에 만들어지지만, 부르는 것은 늘
@@ -756,14 +763,15 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     restoreTitles(p);
     const full = p.tabs.clientWidth;
     if (!full || !wraps.length) { syncMore(p); return; }       // 접힌 칸·숨은 칸 — 보일 때 ResizeObserver 가 다시 부른다
-    //  #5319 독 아래 탭 줄(dock-sub)의 고정 탭(기본 앱)은 이름을 보인다 — 계획기에 «고정» 으로 넘기면 아이콘 폭(76)만 받아 «콘..» 이 된다(실측).
+    //  #5319 독 아래 탭 줄(dock-sub)의 고정 탭(기본 앱)은 이름을 보인다 — 계획기에 «고정» 으로 넘기면 접힌 폭만 받아 «콘..» 이 된다(실측 — 그땐 76).
     const subRow = p.root.classList.contains('dock-sub');
     const tabsIn = wraps.map((w) => ({ natural: w.getBoundingClientRect().width, active: w.classList.contains('on'), pinned: !subRow && w.classList.contains('pinned') }));
     //  탭이 나눠 쓸 폭 = 띠 안 폭 − 좌우 안 여백 − 탭 사이 간격(#4443 탭 새 옷 — lib/pane-tabs stripRoom 머리말).
     const cs = getComputedStyle(p.tabs);
     const room = (cw: number): number => stripRoom(cw, parseFloat(cs.paddingLeft) || 0, parseFloat(cs.paddingRight) || 0, parseFloat(cs.columnGap) || 0, wraps.length);
-    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. 긴 이름부터 줄이되 아이콘으로 접지 않고 이름(글자 일곱 자쯤)을
-    //   남긴 바닥(minLabel)에서 멈춘다. 그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
+    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. #5577(2026-12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만»):
+    //   이 줄은 자리가 넉넉해도 늘 접는다(nameOnly) — 켜진 탭만 아이콘 · 이름(216 까지), 나머지는 아이콘을 빼고 이름만 84.
+    //   그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
     const sub = p.root.classList.contains('dock-sub');
     const met = sub ? SUB_TAB_METRICS : TAB_METRICS;
     let plan = planTabs(tabsIn, room(full), met);
@@ -771,14 +779,11 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       p.bar.classList.add('shrunk');                            // ⌄ 가 선다 — 그 폭을 뺀 줄에 다시 앉힌다
       plan = planTabs(tabsIn, room(p.tabs.clientWidth), met);
     }
-    if (sub && plan.mode === 'icons') {
-      const pw = plan.widths;
-      plan = { ...plan, widths: tabsIn.map((t, i) => (t.active && !t.pinned ? pw[i] : Math.min(Math.max(met.icon, Math.ceil(t.natural)), met.minLabel))) };
-    }
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
     wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; });
-    p.bar.classList.toggle('compact', plan.mode === 'icons' && !sub);
+    //  #5577 독 아래 줄은 늘 접힌다(nameOnly) — 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
+    p.bar.classList.toggle('compact', plan.mode === 'icons');
     fitTitles(p);
     if (sub) revealSubOn(p);
     syncMore(p);        // 접고도 남는 넘침만 '더 있다'(그늘)로 말한다
@@ -790,21 +795,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   function midEllipsis(full: string, px: number, font: string): string {
     if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
     if (!measureCtx || px <= 0) return full;
-    measureCtx.font = font;
-    if (measureCtx.measureText(full).width <= px) return full;
-    //  확장자(.png · .html)는 통째로 남긴다 — «…tml» 처럼 잘리면 종류도 못 읽는다. 남은 글자는 앞 절반 · 뒤(날짜 쪽) 절반.
-    const ext = (/\.[A-Za-z0-9]{1,6}$/.exec(full) || [''])[0];
-    const stem = [...full.slice(0, full.length - ext.length)];
-    const tailOf = (k: number): string => { const head = Math.ceil(k / 2); return stem.slice(0, head).join('') + '…' + stem.slice(stem.length - (k - head)).join('') + ext; };
-    let lo = 1, hi = stem.length - 1, best = '';
-    while (lo <= hi) {
-      const keep = (lo + hi) >> 1;
-      const t = tailOf(keep);
-      if (measureCtx.measureText(t).width <= px) { best = t; lo = keep + 1; } else hi = keep - 1;
-    }
-    //  확장자까지 넣을 자리도 없으면 끝 말줄임(앞 글자라도 남긴다).
-    if (!best) { const chars = [...full]; let n = chars.length - 1; while (n > 1 && measureCtx.measureText(chars.slice(0, n).join('') + '…').width > px) n--; best = chars.slice(0, n).join('') + '…'; }
-    return best;
+    const ctx = measureCtx;
+    ctx.font = font;
+    return fitName(full, px, (t) => ctx.measureText(t).width);   // 줄이는 규칙(확장자 · 본 이름 · 끝 말줄임)은 lib/pane-tabs fitName
   }
   /** 폭을 입힌 뒤 — 넘친 파일 이름을 가운데 말줄임으로 바꾼다(온전한 이름은 툴팁·읽어 주는 이름이 그대로 갖는다). */
   function fitTitles(p: Pane): void {

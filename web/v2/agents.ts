@@ -771,6 +771,31 @@ async function renderAgent(host: HTMLElement, key: string, params: URLSearchPara
 }
 
 // ── 판정함 ──────────────────────────────────────────────────────────────────────────────────────
+/**
+ * (#6107) 관리자 세션의 바로 확정 — 관리자에게만 판정함 맨 위에 그 스위치를 둔다. 켜면 관리자가 대화 세션에 시킨 변경이 이 판정함을 거치지 않고 반영된다.
+ *  세션 · 앱의 자격으로는 못 바꾼다(서버 capabilities/record-switch — 사람의 화면에서 온 요청만 받는다). 에이전트가 스스로 낸 변경은 켜도 여기서 판정한다.
+ */
+function sessionApplyCard(redraw: () => void): HTMLElement | null {
+  if (!hasScope('admin')) return null;
+  const on = featureOn('record_session_apply');
+  const btn = el('button', { class: on ? 'ag-btn' : 'ag-btn primary', type: 'button' }, on ? '끄기' : '켜기') as HTMLButtonElement;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/ui/org/record-session-apply', { method: 'POST', body: JSON.stringify({ enabled: !on }) });
+      if (state.me) (state.me as Record<string, unknown>).record_session_apply = r?.enabled === true;
+      toast(r?.enabled === true ? '관리자 세션의 바로 확정을 켰어요' : '관리자 세션의 바로 확정을 껐어요');
+      redraw();
+    } catch (e) {
+      btn.disabled = false;
+      toast(String((e as Error)?.message || e), true);
+    }
+  });
+  return el('article', { class: 'ag-judge ag-session-apply' },
+    el('h3', {}, `관리자 세션의 바로 확정 · ${on ? '켜짐' : '꺼짐'}`),
+    el('p', { class: 'ag-mute' }, `${on ? '' : '켜면 '}관리자가 대화 세션에 시킨 에이전트 · 목적 · 지표 변경이 이 판정함을 거치지 않고 바로 반영돼요. 에이전트가 스스로 낸 변경은 그대로 여기서 판정해요.`),
+    el('div', { class: 'ag-judge-f' }, btn));
+}
 /** 판정 하나를 보낸다 — 보내는 동안 그 단추를 잠가 두 번 보내지 않고, 되면 판정함을 다시 그린다. 서버가 돌려준 까닭은 그대로 보인다. */
 async function send(btn: HTMLButtonElement, path: string, body: Record<string, unknown>, done: string, redraw: () => void): Promise<void> {
   if (btn.disabled) return;
@@ -935,6 +960,7 @@ async function renderInbox(host: HTMLElement): Promise<void> {
   replaceKids(host,
     el('header', { class: 'ag-top one' }, el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '판정함'), el('p', {}, cards.length ? `${cards.length}건이 나를 기다려요` : '승인 · 반려와 평가는 여기에서 남겨요'))),
+    sessionApplyCard(redraw),
     cards.length ? el('div', { class: 'ag-judges' }, cards)
       : el('div', { class: 'ag-blank' }, el('span', { class: 'ag-ava big' }, icon('check')), el('h2', {}, '기다리는 것이 없어요'), el('p', {}, '에이전트가 승인을 구하거나 물어볼 것이 생기면 여기 올라와요.')));
 }

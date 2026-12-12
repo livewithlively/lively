@@ -881,12 +881,17 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 .pn-web-ai.paused { border-color: color-mix(in srgb, var(--red, #E5484D) 45%, var(--line)); background: color-mix(in srgb, var(--red, #E5484D) 9%, var(--bg)); color: var(--red, #C8333A); }
 @keyframes pn-web-ai-pulse { 50% { opacity: .25; } }
 /* 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증)과 [완료]. 주소줄 바로 아래(무대를 덮지 않게 무대를 밀어낸다). */
-.pn-web-handoff { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid color-mix(in srgb, var(--purple) 30%, var(--line));
-  background: color-mix(in srgb, var(--purple) 8%, var(--bg)); font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+/*  (원준 2026-12-11 «AI 의 부탁 부분 구림 · 확 눈에 띄게») 옅은 보라 줄 → 채운 빨강 띠(2026-12-12 파랑 → 빨강, 색 값은 57-connect-hub.css 의 --turn). 이름표는 «내 차례», 글은 흰 글씨, [완료] 는 흰 단추. */
+.pn-web-handoff { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 0;
+  background: var(--turn); font-size: 13.5px; font-weight: 600; line-height: 1.5; color: var(--on-fill); }
 .pn-web-handoff[hidden] { display: none; }
-.pn-web-ho-h { flex: none; font-weight: 800; color: var(--purple-text); }
+.pn-web-ho-h { flex: none; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, .22); font-size: 12px; font-weight: 800; color: var(--on-fill); }
 .pn-web-ho-t { flex: 1; min-width: 160px; word-break: keep-all; }
 .pn-web-ho-acts { flex: none; display: inline-flex; gap: 6px; }
+.pn-web-handoff .pn-web-btn { height: 32px; padding: 0 14px; border-color: rgba(255, 255, 255, .55); background: transparent; color: var(--on-fill); font-size: 13px; font-weight: 700; }
+.pn-web-handoff .pn-web-btn:hover { border-color: var(--on-fill); background: rgba(255, 255, 255, .12); color: var(--on-fill); }
+.pn-web-handoff .pn-web-btn.pri { border-color: var(--on-fill); background: var(--on-fill); color: var(--turn-deep); }
+.pn-web-handoff .pn-web-btn.pri:hover { background: rgba(255, 255, 255, .9); color: var(--turn-deep); }
 /* 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt. 앱 창 전체를 막는 시스템 창 대신 그 탭(겹침 판) 위에만 뜬다.
    판이 탭 전체를 덮는다 — 떠 있는 동안 페이지는 멈춰 있어 눌러도 소용이 없다(시스템 창과 같은 뜻). 글은 페이지가 쓴 것이라 줄바꿈을 살린다. */
 .pn-web-dlg { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; padding: 16px; background: rgba(var(--shadow-ink), .28); }

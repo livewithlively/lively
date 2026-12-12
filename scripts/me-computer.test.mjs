@@ -30,7 +30,7 @@
 //  L. 내 컴퓨터 목록 — 모양 아님 → 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 빠짐 = 끊지 않음(거짓 «끊음» 금지)
 //     줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
 //     순서 — 이 PC > 연결됨 > 최근 / 지난 시각 — 1분 안 «방금» · 60분 = 1시간 · 24시간 = 1일 · 못 읽음 null
-//  U. 사용량 — available 아님 → null · ok 면 알림 없음 · 임박은 % 를 · 넘음은 남은 유예 또는 «깨어나지 않습니다» · 사유는 막는 칸만
+//  U. 사용량 — available 아님 → null · ok 면 알림 없음 · 임박은 % 를 · 넘음은 남은 유예 또는 «자동화가 멈췄습니다» · 사유는 막는 칸만
 //     막대 — 넘음 가득 · 비율 모름 0 · 0~100 / 유예 글 — 59분 · 1시간 · 1시간 30분
 //  A. 동작 결과 — ok · 실패(error/text) · 그만둠(cancelled — 실패가 아니다) · 모양 아님
 //  D. 설정 칸(런타임)
@@ -67,7 +67,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 const HERE = path.resolve(import.meta.dirname, "..");
 const ROOT = process.env.SRC_ROOT || HERE;
 const out = mkdtempSync(path.join(tmpdir(), "computer-rules-"));
-execFileSync(path.join(HERE, "node_modules/.bin/tsc"),
+execFileSync(path.join(HERE, "node_modules/typescript/bin/tsc"),
   [path.join(ROOT, "web/lib/computer-rules.ts"), path.join(ROOT, "web/lib/my-computers.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
 const { actionResult, boundElsewhere, busyText, computerHead, connectTools, defaultToolPicks, headShown, readComputerState, toolAction } = await import(path.join(out, "computer-rules.js"));
@@ -251,14 +251,16 @@ t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이
   assert.equal(MY.readUsage(UBASE({ status: "weird" })).status, "ok");
   assert.equal(MY.readUsage(UBASE({ status: "warn", restricted: true })).restricted, false, "임박인데 막혔다고 읽는다");
 });
-t("U2 ★ 맨 위 알림 — ok 는 없음 · 임박은 % · 넘음(유예 중)은 남은 시간 · 넘음(유예 끝)은 깨어나지 않음 · 사유는 막는 칸만", () => {
+t("U2 ★ 맨 위 알림 — ok 는 없음 · 임박은 % · 넘음(유예 중)은 남은 시간 · 넘음(유예 끝)은 자동화 멈춤 · «절전» 을 말하지 않는다 · 사유는 막는 칸만", () => {
   assert.equal(MY.usageNotice(MY.readUsage(UBASE())), null);
   const w = MY.usageNotice(MY.readUsage(UBASE({ status: "warn", rows: [UROW({ warn: true, ratio: 0.86 }), UROW({ key: "weekly_session_hours", label: "세션 사용시간", enforced: false, over: true, ratio: 1.2 })] })));
-  assert.equal(w.tone, "warn"); assert.match(w.title, /폴더 용량/); assert.match(w.title, /86%/); assert.doesNotMatch(w.title, /세션 사용시간/, "재기만 하는 칸을 사유로 적는다");
+  assert.equal(w.tone, "warn"); assert.match(w.body, /24시간 뒤부터 자동화/); assert.match(w.title, /폴더 용량/); assert.match(w.title, /86%/); assert.doesNotMatch(w.title, /세션 사용시간/, "재기만 하는 칸을 사유로 적는다");
   const g = MY.usageNotice(MY.readUsage(UBASE({ status: "over", grace_remaining_ms: 59_100_000, rows: [UROW({ over: true, ratio: 1.04 })] })));
-  assert.equal(g.tone, "over"); assert.match(g.body, /16시간 25분 뒤부터/);
+  assert.equal(g.tone, "over"); assert.match(g.body, /16시간 25분 뒤부터 자동화\(수집·증류\)가 멈춥니다/);
   const r = MY.usageNotice(MY.readUsage(UBASE({ status: "over", restricted: true, rows: [UROW({ over: true, ratio: 1.04 })] })));
-  assert.doesNotMatch(r.body, /뒤부터/); assert.match(r.body, /깨어나지 않습니다/);
+  assert.doesNotMatch(r.body, /뒤부터/); assert.match(r.body, /자동화\(수집·증류\)가 멈췄습니다/);
+  //  #4193 T5 2단계 — 절전은 걷혔다. 없는 장치(«절전된 워크스페이스가 깨어나지 않는다»)를 말하지 않는다.
+  for (const n of [w, g, r]) assert.doesNotMatch(n.body, /절전|깨어나지/);
 });
 t("U3 막대 · 유예 글 — 경계", () => {
   assert.equal(MY.barPct({ ratio: null, over: true }), 100); assert.equal(MY.barPct({ ratio: null, over: false }), 0);

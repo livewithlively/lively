@@ -16,6 +16,7 @@ import { appGlassIcon, appHref, openLaunchpad, recentApps, soloSessionUrl, termi
 import { askNotificationPermission, loadNotifications, markNotificationsRead, notificationPermission, notificationRow, onUnread, type NotificationFeed } from './notifications.js';   // #1891 받은 알림 이력 · #4180 종의 시계
 import { notifyBell } from './notify-bell.js';   // #4180 — 「확인할 것」의 입구는 홈 머리줄의 종
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션 찾기 규칙의 한 자리(아래에서 다시 내보낸다)
 
 export interface Proj {
   id: number; name: string; status?: string | null; status_category?: string | null; description?: string | null; list_id?: number | null; updated_at?: string | null;
@@ -549,12 +550,9 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
 
 
 /** 세션 찾기의 **단일 규칙** — 박스 id · 중앙 기록 id(uuid) · 접힌 옛 박스 id 셋 다 받는다.
+ *  #6123 — 규칙은 lib/sess-find.ts 로 옮겼다(좌측 목록 줄 키 sessRowKey 와 한 자리 · 값으로 시험한다). 여기서는 다시 내보낸다.
  *  ⚠ 사본을 두지 마라: 한쪽만 altIds 를 모르면 옛 주소가 «못 찾음»으로 떨어지거나 남의 세션으로 간다. */
-export function findSessIn(sessions: Sess[], id: string): Sess | undefined {
-  return sessions.find((x) => x.id === id)
-    || sessions.find((x) => x.logId === id)
-    || sessions.find((x) => (x.altIds || []).includes(id));
-}
+export { findSessIn };
 /** 대화 uuid 로 세션 찾기(#4517 통합검색 대화 결과) — 위 규칙 + **초대받은 박스의 지금 대화**.
  *  초대받은 박스는 남의 기록이라 내 기록 목록(/api/ui/v6/sessions)에 없어 logId 가 접히지 않는다. 그 박스가 지금 돌리는
  *  대화는 박스 행의 claudeSessionId 로만 알 수 있다. 못 찾으면 undefined — 부르는 쪽이 대화록 화면으로 연다. */

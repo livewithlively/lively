@@ -24,7 +24,7 @@ const eq = (got, want, name) => ok(JSON.stringify(got) === JSON.stringify(want),
 let pins = null, ask = null;
 try {
   const out = mkdtempSync(path.join(tmpdir(), "home-pins-"));
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/home-pins.ts"), path.join(root, "web/lib/ask-text.ts"), "--rootDir", path.join(root, "web"),
      "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "ignore" });
   pins = await import(path.join(out, "lib/home-pins.js"));

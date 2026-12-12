@@ -2,7 +2,7 @@
 //  실행: npm run build && node dist/transcript-render.test.js
 //  계약(채널필터): 사람 발화 + 어시스턴트 산문 + 툴콜 이름만 남기고, 툴결과·주입노이즈·메타는 버린다.
 import assert from "node:assert/strict";
-import { renderTranscript, firstTranscriptCwd } from "./terminal/terminal-transcript.js";
+import { renderTranscript, firstTranscriptCwd, transcriptHarnessHint } from "./terminal/terminal-transcript.js";
 import { firstUserPromptTitle } from "./v6/session-log-store.js";
 
 let pass = 0;
@@ -146,6 +146,29 @@ const J = (o: unknown) => JSON.stringify(o);
   assert.equal(firstTranscriptCwd("{깨진}\n" + J({ cwd: "/p" })), "/p", "깨진 줄 건너뛰고 회수");
   assert.equal(firstTranscriptCwd(J({ type: "user", cwd: "  ", message: {} })), null, "공백 cwd 는 무시");
   ok("firstTranscriptCwd — 첫 유효 cwd 회수 · 없으면 null · 깨진 줄 스킵");
+}
+
+// ── #6101 X1~X3 — Codex 대화 파일(rollout)은 첫 줄 session_meta 의 payload 에 폴더를 적는다(0.172 실측) ──
+{
+  const meta = J({ timestamp: "t", type: "session_meta", payload: { id: "01a2401d", cwd: "/Users/lively/workspace/project/5827", cli_version: "0.172.0", base_instructions: { text: "길다" } } });
+  const turn = J({ timestamp: "t", type: "turn_context", payload: { cwd: "/other" } });
+  assert.equal(firstTranscriptCwd(meta + "\n" + turn), "/Users/lively/workspace/project/5827", "X1 Codex session_meta 의 payload.cwd");
+  assert.equal(firstTranscriptCwd(J({ cwd: "/Users/x/p" })), "/Users/x/p", "X2 Claude 최상위 cwd 는 종전 그대로");
+  assert.equal(firstTranscriptCwd(J({ type: "session_meta", payload: { id: "x", note: "cwd 없음" } })), null, "X3 폴더 칸이 없으면 null");
+  assert.equal(firstTranscriptCwd(J({ type: "response_item", payload: { cwd: "/아님" } })), null, "다른 줄 종류의 payload.cwd 는 폴더로 읽지 않는다");
+  ok("#6101 firstTranscriptCwd — Codex rollout 첫 줄의 폴더를 읽는다");
+}
+
+// ── #6101 B1 — 기록 내용이 말하는 하네스: 첫 줄이 Codex session_meta 면 codex(중앙 기록의 harness 칸이 "claude" 여도) ──
+{
+  const meta = J({ timestamp: "t", type: "session_meta", payload: { id: "01a2648a", cwd: "/w/shared/p" } });
+  assert.equal(transcriptHarnessHint(meta + "\n" + J({ type: "response_item", payload: {} })), "codex", "B1 Codex rollout");
+  assert.equal(transcriptHarnessHint("\n\n" + meta), "codex", "앞 빈 줄은 건너뛴다");
+  assert.equal(transcriptHarnessHint(J({ type: "user", cwd: "/w/shared/p", message: { content: "안녕" } })), null, "Claude 대화");
+  assert.equal(transcriptHarnessHint(J({ role: "user", message: { content: [] } })), null, "Cursor 대화 — 모른다");
+  assert.equal(transcriptHarnessHint("{깨진\n" + meta), null, "첫 줄이 깨졌으면 모른다(그 아래는 보지 않는다)");
+  assert.equal(transcriptHarnessHint(J({ type: "session_meta" })), null, "payload 가 없으면 Codex 로 단정하지 않는다");
+  ok("#6101 transcriptHarnessHint — Codex rollout 을 내용으로 가린다");
 }
 
 // ── includeSidechain(#905 슬⑥) — 서브에이전트 트랜스크립트는 전 줄 isSidechain: 기본 스킵, 옵션 주면 렌더 ──

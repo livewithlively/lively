@@ -30,7 +30,7 @@ const SRC = read("web/lib/agile-model.ts"), UI = code(read("web/v2/agile.ts") + 
 if (M) {
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
   ok(exported.length >= 20 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 빌드 산출물에 전부 있다(낡은 빌드가 아니다)", exported.filter((n) => !(n in M)));
-  const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "importedLink",
+  const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "slackScrumRows",
     "itemOfLine", "linesOfItems", "simText", "bizBetween", "parseLines", "scrumParts", "scrumSlackText", "scrumSlackHtml", "retroSlackText", "retroSlackHtml", "KPT_SECS", "SIM", "C_SIM", "reopenPlan", "nextCycleOf"];
   const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/g)].map((m) => m[1]).join(",");
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
@@ -54,6 +54,9 @@ if (M) {
   eq(pg.map((g) => [g.label, g.items.map((x) => x.id)]), [["나래", [1, 4]], ["가람", [2]], ["라온", [5]], ["맡은 쪽 없음", [3, 6, 7]]], "P1 많은 쪽부터 · 같으면 이름순 · 맡은 쪽 없는 묶음은 가장 많아도 맨 뒤");
   eq(pg.map((g) => g.owner?.kind ?? null), ["member", "member", "agent", null], "P2 묶음이 맡은 쪽을 그대로 지닌다(사람 · 에이전트 · 없음)");
   eq(M.peopleGroups([]), [], "P3 항목이 없으면 묶음도 없다");
+  //  #6081 함께 하는 쪽 — 맡은 쪽의 묶음과 함께 하는 쪽의 묶음에 둘 다 들고, 한 묶음에 두 번 들지 않는다
+  const pw = M.peopleGroups([item(1, "planned", { owner: A, with: [B] }), item(2, "planned", { owner: B }), item(3, "active", { owner: A, with: [A, B, B] }), item(4, "planned", { with: [R] })]);
+  eq(pw.map((g) => [g.label, g.items.map((x) => x.id)]), [["나래", [1, 2, 3]], ["가람", [1, 3]], ["라온", [4]], ["맡은 쪽 없음", [4]]], "P4 함께 하는 쪽의 묶음에도 그 항목이 들고 · 한 묶음에 한 번만 · 맡은 쪽 없는 항목은 그 묶음에도 남는다");
 
   // G — 목적별
   const gg = M.goalGroups([item(1, "planned"), item(2, "planned", { goal: { id: 9, statement: "전환을 늘린다" } }), item(3, "planned", { goal: { id: 4, hidden: true } }), item(4, "done", { goal: { id: 2, statement: "지식을 지킨다" } }),
@@ -94,10 +97,42 @@ if (M) {
     "X1 첫 지시 — 항목 번호 · 다듬은 결과 한 줄 · 자세한 내용 · 기한 · 항목을 읽는 길", full);
   const bare = [M.sessionPromptFor({ id: 7, statement: "가" }), M.sessionPromptFor({ id: 7, statement: "가", detail_md: "   ", due_on: null })];
   ok(bare.every((t) => !/자세한 내용|기한/.test(t) && t.includes("plan_item_get {id:7}")), "X2 자세한 내용 · 기한이 없거나 빈 글이면 그 줄을 넣지 않는다", bare);
-  eq(M.importedLink(" https://lively.slack.com/archives/C1/p1 "), { href: "https://lively.slack.com/archives/C1/p1", label: "https://lively.slack.com/archives/C1/p1" }, "X3 https 원문은 누를 수 있다(앞뒤 빈칸은 뗀다)");
-  eq(M.importedLink("슬랙 #애자일"), { href: null, label: "슬랙 #애자일" }, "X4 출처 이름(주소가 아님)은 글로만");
-  eq([M.importedLink("javascript:alert(1)")?.href, M.importedLink("http://plain.example/x")?.href], [null, null], "X5 https 가 아닌 주소(javascript: · http:)는 누르지 못한다");
-  eq([M.importedLink(null), M.importedLink(""), M.importedLink("   "), M.importedLink(undefined)], [null, null, null, null], "X6 출처가 없으면 표도 없다");
+  // G — 슬랙에서 가져오기(사양 2026-12-09 원준 «빈거만 채우고 있는걸 수정하진 못하게» · 엣지 표 E1~E16)
+  const msg = (member, day, ts, text) => ({ ts: String(ts), day, written_at: new Date(ts * 1000).toISOString(), member, text, slack_user: member ? "U" + member : "Ux" });
+  const none = () => null;
+  const run = (msgs, from = "2026-12-07", to = "2026-12-11", existing = none) => M.slackScrumRows(msgs, existing, from, to, (p) => "슬랙 #애자일 · 글 " + p.ts);
+  const sm = (d, ts, prev, today) => msg("sm", d, ts, (prev ? "직전 영업일 한 일\n" + prev.map((x) => " " + x).join("\n") + "\n\n" : "") + "오늘 할 일\n" + today.map((x) => " " + x).join("\n"));
+  const g1 = run([sm("2026-12-07", 100, null, ["가 하기", "나 하기"])]);
+  eq(g1.rows.map((r) => [r.owner.member, r.day, r.plan.map((l) => l.body), r.ref, r.written_at]), [["sm", "2026-12-07", ["가 하기", "나 하기"], "슬랙 #애자일 · 글 100", new Date(100000).toISOString()]],
+    "G1(E1) «오늘 할 일» 아래 줄이 그날 그 사람의 할 일이 된다 — 원문 표시 · 처음 쓴 시각을 단다");
+  eq(run([msg("sm", "2026-12-07", 1, "금일 회고는 2시에 진행하시죠!!"), msg("sm", "2026-12-08", 2, "직전 영업일 한 일\n• 가\n")]).rows, [], "G2(E2) «오늘 할 일» 이 없는 글(공지 · 직전 영업일만 쓴 글)은 스크럼이 아니다");
+  eq(run([msg("sm", "2026-12-07", 1, "오늘 할 일\n• A &amp; B &lt;초안&gt;\n• <@U0BL3909LTH|원준> 과 <https://x.example/a|덱> 보기\n• *굵게* 쓴 일")]).rows[0].plan.map((l) => l.body),
+    ["A & B <초안>", "@원준 과 덱 보기", "굵게 쓴 일"], "G3(E3) 슬랙 표기(&amp; · 사람 · 주소 · 굵게)를 글로 푼다");
+  eq(run([msg("sm", "2026-12-07", 1, "*오늘 할 일*\n  가\n  나\n      ◦ 나의 세부\n  다")]).rows[0].plan.map((l) => [l.body, l.depth]), [["가", 0], ["나", 0], ["나의 세부", 1], ["다", 0]],
+    "G4(E4) 줄마다 앞에 빈칸을 둔 글은 그 빈칸을 0 으로 잰다(통째로 세부 항목이 되지 않는다) · ◦ 는 세부 항목");
+  const g5 = run([sm("2026-12-07", 1, null, ["제품 고도화", "govtech 시상", "기술 스터디 (w/ 원준)"]), sm("2026-12-08", 2, ["govtech 시상", "어니스트 미팅 준비"], ["어니스트 미팅"])]);
+  eq(g5.rows[0].plan.map((l) => [l.body, !!l.done]), [["제품 고도화", false], ["govtech 시상", true], ["기술 스터디 (w/ 원준)", false]], "G5(E5) 다음 영업일 글의 «직전 영업일 한 일» 과 같은 할 일은 끝냄");
+  eq(g5.rows[0].extra.map((l) => l.body), ["어니스트 미팅 준비"], "G5(E5) 할 일과 맞지 않은 줄은 계획 밖에 한 일");
+  const g6 = run([sm("2026-12-07", 1, null, ["가 하기"]), sm("2026-12-09", 3, ["가 하기", "딴 일"], ["나 하기"])]);
+  eq([g6.rows[0].plan.map((l) => !!l.done), g6.rows[0].extra], [[false], []], "G6(E6) 다음 글이 바로 다음 영업일이 아니면(화요일을 건너뜀) 끝냄도 계획 밖도 모른다");
+  const g7 = run([sm("2026-12-04", 1, null, ["금요일 일"]), sm("2026-12-07", 2, ["금요일 일"], ["월요일 일"])], "2026-12-04", "2026-12-07");
+  eq(g7.rows.map((r) => [r.day, r.plan.map((l) => !!l.done)]), [["2026-12-04", [true]], ["2026-12-07", [false]]], "G7(E7) 월요일 글의 직전 영업일은 금요일이다");
+  const g8 = run([sm("2026-12-07", 1, null, ["고위드 개발 마무리", "회고"]), sm("2026-12-08", 2, ["회고"], ["고위드 개발 마무리", "새 일"])]);
+  eq(g8.rows[1].plan.map((l) => l.first_day ?? null), ["2026-12-07", null], "G8(E8) 직전 영업일(이번에 채운 날)에 안 끝낸 일과 같은 윗줄은 그 날부터 넘겨 온 일");
+  const g8b = run([sm("2026-12-08", 2, null, ["고위드 개발 마무리"])], "2026-12-07", "2026-12-11",
+    (m, d) => (d === "2026-12-07" ? [{ t: "고위드 개발 마무리", l: 0, d: false, c: "2026-12-02" }, { t: "끝낸 일", l: 0, d: true, c: null }] : null));
+  eq(g8b.rows[0].plan.map((l) => l.first_day ?? null), ["2026-12-02"], "G9(E9) 직전 영업일이 이미 앱에 있으면 그 줄의 처음 계획한 날을 잇는다");
+  const g10 = run([sm("2026-12-07", 1, null, ["가"]), sm("2026-12-08", 2, null, ["나"])], "2026-12-07", "2026-12-11", (m, d) => (d === "2026-12-07" ? [{ t: "앱에 쓴 것", l: 0, d: false, c: null }] : null));
+  eq([g10.rows.map((r) => r.day), g10.skipped], [["2026-12-08"], [{ member: "sm", day: "2026-12-07" }]], "G10(E10) 이미 적힌 날은 채우지 않고 센다(있는걸 수정하지 않는다)");
+  const g11 = run([msg(null, "2026-12-07", 1, "오늘 할 일\n• 남의 일"), msg(null, "2026-12-07", 2, "공지"), sm("2026-12-07", 3, null, ["가"])]);
+  eq([g11.rows.map((r) => r.owner.member), g11.unknown], [["sm"], 1], "G11(E11) 구성원과 이어지지 않은 사람의 스크럼은 채우지 않고 사람 수만 센다(공지는 세지 않는다)");
+  eq(run([sm("2026-12-07", 5, null, ["고친 글"]), sm("2026-12-07", 1, null, ["처음 글"])]).rows.map((r) => r.plan.map((l) => l.body)), [["고친 글"]], "G12(E12) 같은 날 글이 둘이면 나중 글");
+  const g13 = run([sm("2026-12-11", 1, null, ["금요일 일"]), sm("2026-12-14", 2, ["금요일 일"], ["다음 주 일"])]);
+  eq(g13.rows.map((r) => [r.day, r.plan.map((l) => !!l.done)]), [["2026-12-11", [true]]], "G13(E13) 범위 밖 날(다음 주 월요일)은 채우지 않고 끝냄을 맞추는 데만 쓴다");
+  eq(run([sm("2026-12-07", 1, null, ["첫날"]), sm("2026-12-11", 2, null, ["끝날"]), sm("2026-12-06", 0, null, ["앞"]), sm("2026-12-12", 3, null, ["뒤"])]).rows.map((r) => r.day), ["2026-12-07", "2026-12-11"], "G14(E14) 경계 — from · to 날은 채우고 그 밖은 뺀다");
+  eq(run([sm("2026-12-07", 1, null, ["가"])], "2026-12-07", "2026-12-11", () => []).rows, [], "G15(E15) 빈 스크럼([])도 «있는 날» 이다 — null 일 때만 채운다");
+  const g16 = run([sm("2026-12-07", 1, null, ["주간 회의록 정리", "주간 회의록 정리하기"]), sm("2026-12-08", 2, ["주간 회의록 정리하기"], ["나"])]);
+  eq(g16.rows[0].plan.map((l) => !!l.done), [false, true], "G16(E16) 직전 영업일 한 일 한 줄은 가장 닮은 할 일 하나만 끝냄으로 한다");
 
   // I — 기록의 줄 ↔ 화면의 항목(옮겨 온 앱은 항목 {t, l, d, c} 로 다룬다)
   const line = { id: 5, body: "가", depth: 1, done: true, first_day: "2026-12-01", plan_item_id: 7, carried_from_id: 3 };
@@ -168,7 +203,8 @@ if (M) {
 
   //  화면이 부르는 주소가 서버의 도구 정의(record-spec)에 같은 방법으로 있다 — 주소 이름을 한쪽만 바꾸면 여기서 빨간불.
   const norm = (p) => p.replace(/\$\{[^}]*\?[^}]*\}/g, "").replace(/\?.*$/, "").replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x");
-  const routes = new Set([...read("src/capabilities/record-spec.ts").matchAll(/rest: \{ method: "(GET|POST)", path: "([^"]+)" \}/g)].map((m) => `${m[1]} ${norm(m[2])}`));
+  const routes = new Set([...read("src/capabilities/record-spec.ts").matchAll(/rest: \{ method: "(GET|POST)", path: "([^"]+)" \}/g)].map((m) => `${m[1]} ${norm(m[2])}`)
+    .concat([...read("src/capabilities/agile-slack.ts").matchAll(/method: "(GET|POST)", paths: \["([^"]+)"\]/g)].map((m) => `${m[1]} ${norm(m[2])}`)));
   const calls = [];
   for (const m of UI.matchAll(/\bapi\((`|')(\/api\/ui\/record\/[^`']*)\1/g)) calls.push(`GET ${norm(m[2])}`);
   for (const m of UI.matchAll(/\bpost\((`|')(\/api\/ui\/record\/[^`']*)\1/g)) calls.push(`POST ${norm(m[2])}`);
@@ -189,7 +225,18 @@ if (M) {
   const SR = code(read("web/v2/agile-sr.ts"));
   const bare = [...SR.matchAll(/(?:\$|querySelector(?:All)?)\(\s*'([^']*)'/g)].map((m) => m[1]).filter((q) => /[#.][A-Za-z]/.test(q) && /[#.](?!aj-)[A-Za-z]/.test(q.replace(/\[[^\]]*\]/g, "")));
   ok(SR.length > 10000 && !bare.length, "S12 옮겨 온 화면이 찾는 이름(#id · .class)은 모두 aj- 를 단다", bare.slice(0, 8));
-  ok((UI.match(/importedMark\(/g) || []).length >= 3 && /importedMark\(e\.imported_from/.test(UI) && /importedMark\(a\.imported_from/.test(UI), "S11 옮겨 온 스크럼(한 주) · 회고(팀 회고)에 «옮겨 옴» 표가 선다", (UI.match(/importedMark\([^)]*/g) || []));
+
+  ok(!/importedMark|importedLink|옮겨 옴/.test(UI) && !/\.aj-imp\b/.test(CSS) && /imported_from/.test(UI), "S11(E18) «옮겨 옴» 칩이 어디에도 없다(원준 2026-12-09) — 옮겨 온 표는 자료로만 읽는다",
+    [UI.match(/importedMark|importedLink|옮겨 옴/g), CSS.match(/\.aj-imp\b/g)]);
+  //  E17 — 팀 보기 동그라미: 내 줄만 버튼(눌러서 끝냄), 남의 줄은 그림. 요일별 칸 · 고른 날 칸 둘 다.
+  const SRC_SR = code(read("web/v2/agile-sr.ts"));
+  const tg = (SRC_SR.match(/function ownToggle[\s\S]*?\n\}/) || [""])[0];
+  ok(/return isMe\(m\) \? function \(n: number\) \{ toggleScrumItem\(m, day, 'plan', n\); \} : null;/.test(tg)
+    && (SRC_SR.match(/mark: 'status', fold: true(?:, flow: flow)?, toggle: ownToggle\(m, d\)/g) || []).length === 2,
+    "S13(E17) 팀 보기의 할 일 동그라미 — 내 줄이면 누르면 끝냄을 바꾸고 남의 줄은 null(그림) · 요일별 칸과 고른 날 칸 둘 다", tg.slice(0, 160));
+  //  가져오기는 옮겨 적기를 replace 없이 부른다 — 이미 적힌 날은 서버가 건너뛴다(화면이 셈을 잘못해도 덮지 않는다).
+  const fill = (SRC_SR.match(/function fillSlack[\s\S]*?\n\}/) || [""])[0];
+  ok(/post\('\/api\/ui\/record\/plan\/import', \{ source: [^}]*scrum: pl\.rows/.test(fill) && !/replace/.test(fill), "S14 슬랙에서 가져오기는 옮겨 적기를 replace 없이 부른다(있는 날은 서버도 건너뛴다)", fill.slice(0, 200));
 
   //  ── 주기 닫기 되돌리기 · 다시 열기 (사양: 2026-12-09 «한 번 눌러 통째로 넘어가 되돌릴 수 없었다») ──
   const it = (id, status, to = null, projects = []) => ({ id, status, carried_to_id: to, projects: projects.map((x) => ({ id: x })) });
@@ -245,7 +292,14 @@ if (M) {
   const plCss = (read("public/styles/41-agile.css").match(/\.aj-pl-col[^{]*\{[^}]*\}/g) || []).join("\n");
   ok(plCss.length > 50 && !/border-top-color|border-top-width/.test(plCss), "P6 보드 칸에 윗선 색을 칠하지 않는다", plCss.match(/[^\n]*border-top[^\n]*/)?.[0]);
   //  회고 — 한 쪽(내 회고 · 곁 · 팀 회고). 팀 회고는 스크럼 팀 보기의 판, 내 회고는 «오늘 스크럼» 판의 칸
-  ok(/if \(scrum\) bar\.appendChild\(seg\('스크럼 보기'/.test(SR) && !/\['mine', '내 회고 쓰기'\]/.test(SR), "R4 회고는 보기를 가르지 않는다(팀 회고 · 내 회고를 한 쪽에)");
+  //  원준 2026-12-11 «회고도 스크럼이랑 똑같이 팀 보기랑 내 회고 쓰기 이렇게 두 개로» — 예전 R4(가르지 않는다)를 뒤집는다
+  ok(/seg\('회고 보기', \[\['team', '팀 보기'\], \['mine', '내 회고 쓰기'\]\], S\.rmode, setRMode/.test(SR), "R4 회고도 두 보기 — 팀 보기 / 내 회고 쓰기");
+  const ra = fnOf(SR, "renderAll");
+  ok(/\$\('#aj-retroTeam'\)\.hidden = !rteam; \$\('#aj-retroMine'\)\.hidden = rteam; \$\('#aj-retroSide'\)\.hidden = rteam;/.test(ra) && /else if \(rteam\) renderRetroTeam\(\);\n\s*else \{ ensureRetroEditor\(\); renderRetroSide\(\); \}/.test(ra), "R4 팀 보기는 팀 회고만, 쓰기는 내 회고 + 곁만 그린다", ra.slice(0, 200));
+  ok(/rmode: S\.rmode/.test(SR) && /p\.rmode === 'team' \|\| p\.rmode === 'mine'/.test(SR), "R4 고른 회고 보기를 기억한다");
+  const rv = fnOf(SR, "renderReview"), et = fnOf(SR, "editReviewText");
+  ok(/closest\('\.aj-rv-t'\); if \(tx\) \{ editReviewText\(ctx, i, tx\); return; \}/.test(rv) && /if \(ctx\.editing\) return;/.test(rv), "S15 직전 영업일 줄의 글을 누르면 그 자리에서 고친다(고치는 중엔 다시 그리지 않는다)", rv.slice(0, 160));
+  ok(/e\.key === 'Enter' && !e\.shiftKey/.test(et) && /e\.key === 'Escape'/.test(et) && /isComposing/.test(et) && /setScrumItemText\(S\.me\.id, ctx\.pd, i, v\)/.test(et), "S15 Enter · 벗어나면 저장, Esc 취소, 한글 조합 중 Enter 는 넘긴다", et.slice(0, 160));
   const rt = fnOf(SR, "renderRetroTeam"), re = fnOf(SR, "buildRetroEditor");
   ok(/class: 'wk rk', style: '--n:3'/.test(rt) && /class: 'wk-p'/.test(rt) && /class: 'card wkc'/.test(rt), "R5 팀 회고는 스크럼 팀 보기와 같은 판 — 칸 머리 줄 · 사람 띠 · 세 칸", rt.slice(0, 120));
   ok(/class: 'c-grid c3'/.test(re) && /class: 'step'/.test(re), "R6 내 회고는 «오늘 스크럼» 판과 같은 칸 — 세 칸을 가로로, 칸 머리는 동그라미 글자", re.slice(0, 120));

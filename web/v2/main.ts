@@ -14,7 +14,7 @@ import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
 import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
-import { maybeOpenIntroTour } from './intro-tour.js';
+import { closeIntroTour, introDueNow, maybeOpenIntroTour, openIntroTour } from './intro-tour.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { getTab, onTabEvent } from './browser-tabs.js';
@@ -33,7 +33,8 @@ import { askHash, renderAskPage } from './ask-page.js';   // #5713 — 요청 �
 import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
 import { getAsk } from '../asks/api.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
-import { knownLivSessionId, livSessionId, livSessionIdWithin, openLiv } from './liv-open.js';
+import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
+import { openConnectRun } from './connect-own-ai.js';   // #5999 — 가져오기의 AI 세션(리브 세션이 아니다)
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, setLaunchpadContext } from './apps.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
@@ -45,6 +46,7 @@ import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-u
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
 import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
 import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
+import { sessRowKey } from '../lib/sess-find.js';   // #6123 — 좌측 목록 세션 줄 키를 세션의 정본 id 로 접는다
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
 import { mergeLogRows } from './log-rows.js';     // #2022 후속 — 기록 목록 두 겹(얕은 판 + 깊은 캐시) 합치기(순수)
 import { keepObserved, type ObsMemory } from './obs-carry.js';
@@ -940,6 +942,8 @@ export async function bootV2(): Promise<void> {
     startAppGate({
       gate: gateBoot.gate, plan: gateBoot.plan,
       shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
+      //  받는 동안 소개 카드(#6066 · 12-07 흐름 «다운로드 중 라이블리 소개») — 여기서 끝까지 넘기면 앱에서는 다시 뜨지 않는다.
+      intro: { due: introDueNow, open: (x) => openIntroTour(x), close: closeIntroTour },
       //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
       //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
       onUnlock: (why) => {
@@ -1330,15 +1334,16 @@ const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id)
 
 /**
  * 연결 화면이 연결을 세션에 맡기는 길(#5965 — «연결은 터미널 세션이 브라우저를 조작하면서 한다»). 연결 화면(connect-hub.ts)은 세션 화면 · 웹 칸을
- *  모른다 — 여기서 셸의 부품을 그대로 건넨다: 리브에게 맡기는 문(openLiv) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(panes-parts).
+ *  모른다 — 여기서 셸의 부품을 그대로 건넨다: 가져오기에 맡기는 문(openConnectRun) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(panes-parts).
  *  AI 가 조작할 브라우저는 데스크톱 앱 안에만 있다 — 없는 화면(브라우저로 연 웹 · 팝아웃 · 끼워 넣은 판)에서는 null 을 주고, 연결 화면은
  *  그때 [연결] 로 종전의 직접 연결 상세를 연다.
  */
 function hubDrive(): HubDrive | null {
   if (SOLO || EMBEDDED || !hasBrowserSurface()) return null;
   return {
+    //  (#5999 · 2026-12-12) 리브 세션이 아니라 가져오기 세션에 맡긴다 — 이번 차례의 세션이 멈췄으면 서버가 새로 연다(connect-own-ai openConnectRun).
     start: async (text, o) => {
-      const r = await openLiv(text ? { text, fromWelcome: o.fromWelcome } : { job: 'connect', fromWelcome: o.fromWelcome });
+      const r = await openConnectRun({ text, sessionId: o.sessionId ?? null, fromWelcome: o.fromWelcome });
       return r.ai ? { ai: true, sessionId: r.sessionId } : { ai: false };
     },
     session: (host, sid, moved) => {
@@ -1357,14 +1362,19 @@ function hubDrive(): HubDrive | null {
       }
       return { destroy: () => { dead = true; try { h?.destroy(); } catch (_) { /* 비치명 */ } } };
     },
-    browser: (host, sid, handoff) => {
+    browser: (host, sid, handoff, nav) => {
       //  웹 칸은 «자리와 주소줄» 만 갖고 페이지는 브라우저 층에 산다 — 이 세션의 첫 탭(열쇠 = 세션 id)이 곧 AI 의 browser_* 툴이 쓰는 탭이다.
       const ctx = { slot: 'web', slotKey: () => sid, memKey: () => sid, curSession: () => sid, onSession: () => () => { /* 세션이 바뀌지 않는 자리 */ }, paneRoot: () => host } as unknown as PartCtx;
       const part = makePart('web', ctx);
       host.replaceChildren(part.root);
       const tell = (): void => { const t = getTab(sid); handoff(!!(t && t.handoff)); };
-      const off = onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') tell(); });
-      tell();
+      //  주소 — 연결 화면이 «앞 앱의 끝 화면 · 빈 탭» 을 덮는 데 쓴다.
+      const where = (): void => { if (!nav) return; const t = getTab(sid); nav(t ? String(t.url || '') : ''); };
+      const off = onTabEvent((ev) => {
+        if (ev.type === 'handoff' || ev.type === 'tabs') tell();
+        if (ev.type === 'tabs' || (ev.type === 'nav' && ev.key === sid)) where();
+      });
+      tell(); where();
       return { destroy: () => { off(); try { part.destroy?.(); } catch (_) { /* 비치명 */ } } };
     },
     //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).
@@ -2196,7 +2206,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         return;
       }
       //  #2022 — 목록에 아직·영영 없는 세션이어도 서버가 아는 소속으로 셸을 두른다(종전엔 무조건 0 = 프로젝트 없음).
-      await mountProjectShell(tab, s ? (s.projectId ? Number(s.projectId) : 0) : sessFallback(id).projectId, id, seq);
+      //  #6123 — 곁칸(콘솔·타임라인·세션 파일)에는 그 세션의 **정본 id** 를 넘긴다. 주소는 세션의 어느 이름(대화 uuid · 옛 박스 id)이어도
+      //   열리는데, 그 이름을 그대로 넘기면 곁칸이 세션을 못 찾아 «이름 없는 세션» 이 되고 발자취를 엉뚱한 길로 읽었다(상민님 2026-12-12 신고).
+      await mountProjectShell(tab, s ? (s.projectId ? Number(s.projectId) : 0) : sessFallback(id).projectId, s ? s.id : id, seq);
     } else if (page === 'open' && segs[1]) {
       //  #/open/<앱 id>?<앱에 줄 값> — #4769 설치한 앱의 **문**. 레일 · 홈의 최근 줄 · 앱 알림의 href 가 이 주소로 온다(인스턴스 id 는 사람마다 달라
       //   주소가 될 수 없다). 인스턴스를 확보해 #/i/<인스턴스> 로 넘기고(replace — 뒤로 가기에 이 자리를 남기지 않는다), 물음표 뒤 값은 인스턴스
@@ -2503,10 +2515,12 @@ function projectPath(id: number): { id: number; name: string } | null {
   return { id, name: (p && p.name) || `프로젝트 #${id}` };
 }
 
-/** 좌측 목록의 행 키 — 창·인스턴스·세션 중 무엇에서 왔든 **같은 대상이면 같은 한 행**으로 접힌다(#1883). */
+/** 좌측 목록의 행 키 — 창·인스턴스·세션 중 무엇에서 왔든 **같은 대상이면 같은 한 행**으로 접힌다(#1883).
+ *  #6123 — 세션 주소는 그 세션의 어느 이름(박스 id · 대화 uuid · 접힌 옛 박스 id)으로든 열린다. 주소의 id 를 그대로 키로 쓰면
+ *   대화 uuid 로 연 창이 같은 세션의 실행 줄 옆에 **한 줄 더** 선다(2026-12-12 상민님 신고) — 그 세션 줄의 정본 id 로 접는다(lib/sess-find.ts). */
 function sideRowKey(route: string): string {
   const { segs } = parseRoute(route);
-  if (segs[0] === 's') return 'sess:' + decodeURIComponent(segs[1] || '');
+  if (segs[0] === 's') return sessRowKey(decodeURIComponent(segs[1] || ''), findSess);
   if (segs[0] === 'i') return 'inst:' + decodeURIComponent(segs[1] || '');
   return 'route:' + routeKey(route);
 }
@@ -3017,7 +3031,7 @@ function sideInstances(): SideInstance[] {
   //   가리키는 active 인스턴스 2건이 그렇게 쌓여 있었다). 행이 다 선 뒤에 붙이면 두 경우가 같은 규칙을 탄다.
   for (const inst of appInstances) {
     if (inst.status !== 'active' || inst.subject_kind !== 'session' || !inst.subject_ref) continue;
-    const key = 'sess:' + inst.subject_ref;
+    const key = sessRowKey(inst.subject_ref, findSess);   // #6123 — 대화 uuid 로 연 인스턴스도 그 세션 줄에 붙는다(sideRowKey 와 같은 자)
     if (rows.has(key)) sideRowInstance.set(key, inst.id);
   }
 

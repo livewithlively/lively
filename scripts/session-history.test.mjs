@@ -20,7 +20,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const WEB = process.env.SESSION_HISTORY_WEB || path.join(root, "web");
 const out = mkdtempSync(path.join(tmpdir(), "session-history-"));
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(WEB, "session-history.ts"), path.join(WEB, "lib/icon-paths.ts"), "--rootDir", WEB, "--outDir", out, "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },
 );

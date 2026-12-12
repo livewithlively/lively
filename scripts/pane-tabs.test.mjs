@@ -16,7 +16,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.PANE_TABS_SRC || path.join(root, "web/lib/pane-tabs.ts");
 const out = mkdtempSync(path.join(tmpdir(), "pane-tabs-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const L = await import(path.join(out, path.basename(SRC).replace(/\.ts$/, ".js")));
@@ -122,6 +122,43 @@ p = L.planTabs([T(90, false, true), T(120, true), T(80)], 1000);
 eq(p.widths, [34, 120, 80], "W5 고정 탭은 넓어도 아이콘(34)");
 p = L.planTabs([T(300, true), T(300)], 1000);
 eq(p.widths, [220, 184], "W6 긴 이름도 켜진 탭 220 · 나머지 184 까지만");
+
+// 독 아래 탭 줄의 폭 (SW0 · NO1–NO7) — #5577 원준 2026-12-11 «그 탭에 제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» →
+//  크롬처럼 나눠 줄였더니 12-12 «여전히 너무 긴데» → 고른 안 «다른 탭은 늘 이름만»: 자리가 넉넉해도 켜진 탭만 아이콘 · 이름(216 까지),
+//  다른 탭은 이름만 84 → 넘치면 켜진 탭 136 까지 양보 → 미끄러짐. 옛 곁칸 줄(TAB_METRICS)은 그대로.
+const SM = L.SUB_TAB_METRICS;
+eq([SM.icon, SM.activeMax, SM.activeMin, SM.nameOnly], [84, 216, 136, true], "SW0 독 아래 줄 치수 — 이름만 84 · 켜진 탭 216(넘치면 136) · 늘 접힘");
+p = L.planTabs([T(200), T(300, true)], 1000, SM);
+eq([p.mode, p.widths, p.overflow], ["icons", [84, 216], false], "NO1 자리가 넉넉해도 다른 탭은 이름만 84 — 켜진 탭은 216 까지(접힘)");
+p = L.planTabs([T(60), T(100, true)], 1000, SM);
+eq([p.mode, p.widths], ["icons", [84, 100]], "NO2 짧은 이름도 다른 탭은 84 · 켜진 탭은 제 폭(100)");
+p = L.planTabs([T(400, true)], 1000, SM);
+eq([p.mode, p.widths], ["icons", [216]], "NO3 켜진 탭 하나뿐 — 216 까지");
+p = L.planTabs([T(200), T(60), T(300)], 1000, SM);
+eq([p.mode, p.widths], ["icons", [84, 84, 84]], "NO4 켜진 탭이 없으면 모두 84");
+const crowd = [T(300), T(300), T(300), T(300), T(216, true)];
+p = L.planTabs(crowd, 4 * 84 + 216, SM);
+eq([p.widths, p.overflow], [[84, 84, 84, 84, 216], false], "NO5 경계 — 다른 탭 84 × 4 + 켜진 탭 216 에 딱 들어간다");
+p = L.planTabs(crowd, 4 * 84 + 216 - 1, SM);
+eq([p.widths, p.overflow], [[84, 84, 84, 84, 215], false], "NO5b 1px 모자라면 켜진 탭이 1px 양보(215) — 다른 탭 84 그대로");
+p = L.planTabs([T(250, true), ...Array(7).fill(0).map(() => T(300))], 238, SM);
+eq([p.mode, p.widths[0], p.widths.slice(1).every((w) => w === 84), p.overflow], ["icons", 136, true, true], "NO6 신고 그 자리(곁칸 340 · 줄 238 · 여덟 탭) — 켜진 탭은 136 까지 양보, 그 너머는 미끄러짐");
+p = L.planTabs([T(300, true), T(300)], 1000);
+eq([p.mode, p.widths], ["full", [220, 184]], "NO7 옛 곁칸 줄(TAB_METRICS · nameOnly 없음)은 넉넉하면 그대로 편다");
+
+// 파일 이름 줄이기 (FN1–FN6) — 글자마다 10px 인 가짜 자(측정은 셸이 캔버스로 한다)
+const W10 = (s) => [...s].length * 10;
+eq(L.fitName("붙여넣은그림_1.png", 999, W10), "붙여넣은그림_1.png", "FN1 다 들어가면 그대로");
+eq(L.fitName("세션복제_띄울컴퓨터_고친판.png", 120, W10), "세션복제…고친판.png", "FN2 확장자 + 본 이름 네 자 이상 — 앞 반 · 뒤 반 + 확장자(종전 파인더 꼴)");
+eq(L.fitName("가나다라마바사.png", 90, W10), "가나…바사.png", "FN2b 확장자 + 본 이름 정확히 네 자(경계, 9칸) — 확장자를 남긴다");
+eq(L.fitName("가나다라마바사.png", 89, W10), "가나다라마바사", "FN2c 1px 모자라면 확장자를 빼고 — 본 이름(70)이 통째로 들어가니 그대로");
+eq(L.fitName("AGENTS.md", 70, W10), "AGENTS", "FN3 네 자도 안 남는데 본 이름은 통째로 들어간다 — 확장자만 뺀다(«A…ENTS» 가 아니라)");
+const a3 = L.fitName("세션복제_띄울컴퓨터_지금라이브.png", 60, W10), b3 = L.fitName("세션복제_띄울컴퓨터_고친판.png", 60, W10);
+eq([a3, b3], ["세…금라이브", "세…_고친판"], "FN3b 확장자를 빼고 뒤를 더 남긴다 — 끝만 다른 두 이름이 서로 다르다(종전 꼴이면 둘 다 «세….png»)");
+eq(L.fitName("세션복제_띄울컴퓨터_고친판.png", 25, W10), "세…", "FN4 두 자도 안 남으면 끝 말줄임(앞 글자라도)");
+eq(L.fitName("README_긴_이름_파일", 60, W10), "R…름_파일", "FN5 확장자 없는 이름 — 뒤를 더 남겨 줄인다");
+eq([L.fitName(".env", 20, W10), L.fitName(".bashrc", 30, W10)], [".…", ".b…"], "FN7 본 이름이 없는 이름(«.env») — 빈 글자가 아니라 끝 말줄임(격리 리뷰)");
+eq([L.fitName("가나다.png", 0, W10), L.fitName("가나다.png", NaN, W10), L.fitName("가나다.png", 30, () => 0)], ["가나다.png", "가나다.png", "가나다.png"], "FN6 폭이 0 · NaN 이거나 자가 0 을 돌려주면 그대로(던지지 않는다)");
 
 // 탭이 나눠 쓸 폭 (J3) — #4443 탭 새 옷: 띠에 안 여백과 탭 사이 간격이 생겼다. clientWidth 를 그대로 넘기면 셈이 실제보다 넉넉하다.
 eq(L.stripRoom(340, 2, 2, 2, 6), 340 - 4 - 10, "J3 안 여백 둘 + 간격 n−1 개를 뺀다(탭 여섯 = 간격 다섯)");

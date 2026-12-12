@@ -8,6 +8,7 @@
 //  앱의 PATH 엔 `/usr/local/bin` 조차 없을 수 있고, 사용자가 `~/.lively/bin` 을 rc 에 추가했어도 GUI 앱은 그걸 못 본다.
 //  그래서 **설치 규약이 정한 자리**(~/.lively/bin)를 1순위로 본다. 그게 곧 우리가 깐 자리이기도 하다.
 import { win32 as pwin, posix as pposix } from "node:path";
+import { CHANNEL, isProdChannel } from "./channel.mjs";
 
 /** 셸 심의 파일명 — 윈도우는 `.cmd` 배치다(user-install.mjs 의 CLI_SHIM_CMD 와 같은 계약). */
 export const cliShimName = (platform = process.platform) => (platform === "win32" ? "lively.cmd" : "lively");
@@ -61,16 +62,24 @@ export function cliLaunchSpec(o) {
  *
  * `LIVELY_CLI` 가 있으면 그것만 본다: 개발·테스트가 특정 빌드를 정확히 지목할 수 있어야 하고,
  * 그 의도를 아래 폴백들이 덮어써서는 안 된다.
+ *
+ * 운영 아닌 채널(시험용 번들 #6074)은 **자기 홈의 CLI 하나만** 본다 — 홈은 `LIVELY_HOME`(운영 라이블리에 묶인 계정에서 main 이
+ *  뜰 때 넣는다 · channel.mjs channelHomeEnv), 없으면 진짜 홈(깨끗한 계정 — 운영 앱과 똑같이 돈다). 아래 폴백 자리의 CLI 는 운영
+ *  것이라 집으면 안 된다: 그 심은 `LIVELY_HOME` 아래의 lib 을 띄우려다 죽고, 앱은 그걸 «있는 CLI» 로 믿어 자기 것을 받지 않는다.
+ *  ⚠ 그래서 이 함수는 기본 인자(process.env)로만 부른다 — 홈을 돌린 판에서 env 를 빠뜨리면 진짜 홈(운영)의 CLI 를 본다(channel.test W1).
  */
-export function cliCandidates(platform = process.platform, env = process.env) {
+export function cliCandidates(platform = process.platform, env = process.env, channel = CHANNEL) {
   const explicit = String(env.LIVELY_CLI || "").trim();
   if (explicit) return [explicit];
   const win = platform === "win32";
   const p = win ? pwin : pposix;
-  const home = env.LIVELY_HOME || (win ? env.USERPROFILE : env.HOME) || "";
+  const own = !isProdChannel(channel);
+  const osHome = (win ? env.USERPROFILE : env.HOME) || "";
+  const home = env.LIVELY_HOME || osHome || "";
   const shim = cliShimName(platform);
   const out = [];
   if (home) out.push(p.join(home, ".lively", "bin", shim));   // 설치 규약이 정한 자리(1순위)
+  if (own) return out;
   if (win) {
     const local = env.LOCALAPPDATA || (home ? pwin.join(home, "AppData", "Local") : "");
     if (local) out.push(pwin.join(local, "Programs", "lively", shim));
@@ -85,8 +94,8 @@ export function cliCandidates(platform = process.platform, env = process.env) {
  * 후보 중 **실제로 있는** 첫 경로. 없으면 null.
  * `exists` 를 주입받는다 — 파일시스템 없이 목록·순서를 검증하기 위해서다.
  */
-export function locateCli(exists, platform = process.platform, env = process.env) {
-  for (const c of cliCandidates(platform, env)) { if (exists(c)) return c; }
+export function locateCli(exists, platform = process.platform, env = process.env, channel = CHANNEL) {
+  for (const c of cliCandidates(platform, env, channel)) { if (exists(c)) return c; }
   return null;
 }
 

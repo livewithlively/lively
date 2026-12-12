@@ -49,7 +49,7 @@ const STYLES = process.env.STYLES_SRC || path.join(ROOT, "public/styles");
 // ───────────────────────── E · D · V · P. 순수 규칙
 const tscOut = (lib, tag) => {
   const out = mkdtempSync(path.join(tmpdir(), tag));
-  execFileSync(path.join(ROOT, "node_modules/.bin/tsc"), [lib, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
+  execFileSync(path.join(ROOT, "node_modules/typescript/bin/tsc"), [lib, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
   return path.join(out, path.basename(lib).replace(/\.ts$/, ".js"));
 };
 const ENTER_LIB = path.join(WEB, "lib/share-enter.ts"), INV_LIB = path.join(WEB, "lib/invited-up.ts");

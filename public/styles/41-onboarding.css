@@ -720,8 +720,9 @@
 .wf-close:hover{background:rgba(255, 255, 255, .28)}
 .wf-note{margin:0; padding:40px 20px; text-align:center; font-size:14px; color:var(--on-fill)}
 /* 처음 뜨는 창(#5598) — 처음 설정을 지나 셸에 온 사람에게 한 번. 뒤의 워크스페이스가 비쳐 보이게 바탕을 옅게 깔고, 영상 위에 머리말을 세운다. */
-.wf-modal.wf-first{padding-top:92px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
-.wf-first .wf-modal-box{width:min(960px, 100%, calc((100vh - 150px) * 16 / 9))}
+/* (원준 2026-12-11 «영상이 좀 많이 컸으면») 960px 상한을 걷었다가, 화면을 거의 채우니 «너무 큼»(2026-12-12) — 1120px · 창 폭 82% · 위아래 여백을 넉넉히 둔 높이 중 작은 값. */
+.wf-modal.wf-first{padding:76px 28px 20px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
+.wf-first .wf-modal-box{width:min(1120px, 82%, calc((100vh - 240px) * 16 / 9))}
 .wf-first .wf{box-shadow:0 30px 80px -20px rgba(var(--shadow-ink), .6)}
 .wf-head{position:absolute; left:2px; right:48px; bottom:calc(100% + 12px); display:flex; flex-direction:column; gap:3px; color:var(--on-fill); text-shadow:0 1px 8px rgba(var(--shadow-ink), .5)}
 .wf-head b{font-size:19px; font-weight:800; letter-spacing:-.02em; color:inherit}
