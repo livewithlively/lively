@@ -26,7 +26,7 @@
 //
 // ⚠ 이 모듈은 데스크톱 앱 안(hasBrowserSurface)에서만 쓴다. 브라우저에서 연 웹 UI 에는 webview 가 없다.
 import { normWebUrl } from './web-url.js';
-import { callSource, pageSameTab } from '../lib/browser-page.js';
+import { callSource, pageSameTab, sameTabUntil } from '../lib/browser-page.js';
 
 export const DEFAULT_W = 1280;
 export const DEFAULT_H = 800;
@@ -200,21 +200,44 @@ export function ensureTab(key: string, url?: string): BTab {
   const host = ensureLayer();
   //  'about:blank' 은 «빈 탭으로» 라는 뜻이다 — 주소 정규화에 넣으면 검색어로 읽혀 구글 검색이 열린다.
   const start = url === 'about:blank' ? '' : url ? (normWebUrl(url) || url) : (storedUrls()[key] || '');
-  const view = document.createElement('webview') as any;
-  view.className = 'bt-view';
-  view.dataset.btKey = key;
-  if (start) view.setAttribute('src', start); else view.setAttribute('src', 'about:blank');
   const overlay = document.createElement('div');
   overlay.className = 'bt-overlay';
-  let markReady: () => void = () => {};
   const t: BTab = {
-    key, view, overlay, url: start, title: '', loading: !!start, isReady: false,
-    ready: new Promise<void>((r) => { markReady = r; }),
+    key, view: null, overlay, url: start, title: '', loading: !!start, isReady: false,
+    ready: Promise.resolve(),
     mode: 'cold', anchor: null, anchorId: 0, scale: () => 1,
     layoutW: DEFAULT_W, layoutH: DEFAULT_H, dockZ: 6,
     createdAt: Date.now(), touchedAt: Date.now(), aiAt: 0, aiBusy: 0, paused: false, aiEvalAt: 0, secretAt: 0, favicon: null,
     console: [], lastError: '', handoff: null, lastCss: '', lastOverlayCss: '', asleep: '', hiddenAt: 0, dialogs: [],
   };
+  mountView(t, start);
+  //  처음엔 «따뜻한 대기»로 붙인다 — display:none 으로 태어난 webview 가 붙기(attach)를 미루는 경우를 피한다.
+  //   AI 도 자리도 안 쓰면 다음 청소(5초)에 차가운 대기로 식는다.
+  applyMode(t, 'warm');
+  host.appendChild(t.view);
+  host.appendChild(overlay);
+  tabs.set(key, t);
+  emit({ type: 'tabs' });
+  return t;
+}
+
+/** 페이지가 스스로 창을 닫아 탭을 다시 세웠을 때 탭에 적는 말(AI 응답의 error · 사람 칸의 오류 줄). */
+export const CLOSED_BY_PAGE = '페이지가 스스로 창을 닫았습니다 — 탭을 비워 다시 세웠습니다. 팝업으로 여는 로그인(«Google 로 계속하기» 등)이 같은 탭에서 열리면 이렇게 됩니다. 그 로그인은 사람에게 넘기세요(browser_handoff).';
+
+/**
+ * webview 하나를 만들어 탭에 건다(사건 듣개 포함) — 탭을 처음 만들 때와, 게스트가 사라져 다시 세울 때(reviveTab) 쓴다.
+ *  DOM 에 붙이는 것은 부르는 쪽이 한다.
+ */
+function mountView(t: BTab, start: string): void {
+  const key = t.key;
+  const view = document.createElement('webview') as any;
+  view.className = 'bt-view';
+  view.dataset.btKey = key;
+  if (start) view.setAttribute('src', start); else view.setAttribute('src', 'about:blank');
+  let markReady: () => void = () => {};
+  t.view = view;
+  t.isReady = false;
+  t.ready = new Promise<void>((r) => { markReady = r; });
   const syncUrl = (): void => {
     try {
       const u = view.getURL();
@@ -264,14 +287,39 @@ export function ensureTab(key: string, url?: string): BTab {
     if (t.dialogs.length) { t.dialogs.length = 0; emit({ type: 'dialog', key }); }
     emit({ type: 'nav', key });
   });
-  //  처음엔 «따뜻한 대기»로 붙인다 — display:none 으로 태어난 webview 가 붙기(attach)를 미루는 경우를 피한다.
-  //   AI 도 자리도 안 쓰면 다음 청소(5초)에 차가운 대기로 식는다.
-  applyMode(t, 'warm');
-  host.appendChild(view);
-  host.appendChild(overlay);
-  tabs.set(key, t);
-  emit({ type: 'tabs' });
-  return t;
+  //  (#5999 · 운영 실측 2026-12-13) 페이지가 스스로 창을 닫으면(window.close) 게스트가 사라진다 — 그 뒤 이 webview 의 모든 호출이
+  //   «Invalid guestInstanceId» 로 실패하고 탭은 영영 죽은 채 남았다(피그마의 구글 로그인: 팝업용 마무리 페이지가 같은 탭에서 열려 창을 닫았다).
+  //   새 webview 로 다시 세운다. 우리가 내린 것(destroyTab · reviveTab)은 건드리지 않는다 — 그때는 이 webview 가 이미 탭의 것이 아니다.
+  const gone = (): void => { if (tabs.get(key) === t && t.view === view) reviveTab(t, CLOSED_BY_PAGE); };
+  view.addEventListener('close', gone);
+  view.addEventListener('destroyed', gone);
+}
+
+/**
+ * 게스트가 사라진 탭을 새 webview 로 다시 세운다 — 빈 화면으로. 자리(칸) · 걸린 부탁 · AI 표시는 그대로 둔다.
+ *  ⚠ 저장된 주소를 잊는다 — 창을 닫는 그 페이지가 저장돼 있으면 다음에 열 때 또 닫히고 또 죽는다.
+ */
+function reviveTab(t: BTab, why: string): void {
+  if (tabs.get(t.key) !== t) return;
+  const old = t.view;
+  try { const m = storedUrls(); if (m[t.key]) { delete m[t.key]; localStorage.setItem(WEB_URL_KEY, JSON.stringify(m)); } } catch { /* noop */ }
+  t.url = '';
+  t.title = '';
+  t.loading = false;
+  t.asleep = '';
+  t.secretAt = 0;
+  t.favicon = null;
+  t.console.length = 0;
+  //  사라진 페이지의 대화상자는 답할 곳이 없다(render-process-gone 과 같은 처리).
+  if (t.dialogs.length) { t.dialogs.length = 0; emit({ type: 'dialog', key: t.key }); }
+  mountView(t, '');
+  try { if (old && old.parentNode) old.replaceWith(t.view); else ensureLayer().insertBefore(t.view, t.overlay.parentNode ? t.overlay : null); }
+  catch { try { ensureLayer().appendChild(t.view); } catch { /* noop */ } }
+  //  새 webview 에 보임새를 다시 입힌다 — 자리에 겹친 탭(docked)은 다음 틀(frame)이 맞춘다(lastCss 를 비워 다시 쓰게 한다).
+  applyMode(t, t.mode);
+  t.lastError = why;
+  if (t.anchor) kick();
+  emit({ type: 'nav', key: t.key });
 }
 
 /** 탭을 없앤다 — webview 를 내리고 대장에서 뺀다. 주소는 웹 칸 저장값에 남는다(다시 보면 그 주소로 연다). */
@@ -368,6 +416,8 @@ export function requestHandoff(t: BTab, message: string): Promise<{ done: boolea
   if (t.handoff) { const prev = t.handoff; t.handoff = null; prev.resolve({ done: false, declined: true }); }
   return new Promise((resolve) => {
     t.handoff = { message, resolve };
+    //  사람 차례 — «새 창 → 같은 탭» 고리를 끈다(sameTabUntil). 팝업 로그인은 팝업 창으로 열려야 결과가 원래 페이지로 돌아온다.
+    if (t.isReady) void sameTab(t);
     emit({ type: 'handoff', key: t.key });
   });
 }
@@ -650,6 +700,7 @@ function sweep(): void {
 /** AI 가 쓰는 탭에만 거는 «새 창 → 같은 탭» 고리(browser-page pageSameTab). 데스크톱 앱은 새 창을 시스템 브라우저로 보낸다. */
 async function sameTab(t: BTab): Promise<void> {
   //  시한 = AI 가 마지막으로 쓴 때 + AI_WARM_MS — 그 뒤엔 고리가 아무것도 바꾸지 않는다(사람이 둘러볼 땐 사이트 그대로).
-  try { await t.view.executeJavaScript(callSource(pageSameTab, (t.aiAt || Date.now()) + AI_WARM_MS)); }
+  //   사람에게 넘긴 동안은 0(꺼짐) — sameTabUntil.
+  try { await t.view.executeJavaScript(callSource(pageSameTab, sameTabUntil(t.aiAt, !!t.handoff, Date.now(), AI_WARM_MS))); }
   catch { /* 페이지가 막 바뀌는 중 — 다음 dom-ready 에서 다시 건다 */ }
 }
