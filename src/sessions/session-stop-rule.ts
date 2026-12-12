@@ -485,7 +485,8 @@ function defaultDeps(): StopRuleDeps {
     view: (id) => viewState(id),
     jobVerdicts: (ids) => liveJobVerdicts(ids),
     capture: (id) => tmux(["capture-pane", "-t", id, "-p", "-e"]),
-    heal: (id) => healTinyWindow(id),
+    //  테넌트 컨텍스트 안에서만(운영의 판은 늘 그 안에서 돈다 — 이 함수 머리말). 밖에서 부른 판(시험)은 실물 tmux 를 건드리지 않는다.
+    heal: (id) => (currentTenant() ? healTinyWindow(id) : Promise.resolve(false)),
     quotaWait: defaultQuotaWait(),
     keys: async (id, key) => { await tmuxQuiet(["send-keys", "-t", id, key]); },
     saveNote: (id, note) => setSessionStopNote(id, note),

@@ -82,7 +82,7 @@ test("H4 되돌리기가 던져도 종전대로 읽고 끈다 · 그 걸음이 �
 });
 test("H5 배선 — 매니지드 기본 판은 이 걸음을 갖고, 원격 PC 판은 갖지 않는다 · 아웃박스는 입력창을 찾기 전에 되돌린다", () => {
   const rule = readFileSync(new URL("../../src/sessions/session-stop-rule.ts", import.meta.url), "utf8");
-  assert.match(rule, /heal: \(id\) => healTinyWindow\(id\),/);
+  assert.match(rule, /heal: \(id\) => \(currentTenant\(\) \? healTinyWindow\(id\) : Promise\.resolve\(false\)\),/);
   const node = readFileSync(new URL("../../src/sessions/node-stop-rule.ts", import.meta.url), "utf8");
   assert.match(node, /\n\s+heal: undefined,\n/);
   const outbox = readFileSync(new URL("../../src/sessions/session-outbox.ts", import.meta.url), "utf8");

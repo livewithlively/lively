@@ -396,7 +396,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 /** #6174 — 줄어든 창 확인(tmux 왕복 하나)은 세션마다 이 간격에 한 번만 한다 — 말을 연달아 보낼 때 행마다 왕복을 더하지 않게. */
 export const HEAL_CHECK_EVERY_MS = 30_000;
 const healCheckedAt = new Map<string, number>();
-/** (시험 seam) 이 세션의 줄어든 창 확인을 지금 할 차례인가 — 참이면 «지금 했다» 로 적는다. 오래된 기록은 그때그때 버린다. */
+/** (시험 seam) 이 세션의 줄어든 창 확인을 지금 할 차례인가 — 참이면 «지금 했다» 로 적는다(확인이 실패해도 간격 뒤에 다시 본다). 오래된 기록은 그때그때 버린다. */
 export function healDue(sessionId: string, nowMs: number, seen: Map<string, number> = healCheckedAt): boolean {
   const key = `${currentTenant()?.id ?? ""}\u0000${sessionId}`;
   const last = seen.get(key);
