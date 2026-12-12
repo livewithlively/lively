@@ -896,10 +896,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  가져오기 창으로만 보인다(사람에게 도우미는 하나다). 조회 실패는 표시 없이 나간다(종전 화면 그대로).
     try {
       const { getLivProfile } = await import("../org/store.js");
-      const { markHelperRows } = await import("../capabilities/delivery/connect-run.js");
-      const ref = (await getLivProfile(idOf(userOf(req))))?.connect_helper;
-      const ids = new Set<string>([...(Array.isArray(ref?.ids) ? ref!.ids : []), ...(ref?.id ? [ref.id] : [])].filter((x) => typeof x === "string" && !!x));
-      if (ids.size) markHelperRows(merged, ids);
+      const { helperIdsOf, markHelperRows } = await import("../sessions/connect-helper.js");
+      const ids = helperIdsOf((await getLivProfile(idOf(userOf(req))))?.connect_helper);
+      if (ids.length) markHelperRows(merged, new Set(ids), (s) => s.id);
     } catch (e) { logger.warn({ err: e }, "세션 목록 도우미 표시 실패 — 표시 없이 나간다(비치명)"); }
     // 프로젝트가 없는 세션에는 이유를 표시한다. 노드·중단된 세션도 DB의 생성 모드를
     // 한 번에 읽어야 현재 세션과 사이드바가 같은 말을 한다. 조회 실패 시 기존 표시로 남긴다.

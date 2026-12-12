@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -500,6 +500,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let noteFeed: NoteFeed = noteFeedEmpty();
   let noteFeedSid = '';
   let noteReading = false;
+  //  기록이 마지막으로 자란 때(화면 시계) — «말 뒤 조용함» 은 이 값으로 잰다(줄의 시각과 화면 시계를 빼지 않는다).
+  let noteGrewAt = 0;
   let noteBusy = false;
   const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
   const talkHead = el('div', { class: 'cnh-talk-h' }, el('b', { text: HUB_COPY.talkHead }), talkX) as HTMLElement;
@@ -946,7 +948,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     stood = null; handoff = false; webUrl = ''; asks = [];
     termHost.replaceChildren(); webHost.replaceChildren(); askList.replaceChildren();
     if (noteTimer) { clearInterval(noteTimer); noteTimer = undefined; }
-    note = null; noteFeed = noteFeedEmpty(); noteFeedSid = '';
+    note = null; noteFeed = noteFeedEmpty(); noteFeedSid = ''; noteGrewAt = 0;
   };
   /**
    * (#5999) 도우미의 말을 읽는다 — 대화 기록 문(공통 대화 줄)을 이어 읽어서(처음만 꼬리, 다음부터 새 줄만 — noteFeedNext).
@@ -964,9 +966,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const num = (h: string): number => { const v = res.headers.get(h); return v === null || v === '' ? NaN : Number(v); };
       const r = noteFeedNext(noteFeed, { text: await res.text(), to: num('X-Log-To'), bytes: num('X-Log-Bytes'), uuid: res.headers.get('X-Session-Uuid') || '' });
       if (gone || noteFeedSid !== sid) return;
+      const grew = r.feed.to !== noteFeed.to || r.feed.lines.length !== noteFeed.lines.length;
       noteFeed = r.feed;
       if (r.reset) return;   // 대화 파일이 갈렸다 — 다음 판이 꼬리부터 다시 읽는다
-      const next = helperNoteOf(noteFeed.lines as Parameters<typeof helperNoteOf>[0], Math.max(0, RUN.sentAt - 5_000));
+      if (grew || !noteGrewAt) noteGrewAt = Date.now();
+      const next = helperNoteOf(noteFeed.lines as Parameters<typeof helperNoteOf>[0],
+        { sinceMs: RUN.sentAt ? RUN.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date.now() - noteGrewAt });
       if (JSON.stringify(next) === JSON.stringify(note)) return;
       note = next;
       paintTiles(); paintSheet(); paintQbar();
@@ -1004,7 +1009,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     stood = { sid, term, web, offAsk };
     //  (#5999) 도우미의 말 — 창이 떠 있는 동안 몇 초마다 읽는다.
     void readNote(sid);
-    noteTimer = window.setInterval(() => { if (sheet === 'open') void readNote(sid); }, NOTE_POLL_MS);
+    //  접어 둔 동안(mini)에도 읽는다 — 띠가 «도우미가 기다려요» 를 말하는 유일한 자리다(이어 읽기라 빈 판은 가볍다).
+    noteTimer = window.setInterval(() => { if (sheet) void readNote(sid); }, NOTE_POLL_MS);
   };
   //  도우미에게 말하기 — 이번 차례의 세션에 넣는다(멈췄으면 문이 새로 열고 그 세션으로 다시 선다).
   noteForm.onsubmit = (e) => {
@@ -1235,6 +1241,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const first = was === null;
     if (b.prev) RUN.note = runNotice(b.prev, !RUN.done.has(b.prev.key), it);
     RUN.sent = it.key; RUN.sentAt = Date.now(); sending = true;
+    note = null;   // 앞 앱의 말 · «기다려요» 를 새 앱 줄에 남기지 않는다(다음 읽기가 새 차례의 말을 채운다)
     paintTiles(); paintSheet(); paintQbar();
     try {
       const r = await drive.start(planSay(it), { fromWelcome: firstRun, sessionId: RUN.sessionId });

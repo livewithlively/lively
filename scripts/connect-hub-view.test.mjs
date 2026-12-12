@@ -510,36 +510,50 @@ t("SY ★ 넣을 말 — 승인 칸은 «자료 정리 승인» 을 그대로 �
   assert.equal(need().planSay({ kind: "seat", label: "Claude" }), SEAT);
   assert.equal(need().planSay({ kind: "app", label: "슬랙" }), need().connectSay("슬랙"));
 });
-t("HN ★ 도우미의 말 — 사람에게 한 마지막 말 · 부가지 · 주입 · 이전 말은 빼고 · 턴 끝 표식이나 말 뒤 조용함이면 기다림 · 도구 중 · 사람 말 뒤면 일하는 중", () => {
+t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표식이나 화면이 잰 조용함이면 기다림 · 도구 중 · 사람 말 뒤면 일하는 중 · 시계를 섞지 않는다", () => {
   const A = (at, text, o = {}) => ({ type: "assistant", timestamp: at, message: { role: "assistant", content: [...(text ? [{ type: "text", text }] : []), ...(o.tool ? [{ type: "tool_use", id: "t", name: "x", input: {} }] : [])] }, ...(o.side ? { isSidechain: true } : {}) });
-  const U = (at, o = {}) => ({ type: "user", timestamp: at, message: { role: "user", content: o.text ?? [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }, ...(o.meta ? { isMeta: true } : {}) });
+  const U = (at, o = {}) => ({ type: "user", timestamp: at, message: { role: "user", content: o.text !== undefined ? o.text : [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }, ...(o.meta ? { isMeta: true } : {}) });
+  const SAY = (at, text) => U(at, { text: [{ type: "text", text }] });
   const END = (at) => ({ type: "system", subtype: "turn_duration", timestamp: at });
   const T = (s) => `2026-12-12T05:00:${String(s).padStart(2, "0")}Z`;
   const ms = (s) => Date.parse(T(s));
-  const f = need().helperNoteOf;
-  assert.equal(f([], 0, ms(59)), null, "말이 없는데 말을 지어낸다");
-  //  로그인 부탁 뒤 멈춘 판(리니어 실측) — 말로 끝나고 턴 끝 표식이 왔다 → 기다림
-  const ended = f([A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))], 0, ms(5));
+  const V = need(); const f = V.helperNoteOf; const I = V.HELPER_IDLE_MS;
+  assert.equal(V.NOTE_SINCE_SLACK_MS, 60000);
+  assert.equal(f([]), null, "말이 없는데 말을 지어낸다");
+  //  N1 로그인 부탁 뒤 멈춘 판(리니어 실측) — 차례 지시 뒤 말로 끝나고 턴 끝 표식 → 기다림
+  const ended = f([SAY(T(0), "리니어 연결해 줘"), A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))]);
   assert.deepEqual(ended, { text: "리니어에 로그인만 해 주세요.", at: T(3), waiting: true }, "★ 말로 턴을 끝냈는데 기다린다고 안 한다");
-  //  도구를 부르는 중 — 같은 줄의 말은 보이되 기다림은 아니다
-  assert.equal(f([A(T(1), "상태부터 볼게요.", { tool: true })], 0, ms(59)).waiting, false, "★ 도구를 부르는 중인데 사람을 기다린다고 한다");
-  assert.equal(f([A(T(1), "볼게요.", { tool: true }), U(T(2))], 0, ms(59)).waiting, false, "도구 응답 뒤(다음 걸음 전)인데 기다린다고 한다");
-  //  말로 끝났지만 표식이 아직 — 조용함이 HELPER_IDLE_MS 를 넘으면 기다림 · 1ms 모자라면 아직
-  const I = need().HELPER_IDLE_MS;
-  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], 0, ms(1) + I).waiting, true, "조용함이 다 지났는데 기다린다고 안 한다");
-  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], 0, ms(1) + I - 1).waiting, false, "조용함 전에 기다린다고 한다");
-  //  사람이 방금 말했다 — AI 차례(일하는 중)
-  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), U(T(3), { text: "그 계정이요" })], 0, ms(59)).waiting, false, "★ 사람이 답했는데 아직 사람을 기다린다고 한다");
-  //  부가지(서브에이전트) · 주입 줄은 말로 치지 않는다 · sinceMs 이전 말은 버린다
-  assert.equal(f([A(T(1), "부가지 말", { side: true })], 0, ms(59)), null, "부가지 말을 도우미 말로 보인다");
-  assert.equal(f([A(T(1), "본말"), U(T(2), { meta: true, text: "주입" })], 0, ms(59)).text, "본말", "주입 줄을 사람 말로 쳤다");
-  assert.equal(f([A(T(1), "지난 차례 말"), END(T(2))], ms(10), ms(59)), null, "★ 이번 차례 전의 말을 보인다");
-  //  자르기 — 굵게(**) 걷기 · 빈 줄 줄이기 · 최대 길이에서 «…»
-  const M = need().HELPER_NOTE_MAX;
-  assert.equal(need().trimHelperNote("**로그인**만 해 주세요\n\n\n\n끝"), "로그인만 해 주세요\n\n끝");
-  const long = need().trimHelperNote("가".repeat(M + 50));
+  //  N2 도구를 부르는 중 · 도구 결과 뒤 — 말은 보이되 기다림은 아니다(도구 결과 줄은 사람 말이 아니라 말이 지워지지 않는다)
+  assert.equal(f([A(T(1), "상태부터 볼게요.", { tool: true })], { quietMs: I * 9 }).waiting, false, "★ 도구를 부르는 중인데 사람을 기다린다고 한다");
+  const afterTool = f([A(T(1), "볼게요.", { tool: true }), U(T(2))], { quietMs: I * 9 });
+  assert.deepEqual([afterTool && afterTool.text, afterTool && afterTool.waiting], ["볼게요.", false], "도구 결과를 사람 말로 쳐 말을 지웠거나 기다린다고 한다");
+  //  N3 말로 끝났지만 표식이 아직 — 화면이 잰 조용함이 HELPER_IDLE_MS 면 기다림 · 1ms 모자라면 아직(줄의 시각과 화면 시계는 빼지 않는다)
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], { quietMs: I }).waiting, true, "조용함이 다 지났는데 기다린다고 안 한다");
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], { quietMs: I - 1 }).waiting, false, "조용함 전에 기다린다고 한다");
+  assert.equal(f([A("2099-01-01T00:00:00Z", "미래 시각 줄")], { quietMs: 0 }).waiting, false, "★ 줄의 시각(어긋난 시계)으로 조용함을 쟀다");
+  //  N4 ★ 사람이 방금 말했다(말 걸기 · [완료]를 눌렀어요) — 그 앞의 말은 지난 말이다(보이지 않는다)
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), SAY(T(3), "그 계정이요")]), null, "★ 사람이 답했는데 지난 물음을 아직 보인다");
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), SAY(T(3), "그 계정이요"), A(T(4), "그 계정으로 할게요.", { tool: true })]).text, "그 계정으로 할게요.");
+  //  N5 지난 차례(앞 앱)의 말은 새 차례 지시 뒤에 안 보인다 — 새 지시가 기록에 닿기 전엔 sinceMs 로 거른다
+  assert.equal(f([SAY(T(0), "깃허브 연결해 줘"), A(T(5), "깃허브 연결을 마쳤어요."), END(T(6)), SAY(T(7), "리니어 연결해 줘")]), null, "★ 앞 앱의 끝 말을 새 앱 줄에 보인다");
+  assert.equal(f([A(T(5), "깃허브 연결을 마쳤어요."), END(T(6))], { sinceMs: ms(10) }), null, "이번 차례 전의 말을 보인다");
+  assert.equal(f([A("", "시각 모름"), END("")], { sinceMs: ms(10) }).text, "시각 모름", "시각을 모르는 줄을 거른다(거를 근거가 없다)");
+  //  N6 부가지(서브에이전트) · 주입 줄은 말로 치지 않는다 — 주입 줄은 사람 말도 아니다
+  assert.equal(f([A(T(1), "부가지 말", { side: true })]), null, "부가지 말을 도우미 말로 보인다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { meta: true, text: [{ type: "text", text: "주입" }] })]).text, "본말", "주입 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { text: "  " })]).text, "본말", "빈 사람 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { text: "문자열 사람 말" })]), null, "문자열 꼴 사람 말을 못 알아봤다");
+  //  N7 자르기 — 굵게(**) 걷기 · 빈 줄 줄이기 · 최대 길이에서 «…»
+  const M = V.HELPER_NOTE_MAX;
+  assert.equal(V.trimHelperNote("**로그인**만 해 주세요\n\n\n\n끝"), "로그인만 해 주세요\n\n끝");
+  const long = V.trimHelperNote("가".repeat(M + 50));
   assert.equal(long.length, M); assert.ok(long.endsWith("…"));
-  assert.equal(need().trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
+  assert.equal(V.trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
+  //  N8 배선 — 창이 화면 시계로 조용함을 재고 · 접어도 읽고 · 새 앱을 보낼 때 지난 말을 지운다
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /\{ sinceMs: RUN\.sentAt \? RUN\.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date\.now\(\) - noteGrewAt \}/, "창이 조용함을 화면 시계로 재지 않는다");
+  assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) void readNote\(sid\); \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말을 안 읽는다(띠가 «기다려요» 를 못 말한다)");
+  assert.match(hub, /RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;\s*note = null;/, "새 앱을 보낼 때 앞 앱의 말을 지우지 않는다");
 });
 t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받은 끝부터 · 빈 판은 그대로 · 대화 파일이 갈리거나 줄면 처음부터 · 끝을 못 받으면 꼬리로 남아 겹치지 않는다 · 들고 있는 줄 상한", () => {
   const V = need();

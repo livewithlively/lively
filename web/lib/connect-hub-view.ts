@@ -393,12 +393,14 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
 //  가져오기 창은 도우미 세션의 대화 전체를 보이지 않는다(특히 Codex 는 너무 지저분하다) — 도우미가 사람에게 한 말 하나와 «지금 사람을
 //  기다리나» 만 본다. 대화 기록 문(/api/ui/terminal/sessions/:id/transcript)은 하네스와 상관없이 공통 대화 줄(ChatLine)을 준다.
 
-/** 도우미의 말 — text: 마지막으로 사람에게 한 말 · at: 그 시각 · waiting: 그 말로 턴을 끝내고 사람을 기다린다. */
+/** 도우미의 말 — text: 마지막 사람 말 뒤에 도우미가 한 말 · at: 그 줄의 시각 · waiting: 그 말로 턴을 끝내고 사람을 기다린다. */
 export interface HelperNote { text: string; at: string; waiting: boolean }
 /** 창에 보이는 도우미 말의 최대 길이(넘으면 자르고 «…»). */
 export const HELPER_NOTE_MAX = 400;
-/** 말로 끝난 줄 뒤에 이만큼 아무것도 안 오면 턴이 끝난 것으로 본다(턴 끝 표식이 없는 하네스 · 표식이 늦게 붙는 때). */
+/** 말로 끝난 뒤 기록이 이만큼 자라지 않으면 턴이 끝난 것으로 본다(턴 끝 표식이 없는 하네스 · 표식이 늦게 붙는 때). 화면이 잰 시간이다. */
 export const HELPER_IDLE_MS = 15_000;
+/** 이번 차례 전의 말로 치는 여유 — 화면 시계와 기록 시계(서버 · 노드)가 어긋나도 이번 차례의 말을 버리지 않게 넉넉히 둔다. */
+export const NOTE_SINCE_SLACK_MS = 60_000;
 type NoteLine = { type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
 
 /** (순수) 도우미 말을 창에 맞게 — 굵게 표시(**)를 걷고, 빈 줄을 줄이고, HELPER_NOTE_MAX 에서 자른다. */
@@ -407,33 +409,43 @@ export function trimHelperNote(text: string): string {
   return t.length > HELPER_NOTE_MAX ? t.slice(0, HELPER_NOTE_MAX - 1).trimEnd() + '…' : t;
 }
 
+/** 사람이 한 말인가 — 글 조각이 있는 사람 줄. 도구 결과만 든 줄(type user · tool_result)은 사람 말이 아니다. */
+function humanSaid(l: NonNullable<NoteLine>): boolean {
+  const c = l.message?.content;
+  if (typeof c === 'string') return !!c.trim();
+  return Array.isArray(c) && c.some((b: { type?: unknown; text?: unknown }) => !!b && b.type === 'text' && typeof b.text === 'string' && !!b.text.trim());
+}
+
 /**
- * (순수) 대화 줄에서 도우미의 말 — 사람에게 한 마지막 말(부가지 · 주입 줄은 빼고 · sinceMs 이전 말은 빼고)과 지금 사람을 기다리나.
- *  기다린다 = 그 말 뒤에 턴 끝 표식(system turn_duration)이 왔다 · 또는 말로 끝난 뒤 HELPER_IDLE_MS 동안 아무것도 안 왔다.
- *  도구를 부르는 중(tool_use · tool_result)이거나 사람이 방금 말했으면 기다리지 않는다(일하는 중).
+ * (순수) 대화 줄에서 도우미의 말 — **마지막 사람 말 뒤**에 도우미가 사람에게 한 마지막 말(부가지 · 주입 줄은 빼고)과 지금 사람을 기다리나.
+ *  사람 말(차례를 여는 지시 · 말 걸기 · [완료]를 눌렀어요)이 오면 그 앞의 말은 지난 말이다. sinceMs 보다 이른 말도 지난 차례의 것으로 친다
+ *  (시각을 모르는 줄은 거르지 않는다). 기다린다 = 그 말 뒤에 턴 끝 표식(system turn_duration)이 왔다 · 또는 말로 끝난 뒤 기록이
+ *  quietMs(화면이 잰 시간) ≥ HELPER_IDLE_MS 동안 자라지 않았다. 도구를 부르는 중이거나 사람이 방금 말했으면 기다리지 않는다.
+ *  ⚠ 화면 시계(Date.now)와 줄의 시각을 서로 빼지 않는다 — 노드 · 서버 시계가 어긋나면 «기다려요» 가 틀린다(격리 리뷰 2026-12-12).
  */
-export function helperNoteOf(lines: ReadonlyArray<NoteLine>, sinceMs = 0, nowMs = Date.now()): HelperNote | null {
+export function helperNoteOf(lines: ReadonlyArray<NoteLine>, o: { sinceMs?: number; quietMs?: number } = {}): HelperNote | null {
+  const since = Number.isFinite(o.sinceMs) ? Number(o.sinceMs) : 0;
   let note: HelperNote | null = null;
   let last: 'text' | 'tool' | 'end' | 'user' | null = null;
-  let lastAt = 0;
   for (const l of lines) {
     if (!l || l.isSidechain === true) continue;
-    const at = Date.parse(String(l.timestamp ?? '')) || 0;
     if (l.type === 'assistant') {
       const blocks = Array.isArray(l.message?.content) ? (l.message!.content as Array<{ type?: unknown; text?: unknown }>) : [];
       const text = blocks.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => String(b.text)).join('\n').trim();
       const tool = blocks.some((b) => b && b.type === 'tool_use');
-      if (text && at >= sinceMs) note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
-      if (tool) { last = 'tool'; lastAt = at; } else if (text) { last = 'text'; lastAt = at; }
+      const at = Date.parse(String(l.timestamp ?? '')) || 0;
+      if (text && (!at || at >= since)) note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+      if (tool) last = 'tool'; else if (text) last = 'text';
     } else if (l.type === 'user') {
       if (l.isMeta === true) continue;
-      last = 'user'; lastAt = at;
+      if (humanSaid(l)) note = null;
+      last = 'user';
     } else if (l.type === 'system' && l.subtype === 'turn_duration') {
       if (last === 'text') last = 'end';
     }
   }
   if (!note) return null;
-  note.waiting = last === 'end' || (last === 'text' && nowMs - lastAt >= HELPER_IDLE_MS);
+  note.waiting = last === 'end' || (last === 'text' && (Number(o.quietMs) || 0) >= HELPER_IDLE_MS);
   return note;
 }
 
