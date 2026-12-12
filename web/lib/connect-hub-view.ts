@@ -376,11 +376,24 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   const t = tiles.find((x) => x.key === it.key);
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
-  return !!t && (t.linked === true || t.tone === 'on');
+  if (!t) return false;
+  //  «반쯤 됨»(범위 정하기 · 다시 로그인 · 멈춘 수집 — connect-routes-view)은 곧바로 끝이 아니다 — AI 가 범위를 정하고 첫 수집을 켤 때까지
+  //   창은 «범위 정하기 → 첫 수집» 을 보여 준다(#5999 · 2026-12-12 상민: 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴고, 누르면 이미 AI 가
+  //   정한 뒤라 «리니어 연결됨» 만 떴다). 다만 그대로 오래 남으면(halfOk — 부르는 쪽이 HALF_GRACE_MS 로 잰다) 끝으로 친다: AI 가 범위를
+  //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
+  if (t.tone === 'half') return halfOk && t.linked === true;
+  return t.linked === true || t.tone === 'on';
+}
+
+/** 연결됐지만 «반쯤 됨» 인 칸에 AI 가 범위를 정할 시간 — 넘으면 끝으로 친다(planItemDone 의 halfOk). */
+export const HALF_GRACE_MS = 180_000;
+/** (순수) «반쯤 됨» 을 처음 본 때부터 유예가 지났나. 처음 본 때가 없으면 아직이다. 경계(정확히 유예)는 지난 것이다. */
+export function halfGraceOver(since: number | null | undefined, now: number): boolean {
+  return typeof since === 'number' && now - since >= HALF_GRACE_MS;
 }
 
 /**

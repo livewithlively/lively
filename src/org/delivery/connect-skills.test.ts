@@ -287,6 +287,19 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok(`S1~S7 사람 몫은 로그인뿐 — 자료 정리 승인 · 슬랙 이메일 로그인 · 토큰 앱 ${tokenApps.length}개 저장 도구 · 사람에게 건네는 줄 ${asks}줄 전부 브라우저 없는 갈래`);
 }
 
+// ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
+//  가져오기 창이 AI 의 글을 사람에게 보여 준다 — «State: connect. Start.» 같은 영어 메모가 그대로 나갔다(리니어 실측).
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const keep = common.slice(common.indexOf("### 지키는 것"), common.indexOf("### 연결 뒤"));
+  assert.match(keep, /10\. \*\*사람에게 보이는 글은 모두 한국어로 쓴다\.\*\*/, "★ S9 «지키는 것» 에 한국어 규칙이 없다");
+  assert.match(keep, /진행 메모/, "S9 진행 메모(혼잣말)까지 덮는다");
+  const dont = common.slice(common.indexOf("### 하지 말 것"));
+  assert.match(dont, /영어로 쓰는 것 — 첫 문장뿐 아니라 중간의 진행 메모도/, "★ S9 «하지 말 것» 이 첫 문장만 막는다");
+  assert.doesNotMatch(dont, /- 첫 문장을 영어로 시작하는 것\./, "S9 옛 줄이 남았다");
+  ok("S9 사람에게 보이는 글은 진행 메모까지 한국어");
+}
+
 // ── S8 (#5965 2026-12-09 원준 «로그인 말고는 시키지 마라») 모을 범위는 AI 가 고르고 알린다 ──
 //  처음 설정은 한 앱이 연결되면 곧바로 다음 앱 말이 들어간다 — «이 세 채널로 켤까요?» 에 답할 틈이 없다(가짜 도구 시험에서 슬랙 뒤 실제로 이렇게 물었다).
 //  S8a 공통 «지키는 것» 에 그 규칙 — 앱 절차의 «제안하고 확인받는다 · 이대로 모을까요?» 도 묻지 않는다 · 묻는 것은 셋(비공개 전부 · 남는 흔적 · 계정 여럿)

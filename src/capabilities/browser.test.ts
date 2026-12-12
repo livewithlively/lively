@@ -116,7 +116,8 @@ test("C7 명령엔 부른 세션이 실리고 안 준 인자는 빠진다 · 세
     assert.deepEqual(h.got[0].args, { action: "type", text: "안녕", ref: "e2" });
     assert.ok(!("x" in h.got[0].args) && !("tab" in h.got[0].args), "안 준 인자가 실렸다");
     await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, { session: "box-s-12345678" });
-    assert.equal(h.got[1].args.wait_seconds, 300, "기다림 기본값이 실리지 않았다");
+    //  기다림 기본값(300초)은 한 번에 50초씩 나눠 싣는다(#5999 — C7b).
+    assert.deepEqual([h.got[1].args.wait_seconds, h.got[1].args.keep], [50, true], "기다림 기본값이 나눠 실리지 않았다");
     await cap("browser_tabs").handler({}, alice, {});
     assert.equal(h.got[2].session, null, "세션 밖 호출인데 세션이 실렸다");
     assert.deepEqual(h.got[2].args, { action: "list" }, "탭 기본 동작이 list 가 아니다");
@@ -125,8 +126,9 @@ test("C7 명령엔 부른 세션이 실리고 안 준 인자는 빠진다 · 세
   } finally { h.detach(); }
 });
 
-test("C7b Codex 는 넘기기를 50초씩 나눠 기다린다 — 단추를 남겨 두라(keep)고 화면에 싣는다 · 다른 하네스·짧은 기다림은 그대로", async () => {
-  //  Codex 는 MCP 도구 하나를 60초에서 끊는다 — 300초를 통째로 기다리면 AI 가 먼저 떠나 사람이 누른 [완료]가 버려진다(원준 2026-12-11).
+test("C7b ★ 넘기기는 어느 하네스든 50초씩 나눠 기다린다 — 단추를 남겨 두라(keep)고 화면에 싣는다 · 짧은 기다림(경계 50초 포함)은 그대로", async () => {
+  //  도구 한 번은 60초에서 끊긴다 — Codex 의 tool_timeout_sec 뿐 아니라 모든 세션이 지나는 라이블리 MCP 중계도 60초 무응답에서 끊는다.
+  //   300초를 통째로 기다리면 AI 가 먼저 떠나 사람이 누른 [완료]가 버려진다(원준 2026-12-11 슬랙 · 상민 2026-12-12 리니어 — Claude 세션).
   const h = host("host-cap-c7b");
   try {
     const S = { session: "box-s-12345678" };
@@ -135,7 +137,13 @@ test("C7b Codex 는 넘기기를 50초씩 나눠 기다린다 — 단추를 남�
     await cap("browser_handoff").handler({ message: "로그인해 주세요", wait_seconds: 30 }, alice, { ...S, agent: "codex" });
     assert.deepEqual([h.got[1].args.wait_seconds, "keep" in h.got[1].args], [30, false], "50초보다 짧게 달라는 부름까지 나눴다");
     await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, { ...S, agent: "claude-code" });
-    assert.deepEqual([h.got[2].args.wait_seconds, "keep" in h.got[2].args], [300, false], "Claude 의 기다림까지 줄였다");
+    assert.deepEqual([h.got[2].args.wait_seconds, h.got[2].args.keep], [50, true], "★ Claude 세션은 나누지 않는다 — 60초마다 «게이트웨이 연결 끊김» 오류가 난다");
+    await cap("browser_handoff").handler({ message: "로그인해 주세요" }, alice, S);
+    assert.deepEqual([h.got[3].args.wait_seconds, h.got[3].args.keep], [50, true], "하네스를 모르는 부름은 나누지 않는다");
+    await cap("browser_handoff").handler({ message: "로그인해 주세요", wait_seconds: 50 }, alice, { ...S, agent: "claude-code" });
+    assert.deepEqual([h.got[4].args.wait_seconds, "keep" in h.got[4].args], [50, false], "정확히 50초는 나눌 것이 없다(keep 을 싣지 않는다)");
+    await cap("browser_handoff").handler({ message: "로그인해 주세요", wait_seconds: 51 }, alice, { ...S, agent: "claude-code" });
+    assert.deepEqual([h.got[5].args.wait_seconds, h.got[5].args.keep], [50, true], "51초인데 나누지 않았다");
   } finally { h.detach(); }
 });
 

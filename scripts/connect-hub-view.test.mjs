@@ -383,11 +383,13 @@ t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니
   assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);
   assert.equal(f({ routes: null }), false); assert.equal(f(null), false); assert.equal(f(undefined), false); assert.equal(f({}), false);
 });
-t("LK4 ★ 실서비스 버그 — 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음)가 되면 그 칸은 끝이고, 줄에 «연결 중» 을 달지 않는다", () => {
+t("LK4 ★ 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음) — 곧바로 끝이 아니다(AI 가 범위를 정할 시간) · 유예가 지나면 끝 · 줄에 «연결 중» 을 영영 달지 않는다", () => {
   const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "슬랙", bucket: "half", word: "연결됨 — 무엇을 모을지만 정하면 돼요", linked: true }] }));
   const slack = g.apps[0];
   assert.equal(slack.linked, true, "set_scope 가 연결로 안 잡힌다");
-  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), true, "★ 연결이 끝났는데 차례가 안 넘어간다");
+  //  (#5999 2026-12-12 상민) 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴다 — AI 는 그 사이 범위를 정하고 있었다.
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), false, "★ 범위를 정하기도 전에 끝으로 쳐 창이 닫힌다");
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null, true), true, "★ 유예가 지났는데 차례가 안 넘어간다(줄이 «연결 중» 으로 영영 돈다)");
   const b = board([P("app:slack"), P("app:notion")], [], [], "app:slack");
   assert.deepEqual(need().planFaces(b.steps, g.apps), { "app:notion": "next" }, "★ 연결된 줄에 «연결 중» 이 남는다");
   assert.equal(need().tileFace(slack, { run: "doing", picked: false }).state, "fix", "★ 연결됐으면 칸은 자기 상태(손볼 것)를 말한다 — 차례 얼굴이 아니다");
@@ -507,6 +509,17 @@ t("SY ★ 넣을 말 — 승인 칸은 «자료 정리 승인» 을 그대로 �
   assert.ok(need().connectSaySeat("ChatGPT").includes("자료 정리 승인"));
   assert.equal(need().planSay({ kind: "seat", label: "Claude" }), SEAT);
   assert.equal(need().planSay({ kind: "app", label: "슬랙" }), need().connectSay("슬랙"));
+});
+t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
+  const G = need().HALF_GRACE_MS;
+  assert.equal(G, 180000, "유예가 3분이 아니다");
+  assert.equal(need().halfGraceOver(undefined, 1e6), false);
+  assert.equal(need().halfGraceOver(null, 1e6), false);
+  assert.equal(need().halfGraceOver(1000, 1000 + G - 1), false, "★ 유예 전에 끝으로 친다");
+  assert.equal(need().halfGraceOver(1000, 1000 + G), true, "★ 정확히 유예가 지났는데 아직이라 한다");
+  assert.equal(need().halfGraceOver(5000, 1000), false);
+  //  반쯤 됨인데 연결이 아니면(linked 거짓 — 다시 로그인만 남은 옛 연결 등) 유예가 지나도 끝이 아니다.
+  assert.equal(need().planItemDone(P("app:x"), [{ key: "app:x", tone: "half", linked: false }], null, true), false);
 });
 t("SD 칸이 끝났나 — 승인: 저장됨 또는 요구 안 함 · 앱: 연결됨(linked · on) · 줄이 없으면 아직", () => {
   const seat = P("seat:claude", "seat", "Claude", "claude");
