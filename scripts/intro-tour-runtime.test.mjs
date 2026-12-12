@@ -14,10 +14,19 @@
 //       · 구석 줄을 남기지 않는다 · 줄 알림을 더 듣지 않는다
 //   T3 이름을 안 주면 마지막 단추는 종전대로 연결 시작하기(앱 · 회귀)
 //   C1 ★ 앱 · 이미 본 사람 — 카드는 안 뜬다 · 준비 시작 전엔 구석 줄이 숨는다(지난번에 끝난 준비를 말하지 않는다)
-//       → 준비가 돌면 보인다(번호는 앱 받기부터 — 첫 걸음이 2/4) → 끝나면 완료를 보이고 4초 뒤 걷히며 듣기를 놓는다
+//       → 준비가 돌면 보인다(번호는 이 컴퓨터 준비의 걸음 — 첫 걸음이 1/3 · #6173) → 끝나면 완료를 보이고 4초 뒤 걷히며 듣기를 놓는다
 //   C2 앱 · 이미 본 사람 · 준비가 시작되지 않는다(준비할 것이 없다) — 숨긴 채 기다리다 한도(2분) 뒤 놓는다(구석 줄 없음 · 다리 구독 0)
 //   C3 앱 · 아직 안 본 사람 — 카드가 뜬다 · 마지막 단추는 연결 시작하기(회귀)
 //   C4 브라우저(다리 없음) — 처음 설정에서 아무것도 띄우지 않는다(카드 · 구석 줄 · 프로필 요청 없음)
+//  G. ★ 앱의 카드 — 준비가 끝나기 전엔 [연결 시작하기] 가 눌리지 않는다(#6173 2026-12-13 Windows 실측 «컴퓨터 세팅 끝나기 전까지는
+//     모달에서 다음 AI 세팅 온보딩 화면으로 못 넘어가게» · «1/3~3/3 되는 거 그 모달에»)
+//   G1 ★ 준비 중 — 진행 띠가 카드 안(맨 아래)에 1/3 · 걸음 막대 3칸 · 구석 줄 없음 · 앞 장들은 [다음] 으로 넘긴다(덧말 «넘겨 보세요»)
+//       · 마지막 장의 단추는 막힘 + 단추 아래 «컴퓨터 준비가 끝나면 시작할 수 있어요 · 1/3 …» · 눌러도 닫히지 않고 표식도 없다
+//       · 걸음이 나아가면 2/3 · 3/3 으로 바뀐다 → 끝나면 저절로 열린다(«준비 완료») → 누르면 닫히고 표식 1번 · 구석 줄 없음 · 듣기를 놓는다
+//   G2 ★ 실패 — 가두지 않는다: 단추가 열리고 실패 · 다시 할 곳(내 프로필 › 내 컴퓨터)을 카드 안에서 말한다 · 닫아도 구석 줄 없음
+//   G3 진행을 못 읽는 옛 앱(livelyDesktop 은 있고 computer 다리가 없다) — 카드는 뜨고 단추는 열려 있다(못 읽으면 막지 않는다)
+//   G4 준비할 것이 없다(준비가 시작되지 않는다) — 단추는 열려 있다
+//   G5 ★ 너무 오래(한도 10분) — 단추를 열어 준다 · 닫으면 아직 도는 준비를 구석 줄로 남긴다
 //  S. 보던 장 잇기(#6152 — 웹의 앱 받기에서 보다가 앱이 열리면 앱이 그 장부터)
 //   S1 ★ 넘길 때마다 지금 장을 남긴다 — 빠르게 여러 장 넘기면 모아서 마지막 장 한 번(intro_step) · 다 본 표식은 남기지 않는다
 //   S2 startAt 을 주면 그 장부터 연다 / 범위 밖(음수 · 장 수 이상)이면 처음 장
@@ -199,6 +208,89 @@ async function PAGE_MAIN() {
     if (nextBtn()) nextBtn().click(); await sleep(40);
     delete window.livelyDesktop;
   }
+  const fnote = () => { const n = document.querySelector(".it-tour .it-fnote"); return n && !n.hidden ? { text: n.textContent.trim(), kind: n.dataset.kind } : null; };
+  const gateOf = () => ({ label: nextBtn() && nextBtn().textContent.trim(), disabled: !!(nextBtn() && nextBtn().disabled), note: fnote(), text: lineText(), kind: line() && line().dataset.kind, shown: shown(line()), aside: aside(), bar: bar(), chip: !!chip() });
+  // G1 — 앱 · 아직 안 본 사람 · 준비가 돈다
+  {
+    location.hash = "#/welcome"; liv = {};
+    const B = mkBridge(); window.livelyDesktop = { computer: B.api };
+    const IT = fresh();
+    await IT.maybeOpenIntroTour(); await sleep(60);
+    B.change("tool-install"); B.prog("cli", "라이블리 명령어 설치 · 로그인 저장 — 진행 중"); await sleep(30);
+    R.g1 = { first: gateOf(), inCardFoot: !!line() && line().parentElement === document.querySelector(".it-tour .sg-card") };
+    await toLast();
+    R.g1.last = gateOf();
+    const p0 = posts("/api/ui/me/liv-profile").filter((b) => b.intro_seen).length;
+    nextBtn().click(); await sleep(40);
+    R.g1.afterClick = { open: !!tour(), seen: posts("/api/ui/me/liv-profile").filter((b) => b.intro_seen).length - p0 };
+    B.prog("cli", "라이블리 명령어 설치 · 로그인 저장 — 완료"); B.prog("workroot", "작업 폴더 등록 · ~/lively — 진행 중"); await sleep(30);
+    R.g1.step2 = gateOf();
+    B.prog("workroot", "작업 폴더 등록 · ~/lively — 완료"); B.prog("node", "웹에서 이 컴퓨터 쓰기 켜기 — 진행 중"); await sleep(30);
+    R.g1.step3 = gateOf();
+    B.prog("node", "웹에서 이 컴퓨터 쓰기 켜기 — 완료"); B.change(null); await sleep(30);
+    R.g1.done = gateOf();
+    nextBtn().click(); await sleep(60);
+    R.g1.closed = { open: !!tour(), seen: posts("/api/ui/me/liv-profile").filter((b) => b.intro_seen).length - p0, chip: !!chip(), listening: B.n() };
+    delete window.livelyDesktop;
+  }
+  // G2 — 실패
+  {
+    location.hash = "#/welcome"; liv = {};
+    const B = mkBridge(); window.livelyDesktop = { computer: B.api };
+    const IT = fresh();
+    await IT.maybeOpenIntroTour(); await sleep(60);
+    B.change("tool-install"); B.prog("cli", "라이블리 명령어 설치 · 로그인 저장 — 완료"); B.prog("workroot", "작업 폴더 등록 — 진행 중"); await sleep(20);
+    await toLast();
+    R.g2 = { before: gateOf() };
+    B.prog("workroot", "작업 폴더 등록 — 실패: 폴더를 만들지 못했습니다"); await sleep(20);
+    R.g2.failed = gateOf();
+    B.change(null); await sleep(20);
+    nextBtn().click(); await sleep(60);
+    R.g2.closed = { open: !!tour(), chip: !!chip(), listening: B.n() };
+    delete window.livelyDesktop;
+  }
+  // G3 — 진행을 못 읽는 옛 앱
+  {
+    location.hash = "#/welcome"; liv = {};
+    window.livelyDesktop = {};
+    const IT = fresh();
+    await IT.maybeOpenIntroTour(); await sleep(60);
+    await toLast();
+    R.g3 = { tour: !!tour(), ...gateOf() };
+    if (nextBtn()) nextBtn().click(); await sleep(40);
+    R.g3.closed = !tour();
+    delete window.livelyDesktop;
+  }
+  // G4 — 준비할 것이 없다
+  {
+    location.hash = "#/welcome"; liv = {};
+    const B = mkBridge(); window.livelyDesktop = { computer: B.api };
+    const IT = fresh();
+    await IT.maybeOpenIntroTour(); await sleep(60);
+    await toLast();
+    R.g4 = gateOf();
+    nextBtn().click(); await sleep(40);
+    R.g4.closed = !tour(); R.g4.listening = B.n();
+    delete window.livelyDesktop;
+  }
+  // G5 — 너무 오래
+  {
+    location.hash = "#/welcome"; liv = {};
+    const B = mkBridge(); window.livelyDesktop = { computer: B.api };
+    const IT = fresh();
+    await IT.maybeOpenIntroTour(); await sleep(60);
+    B.change("tool-install"); B.prog("cli", "라이블리 명령어 설치 · 로그인 저장 — 진행 중"); await sleep(20);
+    await toLast();
+    R.g5 = { before: gateOf() };
+    await sleep(9 * 60000);
+    R.g5.at9 = gateOf().disabled;
+    await sleep(61500);
+    R.g5.after = gateOf();
+    nextBtn().click(); await sleep(60);
+    R.g5.closed = { open: !!tour(), chip: !!chip(), chipText: chip() && chip().querySelector(".it-prep-t").textContent.trim(), listening: B.n() };
+    if (chip()) { B.prog("cli", "라이블리 명령어 설치 · 로그인 저장 — 실패: x"); await sleep(20); const x = document.querySelector(".it-chip-x"); if (x) x.click(); await sleep(20); }
+    delete window.livelyDesktop;
+  }
   // C4 — 브라우저
   {
     liv = {};
@@ -215,7 +307,7 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><pre id="out" style="position:fixed;left:-9999px">PENDING</pre>
 <script type="text/plain" id="src">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
-const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "intro-tour-", virtualTimeBudget: 400000, timeoutMs: 120000, args: ["--window-size=1200,900"], copy: CSS });
+const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "intro-tour-", virtualTimeBudget: 1200000, timeoutMs: 240000, args: ["--window-size=1200,900"], copy: CSS });
 const res = readOut(dom);
 assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
 const R = JSON.parse(res.text);
@@ -246,7 +338,7 @@ t("C1 ★ 앱 · 이미 본 사람 — 카드는 안 뜨고, 준비가 돌 때�
   assert.equal(R.c1.chipNode, true, "★ 웹에서 카드를 본 사람은 앱의 준비를 볼 길이 없다(구석 줄이 없다)");
   assert.equal(R.c1.shownBefore, false, "준비가 시작되기 전인데 구석 줄을 보인다(지난번 끝난 준비를 말한다)");
   assert.ok(R.c1.listening > 0, "준비를 듣고 있지 않다");
-  assert.equal(R.c1.run.shown, true, "준비가 도는데 구석 줄이 숨었다"); assert.equal(R.c1.run.kind, "run"); assert.match(R.c1.run.text, /2\/4 라이블리 명령어 설치/, "번호가 앱 받기(1/4)부터 이어지지 않는다");
+  assert.equal(R.c1.run.shown, true, "준비가 도는데 구석 줄이 숨었다"); assert.equal(R.c1.run.kind, "run"); assert.match(R.c1.run.text, /1\/3 라이블리 명령어 설치/, "★ 번호가 이 컴퓨터 준비의 걸음(1/3~3/3)이 아니다");
   assert.equal(R.c1.done.shown, true); assert.equal(R.c1.done.kind, "done");
   assert.equal(R.c1.after.chip, false, "끝난 뒤 걷히지 않았다"); assert.equal(R.c1.after.listening, 0, "걷힌 뒤에도 듣는다");
 });
@@ -273,6 +365,43 @@ t("C2 앱 · 이미 본 사람 · 준비가 시작되지 않는다 — 숨긴 �
 });
 t("C3 앱 · 아직 안 본 사람 — 카드가 뜬다 · 마지막 단추는 연결 시작하기(회귀)", () => {
   assert.equal(R.c3.tour, true); assert.equal(R.c3.last, "연결 시작하기");
+});
+t("G1 ★ 앱 · 준비 중 — 진행은 카드 안 1/3~3/3 · 끝나기 전엔 [연결 시작하기] 가 막히고, 끝나면 저절로 열린다", () => {
+  const g = R.g1;
+  assert.equal(g.first.shown, true, "★ 진행 띠가 카드 안에 안 보인다"); assert.equal(g.inCardFoot, true, "진행 띠가 카드 안이 아니다");
+  assert.match(g.first.text, /1\/3 라이블리 명령어 설치/); assert.deepEqual(g.first.bar, ["now", "todo", "todo"], "걸음 막대가 1/3 을 말하지 않는다");
+  assert.equal(g.first.chip, false, "★ 카드가 떠 있는데 오른쪽 아래 구석 줄이 함께 뜬다");
+  assert.equal(g.first.label, "다음"); assert.equal(g.first.disabled, false, "앞 장에서 [다음] 이 막혔다 — 기다리는 동안 소개를 넘길 수 있어야 한다");
+  assert.match(g.first.aside, /넘겨/); assert.ok(!/소개와 별개로/.test(g.first.aside), "옛 덧말(카드와 따로 돈다)이 남았다");
+  assert.equal(g.last.label, "연결 시작하기"); assert.equal(g.last.disabled, true, "★ 준비 중인데 [연결 시작하기] 가 눌린다");
+  assert.deepEqual(g.last.note, { text: "컴퓨터 준비가 끝나면 시작할 수 있어요 · 1/3 라이블리 명령어 설치 중", kind: "wait" });
+  assert.equal(g.last.aside, "", "마지막 장에서 덧말이 단추 아래 말과 겹친다");
+  assert.deepEqual(g.afterClick, { open: true, seen: 0 }, "★ 막힌 단추를 눌렀는데 카드가 닫히거나 표식을 남겼다");
+  assert.match(g.step2.text, /2\/3 작업 폴더 등록/); assert.equal(g.step2.disabled, true); assert.match(g.step2.note.text, /2\/3 작업 폴더 등록 중$/); assert.deepEqual(g.step2.bar, ["done", "now", "todo"]);
+  assert.match(g.step3.text, /3\/3 웹에서 이 컴퓨터 쓰기 켜기/); assert.equal(g.step3.disabled, true); assert.match(g.step3.note.text, /3\/3 웹에서 이 컴퓨터 쓰기를 켜는 중$/);
+  assert.equal(g.done.disabled, false, "★ 준비가 끝났는데 단추가 열리지 않는다"); assert.deepEqual(g.done.note, { text: "준비 완료", kind: "ready" });
+  assert.equal(g.done.kind, "done"); assert.deepEqual(g.done.bar, ["done", "done", "done"]);
+  assert.deepEqual(g.closed, { open: false, seen: 1, chip: false, listening: 0 }, "닫힘 · 표식 1번 · 구석 줄 없음 · 듣기를 놓음");
+});
+t("G2 ★ 앱 · 실패 — 가두지 않는다 · 카드 안에서 실패와 다시 할 곳을 말한다 · 구석 줄 없음", () => {
+  assert.equal(R.g2.before.disabled, true);
+  const f = R.g2.failed;
+  assert.equal(f.disabled, false, "★ 준비가 실패했는데 [연결 시작하기] 가 막혀 있다 — 사람이 갇힌다");
+  assert.equal(f.kind, "fail"); assert.match(f.text, /마치지 못했어요 · 작업 폴더 등록/); assert.match(f.aside, /내 프로필 › 내 컴퓨터에서 다시 할 수 있어요/);
+  assert.equal(f.note.kind, "failed"); assert.match(f.note.text, /연결은 시작할 수 있어요/); assert.equal(f.chip, false);
+  assert.deepEqual(R.g2.closed, { open: false, chip: false, listening: 0 }, "실패를 카드에서 보였는데 닫은 뒤 구석 줄을 또 남겼다");
+});
+t("G3 진행을 못 읽는 옛 앱 — 카드는 뜨고 단추는 열려 있다", () => {
+  assert.equal(R.g3.tour, true); assert.equal(R.g3.label, "연결 시작하기"); assert.equal(R.g3.disabled, false, "★ 진행을 못 읽는데 막았다 — 영영 못 넘어간다");
+  assert.equal(R.g3.note, null); assert.equal(R.g3.closed, true);
+});
+t("G4 준비할 것이 없다 — 단추는 열려 있다", () => {
+  assert.equal(R.g4.disabled, false); assert.equal(R.g4.note, null); assert.equal(R.g4.shown, false); assert.equal(R.g4.closed, true); assert.equal(R.g4.listening, 0);
+});
+t("G5 ★ 너무 오래(10분) — 단추를 열어 주고, 닫으면 아직 도는 준비를 구석 줄로 남긴다", () => {
+  assert.equal(R.g5.before.disabled, true); assert.equal(R.g5.at9, true, "한도 전에 열렸다");
+  assert.equal(R.g5.after.disabled, false, "★ 10분이 지나도 막혀 있다 — 멈춘 준비에 갇힌다"); assert.equal(R.g5.after.note.kind, "late");
+  assert.equal(R.g5.closed.open, false); assert.equal(R.g5.closed.chip, true, "아직 도는 준비를 닫은 뒤 볼 길이 없다"); assert.match(R.g5.closed.chipText || "", /1\/3/);
 });
 t("C4 브라우저 — 처음 설정에서 아무것도 띄우지 않는다(카드는 앱 받기 화면이 띄운다)", () => {
   assert.equal(R.c4.tour, false); assert.equal(R.c4.chip, false); assert.equal(R.c4.asked, 0, "브라우저에서 프로필을 물었다");

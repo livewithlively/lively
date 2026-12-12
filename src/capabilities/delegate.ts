@@ -160,6 +160,17 @@ const list: Capability = {
   },
 };
 
+/**
+ * #6174 — 노드에 배치되지 않은(로그 파일이 없는) 위탁의 로그 응답. **종결(done·failed·canceled)이면 done 을 싣는다.**
+ *  종전엔 이 갈래가 늘 `done:false` 였다 — 배치 전에 실패(«대기 시간 초과 — 가용 노드 없음»)하거나 취소된 위탁을 기다리는 `lively delegate` 가
+ *  영영 안 끝났다(2026-12-13 운영: 그런 위탁 6,303건 · 그 명령을 백그라운드로 건 세션 컨테이너가 20일 남았다). exit 는 모른다(null) —
+ *  CLI 는 그때 위탁 레코드에서 사유를 읽어 실패로 끝낸다.
+ */
+export function unplacedLogsReply(status: DelegateStatus, from: number): { status: DelegateStatus; pending: boolean; chunk: string; next: number; done: boolean; exit: null } {
+  const done = status === "done" || status === "failed" || status === "canceled";
+  return { status, pending: status === "queued", chunk: "", next: from, done, exit: null };
+}
+
 // 진행 로그 tail(§11) — CLI(lively delegate)가 from 오프셋으로 폴링해 워커 진행을 stdout 미러.
 //  아직 배정 전이면 대기 신호(pending), 종결이면 done+exit. 결과 전문은 delegate_status.
 const logs: Capability = {
@@ -178,9 +189,7 @@ const logs: Capability = {
     if (t.requester !== uid(user) && !isAdmin(user)) throw new HttpError(403, "본인 위탁만 조회할 수 있습니다");
     const from = Number(input.from) || 0;
     // 아직 배정 전(queued) — 로그 파일이 없다. CLI 가 '대기 중'을 알 수 있게 상태를 실어 준다.
-    if (t.status === "queued" || !t.task_dir || !t.node_id) {
-      return { status: t.status, pending: t.status === "queued", chunk: "", next: from, done: false, exit: null };
-    }
+    if (t.status === "queued" || !t.task_dir || !t.node_id) return unplacedLogsReply(t.status, from);
     let tail: TailResult;
     if (t.node_id === CENTRAL_NODE_ID) {
       const { isSandboxTaskDir } = await import("../node/sandbox-task.js");

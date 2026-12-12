@@ -101,12 +101,23 @@ export const APP_GUIDE = {
   winAsk: 'Windows 확인 창이 뜨면 [예]를 눌러 주세요. 안 보이면 작업 표시줄에서 찾아 주세요.',
   loginDo: (brand: string): string => `열린 브라우저에서 ${brand} 계정으로 로그인해 주세요.`,
   //  자료 정리용 · 내 작업용 로그인을 따로 받는다(lib/app-ai-login.ts 머리말 — 하나를 나눠 쓰면 서로를 끊는다). 둘째 창이 «왜 또?» 가 되지 않게.
-  twice1: '로그인을 두 번 해요. 첫 번째가 끝나면 로그인 창이 한 번 더 열려요.',
-  twice2: (brand: string): string => `두 번째 로그인이에요. 같은 ${brand} 계정으로 한 번 더 로그인해 주세요.`,
+  //  (#6173 윈도우 피드백 2026-12-13) 첫 말은 «우리가 한 번 더 띄워 준다» 가 느껴지게, 둘째 말은 «이미 열어 둔 탭으로 돌아가라» 가 되게 —
+  //   사람은 대개 첫 로그인을 마치고 앱으로 돌아온다. 둘째 로그인 탭은 그때 이미 브라우저에 떠 있다.
+  twice1: '로그인은 두 번이에요. 첫 로그인을 마치면 저희가 브라우저에 로그인 창을 한 번 더 띄워 드려요.',
+  twice2: (brand: string): string => `브라우저에 로그인 창을 하나 더 열어 두었어요. 브라우저로 돌아가 같은 ${brand} 계정으로 한 번 더 로그인해 주세요.`,
   allowDo: '로그인한 뒤 나오는 화면에서 [허용]을 눌러 주세요.',
   installed: '설치됐어요',
 } as const;
 const onWindows = (): boolean => { try { return /Windows/i.test(navigator.userAgent); } catch (_) { return false; } };
+
+/**
+ * (#6173) 앱 로그인 칸이 지금 어디에 있나 — 칸(panel)의 data-phase 와 같은 값이고, 바뀔 때마다 칸에서 AI_LOGIN_PHASE 사건이 위로 오른다.
+ *  가져오기(connect-hub)가 이걸 읽어 처음 설정의 말풍선에 진행을 적고(설치 몇 % · 브라우저에서 로그인), 사람 차례(login)인 칸을 밝힌다.
+ *  · prep — 준비 · install — 설치 중(pct) · login — 브라우저에서 사람이 로그인할 차례(칸에 data-wait="login") · done · failed · cancelled · code(코드로 옮김)
+ */
+export type AiLoginPhase = 'prep' | 'install' | 'login' | 'done' | 'failed' | 'cancelled' | 'code';
+export interface AiLoginPhaseDetail { key: string; brand: string; phase: AiLoginPhase; pct: number | null; index: number; total: number }
+export const AI_LOGIN_PHASE = 'ai-login-phase';
 
 /**
  * 한 AI 의 로그인 칸을 만든다. reload — 끝났거나 사람이 [상태 새로고침]을 눌렀을 때 부른다(부른 쪽이 상태를 다시 읽는다).
@@ -329,20 +340,34 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       const pct = Math.min(90, Math.round(100 - 88 * Math.pow(0.55, instDone.size)));
       instBar.style.width = pct + '%';
       prep.hidden = true; inst.hidden = false;
+      pctNow = pct; phase('install');
     };
     const twice = el('span', { class: 'ob-gs-wait ob-gs-twice', hidden: true });   // 빨간색(41-onboarding.css) — 한 번만 허용하면 연결이 끝나지 않는다
+    //  (#6173) 둘째 로그인(2/2)에서는 이 한 줄이 그 걸음의 유일한 말이다 — 검은 «기다리는 말» 은 걷고(같은 글이 위아래로 두 번 섰다),
+    //   이 빨간 줄을 [브라우저 다시 열기] 위로 올려 크게 보인다(data-round="2").
+    const loginRow = el('div', { class: 'ob-gs-row' }, wait, reopen);
     //  끝나지 않은 사유 — 걸음 아래에 걸음 제목 크기로 적는다(바닥줄의 작은 글씨로는 안 보였다 — 원준 2026-12-09).
     const failEl = el('p', { class: 'ob-gs-fail', role: 'alert', hidden: true });
     const sInst = step(APP_GUIDE.install, prep, inst);
-    const sLogin = step(APP_GUIDE.login(brand), el('div', { class: 'ob-gs-row' }, wait, reopen), twice);
+    const sLogin = step(APP_GUIDE.login(brand), loginRow, twice);
     const sAllow = step(APP_GUIDE.allow, el('span', { class: 'ob-gs-hint', text: APP_GUIDE.allowDo }));
     let round = { index: 1, total: 1 };
+    let pctNow: number | null = null;
+    /** 지금 단계를 칸에 적고 위로 알린다(머리말 AiLoginPhase). 밀린 앞 로그인(live 거짓)은 알리지 않는다. */
+    const phase = (ph: AiLoginPhase): void => {
+      if (!live()) return;
+      panel.dataset.phase = ph;
+      if (ph === 'login') panel.dataset.wait = 'login'; else delete panel.dataset.wait;
+      const detail: AiLoginPhaseDetail = { key: a.key, brand, phase: ph, pct: ph === 'install' ? pctNow : null, index: round.index, total: round.total };
+      try { panel.dispatchEvent(new CustomEvent(AI_LOGIN_PHASE, { bubbles: true, detail })); } catch (_) { /* 비치명 — 칸은 그대로 돈다 */ }
+    };
     mark(sInst, 'on');
     noteEl = el('span', { class: 'aiacct-note' });
     let ended = false;
     let off: (() => void) | undefined;
     const stop = () => { ended = true; try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
-    const toCode = () => { stop(); viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
+    const toCode = () => { phase('code'); stop(); viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
+    phase('prep');
     panel.replaceChildren(list, failEl,
       el('div', { class: 'aiacct-foot' },
         //  도는 로그인을 먼저 멈춘다 — 새 로그인을 부르기까지(자료 정리용이 필요한지 묻는 동안) 앞 브라우저 탭에서 끝내면
@@ -354,12 +379,15 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     //   브라우저는 앱이 연다. 띄우고 잠깐 뒤에도 사람이 여기 있으면 다시 열 길을 준다.
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
     //  브라우저가 뜨면 설치는 끝났다(이미 깔려 있었으면 곧바로 여기) — 1번에 체크, 2 · 3번이 지금 할 일이다(둘 다 브라우저에서 한다).
+    //  (#6173) 둘째 로그인(2/2)이면 기다리는 말은 세우지 않는다 — 빨간 한 줄(twice2)이 이미 «열어 둔 창으로 돌아가라» 를 말한다.
     const browserUp = () => {
       inst.hidden = true; prep.hidden = false; prep.textContent = APP_GUIDE.installed;
       mark(sInst, 'done'); mark(sLogin, 'on'); mark(sAllow, 'on');
-      wait.hidden = false; wait.textContent = '브라우저를 여는 중…'; reopen.hidden = true;
+      const second = round.index > 1;
+      wait.hidden = second; wait.textContent = '브라우저를 여는 중…'; reopen.hidden = true;
       clearTimeout(reopenTimer);
-      reopenTimer = setTimeout(() => { if (live() && !ended) { wait.textContent = round.index > 1 ? APP_GUIDE.twice2(brand) : APP_GUIDE.loginDo(brand); reopen.hidden = false; } }, 4000);
+      reopenTimer = setTimeout(() => { if (live() && !ended) { if (!second) wait.textContent = APP_GUIDE.loginDo(brand); reopen.hidden = false; } }, 4000);
+      phase('login');
     };
     try {
       off = bridge.onProgress?.((raw) => {
@@ -382,11 +410,18 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         if (t) t.textContent = `${APP_GUIDE.login(brand)} (${st.index}/${st.total})`;
         twice.hidden = false;
         twice.textContent = st.index < 2 ? APP_GUIDE.twice1 : APP_GUIDE.twice2(brand);
+        if (st.index >= 2) {
+          //  둘째 로그인 — 빨간 줄을 걸음 제목 바로 아래(단추 위)로 올리고 검은 말은 걷는다. 앞 로그인은 끝났다 — 사람 차례는 브라우저가 뜰 때 다시 알린다.
+          twice.dataset.round = '2'; loginRow.before(twice);
+          wait.hidden = true; clearTimeout(reopenTimer);
+          phase('prep');
+        }
       },
     }).then((out) => {
       const mine = live();
       stop(); clearTimeout(reopenTimer);
       if (!mine) return;
+      phase(out.state === 'done' ? 'done' : out.state === 'failed' ? 'failed' : out.state === 'cancelled' ? 'cancelled' : 'code');
       if (out.state === 'done') { finish(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); return; }
       if (out.state === 'unsupported') { toCode(); return; }
       wait.hidden = true; prep.hidden = true; reopen.hidden = true; twice.hidden = true; inst.hidden = true;

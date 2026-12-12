@@ -27,16 +27,40 @@
 .apg-acts .btn { min-height: 42px; padding-inline: 22px; font-size: 14.5px; }
 .apg-get, .apg-card[data-step="install"] .apg-acts .btn { min-width: 220px; }
 
+/* 덮개(#6173) — 부팅이 문 상태를 읽는 동안 셸을 가리는 빈 바탕(.apg-back 과 같은 색 · 자리). 1초가 넘게 걸리면 가운데에 작은 고리가 돈다. */
+.apg-cover { pointer-events: auto; }
+.apg-cover::after { content: ""; position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+  border: 2px solid var(--bg-tint-2); border-top-color: var(--muted-3-line); opacity: 0; animation: apg-cover-in .2s 1s forwards, apg-cover-spin .9s linear infinite; }
+@keyframes apg-cover-in { to { opacity: 1; } }
+@keyframes apg-cover-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .apg-cover::after { animation: apg-cover-in .2s 1s forwards; } }
+
 /* 걸음 — 글 없이 점으로만 */
 .apg-dots { display: flex; justify-content: center; gap: 6px; margin: 28px 0 0; padding: 0; list-style: none; }
 .apg-dots li { width: 6px; height: 6px; border-radius: 50%; background: var(--line-net-2); }
 .apg-dots .apg-done { background: var(--muted-3-line); }
 .apg-dots .apg-on { width: 18px; border-radius: 3px; background: var(--blue-fill); }
 
-/* 초대 — 주소 칸은 왼쪽 정렬 */
-.apg-emails { display: block; width: 100%; margin-top: 20px; padding: 11px 13px; border: 1px solid var(--line-net-2); border-radius: 10px;
-  background: var(--bg); color: var(--ink); font: inherit; font-size: 14.5px; line-height: 1.55; resize: vertical; text-align: left; }
-.apg-emails:focus { outline: 2px solid var(--blue); outline-offset: 1px; border-color: transparent; }
+/* 초대 — 한 줄 칸에 주소를 적고 Enter 를 누르면 칩 하나(#6173 2026-12-13 «너무 넓고 광활한 텍스트 입력칸이라 감이 안 옴»).
+   칸은 한 줄 높이에서 시작해 칩이 늘면 줄을 바꿔 자란다. 왼쪽 정렬. */
+.apg-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; min-height: 44px; margin-top: 20px; padding: 6px 8px;
+  border: 1px solid var(--line-net-2); border-radius: 10px; background: var(--bg); text-align: left; cursor: text; box-sizing: border-box; }
+.apg-chips:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; border-color: transparent; }
+.apg-chip-list { display: contents; margin: 0; padding: 0; list-style: none; }
+.apg-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; height: 28px; padding: 0 2px 0 10px; border-radius: 14px;
+  background: var(--bg-tint-2); color: var(--ink); font-size: 13.5px; line-height: 28px; }
+.apg-chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apg-chip-x { all: unset; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  color: var(--muted); font-size: 15px; line-height: 1; cursor: pointer; }
+.apg-chip-x:hover { background: var(--bg-tint); color: var(--ink); }
+.apg-chip-x:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.apg-chip-bad { background: transparent; box-shadow: inset 0 0 0 1px var(--danger); color: var(--danger); }
+.apg-chip-self { color: var(--muted); text-decoration: line-through; }
+/* 칸 안의 글 칸은 테두리가 없다 — 테두리는 바깥 칸(.apg-chips)의 것이다(공용 입력 칸 스타일을 이기도록 바깥 칸 아래로 좁힌다). */
+.apg-chips .apg-chip-in { flex: 1 1 160px; min-width: 120px; width: auto; height: 30px; margin: 0; padding: 0 4px; border: 0; border-radius: 0; outline: 0; box-shadow: none;
+  background: transparent; color: var(--ink); font: inherit; font-size: 14.5px; }
+.apg-chips .apg-chip-in:focus { border: 0; outline: 0; box-shadow: none; }
+.apg-hint { margin: 8px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); text-align: left; }
 .apg-card[data-step="invite"] .apg-note { text-align: left; }
 .apg-sent { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; line-height: 1.7; color: var(--ink-sub); text-align: left; }
 .apg-sent b { color: var(--ink); font-weight: 600; }
@@ -66,7 +90,18 @@
 .apg-art-row { fill: var(--bg-tint); }
 .apg-art-ring-s { stroke-width: 4.6; }
 .apg-art-open { font-size: 12px; font-weight: 600; fill: var(--blue); }
-.apg-next { display: inline-grid; gap: 10px; margin: 20px 0 0; padding: 0; list-style: none; text-align: left; }
+/* 윈도우 그림 2 — 설치 도우미 창(#6173): 제목 줄 · 굵은 머리 · 상태 줄 · 진행 막대 · [취소] (desktop/installer-helper SetupForm 을 닮게) */
+.apg-art-ring-xs { stroke-width: 1.9; }
+.apg-art-x { fill: none; stroke: var(--muted); stroke-width: 1.4; stroke-linecap: round; }
+.apg-art-head { font-size: 13px; font-weight: 700; fill: var(--ink); }
+.apg-art-stat { font-size: 11.5px; fill: var(--ink-sub); }
+.apg-art-track { fill: var(--bg-tint-2); }
+.apg-art-fill { fill: var(--blue-fill); }
+.apg-art-btn { fill: var(--surface); stroke: var(--line-net-2); }
+.apg-art-btnt { font-size: 11px; fill: var(--ink); }
+/* 윈도우는 그림이 걸음 안에 선다(1 다운로드 목록 · 2 설치 도우미) — 번호 옆 글 칸 아래, 글 칸 폭에 맞춘다. */
+.apg-next li > .apg-art { grid-column: 2; width: min(330px, 100%); margin: 4px 0 6px; }
+.apg-next { display: inline-grid; gap: 10px; max-width: 100%; margin: 20px 0 0; padding: 0; list-style: none; text-align: left; }
 .apg-next li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; }
 .apg-next-n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
   background: var(--bg-tint-2); color: var(--ink-sub); font-size: 12px; font-weight: 800; }

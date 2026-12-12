@@ -16,14 +16,20 @@
 //   V5 앱 · 셋 다 완료 · busy 남음                               → run 3번째 걸음(놓기 전) · busy 걷힘 → done
 //   V6 어느 걸음이든 실패                                        → fail(그 걸음 이름) — busy 가 남아도
 //   V7 다른 작업(ai-login)만 돈다 · 걸음 없음                    → none(이 준비가 아니다)
-//   V8 글 — 겹화살괄호 없음 · ★ run 의 번호는 앱 받기부터 센다(#6152): 앱의 n번째 걸음 = (n+1)/(total+1) — 1/4 는 웹의 앱 설치 ·
-//      마지막 장 덧말은 run 일 때만
+//   V8 글 — 겹화살괄호 없음 · ★ run 의 번호는 이 컴퓨터 준비의 걸음만 센다(#6173): 1/3 명령어 · 2/3 작업 폴더 · 3/3 웹에서 이 컴퓨터 쓰기
+//      (종전 #6152 의 2/4~4/4 아님) · 실패 글에 어느 걸음인지 · 덧말(prepAside) — 실패면 다시 할 곳 · 준비 중이면 마지막 장 전까지만
+//  G. [연결 시작하기] 막기(introStartGate · #6173 «컴퓨터 세팅 끝나기 전까지는 모달에서 다음 AI 세팅으로 못 넘어가게»)
+//   G1 ★ run(1/3 · 2/3 · 3/3)        → 막는다 · «컴퓨터 준비가 끝나면 시작할 수 있어요 · n/3 … 중»
+//   G2 done(건너뛴 걸음 = 끝난 것 포함) → 연다 · «준비 완료»
+//   G3 ★ fail                         → 연다(가두지 않는다) · 연결은 시작할 수 있다는 말
+//   G4 none(앱 밖 · 진행을 못 읽는 옛 앱 · 준비할 것 없음 · [취소]) → 연다 · 말 없음
+//   G5 run 인데 카드가 열린 지 한도(PREP_GATE_MAX_MS) 이상 → 연다(late) · 한도 바로 전까지는 막는다 · 이상한 시간값은 막는 쪽
 //  S. 보던 장(introStepOf · #6152) — 정수 0 이상이면 그 값 / 없음 · null · 음수 · 소수 · 글 · 프로필 아님 → 0
 //  W. 배선
 //   W1 서버 표식 intro_seen — 그 표식만 와도 400 이 아니다 · 저장으로 넘긴다 · 처음 시각을 지킨다 · GET 이 돌려준다
 //   W2 처음 설정(가져오기 페이지)이 선 뒤에 띄운다 — 종전 처음 설정(셀프호스트)에는 띄우지 않는다 · 앱 안에서만
 //   W3 끝까지 넘기면 intro_seen 을 남긴다 · 마지막 단추는 연결 시작하기 · 닫기 단추가 없다 · 못 읽으면 안 띄운다
-//      · 다 넘겼을 때 준비가 돌거나 실패했으면 구석 줄로 남긴다
+//      · ★ 카드를 다 넘긴 뒤 구석 줄은 «너무 오래 걸려 열어 준» 판(late)에만 남긴다(#6173 — 진행은 카드 안에서 보였다)
 //   W5 ★ 보던 장 잇기(#6152) — 서버가 intro_step(정수 0~50)을 받아 저장하고(그 표식만 와도 400 아님 · 마지막 값으로 덮음) GET 이 돌려준다 /
 //      카드는 넘길 때마다 intro_step 을 남기고, startAt(없으면 읽어 둔 장)부터 연다 / closeIntroTour 는 표식(intro_seen) 없이 걷고 지금 장을 곧바로 남긴다 /
 //      셸은 웹의 앱 받기에 close 를 넘기고, 앱의 처음 설정은 보던 장부터 연다
@@ -94,17 +100,55 @@ test("V3 · V4 · V5 · V6 진행 · 끝 · 실패", async () => {
 });
 
 test("V8 글", async () => {
-  const { prepText, finishNote } = await load();
+  const { prepText, prepAside, PREP_RETRY_WHERE } = await load();
   const run = await view(true, "tool-install", { cli: "done" });
-  const texts = [prepText(run), prepText({ kind: "done" }), prepText({ kind: "fail", label: "작업 폴더 등록" }), finishNote(run)];
-  assert.match(texts[0], /3\/4 작업 폴더 등록/, "번호가 앱 받기(1/4)부터 이어지지 않는다");
-  assert.match(prepText(await view(true, "tool-install", {})), /2\/4 라이블리 명령어 설치/);
-  assert.match(prepText(await view(true, "tool-install", { cli: "done", workroot: "done" })), /4\/4 웹에서 이 컴퓨터 쓰기 켜기/);
-  assert.match(texts[2], /작업 폴더 등록/);
+  const fail = { kind: "fail", label: "작업 폴더 등록" };
+  const texts = [prepText(run), prepText({ kind: "done" }), prepText(fail)];
+  assert.match(texts[0], /2\/3 작업 폴더 등록/, "★ 번호가 이 컴퓨터 준비의 걸음(1/3~3/3)이 아니다");
+  assert.match(prepText(await view(true, "tool-install", {})), /1\/3 라이블리 명령어 설치/);
+  assert.match(prepText(await view(true, "tool-install", { cli: "done", workroot: "done" })), /3\/3 웹에서 이 컴퓨터 쓰기 켜기/);
+  for (const t of texts) assert.ok(!/\/4/.test(t), `옛 번호(n/4): ${t}`);
+  assert.match(texts[2], /마치지 못했어요 · 작업 폴더 등록/);
   for (const t of texts) { assert.ok(t.length > 0); assert.ok(!/[«»]/.test(t), `겹화살괄호: ${t}`); }
   assert.equal(prepText({ kind: "none" }), "");
-  assert.equal(finishNote({ kind: "done" }), "", "다 끝났는데 기다리라고 한다");
-  assert.equal(finishNote({ kind: "none" }), "");
+  //  덧말 — 실패면 다시 할 곳(실제 자리: 왼쪽 아래 내 프로필 › 내 컴퓨터) · 준비 중이면 마지막 장 전까지만
+  assert.equal(prepAside(fail, false), PREP_RETRY_WHERE); assert.equal(prepAside(fail, true), PREP_RETRY_WHERE);
+  assert.match(PREP_RETRY_WHERE, /내 프로필 › 내 컴퓨터/);
+  assert.match(prepAside(run, false), /넘겨/); assert.equal(prepAside(run, true), "", "마지막 장에서 단추 아래 말과 겹친다");
+  assert.equal(prepAside({ kind: "done" }, false), ""); assert.equal(prepAside({ kind: "none" }, false), "");
+  assert.ok(!/소개와 별개로 뒤에서 진행돼요/.test(prepAside(run, false)), "옛 덧말(카드와 따로 돈다)이 남았다 — 이제 준비가 끝나야 시작한다");
+});
+
+test("G1~G5 [연결 시작하기] 막기", async () => {
+  const { introStartGate, PREP_GATE_MAX_MS } = await load();
+  const runs = [await view(true, "tool-install", {}), await view(true, "tool-install", { cli: "done", workroot: "run" }), await view(true, "tool-install", { cli: "done", workroot: "done", node: "run" })];
+  const want = ["1/3 라이블리 명령어 설치 중", "2/3 작업 폴더 등록 중", "3/3 웹에서 이 컴퓨터 쓰기를 켜는 중"];
+  runs.forEach((v, i) => {
+    const g = introStartGate(v);
+    assert.equal(g.enabled, false, `★ 준비 중(${want[i]})인데 [연결 시작하기] 가 열려 있다`);
+    assert.equal(g.kind, "wait");
+    assert.equal(g.note, `컴퓨터 준비가 끝나면 시작할 수 있어요 · ${want[i]}`);
+  });
+  //  G2 — 끝남 · 건너뛴 걸음(진행 줄의 «건너뜀» 은 done 으로 읽힌다)
+  const done = await view(true, null, { cli: "done", workroot: "done", node: "done" });
+  assert.deepEqual(introStartGate(done), { enabled: true, kind: "ready", note: "준비 완료" });
+  assert.equal(introStartGate(done, 0).enabled, true);
+  //  G3 — 실패는 가두지 않는다
+  const failed = await view(true, "tool-install", { cli: "done", workroot: "fail" });
+  const gf = introStartGate(failed);
+  assert.equal(gf.enabled, true, "★ 준비가 실패했는데 [연결 시작하기] 를 막는다 — 사람이 갇힌다");
+  assert.equal(gf.kind, "failed"); assert.match(gf.note, /연결은 시작할 수 있어요/);
+  //  G4 — 말할 것 없음은 연다
+  for (const v of [await view(false, "tool-install", { cli: "run" }), await view(true, null, {}), await view(true, "ai-login", {})]) {
+    assert.deepEqual(introStartGate(v), { enabled: true, kind: "open", note: "" }, JSON.stringify(v));
+  }
+  //  G5 — 너무 오래
+  assert.equal(introStartGate(runs[1], PREP_GATE_MAX_MS - 1).enabled, false, "한도 전에 열린다");
+  const late = introStartGate(runs[1], PREP_GATE_MAX_MS);
+  assert.equal(late.enabled, true, "★ 멈춘 준비에 사람이 갇힌다(한도가 지나도 막는다)"); assert.equal(late.kind, "late"); assert.ok(late.note.length > 0);
+  for (const w of [NaN, -1, undefined]) assert.equal(introStartGate(runs[0], w).enabled, false, `이상한 시간값(${w})에 열린다`);
+  assert.ok(PREP_GATE_MAX_MS >= 5 * 60_000, "한도가 너무 짧다 — 수백 MB 를 받는 몇 분짜리 준비다");
+  for (const g of [...runs.map((v) => introStartGate(v)), gf, late]) assert.ok(!/[«»]/.test(g.note), `겹화살괄호: ${g.note}`);
 });
 
 test("W1 서버 표식 intro_seen", () => {
@@ -136,8 +180,9 @@ test("W2 · W3 화면 배선", () => {
   const app = mo.indexOf("livelyDesktop) return;");
   assert.ok(app > 0 && app < mo.indexOf("/api/ui/me/liv-profile"), "브라우저에서도 띄운다");
   assert.match(tour, /try \{ p = await api\('\/api\/ui\/me\/liv-profile'\); \} catch \(_\) \{ return; \}/, "프로필을 못 읽었는데 띄운다");
-  //  카드를 다 넘겼는데 준비가 돌거나 실패했으면 구석에 남긴다 — 아니면 듣기를 놓는다.
-  assert.match(tour, /if \(k === 'run' \|\| k === 'fail'\) keepPrepChip\(prep\); else prep\.stop\(\);/);
+  //  카드를 다 넘긴 뒤 — 진행은 카드 안에서 보였다. 너무 오래 걸려 열어 준 판(late)에만 구석 줄을 남기고, 아니면 듣기를 놓는다(#6173).
+  assert.match(tour, /if \(gateNow\(\)\.kind === 'late'\) keepPrepChip\(prep\); else prep\.stop\(\);/);
+  assert.ok(!/finishNote/.test(tour), "옛 덧말(연결을 눌러 두면 끝나는 대로 이어서 해요)이 남았다 — 이제 준비가 끝나야 시작한다");
 });
 
 test("S 보던 장", async () => {

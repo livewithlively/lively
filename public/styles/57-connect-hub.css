@@ -91,6 +91,12 @@
 .cnh.cnh-spot .cnh-duo > [data-sec]:not(.cnh-lit), .cnh.cnh-spot .cnh-body > [data-sec]:not(.cnh-lit) {   /* 바깥 칸만 — 안에 든 칸(코드 · 데이터베이스)까지 흐리면 두 번 흐려진다 */ filter: blur(2px); opacity: .32; pointer-events: none; user-select: none; -webkit-user-select: none; }
 .cnh.cnh-spot .cnh-lit { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 28%, transparent), 0 18px 40px -18px rgba(var(--shadow-ink), .4); }
 .cnh.cnh-spot .cnh-gal.cnh-lit { margin: -14px -14px 12px; padding: 14px; border-radius: 18px; background: var(--surface); }
+/* (#6173) AI 로그인이 사람을 기다린다 — 그 로그인 안내 칸만 밝고 나머지는 어둡다(칸의 넓은 그림자가 가져오기 화면을 덮는다 · connect-hub.ts spotLogin).
+   지금 할 걸음(브라우저에서 로그인)에는 파란 고리. 줄 밖을 누르거나 Esc 면 걷힌다. */
+.cnh .ob-ai .ob-ai-item.cnh-lspot > .aiacct-login { position: relative; z-index: 6; box-shadow: 0 0 0 3px var(--blue), 0 0 0 100vmax rgba(18, 24, 38, .5); }   /* 줄은 display: contents(아래 .cnh-ai) — 그림자는 안내 칸이 진다 */
+.cnh .ob-ai .ob-ai-item.cnh-lspot .ob-gs.cnh-lspot-step { margin: -6px -8px; padding: 6px 8px; border-radius: 10px; background: color-mix(in srgb, var(--blue) 9%, var(--card)); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--blue) 55%, transparent); }
+/* 처음 설정 말풍선 — AI 가 연결되는 중이면 진행 한 줄(설치 몇 % · 브라우저에서 로그인)이 조금 더 또렷하다 */
+.cnh-coach[data-phase="install"] .cnh-coach-s, .cnh-coach[data-phase="login"] .cnh-coach-s { opacity: .9; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: no-preference) {
   .cnh-welcome, .cnh-hd, .cnh-lede, .cnh-note, .cnh-attn-list, .cnh-qbar, .cnh [data-sec] { transition: filter .25s ease, opacity .25s ease, box-shadow .25s ease; } }
 .cnh-ph { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
@@ -547,15 +553,11 @@
 .cnh-sheet[data-fin="true"] .cnh-sh-b { background: var(--surface); }
 .cnh-web-tag[hidden] { display: none; }
 
-/* (#5999) 도우미의 말 — 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나 + 말 걸기 */
+/* (#5999) 지금 상태(알리미) — 대화 전체 대신 AI 가 사람에게 한 마지막 말 하나. (#6173) 말 걸기 칸은 걷었다 */
 .cnh-note { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line-net-1, rgba(255,255,255,.08)); border-radius: 12px; background: var(--bg-tint); }
 .cnh-note[data-who="me"] { border-color: var(--blue); }
 .cnh-note-h { margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); }
 .cnh-note-t { margin: 0; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; max-height: 9.5em; overflow: auto; }
-.cnh-note-f { display: flex; gap: 6px; }
-.cnh-note-in { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line-net-2, rgba(255,255,255,.14)); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; }
-.cnh-note-in:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cnh-note-send { flex: none; height: 34px; }
 
 /* (#5999) 바로 연결 — 허용 화면을 못 열었을 때의 [다시 열기] */
 .cnh-now-retry { margin-top: 10px; align-self: flex-start; }

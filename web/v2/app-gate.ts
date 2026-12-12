@@ -7,8 +7,10 @@
 //   브라우저에서 — 아직 앱을 거치지 않은 사람에게 홈 위로 모달을 띄우고 뒤 화면을 잠근다(2026-12-08 원준 — 걸음을 다시 짰다):
 //     ① 동료 초대(관리자만 · 건너뛸 수 있다)
 //     ② 앱 받기(받기를 눌러야 넘어간다)
-//     ③ 받는 중 — 윈도우는 설치 도우미(90KB)라 곧 «다운로드 완료» 로, 맥은 브라우저가 받는 .dmg 의 끝을 모른다(아래 «받는 길»).
-//        받는 동안 소개 카드(#6066)가 이 화면 위에 뜬다 — 그 아래 줄이 1/4 앱 설치부터 센다(앱이 2/4~4/4 를 잇는다, #6152).
+//     ③ 받는 중 — 맥만(계정 서버 중계로 퍼센트 · 끝을 안다 — 아래 «받는 길»). ★ 윈도우는 이 장면이 없다(#6173 2026-12-13 공동창업자
+//        «다운로드 완료 · Lively-Setup.exe 파일 열기 그림이 먼저») — 도우미(90KB)는 누르는 순간 받아져 곧장 ④ 로 간다(lib afterGetStep).
+//        ④ 윈도우는 세 걸음 · 걸음마다 그림: 1 다운로드 목록의 Lively-Setup · 2 설치 도우미 창(앱 약 100MB 를 더 받는다) · 3 끝나면 열린다.
+//        받는 동안 소개 카드(#6066)가 이 화면 위에 뜬다 — 그 아래 줄이 «앱 설치 · …» 로 할 일을 말한다(걸음 번호 없음 — 앱의 준비는 1/3~3/3 로 따로 센다, #6173).
 //        2026-12-10(원준 «앱 받는 파이차트 뜨는 거에 동시에 굳이 파일 올리는 거 있을 필요 없을 것 같음») — 여기 있던 파일 올리기는
 //        앱의 처음 설정 첫 단계로 옮겼다(connect-hub.ts · hub-upload.ts). 이 화면은 이미 남은 올린 수를 지우지 않을 뿐, 올리지 않는다.
 //        ★ 종전 «다 받아도 저절로 넘어가지 않는다»(2026-12-09 원준)는 여기서 파일을 올리던 때의 규칙이다(올리던 사람이 끊겼다).
@@ -48,9 +50,9 @@ import { confirmDialog } from '../ui-primitives.js';
 import { desktopDownloader, desktopOs } from './connect-own-ai.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
-  dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installSteps, introLine, markWebChosen, nextGateStep, parseInviteEmails, readGateSaved, readGateUpload, readPrior,
-  readWebChosen, wsInitial, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
-  type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type PriorProgress,
+  addInviteChips, afterGetStep, coverAtBoot, dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installStepArt, installSteps, introLine, markWebChosen, nextGateStep,
+  noteGateClear, parseInviteEmails, readGateClear, readGateSaved, readGateUpload, readPrior, readWebChosen, splitInviteDraft, wsInitial, COVER_MAX_MS, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
+  type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type InviteChip, type PriorProgress,
 } from '../lib/app-gate-rules.js';
 
 export interface AppGate {
@@ -75,6 +77,18 @@ export const AG_COPY = {
   inviteTitle: '동료 초대',
   inviteBody: '함께 쓸 동료의 이메일을 입력하세요.',
   inviteGo: '초대 보내기', inviteSkip: '건너뛰기', inviteNext: '다음',
+  //  초대 칸(#6173) — 한 명씩 칩으로. 아래 줄은 해요체로(2026-12-13).
+  inviteHint: '이메일을 입력하고 Enter를 누르면 한 명씩 추가돼요. 여러 주소를 한 번에 붙여 넣어도 돼요.',
+  inviteMore: '한 명 더 추가',
+  inviteInputLabel: '초대할 이메일 주소', inviteListLabel: '초대할 사람',
+  inviteRemove: (email: string) => `${email} 빼기`,
+  inviteChipBad: '이메일 형식이 아니에요', inviteChipSelf: '내 주소는 초대할 수 없어요',
+  inviteBad: (bad: readonly string[]) => '이메일 형식이 아니에요: ' + bad.join(', '),
+  inviteSelf: '내 주소는 초대할 수 없어요.',
+  inviteEmpty: '초대할 사람의 이메일을 입력해 주세요.',
+  inviteNoWs: '워크스페이스 정보를 읽지 못했어요. 건너뛰고 나중에 초대해 주세요.',
+  inviteSending: '보내는 중…',
+  inviteFailed: (failed: readonly string[]) => '보내지 못했어요: ' + failed.join(' · '),
   getGo: '앱 받기', getGoOther: '앱 받는 곳 열기',
   getTail: '를 눌러 데스크톱 앱을 설치합니다.',
   getNoDevice: 'Mac 또는 Windows 컴퓨터에서 이 주소를 열어 앱을 설치합니다.',
@@ -107,23 +121,53 @@ const inDesktopApp = (): boolean => { try { return !!(window as unknown as { liv
 const withTimeout = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
   Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
+/** 계정 체계를 쓰는 워크스페이스(매니지드)인가 — 아니면 문 상태를 묻지 않는다. */
+const managedWs = (): boolean => !!(state.me as { workspace?: { hub_url?: string | null } } | null)?.workspace?.hub_url;
+const meId = (): string | number | null => (state.me as { userId?: string | number } | null)?.userId ?? null;
+const localStore = (): Storage | null => { try { return window.localStorage; } catch (_) { return null; } };
+
 /** 문 상태를 읽는다. 계정 체계를 쓰지 않는 워크스페이스(셀프호스트)는 묻지 않는다. **던지지 않는다.** */
-export async function fetchAppGate(): Promise<AppGate> {
-  const hub = (state.me as { workspace?: { hub_url?: string | null } } | null)?.workspace?.hub_url;
-  if (!hub) return NO_GATE;
+export async function fetchAppGate(): Promise<AppGate> { return (await readAppGate()).gate; }
+/** 문 상태와 «서버가 답했나»(answered — 요청이 실패했으면 false). 덮개 표식은 답을 받았을 때만 적는다. */
+async function readAppGate(): Promise<{ gate: AppGate; answered: boolean }> {
+  if (!managedWs()) return { gate: NO_GATE, answered: false };
   try {
     const r = (await api('/api/ui/me/app-gate')) as Partial<AppGate> | null;
-    if (!r || (r.state !== 'pending' && r.state !== 'done')) return NO_GATE;
+    if (!r || (r.state !== 'pending' && r.state !== 'done')) return { gate: NO_GATE, answered: !!r };
     const d = r.download;
-    return {
+    return { answered: true, gate: {
       state: r.state,
       open_url: typeof r.open_url === 'string' ? r.open_url : null,
       launch_url: typeof r.launch_url === 'string' && r.launch_url ? r.launch_url : null,
       download: d && typeof d.base === 'string' && d.base && typeof d.progress === 'string' && d.progress ? { base: d.base, progress: d.progress } : null,
       workspace: r.workspace && typeof r.workspace.id === 'string' ? { id: r.workspace.id, name: String(r.workspace.name ?? '') } : null,
       can_invite: r.can_invite === true,
-    };
-  } catch (_) { return NO_GATE; }
+    } };
+  } catch (_) { return { gate: NO_GATE, answered: false }; }
+}
+
+// ── 덮개(#6173) — 문 상태를 읽는 동안 셸을 가린다 ────────────────────────────────────
+//  2026-12-13 공동창업자 «동료 초대가 뜨기 바로 전에 잠깐 워크스페이스가 반짝». 부팅은 셸 뿌리를 곧바로 드러내고 골격을 그린 뒤에야
+//   문 상태를 물었다(계정 서버까지 한 바퀴). 문이 설 수 있는 부팅이면 셸을 드러내는 그 자리에서 이 덮개를 **동기로** 깐다(첫 그림 전에).
+//   모달과 같은 바탕(.apg-back)이라 모달이 그 위에 서고 덮개가 걷혀도 이음매가 없다. 판정은 lib/app-gate-rules.ts coverAtBoot.
+//   걷는 자리: 부팅 판정이 «잠그지 않음»(planAppGate) · 모달이 섰다(startAppGate) · 한도(COVER_MAX_MS — 무슨 일이 있어도).
+let cover: HTMLElement | null = null;
+let coverT: ReturnType<typeof setTimeout> | null = null;
+/** 덮개를 걷는다. 없으면 아무것도 하지 않는다. */
+export function dropAppGateCover(): void {
+  if (coverT) clearTimeout(coverT);
+  coverT = null;
+  cover?.remove();
+  cover = null;
+}
+/** 부팅 맨 앞(셸을 그리기 전)에 한 번 — 문이 설 수 있으면 덮는다. 덮었으면 true. maxMs 는 시험이 줄인다. */
+export function coverAppGate(maxMs = COVER_MAX_MS): boolean {
+  if (cover) return true;
+  if (!coverAtBoot({ managed: managedWs(), inDesktop: inDesktopApp(), webChosen: webChosen(), knownClear: readGateClear(localStore(), meId()) })) return false;
+  cover = el('div', { class: 'apg-back apg-cover', 'aria-hidden': 'true' }) as HTMLElement;
+  document.body.appendChild(cover);
+  coverT = setTimeout(dropAppGateCover, maxMs);
+  return true;
 }
 
 /**
@@ -145,9 +189,12 @@ let prior: PriorProgress | null = null;
 /** 부팅 때 한 번 — 문 상태와 판정 재료를 모아 «무엇을 띄울까» 를 정한다. 기다리는 한도를 넘으면 아무것도 띄우지 않는다. */
 export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan: GatePlan }> {
   const none = { gate: NO_GATE, plan: { mode: 'none' } as GatePlan };
-  return withTimeout((async () => {
-    lastGate = fetchAppGate();   // 부팅은 늘 새로 묻는다 — 그 답을 처음 설정 화면이 이어 쓴다
-    const gate = await lastGate;
+  const got = await withTimeout((async () => {
+    const read = readAppGate();
+    lastGate = read.then((r) => r.gate);   // 부팅은 늘 새로 묻는다 — 그 답을 처음 설정 화면이 이어 쓴다
+    const { gate, answered } = await read;
+    //  다음 부팅의 덮개 — 답을 받았을 때만 적는다(대기면 덮고, 그 밖이면 덮지 않는다).
+    if (answered) noteGateClear(localStore(), meId(), gate.state);
     if (gate.state == null) return none;
     //  앱에서는 모달이 없다 · 앱을 거친 사람(done)은 브라우저에서도 잠그지 않는다 — 진행을 더 묻지 않는다.
     if (inDesktopApp() || gate.state !== 'pending') return { gate, plan: { mode: 'none' } as GatePlan };
@@ -159,6 +206,9 @@ export async function planAppGate(waitMs = 3500): Promise<{ gate: AppGate; plan:
     const plan = gatePlan({ state: gate.state, inDesktop: false, firstRun, canInvite: gate.can_invite, saved: readGateSaved(prior?.state.gate) });
     return { gate, plan };
   })(), waitMs, none);
+  //  모달이 서지 않는다 — 덮개를 곧바로 걷는다(서면 startAppGate 가 모달을 세운 뒤 걷는다).
+  if (got.plan.mode === 'none') dropAppGateCover();
+  return got;
 }
 
 const tabStore = (): Storage | null => { try { return window.sessionStorage; } catch (_) { return null; } };
@@ -286,13 +336,15 @@ function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
 
 /** 모달을 세운다. plan.mode 가 none 이면 아무것도 하지 않는다. */
 export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
-  if (o.plan.mode === 'none') return null;
+  if (o.plan.mode === 'none') { dropAppGateCover(); return null; }
   const goTo = o.go ?? ((u: string): void => { location.href = u; });
   const back = el('div', { class: 'apg-back', 'data-in': 'web', role: 'dialog', 'aria-modal': 'true' }) as HTMLElement;
   const card = el('div', { class: 'apg-card' }) as HTMLElement;
   back.appendChild(card);
   document.body.appendChild(back);
   o.shell.lock(true);
+  //  덮개(#6173)는 모달이 그 위에 선 뒤에 걷는다 — 같은 바탕이라 걷히는 순간에도 뒤 화면이 비치지 않는다.
+  dropAppGateCover();
 
   let step: GateStep = o.plan.step;
   /** 앱으로 들어온 것을 봤다 — 마지막 얼굴(앱에서 열렸습니다). 저장하는 자리가 아니다(문이 이미 닫혔다). */
@@ -334,7 +386,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
 
   // ── 받는 동안의 소개 카드(#6066 · 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데») ─────────────
   //   12-07 흐름: 앱 받기 → [다운로드 중] 라이블리 소개 → 이어서 하기. [앱 받기] 를 눌러 받는 화면에 처음 들어설 때 한 번, 아직 끝까지 넘기지
-  //   않은 사람에게만 띄운다. 카드가 받는 화면을 가리니 «받은 파일을 열어 설치» 는 카드 아래 한 줄이 말한다(introLine — 1/4 앱 설치).
+  //   않은 사람에게만 띄운다. 카드가 받는 화면을 가리니 «받은 파일을 열어 설치» 는 카드 아래 한 줄이 말한다(introLine — 앱 설치 · …).
   //   ★ (#6152) 앱이 열리면 웹의 카드는 표식 없이 걷히고(o.intro.close), 앱이 보던 장부터 잇는다 — 앱은 2/4~4/4 준비를 같은 줄에 센다.
   //   카드가 떠 있는 동안 이 화면은 초점 · Tab 을 가져가지 않는다(뒤에서 설치 안내로 넘어가도). 걷히면 받기가 끝났거나 끝을 모를 때 설치 안내로 간다.
   let introPhase: 'idle' | 'asking' | 'open' | 'done' = 'idle';
@@ -416,9 +468,19 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   //  걸음을 옮기면 «앱이 열렸나» 를 보던 것도 그만 본다(옮긴 뒤에 «열리지 않았나요» 가 뒤늦게 뜨지 않게) — 열렸다면 문 상태 읽기가 알아챈다.
   const go = (next: GateStep): void => { tryOff?.(); trying = false; launchMiss = false; step = next; void saveGate(step, up); paint(); };
 
+  /**
+   * 초대 — 한 줄 칸에 주소를 적고 Enter(또는 쉼표 · 띄어쓰기)를 누르면 칩 하나가 된다(#6173 2026-12-13 공동창업자
+   *  «여러 명 초대할 때 어떻게 써야 하는지 — 너무 넓고 광활한 텍스트 입력칸이라 감이 안 옴»). 여러 주소를 붙여 넣으면 한꺼번에 칩이 된다.
+   *  칩은 그 자리에서 판정한다(lib addInviteChips — 모양 아님 · 내 주소). 보내는 요청과 몸통은 종전 그대로다(주소마다 한 번).
+   */
   function paintInvite(): HTMLElement[] {
     const ws = o.gate.workspace;
-    const box = el('textarea', { class: 'apg-emails', rows: '3', placeholder: 'name@company.com, name2@company.com', 'aria-label': '초대할 이메일 주소' }) as HTMLTextAreaElement;
+    const mine = (state.me as { email?: string } | null)?.email;
+    let chips: InviteChip[] = [];
+    const input = el('input', { class: 'apg-chip-in', type: 'text', inputmode: 'email', autocomplete: 'off', spellcheck: 'false', 'aria-label': AG_COPY.inviteInputLabel, 'data-autofocus': '' }) as HTMLInputElement;
+    const list = el('ul', { class: 'apg-chip-list', 'aria-label': AG_COPY.inviteListLabel }) as HTMLElement;
+    const field = el('div', { class: 'apg-chips' }, list, input) as HTMLElement;
+    const hint = el('p', { class: 'apg-hint', text: AG_COPY.inviteHint }) as HTMLElement;
     const note = el('p', { class: 'apg-note', 'aria-live': 'polite' }) as HTMLElement;
     const sent = el('ul', { class: 'apg-sent' }) as HTMLElement;
     const send = el('button', { class: 'btn btn-primary', type: 'button', text: AG_COPY.inviteGo }) as HTMLButtonElement;
@@ -426,13 +488,52 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     //  보낸 뒤에는 [다음] 이 주 단추가 되어 오른쪽에 선다(주 단추는 늘 오른쪽).
     const acts = el('div', { class: 'apg-acts' }, skip, send) as HTMLElement;
     let sentAny = false; let confirmed = false;
+    /** 칩 줄 아래 한 줄 — 빨간 칩(모양 아님)이 있으면 그 주소를, 내 주소가 섞였으면 그 말을. 없으면 비운다. */
+    const judge = (): void => {
+      const bad = chips.filter((c) => c.kind === 'bad').map((c) => c.email);
+      note.textContent = bad.length ? AG_COPY.inviteBad(bad) : chips.some((c) => c.kind === 'self') ? AG_COPY.inviteSelf : '';
+    };
+    const drawChips = (): void => {
+      list.replaceChildren(...chips.map((c) => el('li', { class: 'apg-chip' + (c.kind === 'bad' ? ' apg-chip-bad' : c.kind === 'self' ? ' apg-chip-self' : ''), 'data-kind': c.kind,
+        ...(c.kind === 'bad' ? { title: AG_COPY.inviteChipBad } : c.kind === 'self' ? { title: AG_COPY.inviteChipSelf } : {}) },
+        el('span', { class: 'apg-chip-t', text: c.email }),
+        el('button', { class: 'apg-chip-x', type: 'button', 'aria-label': AG_COPY.inviteRemove(c.email), text: '×', onclick: (e: Event) => {
+          e.stopPropagation();
+          chips = chips.filter((x) => x.email !== c.email); drawChips(); judge(); input.focus();
+        } }))));
+      input.placeholder = chips.length ? AG_COPY.inviteMore : 'name@company.com';
+    };
+    /** 칸의 글을 칩으로 — final 이면 남은 글까지(Enter · 칸을 떠남 · 붙여 넣기 · 보내기), 아니면 나누는 글자 앞까지만. */
+    const commit = (final: boolean, text = input.value): void => {
+      const { done, rest } = splitInviteDraft(text, final);
+      input.value = rest;
+      if (!done.length) return;
+      chips = addInviteChips(chips, done, mine);
+      drawChips(); judge();
+    };
+    input.addEventListener('input', () => { if (/[\s,;]/.test(input.value)) commit(false); });
+    input.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.isComposing) return;   // 한글 조합 중의 Enter 는 글자를 끝낼 뿐이다
+      if (e.key === 'Enter') { e.preventDefault(); commit(true); return; }
+      if (e.key === 'Backspace' && !input.value && chips.length) { e.preventDefault(); chips = chips.slice(0, -1); drawChips(); judge(); }
+    });
+    input.addEventListener('paste', (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text') ?? '';
+      if (!/[\s,;]/.test(text.trim())) return;   // 주소 하나면 칸에 그대로 붙인다(사람이 Enter 로 마저 넣는다)
+      e.preventDefault();
+      commit(true, input.value + ' ' + text);
+    });
+    input.addEventListener('blur', () => commit(true));
+    field.addEventListener('mousedown', (e: MouseEvent) => { if (e.target === field || e.target === list) { e.preventDefault(); input.focus(); } });
+    drawChips();
     skip.onclick = () => go(nextGateStep('invite'));
     send.onclick = async () => {
-      const p = parseInviteEmails(box.value, (state.me as { email?: string } | null)?.email);
-      if (p.bad.length) { note.textContent = '이메일 형식이 아닙니다: ' + p.bad.join(', '); return; }
-      if (p.self && !p.ok.length) { note.textContent = '내 주소는 초대할 수 없습니다.'; return; }
-      if (!p.ok.length) { note.textContent = '이메일을 입력하세요.'; box.focus(); return; }
-      if (!ws) { note.textContent = '워크스페이스 정보를 읽지 못했습니다. 건너뛰고 나중에 초대하세요.'; return; }
+      commit(true);
+      const p = parseInviteEmails(chips.map((c) => c.email).join(' '), mine);
+      if (p.bad.length) { note.textContent = AG_COPY.inviteBad(p.bad); return; }
+      if (p.self && !p.ok.length) { note.textContent = AG_COPY.inviteSelf; return; }
+      if (!p.ok.length) { note.textContent = AG_COPY.inviteEmpty; input.focus(); return; }
+      if (!ws) { note.textContent = AG_COPY.inviteNoWs; return; }
       //  개인 → 팀은 되돌릴 수 없다 — 첫 초대 한 번만 확인한다(구성원 창 ws-people.ts 의 확인과 같은 글 · 원준 2026-09-09).
       if (!confirmed) {
         const kind = await api('/api/ui/me/workspaces/people?slug=' + encodeURIComponent(ws.id)).then((d: any) => d?.kind_effective).catch(() => null);
@@ -448,7 +549,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
         }
         confirmed = true;
       }
-      send.disabled = true; skip.disabled = true; note.textContent = '보내는 중…';
+      send.disabled = true; skip.disabled = true; note.textContent = AG_COPY.inviteSending;
       const failed: string[] = [];
       for (const email of p.ok) {
         try {
@@ -461,10 +562,11 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
         } catch (e: any) { failed.push(`${email} — ${e?.message || e}`); }
       }
       send.disabled = false; skip.disabled = false;
-      if (sentAny) { box.value = failed.length ? p.ok.filter((m) => failed.some((f) => f.startsWith(m + ' '))).join(', ') : ''; skip.textContent = AG_COPY.inviteNext; skip.className = 'btn btn-primary'; send.className = 'btn btn-ghost'; acts.appendChild(skip); }
-      note.textContent = failed.length ? '보내지 못했습니다: ' + failed.join(' · ') : '';
+      //  보낸 칩은 걷고 못 보낸 칩만 남긴다(다시 보낼 수 있게). 내 주소 칩도 걷는다 — 보내지 않는다고 이미 말했다.
+      if (sentAny) { chips = chips.filter((c) => c.kind === 'ok' && failed.some((f) => f.startsWith(c.email + ' '))); drawChips(); skip.textContent = AG_COPY.inviteNext; skip.className = 'btn btn-primary'; send.className = 'btn btn-ghost'; acts.appendChild(skip); }
+      note.textContent = failed.length ? AG_COPY.inviteFailed(failed) : '';
     };
-    return [tile(), title(AG_COPY.inviteTitle), line('apg-body', AG_COPY.inviteBody), box, note, sent, acts];
+    return [tile(), title(AG_COPY.inviteTitle), line('apg-body', AG_COPY.inviteBody), field, hint, note, sent, acts];
   }
 
 
@@ -472,7 +574,8 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const os = desktopOs();
     const can = os === 'mac' || os === 'win';
     const get = el('button', { class: 'btn btn-primary apg-get', type: 'button', text: can ? AG_COPY.getGo : AG_COPY.getGoOther, 'data-act': 'get' }) as HTMLButtonElement;
-    get.onclick = () => { startDownload(); go(nextGateStep('get')); };
+    //  윈도우(도우미)는 받는 중 고리를 거치지 않고 곧장 설치 안내(«다운로드 완료» 그림)로 — lib afterGetStep(#6173).
+    get.onclick = () => { startDownload(); go(afterGetStep(way)); };
     const say = can ? line('apg-body', el('b', { text: AG_COPY.getGo }), AG_COPY.getTail) : line('apg-body', AG_COPY.getNoDevice);
     //  이미 설치한 사람은 받지 않고 곧장 연다 · 앱을 못 쓰는 자리에서는 브라우저로 — 여는 주소가 없으면 그 링크는 없다.
     const web = link(AG_COPY.getWeb, 'web', useWeb);
@@ -622,6 +725,30 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
         sv('rect', { class: 'apg-art-app', x: '132', y: '93', width: '36', height: '36', rx: '9' }), sv('circle', { class: 'apg-art-ring apg-art-ring-s', cx: '150', cy: '111', r: '8.5' }),
         t(182, 107, 'apg-art-name', 'Lively-Setup.exe'), t(182, 127, 'apg-art-open', '파일 열기'))) as HTMLElement;
   }
+  /**
+   * 윈도우의 «설치 도우미» 그림(#6173) — 받은 Lively-Setup 파일을 열면 뜨는 작은 창(desktop/installer-helper/Program.cs SetupForm)을 그대로 닮게:
+   *  창 제목 «라이블리 설치» · 굵은 머리 «라이블리를 설치하고 있어요» · 상태 줄(받는 양) · 진행 막대 · [취소].
+   *  받는 양은 그 창이 보이는 꼴(MB 는 1024² 로 센다 — Messages.Megabytes)로, 2026-12 설치 파일 108,340,904바이트 = 103MB 기준이다.
+   *  판 번호는 붙이지 않는다(그 창에는 «최신 버전(0.1.448)» 처럼 판이 보이지만 그림은 판마다 바꾸지 않는다).
+   */
+  function helperArt(): HTMLElement {
+    const t = (x: number, y: number, cls: string, text: string, anchor = 'start'): SVGElement => { const n = sv('text', { x: String(x), y: String(y), class: cls, 'text-anchor': anchor }) as SVGElement; n.textContent = text; return n; };
+    return el('div', { class: 'apg-art', 'data-art': 'helper', role: 'img', 'aria-label': '설치 도우미 창이 앱 설치 파일(약 100MB)을 받고 있는 모습' },
+      sv('svg', { viewBox: '0 0 360 132', 'aria-hidden': 'true' },
+        //  창 — 몸은 흰 바탕, 제목 줄(위 32px)은 옅은 바탕
+        sv('rect', { class: 'apg-art-pop', x: '0.5', y: '0.5', width: '359', height: '131', rx: '10' }),
+        sv('path', { class: 'apg-art-win', d: 'M0.5 31.5V10.5a10 10 0 0 1 10-10h339a10 10 0 0 1 10 10v21z' }),
+        //  창 제목 줄 — 왼쪽에 작은 앱 아이콘과 제목, 오른쪽 끝에 닫기(×)
+        sv('rect', { class: 'apg-art-app', x: '12', y: '9', width: '14', height: '14', rx: '4' }), sv('circle', { class: 'apg-art-ring apg-art-ring-xs', cx: '19', cy: '16', r: '3.3' }),
+        t(34, 20, 'apg-art-cap', '라이블리 설치'),
+        sv('path', { class: 'apg-art-x', d: 'M338 12l8 8M346 12l-8 8' }),
+        t(18, 56, 'apg-art-head', '라이블리를 설치하고 있어요'),
+        t(18, 76, 'apg-art-stat', '설치 파일을 받고 있어요. 45% (46MB / 103MB)'),
+        sv('rect', { class: 'apg-art-track', x: '18', y: '86', width: '324', height: '8', rx: '4' }),
+        sv('rect', { class: 'apg-art-fill', x: '18', y: '86', width: '146', height: '8', rx: '4' }),
+        sv('rect', { class: 'apg-art-btn', x: '286.5', y: '104.5', width: '56', height: '20', rx: '5' }),
+        t(314.5, 118, 'apg-art-btnt', '취소', 'middle'))) as HTMLElement;
+  }
   /** 다 받았다는 표시 — 초록 동그라미 속 체크. */
   const doneMark = (): HTMLElement => el('div', { class: 'apg-done-mark', 'aria-hidden': 'true' },
     sv('svg', { viewBox: '0 0 24 24' }, sv('path', { d: 'M6.5 12.5l3.8 3.8 7.2-8' }))) as HTMLElement;
@@ -638,14 +765,16 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const os = desktopOs();
     const done = installDone(os);
     const art = installArt(os);
+    //  걸음마다 그 걸음의 그림(윈도우 — 1 다운로드 목록 · 2 설치 도우미 창, #6173). 그림은 글 칸 아래에 선다.
+    const stepArt = (i: number): HTMLElement | null => { const a = installStepArt(os, i); return a === 'dl' ? dlArt() : a === 'helper' ? helperArt() : null; };
     const list = el('ol', { class: 'apg-next' }, ...installSteps(os).map((x, i) =>
-      el('li', {}, el('span', { class: 'apg-next-n', 'aria-hidden': 'true', text: String(i + 1) }), el('span', { class: 'apg-next-t', text: x.t })))) as HTMLElement;
+      el('li', {}, el('span', { class: 'apg-next-n', 'aria-hidden': 'true', text: String(i + 1) }), el('span', { class: 'apg-next-t', text: x.t }), stepArt(i)))) as HTMLElement;
     const open = el('button', { class: 'btn btn-ghost', type: 'button', text: trying ? AG_COPY.launching : AG_COPY.installOpen, 'data-act': 'open', onclick: () => launch() }) as HTMLButtonElement;
     open.disabled = !canLaunch() || trying;
-    const again = link(AG_COPY.installAgain, 'again', () => { startDownload(); go('recv'); });
+    const again = link(AG_COPY.installAgain, 'again', () => { startDownload(); go(afterGetStep(way)); });
     const head = title(done ? AG_COPY.installDoneTitle : AG_COPY.installTitle);
     head.tabIndex = -1; head.dataset.focus = '';
-    return [done ? doneMark() : null, head, art === 'dmg' ? dmgArt() : art === 'dl' ? dlArt() : null, list,
+    return [done ? doneMark() : null, head, art === 'dmg' ? dmgArt() : null, list,
       el('div', { class: 'apg-acts' }, open) as HTMLElement, missLine(), line('apg-sub', AG_COPY.installLost, again)].filter(Boolean) as HTMLElement[];
   }
 
@@ -701,12 +830,14 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     //   설치 안내는 주 단추가 없다 — 초점을 받을 자리(제목)에 data-focus 를 단다. 소개 카드가 떠 있으면 초점은 카드의 것이다.
     //   그것도 없으면(받는 중 — 두 단추가 다 보조다) 제목 — 소개 카드가 걷힌 뒤 초점이 갈 곳 없이 몸으로 빠지지 않게.
     if (introPhase === 'open') return;
-    let target = (card.querySelector('.btn-primary:not([disabled])') ?? card.querySelector('[data-focus]:not([disabled])') ?? card.querySelector('.apg-a:not([disabled])')) as HTMLElement | null;
+    //   초대는 주소 칸이 먼저다(#6173) — 적을 곳에 커서가 있어야 «어디에 쓰지» 를 묻지 않는다.
+    let target = (card.querySelector('[data-autofocus]') ?? card.querySelector('.btn-primary:not([disabled])') ?? card.querySelector('[data-focus]:not([disabled])') ?? card.querySelector('.apg-a:not([disabled])')) as HTMLElement | null;
     if (!target) { target = card.querySelector<HTMLElement>('.apg-title'); if (target) { target.tabIndex = -1; target.dataset.focus = ''; } }
     target?.focus({ preventScroll: true });
   }
   //  받는 중인데 이 탭이 시작한 받기가 없다(다른 탭 · 새 창에서 이어 열었다) — 받은 양을 알 길이 없으니 설치 안내부터 선다.
-  if (step === 'recv' && !dl) step = 'install';
+  //   윈도우는 받는 중 장면이 없다(#6173 — 도우미는 누르는 순간 받아진다) — 옛 자리 · 새로고침이어도 설치 안내에 선다.
+  if (step === 'recv' && (!dl || afterGetStep(way) !== 'recv')) step = 'install';
   paint();
 
   //  앱으로 한 번 들어오면 계정 서버가 문을 닫는다 — 그걸 보고 «앱에서 열렸습니다» 로 바뀐다(브라우저를 새로 고치지 않아도).
