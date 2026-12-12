@@ -279,11 +279,30 @@ async function startSlackConsent(memberId: string, serverName: string, srv: { au
   }
   return { authorized: false, state, authorizationUrl: buildSlackAuthorizeUrl({ clientId: client.client_id, redirectUri: redirectUrl, state }) };
 }
+/**
+ * (#5999 · 2026-12-12 상민 «기본 범위로 바로 수집 켜기로 가») 사람이 앱 연결을 **허용해서 토큰이 저장된 직후** 한 번 불리는 고리.
+ *  전달 계층(capabilities/connect-autostart.ts)이 받아 그 사람의 수집을 기본 범위로 켠다 — 사람은 로그인만 하고 끝난다.
+ *  ⚠ 토큰 **갱신**(refresh) 경로에서는 부르지 않는다 — 사람이 꺼 둔 수집을 갱신이 되살리면 안 된다. 사람의 허용이 끝난 두 길
+ *   (직결 콜백 · 매니지드 중계 완료)에서만 부른다.
+ *  ⚠ 저장을 막지 않는다 — 고리가 던져도 연결은 이미 저장됐고, 화면의 토글로 켤 수 있다(노션 · 아웃룩 고리와 같은 규약).
+ *  방향을 뒤집어 고리로 받는 이유: 저장은 자격 계층, «그래서 수집을 켠다» 는 전달 계층이라 직접 부르면 순환 import 가 된다.
+ */
+export type ConnectedApp = "slack" | "linear" | "github" | "google" | "outlook";
+export type AppConnectedHook = (app: ConnectedApp, memberId: string) => Promise<void>;
+let appConnectedHook: AppConnectedHook | null = null;
+export function onAppConnected(fn: AppConnectedHook | null): void { appConnectedHook = fn; }
+async function fireAppConnected(app: ConnectedApp, memberId: string): Promise<void> {
+  if (!appConnectedHook) return;
+  await appConnectedHook(app, memberId).catch((e) =>
+    logger.warn({ err: (e as Error)?.message, app, member: memberId }, "연결 뒤 기본 수집 켜기 실패 — 연결은 저장됐습니다(화면의 토글로 켤 수 있습니다)"));
+}
+
 // 설치 결과 → 금고. 유저 토큰 → 그 사람의 금고(A/B 어댑터가 읽는 슬롯). 봇 토큰 → 조직 슬롯(수집기 봇 모드가 읽는다, team_id 로 구분).
 async function saveSlackInstall(p: StatePayload, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
   const slots = slackInstallToSlots(install);
   await setMemberSecret(memberOwner(p.m), authKind, p.k, { secret: slots.user.secret, meta: slots.user.meta }, actor ?? "oauth");
   if (slots.bot) await setMemberSecret(GATEWAY_OWNER, SLACK_BOT_KIND, slots.bot.scopeKey, { secret: slots.bot.secret, meta: slots.bot.meta }, actor ?? "oauth");
+  await fireAppConnected("slack", p.m);   // 직결 콜백 · 중계 완료 둘 다 이 함수로 온다(갱신 경로 없음)
 }
 async function finishSlackConsent(p: StatePayload, srv: { authKind: string }, code: string, redirectUrl: string, actor?: string): Promise<void> {
   const client = await loadOAuthClient(srv.authKind);
@@ -392,6 +411,7 @@ async function finishGithubAppConsent(p: StatePayload, code: string, installatio
   await setMemberSecret(memberOwner(p.m), "github_pat", "",
     { secret: encodeTokenBlob(bundle), meta: tokenMeta(bundle) }, actor ?? "oauth");
   if (installationId) await saveGithubInstallation(installationId, p.m, actor);
+  await fireAppConnected("github", p.m);
 }
 
 // ── 노션 공개 통합 직결(#1881 N2) — org_mcp_server 행이 아니라 예약 서버명(notion-public)으로 콜백을 라우팅한다.
@@ -555,6 +575,7 @@ async function finishGoogleConsent(p: StatePayload, code: string, actor?: string
   });
   // 최초 동의는 refresh_token 을 주지만, 구글이 생략하는 경로가 있어 병합을 항상 거친다(google-oauth.ts ★).
   await saveGoogleInstall(p.m, mergeGoogleTokens(await loadGoogleInstall(p.m), install), actor);
+  await fireAppConnected("google", p.m);   // saveGoogleInstall 은 갱신도 지나가므로 거기서 부르지 않는다
 }
 /**
  * 릴레이 완료(#1881 G4) — CP 가 구글과 교환한 토큰 응답 원문을 들고 온다. state 는 이 게이트웨이가 서명한 것이라
@@ -565,6 +586,7 @@ export async function completeGoogleInstall(stateToken: string, tokenResponse: u
   if (!isGoogleServer(p.s)) throw new Error("이 state 는 구글 연결이 아닙니다");
   const merged = mergeGoogleTokens(await loadGoogleInstall(p.m), parseGoogleTokenResponse(tokenResponse));
   await saveGoogleInstall(p.m, merged, actor);
+  await fireAppConnected("google", p.m);
   return { ok: true, memberId: p.m, email: merged.email };
 }
 /**
@@ -612,6 +634,7 @@ export async function startLinearAppConsent(memberId: string): Promise<ConsentSt
 }
 async function saveLinearAppInstall(memberId: string, tokens: OAuthTokens, actor?: string): Promise<void> {
   await setMemberSecret(memberOwner(memberId), LINEAR_APP_KIND, "", { secret: encodeTokenBlob(tokens), meta: tokenMeta(tokens) }, actor ?? "oauth");
+  await fireAppConnected("linear", memberId);   // 직결 콜백 · 중계 완료 둘 다 이 함수로 온다(갱신 경로 없음)
 }
 async function finishLinearAppConsent(p: StatePayload, code: string, actor?: string): Promise<void> {
   const client = await loadOAuthClient(LINEAR_APP_KIND);
@@ -710,6 +733,7 @@ async function saveMicrosoftInstall(memberId: string, next: MicrosoftInstall, ac
     await microsoftInstalledHook(memberId).catch((e) =>
       logger.warn({ err: (e as Error)?.message }, "Outlook 연결 후 도구 준비 실패 — 연결은 저장됐습니다"));
   }
+  await fireAppConnected("outlook", memberId);
   return merged;
 }
 async function finishMicrosoftConsent(p: StatePayload, code: string, actor?: string): Promise<void> {
@@ -758,6 +782,7 @@ export async function completeGithubAppInstall(
   const inst = String(installationId ?? "").trim();
   if (inst) await saveGithubInstallation(inst, p.m, actor ?? "cp-relay");
   if (!token && !inst) throw new Error("토큰도 설치 id 도 없습니다 — 저장할 것이 없습니다");
+  await fireAppConnected("github", p.m);
   return { ok: true, memberId: p.m, saved: { token, installation: !!inst } };
 }
 

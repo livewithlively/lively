@@ -27,7 +27,7 @@ import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WORK_ROOTS_HEADER } from "./work-roots-header.mjs";
-import { addWindowsUserPath, entrypointHostEffects, hostEffectsAllowed } from "./host-effects.mjs";
+import { addWindowsUserPath, entrypointHostEffects, hostEffectsAllowed, userPathSkippedForRedirectedHome } from "./host-effects.mjs";
 import { HOOK_SCRIPTS, LIB_FILES } from "./kit-manifest.mjs";
 
 const hostEffects = entrypointHostEffects();
@@ -350,6 +350,8 @@ function wireCliPath() {
   if (WIN) {
     // Windows 는 rc 가 없다 — User PATH(레지스트리)에 넣는다. 영속 호스트 효과는 명시 capability가 있어야 한다.
     const binDir = join(LIVELY, "bin");
+    //  #6074 — 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않는다(bootstrap.ps1 [3] 과 같은 규칙 · host-effects.mjs).
+    if (userPathSkippedForRedirectedHome()) { console.log("  · User PATH 변경 생략(홈을 돌린 설치 — LIVELY_HOME)"); return; }
     const r = addWindowsUserPath(binDir, { allowed: hostEffectsAllowed({ args }) });
     if (r.status === "changed") console.log("  ✓ User PATH 에 ~/.lively/bin 추가(새 창부터 적용)");
     else if (r.status === "unchanged") console.log("  · User PATH 에 ~/.lively/bin 이미 있음");
@@ -420,6 +422,10 @@ function installCli() {
   //  ⚠ 빠지면 `lively reclaim` 만 ERR_MODULE_NOT_FOUND 로 못 뜬다(dynamic import 라 다른 명령은 정상).
   const reclaimCore = cloneAbs(join("cli", "workspace-reclaim-core.mjs"));
   if (existsSync(reclaimCore)) { copyFileSync(reclaimCore, join(lib, "workspace-reclaim-core.mjs")); chmodSync(join(lib, "workspace-reclaim-core.mjs"), 0o755); }
+  // 노드 작업 러너 코어(#6097) — lively.mjs(`lively node-action`)가 dynamic import 한다. 노드 에이전트가 `--list` 로 이 PC 가 아는 작업을
+  //  묻고(caps 선언) 저장소 자동 정리를 이걸로 돌린다. ⚠ 빠지면 그 노드는 «작업 모름» 이 되어 자동 정리가 영영 안 깔린다.
+  const nodeActionCore = cloneAbs(join("cli", "node-action-core.mjs"));
+  if (existsSync(nodeActionCore)) { copyFileSync(nodeActionCore, join(lib, "node-action-core.mjs")); chmodSync(join(lib, "node-action-core.mjs"), 0o755); }
   // 서브커맨드 모듈(#1313 R52) — lively.mjs 가 `node`·`delegate`·`resume/backfill/share` 에서 dynamic import 한다.
   //  ⚠ 이게 빠지면 그 서브커맨드만 ERR_MODULE_NOT_FOUND 로 못 뜬다(다른 명령은 정상 — 부트스트랩 경로가
   //   lively.mjs 단독이라 설치 이전 표면은 애초에 이 파일들을 안 쓴다). 구버전 번들엔 없으면 조용히 스킵.
@@ -736,10 +742,13 @@ function codexAutoApproveLines(includeLocal = true) {
 //   · LIVELY_SESSION_ID — 어느 세션에서 온 요청인가(x-lively-session) · 세션 신원 파일을 찾는 열쇠
 //   · LIVELY_MCP_TOKEN — 세션을 연 사람 앞으로 발급된 MCP 신원
 //   · LIVELY_MODE — 읽기전용/인코그니토(x-lively-mode) · LIVELY_HOME·LIVELY_APP_ID — 앱 세션의 제 자리
+//   · LIVELY_SESSION_KIND — 세션 종류(#6123). 사람 세션 안에서 AI 가 띄운 `codex exec`(안쪽 실행)인지 프록시가 가리려면
+//     «사람 세션인가» 를 알아야 한다(hooks/nested-run.mjs — 위탁·상시·앱 세션은 본 AI 자체가 `codex exec` 라 가리면 안 된다).
+//     빠지면 프록시는 늘 «사람 세션 아님» 으로 읽어 x-lively-nested 를 못 싣는다 — 박스 안의 `codex exec` 가 박스 이름을 바꾸는 길이 남는다.
 //   ⚠ LIVELY_TOKEN 은 넘기지 않는다 — pane 의 그 값은 훅 토큰(세션 최소권한)이라 MCP 가 집으면 권한이 틀린다(lively-mcp-local 머리말).
 //   ⚠ codex 의 공용 백그라운드 서버(app-server)가 띄운 MCP 는 세션의 자식이 아니라 이 길로도 세션 환경이 닿지 않는다 —
 //     그쪽은 남은 구멍이다(세션마다 도는 TUI 의 MCP 는 닿는다).
-const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID"];
+const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND"];
 const codexEnvVarsLine = () => `env_vars = ${JSON.stringify(CODEX_MCP_ENV_VARS)}`;
 
 function codexLivelyServerLines(mcpUrl) {

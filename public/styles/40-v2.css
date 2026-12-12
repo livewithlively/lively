@@ -1056,6 +1056,15 @@ input.v2-dest-in { height: auto; border: 0; outline: 0; background: transparent;
 .cn-rt-more { margin-top: 10px; }
 .cn-rt-more > summary { cursor: pointer; font-size: 13px; font-weight: 650; color: var(--ink-sub); }
 .cn-rt-more > summary:hover { color: var(--ink); }
+/* (#5999 결정 4) 상세는 «연결 → 켜고 끄기» 둘만 펼쳐 둔다. 나머지는 «더 보기» 아래에 접는다. */
+.cn-actlist > details.cn-rt-more { margin: 2px 0 10px 44px; }
+.cn-actlist > details.cn-rt-more > .cn-collect-body { margin-top: 10px; }
+.cn-act-tx > details.cn-rt-more { margin-top: 8px; }
+.cn-more { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line); }
+.cn-more[open] > summary { margin-bottom: 12px; }
+.cn-more-part { margin: 0 0 18px; }
+.cn-more-h { display: block; margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--ink-sub); }
+@media (max-width: 640px) { .cn-actlist > details.cn-rt-more { margin-left: 0; } }
 .cn-rt-ask { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink-sub); line-height: 1.6; }
 .cn-rt-sub { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .cn-rt-sub > b { font-size: 12.5px; font-weight: 700; color: var(--ink-sub); }
@@ -3692,3 +3701,8 @@ html.v2-pv-on { --v2-pv-h: calc(34px + env(safe-area-inset-top, 0px)); }
   .v2-home-app-ico { transition: none; }
   .btn:active, .v2-launch-gear:active, .v2-launch-att:active, .v2-home-apps-all:active, .v2-home-app:active .v2-home-app-ico { transform: none; }
 }
+/* (#5999) 코드 저장소 · 데이터베이스 상세 — «AI가 대신 연결» 한 줄(맡길 길이 있을 때만 선다). */
+.cn-aibar { display: flex; align-items: center; gap: 16px; margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.cn-aibar-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cn-aibar-t b { font-size: 14px; font-weight: 650; color: var(--ink); }
+.cn-aibar-t span { font-size: 13px; line-height: 1.5; color: var(--ink-sub); }

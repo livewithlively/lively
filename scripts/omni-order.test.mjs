@@ -22,7 +22,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.OMNI_ORDER_SRC || path.join(root, "web/lib/omni-order.ts");
 const out = mkdtempSync(path.join(tmpdir(), "omni-order-"));
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--rootDir", path.dirname(SRC), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },
 );

@@ -33,7 +33,7 @@ const show = (v) => JSON.stringify(v);
 // ── 규칙 모듈을 따로 컴파일해 값으로 잰다 ──────────────────────────────────────
 const tmp = mkdtempSync(path.join(tmpdir(), "tab-landing-"));
 try {
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/tab-landing.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { pickLanding, nextStamp, keepRecent, planRestore, seenValue } = await import(path.join(tmp, "tab-landing.js"));

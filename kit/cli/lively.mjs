@@ -1866,19 +1866,22 @@ const loginEscapeToken = ({ flagToken = "", envToken = "", fileToken = "", isInt
 //  ⚠ 한계는 그대로다 — global 은 **새 pane** 에만 물려진다. 이미 떠 있는 pane 과 그 안의 MCP·codex 는
 //   자기가 물려받은 env 를 계속 쓴다(그래서 아래 '이 셸은 못 고친다' 경고는 남는다).
 //
-//  ★ 안전선 셋 — 이 함수는 **이미 있는 값을 고치기만** 한다.
+//  ★ 안전선 넷 — 이 함수는 **이미 있는 값을 고치기만** 한다.
 //   ① 매니지드 박스 pane(LIVELY_SESSION_ID=box-*)에선 **아무것도 안 한다**. 그 tmux 서버는 멤버들이
 //      공유하고, 신원은 sessions.ts 가 pane 마다 세션스코프 `-e` 로 심는 게 정본이다(global 은 세션 간
 //      누수라고 거기 명시돼 있다) — 여기서 global 에 쓰면 로그인한 사람 토큰이 남의 새 pane 에 샌다.
 //   ② tmux 서버가 안 떠 있으면 건드리지 않는다(없는 서버를 새로 띄우지 않는다).
 //   ③ **전역에 그 변수가 이미 있을 때만** 덮는다. 없던 변수를 새로 심지 않는다 — 설치기가 심어 둔 값을
 //      최신으로 되돌리는 '수리'이지, 노출면을 넓히는 게 아니다.
-//  판정은 순수 함수로 떼어 둔다 — 위 안전선 셋이 이 함수의 전부라서, 부수효과 없이 표로 검증할 수 있어야 한다.
+//   ④ **홈을 돌린 실행(LIVELY_HOME)에선 아무것도 안 한다**(#6074). 그 로그인은 이 컴퓨터의 진짜 `~/.lively` 가 아니라 따로 둔
+//      홈의 신원이다(시험용 데스크톱 앱 · 샌드박스) — tmux 서버는 홈을 따라 갈리지 않으므로, 덮으면 운영 세션의 새 창이 그 서버로 붙는다.
+//  판정은 순수 함수로 떼어 둔다 — 위 안전선 넷이 이 함수의 전부라서, 부수효과 없이 표로 검증할 수 있어야 한다.
 //   showOutput = `tmux show-environment -g` 의 stdout(서버가 없으면 호출자가 아예 안 부른다).
 //   돌려주는 값 = 실제로 칠 [이름, 값] 목록(빈 배열이면 아무것도 안 친다).
-export function planTmuxGlobalEnvFix({ showOutput = "", gw, tok, sessionId = "", normalizeGw = (u) => u } = {}) {
+export function planTmuxGlobalEnvFix({ showOutput = "", gw, tok, sessionId = "", normalizeGw = (u) => u, homeRedirected = false } = {}) {
   if (!gw || !tok) return [];
   if (/^box-/.test(String(sessionId || ""))) return [];                    // 안전선 ①
+  if (homeRedirected) return [];                                           // 안전선 ④
   const seen = new Map();
   for (const line of String(showOutput).split("\n")) {
     const i = line.indexOf("=");
@@ -1936,6 +1939,7 @@ function syncTmuxGlobalEnv(gw, tok) {
       const plan = planTmuxGlobalEnvFix({
         showOutput: cur.out, gw, tok,
         sessionId: process.env.LIVELY_SESSION_ID, normalizeGw: normGw,
+        homeRedirected: !!process.env.LIVELY_HOME,
       });
       for (const [name, want] of plan) {
         const r = run(bin, [...flags, "set-environment", "-g", name, want], { quiet: true, allowFail: true });
@@ -3564,6 +3568,116 @@ async function reclaimEvict({ core, ops, o, roots, activeSessionDirs }) {
   say("\n" + bold(o.apply ? `되찾은 공간 ${mb(freed)}` : `축출 대상 ${mb(ev.pickedBytes)}`) + (o.apply ? "" : dim("  · 실제로 지우려면 --apply")));
 }
 
+// node-action — 노드 에이전트가 띄우는 **등록 작업** 러너(#6097). 사람이 직접 부를 일은 드물다 — `--list --json` 으로 이 kit 이
+//  아는 작업을 본다(노드 에이전트가 그 목록으로 caps 를 선언한다). 규칙은 node-action-core.mjs 머리말이 정본이다.
+//  출력은 JSON 줄뿐이다 — 진행(progress) 줄과 마지막 결과(result) 줄, **수치만**(경로·이름은 회차 폴더에만 남긴다).
+async function cmdNodeAction(rest) {
+  const nac = await import(new URL("./node-action-core.mjs", import.meta.url));
+  const emit = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+  //  윈도우는 노드 작업을 내세우지 않는다 — 작업 중 판정(tmux · lsof)을 할 수 없어 지우기가 안전하지 않다. 목록이 비면 노드 에이전트가
+  //   능력을 선언하지 않고, 게이트웨이는 그 노드에 노드 작업을 보내지 않는다(기본 켬도 안 깔린다).
+  if (rest.includes("--list")) { emit({ actions: WIN ? [] : nac.NODE_ACTIONS, contract: nac.NODE_ACTION_CONTRACT }); return; }
+  const bad = (outcome) => { emit({ type: "result", v: nac.NODE_ACTION_CONTRACT, ok: false, outcome }); process.exitCode = 2; };
+  if (WIN) return bad("unsupported_platform");
+  const key = rest.find((t) => !t.startsWith("--") && rest[rest.indexOf(t) - 1] !== "--params");
+  const pIdx = rest.indexOf("--params");
+  const paramsFile = pIdx >= 0 ? rest[pIdx + 1] : null;
+  const known = nac.NODE_ACTIONS.find((a) => a.key === key);
+  if (!known) return bad("unknown_action");
+  if (!paramsFile) return bad("bad_args");
+  let params = null;
+  try { params = JSON.parse(readFileSync(paramsFile, "utf8")); } catch { params = null; }
+  if (!params || !known.versions.includes(Number(params.v))) return bad("bad_params");
+
+  const { statfs } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const runDir = dirname(resolve(paramsFile));
+  const runsRoot = dirname(runDir);
+  const taskId = Number(runDir.split(sep).pop()) || 0;
+  //  루트는 **이 노드가 정한다** — 게이트웨이가 준 경로를 믿지 않는다(경로 탈출로 루트 밖을 지울 수 있다).
+  let base = process.env.LIVELY_NODE_SHARED_ROOT || join(HOME, "workspace");
+  try { base = realpathSync(base); } catch { /* 없으면 그대로 — 아래 루트가 비어 할 일이 없다 */ }
+  const roots = ["project", "legacy-project", "delegated"].map((n) => join(base, n)).filter((p) => existsSync(p))
+    .map((p) => { try { return realpathSync(p); } catch { return null; } })
+    .filter((p) => p && nac.insideRoot(p, base));
+  const disk = async () => {
+    try { const f = await statfs(base); return { totalBytes: Number(f.blocks) * Number(f.bsize), freeBytes: Number(f.bavail) * Number(f.bsize) }; }
+    catch { return null; }
+  };
+  const sizeOf = async (paths) => {
+    const ps = paths.filter((p) => existsSync(p));
+    if (!ps.length) return 0;
+    const r = run("du", ["-sk", ...ps], { quiet: true, allowFail: true, timeout: 120_000 });
+    if (!r.out) return null;
+    let kb = 0;
+    for (const line of String(r.out).split("\n")) { const m = /^(\d+)\s/.exec(line); if (m) kb += Number(m[1]); }
+    return kb * 1024;
+  };
+
+  if (key === "storage.report") {
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    const scratch = [...new Set([`/private/tmp/claude-${uid}`, `/tmp/claude-${uid}`].filter((p) => existsSync(p))
+      .map((p) => { try { return realpathSync(p); } catch { return p; } }))];
+    const r = await nac.runStorageReport({
+      categories: {
+        lively_roots: roots,
+        session_scratch: scratch,
+        harness_caches: [".claude", ".codex", ".cache", ".npm"].map((n) => join(HOME, n)).filter((p) => existsSync(p)),
+      },
+      sizeOf, disk, runDir, emit,
+    });
+    emit(r);
+    process.exitCode = r.ok ? 0 : 1;
+    return;
+  }
+
+  //  storage.evict
+  process.env.GIT_OPTIONAL_LOCKS = "0";   // 활성 세션의 git 과 index.lock 을 다투지 않게(status 류가 잠금을 잡지 않는다)
+  const core = await import(new URL("./workspace-reclaim-core.mjs", import.meta.url));
+  const ops = core.createReclaim({
+    exec: async (file, args, opts = {}) => {
+      const r = run(file, args, { quiet: true, allowFail: true, cwd: opts.cwd, env: opts.env });
+      if (r.code !== 0) throw new Error(String(r.err || "").trim().split("\n")[0] || `${file} 실패(exit ${r.code})`);
+      return { stdout: r.out };
+    },
+  });
+  //  작업 중 판정 — **실패하면 던진다**(러너가 멈춘다). 빈 목록으로 진행하면 빌드 중인 node_modules 를 지운다.
+  const collectActive = async () => {
+    const dirs = [];
+    const { bin, servers } = tmuxServersCli();
+    if (bin) {
+      for (const flags of servers) {
+        const r = run(bin, [...flags, "list-panes", "-a", "-F", "#{pane_current_path}"], { quiet: true, allowFail: true });
+        if (r.code === 0) dirs.push(...String(r.out).split("\n").map((x) => x.trim()).filter(Boolean));
+        else if (!/no server running|error connecting to|no such file or directory/i.test(String(r.err || ""))) throw new Error("tmux 조회 실패");
+      }
+    }
+    if (!WIN) {
+      const user = process.env.USER || process.env.LOGNAME || "";
+      if (!user) throw new Error("사용자를 몰라 프로세스 현재 경로를 못 본다");
+      const r = run("lsof", ["-a", "-d", "cwd", "-u", user, "-Fn"], { quiet: true, allowFail: true, timeout: 20_000 });
+      if (!r.out) throw new Error("lsof 실패");
+      dirs.push(...String(r.out).split("\n").filter((l) => l.startsWith("n/")).map((l) => l.slice(1)));
+    }
+    //  열린 위탁 폴더 — 노드 에이전트가 넘긴다(그 노드에 배정된 running 위탁).
+    try { const extra = JSON.parse(process.env.LIVELY_NODE_OPEN_TASK_DIRS || "[]"); if (Array.isArray(extra)) dirs.push(...extra.filter((x) => typeof x === "string")); } catch { /* 없음 */ }
+    return [...new Set(dirs)];
+  };
+  const r = await nac.runStorageEvict({
+    params, taskId, roots, runsRoot, runDir,
+    lockFile: join(HOME, ".lively", "locks", "node-action-storage.evict.lock"),
+    reserveFile: join(HOME, ".lively", "node-actions", ".reserve"),
+    ops, core,
+    gitDirOf: async (wt) => { const g = await ops.git(["rev-parse", "--absolute-git-dir"], wt); return g.ok ? g.out.trim() : ""; },
+    collectActive, disk, emit,
+    now: () => Date.now(), pid: process.pid,
+    bootAt: Math.round((Date.now() - os.uptime() * 1000) / 60_000),
+    isAlive: (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e?.code === "EPERM"; } },
+  });
+  emit(r);
+  process.exitCode = r.ok ? 0 : 1;
+}
+
 // `lively repo` — 워크트리 셀프서비스 CLI(사람·스크립트용). MCP 툴 lively_local_repo_* 과 **같은 코어**를 쓴다
 //  (repo-worktree-core.mjs — 드리프트 0). ctx 계약: sh → {stdout,stderr,code}(run 의 out/err 매핑) · api → JSON · cwd.
 // reclaim — 이 PC 의 프로젝트 폴더에서 **재생성 가능한 것만** 회수한다(#2621).
@@ -3957,6 +4071,7 @@ ${bold("작업")}
   repo pin <레포>        코드 근거 분석용 읽기전용 핀(SHA 고정) ${dim("--ref main  --path .  ·  pin remove <레포>")}
   repo worktree <레포>   워크트리 생성(코드 작업면) — 프로젝트면 그 폴더의 <레포> 자리 ${dim("--branch b  --ref main  --path .  ·  worktree remove <레포> [--force]")}
   reclaim [<경로>]       재생성 가능한 파생물 회수(node_modules·dist…) — ${dim("기본 dry-run  ·  --apply 로 실제 삭제  ·  --remove-worktree")}
+  node-action --list     노드 작업 러너(노드 에이전트가 부른다) — ${dim("이 kit 이 아는 등록 작업 목록(storage.evict · storage.report)")}
   file address <경로>     세션 안 경로 → 파일 주소 + 링크 ${dim("(shared/project/<번호>/… · apps/<앱>/… — 매니지드는 /work/ 를 뗀 것)")}
   file path <주소>        파일 주소 → 이 세션 안 경로 ${dim("(이 세션에 안 붙은 곳이면 까닭을 알려 줍니다)")}
   file url <주소>         받기 서명 주소(15분) ${dim("--put 올리기 주소  ·  --ttl <초>  ·  --json")}
@@ -4259,6 +4374,7 @@ async function dispatch(cmd, o, argv) {
     case "repo": return cmdRepo(argv.slice(argv.indexOf("repo") + 1));
     // reclaim — 이 PC 의 프로젝트 폴더에서 파생물 회수(#2621). 서버 workspace_reclaim 과 **같은 코어**.
     case "reclaim": return cmdReclaim(argv.slice(argv.indexOf("reclaim") + 1));
+    case "node-action": return cmdNodeAction(argv.slice(argv.indexOf("node-action") + 1));
     // resume — 다른 환경에서 내 세션 이어받기(#905 C1). 중앙 트랜스크립트를 이 PC 로 내려 claude --resume.
     case "resume": return cmdResume(argv.slice(argv.indexOf("resume") + 1));
     // backfill — 이 머신의 기존 claude 트랜스크립트를 중앙에 소급 업로드(#905 C1). 웹뷰에 과거 세션도 보이게.

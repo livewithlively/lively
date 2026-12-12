@@ -49,6 +49,16 @@ check("box-* 세션에선 아무것도 안 한다(공유 tmux 서버 누수 방�
 check("비-box 세션 id 는 정상 진행",
   plan({ showOutput: BOTH_STALE, sessionId: "sess-local-1" }).length === 2, "정상 세션을 막았다");
 
+// ── 안전선 ④ (#6074) — 홈을 돌린 실행(LIVELY_HOME)은 이 컴퓨터의 tmux 서버를 건드리지 않는다 ──
+//  시험용 데스크톱 앱 · 샌드박스의 로그인은 «다른 서버의 신원» 이다. 그 값으로 운영 tmux 전역을 덮으면 그 컴퓨터의
+//  운영 세션이 새로 여는 창부터 시험 서버로 붙는다.
+check("홈을 돌린 실행은 스테일이어도 아무것도 안 친다",
+  plan({ showOutput: BOTH_STALE, homeRedirected: true }).length === 0,
+  JSON.stringify(plan({ showOutput: BOTH_STALE, homeRedirected: true })));
+check("홈을 돌리지 않은 실행은 종전대로(false · 안 줌)",
+  names(plan({ showOutput: BOTH_STALE, homeRedirected: false })) === "LIVELY_GATEWAY_URL,LIVELY_TOKEN"
+  && names(plan({ showOutput: BOTH_STALE })) === "LIVELY_GATEWAY_URL,LIVELY_TOKEN", "기본 동작이 바뀌었다");
+
 // ── 자격이 없으면 판정 자체를 안 한다 ──
 check("gw·tok 이 비면 무동작",
   plan({ showOutput: BOTH_STALE, gw: "" }).length === 0 && plan({ showOutput: BOTH_STALE, tok: "" }).length === 0,

@@ -18,7 +18,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "card-fold-"));
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/sess-fold.ts"), "--outDir", out,
    "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },

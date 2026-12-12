@@ -53,3 +53,25 @@ export async function setAgentRecordEnabled(enabled: boolean, actor?: string, so
   }
   return { enabled, changed: before !== enabled };
 }
+
+/**
+ * (#6107) 관리자 세션의 바로 확정 — 켜져 있으면 관리자가 대화 세션에서 «바로 확정»(apply)으로 낸 변경안이 판정함을 거치지 않고 반영된다.
+ *  값은 org_runtime_config.record_session_apply 한 칸이다(agent_record 와 같은 까닭으로 따로 읽고 쓴다). 기본 꺼짐.
+ *  읽지 못하면(칸 · 표가 없는 DB 포함) 꺼짐이다 — 이 스위치는 꺼진 쪽(판정을 받는다)이 안전하다.
+ */
+export async function recordSessionApplyEnabled(): Promise<boolean> {
+  try {
+    const r = await itemsPool.query(`SELECT record_session_apply FROM org_runtime_config WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`);
+    return (r.rows[0] as { record_session_apply?: unknown } | undefined)?.record_session_apply === true;
+  } catch { return false; }
+}
+
+/** (#6107) 관리자 세션의 바로 확정을 켜거나 끈다. 값이 바뀌었을 때만 감사 기록에 남긴다. 누가 바꿀 수 있는가(관리자 · 사람의 화면)는 부르는 쪽(capabilities/record-switch)이 본다. */
+export async function setRecordSessionApply(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
+  const before = await recordSessionApplyEnabled();
+  await itemsPool.query(
+    `INSERT INTO org_runtime_config(id, record_session_apply) VALUES(1, $1)
+     ON CONFLICT (tenant_id, id) DO UPDATE SET record_session_apply = EXCLUDED.record_session_apply`, [enabled]);
+  if (before !== enabled) await audit("org_runtime_config", "1", "update", { record_session_apply: before }, { record_session_apply: enabled }, actor, source, meta);
+  return { enabled, changed: before !== enabled };
+}

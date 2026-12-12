@@ -91,7 +91,8 @@ export function computerStateOf({ state, detected, busy, account }) {
     //  끝났으면 «건너뜀» 이 아니다 — 건너뛴 표시가 남아 있어도 설정을 마친 사람에게 «건너뛰었다» 고 말하지 않는다.
     setup: { done, skipped: !done && !!st.setupSkipped },
     tools: HARNESS_ORDER.map((id) => ({ id, label: label(id), detected: found.includes(id), installed: wired[id] === true })),
-    node: { running: ns === "running" || ns === "zombie", connected: typeof st.nodeConnected === "boolean" ? st.nodeConnected : null },
+    //  id(#5965 설정 «내 컴퓨터») — 내 컴퓨터 목록에서 «이 PC» 를 찾는 열쇠. 구 앱은 이 칸이 없다(화면은 표시 없이 그린다).
+    node: { running: ns === "running" || ns === "zombie", connected: typeof st.nodeConnected === "boolean" ? st.nodeConnected : null, id: typeof st.nodeId === "string" && st.nodeId ? st.nodeId : null },
     autolaunch: st.appAutoLaunch === true,
     gatewayUrl: typeof st.gatewayUrl === "string" && st.gatewayUrl ? st.gatewayUrl : null,
     account: typeof account === "string" && account ? account : null,
@@ -148,14 +149,18 @@ export function setupTargetOf({ account, selected, cloud, workspaceId, gatewayUr
 }
 
 /** 설정이 밟을 걸음(줄) — 확인 창의 글과 진행 알림이 같은 목록을 쓴다(창에 안 적은 것을 깔지 않는다). */
-export function setupRows({ tools, detected, cliUsable, workRoot, node }) {
+/**
+ *  toolsOnly(#6015) — AI 로그인에 그 도구가 없어 **도구만** 깔 때. 작업 폴더 · 노드 줄이 없다(그 일은 하지 않는다 — main applySetup 이
+ *   줄이 있는 걸음만 밟는다). 사람이 누른 것은 «ChatGPT 연결» 이지 «이 컴퓨터를 웹에서 쓰기» 가 아니다.
+ */
+export function setupRows({ tools, detected, cliUsable, workRoot, node, toolsOnly }) {
   const found = Array.isArray(detected) ? detected : [];
   return [
     { id: "cli", label: cliUsable ? "라이블리 명령어 확인 · 로그인 저장" : "라이블리 명령어 설치 · 로그인 저장", status: "wait" },
     ...tools.filter((h) => !found.includes(h)).map((h) => ({ id: `install:${h}`, label: `${label(h)} 설치`, status: "wait", harness: h })),
     { id: "connect", label: `AI 도구 연결 · ${tools.map(label).join(", ")}`, status: "wait" },
-    { id: "workroot", label: `작업 폴더 등록 · ${workRoot}`, status: "wait" },
-    ...(node ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
+    ...(toolsOnly ? [] : [{ id: "workroot", label: `작업 폴더 등록 · ${workRoot}`, status: "wait" }]),
+    ...(node && !toolsOnly ? [{ id: "node", label: "웹에서 이 컴퓨터 쓰기 켜기", status: "wait" }] : []),
   ];
 }
 
@@ -175,21 +180,69 @@ export function accountSwitchConfirmSpec({ current, next }) {
     detail: `이 앱은 지금 ${cur ? `${cur} 계정` : "다른 계정"}으로 로그인돼 있습니다. 바꾸면 워크스페이스 화면과 이 컴퓨터 설정이 새 계정을 따릅니다.\n\n방금 직접 [라이블리 앱 열기] 를 누른 것이 아니라면 [취소] 를 누르세요.` };
 }
 
+/**
+ * 새 PC 에서 앱이 먼저 권하는 «라이블리 도구 설치» 의 확인 창(#6015 auto-tool.mjs) — 화면이 청한 일이 아니라 앱이 권하는 일이라
+ *  CONFIRM_TAIL(«워크스페이스 화면이 요청한 작업») 을 붙이지 않는다. 링크로 로그인된 판이면 뒤의 앱 창에 그 워크스페이스가 떠 있다.
+ *  ⚠ 단추 순서가 곧 답의 번호다 — auto-tool.mjs 의 ANSWER_INSTALL(0) · ANSWER_CANCEL(1) 과 같아야 한다(auto-tool.test.mjs C3 · B10).
+ */
+export function autoToolConfirmSpec({ canCancel = true } = {}) {
+  //  원준 2026-12-10 — 한 줄로 무엇이 되는지만. 작은 부연 글(detail)은 두지 않는다. [나중에] 는 없다.
+  //  canCancel — 앱 주소(링크)로 로그인된 계정일 때만 [취소] 를 준다(auto-tool.mjs 머리말 ⚠). 그때는 Enter · Esc 가 [취소] 다.
+  const message = "이 PC에서 라이블리 AI를 쓸 수 있게 설정합니다";
+  return canCancel
+    ? { type: "question", buttons: ["설정하기", "취소"], defaultId: 1, cancelId: 1, noLink: true, message }
+    : { type: "info", buttons: ["설정하기"], defaultId: 0, cancelId: 0, noLink: true, message };
+}
+
+/**
+ * (#6095) 입장 직후 앱이 시작한 이 PC 설정(auto-tool)이 **실패했을 때** 띄우는 알림 창 — 실패가 아니면 null.
+ *  왜: 종전엔 그 결과를 버려서(main kickAutoTool) 실패해도 아무 말이 없었고, 다음 실행에서 같은 확인 창만 다시 떴다
+ *   (2026-12-11 새 Windows PC 실측 — psmux 를 깐 뒤 못 찾아 노드를 못 켰는데 사람은 이유를 볼 길이 없었다. 세션은 중앙에서 떴다).
+ *  사유는 CLI 가 만든 글이라 토큰 꼴을 가린다(redact). 사유가 비었으면 그렇다고 말한다(빈 창을 띄우지 않는다).
+ * @param {{ran?:boolean, ok?:boolean, error?:string}|null|undefined} r  autoTool.kick 의 답
+ */
+export function autoToolFailSpec(r) {
+  if (!r || typeof r !== "object" || r.ran !== true || r.ok === true) return null;
+  const reason = redact(typeof r.error === "string" ? r.error : "").trim() || "이유를 확인하지 못했습니다.";
+  return {
+    type: "warning", buttons: ["확인"], defaultId: 0, cancelId: 0, noLink: true,
+    message: "이 PC 설정을 마치지 못했습니다",
+    detail: `${reason}\n\n설정 > 내 컴퓨터에서 다시 켤 수 있습니다.`,
+    reason,
+  };
+}
+/** (#6095) 설정 실패를 남기는 기록 파일의 한 줄 — `<ISO 시각> <무엇> 실패: <사유 한 줄>`. 사유의 줄바꿈은 « / » 로 잇는다(한 줄 = 한 건). */
+export function setupFailLogLine(at, what, error) {
+  const iso = at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : new Date(0).toISOString();
+  const reason = redact(typeof error === "string" ? error : String(error ?? "")).split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(" / ") || "이유 없음";
+  return `${iso} ${String(what || "작업")} 실패: ${reason}\n`;
+}
 /** setupApply 전에 띄우는 확인 창 — **무엇을 까는지 전부** 적는다(줄 목록은 setupRows 와 같은 것). target = 연결할 워크스페이스 주소의 호스트. */
 export function setupConfirmSpec({ rows, target }) {
   const lines = (rows || []).map((r) => `· ${r.label}`);
   return confirmSpec("설정하기", "이 컴퓨터에 라이블리를 설정할까요?",
     `${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
 }
+/**
+ * (#6015) AI 로그인에 그 도구가 이 컴퓨터에 없을 때 띄우는 확인 창 — 무엇을 까는지 전부 적는다(줄 목록 = setupRows 의 toolsOnly).
+ *  service = 사람이 연결하려는 것(ChatGPT) · tool = 깔 도구(Codex). 둘 다 메인의 고정 표에서 온다(ai-login-local AI_LOGIN_LOCAL).
+ */
+export function aiToolInstallConfirmSpec({ rows, target, service, tool }) {
+  const lines = (rows || []).map((r) => `· ${r.label}`);
+  return confirmSpec("설치", `${tool}를 설치할까요?`,
+    `${service} 로그인에 ${tool}가 필요합니다.\n\n${target ? `연결할 워크스페이스: ${target}\n\n` : ""}다음을 이 컴퓨터에 설치·변경합니다.\n${lines.join("\n")}`);
+}
 /** kitUpdate 전에 띄우는 확인 창. */
 export function kitUpdateConfirmSpec({ kitVersion }) {
   return confirmSpec("업데이트", "라이블리 키트를 업데이트할까요?",
     `이 컴퓨터에 설치된 라이블리 키트(명령어 · 훅 · AI 도구 연결)를 최신으로 바꿉니다.${kitVersion ? `\n지금 버전: ${kitVersion}` : ""}`);
 }
-/** nodeStart 전에 띄우는 확인 창 — 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다. 끄는 쪽은 묻지 않는다(좁히는 동작). */
-export function nodeStartConfirmSpec({ target }) {
-  return confirmSpec("켜기", "웹에서 이 컴퓨터를 쓸 수 있게 켤까요?",
-    `켜면 ${target ? `${target} 워크스페이스` : "연결된 워크스페이스"}에서 이 컴퓨터로 세션을 열고 작업을 돌릴 수 있습니다. 컴퓨터를 켤 때 자동으로 시작됩니다.`);
+/** nodeStart 전에 띄우는 확인 창 — 노드를 켜면 워크스페이스가 이 컴퓨터에서 세션(명령)을 돌릴 수 있다.
+ *  끄는 쪽은 앱이 묻지 않는다(좁히는 동작) — 웹 설정 칸이 자기 확인 창을 띄운다(web/v2/me-computer.ts setNode).
+ *  문구는 원준 2026-12-09 지정(워크스페이스 주소를 적지 않는다 — target 은 받기만 한다). */
+export function nodeStartConfirmSpec(_o = {}) {
+  return confirmSpec("켜기", "라이블리에서 이 PC를 사용할 수 있게 할까요?",
+    "켜 두어야 라이블리의 워크스페이스에서 이 PC를 사용할 수 있습니다.");
 }
 /**
  * 앱이 물어볼 수 없는 종류의 CLI 질문에 돌려줄 답 — 답하지 않으면 CLI 가 매달린다.
@@ -247,6 +300,23 @@ export function setupResultOf(rows) {
   const failed = (rows || []).filter((r) => r.status === "fail");
   if (!failed.length) return { ok: true };
   return { ok: false, error: redact(failed.map((r) => `${r.label}: ${r.reason || "실패했습니다."}`).join("\n")) };
+}
+
+/** 설치 뒤 작업 폴더·노드에 필요한 파일을 확인하고, 빠졌으면 키트를 한 번 복구한다. */
+export async function repairSetupKit(rows, hasFile, repair) {
+  const hasRow = (id) => (rows || []).some((r) => r.id === id);
+  const required = [
+    ...(hasRow("workroot") ? [
+      { file: "hooks/record-scope.mjs", label: "기록 범위" },
+      { file: "hooks/stdio-launch.mjs", label: "기록 범위 보조 파일" },
+    ] : []),
+    ...(hasRow("node") ? [{ file: "lib/cmd-node.mjs", label: "노드" }] : []),
+  ];
+  const missing = () => required.filter((f) => !hasFile(f.file)).map((f) => f.label);
+  const before = missing();
+  if (!before.length) return [];
+  try { await repair(before); } catch { /* 재검사 결과로 실패를 보고한다 */ }
+  return missing();
 }
 
 /** `lively doctor --json` 의 결과 → `{ ok, text }`. 권고(advisory)는 실패로 세지 않는다(CLI 의 판정과 같다). */

@@ -278,7 +278,7 @@ export function scopeHint(method: string, err: unknown, needed?: string): string
   if (missing.some((s) => UNOBTAINABLE_SCOPES.has(s))) {
     return `${what} 라이블리 슬랙 앱은 이 옛 권한을 받을 수 없어 다시 연결해도 풀리지 않습니다 — 공개 채널은 channels:history·channels:read 권한으로 모으니 그 권한이 있는 연결을 쓰세요.`;
   }
-  return `${what} [외부 앱 연결 ▸ Slack]에서 다시 연결하면 권한을 새로 받습니다 — 권한이 그대로면 다음 실행도 같은 자리에서 멈춥니다.`;
+  return `${what} [가져오기 ▸ Slack]에서 다시 연결하면 권한을 새로 받습니다 — 권한이 그대로면 다음 실행도 같은 자리에서 멈춥니다.`;
 }
 
 async function slackCall<T extends SlackEnvelope>(
@@ -431,7 +431,7 @@ export interface WorkspaceMeta {
 }
 
 // auth.test 로 team 식별자/딥링크 도메인 확보. instance = team_id 우선.
-async function loadWorkspaceMeta(token: string): Promise<WorkspaceMeta> {
+export async function loadWorkspaceMeta(token: string): Promise<WorkspaceMeta> {
   let scopes: string[] | null = null;
   const readScopes = (h: Headers): void => {
     const raw = h.get("x-oauth-scopes");
@@ -880,7 +880,7 @@ export function channelScanFromMs(backfillSinceMs: number, sinceMs: number | und
 }
 
 /** 봇이 초대된 대화 목록(공개+비공개). 보관 채널 포함 — 종료 프로젝트 기록도 자산이다. */
-async function fetchBotChannels(token: string): Promise<SlackConversation[]> {
+export async function fetchBotChannels(token: string): Promise<SlackConversation[]> {
   const out: SlackConversation[] = [];
   for await (const c of paginate<ConversationsListResp, "channels">(
     "users.conversations", token, "channels",
@@ -892,7 +892,7 @@ async function fetchBotChannels(token: string): Promise<SlackConversation[]> {
 }
 
 /** 워크스페이스의 공개 채널 전부(#5040) — 유저 토큰은 가입하지 않은 공개 채널도 읽는다. 보관 채널 포함. */
-async function fetchPublicChannels(token: string): Promise<SlackConversation[]> {
+export async function fetchPublicChannels(token: string): Promise<SlackConversation[]> {
   const out: SlackConversation[] = [];
   for await (const c of paginate<ConversationsListResp, "channels">(
     "conversations.list", token, "channels",

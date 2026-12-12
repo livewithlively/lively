@@ -10,7 +10,7 @@ import { viewerOf } from "./principal.js";
 import { assertRequestEnumParity } from "../http/rest-util.js";
 import { requireAppTool, requireAppToolMcp, appMcpHidden } from "../apps/principal.js";
 import { assertAppContextSafeTool } from "../apps/app-context.js";   // #5100 앱 맥락 범위 — 범위를 못 지키는 도구
-import { agentFromExtra, sessionFromExtra, readOnlyFromExtra } from "../org/auth/agent-identity.js";
+import { agentFromExtra, sessionFromExtra, readOnlyFromExtra, nestedFromExtra } from "../org/auth/agent-identity.js";
 import { requireSessionWriter } from "../sessions/session-identity-guard.js";   // #4135 — 남의 세션에서 다른 사람 로그인으로 쓰는 것을 멈춘다
 import { contextCapabilities, repoBranchCapabilities } from "./context.js";
 import { repoReadCapabilities } from "./repo-read.js";
@@ -88,6 +88,7 @@ import { googleConnectCapabilities } from "./google-connect.js";
 import { connectStatusCapabilities } from "./connect-status.js";
 import { connectRegisterCapabilities } from "./connect-register.js";
 import { memberCollectAppCapabilities } from "./member-collect-apps.js";
+import "./connect-autostart-wire.js";   // #5999 — 연결을 허용하면 기본 범위로 수집을 켠다(자격 계층의 onAppConnected 고리에 건다 · 기능 목록은 없다)
 import { orgAppTools, orgAppToolsSetWrite } from "./app-tools.js";
 import { appInstanceCapabilities } from "./app-instances.js";
 import { appNotificationCapabilities } from "./app-notifications.js";
@@ -97,9 +98,12 @@ import { brokerCapabilities } from "./broker.js";
 import { meCapabilities, whoamiCapabilities } from "./whoami.js";
 import { browserCapabilities } from "./browser.js";
 import { vaultCapabilities } from "./vault.js";
+import { browserCaptureCapabilities } from "./browser-capture.js";   // #5965 화면의 앱 토큰을 AI 가 보지 않고 내 자격 칸으로
+import { headlessLoginCapabilities } from "./headless-login.js";     // #5965 자료 정리 승인(헤드리스 로그인)을 AI 세션이 대신
 import { transferCapabilities } from "./transfer.js";
 import { recordCapabilities } from "./record.js";   // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토
 import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이전트 기록의 워크스페이스 스위치(관리자 · REST 만)
+import { agileSlackCapabilities } from "./agile-slack.js";   // #5918 「애자일」 스크럼 — 슬랙에서 가져오기(읽기만 · REST)
 import { recordRunCapabilities } from "./record-run.js";
 import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
 import type { Capability, RestMount } from "./types.js";
@@ -184,7 +188,7 @@ const all: Capability[] = [
   ...memberCollectAppCapabilities, // #2247: 피그마·ClickUp "모아 두기" — org_{figma,clickup}_collect(상태)/set(admin 토글). 켠 사람의 금고 토큰(figma_token·clickup_token)을 token_source=member:<나> 로 가리키는 수집기 인스턴스(lively-member). 피그마는 범위(파일 링크/팀 id) 없이는 needs_scope 로 켜지 않는다.
   ...googleConnectCapabilities, // #1881 G5: 구글 "팀 자료로 모으기" — org_google_collect(상태)/set(토글=동의 시작)/connect(범위 넓히기)/oauth_complete(CP 릴레이). 수집기는 token_source=member:<켠 관리자> 로 그 사람의 연결을 가리킨다(구글엔 봇 개념이 없어 조직 토큰이라는 게 없다). ★Gmail 은 제한범위라 명시적으로 골라야 켜진다 — 안 쓰는 서비스를 끼우면 미검증 100명 한도를 되돌릴 수 없게 태운다.
   ...connectRegisterCapabilities, // #4970: 외부 앱 «앱 등록» 값을 한 곳에서 저장 — org_connect_register. 앱마다 기존 저장(금고·슬랙 창구·GitHub App)을 그대로 부른다.
-  ...connectStatusCapabilities, // #4970: 외부 앱 연결 상태를 한 번에 — org_connect_status. 앱마다 기존 상태 함수를 그대로 부르고 길·상태·권하는 길은 org/connect-routes.ts 한 곳이 정한다(옛 next 는 connect-next.ts). 연결 스킬(liv-connect)과 [외부 앱 연결] 화면의 첫 걸음.
+  ...connectStatusCapabilities, // #4970: 외부 앱 연결 상태를 한 번에 — org_connect_status. 앱마다 기존 상태 함수를 그대로 부르고 길·상태·권하는 길은 org/connect-routes.ts 한 곳이 정한다(옛 next 는 connect-next.ts). 연결 스킬(liv-connect)과 [가져오기] 화면의 첫 걸음.
   ...appInstanceCapabilities, // #1780 v2.1: package와 분리된 실행 인스턴스 + nullable 프로젝트 맥락. REST-only 셸 배관.
   ...appNotificationCapabilities, // #1891: 앱이 쏘는 알림(권한 fail-closed) + 내 알림 이력·읽음. inbox 앱이 소비한다.
   ...linkPreviewCapabilities, // #4769 link_preview — 링크 카드(unfurl) 재료. 앱 토큰도 부른다(permissions.tools 선언).
@@ -208,11 +212,14 @@ const all: Capability[] = [
   ...agentJobCapabilities, // #4490 작업 컨테이너 — agent_job_run/get/list/cancel(scope=context, 보낸 사람 본인 구독 · 앱 화면은 다리로) · agent_job_limits(보기)/_set(admin). MCP+REST(/api/ui/agent-jobs*).
   ...transferCapabilities, // #5458 워크스페이스 간 옮기기 — transfer_export_catalog(·_knowledge)·transfer_export_preview·transfer_imports·transfer_import_get·transfer_import_apply(MCP+REST) · transfer_import_undo(REST 만 · 사람만). 전부 admin. 파일이 오가는 두 경로(export·upload)는 src/transfer/routes.ts.
   ...browserCapabilities, // #4993 AI 와 사람이 같이 쓰는 브라우저 — browser_status/tabs/navigate/screenshot/act/read/fill/text/eval/console/handoff(scope=null). 게이트웨이가 데스크톱 앱 화면의 <webview> 로 중계(src/browser/relay.ts). MCP+REST(/api/ui/browser/*).
+  ...browserCaptureCapabilities, // #5965 browser_capture_secret — 탭의 앱 토큰(클릭업 · 피그마 · 깃랩 · Zotero · 깃허브)을 서버에서 읽어 본인 금고로. 결과엔 saved 만.
+  ...headlessLoginCapabilities,  // #5965 me_headless_login — 자료 정리 승인(사람 없이 도는 AI 작업의 자격). 화면 REST 와 같은 서비스(terminal/headless-login-service.ts).
   ...vaultCapabilities,   // #5918 암호 관리 — vault_list(이름 · 사이트 · 규칙만) · browser_fill_secret(값은 기기 안에서만 — 데스크톱 앱이 잠긴 값을 열어 친다)
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
   ...sessionAgentCapabilities, // #5827 4단계 — 세션에 에이전트를 붙이면 그 세션의 기록은 그 에이전트로 · 맥락 글을 돌려준다(도구 권한은 사람의 것)
   ...recordRunCapabilities, // #5827 에이전트 지금 깨우기 — 사람이 화면에서(REST 만 · /api/ui/record/agents/:agent/run). 실행은 ai-runs 의 에이전트 갈래.
   ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.
+  ...agileSlackCapabilities, // #5918 「애자일」 스크럼의 «슬랙에서 가져오기» — 부른 사람의 슬랙 자격으로 채널 글을 읽기만 한다(REST GET /api/ui/record/scrum/slack). 적는 것은 plan_import.
 ];
 // MCP 표면 = expose.mcp:true 인 capability 전부(registerMcpCapabilities 자동등록) + db 직접등록 3툴(db_query·db_schema·db_sources, tools/db.ts).
 //  (하드코딩 카운트 금지 — 컷오버마다 썩는다. 실제 집합은 buildToolCandidates/isToolExposed 가 expose.mcp 로 결정.)
@@ -322,7 +329,9 @@ export function registerMcpCapabilities(
         //  쓰는 도구는 거절한다 — 공용 컴퓨터에 깔린 로그인으로 남의 세션의 기록이 남던 것(session-identity-guard 머리말).
         //  읽기전용 판정과 같은 집합(isReadOnlyBlocked)이라 «무엇이 쓰기인가» 가 두 벌이 되지 않는다.
         if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);
-        const out = await cap.handler(args, u, { source: "mcp", actor: u.userId, agent, session, readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        //  #6123 — 그 세션 안에서 띄운 안쪽 실행의 호출인가(x-lively-nested). 세션 도구가 바깥 세션에 적용하지 않는다(nested-caller.ts).
+        const nested = nestedFromExtra(extra) || undefined;
+        const out = await cap.handler(args, u, { source: "mcp", actor: u.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.
         const parts = cap.mcpContent ? cap.mcpContent(out) : null;
         return parts && parts.length ? { content: parts } : json(out);

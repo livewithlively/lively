@@ -5,15 +5,22 @@
 ## 길 고르기
 
 `org_connect_status` 의 `clickup` 줄을 본다. 클릭업의 길은 개인 토큰(`token`) 하나다 — 그 길의 `state` 마다:
-- `connect` → «연결»부터 · `set_scope` → «가져올 리스트»부터 · `collecting` → «확인»만 하고 범위를 바꿀지 묻는다.
+- `connect` → «연결»부터 · `set_scope` → «가져올 리스트»부터 · `collecting` → «확인»만 하고, 범위를 바꾸려면 말해 달라고 한 줄 알린다.
 - `ask_admin` → 토큰은 넣었지만 이 사람은 수집을 켤 수 없다 — 관리자에게 «클릭업 수집 켜기»를 부탁하게 한다.
 - 상태를 더 자세히 볼 때는 `org_clickup_collect` 다(내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 범위 `scope` · 마지막 실행 `last_run`).
 
 ## 연결 — API 토큰
 
+브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐):
+1. `browser_navigate { url:"https://app.clickup.com/settings/apps" }`. 로그인 화면이면 로그인만 `browser_handoff` 로 넘긴다.
+2. `browser_capture_secret { target:"clickup_token" }` — 이미 있는 토큰이 보이면 그것으로 저장된다. 없다고 하면 API Token 의 [Generate]를 `browser_read { query:"Generate" }` 로 찾아 누르고 다시 부른다. [Regenerate]는 누르지 않는다(예전 토큰이 바로 못 쓰게 된다).
+3. 아래 4로 확인하고 `browser_navigate { url:"about:blank" }`.
+
+브라우저가 없으면:
 1. 사람에게: «클릭업에 로그인한 뒤 왼쪽 아래 프로필 ▸ Settings ▸ Apps 로 가서 API Token 의 [Generate](이미 있으면 [Copy])를 눌러 주세요.» 토큰은 `pk_` 로 시작한다. [Regenerate]를 누르면 예전 토큰은 바로 못 쓰게 된다는 것도 말한다.
-2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"clickup_token", scope_key:"", secret:"pk_…", meta:{ token_prefix:"" } }`. `scope_key` 는 반드시 비워 둔다 — 다른 값이면 수집이 토큰을 못 찾는다.
-3. `me_credential_verify { kind:"clickup_token" }` 로 실제로 통하는지 확인한다. 실패하면 돌아온 사유를 그대로 전한다.
+2. 토큰 넣기 — 라이블리 [가져오기] 화면의 클릭업 칸에 넣게 안내한다(공통 «지키는 것» 6 — 주소는 `whoami` 의 `org.gateway_url` 뒤에 `/ui/#/connect/clickup`). 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고: `me_credential_set { kind:"clickup_token", scope_key:"", secret:"pk_…", meta:{ token_prefix:"" } }`. `scope_key` 는 반드시 비워 둔다 — 다른 값이면 수집이 토큰을 못 찾는다.
+
+4. `me_credential_verify { kind:"clickup_token" }` 로 실제로 통하는지 확인한다. 실패하면 돌아온 사유를 그대로 전한다.
 
 ## 가져올 리스트
 

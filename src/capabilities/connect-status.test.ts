@@ -17,7 +17,7 @@ const { decideRoutes, appRouteState } = await import("../org/connect-routes.js")
 const { APP_REGISTRATIONS, registrationView, registrationMarkdown } = await import("../org/connect-registration.js");
 const { REGISTER_SAVE, slackServerPayload, slackServerUsable } = await import("./connect-register.js");
 const { MCP_SERVER_PRESETS } = await import("../org/delivery/mcp-server-presets.js");
-const { CONNECT_SKILL_SPECS } = await import("../org/delivery/connect-skills.js");
+const { CONNECT_SKILL_SPECS, CONNECT_NON_APP_SKILLS } = await import("../org/delivery/connect-skills.js");
 
 let pass = 0;
 const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
@@ -49,7 +49,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const skillIds = new Set(CONNECT_SKILL_SPECS.map((s) => s.id));
   for (const a of CONNECT_APPS) assert.ok(skillIds.has(`liv-connect-${a.app}`), `상태 도구의 앱 '${a.app}' 에 맞는 스킬 liv-connect-${a.app} 이 카탈로그에 없다`);
-  const appSkills = CONNECT_SKILL_SPECS.filter((s) => /^liv-connect-/.test(s.id) && s.id !== "liv-connect-claude").map((s) => s.id.slice("liv-connect-".length));
+  const appSkills = CONNECT_SKILL_SPECS.filter((s) => /^liv-connect-/.test(s.id) && !CONNECT_NON_APP_SKILLS.has(s.id)).map((s) => s.id.slice("liv-connect-".length));
   assert.deepEqual(CONNECT_APPS.map((a) => a.app).sort(), appSkills.sort(), "앱 스킬과 상태 도구의 앱 목록이 같아야 한다(한쪽만 늘리면 입구가 넘길 곳을 잃는다)");
   ok(`N13 상태 도구 앱 ${CONNECT_APPS.length}개 ↔ 연결 스킬 카탈로그 일치`);
 }
@@ -86,14 +86,19 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const want: Record<string, string[]> = {
     slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app"],
-    github: ["app", "token"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
+    github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
+  //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
   const p = { app_ready: true, me_connected: false, collecting: false };
   const ctx = { heldBy: "workspace" as const, canRegister: false, canCollect: true, aiPolicy: "allowed" as const, aiMine: null };
   for (const a of CONNECT_APPS) {
-    const kinds = decideRoutes(routeFactsOf(a, p, ctx)).routes.map((r) => r.kind);
-    assert.deepEqual(kinds, want[a.app], `${a.app} 의 길`);
+    const d = decideRoutes(routeFactsOf(a, p, ctx));
+    assert.deepEqual(d.routes.map((r) => r.kind), want[a.app], `${a.app} 의 길`);
+    assert.ok(d.routes.filter((r) => r.kind !== "ai").length <= 1, `${a.app}: 구성원 토큰 길은 하나만 보인다`);
   }
+  const ghD = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === "github")!, p, ctx));
+  assert.deepEqual(ghD.member_token_kinds, ["app", "token"], "깃허브가 가진 구성원 토큰 길은 둘(관리자가 정할 수 있다)");
+  assert.deepEqual(ghD.hidden.map((r) => r.kind), ["token"]);
   //  구글의 Claude 길은 지메일만 모은다 — 커넥터 앱 키가 gmail 이어야 «내 지메일 커넥터» 를 본다.
   assert.equal(CONNECT_APPS.find((a) => a.app === "google")!.routes.aiApp, "gmail");
   ok("G1 앱마다 길 구성(app · ai · token) — 사양 표와 같다 · 구글 Claude 길 = 지메일");
@@ -103,7 +108,13 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
 {
   const gh = CONNECT_APPS.find((a) => a.app === "github")!;
   const ctx = { heldBy: "workspace" as const, canRegister: true, canCollect: true, aiPolicy: "allowed" as const, aiMine: null };
-  const st = (p: Parameters<typeof routeFactsOf>[1]) => decideRoutes(routeFactsOf(gh, p, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+  //  길마다의 사실은 보이는 길 + 보이지 않는 길 전부에서 본다(보이는 것은 하나 — 아래 shown).
+  const ORDER = ["app", "ai", "token"];
+  const allOf = (d: ReturnType<typeof decideRoutes>) => [...d.routes, ...d.hidden].sort((x, y) => ORDER.indexOf(x.kind) - ORDER.indexOf(y.kind));
+  const st = (p: Parameters<typeof routeFactsOf>[1]) => allOf(decideRoutes(routeFactsOf(gh, p, ctx))).map((r) => `${r.kind}:${r.state}`);
+  const shown = (p: Parameters<typeof routeFactsOf>[1]) => decideRoutes(routeFactsOf(gh, p, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+  assert.deepEqual(shown({ app_ready: true, me_connected: true, collecting: true, via: { app: false, token: true } }), ["token:collecting"], "★ 보이는 길은 쓰고 있는 길 하나 — 개인 토큰으로 모으는 사람에게 앱 연결을 내밀지 않는다");
+  assert.deepEqual(shown({ app_ready: true, me_connected: false, collecting: false, via: { app: false, token: false } }), ["app:connect"], "아직 연결 전 — 앞선 길(라이블리 앱) 하나");
   assert.deepEqual(st({ app_ready: true, me_connected: true, collecting: true, via: { app: true, token: false } }), ["app:collecting", "token:connect"], "앱으로 연결해 모으는 중");
   assert.deepEqual(st({ app_ready: true, me_connected: true, collecting: true, via: { app: false, token: true } }), ["app:connect", "token:collecting"], "★ 개인 토큰으로 모으는 중이면 토큰 길");
   assert.deepEqual(st({ app_ready: false, me_connected: true, collecting: true, via: { app: false, token: true } }), ["app:register", "token:collecting"], "앱 미등록이면 모으는 길은 토큰");
@@ -125,7 +136,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(githubSlotKindOf([]), null);
   //  모으는 칸이 개인 토큰이면 — 내가 앱으로 연결돼 있어도 «개인 토큰으로 모으는 중».
   const st2 = (via: { app: boolean; token: boolean; collecting?: "app" | "token" | null }, app_ready = true) =>
-    decideRoutes(routeFactsOf(gh, { app_ready, me_connected: true, collecting: true, via }, ctx)).routes.map((r) => `${r.kind}:${r.state}`);
+    allOf(decideRoutes(routeFactsOf(gh, { app_ready, me_connected: true, collecting: true, via }, ctx))).map((r) => `${r.kind}:${r.state}`);
   assert.deepEqual(st2({ app: true, token: false, collecting: "token" }), ["app:set_scope", "token:collecting"], "★ 남이 개인 토큰으로 모으는 중");
   assert.deepEqual(st2({ app: false, token: true, collecting: "app" }), ["app:collecting", "token:set_scope"], "남이 앱 연결로 모으는 중");
   ok("G2 깃허브 앱 연결·개인 토큰 — 모으는 길 가르기 · 내 연결 종류(저장 코드의 meta) · 수집기가 쓰는 칸");
@@ -266,6 +277,15 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.deepEqual(stalledOf("zotero", Z, "bob"), [], "F4 내 수집기는 멀쩡한데 남의 멈춤이 보인다 — [다시 켜기]가 남의 수집기를 켠다");
   assert.deepEqual(stalledOf("zotero", Z, "alice").map((s) => s.id), [21], "F4 내 멈춘 수집기는 보인다");
   assert.deepEqual(stalledOf("zotero", Z, "ali").map((s) => s.id), [], "F4 접두가 같은 다른 사람과 섞이지 않는다");
+  //  F5(#5999) 사람마다 하나가 되기 전의 옛 단일 수집기(키에 구성원이 없다)도 주인이 있다 — 남의 연결로 도는 멈춤은 내 것이 아니다.
+  const legacy = (owner: string) => [{ ...col(31, "github", "GitHub — 내 저장소의 이슈·PR", stalledJob), config: { token_source: `member:${owner}` } }];
+  assert.deepEqual(stalledOf("github", legacy("alice"), "bob"), [], "F5 남의 연결로 도는 옛 수집기의 멈춤을 내 상태로 말하지 않는다");
+  assert.deepEqual(stalledOf("github", legacy("alice"), "alice").map((s) => s.id), [31], "F5 내 연결로 도는 옛 수집기의 멈춤은 보인다");
+  //   주인이 없는 수집기(봇 · 붙여 넣은 토큰)와 워크스페이스에 하나인 앱(ClickUp)은 누구에게나 보인다.
+  const bot = [{ ...col(32, "slack", "Slack — Lively 봇이 초대된 채널", stalledJob), config: { token_source: "bot" } }];
+  assert.deepEqual(stalledOf("slack", bot, "bob").map((s) => s.id), [32], "F5 봇 수집기의 멈춤은 누구에게나 보인다");
+  const cu = [{ ...col(33, "clickup", "ClickUp", stalledJob), config: { token_source: "member:alice" } }];
+  assert.deepEqual(stalledOf("clickup", cu, "bob").map((s) => s.id), [33], "F5 워크스페이스에 하나인 앱은 누구의 연결이든 보인다");
   ok("F1 앱별 멈춘 수집기 — 그 앱 프리셋만 · 구글 둘 · 꺼진 수집기 제외");
 
   const routes = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === "slack")!,

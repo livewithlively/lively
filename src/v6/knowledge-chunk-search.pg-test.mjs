@@ -335,7 +335,10 @@ try {
   // ── S17 ──
   await search("질의8 문장으로 찾기");
   chk("S17 탐색 폭이 트랜잭션 밖으로 새지 않는다", (await q(`SHOW hnsw.ef_search`))[0]["hnsw.ef_search"] === "40");
-  chk("S17 반복 탐색도 새지 않는다", (await q(`SHOW hnsw.iterative_scan`))[0]["hnsw.iterative_scan"] === "off");
+  //  기본값은 pgvector 판마다 다르다(0.8 = off · 1.0 = strict_order) — 글자로 못 박지 않고 «이 연결의 기본값 그대로인가» 를 본다.
+  //   검색이 넣는 값(relaxed_order)이 남아 있으면 샌 것이다.
+  const scan = (await q(`SELECT setting, reset_val FROM pg_settings WHERE name = 'hnsw.iterative_scan'`))[0];
+  chk("S17 반복 탐색도 새지 않는다", !!scan && scan.setting === scan.reset_val && scan.setting !== "relaxed_order", JSON.stringify(scan ?? null));
 
   // ── S18 ──
   const eb = await import(`${D}/v6/embedding-backfill.js`);

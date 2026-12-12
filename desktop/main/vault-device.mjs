@@ -1,6 +1,6 @@
 // 암호 관리(#5918) — **이 컴퓨터의 열쇠**와 잠긴 값을 열어 넣는 판정. 메인 프로세스만 쓴다(웹 UI · 페이지는 열쇠를 만지지 못한다).
 //
-//  열쇠 둘: 값 받기(X25519) · 서명(Ed25519). 개인 열쇠는 Electron safeStorage(맥 = 키체인의 «Lively Safe Storage» 열쇠)로 잠가
+//  열쇠 둘: 값 받기(X25519) · 서명(Ed25519). 개인 열쇠는 Electron safeStorage(맥 = 키체인의 «lively-desktop Safe Storage» 열쇠)로 잠가
 //   userData/vault-device.json 에 둔다 — 같은 컴퓨터의 AI 가 파일을 읽어도 키체인 허락 없이는 못 연다.
 //  게이트웨이는 값을 이 기기의 X25519 공개 열쇠로 잠가 보낸다(src/vault/seal.ts) — 같은 규칙으로 연다(scripts/vault-seal-parity.test.mjs).
 //  상자 안의 hosts · field · exp 만 믿는다(중계를 지나며 바뀔 수 없다). 넣기 전에 탭의 **실제 주소**(webContents.getURL)를 본다.
@@ -9,6 +9,19 @@ import {
 } from "node:crypto";
 
 export const VAULT_KEY_FILE = "vault-device.json";
+// 개발 실행(패키지 아닌 `electron .` · 시험 · 화면 캡처)은 진짜 키체인을 쓰지 않는다(#6087).
+//  맥 키체인 항목 이름은 데이터 폴더가 아니라 **앱 이름**으로 정해진다(«lively-desktop Safe Storage») — `--user-data-dir` 로 폴더를 갈라도
+//   설치한 앱과 같은 항목을 읽으려 든다. 개발용 Electron 은 그 항목을 만든 앱(서명된 Lively)이 아니라서 macOS 가 로그인 키체인 암호를 묻고,
+//   safeStorage 는 답이 올 때까지 메인 스레드를 세운다(2026-12-09 실측: 잠긴 화면 뒤에서 이틀 반 멈춰 있다가 잠금을 풀자 사람에게 떴다).
+//   거기서 «항상 허용» 을 누르면 개발용 바이너리로 도는 어떤 스크립트든 설치한 앱의 열쇠를 묻지 않고 연다.
+//  그래서 패키지가 아니면 Chromium 의 모의 키체인을 쓴다 — 키체인을 읽지도 만들지도 않는다(Electron 43.3.0 실측).
+//   모의 열쇠로는 설치한 앱이 잠근 파일을 못 연다 → createVaultKeys · createLocalVault 는 못 열면 덮어쓰지 않고 멈춘다(그대로 둔다).
+//  맥만이다 — 스위치가 맥 것이고, 윈도우(DPAPI)는 앱마다 가르는 항목 · 묻는 창이 없다.
+export const MOCK_KEYCHAIN_SWITCH = "use-mock-keychain";
+/** 이 실행이 걸어야 할 키체인 스위치(없으면 null). 앱이 준비되기 **전에** 걸어야 먹는다. */
+export function keychainSwitchFor({ packaged, platform }) {
+  return platform === "darwin" && packaged !== true ? MOCK_KEYCHAIN_SWITCH : null;
+}
 export const SEAL_INFO = "lively-vault-fill-v1";
 //  믿는 컴퓨터끼리의 우편(desktop/main/vault-pair.mjs sealMail · mailMessage 와 같은 머리).
 export const MAIL_INFO = "lively-vault-mail-v1";

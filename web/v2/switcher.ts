@@ -1,12 +1,13 @@
 // v2/switcher.ts — 좌상단 워크스페이스 스위처(#1750, 노션 문법). 사이드바 맨 위.
 //  이 워크스페이스가 개인인지 팀인지 배지로 보이고, 누르면 메뉴가 뜬다:
 //   · 계정 이메일 · 이 워크스페이스(활성) · 연결한 팀 워크스페이스(열기) · [팀 워크스페이스 연결](주소+토큰)
-//   · 매니지드면 [다른 워크스페이스 · 새로 만들기 →](허브) · 승인 대기 중인 승격 요청(있으면 배지+승인/거절).
+//   · 승인 대기 중인 승격 요청(있으면 배지+승인/거절).
 //  워크스페이스 1개 = 게이트웨이 1개라, '전환'은 그 게이트웨이 주소를 새 탭으로 여는 것이다(개인↔팀은 서로 다른 게이트웨이).
 //  메뉴는 body 에 떠서(fixed) 사이드바 20초 재렌더에 지워지지 않는다. 데이터(연결·승격)는 **열 때** 한 번만 당긴다.
 import { api, currentWorkspace, el, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
 import { inboxSection, peopleSection, type InviteForMe } from './ws-people.js';   // #1875 구성원·초대
 import { currentRowSlug } from '../lib/ws-status.js';
+import { personalTileName } from '../lib/person-name.js';
 
 let openPanel: HTMLElement | null = null;
 function closeMenu(): void { if (openPanel) { openPanel.remove(); openPanel = null; document.removeEventListener('mousedown', onDoc, true); document.removeEventListener('keydown', onKey, true); window.removeEventListener('blur', onBlur); } }
@@ -123,8 +124,8 @@ async function openMenu(anchor: HTMLElement): Promise<void> {
         // (registry 비활성 — 명부 축이 없으므로 인원을 적지 않는다)
         el('span', { class: 'v2-ws-check', 'aria-hidden': 'true', text: '✓ 지금 여기' })));
     // 비활성(= 부팅 자동 활성화 대기/실패 또는 매니지드) — **조용히 숨기지 않는다.** 만들기 섹션이
-    //  없는 이유를 화면이 답하지 못하면 "기능이 없다"로 읽힌다. 매니지드(mode=managed)는 허브 링크가
-    //  이미 그 답이라 아무것도 더하지 않고, 셀프호스트 single 만 진단 한 줄을 붙인다(admin 은 실패 사유까지).
+    //  없는 이유를 화면이 답하지 못하면 "기능이 없다"로 읽힌다. 매니지드(mode=managed)는 사이드 레일의 워크스페이스 목록과
+    //  «워크스페이스 추가»(rail.ts — registryActive)가 그 답이라 아무것도 더하지 않고, 셀프호스트 single 만 진단 한 줄을 붙인다(admin 은 실패 사유까지).
     const diagSlot = el('div');
     panel.append(diagSlot);
     void (async () => {
@@ -151,7 +152,8 @@ async function openMenu(anchor: HTMLElement): Promise<void> {
   panel.append(teamSection);
   buildLinkForm(linkForm, () => refreshTeam(teamWrap));
 
-  if (w.hub) panel.append(el('a', { class: 'v2-ws-item', href: w.hub, target: '_blank', rel: 'noopener', text: '다른 워크스페이스 · 새로 만들기 →' }));
+  //  (2026-12-10) 종전엔 여기 [다른 워크스페이스 · 새로 만들기 →] 가 계정 서버의 계정 홈(hub_url — app.lvly.io/home)을 새 탭으로 열었다.
+  //   그 화면을 없앴다 — 전환·만들기는 이 메뉴의 워크스페이스 목록이 직접 한다(#2188). hub_url 은 «매니지드인가» 의 표식으로만 남는다.
 
   // #1875 — 나에게 온 초대. 제일 위에 온다: 내가 결정해 줘야 다른 사람이 기다림을 멈춘다.
   const inboxWrap = el('div', { class: 'v2-ws-inbox-slot' });
@@ -272,7 +274,9 @@ export function workspaceFace(w: { name: string; kind: string; slug?: string; fa
       text: f.char || (w.name || '?').trim().slice(0, 1) });
   }
   const me: any = (state && state.me) || {};
-  if (w.kind === 'personal') return profileAvatar(me.avatar, w.name, me.userId, cls + ' round', { char: me.avatar_char, color: me.avatar_color });
+  //  개인 워크스페이스 = 내 얼굴. 글자도 워크스페이스 이름이 아니라 내 이름에서 딴다 — «lively.agent.3의 워크스페이스» 가 «L워» 로 그려졌다
+  //   (2026-12-09 원준 · 레일 아래 내 아바타와 같은 글자여야 한다).
+  if (w.kind === 'personal') return profileAvatar(me.avatar, personalTileName(me, w.name), me.userId, cls + ' round', { char: me.avatar_char, color: me.avatar_color });
   return el('span', { class: cls, text: (w.name || '?').trim().slice(0, 1) });
 }
 

@@ -20,6 +20,12 @@
 //  한글 조합: 초점이 잠깐이라도 입력칸을 떠나면 조합 중이던 글자가 확정된다(실측: «하» 조합 중 AI 클릭 → «하»+«한»).
 //   사람이 막 치고 있으면(마지막 키 TYPING_LULL_MS 안) 누르기를 잠시 미룬다 — 최대 TYPING_WAIT_MAX_MS, 그 뒤엔 그냥 누른다.
 //
+//  숨은 웹 칸(#6106 — 상민 2026-12-11 «다른 세션에 프롬프트 입력중이었는데 … 키 인 포커스가 빠지면서 키보드입력이 안들어갔음»):
+//   사람이 다른 세션을 보는 동안 AI 가 그 세션 밖의 웹 칸(warm — 거의 투명 · pointer-events:none)을 누르자, 무거운 페이지(슬랙)가
+//   누르기를 꼬리(FOCUS_TAIL_MS)보다 늦게 처리해 초점을 가져갔고, 지킴이 이미 끝나 사람이 치던 글이 그 페이지로 들어갔다.
+//   사람에게 안 보이는 웹 칸은 사람이 누를 수 없다 — 그래서 그 칸이 쥔 초점은 **때와 상관없이** AI 가 가져간 것으로 보고,
+//   사람이 마지막으로 있던 자리(웹 칸이 아닌 곳)로 돌려준다. 보이는 웹 칸은 종전대로 — 사람이 눌러 같이 쓸 수 있다.
+//
 //  DOM 없이 시험한다(scripts/browser-focus-guard.test.mjs) — 문서·요소·시계·타이머를 주입받는다.
 
 /** AI 가 손을 뗀 뒤에도 지키는 시간 — 게스트가 누르기를 처리해 초점을 옮기는 것은 보낸 뒤 조금 늦게 올 수 있다. */
@@ -51,6 +57,11 @@ export interface FocusGuardEnv {
   };
   now: () => number;
   later: (fn: () => void, ms: number) => void;
+  /**
+   * (#6106) el 이 AI 웹 칸이면 지금 사람에게 보이는지 — 'shown' · 'hidden', 웹 칸이 아니면 null.
+   *  안 보이는 칸('hidden')이 쥔 초점은 언제든 사람 자리로 돌려준다. 주지 않으면 이 규칙은 꺼진다(종전 동작).
+   */
+  viewOf?: (el: FocusEl) => 'shown' | 'hidden' | null;
 }
 
 const TEXT_INPUT = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number', '']);
@@ -118,6 +129,27 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
   const armed = new Map<FocusEl, Armed>();
   let lastKeyAt = Number.NEGATIVE_INFINITY;
   let installed = false;
+  /** (#6106) 사람이 마지막으로 초점을 둔 자리 — 웹 칸 · body 가 아닌 곳. 숨은 웹 칸이 초점을 쥐면 여기로 돌려준다. */
+  let lastHuman: FocusEl | null = null;
+
+  const isHiddenView = (el: FocusEl | null | undefined): boolean => !!el && !!env.viewOf && env.viewOf(el) === 'hidden';
+  const usable = (el: FocusEl | null): el is FocusEl =>
+    !!el && el !== env.doc.body && el.isConnected !== false && typeof el.focus === 'function' && !(env.viewOf && env.viewOf(el) !== null);
+  /** 지금 초점이 사람 자리(웹 칸 · body 가 아닌 곳)면 기억한다. */
+  const noteHuman = (): void => {
+    const a = env.doc.activeElement;
+    if (a && a !== env.doc.body && !(env.viewOf && env.viewOf(a) !== null)) lastHuman = a;
+  };
+  /** (#6106) 안 보이는 웹 칸이 초점을 쥐고 있으면 — 누르는 창(지킴) 밖이라도 — 사람 자리로 돌려주고, 자리가 없으면 웹 칸만 놓는다. */
+  const checkHidden = (): void => {
+    const a = env.doc.activeElement;
+    if (!isHiddenView(a)) return;
+    if (usable(lastHuman) && lastHuman !== a) {
+      try { lastHuman.focus!({ preventScroll: true }); } catch { /* 자리가 사라지는 중 */ }
+      if (env.doc.activeElement !== a) return;
+    }
+    try { a!.blur?.(); } catch { /* noop */ }
+  };
 
   const check = (): void => {
     const t = env.now();
@@ -127,6 +159,7 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
       if (act === 'restore') { try { a.prev!.focus!({ preventScroll: true }); } catch { /* 자리가 사라지는 중 */ } }
       else if (act === 'release') { try { view.blur?.(); } catch { /* noop */ } }
     }
+    checkHidden();
   };
 
   /** 지킴 중인 칸이 돌려줄 자리 — 꼬리가 지난 것은 지킴이 아니다(숨은 창에선 정리 타이머가 늦게 돈다). */
@@ -135,7 +168,12 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
     if (!a || (a.busy === 0 && env.now() > a.until)) return undefined;
     return a.prev;
   };
-  const plan = (view: FocusEl) => guardPlan(env.doc.activeElement, view, env.doc.body, armedPrevOf);
+  const plan = (view: FocusEl): 'owned' | { prev: FocusEl | null } => {
+    const p = guardPlan(env.doc.activeElement, view, env.doc.body, armedPrevOf);
+    //  (#6106) 안 보이는 웹 칸은 사람이 쥔 칸이 아니다(누를 수 없다) — 남아 있던 초점이라도 사람이 마지막에 있던 자리를 지킨다.
+    if (p === 'owned' && isHiddenView(view)) return { prev: usable(lastHuman) ? lastHuman : null };
+    return p;
+  };
 
   const settle = async (view: FocusEl, wait: (ms: number) => Promise<void>): Promise<number> => {
     const p = plan(view);
@@ -153,8 +191,13 @@ export function createFocusGuard(env: FocusGuardEnv): FocusGuard {
       for (const ty of ['keydown', 'compositionstart', 'compositionupdate', 'compositionend']) env.doc.addEventListener(ty, typed, true);
       //  웹 칸이 초점을 쥐는 순간 — 보통은 webview 의 focus(→ 문서 focusin)가 오지만, 게스트에 초점 흉내(Emulation.setFocusEmulationEnabled)가
       //   걸려 있으면 그 사건이 안 온다(실측). 그때도 사람 자리의 focusout 은 오므로 거기서 한 박자 뒤에 본다(그 순간엔 아직 바뀌기 전이다).
-      env.doc.addEventListener('focusin', () => { if (armed.size) check(); }, true);
-      env.doc.addEventListener('focusout', () => { if (armed.size) env.later(check, 0); }, true);
+      noteHuman();
+      env.doc.addEventListener('focusin', () => { noteHuman(); if (armed.size) check(); else checkHidden(); }, true);
+      env.doc.addEventListener('focusout', () => {
+        if (armed.size) env.later(check, 0);
+        //  (#6106) 숨은 웹 칸은 지킴 밖에서도 본다 — 초점 흉내가 걸린 게스트는 webview 의 focus 사건 없이 사람 자리의 focusout 만 준다.
+        else if (env.viewOf) { env.later(checkHidden, 0); env.later(checkHidden, 50); }
+      }, true);
     },
 
     settle,

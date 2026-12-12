@@ -100,11 +100,43 @@
 .ob-ai .ob-ai-ok{font-size:13px; font-weight:600; color:var(--ob-mint-ic); white-space:nowrap}
 .ob-ai .aiacct-login{margin-top:8px}
 .ob-ai .ob-ai-note{margin:10px 0 0}
-/* #5167 자동 정리 승인 칸 — 로그인을 마친 줄 바로 아래. 단추는 글 옆이 아니라 아래에 한 줄로 둔다(좁은 폭에서 접히지 않게). */
-.ob-ai .ob-ai-hl{margin:8px 0 0 12px; padding-left:12px; border-left:2px solid var(--line)}
-.ob-ai .ob-ai-hl .ob-q-help{margin:0}
-.ob-ai .ob-ai-hl .ob-btn{display:inline-block; width:auto; margin-top:8px; padding:7px 14px; font-size:13px}
-.ob-ai .ob-ai-hl-ok{font-size:13px; font-weight:600; color:var(--ob-mint-ic)}
+/* (#5965) [연결]을 누른 줄 — 카드와 그 아래 안내가 한 장으로 붙는다. 테두리는 줄(.ob-ai-item)이 갖고 카드는 그 윗칸이 된다. */
+.ob-ai .ob-ai-item.ob-ai-open{border:1px solid var(--line-net); border-radius:12px; background:var(--card); box-shadow:var(--shadow); overflow:hidden}
+.ob-ai .ob-ai-item.ob-ai-open > .ob-ai-card{border-color:transparent; border-radius:0; box-shadow:none}
+.ob-ai .ob-ai-item.ob-ai-open > .aiacct-login{margin:0; border:0; border-top:1px solid var(--line); border-radius:0}
+/* 막 연결한 줄 — «연결됨» 을 잠깐 보이고 다음 단계로 넘어간다(onboarding-ai.ts AI_ADVANCE_MS). */
+.ob-ai .ob-ai-item .ob-ai-card.ob-ai-just{border-color:var(--ob-mint-ic); background:color-mix(in srgb, var(--mint) 9%, var(--card)); transition:background-color .2s, border-color .2s}
+.ob-ai .ob-ai-just .ob-ai-ok{font-weight:700}
+/* 번호 붙은 안내(ai-login-panel.ts paintGuide) — 할 일만 차례로, 할 일이 있는 걸음에 그 자리의 단추. */
+.ob-guide{background:var(--bg-tint)}
+.ob-guide-steps{list-style:none; margin:0; padding:16px 18px 14px; display:flex; flex-direction:column; gap:14px}
+.ob-gs{display:grid; grid-template-columns:24px minmax(0,1fr); column-gap:12px; align-items:start}
+.ob-gs-n{width:24px; height:24px; border-radius:50%; display:grid; place-items:center; background:color-mix(in srgb, var(--blue) 14%, var(--card)); color:var(--blue); font-size:12.5px; font-weight:700; font-variant-numeric:tabular-nums}
+.ob-gs-b{min-width:0; display:flex; flex-direction:column; gap:8px; padding-top:2px}
+.ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
+.ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.ob-gs-wait{font-size:12.5px; color:var(--muted)}
+/* (#6065) 앱이 깔고 브라우저로 로그인하는 길 — 지금 할 걸음은 파란 번호, 끝난 걸음은 초록 체크 */
+.ob-gs[data-state="on"] .ob-gs-n{background:var(--blue); color:var(--on-fill)}
+.ob-gs[data-state="done"] .ob-gs-n{background:var(--ok-bg); color:var(--ok)}
+.ob-gs[data-state="done"] .ob-gs-t{color:var(--ink-sub); font-weight:500}
+.ob-gs-hint{font-size:12.5px; line-height:1.5; color:var(--ink-sub); word-break:keep-all}
+/* Windows 확인 창 안내 — 설치 막대 아래 눈에 띄게(확인 창이 작업 표시줄에 숨어 뜨면 사람이 못 보고 기다린다) */
+.ob-gs-win{display:block; margin-top:4px; padding:8px 10px; border:1px solid var(--warn-line); border-radius:8px; background:var(--warn-bg); color:var(--warn-ink); font-weight:600}
+/* 안내는 한 번에 하나 — 숨은 안내가 있는 칸은 «진행 중» · 누르면 그 안내가 펴진다 */
+.ob-ai-item.ob-ai-has:not(.ob-ai-open) > .ob-ai-card{cursor:pointer}
+.ob-ai-busy{font-size:11.5px; font-weight:700; color:var(--blue); white-space:nowrap}
+/* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
+.ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
+/* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
+.ob-gs-fail{margin:0; padding:0 18px 16px 54px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
+.ob-gs-open{align-self:flex-start; text-decoration:none}
+.ob-gs-paste{display:flex; gap:6px; align-items:center}
+.ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}
+.ob-gs-paste .btn{flex:none; height:34px}
+.ob-guide .aiacct-coderow{margin:0}
+.ob-guide .aiacct-copy{background:var(--bg); border-color:var(--line); color:var(--ink)}
+.ob-guide .aiacct-foot{padding:9px 18px; background:var(--card)}
 .ob-btn{display:block; width:100%; text-align:center; border-radius:8px; padding:10px 14px; font-weight:600; font-size:14px; margin-top:18px}
 .ob-btn-pri{background:var(--blue-fill); color:var(--ob-on-fill)}
 .ob-btn-pri:hover{background:var(--blue-fill-deep)}
@@ -197,6 +229,12 @@
   filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: no-preference) {
   .v2-side, #v2-root > .v2-rail, #v2-root > .v2-topbar { transition: filter .28s ease, opacity .28s ease; } }
+/* 처음 설정 = 가져오기 페이지(#6065 · 2026-12-11 원준 «다른 곳 클릭해서 들어갈 수도 있을 것 같은 환경 · 블러 씌우든 해서 못 건드리게»).
+   셸은 가져오기와 같다(사이드바 없음 · 레일은 가져오기에 켜짐). 레일 · 맨윗줄 · 탭 줄은 자리를 지키되 흐리고 만질 수 없다 —
+   막는 본체는 main.ts setObImport 의 inert, 여기 pointer-events 는 이중 잠금이다. 나가는 문은 화면 안의 띠 단추뿐. */
+#v2-root.ob-import > .v2-rail, #v2-root.ob-import > .v2-topbar, #v2-root.ob-import .v2-tabs, #v2-root.ob-import > .v2-split-x {
+  filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
+@media (max-width: 900px) { #v2-root.ob-import > .v2-mtabs { filter: blur(2.5px); opacity: .45; pointer-events: none; } }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
    ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
 .ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;
@@ -682,8 +720,9 @@
 .wf-close:hover{background:rgba(255, 255, 255, .28)}
 .wf-note{margin:0; padding:40px 20px; text-align:center; font-size:14px; color:var(--on-fill)}
 /* 처음 뜨는 창(#5598) — 처음 설정을 지나 셸에 온 사람에게 한 번. 뒤의 워크스페이스가 비쳐 보이게 바탕을 옅게 깔고, 영상 위에 머리말을 세운다. */
-.wf-modal.wf-first{padding-top:92px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
-.wf-first .wf-modal-box{width:min(960px, 100%, calc((100vh - 150px) * 16 / 9))}
+/* (원준 2026-12-11 «영상이 좀 많이 컸으면») 960px 상한을 걷었다가, 화면을 거의 채우니 «너무 큼»(2026-12-12) — 1120px · 창 폭 82% · 위아래 여백을 넉넉히 둔 높이 중 작은 값. */
+.wf-modal.wf-first{padding:76px 28px 20px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
+.wf-first .wf-modal-box{width:min(1120px, 82%, calc((100vh - 240px) * 16 / 9))}
 .wf-first .wf{box-shadow:0 30px 80px -20px rgba(var(--shadow-ink), .6)}
 .wf-head{position:absolute; left:2px; right:48px; bottom:calc(100% + 12px); display:flex; flex-direction:column; gap:3px; color:var(--on-fill); text-shadow:0 1px 8px rgba(var(--shadow-ink), .5)}
 .wf-head b{font-size:19px; font-weight:800; letter-spacing:-.02em; color:inherit}

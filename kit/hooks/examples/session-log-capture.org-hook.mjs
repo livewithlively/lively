@@ -65,6 +65,21 @@ const BG_QUIET_MS = (() => { const v = Number(process.env.LIVELY_LOGCAP_BG_QUIET
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const retryable = (status) => status === 0 || status === 408 || status === 429 || status >= 500;
 
+/**
+ * #6089 — 이 컴퓨터의 노드 설정(`~/.lively/node-agent.env` 본문)에서 노드 id 를 읽는다. 단 그 노드가 **이 기록을 받는 게이트웨이**에
+ *  붙어 있을 때만 — 다른 게이트웨이(다른 워크스페이스)에 붙은 노드의 id 는 여기서 뜻이 없고, 적으면 엉뚱한 컴퓨터를 가리킨다.
+ *  형식이 맞지 않으면 '' (= 모른다, 종전대로 중앙으로 적힌다).
+ */
+function nodeIdFromAgentEnv(text, base) {
+  if (!text) return "";
+  const get = (k) => { const m = String(text).match(new RegExp("^" + k + "=(.*)$", "m")); return m ? m[1].trim().replace(/^(["'])(.*)\1$/, "$2") : ""; };
+  const id = get("LIVELY_NODE_ID");
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(id)) return "";
+  const norm = (u) => String(u || "").trim().replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "").toLowerCase();
+  const gw = norm(get("LIVELY_GATEWAY_URL"));
+  return gw && gw === norm(base) ? id : "";
+}
+
 /** 게이트웨이 호출 묶음 — 훅(앞)과 뒤에서 올리는 판(⑧)이 **같은 신원·같은 헤더**로 나간다(서버의 모드·귀속 판정이 같아야 한다). */
 function makeClient(c) {
   const q = (o) => new URLSearchParams(o).toString();
@@ -289,7 +304,10 @@ const main = async () => {
   if (!token) return;
   let base = ((process.env.LIVELY_GATEWAY_URL || "").trim() || readLocal("gateway-url") || "http://localhost:8080");
   base = base.replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "");
-  const nodeId = (process.env.LIVELY_NODE_ID || "").trim() || readLocal("node-id") || "";   // '' = 게이트웨이 로컬(박스)
+  //  #6089 — 사람이 터미널에서 직접 연 하네스는 env 에 LIVELY_NODE_ID 가 없다(라이블리가 띄운 세션에만 실린다). 그때는 이 컴퓨터의
+  //   노드 설정(lively node 가 쓰는 node-agent.env)에서 읽는다 — 안 읽으면 기록이 '' (= 중앙 박스)로 적혀, [이어서 대화하기]가 그
+  //   대화를 중앙 대화로 알고 이 컴퓨터를 찾지 못했다(맥미니 실측 2026-12-11: 4건).
+  const nodeId = (process.env.LIVELY_NODE_ID || "").trim() || readLocal("node-id") || nodeIdFromAgentEnv(readLocal("node-agent.env"), base) || "";   // '' = 게이트웨이 로컬(박스)
   // #1750 S3 — 셀프호스트 다중 워크스페이스: 이 세션의 소속(spawn 이 pane env 로 심음)을 헤더로 알린다.
   //  없으면 안 붙인다(primary = 종전). 안 붙이면 secondary 세션의 기록이 primary 에 쌓인다(소속 불일치).
   const wsSlug = (process.env.LVLY_TENANT_SLUG || "").trim();

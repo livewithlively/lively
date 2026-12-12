@@ -58,6 +58,19 @@ export function landingAfterClose(list: readonly Key[], closed: Key, kin: Readon
   //  오른쪽 이웃 — 닫힌 자리로 미끄러져 들어오는 탭(크롬). 맨 끝이었으면 왼쪽.
   return i < rest.length ? rest[i] : rest[rest.length - 1];
 }
+//  왜 «같은 앱 안에서만» 인가(원준 2026-12-11 «그 큰 앱 로고 … 마지막 탭을 지웠을 때 다른 앱으로 넘어가지 않게 해줘. 그니까 기본 페이지가 있게»):
+//   곁칸 머리 줄은 독(앱)이고, 그 아래 줄은 켜진 앱의 탭뿐이다(#5319). 웹 탭을 다 닫았는데 콘솔이 켜지면 사람은 웹을 보다가 영문도 모르고
+//   다른 앱에 와 있다. 그래서 곁칸은 같은 앱의 탭에서만 고르고, 하나도 안 남으면 null — 셸이 그 앱의 빈 화면을 세운다.
+/**
+ * 곁칸에서 켜진 탭 `closed` 를 닫은 뒤 켤 탭 — **같은 앱의 탭에서만**.
+ * @param list    닫기 **전**의 그 칸 탭 순서(closed 를 포함한다 — 다른 앱의 탭이 섞여 있어도 된다).
+ * @param sameApp closed 와 같은 앱인가(뷰어는 자료 앱, 지식 문서는 지식 앱).
+ * @param kin     그 앱 안에서 먼저 볼 것(landingAfterClose 와 같다 — 뷰어 → [다른 뷰어, 자료]).
+ * @returns 켤 탭. 그 앱의 탭이 안 남으면 null(빈 화면).
+ */
+export function landingInApp(list: readonly Key[], closed: Key, sameApp: (k: Key) => boolean, kin: ReadonlyArray<(k: Key) => boolean> = []): Key | null {
+  return landingAfterClose(list.filter((k) => k === closed || sameApp(k)), closed, kin);
+}
 
 // ── ② 여러 개 닫기 ───────────────────────────────────────────────────────────
 export type BulkKind = 'others' | 'right' | 'files' | 'all';
@@ -137,7 +150,7 @@ export interface TabIn {
   pinned: boolean;
 }
 export interface Metrics {
-  /** 아이콘만 남은 탭의 폭. 고정 탭은 늘 이 폭이다. */
+  /** 아이콘만 남은 탭의 폭. 고정 탭은 늘 이 폭이다. 독 아래 줄(SUB_TAB_METRICS)에선 «아이콘을 빼고 이름만 남은 탭» 의 폭(#5577). */
   icon: number;
   /** 이름을 남긴 채 줄일 수 있는 가장 좁은 폭 — 아이콘 + 한글 두 글자. 이보다 좁아야 하면 아이콘으로 접는다. */
   minLabel: number;
@@ -147,12 +160,19 @@ export interface Metrics {
   activeMax: number;
   /** 줄이 넘쳐도 켜진 탭은 이 폭까지는 지킨다(이름이 읽혀야 한다) — 모자라면 줄이 미끄러진다. */
   activeMin: number;
+  /** 자리가 넉넉해도 늘 접는다 — 켜진 탭만 펴고 나머지는 icon 폭(#5577 독 아래 줄 «다른 탭은 늘 이름만»). 없으면 넉넉할 땐 편다. */
+  nameOnly?: boolean;
 }
 export const TAB_METRICS: Metrics = { icon: 34, minLabel: 64, max: 184, activeMax: 220, activeMin: 120 };
-/** #5319 독 아래 파일 탭 줄(3안 · 15px · 40px) — 한 줄. 긴 이름부터 줄이되 아이콘으로 접지 않는다(셸 fit 이 icons 판을 minLabel 바닥으로
- *  바꾼다): 같은 아이콘만 남으면 어느 파일인지 모른다. 바닥 190 = 아이콘(26) + 여백 · × 자리(84) + 글자 일곱 자쯤(105). 그보다 좁아야 하면
- *  이름을 남긴 채 줄이 옆으로 미끄러진다(잘린 쪽 끝은 흐린다 · [n ▾] 목록이 전부를 말한다). */
-export const SUB_TAB_METRICS: Metrics = { icon: 76, minLabel: 190, max: 320, activeMax: 380, activeMin: 210 };
+/** #5319 독 아래 파일 탭 줄(3안 · 15px · 40px) — 한 줄.
+ *  #5577 원준 2026-12-11 «그 탭에 제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 크롬처럼 나눠 줄였더니(상한 176/216 ·
+ *   바닥 112 · 붐비면 이름만) 2026-12-12 «여전히 너무 긴데» → 고른 안 «다른 탭은 늘 이름만»:
+ *   · 켜지지 않은 탭은 자리가 넉넉해도 **아이콘을 빼고 이름만**(84 = 여백 20 + 글자 너덧 자 — 사파리 탭). 이 줄의 파일 탭은 아이콘이
+ *     하나(#5319 원준 «뷰어 아이콘 하나로 통일»)라 아이콘만 남기면 어느 파일인지 모른다(#5319 윤상민 «뷰어 여러개 떠있을때 특정한걸
+ *     선택할수가 없음») — 구별하는 것은 이름이다. 그래서 «icon» 치수가 이 줄에선 «이름만 남은 탭» 의 폭이다(셸 CSS 42-v2-dock).
+ *   · 켜진 탭만 아이콘 · 이름 · × — 216 까지. 줄이 넘치면 136 까지만 양보하고 그 너머는 옆으로 미끄러진다(끝 흐림 · [n ▾] 목록).
+ *   · 온전한 이름은 마우스를 올리면(툴팁) 본다. minLabel · max 는 nameOnly 라 쓰이지 않는다(icon 과 같게 둔다). */
+export const SUB_TAB_METRICS: Metrics = { icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true };
 /**
  * 탭을 «보이게» 할 때 어느 칸에서 켜나 — **닫힌 아래 칸(터미널 밑)은 펼치지 않는다**, 곁칸으로 옮겨 켠다.
  *  원준(2026-10-01): «타임라인 쟨 왜 터미널 밑에서 갑자기 앱이 튀어나와. 밑에서 나오는거 없게해줘» — 옛 기본 배치가 타임라인을
@@ -257,8 +277,46 @@ export function dropAppsTab(store: any): { store: any; changed: boolean; dropped
 export function stripRoom(clientWidth: number, padLeft: number, padRight: number, gap: number, n: number): number {
   return Math.max(0, clientWidth - padLeft - padRight - gap * Math.max(0, n - 1));
 }
+
+/**
+ * 파일 이름을 px 안에 줄인다(파인더 문법 — **가운데**를 줄인다). measure(글) = 그 글의 그려질 폭.
+ *  · 끝을 줄이면 「붙여넣은 그림 20260930-….png」 여럿이 같은 글자가 된다 — 끝(날짜 · 판 이름)을 남겨야 서로 가린다.
+ *  · 확장자(.png · .html)는 통째로 남긴다 — 단 확장자를 남기면 본 이름이 네 자(앞 둘 · 뒤 둘)도 안 남을 만큼 좁으면 확장자를 빼고
+ *    본 이름을 줄이되 **뒤를 더** 남긴다(#5577 — 좁은 탭이 흔해졌다. 「세션복제_…_지금라이브.png」·「…_고친판.png」 가 둘 다 «세….png» 가
+ *    되지 않고 «세…이브» · «세…친판»).
+ *    확장자만 빼면 본 이름이 통째로 들어가면 본 이름 그대로.
+ *  · 그마저 두 자도 안 남으면 끝 말줄임(앞 글자라도 남긴다).
+ */
+export function fitName(full: string, px: number, measure: (s: string) => number): string {
+  if (!(px > 0) || measure(full) <= px) return full;
+  const ext = (/\.[A-Za-z0-9]{1,6}$/.exec(full) || [''])[0];
+  const stem = [...full.slice(0, full.length - ext.length)];
+  //  본 이름에서 keep 자(앞 절반 · 뒤 절반)를 남긴 꼴 중 px 안에 드는 가장 긴 것 — keep 이 minKeep 보다 적어야 하면 ''.
+  //  확장자를 뺀 좁은 꼴은 **뒤를 더** 남긴다(앞 1/3 · 뒤 2/3) — 같은 앞머리(«붙여넣은 그림 2026…» · «세션복제_…»)가 흔하고 가르는 것은 끝이다.
+  const mid = (suffix: string, minKeep: number, headOf: (k: number) => number): string => {
+    const shape = (k: number): string => { const head = headOf(k); return stem.slice(0, head).join('') + '…' + stem.slice(stem.length - (k - head)).join('') + suffix; };
+    let lo = minKeep, hi = stem.length - 1, best = '';
+    while (lo <= hi) {
+      const keep = (lo + hi) >> 1;
+      const t = shape(keep);
+      if (measure(t) <= px) { best = t; lo = keep + 1; } else hi = keep - 1;
+    }
+    return best;
+  };
+  const withExt = ext ? mid(ext, 4, (k) => Math.ceil(k / 2)) : '';
+  if (withExt) return withExt;
+  //  확장자만 빼면 본 이름이 통째로 들어가면 그대로(«AGENTS.md» → «AGENTS», «A…ENTS» 가 아니라).
+  const whole = stem.join('');
+  if (ext && stem.length && measure(whole) <= px) return whole;   // «.env» 처럼 본 이름이 없으면 빈 글자가 되지 않게 끝 말줄임으로
+  const kept = mid('', 2, (k) => Math.max(1, Math.floor(k / 3)));
+  if (kept) return kept;
+  const chars = [...full];
+  let n = chars.length - 1;
+  while (n > 1 && measure(chars.slice(0, n).join('') + '…') > px) n--;
+  return chars.slice(0, n).join('') + '…';
+}
 export interface Plan {
-  /** full = 이름을 다 폈다 · shrink = 긴 이름부터 줄였다 · icons = 켜진 탭만 이름, 나머지는 아이콘. */
+  /** full = 이름을 다 폈다 · shrink = 긴 이름부터 줄였다 · icons = 켜진 탭만 이름, 나머지는 아이콘(독 아래 줄에선 «아이콘 없이 이름만» — SUB_TAB_METRICS). */
   mode: 'full' | 'shrink' | 'icons';
   widths: number[];
   /** 그래도 줄보다 길다 — 가로로 미끄러지고 ⌄ 목록이 나머지를 말한다. */
@@ -274,7 +332,7 @@ const sum = (a: readonly number[]): number => a.reduce((s, x) => s + x, 0);
 export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB_METRICS): Plan {
   const cap = (t: TabIn): number => (t.pinned ? m.icon : Math.max(m.icon, Math.min(Math.ceil(t.natural), t.active ? m.activeMax : m.max)));
   const w = tabs.map(cap);
-  if (sum(w) <= avail) return { mode: 'full', widths: w, overflow: false };
+  if (!m.nameOnly && sum(w) <= avail) return { mode: 'full', widths: w, overflow: false };
 
   //  줄일 수 있는 탭 — 고정 탭도, 켜진 탭도 아닌 것.
   const idx = tabs.map((t, i) => (!t.pinned && !t.active ? i : -1)).filter((i) => i >= 0);
@@ -282,7 +340,7 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
   const room = avail - fixed;
   //  물높이 L — Σ min(w_i, L) = room 이 되는 L. 가장 낮아도 minLabel.
   const floorOf = (i: number): number => Math.min(w[i], m.minLabel);
-  if (idx.length && sum(idx.map(floorOf)) <= room) {
+  if (!m.nameOnly && idx.length && sum(idx.map(floorOf)) <= room) {
     const ws = idx.map((i) => w[i]).sort((a, b) => a - b);
     let L = m.minLabel;
     let used = 0;             // L 아래에 이미 다 들어간 탭들의 폭 합
@@ -298,7 +356,7 @@ export function planTabs(tabs: readonly TabIn[], avail: number, m: Metrics = TAB
     return { mode: 'shrink', widths: out, overflow: sum(out) > avail + 0.5 };
   }
 
-  //  접는다 — 켜진 탭만 이름을 남긴다. 그래도 넘치면 켜진 탭도 activeMin 까지는 양보하고(이름이 읽히는 폭), 그 너머는
+  //  접는다(nameOnly 면 늘 여기) — 켜진 탭만 이름을 남긴다. 그래도 넘치면 켜진 탭도 activeMin 까지는 양보하고(이름이 읽히는 폭), 그 너머는
   //   줄이 미끄러진다(켜진 탭은 늘 보이는 자리로 끌려온다 — paintPane). «한…» 처럼 이름을 잃는 것보다 줄이 미는 편이 낫다(실측).
   const out = tabs.map((t, i) => (t.active && !t.pinned ? w[i] : m.icon));
   const ai = tabs.findIndex((t) => t.active && !t.pinned);

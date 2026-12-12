@@ -29,7 +29,9 @@ async function waitFor(what: string, pred: () => boolean, ms = 8000): Promise<vo
   assert.fail(`기다렸지만 오지 않았다: ${what}`);
 }
 const SRC = fs.readFileSync(new URL("./headless-login-run.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
-const ROUTES = fs.readFileSync(new URL("./routes.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
+//  (#5965) 헤드리스 경로의 본문은 화면 경로와 AI 도구가 함께 쓰는 서비스로 옮겼다 — 경로 + 서비스를 한 벌로 본다.
+const ROUTES = fs.readFileSync(new URL("./routes.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8")
+  + "\n" + fs.readFileSync(new URL("./headless-login-service.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
 const FAKE_TOKEN = "sk-ant-oat01-" + "Zz9_-".repeat(18) + "tailAA";
 const RID = "0123abcd4567ef89";
 

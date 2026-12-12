@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parseDeepLink, deepLinkFromArgv, parseInviteInput, externalLinkUrl, openLinkPlan, accountSwitchPlan, DEEP_LINK_SCHEME } from "./deep-link.mjs";
+import { parseDeepLink, deepLinkFromArgv, parseInviteInput, externalLinkUrl, openLinkPlan, accountSwitchPlan, DEEP_LINK_SCHEME, takeHash, TAKE_MAX, TAKE_TTL_MS } from "./deep-link.mjs";
 import { exchangeCode, grantToken, sessionCookieExpiry, ACCOUNT_COOKIE, GRANT_POLL_MS, GRANT_WAIT_MS, GRANT_GLITCH_MAX, SESSION_FALLBACK_S, SESSION_MAX_S } from "./app-first.mjs";
 
 const CODE = "lvi-abcd-efgh-jkmn-pqrs";
@@ -58,10 +58,10 @@ test("DL3 재설정 주소 — 표는 16~800자의 서명 글자만", () => {
 });
 
 test("DL4 열기 주소 — 워크스페이스는 UUID 일 때만 싣는다(코드가 없으면 code 는 null)", () => {
-  assert.deepEqual(parseDeepLink("lively://open"), { kind: "open", ws: null, code: null });
-  assert.deepEqual(parseDeepLink("lively://open/"), { kind: "open", ws: null, code: null });
-  assert.deepEqual(parseDeepLink("lively://open?ws="), { kind: "open", ws: null, code: null });
-  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS.toUpperCase()}`), { kind: "open", ws: WS, code: null });
+  assert.deepEqual(parseDeepLink("lively://open"), { kind: "open", ws: null, code: null, take: [] });
+  assert.deepEqual(parseDeepLink("lively://open/"), { kind: "open", ws: null, code: null, take: [] });
+  assert.deepEqual(parseDeepLink("lively://open?ws="), { kind: "open", ws: null, code: null, take: [] });
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS.toUpperCase()}`), { kind: "open", ws: WS, code: null, take: [] });
   assert.equal(parseDeepLink("lively://open?ws=not-a-uuid"), null);
   assert.equal(parseDeepLink("lively://open?ws=../../etc"), null);
   assert.equal(parseDeepLink(`lively://open/x?ws=${WS}`), null);
@@ -77,7 +77,7 @@ test("DL5 ★ 그 밖은 전부 버린다 — 다른 스킴 · 모르는 자리 
 
 test("DL6 실행 인자 — 읽을 수 있는 첫 앱 주소 하나만", () => {
   assert.deepEqual(deepLinkFromArgv(["C:\\Lively.exe", "--hidden", `lively://invite/${CODE}`]), { kind: "invite", code: CODE });
-  assert.deepEqual(deepLinkFromArgv([`lively://open`, `lively://invite/${CODE}`]), { kind: "open", ws: null, code: null });
+  assert.deepEqual(deepLinkFromArgv([`lively://open`, `lively://invite/${CODE}`]), { kind: "open", ws: null, code: null, take: [] });
   assert.deepEqual(deepLinkFromArgv(["lively://admin", `lively://invite/${CODE}`]), { kind: "invite", code: CODE }, "못 읽는 주소는 건너뛴다");
   assert.equal(deepLinkFromArgv(["Lively.exe", "--flag", `https://app.lvly.io/invite/${CODE}`]), null);
   assert.equal(deepLinkFromArgv(["Lively.exe", `--url=lively://invite/${CODE}`]), null, "옵션 값에 섞인 주소는 보지 않는다");
@@ -95,12 +95,12 @@ test("DL7 붙여 넣은 글에서 초대 코드 찾기 — 서버와 같은 판�
 
 test("DL8 ★ 넘겨받기 코드 — 정확히 43자의 base64url 만 싣고, 틀린 코드는 그 칸만 버린다(주소 · 워크스페이스는 남는다)", () => {
   assert.equal(HC.length, 43, "시험의 코드가 43자가 아니다 — 아래 경계가 무의미해진다");
-  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&code=${HC}`), { kind: "open", ws: WS, code: HC });
-  assert.deepEqual(parseDeepLink(`lively://open?code=${HC}`), { kind: "open", ws: null, code: HC });
-  assert.deepEqual(parseDeepLink(`lively://open?code=${HC}&ws=${WS.toUpperCase()}`), { kind: "open", ws: WS, code: HC }, "칸의 차례가 바뀌어도 같다");
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&code=${HC}`), { kind: "open", ws: WS, code: HC, take: [] });
+  assert.deepEqual(parseDeepLink(`lively://open?code=${HC}`), { kind: "open", ws: null, code: HC, take: [] });
+  assert.deepEqual(parseDeepLink(`lively://open?code=${HC}&ws=${WS.toUpperCase()}`), { kind: "open", ws: WS, code: HC, take: [] }, "칸의 차례가 바뀌어도 같다");
   //  경계: 42자 · 44자 · base64 의 다른 글자(+ / =) · 점 · 빈 값 · %인코딩된 금지 글자 — 코드만 버리고 열기는 그대로 한다.
   for (const bad of [HC.slice(1), HC + "a", HC.slice(1) + "+", HC.slice(1) + "/", HC.slice(1) + "=", HC.slice(1) + ".", "", `${HC.slice(2)}%20a`]) {
-    assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&code=${bad}`), { kind: "open", ws: WS, code: null }, `코드 «${bad.slice(-4)}» 를 실었다(또는 주소를 통째로 버렸다)`);
+    assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&code=${bad}`), { kind: "open", ws: WS, code: null, take: [] }, `코드 «${bad.slice(-4)}» 를 실었다(또는 주소를 통째로 버렸다)`);
   }
   //  워크스페이스가 틀리면 코드가 맞아도 주소 전체를 버린다(DL4 와 같은 규약 — 코드가 틀린 ws 를 구제하지 않는다).
   assert.equal(parseDeepLink(`lively://open?ws=not-a-uuid&code=${HC}`), null);
@@ -122,6 +122,39 @@ test("DL9 초대 · 재설정 주소는 브라우저의 웹 화면으로 — 계
   }
   //  계정 서버 주소가 http(s) 가 아니면 아무것도 열지 않는다.
   for (const base of ["", null, "app.lvly.io", "file:///etc", "javascript:alert(1)"]) assert.equal(externalLinkUrl({ kind: "invite", code: CODE }, base), null, String(base));
+});
+
+test("DL10 ★ take — 열쇠 꼴(소문자 · 숫자 · _ - · 40자)만, 틀린 열쇠만 버리고 주소는 남긴다 · 중복 한 번 · 12개까지 · 없으면 []", () => {
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&take=slack,notion,gdrive`), { kind: "open", ws: WS, code: null, take: ["slack", "notion", "gdrive"] });
+  assert.deepEqual(parseDeepLink(`lively://open?take=slack`), { kind: "open", ws: null, code: null, take: ["slack"] });
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&code=${HC}&take=a1,b_2,c-3`), { kind: "open", ws: WS, code: HC, take: ["a1", "b_2", "c-3"] });
+  //  틀린 열쇠(대문자 · 해시 · 슬래시 · 빈 칸 · 첫 글자 기호 · 41자 · 쿼리 조각)는 그 열쇠만
+  const k40 = "a".repeat(40), k41 = "a".repeat(41);
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&take=${encodeURIComponent(`slack,Slack,#x,a/b,,-x,_x,${k40},${k41},x?y=1,x&y`)}`).take, ["slack", k40]);
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&take=,,,`), { kind: "open", ws: WS, code: null, take: [] }, "열쇠가 다 틀렸다고 주소를 버린다");
+  assert.deepEqual(parseDeepLink(`lively://open?ws=${WS}&take=%ZZ`), { kind: "open", ws: WS, code: null, take: [] }, "깨진 인코딩의 take 로 주소를 버린다");
+  //  공백은 다듬는다 · 중복은 한 번
+  assert.deepEqual(parseDeepLink(`lively://open?take=${encodeURIComponent(" slack , notion ,slack")}`).take, ["slack", "notion"]);
+  //  경계: 12개까지(중복을 빼고 센다) — 13번째부터 버린다
+  const keys = Array.from({ length: 14 }, (_, i) => `k${i}`);
+  assert.deepEqual(parseDeepLink(`lively://open?take=k0,k0,${keys.join(",")}`).take, keys.slice(0, 12));
+  assert.equal(TAKE_MAX, 12);
+  //  take 가 있어도 ws 가 틀리면 주소 전체를 버린다(종전 규약 그대로)
+  assert.equal(parseDeepLink(`lively://open?ws=not-a-uuid&take=slack`), null);
+  //  열기가 아닌 주소에는 take 를 싣지 않는다
+  assert.deepEqual(parseDeepLink(`lively://invite/${CODE}?take=slack`), { kind: "invite", code: CODE });
+});
+
+test("TK1 take → 연결 화면 해시 — 꼴을 다시 보고 짓는다(읽기 모듈을 안 거친 값도), 비면 null", () => {
+  assert.equal(takeHash(["slack", "notion"]), "#/connect?take=slack,notion");
+  assert.equal(takeHash([]), null);
+  assert.equal(takeHash(null), null);
+  assert.equal(takeHash(["slack", "x#/s/evil", "a,b", "Bad", 3, null]), "#/connect?take=slack", "꼴이 아닌 열쇠가 화면 주소에 들어간다");
+  assert.equal(takeHash(["x#/evil"]), null);
+  assert.equal(takeHash(Array.from({ length: 20 }, (_, i) => `k${i}`)).split(",").length, 12);
+  //  계정 서버 · 코어가 받는 착지 해시 꼴(lvly-cloud returnto.ts LANDING_HASH_RE · src/org/store/session-mint.ts)과 맞다 — 다르면 입장이 해시를 버린다.
+  assert.match(takeHash(["slack", "g_drive", "x-1"]), /^#\/[A-Za-z0-9/_\-.?=&%+~:@,]*$/);
+  assert.ok(TAKE_TTL_MS > 0 && TAKE_TTL_MS <= 30 * 60_000);
 });
 
 // ── OL. 열기 주소의 판정(deep-link.openLinkPlan) — 머리말 표 한 줄에 행 하나 ──────────────
@@ -226,6 +259,7 @@ function fakeServer(routes) {
 //  | EX4 | 5xx · 연결 실패                                   | network |
 //  | EX5 | 200 인데 계약과 다름(ok 아님 · 쿠키 이름 · 값의 공백/;/, · 빈 값 · 비-JSON) | bad |
 //  | EX6 | 어느 결과에도                                     | 코드가 실리지 않는다 |
+//  | EX7 | 목록의 last_entered_at(ISO 글 · 없음 · 읽을 수 없는 값) | 읽을 수 있는 시각만 ISO 로 싣고, 그 밖은 null — 그 목록으로 «마지막에 들어간 곳» 이 골라진다 |
 const EXCHANGED = {
   ok: true, account_session: SESSION, session_cookie: "lvly_sid", expires_in: 2592000, account: { email: "me@x.co", name: "나" },
   workspaces: [{ id: WS.toUpperCase(), name: "우리팀", state: "active" }, { id: "../etc", name: "x", state: "active" }, null, { id: WS2, name: "옆팀", state: "provisioning" }],
@@ -246,7 +280,7 @@ test("EX2 계약대로면 계정 세션을 돌려준다 — POST {code} 한 번 
   const r = await run();
   assert.deepEqual(r, {
     ok: true, session: { name: "lvly_sid", value: SESSION, expiresIn: 2592000 }, account: { email: "me@x.co", name: "나" },
-    workspaces: [{ id: WS, name: "우리팀", state: "active" }, { id: WS2, name: "옆팀", state: "provisioning" }],
+    workspaces: [{ id: WS, name: "우리팀", state: "active", last_entered_at: null }, { id: WS2, name: "옆팀", state: "provisioning", last_entered_at: null }],
   });
   assert.equal(sv.calls.length, 1);
   const c = sv.calls[0];
@@ -257,6 +291,30 @@ test("EX2 계약대로면 계정 세션을 돌려준다 — POST {code} 한 번 
   const bare = await ex([200, { ok: true, account_session: SESSION }]).run();
   assert.deepEqual(bare, { ok: true, session: { name: "lvly_sid", value: SESSION, expiresIn: null }, account: { email: null, name: null }, workspaces: [] });
   assert.equal((await ex([200, { ...EXCHANGED, expires_in: "3600" }]).run()).session.expiresIn, null, "글자 수명을 숫자로 읽었다");
+});
+
+test("EX7 ★ 목록의 마지막 입장 시각을 버리지 않는다 — 워크스페이스가 여럿이면 그 시각으로 «마지막에 들어간 곳» 을 고른다", async () => {
+  //  2026-12-11 — 계정 서버가 목록에 last_entered_at 을 싣는다(lvly-cloud appfirst.exchangeWorkspaceRow). 종전엔 여기서 id · name · state 만
+  //   남기고 버려서, 넘겨받은 직후의 고르기(pickWorkspace)가 근거 없이 목록의 첫째로 갔다 — 브라우저 로그인과 다른 곳에 떨어진다.
+  const { pickWorkspace } = await import("./account-workspace.mjs");
+  const WS3 = "33333333-2222-3333-4444-555555555555";
+  const list = [
+    { id: WS, name: "오래된 곳", state: "active", last_entered_at: "2026-12-01T00:00:00.000Z" },
+    { id: WS2, name: "어제 쓴 곳", state: "active", last_entered_at: "2026-12-10T13:05:00Z" },
+    { id: WS3, name: "안 들어간 곳", state: "active", last_entered_at: null },
+  ];
+  const r = await ex([200, { ...EXCHANGED, workspaces: list }]).run();
+  assert.deepEqual(r.workspaces.map((w) => w.last_entered_at), ["2026-12-01T00:00:00.000Z", "2026-12-10T13:05:00.000Z", null], "시각을 버렸거나 ISO 로 고정하지 않았다");
+  assert.deepEqual(pickWorkspace({ list: r.workspaces }), { id: WS2, from: "recent" }, "넘겨받은 목록으로 마지막에 들어간 곳을 못 골랐다");
+  assert.deepEqual(pickWorkspace({ list: [...r.workspaces].reverse() }), { id: WS2, from: "recent" });
+  //  읽을 수 없는 값 · 글이 아닌 값 · 옛 서버(칸 없음)는 null — 아무 글이나 싣지 않는다
+  const odd = await ex([200, { ...EXCHANGED, workspaces: [
+    { id: WS, name: "a", state: "active", last_entered_at: "언제" }, { id: WS2, name: "b", state: "active", last_entered_at: 1796900000000 },
+    { id: WS3, name: "c", state: "active", last_entered_at: "<script>" }, { id: "44444444-2222-3333-4444-555555555555", name: "d", state: "active" },
+  ] }]).run();
+  assert.deepEqual(odd.workspaces.map((w) => w.last_entered_at), [null, null, null, null]);
+  //  옛 서버의 목록이면 종전대로 목록의 첫째다(계정 홈으로 가지 않는다)
+  assert.deepEqual(pickWorkspace({ list: odd.workspaces }), { id: WS, from: "recent" });
 });
 
 test("EX3 401(틀림 · 이미 씀 · 기한 지남) · 그 밖의 4xx 는 bad_code — 다시 보내지 않는다", async () => {
@@ -447,7 +505,8 @@ test("W4 ★ 계정 세션을 심는 자리는 하나 — httpOnly · 유한한 
   assert.match(sw, /enteredWorkspaces\.clear\(\);/);
   //  바꿔 심는 곳 — 넘겨받기(앱 주소)와 [브라우저에서 로그인] 둘뿐이다.
   assert.match(fnBody("routeDeepLink"), /await switchAccountSession\(x\.session\);/);
-  assert.match(fnBody("loginStart"), /await switchAccountSession\(\{ value: r\.accountSession, expiresIn: null \}\)/);
+  //  #6004 — [브라우저에서 로그인] 은 넘겨받은 세션(수명 포함)을, 기기 코드 길은 받은 값을 심는다. 한 자리에서 고른다.
+  assert.match(fnBody("loginStart"), /await switchAccountSession\(r\.handoff \? r\.handoff\.session : \{ value: r\.accountSession, expiresIn: null \}\)/);
   assert.equal(MAIN.split("switchAccountSession(").length - 1, 3, "세션을 바꿔 심는 곳이 늘었다 — 새 곳도 위 규약(코드 · 세션 비노출)을 지키는지 보고 이 수를 고친다");
 });
 
@@ -473,10 +532,10 @@ test("W6 계정 서버가 만드는 주소 꼴(appLink)을 그대로 읽는다 �
     : `lively://open${[value ? `ws=${encodeURIComponent(value)}` : "", code ? `code=${encodeURIComponent(code)}` : ""].filter(Boolean).map((s, i) => (i ? "&" : "?") + s).join("")}`;
   assert.deepEqual(parseDeepLink(appLink("invite", CODE)), { kind: "invite", code: CODE });
   assert.deepEqual(parseDeepLink(appLink("reset", RESET)), { kind: "reset", token: RESET });
-  assert.deepEqual(parseDeepLink(appLink("open", WS)), { kind: "open", ws: WS, code: null });
-  assert.deepEqual(parseDeepLink(appLink("open")), { kind: "open", ws: null, code: null });
-  assert.deepEqual(parseDeepLink(appLink("open", WS, HC)), { kind: "open", ws: WS, code: HC });
-  assert.deepEqual(parseDeepLink(appLink("open", null, HC)), { kind: "open", ws: null, code: HC });
+  assert.deepEqual(parseDeepLink(appLink("open", WS)), { kind: "open", ws: WS, code: null, take: [] });
+  assert.deepEqual(parseDeepLink(appLink("open")), { kind: "open", ws: null, code: null, take: [] });
+  assert.deepEqual(parseDeepLink(appLink("open", WS, HC)), { kind: "open", ws: WS, code: HC, take: [] });
+  assert.deepEqual(parseDeepLink(appLink("open", null, HC)), { kind: "open", ws: null, code: HC, take: [] });
   assert.equal(parseDeepLink(appLink("invite", "")), null);
   assert.equal(parseDeepLink(appLink("reset", "")), null);
 });
@@ -522,6 +581,30 @@ test("W10 ★ 앱 주소로 다른 계정이 들어오면 — 바꿔 심기 전�
   assert.match(fnBody("openLink"), /routeDeepLink\(link\)\.catch\(\(\) => \{ try \{ showMain\(\); \}/);
 });
 
+test("W11 ★ take 배선 — 어느 길이든 워크스페이스 화면이 뜨면 연결 화면으로, 이미 그곳이면 다시 싣지 않고 해시만", () => {
+  const route = fnBody("routeDeepLink");
+  //  판정(openLinkPlan) 전에 든다 — 그래야 enter · home · main · signin 어느 길이든 다음 입장이 건다. [취소] 한 계정 바꾸기면 버린다.
+  const arm = route.indexOf("armTake(declined ? null : takeHash(link.take));");
+  assert.ok(arm > 0 && arm < route.indexOf("plan = openLinkPlan("), "판정 뒤에 들거나 아예 들지 않는다");
+  assert.match(route, /if \(plan && plan\.do === "main"\) \{ showMain\(\); takeHere\(\); \}/, "이미 떠 있는 화면에 take 를 걸지 않는다");
+  //  꺼내는 자리 — 입장(계정 홈에서 고름 · 로그인 뒤 · 링크의 ws)과 «이미 그곳» 의 해시 바꾸기.
+  assert.match(fnBody("enterWorkspaceInApp"), /if \(!hash\) hash = takeArmed\(\);/);
+  const ow = fnBody("openWorkspace");
+  assert.match(ow, /const to = hash \|\| takeArmed\(\);/);
+  assert.ok(ow.indexOf("hashNav.open(appWin.webContents, to)") > 0 && ow.indexOf("hashNav.open(appWin.webContents, to)") < ow.indexOf("await enterWorkspaceInApp(workspaceId, to)"), "이미 그곳인데 다시 싣는다");
+  //  계정 홈에는 걸지 않는다(그건 워크스페이스 화면이 아니다) · 꺼낸 것은 한 번만 · 오래된 것은 버린다.
+  const th = fnBody("takeHere");
+  assert.match(th, /if \(selectedGatewayUrl && selectedGatewayUrl === cloudOrNull\(\)\) return;/);
+  const ta = fnBody("takeArmed");
+  assert.ok(ta.indexOf("pendingTake = null;") < ta.indexOf("return "), "꺼낸 뒤에도 남겨 둔다 — 다음 입장에서 또 뜬다");
+  assert.match(ta, /Date\.now\(\) - t\.at < TAKE_TTL_MS/);
+  //  화면 주소에 들어가는 글은 takeHash 가 지은 것뿐이다 — 링크의 take 를 그대로 붙이는 자리가 없다.
+  assert.equal(MAIN.split("link.take").length - 1, 1, "링크의 take 를 takeHash 를 거치지 않고 쓴다");
+  //  로그아웃은 들고 있던 것을 버린다.
+  const lo = MAIN.slice(MAIN.indexOf("ipcMain.handle(IPC_WEB.LOGOUT"));
+  assert.match(lo.slice(0, lo.indexOf("\n});")), /pendingTake = null;/);
+});
+
 test("W9 ★ [브라우저에서 로그인] — 계정 서버에만 계정 세션을 청하고, 그 답만 계정 세션으로 받는다(회사 서버의 답은 토큰뿐)", () => {
   const ls = fnBody("loginStart");
   assert.match(ls, /deviceStart\(\{ base, label: deviceLabel\(hostname\(\)\), purpose: cloud \? DESKTOP_ACCOUNT_PURPOSE : undefined,/, "회사 서버에도 계정 세션을 청한다(또는 계정 서버에 청하지 않는다)");
@@ -537,5 +620,16 @@ test("W9 ★ [브라우저에서 로그인] — 계정 서버에만 계정 세�
   const top = ls.indexOf("if (signedInOf(state)) { hideSignIn(); showMain(); return { ok: true }; }");
   assert.ok(top > 0 && top < ls.indexOf("deviceStart("), "로그인된 사람의 [브라우저에서 로그인] 이 로그인 창 · 브라우저 승인을 다시 띄운다");
   //  끝은 워크스페이스 화면이다.
-  assert.ok(ls.indexOf("await openSignedIn()") > plantAt && ls.indexOf("hideSignIn();", ls.indexOf("await openSignedIn()")) > 0, "로그인 뒤 워크스페이스 화면을 열고 로그인 창을 내리지 않는다");
+  assert.ok(ls.indexOf("await openSignedIn(") > plantAt && ls.indexOf("hideSignIn();", ls.indexOf("await openSignedIn(")) > 0, "로그인 뒤 워크스페이스 화면을 열고 로그인 창을 내리지 않는다");
+});
+
+test("EX7 (#6004) verifier 를 주면 함께 보낸다 — 앱의 브라우저 로그인이 받은 코드는 그 challenge 에 묶여 있다 · 안 주면 종전 그대로 {code}", async () => {
+  const sv = fakeServer({ "/app/v1/exchange": [200, EXCHANGED] });
+  const V = "v".repeat(43);
+  assert.equal((await exchangeCode({ base: "https://cp.test", code: HC, verifier: V, fetchImpl: sv.fetchImpl })).ok, true);
+  assert.deepEqual(sv.calls[0].body, { code: HC, code_verifier: V });
+  for (const verifier of [undefined, null, ""]) {
+    await exchangeCode({ base: "https://cp.test", code: HC, verifier, fetchImpl: sv.fetchImpl });
+    assert.deepEqual(sv.calls.at(-1).body, { code: HC }, `빈 verifier(${verifier}) 를 실었다`);
+  }
 });

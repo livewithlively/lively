@@ -281,6 +281,7 @@ export function dockInset(home: DockHome, size: number, m: { pad: number; margin
 const APP_COLOR: Readonly<Record<string, string>> = {
   tasks: 'proj', files: 'src', sessfiles: 'term', knowledge: 'wiki', web: 'web', timeline: 'ctx',
   liv: 'liv', livdesk: 'liv', archive: 'sess', preview: 'learn', editor: 'bell', apps: 'apps', sessapp: 'liv', sessions: 'chat',
+  kdoc: 'wiki',   // 지식 문서 탭(#5577 2026-12-11) — 지식 앱의 탭이라 지식과 같은 색
 };
 /** 그 종류의 색 토큰 이름(--gi-c-<이름>). 모르는 종류는 apps(회색). */
 export function appColor(type: string): string { return Object.prototype.hasOwnProperty.call(APP_COLOR, type) ? APP_COLOR[type] : 'apps'; }

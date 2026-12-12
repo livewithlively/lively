@@ -64,7 +64,7 @@ const LIB = path.join(WEB, "lib/list-fav.ts");
 if (!existsSync(LIB)) bad("M0 web/lib/list-fav.ts 가 있다", "없다 — 알림 모양 · 저장 순서를 정하는 자리가 없다");
 else {
   const out = mkdtempSync(path.join(tmpdir(), "list-fav-"));
-  execFileSync(path.join(ROOT, "node_modules/.bin/tsc"), [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
+  execFileSync(path.join(ROOT, "node_modules/typescript/bin/tsc"), [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
   const { LIST_FAV_MSG, listFavMsg, readListFavMsg, createFavSaver } = await import(path.join(out, "list-fav.js"));
   const good = readListFavMsg(listFavMsg(7, true)), off = readListFavMsg({ type: LIST_FAV_MSG, id: 7, on: false });
   const junk = [null, undefined, "x", 3, {}, { type: "other", id: 7, on: true }, { type: LIST_FAV_MSG, id: "7", on: true }, { type: LIST_FAV_MSG, id: 0, on: true },

@@ -381,7 +381,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
   const sessOf = Array.isArray(t.sessions) ? t.sessions : [];
   titleCell.append(pjvRowActions([
     (depth === 0 && t.level !== 'subtask') ? { title: sessOf.length ? '맡은 세션으로 가기' + (sessOf[0].label ? ` («${sessOf[0].label}»)` : '') : '이 태스크로 세션 열기',
-      icon: sessOf.length ? 'goto' : 'session', fn: () => pjvGoTaskWorkspace(projectId, t, reload) } : null,
+      icon: sessOf.length ? 'goto' : 'session', fn: (b) => pjvGoTaskWorkspace(projectId, t, reload, b) } : null,
     (t.level !== 'subtask') ? { title: '하위 태스크 추가', icon: 'add', fn: () => startAddSub() } : null,
     { title: '태그 편집', icon: 'tag', fn: (b) => pjvTagPopover(b, t, reload) },
     { title: '이름 변경', icon: 'rename', fn: (b) => pjvRenameTask(b, t, reload) },
@@ -474,4 +474,4 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
 function pjvOpenTaskFromHub(taskId, reload) { pjvOpenTaskModal(taskId, reload); }
 
 export { pjvOpenTaskFromHub, pjvTaskRow, pjvTasksSection };
-export { pjvAddTask, pjvGoTaskWorkspace, pjvRowMore } from './detail-task-actions.js';
+export { pjvAddTask, pjvGoTaskWorkspace, pjvPickTaskNode, pjvRowMore } from './detail-task-actions.js';

@@ -31,6 +31,7 @@ import { perTurnTransport, stdioTransport, type ChatTransportConn } from "./chat
 import { ask, clearSessionTasks, emitSessionEvent, settleAll } from "./runtime-bus.js";
 import { readyAskBridgeEnv, revokeAskSession } from "./ask-bridge.js";   // #2439 — 훅이 사람에게 되물어 오는 문
 import { CLAUDE_AI_CONNECTORS_OFF_ENV } from "../claude-ai-connectors-off.js";   // #4427 — 판(pane)의 claude 와 한 벌
+import { CURSOR_BIN } from "../catalog.js";   // #6120 — Cursor 실행 파일 이름(agent 아님)
 import type { SessionEvent } from "./session-event.js";
 
 /** 이 세션에서는 대화 런타임을 못 쓴다 — 호출자는 종전(send-keys) 경로로 폴백한다. */
@@ -303,7 +304,7 @@ async function ensureAcpChat(o: ClaudeChatOpts, harness: "grok" | "cursor"): Pro
   if (found) return found;
 
   const inner = harness === "cursor"
-    ? ["agent", ...(o.model ? ["--model", o.model] : []), "acp"]
+    ? [CURSOR_BIN, ...(o.model ? ["--model", o.model] : []), "acp"]   // #6120 — `agent` 는 Grok 이 덮는 이름이다
     : ["grok", "agent", "stdio"];
   const bySession = sessionSpawnArgv(o.sessionId, inner);
   const argv = bySession.length ? bySession : (o.osUser ? memberSpawnArgv(o.osUser, inner) : inner);

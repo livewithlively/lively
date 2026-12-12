@@ -6,11 +6,19 @@
 //    읽기가 한 번 실패하면 받은 주소·치던 코드까지 지워진다(격리 리뷰 2026-10-23 실측). 칸은 처음 붙인 줄에 그대로 둔다.
 //  · 제미나이(프로브 하네스)는 목록이 «모름» 으로 준다 — 확인은 4초쯤 걸리고 매니지드에선 자리를 띄우므로, **사람이 그 줄의 로그인을 연
 //    뒤에만** 묻고, 묻는 동안에도 나머지 줄은 먼저 그린다. 마지막으로 잰 답은 기억해 목록의 «모름» 으로 되돌리지 않는다.
+//  (#5965 2026-12-09 원준)
+//  · [연결]을 누르면 줄 아래에 **번호 붙은 안내** 가 펼쳐진다(ai-login-panel 의 guide) — 줄글 대신 할 일만 차례로.
+//  · 로그인 뒤의 «자동 정리 승인»(#5167 headless) 칸은 이 목록에서 걷었다 — 다음 단계의 AI 세션이 대신 받는다. [내 설정 ▸ AI 계정](me-ai.ts)의
+//    승인 칸은 그대로다. 그래서 «다 됐다» 는 로그인 하나다(aiStepReady).
+//  · 이 화면에서 AI 하나를 막 연결하면 잠깐(AI_ADVANCE_MS) «연결됨» 을 보인 뒤 **한 번만** hooks.onConnected 를 부른다.
+//    (#6065) 가져오기는 한 페이지라 넘길 단계가 없다 — 종전의 advanceHub(처음 설정 연결 화면의 2단계로 넘기기)는 걷었다.
+//  (#6015 2026-12-09 원준 «지피티 그 방식으로 바꾸자»)
+//  · 데스크톱 앱 안에서 ChatGPT 의 [연결]은 기기 코드가 아니라 **그 컴퓨터의 브라우저 로그인**으로 간다(서버가 그 줄에 appLogin 을 줄 때 —
+//    ai-login-panel 의 runApp · lib/app-ai-login.ts). 그 길에서는 자료 정리용 승인도 이 자리에서 이어 받는다(허용을 두 번 묻는다).
+//    웹 브라우저 · 구 앱 · 넘겨받지 않는 서버는 종전 그대로다.
 import { api } from '../core.js';
 import { aiLoginPanel, confirmSharedLogin, type AiLoginAccount, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
-import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
-import { headlessParts } from '../me-ai.js';
 
 /** /api/ui/me/ai-accounts 의 한 줄 — 이 장면이 읽는 칸만. */
 export interface AiAccountRow extends AiLoginAccount {
@@ -24,37 +32,35 @@ export interface AiAccountRow extends AiLoginAccount {
 }
 
 export interface AiListHooks {
-  /** 목록을 (다시) 그렸다 — 다 된 AI 가 하나라도 있나(로그인 + 필요하면 자동 정리 승인까지, #5167 aiStepReady). */
+  /** 목록을 (다시) 그렸다 — 다 된(로그인한) AI 가 하나라도 있나(aiStepReady). */
   onRows(ready: boolean): void;
   /** 이 서버에서 띄울 AI 가 하나도 없다. */
   onEmpty(): void;
   /** 화면이 아직 살아 있나(떠난 뒤의 늦은 답은 칠하지 않는다). */
   alive(): boolean;
+  /**
+   * (#5965) 이 화면에서 AI 하나를 **막** 연결했다(그리기 시작할 때 이미 연결돼 있던 줄은 아니다) — «연결됨» 을 AI_ADVANCE_MS 보인 뒤
+   *  목록이 살아 있는 동안 한 번만 부른다.
+   */
+  onConnected?(key: string): void;
+  /** 연결된 AI 칸을 눌렀다(단추 밖) — 그 AI 의 계정 화면을 여는 자리. 없으면 아무것도 안 한다. */
+  onOpen?(key: string): void;
   esc(s: unknown): string;
   noneText: string;
 }
 
-interface Item {
-  a: AiAccountRow; wrap: HTMLElement; card: HTMLElement; act: HTMLElement; panel: AiLoginPanel | null;
-  /** (#5167) 자동 정리 승인 칸 — 로그인을 마친 줄 아래. 승인을 시작했으면(hlBusy) 다시 그리지 않는다(주소·코드를 지우지 않게). */
-  hl: HTMLElement | null; hlBusy: boolean;
-}
+interface Item { a: AiAccountRow; wrap: HTMLElement; card: HTMLElement; act: HTMLElement; panel: AiLoginPanel | null }
 
-/** /api/ui/me/headless 의 한 줄 — 이 장면이 읽는 칸만(나머지는 headlessParts 가 읽는다). */
-export interface HeadlessRow { key: string; label: string; connected: boolean; failure?: unknown; [k: string]: unknown }
-/** (#5167) 자동 정리 자격 현황 — needed 는 이 서버의 정리가 따로 받은 자격으로만 도는가(매니지드), ok 는 지금 쓸 수 있는 자격이 있는 AI. */
-export interface HeadlessState { needed: boolean; rows: Map<string, HeadlessRow>; ok: Set<string> }
+/** (#5965) 막 연결한 줄의 «연결됨» 을 보이는 시간 — 그다음 다음 단계로 넘긴다. */
+export const AI_ADVANCE_MS = 1000;
 
 /**
- * (순수, #5167) [다음]을 켤 수 있나 — 로그인을 마친 AI 가 하나라도 «다 된» 것.
- *  · 화면에서 자동 정리 자격을 받을 수 있는 AI(클로드·코덱스)는, 이 서버가 그 자격을 따로 요구하면(needed) 그것까지 받아야 «다 됐다».
- *    로그인만 하고 넘어가면 리브는 규칙을 세우는데 정리 잡이 자격 없음으로 멈춰, 올린 파일이 지식이 되지 않는다(2026-10-30 실측 두 계정).
- *  · 그 밖의 AI(제미나이 등)는 여기서 받을 길이 없다 — 막지 않는다(막아도 해 줄 수 있는 게 없다).
- *  · 현황을 아직 모르면(hl null) 클로드·코덱스 줄은 «아직» 이다 — 묻기가 실패하면 부르는 쪽이 needed:false 로 채워 막지 않는다.
+ * (순수) [다음]을 켤 수 있나 — 로그인을 마친 AI 가 하나라도 있으면 «다 됐다».
+ *  (#5965) 종전(#5167)엔 클로드·코덱스는 자동 정리 승인까지 받아야 «다 됐다» 였다 — 그 승인은 이제 다음 단계의 AI 세션이 받는다(원준 2026-12-09
+ *   «AI 계정 하나 연결되면 바로 다음 단계로»). 로그인 모름(null)은 로그인으로 접지 않는다.
  */
-export function aiStepReady(rows: ReadonlyArray<{ key: string; loggedIn: boolean | null }>, hl: HeadlessState | null): boolean {
-  return rows.some((a) => a.loggedIn === true
-    && (HEADLESS_INLINE[a.key] !== true || (!!hl && (!hl.needed || hl.ok.has(a.key)))));
+export function aiStepReady(rows: ReadonlyArray<{ key: string; loggedIn: boolean | null }>): boolean {
+  return rows.some((a) => a.loggedIn === true);
 }
 
 /** (순수) 목록 응답 → 보일 줄. 순서는 [AI 계정 연결] 표와 같고, 설치가 확인된 «없음» 만 뺀다. */
@@ -88,16 +94,46 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     go.disabled = !!seating;
     go.onclick = () => { if (it.a.pending) seatThenOpen(it.a.key); else openLogin(it); };
   };
+  /** (#6065) 안내는 한 번에 하나만 보인다 — 로고 칸이 가로 탭처럼 고른 AI 의 안내만 편다(원준 2026-12-11 «지피티 위에 클로드가 또 열린다»).
+   *  다른 AI 의 로그인은 걷지 않고 숨긴다 — 설치 · 로그인은 뒤에서 이어지고, 그 칸을 누르면 그 안내가 다시 보인다. */
+  let shown = '';
+  const BUSY = '진행 중';
+  const showPanel = (key: string): void => {
+    shown = key;
+    for (const [k, it] of items) {
+      const on = !!it.panel && k === key;
+      if (it.panel) it.panel.panel.hidden = !on;
+      it.wrap.classList.toggle('ob-ai-open', on);
+      it.wrap.classList.toggle('ob-ai-has', !!it.panel);
+      //  숨은 안내가 있는 칸 — [연결] 대신 «진행 중» 을 보인다(눌러서 다시 펼친다).
+      let busy = it.act.querySelector<HTMLElement>('.ob-ai-busy');
+      if (it.panel && !on) { if (!busy) { busy = document.createElement('span'); busy.className = 'ob-ai-busy'; busy.textContent = BUSY; it.act.append(busy); } }
+      else busy?.remove();
+    }
+  };
+  const wireCard = (it: Item): void => {
+    //  칸 어디를 눌러도 반응한다(원준 2026-12-11 «AI 는 눌러도 아무 일도 없음»):
+    //   안내가 있으면 그 안내로(탭) · 아직 연결 전이면 [연결] 과 같다 · 연결됐으면 그 AI 의 계정 화면(onOpen).
+    it.card.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('button, a')) return;
+      if (it.panel) { if (shown !== it.a.key) showPanel(it.a.key); return; }
+      if (it.a.loggedIn === true) { hooks.onOpen?.(it.a.key); return; }
+      it.act.querySelector<HTMLButtonElement>('.ob-ai-go:not(:disabled)')?.click();
+    });
+  };
+
   /** 그 줄의 로그인 칸을 연다. */
   const openLogin = (it: Item): void => {
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
     if (it.panel || !go) return;
     if (!confirmSharedLogin(it.a)) return;
     asked.add(it.a.key);
-    it.panel = aiLoginPanel(it.a, () => { asked.add(it.a.key); return reload(); });
+    //  headless(#6015) — 앱의 브라우저 로그인으로 갈 때는 자료 정리용도 이 자리에서 이어 받는다(다음 단계의 AI 세션은 그 승인을 기기 코드로만 받을 수 있다).
+    it.panel = aiLoginPanel(it.a, () => { asked.add(it.a.key); return reload(); }, { guide: true, headless: true });
     it.wrap.append(it.panel.panel);   // 칸은 이 줄에 한 번 붙이고 다시 옮기지 않는다(액자가 새로 뜨지 않게)
     go.hidden = true;
-    it.panel.run(true);   // 사람이 눌렀다 = 지금 새로(지난 시도의 코드는 이미 죽었다 — #2232)
+    it.panel.run(true);
+    showPanel(it.a.key);   // 사람이 눌렀다 = 지금 새로(지난 시도의 코드는 이미 죽었다 — #2232)
   };
 
   //  (#5031) 계정이 없는 줄의 [연결] — 서버 개인 계정을 만들고(그동안 안내 · 다른 [연결]은 막는다) 다 되면 목록을 다시 읽어 **누른 그 AI** 의
@@ -148,14 +184,32 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
   const make = (a: AiAccountRow): Item => {
     const wrap = document.createElement('div');
     wrap.className = 'ob-ai-item';
+    //  아래 작은 줄은 실제로 깔리는 도구(Claude → Claude Code · ChatGPT → Codex). 이름과 같으면 두 번 쓰지 않는다(Gemini 밑에 Gemini).
+    const brand = AI_BRAND[a.key] || a.label;
+    const sub = [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : ''].filter(Boolean).join(' · ');
     wrap.innerHTML = `<div class="ob-opt-card ob-ai-card">
         <span class="ob-oc-ic">${AI_LOGO[a.key] || ''}</span>
-        <span class="ob-ai-txt"><span class="ob-oc-t">${esc(AI_BRAND[a.key] || a.label)}</span><span class="ob-oc-d">${esc(a.label)}${a.scope === 'shared' ? ' · 이 서버 공용 계정' : ''}</span></span>
+        <span class="ob-ai-txt"><span class="ob-oc-t">${esc(brand)}</span>${sub ? `<span class="ob-oc-d">${esc(sub)}</span>` : ''}</span>
         <span class="ob-ai-act"></span>
       </div>`;
     const card = wrap.querySelector<HTMLElement>('.ob-ai-card')!;
     const act = wrap.querySelector<HTMLElement>('.ob-ai-act')!;
-    return { a, wrap, card, act, panel: null, hl: null, hlBusy: false };
+    const it: Item = { a, wrap, card, act, panel: null };
+    wireCard(it);
+    return it;
+  };
+
+  //  (#5965) 막 연결 → «연결됨» 을 잠깐 보이고 다음으로. 한 목록에 한 번만 — 사람이 단계 표시로 1단계에 돌아와 둘째 AI 를 이어도 다시 밀지 않는다.
+  let advanced = false;
+  const connected = (it: Item): void => {
+    it.card.classList.add('ob-ai-just');
+    setTimeout(() => { it.card.classList.remove('ob-ai-just'); }, AI_ADVANCE_MS * 3);   // 표시는 잠깐 — 돌아와 보면 다른 연결된 줄과 같다
+    if (advanced) return;
+    advanced = true;
+    setTimeout(() => {
+      if (!hooks.alive()) return;
+      hooks.onConnected?.(it.a.key);
+    }, AI_ADVANCE_MS);
   };
 
   /** 그 줄을 제자리에서 고친다 — 연결됐으면 칸을 걷는다(떨어진 칸은 폴링이 스스로 멈춘다). */
@@ -164,51 +218,16 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     it.a = a;
     const on = a.loggedIn === true;
     it.card.classList.toggle('ob-on', on);
-    if (on && it.panel) { it.panel.panel.remove(); it.panel = null; }
+    if (on && it.panel) {
+      it.panel.panel.remove(); it.panel = null; it.wrap.classList.remove('ob-ai-open', 'ob-ai-has');
+      //  보던 안내가 끝났으면 아직 도는 다른 AI 의 안내를 편다.
+      if (shown === it.a.key) { const next = [...items.values()].find((x) => x.panel); showPanel(next ? next.a.key : ''); }
+    }
     if (on !== was || !it.act.firstElementChild) { it.act.innerHTML = actHtml(a); wireGo(it); }
+    if (on && !was) connected(it);
   };
 
-  //  (#5167) 자동 정리 자격 — 로그인을 마친 클로드·코덱스 줄이 생기면 묻는다. 묻기가 실패하면 막지 않는다(needed:false).
-  let hl: HeadlessState | null = null;
-  const ready = (): boolean => aiStepReady([...items.values()].map((it) => it.a), hl);
-  const loadHeadless = async (): Promise<void> => {
-    try {
-      const r = (await api('/api/ui/me/headless')) as { needed?: unknown; harnesses?: HeadlessRow[] } | null;
-      const rows = new Map((r?.harnesses || []).map((h) => [h.key, h] as const));
-      hl = { needed: r?.needed === true, rows, ok: new Set([...rows.values()].filter((h) => h.connected && !h.failure).map((h) => h.key)) };
-    } catch (_) {
-      if (!hl) hl = { needed: false, rows: new Map(), ok: new Set() };   // 처음부터 못 물었다 — 처음 설정을 막지 않는다
-    }
-  };
-  /** 그 줄 아래 자동 정리 승인 칸을 고친다 — 로그인을 마친 클로드·코덱스 줄이고 이 서버가 그 자격을 요구할 때만. */
-  const paintHl = (it: Item): void => {
-    const row = hl && hl.needed && it.a.loggedIn === true && HEADLESS_INLINE[it.a.key] === true ? hl.rows.get(it.a.key) : undefined;
-    if (!row) { if (it.hl && !it.hlBusy) { it.hl.remove(); it.hl = null; } return; }
-    if (!it.hl) { it.hl = document.createElement('div'); it.hl.className = 'ob-ai-hl'; it.wrap.append(it.hl); }
-    if (hl!.ok.has(it.a.key)) {
-      it.hlBusy = false;
-      it.hl.innerHTML = '<p class="ob-q-help ob-ai-hl-ok">✓ 자리에 없을 때 파일 정리도 이 계정으로 해요</p>';
-      return;
-    }
-    if (it.hlBusy) return;   // 승인 칸이 열려 있다 — 받은 주소·코드를 지우지 않는다
-    const p = headlessParts(row, () => { void reload(); });
-    const approve = p.act.querySelector('button') as HTMLButtonElement;
-    approve.textContent = '승인하기';
-    approve.className = 'ob-btn ob-btn-pri ob-btn-inline';
-    approve.addEventListener('click', () => { it.hlBusy = true; });
-    const say = document.createElement('p');
-    say.className = 'ob-q-help';
-    say.textContent = `자리에 없을 때도 올린 파일을 지식으로 정리하려면 ${AI_BRAND[it.a.key] || row.label} 승인을 한 번 더 해 주세요 — 주소를 열어 승인하면 30초쯤이면 끝나요.`;
-    it.hl.replaceChildren(say, p.act, p.panel);
-  };
-  const paintAllHl = (): void => { for (const it of items.values()) paintHl(it); };
-  const refreshHeadless = async (): Promise<void> => {
-    if (![...items.values()].some((it) => it.a.loggedIn === true && HEADLESS_INLINE[it.a.key] === true)) return;
-    await loadHeadless();
-    if (!hooks.alive()) return;
-    paintAllHl();
-    hooks.onRows(ready());
-  };
+  const ready = (): boolean => aiStepReady([...items.values()].map((it) => it.a));
 
   const paint = (rows: AiAccountRow[]): void => {
     if (!rows.length) {
@@ -225,16 +244,15 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
         const prev = old.get(a.key);
         const it = make(a);
         if (prev?.panel) { it.panel = prev.panel; it.wrap.append(prev.panel.panel); }
-        //  (#5167) 자동 정리 승인 칸도 같이 옮긴다 — 받던 주소·코드가 지워지지 않게.
-        if (prev?.hl) { it.hl = prev.hl; it.hlBusy = prev.hlBusy; it.wrap.append(prev.hl); }
+        if (prev) it.a = prev.a;   // 옮긴 줄은 옛 상태에서 고친다 — 그 사이 막 연결됐으면 그것도 «막 연결» 이다
         items.set(a.key, it);
         update(it, a);
       }
       list.replaceChildren(...[...items.values()].map((it) => it.wrap), note);
+      if (shown) showPanel(shown);
     } else {
       for (const a of rows) update(items.get(a.key)!, a);
     }
-    paintAllHl();
     hooks.onRows(ready());
   };
 
@@ -275,7 +293,6 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
       if (it && probed.has(a.key)) update(it, { ...it.a, loggedIn: probed.get(a.key)! });
       hooks.onRows(ready());
     }
-    await refreshHeadless();
   };
   const reload = (): Promise<void> => {
     if (running) { again = true; return running; }

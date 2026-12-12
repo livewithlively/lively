@@ -96,15 +96,35 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     out.set(s.id, s);
     if (r.claudeSessionId && !byUuid.has(String(r.claudeSessionId))) byUuid.set(String(r.claudeSessionId), s);
   }
+  //  ★ #6165 — 같은 대화가 중앙 기록에 **두 벌**(노드 이름이 다른 두 행) 있을 수 있다. 훅이 노드 이름을 모르고 올린 벌(node_id '')과
+  //   그 컴퓨터 이름으로 올린 벌이 따로 쌓인 대화다(터미널에서 직접 열었다가 라이블리로 이어 연 세션 · 그 반대). 한 벌은 어느 시점에서 멈춰 있다.
+  //   종전엔 뒤에 온 행이 좌표(logNode)를 덮었고 목록은 최신 순이라 **늘 낡은 벌**이 남았다 — 꺼진 노드 세션의 대화창이 그 벌을 읽어
+  //   하루 전 답에서 끊겨 보였다(상민님 2026-12-12 신고 · 매니지드 실측: 두 벌인 대화 7건이 전부 낡은 벌을 골랐다).
+  //   가장 최근까지 움직인 벌(last_seen · 같으면 더 큰 벌)을 고른다 — 행이 오는 순서에 기대지 않는다.
+  const logAt = (r: any): number => { const t = r && r.last_seen ? new Date(r.last_seen).getTime() : 0; return Number.isFinite(t) ? t : 0; };
+  const fresherLog = (a: any, b: any): boolean => logAt(a) > logAt(b) || (logAt(a) === logAt(b) && Number(a?.bytes || 0) > Number(b?.bytes || 0));
+  const freshest = new Map<string, any>();
+  for (const r of logRows || []) {
+    const id = String(r.session_id);
+    const had = freshest.get(id);
+    if (!had || fresherLog(r, had)) freshest.set(id, r);
+  }
   for (const r of logRows || []) {
     const id = String(r.session_id);
     if (out.has(id)) continue;
     const owner = byUuid.get(id);
     if (owner) {                                   // 라이브(또는 복원 가능) 박스가 이 대화를 돌린다 — 그 카드에 접는다
-      owner.logId = id; owner.logNode = r.node_id || '';
+      //  좌표는 가장 최근까지 움직인 벌의 것(#6165) — 아래 시각 · 제목 · 휴지통 표식은 종전대로 두 벌 모두에서 모은다.
+      if (freshest.get(id) === r) { owner.logId = id; owner.logNode = r.node_id || ''; }
       //  되살린 박스는 `created` 가 **다시 연 시각**이라 대화가 시작된 때보다 늦다 — 이른 쪽이 「만든 때」다.
       const firstMs = r.first_seen ? new Date(r.first_seen).getTime() : 0;
       if (firstMs && (!owner.createdAt || firstMs < owner.createdAt)) owner.createdAt = firstMs;
+      //  #5577 — 시간 자리(lastSeen)는 **그 대화가 마지막으로 움직인 때**까지 올린다(늦은 쪽 — 앞당기지는 않는다).
+      //   꺼진 노드 세션은 박스 활동 시각이 DB 에 없어(lastActive 없음) 만든 때로 폴백했다 — 12/9 까지 일한 세션이
+      //   꺼져 있는 동안 왼쪽 칸 12/4 자리에 섰다(원준 2026-12-11 신고 · 매니지드 실측 꺼진 세션 44건이 그랬다).
+      //   기록의 last_seen 은 대화 기록이 말하는 마지막 활동 시각이다(session-log-store #2050).
+      const lastMs = r.last_seen ? new Date(r.last_seen).getTime() : 0;
+      if (Number.isFinite(lastMs) && lastMs > owner.lastSeen) owner.lastSeen = lastMs;
       if (r.title) owner.logTitle = String(r.title);   // 이름 자리의 폴백(위 logTitle 주석)
       if (!owner.projectId && r.project_id != null) owner.projectId = Number(r.project_id);
       if (!owner.trashedAt && r.trashed_at) { owner.trashedAt = String(r.trashed_at); owner.trashedWith = r.trashed_with != null ? Number(r.trashed_with) : null; }   // 두 이름 중 한쪽에만 표식이 있어도 그 세션은 휴지통
@@ -114,6 +134,8 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     //   종전엔 title 을 그대로 label 로 썼다. 그래서 박스가 사라져 기록만 남는 순간 같은 세션의 이름이
     //   짧은 이름에서 **첫 지시 원문 121자**로 늘어났고, 그게 좌측 목록의 이름 자리에 그대로 걸렸다
     //   (실측 2026-08-27: 「업데이트 준비가 완료되었습니다. 새 버전 0.1.358 …」). 제목은 logTitle 로 그대로 남는다.
+    //  기록만 남은 대화가 두 벌이면 가장 최근까지 움직인 벌로 한 줄을 세운다(#6165 — 위 freshest). 그 줄의 node 가 읽을 벌의 좌표다.
+    if (freshest.get(id) !== r) continue;
     out.set(id, {
       id, label: String(r.name || r.title || id), logTitle: r.title ? String(r.title) : undefined,
       projectId: r.project_id != null ? Number(r.project_id) : null, node: r.node_id || null,
@@ -139,6 +161,7 @@ export function mergeSessions(liveRows: any[], logRows: any[]): Sess[] {
     const lose = win === s ? prev : s;
     win.altIds = [...(win.altIds || []), ...(lose.altIds || []), lose.id];
     if (!win.projectId && lose.projectId) win.projectId = lose.projectId;
+    if (lose.lastSeen > win.lastSeen) win.lastSeen = lose.lastSeen;   // #5577 같은 대화다 — 마지막으로 일한 때는 둘 중 늦은 쪽(대화 기록은 먼저 선 박스에 접힌다)
     if (!win.trashedAt && lose.trashedAt) { win.trashedAt = lose.trashedAt; win.trashedWith = lose.trashedWith ?? null; }
     out.delete(lose.id);
     byConv.set(conv, win);

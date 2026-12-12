@@ -27,6 +27,9 @@ const SVC_BRAND: Record<string, string> = {
   clickup: '#7B68EE',
   figma: '#F24E1E',
   zotero: '#CC2936',
+  postgresql: '#336791', // #5965 연결 화면 — 데이터베이스 · 코드 저장소 줄
+  mysql: '#00758F',
+  git: '#DE4C36', aws: '#FF9900', supabase: '#3FCF8E', neon: '#34D59A', 'google-cloud': '#4285F4',
   prometheus: '#E6522C',
   'claude-headless': '#D97757',
 };

@@ -582,6 +582,9 @@ export function buildKitBundle(target, { orgName = "조직", orgLabel = "org", h
   //  게이트웨이(src/ops/workspace-reclaim.ts)도 **이 같은 파일**을 읽는다 — 삭제 규칙이 두 벌로 갈라지지 않게.
   copyMjsWithHeader(kitAbs("cli/workspace-reclaim-core.mjs"), join(target, "cli", "workspace-reclaim-core.mjs"), "kit/cli/workspace-reclaim-core.mjs", orgLabel);
   copied.push("cli/workspace-reclaim-core.mjs");
+  // 노드 작업 러너 코어(#6097) — lively.mjs(`lively node-action`)가 위 회수 코어와 함께 dynamic import. 번들 동봉(옆에 둬야 import 해결).
+  copyMjsWithHeader(kitAbs("cli/node-action-core.mjs"), join(target, "cli", "node-action-core.mjs"), "kit/cli/node-action-core.mjs", orgLabel);
+  copied.push("cli/node-action-core.mjs");
   // NAS 받기 코어 — lively-mcp-local.mjs(lively_local_nas_pull)가 dynamic import. 번들 동봉(옆에 둬야 import 해결).
   //  ⚠ 여기서 빠지면 설치기(user-install.mjs)의 복사가 조용히 건너뛰어 구성원 PC 에서 그 툴만 매번 실패한다.
   copyMjsWithHeader(kitAbs("cli/nas-pull-core.mjs"), join(target, "cli", "nas-pull-core.mjs"), "kit/cli/nas-pull-core.mjs", orgLabel);

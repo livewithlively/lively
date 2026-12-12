@@ -389,6 +389,14 @@ const browserDialog: Capability = {
 };
 
 // ── browser_handoff ────────────────────────────────────────────────────────
+/**
+ * 넘기기 기다림을 나눠서 하는 한 번의 길이(초). **모든 하네스**에 쓴다(#5999 · 2026-12-12).
+ *  도구 한 번이 60초에서 끊기는 자리가 둘이다 — 모든 세션이 지나는 라이블리 MCP 중계(kit/cli/lively-mcp-gateway.mjs
+ *  CALL_TIMEOUT_MS: 60초 동안 아무 바이트도 안 오면 끊는다)와 Codex 의 tool_timeout_sec(기본 60). 종전엔 Codex 만 나눴고,
+ *  Claude 세션은 300초를 한 번에 기다리다 60초마다 «게이트웨이 연결이 끊긴 상태 — VPN 확인» 오류를 받았다. 게다가 300초가
+ *  지나면 단추가 거둬져, 가져오기 창은 그것을 «로그인 끝» 으로 그리고 AI 는 이미 떠난 채 아무도 움직이지 않았다(리니어 실측).
+ */
+export const SHORT_WAIT_S = 50;
 const handoffInput = {
   message: z.string().min(1).max(500).describe("사람에게 부탁할 일 — 예: «구글 로그인을 해 주세요(2단계 인증 포함). 끝나면 [완료]를 눌러 주세요.»"),
   wait_seconds: z.number().int().min(0).max(880).optional().describe("사람이 [완료]를 누를 때까지 기다릴 최대 초(기본 300 · 0 이면 알리기만 하고 바로 돌아온다)"),
@@ -400,15 +408,21 @@ const browserHandoff: Capability = {
   description:
     "브라우저에서 사람이 해야 하는 일(로그인·2단계 인증 코드·결제 승인·권한 동의 확인, 그리고 AI 가 대신 누르도록 지정되지 않은 사람 확인 체크)을 사람에게 넘기고 기다린다. " +
     "사람의 데스크톱 앱에서 그 탭이 보이게 되고 부탁 글과 [완료] 단추가 뜬다. 사람이 [완료]를 누르면 그때의 주소·제목과 함께 돌아온다(done=true). " +
-    "거절하거나 시간이 지나면 done=false. 세션 안에서만 부를 수 있다(사람이 [완료]를 누를 자리가 그 세션 화면이다)." + RULES,
+    "거절하거나 시간이 지나면 done=false. waiting=true 로 돌아오면 사람이 아직 하는 중이다 — 단추는 그대로 떠 있으니 같은 탭으로 다시 불러 이어서 기다린다. 세션 안에서만 부를 수 있다(사람이 [완료]를 누를 자리가 그 세션 화면이다)." + RULES,
   scope: "memory",
   input: handoffInput,
   expose: { mcp: true, rest: restOf("handoff", handoffInput) },
   handler: async (input: z.infer<z.ZodObject<typeof handoffInput>>, user: LivelyUser, ctx?: CapabilityCtx) => {
     //  세션 밖 호출의 탭('mcp')은 어느 화면에도 안 붙는다 — 사람이 그 탭을 보지도 [완료]를 누르지도 못한 채 AI 만 기다리다 끝난다.
     if (!ctx?.session) throw new HttpError(400, "browser_handoff 는 세션 안에서만 부를 수 있습니다 — 사람이 [완료]를 누를 자리가 그 세션 화면입니다.");
-    const w = input.wait_seconds ?? 300;
-    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w }), (w + 20) * 1_000);
+    const asked = input.wait_seconds ?? 300;
+    //  도구 한 번은 60초에서 끊긴다(MCP 중계 · Codex — SHORT_WAIT_S 머리말). 그보다 길게 기다리면 AI 는 이미 떠났고,
+    //  사람이 로그인을 마치고 누른 [완료]는 받을 곳이 없어 연결이 그 자리에서 멈춘다(원준 2026-12-11 슬랙 · 상민 2026-12-12 리니어).
+    //  그래서 한 번에 50초만 기다리고, 그 사이 안 눌렀으면 단추를 띄운 채(keep) «다시 부르라» 고 돌려준다. AI 가 다시 부르지 않고
+    //   떠나도 단추는 남고, 사람이 누르면 화면이 그 세션에 말을 넣어 AI 를 깨운다(web/v2/browser-host.ts opHandoff).
+    const w = asked > SHORT_WAIT_S ? SHORT_WAIT_S : asked;
+    const keep = w < asked ? { keep: true } : {};
+    const out = await run(user, ctx, "handoff", args({ ...input, wait_seconds: w, ...keep }), (w + 20) * 1_000);
     const hint = await saveHintAfterHandoff(out, user);
     return hint ? { ...(out as Record<string, unknown>), save_hint: hint } : out;
   },

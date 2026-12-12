@@ -1,0 +1,755 @@
+#!/usr/bin/env node
+// #5965 연결 화면 — 판정(web/lib/connect-hub-view.ts). 순수 함수라 표로 돈다.
+//
+//  AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스가 같은 모양의 줄로 서고(묶음 넷), 연결은 세션이 한다(2026-12-08 원준
+//  «외부 앱 연결 화면을 완전히 새로» · «AI 계정부터» · «터미널 세션을 띄워서 걔가 브라우저를 조작하면서» · «카테고리가 외부 앱 / 코드 저장소 /
+//  데이터베이스 3개가 되도록»). 같은 화면이 처음 설정 모드와 평상시 모드로 쓰인다.
+//
+// ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
+//  H. 무엇을 어떤 줄로 보일까
+//   H1  AI — 로그인됨 · 안 됨 · 모름        → 연결됨(on) · 연결 전(off) · 눌러서 확인(unknown). 어느 것이든 같은 자리(_ai)
+//   H2  AI 를 못 읽음(null) → 못 읽음 줄 하나 / 하나도 없다(빈 목록) → 0줄
+//   O1  앱 차례 — 하나만 더 → 연결됨 → 연결 전 → 준비 필요 → 못 읽음. 같은 묶음 안에서는 받은 차례 그대로
+//   O2  ★ 빈 목록 · 한 개 → 그대로
+//   H4  앱을 못 읽음(null) → 못 읽음 줄 하나 · 누를 곳 없음
+//   G1  코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 서버), 등록된 저장소는 주소의 호스트로 센다
+//   G2  ★ 저장소 0개 → 세 줄 전부 연결 전 / 못 읽음 → 못 읽음 줄 하나(_git 는 열린다)
+//   G3  ★ 경계 — 호스트 판정(ssh 주소 · 회사 깃허브 · 비슷한 이름 · 경로에만 있는 이름 · 대문자 · 계정 정보 · 포트 · 빈 값)
+//   DK  등록된 한 곳이 어느 줄인가(6판) — DK1 회사 pg  DK2 mysql · IP  DK3 rds(두 드라이버 · 중국 리전)  DK4 supabase  DK5 neon  DK6 cloud sql
+//       DK7 ★ 호스트 없음 → 드라이버 줄  DK8 ★ 꼬리만 닮은 남의 도메인 → 드라이버 줄  DK9 ★ 대문자 · 끝 점 · 포트  DK10 ★ 모르는 드라이버 → 어느 줄도 아님
+//       DK11 드라이버 대문자 · 빈칸  DK12 ★ 경계 — 꼬리와 정확히 같은 호스트
+//   DT  데이터베이스 묶음(6판) — DT1 ★ 0곳 → 줄 6개 정해진 차례 · 모두 연결 전  DT2 섞어 4곳 → 한 곳은 한 줄에만(합 4)  DT3 ★ 모르는 드라이버만
+//       DT4 ★ 못 읽음 → 못 읽음 줄 하나  DT5 관리자 아님 → 묶음 없음
+//   H7  ★ 같은 모양 — 묶음이 달라도 줄은 같은 일곱 칸 · 열쇠가 겹치지 않는다
+//   C   연결된 수 — on 만 센다. 코드 저장소 + 데이터베이스가 data 한 수다
+//  P. 주소의 칸 이름 → 열 것 (P1 _ai · _git 늘 / _db 는 묶음이 있을 때만  P2 앱은 목록에 있을 때만  P3 못 읽었으면 이름을 믿는다  P4 빈 값)
+//  W. [연결] 이 무엇을 하나 (W1 앱 · AI 1 · 브라우저 있음 → 세션  W2 ★ AI 0 → AI 부터  W3 ★ 브라우저 없음 → 상세  W4 앱이 아닌 줄 → 상세  W5 ★ AI 수가 NaN · 음수)
+//  Y. 세션에 넣을 말 — 앱 이름을 싣는다 / ★ 빈 이름
+//  K. 맡긴 차례의 얼굴(planFaces) (K1 앞 = 연결 중 · 뒤 = 다음 차례  K2 연결된 줄은 빠진다  K3 ★ 빈 차례 · 목록에 없는 열쇠 · 겹친 열쇠  K4 넘김 중 = 내 차례)
+//  N. 평상시 AI 접기 (N1 일부 연결 → 접는다  N2 ★ 0개 연결 → 접지 않는다  N3 전부 연결 · 빈 목록 → 접을 것 없음)
+//  A. 앱 줄의 재료 (A1–A4)   F. 처음 설정을 끝낼 때 보낼 것
+//  ── 2026-12-09 원준(고르기 · 차례 · 연결됨이 앞선다) ──
+//  CA  깃허브 · 깃랩은 코드 저장소에만 (CA1 앱 상태가 있으면 코드 줄이 앱 줄 · 외부 앱에서 빠짐  CA2 등록 저장소 → 연결됨  CA3 ★ 저장소 못 읽음  CA4 주소)
+//  LK  연결이 끝났나(appLinked) — LK1 이어진 길 · LK2 끝이 아닌 길 · LK3 ★ 못 읽음  LK4 ★ 슬랙 set_scope(half) → 끝 · 얼굴 없음(실서비스 버그)
+//  PK  고를 수 있나 (PK1 연결 전 앱 · PK2 ★ 연결됨 · 준비 필요 · 못 읽음 · 데이터 줄은 아님)
+//  ST  자료 정리 승인을 둘까 (ST1 필요 · 클로드 로그인 · 승인 없음 → Claude  ST2 ★ 승인 있음 · 필요 없음 · 모름 → 없음  ST3 승인 못 하는 AI 만 → 없음)
+//  PL  차례 = 승인 칸(있으면) → 고른 줄   SY 넣을 말(자료 정리 승인)
+//  ── 2026-12-10 원준(#6065 가져오기 — 한 페이지 · 단계 · 줄 오른쪽 끝 · 링크 판정은 걷었다) ──
+//  K1  ★ 웹 → 앱으로 넘기는 열쇠(꼴 · 소문자 · 겹침 · 12개 · 하나씩 버림)   K2 ★ 칸의 얼굴(체크 · 고름 · 연결됨이 앞선다 · 손볼 것)   K3 연결 전 아랫줄
+//  K4  ★ 처음 설정 띠(나중에 할게요 · 홈으로 · 준비 끝 · 팀 환영 · 경계)
+//  ── 데이터베이스도 골라 맡긴다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») ──
+//  PK3 ★ 연결 전(모름 포함) 데이터베이스 줄은 고를 수 있다 · 이미 연결된 줄 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸
+//  K5  ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류>(밑줄로 시작하는 _db 는 열쇠 꼴이 아니라 앱이 버린다) · 열쇠 꼴을 지난다
+//  K6  고른 데이터베이스 줄은 차례에서 데이터베이스 칸이 된다(맡길 때의 줄 글을 들고 간다)
+//  SF  (#6015 · 2026-12-10 원준) 끝내기 전에 받아 둘 승인이 남았나 — SF1 남음 · 빈 차례 → 그 AI  SF2 ★ 남은 승인 없음(null)  SF3 ★ 세션에 맡길 길 없음
+//      SF4 ★ 경계 — 차례에 승인 칸이 정확히 하나  SF5 앱 칸만 있는 차례 → 그 AI  SF6 ★ 이미 한 번 맡겼다  SF7 승인 칸이 맨 앞이 아닐 때
+//  RB  한 번에 하나 — RB1 처음엔 맨 앞에 말  RB2 ★ 앞 칸이 안 끝났으면 다음 말 없음  RB3 끝나면 다음 칸 · 앞 칸이 알림 재료  RB4 건너뛰기  RB5 전부 끝  RB6 넘김 = 내 차례  RB7 ★ 미리 끝난 칸은 건너간다
+//  RN  알림 한 줄 · RH 머리 한 줄
+//  AO  (#6074) 웹에서 앱을 여는 주소 — AO1 스킴 없음 = 종전 lively:// 그대로  AO2 ★ 계정 서버가 준 lively-qa 면 그 스킴  AO3 ★ 앱 스킴 꼴이 아니면 lively
+//      AO4 워크스페이스 · 열쇠가 없으면 질의 없이  AO5 열쇠는 takeKeys 를 지난 것만(꼴 · 겹침 · 12개)
+//      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
+const out = mkdtempSync(path.join(tmpdir(), "connect-hub-view-"));
+let M = null;
+try {
+  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
+    [path.join(root, "web/lib/connect-hub-view.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
+    { stdio: "pipe" });
+  M = await import(path.join(out, "connect-hub-view.js"));
+} catch (_) { /* 고치기 전 코드에는 이 모듈이 없다 — 아래 행마다 빨갛게 떨어진다 */ }
+const need = () => { assert.ok(M, "web/lib/connect-hub-view.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
+
+let pass = 0, fail = 0;
+const t = (name, fn) => {
+  try { fn(); pass++; console.log(`ok  ${name}`); }
+  catch (e) { fail++; console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 4).join("\n     ")}`); }
+};
+
+const IN = (o = {}) => ({ ai: [], apps: [], repos: [], dbs: [], canDb: false, ...o });
+const AI = [{ key: "claude", label: "Claude", loggedIn: true }, { key: "codex", label: "ChatGPT", loggedIn: false }, { key: "cursor", label: "Cursor", loggedIn: null }];
+const APPS = [
+  { app: "slack", label: "Slack", bucket: "on", word: "모으는 중" },
+  { app: "notion", label: "Notion", bucket: "off", word: "바로 연결할 수 있어요" },
+  { app: "github", label: "GitHub", bucket: "soon", word: "먼저 준비가 필요해요" },
+  { app: "google", label: "Google", bucket: "half", word: "하나만 더 하면 돼요" },
+  { app: "linear", label: "Linear", bucket: "off", word: "바로 연결할 수 있어요" },
+  { app: "figma", label: "Figma", bucket: "err", word: "상태를 불러오지 못했어요" },
+  { app: "clickup", label: "ClickUp", bucket: "on", word: "모으는 중" },
+];
+const REPOS = ["https://github.com/acme/web.git", "git@gitlab.com:acme/api.git", "https://git.acme.test/ops/infra.git", ""];
+const tile = (o) => ({ key: "app:x", kind: "app", icon: "x", label: "X", word: "", tone: "off", pane: "x", ...o });
+
+t("H1 ★ AI 줄 — 로그인됨 · 안 됨 · 모름이 서로 다른 말과 빛깔로, 어느 것이든 같은 자리(_ai)를 연다", () => {
+  const g = need().hubTiles(IN({ ai: AI }));
+  assert.deepEqual(g.ai.map((x) => [x.key, x.label, x.word, x.tone, x.pane, x.icon]), [
+    ["ai:claude", "Claude", "연결됨", "on", "_ai", "claude"],
+    ["ai:codex", "ChatGPT", "연결 전", "off", "_ai", "codex"],
+    ["ai:cursor", "Cursor", "눌러서 확인", "unknown", "_ai", "cursor"],
+  ]);
+});
+t("H2 AI 를 못 읽었으면 못 읽음 줄 하나 — 하나도 없는 것(빈 목록)과는 다르다", () => {
+  const unread = need().hubTiles(IN({ ai: null })).ai;
+  assert.equal(unread.length, 1); assert.equal(unread[0].tone, "err"); assert.equal(unread[0].pane, "_ai");
+  assert.deepEqual(need().hubTiles(IN({ ai: [] })).ai, [], "AI 가 없는데 «못 읽음» 이라고 말한다");
+});
+t("O1 ★ 앱 줄의 차례 — 손볼 것 → 연결됨 → 연결 전 → 준비 필요 → 못 읽음, 같은 묶음 안에서는 받은 차례 그대로", () => {
+  const g = need().hubTiles(IN({ apps: APPS }));
+  assert.deepEqual(g.apps.map((x) => x.pane), ["google", "slack", "clickup", "notion", "linear", "figma"]);
+  assert.deepEqual(g.apps.map((x) => x.tone), ["half", "on", "on", "off", "off", "err"]);
+  assert.deepEqual(g.apps[0], { key: "app:google", kind: "app", icon: "google", label: "Google", word: "하나만 더 하면 돼요", tone: "half", pane: "google", linked: false });
+  assert.equal(APPS[0].app, "slack", "받은 목록을 고쳐 쓴다");
+});
+t("O2 ★ 앱이 없거나 하나뿐이면 그대로다", () => {
+  assert.deepEqual(need().hubTiles(IN({ apps: [] })).apps, []);
+  assert.deepEqual(need().hubTiles(IN({ apps: [APPS[1]] })).apps.map((x) => x.key), ["app:notion"]);
+});
+t("H4 앱을 못 읽었으면 못 읽음 줄 하나 — 누를 곳이 없다(거짓 «연결 전» 을 만들지 않는다)", () => {
+  const a = need().hubTiles(IN({ apps: null })).apps;
+  assert.equal(a.length, 1); assert.equal(a[0].tone, "err"); assert.equal(a[0].pane, ""); assert.equal(a[0].label, "외부 앱");
+});
+
+t("G1 ★ 코드 저장소 — 지원하는 곳마다 줄 하나(깃허브 → 깃랩 → 다른 Git 서버). 등록된 저장소는 주소의 호스트로 그 줄에 센다", () => {
+  const g = need().hubTiles(IN({ repos: REPOS }));
+  assert.deepEqual(g.code, [
+    { key: "code:github", kind: "data", icon: "github", label: "깃허브", pane: "_git", word: "1개 연결됨", tone: "on" },
+    { key: "code:gitlab", kind: "data", icon: "gitlab", label: "깃랩", pane: "_git", word: "1개 연결됨", tone: "on" },
+    { key: "code:other", kind: "data", icon: "git", label: "다른 Git 서버", pane: "_git", word: "2개 연결됨", tone: "on" },
+  ]);
+  assert.equal(g.data, undefined, "«데이터 · 코드» 한 묶음이 아직 있다");
+});
+t("G2 ★ 저장소가 0개면 세 줄 전부 연결 전 — 못 읽었으면 못 읽음 줄 하나(등록 화면으로 가는 길은 남는다)", () => {
+  assert.deepEqual(need().hubTiles(IN({ repos: [] })).code.map((x) => [x.key, x.tone, x.word]),
+    [["code:github", "off", "연결 전"], ["code:gitlab", "off", "연결 전"], ["code:other", "off", "연결 전"]]);
+  const unread = need().hubTiles(IN({ repos: null })).code;
+  assert.deepEqual(unread.map((x) => [x.key, x.tone, x.pane]), [["code:_", "err", "_git"]]);
+});
+t("G3 ★ 경계 — 주소의 호스트로 가른다(경로 · 비슷한 이름에 속지 않는다)", () => {
+  const h = need().codeHostOf;
+  const want = [
+    ["https://github.com/acme/web.git", "github"], ["git@github.com:acme/web.git", "github"], ["https://github.acme.test/a/b", "github"],
+    ["HTTPS://GITHUB.COM/Acme/Web", "github"], ["https://someone:secret@github.com/a/b.git", "github"], ["github.com/acme/web", "github"],
+    ["https://notgithub.com/a/b", "other"], ["https://mygithub.com/a/b", "other"], ["https://git.acme.test/github.com/b", "other"],
+    ["https://gitlab.com/a/b", "gitlab"], ["ssh://git@gitlab.acme.test:2222/a/b.git", "gitlab"], ["https://my-gitlab.acme.test/a/b", "gitlab"],
+    ["https://notgitlab.com/a/b", "other"], ["https://bitbucket.org/a/b", "other"], ["", "other"], [null, "other"], [undefined, "other"], ["   ", "other"],
+  ];
+  for (const [url, host] of want) assert.equal(h(url), host, String(url));
+});
+const DB = (driver, host) => ({ driver, host });
+const DB_KEYS = ["db:postgres", "db:mysql", "db:rds", "db:supabase", "db:neon", "db:gcloud"];
+const kind = (driver, host) => { const f = need().dbKindOf; assert.equal(typeof f, "function", "dbKindOf 가 없다 — 등록된 데이터베이스를 줄에 가르는 판정이 없다"); return f(driver, host); };
+t("DK1 · DK2 회사 서버 이름 · IP 는 드라이버 줄이다", () => {
+  assert.equal(kind("postgres", "db.internal.example.com"), "postgres");
+  assert.equal(kind("mysql", "10.0.0.5"), "mysql");
+});
+t("DK3 Amazon RDS · Aurora 의 주소는 드라이버와 상관없이 그 줄이다 — 클러스터 · 인스턴스 · 중국 리전", () => {
+  assert.equal(kind("mysql", "prod.cluster-ro-abc123.ap-northeast-2.rds.amazonaws.com"), "rds");
+  assert.equal(kind("postgres", "pg1.abc123.us-east-1.rds.amazonaws.com"), "rds");
+  assert.equal(kind("mysql", "m1.abc123.rds.cn-north-1.amazonaws.com.cn"), "rds");
+  assert.equal(kind("postgres", "p1.abc123.rds.cn-northwest-1.amazonaws.com.cn"), "rds");
+});
+t("DK4 · DK5 · DK6 Supabase · Neon · Google Cloud SQL 의 주소는 그 줄이다", () => {
+  assert.equal(kind("postgres", "db.abcdefgh.supabase.co"), "supabase");
+  assert.equal(kind("postgres", "aws-0-ap-northeast-2.pooler.supabase.com"), "supabase");
+  assert.equal(kind("postgres", "ep-cool-rain-1234.ap-southeast-1.aws.neon.tech"), "neon");
+  assert.equal(kind("postgres", "abc123.asia-northeast3.sql.goog"), "gcloud");
+});
+t("DK7 ★ 호스트가 없으면(null · 빈 글 · 안 줌) 드라이버 줄이다", () => {
+  for (const h of [null, undefined, "", "   "]) { assert.equal(kind("postgres", h), "postgres", String(h)); assert.equal(kind("mysql", h), "mysql", String(h)); }
+  assert.equal(need().dbKindOf("postgres"), "postgres");
+});
+t("DK8 ★ 꼬리만 닮은 남의 도메인은 관리형 줄에 세지 않는다 — 점 경계로만 맞춘다", () => {
+  for (const h of ["rds.amazonaws.com.evil.example", "notsupabase.co", "supabase.co.kr", "myneon.tech", "xsql.goog", "fakerds.amazonaws.com", "supabase.co.evil.example"]) {
+    assert.equal(kind("postgres", h), "postgres", h);
+  }
+});
+t("DK9 ★ 대문자 · 끝 점 · 포트가 붙어도 정리해서 맞춘다", () => {
+  assert.equal(kind("postgres", "DB.ABCD.SUPABASE.CO"), "supabase");
+  assert.equal(kind("postgres", "db.abcd.supabase.co."), "supabase");
+  assert.equal(kind("mysql", "prod.abc.ap-northeast-2.rds.amazonaws.com:3306"), "rds");
+  assert.equal(kind("postgres", "  ep-x.aws.neon.tech  "), "neon");
+});
+t("DK10 ★ 모르는 드라이버 · 드라이버 없음은 어느 줄도 아니다 — 호스트가 관리형이어도", () => {
+  for (const d of ["oracle", "sqlite", "", null, undefined, "postgresql"]) assert.equal(kind(d, "x.abc.ap-northeast-2.rds.amazonaws.com"), null, String(d));
+  assert.equal(kind("mssql", null), null);
+});
+t("DK11 드라이버의 대문자 · 앞뒤 빈칸은 정리한다", () => {
+  assert.equal(kind("POSTGRES", "db.example.com"), "postgres");
+  assert.equal(kind(" MySQL ", null), "mysql");
+});
+t("DK12 ★ 경계 — 꼬리와 정확히 같은 호스트는 그 줄이다", () => {
+  assert.equal(kind("postgres", "supabase.co"), "supabase");
+  assert.equal(kind("postgres", "neon.tech"), "neon");
+  assert.equal(kind("mysql", "rds.amazonaws.com"), "rds");
+});
+t("DT1 ★ 등록 0곳 — 줄 6개가 정해진 차례로 서고 모두 연결 전이다", () => {
+  assert.deepEqual(need().hubTiles(IN({ dbs: [], canDb: true })).db, [
+    { key: "db:postgres", kind: "data", icon: "postgresql", label: "PostgreSQL", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:mysql", kind: "data", icon: "mysql", label: "MySQL", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:rds", kind: "data", icon: "aws", label: "Amazon RDS · Aurora", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:supabase", kind: "data", icon: "supabase", label: "Supabase", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:neon", kind: "data", icon: "neon", label: "Neon", pane: "_db", word: "연결 전", tone: "off" },
+    { key: "db:gcloud", kind: "data", icon: "google-cloud", label: "Google Cloud SQL", pane: "_db", word: "연결 전", tone: "off" },
+  ]);
+});
+t("DT2 섞어 4곳 — 한 곳은 한 줄에만 센다(관리형 주소면 그 줄 · 아니면 드라이버 줄). 센 합이 등록 수와 같다", () => {
+  const d = need().hubTiles(IN({ canDb: true, dbs: [DB("postgres", "db.internal.example.com"), DB("postgres", "pg.abc.ap-northeast-2.rds.amazonaws.com"),
+    DB("mysql", "my.cluster-abc.ap-northeast-2.rds.amazonaws.com"), DB("postgres", "db.abcd.supabase.co")] })).db;
+  assert.deepEqual(d.map((x) => [x.key, x.tone, x.word]), [
+    ["db:postgres", "on", "1곳 연결됨"], ["db:mysql", "off", "연결 전"], ["db:rds", "on", "2곳 연결됨"],
+    ["db:supabase", "on", "1곳 연결됨"], ["db:neon", "off", "연결 전"], ["db:gcloud", "off", "연결 전"]]);
+  assert.equal(d.reduce((n, x) => n + (Number.parseInt(x.word, 10) || 0), 0), 4, "한 곳을 두 줄에 셌거나 빠뜨렸다");
+});
+t("DT3 ★ 모르는 드라이버 · 빈 행만 있으면 모두 연결 전이다 — 예외도 없다", () => {
+  const d = need().hubTiles(IN({ canDb: true, dbs: [DB("oracle", "x.rds.amazonaws.com"), DB("", null), {}, null] })).db;
+  assert.deepEqual(d.map((x) => [x.key, x.tone]), DB_KEYS.map((k) => [k, "off"]));
+});
+t("DT4 · DT5 ★ 못 읽었으면 못 읽음 줄 하나 · 관리자가 아니면 묶음이 없다", () => {
+  assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: true })).db.map((x) => [x.key, x.tone, x.pane]), [["db:_", "err", "_db"]]);
+  assert.deepEqual(need().hubTiles(IN({ dbs: [DB("postgres", null)], canDb: false })).db, [], "등록할 수 없는 사람에게 데이터베이스 줄이 선다");
+  assert.deepEqual(need().hubTiles(IN({ dbs: null, canDb: false })).db, []);
+});
+t("H7 ★ 같은 모양 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스의 줄이 전부 같은 일곱 칸이고 열쇠가 겹치지 않는다", () => {
+  const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
+  assert.deepEqual(Object.keys(g).sort(), ["ai", "apps", "code", "db"]);
+  const all = [...g.ai, ...g.apps, ...g.code, ...g.db];
+  //  깃허브는 코드 저장소 묶음에만 선다(CA) — 외부 앱은 6줄.
+  assert.equal(all.length, 3 + 6 + 3 + 6);
+  //  앱 줄만 «연결이 끝났나»(linked) 칸을 더 갖는다.
+  for (const x of all) assert.deepEqual(Object.keys(x).sort(), ["icon", "key", "kind", "label", "pane", "tone", "word", ...(x.kind === "app" ? ["linked"] : [])].sort(), x.key);
+  assert.equal(new Set(all.map((x) => x.key)).size, all.length, "줄의 열쇠가 겹친다");
+  for (const x of [...g.code, ...g.db]) assert.ok(x.icon && x.icon !== "repo" && x.icon !== "db", `${x.key} — 그 서비스의 로고가 아니다`);
+});
+t("C 연결된 수 — 연결됨(on)만 센다. 코드 저장소와 데이터베이스는 한 수(data)다", () => {
+  const g = need().hubTiles(IN({ ai: AI, apps: APPS, repos: REPOS, dbs: [DB("mysql", null)], canDb: true }));
+  assert.deepEqual(need().hubCounts(g), { ai: 1, apps: 2, data: 4 }, "깃허브 줄은 저장소가 있어 연결됨 — data 로 센다");
+  assert.deepEqual(need().hubCounts(need().hubTiles(IN({ ai: null, apps: null, repos: null, dbs: null, canDb: true }))), { ai: 0, apps: 0, data: 0 });
+});
+
+t("P1 ★ _ai · _git 는 늘 열린다. _db 는 그 묶음이 있을 때만 — 권한 없는 사람이 주소로 들어와도 열지 않는다", () => {
+  const member = need().hubTiles(IN({ ai: AI, apps: APPS })), admin = need().hubTiles(IN({ ai: AI, apps: APPS, canDb: true }));
+  assert.equal(need().hubPane("_ai", member), "_ai"); assert.equal(need().hubPane("_git", member), "_git");
+  assert.equal(need().hubPane("_git", need().hubTiles(IN({ repos: null }))), "_git");
+  assert.equal(need().hubPane("_db", member), null); assert.equal(need().hubPane("_db", admin), "_db");
+});
+t("P2 앱 — 목록에 있을 때만 연다. 없는 앱 · 모르는 밑줄 이름은 열지 않는다", () => {
+  const g = need().hubTiles(IN({ apps: APPS }));
+  assert.equal(need().hubPane("slack", g), "slack");
+  for (const bad of ["asana", "_x", "_", "Slack", "app:slack"]) assert.equal(need().hubPane(bad, g), null, bad);
+});
+t("P3 앱 목록을 못 읽었으면 이름을 믿고 연다 — 밑줄 이름은 여전히 아니다", () => {
+  const g = need().hubTiles(IN({ apps: null }));
+  assert.equal(need().hubPane("slack", g), "slack"); assert.equal(need().hubPane("_x", g), null);
+});
+t("P4 빈 글 · null · undefined · 공백은 «고른 것 없음», 앞뒤 공백은 뗀다", () => {
+  const g = need().hubTiles(IN({ apps: APPS }));
+  for (const none of ["", null, undefined, "   "]) assert.equal(need().hubPane(none, g), null, JSON.stringify(none));
+  assert.equal(need().hubPane("  slack ", g), "slack");
+});
+
+// ── 2026-12-10 원준 «AI 계정 -> 외부 앱 … 그 앞에 파일 업로드 하는 경로도» — 단계가 셋이다 ──
+t("W1 [연결] — 앱 줄 · 연결된 AI 1 · AI 가 조작할 브라우저 있음 → 세션에 맡긴다", () => {
+  assert.equal(need().connectWay({ kind: "app" }, { aiOn: 1, canDrive: true }), "session");
+  assert.equal(need().connectWay({ kind: "app" }, { aiOn: 3, canDrive: true }), "session");
+});
+t("W2 ★ 연결된 AI 가 0 이면 세션을 열지 않고 AI 계정부터", () => assert.equal(need().connectWay({ kind: "app" }, { aiOn: 0, canDrive: true }), "need-ai"));
+t("W3 ★ AI 가 조작할 브라우저가 없으면(브라우저로 연 웹) 그 줄의 상세 — AI 수와 상관없다", () => {
+  assert.equal(need().connectWay({ kind: "app" }, { aiOn: 1, canDrive: false }), "detail");
+  assert.equal(need().connectWay({ kind: "app" }, { aiOn: 0, canDrive: false }), "detail");
+});
+//  (#5999 · 2026-12-10 상민 «모든 외부 앱 + 코드 저장소 + DB 에 대해 사람이 할 일 없게») — 종전 W4 «앱이 아닌 줄은 늘 상세» 를 갈음한다.
+t("W4 ★ 평상시에는 코드 저장소 · 데이터베이스 줄도 세션에 맡긴다 — AI 가 없으면 AI 계정부터 · 브라우저가 없으면 상세", () => {
+  const git = { kind: "data", pane: "_git" }, db = { kind: "data", pane: "_db" };
+  assert.equal(need().connectWay(git, { aiOn: 1, canDrive: true }), "session");
+  assert.equal(need().connectWay(git, { aiOn: 0, canDrive: true }), "need-ai");
+  assert.equal(need().connectWay(git, { aiOn: 1, canDrive: false }), "detail");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: true }), "session");
+  assert.equal(need().connectWay(db, { aiOn: 0, canDrive: true }), "need-ai");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: false }), "detail");
+  assert.equal(need().connectWay(db, { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 데이터베이스 줄이 세션으로 간다");
+  assert.equal(need().connectWay({ kind: "data" }, { aiOn: 1, canDrive: true }), "detail", "어느 묶음인지 모르는 데이터 줄은 상세");
+});
+t("W5 처음 설정의 데이터 줄은 종전대로 상세다 — 그 화면의 고르기 · 차례는 앱 줄만 다룬다 · AI 계정 줄은 어디서나 상세", () => {
+  assert.equal(need().connectWay({ kind: "data", pane: "_git" }, { aiOn: 1, canDrive: true, onboarding: true }), "detail");
+  assert.equal(need().connectWay({ kind: "app" }, { aiOn: 1, canDrive: true, onboarding: true }), "session");
+  assert.equal(need().connectWay({ kind: "ai" }, { aiOn: 1, canDrive: true }), "detail");
+});
+t("W6 데이터 줄을 맡기는 말 — 스킬 이름과 그 줄의 이름을 싣는다 · 이름이 없어도 스킬은 부른다", () => {
+  const db = need().connectSayData("db", "Supabase"), git = need().connectSayData("git", "다른 Git 서버");
+  assert.ok(db.includes("liv-connect-db") && db.includes("Supabase"), db);
+  assert.ok(git.includes("liv-connect-git") && git.includes("다른 Git 서버"), git);
+  assert.ok(need().connectSayData("db", "").includes("liv-connect-db"));
+  assert.ok(!db.includes("liv-connect-git") && !git.includes("liv-connect-db"));
+  for (const x of [db, git]) assert.ok(x.includes("브라우저"), "브라우저로 대신 한다는 말이 빠졌다");
+});
+t("W7 ★ 데이터 줄의 차례 칸 — 묶음(db · git)과 맡길 때의 글을 싣고, 말도 그 묶음의 스킬로 간다", () => {
+  const g = need().hubTiles(IN({ apps: [], repos: [], canDb: true, dbs: [{ driver: "postgres", host: "db.abc.supabase.co" }] }));
+  const supa = g.db.find((x) => x.key === "db:supabase"), pg = g.db.find((x) => x.key === "db:postgres"), other = g.code.find((x) => x.key === "code:other");
+  const plan = need().runPlan(null, [supa, pg, other]);
+  assert.deepEqual(plan.map((x) => [x.key, x.kind, x.from]), [["db:supabase", "db", "1곳 연결됨"], ["db:postgres", "db", "연결 전"], ["code:other", "git", "연결 전"]]);
+  assert.ok(need().planSay(plan[0]).includes("liv-connect-db"));
+  assert.ok(need().planSay(plan[2]).includes("liv-connect-git"));
+  //  앱 줄은 종전 그대로(from 없음).
+  assert.deepEqual(need().runPlan(null, [{ key: "app:slack", label: "슬랙", icon: "slack", kind: "app", pane: "slack", word: "x" }]), [{ key: "app:slack", kind: "app", label: "슬랙", icon: "slack" }]);
+});
+t("W8 ★ 데이터 칸의 끝 — 연결됨이고 맡길 때의 글과 달라져야 끝이다(이미 한 곳 있는 줄에 하나 더 맡겨도 곧바로 끝나지 않는다)", () => {
+  const it = { key: "db:supabase", kind: "db", label: "Supabase", icon: "supabase", from: "1곳 연결됨" };
+  assert.equal(need().planItemDone(it, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), false, "★ 글이 그대로인데 끝났다고 한다");
+  assert.equal(need().planItemDone({ ...it, from: "2곳 연결됨" }, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), false, "★ 줄어든 것을 끝으로 친다(누가 하나를 지웠다)");
+  assert.equal(need().planItemDone({ key: "code:other", kind: "git", label: "x", icon: "git", from: "저장소 9개" }, [{ key: "code:other", tone: "on", word: "저장소 10개" }], null), true, "두 자리 수를 못 센다");
+  assert.equal(need().planItemDone(it, [{ key: "db:supabase", tone: "on", word: "2곳 연결됨" }], null), true);
+  const fresh = { ...it, from: "연결 전" };
+  assert.equal(need().planItemDone(fresh, [{ key: "db:supabase", tone: "off", word: "연결 전" }], null), false);
+  assert.equal(need().planItemDone(fresh, [{ key: "db:supabase", tone: "on", word: "1곳 연결됨" }], null), true);
+  assert.equal(need().planItemDone(fresh, [], null), false, "줄이 사라졌는데 끝났다고 한다");
+});
+t("W10 ★ 상세의 [연결] 을 세션에 맡길까 — 평상시이고 맡길 수 있는 줄일 때만. 처음 설정에서는 앱 줄도 맡기지 않는다(고르기 → 창 → 차례를 건너뛰지 않는다)", () => {
+  const app = { kind: "app", pane: "slack" }, git = { kind: "data", pane: "_git" }, db = { kind: "data", pane: "_db" };
+  const on = { aiOn: 1, canDrive: true };
+  assert.equal(need().detailHandsOff(app, on), true); assert.equal(need().detailHandsOff(git, on), true);
+  assert.equal(need().detailHandsOff(app, { ...on, aiOn: 0 }), true, "AI 가 없으면 AI 계정부터 — 그것도 맡기는 길이다");
+  assert.equal(need().detailHandsOff(app, { ...on, onboarding: true }), false, "★ 처음 설정의 상세가 세션을 바로 연다");
+  assert.equal(need().detailHandsOff(git, { ...on, onboarding: true }), false);
+  assert.equal(need().detailHandsOff(db, on), true); assert.equal(need().detailHandsOff(db, { ...on, onboarding: true }), false);
+  assert.equal(need().detailHandsOff(app, { aiOn: 1, canDrive: false }), false);
+  assert.equal(need().detailHandsOff(null, on), false);
+});
+t("W11 줄을 모르고 맡길 때(묶음 이름)는 이름 없는 말이다 · 줄 글의 수 읽기", () => {
+  assert.equal(need().connectSayData("git", need().DATA_GROUP_LABEL.git), need().connectSayData("git", ""));
+  assert.ok(!need().connectSayData("git", "코드 저장소").includes("코드 저장소의"));
+  assert.deepEqual(["연결 전", "1곳 연결됨", "저장소 12개", "", null].map((w) => need().tileCount(w)), [0, 1, 12, 0, 0]);
+});
+t("W9 데이터 칸도 목록에 «연결 중» 얼굴이 선다(아직 연결 전인 줄) — 승인 칸은 줄이 없다", () => {
+  const steps = [{ item: { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" }, state: "done" }, { item: { key: "db:neon", kind: "db", label: "Neon", icon: "neon", from: "연결 전" }, state: "doing" },
+    { item: { key: "code:other", kind: "git", label: "다른 Git 서버", icon: "git", from: "연결 전" }, state: "wait" }];
+  assert.deepEqual(need().planFaces(steps, [{ key: "db:neon", tone: "off" }, { key: "code:other", tone: "off" }]), { "db:neon": "doing", "code:other": "next" });
+});
+t("W5 ★ AI 수를 모르면(NaN · 음수 · undefined) 연결된 것이 없다고 본다", () => {
+  for (const n of [NaN, -1, undefined]) assert.equal(need().connectWay({ kind: "app" }, { aiOn: n, canDrive: true }), "need-ai", String(n));
+});
+t("Y 세션에 넣을 말 — 앱 이름을 싣는다. 이름이 비면 앱을 정하지 않은 말이다", () => {
+  //  B8(#5965) — 첫 말이 «브라우저를 직접 조작해서» 를 말한다(연결 스킬이 낡은 판이어도 AI 가 브라우저부터 쓰게).
+  const HOW = "옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+  assert.equal(need().connectSay("슬랙"), "라이블리 liv-connect 스킬로 슬랙 연결해 줘. " + HOW);
+  assert.equal(need().connectSay("  노션 "), "라이블리 liv-connect 스킬로 노션 연결해 줘. " + HOW);
+  for (const none of ["", "   ", null, undefined]) assert.equal(need().connectSay(none), "라이블리 liv-connect 스킬로 외부 앱 연결 도와줘. " + HOW, JSON.stringify(none));
+});
+
+const TL = [tile({ key: "app:a", tone: "off", linked: false }), tile({ key: "app:b", tone: "off", linked: false }), tile({ key: "app:c", tone: "on", linked: true })];
+const P = (key, kind, label, icon) => ({ key, kind: kind || "app", label: label || key, icon: icon || key });
+const board = (plan, done, skip, sent, handoff) => need().runBoard(plan, { done: (k) => (done || []).includes(k), skipped: (k) => (skip || []).includes(k), sent: sent ?? null, handoff: !!handoff });
+const PLAN = [P("seat:claude", "seat", "Claude", "claude"), P("app:slack", "app", "슬랙", "slack"), P("app:notion", "app", "노션", "notion")];
+t("K1 목록의 줄 얼굴 — 차례 맨 앞 = 연결 중, 그 뒤 = 다음 차례(승인 칸은 줄이 없다)", () => {
+  const b = board([P("seat:claude", "seat"), P("app:a"), P("app:b")], [], [], null, false);
+  assert.deepEqual(need().planFaces(b.steps, TL), { "app:a": "next", "app:b": "next" });
+  const b2 = board([P("app:a"), P("app:b")], [], [], "app:a", false);
+  assert.deepEqual(need().planFaces(b2.steps, TL), { "app:a": "doing", "app:b": "next" });
+});
+t("K2 ★ 연결된 줄은 얼굴이 없다 — 차례에 남아 있어도 연결됨이 앞선다", () => {
+  const b = board([P("app:c"), P("app:b")], [], [], "app:c", false);
+  assert.deepEqual(need().planFaces(b.steps, TL), { "app:b": "next" });
+});
+t("K3 ★ 빈 차례 · 끝난 칸 · 건너뛴 칸 — 얼굴이 없다", () => {
+  assert.deepEqual(need().planFaces(board([], [], [], null).steps, TL), {});
+  assert.deepEqual(need().planFaces(board([P("app:a"), P("app:b")], ["app:a"], ["app:b"], "app:b").steps, TL), {});
+});
+t("K4 브라우저가 사람에게 넘긴 동안 — 맨 앞이 내 차례, 뒤는 그대로 다음 차례", () => {
+  assert.deepEqual(need().planFaces(board([P("app:a"), P("app:b")], [], [], "app:a", true).steps, TL), { "app:a": "turn", "app:b": "next" });
+});
+
+const R = (kind, state) => ({ kind, state });
+const LKA = (routes, extra) => ({ routes, recommended: 0, app_ready: true, ...(extra || {}) });
+t("LK1 연결이 끝났다 — 모으는 중(멈췄어도) · Claude 커넥터 연결됨 · 무엇을 모을지만 남음 · 수집은 관리자가 켬(토큰 · 준비된 앱)", () => {
+  const f = need().appLinked;
+  for (const a of [LKA([R("app", "collecting")]), LKA([R("app", "set_scope")]), LKA([R("app", "connect"), R("ai", "connected")]), LKA([R("token", "set_scope")]),
+    LKA([R("app", "collecting")], { recommended: 0 }), LKA([R("token", "ask_admin")]), LKA([R("app", "ask_admin")], { app_ready: true }), LKA([R("app", "preparing"), R("token", "collecting")])]) {
+    assert.equal(f(a), true, JSON.stringify(a.routes));
+  }
+});
+t("LK2 ★ 끝이 아니다 — 연결 전 · 다시 로그인 · 준비 중 · 앱 등록 · 관리자가 앱부터 등록(앱 준비 안 됨) · 꺼짐", () => {
+  const f = need().appLinked;
+  for (const a of [LKA([R("app", "connect")]), LKA([R("ai", "reconnect")]), LKA([R("app", "preparing")]), LKA([R("app", "register")]),
+    LKA([R("app", "ask_admin")], { app_ready: false }), LKA([R("ai", "off")]), LKA([])]) {
+    assert.equal(f(a), false, JSON.stringify(a.routes));
+  }
+});
+t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니다(던지지 않는다)", () => {
+  const f = need().appLinked;
+  assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);
+  assert.equal(f({ routes: null }), false); assert.equal(f(null), false); assert.equal(f(undefined), false); assert.equal(f({}), false);
+});
+t("LK4 ★ 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음) — 곧바로 끝이 아니다(AI 가 범위를 정할 시간) · 유예가 지나면 끝 · 줄에 «연결 중» 을 영영 달지 않는다", () => {
+  const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "슬랙", bucket: "half", word: "연결됨 — 무엇을 모을지만 정하면 돼요", linked: true }] }));
+  const slack = g.apps[0];
+  assert.equal(slack.linked, true, "set_scope 가 연결로 안 잡힌다");
+  //  (#5999 2026-12-12 상민) 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴다 — AI 는 그 사이 범위를 정하고 있었다.
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), false, "★ 범위를 정하기도 전에 끝으로 쳐 창이 닫힌다");
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null, true), true, "★ 유예가 지났는데 차례가 안 넘어간다(줄이 «연결 중» 으로 영영 돈다)");
+  const b = board([P("app:slack"), P("app:notion")], [], [], "app:slack");
+  assert.deepEqual(need().planFaces(b.steps, g.apps), { "app:notion": "next" }, "★ 연결된 줄에 «연결 중» 이 남는다");
+  assert.equal(need().tileFace(slack, { run: "doing", picked: false }).state, "fix", "★ 연결됐으면 칸은 자기 상태(손볼 것)를 말한다 — 차례 얼굴이 아니다");
+});
+t("LK5 linked 를 안 주면 연결됨 묶음(on)인지로 본다", () => {
+  const g = need().hubTiles(IN({ apps: APPS }));
+  assert.deepEqual(g.apps.map((x) => [x.pane, x.linked]), [["google", false], ["slack", true], ["clickup", true], ["notion", false], ["linear", false], ["figma", false]]);
+});
+
+const GH = (bucket, word, linked) => ({ app: "github", label: "깃허브", bucket, word, ...(linked == null ? {} : { linked }) });
+const GL = (bucket, word, linked) => ({ app: "gitlab", label: "깃랩", bucket, word, ...(linked == null ? {} : { linked }) });
+t("CA1 ★ 깃허브 · 깃랩은 코드 저장소에만 선다 — 앱 상태가 있으면 그 줄이 앱 줄(세션에 맡긴다 · 상세는 그 앱), 다른 Git 서버는 처음 설정에서 등록 줄 그대로", () => {
+  const g = need().hubTiles(IN({ apps: [APPS[0], GH("off", "아직 연결 전", false), GL("off", "아직 연결 전 — 개인 토큰으로 연결해요", false)], repos: [] }));
+  assert.deepEqual(g.apps.map((x) => x.key), ["app:slack"], "★ 외부 앱 묶음에 깃허브 · 깃랩이 또 선다");
+  assert.deepEqual(g.code.map((x) => [x.key, x.kind, x.pane, x.tone, x.linked]), [
+    ["code:github", "app", "github", "off", false], ["code:gitlab", "app", "gitlab", "off", false], ["code:other", "data", "_git", "off", undefined]]);
+  assert.equal(need().connectWay(g.code[0], { aiOn: 1, canDrive: true }), "session", "깃허브 줄을 세션에 못 맡긴다");
+  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true }), "session", "(#5999) 다른 Git 서버도 평상시에는 세션에 맡긴다");
+  assert.equal(need().connectWay(g.code[2], { aiOn: 1, canDrive: true, onboarding: true }), "detail", "처음 설정의 다른 Git 서버는 등록 줄 그대로");
+  assert.equal(need().pickable(g.code[0]), true); assert.equal(need().pickable(g.code[2]), false);
+});
+t("CA2 깃허브 줄 — 등록된 저장소가 있으면 연결됨(아랫줄에 저장소 수) · 앱만 연결돼도 연결됨", () => {
+  const a = need().hubTiles(IN({ apps: [GH("off", "아직 연결 전", false)], repos: REPOS })).code[0];
+  assert.deepEqual([a.tone, a.linked, a.word], ["on", true, "저장소 1개"]);
+  assert.deepEqual(need().tileFace(a, { run: null, picked: false }), { state: "ok", mark: "ok", sub: "저장소 1개", act: "" });
+  const b = need().hubTiles(IN({ apps: [GH("half", "연결됨 — 무엇을 모을지만 정하면 돼요", true)], repos: [] })).code[0];
+  assert.deepEqual([b.tone, b.linked, need().pickable(b)], ["half", true, false]);
+});
+t("CA3 ★ 저장소를 못 읽어도 깃허브 · 깃랩 앱 줄은 선다 — 못 읽음 줄 하나가 뒤에", () => {
+  const g = need().hubTiles(IN({ apps: [GH("off", "x", false)], repos: null }));
+  assert.deepEqual(g.code.map((x) => [x.key, x.tone]), [["code:github", "off"], ["code:_", "err"]]);
+});
+t("CA4 주소 #/connect/github 는 코드 저장소 줄의 상세로 열린다 — 외부 앱 묶음에 없어도", () => {
+  const g = need().hubTiles(IN({ apps: [APPS[0], GH("off", "x", false)] }));
+  assert.equal(need().hubPane("github", g), "github"); assert.equal(need().hubPane("gitlab", g), null);
+});
+
+t("PK1 고를 수 있다 — 연결 전 · 모름 · 다시 로그인이 필요한(확인 필요 · 연결 안 끝남) 앱 줄", () => {
+  for (const x of [tile({ tone: "off", linked: false }), tile({ tone: "unknown" }), tile({ tone: "half", linked: false })]) assert.equal(need().pickable(x), true, JSON.stringify(x));
+});
+t("PK2 ★ 고를 수 없다 — 연결됨 · 연결 끝난 확인 필요 · 준비 필요 · 못 읽음 · 누를 곳 없음 · 데이터 줄", () => {
+  for (const x of [tile({ tone: "on", linked: true }), tile({ tone: "half", linked: true }), tile({ tone: "soon" }), tile({ tone: "err" }), tile({ tone: "off", pane: "" }), tile({ kind: "data", tone: "off", pane: "_git" })]) {
+    assert.equal(need().pickable(x), false, JSON.stringify(x));
+  }
+});
+
+const DBT = (id, o) => ({ key: "db:" + id, kind: "data", icon: id, label: id, word: "연결 전", tone: "off", pane: "_db", ...o });
+t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸", () => {
+  assert.deepEqual([DBT("mysql"), DBT("neon", { tone: "unknown" })].map((x) => need().pickable(x)), [true, true]);
+  assert.deepEqual([DBT("postgres", { tone: "on", word: "1곳 연결됨" }), DBT("_", { tone: "err", word: "상태를 불러오지 못했어요" }), tile({ kind: "data", tone: "off", pane: "_git" })].map((x) => need().pickable(x)), [false, false, false]);
+  assert.deepEqual(need().tileFace(DBT("mysql"), { run: null, picked: false }), { state: "pick", mark: "check", sub: "연결 전", act: "" });
+  assert.equal(need().tileFace(DBT("mysql"), { run: null, picked: true }).state, "sel");
+  assert.equal(need().tileFace(DBT("postgres", { tone: "on", word: "1곳 연결됨" }), { run: null, picked: false }).mark, "ok");
+});
+t("K5 ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류> · 둘 다 열쇠 꼴을 지난다", () => {
+  const toks = [tile({ pane: "slack" }), tile({ key: "code:github", pane: "github" }), DBT("mysql"), DBT("gcloud")].map((x) => need().takeToken(x));
+  assert.deepEqual(toks, ["slack", "github", "db-mysql", "db-gcloud"]);
+  assert.deepEqual(need().takeKeys(toks.join(",")), toks, "넘기는 열쇠가 열쇠 꼴에서 버려진다");
+  assert.deepEqual(need().takeKeys("_db"), [], "옛 꼴(_db)은 열쇠가 아니다");
+});
+t("K6 고른 데이터베이스 줄은 차례의 데이터베이스 칸이 된다", () => {
+  assert.deepEqual(need().runPlan(null, [DBT("mysql", { label: "MySQL" })]), [{ key: "db:mysql", kind: "db", label: "MySQL", icon: "mysql", from: "연결 전" }]);
+});
+
+const AIT = (icon, label, tone) => ({ key: "ai:" + icon, kind: "ai", icon, label, word: "", tone, pane: "_ai" });
+const INL = { claude: true, codex: true };
+t("ST1 자료 정리 승인 — 서버가 요구하고 · 클로드가 로그인돼 있고 · 승인이 없으면 맨 앞에 Claude", () => {
+  assert.deepEqual(need().seatFor([AIT("claude", "Claude", "on"), AIT("codex", "ChatGPT", "off")], { needed: true, ok: [] }, INL), { harness: "claude", label: "Claude" });
+  assert.deepEqual(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("codex", "ChatGPT", "on")], { needed: true, ok: [] }, INL), { harness: "codex", label: "ChatGPT" });
+});
+t("ST2 ★ 두지 않는다 — 승인이 이미 있다(어느 AI 든) · 서버가 요구하지 않는다 · 현황을 모른다", () => {
+  const ai = [AIT("claude", "Claude", "on"), AIT("codex", "ChatGPT", "on")];
+  assert.equal(need().seatFor(ai, { needed: true, ok: ["codex"] }, INL), null);
+  assert.equal(need().seatFor(ai, { needed: false, ok: [] }, INL), null);
+  assert.equal(need().seatFor(ai, null, INL), null);
+});
+t("ST3 ★ 로그인한 AI 가 화면에서 승인할 수 없는 것(제미나이 등)뿐이거나 로그인 안 됨이면 두지 않는다", () => {
+  assert.equal(need().seatFor([AIT("antigravity", "Gemini", "on"), AIT("claude", "Claude", "off")], { needed: true, ok: [] }, INL), null);
+  assert.equal(need().seatFor([], { needed: true, ok: [] }, INL), null);
+});
+const SEATC = { harness: "codex", label: "ChatGPT" };
+const SFO = (o) => ({ plan: [], canDrive: true, tried: false, ...(o || {}) });
+const sf = (seat, o) => { const f = need().seatAtFinish; assert.equal(typeof f, "function", "seatAtFinish 가 없다 — 끝내기 전에 승인이 남았는지 보는 판정이 없다"); return f(seat, SFO(o)); };
+t("SF1 ★ 승인이 남았고 차례가 비었다(앱을 고르지 않고 끝낸다) → 그 AI 의 승인부터", () => {
+  assert.deepEqual(sf(SEATC), SEATC);
+});
+t("SF2 ★ 남은 승인이 없으면(null) 그대로 끝낸다", () => {
+  assert.equal(sf(null), null);
+  assert.equal(sf(null, { plan: [P("app:slack")] }), null);
+});
+t("SF3 ★ 세션에 맡길 길이 없으면(브라우저로 연 웹) 묻지 않는다", () => {
+  assert.equal(sf(SEATC, { canDrive: false }), null);
+});
+t("SF4 ★ 경계 — 이번 차례에 승인 칸이 정확히 하나 올라 있으면 다시 묻지 않는다", () => {
+  assert.equal(sf(SEATC, { plan: [P("seat:codex", "seat", "ChatGPT", "codex")] }), null);
+});
+t("SF5 앱 칸만 있는 차례(줄의 [연결] 로 시작한 차례)면 승인은 아직 안 물었다 → 그 AI", () => {
+  assert.deepEqual(sf(SEATC, { plan: [P("app:slack"), P("app:notion")] }), SEATC);
+});
+t("SF6 ★ 이 화면에서 이미 한 번 맡겼으면(세션을 못 열었어도) 다시 묻지 않는다 — 사람이 갇히지 않게", () => {
+  assert.equal(sf(SEATC, { tried: true }), null);
+  assert.equal(sf(SEATC, { tried: true, plan: [P("app:slack")] }), null);
+});
+t("SF7 승인 칸이 맨 앞이 아니어도(도는 차례 뒤에 붙였다) 올라 있으면 다시 묻지 않는다", () => {
+  assert.equal(sf(SEATC, { plan: [P("app:slack"), P("seat:claude", "seat", "Claude", "claude")] }), null);
+});
+t("PL 차례 — 승인 칸(있으면)이 맨 앞, 그 뒤 고른 줄(고른 차례 · 겹치면 한 번)", () => {
+  const picked = [tile({ key: "app:slack", label: "슬랙", icon: "slack" }), tile({ key: "code:github", label: "깃허브", icon: "github" }), tile({ key: "app:slack", label: "슬랙", icon: "slack" })];
+  assert.deepEqual(need().runPlan({ harness: "claude", label: "Claude" }, picked), [
+    { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" }, { key: "app:slack", kind: "app", label: "슬랙", icon: "slack" }, { key: "code:github", kind: "app", label: "깃허브", icon: "github" }]);
+  assert.deepEqual(need().runPlan(null, picked.slice(0, 1)).map((x) => x.key), ["app:slack"]);
+  assert.deepEqual(need().runPlan(null, []), []);
+});
+t("SY ★ 넣을 말 — 승인 칸은 «자료 정리 승인» 을 그대로 싣고, 앱 칸은 그 앱 연결 말", () => {
+  const SEAT = "라이블리 liv-connect 스킬로 Claude 자료 정리 승인을 해 줘. 옆 브라우저를 직접 조작해서 끝까지 진행하고, 로그인처럼 내가 해야 하는 것만 넘겨 줘.";
+  assert.equal(need().connectSaySeat("Claude"), SEAT);
+  assert.ok(need().connectSaySeat("ChatGPT").includes("자료 정리 승인"));
+  assert.equal(need().planSay({ kind: "seat", label: "Claude" }), SEAT);
+  assert.equal(need().planSay({ kind: "app", label: "슬랙" }), need().connectSay("슬랙"));
+});
+t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표식이나 화면이 잰 조용함이면 기다림 · 도구 중 · 사람 말 뒤면 일하는 중 · 시계를 섞지 않는다", () => {
+  const A = (at, text, o = {}) => ({ type: "assistant", timestamp: at, message: { role: "assistant", content: [...(text ? [{ type: "text", text }] : []), ...(o.tool ? [{ type: "tool_use", id: "t", name: "x", input: {} }] : [])] }, ...(o.side ? { isSidechain: true } : {}) });
+  const U = (at, o = {}) => ({ type: "user", timestamp: at, message: { role: "user", content: o.text !== undefined ? o.text : [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }, ...(o.meta ? { isMeta: true } : {}) });
+  const SAY = (at, text) => U(at, { text: [{ type: "text", text }] });
+  const END = (at) => ({ type: "system", subtype: "turn_duration", timestamp: at });
+  const T = (s) => `2026-12-12T05:00:${String(s).padStart(2, "0")}Z`;
+  const ms = (s) => Date.parse(T(s));
+  const V = need(); const f = V.helperNoteOf; const I = V.HELPER_IDLE_MS;
+  assert.equal(V.NOTE_SINCE_SLACK_MS, 60000);
+  assert.equal(f([]), null, "말이 없는데 말을 지어낸다");
+  //  N1 로그인 부탁 뒤 멈춘 판(리니어 실측) — 차례 지시 뒤 말로 끝나고 턴 끝 표식 → 기다림
+  const ended = f([SAY(T(0), "리니어 연결해 줘"), A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))]);
+  assert.deepEqual(ended, { text: "리니어에 로그인만 해 주세요.", at: T(3), waiting: true }, "★ 말로 턴을 끝냈는데 기다린다고 안 한다");
+  //  N2 도구를 부르는 중 · 도구 결과 뒤 — 말은 보이되 기다림은 아니다(도구 결과 줄은 사람 말이 아니라 말이 지워지지 않는다)
+  assert.equal(f([A(T(1), "상태부터 볼게요.", { tool: true })], { quietMs: I * 9 }).waiting, false, "★ 도구를 부르는 중인데 사람을 기다린다고 한다");
+  const afterTool = f([A(T(1), "볼게요.", { tool: true }), U(T(2))], { quietMs: I * 9 });
+  assert.deepEqual([afterTool && afterTool.text, afterTool && afterTool.waiting], ["볼게요.", false], "도구 결과를 사람 말로 쳐 말을 지웠거나 기다린다고 한다");
+  //  N3 말로 끝났지만 표식이 아직 — 화면이 잰 조용함이 HELPER_IDLE_MS 면 기다림 · 1ms 모자라면 아직(줄의 시각과 화면 시계는 빼지 않는다)
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], { quietMs: I }).waiting, true, "조용함이 다 지났는데 기다린다고 안 한다");
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], { quietMs: I - 1 }).waiting, false, "조용함 전에 기다린다고 한다");
+  assert.equal(f([A("2099-01-01T00:00:00Z", "미래 시각 줄")], { quietMs: 0 }).waiting, false, "★ 줄의 시각(어긋난 시계)으로 조용함을 쟀다");
+  //  N4 ★ 사람이 방금 말했다(말 걸기 · [완료]를 눌렀어요) — 그 앞의 말은 지난 말이다(보이지 않는다)
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), SAY(T(3), "그 계정이요")]), null, "★ 사람이 답했는데 지난 물음을 아직 보인다");
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), SAY(T(3), "그 계정이요"), A(T(4), "그 계정으로 할게요.", { tool: true })]).text, "그 계정으로 할게요.");
+  //  N5 지난 차례(앞 앱)의 말은 새 차례 지시 뒤에 안 보인다 — 새 지시가 기록에 닿기 전엔 sinceMs 로 거른다
+  assert.equal(f([SAY(T(0), "깃허브 연결해 줘"), A(T(5), "깃허브 연결을 마쳤어요."), END(T(6)), SAY(T(7), "리니어 연결해 줘")]), null, "★ 앞 앱의 끝 말을 새 앱 줄에 보인다");
+  assert.equal(f([A(T(5), "깃허브 연결을 마쳤어요."), END(T(6))], { sinceMs: ms(10) }), null, "이번 차례 전의 말을 보인다");
+  assert.equal(f([A("", "시각 모름"), END("")], { sinceMs: ms(10) }).text, "시각 모름", "시각을 모르는 줄을 거른다(거를 근거가 없다)");
+  //  N6 부가지(서브에이전트) · 주입 줄은 말로 치지 않는다 — 주입 줄은 사람 말도 아니다
+  assert.equal(f([A(T(1), "부가지 말", { side: true })]), null, "부가지 말을 도우미 말로 보인다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { meta: true, text: [{ type: "text", text: "주입" }] })]).text, "본말", "주입 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { text: "  " })]).text, "본말", "빈 사람 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { text: "문자열 사람 말" })]), null, "문자열 꼴 사람 말을 못 알아봤다");
+  //  N7 자르기 — 굵게(**) 걷기 · 빈 줄 줄이기 · 최대 길이에서 «…»
+  const M = V.HELPER_NOTE_MAX;
+  assert.equal(V.trimHelperNote("**로그인**만 해 주세요\n\n\n\n끝"), "로그인만 해 주세요\n\n끝");
+  const long = V.trimHelperNote("가".repeat(M + 50));
+  assert.equal(long.length, M); assert.ok(long.endsWith("…"));
+  assert.equal(V.trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
+  //  N8 배선 — 창이 화면 시계로 조용함을 재고 · 접어도 읽고 · 새 앱을 보낼 때 지난 말을 지운다
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /\{ sinceMs: RUN\.sentAt \? RUN\.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date\.now\(\) - noteGrewAt \}/, "창이 조용함을 화면 시계로 재지 않는다");
+  assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) void readNote\(sid\); \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말을 안 읽는다(띠가 «기다려요» 를 못 말한다)");
+  assert.match(hub, /RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;\s*note = null;/, "새 앱을 보낼 때 앞 앱의 말을 지우지 않는다");
+});
+t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받은 끝부터 · 빈 판은 그대로 · 대화 파일이 갈리거나 줄면 처음부터 · 끝을 못 받으면 꼬리로 남아 겹치지 않는다 · 들고 있는 줄 상한", () => {
+  const V = need();
+  const L = (n) => JSON.stringify({ type: "assistant", timestamp: "2026-12-12T05:00:00Z", message: { content: [{ type: "text", text: `말${n}` }] } });
+  const texts = (f) => f.lines.map((x) => x.message.content[0].text);
+  let f = V.noteFeedEmpty();
+  assert.equal(V.noteFeedQuery(f), `tail=${V.NOTE_TAIL_BYTES}`, "처음 읽기가 꼬리가 아니다");
+  assert.equal(V.NOTE_TAIL_BYTES, 262144);
+  //  HF1 꼬리 읽기 — 줄을 들이고 끝 · 파일을 적는다(빈 줄 · 깨진 줄은 버린다)
+  let r = V.noteFeedNext(f, { text: L(1) + "\n\n{깨짐\n" + L(2) + "\n", to: 100, bytes: 100, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.uuid, texts(r.feed)], [false, 100, "c1", ["말1", "말2"]]);
+  f = r.feed;
+  assert.equal(V.noteFeedQuery(f), "from=100", "★ 다음 판이 받은 끝부터가 아니다(꼬리 전체를 다시 읽는다)");
+  //  HF2 이어 읽기 — 덧붙이고 끝이 나아간다
+  r = V.noteFeedNext(f, { text: L(3) + "\n", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.feed.to, texts(r.feed)], [150, ["말1", "말2", "말3"]]);
+  f = r.feed;
+  //  HF3 빈 판(새 줄 없음 · 파일 크기 = 받은 끝) — 그대로, 처음부터 다시 읽지 않는다
+  r = V.noteFeedNext(f, { text: "", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, texts(r.feed)], [false, 150, ["말1", "말2", "말3"]], "★ 새 줄이 없는데 처음부터 다시 읽는다");
+  //  HF4 대화 파일이 갈렸다(압축 · 새 대화) — 버리고 처음부터. 새 파일이 더 커도(크기로는 못 가른다) uuid 로 가른다
+  r = V.noteFeedNext(f, { text: L(9) + "\n", to: 500, bytes: 500, uuid: "c2" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.lines.length], [true, -1, 0], "★ 다른 대화 파일의 줄을 이어 붙였다");
+  //  HF5 파일이 줄었다(같은 uuid) — 처음부터 · 같은 크기는 아님(HF3)
+  r = V.noteFeedNext(f, { text: "", to: 149, bytes: 149, uuid: "c1" });
+  assert.equal(r.reset, true, "파일이 줄었는데 이어 읽는다");
+  //  HF6 끝을 못 받았다(헤더 없음) — 꼬리 읽기로 남고, 다음 꼬리 판은 갈아 끼운다(겹치지 않는다)
+  r = V.noteFeedNext(V.noteFeedEmpty(), { text: L(1) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.equal(r.feed.to, -1);
+  assert.equal(V.noteFeedQuery(r.feed), `tail=${V.NOTE_TAIL_BYTES}`);
+  r = V.noteFeedNext(r.feed, { text: L(1) + "\n" + L(2) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.deepEqual(texts(r.feed), ["말1", "말2"], "★ 꼬리를 다시 읽고 덧붙여 같은 말이 두 번 들어갔다");
+  //  HF7 상한 — 정확히 NOTE_KEEP_LINES 개는 다 들고, 하나 넘으면 가장 오래된 것을 버린다
+  const K = V.NOTE_KEEP_LINES;
+  const many = (n) => Array.from({ length: n }, (_, i) => L(i)).join("\n");
+  assert.equal(V.noteFeedNext(V.noteFeedEmpty(), { text: many(K), to: 1, bytes: 1, uuid: "c" }).feed.lines.length, K);
+  const over = V.noteFeedNext(V.noteFeedEmpty(), { text: many(K + 1), to: 1, bytes: 1, uuid: "c" }).feed;
+  assert.deepEqual([over.lines.length, texts(over)[0]], [K, "말1"], "상한을 넘겨 들거나 새 줄을 버렸다");
+});
+t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
+  const G = need().HALF_GRACE_MS;
+  assert.equal(G, 180000, "유예가 3분이 아니다");
+  assert.equal(need().halfGraceOver(undefined, 1e6), false);
+  assert.equal(need().halfGraceOver(null, 1e6), false);
+  assert.equal(need().halfGraceOver(1000, 1000 + G - 1), false, "★ 유예 전에 끝으로 친다");
+  assert.equal(need().halfGraceOver(1000, 1000 + G), true, "★ 정확히 유예가 지났는데 아직이라 한다");
+  assert.equal(need().halfGraceOver(5000, 1000), false);
+  //  반쯤 됨인데 연결이 아니면(linked 거짓 — 다시 로그인만 남은 옛 연결 등) 유예가 지나도 끝이 아니다.
+  assert.equal(need().planItemDone(P("app:x"), [{ key: "app:x", tone: "half", linked: false }], null, true), false);
+});
+t("SD 칸이 끝났나 — 승인: 저장됨 또는 요구 안 함 · 앱: 연결됨(linked · on) · 줄이 없으면 아직", () => {
+  const seat = P("seat:claude", "seat", "Claude", "claude");
+  assert.equal(need().planItemDone(seat, [], { needed: true, ok: [] }), false);
+  assert.equal(need().planItemDone(seat, [], { needed: true, ok: ["claude"] }), true);
+  assert.equal(need().planItemDone(seat, [], { needed: false, ok: [] }), true);
+  assert.equal(need().planItemDone(seat, [], null), false);
+  assert.equal(need().planItemDone(P("app:c"), TL, null), true); assert.equal(need().planItemDone(P("app:a"), TL, null), false);
+  assert.equal(need().planItemDone(P("app:zzz"), TL, null), false);
+});
+t("RB1 처음 — 맨 앞 칸이 연결 중이고 그 칸에 말을 넣는다", () => {
+  const b = board(PLAN, [], [], null);
+  assert.deepEqual(b.steps.map((s) => s.state), ["doing", "wait", "wait"]);
+  assert.equal(b.send.key, "seat:claude"); assert.equal(b.prev, null); assert.equal(b.finished, false); assert.deepEqual([b.doneN, b.total], [0, 3]);
+});
+t("RB2 ★ 한 번에 하나 — 앞 칸에 말을 넣었고 아직 안 끝났으면 다음 말을 넣지 않는다", () => {
+  const b = board(PLAN, [], [], "seat:claude");
+  assert.equal(b.send, null, "★ 앞 칸이 안 끝났는데 다음 말을 넣는다"); assert.equal(b.cur.key, "seat:claude");
+});
+t("RB3 앞 칸이 끝나면 다음 칸에 말을 넣고, 끝난 칸이 알림의 재료다", () => {
+  const b = board(PLAN, ["seat:claude"], [], "seat:claude");
+  assert.deepEqual(b.steps.map((s) => s.state), ["done", "doing", "wait"]);
+  assert.equal(b.send.key, "app:slack"); assert.equal(b.prev.key, "seat:claude"); assert.deepEqual([b.doneN, b.total], [1, 3]);
+});
+t("RB4 건너뛰기 — 건너뛴 칸은 끝난 것처럼 넘어간다(얼굴은 건너뜀)", () => {
+  const b = board(PLAN, ["seat:claude"], ["app:slack"], "app:slack");
+  assert.deepEqual(b.steps.map((s) => s.state), ["done", "skip", "doing"]); assert.equal(b.send.key, "app:notion"); assert.equal(b.prev.key, "app:slack");
+});
+t("RB5 전부 끝 — 넣을 말 없음 · finished · 빈 차례는 finished 가 아니다", () => {
+  const b = board(PLAN, ["seat:claude", "app:slack", "app:notion"], [], "app:notion");
+  assert.deepEqual({ send: b.send, cur: b.cur, finished: b.finished, doneN: b.doneN }, { send: null, cur: null, finished: true, doneN: 3 });
+  assert.equal(b.prev.key, "app:notion");
+  assert.equal(board([], [], [], null).finished, false);
+});
+t("RB6 넘김 중 — 맨 앞이 내 차례", () => assert.deepEqual(board(PLAN, ["seat:claude"], [], "app:slack", true).steps.map((s) => s.state), ["done", "turn", "wait"]));
+t("RB7 ★ 차례가 오기 전에 끝난 칸(사람이 따로 연결)은 건너가고 말을 넣지 않는다", () => {
+  const b = board(PLAN, ["seat:claude", "app:slack"], [], "seat:claude");
+  assert.equal(b.send.key, "app:notion"); assert.deepEqual(b.steps.map((s) => s.state), ["done", "done", "doing"]);
+});
+t("RN 알림 한 줄 — 승인 끝 · 연결 끝 · 건너뜀, 다음이 있으면 «다음은 …»", () => {
+  assert.equal(need().runNotice({ kind: "seat", label: "Claude" }, false, { label: "슬랙" }), "Claude 승인 끝 · 다음은 슬랙");
+  assert.equal(need().runNotice({ kind: "app", label: "슬랙" }, false, { label: "노션" }), "슬랙 연결 끝 · 다음은 노션");
+  assert.equal(need().runNotice({ kind: "app", label: "슬랙" }, true, null), "슬랙 건너뜀");
+});
+t("RH 머리 한 줄", () => assert.equal(need().runHead(1, 3), "3개 중 1개 완료"));
+
+const MINE = [
+  { key: "slack", label: "Slack", dynamic: false, connected: true },
+  { key: "asana", label: "Asana", dynamic: true, connected: true },
+  { key: "hubspot", label: "Hubspot", dynamic: true, connected: false },
+  { key: "jira", label: "Jira", dynamic: false, connected: false },
+];
+t("A1 ★ 연결 상태가 정본이다 — 거기 없는 «관리자가 등록한 앱» 만 뒤에 보탠다(겹치는 앱 · 표의 기본 앱은 보태지 않는다)", () => {
+  const r = need().hubApps(APPS, [...MINE, { key: "notion", label: "Notion(등록)", dynamic: true, connected: true }]);
+  assert.deepEqual(r.slice(0, APPS.length), APPS);
+  assert.deepEqual(r.slice(APPS.length), [
+    { app: "asana", label: "Asana", bucket: "on", word: "내 계정으로 연결됨" },
+    { app: "hubspot", label: "Hubspot", bucket: "off", word: "연결 전" },
+  ]);
+});
+t("A2 내 연결 표를 못 읽었으면 연결 상태 그대로", () => assert.deepEqual(need().hubApps(APPS, null), APPS));
+t("A3 ★ 연결 상태를 못 읽었으면 내 연결 표의 앱으로 줄을 세운다 — 연결 안 된 앱을 «연결 전» 이라고 단정하지 않는다", () => {
+  const r = need().hubApps(null, MINE);
+  assert.deepEqual(r.map((x) => [x.app, x.bucket]), [["slack", "on"], ["asana", "on"], ["hubspot", "off"], ["jira", "off"]]);
+  assert.equal(r[0].word, "내 계정으로 연결됨");
+  for (const x of r.filter((y) => y.bucket === "off")) assert.notEqual(x.word, "연결 전", x.app);
+});
+t("A4 둘 다 못 읽었으면 null — 못 읽음 줄이 선다", () => {
+  assert.equal(need().hubApps(null, null), null);
+  assert.equal(need().hubTiles(IN({ apps: need().hubApps(null, null) })).apps[0].tone, "err");
+});
+
+t("F ★ 처음 설정을 끝낼 때 — 이름은 보내지 않고(null) 다음 걸음은 later. 올린 파일은 있을 때만, 다 올렸는지를 싣는다", () => {
+  assert.deepEqual(need().hubFinishBody({ uploaded: 0, uploadDone: false }), { name: null, next: "later" });
+  assert.deepEqual(need().hubFinishBody({ uploaded: 0, uploadDone: true }), { name: null, next: "later" }, "올린 것이 없는데 올렸다고 보낸다");
+  assert.deepEqual(need().hubFinishBody({ uploaded: 1, uploadDone: false }), { name: null, next: "later", upload: "running" });
+  assert.deepEqual(need().hubFinishBody({ uploaded: 7, uploadDone: true }), { name: null, next: "later", upload: "done" });
+});
+
+
+// ── #6065 가져오기 — 칸의 얼굴 · 처음 설정 띠 · 웹에서 넘기는 열쇠 ──
+t("K1 ★ 넘기는 열쇠 — 앱 키 꼴만 · 소문자 · 겹치지 않게 · 12개까지 · 틀린 것은 하나씩 버린다", () => {
+  assert.deepEqual(need().takeKeys("slack,Notion, slack,../x,,a b,github"), ["slack", "notion", "github"]);
+  assert.deepEqual(need().takeKeys(null), []); assert.deepEqual(need().takeKeys(""), []);
+  assert.equal(need().takeKeys(Array.from({ length: 20 }, (_, i) => "a" + i).join(",")).length, 12);
+  assert.deepEqual(need().takeKeys("-x,_y,9z"), ["9z"]);
+  assert.deepEqual(need().takeKeys("a".repeat(40) + "," + "b".repeat(41)), ["a".repeat(40)]);
+});
+t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨은 차례 얼굴보다 앞선다 · 연결 끝 확인 필요는 손볼 것", () => {
+  const T = (o) => tile(o);
+  assert.deepEqual(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: false }).state, "pick");
+  assert.deepEqual(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).mark, "check");
+  assert.equal(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).state, "sel");
+  assert.equal(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: "doing", picked: false }).state, "ok", "★ 연결됐는데 가져오는 중으로 보인다");
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "모을 범위만 정하면 돼요", act: "범위 정하기" });
+  //  #6065 시안 — 손볼 칸의 말은 짧게, 로그인이 풀린 칸의 단추는 [다시 로그인]
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "다시 로그인해 주세요", linked: true, act: "다시 연결" }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "다시 로그인이 필요해요", act: "다시 로그인" });
+  assert.equal(need().tileFace(T({ tone: "half", word: "자동 수집이 멈췄습니다", linked: true }), { run: null, picked: false }).sub, "자동 수집이 멈췄어요");
+  //  팀이 이어 둔 칸 — 표시는 «팀», 아랫줄은 바로 쓴다는 말
+  assert.deepEqual(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: null, picked: false, team: true }), { state: "ok", mark: "team", sub: "팀이 연결함 · 바로 씁니다", act: "" });
+  //  가져오는 중인 칸은 빙글이 없다(아랫줄 파란 말이 말한다)
+  assert.equal(need().tileFace(T({ tone: "off" }), { run: "doing", picked: true }).mark, null);
+  //  #6065 시안 — 연결이 안 끝난 확인 필요(다시 로그인)도 손볼 칸이다: 맨 위 알림 · 레일 배지가 세고, 누르면 그 앱만 곧바로 다시 잇는다.
+  assert.equal(need().tileFace(T({ tone: "half", word: "다시 로그인", linked: false }), { run: null, picked: false }).state, "fix", "★ 로그인이 풀린 앱이 체크칸으로 숨는다");
+  assert.deepEqual(["doing", "turn", "next"].map((r) => need().tileFace(T({ tone: "off" }), { run: r, picked: true }).state), ["doing", "turn", "next"]);
+  assert.equal(need().tileFace(T({ tone: "soon", word: "관리자가 먼저" }), { run: null, picked: false }).state, "off");
+});
+t("K3 연결 전 칸의 아랫줄은 그 앱에서 가져오는 것 — 모르는 앱은 서버의 말", () => {
+  assert.equal(need().tileFace(tile({ tone: "off", icon: "slack", pane: "slack", word: "연결 전" }), { run: null, picked: false }).sub, "채널 대화");
+  assert.equal(need().tileFace(tile({ tone: "off", icon: "zzz", pane: "zzz", word: "연결 전" }), { run: null, picked: false }).sub, "연결 전");
+});
+t("K4 ★ 처음 설정 띠 — AI 가 없으면 [나중에 할게요] · 있으면 [홈으로] · 다 됐으면 준비 끝 · 팀이 이어 둔 앱이 있으면 팀 환영", () => {
+  assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 0, team: false }), { title: "wNew", checks: ["cur", "", ""], home: false });
+  assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 2, team: true }), { title: "wTeam", checks: ["cur", "", "done"], home: false });
+  assert.deepEqual(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false }), { title: "wAi", checks: ["done", "cur", "cur"], home: true });
+  assert.deepEqual(need().welcomeFace({ ai: 1, files: 3, apps: 1, team: false }), { title: "wAll", checks: ["done", "done", "done"], home: true });
+  assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 0, team: false }).title, "wAi", "★ 경계 — 하나라도 남으면 준비 끝이 아니다");
+  //  #6065 — AI 없이 올리기 · 고르기를 먼저 해 둔 사람(셋 다 «지금») · 지난번에 AI 까지 하고 돌아온 사람
+  assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 0, team: false, busy: { files: true, apps: true } }), { title: "wBusy", checks: ["cur", "cur", "cur"], home: false });
+  assert.equal(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false, back: true }).title, "wBack");
+  assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 1, team: false, back: true }).title, "wAll", "다 했으면 이어서가 아니라 준비 끝");
+});
+
+t("AO1~AO5 ★ 웹에서 앱을 여는 주소 — 스킴은 계정 서버가 정한다(QA 서버 = lively-qa), 꼴이 어긋나면 lively", () => {
+  const WS = "11111111-2222-3333-4444-555555555555";
+  //  AO1 — 종전 화면이 만들던 글자 그대로(connect-hub-runtime W1 · B2 가 같은 값을 본다)
+  assert.equal(need().appOpenUrl(null, WS, ["slack", "notion"]), "lively://open?ws=11111111-2222-3333-4444-555555555555&take=slack%2Cnotion");
+  assert.equal(need().appOpenUrl(undefined, WS, ["db-mysql"]), "lively://open?ws=11111111-2222-3333-4444-555555555555&take=db-mysql");
+  //  AO2
+  assert.equal(need().appOpenUrl("lively-qa", WS, ["slack"]), "lively-qa://open?ws=11111111-2222-3333-4444-555555555555&take=slack");
+  assert.equal(need().appOpenUrl("lively", WS, []), "lively://open?ws=11111111-2222-3333-4444-555555555555");
+  //  AO3 — 다른 앱 · 웹 주소 · 스크립트로 보내지 않는다
+  for (const bad of ["https", "javascript", "data", "slack", "Lively-QA", "lively_qa", "lively-", "lively-qa:", "lively-" + "a".repeat(21), "", 1, {}, ["lively-qa"]]) {
+    assert.ok(need().appOpenUrl(bad, WS, []).startsWith("lively://open"), `받은 값: ${JSON.stringify(bad)}`);
+  }
+  //  AO4
+  assert.equal(need().appOpenUrl("lively-qa", null, []), "lively-qa://open");
+  assert.equal(need().appOpenUrl(null, null, ["slack"]), "lively://open?take=slack");
+  //  AO5 — 열쇠는 앱이 받는 꼴만(takeKeys 와 같은 거르개)
+  assert.equal(need().appOpenUrl(null, null, ["Slack", "../x", "slack", "a b", "github"]), "lively://open?take=slack%2Cgithub");
+});
+
+t("AO6 ★ 배선 — 화면은 계정 서버의 스킴으로 appOpenUrl 을 부르고, 앱 주소를 손으로 짓지 않는다", () => {
+  const src = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(src, /appOpenUrl\(g\?\.scheme, ws, keys\)/, "앱을 여는 자리가 계정 서버의 스킴을 넘기지 않는다");
+  assert.doesNotMatch(src, /['"`]lively:\/\//, "화면이 lively:// 를 손으로 짓는다 — QA 서버에서 운영 앱이 열린다");
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -4,7 +4,7 @@
 //  · 쓰는 쪽 둘 — ① 수집 실행(T11 terminal/collect-run.ts)이 끝날 때 러너 summary.json 의 서버 목록을 넘긴다
 //    ② 게이트웨이 확인(terminal/member-ai-connector-probe.ts)이 그 사람 자리에서 `claude mcp list` 를 돌려 넘긴다.
 //    둘 다 recordMemberAiConnectors 하나로 들어온다 — 입구가 둘이면 «removed» 판정이 갈린다.
-//  · 읽는 쪽 — 리브의 연결 제안 · 수집 단위 표의 «구성원 AI 계정» 경로(T10) · [외부 앱 연결] 현황판(T13).
+//  · 읽는 쪽 — 리브의 연결 제안 · 수집 단위 표의 «구성원 AI 계정» 경로(T10) · [가져오기] 현황판(T13).
 //    listMemberAiConnectors 가 사람마다 «마지막 확인 + 앱 줄» 을 준다.
 //
 // ── 왜 «서버 목록 전체» 를 받나 ─────────────────────────────────────────────────

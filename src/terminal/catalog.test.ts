@@ -277,7 +277,8 @@ test("pane 명령 구분자는 Windows에만 붙고, 빈 명령에는 붙지 않
 
 test("createSession의 실제 new-session 조립도 pane 실행 경계를 한 관문에서 쓴다", () => {
   const src = readFileSync(new URL("../../src/terminal/sessions.ts", import.meta.url), "utf8");
-  assert.match(src, /args\.push\(\.\.\.paneLaunchArgv\(launch, process\.platform\)\)/);
+  //  #6137 — Windows 는 첫 칸을 실행 파일 절대 경로로 푼 argv(paneArgv)를 같은 관문에 넘긴다(win-launch.test ⑫).
+  assert.match(src, /args\.push\(\.\.\.paneLaunchArgv\(paneArgv, process\.platform\)\)/);
 });
 
 // harnessSettingsArgv — claude 스폰의 --settings(theme+statusLine) 병합 seam. 이 함수가 회귀하면 statusLine 이

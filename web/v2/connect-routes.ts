@@ -14,7 +14,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
 import {
-  ROUTE_NAME, looksLikePrivateKey, looksLoopbackAddress, regValues, routeBlurb, routeOrder, routeStateText, rowSummary, rowView,
+  ROUTE_NAME, connectHeadWord, looksLikePrivateKey, looksLoopbackAddress, regValues, routeBlurb, routeChoiceView, routeLinked, routeOrder, routeStateText, rowSummary, rowView,
   type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
 } from '../lib/connect-routes-view.js';
 import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
@@ -141,6 +141,11 @@ export function otherRows(view: { all: OtherAppIn[]; connected: OtherAppIn[] } |
 // ══ 상세 — 연결 길 ═══════════════════════════════════════════════════════════════════
 
 export interface RoutesCtx {
+  /**
+   * (#5999) 이 앱의 연결을 AI 세션에 맡긴다 — 데스크톱 앱에서 연결된 AI 가 있을 때만 온다(연결 화면이 건넨다). 있으면 [연결] 은 이것이고,
+   *  종전의 직접 연결(계정 허용 · 토큰 넣기 · 범위 정하기)은 그 옆의 작은 단추로 남는다(세션이 막혔을 때의 길).
+   */
+  aiConnect?: (() => void) | null;
   /** 라이블리 앱으로 그 자리에서 계정 연결을 시작한다(슬랙·깃허브처럼 한 번에 되는 앱). 없으면 아래 «자료 가져오기» 칸으로 보낸다. */
   startAppConnect: (() => void) | null;
   /** 아래 «자료 가져오기» 칸으로 — 범위 정하기 · 켜기 · 그 앱만의 연결 단추가 거기 있다. */
@@ -181,19 +186,87 @@ export function routesSection(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement 
     kids.push(more);
   }
   if (!kids.length) kids.push(el('p', { class: 'v2-desc', text: `${a.label}에는 지금 연결할 수 있는 길이 없어요.` }));
+  const choice = routeChoiceRow(a, ctx);
+  if (choice) kids.push(choice);
   return el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, head, ...kids);
 }
 
-function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boolean): { node: HTMLElement; load: (() => void) | null } {
+/**
+ * (#5999 결정 6) 관리자에게만 — 이 워크스페이스가 이 앱을 어느 길로 연결할지. 구성원에게는 늘 길 하나만 보인다(서버가 고른다).
+ *  길이 하나뿐인 앱 · 바꿀 수 없는 사람에게는 그리지 않는다(routeChoiceView 가 null).
+ */
+function routeChoiceRow(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement | null {
+  const v = routeChoiceView(a);
+  if (!v) return null;
+  const sel = el('select', { class: 'dst-in dst-in-sm', 'aria-label': `${a.label} 연결 방식` }) as HTMLSelectElement;
+  for (const o of v.options) sel.append(el('option', { value: o.value, text: o.text }));
+  sel.value = v.value;
+  sel.addEventListener('change', async () => {
+    sel.disabled = true;
+    try {
+      await api('/api/ui/org/connect/route', { method: 'POST', body: JSON.stringify({ app: a.app, route: sel.value }) });
+      toast('연결 방식을 바꿨어요');
+      ctx.reload();
+    } catch (e) {
+      toast(`바꾸지 못했어요 — ${(e as Error)?.message || e}`, true);
+      sel.value = v.value; sel.disabled = false;
+    }
+  });
+  return el('details', { class: 'cn-rt-more' },
+    el('summary', { text: '연결 방식 정하기(관리자)' }),
+    el('div', { class: 'cn-rt-card' },
+      el('p', { class: 'cn-rt-bl', text: `구성원에게는 ${a.label} 연결 길이 하나만 보여요. 어느 길로 연결하게 할지 여기서 정해요. 이미 다른 길로 연결해 모으고 있는 사람의 연결은 그대로 둬요.` }),
+      el('div', { class: 'cn-rt-body' }, sel)));
+}
+
+/**
+ * (#5999 결정 4) 상세 화면의 길 칸들을 **자리별로** 내준다 — 화면은 «연결 한 번 → 켜고 끄기» 로 선다(v2/connect.ts).
+ *  · connect — 구성원 토큰 길 하나(서버가 이미 하나로 추렸다). 이 앱을 잇는 유일한 «연결» 칸이다. 없으면 null.
+ *  · claude  — 내 Claude 계정으로 모으는 길. 연결이 아니라 켜고 끄는 것 쪽이라 화면이 «더 보기» 아래에 둔다. 없으면 null.
+ *  · admin   — 관리자의 «연결 방식 정하기»(길이 둘 이상인 앱만). 없으면 null.
+ *  상태를 못 읽었으면 connect 에 «다시 불러오기» 칸이 온다(막다른 칸으로 두지 않는다).
+ */
+export function routeParts(a: ConnectAppStatus, ctx: RoutesCtx): {
+  connect: HTMLElement | null; claude: { node: HTMLElement; load: (() => void) | null } | null; admin: HTMLElement | null;
+  /** 구성원 토큰 길로 이미 이어져 있나(모으는 중 · 범위만 남음). 상태를 못 읽었으면 false. */
+  linked: boolean;
+} {
+  if (a.error || !Array.isArray(a.routes)) {
+    return {
+      connect: el('div', { class: 'cn-rt-card' },
+        el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했어요.` }),
+        el('div', { class: 'cn-rt-body' }, el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', ctx.reload, true)))),
+      claude: null, admin: null, linked: false,
+    };
+  }
+  const mine = a.routes.find((r) => r.kind !== 'ai') ?? null;
+  const ai = a.routes.find((r) => r.kind === 'ai') ?? null;
+  const c = mine ? routeCard(mine, a, ctx, true, true) : null;
+  c?.load?.();
+  return { connect: c ? c.node : null, claude: ai ? routeCard(ai, a, ctx, false) : null, admin: routeChoiceRow(a, ctx), linked: routeLinked(mine) };
+}
+
+function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boolean, plain = false): { node: HTMLElement; load: (() => void) | null } {
   const body = el('div', { class: 'cn-rt-body' });
   const node = el('div', { class: 'cn-rt-card' + (primary ? ' primary' : '') + ' s-' + r.state },
     el('div', { class: 'cn-rt-hd' },
-      el('b', { text: ROUTE_NAME[r.kind] }),
-      primary ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
+      //  plain — 길이 하나뿐인 «연결» 칸. 길 이름 대신 «연결됐나» 를 말하고, «권하는 길» 딱지는 달지 않는다(고를 것이 없다).
+      el('b', { text: plain ? connectHeadWord(r) : ROUTE_NAME[r.kind] }),
+      primary && !plain ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
       el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
-    el('p', { class: 'cn-rt-bl', text: routeBlurb(r, a.label) }),
+    //  이미 이어진 «연결» 칸에는 길 설명을 되풀이하지 않는다 — 연결할 때만 읽을 글이다.
+    //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
+    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: ctx.aiConnect && (r.state === 'connect' || r.state === 'set_scope' || (r.state === 'register' && !!a.registration))
+      ? aiConnectBlurb(a.label, r.state) : routeBlurb(r, a.label, a.app) }),
     body);
-  return { node, load: fillRouteBody(body, r, a, ctx) };
+  return { node, load: fillRouteBody(body, r, a, ctx, plain) };
+}
+
+/** (#5999) 맡길 때의 한 줄 — 사람 몫이 무엇인지만 말한다. */
+function aiConnectBlurb(label: string, state: string): string {
+  if (state === 'set_scope') return `${label} 계정은 연결됐어요. 무엇을 모을지는 AI가 골라 켜고, 고른 것을 알려 드려요.`;
+  if (state === 'register') return `${label} 쪽 앱 준비부터 AI가 옆 브라우저에서 대신 해요. 로그인만 해 주시면 돼요.`;
+  return `[연결]을 누르면 AI가 옆 브라우저에서 대신 연결해요. ${label} 로그인만 해 주시면 돼요.`;
 }
 
 function btn(text: string, onclick: () => void, primary = false): HTMLButtonElement {
@@ -201,19 +274,30 @@ function btn(text: string, onclick: () => void, primary = false): HTMLButtonElem
 }
 
 /** 길 칸 안 — 그 길의 단추와 칸. 따로 불러올 것이 있으면(Claude 길의 구성원·모으는 곳) 그 일을 돌려준다(펼칠 때 부른다). */
-function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx): (() => void) | null {
+function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, plain = false): (() => void) | null {
   const acts = el('div', { class: 'cn-rt-acts' });
   if (r.kind === 'app') {
-    if (r.state === 'register' && a.registration) { body.appendChild(registrationPanel(a, a.registration, ctx, true)); return null; }
+    if (r.state === 'register' && a.registration) {
+      //  앱 등록(관리자)도 맡길 수 있다 — 그 앱의 연결 스킬이 «앱 준비» 부터 한다. 직접 넣는 칸은 그대로 아래에 둔다.
+      if (ctx.aiConnect) body.appendChild(el('div', { class: 'cn-rt-acts' }, btn('AI에게 맡기기', ctx.aiConnect, true)));
+      body.appendChild(registrationPanel(a, a.registration, ctx, true));
+      return null;
+    }
     if (r.state === 'ask_admin' && a.app_ready === false) {
       body.appendChild(adminAsk(a, '라이블리 관리자에게 이 화면 주소를 보내 «앱 등록» 을 부탁해 주세요.'));
       if (a.registration) body.appendChild(el('details', { class: 'cn-rt-more' }, el('summary', { text: '관리자가 할 일 보기' }), registrationPanel(a, a.registration, ctx, false)));
       return null;
     }
-    if (r.state === 'connect') acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 «자료 가져오기» 에서 켜기 ↓', ctx.toCollect, true));
-    if (r.state === 'set_scope') acts.appendChild(btn('무엇을 모을지 정하기 ↓', ctx.toCollect, true));
+    if (r.state === 'connect') {
+      if (ctx.aiConnect) acts.append(btn('연결', ctx.aiConnect, true), btn('직접 연결', ctx.startAppConnect || ctx.toCollect));
+      else acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 «자료 가져오기» 에서 켜기 ↓', ctx.toCollect, true));
+    }
+    if (r.state === 'set_scope') {
+      if (ctx.aiConnect) acts.append(btn('AI에게 맡기기', ctx.aiConnect, true), btn('직접 정하기 ↓', ctx.toCollect));
+      else acts.appendChild(btn('무엇을 모을지 정하기 ↓', ctx.toCollect, true));
+    }
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
-    if (r.state === 'collecting') acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));
+    if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));   // «연결» 칸(plain)에서는 바로 아래 줄이 범위다
     if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.'));
     if (a.can_edit_registration) {
       //  등록한 뒤의 칸은 접어 둔다 — 늘 쓰는 일이 아니고, 펼 때 불러온다(구성원 연결 수를 세는 조회를 아무도 안 보는 칸 때문에 매번 부르지 않게).
@@ -235,10 +319,17 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     const aiApp = r.ai_app;
     return aiApp ? () => { void renderAppClaude(who, aiApp); } : null;
   } else {
-    if (r.state === 'connect' && ctx.openToken) acts.appendChild(btn('토큰 넣기', ctx.openToken, true));
-    if (r.state === 'set_scope') acts.appendChild(btn('무엇을 모을지 정하기 ↓', ctx.toCollect, true));
+    if (r.state === 'connect') {
+      //  개인 토큰 길 — 맡기면 AI 가 그 서비스의 토큰 화면에서 만들어 저장한다(사람은 로그인만). 직접 넣는 창은 옆에 남긴다.
+      if (ctx.aiConnect) { acts.appendChild(btn('연결', ctx.aiConnect, true)); if (ctx.openToken) acts.appendChild(btn('토큰 직접 넣기', ctx.openToken)); }
+      else if (ctx.openToken) acts.appendChild(btn('토큰 넣기', ctx.openToken, true));
+    }
+    if (r.state === 'set_scope') {
+      if (ctx.aiConnect) acts.append(btn('AI에게 맡기기', ctx.aiConnect, true), btn('직접 정하기 ↓', ctx.toCollect));
+      else acts.appendChild(btn('무엇을 모을지 정하기 ↓', ctx.toCollect, true));
+    }
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
-    if (r.state === 'collecting') acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));
+    if (r.state === 'collecting' && !plain) acts.appendChild(btn('모으는 범위 보기 ↓', ctx.toCollect));   // «연결» 칸(plain)에서는 바로 아래 줄이 범위다
     if (r.state === 'ask_admin') body.appendChild(adminAsk(a, '수집을 켜는 건 관리자가 해요. 관리자에게 이 화면 주소를 보내 주세요.'));
   }
   if (acts.childNodes.length) body.appendChild(acts);
@@ -413,7 +504,7 @@ function regForm(a: ConnectAppStatus, reg: RegistrationIn, ctx: RoutesCtx, mode:
     try {
       await api('/api/ui/org/connect/register', { method: 'POST', body: JSON.stringify({ app: a.app, values: v.values }) });
       for (const k of Object.keys(vals)) vals[k] = '';
-      toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨어요.` : `${a.label} 앱을 등록했어요 — 위 «연결하는 길» 의 다음 단추를 누르면 돼요.`);
+      toast(mode === 'replace' ? `${a.label} 앱 등록 값을 바꿨어요.` : `${a.label} 앱을 등록했어요 — 위 «연결» 의 다음 단추를 누르면 돼요.`);
       ctx.reload();
     } catch (e: any) {
       toast((e && e.message) || (mode === 'replace' ? '바꾸지 못했어요' : '등록하지 못했어요'), true);
@@ -521,7 +612,7 @@ async function removeRegistration(a: ConnectAppStatus, loaded: RegistrationInfo,
     const r: any = await api('/api/ui/org/connect/unregister', { method: 'POST', body: JSON.stringify({ app: a.app }) });
     if (!r?.deleted) toast('지울 앱 등록이 없었어요.');
     else if (r.app_ready) toast(`${a.label} 앱 등록을 지웠어요 — 서버 설정(환경 변수)의 앱으로 계속 연결해요.`);
-    else toast(`${a.label} 앱 등록을 지웠어요 — 위 «연결하는 길» 에서 다시 등록할 수 있어요.`);
+    else toast(`${a.label} 앱 등록을 지웠어요 — 위 «연결» 에서 다시 등록할 수 있어요.`);
   } catch (e: any) { toast((e && e.message) || '지우지 못했어요', true); }
   ctx.reload();
 }

@@ -1,6 +1,6 @@
 // 외부 앱 «앱 등록» 안내 — 한 벌(#4970). 회사가 앱을 쥐는 배포(셀프호스트)에서 B 길(라이블리 앱)의 «먼저 할 일».
 //
-//  왜 여기 한 곳인가: 같은 안내를 화면([외부 앱 연결] ▸ 그 앱 ▸ 앱 등록 칸)과 연결 스킬(liv-connect-<앱> 의 «앱 등록» 절)이 함께 쓴다.
+//  왜 여기 한 곳인가: 같은 안내를 화면([가져오기] ▸ 그 앱 ▸ 앱 등록 칸)과 연결 스킬(liv-connect-<앱> 의 «앱 등록» 절)이 함께 쓴다.
 //   두 벌로 두면 한쪽만 고쳐져 «화면은 A 를 누르라는데 AI 는 B 를 누르라» 가 된다. 스킬 본문은 조립할 때 이 데이터로 그린다
 //   (connect-skills.ts), 화면은 org_connect_status 의 registration 칸으로 받는다.
 //  비개발자가 혼자 끝까지 하는 것이 기준이다(상민님 2026-10-23) — 한 걸음에 한 가지, 누를 이름 그대로, 붙여 넣을 값은 미리 채워서.
@@ -201,7 +201,7 @@ export function registrationMarkdown(app: string): string {
   lines.push("");
   lines.push(`사람이 등록한 앱을 다른 앱으로 바꾸거나 지우려 할 때 — \`org_connect_status\` 의 \`${r.app}\` 줄 \`can_edit_registration\` 이 true 인 사람만 할 수 있다(셀프호스트 · 등록 권한).`);
   lines.push(`1. \`org_connect_registration { app:"${r.app}" }\` 로 지금 등록(\`current\`)과 끊기는 것(\`impact\`)을 본다.`);
-  lines.push("2. 바꾸기 — 먼저 «같은 앱의 값만 새로 넣으면 이미 된 연결은 그대로예요» 라고 말하고, 다른 앱으로 바꿀 때 끊기는 것(`impact.replace`)을 그대로 말한다. 값은 위 «값 넣기» 와 같다 — 화면 `connect_url` ▸ «연결하는 길» ▸ «앱 등록 보기 · 바꾸기 · 지우기» ▸ [등록 값 바꾸기]. 등록 문(`org_connect_register`)이 덮어쓴다.");
+  lines.push("2. 바꾸기 — 먼저 «같은 앱의 값만 새로 넣으면 이미 된 연결은 그대로예요» 라고 말하고, 다른 앱으로 바꿀 때 끊기는 것(`impact.replace`)을 그대로 말한다. 값은 위 «값 넣기» 와 같다 — 화면 `connect_url` ▸ «연결» ▸ «앱 등록 보기 · 바꾸기 · 지우기» ▸ [등록 값 바꾸기]. 등록 문(`org_connect_register`)이 덮어쓴다.");
   lines.push(`3. 지우기 — \`impact.remove\` 를 그대로 말하고, 사람이 확인하면 \`org_connect_unregister { app:"${r.app}" }\`. 이미 된 연결·모은 자료는 지우지 않는다. 응답 \`app_ready\` 가 false 면 등록 칸이 다시 열린 것이다(true 면 서버 설정의 앱이 남았다).`);
   return lines.join("\n");
 }

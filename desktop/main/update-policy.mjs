@@ -17,12 +17,16 @@ export const UPDATE_OPT_OUT_ENV = "LIVELY_DESKTOP_NO_UPDATE";
  * @param {boolean} o.hasPublishConfig 빌드에 배포처(publish) 설정이 박혀 있나. 없으면 확인할 곳이 없다.
  * @param {boolean} o.macSigned       mac 은 **서명 없으면 자동 업데이트가 원리적으로 불가**하다(Squirrel.Mac).
  * @param {string}  [o.optOut]        UPDATE_OPT_OUT_ENV 값
+ * @param {string}  [o.channel]       빌드 채널(channel.mjs CHANNEL.channel). 안 주면 운영으로 본다.
  * @returns {{ok:boolean, reason:string}}
  */
 export function shouldCheckForUpdates(o) {
   const s = o || {};
   if (String(s.optOut || "").trim() && String(s.optOut) !== "0") return { ok: false, reason: "opt-out" };
   if (!s.packaged) return { ok: false, reason: "dev-run" };
+  // 운영 아닌 채널(시험용 번들 #6074)은 자동 업데이트를 하지 않는다 — 새 번들을 다시 받아 깐다. 배포처가 박혀 있어도 안 한다:
+  //  운영 릴리스를 받아 덮으면 시험용 앱이 운영 앱이 된다.
+  if (s.channel && s.channel !== "prod") return { ok: false, reason: "channel" };
   if (!s.hasPublishConfig) return { ok: false, reason: "no-publish-config" };
   // ⚠ mac 미서명은 '실패' 가 아니라 **구조적 불가**다. 시도하면 매번 같은 오류가 난다 — 아예 묻지 않는다.
   if (s.platform === "darwin" && !s.macSigned) return { ok: false, reason: "mac-unsigned" };
@@ -62,6 +66,7 @@ export function updateStatusNote(reason) {
     case "ok": return "업데이트 확인 중…";   // 확인이 끝나면 이벤트가 결과 문구로 덮는다(update-policy 아래 진행률 절)
     case "opt-out": return `자동 업데이트가 꺼져 있습니다(${UPDATE_OPT_OUT_ENV}).`;
     case "dev-run": return "개발 실행 중이라 업데이트를 확인하지 않습니다.";
+    case "channel": return "시험용 앱은 자동 업데이트를 하지 않습니다. 새 버전은 다시 받아 설치해 주세요.";
     case "no-publish-config": return "이 빌드에는 업데이트 받을 곳이 없습니다(설치기로 깐 버전이 아닙니다).";
     case "mac-unsigned": return "서명되지 않은 빌드라 자동 업데이트를 쓸 수 없습니다. 새 버전은 받아서 덮어써 주세요.";
     default: return "업데이트를 확인하지 않습니다.";

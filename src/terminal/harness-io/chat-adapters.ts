@@ -244,7 +244,7 @@ const opencodeChat: ChatAdapter = {
 
 const cursorChat: ChatAdapter = {
   key: "cursor", label: "Cursor",
-  // Cursor 공식 ACP: agent acp, initialize → authenticate → session/new|load.
+  // Cursor 공식 ACP: cursor-agent acp(#6120 — `agent` 는 Grok 이 덮는 이름), initialize → authenticate → session/new|load.
   transport: "jsonrpc-stdio",
   argv: null,
   translate: cursorAcpEvent,

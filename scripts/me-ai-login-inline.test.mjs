@@ -90,7 +90,9 @@ test("★ 카드가 못 뜨면 **터미널로 떨어진다** — 그 자리를 �
   //   #2454(이미지 역할 분할)가 거기서 하네스 4종을 걷어냈다 → «grok 없음».
   //   터미널 경로는 **세션 컨테이너**를 만들고 그쪽엔 하네스가 있다. 그러니 되는 길로 옮긴다.
   const c = code(PANEL);
-  assert.match(c, /failed: \(m\) => \{[^]{0,400}paintTerminal\(\)/, "시작 실패는 터미널로 떨어진다");
+  //  (#5965) 두 카드(종전 카드 · 처음 설정의 번호 안내)가 실패 처리 한 벌(cardFailed)을 같이 쓴다 — 둘 다 그것을 물어야 한다.
+  assert.match(c, /const cardFailed = \(m: string\) => \{[^]{0,400}paintTerminal\(\)/, "시작 실패는 터미널로 떨어진다");
+  assert.equal((c.match(/failed: cardFailed,/g) || []).length, 2, "카드 중 하나가 실패 처리를 따로 갖는다(처방이 갈린다)");
   assert.match(c, /fellBack/, "한 번만 떨어진다(왕복 금지)");
 });
 
@@ -118,6 +120,7 @@ test("★ 창 열기는 **사람이 누를 때만** — await 뒤의 window.open
 
 test("★ 끝나면 상태를 다시 읽는다 — «로그인했는데 화면은 연결 안 됨» 을 남기지 않는다", () => {
   const c = code(PANEL);
-  assert.match(c, /done: \(\)[^]{0,200}reload\(\)/, "카드가 끝나면 목록을 새로 읽는다");
+  assert.match(c, /const finish = \(text: string\) => \{[^]{0,200}reload\(\)/, "카드가 끝나면 목록을 새로 읽는다");
+  assert.equal((c.match(/done: \(\) => finish\(/g) || []).length, 2, "카드 중 하나가 끝나도 목록을 새로 읽지 않는다");
   assert.match(c, /상태 새로고침/, "터미널 갈래는 사람이 끝냈다고 알릴 수 있다(그 자리에서 판정을 다시 잰다)");
 });
