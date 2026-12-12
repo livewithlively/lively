@@ -13,14 +13,15 @@ import { sessionOrBearer } from "../auth/http-auth.js";
 import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
-import { getRuntimeConfig } from "../org/store.js";
+import { getRuntimeConfig, getLivProfile } from "../org/store.js";
 import { auditOrgContent } from "../v6/content-audit.js";
 import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/session-footprint-store.js";
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
 import { appendSessionLog, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
+import { helperIdsOf, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
 import { trashMapFor } from "./session-trash.js";   // #1851 — 내 세션 목록에 휴지통 표식
-import { sessionConvsFor, convsTakenByOtherSession } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
+import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
 import { currentTenant } from "../org/tenant-context.js";   // #1875 — 세션 목록 워크스페이스 격리
 import { PRIMARY_TENANT_ID } from "../org/tenancy/registry.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";        // #1746 — 하네스별 파서로 공통 ChatLine
@@ -281,6 +282,15 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         });
       }
     } catch { /* 표식 조회 실패 — 휴지통 없이 나간다 */ }
+    //  (#5999) 연결 도우미 — 박스가 정리돼 대화 기록만 남아도 사이드바에 «기록» 줄로 다시 서지 않게, 보는 사람의 도우미 박스가
+    //   돌린 대화에도 세션 목록과 같은 표시를 단다(화면은 한 술어로 거른다 — web/lib/proj-none.ts isHelperSessRow). 실패는 표시 없이.
+    try {
+      const ids = helperIdsOf((await getLivProfile(requester))?.connect_helper);
+      if (ids.length) {
+        const convs = await convUuidsForBoxes(ids);
+        if (convs.size) markHelperRows(rows, convs, (r) => r.session_id);
+      }
+    } catch (e) { logger.warn({ err: e }, "기록 목록 도우미 표시 실패 — 표시 없이 나간다(비치명)"); }
     //  truncated — **조용히 자르지 않는다**(이 목록이 8일치만 보여 주던 것이 이 버그였다). 화면이 '더 있다'를 말할 근거.
     res.json({ sessions: rows, truncated: page.truncated });
   }));

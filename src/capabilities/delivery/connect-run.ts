@@ -49,12 +49,6 @@ export function nextHelperRef(
   return { id, node, at, ids };
 }
 
-/** (순수) 세션 목록 행에 «도우미» 표시를 단다 — 이 사람의 도우미 세션(지금 것 · 지난 것)만. 단 행 수를 돌려준다. */
-export function markHelperRows<T extends { id: string }>(rows: T[], ids: ReadonlySet<string>): number {
-  let n = 0;
-  for (const r of rows) if (ids.has(r.id)) { (r as T & { helper?: string }).helper = "connect"; n++; }
-  return n;
-}
 
 /** 화면이 주는 세션 id · 노드 id 의 꼴 — 박스 세션(box-…) · 노드 세션 · 노드. 값은 넣기 통로 · 노드 판정이 다시 본다(주인 · 생사). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;

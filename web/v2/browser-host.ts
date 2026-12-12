@@ -21,8 +21,8 @@ import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
-import { localVault, registerLocalMeta } from './vault-api.js';
-import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
+import { localVault, registerLocalMeta } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
+import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;

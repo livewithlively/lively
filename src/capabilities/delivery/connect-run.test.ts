@@ -35,9 +35,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
 import {
-  CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, markHelperRows, nextHelperRef, nodeHarnessFor, openConnectRun,
+  CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, nextHelperRef, nodeHarnessFor, openConnectRun,
   stoppedOrGone, welcomeRebindOf, type ConnectRunDeps, type PlaceNode,
 } from "./connect-run.js";
+import { CONNECT_HELPER_MARK, helperIdsOf, markHelperRows } from "../../sessions/connect-helper.js";
 import { LIV_JOBS } from "./liv-chat.js";
 
 let pass = 0, fail = 0;
@@ -525,16 +526,31 @@ await t("D5 도우미 자리 갈기 — 지금 것을 맨 앞 · 겹치면 하�
   assert.deepEqual(nextHelperRef({ ids: ["", "x"] }, "y", "", "T").ids, ["y", "x"], "빈 id 를 남겼다");
 });
 
-await t("D6 목록 행 표시 — 도우미 id 만 helper:\"connect\" · 센 수", () => {
+await t("D6 목록 행 표시 — 열쇠(박스 id · 대화 uuid)가 도우미 것인 행만 helper:\"connect\" · 센 수 · 도우미 자리에서 id 고르기", () => {
+  assert.equal(CONNECT_HELPER_MARK, "connect");
   const rows: Array<{ id: string; helper?: string }> = [{ id: "a" }, { id: "b" }, { id: "c" }];
-  assert.equal(markHelperRows(rows, new Set(["b", "z"])), 1);
+  assert.equal(markHelperRows(rows, new Set(["b", "z"]), (r) => r.id), 1);
   assert.deepEqual(rows.map((r) => r.helper ?? null), [null, "connect", null]);
+  //  기록 줄은 대화 uuid 로 — 박스 id 칸이 없다
+  const logs: Array<{ session_id: string; helper?: string }> = [{ session_id: "conv-1" }, { session_id: "conv-2" }];
+  assert.equal(markHelperRows(logs, new Set(["conv-2"]), (r) => r.session_id), 1);
+  assert.deepEqual(logs.map((r) => r.helper ?? null), [null, "connect"]);
+  //  열쇠가 문자가 아니면 달지 않는다
+  assert.equal(markHelperRows([{ id: 1 as unknown as string }], new Set(["1"]), (r) => r.id), 0);
+  //  도우미 자리 — 지금 것 + 지난 것 · 겹치면 하나 · 빈 값 · 문자 아닌 값은 뺀다 · 자리가 없으면 빈 목록
+  assert.deepEqual(helperIdsOf({ id: "a", ids: ["b", "a", "", 3] }), ["a", "b"]);
+  assert.deepEqual([helperIdsOf(null), helperIdsOf(undefined), helperIdsOf({})], [[], [], []]);
 });
 
 await t("D7 배선 — 세션 목록이 보는 사람의 도우미 자리(지금 것 · 지난 것)로 표시를 단다 · 실제 의존이 기록을 읽고 적는다", () => {
   const routes = readFileSync(new URL("../../../src/terminal/routes.ts", import.meta.url), "utf8");
-  assert.match(routes, /const ref = \(await getLivProfile\(idOf\(userOf\(req\)\)\)\)\?\.connect_helper;/, "세션 목록이 도우미 자리를 안 읽는다");
-  assert.match(routes, /if \(ids\.size\) markHelperRows\(merged, ids\);/, "세션 목록이 도우미 표시를 안 단다");
+  assert.match(routes, /const ids = helperIdsOf\(\(await getLivProfile\(idOf\(userOf\(req\)\)\)\)\?\.connect_helper\);/, "세션 목록이 도우미 자리를 안 읽는다");
+  assert.match(routes, /if \(ids\.length\) markHelperRows\(merged, new Set\(ids\), \(s\) => s\.id\);/, "세션 목록이 도우미 표시를 안 단다");
+  //  ★ 박스가 정리돼 대화 기록만 남아도 «기록» 줄로 다시 서지 않게 — 기록 목록도 그 박스들이 돌린 대화에 표시를 단다(격리 리뷰 2026-12-12)
+  const logRoutes = readFileSync(new URL("../../../src/sessions/session-log-routes.ts", import.meta.url), "utf8");
+  assert.match(logRoutes, /const ids = helperIdsOf\(\(await getLivProfile\(requester\)\)\?\.connect_helper\);\s*if \(ids\.length\) \{\s*const convs = await convUuidsForBoxes\(ids\);\s*if \(convs\.size\) markHelperRows\(rows, convs, \(r\) => r\.session_id\);/, "★ 기록 목록이 도우미 대화에 표시를 안 단다(옛 도우미가 «기록» 줄로 다시 선다)");
+  const state = readFileSync(new URL("../../../src/sessions/session-state.ts", import.meta.url), "utf8");
+  assert.match(state, /SELECT conv_uuid FROM org_session_conv WHERE box_id = ANY\(\$1::text\[\]\)/, "박스들이 돌린 대화를 대화 사슬 표에서 찾지 않는다");
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
   assert.match(run, /await setConnectHelper\(userId, nextHelperRef\(cur, id, node, new Date\(\)\.toISOString\(\)\)\);/, "새 도우미를 기록에 안 적는다");
   const label = readFileSync(new URL("../../../src/sessions/connect-helper.ts", import.meta.url), "utf8");

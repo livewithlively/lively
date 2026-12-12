@@ -5,7 +5,7 @@
 ## 길 고르기
 
 `org_connect_status` 의 `gitlab` 줄을 본다. 깃랩의 길은 개인 토큰(`token`) 하나다 — 그 길의 `state` 마다:
-- `connect` → «연결»부터 · `set_scope` → «모을 프로젝트»부터 · `collecting` → «확인»만 하고 범위를 바꿀지 묻는다.
+- `connect` → «연결»부터 · `set_scope` → «모을 프로젝트»부터 · `collecting` → «확인»만 하고, 범위를 바꾸려면 말해 달라고 한 줄 알린다.
 - `ask_admin` → 토큰은 넣었지만 이 사람은 수집을 켤 수 없다 — 관리자에게 «깃랩 수집 켜기»를 부탁하게 한다.
 - 상태를 더 자세히 볼 때는 `org_gitlab_collect` 다(내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 범위 `scope` · 마지막 실행 `last_run`).
 
@@ -22,7 +22,7 @@
 
 브라우저가 없으면:
 1. 사람에게: «깃랩에서 프로필 ▸ Preferences ▸ Access Tokens 로 가서 새 토큰을 만들어 주세요. 권한은 **read_api** 를 꼭 체크해 주세요.»
-2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"gitlab_pat", scope_key:"<호스트, 예: gitlab.com>", secret:"glpat-…", meta:{ auth_header:"PRIVATE-TOKEN", token_prefix:"" } }`. 호스트를 빼면 gitlab.com 으로 간주돼 회사 깃랩에서는 실패한다.
+2. 토큰 넣기 — 라이블리 [가져오기] 화면의 깃랩 칸에 넣게 안내한다(공통 «지키는 것» 6 — 주소는 `whoami` 의 `org.gateway_url` 뒤에 `/ui/#/connect/gitlab`). 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고: `me_credential_set { kind:"gitlab_pat", scope_key:"<호스트, 예: gitlab.com>", secret:"glpat-…", meta:{ auth_header:"PRIVATE-TOKEN", token_prefix:"" } }`. 호스트를 빼면 gitlab.com 으로 간주돼 회사 깃랩에서는 실패한다.
 
 4. `org_gitlab_collect` 로 `me_connected=true` 를 확인한다(`me_credential_verify` 는 깃랩 토큰을 확인하지 못한다 — 건너뛴다).
 

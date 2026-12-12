@@ -315,7 +315,19 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(common, /\*\*로그인 화면에서 먼저 부르지 않는다\*\*/, "★ S10f capture 를 로그인 화면에서 먼저 불러 암호 관리 넣기가 막힌다");
   assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 눌렀다/, "S10f [못 해요]에 할 일이 없다");
   assert.match(common, /«\[완료\]를 눌렀어요 — …» 라는 말이 들어오면 사람이 넘긴 일을 마친 것이다/, "S10f 화면이 넣은 깨우는 말에 할 일이 없다");
-  ok("S10 지금 코드와 맞지 않던 지시(낡은 경고 · 메일 공개범위 · 목록에서 고르기 · DB 덮어쓰기 · git HTTPS · capture 순서 · 못 해요)를 다시 들이지 않는다");
+  //  S10g 공통 «지키는 것» 6 — 브라우저가 없을 때 토큰 · 키는 [가져오기] 화면 칸이 먼저, 대화는 사람이 원할 때만(경고 뒤)
+  for (const [f, pane] of [["clickup.md", "clickup"], ["figma.md", "figma"], ["gitlab.md", "gitlab"], ["zotero.md", "zotero"], ["github.md", "github"]] as const) {
+    const t = md(f);
+    assert.doesNotMatch(t, /넣기 — 공통 규칙 6의 경고를 먼저 하고:/, `★ S10g ${f} — 브라우저가 없을 때 곧바로 대화로 토큰을 받는다(화면 칸이 먼저)`);
+    assert.match(t, new RegExp(`화면의 [^ ]+ 칸에 넣게 안내한다\\(공통 «지키는 것» 6 — 주소는 \`whoami\` 의 \`org\\.gateway_url\` 뒤에 \`/ui/#/connect/${pane}\`\\)\\. 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고`), `S10g ${f} — 화면 칸 주소 · 대화는 원할 때만`);
+  }
+  //  S10h 공통 «지키는 것» 9 — 앱 절차가 범위를 «바꿀지 묻는다» · «제안하고 확인받는다» 로 묻지 않는다(고르고 알린다)
+  for (const f of ["slack.md", "linear.md", "github.md", "google.md", "figma.md", "gitlab.md", "clickup.md", "zotero.md", "notion.md"]) {
+    assert.doesNotMatch(md(f), /바꿀지 묻는다|바꾸고 싶은지 묻는다|제안하고 확인받는다|확인을 받으면 `org_|사람이 확인하면\(«전부»|사람에게 한 번 묻는다|제안하고 고르게 한다/, `★ S10h ${f} — 공통 규칙 9(고르고 알린다)와 어긋나는 물음이 남았다`);
+  }
+  //  S10i 공통 «짧게 알린다» — 턴을 끝내는 마지막 말이 가져오기 창에 «도우미의 말» 로 보인다
+  assert.match(common, /턴을 끝낼 때의 마지막 말은 가져오기 창에 «도우미의 말» 로 그대로 보인다/, "S10i 마지막 말이 창에 보인다는 규칙이 없다");
+  ok("S10 지금 코드와 맞지 않던 지시(낡은 경고 · 메일 공개범위 · 목록에서 고르기 · DB 덮어쓰기 · git HTTPS · capture 순서 · 못 해요 · 토큰은 화면 칸 먼저 · 고르고 알린다 · 마지막 말)를 다시 들이지 않는다");
 }
 
 // ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
