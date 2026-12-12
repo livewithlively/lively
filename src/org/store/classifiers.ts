@@ -63,7 +63,7 @@ export function scopeWhere(r: ClassifierRow, params: unknown[]): string {
   //   이미 proposed 행이 있는 지식만 집는다 — LLM 을 부르고 '봤다' 만 찍을 뿐 아무것도 못 바꿨다.
   //   이미 붙은 카테고리를 고치는 일은 점검(관리기 «분류 어긋남 보정» move_category)이 한다.
   //   값은 DB CHECK 에 그대로 남긴다(옛 이미지로 롤백해도 행이 유효하다). low_confidence = 빈 인박스(FALSE 를 AND 로 —
-  //   앞선 레인으로서 NOT(...) 이 TRUE 가 돼 뒤 레인 몫을 빼앗지 않는다) · both = 미분류만.
+  //   앞선 레인으로서 그 스코프가 FALSE 라 배타 배정의 부정에 아무것도 더하지 않아 뒤 레인 몫을 빼앗지 않는다) · both = 미분류만.
   const unmapped = `NOT EXISTS (SELECT 1 FROM knowledge_category kc WHERE kc.name=k.name)`;
   w.push(r.target === "low_confidence" ? "FALSE" : unmapped);
 
@@ -113,8 +113,16 @@ export async function getClassifier(idOrKey: number | string): Promise<Classifie
  *  ⚠ 이미 판정한 것(org_classifier_seen)도 뺀다 — 증류기 실측(#1289)에서 'skip 한 것이 매 배치 재등장'이
  *   진행을 0 으로 만들었다. 분류는 updated_at DESC 정렬이라 더 나쁘다(못 정한 것이 영원히 맨 앞).
  *   (카테고리를 잃은 지식은 그 순간 '봤다' 기록이 지워진다 — v6/knowledge-store unlink·restore, category-store delete.)
+ *
+ *  ⚠ 앞선 레인들은 **부정 하나**로 묶는다 — NOT COALESCE((a1) OR (a2) …, false). 레인마다 NOT (스코프) 를 이어 붙이면 둘이 깨진다:
+ *   ① 칸이 빈 지식(출처 · 종류가 NULL)에서 앞선 레인 스코프가 NULL 이 되고 NOT NULL = NULL 이라, 그 지식이 앞선 레인 몫도
+ *      이 레인 몫도 아닌 채 **조용히 빠진다**(사각지대에도 안 잡힌다 — 증류 레인의 «채널 NULL 자료» 사고와 같은 꼴).
+ *   ② 플래너가 부정 절마다 추정을 곱해 레인 수만큼 후보를 1행으로 무너뜨리고, 미분류 · 판정 기록 anti-join 이 Nested Loop 가
+ *      되어 후보마다 안쪽 표를 다시 훑는다. 묶은 부정은 3값 논리로 «어느 앞선 스코프도 참이 아님» 이고, 추정이 레인 수와 무관하다.
+ *   (classifier-lanes.pg-test.mjs ⑦ · classifier-lane-stack.pg-test.mjs)
+ *  @internal 테스트 노출(classifier-lane-stack.pg-test.mjs — 앱 역할에서 계획을 잰다).
  */
-async function inboxWhere(r: ClassifierRow): Promise<{ where: string; params: unknown[] }> {
+export async function inboxWhere(r: ClassifierRow): Promise<{ where: string; params: unknown[] }> {
   const params: unknown[] = [];
   const where = scopeWhere(r, params);
   //  SQL 은 상위집합만 거르고 «맡은» 판정은 isClaimingLane 한 곳에서 한다 — 크론·커버리지와 판정이 갈리지 않게.
@@ -122,12 +130,12 @@ async function inboxWhere(r: ClassifierRow): Promise<{ where: string; params: un
     `SELECT ${COLS} FROM org_classifier
       WHERE target <> 'low_confidence' AND (priority > $1 OR (priority = $1 AND id < $2))
       ORDER BY priority DESC, id`, [r.priority, r.id])) as ClassifierRow[]).filter(isClaimingLane);
-  const notClauses = ahead.map((a) => `NOT (${scopeWhere(a, params)})`);
+  const aheadScopes = ahead.map((a) => scopeWhere(a, params));
   params.push(r.id);
   const seenP = `$${params.length}`;
   return {
     where: `${where}
-       ${notClauses.length ? `AND ${notClauses.join(" AND ")}` : ""}
+       ${aheadScopes.length ? `AND NOT COALESCE((${aheadScopes.join(") OR (")}), false)` : ""}
        AND NOT EXISTS (SELECT 1 FROM org_classifier_seen s WHERE s.classifier_id=${seenP} AND s.knowledge_name=k.name)`,
     params,
   };
@@ -166,11 +174,13 @@ export async function classifierBacklog(r: ClassifierRow): Promise<number> {
 export function uncoveredQuery(active: ClassifierRow[]): { sql: string; params: unknown[] } | null {
   if (!active.length) return null;
   const params: unknown[] = [];
-  const nots = active.map((c) => `NOT (${scopeWhere(c, params)})`);
+  //  레인들의 스코프를 부정 하나로 묶는다 — 레인마다 NOT (스코프) 면 칸이 빈 지식이 NOT NULL = NULL 로 사각지대에서도 빠지고
+  //   추정이 레인 수만큼 무너진다(inboxWhere 머리말과 같은 이유).
+  const scopes = active.map((c) => scopeWhere(c, params));
   return {
     sql: `SELECT count(*)::int AS n FROM knowledge k WHERE k.lifecycle='active'
        AND NOT EXISTS (SELECT 1 FROM knowledge_category kc WHERE kc.name=k.name)
-       AND ${nots.join(" AND ")}`,
+       AND NOT COALESCE((${scopes.join(") OR (")}), false)`,
     params,
   };
 }
