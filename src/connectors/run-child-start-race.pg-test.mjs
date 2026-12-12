@@ -1,0 +1,58 @@
+// 자식 길(판 꺼짐)에서 같은 범위의 동시 시작 둘이 run 을 하나만 세우는지 — 앞선 «이미 도는가» 확인은 락 밖이라 둘 다 통과할 수 있다.
+//  실행: npm run build && ITEMS_DATABASE_URL=… node src/connectors/run-child-start-race.pg-test.mjs
+const DIST = new URL("../../dist", import.meta.url).pathname.replace(/\/$/, "");
+if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
+process.env.LIVELY_TASK_SANDBOX = "off";
+process.env.LIVELY_SKIP_SCHEMA_INIT = "1";
+
+const { itemsPool } = await import(`${DIST}/db/client.js`);
+const tracker = await import(`${DIST}/connectors/run-tracker.js`);
+
+let pass = 0, fail = 0;
+const ok = (n) => { pass++; console.log(`ok  ${n}`); };
+const bad = (n, why) => { fail++; console.error(`FAIL ${n} — ${why}`); };
+const chk = (n, c, why) => (c ? ok(n) : bad(n, why || ""));
+
+const SYS = "local";                    // 수집할 것이 없는 커넥터 — 외부 호출 없이 끝난다
+const TAG = "__run_child_race_pg__";
+const cleanup = () => itemsPool.query(`DELETE FROM connector_run WHERE started_by=$1`, [TAG]);
+
+try {
+  await tracker.listConnectorRuns();   // 표 보장
+  await cleanup();
+  await itemsPool.query(`UPDATE connector_run SET status='error', finished_at=now() WHERE system=$1 AND collector_id IS NULL AND status='running'`, [SYS]);
+
+  //  두 시작을 같은 자리(유령 정리 UPDATE)에 세워 두었다가 한 번에 푼다 — 그냥 띄우면 앞 시작이 행을 먼저 만들어 경쟁이 가끔만 난다.
+  const gate = await itemsPool.connect();
+  let runs;
+  try {
+    await gate.query("BEGIN");
+    await gate.query("LOCK TABLE connector_run IN SHARE MODE");
+    const starting = Promise.all([
+      tracker.startConnectorRun(SYS, { trigger: "cron", startedBy: TAG }),
+      tracker.startConnectorRun(SYS, { trigger: "manual", startedBy: TAG }),
+    ]);
+    let waiting = 0;
+    for (let i = 0; i < 100 && waiting < 2; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      waiting = Number((await gate.query(
+        `SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE connector_run SET status=''error''%'`)).rows[0].n);
+    }
+    chk("R0 두 시작이 같은 자리에서 기다린다", waiting === 2, `waiting=${waiting}`);
+    await gate.query("COMMIT");
+    runs = await starting;
+  } finally { await gate.query("ROLLBACK").catch(() => {}); gate.release(); }
+  const rows = (await itemsPool.query(`SELECT id FROM connector_run WHERE started_by=$1`, [TAG])).rows;
+  chk("R1 ★ 동시 시작 둘에 run 행은 하나", rows.length === 1, `rows=${JSON.stringify(rows)}`);
+  chk("R2 새로 띄운 쪽은 하나뿐(나머지는 alreadyRunning)", runs.filter((r) => !r.alreadyRunning).length === 1, JSON.stringify(runs.map((r) => ({ runId: r.runId, alreadyRunning: r.alreadyRunning }))));
+  chk("R3 둘 다 같은 runId 를 돌려준다", runs[0].runId === runs[1].runId, `${runs[0].runId} / ${runs[1].runId}`);
+  await Promise.all(runs.filter((r) => !r.alreadyRunning).map((r) => r.done));
+} catch (e) {
+  bad("예외", e?.stack ?? String(e));
+} finally {
+  await cleanup().catch(() => {});
+  await itemsPool.end?.().catch?.(() => {});
+}
+
+console.log(`\n${pass} passed, ${fail} failed (run child start race PG)`);
+process.exit(fail ? 1 : 0);

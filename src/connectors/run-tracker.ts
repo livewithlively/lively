@@ -265,7 +265,19 @@ export async function startConnectorRun(
     if (viaUnit.kind === "started") return viaUnit.result;
     note = `[tracker] 게이트웨이 자식으로 실행 — 판을 세우지 못했다(${viaUnit.why}). 게이트웨이 교대에 끊길 수 있습니다.`;
   }
-  return await startRunAsChild(system, opts, note);
+  return await startRunAsChild(system, opts, note, { scopeSql, scopeVal });
+}
+
+async function lockScopeAndFindRunning(
+  client: { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> },
+  scope: { scopeSql: string; scopeVal: string | number },
+): Promise<number | null> {
+  const tenantKey = String(tenantBindingSql()?.params?.[0] ?? "");
+  await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`connector_run:${tenantKey}:${scope.scopeVal}`]);
+  const again = await client.query(
+    `SELECT id FROM connector_run WHERE ${scope.scopeSql} AND status='running' ORDER BY started_at DESC LIMIT 1`, [scope.scopeVal]);
+  const row = again.rows[0] as { id: string | number } | undefined;
+  return row ? Number(row.id) : null;
 }
 
 /** 판 실행 결과 — 섰거나(행이 있다), 이 박스에서 판 경로가 아직 안 서서 자식으로 내려가야 하거나. */
@@ -292,12 +304,9 @@ async function startRunInUnit(
     return new Set((r.rows as Array<{ id: string | number }>).map((x) => Number(x.id)));
   }).catch((e) => logger.warn({ e: (e as Error)?.message, slug }, "끝난 수집 판 청소 실패(무시)"));
 
-  const tenantKey = String(tenantBindingSql()?.params?.[0] ?? "");
   const out = await withTx(async (client): Promise<UnitStart | { kind: "running"; runId: number }> => {
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`connector_run:${tenantKey}:${scope.scopeVal}`]);
-    const again = await client.query(
-      `SELECT id FROM connector_run WHERE ${scope.scopeSql} AND status='running' ORDER BY started_at DESC LIMIT 1`, [scope.scopeVal]);
-    if (again.rows[0]) return { kind: "running", runId: Number((again.rows[0] as { id: string | number }).id) };
+    const runningId = await lockScopeAndFindRunning(client, scope);
+    if (runningId !== null) return { kind: "running", runId: runningId };
     const seq = await client.query(`SELECT nextval(pg_get_serial_sequence('connector_run','id')) AS id`);
     const runId = Number((seq.rows[0] as { id: string | number }).id);
     const job = { system, runId, collectorId: opts.collectorId ?? null, full: opts.full === true };
@@ -338,12 +347,19 @@ async function startRunAsChild(
   system: string,
   opts: { full?: boolean; trigger?: "cron" | "manual"; startedBy?: string | null; collectorId?: number | null },
   note: string | null,
+  scope: { scopeSql: string; scopeVal: string | number },
 ): Promise<StartRunResult> {
   const mode = opts.full ? "full" : "incremental";
-  const ins = await itemsPool.query(
-    `INSERT INTO connector_run(system, mode, trigger, started_by, collector_id) VALUES($1,$2,$3,$4,$5) RETURNING id`,
-    [system, mode, opts.trigger ?? "cron", opts.startedBy ?? null, opts.collectorId ?? null]);
-  const runId = Number((ins.rows[0] as { id: string | number }).id);
+  const claim = await withTx(async (client): Promise<{ runningId: number } | { runId: number }> => {
+    const runningId = await lockScopeAndFindRunning(client, scope);
+    if (runningId !== null) return { runningId };
+    const ins = await client.query(
+      `INSERT INTO connector_run(system, mode, trigger, started_by, collector_id) VALUES($1,$2,$3,$4,$5) RETURNING id`,
+      [system, mode, opts.trigger ?? "cron", opts.startedBy ?? null, opts.collectorId ?? null]);
+    return { runId: Number((ins.rows[0] as { id: string | number }).id) };
+  });
+  if ("runningId" in claim) return { runId: claim.runningId, alreadyRunning: true, done: Promise.resolve({ ok: true, exitCode: null }) };
+  const runId = claim.runId;
   if (note) await appendRunLog(runId, `${note}\n`);
 
   //  #3994 T2-a — 자식에게 자기 run 번호를 넘긴다. 하트비트(생존 증거)를 자식이 직접 찍어야
