@@ -304,4 +304,12 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS block_risky_harness_assets BOOLEAN NOT NULL DEFAULT FALSE;
   `);
+  // ── org_runtime_config 확장(#5999 · 설계 #4930 D9): 구성원의 ChatGPT 계정에 연결된 앱으로 모으는 길의 출시 스위치.
+  //  **NULL 허용 · 기본 NULL = 코드 기본값**(org/store/member-ai-connectors.ts CHATGPT_COLLECT_DEFAULT — 지금 거짓). 참·거짓은 그
+  //  워크스페이스가 명시한 값이다. BOOLEAN NOT NULL DEFAULT FALSE 로 두지 않는 까닭: 새 워크스페이스 행이 그 값으로 생겨, 뒤에 코드
+  //  기본값을 참으로 올려도 켜는 사람이 없는 워크스페이스가 남는다. 명시 거짓은 판이 바뀌어도 남는다(워크스페이스별 되돌리기).
+  //  세터는 아직 없다(코드 기본값을 올리는 판에서 연다 — 먼저 열면 관리자가 미리 켠다). 읽기는 chatgptCollectEnabled 가 이 칸만.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_chatgpt_enabled BOOLEAN;
+  `);
 }
