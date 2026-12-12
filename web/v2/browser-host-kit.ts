@@ -2,6 +2,34 @@
 //  DOM 을 만지지 않는다(webview 는 사건 표적으로만, 찍기·쉬기는 넘겨받는다) — node 시험이 가짜 사건 순서·가짜 찍기로 재현한다
 //  (scripts/browser-host-pure.test.mjs). 셋 다 실앱 끝단 확인(상민님 앱, 2026-10-25)에서 나온 고장이다.
 
+// ── 사람에게 넘기기의 답(#5999 · 2026-12-12) ──────────────────────────────────────────
+//  넘기기 기다림은 50초씩 나눠 한다(src/capabilities/browser.ts SHORT_WAIT_S). 그 사이 사람이 [완료]·[못 해요]를 누르면
+//  답을 받을 AI 가 없을 수 있다 — 곧 다시 부를 AI 면 그 답을 주고(새 단추를 띄우지 않는다), 아무도 안 가져가면 세션에 말을 넣어 깨운다.
+
+/** 받은 답을 다시 줄 수 있는 시간 — 나눠 기다리는 AI 가 다음 호출을 하는 데 걸리는 틈보다 넉넉히. */
+export const HANDOFF_REPLAY_MS = 120_000;
+/** 답이 왔는데 기다리는 AI 가 없을 때 이만큼 기다렸다가(곧 다시 부를 수 있다) 아직 아무도 안 가져갔으면 깨운다. */
+export const HANDOFF_WAKE_MS = 8_000;
+
+export interface HandoffAnswer { message: string; at: number; r: { done: boolean; declined?: boolean } }
+
+/**
+ * (순수) AI 가 넘기기를 다시 불렀는데 단추가 없다 — 그 사이 사람이 답했다면 그 답을 준다.
+ *  **같은 부탁**(같은 글)일 때만 — 로그인 뒤의 2단계 인증처럼 다른 부탁이면 새 단추를 띄워야 한다. 오래된 답(HANDOFF_REPLAY_MS)은 버린다.
+ */
+export function handoffReplay(prev: HandoffAnswer | null | undefined, message: string, now: number): HandoffAnswer['r'] | null {
+  if (!prev || prev.message !== message) return null;
+  if (now - prev.at > HANDOFF_REPLAY_MS || now < prev.at) return null;
+  return prev.r;
+}
+
+/** (순수) 답을 받을 AI 가 없을 때 세션에 넣는 말 — 사람이 대화창에 친 것처럼 들어간다. */
+export function handoffWakeText(r: HandoffAnswer['r']): string {
+  return r.done
+    ? '[완료]를 눌렀어요 — 부탁하신 것(로그인 등)을 마쳤어요. 이어서 끝까지 진행해 주세요.'
+    : '[못 해요]를 눌렀어요 — 지금은 그 일을 할 수 없어요. 다른 방법이 있으면 알려 주고, 없으면 이 앱은 건너뛰어 주세요.';
+}
+
 /** loadAndWait 가 쓰는 webview 의 부분 — 사건 표적 + 지금 적재 중인가. */
 export interface LoadView {
   addEventListener(type: string, fn: (e: any) => void): void;

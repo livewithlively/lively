@@ -25,6 +25,33 @@ const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB
   dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote, dialogKeyAction,
   loadThroughDialogs, NAV_DIALOG_ROUNDS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
+const { handoffReplay, handoffWakeText, HANDOFF_REPLAY_MS, HANDOFF_WAKE_MS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+
+// ── ⓗ 사람에게 넘기기의 답(#5999 · 2026-12-12 리니어 실측) ───────────────────────────────
+//  넘기기 기다림을 모든 하네스에서 50초씩 나눈다 · 나눠 기다리던 틈에 온 답은 같은 부탁을 다시 부른 AI 에게 준다 ·
+//  아무 AI 도 안 가져가면 세션에 말을 넣어 깨운다(AI 가 기다리다 떠난 뒤 [완료]를 눌러도 멈추지 않게).
+{
+  const A = { message: "리니어에 로그인해 주세요. 끝나면 [완료]를 눌러 주세요.", at: 1000, r: { done: true } };
+  eq(handoffReplay(A, A.message, 1000 + 5000), { done: true }, "H1 ★ 같은 부탁을 다시 부르면 이미 온 답을 준다(새 단추를 띄우지 않는다)");
+  eq(handoffReplay(A, "2단계 인증 번호를 넣어 주세요.", 1000 + 5000), null, "H2 ★ 다른 부탁이면 답을 주지 않는다(새 단추를 띄워야 한다)");
+  eq(handoffReplay(A, A.message, 1000 + HANDOFF_REPLAY_MS), { done: true }, "H3 정확히 다시 줄 수 있는 시간까지는 준다");
+  eq(handoffReplay(A, A.message, 1000 + HANDOFF_REPLAY_MS + 1), null, "H3 그보다 오래된 답은 버린다");
+  eq([handoffReplay(null, A.message, 2000), handoffReplay(undefined, A.message, 2000), handoffReplay(A, A.message, 999)], [null, null, null], "H4 답이 없거나 시계가 거꾸로면 없다");
+  eq(handoffReplay({ ...A, r: { done: false, declined: true } }, A.message, 2000), { done: false, declined: true }, "H5 [못 해요]도 그대로 준다");
+  ok(/\[완료\]를 눌렀어요/.test(handoffWakeText({ done: true })) && /이어서/.test(handoffWakeText({ done: true })), "H6 [완료]면 «마쳤으니 이어서» 로 깨운다");
+  ok(/\[못 해요\]를 눌렀어요/.test(handoffWakeText({ done: false, declined: true })) && /건너뛰/.test(handoffWakeText({ done: false, declined: true })), "H7 [못 해요]면 다른 방법이나 건너뛰기를 부탁한다");
+  ok(!/[A-Za-z]{3,}/.test(handoffWakeText({ done: true }) + handoffWakeText({ done: false })), "H8 깨우는 말에 영어 낱말이 없다");
+  ok(HANDOFF_WAKE_MS >= 3000 && HANDOFF_WAKE_MS < 50000, "H9 깨우기는 다음 나눔 호출(50초)보다 빨리, 몇 초는 기다린 뒤");
+  //  배선 — 호스트가 그 판정을 쓰고, 답을 아무도 안 가져가면 세션의 prompt 문으로 넣는다 · 기다리는 호출 수를 센다.
+  const host = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  const op = host.slice(host.indexOf("async function opHandoff("), host.indexOf("/** 사람에게 알린다"));
+  ok(/const again = handoffReplay\(handoffAnswers\.get\(t\.key\), msg, Date\.now\(\)\);/.test(op) && op.indexOf("handoffReplay(") < op.indexOf("requestHandoff("), "H10 ★ 새 단추를 띄우기 전에 받은 답부터 본다");
+  ok(/hostPost\('\/api\/ui\/terminal\/sessions\/' \+ encodeURIComponent\(S\) \+ '\/prompt', \{ text: handoffWakeText\(r\) \}\)/.test(op), "H11 ★ 아무도 안 가져간 답은 그 세션에 말로 넣는다");
+  ok(/if \(\(handoffWaiters\.get\(t\.key\) \?\? 0\) > 0\) return;/.test(op) && /handoffWaiters\.set\(t\.key, \(handoffWaiters\.get\(t\.key\) \?\? 0\) \+ 1\);/.test(op), "H12 기다리는 AI 가 있으면 깨우지 않는다(호출 수를 센다)");
+  //  모든 하네스에서 나눈다 — 하네스 이름으로 가르지 않는다.
+  const cap = readFileSync(join(root, "src/capabilities/browser.ts"), "utf8");
+  ok(/const w = asked > SHORT_WAIT_S \? SHORT_WAIT_S : asked;/.test(cap) && !/SHORT_TOOL_AGENTS/.test(cap), "H13 ★ 넘기기 기다림을 모든 하네스에서 50초씩 나눈다(Codex 만이 아니다)");
+}
 
 // panes-kit 의 저장 열쇠 규칙(같은 규칙을 글로 옮긴 것 — panes-kit 은 DOM 을 끌어와 node 에서 못 부른다).
 //  ⚠ panes-kit.ts slotStoreKey 가 바뀌면 이 줄도 같이 바꿔야 한다(그때 이 표가 왕복을 다시 잰다).
