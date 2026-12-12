@@ -43,6 +43,8 @@ export interface AiListHooks {
    *  목록이 살아 있는 동안 한 번만 부른다.
    */
   onConnected?(key: string): void;
+  /** 연결된 AI 칸을 눌렀다(단추 밖) — 그 AI 의 계정 화면을 여는 자리. 없으면 아무것도 안 한다. */
+  onOpen?(key: string): void;
   esc(s: unknown): string;
   noneText: string;
 }
@@ -110,10 +112,13 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
     }
   };
   const wireCard = (it: Item): void => {
+    //  칸 어디를 눌러도 반응한다(원준 2026-12-11 «AI 는 눌러도 아무 일도 없음»):
+    //   안내가 있으면 그 안내로(탭) · 아직 연결 전이면 [연결] 과 같다 · 연결됐으면 그 AI 의 계정 화면(onOpen).
     it.card.addEventListener('click', (e) => {
-      if (!it.panel || shown === it.a.key) return;
       if ((e.target as HTMLElement | null)?.closest?.('button, a')) return;
-      showPanel(it.a.key);
+      if (it.panel) { if (shown !== it.a.key) showPanel(it.a.key); return; }
+      if (it.a.loggedIn === true) { hooks.onOpen?.(it.a.key); return; }
+      it.act.querySelector<HTMLButtonElement>('.ob-ai-go:not(:disabled)')?.click();
     });
   };
 
@@ -179,9 +184,12 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): { reload(): 
   const make = (a: AiAccountRow): Item => {
     const wrap = document.createElement('div');
     wrap.className = 'ob-ai-item';
+    //  아래 작은 줄은 실제로 깔리는 도구(Claude → Claude Code · ChatGPT → Codex). 이름과 같으면 두 번 쓰지 않는다(Gemini 밑에 Gemini).
+    const brand = AI_BRAND[a.key] || a.label;
+    const sub = [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : ''].filter(Boolean).join(' · ');
     wrap.innerHTML = `<div class="ob-opt-card ob-ai-card">
         <span class="ob-oc-ic">${AI_LOGO[a.key] || ''}</span>
-        <span class="ob-ai-txt"><span class="ob-oc-t">${esc(AI_BRAND[a.key] || a.label)}</span><span class="ob-oc-d">${esc(a.label)}${a.scope === 'shared' ? ' · 이 서버 공용 계정' : ''}</span></span>
+        <span class="ob-ai-txt"><span class="ob-oc-t">${esc(brand)}</span>${sub ? `<span class="ob-oc-d">${esc(sub)}</span>` : ''}</span>
         <span class="ob-ai-act"></span>
       </div>`;
     const card = wrap.querySelector<HTMLElement>('.ob-ai-card')!;

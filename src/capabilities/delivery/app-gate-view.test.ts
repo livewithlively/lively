@@ -18,12 +18,15 @@
 //   K11 배선 — 알릴 곳 없음 · 조회 실패는 «대상 아님» 이고 던지지 않는다 · 창구는 로그인부터 본다
 //   K14 (#6074) 앱을 여는 스킴 — 계정 서버가 준 lively · lively-<꼬리> 는 그대로, 칸 없음 · 꼴이 어긋남은 null(화면이 lively 로 연다)
 //   K15 (#6074) 문 상태가 대상 아님이어도 스킴은 준다 — 웹이 «앱에서 가져오기» 로 앱을 열 때도 이 서버의 앱(QA 번들)을 연다
+//   K16 (#6051 뒤) 계정 서버가 허브의 상위 도메인(운영: app.lvly.io → lvly.io)으로 준 «앱에서 열기» · 바로 열기 · 받기 주소 → 그대로 쓴다
+//   K17 믿는 출처의 경계 — 하위 도메인(워크스페이스) · 옆 도메인 · 점 없는 이름 · 글자만 겹치는 이름 · 프로토콜 · 포트 · 사용자 정보 ·
+//       허브가 IP · 받기와 받은 양 읽기의 출처가 다름 → 버린다(여는 주소는 기본 주소로)
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appGateView, NO_APP_GATE } from "./managed-cp.js";
+import { appGateView, NO_APP_GATE, trustedCpOrigin } from "./managed-cp.js";
 
 const BASE = "https://app.example.test";
 const WS = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "디자인팀" };
@@ -103,6 +106,52 @@ test("K15 ★ 문 상태가 대상 아님이어도 스킴은 준다 — 그 밖�
     assert.deepEqual(appGateView(answer({ app_gate: g, app_link_scheme: "lively-qa" }), BASE), { ...NO_APP_GATE, scheme: "lively-qa" }, `app_gate=${String(g)}`);
   }
   assert.equal(NO_APP_GATE.scheme, null, "못 읽음 · 알릴 곳 없음은 스킴도 없다");
+});
+
+//  운영 모양 — 허브(workspace_hub_url)는 app.lvly.io, 계정 화면은 lvly.io(#6051). 여기서는 example.test 로 같은 꼴을 만든다.
+const ACC = "https://example.test";
+const accAnswer = (over: Record<string, unknown> = {}): Record<string, unknown> => answer({
+  app_open_url: `${ACC}/get-app?ws=${WS.id}`, app_launch_url: `${ACC}/app/open?ws=${WS.id}`,
+  app_download: { base: `${ACC}/dl/desktop`, progress: `${ACC}/dl/progress` }, ...over,
+});
+
+test("K16 ★ 계정 화면이 허브의 상위 도메인에 있다(#6051 — app.lvly.io → lvly.io) — 그 주소의 «앱에서 열기» · 바로 열기 · 받기를 그대로 쓴다", () => {
+  const v = appGateView(accAnswer(), BASE);
+  assert.equal(v.open_url, `${ACC}/get-app?ws=${WS.id}`, "★ «앱에서 열기» 를 버리고 허브의 기본 주소(워크스페이스 없이)로 보낸다");
+  assert.equal(v.launch_url, `${ACC}/app/open?ws=${WS.id}`, "★ 바로 여는 주소를 버렸다 — [라이블리 열기] 가 앱 대신 계정 화면으로 간다");
+  assert.deepEqual(v.download, { base: `${ACC}/dl/desktop`, progress: `${ACC}/dl/progress` }, "★ 받기 주소를 버렸다 — 원본에서 바로 받아 % 가 안 뜬다");
+  assert.equal(trustedCpOrigin(`${ACC}/dl/desktop`, BASE), ACC);
+  assert.equal(trustedCpOrigin(`${BASE}/dl/desktop`, BASE), BASE, "같은 출처(옛 한 주소 계정 서버)");
+  assert.equal(trustedCpOrigin("http://127.0.0.1:9090/get-app", "http://127.0.0.1:9090"), "http://127.0.0.1:9090", "로컬 개발 · e2e 의 한 주소");
+});
+
+test("K17 ★ 믿는 출처의 경계 — 상위 도메인이 아니면 버린다(다른 곳으로 보내거나 다른 곳에서 받게 하지 않는다)", () => {
+  const bads: [string, string][] = [
+    ["https://ws1.app.example.test", "하위 도메인 — 워크스페이스 · 프리뷰 서버가 도는 자리"],
+    ["https://admin.example.test", "옆 도메인"],
+    ["https://test", "점 없는 이름"],
+    ["https://ample.test", "글자만 겹치는 이름(app.ex|ample.test)"],
+    ["https://xexample.test", "앞에 글자가 붙은 이름"],
+    ["http://example.test", "프로토콜이 다르다"],
+    ["https://example.test:8443", "포트가 다르다"],
+    ["https://u:p@example.test", "사용자 정보가 붙었다"],
+  ];
+  for (const [o, why] of bads) {
+    assert.equal(trustedCpOrigin(`${o}/app/open`, BASE), null, why);
+    const v = appGateView(answer({ app_open_url: `${o}/get-app?ws=1`, app_launch_url: `${o}/app/open?ws=1`, app_download: { base: `${o}/dl/desktop`, progress: `${o}/dl/progress` } }), BASE);
+    assert.equal(v.open_url, `${BASE}/get-app`, `여는 주소 · ${why}`);
+    assert.equal(v.launch_url, null, `바로 열기 · ${why}`);
+    assert.equal(v.download, null, `받기 · ${why}`);
+  }
+  assert.equal(trustedCpOrigin("http://0.0.1:9090/app/open", "http://127.0.0.1:9090"), null, "허브가 IP 면 같은 주소만");
+  assert.equal(trustedCpOrigin("not a url", BASE), null);
+  assert.equal(trustedCpOrigin(`${ACC}/x`, "not a url"), null);
+  //  받은 양은 받기를 중계한 서버의 메모리에 있다 — 둘의 출처가 다르면 % 를 못 읽는다
+  assert.equal(appGateView(accAnswer({ app_download: { base: `${ACC}/dl/desktop`, progress: `${BASE}/dl/progress` } }), BASE).download, null, "받기와 받은 양 읽기의 출처가 다르다");
+  assert.equal(appGateView(accAnswer({ app_download: { base: `${BASE}/dl/desktop`, progress: `${ACC}/dl/progress` } }), BASE).download, null, "받기와 받은 양 읽기의 출처가 다르다(반대)");
+  //  상위 도메인이어도 정해진 경로가 아니면 버린다
+  assert.equal(appGateView(accAnswer({ app_launch_url: `${ACC}/login?to=/app/open` }), BASE).launch_url, null);
+  assert.equal(appGateView(accAnswer({ app_open_url: `${ACC}/get-appx` }), BASE).open_url, `${BASE}/get-app`);
 });
 
 test("K6 질의가 없는 «앱에서 열기» 주소도 받는다(경계 — 정확히 그 경로)", () => {

@@ -11,17 +11,22 @@
 //  V. 무엇을 말할까(prepView · prepText · finishNote)
 //   V1 브라우저(다리 없음) → none(무엇이 와도)
 //   V2 앱 · 한가함 · 걸음 없음(준비할 것 없음 · 확인 창에서 [취소]) → none
-//   V3 앱 · busy=tool-install · 걸음 없음(묻는 중 · 받기 시작 전)  → run 1/3 명령어
-//   V4 앱 · 명령어 완료 · 작업 폴더 진행                         → run 2/3 작업 폴더(busy 를 못 받아도)
-//   V5 앱 · 셋 다 완료 · busy 남음                               → run 3/3(놓기 전) · busy 걷힘 → done
+//   V3 앱 · busy=tool-install · 걸음 없음(묻는 중 · 받기 시작 전)  → run 1번째 걸음 명령어
+//   V4 앱 · 명령어 완료 · 작업 폴더 진행                         → run 2번째 걸음 작업 폴더(busy 를 못 받아도)
+//   V5 앱 · 셋 다 완료 · busy 남음                               → run 3번째 걸음(놓기 전) · busy 걷힘 → done
 //   V6 어느 걸음이든 실패                                        → fail(그 걸음 이름) — busy 가 남아도
 //   V7 다른 작업(ai-login)만 돈다 · 걸음 없음                    → none(이 준비가 아니다)
-//   V8 글 — 겹화살괄호 없음 · run 은 n/total · 마지막 장 덧말은 run 일 때만
+//   V8 글 — 겹화살괄호 없음 · ★ run 의 번호는 앱 받기부터 센다(#6152): 앱의 n번째 걸음 = (n+1)/(total+1) — 1/4 는 웹의 앱 설치 ·
+//      마지막 장 덧말은 run 일 때만
+//  S. 보던 장(introStepOf · #6152) — 정수 0 이상이면 그 값 / 없음 · null · 음수 · 소수 · 글 · 프로필 아님 → 0
 //  W. 배선
 //   W1 서버 표식 intro_seen — 그 표식만 와도 400 이 아니다 · 저장으로 넘긴다 · 처음 시각을 지킨다 · GET 이 돌려준다
 //   W2 처음 설정(가져오기 페이지)이 선 뒤에 띄운다 — 종전 처음 설정(셀프호스트)에는 띄우지 않는다 · 앱 안에서만
 //   W3 끝까지 넘기면 intro_seen 을 남긴다 · 마지막 단추는 연결 시작하기 · 닫기 단추가 없다 · 못 읽으면 안 띄운다
 //      · 다 넘겼을 때 준비가 돌거나 실패했으면 구석 줄로 남긴다
+//   W5 ★ 보던 장 잇기(#6152) — 서버가 intro_step(정수 0~50)을 받아 저장하고(그 표식만 와도 400 아님 · 마지막 값으로 덮음) GET 이 돌려준다 /
+//      카드는 넘길 때마다 intro_step 을 남기고, startAt(없으면 읽어 둔 장)부터 연다 / closeIntroTour 는 표식(intro_seen) 없이 걷고 지금 장을 곧바로 남긴다 /
+//      셸은 웹의 앱 받기에 close 를 넘기고, 앱의 처음 설정은 보던 장부터 연다
 //   W4 카드는 시안의 생성물(마크업 · CSS)을 쓴다 — 아이콘은 it- 로 바뀌었고, CSS 는 전부 .it-tour 아래다 · index.html 이 싣는다
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -92,7 +97,9 @@ test("V8 글", async () => {
   const { prepText, finishNote } = await load();
   const run = await view(true, "tool-install", { cli: "done" });
   const texts = [prepText(run), prepText({ kind: "done" }), prepText({ kind: "fail", label: "작업 폴더 등록" }), finishNote(run)];
-  assert.match(texts[0], /2\/3 작업 폴더 등록/);
+  assert.match(texts[0], /3\/4 작업 폴더 등록/, "번호가 앱 받기(1/4)부터 이어지지 않는다");
+  assert.match(prepText(await view(true, "tool-install", {})), /2\/4 라이블리 명령어 설치/);
+  assert.match(prepText(await view(true, "tool-install", { cli: "done", workroot: "done" })), /4\/4 웹에서 이 컴퓨터 쓰기 켜기/);
   assert.match(texts[2], /작업 폴더 등록/);
   for (const t of texts) { assert.ok(t.length > 0); assert.ok(!/[«»]/.test(t), `겹화살괄호: ${t}`); }
   assert.equal(prepText({ kind: "none" }), "");
@@ -103,12 +110,12 @@ test("V8 글", async () => {
 test("W1 서버 표식 intro_seen", () => {
   const liv = readFileSync("src/capabilities/delivery/liv.ts", "utf8");
   assert.match(liv, /const introSeen = input\.intro_seen === true/);
-  assert.match(liv, /&& !introSeen\) throw/, "이 표식만 와도 400 이다");
-  assert.match(liv, /\n\s*introSeen,\n\s*\}\);/, "저장으로 넘기지 않는다");
+  assert.match(liv, /&& !introSeen &&/, "이 표식만 와도 400 이다");
+  assert.match(liv, /\n\s*introSeen,\n\s*introStep,\n\s*\}\);/, "저장으로 넘기지 않는다");
   assert.match(liv, /intro_seen: z\.boolean\(\)\.optional\(\)/);
   assert.match(liv, /intro_seen_at: p\.intro_seen_at \?\? null/, "GET 이 돌려주지 않는다");
   const mem = readFileSync("src/org/store/members.ts", "utf8");
-  assert.match(mem, /introSeen\?: boolean \}/);
+  assert.match(mem, /introSeen\?: boolean; introStep\?: number \}/);
   assert.match(mem, /if \(patch\.introSeen && !cur\.intro_seen_at\) next\.intro_seen_at =/, "처음 시각을 지키지 않는다");
 });
 
@@ -120,9 +127,10 @@ test("W2 · W3 화면 배선", () => {
   assert.ok(hub > 0 && intro > hub && legacy > intro, "가져오기 페이지를 세운 뒤에 띄우지 않는다 · 또는 종전 처음 설정에도 띄운다");
   const tour = readFileSync("web/v2/intro-tour.ts", "utf8");
   assert.match(tour, /JSON\.stringify\(\{ intro_seen: true \}\)/, "끝까지 넘겨도 표식을 남기지 않는다");
-  assert.match(tour, /next\.textContent = last\(\) \? '연결 시작하기' : '다음';/);
+  assert.match(tour, /const finishLabel = o\.finishLabel \|\| '연결 시작하기';/);
+  assert.match(tour, /next\.textContent = last\(\) \? finishLabel : '다음';/);
   assert.ok(!/sg-close|'Escape'/.test(tour), "닫기(✕ · Esc)가 있다 — 처음 설정의 소개는 넘겨서 끝낸다");
-  assert.match(tour, /if \(!introDue\(p\)\) return;/);
+  assert.match(tour, /if \(!introDue\(p\)\) \{ keepPrepChip\(watchPrep\(\), \{ waitRun: true \}\); return; \}/);
   //  앱 안에서만 띄운다(브라우저엔 이 카드가 채울 준비가 없다) — 프로필을 묻기 전에 본다.
   const mo = tour.slice(tour.indexOf("export async function maybeOpenIntroTour"));
   const app = mo.indexOf("livelyDesktop) return;");
@@ -130,6 +138,36 @@ test("W2 · W3 화면 배선", () => {
   assert.match(tour, /try \{ p = await api\('\/api\/ui\/me\/liv-profile'\); \} catch \(_\) \{ return; \}/, "프로필을 못 읽었는데 띄운다");
   //  카드를 다 넘겼는데 준비가 돌거나 실패했으면 구석에 남긴다 — 아니면 듣기를 놓는다.
   assert.match(tour, /if \(k === 'run' \|\| k === 'fail'\) keepPrepChip\(prep\); else prep\.stop\(\);/);
+});
+
+test("S 보던 장", async () => {
+  const { introStepOf } = await load();
+  assert.equal(introStepOf({ intro_step: 3 }), 3);
+  assert.equal(introStepOf({ intro_step: 0 }), 0);
+  for (const p of [{}, { intro_step: null }, { intro_step: -1 }, { intro_step: 1.5 }, { intro_step: "3" }, null, [], "x"]) assert.equal(introStepOf(p), 0, JSON.stringify(p));
+});
+
+test("W5 보던 장 잇기 — 서버 · 카드 · 셸", () => {
+  const liv = readFileSync("src/capabilities/delivery/liv.ts", "utf8");
+  assert.match(liv, /const introStep = typeof input\.intro_step === "number" && Number\.isInteger\(input\.intro_step\) && input\.intro_step >= 0 && input\.intro_step <= 50 \? input\.intro_step : undefined;/);
+  assert.match(liv, /&& !introSeen && introStep === undefined\) throw/, "장 번호만 와도 400 이다");
+  assert.match(liv, /\n\s*introStep,\n\s*\}\);/, "저장으로 넘기지 않는다");
+  assert.match(liv, /intro_step: z\.number\(\)\.int\(\)\.min\(0\)\.max\(50\)\.optional\(\)/);
+  assert.match(liv, /intro_step: typeof p\.intro_step === "number" \? p\.intro_step : null/, "GET 이 돌려주지 않는다");
+  const mem = readFileSync("src/org/store/members.ts", "utf8");
+  assert.match(mem, /introStep\?: number \}/);
+  assert.match(mem, /if \(typeof patch\.introStep === "number" && Number\.isInteger\(patch\.introStep\) && patch\.introStep >= 0\) next\.intro_step = patch\.introStep;/);
+  const tour = readFileSync("web/v2/intro-tour.ts", "utf8");
+  assert.match(tour, /JSON\.stringify\(\{ intro_step: n \}\)/, "장을 남기지 않는다");
+  assert.match(tour, /step = i; savedStep = i; saveStep\(i\); render\(\);/, "넘길 때 장을 남기지 않는다");
+  assert.match(tour, /const want = typeof o\.startAt === 'number' \? o\.startAt : savedStep;/);
+  //  걷기(close)는 표식을 남기지 않는다 — intro_seen 은 finish 에만
+  const close = tour.slice(tour.indexOf("closeNow = (): void =>"), tour.indexOf("const finish = (): void =>"));
+  assert.ok(close.length > 0 && !/intro_seen/.test(close), "앱이 열려 걷을 때 다 본 것으로 적는다");
+  assert.match(close, /saveStep\(step, true\)/, "걷을 때 지금 장을 곧바로 남기지 않는다");
+  assert.match(tour, /openIntroTour\(\{ startAt: introStepOf\(p\) \}\)/, "앱의 처음 설정이 보던 장부터 열지 않는다");
+  const main = readFileSync("web/v2/main.ts", "utf8");
+  assert.match(main, /intro: \{ due: introDueNow, open: \(x\) => openIntroTour\(x\), close: closeIntroTour \}/);
 });
 
 test("W4 시안의 생성물", () => {

@@ -742,10 +742,13 @@ function codexAutoApproveLines(includeLocal = true) {
 //   · LIVELY_SESSION_ID — 어느 세션에서 온 요청인가(x-lively-session) · 세션 신원 파일을 찾는 열쇠
 //   · LIVELY_MCP_TOKEN — 세션을 연 사람 앞으로 발급된 MCP 신원
 //   · LIVELY_MODE — 읽기전용/인코그니토(x-lively-mode) · LIVELY_HOME·LIVELY_APP_ID — 앱 세션의 제 자리
+//   · LIVELY_SESSION_KIND — 세션 종류(#6123). 사람 세션 안에서 AI 가 띄운 `codex exec`(안쪽 실행)인지 프록시가 가리려면
+//     «사람 세션인가» 를 알아야 한다(hooks/nested-run.mjs — 위탁·상시·앱 세션은 본 AI 자체가 `codex exec` 라 가리면 안 된다).
+//     빠지면 프록시는 늘 «사람 세션 아님» 으로 읽어 x-lively-nested 를 못 싣는다 — 박스 안의 `codex exec` 가 박스 이름을 바꾸는 길이 남는다.
 //   ⚠ LIVELY_TOKEN 은 넘기지 않는다 — pane 의 그 값은 훅 토큰(세션 최소권한)이라 MCP 가 집으면 권한이 틀린다(lively-mcp-local 머리말).
 //   ⚠ codex 의 공용 백그라운드 서버(app-server)가 띄운 MCP 는 세션의 자식이 아니라 이 길로도 세션 환경이 닿지 않는다 —
 //     그쪽은 남은 구멍이다(세션마다 도는 TUI 의 MCP 는 닿는다).
-const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID"];
+const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND"];
 const codexEnvVarsLine = () => `env_vars = ${JSON.stringify(CODEX_MCP_ENV_VARS)}`;
 
 function codexLivelyServerLines(mcpUrl) {

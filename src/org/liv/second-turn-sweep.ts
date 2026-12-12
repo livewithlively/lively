@@ -181,7 +181,8 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
         const { livKickoff } = await import("./kickoff.js");
         const made = await withTenant(tenant, () => livKickoff({ userId: c.id, email: "", scopes: [], projects: [] } as never,
           //  처음 설정 때 로그인돼 있던 AI(welcome.harnesses) — 스윕 자리에서 로그인을 못 재도 그 사람이 이은 AI 로 연다(claude 로 접지 않는다).
-          { prompt: prompt0, remembered: c.welcome.harnesses ?? null }));
+          //  (#6080) 2턴 증류 지시가 첫 지시라 증류 등급으로 연다(claude opus/high). 보통 리브는 대화 등급이다.
+          { prompt: prompt0, remembered: c.welcome.harnesses ?? null, tier: "distill" }));
         await withTenant(tenant, async () => {
           const cur = await getLivProfile(c.id).catch(() => null);
           await appendLivProfile(c.id, { welcome: { ...(cur?.welcome ?? c.welcome), distill_reopened_at: stampedAt,
@@ -215,6 +216,10 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
       uploaded: !!c.welcome.upload_started_at, uploading: !!c.welcome.upload_started_at && !c.welcome.upload_done_at,
     });
     try {
+      //  (#6080) 넣기 직전에 그 세션을 증류 등급으로 올린다 — 리브는 대화 등급(claude sonnet/high)으로 뜨고, 2턴(카테고리·레인 설계)만
+      //   새 세션 화면 기본(opus/high)으로 돈다. 못 올려도 2턴은 넣는다 — 낮은 등급의 2턴이 2턴 없음보다 낫다.
+      await withTenant(tenant, () => raiseLivForDistill(sid, c.id))
+        .catch((err) => logger.warn({ err, member: c.id, session: sid }, "리브 2턴 — 증류 등급으로 올리기 실패(그대로 넣는다)"));
       await withTenant(tenant, () => deliverPrompt(sid, prompt, { owner: c.id }));
       // ⚠ 표식은 **그 워크스페이스 컨텍스트 안에서** 찍는다(#2265) — welcome 은 워크스페이스 칸에 살아서,
       //  컨텍스트 밖에서 쓰면 옛 최상위 자리에 남아 후보에서 안 빠진다(= 2턴이 매 tick 반복 발사된다).
@@ -230,4 +235,42 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
     }
   }
   return out;
+}
+
+/**
+ * (#6080) 떠 있는 리브 세션을 2턴 직전에 **증류 등급**으로 올린다 — 사람이 대화창 드롭다운으로 바꾸는 것과 같은 통로
+ *  (runtime-switch-send.ts). 무엇을 올릴지는 catalog.livDistillRaise(지금 세션 플래그와 다른 축만 · 떠 있는 채로 바꿀 수 있는 하네스만).
+ *  · 장부에 플래그가 없으면(옛 세션) 올리지 않는다 — #6080 이전 리브 세션은 이미 증류 등급으로 떴다.
+ *  · codex 는 판에 따라 다시 열어야 해서(#5332) 여기서 다루지 않는다 — 대화 등급을 나누지 않았으니 올릴 것도 없다.
+ *  · 노드 세션은 명령 직후 곧바로 친 줄이 사라지는 창이 있어(#1758 «연속 주입은 증발한다») 2턴을 넣기 전에 한 템포 쉰다.
+ *  돌려주는 값은 로그용 — 실패는 던진다(부르는 쪽이 경고만 남기고 2턴을 그대로 넣는다).
+ */
+export async function raiseLivForDistill(sid: string, owner: string): Promise<string[]> {
+  const { getSessionState } = await import("../../sessions/session-state.js");
+  const { HARNESSES, livDistillRaise } = await import("../../terminal/catalog.js");
+  const { sessionHarnessKey } = await import("../../terminal/deliver-prompt.js");
+  const { remoteNodeOfSession, nodeSessionHarness } = await import("../../node/registry.js");
+  const { sessionGone } = await import("../../terminal/tmux-exec.js");
+  const st = await getSessionState(sid).catch(() => undefined);
+  const nodeId = (await remoteNodeOfSession(sid, sessionGone)) ?? "";
+  const key = (nodeId ? nodeSessionHarness(nodeId, sid) : "") || st?.harness || await sessionHarnessKey(sid);
+  const h = HARNESSES.find((x) => x.key === key);
+  if (!h || h.key === "codex") return [];
+  const raise = livDistillRaise(h.key, st?.flags ?? null);
+  if (!raise.length) return [];
+  const cmds = raise.map((r) => h.runtimeCmd![r.axis]!(r.value));
+  const { sendRuntimeCommands } = await import("../../terminal/runtime-switch-send.js");
+  const sent = await sendRuntimeCommands(sid, { harness: h, cmds, owner, nodeId, waitMs: 15_000 });
+  if (sent.failed) throw new Error(`올리기 명령이 들어가지 않았다 — ${sent.failed}`);
+  if (sent.via === "node") await new Promise((r) => setTimeout(r, 3_000));
+  //  들어갔으면 장부에도 적는다 — 이 세션이 복원되면 바꾼 값으로 다시 뜬다(라우트 #5332 와 같은 까닭). 아웃박스가 아직 들고 있으면
+  //   적지 않는다(안 들어갈 수도 있다 — 라우트와 같은 규율).
+  if (sent.settled) {
+    const { updateSessionStateMeta } = await import("../../sessions/session-state.js");
+    const flags: Record<string, string> = { ...(st?.flags ?? {}) };
+    for (const r of raise) flags[r.axis === "model" ? "--model" : "--effort"] = r.value;
+    await updateSessionStateMeta(sid, { flags }).catch(() => undefined);
+  }
+  logger.info({ session: sid, harness: h.key, via: sent.via, settled: sent.settled, cmds }, "리브 2턴 — 증류 등급으로 올림");
+  return cmds;
 }

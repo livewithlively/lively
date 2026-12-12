@@ -326,7 +326,8 @@ const realDeps: ConnectRunDeps = {
   },
   open: async (user, text, harness, nodeId) => {
     const { openLivSession } = await import("../../org/liv/session.js");
-    const made = await openLivSession(user, { prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId });
+    //  모델은 하네스 기본 그대로 — 리브 대화 등급(sonnet · #6080)은 리브 대화에만. distill 등급이 곧 기본값이다(catalog.livSessionFlags).
+    const made = await openLivSession(user, { prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId, tier: "distill" });
     return { session_id: made.session_id, harness: made.harness, session: made.session };
   },
   nodes: async (userId) => {
