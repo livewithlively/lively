@@ -6,6 +6,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { sweepSessionStopRule, resetStopRule, type StopRuleDeps } from "./session-stop-rule.js";
 import { WINDOW_HEAL_SETTLE_MS } from "../terminal/window-heal.js";
+import { healDue, HEAL_CHECK_EVERY_MS } from "./session-outbox.js";
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import type { SessionState } from "./session-state.js";
 
@@ -85,7 +86,17 @@ test("H5 배선 — 매니지드 기본 판은 이 걸음을 갖고, 원격 PC �
   const node = readFileSync(new URL("../../src/sessions/node-stop-rule.ts", import.meta.url), "utf8");
   assert.match(node, /\n\s+heal: undefined,\n/);
   const outbox = readFileSync(new URL("../../src/sessions/session-outbox.ts", import.meta.url), "utf8");
-  const heal = outbox.indexOf("if (await healTinyWindow(sessionId)) await sleep(WINDOW_HEAL_SETTLE_MS);");
+  const heal = outbox.indexOf("await healTinyWindow(sessionId)");
   const ready = outbox.indexOf("const ready = await waitReady(sessionId, harness, row.trust_ok, exec);");
-  assert.ok(heal > 0 && ready > heal && ready - heal < 200, "되돌리기가 입력창 확인 바로 앞에 있다");
+  assert.ok(heal > 0 && ready > heal, "되돌리기가 입력창 확인보다 앞에 있다");
+  assert.equal(outbox.slice(heal, ready).includes("await waitReady("), false);
+});
+test("H6 아웃박스 — 같은 세션의 줄어든 창 확인은 간격에 한 번만 한다 · 세션이 다르면 따로 센다", () => {
+  const seen = new Map<string, number>();
+  const T0 = 1_000_000;
+  assert.equal(healDue("box-a", T0, seen), true);
+  assert.equal(healDue("box-a", T0 + HEAL_CHECK_EVERY_MS - 1, seen), false);
+  assert.equal(healDue("box-b", T0 + 1, seen), true);
+  assert.equal(healDue("box-a", T0 + HEAL_CHECK_EVERY_MS, seen), true, "경계 — 간격이 차면 다시 한다");
+  assert.equal(healDue("box-a", T0 + HEAL_CHECK_EVERY_MS + 1, seen), false);
 });

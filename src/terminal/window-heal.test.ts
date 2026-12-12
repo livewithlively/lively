@@ -10,8 +10,8 @@ import test from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import {
-  healTinyWindow, windowTooSmall, parseWindowFacts,
-  WINDOW_MIN_COLS, WINDOW_MIN_ROWS, WINDOW_HEAL_COLS, WINDOW_HEAL_ROWS, type WindowHealIo,
+  healTinyWindow, windowTooSmall, noticeUnusable, parseWindowFacts,
+  WINDOW_MIN_COLS, WINDOW_MIN_ROWS, WINDOW_HEAL_COLS, WINDOW_HEAL_ROWS, NOTICE_MIN_COLS, NOTICE_MIN_ROWS, type WindowHealIo,
 } from "./window-heal.js";
 import { handleControlMsg } from "./terminal-pty.js";
 
@@ -77,21 +77,23 @@ test("W6 크기 되돌리기가 실패해도 window-size 는 latest 로 되돌�
   assert.deepEqual(f.cmds.at(-1), ["set-window-option", "-t", "box-a", "window-size", "latest"]);
 });
 
-// ── ① 못 쓰는 크기 통지는 받지 않는다 ─────────────────────────────────────────────────────────────
+// ── ① 터미널일 수 없는 크기의 통지는 받지 않는다 ───────────────────────────────────────────────────
 const sentFor = (c: unknown, r: unknown): string[] => { const out: string[] = []; handleControlMsg((x) => { out.push(x); }, { t: "r", c, r }); return out; };
-test("W7 서버 — 2×1 통지는 tmux 에 넘기지 않는다 · 쓸 수 있는 크기는 종전대로 넘긴다(경계 포함)", () => {
+test("W7 서버 — 2×1 통지는 tmux 에 넘기지 않는다 · 폰의 좁고 낮은 화면(접힌 입력칸으로 서너 줄)은 종전대로 넘긴다", () => {
   assert.deepEqual(sentFor(2, 1), []);
-  assert.deepEqual(sentFor(WINDOW_MIN_COLS - 1, 40), []);
-  assert.deepEqual(sentFor(120, WINDOW_MIN_ROWS - 1), []);
-  assert.deepEqual(sentFor(WINDOW_MIN_COLS, WINDOW_MIN_ROWS), [`refresh-client -C ${WINDOW_MIN_COLS}x${WINDOW_MIN_ROWS}`]);
+  assert.deepEqual(sentFor(NOTICE_MIN_COLS - 1, 40), []);
+  assert.deepEqual(sentFor(120, NOTICE_MIN_ROWS - 1), []);
+  assert.deepEqual(sentFor(NOTICE_MIN_COLS, NOTICE_MIN_ROWS), [`refresh-client -C ${NOTICE_MIN_COLS}x${NOTICE_MIN_ROWS}`]);
+  assert.deepEqual(sentFor(32, 3), ["refresh-client -C 32x3"], "폰 가로 · 키보드 올라온 화면");
+  assert.deepEqual(sentFor(19, 4), ["refresh-client -C 19x4"], "되돌리기 선(20×5)보다 작아도 통지는 받는다");
   assert.deepEqual(sentFor(120, 40), ["refresh-client -C 120x40"]);
   assert.deepEqual(sentFor(5000, 5000), ["refresh-client -C 2000x2000"], "큰 값 자르기는 종전 그대로");
 });
-test("W8 화면 — fit 이 잰 값도 같은 선에서 거른다(서버와 같은 하한)", () => {
+test("W8 두 선 — 통지를 거르는 선은 되돌리는 선보다 낮다(정상 통지를 거르지 않게) · 화면 쪽 판정은 바꾸지 않았다", () => {
+  assert.ok(NOTICE_MIN_COLS < WINDOW_MIN_COLS && NOTICE_MIN_ROWS < WINDOW_MIN_ROWS);
+  assert.deepEqual([noticeUnusable(2, 1), noticeUnusable(10, 2), noticeUnusable(9, 2), noticeUnusable(10, 1), noticeUnusable(NaN, 5), noticeUnusable(12.5, 5)], [true, false, true, true, true, true]);
   const src = readFileSync(new URL("../../web/standalone/terminal.ts", import.meta.url), "utf8");
-  const num = (name: string): number => Number(new RegExp(`export const ${name} = (\\d+);`).exec(src)?.[1]);
-  assert.deepEqual([num("FIT_MIN_COLS"), num("FIT_MIN_ROWS")], [WINDOW_MIN_COLS, WINDOW_MIN_ROWS], "화면과 서버의 하한이 같다");
-  assert.match(src, /d\.cols >= FIT_MIN_COLS && d\.rows >= FIT_MIN_ROWS/, "fitMeasured 가 그 하한을 본다");
+  assert.match(src, /d\.cols > 0 && d\.rows > 0/, "fitMeasured 는 «쟀나» 만 본다 — 작은 크기를 화면에서 거르면 접힌 입력칸의 폰에서 xterm 과 tmux 가 어긋난다");
 });
 
 // ── 실물 tmux — 운영에서 일어난 일을 그대로 재현하고 되돌린다 ─────────────────────────────────────────

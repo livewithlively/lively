@@ -8,20 +8,29 @@
 //  (사람이 대화창에서 보낸 말 · 종료 규칙의 확인 글 모두), 종료 규칙의 끄기 직전 화면 재확인도 한 글자만 본다.
 //
 // ── 두 겹 ───────────────────────────────────────────────────────────────────────────────────────
-//  ① 못 쓰는 크기는 받지 않는다 — terminal-pty.ts handleControlMsg(서버) · web/standalone/terminal.ts fitMeasured(화면).
-//  ② 이미 줄어든 창은 화면을 읽기 직전에 되돌린다(이 모듈) — 아웃박스 배달 · 종료 규칙의 화면 읽기 앞.
+//  ① 터미널일 수 없는 크기(10칸 미만 · 2줄 미만)의 통지는 서버가 받지 않는다 — terminal-pty.ts handleControlMsg.
+//     ⚠ 이 선은 일부러 낮다. 폰은 «입력칸 접기» 로 보이는 줄이 서너 줄까지 줄 수 있고(web/standalone/terminal.ts foldRows), 화면이 잰 값을
+//      화면 쪽에서 거르면 xterm 과 tmux 의 크기가 어긋난 채 남는다(격리 리뷰) — 그래서 화면(fitMeasured)은 고치지 않았다.
+//  ② 이미 줄어든 창은 화면을 읽기 직전에 되돌린다(이 모듈) — 아웃박스 배달 · 종료 규칙의 화면 읽기 앞. 붙은 클라이언트가 없을 때만이라
+//     되돌려도 깨질 화면이 없다 — 그래서 이쪽 선(20칸 · 5줄)은 ① 보다 높다(하네스 화면이 읽히는 크기의 어림값이다).
+//     매니지드에서 게이트웨이의 tmux 와 사람이 붙는 자리는 같은 서버다(둘 다 그 세션 컨테이너의 tmux 로 중계된다 — tmux-route).
 //
 // ── 되돌리는 법 (tmux 3.6a 격리 소켓 실측 2026-12-13) ───────────────────────────────────────────────
 //  `resize-window -x W -y H` 는 그 창의 window-size 를 manual 로 굳힌다 — 그대로 두면 이후 클라이언트의 크기 통지가 통째로 무력해진다
 //  (tmux-exec.ts ensureSessionOpts 머리말이 이 명령을 안 쓰는 이유다). 곧바로 `window-size latest` 로 되돌리면 크기는 남고
 //  다음에 붙은 클라이언트의 통지를 다시 따른다(2×1 → 120×40 → latest → 100×30 통지에 100×30 확인).
-//  ⚠ 붙은 클라이언트가 있으면 건드리지 않는다 — 그 크기는 그 사람의 화면이다(① 이 새 통지를 막는다).
+//  ⚠ 붙은 클라이언트가 있으면 건드리지 않는다 — 그 크기는 그 사람의 화면이다(① 이 새 통지를 막는다). 조회와 되돌리기 사이에 사람이
+//   붙는 경합은 남는다 — 그 사람의 창이 잠깐 120×40 이 됐다가, latest 로 돌아간 뒤 제 통지에 다시 맞춰진다.
+//  ⚠ `-t <세션 id>` 는 그 세션의 현재 창 하나를 본다(라이블리 세션은 창이 하나다).
 import { tmux, tmuxQuiet } from "./tmux-exec.js";
 import { logger } from "../log.js";
 
-/** 이보다 작은 창에서는 하네스 화면이 읽히지 않는다(가장 좁은 폰 화면도 30칸을 넘는다). */
+/** ② 붙은 클라이언트 없이 이보다 작은 창은 되돌린다 — 하네스 화면(입력창 · 질문)이 읽히는 크기의 어림값이다. */
 export const WINDOW_MIN_COLS = 20;
 export const WINDOW_MIN_ROWS = 5;
+/** ① 이보다 작은 크기 통지는 받지 않는다 — 터미널일 수 없는 크기(접힌 칸에서 잰 2×1 따위)만 거른다. */
+export const NOTICE_MIN_COLS = 10;
+export const NOTICE_MIN_ROWS = 2;
 /** 되돌릴 크기 — 다음에 붙는 클라이언트가 제 크기로 다시 맞춘다. */
 export const WINDOW_HEAL_COLS = 120;
 export const WINDOW_HEAL_ROWS = 40;
@@ -33,6 +42,13 @@ export function windowTooSmall(cols: unknown, rows: unknown): boolean {
   const c = Number(cols), r = Number(rows);
   if (!Number.isInteger(c) || !Number.isInteger(r)) return true;
   return c < WINDOW_MIN_COLS || r < WINDOW_MIN_ROWS;
+}
+
+/** (순수) ① 받지 않을 크기 통지인가 — 정수가 아니거나 터미널일 수 없는 크기. */
+export function noticeUnusable(cols: unknown, rows: unknown): boolean {
+  const c = Number(cols), r = Number(rows);
+  if (!Number.isInteger(c) || !Number.isInteger(r)) return true;
+  return c < NOTICE_MIN_COLS || r < NOTICE_MIN_ROWS;
 }
 
 /** (순수) `#{session_attached} #{window_width} #{window_height}` 한 줄 → 사실. 모양이 다르면 null. */

@@ -1273,13 +1273,8 @@ function requestMouseReset() {
  *  'auto' 라 FitAddon 의 availableWidth/Height 가 NaN 이 되고(실측 xterm 5.5.0 · addon-fit 0.10.0), fit() 은
  *  NaN 가드에 걸려 **조용히 아무것도 안 하고** 돌아간다 → 터미널은 xterm 생성 기본값 **80x24 그대로** 남는다. */
 export function fitMeasured(d) {
-  //  #6174 — 재긴 했어도 **못 쓰는 크기**(접힌 칸 안의 2×1 따위)는 «못 잰 값» 과 같이 다룬다. 그 값을 통지하면 tmux 가 그 세션의 창 전체를
-  //   그 크기로 줄이고, 이 탭이 닫힌 뒤에도 남는다(운영 21일 — 화면을 읽는 서버 쪽 판정이 전부 눈이 멀었다). 서버(handleControlMsg)도 같은 선에서 거른다.
-  return !!d && Number.isFinite(d.cols) && Number.isFinite(d.rows) && d.cols >= FIT_MIN_COLS && d.rows >= FIT_MIN_ROWS;
+  return !!d && Number.isFinite(d.cols) && Number.isFinite(d.rows) && d.cols > 0 && d.rows > 0;
 }
-/** 서버 src/terminal/window-heal.ts 의 WINDOW_MIN_COLS · WINDOW_MIN_ROWS 와 같은 값(화면 번들은 서버 모듈을 못 싣는다 — 시험이 둘을 맞댄다). */
-export const FIT_MIN_COLS = 20;
-export const FIT_MIN_ROWS = 5;
 /** 지금 이 프레임이 서버에 창 크기를 통지해도 되나 — fit 이 성립할 때만 참.
  *
  *  ⚠ 못 잰 크기를 보내면 **남의 화면을 깬다**(2026-09-01 상민님 신고 · 브라우저·tmux 실측). 세션 화면은 탭마다 하나씩 살아 있고
