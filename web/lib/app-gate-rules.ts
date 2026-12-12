@@ -2,7 +2,7 @@
 //
 //  한 줄: 가입과 워크스페이스 만들기는 웹에서, 그 뒤는 데스크톱 앱에서 잇는다.
 //   · 브라우저 — 아직 앱을 거치지 않은 멤버십(state='pending')이면 홈 위에 모달을 띄우고 뒤 화면을 잠근다:
-//       동료 초대(관리자만 · 건너뛸 수 있다) → 앱 받기(받기를 눌러야 넘어간다) → 받는 중(받은 양 · 그동안 파일 올리기) →
+//       동료 초대(관리자만 · 건너뛸 수 있다) → 앱 받기(받기를 눌러야 넘어간다) → 받는 중(받은 양 — 다 받으면 설치 안내로) →
 //       설치 안내(운영체제별 · [라이블리 열기]) → 앱에서 이어 하기
 //   · 앱 — 모달을 띄우지 않는다(2026-12-08 원준). 처음 오는 사람은 곧장 연결 화면(처음 설정)으로 간다 — 그 판정은 부팅(main.ts)이 한다.
 //  판정 재료는 서버가 준다 — 문 상태(GET /api/ui/me/app-gate), 하다 만 자리(GET /api/ui/me/welcome 의 progress.state.gate).
@@ -178,6 +178,17 @@ export function dlFace(p: DlProgress | null, waitedMs: number): DlFace {
   }
   return waitedMs > DL_WAIT_MS ? { kind: 'blind' } : { kind: 'waiting' };
 }
+/**
+ * 받은 양을 그만 물어도 되나 — 계정 서버가 끝을 말했을 때만(다 받음 · 끊김 · 원본으로 돌려보냄).
+ *  ★ «한참 모름» 은 끝이 아니다 — 시작을 늦게 본 것일 수 있어 계속 묻는다(2026-12-12 원준 «10초면 받는데 계속 내려받는 중»:
+ *   종전엔 8초 동안 못 보면 묻기를 멈춰, 그 뒤에 받기가 잡혀도 화면은 끝까지 «모름» 으로 돌았다).
+ */
+export function dlFinal(p: DlProgress | null): boolean {
+  const st = p?.state;
+  return st === 'done' || st === 'aborted' || st === 'direct';
+}
+/** 다 받은 뒤 설치 안내로 넘어가기 전에 100% 를 보이는 시간(ms). 받는 화면에는 할 일이 없어(올리기는 앱으로 갔다) 사람을 붙들 까닭이 없다. */
+export const DL_DONE_ADVANCE_MS = 1200;
 /** 바이트 → «63 MB» · «1.2 GB». 10 MB 아래는 소수 한 자리. */
 export function fmtBytes(n: number): string {
   const v = Number.isFinite(n) && n > 0 ? n : 0;
@@ -214,9 +225,20 @@ export function installSteps(os: 'mac' | 'win' | 'linux' | null): InstallStep[] 
     { t: '받은 파일로 설치한 뒤 아래 버튼을 누릅니다.' },
   ];
 }
-/** 설치 안내에 곁들일 그림 — 맥만 «설치 창»(앱 → Applications). 나머지는 그림이 없다. */
-export function installArt(os: 'mac' | 'win' | 'linux' | null): 'dmg' | null {
-  return os === 'mac' ? 'dmg' : null;
+/**
+ * 설치 안내에 곁들일 그림 — 맥은 «설치 창»(앱 → Applications), 윈도우는 «브라우저의 다운로드 목록»(받은 Lively-Setup 파일).
+ *  ★ 윈도우(2026-12-12 원준 «파란 [라이블리 열기] 를 누르고 싶지, 받은 파일을 열어 설치해야겠다는 느낌이 안 든다»): 웹 화면은 받은 파일을
+ *   대신 실행할 수 없다(브라우저가 막는다). 그래서 그 파일이 **어디에 어떤 모습으로** 있는지를 그림으로 보인다. 나머지는 그림이 없다.
+ */
+export function installArt(os: 'mac' | 'win' | 'linux' | null): 'dmg' | 'dl' | null {
+  return os === 'mac' ? 'dmg' : os === 'win' ? 'dl' : null;
+}
+/**
+ * 설치 안내의 머리를 «다운로드 완료» 로 세우나 — 이 화면의 [앱 받기] 가 이 컴퓨터의 설치 파일을 받은 운영체제(맥 · 윈도우)일 때만.
+ *  그 밖(리눅스 · 모름)은 받는 곳 페이지를 열었을 뿐이라 «받았다» 고 말할 수 없다 — 종전 «앱 설치» 머리 그대로.
+ */
+export function installDone(os: 'mac' | 'win' | 'linux' | null): boolean {
+  return os === 'mac' || os === 'win';
 }
 
 // ── 얼굴의 머리 — 워크스페이스 타일과 제목 ─────────────────────────────────────────

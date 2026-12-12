@@ -51,6 +51,8 @@
 //   D5  다 받음 / 끊김 / 원본에서 직접    → done / stopped / blind
 //   D6  모름(unknown · 못 읽음 null · 모르는 상태 글자) — 기다린 시간이 한도 이하면 waiting, 넘으면 blind(경계: 정확히 한도 = waiting)
 //   D7  받은 양이 숫자가 아님 · 음수      → 0 으로
+//   DF  그만 묻는 때 — 다 받음 · 끊김 · 원본으로만. 모름 · 못 읽음 · 받는 중은 계속 묻는다(늦게 잡힌 받기도 보인다 · 2026-12-12)
+//   ID  설치 안내의 «다운로드 완료» 머리 — 맥 · 윈도우만(그 밖은 받는 곳 페이지를 열었을 뿐)
 //  B. 바이트 — 0 · 음수 · NaN → 0.0 MB / 10 MB 아래 소수 한 자리 / 10 MB 부터 내림 정수 / 1024 MB 부터 GB
 //  I. 설치 안내 — 맥 · 윈도우가 다르고(파일 이름) 마지막 걸음은 둘 다 «라이블리 열기» / 그 밖은 받는 곳 안내 / 걸음은 셋
 //  P. 진행 번호 꼴 — 16~64자 영숫자 · _ · -
@@ -73,6 +75,8 @@ const { readGateUpload, dlFace, fmtBytes, installSteps, PID_RE, DL_WAIT_MS } = M
 const { installArt, wsInitial, gateTitle, readWebChosen, markWebChosen, WEB_CHOSEN_KEY, unlockDest } = M;
 //  2026-12-10 — 파일 올리기가 앱의 처음 설정으로 갔다. 그 화면이 진행에 올린 수를 얹는 규칙.
 const { uploadProgress, laterUpload } = M;
+//  2026-12-12 — 받은 양을 그만 묻는 때 · 설치 안내의 «다운로드 완료» 머리.
+const { dlFinal, installDone, DL_DONE_ADVANCE_MS } = M;
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -334,7 +338,7 @@ t("B 바이트 — 10 MB 아래는 소수 한 자리, 10 MB 부터 내림 정수
   assert.equal(fmtBytes(1536 * MB), "1.5 GB");
 });
 
-t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화면의 단추다). 맥만 «설치 창» 그림이 붙는다", () => {
+t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화면의 단추다). 맥은 «설치 창», 윈도우는 «다운로드 목록» 그림이 붙는다", () => {
   const mac = installSteps("mac"), win = installSteps("win");
   assert.equal(mac.length, 2); assert.equal(win.length, 2);
   assert.match(mac[0].t, /\.dmg/); assert.match(mac[1].t, /Applications/, "맥의 둘째 줄이 설치 창의 폴더 이름을 말하지 않는다");
@@ -342,7 +346,8 @@ t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화�
   for (const x of [mac[0].t, win[0].t]) assert.match(x, /브라우저의 다운로드 목록/, x);
   assert.doesNotMatch(mac.map((x) => x.t).join(" "), /Setup|\.exe/);
   assert.match(win[0].t, /Lively-Setup/); assert.doesNotMatch(win.map((x) => x.t).join(" "), /\.dmg|Applications|응용 프로그램/);
-  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), null);
+  //  2026-12-12 원준 «받은 파일을 열고 설치해야겠다는 느낌이 안 든다» — 윈도우도 받은 파일이 어디에 있는지 그림으로 보인다
+  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), "dl");
   //  그 밖(리눅스 · 모름) — 받는 곳에서 고르라고 한다. 맥 · 윈도우의 파일 이름을 말하지 않고 그림도 없다.
   for (const os of ["linux", null]) {
     const other = installSteps(os);
@@ -355,6 +360,19 @@ t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화�
     assert.ok(x.t.trim(), String(os)); assert.doesNotMatch(x.t, /[«»]/, x.t); assert.ok(x.t.length <= 40, `${x.t.length}자: ${x.t}`);
     assert.equal(Object.keys(x).join(), "t", "설명 줄(d)이 다시 생겼다");
   }
+});
+
+t("ID ★ 설치 안내의 머리 «다운로드 완료» — 이 화면이 설치 파일을 받은 맥 · 윈도우만. 그 밖(받는 곳 페이지를 열었을 뿐)은 아니다", () => {
+  assert.equal(installDone("mac"), true); assert.equal(installDone("win"), true);
+  for (const os of ["linux", null, undefined, "MAC", ""]) assert.equal(installDone(os), false, String(os));
+});
+
+t("DF ★ 받은 양을 그만 묻는 때 — 계정 서버가 끝을 말했을 때만(다 받음 · 끊김 · 원본으로). 모름 · 못 읽음 · 받는 중은 계속 묻는다", () => {
+  for (const st of ["done", "aborted", "direct"]) assert.equal(dlFinal({ state: st, sent: 0, total: null }), true, st);
+  //  ★ 종전엔 8초 동안 못 보면 묻기를 멈춰, 늦게 잡힌 받기도 끝까지 «모름» 으로 돌았다(2026-12-12 원준 «계속 내려받는 중»)
+  for (const p of [{ state: "unknown", sent: 0, total: null }, { state: "starting", sent: 0, total: 9 }, { state: "sending", sent: 1, total: 9 }, { state: "weird", sent: 0, total: null }, null])
+    assert.equal(dlFinal(p), false, JSON.stringify(p));
+  assert.equal(DL_DONE_ADVANCE_MS, 1200, "다 받은 뒤 100% 를 보이는 시간");
 });
 
 t("P 진행 번호 꼴 — 영숫자 · _ · - 16~64자(경계 포함). 계정 서버가 받는 꼴과 같다", () => {

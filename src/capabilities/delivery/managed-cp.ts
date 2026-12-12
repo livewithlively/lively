@@ -217,6 +217,7 @@ export const APP_LINK_SCHEME_RE = /^lively(-[a-z0-9]{1,20})?$/;
  *  · 바로 여는 주소 · 내려받기 주소도 같다 — 그 계정 서버의 정해진 경로(`/app/open` · `/dl/desktop` · `/dl/progress`)일 때만 쓰고,
  *    아니면 **없는 것**(null)으로 둔다. 없으면 화면은 종전 길(«앱에서 열기» 화면 · 원본 내려받기)로 간다.
  *  · 앱을 여는 스킴(app_link_scheme)은 앱 스킴 꼴(APP_LINK_SCHEME_RE)일 때만 쓰고, 문 상태가 대상 아님이어도 싣는다.
+ *  · «그 계정 서버의 주소» 는 허브 주소와 같은 출처이거나 그 **상위 도메인**이다(trustedCpOrigin — #6051 로 계정 화면이 lvly.io 로 갔다).
  */
 export function appGateView(r: unknown, base: string): AppGateView {
   if (!r || typeof r !== "object") return NO_APP_GATE;
@@ -226,16 +227,42 @@ export function appGateView(r: unknown, base: string): AppGateView {
   const state = o.app_gate === "pending" || o.app_gate === "done" ? o.app_gate : null;
   if (!state) return scheme ? { ...NO_APP_GATE, scheme } : NO_APP_GATE;
   const origin = String(base || "").replace(/\/+$/, "");
-  const given = typeof o.app_open_url === "string" ? o.app_open_url : "";
-  const open_url = origin && (given === `${origin}/get-app` || given.startsWith(`${origin}/get-app?`)) ? given : origin ? `${origin}/get-app` : null;
+  //  받은 주소가 «믿는 출처 + 정해진 경로»(질의는 붙어도 된다)일 때만 그대로 쓴다.
+  const onPath = (url: unknown, p: string): string | null => {
+    if (typeof url !== "string" || !origin) return null;
+    const at = trustedCpOrigin(url, origin);
+    return at && (url === `${at}${p}` || url.startsWith(`${at}${p}?`)) ? url : null;
+  };
+  const open_url = onPath(o.app_open_url, "/get-app") ?? (origin ? `${origin}/get-app` : null);
   const w = o.workspace && typeof o.workspace === "object" ? (o.workspace as Record<string, unknown>) : null;
   const workspace = w && typeof w.id === "string" && w.id && typeof w.name === "string" ? { id: w.id, name: w.name } : null;
-  const launchGiven = typeof o.app_launch_url === "string" ? o.app_launch_url : "";
-  const launch_url = origin && (launchGiven === `${origin}/app/open` || launchGiven.startsWith(`${origin}/app/open?`)) ? launchGiven : null;
+  const launch_url = onPath(o.app_launch_url, "/app/open");
   const d = o.app_download && typeof o.app_download === "object" ? (o.app_download as Record<string, unknown>) : null;
-  const download = origin && d && d.base === `${origin}/dl/desktop` && d.progress === `${origin}/dl/progress`
-    ? { base: `${origin}/dl/desktop`, progress: `${origin}/dl/progress` } : null;
+  //  받기와 받은 양 읽기는 **한 출처**여야 한다 — 받은 양은 받기를 중계한 그 서버의 메모리에 있다.
+  const dlAt = origin && d && typeof d.base === "string" ? trustedCpOrigin(d.base, origin) : null;
+  const download = dlAt && d && d.base === `${dlAt}/dl/desktop` && d.progress === `${dlAt}/dl/progress`
+    ? { base: `${dlAt}/dl/desktop`, progress: `${dlAt}/dl/progress` } : null;
   return { state, open_url, launch_url, download, workspace, can_invite: o.role === "owner", scheme };
+}
+
+/**
+ * **순수** — 계정 서버가 준 주소의 출처를 믿어도 되나. 믿으면 그 출처(`https://lvly.io`), 아니면 null.
+ *  허브 출처(`base` — `workspace_hub_url` 의 출처, 운영은 `https://app.lvly.io`)와 **같거나**, 허브 호스트의 **상위 도메인**일 때만 믿는다.
+ *  ★ 2026-12-10(#6051) 계정 서버가 사람이 보는 주소를 lvly.io 로 옮겼다. 로그인 쿠키가 거기 있어서 계정 서버는 받기 · 앱 바로 열기 주소를
+ *   lvly.io 로 준다(lvly-cloud tenant-workspace-routes.ts). 같은 출처만 믿던 탓에 그 주소를 모두 버렸고, 그 뒤로 받는 동안 % 가 안 뜨고
+ *   (원본에서 바로 받음) [라이블리 열기] 가 앱 대신 계정 서버의 «앱에서 열기» 화면으로 갔다(2026-12-12 원준 신고).
+ *  ⚠ 하위 도메인(`<slug>.app.lvly.io` — 워크스페이스 · 프리뷰 서버가 도는 자리)과 옆 도메인(`admin.lvly.io`)은 믿지 않는다.
+ *    점이 없는 이름(`io`), 프로토콜 · 포트가 다른 주소, 사용자 정보가 붙은 주소도 믿지 않는다. 허브가 IP 주소면 같은 주소만 믿는다.
+ */
+export function trustedCpOrigin(url: string, base: string): string | null {
+  let u: URL, b: URL;
+  try { u = new URL(url); b = new URL(base); } catch { return null; }
+  if (u.protocol !== b.protocol || u.port !== b.port || u.username || u.password) return null;
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const h = u.hostname.toLowerCase(), bh = b.hostname.toLowerCase();
+  if (h === bh) return u.origin;
+  const ip = /^\d+(\.\d+){3}$/.test(bh) || bh.startsWith("[");
+  return !ip && h.includes(".") && bh.endsWith(`.${h}`) ? u.origin : null;
 }
 
 /** 이 사람의 앱 문 상태. **던지지 않는다** — 알릴 곳이 없거나(셀프호스트) 못 읽으면 «대상 아님» 이다. */
