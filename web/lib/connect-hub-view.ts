@@ -369,13 +369,21 @@ export function runPlan(seat: { harness: string; label: string } | null,
     else if (t.direct) direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
     else rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon });
   }
-  //  AI 가 맡을 칸이 없으면 승인 칸도 두지 않는다 — 승인은 AI 세션이 하는 일이라, 바로 연결만 고른 사람에게 AI 일을 얹지 않는다.
-  return [...direct, ...(seat && rest.length ? [{ key: 'seat:' + seat.harness, kind: 'seat' as const, label: seat.label, icon: seat.harness }] : []), ...rest];
+  //  ⚠ 승인 칸은 받은 대로 싣는다 — «바로 연결만 골랐으면 승인을 얹지 않는다» 는 부르는 쪽(가져오기 시작)이 정한다(planNeedsAi).
+  //   여기서 빼면 끝내기 전의 «승인만» 차례(runPlan(seat, []))가 빈 차례가 된다(격리 리뷰 2026-12-12 — 승인 창이 아무것도 시작하지 못했다).
+  return [...direct, ...(seat ? [{ key: 'seat:' + seat.harness, kind: 'seat' as const, label: seat.label, icon: seat.harness }] : []), ...rest];
 }
 
-/** (#5999) 이 차례에 AI 가 맡을 칸이 있나 — 없으면(전부 «바로 연결») AI 로그인 없이도 시작한다. */
+/** (#5999) 이 차례에 AI 가 맡을 칸이 있나 — 없으면(전부 «바로 연결») AI 로그인도 자료 정리 승인도 얹지 않는다. */
 export function planNeedsAi(plan: ReadonlyArray<Pick<PlanItem, 'way'>>): boolean {
   return plan.some((it) => it.way !== 'direct');
+}
+
+/** 허용을 마치고 돌아온 뒤 서버가 «연결됨» 이라고 할 때까지 기다리는 시간 — 넘으면 막힌 것으로 보고 [다시 열기] 를 낸다. */
+export const DIRECT_BACK_MS = 60_000;
+/** (순수) 돌아온 지 DIRECT_BACK_MS 가 지났나 — 돌아온 때를 모르면(0 · 없음) 아니다. */
+export function directBackLate(backAt: number | null | undefined, now: number): boolean {
+  return typeof backAt === 'number' && backAt > 0 && now - backAt >= DIRECT_BACK_MS;
 }
 
 /**

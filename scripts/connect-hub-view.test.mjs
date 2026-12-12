@@ -593,12 +593,15 @@ t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받�
   const over = V.noteFeedNext(V.noteFeedEmpty(), { text: many(K + 1), to: 1, bytes: 1, uuid: "c" }).feed;
   assert.deepEqual([over.lines.length, texts(over)[0]], [K, "말1"], "상한을 넘겨 들거나 새 줄을 버렸다");
 });
-t("DR1 ★ 바로 연결 칸이 차례 맨 앞 — 고른 순서는 묶음 안에서 · 승인 칸은 AI 칸 앞 · AI 가 맡을 칸이 없으면 승인 칸도 없다", () => {
+t("DR1 ★ 바로 연결 칸이 차례 맨 앞 — 고른 순서는 묶음 안에서 · 승인 칸은 AI 칸 앞 · 승인 칸은 받은 대로 싣는다(승인만인 차례 포함)", () => {
   const T = (key, o = {}) => ({ key, label: key, icon: key.split(":")[1], kind: "app", pane: key.split(":")[1], word: "", ...o });
   const seat = { harness: "claude", label: "Claude" };
   const plan = need().runPlan(seat, [T("app:figma"), T("app:slack", { direct: true }), T("app:clickup"), T("app:notion", { direct: true })]);
   assert.deepEqual(plan.map((x) => x.key + (x.way ? ":" + x.way : "")), ["app:slack:direct", "app:notion:direct", "seat:claude", "app:figma", "app:clickup"], "★ AI 를 기다리는 칸이 사람만 하면 되는 칸 앞에 섰다");
-  assert.deepEqual(need().runPlan(seat, [T("app:slack", { direct: true })]).map((x) => x.key), ["app:slack"], "★ 바로 연결만 골랐는데 AI 가 하는 승인 칸을 얹었다");
+  //  승인 칸을 얹을지는 부르는 쪽이 정한다(planNeedsAi) — 여기서 빼면 끝내기 전의 «승인만» 차례가 빈 차례가 된다(격리 리뷰 2026-12-12).
+  assert.deepEqual(need().runPlan(seat, []), [{ key: "seat:claude", kind: "seat", label: "Claude", icon: "claude" }], "★ 승인만인 차례가 빈 차례가 됐다(승인 창이 아무것도 시작하지 못한다)");
+  assert.deepEqual(need().runPlan(seat, [T("app:slack", { direct: true })]).map((x) => x.key), ["app:slack", "seat:claude"]);
+  assert.equal(need().planNeedsAi(need().runPlan(null, [T("app:slack", { direct: true })])), false, "바로 연결만인 차례를 AI 가 필요하다고 한다");
   assert.deepEqual(need().runPlan(seat, [T("app:figma")]).map((x) => x.key), ["seat:claude", "app:figma"], "AI 칸만일 때의 종전 순서가 바뀌었다");
   assert.deepEqual(need().runPlan(null, [T("app:slack", { direct: true }), T("app:slack", { direct: true })]).length, 1, "같은 칸을 두 번 올렸다");
   //  데이터 칸(코드 저장소 · 데이터베이스)은 direct 표시가 있어도 AI 가 맡는다
@@ -647,9 +650,12 @@ t("DR6 ★ 바로 연결 칸의 끝 — 연결만 되면 끝(범위를 정할 AI
   assert.equal(need().planItemDone(it, half, null, true), true);
   assert.equal(need().planItemDone(it, half, null, false), false, "대조 — 유예 없이는 끝이 아니어야 한다(화면이 바로 연결 칸에만 halfOk 를 준다)");
   assert.equal(need().planItemDone(it, [{ key: "app:outlook", tone: "off", linked: false }], null, true), false, "★ 연결되지 않았는데 끝났다고 한다");
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
-  assert.match(hub, /planItemDone\(it, tiles, hl, it\.way === 'direct' \|\| halfGraceOver\(/, "★ 화면이 바로 연결 칸을 3분 유예에 묶어 둔다(연결됐는데 창이 넘어가지 않는다)");
-  assert.match(hub, /const runOn = \(\): boolean => !!RUN\.sessionId \|\| RUN\.plan\.some\(\(i\) => i\.way === 'direct'\);/, "세션 없는 차례의 창 판정이 달라졌다");
+});
+t("DR7 돌아온 뒤 기다리는 시한 — 딱 그 시간부터 늦은 것 · 돌아온 때를 모르면 아니다", () => {
+  const M = need().DIRECT_BACK_MS, f = need().directBackLate;
+  assert.equal(M, 60_000);
+  assert.deepEqual([f(1000, 1000 + M - 1), f(1000, 1000 + M), f(1000, 1000 + M + 1)], [false, true, true]);
+  assert.deepEqual([f(0, 10 * M), f(null, 10 * M), f(undefined, 10 * M)], [false, false, false], "돌아온 적이 없는데 늦었다고 한다");
 });
 t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
   const G = need().HALF_GRACE_MS;
