@@ -262,13 +262,13 @@ function mountView(t: BTab, start: string, note = ''): void {
   view.addEventListener('did-stop-loading', () => { t.loading = false; syncUrl(); });
   //  #5918 넣은 값이 있던 문서는 떠났다 — 읽기 잠금을 푼다(eval 표시는 남는다). 앞 문서의 제목도 버린다 — 새 문서의 제목(page-title-updated)이
   //   오기 전까지 새 주소 옆에 옛 제목이 탭 이름으로 남았다(격리 리뷰). 그사이 탭 이름은 사이트 이름이다(webTabName).
+  view.addEventListener('did-navigate', () => { t.secretAt = 0; t.title = ''; zoomOne(); syncUrl(); });
+  //  다시 세운 사정(hold)은 다른 주소로 실제로 갔을 때 놓는다(위 mountView 머리).
   view.addEventListener('did-navigate', () => {
-    if (hold) {
-      let u = '';
-      try { u = String(view.getURL() || ''); } catch { /* 아직 안 붙었다 */ }
-      if (u && u !== 'about:blank') { hold = false; t.lastError = ''; }
-    }
-    t.secretAt = 0; t.title = ''; zoomOne(); syncUrl();
+    if (!hold) return;
+    let u = '';
+    try { u = String(view.getURL() || ''); } catch { /* 아직 안 붙었다 */ }
+    if (u && u !== 'about:blank') { hold = false; t.lastError = ''; emit({ type: 'nav', key }); }
   });
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
   view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
