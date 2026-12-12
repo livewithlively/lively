@@ -7,6 +7,10 @@
 //
 //  ⚠ 노드 번들 공용이다(DB·로거를 들이지 않는다). 던지지 않는다 — 기록 한 줄 때문에 판의 종결 처리가 깨지면 안 된다(tryRunMetrics).
 //  ⚠ 원문을 싣지 않는다 — 도구 이름 · 수 · 결과 글자 수만. 도구 인자와 결과에는 자료 내용이 담긴다.
+//   예외(#6110 후속): **오류 결과만** 첫 줄 앞 ERROR_SAMPLE_CHARS 자를 도구마다 서로 다른 것 ERROR_SAMPLES_PER_TOOL 개 ·
+//   판 전체 ERROR_SAMPLES_MAX 개까지 남긴다(error_samples). 서버의 거절 · 검증 문구를 기록으로 확정하려는 것이다 — 성공한 판은
+//   스트림이 지워져, 앞뒤 비교 때 저장 실패 1건이 거절이었는지를 결과 글자 수로 추정해야 했다. 셸 명령 오류는 출력에 자료가 섞여
+//   글 대신 종료 코드만 남긴다(codex). 성공 결과 · 도구 인자는 여전히 싣지 않는다.
 //
 //  실측한 스트림 모양(2026-12-11):
 //   · claude `-p --output-format stream-json --verbose` — 끝 줄 `{type:"result", usage, total_cost_usd, duration_ms, duration_api_ms,
@@ -19,7 +23,11 @@
 //     빼서 «캐시 아닌 입력» 으로 맞춘다. 도구 호출은 `item.completed` 의 mcp_tool_call(server · tool · status · error) ·
 //     command_execution(exit_code · status) · file_change · web_search 다. 비용 · 왕복 수는 스트림에 없다(null).
 
-export interface ToolTally { calls: number; errors: number; result_chars: number }
+export interface ToolTally {
+  calls: number; errors: number; result_chars: number;
+  /** 오류 결과의 첫 줄 앞부분(서로 다른 것만) — 오류 글이 있을 때만 칸이 있다. 상한은 머리말. */
+  error_samples?: string[];
+}
 
 export interface RunMetrics {
   v: 1;
@@ -57,6 +65,9 @@ export interface RunMetrics {
 
 export const TOOL_NAMES_MAX = 64;
 export const OTHER_TOOLS = "(그 밖의 도구)";
+export const ERROR_SAMPLE_CHARS = 200;
+export const ERROR_SAMPLES_PER_TOOL = 2;
+export const ERROR_SAMPLES_MAX = 12;
 const NAME_MAX = 120;
 const MODEL_MAX = 80;
 
@@ -68,6 +79,23 @@ const charsOf = (v: unknown): number => {
   if (typeof v === "string") return v.length;
   try { return JSON.stringify(v).length; } catch { return 0; }
 };
+
+/** 오류 결과에서 남길 한 줄 — 비지 않은 첫 줄을 앞뒤 공백 없이 ERROR_SAMPLE_CHARS 자까지. 글이 없으면 null(빈 문자열을 남기지 않는다). */
+function errorLine(v: unknown): string | null {
+  const parts: string[] = [];
+  const take = (x: unknown): void => {
+    if (typeof x === "string") { parts.push(x); return; }
+    const o = rec(x);
+    if (o && typeof o.text === "string") parts.push(o.text);          // claude 결과 블록 {type:"text", text}
+    else if (o && typeof o.message === "string") parts.push(o.message); // codex 오류 {message}
+  };
+  if (Array.isArray(v)) v.forEach(take); else take(v);
+  for (const line of parts.join("\n").split("\n")) {
+    const t = line.trim();
+    if (t) return t.slice(0, ERROR_SAMPLE_CHARS);
+  }
+  return null;
+}
 
 function eachEvent(jsonl: string, fn: (ev: Record<string, unknown>) => void): void {
   for (const line of String(jsonl ?? "").split("\n")) {
@@ -82,16 +110,22 @@ function eachEvent(jsonl: string, fn: (ev: Record<string, unknown>) => void): vo
 
 /** 도구 이름별 집계 — 이름이 너무 많으면 넘친 것을 한 칸에 모은다(기록 크기 상한).
  *  Map 으로 모은 뒤 Object.fromEntries 로 바꾼다 — 도구 이름이 «__proto__» 같은 값이어도 평범한 칸이 된다(대입은 프로토타입을 바꾼다). */
-function tallyTools(calls: Array<{ name: string; error: boolean; chars: number }>): Pick<RunMetrics, "tool_calls" | "tool_errors" | "tools"> {
+function tallyTools(calls: Array<{ name: string; error: boolean; chars: number; sample?: string | null }>): Pick<RunMetrics, "tool_calls" | "tool_errors" | "tools"> {
   const tools = new Map<string, ToolTally>();
-  let errors = 0;
+  let errors = 0, samples = 0;
   for (const c of calls) {
     let name = (c.name || "?").slice(0, NAME_MAX);
     if (!tools.has(name) && tools.size >= TOOL_NAMES_MAX) name = OTHER_TOOLS;
     let t = tools.get(name);
     if (!t) { t = { calls: 0, errors: 0, result_chars: 0 }; tools.set(name, t); }
     t.calls++;
-    if (c.error) { t.errors++; errors++; }
+    if (c.error) {
+      t.errors++; errors++;
+      const s = c.sample;
+      if (s && samples < ERROR_SAMPLES_MAX && !(t.error_samples ?? []).includes(s) && (t.error_samples?.length ?? 0) < ERROR_SAMPLES_PER_TOOL) {
+        (t.error_samples ??= []).push(s); samples++;
+      }
+    }
     t.result_chars += Math.max(0, Math.round(c.chars));
   }
   return { tool_calls: calls.length, tool_errors: errors, tools: Object.fromEntries(tools) };
@@ -104,7 +138,7 @@ function claudeMetrics(jsonl: string, harness: string): RunMetrics | null {
   let result: Record<string, unknown> | null = null;
   const msgUsage = new Map<string, Record<string, unknown> | null>();   // 메시지 id → 마지막 usage(같은 id 가 여러 줄로 온다)
   const uses = new Map<string, string>();                               // tool_use id → 도구 이름
-  const results = new Map<string, { error: boolean; chars: number }>(); // tool_use id → 결과
+  const results = new Map<string, { error: boolean; chars: number; sample: string | null }>(); // tool_use id → 결과
   let seen = false;
   eachEvent(jsonl, (ev) => {
     const type = ev.type;
@@ -133,13 +167,16 @@ function claudeMetrics(jsonl: string, harness: string): RunMetrics | null {
     if (type === "user" && msg) {
       for (const c of Array.isArray(msg.content) ? msg.content : []) {
         const b = rec(c);
-        if (b?.type === "tool_result" && typeof b.tool_use_id === "string") results.set(b.tool_use_id, { error: b.is_error === true, chars: charsOf(b.content) });
+        if (b?.type === "tool_result" && typeof b.tool_use_id === "string") {
+          const error = b.is_error === true;
+          results.set(b.tool_use_id, { error, chars: charsOf(b.content), sample: error ? errorLine(b.content) : null });
+        }
       }
     }
   });
   if (!seen) return null;
 
-  const calls = [...uses].map(([id, name]) => ({ name, error: results.get(id)?.error === true, chars: results.get(id)?.chars ?? 0 }));
+  const calls = [...uses].map(([id, name]) => ({ name, error: results.get(id)?.error === true, chars: results.get(id)?.chars ?? 0, sample: results.get(id)?.sample ?? null }));
   const r = result as Record<string, unknown> | null;
   const u = rec(r?.usage);
   let totals: RunMetrics["totals_from"] = null;
@@ -188,7 +225,7 @@ const CODEX_TOOL_ITEMS = new Set(["mcp_tool_call", "command_execution", "file_ch
 function codexMetrics(jsonl: string, harness: string): RunMetrics | null {
   let turns = 0, seen = false;
   let input = 0, output = 0, cw = 0, cr = 0, thinking = 0, usageSeen = false;
-  const items = new Map<string, { name: string; error: boolean; chars: number }>();   // item id → 마지막 완료 상태
+  const items = new Map<string, { name: string; error: boolean; chars: number; sample: string | null }>();   // item id → 마지막 완료 상태
   eachEvent(jsonl, (ev) => {
     const type = ev.type;
     if (type === "thread.started" || type === "turn.started") { seen = true; return; }
@@ -209,12 +246,15 @@ function codexMetrics(jsonl: string, harness: string): RunMetrics | null {
     const id = typeof it.id === "string" ? it.id : `#${items.size}`;
     if (it.type === "mcp_tool_call") {
       const name = `mcp__${String(it.server ?? "?")}__${String(it.tool ?? "?")}`;
-      items.set(id, { name, error: it.status === "failed" || it.error != null, chars: charsOf(it.result ?? it.error) });
+      const error = it.status === "failed" || it.error != null;
+      items.set(id, { name, error, chars: charsOf(it.result ?? it.error), sample: error ? errorLine(it.error) : null });
     } else if (it.type === "command_execution") {
       const code = typeof it.exit_code === "number" ? it.exit_code : null;
-      items.set(id, { name: "shell", error: it.status === "failed" || (code != null && code !== 0), chars: charsOf(it.aggregated_output) });
+      const error = it.status === "failed" || (code != null && code !== 0);
+      //  셸 출력엔 자료 내용이 섞인다 — 오류여도 글은 남기지 않고 종료 코드만.
+      items.set(id, { name: "shell", error, chars: charsOf(it.aggregated_output), sample: error ? (code != null ? `exit ${code}` : "failed") : null });
     } else {
-      items.set(id, { name: it.type, error: it.status === "failed", chars: 0 });
+      items.set(id, { name: it.type, error: it.status === "failed", chars: 0, sample: null });
     }
   });
   if (!seen) return null;
@@ -249,11 +289,21 @@ export function sanitizeRunMetrics(x: unknown): RunMetrics | null {
   const m = rec(x);
   if (!m || m.v !== 1) return null;
   const tools = new Map<string, ToolTally>();
+  let samples = 0;
   for (const [k, v] of Object.entries(rec(m.tools) ?? {})) {
     if (tools.size > TOOL_NAMES_MAX) break;   // 이름 TOOL_NAMES_MAX 개 + 넘침 칸 하나까지(tallyTools 가 만드는 최대 모양)
     const t = rec(v);
     if (!t) continue;
-    tools.set(String(k).slice(0, NAME_MAX), { calls: int(t.calls) ?? 0, errors: int(t.errors) ?? 0, result_chars: int(t.result_chars) ?? 0 });
+    const tally: ToolTally = { calls: int(t.calls) ?? 0, errors: int(t.errors) ?? 0, result_chars: int(t.result_chars) ?? 0 };
+    //  오류 글 표본 — 문자열만 · 앞뒤 공백 없이 상한 자수 · 빈 것 버림 · 서로 다른 것 도구당 상한 · 판 전체 상한. 남는 게 없으면 칸을 두지 않는다.
+    const kept: string[] = [];
+    for (const x of Array.isArray(t.error_samples) ? t.error_samples : []) {
+      if (typeof x !== "string" || samples >= ERROR_SAMPLES_MAX || kept.length >= ERROR_SAMPLES_PER_TOOL) continue;
+      const s = x.trim().slice(0, ERROR_SAMPLE_CHARS);
+      if (s && !kept.includes(s)) { kept.push(s); samples++; }
+    }
+    if (kept.length) tally.error_samples = kept;
+    tools.set(String(k).slice(0, NAME_MAX), tally);
   }
   const totals = m.totals_from === "result" || m.totals_from === "messages" || m.totals_from === "turns" ? m.totals_from : null;
   const denied = int(m.denied);

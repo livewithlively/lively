@@ -1328,7 +1328,10 @@ export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o:
         + BINARY_TRIAGE_RULE,
         "② 위 기준에 걸리면 knowledge_similar 로 중복을 먼저 확인한다 — 이미 있으면 새로 만들지 말고 그 지식을 갱신한다. "
         + "갱신은 같은 name 에 mode='append'(끝에 덧붙일 조각) 또는 mode='edit'(edits=[{old, new}] — 바뀐 부분만)로 한다. "
-        + "이미 있는 지식을 mode 없이 다시 저장하는 전체 교체는 하지 않는다(증류 배치에서는 서버가 거절한다).",
+        + "이미 있는 지식을 mode 없이 다시 저장하는 전체 교체는 하지 않는다(증류 배치에서는 서버가 거절한다). "
+        //  #6110 후속 — 운영 판에서 실제로 난 우회 둘(첫 시도가 전체 교체로 거절됨 · 제목을 따로 고치느라 호출 1회 더)을 첫 시도부터 막는다.
+        + "내용이 이미 그 지식에 다 들어 있고 근거 연결만 빠졌으면 mode='append' 에 출처 한 줄(예: 출처: <자료 제목> (<날짜>))과 derived_from 만 싣는다 — 본문을 다시 보내지 않는다. "
+        + "제목도 바뀌면 같은 저장에 title 을 함께 싣는다(따로 knowledge_set_title 을 부르지 않는다).",
         "③ knowledge_save 로 저장한다(위 형식 규칙대로) — **derived_from: [이 지식이 나온 자료 id 전부]** 를 꼭 실어라. 저장과 자료↔지식 연결을 서버가 한 번에 한다"
         + "(source_link_knowledge 를 따로 부르지 마라 — 이 배치에서 derived_from 없는 저장은 거절된다)."
         //  축이 꺼진 조직에선 409 도 좁히기도 없다 — 이 문장이 남으면 증류기가 있지도 않은 거절을 피하려고

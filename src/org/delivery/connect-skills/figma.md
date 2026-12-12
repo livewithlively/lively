@@ -22,7 +22,7 @@
 1. 사람에게: «피그마에서 Settings ▸ Security ▸ Personal access tokens 로 가서 새 토큰을 만들어 주세요. 만료는 길게 잡아 주세요.» 위 허용 범위를 켜게 한다.
 2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"figma_token", scope_key:"", secret:"figd_…", meta:{ auth_header:"X-Figma-Token", token_prefix:"" } }`.
 
-4. `me_credential_verify { kind:"figma_token" }` 로 확인한다. 빠진 허용 범위가 있으면 그 이름이 돌아온다 — 그대로 전하고 새 토큰을 만든다(브라우저가 있으면 당신이).
+4. `me_credential_verify { kind:"figma_token" }` 로 확인한다(토큰이 살아 있는지만 본다 — `current_user:read` 가 빠졌을 때만 그 이름이 돌아온다). 다른 허용 범위가 빠졌으면 첫 수집이 403 으로 알려 준다 — 그대로 전하고 새 토큰을 만든다(브라우저가 있으면 당신이).
 
 ## 모을 파일
 
@@ -30,8 +30,7 @@
   - 팀 전체: 팀 id 는 피그마가 목록으로 주지 않는다. 브라우저가 있으면 당신이 `https://www.figma.com/files` 를 열어 팀 페이지 주소 `figma.com/files/team/<숫자>/…` 의 숫자를 읽는다(없으면 사람에게 그 주소를 묻는다). 팀 id 가 있으면 `org_collect_scope_options { system:"figma", team_id:"<숫자>" }` 로 그 팀 파일 목록을 보고 고를 수 있다.
   - 파일 몇 개만: 위 팀 파일 목록에서 당신이 제안하고 고르게 한다. 목록이 없을 때만 사람에게 파일 링크를 받는다.
 - 켜기: `org_figma_collect_set { enabled:true, scope:{ file_keys:"<링크 또는 키, 공백 구분>" } }` 또는 `scope:{ team_ids:"<숫자>" }`.
-  - ⚠ `_set {enabled:true}` 는 수집을 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
-- 팀이 여럿이면 첫 팀만 한 수집기로 묶인다 — 팀마다 따로 모으려면 사람에게 그 사실을 말한다.
+  - 수집기는 사람마다 하나다 — 바꾸는 것은 이 사람의 범위뿐이다.
 
 ## 확인
 

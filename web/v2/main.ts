@@ -112,7 +112,8 @@ import { refreshUnread, startNotificationBanners, startUnreadWatch } from './not
 import { startLiveSync } from './live-sync.js';   // #2041 — 배너가 뜨는 그 순간 목록도 그 순간을 본다
 import { startBrowserHost } from './browser-host.js';
 import { startVaultAutosave } from './vault-autosave.js';   // #5918 사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?»   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
-import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow } from '../lib/proj-none.js';
+import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
+import { setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
@@ -1314,21 +1315,25 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
   //  끝난 로그인 세션은 목록에 세우지 않는다(#4551 — lib/proj-none 머리말). 도는 것은 둔다(지금 로그인 중인 창이다).
   //  앱빌더의 시험 세션(«"이름" 앱 시험» — ③ 세션 위젯으로 보기)도 세우지 않는다 — 앱빌더 안에서만 산다(원준 2026-10-15 «다른 사이드바나 이런 곳에 노출하지는 말고»).
   //  수집 실행 세션(#4213 T11)도 세우지 않는다 — 서버가 러너 한 판을 돌리는 자리라 들어가 볼 것이 없다(lib/proj-none isCollectSessRow).
-  const sessions = merged.filter(listsSess);
+  const listed = merged.filter(listsSess);
+  //  (#5999) 연결 도우미 세션은 사이드바 · 목록에 세우지 않는다 — 숨은 목록(data.hidden)에 둬 세션 화면 · 가져오기 창은 찾게 한다.
+  const sessions = listed.filter((s) => !isHelperSessRow(s.raw));
+  const hidden = listed.filter((s) => isHelperSessRow(s.raw));
+  setHelperSessions(hidden.map((s) => s.id));
   //  위탁 워커가 사이드바에서 설 프로젝트를 적는다(#4551) — 소속은 안 건드린다(lib/liv-work sideProjectId 머리말).
   placeLivWork(sessions, new Set(projects.map((p) => Number(p.id))));
   applyRenamePins(sessions);   // 방금 고친 이름을 **떠 있던 응답이 되덮지 않게**(아래 renamePins)
   applyArchivePins(sessions);  // 방금 보관한 세션을 **되살리지 않게**(아래 archivePins)
   overlayTrashHolds(sessions); // 방금 휴지통으로 보낸 세션을 **떠 있던 응답이 되세우지 않게**(위 sideWrites, #3870)
   const truth = sideTruth.note({ projects: projLoadedAt > 0, lists: listsTruthSeen, sessions: sessTruthSeen, logs: logsTruthSeen, instances: instTruthSeen }, Date.now());
-  data = { projects, sessions, lists, folders, loadedAt: truth.ready ? Date.now() : 0, loadFailed: truth.failed };
+  data = { projects, sessions, hidden, lists, folders, loadedAt: truth.ready ? Date.now() : 0, loadFailed: truth.failed };
   if (!wantProj) {
     const known = new Set(projects.map((p) => p.id));
     const fresh = sessions.filter((s) => s.projectId && !known.has(s.projectId) && !projRetried.has(s.projectId)).map((s) => s.projectId as number);
     if (fresh.length) { for (const id of fresh) projRetried.add(id); await loadData({ projects: true }); }
   }
 }
-const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id);
+const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id) ?? findSessIn(data.hidden ?? [], id);
 
 /**
  * 연결 화면이 연결을 세션에 맡기는 길(#5965 — «연결은 터미널 세션이 브라우저를 조작하면서 한다»). 연결 화면(connect-hub.ts)은 세션 화면 · 웹 칸을

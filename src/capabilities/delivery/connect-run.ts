@@ -30,9 +30,31 @@ import { livInstruction, livSessionHref, markWelcomeSession, pickLivHarness } fr
 import { serialByKey } from "../../org/liv/session.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import { logger } from "../../log.js";
+import { CONNECT_HELPER_LABEL } from "../../sessions/connect-helper.js";   // #5999 — 대기 알림이 같은 이름으로 알아본다
 
-/** 가져오기 세션의 이름 — 세션 목록에서 «무엇을 하던 세션인가» 를 알아보게. */
-export const CONNECT_RUN_LABEL = "가져오기";
+/**
+ * 가져오기 세션의 이름 — 사람마다 하나인 «연결 도우미»(#5999 · 2026-12-12 상민 «연결 하나당 세션 하나씩 뜨기보다 연결 돕는 에이전트 하나»).
+ *  세션이 멈춰 새로 열어도 같은 도우미다 — 자리는 사람별 기록(liv_profile.connect_helper)에 남고, 세션 목록이 그 세션들에 «도우미» 표시를 달아
+ *  사이드바에서 뺀다(가져오기 창이 그 창이다).
+ */
+export const CONNECT_RUN_LABEL = CONNECT_HELPER_LABEL;
+/** 도우미 자리에 남기는 세션 수(지금 것 + 지난 것) — 지난 도우미 세션도 사이드바에 다시 서지 않게. */
+export const CONNECT_HELPER_KEEP = 10;
+
+/** (순수) 도우미 자리를 새 세션으로 — 지금 것을 맨 앞에, 겹치면 하나로, CONNECT_HELPER_KEEP 개까지. */
+export function nextHelperRef(
+  cur: { ids?: readonly string[] | null } | null | undefined, id: string, node: string, at: string,
+): { id: string; node: string; at: string; ids: string[] } {
+  const ids = [id, ...((cur?.ids ?? []).filter((x) => !!x && x !== id))].slice(0, CONNECT_HELPER_KEEP);
+  return { id, node, at, ids };
+}
+
+/** (순수) 세션 목록 행에 «도우미» 표시를 단다 — 이 사람의 도우미 세션(지금 것 · 지난 것)만. 단 행 수를 돌려준다. */
+export function markHelperRows<T extends { id: string }>(rows: T[], ids: ReadonlySet<string>): number {
+  let n = 0;
+  for (const r of rows) if (ids.has(r.id)) { (r as T & { helper?: string }).helper = "connect"; n++; }
+  return n;
+}
 
 /** 화면이 주는 세션 id · 노드 id 의 꼴 — 박스 세션(box-…) · 노드 세션 · 노드. 값은 넣기 통로 · 노드 판정이 다시 본다(주인 · 생사). */
 const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
@@ -132,6 +154,11 @@ export interface ConnectRunDeps {
   usable: (userId: string) => Promise<string[]>;
   /** 세션으로 띄울 수 있는 하네스. */
   launchable: () => Promise<readonly string[]>;
+  /** 연결 도우미 자리(사람별 기록 — 게이트웨이가 다시 떠도 남는다). 기억(memo)이 비었을 때 읽고, 새로 열면 적는다. */
+  helper: {
+    get: (userId: string) => Promise<{ id: string; node: string } | null>;
+    put: (userId: string, id: string, node: string) => Promise<void>;
+  };
   /** 최근에 연 가져오기 세션 기억(열쇠 = 워크스페이스 | 사람) — 그 세션이 도는 컴퓨터(nodeOf — '' 중앙)도 함께. */
   memo: { get(key: string): string | null; nodeOf(key: string): string | null; set(key: string, id: string, node?: string): void; drop(key: string): void };
   /** 워크스페이스 열쇠 — 게이트웨이 한 프로세스가 여러 워크스페이스를 받는다. */
@@ -204,6 +231,11 @@ export async function openConnectRun(
       }));
     let replaced: string | undefined;
     let remembered = d.memo.get(key);
+    //  (#5999) 기억이 비었으면(게이트웨이가 다시 떴다 · 12시간이 지났다) 도우미 자리에서 잇는다 — 사람에게 도우미는 하나다.
+    if (!remembered) {
+      const h = await d.helper.get(userId).catch((err) => { logger.warn({ err, member: userId }, "가져오기 — 도우미 자리를 못 읽음(새로 열 수 있다)"); return null; });
+      if (h?.id) { d.memo.set(key, h.id, h.node ?? ""); remembered = h.id; }
+    }
     //  기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 넣지 않는다(상민 2026-12-12). 화면이 준 이번 차례의 세션은 그대로 잇는다.
     //   자리를 모르면(목록 실패) 가르지 않는다 — 잠깐의 목록 실패로 내 컴퓨터의 세션을 버리고 중앙(로그인이 풀린 자리)에서 새로 열지 않게.
     if (remembered && remembered !== asked && !(await place()).unknown && (d.memo.nodeOf(key) ?? "") !== (await place()).nodeId) {
@@ -256,6 +288,8 @@ export async function openConnectRun(
       try { made = await d.open(user, text, harness, ""); } catch (e2) { failed(e2); }
     }
     d.memo.set(key, made!.session_id, nodeId);
+    //  도우미 자리를 새 세션으로 — 실패해도 맡기기는 끝났다(다음엔 기억에서 잇는다).
+    await d.helper.put(userId, made!.session_id, nodeId).catch((err) => logger.warn({ err, member: userId }, "가져오기 — 도우미 자리를 못 적음(비치명)"));
     return {
       ai: true, session_id: made!.session_id, href: livSessionHref(made!.session_id), created: true,
       harness: made!.harness, session: made!.session, initialPrompt: text, ...(replaced ? { replaced } : {}),
@@ -324,6 +358,18 @@ const realDeps: ConnectRunDeps = {
   launchable: async () => {
     const { HARNESSES } = await import("../../terminal/catalog.js");
     return HARNESSES.map((h) => h.key).filter((k) => k !== "shell");
+  },
+  helper: {
+    get: async (userId) => {
+      const { getLivProfile } = await import("../../org/store.js");
+      const r = (await getLivProfile(userId))?.connect_helper;
+      return r && typeof r.id === "string" && r.id ? { id: r.id, node: typeof r.node === "string" ? r.node : "" } : null;
+    },
+    put: async (userId, id, node) => {
+      const { getLivProfile, setConnectHelper } = await import("../../org/store.js");
+      const cur = (await getLivProfile(userId))?.connect_helper ?? null;
+      await setConnectHelper(userId, nextHelperRef(cur, id, node, new Date().toISOString()));
+    },
   },
   memo,
   tenant: () => String(currentTenant()?.id ?? ""),

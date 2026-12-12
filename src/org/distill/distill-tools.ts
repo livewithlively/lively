@@ -69,6 +69,19 @@ export function distillHarnessArgs(harness: unknown): string[] {
   return harness === "claude" ? ["--disallowedTools", DISTILL_CLAUDE_DENY.join(",")] : [];
 }
 
+/**
+ * #6110 후속 — 증류 판에 여는 도구는 상시 로드(anthropic/alwaysLoad)로 싣는다. base(조직의 상시 로드 설정)는 바꾸지 않고 새 Map 을 준다.
+ *  왜: 상한(①)을 건 뒤 운영 판을 보니 도구를 쓴 판마다 ToolSearch(불러오기)를 한 번 먼저 불렀다(5건 중 5건 · 그 전엔 7건 중 4건) —
+ *   «이미 반영된 자료 → 넘김» 판의 왕복이 3 → 4. 도구가 14개뿐이라 전부 처음부터 실어도 앞부분이 크게 늘지 않고, 불러온 도구 설명이
+ *   판마다 새로 쓰이던(캐시 쓰기) 몫이 판들이 함께 읽는 앞부분으로 옮겨 간다. 효과는 재서 확인한다(시험 — 나빠지면 이 줄만 되돌린다).
+ *  조직이 어떤 도구를 «상시 로드 끔»으로 둬도 증류 판에서는 켠다 — 그 설정은 사람 세션의 맥락 예산을 위한 것이다.
+ */
+export function distillAlwaysLoad(base: ReadonlyMap<string, boolean> | undefined, ceiling: readonly string[]): Map<string, boolean> {
+  const m = new Map(base ?? []);
+  for (const name of ceiling) m.set(name, true);
+  return m;
+}
+
 /** 두 상한을 합친다 — 둘 다 있으면 겹치는 것만(더 좁은 쪽), 하나만 있으면 그것, 없으면 null(상한 없음). */
 export function mergeCeilings(a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): readonly string[] | null {
   if (a == null) return b ?? null;

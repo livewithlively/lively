@@ -376,11 +376,107 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   const t = tiles.find((x) => x.key === it.key);
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
-  return !!t && (t.linked === true || t.tone === 'on');
+  if (!t) return false;
+  //  «반쯤 됨»(범위 정하기 · 다시 로그인 · 멈춘 수집 — connect-routes-view)은 곧바로 끝이 아니다 — AI 가 범위를 정하고 첫 수집을 켤 때까지
+  //   창은 «범위 정하기 → 첫 수집» 을 보여 준다(#5999 · 2026-12-12 상민: 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴고, 누르면 이미 AI 가
+  //   정한 뒤라 «리니어 연결됨» 만 떴다). 다만 그대로 오래 남으면(halfOk — 부르는 쪽이 HALF_GRACE_MS 로 잰다) 끝으로 친다: AI 가 범위를
+  //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
+  if (t.tone === 'half') return halfOk && t.linked === true;
+  return t.linked === true || t.tone === 'on';
+}
+
+// ── 도우미의 말(#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메시지가 있으면 그거 보여주고 필요시 사용자가 말걸고») ──
+//  가져오기 창은 도우미 세션의 대화 전체를 보이지 않는다(특히 Codex 는 너무 지저분하다) — 도우미가 사람에게 한 말 하나와 «지금 사람을
+//  기다리나» 만 본다. 대화 기록 문(/api/ui/terminal/sessions/:id/transcript)은 하네스와 상관없이 공통 대화 줄(ChatLine)을 준다.
+
+/** 도우미의 말 — text: 마지막으로 사람에게 한 말 · at: 그 시각 · waiting: 그 말로 턴을 끝내고 사람을 기다린다. */
+export interface HelperNote { text: string; at: string; waiting: boolean }
+/** 창에 보이는 도우미 말의 최대 길이(넘으면 자르고 «…»). */
+export const HELPER_NOTE_MAX = 400;
+/** 말로 끝난 줄 뒤에 이만큼 아무것도 안 오면 턴이 끝난 것으로 본다(턴 끝 표식이 없는 하네스 · 표식이 늦게 붙는 때). */
+export const HELPER_IDLE_MS = 15_000;
+type NoteLine = { type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
+
+/** (순수) 도우미 말을 창에 맞게 — 굵게 표시(**)를 걷고, 빈 줄을 줄이고, HELPER_NOTE_MAX 에서 자른다. */
+export function trimHelperNote(text: string): string {
+  const t = String(text ?? '').replace(/\*\*/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > HELPER_NOTE_MAX ? t.slice(0, HELPER_NOTE_MAX - 1).trimEnd() + '…' : t;
+}
+
+/**
+ * (순수) 대화 줄에서 도우미의 말 — 사람에게 한 마지막 말(부가지 · 주입 줄은 빼고 · sinceMs 이전 말은 빼고)과 지금 사람을 기다리나.
+ *  기다린다 = 그 말 뒤에 턴 끝 표식(system turn_duration)이 왔다 · 또는 말로 끝난 뒤 HELPER_IDLE_MS 동안 아무것도 안 왔다.
+ *  도구를 부르는 중(tool_use · tool_result)이거나 사람이 방금 말했으면 기다리지 않는다(일하는 중).
+ */
+export function helperNoteOf(lines: ReadonlyArray<NoteLine>, sinceMs = 0, nowMs = Date.now()): HelperNote | null {
+  let note: HelperNote | null = null;
+  let last: 'text' | 'tool' | 'end' | 'user' | null = null;
+  let lastAt = 0;
+  for (const l of lines) {
+    if (!l || l.isSidechain === true) continue;
+    const at = Date.parse(String(l.timestamp ?? '')) || 0;
+    if (l.type === 'assistant') {
+      const blocks = Array.isArray(l.message?.content) ? (l.message!.content as Array<{ type?: unknown; text?: unknown }>) : [];
+      const text = blocks.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => String(b.text)).join('\n').trim();
+      const tool = blocks.some((b) => b && b.type === 'tool_use');
+      if (text && at >= sinceMs) note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+      if (tool) { last = 'tool'; lastAt = at; } else if (text) { last = 'text'; lastAt = at; }
+    } else if (l.type === 'user') {
+      if (l.isMeta === true) continue;
+      last = 'user'; lastAt = at;
+    } else if (l.type === 'system' && l.subtype === 'turn_duration') {
+      if (last === 'text') last = 'end';
+    }
+  }
+  if (!note) return null;
+  note.waiting = last === 'end' || (last === 'text' && nowMs - lastAt >= HELPER_IDLE_MS);
+  return note;
+}
+
+/**
+ * 도우미 말을 읽는 이어 읽기 자리 — 처음 한 번만 꼬리(NOTE_TAIL_BYTES)를 읽고, 다음부터는 서버가 줄 경계에 맞춰 준 끝(X-Log-To)부터
+ *  새로 쌓인 줄만 받는다(대화 화면 web/session-chat.ts 와 같은 규칙 — 6초마다 꼬리 전체를 다시 읽지 않게).
+ *  uuid — 대화 파일 · to — 다음에 읽을 바이트(-1 = 아직 꼬리를 안 읽었다) · lines — 최근 줄(최대 NOTE_KEEP_LINES).
+ */
+export interface NoteFeed { uuid: string; to: number; lines: unknown[] }
+/** 처음 한 번 읽는 꼬리(바이트) — 마지막 말이 큰 도구 결과 뒤에 있어도 잡히게. */
+export const NOTE_TAIL_BYTES = 256 * 1024;
+/** 이어 읽은 줄 중 들고 있는 수. */
+export const NOTE_KEEP_LINES = 400;
+export const noteFeedEmpty = (): NoteFeed => ({ uuid: '', to: -1, lines: [] });
+
+/** (순수) 다음에 청할 구간 — 아직 꼬리를 안 읽었으면 꼬리, 아니면 받은 끝부터. */
+export function noteFeedQuery(f: NoteFeed): string {
+  return f.to >= 0 ? `from=${f.to}` : `tail=${NOTE_TAIL_BYTES}`;
+}
+
+/**
+ * (순수) 받은 창을 잇는다. 대화 파일이 갈렸거나(uuid 가 바뀜) 줄었으면 버리고 처음부터(reset — 다음 판이 꼬리를 읽는다).
+ *  꼬리 읽기(to<0)는 갈아 끼우고 이어 읽기는 덧붙인다. 끝(to)을 못 받았으면 꼬리 읽기로 남는다(다음 판이 덧붙여 겹치지 않게).
+ */
+export function noteFeedNext(
+  f: NoteFeed, c: { text: string; to: number; bytes: number; uuid: string },
+): { feed: NoteFeed; reset: boolean } {
+  if (f.to >= 0 && ((!!c.uuid && !!f.uuid && c.uuid !== f.uuid) || (Number.isFinite(c.bytes) && c.bytes < f.to))) {
+    return { feed: noteFeedEmpty(), reset: true };
+  }
+  const fresh = String(c.text ?? '').split('\n')
+    .map((x) => { if (!x.trim()) return null; try { return JSON.parse(x) as unknown; } catch (_) { return null; } })
+    .filter((x) => x !== null);
+  const lines = (f.to >= 0 ? f.lines.concat(fresh) : fresh).slice(-NOTE_KEEP_LINES);
+  const to = Number.isFinite(c.to) && c.to >= 0 ? c.to : -1;
+  return { feed: { uuid: c.uuid || f.uuid, to, lines }, reset: false };
+}
+
+/** 연결됐지만 «반쯤 됨» 인 칸에 AI 가 범위를 정할 시간 — 넘으면 끝으로 친다(planItemDone 의 halfOk). */
+export const HALF_GRACE_MS = 180_000;
+/** (순수) «반쯤 됨» 을 처음 본 때부터 유예가 지났나. 처음 본 때가 없으면 아직이다. 경계(정확히 유예)는 지난 것이다. */
+export function halfGraceOver(since: number | null | undefined, now: number): boolean {
+  return typeof since === 'number' && now - since >= HALF_GRACE_MS;
 }
 
 /**

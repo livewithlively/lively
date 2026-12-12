@@ -52,6 +52,8 @@ export function violatesR4(src) {
 /**
  * R5 — 사용자 머신에서 실행되는 kit 제품 코드의 외부 CLI·네트워크·스케줄러 primitive는
  * HostEffects 포트 또는 부트스트랩/단독 플러그인의 동등한 인라인 경계를 가져야 한다.
+ *  ⓘ 인라인 경계의 샌드박스 예외(LIVELY_HOST_EFFECTS_TEST_MODE=sandbox)는 **밖에 흔적을 남기지 않는 것**만 둔다 — 어댑터의 node 자식 ·
+ *   nested-run.mjs 의 `/bin/ps`(프로세스 계보 읽기 — 리눅스의 /proc 읽기와 같은 일, #6123). 이 판정은 문자열만 보므로 예외의 타당성은 리뷰가 본다.
  */
 export function violatesR5(src) {
   const code = String(src).replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");

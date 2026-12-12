@@ -35,8 +35,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { HttpError } from "../../http-error.js";
 import {
-  CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, nodeHarnessFor, openConnectRun, stoppedOrGone, welcomeRebindOf,
-  type ConnectRunDeps, type PlaceNode,
+  CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, markHelperRows, nextHelperRef, nodeHarnessFor, openConnectRun,
+  stoppedOrGone, welcomeRebindOf, type ConnectRunDeps, type PlaceNode,
 } from "./connect-run.js";
 import { LIV_JOBS } from "./liv-chat.js";
 
@@ -56,8 +56,9 @@ function fake(o: {
   alive?: string[]; fails?: Record<string, () => unknown>; usable?: string[]; launchable?: string[];
   openThrows?: unknown; tenant?: string; memo?: ConnectRunDeps["memo"]; openDelayMs?: number;
   nodes?: PlaceNode[]; nodesThrow?: boolean; openThrowsOn?: Record<string, () => unknown>;
+  helper?: { id: string; node: string } | null; helperThrows?: boolean;
 } = {}) {
-  const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string; nodeId: string }>, usable: 0, nodes: 0 };
+  const log = { deliver: [] as Array<{ sid: string; text: string }>, open: [] as Array<{ text: string; harness: string; nodeId: string }>, usable: 0, nodes: 0, helperGet: 0, helperPut: [] as Array<{ id: string; node: string }> };
   const alive = new Set(o.alive ?? []);
   let n = 0;
   const deps: ConnectRunDeps = {
@@ -80,6 +81,10 @@ function fake(o: {
     },
     usable: async () => { log.usable++; return o.usable ?? ["claude"]; },
     nodes: async () => { log.nodes++; if (o.nodesThrow) throw new Error("노드 목록 DB 오류"); return o.nodes ?? []; },
+    helper: {
+      get: async () => { log.helperGet++; if (o.helperThrows) throw new Error("기록 DB 오류"); return o.helper ?? null; },
+      put: async (_u, id, node) => { log.helperPut.push({ id, node }); },
+    },
     launchable: async () => o.launchable ?? ["claude", "codex"],
     memo: o.memo ?? connectRunMemo(),
     tenant: () => o.tenant ?? "t1",
@@ -259,7 +264,7 @@ await t("C16 ★ 리브 좌표를 쓰지 않는다 — 배선은 recordAsLiv:fal
   const sess = readFileSync(new URL("../../../src/org/liv/session.ts", import.meta.url), "utf8");
   const open = sess.slice(sess.indexOf("export async function openLivSession"), sess.indexOf("export function serialByKey"));
   assert.match(open, /if \(o\.recordAsLiv !== false\) \{\s*const \{ setLivSession \}/, "recordAsLiv:false 여도 좌표를 적는다");
-  assert.equal(CONNECT_RUN_LABEL, "가져오기");
+  assert.equal(CONNECT_RUN_LABEL, "연결 도우미");
 });
 
 await t("C17 ★ 처음 설정 2턴 묶음 — 묶인 세션이 갈음됐으면 새 세션으로 옮긴다 · 다른 세션 · 2턴 뒤 · connect 밖 · 같은 id 는 그대로", () => {
@@ -465,6 +470,78 @@ await t("C35 컴퓨터 목록을 못 읽으면 기억한 세션(내 컴퓨터)�
   const r = await openConnectRun(user, { text: "다음 앱" }, deps);
   assert.ok(r.ai && !r.created && r.session_id === "box-u1-mac", "목록 실패로 내 컴퓨터의 세션을 버렸다");
   assert.deepEqual([log.deliver.length, log.open.length], [1, 0]);
+});
+
+// ── 연결 도우미(#5999 · 2026-12-12 상민 «연결 하나당 세션 하나씩 뜨기보다 연결 돕는 에이전트 하나») ──
+//   D1 ★ 기억이 비었으면(게이트웨이가 다시 떴다) 도우미 자리에서 잇는다 — 새로 열지 않는다
+//   D2 ★ 새로 열면 도우미 자리를 그 세션 · 그 컴퓨터로 적는다
+//   D3 도우미 자리를 못 읽어도 막지 않는다(새로 연다)
+//   D4 기억이 있으면 도우미 자리를 읽지 않는다(기록 DB 왕복 0)
+//   D5 도우미 자리 갈기 — 지금 것을 맨 앞 · 겹치면 하나 · KEEP 개까지 · 비거나 없는 앞 자리
+//   D6 목록 행 표시 — 도우미 id 만 helper:"connect" · 센 수
+//   D7 배선 — 세션 목록이 보는 사람의 도우미 자리로 표시를 단다(소스)
+await t("D1 ★ 기억이 비었으면(게이트웨이가 다시 떴다) 도우미 자리에서 잇는다 — 새로 열지 않는다", async () => {
+  const { deps, log } = fake({ alive: ["box-u1-helper"], helper: { id: "box-u1-helper", node: "" } });
+  const r = await openConnectRun(user, { text: "노션 연결해 줘" }, deps);
+  assert.ok(r.ai && !r.created && r.session_id === "box-u1-helper", "★ 도우미가 있는데 새 세션을 열었다(사이드바에 세션이 또 선다)");
+  assert.deepEqual([log.deliver.length, log.open.length, log.helperGet], [1, 0, 1]);
+});
+
+await t("D2 ★ 새로 열면 도우미 자리를 그 세션 · 그 컴퓨터로 적는다(멈춘 도우미를 갈음할 때도)", async () => {
+  const a = fake({ nodes: [N("mac")] });
+  const r = await openConnectRun(user, { text: "x" }, a.deps);
+  assert.ok(r.ai && r.created);
+  assert.deepEqual(a.log.helperPut, [{ id: r.ai ? r.session_id : "", node: "mac" }], "★ 새 도우미를 자리에 적지 않았다");
+  const b = fake({ fails: { "box-u1-old": STOPPED }, helper: { id: "box-u1-old", node: "" } });
+  const r2 = await openConnectRun(user, { text: "x" }, b.deps);
+  assert.ok(r2.ai && r2.created && r2.replaced === "box-u1-old");
+  assert.deepEqual(b.log.helperPut.map((x) => x.id), [r2.ai ? r2.session_id : ""], "멈춘 도우미를 갈음했는데 자리를 안 바꿨다");
+});
+
+await t("D3 도우미 자리를 못 읽어도 막지 않는다 — 새로 연다", async () => {
+  const { deps, log } = fake({ helperThrows: true });
+  const r = await openConnectRun(user, { text: "x" }, deps);
+  assert.ok(r.ai && r.created);
+  assert.equal(log.open.length, 1);
+});
+
+await t("D4 기억이 있으면 도우미 자리를 읽지 않는다(기록 DB 왕복 0)", async () => {
+  const memo = connectRunMemo();
+  memo.set("t1|u1", "box-u1-mem", "");
+  const { deps, log } = fake({ alive: ["box-u1-mem"], memo, helper: { id: "box-u1-other", node: "" } });
+  const r = await openConnectRun(user, { text: "x" }, deps);
+  assert.ok(r.ai && r.session_id === "box-u1-mem");
+  assert.equal(log.helperGet, 0, "기억이 있는데 기록 DB 를 읽었다");
+});
+
+await t("D5 도우미 자리 갈기 — 지금 것을 맨 앞 · 겹치면 하나 · KEEP 개까지 · 앞 자리가 없거나 비어도", () => {
+  assert.equal(CONNECT_HELPER_KEEP, 10);
+  assert.deepEqual(nextHelperRef(null, "a", "mac", "T"), { id: "a", node: "mac", at: "T", ids: ["a"] });
+  assert.deepEqual(nextHelperRef({ ids: ["b", "a", "c"] }, "a", "", "T").ids, ["a", "b", "c"], "★ 겹치는 id 를 두 번 적었다");
+  const many = Array.from({ length: 12 }, (_, i) => `s${i}`);
+  const r = nextHelperRef({ ids: many }, "new", "", "T");
+  assert.equal(r.ids.length, 10, "KEEP 개를 넘겨 적었다");
+  assert.deepEqual([r.ids[0], r.ids[9]], ["new", "s8"]);
+  assert.deepEqual(nextHelperRef({ ids: ["", "x"] }, "y", "", "T").ids, ["y", "x"], "빈 id 를 남겼다");
+});
+
+await t("D6 목록 행 표시 — 도우미 id 만 helper:\"connect\" · 센 수", () => {
+  const rows: Array<{ id: string; helper?: string }> = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.equal(markHelperRows(rows, new Set(["b", "z"])), 1);
+  assert.deepEqual(rows.map((r) => r.helper ?? null), [null, "connect", null]);
+});
+
+await t("D7 배선 — 세션 목록이 보는 사람의 도우미 자리(지금 것 · 지난 것)로 표시를 단다 · 실제 의존이 기록을 읽고 적는다", () => {
+  const routes = readFileSync(new URL("../../../src/terminal/routes.ts", import.meta.url), "utf8");
+  assert.match(routes, /const ref = \(await getLivProfile\(idOf\(userOf\(req\)\)\)\)\?\.connect_helper;/, "세션 목록이 도우미 자리를 안 읽는다");
+  assert.match(routes, /if \(ids\.size\) markHelperRows\(merged, ids\);/, "세션 목록이 도우미 표시를 안 단다");
+  const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
+  assert.match(run, /await setConnectHelper\(userId, nextHelperRef\(cur, id, node, new Date\(\)\.toISOString\(\)\)\);/, "새 도우미를 기록에 안 적는다");
+  const label = readFileSync(new URL("../../../src/sessions/connect-helper.ts", import.meta.url), "utf8");
+  assert.match(label, /export const CONNECT_HELPER_LABEL = "연결 도우미";/, "대기 알림이 알아보는 이름이 가져오기 세션 이름과 다르다");
+  assert.match(run, /export const CONNECT_RUN_LABEL = CONNECT_HELPER_LABEL;/, "가져오기 세션 이름이 대기 알림과 같은 상수가 아니다");
+  const members = readFileSync(new URL("../../../src/org/store/members.ts", import.meta.url), "utf8");
+  assert.match(members, /WORKSPACE_SCOPED_KEYS = \[[^\]]*"connect_helper"[^\]]*\]/, "도우미 자리가 워크스페이스 층이 아니다(다른 워크스페이스의 세션을 가리킨다)");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

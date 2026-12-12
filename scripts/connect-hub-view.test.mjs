@@ -383,11 +383,13 @@ t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니
   assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);
   assert.equal(f({ routes: null }), false); assert.equal(f(null), false); assert.equal(f(undefined), false); assert.equal(f({}), false);
 });
-t("LK4 ★ 실서비스 버그 — 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음)가 되면 그 칸은 끝이고, 줄에 «연결 중» 을 달지 않는다", () => {
+t("LK4 ★ 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음) — 곧바로 끝이 아니다(AI 가 범위를 정할 시간) · 유예가 지나면 끝 · 줄에 «연결 중» 을 영영 달지 않는다", () => {
   const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "슬랙", bucket: "half", word: "연결됨 — 무엇을 모을지만 정하면 돼요", linked: true }] }));
   const slack = g.apps[0];
   assert.equal(slack.linked, true, "set_scope 가 연결로 안 잡힌다");
-  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), true, "★ 연결이 끝났는데 차례가 안 넘어간다");
+  //  (#5999 2026-12-12 상민) 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴다 — AI 는 그 사이 범위를 정하고 있었다.
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), false, "★ 범위를 정하기도 전에 끝으로 쳐 창이 닫힌다");
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null, true), true, "★ 유예가 지났는데 차례가 안 넘어간다(줄이 «연결 중» 으로 영영 돈다)");
   const b = board([P("app:slack"), P("app:notion")], [], [], "app:slack");
   assert.deepEqual(need().planFaces(b.steps, g.apps), { "app:notion": "next" }, "★ 연결된 줄에 «연결 중» 이 남는다");
   assert.equal(need().tileFace(slack, { run: "doing", picked: false }).state, "fix", "★ 연결됐으면 칸은 자기 상태(손볼 것)를 말한다 — 차례 얼굴이 아니다");
@@ -507,6 +509,86 @@ t("SY ★ 넣을 말 — 승인 칸은 «자료 정리 승인» 을 그대로 �
   assert.ok(need().connectSaySeat("ChatGPT").includes("자료 정리 승인"));
   assert.equal(need().planSay({ kind: "seat", label: "Claude" }), SEAT);
   assert.equal(need().planSay({ kind: "app", label: "슬랙" }), need().connectSay("슬랙"));
+});
+t("HN ★ 도우미의 말 — 사람에게 한 마지막 말 · 부가지 · 주입 · 이전 말은 빼고 · 턴 끝 표식이나 말 뒤 조용함이면 기다림 · 도구 중 · 사람 말 뒤면 일하는 중", () => {
+  const A = (at, text, o = {}) => ({ type: "assistant", timestamp: at, message: { role: "assistant", content: [...(text ? [{ type: "text", text }] : []), ...(o.tool ? [{ type: "tool_use", id: "t", name: "x", input: {} }] : [])] }, ...(o.side ? { isSidechain: true } : {}) });
+  const U = (at, o = {}) => ({ type: "user", timestamp: at, message: { role: "user", content: o.text ?? [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }, ...(o.meta ? { isMeta: true } : {}) });
+  const END = (at) => ({ type: "system", subtype: "turn_duration", timestamp: at });
+  const T = (s) => `2026-12-12T05:00:${String(s).padStart(2, "0")}Z`;
+  const ms = (s) => Date.parse(T(s));
+  const f = need().helperNoteOf;
+  assert.equal(f([], 0, ms(59)), null, "말이 없는데 말을 지어낸다");
+  //  로그인 부탁 뒤 멈춘 판(리니어 실측) — 말로 끝나고 턴 끝 표식이 왔다 → 기다림
+  const ended = f([A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))], 0, ms(5));
+  assert.deepEqual(ended, { text: "리니어에 로그인만 해 주세요.", at: T(3), waiting: true }, "★ 말로 턴을 끝냈는데 기다린다고 안 한다");
+  //  도구를 부르는 중 — 같은 줄의 말은 보이되 기다림은 아니다
+  assert.equal(f([A(T(1), "상태부터 볼게요.", { tool: true })], 0, ms(59)).waiting, false, "★ 도구를 부르는 중인데 사람을 기다린다고 한다");
+  assert.equal(f([A(T(1), "볼게요.", { tool: true }), U(T(2))], 0, ms(59)).waiting, false, "도구 응답 뒤(다음 걸음 전)인데 기다린다고 한다");
+  //  말로 끝났지만 표식이 아직 — 조용함이 HELPER_IDLE_MS 를 넘으면 기다림 · 1ms 모자라면 아직
+  const I = need().HELPER_IDLE_MS;
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], 0, ms(1) + I).waiting, true, "조용함이 다 지났는데 기다린다고 안 한다");
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], 0, ms(1) + I - 1).waiting, false, "조용함 전에 기다린다고 한다");
+  //  사람이 방금 말했다 — AI 차례(일하는 중)
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), U(T(3), { text: "그 계정이요" })], 0, ms(59)).waiting, false, "★ 사람이 답했는데 아직 사람을 기다린다고 한다");
+  //  부가지(서브에이전트) · 주입 줄은 말로 치지 않는다 · sinceMs 이전 말은 버린다
+  assert.equal(f([A(T(1), "부가지 말", { side: true })], 0, ms(59)), null, "부가지 말을 도우미 말로 보인다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { meta: true, text: "주입" })], 0, ms(59)).text, "본말", "주입 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "지난 차례 말"), END(T(2))], ms(10), ms(59)), null, "★ 이번 차례 전의 말을 보인다");
+  //  자르기 — 굵게(**) 걷기 · 빈 줄 줄이기 · 최대 길이에서 «…»
+  const M = need().HELPER_NOTE_MAX;
+  assert.equal(need().trimHelperNote("**로그인**만 해 주세요\n\n\n\n끝"), "로그인만 해 주세요\n\n끝");
+  const long = need().trimHelperNote("가".repeat(M + 50));
+  assert.equal(long.length, M); assert.ok(long.endsWith("…"));
+  assert.equal(need().trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
+});
+t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받은 끝부터 · 빈 판은 그대로 · 대화 파일이 갈리거나 줄면 처음부터 · 끝을 못 받으면 꼬리로 남아 겹치지 않는다 · 들고 있는 줄 상한", () => {
+  const V = need();
+  const L = (n) => JSON.stringify({ type: "assistant", timestamp: "2026-12-12T05:00:00Z", message: { content: [{ type: "text", text: `말${n}` }] } });
+  const texts = (f) => f.lines.map((x) => x.message.content[0].text);
+  let f = V.noteFeedEmpty();
+  assert.equal(V.noteFeedQuery(f), `tail=${V.NOTE_TAIL_BYTES}`, "처음 읽기가 꼬리가 아니다");
+  assert.equal(V.NOTE_TAIL_BYTES, 262144);
+  //  HF1 꼬리 읽기 — 줄을 들이고 끝 · 파일을 적는다(빈 줄 · 깨진 줄은 버린다)
+  let r = V.noteFeedNext(f, { text: L(1) + "\n\n{깨짐\n" + L(2) + "\n", to: 100, bytes: 100, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.uuid, texts(r.feed)], [false, 100, "c1", ["말1", "말2"]]);
+  f = r.feed;
+  assert.equal(V.noteFeedQuery(f), "from=100", "★ 다음 판이 받은 끝부터가 아니다(꼬리 전체를 다시 읽는다)");
+  //  HF2 이어 읽기 — 덧붙이고 끝이 나아간다
+  r = V.noteFeedNext(f, { text: L(3) + "\n", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.feed.to, texts(r.feed)], [150, ["말1", "말2", "말3"]]);
+  f = r.feed;
+  //  HF3 빈 판(새 줄 없음 · 파일 크기 = 받은 끝) — 그대로, 처음부터 다시 읽지 않는다
+  r = V.noteFeedNext(f, { text: "", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, texts(r.feed)], [false, 150, ["말1", "말2", "말3"]], "★ 새 줄이 없는데 처음부터 다시 읽는다");
+  //  HF4 대화 파일이 갈렸다(압축 · 새 대화) — 버리고 처음부터. 새 파일이 더 커도(크기로는 못 가른다) uuid 로 가른다
+  r = V.noteFeedNext(f, { text: L(9) + "\n", to: 500, bytes: 500, uuid: "c2" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.lines.length], [true, -1, 0], "★ 다른 대화 파일의 줄을 이어 붙였다");
+  //  HF5 파일이 줄었다(같은 uuid) — 처음부터 · 같은 크기는 아님(HF3)
+  r = V.noteFeedNext(f, { text: "", to: 149, bytes: 149, uuid: "c1" });
+  assert.equal(r.reset, true, "파일이 줄었는데 이어 읽는다");
+  //  HF6 끝을 못 받았다(헤더 없음) — 꼬리 읽기로 남고, 다음 꼬리 판은 갈아 끼운다(겹치지 않는다)
+  r = V.noteFeedNext(V.noteFeedEmpty(), { text: L(1) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.equal(r.feed.to, -1);
+  assert.equal(V.noteFeedQuery(r.feed), `tail=${V.NOTE_TAIL_BYTES}`);
+  r = V.noteFeedNext(r.feed, { text: L(1) + "\n" + L(2) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.deepEqual(texts(r.feed), ["말1", "말2"], "★ 꼬리를 다시 읽고 덧붙여 같은 말이 두 번 들어갔다");
+  //  HF7 상한 — 정확히 NOTE_KEEP_LINES 개는 다 들고, 하나 넘으면 가장 오래된 것을 버린다
+  const K = V.NOTE_KEEP_LINES;
+  const many = (n) => Array.from({ length: n }, (_, i) => L(i)).join("\n");
+  assert.equal(V.noteFeedNext(V.noteFeedEmpty(), { text: many(K), to: 1, bytes: 1, uuid: "c" }).feed.lines.length, K);
+  const over = V.noteFeedNext(V.noteFeedEmpty(), { text: many(K + 1), to: 1, bytes: 1, uuid: "c" }).feed;
+  assert.deepEqual([over.lines.length, texts(over)[0]], [K, "말1"], "상한을 넘겨 들거나 새 줄을 버렸다");
+});
+t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
+  const G = need().HALF_GRACE_MS;
+  assert.equal(G, 180000, "유예가 3분이 아니다");
+  assert.equal(need().halfGraceOver(undefined, 1e6), false);
+  assert.equal(need().halfGraceOver(null, 1e6), false);
+  assert.equal(need().halfGraceOver(1000, 1000 + G - 1), false, "★ 유예 전에 끝으로 친다");
+  assert.equal(need().halfGraceOver(1000, 1000 + G), true, "★ 정확히 유예가 지났는데 아직이라 한다");
+  assert.equal(need().halfGraceOver(5000, 1000), false);
+  //  반쯤 됨인데 연결이 아니면(linked 거짓 — 다시 로그인만 남은 옛 연결 등) 유예가 지나도 끝이 아니다.
+  assert.equal(need().planItemDone(P("app:x"), [{ key: "app:x", tone: "half", linked: false }], null, true), false);
 });
 t("SD 칸이 끝났나 — 승인: 저장됨 또는 요구 안 함 · 앱: 연결됨(linked · on) · 줄이 없으면 아직", () => {
   const seat = P("seat:claude", "seat", "Claude", "claude");

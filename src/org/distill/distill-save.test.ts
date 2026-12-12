@@ -89,3 +89,11 @@ test("E10 — 객체가 아닌 응답은 그대로", () => {
   const arr = [1];
   assert.equal(slimDistillSaveResponse(arr), arr);
 });
+
+test("A4(#6110 후속) — 거절 문장이 근거만 잇는 길(append 출처 한 줄 + derived_from)과 제목(같은 저장 · 제목만이면 set_title)을 알려 준다 · 기존 안내는 그대로", () => {
+  const m = distillReplaceRefusal({ name: "k", version: 3, lines: 120 });
+  const one = (words: string[]): boolean => m.split(/(?<=[.。])\s+/).some((x) => words.every((w) => x.includes(w)));
+  assert.ok(one(["mode='append'", "출처 한 줄", "derived_from"]), "근거만 잇는 길");
+  assert.ok(one(["title", "knowledge_set_title"]), "제목");
+  for (const w of ["판 3", "120줄", "mode='append'", "mode='edit'", "derived_from", "다른 name"]) assert.ok(m.includes(w), w);
+});
