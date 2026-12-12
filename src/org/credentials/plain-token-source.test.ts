@@ -25,7 +25,7 @@ await t("org → gateway 소유", async () => {
 await t("그 사람 토큰이 없으면 토큰 없이 warning — 문장에 앱 이름과 저장 화면이 들어간다", async () => {
   const r = await resolvePlainTokenSource("member:yoon", vault([{ owner: "member:jang", token: "pk_jang" }]), S);
   assert.equal(r?.token, undefined);
-  assert.match(String(r?.warning), /ClickUp/); assert.match(String(r?.warning), /외부 앱 연결/);
+  assert.match(String(r?.warning), /ClickUp/); assert.match(String(r?.warning), /가져오기/);
 });
 await t("복호화 실패(null) → warning(옛 값으로 조용히 계속 긁지 않는다)", async () => {
   const r = await resolvePlainTokenSource("member:yoon", vault([{ owner: "member:yoon", token: null }]), S);

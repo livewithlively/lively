@@ -24,6 +24,7 @@ import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { isIdLabel, sessNameFace } from './lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(사이드바 행과 같은 것)
 import { livWorkWhy, taskMarkOf } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
+import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
@@ -98,10 +99,11 @@ export interface SessionChatTarget {
   logId?: string | null; logNode?: string | null;   // 중앙 기록 좌표(대화 uuid) — 라이브 행에 접힌 기록
 }
 export interface SessionChatHandle {
-  /** 이 화면(터미널 프레임 포함)이 붙어 있는 **세션 id** — 마운트 시점에 고정된다.
+  /** 이 화면(터미널 프레임 포함)이 붙어 있는 **세션 id** — 마운트 때 정해진다.
    *  겉(주소·탭 제목)과 속(프레임)이 어긋난 상태에서 목록 갱신이 남의 세션 정보를 상단바에 덧칠하지 않도록,
-   *  update 를 부르는 쪽이 이 값으로 대상을 확인한다(v2/main.ts). */
-  id: string;
+   *  update 를 부르는 쪽이 이 값으로 대상을 확인한다(v2/main.ts).
+   *  #6165 — 되살리기가 새 id 를 만들고 이 화면이 그 자리에서 이어 가면(onRekeyed) 그때 한 번 그 id 로 바뀐다 — 겉도 같은 때 바뀐다. */
+  readonly id: string;
   update(t: SessionChatTarget): void;
   /** #4996 지금 이 화면으로 터미널을 보고 있나 — 열람 도장이 싣는다(다른 사람이 들어올 때 대화창으로 비켜 설지의 재료).
    *  숨겨 붙인 액자(#4794)·아직 안 붙인 액자는 «대화» 다(사람이 보고 있는 것이 대화창이다). */
@@ -245,6 +247,11 @@ export interface SessionChatOpts {
    *  ⚠ 미지정이면 이 화면이 전역 주소를 바꾼다. 셸 안에서는 그게 곧 **활성 탭의 주소**라, 숨은 탭에서 일어난
    *   복원이 지금 보고 있는 탭을 남의 새 세션으로 끌고 갔다. 셸(v2/main.ts)은 이 콜백으로 **그 탭만** 옮긴다. */
   onResumed?: (newId: string) => void;
+  /** #6165 — 되살리기가 **새 세션 id** 를 만들었고, 이 화면이 다시 만들어지지 않고 그 자리에서 그 세션을 이어 간다(adoptRevivedId 머리말).
+   *  호출자(탭)는 화면을 다시 그리지 말고 **겉만** 새 id 로 맞춘다 — 주소 · 탭 · 목록 행(row = 복원 응답의 세션 전문) · 곁칸.
+   *  겉을 못 맞추면 **false** 를 돌려준다(그 탭이 이 세션을 보고 있지 않다 등) — 그러면 이 화면은 아무것도 바꾸지 않고 종전대로 옮겨 간다(onResumed).
+   *  미지정이면 종전대로 onResumed 로 옮겨 간다(화면을 다시 그린다). */
+  onRekeyed?: (oldId: string, newId: string, row: unknown) => boolean | void;
   /** 이 화면은 **대화 보기가 본자리**다 — 세션 이름·런타임과 무관하게 대화창으로 연다. 터미널은 [보기]로 여전히 열린다.
    *  (#4032 리브 탭 → #4970 리브 세션이 쓰던 옵션 — #4940 부터 리브 세션은 일반 세션 보기라 셸이 주지 않는다.) */
   chatHome?: boolean;
@@ -470,7 +477,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //   붙은 목록이 오면 그 앱의 아이콘 · 이름으로 선다(여럿이면 «앱 n개»). 넓은 폭에선 CSS 가 숨긴다(36-chat.css .sc-act-app).
   const appDoor = opts.appDoor;
   const appGoBtn = appDoor ? el('button', { class: 'btn-text sc-act sc-act-app', type: 'button', hidden: true, onclick: () => appDoor.open() }) as HTMLButtonElement : null;
-  const offAppDoor = appDoor && appGoBtn ? appDoor.watch((d) => {
+  const paintAppDoor = (d: { title: string; count: number; icon: SVGElement | null } | null): void => {
+    if (!appGoBtn) return;
     appGoBtn.hidden = !d;
     if (!d) { replaceKids(appGoBtn); return; }
     //  여럿이면 보이는 글자가 «앱 n개» 다. 이름표가 «붙은 앱 앱 n개» 로 겹치지 않게 수로 말한다(보이는 글자는 이름표 안에 그대로 든다).
@@ -478,7 +486,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     appGoBtn.title = one ? `이 세션에 붙은 앱 「${d.title}」을(를) 사이드바에서 엽니다` : `이 세션에 붙은 앱 ${d.count}개를 사이드바에서 엽니다`;
     appGoBtn.setAttribute('aria-label', one ? `붙은 앱 ${d.title} 열기` : `붙은 앱 ${d.count}개 열기`);
     replaceKids(appGoBtn, d.icon, el('span', { class: 'sc-act-app-t', text: d.title }));
-  }) : null;
+  };
+  //  let — 그 자리에서 새 id 를 이어받으면(#6165 adoptRevivedId) 새 세션의 붙은 목록으로 다시 건다.
+  let offAppDoor = appDoor && appGoBtn ? appDoor.watch(paintAppDoor) : null;
+  //  #6165 — [새 창으로 열기] 주소는 붙일 때의 세션 id 로 만들어져 온다. 그 자리에서 새 id 를 이어받은 뒤엔 그 id 로 연다(꺼진 옛 세션이 아니라).
+  const hrefNow = (href: string): string => (target.id === first.id ? href : href.split(encodeURIComponent(first.id)).join(encodeURIComponent(target.id)));
   const termStatusEl = el('span', { class: 'sc-termstat', hidden: true });
   // 런타임 신원 — 하네스 · 모델 · 추론강도 · 노드를 **한 덩어리**로 묶은 알약(#1719, 원준님 2026-08-21).
   //  종전엔 이 넷이 각각 다른 옷을 입고(하네스·모델은 mono, 상태·노드는 sans) 가운뎃점으로만 이어져
@@ -944,13 +956,19 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   function handoffContext(): string {
     return sessionHandoffContext(recs);
   }
-  async function handoff(next: RunHarness, flags: Record<string, string>): Promise<void> {
-    const body = { harness: next.key, flags, context: handoffContext() };
+  //  #6024 — 이어 열기 전에 «어느 컴퓨터에서 열까요»(v2/node-pick.ts). 기본은 지금 이 세션이 도는 자리 · 그 AI 가 없는 컴퓨터는 잠근다.
+  //   고를 컴퓨터가 중앙뿐이면 묻지 않고 node 를 안 싣는다(서버가 원래 자리로 — 종전). 그만두면 false(부르는 쪽이 고른 티를 되돌린다).
+  async function handoff(next: RunHarness, flags: Record<string, string>, anchor: HTMLElement | null, note: string): Promise<boolean> {
+    const node = await pickRunNode(anchor, { title: `${next.label}로 이어 열기`, name: String(target.label || ''), go: '이어 열기', harness: next.key, here: remoteNode() || '' });
+    if (node === null) return false;
+    view.setNote(note);
+    const body = { harness: next.key, flags, context: handoffContext(), ...(typeof node === 'string' ? { node } : {}) };
     const r: any = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/handoff`, { method: 'POST', body: JSON.stringify(body) });
     if (!r?.session?.id) throw new Error('전환된 세션 id를 받지 못했습니다.');
     rememberCreated(r.session);
     if (opts.onResumed) opts.onResumed(String(r.session.id));
     else location.hash = '#/s/' + encodeURIComponent(String(r.session.id));
+    return true;
   }
   async function switchAxis(a: Axis, box: HTMLSelectElement): Promise<void> {
     const v = box.value;
@@ -963,7 +981,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       // 사용자가 보는 조작과 결과는 동일하다: 이 선택창에서 고르고, 곧바로 이어 입력한다.
       if (!hcat) throw new Error('현재 AI 설정을 찾지 못했습니다.');
       if (!hcat.runtime?.[a]) {
-        view.setNote(`${AXIS[a].obj} 바꿔 이어 여는 중…`);
         const flags: Record<string, string> = {};
         if (selModel.value) flags['--model'] = selModel.value;
         // 모델을 바꾸는 순간 기존 추론강도가 새 모델에서 유효하지 않을 수 있다(예: Sol Ultra → Luna).
@@ -972,7 +989,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         const effortModel = a === 'model' ? v : selModel.value;
         if (effort && effortChoices(hcat, effortModel).includes(effort)) flags['--effort'] = effort;
         flags[AXIS[a].flag] = v;
-        await handoff(hcat, flags);
+        if (!(await handoff(hcat, flags, box, `${AXIS[a].obj} 바꿔 이어 여는 중…`))) paintRun();   // 창에서 그만뒀다 — 고른 티를 되돌린다
         return;
       }
       //  #5332 — 두 축을 한 줄로 바꾸는 하네스(codex)는 모델만 바꾸면 추론강도가 그 모델의 기본으로 돌아간다(실측). 그래서 모델을 바꿀 때
@@ -1021,8 +1038,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const next = findHarness(hcats, selHarness.value);
     if (!next || next.key === hcat?.key || switching) { paintRun(); return; }
     switching = true; selHarness.disabled = true; selModel.disabled = true; selEffort.disabled = true;
-    view.setNote(`${next.label}로 이어 여는 중…`);
-    void handoff(next, {}).catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
+    void handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`)
+      .then((went) => { if (!went) { selHarness.value = hcat?.key || ''; paintRun(); } })   // 창에서 그만뒀다
+      .catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
       .finally(() => { switching = false; selHarness.disabled = false; selModel.disabled = false; selEffort.disabled = false; });
   });
   //  #5962 — 그 세션이 도는 컴퓨터(멤버 PC · 아니면 중앙)의 모델 목록을 입힌 카탈로그. 카탈로그엔 늦게 들어오는 새 모델(gpt-6.2-sol)도 그 컴퓨터의 codex 가 알면 고를 수 있다.
@@ -1195,8 +1213,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     const btn = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '이어서 대화하기' }) as HTMLButtonElement;
     btn.addEventListener('click', () => { void resumeSession(btn); });
+    //  #6089 — 종전 문구(대화를 그대로 잇는다는 약속)는 원본이 다른 컴퓨터(노드)면 사실이 아니었다(중앙에 대화 없는 새 세션이 열렸다).
+    //   이제 서버가 그 대화가 있던 컴퓨터에서 잇고, 못 하면 이유를 말한다 — 문구도 그 사실만 말한다(해요체 · «—» 없이).
     view.setFooter(el('div', { class: 'sc-bar' },
-      el('span', { class: 'sc-bar-t', text: `${why}이에요 — 대화는 그대로 이어받을 수 있어요.` }), btn));
+      el('span', { class: 'sc-bar-t', text: `${why}이에요. 대화가 있던 컴퓨터에서 이어서 열어요.` }), btn));
     view.busy(false);
     // ★ #2439 — **보기만 해서는 되살리지 않는다.** 이게 이 프로젝트의 첫 요구사항이다(상민님):
     //  «중단된 세션 눌러서 보려고 하기만 해도 복구가 필요하니까 세션 컨테이너 하나가 떠야 한다 —
@@ -1851,7 +1871,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         ? row(opts.filesLabel || '자료', '이 세션의 자료를 사이드바에서 봅니다', '열기', () => opts.onOpenFiles!()) : null,
       opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창으로 열기',
         opts.solo ? '사이드바까지 있는 라이블리 화면' : '이 세션만 담은 창(대화 + 발자취)', '열기 ↗',
-        () => { window.open(opts.openHref!, '_blank', 'noopener'); }) : null,
+        () => { window.open(hrefNow(opts.openHref!), '_blank', 'noopener'); }) : null,
       el('div', { class: 'v2set-row' },
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '무엇으로 도나' }),
           el('span', { class: 'm', text: 'AI · 모델 · 추론강도 — 고르면 그 자리에서 바뀝니다' })),
@@ -2846,6 +2866,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   버리되 곧 다시 읽는다(통보가 살아 있으면 다음 주기는 30초 뒤다). 지켜보는 곳까지 보는 이유: 갈아탄 뒤 옛 곳의 답을 새 곳에 그리면
       //   새 곳의 첫 읽기가 엉뚱한 오프셋에서 시작한다.
       if (src !== src0 || loadedTo !== from0) { pokePoll(); return; }
+      if (adoptedLog && src.kind === 'box') adoptedLog = null;   // #6165 — 이어받은 새 세션의 박스 경로가 읽혔다 — 물러날 자리는 더 필요 없다
       if (src.kind === 'box' && c.uuid && curUuid && c.uuid !== curUuid) {
         // 맥락 압축 — 박스가 새 uuid 의 새 파일로 넘어갔다. 화면을 비우지 않는다(지금까지가 곧 '압축 전 대화'다). 새 파일을 0 부터 이어 읽는다 —
         //  그 첫 줄(compact_boundary + 요약)이 곧 구분선으로 그려진다.
@@ -2886,14 +2907,20 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (st === 403 && dead()) { src = null; return; }
         missing++;
       }
-      if (notYet) { fails = 0; }
+      //  #6165 — 이어받은 새 세션의 박스 경로가 거듭 «없다» 면(그 컴퓨터가 이 세션의 대화를 아직 못 찾는다) 이어받기 전에 읽던 중앙 기록으로
+      //   돌아간다 — 읽던 자리 그대로. 다시 만든 화면이 열 때 하던 물러남(openInner 의 후보 순서)과 같다. 안 하면 이 화면은 404 만 되묻는다.
+      if (adoptedLog && src.kind === 'box' && st === 404 && loadedTo === adoptedLog.to && ++adoptMiss >= 3) { src = adoptedLog.src; adoptedLog = null; fails = 0; }
+      else if (notYet) { fails = 0; }
       else if (st === 409 && src.kind === 'box' && e?.message === 'node') {
         // 노드(그 컴퓨터) 세션(#1744) — 박스 경로는 영원히 409 다. 서버가 준 uuid(또는 행의 것)로 중앙 기록으로 갈아탄다. 모르면 멈춘다
         //  (update() 가 목록에서 uuid 를 가져오면 다시 연다). 종전엔 이 409 를 세 번 세고 '진행을 따라가지 못하고…' 를 영영 띄웠다.
         if (e?.uuid) nodeHint = { uuid: String(e.uuid), node: String(e.node || target.node || '') };
         const ls = logSrc();
         if (!ls) { src = null; return; }
-        src = ls; loadedFrom = loadedTo = 0; carry = ''; fails = 0;   // 다른 파일 — 오프셋은 처음부터
+        //  #6165 — 그 자리에서 이어받기 전에 이미 그려 둔 그 중앙 기록이면 읽던 자리에서 잇는다(adoptedLog 머리말 — 처음부터 읽으면 대화가 두 벌 선다).
+        if (adoptedLog && sameSrc(adoptedLog.src, ls) && loadedTo === adoptedLog.to) { src = ls; fails = 0; }
+        else { src = ls; loadedFrom = loadedTo = 0; carry = ''; fails = 0; }   // 다른 파일 — 오프셋은 처음부터
+        adoptedLog = null;
       }
       else if (st === 409 && src.kind === 'box' && e?.message) { src = null; return; }   // 못 읽는 하네스 — 더 안 묻는다(#1746)
       else if (fails === 3) view.setNote('진행을 따라가지 못하고 있어요 — 다시 붙는 중…');
@@ -3115,6 +3142,41 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const REVIVE_TRUST_MS = 30_000;
   const aliveRow = (t: SessionChatTarget): SessionChatTarget =>
     ({ ...t, alive: true, stateKey: 'idle', raw: { ...(t.raw || {}), restorable: false, endNote: null, observed: true } });
+  /** #6165 이 화면이 새 id 를 그 자리에서 이어받을 수 있나 — 겉을 맞춰 줄 호출자가 있고(onRekeyed), 세션 id 에 묶어 세운 층이 없다.
+   *  Codex 실시간 층(live) · 작업 도크(tasksDock)는 세울 때의 세션 id 로 서버 통로를 연다 — 그 화면은 종전대로 옮겨 가 새로 세운다. */
+  const adoptableHere = (): boolean => !!opts.onRekeyed && !live && !tasksDock && !destroyed;
+  //  #6165 — 이어받기 전에 그려 둔 중앙 기록의 자리. 새 세션의 박스 경로가 «그 컴퓨터 것»(409 node)이라고 답해 중앙 기록으로 물러날 때,
+  //   같은 기록이면 처음(0)부터가 아니라 여기서 잇는다(poll) — 처음부터 다시 읽으면 화면의 대화가 한 벌 더 선다.
+  let adoptedLog: { src: Source; to: number } | null = null;
+  let adoptMiss = 0;   // 이어받은 뒤 새 박스 경로가 «없다»(404) 고 답한 수 — 세 번이면 읽던 중앙 기록으로 돌아간다(poll)
+  /**
+   * #6165 되살리기가 만든 **새 세션 id 를 이 화면이 이어받는다** — 같은 대화를 잇는 새 박스다(서버가 `--resume` 으로 띄웠다).
+   *  화면의 대화 · 스크롤 · 보낸 말풍선은 그대로 두고 «어느 세션인가» 만 바꾼다. 그 뒤는 같은 id 로 되살아난 판과 같다(reviveInPlace).
+   *   · 행(target) — 새 id. 복원 응답의 전문을 얹는다(곧 목록 갱신이 정본 행을 실어 온다 — update).
+   *   · 세션 상태 통로(대화 파일 통보 · «다 쳤다») — 새 id 로 다시 건다.
+   *   · 지켜볼 기록 — 새 세션의 박스 경로. **읽던 자리(loadedTo)는 그대로다**: 같은 대화 파일이고, 중앙 기록은 그 파일을 바이트 그대로 올린 것이라
+   *     자리가 같다. 파일이 다르면 폴링이 알아챈다(줄었으면 처음부터 다시 · 대화 id 가 바뀌었으면 새 파일로 — poll).
+   *   · 겉(주소 · 탭 · 목록 · 곁칸) — 호출자가 맞춘다(onRekeyed). 화면은 다시 그리지 않는다.
+   */
+  function adoptRevivedId(newId: string, row: unknown): boolean {
+    const oldId = target.id;
+    //  겉부터 맞춘다 — 못 맞추면(false · 던짐) 이 화면은 **아무것도 바꾸지 않은 채** 종전 길로 간다(알림 + onResumed — 옮겨 간 화면이 첫 지시를 받는다).
+    //   먼저 바꾸고 나서 못 맞추면 셸이 이 화면을 부수고 다시 그리는데, 그 화면은 방금 보낸 말을 모른다(격리 리뷰).
+    try { if (opts.onRekeyed?.(oldId, newId, row) === false) return false; } catch { return false; }
+    const more = row && typeof row === 'object' ? row as Record<string, unknown> : {};
+    target = { ...target, id: newId, raw: { ...(target.raw || {}), ...more, id: newId } };
+    head.dataset.sid = newId;
+    offEvents(); offEvents = onSessionEvents(newId, onSessEvent, { anchor: wrap });
+    watchLive = false;   // 새 세션의 감시자는 아직 안 섰다 — 설 때 통로가 알린다(transcript.watch). 그때까지 안전망 주기로 늦추지 않는다
+    if (src) {
+      adoptedLog = src.kind === 'log' ? { src, to: loadedTo } : null; adoptMiss = 0;
+      src = { kind: 'box', id: newId };
+      missing = 0; fails = 0;
+    }
+    //  머리줄 [붙은 앱] — 그 문은 세션마다 붙은 목록을 지켜본다. 새 세션의 목록으로 다시 건다(셸은 위에서 이미 새 id 를 안다).
+    if (appDoor && appGoBtn) { offAppDoor?.(); offAppDoor = appDoor.watch(paintAppDoor); }
+    return true;
+  }
   /** #4996 같은 id 로 되살아났다 — 화면을 다시 만들지 않고 여기서 이어 간다(resumeSession stayIfSame 머리말).
    *  다시 마운트된 화면이 하던 일(#4794)을 그대로 한다: 보낸 말풍선을 «전달 대기» 로 · 그 말이 들어가야 넘긴다(warmPrompt) ·
    *  터미널은 숨긴 채 먼저 붙인다(warmOwed → applyRow 가 startTermWarm). */
@@ -3211,13 +3273,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    *  돌려주는 값 = **옮겨 갔나**(#3891) — 부른 쪽이 실패를 제자리에서 마감할 수 있게 한다. 종전엔 실패를 토스트로
    *  삼키고 아무것도 안 돌려줘서, 말로 되살리던 화면(reviveWithPrompt)이 «여는 중…» 에 영영 멈췄다.
    */
-  async function resumeSession(btn?: HTMLButtonElement | null, hint?: { canRestore?: boolean; onRetry?: () => void; stayIfSame?: boolean; fresh?: boolean }, beforeRoute?: (newId: string, stay: boolean) => Promise<void>): Promise<boolean> {
+  async function resumeSession(btn?: HTMLButtonElement | null, hint?: { canRestore?: boolean; onRetry?: () => void; stayIfSame?: boolean; fresh?: boolean; newSession?: boolean }, beforeRoute?: (newId: string, stay: boolean) => Promise<void>): Promise<boolean> {
     const orig = btn ? btn.textContent : '';
     if (btn) { btn.disabled = true; btn.textContent = '여는 중…'; }
     try {
       let nextId = '';
       let moved = '';                            // #2231 — 이 세션은 이미 이어졌다(서버가 알려준 새 id)
       let revivedInPlace = false;                // #4694 — 서버가 새 세션이 아니라 **이 id 그대로** 다시 띄웠다
+      let resumedOn = '';                        // #6089 — 서버가 그 대화가 있던 컴퓨터(노드)에서 이었다(그 이름)
+      let resumeWarning = '';                    // #6101 — 열긴 했지만 사람이 알아야 할 것(그 대화가 다른 창에 열려 있는지 못 쟀다 등)
+      let liveAt: string | null = null;          // #6123 — 그 대화가 이미 도는 라이블리 세션의 이름(서버 mode=open) — 새로 띄우지 않고 그리로 간다
+      let restoredRow: unknown = null;           // #6165 — 복원이 방금 띄운 세션의 전문(새 id 를 그 자리에서 이어받을 때 목록 행이 된다)
+      let restoredFresh = false;                 // #3870 — 이어받을 대화가 없어 새 대화로 열었다(화면의 대화와 다른 대화다)
       // ⚠ hint.canRestore — **프레임이 방금 서버에게 들은 말**이다(lively-term-gone). 종전엔 이 분기가 목록 행의
       //  restorable 만 봤는데, 목록은 좌표를 접으면서 그 값을 못 받는 경우가 있다(session-merge.ts) — 그래서
       //  되살릴 좌표(desired-state)가 멀쩡히 있는 세션이 **대화록 기반 이어받기**로 흘렀고, 서버는 그 대화의 cwd 를
@@ -3232,6 +3299,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           () => api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/restore`, { method: 'POST', body: hint?.fresh ? '{"fresh":true}' : '{}' }),
           { stop: () => destroyed, onRetry: () => { hint?.onRetry?.(); if (btn) btn.textContent = '다시 여는 중…'; } });
         if (r?.session) rememberCreated(r.session);
+        restoredRow = r?.session ?? null; restoredFresh = r?.resumed === 'fresh';
         // #2231 — `movedTo` = "그 id 는 이미 이어졌고, 대화는 이 새 세션에서 돌고 있다". 종전엔 이 경우 서버가
         //  404(`복원할 세션 상태가 없습니다`)를 냈고 화면은 거기서 멈췄다 — 낡은 탭·두 번째로 누른 칸이 전부
         //  막다른 길이었다. 이제는 그 새 id 로 **옮겨 간다**(아래 공통 라우팅). 새로고침을 시킬 이유가 없다.
@@ -3242,9 +3310,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         const sid = !isBox() ? target.id : String(target.logId || target.raw?.claudeSessionId || '');
         const node = !isBox() ? String(target.node ?? '') : String(target.logNode ?? '');
         if (!sid) throw new Error('이어받을 대화 id 를 모릅니다.');
-        const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/resume?node=${encodeURIComponent(node)}`, { method: 'POST', body: '{}' });
+        //  #6089 — 대화 없는 새 세션은 사람이 [대화 없이 새 세션 열기]를 눌렀을 때만 청한다(newSession). 서버는 그 밖엔 만들지 않는다.
+        const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/resume?node=${encodeURIComponent(node)}`, { method: 'POST', body: JSON.stringify(hint?.newSession ? { newSession: true } : {}) });
         if (r?.session) rememberCreated(r.session);
-        nextId = String(r?.session?.id || '');
+        //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션 안에서 돈다 — 서버가 그 세션을 알려 준다(새 세션은 없다). 그리로 옮겨 간다.
+        if (r?.mode === 'open' && r?.open?.id) liveAt = String(r.open.label || '');
+        nextId = String(r?.session?.id || (r?.mode === 'open' ? r?.open?.id : '') || '');
+        resumedOn = r?.mode === 'resume' && r?.node?.name ? String(r.node.name) : '';
+        resumeWarning = r?.warning ? String(r.warning) : '';
         if (r?.mode === 'fallback' && r?.reason) toast(String(r.reason));
       }
       if (!nextId) throw new Error('새 세션 번호를 받지 못했어요.');
@@ -3263,10 +3336,23 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (beforeRoute) await beforeRoute(nextId, true);
         return true;
       }
-      toast(moved && moved !== target.id ? '이 세션은 이미 이어져 있어요 — 이어진 세션으로 옮겼습니다.'
+      //  ★ #6165 — **새 id 로 되살아나도 화면을 다시 만들지 않는다**(상민님 2026-12-12: «프롬프트 보내면 새로고침 한 번 되고 그다음에 터미널로
+      //   전환된다 — 대화형에서 터미널로 한 번만 넘어가는 게 좋다»). 그 컴퓨터(노드)의 세션 · 강제 복원은 서버가 새 id 를 만든다(routes.ts 복원
+      //   머리말 #4694 «그 밖은 새 id»). 종전엔 그때마다 우하단 알림과 함께 셸이 탭을 통째로 다시 그렸다 — 위 #4996 이 같은 id 에서 없앤 그 새로고침이
+      //   노드 세션에는 그대로 남아 있었다. 같은 대화를 잇는 새 세션이면 이 화면이 그 id 를 이어받아(adoptRevivedId) 위와 같은 길로 간다.
+      //   이어받지 않는 판은 종전대로 옮겨 간다: 이미 다른 데서 이어진 세션(moved) · 새 대화로 열린 판(fresh — 화면의 대화가 그 세션 것이 아니다) ·
+      //   세션 id 에 묶인 층이 선 화면(adoptableHere).
+      if (hint?.stayIfSame && !moved && restoredRow && !restoredFresh && nextId !== target.id && adoptableHere() && adoptRevivedId(nextId, restoredRow)) {
+        if (beforeRoute) await beforeRoute(nextId, true);
+        return true;
+      }
+      toast(liveAt !== null ? `이 대화는 이미 ${liveAt ? `«${liveAt}» ` : ''}세션에서 돌고 있어요 — 그 세션을 열었어요.`
+        : moved && moved !== target.id ? '이 세션은 이미 이어져 있어요 — 이어진 세션으로 옮겼습니다.'
         : revivedInPlace ? '세션을 다시 띄웠어요 — 대화가 이어집니다.'
         : stillHere ? '서버가 이 세션을 아직 살아 있다고 봐요 — 그대로 다시 붙습니다. 화면이 바뀌지 않으면 잠시 뒤 다시 보내 주세요.'
+        : resumedOn ? `${resumedOn}에서 이 대화를 이어서 열었어요.`
         : '이어받기 세션을 열었어요.');
+      if (resumeWarning) toast(resumeWarning);
       //  ⚠ 라우팅 **전에** 훅을 부른다(#2439) — 되살린 세션에 말을 넣는 일이 여기서 일어나야 한다. 옮겨 간 뒤에
       //   넣으면 이 컴포넌트는 이미 destroy 된 뒤라 실패해도 아무도 모른다.
       if (beforeRoute) await beforeRoute(nextId, false);
@@ -3276,11 +3362,24 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return true;
     } catch (e: any) {
       toast(e?.message || '이어받기 세션을 만들지 못했습니다.');
+      //  #6089 — 그 대화가 있던 컴퓨터에서 못 열었고(꺼짐 · 열려 있음 · 파일 없음 …) 같은 프로젝트에 새 세션을 둘 자리가 있으면,
+      //   [대화 없이 새 세션 열기]를 옆에 둔다. 종전엔 서버가 이걸 묻지 않고 만들었다 — 이제 사람이 고른다.
+      if (btn && !hint?.newSession && e?.body?.canNewSession === true) offerNewSession(btn);
       // ⚠ **자동** 복원 실패는 잠근 채로 둔다(#1834 후속) — 종전엔 여기서 풀어 줘, 실패가 반복되는 동안
       //  (노드가 잠깐 오프라인인 때 등) 같은 화면이 계속 되살리기를 시도했다. 사람이 버튼을 누르면 다시 된다.
       if (btn) { resumeAuto = false; btn.disabled = false; btn.textContent = orig || '이어서 대화하기'; }
       return false;
     }
+  }
+
+  /** #6089 — 이어 열기에 실패한 바에 [대화 없이 새 세션 열기]를 한 번만 단다(같은 프로젝트 폴더 · 이전 대화는 이어지지 않는다). */
+  function offerNewSession(btn: HTMLButtonElement): void {
+    const bar = btn.parentElement;
+    if (!bar || bar.querySelector('.sc-new-session')) return;
+    const b = el('button', { class: 'btn btn-sm sc-new-session', type: 'button', text: '대화 없이 새 세션 열기',
+      title: '같은 프로젝트에 새 세션을 열어요. 이전 대화는 이어지지 않아요.' }) as HTMLButtonElement;
+    b.addEventListener('click', () => { void resumeSession(b, { newSession: true }); });
+    bar.append(b);
   }
 
   // 목차 — 이 창에서 읽은 질문들. 누르면 그 턴으로.
@@ -3480,7 +3579,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //   연결은 세션당 한 벌이라(session-events.ts) 도크와 함께 열려도 소켓은 하나다.
   //  #5398 — 이 화면이 안 보이면(숨은 탭 · 셸이 숨긴 세션) 연결을 끊어 둔다(session-events.ts ★). 다시 붙는 순간 서버가
   //   감시 상태(transcript.watch)를 첫머리에 다시 준다 — 아래가 그것을 «끊긴 동안 자란 것을 지금 따라잡는다» 로 읽는다.
-  const offEvents = onSessionEvents(target.id, (ev) => {
+  const onSessEvent = (ev: unknown): void => {
     const e = ev as { t?: string; size?: number; live?: boolean };
     if (e?.t === 'transcript.grew') { pokePoll(); return; }
     if (e?.t === 'outbox.typed') { onOutboxTyped(String((ev as { head?: unknown }).head ?? '')); return; }   // #4794 — 서버가 말을 다 쳤다
@@ -3498,7 +3597,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       poking = false;
       schedule();
     }
-  }, { anchor: wrap });
+  };
+  //  let — 그 자리에서 새 id 를 이어받으면(#6165 adoptRevivedId) 그 세션의 통로로 다시 건다.
+  let offEvents = onSessionEvents(target.id, onSessEvent, { anchor: wrap });
   //  #5398 — 화면이 다시 보이는 순간 한 번 읽는다. 숨은 탭은 폴을 건너뛰므로(poll 의 document.hidden) 그대로 두면 다음 주기까지
   //   묵는다. 감시가 켜진 세션은 위 transcript.watch 도 같은 일을 하지만, 못 미는 세션(노드 · 못 읽는 하네스)은 이것뿐이다.
   const shownWatch = watchShown(wrap, (shown) => { if (shown) pokePoll(); });
@@ -3608,7 +3709,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     (revivedAt && Date.now() - revivedAt < REVIVE_TRUST_MS && t.id === target.id && (!t.alive || t.raw?.restorable) && !goneByFrame) ? aliveRow(t) : t;
 
   return {
-    id: first.id,
+    get id() { return target.id; },   // #6165 — 그 자리에서 새 id 를 이어받으면(adoptRevivedId) 그 id
     setFilesOn(on) { filesBtn.classList.toggle('sc-act-on', !!on); },
     update(t) { applyRow(trustRevived(t)); },
     viewMode() { return viewNow(); },

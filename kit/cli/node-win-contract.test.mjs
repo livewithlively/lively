@@ -420,4 +420,125 @@ t("M1 decodeConsoleText — utf8 그대로 · cp949 는 euc-kr 로 복원 · 못
   assert.match(seg, /decodeConsoleText\(r\.stderr\)/, "denied 가 디코더를 안 거친다");
 });
 
+// ── P. winget 이 Links 없이 Packages 폴더에만 깐 psmux 를 찾는다 (#6095) ──────────────────────────
+// 계기(2026-12-11 실측 · 새 Windows PC): 앱의 첫 설정이 winget 으로 psmux 3.4.0 을 깔았는데 자리가
+//  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\marlocarlo.psmux_Microsoft.Winget.Source_8wekyb3d8bbwe\psmux.exe` 였고
+//  `WinGet\Links\psmux.exe` 는 없었다. 설치 직후 그 프로세스의 PATH 는 옛것이라 where 도 못 찾는다 →
+//  «psmux 설치 실패» 로 노드 등록 전에 멈췄고, 앱이 매번 같은 확인 창만 다시 띄웠다(세션은 중앙에서 떴다).
+{
+  const mod = await import("./cmd-node.mjs");
+  const { wingetMuxPaths, findMux } = mod;
+  const need = (fn, name) => { assert.equal(typeof fn, "function", `${name} 가 없다(내보내지 않음)`); return fn; };
+  const PKG = "C:\\Users\\yoon\\AppData\\Local\\Microsoft\\WinGet\\Packages";
+  const PF_PKG = "C:\\Program Files\\WinGet\\Packages";
+  const SRC = "marlocarlo.psmux_Microsoft.Winget.Source_8wekyb3d8bbwe";
+  const fakeDirs = (tree) => (dir) => { if (!(dir in tree)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }); return tree[dir]; };
+
+  t("P1 사용자 범위 winget Packages 의 psmux 를 후보로 낸다", () => {
+    const got = need(wingetMuxPaths, "wingetMuxPaths")(WIN_ENV, fakeDirs({ [PKG]: [SRC] }));
+    assert.deepEqual(got, [`${PKG}\\${SRC}\\psmux.exe`]);
+  });
+  t("P2 PC 전체 범위(Program Files) winget Packages 도 본다", () => {
+    const got = need(wingetMuxPaths, "wingetMuxPaths")(WIN_ENV, fakeDirs({ [PF_PKG]: [SRC] }));
+    assert.deepEqual(got, [`${PF_PKG}\\${SRC}\\psmux.exe`]);
+  });
+  t("P3 다른 패키지 폴더는 고르지 않는다(이름이 비슷한 psmux.TerminalMap 등)", () => {
+    const got = need(wingetMuxPaths, "wingetMuxPaths")(WIN_ENV, fakeDirs({ [PKG]: ["psmux.TerminalMap_x", "marlocarlo.psmuxer_x", "Git.Git_x"] }));
+    assert.deepEqual(got, []);
+  });
+  t("P4 Packages 폴더가 없거나 못 읽어도 던지지 않는다", () => {
+    const f = need(wingetMuxPaths, "wingetMuxPaths");
+    assert.deepEqual(f(WIN_ENV, fakeDirs({})), []);
+    assert.deepEqual(f({}, fakeDirs({})), []);
+    assert.deepEqual(f(WIN_ENV, () => { throw new Error("EPERM"); }), []);
+  });
+  t("P5 Dirent 를 돌려주는 readdir 도 받는다", () => {
+    const got = need(wingetMuxPaths, "wingetMuxPaths")(WIN_ENV, fakeDirs({ [PKG]: [{ name: SRC, isDirectory: () => true }] }));
+    assert.deepEqual(got, [`${PKG}\\${SRC}\\psmux.exe`]);
+  });
+  t("P6 findMux — 실측 배치(Links 없음 · Packages 에만 있음)에서 그 자리를 찾는다", () => {
+    const want = `${PKG}\\${SRC}\\psmux.exe`;
+    const got = need(findMux, "findMux")({ platform: "win32", env: WIN_ENV, exists: (p) => p === want, readdir: fakeDirs({ [PKG]: [SRC] }) });
+    assert.equal(got, want);
+  });
+  t("P7 findMux — 우리가 깐 자리 · Links 가 있으면 그쪽이 먼저다(종전 순서 무회귀)", () => {
+    const f = need(findMux, "findMux");
+    const ours = "C:\\Users\\yoon\\.lively\\bin\\psmux\\psmux.exe";
+    const links = "C:\\Users\\yoon\\AppData\\Local\\Microsoft\\WinGet\\Links\\psmux.exe";
+    const pkg = `${PKG}\\${SRC}\\psmux.exe`;
+    const tree = fakeDirs({ [PKG]: [SRC] });
+    assert.equal(f({ platform: "win32", env: WIN_ENV, exists: (p) => [ours, links, pkg].includes(p), readdir: tree }), ours);
+    assert.equal(f({ platform: "win32", env: WIN_ENV, exists: (p) => [links, pkg].includes(p), readdir: tree }), links);
+  });
+  t("P8 findMux — 아무 데도 없으면 null · POSIX 는 winget 폴더를 읽지 않는다", () => {
+    const f = need(findMux, "findMux");
+    assert.equal(f({ platform: "win32", env: WIN_ENV, exists: () => false, readdir: fakeDirs({ [PKG]: [SRC] }) }), null);
+    let read = 0;
+    assert.equal(f({ platform: "darwin", env: {}, exists: (p) => p === "/usr/local/bin/tmux", readdir: () => { read++; return []; } }), "/usr/local/bin/tmux");
+    assert.equal(f({ platform: "darwin", env: {}, exists: () => false, readdir: () => { read++; return []; } }), null);
+    assert.equal(read, 0, "POSIX 에서 winget 폴더를 읽었다");
+  });
+  t("P9 PC 전체 범위 winget Links 도 후보에 있다", () => {
+    assert.ok(muxCandidates("win32", WIN_ENV).includes("C:\\Program Files\\WinGet\\Links\\psmux.exe"));
+  });
+  t("P10 배선 — resolveTmux 는 레지스트리 PATH 와 findMux 로도 찾고, winget 뒤에는 종료코드가 아니라 찾아지는지로 판정한다", () => {
+    const src = readFileSync(new URL("./cmd-node.mjs", import.meta.url), "utf8");
+    const rt = src.slice(src.indexOf("function resolveTmux("), src.indexOf("async function ensureTmux("));
+    assert.match(rt, /findMux\(/, "resolveTmux 가 findMux 를 안 쓴다 — Packages 자리를 못 본다");
+    assert.match(rt, /bakedNodePath\(\)/, "설치 직후 옛 PATH 만 본다 — 레지스트리 PATH 로 다시 찾지 않는다");
+    const at = src.indexOf("async function autoInstallTmux(");
+    const ai = src.slice(at, at + 4000);
+    const w = ai.slice(ai.indexOf('if (process.platform === "win32")'));
+    assert.match(w.slice(0, 700), /run\(winInstallArgv\(\)\);[\s\S]{0,80}resolveTmux\(\)/, "winget 뒤에 찾아지는지 보지 않는다(이미 설치됨 · 비-0 종료를 실패로 읽는다)");
+  });
+  t("P12 envWithPath — 대소문자가 다른 path 키(Path)를 지우고 PATH 하나만 남긴다 · 다른 키는 그대로 · 원본 불변", () => {
+    const f = need(mod.envWithPath, "envWithPath");
+    const src = { Path: "C:\\old", SystemRoot: "C:\\Windows", path: "x", HOME: "h" };
+    const out = f(src, "C:\\new;C:\\old");
+    assert.deepEqual(Object.keys(out).filter((k) => /^path$/i.test(k)), ["PATH"], "path 키가 둘 이상 남는다");
+    assert.equal(out.PATH, "C:\\new;C:\\old");
+    assert.equal(out.SystemRoot, "C:\\Windows"); assert.equal(out.HOME, "h");
+    assert.equal(src.Path, "C:\\old", "원본 env 를 바꿨다");
+    assert.deepEqual(f(undefined, "p"), { PATH: "p" });
+  });
+  t("P13 배선 — 레지스트리 PATH 로 다시 찾을 때 envWithPath 를 쓴다(그냥 펼쳐 덮지 않는다)", () => {
+    const src = readFileSync(new URL("./cmd-node.mjs", import.meta.url), "utf8");
+    const rt = src.slice(src.indexOf("function resolveTmux("), src.indexOf("async function ensureTmux("));
+    assert.match(rt, /env: envWithPath\(process\.env, envPath\)/);
+    assert.ok(!/\.\.\.process\.env, PATH:/.test(rt), "Path · PATH 가 둘 다 남는 꼴이다");
+  });
+  //  실물(Windows 러너만) — 진짜 폴더를 만들고 진짜 fs 로 찾는다. 경로 조립 · readdir 가 Windows 에서 맞물리는지.
+  if (process.platform === "win32") {
+    const fs = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join: pj } = await import("node:path");
+    const require_cp = await import("node:child_process");
+    t("P11 (win32 실물) Packages 에만 깔린 psmux 를 진짜 파일 시스템에서 찾는다", () => {
+      const root = fs.mkdtempSync(pj(tmpdir(), "lv-6095-"));
+      try {
+        const local = pj(root, "Local"), home = pj(root, "home"), pf = pj(root, "pf");
+        const dir = pj(local, "Microsoft", "WinGet", "Packages", SRC);
+        fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(home, { recursive: true });
+        const exe = pj(dir, "psmux.exe"); fs.writeFileSync(exe, "");
+        const got = need(findMux, "findMux")({ platform: "win32", env: { LOCALAPPDATA: local, USERPROFILE: home, ProgramFiles: pf }, exists: fs.existsSync, readdir: fs.readdirSync });
+        assert.equal(fs.realpathSync.native(String(got)).toLowerCase(), fs.realpathSync.native(exe).toLowerCase());
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+    t("P14 (win32 실물) envWithPath 로 준 PATH 의 폴더에서 where 가 psmux.exe 를 찾는다(옛 Path 가 이기지 않는다)", () => {
+      const { execFileSync } = require_cp;
+      const root = fs.mkdtempSync(pj(tmpdir(), "lv-6095w-"));
+      try {
+        const dir = pj(root, "fresh"); fs.mkdirSync(dir, { recursive: true });
+        const exe = pj(dir, "psmux.exe"); fs.writeFileSync(exe, "");
+        //  옛 PATH 자리에 psmux 없는 폴더. 실 env 를 통째로 넘기지 않는다(시험 격리 R6) — where 에 필요한 SystemRoot 만.
+        const base = { SystemRoot: process.env.SystemRoot, Path: pj(root, "empty") };
+        const out = execFileSync("where", ["psmux.exe"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: mod.envWithPath(base, `${dir};${process.env.SystemRoot}\\System32`) });
+        //  실경로로 풀어 비교한다 — 임시 폴더가 짧은 이름(RUNNER~1)과 긴 이름으로 달리 적힌다(CI 실측).
+        const real = (x) => fs.realpathSync.native(x).toLowerCase();
+        assert.equal(real(out.split(/\r?\n/)[0].trim()), real(exe));
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+  }
+}
+
 console.log(`\n${pass} passed`);

@@ -170,6 +170,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     -- #5827 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
     --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT false;
+    -- #6107 관리자 세션의 바로 확정 스위치. 기본 꺼짐 — 켜면 관리자의 대화 세션에서 «바로 확정»(apply)으로 낸 변경안이 판정함을 거치지 않고 반영된다.
+    --  에이전트의 실행 · 에이전트로 일하는 세션은 이 스위치와 상관없이 판정을 받는다. 사람이 화면에서만 켠다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS record_session_apply BOOLEAN NOT NULL DEFAULT false;
     -- #5918 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
     --  꺼진 워크스페이스에는 주소 · 도구 · 앱이 없다(저장한 칸은 남는다). 읽기 · 쓰기는 vault/enabled.ts 가 따로 한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT false;
@@ -263,6 +266,17 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   //  이 칸만 쓴다(org/member-ai-connectors.ts — app_bundle_policy 와 같은 «한 칸 전용 입구» 규약).
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS allow_member_ai_connectors BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  // ── org_runtime_config 확장(#5999 · 윤상민 2026-12-10 «B 방식»): 사람 없이 도는 작업(증류·분류·관리)을 구성원의 Claude **세션 로그인**으로
+  //  돌려도 되나. 기본 TRUE — 자료 정리 승인(setup-token)이 없어도 세션 로그인이 있으면 그것으로 돈다(구성원은 AI 로그인 한 번).
+  //  끄면 종전대로 자료 정리 승인이 있어야 돈다. 관리 도구 org_context_job_session_login_set 이 이 칸만 쓴다.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS context_job_session_login BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+  // ── org_runtime_config 확장(#5999 결정 6): 외부 앱의 구성원 토큰 길을 워크스페이스가 정한다 — {앱 키: "app" | "token"}.
+  //  비면 '{}' = 정하지 않음(앱마다 지금 쓸 수 있는 길 중 앞선 것 하나가 보인다). 관리 도구 org_connect_route_set 이 이 칸만 쓴다.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS connect_route_pref JSONB NOT NULL DEFAULT '{}'::jsonb;
   `);
   // ── org_runtime_config 확장(#4490 앱 v2-11): 작업 컨테이너 상한 — 워크스페이스 동시 · 실행 계정당 동시 · 공용 시트당 동시(#5081) · 대기열 · 대기 상한 · 실행 시간 ·
   //  판 무응답 · 시작 상한. 비면 '{}' = env 시드 → 코드 기본값(org/policies/agent-job-policy.ts — 상민 2026-10-16 동시 2 · 대기 20 · 30분 ·

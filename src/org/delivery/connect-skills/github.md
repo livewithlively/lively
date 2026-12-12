@@ -4,24 +4,21 @@
 
 ## 길 고르기
 
-`org_connect_status` 의 `github` 줄을 본다. `routes` 는 깃허브를 연결할 수 있는 길이 우선순위 순서로 들어 있고(`app` 라이블리 앱 = GitHub App → `token` 개인 토큰), `recommended` 가 권하는 길이다. 그 길부터 한다. 배포 방식은 묻지 않는다 — 길의 상태가 이미 그것을 반영한다.
-- 두 길의 차이를 한 줄로 말해 준다: GitHub App 은 읽힐 저장소를 골라 연결하고, 개인 토큰은 토큰이 볼 수 있는 저장소 전부가 대상이다.
-- `blocked_before` 에 길이 있으면 그 사정을 한 줄로 먼저 말한다:
-  - 라이블리 앱이 `preparing` → «라이블리 GitHub App 을 준비하고 있어요. 그동안은 개인 토큰으로 연결할 수 있어요.»
-  - 라이블리 앱이 `ask_admin` 이고 `app_ready=false` → «관리자가 먼저 GitHub App 을 등록하면 저장소를 골라 연결할 수 있어요.» 관리자에게 보낼 한 줄을 적어 준다: «라이블리 [외부 앱 연결] ▸ 깃허브에서 ‹앱 등록›을 하면 돼요.» 그리고 개인 토큰 길로 간다. (`app_ready=true` 면 앱은 있고 이 사람이 수집을 켤 수 없는 것이다 — «수집을 켜는 건 관리자가 해요».)
+`org_connect_status` 의 `github` 줄을 본다. 깃허브는 구성원 토큰으로 연결하는 길이 둘이지만(`app` 라이블리 앱 = GitHub App · `token` 개인 토큰) **`routes` 에는 이 사람이 쓸 길 하나만 온다** — 그 길로 한다. 다른 길을 선택지로 꺼내지 않는다. 배포 방식은 묻지 않는다 — 길의 상태가 이미 그것을 반영한다.
+- 어느 길이 오나: 이미 쓰는 길(모으는 중 · 연결됨) → 워크스페이스가 정한 길(`route_choice.pref`) → 지금 시작할 수 있는 앞선 길(GitHub App 이 준비됐으면 App · 준비 전이면 앱을 등록할 수 있는 사람에게는 앱 등록(`register`), 아니면 개인 토큰).
 - 길마다 절: `app` → 아래 «라이블리 앱(GitHub App)» · `token` → 아래 «개인 토큰».
-- 권하는 길을 끝낸 뒤 더 나은 길이 남아 있으면 **한 번만** 권한다 — 개인 토큰으로 연결했는데 라이블리 앱이 `connect` 면: «읽힐 저장소를 골라 두려면 GitHub App 으로 다시 연결하면 돼요.» 사람이 원하지 않으면 다시 꺼내지 않는다.
+- 관리자(`route_choice.can_set`)가 워크스페이스의 길을 바꾸고 싶어 하면 `org_connect_route_set { app:"github", route:"app"|"token"|"auto" }`. 바꿔도 이미 다른 길로 모으고 있는 사람의 연결은 그대로다. 구성원에게는 이 설정을 꺼내지 않는다.
 - 상태를 더 자세히 볼 때는 `org_github_collect`(내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 범위 `scope` · 마지막 실행 `last_run`)와 `org_github_connect_status`(앱 준비 `app_ready`)다.
 
 ## 라이블리 앱(GitHub App)
 
 라이블리 앱 길의 `state` 마다:
-- `collecting` → «확인»만 하고 범위를 바꿀지 묻는다.
+- `collecting` → «확인»만 하고, 범위를 바꾸려면 말해 달라고 한 줄 알린다.
 - `set_scope` → «모을 저장소»부터.
 - `connect` → «연결»부터.
-- `register` → «앱 등록»부터(이 사람이 등록할 수 있다). 사람이 지금 앱을 만들고 싶어 하지 않으면 개인 토큰 길로 간다. 등록을 끝내면 «연결»로 이어 간다.
-- `ask_admin` → 앱이 아직 없으면 «길 고르기»의 관리자 한 줄을 주고 개인 토큰 길로 간다. 앱이 있는데 `ask_admin` 이면 이 사람은 수집을 켤 수 없다 — 관리자에게 «깃허브 수집 켜기»를 부탁하게 한다.
-- `preparing` → 개인 토큰 길로 간다.
+- `register` → «앱 등록»부터(이 사람이 등록할 수 있다). 사람이 지금 앱을 만들고 싶어 하지 않으면 — `route_choice.can_set` 이 true 일 때만 `org_connect_route_set { app:"github", route:"token" }` 로 워크스페이스의 길을 개인 토큰으로 정하고 «개인 토큰» 절로 간다. false 면 이 사람은 길을 바꿀 수 없다: «관리자가 [가져오기] ▸ 깃허브 ▸ ‹연결 방식 정하기›에서 개인 토큰으로 바꾸면 토큰으로 연결할 수 있어요.» 한 줄을 주고 끝낸다. 등록을 끝내면 «연결»로 이어 간다.
+- `ask_admin` → 앱이 아직 없으면(`app_ready=false`) 관리자에게 보낼 한 줄을 준다: «라이블리 [가져오기] ▸ 깃허브에서 ‹앱 등록›을 하면 돼요.» 앱이 있는데 `ask_admin` 이면 이 사람은 수집을 켤 수 없다 — 관리자에게 «깃허브 수집 켜기»를 부탁하게 한다. (개인 토큰을 쓸 수 있는 사람에게는 이 상태 대신 개인 토큰 길이 온다.)
+- `preparing` → 사람이 할 일은 없다 — «라이블리가 GitHub App 을 준비하고 있어요.» (개인 토큰을 쓸 수 있는 사람에게는 이 상태 대신 개인 토큰 길이 온다.)
 
 {{registration}}
 
@@ -29,14 +26,14 @@
 
 1. `org_github_connect {}` 를 부른다 → `authorization_url`. 브라우저가 있으면 그 주소를 직접 열어 끝까지 진행한다(끝의 «브라우저로 대신 한다» — 고를 것이 있으면 묻는다). 없으면 그 링크를 주고 말한다: «이 링크를 열고 설치할 계정(조직)을 고른 뒤, 라이블리가 읽을 저장소만 골라 [Install & Authorize]를 눌러 주세요.» 이미 설치돼 있으면 [Authorize]만 나온다. 링크는 10분 동안만 쓸 수 있다.
    - 409 가 오면 GitHub App 이 아직 없다 — «길 고르기»로 돌아간다(`org_connect_status` 를 다시 본다).
-   - 설치할 계정(조직)과 저장소는 당신이 제안해 고른다 — 계정이 하나면 그것, 저장소는 «모을 저장소»의 기준으로 제안하고 확인만 받는다.
+   - 설치할 계정(조직)과 저장소는 당신이 고른다 — 계정이 하나면 그것, 저장소는 «모을 저장소»의 기준으로 고르고 한 줄로 알린다.
 2. 사람이 «했어요»라고 하면 `org_github_collect` 로 `me_connected=true` 를 확인한다.
 - 깃허브 화면에서 앱을 직접 설치하면(이 링크를 거치지 않으면) 라이블리가 설치를 알아보지 못한다. 꼭 이 링크로 하게 한다.
 
 ## 개인 토큰
 
 개인 토큰 길의 `state` 마다:
-- `collecting` → «확인»만 하고 범위를 바꿀지 묻는다.
+- `collecting` → «확인»만 하고, 범위를 바꾸려면 말해 달라고 한 줄 알린다.
 - `set_scope` → «모을 저장소»부터.
 - `connect` → 아래 «개인 토큰으로 연결»부터.
 
@@ -46,22 +43,22 @@ GitHub App 이 없거나 사람이 원할 때. 저장소를 고르는 화면이 
 - 브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐): `browser_navigate { url:"https://github.com/settings/tokens/new?scopes=repo&description=Lively" }` → 로그인 · «Confirm access» 화면이면 그것만 `browser_handoff` 로 넘긴다 → 만료를 정하고 [Generate token] → 토큰이 나오면 읽지 말고 곧바로 `browser_capture_secret { target:"github_pat" }` → `browser_navigate { url:"about:blank" }` → 아래 3.
 - 브라우저가 없으면:
 1. 사람에게: «깃허브 ▸ Settings ▸ Developer settings ▸ Personal access tokens 에서 토큰을 만들어 주세요.» classic 토큰이면 `repo` 권한이 필요하다.
-2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"github_pat", scope_key:"", secret:"<토큰>", meta:{ auth_header:"Authorization", token_prefix:"Bearer " } }`. `scope_key` 는 비워 둔다(호스트 이름을 넣으면 수집은 되지만 AI 도구가 토큰을 못 찾는다). 앱 연결과 개인 토큰은 같은 자리를 쓴다 — 나중에 앱으로 연결하면 토큰이 그 연결로 바뀐다.
+2. 토큰 넣기 — 라이블리 [가져오기] 화면의 깃허브 칸에 넣게 안내한다(공통 «지키는 것» 6 — 주소는 `whoami` 의 `org.gateway_url` 뒤에 `/ui/#/connect/github`). 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고: `me_credential_set { kind:"github_pat", scope_key:"", secret:"<토큰>", meta:{ auth_header:"Authorization", token_prefix:"Bearer " } }`. `scope_key` 는 비워 둔다(호스트 이름을 넣으면 수집은 되지만 AI 도구가 토큰을 못 찾는다). 앱 연결과 개인 토큰은 같은 자리를 쓴다 — 나중에 앱으로 연결하면 토큰이 그 연결로 바뀐다.
 3. `org_github_collect` 로 `me_connected=true` 를 확인한다.
 
 ## 모을 저장소
 
 - 저장소 목록: `org_collect_scope_options { system:"github" }`.
 - ⚠ **범위를 비우면 이 연결이 볼 수 있는 저장소 전부(비공개 포함)를 모은다.** 모은 자료는 워크스페이스 구성원 모두에게 보인다(공개범위 규칙을 따로 정하지 않았다면). 비우기 전에 이 사실을 말하고 확인받는다.
-- 저장소마다 모을지 제안하고, PR 리뷰 대화·릴리스 노트도 함께 모을지(기본 둘 다 켬), 언제부터 읽을지(비우면 전부)도 정한다.
+- 저장소마다 모을지 당신이 고르고, PR 리뷰 대화·릴리스 노트도 함께 모을지(기본 둘 다 켬), 언제부터 읽을지(비우면 전부)도 정한다.
 - 켜기: `org_github_collect_set { enabled:true, scope:{ repos:"owner/repo owner/repo2", include_prs:"on", include_releases:"on", backfill_since:"YYYY-MM-DD" } }` — 범위는 꼭 `scope` 안에. 정하지 않은 항목은 빼고 보낸다.
-  - ⚠ `_set {enabled:true}` 는 수집을 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
+  - 수집기는 사람마다 하나다 — 바꾸는 것은 이 사람의 범위뿐이다.
 - 앱을 설치할 때 고르지 않은 저장소는 범위에 적어도 읽히지 않는다(조용히 건너뛴다). 더 읽게 하려면 깃허브 ▸ Settings ▸ Applications 에서 그 앱의 저장소 선택을 넓힌다 — 브라우저가 있으면 당신이 그 화면을 열어 고른 저장소를 더하고 [Save]를 누른다(사람에게는 어느 저장소를 더할지 확인만 받는다).
 
 ## 확인
 
 - 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_github_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"github", limit:5 }`.
-- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 **꺼진 채로** 함께 만들어진다. 이슈·PR 대화를 지식으로 정리하려면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다(리니어·깃랩과 같이 쓰는 규칙이다).
+- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어져 이슈·PR 대화가 지식으로 정리된다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다 — 리니어·깃랩과 같이 쓰는 규칙이다).
 
 ## 함정
 

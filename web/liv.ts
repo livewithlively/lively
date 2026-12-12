@@ -88,7 +88,7 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
     el('div', { class: 'liv-body liv-body-solo' },
       door, ownAi, letter,
       el('section', { class: 'liv-apps-sec' },
-        el('div', { class: 'liv-apps-h' }, el('b', { text: '외부 앱 연결' }), el('a', { class: 'liv-apps-more', href: '#/connect', text: '현황판 →' })),
+        el('div', { class: 'liv-apps-h' }, el('b', { text: '가져오기' }), el('a', { class: 'liv-apps-more', href: '#/connect', text: '현황판 →' })),
         apps)));
   view.append(wrapEl);
   // #3784 빈 자리 우클릭 — 다시 확인

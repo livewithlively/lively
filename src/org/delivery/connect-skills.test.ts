@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CONNECT_SKILL_SOURCES } from "./connect-skills.sources.js";
 import {
-  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
+  CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_NON_APP_SKILLS, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
   effectiveAsset, isLockedSkill, lockedSkillIds, withLockedAssets,
 } from "./connect-skills.js";
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
@@ -287,6 +287,78 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok(`S1~S7 사람 몫은 로그인뿐 — 자료 정리 승인 · 슬랙 이메일 로그인 · 토큰 앱 ${tokenApps.length}개 저장 도구 · 사람에게 건네는 줄 ${asks}줄 전부 브라우저 없는 갈래`);
 }
 
+// ── S10 (#5999 2026-12-12 스킬 검토) 지금 코드와 맞지 않던 지시를 다시 들이지 않는다 ──
+//  S10a 수집기는 사람마다 하나 — «부른 사람의 연결로 바꾼다 · 워크스페이스에 하나» 경고는 클릭업에만 남는다
+//  S10b 새 메일 수집은 «나만» — 구글 · 아웃룩이 «모두에게 보인다» 를 기본으로 말하지 않는다
+//  S10c 내 수집기는 앱 상태 도구에서 — `org_collectors` 전체 목록에서 고르게 하지 않는다(남의 것이 섞인다)
+//  S10d DB 조회 권한은 더한다 — access_set 이 통째로 바꾼다는 것과 기존 대상을 싣는 꼴
+//  S10e git HTTPS 는 git 인증 칸 — capture 토큰(수집용 금고)으로 가지 않는다
+//  S10f 공통 — capture 는 로그인 뒤 토큰 화면에서만 · [못 해요](declined) · 화면이 넣은 «[완료]를 눌렀어요» 말에 할 일
+{
+  const md = (f: string): string => fs.readFileSync(path.join(SRC_DIR, f), "utf8");
+  const apps = ["slack", "linear", "github", "gitlab", "figma", "google", "outlook", "zotero", "notion"];
+  for (const a of apps) {
+    assert.doesNotMatch(md(`${a}.md`), /부른 사람의 (구글 )?연결|부른 사람의 메일함|수집기는 워크스페이스에 하나/, `★ S10a ${a} 에 낡은 «부른 사람의 연결로 바꾼다» 경고가 남았다(수집기는 사람마다 하나)`);
+  }
+  assert.match(md("clickup.md"), /부른 사람의 연결/, "S10a 클릭업은 워크스페이스에 하나라 경고가 남아야 한다");
+  for (const a of ["google", "outlook"]) {
+    assert.match(md(`${a}.md`), /메일함 주인만 본다\(나만\)/, `★ S10b ${a} — 새 메일 수집이 «나만» 이라고 말하지 않는다`);
+    assert.doesNotMatch(md(`${a}.md`), /구성원 \*\*모두에게 보인다\*\*\(공개범위 규칙을 따로 정하지 않았다면\)/, `S10b ${a} 가 아직 «모두에게 보인다» 를 기본으로 말한다`);
+  }
+  assert.doesNotMatch(md("google.md"), /`org_collectors` 에서 그 수집기 id 를 찾아/, "★ S10c 구글이 내 수집기를 전체 목록에서 찾게 한다");
+  assert.match(md("google.md"), /`org_google_collect` 의 `collectors\[\]\.collector_id`/, "S10c 구글 — 내 수집기 자리");
+  assert.doesNotMatch(md("slack.md"), /preset `slack` 의 두 줄/, "S10c 슬랙이 전체 목록에서 수집기 두 줄을 찾게 한다");
+  assert.match(md("db.md"), /org_db_source_access_set \{ name, members:\[…기존 members, 이 사람\], teams:\[…기존 teams\] \}/, "★ S10d DB 조회 권한을 이 사람만 보내 기존 대상을 지운다");
+  assert.match(md("db.md"), /대상 전체를 통째로 바꾼다/, "S10d 통째로 바뀐다는 사실");
+  assert.doesNotMatch(md("git.md"), /그 앱 스킬의 개인 토큰 절차\(`browser_capture_secret/, "★ S10e git HTTPS 를 수집용 토큰으로 푼다(git 받아오기에 안 쓰인다)");
+  const common = md("_common.md");
+  assert.match(common, /\*\*로그인 화면에서 먼저 부르지 않는다\*\*/, "★ S10f capture 를 로그인 화면에서 먼저 불러 암호 관리 넣기가 막힌다");
+  assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 눌렀다/, "S10f [못 해요]에 할 일이 없다");
+  assert.match(common, /«\[완료\]를 눌렀어요 — …» 라는 말이 들어오면 사람이 넘긴 일을 마친 것이다/, "S10f 화면이 넣은 깨우는 말에 할 일이 없다");
+  //  S10g 공통 «지키는 것» 6 — 브라우저가 없을 때 토큰 · 키는 [가져오기] 화면 칸이 먼저, 대화는 사람이 원할 때만(경고 뒤)
+  for (const [f, pane] of [["clickup.md", "clickup"], ["figma.md", "figma"], ["gitlab.md", "gitlab"], ["zotero.md", "zotero"], ["github.md", "github"]] as const) {
+    const t = md(f);
+    assert.doesNotMatch(t, /넣기 — 공통 규칙 6의 경고를 먼저 하고:/, `★ S10g ${f} — 브라우저가 없을 때 곧바로 대화로 토큰을 받는다(화면 칸이 먼저)`);
+    assert.match(t, new RegExp(`화면의 [^ ]+ 칸에 넣게 안내한다\\(공통 «지키는 것» 6 — 주소는 \`whoami\` 의 \`org\\.gateway_url\` 뒤에 \`/ui/#/connect/${pane}\`\\)\\. 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고`), `S10g ${f} — 화면 칸 주소 · 대화는 원할 때만`);
+  }
+  //  S10h 공통 «지키는 것» 9 — 앱 절차가 범위를 «바꿀지 묻는다» · «제안하고 확인받는다» 로 묻지 않는다(고르고 알린다)
+  for (const f of ["slack.md", "linear.md", "github.md", "google.md", "figma.md", "gitlab.md", "clickup.md", "zotero.md", "notion.md"]) {
+    assert.doesNotMatch(md(f), /바꿀지 묻는다|바꾸고 싶은지 묻는다|제안하고 확인받는다|확인을 받으면 `org_|사람이 확인하면\(«전부»|사람에게 한 번 묻는다|제안하고 고르게 한다/, `★ S10h ${f} — 공통 규칙 9(고르고 알린다)와 어긋나는 물음이 남았다`);
+  }
+  //  S10i 공통 «짧게 알린다» — 턴을 끝내는 마지막 말이 가져오기 창에 «도우미의 말» 로 보인다
+  assert.match(common, /턴을 끝낼 때의 마지막 말은 가져오기 창에 «도우미의 말» 로 그대로 보인다/, "S10i 마지막 말이 창에 보인다는 규칙이 없다");
+  ok("S10 지금 코드와 맞지 않던 지시(낡은 경고 · 메일 공개범위 · 목록에서 고르기 · DB 덮어쓰기 · git HTTPS · capture 순서 · 못 해요 · 토큰은 화면 칸 먼저 · 고르고 알린다 · 마지막 말)를 다시 들이지 않는다");
+}
+
+// ── S11 (#5999 2026-12-12 상민 «기본 범위로 바로 수집 켜기로 가») 허용이 끝나면 수집은 저절로 켜진다 ──
+//  서버가 허용 직후 기본 범위로 켠다(capabilities/connect-autostart.ts). 스킬이 그 뒤에 `_set` 을 다시 부르면 사람이 좁혀 둔 범위를
+//  덮을 수 있고, 저절로 안 켜진 경우(꺼 둔 적 · 메일 공개범위 · 토큰 앱)는 종전 절차로 가야 한다.
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const keep = common.slice(common.indexOf("### 지키는 것"), common.indexOf("### 연결 뒤"));
+  const rule = keep.split("\n").find((l) => /^11\. \*\*허용이 끝나면 수집은 저절로 켜진다\.\*\*/.test(l)) ?? "";
+  assert.ok(rule, "★ S11 «지키는 것» 에 «허용이 끝나면 수집은 저절로 켜진다» 가 없다");
+  for (const app of ["슬랙", "리니어", "깃허브", "구글", "아웃룩", "노션"]) assert.ok(rule.includes(app), `S11 ${app} 이 빠졌다`);
+  assert.match(rule, /`collecting` 이면 켜려고 `_set` 을 다시 부르지 않는다/, "★ S11 켜진 뒤 `_set` 을 다시 부르지 말라는 말이 없다");
+  assert.match(rule, /`set_scope` 로 남아 있으면 저절로 켜지지 않은 것이다/, "S11 저절로 안 켜진 경우의 길이 없다");
+  assert.match(rule, /수집을 켤 권한이 있고 그 앱 수집기가 처음일 때뿐이다/, "★ S11 권한이 없거나 수집기가 이미 있는 사람에게도 저절로 켜진다고 읽힌다");
+  assert.match(rule, /이 연결이 볼 수 있는 것 전부\(비공개 포함\)/, "★ S11 켜진 범위가 전체(비공개 포함)라는 것을 사람에게 알리라는 말이 없다");
+  ok("S11 허용이 끝나면 수집은 저절로 켜진다 — 켜진 뒤 다시 켜지 않고, 안 켜졌으면 앱 절차대로");
+}
+
+// ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
+//  가져오기 창이 AI 의 글을 사람에게 보여 준다 — «State: connect. Start.» 같은 영어 메모가 그대로 나갔다(리니어 실측).
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const keep = common.slice(common.indexOf("### 지키는 것"), common.indexOf("### 연결 뒤"));
+  assert.match(keep, /10\. \*\*사람에게 보이는 글은 모두 한국어로 쓴다\.\*\*/, "★ S9 «지키는 것» 에 한국어 규칙이 없다");
+  assert.match(keep, /진행 메모/, "S9 진행 메모(혼잣말)까지 덮는다");
+  const dont = common.slice(common.indexOf("### 하지 말 것"));
+  assert.match(dont, /영어로 쓰는 것 — 첫 문장뿐 아니라 중간의 진행 메모도/, "★ S9 «하지 말 것» 이 첫 문장만 막는다");
+  assert.doesNotMatch(dont, /- 첫 문장을 영어로 시작하는 것\./, "S9 옛 줄이 남았다");
+  ok("S9 사람에게 보이는 글은 진행 메모까지 한국어");
+}
+
 // ── S8 (#5965 2026-12-09 원준 «로그인 말고는 시키지 마라») 모을 범위는 AI 가 고르고 알린다 ──
 //  처음 설정은 한 앱이 연결되면 곧바로 다음 앱 말이 들어간다 — «이 세 채널로 켤까요?» 에 답할 틈이 없다(가짜 도구 시험에서 슬랙 뒤 실제로 이렇게 물었다).
 //  S8a 공통 «지키는 것» 에 그 규칙 — 앱 절차의 «제안하고 확인받는다 · 이대로 모을까요?» 도 묻지 않는다 · 묻는 것은 셋(비공개 전부 · 남는 흔적 · 계정 여럿)
@@ -326,7 +398,7 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 // ── E19 (#4970 길) 앱 스킬은 길 상태로 고른다 — «길 고르기» · recommended · 옛 next= 갈림 없음 ──
 {
   for (const spec of CONNECT_SKILL_SPECS) {
-    if (!/^liv-connect-/.test(spec.id) || spec.id === "liv-connect-claude") continue;
+    if (!/^liv-connect-/.test(spec.id) || CONNECT_NON_APP_SKILLS.has(spec.id)) continue;
     const body = assembleConnectBody(spec);
     assert.match(body, /^## 길 고르기$/m, `'${spec.id}' 에 «길 고르기» 절이 없다`);
     assert.ok(body.includes("`routes`") || body.includes("길은 개인 토큰(`token`) 하나"), `'${spec.id}' 가 길 목록을 안 읽는다`);
@@ -350,7 +422,10 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
     for (const m of sk.body.matchAll(/`([a-z][a-z0-9_]+) \{/g)) names.add(m[1]!);   // 부르는 모양: `org_x_set { … }`
     for (const m of sk.body.matchAll(/`(org_[a-z0-9_]+)`/g)) names.add(m[1]!);      // 이름만: `org_connect_status`
   }
-  const missing = [...names].filter((n) => !registry.get(n));
+  //  (#5999) DB 조회 도구(db_schema · db_query)는 레지스트리 밖(src/tools/db.ts)에 등록된다 — 그 파일에 그 이름으로 있는지를 직접 본다.
+  const dbTools = fs.readFileSync(path.join(REPO_ROOT, "src", "tools", "db.ts"), "utf8");
+  const outside = (n: string): boolean => /^db_[a-z_]+$/.test(n) && dbTools.includes(`name: "${n}"`);
+  const missing = [...names].filter((n) => !registry.get(n) && !outside(n));
   assert.deepEqual(missing, [], `연결 스킬이 없는 도구를 부르라고 한다: ${missing.join(", ")}`);
   assert.ok(names.size >= 20, `도구 이름을 충분히 찾았다(배선) — ${names.size}개`);
   ok(`E20 스킬이 부르는 도구 ${names.size}개 전부 레지스트리에 있다`);

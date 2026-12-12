@@ -99,6 +99,29 @@ ok(/Claude 로그인/.test(V.routeStateText({ kind: "ai", state: "connect", need
 ok(/Claude 에서 Slack 커넥터를 연결하면/.test(V.routeStateText({ kind: "ai", state: "connect", ai_app: "slack" }, { label: "슬랙", app_ready: true })), "V21 Claude 에서 연결(커넥터 이름)");
 ok(/Gmail 커넥터/.test(V.routeStateText({ kind: "ai", state: "connect", ai_app: "gmail" }, { label: "구글", app_ready: true })) && !/구글을/.test(V.routeStateText({ kind: "ai", state: "connect", ai_app: "gmail" }, { label: "구글", app_ready: true })), "★V21 구글의 Claude 길은 «Gmail» 커넥터라고 말한다(드라이브를 연결한 사람이 헛걸음하지 않게)");
 ok(/Gmail 커넥터로 모아요/.test(V.routeBlurb({ kind: "ai", state: "connect", ai_app: "gmail" }, "구글")), "V21 길 설명도 커넥터 이름 · «구글으로» 같은 조사 없음");
+// ── (#5999) 구성원 토큰으로 모으는 앱은 연결한 사람이 보는 것을 모은다 — «한 사람이 연결하면 다 같이» 는 워크스페이스 단위 연결(노션)만 ──
+ok(/내가 볼 수 있는 것을 모아요/.test(V.routeBlurb({ kind: "app", state: "connect" }, "슬랙", "slack"))
+  && /각자 연결하면/.test(V.routeBlurb({ kind: "app", state: "connect" }, "깃허브", "github")), "V22 라이블리 앱 길 설명 — 사람마다 모은다");
+ok(/한 사람이 연결하면 워크스페이스가 함께 모아요/.test(V.routeBlurb({ kind: "app", state: "connect" }, "노션", "notion")), "V22b 노션은 워크스페이스 단위 연결 그대로");
+// ── (#5999 결정 6) 관리자의 «연결 방식» 칸 — 길이 둘 이상이고 바꿀 수 있는 사람에게만 ──
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: null, can_set: true } }),
+  { value: "auto", options: [{ value: "auto", text: "자동 — 지금 쓸 수 있는 길 중 앞선 것(권장)" }, { value: "app", text: "라이블리 앱" }, { value: "token", text: "개인 토큰" }] }, "V23 정하지 않았으면 자동 · 고를 수 있는 길은 그 앱이 가진 것");
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: "token", can_set: true } }).value, "token", "V23b 정한 길이 보인다");
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: null, can_set: false } }), null, "V23c 구성원에게는 칸이 없다 — 선택지를 내밀지 않는다");
+eq(V.routeChoiceView({ route_choice: { kinds: ["token"], pref: null, can_set: true } }), null, "V23d 길이 하나뿐인 앱은 정할 것이 없다");
+eq(V.routeChoiceView({}), null, "V23e 옛 서버(칸 없음)는 그리지 않는다");
+eq(V.routeChoiceView({ route_choice: { kinds: ["app", "token"], pref: "mcp", can_set: true } }).value, "auto", "V23f 그 앱에 없는 값이면 자동으로 읽는다");
+// ── (#5999 결정 4) 상세 «연결» 칸 — 길 이름이 아니라 «연결됐나» 를 말한다 · 이미 이어졌나의 잣대 ──
+{
+  const want = { collecting: "연결됨", set_scope: "연결됨", connected: "연결됨", connect: "아직 연결 전", reconnect: "다시 연결이 필요해요",
+    register: "앱 등록부터 해요", ask_admin: "관리자가 먼저 해야 해요", preparing: "준비 중", off: "쓰지 않아요" };
+  for (const [state, word] of Object.entries(want)) eq(V.connectHeadWord({ kind: "app", state }), word, `V24 연결 칸 머리말 — ${state}`);
+  ok(!Object.values(want).some((w) => /라이블리 앱|개인 토큰/.test(w)), "V24b 머리말에 길 이름이 없다 — 사람이 고를 것이 없는 이름을 내밀지 않는다");
+  eq(["collecting", "set_scope", "connected"].map((state) => V.routeLinked({ state })), [true, true, true], "V25 이어진 상태");
+  eq(["connect", "reconnect", "register", "ask_admin", "preparing", "off"].map((state) => V.routeLinked({ state })), [false, false, false, false, false, false],
+    "V25b 이어지지 않은 상태 — 다시 연결이 필요한 것도 «이어짐» 이 아니다");
+  eq([V.routeLinked(null), V.routeLinked(undefined)], [false, false], "V25c 길이 없으면 이어지지 않은 것");
+}
 
 // V22 (#5040) 자동 수집 멈춤 — 수집기는 켜져 있는데 주기 잡이 연속 실패로 꺼졌다. «모으는 중» 이라 말하면 거짓이다(셀프호스트 이틀).
 {
@@ -128,5 +151,30 @@ for (const ready of B) for (const heldBy of ["lively", "workspace"]) for (const 
       }
     }
 ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 말이 있다`);
+
+// ── D (#5999 · 2026-12-12 상민 «로그인해야 하는 앱을 프론트에 보여주고 로그인받고») AI 없이 바로 연결할 수 있는 앱 ──
+//  D1 ★ 로그인형 다섯 앱 · 권하는 길이 라이블리 앱 길 · 그 길이 지금 시작할 수 있을 때(connect · reconnect)만 참
+//  D2 ★ 앱 등록이 먼저(register) · 준비 중(preparing) · 관리자 몫(ask_admin) · 이미 이어짐(collecting · set_scope)이면 거짓 — AI 가 맡거나 할 일이 없다
+//  D3 ★ 권하는 길이 토큰 · Claude 커넥터면 거짓(앱 길이 뒤에 있어도) · 권하는 길이 없으면 거짓
+//  D4 대상이 아닌 앱(피그마 · 클릭업 · 깃허브 — 깃허브는 코드 저장소 줄) · 못 읽은 앱(error) · 빈 값은 거짓
+{
+  const A = (app, routes, recommended = 0, extra = {}) => ({ app, label: app, app_ready: true, routes, recommended, blocked_before: [], ...extra });
+  for (const app of ["slack", "notion", "linear", "google", "outlook"]) {
+    assert.equal(V.directConnect(A(app, [{ kind: "app", state: "connect" }])), true, `★ D1 ${app} 연결 전인데 바로 연결이 아니다`);
+    assert.equal(V.directConnect(A(app, [{ kind: "app", state: "reconnect" }])), true, `D1 ${app} 다시 로그인`);
+  }
+  for (const st of ["register", "preparing", "ask_admin", "collecting", "set_scope", "connected", "off"]) {
+    assert.equal(V.directConnect(A("slack", [{ kind: "app", state: st }])), false, `★ D2 앱 길이 ${st} 인데 허용 화면을 바로 열려 한다`);
+  }
+  assert.equal(V.directConnect(A("slack", [{ kind: "app", state: "preparing" }, { kind: "ai", state: "connect" }], 1)), false, "★ D3 권하는 길이 Claude 커넥터인데 바로 연결이라 한다");
+  assert.equal(V.directConnect(A("linear", [{ kind: "token", state: "connect" }, { kind: "app", state: "connect" }], 0)), false, "★ D3 권하는 길이 토큰인데 바로 연결이라 한다");
+  assert.equal(V.directConnect(A("linear", [{ kind: "token", state: "connect" }, { kind: "app", state: "connect" }], 1)), true, "D3 권하는 길(둘째)이 앱 길이면 참");
+  assert.equal(V.directConnect(A("slack", [{ kind: "app", state: "connect" }], null)), false, "D3 권하는 길이 없다");
+  for (const app of ["figma", "clickup", "github", "gitlab", "zotero"]) assert.equal(V.directConnect(A(app, [{ kind: "app", state: "connect" }])), false, `★ D4 ${app} 은 대상이 아니다`);
+  assert.equal(V.directConnect(A("slack", [{ kind: "app", state: "connect" }], 0, { error: "못 읽음" })), false, "D4 못 읽은 앱");
+  assert.equal(V.directConnect(A("slack", null)), false);
+  assert.equal(V.directConnect(null), false);
+  ok(true, "D 바로 연결할 수 있는 앱 — 로그인형 다섯 앱 · 권하는 길이 지금 시작할 수 있는 라이블리 앱 길일 때만");
+}
 
 console.log(`connect-routes-view.test: ${pass} ok`);

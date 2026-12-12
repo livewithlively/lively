@@ -30,7 +30,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.PROJ_PAGE_SRC || path.join(root, "web/lib/proj-page.ts");
 const out = mkdtempSync(path.join(tmpdir(), "omni-proj-page-"));
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--rootDir", path.dirname(SRC), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },
 );

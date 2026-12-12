@@ -50,6 +50,48 @@ test("전이한 세션만, 그 세션 주인에게, 그 세션으로 가는 링�
   assert.equal(sent[0].kind, "session", "세션 대기 알림의 종류는 'session' 이어야 한다(회의 2026-09-21 — 확인할 것에서 뺀다)");
 });
 
+//  (#5999) 연결 도우미 — 세션 목록에 서지 않는 세션이라, 누르면 세션 화면(대화 전체)이 아니라 가져오기로 간다.
+//   이름이 같은 세션만(다른 세션은 종전대로) · 종류 · 주인 · 중복 열쇠는 그대로.
+test("★ 연결 도우미의 대기는 가져오기로 보낸다 — 다른 세션은 종전대로 그 세션으로", async () => {
+  resetAwaitingState();
+  const { sent, notify } = recorder();
+  await sweepAwaitingNotifications({
+    list: sessions([
+      { id: "box-h", owner: "yoon", awaiting: true, label: "연결 도우미" },
+      { id: "box-n", owner: "yoon", awaiting: true, label: "연결 도우미 메모" },
+    ]),
+    notify,
+  });
+  const by = new Map(sent.map((x) => [x.dedupe_key, x]));
+  const h = by.get("ai-session:awaiting:box-h");
+  assert.ok(h, "도우미 대기 알림이 안 갔다");
+  assert.equal(h!.href, "#/connect", "★ 도우미 알림이 숨은 세션 화면으로 간다");
+  assert.equal(h!.title, "연결 도우미가 기다려요");
+  assert.deepEqual([h!.memberId, h!.kind], ["yoon", "session"]);
+  assert.equal(by.get("ai-session:awaiting:box-n")?.href, "#/s/box-n", "이름이 다른 세션까지 가져오기로 보낸다");
+});
+
+//  (#5999 · 격리 리뷰) 이름이 바뀌어도(세션 이름 짓기) 알아본다 — 사람별 기록의 도우미 id 가 먼저다. 그 기록을 못 읽으면 이름으로만.
+test("★ 이름이 바뀐 연결 도우미도 도우미 id 로 알아봐 가져오기로 보낸다 · 기록을 못 읽으면 이름으로만 · 사람마다 한 번 읽는다", async () => {
+  resetAwaitingState();
+  const { sent, notify } = recorder();
+  const asked: string[] = [];
+  await sweepAwaitingNotifications({
+    list: sessions([
+      { id: "box-r", owner: "yoon", awaiting: true, label: "리니어 연결" },
+      { id: "box-o", owner: "yoon", awaiting: true, label: "다른 일" },
+      { id: "box-j", owner: "jang", awaiting: true, label: "연결 도우미" },
+    ]),
+    notify,
+    helperIds: async (owner) => { asked.push(owner); if (owner === "jang") throw new Error("기록 DB 오류"); return new Set(["box-r"]); },
+  });
+  const by = new Map(sent.map((x) => [x.dedupe_key, x]));
+  assert.equal(by.get("ai-session:awaiting:box-r")?.href, "#/connect", "★ 이름이 바뀐 도우미가 숨은 세션 화면으로 간다");
+  assert.equal(by.get("ai-session:awaiting:box-o")?.href, "#/s/box-o", "도우미가 아닌 세션까지 가져오기로 보낸다");
+  assert.equal(by.get("ai-session:awaiting:box-j")?.href, "#/connect", "기록을 못 읽었는데 이름으로도 못 알아봤다");
+  assert.deepEqual(asked.sort(), ["jang", "yoon"], "같은 사람의 기록을 세션마다 다시 읽었다");
+});
+
 test("같은 대기가 이어지는 동안 스윕을 다시 돌려도 또 보내지 않는다", async () => {
   resetAwaitingState();
   const { sent, notify } = recorder();

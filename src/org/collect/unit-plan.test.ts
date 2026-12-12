@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ANY_CONNECTOR, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
+  ANY_CONNECTOR, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, collectorDefaultVisibility, computeAudience, connectorKey,
   defaultVisibilityForKind, healthIndex, isWidening, listingClaimAllowed, noticeTargets, normalizeListing, orderCandidates, planUnit, retryDelayMs,
   splitOverreach, unitAccess, visibilityChangeError,
   type AudienceUnit, type PlanCandidate, type PlanHealth, type PlanUnit,
@@ -366,4 +366,63 @@ test("K2 권한 부족·한도·없음·숫자만 401 은 자격 실패가 아�
 test("커넥터 키는 대소문자·앞뒤 공백 무시, * 는 그대로", () => {
   assert.equal(connectorKey(" Google Drive "), "google drive");
   assert.equal(connectorKey("*"), "*");
+});
+
+// ── PC (#5999) 인증 후보 줄 — 수집기 여럿(인증 하나에 수집기 하나) · AI 계정 후보와 볼 수 있는 사람의 분리 ──
+const col = (id: number, enabled = true, broken = false) => ({ id, enabled, broken });
+test("PC1 수집기가 여럿이면 줄 순서대로 — 켜져 있고 끊기지 않은 첫 수집기가 모은다", () => {
+  const p = plan(unit({ route: "lively_collector", collectors: [col(7), col(8)] }));
+  assert.equal(who(p), "collector:7"); assert.equal(p.reason, "ok");
+});
+test("PC2 앞 수집기가 꺼져 있으면 다음 켜진 수집기가 이어 모은다(한 사람이 제 수집을 꺼도 멈추지 않는다)", () => {
+  assert.equal(who(plan(unit({ route: "lively_collector", collectors: [col(7, false), col(8)] }))), "collector:8");
+});
+test("PC3 앞 수집기의 자격이 끊겼으면 다음 정상 수집기가 이어받는다 — AI 계정으로 넘어가지 않는다", () => {
+  assert.equal(who(plan(unit({ route: "lively_collector", collectors: [col(7, true, true), col(8)] }))), "collector:8");
+});
+test("PC4 켜진 수집기가 전부 끊겼을 때만 AI 계정 후보로 넘어간다", () => {
+  assert.equal(who(plan(unit({ route: "lively_collector", collectors: [col(7, true, true), col(8, true, true)] }))), "a");
+  assert.equal(who(plan(unit({ route: "lively_collector", collectors: [col(7, false), col(8, true, true)] }))), "a");
+});
+test("PC5 수집기가 전부 꺼졌으면 담당 없음(collector_off) — AI 계정이 대신 모으지 않는다", () => {
+  const p = plan(unit({ route: "lively_collector", collectors: [col(7, false), col(8, false)] }));
+  assert.equal(p.assignee, null); assert.equal(p.reason, "collector_off");
+  const none = plan(unit({ route: "lively_collector", collectors: [] }));
+  assert.equal(none.assignee, null); assert.equal(none.reason, "collector_off");
+});
+test("PC6 collectors 를 주면 collector(하나)보다 먼저 본다", () => {
+  assert.equal(who(plan(unit({ route: "lively_collector", collector: col(1), collectors: [col(2)] }))), "collector:2");
+});
+test("PC7 토큰 수집기로 «볼 수 있다» 만 확인된 사람(ai:false)은 AI 계정 후보가 아니다", () => {
+  const viewerOnly: PlanCandidate = { ...cand("a", 10), ai: false };
+  assert.equal(who(plan(unit({ candidates: [viewerOnly, cand("b", 20)] }))), "b");
+  const p = plan(unit({ candidates: [viewerOnly] }));
+  assert.equal(p.assignee, null); assert.equal(p.reason, "no_viewer");
+  //  수집기가 전부 끊겨 넘어온 단위도 같다 — 볼 수 있는 사람뿐이면 아무도 대신 모으지 않는다.
+  const fell = plan(unit({ route: "lively_collector", collectors: [col(7, true, true)], candidates: [viewerOnly] }));
+  assert.equal(fell.assignee, null); assert.equal(fell.reason, "no_viewer");
+});
+test("PC8 «나만» 단위 — 주인이 AI 계정 후보가 아니면(ai:false) AI 계정으로는 아무도 못 모은다", () => {
+  const owner: PlanCandidate = { ...cand("b", 20), ai: false };
+  const p = plan(unit({ visibility: "me", owner: "b", candidates: [cand("a", 10), owner] }));
+  assert.equal(p.assignee, null); assert.equal(p.reason, "no_viewer");
+});
+test("PC10 토큰 수집기 단위의 첫 공개범위 — 기본은 모두 · 메일함·DM 만 나만 · 비공개 채널만 볼 수 있는 사람만", () => {
+  for (const k of ["channel", "repo", "project", "team", "folder", "file", "page", "database", "other"]) assert.equal(collectorDefaultVisibility(k), "all", k);
+  for (const k of ["mailbox", "dm", "group_dm", "label"]) assert.equal(collectorDefaultVisibility(k), "me", k);
+  assert.equal(collectorDefaultVisibility("private_channel"), "viewers");
+  //  AI 계정 목록의 첫 제안은 종전 그대로다(사람이 수집 전에 단위마다 검토하는 길).
+  assert.equal(defaultVisibilityForKind("repo"), "viewers");
+});
+test("PC9 자격이 없어진 수집기도 끊김이다 — 주인이 연결을 지웠을 때 커넥터·토큰 출처 해소가 쓰는 문장", () => {
+  for (const t of [
+    "GitHub 토큰이 없습니다 — '토큰 출처'를 member:<구성원 id> 로 지정하거나",
+    "sangmin 의 GitHub 연결이 없습니다 [가져오기 ▸ GitHub]",
+    "구성원 'a' 의 Slack 연결이 없습니다 — [가져오기 ▸ Slack] 에서 다시 연결하거나",
+    "Zotero API 키가 없습니다 — [가져오기 ▸ Zotero]에서",
+  ]) assert.equal(collectorAuthFailed(t), true, t);
+  //  «없다» 가 자격이 아닌 것은 끊김이 아니다.
+  for (const t of ["볼 수 있는 저장소가 하나도 없습니다", "수집할 파일이 없습니다", "slack conversations.history error: ratelimited"]) {
+    assert.equal(collectorAuthFailed(t), false, t);
+  }
 });

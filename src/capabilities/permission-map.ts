@@ -77,6 +77,10 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
     //  계획(#5975) — 주기 · 계획 항목 · 실행 매핑 · 스크럼 · 회고. 팀이 쌓는 내용이다(누가 무엇을 고치는지는 핸들러가 본다 — v6/record/tools-plan.ts).
     "plan_board", "plan_item_get", "plan_unlinked", "scrum_get", "retro_get", "plan_cycle_set", "plan_item_set", "plan_item_link", "scrum_write", "retro_write", "plan_import",
+    //  #5918 스크럼 «슬랙에서 가져오기» — 부른 사람의 슬랙 연결로 채널 글을 읽기만 한다(적기는 plan_import).
+    "scrum_slack_read",
+    //  #6081 슬랙 맞추기 — 수집된 슬랙 스크럼 글로 스크럼을 적는다(관리자 · 에이전트의 실행만 — 핸들러가 본다 · v6/record/tools-slack-sync.ts).
+    "scrum_slack_sync",
     //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
     "bridge_post", "bridge_places",
     //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).
@@ -134,16 +138,18 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   db: [],
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
+    //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
+    "org_distill_trial_start", "org_distill_trial_get",
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)
-    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_vault_set", "org_context_job_runner_fill",
+    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_vault_set", "org_context_job_runner_fill",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
     "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
-    "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "stack_profile_set",
+    "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_context_job_session_login_set", "org_connect_route_set", "stack_profile_set",
     "stack_profile_delete", "tool_usage_stats", "org_slack_bridges", "org_slack_bridge_set", "org_slack_bridge_remove", "org_bridges", "org_bridge_set", "org_bridge_remove", "org_app_grant_set",
     "org_app_credentials", "org_app_credential_set", "org_app_credential_remove",   // 앱 자격 — 금고 칸을 한 앱의 서버에 빌려준다
     "org_app_install", "app_edit_policy_set", "app_owner_set", "org_app_remove", "app_data_snapshots", "app_data_restore", "app_archives",

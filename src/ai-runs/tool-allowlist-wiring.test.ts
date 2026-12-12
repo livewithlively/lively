@@ -38,7 +38,8 @@ t("TW4b #5806 토큰 굽기 — 작업 행의 권한 상한이 앱 토큰 · 사
 });
 
 t("TW5 /mcp — 토큰의 상한이 도구 목록(buildServer)에 넘어간다 · 검증한 상한이 사람(LivelyUser)에 실린다", () => {
-  assert.match(read("boot/mcp-transport.ts"), /buildServer\(overrides, alwaysLoad, harness, readOnly, incognito, appId, user\?\.toolCeiling \?\? null\)/);
+  //  #6114 — 증류 판의 상한과 겹쳐(겹치는 것만 — 토큰 상한을 넓히지 않는다, distill-tools.test T5) 넘긴다.
+  assert.match(read("boot/mcp-transport.ts"), /buildServer\(overrides, alwaysLoad, harness, readOnly, incognito, appId, mergeCeilings\(user\?\.toolCeiling \?\? null, distillCeiling\)\)/);
   assert.match(read("org/store/tokens.ts"), /\.\.\.\(toolCeiling != null \? \{ toolCeiling \} : \{\}\),/);
   //  bearer 는 검증 결과를 펼쳐(…identity) 사람으로 옮긴다 — 칸을 하나씩 고르는 꼴로 바뀌면 상한이 빠진다.
   assert.match(read("auth/bearer.ts"), /const \{ clientId, resource, expiresAt, appId, \.\.\.identity \} = dbUser;/);

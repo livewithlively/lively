@@ -42,7 +42,7 @@ export interface GithubVaultDeps {
   bearer: (resolved: MemberSecretResolved) => Promise<string>;
 }
 
-const CONNECT = "— [외부 앱 연결 ▸ GitHub]에서 계정을 연결하거나 토큰을 저장하세요";
+const CONNECT = "— [가져오기 ▸ GitHub]에서 계정을 연결하거나 토큰을 저장하세요";
 
 export async function resolveGithubTokenSource(
   source: string | undefined, host: string, deps: GithubVaultDeps,

@@ -19,12 +19,17 @@ function render() {
   $("gw-err").textContent = scr === "server" ? (view.error || "") : "";
   // 연결 코드는 서버가 줬을 때만 보인다 — 브라우저 화면의 코드와 같은지 사람이 견줘 본다.
   const code = String(view.code || "");
+  //  코드가 없으면(#6004 브라우저의 로그인을 넘겨받는 길) 견줘 볼 것도 기한도 없다 — 코드 칸과 기한 안내를 숨긴다.
   $("wait-chip").classList.toggle("hidden", !code);
+  $("wait-ttl").classList.toggle("hidden", !code);
   $("wait-code").textContent = code;
+  //  글 속 줄바꿈(\n)은 화면이 그대로 따른다(style.css .p pre-line) — 두 줄로 끊어 읽히게(2026-12-11 원준 «줄바꿈 좀»).
   $("wait-p").textContent = code
-    ? "브라우저가 열렸습니다. 아래 코드가 브라우저 화면의 코드와 같은지 확인한 뒤 승인하세요."
-    : "브라우저가 열렸습니다. 거기서 로그인을 마치면 이 창은 저절로 닫힙니다.";
+    ? "브라우저 화면의 코드가 아래와 같은지 확인하고\n승인하세요."
+    : "브라우저에서 로그인을 마치면\n이 창은 저절로 닫힙니다.";
   $("ver").textContent = view.appVersion ? `버전 ${view.appVersion}` : "";
+  //  시험용 번들이면 이름 옆에 표시를 단다(메인이 준 글 — 운영은 null 이라 그대로다).
+  $("brand-name").textContent = view.channel ? `라이블리 ${view.channel}` : "라이블리";
   document.body.classList.toggle("mac", view.platform === "darwin");
   for (const id of ["go-cloud", "go-server", "gw-go"]) $(id).disabled = busy;
 }

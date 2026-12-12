@@ -30,6 +30,8 @@ export interface OrgNode {
   // #5043 — 이 컴퓨터의 하네스 종료 규칙 값(sessions/node-stop-rule-policy.ts NodeStopRuleOverride). NULL·빈 칸 = 워크스페이스 기본값을 따른다.
   //  읽는 쪽은 반드시 parseNodeStopRuleOverride 로 거른다(손으로 넣은 값·깨진 행이 끄는 시각을 흔들지 않게).
   stop_rule?: unknown;
+  /** #6097 — 노드 작업 기본 켬(저장소 자동 정리)을 깐 시각. null = 아직(scheduler/node-action-defaults). */
+  action_defaults_at?: string | null;
   last_seen: string | null; created_by: string | null; created_at: string; updated_at: string;
 }
 
@@ -133,6 +135,11 @@ export async function revokeNodeToken(id: string, actor?: string): Promise<{ rev
   if (!node.token_hash) return { revoked: false, outcome: "no-token", node: id };
   const outcome = await revokeToken(node.token_hash, actor, "node-store");
   return { revoked: outcome === "revoked", outcome, node: id };
+}
+
+// 이름 바꾸기(#5965) — 보이는 이름만. 등록 뒤로 이 칸을 다시 쓰는 곳이 없어(createNode 만 넣는다) 에이전트가 다시 붙어도 덮이지 않는다.
+export async function setNodeName(id: string, name: string): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
 }
 
 export async function setNodeEnabled(id: string, enabled: boolean): Promise<void> {

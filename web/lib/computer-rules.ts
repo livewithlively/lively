@@ -12,7 +12,7 @@ export interface ComputerState {
   setup: { done: boolean; skipped: boolean };
   tools: ComputerTool[];
   /** running = 이 컴퓨터를 웹에서 쓰게 하는 연결이 도는가 · connected = 워크스페이스가 보는 연결(null = 모름). */
-  node: { running: boolean; connected: boolean | null };
+  node: { running: boolean; connected: boolean | null; id: string | null };
   autolaunch: boolean;
   /** 이 컴퓨터가 매인 워크스페이스 주소 — 지금 화면이 보는 워크스페이스와 다를 수 있다. */
   gatewayUrl: string | null;
@@ -46,7 +46,8 @@ export function readComputerState(raw: unknown): ComputerState | null {
     cli: { found: bool(cli.found), outdated: bool(cli.outdated), broken: bool(cli.broken) },
     setup: { done: bool(setup.done), skipped: bool(setup.skipped) },
     tools,
-    node: { running: bool(node.running), connected: typeof node.connected === 'boolean' ? node.connected : null },
+    //  id — 내 컴퓨터 목록에서 «이 PC» 를 찾는 열쇠(#5965). 구 앱은 싣지 않는다 → null(표시 없이 그린다).
+    node: { running: bool(node.running), connected: typeof node.connected === 'boolean' ? node.connected : null, id: strOrNull(node.id) },
     autolaunch: bool(o.autolaunch),
     gatewayUrl: strOrNull(o.gatewayUrl),
     account: strOrNull(o.account),
@@ -79,42 +80,60 @@ export interface ComputerHead {
 }
 
 /**
+ * 도는 작업의 이름(앱이 보낸 `busy` — desktop main 의 computerBusy · 도는 명령의 종류) → 사람에게 보일 글.
+ *  종전엔 이름을 그대로 보였다(«setup»). 모르는 이름(새 앱의 새 동작)은 이름을 보이지 않고 기다려 달라고만 한다.
+ */
+const BUSY_TEXT: Record<string, string> = {
+  'tool-install': '라이블리 도구를 설치하고 있습니다.',
+  setup: '이 PC를 설정하고 있습니다.',
+  'ai-login': 'AI 계정에 로그인하고 있습니다.',
+  doctor: '이 PC를 점검하고 있습니다.',
+  'kit-update': '라이블리 도구를 업데이트하고 있습니다.',
+  update: '라이블리 도구를 업데이트하고 있습니다.',
+  'node-start': '웹에서 이 PC 쓰기를 켜고 있습니다.',
+  'node-stop': '웹에서 이 PC 쓰기를 끄고 있습니다.',
+};
+export function busyText(busy: string): string {
+  return Object.prototype.hasOwnProperty.call(BUSY_TEXT, busy) ? BUSY_TEXT[busy] : '잠시만 기다려 주세요.';
+}
+
+/**
  * 머리말 — 지금 이 컴퓨터의 상태를 **한 가지**로 말한다. 여러 가지가 겹치면 먼저 풀어야 하는 것부터(위에서 아래로):
  *   도는 중 → 도구가 없거나 망가짐 → 설정 전 → 다른 워크스페이스에 매임 → 도구가 낡음 → 연결됨 → 연결 중 → 꺼짐
  */
 export function computerHead(s: ComputerState, hereOrigin: string): ComputerHead {
-  if (s.busy) return { tone: 'busy', title: '작업하는 중입니다', body: s.busy, action: null };
+  if (s.busy) return { tone: 'busy', title: '작업하는 중입니다', body: busyText(s.busy), action: null };
   if (!s.cli.found || s.cli.broken) {
     return {
       tone: 'warn', action: 'setup',
       title: s.cli.broken ? '라이블리 도구가 손상됐습니다' : '라이블리 도구가 아직 설치되지 않았습니다',
-      body: '이 컴퓨터의 AI 도구와 라이블리를 잇는 도구입니다. 아래에서 연결할 AI 도구를 고르고 설정을 시작하세요.',
+      body: '이 PC의 AI 도구와 라이블리를 잇는 도구입니다. 설정을 시작하면 이 PC에 있는 AI 도구를 연결합니다.',
     };
   }
   if (!s.setup.done) {
     return {
       tone: 'todo', action: 'setup',
-      title: s.setup.skipped ? '이 컴퓨터 설정을 미뤄 두셨습니다' : '이 컴퓨터 설정이 남아 있습니다',
-      body: '연결할 AI 도구를 고르고 설정을 시작하세요. 끝나면 이 컴퓨터의 AI 도구가 라이블리의 맥락을 받아 씁니다.',
+      title: s.setup.skipped ? '이 PC 설정을 미뤄 두셨습니다' : '이 PC 설정이 남아 있습니다',
+      body: '설정을 시작하면 이 PC에 있는 AI 도구를 연결합니다. 연결한 AI는 라이블리의 지식과 프로젝트를 보고 일합니다.',
     };
   }
   if (boundElsewhere(s.gatewayUrl, hereOrigin)) {
     return {
       tone: 'warn', action: 'setup',
-      title: '이 컴퓨터는 다른 워크스페이스에 연결돼 있습니다',
+      title: '이 PC는 다른 워크스페이스에 연결돼 있습니다',
       body: `지금 연결된 곳: ${originOf(s.gatewayUrl)?.replace(/^https?:\/\//, '') ?? ''}. 이 워크스페이스로 바꾸려면 설정을 다시 하세요.`,
     };
   }
   if (s.cli.outdated) {
-    return { tone: 'warn', action: 'kit-update', title: '라이블리 도구가 오래됐습니다', body: '새 버전으로 업데이트하면 이 컴퓨터의 AI 도구가 최신 기능을 씁니다.' };
+    return { tone: 'warn', action: 'kit-update', title: '라이블리 도구가 오래됐습니다', body: '새 버전으로 업데이트하면 이 PC의 AI 도구가 최신 기능을 씁니다.' };
   }
   if (s.node.running && s.node.connected === true) {
-    return { tone: 'ok', action: null, title: '웹에서 이 컴퓨터를 쓸 수 있습니다', body: '이 컴퓨터가 켜져 있는 동안, 워크스페이스에서 이 컴퓨터의 AI 도구로 세션을 열 수 있습니다.' };
+    return { tone: 'ok', action: null, title: '웹에서 이 PC를 쓸 수 있습니다', body: '이 PC가 켜져 있으면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.' };
   }
   if (s.node.running) {
-    return { tone: 'todo', action: null, title: '워크스페이스에 연결하는 중입니다', body: '잠시 뒤에도 그대로면 아래 «점검 · 업데이트» 에서 점검해 보세요.' };
+    return { tone: 'todo', action: null, title: '워크스페이스에 연결하는 중입니다', body: '잠시 뒤에도 그대로면 아래 점검 · 업데이트에서 점검해 보세요.' };
   }
-  return { tone: 'todo', action: 'node-start', title: '웹에서 이 컴퓨터 쓰기가 꺼져 있습니다', body: '켜면 워크스페이스에서 이 컴퓨터의 AI 도구로 세션을 열 수 있습니다. 설정한 AI 도구는 꺼져 있어도 그대로 씁니다.' };
+  return { tone: 'todo', action: 'node-start', title: '웹에서 이 PC 쓰기가 꺼져 있습니다', body: '켜면 다른 컴퓨터에서 로그인해도 이 PC의 AI를 쓸 수 있습니다.' };
 }
 
 /**
@@ -125,11 +144,31 @@ export function defaultToolPicks(s: ComputerState): string[] {
   return s.tools.filter((t) => t.detected || t.installed).map((t) => t.id);
 }
 
-/** 도구 한 줄의 꼬리표 — 연결됨이 먼저다(연결돼 있으면 «설치됨» 은 당연하다). */
-export function toolBadge(t: ComputerTool): { text: string; tone: 'ok' | 'muted' } {
-  if (t.installed) return { text: '연결됨', tone: 'ok' };
-  if (t.detected) return { text: '이 컴퓨터에 있음', tone: 'muted' };
-  return { text: '찾지 못함', tone: 'muted' };
+/**
+ * 머리말 상자를 그릴까(#5965 원준 «초록 상자 뭔소린지 모르겠어» → 다 잘 될 때는 뺀다).
+ *  연결됨(ok)은 목록의 «연결됨» 과 같은 말이라 빼고, 꺼짐(켜기)은 바로 아래 «웹에서 이 PC 쓰기» 토글이 같은 일을 해서 뺀다.
+ *  고칠 것이 있거나(설치 · 설정 · 다른 워크스페이스 · 낡음) 도는 중 · 연결 중일 때만 선다.
+ */
+export function headShown(h: ComputerHead): boolean {
+  return h.tone !== 'ok' && h.action !== 'node-start';
+}
+
+/**
+ * 도구 한 줄의 할 일(#5965 «고른 도구로 다시 설정이 뭔소린지 모르겠다») — 체크 + 아래 단추를 걷고 줄마다 바로 할 일을 둔다.
+ *  linked = 연결됨(표시만) · connect = 이 PC 에 있는데 안 이음 → [연결] · install = 이 PC 에 없음 → [설치하고 연결].
+ *  연결됨이 먼저다(연결돼 있으면 «있음» 은 당연하다).
+ */
+export type ToolAction = 'linked' | 'connect' | 'install';
+export function toolAction(t: ComputerTool): ToolAction {
+  if (t.installed) return 'linked';
+  return t.detected ? 'connect' : 'install';
+}
+/**
+ * 한 도구를 [연결]할 때 setupApply 에 넘길 목록 — **이미 연결된 것 + 그 도구**, 화면 순서대로.
+ *  그 도구 하나만 넘기면 설정이 «이것만 연결» 로 읽혀 다른 도구의 연결을 건드릴 수 있다 — 연결된 것을 함께 실어 그대로 둔다.
+ */
+export function connectTools(s: ComputerState, id: string): string[] {
+  return s.tools.filter((t) => t.installed || t.id === id).map((t) => t.id);
 }
 
 /**

@@ -5,7 +5,7 @@
 ## 길 고르기
 
 `org_connect_status` 의 `zotero` 줄을 본다. Zotero 의 길은 개인 토큰(`token`) 하나다(여기서 토큰은 API 키다) — 그 길의 `state` 마다:
-- `connect` → «연결»부터 · `set_scope` → «모을 범위»부터 · `collecting` → «확인»만 하고 범위·종류를 바꿀지 묻는다.
+- `connect` → «연결»부터 · `set_scope` → «모을 범위»부터 · `collecting` → «확인»만 하고, 범위 · 종류를 바꾸려면 말해 달라고 한 줄 알린다.
 - `ask_admin` → 키는 넣었지만 이 사람은 수집을 켤 수 없다(워크스페이스 관리 권한이 없다) — 관리자에게 이 사람 권한을 부탁하게 한다. AI 가 이 사람의 Zotero 를 직접 읽는 것(아래 «AI 가 바로 읽기»)은 키만으로 된다.
 - 상태를 더 자세히 볼 때는 `org_zotero_collect` 다(내 연결 `me_connected` · 켜짐 `enabled` · 범위·종류 `scope` · 마지막 실행 `last_run` · 수집기 `collector_id`). 이 도구는 **부른 사람의** 수집기를 보여 준다.
 
@@ -20,16 +20,16 @@
 
 브라우저가 없으면:
 1. 사람에게: «zotero.org/settings/keys/new 를 열어 주세요(로그인이 필요해요).» 위 칸을 하나씩 말하고 [Save Key]. 키는 저장 직후 한 번만 보이니 그 자리에서 복사하게 한다.
-2. 키 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"zotero_token", scope_key:"", secret:"<키>", meta:{ auth_header:"Zotero-API-Key", token_prefix:"" } }`. `scope_key` 는 반드시 비워 둔다.
+2. 키 넣기 — 라이블리 [가져오기] 화면의 Zotero 칸에 넣게 안내한다(공통 «지키는 것» 6 — 주소는 `whoami` 의 `org.gateway_url` 뒤에 `/ui/#/connect/zotero`). 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고: `me_credential_set { kind:"zotero_token", scope_key:"", secret:"<키>", meta:{ auth_header:"Zotero-API-Key", token_prefix:"" } }`. `scope_key` 는 반드시 비워 둔다.
 
 4. `me_credential_verify { kind:"zotero_token" }` 로 확인한다. «노트 권한이 꺼져 있어요» 같은 말이 붙어 오면 zotero.org/settings/keys 에서 그 키의 권한에 그 칸을 켠다(브라우저가 있으면 당신이 · 화면에서 바꿀 수 없으면 새 키를 만든다).
 
 ## 모을 범위와 종류
 
 - 라이브러리 목록: `org_collect_scope_options { system:"zotero" }` — 내 라이브러리와 키에 열린 그룹이 나온다.
-- **비우면 이 키가 읽을 수 있는 라이브러리 전부**를 가져온다. 사람에게 한 번 묻는다: «내 라이브러리에 연구와 관계없는 자료(개인 메모·취미 등)도 섞여 있나요?» 섞여 있으면 둘 중 하나로 좁힌다:
+- **비우면 이 키가 읽을 수 있는 라이브러리 전부**를 가져온다. 라이브러리 · 컬렉션 이름을 보고 연구와 관계없어 보이는 것(개인 메모 · 취미 등)이 섞여 있으면 둘 중 하나로 좁히고 한 줄로 알린다(공통 «지키는 것» 9):
   - 라이브러리 고르기: `scope:{ libraries:"groups/123 users/456" }`.
-  - 컬렉션 고르기: 컬렉션 키(8자)는 당신이 찾는다 — 키를 저장한 뒤 `zotero_list_collections` 로 이름과 키를 보고 사람이 이름으로 고르게 한다(도구가 없으면 브라우저로 zotero.org 웹 라이브러리에서 그 컬렉션을 열어 주소의 `collections/<8자>` 를 읽는다). `scope:{ collections:"ABCD1234" }`. 컬렉션을 넣으면 **그 컬렉션(하위 포함)만** 모은다. 다른 라이브러리를 통째로 함께 모으려면 그 라이브러리를 `libraries` 에도 적는다(예: `libraries:"groups/123"` + `collections:"ABCD1234"`). 고른 컬렉션을 어디서도 못 찾으면 수집이 실패로 멈춘다 — `last_run` 이 그 말을 한다.
+  - 컬렉션 고르기: 컬렉션 키(8자)는 당신이 찾는다 — 키를 저장한 뒤 `zotero_list_collections` 로 이름과 키를 보고 당신이 고른다(도구가 없으면 브라우저로 zotero.org 웹 라이브러리에서 그 컬렉션을 열어 주소의 `collections/<8자>` 를 읽는다). `scope:{ collections:"ABCD1234" }`. 컬렉션을 넣으면 **그 컬렉션(하위 포함)만** 모은다. 다른 라이브러리를 통째로 함께 모으려면 그 라이브러리를 `libraries` 에도 적는다(예: `libraries:"groups/123"` + `collections:"ABCD1234"`). 고른 컬렉션을 어디서도 못 찾으면 수집이 실패로 멈춘다 — `last_run` 이 그 말을 한다.
 - 종류(기본값 그대로가 보통이다 — 사람이 바꾸고 싶다고 할 때만):
   - `include_annotations` 하이라이트·코멘트(기본 on) · `include_notes` 노트(기본 on)
   - `include_fulltext` 전문 색인(기본 off — 논문 본문이라 연구자의 생각이 아니고, 저작권·용량 부담이 있다)
@@ -43,7 +43,7 @@
 - 처음 켜면 첫 수집이 바로 시작된다. 라이브러리가 크면(수천 편) 몇 분 걸린다. 1~2분 뒤 `org_zotero_collect` 의 `last_run` 을 보고, 들어온 자료는 `source_list { system:"zotero", limit:5 }`.
 - Zotero 는 **바뀐 논문만** 따라간다. 종류·라이브러리·컬렉션을 바꿨거나, 껐다가 다시 켰으면 `org_collector_sync_run { id:<collector_id>, full:true }` 로 처음부터 다시 읽게 한다(화면의 [지금 전부 다시 읽기]와 같다). 안 하면 이미 모은 논문은 옛 설정 그대로다.
 - 자료가 서지만 있고 하이라이트가 하나도 없으면 두 가지를 묻는다: ① 다른 PDF 앱(Acrobat 등)으로 주석을 달았나 — 그런 주석은 PDF 파일 안에만 있어 Zotero 가 동기화하지 않는다. Zotero 에서 그 PDF 를 열고 [Import Annotations] 를 하면 들어온다. ② Zotero 데스크톱 앱의 동기화가 켜져 있나 — 라이블리는 zotero.org 에 동기화된 것만 읽는다.
-- 켤 때 «Zotero 논문 정리 규칙»(증류기 `zotero-papers`)이 **꺼진 채로** 함께 만들어진다. 주석·노트가 있는 논문만 지식이 되고, 서지만 있는 논문은 검색용 자료로 남는다. 하이라이트 색에 뜻을 두는지(예: 노랑=핵심, 빨강=반박) 한 번 묻고, 뜻이 있으면 `me_liv_profile_set { decision:{ what:"Zotero 색 규칙", why:"<사람이 말한 규칙>" } }` 로 남긴다. 정리하려면 사람에게 확인받고 `org_distiller_zotero_ensure { enable:true }`.
+- 켤 때 «Zotero 논문 정리 규칙»(증류기 `zotero-papers`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어지고, 이미 있던 규칙은 그대로 둔다. 주석·노트가 있는 논문만 지식이 되고, 서지만 있는 논문은 검색용 자료로 남는다. 하이라이트 색에 뜻을 두는지(예: 노랑=핵심, 빨강=반박) 한 번 묻고, 뜻이 있으면 `me_liv_profile_set { decision:{ what:"Zotero 색 규칙", why:"<사람이 말한 규칙>" } }` 로 남긴다. 규칙이 꺼져 있으면 사람에게 확인받고 `org_distiller_zotero_ensure { enable:true }`.
 
 ## AI 가 바로 읽기
 

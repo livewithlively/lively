@@ -8,6 +8,7 @@ import { el } from '../core.js';
 import { createSessionFiles, type FilesHandle } from './files.js';
 import { openInViewerPart, pnIcon } from './panes-kit.js';
 import type { Part, PartCtx } from './panes-parts.js';
+import { findSessIn } from '../lib/sess-find.js';   // #6123
 
 export function sessFilesPart(ctx: PartCtx): Part {
   const root = el('div', { class: 'pn-part pn-sessfiles' });
@@ -18,7 +19,7 @@ export function sessFilesPart(ctx: PartCtx): Part {
     el('p', { class: 'pn-fine', text: '세션을 하나 열면 그 세션의 작업 폴더가 여기 보여요.' }));
   //  노드 세션은 `node=` 를 실어야 그 노드의 파일이다(files.ts nodeQ) — 목록 행의 node 는 이미 id 문자열이다(views.ts mergeSessions).
   const nodeOf = (sid: string): string | null => {
-    const r = ctx.data().sessions.find((x) => x.id === sid);
+    const r = findSessIn(ctx.data().sessions, sid);   // #6123 — 대화 uuid 로 열린 창도 그 세션의 노드
     return r && r.node ? String(r.node) : null;
   };
   function paint(): void {

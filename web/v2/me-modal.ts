@@ -42,7 +42,8 @@ import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] �
 //  #2199 — [고급 설정]은 설정 화면의 정보구조(그룹 · 섹션 · 권한 숨김)를 **그쪽 표 그대로** 읽는다(사본 없음).
 import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
 import { loadAdmin } from '../admin-rerender.js';
-import { computerBridge, computerPane } from './me-computer.js';   // #5965 «이 컴퓨터» — 데스크톱 앱이 따로 띄우던 창의 일을 이 설정 칸이 한다
+import { computerPane } from './me-computer.js';   // #5965 «내 컴퓨터» — 내 컴퓨터 목록(웹 · 앱) + 이 PC 설정(앱)
+import { fetchUsage, usagePane } from './me-usage.js';   // #5965 «사용량» — app.lvly.io/usage 를 설정 창으로
 
 export interface MeModalOpts {
   /** 저장으로 이름·프사가 바뀌었다 — 사이드바(와 부른 쪽)가 다시 그리도록. */
@@ -51,7 +52,7 @@ export interface MeModalOpts {
   tab?: SecKey;
 }
 
-type SecKey = 'profile' | 'account' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'computer' | 'advanced';
+type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'computer' | 'advanced';
 interface Sec { key: SecKey; label: string; icon: string[] }
 
 // 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 그 너머로 가는 문이다
@@ -81,14 +82,21 @@ const SECS: Sec[] = [
   { key: 'advanced', label: '고급 설정', icon: ['M20.5 5h-6', 'M10.5 5h-7', 'M20.5 12h-8', 'M8.5 12h-5', 'M20.5 19h-4', 'M12.5 19h-9', 'M14.5 3v4', 'M8.5 10v4', 'M16.5 17v4'] },
 ];
 
-//  ④ 이 컴퓨터(#5965 «창은 하나») — 데스크톱 앱 안에서만 선다. 앱이 따로 띄우던 창(AI 도구 연결 · 웹에서 이 컴퓨터 쓰기 · 점검)의 자리다.
-//   '나' 도 '내 AI' 도 아닌 **이 기기**의 것이라 그 둘 뒤, 고급 설정(그 너머로 가는 문) 앞에 둔다.
-const COMPUTER_SEC: Sec = { key: 'computer', label: '이 컴퓨터', icon: ['M4 5.5h16v10.5H4z', 'M2.5 19.5h19', 'M9.5 16v3.5', 'M14.5 16v3.5'] };
-/** 지금 그릴 목록 — 앱이 다리를 내어 줬을 때만 «이 컴퓨터» 가 낀다(브라우저 · 구 앱에는 없다). */
+//  ④ 내 컴퓨터(#5965) — 이 계정으로 연결한 컴퓨터 목록(웹에서도 — 원준 2026-12-09 «가능해도 되지 않을까») + 앱 안에서는 이 PC 설정.
+//   '나' 도 '내 AI' 도 아닌 **기기**의 것이라 그 둘 뒤, 고급 설정(그 너머로 가는 문) 앞에 둔다. 종전 이름은 «이 컴퓨터»(앱에서만).
+const COMPUTER_SEC: Sec = { key: 'computer', label: '내 컴퓨터', icon: ['M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16'] };
+//  ⑤ 사용량(#5965) — 계정 한도. 계정 · 보안 바로 아래(내 계정에 걸린 것). 매니지드에서만(셀프호스트는 계정 서버가 없다).
+const USAGE_SEC: Sec = { key: 'usage', label: '사용량', icon: ['M3.5 3.5v17h17', 'M7.5 15l4-4 3 3 5-6'] };
+const managed = (): boolean => !!(state.me as { workspace?: { hub_url?: string | null } } | null)?.workspace?.hub_url;
+/** 지금 그릴 목록 — 내 컴퓨터는 늘, 사용량은 매니지드에서만. */
 function secList(): Sec[] {
-  if (!computerBridge()) return SECS;
-  const at = SECS.findIndex((x) => x.key === 'advanced');
-  return [...SECS.slice(0, at), COMPUTER_SEC, ...SECS.slice(at)];
+  const out: Sec[] = [];
+  for (const s of SECS) {
+    if (s.key === 'advanced') out.push(COMPUTER_SEC);
+    out.push(s);
+    if (s.key === 'account' && managed()) out.push(USAGE_SEC);
+  }
+  return out;
 }
 
 let openBack: HTMLElement | null = null;   // 열려 있는 창 — 두 번 눌러 두 장이 겹치지 않게
@@ -172,6 +180,8 @@ export function openMeModal(opts: MeModalOpts = {}): void {
       ic(['M14.5 8V5.5a1.5 1.5 0 0 0-1.5-1.5H6a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6 20h7a1.5 1.5 0 0 0 1.5-1.5V16', 'M10 12h10', 'M17.2 9.2 20 12l-2.8 2.8'], 'v2me-nav-ic'),
       el('span', { text: '로그아웃' })));
 
+  //  #5965 — 사용량이 한도를 넘었으면 사이드바의 «사용량» 옆에 빨간 점. 앱이 곧장 워크스페이스로 들어가 계정 홈의 경고를 못 보는 자리를 메운다.
+  if (navBtns.has('usage')) void fetchUsage().then((u) => { if (u && u.status === 'over') navBtns.get('usage')?.append(el('span', { class: 'v2me-nav-dot', 'aria-label': '한도 넘음' })); }).catch(() => { /* 칸이 말한다 */ });
   panel.append(head, el('div', { class: 'v2me-body' }, navEl, contEl));
   back.append(panel);
   openOverlay(back);
@@ -200,7 +210,8 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     const acct = aiAccountPane();  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
     const auto = autoPane({ close, pane });  panes.set('auto', auto.node); lazy.set('auto', auto.init);
-    if (secs.includes(COMPUTER_SEC)) { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 앱에 상태를 묻는 일은 처음 펼 때
+    { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 목록 · 앱 상태를 묻는 일은 처음 펼 때
+    if (secs.includes(USAGE_SEC)) { const us = usagePane(pane); panes.set('usage', us.node); lazy.set('usage', us.init); }
     const adv = advancedPane(close); panes.set('advanced', adv.node); lazy.set('advanced', adv.init);   // #2199 — 권한 데이터를 더 부르므로 처음 펼 때
     contEl.replaceChildren(...panes.values());
     show(cur);

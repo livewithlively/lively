@@ -51,6 +51,8 @@ const subscribe = (channel, cb) => {
   ipcRenderer.on(channel, h);
   return () => ipcRenderer.removeListener(channel, h);
 };
+/** 페이지가 준 값 → 글자(상한까지). 글자가 아니면 빈 글자 — 메인이 꼴을 보고 거절한다. */
+const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
 // 트레이의 «이 컴퓨터 설정…» — 메인이 `{ section: "computer" }` 를 보낸다. 웹의 화면 코드는 문서가 뜬 **뒤에** 구독하므로,
 //  그 사이에 온 알림 하나는 여기서 들고 있다가 첫 구독자에게 건넨다(안 그러면 «눌렀는데 아무 일도 없다» 가 된다).
@@ -102,8 +104,31 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
     kitUpdate: () => ipcRenderer.invoke("lively-web:computer:kit-update"),
     checkUpdate: () => ipcRenderer.invoke("lively-web:computer:check-update"),
     logTail: () => ipcRenderer.invoke("lively-web:computer:log-tail"),
+    //  (#6015) 이 컴퓨터에서 받는 AI 로그인 — ChatGPT 를 기기 코드 없이. **두 칸만** 골라 넘긴다(AI id · 용도). 결과(토큰)는 오지 않는다 —
+    //   메인이 워크스페이스로 직접 올리고 `{ ok, reason?, error? }` 만 답한다. 있고 없음이 능력 선언이다(구 앱엔 이 함수가 없다).
+    aiLogin: (opts) => ipcRenderer.invoke("lively-web:computer:ai-login", {
+      harness: opts && typeof opts.harness === "string" ? opts.harness.slice(0, 64) : null,
+      purpose: opts && typeof opts.purpose === "string" ? opts.purpose.slice(0, 64) : null,
+    }),
+    aiLoginCancel: () => ipcRenderer.invoke("lively-web:computer:ai-login-cancel"),
+    aiLoginReopen: () => ipcRenderer.invoke("lively-web:computer:ai-login-reopen"),
     onChange: (cb) => subscribe("lively-web:computer:change", cb),
     onProgress: (cb) => subscribe("lively-web:computer:progress", cb),
+  },
+  // 자동으로 가져올 폴더(#6065) — 사람이 고른 이 컴퓨터의 폴더를 앱이 지켜보고, 화면(web/v2/bg-upload.ts)이 새 · 바뀐 파일을 올린다.
+  //  · 폴더를 목록에 올리는 길은 pick 하나다 — 메인이 네이티브 선택창을 띄운다. 페이지가 경로를 넣는 함수는 없다.
+  //  · remove · scan · read 의 path 는 그 워크스페이스 목록에 있는 것만 메인이 받는다. read 의 rel 은 그 폴더 안으로만 풀린다.
+  //  · 인자는 글자로만, 길이를 잘라 넘긴다(str) — 판정은 메인이 다시 한다. 워크스페이스 화면이 아니면 메인이 빈 답을 준다.
+  //  · 있고 없음이 능력 선언이다: 구 앱 · 브라우저면 이 객체가 없어 웹은 그 칸을 그리지 않는다.
+  folders: {
+    list: (ws) => ipcRenderer.invoke("lively-web:folders:list", str(ws, 80)),
+    pick: (ws) => ipcRenderer.invoke("lively-web:folders:pick", str(ws, 80)),
+    remove: (ws, path) => ipcRenderer.invoke("lively-web:folders:remove", str(ws, 80), str(path, 4096)),
+    scan: (ws, path) => ipcRenderer.invoke("lively-web:folders:scan", str(ws, 80), str(path, 4096)),
+    //  메인은 ArrayBuffer 를 준다. 형식화 배열로 와도(구조화 복제의 차이) ArrayBuffer 로 맞춰 돌려준다.
+    read: (ws, path, rel) => ipcRenderer.invoke("lively-web:folders:read", str(ws, 80), str(path, 4096), str(rel, 1024)).then((r) => (
+      r instanceof ArrayBuffer ? r : ArrayBuffer.isView(r) ? r.buffer.slice(r.byteOffset, r.byteOffset + r.byteLength) : null)),
+    onChange: (cb) => subscribe("lively-web:folders:change", cb),
   },
   // 트레이의 «이 컴퓨터 설정…» 을 누르면 `{ section: "computer" }` 가 온다 — 웹은 그 설정 칸을 연다. 구독 해제 함수를 돌려준다.
   onOpenSettings: (cb) => {

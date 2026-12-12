@@ -15,7 +15,7 @@ export interface MicrosoftVaultDeps {
   resolve: (memberId: string) => Promise<MemberSecretResolved | null>;
   bearer: (resolved: MemberSecretResolved) => Promise<string>;
 }
-const CONNECT = "— [외부 앱 연결 ▸ Outlook]에서 [Outlook 연결]을 다시 하거나, 다른 사람의 연결로 [자료 가져오기]를 켜세요";
+const CONNECT = "— [가져오기 ▸ Outlook]에서 [Outlook 연결]을 다시 하거나, 다른 사람의 연결로 [자료 가져오기]를 켜세요";
 
 /** 순수에 가까운 해소(금고는 주입) — 테스트가 표의 행을 DB 없이 돈다. null = 출처 미지정. */
 export async function resolveMicrosoftTokenSource(source: string | undefined, deps: MicrosoftVaultDeps): Promise<MicrosoftTokenResolution | null> {

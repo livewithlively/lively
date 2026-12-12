@@ -51,3 +51,12 @@ export function isSpentLoginSess(r: LoginRowLike | null | undefined, alive: bool
 export function isCollectSessRow(r: LoginRowLike | null | undefined): boolean {
   return String(r?.kind || '').trim().toLowerCase() === 'collect';
 }
+
+/**
+ * (#5999) 연결 도우미 세션인가 — 가져오기가 앱 연결을 맡기는 그 사람의 세션(서버가 세션 목록 행에 helper:"connect" 를 단다 —
+ *  src/terminal/routes.ts · capabilities/delivery/connect-run.ts markHelperRows). 사이드바 · 세션 목록에 세우지 않는다 — 사람에게는
+ *  가져오기 창이 그 창이다(상민 2026-12-12 «대화 세션이 사이드바에 덜렁 뜨는데 경험 너무 안 좋다»). 세션 화면은 숨은 목록에서 찾는다.
+ */
+export function isHelperSessRow(r: { helper?: unknown } | null | undefined): boolean {
+  return String(r?.helper ?? '') === 'connect';
+}

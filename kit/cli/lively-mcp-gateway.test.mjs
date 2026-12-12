@@ -169,7 +169,7 @@ delete process.env.LIVELY_TOKEN;
 delete process.env.LIVELY_MCP_TOKEN;
 delete process.env.LIVELY_MCP_CONNECTION;   // E37~E39 가 연결 방식의 우선순위를 잰다
 
-const { serveMcpGateway, callTimeoutFor, sessionHeaderValue } = await import("./lively-mcp-gateway.mjs");
+const { serveMcpGateway, callTimeoutFor, sessionHeaderValue, nestedRunNow } = await import("./lively-mcp-gateway.mjs");
 
 try {
   setTok("tok-file");
@@ -659,6 +659,52 @@ try {
     const exited = exitedFlag || await Promise.race([exitOnce, nap(8000).then(() => false)]);
     check("E26 피어가 사라지면 스스로 종료한다(고아 스핀 회귀 #2213)", exited === true, "8초 안에 종료 안 됨 = 릭 재발");
     if (!exited) { try { child.kill("SIGKILL"); } catch { /* */ } }
+  }
+  // E40(#6123) — 사람 세션 안에서 띄운 안쪽 실행(`claude -p`)의 프록시는 x-lively-nested: 1 을 싣는다 — 게이트웨이가 session_rename ·
+  //  session_task · session_set_project 를 바깥 세션에 적용하지 않게(src/capabilities/nested-caller.ts). 대조: 같은 사람 세션의 본 Claude(대화형 cli)는
+  //  안 싣는다. 판정은 요청마다 env 로 잰다(nestedRunNow — 모듈을 실을 때 굳히지 않는다).
+  {
+    const keys = ["LIVELY_SESSION_ID", "LIVELY_SESSION_KIND", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ATTENDED", "LIVELY_HARNESS", "CLAUDE_CODE_SESSION_ID"];
+    const saved = keys.map((k) => [k, process.env[k]]);
+    const setEnv = (o) => { for (const [k, v] of Object.entries(o)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
+    try {
+      const run = async () => {
+        rmCache();
+        const up = await startUpstream({ tools: T(["alpha"]), sse: true });
+        setGw(up.url);
+        const p = startProxy(serveMcpGateway);
+        await listUntilTools(p, 1);
+        const h = up.seen[0]?.headers || {};
+        await p.end(); await up.close();
+        return h;
+      };
+      setEnv({ LIVELY_SESSION_ID: "box-test-abcd1234", LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0", LIVELY_HARNESS: undefined, CLAUDE_CODE_SESSION_ID: "11111111-2222-4333-8444-555555555555" });
+      const inner = await run();
+      setEnv({ CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" });
+      const outer = await run();
+      //  하네스를 모르면(stamp 없음 · Claude 표식 없음) 판정하지 않는다 — 비대화 표식이 env 에 남아 있어도(격리 리뷰: 본 AI 를 침묵시키지 않는 쪽)
+      setEnv({ CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0", CLAUDE_CODE_SESSION_ID: undefined });
+      const unknown = await run();
+      check("E40 #6123 — 사람 세션 안의 `claude -p` 프록시는 x-lively-nested: 1 · 본 Claude 는 안 싣는다",
+        inner["x-lively-nested"] === "1" && outer["x-lively-nested"] === undefined && inner["x-lively-session"] === "box-test-abcd1234"
+          && unknown["x-lively-nested"] === undefined,
+        `inner=${inner["x-lively-nested"]} outer=${outer["x-lively-nested"]} unknown=${unknown["x-lively-nested"]} sess=${inner["x-lively-session"]}`);
+    } finally { setEnv(Object.fromEntries(saved)); }
+  }
+  // E41(#6123) — Codex: 프록시는 대화 파일을 모른다 → 이 프록시를 띄운 codex 의 하위 명령으로 잰다(nested-run.mjs codex ②).
+  //  Codex 박스 안의 `codex exec`(같은 하네스)는 게이트웨이의 하네스 비교로 못 가리므로 이 표식이 유일한 신호다. 판정 재료는 opts 로 갈아 끼운다.
+  {
+    const box = { LIVELY_SESSION_ID: "box-test-abcd1234", LIVELY_SESSION_KIND: "human", LIVELY_HARNESS: "codex" };
+    const r = {
+      exec: nestedRunNow(box, { codexAncestor: () => "exec" }),
+      alias: nestedRunNow(box, { codexAncestor: () => "e" }),
+      tui: nestedRunNow(box, { codexAncestor: () => "" }),
+      appServer: nestedRunNow(box, { codexAncestor: () => "app-server" }),
+      unknown: nestedRunNow(box, { codexAncestor: () => null }),
+      task: nestedRunNow({ ...box, LIVELY_SESSION_KIND: "task" }, { codexAncestor: () => "exec" }),
+    };
+    check("E41 #6123 — Codex 프록시는 부모 codex 가 exec 일 때만 안쪽 표식(본 TUI · app-server · 모름 · 사람 세션 아님 → 표식 없음)",
+      r.exec && r.alias && !r.tui && !r.appServer && !r.unknown && !r.task, JSON.stringify(r));
   }
 } finally {
   try { rmSync(HOME, { recursive: true, force: true }); } catch { /* */ }

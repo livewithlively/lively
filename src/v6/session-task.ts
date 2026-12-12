@@ -138,6 +138,30 @@ async function inheritedTaskId(sessionId: string, owner: string, projectId: numb
 }
 
 /**
+ * 복원이 **새 id** 로 끝났다 — 새 세션이 옛 세션의 태스크를 바로 잇는다(#6006). 이정표(superseded_by)를 적은 **뒤에** 부른다.
+ *
+ *  왜: 종전엔 이어받기가 ensureSessionTask 안에만 있었고, 그건 세션이 이름을 짓거나 AI 가 session_task 를 부를 때만 돈다.
+ *   복원 라우트는 둘 다 부르지 않아, 되살린 세션은 그때까지 «맡은 태스크 없음» 이었다 — 머리줄 이름 뒤 `#번호` 가 비고
+ *   (원준 2026-12-09 «얘는 왜 #NNNN 위에 안 보이는지» — box-wonjoon-jang-1946a8cb 는 11:15 에 새 id 로 열리고 11:17 에야 #5974 에
+ *   묶였다), 태스크의 세션 목록에서도 빠졌다.
+ *  잇기만 한다 — 새로 만들지 않고(옛 세션에 태스크가 없었으면 그대로) · 이미 맡은 것을 덮지 않고(task_id IS NULL 일 때만) ·
+ *   상태도 건드리지 않는다(복원은 사람이 «다시 하겠다» 고 누른 것이 아니다 — inheritedTaskId 머리말).
+ *  반환: 이었으면 그 태스크 번호, 아니면 null. **비치명** — 부르는 쪽은 실패를 로그만 남긴다.
+ */
+export async function inheritSessionTask(sessionId: string, owner: string): Promise<number | null> {
+  if (onNode() || !sessionId || !owner) return null;
+  const cur = await executionSessionProject(sessionId, owner);
+  const pid = Number(cur?.project_id ?? 0);
+  if (!(pid > 0)) return null;
+  const tid = await inheritedTaskId(sessionId, owner, pid);
+  if (!tid) return null;
+  const took = await itemsPool.query(
+    `UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2 AND task_id IS NULL RETURNING id`,
+    [sessionId, owner, tid]);
+  return took.rowCount ? tid : null;
+}
+
+/**
  * 세션이 **이름을 새로 등록했다** — 그 세션이 맡은 태스크의 이름도 따라간다(한 번).
  *
  *  따라가는 건 **세션이 스스로 만든 태스크**(name_source='session')뿐이다 — 사람이 만든 태스크에서 연 세션·곁칸에서 담은
@@ -186,16 +210,11 @@ export async function ensureSessionTask(args: {
     const spec = sessionTaskSpec(args.name, args.sessionId);
     if (!spec) return null;
 
-    // 복원으로 id 가 바뀐 세션이면 **옛 세션의 태스크를 이어받는다** — 새로 만들지 않는다.
-    const inherited = await inheritedTaskId(args.sessionId, args.owner, pid);
-    if (inherited) {
-      const took = await itemsPool.query(
-        `UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2 AND task_id IS NULL RETURNING id`,
-        [args.sessionId, args.owner, inherited]);
-      if (took.rowCount) {
-        const now = await sessionTaskOf(args.sessionId, args.owner);
-        if (now) return { ...now, created: false };
-      }
+    // 복원으로 id 가 바뀐 세션이면 **옛 세션의 태스크를 이어받는다** — 새로 만들지 않는다. 복원 라우트가 이미 이었으면(#6006)
+    //  위 existing 에서 끝났다. 이 자리는 그 잇기가 비치명으로 실패했거나 옛 판 게이트웨이가 복원한 세션의 뒤늦은 보장이다(조건은 한 벌 — inheritSessionTask).
+    if (await inheritSessionTask(args.sessionId, args.owner)) {
+      const now = await sessionTaskOf(args.sessionId, args.owner);
+      if (now) return { ...now, created: false };
     }
 
     //  #4418 — 세션이 만든 태스크라는 표시(name_source='session'). 이 세션의 AI 가 이름을 지으면 그 이름으로 한 번 따라간다.

@@ -172,6 +172,15 @@ async function loginJobsUsable(d: LoginJobDeps, harness: string): Promise<boolea
   return profileCache.ok;
 }
 
+/**
+ * (#6015) 앱이 그 사람 컴퓨터에서 받은 로그인을 **이 서버가 넘겨받을 수 있나** — 그 하네스의 로그인이 판으로 도는 서버와 같은 조건이다
+ *  (멤버 홈 설치 · 자격 저장이 그 길에서 실제로 도는 자리). 못 재면 아니다 — 화면은 종전 길(기기 코드)을 쓴다. ai-login-import.ts 가 부른다.
+ */
+export async function loginImportUsable(harness: string, inject: Partial<LoginJobDeps> = {}): Promise<boolean> {
+  if (!loginJobSpec("login", harness)) return false;
+  return loginJobsUsable(await depsOf(inject), harness);
+}
+
 // ── 작업 수명(화면 쪽) ─────────────────────────────────────────────────────────
 const LIVE: ReadonlySet<string> = new Set(["starting", "running"]);
 const isLive = (j: LoginJobRow | null | undefined): j is LoginJobRow => !!j && LIVE.has(j.status);
@@ -610,7 +619,7 @@ export const INSTALL_LOGIN_JS = [
   `process.stdout.write(JSON.stringify({ok:true,merged}));});`,
 ].join("");
 
-async function installLoginCredential(o: {
+export async function installLoginCredential(o: {
   memberId: string; harness: AiLoginHarness; files: Array<{ path: string; content: string }>; account: Record<string, unknown> | null;
 }): Promise<void> {
   const { resolveMemberOsUser, memberSlug } = await import("./terminal-isolation.js");

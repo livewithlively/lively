@@ -12,15 +12,25 @@
 //  U1  ★ 모달에서 «브라우저에서 사용» 을 고른 처음 오는 사람 → 처음 설정(#/welcome). U2 그 밖 → 홈 그대로 + 안내 카드
 //  W5  모달은 문이 설 때만 연다 · 잠금은 셸 뿌리의 inert 를 켜고 끈다(같은 값으로)
 //  W6  앱에는 모달이 없다 — 앱 소개를 넘기는 콜백(onAppIntroDone)이 남아 있지 않다
-//  W8  처음 설정(#/welcome) — 문 상태를 읽어, 앱 문 대상이면 연결 화면(처음 설정 모드)을 세우고 셸을 민낯으로(사이드바 없음), 떠날 때 되돌린다.
+//  W8  처음 설정(#/welcome) — 문 상태를 읽어, 앱 문 대상이면 가져오기 페이지(처음 설정 모드)를 세운다. 셸은 가져오기와 같다(사이드바 없음 · 레일은 가져오기에 켜진 채 잠긴다).
 //      대상이 아니면 종전 처음 설정이 선다(같은 가지의 뒤쪽)
-//  W8b ★ 처음 설정을 끝내면(onDone) 그 자리에서 셸을 되돌린다 — 홈은 다른 탭 칸에서 열려 «떠날 때 걷기» 가 돌지 않는다(사이드바 없는 홈이 남던 결함)
-//  W9  [연결](#/connect · #/connect/<칸>) — 연결 화면(평상시 모드) 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다
+//  W8b ★ (#6065) 처음 설정도 셸을 민낯으로 만들지 않는다 — 평소 가져오기와 같은 화면이다(왼쪽 메뉴는 가져오기에 켜진다)
+//  ── 처음 설정 = 가져오기 셸(2026-12-11 원준 실가입 신고 «[레일][사이드바][가져오기 창] · 레일은 홈 · 쓸데없는 사이드바 · 다른 곳 못 건드리게») ──
+//  G1  ★ 그 화면이 서 있는 동안 처음 설정 주소의 활성 키는 가져오기(connect) — 레일이 가져오기에 켜진다. 다른 주소는 그대로
+//  G2  ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음 — 셸이 사이드바 주인을 묻는 세 자리(탭 크롬 · 레일 · 폰 서랍)가 모두 같은 함수에 묻는다
+//  G3  ★ 처음 설정 가지는 탭에 가져오기 셸 표식(importShell)을 달고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다 · 떠날 때 끈다
+//  G5  ★ 잠금은 지금 탭의 것 — 탭 크롬이 그 탭의 표식 · 주소로 켜고 끈다(다른 탭을 켜면 풀리고 돌아오면 다시 · 사이드바 주인을 묻기 전에)
+//      (격리 리뷰 2026-12-11: 그린 쪽만 끄면 알림 · 딥링크로 다른 탭을 켰을 때 레일 · 탭 줄이 잠긴 채 남았다)
+//  G6  ★ 탭을 닫으면 그 탭의 처음 설정 화면도 걷는다(가져오기 처음 설정이면 잠금도 풀린다)
+//  G4  ★ 켜진 동안 레일 · 맨윗줄 · 탭 줄 · 폰 아래 탭 · 손잡이를 inert 로 잠그고 흐린다 · 처음 설정 유령 잠금을 푸는 길(setObGhost(false))이 이 잠금까지 풀지 않는다
+//  H4  ★ 앱 문 화면은 뒤가 비치지 않는 전체 화면이다(덮개가 불투명 · 카드에 그림자 · 테두리 없음 — 2026-12-11 원준 «홈 위에 뒤 비치는 모달은 없앤다»)
+//  W9  [가져오기](#/connect · #/connect/<칸>) — 가져오기 화면 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다.
+//      웹에서 넘어온 칸(?take=)은 한 번만 쓴다 — 주소에서 걷고 화면을 새로 세워 곧바로 시작한다
 //  W9b 연결을 세션에 맡기는 길(drive)은 두 모드 모두 셸이 준다 — AI 가 조작할 브라우저가 없는 화면에는 주지 않고, 그 안의 세션 화면은 스스로 주소를 바꾸지 않는다
 //  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
-//  M1  설정 목록 — 다리가 있을 때만 «이 컴퓨터» 가 끼고, 고급 설정 바로 앞이다. 없으면 종전 목록 그대로
-//  M2  그 칸은 처음 펼 때 앱에 묻는다(창을 열 때 묻지 않는다)
+//  M1  설정 목록 — «내 컴퓨터» 는 늘(고급 설정 앞) · «사용량» 은 매니지드에서만(계정 · 보안 뒤) (#5965 2026-12-09)
+//  M2  두 칸은 처음 펼 때 묻는다(창을 열 때 묻지 않는다)
 //  M3  창이 이미 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다 · 닫으면 그 손잡이를 놓는다 · 목록에 없는 칸을 지목받으면 프로필
 //  H1  화면이 문 모달의 스타일을 싣는다
 //  H2  문 모달의 클래스를 다른 스타일시트가 쓰지 않는다 · 화면 코드가 붙이는 모달 클래스는 모두 그 시트에 있다
@@ -72,18 +82,63 @@ ok(/lock: \(on\) => \{ root\?\.toggleAttribute\('inert', on\); root\?\.classList
   ok(/import \{ unlockDest \} from '\.\.\/lib\/app-gate-rules\.js';/.test(MAIN), "U1 판정 함수를 규칙 파일에서 가져온다");
 }
 ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소개를 넘기는 콜백이 남아 있지 않다");
+
+// ── 처음 설정 = 가져오기 셸 ──
+{
+  const chrome = (MAIN.match(/function applyTabChrome\(tab: ShellTab\): void \{[\s\S]*?\n\}/) || [""])[0];
+  const iWant = chrome.indexOf("const wantImport = (!!(tab as any).ob?.importShell && isWelcomeRoute(tab.route))");
+  //  원준 2026-12-11 — 평소 주소(#/connect)라도 처음 설정 띠가 서 있으면 같은 잠금(Hub.firstRun).
+  ok(/\|\| \(\/\^#\\\/connect\(\?:\[\/\?\]\|\$\)\/\.test\(tab\.route\) && !!hubNow && hubNow\.alive\(\) && hubNow\.firstRun\(\)\);/.test(chrome),
+    "G5b ★ 가져오기 주소에 처음 설정 띠가 서 있어도 잠근다");
+  const iSet = chrome.indexOf("if (wantImport || obImport) setObImport(wantImport);");
+  const iSide = chrome.indexOf("sideOwnerOfShell(tab.route)");
+  ok(chrome.length > 500 && iWant > 0 && iSet > iWant && iSide > iSet,
+    "G5 ★ 탭 크롬이 지금 탭의 표식 · 주소로 잠금을 켜고 끈다 — 사이드바 주인을 묻기 전에", [iWant, iSet, iSide]);
+  const close = (MAIN.match(/onClose: \(tab\) => \{[\s\S]*?\n    \},/) || [""])[0];
+  ok(/if \(\(tab as any\)\.ob\) \{ try \{ \(tab as any\)\.ob\.destroy\(\); \} catch \(_\) \{[^}]*\} \(tab as any\)\.ob = null; \}/.test(close),
+    "G6 ★ 탭을 닫으면 그 탭의 처음 설정 화면을 걷는다(잠금도 풀린다)");
+}
+ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcomeRoute\(route\) \? 'connect' : activeKeyOfRoute\(route\); \}/.test(MAIN)
+  && /const isWelcomeRoute = \(route: string\): boolean => routeKey\(route\) === 'raw:welcome';/.test(MAIN),
+  "G1 ★ 가져오기 처음 설정이 서 있으면 처음 설정 주소의 활성 키는 가져오기 — 다른 주소는 종전 판정 그대로");
+{
+  const fn = (MAIN.match(/function sideOwnerOfShell\(route: string\)[^{]*\{[\s\S]*?\n\}/) || [""])[0];
+  ok(/return obImport && isWelcomeRoute\(route\) \? 'none' : sideOwnerOfRoute\(route\);/.test(fn), "G2 ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음");
+  const direct = (MAIN.replace(fn, "").match(/sideOwnerOfRoute\(/g) || []).length;
+  ok(direct === 0 && (MAIN.match(/sideOwnerOfShell\(/g) || []).length === 4,
+    "G2 ★ 셸이 사이드바 주인을 묻는 세 자리(탭 크롬 · 레일 · 폰 서랍)가 모두 sideOwnerOfShell 에 묻는다", `direct=${direct}`);
+}
+{
+  const fn = (MAIN.match(/function setObImport\(on: boolean\): void \{[\s\S]*?\n\}/) || [""])[0];
+  ok(/obImport = on;/.test(fn) && /root\.classList\.toggle\('ob-import', on\);/.test(fn)
+    && ["railEl", "':scope > .v2-topbar'", "':scope > .v2-mtabs'", "'.v2-tabs'", "':scope > .v2-split-x'"].every((x) => fn.includes(x))
+    && /p\.toggleAttribute\('inert', on \|\| root\.classList\.contains\('ob-ghost'\)\)/.test(fn),
+    "G4 ★ 켜진 동안 레일 · 맨윗줄 · 폰 아래 탭 · 탭 줄 · 손잡이를 inert 로 잠근다(끌 때 유령 잠금이 켜져 있으면 그대로 둔다)");
+  ok(/p\.toggleAttribute\('inert', on \|\| obImport\);/.test((MAIN.match(/function setObGhost\(on: boolean\): void \{[\s\S]*?\n\}/) || [""])[0]),
+    "G4 ★ 유령 잠금을 푸는 길이 가져오기 처음 설정의 잠금까지 풀지 않는다");
+  const OBC = read("public/styles/41-onboarding.css");
+  ok(/#v2-root\.ob-import > \.v2-rail, #v2-root\.ob-import > \.v2-topbar, #v2-root\.ob-import \.v2-tabs, #v2-root\.ob-import > \.v2-split-x \{\s*\n?\s*filter: blur\([^)]*\); opacity: \.45; pointer-events: none;/.test(OBC),
+    "G4 잠긴 셸은 흐리게 보인다(누를 수 없는 것이 눈에도 보인다)");
+}
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   ok(wel.length > 200, "W8 처음 설정 가지를 읽었다(빈 글에 대고 통과하지 않는다)", wel.length);
   const iGate = wel.indexOf("const gate = await appGateOnce();"), iHub = wel.indexOf("renderConnectHub(hubHost, { mode: 'onboarding'"), iOld = wel.indexOf("renderOnboarding(host, {");
   ok(iGate > 0 && iHub > iGate && iOld > iHub, "W8 ★ 처음 설정은 문 상태를 먼저 읽고, 대상이면 연결 화면(처음 설정 모드) · 아니면 종전 처음 설정", `gate@${iGate} hub@${iHub} old@${iOld}`);
   ok(/const gate = await appGateOnce\(\);\s*\n\s*if \(seq !== tab\.seq\) return;\s*\n\s*if \(gate\.state != null\) \{/.test(wel), "W8 ★ 기다리는 사이에 다른 화면으로 갔으면 그리지 않는다 · 대상 판정은 문 상태가 있나(null 이 아닌가)");
-  ok(/root\?\.classList\.add\('ob-bare'\);/.test(wel) && /\(tab as any\)\.ob = \{ destroy: \(\) => \{ obHub\.destroy\(\); root\?\.classList\.remove\('ob-bare'\); \} \};\s*\n\s*return;/.test(wel),
-    "W8 ★ 화면 전체를 쓴다(사이드바 없음) · 떠날 때 셸을 되돌린다 · 종전 처음 설정을 함께 세우지 않는다");
-  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: \(\) => \{ root\?\.classList\.remove\('ob-bare'\);/.test(wel),
-    "W8b ★ [라이블리 시작하기] 로 끝내면 그 자리에서 셸을 되돌린다 — 홈이 다른 탭 칸에서 열려도 사이드바가 돌아온다");
+  ok(!/ob-bare/.test(wel.slice(0, iOld)) && /markActive\('connect'\);/.test(wel.slice(iGate, iOld)) && /\(tab as any\)\.ob = \{ importShell: true, destroy: \(\) => \{ obHub\.destroy\(\); setObImport\(false\); drawRail\(\); \} \};/.test(wel),
+    "W8 ★ 셸 안에 선다(민낯으로 만들지 않는다) · 떠날 때 걷고 가져오기 셸을 푼다 · 종전 처음 설정을 함께 세우지 않는다");
+  //  G3 — 켜는 자리: 표식을 단 뒤 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(이 탭은 이미 «모르는 화면» 으로 칠해진 뒤다). 직접 켜는 자리는 없다(G5 가 켠다).
+  { const seg = wel.slice(wel.indexOf("(tab as any).ob = { importShell: true"), iOld);
+    ok(/\(tab as any\)\.ob = \{ importShell: true,[^\n]*\n\s*markActive\('connect'\);\s*\n\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n(?:\s*\/\/[^\n]*\n)*(?:\s*void maybeOpenIntroTour\(\);\s*\n)?\s*return;/.test(seg)
+      && !/setObImport\(true\)/.test(MAIN),
+      "G3 ★ 처음 설정 가지는 표식을 달고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(잠금을 직접 켜지 않는다)"); }
+  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: /.test(wel),
+    "W8b ★ 처음 설정 주소도 같은 가져오기 화면을 부른다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
-  ok(/if \(hub && hub\.alive\(\)\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{ hub\?\.destroy\(\); \(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\) \}\); \}/.test(con),
+  ok(/if \(hub && hub\.alive\(\) && !take\) hub\.select\(seg1 \|\| null\);\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
+    && /onFirstRun: \(\) => \{ if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \} \}/.test(con)
+    && /const take = params\.get\('take'\);/.test(con) && /location\.replace\(location\.pathname \+ location\.search \+ to\)/.test(con),
     "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
   //  W9b — 연결을 세션에 맡기는 길(세션 화면 · AI 가 조작하는 브라우저)은 셸이 준다. 그 브라우저가 없는 화면(브라우저로 연 웹 · 한 화면 모드)에는 주지 않는다.
@@ -95,12 +150,15 @@ ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.tes
 
 // ── 설정 창 ──
 const secFn = (ME.match(/function secList\(\): Sec\[\] \{[\s\S]*?\n\}/) || [""])[0];
-ok(/if \(!computerBridge\(\)\) return SECS;/.test(secFn), "M1 ★ 다리가 없으면 종전 목록 그대로(«이 컴퓨터» 가 없다)");
-ok(/const at = SECS\.findIndex\(\(x\) => x\.key === 'advanced'\);\s*\n\s*return \[\.\.\.SECS\.slice\(0, at\), COMPUTER_SEC, \.\.\.SECS\.slice\(at\)\];/.test(secFn), "M1 «이 컴퓨터» 는 고급 설정 바로 앞에 낀다");
-ok(!/key: 'computer'/.test((ME.match(/const SECS: Sec\[\] = \[[\s\S]*?\n\];/) || [""])[0]) && /const SECS: Sec\[\] = \[/.test(ME), "M1 ★ 늘 서는 목록(SECS)에는 «이 컴퓨터» 가 없다");
+ok(/if \(s\.key === 'advanced'\) out\.push\(COMPUTER_SEC\);/.test(secFn) && !/computerBridge/.test(secFn), "M1 ★ «내 컴퓨터» 는 늘 서고(웹에서도 — 목록 · 이름 · 연결 끊기) 고급 설정 바로 앞에 낀다");
+ok(/if \(s\.key === 'account' && managed\(\)\) out\.push\(USAGE_SEC\);/.test(secFn), "M1 ★ «사용량» 은 매니지드에서만 · 계정 · 보안 바로 뒤");
+ok(/const managed = \(\): boolean => !!\(state\.me[^\n]*\?\.workspace\?\.hub_url;/.test(ME), "M1 매니지드 판정은 hub_url");
+ok(!/key: '(computer|usage)'/.test((ME.match(/const SECS: Sec\[\] = \[[\s\S]*?\n\];/) || [""])[0]) && /const SECS: Sec\[\] = \[/.test(ME), "M1 기본 목록(SECS)에는 둘 다 없다 — secList 가 끼운다");
 ok(/const secs = secList\(\);/.test(ME) && !/\bSECS\.forEach\(/.test(ME), "M1 창은 그 목록(secList)으로 그린다");
-ok(/if \(secs\.includes\(COMPUTER_SEC\)\) \{ const pc = computerPane\(pane\); panes\.set\('computer', pc\.node\); lazy\.set\('computer', pc\.init\); \}/.test(ME),
-  "M2 ★ 그 칸은 처음 펼 때 앱에 묻는다(lazy) — 목록에 있을 때만 만든다");
+ok(/\{ const pc = computerPane\(pane\); panes\.set\('computer', pc\.node\); lazy\.set\('computer', pc\.init\); \}/.test(ME),
+  "M2 ★ «내 컴퓨터» 는 처음 펼 때 묻는다(lazy)");
+ok(/if \(secs\.includes\(USAGE_SEC\)\) \{ const us = usagePane\(pane\); panes\.set\('usage', us\.node\); lazy\.set\('usage', us\.init\); \}/.test(ME),
+  "M2 ★ «사용량» 도 처음 펼 때 묻는다 — 목록에 있을 때만 만든다");
 ok(/if \(openBack\) \{ if \(opts\.tab && showOpen\) showOpen\(opts\.tab\); return; \}/.test(ME), "M3 ★ 창이 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다(두 장을 띄우지 않는다)");
 ok(/showOpen = \(k\) => \{ if \(panes\.has\(k\)\) show\(k\); \};/.test(ME), "M3 없는 칸으로는 옮기지 않는다");
 ok(/openBack = null; showOpen = null;/.test(ME), "M3 닫으면 그 손잡이를 놓는다(닫힌 창을 움직이지 않는다)");
@@ -109,6 +167,13 @@ ok(/secs\.some\(\(x\) => x\.key === opts\.tab\) \? opts\.tab : 'profile'|secs\.f
 // ── 화면 ──
 ok(/<link rel="stylesheet" href="\.\/styles\/56-app-gate\.css">/.test(HTML), "H1 화면이 문 모달의 스타일을 싣는다");
 ok(/<link rel="stylesheet" href="\.\/styles\/57-connect-hub\.css">/.test(HTML), "H3 화면이 연결 화면의 스타일을 싣는다");
+{
+  const G = read("public/styles/56-app-gate.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const back = (G.match(/^\.apg-back \{[^}]*\}/m) || [""])[0], card = (G.match(/^\.apg-card \{[^}]*\}/m) || [""])[0];
+  ok(/position: fixed; inset: 0;/.test(back) && /background: var\(--bg\);/.test(back) && !/rgba|transparent/.test(back),
+    "H4 ★ 앱 문은 화면 전체를 불투명하게 덮는다(뒤 화면이 비치지 않는다)", back);
+  ok(card.length > 0 && !/box-shadow|border:/.test(card), "H4 ★ 전체 화면이라 카드에 그림자 · 테두리가 없다(떠 있는 창처럼 보이지 않는다)", card);
+}
 //  H2 — 모든 스타일시트는 한 화면에 같이 실린다. 문 모달의 클래스를 다른 시트가 쓰면 규칙이 서로 샌다
 //   (실측 2026-12-07: 에이전트 화면의 `.ag-back{width:32px;height:32px}` 를 받아 모달 뿌리가 32×48 로 쪼그라들고, 뒤 화면만 잠겨 아무것도 못 눌렀다).
 {

@@ -63,11 +63,13 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${server.address().port}`;
 
 const root = await fsp.mkdtemp(path.join(os.tmpdir(), "lively-slog-"));
-async function runHook(ev, { harness = "claude", env = {} } = {}) {
+async function runHook(ev, { harness = "claude", env = {}, agentEnv = null } = {}) {
   const home = await fsp.mkdtemp(path.join(root, "home-"));
   await fsp.mkdir(path.join(home, ".lively"), { recursive: true });
   await fsp.writeFile(path.join(home, ".lively", "token"), "t\n");
   await fsp.writeFile(path.join(home, ".lively", "gateway-url"), BASE + "\n");
+  //  #6089 — 이 컴퓨터가 노드로 붙어 있으면 lively node 가 쓰는 설정(node-agent.env)이 있다.
+  if (agentEnv !== null) await fsp.writeFile(path.join(home, ".lively", "node-agent.env"), agentEnv);
   const c = spawn(process.execPath, [HOOK], {
     cwd: root, env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: home, LIVELY_HARNESS: harness, LIVELY_GATEWAY_URL: BASE, LIVELY_TOKEN: "t",
       LIVELY_SESSION_ID: "box-log-e2e", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "",
@@ -405,6 +407,53 @@ try {
     assert.equal(SERVER.s25?.bytes, fs.statSync(tp).size, "🔴 뒤에서 못 돌리면 내려갈 때도 앞에서 끝까지 올린다");
     assert.equal(bgLeft().length, 0, "뒤에서 도는 판을 띄우지 않았다");
     ok("⑨ 뒤에서 못 돌리는 자리 — 내려갈 때 앞에서 올린다");
+  }
+
+  // ── #6089 사람이 터미널에서 직접 연 세션 — env 에 LIVELY_NODE_ID 가 없어도 이 컴퓨터의 노드 설정으로 노드를 적는다 ──
+  //  종전엔 '' (= 중앙 박스)로 적혀, [이어서 대화하기]가 이 대화를 중앙 대화로 알고 이 컴퓨터를 찾지 못했다(맥미니 실측 4건).
+  //  사양 spec.md 엣지 표 E(H1~H8). 단언은 가짜 게이트웨이가 받은 append 의 node 쿼리(실제로 나간 값)로 한다.
+  {
+    const nodeOf = () => appends[0]?.node || "";
+    const tp = await mkTranscript("t26.jsonl", U("질문") + A("답"));
+    const ev = (sid) => ({ session_id: sid, transcript_path: tp });
+    const noEnvNode = { ...BG_ENV, LIVELY_LOGCAP_BG_OFF: "1", LIVELY_NODE_ID: "" };
+    const agentEnv = (gw, id) => `LIVELY_GATEWAY_URL=${gw}\nLIVELY_NODE_TOKEN=secret\nLIVELY_NODE_ID=${id}\nTMUX_BIN=/x/tmux\n`;
+    const run = async (sid, opts) => { reset(); await runHook(ev(sid), opts); assert.equal(appends.length, 1, `${sid}: 한 번 올린다(관측 장치가 살아 있다)`); return nodeOf(); };
+
+    assert.equal(await run("s26a", { env: noEnvNode, agentEnv: agentEnv(BASE + "/", "my-mini") }), "my-mini",
+      "🔴 H1 같은 게이트웨이(끝 / 차이)에 붙은 노드의 설정이 있으면 그 노드 id 로 적는다");
+    assert.equal(await run("s26b", { env: noEnvNode, agentEnv: agentEnv("https://other.example", "other-node") }), "",
+      "🔴 H2 다른 게이트웨이에 붙은 노드의 id 는 적지 않는다(엉뚱한 컴퓨터를 가리킨다)");
+    assert.equal(await run("s26c", { env: { ...noEnvNode, LIVELY_NODE_ID: "from-env" }, agentEnv: agentEnv(BASE, "my-mini") }), "from-env",
+      "H3 라이블리가 띄운 세션의 env 가 먼저다");
+    assert.equal(await run("s26d", { env: noEnvNode, agentEnv: agentEnv(BASE, "../etc") }), "", "H4 형식이 아닌 id 는 적지 않는다");
+    assert.equal(await run("s26e", { env: noEnvNode }), "", "H5 노드 설정이 없으면 종전대로 중앙('')");
+    assert.equal(await run("s26f", { env: noEnvNode, agentEnv: "LIVELY_NODE_ID=my-mini\n" }), "", "H6 게이트웨이 줄이 없으면 어디 노드인지 모른다 — 적지 않는다");
+    assert.equal(await run("s26g", { env: noEnvNode, agentEnv: `LIVELY_GATEWAY_URL="${BASE}"\nLIVELY_NODE_ID='my-mini'\n` }), "my-mini",
+      "H7 따옴표로 감싼 값도 읽는다");
+    ok("#6089 H1~H7 터미널에서 직접 연 세션 — 같은 게이트웨이의 노드 설정으로 노드 id 를 적는다");
+  }
+  {
+    //  H8 — ~/.lively/node-id 파일이 있으면 종전 순서대로 그 파일이 이긴다(이번에 넣은 node-agent.env 는 그 뒤다).
+    reset();
+    const tp = await mkTranscript("t27.jsonl", U("질문") + A("답"));
+    const home = await fsp.mkdtemp(path.join(root, "home-nodeid-"));
+    await fsp.mkdir(path.join(home, ".lively"), { recursive: true });
+    await fsp.writeFile(path.join(home, ".lively", "token"), "t\n");
+    await fsp.writeFile(path.join(home, ".lively", "gateway-url"), BASE + "\n");
+    await fsp.writeFile(path.join(home, ".lively", "node-id"), "from-file\n");
+    await fsp.writeFile(path.join(home, ".lively", "node-agent.env"), `LIVELY_GATEWAY_URL=${BASE}\nLIVELY_NODE_ID=my-mini\n`);
+    const c = spawn(process.execPath, [HOOK], {
+      cwd: root, env: { ...process.env, ...offlineLivelyEnv(), ...BG_ENV, LIVELY_LOGCAP_BG_OFF: "1", LIVELY_HOME: home, LIVELY_HARNESS: "claude",
+        LIVELY_GATEWAY_URL: BASE, LIVELY_TOKEN: "t", LIVELY_SESSION_ID: "box-log-e2e", LIVELY_NODE_ID: "",
+        CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    c.stdin.end(JSON.stringify({ session_id: "s27", transcript_path: tp }));
+    assert.equal(await new Promise((r) => c.on("exit", r)), 0, "훅은 절대 세션을 막지 않는다(exit 0)");
+    assert.equal(appends.length, 1, "한 번 올린다");
+    assert.equal(appends[0].node, "from-file", "H8 node-id 파일이 node-agent.env 보다 먼저다");
+    ok("#6089 H8 node-id 파일이 있으면 그 파일이 먼저다");
   }
 
   console.log(`\n${pass} passed`);

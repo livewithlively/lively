@@ -20,7 +20,9 @@ import {
 } from "./housekeeping.js";
 
 /** 이 파일이 지키는 두 배선 스텝 — 이름은 사양에서 고정한다(이름이 바뀌면 여기부터 깨져야 한다). */
-const WIRING = ["member-deactivation-hook", "node-session-discovery"] as const;
+//  #6097 — task-done-hook(원격 위탁 완료 보고 구독 + 노드 hello 재장전)도 같은 이유로 여기다: 종전엔 startTaskScheduler(DB 체인)에서만
+//   걸려 매니지드에서 원격 완료가 버려지고 timeout 으로만 끝났다.
+const WIRING = ["member-deactivation-hook", "node-session-discovery", "task-done-hook"] as const;
 
 const byName = (steps: BootStep[], name: string): BootStep | undefined => steps.find((s) => s.name === name);
 const indexOfName = (steps: BootStep[], name: string): number => steps.findIndex((s) => s.name === name);
@@ -67,6 +69,13 @@ test("★★ [C] node-session-discovery 는 LISTEN_STEPS 에서 node-upgrade **�
   assert.ok(disc >= 0, "'node-session-discovery' 가 LISTEN_STEPS 에 없다");
   assert.ok(disc > up,
     `node-session-discovery(${disc}) 는 node-upgrade(${up}) 뒤여야 한다 — 노드 WS 수신 배선 뒤 · 첫 스냅샷 전`);
+});
+
+test("★★ [C'] task-done-hook 도 node-upgrade **뒤**에 온다 — 노드 WS 수신 배선 뒤, 첫 taskdone 보고 전", () => {
+  const up = indexOfName(LISTEN_STEPS, "node-upgrade");
+  const hook = indexOfName(LISTEN_STEPS, "task-done-hook");
+  assert.ok(up >= 0 && hook >= 0, "node-upgrade · task-done-hook 이 LISTEN_STEPS 에 있어야 한다");
+  assert.ok(hook > up, `task-done-hook(${hook}) 은 node-upgrade(${up}) 뒤여야 한다`);
 });
 
 // ── D ─────────────────────────────────────────────────────────────────────────

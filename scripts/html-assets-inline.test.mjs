@@ -48,7 +48,7 @@ const WEB = process.env.WEB_SRC || path.join(ROOT, "web");
 
 const tscOut = (lib, tag) => {
   const out = mkdtempSync(path.join(tmpdir(), tag));
-  execFileSync(path.join(ROOT, "node_modules/.bin/tsc"), [lib, "--outDir", out, "--module", "esnext", "--target", "es2022", "--lib", "es2022,dom,dom.iterable", "--skipLibCheck"], { stdio: "inherit" });
+  execFileSync(path.join(ROOT, "node_modules/typescript/bin/tsc"), [lib, "--outDir", out, "--module", "esnext", "--target", "es2022", "--lib", "es2022,dom,dom.iterable", "--skipLibCheck"], { stdio: "inherit" });
   return path.join(out, path.basename(lib).replace(/\.ts$/, ".js"));
 };
 

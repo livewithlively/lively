@@ -833,7 +833,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "1a057888cc7535c5"
+  "input_hash": "ae99c8a807da02ed"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1214,7 +1214,7 @@
   "rest": [
    "POST /api/ui/org/collector-presets"
   ],
-  "input_hash": "d4d5431151b320f2"
+  "input_hash": "b0bef97ff61d9bfb"
  },
  {
   "name": "org_collector_preset_remove",
@@ -1314,7 +1314,7 @@
   "rest": [
    "POST /api/ui/org/distillers"
   ],
-  "input_hash": "956e70dc90f98370"
+  "input_hash": "87c86c26dc67641f"
  },
  {
   "name": "org_distiller_remove",
@@ -1396,6 +1396,27 @@
    "GET /api/ui/org/source-channels"
   ],
   "input_hash": "7d3b26cb0b2c2ce3"
+ },
+ {
+  "name": "org_distill_trial_start",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/distillers/trial"
+  ],
+  "input_hash": "a551ba9030920e84"
+ },
+ {
+  "name": "org_distill_trial_get",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/distillers/trial/:id",
+   "GET /api/ui/org/distillers/trial"
+  ],
+  "input_hash": "6c857610b96eeebe"
  },
  {
   "name": "org_distiller_category_list",
@@ -1553,7 +1574,7 @@
   "rest": [
    "POST /api/ui/me/liv-profile"
   ],
-  "input_hash": "aae7e7b31cf119b7"
+  "input_hash": "ca604736c513196f"
  },
  {
   "name": "me_liv_profile_get",
@@ -1604,6 +1625,16 @@
    "POST /api/ui/me/liv/open"
   ],
   "input_hash": "1964b38072182cb5"
+ },
+ {
+  "name": "me_connect_open",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/open"
+  ],
+  "input_hash": "791706bec1f0d9b4"
  },
  {
   "name": "me_welcome_get",
@@ -1662,6 +1693,16 @@
   "mutates": false,
   "rest": [
    "GET /api/ui/me/app-gate"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "me_usage",
+  "scope": null,
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/me/usage"
   ],
   "input_hash": "6c9f16e97bc4049d"
  },
@@ -1984,7 +2025,7 @@
   "rest": [
    "POST /api/ui/org/db-source"
   ],
-  "input_hash": "701b633e500d3ce4"
+  "input_hash": "a56022bb9074ebde"
  },
  {
   "name": "org_db_source_access",
@@ -4152,7 +4193,7 @@
   "rest": [
    "POST /api/ui/me/asks/open/secret"
   ],
-  "input_hash": "05ba00360ed1908b"
+  "input_hash": "93bb28428b96d748"
  },
  {
   "name": "me_liv_ask_secret",
@@ -4162,7 +4203,7 @@
   "rest": [
    "POST /api/ui/me/liv-secret-ask"
   ],
-  "input_hash": "05ba00360ed1908b"
+  "input_hash": "93bb28428b96d748"
  },
  {
   "name": "session_ask_choice",
@@ -4393,6 +4434,16 @@
    "POST /api/ui/member-ai-connectors/policy"
   ],
   "input_hash": "b192b6b4091c9508"
+ },
+ {
+  "name": "org_context_job_session_login_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/context-job/session-login"
+  ],
+  "input_hash": "73090e904240d18d"
  },
  {
   "name": "preview_env_list",
@@ -5313,6 +5364,26 @@
    "GET /api/ui/org/connect-status"
   ],
   "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_connect_route_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/connect/route"
+  ],
+  "input_hash": "eda5aed230108fa0"
+ },
+ {
+  "name": "me_connect_tools_set",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/tools"
+  ],
+  "input_hash": "f48572336db7e32a"
  },
  {
   "name": "app_instance_list",
@@ -6587,6 +6658,16 @@
   "input_hash": "0ff11b0c2d67585c"
  },
  {
+  "name": "org_record_session_apply_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/record-session-apply"
+  ],
+  "input_hash": "eb80596e8a1f6dcf"
+ },
+ {
   "name": "session_agent_attach",
   "scope": "memory",
   "mcp": true,
@@ -6844,7 +6925,7 @@
   "rest": [
    "POST /api/ui/record/goals/propose"
   ],
-  "input_hash": "8eeb65f11af28809"
+  "input_hash": "3e1d0dfbc410ea7d"
  },
  {
   "name": "metric_propose",
@@ -6854,7 +6935,7 @@
   "rest": [
    "POST /api/ui/record/metrics/propose"
   ],
-  "input_hash": "b1253b8ff5cf7d6f"
+  "input_hash": "1eeef7d040534fb5"
  },
  {
   "name": "belief_propose",
@@ -6864,7 +6945,7 @@
   "rest": [
    "POST /api/ui/record/beliefs/propose"
   ],
-  "input_hash": "0d32a485b913a91c"
+  "input_hash": "20838796501d618e"
  },
  {
   "name": "principle_propose",
@@ -6874,7 +6955,7 @@
   "rest": [
    "POST /api/ui/record/principles/propose"
   ],
-  "input_hash": "3c93ceac67f0da2b"
+  "input_hash": "37ced0f088575485"
  },
  {
   "name": "right_propose",
@@ -6884,7 +6965,7 @@
   "rest": [
    "POST /api/ui/record/rights/propose"
   ],
-  "input_hash": "92b0ceb91cf35476"
+  "input_hash": "5558ef49d5036b11"
  },
  {
   "name": "boundary_propose",
@@ -6894,7 +6975,7 @@
   "rest": [
    "POST /api/ui/record/boundaries/propose"
   ],
-  "input_hash": "174fb11baace2680"
+  "input_hash": "81476f06a33a5180"
  },
  {
   "name": "agent_define",
@@ -6904,7 +6985,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "649035192fa8fd5c"
+  "input_hash": "d7a9f4b33eb87725"
  },
  {
   "name": "feedback_add",
@@ -7084,7 +7165,7 @@
   "rest": [
    "POST /api/ui/record/plan/items"
   ],
-  "input_hash": "9d41fb172ac84b07"
+  "input_hash": "b6ef1c45959f1e61"
  },
  {
   "name": "plan_item_link",
@@ -7125,5 +7206,25 @@
    "POST /api/ui/record/plan/import"
   ],
   "input_hash": "2a893c5bdbefc895"
+ },
+ {
+  "name": "scrum_slack_sync",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/scrum/slack-sync"
+  ],
+  "input_hash": "ef19f04ba4377fa8"
+ },
+ {
+  "name": "scrum_slack_read",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/scrum/slack"
+  ],
+  "input_hash": "b74c47872785ce21"
  }
 ]

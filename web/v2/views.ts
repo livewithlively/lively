@@ -16,6 +16,7 @@ import { appGlassIcon, appHref, openLaunchpad, recentApps, soloSessionUrl, termi
 import { askNotificationPermission, loadNotifications, markNotificationsRead, notificationPermission, notificationRow, onUnread, type NotificationFeed } from './notifications.js';   // #1891 받은 알림 이력 · #4180 종의 시계
 import { notifyBell } from './notify-bell.js';   // #4180 — 「확인할 것」의 입구는 홈 머리줄의 종
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션 찾기 규칙의 한 자리(아래에서 다시 내보낸다)
 
 export interface Proj {
   id: number; name: string; status?: string | null; status_category?: string | null; description?: string | null; list_id?: number | null; updated_at?: string | null;
@@ -47,6 +48,8 @@ export interface V2Data {
   /** 열린 앱 행의 프로젝트 경로(스페이스 › 리스트 › 프로젝트)에만 쓰는 가벼운 계층 메타. */
   lists?: ProjList[];
   folders?: ProjFolder[];
+  /** (#5999) 목록에 세우지 않지만 세션 화면은 열 수 있는 세션 — 연결 도우미(lib/proj-none isHelperSessRow). */
+  hidden?: Sess[];
 }
 
 const dot = (k: string) => el('span', { class: 'v2-dot ' + dotCls(k), 'aria-hidden': 'true' });
@@ -475,6 +478,8 @@ export interface SessionViewOpts {
   isVisible?: () => boolean;
   /** 복원으로 새 세션이 생겼다 — 그 탭만 새 세션으로 옮긴다(전역 주소를 건드리지 않는다). */
   onResumed?: (newId: string) => void;
+  /** #6165 복원이 새 id 를 만들었지만 세션 화면이 그 자리에서 이어 간다 — 셸은 다시 그리지 않고 겉(주소 · 탭 · 목록 · 곁칸)만 맞춘다(session-chat.ts onRekeyed). */
+  onRekeyed?: (oldId: string, newId: string, row: unknown) => boolean | void;
   /** 대화 보기가 본자리인 화면 — session-chat.ts chatHome 주석(#4940 부터 리브 세션은 일반 세션 보기라 쓰지 않는다). */
   chatHome?: boolean;
   /** 못 읽는 기록(403 · 404)에 촘촘히 되묻지 않는다 — session-chat.ts slowOnMissing 주석(앱빌더 시험 세션). */
@@ -490,7 +495,7 @@ export interface SessionViewOpts {
 }
 export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts: SessionViewOpts = {}): SessionChatHandle | null {
   // 기록(uuid) 링크로 들어왔는데 그 대화를 도는 박스가 있으면 그 박스가 정본이다(mergeSessions 가 기록을 박스에 접었다) — 옛 링크가 산다.
-  const s = findSessIn(data.sessions, id);
+  const s = findSessIn(data.sessions, id) ?? findSessIn(data.hidden ?? [], id);
   if (!s) { host.replaceChildren(el('div', { class: 'v2-center' }, el('p', { class: 'v2-muted', text: '세션을 찾을 수 없어요. 목록을 새로고침해 주세요.' }))); return null; }
   // 프레임에 실을 터미널은 embed=1 — 그 안의 상단바·파일 탐색기는 이 화면의 상단바·우패널로 이미 합쳐졌다(#1744).
   //  ⚠ **살아 있는 박스에만** 물린다. 종전엔 `s.live`(= terminal/sessions 행이면 참, 중단된 박스도 참)만 봐서
@@ -534,6 +539,7 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     autoResume: shouldRestoreOnOpen({ restorable: !!s.raw?.restorable, owned: s.owned, trashed: isTrashedSess(s) }),
     isVisible: vopts.isVisible,
     onResumed: vopts.onResumed,
+    onRekeyed: vopts.onRekeyed,
     chatHome: vopts.chatHome,
     slowOnMissing: vopts.slowOnMissing,
     //  #5319 [복제] · [옮기기] — 술어는 문패 · 우클릭과 같은 한 벌(canForkSess · canMoveSess)을 지금의 행으로 다시 잰다.
@@ -549,12 +555,9 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
 
 
 /** 세션 찾기의 **단일 규칙** — 박스 id · 중앙 기록 id(uuid) · 접힌 옛 박스 id 셋 다 받는다.
+ *  #6123 — 규칙은 lib/sess-find.ts 로 옮겼다(좌측 목록 줄 키 sessRowKey 와 한 자리 · 값으로 시험한다). 여기서는 다시 내보낸다.
  *  ⚠ 사본을 두지 마라: 한쪽만 altIds 를 모르면 옛 주소가 «못 찾음»으로 떨어지거나 남의 세션으로 간다. */
-export function findSessIn(sessions: Sess[], id: string): Sess | undefined {
-  return sessions.find((x) => x.id === id)
-    || sessions.find((x) => x.logId === id)
-    || sessions.find((x) => (x.altIds || []).includes(id));
-}
+export { findSessIn };
 /** 대화 uuid 로 세션 찾기(#4517 통합검색 대화 결과) — 위 규칙 + **초대받은 박스의 지금 대화**.
  *  초대받은 박스는 남의 기록이라 내 기록 목록(/api/ui/v6/sessions)에 없어 logId 가 접히지 않는다. 그 박스가 지금 돌리는
  *  대화는 박스 행의 claudeSessionId 로만 알 수 있다. 못 찾으면 undefined — 부르는 쪽이 대화록 화면으로 연다. */

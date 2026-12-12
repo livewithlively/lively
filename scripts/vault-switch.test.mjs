@@ -79,7 +79,7 @@ ok(/"org_vault_set"/.test((PERM.match(/admin: \[[\s\S]*?\],/) || [""])[0]), "S5 
 
 // S6
 ok(/vaultEnabledSafe\(\),/.test(WHO) && /vault: vaultOn === true,/.test(WHO), "S6 내 정보의 vault 는 Safe 읽기의 === true 다(읽기 실패 = false)");
-ok(/: \[\[\], null, null, null, \{ firstRun: false, pending: false, lockSession: null \}, false, false\];/.test(WHO), "S6 로그인 전(구성원 없음)에는 false 다");
+ok(/: \[\[\], null, null, null, \{ firstRun: false, pending: false, lockSession: null \}, false, false(?:, false)*\];/.test(WHO), "S6 로그인 전(구성원 없음)에는 false 다");   // #6107 — 뒤에 스위치(관리자 세션의 바로 확정)가 더 붙어도 모두 false
 
 // S7
 ok(/\[VAULT_APP_ID\]: vaultEnabled/.test((SEED.match(/const GATED_BUILTIN_APPS[^\n]*/) || [""])[0]), "S7 「암호 관리」 빌트인 앱은 스위치가 켜진 워크스페이스에만 새로 깔린다");

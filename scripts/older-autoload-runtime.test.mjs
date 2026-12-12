@@ -38,7 +38,7 @@ if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BI
 if (typeof WebSocket !== "function") { console.log("skip  이 node 에 WebSocket 이 없어 건너뜁니다(node 22+)"); process.exit(0); }
 
 const dir = mkdtempSync(path.join(tmpdir(), "older-rt-"));
-execFileSync(path.join(ROOT, "node_modules/.bin/tsc"),
+execFileSync(path.join(ROOT, "node_modules/typescript/bin/tsc"),
   [path.join(ROOT, "web/lib/older-autoload.ts"), "--outDir", dir, "--module", "esnext", "--target", "es2022", "--lib", "es2022,dom", "--skipLibCheck"],
   { stdio: "inherit" });
 //  file:// 에서는 ES 모듈을 못 읽는다(출처 null) — export 만 떼어 클래식 스크립트로 싣는다.

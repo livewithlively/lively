@@ -9,7 +9,7 @@
 //  보통 세션이 됐다(상민님 결정 2026-09-16).
 //
 //  ── 한 사람에 세션 하나 ──
-//  · 레일 [리브] · 처음 설정 [연결할게요] · [외부 앱 연결] [연결 도와줘] · 증류 2턴이 **같은 세션**을 본다(#4970 «리브 = 세션 하나»,
+//  · 레일 [리브] · 처음 설정 [연결할게요] · [가져오기] [연결 도와줘] · 증류 2턴이 **같은 세션**을 본다(#4970 «리브 = 세션 하나»,
 //    상민님 결정 2026-10-22 — 입구는 하나, 일감만 다르다: me_liv_open). 좌표는 liv_profile.liv_session(워크스페이스 층)이고,
 //    없으면 옛 처음 설정 킥오프가 연 세션(welcome.session_id)이 폴백이다.
 //  · 세션이 회수돼 복원되면 새 id 가 된다 — 좌표는 복원 이정표(resolveSessionSuccessor)를 따라가 읽고, 읽은 김에 고쳐 적는다.
@@ -134,7 +134,18 @@ export async function resolveLivHarness(userId: string, remembered?: readonly st
  *  첫 지시는 initialPrompt 로 넘긴다(입력창이 뜨면 아웃박스가 넣는다 — 여기서 send-keys 를 치지 않는다).
  *  연 세션을 이 워크스페이스의 리브 좌표로 적는다. 실패는 던진다(부르는 쪽이 사람에게 이유를 말한다).
  */
-export async function openLivSession(user: LivelyUser, o: { prompt: string; label: string; harness?: string | null; remembered?: readonly string[] | null }): Promise<OpenedLivSession> {
+export async function openLivSession(user: LivelyUser, o: {
+  prompt: string; label: string; harness?: string | null; remembered?: readonly string[] | null;
+  /** 모델 칸(#6080) — 평소 chat(sonnet/high) · 2턴 증류 세팅만 distill(opus/high). */
+  tier?: "chat" | "distill";
+  /**
+   * 이 세션을 이 사람의 리브 좌표(liv_profile.liv_session)로 적나 — 기본 true. 가져오기의 AI 세션(connect-run.ts)은 false 다:
+   *  리브는 제품에서 걷혔고(2026-12-12 상민), 가져오기 세션이 리브 좌표를 덮으면 남아 있는 리브 문(곁칸 · 처음 설정 2턴)이 엉뚱한 세션을 연다.
+   */
+  recordAsLiv?: boolean;
+  /** 띄울 컴퓨터(노드 id) — 비우면 중앙. 가져오기 세션은 켜 둔 내 컴퓨터에서 연다(connect-run.ts chooseConnectPlace). */
+  nodeId?: string;
+}): Promise<OpenedLivSession> {
   const userId = user?.userId;
   if (!userId) throw new Error("인증된 사용자가 아닙니다");
   const prompt = String(o.prompt ?? "").trim();
@@ -146,24 +157,28 @@ export async function openLivSession(user: LivelyUser, o: { prompt: string; labe
   //   대화형 세션이라 헤드리스(위탁) 지원표로 거르지 않는다 — 거르면 그 표에 없는 하네스(opencode)로만 로그인한 사람에게 리브가 안 열린다(503).
   //  고른 하네스가 없으면(처음 설정 2턴 스윕 · 리브 탭) 로그인한 것으로 정한다 — 모르면 claude 로 접지 않고 던진다(resolveLivHarness).
   const harness = String(o.harness ?? "").trim() || await resolveLivHarness(userId, o.remembered);
-  //  (#4970) 모델·추론강도는 새 세션 화면의 기본과 같게 지정한다(catalog.sessionFlagDefaults) — 비우면 그 계정의 CLI 기본으로 떠서
-  //   무엇으로 도는지 라이블리가 말할 수 없었다. 사람이 보면서 하는 대화라 무인 자동화 기본(AUTOMATION_DEFAULTS)이 아니다.
+  //  (#4970) 모델·추론강도는 비우지 않고 라이블리가 지정한다 — 비우면 그 계정의 CLI 기본으로 떠서 무엇으로 도는지 라이블리가
+  //   말할 수 없었다. 값은 catalog.livSessionFlags(#6080 — 대화/증류 두 등급).
   //  (#5058 원준님 2026-10-27 «오토모드로») 리브 세션은 **오토모드**로 연다 — 그 하네스의 autoModeArgv(claude --permission-mode auto ·
   //   codex --approve-for-me), 없으면 자동 승인(catalog.ts AUTO_MODE_FLAG). 리브는 처음 설정·앱 연결을 대신 하며 도구를 연달아 부른다.
   //   승인 대기로 열면 Codex 는 도구마다 멈추고, 그 물음은 대화 칸에 안 떠 사람은 «진척이 안 된다» 만 본다(Codex 의 Shift+Tab 은 권한이 아니라
   //   계획 모드 전환이라 사람이 풀 길도 없다). 전부 건너뛰는 자동 승인으로 하지 않는 이유: 리브는 노션·올린 파일 같은 남의 글을 읽는다 —
   //   그 안의 지시가 승인·샌드박스 없이 돌면 안 된다(격리 리뷰). 사람이 만든 세션의 기본은 그대로다.
-  const { sessionFlagDefaults, AUTO_MODE_FLAG } = await import("../../terminal/catalog.js");
+  //  (#6080 원준님 2026-12-11) 등급 — 보통은 대화 등급(claude sonnet/high)으로 연다. 2턴 증류 지시를 첫 지시로 여는 자리(스윕 reopen)만
+  //   증류 등급(새 세션 화면 기본 = claude opus/high)이다. 떠 있는 세션에 2턴을 넣을 땐 스윕이 넣기 직전에 올린다(second-turn-sweep).
+  const { livSessionFlags, AUTO_MODE_FLAG } = await import("../../terminal/catalog.js");
   const session = await launchSession(user, {
     kind: "task",
     label: o.label,
     rootKey: "personal", subpath: LIV_SUBPATH,
-    harness, flags: { ...sessionFlagDefaults(harness), [AUTO_MODE_FLAG]: "1" }, autoApprove: false,
+    harness, flags: { ...livSessionFlags(harness, o.tier ?? "chat"), [AUTO_MODE_FLAG]: "1" }, autoApprove: false,
     initialPrompt: prompt,
-  }, { nodeId: "", invites: [] });
-  const { setLivSession } = await import("../store.js");
-  await setLivSession(userId, { id: session.id, at: new Date().toISOString() })
-    .catch((err) => logger.warn({ err, member: userId, session: session.id }, "리브 세션 좌표 기록 실패 — 다음 리브 탭 첫 말이 세션을 또 열 수 있다"));
+  }, { nodeId: String(o.nodeId ?? "").trim(), invites: [] });
+  if (o.recordAsLiv !== false) {
+    const { setLivSession } = await import("../store.js");
+    await setLivSession(userId, { id: session.id, at: new Date().toISOString() })
+      .catch((err) => logger.warn({ err, member: userId, session: session.id }, "리브 세션 좌표 기록 실패 — 다음 리브 탭 첫 말이 세션을 또 열 수 있다"));
+  }
   return { session_id: session.id, harness, label: session.label, session };
 }
 

@@ -1,0 +1,624 @@
+#!/usr/bin/env node
+// #6015 앱의 브라우저 로그인으로 ChatGPT 를 잇는다(원준 2026-12-09 «지피티 그 방식으로 바꾸자») —
+//  규칙은 web/lib/app-ai-login.ts(순수), 칸은 web/ai-login-panel.ts 의 runApp, 줄은 web/v2/onboarding-ai.ts.
+//
+//  여기서는 ① 규칙(어느 길 · 답 읽기 · 자료 정리용을 받나 · 다리를 어떤 순서로 몇 번 부르나)을 표로,
+//  ② 처음 설정 1단계에서 [연결]을 눌렀을 때 화면이 **다리와 서버를 무엇으로 몇 번 부르는지**를 헤드리스 크롬으로 잰다.
+//  단언은 부른 기록(다리의 인자 · 서버 경로)과 화면의 상태(줄 · 단계)로 한다. 문구는 사람이 할 일을 적은 몇 줄만 본다.
+//
+// ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
+//  순수
+//   W1  어느 길 — appLogin 이 참 · 다리 있음 · 코드로 고르지 않음일 때만 app / 하나라도 아니면 server(참이 아닌 값 "true" · 1 도 server)
+//   B1  다리 읽기 — aiLogin 이 함수가 아니면 null / 있으면 그 객체에 묶어 부른다
+//   R1  답 읽기 — ok === true 만 성공 / 객체 아님 · 칸 빠짐 → 실패 / 취소 두 꼴 / 사유는 200자까지
+//   H1  자료 정리용을 받나 — 필요(참) · 그 AI 가 아직 없음 또는 깨짐일 때만 / 못 읽음 · 줄 없음 → 아니다
+//   F1  내 세션용만(withHeadless 거짓) → 다리 1번 {codex, login} · 현황을 읽지 않는다
+//   F2  ★ 자료 정리용이 필요 → headless 먼저, 그다음 login(순서) · 걸음 알림 (1/2) · (2/2)
+//   F3  필요 없음 · 이미 있음 · 현황을 못 읽음(던짐) → login 1번
+//   F4  ★ 자료 정리용에서 취소 → 거기서 끝(login 을 부르지 않는다)
+//   F5  자료 정리용에서 «넘겨받지 않음» → unsupported(login 을 부르지 않는다) / login 에서도 같다
+//   F6  ★ 자료 정리용이 저장에서만 실패(upload) → login 은 그대로 받고 done(headless: failed)
+//   F7  자료 정리용이 그 밖의 이유로 실패(도구 없음 · 시간 초과 · 끝내지 않음) → 거기서 끝 · 그 사유
+//   F8  login 실패 → 그 사유 / 사유가 비면 기본 문장
+//   F9  ★ 새로 들인 값이 비었을 때 — 다리가 던짐 · 답이 객체가 아님 → 던지지 않고 실패
+//   F10 화면이 사라졌다 — 시작 전이면 0번 · 자료 정리용 뒤면 login 을 부르지 않는다
+//   F11 다리에 넘기는 값은 두 칸(harness · purpose)뿐
+//   P1  진행 알림 읽기 — { step, text } 꼴만
+//  화면(크롬)
+//   D1  ★ 앱 + appLogin → ChatGPT [연결] → 2걸음 안내 · 다리 {codex, headless} 1번 · 서버 로그인 시작 0번 · 코드 칸 없음 · [코드로 로그인] 있음
+//   D2  ★ 첫 허용이 끝나면 다리 {codex, login} · 아직 1단계 · 줄은 아직 연결 전
+//   D3  ★ 둘째가 끝나면 줄이 연결됨 → 잠깐 뒤 2단계
+//   D4  실패(도구 없음) → 칸 유지 · 사유가 보인다 · login 은 안 부름 · [다시 시도] 가 다시 부른다
+//   D5  취소 → 칸 유지 · «취소했어요.» 한 줄 · 알림(토스트) 없음 · 기기 코드로 넘어가지 않는다
+//   D6  ★ [코드로 로그인] → 다리 취소 1번 · 서버 로그인 시작(codex) · 코드가 보인다
+//   D7  ★ 다리가 «넘겨받지 않음» → 스스로 서버 로그인으로(시작 1번)
+//   D8  appLogin 이 없는 서버 · aiLogin 이 없는 앱 → 종전 길(서버 시작 · 다리 0번)
+//   D9  Claude 는 앱 안에서도 종전 길
+//   D10 진행 알림 — 설치 걸음의 글이 1번 걸음에 · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번
+//   D11 자료 정리용이 필요 없는 서버 → 다리 {codex, login} 1번 · «두 번» 말 없음
+//   D12 ★ [다시 시도] 로 밀린 앞 로그인의 늦은 답(실패 사유)은 칸에 칠하지 않는다
+//   D14 도는 중의 [다시 시도] 는 앱에 취소를 먼저 보내고 새 로그인을 부른다(앞 브라우저 탭에서 끝낸 결과가 버려지지 않게)
+//  크롬이 없는 면에서는 화면 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { buildSync } from "esbuild";
+import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
+
+const HERE = path.resolve(import.meta.dirname, "..");
+const ROOT = process.env.SRC_ROOT || HERE;
+const out = mkdtempSync(path.join(tmpdir(), "app-ai-login-"));
+execFileSync(path.join(HERE, "node_modules/typescript/bin/tsc"),
+  [path.join(ROOT, "web/lib/app-ai-login.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
+  { stdio: "inherit" });
+const { appLoginRoute, readAppLoginBridge, readAppLoginReply, headlessWanted, runAppAiLogin, readAppLoginProgress, APP_LOGIN_STEP } = await import(path.join(out, "app-ai-login.js"));
+
+let pass = 0, fail = 0;
+const t = async (name, fn) => {
+  try { await fn(); pass++; console.log(`ok  ${name}`); }
+  catch (e) { fail++; console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 4).join("\n     ")}`); }
+};
+
+// ── 순수 ────────────────────────────────────────────────────────────────────
+await t("W1 어느 길 — 세 조건이 다 맞을 때만 app", () => {
+  const B = { aiLogin() {} };
+  assert.equal(appLoginRoute({ appLogin: true, bridge: B, forced: false }), "app");
+  for (const appLogin of [false, undefined, null, "true", 1, {}, []]) assert.equal(appLoginRoute({ appLogin, bridge: B, forced: false }), "server", `appLogin=${JSON.stringify(appLogin)}`);
+  for (const bridge of [null, undefined, 0, ""]) assert.equal(appLoginRoute({ appLogin: true, bridge, forced: false }), "server");
+  assert.equal(appLoginRoute({ appLogin: true, bridge: B, forced: true }), "server", "코드로 고른 뒤에도 앱 길로 간다");
+});
+
+await t("B1 다리 읽기 — aiLogin 이 함수가 아니면 null, 있으면 그 객체에 묶어 부른다", async () => {
+  for (const c of [null, undefined, "x", 1, {}, { aiLogin: "fn" }, { state() {} }]) assert.equal(readAppLoginBridge(c), null, JSON.stringify(c));
+  const computer = { tag: "bridge", seen: [], aiLogin(o) { this.seen.push(["login", this.tag, o]); return Promise.resolve({ ok: true }); }, aiLoginCancel() { this.seen.push(["cancel", this.tag]); return Promise.resolve({ ok: true }); } };
+  const b = readAppLoginBridge(computer);
+  await b.aiLogin({ harness: "codex", purpose: "login" });
+  await b.aiLoginCancel();
+  assert.deepEqual(computer.seen, [["login", "bridge", { harness: "codex", purpose: "login" }], ["cancel", "bridge"]], "떼어 낸 함수가 제 객체를 잃었다");
+  assert.equal(b.aiLoginReopen, undefined, "없는 함수를 만들어 냈다");
+  assert.equal(b.onProgress, undefined);
+});
+
+await t("R1 답 읽기 — ok === true 만 성공, 취소 두 꼴, 사유는 200자까지", () => {
+  assert.deepEqual(readAppLoginReply({ ok: true, auth: "secret", token: "x" }), { ok: true }, "답의 다른 칸을 실었다");
+  for (const raw of [null, undefined, "ok", 1, [], [{ ok: true }], {}, { ok: "true" }, { ok: 1 }]) {
+    const r = readAppLoginReply(raw);
+    assert.equal(r.ok, false, `성공으로 읽었다: ${JSON.stringify(raw)}`);
+    assert.equal(r.cancelled, false);
+  }
+  assert.equal(readAppLoginReply({ ok: false, cancelled: true, error: "취소했습니다." }).cancelled, true);
+  assert.equal(readAppLoginReply({ ok: false, reason: "cancelled" }).cancelled, true);
+  assert.equal(readAppLoginReply({ ok: false, cancelled: "yes", reason: "failed" }).cancelled, false, "참이 아닌 값을 취소로 읽었다");
+  const long = readAppLoginReply({ ok: false, reason: "upload", error: "가".repeat(500) });
+  assert.equal(long.error.length, 200); assert.equal(long.reason, "upload");
+  assert.equal(readAppLoginReply({ ok: false, error: { m: 1 } }).error, "");
+  assert.equal(readAppLoginReply({ ok: false, reason: 12 }).reason, "failed");
+});
+
+await t("H1 자료 정리용을 받나 — 필요하고 아직 없거나 깨졌을 때만", () => {
+  const st = (needed, row) => ({ needed, harnesses: [{ key: "claude", connected: true }, ...(row ? [{ key: "codex", ...row }] : [])] });
+  assert.equal(headlessWanted(st(true, { connected: false }), "codex"), true);
+  assert.equal(headlessWanted(st(true, {}), "codex"), true, "connected 칸이 빠진 줄");
+  assert.equal(headlessWanted(st(true, { connected: true, failure: "만료됨" }), "codex"), true, "깨진 자격을 있는 것으로 읽었다");
+  assert.equal(headlessWanted(st(true, { connected: true }), "codex"), false);
+  assert.equal(headlessWanted(st(true, { connected: true, failure: null }), "codex"), false);
+  assert.equal(headlessWanted(st(true, { connected: "yes" }), "codex"), true, "참이 아닌 값을 연결됨으로 읽었다");
+  assert.equal(headlessWanted(st(false, { connected: false }), "codex"), false, "필요 없는 서버에서 받는다");
+  assert.equal(headlessWanted(st("true", { connected: false }), "codex"), false);
+  assert.equal(headlessWanted(st(true, null), "codex"), false, "그 AI 줄이 없는데 받는다");
+  for (const raw of [null, undefined, "x", [], {}, { needed: true }, { needed: true, harnesses: "codex" }, { needed: true, harnesses: [null, "codex", 3] }]) assert.equal(headlessWanted(raw, "codex"), false, JSON.stringify(raw));
+});
+
+/** 가짜 다리 — 부른 기록을 남기고, 용도별로 정한 답을 준다(함수면 불러서). */
+function fake({ replies = {}, headless = { needed: true, harnesses: [{ key: "codex", connected: false }] }, headlessThrows = false } = {}) {
+  const w = { calls: [], stages: [], reads: 0 };
+  w.bridge = { aiLogin: async (o) => { w.calls.push(o); const r = replies[o.purpose]; if (typeof r === "function") return r(w); return r === undefined ? { ok: true } : r; } };
+  w.run = (over = {}) => runAppAiLogin({
+    key: "codex", bridge: w.bridge, withHeadless: true,
+    readHeadless: async () => { w.reads++; if (headlessThrows) throw new Error("502"); return headless; },
+    onStage: (s) => w.stages.push([s.purpose, s.index, s.total]), ...over,
+  });
+  return w;
+}
+const purposes = (w) => w.calls.map((c) => c.purpose);
+
+await t("F1 내 세션용만 — 다리 1번 {codex, login}, 현황을 읽지 않는다", async () => {
+  const w = fake();
+  assert.deepEqual(await w.run({ withHeadless: false }), { state: "done", headless: "skipped" });
+  assert.deepEqual(w.calls, [{ harness: "codex", purpose: "login" }]);
+  assert.equal(w.reads, 0, "받지도 않을 자료 정리 현황을 읽었다");
+  assert.deepEqual(w.stages, [["login", 1, 1]]);
+});
+
+await t("F2 ★ 자료 정리용이 필요 — headless 먼저, 그다음 login", async () => {
+  const w = fake();
+  assert.deepEqual(await w.run(), { state: "done", headless: "done" });
+  assert.deepEqual(purposes(w), ["headless", "login"], "순서가 틀렸다(줄이 먼저 연결됨이 되면 화면이 중간에 넘어간다)");
+  assert.deepEqual(w.stages, [["headless", 1, 2], ["login", 2, 2]]);
+  assert.equal(w.reads, 1);
+});
+
+await t("F3 필요 없음 · 이미 있음 · 현황을 못 읽음 → login 1번", async () => {
+  for (const o of [
+    { headless: { needed: false, harnesses: [{ key: "codex", connected: false }] } },
+    { headless: { needed: true, harnesses: [{ key: "codex", connected: true }] } },
+    { headless: null },
+    { headlessThrows: true },
+  ]) {
+    const w = fake(o);
+    assert.deepEqual(await w.run(), { state: "done", headless: "skipped" }, JSON.stringify(o));
+    assert.deepEqual(purposes(w), ["login"], JSON.stringify(o));
+    assert.deepEqual(w.stages, [["login", 1, 1]]);
+  }
+});
+
+await t("F4 ★ 자료 정리용에서 취소 → 거기서 끝, login 을 부르지 않는다", async () => {
+  for (const reply of [{ ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." }, { ok: false, reason: "cancelled" }, { ok: false, cancelled: true }]) {
+    const w = fake({ replies: { headless: reply } });
+    assert.deepEqual(await w.run(), { state: "cancelled" });
+    assert.deepEqual(purposes(w), ["headless"], "취소했는데 브라우저를 한 번 더 연다");
+  }
+  const w = fake({ replies: { login: { ok: false, reason: "cancelled", cancelled: true } } });
+  assert.deepEqual(await w.run(), { state: "cancelled" });
+});
+
+await t("F5 넘겨받지 않는 서버 → unsupported", async () => {
+  const a = fake({ replies: { headless: { ok: false, reason: "unsupported", error: "이 워크스페이스는 코드로 로그인해야 합니다." } } });
+  assert.deepEqual(await a.run(), { state: "unsupported" });
+  assert.deepEqual(purposes(a), ["headless"]);
+  const b = fake({ replies: { login: { ok: false, reason: "unsupported" } } });
+  assert.deepEqual(await b.run({ withHeadless: false }), { state: "unsupported" });
+});
+
+await t("F6 ★ 자료 정리용이 저장에서만 실패 → login 은 그대로, done(headless: failed)", async () => {
+  const w = fake({ replies: { headless: { ok: false, reason: "upload", error: "자격을 저장하지 못했어요" } } });
+  assert.deepEqual(await w.run(), { state: "done", headless: "failed" });
+  assert.deepEqual(purposes(w), ["headless", "login"]);
+});
+
+await t("F7 자료 정리용이 그 밖의 이유로 실패 → 거기서 끝, 그 사유", async () => {
+  for (const reason of ["no-tool", "timeout", "failed", "busy", "target", "input", "something-new"]) {
+    const w = fake({ replies: { headless: { ok: false, reason, error: `사유-${reason}` } } });
+    assert.deepEqual(await w.run(), { state: "failed", error: `사유-${reason}` });
+    assert.deepEqual(purposes(w), ["headless"], `${reason}: 실패했는데 브라우저를 한 번 더 연다`);
+  }
+});
+
+await t("F8 login 실패 → 그 사유, 사유가 비면 기본 문장", async () => {
+  const a = fake({ replies: { login: { ok: false, reason: "upload", error: "서버에 연결하지 못했습니다." } } });
+  assert.deepEqual(await a.run({ withHeadless: false }), { state: "failed", error: "서버에 연결하지 못했습니다." });
+  const b = fake({ replies: { login: { ok: false } } });
+  const out = await b.run({ withHeadless: false });
+  assert.equal(out.state, "failed");
+  assert.ok(typeof out.error === "string" && out.error.length > 0, "빈 사유를 그대로 돌려줬다");
+});
+
+await t("F9 ★ 다리가 던지거나 답이 객체가 아니면 — 던지지 않고 실패", async () => {
+  for (const bad of [() => { throw new Error("이 화면은 그 동작을 요청할 수 없습니다."); }, () => undefined, () => null, () => "ok", () => [], () => 1]) {
+    const w = fake({ replies: { login: bad } });
+    const out = await w.run({ withHeadless: false });
+    assert.equal(out.state, "failed");
+    assert.ok(out.error.length > 0);
+  }
+  //  걸음 알림 · 살아 있나 함수가 없어도 돈다.
+  const w = fake();
+  assert.deepEqual(await runAppAiLogin({ key: "codex", bridge: w.bridge, withHeadless: false, readHeadless: async () => null }), { state: "done", headless: "skipped" });
+});
+
+await t("F10 화면이 사라졌다 — 시작 전이면 0번, 자료 정리용 뒤면 login 을 부르지 않는다", async () => {
+  const a = fake();
+  assert.deepEqual(await a.run({ alive: () => false }), { state: "cancelled" });
+  assert.deepEqual(a.calls, []);
+  let live = true;
+  const b = fake({ replies: { headless: () => { live = false; return { ok: true }; } } });
+  assert.deepEqual(await b.run({ alive: () => live }), { state: "cancelled" });
+  assert.deepEqual(purposes(b), ["headless"], "떠난 화면이 브라우저를 한 번 더 연다");
+});
+
+await t("F11 다리에 넘기는 값은 두 칸뿐", async () => {
+  const w = fake();
+  await w.run();
+  for (const c of w.calls) assert.deepEqual(Object.keys(c).sort(), ["harness", "purpose"]);
+  assert.ok(w.calls.every((c) => c.harness === "codex"));
+});
+
+await t("P1 진행 알림 읽기 — { step, text } 꼴만", () => {
+  assert.deepEqual(readAppLoginProgress({ step: "install:codex", text: "Codex 설치 — 진행 중" }), { step: "install:codex", text: "Codex 설치 — 진행 중" });
+  assert.equal(readAppLoginProgress({ step: "x", text: "가".repeat(300) }).text.length, 200);
+  for (const raw of [null, "x", [], {}, { step: "x" }, { text: "x" }, { step: 1, text: "x" }, { step: "x", text: "  " }]) assert.equal(readAppLoginProgress(raw), null, JSON.stringify(raw));
+  assert.equal(APP_LOGIN_STEP, "ai-login");
+});
+
+// ── 화면(크롬) ───────────────────────────────────────────────────────────────
+const chrome = findChrome();
+if (!chrome) {
+  console.log("skip  크롬을 못 찾아 화면 행(D)을 건너뜁니다(CHROME_BIN 으로 지정)");
+} else {
+  const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+  const bundle = buildSync({
+    stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+    bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+  }).outputFiles[0].text;
+
+  async function PAGE_MAIN() {
+    const R = { errors: [] };
+    window.addEventListener("error", (e) => R.errors.push(String(e.message || e)));
+    window.addEventListener("unhandledrejection", (e) => R.errors.push("rej: " + String(e.reason && e.reason.message || e.reason)));
+    const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
+    const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
+    const srv = { codex: false, starts: [], appLogin: true, hlNeeded: true };
+    window.fetch = async (url, init) => {
+      const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
+      let body = {}; if (post) { try { body = JSON.parse(String(init.body || "{}")); } catch (_) { /* 빈 몸 */ } }
+      if (p === "/api/ui/me/ai-accounts") return J({ accounts: [
+        { key: "claude", label: "Claude Code", scope: "member", installed: true, loggedIn: false, how: "file" },
+        { key: "codex", label: "Codex", scope: "member", installed: true, loggedIn: srv.codex, how: "file", ...(srv.appLogin ? { appLogin: true } : {}) },
+      ] });
+      if (p === "/api/ui/me/ai-login/prepare") return J({ ok: true, state: "none" });
+      if (p === "/api/ui/me/ai-login/start") { srv.starts.push(String(body.harness || "")); return J({ ok: true }); }
+      if (p === "/api/ui/me/ai-login/state") {
+        const h = u.searchParams.get("harness");
+        if (h === "codex") return J({ loggedIn: srv.codex, url: "https://auth.openai.com/codex/device", code: "GTMY-691A5", step: "open-url" });
+        return J({ loggedIn: false, url: "https://claude.ai/oauth/authorize?code=true", needsPaste: true, step: "paste-code" });
+      }
+      if (p === "/api/ui/me/headless") return J({ needed: srv.hlNeeded, harnesses: [{ key: "claude", label: "Claude Code", connected: false }, { key: "codex", label: "Codex", connected: false }] });
+      if (p === "/api/ui/org/connect-status") return J({ prereq: { vault_ready: true, callback_url: null }, can_collect: true, gateway_url: null, apps: [] });
+      if (p === "/api/ui/repos") return J({ repos: [] });
+      if (p === "/api/ui/me/welcome") return J({ done: false, progress: null });
+      return J({ ok: true });
+    };
+    window.confirm = () => true; window.alert = () => {}; window.open = () => null;
+    localStorage.setItem("lively_ui_token", "t");
+
+    //  가짜 앱 다리 — 부른 기록을 남기고, aiLogin 의 답은 시험이 쥐고 있다가 준다.
+    let br = null;
+    const bridge = ({ withAiLogin = true } = {}) => {
+      br = { calls: [], pending: [], cancels: 0, reopens: 0, progress: null, events: [] };
+      const computer = {
+        state: async () => ({ tools: [] }),
+        onChange: () => () => {},
+        onProgress: (cb) => { br.progress = cb; return () => { br.progress = null; }; },
+        aiLoginCancel: async () => { br.cancels++; br.events.push("cancel"); return { ok: true }; },
+        aiLoginReopen: async () => { br.reopens++; return { ok: true }; },
+      };
+      if (withAiLogin) computer.aiLogin = (o) => { br.calls.push(o); br.events.push("aiLogin"); return new Promise((res) => br.pending.push(res)); };
+      window.livelyDesktop = { computer };
+    };
+    const answer = (v) => { const f = br.pending.shift(); if (f) f(v); };
+
+    const HUB = (new Function(document.getElementById("src").textContent + "\n;return HUB;"))();
+    HUB.state.me = { email: "me@example.test", display_name: "김하나", first_run: true, welcome_pending: true, scopes: ["read", "write"], workspace: { kind: "team", hub_url: "https://app.example.test" } };
+    let cur = null; let host = null;
+    const mount = async () => {
+      if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } } if (host) host.remove();
+      if (HUB.resetHubRun) HUB.resetHubRun();
+      document.getElementById("toasts").replaceChildren();
+      srv.codex = false; srv.starts = [];
+      location.hash = "#/welcome"; await sleep(10);
+      host = document.createElement("div"); document.getElementById("root").append(host);
+      cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
+      for (let i = 0; i < 80; i++) { if (host.querySelector("#cnhAiList .ob-ai-go, #cnhAiList .ob-ai-ok")) break; await sleep(25); }
+      await sleep(100);
+    };
+    const q = (s) => host.querySelector(s);
+    //  (#6065) 가져오기는 한 페이지다 — 단계 대신 «AI 칸이 보이나 · 먼저 표시가 있나» 를 본다. 연결해도 화면이 다른 곳으로 넘어가지 않는다.
+    const stage = () => { const p = q('.cnh-panel[data-sec="ai"]'); return p && p.getClientRects().length ? (p.querySelector(".cnh-chip-need") && !p.querySelector(".cnh-chip-need").hidden ? "ai" : "ai-ok") : null; };
+    const item = (re) => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => re.test(x.querySelector(".ob-oc-t") ? x.querySelector(".ob-oc-t").textContent : ""));
+    const shown = (n) => !!n && !n.hidden && n.getClientRects().length > 0;
+    const view = (it) => {
+      const g = it && it.querySelector(".aiacct-login");
+      return {
+        steps: g ? Array.from(g.querySelectorAll(".ob-gs")).map((s) => (s.querySelector(".ob-gs-t") || s).textContent.trim()) : [],
+        states: g ? Array.from(g.querySelectorAll(".ob-gs")).map((s) => s.dataset.state || "") : [],
+        win: g && shown(g.querySelector(".ob-gs-win")) ? g.querySelector(".ob-gs-win").textContent.trim() : null,
+        text: g ? g.innerText.replace(/\s+/g, " ") : "",
+        note: g && g.querySelector(".aiacct-note") ? g.querySelector(".aiacct-note").textContent.trim() : "",
+        code: shown(g && g.querySelector(".aiacct-coderow")) ? g.querySelector(".aiacct-code").textContent.trim() : null,
+        toCode: shown(g && g.querySelector(".aiacct-code-login")),
+        reopen: shown(g && g.querySelector(".ob-gs-reopen")),
+        wait: g && shown(g.querySelector(".ob-gs-wait:not(.ob-gs-twice)")) ? g.querySelector(".ob-gs-wait:not(.ob-gs-twice)").textContent.trim() : null,
+        panel: !!g,
+        //  설치 막대(#6065) — 설치 도구의 걸음 글 · 글줄은 비추지 않고 막대 하나만
+        inst: g && shown(g.querySelector(".ob-gs-inst")) ? { t: g.querySelector(".ob-gs-inst-t").textContent.trim(), w: g.querySelector(".ob-gs-bar i").style.width } : null,
+        //  허용을 두 번 요청한다는 말 · 끝나지 않은 사유 — 글과 보이는 모습(색 · 크기).
+        twice: shown(g && g.querySelector(".ob-gs-twice")) ? { text: g.querySelector(".ob-gs-twice").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-twice")).color } : null,
+        fail: shown(g && g.querySelector(".ob-gs-fail")) ? { text: g.querySelector(".ob-gs-fail").textContent.trim(), color: getComputedStyle(g.querySelector(".ob-gs-fail")).color, size: getComputedStyle(g.querySelector(".ob-gs-fail")).fontSize, inFoot: !!g.querySelector(".aiacct-foot .ob-gs-fail") } : null,
+        stepSize: g && g.querySelector(".ob-gs-t") ? getComputedStyle(g.querySelector(".ob-gs-t")).fontSize : null,
+        connected: !!(it && it.querySelector(".ob-ai-ok")),
+        calls: br ? br.calls.map((c) => ({ ...c })) : null, cancels: br ? br.cancels : null, reopens: br ? br.reopens : null,
+        events: br ? [...br.events] : null,
+        starts: srv.starts.slice(), stage: stage(), toast: document.getElementById("toasts").textContent,
+      };
+    };
+    const gpt = () => item(/ChatGPT|Codex/);
+    const press = async (it, sel) => { const b = it && it.querySelector(sel); if (b) b.click(); await sleep(80); return !!b; };
+    const step = async (k, fn) => { try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
+
+    /* D1~D3 — 두 번 허용해서 끝까지 */
+    bridge(); srv.appLogin = true; srv.hlNeeded = true;
+    await mount();
+    await step("d1", async () => { await press(gpt(), ".ob-ai-go"); await sleep(150); return view(gpt()); });
+    await step("d2", async () => { answer({ ok: true }); await sleep(150); return view(gpt()); });
+    await step("d3", async () => {
+      srv.codex = true; answer({ ok: true });
+      for (let i = 0; i < 200; i++) { if (gpt() && gpt().querySelector(".ob-ai-ok")) break; await sleep(25); }
+      await sleep(200);
+      const at = view(gpt());
+      await sleep(1500);
+      return { ...at, later: stage() };
+    });
+
+    /* D4 — 실패(도구 없음) · [다시 시도] */
+    bridge(); await mount();
+    await step("d4", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      answer({ ok: false, reason: "no-tool", error: "Codex를 이 컴퓨터에서 찾지 못했습니다." });
+      await sleep(150);
+      const failed = view(gpt());
+      const retry = Array.from(gpt().querySelectorAll(".aiacct-foot .ob-linkbtn")).find((b) => /다시 시도/.test(b.textContent));
+      if (retry) retry.click();
+      await sleep(200);
+      return { failed, after: view(gpt()) };
+    });
+
+    /* D5 — 취소 */
+    bridge(); await mount();
+    await step("d5", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      answer({ ok: false, reason: "cancelled", cancelled: true, error: "취소했습니다." });
+      await sleep(150);
+      return view(gpt());
+    });
+
+    /* D6 — [코드로 로그인] */
+    bridge(); await mount();
+    await step("d6", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      const before = view(gpt());
+      await press(gpt(), ".aiacct-code-login");
+      await sleep(2600);
+      const after = view(gpt());
+      //  밀린 앞 로그인의 늦은 답(취소)은 칸을 바꾸지 않는다.
+      answer({ ok: false, reason: "cancelled", cancelled: true });
+      await sleep(150);
+      return { before, after, late: view(gpt()) };
+    });
+
+    /* D7 — 다리가 «넘겨받지 않음» */
+    bridge(); await mount();
+    await step("d7", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      answer({ ok: false, reason: "unsupported", error: "이 워크스페이스는 코드로 로그인해야 합니다." });
+      await sleep(2600);
+      return view(gpt());
+    });
+
+    /* D8 — 구 서버(appLogin 없음) · 구 앱(aiLogin 없음) */
+    bridge(); srv.appLogin = false; await mount();
+    await step("d8a", async () => { await press(gpt(), ".ob-ai-go"); await sleep(2600); return view(gpt()); });
+    bridge({ withAiLogin: false }); srv.appLogin = true; await mount();
+    await step("d8b", async () => { await press(gpt(), ".ob-ai-go"); await sleep(2600); return view(gpt()); });
+    //  브라우저(다리 자체가 없다).
+    br = null; delete window.livelyDesktop; await mount();
+    await step("d8c", async () => { await press(gpt(), ".ob-ai-go"); await sleep(2600); return view(gpt()); });
+
+    /* D9 — Claude 는 앱 안에서도 종전 길 */
+    bridge(); srv.appLogin = true; await mount();
+    await step("d9", async () => { const it = item(/Claude/); await press(it, ".ob-ai-go"); await sleep(300); return view(it); });
+
+    /* T1 (#6065) — 안내는 한 번에 하나: ChatGPT 를 연 채로 Claude 를 열면 ChatGPT 안내는 숨고(걷지 않는다) «진행 중» · 그 칸을 누르면 다시 편다 */
+    bridge(); srv.appLogin = true; await mount();
+    await step("t1", async () => {
+      const vis = () => ({ gpt: shown(gpt().querySelector(".aiacct-login")), claude: shown(item(/Claude/).querySelector(".aiacct-login")),
+        open: Array.from(document.querySelectorAll(".ob-ai-item.ob-ai-open .ob-oc-t")).map((x) => x.textContent.trim()),
+        busy: Array.from(document.querySelectorAll(".ob-ai-busy")).map((x) => x.closest(".ob-ai-item").querySelector(".ob-oc-t").textContent.trim()) });
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      const a = vis();
+      await press(item(/Claude/), ".ob-ai-go"); await sleep(300);
+      const b = { ...vis(), kept: !!gpt().querySelector(".aiacct-login"), calls: br.calls.length };
+      gpt().querySelector(".ob-ai-card").click(); await sleep(80);
+      const c = vis();
+      return { a, b, c };
+    });
+
+    /* D10 — 진행 알림 · [브라우저 다시 열기] */
+    bridge(); await mount();
+    await step("d10", async () => {
+      //  Windows 에서 — 설치 중 확인 창(UAC)이 뜬다는 말이 막대 아래에 선다.
+      const ua = Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgent");
+      Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      delete navigator.userAgent; void ua;
+      const start = view(gpt());
+      if (br.progress) br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" });
+      if (br.progress) br.progress({ step: "log", text: "npm WARN deprecated foo@1.0.0" });
+      if (br.progress) br.progress({ step: "notice", text: "PATH 에 추가했습니다" });
+      await sleep(60);
+      const installing = view(gpt());
+      if (br.progress) br.progress({ step: "install:codex", text: "Codex 설치 — 완료" });
+      await sleep(60);
+      const installed = view(gpt());
+      if (br.progress) br.progress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." });
+      await sleep(60);
+      const opening = view(gpt());
+      await sleep(4300);
+      const waited = view(gpt());
+      await press(gpt(), ".ob-gs-reopen");
+      return { start, installing, installed, opening, waited, after: view(gpt()), subscribed: !!br.progress };
+    });
+
+    /* D11 — 자료 정리용이 필요 없는 서버 */
+    bridge(); srv.hlNeeded = false; await mount();
+    await step("d11", async () => { await press(gpt(), ".ob-ai-go"); await sleep(150); return view(gpt()); });
+
+    /* D12 — 밀린 앞 로그인의 늦은 답 */
+    bridge(); srv.hlNeeded = true; await mount();
+    await step("d12", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      const retry = Array.from(gpt().querySelectorAll(".aiacct-foot .ob-linkbtn")).find((b) => /다시 시도/.test(b.textContent));
+      if (retry) retry.click();
+      await sleep(200);
+      const second = view(gpt());
+      answer({ ok: false, reason: "failed", error: "늦게 온 앞 로그인의 사유" });   // 첫 호출의 답
+      await sleep(150);
+      return { second, late: view(gpt()) };
+    });
+
+    document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
+  }
+
+  const page = `<!doctype html><html data-theme="light"><meta charset="utf-8">
+${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
+<style>html,body{margin:0;height:100%}#root{height:100vh}</style><div id="toasts"></div><pre id="out" style="position:fixed;left:-9999px">PENDING</pre><div id="root"></div>
+<script type="text/plain" id="src">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
+<script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
+
+  const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "app-ai-login-", virtualTimeBudget: 180000, timeoutMs: 180000, args: ["--window-size=1400,900"], copy: CSS });
+  const res = readOut(dom);
+  assert.ok(res.text !== null, `결과를 못 받았다 — ${res.out}`);
+  const R = JSON.parse(res.text);
+  assert.ok(!R.fatal, `장면이 죽었다: ${R.fatal}`);
+  const ok = (k) => { assert.ok(R[k] && !R[k].threw, `${k} 단계가 죽었다: ${R[k] && R[k].threw}`); return R[k]; };
+  const GUILLEMET = /[«»]/;
+  const RED = "rgb(229, 72, 77)";   // --danger(#E5484D) — 밝은 테마에서 계산된 값
+  const HL = { harness: "codex", purpose: "headless" }, LG = { harness: "codex", purpose: "login" };
+
+  await t("D1 ★ 앱 + appLogin → [연결] → 3걸음 안내(설치 · 브라우저 로그인 1/2 · 허용) · 다리 {codex, headless} 1번 · 서버 로그인 시작 0번 · 코드 칸 없음", () => {
+    const d = ok("d1");
+    assert.deepEqual(d.calls, [HL], `★ 다리를 부르지 않았다(또는 순서가 다르다): ${JSON.stringify(d.calls)}`);
+    assert.deepEqual(d.starts, [], `★ 기기 코드 로그인을 시작했다: ${JSON.stringify(d.starts)}`);
+    //  #6065 원준 «윈도우 확인 창이 뜬 줄 몰랐다 · 브라우저 로그인 안내가 없다 · 로그인 창이 한 번 더 뜬다» — 지금 할 걸음을 끝까지 알린다.
+    assert.deepEqual(d.steps, ["이 컴퓨터에 설치", "브라우저에서 ChatGPT 로그인 (1/2)", "권한 허용"]);
+    assert.equal(d.code, null, "코드 칸이 보인다");
+    assert.equal(d.toCode, true, "[코드로 로그인] 이 없다");
+    assert.equal(d.twice && d.twice.text, "로그인을 두 번 해요. 첫 번째가 끝나면 로그인 창이 한 번 더 열려요.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
+    assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
+    assert.equal(d.stage, "ai"); assert.equal(d.connected, false);
+  });
+  await t("D2 ★ 첫 허용이 끝나면 다리 {codex, login} · 줄은 연결 전", () => {
+    const d = ok("d2");
+    assert.deepEqual(d.calls, [HL, LG]);
+    assert.deepEqual(d.starts, []);
+    assert.equal(d.connected, false, "둘째가 끝나기 전에 연결됨이 됐다");
+    assert.equal(d.stage, "ai", "★ 둘째 허용 전에 다음 단계로 넘어갔다");
+    assert.equal(d.panel, true);
+    assert.equal(d.twice && d.twice.text, "두 번째 로그인이에요. 같은 ChatGPT 계정으로 한 번 더 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
+    assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
+  });
+  await t("D3 ★ 둘째가 끝나면 줄이 연결됨 · 같은 페이지에 남고 AI 칸의 «먼저» 가 걷힌다", () => {
+    const d = ok("d3");
+    assert.equal(d.connected, true, `줄이 연결됨이 되지 않았다: ${d.text}`);
+    assert.deepEqual(d.calls, [HL, LG], "끝났는데 다리를 더 불렀다");
+    assert.deepEqual(d.starts, []);
+    assert.equal(d.later, "ai-ok", `연결했는데 AI 칸이 그대로 «먼저» 이거나 화면이 넘어갔다: ${d.later}`);
+  });
+  await t("D4 실패(도구 없음) → 칸 유지 · 사유가 보인다 · login 은 안 부름 · [다시 시도] 가 다시 부른다", () => {
+    const d = ok("d4");
+    assert.equal(d.failed.panel, true, "실패했는데 칸이 사라졌다");
+    assert.match(d.failed.fail ? d.failed.fail.text : "", /Codex를 이 컴퓨터에서 찾지 못했습니다/, `사유가 안 보인다: ${JSON.stringify(d.failed.fail)}`);
+    //  사유는 바닥줄의 작은 글씨가 아니다 — 걸음 제목과 같은 크기로, 걸음 아래에.
+    assert.equal(d.failed.fail.inFoot, false, "사유가 바닥줄에 있다");
+    assert.equal(d.failed.fail.size, d.failed.stepSize, `사유 글이 걸음 제목보다 작다: ${d.failed.fail.size} vs ${d.failed.stepSize}`);
+    assert.equal(d.failed.stepSize, "14px", "배선 — 걸음 제목 크기를 못 읽었다(스타일이 안 실렸다)");
+    assert.equal(d.failed.fail.color, RED);
+    assert.equal(d.failed.note, "", "같은 사유를 바닥줄에도 적는다");
+    assert.equal(d.failed.twice, null, "끝난 로그인에 허용 안내가 남았다");
+    assert.deepEqual(d.failed.calls, [HL], "실패했는데 브라우저를 한 번 더 연다");
+    assert.equal(d.failed.connected, false); assert.equal(d.failed.stage, "ai");
+    assert.equal(d.failed.reopen, false, "끝난 로그인에 [브라우저 다시 열기] 가 남았다");
+    assert.deepEqual(d.after.calls, [HL, HL], `[다시 시도] 가 다리를 다시 부르지 않았다: ${JSON.stringify(d.after.calls)}`);
+    assert.equal(d.after.note, "", "다시 시도했는데 앞 사유가 남았다");
+    assert.equal(d.after.fail, null, "다시 시도했는데 앞 사유가 남았다");
+    assert.deepEqual(d.after.starts, []);
+  });
+  await t("D5 취소 → 칸 유지 · «취소했어요.» 한 줄 · 알림 없음", () => {
+    const d = ok("d5");
+    assert.equal(d.fail, null, "취소를 오류로 말한다");
+    assert.equal(d.panel, true); assert.equal(d.note, "취소했어요.", `멈춘 칸에 아무 말이 없거나 오류로 말한다: ${d.note}`);
+    assert.equal(d.wait, null, "멈췄는데 기다리는 글이 남았다"); assert.equal(d.reopen, false);
+    assert.equal(d.toast, ""); assert.deepEqual(d.calls, [HL]);
+    assert.deepEqual(d.starts, [], "취소했는데 기기 코드 로그인으로 넘어갔다");
+  });
+  await t("D6 ★ [코드로 로그인] → 다리 취소 1번 · 서버 로그인 시작(codex) · 코드가 보인다", () => {
+    const d = ok("d6");
+    assert.deepEqual(d.before.starts, []);
+    assert.equal(d.after.cancels, 1, "도는 앱 로그인을 멈추지 않았다");
+    assert.deepEqual(d.after.starts, ["codex"], `서버 로그인을 시작하지 않았다: ${JSON.stringify(d.after.starts)}`);
+    assert.equal(d.after.code, "GTMY-691A5", "기기 코드가 안 보인다");
+    assert.deepEqual(d.after.calls, [HL], "코드로 옮긴 뒤에도 다리를 불렀다");
+    assert.deepEqual(d.after.steps, ["브라우저에서 로그인", "아래 코드 입력", "권한 허용"]);
+    assert.equal(d.late.code, "GTMY-691A5", "밀린 앞 로그인의 늦은 답이 칸을 바꿨다");
+    assert.deepEqual(d.late.starts, ["codex"]);
+  });
+  await t("D7 ★ 다리가 «넘겨받지 않음» → 스스로 서버 로그인으로", () => {
+    const d = ok("d7");
+    assert.deepEqual(d.starts, ["codex"], `종전 길로 옮기지 않았다: ${JSON.stringify(d.starts)}`);
+    assert.deepEqual(d.calls, [HL]);
+    assert.equal(d.code, "GTMY-691A5");
+  });
+  await t("D8 appLogin 이 없는 서버 · aiLogin 이 없는 앱 · 브라우저 → 종전 길(다리 0번)", () => {
+    const a = ok("d8a");
+    assert.deepEqual(a.starts, ["codex"]); assert.deepEqual(a.calls, [], "넘겨받지 않는 서버인데 다리를 불렀다");
+    const b = ok("d8b");
+    assert.deepEqual(b.starts, ["codex"]); assert.deepEqual(b.calls, []);
+    const c = ok("d8c");
+    assert.deepEqual(c.starts, ["codex"]); assert.equal(c.code, "GTMY-691A5");
+  });
+  await t("T1 ★ 안내는 한 번에 하나 — 다른 AI 를 열면 앞 안내는 숨고 «진행 중» · 그 칸을 누르면 다시 편다 · 앞 로그인은 그대로", () => {
+    const d = ok("t1");
+    assert.deepEqual(d.a, { gpt: true, claude: false, open: ["ChatGPT"], busy: [] });
+    assert.deepEqual({ gpt: d.b.gpt, claude: d.b.claude, open: d.b.open, busy: d.b.busy }, { gpt: false, claude: true, open: ["Claude"], busy: ["ChatGPT"] });
+    assert.equal(d.b.kept, true, "다른 AI 를 열었더니 앞 로그인을 걷었다"); assert.equal(d.b.calls, 1, "앞 로그인을 다시 불렀다");
+    assert.deepEqual(d.c, { gpt: true, claude: false, open: ["ChatGPT"], busy: ["Claude"] });
+  });
+  await t("D9 Claude 는 앱 안에서도 종전 길", () => {
+    const d = ok("d9");
+    assert.deepEqual(d.starts, ["claude"]); assert.deepEqual(d.calls, []);
+  });
+  await t("D10 진행 알림 — 설치는 막대 하나(설치 글 없음) · 브라우저를 띄운 뒤 잠깐 지나면 [브라우저 다시 열기] → 다리 다시 열기 1번", () => {
+    const d = ok("d10");
+    assert.equal(d.start.reopen, false, "브라우저를 띄우기도 전에 다시 열기를 준다");
+    //  #6065 — 설치 도구의 글(걸음 이름 · 글줄 · 알림)은 화면에 나오지 않는다. «설치하는 중» 막대 하나가 걸음이 끝날 때마다 찬다.
+    assert.equal(d.installing.wait, null, `설치 글이 보인다: ${d.installing.wait}`);
+    assert.ok(d.installing.inst && d.installing.inst.t === "설치하는 중", JSON.stringify(d.installing.inst));
+    assert.ok(!/npm|PATH|Codex 설치/.test(d.installing.text), d.installing.text);
+    assert.ok(parseInt(d.installed.inst.w) > parseInt(d.installing.inst.w), `막대가 차지 않는다: ${d.installing.inst.w} → ${d.installed.inst.w}`);
+    assert.equal(d.opening.inst, null, "브라우저를 띄웠는데 설치 막대가 남았다");
+    assert.equal(d.installing.reopen, false);
+    assert.equal(d.opening.reopen, false, "띄우자마자 다시 열기를 준다");
+    assert.equal(d.waited.reopen, true, "잠깐 지나도 다시 열 길이 없다");
+    assert.equal(d.after.reopens, 1);
+    assert.equal(d.subscribed, true);
+    //  #6065 — 지금 할 걸음: 설치 중엔 1번, 브라우저가 뜨면 1번 체크 · 2 · 3번. Windows 면 확인 창 안내가 설치 막대와 함께.
+    assert.deepEqual(d.installing.states, ["on", "", ""]);
+    assert.deepEqual(d.opening.states, ["done", "on", "on"]);
+    assert.equal(d.installing.win, "Windows 확인 창이 뜨면 [예]를 눌러 주세요. 안 보이면 작업 표시줄에서 찾아 주세요.");
+    assert.equal(d.opening.win, null, "설치가 끝났는데 확인 창 안내가 남았다");
+    assert.match(d.waited.text, /열린 브라우저에서 ChatGPT 계정으로 로그인해 주세요/, d.waited.text);
+  });
+  await t("D11 자료 정리용이 필요 없는 서버 → 다리 {codex, login} 1번 · «두 번» 말 없음", () => {
+    const d = ok("d11");
+    assert.deepEqual(d.calls, [LG]);
+    assert.doesNotMatch(d.text, /두 번|한 번 더/);
+  });
+  await t("D12 ★ 밀린 앞 로그인의 늦은 답은 칸에 칠하지 않는다", () => {
+    const d = ok("d12");
+    assert.deepEqual(d.second.calls, [HL, HL], "배선 — [다시 시도] 가 다시 부르지 않았다");
+    assert.equal(d.late.note, "", `앞 로그인의 사유가 새 로그인 칸에 보인다: ${d.late.note}`);
+    assert.equal(d.late.fail, null, `앞 로그인의 사유가 새 로그인 칸에 보인다: ${JSON.stringify(d.late.fail)}`);
+    assert.equal(d.late.panel, true);
+    assert.deepEqual(d.late.calls, [HL, HL], "늦은 답에 다리를 더 불렀다");
+  });
+  await t("D14 도는 중의 [다시 시도] 는 취소를 먼저 보내고 새 로그인을 부른다", () => {
+    const d = ok("d12");
+    assert.deepEqual(d.second.events, ["aiLogin", "cancel", "aiLogin"], `순서: ${JSON.stringify(d.second.events)}`);
+    assert.equal(d.second.cancels, 1);
+  });
+  await t("화면 오류 없음", () => { assert.deepEqual(R.errors, []); });
+}
+
+console.log(`\napp-ai-login: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

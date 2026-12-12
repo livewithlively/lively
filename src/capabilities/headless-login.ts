@@ -19,7 +19,11 @@ export interface HeadlessLoginDeps {
   paste: (u: LivelyUser, h: HeadlessLoginHarness, code: string) => Promise<unknown>;
   cancel: (u: LivelyUser, h: HeadlessLoginHarness) => Promise<unknown>;
   /** 저장된 자격이 있나(+ 연결 뒤 실패) — [내 AI 계정] 행과 같은 판정. */
-  status: (u: LivelyUser) => Promise<{ harnesses: Array<{ key: string; connected: boolean; failure?: unknown }>; needed?: boolean }>;
+  status: (u: LivelyUser) => Promise<{
+    harnesses: Array<{ key: string; connected: boolean; failure?: unknown; needed?: boolean; need_reason?: string }>;
+    runner?: { member?: string | null; name?: string | null } | null;
+    needed?: boolean;
+  }>;
   sleep: (ms: number) => Promise<void>;
 }
 
@@ -59,7 +63,10 @@ function harnessOf(v: unknown): HeadlessLoginHarness {
 }
 
 /** 한 장 — 저장됐나 · 걸려 있나 · 승인 주소 · (codex) 화면에 칠 코드 · 다음 걸음. 비밀은 싣지 않는다(서비스 상태에도 없다). */
-export function seatView(h: HeadlessLoginHarness, st: Record<string, unknown> | null, saved: { connected: boolean; failure?: unknown } | null): Record<string, unknown> {
+export function seatView(
+  h: HeadlessLoginHarness, st: Record<string, unknown> | null,
+  saved: { connected: boolean; failure?: unknown; needed?: boolean; need_reason?: string; runner_name?: string | null } | null,
+): Record<string, unknown> {
   const step = st ? String(st.step ?? "") : "";
   const storedNow = !!st?.stored || step === "done";
   const stored = storedNow || !!saved?.connected;
@@ -69,7 +76,16 @@ export function seatView(h: HeadlessLoginHarness, st: Record<string, unknown> | 
   const needsPaste = pending && st?.needsPaste === true;
   const error = !storedNow && step === "failed" && typeof st?.error === "string" ? st.error : undefined;
   const failure = saved?.failure ?? null;
-  const next = stored && !pending && !failure ? "승인이 끝나 있습니다 — 사람에게 한 줄로 알리고 끝냅니다."
+  //  (#5999) 이 사람의 승인이 쓰이지 않으면 묻지 않는다 — 자료 정리는 워크스페이스 실행 계정으로 돈다.
+  const notNeeded = !stored && !pending && saved?.needed === false;
+  const who = saved?.runner_name ? `(${saved.runner_name})` : "";
+  const next = notNeeded && saved?.need_reason === "session_login"
+      ? "이 사람의 승인은 필요 없습니다 — 자료 정리는 이 사람의 Claude 로그인으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다)."
+    : notNeeded && saved?.need_reason === "runner_covers"
+      ? `이 사람의 승인은 필요 없습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 돕니다. 그렇게 한 줄로 알리고 끝냅니다(start 하지 않습니다).`
+    : notNeeded
+      ? `이 사람의 승인으로는 풀리지 않습니다 — 자료 정리는 워크스페이스 실행 계정${who}으로 도는데 그 계정의 승인이 없거나 실패하고 있습니다. 그 사람(또는 관리자)에게 [내 설정 ▸ AI 계정]에서 승인하라고 전하게 하고 끝냅니다(start 하지 않습니다).`
+    : stored && !pending && !failure ? "승인이 끝나 있습니다 — 사람에게 한 줄로 알리고 끝냅니다."
     : stored && failure ? "저장된 승인이 실패하고 있습니다 — action:start, restart:true 로 다시 받습니다."
     : needsPaste ? "승인 화면 끝의 인증 코드를 action:paste 로 넣습니다(대화에 쓰지 않습니다)."
     : url && code ? "url 을 열고, 로그인 뒤 화면의 코드 칸에 code 를 넣고 승인합니다. 끝나면 action:state 로 확인합니다."
@@ -80,6 +96,7 @@ export function seatView(h: HeadlessLoginHarness, st: Record<string, unknown> | 
     harness: h, label: HEADLESS_LABEL[h], stored, pending, step: storedNow ? "done" : step || null,
     ...(url ? { url } : {}), ...(code ? { code } : {}), ...(needsPaste ? { needs_paste: true } : {}),
     ...(error ? { error } : {}), ...(failure ? { failure } : {}),
+    ...(saved && typeof saved.needed === "boolean" ? { needed: saved.needed, need_reason: saved.need_reason ?? null } : {}),
     ...(typeof st?.runner === "string" ? { runner: st.runner } : {}),
     next,
   };
@@ -106,7 +123,8 @@ export function makeHeadlessLoginCapability(deps: HeadlessLoginDeps = REAL_DEPS)
     title: "자료 정리 승인(사람이 없을 때 도는 AI 작업)",
     description:
       "사람이 자리에 없을 때 자료 정리를 하는 AI 의 승인(Claude · ChatGPT)을 이 사람 대신 받는다 — [내 AI 계정]의 «사람 없이 도는 작업» 연결과 같은 일. " +
-      "state: 저장됐나(stored) · 걸려 있나(pending) · 승인 주소(url). start: 승인 주소를 받는다(몇 초 기다려 url 과 함께 돌아온다). " +
+      "state: 저장됐나(stored) · 걸려 있나(pending) · 승인 주소(url) · 이 사람의 승인이 필요한가(needed — false 면 자료 정리가 워크스페이스 실행 계정으로 돌아 묻지 않는다 · need_reason). " +
+      "start: 승인 주소를 받는다(몇 초 기다려 url 과 함께 돌아온다). " +
       "paste: claude 승인 결과 화면의 인증 코드를 넣는다 — 코드는 결과에 되돌아오지 않는다. 순서는 liv-connect 스킬의 «자료 정리 승인».",
     scope: null,
     input: INPUT,
@@ -117,13 +135,15 @@ export function makeHeadlessLoginCapability(deps: HeadlessLoginDeps = REAL_DEPS)
       const savedOf = async () => {
         const s = await deps.status(user).catch(() => null);
         const row = s?.harnesses.find((r) => r.key === h) ?? null;
-        return row ? { connected: !!row.connected, failure: row.failure ?? null } : null;
+        return row ? { connected: !!row.connected, failure: row.failure ?? null, needed: row.needed, need_reason: row.need_reason, runner_name: s?.runner?.name ?? s?.runner?.member ?? null } : null;
       };
       switch (input?.action) {
         case "state": {
           const saved = await savedOf();
           //  저장돼 있고 실패도 없으면 걸린 시도를 읽지 않는다 — 읽기만 해도 자리(로그인 컨테이너)를 깨우는 배포가 있다.
           if (saved?.connected && !saved.failure) return seatView(h, null, saved);
+          //  (#5999) 이 사람의 승인이 쓰이지 않으면 걸린 시도도 읽지 않는다(자리를 깨우지 않는다) — 필요 없다고만 말한다.
+          if (saved && saved.needed === false) return seatView(h, null, saved);   // needed 는 못 읽었으면 true(«모름 → 묻는다»)
           return seatView(h, await deps.state(user, h), saved);
         }
         case "start": {

@@ -27,7 +27,7 @@
 //  ⚠ 볼 수 있는 구성원·단위 이름은 «누가 어떤 비공개 대화에 있나» 라 사생활이다 — db/firewall DENIED_TABLES 에 올려 두었다
 //   (member_channel_meta 와 같은 급). 조회는 전용 표면(collect_units)이 볼 수 있는 구성원 기준으로 거른다.
 import type { Pool } from "pg";
-import { ensureCheck } from "../../org/schema/ddl-util.js";
+import { ensureCheck, redefineCheck } from "../../org/schema/ddl-util.js";
 
 export async function initV6CollectUnit(pool: Pool): Promise<void> {
   await pool.query(`
@@ -85,6 +85,28 @@ export async function initV6CollectUnit(pool: Pool): Promise<void> {
     })}
     CREATE INDEX IF NOT EXISTS collect_unit_member_member_idx ON collect_unit_member(member_id);
     ALTER TABLE collect_unit_member ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+    -- (#5999) 볼 수 있는 사람과 AI 계정 후보를 가른다. ai=true 는 그 사람의 AI 계정(Claude 커넥터)으로 모을 수 있는 후보,
+    --  false 는 그 사람의 토큰 수집기가 이 단위를 읽어 «볼 수 있다» 만 확인된 사람이다(자료는 열리고, AI 계정 후보 줄에는 안 선다).
+    ALTER TABLE collect_unit_member ADD COLUMN IF NOT EXISTS ai BOOLEAN NOT NULL DEFAULT true;
+    ${redefineCheck("collect_unit_member", "collect_unit_member_via_chk", "via IN ('listing','split','migrate','collector')")}
+  `);
+
+  //  (#5999) 인증 후보 줄 — 이 단위를 읽을 수 있는 수집기. 수집기 하나가 인증 하나(조직 토큰 · 구성원 토큰 · 구성원 MCP 토큰)라
+  //   이 표가 «단위 × 인증» 이다. 단위마다 켜져 있고 끊기지 않은 첫 수집기(priority 작은 쪽)가 모은다 — unit-plan.planUnit.
+  //   · verified_at — 그 수집기의 토큰으로 이 단위를 실제로 봤다(목록 조회 · 읽은 글).
+  //   수집기의 읽은 위치(connector_state)는 수집기마다 하나라, 담당이 바뀐 단위는 «마지막으로 읽은 쪽»(collect_unit.read_by)이
+  //   지금 수집기가 아니면 새로 맡은 단위로 보고 그 단위만 단위의 읽은 위치부터 따로 한 번 읽는다(connectors/unit-scope.ts).
+  //   «어느 구성원의 토큰이 어떤 비공개 그릇을 보나» 가 드러나므로 collect_unit_member 와 같이 열람 금지 표다(db/firewall).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS collect_unit_reader(
+      unit_id INT NOT NULL REFERENCES collect_unit(id) ON DELETE CASCADE,
+      collector_id BIGINT NOT NULL REFERENCES org_collector(id) ON DELETE CASCADE,
+      priority INT NOT NULL DEFAULT 100,
+      added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      verified_at TIMESTAMPTZ,
+      PRIMARY KEY (unit_id, collector_id));
+    CREATE INDEX IF NOT EXISTS collect_unit_reader_collector_idx ON collect_unit_reader(collector_id);
   `);
 
   await pool.query(`

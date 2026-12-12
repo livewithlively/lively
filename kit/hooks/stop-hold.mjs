@@ -9,20 +9,28 @@
 //   AI 는 실제로 이어 간다).
 //  자격·주소·세션은 work-flag 의 보고와 같은 규칙이다(라이블리가 띄운 box 세션에서만 · 토큰은 세션 파일 → env → ~/.lively/token).
 //  ⚠ 토큰은 argv·로그·출력에 싣지 않는다. 실패는 조용히 false(fail-open — 알림이 한 번 일찍 뜰 뿐 턴은 막히지 않는다). 1.2초에 끊는다.
+//  #6123 — 사람 세션 안에서 AI 가 띄운 **안쪽 실행**(`claude -p` · `codex exec`)의 턴은 박스의 턴이 아니다. 그 턴을 막았다고 박스를
+//   «이어 간다(busy)» 로 묶으면, 바깥 AI 가 이미 턴을 마쳤어도 화면엔 돌고 있다고 뜨고 그 끝 알림이 버려진다 — 그래서 보내지 않는다
+//   (판정은 nested-run.mjs 한 자리 · 부르는 쪽이 이미 쟀으면 nested 로 넘기고, 아니면 여기서 input·env 로 잰다).
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { sessionTokenFromFile } from "./harness-registry.mjs";
+import { sessionTokenFromFile, resolveHarness } from "./harness-registry.mjs";
+import { nestedRun } from "./nested-run.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 
 const BOX_RE = /^box-[A-Za-z0-9._-]{1,120}$/;
 
-/** 이 Stop 을 막았으니 AI 가 이어 간다고 알린다. 보냈으면 true. */
-export async function reportStopHold({ env = process.env, home = homedir(), fetchImpl = null, timeoutMs = 1200 } = {}) {
+/**
+ * 이 Stop 을 막았으니 AI 가 이어 간다고 알린다. 보냈으면 true.
+ *  nested — 부르는 쪽이 이미 잰 «안쪽 실행인가»(run-custom). 없으면 input(훅 페이로드 — codex 대화 파일)·env 로 여기서 잰다.
+ */
+export async function reportStopHold({ env = process.env, home = homedir(), fetchImpl = null, timeoutMs = 1200, nested, input = null, harnessId } = {}) {
   try {
     const boxId = String(env.LIVELY_SESSION_ID || "").trim();
     if (!BOX_RE.test(boxId)) return false;
+    if (nested ?? nestedRun({ harnessId: harnessId || resolveHarness([], env), payload: input, env })) return false;   // #6123 머리말
     const readCfg = (rel) => { try { return readFileSync(join(home, ".lively", rel), "utf8").trim(); } catch { return ""; } };
     const token = sessionTokenFromFile("hook", home, (p) => readFileSync(p, "utf8"), env) || String(env.LIVELY_TOKEN || "").trim() || readCfg("token");
     if (!token) return false;

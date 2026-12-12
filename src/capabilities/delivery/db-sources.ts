@@ -9,9 +9,11 @@ import {
   getRuntimeConfig, listDbSources, getDbSource, upsertDbSource, removeDbSource, upsertTablePolicy, removeTablePolicy, upsertColumnMask,
   removeColumnMask, type DbSourceInput, type DbSourceRow
 } from "../../org/store.js";
-import { hostOfUrl, isHostBlocked, isSecretRefAllowed, inspectConnString, inspectMysqlUrl } from "../../db/source-guard.js";
-import { parseSecretRef, SECRET_REF_FORMS, SECRET_REF_MAX } from "../../db/secret-ref.js";
+import { hostOfUrl, isHostBlocked, secretRefVerdict, inspectConnString, inspectMysqlUrl, sourceHostOf } from "../../db/source-guard.js";
+import { parseSecretRef, livelyRefOf, SECRET_REF_FORMS, SECRET_REF_MAX } from "../../db/secret-ref.js";
 import { forgetDbSecret } from "../../db/secret-store.js";
+import { listDbSourcePasswordNames, deleteDbSourcePassword, dbSourceVaultReady } from "../../db/source-password.js";
+import { logger } from "../../log.js";
 import { invalidatePool } from "../../db/pool.js";
 import { listTableNames, listColumnsMeta } from "../../db/catalog.js";
 import { refreshSources, listSourceConfigs } from "../../db/sources.js";
@@ -30,6 +32,24 @@ export const maskDbSource = (s: DbSourceRow): Record<string, unknown> => ({
   note: s.note, enabled: s.enabled, table_default: s.table_default, sort: s.sort, version: s.version, updated_at: s.updated_at, updated_by: s.updated_by,
 });
 
+/**
+ * 비밀번호가 라이블리 금고에 들어 있는 소스 이름들(#5999 — 값 아님). 못 읽으면 null(«모른다») — 목록 화면이 이것 때문에 통째로 죽지 않게.
+ *  등록되지 않은 이름이 섞여 있을 수 있다(소스 행만 다른 길로 지워진 경우) — 그런 이름은 vaultPasswordsWithoutSource 로 따로 낸다.
+ */
+async function vaultPasswordNames(): Promise<Set<string> | null> {
+  try { return new Set(await listDbSourcePasswordNames()); }
+  catch (e) { logger.warn({ err: (e as Error)?.message }, "DB 소스 금고 칸 목록을 읽지 못했다 — password_in_vault 를 null 로 낸다"); return null; }
+}
+
+/**
+ * 소스 목록 응답 — maskDbSource 에 password_in_vault 를 더한다: 그 소스의 비밀번호가 라이블리 금고에 들어 있나(true · false · null = 모름).
+ *  auth_ref 가 lively:<이름> 이 아니어도 칸이 있으면 true 다(금고에는 있는데 쓰지 않는 중) — «받았나» 와 «쓰나» 는 auth_ref 와 함께 읽는다.
+ */
+export async function maskDbSourcesWithVault(rows: DbSourceRow[], names?: Set<string> | null): Promise<Array<Record<string, unknown>>> {
+  const inVault = names === undefined ? await vaultPasswordNames() : names;
+  return rows.map((s) => ({ ...maskDbSource(s), password_in_vault: inVault ? inVault.has(s.name) : null }));
+}
+
 // env(.env)로만 정의된 DB 소스 — 관리탭이 DB 등록분과 나란히 보여주는 '코드/환경 출처' 목록. 접속문자열은 host 만.
 export async function envSourcesPayload(dbNames: Set<string>): Promise<Array<{ name: string; host: string | null; rls: unknown }>> {
   await refreshSources();
@@ -47,21 +67,31 @@ export const dbSourcesCapabilities: Capability[] = [
   // db_query/db_schema 가 읽는 외부 운영 DB. 시크릿 미저장: url=비번 없는 접속문자열, 인증은 auth_mode+auth_ref(참조).
   restOnly("org_db_sources", "DB 데이터소스 목록",
     "관리탭 [DB 데이터소스] — 등록된 DB 소스 목록. 접속 url(비번 가능)은 host 만, auth_ref 는 참조(이름)만 노출. " +
-    "allowedSecretRefs=auth_ref 가 가리킬 수 있는 비밀번호 참조 허용 목록(환경변수 이름 · gcp-sm: · aws-sm: — 값 아님). " +
+    "allowedSecretRefs=auth_ref 가 가리킬 수 있는 비밀번호 참조 허용 목록(환경변수 이름 · gcp-sm: · aws-sm: — 값 아님. lively:<소스 이름> 은 이 목록 없이 쓴다). " +
+    "소스마다 password_in_vault = 그 소스의 비밀번호가 라이블리 금고에 들어 있나(true · false · null=모름 — 값은 어디에도 없다). auth_ref 가 lively:<이름> 인 소스는 이것이 true 여야 접속된다. " +
+    "vaultReady = 금고가 켜져 있나(꺼져 있으면 lively: 참조를 쓸 수 없다). vaultPasswordsWithoutSource = 비밀번호는 받았는데 아직 등록되지 않은 소스 이름들(다음에 org_db_source_upsert 로 등록 — 잘못 받은 이름이면 org_db_source_remove 로 지운다). " +
     "envSources = .env 로만 정의된 소스(#1169 — DB 등록분과 나란히 봐야 '어느 소스가 어디서 왔나'가 보인다. host 만).",
     [{ method: "GET", paths: ["/api/ui/org/db-sources"], parse: () => ({}) }],
     async (_input: Record<string, unknown>, user: LivelyUser) => {
       const all = await listDbSources();
       const cfg = await getRuntimeConfig();
+      const inVault = await vaultPasswordNames();
+      const registered = new Set(all.map((s) => s.name));
       return {
-        sources: all.map(maskDbSource), allowedSecretRefs: cfg.allowed_db_secret_refs,
-        envSources: await envSourcesPayload(new Set(all.map((s) => s.name))), meaning: MEANING["db-source"],
+        sources: await maskDbSourcesWithVault(all, inVault), allowedSecretRefs: cfg.allowed_db_secret_refs,
+        vaultReady: dbSourceVaultReady(),
+        vaultPasswordsWithoutSource: inVault ? [...inVault].filter((n) => !registered.has(n)).sort() : [],
+        envSources: await envSourcesPayload(registered), meaning: MEANING["db-source"],
       };
     }),
   restOnly("org_db_source_upsert", "DB 데이터소스 추가·수정",
     "db_query 가 읽을 외부 데이터소스를 저장한다(admin). url 은 비번 없는 접속문자열, 인증은 auth_mode + auth_ref(참조 — 시크릿 값 금지). 1차 password 만. " +
     "auth_ref 는 게이트웨이 환경변수 이름이거나 시크릿 저장소 참조다 — gcp-sm:<프로젝트>/<시크릿>[#버전](GCP Secret Manager, 게이트웨이 VM 의 서비스 계정으로 읽는다) · " +
     "aws-sm:<리전>/<시크릿 이름>[#버전] 또는 aws-sm:<시크릿 ARN>(AWS Secrets Manager, 게이트웨이의 AWS 기본 자격으로 읽는다). " +
+    "게이트웨이 환경변수도 클라우드 시크릿도 만질 수 없으면(우리가 운영하는 워크스페이스) lively:<소스 이름> 을 쓴다 — 비밀번호를 라이블리 금고의 그 소스 전용 칸에 둔다. " +
+    "값은 session_ask_secret { db_source: \"<소스 이름>\" } 로 사람이 안전 입력칸에 넣고(AI 는 값을 보지 못한다). **순서는 등록 먼저**다 — 여기서 auth_ref: \"lively:<소스 이름>\" 으로 등록한 뒤 비밀번호를 요청한다(카드가 접속 호스트를 사람에게 보여 준다). " +
+    "이미 비밀번호가 든 소스의 접속 호스트를 바꾸면 금고의 값이 비워지고 응답에 password_cleared:true 가 온다 — 다시 요청해야 한다. " +
+    "lively: 의 이름은 **그 소스 자신의 name 과 같아야** 하고(다르면 400), allowed_db_secret_refs 에 적지 않아도 된다. 응답의 source.password_in_vault 가 false 면 아직 비밀번호를 받지 않은 것이다. " +
     "저장소 참조는 재시작 없이 저장 즉시 반영되고, 값을 5분 기억하며, 교체로 인증이 실패하면 다시 읽어 한 번 더 붙는다. " +
     "시크릿 값이 {\"username\":…,\"password\":…} JSON 이면 password 를 쓰고, url 에 사용자 이름이 없을 때만 username 을 쓴다. 저장 즉시 반영(연결 풀 재생성).",
     [{ method: "POST", paths: ["/api/ui/org/db-source"], parse: (req) => req.body ?? {} }],
@@ -106,7 +136,8 @@ export const dbSourcesCapabilities: Capability[] = [
           if (await isHostBlocked(host, cfg.allowed_db_hosts)) throw new HttpError(400, `차단된 host(사설/메타데이터 IP): ${host} — 외부 DB host 만 허용됩니다(사설/localhost 는 런타임설정 allowed_db_hosts 에 먼저 등록하세요)`);
         }
       }
-      // auth_ref — 참조 꼴(환경변수 이름 · gcp-sm: · aws-sm:, #1764 secret-ref.ts) + 화이트리스트(인프라 시크릿 차단).
+      // auth_ref — 참조 꼴(환경변수 이름 · gcp-sm: · aws-sm:, #1764 secret-ref.ts · lively:<소스 이름>, #5999) + 화이트리스트(인프라 시크릿 차단).
+      //  lively: 는 화이트리스트 대신 «이름이 이 소스의 이름» 으로 판정한다(source-guard.secretRefVerdict — 접속 때도 같은 판정).
       //  어느 꼴도 아닌 값(실수로 붙여 넣은 비밀번호일 수 있다)은 오류 문장에 되싣지 않는다 — 응답 · 로그에 남지 않게.
       let authRef: string | null | undefined;
       if (input.auth_ref !== undefined) {
@@ -115,8 +146,17 @@ export const dbSourcesCapabilities: Capability[] = [
           authRef = str(input.auth_ref, "auth_ref", SECRET_REF_MAX).trim();
           const pr = parseSecretRef(authRef);
           if (!pr.ok) throw new HttpError(400, `auth_ref — ${pr.error}`);
-          if (!isSecretRefAllowed(authRef, cfg.allowed_db_secret_refs)) {
+          const verdict = secretRefVerdict(name, authRef, cfg.allowed_db_secret_refs);
+          if (!verdict.ok && verdict.reason === "name-mismatch") {
+            throw new HttpError(400, `auth_ref '${authRef}' 는 다른 소스의 금고 칸을 가리킵니다 — 소스 '${name}' 은 ${livelyRefOf(name)} 만 쓸 수 있습니다`);
+          }
+          if (!verdict.ok && verdict.reason === "bad-ref") throw new HttpError(400, "auth_ref — lively:<소스 이름> 꼴이어야 합니다");
+          if (!verdict.ok) {
             throw new HttpError(400, `auth_ref '${authRef}' 는 허용목록(allowed_db_secret_refs)에 없습니다 — 런타임 설정에 먼저 추가하세요`);
+          }
+          // 금고가 꺼진 배포에서는 lively: 를 받지 않는다 — 받아 두면 접속할 때마다 실패하는 소스가 «등록됨» 으로 보인다.
+          if (verdict.vault && !dbSourceVaultReady()) {
+            throw new HttpError(400, "이 게이트웨이는 금고가 꺼져 있어(암호화 키 CONNECTOR_SECRET_KEY 미설정) lively: 참조를 쓸 수 없습니다 — 운영자에게 알리거나 다른 참조 꼴을 쓰세요");
           }
         }
       }
@@ -148,19 +188,34 @@ export const dbSourcesCapabilities: Capability[] = [
         table_default: tableDefault,
         sort: input.sort === undefined ? undefined : Number(input.sort) || 0,
       };
+      //  ★ (#5999) 금고의 비밀번호는 **사람이 카드에서 본 접속 호스트**에 묶여 있다 — 그 호스트가 바뀌면(또는 그 이름의 소스가 새로 생기면)
+      //   금고의 값을 비운다. 안 비우면 관리 권한의 AI 가 주소만 바꿔 저장된 비밀번호를 다른 곳으로 보낼 수 있다. 사람은 새 주소를 카드에서
+      //   보고 다시 넣는다(주소 오타를 고칠 때도 다시 넣어야 한다 — 그 비용을 받아들인 결정이다).
+      //   (새지 않게 막는 것 자체는 값에 묶인 호스트다 — secret-store.assertBoundHost. 여기서 비우는 것은 «받았나» 표시와 금고를 사실에 맞추는 정리다.)
+      const oldHost = existing ? sourceHostOf(existing.driver, existing.url) : null;
+      const newHost = url === undefined ? oldHost : sourceHostOf(driver, url);
+      let passwordCleared = false;
+      if (!existing || oldHost !== newHost) {
+        passwordCleared = await deleteDbSourcePassword(name).catch((e) => {
+          //  못 지웠으면 저장하지 않는다 — 옛 비밀번호가 새 주소로 실려 가는 것보다 등록이 실패하는 쪽이 낫다.
+          throw new HttpError(503, `금고의 옛 비밀번호를 비우지 못해 저장하지 않았습니다 — 잠시 뒤 다시 시도하세요(${(e as Error)?.name ?? "오류"})`);
+        });
+        if (passwordCleared) forgetDbSecret(livelyRefOf(name));
+      }
       const src = await upsertDbSource(payload, actorOf(user), "web");
       // 다시 저장하면 기억한 시크릿 값도 버린다 — 시크릿을 바꾸고 «저장» 을 누르면 다음 접속이 새로 읽는다(#1764).
       forgetDbSecret(existing?.auth_ref);
       forgetDbSecret(src.auth_ref);
       invalidatePool(name);
       await refreshSources(true); // 무재시작 반영
-      return { source: maskDbSource(src) };
+      //  password_cleared — 접속 주소가 바뀌어(또는 새 소스라) 금고의 옛 비밀번호를 비웠다. 다시 받아야 한다(session_ask_secret { db_source }).
+      return { source: (await maskDbSourcesWithVault([src]))[0], ...(passwordCleared ? { password_cleared: true } : {}) };
     }, {
       name: z.string().describe("소스 이름(슬러그) — db_query 가 이 이름으로 참조"),
       driver: z.enum(["postgres", "mysql"]).optional().describe("미전송 시 기존 소스 값 유지(수정 때 mysql 이 postgres 로 뒤집히지 않게, #715). 신규 기본 postgres"),
       url: z.string().nullable().optional().describe("**비번 없는** 접속문자열. 인라인 비번(?password=)·hostaddr 금지, 외부 host 만(사설/메타데이터 IP 차단)"),
       auth_mode: z.enum(["password", "iam", "mtls", "vault"]).optional().describe("기본 password — 현재 password 만 지원(iam/mtls/vault 는 후속)"),
-      auth_ref: z.string().nullable().optional().describe(`비밀번호 **참조**(값 금지) — ${SECRET_REF_FORMS}. allowed_db_secret_refs 허용목록에 문자열 그대로 있어야 한다`),
+      auth_ref: z.string().nullable().optional().describe(`비밀번호 **참조**(값 금지) — ${SECRET_REF_FORMS}. lively: 밖의 꼴은 allowed_db_secret_refs 허용목록에 문자열 그대로 있어야 한다. lively:<소스 이름> 은 이 소스의 name 과 같아야 하고 허용목록이 필요 없다(값은 session_ask_secret { db_source } 로 받는다)`),
       rls: z.string().nullable().optional().describe("행수준 격리 GUC 설정. mysql 은 등가가 없어 지원 안 함(#715)"),
       max_rows: z.number().int().positive().nullable().optional().describe("조회 최대 행수(양의 정수)"),
       timeout_ms: z.number().int().positive().nullable().optional().describe("조회 타임아웃 ms(양의 정수)"),
@@ -224,7 +279,8 @@ export const dbSourcesCapabilities: Capability[] = [
       teams: z.array(z.number().int().positive()).optional().describe("조회할 수 있는 팀 id 목록(전체 교체 · 생략 = 빈 목록) — 소속 팀 · 권한 그룹 모두"),
     }),
   restOnly("org_db_source_remove", "DB 데이터소스 제거",
-    "DB 데이터소스를 제거한다(db_query 즉시 반영 — 연결 풀 재생성).",
+    "DB 데이터소스를 제거한다(db_query 즉시 반영 — 연결 풀 재생성). 라이블리 금고에 든 그 소스의 비밀번호(lively:<소스 이름>)도 함께 지운다 — " +
+    "등록된 적 없는 이름이어도 금고 칸이 있으면 지운다(비밀번호만 받아 두고 등록하지 않은 이름 정리). 응답의 password_removed 가 그 여부다.",
     [{ method: "POST", paths: ["/api/ui/org/db-source/remove"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const name = slug(input.name, "name");
@@ -232,9 +288,13 @@ export const dbSourcesCapabilities: Capability[] = [
       await removeDbSource(name, actorOf(user), "web");
       await clearDbSourceGrants(name);   // #5799 — 같은 이름으로 다시 등록한 소스가 옛 조회 대상을 물려받지 않게
       forgetDbSecret(before?.auth_ref); // 지운 소스의 기억한 시크릿도 버린다(#1764)
+      // 금고의 그 소스 칸도 지운다(#5999) — 남겨 두면 같은 이름으로 다시 등록한 소스(다른 호스트일 수 있다)가 옛 비밀번호를 물려받는다.
+      //  auth_ref 가 lively: 가 아니었어도 칸이 있으면 지운다. 소스 행이 없어도 지운다 — 비밀번호만 받고 등록하지 않은 이름을 치우는 길이 이것뿐이다.
+      const passwordRemoved = await deleteDbSourcePassword(name);
+      forgetDbSecret(livelyRefOf(name));
       invalidatePool(name);
       await refreshSources(true);
-      return { ok: true };
+      return { ok: true, password_removed: passwordRemoved };
     }, {
       name: z.string().describe("제거할 DB 소스 이름 — db_query 즉시 반영(풀 회수)"),
     }),
