@@ -19,6 +19,8 @@ import {
 import { workspacePersonIds, listAssetObservations } from "../../org/store/members.js";
 import { listAssetVersionMarks } from "../../org/store/harness-assets.js";
 import { deliveriesOf } from "../../org/asset-delivery.js";
+import { permits } from "../../auth/permissions.js";
+import { isAdmin } from "../principal.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
 import { effectiveAssets, isLockedSkill, lockedSkillIds, lockedSkillMessage, withLockedAssets } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
@@ -322,10 +324,10 @@ export const harnessAssetsCapabilities: Capability[] = [
   //  ⚠ me_assets_get 은 enabled 자산만 다뤄 enabled:true 를 상수로 넘기지만, 여기는 비활성 자산도 보여주므로 실제 값을 넘긴다
   //   (그래야 '활성=끔 → 전원 미적용, 예외도 못 이김'이 표에 그대로 나온다).
   restRuntime("org_asset_members", "자산 구성원별 상태",
-    "자산/훅 1건의 구성원별 상태 — 정책 기본값(byDefault) · 개인 오버라이드(override: true=강제 on/false=강제 off/null=없음) · 실효(effective=이 구성원이 실제로 받는가). 하네스 자산이면 delivered[]: 그 구성원 컴퓨터마다 마지막 관측의 받은 판(version·status=current|older|unknown|shadowed, shadowed 는 같은 자리의 구성원 파일이 라이블리 판을 가림)과 policy.version(현재 판). 받은 판은 구성원 컴퓨터의 보고라 준수 증빙으로 쓰지 않는다. 관리탭 '대상 구성원' 표용.",
+    "자산/훅 1건의 구성원별 상태 — 정책 기본값(byDefault) · 개인 오버라이드(override: true=강제 on/false=강제 off/null=없음) · 실효(effective=이 구성원이 실제로 받는가). 하네스 자산이면 policy.version(현재 판)과, 관리자 · 하네스 설정을 고치는 사람에게만 delivered[]: 그 구성원 컴퓨터마다 마지막 관측의 받은 판(version·status=current|older|unknown|shadowed, shadowed 는 같은 자리의 구성원 파일이 라이블리 판을 가림). 받은 판은 구성원 컴퓨터의 보고라 준수 증빙으로 쓰지 않는다. 관리탭 '대상 구성원' 표용.",
     [{ method: "GET", paths: ["/api/ui/org/asset-members"],
       parse: (req) => ({ target_kind: req.query.target_kind, ref_id: req.query.ref_id }) }],
-    async (input: Record<string, unknown>) => {
+    async (input: Record<string, unknown>, user: LivelyUser) => {
       const targetKind = assertPrefKind(input.target_kind);
       const refId = targetKind === "org_hook" ? assertHookId(input.ref_id) : assertAssetId(input.ref_id);
       const item = targetKind === "org_hook" ? await getOrgHook(refId) : await getOrgHarnessAsset(refId);
@@ -336,7 +338,10 @@ export const harnessAssetsCapabilities: Capability[] = [
       const persons = await workspacePersonIds({ managed: managedMode() });
       //  받은 판 — 하네스 자산만(훅은 파일로 깔리지 않는다).
       const asset = targetKind === "harness_asset" ? (item as Awaited<ReturnType<typeof getOrgHarnessAsset>>) : null;
-      const [observations, marks] = asset
+      //  delivered 는 구성원 컴퓨터 이름(host)·마지막 관측 시각을 싣는다 — 종전엔 본인(me_harness_get)에게만 보이던 것이다.
+      //   이 조회는 하네스 설정 «보기»(구성원 역할의 바탕)로도 열리므로, 남의 컴퓨터는 관리자 · 하네스 설정을 고치는 사람에게만 싣는다.
+      const showDelivery = !!asset && (isAdmin(user) || permits(user, "runtime", { perm: "harness", level: "write" }));
+      const [observations, marks] = asset && showDelivery
         ? await Promise.all([listAssetObservations(refId, asset.kind), listAssetVersionMarks(refId)])
         : [new Map(), []];
       const latest = asset ? { version: asset.version, content_hash: asset.content_hash } : null;
@@ -353,7 +358,7 @@ export const harnessAssetsCapabilities: Capability[] = [
           byDefault: targetsMember(targetMembers, m.id),
           override,
           effective: m.state === "active" && visible,
-          ...(asset && latest ? { delivered: deliveriesOf(asset, observations.get(m.id) ?? {}, latest, marks) } : {}),
+          ...(asset && latest && showDelivery ? { delivered: deliveriesOf(asset, observations.get(m.id) ?? {}, latest, marks) } : {}),
         };
       });
       return {
