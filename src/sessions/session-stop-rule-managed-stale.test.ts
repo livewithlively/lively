@@ -158,6 +158,39 @@ test("M13 도는 작업이 있으면 끄지 않고 확인 글을 한 번 보낸�
   assert.equal(r2.kept["remind-wait"], 1);
   assert.deepEqual(spy.reaped, []);
 });
+test("M13b 확인 글에 답해 백그라운드가 0 이 된 세션은 평소 규칙(완료 + 3분)이 끈다 — 확인 글 대기가 그 세션을 붙잡지 않는다", async () => {
+  //  2026-12-13 운영: 확인 글에 답한 세션(«eTL 팀플 조사»)이 «완료» 가 된 뒤에도 remind-wait 로 남았다 — 대기는 24시간이다.
+  let nowMs = (DUE + 60) * 1000;
+  const rows = [row("box-a")];
+  const jobs = ["box-a"];
+  const { d, spy } = deps(rows, { jobs, now: () => nowMs });
+  await sweepSessionStopRule(d);
+  assert.equal(spy.reminded.length, 1);
+  //  세션이 답했다: 작업을 끄고 턴이 끝났다(백그라운드 0 · 마지막 활동 = 답한 때).
+  const answeredAt = Math.floor(nowMs / 1000) + 30;
+  rows[0] = row("box-a", { lastActive: answeredAt, lastReport: { phase: "idle", at: answeredAt, bg: 0, wake: 0, cron: 0 } });
+  jobs.length = 0;
+  nowMs = (answeredAt + 3 * 60 - 1) * 1000;
+  await sweepSessionStopRule(d);
+  assert.deepEqual(spy.reaped, [], "3분 전에는 안 끈다");
+  nowMs = (answeredAt + 3 * 60 + 1) * 1000;
+  const r = await sweepSessionStopRule(d);
+  assert.deepEqual(spy.reaped, ["box-a"]);
+  assert.equal(r.kept["remind-wait"], undefined);
+  assert.equal(spy.reminded.length, 1, "글은 한 번만 갔다");
+});
+test("M13c 답했지만 작업을 남긴 세션(여전히 백그라운드 · 마지막 활동만 갱신)은 다시 24시간을 센다 — 끄지도 다시 묻지도 않는다", async () => {
+  let nowMs = (DUE + 60) * 1000;
+  const rows = [row("box-a")];
+  const { d, spy } = deps(rows, { jobs: ["box-a"], now: () => nowMs });
+  await sweepSessionStopRule(d);
+  const answeredAt = Math.floor(nowMs / 1000) + 30;
+  rows[0] = row("box-a", { lastActive: answeredAt, lastReport: { phase: "idle", at: answeredAt, bg: 1, wake: 0, cron: 0 } });
+  nowMs = (answeredAt + 3600) * 1000;
+  const r = await sweepSessionStopRule(d);
+  assert.deepEqual([spy.reaped, spy.reminded.length], [[], 1]);
+  assert.equal(r.kept["stale-clock"], 1);
+});
 test("M14 작업 판정을 못 했으면 끄지도 묻지도 않는다", async () => {
   const { d, spy } = deps([row("box-a")], { unknown: ["box-a"] });
   const r = await sweepSessionStopRule(d);

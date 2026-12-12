@@ -551,10 +551,12 @@ export async function sweepSessionStopRule(over: Partial<StopRuleDeps> = {}): Pr
     for (const [k, atMs] of limitSeen) if (nowMs - atMs > QUOTA_WAIT_MAX_MS) limitSeen.delete(k);
     //  보호 중인 세션은 프로브·화면·대화 기록 어느 것도 다시 재지 않는다 — 작업 보호(3분)가 한도 대기 보호보다 앞선다(둘 다면 작업으로 센다).
     //  #5623 — 확인 글을 보낸 세션은 그 대기 동안 다시 재지 않는다(작업 보호보다 앞선다 — 도는 작업이 있어 글을 보낸 세션이다).
-    const heldWhy = (id: string): "remind-wait" | "jobs" | "limit-wait" | "limit-unknown" | null =>
-      remindHold.has(holdKey(id)) ? "remind-wait" : jobHold.has(holdKey(id)) ? "jobs" : limitHold.get(holdKey(id))?.why ?? null;
-    for (const x of due) { const w = heldWhy(x.s.id); if (w) { count(w); noteOldest(w, x.s.id, nowSec - x.since); } }
-    const toJudge = due.filter((x) => !heldWhy(x.s.id));
+    //  #6174 — 확인 글 대기는 **오래 남은 세션 갈래의 판정에만** 건다. 글에 답해 평소 상태(완료 · 질의)가 된 세션까지 붙잡으면, 작업을 끄고
+    //   «완료» 가 된 세션이 대기(24시간)가 풀릴 때까지 남는다(2026-12-13 운영 실측 — 확인 글 머리말의 «그 뒤는 평소 규칙이 맡는다» 와 어긋났다).
+    const heldWhy = (x: { s: SessionInfo; stale?: StaleWhy }): "remind-wait" | "jobs" | "limit-wait" | "limit-unknown" | null =>
+      x.stale && remindHold.has(holdKey(x.s.id)) ? "remind-wait" : jobHold.has(holdKey(x.s.id)) ? "jobs" : limitHold.get(holdKey(x.s.id))?.why ?? null;
+    for (const x of due) { const w = heldWhy(x); if (w) { count(w); noteOldest(w, x.s.id, nowSec - x.since); } }
+    const toJudge = due.filter((x) => !heldWhy(x));
     //  상한은 프로브 **앞**에서도 건다 — 롤 직후처럼 후보가 많을 때 전부를 동시에 컨테이너 프로브하지 않게(격리 리뷰). 오래 논 것부터 본다.
     let capped = false;
     toJudge.sort((a, b) => a.since - b.since);
