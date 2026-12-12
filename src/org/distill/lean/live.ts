@@ -10,7 +10,7 @@ import type { Viewer } from "../../../v6/visibility.js";
 import type { DistillerRow } from "../distiller.js";
 import { DEFAULT_EFFORT, DEFAULT_ESCALATE_MODEL, DEFAULT_MODEL, runLeanTrial, type KnowledgeDoc, type LeanDeps, type LlmCall, type LlmReply, type StyleNote } from "./run.js";
 import { schemaRejected, withInlineSchema } from "./schema.js";
-import { createTrial, finishTrial, getTrial, markTrialRunning, type TrialRow } from "./trial-store.js";
+import { countActiveTrials, createTrial, finishTrial, getTrial, markTrialRunning, type TrialRow } from "./trial-store.js";
 
 /** 한 번에 돌릴 수 있는 자료 수 — 시험은 사람이 결과를 읽는 일이라 작게 둔다. */
 export const TRIAL_MAX_SOURCES = 40;
@@ -18,6 +18,9 @@ export const TRIAL_MAX_SOURCES = 40;
 export const LLM_TIMEOUT_MS = 6 * 60_000;
 /** 이보다 오래 «실행 중» 이면 끊긴 실행으로 본다(게이트웨이가 교대되면 뒤에서 돌던 실행은 사라진다). */
 export const TRIAL_STALE_MS = 30 * 60_000;
+/** 한 사람이 동시에 돌릴 수 있는 시험 수 — 실행은 게이트웨이 프로세스 안에서 돌고 워크스페이스 API 키로 돈이 나간다. */
+export const TRIAL_MAX_ACTIVE = 2;
+const PG_INT_MAX = 2_147_483_647;
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const MODEL_RE = /^[a-z0-9][a-z0-9.\-]{2,63}$/;
 
@@ -51,7 +54,7 @@ function blankDistiller(): DistillerRow {
 async function planOf(input: TrialStartInput, viewer: Viewer | undefined): Promise<Plan> {
   const { getDistiller, listDistillers, listDistillerInbox, INBOX_SEL } = await import("../distiller.js");
   const key = String(input.key ?? "").trim();
-  const ids = Array.isArray(input.source_ids) ? [...new Set(input.source_ids.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))] : [];
+  const ids = Array.isArray(input.source_ids) ? [...new Set(input.source_ids.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0 && n <= PG_INT_MAX))] : [];
   if (!key && !ids.length) throw new HttpError(400, "key(증류기) 또는 source_ids(자료 id) 중 하나는 필요합니다");
   if (ids.length > TRIAL_MAX_SOURCES) throw new HttpError(400, `자료는 한 번에 ${TRIAL_MAX_SOURCES}건까지 돌립니다(받은 것 ${ids.length}건)`);
   const saved = key ? await getDistiller(key) : undefined;
@@ -128,7 +131,15 @@ async function liveDeps(viewer: Viewer | undefined, apiKey: string, workspaceId:
       return r ? { name: r.name, title: r.title ?? null, type: r.type ?? null, category: r.category ?? null, visibility: r.visibility ?? null, lifecycle: r.lifecycle ?? null, body: r.body_md ?? "" } : null;
     },
     categories: async () => (await listCategories(viewer, { light: true })).map((c) => ({ key: String(c.key), name: c.name == null ? null : String(c.name), definition: String((c as { should?: unknown }).should || (c as { description?: unknown }).description || "") })),
-    threadKnowledge: async (rows) => (await listThreadKnowledge(rows)).map((k) => ({ name: String(k.name), title: k.title == null ? null : String(k.title), lifecycle: k.lifecycle == null ? null : String(k.lifecycle), ch: String(k.ch ?? ""), tid: String(k.tid ?? "") })),
+    threadKnowledge: async (rows) => {
+      //  같은 스레드에 연결된 지식의 이름 · 제목이 1단계 프롬프트에 실린다 — 부른 사람이 못 보는 지식은 뺀다(listThreadKnowledge 는 가시성을 거르지 않는다).
+      const all = await listThreadKnowledge(rows);
+      if (!all.length) return [];
+      const params: unknown[] = [[...new Set(all.map((k) => String(k.name)))]];
+      const vis = await knowledgeVisWhere(viewer, params);
+      const ok = new Set((await q(itemsPool, `SELECT k.name FROM knowledge k WHERE k.name = ANY($1::text[]) AND ${vis}`, params)).map((r) => String(r.name)));
+      return all.filter((k) => ok.has(String(k.name))).map((k) => ({ name: String(k.name), title: k.title == null ? null : String(k.title), lifecycle: k.lifecycle == null ? null : String(k.lifecycle), ch: String(k.ch ?? ""), tid: String(k.tid ?? "") }));
+    },
     derivedFrom: async (sourceIds) => (await q(itemsPool, `SELECT DISTINCT name FROM knowledge_source WHERE source_id = ANY($1::int[]) AND relation='derived_from'`, [sourceIds])).map((r) => String(r.name)),
     style: async (draft): Promise<StyleNote | null> => {
       if (!fmt || isExemptKnowledge(fmt, draft.name)) return null;
@@ -169,14 +180,17 @@ export async function startTrial(input: TrialStartInput, requester: string, view
   const apiKey = await workspaceApiKey();
   if (!apiKey) throw new HttpError(409, "가벼운 증류 시험은 워크스페이스 API 키로 모델을 부릅니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { body: { code: "account_unavailable" } });
   const plan = await planOf(input, viewer);
+  const active = await countActiveTrials(requester, TRIAL_STALE_MS);
+  if (active >= TRIAL_MAX_ACTIVE) throw new HttpError(409, `시험은 한 사람이 동시에 ${TRIAL_MAX_ACTIVE}건까지 돌립니다(지금 ${active}건이 돌고 있습니다) — 끝난 뒤 다시 시작하세요`, { body: { code: "trial_busy" } });
   const workspaceId = await workspaceAnthropicWorkspaceId();
   const row = await createTrial(requester, {
     key: plan.distiller.key || null, from: plan.from, source_ids: plan.rows.map((r) => Number(r.id)),
     model: plan.model, escalate_model: plan.escalateModel, effort: plan.effort, exclude_derived: plan.excludeDerived,
   });
   await later(async () => {
-    await markTrialRunning(row.id);
+    //  «실행 중» 표시도 try 안이다 — 여기서 깨져도 행이 queued 로 남지 않고 failed 로 끝난다.
     try {
+      await markTrialRunning(row.id);
       const { buildDistillPolicySummary } = await import("../../../scheduler/actions/distill.js");
       const { getWritingFormat } = await import("../../store/runtime-config.js");
       const { derivedEnforced } = await import("../../../v6/derived-visibility.js");
@@ -194,8 +208,8 @@ export async function startTrial(input: TrialStartInput, requester: string, view
   return { ...publicTrial(row), sources: plan.rows.length, note: "뒤에서 돌고 있습니다 — org_distill_trial_get 으로 결과를 봅니다(자료 수에 따라 1~5분). 저장은 하지 않습니다." };
 }
 
-export async function readTrial(id: number): Promise<Record<string, unknown>> {
-  const r = await getTrial(id);
+export async function readTrial(id: number, requester: string): Promise<Record<string, unknown>> {
+  const r = await getTrial(id, requester);
   if (!r) throw new HttpError(404, `시험 실행 ${id} 없음`);
   return publicTrial(r);
 }
