@@ -169,7 +169,7 @@ delete process.env.LIVELY_TOKEN;
 delete process.env.LIVELY_MCP_TOKEN;
 delete process.env.LIVELY_MCP_CONNECTION;   // E37~E39 가 연결 방식의 우선순위를 잰다
 
-const { serveMcpGateway, callTimeoutFor, sessionHeaderValue } = await import("./lively-mcp-gateway.mjs");
+const { serveMcpGateway, callTimeoutFor, sessionHeaderValue, nestedRunNow } = await import("./lively-mcp-gateway.mjs");
 
 try {
   setTok("tok-file");
@@ -690,6 +690,21 @@ try {
           && unknown["x-lively-nested"] === undefined,
         `inner=${inner["x-lively-nested"]} outer=${outer["x-lively-nested"]} unknown=${unknown["x-lively-nested"]} sess=${inner["x-lively-session"]}`);
     } finally { setEnv(Object.fromEntries(saved)); }
+  }
+  // E41(#6123) — Codex: 프록시는 대화 파일을 모른다 → 이 프록시를 띄운 codex 의 하위 명령으로 잰다(nested-run.mjs codex ②).
+  //  Codex 박스 안의 `codex exec`(같은 하네스)는 게이트웨이의 하네스 비교로 못 가리므로 이 표식이 유일한 신호다. 판정 재료는 opts 로 갈아 끼운다.
+  {
+    const box = { LIVELY_SESSION_ID: "box-test-abcd1234", LIVELY_SESSION_KIND: "human", LIVELY_HARNESS: "codex" };
+    const r = {
+      exec: nestedRunNow(box, { codexAncestor: () => "exec" }),
+      alias: nestedRunNow(box, { codexAncestor: () => "e" }),
+      tui: nestedRunNow(box, { codexAncestor: () => "" }),
+      appServer: nestedRunNow(box, { codexAncestor: () => "app-server" }),
+      unknown: nestedRunNow(box, { codexAncestor: () => null }),
+      task: nestedRunNow({ ...box, LIVELY_SESSION_KIND: "task" }, { codexAncestor: () => "exec" }),
+    };
+    check("E41 #6123 — Codex 프록시는 부모 codex 가 exec 일 때만 안쪽 표식(본 TUI · app-server · 모름 · 사람 세션 아님 → 표식 없음)",
+      r.exec && r.alias && !r.tui && !r.appServer && !r.unknown && !r.task, JSON.stringify(r));
   }
 } finally {
   try { rmSync(HOME, { recursive: true, force: true }); } catch { /* */ }

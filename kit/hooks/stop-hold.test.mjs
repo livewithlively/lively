@@ -12,6 +12,12 @@
 //   R2 조직 Stop 훅이 안 막으면 → 보고 없음
 //   R3 이미 이어 간 턴(stop_hook_active)이면 → 막기도 보고도 없음
 //   U1 토큰이 없으면 보내지 않는다 · 게이트웨이가 늦으면 1.2초에 끊고 false
+//   N1 ★사람 세션 안에서 AI 가 띄운 `claude -p`(안쪽 실행)를 기록 게이트가 막으면 → 막기는 그대로 · 박스로 «이어 간다» 를 보내지 않는다
+//      (대조: 같은 사람 세션의 본 Claude(cli) 는 보낸다)
+//   N2 ★안쪽 실행에서 조직 Stop 훅이 막으면(run-custom) → 막기는 그대로 · 보고 없음
+//   N3 순수 호출 — 부르는 쪽이 잰 nested:true 면 보내지 않는다 · nested:false 면 env 가 비대화여도 그 판정을 따른다(부르는 쪽 우선)
+//   N4 ★Codex 박스 안의 `codex exec`(대화 파일 머리가 exec) — 기록 게이트 · 러너 모두 보내지 않는다(페이로드의 대화 파일로 잰다 —
+//      러너는 main() 이 잰 판정을, 게이트는 페이로드를 넘긴다). 대조: 대화 파일이 본 TUI(codex-tui)면 보낸다
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,6 +143,59 @@ try {
     none === false && called === 0 && slow === false && Date.now() - t0 < 1000
       ? ok("U1 토큰 없으면 안 보낸다 · 늦으면 끊고 false(턴을 붙잡지 않는다)")
       : bad("U1", `none=${none} called=${called} slow=${slow} ms=${Date.now() - t0}`);
+  }
+  //  ── N(#6123): 안쪽 실행의 턴은 박스의 턴이 아니다 ──
+  //   박스 id 는 nested-run 의 꼴(box-<사람>-<8 hex>)이어야 «박스 안» 으로 판정된다 — 위 BOX(hold0001)는 그 꼴이 아니라 종전 시험이 이 판정과 무관하다.
+  const NBOX = "box-test-ab12cd34";
+  const nHolds = (r) => r.reqs.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${NBOX}/active`);
+  const inner = { LIVELY_SESSION_ID: NBOX, LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" };
+  const outer = { LIVELY_SESSION_ID: NBOX, LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" };
+  {
+    const ri = await runProc(GATE, [], gateSession(), inner);
+    const ro = await runProc(GATE, [], gateSession(), outer);
+    blocked(ri.out) && nHolds(ri).length === 0 && blocked(ro.out) && nHolds(ro).length === 1
+      ? ok("N1 ★안쪽 `claude -p` 를 기록 게이트가 막으면 박스로 보내지 않는다(막기는 그대로) · 대조: 본 Claude 는 보낸다")
+      : bad("N1 게이트 안쪽", `inner block=${blocked(ri.out)} holds=${nHolds(ri).length} · outer block=${blocked(ro.out)} holds=${nHolds(ro).length}`);
+  }
+  {
+    orgHooks = [hook("n2-block", blockSrc)];
+    const ri = await runProc(RUNNER, ["Stop"], { session_id: "n2i", hook_event_name: "Stop", stop_hook_active: false }, inner);
+    const ro = await runProc(RUNNER, ["Stop"], { session_id: "n2o", hook_event_name: "Stop", stop_hook_active: false }, outer);
+    blocked(ri.out) && nHolds(ri).length === 0 && blocked(ro.out) && nHolds(ro).length === 1
+      ? ok("N2 ★안쪽 실행에서 조직 Stop 훅이 막으면 러너가 박스로 보내지 않는다 · 대조: 본 Claude 는 보낸다")
+      : bad("N2 러너 안쪽", `inner block=${blocked(ri.out)} holds=${nHolds(ri).length} · outer block=${blocked(ro.out)} holds=${nHolds(ro).length}`);
+  }
+  {
+    let calls = 0;
+    const f = async () => { calls++; return { ok: true }; };
+    const base = { home: join(SANDBOX, "nobody"), fetchImpl: f };
+    const a = await reportStopHold({ ...base, env: { ...outer, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: "http://gw" }, nested: true });
+    const callsA = calls;
+    const b = await reportStopHold({ ...base, env: { ...inner, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: "http://gw" }, nested: false });
+    const c = await reportStopHold({ ...base, env: { ...inner, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: "http://gw" } });
+    a === false && callsA === 0 && b === true && c === false && calls === 1
+      ? ok("N3 순수 — nested:true 면 안 보냄 · 부르는 쪽 판정(nested:false)이 env 보다 우선 · 판정이 없으면 env 로 잰다")
+      : bad("N3", `a=${a} callsA=${callsA} b=${b} c=${c} calls=${calls}`);
+  }
+  {
+    //  N4 — Codex: 하네스는 env(LIVELY_HARNESS — codex 훅 배선이 싣는다), 안쪽 여부는 페이로드의 대화 파일 머리로 잰다
+    const rollout = (name, originator, source) => {
+      const f = join(SANDBOX, name);
+      writeFileSync(f, JSON.stringify({ timestamp: "2026-12-12T04:34:16.908Z", type: "session_meta", payload: { id: name, originator, source } }) + "\n");
+      return f;
+    };
+    const execFile = rollout("rollout-exec.jsonl", "codex_exec", "exec");
+    const tuiFile = rollout("rollout-tui.jsonl", "codex-tui", "cli");
+    const cx = { LIVELY_SESSION_ID: NBOX, LIVELY_SESSION_KIND: "human", LIVELY_HARNESS: "codex" };
+    const gi = await runProc(GATE, [], { ...gateSession(), transcript_path: execFile }, cx);
+    const go = await runProc(GATE, [], { ...gateSession(), transcript_path: tuiFile }, cx);
+    orgHooks = [hook("n4-block", blockSrc)];
+    const ri = await runProc(RUNNER, ["Stop"], { session_id: "n4i", hook_event_name: "Stop", stop_hook_active: false, transcript_path: execFile }, cx);
+    const ro = await runProc(RUNNER, ["Stop"], { session_id: "n4o", hook_event_name: "Stop", stop_hook_active: false, transcript_path: tuiFile }, cx);
+    const got = { gi: [blocked(gi.out), nHolds(gi).length], go: [blocked(go.out), nHolds(go).length], ri: [blocked(ri.out), nHolds(ri).length], ro: [blocked(ro.out), nHolds(ro).length] };
+    got.gi[0] && got.gi[1] === 0 && got.go[0] && got.go[1] === 1 && got.ri[0] && got.ri[1] === 0 && got.ro[0] && got.ro[1] === 1
+      ? ok("N4 ★Codex 박스 안의 `codex exec` — 게이트·러너 모두 박스로 안 보낸다 · 대조: 본 TUI 대화 파일이면 보낸다")
+      : bad("N4 codex", JSON.stringify(got));
   }
 } finally {
   server.close();
