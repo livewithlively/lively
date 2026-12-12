@@ -249,11 +249,15 @@ try {
     chk("A4 member + 확인된 신원(system channeltalk) → 그 구성원 · 자동화 아님 · via identity", j4.requester === "alice" && j4.automation === false && j4.unattended === false
       && j4.b.actor.via === "identity" && j4.b.actor.kind === "member", J({ r: j4.requester, a: j4.automation, actor: j4.b.actor }));
     //  A5 관찰로 제안된 신원만 / 다른 system 의 신원 → 매핑 없음
+    //   열쇠는 정확히 고른다 — ctMsg 의 무작위 id(msg-<16진 8자>)가 a5 로 시작하면(CI 의 msg-a59100ea) /msg-a5/ 에 앞 시험의 열쇠가 섞여
+    //   msg-a5b 를 처리하기 전에 기다림이 끝났다.
     await ct(ctMsg({ id: "msg-a5", personType: "manager", personId: "m-carol" }));
     await ct(ctMsg({ id: "msg-a5b", personType: "manager", personId: "m-bob" }));
-    await until(async () => (await outcomes("ct")).filter((o) => /msg-a5/.test(o.event_key) && o.outcome).length === 2, 4000, "A5 처리");
-    const o5 = (await outcomes("ct")).filter((o) => /msg-a5/.test(o.event_key));
-    chk("A5 제안된 신원만 · 다른 system 의 신원 → 작업 없음 · «구성원 매핑 없음»", o5.every((o) => /filtered:구성원 매핑 없음/.test(o.outcome)) && (await jobs()).length === n0 + 1, J(o5));
+    const A5_KEYS = ["k:message:msg-a5", "k:message:msg-a5b"];
+    const a5 = async () => (await outcomes("ct")).filter((o) => A5_KEYS.includes(o.event_key));
+    await until(async () => (await a5()).filter((o) => o.outcome).length === 2, 4000, "A5 처리");
+    const o5 = await a5();
+    chk("A5 제안된 신원만 · 다른 system 의 신원 → 작업 없음 · «구성원 매핑 없음»", o5.length === 2 && o5.every((o) => /filtered:구성원 매핑 없음/.test(o.outcome)) && (await jobs()).length === n0 + 1, J(o5));
     //  A8 신원은 있는데 앱에 동의하지 않음
     await ct(ctMsg({ id: "msg-a8", personType: "manager", personId: "m-dave" }));
     await until(async () => !!(await outcomes("ct")).find((o) => o.event_key === "k:message:msg-a8")?.outcome, 4000, "A8 처리");
