@@ -372,10 +372,11 @@ try {
       eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [of("run-custom.mjs", ev).length, of("work-flag.mjs", ev).length, of("run-custom.mjs", ev)[0]?.argv?.[0]], [1, 1, claudeEv]);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
-  // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 뒤 작업이 늦게 떠도(기동 1초) 그 work-flag 가 느려도(1초) 바로 뒤 stop 의
+  // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 뒤 작업이 늦게 떠도(기동 1초) 그 work-flag 가 느려도(0.8초) 바로 뒤 stop 의
   //  보고가 먼저 도착하지 않는다. (차례가 없으면 stop 의 «쉼» 이 먼저 기록되고 «작업 중» 이 뒤늦게 덮는다.) 다른 세션은 서로 기다리지 않는다.
   //  기동 지연 주입: CI 에서 부하로 앞 뒤 작업의 node 기동이 늦어 stop 의 뒤 작업이 자물쇠를 먼저 잡았다(run 48999455013 · 48939321000
-  //   — 자연스러운 앞섬은 0.1~0.4초뿐). 차례가 «자물쇠에 먼저 닿은 쪽» 이면 이 행이 매번 빨갛다. 지연+느린 work-flag 는 종전 2초 그대로다.
+  //   — 자연스러운 앞섬은 0.1~0.4초뿐). 차례가 «자물쇠에 먼저 닿은 쪽» 이면 이 행이 매번 빨갛다. 지연+느린 work-flag(1.8초)는 종전
+  //   2초보다 짧게 잡았다 — 파일 시간 예산(45초)에서 R46 몫을 덜어 낸다. 순서 단언은 이 합과 무관하고 R23a 만 이 합을 여유로 쓴다.
   //  미끼 번호표 둘 — 같은 세션의 죽은 번호표(1분 묵음)는 넘고, 다른 세션의 번호표는 기다리지 않는다(못 하면 상한 25초를 기다려 빨갛다).
   {
     const slowPromptFlag = (ms) => writeFileSync(join(HOOKS, "work-flag.mjs"), `#!/usr/bin/env node
@@ -395,11 +396,11 @@ process.stdin.on("end", () => setTimeout(() => {
     for (const d of decoys) writeFileSync(d, "{}");
     utimesSync(decoys[0], new Date(Date.now() - 60000), new Date(Date.now() - 60000));
     resetCaps();
-    slowPromptFlag(1000);
+    slowPromptFlag(800);
     const lateD1 = `if(process.argv.includes("--deferred")&&process.argv.includes("beforeSubmitPrompt"))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000)`;
     runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" }, { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=data:text/javascript,${encodeURIComponent(lateD1)}`.trim() });
     runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 });
-    // [E3] stop 은 게이트만 기다린다 — 자기 work-flag·조직 Stop 훅은 앞 턴의 차례(2초) 뒤에 돌므로, 응답 시점엔 아직 0건이어야 한다.
+    // [E3] stop 은 게이트만 기다린다 — 자기 work-flag·조직 Stop 훅은 앞 턴의 차례(1.8초) 뒤에 돌므로, 응답 시점엔 아직 0건이어야 한다.
     eq("R23a[E3] stop 응답은 뒤 작업(work-flag·조직 Stop 훅)을 기다리지 않는다", capOf("work-flag.mjs").length, 0);
     waitCap("work-flag.mjs", 2);
     eq("R45[E12] 같은 세션 — 보고 순서 UserPromptSubmit → Stop", capOf("work-flag.mjs").map((c) => JSON.parse(c.stdin).hook_event_name), ["UserPromptSubmit", "Stop"]);
@@ -432,11 +433,12 @@ process.stdin.on("end", () => setTimeout(() => {
   }
   // [E10] 자물쇠 자리(~/.lively/cursor-bg)가 사라졌다(지운 홈 · 걷힌 샌드박스) → 기다리지 않고 돌고 끝난다. 종전엔 자물쇠 만들기가
   //  ENOENT 로 실패할 때마다 곧바로 다시 해 CPU 하나를 끝없이 썼다(이 시험이 샌드박스를 지운 뒤 남은 뒤 작업이 몇 시간씩 돌았다).
+  //  러너는 띄우지 않는다(외부 실행 금지 — R43 과 같다) — 도는 자리는 러너 앞의 자물쇠이고, 러너 두 번이면 이 행이 0.4~1초 든다.
   {
     const f = join(TMP, "job.orphan.json");
     writeFileSync(f, JSON.stringify({ input: { ...BASE, session_id: "gone-1", status: "aborted" }, sessionDir: "", opts: {} }));
     const r = spawnSync(process.execPath, [ADAPTER, "--deferred", "stop", f], { encoding: "utf8", timeout: 8000, killSignal: "SIGKILL",
-      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: join(SB, "no-home"), TMPDIR: TMP } });
+      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "", LIVELY_HOME: join(SB, "no-home"), TMPDIR: TMP } });
     eq("R46[E10] 자물쇠 자리가 없으면 영영 돌지 않고 끝난다", [r.status, r.error?.code || ""], [0, ""]);
   }
   // [A26] 페이로드 폴백 — session_id ?? conversation_id · cwd ?? workspace_roots[0] ?? CURSOR_PROJECT_DIR.
