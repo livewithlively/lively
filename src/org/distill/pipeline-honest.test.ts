@@ -41,7 +41,8 @@ test("② 아무 켜진 레인도 안 집는 자료를 폴백이 받는다 — �
     "자동 정지 레인이 방치 판정에서 빠진다");
   assert.match(ACTION, /if \(!claiming\.length\) \{/, "레인이 전부 자동 정지되면 전역 폴백이 조직 전체를 증류한다");
   //  ⚠ «인박스가 비었다» 가 아니라 «스코프에 안 든다» 로 재야 이중 증류가 안 난다.
-  assert.match(DISTILLER, /NOT \(\$\{claimed\.join\(" OR "\)\}\)/,
+  //   (켜진 레인들의 담당은 COALESCE 하나 안의 OR 로 묶는다 — 레인마다 감싸면 추정이 레인 수만큼 무너진다 · distiller.test.ts N12)
+  assert.match(DISTILLER, /NOT COALESCE\(\(\$\{claimed\.join\("\) OR \("\)\}\), false\)/,
     "켜진 레인의 스코프로 재지 않는다 — 처리 중인 자료까지 방치로 세면 두 번 증류한다");
 });
 
