@@ -769,8 +769,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  탭이 나눠 쓸 폭 = 띠 안 폭 − 좌우 안 여백 − 탭 사이 간격(#4443 탭 새 옷 — lib/pane-tabs stripRoom 머리말).
     const cs = getComputedStyle(p.tabs);
     const room = (cw: number): number => stripRoom(cw, parseFloat(cs.paddingLeft) || 0, parseFloat(cs.paddingRight) || 0, parseFloat(cs.columnGap) || 0, wraps.length);
-    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. 치수만 다르고 단계는 같다(#5577 — 상한 176/216 · 바닥 112 ·
-    //   그다음 다른 탭은 아이콘을 빼고 이름만 84). 그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
+    //  #5319 독 아래 파일 탭 줄(3안 — 뷰어의 이름 줄 자리) — 한 줄. #5577(2026-12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만»):
+    //   이 줄은 자리가 넉넉해도 늘 접는다(nameOnly) — 켜진 탭만 아이콘 · 이름(216 까지), 나머지는 아이콘을 빼고 이름만 84.
+    //   그래도 넘치면 줄이 옆으로 미끄러지고(끝은 흐림) [n ▾] 목록이 전부를 말한다.
     const sub = p.root.classList.contains('dock-sub');
     const met = sub ? SUB_TAB_METRICS : TAB_METRICS;
     let plan = planTabs(tabsIn, room(full), met);
@@ -781,7 +782,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  아주 좁은 곁칸(240 안팎)에선 탭 하나도 줄보다 넓다 — 줄 폭에서 멈추고 이름은 가운데를 줄인다(아이콘 · × 가 잘려 나가지 않게).
     if (sub) { const cap = Math.max(met.icon, Math.floor(room(p.tabs.clientWidth))); plan = { ...plan, widths: plan.widths.map((w) => Math.min(w, cap)) }; }
     wraps.forEach((w, i) => { w.style.width = plan.widths[i] + 'px'; });
-    //  #5577 독 아래 줄도 접는다 — 이 줄에선 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
+    //  #5577 독 아래 줄은 늘 접힌다(nameOnly) — 켜진 탭만 아이콘을 지키고 나머지는 이름만(lib/pane-tabs SUB_TAB_METRICS 머리말 · CSS 42-v2-dock «이름만 남은 탭»).
     p.bar.classList.toggle('compact', plan.mode === 'icons');
     fitTitles(p);
     if (sub) revealSubOn(p);
