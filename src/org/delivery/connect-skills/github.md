@@ -5,7 +5,7 @@
 ## 길 고르기
 
 `org_connect_status` 의 `github` 줄을 본다. 깃허브는 구성원 토큰으로 연결하는 길이 둘이지만(`app` 라이블리 앱 = GitHub App · `token` 개인 토큰) **`routes` 에는 이 사람이 쓸 길 하나만 온다** — 그 길로 한다. 다른 길을 선택지로 꺼내지 않는다. 배포 방식은 묻지 않는다 — 길의 상태가 이미 그것을 반영한다.
-- 어느 길이 오나: 이미 쓰는 길(모으는 중 · 연결됨) → 워크스페이스가 정한 길(`route_choice.pref`) → 지금 시작할 수 있는 앞선 길(GitHub App 이 준비됐으면 App, 준비 전이거나 관리자가 먼저 해야 하면 개인 토큰).
+- 어느 길이 오나: 이미 쓰는 길(모으는 중 · 연결됨) → 워크스페이스가 정한 길(`route_choice.pref`) → 지금 시작할 수 있는 앞선 길(GitHub App 이 준비됐으면 App · 준비 전이면 앱을 등록할 수 있는 사람에게는 앱 등록(`register`), 아니면 개인 토큰).
 - 길마다 절: `app` → 아래 «라이블리 앱(GitHub App)» · `token` → 아래 «개인 토큰».
 - 관리자(`route_choice.can_set`)가 워크스페이스의 길을 바꾸고 싶어 하면 `org_connect_route_set { app:"github", route:"app"|"token"|"auto" }`. 바꿔도 이미 다른 길로 모으고 있는 사람의 연결은 그대로다. 구성원에게는 이 설정을 꺼내지 않는다.
 - 상태를 더 자세히 볼 때는 `org_github_collect`(내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 범위 `scope` · 마지막 실행 `last_run`)와 `org_github_connect_status`(앱 준비 `app_ready`)다.
@@ -52,13 +52,13 @@ GitHub App 이 없거나 사람이 원할 때. 저장소를 고르는 화면이 
 - ⚠ **범위를 비우면 이 연결이 볼 수 있는 저장소 전부(비공개 포함)를 모은다.** 모은 자료는 워크스페이스 구성원 모두에게 보인다(공개범위 규칙을 따로 정하지 않았다면). 비우기 전에 이 사실을 말하고 확인받는다.
 - 저장소마다 모을지 제안하고, PR 리뷰 대화·릴리스 노트도 함께 모을지(기본 둘 다 켬), 언제부터 읽을지(비우면 전부)도 정한다.
 - 켜기: `org_github_collect_set { enabled:true, scope:{ repos:"owner/repo owner/repo2", include_prs:"on", include_releases:"on", backfill_since:"YYYY-MM-DD" } }` — 범위는 꼭 `scope` 안에. 정하지 않은 항목은 빼고 보낸다.
-  - ⚠ `_set {enabled:true}` 는 수집을 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
+  - 수집기는 사람마다 하나다 — 바꾸는 것은 이 사람의 범위뿐이다.
 - 앱을 설치할 때 고르지 않은 저장소는 범위에 적어도 읽히지 않는다(조용히 건너뛴다). 더 읽게 하려면 깃허브 ▸ Settings ▸ Applications 에서 그 앱의 저장소 선택을 넓힌다 — 브라우저가 있으면 당신이 그 화면을 열어 고른 저장소를 더하고 [Save]를 누른다(사람에게는 어느 저장소를 더할지 확인만 받는다).
 
 ## 확인
 
 - 켜면 첫 수집이 바로 시작된다. 1~2분 뒤 `org_github_collect` 의 `last_run` 을 본다. 들어온 자료: `source_list { system:"github", limit:5 }`.
-- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어져 이슈·PR 대화가 지식으로 정리된다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다(리니어·깃랩과 같이 쓰는 규칙이다).
+- 켤 때 «이슈 대화 정리 규칙»(증류기 `issue-threads`)이 함께 준비된다 — 처음이면 **켜진 채로** 만들어져 이슈·PR 대화가 지식으로 정리된다. 이미 있던 규칙은 그대로 둔다(꺼져 있으면 사람에게 확인받고 `org_distiller_upsert { key:"issue-threads", enabled:true }` 로 켠다 — 리니어·깃랩과 같이 쓰는 규칙이다).
 
 ## 함정
 

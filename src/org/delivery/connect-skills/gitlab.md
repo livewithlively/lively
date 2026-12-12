@@ -21,7 +21,7 @@
 3. 아래 4로 확인하고 `browser_navigate { url:"about:blank" }`.
 
 브라우저가 없으면:
-1. 사람에게: «깃랩에서 프로필 ▸ Edit profile ▸ Access tokens 로 가서 새 토큰을 만들어 주세요. 권한은 **read_api** 를 꼭 체크해 주세요.»
+1. 사람에게: «깃랩에서 프로필 ▸ Preferences ▸ Access Tokens 로 가서 새 토큰을 만들어 주세요. 권한은 **read_api** 를 꼭 체크해 주세요.»
 2. 토큰 넣기 — 공통 규칙 6의 경고를 먼저 하고: `me_credential_set { kind:"gitlab_pat", scope_key:"<호스트, 예: gitlab.com>", secret:"glpat-…", meta:{ auth_header:"PRIVATE-TOKEN", token_prefix:"" } }`. 호스트를 빼면 gitlab.com 으로 간주돼 회사 깃랩에서는 실패한다.
 
 4. `org_gitlab_collect` 로 `me_connected=true` 를 확인한다(`me_credential_verify` 는 깃랩 토큰을 확인하지 못한다 — 건너뛴다).
@@ -31,7 +31,7 @@
 - 프로젝트 목록: `org_collect_scope_options { system:"gitlab" }`.
 - ⚠ **범위를 비우면 이 계정이 구성원인 프로젝트 전부(비공개 포함)를 모은다.** 모은 자료는 워크스페이스 구성원 모두에게 보인다(공개범위 규칙을 따로 정하지 않았다면). 비우기 전에 말하고 확인받는다.
 - 켜기: `org_gitlab_collect_set { enabled:true, scope:{ projects:"group/project group/project2", include_mrs:"on", include_releases:"on", backfill_since:"YYYY-MM-DD" } }` — 범위는 꼭 `scope` 안에. 깃랩 주소(호스트)는 토큰을 넣을 때 정한 값을 따른다.
-  - ⚠ `_set {enabled:true}` 는 수집을 **부른 사람의 연결**로 바꾼다. `member` 가 이 사람이 아니면 먼저 말하고 동의를 받는다.
+  - 수집기는 사람마다 하나다 — 바꾸는 것은 이 사람의 범위뿐이다.
 
 ## 확인
 

@@ -287,6 +287,37 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok(`S1~S7 사람 몫은 로그인뿐 — 자료 정리 승인 · 슬랙 이메일 로그인 · 토큰 앱 ${tokenApps.length}개 저장 도구 · 사람에게 건네는 줄 ${asks}줄 전부 브라우저 없는 갈래`);
 }
 
+// ── S10 (#5999 2026-12-12 스킬 검토) 지금 코드와 맞지 않던 지시를 다시 들이지 않는다 ──
+//  S10a 수집기는 사람마다 하나 — «부른 사람의 연결로 바꾼다 · 워크스페이스에 하나» 경고는 클릭업에만 남는다
+//  S10b 새 메일 수집은 «나만» — 구글 · 아웃룩이 «모두에게 보인다» 를 기본으로 말하지 않는다
+//  S10c 내 수집기는 앱 상태 도구에서 — `org_collectors` 전체 목록에서 고르게 하지 않는다(남의 것이 섞인다)
+//  S10d DB 조회 권한은 더한다 — access_set 이 통째로 바꾼다는 것과 기존 대상을 싣는 꼴
+//  S10e git HTTPS 는 git 인증 칸 — capture 토큰(수집용 금고)으로 가지 않는다
+//  S10f 공통 — capture 는 로그인 뒤 토큰 화면에서만 · [못 해요](declined) · 화면이 넣은 «[완료]를 눌렀어요» 말에 할 일
+{
+  const md = (f: string): string => fs.readFileSync(path.join(SRC_DIR, f), "utf8");
+  const apps = ["slack", "linear", "github", "gitlab", "figma", "google", "outlook", "zotero", "notion"];
+  for (const a of apps) {
+    assert.doesNotMatch(md(`${a}.md`), /부른 사람의 (구글 )?연결|부른 사람의 메일함|수집기는 워크스페이스에 하나/, `★ S10a ${a} 에 낡은 «부른 사람의 연결로 바꾼다» 경고가 남았다(수집기는 사람마다 하나)`);
+  }
+  assert.match(md("clickup.md"), /부른 사람의 연결/, "S10a 클릭업은 워크스페이스에 하나라 경고가 남아야 한다");
+  for (const a of ["google", "outlook"]) {
+    assert.match(md(`${a}.md`), /메일함 주인만 본다\(나만\)/, `★ S10b ${a} — 새 메일 수집이 «나만» 이라고 말하지 않는다`);
+    assert.doesNotMatch(md(`${a}.md`), /구성원 \*\*모두에게 보인다\*\*\(공개범위 규칙을 따로 정하지 않았다면\)/, `S10b ${a} 가 아직 «모두에게 보인다» 를 기본으로 말한다`);
+  }
+  assert.doesNotMatch(md("google.md"), /`org_collectors` 에서 그 수집기 id 를 찾아/, "★ S10c 구글이 내 수집기를 전체 목록에서 찾게 한다");
+  assert.match(md("google.md"), /`org_google_collect` 의 `collectors\[\]\.collector_id`/, "S10c 구글 — 내 수집기 자리");
+  assert.doesNotMatch(md("slack.md"), /preset `slack` 의 두 줄/, "S10c 슬랙이 전체 목록에서 수집기 두 줄을 찾게 한다");
+  assert.match(md("db.md"), /org_db_source_access_set \{ name, members:\[…기존 members, 이 사람\], teams:\[…기존 teams\] \}/, "★ S10d DB 조회 권한을 이 사람만 보내 기존 대상을 지운다");
+  assert.match(md("db.md"), /대상 전체를 통째로 바꾼다/, "S10d 통째로 바뀐다는 사실");
+  assert.doesNotMatch(md("git.md"), /그 앱 스킬의 개인 토큰 절차\(`browser_capture_secret/, "★ S10e git HTTPS 를 수집용 토큰으로 푼다(git 받아오기에 안 쓰인다)");
+  const common = md("_common.md");
+  assert.match(common, /\*\*로그인 화면에서 먼저 부르지 않는다\*\*/, "★ S10f capture 를 로그인 화면에서 먼저 불러 암호 관리 넣기가 막힌다");
+  assert.match(common, /`declined: true` 면 사람이 \[못 해요\]를 눌렀다/, "S10f [못 해요]에 할 일이 없다");
+  assert.match(common, /«\[완료\]를 눌렀어요 — …» 라는 말이 들어오면 사람이 넘긴 일을 마친 것이다/, "S10f 화면이 넣은 깨우는 말에 할 일이 없다");
+  ok("S10 지금 코드와 맞지 않던 지시(낡은 경고 · 메일 공개범위 · 목록에서 고르기 · DB 덮어쓰기 · git HTTPS · capture 순서 · 못 해요)를 다시 들이지 않는다");
+}
+
 // ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
 //  가져오기 창이 AI 의 글을 사람에게 보여 준다 — «State: connect. Start.» 같은 영어 메모가 그대로 나갔다(리니어 실측).
 {
