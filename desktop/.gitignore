@@ -1,0 +1,2 @@
+# 시험용 번들(QA) 산출물 — electron-builder.qa.cjs 의 출력 폴더(운영 release/ 는 루트 .gitignore 가 가린다)
+release-qa/

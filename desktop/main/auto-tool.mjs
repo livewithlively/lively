@@ -9,9 +9,14 @@
 //   온보딩을 다 끝냈는데 그 토글이 꺼져 있으면 AI 를 돌릴 곳이 없다. 그래서 묻는 때는 둘이다:
 //    · 명령어가 없는 PC
 //    · 명령어는 있는데 이 PC 가 웹에서 이 PC 쓰기에 한 번도 등록된 적이 없는 PC(노드 미등록). 등록됐는데 꺼져 있으면 사람이 끈 것이다 — 묻지 않는다.
-//  ★ [나중에] 는 없다(원준 2026-12-10). 사람이 앱의 [Lively 앱 열기] 로 로그인했으면 단추는 [설정하기] 하나다.
+//  ★ [나중에] 는 없다(원준 2026-12-10). 사람이 앱의 [Lively 앱 열기] 로 로그인했으면 단추는 [설정하기] 하나였다 —
+//  ★ (#6066, 원준 2026-12-11) 그 판은 이제 **묻지 않고 곧바로** 준비를 시작한다(askless). 고를 단추가 하나뿐인 창은 동의가 아니라 멈춤이었고,
+//   로그인 자체를 이 앱에서 사람이 시작했다. 그동안 워크스페이스 화면이 소개 카드를 띄우고 그 아래에 이 준비의 진행을 보인다(web/v2/intro-tour.ts).
+//   링크로 들어온 판(누가 시작했는지 모른다)은 그대로 [설정하기] · [취소] 로 묻는다.
+//   ★ 묻지 않는 것은 **그 로그인이 연 워크스페이스 하나**뿐이다(asklessFor) — 앱에서 로그인한 뒤 같은 계정으로 링크가 다른 곳을 열면 묻는다
+//    (격리 리뷰 2026-12-11: «앱에서 로그인했다» 표식만 보면 그 실행 내내 어느 입장이든 묻지 않았다).
 //
-//  ⚠ 묻지 않고 깔지 않는다 — 설치는 네이티브 확인 뒤에만 한다(#5650 «로그인은 로그인만» · desktop-core.test.mjs CB14).
+//  ⚠ 그 하나 말고는 묻지 않고 깔지 않는다 — 설치는 네이티브 확인 뒤에만 한다(#5650 «로그인은 로그인만» · desktop-core.test.mjs CB14).
 //   워크스페이스 입장은 앱 주소(lively://open)로도 일어나고 그 링크는 누구나 만들어 보낼 수 있다. 그 링크로 로그인된 계정(또는 앱을 다시 켜
 //   누가 로그인했는지 모를 때)이면 [취소] 를 함께 준다 — 거절할 길이 없으면 링크 하나로 이 PC 가 남의 워크스페이스의 AI 를 돌리게 된다.
 //   [취소] 는 «나중에» 표시를 적어 다시 묻지 않는다(설정 칸에서 켤 수 있다).
@@ -74,6 +79,8 @@ export const ANSWER_CANCEL = 1;
  *  · facts()        지금의 사실 `{ target, cliFound, nodeRegistered, nodeSelfBox, boundGateway, skipped, busy }`
  *  · visible()      워크스페이스 창을 사람이 보고 있나 — 아니면 묻지 않는다(안 보이는 창에 확인을 띄우지 않는다)
  *  · hold()         «작업 중» 을 잡는다 — **판정과 같은 순간에**(kick 안에서 곧바로). 묻는 동안 다른 동작이 끼어들지 않게.
+ *  · askless(target) 묻지 않고 시작해도 되는 판인가(사람이 이 앱에서 시작한 로그인이 연 그 워크스페이스다 — asklessFor) —
+ *                   참이면 confirm 을 부르지 않고 [설정하기] 로 친다. 던지거나 참이 아니면 묻는다(모르면 묻는다).
  *  · confirm(target) 네이티브 확인 — 사람이 누른 단추 번호(ANSWER_*). 창을 못 띄웠거나 모르는 값이면 «묻지 못했다» 로 읽는다.
  *  · declined()     [취소] 를 적는다(다음 실행에서도 묻지 않게). 못 적어도 거절은 거절이다.
  *  · apply(target)  실제로 까는 일(main applySetup)
@@ -82,6 +89,18 @@ export const ANSWER_CANCEL = 1;
  *   «묻지 못했다»(unseen)는 «해 봤다» 로 치지 않는다 — 다음 입장에서 다시 본다. 사람이 답했으면(설치든 나중에든) 그 실행에서 다시 묻지 않는다.
  *  wait 은 도는 판이 끝나길 기다린다(없으면 곧바로) — AI 로그인 · 설정 시작이 «작업 중» 으로 거절하지 않고 이어 가게.
  */
+/**
+ * 묻지 않아도 되는가(#6066) — 사람이 이 앱의 [Lively 앱 열기] 로 시작한 로그인이 **연 바로 그 워크스페이스**에 까는 판일 때만 참.
+ *  appLoginGateway 는 그 로그인 뒤 첫 입장의 주소(main enterWorkspaceInApp 이 적는다 · 다른 입장 · 계정이 바뀌면 지운다).
+ *  계정 입장(mode account)만 — 회사 서버 토큰 판은 그 표식이 서지 않는다. 모르면(빈 값 · 다른 곳 · 모양이 이상함) 거짓 = 묻는다.
+ * @param {{ accountByApp:boolean, appLoginGateway:string|null, target:any }} o
+ */
+export function asklessFor({ accountByApp, appLoginGateway, target } = {}) {
+  if (accountByApp !== true || typeof appLoginGateway !== "string" || !appLoginGateway) return false;
+  if (!target || typeof target !== "object" || target.error) return false;
+  return target.mode === "account" && target.gateway === appLoginGateway;
+}
+
 export function createAutoTool(d) {
   let cur = null;
   let tried = false;
@@ -103,8 +122,10 @@ export function createAutoTool(d) {
       const target = f.target;
       const run = Promise.resolve().then(async () => {
         try {
-          let answer;
-          try { answer = await d.confirm(target); } catch { answer = null; }
+          let answer, askless = false;
+          try { askless = typeof d.askless === "function" && d.askless(target) === true; } catch { askless = false; }
+          if (askless) answer = ANSWER_INSTALL;
+          else { try { answer = await d.confirm(target); } catch { answer = null; } }
           if (answer !== ANSWER_INSTALL && answer !== ANSWER_CANCEL) return { ran: false, why: "unseen" };
           tried = true;
           if (answer === ANSWER_CANCEL) {

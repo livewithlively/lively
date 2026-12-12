@@ -37,13 +37,20 @@
 //  ── 2026-12-10 원준(#6065 가져오기 — 한 페이지 · 단계 · 줄 오른쪽 끝 · 링크 판정은 걷었다) ──
 //  K1  ★ 웹 → 앱으로 넘기는 열쇠(꼴 · 소문자 · 겹침 · 12개 · 하나씩 버림)   K2 ★ 칸의 얼굴(체크 · 고름 · 연결됨이 앞선다 · 손볼 것)   K3 연결 전 아랫줄
 //  K4  ★ 처음 설정 띠(나중에 할게요 · 홈으로 · 준비 끝 · 팀 환영 · 경계)
+//  ── 데이터베이스도 골라 맡긴다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») ──
+//  PK3 ★ 연결 전(모름 포함) 데이터베이스 줄은 고를 수 있다 · 이미 연결된 줄 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸
+//  K5  ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류>(밑줄로 시작하는 _db 는 열쇠 꼴이 아니라 앱이 버린다) · 열쇠 꼴을 지난다
+//  K6  고른 데이터베이스 줄은 차례에서 데이터베이스 칸이 된다(맡길 때의 줄 글을 들고 간다)
 //  SF  (#6015 · 2026-12-10 원준) 끝내기 전에 받아 둘 승인이 남았나 — SF1 남음 · 빈 차례 → 그 AI  SF2 ★ 남은 승인 없음(null)  SF3 ★ 세션에 맡길 길 없음
 //      SF4 ★ 경계 — 차례에 승인 칸이 정확히 하나  SF5 앱 칸만 있는 차례 → 그 AI  SF6 ★ 이미 한 번 맡겼다  SF7 승인 칸이 맨 앞이 아닐 때
 //  RB  한 번에 하나 — RB1 처음엔 맨 앞에 말  RB2 ★ 앞 칸이 안 끝났으면 다음 말 없음  RB3 끝나면 다음 칸 · 앞 칸이 알림 재료  RB4 건너뛰기  RB5 전부 끝  RB6 넘김 = 내 차례  RB7 ★ 미리 끝난 칸은 건너간다
 //  RN  알림 한 줄 · RH 머리 한 줄
+//  AO  (#6074) 웹에서 앱을 여는 주소 — AO1 스킴 없음 = 종전 lively:// 그대로  AO2 ★ 계정 서버가 준 lively-qa 면 그 스킴  AO3 ★ 앱 스킴 꼴이 아니면 lively
+//      AO4 워크스페이스 · 열쇠가 없으면 질의 없이  AO5 열쇠는 takeKeys 를 지난 것만(꼴 · 겹침 · 12개)
+//      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -51,7 +58,7 @@ const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "connect-hub-view-"));
 let M = null;
 try {
-  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/.bin/tsc"),
+  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/connect-hub-view.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
     { stdio: "pipe" });
   M = await import(path.join(out, "connect-hub-view.js"));
@@ -376,11 +383,13 @@ t("LK3 ★ 못 읽음 — 오류 · 길 없음(null) · 빈 값은 끝이 아니
   assert.equal(f({ routes: [R("app", "collecting")], error: "x" }), false);
   assert.equal(f({ routes: null }), false); assert.equal(f(null), false); assert.equal(f(undefined), false); assert.equal(f({}), false);
 });
-t("LK4 ★ 실서비스 버그 — 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음)가 되면 그 칸은 끝이고, 줄에 «연결 중» 을 달지 않는다", () => {
+t("LK4 ★ 슬랙 OAuth 가 끝나 set_scope(«확인 필요» 묶음) — 곧바로 끝이 아니다(AI 가 범위를 정할 시간) · 유예가 지나면 끝 · 줄에 «연결 중» 을 영영 달지 않는다", () => {
   const g = need().hubTiles(IN({ apps: [{ app: "slack", label: "슬랙", bucket: "half", word: "연결됨 — 무엇을 모을지만 정하면 돼요", linked: true }] }));
   const slack = g.apps[0];
   assert.equal(slack.linked, true, "set_scope 가 연결로 안 잡힌다");
-  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), true, "★ 연결이 끝났는데 차례가 안 넘어간다");
+  //  (#5999 2026-12-12 상민) 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴다 — AI 는 그 사이 범위를 정하고 있었다.
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null), false, "★ 범위를 정하기도 전에 끝으로 쳐 창이 닫힌다");
+  assert.equal(need().planItemDone(P("app:slack"), g.apps, null, true), true, "★ 유예가 지났는데 차례가 안 넘어간다(줄이 «연결 중» 으로 영영 돈다)");
   const b = board([P("app:slack"), P("app:notion")], [], [], "app:slack");
   assert.deepEqual(need().planFaces(b.steps, g.apps), { "app:notion": "next" }, "★ 연결된 줄에 «연결 중» 이 남는다");
   assert.equal(need().tileFace(slack, { run: "doing", picked: false }).state, "fix", "★ 연결됐으면 칸은 자기 상태(손볼 것)를 말한다 — 차례 얼굴이 아니다");
@@ -425,6 +434,24 @@ t("PK2 ★ 고를 수 없다 — 연결됨 · 연결 끝난 확인 필요 · 준
   for (const x of [tile({ tone: "on", linked: true }), tile({ tone: "half", linked: true }), tile({ tone: "soon" }), tile({ tone: "err" }), tile({ tone: "off", pane: "" }), tile({ kind: "data", tone: "off", pane: "_git" })]) {
     assert.equal(need().pickable(x), false, JSON.stringify(x));
   }
+});
+
+const DBT = (id, o) => ({ key: "db:" + id, kind: "data", icon: id, label: id, word: "연결 전", tone: "off", pane: "_db", ...o });
+t("PK3 ★ 연결 전 데이터베이스 줄은 고를 수 있다 — 연결됨 · 못 읽음 · 다른 Git 서버 줄은 아니다 · 얼굴은 체크칸", () => {
+  assert.deepEqual([DBT("mysql"), DBT("neon", { tone: "unknown" })].map((x) => need().pickable(x)), [true, true]);
+  assert.deepEqual([DBT("postgres", { tone: "on", word: "1곳 연결됨" }), DBT("_", { tone: "err", word: "상태를 불러오지 못했어요" }), tile({ kind: "data", tone: "off", pane: "_git" })].map((x) => need().pickable(x)), [false, false, false]);
+  assert.deepEqual(need().tileFace(DBT("mysql"), { run: null, picked: false }), { state: "pick", mark: "check", sub: "연결 전", act: "" });
+  assert.equal(need().tileFace(DBT("mysql"), { run: null, picked: true }).state, "sel");
+  assert.equal(need().tileFace(DBT("postgres", { tone: "on", word: "1곳 연결됨" }), { run: null, picked: false }).mark, "ok");
+});
+t("K5 ★ 넘기는 열쇠 — 앱 줄은 앱 키 · 데이터베이스 줄은 db-<종류> · 둘 다 열쇠 꼴을 지난다", () => {
+  const toks = [tile({ pane: "slack" }), tile({ key: "code:github", pane: "github" }), DBT("mysql"), DBT("gcloud")].map((x) => need().takeToken(x));
+  assert.deepEqual(toks, ["slack", "github", "db-mysql", "db-gcloud"]);
+  assert.deepEqual(need().takeKeys(toks.join(",")), toks, "넘기는 열쇠가 열쇠 꼴에서 버려진다");
+  assert.deepEqual(need().takeKeys("_db"), [], "옛 꼴(_db)은 열쇠가 아니다");
+});
+t("K6 고른 데이터베이스 줄은 차례의 데이터베이스 칸이 된다", () => {
+  assert.deepEqual(need().runPlan(null, [DBT("mysql", { label: "MySQL" })]), [{ key: "db:mysql", kind: "db", label: "MySQL", icon: "mysql", from: "연결 전" }]);
 });
 
 const AIT = (icon, label, tone) => ({ key: "ai:" + icon, kind: "ai", icon, label, word: "", tone, pane: "_ai" });
@@ -482,6 +509,100 @@ t("SY ★ 넣을 말 — 승인 칸은 «자료 정리 승인» 을 그대로 �
   assert.ok(need().connectSaySeat("ChatGPT").includes("자료 정리 승인"));
   assert.equal(need().planSay({ kind: "seat", label: "Claude" }), SEAT);
   assert.equal(need().planSay({ kind: "app", label: "슬랙" }), need().connectSay("슬랙"));
+});
+t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표식이나 화면이 잰 조용함이면 기다림 · 도구 중 · 사람 말 뒤면 일하는 중 · 시계를 섞지 않는다", () => {
+  const A = (at, text, o = {}) => ({ type: "assistant", timestamp: at, message: { role: "assistant", content: [...(text ? [{ type: "text", text }] : []), ...(o.tool ? [{ type: "tool_use", id: "t", name: "x", input: {} }] : [])] }, ...(o.side ? { isSidechain: true } : {}) });
+  const U = (at, o = {}) => ({ type: "user", timestamp: at, message: { role: "user", content: o.text !== undefined ? o.text : [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }, ...(o.meta ? { isMeta: true } : {}) });
+  const SAY = (at, text) => U(at, { text: [{ type: "text", text }] });
+  const END = (at) => ({ type: "system", subtype: "turn_duration", timestamp: at });
+  const T = (s) => `2026-12-12T05:00:${String(s).padStart(2, "0")}Z`;
+  const ms = (s) => Date.parse(T(s));
+  const V = need(); const f = V.helperNoteOf; const I = V.HELPER_IDLE_MS;
+  assert.equal(V.NOTE_SINCE_SLACK_MS, 60000);
+  assert.equal(f([]), null, "말이 없는데 말을 지어낸다");
+  //  N1 로그인 부탁 뒤 멈춘 판(리니어 실측) — 차례 지시 뒤 말로 끝나고 턴 끝 표식 → 기다림
+  const ended = f([SAY(T(0), "리니어 연결해 줘"), A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))]);
+  assert.deepEqual(ended, { text: "리니어에 로그인만 해 주세요.", at: T(3), waiting: true }, "★ 말로 턴을 끝냈는데 기다린다고 안 한다");
+  //  N2 도구를 부르는 중 · 도구 결과 뒤 — 말은 보이되 기다림은 아니다(도구 결과 줄은 사람 말이 아니라 말이 지워지지 않는다)
+  assert.equal(f([A(T(1), "상태부터 볼게요.", { tool: true })], { quietMs: I * 9 }).waiting, false, "★ 도구를 부르는 중인데 사람을 기다린다고 한다");
+  const afterTool = f([A(T(1), "볼게요.", { tool: true }), U(T(2))], { quietMs: I * 9 });
+  assert.deepEqual([afterTool && afterTool.text, afterTool && afterTool.waiting], ["볼게요.", false], "도구 결과를 사람 말로 쳐 말을 지웠거나 기다린다고 한다");
+  //  N3 말로 끝났지만 표식이 아직 — 화면이 잰 조용함이 HELPER_IDLE_MS 면 기다림 · 1ms 모자라면 아직(줄의 시각과 화면 시계는 빼지 않는다)
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], { quietMs: I }).waiting, true, "조용함이 다 지났는데 기다린다고 안 한다");
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], { quietMs: I - 1 }).waiting, false, "조용함 전에 기다린다고 한다");
+  assert.equal(f([A("2099-01-01T00:00:00Z", "미래 시각 줄")], { quietMs: 0 }).waiting, false, "★ 줄의 시각(어긋난 시계)으로 조용함을 쟀다");
+  //  N4 ★ 사람이 방금 말했다(말 걸기 · [완료]를 눌렀어요) — 그 앞의 말은 지난 말이다(보이지 않는다)
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), SAY(T(3), "그 계정이요")]), null, "★ 사람이 답했는데 지난 물음을 아직 보인다");
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), SAY(T(3), "그 계정이요"), A(T(4), "그 계정으로 할게요.", { tool: true })]).text, "그 계정으로 할게요.");
+  //  N5 지난 차례(앞 앱)의 말은 새 차례 지시 뒤에 안 보인다 — 새 지시가 기록에 닿기 전엔 sinceMs 로 거른다
+  assert.equal(f([SAY(T(0), "깃허브 연결해 줘"), A(T(5), "깃허브 연결을 마쳤어요."), END(T(6)), SAY(T(7), "리니어 연결해 줘")]), null, "★ 앞 앱의 끝 말을 새 앱 줄에 보인다");
+  assert.equal(f([A(T(5), "깃허브 연결을 마쳤어요."), END(T(6))], { sinceMs: ms(10) }), null, "이번 차례 전의 말을 보인다");
+  assert.equal(f([A("", "시각 모름"), END("")], { sinceMs: ms(10) }).text, "시각 모름", "시각을 모르는 줄을 거른다(거를 근거가 없다)");
+  //  N6 부가지(서브에이전트) · 주입 줄은 말로 치지 않는다 — 주입 줄은 사람 말도 아니다
+  assert.equal(f([A(T(1), "부가지 말", { side: true })]), null, "부가지 말을 도우미 말로 보인다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { meta: true, text: [{ type: "text", text: "주입" }] })]).text, "본말", "주입 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { text: "  " })]).text, "본말", "빈 사람 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { text: "문자열 사람 말" })]), null, "문자열 꼴 사람 말을 못 알아봤다");
+  //  N7 자르기 — 굵게(**) 걷기 · 빈 줄 줄이기 · 최대 길이에서 «…»
+  const M = V.HELPER_NOTE_MAX;
+  assert.equal(V.trimHelperNote("**로그인**만 해 주세요\n\n\n\n끝"), "로그인만 해 주세요\n\n끝");
+  const long = V.trimHelperNote("가".repeat(M + 50));
+  assert.equal(long.length, M); assert.ok(long.endsWith("…"));
+  assert.equal(V.trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
+  //  N8 배선 — 창이 화면 시계로 조용함을 재고 · 접어도 읽고 · 새 앱을 보낼 때 지난 말을 지운다
+  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(hub, /\{ sinceMs: RUN\.sentAt \? RUN\.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date\.now\(\) - noteGrewAt \}/, "창이 조용함을 화면 시계로 재지 않는다");
+  assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) void readNote\(sid\); \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말을 안 읽는다(띠가 «기다려요» 를 못 말한다)");
+  assert.match(hub, /RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;\s*note = null;/, "새 앱을 보낼 때 앞 앱의 말을 지우지 않는다");
+});
+t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받은 끝부터 · 빈 판은 그대로 · 대화 파일이 갈리거나 줄면 처음부터 · 끝을 못 받으면 꼬리로 남아 겹치지 않는다 · 들고 있는 줄 상한", () => {
+  const V = need();
+  const L = (n) => JSON.stringify({ type: "assistant", timestamp: "2026-12-12T05:00:00Z", message: { content: [{ type: "text", text: `말${n}` }] } });
+  const texts = (f) => f.lines.map((x) => x.message.content[0].text);
+  let f = V.noteFeedEmpty();
+  assert.equal(V.noteFeedQuery(f), `tail=${V.NOTE_TAIL_BYTES}`, "처음 읽기가 꼬리가 아니다");
+  assert.equal(V.NOTE_TAIL_BYTES, 262144);
+  //  HF1 꼬리 읽기 — 줄을 들이고 끝 · 파일을 적는다(빈 줄 · 깨진 줄은 버린다)
+  let r = V.noteFeedNext(f, { text: L(1) + "\n\n{깨짐\n" + L(2) + "\n", to: 100, bytes: 100, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.uuid, texts(r.feed)], [false, 100, "c1", ["말1", "말2"]]);
+  f = r.feed;
+  assert.equal(V.noteFeedQuery(f), "from=100", "★ 다음 판이 받은 끝부터가 아니다(꼬리 전체를 다시 읽는다)");
+  //  HF2 이어 읽기 — 덧붙이고 끝이 나아간다
+  r = V.noteFeedNext(f, { text: L(3) + "\n", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.feed.to, texts(r.feed)], [150, ["말1", "말2", "말3"]]);
+  f = r.feed;
+  //  HF3 빈 판(새 줄 없음 · 파일 크기 = 받은 끝) — 그대로, 처음부터 다시 읽지 않는다
+  r = V.noteFeedNext(f, { text: "", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, texts(r.feed)], [false, 150, ["말1", "말2", "말3"]], "★ 새 줄이 없는데 처음부터 다시 읽는다");
+  //  HF4 대화 파일이 갈렸다(압축 · 새 대화) — 버리고 처음부터. 새 파일이 더 커도(크기로는 못 가른다) uuid 로 가른다
+  r = V.noteFeedNext(f, { text: L(9) + "\n", to: 500, bytes: 500, uuid: "c2" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.lines.length], [true, -1, 0], "★ 다른 대화 파일의 줄을 이어 붙였다");
+  //  HF5 파일이 줄었다(같은 uuid) — 처음부터 · 같은 크기는 아님(HF3)
+  r = V.noteFeedNext(f, { text: "", to: 149, bytes: 149, uuid: "c1" });
+  assert.equal(r.reset, true, "파일이 줄었는데 이어 읽는다");
+  //  HF6 끝을 못 받았다(헤더 없음) — 꼬리 읽기로 남고, 다음 꼬리 판은 갈아 끼운다(겹치지 않는다)
+  r = V.noteFeedNext(V.noteFeedEmpty(), { text: L(1) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.equal(r.feed.to, -1);
+  assert.equal(V.noteFeedQuery(r.feed), `tail=${V.NOTE_TAIL_BYTES}`);
+  r = V.noteFeedNext(r.feed, { text: L(1) + "\n" + L(2) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.deepEqual(texts(r.feed), ["말1", "말2"], "★ 꼬리를 다시 읽고 덧붙여 같은 말이 두 번 들어갔다");
+  //  HF7 상한 — 정확히 NOTE_KEEP_LINES 개는 다 들고, 하나 넘으면 가장 오래된 것을 버린다
+  const K = V.NOTE_KEEP_LINES;
+  const many = (n) => Array.from({ length: n }, (_, i) => L(i)).join("\n");
+  assert.equal(V.noteFeedNext(V.noteFeedEmpty(), { text: many(K), to: 1, bytes: 1, uuid: "c" }).feed.lines.length, K);
+  const over = V.noteFeedNext(V.noteFeedEmpty(), { text: many(K + 1), to: 1, bytes: 1, uuid: "c" }).feed;
+  assert.deepEqual([over.lines.length, texts(over)[0]], [K, "말1"], "상한을 넘겨 들거나 새 줄을 버렸다");
+});
+t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
+  const G = need().HALF_GRACE_MS;
+  assert.equal(G, 180000, "유예가 3분이 아니다");
+  assert.equal(need().halfGraceOver(undefined, 1e6), false);
+  assert.equal(need().halfGraceOver(null, 1e6), false);
+  assert.equal(need().halfGraceOver(1000, 1000 + G - 1), false, "★ 유예 전에 끝으로 친다");
+  assert.equal(need().halfGraceOver(1000, 1000 + G), true, "★ 정확히 유예가 지났는데 아직이라 한다");
+  assert.equal(need().halfGraceOver(5000, 1000), false);
+  //  반쯤 됨인데 연결이 아니면(linked 거짓 — 다시 로그인만 남은 옛 연결 등) 유예가 지나도 끝이 아니다.
+  assert.equal(need().planItemDone(P("app:x"), [{ key: "app:x", tone: "half", linked: false }], null, true), false);
 });
 t("SD 칸이 끝났나 — 승인: 저장됨 또는 요구 안 함 · 앱: 연결됨(linked · on) · 줄이 없으면 아직", () => {
   const seat = P("seat:claude", "seat", "Claude", "claude");
@@ -576,8 +697,16 @@ t("K2 ★ 칸의 얼굴 — 연결 전은 체크칸(고르면 sel) · 연결됨�
   assert.deepEqual(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).mark, "check");
   assert.equal(need().tileFace(T({ tone: "off", word: "연결 전" }), { run: null, picked: true }).state, "sel");
   assert.equal(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: "doing", picked: false }).state, "ok", "★ 연결됐는데 가져오는 중으로 보인다");
-  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "무엇을 모을지 정하면 돼요", act: "확인 필요" });
-  assert.equal(need().tileFace(T({ tone: "half", word: "다시 로그인", linked: false }), { run: null, picked: false }).state, "pick", "연결이 안 끝난 확인 필요는 다시 고를 수 있다");
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "무엇을 모을지 정하면 돼요", linked: true }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "모을 범위만 정하면 돼요", act: "범위 정하기" });
+  //  #6065 시안 — 손볼 칸의 말은 짧게, 로그인이 풀린 칸의 단추는 [다시 로그인]
+  assert.deepEqual(need().tileFace(T({ tone: "half", word: "다시 로그인해 주세요", linked: true, act: "다시 연결" }), { run: null, picked: false }), { state: "fix", mark: "fix", sub: "다시 로그인이 필요해요", act: "다시 로그인" });
+  assert.equal(need().tileFace(T({ tone: "half", word: "자동 수집이 멈췄습니다", linked: true }), { run: null, picked: false }).sub, "자동 수집이 멈췄어요");
+  //  팀이 이어 둔 칸 — 표시는 «팀», 아랫줄은 바로 쓴다는 말
+  assert.deepEqual(need().tileFace(T({ tone: "on", word: "연결됨" }), { run: null, picked: false, team: true }), { state: "ok", mark: "team", sub: "팀이 연결함 · 바로 씁니다", act: "" });
+  //  가져오는 중인 칸은 빙글이 없다(아랫줄 파란 말이 말한다)
+  assert.equal(need().tileFace(T({ tone: "off" }), { run: "doing", picked: true }).mark, null);
+  //  #6065 시안 — 연결이 안 끝난 확인 필요(다시 로그인)도 손볼 칸이다: 맨 위 알림 · 레일 배지가 세고, 누르면 그 앱만 곧바로 다시 잇는다.
+  assert.equal(need().tileFace(T({ tone: "half", word: "다시 로그인", linked: false }), { run: null, picked: false }).state, "fix", "★ 로그인이 풀린 앱이 체크칸으로 숨는다");
   assert.deepEqual(["doing", "turn", "next"].map((r) => need().tileFace(T({ tone: "off" }), { run: r, picked: true }).state), ["doing", "turn", "next"]);
   assert.equal(need().tileFace(T({ tone: "soon", word: "관리자가 먼저" }), { run: null, picked: false }).state, "off");
 });
@@ -591,6 +720,35 @@ t("K4 ★ 처음 설정 띠 — AI 가 없으면 [나중에 할게요] · 있으
   assert.deepEqual(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false }), { title: "wAi", checks: ["done", "cur", "cur"], home: true });
   assert.deepEqual(need().welcomeFace({ ai: 1, files: 3, apps: 1, team: false }), { title: "wAll", checks: ["done", "done", "done"], home: true });
   assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 0, team: false }).title, "wAi", "★ 경계 — 하나라도 남으면 준비 끝이 아니다");
+  //  #6065 — AI 없이 올리기 · 고르기를 먼저 해 둔 사람(셋 다 «지금») · 지난번에 AI 까지 하고 돌아온 사람
+  assert.deepEqual(need().welcomeFace({ ai: 0, files: 0, apps: 0, team: false, busy: { files: true, apps: true } }), { title: "wBusy", checks: ["cur", "cur", "cur"], home: false });
+  assert.equal(need().welcomeFace({ ai: 1, files: 0, apps: 0, team: false, back: true }).title, "wBack");
+  assert.equal(need().welcomeFace({ ai: 1, files: 1, apps: 1, team: false, back: true }).title, "wAll", "다 했으면 이어서가 아니라 준비 끝");
+});
+
+t("AO1~AO5 ★ 웹에서 앱을 여는 주소 — 스킴은 계정 서버가 정한다(QA 서버 = lively-qa), 꼴이 어긋나면 lively", () => {
+  const WS = "11111111-2222-3333-4444-555555555555";
+  //  AO1 — 종전 화면이 만들던 글자 그대로(connect-hub-runtime W1 · B2 가 같은 값을 본다)
+  assert.equal(need().appOpenUrl(null, WS, ["slack", "notion"]), "lively://open?ws=11111111-2222-3333-4444-555555555555&take=slack%2Cnotion");
+  assert.equal(need().appOpenUrl(undefined, WS, ["db-mysql"]), "lively://open?ws=11111111-2222-3333-4444-555555555555&take=db-mysql");
+  //  AO2
+  assert.equal(need().appOpenUrl("lively-qa", WS, ["slack"]), "lively-qa://open?ws=11111111-2222-3333-4444-555555555555&take=slack");
+  assert.equal(need().appOpenUrl("lively", WS, []), "lively://open?ws=11111111-2222-3333-4444-555555555555");
+  //  AO3 — 다른 앱 · 웹 주소 · 스크립트로 보내지 않는다
+  for (const bad of ["https", "javascript", "data", "slack", "Lively-QA", "lively_qa", "lively-", "lively-qa:", "lively-" + "a".repeat(21), "", 1, {}, ["lively-qa"]]) {
+    assert.ok(need().appOpenUrl(bad, WS, []).startsWith("lively://open"), `받은 값: ${JSON.stringify(bad)}`);
+  }
+  //  AO4
+  assert.equal(need().appOpenUrl("lively-qa", null, []), "lively-qa://open");
+  assert.equal(need().appOpenUrl(null, null, ["slack"]), "lively://open?take=slack");
+  //  AO5 — 열쇠는 앱이 받는 꼴만(takeKeys 와 같은 거르개)
+  assert.equal(need().appOpenUrl(null, null, ["Slack", "../x", "slack", "a b", "github"]), "lively://open?take=slack%2Cgithub");
+});
+
+t("AO6 ★ 배선 — 화면은 계정 서버의 스킴으로 appOpenUrl 을 부르고, 앱 주소를 손으로 짓지 않는다", () => {
+  const src = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  assert.match(src, /appOpenUrl\(g\?\.scheme, ws, keys\)/, "앱을 여는 자리가 계정 서버의 스킴을 넘기지 않는다");
+  assert.doesNotMatch(src, /['"`]lively:\/\//, "화면이 lively:// 를 손으로 짓는다 — QA 서버에서 운영 앱이 열린다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -16,7 +16,7 @@ const show = (v) => JSON.stringify(v);
 
 const tmp = mkdtempSync(path.join(tmpdir(), "stop-latch-"));
 try {
-  execFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), "node_modules/.bin/tsc"),
+  execFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/stop-latch.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { latchAfterRow, stoppedCanRevive, LIST_LAG_MS } = await import(path.join(tmp, "stop-latch.js"));

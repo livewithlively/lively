@@ -85,7 +85,8 @@
       "oneClick": true,
       "perMachine": false,
       "runAfterFinish": true,
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "include": "installer/uninstall-logout.nsh"
     }
   },
   "dependencies": {

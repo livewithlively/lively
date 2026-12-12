@@ -198,10 +198,11 @@ let toml = install();
   //  컴퓨터를 등록한 사람 이름으로 기록을 남긴다. 두 서버 모두, 제 테이블 안에(하위 테이블 [..env] 보다 앞에) 있어야 TOML 이 맞다.
   {
     const block = (name) => { const m = new RegExp(`\\[mcp_servers\\.${name}\\]\\n([\\s\\S]*?)(?=\\n\\[|$)`).exec(toml); return m ? m[1] : ""; };
-    const need = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN"];
+    //  #6123 — 세션 종류(LIVELY_SESSION_KIND)도 넘긴다: 프록시가 «사람 세션 안의 `codex exec`» 를 가려 x-lively-nested 를 싣는 데 쓴다.
+    const need = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_SESSION_KIND"];
     const has = (name) => { const l = /^env_vars = (\[.*\])$/m.exec(block(name)); if (!l) return false; try { const a = JSON.parse(l[1]); return need.every((n) => a.includes(n)) && !a.includes("LIVELY_TOKEN"); } catch { return false; } };
     has("lively") && has("lively-local")
-      ? ok("⑨d MCP 서버에 세션 환경을 넘긴다(env_vars: 세션 id · 세션 신원 — 훅 토큰은 제외)")
+      ? ok("⑨d MCP 서버에 세션 환경을 넘긴다(env_vars: 세션 id · 세션 신원 · 세션 종류 — 훅 토큰은 제외)")
       : bad("⑨d env_vars", `lively=${has("lively")} lively-local=${has("lively-local")}`);
   }
 }

@@ -32,7 +32,8 @@ const same = (got, want, n) => { const a = JSON.stringify(got), b = JSON.stringi
 // ── W — 셸 배선(소스) — 사이드바 열 접기(app-ctx)와 ☰ 걷기가 같은 판정(사이드바 주인)을 본다 ──
 {
   const main = readFileSync(path.join(WEB, "v2/main.ts"), "utf8");
-  const m = /const (\w+) = sideOwnerOfRoute\(tab\.route\) !== 'none';([\s\S]{0,600})/.exec(main);
+  //  셸은 사이드바 주인을 sideOwnerOfShell 에 묻는다 — 판정은 sideOwnerOfRoute 그대로이고, 가져오기 처음 설정이 서 있는 동안 처음 설정 주소만 «없음» 이다(2026-12-11 · app-gate-wiring G2).
+  const m = /const (\w+) = sideOwnerOfShell\(tab\.route\) !== 'none';([\s\S]{0,600})/.exec(main);
   check(!!m && new RegExp(`classList\\.toggle\\('app-ctx', !${m[1]}\\)`).test(m[2]) && new RegExp(`mobile\\?\\.setSide\\(${m[1]}\\)`).test(m[2]),
     "W  셸이 사이드바 주인으로 열 접기(app-ctx)와 ☰ 걷기(setSide)를 함께 정한다", m ? m[0].slice(0, 200) : "판정 줄 없음");
 }

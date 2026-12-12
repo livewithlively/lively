@@ -170,6 +170,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     -- #5827 에이전트 기록(목적 · 결정 · 믿음의 기록과 도구, 「에이전트」 앱) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
     --  꺼진 워크스페이스에는 기록 도구 · 주소 · 앱이 없다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다).
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS agent_record BOOLEAN NOT NULL DEFAULT false;
+    -- #6107 관리자 세션의 바로 확정 스위치. 기본 꺼짐 — 켜면 관리자의 대화 세션에서 «바로 확정»(apply)으로 낸 변경안이 판정함을 거치지 않고 반영된다.
+    --  에이전트의 실행 · 에이전트로 일하는 세션은 이 스위치와 상관없이 판정을 받는다. 사람이 화면에서만 켠다. 읽기 · 쓰기는 v6/record/enabled.ts 가 따로 한다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS record_session_apply BOOLEAN NOT NULL DEFAULT false;
     -- #5918 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret) 스위치. 기본 꺼짐 — 위와 같은 까닭으로 켜는 시점은 워크스페이스가 정한다.
     --  꺼진 워크스페이스에는 주소 · 도구 · 앱이 없다(저장한 칸은 남는다). 읽기 · 쓰기는 vault/enabled.ts 가 따로 한다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS vault BOOLEAN NOT NULL DEFAULT false;

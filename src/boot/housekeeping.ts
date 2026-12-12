@@ -31,7 +31,7 @@ import { liveAttachCount, scanAttachProcs } from "../terminal/terminal-pty.js";
 import { selfPtmxFdCount } from "../terminal/host-pty.js";
 import { setupNodeUpgrade, hydrateNodeStates } from "../node/registry.js";
 import { setupPreviewWsUpgrade } from "../preview/ws-proxy.js";
-import { startTaskScheduler } from "../node/task-scheduler.js";
+import { startTaskScheduler, armTaskDoneHook, armNodeHelloRewatch, armNodeActionDefaults } from "../node/task-scheduler.js";
 import { backfillMarkerSync, backfillSharedGroupWrite } from "../project/project-fs.js";
 import { startScheduler } from "../scheduler/index.js";
 import { forEachTenant } from "../scheduler/tenant-fanout.js";   // #2479 — 주기 정비의 워크스페이스 순회(#2418 기계 재사용)
@@ -190,6 +190,10 @@ export const LISTEN_STEPS: BootStep[] = [
   //  #4135 — 같은 구독이 «토큰 없는 살아 있는 노드 세션» 되채우기도 부른다. node-upgrade(노드 WS 수신) 뒤·동기라
   //  첫 스냅샷이 오기 전에 반드시 걸린다.
   { name: "node-session-discovery", gate: "always", run: () => { armNodeSessionDiscovery(); } },
+  // #6097 — 원격 위탁 완료 보고(taskdone) 구독 + 노드 hello 때 running 위탁 재장전. 종전엔 startTaskScheduler(DB 체인 ·
+  //  gate scheduler)에서만 걸려 요청별 테넌시(매니지드)에선 한 번도 안 걸렸다 — 원격 완료가 버려져 timeout 으로만 끝났다.
+  //  위 두 줄과 같은 이유로 이 자리(동기·DB 무접근 배선 · node-upgrade 뒤)다. 단일 슬롯 대입이라 startTaskScheduler 가 다시 걸어도 무해.
+  { name: "task-done-hook", gate: "always", run: () => { armTaskDoneHook(); armNodeHelloRewatch(); armNodeActionDefaults(); } },
 ];
 
 // #2578 — 이 스텝까지 끝나면 «스키마가 섰다»: 마이그레이션(schemas)·정책(self-rls)·등록부 활성화(재기동 판정)가

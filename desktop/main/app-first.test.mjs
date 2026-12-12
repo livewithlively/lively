@@ -259,6 +259,7 @@ function fakeServer(routes) {
 //  | EX4 | 5xx · 연결 실패                                   | network |
 //  | EX5 | 200 인데 계약과 다름(ok 아님 · 쿠키 이름 · 값의 공백/;/, · 빈 값 · 비-JSON) | bad |
 //  | EX6 | 어느 결과에도                                     | 코드가 실리지 않는다 |
+//  | EX7 | 목록의 last_entered_at(ISO 글 · 없음 · 읽을 수 없는 값) | 읽을 수 있는 시각만 ISO 로 싣고, 그 밖은 null — 그 목록으로 «마지막에 들어간 곳» 이 골라진다 |
 const EXCHANGED = {
   ok: true, account_session: SESSION, session_cookie: "lvly_sid", expires_in: 2592000, account: { email: "me@x.co", name: "나" },
   workspaces: [{ id: WS.toUpperCase(), name: "우리팀", state: "active" }, { id: "../etc", name: "x", state: "active" }, null, { id: WS2, name: "옆팀", state: "provisioning" }],
@@ -279,7 +280,7 @@ test("EX2 계약대로면 계정 세션을 돌려준다 — POST {code} 한 번 
   const r = await run();
   assert.deepEqual(r, {
     ok: true, session: { name: "lvly_sid", value: SESSION, expiresIn: 2592000 }, account: { email: "me@x.co", name: "나" },
-    workspaces: [{ id: WS, name: "우리팀", state: "active" }, { id: WS2, name: "옆팀", state: "provisioning" }],
+    workspaces: [{ id: WS, name: "우리팀", state: "active", last_entered_at: null }, { id: WS2, name: "옆팀", state: "provisioning", last_entered_at: null }],
   });
   assert.equal(sv.calls.length, 1);
   const c = sv.calls[0];
@@ -290,6 +291,30 @@ test("EX2 계약대로면 계정 세션을 돌려준다 — POST {code} 한 번 
   const bare = await ex([200, { ok: true, account_session: SESSION }]).run();
   assert.deepEqual(bare, { ok: true, session: { name: "lvly_sid", value: SESSION, expiresIn: null }, account: { email: null, name: null }, workspaces: [] });
   assert.equal((await ex([200, { ...EXCHANGED, expires_in: "3600" }]).run()).session.expiresIn, null, "글자 수명을 숫자로 읽었다");
+});
+
+test("EX7 ★ 목록의 마지막 입장 시각을 버리지 않는다 — 워크스페이스가 여럿이면 그 시각으로 «마지막에 들어간 곳» 을 고른다", async () => {
+  //  2026-12-11 — 계정 서버가 목록에 last_entered_at 을 싣는다(lvly-cloud appfirst.exchangeWorkspaceRow). 종전엔 여기서 id · name · state 만
+  //   남기고 버려서, 넘겨받은 직후의 고르기(pickWorkspace)가 근거 없이 목록의 첫째로 갔다 — 브라우저 로그인과 다른 곳에 떨어진다.
+  const { pickWorkspace } = await import("./account-workspace.mjs");
+  const WS3 = "33333333-2222-3333-4444-555555555555";
+  const list = [
+    { id: WS, name: "오래된 곳", state: "active", last_entered_at: "2026-12-01T00:00:00.000Z" },
+    { id: WS2, name: "어제 쓴 곳", state: "active", last_entered_at: "2026-12-10T13:05:00Z" },
+    { id: WS3, name: "안 들어간 곳", state: "active", last_entered_at: null },
+  ];
+  const r = await ex([200, { ...EXCHANGED, workspaces: list }]).run();
+  assert.deepEqual(r.workspaces.map((w) => w.last_entered_at), ["2026-12-01T00:00:00.000Z", "2026-12-10T13:05:00.000Z", null], "시각을 버렸거나 ISO 로 고정하지 않았다");
+  assert.deepEqual(pickWorkspace({ list: r.workspaces }), { id: WS2, from: "recent" }, "넘겨받은 목록으로 마지막에 들어간 곳을 못 골랐다");
+  assert.deepEqual(pickWorkspace({ list: [...r.workspaces].reverse() }), { id: WS2, from: "recent" });
+  //  읽을 수 없는 값 · 글이 아닌 값 · 옛 서버(칸 없음)는 null — 아무 글이나 싣지 않는다
+  const odd = await ex([200, { ...EXCHANGED, workspaces: [
+    { id: WS, name: "a", state: "active", last_entered_at: "언제" }, { id: WS2, name: "b", state: "active", last_entered_at: 1796900000000 },
+    { id: WS3, name: "c", state: "active", last_entered_at: "<script>" }, { id: "44444444-2222-3333-4444-555555555555", name: "d", state: "active" },
+  ] }]).run();
+  assert.deepEqual(odd.workspaces.map((w) => w.last_entered_at), [null, null, null, null]);
+  //  옛 서버의 목록이면 종전대로 목록의 첫째다(계정 홈으로 가지 않는다)
+  assert.deepEqual(pickWorkspace({ list: odd.workspaces }), { id: WS, from: "recent" });
 });
 
 test("EX3 401(틀림 · 이미 씀 · 기한 지남) · 그 밖의 4xx 는 bad_code — 다시 보내지 않는다", async () => {

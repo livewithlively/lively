@@ -88,6 +88,27 @@ async function startStatic(dir) {
  *  signal — AbortSignal. 끊기면 크롬을 죽이고 던진다(러너가 중단·첫 실패에서 예열을 거둔다).
  * @returns dump 된 DOM — 표지 없이 끝났으면 그때까지 받은 것(판정은 호출자가 한다). 실시간 상한 + 10초(최소 30초) 안에 안 끝나면 던진다.
  */
+/**
+ * 크롬의 «코드 서명 복제»를 끈다 — 맥 크롬은 뜰 때마다 앱 번들 전체(파일 1,348개 · 약 1.5GB)를 사용자 임시 영역의
+ *  `X/com.google.Chrome.code_sign_clone/` 에 APFS 복제하고, **정상 종료할 때만** 지운다. 시험은 표지를 받으면 크롬을 죽이므로
+ *  복제가 남는다 — 맥미니에 12일 만에 8,520개(파일 1,150만 개 · 디스크 전체 파일의 77%)가 쌓여 디스크가 찼다(2026-12-12).
+ *  같은 판 복제끼리는 블록을 나누지만 파일마다 메타데이터가 들고, 크롬이 갱신되면 옛 판 복제가 옛 판 블록을 붙든다.
+ *  크롬의 기능 스위치 `MacAppCodeSignClone` 으로 끈다(Chromium base::Feature — 끄면 복제 없이 원래 번들로 뜬다).
+ *  ⚠ 크롬은 `--disable-features` 가 여럿이면 **마지막 하나만** 듣는다 — 부르는 쪽이 준 것과 한 줄로 합친다(안 합치면 부르는 쪽 값이 이걸 지운다).
+ */
+export const CHROME_CLONE_FEATURE = "MacAppCodeSignClone";
+/** (순수) 인자에서 `--disable-features=` 를 모두 모아 하나로 합치고 복제 끄기를 더한다. 나머지 인자는 순서 그대로. */
+export function withCloneOff(args) {
+  const feats = [CHROME_CLONE_FEATURE];
+  const rest = [];
+  for (const a of args) {
+    const m = /^--disable-features=(.*)$/.exec(String(a));
+    if (!m) { rest.push(a); continue; }
+    for (const f of m[1].split(",").map((x) => x.trim()).filter(Boolean)) if (!feats.includes(f)) feats.push(f);
+  }
+  return [...rest, `--disable-features=${feats.join(",")}`];
+}
+
 export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", prefix = "headless-", virtualTimeBudget = 15000, args = [], serve = false, timeoutMs = 20000, signal = null }) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   let closed = Promise.resolve();
@@ -102,7 +123,7 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
     const aborted = () => new Error("크롬 띄우기를 거뒀다(abort)");
     if (signal?.aborted) throw aborted();
     return await new Promise((resolve, reject) => {
-      const child = spawn(chrome, [
+      const child = spawn(chrome, [...withCloneOff([
         "--headless=old", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
         // ⚠ 맥에서 세션(launchd Background 도메인)이 새 프로필로 크롬을 띄우면 «키체인 발견할 수 없음» 모달이 **사람 화면**에
         //  뜰 수 있다(지식 headless-chrome-keychain-dialog-macos) — OS 키체인 대신 목 키체인·기본 저장소를 쓴다.
@@ -118,8 +139,8 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
         //  --virtual-time-budget 만으로는 안 끝난다(ctx-rclick-runtime 실측 90초).
         //  args — 부르는 쪽이 더하는 인자(예: `--window-size=1400,900` — 넓은 폭 미디어 쿼리를 재야 하는 시험, #4443).
         ...args,
-        `--timeout=${timeoutMs}`, `--virtual-time-budget=${virtualTimeBudget}`, "--dump-dom", pageUrl,
-      ], { env: { ...process.env, HOME: dir }, stdio: ["ignore", "pipe", "pipe"] });
+        `--timeout=${timeoutMs}`, `--virtual-time-budget=${virtualTimeBudget}`, "--dump-dom",
+      ]), pageUrl], { env: { ...process.env, HOME: dir }, stdio: ["ignore", "pipe", "pipe"] });
       closed = new Promise((r) => child.once("close", r));
       let out = "", errOut = "", settled = false;
       const onAbort = () => done(reject, aborted());

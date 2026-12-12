@@ -263,7 +263,8 @@ export const threadIdSql = (alias = "s"): string => {
 
 // ⚠ body_md 를 포함한다 — 배치 프롬프트에 본문을 동봉하기 위해서다(buildSourceDigest). 빼면 에이전트가
 //  서버가 이미 쥔 것을 source_get 으로 다시 조회하고, 실측에선 인자를 틀려 19건 전부 실패 후 재시도했다.
-const INBOX_SEL = `s.id, s.name, s.kind, s.title, s.provenance, s.external_system, s.external_url,
+//  export — 가벼운 증류 시험(#6126)이 자료 id 로 같은 칸을 읽는다(머리줄 · 본문 조립이 이 칸들을 쓴다).
+export const INBOX_SEL = `s.id, s.name, s.kind, s.title, s.provenance, s.external_system, s.external_url,
   s.occurred_at, s.updated_at, s.fields, s.parent_external_id, s.body_md, s.visibility`;
 
 /** 자료 한 건의 «볼 수 있는 사람» 묶음 열쇠 — 열린 자료는 모두 한 묶음, 잠긴 자료는 대상이 같으면 한 묶음. */
@@ -1132,7 +1133,8 @@ function issueMeta(r: Record<string, unknown>, f: Record<string, unknown>): stri
   ];
 }
 
-function digestLine(r: Record<string, unknown>, lockEnforced = true): { head: string; body: string; truncated: boolean } {
+//  export — 가벼운 증류(#6126 lean/prompt.ts)가 같은 머리줄을 쓴다(머리줄의 꼬리표가 판정 재료라 두 실행 방식이 갈리면 안 된다).
+export function digestLine(r: Record<string, unknown>, lockEnforced = true): { head: string; body: string; truncated: boolean } {
   const f = (r.fields ?? {}) as Record<string, unknown>;
   const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
   const when = s(r.occurred_at ?? r.updated_at).slice(0, 19).replace("T", " ");
@@ -1209,9 +1211,11 @@ export function buildThreadKnowledgeBlock(kn: Record<string, unknown>[]): string
     `[이 스레드의 자료가 이미 지식에 연결돼 있다 — 새로 만들지 말고 그것을 갱신해라]`,
     `아래 지식에는 이번 대상 자료와 **같은 스레드**의 자료가 근거(derived_from)로 이미 연결돼 있다.`
       + ` 이번 자료는 그 논의의 후속(답글·정정·적용보고)이므로 **새 지식을 만들면 파편화된다.**`
-      + ` knowledge_save 를 같은 name 으로 불러 본문을 보강하고, 이번 자료 id 를 derived_from 에 실어라(저장과 연결이 한 번에 된다).`,
+      + ` knowledge_save 를 같은 name 으로 불러 mode='append'(끝에 덧붙일 조각) 또는 mode='edit'(edits=[{old, new}] — 바뀐 부분만)로 보강하고,`
+      + ` 이번 자료 id 를 derived_from 에 실어라(저장과 연결이 한 번에 된다).`,
     `⚠ 그 지식이 **이 스레드에서 만들어졌다는 뜻은 아니다** — 근거의 대부분이 다른 채널·다른 스레드의 논의이거나,`
-      + ` 사람이 다른 자료로 손수 쓴 문서일 수 있다. 그러니 기존 본문을 갈아엎지 말고 **덧붙여라.**`,
+      + ` 사람이 다른 자료로 손수 쓴 문서일 수 있다. 그러니 기존 본문을 갈아엎지 말고 **덧붙여라.**`
+      + ` (mode 없이 다시 저장하는 전체 교체는 증류 배치에서 서버가 거절한다.)`,
     ...lines, ...more,
     `(정말 다른 주제라고 판단될 때만 새로 만든다 — 그때도 왜 갈랐는지 본문에 남겨라.)`,
   ].join("\n");
@@ -1322,7 +1326,12 @@ export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o:
         "① 자료 본문은 **위에 이미 주어져 있다** — 그것부터 읽어라(source_get 재조회는 잘렸다고 표시된 것·못 실린 것만). "
         + "본문이 '[BINARY]' 로 시작하면 바이너리(PDF·이미지 등, 내용 미추출) — "
         + BINARY_TRIAGE_RULE,
-        "② 위 기준에 걸리면 knowledge_similar 로 중복을 먼저 확인한다 — 이미 있으면 새로 만들지 말고 그 지식을 갱신한다.",
+        "② 위 기준에 걸리면 knowledge_similar 로 중복을 먼저 확인한다 — 이미 있으면 새로 만들지 말고 그 지식을 갱신한다. "
+        + "갱신은 같은 name 에 mode='append'(끝에 덧붙일 조각) 또는 mode='edit'(edits=[{old, new}] — 바뀐 부분만)로 한다. "
+        + "이미 있는 지식을 mode 없이 다시 저장하는 전체 교체는 하지 않는다(증류 배치에서는 서버가 거절한다). "
+        //  #6110 후속 — 운영 판에서 실제로 난 우회 둘(첫 시도가 전체 교체로 거절됨 · 제목을 따로 고치느라 호출 1회 더)을 첫 시도부터 막는다.
+        + "내용이 이미 그 지식에 다 들어 있고 근거 연결만 빠졌으면 mode='append' 에 출처 한 줄(예: 출처: <자료 제목> (<날짜>))과 derived_from 만 싣는다 — 본문을 다시 보내지 않는다. "
+        + "제목도 바뀌면 같은 저장에 title 을 함께 싣는다(따로 knowledge_set_title 을 부르지 않는다).",
         "③ knowledge_save 로 저장한다(위 형식 규칙대로) — **derived_from: [이 지식이 나온 자료 id 전부]** 를 꼭 실어라. 저장과 자료↔지식 연결을 서버가 한 번에 한다"
         + "(source_link_knowledge 를 따로 부르지 마라 — 이 배치에서 derived_from 없는 저장은 거절된다)."
         //  축이 꺼진 조직에선 409 도 좁히기도 없다 — 이 문장이 남으면 증류기가 있지도 않은 거절을 피하려고
@@ -1334,6 +1343,11 @@ export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o:
         "⑤ 기준에 안 걸리면 skip 한다(저장도 연결도 하지 마). skip 도 판정으로 기록돼 그 자료는 다음 배치에 다시 올라오지 않는다(원문이 고쳐지면 그때 다시 본다).",
       ].join("\n");
   }
+}
+
+/** 그 조각이 실제로 나갈 글 — 레인이 덮어썼으면 그 값, 아니면 기본값. 가벼운 증류(#6126)가 헤드리스 판과 같은 기준 · 형식 · 스레드 조각을 쓴다. */
+export function distillerSection(d: DistillerRow, id: PromptSectionId, o: SectionOpts): string {
+  return sectionOverride(d, id) ?? distillerSectionDefault(id, d, o);
 }
 
 // 불변 조각 — 사람이 지울 수 없다.
@@ -1361,7 +1375,8 @@ export function distillerSectionViews(d: DistillerRow, o: SectionOpts): PromptSe
 }
 
 // 증류 산출은 지식 저장이다 — 지식을 형식 적용 표면에서 뺀 조직엔 블록을 붙이지 않는다(그 저장은 판정하지 않는다).
-function orgWritingBlock(fmt: WritingFormat): string {
+//  export — 가벼운 증류(#6126)의 두 단계가 같은 블록을 쓴다.
+export function orgWritingBlock(fmt: WritingFormat): string {
   const w = buildWritingGuideBlock(fmt, "knowledge");
   if (!w) return "";
   const head = ["[조직 서술 형식 — 레인 형식보다 우선]"];

@@ -53,6 +53,35 @@ async function load(): Promise<{ v: SvcView }> {
 const findSvc = (v: SvcView, key: string): Svc | undefined =>
   (v.all as Svc[]).find((s) => s.key === key) || LOGIN_SERVICES.find((s) => s.key === key);
 
+/**
+ * (#6065 가져오기 서랍의 [연결 끊기]) 내 계정 연결(OAuth · 토큰)을 끊는 길 — 끊을 것이 없거나 못 읽었으면 null.
+ *  돌려준 함수는 상세의 해제와 같다: 잃는 것만 묻고(확인 창) 끊는다. 끊었으면 true, 그만뒀으면 false, 실패는 알림 뒤 false.
+ */
+export async function appDisconnector(key: string): Promise<(() => Promise<boolean>) | null> {
+  let v: SvcView;
+  try { ({ v } = await load()); } catch (_) { return null; }
+  const svc = findSvc(v, key);
+  if (!svc) return null;
+  const cred = svc.token ? v.credMap.get(svc.token) : null;
+  const viaOAuth = !!(svc.oauth && v.oauthMap.get(svc.oauth)?.connected);
+  const viaToken = !!cred?.has_secret;
+  if (!viaOAuth && !viaToken) return null;
+  return async () => {
+    if (!await confirmDialog({
+      title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
+      message: 'AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.',
+      note: '저장해 둔 로그인 정보가 지워집니다 — 다시 쓰려면 처음부터 연결해야 합니다.',
+    })) return false;
+    try {
+      if (viaOAuth) await api('/api/ui/me/oauth/disconnect', { method: 'POST', body: JSON.stringify({ server: svc.oauth }) });
+      if (viaToken) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: svc.token, scope_key: cred.scope_key || '' }) });
+      await api('/api/ui/me/connect/tools', { method: 'POST', body: JSON.stringify({ app: svc.key, enabled: true }) }).catch(() => undefined);
+      toast('연결을 해제했습니다');
+      return true;
+    } catch (e: any) { toast((e && e.message) || '해제하지 못했습니다', true); return false; }
+  };
+}
+
 /** 이 앱이 지금 어떤 상태인가 — 세 갈래. 목록의 구역도, 상세의 문구도 이 하나로 갈린다. */
 type State = 'on' | 'off' | 'blocked';
 function stateOf(v: SvcView, svc: Svc): State {

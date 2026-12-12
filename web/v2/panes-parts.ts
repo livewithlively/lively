@@ -24,7 +24,7 @@ import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
 import { tasksPart } from './panes-tasks.js';
-import { knowledgePart } from './panes-knowledge.js';   // #4443 지식은 그 칸 안에서 읽는다(오른쪽 시트 없음)
+import { knDocPart, knowledgePart } from './panes-knowledge.js';   // #4443 지식은 그 칸 안에서 읽는다(오른쪽 시트 없음)
 import { ED_PATH_KEY, NOISE_RE, TRASH_DIR, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, kindOf, pnIcon, seedSessName, sessNameCache } from './panes-kit.js';
 import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
 import { inlineHtmlAssets } from '../lib/html-assets.js';   // #5869
@@ -64,7 +64,7 @@ function handIsElsewhere(): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || a.isContentEditable;
 }
 
-export type PartType = 'sessions' | 'console' | 'files' | 'sessfiles' | 'knowledge' | 'tasks' | 'timeline' | 'liv' | 'livdesk' | 'archive' | 'web' | 'editor' | 'apps' | 'preview' | 'sessapp' | 'sessask';
+export type PartType = 'sessions' | 'console' | 'files' | 'sessfiles' | 'knowledge' | 'kdoc' | 'tasks' | 'timeline' | 'liv' | 'livdesk' | 'archive' | 'web' | 'editor' | 'apps' | 'preview' | 'sessapp' | 'sessask';
 
 export interface PartCtx {
   id: number;
@@ -95,6 +95,8 @@ export interface PartCtx {
   trailHost: () => HTMLElement;
   /** 지금 세션의 발자취 **항목**(시간순 사본) — 그릇은 한 자리뿐이지만 재료는 여러 칸이 읽는다(#4876 콘솔). 세션이 없으면 빈 배열. */
   trailItems: () => TlItem[];
+  /** #6123 — 지금 세션의 발자취가 **뒤쪽만** 담았나(얇은 판 상한을 넘어 앞이 잘렸다 — loadThinTrail 의 from>0). 콘솔의 «처음 시킨 것» 이 그 첫 말을 «처음» 으로 믿지 않게. */
+  trailHeadCut?: () => boolean;
   /** 그 세션에만 딸리는 값의 저장 열쇠 — 세션이 있으면 세션, 없으면(새 세션 자리) 프로젝트로 떨어진다. */
   memKey: () => string;
   /** **이 곁칸 한 벌의 뿌리**. 부품끼리의 신호는 여기서만 오간다 — `document` 에 뿌리면 열려 있는 **모든
@@ -126,6 +128,9 @@ export interface Part {
   selectSession?: (sid: string | null) => void;
   /** 세션 부품만 — 지금 보는 세션 id(탭 줄이 어느 탭을 켤지 안다). null = 새 세션 자리. */
   currentSession?: () => string | null;
+  /** 세션 부품만(#6165) — 보고 있는 세션이 **같은 화면 그대로** 새 id 가 됐다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다).
+   *  selectSession 과 달리 화면을 다시 붙이지 않는다 — 이름표만 바꾼다. 그 세션을 보고 있지 않으면 아무것도 하지 않고 false. */
+  rekeySession?: (oldId: string, newId: string) => boolean;
   /** 탭의 × 를 눌렀다 — 있으면 셸은 탭을 빼지 않고 이것만 부른다(#4225 붙은 앱 탭: × = 이 세션에서 떼기.
    *  떼면 붙은 목록이 비고, 셸이 그걸 보고 탭을 걷는다). */
   onTabClose?: () => void;
@@ -156,6 +161,9 @@ export const PART_DEFS: PartDef[] = [
   // #4088 후속(2026-09-23) — 세션이 만든 파일이 **프로젝트 폴더 밖**(프로젝트 없는 세션·개인 폴더)에 있으면 여기서 본다. 폰의 «자료로 바로 가기»가 이 칸을 연다.
   { type: 'sessfiles', name: '세션 파일', icon: 'sessfiles', hint: '지금 보는 세션의 작업 폴더입니다 — 세션이 만든 파일을 보고 내려받아요.' },
   { type: 'knowledge', name: '지식', icon: 'wiki', hint: '세션들이 쓰고 고치는 글입니다. 워크스페이스 전체가 함께 봐요.' },
+  //  #5577(원준 2026-12-11 «지식을 하나 열어도 그 지식이 탭이 추가가 안되고 그냥 맨 처음 그 지식 목록이 있는게 지식 탭으로 옮겨짐») —
+  //   [지식] 탭은 늘 목록이고, 문서를 누르면 **문서마다 탭이 하나씩** 선다(자료 → 뷰어와 같은 꼴). [+] 로 열지 않는다 — 목록 · 답 글의 지식 이름으로만.
+  { type: 'kdoc', name: '지식 문서', icon: 'doc', multi: true, pickable: false, hint: '지식 목록에서 연 문서입니다 — 문서마다 탭이 하나씩 서요.' },
   // #4084 — 종전 «할 일». 종류 이름(type)은 그대로 둔다 — 저장된 배치가 이 이름으로 탭을 기억한다.
   //  #4135(원준 2026-09-27) — «태스크» → «프로젝트»: 본문을 늘 펼쳐 읽고, 이 세션의 태스크를 순서대로 둔다.
   //   그림은 프로젝트 과녁(#4233, 원준 2026-10-05). 그리는 자리의 크기에 맞춰 glyphAt() 이 13px 이하에선 작은 과녁으로 바꾼다.
@@ -429,6 +437,15 @@ function sessionsPart(ctx: PartCtx): Part {
     },
     selectSession: (sid) => select(sid),
     currentSession: () => (composing ? null : sel),
+    //  #6165 — 붙어 있는 세션 화면(mounted.h)은 그대로 두고 이름만 바꾼다. 다음 mountStage 는 «같은 세션» 으로 읽어 다시 붙이지 않는다.
+    rekeySession: (oldId, newId) => {
+      if (composing || sel !== oldId || !newId) return false;
+      sel = newId;
+      if (mounted && mounted.sid === oldId) mounted.sid = newId;
+      retry = 0;
+      ctx.onSessionPicked?.(newId);       // 주소 · 탭 제목 · 곁칸을 새 id 로(셸은 그대로 산다 — select 와 같은 알림)
+      return true;
+    },
   };
 }
 
@@ -1020,7 +1037,7 @@ function liveWebPart(ctx: PartCtx): Part {
   // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
   const hoText = el('span', { class: 'pn-web-ho-t' });
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
-    el('span', { class: 'pn-web-ho-h', text: 'AI 의 부탁' }), hoText,
+    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText,
     el('span', { class: 'pn-web-ho-acts' },
       el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
       el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));
@@ -1902,6 +1919,7 @@ export function makePart(type: PartType, ctx: PartCtx): Part {
   if (type === 'files') return filesPart(ctx);
   if (type === 'sessfiles') return sessFilesPart(ctx);
   if (type === 'knowledge') return knowledgePart(ctx);
+  if (type === 'kdoc') return knDocPart(ctx);
   if (type === 'tasks') return tasksPart(ctx);
   if (type === 'timeline') return timelinePart(ctx);
   if (type === 'apps') return appsPart(ctx);

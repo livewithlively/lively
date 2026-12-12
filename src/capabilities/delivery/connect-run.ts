@@ -1,0 +1,399 @@
+// 가져오기의 AI 세션 — 연결을 맡길 세션을 연다(#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다»).
+//
+//  가져오기 화면(web/v2/connect-hub.ts)은 앱 연결을 AI 세션에 맡긴다 — 그 AI 가 옆 브라우저를 조작하고, 사람은 로그인만 한다.
+//   종전엔 그 세션이 «리브 세션»(사람마다 하나 · 좌표 liv_profile.liv_session — me_liv_open)이었다. 리브가 제품에서 걷힌 뒤에도 좌표는
+//   남아 있어, 좌표의 세션이 멈춰 있으면(회수 · 오래전 세션) 서버는 말을 넣지 못하고(delivered:false) 화면은 그 말을 **숨은** 대화창
+//   입력칸에 넣어 둔 채 «리니어 가져오는 중 — AI가 하고 있어요» 를 띄웠다. 아무도 [보내기]를 누르지 않으니 영영 돌지 않았다
+//   (2026-12-12 상민 실측 — 9월에 열린 리브 세션 box-sangmin-yoon-6f55bc80 · restorable). 처음 한 번은 새로 열리니 되지만, 그 세션이
+//   회수된 뒤의 두 번째 가져오기부터는 누구에게나 같은 일이 난다.
+//
+//  그래서 가져오기는 리브 좌표를 읽지도 쓰지도 않는다:
+//   · 화면이 이번 차례의 세션(session_id)을 주면 그 세션에 넣는다.
+//   · 안 주면 이 사람이 최근에 연 가져오기 세션(게이트웨이 메모리)에 넣는다 — 단추를 두 번 누르거나 탭을 오가도 세션이 둘 서지 않게.
+//   · 그 세션이 멈췄거나 없으면(받는 쪽이 stopped · 404) 새로 연다 — 그 말이 첫 지시다(created:true).
+//   · 멈춤 밖의 실패(그 컴퓨터가 답하지 않음 · 권한 · 서버 고장)는 던진다 — 화면이 «시작하지 못했어요» 를 말한다.
+//     넣지 못한 말을 넣은 척하지 않는다(delivered:false 를 돌려주지 않는다).
+//  새 세션은 리브 세션과 같은 문(openLivSession — 로그인한 AI · 오토모드 · 첫 지시는 아웃박스)으로 열되 리브 좌표로 적지 않는다.
+//
+//  어디서 여나(2026-12-12 상민 «연결된 노드 있는데 중앙에서 실행되면 안 되지»): 새 세션 화면과 **같은 규칙**(web/v2/run-prefs.ts
+//   resolveNodeChoice)으로 실행 컴퓨터를 정한다 — 화면이 준 «실행 컴퓨터» 설정값(node: '' 자동 · 'central' · 노드 id)을 따르고, 자동이면
+//   켜져 있고 AI 를 띄울 수 있는 내 컴퓨터(세션이 많이 도는 쪽 · 최근 연결) → 공유 컴퓨터 → 중앙. 종전엔 늘 중앙에서 열었고, 중앙의 Claude 는
+//   자격 파일만 남고 실제로는 풀려 있어 새 세션이 «Not logged in · Please run /login» 에서 멈췄다(lively-46e3 실측 box-sangmin-yoon-f69e2cad).
+//   기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 거기 넣지 않고 새로 연다(화면이 준 이번 차례의 세션은 그대로 잇는다).
+
+import { z } from "zod";
+import type { Capability } from "../types.js";
+import { HttpError } from "../rest-util.js";
+import type { LivelyUser } from "../../context.js";
+import { restRead } from "./shared.js";
+import { livInstruction, livSessionHref, markWelcomeSession, pickLivHarness } from "./liv-chat.js";
+import { serialByKey } from "../../org/liv/session.js";
+import { currentTenant } from "../../org/tenant-context.js";
+import { logger } from "../../log.js";
+import { CONNECT_HELPER_LABEL } from "../../sessions/connect-helper.js";   // #5999 — 대기 알림이 같은 이름으로 알아본다
+
+/**
+ * 가져오기 세션의 이름 — 사람마다 하나인 «연결 도우미»(#5999 · 2026-12-12 상민 «연결 하나당 세션 하나씩 뜨기보다 연결 돕는 에이전트 하나»).
+ *  세션이 멈춰 새로 열어도 같은 도우미다 — 자리는 사람별 기록(liv_profile.connect_helper)에 남고, 세션 목록이 그 세션들에 «도우미» 표시를 달아
+ *  사이드바에서 뺀다(가져오기 창이 그 창이다).
+ */
+export const CONNECT_RUN_LABEL = CONNECT_HELPER_LABEL;
+/** 도우미 자리에 남기는 세션 수(지금 것 + 지난 것) — 지난 도우미 세션도 사이드바에 다시 서지 않게. */
+export const CONNECT_HELPER_KEEP = 10;
+
+/** (순수) 도우미 자리를 새 세션으로 — 지금 것을 맨 앞에, 겹치면 하나로, CONNECT_HELPER_KEEP 개까지. */
+export function nextHelperRef(
+  cur: { ids?: readonly string[] | null } | null | undefined, id: string, node: string, at: string,
+): { id: string; node: string; at: string; ids: string[] } {
+  const ids = [id, ...((cur?.ids ?? []).filter((x) => !!x && x !== id))].slice(0, CONNECT_HELPER_KEEP);
+  return { id, node, at, ids };
+}
+
+
+/** 화면이 주는 세션 id · 노드 id 의 꼴 — 박스 세션(box-…) · 노드 세션 · 노드. 값은 넣기 통로 · 노드 판정이 다시 본다(주인 · 생사). */
+const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+
+/** «실행 컴퓨터» 설정값 중 «늘 중앙» — 화면 run-prefs 의 NODE_CENTRAL 과 같은 값. '' = 자동 · 그 밖 = 노드 id. */
+export const PLACE_CENTRAL = "central";
+
+/** 기억한 세션의 컴퓨터를 모른다(화면이 준 세션에 넣었다) — 어떤 자리('' · 노드 id)와도 같지 않다. */
+export const NODE_UNKNOWN = "?";
+
+/** 가져오기 세션을 띄울 후보 컴퓨터 — 이 사람이 쓸 수 있는 것(내 것 · 공유)만. 세션 호스트 · 게이트웨이 자신 · 꺼 둔 노드는 빠진 채로 온다. */
+export interface PlaceNode {
+  id: string; name: string;
+  /** 내 소유인가(공유 여부와 따로 — 내 노드를 관리자가 공유로 지정할 수 있다). */
+  mine: boolean;
+  online: boolean;
+  /** 그 컴퓨터에서 지금 도는 세션 수 — 내 컴퓨터끼리 동률일 때 «내가 실제로 쓰는 곳». */
+  sessions: number;
+  /** 지금 연결이 붙은 시각(ms) — 꺼져 있으면 null. */
+  connectedAt: number | null;
+  /** 그 컴퓨터가 띄울 수 있는 하네스(노드가 보고한 것 · 미보고면 기준선). */
+  harnesses: readonly string[];
+}
+
+/** 정한 자리 — nodeId '' 면 중앙. fellBack = 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다(왜). */
+export interface ConnectPlace {
+  nodeId: string; nodeName: string | null; node: PlaceNode | null;
+  fellBack: { id: string; why: "offline" | "gone" | "no-ai" } | null;
+  /** 컴퓨터 목록을 못 읽어 자리를 모른다 — 중앙으로 열되, 기억한 세션은 «다른 자리» 로 가르지 않는다(격리 리뷰 2026-12-12). */
+  unknown?: boolean;
+}
+
+const aiHarnessesOf = (n: PlaceNode): string[] => n.harnesses.filter((k) => !!k && k !== "shell");
+
+/**
+ * (순수) 실행 컴퓨터를 정한다 — 화면 run-prefs 의 defaultNodeId · resolveNodeChoice 와 같은 규칙(서버 판).
+ *  'central' → 중앙. 노드 id → 그 노드가 켜져 있고 AI 를 띄울 수 있으면 그것, 아니면 규칙으로 돌아오고 까닭을 남긴다.
+ *  규칙(자동): 켜져 있고 AI 하네스가 있는 노드 중 내 것 → (내 것끼리) 세션 많은 쪽 → 최근 연결 / 없으면 공유 → 없으면 중앙('').
+ */
+export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string): ConnectPlace {
+  const central: ConnectPlace = { nodeId: "", nodeName: null, node: null, fellBack: null };
+  if (pref === PLACE_CENTRAL) return central;
+  const usableNode = (n: PlaceNode): boolean => n.online && aiHarnessesOf(n).length > 0;
+  let fellBack: ConnectPlace["fellBack"] = null;
+  if (pref) {
+    const n = nodes.find((x) => x.id === pref);
+    if (n && usableNode(n)) return { nodeId: n.id, nodeName: n.name, node: n, fellBack: null };
+    fellBack = { id: pref, why: !n ? "gone" : !n.online ? "offline" : "no-ai" };
+  }
+  const rank = (n: PlaceNode): number => (n.mine ? 1 : 0);
+  const best = nodes.filter(usableNode).slice().sort((a, b) =>
+    rank(b) - rank(a)
+    || (rank(a) === 1 ? b.sessions - a.sessions : 0)
+    || (b.connectedAt ?? 0) - (a.connectedAt ?? 0))[0];
+  return best ? { nodeId: best.id, nodeName: best.name, node: best, fellBack } : { ...central, fellBack };
+}
+
+/**
+ * (순수) 노드에서 띄울 하네스 — 이 사람이 로그인한 순서대로 그 노드가 띄울 수 있는 첫째.
+ *  없으면 내 컴퓨터는 그 PC 의 첫 AI(그 PC 의 로그인으로 돈다) · 공유 컴퓨터는 null — 거기엔 내 자격이 없어 로그인에서 멈춘다
+ *  (node-access #1101 — 멈춤 감시가 5분쯤 뒤에 죽인다). null 이면 부르는 쪽이 중앙으로 돌아간다(격리 리뷰 2026-12-12).
+ */
+export function nodeHarnessFor(n: PlaceNode, usable: readonly string[]): string | null {
+  const ai = aiHarnessesOf(n);
+  const hit = usable.find((k) => k !== "shell" && ai.includes(k));
+  if (hit) return hit;
+  return n.mine ? (ai[0] ?? null) : null;
+}
+
+/** 최근에 연 가져오기 세션을 기억하는 시간 — 그 사이 다시 맡기면 같은 세션에 넣는다(멈췄으면 새로 연다). */
+export const CONNECT_RUN_MEMO_MS = 12 * 60 * 60_000;
+
+export type ConnectRunResult =
+  | { ai: false; reason: "ai-not-connected" }
+  | {
+    ai: true; session_id: string; href: string;
+    /** true — 이번에 새로 열었다(그 말이 첫 지시) · false — 있던 세션에 넣었다. 어느 쪽이든 말은 들어갔다. */
+    created: boolean;
+    harness?: string; session?: unknown; initialPrompt?: string;
+    /** 멈춰 있어(또는 다른 컴퓨터에 있어) 갈음한 세션(있으면) — 화면이 옛 세션의 칸을 걷는 데 쓴다. */
+    replaced?: string;
+    /** 새로 연 세션이 도는 컴퓨터 — null 이면 중앙. 있던 세션에 넣었으면 없다. */
+    node?: { id: string; name: string | null } | null;
+    /** «실행 컴퓨터» 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다 — 화면이 그 사실을 말할 수 있게. */
+    node_fell_back?: { id: string; why: "offline" | "gone" | "no-ai" };
+  };
+
+/** 의존(시험 seam) — 실제 구현은 아래 realDeps. */
+export interface ConnectRunDeps {
+  /** 떠 있는 세션에 말을 넣는다(사람이 보낸 것과 같은 통로 — 주인 · 생사 판정 포함). 못 넣으면 던진다. */
+  deliver: (sessionId: string, userId: string, text: string) => Promise<unknown>;
+  /** 새 가져오기 세션을 그 말을 첫 지시로 연다(리브 좌표로 적지 않는다). nodeId '' = 중앙. */
+  open: (user: LivelyUser, text: string, harness: string, nodeId: string) => Promise<{ session_id: string; harness: string; session?: unknown }>;
+  /** 이 사람이 쓸 수 있는 컴퓨터(내 것 · 공유 — 세션 호스트 · 게이트웨이 자신 · 꺼 둔 노드 제외). */
+  nodes: (userId: string) => Promise<PlaceNode[]>;
+  /** 이 사람이 로그인한 하네스(순서 그대로). */
+  usable: (userId: string) => Promise<string[]>;
+  /** 세션으로 띄울 수 있는 하네스. */
+  launchable: () => Promise<readonly string[]>;
+  /** 연결 도우미 자리(사람별 기록 — 게이트웨이가 다시 떠도 남는다). 기억(memo)이 비었을 때 읽고, 새로 열면 적는다. */
+  helper: {
+    get: (userId: string) => Promise<{ id: string; node: string } | null>;
+    put: (userId: string, id: string, node: string) => Promise<void>;
+  };
+  /** 최근에 연 가져오기 세션 기억(열쇠 = 워크스페이스 | 사람) — 그 세션이 도는 컴퓨터(nodeOf — '' 중앙)도 함께. */
+  memo: { get(key: string): string | null; nodeOf(key: string): string | null; set(key: string, id: string, node?: string): void; drop(key: string): void };
+  /** 워크스페이스 열쇠 — 게이트웨이 한 프로세스가 여러 워크스페이스를 받는다. */
+  tenant: () => string;
+}
+
+/**
+ * (순수) 넣기 실패가 «그 세션이 멈췄거나 없다» 인가 — 그때만 새로 연다. 넣기 통로(deliverPromptForMember)는 멈춘 세션에
+ *  409 { stopped:true } 를, 못 붙는(없는 · 남의) 세션에 404 를 던진다. 그 밖(409 stopped:false = 그 컴퓨터가 답하지 않음 · 403 · 5xx)은 아니다.
+ */
+export function stoppedOrGone(e: unknown): boolean {
+  if (!(e instanceof HttpError)) return false;
+  if (e.status === 404) return true;
+  return e.status === 409 && e.body?.stopped === true;
+}
+
+/** (순수) 최근 세션 기억 — 열쇠마다 id 와 적은 시각. 오래된 것은 읽을 때 걷는다. */
+export function connectRunMemo(now: () => number = Date.now, ttl: number = CONNECT_RUN_MEMO_MS): ConnectRunDeps["memo"] {
+  const at = new Map<string, { id: string; node: string; t: number }>();
+  const live = (key: string) => {
+    const v = at.get(key);
+    if (!v) return null;
+    if (now() - v.t >= ttl) { at.delete(key); return null; }
+    return v;
+  };
+  return {
+    get: (key) => live(key)?.id ?? null,
+    nodeOf: (key) => live(key)?.node ?? null,
+    set: (key, id, node = "") => { at.set(key, { id, node, t: now() }); },
+    drop: (key) => { at.delete(key); },
+  };
+}
+
+/** 같은 사람의 가져오기 세션 열기를 한 줄로 — 두 요청이 겹쳐도 세션이 둘 서지 않게(뒤 요청은 앞이 연 세션에 넣는다). */
+const opening = serialByKey();
+
+/**
+ * 가져오기에 일 맡기기 — 판정 순서: 말 검사 → (맡길 세션: 화면이 준 것 → 기억한 것) 에 넣기 → 멈췄거나 없으면 새로 열기.
+ *  말은 text 로 주거나 job 으로 고른다(job 은 connect 하나 — 앱을 정하지 않은 «가져오기 도와줘»).
+ */
+export async function openConnectRun(
+  user: LivelyUser,
+  input: { text?: unknown; job?: unknown; session_id?: unknown; node?: unknown } | null | undefined,
+  d: ConnectRunDeps,
+): Promise<ConnectRunResult> {
+  const userId = String(user?.userId ?? "");
+  if (!userId) throw new HttpError(401, "인증이 필요합니다");
+  const hasText = input?.text !== undefined && input?.text !== null;
+  const job = input?.job === undefined || input?.job === null || input?.job === "" ? "connect" : String(input.job);
+  if (!hasText && job !== "connect") throw new HttpError(400, `가져오기가 맡는 일이 아닙니다: ${job}`);
+  const text = livInstruction(hasText ? { text: input!.text } : { job: "connect" });
+  const askedRaw = input?.session_id;
+  const asked = typeof askedRaw === "string" ? askedRaw.trim() : "";
+  if (askedRaw !== undefined && askedRaw !== null && askedRaw !== "" && !SESSION_ID_RE.test(asked)) {
+    throw new HttpError(400, "session_id 꼴이 아닙니다");
+  }
+  const prefRaw = input?.node;
+  const pref = typeof prefRaw === "string" ? prefRaw.trim() : "";
+  if (prefRaw !== undefined && prefRaw !== null && prefRaw !== "" && (typeof prefRaw !== "string" || (pref !== PLACE_CENTRAL && !SESSION_ID_RE.test(pref)))) {
+    throw new HttpError(400, "node 꼴이 아닙니다 — '' (자동) · 'central' · 노드 id");
+  }
+  const key = `${d.tenant()}|${userId}`;
+  return await opening.run(key, async () => {
+    //  자리는 한 번만 정한다(노드 목록 한 번) — 기억한 세션을 가를 때 · 새로 열 때 같은 답을 쓴다.
+    let placeP: Promise<ConnectPlace> | null = null;
+    const place = (): Promise<ConnectPlace> =>
+      (placeP ??= d.nodes(userId).then((nodes) => chooseConnectPlace(nodes, pref), (err) => {
+        logger.warn({ err, member: userId }, "가져오기 — 컴퓨터 목록을 못 읽어 중앙으로 정한다(기억한 세션은 그대로 둔다)");
+        return { ...chooseConnectPlace([], ""), unknown: true };
+      }));
+    let replaced: string | undefined;
+    let remembered = d.memo.get(key);
+    //  (#5999) 기억이 비었으면(게이트웨이가 다시 떴다 · 12시간이 지났다) 도우미 자리에서 잇는다 — 사람에게 도우미는 하나다.
+    if (!remembered) {
+      const h = await d.helper.get(userId).catch((err) => { logger.warn({ err, member: userId }, "가져오기 — 도우미 자리를 못 읽음(새로 열 수 있다)"); return null; });
+      if (h?.id) { d.memo.set(key, h.id, h.node ?? ""); remembered = h.id; }
+    }
+    //  기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 넣지 않는다(상민 2026-12-12). 화면이 준 이번 차례의 세션은 그대로 잇는다.
+    //   자리를 모르면(목록 실패) 가르지 않는다 — 잠깐의 목록 실패로 내 컴퓨터의 세션을 버리고 중앙(로그인이 풀린 자리)에서 새로 열지 않게.
+    if (remembered && remembered !== asked && !(await place()).unknown && (d.memo.nodeOf(key) ?? "") !== (await place()).nodeId) {
+      logger.info({ member: userId, session: remembered, at: d.memo.nodeOf(key) || "central", want: (await place()).nodeId || "central" },
+        "가져오기 — 기억한 세션이 다른 컴퓨터에 있어 새로 연다");
+      d.memo.drop(key);
+      replaced = remembered;
+      remembered = null;
+    }
+    const tries = [...new Set([asked, remembered].filter((x): x is string => !!x))];
+    for (const sid of tries) {
+      try {
+        await d.deliver(sid, userId, text);
+        //  기억을 새로 적는다(시각 갱신). 기억한 그 세션이면 자리도 그대로 · 화면이 준 다른 세션이면 «모르는 자리»(NODE_UNKNOWN) — 어느
+        //   컴퓨터인지 여기서 모르니, 다음에 화면이 세션을 안 주면 거기 넣지 않고 지금 규칙의 자리에서 새로 연다(엉뚱한 곳에 넣는 것보다 낫다).
+        d.memo.set(key, sid, sid === remembered ? (d.memo.nodeOf(key) ?? "") : NODE_UNKNOWN);
+        return { ai: true, session_id: sid, href: livSessionHref(sid), created: false };
+      } catch (e) {
+        if (!stoppedOrGone(e)) throw e;
+        if (remembered === sid) d.memo.drop(key);
+        replaced = replaced ?? sid;
+        logger.info({ member: userId, session: sid }, "가져오기 세션이 멈췄거나 없어 새로 연다");
+      }
+    }
+    const [usable, launchable, at] = await Promise.all([d.usable(userId).catch(() => [] as string[]), d.launchable(), place()]);
+    //  노드면 그 컴퓨터가 띄울 수 있는 하네스(이 사람이 로그인한 순서 → 내 PC 면 그 PC 의 첫 AI) · 중앙이면 로그인한 것 가운데 띄울 수 있는 첫째.
+    //   공유 컴퓨터에 내 로그인이 없으면(null) 중앙으로 돌아간다 — 거기서 열면 로그인에서 멈춘다.
+    const centralHarness = (): string | null => pickLivHarness(usable, launchable);
+    let nodeId = at.nodeId, nodeName = at.nodeName;
+    let harness = at.node ? nodeHarnessFor(at.node, usable) : null;
+    if (!harness) {
+      if (at.node) logger.info({ member: userId, node: at.nodeId }, "가져오기 — 공유 컴퓨터에 내 AI 로그인이 없어 중앙에서 연다");
+      nodeId = ""; nodeName = null; harness = centralHarness();
+    }
+    if (!harness) return { ai: false, reason: "ai-not-connected" };
+    //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
+    const failed = (e: unknown): never => {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(503, `가져오기 세션을 열지 못했습니다 — ${(e as Error)?.message ?? e}`, { cause: e });
+    };
+    let made: { session_id: string; harness: string; session?: unknown };
+    try {
+      made = await d.open(user, text, harness, nodeId);
+    } catch (e) {
+      //  목록과 여는 순간 사이에 그 컴퓨터가 꺼졌다(관문 404 · 409) — 중앙에서 한 번 더 연다(격리 리뷰 2026-12-12). 그 밖은 그대로 말한다.
+      const fallback = nodeId && e instanceof HttpError && (e.status === 404 || e.status === 409) ? centralHarness() : null;
+      if (!fallback) failed(e);
+      logger.warn({ member: userId, node: nodeId, err: (e as Error)?.message }, "가져오기 — 고른 컴퓨터에서 열지 못해 중앙에서 연다");
+      nodeId = ""; nodeName = null; harness = fallback!;
+      try { made = await d.open(user, text, harness, ""); } catch (e2) { failed(e2); }
+    }
+    d.memo.set(key, made!.session_id, nodeId);
+    //  도우미 자리를 새 세션으로 — 실패해도 맡기기는 끝났다(다음엔 기억에서 잇는다).
+    await d.helper.put(userId, made!.session_id, nodeId).catch((err) => logger.warn({ err, member: userId }, "가져오기 — 도우미 자리를 못 적음(비치명)"));
+    return {
+      ai: true, session_id: made!.session_id, href: livSessionHref(made!.session_id), created: true,
+      harness: made!.harness, session: made!.session, initialPrompt: text, ...(replaced ? { replaced } : {}),
+      node: nodeId ? { id: nodeId, name: nodeName } : null,
+      ...(at.fellBack ? { node_fell_back: at.fellBack } : {}),
+    };
+  });
+}
+
+/**
+ * (순수) 처음 설정의 2턴(정리 지시)이 묶인 세션이 방금 갈음됐으면 새 세션으로 옮긴 welcome 을 돌려준다 — 아니면 null(그대로 둔다).
+ *  2턴은 welcome.session_id 로 간다(org/liv/second-turn.ts). 처음 설정의 첫 칸이 연 세션이 멈춘 뒤 다음 칸이 새 세션을 열면, 묶음이 멈춘 세션에
+ *  남아 2턴이 거기로 가려 한다(격리 리뷰 2026-12-12). 이미 2턴이 나갔으면(distill_at) 옮기지 않는다.
+ */
+export function welcomeRebindOf<W extends { flow?: string | null; session_id?: string | null; distill_at?: string | null }>(
+  w: W | null | undefined, replaced: string | null | undefined, next: string | null | undefined,
+): W | null {
+  if (!w || !replaced || !next || replaced === next) return null;
+  if (w.flow !== "connect" || w.distill_at || w.session_id !== replaced) return null;
+  return { ...w, session_id: next };
+}
+
+/** 처음 설정 2턴의 묶음을 갈음된 세션에서 새 세션으로 옮긴다(welcomeRebindOf). 실패해도 맡기기는 끝났다(비치명 — 로그만). */
+async function rebindWelcomeSession(userId: string, replaced: string, next: string): Promise<void> {
+  try {
+    const { getLivProfile, appendLivProfile } = await import("../../org/store.js");
+    const w = welcomeRebindOf((await getLivProfile(userId))?.welcome, replaced, next);
+    if (w) await appendLivProfile(userId, { welcome: w });
+  } catch (err) {
+    logger.warn({ err, member: userId, from: replaced, to: next }, "처음 설정 2턴 묶음을 새 가져오기 세션으로 옮기지 못함(비치명)");
+  }
+}
+
+const memo = connectRunMemo();
+
+const realDeps: ConnectRunDeps = {
+  deliver: async (sessionId, userId, text) => {
+    const { deliverPromptForMember } = await import("../../terminal/deliver-prompt.js");
+    return deliverPromptForMember(sessionId, userId, text);
+  },
+  open: async (user, text, harness, nodeId) => {
+    const { openLivSession } = await import("../../org/liv/session.js");
+    //  모델은 하네스 기본 그대로 — 리브 대화 등급(sonnet · #6080)은 리브 대화에만. distill 등급이 곧 기본값이다(catalog.livSessionFlags).
+    const made = await openLivSession(user, { prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId, tier: "distill" });
+    return { session_id: made.session_id, harness: made.harness, session: made.session };
+  },
+  nodes: async (userId) => {
+    //  /api/ui/nodes?usable=1 과 같은 술어(켜 둔 · 내 것이거나 공유) + 세션을 띄울 대상이 아닌 것(세션 호스트 · 게이트웨이 자신) 제외.
+    const [{ listNodes }, { liveNodes, isSelfNode }, { nodeOpenTo }, { nodeHarnesses }] = await Promise.all([
+      import("../../node/store.js"), import("../../node/registry.js"), import("../../node/node-access.js"), import("../../node/protocol.js"),
+    ]);
+    const live = new Map(liveNodes().map((n) => [n.id, n]));
+    return (await listNodes())
+      .filter((n) => n.enabled && !n.session_host && !isSelfNode(n.id) && nodeOpenTo(n, userId))
+      .map((n) => {
+        const lv = live.get(n.id);
+        return {
+          id: n.id, name: n.name, mine: n.owner_member === userId, online: !!lv?.online,
+          sessions: lv?.sessions ?? 0, connectedAt: lv?.connectedAt ?? null, harnesses: nodeHarnesses(n.agent_harnesses),
+        };
+      });
+  },
+  usable: async (userId) => {
+    const { memberUsableHarnesses } = await import("../../terminal/profiles.js");
+    return memberUsableHarnesses(userId);
+  },
+  launchable: async () => {
+    const { HARNESSES } = await import("../../terminal/catalog.js");
+    return HARNESSES.map((h) => h.key).filter((k) => k !== "shell");
+  },
+  helper: {
+    get: async (userId) => {
+      const { getLivProfile } = await import("../../org/store.js");
+      const r = (await getLivProfile(userId))?.connect_helper;
+      return r && typeof r.id === "string" && r.id ? { id: r.id, node: typeof r.node === "string" ? r.node : "" } : null;
+    },
+    put: async (userId, id, node) => {
+      const { getLivProfile, setConnectHelper } = await import("../../org/store.js");
+      const cur = (await getLivProfile(userId))?.connect_helper ?? null;
+      await setConnectHelper(userId, nextHelperRef(cur, id, node, new Date().toISOString()));
+    },
+  },
+  memo,
+  tenant: () => String(currentTenant()?.id ?? ""),
+};
+
+export const connectRunCapabilities: Capability[] = [
+  restRead("me_connect_open", "가져오기에 일 맡기기",
+    "가져오기 화면이 앱 연결을 AI 세션에 맡긴다 — 이번 차례의 세션(session_id)이나 이 사람이 최근에 연 가져오기 세션이 떠 있으면 그 세션에 말을 넣고" +
+    "(created:false), 멈췄거나 없으면 그 말을 첫 지시로 새 세션을 연다(created:true · replaced = 갈음한 세션). 리브 좌표는 쓰지 않는다. " +
+    "말은 text 로 주거나 job:connect(앱을 정하지 않은 가져오기). 새 세션은 새 세션 화면과 같은 규칙의 컴퓨터에서 연다(node — 자동이면 켜 둔 내 컴퓨터 → 공유 → 중앙). " +
+    "로그인한 AI 가 없으면 열지 않고 ai:false. 넣지 못했으면(멈춤 밖의 실패) 던진다.",
+    [{ method: "POST", paths: ["/api/ui/me/connect/open"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      const r = await openConnectRun(user, input, realDeps);
+      if (input?.from === "welcome" && r.ai) {
+        const uid = String(user?.userId ?? "");
+        //  갈음했으면 2턴 묶음을 새 세션으로 옮긴 뒤, 아직 안 묶였으면 묶는다(markWelcomeSession 은 이미 묶였으면 건드리지 않는다).
+        if (r.created && r.replaced) await rebindWelcomeSession(uid, r.replaced, r.session_id);
+        await markWelcomeSession(uid, r.session_id);
+      }
+      return r;
+    },
+    false,
+    {
+      text: z.string().optional().describe("AI 에게 맡길 말(주면 job 대신 이 말)"),
+      job: z.enum(["connect"]).optional().describe("text 가 없을 때 — connect = 앱을 정하지 않은 가져오기"),
+      // ⚠ zod .max() 를 두지 않는다 — 꼴 · 길이 판정은 핸들러가 사람이 읽는 말로 한다.
+      session_id: z.string().optional().describe("이번 차례의 세션 — 떠 있으면 거기 넣고, 멈췄거나 없으면 새로 연다"),
+      node: z.string().optional().describe("«실행 컴퓨터» 설정값 — '' 자동(켜 둔 내 컴퓨터 → 공유 → 중앙) · 'central' 늘 중앙 · 노드 id"),
+      from: z.enum(["welcome"]).optional().describe("처음 설정에서 부를 때 — 이 세션이 연결을 마친 뒤 정리 지시(2턴)를 받는다"),
+    }),
+];

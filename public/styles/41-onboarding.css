@@ -116,6 +116,16 @@
 .ob-gs-t{font-size:14px; line-height:20px; font-weight:600; color:var(--ink)}
 .ob-gs-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
 .ob-gs-wait{font-size:12.5px; color:var(--muted)}
+/* (#6065) 앱이 깔고 브라우저로 로그인하는 길 — 지금 할 걸음은 파란 번호, 끝난 걸음은 초록 체크 */
+.ob-gs[data-state="on"] .ob-gs-n{background:var(--blue); color:var(--on-fill)}
+.ob-gs[data-state="done"] .ob-gs-n{background:var(--ok-bg); color:var(--ok)}
+.ob-gs[data-state="done"] .ob-gs-t{color:var(--ink-sub); font-weight:500}
+.ob-gs-hint{font-size:12.5px; line-height:1.5; color:var(--ink-sub); word-break:keep-all}
+/* Windows 확인 창 안내 — 설치 막대 아래 눈에 띄게(확인 창이 작업 표시줄에 숨어 뜨면 사람이 못 보고 기다린다) */
+.ob-gs-win{display:block; margin-top:4px; padding:8px 10px; border:1px solid var(--warn-line); border-radius:8px; background:var(--warn-bg); color:var(--warn-ink); font-weight:600}
+/* 안내는 한 번에 하나 — 숨은 안내가 있는 칸은 «진행 중» · 누르면 그 안내가 펴진다 */
+.ob-ai-item.ob-ai-has:not(.ob-ai-open) > .ob-ai-card{cursor:pointer}
+.ob-ai-busy{font-size:11.5px; font-weight:700; color:var(--blue); white-space:nowrap}
 /* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
 .ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
 /* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
@@ -219,6 +229,12 @@
   filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: no-preference) {
   .v2-side, #v2-root > .v2-rail, #v2-root > .v2-topbar { transition: filter .28s ease, opacity .28s ease; } }
+/* 처음 설정 = 가져오기 페이지(#6065 · 2026-12-11 원준 «다른 곳 클릭해서 들어갈 수도 있을 것 같은 환경 · 블러 씌우든 해서 못 건드리게»).
+   셸은 가져오기와 같다(사이드바 없음 · 레일은 가져오기에 켜짐). 레일 · 맨윗줄 · 탭 줄은 자리를 지키되 흐리고 만질 수 없다 —
+   막는 본체는 main.ts setObImport 의 inert, 여기 pointer-events 는 이중 잠금이다. 나가는 문은 화면 안의 띠 단추뿐. */
+#v2-root.ob-import > .v2-rail, #v2-root.ob-import > .v2-topbar, #v2-root.ob-import .v2-tabs, #v2-root.ob-import > .v2-split-x {
+  filter: blur(2.5px); opacity: .45; pointer-events: none; user-select: none; -webkit-user-select: none; }
+@media (max-width: 900px) { #v2-root.ob-import > .v2-mtabs { filter: blur(2.5px); opacity: .45; pointer-events: none; } }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
    ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
 .ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;
@@ -704,8 +720,9 @@
 .wf-close:hover{background:rgba(255, 255, 255, .28)}
 .wf-note{margin:0; padding:40px 20px; text-align:center; font-size:14px; color:var(--on-fill)}
 /* 처음 뜨는 창(#5598) — 처음 설정을 지나 셸에 온 사람에게 한 번. 뒤의 워크스페이스가 비쳐 보이게 바탕을 옅게 깔고, 영상 위에 머리말을 세운다. */
-.wf-modal.wf-first{padding-top:92px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
-.wf-first .wf-modal-box{width:min(960px, 100%, calc((100vh - 150px) * 16 / 9))}
+/* (원준 2026-12-11 «영상이 좀 많이 컸으면») 960px 상한을 걷었다가, 화면을 거의 채우니 «너무 큼»(2026-12-12) — 1120px · 창 폭 82% · 위아래 여백을 넉넉히 둔 높이 중 작은 값. */
+.wf-modal.wf-first{padding:76px 28px 20px; background:rgba(var(--shadow-ink), .5); -webkit-backdrop-filter:blur(1.5px); backdrop-filter:blur(1.5px)}
+.wf-first .wf-modal-box{width:min(1120px, 82%, calc((100vh - 240px) * 16 / 9))}
 .wf-first .wf{box-shadow:0 30px 80px -20px rgba(var(--shadow-ink), .6)}
 .wf-head{position:absolute; left:2px; right:48px; bottom:calc(100% + 12px); display:flex; flex-direction:column; gap:3px; color:var(--on-fill); text-shadow:0 1px 8px rgba(var(--shadow-ink), .5)}
 .wf-head b{font-size:19px; font-weight:800; letter-spacing:-.02em; color:inherit}

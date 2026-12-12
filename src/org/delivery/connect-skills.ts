@@ -47,7 +47,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     id: "liv-connect", source: "_router", label: "외부 앱 연결",
     summary: "외부 앱의 연결 상태를 한 번에 보여 주고, 고른 앱을 연결합니다.",
     description: "외부 앱 연결의 입구 — 앱을 정하지 않고 «외부 앱 연결 도와줘»·«무슨 앱을 연결할 수 있어»·«연결 상태 봐줘» 라고 할 때 쓴다. "
-      + "앱마다 준비·연결·수집 상태를 한 번에 보여 주고(org_connect_status) 고른 앱의 liv-connect-<앱> 스킬로 넘긴다. 처음 설정의 외부 앱 연결도 여기서 시작한다. «자료 정리 승인» 도 여기서 한다.",
+      + "앱마다 준비·연결·수집 상태를 한 번에 보여 주고(org_connect_status) 고른 앱의 liv-connect-<앱> 스킬로 넘긴다. 가져오기 창이 «liv-connect 스킬로 ○○ 연결해 줘» 로 부르면 곧바로 그 앱 스킬로 넘긴다. «자료 정리 승인» 도 여기서 한다.",
   },
   {
     id: "liv-connect-slack", source: "slack", label: "슬랙 연결",
@@ -67,7 +67,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   {
     id: "liv-connect-github", source: "github", label: "깃허브 연결",
     summary: "깃허브를 라이블리에 연결하고 모을 저장소를 정합니다.",
-    description: "깃허브를 라이블리에 연결한다 — 앱 준비 확인, 연결(읽힐 저장소 고르기), 모을 저장소 정하기, 첫 수집. 트리거 «깃허브 연결» / «GitHub 연결».",
+    description: "깃허브를 라이블리에 연결한다 — 앱 준비 확인, 연결(GitHub App 또는 개인 토큰), 모을 저장소 정하기, 첫 수집. 트리거 «깃허브 연결» / «GitHub 연결».",
   },
   {
     id: "liv-connect-gitlab", source: "gitlab", label: "깃랩 연결",
@@ -77,7 +77,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   {
     id: "liv-connect-google", source: "google", label: "구글 연결",
     summary: "구글 계정(드라이브·지메일·캘린더)을 라이블리에 연결합니다.",
-    description: "구글(드라이브·지메일·캘린더)을 라이블리에 연결한다 — 앱 준비 확인, 계정 연결, 모을 범위, 첫 수집. 트리거 «구글 연결» / «지메일 연결» / «구글 드라이브 연결».",
+    description: "구글(드라이브·지메일)을 라이블리에 연결한다 — 앱 준비 확인, 계정 연결, 모을 범위, 첫 수집(캘린더는 AI 도구로만). 트리거 «구글 연결» / «지메일 연결» / «구글 드라이브 연결».",
   },
   {
     id: "liv-connect-outlook", source: "outlook", label: "아웃룩 연결",
@@ -116,7 +116,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   {
     id: "liv-connect-claude", source: "claude-connector", label: "Claude 커넥터로 모으기",
     summary: "Claude 에 연결해 둔 슬랙·지메일·노션으로 자료를 모읍니다.",
-    description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나 라이블리 수집기가 없는 앱일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
+    description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
   },
 ];
 

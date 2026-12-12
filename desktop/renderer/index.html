@@ -19,12 +19,13 @@
 <main class="signin">
   <div class="brand">
     <svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#16C79A"></rect><circle cx="14" cy="14" r="6.6" fill="none" stroke="#FFFFFF" stroke-width="3.5"></circle></svg>
-    <span>라이블리</span>
+    <span id="brand-name">라이블리</span>
   </div>
 
   <!-- 1 시작 — 단추 하나 · 맨 아래에 자체 서버 링크 -->
   <section class="screen hidden" id="scr-start">
-    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저가 열리면 거기서 로그인하세요. 끝나면 이 앱에 워크스페이스가 열립니다.</p></div>
+    <div class="mhead"><h1>라이블리에 로그인</h1><p class="p">브라우저에서 로그인하면
+이 앱에 워크스페이스가 열립니다.</p></div>
     <div class="mbody">
       <button class="btn pri wide" id="go-cloud">Lively 앱 열기</button>
       <p class="err" id="start-err"></p>
@@ -48,18 +49,15 @@
     </div>
   </section>
 
-  <!-- 2 승인 대기 -->
+  <!-- 2 로그인 대기 — 도는 표시 없이 글 두 줄과 단추(2026-12-11 원준). 끝나면 메인이 이 창을 내린다 — 창이 닫히는 것이 곧 끝났다는 신호다. -->
   <section class="screen hidden" id="scr-wait">
-    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저가 열렸습니다. 거기서 로그인을 마치면 이 창은 저절로 닫힙니다.</p></div>
-    <div class="mbody center">
+    <div class="mhead"><h1>브라우저에서 로그인하세요</h1><p class="p" id="wait-p">브라우저에서 로그인을 마치면
+이 창은 저절로 닫힙니다.</p></div>
+    <div class="mbody">
       <div class="codechip hidden" id="wait-chip"><div class="k">연결 코드</div><div class="c" id="wait-code"></div></div>
-      <div class="waiting"><span class="spin"></span>승인을 기다리는 중입니다</div>
       <p class="hint" id="wait-ttl">15분 안에 승인하지 않으면 다시 시작해야 합니다.</p>
-    </div>
-    <div class="mfoot">
-      <span class="grow"></span>
-      <button class="btn sec" id="wait-cancel">취소</button>
-      <button class="btn pri" id="wait-reopen">브라우저 다시 열기</button>
+      <button class="btn sec wide" id="wait-reopen">브라우저 다시 열기</button>
+      <button class="lnk" id="wait-cancel" type="button">취소</button>
     </div>
   </section>
 
