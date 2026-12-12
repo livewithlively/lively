@@ -330,6 +330,20 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("S10 지금 코드와 맞지 않던 지시(낡은 경고 · 메일 공개범위 · 목록에서 고르기 · DB 덮어쓰기 · git HTTPS · capture 순서 · 못 해요 · 토큰은 화면 칸 먼저 · 고르고 알린다 · 마지막 말)를 다시 들이지 않는다");
 }
 
+// ── S11 (#5999 2026-12-12 상민 «기본 범위로 바로 수집 켜기로 가») 허용이 끝나면 수집은 저절로 켜진다 ──
+//  서버가 허용 직후 기본 범위로 켠다(capabilities/connect-autostart.ts). 스킬이 그 뒤에 `_set` 을 다시 부르면 사람이 좁혀 둔 범위를
+//  덮을 수 있고, 저절로 안 켜진 경우(꺼 둔 적 · 메일 공개범위 · 토큰 앱)는 종전 절차로 가야 한다.
+{
+  const common = fs.readFileSync(path.join(SRC_DIR, "_common.md"), "utf8");
+  const keep = common.slice(common.indexOf("### 지키는 것"), common.indexOf("### 연결 뒤"));
+  const rule = keep.split("\n").find((l) => /^11\. \*\*허용이 끝나면 수집은 저절로 켜진다\.\*\*/.test(l)) ?? "";
+  assert.ok(rule, "★ S11 «지키는 것» 에 «허용이 끝나면 수집은 저절로 켜진다» 가 없다");
+  for (const app of ["슬랙", "리니어", "깃허브", "구글", "아웃룩", "노션"]) assert.ok(rule.includes(app), `S11 ${app} 이 빠졌다`);
+  assert.match(rule, /`collecting` 이면 켜려고 `_set` 을 다시 부르지 않는다/, "★ S11 켜진 뒤 `_set` 을 다시 부르지 말라는 말이 없다");
+  assert.match(rule, /`set_scope` 로 남아 있으면 저절로 켜지지 않은 것이다/, "S11 저절로 안 켜진 경우의 길이 없다");
+  ok("S11 허용이 끝나면 수집은 저절로 켜진다 — 켜진 뒤 다시 켜지 않고, 안 켜졌으면 앱 절차대로");
+}
+
 // ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
 //  가져오기 창이 AI 의 글을 사람에게 보여 준다 — «State: connect. Start.» 같은 영어 메모가 그대로 나갔다(리니어 실측).
 {
