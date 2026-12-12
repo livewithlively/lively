@@ -12,6 +12,7 @@
 //  T6 컴퓨터가 꺼짐 — 컴퓨터 이름 · 단추 잠김   T7 세션이 꺼짐(줄 없음) — 되살리기 뒤 글   T8 확인을 기다림 — 「AI 세션 보기」
 //  T9 지어낸 줄(observed:false) — 멈췄다 하지 않는다   T10 상태를 못 읽음 — 멈췄다 하지 않는다
 //  T11 막 연 만들기 — 2분 동안은 말하지 않는다   T12 ② 카드 기다림 · 다시 돌면 걷힌다   T13 닫으면 더 묻지 않는다   W 페이지 예외 없음
+//  W2 가짜 응답의 본문은 곧바로 — 진짜 본문 읽기 0회(아래 FETCH 머리말: 가상 시간이 그 읽기를 기다려 주지 않아 고정 대기가 흔들렸다)
 //
 // fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ · public/styles 를 물린다(이 변경 전 origin/main 에서 T1 · T4~T8 이 빨갛다).
 import { execFileSync } from "node:child_process";
@@ -35,14 +36,20 @@ const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8"))
 
 const CARD = { name: "회의록", who: "회의에 들어가는 사람", items: "날짜 · 내용", can: ["정리", "찾기"], not: "", first: "날짜별 목록", ref: "", notify: "" };
 //  window.__row — 세션 한 줄(undefined 면 줄 없음 · "fail" 이면 500). __calls — 세션 상태 조회 · 되살리기 · 보낸 글.
-const FETCH = `<script>window.__prompts = []; window.__calls = []; window.__row = { agentState: "busy", working: true };
+//  ⚠ 가짜 응답의 본문은 곧바로(마이크로태스크로) 준다. 진짜 Response 의 json()·text() 는 네트워크 요청이 아닌 진짜 비동기라 헤드리스
+//   가상 시간이 기다려 주지 않는다 — 부하 걸린 러너에서 본문 읽기가 실시간으로 늦으면 그 사이 가상 시계가 화면의 다른 타이머(2.5초 ·
+//   4초)를 타고 몇 초씩 앞질러, 10초마다 도는 세션 조회가 고정 대기(32초) 안에 네 번을 못 채웠다(CI run 49000147427 T7 — 본문 읽기를
+//   일부러 늦추면 T7 이 33.5초 동안 조회 1번으로 같은 문구로 빨갛다). 진짜 본문 읽기는 세어 0 인지 본다(W2).
+const FETCH = `<script>window.__prompts = []; window.__calls = []; window.__row = { agentState: "busy", working: true }; window.__nativeBody = 0;
+["json", "text"].forEach((k) => { const f = Response.prototype[k]; Response.prototype[k] = function () { window.__nativeBody++; return f.call(this); }; });
 window.fetch = async (u, init) => {
   const url = String(u && u.url ? u.url : u), method = (init && init.method) || "GET";
   const p = url.replace(/^.*?(\\/api\\/)/, "/api/");
-  const j = (o, s) => new Response(JSON.stringify(o), { status: s || 200, headers: { "Content-Type": "application/json" } });
+  const now = (r, t) => { r.json = () => Promise.resolve(t).then(JSON.parse); r.text = () => Promise.resolve(t); return r; };
+  const j = (o, s) => { const t = JSON.stringify(o); return now(new Response(t, { status: s || 200, headers: { "Content-Type": "application/json" } }), t); };
   if (/\\/prompt$/.test(p) && method === "POST") { let t = ""; try { t = JSON.parse(init.body).text || ""; } catch (_) {} window.__prompts.push(t); window.__calls.push("prompt"); return j({ ok: true }); }
   if (/\\/restore$/.test(p) && method === "POST") { window.__calls.push("restore"); return j({ ok: true }); }
-  if (p.includes("/transcript")) return new Response("", { status: 200, headers: { "X-Log-To": "5" } });
+  if (p.includes("/transcript")) return now(new Response("", { status: 200, headers: { "X-Log-To": "5" } }), "");
   if (p.startsWith("/api/ui/notify/stream")) return new Response(new ReadableStream({ start() {} }), { status: 200, headers: { "Content-Type": "text/event-stream" } });
   if (p.startsWith("/api/ui/terminal/sessions?only=")) {
     window.__calls.push("row");
@@ -155,7 +162,7 @@ async function PAGE_MAIN() {
   St.closeAppStudio(); window.__calls.length = 0;
   await sleep(30000);
   R.t13 = window.__calls.filter((c) => c === "row").length;
-  R.errors = errors;
+  R.errors = errors; R.nativeBody = window.__nativeBody;
   document.getElementById("out").textContent = "RESULT" + JSON.stringify(R) + "ENDRESULT";
 }
 const PAGE = `<!doctype html><html data-theme="light" lang="ko"><meta charset="utf-8"><style>${css("01-base.css", "40-v2.css")}
@@ -208,6 +215,7 @@ check(R.t14 && /다섯 가지/.test(R.t14.now.now || "") && R.t14.now.btns.some(
 same(R.t14 && [R.t14.calls, R.t14.resent], [["restore", "prompt"], [true]], "T14 「다시 부탁하기」 — 세션을 되살리고 처음 아이콘 글 그대로 다시 보낸다");
 check(R.t14 && /보통 1분/.test(R.t14.after || ""), "T14 다시 보낸 뒤엔 기다림을 처음부터(멈춤 표시를 걷는다)", R.t14 && R.t14.after);
 same(R.errors, [], "W  페이지 예외 없음");
+same(R.nativeBody, 0, "W2 가짜 응답은 본문을 곧바로 준다(진짜 본문 읽기 0회 — 헤드리스 가상 시간이 그 읽기를 기다려 주지 않는다)");
 
 console.log(`\n#4632 앱빌더 멈춤 알아보기: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
 process.exit(fail ? 1 : 0);
