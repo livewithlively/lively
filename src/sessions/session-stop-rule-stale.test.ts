@@ -5,7 +5,9 @@
 //  틀리면 티가 크다:
 //   🔴 도는 작업이 있는 세션을 끄면 — 일이 죽는다(이 규칙이 백그라운드를 남기던 이유).
 //   🔴 대화 id 없는 세션을 끄면 — 그 대화로 다시 열 수 없다.
-//   🔴 staleMin 이 매니지드에 새면 — 백그라운드를 띄운 세션이 꺼지거나 사람이 안 보낸 글이 들어간다.
+//   🔴 staleMin 을 안 준 판에 새면 — 백그라운드를 띄운 세션이 꺼지거나 사람이 안 보낸 글이 들어간다.
+//      (2026-12-13 #6174 — 매니지드도 «백그라운드» 갈래에 이 규칙을 건다. 그 판의 사양은 session-stop-rule-managed-stale.test.ts.
+//       아래 MANAGED 는 그 칸을 0 으로 꺼 둔 매니지드 판 = staleMin 없는 판이다.)
 //   🔴 확인 글을 매 판(1분) 다시 보내면 — 세션마다 모델 턴이 끝없이 돈다.
 import { strict as assert } from "node:assert";
 import test from "node:test";
@@ -37,7 +39,7 @@ const noConv = (o: Partial<StopFacts> = {}): StopFacts => bg({ convMapped: false
 const verdict = (f: StopFacts, p: typeof NODE | typeof MANAGED, now = NOW, v = NOT_VIEWING) => stopVerdict(f, v, p, now);
 
 // ── S. 판정 ──────────────────────────────────────────────────────────────────────────────────────
-test("S1 staleMin 이 없으면(매니지드) 백그라운드 · 대화 id 없음은 시간이 아무리 지나도 종전대로 남는다", () => {
+test("S1 staleMin 이 없으면(그 칸을 끈 판) 백그라운드 · 대화 id 없음은 시간이 아무리 지나도 종전대로 남는다", () => {
   assert.deepEqual(verdict(bg(), MANAGED, NOW + 60 * 86_400), { act: "keep", why: "background" });
   assert.deepEqual(verdict(bg({ background: true, lastReport: null }), MANAGED, NOW + 60 * 86_400), { act: "keep", why: "background" });
   assert.deepEqual(verdict(noConv(), MANAGED, NOW + 60 * 86_400), { act: "keep", why: "no-conv" });
@@ -197,7 +199,7 @@ test("T9 확인 글을 보내는 수단이 없으면(remind 미배선) 그 세�
   assert.deepEqual(spy.reaped, []);
   assert.equal(r.kept["remind-off"], 2);
 });
-test("T10 매니지드 판(staleMin 없음)은 백그라운드 세션을 끄지도 묻지도 않는다", async () => {
+test("T10 staleMin 없는 판(그 칸을 끈 매니지드)은 백그라운드 세션을 끄지도 묻지도 않는다", async () => {
   const { d, spy } = deps([row("box-a-1")], { minutesOf: () => MANAGED });
   const r = await sweepSessionStopRule(d);
   assert.deepEqual([spy.reaped, spy.reminded], [[], []]);
