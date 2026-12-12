@@ -160,10 +160,12 @@ test("F2 재료 — 상시 세션은 행 표식이나 상시 세션 목록 어�
   assert.equal(f.hasState, false); assert.equal(f.convMapped, false); assert.equal(f.kind, "human");
   assert.equal(stopFactsOf(row({ observed: false } as Partial<SessionInfo>), st(), new Set()).observed, false);
 });
-test("P1 정책 — 칸이 없으면 기본(3·60) · 0 은 끔으로 남는다", () => {
-  assert.deepEqual(stopMinutesOf({}), { doneMin: 3, askingMin: 60 });
-  assert.deepEqual(stopMinutesOf({ stop_done_minutes: 0, stop_asking_minutes: 0 }), { doneMin: 0, askingMin: 0 });
-  assert.deepEqual(stopMinutesOf({ stop_done_minutes: 10, stop_asking_minutes: 30 }), { doneMin: 10, askingMin: 30 });
+test("P1 정책 — 칸이 없으면 기본(3·60 · 오래 남은 백그라운드 세션 확인 24시간) · 0 은 끔으로 남는다", () => {
+  //  #6174 — 매니지드도 «백그라운드» 세션을 24시간 뒤 다시 본다(그 갈래만 — session-stop-rule-managed-stale.test.ts).
+  const STALE = { staleMin: 1440, staleBgOnly: true };
+  assert.deepEqual(stopMinutesOf({}), { doneMin: 3, askingMin: 60, ...STALE });
+  assert.deepEqual(stopMinutesOf({ stop_done_minutes: 0, stop_asking_minutes: 0 }), { doneMin: 0, askingMin: 0, ...STALE });
+  assert.deepEqual(stopMinutesOf({ stop_done_minutes: 10, stop_asking_minutes: 30 }), { doneMin: 10, askingMin: 30, ...STALE });
 });
 
 // ── 집행(스윕) — 부작용으로 단언한다: 무엇을 끄고(reap 호출) 무엇을 남겼나(쪽지 저장) ───────────────────────────

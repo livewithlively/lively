@@ -276,6 +276,7 @@ function storageEditor(detail, data) {
     //  버튼을 나눈다(저장은 patch 병합 — 안 보낸 칸은 그대로다). 기본값은 서버와 같다(3 · 60).
     const stopDoneIn = numIn(srp.stop_done_minutes ?? 3, 0, 43200);
     const stopAskingIn = numIn(srp.stop_asking_minutes ?? 60, 0, 43200);
+    const stopStaleIn = numIn(srp.stop_stale_minutes ?? 1440, 0, 43200);   // #6174
     const stopBtn = el('button', { class: 'btn btn-primary btn-sm', text: '하네스 종료 규칙 저장' }); stopBtn.disabled = !canEdit;
     stopBtn.addEventListener('click', async () => {
       stopBtn.disabled = true;
@@ -283,6 +284,7 @@ function storageEditor(detail, data) {
         await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify({ session_reclaim_policy: {
           stop_done_minutes: Number(stopDoneIn.value),
           stop_asking_minutes: Number(stopAskingIn.value),
+          stop_stale_minutes: Number(stopStaleIn.value),
         } }) });
         toast('저장됨 — 1분 안에 적용됩니다.'); load();
       } catch (e: any) { toast(e.message, true); stopBtn.disabled = false; }
@@ -460,9 +462,12 @@ function storageEditor(detail, data) {
         el('strong', { text: '하네스 종료 규칙' }),
         el('div', { class: 'storage-fields' },
           el('label', {}, el('span', { text: '작업이 끝난 뒤 끄기(분, 0=끔)' }), stopDoneIn),
-          el('label', {}, el('span', { text: '답을 기다린 뒤 끄기(분, 0=끔)' }), stopAskingIn)),
+          el('label', {}, el('span', { text: '답을 기다린 뒤 끄기(분, 0=끔)' }), stopAskingIn),
+          el('label', {}, el('span', { text: '오래 남은 세션 확인(분, 0=끔)' }), stopStaleIn)),
         el('p', { class: 'storage-calc', text: '아무도 세션을 보지 않는 채로 작업이 끝난 지(또는 승인·선택을 묻기 시작한 지) 이 시간이 지나면 그 세션의 AI(하네스)를 끕니다. 대화와 설정은 그대로 남고, 그 세션에 말을 걸면 AI 를 다시 띄워 이어서 답합니다(보통 5초 안팎 걸립니다).' }),
         el('p', { class: 'admin-hint' }, ...uiText('작업 중인 세션, 백그라운드 작업이나 예약된 다시 깨우기를 기다리는 세션, 누군가 보고 있는 세션은 끄지 않습니다. 끄기 전에 입력창에 쓰다 만 글과 답을 기다리던 질문을 남겨 두었다가, 다시 열 때 대화창에 돌려 놓습니다. 매니지드(세션 컨테이너) 워크스페이스에서만 적용됩니다. 기본값은 작업이 끝난 뒤 3분, 답을 기다린 뒤 60분입니다.')),
+        //  #6174 — 백그라운드 작업을 띄워 둔 세션의 24시간 확인(session-stop-rule.ts 머리말).
+        el('p', { class: 'admin-hint' }, ...uiText('백그라운드 작업을 띄워 둔 세션은 위 시간으로는 끄지 않습니다. 그 세션을 아무도 보지 않은 지 “오래 남은 세션 확인” 시간이 지나면 다시 봅니다. 실제로 도는 작업이 없으면 끄고, 있으면 그 세션의 AI 에게 그 작업이 아직 필요한지 확인해 달라는 글을 보냅니다. 기본값은 1440분(24시간)입니다. 위 두 값을 모두 0으로 두면 이 확인도 하지 않습니다.')),
         //  #4697 T7 — 옛 회수 시계와의 경계(session-stop-rule.ts sessionsUnderStopRule 머리말)를 관리자가 화면에서 알 수 있게.
         el('p', { class: 'admin-hint' }, ...uiText('grok·opencode·셸 세션, 이어서 열 대화를 아직 모르는 세션, 위탁·앱 세션처럼 이 규칙이 판정하지 않는 세션은 아래 “idle 세션 자동 회수”가 맡습니다. 두 값을 모두 0으로 두면 모든 세션을 그 회수가 다시 맡습니다(그 회수의 idle 임계가 0이면 아무 세션도 회수되지 않습니다).')),
         el('div', { class: 'storage-actions' }, stopBtn)),

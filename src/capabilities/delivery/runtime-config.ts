@@ -354,6 +354,11 @@ export const runtimeConfigCapabilities: Capability[] = [
           if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.stop_asking_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=질의 중인 세션을 끄지 않음)`);
           patchIn.stop_asking_minutes = Math.floor(n);
         }
+        if (s.stop_stale_minutes !== undefined) {
+          const n = Number(s.stop_stale_minutes);
+          if (!Number.isFinite(n) || n < RECLAIM_TTL_MIN_MIN || n > RECLAIM_TTL_MIN_MAX) throw new HttpError(400, `session_reclaim_policy.stop_stale_minutes 는 ${RECLAIM_TTL_MIN_MIN}~${RECLAIM_TTL_MIN_MAX} 정수(분)여야 합니다 (0=오래 남은 백그라운드 세션을 다시 보지 않음)`);
+          patchIn.stop_stale_minutes = Math.floor(n);
+        }
         //  #5043 — 원격 PC(멤버 노드) 규칙의 워크스페이스 기본값. 컴퓨터별 값은 /api/ui/nodes/:id/stop-rule 이 따로 받는다.
         //   ⚠ 위 축들과 같은 함정: 여기와 아래 zod **둘 다**에 있어야 값이 산다.
         if (s.node_stop_enabled !== undefined) patchIn.node_stop_enabled = Boolean(s.node_stop_enabled);
@@ -841,6 +846,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         restore_same_id: z.boolean().optional().describe("복원을 같은 세션 id 로 한다(#4694) — 세션 컨테이너 배포(매니지드)에서만 본다. 기본 켬. 같은 id 면 주소·장부 행·이름·핀·소속·미전달 지시가 그대로 이어진다. false 면 종전(새 id + 옛 행 이정표). ⚠ 브로커의 «자리 이름»(#4693)을 전제한다 — 브로커를 그 이전으로 되돌릴 때는 끈다(같은 id 의 옛 컨테이너가 철거와 겹친다). 셀프호스트는 이 값과 무관하게 늘 같은 id 다"),
         stop_done_minutes: z.number().int().min(0).max(43_200).optional().describe("하네스 종료 규칙(#4695) — 턴이 끝나고(질의 아님 · 백그라운드 작업·예약 깨움 없음) 아무도 안 보는 채 이 분이 지나면 하네스를 끈다(대화는 남아 다시 열면 이어진다). 0=끔. 기본 3. 세션 컨테이너 배포(매니지드)에서만 돈다"),
         stop_asking_minutes: z.number().int().min(0).max(43_200).optional().describe("하네스 종료 규칙(#4695) — 하네스가 승인·선택을 묻는 채 아무도 안 보고 이 분이 지나면 끈다. 끄기 전에 그 질문·선택지를 남겨 다시 열 때 대화창에 보여 준다. 0=끔. 기본 60"),
+        stop_stale_minutes: z.number().int().min(0).max(43_200).optional().describe("하네스 종료 규칙(#6174) — 마지막 보고가 «백그라운드 작업 있음» 에서 굳은 세션을 다시 보는 간격(분). 아무도 안 본 지 이만큼 지나면: 실제로 도는 작업이 없으면 끄고, 있으면 그 세션에 확인 글을 보낸다. 0 = 끔(그 세션은 남는다). 기본 1440. 세션 컨테이너 배포(매니지드)에서만 돈다"),
         node_stop_enabled: z.boolean().optional().describe("원격 PC 하네스 종료 규칙(#5043) — 구성원이 연결한 컴퓨터(노드)의 세션에도 위 규칙을 적용할지의 워크스페이스 기본값. 기본 끔. 컴퓨터마다 따로 켜고 끌 수 있다(/api/ui/nodes/:id/stop-rule — 비운 칸은 이 값을 따른다)"),
         node_stop_done_minutes: z.number().int().min(0).max(43_200).optional().describe("원격 PC 하네스 종료 규칙(#5043) — 턴이 끝나고 아무도 안 보는 채 이 분이 지나면 그 컴퓨터의 하네스를 끈다(대화는 남아 다시 열면 이어진다). 0=끔. 기본 30"),
         node_stop_asking_minutes: z.number().int().min(0).max(43_200).optional().describe("원격 PC 하네스 종료 규칙(#5043) — 승인·선택을 묻는 채 아무도 안 보고 이 분이 지나면 끈다(질문은 남겨 다시 열 때 보여 준다). 0=끔. 기본 180"),
