@@ -113,6 +113,10 @@ export interface PanesHandle {
   repaintDoor(): void;
   /** 이 셸을 '새 세션 자리'로 돌린다 — 사이드바 [＋]와 문패 [＋ 세션]이 같은 곳을 부른다(#1719 원준 2026-08-20). */
   newSession(): void;
+  /** #6165 — 보고 있는 세션이 **같은 화면 그대로** 새 id 가 됐다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다).
+   *  세션 화면은 다시 붙이지 않는다. 그 세션에 딸린 것(발자취 그릇 · 켠 탭 · 곁칸 폭과 접힘)을 새 id 로 넘기고 곁칸에 알린다.
+   *  그 세션을 보고 있지 않으면 아무것도 하지 않고 false — 부른 쪽이 종전대로 다시 그린다. */
+  rekeySession(oldId: string, newId: string): boolean;
   /** 그 종류의 탭을 보이게 한다 — 있으면 켜고(접힌 칸·서랍은 편다), 없으면 곁칸에 만든다. 세션 머리줄 [자료]가 부른다.
    *  ⚠ «보이게 해 두기» 로 되풀이해 부르지 말 것 — 이미 보이고 켜져 있으면 «다시 누른 것» 이라 처음으로 간다(자료 = 맨 위 폴더, #4443). */
   showPart(type: PartType): void;
@@ -556,6 +560,10 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       return URL.createObjectURL(b);
     } catch (_) { return null; }
   }
+  //  #6165 — 세션 화면이 그 자리에서 새 id 를 이어받은 기록(옛 id → 새 id · rekeySession 이 적는다). 세션 화면을 붙일 때의 id 로 굳은 자리
+  //   (발자취의 파일 열기 · 머리줄 [붙은 앱])가 «지금의» id 를 여기서 읽는다. 다시 붙이면(새 mountSession) 처음부터 새 id 라 볼 일이 없다.
+  const renamed = new Map<string, string>();
+  const idNow = (sid: string): string => { let s = sid; for (let i = 0; i < 8 && renamed.has(s); i++) s = renamed.get(s)!; return s; };
   function trailFor(sid: string | null): TimelineHandle | null {
     if (!sid) { trailSid = null; trailW = null; trailHost.replaceChildren(); return null; }
     if (trailSid === sid && trailW) return trailW;
@@ -563,8 +571,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     trailHost.replaceChildren();
     const nm = findSessIn(opts.data().sessions, sid);   // #6123
     const w = createTimeline(trailHost, {
-      onOpen: (o) => openOut(sid, o),
-      thumb: (o) => thumbOf(sid, o),
+      //  세션 id 는 부를 때 읽는다(#6165 idNow) — 이 그릇의 세션이 그 자리에서 새 id 를 이어받았으면(rekeySession) 그 id 로 파일을 연다.
+      onOpen: (o) => openOut(idNow(sid), o),
+      thumb: (o) => thumbOf(idNow(sid), o),
       scope: (nm && nm.label) || '이 세션',
       chapters: true,      // 지시 하나 = 한 장, 그 아래 그 지시로 일어난 일
       allSays: true,       // 아직 아무것도 안 남은 지시도 그 자리에 — 내가 뭘 시켰나가 이 화면의 줄기다
@@ -585,7 +594,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         // 얇은 판마저 상한을 넘긴 초대형 세션 — 앞이 잘렸다는 사실만 조용히 밝힌다.
         if (r.ok && r.from > 0) w.setNote('이 세션이 아주 커서 뒤쪽만 불러왔어요. 앞부분은 가운데 대화에서 보실 수 있습니다.');
       });
-    void loadSessionActivities(sid).then((items) => { if (!dead && trailSid === sid) w.addAll(items); });
+    void loadSessionActivities(sid).then((items) => { if (!dead && trailW === w) w.addAll(items); });   // 그릇이 그대로면 붓는다(#6165 — 그새 새 id 를 이어받았어도 같은 세션이다)
     return w;
   }
 
@@ -628,7 +637,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  머리줄 [자료](#4088 후속) — 자료 칸(프로젝트 없는 세션은 세션 폴더 칸)을 보이게 한다. 배선만 넘긴다(무엇을 켤지는 셸이 안다).
     //  #4443 머리줄 [붙은 앱]: 이 세션에 붙은 앱 목록(탭과 같은 한 벌)과 그 앱 탭을 여는 함수(곁칸 [앱]을 다시 눌렀을 때와 같은 openSessAppTab).
     mountSession: opts.mountSession ? (host, sid) => opts.mountSession!(host, sid, { trail: trailFor(sid), openFiles: () => showPart(loose ? 'sessfiles' : 'files'), filesLabel: loose ? '세션 파일' : '자료',
-      appDoor: { watch: (fn) => watchSessionApps(sid, (apps) => fn(apps.length ? { title: sessAppTabTitle(apps), count: apps.length, icon: sessAppDoorIcon(apps, 'sc-act-ic') } : null)), open: () => openSessAppTab() } }) : undefined,
+      appDoor: { watch: (fn) => watchSessionApps(idNow(sid), (apps) => fn(apps.length ? { title: sessAppTabTitle(apps), count: apps.length, icon: sessAppDoorIcon(apps, 'sc-act-ic') } : null)), open: () => openSessAppTab() } }) : undefined,
     onSessionCreated: (row) => { opts.onSessionCreated?.(row); paintDoor(); },
     curSession: () => curSession(),
     onSession: (fn) => { sessSubs.add(fn); return () => { sessSubs.delete(fn); }; },
@@ -2522,8 +2531,23 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   };
   if (typeof narrowMq.addEventListener === 'function') narrowMq.addEventListener('change', onNarrow); else (narrowMq as any).addListener(onNarrow);
 
+  /** #6165 — PanesHandle.rekeySession 머리말. 옛 id 에 적어 둔 «이 세션의 보기»(켠 탭 · 폭 · 접힘)를 새 id 로 옮긴 뒤 세션 칸의 이름표를 바꾼다 —
+   *   순서가 중요하다: 이름표가 바뀌는 순간 곁칸이 새 id 의 보기를 읽는다(onSessionPicked → applySessionAct · applyView). 먼저 옮겨야 화면이 안 튄다. */
+  function rekeySession(oldId: string, newId: string): boolean {
+    const sp = panes.get('main')?.parts.get('sessions');
+    if (dead || !oldId || !newId || oldId === newId || !sp?.rekeySession || curSession() !== oldId) return false;
+    renamed.set(oldId, newId);
+    if (!loose && !EMBEDDED) {   // 끼워 넣은 판은 바깥 사람의 기억을 건드리지 않는다(saveView 와 같다)
+      try { const m = readActs(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(ACT_KEY, JSON.stringify(m)); } } catch (_) { /* noop */ }
+      try { const m = readViews(); if (m[oldId] && !m[newId]) { m[newId] = m[oldId]; localStorage.setItem(VIEW_KEY, JSON.stringify(m)); } } catch (_) { /* noop */ }
+    }
+    if (trailSid === oldId) trailSid = newId;   // 발자취 그릇은 그대로 — 세션 화면이 거기에 계속 붓는다
+    return sp.rekeySession(oldId, newId);
+  }
+
   return {
     newSession,
+    rekeySession,
     showPart,
     toggleSide: () => toggleSideZone(),
     repaintDoor(): void { paintDoor(); },

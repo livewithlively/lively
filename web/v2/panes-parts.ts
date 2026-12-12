@@ -128,6 +128,9 @@ export interface Part {
   selectSession?: (sid: string | null) => void;
   /** 세션 부품만 — 지금 보는 세션 id(탭 줄이 어느 탭을 켤지 안다). null = 새 세션 자리. */
   currentSession?: () => string | null;
+  /** 세션 부품만(#6165) — 보고 있는 세션이 **같은 화면 그대로** 새 id 가 됐다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다).
+   *  selectSession 과 달리 화면을 다시 붙이지 않는다 — 이름표만 바꾼다. 그 세션을 보고 있지 않으면 아무것도 하지 않고 false. */
+  rekeySession?: (oldId: string, newId: string) => boolean;
   /** 탭의 × 를 눌렀다 — 있으면 셸은 탭을 빼지 않고 이것만 부른다(#4225 붙은 앱 탭: × = 이 세션에서 떼기.
    *  떼면 붙은 목록이 비고, 셸이 그걸 보고 탭을 걷는다). */
   onTabClose?: () => void;
@@ -434,6 +437,15 @@ function sessionsPart(ctx: PartCtx): Part {
     },
     selectSession: (sid) => select(sid),
     currentSession: () => (composing ? null : sel),
+    //  #6165 — 붙어 있는 세션 화면(mounted.h)은 그대로 두고 이름만 바꾼다. 다음 mountStage 는 «같은 세션» 으로 읽어 다시 붙이지 않는다.
+    rekeySession: (oldId, newId) => {
+      if (composing || sel !== oldId || !newId) return false;
+      sel = newId;
+      if (mounted && mounted.sid === oldId) mounted.sid = newId;
+      retry = 0;
+      ctx.onSessionPicked?.(newId);       // 주소 · 탭 제목 · 곁칸을 새 id 로(셸은 그대로 산다 — select 와 같은 알림)
+      return true;
+    },
   };
 }
 

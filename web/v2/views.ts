@@ -478,6 +478,8 @@ export interface SessionViewOpts {
   isVisible?: () => boolean;
   /** 복원으로 새 세션이 생겼다 — 그 탭만 새 세션으로 옮긴다(전역 주소를 건드리지 않는다). */
   onResumed?: (newId: string) => void;
+  /** #6165 복원이 새 id 를 만들었지만 세션 화면이 그 자리에서 이어 간다 — 셸은 다시 그리지 않고 겉(주소 · 탭 · 목록 · 곁칸)만 맞춘다(session-chat.ts onRekeyed). */
+  onRekeyed?: (oldId: string, newId: string, row: unknown) => boolean | void;
   /** 대화 보기가 본자리인 화면 — session-chat.ts chatHome 주석(#4940 부터 리브 세션은 일반 세션 보기라 쓰지 않는다). */
   chatHome?: boolean;
   /** 못 읽는 기록(403 · 404)에 촘촘히 되묻지 않는다 — session-chat.ts slowOnMissing 주석(앱빌더 시험 세션). */
@@ -537,6 +539,7 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     autoResume: shouldRestoreOnOpen({ restorable: !!s.raw?.restorable, owned: s.owned, trashed: isTrashedSess(s) }),
     isVisible: vopts.isVisible,
     onResumed: vopts.onResumed,
+    onRekeyed: vopts.onRekeyed,
     chatHome: vopts.chatHome,
     slowOnMissing: vopts.slowOnMissing,
     //  #5319 [복제] · [옮기기] — 술어는 문패 · 우클릭과 같은 한 벌(canForkSess · canMoveSess)을 지금의 행으로 다시 잰다.
