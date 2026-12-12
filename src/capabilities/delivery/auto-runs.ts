@@ -78,10 +78,14 @@ function tzOf(v: unknown): string {
   try { new Intl.DateTimeFormat("en-CA", { timeZone: t }); return t; } catch { return "UTC"; }
 }
 
-async function collectorRuns(since: Date, until: Date, limit = MAX_COLLECT): Promise<AutoRunRow[]> {
-  const r = await itemsPool.query(
-    `WITH r AS (
-       SELECT r.id, r.system, r.collector_id, r.status, r.started_at, r.finished_at,
+/**
+ * 수집 실행 줄 + 실행마다 그 구간의 새로·바뀜 수. $1 since · $2 until.
+ *  ended_at 을 r 안에서 미리 계산한다 — 하위 쿼리에 now() 가 들어가면 RLS 아래에서 상한이 인덱스 조건이 못 된다
+ *  (auto-runs-rls-index.pg-test.mjs A1).
+ */
+export function collectorRunsSql(limit: number): string {
+  return `WITH r AS (
+       SELECT r.id, r.system, r.collector_id, r.status, r.started_at, r.finished_at, COALESCE(r.finished_at, now()) AS ended_at,
               CASE WHEN r.status IN ('error','canceled') THEN right(r.log, 2000) END AS log_tail,
               c.label, c.key AS ckey
          FROM connector_run r LEFT JOIN org_collector c ON c.id = r.collector_id
@@ -89,10 +93,14 @@ async function collectorRuns(since: Date, until: Date, limit = MAX_COLLECT): Pro
         ORDER BY r.started_at DESC LIMIT ${Math.max(1, Math.min(limit, MAX_COLLECT))})
      SELECT r.*,
             (SELECT count(*) FROM org_content_audit a WHERE a.actor = 'connector:' || r.system AND a.op = 'insert'
-               AND a.entity IN ('source','knowledge') AND a.at >= r.started_at AND a.at <= COALESCE(r.finished_at, now()))::int AS inserted,
+               AND a.entity IN ('source','knowledge') AND a.at >= r.started_at AND a.at <= r.ended_at)::int AS inserted,
             (SELECT count(*) FROM org_content_audit a WHERE a.actor = 'connector:' || r.system AND a.op = 'update'
-               AND a.entity IN ('source','knowledge') AND a.at >= r.started_at AND a.at <= COALESCE(r.finished_at, now()))::int AS updated
-       FROM r ORDER BY r.started_at DESC`, [since, until]);
+               AND a.entity IN ('source','knowledge') AND a.at >= r.started_at AND a.at <= r.ended_at)::int AS updated
+       FROM r ORDER BY r.started_at DESC`;
+}
+
+async function collectorRuns(since: Date, until: Date, limit = MAX_COLLECT): Promise<AutoRunRow[]> {
+  const r = await itemsPool.query(collectorRunsSql(limit), [since, until]);
   return (r.rows as any[]).map((x) => ({
     key: "c" + x.id, kind: "c", id: Number(x.id),
     machine_id: x.collector_id ? String(x.collector_id) : "sys:" + x.system,
@@ -327,6 +335,22 @@ export function usageRollup(
 }
 
 /**
+ * 날짜별 수집 새로·바뀜 — 그 계열 수집 실행이 돌던 동안 남은 감사 행만 센다. $1 since · $2 until · $3 tz.
+ *  계열(sys)·하한(lo)을 a 에서 미리 계산하고 EXISTS 에 OFFSET 0 울타리를 친다 — 둘 중 하나라도 빠지면 RLS 아래에서
+ *  connector_run 을 통째로 훑는 계획이 된다(auto-runs-rls-index.pg-test.mjs A2).
+ */
+export const DAILY_AUDIT_SQL = `WITH a AS MATERIALIZED (
+       SELECT at, op, substr(actor, 11) AS sys, at - interval '12 hours' AS lo
+         FROM org_content_audit
+        WHERE actor LIKE 'connector:%' AND entity IN ('source','knowledge') AND op IN ('insert','update') AND at >= $1 AND at < $2)
+     SELECT to_char((a.at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS day, a.op, count(*)::int AS n
+       FROM a
+      WHERE EXISTS (SELECT 1 FROM connector_run r
+                     WHERE r.system = a.sys AND r.started_at <= a.at AND r.started_at > a.lo
+                       AND COALESCE(r.finished_at, now()) >= a.at OFFSET 0)
+      GROUP BY 1, 2`;
+
+/**
  * 날짜별 합계 — 7일·30일 그래프와 목록 페이지의 요약줄(#4135 3판). 실행 수천 건을 다 내려보내지 않는다.
  *  수집은 SQL 로 바로 묶는다(실행 수 · 실패 = connector_run, 새로·바뀜 = org_content_audit 중 **그 계열 수집 실행이 돌던 동안**
  *  남은 것만 — 웹훅·백필처럼 실행 없이 들어온 것까지 세면 «실행 0회 · 새 자료 1,844» 처럼 줄과 합계가 어긋난다(매니지드 실측).
@@ -339,14 +363,7 @@ async function dailyRuns(since: Date, until: Date, tz: string): Promise<{ days: 
       `SELECT to_char((started_at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS day, count(*)::int AS runs,
               count(*) FILTER (WHERE status IN ('error','canceled'))::int AS failed
          FROM connector_run WHERE started_at >= $1 AND started_at < $2 GROUP BY 1`, [since, until, tz]),
-    itemsPool.query(
-      `SELECT to_char((at AT TIME ZONE $3)::date, 'YYYY-MM-DD') AS day, op, count(*)::int AS n
-         FROM org_content_audit
-        WHERE actor LIKE 'connector:%' AND entity IN ('source','knowledge') AND op IN ('insert','update') AND at >= $1 AND at < $2
-          AND EXISTS (SELECT 1 FROM connector_run r
-                       WHERE r.system = substr(org_content_audit.actor, 11) AND r.started_at <= org_content_audit.at
-                         AND r.started_at > org_content_audit.at - interval '12 hours' AND COALESCE(r.finished_at, now()) >= org_content_audit.at)
-        GROUP BY 1, 2`, [since, until, tz]),
+    itemsPool.query(DAILY_AUDIT_SQL, [since, until, tz]),
     itemsPool.query(
       `SELECT DISTINCT r.collector_id, r.system, c.label, c.key
          FROM connector_run r LEFT JOIN org_collector c ON c.id = r.collector_id
