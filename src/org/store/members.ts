@@ -397,7 +397,17 @@ export interface LivProfile {
    *  me_liv_open). 없으면 그 문의 첫 말이 새로 연다 — 옛 처음 설정 킥오프가 연 세션(welcome.session_id)이 폴백이다.
    */
   liv_session?: LivSessionRef | null;
+  /** (#5999) 연결 도우미 — 가져오기가 앱 연결을 맡기는 이 사람의 세션. 워크스페이스마다 따로 산다(WORKSPACE_SCOPED_KEYS). */
+  connect_helper?: ConnectHelperRef | null;
 }
+
+/**
+ * (#5999 · 2026-12-12 상민 «연결 하나당 세션 하나씩 뜨기보다 연결 돕는 에이전트 하나») 연결 도우미의 자리.
+ *  id — 지금 맡기는 세션 · node — 그 세션이 도는 컴퓨터('' = 중앙) · ids — 지금 것과 지난 것(최근 CONNECT_HELPER_KEEP 개).
+ *  도우미 세션이 멈추면 가져오기가 새로 열지만(connect-run.ts), 사람에게는 같은 도우미다 — 세션 목록이 ids 에 «도우미» 표시를 달아
+ *  사이드바에서 빼고(가져오기 창이 그 창이다), 게이트웨이가 다시 떠도 이 자리로 이어 맡긴다.
+ */
+export interface ConnectHelperRef { id: string; node: string; at: string; ids: string[] }
 
 const LIV_LIST_CAP = 50; // 결정·거절 이력 상한 — 오래된 것부터 버린다(프로필은 로그가 아니다)
 
@@ -421,6 +431,11 @@ export async function setLivWelcomeProgress(id: string, progress: LivWelcomeProg
 /** 리브 세션 좌표를 이 워크스페이스 층에 적는다(null = 지운다, #4032). */
 export async function setLivSession(id: string, ref: LivSessionRef | null): Promise<LivProfile> {
   return await writeLivProfile(id, { liv_session: ref });
+}
+
+/** (#5999) 연결 도우미 자리를 이 워크스페이스 층에 적는다(null = 지운다). */
+export async function setConnectHelper(id: string, ref: ConnectHelperRef | null): Promise<LivProfile> {
+  return await writeLivProfile(id, { connect_helper: ref });
 }
 
 /**
@@ -471,7 +486,7 @@ export async function livAnswerStats(): Promise<Array<{
 /** 워크스페이스마다 달라야 하는 키 — 이 표가 이 변경의 전부다.
  *  `join`(#1631) — 이 워크스페이스에 만든 사람으로 왔나 초대로 왔나. 워크스페이스마다 다르다.
  *  `liv_session`(#4032) — 리브 세션. 세션은 워크스페이스마다 따로 산다. */
-export const WORKSPACE_SCOPED_KEYS = ["welcome", "welcome_progress", "onboarded_at", "decisions", "join", "liv_session"] as const;
+export const WORKSPACE_SCOPED_KEYS = ["welcome", "welcome_progress", "onboarded_at", "decisions", "join", "liv_session", "connect_helper"] as const;
 export type WorkspaceScopedKey = (typeof WORKSPACE_SCOPED_KEYS)[number];
 
 /** 워크스페이스 층이 사는 자리. */

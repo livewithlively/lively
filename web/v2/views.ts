@@ -48,6 +48,8 @@ export interface V2Data {
   /** 열린 앱 행의 프로젝트 경로(스페이스 › 리스트 › 프로젝트)에만 쓰는 가벼운 계층 메타. */
   lists?: ProjList[];
   folders?: ProjFolder[];
+  /** (#5999) 목록에 세우지 않지만 세션 화면은 열 수 있는 세션 — 연결 도우미(lib/proj-none isHelperSessRow). */
+  hidden?: Sess[];
 }
 
 const dot = (k: string) => el('span', { class: 'v2-dot ' + dotCls(k), 'aria-hidden': 'true' });
@@ -491,7 +493,7 @@ export interface SessionViewOpts {
 }
 export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts: SessionViewOpts = {}): SessionChatHandle | null {
   // 기록(uuid) 링크로 들어왔는데 그 대화를 도는 박스가 있으면 그 박스가 정본이다(mergeSessions 가 기록을 박스에 접었다) — 옛 링크가 산다.
-  const s = findSessIn(data.sessions, id);
+  const s = findSessIn(data.sessions, id) ?? findSessIn(data.hidden ?? [], id);
   if (!s) { host.replaceChildren(el('div', { class: 'v2-center' }, el('p', { class: 'v2-muted', text: '세션을 찾을 수 없어요. 목록을 새로고침해 주세요.' }))); return null; }
   // 프레임에 실을 터미널은 embed=1 — 그 안의 상단바·파일 탐색기는 이 화면의 상단바·우패널로 이미 합쳐졌다(#1744).
   //  ⚠ **살아 있는 박스에만** 물린다. 종전엔 `s.live`(= terminal/sessions 행이면 참, 중단된 박스도 참)만 봐서

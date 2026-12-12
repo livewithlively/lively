@@ -22,6 +22,7 @@ import {
   dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
+import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
 
 /** 게이트웨이와 맞춘 규약 판(src/browser/relay.ts BROWSER_PROTOCOL). */
 const PROTOCOL = 1;
@@ -1146,7 +1147,7 @@ function notifyHuman(S: string, msg: string): void {
       const n = new Notification('AI 가 브라우저에서 도움을 요청합니다', { body: msg, silent: false });
       n.onclick = () => {
         try { window.focus(); } catch { /* noop */ }
-        if (S !== SESSIONLESS) location.hash = '#/s/' + encodeURIComponent(S);
+        if (S !== SESSIONLESS) location.hash = sessionRoute(S);   // (#5999) 연결 도우미면 가져오기 창으로
       };
     }
   } catch { /* 알림 권한 없음 — 토스트는 이미 떴다 */ }

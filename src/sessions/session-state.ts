@@ -281,6 +281,19 @@ export async function recordSessionConv(
   return ok;
 }
 
+/**
+ * (#5999) 여러 박스가 돌린 대화 uuid 전부(org_session_conv — 중앙 · 노드 모두 보고 때 쌓인다). 연결 도우미의 기록 줄을 알아보는 데 쓴다 —
+ *  박스가 정리돼도 대화 기록은 남아 사이드바에 «기록» 줄로 선다(session-log-routes 의 /api/ui/v6/sessions).
+ */
+export async function convUuidsForBoxes(boxIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const ids = boxIds.filter((x) => typeof x === "string" && !!x);
+  if (!ids.length) return out;
+  const r = await itemsPool.query("SELECT conv_uuid FROM org_session_conv WHERE box_id = ANY($1::text[]) LIMIT 1000", [ids]);
+  for (const row of r.rows) if (row.conv_uuid) out.add(String(row.conv_uuid));
+  return out;
+}
+
 export interface SessionConv { conv_uuid: string; transcript_path: string | null; first_seen: string }
 /** 이 박스가 돌린 대화들 — 오래된 순. 지금 붙어 있는 대화도 포함된다(보고 때 함께 쌓이므로). */
 export async function sessionConvsFor(boxId: string): Promise<SessionConv[]> {

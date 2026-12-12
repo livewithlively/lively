@@ -17,7 +17,7 @@
 //
 //  ── 지식 만들기(상민) 자리 ──
 //   registerHubAction(fn) — 앱 · 데이터 · 코드 칸마다 불려서 단추(또는 null)를 돌려준다. 돌려준 노드는 그 칸 아래에 붙는다.
-import { api, closeOverlay, el, hasScope, openOverlay, relTime, state, toast } from '../core.js';
+import { api, apiUrl, closeOverlay, el, hasScope, openOverlay, relTime, state, toast, TOKEN_KEY } from '../core.js';
 import { confirmDialog, skeleton } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -100,6 +100,8 @@ const planOver = (): boolean => RUN.plan.length > 0 && RUN.plan.every((i) => RUN
 const planLive = (): boolean => RUN.plan.length > 0 && !planOver();
 /** 가져오는 동안 칸 상태를 다시 읽는 간격. */
 export const HUB_POLL_MS = 8000;
+/** (#5999) 가져오기 창이 떠 있는 동안 도우미의 말을 읽는 간격. */
+export const NOTE_POLL_MS = 6000;
 export interface Hub {
   /** 다른 것을 연다(주소가 바뀌었다) — 화면을 새로 짜지 않는다. null 이면 상세를 닫는다. */
   select(pane: string | null): void;
@@ -172,6 +174,9 @@ export const HUB_COPY = {
   //  가져오는 중(덮는 창)
   planLabel: '이번에 가져오는 것', allDone: '모두 가져왔어요', allOver: '모두 끝났어요', seatChip: '자료 정리',
   nowAi: ' 가져오는 중', nowAiS: 'AI가 하고 있어요. 로그인이 필요하면 알려 드릴게요.',
+  //  (#5999) 도우미의 말 — 도우미가 사람에게 한 말 하나와 말 걸기. 도우미가 말로 턴을 끝냈으면 사람 차례다.
+  noteHead: '도우미', noteSay: '도우미에게 말하기', noteSend: '보내기', noteFail: '보내지 못했어요',
+  nowWait: ' — 도우미가 기다려요', nowWaitS: '아래 도우미의 말을 확인하고, 필요하면 답해 주세요.',
   nowMe: '에 로그인해 주세요', nowMeS: '오른쪽 브라우저에서 직접 로그인해 주세요. 나머지는 AI가 합니다.',
   //  Windows 의 브라우저는 로그인 화면에서 암호 키(패스키) 창을 먼저 띄우기도 한다 — 취소해도 된다는 것을 미리 말한다(원준 2026-12-11).
   nowPasskey: 'Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.',
@@ -491,6 +496,22 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const nowTime = el('p', { class: 'cnh-now-time', role: 'status' }) as HTMLElement;
   let nowTick: number | undefined;
   const planHost = el('section', { class: 'cnh-plan', 'aria-label': HUB_COPY.planLabel }) as HTMLElement;
+  //  (#5999) 도우미의 말 — 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나 + 말 걸기.
+  const noteText = el('p', { class: 'cnh-note-t' }) as HTMLElement;
+  const noteInput = el('input', { class: 'cnh-note-in', type: 'text', placeholder: HUB_COPY.noteSay, 'aria-label': HUB_COPY.noteSay, maxlength: '2000' }) as HTMLInputElement;
+  const noteSend = el('button', { class: 'btn btn-sm cnh-note-send', type: 'submit', text: HUB_COPY.noteSend }) as HTMLButtonElement;
+  const noteForm = el('form', { class: 'cnh-note-f' }, noteInput, noteSend) as HTMLFormElement;
+  const noteHost = el('section', { class: 'cnh-note', 'aria-label': HUB_COPY.noteHead, hidden: true },
+    el('p', { class: 'cnh-note-h', text: HUB_COPY.noteHead }), noteText, noteForm) as HTMLElement;
+  let note: HelperNote | null = null;
+  let noteTimer: number | undefined;
+  //  이어 읽기 자리(그 세션 것) · 읽는 중이면 다음 판을 건너뛴다(같은 구간을 두 번 덧붙이지 않게).
+  let noteFeed: NoteFeed = noteFeedEmpty();
+  let noteFeedSid = '';
+  let noteReading = false;
+  //  기록이 마지막으로 자란 때(화면 시계) — «말 뒤 조용함» 은 이 값으로 잰다(줄의 시각과 화면 시계를 빼지 않는다).
+  let noteGrewAt = 0;
+  let noteBusy = false;
   const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
   const talkHead = el('div', { class: 'cnh-talk-h' }, el('b', { text: HUB_COPY.talkHead }), talkX) as HTMLElement;
   const termHost = el('div', { class: 'cnh-term' }) as HTMLElement;
@@ -507,7 +528,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const webFrame = el('div', { class: 'cnh-web-frame' }, el('div', { class: 'cnh-web-bar' }, webTag), webHost, webCover, askDock, el('div', { class: 'cnh-web-glow', 'aria-hidden': 'true' })) as HTMLElement;
   const sheetEl = el('div', { class: 'cnh-sheet', role: 'dialog', 'aria-modal': 'false', 'aria-label': HUB_COPY.qbar },
     el('div', { class: 'cnh-sh-h' }, el('span', { class: 'cnh-sh-ttl' }, sheetLogo, sheetName), sheetSteps, el('div', { class: 'cnh-sh-r' }, miniBtn)),
-    el('div', { class: 'cnh-sh-b' }, el('aside', { class: 'cnh-sh-left' }, talkHead, nowHost, planHost, termHost, helpFoot), webFrame)) as HTMLElement;
+    el('div', { class: 'cnh-sh-b' }, el('aside', { class: 'cnh-sh-left' }, talkHead, nowHost, noteHost, planHost, termHost, helpFoot), webFrame)) as HTMLElement;
   const sheetScrim = el('div', { class: 'cnh-scrim cnh-sheet-scrim' }) as HTMLElement;
   sheetEl.hidden = true; sheetScrim.hidden = true;
 
@@ -542,7 +563,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (it.kind !== 'seat') toast(it.label + HUB_COPY.connected);
     }
   };
-  const board = () => runBoard(RUN.plan, { done: (k) => RUN.done.has(k), skipped: (k) => RUN.skipped.has(k), sent: RUN.sent, handoff: handoff || asks.length > 0 });
+  /** (#5999) 도우미가 말로 턴을 끝내고 사람을 기다린다 — 로그인 넘김 · 물음이 없을 때만(그쪽이 먼저 말한다). */
+  const waitingNow = (): boolean => !!note && note.waiting && !handoff && asks.length === 0;
+  const board = () => runBoard(RUN.plan, { done: (k) => RUN.done.has(k), skipped: (k) => RUN.skipped.has(k), sent: RUN.sent, handoff: handoff || asks.length > 0 || waitingNow() });
 
   /* ── 처음 설정 띠 ── */
   const wsName = (): string => {
@@ -953,6 +976,36 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     try { stood.offAsk(); } catch (_) { /* 비치명 */ }
     stood = null; handoff = false; webUrl = ''; asks = [];
     termHost.replaceChildren(); webHost.replaceChildren(); askList.replaceChildren();
+    if (noteTimer) { clearInterval(noteTimer); noteTimer = undefined; }
+    note = null; noteFeed = noteFeedEmpty(); noteFeedSid = ''; noteGrewAt = 0;
+  };
+  /**
+   * (#5999) 도우미의 말을 읽는다 — 대화 기록 문(공통 대화 줄)을 이어 읽어서(처음만 꼬리, 다음부터 새 줄만 — noteFeedNext).
+   *  못 읽으면 그대로 둔다(창은 다른 표시로 돈다). 새 줄이 없어도 말을 다시 잰다 — «말 뒤 조용함» 은 시간이 만든다.
+   */
+  const readNote = async (sid: string): Promise<void> => {
+    if (noteReading) return;
+    noteReading = true;
+    try {
+      if (noteFeedSid !== sid) { noteFeedSid = sid; noteFeed = noteFeedEmpty(); }
+      const headers: Record<string, string> = {};
+      const tok = localStorage.getItem(TOKEN_KEY); if (tok) headers.Authorization = 'Bearer ' + tok;
+      const res = await fetch(apiUrl('/api/ui/terminal/sessions/' + encodeURIComponent(sid) + '/transcript?' + noteFeedQuery(noteFeed)), { headers, credentials: 'same-origin' });
+      if (!res.ok || gone || RUN.sessionId !== sid || noteFeedSid !== sid) return;
+      const num = (h: string): number => { const v = res.headers.get(h); return v === null || v === '' ? NaN : Number(v); };
+      const r = noteFeedNext(noteFeed, { text: await res.text(), to: num('X-Log-To'), bytes: num('X-Log-Bytes'), uuid: res.headers.get('X-Session-Uuid') || '' });
+      if (gone || noteFeedSid !== sid) return;
+      const grew = r.feed.to !== noteFeed.to || r.feed.lines.length !== noteFeed.lines.length;
+      noteFeed = r.feed;
+      if (r.reset) return;   // 대화 파일이 갈렸다 — 다음 판이 꼬리부터 다시 읽는다
+      if (grew || !noteGrewAt) noteGrewAt = Date.now();
+      const next = helperNoteOf(noteFeed.lines as Parameters<typeof helperNoteOf>[0],
+        { sinceMs: RUN.sentAt ? RUN.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date.now() - noteGrewAt });
+      if (JSON.stringify(next) === JSON.stringify(note)) return;
+      note = next;
+      paintTiles(); paintSheet(); paintQbar();
+    } catch (_) { /* 비치명 — 다음 판에 다시 읽는다 */ }
+    finally { noteReading = false; }
   };
   const ensureRun = (): void => {
     const sid = RUN.sessionId;
@@ -983,6 +1036,27 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       paintSheet(); paintQbar();
     });
     stood = { sid, term, web, offAsk };
+    //  (#5999) 도우미의 말 — 창이 떠 있는 동안 몇 초마다 읽는다.
+    void readNote(sid);
+    //  접어 둔 동안(mini)에도 읽는다 — 띠가 «도우미가 기다려요» 를 말하는 유일한 자리다(이어 읽기라 빈 판은 가볍다).
+    noteTimer = window.setInterval(() => { if (sheet) void readNote(sid); }, NOTE_POLL_MS);
+  };
+  //  도우미에게 말하기 — 이번 차례의 세션에 넣는다(멈췄으면 문이 새로 열고 그 세션으로 다시 선다).
+  noteForm.onsubmit = (e) => {
+    e.preventDefault();
+    const text = noteInput.value.trim();
+    if (!text || noteBusy || !drive || !RUN.sessionId) return;
+    noteBusy = true; noteSend.disabled = true;
+    const was = RUN.sessionId;
+    void drive.start(text, { fromWelcome: false, sessionId: was }).then((r) => {
+      if (gone) return;
+      if (!r.ai) { toast(HUB_COPY.noteFail, true); return; }
+      noteInput.value = '';
+      note = null; RUN.sentAt = Date.now();
+      if (r.sessionId !== was) { RUN.sessionId = r.sessionId; if (sheet) { dropRun(); ensureRun(); } }
+      paintTiles(); paintSheet(); paintQbar();
+    }).catch((err) => { if (!gone) toast(`${HUB_COPY.noteFail} — ${(err && err.message) || ''}`, true); })
+      .finally(() => { noteBusy = false; noteSend.disabled = false; });
   };
   function openSheet(): void {
     if (gone || !RUN.sessionId) return;
@@ -1025,7 +1099,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const talk = help || noPlan;
     //  사람 차례 — 로그인을 넘겨받았거나(handoff) AI 가 물음을 걸어 두었다(asks).
     const asking = asks.length > 0;
-    const me = handoff || asking;
+    const waiting = waitingNow();
+    const me = handoff || asking || waiting;
     const fin = b.finished && !talk;
     sheetLogo.replaceChildren(...(it ? [planIcon(it, true)] : []));
     sheetName.textContent = it ? it.label : noPlan ? HUB_COPY.nowHelp : HUB_COPY.finHead;
@@ -1039,6 +1114,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     planHost.hidden = talk;
     //  다 끝나면 지금 할 일 · [AI에게 물어보기] 를 걷는다 — 끝 칸 하나만 남긴다(원준 2026-12-11 «다 가져왔다는데 문제가 있어요가 어색»).
     nowHost.hidden = talk || fin; helpFoot.hidden = talk || fin;
+    //  (#5999) 도우미의 말 — 대화 전체를 펴지 않았을 때만. 말이 아직 없어도 말 걸기는 둔다.
+    noteHost.hidden = talk || fin || !RUN.sessionId || !drive;
+    noteText.textContent = note ? note.text : '';
+    noteText.hidden = !note;
+    noteHost.dataset.who = waiting ? 'me' : 'ai';
     troubleCap.textContent = me ? HUB_COPY.helpCap : HUB_COPY.helpCapAi;
     webTag.textContent = me ? HUB_COPY.tagMe : HUB_COPY.tagAi;
     webTag.dataset.who = me ? 'me' : 'ai';
@@ -1048,7 +1128,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  지금 할 일 — 맨 위 한 칸. 내 차례면 사람이 할 것을(채운 파랑), 아니면 AI 가 하는 것을(옅은 파랑).
     const [t, sub] = !it ? ['', '']
       : asking ? [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS]
-        : handoff ? [it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS] : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
+        : handoff ? [it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS]
+          : waiting ? [it.label + HUB_COPY.nowWait, HUB_COPY.nowWaitS] : [it.label + HUB_COPY.nowAi, HUB_COPY.nowAiS];
     nowHost.dataset.who = me ? 'me' : 'ai';
     //  AI 차례에는 움직이는 막대를 둔다 — 멈춘 건지 하는 중인지 사람이 알 수 있게(원준 2026-12-11). 얼마나 남았는지는 모르니 흐르는 막대다.
     const aiNow = !!it && !me;
@@ -1126,12 +1207,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const b = board();
     const it = b.cur;
     const next = b.steps.find((s) => s.state === 'wait')?.item ?? null;
-    const me = handoff || asks.length > 0;
+    const me = handoff || asks.length > 0 || waitingNow();
     qbar.dataset.who = me ? 'me' : 'ai';
     qbar.replaceChildren(
       me ? el('span', { class: 'cnh-q-dot', 'aria-hidden': 'true' }) : el('span', { class: 'cnh-spin', 'aria-hidden': 'true' }),
       el('b', { text: HUB_COPY.qbar }),
-      el('span', { class: 'cnh-q-t', text: it ? `${it.label} · ${asks.length ? HUB_COPY.nowAsk.replace(/^ — /, '') : handoff ? HUB_COPY.turn : HUB_COPY.doing}` : '' }),
+      el('span', { class: 'cnh-q-t', text: it ? `${it.label} · ${asks.length ? HUB_COPY.nowAsk.replace(/^ — /, '') : handoff ? HUB_COPY.turn : waitingNow() ? HUB_COPY.nowWait.replace(/^ — /, '') : HUB_COPY.doing}` : '' }),
       next ? el('span', { class: 'cnh-q-n', text: `· ${HUB_COPY.qNext} ${next.label}` }) : el('span'),
       el('span', { class: 'cnh-q-open', text: HUB_COPY.open }));
   }
@@ -1190,6 +1271,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const first = was === null;
     if (b.prev) RUN.note = runNotice(b.prev, !RUN.done.has(b.prev.key), it);
     RUN.sent = it.key; RUN.sentAt = Date.now(); sending = true;
+    note = null;   // 앞 앱의 말 · «기다려요» 를 새 앱 줄에 남기지 않는다(다음 읽기가 새 차례의 말을 채운다)
     paintTiles(); paintSheet(); paintQbar();
     try {
       const r = await drive.start(planSay(it), { fromWelcome: firstRun, sessionId: RUN.sessionId });
