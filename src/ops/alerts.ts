@@ -105,6 +105,8 @@ export async function saveAlertChannel(
     },
     actor,
   );
+  // 쓰기 뒤에도 잊는다 — 위 잊기와 쓰기 사이에 시작한 조회(주기 갱신)는 옛 행을 봤다. 세대를 올려 그 결과를 버린다.
+  if (url) channel.forget();
   await channel.read();
   return loadAlertChannel();
 }
@@ -161,15 +163,20 @@ export async function readWithFallback<T>(load: () => Promise<T>, cached: T | un
 /** 키(워크스페이스)별로 마지막 성공 조회값을 기억하는 조회기. forget = 모르는 상태로, remember = 그 값으로 확정. */
 export function lastKnownByKey<T>(load: () => Promise<T>, key: () => string, timeoutMs: number) {
   const cache = new Map<string, T>();
+  //  키별 세대 — forget·remember 가 올린다. 그 전에 시작한 조회(주기 갱신)는 옛 행을 읽었을 수 있으니, 늦게 끝나도
+  //   캐시에 쓰지 않는다(안 그러면 지운·바꾼 웹훅이 되살아나 다음 갱신 전에 DB 가 죽으면 장애 내내 그리로 보낸다).
+  const gen = new Map<string, number>();
+  const bump = (k: string): void => { gen.set(k, (gen.get(k) ?? 0) + 1); };
   return {
     async read(): Promise<Lookup<T>> {
       const k = key();
+      const g = gen.get(k) ?? 0;
       const r = await readWithFallback(load, cache.get(k), timeoutMs);
-      if (r.ok && !r.stale) cache.set(k, r.value);
+      if (r.ok && !r.stale && (gen.get(k) ?? 0) === g) cache.set(k, r.value);
       return r;
     },
-    forget(): void { cache.delete(key()); },
-    remember(value: T): void { cache.set(key(), value); },
+    forget(): void { const k = key(); bump(k); cache.delete(k); },
+    remember(value: T): void { const k = key(); bump(k); cache.set(k, value); },
   };
 }
 

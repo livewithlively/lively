@@ -6,6 +6,7 @@
 //   ② **min_severity 게이트** — '위험만' 으로 설정했는데 경고까지 오면 사람이 채널을 음소거한다(늑대소년).
 //   ③ **페이로드 호환** — 슬랙(text)·디스코드(content)를 한 페이로드로 커버해야 채널마다 코드가 갈리지 않는다.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { shouldSend, alertPayload, webhookReason, readWithFallback, lastKnownByKey, ALERT_KIND, ALERT_SCOPE } from "./alerts.js";
 import type { BoxAlert } from "./box-watch.js";
 
@@ -133,6 +134,87 @@ const alert = (severity: BoxAlert["severity"]): BoxAlert => ({
 
   tenant = "b";
   assert.equal((await lk.read()).ok, false, "다른 워크스페이스의 캐시를 빌려 쓰지 않는다");
+}
+
+// ── 늦게 끝난 조회가 지운·바꾼 웹훅을 되살리지 않는다 ──
+//  주기 갱신(box-watch 의 onDbOk)은 저장·삭제와 따로 돈다. 그 조회가 삭제·주소 변경 **전에** 옛 행을 읽고 **뒤에** 끝나면
+//  옛 URL 을 다시 캐시하고, 다음 갱신 전에 DB 가 죽으면 장애 내내 관리자가 치운 채널로 경보가 간다.
+{
+  const OLD = "https://hooks.example/OLD";
+  const NEW = "https://hooks.example/NEW";
+  const db: Record<string, string | null> = { a: OLD, b: "https://hooks.example/B" };
+  let tenant = "a";
+  let dbUp = true;
+  let gate: { started: () => void; wait: Promise<void> } | null = null;
+  const lk = lastKnownByKey(async () => {
+    const seen = db[tenant];                // 조회가 시작될 때의 DB 내용(그 워크스페이스)
+    const g = gate; gate = null;
+    if (g) { g.started(); await g.wait; }
+    if (!dbUp) throw new Error("ECONNREFUSED");
+    return seen;
+  }, () => tenant, 1_000);
+  /** 다음 조회를 붙잡는다 — begun: 그 조회가 행을 읽었다 · release: 끝내게 한다(시간 제한 안에). */
+  const holdNext = () => {
+    let release!: () => void;
+    let started!: () => void;
+    const wait = new Promise<void>((r) => { release = r; });
+    const begun = new Promise<void>((r) => { started = r; });
+    gate = { started, wait };
+    return { release, begun };
+  };
+
+  // ① 삭제(removeAlertChannel: DELETE → remember(설정 없음)) 전에 시작한 조회
+  await lk.read();
+  let h = holdNext();
+  let prime = lk.read();
+  await h.begun;
+  db.a = null; lk.remember(null);
+  h.release();
+  assert.deepEqual(await prime, { ok: true, value: OLD, stale: false }, "끼어든 조회의 호출자는 읽은 값을 그대로 받는다");
+  dbUp = false;
+  assert.deepEqual(await lk.read(), { ok: true, value: null, stale: true }, "삭제 전에 시작한 조회가 늦게 끝나도 지운 채널을 되살리지 않는다");
+
+  // ② 주소 변경(saveAlertChannel: 잊기 → 쓰기 → 잊기 → 읽기) — 첫 잊기 전에 시작한 조회
+  dbUp = true; db.a = OLD; await lk.read();
+  h = holdNext();
+  prime = lk.read();
+  await h.begun;
+  lk.forget(); db.a = NEW; lk.forget();
+  assert.deepEqual(await lk.read(), { ok: true, value: NEW, stale: false });
+  h.release(); await prime;
+  dbUp = false;
+  assert.deepEqual(await lk.read(), { ok: true, value: NEW, stale: true }, "주소를 바꾸기 전에 시작한 조회가 늦게 끝나도 옛 주소를 다시 캐시하지 않는다");
+
+  // ③ 주소 변경 — 첫 잊기와 쓰기 사이에 시작한 조회(아직 옛 행을 본다). 쓰기 뒤의 잊기가 이걸 버린다.
+  dbUp = true; db.a = OLD; await lk.read();
+  lk.forget();
+  h = holdNext();
+  prime = lk.read();
+  await h.begun;
+  db.a = NEW; lk.forget();
+  assert.deepEqual(await lk.read(), { ok: true, value: NEW, stale: false });
+  h.release(); await prime;
+  dbUp = false;
+  assert.deepEqual(await lk.read(), { ok: true, value: NEW, stale: true }, "쓰기 전에 시작한 조회가 쓰기 뒤에 끝나도 옛 주소를 다시 캐시하지 않는다");
+
+  // ④ 다른 워크스페이스의 잊기·확정은 이 워크스페이스의 조회 결과를 버리게 하지 않는다
+  dbUp = true; db.a = OLD;
+  h = holdNext();
+  prime = lk.read();
+  await h.begun;
+  tenant = "b"; lk.remember(null); lk.forget(); tenant = "a";
+  h.release(); await prime;
+  dbUp = false;
+  assert.deepEqual(await lk.read(), { ok: true, value: OLD, stale: true }, "다른 워크스페이스의 저장·삭제가 이 워크스페이스의 캐시 갱신을 막지 않는다");
+
+  // ⑤ 배선 — 주소를 바꾸는 저장은 쓰기 **뒤에도**(다시 읽기 전에) 잊어야 위 ③ 의 조회를 버린다. 두 잊기 모두 주소를 바꿀 때만.
+  const src = readFileSync(new URL("./alerts.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
+  const save = src.slice(src.indexOf("export async function saveAlertChannel"), src.indexOf("export async function removeAlertChannel"));
+  const write = save.indexOf("await setMemberSecret(");
+  assert.ok(write > 0, "saveAlertChannel 본문을 찾지 못했다");
+  assert.match(save.slice(0, write), /if \(url\) channel\.forget\(\);/, "주소를 바꾸는 저장은 쓰기 전에 잊는다");
+  assert.match(save.slice(write), /if \(url\) channel\.forget\(\);\s*(\/\/[^\n]*\n\s*)*await channel\.read\(\);/, "주소를 바꾸는 저장은 쓰기 뒤, 다시 읽기 전에 잊는다");
+  assert.ok(!/^\s*channel\.forget\(\);/m.test(save), "주소를 안 바꾸는 저장(기준·이름만)은 잊지 않는다");
 }
 
 console.log("alerts.test.ts ok — min_severity 게이트 · 슬랙/디스코드 동시 호환 페이로드 · 웹훅 URL 미노출 · 실패사유 번역+무유출");
