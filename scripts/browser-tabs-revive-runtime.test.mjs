@@ -11,6 +11,7 @@
 //  RV4 사라짐(destroyed)도 같은 처리 · 이미 갈아 끼운 옛 webview 의 늦은 사건은 무시한다(다시 세우지 않는다)
 //  RV5 우리가 내린 탭(destroyTab)의 destroyed 는 탭을 되살리지 않는다
 //  RV6 다시 선 뒤의 새 webview 가 또 닫히면 또 다시 선다(듣개가 새 것에도 걸린다)
+//  RV7 ★ 오류 줄의 사정은 새 webview 의 빈 화면 적재에 지워지지 않는다 — 다른 주소로 실제로 가면 지워지고, 그 뒤는 종전대로(적재 시작에 지운다)
 //
 // 왜 런타임인가: webview 요소를 갈아 끼우는 일이라 DOM 이 있어야 한다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
 // fail-first: close · destroyed 듣개를 지우면 RV1 · RV4 · RV6 이, 저장 주소 지우기를 빼면 RV2 가, destroyTab 가드(tabs.get(key) === t)를
@@ -51,6 +52,16 @@ const PAGE = `<!doctype html><meta charset="utf-8"><div id="app"></div><pre id="
     R.rv1 = { swapped: v2 !== v1, oldInDom: document.contains(v1), newInDom: document.contains(v2), tag: v2 && v2.tagName, src: v2 && v2.getAttribute('src'), key: v2 && v2.dataset.btKey };
     R.rv2 = { stored: BT.storedUrls()[KEY] || null, url: t.url, title: t.title, error: t.lastError, said: BT.CLOSED_BY_PAGE };
     R.rv3 = { same: BT.getTab(KEY) === t, count: BT.allTabs().length, handoff: !!t.handoff, answered };
+    //  RV7 — 사정은 빈 화면 적재에 지워지지 않고, 다른 주소로 실제로 가면 지워진다
+    v2.dispatchEvent(new Event('did-start-loading')); v2.getURL = () => 'about:blank'; v2.dispatchEvent(new Event('did-navigate')); v2.dispatchEvent(new Event('did-stop-loading'));
+    const afterBlank = t.lastError;
+    v2.dispatchEvent(new Event('did-start-loading'));
+    const midNav = t.lastError;
+    v2.getURL = () => 'https://www.example.test/next'; v2.dispatchEvent(new Event('did-navigate'));
+    const afterNav = t.lastError;
+    v2.dispatchEvent(new Event('did-fail-load')); t.lastError = '다른 오류'; v2.dispatchEvent(new Event('did-start-loading'));
+    R.rv7 = { afterBlank, midNav, afterNav, later: t.lastError };
+    try { const m = BT.storedUrls(); delete m[KEY]; localStorage.setItem(BT.WEB_URL_KEY, JSON.stringify(m)); } catch (_) {}
     //  RV4 — 옛 webview 의 늦은 사건은 무시 · 새 webview 의 destroyed 는 다시 세운다
     v1.dispatchEvent(new Event('destroyed')); v1.dispatchEvent(new Event('close'));
     await sleep(10);
@@ -102,6 +113,12 @@ t("RV2 ★ 저장된 주소를 잊고 · 주소와 제목은 빈 값 · 오류 �
 t("RV3 탭 대장 · 걸린 부탁은 그대로", () => {
   assert.equal(R.rv3.same, true); assert.equal(R.rv3.count, 1);
   assert.equal(R.rv3.handoff, true, "걸려 있던 부탁이 사라졌다"); assert.equal(R.rv3.answered, null, "부탁이 답으로 끝났다");
+});
+t("RV7 ★ 사정은 빈 화면 적재에 지워지지 않고 · 다른 주소로 가면 지워진다 · 그 뒤는 종전대로", () => {
+  assert.equal(R.rv7.afterBlank, R.rv2.said, "★ 새 webview 의 빈 화면 적재가 사정을 지웠다 — AI 가 왜 빈 화면인지 모른다");
+  assert.equal(R.rv7.midNav, R.rv2.said, "이동을 시작만 했는데 지워졌다");
+  assert.equal(R.rv7.afterNav, "", "다른 주소로 갔는데 사정이 남았다");
+  assert.equal(R.rv7.later, "", "그 뒤의 오류가 적재 시작에 안 지워진다(종전 동작이 바뀌었다)");
 });
 t("RV4 옛 webview 의 늦은 사건은 무시하고 · 새 webview 의 사라짐(destroyed)은 다시 세운다", () => {
   assert.equal(R.rv4a.still, true, "이미 갈아 끼운 옛 webview 의 사건이 탭을 또 갈았다");

@@ -228,7 +228,7 @@ export const CLOSED_BY_PAGE = '페이지가 스스로 창을 닫았습니다 —
  * webview 하나를 만들어 탭에 건다(사건 듣개 포함) — 탭을 처음 만들 때와, 게스트가 사라져 다시 세울 때(reviveTab) 쓴다.
  *  DOM 에 붙이는 것은 부르는 쪽이 한다.
  */
-function mountView(t: BTab, start: string): void {
+function mountView(t: BTab, start: string, note = ''): void {
   const key = t.key;
   const view = document.createElement('webview') as any;
   view.className = 'bt-view';
@@ -238,6 +238,10 @@ function mountView(t: BTab, start: string): void {
   t.view = view;
   t.isReady = false;
   t.ready = new Promise<void>((r) => { markReady = r; });
+  //  다시 세운 사정(note)은 **다른 주소로 실제로 갈 때까지** 오류 줄에 남긴다 — 새 webview 의 빈 화면 적재(did-start-loading)가
+  //   곧바로 지우면 AI 도 사람도 왜 빈 화면인지 모른다.
+  let hold = !!note;
+  if (note) t.lastError = note;
   const syncUrl = (): void => {
     try {
       const u = view.getURL();
@@ -254,11 +258,18 @@ function mountView(t: BTab, start: string): void {
     if (t.aiAt && Date.now() - t.aiAt < AI_WARM_MS) void sameTab(t);
     syncUrl();
   });
-  view.addEventListener('did-start-loading', () => { t.loading = true; t.lastError = ''; emit({ type: 'nav', key }); });
+  view.addEventListener('did-start-loading', () => { t.loading = true; if (!hold) t.lastError = ''; emit({ type: 'nav', key }); });
   view.addEventListener('did-stop-loading', () => { t.loading = false; syncUrl(); });
   //  #5918 넣은 값이 있던 문서는 떠났다 — 읽기 잠금을 푼다(eval 표시는 남는다). 앞 문서의 제목도 버린다 — 새 문서의 제목(page-title-updated)이
   //   오기 전까지 새 주소 옆에 옛 제목이 탭 이름으로 남았다(격리 리뷰). 그사이 탭 이름은 사이트 이름이다(webTabName).
-  view.addEventListener('did-navigate', () => { t.secretAt = 0; t.title = ''; zoomOne(); syncUrl(); });
+  view.addEventListener('did-navigate', () => {
+    if (hold) {
+      let u = '';
+      try { u = String(view.getURL() || ''); } catch { /* 아직 안 붙었다 */ }
+      if (u && u !== 'about:blank') { hold = false; t.lastError = ''; }
+    }
+    t.secretAt = 0; t.title = ''; zoomOne(); syncUrl();
+  });
   view.addEventListener('did-navigate-in-page', (e: any) => { if (!e || e.isMainFrame !== false) syncUrl(); });
   view.addEventListener('page-title-updated', (e: any) => { t.title = String(e?.title || t.title); emit({ type: 'nav', key }); });
   //  탭 아이콘 = 그 사이트의 파비콘(원준 2026-12-07). 알린 페이지의 주소를 같이 적는다 — 다른 사이트로 옮겨 간 뒤엔 쓰지 않는다(webTabIcon).
@@ -312,12 +323,11 @@ function reviveTab(t: BTab, why: string): void {
   t.console.length = 0;
   //  사라진 페이지의 대화상자는 답할 곳이 없다(render-process-gone 과 같은 처리).
   if (t.dialogs.length) { t.dialogs.length = 0; emit({ type: 'dialog', key: t.key }); }
-  mountView(t, '');
+  mountView(t, '', why);
   try { if (old && old.parentNode) old.replaceWith(t.view); else ensureLayer().insertBefore(t.view, t.overlay.parentNode ? t.overlay : null); }
   catch { try { ensureLayer().appendChild(t.view); } catch { /* noop */ } }
   //  새 webview 에 보임새를 다시 입힌다 — 자리에 겹친 탭(docked)은 다음 틀(frame)이 맞춘다(lastCss 를 비워 다시 쓰게 한다).
   applyMode(t, t.mode);
-  t.lastError = why;
   if (t.anchor) kick();
   emit({ type: 'nav', key: t.key });
 }
