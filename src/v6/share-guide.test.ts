@@ -258,8 +258,8 @@ test("W2 배선 — 서버 표식", () => {
   // S1~S3 — 온보딩 영상 창 표식 둘(due · seen): 그 표식만 와도 400 이 아니다 · 처음 시각을 지킨다 · GET 이 돌려준다.
   assert.match(liv, /const welcomeFilmDue = input\.welcome_film_due === true/);
   assert.match(liv, /const welcomeFilmSeen = input\.welcome_film_seen === true/);
-  assert.match(liv, /!shareGuideSeen && !welcomeFilmDue && !welcomeFilmSeen( && !introSeen)?\) throw/, "S1·S2 이 표식만 와도 400 이 아니다");
-  assert.match(liv, /welcomeFilmDue,\n\s*welcomeFilmSeen,\n(\s*introSeen,\n)?\s*\}\);/, "저장으로 넘긴다");
+  assert.match(liv, /!shareGuideSeen && !welcomeFilmDue && !welcomeFilmSeen( && !introSeen( && introStep === undefined)?)?\) throw/, "S1·S2 이 표식만 와도 400 이 아니다");
+  assert.match(liv, /welcomeFilmDue,\n\s*welcomeFilmSeen,\n(\s*introSeen,\n)?(\s*introStep,\n)?\s*\}\);/, "저장으로 넘긴다");
   assert.match(liv, /welcome_film_due: z\.boolean\(\)\.optional\(\)/); assert.match(liv, /welcome_film_seen: z\.boolean\(\)\.optional\(\)/);
   assert.match(liv, /welcome_film_due_at: p\.welcome_film_due_at \?\? null, welcome_film_seen_at: p\.welcome_film_seen_at \?\? null/, "S3 GET 이 돌려준다");
   assert.match(mem, /if \(patch\.welcomeFilmDue && !cur\.welcome_film_due_at\) next\.welcome_film_due_at =/, "S1 처음 시각을 지킨다");
