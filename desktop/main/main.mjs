@@ -2292,6 +2292,7 @@ async function applySetup({ tools, target, rows: rows0, still }) {
   //  ③ ~ ⑤ 는 **줄이 있을 때만** 밟는다 — 확인 창에 적지 않은 일은 하지 않는다(#6015 AI 로그인의 도구 설치는 ④ · ⑤ 가 없고 — setupRows toolsOnly,
   //   앱이 권한 도구 설치는 ③ 이 없다 — auto-tool.firstRunRows).
   const hasRow = (id) => rows.some((r) => r.id === id);
+  let ir = null;
   // ③ AI 도구 설치·연결 — 여러 개를 한 번에(새 CLI). 구 CLI 면 첫 도구만 종전 명령으로.
   if (hasRow("connect")) {
     markRow("connect", "run");
@@ -2302,33 +2303,37 @@ async function applySetup({ tools, target, rows: rows0, still }) {
       const st = e.status === "start" ? "run" : e.status === "done" ? "done" : e.status === "fail" ? "fail" : null;
       if (st) markRow(`install:${m[1]}`, st, st === "fail" ? { reason: e.reason || e.extra?.reason || null } : undefined);
     };
-    const ir = multi
+    ir = multi
       ? await start("install-multi", { harnesses: tools }, { internal: true, onStep })
       : await start("install", { harness: tools[0] });
-    // 부트스트랩은 lively.mjs 하나만 놓는다. 전체 키트 설치가 중간에 실패하면 뒤의
-    // work-root-add/node-start 가 각각 다른 모듈 누락 오류를 내므로, 그 전에 한 번 복구한다.
-    let repairError = "";
-    const missingKit = await repairSetupKit(rows,
-      (file) => existsSync(join(LIVELY_DIR, file)),
-      async (missing) => {
-        webProgress(progressOfRow({ id: "kit-repair", label: `라이블리 키트 파일 복구 · ${missing.join(", ")}`, status: "run" }));
-        const ur = await start("update", {}, { internal: true });
-        if (!ur?.ok) repairError = ur?.error || "키트 업데이트에 실패했습니다.";
-      });
+  }
+
+  // 새 PC 자동 설정에는 connect 줄이 없다. 부트스트랩이 lively.mjs 하나만 놓았더라도
+  // 작업 폴더·노드 명령을 실행하기 전에 필요한 키트 파일을 설치한다.
+  let repairError = "";
+  const missingKit = await repairSetupKit(rows,
+    (file) => existsSync(join(LIVELY_DIR, file)),
+    async (missing) => {
+      webProgress(progressOfRow({ id: "kit-repair", label: `라이블리 키트 파일 복구 · ${missing.join(", ")}`, status: "run" }));
+      const ur = await start("update", {}, { internal: true });
+      if (!ur?.ok) repairError = ur?.error || "키트 업데이트에 실패했습니다.";
+    });
+  if (hasRow("connect")) {
     const after = detectNow();
     for (const r of [...rows]) {
       if (!r.id.startsWith("install:") || r.status === "fail") continue;
       if (!after.includes(r.harness)) markRow(r.id, "fail", { reason: r.reason || "설치를 마쳤지만 실행 파일을 찾지 못했습니다." });
       else markRow(r.id, "done");
     }
-    if (missingKit.length) {
-      markRow("connect", "fail", { reason: [ir.error, repairError, `라이블리 키트 파일이 빠졌습니다: ${missingKit.join(", ")}.`].filter(Boolean).join(" ") });
-      for (const id of ["workroot", "node"]) if (hasRow(id)) markRow(id, "skip");
-      return finish();
-    }
-    if (ir.ok) markRow("connect", "done");
-    else markRow("connect", "fail", { reason: ir.error || "AI 도구를 연결하지 못했습니다." });
   }
+  if (missingKit.length) {
+    markRow(hasRow("connect") ? "connect" : "cli", "fail", {
+      reason: [ir?.error, repairError, `라이블리 키트 파일이 빠졌습니다: ${missingKit.join(", ")}.`].filter(Boolean).join(" "),
+    });
+    for (const id of ["workroot", "node"]) if (hasRow(id)) markRow(id, "skip");
+    return finish();
+  }
+  if (ir) markRow("connect", ir.ok ? "done" : "fail", ir.ok ? undefined : { reason: ir.error || "AI 도구를 연결하지 못했습니다." });
 
   // ④ 작업 폴더 — 고정 자리(~/workspace)다. 웹 화면이 경로를 정하지 못한다.
   if (hasRow("workroot")) {
