@@ -26,9 +26,11 @@
 //  ⚠ 모달은 한 겹이다: 안에 자기 테두리 · 그림자를 가진 카드를 또 세우지 않는다(모달 안의 모달처럼 보였다).
 //
 //  ── 받는 길 — 운영체제마다 하나(#6152 · 2026-12-12 원준 «어디서는 108MB 어디서는 83KB, 이게 더 문제 아니냐») ──
-//   윈도우는 늘 설치 도우미(90KB · SmartScreen 평판을 모은 고정 파일), 맥은 늘 GitHub 원본 .dmg(connect-own-ai.ts desktopDownloader).
-//   계정 서버 중계(받은 양 · 퍼센트)는 쓰지 않는다 — 로그인 여부 · 서버 설정에 따라 사람마다 다른 파일을 받게 하던 갈래였다.
-//   판정은 lib/app-gate-rules.ts dlFaceFor.
+//   윈도우는 늘 설치 도우미(90KB · SmartScreen 평판을 모은 고정 파일 — 누르자마자 받아진다), 맥은 늘 같은 .dmg.
+//   ★ 맥은 계정 서버 중계로 받는다(2026-12-12 원준 «다 받았는지 감지를 못하고 계속 받는 중이라고 해») — 파일은 GitHub 원본과 같고,
+//    계정 서버가 보낸 양을 적어 두므로 화면이 퍼센트와 끝을 안다. 다 받으면 저절로 설치 안내(그림)로 간다. 소개 카드가 떠 있으면
+//    보던 장을 남기고 걷는다(앱이 그 장부터 잇는다). 중계를 못 타면(계정 로그인 없음 등) 계정 서버가 원본으로 돌려보낸다 — 그때만 끝을 모른다.
+//   판정은 lib/app-gate-rules.ts dlWay · dlFaceFor · dlFace.
 //  ── 앱은 어떻게 열리나 ──
 //   [라이블리 열기] 는 이 탭을 계정 서버의 «바로 열기» 주소(gate.launch_url)로 보낸다. 계정 서버는 로그인을 확인하고 곧장 앱 주소
 //   (lively://open?ws=&code=)로 돌려보낸다 — 브라우저는 보던 화면에 남고 앱이 열린다. 로그인 코드는 이 화면의 스크립트가 볼 수 없다.
@@ -46,9 +48,9 @@ import { confirmDialog } from '../ui-primitives.js';
 import { desktopDownloader, desktopOs } from './connect-own-ai.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
 import {
-  dlFaceFor, gatePlan, gateProgress, gateTitle, installArt, installDone, installSteps, introLine, markWebChosen, nextGateStep, parseInviteEmails, readGateSaved, readGateUpload, readPrior,
-  readWebChosen, wsInitial, DL_DONE_ADVANCE_MS, HELPER_READY_MS,
-  type DlFace, type GatePlan, type GateState, type GateStep, type GateUpload, type PriorProgress,
+  dlFace, dlFaceFor, dlFinal, dlWay, fmtBytes, gatePlan, gateProgress, gateTitle, installArt, installDone, installSteps, introLine, markWebChosen, nextGateStep, parseInviteEmails, readGateSaved, readGateUpload, readPrior,
+  readWebChosen, wsInitial, DL_DONE_ADVANCE_MS, HELPER_READY_MS, PID_RE,
+  type DlFace, type DlProgress, type GatePlan, type GateState, type GateStep, type GateUpload, type PriorProgress,
 } from '../lib/app-gate-rules.js';
 
 export interface AppGate {
@@ -57,10 +59,12 @@ export interface AppGate {
   open_url: string | null;
   /** 앱을 바로 여는 주소(계정 서버가 앱 주소로 돌려보낸다). 옛 계정 서버면 null. */
   launch_url: string | null;
+  /** 받기 중계(계정 서버) — base/<os>?pid= 로 받고 progress?pid= 로 받은 양을 읽는다. 옛 계정 서버 · 셀프호스트면 null(맥도 원본에서 받는다). */
+  download: { base: string; progress: string } | null;
   workspace: { id: string; name: string } | null;
   can_invite: boolean;
 }
-const NO_GATE: AppGate = { state: null, open_url: null, launch_url: null, workspace: null, can_invite: false };
+const NO_GATE: AppGate = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false };
 
 /**
  * 문구 — 바꿀 말은 여기 한 곳에 모은다.
@@ -80,6 +84,8 @@ export const AG_COPY = {
   recvBlind: '브라우저에서 다운로드가 끝나면 다음을 누르세요.',
   recvDoneTitle: '다운로드 완료',
   recvDone: '완료',
+  recvStopped: '멈춤',
+  recvStoppedSay: '내려받기가 멈췄어요. 다시 받아 주세요.',
   recvAgain: '다시 받기', recvNext: '다음',
   installTitle: '앱 설치', installDoneTitle: '다운로드 완료',
   //  받는 동안 띄우는 소개 카드의 마지막 단추 — 카드가 걷히면 이 화면(설치 안내)으로 돌아온다(12-07 흐름 «온보딩 이어서 하기»).
@@ -108,10 +114,12 @@ export async function fetchAppGate(): Promise<AppGate> {
   try {
     const r = (await api('/api/ui/me/app-gate')) as Partial<AppGate> | null;
     if (!r || (r.state !== 'pending' && r.state !== 'done')) return NO_GATE;
+    const d = r.download;
     return {
       state: r.state,
       open_url: typeof r.open_url === 'string' ? r.open_url : null,
       launch_url: typeof r.launch_url === 'string' && r.launch_url ? r.launch_url : null,
+      download: d && typeof d.base === 'string' && d.base && typeof d.progress === 'string' && d.progress ? { base: d.base, progress: d.progress } : null,
       workspace: r.workspace && typeof r.workspace.id === 'string' ? { id: r.workspace.id, name: String(r.workspace.name ?? '') } : null,
       can_invite: r.can_invite === true,
     };
@@ -164,12 +172,21 @@ function saveGate(step: GateStep, up: GateUpload | null, keepalive = false): Pro
 }
 
 /** 이 탭이 [앱 받기] 를 누른 때 — 새로고침해도 같은 탭이면 받는 화면을 잇는다(없으면 설치 안내부터). */
+/** 받기 번호 — 이 탭이 고른 무작위 글자. 계정 서버는 이 번호를 아는 쪽에만 받은 양을 말해 준다. */
+export function newPid(): string {
+  const b = new Uint8Array(18);
+  crypto.getRandomValues(b);
+  let s = ''; for (const x of b) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 const DL_KEY = 'lively-apg-dl';
-interface DlMark { at: number }
+/** 이 탭이 시작한 받기 — 누른 시각, 중계로 받았으면 그 번호. */
+interface DlMark { at: number; pid?: string }
 function loadDl(): DlMark | null {
   try {
     const v = JSON.parse(sessionStorage.getItem(DL_KEY) || 'null') as Partial<DlMark> | null;
-    return v && typeof v.at === 'number' && Number.isFinite(v.at) ? { at: v.at } : null;
+    if (!v || typeof v.at !== 'number') return null;
+    return typeof v.pid === 'string' && PID_RE.test(v.pid) ? { at: v.at, pid: v.pid } : { at: v.at };
   } catch (_) { return null; }
 }
 function saveDl(m: DlMark | null): void {
@@ -185,6 +202,12 @@ export interface AppGateOpts {
   go?: (url: string) => void;
   /** 받기를 시작하는 법 — 기본은 이 운영체제의 설치 파일 주소를 그 자리에서 연다(connect-own-ai.ts desktopDownloader). 시험이 바꾼다. */
   download?: () => void;
+  /** 중계 주소에서 받기를 시작하는 법 — 기본은 숨긴 프레임(이 화면이 떠나지 않는다). 시험이 바꾼다. */
+  relay?: (url: string) => void;
+  /** 받은 양을 읽는 법 — 기본은 fetch(쿠키 없이). */
+  readProgress?: (url: string) => Promise<DlProgress | null>;
+  /** 받은 양을 다시 읽는 간격(ms). */
+  progressEveryMs?: number;
   /** 윈도우 설치 도우미를 «다 받았다» 로 보기까지(기본 HELPER_READY_MS) — 시험이 줄인다. */
   helperReadyMs?: number;
   /** 다 받은 뒤 설치 안내로 넘어가기까지(기본 DL_DONE_ADVANCE_MS) — 시험이 줄인다. */
@@ -205,6 +228,29 @@ export interface AppGateOpts {
   /** [라이블리 열기] 를 누른 뒤 앱이 열린 기색(이 창이 초점을 잃음)을 기다리는 시간(기본 3초) — 시험이 줄인다. */
   launchWaitMs?: number;
 }
+
+//  이 프레임은 모달이 사라져도 남는다 — 받고 있던 파일은 끝까지 받아야 한다.
+const frameDownload = (url: string): void => {
+  let fr = document.getElementById('lively-dl-frame') as HTMLIFrameElement | null;
+  if (!fr) {
+    fr = document.createElement('iframe');
+    fr.id = 'lively-dl-frame'; fr.hidden = true; fr.setAttribute('aria-hidden', 'true'); fr.tabIndex = -1;
+    document.body.appendChild(fr);
+  }
+  fr.src = url;
+};
+const fetchProgress = async (url: string): Promise<DlProgress | null> => {
+  try {
+    const r = await fetch(url, { cache: 'no-store', credentials: 'omit' });
+    if (!r.ok) return null;
+    const j = await r.json() as Partial<DlProgress> | null;
+    return j && typeof j.state === 'string' ? { state: j.state, sent: Number(j.sent) || 0, total: typeof j.total === 'number' ? j.total : null } : null;
+  } catch (_) { return null; }
+};
+/** 받은 양을 묻는 한도 — 계정 서버가 받은 양을 들고 있는 시간(lvly-cloud appdl.ts DL_PROGRESS_TTL_MS)과 같다. */
+const DL_ASK_MAX_MS = 30 * 60_000;
+/** 시작을 한참 못 본 동안(blind)은 이 간격으로만 묻는다. */
+const DL_SLOW_ASK_MS = 3000;
 
 /**
  * 받기 고리 — 누른 직후(waiting)만 돈다(apg-spin). 다 받았으면(윈도우 설치 도우미) 꽉 찬 고리에 «완료».
@@ -228,12 +274,12 @@ function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
     node,
     set(face: DlFace): void {
       node.dataset.face = face.kind;
-      const pct = face.kind === 'done' ? 100 : null;
-      node.classList.toggle('apg-spin', face.kind === 'waiting');
+      const pct = face.kind === 'done' ? 100 : face.kind === 'progress' ? face.pct : null;
+      node.classList.toggle('apg-spin', face.kind === 'waiting' || face.kind === 'counting');
       arc.setAttribute('stroke-dashoffset', String(face.kind === 'blind' ? RING_C : pct == null ? RING_C * 0.72 : RING_C * (1 - pct / 100)));
       if (pct == null) node.removeAttribute('aria-valuenow'); else node.setAttribute('aria-valuenow', String(pct));
-      big.textContent = pct == null ? '' : pct + '%';
-      sub.textContent = face.kind === 'done' ? AG_COPY.recvDone : '';
+      big.textContent = pct == null ? (face.kind === 'stopped' ? AG_COPY.recvStopped : face.kind === 'counting' ? fmtBytes(face.sent) : '') : pct + '%';
+      sub.textContent = face.kind === 'progress' ? `${fmtBytes(face.sent)} / ${fmtBytes(face.total)}` : face.kind === 'done' ? AG_COPY.recvDone : '';
     },
   };
 }
@@ -268,11 +314,21 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   let launchMiss = false;
   let tryOff: (() => void) | null = null;
 
+  const startRelay = o.relay ?? frameDownload;
+  const readProgress = o.readProgress ?? fetchProgress;
+  /** 이 탭은 어느 길로 받나 — 윈도우 도우미 · 맥 중계 · 그 밖은 원본(lib dlWay). */
+  const way = dlWay(desktopOs(), !!o.gate.download);
   /** 받기를 시작한다 — 이 운영체제의 한 길(윈도우 설치 도우미 · 맥 .dmg). 이 탭을 떠나지 않는다. */
   const startDownload = (): void => {
+    bgUploadLeaveOnce();
+    if (way === 'relay' && o.gate.download) {
+      dl = { at: Date.now(), pid: newPid() };
+      saveDl(dl);
+      startRelay(`${o.gate.download.base}/mac?pid=${encodeURIComponent(dl.pid!)}`);
+      return;
+    }
     dl = { at: Date.now() };
     saveDl(dl);
-    bgUploadLeaveOnce();
     getFile();
   };
 
@@ -285,9 +341,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   let dlNow: DlFace = { kind: 'waiting' };
   const dlSubs = new Set<() => void>();
   const setDlNow = (f: DlFace): void => { dlNow = f; dlSubs.forEach((fn) => { try { fn(); } catch (_) { /* 카드 줄을 못 그려도 받기는 계속 */ } }); };
+  //  윈도우(설치 도우미)는 누르자마자 받아져 곧 설치 안내로 간다 — 카드를 띄웠다 곧 걷으면 깜빡일 뿐이라 웹에서는 띄우지 않는다(앱이 처음부터 보인다).
   const maybeIntro = (): void => {
     const intro = o.intro;
-    if (!intro || introPhase !== 'idle') return;
+    if (!intro || introPhase !== 'idle' || way === 'helper') return;
     introPhase = 'asking';
     const os = desktopOs();
     void intro.due().catch(() => false).then((due) => {
@@ -306,6 +363,15 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     });
   };
 
+  /**
+   * 다 받았다 — 설치 안내(그림)로 간다. 소개 카드가 떠 있으면 보던 장을 남기고 걷는다(끝까지 본 표식은 달지 않는다 · 앱이 그 장부터 잇는다).
+   *  2026-12-12 원준 «다운 다 받았으면 그 그림이 뜨게» — 카드 밑에서 넘어가면 그림이 가려져 «받는 중» 으로 보였다.
+   */
+  const toInstall = (): void => {
+    if (introPhase === 'open') { introPhase = 'done'; dlSubs.clear(); try { o.intro?.close?.(); } catch (_) { /* 카드를 못 걷어도 설치 안내는 선다 */ } }
+    go('install');
+  };
+
   //  Esc · 바깥 누르기로 닫히지 않는다 — «그 화면에서는 워크스페이스를 조작할 수 없다». Tab 은 모달 안에서 돈다.
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Tab') return;
@@ -320,6 +386,8 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
   };
   document.addEventListener('keydown', onKey, true);
 
+  /** 받는 화면을 그릴 때마다 하나씩 는다 — 다시 그리면 앞 화면의 묻기(응답을 기다리던 것까지)는 손을 뗀다. */
+  let recvGen = 0;
   const stopDl = (): void => { if (dlT) clearTimeout(dlT); dlT = null; };
   const destroy = (): void => {
     if (gone) return; gone = true;
@@ -426,25 +494,51 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
       ring.set(face);
       setDlNow(face);
       head.textContent = face.kind === 'done' ? AG_COPY.recvDoneTitle : AG_COPY.recvTitle;
-      say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : '';
-      //  끝을 모르거나 다 받았으면 [다음] 이 앞에 선다 — 모르면 사람이 직접 넘어간다(다 받았으면 곧 저절로 넘어간다).
+      say.textContent = face.kind === 'waiting' ? AG_COPY.recvWaiting : face.kind === 'blind' ? AG_COPY.recvBlind : face.kind === 'stopped' ? AG_COPY.recvStoppedSay : '';
+      //  끝을 모르거나 다 받았으면 [다음] 이 앞에 선다 — 모르면 사람이 직접 넘어간다(다 받았으면 곧 저절로 넘어간다). 멈췄으면 [다시 받기] 가 앞에 선다.
       //  다 받았을 때 고리 아래에는 아무 말도 두지 않는다 — 고리의 «100% · 완료» 와 제목이 이미 말한다(2026-12-09 원준).
-      next.className = face.kind === 'waiting' ? 'btn btn-ghost' : 'btn btn-primary';
+      next.className = face.kind === 'blind' || face.kind === 'done' ? 'btn btn-primary' : 'btn btn-ghost';
+      again.className = face.kind === 'stopped' ? 'btn btn-primary' : 'btn btn-ghost';
     };
-    /** 누른 뒤 지난 시간으로 얼굴을 정하고, 윈도우면 «다 받았다» 를 잠깐 보인 뒤 설치 안내로 — 그새 다른 걸음으로 갔거나 앱이 열렸으면 그대로 둔다. */
+    const gen = ++recvGen;
+    const advance = (mark: DlMark | null): void => {
+      dlT = setTimeout(() => { if (!gone && !opened && step === 'recv' && dl === mark) toInstall(); }, o.doneAdvanceMs ?? DL_DONE_ADVANCE_MS);
+    };
+    /** 중계 길 — 계정 서버에 받은 양을 묻는다. 끝을 말하면(다 받음 · 끊김 · 원본으로 돌림) 묻기를 멈춘다. */
+    let lastKind = '';
+    let lastAsk = 0;
+    const tick = async (mark: DlMark & { pid: string }, progress: string): Promise<void> => {
+      if (gone || step !== 'recv' || dl !== mark || gen !== recvGen) return;
+      const again = (): void => { dlT = setTimeout(() => { void tick(mark, progress); }, o.progressEveryMs ?? 700); };
+      if (Date.now() - mark.at > DL_ASK_MAX_MS) { show({ kind: 'blind' }); return; }
+      //  한참 모르는 동안(blind)은 띄엄띄엄 묻는다 — 늦게라도 잡히면 받은 양으로 바뀐다.
+      if (lastKind === 'blind' && Date.now() - lastAsk < DL_SLOW_ASK_MS) { again(); return; }
+      lastAsk = Date.now();
+      const p = await readProgress(`${progress}?pid=${encodeURIComponent(mark.pid)}`);
+      if (gone || step !== 'recv' || dl !== mark || gen !== recvGen) return;
+      const face = dlFace(p, Date.now() - mark.at);
+      lastKind = face.kind;
+      show(face);
+      if (!dlFinal(p)) { again(); return; }
+      if (face.kind === 'done') advance(mark);
+    };
+    /** 도우미 · 원본 길 — 누른 뒤 지난 시간으로 얼굴을 정한다. 윈도우면 «다 받았다» 를 잠깐 보인 뒤 설치 안내로. */
     //  minAt — 기다림 타이머가 울렸으면 그만큼은 지난 것으로 본다(시계가 뒤로 가거나 멈춰도 «받는 중» 에 갇히지 않는다).
     const watch = (minAt = 0): void => {
       stopDl();
       const mark = dl;
+      if (mark?.pid && o.gate.download) {
+        lastKind = ''; lastAsk = 0;
+        show({ kind: 'waiting' });
+        void tick(mark as DlMark & { pid: string }, o.gate.download.progress);
+        return;
+      }
       const readyMs = o.helperReadyMs ?? HELPER_READY_MS;
       const at = Math.max(minAt, mark ? Date.now() - mark.at : readyMs);
       const face = dlFaceFor(os, at, readyMs);
       show(face);
       if (face.kind === 'waiting') { dlT = setTimeout(() => watch(readyMs), Math.max(50, readyMs - at)); return; }
-      //  카드가 떠 있어도 뒤에서 넘어간다 — 초점은 카드의 것이라 빼앗지 않는다(N2).
-      if (face.kind === 'done') {
-        dlT = setTimeout(() => { if (!gone && !opened && step === 'recv' && dl === mark) go('install'); }, o.doneAdvanceMs ?? DL_DONE_ADVANCE_MS);
-      }
+      if (face.kind === 'done') advance(mark);
     };
     again.onclick = () => { startDownload(); watch(); };
     watch();
