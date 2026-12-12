@@ -65,6 +65,17 @@ test("B5 ★ — 쥔 프로세스가 라이블리 세션 안에서 돌면 runnin
   assert.equal(asked, 0, "도는 프로세스가 없으면 묻지 않는다");
 });
 
+test("B6 ★#6163 — Claude 도 폴더 없이 물으면 던지지 않고, 파일 자리는 «모름»(null) · 쥔 프로세스는 잰다(복원의 «아직 돌고 있나»)", async () => {
+  const w = await world();
+  const r = await probeConversationAt({ harness: "claude", convId: CONV, cwd: "", claudeRoot: w.claudeRoot, coordOf: async () => coord,
+    running: async () => ({ pid: 28197 }), boxOf: async () => "box-sangmin-yoon-27d1d2bf" });
+  assert.equal(r.present, null, "폴더를 모르면 파일 자리도 모른다");
+  assert.deepEqual(r.running, { pid: 28197, box: "box-sangmin-yoon-27d1d2bf" });
+  assert.equal(r.cwd, null);
+  const idle = await probeConversationAt({ harness: "claude", convId: CONV, cwd: "", claudeRoot: w.claudeRoot, coordOf: async () => coord, running: noRun, boxOf: async () => null });
+  assert.equal(idle.running, null);
+});
+
 // ── P — 파일 · 폴더 · 좌표 ────────────────────────────────────────────────────
 test("P1 — 파일·폴더·좌표가 있고 도는 프로세스가 없으면 그대로 말한다", async () => {
   const w = await world();

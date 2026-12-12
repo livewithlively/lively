@@ -12,7 +12,7 @@ import path from "node:path";
 import net from "node:net";
 import {
   routeTmux, goneByGeneration, configureMuxGenerations, resetMuxGenerationsForTest, muxTmux, killEmptyMuxServers,
-  muxUnansweredSessionIds, liveGenerations, muxSocketsIn, muxClientEnv, MUX_STALE_LIST_MS,
+  muxUnansweredSessionIds, liveGenerations, muxSocketsIn, muxClientEnv, MUX_STALE_LIST_MS, boundInProcNetUnix, boundInLsof, lsofVerdict, tmuxSocketBound,
   type MuxGeneration, type MuxRun, type MuxRouteDeps,
 } from "./mux-generations.js";
 import { muxSocketFor } from "./mux-pin.js";
@@ -24,19 +24,31 @@ const CUR: MuxGeneration = { key: S37C, socket: S37C, bin: "/pin/tmux", noStart:
 const LEG: MuxGeneration = { key: "default", socket: null, bin: "/brew/tmux", noStart: true };
 const OLD: MuxGeneration = { key: S37B, socket: S37B, bin: "/pin-old/tmux", noStart: true };
 
-type Srv = { up: boolean; hang?: boolean; sessions: Set<string> };
+//  refuse — 서버는 살아 있는데 연결을 거부하는 횟수(과부하로 listen 대기열이 넘친 순간 — #4605·#6163). Infinity 면 끝내 거부.
+type Srv = { up: boolean; hang?: boolean; refuse?: number; sessions: Set<string> };
 const execErr = (stderr: string): Error => Object.assign(new Error(`tmux: ${stderr}`), { code: 1, stdout: "", stderr: `${stderr}\n` });
 const timeoutErr = (): Error => Object.assign(new Error("timed out"), { killed: true, signal: "SIGTERM", code: null, stdout: "", stderr: "" });
 
-/** 세대별 가짜 tmux 서버 — 실행 기록(calls)에 «세대 key + argv» 를 남긴다. */
+/**
+ * 세대별 가짜 tmux 서버 — 실행 기록(calls)에 «세대 key + argv» 를 남긴다.
+ *  tmux 그대로: 서버에 닿지 못한 new-session 은 서버를 **새로 띄운다** — 옛 서버가 살아 있었으면 그 서버는 세션을 쥔 채 고아(orphans)가
+ *  된다(#4605·#6163 의 갈림). `-N` 이면 띄우지 않고 «no server running» 으로 끝난다. 그 밖의 명령은 서버에 닿지 못하면 «no server running».
+ */
 function world(spec: Record<string, Srv>, gens: MuxGeneration[] = [CUR, LEG], now = () => 1_000_000) {
   const calls: string[] = [];
-  const run: MuxRun = async (g, args) => {
-    calls.push(`${g.key}|${args.join(" ")}`);
-    //  new-session 은 서버가 없으면 띄운다(tmux 그대로) — 그 밖의 명령은 서버가 없으면 «no server running».
-    if (args[0] === "new-session" && !spec[g.key]?.up) spec[g.key] = { up: true, sessions: new Set() };
-    const s = spec[g.key];
-    if (!s || !s.up) throw execErr(`no server running on /private/tmp/tmux-501/${g.socket ?? "default"}`);
+  const orphans: Srv[] = [];
+  const sleeps: number[] = [];
+  const run: MuxRun = async (g, argsIn) => {
+    calls.push(`${g.key}|${argsIn.join(" ")}`);
+    const noStart = argsIn[0] === "-N";
+    const args = noStart ? argsIn.slice(1) : argsIn;
+    let s = spec[g.key];
+    const refused = !!s?.up && (s.refuse ?? 0) > 0;
+    if (refused) s!.refuse = s!.refuse! - 1;
+    if ((!s || !s.up || refused) && args[0] === "new-session" && !noStart) {
+      if (s?.up) orphans.push(s);
+      s = spec[g.key] = { up: true, sessions: new Set() };
+    } else if (!s || !s.up || refused) throw execErr(`no server running on /private/tmp/tmux-501/${g.socket ?? "default"}`);
     if (s.hang) throw timeoutErr();
     const verb = args[0];
     const t = args.indexOf("-t") >= 0 ? args[args.indexOf("-t") + 1]!.replace(/^=/, "").split(/[:.]/)[0]! : null;
@@ -47,8 +59,13 @@ function world(spec: Record<string, Srv>, gens: MuxGeneration[] = [CUR, LEG], no
     if (t && !s.sessions.has(t)) throw execErr(`can't find session: ${t}`);
     return `ran@${g.key}`;
   };
-  const deps: MuxRouteDeps = { gens, run, state: { where: new Map(), answers: new Map(), lastList: new Map() }, now };
-  return { calls, deps, spec };
+  //  그 소켓에 묶인 서버가 살아 있나 — 가짜 세계에선 «서버가 떠 있다»(거부 중이어도) 그대로다.
+  const deps: MuxRouteDeps = {
+    gens, run, state: { where: new Map(), answers: new Map(), lastList: new Map() }, now,
+    serverBound: async (g) => !!spec[g.key]?.up,
+    sleep: async (ms) => { sleeps.push(ms); },
+  };
+  return { calls, deps, spec, orphans, sleeps };
 }
 const up = (...names: string[]): Srv => ({ up: true, sessions: new Set(names) });
 const down = (): Srv => ({ up: false, sessions: new Set() });
@@ -57,7 +74,8 @@ const LIST = ["list-sessions", "-F", "#{session_name}\t#{session_created}"];
 test("A1 새 세션은 현재 세대에 선다 — 레거시엔 아무것도 안 나간다", async () => {
   const w = world({ [CUR.key]: down(), [LEG.key]: up("box-a-00000001") });
   await routeTmux(["new-session", "-d", "-s", "box-n-00000002", "-c", "/w"], w.deps);
-  assert.deepEqual(w.calls, ["lively-mux-3.7c|new-session -d -s box-n-00000002 -c /w"]);
+  //  #6163 — 먼저 `-N`(서버를 띄우지 않음)으로, 서버가 없음을 확인한 뒤에야 서버를 띄운다.
+  assert.deepEqual(w.calls, ["lively-mux-3.7c|-N new-session -d -s box-n-00000002 -c /w", "lively-mux-3.7c|new-session -d -s box-n-00000002 -c /w"]);
   assert.ok(w.spec[CUR.key]!.sessions.has("box-n-00000002"), "현재 세대 서버에 섰다");
   assert.equal(w.spec[LEG.key]!.sessions.has("box-n-00000002"), false);
 });
@@ -160,6 +178,106 @@ test("A15 경계 — 세대가 하나뿐이면(off·전용 없음) 그 하나로
   await routeTmux(["new-session", "-d", "-s", "box-n-00000002"], w.deps);
   await routeTmux(LIST, w.deps);
   assert.ok(w.calls.every((c) => c.startsWith("default|")));
+});
+
+// ── N. 서버 둘로 갈림 방지 (#6163) ───────────────────────────────────────────────────
+//  사양(엣지 표 — 행 하나가 시나리오 하나):
+//   N1 서버가 받는다                         → `-N` 한 번으로 선다 · 서버를 띄우는 호출(-N 없는 new-session) 0
+//   N2 서버가 없다(첫 세션 · 끝난 뒤)          → `-N` 실패 · 묶인 서버 없음 → 그때만 -N 없이 띄운다
+//   N3 ★살아 있는데 두 번 거부(과부하)        → 기다렸다 `-N` 으로 다시 → **같은 서버**에 선다 · 고아 0 · 띄우는 호출 0
+//   N4 ★살아 있는데 끝내 거부                 → 오류 · 고아 0 · 띄우는 호출 0 · 기다림은 정한 세 번
+//   N5 묶였는지 모름(판정 수단 없음) + 끝내 거부 → 종전처럼 띄운다(세션을 못 만드는 기기가 되지 않게)
+//   N6 레거시 세대(기본 소켓) · `-N` 을 모르는 판 → 종전 그대로(-N 없음)
+//   N7 서버의 다른 답(중복 이름)               → 그대로 올린다 · 다시 세우지도 띄우지도 않는다
+//   N8 경로 판정 파서 — /proc/net/unix 의 듣는 소켓만 · lsof 의 정확한 경로 이름만
+//   N9 ★lsof 판정 — 잘렸을 수 있는 출력(시간 초과·신호·버퍼 초과)·빈 출력은 «없다» 가 아니라 «묶였다»(띄우지 않는다) · lsof 가 없으면 모름
+//   N10 판정 배선 — 리눅스는 /proc/net/unix · 맥은 lsof 판정 · 그 밖은 모름 · /proc 을 못 읽으면 모름
+const NEW = ["new-session", "-d", "-s", "box-n-00000002"];
+const spawnedServer = (calls: string[]) => calls.filter((c) => c.startsWith(`${CUR.key}|new-session`));
+test("N1 서버가 받으면 `-N` 한 번으로 선다 — 서버를 띄우는 호출이 없다", async () => {
+  const w = world({ [CUR.key]: up("box-x-00000009"), [LEG.key]: up() });
+  await routeTmux(NEW, w.deps);
+  assert.deepEqual(w.calls, [`${CUR.key}|-N new-session -d -s box-n-00000002`]);
+  assert.ok(w.spec[CUR.key]!.sessions.has("box-x-00000009") && w.spec[CUR.key]!.sessions.has("box-n-00000002"), "같은 서버에 섰다");
+});
+test("N2 서버가 없으면(첫 세션) 묶인 서버가 없음을 확인한 뒤에만 띄운다 · 기다리지 않는다", async () => {
+  const w = world({ [CUR.key]: down(), [LEG.key]: up() });
+  await routeTmux(NEW, w.deps);
+  assert.equal(spawnedServer(w.calls).length, 1);
+  assert.deepEqual(w.sleeps, [], "서버가 없을 땐 기다리지 않는다");
+  assert.ok(w.spec[CUR.key]!.sessions.has("box-n-00000002"));
+});
+test("N3 ★살아 있는데 두 번 거부(과부하) — 기다렸다 같은 서버에 세운다 · 서버를 하나 더 띄우지 않는다", async () => {
+  const before = { up: true, refuse: 2, sessions: new Set(["box-x-00000009"]) };
+  const w = world({ [CUR.key]: before, [LEG.key]: up() });
+  await routeTmux(NEW, w.deps);
+  assert.equal(w.spec[CUR.key], before, "같은 서버다(갈리지 않았다)");
+  assert.deepEqual(w.orphans, [], "고아 서버 0");
+  assert.deepEqual(spawnedServer(w.calls), [], "서버를 띄우는 호출 0");
+  assert.ok(before.sessions.has("box-n-00000002") && before.sessions.has("box-x-00000009"));
+  assert.deepEqual(w.sleeps, [300, 900], "두 번 기다렸다");
+});
+test("N4 ★살아 있는데 끝내 거부 — 오류로 끝내고 서버를 띄우지 않는다(옛 세션들이 그대로 보인다)", async () => {
+  const before = { up: true, refuse: Infinity, sessions: new Set(["box-x-00000009"]) };
+  const w = world({ [CUR.key]: before, [LEG.key]: up() });
+  await assert.rejects(routeTmux(NEW, w.deps), (e: { stderr?: string }) => /살아 있는데 연결을 받지 못해/.test(String(e.stderr)));
+  assert.equal(w.spec[CUR.key], before, "같은 서버다");
+  assert.deepEqual(w.orphans, [], "고아 서버 0");
+  assert.deepEqual(spawnedServer(w.calls), [], "서버를 띄우는 호출 0");
+  assert.deepEqual(w.sleeps, [300, 900, 1800], "대기 합 3초 — 노드 RPC 상한(15초) 안");
+  assert.equal(w.deps.state.where.has("box-n-00000002"), false, "못 세운 세션은 기억하지 않는다");
+});
+test("N5 묶였는지 모르고 끝내 거부하면 종전처럼 띄운다(그 대가 — 고아 1)", async () => {
+  const w = world({ [CUR.key]: { up: true, refuse: Infinity, sessions: new Set(["box-x-00000009"]) }, [LEG.key]: up() });
+  w.deps.serverBound = async () => null;
+  await routeTmux(NEW, w.deps);
+  assert.equal(spawnedServer(w.calls).length, 1);
+  assert.equal(w.orphans.length, 1);
+});
+test("N6 레거시 세대 · `-N` 을 모르는 판은 종전 그대로(-N 없이 한 번)", async () => {
+  const leg = world({ [LEG.key]: up() }, [LEG]);
+  await routeTmux(NEW, leg.deps);
+  assert.deepEqual(leg.calls, ["default|new-session -d -s box-n-00000002"]);
+  const OLDBIN: MuxGeneration = { ...CUR, noStart: false };
+  const nob = world({ [CUR.key]: up() }, [OLDBIN, LEG]);
+  await routeTmux(NEW, nob.deps);
+  assert.deepEqual(nob.calls, [`${CUR.key}|new-session -d -s box-n-00000002`]);
+});
+test("N7 서버의 다른 답(중복 이름)은 그대로 올린다 — 다시 세우지도 띄우지도 않는다", async () => {
+  const w = world({ [CUR.key]: up(), [LEG.key]: up() });
+  w.deps.run = async (g, a) => { w.calls.push(`${g.key}|${a.join(" ")}`); throw execErr("duplicate session: box-n-00000002"); };
+  await assert.rejects(routeTmux(NEW, w.deps), (e: { stderr?: string }) => /duplicate session/.test(String(e.stderr)));
+  assert.deepEqual(w.calls, [`${CUR.key}|-N new-session -d -s box-n-00000002`]);
+  assert.deepEqual(w.sleeps, []);
+});
+test("N8 경로 판정 파서 — /proc/net/unix 는 듣는 소켓(0x10000)의 정확한 경로만 · lsof 는 정확한 이름만", () => {
+  const P = "/tmp/tmux-1000/lively-mux-3.7c";
+  const head = "Num       RefCount Protocol Flags    Type St Inode Path\n";
+  assert.equal(boundInProcNetUnix(head + `0000000000000000: 00000002 00000000 00010000 0001 01 4242 ${P}\n`, P), true, "듣는 소켓");
+  assert.equal(boundInProcNetUnix(head + `0000000000000000: 00000003 00000000 00000000 0001 03 4243 ${P}\n`, P), false, "이어진 소켓(듣지 않음)");
+  assert.equal(boundInProcNetUnix(head + `0000000000000000: 00000002 00000000 00010000 0001 01 4244 ${P}-old\n`, P), false, "비슷한 다른 경로");
+  assert.equal(boundInProcNetUnix(head, P), false);
+  assert.equal(boundInLsof(`p23803\nf6\nn${P}\n`, P), true);
+  assert.equal(boundInLsof(`p23803\nf6\nn${P}-old\nf7\nn->0x1234\n`, P), false);
+});
+
+test("N9 ★lsof 판정 — 잘린 출력·빈 출력은 «묶였다»(과부하일수록 lsof 가 늦다 — 그 순간 띄우지 않는다) · 없으면 모름", () => {
+  const P = "/private/tmp/tmux-501/lively-mux-3.7c";
+  const partial = "p100\nf3\nn/private/tmp/tmux-501/default\n";   // 시간 초과로 그 서버의 줄까지 못 왔다
+  assert.equal(lsofVerdict({ stdout: partial, failed: true }, P), true, "★잘렸을 수 있는 출력에 이름이 없어도 «없다» 가 아니다");
+  assert.equal(lsofVerdict({ stdout: "" }, P), true, "빈 출력은 정상 종료여도 «없다» 가 아니다");
+  assert.equal(lsofVerdict({ stdout: "", missing: true }, P), null, "lsof 가 없으면 모름");
+  assert.equal(lsofVerdict({ stdout: partial }, P), false, "온전한 출력에 이름이 없으면 묶인 서버가 없다");
+  assert.equal(lsofVerdict({ stdout: `p23803\nf6\nn${P}\n` }, P), true);
+});
+test("N10 판정 배선 — 리눅스는 /proc/net/unix · 맥은 lsof 판정 · 그 밖은 모름", async () => {
+  const P = "/tmp/tmux-1000/lively-mux-3.7c";
+  const proc = `Num       RefCount Protocol Flags    Type St Inode Path\n0000000000000000: 00000002 00000000 00010000 0001 01 4242 ${P}\n`;
+  assert.equal(await tmuxSocketBound(P, { platform: "linux", readProcNetUnix: async () => proc }), true);
+  assert.equal(await tmuxSocketBound(P, { platform: "linux", readProcNetUnix: async () => { throw new Error("EACCES"); } }), null);
+  assert.equal(await tmuxSocketBound(P, { platform: "darwin", runLsof: async () => ({ stdout: "p1\n", failed: true }) }), true, "맥 — 잘린 출력은 묶였다");
+  assert.equal(await tmuxSocketBound(P, { platform: "darwin", runLsof: async () => ({ stdout: "p1\nf3\nn/x\n" }) }), false);
+  assert.equal(await tmuxSocketBound(P, { platform: "win32" }), null);
 });
 
 // ── B. gone 판정 — 그 세션의 세대 하나로 ─────────────────────────────────────────────

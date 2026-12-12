@@ -17,6 +17,7 @@
 //
 // ── 라우팅 ───────────────────────────────────────────────────────────────────────
 //  · `new-session -s X` → 현재 세대(새 세션이 설 서버). 다른 세대에 살아 있다고 배운 X 면 tmux 문구 그대로 거절한다.
+//    ★ #6163 — **서버를 하나 더 띄우지 않고** 세운다(createNoSplit). 아래 «서버 둘로 갈림 방지» 참조.
 //  · 세션 지목(`-t X`) → X 의 세대. 모르면 현재 세대부터 `has-session` 으로 찾는다.
 //  · 지목 없는 **목록** 동사(list-sessions·list-panes·…) → 모든 세대에 뿌려 이어 붙인다. 서버 없는 세대는 0행. 판정 불가인
 //    세대는 직전 답(60초 이내)으로 메우고, 그것도 없으면 목록을 통째로 못 봤다고 던진다(#1251 — 한 세대만 빠진 목록은 그 세대
@@ -29,6 +30,7 @@
 // ⚠ 이 모듈은 tmux-exec 의 **아래**다(tmux-exec 가 이걸 부른다) — tmux-exec 를 import 하면 순환이 된다. 서버 부재·세션 없음
 //  문구 판정은 그래서 여기가 정본이고 tmux-exec(`isNoTmuxServer`·`isSessionGoneError`)가 이걸 쓴다.
 import fs from "node:fs";
+import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmuxSessionOf, isServerWideList } from "./tmux-route.js";
@@ -169,6 +171,13 @@ export interface MuxRouteDeps {
   /** 배운 것(시험은 자기 상태를 넘긴다). */
   state: Pick<MuxState, "where" | "answers" | "lastList">;
   now?: () => number;
+  /**
+   * #6163 — 이 세대의 소켓 경로에 **묶인 tmux 서버가 살아 있나**(true · false · null=모름). 소켓 파일이 없어진 서버도 잡는다
+   *  (경로 이름은 bind 때 소켓에 남는다). 없으면 모름. 프로덕션은 tmuxSocketBound.
+   */
+  serverBound?: (g: MuxGeneration) => Promise<boolean | null>;
+  /** 다시 세우기 전 기다림 — 시험은 바로 돌려준다. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 /** (순수 — 넘겨받은 상태만 쓴다) 이 tmux argv 를 세대 규칙대로 실행한다. 머리말의 «라우팅» 그대로. */
@@ -243,9 +252,101 @@ async function createOn(current: MuxGeneration, sid: string, args: readonly stri
   //   노드 세션 id 는 게이트웨이가 무작위로 정하고 노드 복원은 새 id 를 쓰므로(실측 확인), 확인 왕복은 생성만 느리게 한다.
   const known = recordedGen(sid, d);
   if (known && known.key !== current.key && d.state.answers.get(known.key)?.kind === "ok") throw tmuxError(`duplicate session: ${sid}`);
-  const out = await d.run(current, args);
+  const out = await createNoSplit(current, args, d);
   remember(d, sid, current);
   return out;
+}
+
+// ── 서버 둘로 갈림 방지 (#6163) ─────────────────────────────────────────────────
+//  tmux 는 서버에 연결이 거부되면 **소켓을 지우고 서버를 새로 띄운다**(new-session · attach 처럼 서버를 띄울 수 있는 명령). 과부하로
+//   listen 대기열(맥 128)이 넘친 순간의 거부도 같다(#4605 재현). 그러면 살아 있는 서버는 세션을 쥔 채 아무도 못 찾는 서버가 된다.
+//   2026-12-12 맥미니(load 50~64 · 스왑 포화): 14:17:25 #6150 세션의 new-session 이 서버를 하나 더 띄웠고, 옛 서버의 판 54개가
+//   «중단됨» 이 됐고, 그중 6개 대화는 «이어받기» 로 한 번 더 떠 같은 대화가 두 곳에서 같은 기록 파일에 썼다.
+//  #4605 는 attach 에만 `-N`(서버를 띄우지 않는다)을 붙였다 — new-session 은 «첫 세션이면 서버를 띄워야» 해서 못 붙였다. 그 구분을 여기서 한다:
+//   ① `-N` 으로 세운다 — 서버가 받으면 여기서 끝난다(거의 늘).
+//   ② 서버에 닿지 못했다(«서버 없음» 확답) — 그 소켓 경로에 묶인 서버가 정말 없나 본다(serverBound). 없으면 그때만 서버를 띄운다
+//      (그 기기의 첫 세션 · 서버가 끝난 뒤의 낡은 소켓 파일).
+//   ③ 묶인 서버가 살아 있다 — 띄우지 않는다. 잠깐씩 기다리며 `-N` 으로 다시 세우고, 끝내 못 받으면 오류로 끝낸다. 세션 생성 실패는
+//      다시 누르면 되지만, 서버 둘은 세션 수십 개가 사라진 것처럼 보이게 하고 이어받기가 같은 대화를 둘로 만든다.
+//   ④ 판정 수단이 없다(lsof·/proc 가 없는 기기 — 사실상 없다) — 기다리며 `-N` 으로 다시 세우고, 그래도 안 되면 종전처럼 띄운다
+//      (세션을 못 만드는 기기가 되지 않게). ⚠ 판정이 **실패**한 것(lsof 시간 초과·신호·버퍼 초과·빈 출력 — 잘렸을 수 있다)은 «없다» 도
+//      «모른다» 도 아니라 «묶였다» 로 접는다(③). 과부하일수록 lsof 가 늦는데, 그 순간 띄우는 쪽으로 기울면 보호가 가장 필요한 때 뚫린다(격리 리뷰).
+//  ⚠ 기본 소켓(레거시 세대)과 `-N` 을 모르는 옛 tmux 는 종전 그대로다.
+//  ⓘ 알려진 한계(모두 «띄우지 않는» 쪽으로 틀린다 — 세션 생성이 오류로 끝나고, 원인이 끝나면 풀린다):
+//   · 같은 경로 이름에 묶였던 다른 서버가 살아 있으면(손으로 소켓 파일을 옮겨 붙인 서버 — 지식 tmux-socket-takeover…4605 의 복구 절)
+//     현재 서버가 죽었을 때도 ③ 으로 판정한다.
+//   · 맥 lsof 는 듣는 소켓과 그 서버가 받은 연결을 가르지 않는다(이름이 같다) — 서버는 죽었는데 그 이름의 소켓을 쥔 프로세스가 남아 있으면 ③.
+//  ⏱ 시간: 대기 합 3초 + lsof 상한 3초 — 노드 RPC 상한(15초, node/registry RPC_TIMEOUT_MS) 안이다. 서버가 없는 기기(첫 세션)는 기다리지 않는다.
+const CREATE_RETRY_MS = [300, 900, 1800] as const;
+
+async function createNoSplit(g: MuxGeneration, args: readonly string[], d: MuxRouteDeps): Promise<string> {
+  if (!g.socket || !g.noStart) return d.run(g, args);
+  const tryNoStart = async (): Promise<{ out: string } | null> => {
+    try { return { out: await d.run(g, ["-N", ...args]) }; }
+    catch (e) { if (goneServer(e)) return null; throw e; }   // 서버의 답(중복 이름 등)·타임아웃은 그대로 올린다
+  };
+  const first = await tryNoStart();
+  if (first) return first.out;
+  const bound = d.serverBound ? await d.serverBound(g).catch(() => null) : null;
+  if (bound === false) return d.run(g, args);   // ② 묶인 서버가 없다 — 이때만 서버를 띄운다
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (const ms of CREATE_RETRY_MS) {
+    await sleep(ms);
+    const again = await tryNoStart();
+    if (again) return again.out;
+  }
+  if (bound === null) return d.run(g, args);    // ④ 모른다 — 종전처럼
+  throw tmuxError(`tmux 서버(${g.socket})가 살아 있는데 연결을 받지 못해 세션을 만들지 않았다 — 서버를 하나 더 띄우면 세션들이 사라진 것처럼 보인다(#6163). 잠시 뒤 다시 시도하세요.`);
+}
+
+/** (순수) 리눅스 `/proc/net/unix` 에서 그 경로에 묶인 **듣는** 소켓이 있나(Flags 의 __SO_ACCEPTCON 0x10000). */
+export function boundInProcNetUnix(text: string, sockPath: string): boolean {
+  for (const line of text.split("\n").slice(1)) {
+    const f = line.trim().split(/\s+/);   // Num RefCount Protocol Flags Type St Inode Path
+    if (f.length >= 8 && f.slice(7).join(" ") === sockPath && (parseInt(f[3]!, 16) & 0x10000) !== 0) return true;
+  }
+  return false;
+}
+
+/** (순수) 맥 `lsof -U -F n` 출력에서 그 경로 이름을 가진 소켓이 있나 — 서버가 bind 한 이름은 소켓 파일이 사라지거나 옮겨져도 남는다. */
+export function boundInLsof(text: string, sockPath: string): boolean {
+  return text.split("\n").some((l) => l === `n${sockPath}`);
+}
+
+/** 맥 lsof 한 번의 결과 — missing: lsof 가 없다(판정 수단 없음) · failed: 시간 초과·신호·버퍼 초과(출력이 잘렸을 수 있다). */
+export interface LsofRun { stdout: string; missing?: boolean; failed?: boolean }
+
+/**
+ * (순수) lsof 결과 → 묶임 판정. 수단이 없으면 null(④).
+ *  ⚠ 잘렸을 수 있는 출력(failed)과 빈 출력(맥엔 늘 유닉스 소켓이 있다)은 «없다» 로 읽지 않는다 — «묶였다» 로 접는다(③ — 띄우지 않는 쪽).
+ */
+export function lsofVerdict(r: LsofRun, sockPath: string): boolean | null {
+  if (r.missing) return null;
+  if (r.failed || !r.stdout.trim()) return true;
+  return boundInLsof(r.stdout, sockPath);
+}
+
+async function runLsof(): Promise<LsofRun> {
+  try {
+    return { stdout: (await execFileAsync("/usr/sbin/lsof", ["-n", "-P", "-U", "-F", "n"], { timeout: 3_000, maxBuffer: 64 * 1024 * 1024 })).stdout };
+  } catch (e) {
+    const x = e as { code?: unknown; killed?: boolean; signal?: string | null; stdout?: unknown };
+    if (x?.code === "ENOENT") return { stdout: "", missing: true };
+    //  lsof 는 볼 수 없는 프로세스가 있으면 1 로 끝나도 목록은 온전하다 — 그때만 출력을 믿는다. 시간 초과·신호·버퍼 초과는 잘렸을 수 있다.
+    const complete = x?.code === 1 && !x?.killed && !x?.signal;
+    return { stdout: typeof x?.stdout === "string" ? x.stdout : "", failed: !complete };
+  }
+}
+
+/** 그 소켓 경로에 묶인 tmux 서버가 살아 있나 — 리눅스 /proc/net/unix · 맥 lsof(lsofVerdict) · 그 밖은 모른다(null). deps 는 시험의 자리다. */
+export async function tmuxSocketBound(sockPath: string, deps: { platform?: NodeJS.Platform; readProcNetUnix?: () => Promise<string>; runLsof?: () => Promise<LsofRun> } = {}): Promise<boolean | null> {
+  const platform = deps.platform ?? process.platform;
+  if (platform === "linux") {
+    try { return boundInProcNetUnix(await (deps.readProcNetUnix ?? (() => fs.promises.readFile("/proc/net/unix", "utf8")))(), sockPath); }
+    catch { return null; }
+  }
+  if (platform === "darwin") return lsofVerdict(await (deps.runLsof ?? runLsof)(), sockPath);
+  return null;
 }
 
 async function fanout(args: readonly string[], d: MuxRouteDeps): Promise<string> {
@@ -374,7 +475,11 @@ function productionRun(opts: { timeoutMs: number; env: NodeJS.ProcessEnv }): Mux
   };
 }
 function productionDeps(opts: { timeoutMs: number; env: NodeJS.ProcessEnv }): MuxRouteDeps {
-  return { gens: liveGenerations(), run: productionRun(opts), state };
+  const dir = state.setup?.socketDir;
+  return {
+    gens: liveGenerations(), run: productionRun(opts), state,
+    serverBound: (g) => (dir && g.socket ? tmuxSocketBound(path.join(dir, g.socket)) : Promise.resolve(null)),
+  };
 }
 
 /** 세대 규칙으로 tmux 를 부른다 — 노드에서 tmux-exec·node/tasks 가 이걸 탄다. env·상한은 부르는 쪽 규약 그대로 받는다. */
