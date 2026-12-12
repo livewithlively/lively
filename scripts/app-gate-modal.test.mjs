@@ -10,11 +10,14 @@
 //   M3  초대 보내기 — 모양이 아닌 주소가 섞이면 한 건도 보내지 않는다 / 고치면 주소마다 초대 요청 1회(워크스페이스 id · 구성원 역할)
 //       보낸 뒤 — 주 단추는 하나(오른쪽 끝) · 누르면 또 보내지 않고 앱 받기로 간다
 //   M3b 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그만두면 보내지 않는다
-//   M4  ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 누르면 이 운영체제의 받기가 한 번 시작되고 자리(recv)가 남는다(#6152 — 운영체제마다 한 길).
-//       ★ 계정 서버 중계(/dl/…)를 부르지 않는다 · 받은 양을 묻지 않는다. 맥은 끝을 모른다: 고리가 돌지 않고 받기 그림 · [다음] 이 앞에 선다 → 설치 안내
+//   M4  ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 맥은 계정 서버 중계로 한 번 받고(원본 받기는 부르지 않는다) 자리(recv)가 남는다.
+//       ★ 받은 양을 물어 퍼센트로 그리고(내림), 다 받으면 100% 를 잠깐 보인 뒤 **스스로** 설치 안내(그림)로 간다(2026-12-12 원준 «감지를 못하고 계속 받는 중»)
+//   M4d 맥 · 중계 주소가 없다(옛 계정 서버) — 원본에서 받는다. 끝을 모른다: 고리가 돌지 않고 받기 그림 · [다음] 이 앞에 선다 → 설치 안내
+//   M4x 맥 · 계정 서버가 원본으로 돌려보냈다(direct — 계정 로그인 없음 등) — 끝을 모르는 얼굴이 되고 더 묻지 않는다
+//   M4s 맥 · 받다가 끊겼다(aborted) — 멈춤 · [다시 받기] 가 앞에 선다 · 누르면 새 번호로 한 번 더 중계
 //   M4win ★ 윈도우(설치 도우미 90KB) — 누른 직후 돈다 → 곧 «다운로드 완료»(100%) → 잠깐 뒤 **스스로** 설치 안내로 가서 그 자리를 한 번 남긴다 /
 //       설치 안내의 [다시 받기] 는 받기를 한 번 더 시작하고 받는 화면으로 간다
-//   M4k 새로고침 — 이 탭이 누른 받기가 남아 있으면 받는 화면을 잇는다(윈도우: 이미 받았으면 곧 설치 안내로)
+//   M4k 새로고침 — 이 탭이 누른 받기가 남아 있으면 받는 화면을 잇는다(윈도우: 이미 받았으면 곧 설치 안내로 / 맥: 같은 번호로 다시 묻는다)
 //   M4u ★ 받는 동안 파일 올리기 — 고르면 올리기 요청이 나가고, 고른 수를 자리에 남긴다. 다 올라가면 «끝» 을 자리와 프로필에 남긴다
 //   M5  설치 안내 — 맥: 다 받은 표시 + «설치 창» 그림 하나 + 걸음 2줄(이 운영체제의 설치 파일을 말한다) · 단추 하나 + [다시 받기] 링크. [라이블리 열기] → 자리 저장(handoff) · **바로 여는 주소** 로 보낸다(«앱에서 열기» 화면이 아니다) · 잠금은 그대로
 //       ★ [라이블리 열기] 는 주 단추(파란 상자)가 아니다 — 설치 전에 그것부터 누르게 된다(2026-12-12 원준). 초점은 제목에(그 단추에 파란 초점 테두리를 두르지 않는다)
@@ -23,12 +26,14 @@
 //   M5l 그 밖(리눅스) — 받는 곳 페이지를 열었을 뿐이라 다 받은 표시도 그림도 없다
 //
 //  N. 받는 동안의 소개 카드(#6066 · 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데» — 12-07 흐름 «다운로드 중 라이블리 소개 → 이어서 하기»)
-//   N1 ★ [앱 받기] → 받는 화면에 들어서면 아직 안 본 사람에게 카드를 한 번 띄운다 · 마지막 단추는 «이어서 하기» · 카드 아래 줄은 «1/4 앱 설치» 로 시작한다
-//   N2 ★ 카드가 떠 있는 동안 이 화면은 초점 · Tab 을 가져가지 않는다 — 뒤에서 다 받아 설치 안내로 넘어가도. 줄은 «Lively-Setup 파일을 열어» (info)
-//   N3 ★ 카드가 걷히면 설치 안내가 서고 초점이 돌아온다 · [다시 받기] 로 받는 화면에 다시 와도 카드는 또 뜨지 않는다(묻지도 않는다)
+//   N1 ★ (맥 · 중계) [앱 받기] → 받는 화면에 들어서면 아직 안 본 사람에게 카드를 한 번 띄운다 · 마지막 단추는 «이어서 하기» · 카드 아래 줄은 «1/4 앱 설치 … 퍼센트»
+//   N2 ★ 카드가 떠 있는 동안 이 화면은 초점 · Tab 을 가져가지 않는다. 다 받으면 줄이 «다 받았어요» 로 바뀌고, 카드를 표식 없이 걷고(close 1 · onDone 0)
+//       설치 안내(그림)가 서며 초점이 제목으로 온다 — 카드 밑에서 넘어가면 그림이 가려진다(2026-12-12 원준 «다 받았으면 그 그림이 뜨게»)
+//   N3 [다시 받기] 로 받는 화면에 다시 와도 카드는 또 뜨지 않는다(묻지도 않는다)
+//   Nw ★ 윈도우(도우미 — 누르자마자 받아진다) — 카드를 띄우지 않는다(띄웠다 곧 걷으면 깜빡일 뿐) · 곧 설치 안내
 //   N4 이미 본 사람(due=false) · 프로필을 못 읽음(due 가 실패) — 띄우지 않고 받는 화면이 그대로 초점을 잡는다
 //   N5 설치 안내에서 이어 연 판(받기가 없다) — 묻지 않는다(카드는 앱이 띄운다)
-//   N6 맥(끝을 모른다) — 줄은 표시 없는 안내(info) · 걷히면 설치 안내로
+//   N6 맥 · 중계 없음(끝을 모른다) — 줄은 표시 없는 안내(info) · 걷히면 설치 안내로
 //   N7 아직 받는 중에 걷혔다 — 받는 화면에 남아 초점을 잡고, 다 받으면 저절로 설치 안내로
 //   N8 ★ 카드를 보는 중에 앱이 열렸다(#6152) — 카드를 표식 없이 걷고(close 1회 · onDone 은 부르지 않는다) «앱에서 열렸어요» 가 선다
 //       ★ 한 겹: 줄마다 테두리 · 그림자 · 바탕이 없다(모달 안의 모달)
@@ -54,7 +59,7 @@
 //   P3  문 상태 조회 실패 → 없음(잠그지 않는다)
 //   P4  ★ 앱 — 처음 오는 사람이어도 모달이 없다 · 진행을 더 묻지 않는다
 //   P5  앱 · 처음 아님 → 없음
-//   P6  읽어 둔 문 상태 — 읽힌 답은 다시 묻지 않고 쓴다 / «대상 아님» 으로 읽힌 답은 붙들지 않고 다시 묻는다 / 중계 주소(download)를 더 읽지 않는다
+//   P6  읽어 둔 문 상태 — 읽힌 답은 다시 묻지 않고 쓴다(중계 주소 포함) / «대상 아님» 으로 읽힌 답은 붙들지 않고 다시 묻는다
 //  크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -84,7 +89,7 @@ async function PAGE_MAIN() {
   const WS = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "디자인팀" };
   const OPEN = "https://app.example.test/get-app?ws=" + WS.id;
   const LAUNCH = "https://app.example.test/app/open?ws=" + WS.id;
-  const DL = { base: "https://app.example.test/dl/desktop", progress: "https://app.example.test/dl/progress" };   // 계정 서버가 아직 주는 중계 주소 — 화면은 쓰지 않아야 한다
+  const DL = { base: "https://app.example.test/dl/desktop", progress: "https://app.example.test/dl/progress" };   // 계정 서버의 받기 중계 — 맥이 쓴다
   //  운영체제는 맥으로 고정한다 — 시험을 도는 기계와 무관하게 같은 주소 · 같은 안내가 나와야 한다.
   const MAC = ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131 Safari/537.36", "MacIntel"];
   const WIN = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36", "Win32"];
@@ -101,10 +106,11 @@ async function PAGE_MAIN() {
   };
   //  서버는 가짜 — 나간 요청을 적어 두고, 답은 행마다 갈아 끼운다.
   const calls = [];
-  const srv = { gate: { state: "pending", open_url: OPEN, launch_url: LAUNCH, download: DL, workspace: WS, can_invite: true }, gateFail: false, progress: null, liv: {}, kind: "team" };
+  const srv = { gate: { state: "pending", open_url: OPEN, launch_url: LAUNCH, download: DL, workspace: WS, can_invite: true }, gateFail: false, progress: null, liv: {}, kind: "team", dl: null };
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
+    if (p === "/dl/progress") return J(srv.dl || { ok: true, state: "unknown", sent: 0, total: null });
     if (p === "/api/ui/me/app-gate") return srv.gateFail ? J({ error: "x" }, 502) : J(srv.gate);
     if (p === "/api/ui/me/welcome") return J({ progress: srv.progress });
     if (p === "/api/ui/me/liv-profile" && !post) return J(srv.liv);
@@ -138,12 +144,14 @@ async function PAGE_MAIN() {
   let cur = null;
   const start = (plan, o) => {
     if (cur) { try { cur.destroy(); } catch (_) { /* 앞 판 */ } }
-    const log = { lock: [], go: [], unlock: 0, why: [], dl: [] };
+    const log = { lock: [], go: [], unlock: 0, why: [], dl: [], relay: [] };
     cur = AG.startAppGate(Object.assign({
       gate: gate(o && o.gate), plan,
       shell: { lock: (on) => log.lock.push(on) },
       go: (u) => log.go.push(u),
       download: () => log.dl.push(OS === WIN ? "win" : OS === MAC ? "mac" : "other"),
+      relay: (u) => log.relay.push(u),
+      progressEveryMs: 40,   // 받은 양을 다시 묻는 간격 — 시험은 짧게
       helperReadyMs: 300,   // 윈도우 설치 도우미를 «다 받았다» 로 보기까지 — 시험은 짧게
       doneAdvanceMs: 300,   // 다 받은 뒤 100% 를 보이는 시간 — 시험은 짧게
       closeAfterMs: 600000,
@@ -228,14 +236,45 @@ async function PAGE_MAIN() {
   R.m4 = { before: { step: step(), ring: !!ring(), buttons: acts().length } };
   keep("get");
   const n4 = posts("/api/ui/me/welcome/progress").length;
-  acts()[0].click(); await sleep(400);
+  srv.dl = null;
+  acts()[0].click(); await sleep(150);
   R.m4.after = { step: step(), ring: !!ring(), upload: !!document.querySelector(".apg-card .apg-up .apg-up-drop"), buttons: acts().length,
-    dl: log.dl.slice(), legacyOpened: opened, relay: relayCalls(), saved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.state.gate), sceneSaved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.scene),
-    face0: face(), spin: spin(), ico: !!ring() && !!ring().querySelector(".apg-ring-ico") && getComputedStyle(ring().querySelector(".apg-ring-ico")).display !== "none", primary: primaryAct(), say: say() };
+    dl: log.dl.slice(), relayUrls: log.relay.slice(), legacyOpened: opened, asks: relayCalls(), saved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.state.gate), sceneSaved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.scene),
+    face0: face(), spin: spin(), say: say() };
+  srv.dl = { ok: true, state: "sending", sent: 52 * 1024 * 1024, total: 104 * 1024 * 1024 + 1 }; await sleep(150);
+  R.m4.mid = { face: face(), spin: spin(), primary: primaryAct(), step: step() };
   keep("recv");
-  { const n = posts("/api/ui/me/welcome/progress").length;
+  srv.dl = { ok: true, state: "done", sent: 104 * 1024 * 1024, total: 104 * 1024 * 1024 }; await sleep(120);
+  R.m4.done = { step: step(), face: step() === "recv" ? face() : null, spin: spin() };
+  const asksAtDone = relayCalls();
+  await sleep(450);   // 100% 를 보이는 시간(300ms)이 지났다
+  R.m4.end = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n4).map((b) => b.state.gate.step), asksAfter: relayCalls() - asksAtDone, art: (document.querySelector('.apg-card .apg-art') || { dataset: {} }).dataset.art || null };
+  srv.dl = null;
+  // M4d — 맥 · 중계 주소가 없다: 원본에서 받고 끝을 모른다
+  sessionStorage.clear();
+  log = start({ mode: "web-lock", step: "get" }, { gate: { download: null } }); await sleep(30);
+  { const n = posts("/api/ui/me/welcome/progress").length, a0 = relayCalls();
+    act("get").click(); await sleep(200);
+    R.m4d = { step: step(), dl: log.dl.slice(), relay: log.relay.length, asks: relayCalls() - a0, face0: face(), spin: spin(),
+      ico: !!ring() && !!ring().querySelector(".apg-ring-ico") && getComputedStyle(ring().querySelector(".apg-ring-ico")).display !== "none", primary: primaryAct(), say: say() };
+    keep("recv-mac-blind");
     act("next").click(); await sleep(40);
-    R.m4.next = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n).map((b) => b.state.gate) }; }
+    R.m4d.next = { step: step(), saved: posts("/api/ui/me/welcome/progress").slice(n).map((b) => b.state.gate.step) }; }
+  // M4x — 맥 · 계정 서버가 원본으로 돌려보냈다
+  sessionStorage.clear(); srv.dl = { ok: true, state: "direct", sent: 0, total: null };
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+  act("get").click(); await sleep(150);
+  { const a0 = relayCalls(); await sleep(200);
+    R.m4x = { step: step(), face: face(), spin: spin(), primary: primaryAct(), asksAfter: relayCalls() - a0 }; }
+  // M4s — 맥 · 받다가 끊겼다
+  sessionStorage.clear(); srv.dl = { ok: true, state: "aborted", sent: 9, total: 100 };
+  log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+  act("get").click(); await sleep(150);
+  R.m4s = { step: step(), face: face(), primary: primaryAct(), say: say(), relay: log.relay.length };
+  srv.dl = null;
+  act("again").click(); await sleep(60);
+  R.m4s.again = { step: step(), relay: log.relay.slice() };
+  srv.dl = null;
 
   // G1 — 받는 중 화면에는 올리기가 없다(2026-12-10).
   sessionStorage.clear();
@@ -250,9 +289,9 @@ async function PAGE_MAIN() {
   // M4win — 윈도우: 설치 도우미 → 곧 다 받음 → 스스로 설치 안내로
   OS = WIN; sessionStorage.clear();
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
-  { const n = posts("/api/ui/me/welcome/progress").length; opened = 0;
+  { const n = posts("/api/ui/me/welcome/progress").length, a0 = relayCalls(); opened = 0;
     act("get").click(); await sleep(60);
-    R.m4win = { stepMid: step(), mid: face(), spinMid: spin(), dl: log.dl.slice(), relay: relayCalls(), legacyOpened: opened };
+    R.m4win = { stepMid: step(), mid: face(), spinMid: spin(), dl: log.dl.slice(), relay: relayCalls() - a0 + log.relay.length, legacyOpened: opened };
     keep("recv-win");
     await sleep(350);   // 도우미 한도(300ms)가 지났다 — 다 받음
     R.m4win.doneStep = step(); R.m4win.doneFace = step() === "recv" ? face() : null; R.m4win.spinDone = spin();
@@ -268,6 +307,14 @@ async function PAGE_MAIN() {
   await sleep(450);
   R.m4k.after = step();
   OS = MAC; sessionStorage.clear();
+  //  맥 — 이 탭이 중계로 누른 받기가 남아 있다: 같은 번호로 다시 묻고, 다 받았으면 설치 안내로
+  sessionStorage.setItem("lively-apg-dl", JSON.stringify({ at: Date.now() - 9000, pid: "pid_0123456789abcdef" }));
+  srv.dl = { ok: true, state: "done", sent: 5, total: 5 };
+  { const c0 = calls.length;
+    log = start({ mode: "web-lock", step: "recv" }); await sleep(100);
+    R.m4k.mac = { step0: step(), relay: log.relay.length, pids: calls.slice(c0).filter((c) => c.p === "/dl/progress").length };
+    await sleep(450); R.m4k.mac.after = step(); }
+  srv.dl = null; sessionStorage.clear();
 
   // N — 받는 동안의 소개 카드. 셸이 주는 intro 를 가짜로 — 카드 대신 단추 하나를 몸에 붙이고 그 단추가 초점을 잡는다.
   const introStub = (dueAns) => {
@@ -289,19 +336,29 @@ async function PAGE_MAIN() {
     return L;
   };
   const tab = () => { const ev = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }); document.activeElement.dispatchEvent(ev); return ev.defaultPrevented; };
-  // N1 · N2 · N3 — 윈도우
-  OS = WIN; sessionStorage.clear();
+  // N1 · N2 · N3 — 맥 · 중계(받은 양을 안다)
+  OS = MAC; sessionStorage.clear(); srv.dl = { ok: true, state: "sending", sent: 30, total: 100 };
   let IN = introStub(true);
   log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(120);
+  act("get").click(); await sleep(200);
   R.n1 = { step: step(), asked: IN.asked, opens: IN.opens.slice(), line: IN.x ? IN.x.line.now() : null, inStub: IN.inStub() };
   R.n2 = { tabPrevented: tab(), inStubAfterTab: IN.inStub() };
-  await sleep(800);   // 다 받음 → 100% 를 보이는 시간(300ms) → 뒤에서 설치 안내로
-  R.n2.stepBehind = step(); R.n2.line = IN.x.line.now(); R.n2.inStub = IN.inStub(); R.n2.kinds = IN.lines.map((l) => l.kind);
-  IN.finish(); await sleep(30);
-  R.n3 = { step: step(), focusTitle: !!document.activeElement && document.activeElement.id === "apg-title" };
-  act("again").click(); await sleep(120);
-  R.n3.againStep = step(); R.n3.asked = IN.asked; R.n3.opens = IN.opens.length; R.n3.inGate = IN.inGate();
+  srv.dl = { ok: true, state: "done", sent: 100, total: 100 }; await sleep(120);
+  R.n2.mid = { step: step(), stub: !!IN.node, inStub: IN.inStub(), line: IN.x.line.now() };
+  await sleep(450);   // 100% 를 보이는 시간(300ms) → 카드를 걷고 설치 안내로
+  R.n2.after = { step: step(), closed: IN.closed, done: IN.done, stub: !!IN.node, focusTitle: !!document.activeElement && document.activeElement.id === "apg-title", kinds: IN.lines.map((l) => l.kind), texts: IN.lines.map((l) => l.text) };
+  srv.dl = { ok: true, state: "sending", sent: 1, total: 100 };
+  act("again").click(); await sleep(150);
+  R.n3 = { againStep: step(), asked: IN.asked, opens: IN.opens.length, inGate: IN.inGate() };
+  // Nw — 윈도우: 카드를 띄우지 않는다
+  OS = WIN; sessionStorage.clear();
+  IN = introStub(true);
+  log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
+  act("get").click(); await sleep(120);
+  R.nw = { step: step(), asked: IN.asked, opens: IN.opens.length, inGate: IN.inGate() };
+  await sleep(800);
+  R.nw.after = step();
+  OS = MAC;
   // N4 — 이미 본 사람 · 프로필 실패
   R.n4 = {};
   for (const ans of [false, "fail"]) {
@@ -316,25 +373,26 @@ async function PAGE_MAIN() {
   IN = introStub(true);
   log = start({ mode: "web-lock", step: "install" }, { opts: IN.opts }); await sleep(150);
   R.n5 = { step: step(), asked: IN.asked, opens: IN.opens.length };
-  // N7 — 아직 받는 중에 걷혔다(윈도우 · 한도 전)
-  sessionStorage.clear();
+  // N7 — 아직 받는 중에 걷혔다(맥 · 중계)
+  sessionStorage.clear(); srv.dl = { ok: true, state: "sending", sent: 10, total: 100 };
   IN = introStub(true);
   log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
-  act("get").click(); await sleep(100);
-  if (IN.x) IN.finish(); await sleep(30);
+  act("get").click(); await sleep(150);
+  if (IN.x) IN.finish(); await sleep(60);
   R.n7 = { step: step(), inGate: IN.inGate() };
-  await sleep(800);
-  R.n7.after = step();
-  // N6 — 맥(끝을 모른다)
-  OS = MAC; sessionStorage.clear();
+  srv.dl = { ok: true, state: "done", sent: 100, total: 100 };
+  await sleep(600);
+  R.n7.after = step(); R.n7.closed = IN.closed;
+  // N6 — 맥 · 중계 없음(끝을 모른다)
+  OS = MAC; sessionStorage.clear(); srv.dl = null;
   IN = introStub(true);
-  log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
+  log = start({ mode: "web-lock", step: "get" }, { gate: { download: null }, opts: IN.opts }); await sleep(30);
   act("get").click(); await sleep(200);
   R.n6 = { step: step(), opens: IN.opens.length, line: IN.x ? IN.x.line.now() : null };
   if (IN.x) IN.finish(); await sleep(30);
   R.n6.after = step();
-  // N8 — 카드를 보는 중에 앱이 열렸다
-  sessionStorage.clear();
+  // N8 — 카드를 보는 중에 앱이 열렸다(맥 · 아직 받는 중)
+  sessionStorage.clear(); srv.dl = { ok: true, state: "sending", sent: 10, total: 100 };
   IN = introStub(true);
   log = start({ mode: "web-lock", step: "get" }, { opts: IN.opts }); await sleep(30);
   act("get").click(); await sleep(150);
@@ -343,7 +401,7 @@ async function PAGE_MAIN() {
   await sleep(8600);   // 문 상태는 8초마다 묻는다
   R.n8.after = { closed: IN.closed, done: IN.done, stub: !!IN.node, step: step(), modal: !!back() };
   if (cur) { cur.destroy(); cur = null; }
-  srv.gate = gate(); sessionStorage.clear();
+  srv.gate = gate(); sessionStorage.clear(); srv.dl = null;
 
   // M5 — 설치 안내 → [라이블리 앱 열기]
   log = start({ mode: "web-lock", step: "install" }); await sleep(30);
@@ -604,6 +662,7 @@ assert.ok(!R.fatal, R.fatal);
 const WS_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const OPEN = `https://app.example.test/get-app?ws=${WS_ID}`;
 const LAUNCH = `https://app.example.test/app/open?ws=${WS_ID}`;
+const DL = { base: "https://app.example.test/dl/desktop", progress: "https://app.example.test/dl/progress" };
 
 t("M1 ★ 브라우저 잠금 — 뒤 화면을 잠그고 모달이 선다. Esc · 바깥 누르기로 닫히지 않는다", () => {
   assert.deepEqual(R.m1.lock, [true], "★ 뒤 화면 잠금을 걸지 않았다(또는 풀었다)");
@@ -636,22 +695,50 @@ t("M3b ★ 개인 워크스페이스의 첫 초대 — 확인창이 뜨고, 그�
   assert.equal(R.m3b.sent, 0, "★ 그만뒀는데 보냈다");
   assert.equal(R.m3b.step, "invite"); assert.equal(R.m3b.confirmGone, true);
 });
-t("M4 ★ [앱 받기] 를 눌러야 받는 중으로 간다 — 맥은 .dmg 를 한 번 받고, 중계는 부르지 않는다. 끝을 모르니 돌지 않고 [다음] 이 앞에 선다", () => {
+t("M4 ★ 맥 — 계정 서버 중계로 한 번 받고, 받은 양을 퍼센트로 그리다 다 받으면 스스로 설치 안내(그림)로 간다", () => {
   assert.deepEqual(R.m4.before, { step: "get", ring: false, buttons: 1 });
   assert.equal(R.m4.after.step, "recv");
-  assert.deepEqual(R.m4.after.dl, ["mac"], `받기를 시작한 횟수: ${R.m4.after.dl.length}`);
-  assert.equal(R.m4.after.relay, 0, "★ 계정 서버 중계(/dl/…)를 불렀다 — 받는 길이 둘로 갈린다");
+  assert.equal(R.m4.after.relayUrls.length, 1, `중계로 받기를 시작한 횟수: ${R.m4.after.relayUrls.length}`);
+  assert.match(R.m4.after.relayUrls[0], /^https:\/\/app\.example\.test\/dl\/desktop\/mac\?pid=[A-Za-z0-9_-]{16,64}$/);
+  assert.deepEqual(R.m4.after.dl, [], "★ 원본 받기도 불렀다 — 두 번 받는다");
   assert.equal(R.m4.after.legacyOpened, 0, "받기 함수 말고 다른 주소도 열었다(두 번 받는다)");
+  assert.ok(R.m4.after.asks >= 1, "받은 양을 묻지 않는다");
   assert.equal(R.m4.after.ring, true); assert.equal(R.m4.after.upload, false, "★ 받는 중 화면에 파일 올리기 칸이 남았다(2026-12-10 — 앱의 처음 설정으로 갔다)");
   assert.equal(R.m4.after.buttons, 2);
   assert.deepEqual(R.m4.after.saved, [{ step: "recv", slide: 0 }]);
   assert.deepEqual(R.m4.after.sceneSaved, ["name"]);
-  assert.equal(R.m4.after.face0.kind, "blind"); assert.equal(R.m4.after.face0.now, null, "모르는데 퍼센트를 말한다");
-  assert.equal(R.m4.after.spin, false, "★ 끝을 모르는데 고리가 돈다 — 다 받은 뒤에도 «받는 중» 으로 보인다(2026-12-12 원준)");
-  assert.equal(R.m4.after.ico, true, "모를 때 고리 한가운데 받기 그림이 없다");
-  assert.equal(R.m4.after.primary, "next", "★ 끝을 모를 때 넘어갈 단추가 앞에 서지 않는다 — 사람이 갇힌다");
-  assert.ok(R.m4.after.say.length > 0, "끝을 모를 때 무엇을 하면 되는지 말하지 않는다");
-  assert.equal(R.m4.next.step, "install"); assert.deepEqual(R.m4.next.saved, [{ step: "install", slide: 0 }]);
+  assert.equal(R.m4.after.face0.kind, "waiting"); assert.equal(R.m4.after.spin, true, "누른 직후 아무 기척이 없다");
+  //  받는 중 — 내림한 퍼센트와 받은 양 / 전체
+  assert.equal(R.m4.mid.step, "recv"); assert.equal(R.m4.mid.face.kind, "progress");
+  assert.equal(R.m4.mid.face.now, "49", "퍼센트를 내림하지 않았다(52/104.000001 MB)"); assert.match(R.m4.mid.face.sub, /52 MB \/ 104 MB/);
+  assert.equal(R.m4.mid.spin, false, "받은 양을 아는데 돈다");
+  assert.notEqual(R.m4.mid.primary, "next", "받는 중인데 [다음] 을 앞세웠다");
+  //  다 받음 — 100% 를 보이고, 더 묻지 않고, 스스로 설치 안내(설치 창 그림)로
+  assert.equal(R.m4.done.step, "recv", "100% 를 보이기도 전에 넘어갔다");
+  assert.equal(R.m4.done.face && R.m4.done.face.now, "100"); assert.equal(R.m4.done.spin, false);
+  assert.equal(R.m4.end.step, "install", "★ 다 받았는데 설치 안내로 넘어가지 않는다 — «받는 중» 에 갇힌다(2026-12-12 원준)");
+  assert.equal(R.m4.end.art, "dmg", "설치 안내에 설치 창 그림이 없다");
+  assert.deepEqual(R.m4.end.saved, ["recv", "install"], "넘어간 자리를 한 번만 남기지 않았다");
+  assert.equal(R.m4.end.asksAfter, 0, "다 받았는데 계속 묻는다");
+});
+t("M4d 맥 · 중계 주소가 없다 — 원본에서 한 번 받고, 끝을 모르니 돌지 않고 [다음] 이 앞에 선다", () => {
+  assert.equal(R.m4d.step, "recv"); assert.deepEqual(R.m4d.dl, ["mac"]); assert.equal(R.m4d.relay, 0); assert.equal(R.m4d.asks, 0, "중계가 없는데 받은 양을 묻는다");
+  assert.equal(R.m4d.face0.kind, "blind"); assert.equal(R.m4d.face0.now, null, "모르는데 퍼센트를 말한다");
+  assert.equal(R.m4d.spin, false, "★ 끝을 모르는데 고리가 돈다 — 다 받은 뒤에도 «받는 중» 으로 보인다");
+  assert.equal(R.m4d.ico, true, "모를 때 고리 한가운데 받기 그림이 없다");
+  assert.equal(R.m4d.primary, "next", "★ 끝을 모를 때 넘어갈 단추가 앞에 서지 않는다 — 사람이 갇힌다");
+  assert.ok(R.m4d.say.length > 0, "끝을 모를 때 무엇을 하면 되는지 말하지 않는다");
+  assert.equal(R.m4d.next.step, "install"); assert.deepEqual(R.m4d.next.saved, ["recv", "install"]);
+});
+t("M4x 맥 · 계정 서버가 원본으로 돌려보냈다 — 끝을 모르는 얼굴([다음] 앞) · 더 묻지 않는다", () => {
+  assert.equal(R.m4x.step, "recv"); assert.equal(R.m4x.face.kind, "blind"); assert.equal(R.m4x.spin, false);
+  assert.equal(R.m4x.primary, "next"); assert.equal(R.m4x.asksAfter, 0, "계정 서버가 끝을 말했는데 계속 묻는다");
+});
+t("M4s 맥 · 받다가 끊겼다 — 멈춤 · [다시 받기] 가 앞에 서고, 누르면 새 번호로 한 번 더 중계", () => {
+  assert.equal(R.m4s.step, "recv"); assert.equal(R.m4s.face.kind, "stopped"); assert.equal(R.m4s.primary, "again");
+  assert.ok(R.m4s.say.length > 0, "멈췄는데 무엇을 하면 되는지 말하지 않는다");
+  assert.equal(R.m4s.again.step, "recv"); assert.equal(R.m4s.again.relay.length, 2, "[다시 받기] 가 다시 받지 않는다");
+  assert.notEqual(R.m4s.again.relay[0], R.m4s.again.relay[1], "다시 받는데 같은 번호를 썼다 — 앞 받기의 «끊김» 을 다시 읽는다");
 });
 t("G1 ★ 받는 중 화면에는 파일 올리기가 없다 — 고리와 [다시 받기] · [다음] 뿐이고, 올리기 요청도 «다 올렸다» 도 나가지 않는다", () => {
   assert.equal(R.g1.step, "recv"); assert.equal(R.g1.ring, true);
@@ -666,7 +753,7 @@ t("G1 ★ 받는 중 화면에는 파일 올리기가 없다 — 고리와 [다�
 });
 t("M4win ★ 윈도우 — 설치 도우미를 받고 곧 «다운로드 완료», 잠깐 뒤 스스로 설치 안내로 간다", () => {
   assert.equal(R.m4win.stepMid, "recv"); assert.deepEqual(R.m4win.dl, ["win"]);
-  assert.equal(R.m4win.relay, 0, "★ 윈도우에서 중계를 불렀다"); assert.equal(R.m4win.legacyOpened, 0);
+  assert.equal(R.m4win.relay, 0, "★ 윈도우에서 받은 양을 물었다"); assert.equal(R.m4win.legacyOpened, 0);
   assert.equal(R.m4win.mid.kind, "waiting"); assert.equal(R.m4win.spinMid, true, "누른 직후 아무 기척이 없다");
   assert.equal(R.m4win.doneStep, "recv", "100% 를 보이기도 전에 넘어갔다");
   assert.equal(R.m4win.doneFace && R.m4win.doneFace.now, "100"); assert.equal(R.m4win.spinDone, false, "다 받았는데 돈다");
@@ -679,23 +766,33 @@ t("M4win ★ 윈도우 — 설치 도우미를 받고 곧 «다운로드 완료�
 t("M4k 새로고침 — 이 탭이 누른 받기가 남아 있으면 받는 화면을 잇는다(윈도우 · 이미 받았다 → 곧 설치 안내)", () => {
   assert.equal(R.m4k.step0, "recv"); assert.equal(R.m4k.face0 && R.m4k.face0.kind, "done");
   assert.equal(R.m4k.dl, 0, "이어 열었을 뿐인데 또 받았다"); assert.equal(R.m4k.after, "install");
+  //  맥 — 같은 번호로 다시 묻는다(새로 받지 않는다) · 다 받았으면 설치 안내로
+  assert.equal(R.m4k.mac.step0, "recv"); assert.equal(R.m4k.mac.relay, 0, "이어 열었을 뿐인데 또 받았다");
+  assert.ok(R.m4k.mac.pids >= 1, "이어 연 받기의 양을 묻지 않는다"); assert.equal(R.m4k.mac.after, "install");
 });
-t("N1 ★ 받는 동안 소개 카드 — 아직 안 본 사람에게 한 번 · 마지막 단추는 이어서 하기 · 줄은 1/4 앱 설치로 시작", () => {
+t("N1 ★ 받는 동안 소개 카드 — 아직 안 본 사람에게 한 번 · 마지막 단추는 이어서 하기 · 줄은 1/4 앱 설치 · 퍼센트", () => {
   assert.equal(R.n1.step, "recv"); assert.equal(R.n1.asked, 1, "봤는지 묻지 않았다"); assert.deepEqual(R.n1.opens, ["이어서 하기"], "★ 받는 동안 소개 카드가 뜨지 않는다");
-  assert.equal(R.n1.line && R.n1.line.kind, "run"); assert.match(R.n1.line.text, /^1\/4 앱 설치/, `줄: ${JSON.stringify(R.n1.line)}`);
+  assert.equal(R.n1.line && R.n1.line.kind, "run"); assert.match(R.n1.line.text, /^1\/4 앱 설치 · .*30%$/, `줄: ${JSON.stringify(R.n1.line)}`);
   assert.equal(R.n1.inStub, true, "카드가 잡은 초점을 받는 화면이 빼앗았다");
 });
-t("N2 ★ 카드가 떠 있는 동안 초점 · Tab 은 카드의 것 — 뒤에서 다 받아 넘어가도. 줄은 파일을 열라고 한다", () => {
+t("N2 ★ 다 받으면 카드를 표식 없이 걷고 설치 안내(그림)가 선다 — 카드 밑에서 넘어가 그림이 가려지지 않는다", () => {
   assert.equal(R.n2.tabPrevented, false, "★ 카드 위의 Tab 을 받는 화면이 가로챘다"); assert.equal(R.n2.inStubAfterTab, true);
-  assert.equal(R.n2.stepBehind, "install", "다 받았는데 뒤에서 설치 안내로 넘어가지 않았다");
-  assert.equal(R.n2.inStub, true, "★ 뒤에서 넘어가며 초점을 카드에서 빼앗았다");
-  assert.equal(R.n2.line.kind, "info"); assert.match(R.n2.line.text, /Lively-Setup 파일을 열어/);
-  assert.ok(R.n2.kinds.includes("info"), `줄이 다 받음으로 바뀌었다고 알리지 않았다: ${R.n2.kinds}`);
+  //  100% 를 보이는 동안은 카드가 그대로 · 줄은 다 받았다고 말한다
+  assert.equal(R.n2.mid.step, "recv"); assert.equal(R.n2.mid.stub, true); assert.equal(R.n2.mid.inStub, true, "100% 를 보이는 동안 초점을 빼앗았다");
+  assert.equal(R.n2.mid.line.kind, "info"); assert.match(R.n2.mid.line.text, /다 받았어요/);
+  assert.equal(R.n2.after.step, "install", "다 받았는데 설치 안내로 넘어가지 않았다");
+  assert.equal(R.n2.after.closed, 1, "★ 다 받았는데 카드가 설치 안내 그림을 가린 채다");
+  assert.equal(R.n2.after.done, 0, "걷으며 다 본 것으로 처리했다 — 앱이 이어 보일 장을 잃는다");
+  assert.equal(R.n2.after.stub, false); assert.equal(R.n2.after.focusTitle, true, "카드를 걷은 뒤 초점이 설치 안내로 오지 않았다");
+  assert.ok(R.n2.after.kinds.includes("run") && R.n2.after.kinds.includes("info"), `줄이 받는 중 → 다 받음으로 바뀌지 않았다: ${R.n2.after.texts}`);
 });
-t("N3 ★ 카드가 걷히면 설치 안내 · 초점이 돌아온다. 다시 받으러 와도 카드는 또 뜨지 않는다", () => {
-  assert.equal(R.n3.step, "install"); assert.equal(R.n3.focusTitle, true, "걷힌 뒤 초점이 설치 안내로 돌아오지 않았다");
+t("N3 다시 받으러 와도 카드는 또 뜨지 않는다(묻지도 않는다)", () => {
   assert.equal(R.n3.againStep, "recv"); assert.equal(R.n3.asked, 1, "다시 왔는데 또 물었다"); assert.equal(R.n3.opens, 1, "★ 카드가 또 떴다");
   assert.equal(R.n3.inGate, true);
+});
+t("Nw ★ 윈도우(도우미 — 누르자마자 받아진다) — 카드를 띄우지 않고(깜빡이지 않게) 곧 설치 안내로", () => {
+  assert.equal(R.nw.step, "recv"); assert.equal(R.nw.asked, 0, "윈도우에서 카드를 띄우려 물었다"); assert.equal(R.nw.opens, 0);
+  assert.equal(R.nw.inGate, true); assert.equal(R.nw.after, "install");
 });
 t("N4 이미 본 사람 · 프로필을 못 읽음 — 띄우지 않고 받는 화면이 그대로 초점을 잡는다", () => {
   for (const k of ["false", "fail"]) {
@@ -706,13 +803,14 @@ t("N4 이미 본 사람 · 프로필을 못 읽음 — 띄우지 않고 받는 �
 t("N5 설치 안내에서 이어 연 판 — 묻지 않는다(카드는 앱이 띄운다)", () => {
   assert.equal(R.n5.step, "install"); assert.equal(R.n5.asked, 0); assert.equal(R.n5.opens, 0);
 });
-t("N6 맥(끝을 모른다) — 줄은 표시 없는 안내(info, 돌지 않는다) · 걷히면 설치 안내로", () => {
+t("N6 맥 · 중계 없음(끝을 모른다) — 줄은 표시 없는 안내(info, 돌지 않는다) · 걷히면 설치 안내로", () => {
   assert.equal(R.n6.step, "recv"); assert.equal(R.n6.opens, 1);
   assert.equal(R.n6.line && R.n6.line.kind, "info", `줄: ${JSON.stringify(R.n6.line)}`); assert.match(R.n6.line.text, /^1\/4 앱 설치 · .*열어 설치/);
   assert.equal(R.n6.after, "install", "끝을 모르는 받기 — 카드를 다 본 뒤에도 받는 화면에 붙들었다");
 });
 t("N7 아직 받는 중에 걷혔다 — 받는 화면에 남아 초점을 잡고, 다 받으면 저절로 설치 안내로", () => {
   assert.equal(R.n7.step, "recv"); assert.equal(R.n7.inGate, true, "걷힌 뒤 초점이 화면으로 돌아오지 않았다"); assert.equal(R.n7.after, "install");
+  assert.equal(R.n7.closed, 0, "이미 걷힌 카드를 또 걷었다");
 });
 t("N8 ★ 카드를 보는 중에 앱이 열렸다 — 표식 없이 걷고(onDone 없음) 앱에서 열렸어요 가 선다(#6152)", () => {
   assert.equal(R.n8.open0, true, "카드가 뜨지 않았다(전제)");
@@ -877,7 +975,7 @@ t("M14 여는 중 얼굴의 [브라우저에서 사용] 도 같다 — 닫힌 �
   assert.equal(R.m14.modal, false); assert.deepEqual(R.m14.lock, [true, false]); assert.equal(R.m14.unlock, 1); assert.deepEqual(R.m14.why, ["web"]); assert.equal(R.m14.mark, "1");
 });
 t("M15 ★ 어느 얼굴의 글에도 겹화살괄호가 없다", () => {
-  const names = ["invite", "get", "recv", "recv-win", "install-mac", "install-win", "handoff", "opened"];
+  const names = ["invite", "get", "recv", "recv-mac-blind", "recv-win", "install-mac", "install-win", "handoff", "opened"];
   assert.deepEqual(Object.keys(R.faces).sort(), names.slice().sort(), "모으지 못한 얼굴이 있다");
   for (const k of names) { assert.ok(R.faces[k].trim().length > 10, `${k}: 글이 비었다`); assert.doesNotMatch(R.faces[k], /[«»]/, `${k}: ${R.faces[k].slice(0, 120)}`); }
 });
@@ -903,7 +1001,7 @@ t("P5 앱 · 처음 설정 대상이 아니다 → 띄우지 않고 진행 · �
 t("P6 ★ 읽어 둔 문 상태 — 읽힌 답은 다시 묻지 않고 쓰고(새 주소 칸 포함), 못 읽어 «대상 아님» 이 된 답은 붙들지 않고 다시 묻는다", () => {
   assert.equal(R.p6.asked, 0, "부팅이 읽은 답을 두고 또 묻는다");
   assert.equal(R.p6.state, "pending"); assert.equal(R.p6.launch, LAUNCH);
-  assert.equal(R.p6.download, undefined, "★ 화면이 중계 주소를 아직 읽는다 — 받는 길이 다시 둘로 갈린다(#6152)");
+  assert.deepEqual(R.p6.download, DL, "★ 중계 주소를 읽지 않는다 — 맥이 받은 양 · 끝을 모른다");
   assert.deepEqual(R.p6.retry, { state: "pending", asked: 1 }, "★ 한 번 못 읽은 답을 붙들고 있다 — 그 창은 끝까지 옛 처음 설정을 본다");
 });
 
