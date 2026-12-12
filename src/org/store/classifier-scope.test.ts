@@ -114,8 +114,9 @@ t("both — 미분류만 본다(재분류 절 없음)", () => {
 });
 
 t("앞선 low_confidence 레인은 뒤 레인을 가리지 않는다 [배타 배정]", () => {
-  //  배타 배정은 앞선 레인마다 NOT(그 스코프) 를 붙인다. 빈 인박스 레인의 스코프가 FALSE 를 AND 로 품으면
-  //  NOT(... AND FALSE) = TRUE 라 뒤 레인의 몫을 하나도 빼앗지 않는다. OR 로 묶이면 뒤 레인이 굶는다.
+  //  배타 배정은 앞선 레인 스코프들의 OR 를 부정한다(NOT COALESCE((a1) OR (a2) …, false)). 빈 인박스 레인의 스코프가 FALSE 를
+  //  AND 로 품으면 그 항은 FALSE 라 OR 에 아무것도 더하지 않아 뒤 레인의 몫을 하나도 빼앗지 않는다. 스코프 안에서 FALSE 가
+  //  OR 로 묶이면 나머지 조건만으로 참이 되어 뒤 레인이 굶는다.
   const sql = scopeWhere(mk({ target: "low_confidence" }), []);
   const parts = sql.split(" AND ").map((s) => s.trim());
   assert.ok(parts.includes("FALSE"), "FALSE 가 AND 로 묶인 독립 조건이 아니다 — 앞선 레인일 때 뒤 레인 몫을 건드릴 수 있다");
@@ -147,8 +148,9 @@ t("빈 배열 축은 조건을 만들지 않는다(전체와 같다)", () => {
 // ══ 사각지대(uncoveredQuery) — 레인 여럿의 스코프를 **한 params 배열**로 부정한다(#4194) ══
 //  사각지대 = 어느 일하는 레인의 스코프에도 안 드는 미분류 지식. 자리표시자가 어긋나면 에러 없이 엉뚱한 레인 값으로
 //  세어 «영영 못 받는다» 경보가 틀린다 — scopeWhere 와 같은 위험이라 같은 자리에서 잠근다.
-/** 레인 스코프를 부정한 조각 수 — 스코프 자체의 미분류 조건은 «NOT EXISTS (» 라 여기 안 잡힌다. */
-const negations = (sql: string): number => (sql.match(/NOT \(/g) ?? []).length;
+/** 레인 스코프를 부정한 조각 수 — 레인들의 스코프는 부정 하나(NOT COALESCE((…) OR (…), false))로 묶인다.
+ *  스코프 자체의 미분류 조건은 «NOT EXISTS (» 라 여기 안 잡힌다. */
+const negations = (sql: string): number => (sql.match(/NOT COALESCE\(\(/g) ?? []).length;
 
 t("[U1] 일하는 레인이 없으면 쿼리가 없다 — 기본 기준 하나가 전부 받으므로 사각지대 0", () => {
   assert.equal(uncoveredQuery([]), null);
@@ -169,7 +171,12 @@ t("[U3] 같은 축을 쓰는 레인 둘 — $1·$2 가 각자 자기 레인 값�
   assert.ok(u, "레인이 있는데 쿼리가 없다");
   assert.deepEqual(placeholders(u.sql), [1, 2], "레인마다 자리표시자를 새로 셌다 — 두 레인이 같은 값을 본다");
   assert.deepEqual(u.params, [["decision"], ["how-to"]]);
-  assert.equal(negations(u.sql), 2, "레인마다 한 번씩 부정하지 않았다");
+  //  레인마다 NOT (스코프) 를 이어 붙이면 칸이 빈 지식(종류 NULL)이 NOT NULL = NULL 로 사각지대에서 빠지고, 추정이 레인 수만큼
+  //   곱해져 무너진다 — 두 레인의 스코프가 COALESCE 하나 안에서 OR 로 묶여야 한다(classifier-lanes.pg-test.mjs ⑦).
+  assert.equal(negations(u.sql), 1, "레인마다 부정을 이어 붙였다 — 부정 하나로 묶어야 한다");
+  assert.ok(!/AND NOT \(k\.lifecycle/.test(u.sql), "레인 스코프를 COALESCE 없이 NOT (…) 으로 부정했다 — 칸이 빈 지식이 사각지대에서 빠진다");
+  assert.match(u.sql, /NOT COALESCE\(\(k\.lifecycle='active'[^]*k\.type = ANY\(\$1::text\[\]\)\) OR \(k\.lifecycle='active'[^]*k\.type = ANY\(\$2::text\[\]\)\), false\)/,
+    "두 레인의 스코프가 COALESCE 하나 안의 OR 로 묶이지 않았다");
 });
 
 console.log(`\n${pass} passed`);

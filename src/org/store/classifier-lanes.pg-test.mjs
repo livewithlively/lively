@@ -8,6 +8,7 @@
 //      일하는 레인이 없으면 0(크론이 기본 기준 하나로 전부 본다).
 //   ② 폐지된 재분류 모드(target=low_confidence)는 «켜짐» 이어도 일하지 않는다 — 커버리지·배타 배정에서 빠진다.
 //   ③ 잔량은 상한 없이 센다(종전엔 표본 500 을 세어 500 에서 멈췄다).
+//      ③-d 칸이 빈 지식(출처 · 종류 NULL)은 그 칸으로 맡는 레인 몫이 아니다 — 뒤 레인 인박스·잔량과 사각지대에 잡힌다.
 //   ④ 카테고리를 잃은 지식(제안 반려·카테고리 삭제·휴지통 복원)은 '봤다' 기록이 지워진다 — 안 지우면 그 레인은 영영 안 본다.
 //      아직 카테고리가 남은 지식의 기록은 그대로다.
 //   ⑤ 부팅 이관 — 옛 기본 이름(«기본 분류»·«미분류 지식 분류 (헤드리스)» …)은 새 말로 바뀌고, 사람이 고친 이름은 그대로다.
@@ -129,6 +130,42 @@ try {
     const cov = await covOf();
     chk("③-10 catch-all 이 있으면 사각지대 0", cov.uncovered === 0, `uncovered=${cov.uncovered}`);
     await cls.removeClassifier(Number(wide.id), "test", "test");
+  }
+
+  // ── ③-d 칸이 빈 지식은 그 칸으로 맡는 레인의 몫이 아니다 — 앞선 레인 몫도 뒤 레인 몫도 아닌 채 사라지지 않는다 ──
+  //  출처 없는 직접 쓴 지식 · 종류 없는 지식에서 레인 스코프는 NULL 이다. 배타 배정·사각지대가 레인마다 NOT (스코프) 를 붙이면
+  //   NOT NULL = NULL 이라 그 지식이 인박스 · 잔량 · 사각지대 어디에도 안 잡혔다(증류 레인 «채널 NULL 자료» 사고와 같은 꼴).
+  {
+    const mkK = (name, system, type, prov) => itemsPool.query(
+      `INSERT INTO knowledge(name, title, body_md, provenance, lifecycle, external_system, type) VALUES($1, $1, '본문', $2, 'active', $3, $4)`,
+      [name, prov, system, type]);
+    await mkK(n("nosys"), null, "concept", "authored");      // 출처 없음 — 출처 레인 A 몫이 아니다
+    await mkK(n("notype"), SYS_B, null, "observed");         // 종류 없음 — 종류 레인 몫이 아니다
+    await mkK(n("dec"), SYS_B, "decision", "observed");      // 종류 레인 몫
+    let cov = await covOf();
+    let want = await unmappedWhere(`AND k.external_system IS DISTINCT FROM $1`, [SYS_A]);
+    chk("③-d1 출처 레인만 있으면 출처 없는 지식도 사각지대로 센다", cov.uncovered === want, `uncovered=${cov.uncovered} expect=${want}`);
+
+    const laneT = await cls.upsertClassifier({ key: n("lane-t"), enabled: true, match_types: ["decision"], priority: 20 }, "test", "test");
+    cov = await covOf();
+    want = await unmappedWhere(`AND k.external_system IS DISTINCT FROM $1 AND k.type IS DISTINCT FROM 'decision'`, [SYS_A]);
+    chk("③-d2 종류 레인을 앞에 더하면 종류 없는 지식도 사각지대로 센다", cov.uncovered === want, `uncovered=${cov.uncovered} expect=${want}`);
+
+    const laneZ = await cls.upsertClassifier({ key: n("lane-z"), enabled: true, priority: 1 }, "test", "test");
+    cov = await covOf();
+    const lz = laneCov(cov, laneZ.id);
+    chk("③-d3 맨 뒤 catch-all 의 잔량 = 앞선 두 레인이 맡지 않은 미분류 전부(칸이 빈 것 포함)", lz && lz.backlog === want, `${JSON.stringify(lz)} expect=${want}`);
+    chk("③-d4 catch-all 이 있으면 사각지대 0", cov.uncovered === 0, `uncovered=${cov.uncovered}`);
+    const zIn = (await cls.classifierInbox(laneZ, 500)).map((x) => x.name);
+    chk("③-d5 catch-all 인박스에 출처 없는 · 종류 없는 지식이 들어 있다", zIn.includes(n("nosys")) && zIn.includes(n("notype")), JSON.stringify(zIn.filter((x) => x.startsWith(TAG))));
+    chk("③-d6 앞선 레인 몫(출처 A · 종류 decision)은 catch-all 인박스에 없다", !zIn.includes(n("a1")) && !zIn.includes(n("dec")), JSON.stringify(zIn.filter((x) => x.startsWith(TAG))));
+    const tIn = (await cls.classifierInbox(laneT, 500)).map((x) => x.name);
+    chk("③-d7 종류 레인은 종류가 맞는 것만 맡는다 — 종류 없는 지식은 안 가져간다", tIn.includes(n("dec")) && !tIn.includes(n("notype")), JSON.stringify(tIn.filter((x) => x.startsWith(TAG))));
+
+    //  뒤 절(④ 이후)의 전제를 바꾸지 않는다.
+    await cls.removeClassifier(Number(laneT.id), "test", "test");
+    await cls.removeClassifier(Number(laneZ.id), "test", "test");
+    await itemsPool.query(`DELETE FROM knowledge WHERE name = ANY($1::text[])`, [[n("nosys"), n("notype"), n("dec")]]);
   }
 
   // ── ④ 카테고리를 잃은 지식은 '봤다' 기록이 지워진다 ──
