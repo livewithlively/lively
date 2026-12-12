@@ -207,6 +207,157 @@ export async function appendSessionLog(input: {
   }
 }
 
+// ── 같은 대화가 **다른 노드 이름으로** 올라올 때 — 새 기록을 하나 더 쌓지 않고 있던 기록을 그 이름으로 옮겨 잇는다(#6165) ──
+//
+//  기록의 열쇠는 (노드 이름, 대화 id)다. 그런데 같은 컴퓨터의 같은 대화 파일인데 노드 이름만 바뀌는 때가 있다:
+//   · 사람이 터미널에서 직접 연 하네스의 훅이 노드 이름을 모르고 '' 로 올리다가, 훅이 그 이름을 읽게 된 뒤 · 그 대화를 라이블리가
+//     그 컴퓨터에서 이어 연 뒤(#6089)부터 그 이름으로 올린다 · 컴퓨터를 다른 노드 이름으로 다시 붙였다 · 셀프호스트 박스가 노드가 됐다.
+//  종전엔 새 열쇠의 워터마크가 0 이라 훅이 **전문을 처음부터 다시 올려 기록이 한 벌 더** 생겼고, 옛 벌은 그 자리에서 멈췄다. 화면은 대화 하나에
+//   기록 좌표 하나를 고르는데 멈춘 벌을 골라 꺼진 세션의 대화가 하루 전 답에서 끊겨 보였다(상민님 2026-12-12 신고 · 매니지드 실측 두 벌 7건).
+//
+//  이제 새 열쇠에 기록이 아직 없는 동안 훅이 처음부터 올려 보내는 조각을 **저장하지 않고 옛 기록의 같은 자리와 바이트로 견준다**(확인).
+//   옛 기록의 **끝까지** 같았을 때에만 그 기록을 통째로(딸린 서브에이전트 기록 · 대화 검색 색인 · 요약 카드까지) 새 이름으로 옮기고,
+//   마지막 조각에서 옛 기록보다 뒤쪽만 이어 붙인다. 훅은 응답의 bytes 를 다음 자리로 쓰므로 프로토콜은 그대로다(확인 중엔 «이미 있다» 로 답한다).
+//  ★ 앞부분만 보고 옮기지 않는다(격리 리뷰): 같은 대화 id 의 파일이 두 곳에 있을 수 있고(낡은 사본 · 갈라진 사본), 앞 8MB 가 같다고 뒤까지
+//   같다는 보장이 없다. 앞만 보고 옮기면 그 컴퓨터의 다른 꼬리가 옛 기록 뒤에 붙어 중앙 기록이 조용히 섞인다. 끝까지 같아야 «같은 파일» 이다.
+//   한 바이트라도 다르면 그 열쇠는 종전대로 따로 쌓인다(두 벌 — 그건 정말 다른 내용이다). 옛 기록보다 짧은 사본은 끝에 닿지 못해 옮기지도,
+//   쌓지도 않는다(그 사본은 옛 기록의 앞부분과 같다 — 더 자라 갈라지는 순간 따로 쌓인다).
+//  확인이 어디까지 왔나는 이 프로세스의 메모리에 둔다(워터마크 조회가 그 자리를 답해 다음 훅 실행이 이어 간다). 프로세스가 바뀌면 처음부터
+//   다시 확인한다 — 훅은 서버가 말한 자리를 따르므로 어긋나지 않는다. 옮기지 않는 판: 주인이 다르다 · 새 이름의 기록이 이미 있다 · 있던 기록이
+//   비었다 · 서브에이전트 조각이다 · 새 이름이 완전 삭제된 좌표다. 완전 삭제 묘비(session_purged)는 옮기지 않는다 — 그 약속은 그 좌표의 것이다.
+
+/** 같은 대화의 기록이 **다른 노드 이름으로** 있나 — 같은 주인 · 최상위 대화 · 내용이 있는 것 중 가장 큰 벌. 없으면 null. */
+export async function findSessionLogTwin(nodeId: string, sessionId: string, owner: string): Promise<{ nodeId: string; bytes: number } | null> {
+  if (!owner) return null;
+  const r = await itemsPool.query(
+    `SELECT s.node_id, l.bytes FROM session s
+       JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id
+      WHERE s.session_id = $1 AND s.node_id <> $2 AND s.owner = $3 AND s.parent_session_id IS NULL AND l.bytes > 0
+      ORDER BY l.bytes DESC, s.last_seen DESC LIMIT 1`,
+    [sessionId, nodeId, owner]);
+  const row = r.rows[0];
+  return row ? { nodeId: String(row.node_id ?? ""), bytes: Number(row.bytes) } : null;
+}
+
+/** 옮길 때 함께 가는 표 — (node_id, session_id) 로 그 기록에 딸린 것. 묘비(session_purged)는 뺀다(위 머리말). session 은 먼저 잠그고 맨 끝에 옮긴다. */
+const SESSION_KEYED_TABLES = ["session_log_chunk", "session_log", "session_msg", "session_msg_cursor"] as const;
+
+/**
+ * from 열쇠의 기록을 to 열쇠로 통째로 옮긴다 — **부르는 쪽이 옛 기록 전체가 같은 내용임을 확인한 뒤에만** 부른다(appendOrAdoptSessionLog).
+ *  expectBytes = 확인한 옛 기록의 길이. 그새 달라졌으면(옛 열쇠로 더 올라왔다 · 지워졌다) 옮기지 않는다(null).
+ *  돌려줌: 옮긴 대화 수(본 대화 + 서브에이전트) · 못 옮겼으면 null.
+ *  잠금 순서는 appendSessionLog 와 같다 — session 행 먼저, session_log 그다음(반대로 잡으면 옛 열쇠로 올라오는 조각과 교착한다 — 격리 리뷰).
+ */
+export async function moveSessionLogKey(input: { from: string; to: string; sessionId: string; owner: string; expectBytes: number }): Promise<{ moved: number } | null> {
+  const { from, to, sessionId, owner, expectBytes } = input;
+  if (!owner || from === to) return null;
+  return withTx(async (client) => {
+    const head = await client.query(
+      `SELECT owner FROM session WHERE node_id=$1 AND session_id=$2 AND parent_session_id IS NULL FOR UPDATE`, [from, sessionId]);
+    if (!head.rows.length || String(head.rows[0].owner ?? "") !== owner) return null;
+    const src = await client.query(`SELECT bytes FROM session_log WHERE node_id=$1 AND session_id=$2 FOR UPDATE`, [from, sessionId]);
+    if (!src.rows.length || Number(src.rows[0].bytes) !== expectBytes) return null;
+    // 목적지 — 기록이 이미 있거나 완전 삭제된 좌표면 옮기지 않는다(묘비가 선 자리에 지운 것이 되살아나지 않게).
+    const dst = await client.query(
+      `SELECT 1 FROM session WHERE node_id=$1 AND session_id=$2
+       UNION ALL SELECT 1 FROM session_log WHERE node_id=$1 AND session_id=$2
+       UNION ALL SELECT 1 FROM session_purged WHERE node_id=$1 AND session_id=$2`, [to, sessionId]);
+    if (dst.rows.length) return null;
+    // 딸린 서브에이전트 기록도 함께 — 새 이름에 같은 id 가 이미 있는 것은 그대로 둔다(열쇠가 겹친다). id 순으로 잠근다.
+    const subs = await client.query(
+      `SELECT a.session_id FROM session a
+        WHERE a.node_id=$1 AND a.parent_session_id=$2
+          AND NOT EXISTS (SELECT 1 FROM session b WHERE b.node_id=$3 AND b.session_id=a.session_id)
+        ORDER BY a.session_id FOR UPDATE OF a`,
+      [from, sessionId, to]);
+    const ids = [sessionId, ...subs.rows.map((x) => String(x.session_id))];
+    for (const t of SESSION_KEYED_TABLES) {
+      await client.query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
+    }
+    // 요약 카드의 한 칸짜리 열쇠(card_id = 노드|세션 — session-card-store cardId)도 새 이름으로. 옛 값으로 두면 옛 열쇠에 기록이 다시 생길 때
+    //  두 행이 같은 card_id 를 가져 임베딩 백필이 한 벡터를 두 행에 쓴다(격리 리뷰).
+    await client.query(`UPDATE session_card SET node_id=$1, card_id=$1 || '|' || session_id WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
+    await client.query(`UPDATE session SET node_id=$1 WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
+    return { moved: ids.length };
+  });
+}
+
+// 확인이 어디까지 왔나 — 열쇠(범위|노드|대화)마다 «옛 기록의 어디까지 같았나». 프로세스 메모리(위 머리말). 오래된 것은 버린다.
+interface AdoptProgress { twin: string; to: number; at: number }
+const ADOPT_TTL_MS = 6 * 60 * 60_000;
+const ADOPT_MAX = 2000;
+const adoptProgress = new Map<string, AdoptProgress>();
+/** 확인하다 다른 내용을 만난 열쇠 — 그 뒤로는 견주지 않고 종전대로 쌓는다(같은 확인을 되풀이하지 않게). */
+const adoptDeclined = new Map<string, number>();
+const adoptKey = (scope: string, nodeId: string, sessionId: string): string => `${scope}|${nodeId}|${sessionId}`;
+function adoptSweep(now: number): void {
+  for (const m of [adoptProgress as Map<string, { at: number } | number>, adoptDeclined as Map<string, { at: number } | number>]) {
+    if (m.size <= ADOPT_MAX) { for (const [k, v] of m) if (now - (typeof v === "number" ? v : v.at) > ADOPT_TTL_MS) m.delete(k); continue; }
+    let drop = m.size - ADOPT_MAX;
+    for (const k of m.keys()) { if (drop-- <= 0) break; m.delete(k); }   // 넣은 순서대로 — 오래된 것부터
+  }
+}
+/** 이 열쇠의 확인이 어디까지 왔나(없으면 0) — 워터마크 조회가 기록이 없는 열쇠에 이 자리를 답해 훅이 이어 간다. */
+export function adoptVerifiedTo(scope: string, nodeId: string, sessionId: string): number {
+  const st = adoptProgress.get(adoptKey(scope, nodeId, sessionId));
+  return st && Date.now() - st.at <= ADOPT_TTL_MS ? st.to : 0;
+}
+/** 시험용 — 프로세스 메모리의 확인 상태를 비운다(프로세스가 바뀐 판을 흉내 낸다). */
+export function resetAdoptStateForTest(): void { adoptProgress.clear(); adoptDeclined.clear(); }
+
+/**
+ * 올리기의 한 걸음 — 위 «옮겨 잇기» 를 먼저 보고 덧붙인다(라우트가 부른다 · 판정과 덧붙이기를 한 자리에 둬 값으로 시험한다).
+ *  확인을 보는 조건: 이 열쇠에 기록이 아직 없다(existingOwner 가 null) · 내용 있음 · 최상위 대화(서브에이전트 조각 아님) · 다른 이름의 쌍이 있다.
+ *  · 조각이 확인 자리(자리 0 부터 차례로)와 맞고 옛 기록의 그 자리와 같다 → 저장하지 않고 «이미 있다»(duplicate) · bytes = 다음 자리 · verifying.
+ *  · 그 조각으로 옛 기록의 끝에 닿았다 → 옮기고 뒤쪽만 덧붙인다 · adoptedFrom · bytes = 그 뒤의 끝.
+ *  · 한 바이트라도 다르다 → 그 열쇠는 종전대로 쌓는다(자리 0 이면 곧바로 · 아니면 bytes 0 으로 답해 훅이 처음부터 다시 보낸다).
+ *  · 조각의 자리가 확인 자리와 다르다(프로세스가 바뀌어 상태를 잃었다 등) → bytes = 지금의 확인 자리로 답한다(훅이 그 자리부터 다시 보낸다).
+ *  옮기지 못하면(조회 오류 포함) 종전 그대로 덧붙인다 — 기록을 못 받는 것보다 한 벌 더 있는 것이 낫다.
+ *  scope = 워크스페이스 id(확인 상태의 열쇠 — 한 프로세스가 여러 워크스페이스를 서빙한다).
+ */
+export async function appendOrAdoptSessionLog(input: Parameters<typeof appendSessionLog>[0] & { existingOwner: string | null; scope?: string; onAdoptError?: (e: unknown) => void }):
+  Promise<AppendResult & { adoptedFrom?: string; moved?: number; verifying?: string }> {
+  const { existingOwner, onAdoptError, scope = "", ...app } = input;
+  const owner = String(app.owner ?? "");
+  if (existingOwner !== null || app.parentSessionId || !owner || app.data.length === 0) return appendSessionLog(app);
+  const key = adoptKey(scope, app.nodeId, app.sessionId);
+  const now = Date.now();
+  if (adoptDeclined.has(key)) return appendSessionLog(app);
+  try {
+    const twin = await findSessionLogTwin(app.nodeId, app.sessionId, owner);
+    if (!twin) { adoptProgress.delete(key); return appendSessionLog(app); }
+    const had = adoptProgress.get(key);
+    // 자리 0 은 늘 «처음부터 다시» 다(훅이 처음부터 보낸다). 쌍이 바뀌었으면(더 큰 벌이 생겼다) 그것도 처음부터.
+    const at = app.atOffset === 0 || !had || had.twin !== twin.nodeId ? 0 : had.to;
+    if (app.atOffset !== at) {
+      adoptProgress.set(key, { twin: twin.nodeId, to: at, at: now });
+      return { ok: false, verdict: casVerdict(at, app.atOffset, app.data.length), bytes: at };
+    }
+    const end = Math.min(at + app.data.length, twin.bytes);
+    const have = end > at ? await readSessionLog(twin.nodeId, app.sessionId, at, end) : null;
+    const same = !have || (have.data.length === end - at && have.data.equals(app.data.subarray(0, end - at)));
+    const decline = async (): Promise<AppendResult> => {
+      adoptProgress.delete(key); adoptDeclined.set(key, now); adoptSweep(now);
+      return app.atOffset === 0 ? appendSessionLog(app) : { ok: false, verdict: "gap", bytes: 0 };
+    };
+    if (!same) return decline();
+    if (at + app.data.length < twin.bytes) {
+      adoptProgress.set(key, { twin: twin.nodeId, to: at + app.data.length, at: now }); adoptSweep(now);
+      return { ok: true, verdict: "duplicate", bytes: at + app.data.length, verifying: twin.nodeId };
+    }
+    // 옛 기록의 끝까지 같았다 — 옮기고 뒤쪽만 잇는다.
+    const mv = await moveSessionLogKey({ from: twin.nodeId, to: app.nodeId, sessionId: app.sessionId, owner, expectBytes: twin.bytes });
+    adoptProgress.delete(key);
+    if (!mv) return decline();
+    const r = await appendSessionLog({ ...app, atOffset: twin.bytes, data: app.data.subarray(twin.bytes - at) });
+    return { ...r, adoptedFrom: twin.nodeId, moved: mv.moved };
+  } catch (e) {
+    onAdoptError?.(e);
+    adoptProgress.delete(key); adoptDeclined.set(key, now);
+    return app.atOffset === 0 ? appendSessionLog(app) : { ok: false, verdict: "gap", bytes: 0 };
+  }
+}
+
 // 재연결 오프셋 고지(설계 §5 ⑤) — 보낸 쪽이 "어디부터 보내야 하나"를 묻는다. 없으면 0.
 export async function sessionLogWatermark(nodeId: string, sessionId: string): Promise<number> {
   const r = await itemsPool.query(`SELECT bytes FROM session_log WHERE node_id=$1 AND session_id=$2`, [nodeId, sessionId]);
