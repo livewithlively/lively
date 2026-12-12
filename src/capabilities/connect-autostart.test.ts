@@ -25,11 +25,16 @@
 //   C7 구글 — 지금 팔지 않는 서비스(offered:false)는 켜지 않는다
 //   C8 ★ 구글 — 드라이브를 꺼 뒀고 지메일이 새로 닿는다 → 지메일만(꺼 둔 드라이브는 싣지 않는다)
 //   D  켜기 응답 풀이 — ok+enabled 만 started · 빈 값 · 문자열은 refused
+//   E1 ★ 활성인 사람 구성원만 — 비활성 · 사람이 아닌 구성원 · 없는 구성원의 연결로는 켜지 않는다(웹 로그인과 같은 조건)
+//   E2 ★ 메일 — 공개범위를 적용해도 구성원 이메일(메일함 주인)을 모르면 켜지 않는다 · 흐름에서도 mail-open
+//   E3 ★ 상태를 못 읽었거나 꼴이 다르다(collector_id 칸이 없다) → 켜지 않는다(«없다» 로 읽어 늘 켜지 않게)
+//   E4 시간 제한 — 빨리 끝나면 값 · 오래 걸리면 «아직» 으로 돌아오고 일은 뒤에서 끝까지 간다 · 경계(딱 그 시간)
 //   W  배선(소스) — 사람의 허용이 끝난 일곱 자리에서만 고리를 부르고 토큰 갱신 길에서는 부르지 않는다 · 켜기 출처 · 권한 · 공개범위 축
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  autostartCollect, googlePlan, memberAppPlan, outcomeOfEnable, slackPlan, type AutostartApp, type AutostartDeps, type AutostartPlan,
+  autostartCollect, eligibleMember, googlePlan, mailAllowed, memberAppPlan, outcomeOfEnable, slackPlan, withinTime,
+  type AutostartApp, type AutostartDeps, type AutostartPlan,
 } from "./connect-autostart.js";
 
 let pass = 0, fail = 0;
@@ -45,7 +50,7 @@ const USER = { userId: "u1", email: "u1@example.invalid", scopes: ["memory"], pr
 /** 호출 기록이 남는 가짜 의존. plans = 앱마다 계획(없으면 «수집기 없음 → 켠다») · enableSays = 켜기 응답. */
 function fake(o: {
   member?: boolean; can?: boolean; vis?: boolean; plans?: Partial<Record<App, (mailOk: boolean) => AutostartPlan>>;
-  enableSays?: unknown; planThrows?: boolean;
+  enableSays?: unknown; planThrows?: boolean; email?: string;
 } = {}) {
   const log = { principal: 0, plan: [] as App[], enable: [] as Array<{ app: App; input: Record<string, unknown> }>, vis: 0 };
   const mk = (app: App): AutostartApp => ({
@@ -57,7 +62,7 @@ function fake(o: {
     enable: async (_u, input) => { log.enable.push({ app, input }); return o.enableSays ?? { ok: true, enabled: true }; },
   });
   const deps: AutostartDeps = {
-    principal: async () => { log.principal++; return o.member === false ? null : USER; },
+    principal: async () => { log.principal++; return o.member === false ? null : (o.email === undefined ? USER : ({ ...(USER as object), email: o.email } as never)); },
     canCollect: () => o.can !== false,
     visibilityOn: async () => { log.vis++; return o.vis !== false; },
     apps: { slack: mk("slack"), linear: mk("linear"), github: mk("github"), google: mk("google"), outlook: mk("outlook") },
@@ -173,6 +178,40 @@ await t("D 켜기 응답 풀이 — ok+enabled 만 started", () => {
   for (const v of [null, undefined, "ok", {}, { ok: true }, { enabled: true }]) assert.equal(outcomeOfEnable(v), "refused", JSON.stringify(v));
 });
 
+await t("E1 ★ 활성인 사람 구성원만 — 비활성 · 사람이 아닌 구성원 · 없는 구성원은 아니다", () => {
+  assert.equal(eligibleMember({ state: "active", kind: "human" }), true);
+  for (const m of [{ state: "inactive", kind: "human" }, { state: "active", kind: "agent" }, { state: "active" }, { kind: "human" }, {}, null, undefined]) {
+    assert.equal(eligibleMember(m), false, `★ 켜면 안 되는 구성원을 받아 준다: ${JSON.stringify(m)}`);
+  }
+});
+
+await t("E2 ★ 메일 — 공개범위를 적용해도 메일함 주인(구성원 이메일)을 모르면 켜지 않는다", async () => {
+  assert.deepEqual([mailAllowed(true, "a@example.invalid"), mailAllowed(true, ""), mailAllowed(true, "  "), mailAllowed(true, null), mailAllowed(false, "a@example.invalid")],
+    [true, false, false, false, false]);
+  const plans = { outlook: (mailOk: boolean) => memberAppPlan({ collector_id: null }, { mail: true, mailOk }) };
+  const noMail = fake({ vis: true, email: "", plans });
+  assert.equal((await autostartCollect("outlook", "u1", noMail.deps)).outcome, "mail-open");
+  assert.equal(noMail.log.enable.length, 0, "★ 주인을 모르는 메일함의 수집을 저절로 켰다(«나만» 에 잇지 못한다)");
+});
+
+await t("E3 ★ 상태를 못 읽었거나 꼴이 다르다 → 켜지 않는다", () => {
+  for (const st of [null, undefined, {}, { id: 3 }]) {
+    assert.deepEqual(memberAppPlan(st as never, { mail: false, mailOk: true }), { skip: "refused" }, `★ 상태 꼴이 다른데 «수집기 없음» 으로 읽어 켠다: ${JSON.stringify(st)}`);
+  }
+});
+
+await t("E4 시간 제한 — 빨리 끝나면 값 · 오래 걸리면 «아직» 이고 일은 끝까지 간다", async () => {
+  assert.deepEqual(await withinTime(Promise.resolve(7), 50), { done: true, value: 7 });
+  let finished = false;
+  const slow = new Promise<number>((res) => setTimeout(() => { finished = true; res(1); }, 120));
+  const t0 = Date.now();
+  assert.deepEqual(await withinTime(slow, 30), { done: false }, "오래 걸리는 일을 끝까지 기다렸다(콜백 화면이 멈춘다)");
+  assert.ok(Date.now() - t0 < 110, "시간 제한보다 오래 붙잡았다");
+  await slow;
+  assert.equal(finished, true, "시간이 지났다고 일을 버렸다");
+  await assert.rejects(() => withinTime(Promise.reject(new Error("boom")), 50), /boom/);
+});
+
 await t("W 배선 — 사람의 허용이 끝난 일곱 자리에서만 고리를 부르고 갱신 길에서는 안 부른다 · 켜기 출처 · 권한 · 공개범위 축", () => {
   const src = (p: string): string => readFileSync(new URL(`../../src/${p}`, import.meta.url), "utf8");
   const broker = src("org/credentials/oauth-broker.ts");
@@ -187,6 +226,9 @@ await t("W 배선 — 사람의 허용이 끝난 일곱 자리에서만 고리�
   assert.match(wire, /visibilityOn: \(\) => axisOn\("source"\),/, "메일 판정이 자료 공개범위 축을 보지 않는다");
   assert.match(wire, /c\.handler\(input, user, \{ source: AUTOSTART_SOURCE \}\)/, "켜기가 출처(connect-autostart)를 남기지 않는다");
   assert.match(wire, /outlook: memberApp\(outlookCollectCapabilities, "outlook", true\),/, "아웃룩을 메일로 다루지 않는다");
+  assert.match(wire, /if \(!m \|\| !eligibleMember\(m\)\) return null;/, "★ 비활성 · 사람이 아닌 구성원을 주체로 만든다");
+  assert.match(wire, /const r = await withinTime\(work, AUTOSTART_TIMEOUT_MS\);/, "콜백 응답이 수집 켜기를 한없이 기다린다");
+  assert.match(src("capabilities/connect-autostart.ts"), /mailOk: mailAllowed\(await d\.visibilityOn\(\), user\.email\)/, "★ 메일 판정이 메일함 주인을 보지 않는다");
   assert.match(wire, /linear: memberApp\(linearCollectCapabilities, "linear", false\),[\s\S]*github: memberApp\(githubCollectCapabilities, "github", false\),/);
   assert.match(src("capabilities/index.ts"), /import "\.\/connect-autostart-wire\.js";/, "★ 고리에 거는 모듈을 아무도 불러오지 않는다(켜기가 통째로 안 돈다)");
 });

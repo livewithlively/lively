@@ -341,6 +341,8 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   for (const app of ["슬랙", "리니어", "깃허브", "구글", "아웃룩", "노션"]) assert.ok(rule.includes(app), `S11 ${app} 이 빠졌다`);
   assert.match(rule, /`collecting` 이면 켜려고 `_set` 을 다시 부르지 않는다/, "★ S11 켜진 뒤 `_set` 을 다시 부르지 말라는 말이 없다");
   assert.match(rule, /`set_scope` 로 남아 있으면 저절로 켜지지 않은 것이다/, "S11 저절로 안 켜진 경우의 길이 없다");
+  assert.match(rule, /수집을 켤 권한이 있고 그 앱 수집기가 처음일 때뿐이다/, "★ S11 권한이 없거나 수집기가 이미 있는 사람에게도 저절로 켜진다고 읽힌다");
+  assert.match(rule, /이 연결이 볼 수 있는 것 전부\(비공개 포함\)/, "★ S11 켜진 범위가 전체(비공개 포함)라는 것을 사람에게 알리라는 말이 없다");
   ok("S11 허용이 끝나면 수집은 저절로 켜진다 — 켜진 뒤 다시 켜지 않고, 안 켜졌으면 앱 절차대로");
 }
 

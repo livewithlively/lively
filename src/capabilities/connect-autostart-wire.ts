@@ -14,7 +14,7 @@ import { githubCollectCapabilities, linearCollectCapabilities, outlookCollectCap
 import { slackCollectState, slackConnectCapabilities } from "./slack-connect.js";
 import { googleCollectState, googleConnectCapabilities } from "./google-connect.js";
 import {
-  autostartCollect, googlePlan, memberAppPlan, slackPlan, type AutostartApp, type AutostartDeps,
+  AUTOSTART_TIMEOUT_MS, autostartCollect, eligibleMember, googlePlan, memberAppPlan, slackPlan, withinTime, type AutostartApp, type AutostartDeps,
 } from "./connect-autostart.js";
 
 /** 감사 · 수집기 기록에 남는 출처 — «연결하면서 저절로 켜졌다» 를 토글(web · mcp)과 구분한다. */
@@ -32,7 +32,7 @@ function memberApp(list: readonly Capability[], system: string, mail: boolean): 
   const get = cap(list, `org_${system}_collect`);
   const set = cap(list, `org_${system}_collect_set`);
   return {
-    plan: async (user, o) => memberAppPlan((await call(get, {}, user)) as { collector_id: number | null }, { mail, mailOk: o.mailOk }),
+    plan: async (user, o) => memberAppPlan((await call(get, {}, user)) as { collector_id: number | null } | null, { mail, mailOk: o.mailOk }),
     enable: (user, input) => call(set, input, user),
   };
 }
@@ -41,7 +41,8 @@ export function realAutostartDeps(): AutostartDeps {
   return {
     principal: async (memberId) => {
       const m = await getMember(memberId);
-      if (!m) return null;
+      //  웹 로그인이 받아 주는 사람과 같은 조건 — 활성인 사람 구성원만(auth/sessions.ts userFromSession).
+      if (!m || !eligibleMember(m)) return null;
       return { userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m).filter(isScope), ...grantsField(m), projects: ["*"], tokenSource: "session" };
     },
     canCollect: (user) => canManageWorkspace(user),
@@ -63,7 +64,12 @@ export function realAutostartDeps(): AutostartDeps {
 }
 
 // 등록 — 연결이 저장된 직후 한 번. 결과는 로그 한 줄로 남긴다(켰다 · 그대로 뒀다 · 권한 없음 …).
+//  콜백 응답(사람이 보는 «연결됐어요» 화면 · 매니지드 중계)은 AUTOSTART_TIMEOUT_MS 까지만 기다린다 — 넘으면 켜기는 뒤에서 끝까지 가고
+//  결과 로그도 그때 남는다(요청의 워크스페이스 맥락은 비동기 흐름을 따라 이어진다).
 onAppConnected(async (app, memberId) => {
-  const r = await autostartCollect(app, memberId, realAutostartDeps());
-  logger.info({ app: r.app, member: r.member, outcome: r.outcome }, "연결 뒤 기본 수집 켜기");
+  const work = autostartCollect(app, memberId, realAutostartDeps())
+    .then((r) => { logger.info({ app: r.app, member: r.member, outcome: r.outcome }, "연결 뒤 기본 수집 켜기"); })
+    .catch((e) => { logger.warn({ err: (e as Error)?.message, app, member: memberId }, "연결 뒤 기본 수집 켜기 실패 — 연결은 저장됐습니다(화면의 토글로 켤 수 있습니다)"); });
+  const r = await withinTime(work, AUTOSTART_TIMEOUT_MS);
+  if (!r.done) logger.warn({ app, member: memberId, ms: AUTOSTART_TIMEOUT_MS }, "연결 뒤 기본 수집 켜기가 오래 걸려 응답을 먼저 보낸다(켜기는 계속된다)");
 });

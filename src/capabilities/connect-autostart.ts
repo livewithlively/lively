@@ -33,8 +33,26 @@ export type AutostartOutcome =
 /** 켤 입력 또는 켜지 않는 까닭. */
 export type AutostartPlan = { input: Record<string, unknown> } | { skip: AutostartOutcome };
 
+/**
+ * (순수) 이 구성원의 연결로 수집을 켜도 되는 사람인가 — **활성인 사람 구성원**만(웹 로그인이 받아 주는 사람과 같은 조건).
+ *  허용 화면을 열어 둔 사이(서명 state 10분)에 비활성이 된 사람 · 사람이 아닌 구성원(에이전트 등)의 연결로는 켜지 않는다.
+ */
+export function eligibleMember(m: { state?: unknown; kind?: unknown } | null | undefined): boolean {
+  return !!m && m.state === "active" && m.kind === "human";
+}
+
+/**
+ * (순수) 메일을 저절로 켜도 되나 — 워크스페이스가 자료 공개범위를 적용하고(visibilityOn) **메일함의 주인을 안다**(구성원 이메일).
+ *  주인을 모르는 메일함은 단위(«나만»)에 잇지 못해 수집기 쪽 정책(기본 열림)으로 저장될 수 있다 — 그 경우는 사람이 알고 켜게 둔다.
+ */
+export function mailAllowed(visibilityOn: boolean, email: unknown): boolean {
+  return visibilityOn && typeof email === "string" && email.trim().length > 0;
+}
+
 /** (순수) 구성원 토큰 앱(리니어 · 깃허브 · 아웃룩) — 내 수집기가 없을 때만 기본 범위로. mail 이면 공개범위가 적용될 때만. */
-export function memberAppPlan(state: { collector_id: number | null }, o: { mail: boolean; mailOk: boolean }): AutostartPlan {
+export function memberAppPlan(state: { collector_id: number | null } | null | undefined, o: { mail: boolean; mailOk: boolean }): AutostartPlan {
+  //  상태를 못 읽었거나 꼴이 다르면(collector_id 칸이 없다) 켜지 않는다 — «수집기가 없다» 로 읽어 늘 켜는 쪽으로 틀어지지 않게.
+  if (!state || !("collector_id" in state)) return { skip: "refused" };
   if (state.collector_id != null) return { skip: "kept" };
   if (o.mail && !o.mailOk) return { skip: "mail-open" };
   return { input: { enabled: true } };
@@ -99,12 +117,25 @@ export interface AutostartResult { app: ConnectedApp; member: string; outcome: A
  *  던지지 않는 쪽이 기본이지만, 의존이 던지면 그대로 올린다 — 부른 쪽(oauth-broker fireAppConnected)이 삼키고 로그로 남긴다
  *  (연결 저장은 이미 끝났다).
  */
+export const AUTOSTART_TIMEOUT_MS = 8_000;
+
+/**
+ * (순수에 가까움) 일을 시간 안에 끝내거나 «아직» 으로 돌아온다 — 연결 콜백(사람이 보는 «연결됐어요» 화면 · 매니지드 중계의 응답)이
+ *  수집 켜기를 한없이 기다리지 않게. 시간이 지나도 일은 뒤에서 끝까지 간다(저장은 이미 끝났다) — 결과만 기다리지 않는다.
+ */
+export async function withinTime<T>(work: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ done: false }>((res) => { timer = setTimeout(() => res({ done: false }), ms); });
+  try { return await Promise.race([work.then((value) => ({ done: true as const, value })), late]); }
+  finally { if (timer) clearTimeout(timer); }
+}
+
 export async function autostartCollect(app: ConnectedApp, memberId: string, d: AutostartDeps): Promise<AutostartResult> {
   const done = (outcome: AutostartOutcome): AutostartResult => ({ app, member: memberId, outcome });
   const user = await d.principal(memberId);
   if (!user) return done("no-member");
   if (!d.canCollect(user)) return done("no-permission");
-  const plan = await d.apps[app].plan(user, { mailOk: await d.visibilityOn() });
+  const plan = await d.apps[app].plan(user, { mailOk: mailAllowed(await d.visibilityOn(), user.email) });
   if ("skip" in plan) return done(plan.skip);
   return done(outcomeOfEnable(await d.apps[app].enable(user, plan.input)));
 }
