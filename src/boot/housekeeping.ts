@@ -51,7 +51,7 @@ import { ensureSharedCache } from "../ops/build-cache.js";
 import { startBoxWatch } from "../ops/box-watch.js";
 import { startCronWatch } from "../ops/cron-watch.js";
 import { startOutboxWatch } from "../ops/outbox-watch.js";
-import { sendBoxAlert } from "../ops/alerts.js";
+import { sendBoxAlert, primeAlertCache } from "../ops/alerts.js";
 import { pingDb } from "../ops/health.js";
 import { recoverOrphanConnectorRuns } from "../connectors/run-tracker.js";
 import { migrateConnectorsToCollectors } from "../org/store/collectors.js"; // #1419 T1 — 레거시 커넥터 → 수집기 승격(멱등)
@@ -337,8 +337,10 @@ async function ensureSharedBuildCache(): Promise<void> {
 }
 
 function startBoxWatchStep(): void {
+  void primeAlertCache().catch(() => undefined);
   startBoxWatch({
     pool: itemsPool,
+    onDbOk: primeAlertCache,
     paths: () => [stateRoot(), ...roots().map((r) => r.base)],
     loadThresholds: async () => {
       return diskThresholds(await effectiveStoragePolicy(loadStoragePolicy));

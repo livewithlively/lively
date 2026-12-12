@@ -24,6 +24,7 @@ import { makeSsrfFetch } from "../net/mcp-ssrf-fetch.js";
 import { getMemberSecret, setMemberSecret, deleteMemberSecret, GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { getRuntimeConfig, getOrgProfile } from "../org/store.js";
+import { boundTenantId } from "../db/client.js";
 import { logger } from "../log.js";
 import type { BoxAlert } from "./box-watch.js";
 
@@ -89,6 +90,9 @@ export async function saveAlertChannel(
     if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("웹훅 주소는 http(s) 여야 합니다");
   }
   const prev = await loadAlertChannel();
+  // 주소를 바꿀 때만 쓰기 전에 잊는다 — 쓰기가 커밋된 뒤 응답만 실패해도 옛 URL 로 보내지 않게. 기준·이름만 바꾸는
+  //  저장은 옛 URL 이 틀릴 수 없으니 캐시를 둔다(DB 불통으로 저장이 실패할 때 장애 경보까지 잃지 않게).
+  if (url) channel.forget();
   await setMemberSecret(
     GATEWAY_OWNER, ALERT_KIND, ALERT_SCOPE,
     {
@@ -101,11 +105,18 @@ export async function saveAlertChannel(
     },
     actor,
   );
+  // 쓰기 뒤에도 잊는다 — 위 잊기와 쓰기 사이에 시작한 조회(주기 갱신)는 옛 행을 봤다. 세대를 올려 그 결과를 버린다.
+  if (url) channel.forget();
+  await channel.read();
   return loadAlertChannel();
 }
 
 export async function removeAlertChannel(): Promise<boolean> {
-  return deleteMemberSecret(GATEWAY_OWNER, ALERT_KIND, ALERT_SCOPE);
+  try {
+    return await deleteMemberSecret(GATEWAY_OWNER, ALERT_KIND, ALERT_SCOPE);
+  } finally {
+    channel.remember(NO_CHANNEL); // 지운 뒤(또는 지웠는지 모를 때) DB 가 죽어도 지운 채널로 보내지 않게
+  }
 }
 
 // 슬랙 incoming webhook 은 {text}, 디스코드는 {content} 를 읽는다. 둘 다 담으면 서로 상대 필드를 무시하므로
@@ -118,24 +129,120 @@ export function alertPayload(a: BoxAlert): Record<string, unknown> {
 
 export interface SendResult { sent: boolean; reason?: string }
 
+// ── 마지막으로 읽은 설정(G5) ──
+//  웹훅 URL 은 DB 에 있다. DB 가 죽으면 URL 도 못 읽어 «DB 가 죽었다» 는 경보가 나가지 못한다(2026-12-03 실측: DB 증설 중
+//  「경보 웹훅 조회 실패」 만 로그에 남았다). 그래서 성공한 조회 결과를 메모리에 두고, 조회가 실패하거나 늦으면 그 값으로 보낸다.
+//  ⚠ 캐시 값에는 복호화된 URL 이 들어 있다 — 위 ③ 그대로 로그·응답에 싣지 않는다.
+export const LOOKUP_TIMEOUT_MS = 3_000;
+
+export type Lookup<T> = { ok: true; value: T; stale: boolean } | { ok: false; error: unknown };
+
+/**
+ * load 를 시도하고, 실패하거나 timeoutMs 안에 끝나지 않으면 cached 로 대신한다(stale=true).
+ *  cached 가 없으면 시간 제한 없이 load 를 끝까지 기다린다 — 대신할 값이 없을 때 일찍 포기하면 보낼 수 있던 경보를 잃는다.
+ */
+export async function readWithFallback<T>(load: () => Promise<T>, cached: T | undefined, timeoutMs: number): Promise<Lookup<T>> {
+  const pending = Promise.resolve().then(load);
+  if (cached === undefined) {
+    try { return { ok: true, value: await pending, stale: false }; } catch (error) { return { ok: false, error }; }
+  }
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`조회가 ${timeoutMs}ms 안에 끝나지 않았다`)), timeoutMs);
+    timer.unref?.();
+  });
+  try {
+    return { ok: true, value: await Promise.race([pending, timeout]), stale: false };
+  } catch {
+    return { ok: true, value: cached, stale: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 키(워크스페이스)별로 마지막 성공 조회값을 기억하는 조회기. forget = 모르는 상태로, remember = 그 값으로 확정. */
+export function lastKnownByKey<T>(load: () => Promise<T>, key: () => string, timeoutMs: number) {
+  const cache = new Map<string, T>();
+  //  키별 세대 — forget·remember 가 올린다. 그 전에 시작한 조회(주기 갱신)는 옛 행을 읽었을 수 있으니, 늦게 끝나도
+  //   캐시에 쓰지 않는다(안 그러면 지운·바꾼 웹훅이 되살아나 다음 갱신 전에 DB 가 죽으면 장애 내내 그리로 보낸다).
+  const gen = new Map<string, number>();
+  const bump = (k: string): void => { gen.set(k, (gen.get(k) ?? 0) + 1); };
+  return {
+    async read(): Promise<Lookup<T>> {
+      const k = key();
+      const g = gen.get(k) ?? 0;
+      const r = await readWithFallback(load, cache.get(k), timeoutMs);
+      if (r.ok && !r.stale && (gen.get(k) ?? 0) === g) cache.set(k, r.value);
+      return r;
+    },
+    forget(): void { const k = key(); bump(k); cache.delete(k); },
+    remember(value: T): void { const k = key(); bump(k); cache.set(k, value); },
+  };
+}
+
+interface ChannelSnapshot { url: string | null; min: MinSeverity }
+interface EgressSnapshot { allowedInternalHosts: string[]; selfHosts: string[] }
+const NO_CHANNEL: ChannelSnapshot = { url: null, min: normMin(undefined) };
+/** 워크스페이스마다 웹훅이 다르다 — 풀이 거는 테넌트로 나눈다(바인딩이 꺼진 단일 테넌트면 ""). */
+const tenantCacheKey = (): string => boundTenantId() ?? "";
+
+async function loadChannelFromDb(): Promise<ChannelSnapshot> {
+  const row = await getMemberSecret(GATEWAY_OWNER, ALERT_KIND, ALERT_SCOPE);
+  return { url: row?.secret ?? null, min: normMin((row?.meta as Record<string, unknown> | undefined)?.min_severity) };
+}
+
+const channel = lastKnownByKey(loadChannelFromDb, tenantCacheKey, LOOKUP_TIMEOUT_MS);
+
+async function resolveChannel(): Promise<Lookup<ChannelSnapshot>> {
+  const r = await channel.read();
+  if (!r.ok) logger.warn({ err: r.error }, "경보 웹훅 조회 실패 — 읽어 둔 설정도 없다(DB 연결 또는 복호화 키 문제)");
+  else if (r.stale) logger.warn("경보 웹훅 설정을 DB 에서 읽지 못해 마지막으로 읽은 설정으로 보낸다");
+  return r;
+}
+
+async function loadSelfHosts(): Promise<string[]> {
+  const p = await getOrgProfile();
+  try {
+    return p.gateway_url ? [new URL(p.gateway_url).hostname.toLowerCase()] : [];
+  } catch { return []; /* 주소 형식이 틀린 gateway_url — selfHosts 비움(mcp-proxy 와 동일 관례) */ }
+}
+
+async function loadEgressFromDb(): Promise<EgressSnapshot> {
+  const cfg = await getRuntimeConfig();
+  return { allowedInternalHosts: cfg.allowed_internal_hosts ?? [], selfHosts: await loadSelfHosts() };
+}
+
+const egress = lastKnownByKey(loadEgressFromDb, tenantCacheKey, LOOKUP_TIMEOUT_MS);
+
+async function resolveEgress(): Promise<EgressSnapshot> {
+  const r = await egress.read();
+  if (r.ok) return r.value;
+  // 읽어 둔 값도 없으면 내부 host 면제는 빼고, 자기 호스트 차단(confused-deputy)은 프로필만 읽혀도 지킨다
+  return { allowedInternalHosts: [], selfHosts: await loadSelfHosts().catch(() => []) };
+}
+
+let priming = false;
+
+/**
+ * 읽어 둔 설정을 새로 고친다 — 부팅 때, 그리고 DB 가 살아 있을 때 주기적으로(box-watch). 경보는 드물어서 보낼 때만 읽으면
+ *  다른 프로세스(blue-green 의 다른 색)가 바꾼 설정을 모른 채 장애를 맞는다. 실패해도 조용히 넘어간다.
+ */
+export async function primeAlertCache(): Promise<void> {
+  if (priming) return;
+  priming = true;
+  try { await Promise.all([channel.read(), egress.read()]); } finally { priming = false; }
+}
+
 /**
  * 경보 전송. **throw 하지 않는다** — 알림 실패가 게이트웨이를 죽이거나 감시 루프를 끊으면 안 된다.
  * 미설정이면 조용히 no-op(sent=false).
  */
 export async function sendBoxAlert(a: BoxAlert): Promise<SendResult> {
-  let url: string;
-  let min: MinSeverity;
-  try {
-    const row = await getMemberSecret(GATEWAY_OWNER, ALERT_KIND, ALERT_SCOPE);
-    if (!row?.secret) return { sent: false, reason: "웹훅 미설정" };
-    url = row.secret;
-    min = normMin((row.meta as Record<string, unknown>)?.min_severity);
-  } catch (err) {
-    logger.warn({ err }, "경보 웹훅 조회 실패(복호화 키 문제일 수 있음)");
-    return { sent: false, reason: "웹훅 설정을 읽지 못했습니다" };
-  }
-  if (!shouldSend(a.severity, min)) return { sent: false, reason: "임계 미만(min_severity)" };
-  return postWebhook(url, alertPayload(a));
+  const ch = await resolveChannel();
+  if (!ch.ok) return { sent: false, reason: "웹훅 설정을 읽지 못했습니다" };
+  if (!ch.value.url) return { sent: false, reason: "웹훅 미설정" };
+  if (!shouldSend(a.severity, ch.value.min)) return { sent: false, reason: "임계 미만(min_severity)" };
+  return postWebhook(ch.value.url, alertPayload(a));
 }
 
 /**
@@ -143,30 +250,19 @@ export async function sendBoxAlert(a: BoxAlert): Promise<SendResult> {
  * 저장만 하고 안 보내보면 정작 장애 때 안 온다(오타·만료·권한). 설정이 실제로 닿는지 확인하는 유일한 방법이다.
  */
 export async function sendTestAlert(a: BoxAlert): Promise<SendResult> {
-  let url: string;
-  try {
-    const row = await getMemberSecret(GATEWAY_OWNER, ALERT_KIND, ALERT_SCOPE);
-    if (!row?.secret) return { sent: false, reason: "웹훅 미설정" };
-    url = row.secret;
-  } catch {
-    return { sent: false, reason: "웹훅 설정을 읽지 못했습니다(암호화 키 확인)" };
-  }
-  return postWebhook(url, alertPayload(a));
+  const ch = await resolveChannel();
+  if (!ch.ok) return { sent: false, reason: "웹훅 설정을 읽지 못했습니다(암호화 키 확인)" };
+  if (!ch.value.url) return { sent: false, reason: "웹훅 미설정" };
+  return postWebhook(ch.value.url, alertPayload(a));
 }
 
 /** 웹훅 POST — SSRF 가드 경유. ⚠ url 을 에러·로그에 절대 넣지 않는다(시크릿). */
 export async function postWebhook(url: string, payload: Record<string, unknown>): Promise<SendResult> {
   try {
-    const cfg = await getRuntimeConfig().catch(() => null);
-    const selfHosts: string[] = [];
-    try {
-      const p = await getOrgProfile();
-      if (p.gateway_url) selfHosts.push(new URL(p.gateway_url).hostname.toLowerCase());
-    } catch { /* 프로필 없음 — selfHosts 비움(mcp-proxy 와 동일 관례) */ }
-
+    const egress = await resolveEgress();
     const fetchFn = makeSsrfFetch({
-      allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], // 내부 웹훅 수신기는 운영자가 명시 등록해야 통과
-      selfHosts,                                               // confused-deputy 차단
+      allowedInternalHosts: egress.allowedInternalHosts, // 내부 웹훅 수신기는 운영자가 명시 등록해야 통과
+      selfHosts: egress.selfHosts,                       // confused-deputy 차단
       timeoutMs: 8000,
       maxBytes: 64 * 1024,                                     // 웹훅 응답은 작다
     });
