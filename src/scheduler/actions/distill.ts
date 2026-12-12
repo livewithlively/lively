@@ -363,7 +363,8 @@ async function recordDistillerRunSafe(id: number, status: string, summary: unkno
 //   (authoring.ts 의 서버 클램프가 에이전트의 자진 pending 을 존중한다), 스위치를 끄면 그 행이 enabled=false 로 이 필터에서 빠져
 //   오히려 지시가 되살아났다. 실측: #1639(어니스트 20건, 2026-08-12) · #4018(2026-09-16, 스위치 꺼짐인데 2건 대기).
 //   ⇒ 규칙 0개 = 게이트 없음(ingest-policy.ts DEFAULT_DECISION)을 프롬프트도 그대로 말한다. 검토가 필요한 조직은 스위치를 켠다.
-async function buildDistillPolicySummary(): Promise<string> {
+//  export — 가벼운 증류 시험(#6126)이 같은 허용선 문장을 쓴다.
+export async function buildDistillPolicySummary(): Promise<string> {
   let rows: Array<Record<string, unknown>> = [];
   try { const { listIngestPolicies } = await import("../../org/store.js"); rows = (await listIngestPolicies()) as unknown as Array<Record<string, unknown>>; }
   catch { rows = []; }
