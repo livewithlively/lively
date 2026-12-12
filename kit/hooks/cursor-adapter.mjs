@@ -334,8 +334,14 @@ function acquireTurn(sid, mine) {
   for (;;) {
     if (!earlierTicket(key, mine)) {
       try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); return lock; }
-      catch {
-        try { if (Date.now() - statSync(lock).mtimeMs > LOCK_MAX_MS) { unlinkSync(lock); continue; } } catch { continue; }   // 사라졌으면 곧바로 다시
+      catch (e) {
+        //  곧바로 다시 하는 것은 자물쇠가 **있었을 때**(EEXIST)뿐이다 — 그 밖의 실패에서 곧바로 다시 하면 영영 돈다(CPU 하나를 끝없이:
+        //   cursor-adapter 시험이 샌드박스를 걷은 뒤 줄 서 있던 뒤 작업이 몇 시간씩 돌았다). 자리가 사라졌으면(ENOENT — 지운 홈) 줄도
+        //   없다 — 기다리지 않고 돈다. 권한 등 다른 실패는 아래 상한·쉼으로.
+        if (e?.code === "ENOENT") return "";
+        if (e?.code === "EEXIST") {
+          try { if (Date.now() - statSync(lock).mtimeMs > LOCK_MAX_MS) { unlinkSync(lock); continue; } } catch { continue; }   // 사라졌으면 곧바로 다시
+        }
       }
     }
     if (Date.now() > end) return "";

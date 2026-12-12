@@ -430,6 +430,15 @@ process.stdin.on("end", () => setTimeout(() => {
       env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOME: SB, TMPDIR: TMP } });
     eq("R44[E8] 입력 없음 → exit 0 · stdout 빈 · 러너 0회", [r.status, r.stdout, capOf("run-custom.mjs").length], [0, "", 0]);
   }
+  // [E10] 자물쇠 자리(~/.lively/cursor-bg)가 사라졌다(지운 홈 · 걷힌 샌드박스) → 기다리지 않고 돌고 끝난다. 종전엔 자물쇠 만들기가
+  //  ENOENT 로 실패할 때마다 곧바로 다시 해 CPU 하나를 끝없이 썼다(이 시험이 샌드박스를 지운 뒤 남은 뒤 작업이 몇 시간씩 돌았다).
+  {
+    const f = join(TMP, "job.orphan.json");
+    writeFileSync(f, JSON.stringify({ input: { ...BASE, session_id: "gone-1", status: "aborted" }, sessionDir: "", opts: {} }));
+    const r = spawnSync(process.execPath, [ADAPTER, "--deferred", "stop", f], { encoding: "utf8", timeout: 8000, killSignal: "SIGKILL",
+      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: join(SB, "no-home"), TMPDIR: TMP } });
+    eq("R46[E10] 자물쇠 자리가 없으면 영영 돌지 않고 끝난다", [r.status, r.error?.code || ""], [0, ""]);
+  }
   // [A26] 페이로드 폴백 — session_id ?? conversation_id · cwd ?? workspace_roots[0] ?? CURSOR_PROJECT_DIR.
   {
     resetCaps();
