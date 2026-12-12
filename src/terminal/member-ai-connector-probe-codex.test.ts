@@ -220,6 +220,15 @@ const runScript = (home: string, pathEnv: string, extra: Record<string, string> 
 });
 const logged = (k: string): string[] => fs.readFileSync(log, "utf8").split("\n").filter((l) => l.startsWith(`${k}=`));
 
+t("X0 ★ 스크립트는 dash 에서도 문법이 선다 — `$((` 가 없고(산술 확장으로 읽힌다) · dash 가 있으면 문법 검사를 통과한다", () => {
+  const script = codexProbeScript("/home/o x", 0);
+  assert.equal(script.includes("$(("), false, "★ `$((` 가 있다 — 우분투의 /bin/sh(dash)가 산술 확장으로 읽어 «Missing '))'» 로 죽는다(매니지드에서 확인이 늘 실패한다)");
+  for (const sh of ["/bin/dash", "/usr/bin/dash"]) {
+    if (!fs.existsSync(sh)) continue;
+    const r = spawnSync(sh, ["-n"], { input: script, encoding: "utf8" });
+    assert.equal(r.status, 0, `★ ${sh} -n 이 문법 오류를 냈다: ${String(r.stderr).trim().slice(0, 200)}`);
+  }
+});
 t("X1 실제 sh — 가짜 codex 는 토큰 env · CODEX_HOME 을 못 보고, 훅은 꺼지고, HOME 은 준 홈이며, «앱 켬» 덮어쓰기로 app-server 를 띄워 다섯 줄을 차례로 받는다", () => {
   fs.rmSync(log, { force: true });
   const home = path.join(tmp, "home");

@@ -27,7 +27,7 @@ export const CHATGPT_WORK_APPS: Readonly<Record<string, ChatgptWorkApp>> = {
   connector_2128aebfecb84f64a069897515042a44: { name: "Gmail", key: "gmail" },
   connector_5f3c8c41a1e54ad7a76272c89e2554fa: { name: "Google Drive", key: "gdrive" },
   connector_947e0d954944416db111db556030eea6: { name: "Google Calendar", key: "gcal" },
-  connector_246af0940da3457da0e751171dc1ce60: { name: "Microsoft Teams", key: "teams" },
+  connector_246af0940da3457da0e751171dc1ce60: { name: "Microsoft Teams", key: "microsoft-teams" },
   connector_76869538009648d5b282a4bb21c3d157: { name: "GitHub", key: "github" },
   asdk_app_69a089a326dc8191b32a3f2553f5be2c: { name: "Linear", key: "linear" },
   asdk_app_69431e6d26b88191b4029488aeb42f5b: { name: "ClickUp", key: "clickup" },

@@ -82,7 +82,9 @@ export function codexProbeScript(home: string, waitS: number = CODEX_PROBE_WAIT_
     //  timeout 이 없는 자리(맥)면 그냥 돈다 — 게이트웨이 쪽 상한이 한 겹 더 있다(Claude 확인과 같다).
     `T=""; command -v timeout >/dev/null 2>&1 && T="timeout 60"`,
     `echo '@@codex'`,
-    `OUT=$(${feed} | $T ${clean} codex ${APPS_ON_FLAGS} app-server 2>/dev/null); RC=$?`,
+    //  ⚠ `$(` 와 `(` 사이의 공백을 지우지 않는다 — 붙이면 `$((` 가 돼 dash(우분투의 /bin/sh · 매니지드)가 산술 확장으로 읽고
+    //   «Syntax error: Missing '))'» 로 죽는다. 맥의 sh 는 bash 라 붙여도 돌아서, 맥에서만 도는 시험으로는 안 보인다(격리 리뷰 실측).
+    `OUT=$( ${feed} | $T ${clean} codex ${APPS_ON_FLAGS} app-server 2>/dev/null); RC=$?`,
     `printf '%s\\n' "$OUT" | sed -E -e ${q(SCRUB_KEYS)} -e ${q(SCRUB_EMAIL)}`,
     `echo "@@exit $RC"`,
   ].join("\n");
