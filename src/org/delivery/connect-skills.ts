@@ -204,30 +204,6 @@ export function lockedSkillIds(): string[] {
   return [...LOCKED_IDS];
 }
 
-/**
- * 자리를 잡아 둔 id — 본문은 아직 없고, 뒤 단계가 잠긴 스킬로 낼 이름이다(#5999 — ChatGPT 에 연결한 앱으로 모으는 길의 `liv-connect-chatgpt`).
- *  왜 본문보다 먼저 잡나 — 잠긴 스킬 시딩(seed-content.ts seedLockedSkills)은 넣고 고치기만 하고 목록에 없는 id 의 행을 지우지 않는다.
- *   · 그 스킬을 낸 판에서 이 판으로 되돌리면 시딩된 행이 DB 에 남는다. 이 판의 목록에는 없는 id 라 «조직 스킬» 로 읽혀 모든 구성원에게
- *     배포된다 — 되돌린 판에는 그 스킬이 부르는 표면이 없다.
- *   · 조직이 먼저 그 이름으로 스킬을 만들어 두면, 본문이 나오는 판의 시딩이 그 행을 말없이 덮는다.
- *  그래서 잡아 둔 id 는 ① 조직이 그 이름으로 만들거나 고치지 못하고 ② DB 에 행이 있어도 배포하지 않는다.
- *  잠긴 스킬과 다르다 — 코드 판 본문이 없어 내려보낼 것이 없고(lockedSkillIds 에 넣지 않는다 · 화면에 «잠김» 으로 세우지 않는다),
- *   남은 행을 지우는 것은 막지 않는다(지워도 되살릴 시딩이 없다).
- *  본문을 넣는 판은 여기서 빼고 CONNECT_SKILL_SPECS 에 올린다 — 둘에 함께 있으면 시험이 막는다.
- */
-export const RESERVED_SKILL_IDS: readonly string[] = ["liv-connect-chatgpt"];
-const RESERVED_IDS = new Set(RESERVED_SKILL_IDS);
-
-export function isReservedSkill(id: string | null | undefined): boolean {
-  return !!id && RESERVED_IDS.has(id);
-}
-
-/** 잡아 둔 id 로 스킬을 만들거나 고치려 할 때의 사유. */
-export function reservedSkillMessage(id: string): string {
-  return `'${id}' 는 라이블리가 배포할 외부 앱 연결 스킬의 이름으로 잡아 둔 자리라 조직 스킬로 만들거나 고칠 수 없습니다 `
-    + `— 다른 id 로 만드세요. 이 이름으로 남아 있는 스킬은 배포되지 않으며 지울 수 있습니다.`;
-}
-
 /** 잠긴 스킬을 바꾸려 할 때의 사유 — 거부 메시지·감사에 그대로 쓴다. */
 export function lockedSkillMessage(id: string): string {
   return `'${id}' 는 라이블리가 배포하는 외부 앱 연결 스킬이라 조직에서 고치거나 끄거나 지울 수 없습니다 `
@@ -252,10 +228,9 @@ export function effectiveAssets<T extends AssetLike>(rows: T[]): T[] {
 }
 
 /** materializer 가 받을 목록 — DB 의 잠긴 행은 빼고 코드 판을 **항상** 넣는다(시딩이 실패했거나, 행이 꺼졌거나,
- *  누가 SQL 로 대상 구성원을 좁혀도 연결 스킬은 모든 구성원에게 간다). harness·kind 필터는 DB 쿼리와 같은 뜻으로 건다.
- *  자리를 잡아 둔 id 의 행은 뺀다(넣을 코드 판은 없다 — RESERVED_SKILL_IDS 머리말). */
+ *  누가 SQL 로 대상 구성원을 좁혀도 연결 스킬은 모든 구성원에게 간다). harness·kind 필터는 DB 쿼리와 같은 뜻으로 건다. */
 export function withLockedAssets<T extends { id: string }>(rows: T[], filter: { harness?: string; kind?: string } = {}): Array<T | LockedSkill> {
-  const kept: Array<T | LockedSkill> = rows.filter((r) => !isLockedSkill(r.id) && !isReservedSkill(r.id));
+  const kept: Array<T | LockedSkill> = rows.filter((r) => !isLockedSkill(r.id));
   for (const s of lockedSkillsNow()) {
     if (filter.kind && filter.kind !== s.kind) continue;
     if (filter.harness && filter.harness !== s.harness && s.harness !== "all") continue;

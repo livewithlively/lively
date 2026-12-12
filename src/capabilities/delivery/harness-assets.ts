@@ -23,7 +23,7 @@ import { permits } from "../../auth/permissions.js";
 import { isAdmin } from "../principal.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
-import { effectiveAssets, isLockedSkill, isReservedSkill, lockedSkillIds, lockedSkillMessage, reservedSkillMessage, withLockedAssets } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
+import { effectiveAssets, isLockedSkill, lockedSkillIds, lockedSkillMessage, withLockedAssets } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
 import { audit } from "../../org/store/audit.js";
 import { HARNESS_ASSET_KINDS, HOOK_HARNESSES, HOOK_HARNESSES_MSG, assertPrefKind, parseAssetFrontmatter, parseTargetMembers, restRead, restRuntime, slug, str, wctx } from "./shared.js";
 
@@ -142,8 +142,6 @@ export const harnessAssetsCapabilities: Capability[] = [
       const id = assertAssetId(input.id);
       // #4970 — 외부 앱 연결 스킬은 라이블리가 배포하고 잠근다(코드가 SoT). 본문·켜기/끄기·대상 구성원 어느 것도 조직이 바꾸지 않는다.
       if (isLockedSkill(id)) throw new HttpError(409, lockedSkillMessage(id));
-      // #5999 — 라이블리가 곧 낼 연결 스킬의 이름은 조직 스킬로 만들지 못한다(본문이 나오는 판의 시딩이 그 행을 덮는다).
-      if (isReservedSkill(id)) throw new HttpError(409, reservedSkillMessage(id));
       // 미전송 = 기존 유지(부분수정 안전). 전송했을 때만 검증한다.
       const kind = input.kind === undefined ? undefined : str(input.kind, "kind", 12);
       if (kind !== undefined && !HARNESS_ASSET_KINDS.has(kind)) throw new HttpError(400, `kind 는 ${[...HARNESS_ASSET_KINDS].join("|")} 만 허용됩니다`);
@@ -226,7 +224,6 @@ export const harnessAssetsCapabilities: Capability[] = [
       const newId = assertAssetId(input.new_id);
       // #4970 — 잠긴 연결 스킬 이름으로는 승격할 수 없다(그 이름은 라이블리 배포본 자리다). DB 를 읽기 전에 거절한다.
       if (isLockedSkill(newId)) throw new HttpError(409, lockedSkillMessage(newId));
-      if (isReservedSkill(newId)) throw new HttpError(409, reservedSkillMessage(newId));   // #5999 — 잡아 둔 이름으로도 승격할 수 없다
       const draft = await getOrgHarnessAsset(draftId);
       if (!draft) throw new HttpError(404, "초안을 찾을 수 없습니다");
       if (draft.enabled || !draft.created_by) throw new HttpError(400, "이 자산은 멤버 초안이 아닙니다 — 승격은 비활성(enabled=false)·제출자(created_by) 있는 초안만 대상입니다");
