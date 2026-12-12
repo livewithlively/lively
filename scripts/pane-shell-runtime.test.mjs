@@ -685,6 +685,50 @@ async function PAGE_MAIN() {
     await setup(7, 340, 6); tw.R3 = row(true);
   } catch (e) { R.errTW = String(e && e.stack || e); }
 
+  // ── RK — #6165 보고 있는 세션이 **같은 화면 그대로** 새 id 가 된다(되살리기가 새 박스를 만들었고 세션 화면이 그 자리에서 이어 간다) ──
+  //  사양(행마다 단언): RK0 (배선) 세션 화면이 한 번 붙었다 · 곁칸 폭이 그 세션이 기억한 값이다
+  //   RK1 보고 있지 않은 세션의 이름을 바꾸라 하면 아무 일도 없다(false) · RK2 보는 세션이면 true — 세션 화면을 다시 붙이지 않는다(같은 DOM · destroy 0)
+  //   RK3 주소 · 탭을 맞추라는 알림(onSessionPicked)이 새 id 로 한 번 · RK4 곁칸 폭이 안 튄다(옛 id 의 기억을 새 id 로 옮겼다 · 켠 탭도)
+  //   RK5 다음 주기 갱신(8초 틱) 뒤에도 다시 붙이지 않는다 · RK6 (경계) 옛 id 에 기억이 없으면 새 id 에도 만들지 않는다 · 새 id 에 이미 기억이 있으면 덮지 않는다
+  try {
+    const rk = R.rk = {};
+    const run = async (viewSeed) => {
+      fresh();
+      if (viewSeed) localStorage.setItem(VIEW, JSON.stringify(viewSeed));
+      localStorage.setItem("pn_act_by_sess", JSON.stringify({ "box-a": { side: "files" } }));
+      if (handle) { try { handle.destroy(); } catch (_) { /* 이미 */ } handle = null; }
+      document.getElementById("app")?.remove();
+      const host = document.createElement("div");
+      host.id = "app"; host.style.cssText = "position:fixed;left:0;top:0;width:100vw;height:100vh;display:flex;flex-direction:column;background:var(--bg)";
+      document.body.append(host);
+      const PN = (new Function(SRC + "\n;return PN;"))();
+      const sess = [{ id: "box-a", label: "세션 A", projectId: 7, node: null, live: true, alive: false, owned: true, stateKey: "restorable", stateLabel: "중단됨", lastSeen: Date.now(), raw: {} }];
+      const o = { mounts: [], destroys: [], picked: [] };
+      handle = PN.mountPanes(host, { id: 7, detail: { project: { id: 7, name: "P" } }, data: () => ({ projects: [{ id: 7, name: "P" }], sessions: sess, loadedAt: Date.now() }),
+        sessionId: "box-a", onOpenDrawer: () => {}, onCloseDrawer: () => {},
+        onSessionPicked: (sid) => { o.picked.push(sid); },
+        mountSession: (h, sid) => { const n = document.createElement("div"); n.className = "fake-sess"; n.dataset.sid = sid; h.append(n); o.mounts.push(sid); return { destroy() { o.destroys.push(sid); } }; } });
+      await sleep(350);
+      const sideW = () => $("#app .pn-body").style.getPropertyValue("--pn-side-w");
+      const node0 = $("#app .fake-sess");
+      o.before = { mounts: o.mounts.slice(), sideW: sideW(), hasNode: !!node0 };
+      o.has = typeof handle.rekeySession === "function";
+      o.r1 = o.has ? handle.rekeySession("box-zzz", "box-b") : null;
+      o.afterMiss = { mounts: o.mounts.slice(), picked: o.picked.slice(), views: views() };
+      sess[0] = { ...sess[0], id: "box-b", alive: true, stateKey: "idle", stateLabel: "대기" };   // 셸이 목록의 옛 행을 새 행으로 바꾼 뒤 부른다(main.ts rekeyedInTab)
+      o.r2 = o.has ? handle.rekeySession("box-a", "box-b") : null;
+      await sleep(200);
+      o.after = { mounts: o.mounts.slice(), destroys: o.destroys.slice(), picked: o.picked.slice(), sideW: sideW(), sameNode: $("#app .fake-sess") === node0 && !!node0 && node0.isConnected,
+        views: views(), acts: JSON.parse(localStorage.getItem("pn_act_by_sess") || "{}") };
+      await sleep(8600);                                               // 다음 주기 갱신(8초 틱)
+      o.afterTick = { mounts: o.mounts.slice(), destroys: o.destroys.slice(), sameNode: $("#app .fake-sess") === node0 && !!node0 && node0.isConnected, sideW: sideW() };
+      return o;
+    };
+    rk.mem = await run({ "box-a": { sideW: 512 } });
+    rk.none = await run(null);
+    rk.both = await run({ "box-a": { sideW: 512 }, "box-b": { sideW: 444 } });
+  } catch (e) { R.errRK = String(e && e.stack || e); }
+
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -840,6 +884,27 @@ const live = off2.find((t) => t.k === "editor"), fixed = off2.find((t) => t.k ==
 check(!!live && !!fixed && live.text !== fixed.text, "TW4 이름만 남은 두 탭(끝만 다른 이름)의 글자가 서로 다르다 — 확장자를 빼고 끝을 남긴다", live && fixed && [live.text, fixed.text]);
 const T3 = tw.R3, in3 = T3 ? T3.tabs.filter((t) => t.inRow) : [];
 check(!!T3 && T3.side === 340 && in3.length >= 2 && in3.some((t) => t.on), "TW3 신고 그 자리(곁칸 340 · 자료 + 파일 일곱) — 줄 안에 온전히 보이는 탭이 둘 이상이고 켜진 탭이 그중(종전 하나)", T3 && { side: T3.side, inRow: in3.map((t) => [t.k, t.w]), all: T3.tabs.map((t) => [t.k, t.w]) });
+{
+  //  RK — #6165 세션 이름표 바꾸기(rekeySession)
+  const Js = (v) => JSON.stringify(v);
+  const rk = R.rk || {}, m = rk.mem || {}, n = rk.none || {}, b = rk.both || {};
+  check(!R.errRK, "RK 장면이 던지지 않았다", R.errRK);
+  check(Js((m.before || {}).mounts) === Js(["box-a"]) && (m.before || {}).hasNode && (m.before || {}).sideW === "512px",
+    "RK0 (배선) 세션 화면이 한 번 붙었고 곁칸 폭은 그 세션이 기억한 값(512)이다", m.before);
+  check(m.r1 === false && Js((m.afterMiss || {}).mounts) === Js(["box-a"]) && ((m.afterMiss || {}).picked || []).length === 0 && !((m.afterMiss || {}).views || {})["box-b"],
+    "RK1 보고 있지 않은 세션의 이름을 바꾸라 하면 아무 일도 없다(false · 알림 없음 · 기억 안 건드림)", { r1: m.r1, afterMiss: m.afterMiss });
+  check(m.r2 === true && Js((m.after || {}).mounts) === Js(["box-a"]) && ((m.after || {}).destroys || []).length === 0 && (m.after || {}).sameNode === true,
+    "RK2 ★ 보는 세션이면 이름만 바꾼다 — 세션 화면을 다시 붙이지 않는다(붙이기 1번 그대로 · 걷기 0 · 같은 DOM)", { r2: m.r2, after: m.after });
+  check(Js((m.after || {}).picked) === Js(["box-b"]), "RK3 주소 · 탭을 맞추라는 알림이 새 id 로 한 번 간다", (m.after || {}).picked);
+  check((m.after || {}).sideW === "512px" && (((m.after || {}).views || {})["box-b"] || {}).sideW === 512 && (((m.after || {}).acts || {})["box-b"] || {}).side === "files",
+    "RK4 ★ 곁칸 폭이 안 튄다 — 옛 id 가 기억한 보기(폭 · 켠 탭)를 새 id 가 잇는다", { sideW: (m.after || {}).sideW, views: (m.after || {}).views, acts: (m.after || {}).acts });
+  check(Js((m.afterTick || {}).mounts) === Js(["box-a"]) && ((m.afterTick || {}).destroys || []).length === 0 && (m.afterTick || {}).sameNode === true && (m.afterTick || {}).sideW === "512px",
+    "RK5 ★ 다음 주기 갱신 뒤에도 세션 화면을 다시 붙이지 않는다", m.afterTick);
+  check(n.r2 === true && !((n.after || {}).views || {})["box-b"] && (n.after || {}).sideW === (n.before || {}).sideW && (n.after || {}).sameNode === true,
+    "RK6 (경계) 옛 id 에 보기 기억이 없으면 새 id 에도 만들지 않는다 · 폭은 그대로", { r2: n.r2, before: n.before, after: n.after });
+  check(b.r2 === true && (((b.after || {}).views || {})["box-b"] || {}).sideW === 444,
+    "RK6b (경계) 새 id 에 이미 기억이 있으면 덮지 않는다", { r2: b.r2, views: (b.after || {}).views });
+}
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음(마운트 · 그리기)", R.pageErrors);
 
 console.log(fail ? `\n${fail}건 실패 · ${pass}건 통과` : `\n${pass}건 통과`);
