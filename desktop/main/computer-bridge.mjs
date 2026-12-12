@@ -306,7 +306,10 @@ export function setupResultOf(rows) {
 export async function repairSetupKit(rows, hasFile, repair) {
   const hasRow = (id) => (rows || []).some((r) => r.id === id);
   const required = [
-    ...(hasRow("workroot") ? [{ file: "hooks/record-scope.mjs", label: "기록 범위" }] : []),
+    ...(hasRow("workroot") ? [
+      { file: "hooks/record-scope.mjs", label: "기록 범위" },
+      { file: "hooks/stdio-launch.mjs", label: "기록 범위 보조 파일" },
+    ] : []),
     ...(hasRow("node") ? [{ file: "lib/cmd-node.mjs", label: "노드" }] : []),
   ];
   const missing = () => required.filter((f) => !hasFile(f.file)).map((f) => f.label);
