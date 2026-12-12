@@ -66,6 +66,7 @@ import type { TlOut } from '../timeline.js';
 import { isAbs, pathOpenPlans, pickTailHit, slash, type PathOpenPlan } from '../lib/path-open.js';
 import { PANE_LINK_EVENT, ourLinkPlan, type UiPaneLink } from '../lib/ui-link.js';   // #5583 대화창의 자료 링크(#/f · #/k/)를 곁칸에서
 import { type Sess, type V2Data } from './views.js';
+import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션의 어느 이름(박스 id · 대화 uuid · 옛 박스 id)으로 열려도 그 세션
 import { doorProjectName } from '../lib/door-name.js';   // #2579 — 문패 이름은 셸 목록이 정본(판이 든 사본은 안 늙는다)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { openProjectSharePopover, projAccessTag, setAccessConfig } from '../projects/access-ui.js';   // #5598 문패의 «누가 보나» 꼬리표 · 프로젝트 [공유] 창
@@ -457,7 +458,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   //   **탭을 닫았다 열기 전까지 옛 이름을 들고 있었다**(8초 틱은 옛 값으로 다시 그릴 뿐이다).
   const looseCopy = () => {
     const sid = curSession();
-    const row = sid ? opts.data().sessions.find((s) => s.id === sid || s.altIds?.includes(sid)) : null;
+    const row = sid ? findSessIn(opts.data().sessions, sid) : null;   // #6123 — 대화 uuid 로 열린 창도 그 세션(lib/sess-find)
     return unassignedSessionCopy(sessionLivelyMode(row?.raw));
   };
   const pj = (): any => {
@@ -475,12 +476,13 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const trailHost = el('div', { class: 'pn-tlhost' });
   let trailSid: string | null = null;
   let trailW: TimelineHandle | null = null;
+  let trailCut = false;   // #6123 — 지금 발자취가 뒤쪽만 담았나(얇은 판 상한)
 
   // ── 산출물 열기(#1819 안 A) ─────────────────────────────────────────────────
   //  타임라인은 '무엇이 나왔나'만 안다. **어디로 여는지는 여기가 안다** — 세션 폴더·프로젝트 자료·곁칸을 아는 건 셸이다.
   //  ⚠ 도구가 준 경로는 절대·상대가 섞여 온다. 세션 폴더(row.dir) 기준으로 상대화해야 파일 API 가 연다.
   //  ⚠ any 로 두지 않는다 — 종전의 `row.dir`(목록 행에 없는 필드)이 any 라서 조용히 '' 로 컴파일됐다. Sess 면 없는 필드는 빌드가 막는다.
-  const sessRow = (sid: string): Sess | null => opts.data().sessions.find((x) => x.id === sid) ?? null;
+  const sessRow = (sid: string): Sess | null => findSessIn(opts.data().sessions, sid) ?? null;   // #6123 — 세션의 어느 이름으로든
   /** 세션 폴더 기준 상대경로. 그 밖(다른 폴더의 절대경로)이면 null — 열 수 없는 것에 버튼을 달지 않기 위해서다. */
   /** 경로 구분자 무관 정규화 — 노드가 윈도우면 `C:\Users\…\project\3966` 처럼 온다(src/terminal/node-upload-coord.ts 와 같은 규칙). */
   //  (slash · isAbs 는 lib/path-open 의 것 — 터미널 경로 열기와 한 벌이다.)
@@ -559,7 +561,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     if (trailSid === sid && trailW) return trailW;
     trailSid = sid; trailW = null;
     trailHost.replaceChildren();
-    const nm = opts.data().sessions.find((x) => x.id === sid);
+    const nm = findSessIn(opts.data().sessions, sid);   // #6123
     const w = createTimeline(trailHost, {
       onOpen: (o) => openOut(sid, o),
       thumb: (o) => thumbOf(sid, o),
@@ -572,10 +574,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     // ★ 세션 **전체**를 얇은 판으로 한 번에 붓는다(#1819 원준 2026-08-21).
     //  종전엔 재료가 대화창이 읽은 창(꼬리 1.5MB)뿐이라, 20MB 세션에서 질문 15개 중 14개가 창 밖이었다 —
     //  화면엔 2줄만 떴고 그게 "누락이 엄청 많다"의 실체다. 얇은 판은 같은 내용의 2.24% 라 통째로 받아도 가볍다.
-    const row = opts.data().sessions.find((x) => x.id === sid) as any;
-    void loadThinTrail(w, { id: sid, node: (row && row.node) || null, logId: (row && row.raw && row.raw.claudeSessionId) || null })
+    //  #6123 — 대화 uuid 주소로 연 창이면 정확한 id 로는 행을 못 찾아, 노드 세션인데도 박스 경로로 **뒤쪽만** 읽었다(콘솔의 «처음 시킨 것:
+    //   승인» · 상민님 2026-12-12 신고). 세션의 어느 이름으로든 찾고, 주소는 그 세션의 정본 id 로 묻는다.
+    const row = findSessIn(opts.data().sessions, sid) as any;
+    trailCut = false;
+    void loadThinTrail(w, { id: (row && row.id) || sid, node: (row && row.node) || null, logId: (row && row.raw && row.raw.claudeSessionId) || null })
       .then((r) => {
         if (dead || trailW !== w) return;
+        trailCut = !!(r.ok && r.from > 0);
         // 얇은 판마저 상한을 넘긴 초대형 세션 — 앞이 잘렸다는 사실만 조용히 밝힌다.
         if (r.ok && r.from > 0) w.setNote('이 세션이 아주 커서 뒤쪽만 불러왔어요. 앞부분은 가운데 대화에서 보실 수 있습니다.');
       });
@@ -628,6 +634,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     onSession: (fn) => { sessSubs.add(fn); return () => { sessSubs.delete(fn); }; },
     trailHost: () => trailHost,
     trailItems: () => (trailW ? trailW.items() : []),   // #4876 콘솔 — 발자취 재료를 읽기만(그릇은 타임라인 칸의 것)
+    trailHeadCut: () => !!trailW && trailCut,            // #6123 — 콘솔의 «처음 시킨 것» 이 뒤쪽만 담은 발자취를 믿지 않게
     // 세션에 딸린 값(웹 주소·편집 중인 파일)의 저장 열쇠. 세션이 없을 때만 프로젝트로 떨어진다(새 세션 자리).
     memKey: () => curSession() || 'p' + id,
     // 부품끼리의 신호가 도는 **울타리**. 아래 wrap 은 이 객체보다 나중에 만들어지지만, 부르는 것은 늘

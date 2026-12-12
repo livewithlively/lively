@@ -41,6 +41,7 @@ export const HOOK_SCRIPTS = [
   "stop-hold.mjs",             // stop-writeback-gate · run-custom 이 import 하는 모듈(#5964 턴 끝을 막으면 «이어 간다» 보고)
   "record-scope.mjs",          // 기록 범위 판정(#5016) — 훅들과 MCP 프록시(../hooks/ 로 찾아온다)·CLI 가 함께 쓰는 단 한 곳
   "stdio-launch.mjs",          // self-update 가 import 하는 모듈 — Windows 에서 MCP 를 심 대신 node 직결로 등록하는 규칙
+  "nested-run.mjs",            // #6123 — 사람 세션 안의 비대화 실행 판정 — work-flag · run-custom 과 MCP 프록시(../hooks/ 로 찾아온다)가 쓴다
   "opencode-plugin.js",
   "antigravity-adapter.mjs",
   "grok-adapter.mjs",

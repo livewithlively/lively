@@ -15,6 +15,20 @@ export function consolePhase(i: { sid: string | null | undefined; prompts: numbe
   return 'start';
 }
 
+/**
+ * «처음 시킨 것» 에 보일 글 (#6123 — 상민님 2026-12-12 신고: 8MB 대화의 콘솔이 «처음 시킨 것: 승인» 이었다. 실제 첫 지시는
+ *  «모든 태스크 진행하자»). 발자취는 얇은 판이 상한을 넘으면 **뒤쪽만** 담는다(loadThinTrail 의 from>0). 그때 그 안의 첫 말은
+ *  «처음» 이 아니다 — 대화 기록의 제목(중앙 기록 title = 첫 지시 앞부분, 행의 logTitle)이 있으면 그것을 쓴다.
+ *  앞이 잘리지 않았으면 발자취의 첫 말이 정본이다(되살리기로 이어진 옛 대화의 첫 말까지 담는다). 앞이 잘렸는데 제목이 없으면 null
+ *  (모르는 «처음» 을 보이지 않는다). 둘 다 없어도 null.
+ */
+export function firstAskText(asks: ReadonlyArray<{ text: string }>, o: { headCut: boolean; logTitle?: string | null }): string | null {
+  const title = String(o.logTitle || '').trim();
+  if (o.headCut) return title || null;   // 앞이 잘렸는데 제목도 없으면 «처음» 을 모른다 — 틀린 첫 말을 보이지 않는다(격리 리뷰)
+  const first = asks.length ? String(asks[0].text || '').trim() : '';
+  return first || title || null;
+}
+
 /** 발자취 항목 가운데 «답이 있었다» 의 증거 — 사람 말(say)·메타가 아닌 것이 하나라도 있으면 세션이 무언가 했다. */
 export function hasReplyIn(items: ReadonlyArray<{ kind: string }>): boolean {
   return items.some((it) => it.kind !== 'say' && it.kind !== 'meta');

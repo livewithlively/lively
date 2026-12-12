@@ -35,7 +35,7 @@ import { parseJournalRange } from "../v6/session-journal.js";
 import { parseConvSort, parseSessionIds, SESSION_ID_RE } from "../v6/conv-search.js";
 import { logSearch, searchLogSummary } from "../v6/search-log-store.js";   // #4530 검색 품질 — 무엇을 쳤고 무엇을 열었나
 import { isAdmin } from "../capabilities/principal.js";
-import { modeFromHeaders, sessionFromHeaders, captureMode, type SessionMode } from "../org/auth/agent-identity.js";   // #5048 — 읽기전용·인코그니토 대화는 받지 않는다
+import { modeFromHeaders, sessionFromHeaders, captureMode, SESSION_ID_RE as BOX_ID_RE, type SessionMode } from "../org/auth/agent-identity.js";   // #5048 — 읽기전용·인코그니토 대화는 받지 않는다
 export { captureMode };
 
 /** 실행 바인딩이 있으면 detach(null)까지 그 값이 권위다. legacy query는 실행 행 자체가 없을 때만 쓴다. */
@@ -56,7 +56,7 @@ import { getNode } from "../node/store.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { launchSession } from "../terminal/session-launch.js";   // #6089 — 기록만 남은 대화를 원래 컴퓨터(노드)에서 잇는다
 import { createKeyedSerializer } from "../terminal/restore-adopt.js";
-import { archivedResumeStart, archivedResumeDecide, askable, pickProbeTargets, RESUMABLE_ON_NODE, type NodeFacts, type ProbeAnswer, type Refusal } from "./archived-resume.js";
+import { archivedResumeStart, archivedResumeDecide, askable, openLiveReply, pickProbeTargets, RESUMABLE_ON_NODE, type NodeFacts, type ProbeAnswer, type Refusal } from "./archived-resume.js";
 import path from "node:path";
 import { getSessionState, sessionStateByClaudeUuid, updateSessionStateMeta, setClaudeSessionId, setNodeSessionMap } from "./session-state.js";
 import { transcriptRange } from "./transcript-range.js";   // #1719 — 창 읽기(대화창)
@@ -189,7 +189,9 @@ async function probeResumeNode(f: ResumeNode, requester: string, q: { harness: s
     const probe: ProbeAnswer = {
       present: typeof a?.present === "boolean" ? a.present : null,
       running: a?.running && Number(a.running.pid) > 0
-        ? { pid: Number(a.running.pid), ...(typeof a.running.name === "string" && a.running.name ? { name: a.running.name.slice(0, 40) } : {}) } : null,
+        ? { pid: Number(a.running.pid), ...(typeof a.running.name === "string" && a.running.name ? { name: a.running.name.slice(0, 40) } : {}),
+            //  #6123 — 그 프로세스가 도는 라이블리 세션 id(새 번들만 싣는다). 꼴이 아니면 버린다 — 화면이 그 주소로 옮겨 가므로.
+            ...(typeof a.running.box === "string" && BOX_ID_RE.test(a.running.box) ? { box: a.running.box } : {}) } : null,
       runningUnknown: a?.runningUnknown === true,
       //  #6101 — 새 번들은 cwd 칸을 늘 싣는다(null 이어도). 없으면 이전 판(#6089)의 답이다.
       legacy: !!a && typeof a === "object" && !("cwd" in a),
@@ -783,6 +785,13 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       const facts = await Promise.all(base.map((f) => (targets.has(f.id) ? probeResumeNode(f, requester, q) : f)));
       const plan = archivedResumeDecide({ scope: start.scope, harness, convId: sessionId, cwd, canNewSession, nodes: facts });
       if (plan.kind === "refuse") throw refusalError(plan);
+      //  #6123 — 그 대화는 이미 그 컴퓨터의 라이블리 세션 안에서 돈다 → 새로 띄우지 않고 **그 세션을 연다**. 그 세션이 이 사람의 것일 때만이다 —
+      //   아니면(남의 세션 · 행 없음) 종전의 «열려 있어요» 거절을 던진다. 화면은 mode=open 이면 그 세션으로 옮겨 간다(session-chat · sessions.ts).
+      if (plan.kind === "open") {
+        const decided = openLiveReply(plan, await getSessionState(plan.sessionId).catch(() => undefined), requester, proj?.id ?? null);
+        if (!decided.ok) throw refusalError(decided.refusal);
+        return decided.body;
+      }
       const at = facts.find((f) => f.id === plan.nodeId);
       const prev = await getSessionState(sessionId).catch(() => undefined);
       let session: Awaited<ReturnType<typeof launchSession>>;

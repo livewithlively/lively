@@ -17,13 +17,19 @@ export interface ForeignCaller {
   note: string;
 }
 
+const NESTED_NOTE = "이 요청은 이 세션 안에서 띄운 비대화 실행(예: `claude -p` · `codex exec`)에서 왔습니다. 바깥 세션의 이름·태스크·프로젝트는 "
+  + "그 세션의 AI 만 바꿉니다 — 이 호출은 적용하지 않았습니다(다시 부르지 마세요).";
+
 type LoadState = (id: string) => Promise<{ harness?: string | null } | null | undefined>;
 
 /** 이 호출이 «대상 세션 안에서 띄운 다른 하네스» 에서 왔으면 그 사실을, 아니면 null. 세션 행을 못 읽으면 null(종전대로). */
 export async function foreignSessionCaller(sid: string, ctx: CapabilityCtx | undefined, load: LoadState = getSessionState): Promise<ForeignCaller | null> {
   const agent = String(ctx?.agent ?? "").trim();
   const self = String(ctx?.session ?? "").trim();
-  if (!agent || !self || self !== sid) return null;
+  if (!self || self !== sid) return null;
+  //  #6123 — 안쪽 실행이라고 스스로 밝힌 호출(x-lively-nested — 같은 하네스의 중첩, 예: Claude 세션 안의 `claude -p`)은 하네스를 비교할 것도 없다.
+  if (ctx?.nested) return { note: NESTED_NOTE };
+  if (!agent) return null;
   const st = await load(sid).catch(() => undefined);
   if (!st || !isForeignHarness(st.harness, agent)) return null;
   return { note: foreignCallerNote(st.harness, agent) };

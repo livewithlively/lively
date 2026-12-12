@@ -120,7 +120,15 @@ export function textOfMessage(j: unknown): string {
   return content.map((b) => (b && typeof b === "object" && (b as { type?: unknown }).type === "text" ? String((b as { text?: unknown }).text ?? "") : "")).join("");
 }
 
-export interface SingleShotInput { model: string; prompt: string; system: string | null; maxTokens: number; /** 자격 meta.workspace_id — forwardHeaders 참조 */ workspaceId?: string | null; messages?: Array<{ role: "user" | "assistant"; content: string }> }
+export interface SingleShotInput {
+  model: string; prompt: string; system: string | null; maxTokens: number;
+  /** 자격 meta.workspace_id — forwardHeaders 참조 */ workspaceId?: string | null;
+  messages?: Array<{ role: "user" | "assistant"; content: string }>;
+  /** 답의 모양(JSON Schema) — 주면 `output_config.format` 으로 싣는다(구조화 출력 · 객체마다 additionalProperties:false 와 required 가 있어야 한다). 안 주면 본문에 안 실린다. */
+  outputSchema?: Record<string, unknown>;
+  /** 추론 강도(`output_config.effort` — low · medium · high · xhigh · max). 안 주면 본문에 안 실려 모델 기본값을 따른다. */
+  effort?: string;
+}
 export interface SingleShotOutput { ok: boolean; status: number; text: string; usage: Usage; model: string | null; stopReason: string | null; error: string | null }
 
 /**
@@ -133,6 +141,11 @@ export async function singleShot(apiKey: string, i: SingleShotInput, signal: Abo
     messages: i.messages ?? [{ role: "user", content: i.prompt }],
   };
   if (i.system) body.system = i.system;
+  //  구조화 출력 · 추론 강도(#6126) — 둘 다 output_config 아래다. 하나도 안 주면 칸 자체를 싣지 않는다(종전 호출부의 본문 그대로).
+  const oc: Record<string, unknown> = {};
+  if (i.outputSchema) oc.format = { type: "json_schema", schema: i.outputSchema };
+  if (i.effort) oc.effort = i.effort;
+  if (Object.keys(oc).length) body.output_config = oc;
   const r = await forwardToAnthropic({ path: "/v1/messages", headers: forwardHeaders({}, apiKey, i.workspaceId ?? null), body: JSON.stringify(body), stream: false, signal }, f);
   const u = await r.usage;
   let j: Record<string, unknown> = {};

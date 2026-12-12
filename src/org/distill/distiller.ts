@@ -263,7 +263,8 @@ export const threadIdSql = (alias = "s"): string => {
 
 // ⚠ body_md 를 포함한다 — 배치 프롬프트에 본문을 동봉하기 위해서다(buildSourceDigest). 빼면 에이전트가
 //  서버가 이미 쥔 것을 source_get 으로 다시 조회하고, 실측에선 인자를 틀려 19건 전부 실패 후 재시도했다.
-const INBOX_SEL = `s.id, s.name, s.kind, s.title, s.provenance, s.external_system, s.external_url,
+//  export — 가벼운 증류 시험(#6126)이 자료 id 로 같은 칸을 읽는다(머리줄 · 본문 조립이 이 칸들을 쓴다).
+export const INBOX_SEL = `s.id, s.name, s.kind, s.title, s.provenance, s.external_system, s.external_url,
   s.occurred_at, s.updated_at, s.fields, s.parent_external_id, s.body_md, s.visibility`;
 
 /** 자료 한 건의 «볼 수 있는 사람» 묶음 열쇠 — 열린 자료는 모두 한 묶음, 잠긴 자료는 대상이 같으면 한 묶음. */
@@ -1132,7 +1133,8 @@ function issueMeta(r: Record<string, unknown>, f: Record<string, unknown>): stri
   ];
 }
 
-function digestLine(r: Record<string, unknown>, lockEnforced = true): { head: string; body: string; truncated: boolean } {
+//  export — 가벼운 증류(#6126 lean/prompt.ts)가 같은 머리줄을 쓴다(머리줄의 꼬리표가 판정 재료라 두 실행 방식이 갈리면 안 된다).
+export function digestLine(r: Record<string, unknown>, lockEnforced = true): { head: string; body: string; truncated: boolean } {
   const f = (r.fields ?? {}) as Record<string, unknown>;
   const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
   const when = s(r.occurred_at ?? r.updated_at).slice(0, 19).replace("T", " ");
@@ -1340,6 +1342,11 @@ export function distillerSectionDefault(id: PromptSectionId, d: DistillerRow, o:
   }
 }
 
+/** 그 조각이 실제로 나갈 글 — 레인이 덮어썼으면 그 값, 아니면 기본값. 가벼운 증류(#6126)가 헤드리스 판과 같은 기준 · 형식 · 스레드 조각을 쓴다. */
+export function distillerSection(d: DistillerRow, id: PromptSectionId, o: SectionOpts): string {
+  return sectionOverride(d, id) ?? distillerSectionDefault(id, d, o);
+}
+
 // 불변 조각 — 사람이 지울 수 없다.
 function guardsBlock(name: string): string {
   return [
@@ -1365,7 +1372,8 @@ export function distillerSectionViews(d: DistillerRow, o: SectionOpts): PromptSe
 }
 
 // 증류 산출은 지식 저장이다 — 지식을 형식 적용 표면에서 뺀 조직엔 블록을 붙이지 않는다(그 저장은 판정하지 않는다).
-function orgWritingBlock(fmt: WritingFormat): string {
+//  export — 가벼운 증류(#6126)의 두 단계가 같은 블록을 쓴다.
+export function orgWritingBlock(fmt: WritingFormat): string {
   const w = buildWritingGuideBlock(fmt, "knowledge");
   if (!w) return "";
   const head = ["[조직 서술 형식 — 레인 형식보다 우선]"];

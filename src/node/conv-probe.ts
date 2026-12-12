@@ -40,8 +40,10 @@ export interface ConvProbeReply {
   ok: true;
   /** 대화 파일이 그 사람의 하네스 자리에 있나 — null = 이 하네스는 규약을 몰라 못 본다(«있다» 로 읽지 않는다) */
   present: boolean | null;
-  /** 지금 이 대화를 쥐고 도는 하네스 프로세스 — 없으면 null(name 은 #6101 — 파일을 쥔 프로세스의 명령 이름) */
-  running: { pid: number; name?: string } | null;
+  /** 지금 이 대화를 쥐고 도는 하네스 프로세스 — 없으면 null(name 은 #6101 — 파일을 쥔 프로세스의 명령 이름)
+   *  box 는 #6123 — 그 프로세스가 도는 라이블리 세션(박스) id(그 프로세스 env 의 LIVELY_SESSION_ID). 게이트웨이가 «열려 있어요» 로 막는 대신
+   *  그 세션을 열게 한다. 라이블리 밖(사람이 터미널에서 직접 연 것)이거나 env 를 못 읽으면 없다. */
+  running: { pid: number; name?: string; box?: string } | null;
   /** #6101 — «열려 있나» 를 재지 못했다(Windows · lsof 도 /proc 도 없음). running 이 null 이어도 «안 열려 있다» 가 아니다 */
   runningUnknown?: boolean;
   /** 그 폴더의 세션 좌표 — 이 PC 가 세션을 열 수 있는 루트 밖이면 null */
@@ -138,6 +140,35 @@ export async function runningClaude(
 }
 
 export interface Holder { pid: number; name: string }
+
+/** 라이블리 세션(박스) id 꼴 — org/auth/agent-identity SESSION_ID_RE 와 같다(노드 번들은 게이트웨이 코드를 끌어오지 않는다). */
+const BOX_ID_RE = /^box-[a-z0-9-]+-[a-f0-9]{8}$/;
+
+/**
+ * #6123 — 프로세스 env 원문(리눅스 /proc/<pid>/environ 의 NUL 구분 · 맥 `ps -E -ww` 의 공백 구분)에서 LIVELY_SESSION_ID 를 꺼낸다.
+ *  라이블리가 띄운 세션의 하네스는 런처가 그 값을 env 로 준다(그 안에서 띄운 프로세스도 물려받는다). 꼴이 아니면 null.
+ */
+export function boxFromEnvText(text: string | null | undefined): string | null {
+  const m = /(?:^|[\s\0])LIVELY_SESSION_ID=([^\s\0]+)/.exec(String(text || ""));
+  return m && BOX_ID_RE.test(m[1]) ? m[1] : null;
+}
+
+/** 그 프로세스의 env 원문 — 같은 사용자 프로세스만 읽힌다(그 대화를 쥔 하네스도 같은 사용자다). 윈도우 · 못 읽으면 null. */
+function procEnvText(pid: number): Promise<string | null> {
+  if (process.platform === "linux") return fsp.readFile(`/proc/${pid}/environ`, "utf8").catch(() => null);
+  if (process.platform !== "darwin") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile("ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => {
+      resolve(err ? null : String(out || ""));
+    });
+  });
+}
+
+/** #6123 — 그 프로세스가 도는 라이블리 세션 id(프로세스 env 의 LIVELY_SESSION_ID). 라이블리 밖이거나 못 읽으면 null. */
+export async function boxOfPid(pid: number, read: (pid: number) => Promise<string | null> = procEnvText): Promise<string | null> {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
+  return boxFromEnvText(await read(pid).catch(() => null));
+}
 
 /** 파일을 열어 둔다고 «그 대화가 열려 있다» 는 아닌 프로세스 — 색인·백업(맥 Spotlight 가 대화 파일을 잠깐 연다). 격리 리뷰 지적. */
 const NOT_A_HARNESS = /^(mds|mds_stores|mdworker|mdworker_shared|backupd|fseventsd|mdsync|corespotlightd)$/;
@@ -311,6 +342,8 @@ export interface ProbeFacts {
   holder?: (file: string) => Promise<Holder | number | null | undefined>;
   /** Cursor 실행 파일 판정 — 기본 cursorBinReady */
   cursorReady?: () => Promise<{ ready: boolean | null; note: string | null }>;
+  /** #6123 — 그 프로세스가 도는 라이블리 세션 id — 기본 boxOfPid(프로세스 env). 시험은 주입한다 */
+  boxOf?: (pid: number) => Promise<string | null>;
 }
 
 /** 잰다(순수에 가깝다 — 파일 시스템 말고는 주입으로 받는다). 입력이 틀리면 던진다(게이트웨이가 보낸 봉투가 깨졌다). */
@@ -320,7 +353,7 @@ export async function probeConversationAt(f: ProbeFacts): Promise<ConvProbeReply
   if (!f.cwd && f.harness === "claude") throw new Error("대화 확인: 작업 폴더는 절대 경로여야 합니다");   // Claude 의 대화 파일 자리는 폴더로 정해진다
   let cwd = f.cwd ? path.resolve(f.cwd) : "";
   let present: boolean | null = null;
-  let running: { pid: number; name?: string } | null = null;
+  let running: { pid: number; name?: string; box?: string } | null = null;
   let runningUnknown = false;
   let harnessReady: boolean | null = null;
   let harnessNote: string | null = null;
@@ -350,6 +383,12 @@ export async function probeConversationAt(f: ProbeFacts): Promise<ConvProbeReply
       const r = await (f.cursorReady ?? (() => cursorBinReady()))().catch(() => ({ ready: null, note: null }));
       harnessReady = r.ready; harnessNote = r.note;
     }
+  }
+  //  #6123 — 쥔 프로세스가 라이블리 세션 안에서 돌면 그 세션 id 를 함께 돌려준다(상민님 2026-12-12 신고: 이어받기가 «이 대화는 지금 열려
+  //   있어요(프로세스 71183)» 로만 막혔는데, 그 «창» 은 사이드바에 다른 이름으로 서 있던 그 사람의 웹 터미널 세션이었다).
+  if (running) {
+    const box = await (f.boxOf ?? boxOfPid)(running.pid).catch(() => null);
+    if (box) running = { ...running, box };
   }
   const dirExists = cwd ? await fsp.stat(cwd).then((s) => s.isDirectory()).catch(() => false) : false;
   const coord = cwd ? await f.coordOf(cwd).catch(() => null) : null;
