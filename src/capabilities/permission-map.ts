@@ -138,6 +138,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   db: [],
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
+    //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
+    "org_distill_trial_start", "org_distill_trial_get",
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)

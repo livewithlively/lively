@@ -1398,6 +1398,27 @@
   "input_hash": "7d3b26cb0b2c2ce3"
  },
  {
+  "name": "org_distill_trial_start",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/distillers/trial"
+  ],
+  "input_hash": "da9bb38c31782819"
+ },
+ {
+  "name": "org_distill_trial_get",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/distillers/trial/:id",
+   "GET /api/ui/org/distillers/trial"
+  ],
+  "input_hash": "cdfb5458eb95f5f6"
+ },
+ {
   "name": "org_distiller_category_list",
   "scope": "memory",
   "mcp": false,
