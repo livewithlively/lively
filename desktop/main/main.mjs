@@ -39,7 +39,7 @@ import { gatewayAdvice } from "./gateway-input.mjs";
 import { appReady, signedInOf, windowSyncPlan, SIGNIN_WINDOW, nodeStateOf, webUiUrl, webOrigin, shownUrl, openTargetFor, workspaceDriftFrom, startupWindow, startedHiddenFrom, AUTOLAUNCH_ARGS, isTokenRejection, tokenWatchFilter, webBootPayload, APP_WINDOW_DEFAULT, APP_WINDOW_MIN, frameOptions, framelessOn, titlebarOverlayPatch, nextAfterSetup, createHashNav } from "./web-shell.mjs";
 import {
   computerStateOf, harnessWiredFrom, parseSetupTools, parseAutolaunch, setupTargetOf, setupRows, setupConfirmSpec, autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine, kitUpdateConfirmSpec, nodeStartConfirmSpec,
-  cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, doctorReport, kitUpdateReport, updateCheckStatus,
+  cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
 import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
@@ -2305,11 +2305,26 @@ async function applySetup({ tools, target, rows: rows0, still }) {
     const ir = multi
       ? await start("install-multi", { harnesses: tools }, { internal: true, onStep })
       : await start("install", { harness: tools[0] });
+    // 부트스트랩은 lively.mjs 하나만 놓는다. 전체 키트 설치가 중간에 실패하면 뒤의
+    // work-root-add/node-start 가 각각 다른 모듈 누락 오류를 내므로, 그 전에 한 번 복구한다.
+    let repairError = "";
+    const missingKit = await repairSetupKit(rows,
+      (file) => existsSync(join(LIVELY_DIR, file)),
+      async (missing) => {
+        webProgress(progressOfRow({ id: "kit-repair", label: `라이블리 키트 파일 복구 · ${missing.join(", ")}`, status: "run" }));
+        const ur = await start("update", {}, { internal: true });
+        if (!ur?.ok) repairError = ur?.error || "키트 업데이트에 실패했습니다.";
+      });
     const after = detectNow();
     for (const r of [...rows]) {
       if (!r.id.startsWith("install:") || r.status === "fail") continue;
       if (!after.includes(r.harness)) markRow(r.id, "fail", { reason: r.reason || "설치를 마쳤지만 실행 파일을 찾지 못했습니다." });
       else markRow(r.id, "done");
+    }
+    if (missingKit.length) {
+      markRow("connect", "fail", { reason: [ir.error, repairError, `라이블리 키트 파일이 빠졌습니다: ${missingKit.join(", ")}.`].filter(Boolean).join(" ") });
+      for (const id of ["workroot", "node"]) if (hasRow(id)) markRow(id, "skip");
+      return finish();
     }
     if (ir.ok) markRow("connect", "done");
     else markRow("connect", "fail", { reason: ir.error || "AI 도구를 연결하지 못했습니다." });
