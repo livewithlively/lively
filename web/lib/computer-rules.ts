@@ -137,11 +137,22 @@ export function computerHead(s: ComputerState, hereOrigin: string): ComputerHead
 }
 
 /**
+ * 이 도구가 «연결됨» 인가 — 이 PC 에 있고(detected) **그리고** 라이블리가 이어 뒀다(installed = `lively status` 의 wired).
+ *  ★ #6173 배선만으로는 연결이 아니다. wired 는 «그 도구의 설정 파일에 라이블리 훅이 있다» 일 뿐이라, 도구가 없어도 참일 수 있다 —
+ *   구 CLI 가 AI 가 하나도 없는 새 PC 의 키트 복구(`lively update`)에서 Claude Code 없이 ~/.claude 훅을 박았고, Codex 만 연결한 사람이
+ *   «Claude Code 연결됨» 을 봤다(윈도우 실측 2026-12-13). 그 판의 배선은 다음 update 마다 되살아나므로 화면이 «있다» 를 함께 본다.
+ */
+export function isLinked(t: ComputerTool): boolean {
+  return t.installed && t.detected;
+}
+
+/**
  * 설정을 시작할 때 미리 골라 둘 AI 도구 — **이 컴퓨터에 있는 것**. 이미 연결된 것도 고른 채로 둔다
- *  (빼고 시작하면 그 도구의 연결이 빠진 줄 안다). 하나도 못 찾았으면 아무것도 고르지 않는다(사람이 고른다).
+ *  (빼고 시작하면 그 도구의 연결이 빠진 줄 안다 — 연결됨은 늘 «있음» 이라 함께 고른다). 하나도 못 찾았으면 아무것도 고르지 않는다(사람이 고른다).
+ *  배선만 남고 이 PC 에 없는 도구(#6173)는 고르지 않는다 — 고르면 설정이 그 도구를 깐다.
  */
 export function defaultToolPicks(s: ComputerState): string[] {
-  return s.tools.filter((t) => t.detected || t.installed).map((t) => t.id);
+  return s.tools.filter((t) => t.detected).map((t) => t.id);
 }
 
 /**
@@ -156,11 +167,12 @@ export function headShown(h: ComputerHead): boolean {
 /**
  * 도구 한 줄의 할 일(#5965 «고른 도구로 다시 설정이 뭔소린지 모르겠다») — 체크 + 아래 단추를 걷고 줄마다 바로 할 일을 둔다.
  *  linked = 연결됨(표시만) · connect = 이 PC 에 있는데 안 이음 → [연결] · install = 이 PC 에 없음 → [설치하고 연결].
- *  연결됨이 먼저다(연결돼 있으면 «있음» 은 당연하다).
+ *  ★ #6173 배선만 있고 이 PC 에 없는 도구는 install 이다(isLinked) — 종전엔 «연결돼 있으면 있음은 당연하다» 로 읽어 연결됨이라 했다.
+ *   이 PC 에 실제로 있는데 앱이 못 찾은 드문 판이어도 [설치하고 연결] 은 안전하다 — CLI 가 있으면 깔지 않고 잇기만 한다.
  */
 export type ToolAction = 'linked' | 'connect' | 'install';
 export function toolAction(t: ComputerTool): ToolAction {
-  if (t.installed) return 'linked';
+  if (isLinked(t)) return 'linked';
   return t.detected ? 'connect' : 'install';
 }
 /**
@@ -168,7 +180,8 @@ export function toolAction(t: ComputerTool): ToolAction {
  *  그 도구 하나만 넘기면 설정이 «이것만 연결» 로 읽혀 다른 도구의 연결을 건드릴 수 있다 — 연결된 것을 함께 실어 그대로 둔다.
  */
 export function connectTools(s: ComputerState, id: string): string[] {
-  return s.tools.filter((t) => t.installed || t.id === id).map((t) => t.id);
+  //  «연결된 것» 은 isLinked 다(#6173) — 배선만 남은 도구를 실으면 setupApply 가 그 도구(Claude Code)를 깐다.
+  return s.tools.filter((t) => isLinked(t) || t.id === id).map((t) => t.id);
 }
 
 /**

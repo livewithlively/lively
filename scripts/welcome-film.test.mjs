@@ -9,6 +9,8 @@
 //   O2 카드 마지막 단추 → 확인 표식 · «영상 띄울 차례» 표식(★한 요청 — 둘로 나누면 서버의 통째 쓰기가 한쪽을 지운다) → 이름 장면 · 카드는 걷힌다 · 그 전에는 표식을 남기지 않는다
 //   O3 카드를 못 세우면 그 자리에 종전 그림 · [계속하기]가 보이고 눌린다 → 이름
 //   P1 처음 뜨는 영상 창 — 처음 설정을 지난 사람(due)에게 머리말과 함께 · «띄웠다» 표식을 남긴다 · 카드 팝업은 안 뜬다 · 소리 없음 · 인라인 · 상대경로 · 스스로 튼다
+//   P2 ★ 처음 뜬 창(머리말 있음)을 닫으면 «영상은 언제든 다시 볼 수 있어요» 확인 창이 한 번(#6173) — 다시 볼 곳(왼쪽 아래 [앱] › [사용 가이드]) ·
+//      [확인] · Esc 로 닫힌다 · 이 기기에 표식 · 두 번째로 닫을 땐 안 뜬다 · 다시 보기 창(머리말 없음)을 닫을 땐 안 뜬다
 //   F1b 소리 — 내레이션 없는 영상엔 소리 단추가 없다 · 있는 영상은 음소거로 시작해 [소리 켜기] · 스피커로 켜고 끈다
 //   F4 «움직임 줄이기» 면 스스로 틀지 않는다
 //   F5 다시 보기 창 — 고른 영상이 뜬다 · 한 번에 하나 · Esc 로 닫히고 영상을 놓는다 · 머리말 없는 창은 종전 그대로
@@ -68,7 +70,7 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 런타임 행(O·P·F)을 건너뜁니다(CHROME_BIN 으로 지정)"); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0); }
 const CSS = ["01-base.css", "41-onboarding.css", "54-share-guide.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "export { renderOnboarding } from './web/v2/onboarding.ts'; export { mountWelcomeFilm, openWelcomeFilm, filmOfRoute, WELCOME_FILM, GUIDE_FILM, INTRO_FILM } from './web/v2/welcome-film.ts'; export { maybeShowShareGuide, FIRST_FILM_HEAD } from './web/v2/share-guide.ts';", resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: "export { renderOnboarding } from './web/v2/onboarding.ts'; export { mountWelcomeFilm, openWelcomeFilm, filmOfRoute, WELCOME_FILM, GUIDE_FILM, INTRO_FILM, FILM_REMIND_KEY } from './web/v2/welcome-film.ts'; export { maybeShowShareGuide, FIRST_FILM_HEAD } from './web/v2/share-guide.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "OB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
@@ -139,6 +141,7 @@ async function PAGE_MAIN() {
   plays = 0; history.replaceState(null, "", location.pathname + "#/");
   profile = { share_guide_seen_at: "2026-11-24T00:00:00Z", welcome_film_due_at: "2026-11-24T00:00:01Z", welcome_film_seen_at: null };
   const n1 = livPosts().length;
+  localStorage.removeItem("lv:film-remind-seen");
   await OB.maybeShowShareGuide(); await sleep(30);
   {
     const m = document.querySelector(".wf-modal"), v = m && m.querySelector("video.wf-v");
@@ -150,6 +153,30 @@ async function PAGE_MAIN() {
     };
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(20);
     R.p1.afterEsc = document.querySelectorAll(".wf-modal").length;
+  }
+  // P2 — 처음 뜬 창을 닫았다 → 다시 볼 곳을 한 번 알린다
+  {
+    const d = document.querySelector(".wf-remind");
+    R.p2 = { key: OB.FILM_REMIND_KEY, shown: !!d, role: d && d.getAttribute("role"), title: d && (d.querySelector(".wf-remind-t") || {}).textContent,
+      body: d && (d.querySelector(".wf-remind-b") || {}).textContent, ok: d && (d.querySelector(".wf-remind-ok") || {}).textContent,
+      focus: !!d && document.activeElement === d.querySelector(".wf-remind-ok"), stored: !!localStorage.getItem(OB.FILM_REMIND_KEY) };
+    if (d) d.querySelector(".wf-remind-ok").click(); await sleep(10);
+    R.p2.afterOk = document.querySelectorAll(".wf-remind").length;
+    //  두 번째 처음 창(같은 기기) — 닫아도 안 뜬다
+    OB.openWelcomeFilm(OB.WELCOME_FILM, OB.FIRST_FILM_HEAD); await sleep(10);
+    document.querySelector(".wf-modal .wf-close").click(); await sleep(10);
+    R.p2.second = document.querySelectorAll(".wf-remind").length;
+    //  다시 보기 창(머리말 없음) — 표식이 없어도 안 뜬다
+    localStorage.removeItem(OB.FILM_REMIND_KEY);
+    OB.openWelcomeFilm(OB.WELCOME_FILM); await sleep(10);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(10);
+    R.p2.again = document.querySelectorAll(".wf-remind").length;
+    //  Esc 로도 닫힌다(바깥 누르기와 같이)
+    OB.openWelcomeFilm(OB.WELCOME_FILM, OB.FIRST_FILM_HEAD); await sleep(10);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(10);
+    R.p2.escShown = document.querySelectorAll(".wf-remind").length; R.p2.escFilm = document.querySelectorAll(".wf-modal").length;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(10);
+    R.p2.escAfter = document.querySelectorAll(".wf-remind").length;
   }
   // F1b — 소리: 내레이션 없는 영상엔 소리 단추가 없다. 있는 영상(sound: true)은 음소거로 시작 · [소리 켜기] 로 켜고 걷힌다 · 스피커로 다시 끈다
   {
@@ -236,6 +263,16 @@ t("P1 처음 설정을 지난 사람이 셸에 오면 온보딩 영상(기초)�
   assert.equal(R.p1.controls, false, "브라우저 기본 조작줄이 함께 선다");
   assert.equal(R.p1.plays, 1, `스스로 튼 횟수: ${R.p1.plays}`);
   assert.equal(R.p1.afterEsc, 0, "Esc 로 안 닫힌다");
+});
+t("P2 ★ 처음 뜬 영상 창을 닫으면 «영상은 언제든 다시 볼 수 있어요» 한 번 — 다시 볼 곳 · [확인] · 두 번째 · 다시 보기 창은 안 뜬다", () => {
+  assert.equal(R.p2.shown, true, "★ 처음 뜬 영상을 닫았는데 다시 볼 곳을 알리지 않는다");
+  assert.equal(R.p2.role, "dialog"); assert.equal(R.p2.title, "영상은 언제든 다시 볼 수 있어요");
+  assert.match(R.p2.body || "", /왼쪽 아래 \[앱\]에서 \[사용 가이드\]/, "다시 볼 실제 자리(왼쪽 아래 [앱] › [사용 가이드])를 말하지 않는다");
+  assert.equal(R.p2.ok, "확인"); assert.equal(R.p2.focus, true, "[확인] 에 초점이 없다");
+  assert.equal(R.p2.stored, true, "이 기기에 표식을 남기지 않는다 — 닫을 때마다 뜬다"); assert.equal(R.p2.afterOk, 0, "[확인] 으로 안 닫힌다");
+  assert.equal(R.p2.second, 0, "★ 두 번째로 닫았는데 또 뜬다(잔소리)");
+  assert.equal(R.p2.again, 0, "사용 가이드에서 다시 본 창(머리말 없음)을 닫았는데 뜬다");
+  assert.equal(R.p2.escShown, 1); assert.equal(R.p2.escFilm, 0); assert.equal(R.p2.escAfter, 0, "Esc 로 안 닫힌다");
 });
 t("F1b 소리 — 내레이션 없는 영상엔 소리 단추가 없고, 있는 영상은 음소거로 시작해 [소리 켜기] 로 켜고 스피커로 다시 끈다", () => {
   assert.deepEqual(R.f1b.silent, { un: false, sp: false, mutedCls: false }, "★ 소리 없는 영상에 소리 단추가 선다 — 눌러도 아무 소리가 없다");

@@ -38,6 +38,11 @@
 //   D11 자료 정리용이 필요 없는 서버 → 다리 {codex, login} 1번 · «두 번» 말 없음
 //   D12 ★ [다시 시도] 로 밀린 앞 로그인의 늦은 답(실패 사유)은 칸에 칠하지 않는다
 //   D14 도는 중의 [다시 시도] 는 앱에 취소를 먼저 보내고 새 로그인을 부른다(앞 브라우저 탭에서 끝낸 결과가 버려지지 않게)
+//  (#6173 윈도우 피드백 2026-12-13)
+//   O5  ★ 처음 설정 — [연결] 뒤에도 AI 걸음에 머문다(파일로 넘어가지 않는다) · 말풍선이 진행(준비 · 설치 % · 브라우저 로그인 1/2)을 말하고 단추는 [다음으로]
+//   O6  ★ 로그인이 사람을 기다리는데 앱으로 돌아오면(창 focus) 그 AI 줄만 밝고 로그인 걸음에 고리 · 다음 로그인 준비로 넘어가면 걷힌다 · 줄 밖을 누르면 걷힌다
+//   O7  ★ 둘째 로그인(2/2) — «열어 둔 창으로 돌아가 한 번 더» 빨간 한 줄이 단추 위에 하나만(검은 같은 말 0) · 걸음 제목 크기
+//   O8  ★ 연결이 끝나면 저절로 2 파일로 · [다음으로] 를 누르면 «연결은 뒤에서 계속돼요» 를 말하며 넘어간다
 //  크롬이 없는 면에서는 화면 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -320,6 +325,8 @@ if (!chrome) {
         reopen: shown(g && g.querySelector(".ob-gs-reopen")),
         wait: g && shown(g.querySelector(".ob-gs-wait:not(.ob-gs-twice)")) ? g.querySelector(".ob-gs-wait:not(.ob-gs-twice)").textContent.trim() : null,
         panel: !!g,
+        //  (#6173) 로그인 걸음(2번)의 검은 기다리는 말 — 둘째 로그인에서는 빨간 한 줄만 남아야 한다.
+        loginWait: g && shown(g.querySelector('.ob-gs[data-step="2"] .ob-gs-wait:not(.ob-gs-twice)')) ? g.querySelector('.ob-gs[data-step="2"] .ob-gs-wait:not(.ob-gs-twice)').textContent.trim() : null,
         //  설치 막대(#6065) — 설치 도구의 걸음 글 · 글줄은 비추지 않고 막대 하나만
         inst: g && shown(g.querySelector(".ob-gs-inst")) ? { t: g.querySelector(".ob-gs-inst-t").textContent.trim(), w: g.querySelector(".ob-gs-bar i").style.width } : null,
         //  허용을 두 번 요청한다는 말 · 끝나지 않은 사유 — 글과 보이는 모습(색 · 크기).
@@ -466,6 +473,51 @@ if (!chrome) {
       return { second, late: view(gpt()) };
     });
 
+    /* O5~O8 (#6173) — 처음 설정 말풍선 · 로그인 칸 밝히기 · 둘째 로그인의 한 줄 */
+    const coach = () => {
+      const c = document.querySelector(".cnh-coach");
+      if (!c || c.hidden) return null;
+      const sub = c.querySelector(".cnh-coach-s");
+      return { t: c.querySelector(".cnh-coach-t").textContent, s: sub.hidden ? "" : sub.textContent, btn: c.querySelector(".cnh-coach-later").textContent, lit: (document.querySelector(".cnh-lit") || {}).dataset?.sec ?? null };
+    };
+    const lspot = () => ({ on: gpt().classList.contains("cnh-lspot"), root: !!document.querySelector(".cnh.cnh-lspotting"), step: (gpt().querySelector(".cnh-lspot-step .ob-gs-t") || {}).textContent ?? null, others: document.querySelectorAll(".cnh-lspot").length });
+    bridge(); srv.hlNeeded = true; await mount();
+    await step("o5", async () => {
+      const a = coach();
+      await press(gpt(), ".ob-ai-go"); await sleep(600);   // 종전에는 여기서(설치 막대를 보면) 곧바로 2 파일로 넘어갔다
+      const b = coach();
+      br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" }); await sleep(600);
+      const c = coach();
+      br.progress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }); await sleep(80);
+      const d = coach();
+      const before = lspot();
+      window.dispatchEvent(new Event("focus")); await sleep(150);
+      const focused = lspot();
+      answer({ ok: true }); await sleep(150);   // 첫 로그인 끝 → 둘째 로그인 준비(2/2)
+      const second = { coach: coach(), lspot: lspot(), view: view(gpt()) };
+      br.progress({ step: "ai-login", text: "브라우저에서 로그인을 기다리는 중입니다." }); await sleep(4400);
+      const g = gpt().querySelector(".aiacct-login");
+      const tw = g.querySelector(".ob-gs-twice");
+      const waitingAt = { coach: coach(), view: view(gpt()), aboveBtn: !!tw && tw.nextElementSibling && tw.nextElementSibling.classList.contains("ob-gs-row"), size: tw ? getComputedStyle(tw).fontSize : null,
+        said: (g.innerText.match(/한 번 더 로그인해 주세요/g) || []).length };
+      window.dispatchEvent(new Event("focus")); await sleep(150);
+      const back = lspot();
+      document.querySelector(".cnh-hd").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); await sleep(60);
+      const out = lspot();
+      srv.codex = true; answer({ ok: true });
+      for (let i = 0; i < 200; i++) { if (gpt() && gpt().querySelector(".ob-ai-ok")) break; await sleep(25); }
+      await sleep(1600);
+      const done = coach();
+      return { a, b, c, d, before, focused, second, waitingAt, back, out, done };
+    });
+    bridge(); srv.hlNeeded = true; await mount();
+    await step("o8", async () => {
+      await press(gpt(), ".ob-ai-go"); await sleep(150);
+      br.progress({ step: "install:codex", text: "Codex 설치 — 진행 중" }); await sleep(80);
+      const btn = document.querySelector(".cnh-coach-later"); if (btn) btn.click(); await sleep(150);
+      return { coach: coach(), panel: view(gpt()).panel, calls: br.calls.length };
+    });
+
     document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
   }
 
@@ -493,7 +545,8 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.deepEqual(d.steps, ["이 컴퓨터에 설치", "브라우저에서 ChatGPT 로그인 (1/2)", "권한 허용"]);
     assert.equal(d.code, null, "코드 칸이 보인다");
     assert.equal(d.toCode, true, "[코드로 로그인] 이 없다");
-    assert.equal(d.twice && d.twice.text, "로그인을 두 번 해요. 첫 번째가 끝나면 로그인 창이 한 번 더 열려요.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
+    //  (#6173) «첫 로그인을 마치면 저희가 한 번 더 띄워 드린다» 가 느껴지게.
+    assert.equal(d.twice && d.twice.text, "로그인은 두 번이에요. 첫 로그인을 마치면 저희가 브라우저에 로그인 창을 한 번 더 띄워 드려요.", `로그인을 두 번 한다는 말이 다르다: ${JSON.stringify(d.twice)}`);
     assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
     assert.doesNotMatch(d.text, GUILLEMET, `안내에 겹화살괄호: ${d.text}`);
     assert.equal(d.stage, "ai"); assert.equal(d.connected, false);
@@ -505,8 +558,11 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     assert.equal(d.connected, false, "둘째가 끝나기 전에 연결됨이 됐다");
     assert.equal(d.stage, "ai", "★ 둘째 허용 전에 다음 단계로 넘어갔다");
     assert.equal(d.panel, true);
-    assert.equal(d.twice && d.twice.text, "두 번째 로그인이에요. 같은 ChatGPT 계정으로 한 번 더 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
+    //  (#6173) 둘째 탭은 이미 브라우저에 열려 있다 — «거기로 돌아가 한 번 더» · 검은 같은 말은 걷는다(위 검정 · 아래 빨강 두 줄이었다).
+    assert.equal(d.twice && d.twice.text, "브라우저에 로그인 창을 하나 더 열어 두었어요. 브라우저로 돌아가 같은 ChatGPT 계정으로 한 번 더 로그인해 주세요.", `둘째 로그인의 말이 다르다: ${JSON.stringify(d.twice)}`);
     assert.equal(d.twice.color, RED, `그 말이 빨간색이 아니다: ${d.twice.color}`);
+    assert.equal(d.loginWait, null, `둘째 로그인에 검은 기다리는 말이 남았다: ${d.loginWait}`);
+    assert.deepEqual(d.steps, ["이 컴퓨터에 설치", "브라우저에서 ChatGPT 로그인 (2/2)", "권한 허용"]);
   });
   await t("D3 ★ 둘째가 끝나면 줄이 연결됨 · 같은 페이지에 남고 AI 칸의 «먼저» 가 걷힌다", () => {
     const d = ok("d3");
@@ -616,6 +672,43 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
     const d = ok("d12");
     assert.deepEqual(d.second.events, ["aiLogin", "cancel", "aiLogin"], `순서: ${JSON.stringify(d.second.events)}`);
     assert.equal(d.second.cancels, 1);
+  });
+  await t("O5 ★ 처음 설정 — [연결] 뒤에도 AI 걸음에 머물며 진행(준비 · 설치 % · 브라우저 로그인 1/2)을 말한다 · 단추는 [다음으로]", () => {
+    const d = ok("o5");
+    assert.deepEqual(d.a, { t: "AI 계정부터 연결하세요", s: "", btn: "나중에", lit: "ai" });
+    assert.deepEqual(d.b, { t: "ChatGPT 연결하는 중이에요", s: "준비하는 중이에요", btn: "다음으로", lit: "ai" }, `★ [연결] 을 누르자 AI 걸음을 떠났거나 진행을 안 말한다: ${JSON.stringify(d.b)}`);
+    assert.equal(d.c.lit, "ai", `★ 설치가 시작되자 AI 걸음을 떠났다(종전 동작): ${JSON.stringify(d.c)}`);
+    assert.match(d.c.s, /^이 컴퓨터에 설치하는 중 · \d+%$/, `설치 진행(%)을 안 말한다: ${d.c.s}`);
+    assert.deepEqual(d.d, { t: "ChatGPT 연결하는 중이에요", s: "열린 브라우저에서 로그인해 주세요 (1/2)", btn: "다음으로", lit: "ai" });
+    assert.equal(d.second.coach.lit, "ai", "첫 로그인을 마쳤는데 AI 걸음을 떠났다");
+  });
+  await t("O6 ★ 로그인이 사람을 기다리는데 앱으로 돌아오면 그 줄만 밝힌다 · 로그인 걸음에 고리 · 다음 로그인 준비 · 줄 밖 누름이면 걷힌다", () => {
+    const d = ok("o5");
+    assert.deepEqual(d.before, { on: false, root: false, step: null, others: 0 }, "돌아오기 전에 이미 밝혔다");
+    assert.deepEqual(d.focused, { on: true, root: true, step: "브라우저에서 ChatGPT 로그인 (1/2)", others: 1 }, `★ 앱으로 돌아왔는데 로그인 칸을 안 밝혔다: ${JSON.stringify(d.focused)}`);
+    assert.deepEqual(d.second.lspot, { on: false, root: false, step: null, others: 0 }, "사람 차례가 끝났는데(둘째 준비) 밝힘이 남았다");
+    assert.deepEqual(d.back, { on: true, root: true, step: "브라우저에서 ChatGPT 로그인 (2/2)", others: 1 }, `★ 둘째 로그인을 기다리는데 돌아와도 안 밝힌다: ${JSON.stringify(d.back)}`);
+    assert.equal(d.out.on, false, "줄 밖을 눌러도 밝힘이 안 걷힌다");
+    assert.equal(d.out.root, false);
+  });
+  await t("O7 ★ 둘째 로그인(2/2) — 빨간 한 줄이 단추 위에 하나만 · 걸음 제목 크기 · 말풍선은 «돌아가 한 번 더»", () => {
+    const d = ok("o5").waitingAt;
+    assert.equal(d.said, 1, `★ «한 번 더 로그인해 주세요» 가 ${d.said}번 보인다(위 검정 · 아래 빨강)`);
+    assert.equal(d.view.loginWait, null, `검은 기다리는 말이 남았다: ${d.view.loginWait}`);
+    assert.equal(d.view.twice && d.view.twice.color, RED);
+    assert.equal(d.aboveBtn, true, "빨간 줄이 [브라우저 다시 열기] 위에 있지 않다");
+    assert.equal(d.size, "14px", `둘째 로그인의 말이 걸음 제목보다 작다: ${d.size}`);
+    assert.equal(d.view.reopen, true, "둘째 로그인에 [브라우저 다시 열기] 가 없다");
+    assert.equal(d.coach.s, "브라우저로 돌아가 한 번 더 로그인해 주세요 (2/2)");
+  });
+  await t("O8 ★ 연결이 끝나면 저절로 2 파일로 · [다음으로] 는 «연결은 뒤에서 계속돼요» 를 말하며 넘기고 로그인은 그대로", () => {
+    const d = ok("o5");
+    assert.equal(d.done && d.done.lit, "files", `연결이 끝났는데 2 파일로 안 넘어갔다: ${JSON.stringify(d.done)}`);
+    assert.doesNotMatch(d.done.s, /계속돼요/, "기다려 연결을 마쳤는데 «뒤에서 계속» 을 말한다");
+    const e = ok("o8");
+    assert.equal(e.coach && e.coach.lit, "files", JSON.stringify(e.coach));
+    assert.match(e.coach.s, /^ChatGPT 연결은 뒤에서 계속돼요/, e.coach.s);
+    assert.equal(e.panel, true, "넘어가면서 로그인 칸을 걷었다"); assert.equal(e.calls, 1);
   });
   await t("화면 오류 없음", () => { assert.deepEqual(R.errors, []); });
 }

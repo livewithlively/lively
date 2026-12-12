@@ -13,7 +13,7 @@ import { renderOnboarding, onboardingDone, markWelcomeSeen } from './onboarding.
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
-import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
+import { appGateOnce, coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
 import { closeIntroTour, introDueNow, maybeOpenIntroTour, openIntroTour } from './intro-tour.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
@@ -615,6 +615,8 @@ export async function bootV2(): Promise<void> {
     //   설정·팀 수집·대화별 허용까지 다 펼쳐진 화면에서 사람은 «그래서 뭘 하지?» 가 된다. 이어서 할 사람에겐 링크 하나.
     if (landing) { renderRelayLanding(root, landing); return; }
   }
+  //  #6173 — 앱 문이 설 수 있는 부팅이면 셸을 그리기 **전에** 덮는다(문 상태는 아래 planAppGate 가 계정 서버에 묻는다 — 그동안 워크스페이스가 반짝 보였다).
+  coverAppGate();
   // #1891 — 받은 알림 배너. 화면과 무관하게 돈다(「확인할 것」 안에서만 띄우면 보고 있어야 알림이 뜬다).
   //  데스크톱 앱 안에서는 스스로 물러난다 — 그 앱이 트레이에서 같은 사건을 이미 띄운다(#1842).
   //  #4054 — 배너 윗줄은 이 탭의 워크스페이스 이름(문패와 같은 값 — switcher.ws()).
@@ -915,6 +917,28 @@ export async function bootV2(): Promise<void> {
   { const lockSid = obLockSid(); if (lockSid && !(boot && obLockAllows(boot, lockSid))) boot = '#/s/' + encodeURIComponent(lockSid); }
   //  #5965 — 주소에 갈 화면이 있었나(딥링크 · 이어 가던 대화). 모달이 풀릴 때 쓴다 — 부팅이 끝난 뒤에는 알 길이 없어 여기서 적어 둔다.
   const gateHadBoot = !!boot;
+  //  #5965 — 앱 문 모달. 셸 위로 띄운다(뒤 화면은 잠근다). 모달이 떠 있는 동안에는 아래의 자동 안내를 건너뛴다.
+  //   ★ #6173 — 판정이 나오는 대로 곧바로 띄운다(목록 · 첫 화면을 기다리지 않는다). 종전엔 셸이 다 선 뒤에 띄워 그동안 워크스페이스가 보였다.
+  //   모달은 셸보다 먼저 서므로, 셸이 다 서기 전에 풀릴 수 있다 — 갈 곳(주소 바꾸기 · 안내 카드)은 셸이 선 뒤(shellUp)에 정한다.
+  let shellUp = (): void => {};
+  const shellReady = new Promise<void>((r) => { shellUp = r; });
+  if (gateMode !== 'none') {
+    startAppGate({
+      gate: gateBoot.gate, plan: gateBoot.plan,
+      shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
+      //  받는 동안 소개 카드(#6066 · 12-07 흐름 «다운로드 중 라이블리 소개») — 여기서 끝까지 넘기면 앱에서는 다시 뜨지 않는다.
+      intro: { due: introDueNow, open: (x) => openIntroTour(x), close: closeIntroTour },
+      //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
+      //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
+      //  셸이 끝내 서지 못해도(부팅 도중 오류) 풀린 사람을 갈 곳 없이 두지 않는다 — 8초 뒤엔 그대로 정한다(리뷰 #6173).
+      onUnlock: (why) => { void Promise.race([shellReady, new Promise<void>((r) => setTimeout(r, 8000))]).then(() => {
+        const dest = unlockDest({ why, firstRun: state.me?.first_run === true, onboardingDone: onboardingDone(), hadBoot: gateHadBoot, wsSwitched });
+        if (dest === 'welcome') { markWelcomeSeen(); location.hash = '#/welcome'; }
+        else void maybeShowShareGuide();
+      }); },
+    });
+  }
+
   //  ★ #4989 — 세션에 서는 부팅은 목록 전량을 기다리지 않는다. 1Mbps 폰 실측(상민님 2026-10-25): 세션 주소로 켜도 세션 화면은 61초 뒤였다 —
   //   여기서 목록(프로젝트 5.5MB 가 57초)을 다 받은 뒤에야 탭을 켰다. 세션 화면에 필요한 건 그 세션 행 하나다.
   //   착지는 아래 활성화와 같은 규칙이다 — 주소가 있으면 그 주소, 없으면 전환 부팅은 홈 · 그 밖은 되살린 활성 탭.
@@ -981,27 +1005,11 @@ export async function bootV2(): Promise<void> {
   }
   //  #5965 «창은 하나» — 앱의 «이 컴퓨터 설정…»(트레이 · 메뉴)은 설정 창의 «이 컴퓨터» 를 연다. 다리가 없으면(브라우저 · 구 앱) 아무 일도 없다.
   onOpenComputerSettings(() => openMeModal({ tab: 'computer' }));
-  //  #5965 — 앱 문 모달. 셸이 다 선 뒤에 그 위로 띄운다(뒤 화면은 보이되 조작할 수 없다). 모달이 떠 있는 동안에는 위의 자동 안내를 건너뛴다.
-  if (gateMode !== 'none') {
-    startAppGate({
-      gate: gateBoot.gate, plan: gateBoot.plan,
-      shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
-      //  받는 동안 소개 카드(#6066 · 12-07 흐름 «다운로드 중 라이블리 소개») — 여기서 끝까지 넘기면 앱에서는 다시 뜨지 않는다.
-      intro: { due: introDueNow, open: (x) => openIntroTour(x), close: closeIntroTour },
-      //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
-      //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
-      onUnlock: (why) => {
-        const dest = unlockDest({ why, firstRun: state.me?.first_run === true, onboardingDone: onboardingDone(), hadBoot: gateHadBoot, wsSwitched });
-        if (dest === 'welcome') { markWelcomeSeen(); location.hash = '#/welcome'; }
-        else void maybeShowShareGuide();
-      },
-    });
-  }
-
   window.addEventListener('hashchange', () => { histStamp(); void onHash(); });
   //  #3870 — 다른 화면으로 옮기면 그 자리에서 열람 도장·떠남을 맞춘다(8초 틱을 기다리면 그만큼 얼굴 줄이 늦다).
   //   라우터가 탭 주소를 먼저 바꾸도록 한 박자 뒤에 본다.
   window.addEventListener('hashchange', () => { setTimeout(markViewedSessionSeen, 0); });
+  shellUp();   // #6173 — 셸이 섰다(탭 · 라우터) — 문이 그 전에 풀렸으면 이제 갈 곳을 정한다
   //  창을 닫는다 — 떠남을 끝까지 보낸다(keepalive). 새로고침도 여기로 오지만, 다시 뜬 화면이 곧바로 도장을 찍는다.
   window.addEventListener('pagehide', () => { if (viewingSid) { leaveViewed(viewingSid, true); viewingSid = ''; } });
   //  #4996 — 세션 화면이 터미널 ↔ 대화로 보기를 바꿨다 → 곧바로 도장(그 값을 싣는다). 손길은 창 전체에서 센다(v2/presence.ts activeNow).

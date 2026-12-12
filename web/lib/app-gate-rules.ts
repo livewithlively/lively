@@ -180,6 +180,15 @@ export function dlWay(os: 'mac' | 'win' | 'linux' | null, relay: boolean): DlWay
   if (os === 'mac' && relay) return 'relay';
   return 'direct';
 }
+/**
+ * [앱 받기] 를 누른 뒤 설 장면 — 윈도우(도우미)는 곧장 설치 안내(«다운로드 완료» 그림), 그 밖은 받는 중.
+ *  ★ 2026-12-13(#6173 공동창업자 윈도우 실측 «다운로드 완료 · Lively-Setup.exe 파일 열기 그림이 먼저 떠야 한다») — 도우미는 90KB 라
+ *   누르는 순간 받아진다. 그 사이에 «받는 중» 고리(1.5초)와 «100% 완료» 고리(1.2초)를 거치면 사람이 기다리는 것은 그림이 아니라 고리다.
+ *   받는 중 장면은 받은 양을 아는 맥(중계)과 끝을 모르는 길에만 남는다. 저장된 자리가 받는 중이어도 윈도우는 설치 안내에 선다(app-gate.ts).
+ */
+export function afterGetStep(way: DlWay): GateStep {
+  return way === 'helper' ? 'install' : 'recv';
+}
 /** 윈도우 설치 도우미(90KB)를 «다 받았다» 로 보기까지(ms) — 누른 뒤 브라우저가 받는 시간에 넉넉히. */
 export const HELPER_READY_MS = 1500;
 /** 도우미 · 원본 길 — 받기를 누른 뒤 지난 시간 → 화면 모양. 윈도우만 끝을 안다(받는 파일이 작고 늘 같다). */
@@ -230,10 +239,11 @@ export const DL_DONE_ADVANCE_MS = 1200;
 /** 한 걸음 = 한 줄. 화면이 번호를 붙인다. */
 export interface InstallStep { t: string }
 /**
- * 내려받은 뒤 할 일 — 운영체제마다 **두 줄**. 세 번째 걸음(앱 열기)은 화면의 단추가 맡는다.
+ * 내려받은 뒤 할 일 — 맥 · 그 밖은 **두 줄**(세 번째 걸음 · 앱 열기는 화면의 단추가 맡는다), 윈도우는 세 줄(아래).
  *  · 맥: 설치 파일(.dmg)을 열면 뜨는 창에서 앱을 Applications 폴더로 끌어다 놓는다 — 화면은 그 창을 그림(installArt)으로 보인다.
  *    폴더 이름은 그 창에 적힌 대로 쓴다(Applications — 설치 창의 바로 가기는 한글 맥에서도 이 이름이다).
  *  · 윈도우: 설치기는 한 번 실행하면 끝난다(desktop/package.json nsis.oneClick) — «설치 창의 안내를 따라» 같은 걸음이 없다.
+ *    다만 받은 파일은 설치 도우미라 열면 앱을 더 받는다 — 그 걸음을 따로 말한다(#6173).
  *  · 그 밖(리눅스 · 모름): 받는 곳에서 고른 파일을 설치한다.
  *  · 첫 줄은 파일이 **어디 있는지**(브라우저의 다운로드 목록) 말한다 — 웹 화면은 받은 파일을 대신 실행해 줄 수 없다(2026-12-10 원준).
  */
@@ -242,9 +252,14 @@ export function installSteps(os: 'mac' | 'win' | 'linux' | null): InstallStep[] 
     { t: '브라우저의 다운로드 목록에서 Lively .dmg 파일을 엽니다.' },
     { t: 'Lively를 Applications 폴더로 끌어다 놓습니다.' },
   ];
+  //  윈도우는 세 걸음(#6173 2026-12-13 공동창업자 «그 다음에 exe로 200mb정도 추가로 받는 그림») — 받은 파일은 90KB 설치 도우미라,
+  //   열면 도우미가 진짜 설치 파일(Lively-Setup-<판>.exe, 2026-12 기준 108,340,904바이트 · 도우미 창에는 «103MB» 로 보인다)을 더 받는다.
+  //   그 몇 분을 모르면 «다 받았는데 왜 또 받지» 가 된다. 크기는 «약 100MB» 로 말한다(«200MB» 는 맥 .dmg 의 크기라 윈도우와 다르다).
+  //   설치기는 끝나면 앱을 스스로 연다(desktop/package.json nsis.runAfterFinish) — 안 열릴 때는 아래 단추.
   if (os === 'win') return [
-    { t: '브라우저의 다운로드 목록에서 Lively-Setup 파일을 엽니다.' },
-    { t: '설치가 끝나면 아래 버튼을 누릅니다.' },
+    { t: '브라우저의 다운로드 목록에서 Lively-Setup 파일을 열어요.' },
+    { t: '설치 도우미가 앱(약 100MB)을 더 받아 설치해요.' },
+    { t: '설치가 끝나면 라이블리가 열려요. 안 열리면 아래 버튼을 눌러요.' },
   ];
   return [
     { t: '열린 페이지에서 이 컴퓨터에 맞는 설치 파일을 받습니다.' },
@@ -252,12 +267,19 @@ export function installSteps(os: 'mac' | 'win' | 'linux' | null): InstallStep[] 
   ];
 }
 /**
- * 설치 안내에 곁들일 그림 — 맥은 «설치 창»(앱 → Applications), 윈도우는 «브라우저의 다운로드 목록»(받은 Lively-Setup 파일).
+ * 설치 안내 머리에 곁들일 그림 — 맥은 «설치 창»(앱 → Applications). 윈도우는 걸음마다 그림이 붙는다(installStepArt).
  *  ★ 윈도우(2026-12-12 원준 «파란 [라이블리 열기] 를 누르고 싶지, 받은 파일을 열어 설치해야겠다는 느낌이 안 든다»): 웹 화면은 받은 파일을
  *   대신 실행할 수 없다(브라우저가 막는다). 그래서 그 파일이 **어디에 어떤 모습으로** 있는지를 그림으로 보인다. 나머지는 그림이 없다.
  */
-export function installArt(os: 'mac' | 'win' | 'linux' | null): 'dmg' | 'dl' | null {
-  return os === 'mac' ? 'dmg' : os === 'win' ? 'dl' : null;
+//  ★ 2026-12-13(#6173) 윈도우 그림은 걸음 안으로 들어갔다 — 1 다운로드 목록(받은 Lively-Setup 파일) · 2 설치 도우미 창(약 100MB 를 더 받는다).
+//   걸음마다 그 걸음의 그림을 붙이면 «무엇을 열고 → 그 다음 무엇이 뜨는지» 가 순서대로 읽힌다. 머리 그림(이 함수)은 맥만 남는다.
+export function installArt(os: 'mac' | 'win' | 'linux' | null): 'dmg' | null {
+  return os === 'mac' ? 'dmg' : null;
+}
+/** 설치 안내 i 번째 걸음(0부터)에 붙일 그림 — 윈도우만: 0 = 다운로드 목록, 1 = 설치 도우미 창. 나머지는 없다. */
+export function installStepArt(os: 'mac' | 'win' | 'linux' | null, i: number): 'dl' | 'helper' | null {
+  if (os !== 'win') return null;
+  return i === 0 ? 'dl' : i === 1 ? 'helper' : null;
 }
 /**
  * 설치 안내의 머리를 «다운로드 완료» 로 세우나 — 이 화면의 [앱 받기] 가 이 컴퓨터의 설치 파일을 받은 운영체제(맥 · 윈도우)일 때만.
@@ -272,13 +294,13 @@ export function installDone(os: 'mac' | 'win' | 'linux' | null): boolean {
  *  ★ 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데» — 12-07 에 정한 흐름은 «앱 받기 → [다운로드 중] 라이블리 소개 →
  *   온보딩 이어서 하기» 다. 카드가 받는 화면을 가리니, 할 일(받은 파일을 열어 설치)을 카드 아래 이 줄이 대신 말한다
  *   (카드를 넘기는 동안 설치를 시작해도 된다 — 설치 창은 카드와 따로 돈다).
- *  ★ (#6152) 줄은 앱 받기부터 이 컴퓨터 준비까지 **한 번호**로 센다 — 1/4 앱 설치 · 2/4~4/4 는 앱이 이어서 하는 준비(intro-tour-rules prepText).
+ *  ★ 번호를 붙이지 않는다(#6173 2026-12-13) — 종전(#6152)엔 «1/4 앱 설치» 로 앱의 준비(2/4~4/4)와 한 번호로 셌는데, 앱의 준비 줄이
+ *   제 걸음만 세게(1/3~3/3 · intro-tour-rules prepText) 바뀌어 «1/4» 는 어디에도 없는 넷째 걸음을 말하게 됐다. 이 줄은 «앱 설치 · …» 로 시작한다.
  *  kind: run(도는 표시) · info(표시 없음 — 사람이 할 일이 남았다 · 끝을 모르는 채 돌지 않는다).
  */
-export const PREP_TOTAL_STEPS = 4;
 export interface IntroLine { kind: 'run' | 'done' | 'info' | 'fail'; text: string }
 export function introLine(face: DlFace, os: 'mac' | 'win' | 'linux' | null): IntroLine {
-  const head = `1/${PREP_TOTAL_STEPS} 앱 설치`;
+  const head = '앱 설치';
   if (face.kind === 'waiting') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요` };
   if (face.kind === 'progress') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요 · ${face.pct}%` };
   if (face.kind === 'counting') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요 · ${fmtBytes(face.sent)}` };
@@ -334,4 +356,85 @@ export function parseInviteEmails(text: string, mine: string | null | undefined)
     else ok.push(v);
   }
   return { ok, bad, self };
+}
+
+// ── 초대 칸 — 한 명씩 칩으로(#6173) ─────────────────────────────────────────────────
+//  ★ 2026-12-13 공동창업자 «여러 명 초대할 때 어떻게 써야 하는지 — 너무 넓고 광활한 텍스트 입력칸이라 감이 안 옴».
+//   큰 글 상자 대신 한 줄 칸에 주소를 적고 Enter(또는 쉼표 · 띄어쓰기)를 누르면 그 주소가 칩 하나가 된다. 여러 주소를 붙여 넣으면 한꺼번에 칩이 된다.
+//   칩마다 그 자리에서 판정한다 — 모양이 아니면 빨간 칩, 내 주소면 회색 칩(보내지 않는다). 보낼 때는 칩의 주소를 parseInviteEmails 로 다시 고른다
+//   (보내는 요청 · 몸통은 종전 그대로).
+
+/** 칩 하나 — ok(보낸다) · bad(이메일 모양이 아니다) · self(내 주소 — 보내지 않는다). */
+export type InviteChipKind = 'ok' | 'bad' | 'self';
+export interface InviteChip { email: string; kind: InviteChipKind }
+/** 칸을 나누는 글자 — parseInviteEmails 와 같다(쉼표 · 공백 · 줄바꿈 · 세미콜론). */
+const INVITE_SEP = /[\s,;]+/;
+/**
+ * 칸에 적힌 글 → 칩이 될 조각(done)과 칸에 남길 글(rest).
+ *  · final(Enter · 칸을 떠남 · 붙여 넣기 · 보내기) — 남은 글까지 전부 조각이 된다.
+ *  · 적는 중 — 나누는 글자 **뒤에 오는 마지막 조각**은 아직 적는 중이라 칸에 남긴다(«a@x.com, b@» → 칩 a@x.com · 칸 «b@»).
+ */
+export function splitInviteDraft(text: string, final: boolean): { done: string[]; rest: string } {
+  const s = String(text ?? '');
+  const parts = s.split(INVITE_SEP);
+  const last = parts.pop() ?? '';
+  const done = parts.map((x) => x.trim()).filter(Boolean);
+  if (final) { if (last.trim()) done.push(last.trim()); return { done, rest: '' }; }
+  return { done, rest: last };
+}
+/**
+ * 칩을 더한다 — 소문자로, 이미 있는 주소(대소문자 무관)는 다시 더하지 않는다. 모양이 아니면 bad, 내 주소면 self.
+ *  ⚠ 판정은 parseInviteEmails 와 같은 규칙이다 — 칩이 ok 인데 보낼 때 빠지는 일이 없어야 한다.
+ */
+export function addInviteChips(chips: readonly InviteChip[], tokens: readonly string[], mine: string | null | undefined): InviteChip[] {
+  const me = String(mine ?? '').trim().toLowerCase();
+  const out = chips.slice();
+  const seen = new Set(out.map((c) => c.email));
+  for (const raw of tokens) {
+    const v = String(raw ?? '').trim().toLowerCase();
+    if (!v || seen.has(v)) continue;
+    seen.add(v);
+    out.push({ email: v, kind: !EMAIL_RE.test(v) ? 'bad' : me && v === me ? 'self' : 'ok' });
+  }
+  return out;
+}
+
+// ── 덮개 — 문 상태를 읽는 동안 셸을 가린다(#6173) ────────────────────────────────────
+//  ★ 2026-12-13 공동창업자(윈도우 · 매니지드 운영) «동료 초대가 뜨기 바로 전에 잠깐 워크스페이스가 반짝하고 뜸».
+//   까닭: 부팅(v2/main.ts bootV2)이 셸 뿌리를 곧바로 드러내고 골격(레일 · 사이드바)을 그린 **뒤에** 문 상태를 물었고(계정 서버까지 한 바퀴),
+//   답을 받고도 목록(loadData) · 첫 화면까지 다 그린 뒤에야 모달을 띄웠다. 그동안 뒤의 워크스페이스가 그대로 보였다.
+//   고침: 문이 설 수 있는 부팅이면 셸을 드러내는 그 자리에서 **같은 색의 불투명 덮개**를 동기로 깐다. 답이 «잠그지 않음» 이면 곧바로 걷고,
+//   «잠금» 이면 모달이 그 위에 선 뒤 걷는다(같은 바탕이라 이음매가 없다). 못 읽으면(한도 · 오류) 걷는다 — 덮개도 잠금처럼 «못 읽으면 열린다».
+//  덮지 않는 자리: 앱 안(모달이 없다) · 계정 체계가 없는 워크스페이스(묻지 않는다) · 이 탭에서 «브라우저에서 사용» 을 골랐다 ·
+//   이 브라우저에서 이 사람의 문이 «잠그지 않음» 으로 읽힌 적이 있다(아래 표식 — 앱을 거친 사람은 매번 덮개를 보지 않는다).
+export interface CoverFacts {
+  /** 계정 체계가 있는 워크스페이스(매니지드 — me.workspace.hub_url)인가. */
+  managed: boolean;
+  inDesktop: boolean;
+  webChosen: boolean;
+  /** 이 브라우저에서 이 사람의 문이 마지막으로 «잠그지 않음» 으로 읽혔나(readGateClear). */
+  knownClear: boolean;
+}
+export function coverAtBoot(f: CoverFacts): boolean {
+  return f.managed === true && f.inDesktop !== true && f.webChosen !== true && f.knownClear !== true;
+}
+/** 덮개를 스스로 걷기까지(ms) — 부팅이 문 상태를 기다리는 한도(planAppGate 3.5초)에 여유를 더했다. 무슨 일이 있어도 이보다 오래 가리지 않는다. */
+export const COVER_MAX_MS = 5000;
+/** «이 사람의 문은 잠그지 않음» 표식 — 이 브라우저(워크스페이스 주소마다 저장소가 따로다)에 사람 id 로 남긴다. */
+export const GATE_CLEAR_KEY = 'lively-apg-clear';
+interface KVR { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
+/** 이 사람의 문이 «잠그지 않음» 으로 읽힌 적이 있나. 사람 id 를 모르거나 저장소가 막혔으면 false(덮는 쪽) — 던지지 않는다. */
+export function readGateClear(store: Pick<KVR, 'getItem'> | null | undefined, userId: string | number | null | undefined): boolean {
+  const id = userId == null ? '' : String(userId);
+  if (!id) return false;
+  try { return !!store && store.getItem(GATE_CLEAR_KEY) === id; } catch (_) { return false; }
+}
+/**
+ * 계정 서버가 답한 문 상태를 남긴다 — pending 이면 표식을 지우고(다음 부팅은 덮는다), 그 밖(done · 대상 아님)이면 남긴다(덮지 않는다).
+ *  ⚠ 답을 못 받은 부팅(한도 · 오류)은 부르지 않는다 — 모르는 것을 «잠그지 않음» 으로 적지 않는다. 던지지 않는다.
+ */
+export function noteGateClear(store: KVR | null | undefined, userId: string | number | null | undefined, st: GateState): void {
+  const id = userId == null ? '' : String(userId);
+  if (!store || !id) return;
+  try { if (st === 'pending') store.removeItem(GATE_CLEAR_KEY); else store.setItem(GATE_CLEAR_KEY, id); } catch (_) { /* 프라이빗 창 */ }
 }

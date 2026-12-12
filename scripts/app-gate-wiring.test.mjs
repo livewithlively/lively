@@ -68,8 +68,9 @@ ok(/gate: gateBoot\.gate, plan: gateBoot\.plan,/.test(call), "W5 모달은 부�
 ok(/lock: \(on\) => \{ root\?\.toggleAttribute\('inert', on\); root\?\.classList\.toggle\('apg-locked', on\); \}/.test(call), "W5 ★ 잠금은 셸 뿌리의 inert 를 같은 값으로 켜고 끈다");
 {
   //  풀린 뒤 갈 곳 — «브라우저에서 사용» 을 고른 처음 오는 사람은 처음 설정으로, 나머지는 미뤄 둔 안내 카드.
-  const un = /onUnlock: \(why\) => \{([\s\S]*?)\n\s*\},/.exec(call);
-  ok(!!un, "W4 문이 풀릴 때의 콜백이 까닭(why)을 받는다");
+  //  #6173 — 모달이 셸보다 먼저 서므로 갈 곳은 셸이 선 뒤(shellReady)에 정한다.
+  const un = /onUnlock: \(why\) => \{ void Promise\.race\(\[shellReady, new Promise<void>\(\(r\) => setTimeout\(r, \d+\)\)\]\)\.then\(\(\) => \{([\s\S]*?)\n\s*\}\); \},/.exec(call);   // 셸이 끝내 서지 못하면 상한 뒤 정한다(리뷰)
+  ok(!!un, "W4 문이 풀릴 때의 콜백이 까닭(why)을 받고, 셸이 선 뒤에 갈 곳을 정한다");
   const body = un ? un[1] : "";
   //  갈 곳의 판정은 순수 함수(unlockDest — 표는 app-gate-rules.test.mjs U1~U5)다. 여기서는 그 함수에 부팅의 사실을 그대로 넘기는지만 본다.
   ok(/const dest = unlockDest\(\{ why, firstRun: state\.me\?\.first_run === true, onboardingDone: onboardingDone\(\), hadBoot: gateHadBoot, wsSwitched \}\);/.test(body),
@@ -82,6 +83,27 @@ ok(/lock: \(on\) => \{ root\?\.toggleAttribute\('inert', on\); root\?\.classList
   ok(/import \{ unlockDest \} from '\.\.\/lib\/app-gate-rules\.js';/.test(MAIN), "U1 판정 함수를 규칙 파일에서 가져온다");
 }
 ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소개를 넘기는 콜백이 남아 있지 않다");
+
+// ── #6173 반짝임 — 문이 설 부팅은 셸을 그리기 전에 덮고, 판정이 나오는 대로 모달을 세운다 ──
+//  (2026-12-13 공동창업자 «동료 초대 뜨기 바로 전에 잠깐 워크스페이스 반짝». 덮개의 동작 자체는 app-gate-modal.test.mjs C 가 잰다.)
+{
+  const iHidden = MAIN.indexOf("root.hidden = false;");
+  const iRelay = MAIN.indexOf("if (landing) { renderRelayLanding(root, landing); return; }");
+  const iCover = MAIN.indexOf("coverAppGate();");
+  const iFirstAwait = MAIN.indexOf("await ", iHidden);
+  const iFirstPaint = MAIN.indexOf("root.replaceChildren(", iHidden);
+  const iDraw = MAIN.indexOf("drawSide();", iHidden);
+  ok(iCover > iRelay && iRelay > iHidden && (MAIN.match(/coverAppGate\(/g) || []).length === 1,
+    "F1 ★ 덮개는 한 자리 — 셸 뿌리를 드러낸 뒤 · 돌아온 탭(릴레이 결과 화면)을 가른 뒤(그 화면은 덮지 않는다)", [iHidden, iRelay, iCover]);
+  ok(iCover > 0 && iCover < iFirstAwait && iCover < iFirstPaint && iCover < iDraw,
+    "F2 ★ 덮개는 셸을 그리기 전 · 부팅의 첫 기다림(await) 전에 동기로 깐다 — 첫 그림에 워크스페이스가 섞이지 않는다", [iCover, iFirstAwait, iFirstPaint, iDraw]);
+  const iPlan = MAIN.indexOf("await planAppGate()"), iStart = MAIN.indexOf("startAppGate({"), iLoaded = MAIN.indexOf("const loaded = loadData();"), iActivate = MAIN.indexOf("tabsApi.activate(", iPlan);
+  ok(iPlan > 0 && iStart > iPlan && iStart < iLoaded && iStart < iActivate,
+    "F3 ★ 모달은 판정이 나오는 대로 선다 — 목록(loadData) · 첫 화면(탭 켜기)을 기다리지 않는다", [iPlan, iStart, iLoaded, iActivate]);
+  const iUp = MAIN.indexOf("shellUp();"), iHash = MAIN.indexOf("window.addEventListener('hashchange', () => { histStamp(); void onHash(); });");
+  ok(iUp > iHash && iHash > iStart && (MAIN.match(/shellUp\(\);/g) || []).length === 1,
+    "F4 ★ 모달이 일찍 풀려도 갈 곳(주소 바꾸기)은 라우터가 듣기 시작한 뒤에 정한다", [iHash, iUp]);
+}
 
 // ── 처음 설정 = 가져오기 셸 ──
 {

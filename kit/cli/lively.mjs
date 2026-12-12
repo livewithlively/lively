@@ -1260,6 +1260,13 @@ export function wireTargets(present = [], want = "", only = false) {
   return only && picked.length ? present.filter((h) => picked.includes(h)) : [...present];
 }
 
+/** (순수, #6173) 설치기(user-install.mjs)에 넘길 하네스 인자 — 비면 `--no-harness`(공용 자산만). 설치기는 `--harness` 가 없으면 claude 로
+ *  치므로(손 실행의 기본값) «없음» 을 빈 인자로 넘기면 안 된다 — 그게 Claude Code 없는 PC 에 Claude 를 잇던 길이다. */
+export function userInstallHarnessArgs(harnesses) {
+  const list = Array.isArray(harnesses) ? harnesses.filter(Boolean) : [];
+  return list.length ? ["--harness", list.join(",")] : ["--no-harness"];
+}
+
 /** (순수) 설치 끝 안내의 «무엇을 켜면» — 배선한 하네스를 사람이 켜는 이름으로. 종전엔 claude(+codex)로 고정이라
  *  Cursor·grok 만 쓰는 사람에게 «claude 를 켜면» 이라고 말했다(#4927 격리 리뷰). 모르는 id 는 그대로, 비면 claude. */
 const LAUNCH_NAME = { claude: "claude", codex: "codex", opencode: "opencode", antigravity: "agy", grok: "grok", cursor: "Cursor" };
@@ -1514,11 +1521,14 @@ async function syncKit({ label, offerHarness, want = "", yes = false, only = fal
       harnesses = kept;
     }
     if (!harnesses.length) {
-      warn("하네스 없이 진행합니다 — 맥락·훅은 설치되지만 켤 AI 가 없습니다.");
+      //  #6173 — 종전엔 여기서 claude 로 바꿔 쳐서, Claude Code 가 없는 PC 에도 ~/.claude/settings.json 훅을 박았다. 그 훅이 곧
+      //   status 의 harness.claude.wired 라 앱 «내 컴퓨터» 가 «Claude Code 연결됨» 이라 했고(Codex 만 연결한 윈도우 PC 실측 — 새 PC 의
+      //   키트 복구 `lively update` 가 AI 를 깔기 전에 돈다), 다음 update 부터는 그 배선이 detectHarnesses 의 «있음» 이 되어 영영 남았다.
+      //   이제 공용 자산(~/.lively)만 깐다 — AI 를 깐 뒤 `lively install`(앱은 [연결])이 그 AI 에 잇는다.
+      warn("연결할 AI 가 없어 공용 파일만 설치합니다 — 어떤 AI 에도 연결하지 않았습니다.");
       info("AI 를 설치한 뒤 `lively install` 을 다시 실행하면 배선이 완료됩니다.");
-      harnesses = ["claude"];   // 자산은 깔아 둔다 — 나중에 claude 를 깔면 바로 작동.
     }
-    say(dim(`  하네스: ${harnesses.join(", ")}`));
+    say(dim(`  하네스: ${harnesses.join(", ") || "없음"}`));
 
     say(dim("  [2/3] 설치 중…"));
     step("kit-install", "설치 중", "start", 2);
@@ -1526,7 +1536,7 @@ async function syncKit({ label, offerHarness, want = "", yes = false, only = fal
     //  ⚠ LIVELY_TOKEN 을 **명시 주입**한다: user-install.mjs 의 org-seed fetch 는 아직 env 우선이라(그쪽:539),
     //   안 주면 이 셸의 스테일 env 로 시드를 받아 **번들은 새 신원·시드는 옛 신원**으로 갈린다(#916 계열).
     //   token() 이 정본(파일)을 이미 풀었으니 그 값을 그대로 물려준다 — process.env 전역을 덮지 않는 이유는 afterLogin 주석 참조.
-    run(process.execPath, [join(root, "setup", "user-install.mjs"), "--allow-host-effects", "--clone-root", root, "--harness", harnesses.join(",")],
+    run(process.execPath, [join(root, "setup", "user-install.mjs"), "--allow-host-effects", "--clone-root", root, ...userInstallHarnessArgs(harnesses)],
       { env: { LIVELY_TOKEN: token() } });
     // 조직 자산 미리 받기(#5013) — 설치 직후 첫 대화에도 라이블리 스킬이 보이게(preloadHarnessAssets 머리말).
     //  하네스당 몇 초(게이트웨이가 느리면 스크립트가 ~5초에 스스로 끊는다)라 시작을 먼저 알린다.
@@ -1546,7 +1556,7 @@ async function syncKit({ label, offerHarness, want = "", yes = false, only = fal
 
     say("");
     say(green(bold("=== 끝! ===")));
-    await sayLaunchNotice(harnesses);
+    if (harnesses.length) await sayLaunchNotice(harnesses);   // 연결한 AI 가 없으면 «claude 를 켜면» 이라고 말하지 않는다(#6173)
     say(dim("  (훅은 세션 시작에 스냅샷됩니다 — 이미 켜 둔 세션이 있으면 껐다 켜세요.)"));
     say(dim("  상태 확인: ") + bold("lively status") + dim("    문제 진단: ") + bold("lively doctor"));
     // WSL(#5041) — 윈도우에서 install·setup 할 때만(자동·수동 update 마다 되풀이하지 않는다 — status 가 흐린 한 줄로 늘 보여 준다).
