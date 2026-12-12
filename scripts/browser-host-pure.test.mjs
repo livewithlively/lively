@@ -27,6 +27,43 @@ const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
 const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDOFF_WAKE_FAIL, HANDOFF_REPLAY_MS, HANDOFF_WAKE_MS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 
+// ── ST. 사람 차례에는 «새 창 → 같은 탭» 고리를 끈다(#5999 · 운영 실측 2026-12-13 — 피그마의 구글 로그인) ──
+//  ST1 ★ 시한 — 사람에게 넘긴 동안은 0 · 아니면 AI 가 마지막으로 쓴 때 + 따뜻한 시간(aiAt 0 이면 지금부터)
+//  ST2 ★ 고리 — 시한 안이면 팝업(window.open)을 같은 탭으로 옮기고 · 시한 0 이면 원래 window.open 으로 넘긴다(팝업 창 · opener 가 산다)
+//  ST3 고리는 멱등 — 두 번째로 걸면 시한만 바뀐다(다시 감싸지 않는다)
+//  ST4 ★ 배선 — 넘김을 걸 때 고리를 다시 걸고(꺼짐) · 고리의 시한은 sameTabUntil(…, 넘김 중인가, …)
+{
+  const { sameTabUntil, pageSameTab } = await import(join(root, "public/app/lib/browser-page.js"));
+  assert.equal(sameTabUntil(1_000, true, 5_000, 60_000), 0, "★ ST1 사람 차례인데 고리가 켜져 있다 — 팝업 로그인이 같은 탭으로 옮겨져 끝나지 않는다");
+  assert.equal(sameTabUntil(1_000, false, 5_000, 60_000), 61_000, "ST1 AI 차례의 시한");
+  assert.equal(sameTabUntil(0, false, 5_000, 60_000), 65_000, "ST1 AI 가 쓴 적 없으면 지금부터");
+  assert.equal(sameTabUntil(0, true, 5_000, 60_000), 0, "ST1 사람 차례는 늘 0");
+  const saved = { window: globalThis.window, document: globalThis.document, location: globalThis.location };
+  try {
+    const opened = [];
+    const win = { open: (...a) => { opened.push(a); return "popup"; } };
+    globalThis.window = win; globalThis.document = { addEventListener() {} }; globalThis.location = { href: "https://www.figma.test/login" };
+    assert.equal(pageSameTab(Date.now() + 60_000), true, "ST3 처음 걸면 true");
+    const r1 = win.open("https://accounts.google.test/o/oauth2?x=1", "_blank", "width=500,height=600");
+    assert.equal(globalThis.location.href, "https://accounts.google.test/o/oauth2?x=1", "ST2 대조 — AI 차례엔 팝업이 같은 탭으로 온다");
+    assert.equal(opened.length, 0); assert.equal(r1, win);
+    globalThis.location.href = "https://www.figma.test/login";
+    assert.equal(pageSameTab(0), false, "ST3 두 번째는 다시 감싸지 않는다");
+    const r2 = win.open("https://accounts.google.test/o/oauth2?x=1", "_blank", "width=500,height=600");
+    assert.equal(globalThis.location.href, "https://www.figma.test/login", "★ ST2 사람 차례인데 팝업이 같은 탭으로 옮겨졌다(원래 페이지가 사라져 로그인 결과를 받을 곳이 없다)");
+    assert.deepEqual(opened, [["https://accounts.google.test/o/oauth2?x=1", "_blank", "width=500,height=600"]], "ST2 원래 window.open 으로 그대로 넘긴다");
+    assert.equal(r2, "popup");
+    pageSameTab(Date.now() + 60_000);
+    win.open("https://b.test/", "_blank");
+    assert.equal(globalThis.location.href, "https://b.test/", "ST3 시한을 다시 주면 고리가 다시 산다"); assert.equal(opened.length, 1);
+  } finally { for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete globalThis[k]; else globalThis[k] = saved[k]; } }
+  const tabsTs = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
+  const req = /export function requestHandoff\([\s\S]*?\n\}/.exec(tabsTs)?.[0] ?? "";
+  assert.match(req, /t\.handoff = \{ message, resolve \};[\s\S]{0,260}?if \(t\.isReady\) void sameTab\(t\);/, "★ ST4 넘김을 걸 때 고리를 끄지 않는다(지금 떠 있는 페이지의 고리가 켜진 채 남는다)");
+  assert.match(tabsTs, /callSource\(pageSameTab, sameTabUntil\(t\.aiAt, !!t\.handoff, Date\.now\(\), AI_WARM_MS\)\)/, "ST4 고리의 시한이 넘김 여부를 보지 않는다");
+  ok(true, "ST 사람 차례의 팝업 — 시한 · 고리 동작 · 멱등 · 배선");
+}
+
 // ── BL. «빈 화면으로»(#5999 · 운영 실측 2026-12-13) — AI 가 `about:blank` 을 열면 탭을 비운다. 구글 검색이 열리면 안 된다 ──
 //  BL1 ★ about:blank 판정 — 앞뒤 공백 · 대소문자 무시 · 그 밖의 about: · 빈 값 · 주소 · 검색어는 아니다
 //  BL2 대조 — 주소 정규화는 about:blank 을 검색어로 읽는다(그래서 이동이 이 판정을 먼저 봐야 한다)
