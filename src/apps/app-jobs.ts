@@ -165,7 +165,11 @@ export async function startAppJob(input: Record<string, unknown>, user: LivelyUs
     route: String(input.route), body: enc.json, bodyBytes: enc.bytes, label: jobLabelOf(input.label), timeoutS: to.timeout,
     source: toolCeiling ? MCP_TOOL_JOB_SOURCE : actorSource(user, ctx.source), parentId, depth, ...(scopeCeiling ? { scopeCeiling } : {}), ...(unattended ? { unattended } : {}),
     ...(automation ? { automation } : {}),
-  }, (have) => jobAdmissionError(policy, have)?.error ?? null);
+  }, (have) => jobAdmissionError(policy, have)?.error ?? null, dispatchCapsOf(policy));
+  //  줄 세우기가 세기 전에 빈 자리로 넘긴 작업(앞 요청이 받아 두고 아직 부르지 못한 것 · 끝난 작업의 자리)을 부른다 — 거절(429)이어도 넘긴 것은 부른다.
+  if (out.claimed.length) {
+    await invokeClaimed(out.claimed, env, deps).catch((e) => logger.warn({ err: (e as Error)?.message ?? e, app: appId }, "[app-jobs] 넘긴 작업 부르기 실패 — 감시가 다시 민다"));
+  }
   if ("denied" in out) throw new HttpError(429, out.denied);
   logger.info({ app: appId, job: out.row.id, alias, version, source: out.row.source }, "[app-jobs] 작업을 받았다(#4486)");
   //  곧바로 부를 수 있으면 부른다(다음 감시를 기다리지 않게) — 실패해도 받은 것은 그대로(감시가 다시 민다).
@@ -240,6 +244,9 @@ export async function cancelAppJobFor(id: number, user: LivelyUser, deps: AppJob
 const permanentInvokeError = (e: unknown): boolean =>
   e instanceof AwsError && e.status >= 400 && e.status < 500 && e.status !== 429 && e.code !== "TooManyRequestsException";
 
+/** 부르기 고르기의 동시 상한 — 앱 상한은 워크스페이스 상한까지로 깎는다. */
+const dispatchCapsOf = (p: AppServerPolicy): js.DispatchCaps => ({ workspace: p.jobs_running_workspace, app: Math.min(p.jobs_running_app, p.jobs_running_workspace) });
+
 /**
  * 줄을 민다 — 워크스페이스 · 앱 동시 상한 안에서 기다린 작업을 골라(그 자리에서 dispatched + 새 부르기 비밀) 함수를 비동기로 부른다.
  *  부르기 전에 앱 · 서버를 한 번 더 본다(그사이 지웠거나 · 껐거나 · 멈췄으면 끝낸다). 부른 수.
@@ -248,7 +255,11 @@ export async function dispatchAppJobs(deps: AppJobDeps = liveAppJobDeps()): Prom
   const env = deps.env();
   if (!env) return 0;
   const p = await deps.policy();
-  const picked = await js.claimDispatchable({ workspace: p.jobs_running_workspace, app: Math.min(p.jobs_running_app, p.jobs_running_workspace) });
+  return invokeClaimed(await js.claimDispatchable(dispatchCapsOf(p)), env, deps);
+}
+
+/** dispatched 로 넘긴 작업들을 부른다(줄 밀기 · 줄 세우기가 넘긴 것) — 앱 · 서버를 한 번 더 보고, 부르기 실패는 끝내거나 줄로 되돌린다. 부른 수. */
+async function invokeClaimed(picked: js.ClaimedAppJob[], env: AppServerEnv, deps: AppJobDeps): Promise<number> {
   let n = 0;
   for (const { row: j, secret } of picked) {
     const end = (error: string): Promise<unknown> => js.endAppJob(j.id, ["dispatched"], { status: "failed", error });

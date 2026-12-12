@@ -234,14 +234,61 @@ try {
   const s5b = await st5();
   chk("C5b 하나 끝나면 곧바로 다음 — 오래 기다린 것부터(notes 셋째)", s5b === "notes:dispatched:2 notes:done:1 notes:queued:1 other:dispatched:1 other:queued:1" && (await jobRow(n5[2].id)).status === "dispatched", s5b);
 
-  // ── C6 대기 · 하루 상한 — 동시에 와도 넘지 않는다 ──
+  // ── C6 대기 · 하루 상한 — 동시에 와도 넘지 않는다 · 상한보다 적게 받지도 않는다 ──
   await resetJobs();
   await setAppServerPolicy({ jobs_running_app: 1, jobs_running_workspace: 1, jobs_queued_app: 2 }, { actor: "t" });
-  const burst = await Promise.allSettled(Array.from({ length: 8 }, () => start({})));
-  const okN = burst.filter((b) => b.status === "fulfilled").length;
-  const deny = burst.filter((b) => b.status === "rejected").map((b) => b.reason?.status);
-  const s6 = await st5();
-  chk("C6 대기 상한 2 — 동시에 여덟 번 와도 받은 수는 부름 1 + 줄 2 · 나머지 429", okN === 3 && deny.length === 5 && deny.every((s) => s === 429) && s6 === "notes:dispatched:1 notes:queued:2", `${okN} ${deny} ${s6}`);
+  const burstOf = async (n) => {
+    const b = await Promise.allSettled(Array.from({ length: n }, () => start({})));
+    return { ok: b.filter((x) => x.status === "fulfilled").length, deny: b.filter((x) => x.status === "rejected").map((x) => x.reason?.status), s: await st5(), calls: invokes.length };
+  };
+  const b6 = await burstOf(8);
+  chk("C6 대기 상한 2 — 동시에 여덟 번 와도 받은 수는 부름 1 + 줄 2 · 나머지 429 · 함수 부르기 1(동시 상한)",
+    b6.ok === 3 && b6.deny.length === 5 && b6.deny.every((s) => s === 429) && b6.s === "notes:dispatched:1 notes:queued:2" && b6.calls === 1, JSON.stringify(b6));
+  //  C6c 첫 작업을 받은 요청의 부르기 전환(queued → dispatched)이 다른 요청들의 세기보다 늦어도 같다 — 종전엔 받아 두고 아직 안 부른 작업이
+  //   «기다리는 작업» 으로 세어져 부름 1 + 줄 1 만 받았다(머지 큐 run 48997537644). 고르기의 워크스페이스 잠금 문장을 보내기 전에 쉬게 해 그 차례를 만든다.
+  const slowDispatch = async (ms, run) => {
+    const connect = itemsPool.connect; const spied = [];
+    itemsPool.connect = function (...a) {
+      if (a.length) return connect.apply(itemsPool, a);   // pool.query 가 콜백으로 부르는 길 — 트랜잭션이 아니다
+      return connect.call(itemsPool).then((c) => {
+        const query = c.query;
+        c.query = function (t, ...r) {
+          return /lvly-app-job-dispatch/.test(String(typeof t === "string" ? t : t?.text)) ? sleep(ms).then(() => query.call(c, t, ...r)) : query.call(c, t, ...r);
+        };
+        spied.push([c, query]); return c;
+      });
+    };
+    try { return await run(); } finally { itemsPool.connect = connect; for (const [c, query] of spied) c.query = query; }
+  };
+  await resetJobs();
+  await setAppServerPolicy({ jobs_running_app: 1, jobs_running_workspace: 1, jobs_queued_app: 2 }, { actor: "t" });
+  const b6c = await slowDispatch(100, () => burstOf(8));
+  chk("C6c 부르기 전환이 늦어도 받은 수는 부름 1 + 줄 2 · 나머지 429 · 함수 부르기 1 — 넘겨 받지도 덜 받지도 않는다",
+    b6c.ok === 3 && b6c.deny.length === 5 && b6c.deny.every((s) => s === 429) && b6c.s === "notes:dispatched:1 notes:queued:2" && b6c.calls === 1, JSON.stringify(b6c));
+  //  C6d 줄 세우기는 세기 전에 빈 자리를 채우고, 거절(429)한 요청도 채운 작업을 부른다 — 자리가 빈 채 줄에 선 둘(받아 두고 아직 안 부른 것 · 끝난 작업의 자리)이 있고 대기 상한 1.
+  await resetJobs();
+  await setAppServerPolicy({ jobs_running_app: 1, jobs_running_workspace: 1, jobs_queued_app: 1 }, { actor: "t" });
+  const [q6d1, q6d2] = (await q(`INSERT INTO org_app_job(app_id, status, requester, variant, alias, function_name, lambda_version, route, body, timeout_s)
+           SELECT 'notes','queued','pgt-alice','pub','cur','lvly-app-notes-ws','3','/api/jobs/run','{}',900 FROM generate_series(1, 2) RETURNING id`)).map((r) => Number(r.id)).sort((a, b) => a - b);
+  const d6d = await errOf(start({}));
+  const s6d = await st5();
+  const inv6d = lastInvoke(q6d1);
+  chk("C6d 빈 자리를 채운 뒤 세어 429(줄 1 = 상한) · 채운 작업(먼저 선 것)은 그 요청이 부른다 · 새 줄 없음",
+    d6d?.status === 429 && (await jobRow(q6d1)).status === "dispatched" && !!inv6d && credOf(inv6d)?.kind === "call"
+      && (await jobRow(q6d2)).status === "queued" && invokes.length === 1 && s6d === "notes:dispatched:1 notes:queued:1",
+    JSON.stringify({ d: d6d?.status, s6d, calls: invokes.length }));
+  //  C6e 같은 자리에서 대기 상한 2 — 줄에 둘이 서 있어도 하나는 빈 자리로 가니 기다리는 것은 하나 → 받는다(세고 나서 채우면 2 로 세어 429 였다).
+  await resetJobs();
+  await setAppServerPolicy({ jobs_running_app: 1, jobs_running_workspace: 1, jobs_queued_app: 2 }, { actor: "t" });
+  const [q6e1, q6e2] = (await q(`INSERT INTO org_app_job(app_id, status, requester, variant, alias, function_name, lambda_version, route, body, timeout_s)
+           SELECT 'notes','queued','pgt-alice','pub','cur','lvly-app-notes-ws','3','/api/jobs/run','{}',900 FROM generate_series(1, 2) RETURNING id`)).map((r) => Number(r.id)).sort((a, b) => a - b);
+  const e6e = await errOf(start({}));
+  const s6e = await st5();
+  const inv6e = lastInvoke(q6e1);
+  chk("C6e 빈 자리로 갈 작업은 기다리는 작업으로 세지 않는다 — 줄 둘 · 대기 상한 2 → 받음 · 먼저 선 것은 부름 · 나머지 둘이 줄",
+    e6e === null && (await jobRow(q6e1)).status === "dispatched" && !!inv6e && credOf(inv6e)?.kind === "call" && (await jobRow(q6e2)).status === "queued"
+      && invokes.length === 1 && s6e === "notes:dispatched:1 notes:queued:2",
+    JSON.stringify({ e: e6e?.status, s6e, calls: invokes.length }));
   await resetJobs();
   await setAppServerPolicy({ jobs_daily_app: 2 }, { actor: "t" });
   await start({}); await start({});
