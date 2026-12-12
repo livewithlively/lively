@@ -150,10 +150,16 @@ export function distillerScopeSql(d: DistillerRow, p: Params, alias = "s", owner
 //  higher = 배정 순서상 이 증류기보다 앞선 enabled 증류기들.
 //  ⚠ 전 술어를 COALESCE(...,false) 로 감싸는 게 이 함수의 핵심이다. 감싸지 않으면 채널·작성자가 NULL 인 자료에서
 //   술어가 NULL 이 되고 NOT NULL=NULL 이라 **어느 레인에도 안 잡혀 조용히 사라진다**(고객사 A 실측: 채널 NULL 자료 761건).
+//  ⚠ 상위 레인들은 **부정 하나**로 묶는다 — NOT COALESCE((h1) OR (h2) OR …, false). 레인마다 NOT COALESCE(hi, false) 를
+//   이어 붙이면 플래너가 절마다 선택도를 0.5 로 보고 곱해, 상위 레인 k 개에서 후보를 0.5^k 로 추정한다. 상위 레인이 열 몇 개면
+//   추정이 1행으로 무너지고, 사전필터 조인이 Nested Loop 가 되어 사전필터 집계를 스레드마다 다시 돈다(스레드 수 × 자료 수 —
+//   앱 역할에서 statement timeout). 묶은 부정은 추정이 레인 수와 무관하다. 결과는 같다(3값 논리: 둘 다 «어느 상위 스코프도
+//   참이 아닐 때» 참이다 — 미결정(NULL)은 담당이 아니다). 계획은 lane-stack-plan.pg-test.mjs L2 가 지킨다.
 export function distillerExclusiveSql(d: DistillerRow, higher: DistillerRow[], p: Params, alias = "s"): string {
   const mine = `COALESCE((${distillerScopeSql(d, p, alias)}), false)`;
-  const not = higher.map((h) => `NOT COALESCE((${distillerScopeSql(h, p, alias)}), false)`);
-  return [mine, ...not].join("\n       AND ");
+  if (!higher.length) return mine;
+  const any = higher.map((h) => distillerScopeSql(h, p, alias));
+  return `${mine}\n       AND NOT COALESCE((${any.join(") OR (")}), false)`;
 }
 
 // 배정 순서상 d 보다 앞선 enabled 증류기들 — 자동 정지 레인도 포함한다(자기 몫을 계속 맡는다 · isAutoDisabledLane).
@@ -386,8 +392,10 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
   //  켜진 레인 각각의 **담당** 스코프 — 하나라도 참이면 그 레인이 언젠가 가져간다(방치가 아니다).
   //  ⚠ ownershipOnly=true — 제외·품질 축을 빼고 담당만 본다. 종전엔 전체 술어를 썼는데, 그러면
   //   exclude 한 채널과 min_chars·lookback 미달분이 'NOT(...)' 에서 뒤집혀 방치로 잡혔다.
-  const claimed = enabled.map((d) => `COALESCE((${distillerScopeSql(d, p, "s", true)}), false)`);
-  const notClaimed = claimed.length ? `NOT (${claimed.join(" OR ")})` : "TRUE";
+  //  ⚠ 레인마다 COALESCE 로 감싼 뒤 OR 로 잇지 않고 OR 전체를 COALESCE 하나로 감싼다 — 레인마다 감싸면 플래너가 절마다
+  //   0.5 로 보고 곱해 켜진 레인 수만큼 추정이 무너진다(distillerExclusiveSql 머리말과 같은 이유). 결과는 같다(3값 논리).
+  const claimed = enabled.map((d) => distillerScopeSql(d, p, "s", true));
+  const notClaimed = claimed.length ? `NOT COALESCE((${claimed.join(") OR (")}), false)` : "TRUE";
   //  🔴 어느 레인이든 **명시적으로 제외**한 것은 폴백도 손대지 않는다. exclude_* 는 운영자의 "증류 대상
   //   아님" 의사표시이고, 폴백의 목적은 담당이 없어 굶는 자료를 구제하는 것이다(#1631) — 제외분을
   //   되살리는 것이 아니다. 종전엔 제외가 곧 '아무도 안 집음'이 되어 폴백이 그대로 주워 갔다.

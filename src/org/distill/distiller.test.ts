@@ -164,7 +164,22 @@ t("X5 정보 부재가 배제가 되지 않는다 — 모든 부정 절이 부�
   const sql = distillerExclusiveSql(me, [h1, h2], new Params());
   assert.ok(everyNegationAbsorbsMissing(sql),
     "부정 절이 부재를 흡수하지 않으면 채널·작성자가 없는 자료는 어느 레인에도 안 잡혀 영영 증류되지 않는다");
-  assert.equal((sql.match(/NOT COALESCE\(\(/g) || []).length, 2);
+  //  두 상위 레인이 COALESCE 하나 안에서 OR 로 묶여야 부재(NULL)가 «담당 아님» 으로 흡수된다(OR 전체가 NULL → false).
+  assert.match(sql, /NOT COALESCE\(\(\(s\.fields->>'container_name' = ANY\(\$\d+::text\[\]\)\)\) OR \(\(s\.fields->>'author_name' = ANY\(\$\d+::text\[\]\)\)\), false\)/,
+    "상위 레인 스코프들이 COALESCE 하나 안의 OR 로 묶이지 않았다");
+});
+
+t("X6 상위 레인을 레인마다 부정해 이어 붙이지 않는다 — 부정 하나로 묶는다(레인 수만큼 추정이 0.5 씩 곱해져 무너진다)", () => {
+  //  🔴 레인마다 NOT COALESCE(hi, false) 를 AND 로 이으면 플래너가 절마다 0.5 로 보고 곱해 상위 레인 k 개에서 후보를 0.5^k 로
+  //   추정한다. 열 몇 개면 1행으로 무너져 사전필터 집계를 스레드마다 다시 도는 계획이 된다(lane-stack-plan.pg-test.mjs L2).
+  const me = mk({ id: 20, priority: 0 });
+  const higher = Array.from({ length: 12 }, (_, k) => mk({ id: 100 + k, priority: 50 - k, include_channels: [`c${k}`] }));
+  const p = new Params();
+  const sql = distillerExclusiveSql(me, higher, p);
+  assert.equal((sql.match(/\bNOT\b/g) || []).length, 1, "상위 12개 → 부정은 하나여야 한다(레인마다 이어 붙이면 12개)");
+  assert.equal((sql.match(/ OR /g) || []).length, 11, "상위 12개의 스코프가 한 부정 안에 OR 로 묶인다");
+  assert.equal((sql.match(/container_name' = ANY/g) || []).length, 12, "상위 레인 스코프가 하나도 빠지지 않는다");
+  assert.equal(p.values.length, 12, "상위 레인 값이 빠짐없이 바인딩된다");
 });
 
 // ── C. 배정 순서 ───────────────────────────────────────────────────────────
@@ -343,7 +358,20 @@ t("N5 방치 질의도 '보고 버림'을 제외한다 — 레인 인박스와 �
   assert.match(sql, /ss\.seen_at >= s\.updated_at/,
     "판정 시각을 자료 수정 시각과 비교하지 않는다 — 원문이 바뀌어도 영구 배제된다");
   //  레인 스코프 판정은 그대로 살아 있어야 한다(방치 = 어느 레인도 안 집는 것).
-  assert.match(sql, /NOT \(COALESCE/, "레인 스코프로 방치를 재지 않는다");
+  assert.match(sql, /NOT COALESCE\(\(/, "레인 스코프로 방치를 재지 않는다");
+});
+
+t("N12 방치 판정은 켜진 레인들의 담당을 부정 하나로 묶는다 — 레인마다 COALESCE 로 감싸 OR 로 이으면 추정이 레인 수만큼 무너진다", () => {
+  //  NOT (COALESCE(a,false) OR COALESCE(b,false) …) 는 플래너가 항마다 0.5 로 보고 곱해 켜진 레인 k 개에서 0.5^k 로 추정한다.
+  //   OR 전체를 COALESCE 하나로 감싸면(NOT COALESCE((a) OR (b) …, false)) 결과는 같고(3값 논리) 추정은 레인 수와 무관하다.
+  const lanes = Array.from({ length: 12 }, (_, k) => mk({ id: 200 + k, include_channels: [`c${k}`] }));
+  const where = strandedWhereSql(lanes, new Params(), null);
+  assert.equal((where.match(/NOT COALESCE\(\(/g) || []).length, 1, "켜진 레인 12개 → 담당 부정은 하나여야 한다");
+  assert.ok(!/NOT \(COALESCE/.test(where), "레인마다 COALESCE 로 감싼 OR 꼴이 남아 있다");
+  assert.equal((where.match(/container_name' = ANY/g) || []).length, 12, "켜진 레인 담당이 하나도 빠지지 않는다");
+  assert.ok(everyNegationAbsorbsMissing(where), "담당 부정이 부재를 흡수해야 한다 — 칸이 없는 자료가 방치에서 사라지면 아무도 안 집는다");
+  //  켜진 레인이 없으면 담당 부정이 아예 없다(전부 방치).
+  assert.ok(!/NOT COALESCE/.test(strandedWhereSql([], new Params(), null)), "켜진 레인이 없으면 담당 부정이 없어야 한다");
 });
 
 t("N7 방치 판정은 담당 축만 본다 — 제외·품질 필터를 뒤집어 방치로 만들지 않는다", () => {
