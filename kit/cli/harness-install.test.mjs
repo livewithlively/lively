@@ -272,3 +272,24 @@ test("M16 status --json 이 지원 능력(caps)을 싣는다 — 구 CLI 는 이
   assert.ok(M.CLI_CAPS.includes("install-multi") && M.CLI_CAPS.includes("work-root-add"));
   assert.ok(/caps: CLI_CAPS/.test(CLI), "gatherStatus 가 caps 를 싣지 않는다");
 });
+
+// ── #6173 고를 AI 가 없을 때 설치기에 무엇을 넘기나 — Claude Code 가 없는 PC 에 Claude 를 잇지 않는다 ──
+//  사고: Codex 만 연결한 윈도우 PC 의 «내 컴퓨터» 가 «Claude Code 연결됨». 새 PC 의 키트 복구(`lively update`) 때 AI 가 하나도 없어
+//   «하네스 없이 진행» 이 `--harness claude` 로 설치기를 불렀고, ~/.claude/settings.json 훅 = status 의 claude wired 가 됐다.
+test("H1 배선할 하네스가 없으면 --no-harness(claude 로 접지 않는다)", () => {
+  assert.deepEqual(M.userInstallHarnessArgs([]), ["--no-harness"]);
+});
+test("H2 목록이 없으면(undefined · null) --no-harness", () => {
+  assert.deepEqual(M.userInstallHarnessArgs(undefined), ["--no-harness"]);
+  assert.deepEqual(M.userInstallHarnessArgs(null), ["--no-harness"]);
+});
+test("H3 하나면 --harness 그것", () => {
+  assert.deepEqual(M.userInstallHarnessArgs(["codex"]), ["--harness", "codex"]);
+});
+test("H4 여럿이면 쉼표 목록(순서 그대로)", () => {
+  assert.deepEqual(M.userInstallHarnessArgs(["claude", "codex"]), ["--harness", "claude,codex"]);
+});
+test("H5 syncKit 이 «하네스 없이 진행» 에서 claude 로 바꿔치지 않는다", () => {
+  assert.ok(!/harnesses\s*=\s*\[\s*"claude"\s*\]/.test(CLI), "syncKit 에 harnesses = [\"claude\"] 폴백이 남아 있다");
+  assert.ok(/userInstallHarnessArgs\(harnesses\)/.test(CLI), "syncKit 이 설치기 인자를 userInstallHarnessArgs 로 만들지 않는다");
+});

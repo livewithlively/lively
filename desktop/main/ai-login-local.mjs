@@ -338,8 +338,14 @@ export function createAiLoginSlot() {
   };
 }
 
-/** 설치 확인 창에 적을 «연결할 도구» — 이미 연결된 것은 그대로 두고 이 AI 의 도구를 더한다(순서는 화면 순서). */
-export function toolsWith(order, wired, id) {
+/**
+ * 설치 확인 창에 적을 «연결할 도구» — 이미 연결된 것은 그대로 두고 이 AI 의 도구를 더한다(순서는 화면 순서).
+ *  detected(이 PC 에서 찾은 도구 — detectHarnesses)를 주면 «이미 연결된 것» 은 **있고 배선된 것**만이다(#6173).
+ *   배선(wired)은 그 도구의 설정 파일에 라이블리 훅이 있다는 것뿐이라 도구가 없어도 참일 수 있다 — 구 CLI 가 Claude Code 없는 PC 에
+ *   ~/.claude 훅을 박았고, 그 판에서 ChatGPT 를 이으면 여기서 claude 가 실려 Claude Code 까지 깔렸다. 안 주면 종전대로(구 호출부).
+ */
+export function toolsWith(order, wired, id, detected) {
   const w = wired && typeof wired === "object" ? wired : {};
-  return (Array.isArray(order) ? order : []).filter((h) => h === id || w[h] === true);
+  const here = Array.isArray(detected) ? detected : null;
+  return (Array.isArray(order) ? order : []).filter((h) => h === id || (w[h] === true && (!here || here.includes(h))));
 }

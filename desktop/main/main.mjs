@@ -124,7 +124,7 @@ let loginUrl = null;                // 승인 주소 — [브라우저 다시 �
 let linkBusy = false;               // 앱 주소(lively://open)를 처리하는 중 — 넘겨받기 코드는 한 번만 쓰이고, 그 사이 창 맞춤이 따로 창을 열지 않는다
 let accountEmail = null;            // 계정 세션의 이메일 — «이 컴퓨터 설정» 이 누구로 로그인했는지 보여 준다(계정 서버 /api/me · 넘겨받기 응답)
 let accountEmailFor = null;         // 그 이메일을 받아 온 세션 값 — 세션이 바뀌면 다시 묻는다
-//  지금 계정이 이 앱의 [Lively 앱 열기](loginStart)로 로그인한 것인가 — 그때만 이 PC 설정 확인 창에 [취소] 가 없다(auto-tool.mjs ⚠).
+//  지금 계정이 이 앱의 [계속하기](loginStart)로 로그인한 것인가 — 그때만 이 PC 설정 확인 창에 [취소] 가 없다(auto-tool.mjs ⚠).
 //   앱 주소(lively://open)가 계정을 들여왔거나 바꿨으면 false, 앱을 다시 켜서 모르면 false(기본).
 let accountByApp = false;
 //  그 로그인이 연 워크스페이스(#6066) — 이 PC 준비를 묻지 않는 곳은 여기 하나뿐이다(auto-tool asklessFor).
@@ -2488,7 +2488,7 @@ async function computerAiLogin(arg) {
     //   ★ 이 PC 에 명령어가 아직 없으면(처음 설정 — 앱이 권한 설치를 [나중에] 로 넘겼다) 작업 폴더 · 웹에서 이 PC 쓰기도 함께 한다(#6004).
     //    AI 는 이 PC 에서 돈다 — 도구만 깔고 웹에서 이 PC 쓰기가 꺼져 있으면 연결한 AI 를 쓸 곳이 없다. 명령어가 이미 있으면 도구만 깐다.
     confirmInstall: () => {
-      tools = toolsWith(HARNESS_ORDER, state.harnessWired, v.harness);
+      tools = toolsWith(HARNESS_ORDER, state.harnessWired, v.harness, detectNow());   // 깔린 것만 «이미 연결» (#6173 — 라이블리가 써 둔 훅만 있는 Claude 를 함께 깔던 것)
       const firstRun = !state.cliFound;
       rows = setupRows({
         tools, detected: detectNow(), cliUsable: !!(state.cliFound && !state.cliOutdated && !state.cliBroken),

@@ -15,6 +15,7 @@
 //
 // 사용법(보통은 `lively install` 또는 deploy/install-kit.sh 가 호출): node setup/user-install.mjs --allow-host-effects [--harness claude|codex|opencode|antigravity|grok|cursor|claude,codex,…] [--work-root <abs>]…
 //   --clone-root <dir> 로 발행물 루트 지정(기본: 이 스크립트의 ../). --harness 미지정 시 claude.
+//   --no-harness(#6173): 공용 자산(~/.lively)만 깔고 어떤 AI 설정도 만들지 않는다 — 이 PC 에 고를 AI 가 없을 때 CLI 가 이걸 준다.
 //   Codex(--harness codex): 같은 ~/.lively 자산 + ~/.codex/config.toml([hooks]+[mcp_servers.*]) + ~/.codex/AGENTS.md.
 //     **codex 배선의 정본은 이 파일 하나다** — adapters/codex/install.mjs 라는 형제 설치기가 있었지만 아무도
 //     호출하지 않는 죽은 코드였고, 개선이 거기 들어가 실배포엔 안 나가는 사고를 만들어 #1475 에서 삭제했다.
@@ -1813,9 +1814,13 @@ async function installShared(workRoots) {
 async function main() {
   const workRoots = [];
   for (let i = 0; i < args.length; i++) if (args[i] === "--work-root" && args[i + 1]) workRoots.push(args[i + 1]);
-  const harnesses = String(getOpt("--harness") || "claude").split(",").map((h) => h.trim()).filter(Boolean);
+  //  --no-harness(#6173) — 어떤 AI 에도 잇지 않는다. 종전엔 CLI 가 «AI 가 하나도 없다» 일 때 `--harness claude` 를 줘서, Claude Code 가
+  //   없는 PC 에 ~/.claude/settings.json 훅이 박혔고 → `lively status` 가 claude wired 로 → 앱 «내 컴퓨터» 가 «Claude Code 연결됨» 이라 했다
+  //   (Codex 만 연결한 윈도우 PC 실측). --harness 를 아예 안 준 호출(손 실행 · 구 CLI)은 종전대로 claude 다.
+  const harnesses = args.includes("--no-harness") ? []
+    : String(getOpt("--harness") || "claude").split(",").map((h) => h.trim()).filter(Boolean);
 
-  console.log(`▶ user-level 설치 (발행물 동봉 설치기 — harness=${harnesses.join(",")})`);
+  console.log(`▶ user-level 설치 (발행물 동봉 설치기 — harness=${harnesses.join(",") || "없음(공용 자산만)"})`);
   const ctx = await installShared(workRoots);
 
   // 하네스별 배선 — **표(dispatch)로 돈다.** 종전엔 `if (harnesses.includes("claude"))` / `includes("codex")`

@@ -466,6 +466,13 @@ test("L16 설치할 도구 — 이미 연결된 것은 그대로 두고 이 도�
   assert.deepEqual(toolsWith(HARNESS_ORDER, { claude: "yes", grok: 1 }, "codex"), ["codex"], "참이 아닌 값을 연결됨으로 셌다");
   assert.deepEqual(toolsWith(null, { claude: true }, "codex"), []);
 });
+test("L16b ★ #6173 배선만 남고 이 PC 에 없는 도구는 «이미 연결된 것» 이 아니다 — ChatGPT 연결이 Claude Code 를 깔지 않는다", () => {
+  //  Codex 만 고른 윈도우 PC: 구 CLI 가 ~/.claude 훅을 박아 harnessWired.claude 가 참인데 Claude Code 는 없다.
+  assert.deepEqual(toolsWith(HARNESS_ORDER, { claude: true }, "codex", []), ["codex"], "이 PC 에 없는 Claude Code 를 함께 깐다");
+  assert.deepEqual(toolsWith(HARNESS_ORDER, { claude: true, grok: true }, "codex", ["grok"]), ["codex", "grok"], "있고 연결된 것은 그대로 둔다");
+  assert.deepEqual(toolsWith(HARNESS_ORDER, {}, "codex", []), ["codex"], "누른 도구는 없어도 늘 싣는다(그걸 까려는 것이다)");
+  assert.deepEqual(toolsWith(HARNESS_ORDER, { claude: true }, "codex"), ["claude", "codex"], "detected 를 안 주면 종전대로(구 호출부)");
+});
 
 // ── L17 Windows 는 나무째 끝낸다 ─────────────────────────────────────────────
 const WIN_CMD = "C:\\Users\\t\\AppData\\Roaming\\npm\\codex.cmd";

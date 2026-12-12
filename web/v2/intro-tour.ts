@@ -7,8 +7,12 @@
 //
 //  ── 앱 안에서는 «이 컴퓨터 준비» 와 겹친다 ──────────────────────────────────────
 //   앱을 처음 켜 워크스페이스에 들어오면 앱이 뒤에서 이 컴퓨터를 준비한다(라이블리 명령어 · 작업 폴더 · 웹에서 이 컴퓨터 쓰기 —
-//   desktop/main/auto-tool.mjs). 수백 MB 를 받는 몇 분짜리 일이라, 그 시간을 이 카드가 채운다. 카드 아래에 진행을 한 줄로 보이고,
-//   다 넘겼는데 아직 준비 중이면 같은 줄이 화면 오른쪽 아래에 남아 끝날 때까지 보인다(판정은 lib/intro-tour-rules.ts).
+//   desktop/main/auto-tool.mjs). 수백 MB 를 받는 몇 분짜리 일이라, 그 시간을 이 카드가 채운다. 카드 맨 아래 띠에 진행(1/3~3/3)을 보인다.
+//   ★ 준비가 끝나기 전에는 마지막 장의 [연결 시작하기] 가 눌리지 않는다(#6173 2026-12-13 Windows 실측 «컴퓨터 세팅 끝나기 전까지는
+//    모달에서 다음 AI 세팅 온보딩 화면으로 못 넘어가게»). 장은 계속 넘길 수 있고, 끝나면 단추가 저절로 열린다(«준비 완료»).
+//    실패 · 진행을 못 읽음(옛 앱) · 너무 오래 걸림이면 막지 않는다 — 사람을 가두지 않는다(판정은 lib/intro-tour-rules.ts introStartGate).
+//   카드가 열려 있는 동안 화면 오른쪽 아래 줄(구석 줄)은 서지 않는다. 구석 줄은 카드가 뜨지 않는 사람(웹에서 이미 본 사람)과,
+//    너무 오래 걸려 단추를 열어 준 채 카드를 닫은 판에만 쓴다.
 //
 //  ── 웹에서는 앱을 받는 동안 ────────────────────────────────────────────────────
 //   12-07 에 정한 흐름은 «앱 받기 → [다운로드 중] 라이블리 소개 → 온보딩 이어서 하기» 다(2026-12-12 원준 «다운 받는 도중에 그 모달 보여주려 했었는데»).
@@ -17,12 +21,12 @@
 //
 //  ── 웹에서 보다가 앱이 열리면 — 보던 장부터 잇는다(#6152 · 2026-12-12 원준 «다운로드 기다리는 순간부터 띄우고 컴퓨터 세팅까지 한 번에») ──
 //   장을 넘길 때마다 지금 장을 서버에 남긴다(liv_profile.intro_step). 앱이 열리면 웹의 카드는 표식 없이 걷히고(closeIntroTour),
-//   앱의 처음 설정이 그 장부터 카드를 다시 연다. 줄의 번호도 이어진다 — 웹은 1/4 앱 설치, 앱은 2/4~4/4 이 컴퓨터 준비(intro-tour-rules prepText).
+//   앱의 처음 설정이 그 장부터 카드를 다시 연다. 줄의 번호는 웹은 받기(app-gate-rules introLine)의 것, 앱은 이 컴퓨터 준비 1/3~3/3 이다(#6173).
 //
 //  그림 · 글 · 움직임은 시안(intro-tour-markup.ts · 58-intro-tour.css — 생성물)이고, 여기는 넘기기 · 소리 · 준비 줄을 잇는다.
 import { api } from '../core.js';
 import { IT_CARD, IT_SPRITE, IT_STEPS } from './intro-tour-markup.js';
-import { finishNote, introDue, introStepOf, prepText, prepView, readPrepProgress, type PrepView, type RowStatus } from '../lib/intro-tour-rules.js';
+import { introDue, introStartGate, introStepOf, prepAside, prepText, prepView, readPrepProgress, PREP_GATE_MAX_MS, PREP_RETRY_WHERE, type PrepView, type RowStatus, type StartGate } from '../lib/intro-tour-rules.js';
 
 interface ComputerBridge {
   state(): Promise<unknown>;
@@ -61,23 +65,25 @@ function watchPrep(): Prep {
   };
 }
 
-function paintPrep(node: HTMLElement, v: PrepView): void {
-  paintLine(node, v.kind === 'none' ? 'none' : v.kind, prepText(v));
+/** 이 컴퓨터 준비를 줄에 그린다 — 걸음 막대는 준비의 걸음 수(3)로 칸을 세운다(끝나면 다 찬 칸). aside 는 둘째 줄(덧말). */
+function paintPrep(node: HTMLElement, v: PrepView, aside: string): void {
+  const steps = v.kind === 'run' ? { n: v.n, total: v.total } : v.kind === 'done' ? { n: 3, total: 3 } : null;
+  paintLine(node, v.kind === 'none' ? 'none' : v.kind, prepText(v), aside, steps);
 }
-/** 준비 줄 하나를 그린다 — 글 · 표시 · (돌 때만) 뒤에서 따로 돈다는 덧말 · 걸음 막대(글의 n/total 로 칸을 채운다). */
+/** 웹의 앱 받기 줄(바깥에서 준다)의 덧말 — 받기 · 설치는 카드와 따로 돈다(웹 판은 단추를 막지 않는다). */
 export const PREP_ASIDE = '소개와 별개로 뒤에서 진행돼요. 카드는 계속 넘겨도 괜찮아요.';
-function paintLine(node: HTMLElement, kind: string, text: string): void {
+/** 준비 줄 하나를 그린다 — 글 · 표시 · 덧말(빈 글이면 숨김) · 걸음 막대(steps, 없으면 글의 n/total 로 칸을 채운다). */
+function paintLine(node: HTMLElement, kind: string, text: string, asideText: string, steps?: { n: number; total: number } | null): void {
   node.hidden = kind === 'none' || !text;
   node.dataset.kind = kind;
   const t = node.querySelector<HTMLElement>('.it-prep-t');
   if (t) t.textContent = text;
-  //  2026-12-12 원준 «다 끝나기 전에 넘기면 안 될 것 같은 느낌» — 돌거나 사람이 할 일이 남은 동안은 카드와 따로 돈다고 말한다.
   const aside = node.querySelector<HTMLElement>('.it-prep-s');
-  if (aside) { const on = kind === 'run' || kind === 'info'; aside.hidden = !on; aside.textContent = on ? PREP_ASIDE : ''; }
+  if (aside) { aside.hidden = !asideText; aside.textContent = asideText; }
   const bar = node.querySelector<HTMLElement>('.it-prep-bar');
-  const m = /(\d+)\/(\d+)/.exec(text);
+  const m = steps === undefined ? /(\d+)\/(\d+)/.exec(text) : null;
   if (bar) {
-    const n = m ? Number(m[1]) : 0, total = m ? Number(m[2]) : 0;
+    const n = steps ? steps.n : m ? Number(m[1]) : 0, total = steps ? steps.total : m ? Number(m[2]) : 0;
     bar.hidden = !(total > 1 && total <= 8) || kind === 'fail';
     if (!bar.hidden) bar.innerHTML = Array.from({ length: total }, (_, i) => `<i data-s="${kind === 'done' || i < n - 1 ? 'done' : i === n - 1 ? 'now' : 'todo'}"></i>`).join('');
   }
@@ -111,7 +117,7 @@ function keepPrepChip(prep: Prep, o: { waitRun?: boolean } = {}): void {
     const v = prep.view();
     if (v.kind === 'run' || v.kind === 'fail') seen = true;
     if (!seen) { chip.hidden = true; return; }   // 아직 시작 전 — 끝난 준비(지난번 것)도 말하지 않는다
-    paintPrep(chip, v);
+    paintPrep(chip, v, v.kind === 'fail' ? PREP_RETRY_WHERE : '');
     x.hidden = v.kind !== 'fail';
     if (v.kind === 'done' && !doneT) doneT = setTimeout(end, 4000);
     if (v.kind === 'none') end();
@@ -289,8 +295,8 @@ export function openIntroTour(o: { onDone?: () => void; finishLabel?: string; li
   const titleId = 'it-title-' + Math.random().toString(36).slice(2, 8);
   title.id = titleId; card.setAttribute('aria-labelledby', titleId);
 
-  //  준비 줄 — 카드 맨 아래 띠(2026-12-12 원준 «진행 바가 중간에 끼어든 느낌»). 소개 글 · 단추와 떨어진 자리라 카드와 따로 도는 일로 읽힌다.
-  //   마지막 장에서는 연결이 준비 뒤에 이어진다는 말을 단추 줄 아래에 붙인다.
+  //  준비 줄 — 카드 맨 아래 띠(2026-12-12 원준 «진행 바가 중간에 끼어든 느낌»). 어느 장에서든 보인다.
+  //   마지막 장에서는 단추 줄 아래에 [연결 시작하기] 를 왜 아직 못 누르는지 · 준비 완료를 말한다(fnote · introStartGate).
   const line = prepNode('it-prep');
   const fnote = document.createElement('p');
   fnote.className = 'it-fnote'; fnote.hidden = true;
@@ -302,17 +308,28 @@ export function openIntroTour(o: { onDone?: () => void; finishLabel?: string; li
   const want = typeof o.startAt === 'number' ? o.startAt : savedStep;
   let step = Number.isInteger(want) && want >= 0 && want < IT_STEPS.length ? want : 0;
   const last = (): boolean => step === IT_STEPS.length - 1;
+  //  [연결 시작하기] 막기 — 앱 판만(웹의 앱 받기 판은 받기가 끝나기를 기다릴 까닭이 없다). 한도는 카드가 열린 때부터 센다.
+  const openedAt = Date.now();
+  const OPEN: StartGate = { enabled: true, kind: 'open', note: '' };
+  const gateNow = (): StartGate => (o.line ? OPEN : introStartGate(prep.view(), Date.now() - openedAt));
+  const fnId = 'it-fnote-' + Math.random().toString(36).slice(2, 8);
+  fnote.id = fnId; fnote.setAttribute('role', 'status'); fnote.setAttribute('aria-live', 'polite');
   const paintPrepNow = (): void => {
     if (o.line) {
       const l = o.line.now();
-      paintLine(line, l.kind, l.text);
+      //  2026-12-12 원준 «다 끝나기 전에 넘기면 안 될 것 같은 느낌» — 받기 · 설치가 도는(할 일이 남은) 동안은 카드와 따로 돈다고 말한다.
+      paintLine(line, l.kind, l.text, l.kind === 'run' || l.kind === 'info' ? PREP_ASIDE : '');
       return;
     }
     const v = prep.view();
-    paintPrep(line, v);
-    const fn = last() ? finishNote(v) : '';
-    fnote.textContent = fn; fnote.hidden = !fn;
+    paintPrep(line, v, prepAside(v, last()));
+    const g = last() ? gateNow() : OPEN;
+    fnote.textContent = g.note; fnote.hidden = !g.note; fnote.dataset.kind = g.kind;
+    next.disabled = !g.enabled;
+    if (g.enabled) next.removeAttribute('aria-describedby'); else next.setAttribute('aria-describedby', fnId);
   };
+  //  한도가 지나면 막지 않는다 — 그 순간 한 번 다시 그린다(준비 알림이 더 오지 않아도 단추가 열리게).
+  const lateT = o.line ? null : setTimeout(paintPrepNow, PREP_GATE_MAX_MS + 50);
   const offPrep = o.line ? o.line.subscribe(paintPrepNow) : prep.subscribe(paintPrepNow);
   const finishLabel = o.finishLabel || '연결 시작하기';
 
@@ -344,6 +361,7 @@ export function openIntroTour(o: { onDone?: () => void; finishLabel?: string; li
   /** 걷는다 — 표식(intro_seen)과 뒷일(onDone · 구석 줄)은 부르는 쪽(finish)이 정한다. */
   const teardown = (): void => {
     document.removeEventListener('keydown', onKey);
+    if (lateT) clearTimeout(lateT);
     offPrep(); stopSound(); back.remove(); openNow = false; closeNow = null;
   };
   //  앱이 열렸다(웹의 앱 받기) — 표식 없이 걷고 지금 장을 곧바로 남긴다. 앱이 그 장부터 잇는다.
@@ -351,14 +369,14 @@ export function openIntroTour(o: { onDone?: () => void; finishLabel?: string; li
   const finish = (): void => {
     if (stepT) { clearTimeout(stepT); stepT = null; }
     void api('/api/ui/me/liv-profile', { method: 'POST', body: JSON.stringify({ intro_seen: true }) }).catch(() => { /* 다음 접속에 한 번 더 볼 뿐이다 */ });
+    //  진행과 실패는 카드 안에서 이미 보였다 — 구석 줄을 남기지 않는다(#6173 «이게 우하단에 같이 떠 있는데 이게 맞나»).
+    //   너무 오래 걸려 단추를 열어 준 판(late)만 — 준비가 아직 돈다는 것을 끝날 때까지 구석에 남긴다.
     teardown();
-    //  준비가 아직 돌거나 실패했다 — 줄을 구석에 남긴다(돌면 끝까지, 실패면 사람이 닫을 때까지). 아니면 듣기를 놓는다.
-    const k = o.line ? 'none' : prep.view().kind;
-    if (k === 'run' || k === 'fail') keepPrepChip(prep); else prep.stop();
+    if (gateNow().kind === 'late') keepPrepChip(prep); else prep.stop();
     o.onDone?.();
   };
   prev.addEventListener('click', () => go(step - 1));
-  next.addEventListener('click', () => { if (last()) finish(); else go(step + 1); });
+  next.addEventListener('click', () => { if (!last()) go(step + 1); else if (gateNow().enabled) finish(); });
   dots.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('button[data-i]'); if (b) go(Number(b.dataset.i)); });
   q('replay')?.addEventListener('click', () => showScene(IT_STEPS[step].scene));
   document.addEventListener('keydown', onKey);

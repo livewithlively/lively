@@ -53,10 +53,19 @@
 //   D6 묻기를 멈출 때 — 계정 서버가 끝을 말했을 때만(done · aborted · direct). 모름 · 받는 중은 계속 묻는다
 //   DA 다 받은 뒤 설치 안내로 넘어가기까지의 시간
 //   ID  설치 안내의 «다운로드 완료» 머리 — 맥 · 윈도우만(그 밖은 받는 곳 페이지를 열었을 뿐)
-//   IL ★ 받는 동안 소개 카드 아래 한 줄 — 늘 1/4 앱 설치로 시작(앱이 2/4~4/4 를 잇는다) / 누른 직후=run / 윈도우 다 받음=info(Lively-Setup 파일을 열어) /
+//   IL ★ 받는 동안 소개 카드 아래 한 줄 — 늘 «앱 설치 · » 로 시작하고 걸음 번호(1/4 등)를 붙이지 않는다(#6173 — 앱의 준비는 1/3~3/3 로 따로 센다) / 누른 직후=run / 윈도우 다 받음=info(Lively-Setup 파일을 열어) /
 //       맥=info(다운로드가 끝나면 Lively 파일을 열어 설치) / 그 밖=info. 글은 비지 않고 겹화살괄호 없고 짧다
 //  I. 설치 안내 — 맥 · 윈도우가 다르고(파일 이름) 마지막 걸음은 둘 다 «라이블리 열기» / 그 밖은 받는 곳 안내 / 걸음은 셋
 //  E. 초대 주소 — E1 쉼표 E2 공백·줄바꿈·세미콜론 E3 대문자·중복 E4 모양 아님 E5 내 주소 E6 빈 글 E7 내 주소 모름
+//  ── #6173(2026-12-13 공동창업자 윈도우 실측) ──
+//   GS ★ [앱 받기] 뒤 장면 — 윈도우(도우미)는 곧장 설치 안내(«다운로드 완료» 그림이 먼저), 맥(중계 · 원본) · 그 밖은 받는 중
+//   IW ★ 윈도우 설치 안내는 세 걸음 — 1 다운로드 목록에서 Lively-Setup 열기(그림 dl) · 2 설치 도우미가 약 100MB 를 더 받는다(그림 helper) · 3 끝나면 열린다
+//       머리 그림은 맥만(윈도우는 걸음 안) · 해요체 · 200MB 라고 하지 않는다(맥 .dmg 크기다)
+//   CD 초대 칸 나누기 — 적는 중에는 마지막 조각을 칸에 남긴다(쉼표 · 띄어쓰기 · 줄바꿈 · 세미콜론 뒤는 칩) / final 이면 전부 칩 / 빈 글 · 구분자뿐
+//   CA ★ 칩 더하기 — 소문자 · 중복(대소문자 무관 · 이미 있는 칩 포함)은 한 번 · 모양 아님=bad · 내 주소=self · 내 주소 모름=판정 안 함 ·
+//       ok 칩만 모아 parseInviteEmails 에 넘기면 같은 ok 가 나온다(보내는 판정과 어긋나지 않는다) · 원래 배열을 바꾸지 않는다
+//   CV ★ 부팅 덮개 — 매니지드 · 브라우저 · 고르지 않음 · 표식 없음일 때만 덮는다. 하나라도 아니면 덮지 않는다
+//   GC ★ «잠그지 않음» 표식 — pending 은 지우고 done · null 은 남긴다(사람 id) / 다른 사람 id · id 모름 · 저장소 막힘 → false · 던지지 않는다
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -78,9 +87,11 @@ const { uploadProgress, laterUpload } = M;
 //  2026-12-12 — 설치 안내의 «다운로드 완료» 머리 · 다 받은 뒤 넘어가기까지.
 const { installDone, DL_DONE_ADVANCE_MS } = M;
 //  2026-12-12(#6152) — 운영체제마다 한 길: 받는 길의 얼굴 · 줄 번호.
-const { dlFaceFor, HELPER_READY_MS, PREP_TOTAL_STEPS } = M;
+const { dlFaceFor, HELPER_READY_MS } = M;
 //  2026-12-12 — 받는 동안 띄우는 소개 카드 아래의 한 줄.
 const { introLine } = M;
+//  2026-12-13(#6173) — 윈도우는 곧장 설치 안내 · 걸음 그림 · 초대 칩 · 부팅 덮개.
+const { dlWay: dlWayOf, afterGetStep, installStepArt, splitInviteDraft, addInviteChips, coverAtBoot, COVER_MAX_MS, GATE_CLEAR_KEY, readGateClear, noteGateClear } = M;
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -337,16 +348,16 @@ t("D6 묻기를 멈출 때 — 계정 서버가 끝을 말했을 때만", () => 
   for (const p of [null, { state: "unknown", sent: 0, total: null }, { state: "starting", sent: 0, total: 1 }, { state: "sending", sent: 1, total: 2 }]) assert.equal(dlFinal(p), false, JSON.stringify(p));
 });
 
-t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화면의 단추다). 맥은 «설치 창», 윈도우는 «다운로드 목록» 그림이 붙는다", () => {
+t("I ★ 설치 안내 — 맥은 두 줄(세 번째 걸음은 화면의 단추다) · 윈도우는 세 줄(IW). 맥은 «설치 창» 그림이 머리에 붙는다", () => {
   const mac = installSteps("mac"), win = installSteps("win");
-  assert.equal(mac.length, 2); assert.equal(win.length, 2);
+  assert.equal(mac.length, 2); assert.equal(win.length, 3);
   assert.match(mac[0].t, /\.dmg/); assert.match(mac[1].t, /Applications/, "맥의 둘째 줄이 설치 창의 폴더 이름을 말하지 않는다");
   //  2026-12-10 원준 «다운 받은 앱을 내가 따로 … 찾아서» — 첫 줄이 받은 파일이 어디 있는지 말한다
   for (const x of [mac[0].t, win[0].t]) assert.match(x, /브라우저의 다운로드 목록/, x);
   assert.doesNotMatch(mac.map((x) => x.t).join(" "), /Setup|\.exe/);
   assert.match(win[0].t, /Lively-Setup/); assert.doesNotMatch(win.map((x) => x.t).join(" "), /\.dmg|Applications|응용 프로그램/);
   //  2026-12-12 원준 «받은 파일을 열고 설치해야겠다는 느낌이 안 든다» — 윈도우도 받은 파일이 어디에 있는지 그림으로 보인다
-  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), "dl");
+  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), null, "윈도우 그림은 걸음 안에 선다(IW) — 머리에 또 서면 두 번 보인다");
   //  그 밖(리눅스 · 모름) — 받는 곳에서 고르라고 한다. 맥 · 윈도우의 파일 이름을 말하지 않고 그림도 없다.
   for (const os of ["linux", null]) {
     const other = installSteps(os);
@@ -361,6 +372,25 @@ t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화�
   }
 });
 
+t("IW ★ 윈도우 설치 안내 — 1 다운로드 목록에서 Lively-Setup 열기 · 2 설치 도우미가 약 100MB 를 더 받는다 · 3 끝나면 열린다(그림은 1 · 2 에)", () => {
+  const win = installSteps("win").map((x) => x.t);
+  assert.equal(win.length, 3, win.join(" | "));
+  assert.match(win[0], /다운로드 목록에서 Lively-Setup 파일을 열어요/);
+  assert.match(win[1], /설치 도우미/); assert.match(win[1], /약 100MB/, "★ 도우미가 더 받는 양을 말하지 않는다");
+  assert.doesNotMatch(win.join(" "), /200\s*MB/, "200MB 는 맥 .dmg 의 크기다 — 윈도우 도우미가 받는 설치 파일은 약 100MB");
+  assert.match(win[2], /열려요/); assert.match(win[2], /버튼/);
+  for (const x of win) assert.match(x, /요\.$/, `해요체가 아니다: ${x}`);
+  assert.equal(installStepArt("win", 0), "dl"); assert.equal(installStepArt("win", 1), "helper"); assert.equal(installStepArt("win", 2), null);
+  for (const os of ["mac", "linux", null]) for (const i of [0, 1, 2]) assert.equal(installStepArt(os, i), null, `${os}/${i}`);
+});
+
+t("GS ★ [앱 받기] 뒤 장면 — 윈도우(도우미)는 곧장 설치 안내, 맥 · 그 밖은 받는 중", () => {
+  assert.equal(afterGetStep("helper"), "install", "★ 윈도우가 받는 중 고리를 거쳐 그림이 늦게 선다");
+  assert.equal(afterGetStep("relay"), "recv"); assert.equal(afterGetStep("direct"), "recv");
+  assert.equal(afterGetStep(dlWayOf("win", true)), "install"); assert.equal(afterGetStep(dlWayOf("win", false)), "install");
+  assert.equal(afterGetStep(dlWayOf("mac", true)), "recv"); assert.equal(afterGetStep(dlWayOf("mac", false)), "recv"); assert.equal(afterGetStep(dlWayOf("linux", false)), "recv");
+});
+
 t("ID ★ 설치 안내의 머리 «다운로드 완료» — 이 화면이 설치 파일을 받은 맥 · 윈도우만. 그 밖(받는 곳 페이지를 열었을 뿐)은 아니다", () => {
   assert.equal(installDone("mac"), true); assert.equal(installDone("win"), true);
   for (const os of ["linux", null, undefined, "MAC", ""]) assert.equal(installDone(os), false, String(os));
@@ -370,10 +400,10 @@ t("DA 다 받은 뒤 설치 안내로 넘어가기까지 «다운로드 완료»
   assert.equal(DL_DONE_ADVANCE_MS, 1200);
 });
 
-t("IL ★ 받는 동안 소개 카드 아래 한 줄 — 1/4 앱 설치로 시작하고(앱이 2/4~4/4 를 잇는다) 할 일을 말한다", () => {
-  assert.equal(PREP_TOTAL_STEPS, 4);
+t("IL ★ 받는 동안 소개 카드 아래 한 줄 — «앱 설치 · » 로 시작하고(걸음 번호 없음 · 앱의 준비 1/3~3/3 과 겹치지 않게) 할 일을 말한다", () => {
+  assert.equal(M.PREP_TOTAL_STEPS, undefined, "웹 줄의 걸음 수(4)가 남아 있다 — 앱의 준비 번호(1/3~3/3)와 어긋난다");
   const w0 = introLine({ kind: "waiting" }, "win");
-  assert.equal(w0.kind, "run"); assert.match(w0.text, /^1\/4 앱 설치 · /);
+  assert.equal(w0.kind, "run"); assert.match(w0.text, /^앱 설치 · /);
   const dw = introLine({ kind: "done" }, "win");
   assert.equal(dw.kind, "info", "다 받아도 사람이 할 일(설치)이 남았다 — 체크로 끝난 것처럼 보이지 않는다");
   assert.match(dw.text, /Lively-Setup 파일을 열어/);
@@ -390,7 +420,7 @@ t("IL ★ 받는 동안 소개 카드 아래 한 줄 — 1/4 앱 설치로 시�
   assert.equal(sm.kind, "fail"); assert.match(sm.text, /다시 받아/);
   for (const f of [{ kind: "waiting" }, { kind: "done" }, { kind: "blind" }, { kind: "progress", pct: 1, sent: 1, total: 100 }, { kind: "counting", sent: 1 }, { kind: "stopped" }]) for (const os of ["mac", "win", "linux", null]) {
     const l = introLine(f, os);
-    assert.match(l.text, /^1\/4 앱 설치/, `${f.kind}/${os}`);
+    assert.match(l.text, /^앱 설치 · /, `${f.kind}/${os}`); assert.doesNotMatch(l.text, /\d\/\d/, `걸음 번호가 붙었다: ${l.text}`);
     assert.ok(l.text.trim(), `${f.kind}/${os} 빈 글`); assert.doesNotMatch(l.text, /[«»]/, l.text); assert.ok(l.text.length <= 48, `${l.text.length}자: ${l.text}`);
   }
 });
@@ -415,6 +445,56 @@ t("E6 빈 글 · 구분자뿐 — 아무것도 없다", () => {
 t("E7 내 주소를 모르면(null · 빈 값) 내 주소 판정을 하지 않는다", () => {
   assert.deepEqual(parseInviteEmails("me@x.com", null), { ok: ["me@x.com"], bad: [], self: false });
   assert.deepEqual(parseInviteEmails("me@x.com", ""), { ok: ["me@x.com"], bad: [], self: false });
+});
+
+t("CD 초대 칸 나누기 — 적는 중에는 마지막 조각을 칸에 남기고, final 이면 전부 칩이 된다", () => {
+  assert.deepEqual(splitInviteDraft("a@x.com", false), { done: [], rest: "a@x.com" });
+  assert.deepEqual(splitInviteDraft("a@x.com,", false), { done: ["a@x.com"], rest: "" });
+  assert.deepEqual(splitInviteDraft("a@x.com, b@", false), { done: ["a@x.com"], rest: "b@" });
+  assert.deepEqual(splitInviteDraft("a@x.com b@x.com", false), { done: ["a@x.com"], rest: "b@x.com" });
+  assert.deepEqual(splitInviteDraft("a@x.com\nb@x.com;c@x.com ", false), { done: ["a@x.com", "b@x.com", "c@x.com"], rest: "" });
+  assert.deepEqual(splitInviteDraft("a@x.com b@x.com", true), { done: ["a@x.com", "b@x.com"], rest: "" });
+  assert.deepEqual(splitInviteDraft("  a@x.com  ", true), { done: ["a@x.com"], rest: "" });
+  for (const v of ["", " ", ",;\n", null, undefined]) assert.deepEqual(splitInviteDraft(v, true), { done: [], rest: "" }, JSON.stringify(v));
+  assert.deepEqual(splitInviteDraft(", ,", false), { done: [], rest: "" });
+});
+t("CA ★ 칩 더하기 — 소문자 · 중복 한 번 · 모양 아님=bad · 내 주소=self, ok 칩은 보내는 판정과 같다", () => {
+  const a = addInviteChips([], ["A@x.com", "a@X.com", "김하나", "b@x", "Me@x.com", "c@x.com"], "me@x.com");
+  assert.deepEqual(a, [{ email: "a@x.com", kind: "ok" }, { email: "김하나", kind: "bad" }, { email: "b@x", kind: "bad" }, { email: "me@x.com", kind: "self" }, { email: "c@x.com", kind: "ok" }]);
+  const before = a.slice();
+  const b = addInviteChips(a, ["C@X.COM", "d@x.com", ""], "me@x.com");
+  assert.deepEqual(b.map((x) => x.email), ["a@x.com", "김하나", "b@x", "me@x.com", "c@x.com", "d@x.com"], "이미 있는 칩을 또 더했다");
+  assert.deepEqual(a, before, "원래 배열을 바꿨다");
+  assert.deepEqual(addInviteChips([], ["me@x.com"], null), [{ email: "me@x.com", kind: "ok" }], "내 주소를 모르는데 self 로 판정했다");
+  //  ok 칩만 모아 보내는 판정(parseInviteEmails)에 넘기면 같은 주소가 나온다 — 칩은 초록인데 보낼 때 빠지는 일이 없다
+  const p = parseInviteEmails(b.map((x) => x.email).join(" "), "me@x.com");
+  assert.deepEqual(p.ok, b.filter((x) => x.kind === "ok").map((x) => x.email));
+  assert.deepEqual(p.bad, b.filter((x) => x.kind === "bad").map((x) => x.email));
+  assert.equal(p.self, b.some((x) => x.kind === "self"));
+});
+t("CV ★ 부팅 덮개 — 매니지드 · 브라우저 · 고르지 않음 · 표식 없음일 때만 덮는다", () => {
+  const f = (o = {}) => ({ managed: true, inDesktop: false, webChosen: false, knownClear: false, ...o });
+  assert.equal(coverAtBoot(f()), true, "★ 문이 설 수 있는 부팅인데 덮지 않는다 — 워크스페이스가 반짝 보인다");
+  assert.equal(coverAtBoot(f({ managed: false })), false, "계정 체계가 없는 워크스페이스(묻지 않는다)를 덮었다");
+  assert.equal(coverAtBoot(f({ inDesktop: true })), false, "앱에는 모달이 없는데 덮었다");
+  assert.equal(coverAtBoot(f({ webChosen: true })), false, "«브라우저에서 사용» 을 고른 탭을 덮었다");
+  assert.equal(coverAtBoot(f({ knownClear: true })), false, "★ 앱을 거친 사람을 매번 덮는다");
+  assert.equal(coverAtBoot({}), false, "사실이 비었는데 덮었다");
+  assert.ok(COVER_MAX_MS >= 3500 && COVER_MAX_MS <= 8000, `덮개 한도 ${COVER_MAX_MS}ms — 부팅이 기다리는 한도(3.5초)보다 짧거나 너무 길다`);
+});
+t("GC ★ «잠그지 않음» 표식 — pending 은 지우고 done · 대상 아님은 사람 id 로 남긴다 · 막혀도 던지지 않는다", () => {
+  const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m }; };
+  const s = mem();
+  assert.equal(readGateClear(s, "u1"), false);
+  noteGateClear(s, "u1", "done"); assert.equal(readGateClear(s, "u1"), true); assert.equal(s.m.get(GATE_CLEAR_KEY), "u1");
+  assert.equal(readGateClear(s, "u2"), false, "다른 사람의 표식을 내 것으로 읽었다");
+  noteGateClear(s, "u1", "pending"); assert.equal(readGateClear(s, "u1"), false, "★ 다시 대기가 된 사람을 덮지 않는다");
+  noteGateClear(s, 7, null); assert.equal(readGateClear(s, 7), true); assert.equal(readGateClear(s, "7"), true);
+  assert.equal(readGateClear(s, null), false); assert.equal(readGateClear(s, ""), false);
+  noteGateClear(s, null, "done"); assert.equal(s.m.get(GATE_CLEAR_KEY), "7", "id 를 모르는데 표식을 바꿨다");
+  const bad = { getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); } };
+  assert.equal(readGateClear(bad, "u1"), false); assert.doesNotThrow(() => noteGateClear(bad, "u1", "done")); assert.doesNotThrow(() => noteGateClear(null, "u1", "done"));
+  assert.equal(readGateClear(null, "u1"), false);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

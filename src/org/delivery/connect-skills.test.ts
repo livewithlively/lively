@@ -239,7 +239,22 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   assert.match(slackSrc, /이것은 로그인이 아니다 — 사람에게 넘기지 않는다/, "★ S4 워크스페이스 주소 화면을 사람에게 넘긴다");
   assert.match(slackSrc, /browser_navigate \{ url:"https:\/\/slack\.com\/signin" \}/, "★ S4 이메일 로그인 화면(slack.com/signin)을 열지 않는다");
   assert.ok(slackSrc.indexOf("slack.com/signin") < slackSrc.indexOf("`authorization_url` 로 돌아간다"), "S4 로그인 뒤 허용 주소로 돌아간다");
-  assert.match(slackSrc, /워크스페이스는 당신이 고른다/, "S4 워크스페이스는 AI 가 고른다");
+  //  S4b (원준 2026-12-13) 처음부터 로그인 화면 — authorization_url 을 먼저 열면 «Slack URL 입력» 화면이 뜬다.
+  assert.match(slackSrc, /처음부터 `browser_navigate \{ url:"https:\/\/slack\.com\/signin" \}`/, "★ S4b 슬랙은 처음부터 로그인 화면을 열지 않는다");
+  //  S4c (원준 2026-12-13 «여기 창 뜬 다음에 내가 고르게») 동의 화면의 워크스페이스는 사람이 고르고 [허용]도 사람이 누른다.
+  assert.doesNotMatch(slackSrc, /워크스페이스는 당신이 고른다/, "★ S4c 슬랙 동의 화면의 워크스페이스를 아직 AI 가 고른다");
+  assert.doesNotMatch(slackSrc, /멈추거나 묻지 않고 \[허용\]을 누른다/, "★ S4c 슬랙 동의 화면의 [허용]을 아직 AI 가 누른다");
+  const consent = slackSrc.split("\n").find((l) => l.includes("동의 화면은 사람이 고르고 누른다")) ?? "";
+  assert.match(consent, /browser_handoff/, "★ S4c 슬랙 동의 화면을 사람에게 넘기지 않는다");
+  //  S4d 노션 — 워크스페이스 · 페이지 고르기를 사람에게 넘긴다(AI 가 «모두가 봐도 되는 페이지» 를 골라 체크하던 자리)
+  const notionSrc = srcOf("notion");
+  assert.doesNotMatch(notionSrc, /당신이 읽어 «모두가 봐도 되는 페이지» 로 보이는 것을 고르고/, "★ S4d 노션 페이지를 아직 AI 가 고른다");
+  assert.match(notionSrc, /워크스페이스 · 페이지 고르기 — \*\*사람이 고른다\*\*/, "★ S4d 노션 워크스페이스 · 페이지를 사람이 고르지 않는다");
+  const npick = notionSrc.split("\n").find((l) => l.includes("두 장을 한 번에 묶어")) ?? "";
+  assert.match(npick, /browser_handoff/, "S4d 노션 고르기를 browser_handoff 로 넘긴다");
+  //  S4e 공통 — 고르는 동의 화면은 사람에게 · «하지 말 것» 에 AI 가 골라 누르기
+  assert.match(sect, /^4\. \*\*고르는 동의 화면은 사람에게 넘긴다\.\*\*/m, "★ S4e 공통 규칙 4 가 고르는 동의 화면을 사람에게 넘기지 않는다");
+  assert.match(common.slice(common.indexOf("### 하지 말 것")), /외부 동의 화면에서 연결할 워크스페이스 · 읽을 페이지 · 저장소를 당신이 골라 \[허용\]을 누르는 것/, "S4e «하지 말 것»");
   // S5
   const tokenApps: Array<[string, string]> = [["clickup", "clickup_token"], ["figma", "figma_token"], ["gitlab", "gitlab_pat"], ["zotero", "zotero_token"], ["github", "github_pat"]];
   const cap = registry.get("browser_capture_secret");

@@ -154,7 +154,7 @@ async function PAGE_MAIN() {
   const mkDrive = (mode) => {
     const D = { start: [], sids: [], session: [], browser: [], sDestroy: 0, bDestroy: 0, handoff: null, mode: mode || "ok", sid: "box-1", exists: undefined };
     D.api = {
-      start: async (text, o) => { D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); D.sids.push((o && o.sessionId) || null); await sleep(20); if (D.mode === "throw") throw new Error("서버가 바빠요"); if (D.mode === "noai") return { ai: false }; return { ai: true, sessionId: D.sid }; },
+      start: async (text, o) => { D.start.push({ text, fromWelcome: !!(o && o.fromWelcome) }); D.sids.push((o && o.sessionId) || null); await sleep(D.delay || 20); if (D.mode === "throw") throw new Error("서버가 바빠요"); if (D.mode === "noai") return { ai: false }; return { ai: true, sessionId: D.sid }; },
       session: (h, sid) => { D.session.push(sid); if (D.mode === "nosession") throw new Error("세션 화면 고장"); const n = document.createElement("div"); n.className = "stub-term"; n.dataset.sid = sid; h.replaceChildren(n); return { destroy() { D.sDestroy++; } }; },
       browser: (h, sid, handoff, nav) => { D.browser.push(sid); const n = document.createElement("div"); n.className = "stub-web"; h.replaceChildren(n); D.handoff = handoff; D.nav = nav; return { destroy() { D.bDestroy++; } }; },
       exists: () => D.exists,
@@ -377,12 +377,52 @@ async function PAGE_MAIN() {
     ].map((x) => JSON.stringify(x)).join("\n");
     await mount("normal", { drive: D });
     await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
-    const shown = { note: vis(".cnh-note"), text: q(".cnh-note-t")?.textContent ?? null, now: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null, reads: srv.trReads || 0, firstQ: (srv.trQs || [])[0] ?? null };
-    const inp = q(".cnh-note-in"); inp.value = "회사 워크스페이스요";
-    q(".cnh-note-f").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-    await sleep(200);
-    const sent = { last: D.start.slice(-1)[0]?.text ?? null, sid: D.sids.slice(-1)[0] ?? null, cleared: q(".cnh-note-in").value === "" };
-    srv = base(); return { shown, sent };
+    const shown = { note: vis(".cnh-note"), head: q(".cnh-note-h")?.textContent ?? null, text: q(".cnh-note-t")?.textContent ?? null, now: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null, nowS: q(".cnh-now-s")?.textContent ?? null, reads: srv.trReads || 0, firstQ: (srv.trQs || [])[0] ?? null,
+      //  (#6173) 말 걸기 칸은 걷었다 — 입력칸 · 보내기 단추가 없다. 대화는 [AI에게 물어보기] 로.
+      input: !!q(".cnh-note input, .cnh-note textarea, .cnh-note form"), trouble: vis(".cnh-trouble"), sheetText: q(".cnh-sheet").innerText };
+    await press(q(".cnh-mini"), 100); const qbar = q(".cnh-qbar")?.textContent ?? null;
+    srv = base(); return { shown, qbar };
+  });
+  //  (#6173 윈도우 피드백 «슬랙 누르면 창 뜨는 게 너무 오래 걸려 · 무조건 먼저 띄우고 로딩») — 세션을 세우는 동안(서버 1.2초) 창은 이미 서 있다.
+  await step("s31", async () => {
+    const D = mkDrive(); D.delay = 1200; srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 150);
+    const early = { sheet: vis(".cnh-sheet"), name: q(".cnh-sh-name")?.textContent ?? null, cover: vis(".cnh-web-cover") ? [q(".cnh-cover-t").textContent, q(".cnh-cover-s").textContent] : null,
+      web: !!q(".cnh-web .stub-web"), browser: D.browser.length, start: D.start.length, help: vis(".cnh-help-foot"), nowT: q(".cnh-now-t")?.textContent ?? null, plan: qa(".cnh-plan-i").map((i) => i.dataset.key + ":" + i.dataset.state), sel: vis(".cnh-selbar") };
+    await sleep(1400);
+    const late = { sheet: vis(".cnh-sheet"), web: !!q(".cnh-web .stub-web"), browser: D.browser, session: D.session, help: vis(".cnh-help-foot"), coverS: vis(".cnh-web-cover") ? q(".cnh-cover-s").textContent : null, sel: vis(".cnh-selbar") };
+    //  기다리는 동안 [작게 보기] 로 접으면 접힌 채로 남는다(서버 답이 와도 창을 다시 펴지 않는다).
+    const D2 = mkDrive(); D2.delay = 900; await mount("normal", { drive: D2 });
+    await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 120);
+    await press(q(".cnh-mini"), 80);
+    const mini = { sheet: vis(".cnh-sheet"), qbar: vis(".cnh-qbar") };
+    await sleep(1100);
+    const miniLate = { sheet: vis(".cnh-sheet"), qbar: vis(".cnh-qbar") };
+    //  실패 — 먼저 띄운 창을 걷고 차례를 비운다(고른 칸은 남아 다시 누를 수 있다).
+    const D3 = mkDrive("throw"); D3.delay = 600; await mount("normal", { drive: D3 });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 120);
+    const failEarly = vis(".cnh-sheet");
+    await sleep(800);
+    const failed = { sheet: vis(".cnh-sheet"), qbar: vis(".cnh-qbar"), toast: toasts(), sel: snap().sel, tiles: snap().tiles["app:slack"] };
+    srv = base(); return { early, late, mini, miniLate, failEarly, failed };
+  });
+  //  (#6173 윈도우 피드백 «슬랙 · 노션 누르면 다시 지피티 로그인(1/2)으로 올라가는데 거기만 강조») — AI 가 없어 앱 가져오기가 막혔는데
+  //   AI 로그인 칸이 사람을 기다리면(data-wait="login") 그 칸만 밝힌다. 칸 자체는 ai-login-panel 이 그린다(시험은 표식만 단다 — 실물은 app-ai-login.test.mjs O6).
+  await step("s32", async () => {
+    const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
+    const it = qa("#cnhAiList .ob-ai-item").find((x) => /Codex|ChatGPT/.test(x.textContent));
+    const p = document.createElement("div"); p.className = "aiacct-login"; p.dataset.wait = "login";
+    const li = document.createElement("li"); li.className = "ob-gs"; li.dataset.state = "on"; li.textContent = "브라우저에서 ChatGPT 로그인 (2/2)"; p.append(li); it.append(p);
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 150);
+    const on = { lspot: it.classList.contains("cnh-lspot"), root: q(".cnh").classList.contains("cnh-lspotting"), step: li.classList.contains("cnh-lspot-step"), toast: toasts(), flash: q('.cnh-panel[data-sec="ai"]').classList.contains("cnh-flash"), go: snap().sel?.go ?? null, start: D.start.length,
+      dim: /\d{3,}px/.test(getComputedStyle(p).boxShadow) && getComputedStyle(p).zIndex === "6" };
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await sleep(40);
+    const esc = { lspot: it.classList.contains("cnh-lspot"), root: q(".cnh").classList.contains("cnh-lspotting") };
+    //  기다리는 로그인이 없으면 종전대로(AI 칸 깜빡임 · «AI 계정을 먼저»).
+    await mount("normal", { drive: mkDrive() });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 150);
+    const none = { lspot: !!q(".cnh-lspot"), toast: toasts(), flash: q('.cnh-panel[data-sec="ai"]').classList.contains("cnh-flash") };
+    srv = base(); return { on, esc, none };
   });
   //  (#5999 · 2026-12-12 상민 «유저가 로그인해야 하면 해야 하는 앱을 프론트에 보여주고 로그인받고» · «병렬연결» 의 첫 걸음) 바로 연결 —
   //   로그인형 앱은 AI 에 맡기지 않고 가져오기 창이 허용 화면을 바로 연다. 허용을 마치고 돌아오면 곧바로 상태를 읽고 다음 앱의 허용 화면으로 간다.
@@ -828,7 +868,7 @@ t("S14 ★ 바로 연결 → AI — 바로 연결 칸이 먼저 · 끝나면 AI 
   assert.match(r.b.start[0], /피그마/);
   assert.deepEqual([r.b.session, r.b.pDestroy, r.b.term, r.b.page], [1, 1, true, null], "AI 칸으로 넘어갔는데 허용 화면이 남았거나 세션 화면이 안 섰다");
   assert.deepEqual(r.b.plan, ["app:slack:done", "app:figma:doing"]);
-  assert.equal(r.b.note, true, "AI 칸인데 도우미의 말 칸이 없다");
+  assert.equal(r.b.note, false, "(#6173) 말 걸기 칸을 걷었으니 AI 가 아직 아무 말도 안 했으면 알리미 칸을 빈 채로 세우지 않는다(말이 오면 선다 — S10)");
 });
 t("S15 바로 연결 — 이미 연결돼 있으면(authorized) 허용 화면 없이 끝난 칸이 된다", () => {
   const r = got("s15");
@@ -884,15 +924,48 @@ t("S20 ★ 돌아왔는데 한참 연결이 확인되지 않는다 — «확인 
   assert.equal(r.b.retry, true);
   assert.deepEqual(r.b.plan, ["app:slack:turn"]);
 });
-t("S10 ★ 도우미의 말 — 마지막 말 하나를 보이고 · 말로 턴을 끝냈으면 «도우미가 기다려요»(내 차례) · 말 걸기는 이번 차례의 세션으로 · 보내면 칸을 비운다", () => {
+t("S10 ★ 알리미(지금 상태) — 마지막 말 하나를 보이고 · 말로 턴을 끝냈으면 «확인이 필요해요»(내 차례) · (#6173) 말 걸기 칸 없음 · 도우미라는 말 없음", () => {
   const r = got("s10");
-  assert.ok(r.shown.reads >= 1, "도우미의 말을 읽지 않았다(배선)");
+  assert.ok(r.shown.reads >= 1, "AI 의 말을 읽지 않았다(배선)");
   assert.equal(r.shown.firstQ, "?tail=262144", "처음 읽기가 꼬리(256KB)가 아니다");
-  assert.equal(r.shown.note, true, "★ 도우미 칸이 안 보인다");
-  assert.equal(r.shown.text, "슬랙 워크스페이스가 둘이에요. 어느 쪽을 연결할까요?", "★ 도우미가 사람에게 한 말을 안 보인다");
-  assert.equal(r.shown.now, "me", "★ 도우미가 물어보고 기다리는데 «AI가 하는 중» 으로 보인다(처음 신고와 같은 모양)");
-  assert.match(r.shown.nowT || "", /도우미가 기다려요/);
-  assert.deepEqual(r.sent, { last: "회사 워크스페이스요", sid: "box-1", cleared: true }, "★ 말 걸기가 이번 차례의 세션으로 안 간다");
+  assert.equal(r.shown.note, true, "★ 알리미 칸이 안 보인다");
+  assert.equal(r.shown.head, "알리미 · 지금 상태", "★ 칸 이름이 알리미가 아니다");
+  assert.equal(r.shown.text, "슬랙 워크스페이스가 둘이에요. 어느 쪽을 연결할까요?", "★ AI 가 사람에게 한 말을 안 보인다");
+  assert.equal(r.shown.now, "me", "★ AI 가 물어보고 기다리는데 «AI가 하는 중» 으로 보인다(처음 신고와 같은 모양)");
+  assert.equal(r.shown.nowT, "슬랙 — 확인이 필요해요");
+  assert.match(r.shown.nowS || "", /AI에게 물어보기/, "답할 길(대화)을 말하지 않는다");
+  assert.equal(r.shown.input, false, "★ 말 걸기 칸(도우미에게 말하기 · 보내기)이 남았다");
+  assert.equal(r.shown.trouble, true, "대화로 가는 [AI에게 물어보기] 가 없다 — 답할 길이 사라졌다");
+  assert.doesNotMatch(r.shown.sheetText, /도우미/, `창에 «도우미» 가 남았다: ${r.shown.sheetText}`);
+  assert.match(r.qbar || "", /슬랙 · 확인이 필요해요/, `접은 띠가 사람 차례를 안 말한다: ${r.qbar}`);
+});
+t("S31 ★ 창은 누르자마자 선다 — 세션이 서기 전엔 «슬랙 여는 중이에요 · AI가 준비하고 있어요» · 서면 브라우저 · 접으면 접힌 채 · 실패면 창을 걷는다", () => {
+  const r = got("s31");
+  assert.deepEqual({ sheet: r.early.sheet, name: r.early.name, start: r.early.start }, { sheet: true, name: "슬랙", start: 1 }, `★ 서버 답(1.2초)을 기다리느라 창이 안 떴다: ${JSON.stringify(r.early)}`);
+  assert.deepEqual(r.early.cover, ["슬랙 여는 중이에요", "AI가 준비하고 있어요"], JSON.stringify(r.early.cover));
+  assert.deepEqual({ web: r.early.web, browser: r.early.browser }, { web: false, browser: 0 }, "세션도 없는데 브라우저를 세웠다");
+  assert.equal(r.early.help, false, "열 대화도 없는데 [AI에게 물어보기] 를 보인다");
+  assert.equal(r.early.nowT, "슬랙 가져오는 중");
+  assert.deepEqual(r.early.plan, ["app:slack:doing"]);
+  assert.equal(r.early.sel, false, "창을 먼저 띄웠는데 아래 띠(고른 칸)가 창 밑으로 비친다");
+  assert.deepEqual({ sheet: r.late.sheet, web: r.late.web, browser: r.late.browser, session: r.late.session, help: r.late.help, sel: r.late.sel }, { sheet: true, web: true, browser: ["box-1"], session: ["box-1"], help: true, sel: false });
+  assert.notEqual(r.late.coverS, "AI가 준비하고 있어요", "세션이 섰는데 준비 중이라고 한다");
+  assert.deepEqual(r.mini, { sheet: false, qbar: true }, "기다리는 동안 접을 수 없다");
+  assert.deepEqual(r.miniLate, { sheet: false, qbar: true }, "★ 접어 뒀는데 서버 답이 오자 창이 다시 펴졌다");
+  assert.equal(r.failEarly, true, "실패 시험의 배선 — 창이 먼저 뜨지 않았다");
+  assert.deepEqual({ sheet: r.failed.sheet, qbar: r.failed.qbar }, { sheet: false, qbar: false }, "★ 시작에 실패했는데 먼저 띄운 창이 남았다");
+  assert.match(r.failed.toast, /가져오기를 시작하지 못했어요 — 서버가 바빠요/);
+  assert.equal(r.failed.sel && r.failed.sel.n, "슬랙", "실패했는데 고른 칸을 잃었다(다시 누를 수 없다)");
+});
+t("S32 ★ AI 가 없어 막혔는데 AI 로그인이 사람을 기다리면 — 그 로그인 칸만 밝힌다(«AI 로그인을 마치면 바로 이어서») · Esc 로 걷힌다 · 기다리는 로그인이 없으면 종전대로", () => {
+  const r = got("s32");
+  assert.deepEqual({ lspot: r.on.lspot, root: r.on.root, step: r.on.step }, { lspot: true, root: true, step: true }, `★ 기다리는 로그인 칸을 안 밝혔다: ${JSON.stringify(r.on)}`);
+  assert.equal(r.on.dim, true, `밝힌 칸 밖이 어두워지지 않는다(스타일)`);
+  assert.match(r.on.toast, /AI 로그인을 마치면 고른 앱을 바로 이어서 가져와요/);
+  assert.equal(r.on.flash, false, "로그인 칸을 밝혔는데 AI 칸 전체도 깜빡인다");
+  assert.deepEqual({ go: r.on.go, start: r.on.start }, { go: "1개 예약됨", start: 0 }, "예약이 안 됐다 — 로그인이 끝나도 이어서 가져오지 않는다");
+  assert.deepEqual(r.esc, { lspot: false, root: false }, "Esc 로 밝힘이 안 걷힌다");
+  assert.deepEqual(r.none, { lspot: false, toast: "AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.", flash: true }, `기다리는 로그인이 없는데 종전대로가 아니다: ${JSON.stringify(r.none)}`);
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");

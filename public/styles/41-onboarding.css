@@ -128,6 +128,8 @@
 .ob-ai-busy{font-size:11.5px; font-weight:700; color:var(--blue); white-space:nowrap}
 /* (#6015 원준 2026-12-09) 허용을 두 번 요청한다는 말 — 한 번만 허용하고 돌아오면 연결이 끝나지 않는다. 빨간색으로. */
 .ob-gs-wait.ob-gs-twice{color:var(--danger); font-weight:600}
+/* (#6173 윈도우 피드백) 둘째 로그인(2/2) — 이 걸음의 유일한 말. 단추 위로 올라와 걸음 제목 크기 · 옅은 빨간 바탕으로 크게 보인다. */
+.ob-gs-wait.ob-gs-twice[data-round="2"]{display:block; padding:8px 10px; border-left:3px solid var(--danger); border-radius:6px; background:var(--danger-bg); font-size:14px; line-height:20px; font-weight:700; word-break:keep-all}
 /* (#6015 원준 2026-12-09) 로그인이 끝나지 않은 사유 — 다음에 할 일을 정하는 글이다. 바닥줄의 작은 글씨가 아니라 걸음 제목 크기로, 걸음 글과 같은 줄에 맞춘다. */
 .ob-gs-fail{margin:0; padding:0 18px 16px 54px; font-size:14px; line-height:20px; font-weight:600; color:var(--danger)}
 .ob-gs-open{align-self:flex-start; text-decoration:none}
@@ -731,3 +733,13 @@
 @media (prefers-reduced-motion: no-preference){ .wf-modal{animation:wfFade .18s ease-out both} .wf-modal-box{animation:wfRise .26s cubic-bezier(.16, 1, .3, 1) both} }
 @keyframes wfFade{ from{opacity:0} to{opacity:1} }
 @keyframes wfRise{ from{opacity:0; transform:translateY(14px) scale(.985)} to{opacity:1; transform:none} }
+/* 처음 뜬 영상을 닫으면 한 번(#6173) — «영상은 언제든 다시 볼 수 있어요». 작은 확인 창 하나(welcome-film.ts openFilmRemind) */
+.wf-remind{position:fixed; inset:0; z-index:1210; display:grid; place-items:center; padding:24px; background:rgba(var(--shadow-ink), .32)}
+.wf-remind-box{width:min(400px, 100%); display:flex; flex-direction:column; gap:8px; padding:22px 22px 18px; border-radius:18px; background:var(--surface); color:var(--ink); box-shadow:0 30px 70px -24px rgba(var(--shadow-ink), .55), 0 0 0 1px var(--line)}
+.wf-remind-t{font-size:17px; font-weight:800; letter-spacing:-.01em}
+.wf-remind-b{margin:0; font-size:14px; line-height:1.55; color:var(--ink-sub, var(--muted)); word-break:keep-all}
+.wf-remind-act{display:flex; justify-content:flex-end; margin-top:8px}
+.wf-remind-ok{border:0; border-radius:10px; padding:9px 20px; min-width:84px; font-weight:700; font-size:14px; cursor:pointer; background:var(--accent); color:#fff}
+.wf-remind-ok:hover{filter:brightness(1.06)}
+.wf-remind-ok:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+@media (prefers-reduced-motion: no-preference){ .wf-remind-box{animation:wfRise .22s cubic-bezier(.16, 1, .3, 1) both} }
