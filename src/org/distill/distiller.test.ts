@@ -768,6 +768,13 @@ t("D9 자료 0건이어도 깨지지 않는다", () => {
     assert.match(sql, /NOT EXISTS \(SELECT 1 FROM knowledge_source/);
     assert.match(sql, /NOT EXISTS \(SELECT 1 FROM org_distiller_seen/);
   });
+
+  t("R7 판정 기록 anti-join 은 OFFSET 0 울타리로 자료마다 인덱스를 탄다 — 상위 레인 배제 술어가 쌓여 후보 추정이 한 자릿수로 떨어지면 플래너가 knowledge_source 를 후보마다 통째로 다시 훑는 계획을 고른다(2026-12-06 운영 앱 역할: 95초 → 울타리 후 1.9초, 결과 동일)", () => {
+    for (const q of [sql, buildBacklogQuery(mk({ id: 7 }), [mk({ id: 7 })]).sql]) {
+      assert.match(q, /FROM knowledge_source ks WHERE [^)]*OFFSET 0\)/);
+      assert.match(q, /FROM org_distiller_seen ds WHERE [^)]*OFFSET 0\)/);
+    }
+  });
   void p;
 }
 

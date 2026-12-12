@@ -6,7 +6,7 @@
 //  그래서 **상태가 바뀔 때만** 보내고, **복구도 반드시 알린다**(해제가 안 오면 경보를 못 믿는다).
 import assert from "node:assert/strict";
 import os from "node:os";
-import { diskAlertFor, dbAlertFor, memAlertFor, memLevelOf, ptyAlertFor, ptyLevelOf, earlyoomAlertFor, tickOnce, stopBoxWatch, type BoxAlert } from "./box-watch.js";
+import { diskAlertFor, dbAlertFor, dbTargetOf, memAlertFor, memLevelOf, ptyAlertFor, ptyLevelOf, earlyoomAlertFor, tickOnce, stopBoxWatch, type BoxAlert } from "./box-watch.js";
 import type { DiskState } from "./disk-guard.js";
 import type { QueryablePool } from "./health.js";
 
@@ -77,6 +77,56 @@ const st = (usedPct: number, level: DiskState["level"]): DiskState =>
 
   // 첫 관측이 이미 다운이면 알린다(위험한 상태로 뜬 박스를 침묵으로 넘기지 않는다).
   assert.ok(dbAlertFor(null, false, "connect ECONNREFUSED"), "첫 관측이 다운이면 알린다");
+}
+
+// ── DB 위치: 경보가 «어느 DB 가 죽었고 어디를 봐야 하는지» 를 말한다 ──
+//  DB 를 박스 밖(관리형)으로 옮긴 뒤에도 «디스크를 비우고 컨테이너를 재시작하라» 고 안내하면 엉뚱한 곳을 보게 된다.
+{
+  type W = "local" | "remote" | "unknown";
+  const cases: Array<[string | undefined, string | null, W, boolean]> = [
+    [undefined, null, "local", false],
+    ["", null, "local", false],
+    ["postgres://u:p@localhost:5432/items", "localhost", "local", false],
+    ["postgres://u:p@127.0.0.1:5432/items", "127.0.0.1", "local", false],
+    ["postgres://u:p@[::1]:5432/items", "::1", "local", false],
+    ["postgres://u:p@[fd00::5]:5432/items", "fd00::5", "remote", false],
+    ["postgres://u:p@items-db:5432/items", "items-db", "local", false],
+    ["postgres://u:p@host.docker.internal:5432/items", "host.docker.internal", "local", false],
+    ["postgres:///items?host=/var/run/postgresql", null, "local", false],
+    ["postgres://u:p@db.example.com:5432/items", "db.example.com", "remote", false],
+    ["postgres://u:p@My-Cluster.cluster-abc.ap-northeast-2.RDS.amazonaws.com:5432/items", "my-cluster.cluster-abc.ap-northeast-2.rds.amazonaws.com", "remote", true],
+    ["not a url", null, "unknown", false],
+  ];
+  for (const [dsn, host, where, rds] of cases) assert.deepEqual(dbTargetOf(dsn), { host, where, rds }, `dbTargetOf(${dsn})`);
+
+  const rdsDsn = "postgres://lively:s3cr3t-pw@prod-x.cluster-abc.ap-northeast-2.rds.amazonaws.com:5432/items?sslmode=verify-full";
+  const remote = dbAlertFor(true, false, "connect ECONNREFUSED 10.0.0.1:5432", dbTargetOf(rdsDsn));
+  assert.ok(remote);
+  assert.equal(remote.severity, "critical");
+  assert.match(remote.title, /prod-x\.cluster-abc/, "제목만 보고도 어느 DB 인지 안다");
+  assert.match(remote.text, /박스 디스크 문제일 가능성은 낮/, "원격 DB 면 디스크 비우기·컨테이너 재시작을 안내하지 않는다");
+  assert.doesNotMatch(remote.text, /컨테이너\/VM 재시작/);
+  assert.match(remote.text, /RDS·Aurora/, "RDS 호스트면 콘솔 이벤트를 먼저 보라고 한다");
+  assert.match(remote.text, /ECONNREFUSED/, "원인 에러는 그대로 전달");
+  assert.doesNotMatch(JSON.stringify(remote), /s3cr3t-pw|lively:/, "DSN 의 계정·비밀번호는 경보에 싣지 않는다");
+
+  const plainRemote = dbAlertFor(true, false, "timeout", dbTargetOf("postgres://u:p@db.example.com/items"));
+  assert.ok(plainRemote);
+  assert.doesNotMatch(plainRemote.text, /RDS·Aurora/, "RDS 가 아니면 RDS 안내를 붙이지 않는다");
+
+  const local = dbAlertFor(true, false, "the database system is in recovery mode", dbTargetOf("postgres://u:p@items-db:5432/items"));
+  assert.ok(local);
+  assert.match(local.text, /재시작/, "박스 로컬 DB 는 종전 안내(디스크·재시작) 그대로");
+
+  const unknown = dbAlertFor(true, false, "boom", dbTargetOf("not a url"));
+  assert.ok(unknown);
+  assert.match(unknown.title, /위치 미상/, "DSN 을 못 읽으면 로컬이라고 단정하지 않는다");
+  assert.match(unknown.text, /재시작/);
+  assert.match(unknown.text, /네트워크/, "위치를 모르면 로컬·원격 안내를 둘 다 준다");
+
+  const up = dbAlertFor(false, true, undefined, dbTargetOf(rdsDsn));
+  assert.ok(up);
+  assert.match(up.title, /prod-x\.cluster-abc/, "복구 알림도 어느 DB 인지 말한다");
 }
 
 // ── 루프 통합: **알린 적 없는 문제의 '해제'는 보내지 않는다** ──

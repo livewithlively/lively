@@ -454,6 +454,16 @@ export function pageHasText(text: string): boolean {
   return String((document.body && document.body.innerText) || '').includes(text);
 }
 
+/**
+ * «새 창 → 같은 탭» 고리(pageSameTab)가 살아 있을 시한(게스트의 Date.now 와 견줄 시각). 0 이면 고리는 아무것도 바꾸지 않는다.
+ *  사람에게 넘긴 동안(humanTurn)은 0 이다 — 사람이 누른 «Google 로 계속하기» 같은 **팝업 로그인**은 팝업 창으로 열려야
+ *  로그인 결과가 원래 페이지(opener)로 돌아온다. 같은 탭으로 옮기면 원래 페이지가 사라져 로그인이 끝나지 않고, 마무리 페이지가
+ *  창을 닫으면서(window.close) 탭까지 죽는다(운영 실측 2026-12-13 — 피그마의 구글 로그인).
+ */
+export function sameTabUntil(aiAt: number, humanTurn: boolean, now: number, warmMs: number): number {
+  return humanTurn ? 0 : (Number(aiAt) || now) + warmMs;
+}
+
 /** 새 창으로 여는 링크·window.open 을 **같은 탭**으로 — AI 가 쓰는 탭에만 건다. 데스크톱 앱은 새 창을 시스템 브라우저로 보내
  *  (desktop main 의 setWindowOpenHandler) AI 가 그 페이지를 놓친다. 멱등이다(두 번 걸어도 한 번). 게스트 안에서 돈다. */
 export function pageSameTab(until: number): boolean {

@@ -96,21 +96,57 @@ export function diskAlertFor(prev: Level | null, cur: Level, st: DiskState): Box
   };
 }
 
+/**
+ * 게이트웨이가 붙는 items DB 가 어디 있는가 — 경보가 «무엇이 죽었고 어디를 봐야 하는지» 를 말하게. 접속 정보는 host 만 꺼낸다.
+ *  unknown = DSN 을 읽지 못해 위치를 모른다(로컬·원격 안내를 둘 다 준다).
+ */
+export interface DbTarget { host: string | null; where: "local" | "remote" | "unknown"; rds: boolean }
+
+const LOCAL_HOSTNAMES = new Set(["localhost", "host.docker.internal"]);
+
+/** DSN → DbTarget. host 가 없으면(libpq 기본·유닉스 소켓) 로컬, loopback·점 없는 이름(compose 서비스명)도 로컬, IPv6 는 loopback 만 로컬. */
+export function dbTargetOf(dsn: string | undefined): DbTarget {
+  if (!dsn || !dsn.trim()) return { host: null, where: "local", rds: false };
+  let host: string;
+  try { host = new URL(dsn).hostname.replace(/^\[|\]$/g, "").toLowerCase(); } catch { return { host: null, where: "unknown", rds: false }; }
+  if (!host) return { host: null, where: "local", rds: false };
+  const local = host.includes(":")
+    ? host === "::1"
+    : LOCAL_HOSTNAMES.has(host) || host.startsWith("127.") || !host.includes(".");
+  return { host, where: local ? "local" : "remote", rds: host.endsWith(".rds.amazonaws.com") };
+}
+
+const LOCAL_DB_HINT = `디스크가 꽉 차 Postgres가 복구모드에 갇힌 경우, 공간을 비우는 것만으론 살아나지 않습니다 — 컨테이너/VM 재시작이 필요합니다.`;
+const REMOTE_DB_HINT = `박스 밖의 DB 라 박스 디스크 문제일 가능성은 낮습니다. DB 인스턴스 상태(장애조치·증설·재시작 중인지)와 게이트웨이에서 DB 까지의 네트워크(보안그룹·DNS)를 확인하세요.`;
+
+function dbLabel(t: DbTarget | undefined): string {
+  if (!t || t.where === "local") return "박스 로컬";
+  return t.where === "remote" && t.host ? t.host : "위치 미상";
+}
+
+function dbHint(t: DbTarget | undefined): string {
+  if (!t || t.where === "local") return LOCAL_DB_HINT;
+  if (t.where === "unknown") return `${LOCAL_DB_HINT}\n${REMOTE_DB_HINT}`;
+  return REMOTE_DB_HINT + (t.rds ? `\nRDS·Aurora 면 콘솔의 이벤트 목록에서 장애조치·인스턴스 변경을 먼저 보세요.` : "");
+}
+
 /** DB 전이 → 알릴 내용(없으면 null). DB 불가 = 7/13 사고의 그 상태(전 기능 500). */
-export function dbAlertFor(prev: boolean | null, ok: boolean, err?: string): BoxAlert | null {
+export function dbAlertFor(prev: boolean | null, ok: boolean, err?: string, target?: DbTarget): BoxAlert | null {
   if (prev === ok) return null;
   if (prev === null && ok) return null; // 부팅 시 정상 → 침묵
+  const label = dbLabel(target);
+  const detail = { db_host: target?.host ?? null, db_where: target?.where ?? null };
   if (!ok) {
     return {
       severity: "critical",
-      title: "🔴 DB 연결 불가 — 서비스 전면 장애",
-      text: `게이트웨이가 DB에 닿지 못합니다. **로그인을 포함한 모든 기능이 실패합니다.**\n`
+      title: `🔴 items DB(${label}) 응답 없음 — 서비스 전면 장애`,
+      text: `게이트웨이가 items DB(${label})에 닿지 못합니다. **로그인을 포함한 모든 기능이 실패합니다.**\n`
         + `에러: ${err ?? "(불명)"}\n`
-        + `디스크가 꽉 차 Postgres가 복구모드에 갇힌 경우, 공간을 비우는 것만으론 살아나지 않습니다 — 컨테이너/VM 재시작이 필요합니다.`,
-      detail: { error: err ?? null },
+        + dbHint(target),
+      detail: { error: err ?? null, ...detail },
     };
   }
-  return { severity: "ok", title: "✅ DB 연결 복구", text: "게이트웨이가 다시 DB에 닿습니다.", detail: {} };
+  return { severity: "ok", title: `✅ items DB(${label}) 연결 복구`, text: "게이트웨이가 다시 DB에 닿습니다.", detail };
 }
 
 // ── 메모리 경보(#1059) — 디스크와 대칭. OOM 은 #1059 다운의 원인이라 디스크풀만큼 치명적이지만, 사용%는 박스마다
@@ -277,6 +313,10 @@ export function ptyAlertFor(prev: Level | null, cur: Level, st: PtyState): BoxAl
 
 export interface BoxWatchDeps {
   pool: QueryablePool;
+  /** 경보 문구에 쓸 DB 위치. 생략하면 ITEMS_DATABASE_URL 에서 읽는다. */
+  dbTarget?: DbTarget;
+  /** DB 가 살아 있는 틱마다 부른다 — 경보 설정 캐시를 새로 고쳐 DB 장애 때 최근 설정으로 보내게. 실패는 무시한다. */
+  onDbOk?: () => Promise<void>;
   paths: () => string[];
   loadThresholds: () => Promise<Thresholds>;
   /** #1059 — 메모리 경보 임계(사용%). 0/0 = 끔(감시 skip). 없으면 메모리 감시 안 함(구 배선 호환). */
@@ -335,8 +375,9 @@ async function tick(deps: BoxWatchDeps): Promise<void> {
   // ── DB 먼저 ── 가장 급한 신호다(전 기능 500).
   try {
     const db = await pingDb(deps.pool, deps.dbTimeoutMs);
-    const a = dbAlertFor(lastDbOk, db.ok, db.error);
+    const a = dbAlertFor(lastDbOk, db.ok, db.error, deps.dbTarget ?? dbTargetOf(process.env.ITEMS_DATABASE_URL));
     lastDbOk = db.ok;
+    if (db.ok && deps.onDbOk) void deps.onDbOk().catch(() => undefined);
     if (a) {
       const sent = await emitAlert(a, dbProblemSent, deps.send);
       dbProblemSent = a.severity === "ok" ? false : (sent || dbProblemSent);

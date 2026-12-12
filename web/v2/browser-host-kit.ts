@@ -6,6 +6,15 @@
 //  넘기기 기다림은 50초씩 나눠 한다(src/capabilities/browser.ts SHORT_WAIT_S). 그 사이 사람이 [완료]·[못 해요]를 누르면
 //  답을 받을 AI 가 없을 수 있다 — 곧 다시 부를 AI 면 그 답을 주고(새 단추를 띄우지 않는다), 아무도 안 가져가면 세션에 말을 넣어 깨운다.
 
+/**
+ * AI 가 준 주소가 «빈 화면» 인가 — `about:blank`(앞뒤 공백 · 대소문자 무시).
+ *  ⚠ 주소 정규화(normWebUrl)에 넣으면 안 된다 — http(s) 가 아니고 도메인 꼴도 아니라 **검색어**로 읽혀 «about:blank» 를 찾는 구글 검색이 열린다
+ *   (운영 실측 2026-12-13 — 연결 스킬이 시키는 «화면 비우기» 가 두 번 다 검색 결과를 띄웠다). 이동 · 새 탭은 이 판정을 먼저 본다.
+ */
+export function isBlankUrl(v: unknown): boolean {
+  return /^about:blank$/i.test(String(v ?? '').trim());
+}
+
 /** 받은 답을 다시 줄 수 있는 시간 — 나눠 기다리는 AI 가 다음 호출을 하는 데 걸리는 틈보다 넉넉히. */
 export const HANDOFF_REPLAY_MS = 120_000;
 /** 답이 왔는데 기다리는 AI 가 없을 때 이만큼 기다렸다가(곧 다시 부를 수 있다) 아직 아무도 안 가져갔으면 깨운다. */
