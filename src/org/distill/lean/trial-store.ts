@@ -27,12 +27,24 @@ export async function finishTrial(id: number, o: { result?: LeanResult; error?: 
     [id, o.error ? "failed" : "done", o.result ? JSON.stringify(o.result) : null, o.error ? o.error.slice(0, 2000) : null]);
 }
 
-export async function getTrial(id: number): Promise<TrialRow | undefined> {
-  const r = await one(itemsPool, `SELECT ${COLS} FROM org_distill_trial WHERE id=$1`, [id]);
+/** 시험 실행 한 건 — **접수한 사람의 것만** 돌려준다. 결과에는 그 사람의 가시성으로 읽은 자료 · 지식 본문이 실려 있어,
+ *   다른 관리자가 id 만 짚어 읽으면 잠긴 자료가 샌다(접수 때만 가시성을 거르면 조회가 우회로가 된다). 남의 실행은 «없음» 과 같게 답한다. */
+export async function getTrial(id: number, requester: string): Promise<TrialRow | undefined> {
+  const r = await one(itemsPool, `SELECT ${COLS} FROM org_distill_trial WHERE id=$1 AND requester=$2`, [id, requester]);
   return r ? shape(r) : undefined;
 }
 
-export async function listTrials(limit = 20): Promise<Array<Omit<TrialRow, "result">>> {
-  const rows = await q(itemsPool, `SELECT id, status, requester, input, error, created_at, started_at, ended_at FROM org_distill_trial ORDER BY id DESC LIMIT $1`, [Math.min(Math.max(1, limit), 100)]);
+/** 최근 실행 목록 — 접수한 사람의 것만(input 에 자료 id 가 실려 있다). */
+export async function listTrials(requester: string, limit = 20): Promise<Array<Omit<TrialRow, "result">>> {
+  const rows = await q(itemsPool, `SELECT id, status, requester, input, error, created_at, started_at, ended_at FROM org_distill_trial WHERE requester=$1 ORDER BY id DESC LIMIT $2`, [requester, Math.min(Math.max(1, limit), 100)]);
   return rows.map((r) => ({ ...(r as Omit<TrialRow, "result">), id: Number(r.id) }));
+}
+
+/** 이 사람이 지금 돌리고 있는 실행 수 — staleMs 보다 오래된 것은 끊긴 실행으로 보고 세지 않는다. */
+export async function countActiveTrials(requester: string, staleMs: number): Promise<number> {
+  const r = await one(itemsPool,
+    `SELECT count(*)::int AS n FROM org_distill_trial
+      WHERE requester=$1 AND status IN ('queued','running') AND COALESCE(started_at, created_at) > now() - ($2::bigint * interval '1 millisecond')`,
+    [requester, staleMs]);
+  return Number(r?.n ?? 0);
 }
