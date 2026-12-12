@@ -25,7 +25,7 @@
 
 .apg-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; }
 .apg-acts .btn { min-height: 42px; padding-inline: 22px; font-size: 14.5px; }
-.apg-get, .apg-card[data-step="install"] .apg-acts .btn-primary { min-width: 220px; }
+.apg-get, .apg-card[data-step="install"] .apg-acts .btn { min-width: 220px; }
 
 /* 걸음 — 글 없이 점으로만 */
 .apg-dots { display: flex; justify-content: center; gap: 6px; margin: 28px 0 0; padding: 0; list-style: none; }
@@ -42,7 +42,11 @@
 .apg-sent b { color: var(--ink); font-weight: 600; }
 .apg-link { display: block; margin-top: 2px; padding: 6px 8px; border-radius: 8px; background: var(--bg-tint); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
 
-/* 설치 안내 — 맥은 «설치 창» 그림(앱 → Applications), 그 아래 걸음 두 줄. 세 번째 걸음은 단추다. */
+/* 설치 안내 — 머리는 «다운로드 완료»(체크 표시), 그림(맥은 «설치 창» 앱 → Applications · 윈도우는 브라우저의 다운로드 목록),
+   그 아래 걸음 두 줄. 세 번째 걸음은 보조 단추다(2026-12-12 원준 — 설치 전에 파란 [라이블리 열기] 부터 누르게 된다). */
+.apg-title[data-focus]:focus { outline: none; }   /* 주 단추가 없는 얼굴(설치 안내 · 받는 중)은 제목이 초점을 받는다(보조 단추에 파란 테두리를 두르지 않으려고) — 테두리는 그리지 않는다 */
+.apg-done-mark { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 50%; background: var(--ok-fill); }
+.apg-done-mark svg { width: 26px; height: 26px; fill: none; stroke: var(--on-fill); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .apg-card[data-step="install"] { width: min(500px, 100%); }
 .apg-art { width: min(360px, 100%); margin: 22px auto 0; }
 .apg-art svg { display: block; width: 100%; height: auto; }
@@ -54,6 +58,14 @@
 .apg-art-arrow { fill: none; stroke: var(--muted-3-line); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .apg-art-dir { fill: var(--node-blue-soft); }
 .apg-art-name { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+/* 윈도우 그림 — 주소창 · 다운로드 단추(눌린 꼴) · 펼친 목록 · 받은 파일 한 줄 */
+.apg-art-addr { fill: var(--surface); stroke: var(--line-net); }
+.apg-art-dlbtn { fill: var(--blue-fill); }
+.apg-art-dlico { fill: none; stroke: var(--on-fill); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.apg-art-pop { fill: var(--surface); stroke: var(--line-net); }
+.apg-art-row { fill: var(--bg-tint); }
+.apg-art-ring-s { stroke-width: 4.6; }
+.apg-art-open { font-size: 12px; font-weight: 600; fill: var(--blue); }
 .apg-next { display: inline-grid; gap: 10px; margin: 20px 0 0; padding: 0; list-style: none; text-align: left; }
 .apg-next li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; }
 .apg-next-n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
@@ -80,6 +92,10 @@
 .apg-ring-mid { position: absolute; inset: 0; display: grid; place-items: center; }
 .apg-ring-pct { font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
 .apg-ring[data-face="counting"] .apg-ring-pct, .apg-ring[data-face="stopped"] .apg-ring-pct { font-size: 20px; }
+/* 받은 양을 모를 때(blind) — 돌지 않는 빈 고리 한가운데 받기 그림 하나. 그 밖의 얼굴에서는 숨긴다. */
+.apg-ring-ico { display: none; width: 44px; height: 44px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.apg-ring[data-face="blind"] .apg-ring-ico { display: block; grid-area: 1 / 1; }
+.apg-ring[data-face="blind"] .apg-ring-pct { display: none; }
 .apg-ring-sub { position: absolute; left: 0; right: 0; top: calc(50% + 20px); text-align: center; font-size: 12.5px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
 .apg-ring[data-face="counting"] .apg-ring-sub { top: calc(50% + 14px); }
 .apg-dl-say { margin-top: 12px; text-align: center; }

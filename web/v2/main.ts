@@ -14,7 +14,7 @@ import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
 import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
-import { maybeOpenIntroTour } from './intro-tour.js';
+import { closeIntroTour, introDueNow, maybeOpenIntroTour, openIntroTour } from './intro-tour.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { getTab, onTabEvent } from './browser-tabs.js';
@@ -942,6 +942,8 @@ export async function bootV2(): Promise<void> {
     startAppGate({
       gate: gateBoot.gate, plan: gateBoot.plan,
       shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
+      //  받는 동안 소개 카드(#6066 · 12-07 흐름 «다운로드 중 라이블리 소개») — 여기서 끝까지 넘기면 앱에서는 다시 뜨지 않는다.
+      intro: { due: introDueNow, open: (x) => openIntroTour(x), close: closeIntroTour },
       //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
       //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
       onUnlock: (why) => {

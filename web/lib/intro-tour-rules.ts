@@ -11,6 +11,13 @@ export function introDue(profile: unknown): boolean {
   return !(typeof at === 'string' && at);
 }
 
+/** 이 사람이 마지막으로 보던 장(0부터 · liv_profile.intro_step) — 없거나 이상하면 0(처음 장). 범위는 카드가 따로 본다. */
+export function introStepOf(profile: unknown): number {
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return 0;
+  const n = (profile as { intro_step?: unknown }).intro_step;
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
 /** 앱이 밟는 준비 걸음 — 이름(id)은 앱의 줄 이름(auto-tool.firstRunRows)과 같다. 글은 사람에게 보일 짧은 이름이다. */
 export const PREP_STEPS: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'cli', label: '라이블리 명령어 설치' },
@@ -75,7 +82,8 @@ export function prepView(f: PrepFacts): PrepView {
 /** 준비 줄의 글 — 겹화살괄호 없이 짧게. */
 export function prepText(v: PrepView): string {
   switch (v.kind) {
-    case 'run': return `이 컴퓨터를 준비하고 있어요 · ${v.n}/${v.total} ${v.label}`;
+    //  번호는 앱 받기부터 센다(#6152) — 1 은 웹의 «앱 설치»(app-gate-rules introLine), 앱의 준비는 2 부터.
+    case 'run': return `이 컴퓨터를 준비하고 있어요 · ${v.n + 1}/${v.total + 1} ${v.label}`;
     case 'done': return '이 컴퓨터 준비를 마쳤어요';
     case 'fail': return `이 컴퓨터 준비를 마치지 못했어요 · ${v.label}. 설정의 내 컴퓨터에서 다시 할 수 있어요`;
     default: return '';

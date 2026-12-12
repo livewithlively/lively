@@ -1574,7 +1574,7 @@
   "rest": [
    "POST /api/ui/me/liv-profile"
   ],
-  "input_hash": "e8ea89a67c829c77"
+  "input_hash": "ca604736c513196f"
  },
  {
   "name": "me_liv_profile_get",
