@@ -165,10 +165,11 @@ test("A12 판정 함수 — 경계: localhost 이름도 받는다 · 포트가 �
   assert.equal(m.judgeCallback({ ...base, host: "127.0.0.1:5000", state: "ssss" }).code, null, "길이가 다른 상태값");
 });
 
-test("A15 앱 로그인 창의 단추 이름은 [Lively 앱 열기] 다(원준 2026-12-10)", () => {
+test("A15 앱 로그인 창의 단추 이름은 [계속하기] 다(원준 2026-12-10 → 2026-12-13 «Lively 앱 열기 → 계속하기»)", () => {
   const html = readFileSync(fileURLToPath(new URL("../renderer/index.html", import.meta.url)), "utf8");
-  assert.match(html, /<button class="btn pri wide" id="go-cloud">Lively 앱 열기<\/button>/);
+  assert.match(html, /<button class="btn pri wide" id="go-cloud">계속하기<\/button>/);
   assert.ok(!html.includes(">브라우저에서 로그인<"), "옛 단추 이름이 남았다");
+  assert.ok(!html.includes(">Lively 앱 열기<"), "옛 단추 이름이 남았다 — 이미 앱 안이라 «앱 열기» 는 어색하다");
 });
 
 // ── 배선(main.mjs loginStart) ───────────────────────────────────────────────

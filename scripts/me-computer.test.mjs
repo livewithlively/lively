@@ -24,8 +24,11 @@
 //   C11 순서 — 도구 없음 > 설정 전 > 다른 워크스페이스 > 낡음
 //  B. 다른 워크스페이스에 매였나 — 매인 곳 모름 · 깨진 주소 → 아니다 / 같은 출처(경로만 다름) → 아니다 / 호스트 · 포트가 다름 → 그렇다
 //  S. 상태 읽기 — 객체 아님 · 도구 목록 없음 → null / 빠진 칸은 «아니다 · 모른다» / id 없는 도구는 버림 / 참이 아닌 값("true")은 거짓
-//  K. 미리 고를 도구 — 이 컴퓨터에 있거나 이미 연결된 것 / 하나도 없으면 빈 목록
+//  K. 미리 고를 도구 — 이 컴퓨터에 있는 것(연결됐든 아니든) / 하나도 없으면 빈 목록 / ★ 배선만 있고 이 PC 에 없는 도구는 고르지 않는다(#6173)
 //  T. 도구 줄의 할 일 — 연결됨(표시) > 있음([연결]) > 없음([설치하고 연결]) / 한 도구를 이을 때 넘길 목록 = 이미 연결된 것 + 그 도구(화면 순서)
+//     ★ #6173 «연결됨» = 이 PC 에 있고(detected) 라이블리가 이어 둔(installed) 것. 배선만 남고 도구가 없으면 연결됨이 아니다 —
+//      라이블리 자신이 Claude Code 없는 PC 에 ~/.claude 훅을 박아(구 CLI 의 «하네스 없이 진행») Codex 만 연결한 사람에게 «Claude Code 연결됨» 이라 했다.
+//      그 도구는 [설치하고 연결] 이고, 다른 도구를 이을 때 함께 넘기지 않는다(넘기면 Claude Code 를 깔아 버린다).
 //  H. 머리말 상자를 그릴까 — 다 됐다(ok) · 꺼짐(토글이 같은 일) → 안 그린다 / 고칠 것 · 도는 중 · 연결 중 → 그린다
 //  L. 내 컴퓨터 목록 — 모양 아님 → 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 빠짐 = 끊지 않음(거짓 «끊음» 금지)
 //     줄 표시 — 끊음 > 연결됨 > 꺼져 있음 · 이 PC 는 앱이 아는 연결도 본다 · 꺼진 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
@@ -180,19 +183,31 @@ t("S ★ 상태 읽기 — 모양이 아니면 null, 빠진 칸은 «아니다 �
   assert.equal(s.setup.done, false); assert.equal(s.node.connected, null); assert.equal(s.autolaunch, false); assert.equal(s.busy, null);
   assert.deepEqual(readComputerState(st()), st(), "온전한 상태는 그대로 읽힌다");
 });
-t("K 미리 고를 도구 — 이 컴퓨터에 있거나 이미 연결된 것. 하나도 없으면 고르지 않는다", () => {
+t("K 미리 고를 도구 — 이 컴퓨터에 있는 것(연결됐든 아니든). 하나도 없으면 고르지 않는다", () => {
   assert.deepEqual(defaultToolPicks(st()), ["claude", "codex"]);
-  assert.deepEqual(defaultToolPicks(st({ tools: [{ id: "a", label: "A", detected: false, installed: true }, { id: "b", label: "B", detected: false, installed: false }] })), ["a"]);
+  assert.deepEqual(defaultToolPicks(st({ tools: [{ id: "a", label: "A", detected: true, installed: true }, { id: "b", label: "B", detected: true, installed: false }, { id: "c", label: "C", detected: false, installed: false }] })), ["a", "b"]);
+  assert.deepEqual(defaultToolPicks(st({ tools: [{ id: "a", label: "A", detected: false, installed: true }, { id: "b", label: "B", detected: false, installed: false }] })), [],
+    "★ #6173 배선만 남은(이 PC 에 없는) 도구를 미리 골라 설정이 그 도구를 깔게 한다");
   assert.deepEqual(defaultToolPicks(st({ tools: [] })), []);
 });
 t("T ★ 도구 줄의 할 일 — 연결됨 > 있음([연결]) > 없음([설치하고 연결])", () => {
   assert.deepEqual(TOOLS.map(toolAction), ["linked", "connect", "install"]);
-  assert.equal(toolAction({ id: "x", label: "X", detected: false, installed: true }), "linked", "연결됐는데 «있음» 이 아니라고 [설치] 를 권한다");
+  assert.equal(toolAction({ id: "x", label: "X", detected: true, installed: true }), "linked");
+  assert.equal(toolAction({ id: "x", label: "X", detected: true, installed: false }), "connect");
+  assert.equal(toolAction({ id: "x", label: "X", detected: false, installed: false }), "install");
+});
+t("T1 ★ #6173 배선만 있고 이 PC 에 없는 도구는 «연결됨» 이 아니다 — [설치하고 연결]", () => {
+  //  Codex 만 연결한 윈도우 PC: Claude Code 는 없는데(detected false) ~/.claude 훅이 남아 status 가 wired(installed true)라 했다.
+  assert.equal(toolAction({ id: "claude", label: "Claude Code", detected: false, installed: true }), "install", "Claude Code 가 없는 PC 에 «연결됨» 이라 한다");
 });
 t("T2 ★ 한 도구를 이을 때 — 이미 연결된 것을 함께 넘긴다(그 도구만 넘기면 다른 연결을 건드릴 수 있다) · 화면 순서", () => {
   assert.deepEqual(connectTools(st(), "codex"), ["claude", "codex"]);
   assert.deepEqual(connectTools(st(), "cursor"), ["claude", "cursor"]);
   assert.deepEqual(connectTools(st({ tools: TOOLS.map((x) => ({ ...x, installed: false })) }), "cursor"), ["cursor"]);
+  //  ★ #6173 — 배선만 남은 Claude(이 PC 에 없음)를 Codex 연결에 실어 보내면 setupApply 가 Claude Code 를 깐다.
+  const ghost = st({ tools: [{ id: "claude", label: "Claude Code", detected: false, installed: true }, { id: "codex", label: "Codex", detected: true, installed: false }] });
+  assert.deepEqual(connectTools(ghost, "codex"), ["codex"], "이 PC 에 없는 Claude Code 를 함께 넘긴다(깔아 버린다)");
+  assert.deepEqual(connectTools(ghost, "claude"), ["claude"], "누른 도구는 늘 넘긴다");
 });
 t("H ★ 머리말 상자 — 다 됐거나 꺼짐이면 안 그린다 · 고칠 것 · 도는 중 · 연결 중이면 그린다", () => {
   assert.equal(headShown(head()), false, "★ 다 됐는데 초록 상자를 그린다");

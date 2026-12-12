@@ -291,7 +291,12 @@ await t("P1 단계마다 둘째 줄 — 진행 중이면 띠를 안 걷는다 ·
     assert.equal(l!.keep, true, `★ ${ph} 인데 띠가 저절로 걷힌다 — 사람이 또 기다리는 이유를 모른다`);
   }
   assert.equal(setupLine(S("needs-ai"), false)?.href, "#/me/ai", "★ 멈췄는데 승인할 곳으로 안 데려간다");
-  assert.equal(setupLine(S("working"), false)?.href, "#/liv", "리브 대화로 가는 길이 없다");
+  //  (#6173 윈도우 피드백) 정리 중 · 끝 띠의 단추는 [리브 대화 보기] 가 아니라 [지식화 설정](수집·증류 ▸ 증류기). 리브와 말해야 하는 단계만 리브로.
+  for (const ph of ["working", "organizing", "done"]) {
+    const l = setupLine(S(ph, 956), false);
+    assert.deepEqual([l?.href, l?.label], ["#/context/distill", "지식화 설정"], `★ ${ph} 띠가 지식화 설정으로 안 데려간다: ${JSON.stringify(l)}`);
+  }
+  for (const ph of ["connecting", "stopped"]) assert.equal(setupLine(S(ph), false)?.href, "#/liv", `${ph} — 리브와 말해야 하는데 리브로 가는 길이 없다`);
   assert.equal(setupLine(S("done", 0), false)?.keep, false, "끝났는데 띠가 남는다");
   assert.equal(setupLine(S("stopped"), false)?.keep, false);
 });

@@ -333,7 +333,7 @@ test("C1 · C2 · N1 (#6004) 밟는 줄은 명령어 · 작업 폴더 · 웹에�
 
 test("C3 ★ 확인 창 — 한 줄로 무엇이 되는지만(작은 부연 글 없음) · [나중에] 없음 · 앱에서 로그인했으면 [설정하기] 하나", () => {
   const own = autoToolConfirmSpec({ canCancel: false });
-  assert.deepEqual(own.buttons, ["설정하기"], "앱의 [Lively 앱 열기] 로 로그인했는데 미룰 단추가 있다");
+  assert.deepEqual(own.buttons, ["설정하기"], "앱의 [계속하기] 로 로그인했는데 미룰 단추가 있다");
   assert.deepEqual([own.defaultId, own.cancelId], [ANSWER_INSTALL, ANSWER_INSTALL]);
   assert.equal(own.message, "이 PC에서 라이블리 AI를 쓸 수 있게 설정합니다");
   assert.equal(own.detail, undefined, "작은 부연 글이 있다");

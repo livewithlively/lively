@@ -23,9 +23,16 @@
 .it-prep[data-kind="info"] .it-prep-i { display: none; }
 .it-prep[data-kind="fail"] .it-prep-i, .it-chip[data-kind="fail"] .it-prep-i { animation: none; border: 0; background: var(--bad, #E0517A); width: 8px; height: 8px; margin: 3px; }
 .it-prep[data-kind="done"], .it-chip[data-kind="done"] { color: var(--team-ink, #0B7F63); }
-.it-fnote { margin: 8px 0 0; align-self: flex-end; font-size: 12.5px; color: var(--muted); text-align: right; }
+.it-fnote { margin: 8px 0 0; align-self: flex-end; font-size: 12.5px; color: var(--muted); text-align: right; display: inline-flex; align-items: center; gap: 6px; }
+/* 마지막 장의 [연결 시작하기] — 준비가 끝나기 전에는 눌리지 않는다(#6173). 단추 아래 한 줄이 왜인지 · 준비 완료를 말한다 */
+.it-tour .sg-btn.sg-pri:disabled { cursor: not-allowed; background: color-mix(in srgb, var(--mine, #4558FF) 38%, var(--surface-2, #EEF1F7)); box-shadow: none; filter: none; }
+.it-fnote[data-kind="wait"] { color: var(--ink-sub, #4A5468); font-weight: 600; }
+.it-fnote[data-kind="wait"]::before { content: ""; width: 11px; height: 11px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--team, #10A37F) 30%, transparent); border-top-color: var(--team, #10A37F); animation: it-spin .9s linear infinite; }
+.it-fnote[data-kind="ready"] { color: var(--team-ink, #0B7F63); font-weight: 700; }
+.it-fnote[data-kind="ready"]::before { content: "✓"; width: 15px; height: 15px; flex: none; border-radius: 50%; background: var(--team, #10A37F); color: #fff; font-size: 10px; font-weight: 900; line-height: 15px; text-align: center; }
+.it-fnote[data-kind="failed"]::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--bad, #E0517A); }
 @keyframes it-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .it-prep-i { animation-duration: 2.4s; } .it-prep-bar i[data-s="now"] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .it-prep-i, .it-fnote[data-kind="wait"]::before { animation-duration: 2.4s; } .it-prep-bar i[data-s="now"] { animation: none; } }
 
 /* 카드를 다 넘겼는데 아직 준비 중 — 오른쪽 아래에 같은 줄이 남는다 */
 .it-chip { position: fixed; right: 20px; bottom: 20px; z-index: 1400; max-width: min(420px, calc(100vw - 40px)); padding: 10px 12px 10px 14px; border-radius: 14px;
