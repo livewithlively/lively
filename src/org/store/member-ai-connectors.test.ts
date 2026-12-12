@@ -9,13 +9,15 @@
 //   C1 로컬 MCP 섞인 목록 → claude.ai 만(앞머리 뗌)   C2 앞머리만·모양 밖·대소문자 다른·붙은 앞머리·이름 없음 → 버림
 //   C3 같은 앱 두 번 → 앞의 것            C4 경계 — 앱 이름 64자 받음 · 65자 버림    C5 경계 — 200개 · 201개 → 200
 //   C6 null·undefined 목록 → []
+//   V1 (#5999) 제공자 claude 의 세는 법 = claudeAiConnectorsOf 그대로      V2 chatgpt 는 받은 이름이 곧 앱 이름(앞머리 규칙 없음)
+//   V3 chatgpt 도 이름 모양 밖 · 같은 이름 두 번 · 201개째는 버린다 · null → []
 //   S1 요약 없음 → 건너뜀(잃은 실행은 확인 줄을 덮지 않는다)   S2 버전 없음 → 건너뜀   S3 서버 0 · init 없음 → collect-no-list
 //   S4 servers 비면 init.mcp              S5 claude.ai 0 → 러너 코드 / no-claude-ai-connectors   S6 정상 → 그대로
 //   S7 러너의 자유 문장 사유 → collect-failed(경로·계정 이름이 섞일 수 있다)
 //   E1 사유 코드 — 모양 안 → 그대로 · 모양 밖(공백·대문자·한글·41자) → failed · 경계 40자 받음
 import assert from "node:assert/strict";
 import {
-  CLAUDE_AI_SERVER_PREFIX, claudeAiConnectorsOf, collectSummaryScan, normalizeAiConnectorStatus, parseClaudeMcpList, scanErrorCode,
+  CLAUDE_AI_SERVER_PREFIX, claudeAiConnectorsOf, collectSummaryScan, connectorsOfProvider, normalizeAiConnectorStatus, parseClaudeMcpList, scanErrorCode,
 } from "./member-ai-connectors.js";
 
 let pass = 0;
@@ -115,6 +117,35 @@ t("C5 경계 — 200개는 200개, 201개도 200개", () => {
 t("C6 null·undefined 목록은 빈 목록", () => {
   assert.deepEqual(claudeAiConnectorsOf(null), []);
   assert.deepEqual(claudeAiConnectorsOf(undefined), []);
+});
+
+// ── 제공자 축(#5999) — 받은 목록을 그 제공자의 세는 법으로 ─────────────────────────
+t("V1 제공자 claude 의 세는 법은 claudeAiConnectorsOf 그대로다", () => {
+  const mixed = [
+    ...parseClaudeMcpList(LIST), { name: "claude.ai Slack", status: "needs-auth" }, { name: "claude.ai Slack", status: "connected" },
+    { name: "Slack", status: "connected" }, { name: "claude.ai ", status: "connected" }, { name: "Claude.ai Notion", status: "connected" }, { status: "connected" },
+  ];
+  assert.deepEqual(connectorsOfProvider("claude", mixed), claudeAiConnectorsOf(mixed));
+  assert.deepEqual(connectorsOfProvider("claude", mixed), [{ app: "Claude Docs", status: "connected" }, { app: "Slack", status: "needs-auth" }]);
+  assert.deepEqual(connectorsOfProvider("claude", null), []);
+});
+
+t("V2 제공자 chatgpt 는 받은 이름이 곧 앱 이름이다 — «claude.ai » 앞머리 규칙이 없다", () => {
+  assert.deepEqual(connectorsOfProvider("chatgpt", [{ name: "Slack", status: "connected" }, { name: "Google Drive", status: "unknown" }]),
+    [{ app: "Slack", status: "connected" }, { app: "Google Drive", status: "unknown" }]);
+  //  같은 목록을 Claude 의 세는 법으로 세면 0개다 — 제공자를 가리지 않던 때 chatgpt 줄이 전부 removed 로 내려간 까닭.
+  assert.deepEqual(connectorsOfProvider("claude", [{ name: "Slack", status: "connected" }]), []);
+});
+
+t("V3 chatgpt 도 이름 모양 밖 · 같은 이름 두 번 · 201개째는 버린다 · null 은 빈 목록", () => {
+  assert.deepEqual(connectorsOfProvider("chatgpt", [
+    { name: "Slack", status: "unknown" }, { name: "Slack", status: "connected" }, { name: "", status: "connected" }, { status: "connected" },
+    { name: "bad/name", status: "connected" }, { name: "  Notion  ", status: "connected" }, { name: "x".repeat(65), status: "connected" },
+  ]), [{ app: "Slack", status: "unknown" }, { app: "Notion", status: "connected" }]);
+  const many = Array.from({ length: 201 }, (_, i) => ({ name: `App ${i}`, status: "connected" }));
+  assert.equal(connectorsOfProvider("chatgpt", many).length, 200);
+  assert.deepEqual(connectorsOfProvider("chatgpt", null), []);
+  assert.deepEqual(connectorsOfProvider("chatgpt", undefined), []);
 });
 
 const SERVERS = [{ name: "claude.ai Slack", status: "connected" }, { name: "lively", status: "connected" }];
