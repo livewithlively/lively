@@ -302,6 +302,23 @@ export function setupResultOf(rows) {
   return { ok: false, error: redact(failed.map((r) => `${r.label}: ${r.reason || "실패했습니다."}`).join("\n")) };
 }
 
+/** 설치 뒤 작업 폴더·노드에 필요한 파일을 확인하고, 빠졌으면 키트를 한 번 복구한다. */
+export async function repairSetupKit(rows, hasFile, repair) {
+  const hasRow = (id) => (rows || []).some((r) => r.id === id);
+  const required = [
+    ...(hasRow("workroot") ? [
+      { file: "hooks/record-scope.mjs", label: "기록 범위" },
+      { file: "hooks/stdio-launch.mjs", label: "기록 범위 보조 파일" },
+    ] : []),
+    ...(hasRow("node") ? [{ file: "lib/cmd-node.mjs", label: "노드" }] : []),
+  ];
+  const missing = () => required.filter((f) => !hasFile(f.file)).map((f) => f.label);
+  const before = missing();
+  if (!before.length) return [];
+  try { await repair(before); } catch { /* 재검사 결과로 실패를 보고한다 */ }
+  return missing();
+}
+
 /** `lively doctor --json` 의 결과 → `{ ok, text }`. 권고(advisory)는 실패로 세지 않는다(CLI 의 판정과 같다). */
 export function doctorReport(r) {
   const checks = r && r.result && Array.isArray(r.result.checks) ? r.result.checks : null;

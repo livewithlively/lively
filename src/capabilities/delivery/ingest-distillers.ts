@@ -426,7 +426,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       return await startTrial(input, actorOf(user), ctx?.viewer ?? undefined);
     }, {
       key: z.string().optional().describe("증류기 key — 이 증류기의 기준 · 형식으로 돌린다. source_ids 없이 주면 그 인박스에서 집는다"),
-      source_ids: z.array(z.number().int().positive()).optional().describe("자료 id 목록(최대 40) — 주면 인박스 대신 이 자료를 돌린다"),
+      source_ids: z.array(z.number().int().positive().max(2147483647)).optional().describe("자료 id 목록(최대 40) — 주면 인박스 대신 이 자료를 돌린다"),
       limit: z.number().int().positive().optional().describe("인박스에서 집을 스레드 수(기본 3, 최대 10). source_ids 를 주면 무시"),
       model: z.string().optional().describe("기본 모델 id(기본 claude-haiku-5-5)"),
       escalate_model: z.string().optional().describe("확신 없는 단위를 다시 볼 모델 id(기본 claude-sonnet-5-5). 'none' 이면 다시 보지 않는다"),
@@ -436,19 +436,21 @@ export const ingestDistillersCapabilities: Capability[] = [
   restOnly("org_distill_trial_get", "가벼운 증류 시험 결과",
     "org_distill_trial_start 로 시작한 시험의 상태(queued · running · done · failed)와 결과를 본다. " +
     "result.units[] 가 단위별 판정(verdict · 어느 모델이 판정했나 · 큰 모델이 뒤집었으면 처음 판정) · 후보 · 초안(items[] — 본문 전문과 서버 검증 issues · 서술 형식 style)이고, " +
-    "result.calls[] 가 모델 호출마다의 단계 · 모델 · 토큰 네 종류 · 걸린 시간 · 오류다. result.saved 는 항상 0 이다(시험은 저장하지 않는다). id 없이 부르면 최근 실행 목록.",
+    "result.calls[] 가 모델 호출마다의 단계 · 모델 · 토큰 네 종류 · 걸린 시간 · 오류다. result.saved 는 항상 0 이다(시험은 저장하지 않는다). id 없이 부르면 최근 실행 목록. " +
+    "**내가 시작한 실행만** 보인다(결과에 시작한 사람이 볼 수 있는 자료 · 지식 본문이 실려 있다) — 남의 실행 id 는 404.",
     [{ method: "GET", paths: ["/api/ui/org/distillers/trial/:id"], parse: (req) => ({ id: Number(req.params?.id) }) },
      { method: "GET", paths: ["/api/ui/org/distillers/trial"], parse: () => ({}) }],
-    async (input: Record<string, unknown>) => {
+    async (input: Record<string, unknown>, user: LivelyUser) => {
+      //  내가 시작한 실행만 본다 — 결과에 접수한 사람의 가시성으로 읽은 자료 · 지식 본문이 실려 있다(남의 실행은 404).
       const id = Number(input.id);
       if (input.id === undefined || input.id === null || input.id === "") {
         const { listTrials } = await import("../../org/distill/lean/trial-store.js");
-        return { trials: await listTrials(20) };
+        return { trials: await listTrials(actorOf(user), 20) };
       }
       if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "id 는 양의 정수");
       const { readTrial } = await import("../../org/distill/lean/live.js");
-      return await readTrial(id);
+      return await readTrial(id, actorOf(user));
     }, {
-      id: z.number().int().positive().optional().describe("시험 실행 id(org_distill_trial_start 가 돌려준 값). 생략하면 최근 20건 목록"),
+      id: z.number().int().positive().optional().describe("시험 실행 id(org_distill_trial_start 가 돌려준 값). 생략하면 내가 시작한 최근 20건 목록"),
     }),
 ];
