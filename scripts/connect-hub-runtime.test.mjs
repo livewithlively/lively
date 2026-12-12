@@ -398,6 +398,7 @@ async function PAGE_MAIN() {
     const D = mkDriveP(); srv = base(); await mount("normal", { drive: D });
     await press(tile("app:notion")); await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
     const a = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app + ":" + JSON.stringify(c.body)), pages: D.page.map((x) => x.key + "|" + x.url) };
+    a.passkey = !!q(".cnh-now-key");
     //  사람이 허용을 마쳤다 — 중계가 돌려보낸 화면으로 탭이 바뀌고, 서버에서는 수집이 켜졌다.
     collecting("notion"); D.pnav("https://lively.example.invalid/ui/?notion=ok#/connect/notion"); await sleep(500);
     const b = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app), pages: D.page.map((x) => x.url), pDestroy: D.pDestroy, toast: toasts() };
@@ -479,6 +480,20 @@ async function PAGE_MAIN() {
     await press(q(".cnh-qbar"), 300);
     const b = { sheet: vis(".cnh-sheet"), nowT: q(".cnh-now-t")?.textContent ?? null, pages: D2.page.map((x) => x.url) };
     srv = base(); return { a, b };
+  });
+  await step("s22", async () => {
+    //  윈도우 — «바로 연결» 칸도 사람이 로그인하는 자리다. 암호 키 창 안내를 같이 보인다(허용 화면이 열린 동안만).
+    Object.defineProperty(navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Lively" });
+    try {
+      const D = mkDriveP(); srv = base(); srv.authzDelay = 250; await mount("normal", { drive: D });
+      await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 80);
+      const opening = { nowT: q(".cnh-now-t")?.textContent ?? null, key: !!q(".cnh-now-key") };
+      srv.authzDelay = 0; await sleep(600);
+      const open = { nowT: q(".cnh-now-t")?.textContent ?? null, key: q(".cnh-now-key")?.textContent ?? null };
+      D.pnav("https://gw.example.invalid/oauth/callback?code=x&state=y"); await sleep(300);
+      const back = { nowT: q(".cnh-now-t")?.textContent ?? null, key: !!q(".cnh-now-key") };
+      srv = base(); return { opening, open, back };
+    } finally { delete navigator.userAgent; }
   });
   await step("s19", async () => {
     //  주소를 기다리는 사이 건너뛴다 — 답이 오면 곧바로 다음 앱을 시작한다(8초 틱을 기다리지 않는다).
@@ -846,6 +861,13 @@ t("S21 ★ 주소를 기다리다 떠났다 돌아오면 그 칸을 다시 시�
   assert.equal(r.b.sheet, true);
   assert.match(r.b.nowT || "", /슬랙에 로그인하고 허용해 주세요/);
   assert.deepEqual(r.b.pages, ["https://slack.example.invalid/authorize?state=x"]);
+});
+t("S22 ★ 윈도우의 바로 연결 — 허용 화면이 열린 동안 암호 키 창 안내를 보인다(여는 중 · 확인 중에는 아니다 · 윈도우가 아니면 없다)", () => {
+  const r = got("s22");
+  assert.equal(r.opening.key, false, "주소를 받기 전인데 안내가 떴다");
+  assert.equal(r.open.key, "Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.", "★ 윈도우에서 바로 연결로 로그인하는데 암호 키 창 안내가 없다");
+  assert.equal(r.back.key, false, "허용을 마치고 돌아왔는데 안내가 남았다");
+  assert.equal(got("s11").a.passkey, false, "윈도우가 아닌데 암호 키 창 안내가 떴다");
 });
 t("S19 주소를 기다리는 사이 건너뛰면 답이 오는 대로 다음 앱을 시작한다", () => {
   const r = got("s19");
