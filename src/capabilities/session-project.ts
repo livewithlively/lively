@@ -12,6 +12,7 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { acknowledgeSessionProjectContext, sessionProjectContext, setSessionProject } from "../terminal/session-project-routes.js";
 import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
+import { foreignSessionCaller } from "./nested-caller.js";   // #6123 — 세션 안에서 띄운 다른 AI 는 바깥 세션을 옮기지 않는다
 
 const sessionSetProjectInput = {
   project_id: z.number().int().min(0).nullable().describe("붙일 프로젝트 id(project_list_v6/project_create_v6). null·0 = 소속 해제. 공개범위 밖 프로젝트는 403"),
@@ -41,6 +42,9 @@ const sessionSetProject: Capability = {
   handler: async (input: SessionSetProjectInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const sid = (input.session_id ?? "").trim() || (ctx?.session ?? "").trim();
     if (!sid) throw new HttpError(400, "세션을 특정할 수 없습니다 — 라이블리 세션 안에서 호출하거나 session_id 를 넘기세요");
+    //  #6123 — 세션 안에서 띄운 다른 AI 의 호출은 바깥 세션의 프로젝트를 바꾸지 않는다(nested-caller.ts 머리말). 에러가 아니라 이유.
+    const foreign = await foreignSessionCaller(sid, ctx);
+    if (foreign) return { ok: true, applied: false, reason: "foreign-harness", note: foreign.note };
     return await setSessionProject(user, sid, input.project_id, {
       externalSelf: !!ctx?.session && ctx.session === sid && isExternalExecutionSessionId(sid),
       harness: ctx?.agent ?? null,

@@ -149,6 +149,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     if (!nodeErr && nodeWork && cur && cur.node.running !== on && document.contains(node)) await settle(on);
     nodeOp = null;
     paint();
+    //  (#6095) 위 «내 컴퓨터» 목록도 다시 읽는다 — 처음 펼 때 한 번만 읽어서, 켜도 «아직 연결한 컴퓨터가 없습니다» 로 남았다.
+    if (nodeWork) void loadPcs();
     if (nodeErr) toast(nodeErr, true);
     else if (cur && cur.node.running === on) toast(on ? '웹에서 이 PC를 쓸 수 있게 켰습니다.' : '웹에서 이 PC 쓰기를 껐습니다.');
     nodeErr = '';

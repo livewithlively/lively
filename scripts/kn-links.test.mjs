@@ -21,7 +21,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.KN_LINKS_SRC || path.join(root, "web/lib/kn-links.ts");
 const out = mkdtempSync(path.join(tmpdir(), "kn-links-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const L = await import(path.join(out, path.basename(SRC).replace(/\.ts$/, ".js")));

@@ -211,37 +211,45 @@ if ($Mode -eq "gateway") {
 #  버리는 기준은 **"TEMP 아래인데 지금 없다"** 로 좁게 잡는다 — 없다는 이유만으로 버리면 이동식·네트워크
 #  드라이브를 뺏는다(되돌릴 수도, 원인을 볼 수도 없다). 판정 규칙은 kit/setup/host-effects.mjs 와 같다.
 $binDir = Join-Path $LV "bin"
-$uPath  = [Environment]::GetEnvironmentVariable("PATH", "User")
-if (-not $uPath) { $uPath = "" }
-$tempRoots = @($env:TEMP, $env:TMP, (Join-Path $env:LOCALAPPDATA "Temp")) |
-  Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\').ToLower() } | Select-Object -Unique
-$norm = { param($e) $e.Trim().TrimEnd('\','/').Replace('/','\').ToLower() }
-$kept = New-Object System.Collections.ArrayList
-$seen = New-Object System.Collections.Generic.HashSet[string]
-$deadCount = 0; $dupCount = 0
-foreach ($e in ($uPath -split ';')) {
-  if (-not $e -or -not $e.Trim()) { continue }
-  $n = & $norm $e
-  $underTemp = $false
-  foreach ($t in $tempRoots) { if ($n -eq $t -or $n.StartsWith($t + '\')) { $underTemp = $true; break } }
-  if ($underTemp -and -not (Test-Path -LiteralPath $e)) { $deadCount++; continue }
-  if ($seen.Contains($n)) { $dupCount++; continue }
-  [void]$seen.Add($n); [void]$kept.Add($e.Trim())
-}
-$binNorm = & $norm $binDir
-if (-not $seen.Contains($binNorm)) { [void]$kept.Insert(0, $binDir) }
-$newPath = ($kept -join ';')
-if ($newPath -ne $uPath) {
-  [Environment]::SetEnvironmentVariable("PATH", $newPath, "User")
-  if ($deadCount -or $dupCount) { OK "PATH 정리: 죽은 임시경로 $deadCount 개 · 중복 $dupCount 개 제거" }
-  OK "PATH 준비 완료: $binDir  (새 창부터 적용)"
+# ⚠ 홈을 돌린 설치(LIVELY_HOME)는 **이 PC 사용자의 PATH 를 바꾸지 않는다**(#6074). 시험 샌드박스 · 운영 계정 옆에 따로 둔
+#  시험용 데스크톱 앱(desktop/main/channel.mjs channelHomeEnv)의 홈이다 — 그 CLI 는 앱이 절대경로로 부른다. 사용자 PATH 에 넣으면
+#  운영 CLI 보다 앞에 서고, 홈을 지운 뒤에도 남는다(위 #2172 의 죽은 임시홈과 같은 꼴). 이번 창 PATH 에는 두 경우 모두 넣는다(아래).
+#  kit/setup/user-install.mjs wireCliPath 도 같은 규칙이다(host-effects.mjs userPathSkippedForRedirectedHome).
+if ($env:LIVELY_HOME) {
+  Info "PATH 건너뜀 — 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않습니다"
 } else {
-  Info "PATH 기존 유지"
-}
-# 길이 경고 — 조용히 넘기면 어느 날 사용자 PATH 가 통째로 무효가 되고, 그때는 원인이 안 보인다.
-if ($newPath.Length -gt 1800) {
-  Warn "사용자 PATH 가 $($newPath.Length)자로 깁니다 — 너무 길면 윈도우가 이 PATH 를 통째로 무시합니다."
-  Warn "  불필요한 항목을 정리하세요:  [Environment]::GetEnvironmentVariable('PATH','User') -split ';'"
+  $uPath  = [Environment]::GetEnvironmentVariable("PATH", "User")
+  if (-not $uPath) { $uPath = "" }
+  $tempRoots = @($env:TEMP, $env:TMP, (Join-Path $env:LOCALAPPDATA "Temp")) |
+    Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\').ToLower() } | Select-Object -Unique
+  $norm = { param($e) $e.Trim().TrimEnd('\','/').Replace('/','\').ToLower() }
+  $kept = New-Object System.Collections.ArrayList
+  $seen = New-Object System.Collections.Generic.HashSet[string]
+  $deadCount = 0; $dupCount = 0
+  foreach ($e in ($uPath -split ';')) {
+    if (-not $e -or -not $e.Trim()) { continue }
+    $n = & $norm $e
+    $underTemp = $false
+    foreach ($t in $tempRoots) { if ($n -eq $t -or $n.StartsWith($t + '\')) { $underTemp = $true; break } }
+    if ($underTemp -and -not (Test-Path -LiteralPath $e)) { $deadCount++; continue }
+    if ($seen.Contains($n)) { $dupCount++; continue }
+    [void]$seen.Add($n); [void]$kept.Add($e.Trim())
+  }
+  $binNorm = & $norm $binDir
+  if (-not $seen.Contains($binNorm)) { [void]$kept.Insert(0, $binDir) }
+  $newPath = ($kept -join ';')
+  if ($newPath -ne $uPath) {
+    [Environment]::SetEnvironmentVariable("PATH", $newPath, "User")
+    if ($deadCount -or $dupCount) { OK "PATH 정리: 죽은 임시경로 $deadCount 개 · 중복 $dupCount 개 제거" }
+    OK "PATH 준비 완료: $binDir  (새 창부터 적용)"
+  } else {
+    Info "PATH 기존 유지"
+  }
+  # 길이 경고 — 조용히 넘기면 어느 날 사용자 PATH 가 통째로 무효가 되고, 그때는 원인이 안 보인다.
+  if ($newPath.Length -gt 1800) {
+    Warn "사용자 PATH 가 $($newPath.Length)자로 깁니다 — 너무 길면 윈도우가 이 PATH 를 통째로 무시합니다."
+    Warn "  불필요한 항목을 정리하세요:  [Environment]::GetEnvironmentVariable('PATH','User') -split ';'"
+  }
 }
 $env:PATH = "$binDir;$env:PATH"   # 현재 세션 즉시 반영
 

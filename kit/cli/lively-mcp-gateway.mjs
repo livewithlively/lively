@@ -266,6 +266,24 @@ export function sessionHeaderValue(env = {}) {
   return hit ? `${hit[0]}-${hit[1]}` : "";
 }
 
+//  #6123 — 이 프록시를 띄운 하네스가 **사람 세션 안에서 띄운 안쪽 실행**(AI 가 셸로 돌린 `claude -p` 등)인가. 그 실행은 세션 env 를 물려받아
+//   x-lively-session 이 바깥 세션을 가리킨다 — 그대로 두면 session_rename · session_task 가 바깥 세션 이름을 짓고 태스크를 끝낸다(실측 2026-12-12).
+//   판정은 훅과 같은 한 자리(../hooks/nested-run.mjs — record-scope 처럼 ../hooks/ 로 찾아온다). 못 찾으면(옛 설치) 종전대로 표식 없음.
+//   프록시는 대화 파일을 모르므로 env 로 가려지는 것(Claude 의 비대화 진입점)만 잡는다 — Codex 의 `codex exec` 는 게이트웨이가 하네스로 가른다.
+let nestedRunFn = null;
+try { nestedRunFn = (await import(new URL("../hooks/nested-run.mjs", import.meta.url).href)).nestedRun; } catch { nestedRunFn = null; }
+//  판정은 env 만 보는 순수 함수라 요청마다 재도 값싸다(시험이 env 를 바꿔 가며 잴 수 있게 — 모듈을 실을 때 한 번 굳히지 않는다).
+//  ⚠ 하네스 stamp 가 없으면 Claude 로 **추측하지 않는다**(격리 리뷰) — Claude Code 가 자식(이 stdio 서버)에 싣는 CLAUDE_CODE_SESSION_ID 가
+//   있을 때만 Claude 로 본다. 다른 하네스의 설정은 LIVELY_HARNESS 를 반드시 싣는다(user-install). 모르면 판정하지 않는다(본 AI 를 침묵시키지 않는 쪽).
+//  Codex — 프록시는 대화 파일을 모른다. 그래서 이 프록시를 띄운 codex 프로세스의 하위 명령(exec)을 본다(nested-run.mjs 머리말 codex ②).
+//   codex 는 MCP 서버를 직접 띄우고(`lively mcp` 런처가 node 로 exec) 계보는 프로세스마다 한 번만 잰다. opts 는 시험이 판정 재료를 갈아 끼우는 자리다.
+export function nestedRunNow(env = process.env, opts = {}) {
+  if (typeof nestedRunFn !== "function") return false;
+  const stamp = String(env.LIVELY_HARNESS || (String(env.CLAUDE_CODE_SESSION_ID || "").trim() ? "claude" : "")).trim().toLowerCase();
+  if (!stamp) return false;
+  try { return !!nestedRunFn({ harnessId: stamp === "claude-code" ? "claude" : stamp, env, ...opts }); } catch { return false; }
+}
+
 function upstreamHeaders() {
   const h = {
     "content-type": "application/json",
@@ -278,6 +296,7 @@ function upstreamHeaders() {
   if (sid) h["x-lively-session"] = sid;
   const mode = (process.env.LIVELY_MODE || "").trim();
   if (mode) h["x-lively-mode"] = mode;
+  if (nestedRunNow()) h["x-lively-nested"] = "1";   // #6123 — 안쪽 실행의 호출은 바깥 세션에 적용하지 않는다(게이트웨이 nested-caller)
   // #1750 S3 — 셀프호스트 다중 워크스페이스: 세션 spawn 이 pane env 로 심은 소속(LVLY_TENANT_SLUG)을
   //  그대로 알린다. 게이트웨이 미들웨어가 이 헤더로 그 워크스페이스 컨텍스트를 연다(없으면 primary = 종전).
   const wsSlug = (process.env.LVLY_TENANT_SLUG || "").trim();

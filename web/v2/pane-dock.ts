@@ -69,6 +69,8 @@ export interface DockHost {
   open(type: string): void;
   close(key: string): void;
   closeAll(type: string): void;
+  /** 그 탭을 닫을 수 있나(#5577 — 기본 탭은 늘 있다). 없으면 다 닫을 수 있다(옛 배선). 메뉴의 «닫기» 가 닫을 수 있는 것만 센다. */
+  closable?(key: string): boolean;
   curSession(): string | null;
   /** 설치 앱을 지금 세션에 붙인다(#4225). 없으면 [더보기]의 «이 세션에 붙이기» 구획을 안 세운다 — 세션에 앱을 붙이는 수단이 없는 게이트웨이(옛 판)도 독은 쓴다. */
   attach?(app: { id: string; title: string }): Promise<void>;
@@ -626,10 +628,12 @@ export function mountDock(host: DockHost): DockHandle {
     }
     if (!keys.length) rows.push({ label: '열기', icon: 'open', run: () => { pendingBounce = it.type; host.open(it.type); } });
     else if (app.multi) rows.push({ label: '새로 열기', icon: 'plus', hint: '⌥ 클릭', run: () => { pendingBounce = it.type; host.open(it.type); } });
-    if (keys.length) {
+    //  닫을 수 있는 것만 센다 — 기본 탭(#5577 콘솔 · 프로젝트 · 자료 · 지식)만 떠 있으면 «닫기» 줄이 없다.
+    const shut = it.type === 'sessapp' ? keys : keys.filter((k) => host.closable?.(k) ?? true);
+    if (shut.length) {
       rows.push(it.type === 'sessapp'
         ? { label: '이 세션에서 떼기', icon: 'x', hint: '앱의 데이터는 그대로', run: () => host.close('sessapp') }
-        : { label: keys.length > 1 ? `모두 닫기 · ${keys.length}개` : '닫기', icon: 'x', run: () => host.closeAll(it.type) });
+        : { label: shut.length > 1 ? `모두 닫기 · ${shut.length}개` : '닫기', icon: 'x', run: () => host.closeAll(it.type) });
     }
     if (known(it.type)) {
       rows.push({ sep: true, label: '' });

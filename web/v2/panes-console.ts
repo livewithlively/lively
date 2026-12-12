@@ -19,10 +19,11 @@ import { knHref } from '../lib/kn-links.js';
 import { sessionTaskOrder } from '../lib/task-pane.js';
 import { cleanAskText } from '../lib/ask-text.js';
 import {
-  checklistRows, consoleKind, consolePhase, filterItems, hasReplyIn, KIND_LABEL, kindCounts, phrasesFor, readLeftAt, sinceAway,
+  checklistRows, consoleKind, consolePhase, filterItems, firstAskText, hasReplyIn, KIND_LABEL, kindCounts, phrasesFor, readLeftAt, sinceAway,
   type CheckRow, type ConsoleKind, type ConsolePhase,
 } from '../lib/console-phase.js';
 import type { TlItem } from '../timeline.js';
+import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션의 어느 이름으로 열려도 그 세션을 찾는다
 import type { Part, PartCtx } from './panes-parts.js';
 
 type Prompt = { text: string; ts: string };
@@ -52,7 +53,9 @@ export function consolePart(ctx: PartCtx): Part {
   let menuEl: HTMLElement | null = null;
   let destroyed = false;
 
-  const row = (): any => (sid ? (ctx.data().sessions as any[]).find((x) => x.id === sid) : null) || null;
+  //  #6123 — 세션은 이름이 여럿이다(박스 id · 대화 uuid · 옛 박스 id). 대화 uuid 주소로 연 창에서 정확한 id 로만 찾으면 못 찾아
+  //   «이름 없는 세션» · 상태 없음이 됐다(상민님 2026-12-12 신고) — 사이드바·셸과 같은 찾기(lib/sess-find)를 쓴다.
+  const row = (): any => (sid ? findSessIn(ctx.data().sessions as any[], sid) : null) || null;
   const ids = (): string[] => { const s = row(); return [sid, s?.id, s?.logId, s?.raw?.claudeSessionId, ...(s?.altIds || [])].filter((x): x is string => !!x); };
   const proj = (): any => { const d = ctx.detail(); return (d && d.project) || d || {}; };
   const edges = (): any => { const d = ctx.detail(); return (d && (d.edges || (d.project && d.project.edges))) || { outgoing: [] }; };
@@ -314,8 +317,8 @@ export function consolePart(ctx: PartCtx): Part {
           else { const ck = consoleKind(it); if (ck) { const r = itemRow(Object.assign({}, it, { ck })); r.classList.add('new'); kids.push(r); } }
         }
       }
-      const first = asks[0];
-      if (first) kids.push(el('div', { class: 'pn-con-sum' }, el('b', { text: '처음 시킨 것' }), el('div', { class: 'ell3', text: first.text })));
+      const firstText = firstAskText(asks, { headCut: !!ctx.trailHeadCut?.(), logTitle: s?.logTitle ?? null });   // #6123 — 뒤쪽만 불러온 발자취의 첫 말은 «처음» 이 아니다
+      if (firstText) kids.push(el('div', { class: 'pn-con-sum' }, el('b', { text: '처음 시킨 것' }), el('div', { class: 'ell3', text: firstText })));
       if (!s?.alive) {
         const last = items.filter((it) => consoleKind(it) && it.kind !== 'say').slice(-3).map((it) => it.label);
         if (last.length) kids.push(el('div', { class: 'pn-con-sum' }, el('b', { text: '마지막으로 남긴 것' }), el('div', { class: 'ell3', text: last.join(' · ') })));

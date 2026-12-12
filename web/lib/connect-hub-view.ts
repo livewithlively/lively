@@ -25,11 +25,13 @@ export interface HubTile {
   pane: string;
   /** (앱 줄만) 이미 연결됐다 — 무엇을 모을지 정하는 일만 남았어도 연결은 끝났다(appLinked). 연결 중 표시보다 늘 앞선다. */
   linked?: boolean;
+  /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 범위 정하기 · 원인 보기 — connect-routes-view rowView 의 button). */
+  act?: string;
 }
 
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean }
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -163,7 +165,7 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
@@ -171,7 +173,7 @@ export function hubTiles(i: HubIn): HubGroups {
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
-      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a) };
+      word: has ? `저장소 ${n}개` : a.word, tone: has ? 'on' : a.bucket as HubTone, linked: has || linkedOf(a), ...(a.act && !has ? { act: a.act } : {}) };
   };
   const code: HubTile[] = i.repos == null
     ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
@@ -299,10 +301,13 @@ export function connectSaySeat(brand: string): string {
 
 /**
  * 처음 설정 2단계에서 고를 수 있는 줄인가 — 연결 세션이 맡을 수 있는 앱 줄(깃허브 · 깃랩 줄 포함)이고 아직 연결 전인 것.
- *  이미 연결됨(linked · on) · 준비 필요(soon) · 못 읽음(err) · 누를 곳 없음 · 데이터베이스 · 다른 Git 서버는 고르지 않는다.
+ *  이미 연결됨(linked · on) · 준비 필요(soon) · 못 읽음(err) · 누를 곳 없음 · 다른 Git 서버는 고르지 않는다.
  *  «확인 필요»(half)라도 연결이 끝나지 않았으면(다시 로그인 필요) 고를 수 있다.
+ *  ★ 데이터베이스 줄도 고른다(2026-12-11 원준 «왜 데이터베이스는 선택해서 연결하는 거 안 되나 · 우상단에 체크박스가 없네») —
+ *   #5999 부터 데이터베이스도 연결 세션이 맡는다(차례 칸 kind 'db'). 아직 한 곳도 없는 줄(연결 전)만 — 이미 연결된 줄에 하나 더는 상세에서.
  */
 export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>): boolean {
+  if (t.kind === 'data') return t.pane === PANE_DB && (t.tone === 'off' || t.tone === 'unknown');
   return t.kind === 'app' && !!t.pane && !t.linked && (t.tone === 'off' || t.tone === 'unknown' || t.tone === 'half');
 }
 
@@ -371,11 +376,119 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   const t = tiles.find((x) => x.key === it.key);
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
-  return !!t && (t.linked === true || t.tone === 'on');
+  if (!t) return false;
+  //  «반쯤 됨»(범위 정하기 · 다시 로그인 · 멈춘 수집 — connect-routes-view)은 곧바로 끝이 아니다 — AI 가 범위를 정하고 첫 수집을 켤 때까지
+  //   창은 «범위 정하기 → 첫 수집» 을 보여 준다(#5999 · 2026-12-12 상민: 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴고, 누르면 이미 AI 가
+  //   정한 뒤라 «리니어 연결됨» 만 떴다). 다만 그대로 오래 남으면(halfOk — 부르는 쪽이 HALF_GRACE_MS 로 잰다) 끝으로 친다: AI 가 범위를
+  //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
+  if (t.tone === 'half') return halfOk && t.linked === true;
+  return t.linked === true || t.tone === 'on';
+}
+
+// ── 도우미의 말(#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메시지가 있으면 그거 보여주고 필요시 사용자가 말걸고») ──
+//  가져오기 창은 도우미 세션의 대화 전체를 보이지 않는다(특히 Codex 는 너무 지저분하다) — 도우미가 사람에게 한 말 하나와 «지금 사람을
+//  기다리나» 만 본다. 대화 기록 문(/api/ui/terminal/sessions/:id/transcript)은 하네스와 상관없이 공통 대화 줄(ChatLine)을 준다.
+
+/** 도우미의 말 — text: 마지막 사람 말 뒤에 도우미가 한 말 · at: 그 줄의 시각 · waiting: 그 말로 턴을 끝내고 사람을 기다린다. */
+export interface HelperNote { text: string; at: string; waiting: boolean }
+/** 창에 보이는 도우미 말의 최대 길이(넘으면 자르고 «…»). */
+export const HELPER_NOTE_MAX = 400;
+/** 말로 끝난 뒤 기록이 이만큼 자라지 않으면 턴이 끝난 것으로 본다(턴 끝 표식이 없는 하네스 · 표식이 늦게 붙는 때). 화면이 잰 시간이다. */
+export const HELPER_IDLE_MS = 15_000;
+/** 이번 차례 전의 말로 치는 여유 — 화면 시계와 기록 시계(서버 · 노드)가 어긋나도 이번 차례의 말을 버리지 않게 넉넉히 둔다. */
+export const NOTE_SINCE_SLACK_MS = 60_000;
+type NoteLine = { type?: unknown; timestamp?: unknown; isSidechain?: unknown; isMeta?: unknown; subtype?: unknown; message?: { content?: unknown } | null } | null | undefined;
+
+/** (순수) 도우미 말을 창에 맞게 — 굵게 표시(**)를 걷고, 빈 줄을 줄이고, HELPER_NOTE_MAX 에서 자른다. */
+export function trimHelperNote(text: string): string {
+  const t = String(text ?? '').replace(/\*\*/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > HELPER_NOTE_MAX ? t.slice(0, HELPER_NOTE_MAX - 1).trimEnd() + '…' : t;
+}
+
+/** 사람이 한 말인가 — 글 조각이 있는 사람 줄. 도구 결과만 든 줄(type user · tool_result)은 사람 말이 아니다. */
+function humanSaid(l: NonNullable<NoteLine>): boolean {
+  const c = l.message?.content;
+  if (typeof c === 'string') return !!c.trim();
+  return Array.isArray(c) && c.some((b: { type?: unknown; text?: unknown }) => !!b && b.type === 'text' && typeof b.text === 'string' && !!b.text.trim());
+}
+
+/**
+ * (순수) 대화 줄에서 도우미의 말 — **마지막 사람 말 뒤**에 도우미가 사람에게 한 마지막 말(부가지 · 주입 줄은 빼고)과 지금 사람을 기다리나.
+ *  사람 말(차례를 여는 지시 · 말 걸기 · [완료]를 눌렀어요)이 오면 그 앞의 말은 지난 말이다. sinceMs 보다 이른 말도 지난 차례의 것으로 친다
+ *  (시각을 모르는 줄은 거르지 않는다). 기다린다 = 그 말 뒤에 턴 끝 표식(system turn_duration)이 왔다 · 또는 말로 끝난 뒤 기록이
+ *  quietMs(화면이 잰 시간) ≥ HELPER_IDLE_MS 동안 자라지 않았다. 도구를 부르는 중이거나 사람이 방금 말했으면 기다리지 않는다.
+ *  ⚠ 화면 시계(Date.now)와 줄의 시각을 서로 빼지 않는다 — 노드 · 서버 시계가 어긋나면 «기다려요» 가 틀린다(격리 리뷰 2026-12-12).
+ */
+export function helperNoteOf(lines: ReadonlyArray<NoteLine>, o: { sinceMs?: number; quietMs?: number } = {}): HelperNote | null {
+  const since = Number.isFinite(o.sinceMs) ? Number(o.sinceMs) : 0;
+  let note: HelperNote | null = null;
+  let last: 'text' | 'tool' | 'end' | 'user' | null = null;
+  for (const l of lines) {
+    if (!l || l.isSidechain === true) continue;
+    if (l.type === 'assistant') {
+      const blocks = Array.isArray(l.message?.content) ? (l.message!.content as Array<{ type?: unknown; text?: unknown }>) : [];
+      const text = blocks.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => String(b.text)).join('\n').trim();
+      const tool = blocks.some((b) => b && b.type === 'tool_use');
+      const at = Date.parse(String(l.timestamp ?? '')) || 0;
+      if (text && (!at || at >= since)) note = { text: trimHelperNote(text), at: String(l.timestamp ?? ''), waiting: false };
+      if (tool) last = 'tool'; else if (text) last = 'text';
+    } else if (l.type === 'user') {
+      if (l.isMeta === true) continue;
+      if (humanSaid(l)) note = null;
+      last = 'user';
+    } else if (l.type === 'system' && l.subtype === 'turn_duration') {
+      if (last === 'text') last = 'end';
+    }
+  }
+  if (!note) return null;
+  note.waiting = last === 'end' || (last === 'text' && (Number(o.quietMs) || 0) >= HELPER_IDLE_MS);
+  return note;
+}
+
+/**
+ * 도우미 말을 읽는 이어 읽기 자리 — 처음 한 번만 꼬리(NOTE_TAIL_BYTES)를 읽고, 다음부터는 서버가 줄 경계에 맞춰 준 끝(X-Log-To)부터
+ *  새로 쌓인 줄만 받는다(대화 화면 web/session-chat.ts 와 같은 규칙 — 6초마다 꼬리 전체를 다시 읽지 않게).
+ *  uuid — 대화 파일 · to — 다음에 읽을 바이트(-1 = 아직 꼬리를 안 읽었다) · lines — 최근 줄(최대 NOTE_KEEP_LINES).
+ */
+export interface NoteFeed { uuid: string; to: number; lines: unknown[] }
+/** 처음 한 번 읽는 꼬리(바이트) — 마지막 말이 큰 도구 결과 뒤에 있어도 잡히게. */
+export const NOTE_TAIL_BYTES = 256 * 1024;
+/** 이어 읽은 줄 중 들고 있는 수. */
+export const NOTE_KEEP_LINES = 400;
+export const noteFeedEmpty = (): NoteFeed => ({ uuid: '', to: -1, lines: [] });
+
+/** (순수) 다음에 청할 구간 — 아직 꼬리를 안 읽었으면 꼬리, 아니면 받은 끝부터. */
+export function noteFeedQuery(f: NoteFeed): string {
+  return f.to >= 0 ? `from=${f.to}` : `tail=${NOTE_TAIL_BYTES}`;
+}
+
+/**
+ * (순수) 받은 창을 잇는다. 대화 파일이 갈렸거나(uuid 가 바뀜) 줄었으면 버리고 처음부터(reset — 다음 판이 꼬리를 읽는다).
+ *  꼬리 읽기(to<0)는 갈아 끼우고 이어 읽기는 덧붙인다. 끝(to)을 못 받았으면 꼬리 읽기로 남는다(다음 판이 덧붙여 겹치지 않게).
+ */
+export function noteFeedNext(
+  f: NoteFeed, c: { text: string; to: number; bytes: number; uuid: string },
+): { feed: NoteFeed; reset: boolean } {
+  if (f.to >= 0 && ((!!c.uuid && !!f.uuid && c.uuid !== f.uuid) || (Number.isFinite(c.bytes) && c.bytes < f.to))) {
+    return { feed: noteFeedEmpty(), reset: true };
+  }
+  const fresh = String(c.text ?? '').split('\n')
+    .map((x) => { if (!x.trim()) return null; try { return JSON.parse(x) as unknown; } catch (_) { return null; } })
+    .filter((x) => x !== null);
+  const lines = (f.to >= 0 ? f.lines.concat(fresh) : fresh).slice(-NOTE_KEEP_LINES);
+  const to = Number.isFinite(c.to) && c.to >= 0 ? c.to : -1;
+  return { feed: { uuid: c.uuid || f.uuid, to, lines }, reset: false };
+}
+
+/** 연결됐지만 «반쯤 됨» 인 칸에 AI 가 범위를 정할 시간 — 넘으면 끝으로 친다(planItemDone 의 halfOk). */
+export const HALF_GRACE_MS = 180_000;
+/** (순수) «반쯤 됨» 을 처음 본 때부터 유예가 지났나. 처음 본 때가 없으면 아직이다. 경계(정확히 유예)는 지난 것이다. */
+export function halfGraceOver(since: number | null | undefined, now: number): boolean {
+  return typeof since === 'number' && now - since >= HALF_GRACE_MS;
 }
 
 /**
@@ -436,6 +549,13 @@ export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepStat
  *  desktop/main/deep-link.mjs 의 take 와 같은 꼴이다(두 곳이 갈리면 넘긴 칸이 조용히 사라진다).
  */
 export const TAKE_KEY = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+/**
+ * 칸 하나의 넘기는 열쇠 — 앱 줄은 앱 키(그 칸의 pane), 데이터베이스 줄은 `db-<종류>`.
+ *  데이터베이스 줄은 pane 이 모두 `_db` 라 그 글자로는 어느 줄인지 모르고, 밑줄로 시작해 열쇠 꼴(TAKE_KEY)도 아니다 — 앱이 버린다.
+ */
+export function takeToken(t: Pick<HubTile, 'key' | 'kind' | 'pane'>): string {
+  return t.kind === 'data' && t.key.startsWith('db:') ? 'db-' + t.key.slice(3) : t.pane;
+}
 export function takeKeys(raw: string | null | undefined): string[] {
   const out: string[] = [];
   for (const k of String(raw ?? '').split(',')) {
@@ -444,6 +564,19 @@ export function takeKeys(raw: string | null | undefined): string[] {
     if (out.length >= 12) break;
   }
   return out;
+}
+
+/**
+ * 웹에서 고른 칸을 데스크톱 앱으로 넘기는 주소(`<스킴>://open?ws=&take=`). **순수**.
+ *  스킴은 계정 서버가 정한다(#6074) — 운영은 `lively`, QA 서버는 `lively-qa`(시험용 번들). GET /api/ui/me/app-gate 의 scheme 을 넘긴다.
+ *  앱 스킴 꼴(`lively` · `lively-<소문자·숫자 1~20>`)이 아니면 `lively` 로 연다 — 이 값은 브라우저가 여는 주소의 맨 앞이라
+ *  다른 앱 · 웹 주소 · 스크립트로 보내는 통로가 되면 안 된다. 열쇠는 takeKeys 를 한 번 더 지난다(앱이 받는 꼴만).
+ */
+export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly string[]): string {
+  const s = typeof scheme === 'string' && /^lively(-[a-z0-9]{1,20})?$/.test(scheme) ? scheme : 'lively';
+  const k = takeKeys(keys.join(','));
+  const q = [ws ? 'ws=' + encodeURIComponent(ws) : '', k.length ? 'take=' + encodeURIComponent(k.join(',')) : ''].filter(Boolean).join('&');
+  return s + '://open' + (q ? '?' + q : '');
 }
 
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */
@@ -459,13 +592,36 @@ export const APP_WHAT: Readonly<Record<string, string>> = {
  *  mark — 오른쪽 끝 표시(체크칸 · 연결됨 · 손볼 것 · 도는 중). sub — 아랫줄(doing · turn · next 는 화면이 말로 바꾼다).
  */
 export type TileState = 'pick' | 'sel' | 'doing' | 'turn' | 'next' | 'ok' | 'fix' | 'add' | 'off';
-export interface TileFace { state: TileState; mark: 'check' | 'ok' | 'fix' | 'spin' | null; sub: string; act: string }
-export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean }): TileFace {
+export interface TileFace { state: TileState; mark: 'check' | 'ok' | 'fix' | 'team' | null; sub: string; act: string }
+/** 팀이 이어 둔 칸의 아랫줄(처음 온 사람 — 초대받은 사람). */
+export const TEAM_SUB = '팀이 연결함 · 바로 씁니다';
+/**
+ * 손볼 것의 아랫줄 — 칸 안에 한 줄로 들어가게 짧게(시안 «다시 로그인이 필요해요»). 서버의 긴 말(rowView word)을 할 일 하나로 줄인다.
+ *  모르는 말은 그대로.
+ */
+export function fixWord(word: string): string {
+  const w = String(word ?? '');
+  if (/다시 (로그인|연결)/.test(w)) return '다시 로그인이 필요해요';
+  if (/무엇을 모을지/.test(w)) return '모을 범위만 정하면 돼요';
+  if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
+  return w;
+}
+/** 손볼 것인가 — 앱 줄인데 한 걸음이 남았다(다시 로그인 · 범위 정하기 · 멈춘 수집). 페이지 맨 위 알림 줄과 레일 배지가 센다. */
+export function needsFix(t: Pick<HubTile, 'kind' | 'tone' | 'pane'>): boolean {
+  return t.kind === 'app' && !!t.pane && t.tone === 'half';
+}
+export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean; team?: boolean }): TileFace {
   const what = APP_WHAT[t.icon] || APP_WHAT[t.pane] || '';
-  if (t.tone === 'on') return { state: 'ok', mark: 'ok', sub: t.word === '연결됨' ? what : t.word, act: '' };
-  if (t.linked) return t.tone === 'half' ? { state: 'fix', mark: 'fix', sub: t.word, act: '확인 필요' } : { state: 'ok', mark: 'ok', sub: what || t.word, act: '' };
-  if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: o.run === 'doing' ? 'spin' : null, sub: o.run, act: '' };
-  if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: t.tone === 'half' ? t.word : (what || t.word), act: '' };
+  //  연결된 칸의 아랫줄 — 앱은 무엇을 가져오는지(서버의 상태 말은 길어 칸에서 잘린다 · 상태는 오른쪽 «연결됨» 이 말한다).
+  //   코드 저장소 · 데이터베이스 줄은 센 수(저장소 3개 · 2곳 연결됨)가 그 자리다.
+  const okSub = (): string => (o.team ? TEAM_SUB : t.kind === 'app' && !t.key.startsWith('code:') ? (what || t.word) : (t.word === '연결됨' ? (what || t.word) : t.word));
+  //  칸 오른쪽 위 단추는 무엇이 막혔는지를 말한다(시안: 로그인이 풀린 칸은 [다시 로그인]) — 맨 위 알림 줄은 [다시 연결].
+  const fix = (): TileFace => { const sub = fixWord(t.word); return { state: 'fix', mark: 'fix', sub, act: sub === '다시 로그인이 필요해요' ? '다시 로그인' : sub === '모을 범위만 정하면 돼요' ? '범위 정하기' : (t.act || '다시 연결') }; };
+  if (t.tone === 'on') return { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
+  if (t.linked) return t.tone === 'half' ? fix() : { state: 'ok', mark: o.team ? 'team' : 'ok', sub: okSub(), act: '' };
+  if (o.run) return { state: o.run === 'doing' ? 'doing' : o.run === 'turn' ? 'turn' : 'next', mark: null, sub: o.run, act: '' };
+  if (needsFix(t)) return fix();
+  if (pickable(t)) return { state: o.picked ? 'sel' : 'pick', mark: 'check', sub: what || t.word, act: '' };
   if (t.kind === 'data' && t.pane && (t.tone === 'off' || t.tone === 'unknown')) return { state: 'add', mark: null, sub: t.pane === PANE_DB ? '읽기 전용 조회' : '저장소', act: '' };
   return { state: 'off', mark: null, sub: t.word, act: '' };
 }
@@ -474,9 +630,13 @@ export function tileFace(t: HubTile, o: { run: RunFace | null; picked: boolean }
  * 처음 설정 띠 — 칸 상태에서 센다(따로 진행 값을 들지 않는다 — 나갔다 와도 그대로다).
  *  체크 셋: AI 연결(필수) · 파일 올리기 · 쓰던 앱 연결(둘은 선택). AI 가 있으면 단추가 [홈으로](주), 없으면 [나중에 할게요].
  *  team — 처음 온 사람인데 이미 연결된 앱이 있다(팀이 이어 두었다 — 초대받은 사람).
+ *  busy — 지금 하는 중(파일을 올리는 중 · 앱을 골랐거나 가져오는 중) — AI 보다 먼저 해도 그 칸이 «지금» 이다(시안 «한꺼번에»).
+ *  back — 이 화면을 열 때 이미 AI 가 있었다(하다 나갔다 다시 왔다 — «이어서 해 주세요»).
  */
-export function welcomeFace(n: { ai: number; files: number; apps: number; team: boolean }): { title: 'wNew' | 'wTeam' | 'wAi' | 'wAll'; checks: Array<'done' | 'cur' | ''>; home: boolean } {
+export type WelcomeTitle = 'wNew' | 'wBusy' | 'wTeam' | 'wAi' | 'wBack' | 'wAll';
+export function welcomeFace(n: { ai: number; files: number; apps: number; team: boolean; busy?: { files: boolean; apps: boolean }; back?: boolean }): { title: WelcomeTitle; checks: Array<'done' | 'cur' | ''>; home: boolean } {
   const ai = n.ai > 0, files = n.files > 0, apps = n.apps > 0;
-  const title = !ai ? (n.team ? 'wTeam' : 'wNew') : files && apps ? 'wAll' : 'wAi';
-  return { title, checks: [ai ? 'done' : 'cur', files ? 'done' : ai ? 'cur' : '', apps ? 'done' : ai ? 'cur' : ''], home: ai };
+  const bf = !!n.busy?.files, ba = !!n.busy?.apps;
+  const title: WelcomeTitle = !ai ? (n.team ? 'wTeam' : bf || ba ? 'wBusy' : 'wNew') : files && apps ? 'wAll' : n.back ? 'wBack' : 'wAi';
+  return { title, checks: [ai ? 'done' : 'cur', files ? 'done' : ai || bf ? 'cur' : '', apps ? 'done' : ai || ba ? 'cur' : ''], home: ai };
 }

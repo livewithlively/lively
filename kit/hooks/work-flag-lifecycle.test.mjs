@@ -56,6 +56,9 @@ function runHook(input, env = {}) {
         LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
         LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW,
         LIVELY_SESSION_ID: BOX,
+        //  #6123 — 시험을 띄운 자리의 신호를 물려받지 않는다: 사람 세션(kind=human) 안의 `claude -p` 에서 이 시험을 돌리면 훅이
+        //   «안쪽 실행» 으로 보고 보고를 끊어 시험 전부가 빨개진다(nested-run.mjs). 그 판정은 E23 이 env 를 직접 줘서 잰다.
+        LIVELY_SESSION_KIND: "", CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
         ...env,
       },
       stdio: ["pipe", "ignore", "ignore"],
@@ -432,6 +435,118 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   await runHook({ session_id: s3, hook_event_name: "UserPromptSubmit", prompt: "x" });
   const b3 = bodies(await runHook({ session_id: s3, hook_event_name: "Stop", stop_hook_active: false }));
   b3.length === 1 && b3[0].state === "idle" ? ok("E20 Stop 은 그대로 idle(회귀)") : bad("E20 Stop 회귀", `실제=${JSON.stringify(b3)}`);
+}
+
+// ── E21(#6123): 보고마다 **자기 하네스를 밝힌다** — 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)도 박스의 env 를
+//  물려받아 같은 보고를 보내므로, 게이트웨이가 박스 하네스와 대 보고 가르려면 보고가 제 하네스를 말해야 한다(src/sessions/nested-harness.ts).
+//  관측: 스텁 게이트웨이가 받은 본문의 harness — 표시 없는 훅은 claude · LIVELY_HARNESS=codex 로 뜬 훅은 codex. 세 보고 모두.
+{
+  const posted = (r, tail) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/${tail}`)
+    .map((x) => { try { return JSON.parse(x.body); } catch { return null; } });
+  fresh();
+  const s1 = `h${++n}-uuid`;
+  const ua = posted(await runHook({ session_id: s1, hook_event_name: "SessionStart", source: "startup" }), "claude-uuid");
+  ua.length === 1 && ua[0] && ua[0].uuid === s1 && ua[0].harness === "claude"
+    ? ok("E21 Claude 훅(하네스 표시 없음) → /claude-uuid 에 harness=claude") : bad("E21 claude /claude-uuid", JSON.stringify(ua));
+  fresh();
+  const s2 = `h${++n}-uuid`;
+  const ub = posted(await runHook({ session_id: s2, hook_event_name: "SessionStart", source: "startup" }, { LIVELY_HARNESS: "codex" }), "claude-uuid");
+  ub.length === 1 && ub[0] && ub[0].uuid === s2 && ub[0].harness === "codex"
+    ? ok("E21 Codex 훅 → /claude-uuid 에 harness=codex") : bad("E21 codex /claude-uuid", JSON.stringify(ub));
+  fresh();
+  const rc = await runHook({ session_id: `h${++n}`, hook_event_name: "UserPromptSubmit", prompt: "echo hi 하고 whoami 불러" }, { LIVELY_HARNESS: "codex" });
+  const act = posted(rc, "active"), lp = posted(rc, "last-prompt");
+  act.length >= 1 && act.every((x) => x && x.harness === "codex")
+    ? ok("E21 Codex 훅 → /active 에 harness=codex") : bad("E21 codex /active", JSON.stringify(act));
+  lp.length === 1 && lp[0] && lp[0].harness === "codex"
+    ? ok("E21 Codex 훅 → /last-prompt 에 harness=codex") : bad("E21 codex /last-prompt", JSON.stringify(lp));
+}
+
+// ── E22(#6123): 안쪽 하네스의 보고가 바깥 하네스의 같은 단계 보고를 **삼키지 않는다** ──
+//  스로틀 파일은 박스당 하나다. 박스 안 Codex 의 턴 끝(idle)이 «보냈다» 를 적은 직후(60초 안) 박스 Claude 의 턴이 idle 로 끝나면,
+//  하네스를 안 가르는 스로틀은 그 idle 을 «같은 보고의 반복» 으로 버린다 — 게이트웨이는 Codex 의 idle 을 버리므로(다른 하네스)
+//  박스가 «작업 중» 에 남는다. 관측: Claude Stop 직후 스텁이 받은 /active 본문(harness=claude · state=idle) 1건.
+{
+  const actives = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/active`)
+    .map((x) => { try { return JSON.parse(x.body); } catch { return null; } });
+  fresh();
+  const outer = `o${++n}`, inner = `i${++n}`;
+  await runHook({ session_id: outer, hook_event_name: "UserPromptSubmit", prompt: "모든 태스크 진행" });          // 바깥 Claude 턴 시작(busy)
+  await runHook({ session_id: inner, hook_event_name: "Stop", stop_hook_active: false }, { LIVELY_HARNESS: "codex" });   // 안쪽 Codex 턴 끝(idle)
+  const got = actives(await runHook({ session_id: outer, hook_event_name: "Stop", stop_hook_active: false }));            // 바깥 Claude 턴 끝(idle)
+  got.length === 1 && got[0] && got[0].state === "idle" && got[0].harness === "claude"
+    ? ok("E22 안쪽 Codex 의 idle 뒤에도 바깥 Claude 의 idle 이 나간다") : bad("E22 바깥 idle 삼켜짐", JSON.stringify(got));
+}
+
+// ── E23(#6123): 사람 세션 안에서 띄운 **안쪽 실행**(`claude -p`)은 박스 이름으로 아무것도 보고하지 않는다 ──
+//  같은 하네스의 중첩이라 게이트웨이의 하네스 비교로는 못 가린다 — 훅이 스스로 비켜선다(kit/hooks/nested-run.mjs).
+//  관측: 스텁이 받은 박스 경로 POST(/claude-uuid · /active · /last-prompt) 0건. 대조군: 같은 env 에 대화형 진입점(cli)이면 셋 다 나간다.
+{
+  const boxPosts = (r) => r.filter((x) => x.method === "POST" && x.path.startsWith(`/api/ui/terminal/sessions/${BOX}/`)).map((x) => x.path.slice(`/api/ui/terminal/sessions/${BOX}`.length));
+  const human = { LIVELY_SESSION_KIND: "human" };
+  fresh();
+  const inner = [
+    ...await runHook({ session_id: `n${++n}-uuid`, hook_event_name: "SessionStart", source: "startup" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" }),
+    ...await runHook({ session_id: `n${n}-uuid`, hook_event_name: "UserPromptSubmit", prompt: "echo hi 하고 whoami" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "sdk-cli", CLAUDE_CODE_SESSION_ATTENDED: "0" }),
+  ];
+  boxPosts(inner).length === 0 ? ok("E23 사람 세션 안의 `claude -p` → 박스 보고 0건") : bad("E23 안쪽 실행이 박스로 보고", JSON.stringify(boxPosts(inner)));
+  fresh();
+  const outer = [
+    ...await runHook({ session_id: `n${++n}-uuid`, hook_event_name: "SessionStart", source: "startup" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" }),
+    ...await runHook({ session_id: `n${n}-uuid`, hook_event_name: "UserPromptSubmit", prompt: "모든 태스크 진행하자" }, { ...human, CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SESSION_ATTENDED: "1" }),
+  ];
+  const got = boxPosts(outer);
+  ["/claude-uuid", "/active", "/last-prompt"].every((p) => got.includes(p))
+    ? ok("E23 대조 — 같은 사람 세션의 본 Claude(cli)는 세 보고 모두 나간다") : bad("E23 대조", JSON.stringify(got));
+}
+
+// ── E24(#6123): Codex 박스 안의 `codex exec` — **첫 훅에 대화 파일이 아직 없어도** 훅을 띄운 부모가 `codex exec` 면 박스로 보고하지 않는다 ──
+//  같은 하네스라 게이트웨이의 하네스 비교로는 못 가리고(대화 파일 경로도 codex), 대화 파일이 없으니 머리로도 못 가린다 — 계보가 마지막 신호다.
+//  실 codex 대신 argv 가 [codex, exec, --json] 인 부모(bash `exec -a codex` 로 이름을 바꾼 node 가 선적재로 훅을 자식으로 띄운다)를 세운다 —
+//  훅은 진짜 계보(리눅스 /proc · 맥 ps)를 읽는다(맥미니 실측 2026-12-12: codex 훅의 부모 = `codex exec …`).
+//  관측: 스텁이 받은 박스 경로 POST 0건. 대조: 부모가 본 TUI(argv [codex] — 하위 명령 없음)면 같은 페이로드에 세 보고가 나간다.
+if (process.platform !== "win32") {
+  const boxPosts = (r) => r.filter((x) => x.method === "POST" && x.path.startsWith(`/api/ui/terminal/sessions/${BOX}/`)).map((x) => x.path.slice(`/api/ui/terminal/sessions/${BOX}`.length));
+  const runHookUnder = (codexArgs, input, env) => {
+    reqs = [];
+    const dir = mkdtempSync(join(SANDBOX, "fakecodex-"));
+    const parent = join(dir, "parent.cjs");
+    const inFile = join(dir, "in.json");
+    writeFileSync(inFile, JSON.stringify(input));
+    writeFileSync(parent, "const { spawnSync } = require('node:child_process'); const fs = require('node:fs');\n"
+      + "const env = { ...process.env }; delete env.NODE_OPTIONS;\n"
+      + "const r = spawnSync(process.execPath, [process.env.WF_HOOK], { input: fs.readFileSync(process.env.WF_IN), stdio: ['pipe', 'ignore', 'ignore'], env });\n"
+      + "process.exit(r.status === null ? 1 : r.status);\n");
+    return new Promise((resolve) => {
+      const cp = spawn("bash", ["-c", 'exec -a codex "$0" "$@"', process.execPath, ...codexArgs], {
+        env: {
+          ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }),
+          LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
+          LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: BOX,
+          CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
+          ...env,
+          NODE_OPTIONS: `--require ${parent}`, WF_HOOK: HOOK, WF_IN: inFile,
+        },
+        stdio: ["ignore", "ignore", "ignore"],
+      });
+      cp.on("close", () => setImmediate(() => resolve(reqs.slice())));
+      cp.on("error", () => resolve(reqs.slice()));
+    });
+  };
+  const cx = { LIVELY_HARNESS: "codex", LIVELY_SESSION_KIND: "human" };
+  const first = (sid) => ({ session_id: sid, hook_event_name: "SessionStart", source: "startup", transcript_path: join(SANDBOX, `rollout-아직없음-${sid}.jsonl`) });
+  const prompt = (sid) => ({ session_id: sid, hook_event_name: "UserPromptSubmit", prompt: "echo hi", transcript_path: join(SANDBOX, `rollout-아직없음-${sid}.jsonl`) });
+  fresh();
+  const si = `cx${++n}-01a26887-ba44-7793-ae1a-65d07b858ae5`;
+  const inner = [...await runHookUnder(["exec", "--json"], first(si), cx), ...await runHookUnder(["exec", "--json"], prompt(si), cx)];
+  boxPosts(inner).length === 0 ? ok("E24 ★Codex 박스 안의 `codex exec` 첫 훅(대화 파일 없음) → 부모 계보로 가려 박스 보고 0건")
+    : bad("E24 안쪽 codex exec 가 박스로 보고", JSON.stringify(boxPosts(inner)));
+  fresh();
+  const so = `cx${++n}-01a26887-ba44-7793-ae1a-65d07b858ae6`;
+  const outer = [...await runHookUnder([], first(so), cx), ...await runHookUnder([], prompt(so), cx)];
+  const got = boxPosts(outer);
+  ["/claude-uuid", "/active", "/last-prompt"].every((p) => got.includes(p))
+    ? ok("E24 대조 — 부모가 본 Codex TUI(하위 명령 없음)면 같은 첫 훅에 세 보고가 나간다") : bad("E24 대조", JSON.stringify(got));
 }
 
 server.close();

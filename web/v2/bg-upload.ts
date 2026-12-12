@@ -49,6 +49,10 @@ const HIDE_MS = 8_000;
 
 type Job = { file: File; rel: string; key: string; tries: number };
 const queue: Job[] = [];
+/** 보내는 중인 것 — 올린 파일 창에서 지우면 곧바로 끊는다(bgUploadForget). */
+const sending = new Map<Job, XMLHttpRequest>();
+/** 지워서 끊은 것 — 끊김을 «못 올림» 으로 세지 않는다. */
+const dropped = new WeakSet<Job>();
 const failedJobs: Job[] = [];
 /** waiting — 다시 보내려고 잠깐 쉬는 중인 수(그동안도 «도는 중» 이다). */
 let total = 0, done = 0, skipped = 0, notSource = 0, active = 0, waiting = 0;
@@ -59,6 +63,22 @@ let doneSet: Set<string> | null = null;
 let doneFor = '';
 
 const jobKey = (f: File, rel: string): string => `${rel}|${f.size}|${f.lastModified}`;
+
+/**
+ * 이번 페이지에서 줄 세운 파일 하나하나(#6065 — 가져오기의 파일 칸이 «무엇을 · 어디까지» 를 줄로 보인다).
+ *  st: wait(줄 섬 · 다시 보내려고 쉼) · up(보내는 중 — pct) · ok(올림) · fail(못 올림). 새로고침하면 비는 것이 맞다(대기열도 사라진다).
+ */
+export interface BgUploadFile { rel: string; size: number; st: 'wait' | 'up' | 'ok' | 'fail'; pct: number }
+const FILES_CAP = 300;
+const files = new Map<string, BgUploadFile>();
+const track = (key: string, patch: Partial<BgUploadFile> & { rel?: string; size?: number }): void => {
+  const f = files.get(key);
+  if (f) { Object.assign(f, patch); return; }
+  files.set(key, { rel: patch.rel ?? key, size: patch.size ?? 0, st: patch.st ?? 'wait', pct: patch.pct ?? 0 });
+  if (files.size > FILES_CAP) files.delete(files.keys().next().value as string);
+};
+/** 이번 페이지에서 줄 세운 파일 — 줄 세운 차례. */
+export function bgUploadFiles(): BgUploadFile[] { return [...files.values()].map((f) => ({ ...f })); }
 /** 이미 올린 파일인가(경로 · 크기 · 수정 시각) — 자동으로 가져올 폴더(auto-folders.ts)가 파일을 읽기 **전에** 거른다(수천 개를 매번 읽지 않게). */
 export function bgUploadKnown(rel: string, size: number, mtime: number): boolean { return loadDone().has(`${rel}|${size}|${mtime}`); }
 
@@ -117,6 +137,7 @@ export function bgUploadAdd(items: BgUploadItem[]): { added: number; skipped: nu
     const key = jobKey(it.file, it.rel);
     if (set.has(key)) { skip++; continue; }
     queue.push({ file: it.file, rel: it.rel, key, tries: 0 }); added++;
+    track(key, { rel: it.rel, size: it.file.size, st: 'wait', pct: 0 });
   }
   total += added; skipped += skip;
   if (added) { uploadDismissed = false; guardUnload(true); pump(); }
@@ -124,10 +145,37 @@ export function bgUploadAdd(items: BgUploadItem[]): { added: number; skipped: nu
   return { added, skipped: skip };
 }
 
+/**
+ * 올린 것을 지웠다(#6065 올린 파일 창) — rel 과 그 아래(폴더면 안의 전부)를 잊는다.
+ *  · 아직 줄 서 있거나 보내는 중인 것은 빼고 끊는다(잘못 고른 큰 폴더를 지우면 나머지도 더 올리지 않는다).
+ *  · 파일 칸의 줄에서 걷고, «이미 올렸다» 표지도 지운다 — 같은 파일을 다시 고르면 다시 올라가야 한다.
+ *  돌려주는 값은 올리기 전에 뺀 수(줄 선 것 + 끊은 것) — 부르는 쪽이 «고른 수» 에서 뺀다.
+ */
+export function bgUploadForget(rel: string): number {
+  const under = (r: string): boolean => r === rel || r.startsWith(rel + '/');
+  let n = 0;
+  for (let i = queue.length - 1; i >= 0; i--) if (under(queue[i].rel)) { dropped.add(queue[i]); queue.splice(i, 1); n++; }
+  for (const [job, xhr] of sending) if (under(job.rel)) { dropped.add(job); n++; try { xhr.abort(); } catch (_) { /* 비치명 */ } }
+  for (let i = failedJobs.length - 1; i >= 0; i--) if (under(failedJobs[i].rel)) { failedJobs.splice(i, 1); n++; }
+  total = Math.max(0, total - n);
+  for (const [k, f] of files) if (under(f.rel)) files.delete(k);
+  //  표지는 «경로|크기|시각» — 경로에 | 가 들어 있어도 뒤의 두 칸을 떼고 본다.
+  const relOfKey = (k: string): string => { const b = k.lastIndexOf('|'); return k.slice(0, b < 0 ? k.length : k.lastIndexOf('|', b - 1)); };
+  loadDone();
+  const keep = doneKeys!.filter((k) => !under(relOfKey(k)));
+  if (keep.length !== doneKeys!.length) {
+    doneKeys = keep; doneSet = new Set(keep);
+    try { localStorage.setItem(doneFor, JSON.stringify(doneKeys)); } catch (_) { /* 꽉 참·프라이빗 */ }
+  }
+  if (!bgUploadState().running) guardUnload(false);
+  emit();
+  return n;
+}
+
 /** 실패한 것을 다시 줄 세운다. */
 export function bgUploadRetry(): void {
   if (!failedJobs.length) return;
-  for (const j of failedJobs.splice(0)) { j.tries = 0; queue.push(j); }
+  for (const j of failedJobs.splice(0)) { j.tries = 0; queue.push(j); track(j.key, { st: 'wait', pct: 0 }); }
   uploadDismissed = false;
   guardUnload(true); pump(); emit();
 }
@@ -136,16 +184,19 @@ function pump(): void {
   while (active < CONCURRENCY && queue.length) {
     const job = queue.shift()!;
     active++;
+    track(job.key, { st: 'up', pct: 0 });
     void send(job).then(
-      (r) => { done++; if (r.notSource) notSource++; markDone(job.key); },
+      (r) => { done++; if (r.notSource) notSource++; markDone(job.key); track(job.key, { st: 'ok', pct: 100 }); },
       (e: SendError) => {
+        if (dropped.has(job)) return;
         //  일시 오류면 잠깐 쉬었다 뒤에 다시 세운다(두 번까지). 4xx(권한·크기·경로)는 다시 보내도 같다 — 곧바로 실패로 쥔다.
         if (e && e.transient && job.tries < AUTO_RETRY) {
-          job.tries++; waiting++;
+          job.tries++; waiting++; track(job.key, { st: 'wait', pct: 0 });
           setTimeout(() => { waiting--; queue.push(job); pump(); emit(); }, 1500 * job.tries);
-        } else failedJobs.push(job);
+        } else { failedJobs.push(job); track(job.key, { st: 'fail' }); }
       },
     ).finally(() => {
+      sending.delete(job);
       active--;
       if (!bgUploadState().running) guardUnload(false);
       pump(); emit();
@@ -164,11 +215,20 @@ const notSourceOf = (text: string): boolean => {
 function send(job: Job): Promise<SendResult> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    sending.set(job, xhr);
     xhr.open('PUT', apiUrl('/api/ui/terminal/browse/file?root=personal&path=' + encodeURIComponent('uploads/' + job.rel)));
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     const token = localStorage.getItem(TOKEN_KEY);
     if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
     xhr.timeout = SEND_TIMEOUT_MS;
+    //  파일 칸의 막대 — 10% 넘게 움직일 때만 알린다(큰 파일 하나가 화면을 수백 번 다시 그리지 않게).
+    let shown = 0;
+    if (xhr.upload) xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable || !e.total) return;
+      const pct = Math.min(99, Math.round((e.loaded / e.total) * 100));
+      if (pct - shown < 10) return;
+      shown = pct; track(job.key, { pct }); emit();
+    };
     xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve({ notSource: notSourceOf(xhr.responseText) }) : reject(sendErr(String(xhr.status), xhr.status >= 500 || xhr.status === 429)));
     xhr.onerror = () => reject(sendErr('네트워크 오류', true));
     xhr.ontimeout = () => reject(sendErr('시간 초과', true));

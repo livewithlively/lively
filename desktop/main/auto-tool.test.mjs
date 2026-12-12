@@ -26,6 +26,11 @@
 //         → apply 0번 · «나중에» 0번 · 다음 kick 에 다시 묻는다
 //    B12 «나중에» 적기 · 놓기 · 잡기 · 보이나 판정이 던져도 답은 그대로다(던지지 않는다 · 자리가 남지 않는다)
 //    B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다(kick 이 돌아오기 전) — 잡은 판마다 놓기는 한 번
+//   E. (#6066) 앱에서 로그인한 판은 묻지 않는다
+//    E1 askless 참 → 확인 창 없이 잡기 → 깔기 → 놓기 · 다시 하지 않는다 · 판정이 막으면 깔지 않는다
+//    E2 askless 가 참이 아니거나 던진다 → 묻는다          E3 배선 — askless 는 asklessFor · 묻는 판엔 [취소] 가 있다
+//    E4 asklessFor — 앱에서 시작한 로그인이 연 그곳만 참. 다른 곳 · 표식 없음 · 앱 로그인 아님 · 토큰 판 · 대상 오류 → 묻는다
+//    E5 배선 — 그곳은 첫 입장이 적고(그 뒤 입장은 지운다), 로그인 판이 끝나면 · 링크가 오면 · 계정이 바뀌면 걷는다
 //   C. C1 · C2 · N1 줄 목록(firstRunRows) — 명령어 · 작업 폴더 · 웹에서 이 PC 쓰기(#6004), 도구 줄 없음
 //      C3 확인 창(autoToolConfirmSpec) — 기본 단추는 [나중에] · 워크스페이스를 적는다 · «화면이 요청한 작업» 꼬리가 없다
 //   D. 배선(main.mjs)
@@ -38,7 +43,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { autoToolPlan, firstRunRows, createAutoTool, ANSWER_INSTALL, ANSWER_CANCEL } from "./auto-tool.mjs";
-import { autoToolConfirmSpec } from "./computer-bridge.mjs";
+import { autoToolConfirmSpec, autoToolFailSpec, setupFailLogLine } from "./computer-bridge.mjs";
 
 const GW = "https://ws-1.example.test";
 const TARGET = { mode: "account", gateway: GW, workspaceId: "ws-1" };
@@ -122,6 +127,7 @@ function rig(over = {}) {
     facts: () => (typeof s.facts === "function" ? s.facts() : s.facts),
     visible: over.visible || (() => s.visible),
     hold: over.hold || (() => { log.push(["hold"]); }),
+    ...(over.askless ? { askless: over.askless } : {}),
     confirm: over.confirm || (async (target) => { log.push(["confirm", target]); if (s.askGate) await s.askGate; return s.answer; }),
     declined: over.declined || (() => { log.push(["declined"]); }),
     apply: over.apply || (async (target) => { log.push(["apply", target]); if (s.gate) await s.gate; return s.result; }),
@@ -294,6 +300,23 @@ test("B13 ★ «작업 중» 은 판정과 같은 순간에 잡는다 — kick �
 });
 
 // ── C. 줄 목록 ────────────────────────────────────────────────────────────
+test("E1 ★ (#6066) 앱에서 로그인한 판(askless) → 묻지 않고 곧바로 깐다 — 잡기 → 깔기 → 놓기 · 그 실행에서 다시 하지 않는다", async () => {
+  const r = rig({ askless: () => true });
+  assert.deepEqual(await r.slot.kick(), { ran: true, ok: true });
+  assert.deepEqual(r.log, [["hold"], ["apply", TARGET], ["release"]], "묻지 않는 판에서 확인 창을 띄웠거나 순서가 다르다");
+  assert.deepEqual(await r.slot.kick(), { ran: false, why: "tried" }, "한 실행에서 두 번 깐다");
+  //  조건이 안 맞으면 묻지 않는 판이어도 깔지 않는다(판정이 먼저다).
+  const no = rig({ askless: () => true }); no.s.facts = { ...FRESH, skipped: true };
+  assert.deepEqual(await no.slot.kick(), { ran: false, why: "skipped" });
+  assert.equal(no.n("apply"), 0);
+});
+test("E2 ★ (#6066) askless 가 참이 아니거나(거짓 · 참 같은 값 · 없음) 던지면 묻는다 — 모르면 묻는다", async () => {
+  for (const askless of [() => false, () => "true", () => 1, () => { throw new Error("x"); }, undefined]) {
+    const r = rig(askless ? { askless } : {});
+    await r.slot.kick();
+    assert.equal(r.n("confirm"), 1, `묻지 않았다: ${String(askless)}`);
+  }
+});
 test("C1 · C2 · N1 (#6004) 밟는 줄은 명령어 · 작업 폴더 · 웹에서 이 PC 쓰기(그 순서) — 도구 줄은 없다", () => {
   const rows = firstRunRows({ workRoot: "~/workspace" });
   assert.deepEqual(rows.map((r) => [r.id, r.status]), [["cli", "wait"], ["workroot", "wait"], ["node", "wait"]], "처음 설치가 웹에서 이 PC 쓰기를 켜지 않는다");
@@ -344,8 +367,10 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  판단 · 순서(보이나 → 잡기 → 묻기 → 깔기 → 놓기)는 auto-tool.mjs 가 한다(B 행). 여기는 그 칸들에 무엇을 이었나만 본다.
   assert.match(blk, /visible: \(\) => appWinVisible\(\) && !appWin\.isMinimized\(\),/, "숨긴 · 내린 창에도 묻는다");
   assert.match(blk, /hold: \(\) => \{ computerBusy = "tool-install"; pushComputerChange\(\); \},/);
-  assert.match(blk, /confirm: \(\) => dialog\.showMessageBox\(appWin, autoToolConfirmSpec\(\{ canCancel: !accountByApp \}\)\)\.then\(\(r\) => r\.response, \(\) => null\),/,
-    "네이티브 확인이 아니거나, 누른 단추 번호를 그대로 돌려주지 않는다(창 오류를 [취소] 로 읽으면 사람이 고르지 않은 취소가 남는다) · 또는 [취소] 를 줄 판을 가르지 않는다");
+  assert.match(blk, /confirm: \(\) => dialog\.showMessageBox\(appWin, autoToolConfirmSpec\(\{ canCancel: true \}\)\)\.then\(\(r\) => r\.response, \(\) => null\),/,
+    "네이티브 확인이 아니거나, 누른 단추 번호를 그대로 돌려주지 않는다(창 오류를 [취소] 로 읽으면 사람이 고르지 않은 취소가 남는다) · 또는 묻는 판에 [취소] 가 없다");
+  //  E3 (#6066) 묻지 않는 판은 앱의 로그인 하나뿐이다 — 다른 값(링크 · 다시 켬)이면 묻는다.
+  assert.match(blk, /askless: \(target\) => asklessFor\(\{ accountByApp, appLoginGateway, target \}\),/, "묻지 않는 판이 그 로그인이 연 곳에 묶여 있지 않다");
   assert.match(blk, /declined: \(\) => markSetupLater\(\),/, "[취소] 를 적지 않는다");
   //  N5 — 노드 상태: 이번 실행에서 읽은 적이 없으면 null(모름 → 묻지 않는다). 게이트웨이 박스면 묻지 않는다.
   assert.match(blk, /nodeRegistered: nodeKnown \? !!state\.nodeRegistered : null,/);
@@ -361,7 +386,7 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   assert.match(blk, /busy: !!\(running \|\| computerBusy \|\| aiLoginSlot\.current\(\)\)/, "다른 작업이 도는 중에도 묻는다");
   assert.ok(!/signingIn|linkBusy/.test(blk), "로그인 · 앱 주소 처리 중이라고 미룬다 — 처음 온 사람이 그 흐름으로 들어온다");
   const kick = main.slice(main.indexOf("function kickAutoTool() {"), main.indexOf("function markSetupLater() {"));
-  assert.ok(kick.includes("void autoTool.kick();") && !kick.includes("refreshState"), "입장마다 상태 전체를 다시 읽는다");
+  assert.ok(kick.includes("void autoTool.kick().then(reportAutoToolFail") && !kick.includes("refreshState"), "입장마다 상태 전체를 다시 읽는다 · 결과를 버린다");
   //  «나중에» 표시는 설정 칸의 [나중에 하기] 와 같은 파일이다 — 적는 자리는 하나.
   assert.equal(main.split("writeFileSync(SETUP_SKIPPED_FILE").length - 1, 1, "«나중에» 를 적는 자리가 둘이다");
   //  applySetup 을 부르는 자리는 셋(설정 · AI 로그인의 도구 설치 · 이 자리)이고 셋 다 네이티브 확인 뒤다(desktop-core.test.mjs CB14 가 수를 못박는다).
@@ -376,7 +401,7 @@ test("D7 ★ [취소] 를 줄 판 — 앱의 로그인(loginStart)이면 없음 
   const dl = fnOf("async function routeDeepLink(");
   const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session);");
   assert.ok(before > 0 && sw > before, "링크가 계정을 바꾸기 전의 계정을 적어 두지 않는다");
-  assert.match(dl, /if \(!before \|\| before\.toLowerCase\(\) !== String\(x\.account\.email \|\| ""\)\.toLowerCase\(\)\) accountByApp = false;/, "링크가 들여온 계정에 [취소] 없이 묻는다");
+  assert.match(dl, /if \(!before \|\| before\.toLowerCase\(\) !== String\(x\.account\.email \|\| ""\)\.toLowerCase\(\)\) \{ accountByApp = false;/, "링크가 들여온 계정에 [취소] 없이 묻는다");
   assert.match(main, /if \(!next\.accountLoggedIn && selectedGatewayUrl\) \{[^\n]*accountByApp = false;/, "로그아웃 뒤에도 앱 로그인으로 친다");
 });
 test("D8 노드 상태가 처음 읽히는 순간 다시 본다 — 입장 때 몰라서 미룬 PC 에 묻는다(한 번만)", () => {
@@ -394,10 +419,104 @@ test("D3 · D4 applySetup — 연결 줄이 있을 때만 도구를 깔고, 로�
   assert.ok(still > 0 && save > still, "워크스페이스가 바뀌었는데도 로그인 정보를 저장한다");
   assert.ok(fn.indexOf("await ensureCli(") < still, "명령어를 깔기도 전에 판정한다(오래 걸리는 것은 설치다)");
 });
+test("D4b 새 PC 자동 설정은 도구 연결 줄이 없어도 키트 복구를 먼저 밟는다", () => {
+  const fn = fnOf("async function applySetup(");
+  const connectEnd = fn.indexOf('\n  }\n\n  // 새 PC 자동 설정');
+  const repair = fn.indexOf("await repairSetupKit(rows");
+  const workroot = fn.indexOf('if (hasRow("workroot")) {');
+  assert.ok(connectEnd > 0 && repair > connectEnd && workroot > repair,
+    "키트 복구가 도구 연결 조건 안에 있어 새 PC 자동 설정에서 실행되지 않는다");
+});
 test("D5 AI 로그인 · 설정 시작은 «작업 중» 으로 거절하기 전에 앱이 권한 설치(묻는 중 포함)를 기다린다", () => {
   for (const head of ["async function computerAiLogin(", "async function computerSetupApply("]) {
     const fn = fnOf(head);
     const wait = fn.indexOf("await autoTool.wait();"), busy = fn.indexOf("COMPUTER_BUSY");
     assert.ok(wait > 0 && busy > wait, `${head} — 앱이 권한 설치를 기다리지 않고 거절한다`);
   }
+});
+
+test("E4 ★ (#6066 격리 리뷰) 묻지 않는 곳은 앱에서 시작한 로그인이 연 그 워크스페이스 하나뿐", async () => {
+  const { asklessFor } = await import("./auto-tool.mjs");
+  const A = "https://a.lvly.io", B = "https://b.lvly.io";
+  const at = (g) => ({ mode: "account", gateway: g, workspaceId: "w" });
+  assert.equal(asklessFor({ accountByApp: true, appLoginGateway: A, target: at(A) }), true);
+  for (const [why, o] of [
+    ["로그인 뒤 링크가 다른 곳을 열었다", { accountByApp: true, appLoginGateway: A, target: at(B) }],
+    ["그 로그인의 입장이 아니다(표식 없음)", { accountByApp: true, appLoginGateway: null, target: at(A) }],
+    ["빈 표식", { accountByApp: true, appLoginGateway: "", target: at(A) }],
+    ["앱의 로그인이 아니다", { accountByApp: false, appLoginGateway: A, target: at(A) }],
+    ["참 같은 값", { accountByApp: 1, appLoginGateway: A, target: at(A) }],
+    ["회사 서버 토큰 판", { accountByApp: true, appLoginGateway: A, target: { mode: "token", gateway: A } }],
+    ["대상 오류", { accountByApp: true, appLoginGateway: A, target: { error: "x", mode: "account", gateway: A } }],
+    ["대상 없음", { accountByApp: true, appLoginGateway: A, target: null }],
+    ["인자 없음", undefined],
+  ]) assert.equal(asklessFor(o), false, `묻지 않는다: ${why}`);
+});
+
+test("E5 ★ (#6066 격리 리뷰) 그 곳 표식의 수명 — 첫 입장이 적고 · 로그인 판 끝 · 링크 · 계정 바뀜에 걷는다", () => {
+  const src = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  assert.match(src, /accountByApp = true;[^\n]*\n\s*appLoginArmed = true;/, "앱 로그인이 표식을 켜지 않는다");
+  assert.match(src, /appLoginGateway = appLoginArmed \? target\.gatewayUrl : null;\s*\n\s*appLoginArmed = false;\s*\n\s*kickAutoTool\(\);/, "입장이 그곳을 적고 끄지 않는다");
+  assert.match(src, /\} finally \{ signingIn = false; appLoginArmed = false; \}/, "로그인 판이 끝나도 표식이 남는다");
+  const link = src.slice(src.indexOf("async function routeDeepLink"));
+  assert.ok(link.indexOf("appLoginArmed = false; appLoginGateway = null;") > 0 && link.indexOf("appLoginArmed = false; appLoginGateway = null;") < link.indexOf("if (linkBusy) return;"), "링크가 와도 표식이 남는다");
+  assert.match(src, /accountByApp = false; appLoginArmed = false; appLoginGateway = null; enteredWorkspaces\.clear\(\);/, "로그아웃해도 표식이 남는다");
+  assert.match(src, /\{ accountByApp = false; appLoginArmed = false; appLoginGateway = null; \}/, "링크가 계정을 바꿔도 표식이 남는다");
+});
+
+//   F. (#6095) 앱이 시작한 이 PC 설정이 실패하면 사람에게 알리고 기록을 남긴다
+//    F1 실패(ran · !ok) → 알림 창 · 사유를 그대로 · 다시 할 곳을 말한다      F2 성공 · 안 돎(묻지 않음 · 취소) · 빈 답 → null(창 없음)
+//    F3 ★ 새로 들인 값이 빈 때 — 사유가 비었다 · 문자열이 아니다 → 빈 창이 아니라 «확인하지 못했다»
+//    F4 사유의 토큰 꼴은 가린다(창 · 기록 둘 다)                              F5 기록 한 줄 — 시각 · 무엇 · 사유(줄바꿈은 한 줄로) · 잘못된 시각
+//    F6 배선 — 입장 직후 kick 의 결과를 받아 기록(늘) · 창(보일 때만) / 설정 칸 동작 실패도 기록 / 켜기 · 끄기 뒤 «내 컴퓨터» 목록을 다시 읽는다
+test("F1 실패한 이 PC 설정 → 알림 창에 사유와 다시 할 곳", () => {
+  const why = "psmux(윈도우용 tmux) 자동 설치에 실패했습니다.";
+  const spec = autoToolFailSpec({ ran: true, ok: false, error: why });
+  assert.ok(spec, "실패인데 창이 없다");
+  assert.equal(spec.message, "이 PC 설정을 마치지 못했습니다");
+  assert.ok(spec.detail.startsWith(why), "사유가 창에 없다");
+  assert.match(spec.detail, /설정 > 내 컴퓨터/, "다시 할 곳을 말하지 않는다");
+  assert.equal(spec.reason, why);
+  assert.deepEqual(spec.buttons, ["확인"]);
+  assert.ok(!/[«»]/.test(spec.message + spec.detail), "겹화살괄호");
+});
+test("F2 성공 · 안 돎 · 빈 답이면 창이 없다", () => {
+  for (const r of [{ ran: true, ok: true }, { ran: false, why: "declined" }, { ran: false, why: "unseen" }, { ran: false, why: "has-node" }, null, undefined, "x", {}]) {
+    assert.equal(autoToolFailSpec(r), null, JSON.stringify(r));
+  }
+});
+test("F3 사유가 비었거나 문자열이 아니어도 빈 창을 띄우지 않는다", () => {
+  for (const error of ["", "   ", undefined, null, 42]) {
+    const spec = autoToolFailSpec({ ran: true, ok: false, error });
+    assert.ok(spec && spec.reason && spec.reason.trim(), `사유가 빈 창: ${String(error)}`);
+    assert.ok(spec.detail.startsWith(spec.reason));
+  }
+});
+test("F4 사유 속 토큰 꼴은 창 · 기록 모두 가린다", () => {
+  const tok = "lvk_" + "a1B2c3D4e5F6g7H8";
+  const spec = autoToolFailSpec({ ran: true, ok: false, error: `노드 등록 실패 ${tok}` });
+  assert.ok(!spec.detail.includes(tok) && !spec.reason.includes(tok), "창에 토큰이 보인다");
+  assert.ok(!setupFailLogLine(new Date(0), "이 PC 설정", `x ${tok}`).includes(tok), "기록에 토큰이 남는다");
+});
+test("F5 기록 한 줄 — 시각 · 무엇 · 사유, 줄바꿈은 한 줄로", () => {
+  const at = new Date("2026-12-11T07:00:00Z");
+  const line = setupFailLogLine(at, "이 PC 설정", "첫 줄\r\n  둘째 줄\n\n");
+  assert.equal(line, "2026-12-11T07:00:00.000Z 이 PC 설정 실패: 첫 줄 / 둘째 줄\n");
+  assert.equal(line.split("\n").length, 2, "한 건이 여러 줄이다");
+  assert.match(setupFailLogLine(new Date("x"), "node-start", ""), /^1970-01-01T00:00:00\.000Z node-start 실패: 이유 없음\n$/);
+  assert.match(setupFailLogLine(undefined, undefined, undefined), /^1970-01-01T00:00:00\.000Z 작업 실패: 이유 없음\n$/);
+});
+test("F6 배선 — 결과를 버리지 않는다 · 설정 칸 실패도 기록 · 켜기 뒤 목록 다시 읽기", () => {
+  const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
+  const rep = main.slice(main.indexOf("function reportAutoToolFail("), main.indexOf("function appendSetupLog("));
+  assert.ok(rep.length > 0, "reportAutoToolFail 이 없다");
+  const a = rep.indexOf("autoToolFailSpec(r)"), l = rep.indexOf("appendSetupLog("), v = rep.indexOf("appWinVisible()"), d = rep.indexOf("dialog.showMessageBox(appWin");
+  assert.ok(a >= 0 && l > a && v > l && d > v, "판정 → 기록(늘) → 창이 보일 때만 알림 순서가 아니다");
+  assert.ok(!rep.includes("webProgress("), "applySetup 이 이미 보낸 실패 줄을 또 보낸다");
+  assert.match(main, /const SETUP_LOG_FILE = join\(LIVELY_DIR, "logs", "desktop-setup\.log"\);/);
+  const run = main.slice(main.indexOf("async function computerRun("), main.indexOf("async function computerRun(") + 900);
+  assert.equal(run.split("appendSetupLog(name").length - 1, 2, "설정 칸 동작의 실패(답 · 던짐)를 둘 다 기록하지 않는다");
+  const web = readFileSync(fileURLToPath(new URL("../../web/v2/me-computer.ts", import.meta.url)), "utf8");
+  const sn = web.slice(web.indexOf("async function setNode("), web.indexOf("let settled:"));
+  assert.ok(sn.indexOf("void loadPcs()") > sn.indexOf("nodeOp = null;"), "켜기 · 끄기 뒤 «내 컴퓨터» 목록을 다시 읽지 않는다");
 });

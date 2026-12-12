@@ -18,6 +18,8 @@
 //  이 파일은 **순수**다(프로세스·파일 없음). 출력 원문 → 화면이 그릴 상태로 옮기는 번역만 한다.
 //  실행(멤버 자리에서 띄우고 로그를 읽는 것)은 호출자가 하고, 그래야 이 표를 하네스 바이너리 없이 검사할 수 있다.
 
+import { CURSOR_BIN } from "./catalog.js";   // #6120 — Cursor 실행 파일 이름(agent 아님)
+
 /** 이 통로로 로그인할 수 있는 하네스. 그 외는 종전 안내(터미널)로 간다 — 지어내지 않는다. */
 export const AI_LOGIN_HARNESSES = ["codex", "claude", "grok", "cursor"] as const;
 export type AiLoginHarness = (typeof AI_LOGIN_HARNESSES)[number];
@@ -30,7 +32,7 @@ export function isAiLoginHarness(k: string): k is AiLoginHarness {
 export function aiLoginArgv(h: AiLoginHarness): string[] {
   if (h === "codex") return ["codex", "login", "--device-auth"];
   if (h === "grok") return ["grok", "login", "--device-auth"];
-  if (h === "cursor") return ["agent", "login"];
+  if (h === "cursor") return [CURSOR_BIN, "login"];   // #6120 — `agent` 는 Grok 이 덮는 이름이다(catalog CURSOR_BIN)
   return ["claude", "auth", "login"];
 }
 

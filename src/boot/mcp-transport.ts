@@ -13,6 +13,7 @@ import type { LivelyUser } from "../context.js";
 import { sessionedEnabled, newSessionId, getSession, putSession, dropSession } from "../mcp-sessions.js";
 import { logger } from "../log.js";
 import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
+import { distillAlwaysLoad, distillToolCeiling, mergeCeilings } from "../org/distill/distill-tools.js";   // #6114 증류 판은 증류 도구만(#6110 후속 — 상시 로드)
 
 // 모든 MCP 요청은 bearer 인증 필수 → req.auth 가 핸들러의 extra.authInfo 로 전달됨.
 // Stateless: 요청마다 새 서버+트랜스포트 (수평 확장 단순).
@@ -38,7 +39,12 @@ async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
   const user = (req as unknown as { auth?: { extra?: LivelyUser } }).auth?.extra;
   const appId = user?.appId ?? null;
   //  도구 상한(앱 AI 작업 토큰 — ai.tools)이 있으면 그 밖의 도구를 tools/list 에서 감춘다. 경계는 핸들러의 requireAppTool(상한 판정)이다.
-  const server = buildServer(overrides, alwaysLoad, harness, readOnly, incognito, appId, user?.toolCeiling ?? null);
+  //  #6114 — 증류 배치 판(머리글 x-lively-task 가 증류 잡의 위탁이고 토큰 주인이 그 실행 계정)이면 증류 도구만(org/distill/distill-tools.ts).
+  //   둘 다 있으면 겹치는 것만. 판정을 못 하면 상한 없음(종전 표면 — 던지지 않는다).
+  const distillCeiling = await distillToolCeiling(req.headers["x-lively-task"], user?.userId).catch(() => null);
+  //  #6110 후속 — 증류 판이면 그 도구들을 상시 로드로 싣는다(불러오기 왕복 없이 바로 쓰게 — distillAlwaysLoad 의 근거). 하네스별 표시 규칙은 그대로다.
+  if (distillCeiling) alwaysLoad = distillAlwaysLoad(alwaysLoad, distillCeiling);
+  const server = buildServer(overrides, alwaysLoad, harness, readOnly, incognito, appId, mergeCeilings(user?.toolCeiling ?? null, distillCeiling));
   // 인코그니토면 외부 프록시·동적 툴도 노출하지 않는다(ext__*·http_proxy 도 lively 게이트웨이 표면 — 클린룸이면 전부 차단).
   if (!incognito) {
     try { await registerDynamicTools(server); } catch (err) { logger.warn({ err }, "동적 툴 등록 실패(무시)"); }

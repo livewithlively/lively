@@ -78,6 +78,13 @@
 //   W42 #5809 멈춘 세션에 말을 보내 되살리는 중에 한 번 더 보냈다 → 그 말은 입력칸으로 돌아온다(종전 그대로) → 하네스가 떠도 쓰는 중이라 대화창
 //       → 돌아온 글을 보내면 그 말이 들어간 뒤 터미널로
 //   W43 #5809 붙들어 둔 판에서 사람이 [⋯ ▸ 보기] 로 터미널에 갔다가 대화로 돌아왔다 → 그 뒤에 보내도 대화창에 머문다(고른 화면이 이긴다)
+//   W44 #6165 꺼진 세션에 말을 보내 되살렸는데 서버가 **새 세션 id** 를 만들었다(그 컴퓨터의 세션 · 강제 복원) → 같은 화면이 그 id 를 이어받는다
+//        (옮겨 가지 않음 · 알림 없음 · onRekeyed 한 번 · 말은 새 id 로 · 액자도 새 id · 이전 대화와 보낸 말이 한 번씩 · 그 말이 들어간 뒤 터미널)
+//   W45 새 id 인데 **새 대화**로 열렸다(fresh) → 종전대로 옮겨 간다 · W46 onRekeyed 를 안 준 화면 → 종전대로 · W49 이미 다른 세션으로 이어졌다(movedTo) → 종전대로
+//   W47 꺼진 **노드 세션**(박스 경로 404 → 중앙 기록으로 읽던 화면)이 새 id 를 이어받는다 → 새 세션의 기록을 읽던 자리부터 잇는다(이전 대화가 두 벌 서지 않는다)
+//   W48 W47 인데 새 세션의 박스 경로가 «그 컴퓨터 것»(409 node)만 답한다 → 중앙 기록으로 물러나되 읽던 자리 그대로(두 벌 서지 않는다)
+//   W50 W47 인데 새 세션의 박스 경로가 거듭 «없다»(404)만 답한다 → 세 번 뒤 읽던 중앙 기록으로 돌아간다(읽던 자리 그대로)
+//   W51 겉을 맞춰 줄 호출자가 «못 맞춘다»(onRekeyed 가 false)고 답한다 → 화면은 아무것도 바꾸지 않고 종전대로 옮겨 간다
 //   G  겹친 읽기 가드(배선 — 소스 글로 본다): 오프셋·지켜보는 곳 둘 다 보고 버린 뒤 곧 다시 읽는다 · 압축 뒤 두 번째 읽기도 · 다시 여는 중엔
 //       읽지 않는다. 런타임으로 재기 어려운 갈래(지켜보는 곳 갈아타기 · 통보 중 30초 주기)는 격리 검토가 따로 재 두었다.
 //  순수 판정(«그렸나» · 기다릴 시간 · «숨었나» 의 액자 밖)은 노드 시험 term-first-paint.test.mjs 가 맡는다.
@@ -181,6 +188,24 @@ async function PAGE_MAIN() {
   const EV = {}, EV_ON = new Set(["box-w30", "box-w31", "box-w32"]);
   const pushEv = (sid, o) => { const c = EV[sid]; if (c) c.enqueue(new TextEncoder().encode("data: " + JSON.stringify(o) + "\n\n")); };
   const FETCHES = [];
+  //  #6165 W44~W49 — 복원이 **새 세션 id** 를 만든다(그 컴퓨터의 세션 · 강제 복원). 응답 모양은 서버(routes.ts 복원)와 같다.
+  const RESTORE = {
+    "box-w44": { ok: true, resumed: "precise", session: { id: "box-w44n", label: "세션", harness: "claude", chatMode: "tmux", agentState: "idle" } },
+    "box-w45": { ok: true, resumed: "fresh", session: { id: "box-w45n", label: "세션", harness: "claude", chatMode: "tmux" } },
+    "box-w46": { ok: true, resumed: "precise", session: { id: "box-w46n", label: "세션", harness: "claude", chatMode: "tmux" } },
+    "box-w47": { ok: true, resumed: "precise", session: { id: "box-w47n", label: "세션", harness: "claude", chatMode: "tmux" } },
+    "box-w48": { ok: true, resumed: "precise", session: { id: "box-w48n", label: "세션", harness: "claude", chatMode: "tmux" } },
+    "box-w49": { ok: true, already: true, id: "box-w49n", movedTo: "box-w49n" },
+    "box-w50": { ok: true, resumed: "precise", session: { id: "box-w50n", label: "세션", harness: "claude", chatMode: "tmux" } },
+    "box-w51": { ok: true, resumed: "precise", session: { id: "box-w51n", label: "세션", harness: "claude", chatMode: "tmux" } },
+  };
+  const PRIOR = (n) => said("user", "이전에 물어본 말 " + n, "2026-12-11T09:00:00Z") + said("assistant", "이전 답 " + n, "2026-12-11T09:23:13Z");
+  for (const n of ["w44", "w45", "w46", "w49", "w51"]) { TRANSCRIPTS["box-" + n] = PRIOR(n); TRANSCRIPTS["box-" + n + "n"] = PRIOR(n); }   // 같은 대화를 잇는 새 박스 — 같은 기록 파일
+  const LOGS = { "u-w47": PRIOR("w47"), "u-w48": PRIOR("w48"), "u-w50": PRIOR("w50") };       // 꺼진 노드 세션의 중앙 기록(대화 id 별)
+  TRANSCRIPTS["box-w47n"] = PRIOR("w47");                              // 새 세션은 그 컴퓨터에서 같은 대화 파일을 잇는다 — 중앙 기록과 바이트가 같다
+  const LOGF = [];                                                     // 중앙 기록 읽기마다 { conv, from, node }
+  const NODE409 = {};                                                  // 박스 경로가 «그 컴퓨터 것»(409 node)이라고 답한 수
+  const MISS404 = {};                                                  // 박스 경로가 «없다»(404)고 답한 수
   const OUTBOX = {};                                                   // 세션별 큐 묻기 횟수
   const PROMPTED = {};                                                 // 세션별 «말을 큐에 넣었다»
   let VIEW_EVS = 0;                                                    // #4996 보는 것이 바뀌었다는 알림(셸이 곧바로 도장을 찍는다)
@@ -192,7 +217,10 @@ async function PAGE_MAIN() {
       const sid = decodeURIComponent((/\/sessions\/([^/]+)\/transcript$/.exec(u.pathname) || [])[1] || "");
       if (sid === "box-w29") return J({ error: "node" }, 409);   // W29 — 멤버 PC 의 세션: 박스 경로는 409 node 인데 대화 uuid 를 모른다(중앙 기록 좌표도 없다)
       if (sid === "box-w24") return J({ error: "node", uuid: "u-w24", node: "n-w24" }, 409);   // W24 — 그 컴퓨터의 세션: 서버가 중앙 기록 좌표를 알려 준다
-      const fr = { sid, start: Date.now(), end: 0 }; FETCHES.push(fr);
+      if (sid === "box-w50n") { MISS404[sid] = (MISS404[sid] || 0) + 1; return J({ error: "이 노드 세션의 대화 id를 아직 모릅니다" }, 404); }   // W50 — 새 세션의 박스 경로가 거듭 «없다»
+      if (sid === "box-w47" || sid === "box-w48" || sid === "box-w50") return J({ error: "대화 기록 파일을 찾지 못했습니다" }, 404);   // #6165 — 꺼진 노드 세션: 박스 경로로는 못 읽는다(중앙 기록으로)
+      if (sid === "box-w48n") { NODE409[sid] = (NODE409[sid] || 0) + 1; return J({ error: "node", uuid: "u-w48", node: "n-w48" }, 409); }   // W48 — 새 세션도 «그 컴퓨터 것» 이라고만 답한다
+      const fr = { sid, start: Date.now(), end: 0, from: u.searchParams.get("from"), tail: u.searchParams.get("tail") }; FETCHES.push(fr);
       if (SLOW[sid]) await sleep(SLOW[sid]);
       fr.end = Date.now();
       if (NOTYET[sid] && Date.now() < NOTYET[sid]) return J({ error: "아직 없음" }, 404);
@@ -208,6 +236,16 @@ async function PAGE_MAIN() {
       return new Response(new ReadableStream({ start(c) { EV[sid] = c; } }), { status: 200, headers: { "content-type": "text/event-stream" } });
     }
     if (/\/log$/.test(u.pathname)) {                                  // W24 — 중앙 기록(턴이 끝나야 자란다 — 그사이엔 빈 채)
+      //  #6165 W47 · W48 — 대화 id 별 중앙 기록(꺼진 노드 세션의 대화창이 읽는 곳). 그 밖은 종전처럼 빈 기록.
+      const conv = decodeURIComponent((/\/sessions\/([^/]+)\/log$/.exec(u.pathname) || [])[1] || "");
+      if (LOGS[conv] !== undefined) {
+        const e = ECHO[conv];
+        const all = LOGS[conv] + (e && Date.now() >= e.at ? said("user", e.text, new Date(e.at).toISOString()) : "");
+        const from = u.searchParams.has("from") ? Math.min(Number(u.searchParams.get("from")) || 0, all.length) : 0;
+        LOGF.push({ conv, from: u.searchParams.get("from"), node: u.searchParams.get("node") });
+        return new Response(all.slice(from), { status: 200, headers: { "content-type": "text/plain",
+          "X-Log-Bytes": String(all.length), "X-Log-From": String(from), "X-Log-To": String(all.length) } });
+      }
       return new Response("", { status: 200, headers: { "content-type": "text/plain", "X-Log-Bytes": "0", "X-Log-From": "0", "X-Log-To": "0" } });
     }
     if (/\/outbox$/.test(u.pathname)) {                               // W21 — 그 자리에서 되살린 화면도 큐를 묻나(#4996 리뷰)
@@ -216,11 +254,13 @@ async function PAGE_MAIN() {
       //  W21 — 진짜 서버처럼 들어가기 전까지는 그 말의 큐 행(대기)이 있다. 들어가면(에코) 행이 빠진다.
       const e = ECHO[sid];
       if (sid === "box-w21" && PROMPTED[sid] && !(e && Date.now() >= e.at)) return J({ items: [{ id: 7, text: "되살리며 보낸 말 W21", status: "queued" }] });
+      if (sid === "box-w44n" && PROMPTED[sid] && !(e && Date.now() >= e.at)) return J({ items: [{ id: 7, text: "되살리며 보낸 말 W44", status: "queued" }] });   // #6165 — 새 세션의 큐
       return J({ items: [] });
     }
     if (/\/restore$/.test(u.pathname)) {                              // W21 — 느린 복원(같은 id 로 다시 띄웠다)
       const sid = decodeURIComponent((/\/sessions\/([^/]+)\/restore$/.exec(u.pathname) || [])[1] || "");
       await sleep(900);
+      if (RESTORE[sid]) return J(RESTORE[sid]);                        // #6165 — 서버가 새 id 를 만든 복원(W44~W49)
       return J({ session: { id: sid } });
     }
     if (/\/prompt$/.test(u.pathname)) {                               // 큐에 넣었다 — 그 뒤부터 큐 행이 선다(W21)
@@ -539,6 +579,58 @@ async function PAGE_MAIN() {
       R.w21.n = v.count("되살리며 보낸 말 W21");
       R.w21.toasts = document.getElementById("toasts").textContent;
       v.done();
+    }
+    // W44~W49 — #6165 꺼진 세션에 말을 보내 되살렸는데 서버가 새 세션 id 를 만들었다
+    {
+      const send = (v, text) => {
+        const inp = v.input();
+        inp.value = text; inp.dispatchEvent(new Event("input"));
+        const form = inp.closest("form");
+        if (form && form.requestSubmit) form.requestSubmit(); else inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      };
+      const frameSrc = (v) => { const f = v.box.querySelector(".sc-term iframe"); return f ? String(f.getAttribute("src") || "") : ""; };
+      const toastsNow = () => document.getElementById("toasts").textContent;
+      //  한 장면 — 꺼진 세션을 열고 · 말을 보내고 · 복원 응답(0.9초) 뒤와 그 말이 들어간 뒤를 잰다.
+      const scene = async (n, o = {}) => {
+        const sid = "box-" + n, nid = sid + "n", text = "되살리며 보낸 말 " + n.toUpperCase();
+        let routed = null; const rekeyed = [];
+        const opts = { onResumed: (id) => { routed = id; } };
+        if (!o.noRekey) opts.onRekeyed = (a, b, row) => { rekeyed.push([a, b, !!(row && row.id === b)]); if (o.refuse) return false; };
+        const v = mount(sid, "ink=300", opts, false, o.raw || null, false, o.top || null);
+        await sleep(500);
+        const wrap0 = v.box.querySelector(".sc-wrap");
+        const toast0 = toastsNow().length;
+        const r = { before: v.snap(), idBefore: v.h.id, priorBefore: v.count("이전 답 " + n), hasInput: !!v.input() };
+        send(v, text);
+        echoAt(o.echoKey || nid, 2200, text);                           // 새 세션의 하네스가 뜬 뒤 그 말이 기록에 들어간다
+        await sleep(1300);                                              // 복원 응답(0.9초) 뒤
+        r.afterRestore = v.snap(); r.idAfter = v.h.id; r.frameSrc = frameSrc(v); r.qstate = v.qstate();
+        r.sameWrapMid = v.box.querySelector(".sc-wrap") === wrap0 && wrap0.isConnected;
+        if (o.lateRow) { v.h.update(Object.assign(row(nid, true), o.top || {})); await sleep(150); r.afterRow = v.snap(); }
+        await sleep(2600);
+        r.after = v.snap(); r.routed = routed; r.rekeyed = rekeyed;
+        if (o.more) await sleep(o.more);                                // W48 — 중앙 기록의 다음 읽기(턴 단위 주기)까지 기다린다
+        r.sameWrap = v.box.querySelector(".sc-wrap") === wrap0 && wrap0.isConnected;
+        r.prior = v.count("이전 답 " + n); r.priorAsk = v.count("이전에 물어본 말 " + n); r.said = v.count(text);
+        r.toasts = toastsNow().slice(toast0);
+        r.promptedNew = !!PROMPTED[nid]; r.promptedOld = !!PROMPTED[sid];
+        r.newReads = FETCHES.filter((f) => f.sid === nid).map((f) => f.from);
+        r.oldReadsAfter = FETCHES.filter((f) => f.sid === sid && f.start > v.t0 + 1900).length;   // 이어받은 뒤에도 옛 세션 기록을 읽나
+        r.logReads = LOGF.filter((f) => f.conv === "u-" + n).map((f) => f.from);
+        r.node409 = NODE409[nid] || 0; r.miss404 = MISS404[nid] || 0;
+        r.headSid = (v.box.querySelector(".sc-head") || { dataset: {} }).dataset.sid;
+        r.priorLen = PRIOR(n).length;
+        v.done();
+        return r;
+      };
+      R.w44 = await scene("w44", { lateRow: true });
+      R.w45 = await scene("w45");
+      R.w46 = await scene("w46", { noRekey: true });
+      R.w47 = await scene("w47", { raw: { claudeSessionId: "u-w47" }, top: { node: "n-w47" } });
+      R.w48 = await scene("w48", { raw: { claudeSessionId: "u-w48" }, top: { node: "n-w48" }, echoKey: "u-w48", more: 9000 });
+      R.w49 = await scene("w49");
+      R.w50 = await scene("w50", { raw: { claudeSessionId: "u-w50" }, top: { node: "n-w50" }, echoKey: "u-w50", more: 9000 });
+      R.w51 = await scene("w51", { refuse: true });
     }
     // W35~W39 — #4996 다른 사람이 터미널로 보고 있으면 대화창으로 연다 · 말을 보내면 터미널로
     {
@@ -1189,6 +1281,49 @@ check((w29b.after || {}).term && w29b.termAt >= w29b.echoAt && w29b.termAt <= w2
     "W42 ★ 돌아온 글을 보내면 그 말이 들어간 뒤 터미널로 넘어간다(종전: 하네스가 떴는데도 영영 대화창)", { after: w42.after, termAfterSend: w42.termAfterSend, echoAfterSend: w42.echoAfterSend, n: w42.n });
   check(w43.toTerm && (w43.atTerm || {}).term === true && w43.toChat && (w43.atChat || {}).term === false && (w43.after || {}).term === false,
     "W43 붙들어 둔 판에서 사람이 [보기] 로 화면을 직접 골랐으면(터미널 → 대화) 그 뒤에 보내도 고른 대화창에 머문다", w43);
+}
+{
+  //  W44~W49 — #6165 되살리기가 새 세션 id 를 만들어도 화면을 다시 만들지 않는다
+  const w44 = R.w44 || {}, w45 = R.w45 || {}, w46 = R.w46 || {}, w47 = R.w47 || {}, w48 = R.w48 || {}, w49 = R.w49 || {};
+  const moved = /이어받기 세션을 열었|다시 띄웠|옮겼습니다/;
+  check(w44.hasInput && w44.idBefore === "box-w44" && w44.priorBefore === 1 && !(w44.before || {}).frame,
+    "W44 전제(배선) — 꺼진 세션은 대화창으로 열리고(액자 없음) 이전 대화가 보인다", { before: w44.before, id: w44.idBefore, prior: w44.priorBefore });
+  check(w44.routed === null && w44.sameWrap && w44.sameWrapMid && !moved.test(String(w44.toasts || "")),
+    "W44 ★ 새 id 로 되살아나도 옮겨 가지 않는다(onResumed 없음 · 같은 화면 · 알림 없음) — 종전엔 알림과 함께 탭을 통째로 다시 그렸다(#6165)", { routed: w44.routed, sameWrap: w44.sameWrap, toasts: w44.toasts });
+  check(Js(w44.rekeyed) === Js([["box-w44", "box-w44n", true]]) && w44.idAfter === "box-w44n",
+    "W44 ★ 겉을 맞추라는 알림(onRekeyed 옛 id · 새 id · 복원 응답의 전문)이 한 번 가고, 화면의 세션 id 가 새 id 다", { rekeyed: w44.rekeyed, id: w44.idAfter });
+  check((w44.afterRestore || {}).warm && (w44.afterRestore || {}).frame && !(w44.afterRestore || {}).term && /session=box-w44n(&|$)/.test(String(w44.frameSrc || "")) && /전달 대기 중/.test(String(w44.qstate || "")),
+    "W44 이어받은 화면이 **새 세션의** 터미널을 숨겨 붙이고 보낸 말은 «전달 대기» 로 남는다", { afterRestore: w44.afterRestore, frameSrc: w44.frameSrc, qstate: w44.qstate });
+  check(w44.promptedNew && !w44.promptedOld, "W44 보낸 말은 새 세션에 들어간다(꺼진 옛 세션이 아니라)", { new: w44.promptedNew, old: w44.promptedOld });
+  check((w44.newReads || []).length >= 1 && (w44.newReads || []).every((f) => Number(f) === w44.priorLen) && w44.oldReadsAfter === 0,
+    "W44 ★ 새 세션의 기록을 **읽던 자리부터** 잇는다(처음부터 다시 읽지 않는다) · 옛 세션 기록은 더 안 읽는다", { newReads: w44.newReads, priorLen: w44.priorLen, oldReadsAfter: w44.oldReadsAfter });
+  check(w44.prior === 1 && w44.priorAsk === 1 && w44.said === 1,
+    "W44 ★ 이전 대화도 보낸 말도 한 번씩만 보인다(다시 그리지 않았다 · 두 벌 서지 않았다)", { prior: w44.prior, priorAsk: w44.priorAsk, said: w44.said });
+  check((w44.afterRow || {}).frame && (w44.after || {}).term && !(w44.after || {}).warm,
+    "W44b 새 id 의 살아 있는 행을 실은 목록 갱신 뒤에도 그대로 · 그 말이 들어간 뒤 터미널로 한 번 넘어간다", { afterRow: w44.afterRow, after: w44.after });
+  check(w45.routed === "box-w45n" && (w45.rekeyed || []).length === 0 && w45.idAfter === "box-w45",
+    "W45 새 id 인데 새 대화(fresh)로 열렸으면 이어받지 않는다 — 화면의 대화가 그 세션 것이 아니다 · 종전대로 옮겨 간다", { routed: w45.routed, rekeyed: w45.rekeyed, id: w45.idAfter });
+  check(w46.routed === "box-w46n" && w46.idAfter === "box-w46" && w46.promptedNew,
+    "W46 겉을 맞춰 줄 호출자가 없는 화면(onRekeyed 없음)은 종전대로 옮겨 간다 · 말은 새 세션에 넣는다", { routed: w46.routed, id: w46.idAfter, prompted: w46.promptedNew });
+  check(w49.routed === "box-w49n" && (w49.rekeyed || []).length === 0,
+    "W49 이미 다른 세션으로 이어진 판(movedTo)은 이어받지 않는다 · 종전대로 옮겨 간다", { routed: w49.routed, rekeyed: w49.rekeyed });
+  check(w47.hasInput && w47.priorBefore === 1 && (w47.logReads || []).length >= 1,
+    "W47 전제(배선) — 꺼진 노드 세션은 중앙 기록으로 이전 대화를 그린다", { prior: w47.priorBefore, logReads: w47.logReads });
+  check(w47.routed === null && w47.sameWrap && Js(w47.rekeyed) === Js([["box-w47", "box-w47n", true]]) && !moved.test(String(w47.toasts || "")),
+    "W47 ★ 꺼진 노드 세션도 새 id 를 그 자리에서 이어받는다(옮겨 가지 않음 · 알림 없음)", { routed: w47.routed, sameWrap: w47.sameWrap, rekeyed: w47.rekeyed, toasts: w47.toasts });
+  check((w47.newReads || []).length >= 1 && (w47.newReads || []).every((f) => Number(f) === w47.priorLen) && w47.prior === 1 && w47.priorAsk === 1 && w47.said === 1,
+    "W47 ★ 중앙 기록으로 읽던 자리부터 새 세션의 기록을 잇는다 — 이전 대화가 두 벌 서지 않고 보낸 말은 한 번", { newReads: w47.newReads, priorLen: w47.priorLen, prior: w47.prior, priorAsk: w47.priorAsk, said: w47.said });
+  check((w47.after || {}).term && !(w47.after || {}).warm, "W47 그 말이 들어간 뒤 터미널로 넘어간다", w47.after);
+  check(w48.routed === null && w48.sameWrap && w48.node409 >= 1 && w48.prior === 1 && w48.priorAsk === 1 && w48.said === 1,
+    "W48 ★ 새 세션의 박스 경로가 «그 컴퓨터 것» 이라고만 답해 중앙 기록으로 물러나도 이전 대화가 두 벌 서지 않는다(읽던 자리 그대로)", { routed: w48.routed, node409: w48.node409, prior: w48.prior, priorAsk: w48.priorAsk, said: w48.said, logReads: w48.logReads });
+  check((w48.logReads || []).slice(1).length >= 1 && (w48.logReads || []).slice(1).every((f) => Number(f) === w48.priorLen || Number(f) > w48.priorLen),
+    "W48 물러난 뒤 중앙 기록은 읽던 자리부터 읽는다(0 부터가 아니다)", { logReads: w48.logReads, priorLen: w48.priorLen });
+  const w50 = R.w50 || {}, w51 = R.w51 || {};
+  check(w50.routed === null && w50.sameWrap && w50.miss404 >= 3 && (w50.logReads || []).slice(1).length >= 1 && (w50.logReads || []).slice(1).every((f) => Number(f) >= w50.priorLen),
+    "W50 ★ 새 세션의 박스 경로가 거듭 «없다» 면 세 번 뒤 읽던 중앙 기록으로 돌아가 읽던 자리부터 읽는다(404 만 되묻지 않는다)", { routed: w50.routed, miss404: w50.miss404, logReads: w50.logReads, priorLen: w50.priorLen });
+  check(w50.prior === 1 && w50.priorAsk === 1 && w50.said === 1, "W50 돌아간 뒤에도 이전 대화와 보낸 말이 한 번씩", { prior: w50.prior, priorAsk: w50.priorAsk, said: w50.said });
+  check(w51.routed === "box-w51n" && Js(w51.rekeyed) === Js([["box-w51", "box-w51n", true]]) && w51.idAfter === "box-w51" && w51.headSid === "box-w51" && w51.promptedNew && w51.said === 1,
+    "W51 ★ 겉을 못 맞춘다(onRekeyed 가 false)고 답하면 화면은 아무것도 바꾸지 않고 종전대로 옮겨 간다 · 말은 새 세션에 넣는다", { routed: w51.routed, rekeyed: w51.rekeyed, id: w51.idAfter, headSid: w51.headSid, prompted: w51.promptedNew, said: w51.said });
 }
 {
   //  G — 겹친 읽기 가드의 배선(소스 글). 런타임으로 못 잡는 갈래를 한 글자도 안 빠뜨리게 박아 둔다.

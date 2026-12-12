@@ -146,10 +146,10 @@ export function usageNotice(u: UsageView): { tone: 'warn' | 'over'; title: strin
   const what = hit.length ? hit.join(', ') : '사용량';
   if (u.status === 'warn') {
     const worst = Math.max(0, ...u.rows.filter((r) => r.enforced && r.ratio !== null).map((r) => r.ratio as number));
-    return { tone: 'warn', title: `${what} 한도의 ${Math.round(worst * 100)}%를 썼습니다.`, body: '한도를 넘으면 24시간 뒤부터 절전된 워크스페이스가 깨어나지 않습니다.' };
+    return { tone: 'warn', title: `${what} 한도의 ${Math.round(worst * 100)}%를 썼습니다.`, body: '한도를 넘으면 24시간 뒤부터 자동화(수집·증류)가 멈춥니다.' };
   }
-  if (u.restricted) return { tone: 'over', title: `${what} 한도를 넘었습니다.`, body: '절전된 워크스페이스가 깨어나지 않습니다. 켜져 있는 워크스페이스는 그대로 씁니다.' };
-  return { tone: 'over', title: `${what} 한도를 넘었습니다.`, body: `${u.graceMs !== null ? graceText(u.graceMs) + ' 뒤부터' : '곧'} 절전된 워크스페이스가 깨어나지 않습니다. 켜져 있는 워크스페이스는 그대로 씁니다.` };
+  if (u.restricted) return { tone: 'over', title: `${what} 한도를 넘었습니다.`, body: '자동화(수집·증류)가 멈췄습니다. 열려 있는 세션과 화면은 그대로 씁니다.' };
+  return { tone: 'over', title: `${what} 한도를 넘었습니다.`, body: `${u.graceMs !== null ? graceText(u.graceMs) + ' 뒤부터' : '곧'} 자동화(수집·증류)가 멈춥니다. 열려 있는 세션과 화면은 그대로 씁니다.` };
 }
 
 /** 바이트 → GB(소수 둘). */
