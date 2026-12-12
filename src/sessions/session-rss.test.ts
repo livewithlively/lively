@@ -88,11 +88,11 @@ import {
 // ── A. /proc/<pid>/stat 파싱 — comm 에 공백·괄호가 들어가므로 **마지막 ')' 뒤**부터 센다 ──────────────
 // A1 — 정상: state·ppid 다음이 pgrp(5), 그 뒤 session·tty_nr·tpgid(8)
 {
-  assert.deepEqual(parseProcStat("4242 (claude) S 4240 4242 4242 34816 4300 4194304 ..."), { pgid: 4242, tpgid: 4300 });
+  assert.deepEqual(parseProcStat("4242 (claude) S 4240 4242 4242 34816 4300 4194304 ..."), { pgid: 4242, tpgid: 4300, sid: 4242 });   // #6174 — session 칸도 읽는다
 }
 // A2 — comm 에 공백과 괄호: 앞에서 세면 값이 밀린다
 {
-  assert.deepEqual(parseProcStat("77 (npm exec (x)) S 10 55 55 0 -1 ..."), { pgid: 55, tpgid: -1 },
+  assert.deepEqual(parseProcStat("77 (npm exec (x)) S 10 55 55 0 -1 ..."), { pgid: 55, tpgid: -1, sid: 55 },
     "마지막 ')' 기준이어야 pgrp 가 안 밀린다");
 }
 // A3 — 형식 불일치: 추측하지 않는다

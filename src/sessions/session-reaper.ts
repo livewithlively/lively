@@ -92,7 +92,7 @@ import { listManagedSessions } from "./managed-sessions.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "./session-reclaim-policy.js";
 import { memAvailableMb, memTotalMb, swapUsageMb } from "../ops/host-mem.js";
-import { readProcTable, parsePsTable, sessionRssMb, sessionJobDetails, type ProcEntry } from "./session-rss.js";
+import { readProcTable, parsePsTable, sessionRssMb, sessionJobDetails, PS_COLUMNS_WITH_SID, type ProcEntry } from "./session-rss.js";
 import { sessionExecConfigured, sessionSpawnArgv } from "../terminal/session-exec.js";
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
 import type { SessionState } from "./session-state.js";
@@ -554,10 +554,11 @@ function judgedLocally(sid: string, panes: Map<string, number[]>, table: Map<num
 /** 그 세션 **컨테이너 안**의 프로세스 표. 중계가 없거나 실패하면 빈 표(판정 불가). */
 async function probeSessionProcTable(sid: string): Promise<Map<number, ProcEntry>> {
   if (!sessionExecConfigured()) return new Map();          // 셀프호스트 — 중계가 없다(F4)
-  const argv = sessionSpawnArgv(sid, ["ps", "-eo", "pid=,ppid=,pgid=,tpgid=,rss=,comm="]);
+  //  #6174 — 세션 id 칸을 함께 받는다(gVisor 는 tpgid 를 안 채워, codex 도우미 판별의 «같은 세션» 을 sid 로만 가를 수 있다).
+  const argv = sessionSpawnArgv(sid, ["ps", "-eo", PS_COLUMNS_WITH_SID]);
   if (!argv.length) return new Map();
   const { stdout } = await execFileAsync(argv[0]!, argv.slice(1), { timeout: SESSION_PROBE_TIMEOUT_MS, maxBuffer: 4 << 20 });
-  return parsePsTable(stdout);
+  return parsePsTable(stdout, { sid: true });
 }
 
 /** 컨테이너 프로브 상한. 중계가 uid 프로브 + exec 두 왕복이라 넉넉히 주되, 회수 tick 을 잡아 두지 않는다. */
