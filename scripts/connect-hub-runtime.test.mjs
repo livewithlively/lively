@@ -469,6 +469,17 @@ async function PAGE_MAIN() {
     const c = { sheet: vis(".cnh-sheet"), pages: D2.page.map((x) => x.url), calls: (srv.authzCalls || []).map((x) => x.app) };
     srv = base(); return { a, b, c };
   });
+  await step("s21", async () => {
+    //  주소 답을 기다리는 사이 화면을 떠났다 돌아온다 — 그 칸을 다시 시작한다(주소를 새로 받는다). 창은 접힌 채.
+    const D = mkDriveP(); srv = base(); srv.authzDelay = 400; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 80);
+    const D2 = mkDriveP(); srv.authzDelay = 0; await mount("normal", { drive: D2, keepRun: true });
+    await sleep(700);
+    const a = { calls: (srv.authzCalls || []).map((x) => x.app), qbar: vis(".cnh-qbar"), sheet: vis(".cnh-sheet") };
+    await press(q(".cnh-qbar"), 300);
+    const b = { sheet: vis(".cnh-sheet"), nowT: q(".cnh-now-t")?.textContent ?? null, pages: D2.page.map((x) => x.url) };
+    srv = base(); return { a, b };
+  });
   await step("s19", async () => {
     //  주소를 기다리는 사이 건너뛴다 — 답이 오면 곧바로 다음 앱을 시작한다(8초 틱을 기다리지 않는다).
     const D = mkDriveP(); srv = base(); srv.authzDelay = 300; await mount("normal", { drive: D });
@@ -827,6 +838,14 @@ t("S18 ★ 떠났다 돌아온다 — 허용 화면 탭은 떠날 때 닫히고 
   assert.equal(r.c.sheet, true);
   assert.deepEqual(r.c.pages, ["https://slack.example.invalid/authorize?state=x"], "펴도 허용 화면이 다시 서지 않는다");
   assert.deepEqual(r.c.calls, ["slack"], "돌아왔다고 허용 화면 주소를 다시 받았다(같은 주소를 다시 세우면 된다)");
+});
+t("S21 ★ 주소를 기다리다 떠났다 돌아오면 그 칸을 다시 시작한다 — «여는 중» 에 갇히지 않는다", () => {
+  const r = got("s21");
+  assert.deepEqual(r.a.calls, ["slack", "slack"], "★ 돌아왔는데 허용 화면 주소를 다시 받지 않았다(주소 없이 «여는 중» 에 갇힌다)");
+  assert.deepEqual([r.a.qbar, r.a.sheet], [true, false], "돌아오자마자 창이 펼쳐졌다(접힌 채여야 한다)");
+  assert.equal(r.b.sheet, true);
+  assert.match(r.b.nowT || "", /슬랙에 로그인하고 허용해 주세요/);
+  assert.deepEqual(r.b.pages, ["https://slack.example.invalid/authorize?state=x"]);
 });
 t("S19 주소를 기다리는 사이 건너뛰면 답이 오는 대로 다음 앱을 시작한다", () => {
   const r = got("s19");

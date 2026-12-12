@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { directConnect, rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directStale, directStartOf, planNeedsAi, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -93,7 +93,8 @@ export interface HubOpts {
 /** 상세 페이지 열쇠 — AI 계정(앱 키와 겹치지 않게 밑줄로 시작). */
 const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
-interface DirectNow { key: string; url: string; back: boolean; err: string; backAt: number }
+/** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — connect-hub-view directStale). */
+interface DirectNow { key: string; url: string; back: boolean; err: string; backAt: number; at: number }
 const RUN: { sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string; turned: Set<string>; halfAt: Map<string, number>; direct: DirectNow | null } =
   { sessionId: null, plan: [], done: new Set(), skipped: new Set(), sent: null, sentAt: 0, note: '', turned: new Set(), halfAt: new Map(), direct: null };
 const resetPlan = (): void => { RUN.plan = []; RUN.done.clear(); RUN.skipped.clear(); RUN.sent = null; RUN.sentAt = 0; RUN.note = ''; RUN.turned.clear(); RUN.halfAt.clear(); RUN.direct = null; };
@@ -355,6 +356,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   if (planOver() || (RUN.sessionId && drive?.exists?.(RUN.sessionId) === false)) resetHubRun();
   //  가져오는 중이던 차례가 남아 있으면 창은 작게 접힌 채로 선다(탭을 오가도 맨 위 한 줄이 남는다).
+  //  (#5999) 떠나기 전에 주소를 못 받았거나 받은 주소가 오래됐으면 그 칸을 다시 시작한다(첫 읽기 뒤 advance 가 주소를 새로 받는다).
+  if (planLive() && directStale(RUN.direct, Date.now())) { RUN.direct = null; RUN.sent = null; }
   //  (#5999) «바로 연결» 만 도는 차례는 세션이 없다 — 그 차례도 접힌 띠로 선다(안 그러면 돌아왔을 때 창도 띠도 없다).
   if (planLive() && (RUN.sessionId || RUN.plan.some((i) => i.way === 'direct'))) sheet = 'mini';
 
@@ -1370,9 +1373,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (#5999) «바로 연결» 칸 — AI 에 맡기지 않는다. 허용 화면 주소를 받아 브라우저 칸에 연다.
     const start = directStartOf(it);
     if (start) {
-      RUN.direct = { key: it.key, url: '', back: false, err: '', backAt: 0 };
+      RUN.direct = { key: it.key, url: '', back: false, err: '', backAt: 0, at: 0 };
       for (const x of RUN.plan) picked.delete(x.key);
-      if (first) { reserved = picked.size > 0 && reserved; sheet = 'open'; }
+      //  새로 시작한 차례면 창을 편다. 돌아와서 같은 칸을 다시 여는 것이면(아래 복원) 접어 둔 채로 둔다.
+      if (first) { reserved = picked.size > 0 && reserved; if (!sheet) sheet = 'open'; }
       paint();
       let again = false;
       //  기다리는 사이 사람이 이 칸을 건너뛰었다(다른 칸으로 넘어갔다) — 받은 답은 버리고 곧바로 다음 칸을 시작한다(8초 틱을 기다리지 않는다).
@@ -1382,7 +1386,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         if (gone || stale()) return;
         if (!ans) RUN.direct!.err = HUB_COPY.openFail;
         else if ('authorized' in ans) { RUN.direct!.back = true; RUN.direct!.backAt = Date.now(); again = true; }   // 이미 연결돼 있다 — 상태를 다시 읽으면 끝난 칸이 된다
-        else RUN.direct!.url = ans.url;
+        else { RUN.direct!.url = ans.url; RUN.direct!.at = Date.now(); }
       } catch (e: any) {
         if (gone) return;
         if (!stale()) RUN.direct!.err = String((e && e.message) || HUB_COPY.openFail).slice(0, 160);

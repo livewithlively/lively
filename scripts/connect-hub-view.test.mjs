@@ -651,6 +651,17 @@ t("DR6 ★ 바로 연결 칸의 끝 — 연결만 되면 끝(범위를 정할 AI
   assert.equal(need().planItemDone(it, half, null, false), false, "대조 — 유예 없이는 끝이 아니어야 한다(화면이 바로 연결 칸에만 halfOk 를 준다)");
   assert.equal(need().planItemDone(it, [{ key: "app:outlook", tone: "off", linked: false }], null, true), false, "★ 연결되지 않았는데 끝났다고 한다");
 });
+t("DR8 ★ 돌아왔을 때 남은 자리를 버리고 다시 시작하나 — 주소를 못 받았다 · 주소가 오래됐다 · 확인 중 · 오류는 그대로", () => {
+  const F = need().DIRECT_URL_FRESH_MS, f = need().directStale;
+  const d = (o = {}) => ({ url: "https://a.example/x", back: false, err: "", at: 1000, ...o });
+  assert.equal(F, 8 * 60_000);
+  assert.equal(f(d({ url: "", at: 0 }), 2000), true, "★ 주소를 못 받은 채 남은 자리를 그대로 둔다(«여는 중» 에 갇힌다)");
+  assert.deepEqual([f(d(), 1000 + F - 1), f(d(), 1000 + F)], [false, true], "★ 오래된 주소를 다시 쓴다(허용해도 state 만료로 거절된다)");
+  assert.equal(f(d({ at: 0 }), 2000), true, "받은 때를 모르는 주소를 믿는다");
+  assert.equal(f(d({ back: true, at: 0, url: "" }), 10 * F), false, "확인 중인 자리를 버린다");
+  assert.equal(f(d({ err: "막힘", url: "" }), 10 * F), false, "오류를 보이는 자리를 버린다([다시 열기] 가 사라진다)");
+  assert.deepEqual([f(null, 1), f(undefined, 1)], [false, false]);
+});
 t("DR7 돌아온 뒤 기다리는 시한 — 딱 그 시간부터 늦은 것 · 돌아온 때를 모르면 아니다", () => {
   const M = need().DIRECT_BACK_MS, f = need().directBackLate;
   assert.equal(M, 60_000);

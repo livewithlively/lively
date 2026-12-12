@@ -379,6 +379,19 @@ export function planNeedsAi(plan: ReadonlyArray<Pick<PlanItem, 'way'>>): boolean
   return plan.some((it) => it.way !== 'direct');
 }
 
+/** 받아 둔 허용 화면 주소를 다시 써도 되는 시간 — 주소에 든 서명 state 가 10분 뒤 죽는다(서버 oauth-broker signState). 여유를 두고 8분. */
+export const DIRECT_URL_FRESH_MS = 8 * 60_000;
+/**
+ * (순수) 화면을 떠났다 돌아왔을 때, 남아 있는 «바로 연결» 자리를 버리고 그 칸을 다시 시작해야 하나.
+ *  · 주소를 받기 전에 떠났다(주소도 오류도 없다 — 다시 열 단추조차 없이 «여는 중» 에 갇힌다)
+ *  · 받은 주소가 오래됐다(그 주소로 허용하면 서버가 state 만료로 거절한다)
+ *  허용을 마치고 돌아와 확인 중이거나(back) 이미 오류를 보이고 있으면(err) 그대로 둔다 — 그쪽은 제 길(시한 · [다시 열기])이 있다.
+ */
+export function directStale(d: { url: string; back: boolean; err: string; at: number } | null | undefined, now: number): boolean {
+  if (!d || d.back || d.err) return false;
+  return !d.url || !(d.at > 0) || now - d.at >= DIRECT_URL_FRESH_MS;
+}
+
 /** 허용을 마치고 돌아온 뒤 서버가 «연결됨» 이라고 할 때까지 기다리는 시간 — 넘으면 막힌 것으로 보고 [다시 열기] 를 낸다. */
 export const DIRECT_BACK_MS = 60_000;
 /** (순수) 돌아온 지 DIRECT_BACK_MS 가 지났나 — 돌아온 때를 모르면(0 · 없음) 아니다. */
