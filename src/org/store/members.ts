@@ -751,11 +751,43 @@ export async function listAssetObservations(assetId: string, kind: string): Prom
   return out;
 }
 
-// 그 machine_id 키만 갱신(다른 머신 관측 보존) — jsonb shallow merge.
+// 관측 보관 규칙 — 보고는 세션을 열 때마다 이 칸(jsonb 하나)을 **통째로 다시 쓴다**(TOAST · WAL 이 칸 크기만큼 매번 든다).
+//  컨테이너 · 자동화 세션은 뜰 때마다 새 컴퓨터(machine_id)로 관측돼 한 사람에게 수백 대가 쌓였고, 받은 판(hash)이 실린 뒤로는
+//  컴퓨터마다 관측이 거의 압축되지 않아 그 한 칸이 수 MB 가 됐다(컴퓨터 수백 대 × 자산 수십 개 — 세션마다 그만큼 다시 썼다.
+//  크기는 harness-snapshot-retention.pg-test 의 K6 이 잰다).
+//  그래서 보고를 저장할 때 오래된 컴퓨터를 덜어 낸다:
+//   · HARNESS_MACHINE_KEEP_DAYS — 마지막 관측(at)이 이보다 오래된 컴퓨터는 지운다. 그 컴퓨터에서 세션을 다시 열면 다시 나타난다.
+//   · HARNESS_MACHINE_KEEP_MAX — 남은 것 중 최근 관측 순으로 이만큼만 둔다(지금 보고한 컴퓨터 포함). 사람이 실제로 쓰는 컴퓨터는
+//     손에 꼽고, 관리탭 받은 판 · «내 하네스» 도 최근 관측을 본다(관리탭은 최근 7일).
+//   지금 보고한 컴퓨터는 늘 남긴다. 컴퓨터별 설정(별명 · 연결 기본값 · 기록 범위 · 로컬 끄기)은 다른 칸이라 지우지 않는다 —
+//   그 컴퓨터가 돌아오면 같은 machine_id 로 그대로 이어진다. 이 칸은 보고할 때만 줄어든다(보고 안 하는 계정의 옛 관측은 그대로다).
+export const HARNESS_MACHINE_KEEP_DAYS = 30;
+export const HARNESS_MACHINE_KEEP_MAX = 50;
+
+// 그 machine_id 키를 갱신하고(다른 머신 관측 보존) 보관 규칙으로 덜어 낸다 — **한 문장**으로 한다.
+//  같은 계정의 보고가 동시에 오면 행 잠금에서 기다렸다가 먼저 끝난 쪽이 쓴 칸 위에서 다시 계산된다(READ COMMITTED 의 UPDATE 재평가) —
+//  읽고 고쳐 쓰기를 둘로 나누면 서로 지운 키를 되살리거나 남의 새 관측을 지운다.
+//  at 은 me_harness_report 가 서버 시계로 적는 ISO 문자열(toISOString)이라 글자 순서가 곧 시간 순서다 — timestamptz 로 바꾸지 않고
+//   글자로 견준다(모양이 어긋난 옛 값 하나로 캐스트 오류가 나 보고 전체가 실패하지 않게). 그 모양이 아닌 키(at 없음 · 옛 단일 형태의
+//   잔재 · 컴퓨터 관측이 아닌 값)는 관측 시각을 모르므로 지운다 — 읽는 쪽(getHarnessSnapshots · listAssetObservations)도 이미 거른다.
 export async function setHarnessSnapshot(id: string, machineId: string, snap: HarnessSnapshot): Promise<void> {
+  const cutoff = new Date(Date.now() - HARNESS_MACHINE_KEEP_DAYS * 86_400_000).toISOString();
   const r = await itemsPool.query(
-    `UPDATE org_member SET harness_snapshot = COALESCE(harness_snapshot,'{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)
-       WHERE id=$1 RETURNING id`, [id, machineId, JSON.stringify(snap)]);
+    `UPDATE org_member SET harness_snapshot = (
+         SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{}'::jsonb)
+           FROM (SELECT s.key, s.value
+                   FROM jsonb_each(CASE WHEN jsonb_typeof(org_member.harness_snapshot) = 'object'
+                                        THEN org_member.harness_snapshot ELSE '{}'::jsonb END) s
+                  WHERE s.key <> $2::text
+                    AND jsonb_typeof(s.value) = 'object'
+                    AND jsonb_typeof(s.value->'assets') = 'array'
+                    AND (s.value->>'at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$'
+                    AND (s.value->>'at') COLLATE "C" >= $4::text
+                  ORDER BY (s.value->>'at') COLLATE "C" DESC, s.key COLLATE "C"
+                  LIMIT $5::int) kept
+       ) || jsonb_build_object($2::text, $3::jsonb)
+       WHERE id=$1 RETURNING id`,
+    [id, machineId, JSON.stringify(snap), cutoff, HARNESS_MACHINE_KEEP_MAX - 1]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
 }
 

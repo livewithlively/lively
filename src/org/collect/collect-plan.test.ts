@@ -59,6 +59,10 @@ t("J1 목록 지시 — 슬랙은 모든 대화 종류·limit 200·cursor 끝까
   assert.match(s, /같은 types·limit·exclude_archived 에 그 cursor 를 더해/);
   const n = listingPrompt("notion");
   for (const tool of ["notion-list-shared-pages", "notion-list-private-pages", "notion-list-recent-pages"]) assert.ok(n.includes(tool), tool);
+  //  (#5999) 지금 노션 커넥터의 목록 도구는 notion-list-pages { source } 하나다 — 지시가 그 도구를 먼저 시킨다(옛 이름은 없을 때만).
+  assert.match(n, /notion-list-pages 를 source="shared", limit=200/, "★ 노션 목록 지시가 지금 커넥터의 도구(notion-list-pages)를 시키지 않는다");
+  for (const src of ['source="private"', 'source="recent"']) assert.ok(n.includes(src), src);
+  assert.ok(n.indexOf("notion-list-pages 를 source") < n.indexOf("notion-list-shared-pages"), "새 도구가 먼저다");
   assert.match(listingPrompt("gmail"), /search_threads 를 pageSize=1/);
   for (const p of [s, n]) assert.match(p, /보내기·만들기·고치기·지우기 도구는 부르지 않는다/);
   assert.throws(() => listingPrompt("jira"));
@@ -454,6 +458,13 @@ t("L3 노션 목록은 합치되 «전부» 가 아니다 · 지메일은 메일
   const n = harvestListing([nl("notion-list-shared-pages", ["abcdef0123456789abcdef0123456789"]), nl("notion-list-private-pages", ["0123456789abcdef0123456789abcdef"]),
     nl("notion-list-recent-pages", ["abcdef0123456789abcdef0123456789"])], "notion");
   assert.deepEqual([n.units.length, n.calls, n.complete], [2, 3, false]);
+  //  (#5999 · 운영 실측 2026-12-13) 지금 커넥터는 notion-list-pages 하나를 source 만 바꿔 부른다 — 주소는 app.notion.com/p/<id>?pvs=… 꼴이다.
+  const np = (source: string, ids: string[]) => cap("Notion", "notion-list-pages", { results: ids.map((id) => ({ type: "page", url: `https://app.notion.com/p/${id}?pvs=204`, title: id.slice(0, 4), icon: "👋" })) }, { source, limit: 200 });
+  const n2 = harvestListing([np("shared", []), np("private", ["3c7c115aba9480b08a3dd3b5309e6d02"]), np("recent", ["3c7c115aba9480b08a3dd3b5309e6d02", "0123456789abcdef0123456789abcdef"])], "notion");
+  assert.equal(n2.calls, 3, "★ notion-list-pages 를 목록 도구로 세지 않는다 — 목록 실행이 «목록 도구를 부르지 않았다» 로 실패한다");
+  assert.deepEqual([n2.units.map((u) => u.ref), n2.unparsed, n2.complete], [["3c7c115a-ba94-80b0-8a3d-d3b5309e6d02", "01234567-89ab-cdef-0123-456789abcdef"], 0, false]);
+  assert.equal(harvestListing([cap("Notion", "notion-fetch", { title: "x" })], "notion").calls, 0, "읽기 도구는 목록 도구가 아니다");
+  assert.equal(harvestListing([cap("Notion", "notion-list-pagesX", { results: [] })], "notion").calls, 0, "비슷한 이름은 받지 않는다");
   const g = harvestListing([search()], "gmail");
   assert.deepEqual([g.units, g.complete, g.calls], [[{ ref: "me@example.com", name: "me@example.com", kind: "mailbox" }], false, 1]);
   const g0 = harvestListing([cap("Gmail", "search_threads", { threads: [] })], "gmail");

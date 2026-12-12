@@ -293,7 +293,7 @@ async function myAssetsSection(detail) {
       const myLayer = el('div', { class: 'hlayer' },
         el('div', { class: 'hlayer-head' },
           el('h4', { class: 'hlayer-title', text: '내 컴퓨터별 연결 · 로컬 스킬 · 훅' }),
-          infoPop('각 컴퓨터의 라이블리 연결 상태와 직접 만들어 둔 스킬·훅입니다. 컴퓨터마다 따로 설정합니다.')));
+          infoPop('각 컴퓨터의 라이블리 연결 상태와 직접 만들어 둔 스킬·훅입니다. 컴퓨터마다 따로 설정합니다. 30일 넘게 확인되지 않은 컴퓨터는 목록에서 빠지고, 최근 50대까지만 보입니다. 그 컴퓨터에서 세션을 다시 열면 설정 그대로 다시 나타납니다.')));
       rows.push(myLayer);
       for (const m of machines) {
         const nm = machineName(m);

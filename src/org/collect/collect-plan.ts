@@ -106,10 +106,14 @@ export function listingPrompt(app: string): string {
   ].join("\n");
   if (app === "notion") return [
     "목록 실행이다. 이 사람이 볼 수 있는 노션 페이지의 목록을 모은다.",
-    "1. notion-list-shared-pages 를 limit=200 으로 부르고, 결과에 다음 쪽 cursor 가 있으면 이어서 부른다(최대 10번).",
-    "2. notion-list-private-pages 도 같은 방법으로 부른다.",
-    "3. notion-list-recent-pages 도 같은 방법으로 부른다.",
-    "4. 다른 도구는 부르지 않는다.", FOOT,
+    //  (#5999 · 운영 실측 2026-12-13) 노션 커넥터가 목록 도구 셋을 notion-list-pages { source } 하나로 합쳤다. 옛 커넥터가 남은 계정을 위해
+    //   옛 이름도 적어 둔다 — 풀 때는 둘 다 받는다(harvestListing).
+    //   source="favorites" 는 부르지 않는다 — 종전 셋(shared · private · recent)과 같은 범위를 지킨다.
+    "1. notion-list-pages 를 source=\"shared\", limit=200 으로 부르고, 결과에 다음 쪽 cursor 가 있으면 같은 source 에 그 cursor 를 더해 이어서 부른다(최대 10번).",
+    "2. source=\"private\" 로도 같은 방법으로 부른다.",
+    "3. source=\"recent\" 로도 같은 방법으로 부른다.",
+    "4. notion-list-pages 도구가 없으면 notion-list-shared-pages · notion-list-private-pages · notion-list-recent-pages 를 각각 limit=200 으로 같은 방법으로 부른다.",
+    "5. 다른 도구는 부르지 않는다.", FOOT,
   ].join("\n");
   if (app === "gmail") return [
     "목록 실행이다. 이 사람의 지메일 메일함을 확인한다.",
@@ -990,6 +994,12 @@ export function readNoteOf(u: Pick<PlannedUnit, "app">, h: Pick<UnitHarvest, "re
   return { outcome: "incomplete", shrunk: h.nextCursor != null, stuck: h.stuck };
 }
 
+/**
+ * 노션 목록 실행이 부르는 도구 — 지금 커넥터의 `notion-list-pages`(source 로 가름) · 옛 커넥터의 셋 · 검색.
+ *  ⚠ 여기 없는 이름은 «목록 도구를 부르지 않았다» 로 세어져 목록 실행이 통째로 실패한다(2026-12-13 실측 — 커넥터가 이름을 바꿨다).
+ */
+export const NOTION_LIST_TOOL = /^notion-(list-pages|list-(shared|private|recent)-pages|search)$/;
+
 /** 목록 실행의 원문 → 단위 목록 · 전부인가. «전부» 는 그 사람의 via-listing 자리를 정리하는 판정이라 증거가 다 있을 때만. */
 export function harvestListing(caps: readonly Capture[], app: string): { units: ListedUnit[]; complete: boolean; calls: number; unparsed: number } {
   const units = new Map<string, ListedUnit>();
@@ -1005,7 +1015,7 @@ export function harvestListing(caps: readonly Capture[], app: string): { units: 
       for (const u of r.units) if (!archived.has(u.ref) && !units.has(u.ref)) units.set(u.ref, u);
       const types = String(c.input.types ?? "").split(",").map((t) => t.trim());
       pages.push({ inCursor: str(c.input.cursor), outCursor: r.cursor, end: !r.cursor, allTypes: SLACK_LIST_TYPES.every((t) => types.includes(t)) });
-    } else if (app === "notion" && /^notion-(list-(shared|private|recent)-pages|search)$/.test(c.tool)) {
+    } else if (app === "notion" && NOTION_LIST_TOOL.test(c.tool)) {
       calls++;
       const r = parseNotionList(c);
       if (!isRec(c.json) || !Array.isArray(c.json.results)) unparsed++;
