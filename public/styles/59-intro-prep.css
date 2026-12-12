@@ -2,15 +2,30 @@
    카드 그림(58-intro-tour.css)은 시안에서 뽑은 생성물이라, 시안에 없는 이 부품은 따로 둔다. */
 .it-prep, .it-chip { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .it-prep[hidden], .it-chip[hidden], .it-fnote[hidden] { display: none; }
-.it-prep { justify-content: center; margin-top: 10px; padding: 7px 12px; border-radius: 10px; background: var(--surface-2, #F6F8FD); align-self: stretch; }
+.it-prep, .it-chip { text-align: left; }
+/* 카드 맨 아래 띠 — 소개 글 · 단추와 떨어진 자리(2026-12-12 원준 «중간에 끼어든 느낌»). 위에 가는 선, 왼쪽에 표시, 오른쪽에 걸음 막대 */
+.it-tour .sg-card > .it-prep { margin: 0; padding: 14px 34px 16px; gap: 12px; border-top: 1px solid var(--line, #E5E7EC); background: var(--surface-2, #F6F8FD); border-radius: 0 0 26px 26px; }
+.it-prep-b { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.it-prep-t { color: var(--ink, #1B2232); font-weight: 600; }
+.it-prep[data-kind="done"] .it-prep-t { color: inherit; }
+.it-prep-s { font-size: 12.5px; color: var(--muted); }
+.it-prep-s[hidden], .it-prep-bar[hidden] { display: none; }
+.it-prep-bar { display: flex; gap: 4px; flex: none; }
+.it-prep-bar i { width: 18px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--muted, #8A93A6) 25%, transparent); }
+.it-prep-bar i[data-s="done"] { background: var(--team, #10A37F); }
+.it-prep-bar i[data-s="now"] { background: linear-gradient(90deg, var(--team, #10A37F) 0 50%, color-mix(in srgb, var(--team, #10A37F) 25%, transparent) 50% 100%); background-size: 200% 100%; animation: it-bar 1.4s ease-in-out infinite alternate; }
+@keyframes it-bar { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (max-width: 560px) { .it-tour .sg-card > .it-prep { padding: 12px 18px 14px; border-radius: 0 0 20px 20px; } .it-prep-bar { display: none; } }
 .it-prep-i { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--team, #10A37F) 30%, transparent); border-top-color: var(--team, #10A37F); animation: it-spin .9s linear infinite; }
 .it-prep[data-kind="done"] .it-prep-i, .it-chip[data-kind="done"] .it-prep-i { animation: none; border: 0; background: var(--team, #10A37F); display: grid; place-items: center; }
 .it-prep[data-kind="done"] .it-prep-i::after, .it-chip[data-kind="done"] .it-prep-i::after { content: "✓"; color: #fff; font-size: 10px; font-weight: 900; line-height: 1; }
+/* 받은 양을 모른다(웹의 앱 받기) — 끝을 모르는 채 돌지 않는다. 표시 없이 글만 */
+.it-prep[data-kind="info"] .it-prep-i { display: none; }
 .it-prep[data-kind="fail"] .it-prep-i, .it-chip[data-kind="fail"] .it-prep-i { animation: none; border: 0; background: var(--bad, #E0517A); width: 8px; height: 8px; margin: 3px; }
 .it-prep[data-kind="done"], .it-chip[data-kind="done"] { color: var(--team-ink, #0B7F63); }
 .it-fnote { margin: 8px 0 0; align-self: flex-end; font-size: 12.5px; color: var(--muted); text-align: right; }
 @keyframes it-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .it-prep-i { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) { .it-prep-i { animation-duration: 2.4s; } .it-prep-bar i[data-s="now"] { animation: none; } }
 
 /* 카드를 다 넘겼는데 아직 준비 중 — 오른쪽 아래에 같은 줄이 남는다 */
 .it-chip { position: fixed; right: 20px; bottom: 20px; z-index: 1400; max-width: min(420px, calc(100vw - 40px)); padding: 10px 12px 10px 14px; border-radius: 14px;

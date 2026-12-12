@@ -135,7 +135,9 @@ export const livCapabilities: Capability[] = [
       const welcomeFilmDue = input.welcome_film_due === true;    // #5598 — 처음 설정의 안내 카드를 넘겼다 → 셸에서 온보딩 영상을 띄울 차례
       const welcomeFilmSeen = input.welcome_film_seen === true;  // #5598 — 그 영상 창을 띄웠다
       const introSeen = input.intro_seen === true;                // #6066 — 처음 설정의 소개 카드를 끝까지 넘겼다
-      if (!workIn && !decIn && !dclIn && !onboarded && !welcomeSeen && welcomeDeferred === undefined && !collectDone && !uploadDone && !desktopSeen && !shareGuideSeen && !welcomeFilmDue && !welcomeFilmSeen && !introSeen) throw new HttpError(400, "work · decision · declined · onboarded · welcome_seen · welcome_deferred · collect_done · upload_done · desktop_seen · share_guide_seen · welcome_film_due · welcome_film_seen · intro_seen 중 하나는 있어야 합니다");
+      //  #6152 — 소개 카드를 어디까지 봤나(0부터의 장 번호). 웹의 앱 받기에서 보다가 앱이 열리면 앱이 그 장부터 잇는다. 정수 0~50 만.
+      const introStep = typeof input.intro_step === "number" && Number.isInteger(input.intro_step) && input.intro_step >= 0 && input.intro_step <= 50 ? input.intro_step : undefined;
+      if (!workIn && !decIn && !dclIn && !onboarded && !welcomeSeen && welcomeDeferred === undefined && !collectDone && !uploadDone && !desktopSeen && !shareGuideSeen && !welcomeFilmDue && !welcomeFilmSeen && !introSeen && introStep === undefined) throw new HttpError(400, "work · decision · declined · onboarded · welcome_seen · welcome_deferred · collect_done · upload_done · desktop_seen · share_guide_seen · welcome_film_due · welcome_film_seen · intro_seen · intro_step 중 하나는 있어야 합니다");
       const declinedKey = dclIn ? str(dclIn.key, 80) : undefined;
       if (dclIn && !declinedKey) throw new HttpError(400, "declined 에는 key 가 필요합니다");
       const decWhat = decIn ? str(decIn.what, 500) : undefined;
@@ -154,6 +156,7 @@ export const livCapabilities: Capability[] = [
         welcomeFilmDue,
         welcomeFilmSeen,
         introSeen,
+        introStep,
       });
       //  (#5167) «다 올렸다» 를 받았다 — 파일 갈래면 리브를 정비 주기까지 기다리게 하지 않고 지금 연다(kickLivSecondTurn 머리말).
       if (uploadDone && profile.welcome?.flow === "files") {
@@ -196,6 +199,9 @@ export const livCapabilities: Capability[] = [
       intro_seen: z.boolean().optional()
         .describe("(화면) 처음 설정의 소개 카드(#6066 — 라이블리가 무엇이고 왜 연결하나)를 끝까지 넘겼다는 표식. 리브(AI)가 찍는 값이 아니다. " +
           "찍히면 어느 브라우저 · 앱에서도 그 카드가 다시 자동으로 뜨지 않는다. 처음 찍힌 시각을 지킨다."),
+      intro_step: z.number().int().min(0).max(50).optional()
+        .describe("(화면) 소개 카드를 지금 몇 번째 장(0부터)까지 봤나(#6152). 리브(AI)가 찍는 값이 아니다 — 웹의 앱 받기에서 카드를 넘기는 동안 " +
+          "화면이 찍고, 앱이 열리면 앱이 그 장부터 잇는다. 마지막 값으로 덮는다."),
       desktop_seen: z.boolean().optional()
         .describe("(화면) 처음 설정을 데스크톱 앱 안에서 열었다는 표식(#5060). 리브(AI)가 찍는 값이 아니다. 마지막 시각을 남기고, " +
           "브라우저에서 [앱 받기]를 누른 사람의 탭이 그 값을 보고 «앱에서 이어 하고 있어요» 로 접힌다."),
@@ -220,7 +226,7 @@ export const livCapabilities: Capability[] = [
       const { getLivProfile } = await import("../../org/store.js");
       // fail-open — 리브를 한 번도 안 쓴 사람(행 없음)은 빈 프로필이 정답이다. 창이 안 열리면 안 된다.
       const p: LivProfile = await getLivProfile(userId).catch(() => ({}));
-      return { work: p.work ?? null, answers: p.answers ?? [], decisions: p.decisions ?? [], share_guide_seen_at: p.share_guide_seen_at ?? null, welcome_film_due_at: p.welcome_film_due_at ?? null, welcome_film_seen_at: p.welcome_film_seen_at ?? null, intro_seen_at: p.intro_seen_at ?? null };
+      return { work: p.work ?? null, answers: p.answers ?? [], decisions: p.decisions ?? [], share_guide_seen_at: p.share_guide_seen_at ?? null, welcome_film_due_at: p.welcome_film_due_at ?? null, welcome_film_seen_at: p.welcome_film_seen_at ?? null, intro_seen_at: p.intro_seen_at ?? null, intro_step: typeof p.intro_step === "number" ? p.intro_step : null };
     }),
 
   //  자격 입력칸 · 객관식 · 파일 올리기(옛 me_liv_ask_secret · me_liv_ask_choice · me_liv_ask_upload · 화면 전용 me_liv_put_secret · me_liv_answer)는
