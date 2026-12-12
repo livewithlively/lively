@@ -164,10 +164,11 @@ export function publicTrial(r: TrialRow, nowMs = Date.now()): Record<string, unk
 
 /** 시험을 접수한다 — 대상 · 자격을 확인해 행을 만들고 곧바로 돌려준다. 실행은 뒤에서 돈다. */
 export async function startTrial(input: TrialStartInput, requester: string, viewer: Viewer | undefined): Promise<Record<string, unknown>> {
-  const plan = await planOf(input, viewer);
+  //  자격부터 본다 — 키가 없으면 무엇을 넣어도 못 돌린다(대상 확인보다 먼저 알려 준다).
   const { workspaceApiKey, workspaceAnthropicWorkspaceId } = await import("../../../ai-runs/live.js");
   const apiKey = await workspaceApiKey();
-  if (!apiKey) throw new HttpError(409, "가벼운 증류 시험은 워크스페이스 API 키로 모델을 부릅니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)");
+  if (!apiKey) throw new HttpError(409, "가벼운 증류 시험은 워크스페이스 API 키로 모델을 부릅니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { body: { code: "account_unavailable" } });
+  const plan = await planOf(input, viewer);
   const workspaceId = await workspaceAnthropicWorkspaceId();
   const row = await createTrial(requester, {
     key: plan.distiller.key || null, from: plan.from, source_ids: plan.rows.map((r) => Number(r.id)),

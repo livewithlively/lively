@@ -7,7 +7,7 @@
 //   모델은 가짜 서버(LIVELY_ANTHROPIC_BASE_URL)가 답한다 — 실제 Anthropic 을 부르지 않는다.
 //
 //  사양 엣지 표(행마다 단언):
-//   T1 워크스페이스 API 키 없음 → 409 + 등록 안내 · 실행 행이 안 생김 · 모델을 안 부름
+//   T1 워크스페이스 API 키 없음 → 409 + 등록 안내(입력이 비어도 키 안내가 먼저) · 실행 행이 안 생김 · 모델을 안 부름
 //   T2 key 도 source_ids 도 없음 → 400
 //   T3 없는 자료 id → 404(어느 id 인지 말한다) · 없는 증류기 key → 404 · 없는 모델 꼴 → 400 · 41건 → 400
 //   T4 source_ids 실행: 접수 응답은 queued + id → 뒤에서 돌아 done · 단위별 판정 · 초안 · 호출 기록 · saved 0
@@ -131,6 +131,8 @@ try {
   const t1 = await start({ source_ids: [S1] });
   chk("T1 키 없음 → 409", !t1.ok && t1.status === 409, () => JSON.stringify(t1));
   chk("T1 안내가 등록 방법을 말한다", /org_credential_set kind=anthropic_api_key/.test(t1.msg ?? ""), t1.msg);
+  const t1b = await start({});
+  chk("T1 키가 없으면 입력이 비어도 키 안내가 먼저다(대상 확인보다 앞)", !t1b.ok && t1b.status === 409 && /anthropic_api_key/.test(t1b.msg ?? ""), () => JSON.stringify(t1b));
   chk("T1 실행 행이 안 생긴다 · 모델을 안 부른다", await n(`SELECT count(*)::int n FROM org_distill_trial`) === 0 && seen.length === 0, `rows · calls ${seen.length}`);
 
   await setMemberSecret(GATEWAY_OWNER, "anthropic_api_key", "", { secret: "sk-ant-pgt-not-real" }, "pgt");
