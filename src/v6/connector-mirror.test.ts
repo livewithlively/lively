@@ -42,7 +42,10 @@
 // [unechoDescription]
 // C27 | theirs === base.description_echo         | base.description(우리 값 — 저쪽 방언은 편집 아님)
 // C28 | theirs ≠ echo(저쪽 사람 편집)            | theirs
-// C29 | echo 없음(구 base·null base) · 비문자열   | theirs(종전 동작)
+// C29 | echo 없음 + 내용이 다름 · null base · 비문자열 | theirs
+// C30 | echo 없음 + theirs 가 우리 본문의 방언뿐     | base.description(메아리로 본다)
+// C31 | echo 있음 + theirs 가 방언뿐이지만 echo 와 다름 | theirs(echo 가 있으면 대체 판정을 안 쓴다)
+// C32 | echo 없음 + 방언이 아닌 저쪽 편집(체크·링크·단어·행·중첩·펜스 안 들여쓰기) | theirs
 import assert from "node:assert/strict";
 import {
   nativeStatusOf, merge3, mergeSet, msToKstDate,
@@ -217,10 +220,42 @@ t("C27 theirs 가 푸시 메아리와 같다 → base.description(우리 값)", 
 t("C28 theirs 가 메아리와 다르다(저쪽 편집) → theirs 그대로", () => {
   assert.deepEqual(unechoDescription({ description: OURS, description_echo: ECHO }, "고친 본문"), { description: "고친 본문", isPushEcho: false });
 });
-t("C29 메아리 없음·base null·비문자열 메아리 → theirs(종전 동작)", () => {
-  assert.deepEqual(unechoDescription({ description: OURS }, ECHO), { description: ECHO, isPushEcho: false });
+t("C29 메아리 없음 + 내용이 다름 · base null · 비문자열 메아리 → theirs", () => {
+  assert.deepEqual(unechoDescription({ description: OURS }, `${ECHO}\n\n추가한 줄`), { description: `${ECHO}\n\n추가한 줄`, isPushEcho: false });
   assert.deepEqual(unechoDescription(null, ECHO), { description: ECHO, isPushEcho: false });
   assert.deepEqual(unechoDescription({ description: OURS, description_echo: null }, null), { description: null, isPushEcho: false });
+});
+
+t("C30 메아리 없음 + theirs 가 우리 본문의 ClickUp 방언뿐 → base.description(메아리)", () => {
+  const ours = "## 첫 지시\n\n- 영업일 테이블 있어?\n- snake_case [x]\n\nhttps://a.io/p\n\n| a | b |\n| --- | --- |\n~취소~\n<!-- lively:auto-created-from-first-prompt -->";
+  const theirs = "## 첫 지시\n\n*   영업일 테이블 있어?  \n*   snake\\_case \\[x\\]\n\n[https://a.io/p](https://a.io/p)\n\n| a | b |\n|---|---|\n~~취소~~\n\n\\<!-- lively:auto-created-from-first-prompt -->";
+  assert.deepEqual(unechoDescription({ description: ours }, theirs), { description: ours, isPushEcho: true });
+  assert.deepEqual(unechoDescription({ description: OURS, description_echo: null }, ECHO), { description: OURS, isPushEcho: true });
+  assert.deepEqual(unechoDescription({ description: "- a\n이어지는 줄" }, "*   a\n    이어지는 줄"), { description: "- a\n이어지는 줄", isPushEcho: true });
+  const long = "a".repeat(50_001);
+  assert.deepEqual(unechoDescription({ description: long }, `${long}\n`), { description: `${long}\n`, isPushEcho: false });
+});
+t("C31 메아리가 있는데 theirs 가 그와 다르면 방언뿐이어도 theirs", () => {
+  assert.deepEqual(unechoDescription({ description: OURS, description_echo: "예전 메아리" }, ECHO), { description: ECHO, isPushEcho: false });
+});
+
+t("C32 메아리 없음 + 방언이 아닌 저쪽 편집은 theirs", () => {
+  const cases: [string, string][] = [
+    ["- [ ] 할 일", "*   \\[x\\] 할 일"],
+    ["[https://a.io](https://a.io)", "[https://a.io](https://b.io)"],
+    ["- 영업일 확인", "*   영업일 재확인"],
+    ["| a |\n|---|\n| 1 |\n| 2 |", "| a |\n|---|\n| 1 |"],
+    ["- a\n- b", "- a\n    - b"],
+    ["- 5% 인하", "+ 5% 인하"],
+    ["```\nif a:\n    b()\n```", "```\nif a:\nb()\n```"],
+    ["앞\n\n---\n\n뒤", "앞\n\n뒤"],
+    ["1. a\n1. b", "1. a\n    1. b"],
+    ["+ a\n+ b", "+ a\n    + b"],
+    ["~~~\nif a:\n    b()\n~~~", "~~~\nif a:\nb()\n~~~"],
+  ];
+  for (const [ours, theirs] of cases) {
+    assert.deepEqual(unechoDescription({ description: ours }, theirs), { description: theirs, isPushEcho: false }, theirs);
+  }
 });
 
 console.log(`\n${pass} passed`);

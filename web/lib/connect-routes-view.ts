@@ -181,6 +181,24 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
 }
 
 /**
+ * (#5999 · 2026-12-12 상민 «유저가 로그인해야 하면 해야 하는 앱을 프론트에 보여주고 로그인받고») AI 없이 허용 화면을 바로 열 수 있는 앱.
+ *  서버가 허용 화면 주소를 주는 문이 있고(connect-hub-view DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
+ *  (src/capabilities/connect-autostart.ts) — 사람은 로그인하고 [허용]만 누르면 끝난다. 깃허브는 가져오기 화면에서 «코드 저장소» 줄이라 여기 없다.
+ */
+export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'outlook']);
+
+/**
+ * 이 앱을 **지금** AI 없이 바로 연결할 수 있나 — 권하는 길이 라이블리 앱 길이고 그 길이 지금 시작할 수 있을 때(연결 전 · 다시 로그인).
+ *  앱 등록이 먼저거나(register) · 준비 중이거나(preparing) · 관리자 몫이거나(ask_admin) · 권하는 길이 토큰 · Claude 커넥터면 아니다 —
+ *  그때는 종전처럼 연결 AI 가 맡는다(막힌 까닭을 읽고 다른 길을 찾는 일이 있다).
+ */
+export function directConnect(a: Pick<ConnectAppIn, 'app' | 'routes' | 'recommended'> & Partial<Pick<ConnectAppIn, 'error'>> | null | undefined): boolean {
+  if (!a || a.error || !DIRECT_APPS.has(a.app)) return false;
+  const { first } = routeOrder(a);
+  return !!first && first.kind === 'app' && (first.state === 'connect' || first.state === 'reconnect');
+}
+
+/**
  * (#5999 결정 6) 관리자의 «연결 방식» 칸 — 고를 수 있는 값과 지금 값. 구성원 토큰 길이 하나뿐이거나 바꿀 수 없는 사람이면 null(칸을 그리지 않는다).
  *  auto = 정하지 않음(사람마다 지금 쓸 수 있는 길 중 앞선 것).
  */

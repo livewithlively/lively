@@ -3,6 +3,9 @@
 // ── 무엇을 하나 ───────────────────────────────────────────────────────────────────────────────────
 //  매니지드 세션의 하네스를 **사람이 안 보는 채로** 아래 시간이 지나면 끈다(tmux kill-session — 장부 행은 남아 «복원 가능»).
 //   · 작업 중 · 백그라운드 작업 · 예약 깨움(ScheduleWakeup·반복 예약) 대기 → **끄지 않는다(상한 없음)**
+//     단 «백그라운드» 는 마지막 턴 끝 보고의 수라 작업이 끝난 뒤에도 옛 값으로 굳는다 — 아무도 안 본 지 stop_stale_minutes(기본 24시간)가
+//     지나면 다시 본다(#6174 · 상민님 2026-12-13 «매니지드에도 24시간 확인 규칙을 확인 글 보내기까지 포함해 적용»): 그 컨테이너에 실제로
+//     도는 작업이 없으면 끄고, 있으면 그 세션에 확인 글을 보낸다(StaleWhy 머리말 — 원격 PC 의 #5623 과 같은 규칙의 «백그라운드» 갈래).
 //   · claude 가 한도 자동 이어감을 걸어 두고 기다리는 중(«Usage limit reached · continuing automatically at …») · 막 풀려 이어 가는 중
 //     → 끄지 않는다(#4810 — 끄면 그 대기가 사라져 일이 스스로 이어지지 않는다. 걸린 줄에서 24시간 30분까지 — harness-io/quota-wait.ts)
 //   · 완료(턴 끝 ∧ 질의 아님 ∧ 기다리는 일 없음) → N분 뒤(기본 3)
@@ -41,7 +44,7 @@ import {
   type ScreenCapture,
 } from "../terminal/harness-io/stop-capture.js";
 import type { ReportedState } from "../terminal/phase.js";
-import { listAllSessionStates, setSessionStopNote, markSessionLastRunState, type SessionState, type SessionStopNote, type StopQuestion, type SessionLastRunState } from "./session-state.js";
+import { listAllSessionStates, getSessionState, setSessionStopNote, markSessionLastRunState, type SessionState, type SessionStopNote, type StopQuestion, type SessionLastRunState } from "./session-state.js";
 import { listManagedSessions } from "./managed-sessions.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "./session-reclaim-policy.js";
@@ -103,7 +106,7 @@ export type StopVerdict =
   | { act: "keep"; why: KeepWhy; state?: StopState; dueAt?: number }
   | { act: "stop"; state: StopState; since: number; dueAt: number; net?: true; stale?: StaleWhy };
 /**
- * #5623 — 오래 남은 세션(staleMin · 원격 PC 전용)의 두 갈래. 종전엔 둘 다 시간 제한 없이 남았다(2026-11-19 맥미니 실측: 23일 · 14일째).
+ * #5623 — 오래 남은 세션(staleMin)의 두 갈래. 원격 PC 는 둘 다, 매니지드는 background 갈래만 건다(#6174 — StopMinutes.staleBgOnly). 종전엔 둘 다 시간 제한 없이 남았다(2026-11-19 맥미니 실측: 23일 · 14일째).
  *  · background — 마지막 턴 끝 보고가 «백그라운드 작업 N개» 였다. 그 수는 턴이 끝날 때만 보고되어, 작업이 끝난 뒤에도 옛 값으로 굳는다.
  *  · no-conv    — 장부에 하네스 대화 id 가 없다(복제만 하고 말을 걸지 않은 세션 등). 끄면 그 대화로 다시 열 수 없다.
  *  집행(sweepSessionStopRule): background 는 그 컴퓨터에 실제로 도는 작업이 없으면 끄고, 있으면 그 세션에 확인 글을 보낸다.
@@ -118,9 +121,11 @@ export type StaleWhy = "background" | "no-conv";
  *   그 시계가 없어(session-reaper.ts «범위 = 중앙 세션만») 영영 안 꺼진다. 이 값을 주면 마지막 활동·안 보기 시작 뒤 이만큼 지난 그 세션을
  *   «완료» 로 보고 끈다 — 집행 직전 화면 재확인(도는 턴 · 질문)과 작업 판정(살아 있는 셸 작업)은 그대로 지킨다.
  *   없거나 0 이면 종전과 같다(매니지드는 주지 않는다 — 무회귀).
- *  staleMin(#5623 · 원격 PC 전용) — StaleWhy 머리말. 없거나 0 이면 종전과 같다(그 세션은 남는다 · 매니지드는 주지 않는다 — 무회귀).
+ *  staleMin(#5623) — StaleWhy 머리말. 없거나 0 이면 그 세션은 시간 제한 없이 남는다.
+ *  staleBgOnly(#6174 · 매니지드) — staleMin 을 «백그라운드» 갈래에만 건다. 대화 id 없는 세션은 종전대로 `no-conv` 로 남겨 옛 회수 시계가 맡는다
+ *   (매니지드엔 그 시계가 있다 — 유휴 120분. 그 세션을 이 규칙이 «맡는다» 고 답하면 옛 시계가 손을 떼어 오히려 오래 남는다).
  */
-export interface StopMinutes { doneMin: number; askingMin: number; unknownMin?: number; staleMin?: number }
+export interface StopMinutes { doneMin: number; askingMin: number; unknownMin?: number; staleMin?: number; staleBgOnly?: boolean }
 
 /**
  * (순수) 이 세션을 지금 끄나 — 사양 엣지 표 V1~V27(session-stop-rule.test.ts). 위에서부터 먼저 걸리는 것이 답이다.
@@ -135,7 +140,7 @@ export function stopVerdict(f: StopFacts, view: Pick<ViewState, "viewing" | "unk
   if (!STOP_RULE_HARNESSES.has(f.harness)) return { act: "keep", why: "harness" };
   if (f.runtime !== "tui") return { act: "keep", why: "runtime" };
   const stale = p.staleMin ?? 0;
-  if (!f.convMapped && !(stale > 0)) return { act: "keep", why: "no-conv" };
+  if (!f.convMapped && (!(stale > 0) || p.staleBgOnly)) return { act: "keep", why: "no-conv" };
   // ② 보는 중이면 어느 상태든 유지. 모르면(게이트웨이가 막 떴다) 보는 중으로 본다.
   if (view.viewing) return { act: "keep", why: "viewing" };
   if (view.unknown) return { act: "keep", why: "view-unknown" };
@@ -207,7 +212,9 @@ function staleClock(f: StopFacts, view: Pick<ViewState, "endedAtMs">, min: numbe
 //  ⚠ 둘이 한 세션을 함께 보면 옛 시계가 이 규칙이 지키는 세션(보는 중 · 예약 깨움 대기 — 상한 없음)을 240·120분에 죽인다. 반대로 이 규칙이
 //   판정하지 않는 세션에서까지 옛 시계를 빼면 그 세션은 아무도 끄지 않는다(실측 2026-10-16: 옛 훅으로 뜬 claude 세션 둘이 39시간째 «예약 모름» 으로 남았다).
 //  ⚠ 두 분(N·M)을 모두 0 으로 두면 이 규칙이 아무것도 판정하지 않으니 옛 시계가 모든 세션을 다시 맡는다 — 관리자가 쥔 되돌리기 손잡이다.
-const RULE_DECIDES: ReadonlySet<KeepWhy> = new Set<KeepWhy>(["viewing", "view-unknown", "working", "background", "scheduled", "clock"]);
+//  #6174 — «stale-clock» 도 이 규칙이 맡는다: 매니지드에서 그 이유는 «백그라운드» 세션의 24시간 시계가 가는 중이라는 뜻이다(staleBgOnly).
+//   빼면 그 세션이 옛 시계로 넘어가, 백그라운드 작업이 도는 세션을 붙음 240분 · 작업 480분 시계가 끈다(종전엔 «background» 로 지켜지던 세션이다).
+const RULE_DECIDES: ReadonlySet<KeepWhy> = new Set<KeepWhy>(["viewing", "view-unknown", "working", "background", "scheduled", "clock", "stale-clock"]);
 
 /** (순수) 이 판정이 «이 규칙이 그 세션을 맡는다» 는 뜻인가 — 옛 회수 시계가 손을 떼는 조건(위 머리말). */
 export function stopRuleDecides(v: StopVerdict): boolean {
@@ -287,10 +294,21 @@ export function runStateFromFacts(f: StopFacts, nowSec: number): SessionLastRunS
   return "done";
 }
 
-/** 끄는 시각(분)을 정책에서 읽는다 — 정책이 모르는 칸이면 기본값. */
+/** 매니지드의 «오래 남은 백그라운드 세션» 을 다시 보는 간격(분)의 기본값 — 원격 PC(node_stop_stale_minutes)와 같은 24시간. */
+export const STOP_STALE_MIN_DEFAULT = 1440;
+
+/**
+ * 끄는 시각(분)을 정책에서 읽는다 — 정책이 모르는 칸이면 기본값.
+ *  #6174 — stop_stale_minutes 가 0 보다 크면 staleMin 을 «백그라운드» 갈래에만 싣는다(staleBgOnly). 0 이면 두 칸을 아예 싣지 않는다
+ *   (종전 모양 그대로 — 백그라운드 세션은 시간 제한 없이 남는다).
+ */
 export function stopMinutesOf(p: Partial<SessionReclaimPolicy>): StopMinutes {
-  const n = Number(p.stop_done_minutes), m = Number(p.stop_asking_minutes);
-  return { doneMin: Number.isFinite(n) && n >= 0 ? n : 3, askingMin: Number.isFinite(m) && m >= 0 ? m : 60 };
+  const n = Number(p.stop_done_minutes), m = Number(p.stop_asking_minutes), st = Number(p.stop_stale_minutes);
+  const stale = Number.isFinite(st) && st >= 0 ? st : STOP_STALE_MIN_DEFAULT;
+  return {
+    doneMin: Number.isFinite(n) && n >= 0 ? n : 3, askingMin: Number.isFinite(m) && m >= 0 ? m : 60,
+    ...(stale > 0 ? { staleMin: stale, staleBgOnly: true } : {}),
+  };
 }
 
 // ── 집행 ─────────────────────────────────────────────────────────────────────────────────────────
@@ -424,6 +442,32 @@ export function defaultQuotaWait(read: typeof readQuotaWait = readQuotaWait): St
   return (s, nowMs) => read(s.id, { launchedAtMs: launchedAtMsOf(s), nowMs });
 }
 
+/**
+ * #6174 — 중앙(매니지드) 세션에 확인 글을 보낸다. 사람이 대화창에서 보낸 글과 같은 통로(deliverPrompt → 아웃박스)로 넣는다 — 배달자가 입력창을
+ *  확인하고 넣는다. ⚠ 그 통로에는 작성자 칸이 없다: 글은 대화에 사람의 말과 같은 모양으로 남고, 구분은 본문 머리말 «[라이블리 자동 확인]» 뿐이다.
+ *  · 장부에 주인이 없는 세션엔 보내지 않는다(던진다 — 부르는 쪽이 «remind-failed» 로 세고 대기 뒤 다시 본다). 주인은 «장부 행이 있는 세션» 의 가드다.
+ *  · 같은 글이 그 세션의 큐에 **아직 남아 있으면**(넣지 못한 채 대기 · 실패) 새로 넣지 않는다. 재전송을 막는 기억(remindHold)은 프로세스 메모리라
+ *    게이트웨이를 다시 띄우거나 두 프로세스가 함께 돌면 지워진다 — 로그인 화면에 멈춘 세션에 같은 글이 판마다 쌓이지 않게 큐를 본다.
+ */
+export async function remindCentralSession(
+  id: string, text: string,
+  io: {
+    owner?: (id: string) => Promise<string | null | undefined>;
+    pending?: (id: string, text: string) => Promise<boolean>;
+    deliver?: (id: string, text: string, opts: { owner: string }) => Promise<unknown>;
+  } = {},
+): Promise<void> {
+  const owner = await (io.owner ?? (async (sid: string) => (await getSessionState(sid))?.owner))(id);
+  if (!owner) throw new Error("세션 주인을 모른다 — 확인 글을 보낼 수 없다");
+  const pending = io.pending ?? (async (sid: string, t: string) => (await import("./session-outbox.js").then((m) => m.listOutbox(sid))).some((r) => r.text === t));
+  if (await pending(id, text)) {
+    logger.info({ id }, "하네스 종료 규칙: 같은 확인 글이 이미 큐에 있다 — 새로 넣지 않는다(#6174)");
+    return;
+  }
+  const deliver = io.deliver ?? (async (sid: string, t: string, opts: { owner: string }) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t, opts));
+  await deliver(id, text, { owner });
+}
+
 function defaultDeps(): StopRuleDeps {
   return {
     enabled: () => tmuxInSessionContainer(tenantSlug()),
@@ -439,6 +483,8 @@ function defaultDeps(): StopRuleDeps {
     saveNote: (id, note) => setSessionStopNote(id, note),
     markLastRun: (id, s) => markSessionLastRunState(id, s),
     reap: (id) => reapCentralSession(id),
+    //  #6174 — 오래 남은 백그라운드 세션에 확인 글을 보낸다(remindCentralSession 머리말).
+    remind: (id, text) => remindCentralSession(id, text),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
     arm: (dueAtSec) => armStopTimer(dueAtSec),
