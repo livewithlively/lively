@@ -17,7 +17,7 @@ import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #59
 import { closeIntroTour, introDueNow, maybeOpenIntroTour, openIntroTour } from './intro-tour.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
-import { getTab, onTabEvent } from './browser-tabs.js';
+import { destroyTab, ensureTab, getTab, onTabEvent } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { startAutoFolders } from './auto-folders.js';
@@ -1427,6 +1427,19 @@ function hubDrive(): HubDrive | null {
     },
     //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).
     exists: (sid) => (data.loadedAt ? !!findSess(sid) : null),
+    //  (#5999) «바로 연결» 의 허용 화면 — 세션 없이 탭 하나(열쇠 = key). 열 때마다 새 탭으로 세운다(앞 앱의 화면이 남지 않게).
+    //   사람이 로그인하는 탭이다: 열쇠가 세션 id 가 아니라 AI 의 browser_* 툴은 이 탭을 찾지 못한다(로그인 저장 공간은 다른 탭과 같다).
+    page: (host, key, url, nav) => {
+      destroyTab(key, true);
+      ensureTab(key, url);
+      const ctx = { slot: 'web', slotKey: () => key, memKey: () => key, curSession: () => '', onSession: () => () => { /* 세션이 없는 자리 */ }, paneRoot: () => host } as unknown as PartCtx;
+      const part = makePart('web', ctx);
+      host.replaceChildren(part.root);
+      const where = (): void => { if (!nav) return; const t = getTab(key); nav(t ? String(t.url || '') : ''); };
+      const off = onTabEvent((ev) => { if (ev.type === 'tabs' || (ev.type === 'nav' && ev.key === key)) where(); });
+      where();
+      return { destroy: () => { off(); try { part.destroy?.(); } catch (_) { /* 비치명 */ } destroyTab(key, true); } };
+    },
   };
 }
 /** 목록에 세우는 세션인가 — 끝난 로그인 세션 · 수집 실행 · 앱빌더 시험 세션은 뺀다(loadData 의 그 자리 주석).

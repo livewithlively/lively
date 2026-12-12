@@ -110,6 +110,18 @@ async function PAGE_MAIN() {
       return J({ root: "personal", path: at, items: srv.fs[at] || [] });
     }
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
+    //  (#5999) 바로 연결 — 허용 화면 주소를 주는 문(앱마다). srv.authz[앱] = 답(없으면 그 앱의 주소) · srv.authzCalls = 부른 기록.
+    {
+      const AUTHZ = { "/api/ui/me/oauth/connect": "slack", "/api/ui/org/notion/collect/connect": "notion", "/api/ui/org/linear/collect/connect": "linear", "/api/ui/org/google/collect/connect": "google", "/api/ui/org/outlook/connect": "outlook" };
+      if (post && AUTHZ[p]) {
+        const app = AUTHZ[p];
+        (srv.authzCalls = srv.authzCalls || []).push({ app, body: (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })() });
+        const a = (srv.authz || {})[app];
+        if (srv.authzDelay) await sleep(srv.authzDelay);
+        if (a && a.status) return J({ error: a.error || "막혔어요" }, a.status);
+        return J(a || { ok: true, authorization_url: "https://" + app + ".example.invalid/authorize?state=x" });
+      }
+    }
     //  (#5999) 도우미의 말 — 대화 기록 문은 공통 대화 줄(ndjson)을 준다.
     if (/^\/api\/ui\/terminal\/sessions\/[^/]+\/transcript$/.test(p)) {
       srv.trReads = (srv.trReads || 0) + 1;
@@ -227,6 +239,15 @@ async function PAGE_MAIN() {
     await press(q(".cnh-w-btn"), 200);
     const m = modal(); const r = { kind: q(".cnh-w-btn").dataset.kind, modal: m ? m.title : null, posts: posts(W).length - n0 };
     if (m) document.querySelector(".cnh-m-cancel").click(); await sleep(60);
+    srv = base(); return r;
+  });
+  //  (격리 리뷰 2026-12-12) 승인 창의 [시작하기] 가 실제로 승인 칸을 차례에 올린다 — «승인만» 차례가 빈 차례가 되면 아무것도 시작하지 않는다.
+  await step("f2b", async () => {
+    const D = mkDrive(); srv = base(); srv.hl = { needed: true, harnesses: [] }; await mount("onboarding", { drive: D });
+    await press(q(".cnh-w-btn"), 200);
+    const m = modal(); const title = m ? m.title : null;
+    if (m) await press(m.go, 400);
+    const r = { title, start: D.start.map((x) => x.text), plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), sheet: vis(".cnh-sheet") };
     srv = base(); return r;
   });
   await step("f3", async () => {
@@ -362,6 +383,122 @@ async function PAGE_MAIN() {
     await sleep(200);
     const sent = { last: D.start.slice(-1)[0]?.text ?? null, sid: D.sids.slice(-1)[0] ?? null, cleared: q(".cnh-note-in").value === "" };
     srv = base(); return { shown, sent };
+  });
+  //  (#5999 · 2026-12-12 상민 «유저가 로그인해야 하면 해야 하는 앱을 프론트에 보여주고 로그인받고» · «병렬연결» 의 첫 걸음) 바로 연결 —
+  //   로그인형 앱은 AI 에 맡기지 않고 가져오기 창이 허용 화면을 바로 연다. 허용을 마치고 돌아오면 곧바로 상태를 읽고 다음 앱의 허용 화면으로 간다.
+  const mkDriveP = (mode) => {
+    const D = mkDrive(mode); D.page = []; D.pDestroy = 0; D.pnav = null;
+    D.api.page = (h, key, url, nav) => { D.page.push({ key, url }); D.pnav = nav; const n = document.createElement("div"); n.className = "stub-page"; n.dataset.url = url; h.replaceChildren(n); return { destroy() { D.pDestroy++; } }; };
+    return D;
+  };
+  const collecting = (app) => { srv.apps = srv.apps.map((a) => a.app === app ? { ...a, routes: [{ kind: "app", state: "collecting" }] } : a); };
+  const dface = () => ({ sheet: vis(".cnh-sheet"), who: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null, note: vis(".cnh-note"), help: vis(".cnh-help-foot"),
+    steps: qa(".cnh-step").map((x) => x.textContent + ":" + x.dataset.state), plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), page: q(".stub-page")?.dataset.url ?? null, term: !!q(".stub-term") });
+  await step("s11", async () => {
+    const D = mkDriveP(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:notion")); await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const a = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app + ":" + JSON.stringify(c.body)), pages: D.page.map((x) => x.key + "|" + x.url) };
+    //  사람이 허용을 마쳤다 — 중계가 돌려보낸 화면으로 탭이 바뀌고, 서버에서는 수집이 켜졌다.
+    collecting("notion"); D.pnav("https://lively.example.invalid/ui/?notion=ok#/connect/notion"); await sleep(500);
+    const b = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app), pages: D.page.map((x) => x.url), pDestroy: D.pDestroy, toast: toasts() };
+    collecting("slack"); D.pnav("https://lively.example.invalid/ui/?slack=ok#/connect/slack"); await sleep(500);
+    const c = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), end: vis(".cnh-plan-end"), start: D.start.length, session: D.session.length };
+    srv = base(); return { a, b, c };
+  });
+  await step("s12", async () => {
+    const D = mkDriveP(); srv = base(); srv.claude = false; srv.apps = [...srv.apps, APP("figma", "피그마", "connect")];
+    await mount("normal", { drive: D });
+    await press(tile("app:figma")); await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120);
+    if (modal()) await press(modal().go, 400); else await sleep(400);
+    const r = { ...dface(), start: D.start.length, calls: (srv.authzCalls || []).map((c) => c.app), toast: toasts(), figmaPicked: tile("app:figma")?.dataset.state ?? null };
+    srv = base(); return r;
+  });
+  await step("s13", async () => {
+    const D = mkDriveP(); srv = base(); srv.authz = { slack: { status: 409, error: "슬랙 앱이 아직 준비되지 않았어요" } };
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const a = { ...dface(), retry: vis(".cnh-now-retry"), sub: q(".cnh-now-s")?.textContent ?? null, pages: D.page.length };
+    srv.authz = {}; await press(q(".cnh-now-retry"), 400);
+    const b = { ...dface(), calls: (srv.authzCalls || []).map((c) => c.app), pages: D.page.map((x) => x.url) };
+    await press(q(".cnh-plan-skip"), 400);
+    const c = { ...dface(), calls: (srv.authzCalls || []).map((c2) => c2.app), pages: D.page.map((x) => x.url) };
+    srv = base(); return { a, b, c };
+  });
+  await step("s14", async () => {
+    const D = mkDriveP(); srv = base(); srv.apps = [...srv.apps, APP("figma", "피그마", "connect")];
+    await mount("normal", { drive: D });
+    await press(tile("app:figma")); await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const a = { ...dface(), start: D.start.length };
+    collecting("slack"); D.pnav("https://gw.example.invalid/oauth/callback?code=x&state=y"); await sleep(600);
+    const b = { ...dface(), start: D.start.map((x) => x.text), session: D.session.length, pDestroy: D.pDestroy };
+    srv = base(); return { a, b };
+  });
+  await step("s15", async () => {
+    const D = mkDriveP(); srv = base(); srv.authz = { slack: { authorized: true, message: "이미 연결되어 있습니다" } };
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120);
+    collecting("slack");
+    await press(modal().go, 600);
+    const r = { pages: D.page.length, start: D.start.length, plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), end: vis(".cnh-plan-end") };
+    srv = base(); return r;
+  });
+  await step("s16", async () => {
+    //  옛 셸(세션 없는 브라우저 칸을 못 준다) — 종전처럼 AI 가 맡는다.
+    const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const r = { start: D.start.length, calls: (srv.authzCalls || []).length, term: !!q(".stub-term") };
+    srv = base(); return r;
+  });
+  await step("s17", async () => {
+    //  바로 연결만 고른 차례 — 자료 정리 승인이 남아 있어도 승인 칸을 얹지 않고, 시작 전 창은 AI 얘기를 하지 않는다.
+    const D = mkDriveP(); srv = base(); srv.hl = { needed: true, harnesses: [] }; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120);
+    const pts = Array.from(document.querySelectorAll(".ov-back:not(.closing) .cnh-pt-t")).map((x) => x.textContent);
+    await press(modal().go, 400);
+    const r = { pts, plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), start: D.start.length };
+    srv = base(); return r;
+  });
+  await step("s18", async () => {
+    //  화면을 떠났다 돌아온다 — 허용 화면 탭은 떠날 때 닫히고, 돌아오면 세션 없는 차례도 접힌 띠로 선다 · 펴면 같은 허용 화면이 다시 선다.
+    const D = mkDriveP(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const a = { pages: D.page.length, pDestroy: D.pDestroy };
+    const D2 = mkDriveP(); await mount("normal", { drive: D2, keepRun: true });
+    const b = { leftDestroy: D.pDestroy, qbar: vis(".cnh-qbar"), sheet: vis(".cnh-sheet"), qtext: q(".cnh-qbar")?.textContent ?? null };
+    await press(q(".cnh-qbar"), 300);
+    const c = { sheet: vis(".cnh-sheet"), pages: D2.page.map((x) => x.url), calls: (srv.authzCalls || []).map((x) => x.app) };
+    srv = base(); return { a, b, c };
+  });
+  await step("s21", async () => {
+    //  주소 답을 기다리는 사이 화면을 떠났다 돌아온다 — 그 칸을 다시 시작한다(주소를 새로 받는다). 창은 접힌 채.
+    const D = mkDriveP(); srv = base(); srv.authzDelay = 400; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 80);
+    const D2 = mkDriveP(); srv.authzDelay = 0; await mount("normal", { drive: D2, keepRun: true });
+    await sleep(700);
+    const a = { calls: (srv.authzCalls || []).map((x) => x.app), qbar: vis(".cnh-qbar"), sheet: vis(".cnh-sheet") };
+    await press(q(".cnh-qbar"), 300);
+    const b = { sheet: vis(".cnh-sheet"), nowT: q(".cnh-now-t")?.textContent ?? null, pages: D2.page.map((x) => x.url) };
+    srv = base(); return { a, b };
+  });
+  await step("s19", async () => {
+    //  주소를 기다리는 사이 건너뛴다 — 답이 오면 곧바로 다음 앱을 시작한다(8초 틱을 기다리지 않는다).
+    const D = mkDriveP(); srv = base(); srv.authzDelay = 300; await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(tile("app:notion")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 120);
+    await press(q(".cnh-plan-skip"), 60);
+    srv.authzDelay = 0; await sleep(900);
+    const r = { plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state), calls: (srv.authzCalls || []).map((x) => x.app), pages: D.page.map((x) => x.url) };
+    srv = base(); return r;
+  });
+  await step("s20", async () => {
+    //  허용을 마치고 돌아왔는데 서버가 한참 «연결됨» 이라 하지 않는다 — «확인 중» 에 가두지 않고 까닭과 [다시 열기].
+    const D = mkDriveP(); srv = base(); await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    D.pnav("https://gw.example.invalid/oauth/callback?code=x&state=y"); await sleep(400);
+    const a = { nowT: q(".cnh-now-t")?.textContent ?? null, retry: vis(".cnh-now-retry") };
+    const realNow = Date.now; Date.now = () => realNow() + 61_000;
+    try { window.dispatchEvent(new Event("focus")); await sleep(500); } finally { Date.now = realNow; }
+    const b = { nowT: q(".cnh-now-t")?.textContent ?? null, sub: q(".cnh-now-s")?.textContent ?? null, retry: vis(".cnh-now-retry"), plan: qa(".cnh-plan-i").map((x) => x.dataset.key + ":" + x.dataset.state) };
+    srv = base(); return { a, b };
   });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -555,6 +692,14 @@ t("F1 ★ [나중에 할게요] → 가운데 확인 창([계속하기]면 그�
 t("F2 자료 정리 승인이 남았으면 [홈으로] 앞에 승인 창 — 끝내기 요청 0", () => {
   assert.deepEqual(got("f2"), { kind: "home", modal: "자료 정리 승인이 남았어요", posts: 0 });
 });
+t("F2b ★ 승인 창의 [시작하기] — 승인 칸이 차례에 오르고 AI 에 승인을 맡긴다(빈 차례가 아니다)", () => {
+  const r = got("f2b");
+  assert.equal(r.title, "자료 정리 승인이 남았어요");
+  assert.deepEqual(r.plan, ["seat:claude:doing"], "★ 승인 창에서 [시작하기] 를 눌렀는데 승인 칸이 차례에 없다(아무것도 시작하지 않고 승인 요구만 사라진다)");
+  assert.equal(r.start.length, 1, "★ 승인을 AI 에 맡기지 않았다");
+  assert.match(r.start[0], /자료 정리 승인/);
+  assert.equal(r.sheet, true);
+});
 t("F3 ★ AI 연결 후 [홈으로] → 축하 창 → [닫기] → 구 안내 없이 홈 · 온보딩 영상(기초)", () => {
   assert.deepEqual(got("f3"), { before: { celeb: ["환영해요! 준비를 모두 마쳤어요", "닫기"], posts: 0, film: false }, hash: '#/', done: 1, src: 'media/welcome-film.mp4', oldGuide: false, celebGone: true });
 });
@@ -620,6 +765,102 @@ t("S8 ★ 한 앱만 고르면 띠에 [직접 연결] — 누르면 고른 것�
   assert.deepEqual(r.opened, { way: "manual", hash: "#/connect/slack", sel: false, drawer: true, start: 0 }, "★ 직접 연결이 AI 에게 맡겼거나 상세를 안 열었다");
   assert.equal(r.viaHash.way, "ai", "대조가 무너졌다 — 앱 안에서 주소로 연 상세는 AI 길이어야 한다(표식이 길을 가르지 못한다)");
   assert.deepEqual(r.web, { manual: true, way: "manual" }, "웹에서 직접 연결이 없다");
+});
+t("S11 ★ 바로 연결 — AI 에 맡기지 않고 허용 화면을 바로 연다 · 사람 차례 · 돌아오면 곧바로 다음 앱 · 다 끝나면 끝 칸", () => {
+  const r = got("s11");
+  assert.equal(r.a.start, 0, "★ 로그인형 앱을 AI 에게 맡겼다");
+  assert.deepEqual(r.a.calls, ['notion:{}'], "★ 고른 순서의 첫 앱(노션)의 허용 화면 주소를 받지 않았다(한 번에 하나)");
+  assert.deepEqual(r.a.pages, ["connect-direct|https://notion.example.invalid/authorize?state=x"], "★ 허용 화면을 브라우저 칸에 열지 않았다");
+  assert.deepEqual([r.a.sheet, r.a.who, r.a.note, r.a.help, r.a.term], [true, "me", false, false, false], "★ 바로 연결 칸이 «내 차례» 가 아니거나 세션 칸(도우미의 말 · AI에게 물어보기 · 대화)이 보인다");
+  assert.match(r.a.nowT || "", /노션에 로그인하고 허용해 주세요/);
+  assert.deepEqual(r.a.steps, ["1로그인 · 허용:me", "2연결 확인:todo"]);
+  assert.deepEqual(r.a.plan, ["app:notion:turn", "app:slack:wait"]);
+  //  노션이 끝나면 8초 틱을 기다리지 않고 슬랙의 허용 화면으로
+  assert.deepEqual(r.b.calls, ["notion", "slack"], "★ 허용을 마치고 돌아왔는데 다음 앱으로 안 넘어갔다");
+  assert.deepEqual(r.b.pages, ["https://notion.example.invalid/authorize?state=x", "https://slack.example.invalid/authorize?state=x"]);
+  assert.equal(r.b.pDestroy, 1, "앞 앱의 허용 화면을 치우지 않았다");
+  assert.deepEqual(r.b.plan, ["app:notion:done", "app:slack:turn"]);
+  assert.match(r.b.toast, /노션/);
+  assert.equal(r.b.start, 0);
+  assert.deepEqual(r.c, { plan: ["app:notion:done", "app:slack:done"], end: true, start: 0, session: 0 }, "★ 다 끝났는데 끝 칸이 아니거나 AI 세션을 열었다");
+});
+t("S12 ★ 바로 연결 — AI 계정이 없어도 로그인형 앱은 간다 · AI 가 맡을 앱은 골라 둔 채 남긴다", () => {
+  const r = got("s12");
+  assert.equal(r.start, 0);
+  assert.deepEqual(r.calls, ["slack"], "★ AI 계정이 없다고 로그인형 앱까지 막았다");
+  assert.equal(r.sheet, true);
+  assert.deepEqual(r.plan, ["app:slack:turn"], "★ AI 가 맡을 앱(피그마)을 AI 없이 차례에 올렸다");
+  assert.match(r.toast, /AI 없이 되는 앱부터/);
+  assert.equal(r.figmaPicked, "sel", "AI 가 맡을 앱의 고름이 풀렸다(AI 계정을 연결해도 이어지지 않는다)");
+});
+t("S13 ★ 바로 연결 — 허용 화면 주소를 못 받으면 까닭과 [다시 열기] · 건너뛰면 다음 앱", () => {
+  const r = got("s13");
+  assert.equal(r.a.pages, 0);
+  assert.equal(r.a.retry, true, "★ 막혔는데 다시 열 길이 없다");
+  assert.match(r.a.nowT || "", /슬랙 연결을 열지 못했어요/);
+  assert.match(r.a.sub || "", /슬랙 앱이 아직 준비되지 않았어요/, "★ 서버가 말한 까닭을 보이지 않는다");
+  assert.deepEqual(r.b.calls, ["slack", "slack"], "[다시 열기] 가 같은 앱을 다시 시작하지 않았다");
+  assert.deepEqual(r.b.pages, ["https://slack.example.invalid/authorize?state=x"]);
+  assert.match(r.b.nowT || "", /슬랙에 로그인하고 허용해 주세요/);
+  assert.deepEqual(r.c.plan, ["app:slack:skip", "app:notion:turn"], "건너뛰었는데 다음 앱으로 안 갔다");
+  assert.deepEqual(r.c.pages.slice(-1), ["https://notion.example.invalid/authorize?state=x"]);
+});
+t("S14 ★ 바로 연결 → AI — 바로 연결 칸이 먼저 · 끝나면 AI 가 맡을 앱을 세션에 넘긴다(직결 콜백 주소로도 돌아옴을 안다)", () => {
+  const r = got("s14");
+  assert.deepEqual(r.a.plan, ["app:slack:turn", "app:figma:wait"], "★ 고른 순서(피그마 먼저)대로 AI 를 먼저 기다린다 — 바로 연결 칸이 앞이어야 한다");
+  assert.equal(r.a.start, 0);
+  assert.equal(r.b.start.length, 1, "★ 바로 연결이 끝났는데 AI 가 맡을 앱을 안 넘겼다");
+  assert.match(r.b.start[0], /피그마/);
+  assert.deepEqual([r.b.session, r.b.pDestroy, r.b.term, r.b.page], [1, 1, true, null], "AI 칸으로 넘어갔는데 허용 화면이 남았거나 세션 화면이 안 섰다");
+  assert.deepEqual(r.b.plan, ["app:slack:done", "app:figma:doing"]);
+  assert.equal(r.b.note, true, "AI 칸인데 도우미의 말 칸이 없다");
+});
+t("S15 바로 연결 — 이미 연결돼 있으면(authorized) 허용 화면 없이 끝난 칸이 된다", () => {
+  const r = got("s15");
+  assert.deepEqual(r, { pages: 0, start: 0, plan: ["app:slack:done"], end: true });
+});
+t("S16 바로 연결 — 세션 없는 브라우저 칸을 못 주는 셸에서는 종전처럼 AI 가 맡는다", () => {
+  const r = got("s16");
+  assert.deepEqual(r, { start: 1, calls: 0, term: true });
+});
+t("S17 ★ 바로 연결만 고른 차례 — 승인 칸을 얹지 않고 · 시작 전 창이 AI 얘기를 하지 않는다", () => {
+  const r = got("s17");
+  assert.deepEqual(r.plan, ["app:slack:turn"], "★ 바로 연결만 골랐는데 AI 가 하는 승인 칸을 얹었다");
+  assert.equal(r.start, 0);
+  assert.deepEqual(r.pts, ["앱의 허용 화면이 바로 열려요", "로그인하고 [허용]을 눌러 주세요"], "★ AI 가 하지 않는 차례인데 시작 전 창이 «AI가 페이지를 열고 …» 라고 한다");
+});
+t("S18 ★ 떠났다 돌아온다 — 허용 화면 탭은 떠날 때 닫히고 · 세션 없는 차례도 접힌 띠로 서고 · 펴면 허용 화면이 다시 선다", () => {
+  const r = got("s18");
+  assert.deepEqual(r.a, { pages: 1, pDestroy: 0 });
+  assert.equal(r.b.leftDestroy, 1, "★ 화면을 떠났는데 허용 화면 탭이 남았다(일회용 state 가 든 주소가 탭 기억에 남는다)");
+  assert.deepEqual([r.b.qbar, r.b.sheet], [true, false], "★ 돌아왔는데 진행 중인 차례의 띠가 없다(세션 없는 차례를 못 알아본다)");
+  assert.match(r.b.qtext || "", /슬랙/);
+  assert.equal(r.c.sheet, true);
+  assert.deepEqual(r.c.pages, ["https://slack.example.invalid/authorize?state=x"], "펴도 허용 화면이 다시 서지 않는다");
+  assert.deepEqual(r.c.calls, ["slack"], "돌아왔다고 허용 화면 주소를 다시 받았다(같은 주소를 다시 세우면 된다)");
+});
+t("S21 ★ 주소를 기다리다 떠났다 돌아오면 그 칸을 다시 시작한다 — «여는 중» 에 갇히지 않는다", () => {
+  const r = got("s21");
+  assert.deepEqual(r.a.calls, ["slack", "slack"], "★ 돌아왔는데 허용 화면 주소를 다시 받지 않았다(주소 없이 «여는 중» 에 갇힌다)");
+  assert.deepEqual([r.a.qbar, r.a.sheet], [true, false], "돌아오자마자 창이 펼쳐졌다(접힌 채여야 한다)");
+  assert.equal(r.b.sheet, true);
+  assert.match(r.b.nowT || "", /슬랙에 로그인하고 허용해 주세요/);
+  assert.deepEqual(r.b.pages, ["https://slack.example.invalid/authorize?state=x"]);
+});
+t("S19 주소를 기다리는 사이 건너뛰면 답이 오는 대로 다음 앱을 시작한다", () => {
+  const r = got("s19");
+  assert.deepEqual(r.plan, ["app:slack:skip", "app:notion:turn"]);
+  assert.deepEqual(r.calls, ["slack", "notion"], "건너뛴 뒤 다음 앱을 시작하지 않았다(8초 틱을 기다린다)");
+  assert.deepEqual(r.pages, ["https://notion.example.invalid/authorize?state=x"], "건너뛴 앱의 허용 화면을 열었다");
+});
+t("S20 ★ 돌아왔는데 한참 연결이 확인되지 않는다 — «확인 중» 에 가두지 않고 까닭과 [다시 열기]", () => {
+  const r = got("s20");
+  assert.match(r.a.nowT || "", /슬랙 연결 확인 중/);
+  assert.equal(r.a.retry, false);
+  assert.match(r.b.nowT || "", /슬랙 연결을 열지 못했어요/, "★ 1분이 지나도 «확인 중» 그대로다(빠져나올 길이 없다)");
+  assert.match(r.b.sub || "", /허용을 확인하지 못했어요/);
+  assert.equal(r.b.retry, true);
+  assert.deepEqual(r.b.plan, ["app:slack:turn"]);
 });
 t("S10 ★ 도우미의 말 — 마지막 말 하나를 보이고 · 말로 턴을 끝냈으면 «도우미가 기다려요»(내 차례) · 말 걸기는 이번 차례의 세션으로 · 보내면 칸을 비운다", () => {
   const r = got("s10");
