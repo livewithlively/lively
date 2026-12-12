@@ -18,7 +18,7 @@ import { auditOrgContent } from "../v6/content-audit.js";
 import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/session-footprint-store.js";
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
-import { appendSessionLog, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
+import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
 import { helperIdsOf, helperLogKeys, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
 import { trashMapFor } from "./session-trash.js";   // #1851 — 내 세션 목록에 휴지통 표식
 import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
@@ -505,7 +505,14 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const data = await readRawBody(req, MAX_DELTA);
     // 서브에이전트 트리(#905 C1 슬⑥) — parent=부모(주) 세션 id. 최상위 목록엔 안 나오고 부모 대화록 아래에 붙는다.
     const parentSessionId = req.query.parent !== undefined && SID_RE.test(String(req.query.parent)) ? String(req.query.parent) : null;
-    const r = await appendSessionLog({ nodeId, sessionId, atOffset, data, harness, owner: requester, store: cfg.store, parentSessionId });
+    //  #6165 — 이 열쇠(노드 이름 · 대화)에 기록이 아직 없는데 같은 사람의 같은 대화 기록이 다른 노드 이름으로 있으면, 올라오는 조각을 그 기록과
+    //   견줘 **끝까지 같을 때** 그 기록을 이 이름으로 옮겨 뒤만 잇는다(session-log-store «옮겨 잇기» 머리말). 훅은 응답의 bytes 를 다음 자리로 쓴다.
+    const r = await appendOrAdoptSessionLog({
+      nodeId, sessionId, atOffset, data, harness, owner: requester, store: cfg.store, parentSessionId, existingOwner: owner,
+      scope: currentTenant()?.id ?? PRIMARY_TENANT_ID,
+      onAdoptError: (e) => logger.warn({ err: e, node: nodeId, sessionId }, "session-log: 다른 노드 이름의 기록을 옮기지 못했다 — 따로 쌓는다(#6165)"),
+    });
+    if (r.adoptedFrom !== undefined) logger.info({ sessionId, from: r.adoptedFrom, to: nodeId, bytes: r.bytes, moved: r.moved }, "session-log: 다른 노드 이름으로 있던 같은 대화의 기록을 옮겨 잇는다(#6165)");
     //  #4517 — 방금 올라온 말이 곧바로 찾아지게 색인을 예약한다(2초 모아서 · 비동기). 서브에이전트 가지는 검색 대상이 아니다.
     if (r.ok && r.verdict === "append" && !parentSessionId) scheduleConvIndex(nodeId, sessionId);
     // 프로젝트 귀속(#905 C1 슬⑤b) — 대화 id(sessionId)와 실행 세션 id(execution)는 별개이므로,
@@ -570,8 +577,11 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     }
     const c = (await getRuntimeConfig()).session_share;
     res.setHeader("Cache-Control", "no-store");
+    //  #6165 — 이 열쇠에 기록이 아직 없고 다른 노드 이름의 같은 대화 기록과 견주는 중이면(appendOrAdoptSessionLog) 그 확인 자리를 답한다 —
+    //   다음 훅 실행이 처음부터가 아니라 거기서 이어 간다. 확인 상태가 없으면 0(종전 그대로).
+    const mark = await sessionLogWatermark(nodeId, sessionId);
     res.json({
-      bytes: await sessionLogWatermark(nodeId, sessionId),
+      bytes: mark > 0 || owner ? mark : adoptVerifiedTo(currentTenant()?.id ?? PRIMARY_TENANT_ID, nodeId, sessionId),
       capture: { enabled: c.enabled, harnesses: c.harnesses, scope: c.scope, store: c.store },
     });
   }));
