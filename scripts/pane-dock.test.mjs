@@ -294,9 +294,10 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tabwrap\.on::after \{ content: "";/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar:not\(\.shrunk\):not\(\.has-more\) \.pn-tab-more \{ display: none; \}/.test(DOCK_CSS),
     "W16l 독 아래 파일 탭 줄 — 두 줄은 서로의 폭을 나눠 갖지 않는다(격자일 땐 아래 단추 폭만큼 독이 좁아져 아이콘이 잘렸다) · 독 줄 높이 그대로 · 글자 15px · 켜진 탭 밑줄");
-  //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편») — 종전 «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘
-  //   뒤 미끄러진다» 를 걷었다: 상한 176/216 · 바닥 112 · 그다음 다른 탭은 아이콘을 빼고 이름만(84). 값은 pane-tabs SW0–SW3, 화면은 pane-shell-runtime TW.
-  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 112, max: 176, activeMax: 216, activeMin: 136 \};/.test(TABS_LIB)
+  //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만») — 종전
+  //   «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘 뒤 미끄러진다» 를 걷었다: 이 줄은 늘 접힌다 — 켜진 탭만 아이콘 · 이름(216 까지), 다른 탭은
+  //   아이콘을 빼고 이름만(84). 값은 pane-tabs SW0 · NO1–NO7, 화면은 pane-shell-runtime TW.
+  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true \};/.test(TABS_LIB)
     && /const met = sub \? SUB_TAB_METRICS : TAB_METRICS;/.test(PANES_TS)
     && !/if \(sub && plan\.mode === 'icons'\)/.test(PANES_TS)
     && /p\.bar\.classList\.toggle\('compact', plan\.mode === 'icons'\);/.test(PANES_TS)
@@ -304,7 +305,7 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-lead \{ display: none; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-t \{ display: block; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-tabs \{ flex-wrap: nowrap;[^}]*overflow-x: auto;/.test(DOCK_CSS),
-    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 크롬처럼 나눠 줄인다(상한 176/216 · 바닥 112) · 그다음 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 그 너머는 미끄러짐");
+    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 늘 접힌다 — 켜진 탭만 아이콘 · 이름, 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 그 너머는 미끄러짐");
   check(/function dockViewerBar\(pane: Pane, key: TabKey \| null\): void \{/.test(PANES_TS)
     && /dockViewerBar\(pane, top && pane\.root\.classList\.contains\('dock-sub'\) && !!act && isFileTab\(act\) \? act : null\)/.test(PANES_TS)
     && /\.pn-sub-acts \.pn-ed-name \{ display: none; \}/.test(DOCK_CSS)
