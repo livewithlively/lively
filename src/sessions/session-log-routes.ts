@@ -19,7 +19,7 @@ import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/ses
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
 import { appendSessionLog, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
-import { helperIdsOf, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
+import { helperIdsOf, helperLogKeys, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
 import { trashMapFor } from "./session-trash.js";   // #1851 — 내 세션 목록에 휴지통 표식
 import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
 import { currentTenant } from "../org/tenant-context.js";   // #1875 — 세션 목록 워크스페이스 격리
@@ -287,8 +287,9 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     try {
       const ids = helperIdsOf((await getLivProfile(requester))?.connect_helper);
       if (ids.length) {
-        const convs = await convUuidsForBoxes(ids);
-        if (convs.size) markHelperRows(rows, convs, (r) => r.session_id);
+        //  대화 연결을 못 읽어도(빈 집합) 박스 id 로는 건다 — 연결이 아직 안 쌓인 박스의 줄도 숨는다.
+        const convs = await convUuidsForBoxes(ids).catch(() => new Set<string>());
+        markHelperRows(rows, helperLogKeys(ids, convs), (r) => r.session_id);
       }
     } catch (e) { logger.warn({ err: e }, "기록 목록 도우미 표시 실패 — 표시 없이 나간다(비치명)"); }
     //  truncated — **조용히 자르지 않는다**(이 목록이 8일치만 보여 주던 것이 이 버그였다). 화면이 '더 있다'를 말할 근거.

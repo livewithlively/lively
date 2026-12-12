@@ -38,7 +38,7 @@ import {
   CONNECT_HELPER_KEEP, CONNECT_RUN_LABEL, NODE_UNKNOWN, chooseConnectPlace, connectRunMemo, nextHelperRef, nodeHarnessFor, openConnectRun,
   stoppedOrGone, welcomeRebindOf, type ConnectRunDeps, type PlaceNode,
 } from "./connect-run.js";
-import { CONNECT_HELPER_MARK, helperIdsOf, markHelperRows } from "../../sessions/connect-helper.js";
+import { CONNECT_HELPER_MARK, helperIdsOf, helperLogKeys, markHelperRows } from "../../sessions/connect-helper.js";
 import { LIV_JOBS } from "./liv-chat.js";
 
 let pass = 0, fail = 0;
@@ -548,7 +548,15 @@ await t("D7 배선 — 세션 목록이 보는 사람의 도우미 자리(지금
   assert.match(routes, /if \(ids\.length\) markHelperRows\(merged, new Set\(ids\), \(s\) => s\.id\);/, "세션 목록이 도우미 표시를 안 단다");
   //  ★ 박스가 정리돼 대화 기록만 남아도 «기록» 줄로 다시 서지 않게 — 기록 목록도 그 박스들이 돌린 대화에 표시를 단다(격리 리뷰 2026-12-12)
   const logRoutes = readFileSync(new URL("../../../src/sessions/session-log-routes.ts", import.meta.url), "utf8");
-  assert.match(logRoutes, /const ids = helperIdsOf\(\(await getLivProfile\(requester\)\)\?\.connect_helper\);\s*if \(ids\.length\) \{\s*const convs = await convUuidsForBoxes\(ids\);\s*if \(convs\.size\) markHelperRows\(rows, convs, \(r\) => r\.session_id\);/, "★ 기록 목록이 도우미 대화에 표시를 안 단다(옛 도우미가 «기록» 줄로 다시 선다)");
+  assert.match(logRoutes, /const ids = helperIdsOf\(\(await getLivProfile\(requester\)\)\?\.connect_helper\);\s*if \(ids\.length\) \{[\s\S]{0,200}?const convs = await convUuidsForBoxes\(ids\)\.catch\(\(\) => new Set<string>\(\)\);\s*markHelperRows\(rows, helperLogKeys\(ids, convs\), \(r\) => r\.session_id\);/, "★ 기록 목록이 도우미 대화에 표시를 안 단다(옛 도우미가 «기록» 줄로 다시 선다)");
+  //  (격리 리뷰 2026-12-12) 기록 줄의 열쇠 — 대화 연결이 비어도 박스 id 로는 건다 · 빈 값은 뺀다 · 겹치면 하나.
+  assert.deepEqual([...helperLogKeys(["box-a", "box-b"], new Set(["conv-1"]))].sort(), ["box-a", "box-b", "conv-1"]);
+  assert.deepEqual([...helperLogKeys(["box-a"], new Set())], ["box-a"], "★ 대화 연결이 아직 없는 박스의 기록 줄이 사이드바에 다시 선다");
+  assert.deepEqual([...helperLogKeys([], [])], []);
+  assert.deepEqual([...helperLogKeys(["x", "", "x"], ["x", ""])], ["x"]);
+  const early = [{ session_id: "box-a" }, { session_id: "other" }] as Array<{ session_id: string; helper?: string }>;
+  assert.equal(markHelperRows(early, helperLogKeys(["box-a"], new Set()), (r) => r.session_id), 1);
+  assert.deepEqual(early.map((r) => r.helper ?? null), [CONNECT_HELPER_MARK, null]);
   const state = readFileSync(new URL("../../../src/sessions/session-state.ts", import.meta.url), "utf8");
   assert.match(state, /SELECT conv_uuid FROM org_session_conv WHERE box_id = ANY\(\$1::text\[\]\)/, "박스들이 돌린 대화를 대화 사슬 표에서 찾지 않는다");
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
