@@ -2,6 +2,7 @@
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다 — 검사 층의 콜백도 워크스페이스 주소(LIVELY_API_URL)로 와서 앞단이 그 테넌트를 붙인다.
 //  상태를 바꾸는 쓰기는 전부 «지금 상태가 이것일 때만» 조건을 단다 — 청/녹 두 슬롯 · 감시 · 검사 층 보고가 겹쳐도 한 번만 넘어간다.
 import crypto from "node:crypto";
+import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import { JOB_ERROR_MAX, type AppJobRowLike, type AppJobStatus, type JobResultView } from "./app-jobs-plan.js";
 
@@ -57,18 +58,29 @@ export interface NewAppJob {
   automation?: boolean;
 }
 
+/** 부르기로 넘긴 줄과 그 부르기 비밀 — 비밀 값은 고른 호출만 안다(DB 엔 sha256 만). */
+export interface ClaimedAppJob { row: AppJobRow; secret: string }
+/** 동시 상한 — app = 앱 하나의 동시 상한(이미 워크스페이스 상한까지로 깎은 값). */
+export interface DispatchCaps { workspace: number; app: number }
+
 /**
  * 줄을 세운다 — 앱의 대기 줄 · 최근 24시간 수를 같은 트랜잭션 · 앱 자문 락 안에서 세고(두 요청이 함께 와도 상한을 넘지 않게) 넣는다.
  *  admit 이 까닭을 돌려주면 넣지 않고 그 까닭을 돌려준다.
+ *  세기 전에 같은 트랜잭션에서 빈 동시 자리를 먼저 채운다(claimDispatchableIn) — 앞 요청이 받아 두고 그 요청의 부르기가 아직 넘기지 못한 작업
+ *   (queued)이 «기다리는 작업» 으로 세어지면, 동시에 온 요청이 상한(동시 + 대기)보다 적게 받는다(app-jobs.pg-test C6 — 부름 1 + 줄 2 가 부름 1 + 줄 1).
+ *   여기서 넘긴 줄(claimed)은 거절이어도 트랜잭션이 끝난 뒤 부르는 쪽이 부른다.
+ *  잠금은 늘 앱 → 워크스페이스 차례다 — 부르기 고르기(claimDispatchable)는 워크스페이스 잠금만 쥐어서 거꾸로 쥐는 길이 없다.
  */
-export async function insertAppJob(j: NewAppJob, admit: (have: { queuedApp: number; dailyApp: number }) => string | null): Promise<{ row: AppJobRow } | { denied: string }> {
+export async function insertAppJob(j: NewAppJob, admit: (have: { queuedApp: number; dailyApp: number }) => string | null, caps: DispatchCaps):
+  Promise<({ row: AppJobRow } | { denied: string }) & { claimed: ClaimedAppJob[] }> {
   return withTx(async (c) => {
     await c.query(`SELECT pg_advisory_xact_lock(hashtext(coalesce(current_setting('app.tenant_id', true),'') || '|lvly-app-job|' || $1))`, [j.appId]);
+    const claimed = await claimDispatchableIn(c, caps);
     const n = (await c.query(
       `SELECT count(*) FILTER (WHERE status = 'queued')::int AS queued, count(*) FILTER (WHERE created_at > now() - interval '24 hours')::int AS daily
          FROM org_app_job WHERE app_id = $1`, [j.appId])).rows[0] as { queued: number; daily: number } | undefined;
     const why = admit({ queuedApp: Number(n?.queued ?? 0), dailyApp: Number(n?.daily ?? 0) });
-    if (why) return { denied: why };
+    if (why) return { denied: why, claimed };
     const r = await c.query(
       `INSERT INTO org_app_job(app_id, requester, variant, alias, function_name, lambda_version, token_hash, route, body, body_bytes, label, timeout_s, source, parent_id, depth)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING ${LIGHT}`,
@@ -80,7 +92,7 @@ export async function insertAppJob(j: NewAppJob, admit: (have: { queuedApp: numb
     if (j.unattended === true) await c.query(`UPDATE org_app_job SET unattended=true WHERE id=$1`, [row.id]);
     //  #1782 사람이 시키지 않은 작업 표시도 같은 규칙(롤 창에 이 표시를 달 작업은 실패한다 — 닫힌 쪽).
     if (j.automation === true) await c.query(`UPDATE org_app_job SET automation=true WHERE id=$1`, [row.id]);
-    return { row };
+    return { row, claimed };
   });
 }
 
@@ -151,38 +163,41 @@ export async function listAppJobs(f: { appId?: string | null; requester?: string
  *  (워크스페이스 자문 락 안 — 청/녹 두 슬롯 · 감시가 함께 골라도 상한을 넘지 않는다). 비밀 값은 이 호출만 안다(돌려준다).
  *  appCap = 앱 하나의 동시 상한(이미 워크스페이스 상한까지로 깎은 값).
  */
-export async function claimDispatchable(caps: { workspace: number; app: number }, limit = 20): Promise<Array<{ row: AppJobRow; secret: string }>> {
-  return withTx(async (c) => {
-    await c.query(`SELECT pg_advisory_xact_lock(hashtext(coalesce(current_setting('app.tenant_id', true),'') || '|lvly-app-job-dispatch'))`);
-    const busy = (await c.query(`SELECT app_id, count(*)::int AS n FROM org_app_job WHERE status IN ('dispatched','running') GROUP BY app_id`)).rows as Array<{ app_id: string; n: number }>;
-    const perApp = new Map(busy.map((b) => [b.app_id, Number(b.n)]));
-    let wsBusy = busy.reduce((s, b) => s + Number(b.n), 0);
-    if (wsBusy >= caps.workspace) return [];
-    //  후보는 앱마다 남은 자리만큼만 — 상한에 닿은 앱의 긴 줄이 앞을 채워 다른 앱이 굶지 않게(격리 리뷰). 고른 뒤 아래에서 한 번 더 센다.
-    const queued = (await c.query(
-      `WITH busy AS (SELECT app_id, count(*)::int AS n FROM org_app_job WHERE status IN ('dispatched','running') GROUP BY app_id)
-       SELECT q.id, q.app_id FROM (
-         SELECT id, app_id, row_number() OVER (PARTITION BY app_id ORDER BY id) AS rn FROM org_app_job WHERE status = 'queued' AND NOT cancel_requested
-       ) q LEFT JOIN busy b ON b.app_id = q.app_id
-        WHERE q.rn <= $1::int - COALESCE(b.n, 0)
-        ORDER BY q.id LIMIT $2`, [caps.app, Math.max(1, Math.min(limit, caps.workspace - wsBusy))])).rows as Array<{ id: string; app_id: string }>;
-    const out: Array<{ row: AppJobRow; secret: string }> = [];
-    for (const q of queued) {
-      if (out.length >= limit || wsBusy >= caps.workspace) break;
-      const n = perApp.get(q.app_id) ?? 0;
-      if (n >= caps.app) continue;
-      const s = newJobSecret();
-      const r = await c.query(
-        `UPDATE org_app_job SET status='dispatched', call_hash=$2, dispatched_at=now(), attempts=attempts+1, updated_at=now()
-          WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING ${FULL}`, [Number(q.id), s.hash]);
-      const row = norm(r.rows[0] as Record<string, unknown> | undefined);
-      if (!row) continue;
-      perApp.set(q.app_id, n + 1);
-      wsBusy++;
-      out.push({ row, secret: s.secret });
-    }
-    return out;
-  });
+export async function claimDispatchable(caps: DispatchCaps, limit = 20): Promise<ClaimedAppJob[]> {
+  return withTx((c) => claimDispatchableIn(c, caps, limit));
+}
+
+/** claimDispatchable 의 몸통 — 주어진 트랜잭션 안에서 고른다(줄 세우기 insertAppJob 이 세기 전에 같은 트랜잭션으로 부른다). */
+async function claimDispatchableIn(c: pg.PoolClient, caps: DispatchCaps, limit = 20): Promise<ClaimedAppJob[]> {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtext(coalesce(current_setting('app.tenant_id', true),'') || '|lvly-app-job-dispatch'))`);
+  const busy = (await c.query(`SELECT app_id, count(*)::int AS n FROM org_app_job WHERE status IN ('dispatched','running') GROUP BY app_id`)).rows as Array<{ app_id: string; n: number }>;
+  const perApp = new Map(busy.map((b) => [b.app_id, Number(b.n)]));
+  let wsBusy = busy.reduce((s, b) => s + Number(b.n), 0);
+  if (wsBusy >= caps.workspace) return [];
+  //  후보는 앱마다 남은 자리만큼만 — 상한에 닿은 앱의 긴 줄이 앞을 채워 다른 앱이 굶지 않게(격리 리뷰). 고른 뒤 아래에서 한 번 더 센다.
+  const queued = (await c.query(
+    `WITH busy AS (SELECT app_id, count(*)::int AS n FROM org_app_job WHERE status IN ('dispatched','running') GROUP BY app_id)
+     SELECT q.id, q.app_id FROM (
+       SELECT id, app_id, row_number() OVER (PARTITION BY app_id ORDER BY id) AS rn FROM org_app_job WHERE status = 'queued' AND NOT cancel_requested
+     ) q LEFT JOIN busy b ON b.app_id = q.app_id
+      WHERE q.rn <= $1::int - COALESCE(b.n, 0)
+      ORDER BY q.id LIMIT $2`, [caps.app, Math.max(1, Math.min(limit, caps.workspace - wsBusy))])).rows as Array<{ id: string; app_id: string }>;
+  const out: ClaimedAppJob[] = [];
+  for (const q of queued) {
+    if (out.length >= limit || wsBusy >= caps.workspace) break;
+    const n = perApp.get(q.app_id) ?? 0;
+    if (n >= caps.app) continue;
+    const s = newJobSecret();
+    const r = await c.query(
+      `UPDATE org_app_job SET status='dispatched', call_hash=$2, dispatched_at=now(), attempts=attempts+1, updated_at=now()
+        WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING ${FULL}`, [Number(q.id), s.hash]);
+    const row = norm(r.rows[0] as Record<string, unknown> | undefined);
+    if (!row) continue;
+    perApp.set(q.app_id, n + 1);
+    wsBusy++;
+    out.push({ row, secret: s.secret });
+  }
+  return out;
 }
 
 /** 부르기가 확실히 실패했다 — 그 부르기의 비밀일 때만 줄로 되돌린다(새 비밀로 다시 부른다 · 늦게 온 옛 부르기는 claim 에서 틀린다). */
