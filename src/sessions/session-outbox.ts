@@ -57,6 +57,7 @@ import { outboxSettledMeasure, outboxErrorCode, ANSWER_HEAD_CHARS, type OutboxSe
 import { currentTenant } from "../org/tenant-context.js";   // #4697 — 측정 줄의 워크스페이스(이 모듈과 함께 노드 번들의 알려진 부채 — 새 모듈 유입 없음)
 //  #4851 — 에코 판정 한 벌(늦은 에코·화면과 같은 규칙). 순수 판정 + 줄 맞춤 훑기뿐이라 노드 번들 승인 목록에 올렸다(기록 찾기는 안 들인다).
 import { alignedSource, echoComparable, findPromptInTranscript, looksLikeSlashCommand, ECHO_HEAD_CHARS, ECHO_SKEW_MS, type EchoMemo, type EchoWindow } from "./outbox-echo-scan.js";
+import { healTinyWindow, WINDOW_HEAL_SETTLE_MS } from "../terminal/window-heal.js";
 
 export type OutboxStatus = "queued" | "sending" | "delivered" | "sent" | "failed";
 /** prompt=사람이 보낸 말(대화창 말풍선) · control=설정 슬래시 명령(모델·추론강도 바꾸기, #1758 — 말풍선 아님·에코 없음). */
@@ -480,6 +481,9 @@ async function deliverLoop(sessionId: string): Promise<void> {
     //   매니지드에서 «왜 아직 게이트웨이 tmux 를 치나» 를 여기서 읽는다.
     const exec = await outboxExecFor(sessionId);
     logger.info({ sessionId, seq: row.seq, host: exec.host, why: exec.why, waitedMs: exec.waitedMs }, "outbox: 실행 자리");
+    //  #6174 — 붙은 클라이언트 없이 못 쓰는 크기로 줄어든 창이면 입력창을 영영 못 찾는다(«준비 안 됨» 30분 뒤 실패). 읽기 전에 되돌린다.
+    //   게이트웨이의 tmux 로 한다(매니지드는 그 세션 컨테이너로 중계된다 · 멤버 PC 세션은 닿지 않아 아무 일도 없다 — 던지지 않는다).
+    if (await healTinyWindow(sessionId)) await sleep(WINDOW_HEAL_SETTLE_MS);
     const ready = await waitReady(sessionId, harness, row.trust_ok, exec);
     if (ready !== "ready") {
       if (await settleStall(ready)) return;

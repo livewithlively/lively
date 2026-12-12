@@ -36,6 +36,7 @@ import { reapCentralSession, type SessionInfo } from "../terminal/terminal-sessi
 import { tmux, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { tenantSlug, STOP_RULE_HARNESSES } from "../terminal/catalog.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
+import { healTinyWindow, WINDOW_HEAL_SETTLE_MS } from "../terminal/window-heal.js";
 import { viewState, PRESENCE_TTL_MS, type ViewState } from "../terminal/session-presence.js";
 import { codexChatMode } from "../terminal/codex-chat-mode.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";
@@ -325,6 +326,12 @@ export interface StopRuleDeps {
   /** ⑥ 하네스가 띄운 작업 — 있음(jobs) · 판정 불가(unknown). 둘 다 이번 판엔 끄지 않는다. */
   jobVerdicts: (ids: ReadonlySet<string>) => Promise<JobVerdicts>;
   capture: (id: string) => Promise<string>;
+  /**
+   * #6174 — 화면을 읽기 전에, 붙은 클라이언트 없이 못 쓰는 크기로 줄어든 창을 되돌린다(terminal/window-heal.ts). 되돌렸으면 true —
+   *  하네스가 화면을 다시 그릴 때까지 잠깐 기다린 뒤 읽는다. 선택 — 안 주면 하지 않는다(원격 PC 판은 게이트웨이의 tmux 가 그 컴퓨터에 닿지 않는다).
+   *  ⚠ 이 걸음이 없으면 끄기 직전 화면 재확인(도는 턴 · 질문 · 쓰다 만 글)이 «…» 한 글자를 보고 통과한다.
+   */
+  heal?: (id: string) => Promise<boolean>;
   /** #4810 — claude 가 한도 자동 이어감을 걸어 두고 기다리는 중인가(대화 기록 끝). 없으면 null · 못 읽으면 던진다(이번 판엔 안 끈다). */
   quotaWait: (s: SessionInfo, nowMs: number) => Promise<QuotaWait | null>;
   keys: (id: string, key: string) => Promise<void>;
@@ -478,6 +485,7 @@ function defaultDeps(): StopRuleDeps {
     view: (id) => viewState(id),
     jobVerdicts: (ids) => liveJobVerdicts(ids),
     capture: (id) => tmux(["capture-pane", "-t", id, "-p", "-e"]),
+    heal: (id) => healTinyWindow(id),
     quotaWait: defaultQuotaWait(),
     keys: async (id, key) => { await tmuxQuiet(["send-keys", "-t", id, key]); },
     saveNote: (id, note) => setSessionStopNote(id, note),
@@ -582,6 +590,7 @@ export async function sweepSessionStopRule(over: Partial<StopRuleDeps> = {}): Pr
       //  화면을 먼저 본다 — 입력칸에 쓰다 만 글이 있으면 확인 글이 그 뒤에 붙어 **사람의 글과 한 메시지로 나간다**(2026-11-23 실측: 14일 쉰
       //   세션의 입력칸에 쓰다 만 글이 있었다). 도는 턴 · 떠 있는 질문도 같다. 그런 세션은 건드리지 않고 남긴다 — 화면을 못 읽어도 보내지 않는다.
       try {
+        await healBeforeRead(d, s.id);
         const cap = captureOf(await d.capture(s.id));
         const blocked = screenRunning(cap, harnessIo(s.harness)?.run ?? null) || screenAsks(cap) || !!clampDraft(draftFromScreen(s.harness, cap));
         if (blocked) { count("remind-screen"); noteOldest("remind-screen", s.id, nowSec - since); remindHold.set(holdKey(s.id), nowMs + REMIND_RETRY_MIN_MS); return; }
@@ -660,6 +669,12 @@ export function logStopRuleTick(
   log({ tenant: currentTenant()?.slug ?? null, scanned: r.scanned, stopped: r.stopped.length, kept: r.kept, keptOldest: r.keptOldest, nextDueInSec: r.nextDueInSec });
 }
 
+/** #6174 — 화면을 읽기 전 걸음(StopRuleDeps.heal). 되돌렸으면 다시 그릴 시간을 준다. 실패는 삼킨다(못 되돌리면 종전과 같다). */
+async function healBeforeRead(d: StopRuleDeps, id: string): Promise<void> {
+  if (!d.heal) return;
+  if (await d.heal(id).catch(() => false)) await d.sleep(WINDOW_HEAL_SETTLE_MS);
+}
+
 /**
  * 한 세션을 끈다 — 저장 → 종료. 끄기 직전 화면을 다시 읽어 그새 바뀌었으면 끄지 않는다.
  *  @returns skip = 안 끈 이유 · note = 남긴 쪽지
@@ -669,6 +684,7 @@ async function stopOne(
 ): Promise<{ skip?: "turn-now" | "answered" | "asking-now" | "viewing-now" | "limit-wait" | "limit-unknown"; note: SessionStopNote; wait?: QuotaWait }> {
   const harness = s.harness;
   const run = harnessIo(harness)?.run ?? null;
+  await healBeforeRead(d, s.id);
   let cap = captureOf(await d.capture(s.id));
   //  마지막 확인 — 목록을 본 뒤 그새 턴이 시작됐거나(깨움·알림이 연 턴) 질문에 답이 났으면 이번엔 안 끈다. 다음 판이 새 사실로 다시 판정한다.
   if (screenRunning(cap, run)) return { skip: "turn-now", note: { at: 0, why: state, harness } };

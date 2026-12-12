@@ -20,6 +20,7 @@ import { isPsmuxBin } from "./catalog.js";   // #1791 — 정의가 catalog(leaf
 import { tmuxExecArgv } from "./tmux-exec.js";
 import { muxAttachPrefix } from "./mux-generations.js";   // #4931 — 노드 tmux 세대(그 세션이 사는 서버로 붙는다)
 import { tmuxArgvFor } from "../exec-topology.js";   // #3545 — 소유 프로세스가 죽은 뒤엔 argv 를 슬러그로 **다시** 지어야 한다(렉시컬 캡처가 같이 사라졌다)
+import { windowTooSmall } from "./window-heal.js";
 
 // attach 가 실제로 쓰는 소켓 표면 — 게이트웨이 로컬은 실 WebSocket, 노드 에이전트(#869)는 게이트웨이행
 //  단일 WSS 위의 '채널 어댑터'가 이 인터페이스를 구현해 같은 attach 로직(tmux -CC · 큐잉 · 정리)을 재사용한다.
@@ -399,6 +400,10 @@ export function handleControlMsg(send: SendCmd, msg: { t?: string; d?: unknown; 
     if (psmux) psmux.sendInput(msg.d);
     else for (const cmd of inputToSendKeys(msg.d)) send(cmd);
   } else if (msg.t === "r" && Number.isInteger(msg.c) && Number.isInteger(msg.r)) {
+    //  #6174 — 못 쓰는 크기(접힌 칸에서 잰 2×1 따위)는 받지 않는다. 받으면 window-size latest 인 tmux 가 **그 세션의 창 전체를** 그 크기로
+    //   줄이고, 그 클라이언트가 떠난 뒤에도 그대로 남아 화면을 읽는 판정이 전부 눈이 먼다(window-heal.ts 머리말 · 운영 21일).
+    //   화면(fitMeasured)도 같은 값을 안 보내지만, 캐시된 옛 화면이 있어 서버가 한 번 더 거른다.
+    if (windowTooSmall(msg.c, msg.r)) return;
     send(resizeToRefresh(msg.c as number, msg.r as number, psmux ? "," : "x"));
   } else if (msg.t === "cap") {
     // 상태 블록은 '클라가 요청할 때만'(msg.st) 백필 직전에 보낸다. 옛 클라(캐시된 terminal.js)는 st 를 안 실어

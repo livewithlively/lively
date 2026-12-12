@@ -1,0 +1,121 @@
+// #6174 — 못 쓰게 줄어든 tmux 창. 2026-12-13 운영: 한 세션의 창이 2칸 × 1줄인 채 21일 남아(붙은 클라이언트 0 · 캡처는 «…» 한 글자)
+//  아웃박스가 입력창을 못 찾아 확인 글도 사람의 말도 «준비 안 됨» 으로 떨어졌다. 사양:
+//   ① 못 쓰는 크기 통지는 받지 않는다(서버 · 화면이 같은 선). ② 붙은 클라이언트 없이 줄어든 창은 화면을 읽기 전에 되돌린다.
+//  틀리면 티가 크다:
+//   🔴 사람이 보고 있는 창을 되돌리면 — 그 사람 화면이 깨진다.
+//   🔴 되돌린 뒤 window-size 를 manual 로 두면 — 그 뒤로 어떤 터미널을 붙여도 창이 크기를 따라오지 않는다.
+//   🔴 정상 통지를 거르면 — 터미널 크기가 브라우저를 안 따라간다.
+import { strict as assert } from "node:assert";
+import test from "node:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import {
+  healTinyWindow, windowTooSmall, parseWindowFacts,
+  WINDOW_MIN_COLS, WINDOW_MIN_ROWS, WINDOW_HEAL_COLS, WINDOW_HEAL_ROWS, type WindowHealIo,
+} from "./window-heal.js";
+import { handleControlMsg } from "./terminal-pty.js";
+
+/** 가짜 tmux — 사실 줄을 대본대로 주고, 받은 명령을 순서대로 적는다. */
+function fake(facts: string | Error, o: { resizeThrows?: boolean } = {}): { io: WindowHealIo; cmds: string[][] } {
+  const cmds: string[][] = [];
+  const io: WindowHealIo = {
+    tmux: async (args) => {
+      cmds.push(args);
+      if (args[0] === "display-message") { if (facts instanceof Error) throw facts; return facts; }
+      if (args[0] === "resize-window" && o.resizeThrows) throw new Error("no such window");
+      return "";
+    },
+    tmuxQuiet: async (args) => { cmds.push(args); },
+  };
+  return { io, cmds };
+}
+
+test("W1 붙은 클라이언트 0 · 2×1 — 크기를 되돌리고, 그 다음에 window-size 를 latest 로 되돌린다", async () => {
+  const f = fake("0 2 1\n");
+  assert.equal(await healTinyWindow("box-a", f.io), true);
+  assert.deepEqual(f.cmds, [
+    ["display-message", "-p", "-t", "box-a", "#{session_attached} #{window_width} #{window_height}"],
+    ["resize-window", "-t", "box-a", "-x", String(WINDOW_HEAL_COLS), "-y", String(WINDOW_HEAL_ROWS)],
+    ["set-window-option", "-t", "box-a", "window-size", "latest"],
+  ]);
+});
+test("W2 정상 크기면 아무 명령도 보내지 않는다(사실 조회 한 번뿐)", async () => {
+  for (const facts of ["0 120 40", "0 80 24", `0 ${WINDOW_MIN_COLS} ${WINDOW_MIN_ROWS}`]) {
+    const f = fake(facts);
+    assert.equal(await healTinyWindow("box-a", f.io), false, facts);
+    assert.equal(f.cmds.length, 1, facts);
+  }
+});
+test("W3 붙은 클라이언트가 있으면 2×1 이어도 건드리지 않는다 — 그 사람의 화면이다", async () => {
+  for (const facts of ["1 2 1", "3 2 1"]) {
+    const f = fake(facts);
+    assert.equal(await healTinyWindow("box-a", f.io), false);
+    assert.equal(f.cmds.length, 1);
+  }
+});
+test("W4 경계 — 한 칸 · 한 줄이라도 모자라면 못 쓰는 크기다", async () => {
+  assert.equal(windowTooSmall(WINDOW_MIN_COLS, WINDOW_MIN_ROWS), false);
+  assert.equal(windowTooSmall(WINDOW_MIN_COLS - 1, WINDOW_MIN_ROWS), true);
+  assert.equal(windowTooSmall(WINDOW_MIN_COLS, WINDOW_MIN_ROWS - 1), true);
+  assert.equal(windowTooSmall(2000, 2000), false);
+  assert.deepEqual([windowTooSmall(0, 0), windowTooSmall(-1, 40), windowTooSmall(NaN, 40), windowTooSmall("x", 40), windowTooSmall(80.5, 24)], [true, true, true, true, true]);
+  assert.equal(await healTinyWindow("box-a", fake(`0 ${WINDOW_MIN_COLS - 1} 40`).io), true);
+  assert.equal(await healTinyWindow("box-a", fake(`0 120 ${WINDOW_MIN_ROWS - 1}`).io), true);
+});
+test("W5 사실을 못 읽으면(던짐 · 모양이 다름) 아무것도 하지 않고 던지지도 않는다", async () => {
+  for (const facts of [new Error("no server running"), "", "can't find session", "0 2", "a b c"]) {
+    const f = fake(facts as string | Error);
+    assert.equal(await healTinyWindow("box-a", f.io), false);
+    assert.equal(f.cmds.filter((c) => c[0] !== "display-message").length, 0);
+  }
+  assert.equal(parseWindowFacts("0 2 1\n")?.cols, 2);
+  assert.deepEqual(parseWindowFacts(" 1 120 40 "), { attached: 1, cols: 120, rows: 40 });
+});
+test("W6 크기 되돌리기가 실패해도 window-size 는 latest 로 되돌린다(굳었을 수 있다) · 되돌렸다고 답하지 않는다", async () => {
+  const f = fake("0 2 1", { resizeThrows: true });
+  assert.equal(await healTinyWindow("box-a", f.io), false);
+  assert.deepEqual(f.cmds.at(-1), ["set-window-option", "-t", "box-a", "window-size", "latest"]);
+});
+
+// ── ① 못 쓰는 크기 통지는 받지 않는다 ─────────────────────────────────────────────────────────────
+const sentFor = (c: unknown, r: unknown): string[] => { const out: string[] = []; handleControlMsg((x) => { out.push(x); }, { t: "r", c, r }); return out; };
+test("W7 서버 — 2×1 통지는 tmux 에 넘기지 않는다 · 쓸 수 있는 크기는 종전대로 넘긴다(경계 포함)", () => {
+  assert.deepEqual(sentFor(2, 1), []);
+  assert.deepEqual(sentFor(WINDOW_MIN_COLS - 1, 40), []);
+  assert.deepEqual(sentFor(120, WINDOW_MIN_ROWS - 1), []);
+  assert.deepEqual(sentFor(WINDOW_MIN_COLS, WINDOW_MIN_ROWS), [`refresh-client -C ${WINDOW_MIN_COLS}x${WINDOW_MIN_ROWS}`]);
+  assert.deepEqual(sentFor(120, 40), ["refresh-client -C 120x40"]);
+  assert.deepEqual(sentFor(5000, 5000), ["refresh-client -C 2000x2000"], "큰 값 자르기는 종전 그대로");
+});
+test("W8 화면 — fit 이 잰 값도 같은 선에서 거른다(서버와 같은 하한)", () => {
+  const src = readFileSync(new URL("../../web/standalone/terminal.ts", import.meta.url), "utf8");
+  const num = (name: string): number => Number(new RegExp(`export const ${name} = (\\d+);`).exec(src)?.[1]);
+  assert.deepEqual([num("FIT_MIN_COLS"), num("FIT_MIN_ROWS")], [WINDOW_MIN_COLS, WINDOW_MIN_ROWS], "화면과 서버의 하한이 같다");
+  assert.match(src, /d\.cols >= FIT_MIN_COLS && d\.rows >= FIT_MIN_ROWS/, "fitMeasured 가 그 하한을 본다");
+});
+
+// ── 실물 tmux — 운영에서 일어난 일을 그대로 재현하고 되돌린다 ─────────────────────────────────────────
+const TMUX = spawnSync("tmux", ["-V"], { encoding: "utf8" }).status === 0;
+test("W9 실물 tmux — 2×1 을 통지하고 떠난 클라이언트가 남긴 창을 되돌리고, 그 뒤 붙은 클라이언트의 크기를 다시 따른다", { skip: !TMUX || process.platform === "win32" ? "tmux 없음" : false }, async () => {
+  const L = `lvly-heal-${process.pid}`;
+  const T = (...a: string[]): string => execFileSync("tmux", ["-L", L, "-f", "/dev/null", ...a], { encoding: "utf8" });
+  const size = (): string => T("display-message", "-p", "-t", "s1", "#{window_width}x#{window_height} #{session_attached} #{window-size}").trim();
+  const client = (line: string): void => { spawnSync("sh", ["-c", `( printf '%s\\n' '${line}'; sleep 1 ) | tmux -L ${L} -C attach -t s1 > /dev/null 2>&1`]); };
+  try {
+    T("new-session", "-d", "-s", "s1", "-x", "120", "-y", "40", "sleep 600");
+    T("set-window-option", "-t", "s1", "window-size", "latest");
+    client("refresh-client -C 2x1");
+    assert.equal(size(), "2x1 0 latest", "재현 — 그 클라이언트가 떠난 뒤에도 창이 2×1 로 남는다");
+    const io: WindowHealIo = {
+      tmux: async (args) => T(...args),
+      tmuxQuiet: async (args) => { try { T(...args); } catch { /* 비치명 */ } },
+    };
+    assert.equal(await healTinyWindow("s1", io), true);
+    assert.equal(size(), `${WINDOW_HEAL_COLS}x${WINDOW_HEAL_ROWS} 0 latest`, "크기가 돌아오고 window-size 는 latest 다");
+    assert.equal(await healTinyWindow("s1", io), false, "한 번 되돌린 창은 다시 건드리지 않는다");
+    client("refresh-client -C 100x30");
+    assert.equal(size().split(" ")[0], "100x30", "그 뒤 붙은 클라이언트의 통지를 다시 따른다(manual 로 굳지 않았다)");
+  } finally {
+    try { T("kill-server"); } catch { /* 이미 없음 */ }
+  }
+});
