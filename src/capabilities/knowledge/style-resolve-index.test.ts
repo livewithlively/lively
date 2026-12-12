@@ -1,6 +1,6 @@
 // 지식 줄의 처음 판 시각 증분 색인(createFirstSeenIndex) 테스트.
 //  감사 기록을 매번 처음부터 읽지 않고 직전 자리 뒤의 판만 이어 읽되, 답은 처음부터 읽은 것과 같아야 한다.
-//  재구축 주기·테넌트 격리·실패 시 불변·동시 호출 합치기·지식 수와 줄 키 합 상한을 지킨다.
+//  재구축 주기·지우기·파기 뒤 재구축·테넌트 격리·실패 시 불변·동시 호출 합치기·지식 수와 줄 키 합 상한을 지킨다.
 import assert from "node:assert/strict";
 import {
   createFirstSeenIndex,
@@ -184,6 +184,16 @@ function harness(respond: Respond) {
   await index("small", []);
   await index("big", []);
   assert.equal(last().afterId, null, "이어 읽기로 키 합이 상한을 넘었는데 오래된 지식이 남았다");
+}
+
+// 행위 11: 이어 읽기가 지우기·파기(reset)를 보면 이어 붙이지 않고 처음부터 다시 만든다 — 파기가 비운 옛 판의 줄이 남지 않는다.
+{
+  const { h, index } = harness((_n, after) =>
+    after !== null ? { ...scanOf({ fresh: 5 }, "30"), reset: true } : h.calls.length === 1 ? scanOf({ old: 1 }, "10") : scanOf({ fresh: 5 }, "30"),
+  );
+  await index("k", []);
+  assert.deepEqual(await index("k", ["old", "fresh"]), lines({ fresh: 5 }));
+  assert.deepEqual(h.calls.map((c) => c.afterId), [null, "10", null]);
 }
 
 console.log("style-resolve-index: ok");

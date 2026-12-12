@@ -32,26 +32,37 @@ export async function firstSeenInAudit(name: string, lines: string[]): Promise<M
  *  id 는 INSERT 때 매기고 커밋은 그 뒤라, 막 들어온 판보다 작은 id 가 늦게 커밋될 수 있기 때문이다. 1분 안의 판은 다음 조회가 다시
  *  읽고, min 이라 두 번 합쳐도 답이 같다. upto 를 줄 조회보다 먼저 읽는다 — 뒤에 읽으면 두 조회 사이에 커밋된 판이 upto 에는
  *  들고 줄 조회에는 빠져, 다음 이어 읽기도 그 판을 건너뛴다.
+ *  reset 은 afterId 뒤에 지우기·파기 행(RESET_OPS)이 있다는 뜻이다. 그 행도 upto 에 들어, 1분이 지나 upto 가 그 행을 넘으면 다시 서지 않는다.
  */
 const scanAuditLines = async (name: string, afterId: string | null): Promise<AuditLineScan> => {
   const params = [name, ["insert", "update"], afterId ?? "0", LINE_KEY_DROP];
-  const u = await itemsPool.query<{ upto: string | null }>(
-    `SELECT max(id)::text AS upto FROM org_content_audit
-      WHERE entity='knowledge' AND entity_key=$1 AND op = ANY($2::text[]) AND id > $3::bigint AND at < now() - interval '1 minute'`,
-    params.slice(0, 3));
+  const u = await itemsPool.query<{ upto: string | null; reset: boolean | null }>(
+    `SELECT max(id) FILTER (WHERE at < now() - interval '1 minute')::text AS upto, bool_or(op = ANY($4::text[])) AS reset
+       FROM org_content_audit
+      WHERE entity='knowledge' AND entity_key=$1 AND op = ANY($2::text[] || $4::text[]) AND id > $3::bigint`,
+    [...params.slice(0, 3), RESET_OPS]);
   const r = await itemsPool.query<{ k: string; at: Date }>(
     `SELECT md5(convert_to(l.k, 'UTF8')) AS k, min(a.at) AS at
          FROM org_content_audit a,
               regexp_split_to_table(regexp_replace(coalesce(a.after->>'body_md', ''), $4, '', 'g'), E'\n') AS l(k)
         WHERE a.entity='knowledge' AND a.entity_key=$1 AND a.op = ANY($2::text[]) AND a.id > $3::bigint AND l.k <> ''
         GROUP BY l.k`, params);
-  return { lines: new Map(r.rows.map((row) => [row.k, row.at])), upto: u.rows[0]?.upto ?? null };
+  return { lines: new Map(r.rows.map((row) => [row.k, row.at])), upto: u.rows[0]?.upto ?? null, reset: u.rows[0]?.reset === true };
 };
+
+/**
+ * 이미 읽은 판의 본문을 비울 수 있는 일 — 파기는 지운 지식의 감사 본문을 모두 비우고, 휴지통 완전 삭제는 purge 를, 세션 흔적
+ *  지우기는 delete 를 남긴다. 이어 읽기는 비워진 판을 다시 읽지 않으므로, 그대로 두면 같은 이름으로 다시 만든 지식이 파기된 옛 판의
+ *  날을 받는다(종전 쿼리는 비워진 판을 보지 못한다).
+ */
+const RESET_OPS = ["delete", "purge"];
 
 export interface AuditLineScan {
   lines: Map<string, Date>;
   /** 이번에 다 읽었다고 볼 수 있는 마지막 감사 id. 새로 굳은 판이 없으면 null. */
   upto: string | null;
+  /** afterId 뒤에 지우기·파기 행이 있다 — 이어 붙이지 말고 처음부터 다시 만든다(처음부터 읽는 조회에서는 쓰지 않는다). */
+  reset?: boolean;
 }
 
 export interface FirstSeenIndexDeps {
@@ -70,8 +81,9 @@ export const FIRST_SEEN_INDEX_REBUILD_MS = 6 * 60 * 60_000;
  *  전문을 풀어 비용이 판 수에 비례하므로, 읽기·저장마다 전판을 다시 훑으면 판이 많은 지식을 다루는 세션이 매번 그만큼 기다리고
  *  DB 커넥션을 붙잡는다. 이어 읽기가 맞는 근거는 감사 기록이 쌓이기만 한다는 점이다 — 행을 지우거나 시각을 고치는 경로가 없어
  *  이미 읽은 판의 min(at) 은 그대로다. 예외는 파기가 본문을 비우는 경우(org_content_audit 를 UPDATE 하는 곳,
- *  trash-store.purgeDeleted 머리말)라, 색인을 FIRST_SEEN_INDEX_REBUILD_MS 마다 처음부터 다시 만든다. UPDATE 경로를 늘려
- *  이미 읽은 판의 시각이나 본문이 바뀌게 되면 이 색인이 그만큼 틀린다.
+ *  trash-store.purgeDeleted 머리말)라, 이어 읽기가 지우기·파기 행을 보면(reset) 처음부터 다시 만들고, 그와 별도로
+ *  FIRST_SEEN_INDEX_REBUILD_MS 마다도 처음부터 다시 만든다. UPDATE 경로를 늘려 이미 읽은 판의 시각이나 본문이 바뀌게 되면
+ *  이 색인이 그만큼 틀린다.
  *  같은 지식을 동시에 부르면 진행 중인 조회 하나를 함께 기다린다. 키는 테넌트와 지식 이름으로 가른다.
  */
 export function createFirstSeenIndex(deps: FirstSeenIndexDeps): (name: string, keys: string[]) => Promise<Map<string, Date>> {
@@ -95,13 +107,15 @@ export function createFirstSeenIndex(deps: FirstSeenIndexDeps): (name: string, k
   const refresh = async (docKey: string, name: string): Promise<Doc> => {
     const now = deps.now();
     const prev = docs.get(docKey);
-    if (!prev || now - prev.builtAt >= FIRST_SEEN_INDEX_REBUILD_MS) {
+    const rebuild = async (): Promise<Doc> => {
       const s = await deps.scan(name, null);
       const doc = { lines: s.lines, upto: s.upto, builtAt: now };
       store(docKey, doc);
       return doc;
-    }
+    };
+    if (!prev || now - prev.builtAt >= FIRST_SEEN_INDEX_REBUILD_MS) return rebuild();
     const s = await deps.scan(name, prev.upto);
+    if (s.reset) return rebuild();
     const before = prev.lines.size;
     for (const [k, at] of s.lines) {
       const had = prev.lines.get(k);

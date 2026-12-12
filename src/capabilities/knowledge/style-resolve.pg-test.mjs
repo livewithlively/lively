@@ -10,10 +10,14 @@
 //   S8 저장 응답의 시점 위반에 기준 날짜(anchors)와 고치는 법(fix)이 실리고 ask_human 은 없다(기준 날짜를 찾았으므로)
 //   S10 조직이 형식 적용에서 뺀 지식(writing_format.exempt_knowledge): 길이 거부 규칙에 걸리는 저장도 받고 안내를 싣지 않는다 ·
 //       홈 경로를 바꾸지 않는다 · 에이전트의 형식 정리 저장(style_fix)은 400 · 읽기는 style.exempt · 목록에 없는 지식은 종전대로 422
+//   S11 파기(휴지통 완전 삭제 · 세션 흔적 지우기)한 지식을 같은 이름으로 다시 만들면, 이미 색인을 든 프로세스도 기준 날짜를
+//       비워진 옛 판이 아니라 새 판에서 찾는다
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
-const { knowledgeSave, knowledgeSetTitle } = await import(`${DIST}/capabilities/knowledge/authoring.js`);
+const { knowledgeSave, knowledgeSetTitle, knowledgeDelete } = await import(`${DIST}/capabilities/knowledge/authoring.js`);
 const { knowledgeGet } = await import(`${DIST}/capabilities/knowledge/read.js`);
+const { trashCapabilities } = await import(`${DIST}/capabilities/trash.js`);
+const { purgeFootprint } = await import(`${DIST}/v6/session-footprint-store.js`);
 //  형식 조회는 워크스페이스별로 캐시된다(runtime-config getWritingFormat) — DB 를 직접 고친 뒤엔 비워야 새 형식이 보인다.
 const { invalidateWritingFormatCache } = await import(`${DIST}/org/store/runtime-config.js`);
 
@@ -187,7 +191,8 @@ try {
     await save({ name, title: "꺼진 조직 문서", body_md: "배포 절차를 정한다.\n\n## 🔴 절차\n\n- 결제 연동은 아직 배포 대기 중이다.", category: CAT, type: "how-to" });
     const scans = [];
     const realQuery = itemsPool.query.bind(itemsPool);
-    const spy = () => { itemsPool.query = (...a) => { const sql = typeof a[0] === "string" ? a[0] : a[0]?.text ?? ""; if (/strpos\(a\.body/.test(sql)) scans.push(sql); return realQuery(...a); }; };
+    //  감사 판 본문을 줄로 푸는 조회(style-resolve scanAuditLines) — 조회 꼴이 바뀌면 이 식도 함께 바꾼다(안 맞으면 이 검사는 늘 통과한다).
+    const spy = () => { itemsPool.query = (...a) => { const sql = typeof a[0] === "string" ? a[0] : a[0]?.text ?? ""; if (/regexp_split_to_table/.test(sql)) scans.push(sql); return realQuery(...a); }; };
     const unspy = () => { itemsPool.query = realQuery; };
     const fmtNow = (await itemsPool.query(`SELECT writing_format FROM org_runtime_config WHERE id=1`)).rows[0].writing_format;
     try {
@@ -243,6 +248,33 @@ try {
       chk("S10 목록에서 빼면 읽기 신호가 종전대로(본문 길이 위반) 돌아온다", back.style?.exempt === undefined && back.style?.findings?.some((f) => f.rule === "body_length"), JSON.stringify(back.style));
     } finally {
       await itemsPool.query(`UPDATE org_runtime_config SET writing_format=$1 WHERE id=1`, [JSON.stringify(fmtNow)]); invalidateWritingFormatCache();
+    }
+  }
+
+  // ── S11 파기한 지식을 같은 이름으로 다시 만들면 기준 날짜는 새 판에서 — 이 프로세스가 옛 판의 색인을 들고 있어도 ──
+  {
+    const web = { actor: AGENT, source: "web", viewer: AGENT };
+    const contentPurge = trashCapabilities.find((c) => c.name === "content_purge");
+    const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const anchorOf = async (name) => (await knowledgeGet.handler({ name }, { userId: AGENT }, mcp)).style?.findings?.find((f) => f.rule === "undated_status")?.anchors?.[0];
+    for (const [label, purge] of [
+      ["휴지통 완전 삭제", async (name) => {
+        await knowledgeDelete.handler({ name }, { userId: AGENT }, web);
+        await contentPurge.handler({ entity: "knowledge", key: name }, { userId: AGENT }, web);
+      }],
+      ["세션 흔적 지우기", async (name) => { await purgeFootprint({ knowledge: [name] }, null, null, AGENT); }],
+    ]) {
+      const name = `${P}purged-${label === "휴지통 완전 삭제" ? "trash" : "footprint"}`;
+      const body = "배포 절차를 정한다.\n\n- 결제 연동은 아직 배포 대기 중이다.\n- 재시도는 3회다.";
+      await save({ name, title: "배포 절차", body_md: body, category: CAT, type: "how-to" });
+      await itemsPool.query(`UPDATE org_content_audit SET at = '2026-09-05T03:00:00Z' WHERE entity='knowledge' AND entity_key=$1`, [name]);
+      const first = await anchorOf(name);   // 이 프로세스 색인에 옛 판(2026-09-05)이 든다
+      chk(`S11 ${label} 전제 — 파기 전 기준 날짜는 옛 판의 날이다`, first?.date === "2026-09-05", JSON.stringify(first));
+      await purge(name);
+      await save({ name, title: "배포 절차", body_md: body, category: CAT, type: "how-to" });
+      const again = await anchorOf(name);
+      chk(`S11 ${label} 뒤 같은 이름으로 다시 만든 지식의 기준 날짜는 비워진 옛 판이 아니라 새 판의 날이다`,
+        [today(), new Date().toISOString().slice(0, 10)].includes(again?.date) && again.basis === "first_version", JSON.stringify(again));
     }
   }
 } catch (e) {
