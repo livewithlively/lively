@@ -1,6 +1,6 @@
 // 지식 줄의 처음 판 시각 증분 색인(createFirstSeenIndex) 테스트.
 //  감사 기록을 매번 처음부터 읽지 않고 직전 자리 뒤의 판만 이어 읽되, 답은 처음부터 읽은 것과 같아야 한다.
-//  재구축 주기·지우기·파기 뒤 재구축·테넌트 격리·실패 시 불변·동시 호출 합치기·지식 수와 줄 키 합 상한을 지킨다.
+//  재구축 주기·지우기·파기 뒤 재구축·테넌트 격리·실패 시 불변·동시 호출 합치기·지식 수와 줄 키 합 상한(혼자 넘는 지식은 담지 않는다)을 지킨다.
 import assert from "node:assert/strict";
 import {
   createFirstSeenIndex,
@@ -145,7 +145,7 @@ function harness(respond: Respond) {
   assert.equal(last().afterId, null);
 }
 
-// 행위 10: 줄 키 합이 FIRST_SEEN_INDEX_KEYS 를 넘으면 오래 쓰지 않은 지식부터 버리되, 방금 갱신한 지식 하나는 혼자 넘어도 남는다.
+// 행위 10: 줄 키 합이 FIRST_SEEN_INDEX_KEYS 를 넘으면 오래 쓰지 않은 지식부터 버린다(혼자 넘는 지식은 행위 12).
 {
   const many = (n: number): AuditLineScan => {
     const m = new Map<string, Date>();
@@ -153,7 +153,7 @@ function harness(respond: Respond) {
     return { lines: m, upto: "10" };
   };
   const { index, last } = harness((name, after) =>
-    after !== null ? nothingNew : name === "big" ? many(FIRST_SEEN_INDEX_KEYS - 1) : name === "huge" ? many(FIRST_SEEN_INDEX_KEYS + 1) : scanOf({ x: 1 }, "10"),
+    after !== null ? nothingNew : name === "big" ? many(FIRST_SEEN_INDEX_KEYS - 1) : scanOf({ x: 1 }, "10"),
   );
   await index("a", []);
   await index("b", []);
@@ -162,11 +162,6 @@ function harness(respond: Respond) {
   assert.equal(last().afterId, "10");
   await index("a", []);
   assert.equal(last().afterId, null);
-
-  const top = `k${FIRST_SEEN_INDEX_KEYS}`;
-  assert.deepEqual(await index("huge", [top]), new Map([[top, t(1)]]));
-  assert.deepEqual(await index("huge", [top]), new Map([[top, t(1)]]));
-  assert.equal(last().afterId, "10");
 }
 
 // 행위 10(이어 읽기로 늘 때): 이어 읽은 키도 합에 들어가, 그 때문에 상한을 넘으면 오래 쓰지 않은 지식을 버린다.
@@ -194,6 +189,46 @@ function harness(respond: Respond) {
   await index("k", []);
   assert.deepEqual(await index("k", ["old", "fresh"]), lines({ fresh: 5 }));
   assert.deepEqual(h.calls.map((c) => c.afterId), [null, "10", null]);
+}
+
+// 행위 12: 혼자 FIRST_SEEN_INDEX_KEYS 를 넘는 지식은 이번 답만 맞게 돌려주고 색인에 담지 않는다 — 다음 호출은 다시 처음부터 읽고,
+//  다른 지식을 밀어내지 않으며, 그 키가 줄 키 합에 남지 않는다. 이어 읽기로 혼자 넘게 된 지식도 같다.
+{
+  const many = (n: number, upto: string): AuditLineScan => {
+    const m = new Map<string, Date>();
+    for (let i = 0; i < n; i++) m.set(`k${i}`, t(1));
+    return { lines: m, upto };
+  };
+  let grown = false;
+  const { index, last } = harness((name, after) => {
+    if (name === "huge") return many(FIRST_SEEN_INDEX_KEYS + 1, "10");
+    if (name === "big") return after === null ? many(FIRST_SEEN_INDEX_KEYS - 1, "10") : nothingNew;
+    if (name === "grow") {
+      if (after === null) return grown ? many(FIRST_SEEN_INDEX_KEYS + 1, "20") : many(FIRST_SEEN_INDEX_KEYS - 1, "10");
+      grown = true;
+      return { lines: lines({ g1: 2, g2: 2 }), upto: "20" };
+    }
+    return after === null ? scanOf({ x: 1 }, "10") : nothingNew;
+  });
+  await index("a", []);
+  const top = `k${FIRST_SEEN_INDEX_KEYS}`;
+  assert.deepEqual(await index("huge", [top, "nope"]), new Map([[top, t(1)]]));
+  await index("huge", []);
+  assert.equal(last().afterId, null, "혼자 상한을 넘는 지식이 색인에 남았다");
+  await index("a", []);
+  assert.equal(last().afterId, "10", "담지 않을 지식이 다른 지식을 밀어냈다");
+  await index("big", []);   // a(1) + big(상한-1) = 상한 — 넘지 않으므로 a 가 남는다. 버린 지식의 키가 합에 남았으면 a 가 밀려난다.
+  await index("a", []);
+  assert.equal(last().afterId, "10", "버린 지식의 줄 키가 합에 남았다");
+
+  await index("grow", []);   // 상한-1 로 담긴다(합이 넘어 big 이 밀려난다)
+  assert.deepEqual(await index("grow", ["g1", "k0"]), lines({ g1: 2, k0: 1 }));
+  assert.equal(last().afterId, "10");
+  await index("grow", []);
+  assert.equal(last().afterId, null, "이어 읽기로 혼자 상한을 넘은 지식이 색인에 남았다");
+  await index("big", []);
+  await index("a", []);
+  assert.equal(last().afterId, "10", "이어 읽기로 버린 지식의 줄 키가 합에 남았다");
 }
 
 console.log("style-resolve-index: ok");

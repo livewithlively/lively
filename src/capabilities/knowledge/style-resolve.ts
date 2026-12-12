@@ -95,6 +95,9 @@ export function createFirstSeenIndex(deps: FirstSeenIndexDeps): (name: string, k
   const store = (docKey: string, doc: Doc): void => {
     const old = docs.get(docKey);
     if (old) { totalKeys -= old.lines.size; docs.delete(docKey); }
+    //  혼자 상한을 넘는 지식은 담지 않는다 — 이번 답은 그대로 쓰고 다음 호출은 처음부터 다시 읽는다(종전 쿼리와 같은 비용).
+    //   담으면 그 지식 크기만큼 상한이 없어진다. 다른 지식도 밀어내지 않는다.
+    if (doc.lines.size > FIRST_SEEN_INDEX_KEYS) return;
     docs.set(docKey, doc);
     totalKeys += doc.lines.size;
     while (docs.size > 1 && (docs.size > FIRST_SEEN_INDEX_DOCS || totalKeys > FIRST_SEEN_INDEX_KEYS)) {
