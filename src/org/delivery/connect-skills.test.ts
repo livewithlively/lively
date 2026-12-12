@@ -371,6 +371,12 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   const dont = common.slice(common.indexOf("### 하지 말 것"));
   assert.match(dont, /영어로 쓰는 것 — 첫 문장뿐 아니라 중간의 진행 메모도/, "★ S9 «하지 말 것» 이 첫 문장만 막는다");
   assert.doesNotMatch(dont, /- 첫 문장을 영어로 시작하는 것\./, "S9 옛 줄이 남았다");
+  //  (운영 실측 2026-12-13) 입구 스킬을 읽자마자 «App named → go to liv-connect-clickup directly.» 라고 썼다 — 규칙이 맨 아래(공통)에만 있어서다.
+  //   입구 스킬 맨 위(첫 문단 바로 아래)에도 한 줄 둔다.
+  const router = fs.readFileSync(path.join(SRC_DIR, "_router.md"), "utf8");
+  const top = router.split("\n").slice(0, 6).join("\n");   // 제목 · 첫 문단 바로 아래
+  assert.match(top, /\*\*쓰는 글은 전부 한국어다\*\*/, "★ S9 입구 스킬 맨 위에 한국어 규칙이 없다(스킬을 넘기는 한 줄이 영어로 나간다)");
+  assert.match(top, /스킬을 넘길 때의 한 줄/, "S9 스킬을 넘기는 한 줄까지 덮는다");
   ok("S9 사람에게 보이는 글은 진행 메모까지 한국어");
 }
 

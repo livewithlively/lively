@@ -140,7 +140,7 @@ export type { ToolKind, OrgTool, OrgToolInput } from "./store/tools.js";
 // ── org_harness_asset(하네스 자산) + org_asset_pref(per-member 오버라이드 #699) ──
 export {
   assetContentHash, listOrgHarnessAssets, listEnabledAssets, getOrgHarnessAsset, countMemberDraftAssets,
-  upsertOrgHarnessAsset, removeOrgHarnessAsset,
+  upsertOrgHarnessAsset, removeOrgHarnessAsset, listAssetVersionMarks,
   harnessAssetRiskPolicy, setHarnessAssetRiskBlock, recordHarnessAssetRiskAck,
   getAssetPref, listAssetPrefs, setAssetPref, clearAssetPref, clearAssetPrefs,
 } from "./store/harness-assets.js";

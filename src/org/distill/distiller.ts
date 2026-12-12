@@ -294,8 +294,8 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
   //  수렴 보장: 재판정 배치를 낼 때 markDistillerSeen 이 seen_at 을 now() 로 **갱신**하므로 다음 배치엔 다시 빠진다.
   //  ⚠ 이 술어는 source.updated_at 이 '내용이 바뀐 시각'이라는 전제 위에 선다(mirror-source 가 contentChanged
   //   일 때만 전진시킨다). 그 게이팅이 풀리면 일일 full 스윕마다 전량이 재증류된다.
-  return `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at)
-        AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at)`;
+  return `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at OFFSET 0)
+        AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at OFFSET 0)`;
 }
 
 // 인박스 쿼리 조립(순수 — 테스트 seam). 실행은 listDistillerInbox.

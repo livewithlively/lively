@@ -558,3 +558,6 @@
 .cnh-note[data-who="me"] { border-color: var(--blue); }
 .cnh-note-h { margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); }
 .cnh-note-t { margin: 0; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; max-height: 9.5em; overflow: auto; }
+
+/* (#5999) 바로 연결 — 허용 화면을 못 열었을 때의 [다시 열기] */
+.cnh-now-retry { margin-top: 10px; align-self: flex-start; }

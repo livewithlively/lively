@@ -156,6 +156,14 @@ export interface SessionReclaimPolicy {
    */
   stop_asking_minutes: number;
   /**
+   * #6174 **하네스 종료 규칙 — 오래 남은 «백그라운드» 세션을 다시 보는 간격(분)**. 마지막 턴 끝 보고가 «백그라운드 작업 있음» 인 세션은 위 N 으로는
+   *  끄지 않는다(도는 일을 지킨다). 그런데 그 수는 턴이 끝날 때만 보고되어 작업이 끝난 뒤에도 옛 값으로 굳는다(실측 2026-12-13: 그런 세션 5개가
+   *  최장 21일 남았고, 프로세스를 본 넷 중 셋은 도는 작업이 없었다). 아무도 안 본 지 이만큼 지나면: 그 컨테이너에 실제로 도는 작업이 없으면 끄고,
+   *  있으면 그 세션에 확인 글을 보낸다(원격 PC 의 node_stop_stale_minutes 와 같은 규칙 — 대화 id 없는 세션은 여기선 옛 회수 시계가 맡는다).
+   *  0 = 끔(그 세션은 남는다). 기본 1440(상민님 2026-12-13).
+   */
+  stop_stale_minutes: number;
+  /**
    * #5043 **원격 PC(멤버 노드) 하네스 종료 규칙 — 켜기**. 위 N·M 규칙을 구성원이 연결한 컴퓨터의 세션에도 적용한다(sessions/node-stop-rule.ts).
    *  워크스페이스 기본값이고, 컴퓨터마다 따로 정할 수 있다(org_node.stop_rule — 비운 칸은 이 값을 따른다).
    *  기본 꺼짐 — 처음엔 컴퓨터별로 켜서 실측하고 넓힌다(상민님 2026-10-27 «이 맥미니 먼저 켜고 실측 → 다른 원격 PC 로»).
@@ -197,6 +205,7 @@ export const DEFAULT_SESSION_RECLAIM_POLICY: SessionReclaimPolicy = {
   restore_same_id: true,     // #4694 — 기본 켬(T3 자리 이름 전 테넌트 롤아웃 뒤 · 2026-10-15). 셀프호스트는 이 값과 무관하게 늘 같은 id
   stop_done_minutes: 3,      // #4695 T5 — 완료+안 봄 3분 뒤 하네스를 끈다(매니지드만 — 셀프호스트는 규칙 자체가 안 돈다)
   stop_asking_minutes: 60,   // #4695 T5 — 질의+안 봄 60분 뒤(T2 승인 대기 상한 1시간)
+  stop_stale_minutes: 1440,  // #6174 — 오래 남은 «백그라운드» 세션 확인 24시간(원격 PC 와 같은 값)
   node_stop_enabled: false,  // #5043 — 원격 PC 규칙은 기본 꺼짐(컴퓨터별로 켜서 실측 → 넓힘)
   node_stop_done_minutes: 30,      // #5043 — 원격 PC 완료+안 봄 30분
   node_stop_asking_minutes: 180,   // #5043 — 원격 PC 질의+안 봄 3시간
@@ -290,6 +299,7 @@ const policy = definePolicy<SessionReclaimPolicy>({
     // #4695 T5 — 신규 노브라 loose 금지(0='끔'이 의미 있는 선택). env 시드는 게이트웨이 전체 기본값의 자리, 관리탭은 워크스페이스별.
     stop_done_minutes: { env: "LIVELY_SESSION_STOP_DONE_MIN", min: RECLAIM_TTL_MIN_MIN, max: RECLAIM_TTL_MIN_MAX },
     stop_asking_minutes: { env: "LIVELY_SESSION_STOP_ASKING_MIN", min: RECLAIM_TTL_MIN_MIN, max: RECLAIM_TTL_MIN_MAX },
+    stop_stale_minutes: { env: "LIVELY_SESSION_STOP_STALE_MIN", min: RECLAIM_TTL_MIN_MIN, max: RECLAIM_TTL_MIN_MAX },
     // #5043 — 원격 PC 규칙. 같은 규약(신규 노브라 loose 금지). env 는 게이트웨이 전체 기본값, 관리탭은 워크스페이스별, 컴퓨터별 값은 org_node.stop_rule.
     node_stop_enabled: { kind: "bool", env: "LIVELY_NODE_STOP_ENABLED" },
     node_stop_done_minutes: { env: "LIVELY_NODE_STOP_DONE_MIN", min: RECLAIM_TTL_MIN_MIN, max: RECLAIM_TTL_MIN_MAX },

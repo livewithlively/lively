@@ -64,11 +64,12 @@ test("[W3] run-unit 의 최상위는 순수 — 값 import 가 없다(판 엔트
 test("[W4] ★ 게이트웨이 — 경로를 먼저 정하고, 판 경로는 락 안에서 «판 먼저 · 행 나중»", () => {
   const start = fn(TRACKER, "export async function startConnectorRun(");
   before(start, "decideRunRoute(system, opts.collectorId)", "startRunInUnit(", "경로 판정 없이 판을 띄운다");
-  before(start, "startRunInUnit(", "startRunAsChild(system, opts, note)", "판을 먼저 시도하고, 안 서면 자식으로");
+  before(start, "startRunInUnit(", "startRunAsChild(system, opts, note, { scopeSql, scopeVal })", "판을 먼저 시도하고, 안 서면 자식으로");
   assert.match(start, /if \(viaUnit\.kind === "started"\) return viaUnit\.result;/);
+  const lock = fn(TRACKER, "async function lockScopeAndFindRunning(");
+  before(lock, "pg_advisory_xact_lock(", "SELECT id FROM connector_run WHERE ${scope.scopeSql} AND status='running'", "락을 잡고 나서 «이미 도는가» 를 다시 본다");
   const unit = fn(TRACKER, "async function startRunInUnit(");
-  before(unit, "pg_advisory_xact_lock(", "SELECT id FROM connector_run WHERE ${scope.scopeSql} AND status='running'", "락을 잡고 나서 «이미 도는가» 를 다시 본다");
-  before(unit, "SELECT id FROM connector_run WHERE ${scope.scopeSql} AND status='running'", "nextval(pg_get_serial_sequence('connector_run','id'))", "도는 수집이 있으면 id 도 안 받는다");
+  before(unit, "lockScopeAndFindRunning(client, scope)", "nextval(pg_get_serial_sequence('connector_run','id'))", "도는 수집이 있으면 id 도 안 받는다");
   before(unit, "nextval(pg_get_serial_sequence('connector_run','id'))", "u.launchRunUnit(", "판은 받은 id 로 선다");
   before(unit, "u.launchRunUnit(", "await insert(\"running\"", "★ 행은 판이 선 **뒤에** 만든다(busy 에 빈 행이 안 쌓인다)");
   assert.match(unit, /withTx\(async \(client\)/, "락·행 삽입이 한 트랜잭션");

@@ -27,11 +27,13 @@ export interface HubTile {
   linked?: boolean;
   /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 범위 정하기 · 원인 보기 — connect-routes-view rowView 의 button). */
   act?: string;
+  /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
+  direct?: boolean;
 }
 
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string }
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; direct?: boolean }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -165,7 +167,7 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.direct ? { direct: true } : {}) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 등록된 저장소가 있으면 그것으로도 연결됨이다(저장소 수가 아랫줄).
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
@@ -315,7 +317,8 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  * 차례 한 칸 — 자료 정리 승인(seat) · 연결할 앱 줄(app) · 데이터베이스 줄(db) · 코드 저장소 줄(git). 열쇠는 그 줄의 열쇠.
  *  from — 데이터 줄을 맡길 때의 그 줄 글(«연결 전» · «2곳 연결됨»). 그 줄은 여러 곳을 셀 수 있어 «연결됨» 만으로는 끝을 알 수 없다 — 글이 바뀌어야 끝이다.
  */
-export interface PlanItem { key: string; kind: 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string }
+/** way 'direct' — (#5999) AI 없이 가져오기 창이 허용 화면을 바로 여는 앱 칸. 없으면 연결 AI 가 맡는다. */
+export interface PlanItem { key: string; kind: 'seat' | 'app' | 'db' | 'git'; label: string; icon: string; from?: string; way?: 'direct' }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -352,14 +355,89 @@ export function seatAtFinish<T extends { harness: string; label: string }>(seat:
 
 /** 차례를 짠다 — 자료 정리 승인(있으면) → 고른 줄(고른 차례 · 겹치면 한 번). */
 export function runPlan(seat: { harness: string; label: string } | null,
-  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word'>>>): PlanItem[] {
-  const out: PlanItem[] = seat ? [{ key: 'seat:' + seat.harness, kind: 'seat', label: seat.label, icon: seat.harness }] : [];
+  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct'>>>): PlanItem[] {
+  //  (#5999) «바로 연결» 칸이 맨 앞이다 — AI 를 기다리지 않고 사람이 로그인 · 허용만 하면 끝나는 칸부터. 그 뒤에 승인 칸 · AI 가 맡는 칸.
+  //   고른 순서는 묶음 안에서 지킨다.
+  const direct: PlanItem[] = [];
+  const rest: PlanItem[] = [];
+  const seen = new Set<string>();
   for (const t of picked) {
-    if (out.some((x) => x.key === t.key)) continue;
+    if (seen.has(t.key)) continue;
+    seen.add(t.key);
     const dk = t.kind ? dataKindOf({ kind: t.kind, pane: t.pane ?? '' }) : null;
-    out.push(dk ? { key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' } : { key: t.key, kind: 'app', label: t.label, icon: t.icon });
+    if (dk) rest.push({ key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' });
+    else if (t.direct) direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
+    else rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon });
   }
-  return out;
+  //  ⚠ 승인 칸은 받은 대로 싣는다 — «바로 연결만 골랐으면 승인을 얹지 않는다» 는 부르는 쪽(가져오기 시작)이 정한다(planNeedsAi).
+  //   여기서 빼면 끝내기 전의 «승인만» 차례(runPlan(seat, []))가 빈 차례가 된다(격리 리뷰 2026-12-12 — 승인 창이 아무것도 시작하지 못했다).
+  return [...direct, ...(seat ? [{ key: 'seat:' + seat.harness, kind: 'seat' as const, label: seat.label, icon: seat.harness }] : []), ...rest];
+}
+
+/** (#5999) 이 차례에 AI 가 맡을 칸이 있나 — 없으면(전부 «바로 연결») AI 로그인도 자료 정리 승인도 얹지 않는다. */
+export function planNeedsAi(plan: ReadonlyArray<Pick<PlanItem, 'way'>>): boolean {
+  return plan.some((it) => it.way !== 'direct');
+}
+
+/** 받아 둔 허용 화면 주소를 다시 써도 되는 시간 — 주소에 든 서명 state 가 10분 뒤 죽는다(서버 oauth-broker signState). 여유를 두고 8분. */
+export const DIRECT_URL_FRESH_MS = 8 * 60_000;
+/**
+ * (순수) 화면을 떠났다 돌아왔을 때, 남아 있는 «바로 연결» 자리를 버리고 그 칸을 다시 시작해야 하나.
+ *  · 주소를 받기 전에 떠났다(주소도 오류도 없다 — 다시 열 단추조차 없이 «여는 중» 에 갇힌다)
+ *  · 받은 주소가 오래됐다(그 주소로 허용하면 서버가 state 만료로 거절한다)
+ *  허용을 마치고 돌아와 확인 중이거나(back) 이미 오류를 보이고 있으면(err) 그대로 둔다 — 그쪽은 제 길(시한 · [다시 열기])이 있다.
+ */
+export function directStale(d: { url: string; back: boolean; err: string; at: number } | null | undefined, now: number): boolean {
+  if (!d || d.back || d.err) return false;
+  return !d.url || !(d.at > 0) || now - d.at >= DIRECT_URL_FRESH_MS;
+}
+
+/** 허용을 마치고 돌아온 뒤 서버가 «연결됨» 이라고 할 때까지 기다리는 시간 — 넘으면 막힌 것으로 보고 [다시 열기] 를 낸다. */
+export const DIRECT_BACK_MS = 60_000;
+/** (순수) 돌아온 지 DIRECT_BACK_MS 가 지났나 — 돌아온 때를 모르면(0 · 없음) 아니다. */
+export function directBackLate(backAt: number | null | undefined, now: number): boolean {
+  return typeof backAt === 'number' && backAt > 0 && now - backAt >= DIRECT_BACK_MS;
+}
+
+/**
+ * (#5999) «바로 연결» 칸이 허용 화면 주소를 받는 문 — 앱 키 → 서버 문과 보낼 값. 권한은 각 문의 종전 판정 그대로다(새 문을 만들지 않는다).
+ *  구글은 드라이브만 요청한다(종전 기본 — 지메일은 사람이 상세에서 따로 고른다).
+ */
+export const DIRECT_START: Readonly<Record<string, { path: string; body?: Record<string, unknown> }>> = {
+  slack: { path: '/api/ui/me/oauth/connect', body: { server: 'slack' } },
+  notion: { path: '/api/ui/org/notion/collect/connect' },
+  linear: { path: '/api/ui/org/linear/collect/connect' },
+  google: { path: '/api/ui/org/google/collect/connect', body: { services: ['drive'] } },
+  outlook: { path: '/api/ui/org/outlook/connect' },
+};
+/** 차례 칸 열쇠(`app:slack`) → 그 앱의 문. 바로 연결 칸이 아니거나 문이 없으면 null. */
+export function directStartOf(it: Pick<PlanItem, 'key' | 'way'>): { app: string; path: string; body?: Record<string, unknown> } | null {
+  if (it.way !== 'direct' || !it.key.startsWith('app:')) return null;
+  const app = it.key.slice(4);
+  const d = Object.prototype.hasOwnProperty.call(DIRECT_START, app) ? DIRECT_START[app] : undefined;
+  return d ? { app, ...d } : null;
+}
+/**
+ * 문의 답 풀이 — 열 주소(https 만) · 이미 연결돼 있다(authorized) · 못 받았다(null).
+ *  주소는 https 만 연다 — 서버가 준 값이어도 브라우저 칸에 싣는 주소는 한 번 더 가린다(javascript: · file: 등).
+ */
+export function directAnswer(r: unknown): { url: string } | { authorized: true } | null {
+  const o = (r && typeof r === 'object' ? r : {}) as { authorized?: unknown; authorization_url?: unknown; url?: unknown };
+  if (o.authorized === true) return { authorized: true };
+  const u = typeof o.authorization_url === 'string' ? o.authorization_url : typeof o.url === 'string' ? o.url : '';
+  try { return u && new URL(u).protocol === 'https:' ? { url: u } : null; } catch { return null; }
+}
+/**
+ * 브라우저 칸의 주소가 «허용을 마치고 돌아온 화면» 인가 — 매니지드 중계의 결과 표지(`?<앱>=ok` · `?<앱>_error=`)나 직결 콜백(`/oauth/callback`).
+ *  돌아왔으면 가져오기 창이 상태를 곧바로 다시 읽는다(8초 틱을 기다리지 않는다). err — 실패 사유(없으면 '').
+ */
+export function directReturned(url: string, relay: (search: string) => { ok: boolean; err: string } | null): { ok: boolean; err: string } | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  const rr = relay(u.search);
+  if (rr) return { ok: rr.ok, err: rr.err };
+  if (u.pathname.replace(/\/+$/, '').endsWith('/oauth/callback')) return { ok: true, err: '' };
+  return null;
 }
 
 /** 차례 칸에 넣을 말. */

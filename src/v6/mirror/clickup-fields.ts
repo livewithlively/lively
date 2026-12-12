@@ -31,10 +31,44 @@ export function unechoDescription(
   base: Record<string, unknown> | null | undefined, theirs: string | null,
 ): { description: string | null; isPushEcho: boolean } {
   const echo = base?.description_echo;
+  const pushed = base?.description;
   if (typeof echo === "string" && theirs === echo) {
-    return { description: (base?.description as string | null | undefined) ?? null, isPushEcho: true };
+    return { description: (pushed as string | null | undefined) ?? null, isPushEcho: true };
+  }
+  // 수용한 위험: echo 가 없는 행에서 ClickUp 사람이 이스케이프, 빈 줄, 일반 줄 들여쓰기, 줄 끝 공백, `*`·`-` 불릿 기호,
+  //  `~`·`~~`, `[x](x)`·`x`, 표 구분선 꼴만 바꾼 편집은 수입되지 않는다. 수입돼야 하는 경계는 테스트 C32 가 지킨다.
+  if (echo == null && typeof pushed === "string" && typeof theirs === "string" && theirs !== pushed
+    && pushed.length <= DIALECT_FOLD_MAX_CHARS && theirs.length <= DIALECT_FOLD_MAX_CHARS
+    && dialectCompareKey(theirs) === dialectCompareKey(pushed)) {
+    return { description: pushed, isPushEcho: true };
   }
   return { description: theirs, isPushEcho: false };
+}
+
+const DIALECT_FOLD_MAX_CHARS = 50_000;
+
+const FENCE = /^\s*(```|~~~)/;
+const LIST_MARKER = /^\s*([*+-]|\d+[.)])\s+/;
+
+// ClickUp 은 목록 뒤에 이어지는 일반 줄을 4칸 들여 쓴다. 그래서 일반 줄의 앞 공백은 버리고, 목록 줄과 코드 펜스 안은 남긴다.
+function dialectCompareKey(s: string): string {
+  let inFence = false;
+  return s
+    .split("\n")
+    .map((raw) => {
+      if (FENCE.test(raw)) { inFence = !inFence; return raw.trim(); }
+      if (inFence) return raw.trimEnd();
+      const line = raw
+        .replace(/\\([!-/:-@[-`{-~])/g, "$1")
+        .replace(/\[([^\][\n]+)\]\(\1\)/g, "$1")
+        .replace(/~~/g, "~")
+        .trimEnd();
+      if (/^\s*[|:-][\s:|-]*$/.test(line) && line.includes("-") && line.includes("|")) return "|---|";
+      if (LIST_MARKER.test(line)) return line.replace(/^(\s*)[*-]\s+/, "$1- ");
+      return line.trimStart();
+    })
+    .filter((l) => l !== "")
+    .join("\n");
 }
 
 // 집합 3-way 머지(태그 등 이름 집합) — result = (ours − (base−theirs)) ∪ (theirs−base).

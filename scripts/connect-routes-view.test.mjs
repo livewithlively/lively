@@ -152,4 +152,29 @@ for (const ready of B) for (const heldBy of ["lively", "workspace"]) for (const 
     }
 ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 말이 있다`);
 
+// ── D (#5999 · 2026-12-12 상민 «로그인해야 하는 앱을 프론트에 보여주고 로그인받고») AI 없이 바로 연결할 수 있는 앱 ──
+//  D1 ★ 로그인형 다섯 앱 · 권하는 길이 라이블리 앱 길 · 그 길이 지금 시작할 수 있을 때(connect · reconnect)만 참
+//  D2 ★ 앱 등록이 먼저(register) · 준비 중(preparing) · 관리자 몫(ask_admin) · 이미 이어짐(collecting · set_scope)이면 거짓 — AI 가 맡거나 할 일이 없다
+//  D3 ★ 권하는 길이 토큰 · Claude 커넥터면 거짓(앱 길이 뒤에 있어도) · 권하는 길이 없으면 거짓
+//  D4 대상이 아닌 앱(피그마 · 클릭업 · 깃허브 — 깃허브는 코드 저장소 줄) · 못 읽은 앱(error) · 빈 값은 거짓
+{
+  const A = (app, routes, recommended = 0, extra = {}) => ({ app, label: app, app_ready: true, routes, recommended, blocked_before: [], ...extra });
+  for (const app of ["slack", "notion", "linear", "google", "outlook"]) {
+    assert.equal(V.directConnect(A(app, [{ kind: "app", state: "connect" }])), true, `★ D1 ${app} 연결 전인데 바로 연결이 아니다`);
+    assert.equal(V.directConnect(A(app, [{ kind: "app", state: "reconnect" }])), true, `D1 ${app} 다시 로그인`);
+  }
+  for (const st of ["register", "preparing", "ask_admin", "collecting", "set_scope", "connected", "off"]) {
+    assert.equal(V.directConnect(A("slack", [{ kind: "app", state: st }])), false, `★ D2 앱 길이 ${st} 인데 허용 화면을 바로 열려 한다`);
+  }
+  assert.equal(V.directConnect(A("slack", [{ kind: "app", state: "preparing" }, { kind: "ai", state: "connect" }], 1)), false, "★ D3 권하는 길이 Claude 커넥터인데 바로 연결이라 한다");
+  assert.equal(V.directConnect(A("linear", [{ kind: "token", state: "connect" }, { kind: "app", state: "connect" }], 0)), false, "★ D3 권하는 길이 토큰인데 바로 연결이라 한다");
+  assert.equal(V.directConnect(A("linear", [{ kind: "token", state: "connect" }, { kind: "app", state: "connect" }], 1)), true, "D3 권하는 길(둘째)이 앱 길이면 참");
+  assert.equal(V.directConnect(A("slack", [{ kind: "app", state: "connect" }], null)), false, "D3 권하는 길이 없다");
+  for (const app of ["figma", "clickup", "github", "gitlab", "zotero"]) assert.equal(V.directConnect(A(app, [{ kind: "app", state: "connect" }])), false, `★ D4 ${app} 은 대상이 아니다`);
+  assert.equal(V.directConnect(A("slack", [{ kind: "app", state: "connect" }], 0, { error: "못 읽음" })), false, "D4 못 읽은 앱");
+  assert.equal(V.directConnect(A("slack", null)), false);
+  assert.equal(V.directConnect(null), false);
+  ok(true, "D 바로 연결할 수 있는 앱 — 로그인형 다섯 앱 · 권하는 길이 지금 시작할 수 있는 라이블리 앱 길일 때만");
+}
+
 console.log(`connect-routes-view.test: ${pass} ok`);

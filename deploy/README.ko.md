@@ -183,6 +183,7 @@ ssh -i ~/.ssh/<key> ubuntu@<host> 'cd <APP_DIR> && bash deploy/update.sh --kit'
 | OS | Linux/systemd 전용(mac 은 단일 launchd — 스크립트가 `die` 한다) |
 | 앞단 | **AWS ALB 가 인스턴스 타깃에 직결**돼 있어야 한다. flip primitive 자체가 *ALB 타깃 그룹의 타깃 포트 스왑*이라, `--tg-arn` 없이는 실행되지 않는다(Caddy·nginx·traefik 앞단은 지원 대상 아님) |
 | TG 설정 | 헬스체크가 `traffic-port` 여야 한다(고정 포트면 포트별 판정이 성립하지 않아 flip 후 전면 outage). 진입 전 preflight 로 단언하고, 아니면 중단한다 |
+| ALB idle timeout | 게이트웨이는 놀고 있는 연결을 65초 유지해 ALB 기본 idle timeout(60초)보다 길다. ALB idle timeout 을 60초보다 늘렸다면 `LIVELY_HTTP_KEEPALIVE_MS` 를 그보다 크게 준다 — 아니면 게이트웨이가 막 닫은 연결을 ALB 가 재사용할 때 간헐적으로 502 가 난다 |
 | IAM | 박스 instance role 에 해당 TG 한정 `elbv2:RegisterTargets` · `DeregisterTargets` · `DescribeTargetHealth` · `DescribeTargetGroups` |
 | 릴리스 | 배포할 코드(dist + node_modules)가 **이미 준비된 디렉터리**로 박스에 있어야 한다. 릴리스 디렉터리를 만드는 일(빌드·전달)은 이 스크립트 밖이다 |
 
