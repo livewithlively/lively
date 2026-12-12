@@ -77,3 +77,11 @@ test("R4 · R5 — 비용은 넷째 자리 반올림 · 빈 입력은 빈 배열
   assert.equal(u.by_day[0]!.day, "2026-12-11", "UTC 16:30 은 서울로 다음 날");
   assert.deepEqual(usageRollup([], new Map(), dayUtc), { by_day: [], by_lane: [] });
 });
+
+test("E12(#6110 후속) — 레인별 합에는 오류 글(error_samples)을 합치지 않는다 · 합계 칸만(상세 한 건에서만 본다)", () => {
+  const u = usageRollup([run(1, "src:1", "2026-12-11T01:00:00Z", 10), run(2, "src:1", "2026-12-11T02:00:00Z", 10)], new Map([
+    [1, met({ tool_calls: 1, tool_errors: 1, tools: { "mcp__lively__knowledge_save": { calls: 1, errors: 1, result_chars: 455, error_samples: ["증류 배치에서는 전체 교체 안 됨"] } } })],
+    [2, met({ tool_calls: 1, tool_errors: 1, tools: { "mcp__lively__knowledge_save": { calls: 1, errors: 1, result_chars: 40, error_samples: ["body_md 가 필요합니다"] } } })],
+  ]), dayUtc);
+  assert.deepEqual(u.by_lane[0]!.tools["mcp__lively__knowledge_save"], { calls: 2, errors: 2, result_chars: 495 });
+});

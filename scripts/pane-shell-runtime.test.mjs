@@ -69,7 +69,7 @@
 //  (E7 옛 배치에 없던 기본 탭이 서는 것은 B0 · B3c · M1 이, E12 답 글의 지식 링크 → 문서 탭은 pane-our-link-runtime L4 가, E15 아래 칸의 옛 규칙은 B4 · B4b 가,
 //   E16 landingInApp 의 값은 pane-tabs C7–C13 이 본다)
 //  ★ 독 아래 탭 줄의 폭(#5577 원준 2026-12-11 «그 탭에 제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → «너 생각대로»)
-//  TW0 (배선) 곁칸 720 · 파일 탭 둘 · TW1 상한 216/176 — 이름은 줄어 탭 안에 · TW1b 툴팁 = 온전한 이름
+//  TW0 (배선) 곁칸 720 · 파일 탭 둘 · TW1 자리가 넉넉해도 다른 탭은 이름만 84 · 켜진 탭만 아이콘(216 까지) — 12-12 «여전히 너무 긴데» · TW1b 툴팁 = 온전한 이름
 //  TW2 파일 여덟 — 켜진 탭만 아이콘, 다른 탭은 이름만 84 · [n ▾] · TW4 끝만 다른 두 이름이 서로 다르게 줄어든다
 //  TW3 곁칸 340 · 자료 + 파일 일곱(신고 그 자리) — 줄 안에 온전히 보이는 탭 둘 이상 · 켜진 탭이 그중
 //  E1 페이지 오류 없음(그리는 중에 던진 것). 마운트 자체가 던지면(TDZ 등) 그 장면이 «장면이 던졌다» 로 실패한다
@@ -826,9 +826,12 @@ check(w.E18pre === "web" && w.E18blank === "web" && !!w.E18 && w.E18.blank === n
 const tw = R.tw || {};
 const files = (x) => (x && x.tabs ? x.tabs.filter((t) => /^editor/.test(t.k)) : []);
 const T1 = tw.R1, f1 = files(T1);
-check(!!T1 && T1.sub && T1.side >= 700 && f1.length === 2 && !T1.slides && !T1.compact, "TW0 (배선) 곁칸 720 · 독 아래 줄에 파일 탭 둘이 섰고 한 줄에 다 들어간다", T1 && { side: T1.side, sub: T1.sub, n: f1.length, slides: T1.slides });
-check(f1.length === 2 && f1.every((t) => t.w <= (t.on ? 216 : 176)) && f1.every((t) => /…/.test(t.text || "") && t.over === false),
-  "TW1 자리가 넉넉해도 긴 이름은 상한(켜진 탭 216 · 다른 탭 176)까지 — 이름은 줄어 탭 안에 든다(종전 380 · 320 으로 거의 다 폈다)", f1);
+check(!!T1 && T1.sub && T1.side >= 700 && f1.length === 2 && !T1.slides, "TW0 (배선) 곁칸 720 · 독 아래 줄에 파일 탭 둘이 섰고 한 줄에 다 들어간다", T1 && { side: T1.side, sub: T1.sub, n: f1.length, slides: T1.slides });
+const on1 = (T1 ? T1.tabs : []).find((t) => t.on), off1 = (T1 ? T1.tabs : []).filter((t) => !t.on);
+check(!!T1 && T1.compact && !!on1 && on1.lead && !!on1.text && on1.w <= 216 && off1.length === 2 && off1.every((t) => !t.lead && !!t.text && t.over === false && t.w === 84)
+  && f1.every((t) => /…/.test(t.text || "") && t.over === false),
+  "TW1 자리가 넉넉해도(곁칸 720 · 탭 셋) 다른 탭은 아이콘 없이 이름만 84 — 켜진 탭만 아이콘 · 이름(216 까지) · 긴 이름은 줄어 탭 안에(12-12 «여전히 너무 긴데»)",
+  T1 && { compact: T1.compact, on: on1, off: off1.map((t) => [t.k, t.w, t.lead, t.text, t.over]) });
 check(f1.length === 2 && f1.every((t, i) => t.tip.includes(["세션복제_띄울컴퓨터_지금라이브.png", "세션복제_띄울컴퓨터_고친판.png"][i])), "TW1b 줄어든 이름의 온전한 이름은 툴팁에", f1.map((t) => t.tip));
 const T2 = tw.R2, f2 = files(T2), on2 = f2.find((t) => t.on), off2 = (T2 ? T2.tabs : []).filter((t) => !t.on);
 check(!!T2 && T2.compact && f2.length === 8 && !!on2 && on2.lead && !!on2.text && off2.length === 8 && off2.every((t) => !t.lead && !!t.text && t.over === false && t.w === 84) && T2.more,

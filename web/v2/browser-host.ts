@@ -19,7 +19,7 @@ import {
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
-  dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_MS, type HandoffAnswer, handoffReplay, handoffWakeText } from './browser-host-kit.js';
+  dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta } from './vault-api.js';
 import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
@@ -1072,7 +1072,8 @@ function noticeDialog(key: string): void {
 }
 
 /** 떠 있는 넘기기의 답 — 탭 열쇠마다. 나눠 기다리는 다음 부름이 같은 답을 기다린다. */
-const handoffWaits = new Map<string, Promise<{ done: boolean; declined?: boolean }>>();
+type HandoffEnd = { done: boolean; declined?: boolean; byHuman?: boolean };
+const handoffWaits = new Map<string, Promise<HandoffEnd>>();
 /** (#5999) 지금 그 탭의 답을 기다리는 도구 호출 수 · 아직 아무 AI 도 안 가져간 사람의 답. */
 const handoffWaiters = new Map<string, number>();
 const handoffAnswers = new Map<string, HandoffAnswer>();
@@ -1093,7 +1094,7 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   //  나눠 기다리기(keep) — 도구를 짧게 끊는 하네스(Codex)는 같은 부탁을 여러 번 불러 이어서 기다린다.
   //  단추가 아직 떠 있으면 새로 띄우지 않고(알림도 다시 안 울린다) 그 부탁의 답을 그대로 기다린다.
   const was = t.handoff ? handoffWaits.get(t.key) : undefined;
-  let p: Promise<{ done: boolean; declined?: boolean }>;
+  let p: Promise<HandoffEnd>;
   if (was) p = was;
   else {
     notifyHuman(S, msg);
@@ -1103,21 +1104,29 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
     //  (#5999) 답이 오면 적어 두고, 그때 기다리는 AI 가 없으면 잠시 뒤에도 아무도 안 가져갔을 때 세션에 말을 넣어 깨운다 —
     //   AI 가 기다리다 떠난 뒤에 사람이 [완료]를 눌러도 연결이 그 자리에서 멈추지 않게(리니어 실측 2026-12-12).
     void p.then((r) => {
-      const ans: HandoffAnswer = { message: msg, at: Date.now(), r };
+      //  사람이 누른 답만 적는다 — 탭이 닫히거나 비워져 끝난 부탁은 사람의 답이 아니다(handoffByHuman).
+      if (!handoffByHuman(r)) return;
+      const ans: HandoffAnswer = { message: msg, at: Date.now(), r: { done: r.done, ...(r.declined ? { declined: true } : {}) } };
       handoffAnswers.set(t.key, ans);
       if ((handoffWaiters.get(t.key) ?? 0) > 0) return;
       window.setTimeout(() => {
-        if (handoffAnswers.get(t.key) !== ans) return;   // 그 사이 AI 가 다시 불러 가져갔다
-        handoffAnswers.delete(t.key);
-        void hostPost('/api/ui/terminal/sessions/' + encodeURIComponent(S) + '/prompt', { text: handoffWakeText(r) })
-          .catch((e) => console.warn('[browser] 넘기기 답을 세션에 넣지 못했습니다:', (e as Error)?.message));
+        const stillMine = handoffAnswers.get(t.key) === ans;   // 아니면 그 사이 AI 가 다시 불러 가져갔다
+        if (stillMine) handoffAnswers.delete(t.key);
+        //  새 부탁이 떠 있으면(AI 가 이미 다음 걸음 — 2단계 인증 등) 옛 답으로 깨우지 않는다.
+        if (!handoffShouldWake({ stillMine, newRequestUp: !!t.handoff, waiters: handoffWaiters.get(t.key) ?? 0 })) return;
+        void hostPost('/api/ui/terminal/sessions/' + encodeURIComponent(S) + '/prompt', { text: handoffWakeText(ans.r) })
+          .catch((e) => {
+            //  세션이 멈췄거나 그 컴퓨터가 답하지 않는다 — 조용히 버리지 않고 사람에게 알린다(눌렀는데 아무 일도 없는 화면을 막는다).
+            console.warn('[browser] 넘기기 답을 세션에 넣지 못했습니다:', (e as Error)?.message);
+            toast(HANDOFF_WAKE_FAIL);
+          });
       }, HANDOFF_WAKE_MS);
     });
   }
   if (!wait) return { ...summary(t), done: false, waiting: true, note: '사람에게 알렸습니다 — 그 탭에 부탁 글과 [완료] 단추가 떠 있습니다.' };
   let timer = 0;
   handoffWaiters.set(t.key, (handoffWaiters.get(t.key) ?? 0) + 1);
-  let r: { done: boolean; declined?: boolean } | { timeout: true };
+  let r: HandoffEnd | { timeout: true };
   try {
     r = await Promise.race([p, new Promise<{ timeout: true }>((res) => { timer = window.setTimeout(() => res({ timeout: true }), wait * 1000); })]);
   } finally {

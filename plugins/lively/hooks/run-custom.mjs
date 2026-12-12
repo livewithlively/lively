@@ -998,7 +998,8 @@ async function main() {
     if (block) {
       process.stdout.write(JSON.stringify(block) + "\n");
       //  #5964 — 조직 훅이 이 턴을 이어 가게 했다. work-flag 가 같은 Stop 에 보낸 idle 을 게이트웨이가 «작업 끝» 으로 밀지 않게(stop-hold.mjs).
-      await reportStopHold();
+      //   #6123 — 안쪽 실행이면 보내지 않는다(그 턴은 박스의 턴이 아니다 — 판정은 main() 이 잰 NESTED 를 그대로 넘긴다).
+      await reportStopHold({ nested: NESTED });
     }
     return;
   }
