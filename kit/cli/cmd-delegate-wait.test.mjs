@@ -8,7 +8,7 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import {
-  followDelegateLogs, logsReplyDone, isTerminalDelegateError, offlineMaxMs, delegateFailureLine, DELEGATE_OFFLINE_MAX_MS,
+  followDelegateLogs, logsReplyDone, isTerminalDelegateError, offlineMaxMs, delegateFailureLine, DELEGATE_OFFLINE_MAX_MS, DELEGATE_GONE_STREAK,
 } from "./cmd-delegate.mjs";
 
 /** 대본대로 답하는 가짜 서버 — 항목이 Error 면 던진다. 대본이 끝나면 시험이 무한 루프에 빠지지 않게 던진다. */
@@ -74,14 +74,25 @@ test("D5 상태는 종결인데 읽을 조각이 아직 있으면(done 표시 �
   assert.deepEqual(h.chunks, ["tail"]);
   assert.equal(h.calls[1], "/api/ui/delegate/7/logs?from=4");
 });
-test("D6 그 위탁이 없다(404) · 접속 열쇠가 죽었다(401·403) — 다시 묻지 않고 그만둔다", async () => {
+test("D6 그 위탁이 없다(404) · 접속 열쇠가 죽었다(401·403) — 연달아 두 번 같은 답이면 그만둔다(세 번째는 묻지 않는다)", async () => {
+  assert.equal(DELEGATE_GONE_STREAK, 2);
   for (const st of [404, 401, 403]) {
-    const h = harness([httpErr(st), { status: "done", done: true, exit: 0 }]);
+    const h = harness([httpErr(st), httpErr(st), { status: "done", done: true, exit: 0 }]);
     const r = await followDelegateLogs(7, h.io);
     assert.equal(r.gaveUp, "gone", String(st));
     assert.equal(r.error.status, st);
-    assert.equal(h.calls.length, 1, `${st} — 재시도 0`);
+    assert.equal(h.calls.length, 2, `${st} — 두 번 묻고 끝`);
   }
+});
+test("D6b 한 번뿐인 404(게이트웨이를 갈아 끼우는 순간)는 다시 묻는다 — 돌아오면 정상으로 끝나고, 사이에 닿으면 셈을 다시 한다", async () => {
+  const run = { status: "running", pending: false, chunk: "", next: 0, done: false, exit: null };
+  const h = harness([httpErr(404), run, httpErr(404), run, httpErr(403), netErr(), httpErr(404), { ...run, done: true, exit: 0 }]);
+  assert.deepEqual(await followDelegateLogs(7, h.io), { exit: 0 });
+});
+test("D6c 200 인데 본문이 비었거나 모양이 아니면 죽지 않고 다시 묻는다", async () => {
+  const h = harness([null, "<html>", { status: "running", pending: false, chunk: "", next: 0, done: true, exit: 0 }]);
+  assert.deepEqual(await followDelegateLogs(7, h.io), { exit: 0 });
+  assert.equal(h.calls.length, 3);
 });
 test("D7 잠깐의 끊김(네트워크 · 5xx)은 다시 묻는다 — 돌아오면 정상으로 끝난다", async () => {
   const h = harness([netErr(), httpErr(502), httpErr(500), { status: "running", pending: false, chunk: "ok", next: 2, done: true, exit: 0 }]);

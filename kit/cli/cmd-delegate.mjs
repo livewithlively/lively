@@ -152,6 +152,11 @@ function consumeStream(chunk, mirror) {
 const TERMINAL_STATUSES = ["done", "failed", "canceled"];
 /** 게이트웨이에 연달아 이만큼 못 닿으면 기다리기를 그만둔다(위탁 자체는 서버에서 계속 돈다). env LIVELY_DELEGATE_OFFLINE_MAX_SEC. */
 export const DELEGATE_OFFLINE_MAX_MS = 30 * 60_000;
+/**
+ * 소용없는 오류(②)를 연달아 이만큼 맞아야 그만둔다. 게이트웨이를 갈아 끼우는 순간의 라우터·프록시도 404·403 을 낼 수 있고, 그건 응답만으로는
+ *  «그 위탁이 없다» 와 구분되지 않는다 — 한 번은 다시 묻는다(2초 뒤). 진짜로 없는 위탁 · 죽은 열쇠는 다음 물음에도 같은 답이다.
+ */
+export const DELEGATE_GONE_STREAK = 2;
 /** (순수) 다시 물어도 소용없는 오류인가. */
 export function isTerminalDelegateError(e) {
   const s = Number(e && e.status);
@@ -173,18 +178,26 @@ export function offlineMaxMs(env = process.env) {
  */
 export async function followDelegateLogs(id, io) {
   const maxMs = io.offlineMaxMs ?? offlineMaxMs();
-  let from = 0, last = "", failingSince = 0;
+  let from = 0, last = "", failingSince = 0, goneStreak = 0;
   for (;;) {
     let r;
-    try { r = await io.api(`/api/ui/delegate/${id}/logs?from=${from}`, { timeoutMs: 20000 }); }
+    try {
+      r = await io.api(`/api/ui/delegate/${id}/logs?from=${from}`, { timeoutMs: 20000 });
+      //  200 인데 모양이 아니면(빈 본문 · 프록시의 엉뚱한 답) 일시 오류로 다룬다 — 아래에서 다시 묻는다.
+      if (!r || typeof r !== "object") throw new Error("로그 응답의 모양이 다릅니다");
+    }
     catch (e) {
-      if (isTerminalDelegateError(e)) return { exit: null, gaveUp: "gone", error: e };
+      if (isTerminalDelegateError(e)) {
+        if (++goneStreak >= DELEGATE_GONE_STREAK) return { exit: null, gaveUp: "gone", error: e };
+        await io.sleep(2000); continue;
+      }
+      goneStreak = 0;
       const now = io.now();
       if (!failingSince) failingSince = now;
       if (now - failingSince >= maxMs) return { exit: null, gaveUp: "offline", error: e };
       io.note(`(재연결: ${e.message})`); await io.sleep(2000); continue;
     }
-    failingSince = 0;
+    failingSince = 0; goneStreak = 0;
     if (r.pending) { if (last !== "queued") { io.note("적합한 노드를 기다리는 중…"); last = "queued"; } await io.sleep(2000); continue; }
     if (r.status === "running" && last !== "running") { io.note("워커에서 실행 중…"); last = "running"; }
     if (r.chunk) { from = r.next; io.chunk(r.chunk); }
@@ -203,15 +216,17 @@ async function streamAndExit(id, jsonMode) {
   });
   if (w.gaveUp === "gone") die(`위탁 #${id} 을 더 따라갈 수 없습니다 — ${w.error.message}`, 1);
   if (w.gaveUp === "offline") {
-    die(`게이트웨이에 ${Math.round(offlineMaxMs() / 60000)}분 넘게 닿지 않아 기다리기를 그만둡니다 — ${w.error.message}\n위탁 #${id} 은 서버에서 따로 돕니다. 연결이 돌아오면 \`lively delegate logs ${id}\` 로 결과를 받으세요.`, 1);
+    const maxSec = Math.round(offlineMaxMs() / 1000);
+    die(`게이트웨이에 ${maxSec >= 60 ? Math.round(maxSec / 60) + "분" : maxSec + "초"} 넘게 닿지 않아 기다리기를 그만둡니다 — ${w.error.message}\n위탁 #${id} 은 서버에서 따로 돕니다. 연결이 돌아오면 \`lively delegate logs ${id}\` 로 결과를 받으세요.`, 1);
   }
   const exitCode = w.exit;
   // 결과 텍스트는 스트림에서 직접 뽑은 게 우선(스케줄러 종결 마킹을 기다리지 않는다). 없으면 status 폴백.
   let result = _finalResult, error = null, status = "", placed = true;
   if (result === null) {
     for (let i = 0; i < 15; i++) {
-      const { task } = await api(`/api/ui/delegate/${id}`);
-      if (["done", "failed", "canceled"].includes(task.status)) { result = (task.result && task.result.summary) || ""; error = task.error; status = task.status; placed = !!task.node_id; break; }
+      //  끝난 뒤의 레코드 조회가 한 번 삐끗했다고 죽지 않는다 — 남은 횟수 안에서 다시 묻는다(못 읽으면 종전처럼 사유 없이 실패로 끝난다).
+      const task = await api(`/api/ui/delegate/${id}`).then((x) => x && x.task, () => null);
+      if (task && ["done", "failed", "canceled"].includes(task.status)) { result = (task.result && task.result.summary) || ""; error = task.error; status = task.status; placed = !!task.node_id; break; }
       await sleep(1000);
     }
   }
