@@ -378,6 +378,8 @@ export interface LivProfile {
   welcome_film_seen_at?: string | null;
   /** #6066 — 처음 설정의 소개 카드(라이블리가 무엇이고 왜 연결하나, 6장)를 끝까지 넘겼다. 처음 시각을 지킨다 — 있으면 다시 자동으로 뜨지 않는다. */
   intro_seen_at?: string | null;
+  /** #6152 — 소개 카드를 어디까지 봤나(0부터의 장 번호). 웹의 앱 받기에서 보다 앱으로 넘어가면 앱이 그 장부터 잇는다. 마지막 값으로 덮는다. */
+  intro_step?: number | null;
   /**
    * 이 워크스페이스에 **어떻게 들어왔나**(#1631, 원준 결정 2026-09-13) — 처음 설정의 갈래(주인 / 초대로 들어온 사람)와
    *  «터미널 → 내 컴퓨터 / 앱 받기» 장면을 보일지의 재료. 매니지드에선 계정 서버만 아는 사실이라, 처음 설정 현황(폴링 자리)이
@@ -669,7 +671,7 @@ export function withUploadDone(welcome: LivWelcome | null | undefined, at: Date)
 }
 
 export async function appendLivProfile(
-  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean; introSeen?: boolean },
+  id: string, patch: { work?: LivWork; decision?: LivDecision; declined?: LivDeclined; welcome?: LivWelcome; onboarded?: boolean; welcomeSeen?: boolean; welcomeDeferred?: boolean; collectDone?: boolean; uploadDone?: boolean; desktopSeen?: boolean; shareGuideSeen?: boolean; welcomeFilmDue?: boolean; welcomeFilmSeen?: boolean; introSeen?: boolean; introStep?: number },
 ): Promise<LivProfile> {
   const cur = await getLivProfile(id);
   const next: LivProfile = { ...cur };
@@ -689,6 +691,8 @@ export async function appendLivProfile(
   if (patch.welcomeFilmSeen && !cur.welcome_film_seen_at) next.welcome_film_seen_at = new Date().toISOString();
   // #6066 — 처음 설정의 소개 카드를 끝까지 넘겼다. 처음 시각을 지킨다.
   if (patch.introSeen && !cur.intro_seen_at) next.intro_seen_at = new Date().toISOString();
+  // #6152 — 소개 카드를 어디까지 봤나. 마지막 값(앞으로 넘기든 뒤로 가든 지금 보는 장)이다.
+  if (typeof patch.introStep === "number" && Number.isInteger(patch.introStep) && patch.introStep >= 0) next.intro_step = patch.introStep;
   // #2039 — 처음 설정을 끝냈다는 표식. 처음 찍힌 시각을 지킨다(다시 둘러봐도 '처음'이 뒤로 밀리지 않게).
   if (patch.onboarded && !cur.onboarded_at) next.onboarded_at = new Date().toISOString();
   // #2171 — 자동으로 처음 설정에 **보냈다**는 표식. 끝냈다는 뜻이 아니다(위와 별개 사실).

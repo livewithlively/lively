@@ -3,7 +3,7 @@
 //  실행: npm run build && node dist/terminal/session-flag-defaults.test.js
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { HARNESSES, sessionFlagDefaults, type Harness } from "./catalog.js";
+import { HARNESSES, livDistillRaise, livSessionFlags, sessionFlagDefaults, type Harness } from "./catalog.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -73,6 +73,67 @@ t("C8 실제 카탈로그 전부 — 돌려준 값이 세션 생성 검증(choic
   }
 });
 
+// ── E. 리브 세션의 두 등급(#6080 원준님 2026-12-11 «기본 sonnet, 2턴만 opus») ──
+//  엣지 표: 하네스 × 등급 → 플래그 / 지금 세션 플래그 → 2턴 직전 올릴 명령.
+t("E1 ★claude 대화 등급 = sonnet · high (리브가 보통 뜨는 값)", () => {
+  assert.deepEqual(livSessionFlags("claude", "chat"), { "--model": "sonnet", "--effort": "high" });
+});
+t("E2 ★claude 증류 등급 = 새 세션 화면 기본 opus · high", () => {
+  assert.deepEqual(livSessionFlags("claude", "distill"), sessionFlagDefaults("claude"));
+  assert.deepEqual(livSessionFlags("claude", "distill"), { "--model": "opus", "--effort": "high" });
+});
+t("E3 나누지 않은 하네스는 두 등급이 같다 — 떠 있는 채로 못 올리는 codex 의 2턴이 낮은 등급으로 돌지 않게", () => {
+  for (const k of ["codex", "antigravity", "grok", "opencode", "cursor", "shell", "nope"]) {
+    assert.deepEqual(livSessionFlags(k, "chat"), livSessionFlags(k, "distill"), k);
+  }
+});
+t("E4 덮는 값이 그 하네스 choices 밖이면 버리고 새 세션 기본을 쓴다(낡은 값으로 세션 생성 400 금지)", () => {
+  assert.deepEqual(livSessionFlags("claude", "chat", HARNESSES, { claude: { "--model": "gone-model", "--effort": "low" } }),
+    { "--model": "opus", "--effort": "low" });
+});
+t("E5 덮은 모델이 덮은 강도를 안 받으면 강도를 싣지 않는다", () => {
+  const fake: Harness[] = [{
+    key: "y", label: "Y", bin: "y", provider: { id: "o", label: "O" },
+    flags: [
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "big", "small"], default: "big" },
+      { name: "--effort", label: "강도", desc: "", type: "select", choices: ["", "low", "ultra"], default: "ultra" },
+    ],
+    effortsByModel: { big: ["low", "ultra"], small: ["low"] },
+  } as Harness];
+  assert.deepEqual(livSessionFlags("y", "chat", fake, { y: { "--model": "small" } }), { "--model": "small" });
+});
+t("E6 ★대화 등급 세션(sonnet/high) → 2턴 직전 /model opus 하나만(강도는 이미 high)", () => {
+  assert.deepEqual(livDistillRaise("claude", { "--model": "sonnet", "--effort": "high", "@auto_mode": "1" }), [{ axis: "model", value: "opus" }]);
+});
+t("E7 이미 증류 등급(#6080 이전에 연 리브 세션 opus/high) → 올리지 않는다", () => {
+  assert.deepEqual(livDistillRaise("claude", { "--model": "opus", "--effort": "high" }), []);
+});
+t("E8 장부가 없으면(세션 상태를 못 읽음) 올리지 않는다 · 장부 flags 가 비면(CLI 기본) 두 축 다 올린다", () => {
+  assert.deepEqual(livDistillRaise("claude", null), []);
+  assert.deepEqual(livDistillRaise("claude", undefined), []);
+  assert.deepEqual(livDistillRaise("claude", {}), [{ axis: "model", value: "opus" }, { axis: "effort", value: "high" }]);
+});
+t("E9 강도만 낮으면 강도만 올린다 · 순서는 모델 → 강도", () => {
+  assert.deepEqual(livDistillRaise("claude", { "--model": "opus", "--effort": "low" }), [{ axis: "effort", value: "high" }]);
+  assert.deepEqual(livDistillRaise("claude", { "--model": "haiku", "--effort": "low" }).map((r) => r.axis), ["model", "effort"]);
+});
+t("E10 떠 있는 채로 못 바꾸는 하네스(runtimeCmd 없음 — antigravity · opencode)는 올리지 않는다", () => {
+  assert.deepEqual(livDistillRaise("antigravity", {}), []);
+  assert.deepEqual(livDistillRaise("opencode", {}), []);
+  //  codex 는 명령이 있지만 판에 따라 다시 열어야 해서(#5332) 스윕이 건너뛴다(second-turn-sweep raiseLivForDistill — liv-session.test 가 잰다).
+});
+t("E11 실제 카탈로그 전부 — 대화 등급 값도 세션 생성 검증(choices · 모델별 강도)을 통과한다", () => {
+  for (const h of HARNESSES) {
+    const f = livSessionFlags(h.key, "chat");
+    for (const [name, v] of Object.entries(f)) {
+      const def = h.flags.find((x) => x.name === name);
+      assert.ok(def && def.choices?.includes(v), `${h.key} ${name}=${v} 가 허용 목록 밖`);
+    }
+    const m = f["--model"], e = f["--effort"];
+    if (m && e && h.effortsByModel?.[m]) assert.ok(h.effortsByModel[m]!.includes(e), `${h.key} ${m} 는 ${e} 를 안 받는다`);
+  }
+});
+
 // ── D. 리브 세션이 그 값을 실제로 싣는다(소스 구조 — 세션 생성은 tmux·DB 가 필요하다) ──
 const code = (s: string): string => s.split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
 const SESSION = code(readFileSync(new URL("../org/liv/session.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
@@ -80,7 +141,8 @@ t("D 리브 세션은 고른 하네스의 새 세션 기본을 싣는다(빈 fla
   const open = SESSION.slice(SESSION.indexOf("export async function openLivSession"), SESSION.indexOf("export function serialByKey"));
   assert.ok(open.length > 100, "openLivSession 을 못 찾았다 — 검사가 헛돈다");
   //  #5058 — 모델·추론강도 기본 위에 오토모드 표식을 얹는다(자동 승인은 끈 채 — 오토모드는 catalog autoModeArgv).
-  assert.match(open, /harness, flags: \{ \.\.\.sessionFlagDefaults\(harness\), \[AUTO_MODE_FLAG\]: "1" \}, autoApprove: false,/, "★ 리브 세션이 모델·추론강도를 지정하지 않는다");
+  //  #6080 — 값은 등급 함수(livSessionFlags)에서 온다. 등급을 안 주면 대화 등급.
+  assert.match(open, /harness, flags: \{ \.\.\.livSessionFlags\(harness, o\.tier \?\? "chat"\), \[AUTO_MODE_FLAG\]: "1" \}, autoApprove: false,/, "★ 리브 세션이 모델·추론강도를 지정하지 않는다");
   assert.doesNotMatch(open, /flags: \{\}/, "빈 flags 로 연다");
 });
 

@@ -43,17 +43,19 @@
 //  S. 저장된 자리 읽기 — 정상 / 옛 intro → install / 모르는 장면 · 객체 아님 → null / 장 번호가 깨짐 → 0 · 소수는 내림
 //  U. 앞선 진행 읽기 — 정상 / 장면 없음 · 상태가 배열 · 객체 아님 → null
 //  N. 다음 걸음 — 초대 → 앱 받기 → 받는 중 → 설치 안내 → 앱에서 이어 하기 → (그대로)
-//  D. 받은 양의 얼굴
-//   D1  보내는 중 + 전체를 안다           → 퍼센트(내림) · 받은 양 · 전체
-//   D2  경계 — 99.99% 는 99(100 은 «다 받음» 상태에서만) · 받은 양이 전체를 넘어도 99 · 전체로 자른다
-//   D3  시작(starting) · 받은 양 0        → 0%
-//   D4  전체를 모른다(null · 0)           → 받은 양만
-//   D5  다 받음 / 끊김 / 원본에서 직접    → done / stopped / blind
-//   D6  모름(unknown · 못 읽음 null · 모르는 상태 글자) — 기다린 시간이 한도 이하면 waiting, 넘으면 blind(경계: 정확히 한도 = waiting)
-//   D7  받은 양이 숫자가 아님 · 음수      → 0 으로
-//  B. 바이트 — 0 · 음수 · NaN → 0.0 MB / 10 MB 아래 소수 한 자리 / 10 MB 부터 내림 정수 / 1024 MB 부터 GB
+//  D. 받는 길의 얼굴(#6152 — 운영체제마다 한 파일 · 맥은 계정 서버 중계로 받아 끝을 안다)
+//   D1 ★ 윈도우(설치 도우미 90KB) — 누른 뒤 한도 전에는 waiting, 한도부터 done(경계: 정확히 한도 = done)
+//   D2 ★ 맥 — 기다린 시간과 무관하게 blind(브라우저가 받는 .dmg 의 끝을 이 화면이 모른다 · 지어내지 않는다)
+//   D3 그 밖(리눅스 · 모름) — blind
+//   D4 ★ 받는 길 — 윈도우는 중계가 있어도 도우미 / 맥은 중계가 있으면 relay, 없으면 direct / 그 밖은 direct
+//   D5 ★ 중계 길의 얼굴 — 다 받음=done · 끊김=stopped · 원본으로 돌림=blind · 받는 중=퍼센트(내림 · 99 상한) · 전체 모름=counting ·
+//       아직 모름=waiting, 한도 넘으면 blind(경계: 정확히 한도 = waiting) / 받은 양이 전체를 넘거나 음수 · 글자여도 깨지지 않는다
+//   D6 묻기를 멈출 때 — 계정 서버가 끝을 말했을 때만(done · aborted · direct). 모름 · 받는 중은 계속 묻는다
+//   DA 다 받은 뒤 설치 안내로 넘어가기까지의 시간
+//   ID  설치 안내의 «다운로드 완료» 머리 — 맥 · 윈도우만(그 밖은 받는 곳 페이지를 열었을 뿐)
+//   IL ★ 받는 동안 소개 카드 아래 한 줄 — 늘 1/4 앱 설치로 시작(앱이 2/4~4/4 를 잇는다) / 누른 직후=run / 윈도우 다 받음=info(Lively-Setup 파일을 열어) /
+//       맥=info(다운로드가 끝나면 Lively 파일을 열어 설치) / 그 밖=info. 글은 비지 않고 겹화살괄호 없고 짧다
 //  I. 설치 안내 — 맥 · 윈도우가 다르고(파일 이름) 마지막 걸음은 둘 다 «라이블리 열기» / 그 밖은 받는 곳 안내 / 걸음은 셋
-//  P. 진행 번호 꼴 — 16~64자 영숫자 · _ · -
 //  E. 초대 주소 — E1 쉼표 E2 공백·줄바꿈·세미콜론 E3 대문자·중복 E4 모양 아님 E5 내 주소 E6 빈 글 E7 내 주소 모름
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -69,10 +71,16 @@ execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/ty
 const M = await import(path.join(out, "app-gate-rules.js"));
 const { gatePlan, gateProgress, nextGateStep, parseInviteEmails, readGateSaved, readPrior, GATE_STEPS } = M;
 //  새 함수는 이름으로 꺼낸다 — 고치기 전 코드에는 없어서, 없으면 그 행이 «함수가 아니다» 로 빨갛게 떨어진다.
-const { readGateUpload, dlFace, fmtBytes, installSteps, PID_RE, DL_WAIT_MS } = M;
+const { readGateUpload, installSteps } = M;
 const { installArt, wsInitial, gateTitle, readWebChosen, markWebChosen, WEB_CHOSEN_KEY, unlockDest } = M;
 //  2026-12-10 — 파일 올리기가 앱의 처음 설정으로 갔다. 그 화면이 진행에 올린 수를 얹는 규칙.
 const { uploadProgress, laterUpload } = M;
+//  2026-12-12 — 설치 안내의 «다운로드 완료» 머리 · 다 받은 뒤 넘어가기까지.
+const { installDone, DL_DONE_ADVANCE_MS } = M;
+//  2026-12-12(#6152) — 운영체제마다 한 길: 받는 길의 얼굴 · 줄 번호.
+const { dlFaceFor, HELPER_READY_MS, PREP_TOTAL_STEPS } = M;
+//  2026-12-12 — 받는 동안 띄우는 소개 카드 아래의 한 줄.
+const { introLine } = M;
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -283,58 +291,53 @@ t("N 다음 걸음 — 초대 → 앱 받기 → 받는 중 → 설치 안내 �
   assert.equal(nextGateStep("install"), "handoff"); assert.equal(nextGateStep("handoff"), "handoff");
 });
 
-const MB = 1024 * 1024;
-t("D1 ★ 보내는 중 · 전체를 안다 — 퍼센트는 내림, 받은 양과 전체를 함께", () => {
-  assert.deepEqual(dlFace({ state: "sending", sent: 78 * MB, total: 210 * MB }, 500), { kind: "progress", pct: 37, sent: 78 * MB, total: 210 * MB });
-  assert.deepEqual(dlFace({ state: "sending", sent: 1, total: 3 }, 0), { kind: "progress", pct: 33, sent: 1, total: 3 });
+t("D1 ★ 윈도우 — 설치 도우미(90KB)라 곧 다 받는다: 한도 전에는 waiting, 한도부터 done(경계: 정확히 한도 = done)", () => {
+  assert.equal(HELPER_READY_MS, 1500);
+  assert.deepEqual(dlFaceFor("win", 0), { kind: "waiting" });
+  assert.deepEqual(dlFaceFor("win", HELPER_READY_MS - 1), { kind: "waiting" });
+  assert.deepEqual(dlFaceFor("win", HELPER_READY_MS), { kind: "done" });
+  assert.deepEqual(dlFaceFor("win", 10 * 60_000), { kind: "done" });
+  //  한도를 넘겨받으면 그 한도로 잰다(화면이 시험에서 줄인다)
+  assert.deepEqual(dlFaceFor("win", 300, 300), { kind: "done" }); assert.deepEqual(dlFaceFor("win", 299, 300), { kind: "waiting" });
 });
-t("D2 ★ 경계 — 100 은 «다 받음» 상태에서만이다: 99.99% 도, 받은 양이 전체와 같거나 넘어도 99", () => {
-  assert.equal(dlFace({ state: "sending", sent: 9999, total: 10000 }, 0).pct, 99);
-  assert.deepEqual(dlFace({ state: "sending", sent: 10000, total: 10000 }, 0), { kind: "progress", pct: 99, sent: 10000, total: 10000 });
-  assert.deepEqual(dlFace({ state: "sending", sent: 12000, total: 10000 }, 0), { kind: "progress", pct: 99, sent: 10000, total: 10000 });
-  assert.equal(dlFace({ state: "sending", sent: 9900, total: 10000 }, 0).pct, 99);
-  assert.equal(dlFace({ state: "sending", sent: 9899, total: 10000 }, 0).pct, 98);
+t("D2 ★ 맥 — 기다린 시간과 무관하게 «끝을 모른다»(받은 양을 지어내지 않는다)", () => {
+  for (const w of [0, HELPER_READY_MS, 10 * 60_000]) assert.deepEqual(dlFaceFor("mac", w), { kind: "blind" }, String(w));
 });
-t("D3 시작했고 아직 받은 것이 없다 — 0%", () => {
-  assert.deepEqual(dlFace({ state: "starting", sent: 0, total: 500 }, 0), { kind: "progress", pct: 0, sent: 0, total: 500 });
+t("D3 그 밖(리눅스 · 모름) — 끝을 모른다", () => {
+  for (const os of ["linux", null]) for (const w of [0, 99999]) assert.deepEqual(dlFaceFor(os, w), { kind: "blind" }, `${os}/${w}`);
 });
-t("D4 전체를 모른다(null · 0) — 받은 양만 보인다", () => {
-  assert.deepEqual(dlFace({ state: "sending", sent: 5 * MB, total: null }, 0), { kind: "counting", sent: 5 * MB });
-  assert.deepEqual(dlFace({ state: "sending", sent: 5 * MB, total: 0 }, 0), { kind: "counting", sent: 5 * MB });
+t("D4 ★ 받는 길 — 윈도우는 늘 도우미, 맥은 중계가 있으면 중계(끝을 안다)", () => {
+  const { dlWay } = M;
+  assert.equal(dlWay("win", true), "helper"); assert.equal(dlWay("win", false), "helper");
+  assert.equal(dlWay("mac", true), "relay"); assert.equal(dlWay("mac", false), "direct");
+  for (const os of ["linux", null]) for (const r of [true, false]) assert.equal(dlWay(os, r), "direct", `${os}/${r}`);
 });
-t("D5 ★ 다 받음 · 끊김 · 원본에서 직접 받는 중 — 받은 양 · 기다린 시간과 무관하다", () => {
-  for (const w of [0, 999999]) {
-    assert.deepEqual(dlFace({ state: "done", sent: 1, total: 9 }, w), { kind: "done" });
-    assert.deepEqual(dlFace({ state: "aborted", sent: 1, total: 9 }, w), { kind: "stopped" });
-    assert.deepEqual(dlFace({ state: "direct", sent: 0, total: null }, w), { kind: "blind" });
-  }
-});
-t("D6 ★ 시작을 못 봤다(unknown · 못 읽음 · 모르는 글자) — 한도까지는 기다림, 넘으면 «모른다» (경계: 정확히 한도는 아직 기다림)", () => {
+t("D5 ★ 중계 길의 얼굴 — 계정 서버가 말한 양 그대로(지어내지 않는다)", () => {
+  const { dlFace, DL_WAIT_MS } = M;
   assert.equal(DL_WAIT_MS, 8000);
-  for (const p of [{ state: "unknown", sent: 0, total: null }, null, { state: "weird", sent: 5, total: 9 }]) {
-    assert.deepEqual(dlFace(p, 0), { kind: "waiting" }, JSON.stringify(p));
-    assert.deepEqual(dlFace(p, DL_WAIT_MS), { kind: "waiting" }, JSON.stringify(p));
-    assert.deepEqual(dlFace(p, DL_WAIT_MS + 1), { kind: "blind" }, JSON.stringify(p));
+  assert.deepEqual(dlFace({ state: "done", sent: 5, total: 5 }, 0), { kind: "done" });
+  assert.deepEqual(dlFace({ state: "aborted", sent: 5, total: 9 }, 0), { kind: "stopped" });
+  assert.deepEqual(dlFace({ state: "direct", sent: 0, total: null }, 0), { kind: "blind" });
+  assert.deepEqual(dlFace({ state: "sending", sent: 50, total: 100 }, 0), { kind: "progress", pct: 50, sent: 50, total: 100 });
+  assert.equal(dlFace({ state: "sending", sent: 996, total: 1000 }, 0).pct, 99, "99.6% 를 100 으로 올리면 다 받은 것으로 읽힌다");
+  assert.deepEqual(dlFace({ state: "sending", sent: 2000, total: 1000 }, 0), { kind: "progress", pct: 99, sent: 1000, total: 1000 });
+  assert.deepEqual(dlFace({ state: "starting", sent: 0, total: 100 }, 0), { kind: "progress", pct: 0, sent: 0, total: 100 });
+  assert.deepEqual(dlFace({ state: "sending", sent: 7, total: null }, 0), { kind: "counting", sent: 7 });
+  assert.deepEqual(dlFace({ state: "sending", sent: -3, total: null }, 0), { kind: "counting", sent: 0 });
+  assert.deepEqual(dlFace({ state: "sending", sent: NaN, total: 0 }, 0), { kind: "counting", sent: 0 });
+  for (const p of [null, { state: "unknown", sent: 0, total: null }]) {
+    assert.deepEqual(dlFace(p, 0), { kind: "waiting" });
+    assert.deepEqual(dlFace(p, DL_WAIT_MS), { kind: "waiting" }, "경계: 정확히 한도");
+    assert.deepEqual(dlFace(p, DL_WAIT_MS + 1), { kind: "blind" });
   }
 });
-t("D7 받은 양이 숫자가 아니거나 음수면 0 으로 본다", () => {
-  for (const sent of [NaN, -5, Infinity]) assert.equal(dlFace({ state: "sending", sent, total: 100 }, 0).sent, 0, String(sent));
-  assert.deepEqual(dlFace({ state: "sending", sent: NaN, total: null }, 0), { kind: "counting", sent: 0 });
+t("D6 묻기를 멈출 때 — 계정 서버가 끝을 말했을 때만", () => {
+  const { dlFinal } = M;
+  for (const st of ["done", "aborted", "direct"]) assert.equal(dlFinal({ state: st, sent: 0, total: null }), true, st);
+  for (const p of [null, { state: "unknown", sent: 0, total: null }, { state: "starting", sent: 0, total: 1 }, { state: "sending", sent: 1, total: 2 }]) assert.equal(dlFinal(p), false, JSON.stringify(p));
 });
 
-t("B 바이트 — 10 MB 아래는 소수 한 자리, 10 MB 부터 내림 정수, 1024 MB 부터 GB(경계 포함)", () => {
-  for (const z of [0, -1, NaN]) assert.equal(fmtBytes(z), "0.0 MB", String(z));
-  assert.equal(fmtBytes(1.5 * MB), "1.5 MB");
-  assert.equal(fmtBytes(10 * MB - 1), "10.0 MB");
-  assert.equal(fmtBytes(10 * MB), "10 MB");
-  assert.equal(fmtBytes(210.9 * MB), "210 MB");
-  assert.equal(fmtBytes(220242487), "210 MB", "지금 맥 설치 파일의 크기");
-  assert.equal(fmtBytes(1024 * MB - 1), "1023 MB");
-  assert.equal(fmtBytes(1024 * MB), "1.0 GB");
-  assert.equal(fmtBytes(1536 * MB), "1.5 GB");
-});
-
-t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화면의 단추다). 맥만 «설치 창» 그림이 붙는다", () => {
+t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화면의 단추다). 맥은 «설치 창», 윈도우는 «다운로드 목록» 그림이 붙는다", () => {
   const mac = installSteps("mac"), win = installSteps("win");
   assert.equal(mac.length, 2); assert.equal(win.length, 2);
   assert.match(mac[0].t, /\.dmg/); assert.match(mac[1].t, /Applications/, "맥의 둘째 줄이 설치 창의 폴더 이름을 말하지 않는다");
@@ -342,7 +345,8 @@ t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화�
   for (const x of [mac[0].t, win[0].t]) assert.match(x, /브라우저의 다운로드 목록/, x);
   assert.doesNotMatch(mac.map((x) => x.t).join(" "), /Setup|\.exe/);
   assert.match(win[0].t, /Lively-Setup/); assert.doesNotMatch(win.map((x) => x.t).join(" "), /\.dmg|Applications|응용 프로그램/);
-  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), null);
+  //  2026-12-12 원준 «받은 파일을 열고 설치해야겠다는 느낌이 안 든다» — 윈도우도 받은 파일이 어디에 있는지 그림으로 보인다
+  assert.equal(installArt("mac"), "dmg"); assert.equal(installArt("win"), "dl");
   //  그 밖(리눅스 · 모름) — 받는 곳에서 고르라고 한다. 맥 · 윈도우의 파일 이름을 말하지 않고 그림도 없다.
   for (const os of ["linux", null]) {
     const other = installSteps(os);
@@ -357,10 +361,38 @@ t("I ★ 설치 안내 — 운영체제마다 두 줄(세 번째 걸음은 화�
   }
 });
 
-t("P 진행 번호 꼴 — 영숫자 · _ · - 16~64자(경계 포함). 계정 서버가 받는 꼴과 같다", () => {
-  assert.ok(PID_RE.test("a".repeat(16))); assert.ok(PID_RE.test("a".repeat(64))); assert.ok(PID_RE.test("Ab0_-Ab0_-Ab0_-Ab0"));
-  assert.ok(!PID_RE.test("a".repeat(15))); assert.ok(!PID_RE.test("a".repeat(65)));
-  for (const bad of ["has space 0123456789", "a".repeat(15) + "/", "a".repeat(15) + "=", "", "가".repeat(20)]) assert.ok(!PID_RE.test(bad), bad);
+t("ID ★ 설치 안내의 머리 «다운로드 완료» — 이 화면이 설치 파일을 받은 맥 · 윈도우만. 그 밖(받는 곳 페이지를 열었을 뿐)은 아니다", () => {
+  assert.equal(installDone("mac"), true); assert.equal(installDone("win"), true);
+  for (const os of ["linux", null, undefined, "MAC", ""]) assert.equal(installDone(os), false, String(os));
+});
+
+t("DA 다 받은 뒤 설치 안내로 넘어가기까지 «다운로드 완료» 를 보이는 시간", () => {
+  assert.equal(DL_DONE_ADVANCE_MS, 1200);
+});
+
+t("IL ★ 받는 동안 소개 카드 아래 한 줄 — 1/4 앱 설치로 시작하고(앱이 2/4~4/4 를 잇는다) 할 일을 말한다", () => {
+  assert.equal(PREP_TOTAL_STEPS, 4);
+  const w0 = introLine({ kind: "waiting" }, "win");
+  assert.equal(w0.kind, "run"); assert.match(w0.text, /^1\/4 앱 설치 · /);
+  const dw = introLine({ kind: "done" }, "win");
+  assert.equal(dw.kind, "info", "다 받아도 사람이 할 일(설치)이 남았다 — 체크로 끝난 것처럼 보이지 않는다");
+  assert.match(dw.text, /Lively-Setup 파일을 열어/);
+  const bm = introLine({ kind: "blind" }, "mac");
+  assert.equal(bm.kind, "info"); assert.match(bm.text, /다운로드가 끝나면 Lively 파일을 열어 설치/); assert.doesNotMatch(bm.text, /Setup/);
+  assert.match(introLine({ kind: "blind" }, "linux").text, /받은 파일을 열어 설치/);
+  //  맥 중계 — 받는 중에는 퍼센트, 다 받으면 «다 받았어요» 로 열라고 한다, 끊기면 다시 받으라고 한다
+  const pm = introLine({ kind: "progress", pct: 42, sent: 42, total: 100 }, "mac");
+  assert.equal(pm.kind, "run"); assert.match(pm.text, /42%$/);
+  assert.equal(introLine({ kind: "counting", sent: 3 * 1024 * 1024 }, "mac").kind, "run");
+  const dm = introLine({ kind: "done" }, "mac");
+  assert.equal(dm.kind, "info"); assert.match(dm.text, /다 받았어요\. Lively 파일을 열어 설치/);
+  const sm = introLine({ kind: "stopped" }, "mac");
+  assert.equal(sm.kind, "fail"); assert.match(sm.text, /다시 받아/);
+  for (const f of [{ kind: "waiting" }, { kind: "done" }, { kind: "blind" }, { kind: "progress", pct: 1, sent: 1, total: 100 }, { kind: "counting", sent: 1 }, { kind: "stopped" }]) for (const os of ["mac", "win", "linux", null]) {
+    const l = introLine(f, os);
+    assert.match(l.text, /^1\/4 앱 설치/, `${f.kind}/${os}`);
+    assert.ok(l.text.trim(), `${f.kind}/${os} 빈 글`); assert.doesNotMatch(l.text, /[«»]/, l.text); assert.ok(l.text.length <= 48, `${l.text.length}자: ${l.text}`);
+  }
 });
 
 t("E1·E2 초대 주소 — 쉼표 · 공백 · 줄바꿈 · 세미콜론으로 나눈다", () => {

@@ -19,6 +19,17 @@ export function helperIdsOf(ref: { id?: unknown; ids?: unknown } | null | undefi
 }
 
 /**
+ * (순수) 기록 목록에서 도우미의 줄을 알아보는 열쇠 — 그 박스들이 돌린 대화 uuid **와 박스 id 자체**.
+ *  대화 연결(org_session_conv)이 아직 안 쌓였거나(첫 대화 전에 멈춘 박스) 박스 id 가 그대로 기록 줄의 id 인 줄도 잡는다(격리 리뷰 2026-12-12).
+ */
+export function helperLogKeys(boxIds: readonly string[], convs: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const x of convs) if (typeof x === "string" && x) out.add(x);
+  for (const x of boxIds) if (typeof x === "string" && x) out.add(x);
+  return out;
+}
+
+/**
  * (순수) 목록 행에 «도우미» 표시를 단다 — keyOf(행)가 ids 에 든 행만. 단 행 수를 돌려준다.
  *  세션 목록(라이브 박스)은 박스 id 로, 기록 목록(박스가 정리돼 대화 기록만 남은 줄)은 그 박스들이 돌린 대화 uuid 로 단다.
  */

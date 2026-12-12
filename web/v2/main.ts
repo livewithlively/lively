@@ -14,7 +14,7 @@ import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
 import { appGateOnce, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
-import { maybeOpenIntroTour } from './intro-tour.js';
+import { closeIntroTour, introDueNow, maybeOpenIntroTour, openIntroTour } from './intro-tour.js';
 import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
 import { makePart, type PartCtx } from './panes-parts.js';   // #5965 — 연결 화면의 «AI 가 조작하는 브라우저» 는 세션 곁칸의 웹 칸 그것이다
 import { getTab, onTabEvent } from './browser-tabs.js';
@@ -248,7 +248,7 @@ const isFullRoute = (route: string): boolean => parseRoute(route).segs[0] === 'f
 // 프로젝트 화면(#1757) 핸들 — **탭마다 하나**. 탭이 다른 화면으로 가거나 닫힐 때 destroy(리브 턴 폴링 정지).
 //  탭 전환(숨김)에는 살려 둔다 — 탭의 존재 이유(상태 보존)와 같은 원칙.
 //  뷰가 둘(기본·캔버스)이라 핸들은 공통 계약 하나로만 본다 — 셸이 아는 것은 '언젠가 정리해야 한다'뿐이다.
-const projViews = new Map<ShellTab, { destroy(): void; newSession?(): void; repaintDoor?(): void; toggleSide?(): void }>();
+const projViews = new Map<ShellTab, { destroy(): void; newSession?(): void; repaintDoor?(): void; toggleSide?(): void; rekeySession?(oldId: string, newId: string): boolean }>();
 // 그 탭의 셸이 **어느 프로젝트로** 마운트됐나(#1834 후속). 세션을 목록에서 못 찾은 판에는 loose(0)로 마운트되는데,
 //  종전엔 그 상태가 그대로 굳어 문패가 '프로젝트 없는 세션'이 되고 그 셸의 세션 목록도 남의 것이 됐다.
 //  8초 갱신이 이 값과 세션의 실제 프로젝트를 대조해 어긋나면 다시 그린다.
@@ -374,6 +374,45 @@ function resumedInTab(tab: ShellTab, sid: string): void {
   drawSide();
 }
 
+/**
+ * #6165 — 되살리기가 **새 세션 id** 를 만들었고, 세션 화면이 그 자리에서 그 세션을 이어 간다(session-chat.ts adoptRevivedId).
+ *  이 탭은 **다시 그리지 않는다**(resumedInTab 과 다른 점 — 그쪽은 탭을 통째로 다시 그려 대화창이 한 번 새로 섰다. 상민님 2026-12-12:
+ *  «프롬프트 보내면 새로고침 한 번 되고 그다음에 터미널로 전환된다 — 한 번만 넘어가는 게 좋다»). 겉만 새 id 로 맞춘다:
+ *   · 이 브라우저의 세션별 상태(핀 · 이름 기억) · 리브 좌표 — resumedInTab 과 같다.
+ *   · 목록 — 옛 «중단됨» 행 자리에 새 행을 세운다(복원 응답의 전문 + 옛 행이 알던 소유 · 프로젝트 · 중앙 기록 좌표). 곧 정본 목록이 대체한다.
+ *   · 주소 · 탭 제목 · 곁칸 — 세션 칸의 이름표를 바꾸면 셸이 맞춘다(panes rekeySession → onSessionPicked — 서랍에서 세션을 고를 때와 같은 길).
+ *  이름표를 못 바꾸는 판(이 탭이 그 세션을 보고 있지 않다 · 칸 셸이 없다)은 **false** 를 돌려준다 — 세션 화면이 아무것도 바꾸지 않고
+ *   종전대로 옮겨 간다(onResumed → resumedInTab — 옮겨 간 화면이 첫 지시를 받는다). 그 판단은 아무것도 바꾸기 전에 한다.
+ */
+function rekeyedInTab(tab: ShellTab, oldId: string, sid: string, row: unknown): boolean {
+  if (!sid || sid === oldId) return false;
+  const view = projViews.get(tab);
+  if (!view?.rekeySession) return false;
+  //  주소가 가리키던 이름(박스 id 일 수도, 그 대화의 uuid · 접힌 옛 id 일 수도 있다) — 목록을 바꾸기 **전에** 읽는다.
+  const shown = prevSessionIdOf(tab);
+  const shownIsOld = !!shown && (shown === oldId || findSess(shown)?.id === oldId);
+  adoptSessionLocalState(oldId, sid);
+  const old = findSess(oldId);
+  const made = row && typeof row === 'object' && (row as any).id ? mergeSessions([row as any], [])[0] : null;
+  const alts = [...new Set([...(old?.altIds || []), oldId])];
+  const next: Sess | null = made
+    ? { ...made, owned: made.owned || !!old?.owned, projectId: made.projectId ?? old?.projectId ?? null,
+        logId: made.logId ?? old?.logId ?? null, logNode: made.logNode ?? old?.logNode ?? null, logTitle: made.logTitle ?? old?.logTitle,
+        createdAt: old?.createdAt || made.createdAt, altIds: alts }
+    : old ? { ...old, id: sid, alive: true, raw: { ...(old.raw || {}), id: sid, restorable: false, endNote: null }, altIds: alts } : null;
+  const before = data.sessions;
+  if (next) data.sessions = [next].concat(data.sessions.filter((x) => x.id !== sid && x.id !== oldId));
+  //  이름표 바꾸기 — 그 탭이 이 세션을 보고 있지 않으면 false 다. 그땐 목록을 되돌리고 물러난다(세션 화면이 종전 길로 간다).
+  if (!view.rekeySession(shownIsOld ? shown : oldId, sid)) { data.sessions = before; return false; }
+  takeCreated(sid);   // 복원 응답은 방금 목록에 세웠다 — 일회용 사본을 비운다(나중 라우트가 낡은 응답으로 행을 덮지 않게)
+  adoptSessionLocalState(oldId, sid);
+  if (shown && shown !== oldId && shownIsOld) adoptSessionLocalState(shown, sid);
+  void livSessionId({ fresh: true });
+  drawSide(); tabsApi?.paint();
+  void loadData().then(() => { drawSide(); tabsApi?.paint(); });   // 곧바로 정본 목록으로(위 행은 임시다)
+  return true;
+}
+
 /** 프로젝트 셸(문패 + 칸 + 세션 서랍)을 이 탭에 마운트한다. 세션 화면은 그 안 '세션' 칸에 통째로 들어간다. */
 async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: string | null, seq: number): Promise<void> {
   let detail: any = null;
@@ -443,7 +482,10 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
     //  발자취(trail)는 넘긴다: 곁칸 [타임라인]이 **그 세션의** 발자취를 그리는데 그 재료가 여기서 읽히는 대화다.
     //  그릇은 셸(panes.ts)이 세션마다 쥐고 여기로 건네준다.
     mountSession: (host, sid, o) => {
-      const h = renderSession(host, data, sid, {
+      //  #6165 — 이 세션 화면이 그 자리에서 새 id 를 이어받을 수 있다(onRekeyed). 아래 단추들은 **누를 때의** id 로 일한다 —
+      //   붙일 때의 id 로 굳히면 이어받은 뒤의 [이름 바꾸기] · [옮기기] · [복제] · [보관]이 꺼진 옛 세션을 가리킨다.
+      const now = (): string => (h && h.id) || sid;
+      const h: ReturnType<typeof renderSession> = renderSession(host, data, sid, {
         //  ★ 리브 세션도 보기는 일반 세션과 같다(#4940 상민님 2026-10-23 «그냥 터미널로 열면 되잖아… 하네스 뜨기 전까진 터미널 모사한
         //    대화화면 보여주다가 하네스 뜨면 넘어가면 된다») — 종전 «대화 보기가 본자리»(chatHome, 원준 2026-09-14)를 걷었다.
         //    대화가 본자리면 하네스가 첫 실행 화면에서 기다릴 때 사람은 그 화면을 못 보고 «전달하는 중…» 에 갇힌다(셀프호스트 실측).
@@ -456,17 +498,18 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
         appDoor: o && o.appDoor ? o.appDoor : undefined,
         //  폰은 세션 화면에서 맨 윗줄(☰)을 걷는다 — 머리줄의 ≡ 가 사이드바 서랍을 연다(#4229 후속).
         onOpenSidebar: () => mobile?.openSide(),
-        onPickProject: (anchor) => openProjectPicker(anchor, sid, tab),
-        onRename: (label) => renameSession(sid, label, tab),
-        onArchive: () => void archiveSession(sid),
+        onPickProject: (anchor) => openProjectPicker(anchor, now(), tab),
+        onRename: (label) => renameSession(now(), label, tab),
+        onArchive: () => void archiveSession(now()),
         // 자동 복원은 **보이는 탭에서만**, 복원 뒤 이동은 **그 탭만**(#1834 후속 — session-chat.ts isVisible/onResumed 주석).
         isVisible: () => tabsApi?.current() === tab,
         onResumed: (nid) => resumedInTab(tab, nid),
+        onRekeyed: (oldId, nid, row) => rekeyedInTab(tab, oldId, nid, row),   // #6165 — 새 id 로 되살아나도 이 화면이 그대로 이어 간다
         //  #5319 — 문패에 있던 [세션 복제] · [세션 옮기기] 가 세션 머리줄로 내려왔다(원준 2026-11-04 v2 확정안). 실행 · 술어는 문패 때와 같다.
         bigHead: true,
-        onFork: (anchor) => forkSession(anchor, sid),
-        canFork: (t) => { const s = data.sessions.find((x) => x.id === t.id) || findSess(sid); return !!s && canForkSess(s); },   // 문패 canForkSession 과 같은 찾기
-        onMove: () => openProjectMoveModal(sid, tab),
+        onFork: (anchor) => forkSession(anchor, now()),
+        canFork: (t) => { const s = data.sessions.find((x) => x.id === t.id) || findSess(now()); return !!s && canForkSess(s); },   // 문패 canForkSession 과 같은 찾기
+        onMove: () => openProjectMoveModal(now(), tab),
         moveLabel: projectId === 0 ? '프로젝트에 붙이기' : '옮기기',
       });
       tab.chat = h;      // 20초 목록 갱신이 이 핸들로 상태를 흘려보낸다
@@ -943,6 +986,8 @@ export async function bootV2(): Promise<void> {
     startAppGate({
       gate: gateBoot.gate, plan: gateBoot.plan,
       shell: { lock: (on) => { root?.toggleAttribute('inert', on); root?.classList.toggle('apg-locked', on); } },
+      //  받는 동안 소개 카드(#6066 · 12-07 흐름 «다운로드 중 라이블리 소개») — 여기서 끝까지 넘기면 앱에서는 다시 뜨지 않는다.
+      intro: { due: introDueNow, open: (x) => openIntroTour(x), close: closeIntroTour },
       //  풀렸다. 갈 곳은 unlockDest(lib/app-gate-rules.ts)가 정한다 — «브라우저에서 사용» 을 고른 처음 오는 사람만 문이 없었다면 갔을 자리
       //   (처음 설정 = 연결 화면)로 보낸다. 주소에 갈 화면이 있었거나 워크스페이스를 막 바꿔 온 사람, 앱을 거친 뒤 푼 사람은 그 자리에 둔다.
       onUnlock: (why) => {

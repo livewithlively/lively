@@ -23,6 +23,14 @@
 //   T14 새 표에 tenant_id 가 붙는다(테넌트 격리 규약 — ensureTenantColumn 이 자동으로)
 //   T15 두 들머리는 관리자 전용이고 권한 지도에 있다
 //   T16 구조화 출력이 400 으로 거절되면 스키마를 글로 실어 한 번만 다시 부른다(호출 기록에 사정이 남는다)
+//  사후 격리 리뷰(2026-12-12)가 낸 차단 3건의 행:
+//   V1 ★ 남의 실행은 못 본다: 다른 관리자가 id 를 짚으면 404 · 그 사람의 목록에 안 뜬다(결과에 접수한 사람의 가시성으로 읽은 본문이 실려 있다)
+//   V2 잠긴 자료(visibility=members): 대상 아닌 사람이 source_ids 로 넣으면 404 · 대상인 사람은 돌린다
+//   V3 인박스 실행: 부른 사람이 못 보는 자료는 빠진다(그것뿐이면 409)
+//   V4 잠긴 지식: 대상 아닌 사람의 실행에서는 후보 · 2단계 프롬프트 · 1단계 «스레드 지식» 절 어디에도 없다 · 대상인 사람에게는 있다
+//   V5 «실행 중» 표시가 깨져도 행이 queued 로 남지 않고 failed 로 끝난다
+//   V6 한 사람이 동시에 돌리는 시험은 TRIAL_MAX_ACTIVE 건까지(409 trial_busy) · 끊긴(30분 넘은) 실행은 세지 않는다
+//   V7 int 범위를 넘는 자료 id 는 SQL 오류(500)가 아니라 입력 거절(400)이다
 import crypto from "node:crypto";
 import http from "node:http";
 import pg from "pg";
@@ -68,7 +76,8 @@ await initAllSchemas({ quiet: true });
 const { itemsPool } = await import(`${D}/db/client.js`);
 const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/member-secret-store.js`);
 const { ingestDistillersCapabilities } = await import(`${D}/capabilities/delivery/ingest-distillers.js`);
-const { TRIAL_MAX_SOURCES } = await import(`${D}/org/distill/lean/live.js`);
+const { TRIAL_MAX_SOURCES, TRIAL_MAX_ACTIVE } = await import(`${D}/org/distill/lean/live.js`);
+const { TENANT_COLUMN_EXEMPT, IDENTITY_GLOBAL_TABLES } = await import(`${D}/db/tenant-column.js`);
 const { upsertDistiller } = await import(`${D}/org/store/ingest.js`).catch(() => ({}));
 
 let pass = 0, fail = 0;
@@ -78,11 +87,23 @@ const chk = (n, c, why) => (c ? ok(n) : bad(n, typeof why === "function" ? why()
 
 const TAG = `dt${crypto.randomBytes(3).toString("hex")}`;
 const A = `__${TAG}_admin`;
+const B = `__${TAG}_admin_b`;   // 다른 관리자 — 잠긴 자료 · 지식의 대상이 아니다
 const cap = (name) => ingestDistillersCapabilities.find((c) => c.name === name);
 const START = cap("org_distill_trial_start"), GET = cap("org_distill_trial_get");
 const attempt = async (fn) => { try { return { ok: true, v: await fn() }; } catch (e) { return { ok: false, status: e?.status ?? 500, msg: String(e?.message ?? e) }; } };
 const start = (input) => attempt(() => START.handler(input, { userId: A, scopes: ["admin"] }, { actor: A, source: "mcp", viewer: null }));
 const get = (input) => attempt(() => GET.handler(input, { userId: A, scopes: ["admin"] }, { actor: A, source: "mcp", viewer: null }));
+//  구성원 뷰어로 부른다(viewer = 그 사람) — 위 start · get 은 특권 뷰어(null)라 가시성 술어가 돌지 않는다.
+const startAs = (who, input) => attempt(() => START.handler(input, { userId: who, scopes: ["admin"] }, { actor: who, source: "mcp", viewer: who }));
+const getAs = (who, input) => attempt(() => GET.handler(input, { userId: who, scopes: ["admin"] }, { actor: who, source: "mcp", viewer: who }));
+const waitDoneAs = async (who, id) => {
+  for (let i = 0; i < 300; i++) {
+    const r = await getAs(who, { id });
+    if (r.ok && (r.v.status === "done" || r.v.status === "failed")) return r.v;
+    await new Promise((r2) => setTimeout(r2, 50));
+  }
+  throw new Error(`시험 실행 ${id} 가 15초 안에 끝나지 않았다`);
+};
 const n = async (sql, params = []) => Number((await itemsPool.query(sql, params)).rows[0].n);
 const waitDone = async (id) => {
   for (let i = 0; i < 300; i++) {
@@ -126,6 +147,7 @@ try {
   const pm = await import(`${D}/capabilities/permission-map.js`);
   chk("T15 권한 지도에 두 이름이 있다(관리 묶음 — 조직 API 키를 쓴다)", pm.isMapped("org_distill_trial_start") && pm.isMapped("org_distill_trial_get") && pm.permissionOf("org_distill_trial_start", "admin") === "admin" && pm.permissionOf("org_distill_trial_get", "admin") === "admin", () => String(pm.permissionOf("org_distill_trial_start", "admin")));
   chk("T14 org_distill_trial 에 tenant_id 가 붙었다", await n(`SELECT count(*)::int n FROM information_schema.columns WHERE table_name='org_distill_trial' AND column_name='tenant_id'`) === 1, "tenant_id 칸이 없다");
+  chk("T14 격리 면제 목록에 없다 — 정책 계층(ensureTenantPolicies)이 FORCE RLS + tenant_isolation 을 거는 표다", !TENANT_COLUMN_EXEMPT.has("org_distill_trial") && !IDENTITY_GLOBAL_TABLES.has("org_distill_trial"), "면제 목록에 들어 있다");
 
   // ── T1 키 없음 ──
   const t1 = await start({ source_ids: [S1] });
@@ -251,8 +273,116 @@ try {
   chk("T16 구조화 출력이 400 으로 거절되면 스키마를 글로 실어 한 번 다시 부른다", seen.length === 2 && !!seen[0].body.output_config.format && !seen[1].body.output_config?.format && seen[1].prompt.includes("[출력 형식]") && seen[1].body.output_config?.effort === "high", () => JSON.stringify(seen.map((c) => Object.keys(c.body.output_config ?? {}))));
   chk("T16 다시 부른 답으로 판정이 나오고 호출 기록에 사정이 남는다", r16.status === "done" && r16.result.units.length === 1 && r16.result.units[0].verdict === "skip" && /구조화 출력이 거절돼/.test(r16.result.calls[0].note ?? "") && r16.result.calls[0].error === null, () => JSON.stringify(r16.result.calls));
 
+  const mid = await footprint();
+  chk("T5 ★ 모든 실행이 끝난 뒤에도 저장 0", JSON.stringify(before) === JSON.stringify(mid), () => `${JSON.stringify(before)} → ${JSON.stringify(mid)}`);
+
+  //  V 행들의 준비(잠긴 지식 한 건) — 여기서 «저장 0» 의 기준을 다시 잡는다.
+  const S3 = await mkSource("plumbus 후속", "plumbus 단가를 다시 본다.", { container_name: "재무", thread_ts: "400.1" });
+  const S3b = await mkSource("plumbus 원글", "plumbus 단가는 비공개다.", { container_name: "재무", thread_ts: "400.1" });
+  await mkKnowledge(`${TAG}-locked-plumbus`, "plumbus 단가는 grelnak 원이다.");
+  await itemsPool.query(`UPDATE knowledge SET visibility='members' WHERE name=$1`, [`${TAG}-locked-plumbus`]);
+  await itemsPool.query(`INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES($1,'member',$2)`, [`${TAG}-locked-plumbus`, A]);
+  await itemsPool.query(`INSERT INTO knowledge_source(name, source_id, relation) VALUES($1,$2,'derived_from')`, [`${TAG}-locked-plumbus`, S3b]);
+  const beforeV = await footprint();
+
+  // ── V1 남의 실행 ──
+  const v1 = await getAs(B, { id: t4.v.id });
+  chk("V1 ★ 다른 관리자가 남의 실행 id 를 짚으면 404", !v1.ok && v1.status === 404, () => JSON.stringify(v1).slice(0, 300));
+  const v1l = await getAs(B, {});
+  chk("V1 다른 관리자의 목록에는 남의 실행이 없다", v1l.ok && v1l.v.trials.length === 0, () => JSON.stringify(v1l).slice(0, 300));
+  const v1o = await getAs(A, { id: t4.v.id });
+  chk("V1 접수한 사람은 구성원 뷰어로도 자기 실행을 본다", v1o.ok && v1o.v.id === t4.v.id && v1o.v.result?.units?.length === 2, () => JSON.stringify(v1o).slice(0, 200));
+
+  // ── V7 int 범위 밖 id ──
+  const v7 = await start({ source_ids: [3000000000] });
+  chk("V7 int 범위를 넘는 자료 id → 400(500 아님)", !v7.ok && v7.status === 400, () => JSON.stringify(v7));
+
+  // ── V2 잠긴 자료 ──
+  const SL = await mkSource("잠긴 결정 스레드", "wibblefrotz 예산을 3억으로 정했다.", { container_name: "임원", thread_ts: "300.1" });
+  await itemsPool.query(`UPDATE source SET visibility='members' WHERE id=$1`, [SL]);
+  await itemsPool.query(`INSERT INTO source_member(source_id, subject_kind, member_id) VALUES($1,'member',$2)`, [SL, A]);
+  seen.length = 0;
+  const rowsBeforeV2 = await n(`SELECT count(*)::int n FROM org_distill_trial`);
+  const v2b = await startAs(B, { source_ids: [SL] });
+  chk("V2 ★ 대상 아닌 사람이 잠긴 자료를 source_ids 로 넣으면 404", !v2b.ok && v2b.status === 404 && v2b.msg.includes(String(SL)), () => JSON.stringify(v2b));
+  chk("V2 거절은 실행 행을 만들지 않고 모델을 안 부른다", await n(`SELECT count(*)::int n FROM org_distill_trial`) === rowsBeforeV2 && seen.length === 0, `calls ${seen.length}`);
+  stage1 = () => ({ units: [unit([SL], { verdict: "skip" })] });
+  const v2a = await startAs(A, { source_ids: [SL] });
+  chk("V2 대상인 사람은 잠긴 자료를 돌린다", v2a.ok, () => JSON.stringify(v2a));
+  if (v2a.ok) {
+    await waitDoneAs(A, v2a.v.id);
+    chk("V2 대상인 사람의 1단계에 그 자료가 실린다", seen.some((c) => c.stage === "stage1" && c.prompt.includes("wibblefrotz")), "자료 본문이 1단계에 없다");
+    const v2x = await getAs(B, { id: v2a.v.id });
+    chk("V2 ★ 그 실행의 결과를 대상 아닌 관리자가 조회로 읽지 못한다", !v2x.ok && v2x.status === 404, () => JSON.stringify(v2x).slice(0, 300));
+  }
+
+  // ── V3 인박스 실행의 가시성 ──
+  if (typeof upsertDistiller === "function") {
+    //  증류기의 실행 신원(requester)이 A 라 인박스에는 잠긴 자료가 선다 — 부른 사람(B)의 가시성이 한 번 더 걸러야 한다.
+    await upsertDistiller({ key: `${TAG}-locked-lane`, label: "잠긴 레인", enabled: true, match_system: `${TAG}sys`, include_channels: ["임원"], criteria_md: "임원 채널 기준", requester: A }, A);
+    seen.length = 0;
+    const v3b = await startAs(B, { key: `${TAG}-locked-lane` });
+    chk("V3 ★ 인박스에 못 보는 자료뿐이면 409 · 모델을 안 부른다", !v3b.ok && v3b.status === 409 && seen.length === 0, () => JSON.stringify(v3b));
+    stage1 = () => ({ units: [unit([SL], { verdict: "skip" })] });
+    const v3a = await startAs(A, { key: `${TAG}-locked-lane` });
+    chk("V3 대상인 사람은 같은 인박스를 돌린다", v3a.ok && JSON.stringify(v3a.v.input.source_ids) === JSON.stringify([SL]), () => JSON.stringify(v3a).slice(0, 300));
+    if (v3a.ok) await waitDoneAs(A, v3a.v.id);
+  } else bad("V3 준비", "upsertDistiller 를 찾지 못했다");
+
+  // ── V4 잠긴 지식 ──
+  //  S3 과 같은 스레드의 다른 자료(S3b)에 잠긴 지식이 연결돼 있다 → «이 스레드의 자료가 이미 지식에 연결돼 있다» 절의 재료.
+  const runV4 = async (who) => {
+    seen.length = 0;
+    stage1 = () => ({ units: [unit([S3], { queries: ["plumbus", "grelnak"], update_target: `${TAG}-locked-plumbus` })] });
+    stage2 = () => ({ items: [{ ...createItem("", [S3]), action: "skip", body_md: "" }] });
+    const t = await startAs(who, { source_ids: [S3], escalate_model: "none", exclude_derived: false });
+    if (!t.ok) return { t };
+    const r = await waitDoneAs(who, t.v.id);
+    return { t, r, s1: seen.find((c) => c.stage === "stage1")?.prompt ?? "", s2: seen.filter((c) => c.stage === "stage2").map((c) => c.prompt).join("\n") };
+  };
+  const v4b = await runV4(B);
+  chk("V4 실행 접수(대상 아닌 사람 · 공개 자료)", v4b.t.ok && v4b.r?.status === "done", () => JSON.stringify(v4b.t).slice(0, 300));
+  if (v4b.r) {
+    const blob = JSON.stringify(v4b.r.result);
+    chk("V4 ★ 잠긴 지식의 이름이 1단계 «스레드 지식» 절에 없다", !v4b.s1.includes(`${TAG}-locked-plumbus`), "1단계 프롬프트에 잠긴 지식 이름이 있다");
+    chk("V4 ★ 잠긴 지식의 본문이 2단계 프롬프트와 결과에 없다", !v4b.s2.includes("grelnak 원이다") && !blob.includes("grelnak 원이다"), "잠긴 지식 본문이 샜다");
+    chk("V4 ★ 잠긴 지식이 후보에 없다(1단계가 갱신 대상으로 지목해도)", !v4b.r.result.units[0].candidates.some((c) => c.name === `${TAG}-locked-plumbus`), () => JSON.stringify(v4b.r.result.units[0].candidates));
+  }
+  const v4a = await runV4(A);
+  chk("V4 대상인 사람에게는 스레드 지식 절 · 후보 · 2단계 본문에 다 있다", !!v4a.r && v4a.s1.includes(`· ${TAG}-locked-plumbus`) && v4a.s2.includes("grelnak 원이다") && v4a.r.result.units[0].candidates.some((c) => c.name === `${TAG}-locked-plumbus`), () => JSON.stringify(v4a.r?.result?.units?.[0]?.candidates ?? v4a.t).slice(0, 300));
+
+  // ── V5 «실행 중» 표시 실패 ──
+  //  effort=low 인 행을 running 으로 바꾸는 UPDATE 만 깨뜨린다(다른 실행 · failed 로 끝맺는 UPDATE 는 지나간다).
+  await itemsPool.query(`CREATE OR REPLACE FUNCTION ${TAG}_boom() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'pgt mark-running boom'; END $f$`);
+  await itemsPool.query(`CREATE TRIGGER ${TAG}_boom_trg BEFORE UPDATE ON org_distill_trial FOR EACH ROW WHEN (NEW.status = 'running' AND NEW.input->>'effort' = 'low') EXECUTE FUNCTION ${TAG}_boom()`);
+  seen.length = 0;
+  const v5 = await start({ source_ids: [S2], effort: "low", escalate_model: "none" });
+  chk("V5 접수는 된다", v5.ok && v5.v.status === "queued", () => JSON.stringify(v5).slice(0, 200));
+  if (v5.ok) {
+    const r5 = await waitDone(v5.v.id).catch((e) => ({ status: `끝나지 않음: ${e.message}` }));
+    chk("V5 ★ «실행 중» 표시가 깨지면 failed 로 끝난다(queued 로 남지 않는다)", r5.status === "failed" && /boom/.test(r5.error ?? "") && !!r5.ended_at, () => JSON.stringify({ s: r5.status, e: r5.error }));
+    chk("V5 모델을 부르지 않았다", seen.length === 0, `calls ${seen.length}`);
+  }
+  await itemsPool.query(`DROP TRIGGER ${TAG}_boom_trg ON org_distill_trial`);
+
+  // ── V6 동시 실행 상한 ──
+  const C = `__${TAG}_admin_c`;
+  const busy = [];
+  for (let i = 0; i < TRIAL_MAX_ACTIVE; i++) busy.push(Number((await itemsPool.query(`INSERT INTO org_distill_trial(requester, input, status, started_at) VALUES($1,'{}'::jsonb,'running', now() - interval '2 minutes') RETURNING id`, [C])).rows[0].id));
+  seen.length = 0;
+  const v6 = await startAs(C, { source_ids: [S2], escalate_model: "none" });
+  chk("V6 ★ 이미 상한만큼 돌고 있으면 409", !v6.ok && v6.status === 409 && /동시에/.test(v6.msg) && seen.length === 0, () => JSON.stringify(v6));
+  const v6o = await startAs(B, { source_ids: [S2], escalate_model: "none" });
+  chk("V6 다른 사람의 실행은 세지 않는다", v6o.ok, () => JSON.stringify(v6o).slice(0, 200));
+  if (v6o.ok) await waitDoneAs(B, v6o.v.id);
+  await itemsPool.query(`UPDATE org_distill_trial SET started_at = now() - interval '31 minutes' WHERE id = ANY($1::bigint[])`, [busy]);
+  stage1 = () => ({ units: [unit([S2], { verdict: "skip" })] });
+  const v6s = await startAs(C, { source_ids: [S2], escalate_model: "none" });
+  chk("V6 끊긴(30분 넘은) 실행은 세지 않는다", v6s.ok, () => JSON.stringify(v6s).slice(0, 200));
+  if (v6s.ok) await waitDoneAs(C, v6s.v.id);
+
   const final = await footprint();
-  chk("T5 ★ 모든 실행이 끝난 뒤에도 저장 0", JSON.stringify(before) === JSON.stringify(final), () => `${JSON.stringify(before)} → ${JSON.stringify(final)}`);
+  chk("V ★ 가시성 · 실패 · 상한 실행들 뒤에도 저장 0", JSON.stringify(beforeV) === JSON.stringify(final), () => `${JSON.stringify(beforeV)} → ${JSON.stringify(final)}`);
 } catch (e) {
   bad("예외", e?.stack ?? String(e));
 } finally {

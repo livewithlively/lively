@@ -419,6 +419,14 @@ test("D3 · D4 applySetup — 연결 줄이 있을 때만 도구를 깔고, 로�
   assert.ok(still > 0 && save > still, "워크스페이스가 바뀌었는데도 로그인 정보를 저장한다");
   assert.ok(fn.indexOf("await ensureCli(") < still, "명령어를 깔기도 전에 판정한다(오래 걸리는 것은 설치다)");
 });
+test("D4b 새 PC 자동 설정은 도구 연결 줄이 없어도 키트 복구를 먼저 밟는다", () => {
+  const fn = fnOf("async function applySetup(");
+  const connectEnd = fn.indexOf('\n  }\n\n  // 새 PC 자동 설정');
+  const repair = fn.indexOf("await repairSetupKit(rows");
+  const workroot = fn.indexOf('if (hasRow("workroot")) {');
+  assert.ok(connectEnd > 0 && repair > connectEnd && workroot > repair,
+    "키트 복구가 도구 연결 조건 안에 있어 새 PC 자동 설정에서 실행되지 않는다");
+});
 test("D5 AI 로그인 · 설정 시작은 «작업 중» 으로 거절하기 전에 앱이 권한 설치(묻는 중 포함)를 기다린다", () => {
   for (const head of ["async function computerAiLogin(", "async function computerSetupApply("]) {
     const fn = fnOf(head);
