@@ -108,6 +108,7 @@ export function listingPrompt(app: string): string {
     "목록 실행이다. 이 사람이 볼 수 있는 노션 페이지의 목록을 모은다.",
     //  (#5999 · 운영 실측 2026-12-13) 노션 커넥터가 목록 도구 셋을 notion-list-pages { source } 하나로 합쳤다. 옛 커넥터가 남은 계정을 위해
     //   옛 이름도 적어 둔다 — 풀 때는 둘 다 받는다(harvestListing).
+    //   source="favorites" 는 부르지 않는다 — 종전 셋(shared · private · recent)과 같은 범위를 지킨다.
     "1. notion-list-pages 를 source=\"shared\", limit=200 으로 부르고, 결과에 다음 쪽 cursor 가 있으면 같은 source 에 그 cursor 를 더해 이어서 부른다(최대 10번).",
     "2. source=\"private\" 로도 같은 방법으로 부른다.",
     "3. source=\"recent\" 로도 같은 방법으로 부른다.",

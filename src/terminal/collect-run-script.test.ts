@@ -223,6 +223,8 @@ t("C8 지메일 검색·노션 목록·슬랙 대화 목록 — threadId · next
   assert.ok(ctxOf(capBig("search_threads", { threads: [] }).out).includes("다음 쪽: 없음(끝)"));
   assert.ok(ctxOf(capBig("notion-list-shared-pages", { results: [], next_cursor: "abcd-ef01" }).out).includes("`abcd-ef01`"));
   assert.ok(ctxOf(capBig("notion-list-shared-pages", { results: [], has_more: false }).out).includes("다음 쪽: 없음(끝)"));
+  //  (#5999) 지금 노션 커넥터의 목록 도구 이름(notion-list-pages)도 같은 되먹임을 받는다.
+  assert.ok(ctxOf(capBig("notion-list-pages", { results: [], next_cursor: "abcd-ef02" }).out).includes("`abcd-ef02`"));
   //  대화 목록의 꼴(맥 실측 2026-10-19): 끝 줄 «Pagination: More results available. Use cursor: "…"»
   assert.ok(ctxOf(capBig("slack_list_user_channels", { result: "## My Channels (showing 1, more results available)\n\n### #g\n- **ID:** C0AAAAAAA1\n\n---\nPagination: More results available. Use cursor: \"dXNlcjpVMDYx\"\n" }).out).includes("`dXNlcjpVMDYx`"));
   assert.ok(ctxOf(capBig("slack_list_user_channels", { result: "### #g\n- **ID:** C0AAAAAAA1\n" }).out).includes("다음 쪽: 없음(끝)"));
