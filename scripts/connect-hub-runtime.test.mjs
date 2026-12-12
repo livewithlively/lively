@@ -110,6 +110,11 @@ async function PAGE_MAIN() {
       return J({ root: "personal", path: at, items: srv.fs[at] || [] });
     }
     if (p === "/api/ui/org/db-sources") return J({ sources: srv.dbs, envSources: [] });
+    //  (#5999) 도우미의 말 — 대화 기록 문은 공통 대화 줄(ndjson)을 준다.
+    if (/^\/api\/ui\/terminal\/sessions\/[^/]+\/transcript$/.test(p)) {
+      srv.trReads = (srv.trReads || 0) + 1;
+      return srv.transcript ? new Response(srv.transcript, { status: 200, headers: { "content-type": "application/x-ndjson" } }) : J({ error: "아직 없음" }, 404);
+    }
     //  연결 세션이 건 물음(session_ask_choice) — 가져오는 중 창이 브라우저 아래에 그린다.
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
@@ -334,6 +339,24 @@ async function PAGE_MAIN() {
     await press(q(".cnh-sel-manual"), 400);
     web.way = q(".cnh-detail")?.dataset.way ?? null;
     srv = base(); return { one, two, back, opened, viaHash, web };
+  });
+  //  (#5999 · 2026-12-12 상민 «진행상황 및 사용자에게 주는 메세지가 있으면 그거 보여주고 필요시 사용자가 말걸고») 도우미의 말 —
+  //   창이 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나를 보이고, 그 말로 턴을 끝냈으면 «답을 기다려요»(사람 차례), 말 걸기는 이번 차례의 세션으로.
+  await step("s10", async () => {
+    const D = mkDrive(); srv = base();
+    const now = new Date().toISOString();
+    srv.transcript = [
+      { type: "assistant", timestamp: now, message: { role: "assistant", content: [{ type: "text", text: "슬랙 워크스페이스가 둘이에요. 어느 쪽을 연결할까요?" }] } },
+      { type: "system", subtype: "turn_duration", timestamp: now },
+    ].map((x) => JSON.stringify(x)).join("\n");
+    await mount("normal", { drive: D });
+    await press(tile("app:slack")); await press(q(".cnh-sel-go"), 120); await press(modal().go, 400);
+    const shown = { note: vis(".cnh-note"), text: q(".cnh-note-t")?.textContent ?? null, now: q(".cnh-now")?.dataset.who ?? null, nowT: q(".cnh-now-t")?.textContent ?? null, reads: srv.trReads || 0 };
+    const inp = q(".cnh-note-in"); inp.value = "회사 워크스페이스요";
+    q(".cnh-note-f").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    await sleep(200);
+    const sent = { last: D.start.slice(-1)[0]?.text ?? null, sid: D.sids.slice(-1)[0] ?? null, cleared: q(".cnh-note-in").value === "" };
+    srv = base(); return { shown, sent };
   });
   await step("s3", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; await mount("normal", { drive: D });
@@ -586,6 +609,15 @@ t("S8 ★ 한 앱만 고르면 띠에 [직접 연결] — 누르면 고른 것�
   assert.deepEqual(r.opened, { way: "manual", hash: "#/connect/slack", sel: false, drawer: true, start: 0 }, "★ 직접 연결이 AI 에게 맡겼거나 상세를 안 열었다");
   assert.equal(r.viaHash.way, "ai", "대조가 무너졌다 — 앱 안에서 주소로 연 상세는 AI 길이어야 한다(표식이 길을 가르지 못한다)");
   assert.deepEqual(r.web, { manual: true, way: "manual" }, "웹에서 직접 연결이 없다");
+});
+t("S10 ★ 도우미의 말 — 마지막 말 하나를 보이고 · 말로 턴을 끝냈으면 «답을 기다려요»(내 차례) · 말 걸기는 이번 차례의 세션으로 · 보내면 칸을 비운다", () => {
+  const r = got("s10");
+  assert.ok(r.shown.reads >= 1, "도우미의 말을 읽지 않았다(배선)");
+  assert.equal(r.shown.note, true, "★ 도우미 칸이 안 보인다");
+  assert.equal(r.shown.text, "슬랙 워크스페이스가 둘이에요. 어느 쪽을 연결할까요?", "★ 도우미가 사람에게 한 말을 안 보인다");
+  assert.equal(r.shown.now, "me", "★ 도우미가 물어보고 기다리는데 «AI가 하는 중» 으로 보인다(처음 신고와 같은 모양)");
+  assert.match(r.shown.nowT || "", /답을 기다려요/);
+  assert.deepEqual(r.sent, { last: "회사 워크스페이스요", sid: "box-1", cleared: true }, "★ 말 걸기가 이번 차례의 세션으로 안 간다");
 });
 t("S3 ★ AI 0 — 예약 → AI 가 연결되면 이어서 시작", () => {
   const r = got("s3");

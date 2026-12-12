@@ -510,6 +510,37 @@ t("SY ★ 넣을 말 — 승인 칸은 «자료 정리 승인» 을 그대로 �
   assert.equal(need().planSay({ kind: "seat", label: "Claude" }), SEAT);
   assert.equal(need().planSay({ kind: "app", label: "슬랙" }), need().connectSay("슬랙"));
 });
+t("HN ★ 도우미의 말 — 사람에게 한 마지막 말 · 부가지 · 주입 · 이전 말은 빼고 · 턴 끝 표식이나 말 뒤 조용함이면 기다림 · 도구 중 · 사람 말 뒤면 일하는 중", () => {
+  const A = (at, text, o = {}) => ({ type: "assistant", timestamp: at, message: { role: "assistant", content: [...(text ? [{ type: "text", text }] : []), ...(o.tool ? [{ type: "tool_use", id: "t", name: "x", input: {} }] : [])] }, ...(o.side ? { isSidechain: true } : {}) });
+  const U = (at, o = {}) => ({ type: "user", timestamp: at, message: { role: "user", content: o.text ?? [{ type: "tool_result", tool_use_id: "t", content: "ok" }] }, ...(o.meta ? { isMeta: true } : {}) });
+  const END = (at) => ({ type: "system", subtype: "turn_duration", timestamp: at });
+  const T = (s) => `2026-12-12T05:00:${String(s).padStart(2, "0")}Z`;
+  const ms = (s) => Date.parse(T(s));
+  const f = need().helperNoteOf;
+  assert.equal(f([], 0, ms(59)), null, "말이 없는데 말을 지어낸다");
+  //  로그인 부탁 뒤 멈춘 판(리니어 실측) — 말로 끝나고 턴 끝 표식이 왔다 → 기다림
+  const ended = f([A(T(1), "연결을 시작할게요.", { tool: true }), U(T(2)), A(T(3), "리니어에 로그인만 해 주세요."), END(T(4))], 0, ms(5));
+  assert.deepEqual(ended, { text: "리니어에 로그인만 해 주세요.", at: T(3), waiting: true }, "★ 말로 턴을 끝냈는데 기다린다고 안 한다");
+  //  도구를 부르는 중 — 같은 줄의 말은 보이되 기다림은 아니다
+  assert.equal(f([A(T(1), "상태부터 볼게요.", { tool: true })], 0, ms(59)).waiting, false, "★ 도구를 부르는 중인데 사람을 기다린다고 한다");
+  assert.equal(f([A(T(1), "볼게요.", { tool: true }), U(T(2))], 0, ms(59)).waiting, false, "도구 응답 뒤(다음 걸음 전)인데 기다린다고 한다");
+  //  말로 끝났지만 표식이 아직 — 조용함이 HELPER_IDLE_MS 를 넘으면 기다림 · 1ms 모자라면 아직
+  const I = need().HELPER_IDLE_MS;
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], 0, ms(1) + I).waiting, true, "조용함이 다 지났는데 기다린다고 안 한다");
+  assert.equal(f([A(T(1), "어느 계정으로 할까요?")], 0, ms(1) + I - 1).waiting, false, "조용함 전에 기다린다고 한다");
+  //  사람이 방금 말했다 — AI 차례(일하는 중)
+  assert.equal(f([A(T(1), "물어볼게요."), END(T(2)), U(T(3), { text: "그 계정이요" })], 0, ms(59)).waiting, false, "★ 사람이 답했는데 아직 사람을 기다린다고 한다");
+  //  부가지(서브에이전트) · 주입 줄은 말로 치지 않는다 · sinceMs 이전 말은 버린다
+  assert.equal(f([A(T(1), "부가지 말", { side: true })], 0, ms(59)), null, "부가지 말을 도우미 말로 보인다");
+  assert.equal(f([A(T(1), "본말"), U(T(2), { meta: true, text: "주입" })], 0, ms(59)).text, "본말", "주입 줄을 사람 말로 쳤다");
+  assert.equal(f([A(T(1), "지난 차례 말"), END(T(2))], ms(10), ms(59)), null, "★ 이번 차례 전의 말을 보인다");
+  //  자르기 — 굵게(**) 걷기 · 빈 줄 줄이기 · 최대 길이에서 «…»
+  const M = need().HELPER_NOTE_MAX;
+  assert.equal(need().trimHelperNote("**로그인**만 해 주세요\n\n\n\n끝"), "로그인만 해 주세요\n\n끝");
+  const long = need().trimHelperNote("가".repeat(M + 50));
+  assert.equal(long.length, M); assert.ok(long.endsWith("…"));
+  assert.equal(need().trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
+});
 t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
   const G = need().HALF_GRACE_MS;
   assert.equal(G, 180000, "유예가 3분이 아니다");

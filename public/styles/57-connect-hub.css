@@ -543,3 +543,13 @@
 .cnh-sheet[data-fin="true"] .cnh-sh-left { align-items: stretch; justify-content: center; width: min(420px, 100%); margin: 0 auto; border-right: 0; background: transparent; }
 .cnh-sheet[data-fin="true"] .cnh-sh-b { background: var(--surface); }
 .cnh-web-tag[hidden] { display: none; }
+
+/* (#5999) 도우미의 말 — 대화 전체 대신 도우미가 사람에게 한 마지막 말 하나 + 말 걸기 */
+.cnh-note { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line-net-1, rgba(255,255,255,.08)); border-radius: 12px; background: var(--bg-tint); }
+.cnh-note[data-who="me"] { border-color: var(--blue); }
+.cnh-note-h { margin: 0; font-size: 12px; font-weight: 700; color: var(--muted); }
+.cnh-note-t { margin: 0; font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; max-height: 9.5em; overflow: auto; }
+.cnh-note-f { display: flex; gap: 6px; }
+.cnh-note-in { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid var(--line-net-2, rgba(255,255,255,.14)); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.cnh-note-in:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.cnh-note-send { flex: none; height: 34px; }
