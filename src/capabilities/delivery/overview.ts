@@ -11,7 +11,7 @@ import {
 } from "../../org/store.js";
 import { effectiveHooks, seedHookIds } from "../../org/delivery/seed-hook-lock.js";
 import { effectiveAssets, lockedSkillIds } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
-import { envSourcesPayload, maskDbSource } from "./db-sources.js";
+import { envSourcesPayload, maskDbSourcesWithVault } from "./db-sources.js";
 import { membersPayload } from "./members.js";
 import { sectionsPayload } from "./org-content.js";
 import { injectionView } from "./runtime-config.js";
@@ -62,7 +62,7 @@ export const overviewCapabilities: Capability[] = [
       return {
         profile, sections: sectionMap, sectionDefaults, writebackNoticeDefault,
         members: memberRows, tokens, runtimeConfig, injectionConfig, mcpServers, connectors,
-        dbSources: dbSources.map(maskDbSource), envSources,
+        dbSources: await maskDbSourcesWithVault(dbSources, isAdmin ? undefined : null), envSources,   // password_in_vault(#5999) — 값 아님
         orgHooks, lockedHookIds: isRuntime ? seedHookIds() : [], orgHarnessAssets, lockedAssetIds: isRuntime ? lockedSkillIds() : [], orgAssetPrefs, tools, builtins: isRuntime ? await liveToolCandidates() : [], toolPolicy,
         meaning: MEANING, canEdit: isAdmin, canManage: canManageWorkspace(user), canRuntime: isRuntime,
       };

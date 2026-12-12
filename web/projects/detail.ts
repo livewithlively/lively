@@ -392,5 +392,5 @@ export { _pjvPmOpen, pjvCloseProjectModalOnRoute, pjvOpenProjectModal, pjvProjec
 //   소유 모듈의 몽키패치 IIFE 2개가 런타임에 교체하는 바인딩이라 사본은 패치 이전 함수를 굳힌다.
 export { buildWysiwygToolbar, mdFromDom, mountBodyEditor, uploadBodyFile } from './detail-body.js';
 export { companyTimelineSection, copyText, openLocalWorkModal, openProjectSessionForm } from './detail-sections.js';
-export { pjvAddTask, pjvGoTaskWorkspace, pjvRowMore, pjvTaskRow } from './detail-tasks.js';
+export { pjvAddTask, pjvGoTaskWorkspace, pjvPickTaskNode, pjvRowMore, pjvTaskRow } from './detail-tasks.js';
 export { openProjectPreviewModal } from './detail-preview.js';

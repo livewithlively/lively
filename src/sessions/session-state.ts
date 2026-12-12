@@ -281,6 +281,19 @@ export async function recordSessionConv(
   return ok;
 }
 
+/**
+ * (#5999) 여러 박스가 돌린 대화 uuid 전부(org_session_conv — 중앙 · 노드 모두 보고 때 쌓인다). 연결 도우미의 기록 줄을 알아보는 데 쓴다 —
+ *  박스가 정리돼도 대화 기록은 남아 사이드바에 «기록» 줄로 선다(session-log-routes 의 /api/ui/v6/sessions).
+ */
+export async function convUuidsForBoxes(boxIds: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const ids = boxIds.filter((x) => typeof x === "string" && !!x);
+  if (!ids.length) return out;
+  const r = await itemsPool.query("SELECT conv_uuid FROM org_session_conv WHERE box_id = ANY($1::text[]) LIMIT 1000", [ids]);
+  for (const row of r.rows) if (row.conv_uuid) out.add(String(row.conv_uuid));
+  return out;
+}
+
 export interface SessionConv { conv_uuid: string; transcript_path: string | null; first_seen: string }
 /** 이 박스가 돌린 대화들 — 오래된 순. 지금 붙어 있는 대화도 포함된다(보고 때 함께 쌓이므로). */
 export async function sessionConvsFor(boxId: string): Promise<SessionConv[]> {
@@ -769,8 +782,22 @@ export async function claimSessionLabel(id: string, label: string, source: Label
 // 마지막 작업 시각 갱신(#1059 E) — collectSessions 의 @box_last_busy 30초 스로틀 쓰기부에 편승(같은 주기).
 //  restorable 카드의 '마지막 작업' 표시가 정확하도록. 레코드 없으면 no-op(비치명). last_seen 도 함께(라이브 관측).
 export async function touchSessionBusy(id: string, lastBusy: number): Promise<void> {
-  if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션의 last_busy 는 상태 push 로 게이트웨이가 알고 있다)
+  if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션의 last_busy 는 상태 push 로 게이트웨이가 알고 있다 → mirrorSessionsBusy)
   await itemsPool.query("UPDATE org_session_state SET last_busy=$2, last_seen=now(), updated_at=now() WHERE id=$1", [id, lastBusy]);
+}
+
+/** #5577 — 노드 세션의 활동 시각(상태 push 의 lastActive, epoch 초)을 한 번에 DB 에 적는다(node-session-state.ts mirrorNodeBusy 가 부른다).
+ *  종전엔 그 값이 게이트웨이 메모리에만 있어, 노드 세션이 꺼지면 행의 last_busy 가 비어 목록이 «만든 때» 자리에 세웠다.
+ *  ⚠ **더 늦은 값이 이미 있으면 덮지 않는다**(조건) — 늦게 도착한 옛 push 가 시각을 과거로 되돌리지 않게. 행을 새로 만들지 않는다. */
+export async function mirrorSessionsBusy(rows: ReadonlyArray<{ id: string; sec: number }>): Promise<number> {
+  if (onNode() || !rows.length) return 0;
+  const r = await itemsPool.query(
+    `UPDATE org_session_state s SET last_busy = v.b, updated_at = now()
+       FROM unnest($1::text[], $2::bigint[]) AS v(id, b)
+      WHERE s.id = v.id AND COALESCE(s.last_busy, 0) < v.b`,
+    [rows.map((x) => x.id), rows.map((x) => x.sec)],
+  );
+  return r.rowCount ?? 0;
 }
 
 // #2231 — 복원이 성공했다: 옛 행을 **지우는 대신** 새 id 로 가는 이정표로 바꾼다.

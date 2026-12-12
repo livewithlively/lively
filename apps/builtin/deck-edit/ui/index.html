@@ -1196,6 +1196,8 @@
         + ' .note,.counter,.hint,.ncopy,.pnav{display:none!important} *{animation:none!important;transition:none!important}'
         + ' .de-editing{outline:2px solid #2D6BF0!important;outline-offset:2px!important;border-radius:3px;background:rgba(45,107,240,.06)!important;cursor:text!important}'
         + ' .de-edit{display:inline}'
+        // 고르는 동안(pick)만 — 문서가 누름을 통과시킨(pointer-events:none) 그림 층도 그 자리에 겹친 것으로 잡히게. 고르고 나면 곧바로 뗀다.
+        + ' .de-pickall,.de-pickall *{pointer-events:auto!important}'
         // 순서를 끄는 동안 — 장들이 새 자리로 미끄러지고, 든 장은 들린 것처럼(테두리 · 그림자) 맨 위에 선다. 손을 따라오는 동안(de-follow)은 미끄러지지 않는다.
         + ' html.de-drag .pw,html.de-drag .de-pw{transition:top .22s cubic-bezier(.2,.8,.2,1)!important}'
         + ' html.de-drag .de-lift{z-index:9!important;box-shadow:0 0 0 6px #2D6BF0,0 36px 90px rgba(21,35,59,.5)!important}'
@@ -1540,8 +1542,28 @@
         } else if (m.op === 'pick') {
           // 그 자리의 디자인 개체 — 고르기 도구로 글이 아닌 것(상자 · 도식 · 그림)을 눌렀을 때. 누른 것에서 바깥으로 올라가며 «눈에 보이는 것» 을 찾는다:
           //  그림 · 도식 · 표, 또는 바탕 · 테두리 · 그림자가 있는 상자. 장 자체와 장을 거의 덮는 포장(85% 넘는 것)은 개체가 아니다. 없으면 none.
-          var qf = frameRect(m.fi), sec0 = frames[m.fi], qa = qf.width * qf.height, obj = null, okind = '';
-          for (var e2 = document.elementFromPoint(qf.left + m.x, qf.top + m.y); e2 && e2 !== sec0 && sec0.contains(e2); e2 = e2.parentElement) {
+          //  그 자리에 겹친 것을 **위에서부터** 본다(#6008): 2026-12 의 장표는 장 크기 SVG 한 장(.fig)에 도식을 다 그리고 그 층에 pointer-events:none 을
+          //  건다 — 맨 위 하나만 묻던(elementFromPoint) 때는 그 층이 통째로 빠져 도형을 눌러도 «빈 자리» 였다. 고르는 동안만 그 장의 모든 것을
+          //  누를 수 있게 하고(de-pickall) 겹친 것 전부를 받는다. 투명한 덮개(바탕 없는 포장 · opacity 0) 아래의 개체도 이렇게 잡힌다.
+          var qf = frameRect(m.fi), sec0 = frames[m.fi], qa = qf.width * qf.height, obj = null, okind = '', stack;
+          sec0.classList.add('de-pickall');
+          try { stack = document.elementsFromPoint(qf.left + m.x, qf.top + m.y); } finally { sec0.classList.remove('de-pickall'); }
+          var faded = function (n) { for (; n && n !== sec0; n = n.parentElement) if (getComputedStyle(n).opacity === '0') return true; return false; };
+          // 누름을 통과시킨 층의 «빈 자리» 는 건너뛴다(2.2.4) — 상자 사이에 얹은 연결선 SVG · 투명한 포장은 그 자리에 칠한 것이 없다.
+          //  그 층의 칠한 도형(선 · 점 · 채운 칸)은 hit 이 칠한 데서만 나므로 그대로 잡힌다. (2.2.3 은 이 빈 자리를 «도식» 으로 잡아
+          //  부품 방식 장표에서 연결선 아래 상자를 못 골랐다 — SNUCOM 덱 130개 중 8개)
+          var passThru = function (n) {
+            if (getComputedStyle(n).pointerEvents !== 'none') return false;
+            if (n.namespaceURI !== 'http://www.w3.org/1999/xhtml') return n.tagName.toLowerCase() === 'svg';
+            if (/^(img|picture|canvas|video)$/i.test(n.tagName)) return false;
+            var c = getComputedStyle(n);
+            return !((c.backgroundColor && c.backgroundColor !== 'rgba(0, 0, 0, 0)' && c.backgroundColor !== 'transparent')
+              || ['Top', 'Right', 'Bottom', 'Left'].some(function (sd) { return parseFloat(c['border' + sd + 'Width']) > 0 && c['border' + sd + 'Style'] !== 'none'; })
+              || (c.backgroundImage && c.backgroundImage !== 'none') || (c.boxShadow && c.boxShadow !== 'none'));
+          };
+          for (var si = 0; si < stack.length && !obj; si++) {
+          if (stack[si] === sec0 || !sec0.contains(stack[si]) || faded(stack[si]) || passThru(stack[si])) continue;
+          for (var e2 = stack[si]; e2 && e2 !== sec0 && sec0.contains(e2); e2 = e2.parentElement) {
             var rb = e2.getBoundingClientRect(); if (rb.width < 14 || rb.height < 14 || rb.width * rb.height > qa * 0.85) continue;
             var tg = e2.tagName.toLowerCase();
             if (e2.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
@@ -1566,6 +1588,7 @@
             var hasBg = c2.backgroundColor && c2.backgroundColor !== 'rgba(0, 0, 0, 0)' && c2.backgroundColor !== 'transparent';
             var hasBd = ['Top', 'Right', 'Bottom', 'Left'].some(function (sd) { return parseFloat(c2['border' + sd + 'Width']) > 0 && c2['border' + sd + 'Style'] !== 'none'; });
             if (hasBg || hasBd || (c2.backgroundImage && c2.backgroundImage !== 'none') || (c2.boxShadow && c2.boxShadow !== 'none')) { obj = e2; okind = '상자'; break; }
+          }
           }
           if (!obj) r.none = true;
           else {
@@ -4074,7 +4097,7 @@
   function scopeNote(scope, sid) { var w = st.wantScope[scope === 'doc' ? 'doc:' + st.doc + ':' + st.ver : 'slide:' + st.doc + ':' + st.ver + ':' + sid], r = scopeRow(scope, sid); return w ? w.note : (r ? (r.note || '') : ''); }
   function syncSlideCmValue(s) {
     var doc = st.cmScope === 'doc', ta = $('slideCm'), val = scopeNote(doc ? 'doc' : 'slide', s.id);
-    if (ta.value !== val) ta.value = val;
+    if (ta.value !== val && document.activeElement !== ta) ta.value = val;   // 치는 중인 칸의 글을 바깥 값으로 덮지 않는다(#6010)
     ta.placeholder = doc ? '문서 전체에 대한 의견 — 모든 장에 해당(톤 · 흐름 · 빠진 내용)' : (posOf(s.i) + 1) + '쪽 전체에 대한 의견 — 구도 · 빼거나 더할 것';
     paintCmToggle(s);
     syncSlideCm(s.id);
@@ -4978,7 +5001,7 @@
     b.querySelector('span').textContent = 'AI가 결정을 기다립니다' + (a.length > 1 ? ' · ' + a.length + '건' : '') + ' · ' + (q.length > 60 ? q.slice(0, 60) + '…' : q);
     a.forEach(function (c) { askSeen[c.id] = 1; });
     b.hidden = true;   // 2.1: 위의 띠 대신 바닥 막대가 질문 카드가 된다(E3) — 치던 것을 끊지 않는다
-    if (!$('askModal').hidden) renderAsk();
+    if (!$('askModal').hidden) { var fa = document.activeElement; if (fa && $('askList').contains(fa)) askStale = true; else renderAsk(); }   // 답을 치는 중이면 칸을 갈아 끼우지 않는다(#6010) — 떠날 때 그린다
     paintAskBar();
   }
   /* 2.1 — 질문 카드(바닥 막대): 「AI 가 묻습니다 · 7쪽」 질문 · 선택지(누르면 바로 답을 보낸다) · 직접 적기(창). 질문이 둘 이상이면 › 로 넘긴다. */
@@ -5007,7 +5030,9 @@
     if (sdk.chat) { var r = null; try { r = await sdk.chat.send(msg); } catch (e) {} toast(r && r.sent ? '답을 세션에 보냈습니다' : '답은 저장했습니다 · 세션에는 알리지 못했어요(세션에서 「질문 답 확인해 줘」 라고 말해 주세요)', 3600); }
     else toast('답을 저장했습니다');
   }
-  function openAsk() { renderAsk(); $('askModal').hidden = false; }
+  var askStale = false;
+  $('askList').addEventListener('focusout', function () { setTimeout(function () { if (askStale && !$('askModal').hidden && !$('askList').contains(document.activeElement)) { askStale = false; renderAsk(); } }, 0); });
+  function openAsk() { askStale = false; renderAsk(); $('askModal').hidden = false; }
   function renderAsk() {
     var box = $('askList'); box.innerHTML = '';
     asks().forEach(function (c) {
@@ -5166,12 +5191,15 @@
      치는 중(한글 조합 중 · 방금 친 직후)에는 미뤘다가, 다시 그릴 때는 초점과 캐럿을 제자리에 돌려놓는다. */
   var rowsT = 0;
   function refreshRowsSoon() {
-    clearTimeout(rowsT);
+    clearTimeout(rowsT); rowsT = 0;
     var a = document.activeElement, inRows = !!(a && a.closest && a.closest('#rows'));
     if (st.switching) return;
-    if (inRows && (composingNow || Date.now() - lastInputAt < 1500)) { rowsT = setTimeout(refreshRowsSoon, 500); return; }
+    //  2.2.4(#6010): 글 줄 칸 안에 초점이 있으면 아예 다시 그리지 않고, 칸을 떠날 때 그린다. 전엔 손을 뗀 지 1.5초면 치던 칸을 새 칸으로
+    //  갈아 끼우고 초점을 옮겨 주었는데, 맥 한글 입력기는 그 사이에 친 글자를 잃거나(씹힘) 엉뚱한 글자를 찍었다.
+    if (inRows) { rowsT = setTimeout(refreshRowsSoon, 800); return; }
     keepFocus(renderRows);
   }
+  $('rows').addEventListener('focusout', function () { if (rowsT) { clearTimeout(rowsT); rowsT = setTimeout(refreshRowsSoon, 60); } });
   function caretOf(e) {
     if (e.tagName === 'TEXTAREA') return [e.selectionStart, e.selectionEnd];
     var sel = window.getSelection(); if (!sel.rangeCount || !e.contains(sel.anchorNode)) return null;

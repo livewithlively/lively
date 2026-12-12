@@ -19,7 +19,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.PANE_DOCK_SRC || path.join(root, "web/lib/pane-dock.ts");
 const out = mkdtempSync(path.join(tmpdir(), "pane-dock-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const D = await import(path.join(out, path.basename(SRC).replace(/\.ts$/, ".js")));
@@ -275,18 +275,18 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
 {
   const TABS_LIB = read("web/lib/pane-tabs.ts");
   check(/const inSub = \(k: TabKey\): boolean => tabBase\(k\) !== 'sessions' && !!actApp && appOf\(k\) === actApp;/.test(PANES_TS)
-    && /function appOf\(k: TabKey\): string \{ return isFileTab\(k\) \? 'files' : tabBase\(k\); \}/.test(PANES_TS)
-    && /actApp: \(\) => \{ const a = panes\.get\('side'\)\?\.act \?\? null; return a \? appOf\(a\) : null; \}/.test(PANES_TS)
+    && /function appOf\(k: TabKey\): string \{ return isFileTab\(k\) \? 'files' : isKdocTab\(k\) \? 'knowledge' : tabBase\(k\); \}/.test(PANES_TS)
+    && /actApp: \(\) => \{ const a = panes\.get\('side'\)\?\.act \?\? null; return a \? appOf\(a\) : blankApp; \}/.test(PANES_TS)
     && /const aa = host\.actApp\?\.\(\) \?\? null; if \(aa\) items = items\.map/.test(DOCK)
-    && /const MUST_APP: TabKey = 'console';/.test(PANES_TS) && /if \(isDefaultApp\(key\)\) return;/.test(PANES_TS)
+    && /const MUST_APPS: readonly TabKey\[\] = \['console', 'tasks', 'files', 'knowledge'\];/.test(PANES_TS) && /if \(isDefaultApp\(key\)\) return;/.test(PANES_TS)
     && /function isPinned\(k: TabKey\): boolean \{ return lay\.pin\.includes\(k\) \|\| isDefaultApp\(k\); \}/.test(PANES_TS)
-    && /label: isDefaultApp\(key\) \? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin', off: key === MUST_APP,/.test(PANES_TS)
+    && /label: isDefaultApp\(key\) \? '기본 앱에서 빼기' : '기본 앱으로 두기', icon: 'pin', off: isMustApp\(key\),/.test(PANES_TS)
     && /ensureDefaultApps\(\);\n\s*saveLayout\(\);   \/\/ loadLayout/.test(PANES_TS)
-    && /&& !\(!narrow\(\) && isFileTab\(k\) && lay\.side\.includes\(k\)\)\);/.test(PANES_TS)
-    && /const sub = top && list\.some\(inSub\);/.test(PANES_TS)
+    && /&& !\(!narrow\(\) && \(isFileTab\(k\) \|\| isKdocTab\(k\)\) && lay\.side\.includes\(k\)\)\);/.test(PANES_TS)
+    && /const sub = top && \(list\.some\(inSub\) \|\| !!blank\);/.test(PANES_TS)
     && /w\.classList\.toggle\('pn-sub-off', top && !inSub\(k\)\)/.test(PANES_TS)
     && /classList\.contains\('pn-tabwrap'\) && !n\.classList\.contains\('pn-sub-off'\)/.test(PANES_TS),
-    "W16k 독 아래 탭 줄 = 켜진 앱의 탭만(뷰어 탭은 자료 앱 몫 · 자료 칸이 켜진다) — 독엔 [뷰어] 칸이 없다 · 기본 앱(콘솔은 늘 · 사람마다 더하기)은 늘 열려 있고 × 없음 · 숨은 탭은 폭을 나눠 갖지 않는다");
+    "W16k 독 아래 탭 줄 = 켜진 앱의 탭만(뷰어 탭은 자료 앱 · 지식 문서 탭은 지식 앱 몫) — 독엔 [뷰어] 칸이 없다 · 기본 앱(#5577 콘솔 · 프로젝트 · 자료 · 지식은 늘 · 사람마다 더하기)은 늘 열려 있고 × 없음 · 빈 화면이면 그 앱이 켜진 채 · 숨은 탭은 폭을 나눠 갖지 않는다");
   check(/\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar \{ display: flex; flex-wrap: wrap;/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar::after \{ content: ""; order: 1; flex: 0 0 100%; height: 0; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-dock-slot \{ order: 0; flex: 1 1 0; min-width: 0; height: calc\(var\(--pn-bighead-h, 52px\) - 1px\); \}/.test(DOCK_CSS)
@@ -294,11 +294,18 @@ check(/const top = zone === 'side' && dockTop\(\);/.test(PANES_TS) && !/pn-dock-
     && /\.pn-pane\.dock-top\.dock-sub \.pn-tabwrap\.on::after \{ content: "";/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar:not\(\.shrunk\):not\(\.has-more\) \.pn-tab-more \{ display: none; \}/.test(DOCK_CSS),
     "W16l 독 아래 파일 탭 줄 — 두 줄은 서로의 폭을 나눠 갖지 않는다(격자일 땐 아래 단추 폭만큼 독이 좁아져 아이콘이 잘렸다) · 독 줄 높이 그대로 · 글자 15px · 켜진 탭 밑줄");
-  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 76, minLabel: 190,/.test(TABS_LIB)
+  //  #5577(원준 2026-12-11 «제목이 항상 너무 다나와서 탭이 여러개있을 때 보기 개불편» → 12-12 «여전히 너무 긴데» → «다른 탭은 늘 이름만») — 종전
+  //   «아이콘으로 접지 않고 이름 일곱 자쯤(190)에서 멈춘 뒤 미끄러진다» 를 걷었다: 이 줄은 늘 접힌다 — 켜진 탭만 아이콘 · 이름(216 까지), 다른 탭은
+  //   아이콘을 빼고 이름만(84). 값은 pane-tabs SW0 · NO1–NO7, 화면은 pane-shell-runtime TW.
+  check(/export const SUB_TAB_METRICS: Metrics = \{ icon: 84, minLabel: 84, max: 84, activeMax: 216, activeMin: 136, nameOnly: true \};/.test(TABS_LIB)
     && /const met = sub \? SUB_TAB_METRICS : TAB_METRICS;/.test(PANES_TS)
-    && /if \(sub && plan\.mode === 'icons'\) \{/.test(PANES_TS)
+    && !/if \(sub && plan\.mode === 'icons'\)/.test(PANES_TS)
+    && /p\.bar\.classList\.toggle\('compact', plan\.mode === 'icons'\);/.test(PANES_TS)
+    && /return fitName\(full, px, \(t\) => ctx\.measureText\(t\)\.width\);/.test(PANES_TS)
+    && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-lead \{ display: none; \}/.test(DOCK_CSS)
+    && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar\.compact \.pn-tabwrap:not\(\.on\) \.pn-tab-t \{ display: block; \}/.test(DOCK_CSS)
     && /\.pn-pane\.dock-top\.dock-sub > \.pn-tabbar > \.pn-tabs \{ flex-wrap: nowrap;[^}]*overflow-x: auto;/.test(DOCK_CSS),
-    "W16m 3안 — 파일 탭 줄은 한 줄(줄 바꿈은 세로를 먹었다) · 아이콘으로 접지 않고 이름 일곱 자쯤에서 멈춘 뒤 옆으로 미끄러진다");
+    "W16m 3안 — 파일 탭 줄은 한 줄 · #5577 늘 접힌다 — 켜진 탭만 아이콘 · 이름, 다른 탭은 이름만(아이콘이 하나라 이름이 가른다) · 셸이 lib fitName 으로 이름을 줄인다 · 그 너머는 미끄러짐");
   check(/function dockViewerBar\(pane: Pane, key: TabKey \| null\): void \{/.test(PANES_TS)
     && /dockViewerBar\(pane, top && pane\.root\.classList\.contains\('dock-sub'\) && !!act && isFileTab\(act\) \? act : null\)/.test(PANES_TS)
     && /\.pn-sub-acts \.pn-ed-name \{ display: none; \}/.test(DOCK_CSS)

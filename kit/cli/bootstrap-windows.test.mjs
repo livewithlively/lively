@@ -195,5 +195,23 @@ check("⑥ cmdSetup 이 토큰 유효성을 확인한다 (존재만 보면 401 �
   }
 }
 
+// ⑨ (#6074) 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않는다. 시험 샌드박스 · 운영 계정 옆에 따로 둔
+//  시험용 데스크톱 앱(desktop/main/channel.mjs)의 홈이다 — 그 bin 을 사용자 PATH 에 넣으면 운영 CLI 보다 앞에 서고, 홈을
+//  지운 뒤에도 남는다(#2172 의 죽은 임시홈과 같은 꼴). 이번 창 PATH 에는 두 경우 모두 넣는다(이어서 부르는 CLI 용).
+{
+  const code = PS1.split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join("\n");
+  //  ⚠ 분기는 PATH 배선 자리에서 찾는다 — 스크립트 앞(홈 정하기 · $LVH)에도 같은 글자의 if 가 있다.
+  const bin = code.indexOf('$binDir = Join-Path $LV "bin"');
+  const guard = bin >= 0 ? code.indexOf("if ($env:LIVELY_HOME) {", bin) : -1;
+  const orElse = guard >= 0 ? code.indexOf("} else {", guard) : -1;
+  const write = code.indexOf('[Environment]::SetEnvironmentVariable("PATH", $newPath, "User")');
+  const session = code.indexOf('$env:PATH = "$binDir;$env:PATH"');
+  check("⑨ 홈을 돌린 설치는 사용자 PATH 를 쓰지 않는다 — 쓰기는 PATH 배선 자리의 LIVELY_HOME 분기 else 안에만",
+    bin >= 0 && guard > bin && orElse > guard && write > orElse && write < session && !code.slice(guard, orElse).includes("SetEnvironmentVariable"),
+    `bin=${bin} guard=${guard} else=${orElse} write=${write} session=${session}`);
+  check("⑨ 사용자 PATH 를 쓰는 자리는 하나뿐", code.split('SetEnvironmentVariable("PATH"').length - 1 === 1, "PATH 를 쓰는 자리가 늘었다");
+  check("⑨ 이번 창 PATH 는 분기 뒤에서 두 경우 모두 넣는다", session > write && guard > 0 && session > guard, `guard=${guard} session=${session}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

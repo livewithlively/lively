@@ -22,7 +22,7 @@
 // 페일오픈: 어떤 실패든 무출력 exit 0. 비활성화(incognito): LIVELY_OFF=1 (구 LIVELY_HOOKS_OFF — alias)
 // ⚠ argv 는 안 본다 — session-preload 가 자체설치 MCP 커버용 엔트리를 `work-flag.mjs --ext-pull` 로 배선하는데(#959),
 //  그 sentinel 인자는 settings 엔트리를 회수-교체하기 위한 **정체성 discriminator**일 뿐 이 스크립트는 무시한다(판정 동일).
-import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync, openSync, readSync, closeSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 // 툴 이름은 하네스마다 다르다(대소문자·MCP 접두어 형태까지) — 문자열을 여기 박으면 그 하네스에서 판정이
@@ -32,6 +32,7 @@ import { hostEffects } from "./host-effects-port.mjs";
 import { inlineWriteNudge, resetInlineTurn, preCompactInstructions, compactResumeContext } from "./record-nudge.mjs";
 import { openWork } from "./bg-jobs.mjs";
 import { inScopeNow, sessionModeNow } from "./record-scope.mjs";
+import { nestedRun } from "./nested-run.mjs";   // #6123 — 사람 세션 안에서 띄운 비대화 실행(`claude -p` · `codex exec`)은 박스의 본 AI 가 아니다
 
 const fetch = (...args) => hostEffects.fetch(...args);
 
@@ -289,7 +290,16 @@ try {
   //   (정밀 복원이 딱 한 번만 되는 악순환). box 가 다르면 다시 보고해야 한다.
   //  branch·/clear 로 UUID 가 바뀌면 새 sid → 새 보고(게이트웨이가 last-write-wins 로 최신 유지). fail-open·시도 1회(게이트웨이 다운 시 매 툴 스톨 방지).
   //  ⚠ 토큰은 env/파일에서만 읽고 argv·로그에 절대 안 싣는다. 셸·코덱스 box 는 restore 가 claude 하네스에서만 --resume 하므로 무해.
+  //  #6123 — 사람 세션 안에서 띄운 **안쪽 실행**(AI 가 셸로 돌린 `claude -p` · `codex exec`)은 박스의 env 를 물려받았을 뿐 박스의 본 AI 가 아니다.
+  //   그 실행이 아래 세 보고(대화 id · 단계 · 마지막 말)를 박스 이름으로 보내면 박스의 정본을 덮는다(실측 2026-12-12: Codex 의 대화 id 가
+  //   박스 매핑을 덮어 사이드바에 같은 세션이 두 줄). 게이트웨이도 «박스 하네스와 다른 하네스» 를 거르지만, 같은 하네스의 중첩은 여기서만 가려진다.
+  //   판정은 kit/hooks/nested-run.mjs 한 자리 — 긍정 신호(비대화 진입점 · exec 대화 파일)가 없으면 종전대로 보낸다.
+  let nested = false;
   try {
+    nested = nestedRun({ harnessId: HARNESS, payload: input, env: process.env,
+      readHead: (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } } });
+  } catch { nested = false; }
+  if (!nested) try {
     const boxId = (process.env.LIVELY_SESSION_ID || "").trim();
     const mappedFlag = join(FLAG_DIR, `${boxId}.${sid}.mapped`);
     const isBox = boxId && /^box-/.test(boxId);
@@ -325,7 +335,9 @@ try {
         //  이 이름으로 번역). 세션 안에서 보고하므로 어느 홈(공유·프로필·격리)에 있는지 서버가 짐작하지 않아도 된다 — 대화창이 하네스
         //  무관하게 그 파일을 읽는 근거(harness-io/locate.ts). 없으면 안 싣는다(서버가 규약으로 폴백).
         const tpath = typeof input?.transcript_path === "string" && input.transcript_path.trim() ? input.transcript_path.trim() : "";
-        if (await post("/claude-uuid", tpath ? { uuid: sid, transcript_path: tpath } : { uuid: sid })) writeFileSync(mappedFlag, "");
+        //  #6123 — 자기 하네스를 밝힌다. 박스 안에서 띄운 **다른 하네스**(Claude 박스 안의 `codex exec`)도 박스의 env 를 물려받아
+        //   이 보고를 보내는데, 게이트웨이는 박스 하네스와 다르면 박스의 대화로 받지 않는다(src/sessions/nested-harness.ts).
+        if (await post("/claude-uuid", tpath ? { uuid: sid, transcript_path: tpath, harness: HARNESS } : { uuid: sid, harness: HARNESS })) writeFileSync(mappedFlag, "");
       }
     }
     // #1059/#1221 — **상태 보고**: 이 세션이 지금 어느 단계인지(busy·waiting·idle)와 활동 시각을 알린다.
@@ -349,9 +361,13 @@ try {
         ? openWork(input.transcript_path, join(FLAG_DIR, `${sid}.bg-jobs.json`)) : null;
       const bg = work ? work.bg : null;
       const sched = work && work.sched ? { wake: work.wakeMs && work.wakeMs > Date.now() ? Math.floor(work.wakeMs / 1000) : 0, cron: work.cron } : null;
-      const report = { state: phase, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}) };
+      //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
+      const report = { state: phase, harness: HARNESS, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}) };
       //  같은 보고의 반복만 스로틀한다 — 작업 수·예약이 바뀐 idle 은 새 보고다.
-      const key = [phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : [])].join(" ");
+      //  #6123 — 스로틀 자에 **하네스**를 넣는다. 이 파일은 박스당 하나라, 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)의
+      //   보고가 같은 자리에 «보냈다» 를 적는다 — 게이트웨이는 그 보고를 버리는데(nested-harness.ts), 하네스를 안 가르면 그 뒤 60초 안에 온
+      //   박스 하네스의 같은 단계(예: 턴 끝 idle)가 «이미 보냈다» 로 삼켜져 박스가 «작업 중» 에 남는다(격리 리뷰 지적).
+      const key = [HARNESS, phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : [])].join(" ");
       const stateFile = join(FLAG_DIR, `${boxId}.state`);
       let last = ""; try { last = readFileSync(stateFile, "utf8").trim(); } catch { /* 첫 보고 */ }
       //  #5964 — 다른 훅이 막아 이어 간 턴의 끝(Stop · stop_hook_active)은 스로틀을 뚫는다. 막힌 첫 Stop 이 이미 같은 idle 을 보냈고
@@ -373,7 +389,7 @@ try {
     const quiet = sessionModeNow({ env: process.env, input, lively: join(homedir(), ".lively") }).mode !== "normal";
     if (token && event === "UserPromptSubmit" && !quiet) {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
-      if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join("") }));
+      if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
     }
     await Promise.all(jobs);
   } catch { /* fail-open */ }

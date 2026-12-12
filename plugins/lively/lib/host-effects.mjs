@@ -31,6 +31,16 @@ export function hostEffectsAllowed({ args = process.argv.slice(2), env = process
   return args.includes(HOST_EFFECTS_ALLOW_FLAG) || env.LIVELY_HOST_EFFECTS === "allow";
 }
 
+/**
+ * 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않는다(#6074) — kit/cli/bootstrap.ps1 [3] 과 같은 규칙.
+ *  시험 샌드박스 · 운영 계정 옆에 따로 둔 시험용 데스크톱 앱(desktop/main/channel.mjs)의 홈이다. 그 bin 을 사용자 PATH 에
+ *  넣으면 운영 CLI 보다 앞에 서고, 홈을 지운 뒤에도 남는다(#2172 의 죽은 임시홈과 같은 꼴). 그 CLI 는 앱이 절대경로로 부른다.
+ *  판정은 user-install 의 HOME(`LIVELY_HOME || homedir()`)과 같은 자다 — 값이 있으면 돌린 것이다. **순수**.
+ */
+export function userPathSkippedForRedirectedHome(env = process.env) {
+  return Boolean(env && env.LIVELY_HOME);
+}
+
 const unquote = (value) => String(value || "").replace(/^"|"$/g, "");
 const commandName = (command) => unquote(command).replace(/^.*[\\/]/, "").replace(/\.exe$/i, "").toLowerCase();
 const processKind = (command) => SCHEDULER_COMMANDS.has(commandName(command)) ? "scheduler" : "external-cli";

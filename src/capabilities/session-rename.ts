@@ -14,6 +14,7 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { relabelSession } from "../terminal/session-relabel.js";
+import { foreignSessionCaller } from "./nested-caller.js";   // #6123 — 세션 안에서 띄운 다른 AI 는 바깥 세션 이름을 바꾸지 않는다
 
 const sessionRenameInput = {
   name: z.string().max(200).describe("세션 이름 — 한국어 명사구 한 줄, 공백 포함 10자 이내. 길거나 따옴표·마침표가 붙어도 서버가 다듬는다(거절하지 않는다)"),
@@ -44,6 +45,10 @@ const sessionRename: Capability = {
   handler: async (input: SessionRenameInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const sid = (input.session_id ?? "").trim() || (ctx?.session ?? "").trim();
     if (!sid) throw new HttpError(400, "세션을 특정할 수 없습니다 — 라이블리 세션 안에서 호출하거나 session_id 를 넘기세요");
+    //  #6123 — 세션 안에서 띄운 다른 AI(Claude 박스 안의 `codex exec`)가 주입된 이름 짓기 안내를 따라 부르면 바깥 세션 이름이 바뀐다
+    //   (실측: «명령·신원 확인»). 적용하지 않고 이유만 돌려준다 — 실패가 아니다(nested-caller.ts 머리말).
+    const foreign = await foreignSessionCaller(sid, ctx);
+    if (foreign) return { ok: true, applied: false, reason: "foreign-harness", note: foreign.note };
     // 출처는 **항상 agent** 다. 사람이 고치는 길은 웹 편집(editSession → human)이고, 그건 이 툴이 못 덮는다.
     return await relabelSession(user, sid, input.name, "agent");
   },

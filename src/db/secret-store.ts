@@ -13,15 +13,26 @@
 //   확정 오류는 그대로 낸다(권한을 거둔 것을 존중한다).
 //  교체: 접속 인증이 실패하면 부르는 쪽(pool.ts · mysql-engine.ts)이 fresh 로 다시 읽어 한 번 더 붙는다.
 //
+//  라이블리 금고(lively:<소스 이름>, #5999): 클라우드 저장소가 아니라 라이블리 자신의 금고 칸(source-password.ts)에서 읽는다. 기억 ·
+//   다시 읽기 · 판 번호는 위와 한 벌이다 — 사람이 안전 입력칸으로 값을 바꾸면 넣는 쪽이 forgetDbSecret 을 부르고, 게이트웨이가 여러 벌이면
+//   다른 벌은 5분 안에(또는 인증이 실패하는 즉시) 다시 읽는다. 값은 **그대로 비밀번호**다 — JSON 해석을 하지 않는다(아래 «값 해석» 은
+//   클라우드 저장소만: 사람이 친 비밀번호가 «{» 로 시작한다고 JSON 으로 읽으면 안 된다. 사용자 이름은 접속 주소에 적는다).
+//
 //  값 해석: 끝의 줄바꿈은 뗀다(`echo pw | gcloud secrets versions add --data-file=-` 가 붙이는 \n — DB 비밀번호가 줄바꿈으로
 //   끝날 일은 없다). 값이 {"password": …} JSON 이면 password 칸을 쓰고 username 칸이 있으면 함께 돌려준다(RDS 가 관리하는
 //   시크릿 꼴). 사용자 이름은 접속 주소에 없을 때만 쓰인다(sources.ts · mysql-engine.ts).
 import { logger } from "../log.js";
 import { awsCall, jsonOf, AwsError, type AwsDeps } from "../net/aws/aws-json.js";
 import { parseSecretRef, type SecretRef } from "./secret-ref.js";
+import type { DbSourcePasswordRead } from "./source-password.js";
 
 export interface DbSecret {
   password: string;
+  /**
+   * (lively: 만) 이 비밀번호가 묶인 접속 호스트 — 받을 때 사람이 카드에서 본 곳(source-guard.sourceHostOf 꼴). 옛 칸이면 null.
+   *  다른 꼴(env · gcp-sm · aws-sm)에는 없다(undefined). 접속 조립이 assertBoundHost 로 견준다.
+   */
+  boundHost?: string | null;
   /** 시크릿이 {"username": …, "password": …} JSON 일 때만. */
   username?: string;
 }
@@ -35,7 +46,8 @@ export type DbSecretReason =
   | "disabled"
   | "api_disabled"
   | "unavailable"
-  | "bad_value";
+  | "bad_value"
+  | "vault_off";
 
 const REASON_LABEL: Record<DbSecretReason, string> = {
   bad_ref: "참조 형식 오류",
@@ -47,6 +59,7 @@ const REASON_LABEL: Record<DbSecretReason, string> = {
   api_disabled: "API 꺼짐",
   unavailable: "저장소에 닿지 못함",
   bad_value: "값 형식 오류",
+  vault_off: "금고 꺼짐",
 };
 
 export interface DbSecretErrorOpts {
@@ -114,6 +127,8 @@ export interface SecretStoreDeps {
   aws: AwsDeps;
   /** 일시 오류 뒤 다시 하기 전 기다림(ms) — 시험은 0. */
   retryDelayMs: number;
+  /** 라이블리 금고의 그 소스 칸 읽기(lively:<소스 이름>, #5999) — 시험이 가짜 금고를 끼운다. DB 에 닿지 못하면 던진다. */
+  livelyVault: (sourceName: string) => Promise<DbSourcePasswordRead>;
 }
 
 const defaultDeps = (): SecretStoreDeps => ({
@@ -126,6 +141,8 @@ const defaultDeps = (): SecretStoreDeps => ({
   gcpSecretManagerBase: "https://secretmanager.googleapis.com/v1",
   aws: {},
   retryDelayMs: 250,
+  // 동적 import — 금고 저장소(org/credentials)는 items DB 풀을 끌어온다. 클라우드 참조만 쓰는 배포 · 단위 시험이 그것을 싣지 않게.
+  livelyVault: async (sourceName) => (await import("./source-password.js")).readDbSourcePassword(sourceName),
 });
 
 let deps: SecretStoreDeps = defaultDeps();
@@ -363,6 +380,42 @@ async function readAwsSecret(ref: Extract<SecretRef, { kind: "aws-sm" }>): Promi
   throw new DbSecretError("bad_value", ref.raw, "응답에 값(SecretString · SecretBinary)이 없습니다");
 }
 
+// ── 라이블리 금고(#5999) ──
+/**
+ * 금고의 비밀번호를 **그 값이 묶인 호스트로만** 쓰게 한다 — 접속하려는 호스트(connectHost)가 값에 묶인 호스트와 다르면 던진다.
+ *  기억한 값(5분 · 여러 벌의 다른 프로세스 · 진행 중이던 읽기)에도 똑같이 적용된다: 기억에는 값과 묶인 호스트가 함께 들어 있고, 견주는 것은
+ *  읽을 때마다다. 그래서 소스의 주소가 바뀐 뒤 어느 벌이 옛 값을 기억하고 있어도 새 주소로는 실려 가지 않는다.
+ *  lively: 가 아닌 꼴(boundHost 가 undefined)은 그대로 둔다 — 그 값의 주인은 운영자의 시크릿 저장소이고 허용 목록이 경계다.
+ */
+export function assertBoundHost(raw: string, secret: DbSecret, connectHost: string | null): void {
+  if (secret.boundHost === undefined) return;
+  if (secret.boundHost && connectHost && secret.boundHost === connectHost) return;
+  throw new DbSecretError("not_found", raw,
+    "금고의 비밀번호는 이 소스의 지금 접속 주소용으로 받은 것이 아닙니다(주소가 바뀌었거나 옛 방식으로 저장된 값입니다) — session_ask_secret { db_source } 로 다시 받으세요");
+}
+
+/** lively:<소스 이름> 의 값 — 금고의 그 소스 칸. 못 읽은 까닭을 DbSecretError 로 옮긴다(값은 싣지 않는다). */
+async function readLivelySecret(ref: Extract<SecretRef, { kind: "lively" }>): Promise<DbSecret> {
+  let r: DbSourcePasswordRead;
+  try {
+    r = await deps.livelyVault(ref.name);
+  } catch (e) {
+    // 금고 표(items DB)에 닿지 못했다 — 일시 오류로 본다(기억한 값이 있으면 그것으로 버틴다).
+    throw new DbSecretError("unavailable", ref.raw, `라이블리 금고를 읽지 못했습니다(${netWhy(e)})`);
+  }
+  if (r.ok) return { password: r.password, boundHost: r.host };
+  if (r.why === "vault-off") {
+    throw new DbSecretError("vault_off", ref.raw,
+      "이 게이트웨이는 금고가 꺼져 있습니다(암호화 키 CONNECTOR_SECRET_KEY 미설정) — lively: 참조를 쓸 수 없습니다. 운영자가 키를 설정하거나 다른 참조 꼴을 쓰세요");
+  }
+  if (r.why === "undecryptable") {
+    throw new DbSecretError("bad_value", ref.raw,
+      "금고에 든 값을 풀지 못했습니다(암호화 키가 바뀌었을 수 있습니다) — session_ask_secret { db_source } 로 비밀번호를 다시 받으세요");
+  }
+  throw new DbSecretError("not_found", ref.raw,
+    `라이블리 금고에 이 소스의 비밀번호가 없습니다 — session_ask_secret { db_source: "${ref.name}" } 로 관리자에게 받으세요`);
+}
+
 // ── 읽기 + 기억 ──
 interface Entry {
   value: DbSecret;
@@ -376,7 +429,7 @@ const inflight = new Map<string, { p: Promise<DbSecret>; fresh: boolean }>();
 /** 참조별 값 판 번호 — 값이 바뀌어 기억할 때마다 1 오른다. 풀이 «내 접속이 실패한 뒤 값이 바뀌었나» 를 가리는 데 쓴다. */
 const versions = new Map<string, number>();
 
-const sameSecret = (a: DbSecret, b: DbSecret): boolean => a.password === b.password && a.username === b.username;
+const sameSecret = (a: DbSecret, b: DbSecret): boolean => a.password === b.password && a.username === b.username && a.boundHost === b.boundHost;
 
 /** 참조의 지금 값 판 번호(아직 읽은 적 없으면 0). 값 자체는 내주지 않는다. */
 export function secretVersion(raw: string): number {
@@ -388,12 +441,13 @@ async function fetchSecret(raw: string): Promise<DbSecret> {
   if (!p.ok) throw new DbSecretError("bad_ref", raw, p.error);
   const ref = p.ref;
   if (ref.kind === "env") throw new DbSecretError("bad_ref", raw, "환경변수 참조는 시크릿 저장소에서 읽지 않습니다(배선 오류)");
+  if (ref.kind === "lively") return readLivelySecret(ref); // 사람이 넣은 비밀번호 그대로 — JSON 해석 없음(머리말)
   const text = ref.kind === "gcp-sm" ? await readGcpSecret(ref) : await readAwsSecret(ref);
   return interpretSecretValue(text, raw);
 }
 
 /**
- * 시크릿 저장소 참조(gcp-sm: · aws-sm:)의 값을 읽는다. 5분 안에 읽은 값은 다시 묻지 않는다.
+ * 시크릿 저장소 참조(gcp-sm: · aws-sm: · lively:)의 값을 읽는다. 5분 안에 읽은 값은 다시 묻지 않는다.
  *  fresh — 기억한 값을 건너뛰고 지금 다시 읽는다(접속 인증이 실패한 뒤). 옛 값으로 버티지 않는다.
  *  같은 참조의 읽기가 이미 진행 중이면 그 결과를 함께 쓴다(fresh 는 fresh 읽기에만 합류한다).
  */

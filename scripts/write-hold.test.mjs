@@ -74,7 +74,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "write-hold-"));
 const LIB = process.env.WRITE_HOLD_SRC || path.join(root, "web/lib/write-hold.ts");
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },
 );
@@ -277,7 +277,7 @@ function model() {
 // ───────────────────────── T. 휴지통 표식(v2/trash-hold)
 {
   const TH = process.env.TRASH_HOLD_SRC || path.join(root, "web/v2/trash-hold.ts");
-  execFileSync(path.join(root, "node_modules/.bin/tsc"), [TH, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"), [TH, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
   const { markTrashed, unmarkTrashed, stampTrashedRows, trashedTabKeys } = await import(path.join(out, path.basename(TH).replace(/\.ts$/, ".js")));
   const AT = "2026-10-04T12:00:00.000Z", SRV = "2026-10-04T11:59:59.500Z";
   const mk = () => [

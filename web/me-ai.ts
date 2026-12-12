@@ -165,12 +165,22 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
       : '') }
     : h.connected
       ? { text: '연결됨', cls: 'pill pill-ok', tip: '수집·증류가 이 계정으로 실행됩니다. 로그인 정보가 저장되어 있다는 뜻이며, 인증에 실패하면 이 자리에 «멈춤»이 표시됩니다.' }
-      : { text: '연결 안 됨', cls: 'pill', tip: '연결하지 않았습니다. [연결]을 누르면 이 자리에서 연결할 수 있습니다.' };
+      //  (#5999) 이 사람의 승인이 쓰이지 않으면 «연결 안 됨» 으로 다그치지 않는다 — 자료 정리는 워크스페이스 실행 계정으로 돈다.
+      : h.needed === false
+        ? { text: '필요 없음', cls: 'pill', tip: h.need_reason === 'session_login'
+          ? '수집·증류는 위의 Claude 로그인으로 실행됩니다. 따로 연결하지 않아도 됩니다.'
+          : h.need_reason === 'runner_not_ready'
+          ? '수집·증류는 워크스페이스 실행 계정으로 도는데, 그 계정의 연결이 아직 없습니다. 그 계정의 주인이나 관리자가 연결하면 됩니다.'
+          : '수집·증류는 워크스페이스 실행 계정으로 실행됩니다. 내 계정을 따로 연결하지 않아도 됩니다.' }
+        : { text: '연결 안 됨', cls: 'pill', tip: '연결하지 않았습니다. [연결]을 누르면 이 자리에서 연결할 수 있습니다.' };
   const sub = fail
     ? `${fail.message} · ${relTime(fail.at)}`
     : h.connected
       ? `${h.via === 'screen' ? '화면에서 연결함' : '토큰으로 연결함'}${h.connected_at ? ' · ' + relTime(h.connected_at) : ''}`
-      : '연결하지 않았습니다.';
+      : h.needed === false
+        ? (h.need_reason === 'session_login' ? 'Claude 로그인으로 실행됩니다 — 따로 연결하지 않아도 됩니다.'
+          : h.need_reason === 'runner_not_ready' ? '워크스페이스 실행 계정의 연결이 필요합니다(내 연결은 쓰이지 않습니다).' : '워크스페이스 실행 계정으로 실행됩니다 — 따로 연결하지 않아도 됩니다.')
+        : '연결하지 않았습니다.';
 
   /** 토큰을 이미 갖고 있는 사람의 탈출로 — 종전 붙여넣기 폼을 그대로 연다(폼은 자격 금고 소유). */
   const pasteToken = () => {
@@ -309,6 +319,25 @@ function runnerLine(st: any, reload: () => void): HTMLElement | null {
     el('p', { class: 'admin-hint', style: 'margin:0; flex:1 1 260px', text }), action);
 }
 
+/** (#5999) 관리자에게만 — Claude 로그인 한 번으로 자료 정리까지 돌릴지. 끄면 종전대로 따로 연결해야 돈다. */
+function sessionLoginToggle(st: any, reload: () => void): HTMLElement {
+  const on = st?.session_login_allowed !== false;
+  const sw = el('input', { type: 'checkbox', ...(on ? { checked: true } : {}) }) as HTMLInputElement;
+  sw.onchange = async () => {
+    sw.disabled = true;
+    try {
+      await api('/api/ui/org/context-job/session-login', { method: 'POST', body: JSON.stringify({ allowed: sw.checked }) });
+      toast(sw.checked ? '이제 Claude 로그인 한 번으로 자료 정리까지 실행됩니다.' : '이제 자료 정리는 따로 연결한 계정으로만 실행됩니다.');
+      reload();
+    } catch (e: any) {
+      sw.checked = on; sw.disabled = false;
+      toast('바꾸지 못했어요 — ' + ((e && e.message) || e), true);
+    }
+  };
+  return el('label', { class: 'inline admin-hint', style: 'margin:6px 0 0; display:flex; gap:8px; align-items:center' },
+    sw, el('span', { text: 'Claude 로그인 한 번으로 자료 정리까지 실행(이 워크스페이스 전체 · 관리자)' }));
+}
+
 /** «사람 없이 도는 작업» 묶음 — 계정 행들 **아래**에 한 칸 띄워 앉힌다(카드 안에 카드를 만들지 않는다, 디자인시스템 §9). */
 function headlessSection(st: any, reload: () => void): HTMLElement[] {
   const rows = (st?.harnesses || []) as any[];
@@ -319,8 +348,12 @@ function headlessSection(st: any, reload: () => void): HTMLElement[] {
     el('div', { style: 'margin:22px 0 2px; display:flex; align-items:center; gap:8px; flex-wrap:wrap' },
       el('span', { class: 'aiacct-name', text: '사람 없이 도는 작업' }),
       anyFail ? el('span', { class: 'pill pill-warn', text: '확인 필요' }) : null),
-    el('p', { class: 'admin-hint', style: 'margin:4px 0 0', text: '증류·점검처럼 내가 자리에 없어도 도는 작업은, 여기서 따로 연결한 계정으로 실행됩니다.' }),
+    el('p', { class: 'admin-hint', style: 'margin:4px 0 0', text: st?.session_login_allowed !== false
+      //  (#5999) Claude 는 위에서 한 로그인으로 돈다 — 두 번째 연결을 하라고 읽히지 않게.
+      ? '증류·점검처럼 내가 자리에 없어도 도는 작업입니다. Claude 는 위에서 한 로그인으로 실행돼서 따로 연결하지 않아도 됩니다.'
+      : '증류·점검처럼 내가 자리에 없어도 도는 작업은, 여기서 따로 연결한 계정으로 실행됩니다.' }),
     ...(line ? [line] : []),
+    ...(st?.can_set_runner ? [sessionLoginToggle(st, reload)] : []),
     ...rows.map((r) => headlessRow(r, reload, headlessCtxOf(st, r))),
   ];
 }

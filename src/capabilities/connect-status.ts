@@ -23,7 +23,10 @@ import {
   linearCollectCapabilities, outlookCollectCapabilities, zoteroCollectCapabilities,
 } from "./member-collect-apps.js";
 import { githubAppReady } from "../org/credentials/oauth-broker.js";
-import { decideRoutes, type AppRouteFacts, type ConnectRoute } from "../org/connect-routes.js";
+import { z } from "zod";
+import { decideRoutes, isMemberTokenRoute, type AppRouteFacts, type ConnectRoute, type MemberTokenRoute } from "../org/connect-routes.js";
+import { connectRoutePrefs, setConnectRoutePref } from "../org/store/connect-route-pref.js";
+import { TOGGLE_APPS, memberToolsOffApps, setMemberTools } from "../org/store/connect-pref.js";
 import { registrationView, type RegistrationView } from "../org/connect-registration.js";
 import { registrationEditable } from "../org/connect-unregister.js";
 import { memberAiConnectorsPolicy, listMemberAiConnectors, type AiConnectorStatus } from "../org/store/member-ai-connectors.js";
@@ -190,6 +193,17 @@ export interface ConnectAppStatus {
   /** 권하는 길(routes 의 자리) · 그보다 앞의 막힌 길들(관리자에게 요청 · 라이블리 준비 중 · 꺼짐). */
   recommended: number | null;
   blocked_before: number[] | null;
+  /**
+   * (#5999 결정 6) 이 앱의 구성원 토큰 길이 둘 이상일 때만 — 관리자가 어느 길로 연결할지 정하는 칸의 사실.
+   *  kinds = 이 앱이 가진 길(우선순위 순) · pref = 워크스페이스가 정한 길(null = 정하지 않음 — 자동) · can_set = 이 사람이 바꿀 수 있나.
+   *  구성원에게 보이는 길(routes)은 어느 경우든 하나다. 바꾸기는 org_connect_route_set.
+   */
+  route_choice?: { kinds: MemberTokenRoute[]; pref: MemberTokenRoute | null; can_set: boolean } | null;
+  /**
+   * (#5999 결정 4) 이 사람이 이 앱의 «AI 가 내 계정으로 직접 사용» 을 켜 두었나 — 기본 true. false 면 연결은 그대로인데 이 사람의 도구 호출만 막힌다.
+   *  바꾸기는 me_connect_tools_set. 설정을 못 읽었으면 true(막지 않는 쪽 — 집행과 같은 판정).
+   */
+  tools_on?: boolean;
   /** 라이블리 앱 길이 «앱 등록»·«관리자에게 요청»(앱 미준비)일 때만 — 등록 안내(화면 앱 등록 칸 · 스킬 앱 등록 절과 같은 데이터). */
   registration?: RegistrationView | null;
   /**
@@ -207,6 +221,9 @@ export interface ConnectAppStatus {
 
 export interface StalledCollector { id: number; label: string; note: string }
 
+/** (#5999) 구성원 토큰 수집기가 사람마다 하나인 프리셋 — ClickUp 만 워크스페이스에 하나라 빠진다. */
+const PER_MEMBER_PRESETS: ReadonlySet<string> = new Set(["slack", "github", "gitlab", "linear", "figma", "outlook", "zotero", "gdrive", "gmail"]);
+
 /** 앱 → 그 앱의 수집기 프리셋(멈춤 판정용). 구글만 둘이다(드라이브·지메일 — google-connect.ts). */
 const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["gdrive", "gmail"] };
 
@@ -217,7 +234,7 @@ const PRESETS_OF_APP: Readonly<Record<string, readonly string[]>> = { google: ["
  */
 export function stalledOf(
   app: string,
-  collectors: ReadonlyArray<Pick<CollectorView, "id" | "preset_key" | "instance_key" | "label" | "enabled" | "sync_job" | "last_run">>,
+  collectors: ReadonlyArray<Pick<CollectorView, "id" | "preset_key" | "instance_key" | "label" | "enabled" | "sync_job" | "last_run"> & { config?: Record<string, string> }>,
   memberId: string,
 ): StalledCollector[] {
   const presets = PRESETS_OF_APP[app] ?? [app];
@@ -225,6 +242,9 @@ export function stalledOf(
   for (const c of collectors) {
     if (!presets.includes(c.preset_key)) continue;
     if (c.instance_key.includes(":") && !c.instance_key.endsWith(`:${memberId}`)) continue;
+    //  (#5999) 사람마다 하나가 되기 전의 옛 단일 수집기(키에 구성원이 없다)도 주인이 있다 — 남의 연결로 도는 것은 내 것이 아니다.
+    const ts = String(c.config?.token_source ?? "");
+    if (!c.instance_key.includes(":") && ts.startsWith("member:") && ts !== `member:${memberId}` && PER_MEMBER_PRESETS.has(c.preset_key)) continue;
     const note = collectorStallNote(c);
     if (note) out.push({ id: c.id, label: c.label, note });
   }
@@ -295,13 +315,16 @@ const orgConnectStatus: Capability = {
     "외부 앱 연결 상태를 앱마다 한 번에 돌려준다 — 연결 스킬(liv-connect)의 첫 걸음. " +
     "prereq{vault_ready(자격 금고 키 — 없으면 어떤 연결도 저장 못 함)·callback_url(외부 앱에 등록할 콜백 주소, gateway_url 미설정이면 null)} · " +
     "can_collect(수집 켜기 가능) · apps[]{app·label·skill(넘길 스킬)·connect_url(라이블리 화면 절대 주소)·note · " +
-    "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 / " +
+    "routes[](연결할 수 있는 길, 우선순위 순: kind app=라이블리 앱 · ai=구성원 Claude 커넥터(ai_app) · token=개인 토큰 — " +
+    "구성원 토큰 길(app·token)은 둘 다 되는 앱이어도 이 사람이 쓸 길 하나만 온다 / " +
     "state collecting·set_scope·connected·connect·register·reconnect·ask_admin·preparing·off / needs=claude_login 이면 Claude 로그인부터 / " +
     "off 면 off_reason=blocked(관리자가 끔)·unknown(설정을 못 읽음 — 관리자가 껐다고 말하지 않는다) / " +
     "collecting 인데 stalled=true 면 자동 수집이 멈췄다(연속 실패로 자동 정지 — «모으는 중» 이라 말하지 않는다)) · " +
     "stalled_collectors[]{id·label·note}(멈춘 수집기와 그 이유 — 원인을 고친 뒤 org_collector_upsert {id, enabled:true} 로 다시 켠다) · " +
     "recommended(권하는 길의 자리) · blocked_before(그 앞의 막힌 길) · registration(앱 등록 안내 — 라이블리 앱 길이 register·ask_admin 일 때만) · " +
-    "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister)}. " +
+    "can_edit_registration(셀프호스트에서 등록한 앱을 이 사람이 보고 바꾸고 지울 수 있나 — org_connect_registration · org_connect_unregister) · " +
+    "route_choice{kinds·pref·can_set}(구성원 토큰 길이 둘 이상인 앱만 — 워크스페이스가 정한 길 · 바꾸기는 org_connect_route_set) · " +
+    "tools_on(이 사람이 AI 가 내 계정으로 이 앱을 직접 쓰게 해 두었나 — 바꾸기는 me_connect_tools_set)}. " +
     "옛 칸(variant·next·app_ready·me_connected·collecting·can_register)도 함께 온다. 앱 하나의 조회가 실패해도 나머지는 돌려준다(그 앱만 error · routes=null).",
   scope: "memory", input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/connect-status"], parse: () => ({}) }] },
@@ -328,10 +351,14 @@ const orgConnectStatus: Capability = {
     const aiLogin = aiMe === undefined ? null : claudeLoginOf(aiMe?.scan);
     //  (#5040) 자동 수집 멈춤 — 수집기 목록을 한 번 읽어 앱마다 가른다. 못 읽으면 멈춤 표시 없이 종전대로(fail-open).
     const collectors = await listCollectors().catch(() => [] as CollectorView[]);
+    //  (#5999 결정 6) 워크스페이스가 정한 길 — 못 읽으면 정하지 않은 것으로(자동).
+    const prefs = await connectRoutePrefs().catch(() => ({} as Record<string, MemberTokenRoute>));
+    //  (#5999 결정 4) 이 사람이 꺼 둔 «내 계정으로 직접 사용» — 못 읽으면 꺼 둔 것이 없는 것으로.
+    const toolsOff = await memberToolsOffApps(user.userId).catch(() => new Set<string>());
     const apps = await Promise.all(CONNECT_APPS.map(async (a): Promise<ConnectAppStatus> => {
       const canRegister = a.registerBy === "admin" ? admin : canCollect;
       const common = {
-        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister,
+        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
       };
       try {
@@ -340,7 +367,10 @@ const orgConnectStatus: Capability = {
           variant, needsApp: a.needsApp, appReady: p.app_ready,
           canRegister, canCollect, meConnected: p.me_connected, collecting: p.collecting,
         });
-        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin }));
+        const pref = prefs[a.app] ?? null;
+        const d = decideRoutes(routeFactsOf(a, p, { heldBy, canRegister, canCollect, aiPolicy, aiMine, aiLogin }), { pref });
+        const routeChoice = d.member_token_kinds.length > 1
+          ? { kinds: d.member_token_kinds, pref: pref && d.member_token_kinds.includes(pref) ? pref : null, can_set: admin } : null;
         const appRoute = d.routes.find((r) => r.kind === "app");
         const registration = appRoute && !p.app_ready && (appRoute.state === "register" || appRoute.state === "ask_admin")
           ? registrationView(a.app, { callbackUrl, gatewayUrl: profileUrl }) : null;
@@ -351,6 +381,7 @@ const orgConnectStatus: Capability = {
           ...common, app_ready: p.app_ready, me_connected: p.me_connected, collecting: p.collecting, next, note,
           routes: markStalled(d.routes, stalled), recommended: d.recommended, blocked_before: d.blocked_before, ...(registration ? { registration } : {}),
           can_edit_registration: canEditRegistration, stalled_collectors: stalled,
+          ...(routeChoice ? { route_choice: routeChoice } : {}),
         };
       } catch (e) {
         return {
@@ -364,4 +395,58 @@ const orgConnectStatus: Capability = {
   },
 };
 
-export const connectStatusCapabilities: Capability[] = [orgConnectStatus];
+const routeSetInput = {
+  app: z.string().describe("앱 키(org_connect_status 의 apps[].app — 예: github)"),
+  route: z.enum(["app", "token", "auto"]).describe("app = 라이블리 앱 · token = 개인 토큰 · auto = 정하지 않음(지금 쓸 수 있는 길 중 앞선 것)"),
+};
+type RouteSetInput = z.infer<z.ZodObject<typeof routeSetInput>>;
+
+const orgConnectRouteSet: Capability = {
+  name: "org_connect_route_set", title: "외부 앱 연결 길 정하기(관리자)",
+  description:
+    "외부 앱을 구성원 토큰으로 연결하는 길이 둘 이상인 앱(org_connect_status 의 route_choice 가 있는 앱 — 지금은 깃허브: 라이블리 앱 · 개인 토큰)에서 " +
+    "이 워크스페이스가 어느 길로 연결할지 정한다. 구성원에게는 늘 길 하나만 보인다 — 정하지 않으면(auto) 그 사람이 지금 쓸 수 있는 길 중 앞선 것, " +
+    "정하면 그 길. 이미 다른 길로 연결해 모으고 있는 사람의 연결은 그대로 둔다(그 사람에게는 쓰고 있는 길이 보인다). 관리자. " +
+    "REST 등가: POST /api/ui/org/connect/route {app, route}.",
+  scope: "admin", input: routeSetInput, mutates: true,
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/connect/route"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: RouteSetInput, user: LivelyUser, ctx) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    if (!isAdmin(user)) throw new HttpError(403, "연결 길은 관리자만 정할 수 있습니다");
+    const app = String(input.app ?? "").trim().toLowerCase();
+    const spec = CONNECT_APPS.find((a) => a.app === app);
+    if (!spec) throw new HttpError(404, `모르는 앱입니다: ${app}`);
+    const kinds = (["app", "token"] as const).filter((k) => spec.routes[k]);
+    if (kinds.length < 2) throw new HttpError(409, `${spec.label}은(는) 구성원 토큰으로 연결하는 길이 하나뿐이라 정할 것이 없습니다`);
+    const route = input.route === "auto" ? null : input.route;
+    if (route && !isMemberTokenRoute(route)) throw new HttpError(400, "route 는 app · token · auto 중 하나여야 합니다");
+    const changed = await setConnectRoutePref(app, route, { actor: user.userId, source: ctx?.source ?? "web" });
+    return { ok: true, app, route: route ?? "auto", changed };
+  },
+};
+
+const toolsSetInput = {
+  app: z.string().describe("앱 키(org_connect_status 의 apps[].app)"),
+  enabled: z.boolean().describe("true = AI 가 내 계정으로 이 앱을 직접 쓴다(기본) · false = 쓰지 않는다(연결과 자료 가져오기는 그대로)"),
+};
+type ToolsSetInput = z.infer<z.ZodObject<typeof toolsSetInput>>;
+
+const meConnectToolsSet: Capability = {
+  name: "me_connect_tools_set", title: "이 앱을 AI 가 내 계정으로 직접 쓰게 할지(나)",
+  description:
+    "내 연결은 그대로 두고, AI 가 이 앱을 **내 계정으로 직접 쓰는 것**(도구 호출)만 켜고 끈다. 끄면 내 세션의 그 앱 도구 호출이 나가지 않는다 — " +
+    "자료 가져오기(수집)는 계속 돌고 로그인 정보도 지워지지 않는다. 나에게만 적용된다(다른 구성원 · 워크스페이스 설정은 그대로). " +
+    "지금 값은 org_connect_status 의 apps[].tools_on. REST 등가: POST /api/ui/me/connect/tools {app, enabled}.",
+  scope: null, input: toolsSetInput, mutates: true,
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/me/connect/tools"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: ToolsSetInput, user: LivelyUser) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    const app = String(input.app ?? "").trim().toLowerCase();
+    if (!TOGGLE_APPS.has(app)) throw new HttpError(404, `이 앱에는 «내 계정으로 직접 사용» 스위치가 없습니다: ${app}`);
+    if (typeof input.enabled !== "boolean") throw new HttpError(400, "enabled 는 true 또는 false 여야 합니다");
+    const changed = await setMemberTools(user.userId, app, input.enabled);
+    return { ok: true, app, tools_on: input.enabled, changed };
+  },
+};
+
+export const connectStatusCapabilities: Capability[] = [orgConnectStatus, orgConnectRouteSet, meConnectToolsSet];

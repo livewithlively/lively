@@ -17,7 +17,7 @@ const SRC = process.env.PANE_TABS_SRC || path.join(root, "web/lib/pane-tabs.ts")
 const PANES = readFileSync(process.env.PANES_SRC || path.join(root, "web/v2/panes.ts"), "utf8");
 const KIT = readFileSync(process.env.PANES_KIT_SRC || path.join(root, "web/v2/panes-kit.ts"), "utf8");
 const out = mkdtempSync(path.join(tmpdir(), "viewer-tabs-"));
-execFileSync(path.join(root, "node_modules/.bin/tsc"),
+execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" });
 const L = await import(path.join(out, path.basename(SRC).replace(/\.ts$/, ".js")));
@@ -130,7 +130,7 @@ check(/if \(!found\) forgetLiveViewer\(key\);\s*\n\s*if \(liveKey\) liveViewers\
 const reopen = slice(PANES, "const key = allKeys().includes(t.key) ? nextTabKey(base, allKeys()) : t.key;", "\n      if (t.pinned");
 check(/forgetLiveViewer\(key\)/.test(reopen), "W5 되살린 탭도 그 번호의 옛 짝을 지운다");
 const rec = slice(PANES, "function recordClosed(keys: TabKey[]): void {", "\n  }");
-check(/if \(isFileTab\(k\) && !path\) continue;/.test(rec), "W6 ★ 펴 둔 파일을 모르는 뷰어는 «닫은 탭» 더미에 안 쌓는다 — 되살리면 빈 «뷰어» 가 선다(격리 리뷰)");
+check(/if \(\(isFileTab\(k\) \|\| isKdocTab\(k\)\) && !path\) continue;/.test(rec), "W6 ★ 펴 둔 파일을 모르는 뷰어(#5577 펴 둔 지식을 모르는 지식 문서 탭도)는 «닫은 탭» 더미에 안 쌓는다 — 되살리면 빈 «뷰어» 가 선다(격리 리뷰)");
 check(/export function noteViewerTabs\(mem: string, keys: readonly TabKey\[\]\): void \{\s*\n\s*if \(EMBEDDED\)/.test(KIT),
   "W5 끼워 넣은 판은 목록을 이 판 안에서만 기억한다(바깥 사람의 목록을 덮어쓰지 않는다)");
 

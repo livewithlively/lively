@@ -72,6 +72,15 @@ const ok = (n: string) => { pass++; console.log(`ok  ${n}`); };
   assert.equal(e.status, 401);
   assert.match(e.error!, /authentication_error/);
   assert.equal(JSON.parse(String(seen[1]!.init.body)).system, undefined, "system 없으면 칸을 안 보낸다");
+  //  #6126 구조화 출력 · 추론 강도 — 준 것만 output_config 에 싣고, 안 주면 칸 자체가 없다(종전 호출부의 본문이 그대로다).
+  assert.equal("output_config" in sent, false, "outputSchema · effort 를 안 주면 output_config 를 싣지 않는다");
+  const schema = { type: "object", additionalProperties: false, required: ["a"], properties: { a: { type: "string" } } };
+  await singleShot("sk-ws", { model: "claude-haiku-5-5", prompt: "hi", system: null, maxTokens: 10, outputSchema: schema, effort: "high" }, new AbortController().signal, fakeFetch);
+  assert.deepEqual(JSON.parse(String(seen[2]!.init.body)).output_config, { format: { type: "json_schema", schema }, effort: "high" });
+  await singleShot("sk-ws", { model: "claude-haiku-5-5", prompt: "hi", system: null, maxTokens: 10, effort: "low" }, new AbortController().signal, fakeFetch);
+  assert.deepEqual(JSON.parse(String(seen[3]!.init.body)).output_config, { effort: "low" }, "모양 없이 강도만 주면 format 을 싣지 않는다");
+  await singleShot("sk-ws", { model: "claude-haiku-5-5", prompt: "hi", system: null, maxTokens: 10, outputSchema: schema }, new AbortController().signal, fakeFetch);
+  assert.deepEqual(JSON.parse(String(seen[4]!.init.body)).output_config, { format: { type: "json_schema", schema } }, "강도를 안 주면 effort 를 싣지 않는다(모델 기본값)");
   assert.equal(textOfMessage({ content: "no" }), "");
   ok("H3~H4 단발 — 글 이어 붙임 · system · 오류는 ok:false(상태 · 문구)");
 }

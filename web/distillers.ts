@@ -283,6 +283,8 @@ function distillerCard(d, st, catName, rerender, runs: import('./context-runs.js
   else readChips.append(el('span', { class: 'dsl-chip is-all', text: '모든 채널' }));
   if (exc.length) readChips.append(el('span', { class: 'dsl-chip is-ex', title: exc.join(', '), text: '빼는 채널 ' + exc.length }));
   if (d.exclude_bots) readChips.append(el('span', { class: 'dsl-chip is-ex', text: '봇 제외' }));
+  if (d.match_visibility === 'open') readChips.append(el('span', { class: 'dsl-chip', text: '열린 자료만' }));
+  if (d.match_visibility === 'members') readChips.append(el('span', { class: 'dsl-chip', text: '볼 수 있는 사람이 정해진 자료만' }));
   const backlog = Number(st.backlog || 0);
   const readFoot = el('span', {}, el('b', { class: 'num', text: backlog.toLocaleString() + '건' }), el('span', { text: d.enabled ? ' 아직 읽지 않음' : ' 켜면 읽음' }));
 
@@ -423,7 +425,7 @@ function settable(d) {
     match_kinds: d.match_kinds, match_system: d.match_system,
     include_channels: d.include_channels, exclude_channels: d.exclude_channels,
     include_authors: d.include_authors, exclude_authors: d.exclude_authors,
-    exclude_bots: d.exclude_bots, min_chars: d.min_chars, lookback_days: d.lookback_days,
+    exclude_bots: d.exclude_bots, min_chars: d.min_chars, lookback_days: d.lookback_days, match_visibility: d.match_visibility ?? null,
     criteria_md: d.criteria_md, format_md: d.format_md, target_category: d.target_category,
     default_type: d.default_type, name_prefix: d.name_prefix, thread_aware: d.thread_aware,
     prefilter_level: d.prefilter_level, prefilter_rules: d.prefilter_rules,
@@ -528,6 +530,12 @@ function editorPage(d, isNew: boolean): HTMLElement {
   const botChk = el('input', { type: 'checkbox', ...(v('exclude_bots', true) ? { checked: true } : {}) });
   const minIn = el('input', { type: 'number', class: 'dst-in dst-in-sm', value: String(v('min_chars', 0)), min: '0' });
   const lookIn = el('input', { type: 'number', class: 'dst-in dst-in-sm', value: d && d.lookback_days ? String(d.lookback_days) : '', placeholder: '비우면 과거 전체' });
+  //  (#5999) 자료의 공개범위로 거른다 — 잠긴 자료(개인 메일함 · 좁힌 저장소)를 그 자료를 볼 수 있는 실행 계정의 증류기로 따로 읽게 할 때 쓴다.
+  const visSel = el('select', { class: 'dst-in dst-in-sm' }) as HTMLSelectElement;
+  visSel.append(el('option', { value: '', text: '가리지 않음 — 실행 계정이 볼 수 있는 자료 전부' }));
+  visSel.append(el('option', { value: 'open', text: '모두에게 열린 자료만' }));
+  visSel.append(el('option', { value: 'members', text: '볼 수 있는 사람이 정해진 자료만' }));
+  visSel.value = d && (d.match_visibility === 'open' || d.match_visibility === 'members') ? d.match_visibility : '';
 
   const chPick = el('div', { class: 'dst-chpick' }, el('span', { class: 'admin-hint', text: '채널 목록 불러오는 중…' }));
   void (async () => {
@@ -635,6 +643,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
       exclude_bots: (botChk as HTMLInputElement).checked,
       min_chars: Number((minIn as HTMLInputElement).value) || 0,
       lookback_days: (lookIn as HTMLInputElement).value.trim() ? Number((lookIn as HTMLInputElement).value) : null,
+      match_visibility: visSel.value || null,
       prefilter_level: 0,   // 레버 폐기 — rules 가 정본
       prefilter_rules: Object.keys(pr).length ? pr : null,
       criteria_md: critIn.value.trim() || null,
@@ -864,6 +873,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
       row2(
         F('본문 최소 글자 수', '이보다 짧은 자료는 읽지 않습니다. 0이면 제한 없음.', minIn),
         F('기간(일)', '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.', lookIn)),
+      F('자료 공개범위', '공개범위로 읽을 자료를 고릅니다. 어느 쪽이든 실행 계정이 볼 수 있는 자료만 읽습니다 — 특정 사람만 보는 자료를 지식으로 만들려면 그 자료를 볼 수 있는 사람을 실행 계정으로 정한 증류기를 따로 두세요.', visSel),
       F('우선순위', '여러 증류기가 같은 자료를 읽을 수 있을 때 숫자가 큰 증류기가 읽습니다. 자료 하나는 증류기 하나만 읽습니다. 숫자를 낮게 두고 범위를 넓히면 나머지 전부를 받는 「안전망」이 됩니다.', prioIn),
       F('식별자', isNew ? '이 설정 화면의 주소에 쓰이는 영문 이름(a-z0-9._-). 비우면 자동으로 만듭니다.' : '주소에 쓰이는 영문 이름입니다. 만든 뒤에는 바꾸지 않습니다.', keyIn)),
     fold('보내기 전 거르기 — AI 비용을 줄이는 자리',

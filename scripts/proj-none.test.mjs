@@ -34,7 +34,7 @@ const ok = (cond, name, why = "") => { if (cond) { pass++; console.log(`ok  ${na
 let lib = null;
 try {
   const out = mkdtempSync(path.join(tmpdir(), "proj-none-"));
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/proj-none.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "ignore" });
   lib = await import(path.join(out, "proj-none.js"));
 } catch { /* 아래 V0 가 빨간불 */ }
@@ -71,7 +71,9 @@ const MAIN = code(read("web/v2/main.ts"));
 //  #4989 — 그 잣대는 한 곳(listsSess)에 산다. 셸 목록과 «세션 행 하나로 먼저 그리는 부팅»(primeBootSession)이 같은 잣대를 쓴다.
 const LISTS_SESS = (/function listsSess\(s: Sess\): boolean \{\s*return ([^;]*);\s*\}/.exec(MAIN) || [])[1] || "";
 ok(/^!isSpentLoginSess\(s\.raw, s\.live && s\.alive\)(?: && [^;]*)?$/.test(LISTS_SESS)
-  && /const merged = mergeSessions\(lastLive, lastLogs\);\s*const sessions = merged\.filter\(listsSess\);/.test(MAIN) && /data = \{ projects, sessions, lists,/.test(MAIN),
+  //  (#5999) 그 목록에서 연결 도우미 세션은 한 번 더 빼 숨은 목록(hidden)에 둔다 — 끝난 로그인 세션을 걷는 잣대(listsSess)는 그대로다.
+  && /const merged = mergeSessions\(lastLive, lastLogs\);\s*const listed = merged\.filter\(listsSess\);\s*const sessions = listed\.filter\(\(s\) => !isHelperSessRow\(s\.raw\)\);/.test(MAIN)
+  && /data = \{ projects, sessions, hidden, lists,/.test(MAIN),
   "W1 ★ 셸이 세션 목록을 짤 때 끝난 로그인 세션을 걷는다(사이드바 · 세션 목록 · 카드 접힘이 전부 이 목록을 쓴다)");
 ok(/&& !isTrySessionRow\(s\)/.test(LISTS_SESS), "W1b #4632 같은 목록에서 앱빌더 시험 세션(«\"이름\" 앱 시험»)도 걷는다");
 ok(/&& !isCollectSessRow\(s\.raw\)/.test(LISTS_SESS), "W1c #4213 같은 목록에서 수집 실행 세션도 걷는다");

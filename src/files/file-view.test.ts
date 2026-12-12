@@ -141,7 +141,8 @@ test("F1 새 셸 라우터 — 'f' 는 자료 보기(renderFileView)를 셸 안�
   const classic = pages.slice(at, pages.indexOf("};", at));
   assert.doesNotMatch(classic, /\bf:\s*'/, "클래식 액자 표에 'f' 가 남아 있다(셸이 그리지 않고 액자에 싣는다)");
   assert.match(read("web/lib/side-owner.ts"), /if \(s0 === 'sources' \|\| s0 === 'f'\) return 'sources';/, "사이드바가 자료의 나무로 바뀌지 않는다");
-  assert.match(main, /function activeKeyOf\(route: string\): string \{ return activeKeyOfRoute\(route\); \}/, "셸의 활성 키가 lib/side-owner 판정을 쓰지 않는다");
+  //  (2026-12-11) 가져오기 처음 설정이 서 있는 동안 처음 설정 주소만 가져오기(connect)다 — 그 밖은 판정 그대로(app-gate-wiring G1).
+  assert.match(main, /function activeKeyOf\(route: string\): string \{ return obImport && isWelcomeRoute\(route\) \? 'connect' : activeKeyOfRoute\(route\); \}/, "셸의 활성 키가 lib/side-owner 판정을 쓰지 않는다");
   const surf = read("web/v2/shell-surfaces.ts");
   assert.match(surf, /\n\s*f: \{ kind: "app", appId: "sources"/, "대장에 자료 앱의 화면으로 적혀 있지 않다");
   assert.match(surf, /if \(page === "f"\) return "sources";/, "레일의 자료가 켜지지 않는다");

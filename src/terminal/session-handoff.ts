@@ -39,3 +39,17 @@ export function sessionHandoffInput(
     initialPrompt: sessionHandoffPrompt(st.harness, harness, flags, rawContext),
   };
 }
+
+/**
+ * #6024 — 전환한 새 세션을 **어디서** 띄우나(원준 2026-12-10 «세션이 바로 열리는 모든 경로에서 노드를 고를 수 있게»).
+ *  source = 지금 세션이 도는 자리('' = 중앙 · 노드 id) · requested = 화면이 보낸 body.node.
+ *  · 문자열이 아니면(옛 화면 · 칸을 안 세운 화면) 종전대로 **원래 자리**다.
+ *  · 문자열이면 그 값('' = 중앙 · 노드 id). 전환은 대화 파일이 아니라 화면이 보낸 요약을 첫 지시로 넘기므로
+ *    다른 컴퓨터로 옮겨도 이어진다 — 그 컴퓨터에만 있던 파일은 못 볼 뿐이다(화면이 그렇게 말한다).
+ *  moved = 원래 자리와 다른가 — 중앙 갈래의 «원래 세션이 아직 이 컴퓨터에 있나» 확인은 원래 자리가 중앙일 때만 뜻이 있다.
+ */
+export function handoffPlace(o: { source: string; requested: unknown }): { target: string; moved: boolean } {
+  const source = String(o.source || "").trim();
+  const target = typeof o.requested === "string" ? o.requested.trim() : source;
+  return { target, moved: target !== source };
+}

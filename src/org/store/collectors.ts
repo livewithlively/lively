@@ -30,6 +30,11 @@ export interface CollectorView {
   note: string | null;
   sort: number;
   updated_at: string | null;
+  /**
+   * (#5999) 단위 관리 수집기인가 — «인증 하나» 를 대표하고, 무엇을 읽을지는 수집 단위 표의 담당 판정이 정한다.
+   *  연결 화면 토글이 만든 수집기만 true. 손으로 만든 수집기는 false(제 설정 범위를 통째로 읽는다).
+   */
+  unit_managed: boolean;
   /** 프리셋에서 파생 — 폼을 그리는 데 필요한 것들(프론트가 프리셋 표를 따로 안 들고 있게). */
   preset_label: string;
   fields: ConnectorField[];
@@ -44,6 +49,30 @@ export interface CollectorView {
   /** 최근 실행(connector_run) 요약 — 목록에서 '도는지'가 바로 보이게. */
   /** error — 실패했을 때 사람이 읽을 사정 한 줄(#4135 · 목록의 둘째 줄이 원인을 바로 말한다). 성공이면 null. */
   last_run: { id: number; status: string; mode: string; started_at: string; finished_at: string | null; error?: string | null } | null;
+}
+
+/**
+ * (#5999) 이 사람의 수집기를 찾는다(순수) — 사람마다 하나인 앱에서.
+ *  ① 그 사람의 연결로 도는 수집기(token_source = member:<그 사람>) — 사람마다 하나가 되기 전에 만들어진 옛 단일 수집기
+ *     (`<instance>`)도 여기 걸린다. 그 수집기는 지금 주인의 것으로 남아 읽은 위치를 그대로 잇는다(이름을 바꾸면 처음부터 다시 읽는다).
+ *  ② 없으면 그 사람 전용 키(`<instance>:<구성원 id>`)의 수집기(연결을 바꿔 token_source 가 비었더라도 제 것이다).
+ *  남의 연결로 도는 옛 단일 수집기는 내 것이 아니다 — 내가 켜면 내 것이 따로 생긴다(갈아끼우지 않는다).
+ */
+export function findMemberCollector<C extends Pick<CollectorView, "preset_key" | "instance_key" | "config">>(
+  all: readonly C[], preset: string, instance: string, memberId: string,
+): C | undefined {
+  const family = all.filter((c) => c.preset_key === preset && (c.instance_key === instance || c.instance_key.startsWith(`${instance}:`)));
+  return family.find((c) => c.config?.token_source === `member:${memberId}`)
+    ?? family.find((c) => c.instance_key === `${instance}:${memberId}`);
+}
+
+/**
+ * (#5999) 토글이 수집기를 저장할 때 «단위 관리» 표시를 어떻게 줄지(순수).
+ *  **새로 만들 때만** 단위 관리 수집기로 만든다. 이미 있던 수집기는 다시 켜도 표시를 건드리지 않는다(빈 객체 = 지금 값 유지) —
+ *  잘 돌던 워크스페이스의 수집기가 배포나 다시 켜기만으로 새 방식(맡은 단위만 읽기 · 단위 공개범위)으로 넘어가면 안 된다.
+ */
+export function unitManagedOnSave(existing: unknown, wanted = true): { unit_managed?: true } {
+  return wanted && !existing ? { unit_managed: true } : {};
 }
 
 /** 수집기의 자동 싱크 크론 잡 id — 인스턴스마다 하나. 구 `sync-<system>` 과 네임스페이스가 갈린다. */
@@ -81,7 +110,7 @@ export async function listCollectors(): Promise<CollectorView[]> {
   const presets = await presetMap();
   const r = await itemsPool.query(
     `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets,
-            sync_interval_sec, output_mode, output_config, sort, note, updated_at
+            sync_interval_sec, output_mode, output_config, sort, note, updated_at, unit_managed
        FROM org_collector ORDER BY sort, id`);
 
   // 자동 싱크 잡 — 수집기 켬 = 싱크 돎이 화면에서 검증되게 함께 준다(#586 계승).
@@ -143,6 +172,7 @@ export async function listCollectors(): Promise<CollectorView[]> {
       output_config: (row.output_config as Record<string, unknown>) ?? {},
       note: (row.note as string) ?? null, sort: Number(row.sort ?? 0),
       updated_at: row.updated_at ? String(row.updated_at) : null,
+      unit_managed: row.unit_managed === true,
       preset_label: spec?.label ?? String(row.preset_key),
       fields, guide: spec?.guide,
       secrets_enabled: secEnabled,
@@ -166,6 +196,8 @@ export interface CollectorUpsertInput {
   output_config?: Record<string, unknown>;
   sort?: number;
   note?: string | null;
+  /** (#5999) 단위 관리 수집기 표시 — 생략하면 지금 값 유지(새 수집기는 false). 연결 화면 토글만 true 로 준다. */
+  unit_managed?: boolean;
 }
 
 /** key 슬러그 정규화 — URL·잡 id 에 들어가므로 좁게 잡는다. */
@@ -190,7 +222,7 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
   const cur = input.id
     ? (await itemsPool.query(
         `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets, sync_interval_sec,
-                output_mode, output_config, sort, note FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
+                output_mode, output_config, sort, note, unit_managed FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
     : undefined;
   if (input.id && !cur) throw new Error(`수집기를 찾을 수 없습니다: id=${input.id}`);
 
@@ -231,24 +263,25 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
   const outputMode = String(input.output_mode ?? cur?.output_mode ?? "preset");
   const outputConfig = input.output_config ?? ((cur?.output_config as Record<string, unknown>) ?? {});
   const sort = Number(input.sort ?? cur?.sort ?? 0) || 0;
+  const unitManaged = input.unit_managed ?? (cur?.unit_managed === true);
 
   let id: number;
   if (cur) {
     await itemsPool.query(
       `UPDATE org_collector SET key=$2, label=$3, enabled=$4, config=$5::jsonb, secrets=$6::jsonb,
               sync_interval_sec=$7, output_mode=$8, output_config=$9::jsonb, sort=$10, note=$11,
-              version=version+1, updated_at=now(), updated_by=$12
+              unit_managed=$13, version=version+1, updated_at=now(), updated_by=$12
          WHERE id=$1`,
       [cur.id, key, label, enabled, JSON.stringify(config), JSON.stringify(secrets),
-       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null]);
+       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, unitManaged]);
     id = Number(cur.id);
   } else {
     const ins = await itemsPool.query(
       `INSERT INTO org_collector(key, preset_key, instance_key, label, enabled, config, secrets,
-                                 sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13) RETURNING id`,
+                                 sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by, unit_managed)
+         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13,$14) RETURNING id`,
       [key, presetKey, instanceKey, label, enabled, JSON.stringify(config), JSON.stringify(secrets),
-       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null]);
+       interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, unitManaged]);
     id = Number((ins.rows[0] as { id: string | number }).id);
   }
 

@@ -4,7 +4,7 @@
 //  ⚠ 아래 셋은 모달 셸의 클로저 상태(dirty·closeModal·pasteCtx·bodyEditor)를 잡으므로 여기 남는다 —
 //   pjvtmDescription(bodyEditor 소유) · pjvtmSubtasks(드릴인) · pjvtmLinks(드릴인). 나머지 섹션은 순수 조립이라 적출됐다.
 import { api, el, errorNote, toast } from '../core.js';
-import { mountBodyEditor, pjvGoTaskWorkspace, pjvGridTemplate, pjvKeepScrollForNextRender, pjvPatchTask, pjvProjectModalOpen, pjvReloadKeepScroll, pjvRestoreScroll, pjvScrollTopNow, pjvSkipNextRouteRender, pjvStatusIconStd, pjvStatusMeta, pjvTaskRow, renderProjectV2Detail, uploadBodyFile } from '../projects.js';
+import { mountBodyEditor, pjvGoTaskWorkspace, pjvPickTaskNode, pjvGridTemplate, pjvKeepScrollForNextRender, pjvPatchTask, pjvProjectModalOpen, pjvReloadKeepScroll, pjvRestoreScroll, pjvScrollTopNow, pjvSkipNextRouteRender, pjvStatusIconStd, pjvStatusMeta, pjvTaskRow, renderProjectV2Detail, uploadBodyFile } from '../projects.js';
 import { pjvFmtClock, pjvtmSafeUrl } from './util.js';
 import { pjvtmAssigneeField, pjvtmCustomFields, pjvtmDatesField, pjvtmFieldRow, pjvtmPriorityField, pjvtmStatusField, pjvtmTimeField } from './fields.js';
 import { pjvtmTagsField } from './tags.js';
@@ -248,10 +248,13 @@ function pjvOpenTaskModal(taskId, pageReload) {
     const b = el('button', { class: 'btn btn-sm btn-primary pjv-tm-ws', type: 'button',
       title: sess.length ? '맡은 세션으로 가기' + (sess[0].label ? ` («${sess[0].label}»)` : '') : '이 태스크를 맡을 세션을 새로 엽니다 — 첫 지시는 이 본문',
       text: (sess.length ? '세션으로 가기' : '세션 열기') + ' →' });
-    b.onclick = () => {
+    b.onclick = async () => {
+      //  #6023 — 새로 열 거면 컴퓨터를 **창을 닫기 전에** 묻는다(닫고 물으면 그만둘 때 모달만 사라진다). null = 그만두기.
+      const picked = sess.length ? undefined : await pjvPickTaskNode(b, t);
+      if (picked === null) return;
       const inFrame = window.parent && window.parent !== window;
       closeModal(inFrame ? 'user' : 'route');
-      pjvGoTaskWorkspace(d.project.id, t, pageReload);
+      pjvGoTaskWorkspace(d.project.id, t, pageReload, null, picked === undefined ? undefined : picked);
     };
     return b;
   }

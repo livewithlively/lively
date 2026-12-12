@@ -22,7 +22,7 @@ const show = (v) => JSON.stringify(v);
 
 const tmp = mkdtempSync(path.join(tmpdir(), "restore-retry-"));
 try {
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/restore-retry.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { isTransientRequestError, withRetry, RESTORE_RETRY_DELAYS_MS } = await import(path.join(tmp, "restore-retry.js"));

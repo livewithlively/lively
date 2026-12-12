@@ -24,6 +24,7 @@ import {
   type RunTaskInput, type RunTaskResult, type TaskOutcome,
 } from "./tasks.js";
 import { sessionPrefix } from "../terminal/terminal-sessions.js";
+import { tryRunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록 — 성공한 판은 폴더째 치워지므로 끝나는 이 자리가 유일한 기회다
 
 // ── 자리 ────────────────────────────────────────────────────────────────────
 /** op 소켓 — lvly-cloud `lvly-task-op.socket` 의 ListenStream 과 같은 값(root:lvly-gw 0660). */
@@ -210,7 +211,8 @@ export function sandboxRunScript(i: SandboxScriptInput): string {
       "--skip-git-repo-check",
       `-c 'mcp_servers.lively.url="${i.gatewayUrl}/mcp"'`,
       `-c 'mcp_servers.lively.bearer_token_env_var="LIVELY_MCP_TOKEN"'`,
-      `-c 'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID"}'`,
+      //  x-lively-task(#6114) — 게이트웨이가 «증류 판이면 증류 도구만» 을 가르는 머리글(claude 쪽 mcp.json 과 같다). 실측 0.172.0 해석 확인.
+      `-c 'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID","x-lively-task"="LIVELY_TASK_ID"}'`,
       `-c 'mcp_servers.lively.http_headers={"x-lively-harness"="${HARNESS_STAMP.codex}"}'`,
     ].join(" ");
     lines.push(
@@ -241,6 +243,8 @@ export function sandboxMcpConfig(gatewayUrl: string, harness: string = "claude")
         headers: {
           Authorization: "Bearer ${LIVELY_MCP_TOKEN}",
           "x-lively-session": "${LIVELY_SESSION_ID}",
+          //  #6114 — 이 판이 어느 위탁인지. 게이트웨이가 증류 잡의 판이면 도구를 증류에 쓰는 것만으로 좁힌다(distill-tools.ts).
+          "x-lively-task": "${LIVELY_TASK_ID}",
           "x-lively-harness": HARNESS_STAMP[harness] ?? harness,
         },
       },
@@ -373,7 +377,7 @@ export async function spawnSandboxTask(
   const creds: TaskOpPart[] = [];
   if (harness === "claude") {
     const tok = input.env?.CLAUDE_CODE_OAUTH_TOKEN;
-    if (!tok) throw new Error(`실행 멤버(${runner})의 claude 자격(claude_setup_token)이 없다`);
+    if (!tok) throw new Error(`실행 멤버(${runner})의 claude 자격이 없다 — 자료 정리 승인(claude_setup_token)도 Claude 세션 로그인도 없다`);
     creds.push({ name: "anthropic", data: Buffer.from(tok, "utf8") });
   } else {
     const auth = input.env?.CODEX_AUTH_JSON;
@@ -395,7 +399,8 @@ export async function spawnSandboxTask(
     const files: TaskOpPart[] = [
       { name: "prompt.txt", data: Buffer.from(input.prompt ?? "", "utf8") },
       { name: "run.sh", data: Buffer.from(sandboxRunScript({
-        harness, flags: harnessFlagArgs(harness, input.flags), systemPrompt,
+        //  extraFlags(#6114) — 코드가 만든 인자만(증류 판의 기본 도구 좁히기). tmux 판(spawnTaskSession)과 같은 자리 · 같은 값이다.
+        harness, flags: [...harnessFlagArgs(harness, input.flags), ...(input.extraFlags ?? [])], systemPrompt,
         bypassPermissions: input.bypassPermissions !== false, gatewayUrl: gw,
       }), "utf8") },
     ];
@@ -467,10 +472,13 @@ export async function checkSandboxTask(
     { key: "stream", path: path.join(w.taskDir, "stream.jsonl"), max: 64 * 1024 * 1024 },
     { key: "stderr", path: path.join(w.taskDir, "stderr.log"), max: 16 * 1024, tail: true },
   ]).catch(() => ({} as Record<string, { buf: Buffer } | null>));
-  const summary = extractResult(rest.stream ? rest.stream.buf.toString("utf8") : "", w.harness ?? undefined).slice(0, SUMMARY_CAP);
-  if (v.ok) return { taskId: w.taskId, ok: true, exit: v.exit, summary };
+  const stream = rest.stream ? rest.stream.buf.toString("utf8") : "";
+  const summary = extractResult(stream, w.harness ?? undefined).slice(0, SUMMARY_CAP);
+  //  #6111 — 판 안 끝 줄(lvly_task_end)은 claude·codex 규칙이 알아보지 못하는 줄이라 건너뛴다. 던지지 않는다(못 재면 null).
+  const metrics = tryRunMetrics(stream, w.harness ?? undefined);
+  if (v.ok) return { taskId: w.taskId, ok: true, exit: v.exit, summary, metrics };
   const stderr = rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "";
-  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — ") };
+  return { taskId: w.taskId, ok: false, exit: v.exit, summary, error: [v.reason, stderr].filter(Boolean).join(" — "), metrics };
 }
 
 /** 판을 멈춘다(비대기). `gone` 은 «멈추라고 전했다». 못 닿았으면 false — 회수기가 다시 본다. */

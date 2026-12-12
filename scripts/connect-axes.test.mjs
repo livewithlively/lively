@@ -64,6 +64,14 @@ ok(COLLECT_APPS.length >= 6 && Object.keys(COLLECT_PRESET_APP).length >= 8, "W1 
     eq(collectTally([z("kim"), z("lee")], "lee").get("zotero"), { on: 1, off: 0 }, "A10 Zotero 는 내 수집기만 센다(남의 것으로 «켜짐» 금지)");
     eq(collectTally([z("kim")], "lee").get("zotero"), undefined, "A10b 남의 것만 있으면 내 칸은 없다");
     eq(collectTally([z("kim")]).get("zotero"), undefined, "A10c 나를 모르면 켜졌다고 말하지 않는다");
+    //  A11(#5999) 구성원 토큰 수집기가 사람마다 하나인 앱 — 남의 연결로 도는 것은 안 세고, 워크스페이스의 것(봇)은 누구에게나 센다.
+    const g = (m) => ({ preset_key: "github", enabled: true, config: { token_source: `member:${m}` } });
+    eq(collectTally([g("kim"), g("lee")], "lee").get("github"), { on: 1, off: 0 }, "A11 깃허브는 내 연결로 도는 수집기만 센다");
+    eq(collectTally([g("kim")], "lee").get("github"), undefined, "A11b 남의 것만 있으면 «켜짐» 이라 말하지 않는다");
+    const bot = { preset_key: "slack", enabled: true, config: { token_source: "bot" } };
+    const sk = { preset_key: "slack", enabled: true, config: { token_source: "member:kim" } };
+    eq(collectTally([bot, sk], "lee").get("slack"), { on: 1, off: 0 }, "A11c 슬랙 봇 수집기는 누구에게나 세고, 남의 공개채널 수집기는 안 센다");
+    eq(collectTally([{ preset_key: "clickup", enabled: true, config: { token_source: "member:kim" } }], "lee").get("clickup"), { on: 1, off: 0 }, "A11d 워크스페이스에 하나인 ClickUp 은 누구의 연결이든 센다");
     eq(collectTally([on("slack"), on("slack")], "lee").get("slack"), { on: 2, off: 0 }, "A10d 워크스페이스에 하나인 앱은 종전 그대로");
   }
 }

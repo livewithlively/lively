@@ -12,8 +12,8 @@
 //   G4  ★ [붙여넣기] → 그때 한 번 읽어 칸을 채운다(보내지는 않는다)
 //   G5  [넣기] → 붙여넣기 요청 1번(그 코드)
 //   A1  ★ 로그인이 끝나 줄이 ✓ 연결됨 — 승인 칸(자리에 없을 때 · 승인하기) 없음 · 자동 정리 현황도 안 묻는다 · 그 순간은 아직 1단계
-//   A2  ★ 잠깐 뒤 2단계로 넘어간다 — 한 번
-//   A3  ★ 단계 표시로 1단계에 돌아와 둘째 AI 를 이어도 다시 밀지 않는다(한 번만)
+//   A2  ★ (#6065) 잠깐 뒤에도 같은 페이지에 남는다(넘길 단계가 없다)
+//   A3  둘째 AI 를 이어도 같은 페이지
 //   A4  ★ 처음부터 연결돼 있던 AI 는 밀지 않는다(돌아온 사람을 튕기지 않는다)
 //   D1  Codex [연결] → 안내 3걸음 · 서버가 준 코드 + [복사] · 붙여넣는 칸 없음
 //  fail-first: SRC_ROOT=<옛 트리>(web/ · public/styles 가 있는 곳)로 고치기 전 코드를 물린다. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
@@ -87,9 +87,11 @@ async function PAGE_MAIN() {
     cur = HUB.renderConnectHub(host, { mode: "onboarding", pane: null, drive: null, onDone: () => {} });
     for (let i = 0; i < 80; i++) { if (host.querySelector("#cnhAiList .ob-ai-go, #cnhAiList .ob-ai-ok")) break; await sleep(25); }
     await sleep(100);
+    //  2026-12-10 — 처음 설정의 첫 단계는 파일 올리기다. 이 시험은 AI 계정 단계부터 본다 — [건너뛰기] 로 지난다.
   };
   const q = (s) => host.querySelector(s);
-  const stage = () => (q(".cnh") ? q(".cnh").dataset.stage || null : null);
+  //  (#6065) 가져오기는 한 페이지다 — «단계» 는 AI 칸이 보이나(ai)로 갈음한다. AI 를 이어도 다른 곳으로 넘어가지 않는다.
+  const stage = () => { const p = q('.cnh-panel[data-sec="ai"]'); return p && p.getClientRects().length ? "ai" : null; };
   const item = (re) => Array.from(host.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => re.test(x.querySelector(".ob-oc-t") ? x.querySelector(".ob-oc-t").textContent : ""));
   const shown = (n) => !!n && !n.hidden && n.getClientRects().length > 0;
   const guide = (it) => {
@@ -152,7 +154,6 @@ async function PAGE_MAIN() {
     return { stage: stage(), hl: !!q("#cnhAiList .ob-ai-hl"), headless: srv.headless };
   });
   await step("a3", async () => {
-    const b = q('.cnh-step-b[data-stage="ai"]'); if (b) b.click();
     await sleep(60);
     const back = stage();
     //  돌아와서 둘째 AI(Codex)도 잇는다 — 첫 조회는 «아직», 그다음 브라우저에서 끝난 것으로 둔다.
@@ -244,16 +245,16 @@ t("A1 ★ 로그인 끝 → ✓ 연결됨 · 승인 칸 없음 · 자동 정리 
   assert.equal(a.just, true, "막 연결한 줄을 표시하지 않았다");
   assert.equal(a.stage, "ai", "★ «연결됨» 을 보이기도 전에 넘어갔다");
 });
-t("A2 ★ 잠깐 뒤 2단계로 넘어간다", () => {
+t("A2 ★ (#6065) 잠깐 뒤에도 같은 페이지 — 넘길 단계가 없다(파일 · 쓰던 앱이 같은 화면에 있다)", () => {
   const a = ok("a2");
-  assert.equal(a.stage, "apps", `★ AI 를 연결했는데 다음 단계로 안 넘어간다: ${a.stage}`);
+  assert.equal(a.stage, "ai", `★ AI 를 연결했더니 화면이 다른 곳으로 넘어갔다: ${a.stage}`);
 
 });
-t("A3 ★ 단계 표시로 1단계에 돌아와 둘째 AI 를 이어도 다시 밀지 않는다(한 번만)", () => {
+t("A3 둘째 AI 를 이어도 같은 페이지", () => {
   const a = ok("a3");
-  assert.equal(a.back, "ai", "배선 — 1단계로 못 돌아왔다");
+  assert.equal(a.back, "ai", "배선 — AI 칸이 안 보인다");
   assert.equal(a.second, true, "배선 — 둘째 AI 가 연결되지 않았다");
-  assert.equal(a.later, "ai", "★ 돌아온 사람을 또 2단계로 밀었다");
+  assert.equal(a.later, "ai", "★ 화면이 넘어갔다");
 });
 t("A4 ★ 처음부터 연결돼 있던 AI 는 밀지 않는다", () => {
   const a = ok("a4");

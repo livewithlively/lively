@@ -255,6 +255,9 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-rail-it:focus-visible { outline: 2px solid var(--rail-fg-on); outline-offset: -1px; }
 .v2-rail-it.on { background: var(--rail-on); box-shadow: none; color: var(--rail-fg-on); }
 .v2-rail-it.on::before { content: ''; position: absolute; left: -8px; top: 8px; bottom: 8px; width: 3px; border-radius: 999px; background: var(--rail-fg-on); }
+/* 가져오기 칸의 숫자 배지(#6065) — 손볼 앱 수. 접힌 레일(아이콘 위 · 이름 아래)에선 아이콘 오른쪽 위에 얹힌다. */
+.v2-rail-bd { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #f97316; color: #fff; font-size: 10px; font-weight: 800; line-height: 1; }
+.v2-rail.closed .v2-rail-bd { top: 3px; right: 10px; transform: none; }
 .v2-rail-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--rail-fg); stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .v2-rail-it:hover .v2-rail-ic, .v2-rail-it.on .v2-rail-ic { stroke: var(--rail-fg-on); }
 .v2-rail-t { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

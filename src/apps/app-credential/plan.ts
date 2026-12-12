@@ -12,6 +12,7 @@
 //  · 무엇을: 그 서비스의 API 라면 무엇이든(메서드 · 경로를 가리지 않는다) — 경계는 관리자가 그 서비스에서 발급한 자격의 권한이다.
 //  · 값: 금고 값은 앱에 가지 않는다. 받은 응답에 값이 그대로 돌아오면 가린다.
 import { HttpError } from "../../http-error.js";
+import { isReservedKind } from "../../org/credentials/member-secret-rules.js";
 
 /** 금고 칸 하나를 가리키는 참조 — 값은 여기 없다(org/credentials/member-secret-store getMemberSecret 이 읽는다). */
 export interface SecretRef { owner: string; kind: string; scope_key: string }
@@ -102,6 +103,9 @@ export function parseSecretRef(raw: unknown, field: string, actor: string): Secr
     throw bad(`${field} 는 금고 칸 참조입니다 — { kind, scope_key?, owner? } 또는 "kind:scope_key"(조직 금고 · org_credential_set 으로 넣은 칸)`);
   }
   if (!KIND_RE.test(kind)) throw bad(`${field}.kind 는 금고 칸의 종류(소문자 · 숫자 · _ 1~40자)입니다`);
+  //  예약 kind(#5999 — DB 소스 비밀번호 등)는 앱에 빌려줄 수 없다: 그 값이 앱이 고른 호스트의 머리에 실려 나간다. 금고 저장소도 이 kind 를
+  //   일반 읽기에서 거절하지만(값 없음으로 답한다) 그러면 «칸이 비었습니다» 로 보인다 — 등록할 때 까닭을 말한다.
+  if (isReservedKind(kind)) throw bad(`${field}.kind '${kind}' 는 앱 자격으로 빌려줄 수 없는 금고 칸입니다(라이블리가 전용 길로만 쓰는 종류)`);
   if (!SCOPE_RE.test(scope)) throw bad(`${field}.scope_key 형식이 아닙니다(영문 · 숫자 · . _ : - 120자까지)`);
   if (owner !== "gateway" && owner !== `member:${actor}`) {
     throw bad(`${field}.owner 는 조직 금고(gateway) 또는 고치는 본인의 칸(member:${actor})만 가리킬 수 있습니다 — 남의 개인 금고는 그 사람 모르게 쓰이게 됩니다`);

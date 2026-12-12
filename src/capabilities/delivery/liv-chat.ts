@@ -6,7 +6,7 @@
 //  «no server running»). 그래서 리브는 그 사람의 리브 세션 하나가 됐다.
 //
 //  ── 입구 하나, 일감만 다르다(#4970 «리브 = 세션 하나», 상민님 결정 2026-10-22) ──
-//  레일 [리브] · 처음 설정 [연결할게요] · [외부 앱 연결] [연결 도와줘] · 리브 칸의 [제가 해 드릴게요]가 **같은 리브 세션**으로 간다.
+//  레일 [리브] · 처음 설정 [연결할게요] · [가져오기] [연결 도와줘] · 리브 칸의 [제가 해 드릴게요]가 **같은 리브 세션**으로 간다.
 //   첫 지시만 다르다(LIV_JOBS) — 그 말은 사람에게 그대로 보인다(숨길 이유가 없고, 사람이 같은 말을 자기 AI 에서 다시 쓸 수 있다).
 //  · 리브 세션이 없으면 그 말을 첫 지시로 연다. 띄울 하네스는 그 사람이 로그인한 것 가운데 첫 번째 — 특정 하네스를 우대하지 않는다.
 //    로그인한 AI 가 없으면 열지 않고 ai:false — 화면이 «쓰는 AI 에서 하기» 를 그린다.
@@ -43,7 +43,7 @@ export function livFirstWords(raw: unknown): string {
 export const LIV_JOBS = {
   /** 레일 [리브] — 워크스페이스 점검. */
   liv: "liv 스킬로 이 워크스페이스를 점검해 줘.",
-  /** 처음 설정 [연결할게요] · [외부 앱 연결] [연결 도와줘] — 외부 앱 연결(입구 스킬이 앱마다 상태를 보고 앱별 스킬로 넘긴다). */
+  /** 처음 설정 [연결할게요] · [가져오기] [연결 도와줘] — 외부 앱 연결(입구 스킬이 앱마다 상태를 보고 앱별 스킬로 넘긴다). */
   connect: "liv-connect 스킬로 이 워크스페이스의 외부 앱 연결을 도와줘.",
 } as const;
 export type LivJob = keyof typeof LIV_JOBS;
@@ -157,7 +157,7 @@ const recentDeliveries = livRecentMemo();
  * (#5060) 처음 설정의 연결 대화를 2턴 대상으로 묶는다 — 반영(me_welcome_apply)이 갈래를 connect 로 찍었고 아직 세션이 없을 때만.
  *  그 밖(갈래가 다르다 · 이미 묶였다 · 2턴이 이미 나갔다)은 건드리지 않는다. 실패해도 연결은 연 것이다(비치명 — 로그만).
  */
-async function markWelcomeSession(userId: string, sessionId: string): Promise<void> {
+export async function markWelcomeSession(userId: string, sessionId: string): Promise<void> {
   if (!userId || !sessionId) return;
   try {
     const { getLivProfile, appendLivProfile } = await import("../../org/store.js");
@@ -219,7 +219,7 @@ export const livChatCapabilities: Capability[] = [
     "리브 세션에 일을 맡긴다 — 리브 세션이 없으면 그 말을 첫 지시로 연다(created:true), 있으면 그 세션에 말을 넣는다(created:false · " +
     "delivered 가 넣었는지). 말은 text 로 주거나 job 으로 고른다(liv = 워크스페이스 점검 · connect = 외부 앱 연결). " +
     "로그인한 AI 가 없고 리브 세션도 없으면 열지 않고 ai:false — 그때 화면은 «쓰는 AI 에서 하기» 를 안내한다. " +
-    "사람이 레일 [리브] · 처음 설정 [연결할게요] · [외부 앱 연결] [연결 도와줘] · 리브 칸에서 누르는 문이다.",
+    "사람이 레일 [리브] · 처음 설정 [연결할게요] · [가져오기] [연결 도와줘] · 리브 칸에서 누르는 문이다.",
     [{ method: "POST", paths: ["/api/ui/me/liv/open"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const r = await openLiv(user, input, realDeps);

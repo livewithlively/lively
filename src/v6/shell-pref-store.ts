@@ -48,10 +48,7 @@ export const SHELL_PREF_STORES: Readonly<Record<string, ShellPrefKind>> = {
   lively_v2_proj_fold_closed: "list", // 접어 둔 폴더
   lively_v2_rail_main: "list",        // 레일 메인 줄 순서(사람이 끌어 정한 자리)
   lively_v2_recent_apps: "list",      // 최근에 연 앱
-  //  #3778 — [외부 앱 연결]에서 «이 축은 안 쓴다»고 **정한** 것(`<앱키>:use` · `<앱키>:get`).
-  //   안 켠 것과 다른 말이다: 안 켠 앱은 «연결 중»으로 남고, 정한 앱은 «연결 완료»가 된다.
-  //   사람의 결정이라 계정에 묶인다(기기마다 다시 정하게 하면 그게 더 이상하다).
-  lively_v2_connect_skip: "list",
+  //  (#5999) [가져오기]의 «이 축은 안 쓴다»(lively_v2_connect_skip) 는 걷었다 — 상세가 «연결 한 번 → 켜고 끄기» 가 되면서 그 결정 줄이 없어졌다.
   //  #4443 곁칸 독 — 어디에 어떤 모양으로 두나(테두리·자리·떠 있음/막대·자동으로 가리기·확대)와 독에 고정한 앱(순서 = 사람이 끌어 정한 자리).
   //   사람의 결정이라 계정에 묶인다 — 노트북에서 오른쪽에 옮겨 둔 독이 사무실 데스크톱에서 다시 바닥으로 돌아가면 그게 더 이상하다.
   lively_v2_dock: "map",

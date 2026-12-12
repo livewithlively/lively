@@ -102,6 +102,17 @@ export function sessionFromHeaders(headers: Headers): string | null {
   return EXECUTION_SESSION_ID_RE.test(v) ? v : null;
 }
 
+/**
+ * #6123 — 이 요청이 **사람 세션 안에서 띄운 안쪽 실행**(AI 가 셸로 돌린 `claude -p` 등)의 MCP 인가(`x-lively-nested: 1`).
+ *  그 실행은 세션 env(LIVELY_SESSION_ID)를 물려받아 x-lively-session 이 바깥 세션을 가리킨다 — 프록시가 스스로 알아(kit/hooks/nested-run.mjs)
+ *  이 표식을 붙인다. 세션 도구(session_rename · session_task · session_set_project)는 이 표식이 있으면 바깥 세션에 적용하지 않는다.
+ *  자기주장이지만 «덜 하겠다» 는 주장이라(적용을 끄기만 한다) 권한 상승이 없다.
+ */
+export function nestedFromExtra(extra: unknown): boolean {
+  const headers = (extra as { requestInfo?: { headers?: Headers } } | undefined)?.requestInfo?.headers;
+  return String(headerValue(headers, "x-lively-nested") ?? "").trim() === "1";
+}
+
 export function sessionFromExtra(extra: unknown): string | null {
   const headers = (extra as { requestInfo?: { headers?: Headers } } | undefined)?.requestInfo?.headers;
   return sessionFromHeaders(headers);

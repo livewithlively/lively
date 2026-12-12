@@ -310,7 +310,8 @@ test("E13 — /events 연결은 세션당 한 벌이다(표면마다 각자 열�
   //   그 세션엔 작업 도크(runtimeMode === 'chat' 게이트)가 애초에 안 붙는다. 여기서 가르면 이 프로젝트가 무의미해진다.
   //   «조건 없이 돈다» 를 재는 방법: 마운트 본문 **바로 그 자리**(들여쓰기 2칸)에 있어야 한다 —
   //   조건부 헬퍼(ensureTasksDock 처럼) 안으로 들어가면 들여쓰기가 깊어진다.
-  assert.match(chat, /^ {2}const offEvents = onSessionEvents\(target\.id,/m,
+  //   (#6165 — `let`: 그 자리에서 새 세션 id 를 이어받으면 그 세션의 통로로 다시 건다. 마운트 본문의 첫 구독은 종전대로 조건 없이 선다.)
+  assert.match(chat, /^ {2}(?:const|let) offEvents = onSessionEvents\(target\.id,/m,
     "E13 — 대화 파일 통보 구독이 마운트 본문에 조건 없이 있지 않다: 줄이려던 세션(터미널 모드)이 통보를 못 받는다");
 });
 

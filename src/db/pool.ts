@@ -48,8 +48,8 @@ type PgConnectCallback = (err: Error | undefined, client: pg.PoolClient | undefi
  *  pg-pool 의 query() 도 this.connect(콜백) 을 거치므로 pool.connect · pool.query 어느 길이든 이 재시도를 탄다.
  */
 export class SecretRefPgPool extends pg.Pool {
-  readonly secret: { source: string; ref: string; userFromSecret: boolean };
-  constructor(config: pg.PoolConfig, secret: { source: string; ref: string; userFromSecret: boolean }) {
+  readonly secret: { source: string; ref: string; userFromSecret: boolean; connectHost?: string | null };
+  constructor(config: pg.PoolConfig, secret: { source: string; ref: string; userFromSecret: boolean; connectHost?: string | null }) {
     super(config);
     this.secret = secret;
   }
@@ -57,13 +57,14 @@ export class SecretRefPgPool extends pg.Pool {
   connect(callback: PgConnectCallback): void;
   connect(callback?: PgConnectCallback): Promise<pg.PoolClient> | void {
     const { source, ref, userFromSecret } = this.secret;
+    const host = this.secret.connectHost ?? null;
     const startVersion = secretVersion(ref);
     const p = connectRetryingOnAuthFailure(() => super.connect(), async () => {
       let s: DbSecret;
       if (secretVersion(ref) !== startVersion) {
-        s = await readSourceSecret(source, ref); // 이 시도가 시작된 뒤 값이 이미 바뀌었다 — 기억한 새 값으로 한 번 더
+        s = await readSourceSecret(source, ref, false, host); // 이 시도가 시작된 뒤 값이 이미 바뀌었다 — 기억한 새 값으로 한 번 더
       } else {
-        s = await readSourceSecret(source, ref, true);
+        s = await readSourceSecret(source, ref, true, host);
         if (secretVersion(ref) === startVersion) return false; // 다시 읽어도 그대로 — 붙어 봐야 같은 실패다
       }
       // 사용자 이름도 시크릿에서 왔으면 함께 바꾼다(교체가 사용자를 번갈아 쓰는 방식일 때) — pg-pool 은 새 연결마다 this.options 로 만든다.
@@ -115,7 +116,7 @@ export async function getPool(source: string): Promise<pg.Pool> {
     const poolCfg: pg.PoolConfig = { ...spec.config, max: 10 };
     // 시크릿 저장소 참조면 인증 실패 때 다시 읽는 풀(#1764). 환경변수 · 비밀번호 없음은 종전 그대로의 풀.
     const pool = spec.secretRef
-      ? new SecretRefPgPool(poolCfg, { source, ref: spec.secretRef, userFromSecret: spec.userFromSecret })
+      ? new SecretRefPgPool(poolCfg, { source, ref: spec.secretRef, userFromSecret: spec.userFromSecret, connectHost: spec.connectHost })
       : new pg.Pool(poolCfg);
     // 외부 리플리카가 유휴 연결을 끊어도(재시작·프록시 유휴 타임아웃) 게이트웨이가 죽지 않게 — 리스너가 없으면
     //  pg-pool 의 'error' emit 이 throw 가 된다(#4501, client.ts rawPool 과 같은 부류). 그 연결은 풀이 이미 버렸다.

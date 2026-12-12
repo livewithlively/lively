@@ -214,6 +214,9 @@ export function openShareGuide(o: { again?: boolean; onClose?: () => void } = {}
 }
 
 let checked = false;
+let autoSkipped = false;
+/** 처음 설정의 [홈으로]는 영상을 직접 연다. 대기 중인 첫 안내도 그 위에 띄우지 않는다. */
+export function skipShareGuideAuto(): void { autoSkipped = true; checked = true; }
 /** 셸이 선 뒤 한 번 — 이 사람이 아직 안내를 확인하지 않았으면 띄운다. 지나가는 자리면 셸로 돌아올 때까지 미룬다. */
 export async function maybeShowShareGuide(): Promise<void> {
   if (checked) return;
@@ -226,6 +229,7 @@ export async function maybeShowShareGuide(): Promise<void> {
   let p: FilmFacts | null = null;
   try { p = (await api('/api/ui/me/liv-profile')) as FilmFacts | null; }
   catch (_) { return; }   // 못 읽었으면 띄우지 않는다(다음 접속에 다시 본다) — 확인한 사람에게 또 뜨는 쪽이 더 나쁘다
+  if (autoSkipped) return; // 프로필을 읽는 사이 처음 설정을 마쳤다면 오래된 안내를 띄우지 않는다.
   if (!p?.share_guide_seen_at) { openShareGuide(); return; }
   //  안내 카드는 이미 확인했다 — 처음 설정의 인사 장면에서 넘긴 사람이면 온보딩 영상(기초)을 창으로 한 번 띄운다(welcomeFilmAutoDue).
   if (welcomeFilmAutoDue(p, location.hash)) { markWelcomeFilmSeen(); openWelcomeFilm(WELCOME_FILM, FIRST_FILM_HEAD); }
