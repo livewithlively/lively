@@ -361,6 +361,34 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   ok("S11 허용이 끝나면 수집은 저절로 켜진다 — 켜진 뒤 다시 켜지 않고, 안 켜졌으면 앱 절차대로");
 }
 
+// ── S12 (#5999 2026-12-13 상민) Claude 커넥터 길도 토큰 길처럼 AI 가 Claude 웹에서 직접 붙인다 ──
+//  S12a 유일한 길이면 «못 해요» 로 끝내지 않고 Claude 웹에서 붙인다 — 원칙에 있다
+//  S12b ★ 절차 — 커넥터 화면 주소 · 세 사정(빠졌을 때 · 다시 로그인 · 다른 계정) · 단추는 읽어서 찾는다
+//  S12c ★ 다른 계정(지메일 메일함 ≠ 라이블리 이메일) — 바꾸기 전에 한 번 묻고 · 연결 해제 뒤 라이블리 계정 이메일로 다시 연결 · 목록을 다시 훑는다
+//  S12d 허용 뒤 창이 닫혀 탭이 비는 것은 실패가 아니다 — 다시 열어 확인한다
+//  S12e 길 상태 `reconnect` · 목록의 needs-auth 가 2로 이어진다 · 브라우저가 없을 때의 안내는 남아 있다
+{
+  const c = fs.readFileSync(path.join(SRC_DIR, "claude-connector.md"), "utf8");
+  assert.match(c, /\*\*이 길이 유일한 길이면 여기서 끝까지 붙인다\.\*\*[^\n]*«못 해요»로 끝내지 않는다[^\n]*Claude 웹을 열어 당신이 커넥터를 붙인다/, "★ S12a 유일한 길일 때 끝까지 붙인다는 원칙이 없다");
+  const sec = c.slice(c.indexOf("## 2. Claude 웹에서 커넥터 붙이기"), c.indexOf("## 3. "));
+  assert.ok(sec.length > 200, "★ S12b «Claude 웹에서 커넥터 붙이기» 절이 없다");
+  assert.match(sec, /브라우저가 있으면 \*\*당신이 한다\*\*/);
+  assert.match(sec, /browser_navigate \{ url:"https:\/\/claude\.ai\/customize\/connectors" \}/, "S12b 커넥터 화면 주소");
+  for (const w of ["**빠졌을 때**", "**다시 로그인**", "**다른 계정**"]) assert.ok(sec.includes(w), `★ S12b 사정 ${w} 가 없다`);
+  assert.match(sec, /이름을 외워 누르지 말고 `browser_read \{ query:"…" \}` 로 찾아 누른다/, "S12b 단추는 읽어서 찾는다");
+  const other = sec.slice(sec.indexOf("**다른 계정**"), sec.indexOf("3. ○○ 로그인 화면"));
+  assert.match(other, /먼저 사람에게 한 번 묻는다/, "★ S12c 다른 계정으로 바꾸기 전에 묻지 않는다(그 사람의 Claude 커넥터를 바꾸는 일이다)");
+  assert.match(other, /\[연결 해제\][^\n]*다시 \[연결\][^\n]*\*\*라이블리 계정 이메일\*\*\(`whoami` 의 `email`\)/, "S12c 연결 해제 → 라이블리 계정 이메일로 다시 연결");
+  assert.match(c, /`refused` 가 있으면 그 사실을 말하고, 2의 «다른 계정»으로 바꿔 연결한 뒤 목록을 다시 훑는다/, "★ S12c 지메일이 거절되면 말하고 끝난다(다시 붙이지 않는다)");
+  assert.match(sec, /창이 스스로 닫혀 탭이 비거나[^\n]*실패가 아니라 연결 창이 닫힌 것이다[^\n]*다시 열어/, "S12d 창이 닫히는 것을 실패로 읽는다");
+  assert.match(c, /- `reconnect` → [^\n]*2의 «다시 로그인»으로 간다/, "S12e 길 상태 reconnect 가 2로 이어지지 않는다");
+  assert.match(c, /목록에 없거나 `needs-auth` · `failed` 면 2로 가서 붙인다/, "S12e 목록의 상태가 2로 이어지지 않는다");
+  assert.match(sec, /브라우저가 없으면 한 걸음씩 안내한다/, "S12e 브라우저가 없을 때의 안내가 사라졌다");
+  assert.doesNotMatch(c, /## 2\. 빠진 앱 — Claude 에서 연결/, "옛 절 제목이 남았다");
+  ok("S12 Claude 커넥터 길 — 유일한 길이면 끝까지 · Claude 웹에서 직접 붙이기 · 다른 계정은 묻고 바꾼다");
+}
+
+
 // ── S9 (#5999 2026-12-12 상민 «영어 쓰지 말라») 사람에게 보이는 글은 진행 메모까지 한국어 ──
 //  가져오기 창이 AI 의 글을 사람에게 보여 준다 — «State: connect. Start.» 같은 영어 메모가 그대로 나갔다(리니어 실측).
 {
