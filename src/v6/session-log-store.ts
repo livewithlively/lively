@@ -223,7 +223,9 @@ export async function appendSessionLog(input: {
 //   한 바이트라도 다르면 그 열쇠는 종전대로 따로 쌓인다(두 벌 — 그건 정말 다른 내용이다). 옛 기록보다 짧은 사본은 끝에 닿지 못해 옮기지도,
 //   쌓지도 않는다(그 사본은 옛 기록의 앞부분과 같다 — 더 자라 갈라지는 순간 따로 쌓인다).
 //  확인이 어디까지 왔나는 이 프로세스의 메모리에 둔다(워터마크 조회가 그 자리를 답해 다음 훅 실행이 이어 간다). 프로세스가 바뀌면 처음부터
-//   다시 확인한다 — 훅은 서버가 말한 자리를 따르므로 어긋나지 않는다. 옮기지 않는 판: 주인이 다르다 · 새 이름의 기록이 이미 있다 · 있던 기록이
+//   다시 확인한다 — 훅은 서버가 말한 자리를 따르므로 어긋나지 않는다. ⚠ 한 워크스페이스를 한 프로세스가 받는다는 전제다(매니지드 · 셀프호스트
+//   둘 다 지금 그렇다). 여러 프로세스가 번갈아 받으면 잃는 것은 없지만 확인이 처음부터 되풀이될 수 있다 — 그때는 이 자리를 DB 로 옮긴다.
+//  ⚠ 옮긴 뒤에도 옛 이름으로 올리는 훅이 살아 있으면(두 이름이 동시에 쓰이는 판) 옛 열쇠에 기록이 다시 쌓인다 — 종전 동작(두 벌)으로 물러날 뿐이다. 옮기지 않는 판: 주인이 다르다 · 새 이름의 기록이 이미 있다 · 있던 기록이
 //   비었다 · 서브에이전트 조각이다 · 새 이름이 완전 삭제된 좌표다. 완전 삭제 묘비(session_purged)는 옮기지 않는다 — 그 약속은 그 좌표의 것이다.
 
 /** 같은 대화의 기록이 **다른 노드 이름으로** 있나 — 같은 주인 · 최상위 대화 · 내용이 있는 것 중 가장 큰 벌. 없으면 null. */
@@ -322,10 +324,13 @@ export async function appendOrAdoptSessionLog(input: Parameters<typeof appendSes
   if (existingOwner !== null || app.parentSessionId || !owner || app.data.length === 0) return appendSessionLog(app);
   const key = adoptKey(scope, app.nodeId, app.sessionId);
   const now = Date.now();
-  if (adoptDeclined.has(key)) return appendSessionLog(app);
+  const declinedAt = adoptDeclined.get(key);
+  if (declinedAt !== undefined && now - declinedAt <= ADOPT_TTL_MS) return appendSessionLog(app);
   try {
     const twin = await findSessionLogTwin(app.nodeId, app.sessionId, owner);
     if (!twin) { adoptProgress.delete(key); return appendSessionLog(app); }
+    //  «이 열쇠에 기록이 없다» 는 주인 조회만으로 믿지 않는다 — 주인 칸이 빈 옛 행에 내용이 있을 수 있다. 내용이 있으면 종전대로 덧붙인다(격리 리뷰).
+    if (await sessionLogWatermark(app.nodeId, app.sessionId) > 0) { adoptProgress.delete(key); return appendSessionLog(app); }
     const had = adoptProgress.get(key);
     // 자리 0 은 늘 «처음부터 다시» 다(훅이 처음부터 보낸다). 쌍이 바뀌었으면(더 큰 벌이 생겼다) 그것도 처음부터.
     const at = app.atOffset === 0 || !had || had.twin !== twin.nodeId ? 0 : had.to;
@@ -352,8 +357,10 @@ export async function appendOrAdoptSessionLog(input: Parameters<typeof appendSes
     const r = await appendSessionLog({ ...app, atOffset: twin.bytes, data: app.data.subarray(twin.bytes - at) });
     return { ...r, adoptedFrom: twin.nodeId, moved: mv.moved };
   } catch (e) {
+    //  잠깐의 오류(DB 조회 실패 등)는 «다른 내용» 이 아니다 — 거절로 굳히지 않는다. 확인 자리만 버리고, 자리 0 이면 종전대로 덧붙이고
+    //   그 밖엔 처음(0)을 답해 훅이 다음에 다시 확인하게 한다(격리 리뷰).
     onAdoptError?.(e);
-    adoptProgress.delete(key); adoptDeclined.set(key, now);
+    adoptProgress.delete(key);
     return app.atOffset === 0 ? appendSessionLog(app) : { ok: false, verdict: "gap", bytes: 0 };
   }
 }

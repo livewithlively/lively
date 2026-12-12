@@ -17,6 +17,7 @@
 //  A4b ★ 앞 조각은 같고 **뒤 조각에서 다르다**(갈라진 사본) → 옮기지 않는다 · bytes 0 으로 답한다 · 옛 기록 그대로 · 다시 보내면 따로 쌓인다
 //  A4c 옛 기록보다 짧은 사본(끝에 못 닿는다) → 옮기지도 쌓지도 않는다
 //  A5 옛 기록의 주인이 다른 사람 → 옮기지 않음          A6 새 이름의 기록이 이미 있다 → 옮기지 않음(라우트 조건 · 저장소 재확인)
+//  A6b 새 이름의 행이 주인 칸은 비었는데 내용이 있다 → 견주지 않고 종전대로 덧붙인다
 //  A7 조각의 자리가 확인 자리와 다르다 → 견주지 않고 확인 자리(bytes)를 답한다        A8 서브에이전트 조각 → 견주지 않음
 //  A9 옛 기록이 비었다 · 조각이 비었다 → 견주지 않음
 //  A10 딸린 서브에이전트 기록 · 검색 색인 · 요약 카드가 함께 간다 · 카드의 한 칸짜리 열쇠(card_id)도 새 이름으로
@@ -187,6 +188,16 @@ try {
     chk("A6 새 이름의 기록이 이미 있으면 견주지 않는다(재전송은 종전대로 duplicate)", r.adoptedFrom === undefined && r.verifying === undefined && r.ok && r.verdict === "duplicate" && r.bytes === mine.length && (await bytesAt("", sid)) === old.length, r);
     eq("A6 저장소의 옮기기도 목적지가 있으면 거절한다", await S.moveSessionLogKey({ from: "", to: X, sessionId: sid, owner: ME, expectBytes: old.length }), null);
     eq("A6 두 벌 그대로", [await bytesAt("", sid), await bytesAt(X, sid)], [old.length, mine.length]);
+  }
+
+  // ── A6b — 주인 칸이 빈 옛 행인데 내용이 있다(«기록 없음» 을 주인 조회만으로 믿지 않는다) ──
+  {
+    const sid = SID(40), old = convo("a6b", 8), mine = old.subarray(0, 500);
+    await put("", sid, ME, old);
+    await S.appendSessionLog({ nodeId: X, sessionId: sid, atOffset: 0, data: mine, harness: "claude", owner: null });   // 주인 없이 쌓인 행
+    eq("A6b (배선) 새 이름의 행은 주인이 비었고 내용이 있다", [await S.sessionOwner(X, sid), await bytesAt(X, sid)], [null, mine.length]);
+    const r = await post(X, sid, ME, mine.length, old.subarray(mine.length, mine.length + 200));
+    chk("A6b ★ 새 이름에 내용이 이미 있으면 견주지 않고 종전대로 덧붙인다(주인 칸이 비어 있어도)", r.ok && r.verdict === "append" && r.verifying === undefined && r.adoptedFrom === undefined && (await bytesAt(X, sid)) === mine.length + 200 && (await bytesAt("", sid)) === old.length, r);
   }
 
   // ── A7 ──
