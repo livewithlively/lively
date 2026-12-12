@@ -76,7 +76,7 @@ async function updateSafe(taskId: string, body: Record<string, unknown>) {
 }
 
 // 푸시한 본문을 ClickUp 이 다시 써서 저장한 값 — 인바운드가 이것과 같은 theirs 를 우리 값으로 본다(unechoDescription).
-//  못 읽으면 null 이고 그 행은 종전처럼 방언을 외부 편집으로 받는다.
+//  못 읽으면 null 이고, 그 행은 인바운드가 방언 차이뿐인지로 판정한다(unechoDescription). 그 판정이 못 접는 방언은 외부 편집으로 받는다.
 //  PUT 과 이 조회 사이에 ClickUp 에서 사람이 본문을 고치면 그 편집이 메아리로 기록돼 수입되지 않는다 — 창이 짧아 수용했다.
 export async function descriptionEchoOf(
   p: Pick<ProjRow, "description" | "base_description" | "base_description_echo">, taskId: string,
@@ -87,7 +87,7 @@ export async function descriptionEchoOf(
   try {
     return redactString(taskBodyOf(await fetchFull(taskId)));
   } catch (e) {
-    logger.warn({ task: taskId, err: (e as Error)?.message }, "푸시한 본문의 ClickUp 저장값을 못 읽었다 — 다음 인바운드가 방언을 외부 편집으로 받을 수 있다");
+    logger.warn({ task: taskId, err: (e as Error)?.message }, "푸시한 본문의 ClickUp 저장값을 못 읽었다 — 다음 인바운드는 방언 차이뿐인지로 메아리를 판정한다");
     return null;
   }
 }
