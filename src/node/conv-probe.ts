@@ -350,7 +350,8 @@ export interface ProbeFacts {
 export async function probeConversationAt(f: ProbeFacts): Promise<ConvProbeReply> {
   if (!RESUME_ID_RE.test(f.convId)) throw new Error("대화 확인: 대화 id 형식이 잘못되었습니다");
   if (f.cwd && !path.isAbsolute(f.cwd)) throw new Error("대화 확인: 작업 폴더는 절대 경로여야 합니다");
-  if (!f.cwd && f.harness === "claude") throw new Error("대화 확인: 작업 폴더는 절대 경로여야 합니다");   // Claude 의 대화 파일 자리는 폴더로 정해진다
+  //  #6163 — Claude 는 폴더가 없으면 대화 **파일** 자리를 모른다(present=null — «없다» 가 아니라 «모른다»). 그래도 «그 대화를 쥔 프로세스»
+  //   (~/.claude/sessions/<pid>.json)는 잰다 — 복원 라우트가 노드의 절대 경로 없이 «아직 돌고 있나» 만 묻는다(routes restore · restore-held.ts).
   let cwd = f.cwd ? path.resolve(f.cwd) : "";
   let present: boolean | null = null;
   let running: { pid: number; name?: string; box?: string } | null = null;
@@ -365,7 +366,7 @@ export async function probeConversationAt(f: ProbeFacts): Promise<ConvProbeReply
   };
   if (f.harness === "claude") {
     //  규약이 그 폴더를 정확히 못 짚으면(200자 초과) 파일 자리를 모른다 — «없다» 가 아니라 «모른다» 다.
-    const file = forkCopyDest({ harness: "claude", convId: f.convId, cwd, claudeRoot: f.claudeRoot, codexHome: "" });
+    const file = cwd ? forkCopyDest({ harness: "claude", convId: f.convId, cwd, claudeRoot: f.claudeRoot, codexHome: "" }) : null;
     present = file ? await isNonEmptyFile(file) : null;
     running = await (f.running ?? runningClaude)(f.claudeRoot, f.convId).catch(() => null);
   } else if (f.harness === "codex") {
