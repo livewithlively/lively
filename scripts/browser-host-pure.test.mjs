@@ -25,7 +25,7 @@ const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB
   dialogAnswer, describeDialog, dialogBlockedMessage, dialogHeadText, dialogHowTo, DialogBlockedError, dialogOpenedNote, dialogKeyAction,
   loadThroughDialogs, NAV_DIALOG_ROUNDS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
-const { handoffReplay, handoffWakeText, HANDOFF_REPLAY_MS, HANDOFF_WAKE_MS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDOFF_WAKE_FAIL, HANDOFF_REPLAY_MS, HANDOFF_WAKE_MS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 
 // ── ⓗ 사람에게 넘기기의 답(#5999 · 2026-12-12 리니어 실측) ───────────────────────────────
 //  넘기기 기다림을 모든 하네스에서 50초씩 나눈다 · 나눠 기다리던 틈에 온 답은 같은 부탁을 다시 부른 AI 에게 준다 ·
@@ -46,7 +46,20 @@ const { handoffReplay, handoffWakeText, HANDOFF_REPLAY_MS, HANDOFF_WAKE_MS } = a
   const host = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
   const op = host.slice(host.indexOf("async function opHandoff("), host.indexOf("/** 사람에게 알린다"));
   ok(/const again = handoffReplay\(handoffAnswers\.get\(t\.key\), msg, Date\.now\(\)\);/.test(op) && op.indexOf("handoffReplay(") < op.indexOf("requestHandoff("), "H10 ★ 새 단추를 띄우기 전에 받은 답부터 본다");
-  ok(/hostPost\('\/api\/ui\/terminal\/sessions\/' \+ encodeURIComponent\(S\) \+ '\/prompt', \{ text: handoffWakeText\(r\) \}\)/.test(op), "H11 ★ 아무도 안 가져간 답은 그 세션에 말로 넣는다");
+  ok(/hostPost\('\/api\/ui\/terminal\/sessions\/' \+ encodeURIComponent\(S\) \+ '\/prompt', \{ text: handoffWakeText\(ans\.r\) \}\)/.test(op), "H11 ★ 아무도 안 가져간 답은 그 세션에 말로 넣는다");
+  //  격리 리뷰(2026-12-12) — 사람이 누른 답만 답이다 · 새 부탁이 떠 있으면 옛 답으로 깨우지 않는다 · 못 넣으면 사람에게 알린다.
+  eq([handoffByHuman({ done: true, byHuman: true }), handoffByHuman({ done: false, declined: true, byHuman: true })], [true, true], "H14 사람이 누른 [완료]·[못 해요]는 답이다");
+  eq([handoffByHuman({ done: false, declined: true }), handoffByHuman(null), handoffByHuman(undefined), handoffByHuman({ byHuman: "yes" })], [false, false, false, false], "H14 ★ 탭이 닫혀 끝난 부탁(byHuman 없음)은 사람의 답이 아니다");
+  eq(handoffShouldWake({ stillMine: true, newRequestUp: false, waiters: 0 }), true, "H15 답이 남았고 새 부탁도 기다리는 호출도 없으면 깨운다");
+  eq([handoffShouldWake({ stillMine: false, newRequestUp: false, waiters: 0 }), handoffShouldWake({ stillMine: true, newRequestUp: true, waiters: 0 }), handoffShouldWake({ stillMine: true, newRequestUp: false, waiters: 1 })],
+    [false, false, false], "H15 ★ 이미 가져갔거나 · 새 부탁이 떠 있거나 · 기다리는 호출이 있으면 깨우지 않는다");
+  ok(/if \(!handoffByHuman\(r\)\) return;/.test(op) && op.indexOf("if (!handoffByHuman(r)) return;") < op.indexOf("handoffAnswers.set(t.key, ans)"), "H16 ★ 사람의 답이 아니면 적지도 깨우지도 않는다");
+  ok(/handoffShouldWake\(\{ stillMine, newRequestUp: !!t\.handoff, waiters: handoffWaiters\.get\(t\.key\) \?\? 0 \}\)/.test(op), "H16 ★ 깨우기 직전에 새 부탁 · 기다리는 호출을 다시 본다");
+  ok(/toast\(HANDOFF_WAKE_FAIL\)/.test(op) && /전하지 못했어요/.test(HANDOFF_WAKE_FAIL) && !/[A-Za-z]{3,}/.test(HANDOFF_WAKE_FAIL.replace("AI", "")), "H17 못 넣으면 사람에게 한국어로 알린다");
+  const tabsSrc = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
+  const ans = tabsSrc.slice(tabsSrc.indexOf("export function answerHandoff("), tabsSrc.indexOf("export function cancelHandoff("));
+  ok(/\{ done: true, byHuman: true \}/.test(ans) && /\{ done: false, declined: true, byHuman: true \}/.test(ans), "H18 ★ 사람이 누른 답에만 byHuman 이 붙는다(answerHandoff)");
+  ok((tabsSrc.match(/byHuman: true/g) || []).length === 2, "H18 탭 닫힘 · 비움 경로는 byHuman 을 붙이지 않는다");
   ok(/if \(\(handoffWaiters\.get\(t\.key\) \?\? 0\) > 0\) return;/.test(op) && /handoffWaiters\.set\(t\.key, \(handoffWaiters\.get\(t\.key\) \?\? 0\) \+ 1\);/.test(op), "H12 기다리는 AI 가 있으면 깨우지 않는다(호출 수를 센다)");
   //  모든 하네스에서 나눈다 — 하네스 이름으로 가르지 않는다.
   const cap = readFileSync(join(root, "src/capabilities/browser.ts"), "utf8");

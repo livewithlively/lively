@@ -14,6 +14,26 @@ export const HANDOFF_WAKE_MS = 8_000;
 export interface HandoffAnswer { message: string; at: number; r: { done: boolean; declined?: boolean } }
 
 /**
+ * (순수) 이 끝맺음이 **사람의 답**인가 — 사람이 [완료]·[못 해요]를 눌렀을 때만 참(byHuman).
+ *  탭이 닫히거나 비워져 끝난 부탁(destroyTab · blankTab)도 «거절» 모양으로 끝나는데, 그걸 사람의 답으로 적어 두면
+ *  AI 에게 «[못 해요]를 눌렀어요 … 건너뛰어 주세요» 가 들어가 그 앱을 건너뛴다(격리 리뷰 2026-12-12).
+ */
+export function handoffByHuman(r: { byHuman?: boolean } | null | undefined): boolean {
+  return !!r && r.byHuman === true;
+}
+
+/**
+ * (순수) 지금 세션에 말을 넣어 AI 를 깨울까 — 그 답이 아직 아무에게도 안 갔고(stillMine), 그 탭에 새 부탁이 떠 있지 않고(newRequestUp —
+ *  AI 가 이미 다음 걸음으로 갔다), 답을 기다리는 호출도 없을 때만. 새 부탁이 떠 있는데 옛 답으로 깨우면 AI 는 새 부탁이 끝난 줄 안다.
+ */
+export function handoffShouldWake(o: { stillMine: boolean; newRequestUp: boolean; waiters: number }): boolean {
+  return o.stillMine && !o.newRequestUp && o.waiters <= 0;
+}
+
+/** 깨우는 말을 세션에 넣지 못했을 때(세션이 멈췄다 등) 사람에게 보일 한 줄. */
+export const HANDOFF_WAKE_FAIL = '누르신 것을 AI에게 전하지 못했어요. 가져오기를 다시 시작해 주세요.';
+
+/**
  * (순수) AI 가 넘기기를 다시 불렀는데 단추가 없다 — 그 사이 사람이 답했다면 그 답을 준다.
  *  **같은 부탁**(같은 글)일 때만 — 로그인 뒤의 2단계 인증처럼 다른 부탁이면 새 단추를 띄워야 한다. 오래된 답(HANDOFF_REPLAY_MS)은 버린다.
  */
