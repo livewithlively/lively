@@ -27,7 +27,8 @@ import { resolveMemberOsUser } from "./terminal-isolation.js";
 import { ownerId, userSlug } from "./profiles.js";
 import { dropLoginSession, loginHomeOf, loginShQuote, spawnAtLoginSeat } from "./ai-login-run.js";
 import {
-  claudeAiConnectorsOf, listMemberAiConnectors, memberAiConnectorsPolicy, parseClaudeMcpList, recordMemberAiConnectors, type MemberAiConnectorView,
+  claudeAiConnectorsOf, connectorsOfProvider, listMemberAiConnectors, memberAiConnectorsPolicy, parseClaudeMcpList, recordMemberAiConnectors,
+  type AiConnectorProvider, type MemberAiConnectorView,
 } from "../org/store/member-ai-connectors.js";
 
 /** 확인 전용 하네스 자리 이름 — 대화형 로그인 자리(`claude`)와 섞지 않는다(머리말). */
@@ -113,10 +114,16 @@ export const UNCONFIRMED_EMPTY = "unconfirmed-empty";
  *  왜: `claude auth status` 가 «로그인됨» 이라 해도 그건 자격 파일을 본 것일 수 있다(서버에 물었는지 이 버전에서 확인하지 못했다).
  *   만료·취소된 토큰이면 목록 명령이 0 으로 끝나면서 claude.ai 줄만 빠진다 — 그걸 그대로 적으면 그 사람의 앱이 전부 removed 가 되고
  *   현황판은 «Claude 에 연결한 앱이 없어요» 를 띄운다. 진짜로 다 끊었다면 바로 다음 확인도 같다 — 두 번 연속일 때만 반영한다.
+ *  provider(기본 claude) — 어느 제공자의 확인인가. parsedServers 와 current 는 그 제공자의 것을 넘긴다(#5999 — ChatGPT 확인도 이 함수를 쓴다).
  */
-export function needsEmptyConfirmation(parsedServers: ReadonlyArray<{ name?: unknown; status?: unknown }> | null, current: MemberAiConnectorView): boolean {
+export function needsEmptyConfirmation(parsedServers: ReadonlyArray<{ name?: unknown; status?: unknown }> | null, current: MemberAiConnectorView,
+  provider: AiConnectorProvider = "claude"): boolean {
   if (!parsedServers) return false;
-  if (claudeAiConnectorsOf(parsedServers).length) return false;
+  //  기록과 **같은 함수**로 센다(connectorsOfProvider). Claude 의 세는 법으로 ChatGPT 목록을 세면 «claude.ai » 앞머리가 없어 늘 0개다.
+  if (connectorsOfProvider(provider, parsedServers).length) return false;
+  //  «원래 있던 것» 은 **그 제공자의 줄**만이다. 다른 제공자의 기록을 넘겨받았으면 원래 있던 것이 없다고 본다 — Claude 커넥터가 있는
+  //   사람의 첫 ChatGPT 확인(업무 앱 0개가 흔하다)이 미확정으로 빠져 확인 줄에 오류가 남지 않게.
+  if (current.provider !== provider) return false;
   const had = current.connectors.some((c) => c.status !== "removed");
   return had && current.scan?.error !== UNCONFIRMED_EMPTY;
 }

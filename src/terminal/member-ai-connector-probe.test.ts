@@ -10,6 +10,10 @@
 //   P12 @@exit 없이 잘림 · 목록도 빔 → probe-output(다 봤는지 모른다)
 //   U1 «원래 있던 것이 전부 사라짐» 첫 번째 → 미확정   U2 바로 전 확인이 미확정이었으면 → 반영   U3 원래 없던 사람 → 반영
 //   U4 claude.ai 가 하나라도 있으면 → 반영              U5 목록 못 얻음(null) → 해당 없음      U6 원래 있던 것이 전부 removed → 반영
+//   제공자(#5999) — U7 chatgpt 목록은 chatgpt 의 세는 법으로 센다(«claude.ai » 앞머리가 없어도 앱이 있는 것이다)
+//   U8 Claude 커넥터가 있는 사람의 첫 chatgpt 확인 → 미확정이 아니다(업무 앱이 있든 0개든 · Claude 기록을 넘겨받아도)
+//   U9 chatgpt 줄이 있던 사람의 chatgpt 확인이 0개 → 미확정(제공자 안에서는 같은 규칙) · 두 번째면 반영
+//   U10 제공자를 생략하면 claude 다 — 앞머리 없는 이름은 Claude 커넥터로 세지 않는다
 //   X1 실제 sh + 가짜 claude · 토큰/차단 env 켠 채 → 가짜가 그 env 를 못 본다 · LIVELY_OFF=1 · HOME=준 홈 ·
 //      --help 다음 auth 다음 «사용자 설정 뺀» list · 파싱 성공
 //   X2 PATH 에 claude 없음 → no-cli     X3 홈 경로에 작은따옴표 → HOME 그대로
@@ -82,8 +86,8 @@ t("P12 @@exit 없이 잘렸는데 목록도 비었으면 probe-output(다 봤는
   assert.deepEqual(parseProbeOutput(out(AUTH_OK, "", null)), { servers: null, error: "probe-output" });
 });
 
-const view = (connectors: Array<{ app: string; status: string }>, scanError: string | null = null) => ({
-  member_id: "m", provider: "claude" as const,
+const view = (connectors: Array<{ app: string; status: string }>, scanError: string | null = null, provider: "claude" | "chatgpt" = "claude") => ({
+  member_id: "m", provider,
   scan: scanError === null ? { scanned_at: "", origin: "probe" as const, ok: true, error: null, connected: 0 } : { scanned_at: "", origin: "probe" as const, ok: false, error: scanError, connected: 0 },
   connectors: connectors.map((c) => ({ ...c, status: c.status as never, origin: "probe" as const, first_seen_at: "", seen_at: "", status_at: "" })),
 });
@@ -108,6 +112,32 @@ t("U5 목록을 못 얻었으면(null) 해당 없다", () => {
 });
 t("U6 원래 있던 것이 이미 전부 removed 면 바로 반영한다", () => {
   assert.equal(needsEmptyConfirmation(EMPTY, view([{ app: "Slack", status: "removed" }])), false);
+});
+
+// ── 제공자 축(#5999) ─────────────────────────────────────────────────────────
+const CHATGPT_SLACK = [{ name: "Slack", status: "connected" }];
+const chatgptView = (connectors: Array<{ app: string; status: string }>, scanError: string | null = null) => view(connectors, scanError, "chatgpt");
+
+t("U7 chatgpt 목록은 chatgpt 의 세는 법으로 센다 — 앞머리가 없어도 앱이 있는 것이다", () => {
+  assert.equal(needsEmptyConfirmation(CHATGPT_SLACK, chatgptView([{ app: "Slack", status: "connected" }, { app: "Notion", status: "connected" }]), "chatgpt"), false);
+});
+t("U8 Claude 커넥터가 있는 사람의 첫 chatgpt 확인은 미확정이 아니다 — 업무 앱이 있든 0개든", () => {
+  const claudeHas = view([{ app: "Slack", status: "connected" }, { app: "Notion", status: "connected" }]);
+  //  chatgpt 기록은 아직 비어 있다(첫 확인).
+  assert.equal(needsEmptyConfirmation(CHATGPT_SLACK, chatgptView([]), "chatgpt"), false);
+  assert.equal(needsEmptyConfirmation([], chatgptView([]), "chatgpt"), false);
+  //  부르는 쪽이 Claude 기록을 넘겨도 — 다른 제공자의 줄은 «원래 있던 것» 이 아니다.
+  assert.equal(needsEmptyConfirmation(CHATGPT_SLACK, claudeHas, "chatgpt"), false);
+  assert.equal(needsEmptyConfirmation([], claudeHas, "chatgpt"), false);
+});
+t("U9 chatgpt 줄이 있던 사람의 chatgpt 확인이 0개면 미확정이다 — 두 번째면 반영(제공자 안에서는 같은 규칙)", () => {
+  assert.equal(needsEmptyConfirmation([], chatgptView([{ app: "Slack", status: "connected" }]), "chatgpt"), true);
+  assert.equal(needsEmptyConfirmation([], chatgptView([{ app: "Slack", status: "connected" }], UNCONFIRMED_EMPTY), "chatgpt"), false);
+  assert.equal(needsEmptyConfirmation(null, chatgptView([{ app: "Slack", status: "connected" }]), "chatgpt"), false);
+});
+t("U10 제공자를 생략하면 claude 다 — 앞머리 없는 이름은 Claude 커넥터로 세지 않는다", () => {
+  assert.equal(needsEmptyConfirmation(CHATGPT_SLACK, view([{ app: "Slack", status: "connected" }])), true);
+  assert.equal(needsEmptyConfirmation(CHATGPT_SLACK, view([{ app: "Slack", status: "connected" }]), "claude"), true);
 });
 
 // ── 실제 sh 로 돈다 ──────────────────────────────────────────────────────────

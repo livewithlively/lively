@@ -19,11 +19,17 @@
 //  계약: servers=null 은 «못 얻었다», servers=[] 는 «다 봤는데 하나도 없다»(빈 전체 목록)다. 빈 목록을 실패로 볼지는
 //   **부르는 쪽**이 정한다 — 그 목록이 어떻게 나왔는지 아는 건 거기다(확인은 로그인·종료 코드까지 보고 0개를 믿고,
 //   수집 실행은 0개를 실패로 본다 — collectSummaryScan).
+//
+// ── 제공자 축(#5999 · 설계 #4930 §3) ─────────────────────────────────────────────
+//  기록 표의 키는 처음부터 (member_id, provider, app) 다. 제공자 `chatgpt` = 구성원의 ChatGPT 계정에 연결된 앱(Codex 로 잰다 —
+//  계정 쪽 이름이라 «codex» 가 아니다). 두 제공자의 줄은 서로 건드리지 않는다 — 읽기 · 쓰기 · removed 판정이 모두 provider 로 좁힌다.
+//  제공자마다 다른 것은 **«받은 목록에서 무엇이 그 제공자의 앱인가»** 하나다(connectorsOfProvider). 제공자를 생략한 호출은 claude 다
+//  (이 축이 생기기 전부터 부르던 자리와 잠긴 연결 스킬이 그대로 돌게).
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { audit, type WriteCtx } from "./audit.js";
 
-export type AiConnectorProvider = "claude";
+export type AiConnectorProvider = "claude" | "chatgpt";
 export type AiConnectorStatus = "connected" | "needs-auth" | "failed" | "pending" | "unknown" | "removed";
 export type AiConnectorOrigin = "probe" | "collect";
 
@@ -70,6 +76,29 @@ export function claudeAiConnectorsOf(servers: ReadonlyArray<{ name?: unknown; st
 }
 
 /**
+ * (순수) 받은 목록 → 그 제공자의 앱 줄. 기록(recordMemberAiConnectors)과 «전부 사라짐» 판정(needsEmptyConfirmation)이 **같은 함수**로
+ *  센다 — 둘이 다르게 세면 한쪽은 «앱이 있다», 다른 쪽은 «0개다» 로 읽는다. 실제로 그랬다: 제공자와 무관하게 늘 claudeAiConnectorsOf 로
+ *  걸러서, ChatGPT 목록(«claude.ai » 앞머리가 없다)을 넘기면 0개로 읽고 그 사람의 chatgpt 줄을 전부 removed 로 내렸다.
+ *  · claude — 로컬 MCP 가 섞인 목록에서 «claude.ai » 앞머리만 고른다(claudeAiConnectorsOf 그대로).
+ *  · chatgpt — 넘어온 이름이 곧 앱 이름이다. 거르기(업무 앱 id 표 · 표 밖 앱 버리기)는 목록을 만드는 쪽이 id 로 이미 했다
+ *    (org/collect/chatgpt-apps.ts chatgptConnectorsOf — id 는 여기까지 오지 않는다). 여기서는 이름 모양 · 중복 · 상한만 본다.
+ */
+export function connectorsOfProvider(provider: AiConnectorProvider,
+  servers: ReadonlyArray<{ name?: unknown; status?: unknown }> | null | undefined): Array<{ app: string; status: AiConnectorStatus }> {
+  if (provider === "claude") return claudeAiConnectorsOf(servers);
+  const out: Array<{ app: string; status: AiConnectorStatus }> = [];
+  const seen = new Set<string>();
+  for (const s of servers ?? []) {
+    const app = String(s?.name ?? "").trim();
+    if (!APP_RE.test(app) || seen.has(app)) continue;
+    seen.add(app);
+    out.push({ app, status: normalizeAiConnectorStatus(s?.status) });
+    if (out.length >= MAX_APPS) break;
+  }
+  return out;
+}
+
+/**
  * (순수) `claude mcp list` 출력 → 서버 목록. 한 줄 모양: `<이름>: <주소 또는 명령> - <기호> <상태>`.
  *  ⚠ 쌍둥이가 있다 — 수집 실행 러너(terminal/collect-run-script.ts COLLECT_RUNNER_JS 의 parseMcpList)가 컨테이너 안에서
  *   같은 출력을 읽는다. 그쪽은 컨테이너의 node 가 도는 문자열이라 이 함수를 import 하지 못한다. 모양을 바꾸면 둘 다 고친다.
@@ -99,7 +128,11 @@ export interface MemberAiConnectorScanInput {
   memberId: string;
   provider?: AiConnectorProvider;
   origin: AiConnectorOrigin;
-  /** 하네스가 본 MCP 서버 전체(로컬 MCP 가 섞여도 된다 — 여기서 claude.ai 만 고른다). null = 목록을 못 얻었다 · [] = 빈 전체 목록. */
+  /**
+   * 그 제공자가 본 목록. null = 목록을 못 얻었다 · [] = 빈 전체 목록.
+   *  · claude — 하네스가 본 MCP 서버 전체(로컬 MCP 가 섞여도 된다 — 여기서 claude.ai 만 고른다).
+   *  · chatgpt — 업무 앱 줄(이름 = 업무 앱 표의 이름 — parseCodexProbeOutput 이 만든다).
+   */
   servers: ReadonlyArray<{ name?: unknown; status?: unknown }> | null;
   /** 목록을 못 얻은 사유(not-logged-in · no-cli · timeout …). servers 가 있으면 무시한다. */
   error?: string | null;
@@ -160,7 +193,7 @@ export async function recordMemberAiConnectors(input: MemberAiConnectorScanInput
   const at = new Date(Math.min(input.at ? input.at.getTime() : now, now));
   const ok = Array.isArray(input.servers);
   const error = ok ? null : scanErrorCode(input.error ?? "no-list");
-  const apps = ok ? claudeAiConnectorsOf(input.servers) : [];
+  const apps = ok ? connectorsOfProvider(provider, input.servers) : [];
   const connected = apps.filter((a) => a.status === "connected").length;
   const client = await itemsPool.connect();
   try {
@@ -189,7 +222,8 @@ export async function recordMemberAiConnectors(input: MemberAiConnectorScanInput
                status_at=CASE WHEN member_ai_connector.status = EXCLUDED.status THEN member_ai_connector.status_at ELSE EXCLUDED.seen_at END`,
             [memberId, provider, a.app, a.status, input.origin, at]);
         }
-        //  이번 목록에 없는 앱 = claude.ai 에서 끊은 것. 줄은 지우지 않고 removed 로 내린다 — 언제 끊었는지가 남는다.
+        //  이번 목록에 없는 앱 = 그 계정에서 끊은 것. 줄은 지우지 않고 removed 로 내린다 — 언제 끊었는지가 남는다.
+        //   provider 로 좁힌다 — 한 제공자의 목록이 다른 제공자의 줄을 내리지 않는다.
         await client.query(
           `UPDATE member_ai_connector SET status='removed', origin=$3, status_at=$4
             WHERE member_id=$1 AND provider=$2 AND status <> 'removed' AND NOT (app = ANY($5::text[]))`,
@@ -331,4 +365,35 @@ export async function setMemberAiConnectorsAllowed(allowed: boolean, ctx: WriteC
   await itemsPool.query(`UPDATE org_runtime_config SET allow_member_ai_connectors=$1 WHERE id=1`, [allowed]);
   await audit("org_runtime_config", "1", "allow_member_ai_connectors", before, allowed, ctx.actor, ctx.source);
   return true;
+}
+
+// ── 출시 스위치 한 칸 — org_runtime_config.collect_chatgpt_enabled (#5999 · 설계 #4930 D9) ──────────
+//  «구성원의 ChatGPT 계정에 연결된 앱으로 모으는 길» 을 이 워크스페이스에서 여나. 위 정책 칸(allow_member_ai_connectors)과 다른
+//  물음이다 — 정책은 «구성원 AI 계정 커넥터를 쓰나»(두 제공자 함께)이고, 이 칸은 아직 다 짓지 않은 ChatGPT 길의 문이다.
+//  세터는 일부러 없다: 길이 다 놓이기 전에 관리자가 먼저 켜면 «꺼진 동안 chatgpt 데이터 0» 이 깨진다. 코드 기본값을 올리는 판에서 연다.
+
+/** 칸이 NULL(명시값 없음)일 때의 값. 길이 끝까지 놓이고 매니지드에서 확인된 뒤에 참으로 올린다 — 그때 명시 거짓인 워크스페이스는 그대로 꺼져 있다. */
+export const CHATGPT_COLLECT_DEFAULT = false;
+
+/**
+ * (순수) 칸 값 → 실효값. 참·거짓은 그 워크스페이스가 **명시한** 값이라 그대로 따르고, 그 밖(NULL · 행 없음)만 코드 기본값이다.
+ *  명시 거짓이 코드 기본값보다 앞서야 한다 — 기본값이 참으로 바뀐 판에서도 끈 워크스페이스는 꺼져 있어야 한다(워크스페이스별 되돌리기).
+ */
+export function chatgptCollectEffective(value: unknown, codeDefault: boolean = CHATGPT_COLLECT_DEFAULT): boolean {
+  return value === true ? true : value === false ? false : codeDefault;
+}
+
+/**
+ * 이 워크스페이스에서 ChatGPT 길이 열려 있나. **못 읽으면 꺼짐**(fail-closed) — 읽기 실패를 코드 기본값으로 접으면, 기본값이 참인 판에서
+ *  명시로 끈 워크스페이스가 DB 가 잠깐 막힌 사이에 열린다.
+ *  deps.codeDefault 는 시험 이음매다(«기본값이 참인 판» 의 동작을 지금 못박으려고) — 부르는 자리는 넘기지 않는다.
+ */
+export async function chatgptCollectEnabled(deps: { codeDefault?: boolean } = {}): Promise<boolean> {
+  try {
+    const r = await itemsPool.query(`SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1`);
+    return chatgptCollectEffective(r.rows[0]?.collect_chatgpt_enabled, deps.codeDefault ?? CHATGPT_COLLECT_DEFAULT);
+  } catch (err) {
+    logger.error({ err: String(err) }, "ChatGPT 수집 출시 스위치를 읽지 못했다 — 꺼짐으로 본다(fail-closed, #5999)");
+    return false;
+  }
 }
