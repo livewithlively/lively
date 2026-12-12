@@ -31,7 +31,7 @@
 //   B2   ★ 웹 — 고른 데이터베이스 칸을 앱으로 넘기는 열쇠는 db-<종류>(앱이 받는 꼴)
 //   B3   ★ 앱 — 웹에서 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · 꼴이 아닌 열쇠(_db)는 버린다
 //  상세
-//   D1   ★ 연결된 칸 → 오른쪽 칸 · 주소 #/connect/<앱> · 목록은 그대로 · ✕ → 닫힘 · 주소 #/connect · 맡기기 0
+//   D1   ★ 연결된 칸 → 한 페이지 상세 · 주소 #/connect/<앱> · 목록은 숨음 · [← 가져오기] → 주소 #/connect · 맡기기 0 · 연결된 AI 칸 → AI 계정 페이지
 //   D2   주소 #/connect/_git → 오른쪽 칸
 //  자동으로 가져올 폴더
 //   A1   ★ 데스크톱 — 정해 둔 폴더 줄 · [폴더 고르기] → 고르기 창 → 묻는 창(자동이 기본) → [가져오기] → 훑고 읽고 올린다(경로 = 폴더 이름/…) · [그만 가져오기] → 뺀다
@@ -176,7 +176,7 @@ async function PAGE_MAIN() {
     sel: vis(".cnh-selbar") ? { n: q(".cnh-sel-n").textContent, s: q(".cnh-sel-s").textContent, go: q(".cnh-sel-go").textContent, off: q(".cnh-sel-go").disabled } : null,
     sheet: vis(".cnh-sheet") ? { name: q(".cnh-sh-name").textContent, now: q(".cnh-now").dataset.who, nowT: q(".cnh-now-t").textContent, term: vis(".cnh-term"), web: !!q(".cnh-web .stub-web"), plan: qa(".cnh-plan-i").map((i) => i.dataset.key + ":" + i.dataset.state) } : null,
     qbar: vis(".cnh-qbar") ? q(".cnh-qbar").textContent : null,
-    drawer: vis(".cnh-drawer"), listShown: vis(".cnh-gal") && qa(".cnh-tile").filter(vis).length > 0,
+    drawer: vis(".cnh-page"), pageT: vis(".cnh-page") ? (q(".cnh-page .v2-title")?.textContent || "") : null, listShown: vis(".cnh-gal") && qa(".cnh-tile").filter(vis).length > 0,
     note: vis(".cnh-note"), hash: location.hash,
   });
 
@@ -326,7 +326,7 @@ async function PAGE_MAIN() {
     await press(tile("app:notion"));
     const back = { manual: vis(".cnh-sel-manual") };
     await press(q(".cnh-sel-manual"), 400);
-    const opened = { way: q(".cnh-detail")?.dataset.way ?? null, hash: location.hash, sel: vis(".cnh-selbar"), drawer: vis(".cnh-drawer"), start: D.start.length };
+    const opened = { way: q(".cnh-detail")?.dataset.way ?? null, hash: location.hash, sel: vis(".cnh-selbar"), drawer: vis(".cnh-page"), start: D.start.length };
     await mount("normal", { drive: D, pane: "slack" }); await sleep(300);
     const viaHash = { way: q(".cnh-detail")?.dataset.way ?? null };
     await mount("normal", {}); await press(tile("app:slack"));
@@ -407,14 +407,20 @@ async function PAGE_MAIN() {
     return { start: D.start.map((x) => x.text), modal: !!modal() };
   });
 
-  /* ── 상세 — 오른쪽에서 열리는 칸 · 목록은 그대로 ── */
+  /* ── 상세 — 한 페이지(목록 자리를 쓴다) ── */
   await step("d1", async () => {
     const D = mkDrive(); await mount("normal", { drive: D });
     const okKey = Object.entries(snap().tiles).find(([, v]) => v.startsWith("ok:"))[0];
-    await press(tile(okKey), 200);
+    await press(tile(okKey), 300);
     const a = snap();
-    await press(q(".cnh-x"), 100);
-    return { okKey, a, b: snap(), start: D.start.length };
+    await press(q(".cnh-page-back"), 100);
+    const b = snap();
+    //  AI 칸 — 연결된 AI 를 누르면 AI 계정 페이지, 다시 [← 가져오기]
+    const aiOk = Array.from(document.querySelectorAll("#cnhAiList .ob-ai-item")).find((x) => x.querySelector(".ob-ai-ok"));
+    aiOk?.querySelector(".ob-oc-t")?.click(); await sleep(150);
+    const ai = snap();
+    await press(q(".cnh-page-back"), 100);
+    return { okKey, a, b, ai, aiBack: snap(), hadAi: !!aiOk, start: D.start.length };
   });
   await step("d2", async () => { await mount("normal", { drive: mkDrive(), pane: "_git" }); return snap(); });
 
@@ -435,7 +441,7 @@ async function PAGE_MAIN() {
     const a = { rows: qa(".cnh-auto-row").map((r) => r.innerText.replace(/\s+/g, " ").trim()), webHint: vis(".cnh-auto-web"), stop: q(".cnh-auto-stop")?.getAttribute("aria-label") || "",
       sync: (q(".cnh-sync")?.innerText || "").replace(/\s+/g, " ").trim(), dir: q('[data-up="dir"]')?.textContent || "",
       lay: (() => { const R = (sel) => q(sel)?.getBoundingClientRect(); const ai = R('[data-sec="ai"]'), fi = R('[data-sec="files"]'), up = R(".cnh-fcol"), sy = R(".cnh-fcol-sync");
-        return { inFiles: !!q('[data-sec="files"] .cnh-fcol-sync .cnh-sync'), stacked: !!(ai && fi && fi.top >= ai.bottom), side: !!(up && sy && sy.left >= up.right && Math.abs(sy.top - up.top) < 2 && Math.abs(sy.height - up.height) < 2) }; })() };
+        return { inFiles: !!q('[data-sec="files"] .cnh-fcol-sync .cnh-sync'), duo: !!(ai && fi && fi.left >= ai.right && Math.abs(fi.top - ai.top) < 2 && Math.abs(fi.height - ai.height) < 2), below: !!(up && sy && sy.top >= up.bottom && Math.abs(sy.left - up.left) < 2) }; })() };
     await press(q('[data-up="auto"]'), 120);
     const b = { modal: !!document.querySelector(".cnh-fq, .cnh-modal") };
     await sleep(500);
@@ -628,12 +634,16 @@ t("B2 ★ 웹 — 데이터베이스 칸은 db-<종류> 열쇠로 앱에 넘긴�
 t("B3 ★ 앱 — 넘어온 db-<종류> 로 그 칸을 골라 곧바로 시작 · _db 는 버린다", () => {
   assert.deepEqual(got("b3"), { start: [MYSQL], modal: false });
 });
-t("D1 ★ 상세는 오른쪽 칸 — 목록은 그대로 · ✕ 로 닫는다", () => {
+t("D1 ★ 상세는 한 페이지 — 목록 자리를 쓰고 [← 가져오기] 로 돌아온다 · 연결된 AI 를 누르면 AI 계정 페이지", () => {
   const r = got("d1");
-  assert.deepEqual({ drawer: r.a.drawer, list: r.a.listShown, hash: r.a.hash }, { drawer: true, list: true, hash: "#/connect/" + r.okKey.split(":")[1] });
+  assert.deepEqual({ drawer: r.a.drawer, list: r.a.listShown, hash: r.a.hash }, { drawer: true, list: false, hash: "#/connect/" + r.okKey.split(":")[1] });
+  assert.equal(r.b.listShown, true, "돌아왔는데 목록이 안 보인다");
+  assert.equal(r.hadAi, true, "연결된 AI 줄이 없다(시험 전제)");
+  assert.deepEqual({ page: r.ai.drawer, list: r.ai.listShown, title: r.ai.pageT }, { page: true, list: false, title: "AI 계정" }, "★ 연결된 AI 칸을 눌러도 반응이 없다");
+  assert.deepEqual({ page: r.aiBack.drawer, list: r.aiBack.listShown }, { page: false, list: true });
   assert.deepEqual({ drawer: r.b.drawer, hash: r.b.hash, start: r.start }, { drawer: false, hash: "#/connect", start: 0 });
 });
-t("D2 주소 #/connect/_git → 오른쪽 칸", () => assert.equal(got("d2").drawer, true));
+t("D2 주소 #/connect/_git → 상세 페이지", () => assert.equal(got("d2").drawer, true));
 const q0 = (x) => String(x ?? "");
 //  원준 2026-12-11 — [폴더 고르기] 는 «파일이냐 폴더냐» 로 읽힌다. 한 번 올리기는 [폴더째 올리기], 계속 가져오기는 따로 선 «자동으로 가져올 폴더» 줄의 [폴더 경로 정하기].
 //  줄이 이미 무엇을 하는지 말했으니 고른 뒤 다시 묻지 않는다.
@@ -642,9 +652,9 @@ t("L1 ★ 느린 진행 · 자료 정리 자리를 기다리지 않고 칸부터
 t("A1 ★ 자동으로 가져올 폴더 — 따로 선 줄 · 경로 정하기 · 묻지 않고 올리기 · 그만", () => {
   const r = got("a1");
   assert.equal(r.a.rows.length, 1); assert.match(r.a.rows[0], /회사 · ~\/문서\/회사.*자동으로 가져와요/); assert.match(q0(r.a.stop), /회사 그만 가져오기/); assert.equal(r.a.webHint, false);
-  assert.match(r.a.sync, /^자동으로 가져올 폴더 폴더에서 자동으로 파일을 계속 가져와요 폴더 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
+  assert.match(r.a.sync, /^폴더 동기화 폴더에서 자동으로 파일을 계속 가져와요 폴더 더하기$/); assert.equal(r.a.dir, "폴더째 올리기");
   //  원준 2026-12-11 «자동으로 가져올 폴더는 파일 안에» · 나란히 둔 AI | 파일은 한쪽이 길면 다른 쪽이 비었다 — AI 위 · 파일 아래로 쌓고, 파일 칸 안에서 올리기 | 자동 폴더를 같은 높이로 나란히.
-  assert.deepEqual(r.a.lay, { inFiles: true, stacked: true, side: true });
+  assert.deepEqual(r.a.lay, { inFiles: true, duo: true, below: true }, "AI · 파일이 같은 높이로 나란히 · 자동 폴더는 파일 칸 안 올리기 아래(원준 2026-12-11 «다시 2열로»)");
   assert.equal(r.b.modal, false, "경로를 고른 뒤 다시 묻는 창이 떴다");
   assert.ok(r.c.calls.includes("pick") && r.c.calls.includes("scan:/Users/me/새 폴더") && r.c.calls.includes("read:하위/표.xlsx"), r.c.calls.join(","));
   assert.equal(r.c.puts.length, 2, r.c.puts.join("\n")); assert.ok(r.c.puts.some((p) => p.includes(encodeURIComponent("새 폴더")) || p.includes("새 폴더")), r.c.puts.join("\n"));
