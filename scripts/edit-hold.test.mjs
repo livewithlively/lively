@@ -20,7 +20,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "edit-hold-"));
 const LIB = process.env.EDIT_HOLD_SRC || path.join(root, "web/lib/edit-hold.ts");
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--lib", "es2022,dom"],
   { stdio: "inherit" },
 );

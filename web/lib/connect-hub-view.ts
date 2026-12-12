@@ -376,11 +376,24 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label'>): string {
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   const t = tiles.find((x) => x.key === it.key);
   if (it.kind === 'db' || it.kind === 'git') return !!t && t.tone === 'on' && tileCount(t.word) > tileCount(it.from);
-  return !!t && (t.linked === true || t.tone === 'on');
+  if (!t) return false;
+  //  «반쯤 됨»(범위 정하기 · 다시 로그인 · 멈춘 수집 — connect-routes-view)은 곧바로 끝이 아니다 — AI 가 범위를 정하고 첫 수집을 켤 때까지
+  //   창은 «범위 정하기 → 첫 수집» 을 보여 준다(#5999 · 2026-12-12 상민: 연결 직후 창이 닫혀 칸에 [범위 정하기]가 떴고, 누르면 이미 AI 가
+  //   정한 뒤라 «리니어 연결됨» 만 떴다). 다만 그대로 오래 남으면(halfOk — 부르는 쪽이 HALF_GRACE_MS 로 잰다) 끝으로 친다: AI 가 범위를
+  //   못 정하고 떠났을 때 줄이 «연결 중» 으로 영영 돌지 않게(#5965 LK4 — 칸은 자기 상태 [범위 정하기]를 말한다).
+  if (t.tone === 'half') return halfOk && t.linked === true;
+  return t.linked === true || t.tone === 'on';
+}
+
+/** 연결됐지만 «반쯤 됨» 인 칸에 AI 가 범위를 정할 시간 — 넘으면 끝으로 친다(planItemDone 의 halfOk). */
+export const HALF_GRACE_MS = 180_000;
+/** (순수) «반쯤 됨» 을 처음 본 때부터 유예가 지났나. 처음 본 때가 없으면 아직이다. 경계(정확히 유예)는 지난 것이다. */
+export function halfGraceOver(since: number | null | undefined, now: number): boolean {
+  return typeof since === 'number' && now - since >= HALF_GRACE_MS;
 }
 
 /**
@@ -456,6 +469,19 @@ export function takeKeys(raw: string | null | undefined): string[] {
     if (out.length >= 12) break;
   }
   return out;
+}
+
+/**
+ * 웹에서 고른 칸을 데스크톱 앱으로 넘기는 주소(`<스킴>://open?ws=&take=`). **순수**.
+ *  스킴은 계정 서버가 정한다(#6074) — 운영은 `lively`, QA 서버는 `lively-qa`(시험용 번들). GET /api/ui/me/app-gate 의 scheme 을 넘긴다.
+ *  앱 스킴 꼴(`lively` · `lively-<소문자·숫자 1~20>`)이 아니면 `lively` 로 연다 — 이 값은 브라우저가 여는 주소의 맨 앞이라
+ *  다른 앱 · 웹 주소 · 스크립트로 보내는 통로가 되면 안 된다. 열쇠는 takeKeys 를 한 번 더 지난다(앱이 받는 꼴만).
+ */
+export function appOpenUrl(scheme: unknown, ws: string | null, keys: readonly string[]): string {
+  const s = typeof scheme === 'string' && /^lively(-[a-z0-9]{1,20})?$/.test(scheme) ? scheme : 'lively';
+  const k = takeKeys(keys.join(','));
+  const q = [ws ? 'ws=' + encodeURIComponent(ws) : '', k.length ? 'take=' + encodeURIComponent(k.join(',')) : ''].filter(Boolean).join('&');
+  return s + '://open' + (q ? '?' + q : '');
 }
 
 /** 연결 전 칸의 아랫줄 — 그 앱에서 무엇을 가져오나. 모르는 앱은 서버가 준 상태 말을 쓴다. */

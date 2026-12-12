@@ -167,6 +167,7 @@ try {
   const reason = readHooksConfig()?.writeback_notice || REASON; // 어드민 커스텀 너지 우선
   process.stdout.write(JSON.stringify({ decision: "block", reason }) + "\n");
   //  #5964 — 이 턴은 끝나지 않는다(AI 가 기록하러 이어 간다). work-flag 가 같은 Stop 에 보낸 idle 을 게이트웨이가 «작업 끝» 으로 밀지 않게.
-  await reportStopHold();
+  //   #6123 — 안쪽 실행이면 보내지 않는다 — 판정에 이 훅의 페이로드(codex 대화 파일)를 넘긴다(하네스는 env LIVELY_HARNESS).
+  await reportStopHold({ input });
 } catch { /* fail-open */ }
 process.exit(0);

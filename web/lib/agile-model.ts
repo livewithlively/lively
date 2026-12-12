@@ -7,7 +7,10 @@ export interface LinkedProject { id: number; hidden?: boolean; level?: string; n
 export interface PlanItem {
   id: number; cycle_id: number | null; statement: string; detail_md?: string | null; track: 'sprint' | 'fundamental'; status: string; priority?: string | null; due_on?: string | null; sort: number;
   owner: Owner | null; goal: { id: number; statement?: string; hidden?: boolean } | null; measure?: { id: number; label: string } | null;
-  carried_from_id?: number | null; carried_to_id?: number | null; projects: LinkedProject[]; progress: { linked: number; done: number }; scrum: { lines: number; done: number };
+  /** 맡은 쪽 말고 같이 하는 쪽(#6081). 끝냄은 맡은 쪽이 적는다. */
+  with?: Owner[];
+  carried_from_id?: number | null; carried_to_id?: number | null; copied_from_id?: number | null;
+  projects: LinkedProject[]; progress: { linked: number; done: number }; scrum: { lines: number; done: number };
 }
 export interface Cycle { id: number; title: string; period: [string, string]; status: string; note_md?: string | null; items?: number; done?: number }
 export interface Line { id?: number; body: string; depth?: number; done?: boolean; first_day?: string | null; plan_item_id?: number | null; carried_from_id?: number | null }
@@ -37,12 +40,14 @@ export function boardGroups(items: readonly PlanItem[]): Array<Group<PlanItem> &
 /** 사람별 — 맡은 쪽마다(항목이 많은 쪽부터, 같으면 이름순). 맡은 쪽이 없는 항목은 맨 뒤 한 묶음. */
 export function peopleGroups(items: readonly PlanItem[]): Array<Group<PlanItem> & { owner: Owner | null }> {
   const by = new Map<string, Group<PlanItem> & { owner: Owner | null }>();
-  for (const x of items) {
-    const key = x.owner?.id ?? '';
-    const g = by.get(key) ?? { key, label: x.owner?.name ?? '맡은 쪽 없음', owner: x.owner, items: [] };
-    g.items.push(x);
+  const put = (o: Owner | null, x: PlanItem): void => {
+    const key = o?.id ?? '';
+    const g = by.get(key) ?? { key, label: o?.name ?? '맡은 쪽 없음', owner: o, items: [] };
+    if (!g.items.includes(x)) g.items.push(x);
     by.set(key, g);
-  }
+  };
+  //  함께 하는 쪽(#6081)에게도 그 항목이 보인다 — 사람별 보기는 «그 사람이 이번 주기에 할 일» 이다.
+  for (const x of items) { put(x.owner, x); for (const w of x.with ?? []) put(w, x); }
   return [...by.values()].sort((a, b) => (a.key === '' ? 1 : 0) - (b.key === '' ? 1 : 0) || b.items.length - a.items.length || a.label.localeCompare(b.label, 'ko'));
 }
 /** 목적별 — 이어진 목적마다(목적 번호순). 볼 수 없는 목적은 «볼 수 없는 목적» 한 묶음, 목적이 없는 항목은 맨 뒤. */

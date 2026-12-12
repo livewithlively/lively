@@ -796,6 +796,7 @@ function reviewMenu(n?: any) {
   var pr = scrumOf(S.me.id, compose.pd), it = parseItems(pr && pr.plan)[n]; if (!it) return null;
   var out: any = [{ label: it.d ? '끝냄 취소' : '끝냄 표시', run: function () { toggleScrumItem(S.me.id, compose.pd, 'plan', n); } }];
   if (!it.d) out.push({ label: '오늘 할 일로 넘기기', run: function () { carryToToday([it], compose.pd); } });
+  out.push({ label: '글 고치기', run: function () { setTimeout(function () { var row = compose && compose.review.children[n], tx = row && row.querySelector('.aj-rv-t'); if (tx) editReviewText(compose, n, tx); }, 0); } });
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
   out.push('-', { label: '이 줄 지우기', danger: true, run: function () { removeScrumItem(S.me.id, compose.pd, 'plan', n); renderReview(compose); } });
   return { title: it.t, items: out };
@@ -908,6 +909,7 @@ function route(ctx?: any, lines?: any) {
 }
 // ① 칸 — 직전 영업일 계획. 줄을 누르면 끝냄, «오늘로» 를 누르면 오늘 할 일로 이어 쓴다(같은 일인지는 규칙으로: simText ≥ SIM)
 function renderReview(ctx?: any) {
+  if (ctx.editing) return;   // 글을 고치는 중에는 다시 그리지 않는다(고치던 칸이 사라진다)
   var pr = scrumOf(S.me.id, ctx.pd), items = parseItems(pr && pr.plan);
   var today = ctx.plan.get().filter(function (x) { return !x.l; }).map(function (x) { return x.t; });
   function inToday(t?: any) { return today.some(function (u) { return simText(u, t) >= SIM; }); }
@@ -931,8 +933,10 @@ function renderReview(ctx?: any) {
       h('span', { class: 'rv-t' }, richText(it.t), it.c && !it.l ? h('span', { class: 'carry-badge', title: md(it.c) + '에 처음 계획한 일입니다.', html: ICON.carry + '<span>' + md(it.c) + '</span>' }) : null),
       cy || h('span'));
     row.addEventListener('click', function (e) {
-      if (e.target.closest('a, .aj-cy')) return;
+      if (e.target.closest('a, .aj-cy, .aj-rv-ed')) return;
       var sel = getSelection(); if (sel && String(sel).trim() && !sel.isCollapsed) return;
+      // 글을 누르면 고친다 — 직전 영업일에 적은 일도 글을 바로잡을 수 있게(원준 2026-12-11). 끝냄은 동그라미 · 줄의 빈 곳.
+      var tx = e.target.closest('.aj-rv-t'); if (tx) { editReviewText(ctx, i, tx); return; }
       toggleScrumItem(S.me.id, ctx.pd, 'plan', i);
       renderReview(ctx);
       var b = ctx.review.children[i] && ctx.review.children[i].querySelector('.aj-cb'); if (b) { b.parentNode.classList.add('aj-pop'); setTimeout(function () { b.parentNode.classList.remove('aj-pop'); }, 300); }
@@ -957,6 +961,40 @@ function renderReview(ctx?: any) {
   var plan = tops(ctx.plan.get()), pd2 = plan.filter(function (x) { return x.d; }).length;
   ctx.planSub.textContent = plan.length ? plan.length + '개' + (pd2 ? ' · ' + pd2 + '개 끝냄' : '') : '';
   renderPreview(ctx);
+}
+/** 직전 영업일 줄의 글을 그 자리에서 고친다 — Enter · 칸을 벗어나면 저장, Esc 는 그대로 둔다. 비우면 고치지 않는다(지우기는 메뉴). */
+function editReviewText(ctx: any, i: number, tx: any): void {
+  var pr = scrumOf(S.me.id, ctx.pd), items = parseItems(pr && pr.plan), it = items[i]; if (!it || tx.querySelector('.aj-rv-ed')) return;
+  var ta = h('textarea', { class: 'rv-ed', rows: '1', spellcheck: 'false', 'aria-label': mdw(ctx.pd) + ' 할 일 고치기' }) as HTMLTextAreaElement;
+  ta.value = it.t;
+  var fit = function () { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+  var done = false;
+  var finish = function (save: boolean) {
+    if (done) return; done = true; ctx.editing = false;
+    var v = ta.value.replace(/\s+$/, '');
+    if (save && v.trim() && v !== it.t) setScrumItemText(S.me.id, ctx.pd, i, v);
+    renderReview(ctx);
+  };
+  ta.addEventListener('input', fit);
+  ta.addEventListener('keydown', function (e: KeyboardEvent) {
+    if (e.isComposing || (e as any).keyCode === 229) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  ta.addEventListener('blur', function () { finish(true); });
+  ta.addEventListener('click', function (e) { e.stopPropagation(); });
+  ctx.editing = true;
+  tx.textContent = ''; tx.appendChild(ta);
+  fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+}
+function setScrumItemText(m: string, day: string, n: number, t: string): void {
+  if (!isMe(m)) return;
+  var r = scrumOf(m, day), arr = parseItems(r && r.plan); if (!arr[n]) return;
+  var before = (r && r.plan) || '[]';
+  arr[n].t = t;
+  saveScrum(day, { plan: dumpItems(arr) });
+  renderSoon();
+  toast('글을 고쳤습니다.', '되돌리기', function () { saveScrum(day, { plan: before }); if (compose && compose.pd === day) renderReview(compose); renderSoon(); });
 }
 // 윗줄 하나와 그 밑의 안 끝낸 세부 항목
 function withSubs(items?: any, i?: any) {
@@ -1040,7 +1078,7 @@ function renderSoon() { clearTimeout(renderT); renderT = setTimeout(renderLive, 
 function renderLive() {
   if (!S.me || !$('#aj-scrumView')) return;
   if (S.tab === 'scrum') { if (S.mode === 'team') renderTeam(); else renderWriteSide(); }
-  else { renderRetroTeam(); renderRetroSide(); }
+  else if (S.rmode === 'team') renderRetroTeam(); else renderRetroSide();
   updateNudges();
 }
 
@@ -1478,7 +1516,7 @@ if (VV) {
 // ───────── 상태
 var S: any = {
   me: null, owners: {}, scrums: [], retros: [],
-  tab: 'scrum', week: mondayOf(todayKey()), mode: null, showExtra: false, tview: 'days',
+  tab: 'scrum', week: mondayOf(todayKey()), mode: null, rmode: null, showExtra: false, tview: 'days',
   day: null, open: {}, editDay: null, today: todayKey(), loaded: false,
   rc: null,            // 보는 회고의 주기 번호(null = 오늘을 품은 주기)
   cycle: null,         // 보는 회고의 주기
@@ -1747,7 +1785,9 @@ function buildRetroEditor(key: string): any {
   ctx.el = h('section', { class: 'card compose rcompose', 'aria-label': '내 회고 쓰기' });
   ctx.el.appendChild(h('div', { class: 'c-head' },
     h('div', { class: 'c-tt' }, h('span', { class: 'c-title' }, '내 회고'), h('span', { class: 'c-date' }, (isCurCycle(cy) ? '이번 주기 · ' : '') + periodText(cy))),
-    h('div', { class: 'c-acts' }, h('button', { type: 'button', class: 'chip primary copy', title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(retroText(me, key), retroHtml(me, key)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사'))));
+    h('div', { class: 'c-acts' },
+      earlierCycles(cy).length ? h('button', { type: 'button', class: 'chip copy-last', title: '내가 가장 최근에 쓴 회고의 Keep · Problem · Try 를 이번 회고에 붙입니다. 붙인 뒤 고쳐 쓰세요.', onclick: function (e: any) { copyLastRetro(ctx, e.currentTarget); } }, h('span', { html: ICON.copy }), '지난 회고 복사') : null,
+      h('button', { type: 'button', class: 'chip primary copy', title: '슬랙에 그대로 붙여 넣을 수 있는 꼴로 복사합니다.', onclick: function () { copyText(retroText(me, key), retroHtml(me, key)); } }, h('span', { html: ICON.copy }), '슬랙 형식으로 복사'))));
   // Keep · Problem · Try 를 가로 세 칸으로 — 스크럼의 «직전 영업일 → 오늘» 두 칸과 같은 판(칸 머리는 검은 동그라미 글자)
   var row = h('div', { class: 'c-grid c3' });
   KPT.forEach(function (k: any, idx: number) {
@@ -1764,6 +1804,47 @@ function buildRetroEditor(key: string): any {
     h('details', { class: 'keys' }, h('summary', null, '키보드로 쓰기'), h('p', { class: 'hint' }, h('kbd', null, 'Enter'), ' 다음 줄 · ', h('kbd', null, 'Tab'), ' 세부 항목으로 들여쓰기 · ', h('kbd', null, KM + 'Z'), ' 되돌리기. 슬랙의 회고 글(Keep · Problem · Try)을 통째로 붙여 넣으면 칸마다 나눠 담습니다.')),
     tipsBox()));
   return ctx;
+}
+/** 이 주기보다 앞선 주기들 — 가까운 것부터. */
+function earlierCycles(cy: any): any[] {
+  if (!cy) return [];
+  return (S.cycles || []).filter(function (c: any) { return c && c.id !== cy.id && c.period[0] < cy.period[0]; })
+    .sort(function (a: any, b: any) { return a.period[0] < b.period[0] ? 1 : -1; });
+}
+/** 지난 회고 복사(#6081 · 12/11 회의 «이전 회고를 복사해 오면 편할 듯 — 거기서 수정하는 게 편하니까»).
+ *  앞 주기부터 거슬러 올라가며(여섯 주기까지) 내가 쓴 회고를 찾아 Keep · Problem · Try 를 이번 회고 끝에 붙인다. 이미 같은 글이 있는 줄은 건너뛴다.
+ *  Try 는 못 지킨 것이면 «이어 온 Try»(앞 Try 를 가리킴)로 붙여 지켰는지가 이어진다. 붙이면 바로 저장되고, 알림의 [되돌리기]로 한 번에 거둔다. */
+function copyLastRetro(ctx: any, btn: any): void {
+  var list = earlierCycles(S.cycle).slice(0, 6);
+  if (!list.length) { toast('앞 주기가 없습니다.'); return; }
+  btn.disabled = true;
+  var me = String(S.me.id);
+  function at(i: number): Promise<any> {
+    if (i >= list.length) return Promise.resolve(null);
+    return api('/api/ui/record/retro?cycle_id=' + encodeURIComponent(String(list[i].id))).then(function (res: any) {
+      var mine = ((res && res.authors) || []).filter(function (a: any) { return a && a.author && String(a.author.id) === me; })[0];
+      var any = mine && KPT.some(function (k: any) { return (mine[k[0]] || []).length; });
+      return any ? { cycle: list[i], lines: mine } : at(i + 1);
+    });
+  }
+  at(0).then(function (hit: any) {
+    btn.disabled = false;
+    if (!hit) { toast('앞 주기에 쓴 회고가 없습니다.'); return; }
+    var n = 0, used: any[] = [];
+    KPT.forEach(function (k: any) {
+      var sec = k[0], ed = ctx.eds[sec]; if (!ed) return;
+      var have: any = {}; ed.texts().forEach(function (t: string) { have[t] = 1; });
+      var add = (hit.lines[sec] || []).filter(function (l: any) { return l && l.body && !have[norm(l.body)]; }).map(function (l: any) {
+        var x: any = { t: l.body, l: l.depth ? 1 : 0 };
+        if (sec === 'tries' && !l.done && l.id != null) { x.cf = l.id; x.c = hit.cycle.period[0]; }
+        return x;
+      });
+      if (add.length) { ed.append(add); n += add.length; used.push(ed); }
+    });
+    updateTryBtn(ctx);
+    if (!n) { toast(cycleName(hit.cycle) + ' 회고의 글이 이미 다 들어 있습니다.'); return; }
+    toast(cycleName(hit.cycle) + ' 회고에서 ' + n + '줄을 복사했습니다. 고쳐 쓰세요.', '되돌리기', function () { used.forEach(function (ed: any) { ed.undo(); }); updateTryBtn(ctx); });
+  }, function (err: any) { btn.disabled = false; toast('앞 회고를 읽지 못했습니다. ' + ((err && err.message) || '')); });
 }
 /** 앞 회고(바로 앞 주기를 건너뛰었으면 그 전 것)의 열쇠 — who 를 주면 그 사람이 Try 를 적었을 때만. */
 function lastRetroWeek(_key: string, who?: string): string | null {
@@ -1820,10 +1901,12 @@ function retroItemMenu(m: string, key: string, sec: string, n: number): any {
   return { title: it.t, items: out };
 }
 function retroCardMenu(m: string, key: string): any {
-  return { title: shortName(m) + ' · ' + cycleName(S.cycle) + ' 회고', items: [
+  var out: any[] = [
     { label: '슬랙 형식으로 복사', run: function () { copyText(retroText(m, key), retroHtml(m, key)); } },
     { label: '글로 복사', run: function () { copyText(retroText(m, key)); } }
-  ] };
+  ];
+  if (isMe(m) && S.rmode === 'team') out.push('-', { label: '내 회고 고치기', run: function () { setRMode('mine'); } });
+  return { title: shortName(m) + ' · ' + cycleName(S.cycle) + ' 회고', items: out };
 }
 function ensureRetroEditor(): void {
   var mine = $('#aj-retroMine'), key = rkey();
@@ -1848,16 +1931,19 @@ function renderRetroTeam(): void {
   var keep = $('#aj-main').scrollTop;
   root.textContent = '';
   var key = rkey();
-  if (!key) return;   // 주기가 없으면 위 «내 회고» 자리가 주기 만들기를 보여 준다
+  if (!key) { root.appendChild(noCycleBox()); return; }
   var ms = members();
   var wrote = ms.filter(function (m) { return hasRetro(retroOf(m, key)); });
   var stRow = h('div', { class: 'status-row', 'aria-label': '회고를 쓴 사람' });
   ms.forEach(function (m) { var ok = wrote.indexOf(m) >= 0; stRow.appendChild(h('span', { class: 'st ' + (ok ? 'ok' : 'no') }, avatar(m), shortName(m), h('i', null, ok ? '씀' : '아직'))); });
-  root.appendChild(h('div', { class: 'h2row' }, h('h2', null, '팀 회고'), h('span', { class: 'meta' }, ms.length + '명 중 ' + wrote.length + '명이 썼습니다.'), stRow));
+  var mineDone = wrote.indexOf(S.me.id) >= 0;
+  root.appendChild(h('div', { class: 'h2row' }, h('h2', null, '팀 회고'), h('span', { class: 'meta' }, ms.length + '명 중 ' + wrote.length + '명이 썼습니다.'), stRow,
+    wrote.length && !mineDone && isCurCycle(S.cycle) ? h('button', { type: 'button', class: 'chip primary', onclick: function () { setRMode('mine'); } }, '내 회고 쓰기') : null));
   if (!wrote.length) {
     var pk = lastRetroWeek(key);
     root.appendChild(h('div', { class: 'card emptybox' }, h('p', null, '이 주기 회고는 아직 아무도 쓰지 않았습니다.'),
-      pk ? h('div', { class: 'acts' }, h('button', { type: 'button', class: 'chip', onclick: function () { goCycleId(S.prev.cycle.id); } }, cycleName(S.prev.cycle) + ' 회고 보기')) : null));
+      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'chip primary', onclick: function () { setRMode('mine'); } }, '내 회고 쓰기'),
+        pk ? h('button', { type: 'button', class: 'chip', onclick: function () { goCycleId(S.prev.cycle.id); } }, cycleName(S.prev.cycle) + ' 회고 보기') : null)));
     $('#aj-main').scrollTop = keep;
     return;
   }
@@ -2072,14 +2158,18 @@ function renderAll(): void {
   var ld = $('#aj-loading'); if (ld) ld.hidden = plan || S.loaded;
   if (plan || !S.loaded) { view.classList.remove('aj-doc'); updateNudges(); return; }
   if (!S.mode) { var r0 = scrumOf(S.me.id, t0); S.mode = dow(t0) < 5 && !(r0 && parseItems(r0.plan).length) ? 'mine' : 'team'; }
-  // 회고는 보기를 가르지 않는다 — 내 회고(위) · 팀 회고(아래) · 곁을 한 쪽에(이전 애자일 앱 꼴)
-  var reading = scrum && S.mode === 'team';
+  // 회고도 스크럼처럼 두 보기 — 팀 보기(모두의 Keep · Problem · Try) / 내 회고 쓰기(쓰는 칸 + 곁). 원준 2026-12-11
+  if (!S.rmode) S.rmode = rkey() && !hasRetro(retroOf(S.me.id, rkey() as string)) && isCurCycle(S.cycle) ? 'mine' : 'team';
+  var reading = scrum && S.mode === 'team', rteam = !scrum && S.rmode === 'team';
   $('#aj-scrumTeam').hidden = !reading; $('#aj-scrumWrite').hidden = reading;
+  $('#aj-retroTeam').hidden = !rteam; $('#aj-retroMine').hidden = rteam; $('#aj-retroSide').hidden = rteam;
+  $('#aj-retroView').classList.toggle('aj-rteam', rteam);
   view.classList.toggle('aj-doc', scrum && !reading);
   renderBar();
   renderSlack();
   if (scrum) { if (reading) renderTeam(); else { ensureCompose(); loadMyItems(compose.day); renderWriteSide(); } }
-  else { ensureRetroEditor(); renderRetroTeam(); renderRetroSide(); }
+  else if (rteam) renderRetroTeam();
+  else { ensureRetroEditor(); renderRetroSide(); }
   updateNudges();
 }
 function renderTop(): void {
@@ -2099,6 +2189,7 @@ function renderBar(): void {
   var bar = $('#aj-bar'); bar.textContent = '';
   var scrum = S.tab === 'scrum';
   if (scrum) bar.appendChild(seg('스크럼 보기', [['team', '팀 보기'], ['mine', '내 스크럼 쓰기']], S.mode, setMode, 'modes'));
+  else bar.appendChild(seg('회고 보기', [['team', '팀 보기'], ['mine', '내 회고 쓰기']], S.rmode, setRMode, 'modes'));
   if (scrum) { if (S.mode !== 'mine') bar.appendChild(weekNav()); }
   else if (S.cycle || S.cycles.length) bar.appendChild(cycleNav());
   var tools = h('div', { class: 'tools' });
@@ -2142,6 +2233,13 @@ function setMode(mode: string): void {
   renderAll(); savePrefs();
   $('#aj-main').scrollTop = 0;
 }
+function setRMode(mode: string): void {
+  if (S.tab !== 'retro') return;
+  if (S.rmode === 'mine' && retroEd) KPT.forEach(function (k: any) { var ed = retroEd.eds[k[0]]; if (ed && ed.focused()) (doc.activeElement as any).blur(); });
+  S.rmode = mode;
+  renderAll(); savePrefs();
+  $('#aj-main').scrollTop = 0;
+}
 /** ⌥← ⌥→ · 단추 — 스크럼은 주를, 회고는 주기를 옮긴다. */
 function goWeek(d: number): void {
   if (S.tab === 'retro') {
@@ -2158,12 +2256,13 @@ var PREF_KEY = 'lively_agile_sr';
 var prefsT: any = 0;
 function savePrefs(): void {
   clearTimeout(prefsT);
-  prefsT = setTimeout(function () { try { localStorage.setItem(PREF_KEY, JSON.stringify({ mode: S.mode, showExtra: S.showExtra, tview: S.tview })); } catch (e) { /* 저장 칸이 없으면 그대로 */ } }, 400);
+  prefsT = setTimeout(function () { try { localStorage.setItem(PREF_KEY, JSON.stringify({ mode: S.mode, rmode: S.rmode, showExtra: S.showExtra, tview: S.tview })); } catch (e) { /* 저장 칸이 없으면 그대로 */ } }, 400);
 }
 function loadPrefs(): void {
   var p: any = null; try { p = JSON.parse(localStorage.getItem(PREF_KEY) || 'null'); } catch (e) { p = null; }
   if (!p) return;
   if (p.mode === 'team' || p.mode === 'mine') S.mode = p.mode;
+  if (p.rmode === 'team' || p.rmode === 'mine') S.rmode = p.rmode;
   if (typeof p.showExtra === 'boolean') S.showExtra = p.showExtra;
   if (p.tview === 'days' || p.tview === 'thread') S.tview = p.tview;
 }
@@ -2188,8 +2287,9 @@ function applyParams(tab: string, params: URLSearchParams): void {
     if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) { S.editDay = d !== planDay() ? d : null; S.mode = 'mine'; S.week = mondayOf(d); }
     else if (on && /^\d{4}-\d{2}-\d{2}$/.test(on)) { S.week = mondayOf(on); S.mode = 'team'; }
   } else if (tab === 'retro') {
-    var c = Number(params.get('c'));
+    var c = Number(params.get('c')), w = params.get('w');
     S.rc = c > 0 ? c : null;
+    if (w === 'mine' || w === 'team') S.rmode = w;
   }
 }
 /** 애자일 앱의 한 화면을 그린다 — 틀(페이지 탭)은 한 번 짓고 그대로 두며, 쓰던 칸(편집기)은 다시 그려도 살아 있다. */

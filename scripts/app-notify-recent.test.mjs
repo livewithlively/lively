@@ -9,7 +9,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "notify-recent-"));
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [path.join(root, "web/lib/rail-lit.ts"), "--rootDir", path.join(root, "web"),
    "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },

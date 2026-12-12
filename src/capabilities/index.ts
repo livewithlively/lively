@@ -10,7 +10,7 @@ import { viewerOf } from "./principal.js";
 import { assertRequestEnumParity } from "../http/rest-util.js";
 import { requireAppTool, requireAppToolMcp, appMcpHidden } from "../apps/principal.js";
 import { assertAppContextSafeTool } from "../apps/app-context.js";   // #5100 앱 맥락 범위 — 범위를 못 지키는 도구
-import { agentFromExtra, sessionFromExtra, readOnlyFromExtra } from "../org/auth/agent-identity.js";
+import { agentFromExtra, sessionFromExtra, readOnlyFromExtra, nestedFromExtra } from "../org/auth/agent-identity.js";
 import { requireSessionWriter } from "../sessions/session-identity-guard.js";   // #4135 — 남의 세션에서 다른 사람 로그인으로 쓰는 것을 멈춘다
 import { contextCapabilities, repoBranchCapabilities } from "./context.js";
 import { repoReadCapabilities } from "./repo-read.js";
@@ -328,7 +328,9 @@ export function registerMcpCapabilities(
         //  쓰는 도구는 거절한다 — 공용 컴퓨터에 깔린 로그인으로 남의 세션의 기록이 남던 것(session-identity-guard 머리말).
         //  읽기전용 판정과 같은 집합(isReadOnlyBlocked)이라 «무엇이 쓰기인가» 가 두 벌이 되지 않는다.
         if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);
-        const out = await cap.handler(args, u, { source: "mcp", actor: u.userId, agent, session, readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        //  #6123 — 그 세션 안에서 띄운 안쪽 실행의 호출인가(x-lively-nested). 세션 도구가 바깥 세션에 적용하지 않는다(nested-caller.ts).
+        const nested = nestedFromExtra(extra) || undefined;
+        const out = await cap.handler(args, u, { source: "mcp", actor: u.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.
         const parts = cap.mcpContent ? cap.mcpContent(out) : null;
         return parts && parts.length ? { content: parts } : json(out);

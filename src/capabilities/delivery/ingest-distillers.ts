@@ -1,6 +1,6 @@
 // delivery ▸ ingest-distillers — 인입 허용선 정책(#638/#783) + 자료 증류기(#1289).
 import { getWritingFormat } from "../../org/store/runtime-config.js";
-import type { Capability } from "../types.js";
+import type { Capability, CapabilityCtx } from "../types.js";
 import { canManageWorkspace } from "../principal.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
@@ -16,7 +16,7 @@ import {
   describeScope, clearDistillerSeen, countDistillerSeen, prefilterCurve, prefilterThresholds, DEFAULT_DECISIVE_KEYWORDS, tuneDistiller,
   requeueDistillerSeen, requeueInputFromRest, REQUEUE_MAX_TASKS
 } from "../../org/distill/distiller.js";
-import { actorOf, restRead, restWork } from "./shared.js";
+import { actorOf, restOnly, restRead, restWork } from "./shared.js";
 import { ensureLocalFilesDistiller, LOCAL_DISTILLER_KEY } from "../../org/distill/local-preset.js";
 // #4194 — 증류기의 두 번째 레인(카테고리 붙이기). 목록만 여기서 함께 준다 — 쓰기는 org_distiller_category_*(delivery/classifiers.ts).
 import { assertLaneFields } from "../../org/distill/lanes.js";
@@ -409,5 +409,46 @@ export const ingestDistillersCapabilities: Capability[] = [
     [{ method: "GET", paths: ["/api/ui/org/source-channels"], parse: (req) => ({ limit: req.query?.limit ? Number(req.query.limit) : 200 }) }],
     async (input: Record<string, unknown>) => ({ channels: await listSourceChannels(Number(input.limit) || 200) }), {
       limit: z.number().int().positive().optional().describe("최대 채널 수(기본 200)"),
+    }),
+  // ── 가벼운 증류 시험(#6126) — 서버가 순서를 쥐는 증류를 **저장 없이** 한 번 돌려 본다. 관리자 전용(워크스페이스 API 키로 모델을 부른다 = 돈이 든다). ──
+  restOnly("org_distill_trial_start", "가벼운 증류 시험 시작",
+    "가벼운 증류(서버가 순서를 쥐고 모델은 도구 없이 판단과 글만 낸다)를 **시험 모드로** 한 번 돌린다. " +
+    "**아무것도 저장하지 않는다** — 지식 · 자료 연결 · 판정 기록 없음. 결과는 org_distill_trial_get 으로 본다(뒤에서 돌고, 자료 수에 따라 1~5분).\n" +
+    "단계: ① 1단계(판정 — 단위마다 skip · write · need_view 와 검색어) ② 서버가 그 검색어로 기존 지식 후보를 찾음 " +
+    "③ 2단계(쓰기 — create · append · edit · link_only · skip, 여러 건) ④ 서버 검증(갱신 대상이 후보에 있나 · edit 가 본문에 맞나 · 이름 겹침 · 서술 형식).\n" +
+    "대상: key 만 주면 그 증류기의 **지금 인박스**(미증류분 · limit 스레드), source_ids 를 주면 그 자료(이미 증류된 자료도 된다 — 이때 key 는 기준 · 형식을 빌릴 증류기). " +
+    "source_ids 로 돌리면 그 자료에서 나온 지식은 후보에서 뺀다(exclude_derived 기본 true — 자기가 만든 지식을 보고 «이미 있다» 고 하지 않게. 단 그 지식이 고쳐 놓은 **다른** 지식의 본문은 지금 판이다).\n" +
+    "모델: 기본 claude-haiku-5-5. 작은 모델이 확신 없이 버린 단위 · 2단계에서 전부 skip 으로 뒤집은 단위만 escalate_model(기본 claude-sonnet-5-5)이 다시 본다. " +
+    "모델 호출은 워크스페이스 API 키(org_credential_set kind=anthropic_api_key)로 나간다 — 없으면 409.",
+    [{ method: "POST", paths: ["/api/ui/org/distillers/trial"], parse: (req) => req.body ?? {} }],
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
+      const { startTrial } = await import("../../org/distill/lean/live.js");
+      return await startTrial(input, actorOf(user), ctx?.viewer ?? undefined);
+    }, {
+      key: z.string().optional().describe("증류기 key — 이 증류기의 기준 · 형식으로 돌린다. source_ids 없이 주면 그 인박스에서 집는다"),
+      source_ids: z.array(z.number().int().positive()).optional().describe("자료 id 목록(최대 40) — 주면 인박스 대신 이 자료를 돌린다"),
+      limit: z.number().int().positive().optional().describe("인박스에서 집을 스레드 수(기본 3, 최대 10). source_ids 를 주면 무시"),
+      model: z.string().optional().describe("기본 모델 id(기본 claude-haiku-5-5)"),
+      escalate_model: z.string().optional().describe("확신 없는 단위를 다시 볼 모델 id(기본 claude-sonnet-5-5). 'none' 이면 다시 보지 않는다"),
+      effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional().describe("추론 강도(기본 high)"),
+      exclude_derived: z.boolean().optional().describe("이 자료에서 나온 지식을 후보에서 뺀다(source_ids 면 기본 true · 인박스면 false)"),
+    }),
+  restOnly("org_distill_trial_get", "가벼운 증류 시험 결과",
+    "org_distill_trial_start 로 시작한 시험의 상태(queued · running · done · failed)와 결과를 본다. " +
+    "result.units[] 가 단위별 판정(verdict · 어느 모델이 판정했나 · 큰 모델이 뒤집었으면 처음 판정) · 후보 · 초안(items[] — 본문 전문과 서버 검증 issues · 서술 형식 style)이고, " +
+    "result.calls[] 가 모델 호출마다의 단계 · 모델 · 토큰 네 종류 · 걸린 시간 · 오류다. result.saved 는 항상 0 이다(시험은 저장하지 않는다). id 없이 부르면 최근 실행 목록.",
+    [{ method: "GET", paths: ["/api/ui/org/distillers/trial/:id"], parse: (req) => ({ id: Number(req.params?.id) }) },
+     { method: "GET", paths: ["/api/ui/org/distillers/trial"], parse: () => ({}) }],
+    async (input: Record<string, unknown>) => {
+      const id = Number(input.id);
+      if (input.id === undefined || input.id === null || input.id === "") {
+        const { listTrials } = await import("../../org/distill/lean/trial-store.js");
+        return { trials: await listTrials(20) };
+      }
+      if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "id 는 양의 정수");
+      const { readTrial } = await import("../../org/distill/lean/live.js");
+      return await readTrial(id);
+    }, {
+      id: z.number().int().positive().optional().describe("시험 실행 id(org_distill_trial_start 가 돌려준 값). 생략하면 최근 20건 목록"),
     }),
 ];

@@ -248,6 +248,8 @@
 .aj-page .aj-rv:hover{background:var(--hover)}
 .aj-page .aj-rv-t{padding:5px 8px 5px 4px;font-size:var(--fs-in);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:keep-all;min-height:34px}
 .aj-page .aj-rv.aj-done .aj-rv-t{color:var(--sub)}
+.aj-page .aj-rv-t{cursor:text}
+.aj-page .aj-rv .aj-rv-ed{display:block;width:100%;box-sizing:border-box;margin:0;padding:5px 8px 5px 4px;border:0;border-radius:6px;background:var(--card);box-shadow:inset 0 0 0 1.5px var(--mint);font:inherit;font-size:var(--fs-in);line-height:1.6;color:var(--ink,inherit);resize:none;overflow:hidden;outline:0}
 .aj-page .aj-rv .aj-mini{align-self:center}
 .aj-page .aj-mini{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--muted);font-size:12.5px;font-weight:700;border-radius:6px;padding:3px 8px;cursor:pointer;white-space:nowrap;min-height:28px}
 .aj-page .aj-mini:hover{background:var(--mint-bg);color:var(--mint2)}
@@ -577,12 +579,14 @@
    내 회고: «오늘 스크럼» 판처럼 칸 머리는 검은 동그라미 글자(K · P · T), 세 칸을 가는 선으로 나눈다.
    팀 회고: 스크럼 팀 보기(요일별)의 판 그대로 — 칸 머리 줄 · 사람마다 옅은 띠 · 그 아래 세 칸.
    곁(앞 회고의 Try · 이 주기에 끝낸 일): 넓으면 오른쪽, 좁으면 내 회고 아래 두 칸. */
-.aj-page .aj-retro{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"mine" "side" "team";gap:24px;align-items:start}
+.aj-page .aj-retro{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"mine" "side";gap:24px;align-items:start}
 .aj-page #aj-retroMine{grid-area:mine;min-width:0}
 .aj-page #aj-retroTeam{grid-area:team;min-width:0}
 .aj-page .aj-retro>.aj-side{grid-area:side;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px;align-items:start}
+/* 팀 보기 — 팀 회고 한 장이 판 전체를 쓴다(쓰는 칸 · 곁은 숨는다). 원준 2026-12-11 */
+.aj-page .aj-retro.aj-rteam{display:block}
 @container aj (min-width:1400px){
-  .aj-page .aj-retro{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"mine side" "team side";column-gap:28px}
+  .aj-page .aj-retro{grid-template-columns:minmax(0,1fr) 360px;grid-template-areas:"mine side";column-gap:28px}
   .aj-page .aj-retro>.aj-side{display:flex;flex-direction:column;align-items:stretch}
 }
 .aj-page .aj-c-grid.aj-c3{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -676,12 +680,40 @@
 .aj-page .aj-pl-due { color: var(--amber); font-weight: 600; }
 .aj-page .aj-pl-say { margin: 0 0 14px; font-size: 15px; line-height: 1.6; color: var(--ink2); }
 
+/* 함께 하는 쪽(#6081) — 맡은 쪽 곁의 «함께 원준» · 서랍의 칩 */
+.aj-page .aj-pl-with { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.aj-page .aj-pl-withl { font-size: 12px; font-weight: 600; color: var(--muted); }
+.aj-page .aj-pl-table .aj-pl-with { margin-left: 8px; }
+.aj-page .aj-pl-withbox { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.aj-page .aj-pl-withbox .aj-pl-in { flex: 1 1 140px; width: auto; min-width: 120px; }
+.aj-page .aj-pl-wchip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); font-size: 13px; font-weight: 600; color: var(--ink2); }
+.aj-page .aj-pl-wchip .aj-av { width: 20px; height: 20px; font-size: 10.5px; }
+.aj-page .aj-pl-wx { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
+.aj-page .aj-pl-wx:hover { background: var(--hover); color: var(--ink); }
+.aj-page .aj-pl-wx svg { width: 13px; height: 13px; }
+.aj-page .aj-pl-cowith { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+
+/* 지난 계획 복사(#6081) */
+.aj-page .aj-pl-hint { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.aj-page .aj-pl-copylist { max-height: 52vh; overflow-y: auto; }
+.aj-page .aj-pl-copyrow { cursor: pointer; }
+.aj-page .aj-pl-copyrow input[type=checkbox] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--mint); }
+.aj-page .aj-pl-copyrow .aj-pl-rt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.aj-page .aj-pl-copynote { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px; font-size: 14px; font-weight: 600; color: var(--ink2); cursor: pointer; }
+.aj-page .aj-pl-copynote input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--mint); }
+.aj-page .aj-pl-copynote small { grid-column: 2; font-size: 12.5px; font-weight: 400; line-height: 1.5; color: var(--muted); white-space: pre-wrap; }
+
 /* 한 줄 더하기 */
-.aj-page .aj-pl-addrow { display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px dashed var(--line); border-radius: var(--r2); color: var(--faint); transition: border-color .12s; }
+/*  적는 칸은 줄을 바꿔 늘어나는 글 칸이다 — 좁은 보드 칸에서도 긴 항목의 앞부분이 밀려 사라지지 않게(#6081). */
+.aj-page .aj-pl-addrow { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; border: 1px dashed var(--line); border-radius: var(--r2); color: var(--faint); transition: border-color .12s; }
 .aj-page .aj-pl-addrow:focus-within { border-style: solid; border-color: var(--mint); }
-.aj-page .aj-pl-addrow svg { flex: none; width: 15px; height: 15px; }
-.aj-page .aj-pl-add { flex: 1; min-width: 0; min-height: 42px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: var(--fs-in); outline: 0; }
+.aj-page .aj-pl-addrow svg { flex: none; width: 15px; height: 15px; margin-top: 13px; }
+.aj-page .aj-pl-add { flex: none; width: 100%; min-width: 0; min-height: 42px; padding: 11px 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-in); line-height: 1.4; outline: 0; resize: none; overflow: hidden; overflow-wrap: anywhere; box-sizing: border-box; }
 .aj-page .aj-pl-add::placeholder { color: var(--faint); }
+.aj-page .aj-pl-addcol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.aj-page .aj-pl-addgo { flex: none; align-self: flex-end; margin: 0 0 8px; min-height: 30px; padding: 0 12px; border: 1px solid var(--mint); border-radius: 999px; background: var(--mint-bg); color: var(--mint2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.aj-page .aj-pl-addgo:hover { background: color-mix(in srgb, var(--mint) 22%, transparent); }
+.aj-page .aj-pl-addgo[hidden] { display: none; }
 .aj-page .aj-pl-add:focus-visible { outline: 0; }
 .aj-page .aj-pl-addcard { padding: 10px; }
 .aj-page .aj-pl-addcard .aj-pl-addrow, .aj-page .aj-pl-addcard .aj-pl-addrow:focus-within { border-color: transparent; }

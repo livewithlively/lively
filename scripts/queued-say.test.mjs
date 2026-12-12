@@ -20,13 +20,13 @@ const ok = (cond, name, detail = "") => { assert.ok(cond, `${name}${detail ? " �
 
 const tmp = mkdtempSync(path.join(tmpdir(), "queued-say-"));
 try {
-  execFileSync(path.join(distRoot, "node_modules/.bin/tsc"),
+  execFileSync(path.join(distRoot, "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/queued-say.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { queuedSay, sayIdOf, sayOrderTs } = await import(path.join(tmp, "queued-say.js"));
   //  Q19 계약용 — 서버 얇은 판(src/terminal/harness-io/chat-line.ts thinLine)도 같은 tmp 로(그 파일은 import 가 없다).
   const tmpSrv = path.join(tmp, "srv");
-  execFileSync(path.join(distRoot, "node_modules/.bin/tsc"),
+  execFileSync(path.join(distRoot, "node_modules/typescript/bin/tsc"),
     [path.join(root, "src/terminal/harness-io/chat-line.ts"), "--outDir", tmpSrv, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
   const { thinLine } = await import(path.join(tmpSrv, "chat-line.js"));

@@ -263,6 +263,15 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "codex 의 SQLite(기억·목표 포함)를 홈에 두는 종전 동작이 맞다.",
   },
   {
+    title: "노드 작업 판 전용 — 보존 금지",
+    names: ["LIVELY_NODE_SHARED_ROOT", "LIVELY_NODE_OPEN_TASK_DIRS"],
+    keep: "never",
+    why:
+      "#6097 — 노드 에이전트가 노드 작업(저장소 자동 정리) 판을 띄울 때만 싣는다(node/tasks.ts spawnActionSession). 그 판은 " +
+      "멤버 컴퓨터에서 그 주인으로 바로 돌고 sudo(box-spawn)를 타지 않는다 — 격리 세션에는 애초에 싣지 않는다. " +
+      "앞의 것은 정리 러너가 볼 라이블리 루트, 뒤의 것은 그 노드에 배정돼 도는 위탁 폴더(작업 중 판정 재료)라 비밀 아님.",
+  },
+  {
     title: "비격리 전용 — 보존 금지",
     names: ["CLAUDE_CONFIG_DIR", "LIVELY_TOKEN", "LIVELY_MCP_TOKEN"],
     keep: "never",

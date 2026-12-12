@@ -65,7 +65,7 @@ const LIB = process.env.SIDE_BOOT_SRC || path.join(ROOT, "web/lib/side-boot.ts")
 if (!existsSync(LIB)) { bad("A0 web/lib/side-boot.ts 가 있다", "없다 — «받았나» 를 가르는 잣대가 없다"); }
 else {
   const out = mkdtempSync(path.join(tmpdir(), "side-boot-"));
-  execFileSync(path.join(ROOT, "node_modules/.bin/tsc"),
+  execFileSync(path.join(ROOT, "node_modules/typescript/bin/tsc"),
     [LIB, "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
   const { sideTruthReady, SIDE_BOOT_BARS, sideTruthVerdict, createSideTruth, SIDE_BOOT_GIVEUP_ROUNDS: G, SIDE_BOOT_GIVEUP_MS: MS } = await import(path.join(out, "side-boot.js"));
   check([null, undefined, {}, { loadedAt: 0 }, { loadedAt: null }].every((d) => sideTruthReady(d) === false),

@@ -1,6 +1,7 @@
 // 메인↔화면 IPC 채널 (#1541 T2) — **이름의 단일 출처**. 양쪽이 문자열을 따로 적으면 오타가 조용한 무동작이 된다
 //  (화면은 아무 일도 안 일어난 것처럼 보이고, 메인은 아무 요청도 못 받은 것처럼 보인다).
 import { normalizeGatewayInput } from "./gateway-input.mjs";
+import { CHANNEL, isProdChannel } from "./channel.mjs";
 
 export const IPC = {
   // ── 로그인 창(renderer/ · preload/preload.cjs) ↔ 메인 ──
@@ -238,15 +239,17 @@ export function workRootPath(p) {
  *  없으므로(패키징 경계 — HARNESS_IDS 와 같은 사정) 여기 사본을 두고 desktop-core.test.mjs 가 일치를 못박는다.
  */
 export const DEFAULT_CLOUD_URL = "https://app.lvly.io";
-export function cloudUrl(env = process.env) {
+//  기본값은 **채널**이 정한다(#6074 channel.mjs) — 운영 번들은 위 값(channel.test.mjs 가 둘이 같음을 못박는다), 시험용 번들은
+//   그 빌드에 박힌 시험 서버다. env 덮어쓰기는 어느 채널에서든 이긴다.
+export function cloudUrl(env = process.env, channel = CHANNEL) {
   const c = String(env.LIVELY_CLOUD_URL || "").trim().replace(/\/+$/, "");
-  if (!c) return DEFAULT_CLOUD_URL;
+  if (!c) return channel.cloudUrl;
   // 이 값은 부트스트랩에서 `sh -c` 문자열에 들어간다 — 게이트웨이 주소와 같은 자로 막는다.
   if (!/^https?:\/\/[^\s"'`;|&$()<>\\]+$/i.test(c)) throw new Error("LIVELY_CLOUD_URL 형식이 올바르지 않습니다.");
   return c;
 }
 
-export function argvFor(kind, opts) {
+export function argvFor(kind, opts, channel = CHANNEL) {
   const o = opts || {};
   switch (kind) {
     // setup = 로그인 + 키트 설치(순서·조건의 정본은 CLI 다 — 앱이 다시 판단하지 않는다).
@@ -256,8 +259,9 @@ export function argvFor(kind, opts) {
     //  클라우드 주소를 넣을 수 있으면 그건 다시 주소 입력이다(개발용 덮어쓰기는 env LIVELY_CLOUD_URL).
     case "setup-cloud": {
       // 형식 강제는 cloudUrl() 한 자리에서 한다 — 앱이 **CLI 를 받아오는 주소**와 같은 자를 써야 한다(#3968).
-      const explicit = String(process.env.LIVELY_CLOUD_URL || "").trim();
-      const c = cloudUrl();
+      //  ⚠ 운영 아닌 채널(#6074)은 주소를 **늘** 넘긴다 — CLI 의 기본값은 운영이라, 안 넘기면 시험용 앱이 운영 계정 서버로 설치한다.
+      const explicit = String(process.env.LIVELY_CLOUD_URL || "").trim() || !isProdChannel(channel);
+      const c = cloudUrl(process.env, channel);
       return [...(explicit ? ["setup", "--cloud", c] : ["setup", "--cloud"]), ...harnessArgs(o)];
     }
     case "login": { const gw = gateway(o); return gw ? ["login", "--gateway", gw] : ["login"]; }

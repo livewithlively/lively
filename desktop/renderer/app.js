@@ -28,6 +28,8 @@ function render() {
     ? "브라우저 화면의 코드가 아래와 같은지 확인하고\n승인하세요."
     : "브라우저에서 로그인을 마치면\n이 창은 저절로 닫힙니다.";
   $("ver").textContent = view.appVersion ? `버전 ${view.appVersion}` : "";
+  //  시험용 번들이면 이름 옆에 표시를 단다(메인이 준 글 — 운영은 null 이라 그대로다).
+  $("brand-name").textContent = view.channel ? `라이블리 ${view.channel}` : "라이블리";
   document.body.classList.toggle("mac", view.platform === "darwin");
   for (const id of ["go-cloud", "go-server", "gw-go"]) $(id).disabled = busy;
 }

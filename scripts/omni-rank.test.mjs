@@ -24,7 +24,7 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const compile = (src, tag) => {
   const out = mkdtempSync(path.join(tmpdir(), tag));
-  execFileSync(path.join(root, "node_modules/.bin/tsc"),
+  execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
     [src, "--rootDir", path.dirname(src), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
   return import(path.join(out, path.basename(src).replace(/\.ts$/, ".js")));
 };

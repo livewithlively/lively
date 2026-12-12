@@ -91,7 +91,7 @@ assert.deepEqual(schedulingRoute(true, false), { central: null, remotes: true },
   assert.ok(codex.includes('install -m 600 "$CREDENTIALS_DIRECTORY/codex-auth" "$CODEX_HOME/auth.json"'), "S5 auth.json 0600");
   for (const piece of [
     `mcp_servers.lively.url="${GW}/mcp"`, 'mcp_servers.lively.bearer_token_env_var="LIVELY_MCP_TOKEN"',
-    'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID"}', '"x-lively-harness"="codex"',
+    'mcp_servers.lively.env_http_headers={"x-lively-session"="LIVELY_SESSION_ID","x-lively-task"="LIVELY_TASK_ID"}', '"x-lively-harness"="codex"',
     "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "exec --json",
   ]) assert.ok(codex.includes(piece), `S5 ${piece}`);
   assert.ok(codex.includes('exit "$rc"'), "S5 종료코드 보존");
@@ -197,6 +197,7 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   assert.equal(m.mcpServers.lively.url, `${GW}/mcp`, "M1");
   assert.equal(m.mcpServers.lively.headers.Authorization, "Bearer ${LIVELY_MCP_TOKEN}", "M1 토큰은 자리표시");
   assert.equal(m.mcpServers.lively.headers["x-lively-session"], "${LIVELY_SESSION_ID}", "M1 세션 자리표시");
+  assert.equal(m.mcpServers.lively.headers["x-lively-task"], "${LIVELY_TASK_ID}", "M2 #6114 위탁 자리표시 — 게이트웨이가 증류 판의 도구를 좁힌다");
   assert.equal(m.mcpServers.lively.headers["x-lively-harness"], "claude-code", "M1 하네스 도장");
   assert.throws(() => sandboxMcpConfig("https://x/mcp"), /주소/, "M1 형식 밖");
 }
@@ -312,7 +313,7 @@ function fakeOp(reply: (req: Req) => TaskOpReply | "silent" | "close" | "garbage
 }
 
 // ── P: 스폰 ─────────────────────────────────────────────────────────────────
-interface SpawnLog { order: string[]; minted: number; revoked: string[]; calls: Array<Record<string, unknown>>; parts: Array<{ files: string[]; creds: Array<[string, string]> }> }
+interface SpawnLog { order: string[]; minted: number; revoked: string[]; calls: Array<Record<string, unknown>>; parts: Array<{ files: string[]; creds: Array<[string, string]>; data: Record<string, string> }> }
 function deps(script: (head: Record<string, unknown>, n: number) => TaskOpReply, over: Partial<SandboxSpawnDeps> = {}): { d: Partial<SandboxSpawnDeps>; log: SpawnLog } {
   const log: SpawnLog = { order: [], minted: 0, revoked: [], calls: [], parts: [] };
   const d: Partial<SandboxSpawnDeps> = {
@@ -322,7 +323,8 @@ function deps(script: (head: Record<string, unknown>, n: number) => TaskOpReply,
     call: async (head, parts = {}) => {
       log.order.push(`call:${String(head.op)}`);
       log.calls.push(head);
-      log.parts.push({ files: (parts.files ?? []).map((f) => f.name), creds: (parts.creds ?? []).map((c) => [c.name, c.data.toString("utf8")]) });
+      log.parts.push({ files: (parts.files ?? []).map((f) => f.name), creds: (parts.creds ?? []).map((c) => [c.name, c.data.toString("utf8")]),
+        data: Object.fromEntries((parts.files ?? []).map((f) => [f.name, f.data.toString("utf8")])) });
       return script(head, log.calls.length);
     },
     ...over,
@@ -349,6 +351,15 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   assert.deepEqual(log.parts[0]!.files, ["prompt.txt", "run.sh", "mcp.json"], "P1 파일");
   assert.deepEqual(log.parts[0]!.creds, [["anthropic", "sk-ant-lease"], ["lively", "lvk_session_token"]], "P1 자격(리스·판 전용 토큰)");
   assert.ok(!JSON.stringify(h).includes("sk-ant-lease") && !JSON.stringify(h).includes("lvk_session_token"), "P1 자격 값은 머리말에 없다");
+  assert.ok(!log.parts[0]!.data["run.sh"]!.includes("--disallowedTools"), "P11 덧붙일 인자가 없으면 판 명령은 종전 그대로");
+}
+{
+  //  P11 #6114 — 스케줄러가 증류 판에 붙인 인자(extraFlags)가 판 명령에 실린다. 가변인자 플래그라 뒤에 다른 `--플래그` 가 와야 끊긴다.
+  const { d, log } = deps(() => ({ ok: true, task_dir: "/x/acme/80-a1" }));
+  await spawnSandboxTask(INPUT({ taskId: 80, extraFlags: ["--disallowedTools", "Task,Write"] }), d);
+  const sh = log.parts[0]!.data["run.sh"]!;
+  assert.ok(sh.includes("--model sonnet --disallowedTools Task,Write --mcp-config /task/in/mcp.json --strict-mcp-config"),
+    "P11 화이트리스트 플래그 뒤 · --mcp-config 앞에 실린다: " + sh.split("\n").find((l) => l.includes("--mcp-config")));
 }
 {
   const { d, log } = deps(() => ({ ok: true, task_dir: "/x/acme/78-a2" }));
@@ -416,8 +427,27 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
 
   const d1 = mk(101, '{"type":"system"}\n{"type":"result","subtype":"success","result":"지식 3건"}\n' + endLine());
   const o1 = await checkSandboxTask({ taskId: 101, taskDir: d1, harness: "claude" }, 1_000_000);
-  assert.deepEqual(o1, { taskId: 101, ok: true, exit: 0, summary: "지식 3건" }, "K1 종료 줄 → 성공 · 결과 추출");
+  const { metrics: m1, ...rest1 } = o1 ?? ({} as NonNullable<typeof o1>);
+  assert.deepEqual(rest1, { taskId: 101, ok: true, exit: 0, summary: "지식 3건" }, "K1 종료 줄 → 성공 · 결과 추출");
+  assert.equal(m1?.totals_from, null, "K1 #6111 usage 없는 result 줄 — 실행 기록은 있되 토큰 칸은 모른다(null)");
   assert.equal(statusCalls(), 0, "K1 op 호출 없음");
+
+  //  K6 #6111 — 판이 끝나면 스트림에서 실행 기록을 잰다(성공한 판은 폴더째 치워지므로 이 자리가 유일한 기회다).
+  const usageStream = [
+    JSON.stringify({ type: "system", subtype: "init", model: "claude-sonnet-5-5" }),
+    JSON.stringify({ type: "assistant", message: { id: "msg_1", content: [{ type: "tool_use", id: "tu1", name: "mcp__lively__knowledge_save", input: {} }], usage: { input_tokens: 3, output_tokens: 1 } } }),
+    JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } }),
+    JSON.stringify({ type: "result", subtype: "success", result: "증류 1", total_cost_usd: 0.21, duration_ms: 9000, num_turns: 3,
+      usage: { input_tokens: 4, cache_creation_input_tokens: 38000, cache_read_input_tokens: 74000, output_tokens: 600 } }),
+  ].join("\n") + "\n";
+  const d6 = mk(106, usageStream + endLine());
+  const o6 = await checkSandboxTask({ taskId: 106, taskDir: d6, harness: "claude" }, 1_500_000);
+  assert.equal(o6?.ok, true, "K6");
+  assert.equal(o6?.summary, "증류 1");
+  assert.deepEqual(
+    [o6?.metrics?.input_tokens, o6?.metrics?.output_tokens, o6?.metrics?.cache_creation_tokens, o6?.metrics?.cache_read_tokens, o6?.metrics?.cost_usd, o6?.metrics?.api_calls],
+    [4, 600, 38000, 74000, 0.21, 1], "K6 토큰 네 종류 · 비용 · 왕복");
+  assert.deepEqual(o6?.metrics?.tools["mcp__lively__knowledge_save"], { calls: 1, errors: 0, result_chars: 2 }, "K6 도구별");
 
   const d2 = mk(102, '{"type":"system"}\n');
   assert.equal(await checkSandboxTask({ taskId: 102, taskDir: d2, harness: "claude" }, 2_000_000), null, "K2 진행 중");
@@ -434,7 +464,8 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
     return { ok: true, load: "not-found", active: "inactive", result: "success", exec_code: "0", exec_status: "0" };
   };
   const o3 = await checkSandboxTask({ taskId: 103, taskDir: d3, harness: "claude" }, 3_000_000);
-  assert.deepEqual(o3, { taskId: 103, ok: true, exit: 0, summary: "끝" }, "K3 ★ 두 번째 읽기로 성공 — «사라짐» 오판 없음");
+  const { metrics: _m3, ...rest3 } = o3 ?? ({} as NonNullable<typeof o3>);
+  assert.deepEqual(rest3, { taskId: 103, ok: true, exit: 0, summary: "끝" }, "K3 ★ 두 번째 읽기로 성공 — «사라짐» 오판 없음");
 
   const d4 = mk(104, '{"type":"system"}\n' + endLine({ exit_status: "69", result: "exit-code" }), "lvly-task: 게이트웨이(https://acme.app.lvly.io)에 닿지 않는다\n");
   const o4 = await checkSandboxTask({ taskId: 104, taskDir: d4, harness: "claude" }, 4_000_000);

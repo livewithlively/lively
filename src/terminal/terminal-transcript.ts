@@ -68,12 +68,34 @@ async function transcriptRoots(): Promise<Array<{ dir: string; author: string }>
 
 // 트랜스크립트 원문에서 **첫 cwd**(세션이 실행된 절대경로)를 뽑는다 — 이어받기(#905 C1)에서 그 경로로 세션을 열어야
 //  claude --resume 이 로컬 jsonl(경로=cwd 인코딩)을 찾는다. 세션 row 엔 cwd 가 없어 본문에서 회수한다.
+/**
+ * #6101 — 기록 내용이 말하는 하네스. 첫 줄이 Codex rollout 의 session_meta(payload 를 가진)면 "codex", 아니면 null(모른다).
+ *  왜: 중앙 기록의 harness 칸은 캡처 훅의 LIVELY_HARNESS(없으면 "claude")라, 터미널에서 직접 연 Codex 대화가 "claude" 로 적힐 수
+ *   있다. 그 기록이 중앙 · 공유 루트 아래로 보이면 Claude 전용 «중앙에서 잇기» 로 가서 rollout 바이트가 Claude 대화 파일로 놓인다
+ *   (격리 리뷰 지적). 내용이 정본이다.
+ */
+export function transcriptHarnessHint(jsonl: string): "codex" | null {
+  for (const line of jsonl.split("\n", 8)) {
+    if (!line.trim()) continue;
+    try {
+      const o = JSON.parse(line) as { type?: unknown; payload?: unknown };
+      return o && o.type === "session_meta" && !!o.payload && typeof o.payload === "object" ? "codex" : null;
+    } catch { return null; }   // 첫 줄이 JSON 이 아니면 모른다(첫 줄만 본다 — 그 아래는 대화 내용이다)
+  }
+  return null;
+}
+
 export function firstTranscriptCwd(jsonl: string): string | null {
   for (const line of jsonl.split("\n")) {
     if (!line.trim() || line.indexOf('"cwd"') < 0) continue;
-    let o: { cwd?: unknown };
+    let o: { cwd?: unknown; type?: unknown; payload?: { cwd?: unknown } };
     try { o = JSON.parse(line); } catch { continue; }
     if (o && typeof o.cwd === "string" && o.cwd.trim()) return o.cwd.trim();
+    //  #6101 — Codex 대화 파일(rollout)은 첫 줄 session_meta 의 payload 에 폴더를 적는다(0.172 실측 · turn_context 도 같은 꼴).
+    //   최상위 cwd 만 보면 Codex 대화는 «폴더를 모른다» 가 되어 원래 컴퓨터에서 이어 열 수 없었다.
+    if (o && (o.type === "session_meta" || o.type === "turn_context") && typeof o.payload?.cwd === "string" && o.payload.cwd.trim()) {
+      return o.payload.cwd.trim();
+    }
   }
   return null;
 }

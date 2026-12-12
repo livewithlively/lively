@@ -15,7 +15,11 @@
 //  ⚠ 넘겨받기 코드는 **기록하지도 화면에 보이지도 않는다**(로그 · 오류 문장 · 대화상자 어디에도). 이 모듈은 값을 거르기만 한다.
 //  ⚠ 순수 모듈이다(Electron·네트워크 없음) — main.mjs 는 받은 문자열을 여기 넘기고 결과로 할 일만 고른다.
 
-export const DEEP_LINK_SCHEME = "lively";
+import { CHANNEL } from "./channel.mjs";
+
+//  스킴은 채널이 정한다(#6074) — 운영 번들은 `lively`, 시험용 번들은 그 빌드에 박힌 스킴(운영 앱 옆에 깔려도 서로의 주소를 받지 않는다).
+//   아래 주석 · 문서의 `lively://` 는 운영 스킴으로 적은 것이다.
+export const DEEP_LINK_SCHEME = CHANNEL.scheme;
 
 /** 초대 코드의 정본 꼴 — `lvi-xxxx-xxxx-xxxx-xxxx`(혼동 문자 0·1 없음). 계정 서버 invites.ts 와 같다. */
 const INVITE_CODE = /^lvi-[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}-[a-z2-9]{4}$/;

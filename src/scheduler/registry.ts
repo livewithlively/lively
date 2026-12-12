@@ -18,10 +18,12 @@ import { runProjectGc } from "./actions/project-gc.js";
 import { runAppServerJob } from "./actions/app-server-job.js"; // 앱 v2 #121 앱 정기 작업의 server 갈래
 import { runAgentRoutine } from "./actions/agent-routine.js"; // #5827 에이전트의 리듬
 import { runMetricMeasure } from "./actions/metric-measure.js"; // #5827 3단계 지표 계산법 실행기
+import { runNodeAction } from "./actions/node-action.js"; // #6097 노드 작업(이 릴리스는 스텁)
 import { GC_DEFAULTS } from "./actions/project-gc-plan.js";
 import { HEADLESS_KEYS } from "../node/headless-harness.js"; // #1884 헤드리스 하네스 선택지(표에서 파생)
 
-export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager"; choices?: string[]; hint?: string }
+//  #6097 kind 'node' = 실행 노드 피커(/api/ui/nodes?usable=1 — 내 노드 ∪ 공유 노드). 비우면 노드 지정 없음(스케줄러가 고른다).
+export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node"; choices?: string[]; hint?: string }
 export interface CronActionDef { key: string; label: string; params: CronActionParam[]; run: CronActionRun }
 
 export interface CronJob {
@@ -129,10 +131,11 @@ export const CRON_ACTIONS: CronActionDef[] = [
   //  분류·재판단류 배치에 정합. 과금은 구독 크레딧(F5 실측 2026-07-15 — claude -p 가 공유 ~/.claude OAuth 로 실행, 별도 API 과금 아님).
   { key: "agent_headless", label: "에이전트 태스크 (헤드리스 claude -p — 매 실행 새 세션)", params: [
     { name: "prompt", label: "프롬프트 (작업 지시)", kind: "textarea", hint: "매 실행 새 헤드리스 세션(빈 컨텍스트)에서 lively MCP 로 수행. 상시세션 주입과 달리 관성이 없어 매번 최신 SoT 를 다시 읽는다(개행 허용 — 파일로 전달)." },
-    { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "이 헤드리스 실행의 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 잡 생성자(created_by)로 실행." },
+    { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "이 헤드리스 실행의 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 워크스페이스 실행 멤버 → 잡 생성자. 실행 노드를 고르면 서버가 정한다(개인 컴퓨터 = 그 주인 · 공유 노드 = 비우면 저장한 사람)." },
     { name: "repo", label: "레포 (선택)", kind: "repo", hint: "지정하면 공유 base clone→worktree 를 자동 준비해 작업 cwd 로 삼는다(프롬프트에 클론 지시 불필요). 비우면 빈 워크스페이스." },
+    { name: "node", label: "실행 노드 (선택)", kind: "node", hint: "이 컴퓨터에서 돌린다. 내 컴퓨터는 나만 걸 수 있고 내 이름으로 돈다 · 공유 노드는 내 Claude 셋업토큰이 있어야 한다(주인 제외). 노드를 고르면 하네스를 그 노드가 띄울 수 있는 것으로 꼭 고른다. 비우면 스케줄러가 고른다." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
-  ], run: (p, job) => runAgentHeadless(p, job.id, job.created_by ?? null) },
+  ], run: (p, job) => runAgentHeadless(p, job.id, job.created_by ?? null, job) },
   // 세션 첫 지시로 자동 생성된 프로젝트 중 방치된 것을 닫거나(기록 있음 · 초안에서 풀림) 닫고 휴지통에 넣는다(남긴 것 없는 초안·기계 이름). 기본은 report(쓰기 0).
   //  판정은 actions/project-gc-plan.ts, 기록·손길의 정의는 actions/project-gc.ts CANDIDATE_SQL.
   { key: "project_gc", label: "자동 생성 프로젝트 정리 (방치·장기 미활동)", params: [
@@ -160,6 +163,12 @@ export const CRON_ACTIONS: CronActionDef[] = [
   ], run: runAgentRoutine },
   // #5827 3단계 — 시스템이 재는 지표의 계산법을 정해진 때 돌린다. 행은 지표 계산법이 연다(id record:metric_measure — cron_set 은 이 액션을 받지 않는다).
   { key: "metric_measure", label: "지표 계산법 실행 (지표 계산법이 깐다)", params: [], run: runMetricMeasure },
+  // #6097 노드 작업 — 노드에서 도는 등록 작업(첫 작업 저장소 정리). 행은 노드 화면만 만든다(id nodeact-* · cron_set 은 거절).
+  //  판정·큐 적재는 actions/node-action.ts, 노드 배정은 task-scheduler(exec_profile='action').
+  { key: "node_action", label: "노드 작업 (노드 화면이 깐다)", params: [
+    { name: "node", label: "노드", kind: "text", hint: "노드 화면이 채운다." },
+    { name: "action_key", label: "작업", kind: "text", hint: "노드 화면이 채운다." },
+  ], run: (p, job) => runNodeAction(p, job) },
   // #1036 프리뷰 환경 — 유휴 TTL 회수 + auto 트리거 stage 재-merge(작업 브랜치 갱신 반영). 정지된 건 안 켬(온디맨드).
   { key: "preview_reconcile", label: "프리뷰 환경 reconcile (유휴 회수 + auto stage 재-merge)", params: [], run: runPreviewReconcile },
 ];

@@ -197,8 +197,17 @@ export interface AppGateView {
   workspace: { id: string; name: string } | null;
   /** 동료 초대 장면을 보여 줄까 — 관리자만 초대할 수 있다. */
   can_invite: boolean;
+  /**
+   * (#6074) 이 계정 서버의 데스크톱 앱을 여는 스킴 — 운영은 `lively`, QA 서버(qa.lvly.io)는 `lively-qa`(시험용 번들).
+   *  웹이 계정 서버를 거치지 않고 앱을 직접 여는 자리(가져오기의 [앱에서 가져오기] · web/v2/connect-hub.ts)가 쓴다.
+   *  옛 계정 서버(칸 없음) · 꼴이 어긋난 값은 null — 화면은 `lively` 로 연다. 문 상태와 상관없이 준다.
+   */
+  scheme: string | null;
 }
-export const NO_APP_GATE: AppGateView = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false };
+export const NO_APP_GATE: AppGateView = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false, scheme: null };
+
+/** 앱을 여는 스킴의 꼴 — `lively` 또는 `lively-<소문자·숫자 1~20>`. 이 값은 브라우저가 여는 주소의 맨 앞에 그대로 실린다. */
+export const APP_LINK_SCHEME_RE = /^lively(-[a-z0-9]{1,20})?$/;
 
 /**
  * **순수** — 계정 서버의 합류 정보(POST /api/tenant/membership 의 답)에서 화면에 줄 것만 고른다.
@@ -207,12 +216,15 @@ export const NO_APP_GATE: AppGateView = { state: null, open_url: null, launch_ur
  *    (화면이 이 주소로 사람을 보낸다. 답이 오염됐다고 다른 사이트로 보내는 통로가 되면 안 된다.)
  *  · 바로 여는 주소 · 내려받기 주소도 같다 — 그 계정 서버의 정해진 경로(`/app/open` · `/dl/desktop` · `/dl/progress`)일 때만 쓰고,
  *    아니면 **없는 것**(null)으로 둔다. 없으면 화면은 종전 길(«앱에서 열기» 화면 · 원본 내려받기)로 간다.
+ *  · 앱을 여는 스킴(app_link_scheme)은 앱 스킴 꼴(APP_LINK_SCHEME_RE)일 때만 쓰고, 문 상태가 대상 아님이어도 싣는다.
  */
 export function appGateView(r: unknown, base: string): AppGateView {
   if (!r || typeof r !== "object") return NO_APP_GATE;
   const o = r as Record<string, unknown>;
+  //  스킴은 문 상태와 따로 간다 — 문 대상이 아닌 멤버십도 웹에서 앱을 연다(#6074).
+  const scheme = typeof o.app_link_scheme === "string" && APP_LINK_SCHEME_RE.test(o.app_link_scheme) ? o.app_link_scheme : null;
   const state = o.app_gate === "pending" || o.app_gate === "done" ? o.app_gate : null;
-  if (!state) return NO_APP_GATE;
+  if (!state) return scheme ? { ...NO_APP_GATE, scheme } : NO_APP_GATE;
   const origin = String(base || "").replace(/\/+$/, "");
   const given = typeof o.app_open_url === "string" ? o.app_open_url : "";
   const open_url = origin && (given === `${origin}/get-app` || given.startsWith(`${origin}/get-app?`)) ? given : origin ? `${origin}/get-app` : null;
@@ -223,7 +235,7 @@ export function appGateView(r: unknown, base: string): AppGateView {
   const d = o.app_download && typeof o.app_download === "object" ? (o.app_download as Record<string, unknown>) : null;
   const download = origin && d && d.base === `${origin}/dl/desktop` && d.progress === `${origin}/dl/progress`
     ? { base: `${origin}/dl/desktop`, progress: `${origin}/dl/progress` } : null;
-  return { state, open_url, launch_url, download, workspace, can_invite: o.role === "owner" };
+  return { state, open_url, launch_url, download, workspace, can_invite: o.role === "owner", scheme };
 }
 
 /** 이 사람의 앱 문 상태. **던지지 않는다** — 알릴 곳이 없거나(셀프호스트) 못 읽으면 «대상 아님» 이다. */
