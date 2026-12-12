@@ -8,7 +8,7 @@
 //    "어떤 경로에서도 stdout 에 유효 JSON 객체 정확히 한 줄"이다(antigravity 와 같은 극, grok 과 반대 극).
 //  · MCP 는 preToolUse·postToolUse 에 `MCP:<툴>`(서버 없음)로 오고 서버는 beforeMCPExecution 에만 있다 — 잇기 계약.
 //  단언은 문구가 아니라 **부작용**으로: stdout JSON · 스텁 러너가 기록한 argv/stdin/env · 호출 0건의 무기록.
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -372,11 +372,13 @@ try {
       eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [of("run-custom.mjs", ev).length, of("work-flag.mjs", ev).length, of("run-custom.mjs", ev)[0]?.argv?.[0]], [1, 1, claudeEv]);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
-  // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 work-flag 가 느려도(2초) 바로 뒤 stop 의 보고가 먼저 도착하지 않는다.
-  //  (차례가 없으면 stop 의 «쉼» 이 먼저 기록되고 «작업 중» 이 뒤늦게 덮는다.) 다른 세션은 서로 기다리지 않는다.
+  // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 뒤 작업이 늦게 떠도(기동 1초) 그 work-flag 가 느려도(1초) 바로 뒤 stop 의
+  //  보고가 먼저 도착하지 않는다. (차례가 없으면 stop 의 «쉼» 이 먼저 기록되고 «작업 중» 이 뒤늦게 덮는다.) 다른 세션은 서로 기다리지 않는다.
+  //  기동 지연 주입: CI 에서 부하로 앞 뒤 작업의 node 기동이 늦어 stop 의 뒤 작업이 자물쇠를 먼저 잡았다(run 48999455013 · 48939321000
+  //   — 자연스러운 앞섬은 0.1~0.4초뿐). 차례가 «자물쇠에 먼저 닿은 쪽» 이면 이 행이 매번 빨갛다. 지연+느린 work-flag 는 종전 2초 그대로다.
+  //  미끼 번호표 둘 — 같은 세션의 죽은 번호표(1분 묵음)는 넘고, 다른 세션의 번호표는 기다리지 않는다(못 하면 상한 25초를 기다려 빨갛다).
   {
-    resetCaps();
-    writeFileSync(join(HOOKS, "work-flag.mjs"), `#!/usr/bin/env node
+    const slowPromptFlag = (ms) => writeFileSync(join(HOOKS, "work-flag.mjs"), `#!/usr/bin/env node
 import { appendFileSync } from "node:fs";
 let stdin = "";
 process.stdin.setEncoding("utf8");
@@ -384,9 +386,18 @@ process.stdin.on("data", (c) => { stdin += c; });
 process.stdin.on("end", () => setTimeout(() => {
   appendFileSync(${JSON.stringify(join(CAP, "work-flag.mjs.log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin, harness: "" }) + "\\n");
   process.exit(0);
-}, /UserPromptSubmit/.test(stdin) ? 2000 : 0));
+}, /UserPromptSubmit/.test(stdin) ? ${ms} : 0));
 `);
-    runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" });
+    const BG = join(SB, ".lively", "cursor-bg");
+    const ticket = (ago, key) => join(BG, `job.${String(Date.now() - ago).padStart(13, "0")}.1.decoy.${key}.json`);
+    const decoys = [ticket(60000, "sess-1"), ticket(1000, "sess-other")];
+    mkdirSync(BG, { recursive: true });
+    for (const d of decoys) writeFileSync(d, "{}");
+    utimesSync(decoys[0], new Date(Date.now() - 60000), new Date(Date.now() - 60000));
+    resetCaps();
+    slowPromptFlag(1000);
+    const lateD1 = `if(process.argv.includes("--deferred")&&process.argv.includes("beforeSubmitPrompt"))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000)`;
+    runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" }, { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=data:text/javascript,${encodeURIComponent(lateD1)}`.trim() });
     runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 });
     // [E3] stop 은 게이트만 기다린다 — 자기 work-flag·조직 Stop 훅은 앞 턴의 차례(2초) 뒤에 돌므로, 응답 시점엔 아직 0건이어야 한다.
     eq("R23a[E3] stop 응답은 뒤 작업(work-flag·조직 Stop 훅)을 기다리지 않는다", capOf("work-flag.mjs").length, 0);
@@ -394,7 +405,9 @@ process.stdin.on("end", () => setTimeout(() => {
     eq("R45[E12] 같은 세션 — 보고 순서 UserPromptSubmit → Stop", capOf("work-flag.mjs").map((c) => JSON.parse(c.stdin).hook_event_name), ["UserPromptSubmit", "Stop"]);
     // run-custom 3회 = beforeSubmitPrompt 의 맥락 몫(기다림)·동기화 몫(뒤) + stop 의 조직 훅(뒤). 다 끝날 때까지 기다려야 다음 블록에 새지 않는다.
     waitCap("run-custom.mjs", 3);
+    for (const d of decoys) rmSync(d, { force: true });
     resetCaps();
+    slowPromptFlag(2000);
     runAdapter("beforeSubmitPrompt", { ...BASE, session_id: "sess-A", prompt: "q" });
     runAdapter("stop", { ...BASE, session_id: "sess-B", status: "completed", loop_count: 0 });
     waitCap("work-flag.mjs", 2);

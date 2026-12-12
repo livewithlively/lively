@@ -31,7 +31,7 @@
 //   일치는 kit/hooks/cursor-adapter.test.mjs 가 고정한다.
 
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, statSync } from "node:fs";
 import { spawnSync as nodeSpawnSync, spawn as nodeSpawn } from "node:child_process";
@@ -286,7 +286,11 @@ function deferredWork(event, input, opts = {}) {
 //  ⚠ Windows 실기기 미측정 — Cursor 가 훅을 kill-on-close Job Object 로 감싸면 자식이 함께 죽는다(그땐 부수효과만 빠지고 세션은 그대로).
 const BG_DIR = join(LIVELY, "cursor-bg");
 const BG_STALE_MS = 3600_000;
-const bgFile = () => join(BG_DIR, `job.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.json`);
+// 입력파일 이름이 곧 세션별 차례의 번호표다(아래 «세션별 차례») — job.<띄운 시각 13자리>.<pid>.<난수>.<세션 열쇠>.json.
+//  이름 순서 = 띄운 순서. 세션 열쇠(safeId)엔 점이 들 수 있어 자리(다섯째 칸부터)로 읽는다.
+const turnKey = (sid) => safeId(sid || "nosession");
+const bgFile = (sid) => join(BG_DIR, `job.${String(Date.now()).padStart(13, "0")}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.${turnKey(sid)}.json`);
+const jobKeyOf = (name) => { const p = String(name).split("."); return p.length >= 6 && p[0] === "job" && p[p.length - 1] === "json" ? p.slice(4, -1).join(".") : null; };
 function sweepBg() {
   const now = Date.now();
   try {
@@ -300,7 +304,7 @@ function spawnDeferred(event, input, opts = {}) {
   try {
     mkdirSync(BG_DIR, { recursive: true, mode: 0o700 });
     sweepBg();
-    f = bgFile();
+    f = bgFile(sessionIdOf(input));
     writeFileSync(f, JSON.stringify({ input, sessionDir: SESSION_DIR, opts }), { mode: 0o600, flag: "wx" });
     const c = spawn(NODE, [SELF, "--deferred", event, f], { detached: true, stdio: "ignore", windowsHide: true, env: process.env });
     c.on("error", () => { try { unlinkSync(f); } catch { /* */ } });
@@ -310,29 +314,42 @@ function spawnDeferred(event, input, opts = {}) {
 
 // 세션별 차례 — 뒤 작업끼리 겹치면 «작업 중»(beforeSubmitPrompt)이 짧은 턴의 «쉼»(stop)보다 늦게 도착하고, 연달은 턴의 조직
 //  훅이 겹쳐 돈다(종전엔 Cursor 가 훅을 차례로 기다려 저절로 직렬이었다 — 격리 리뷰). 세션마다 자물쇠 파일 하나로 줄 세운다.
-//  먼저 띄운 이벤트가 먼저 잡는다(띄운 시각이 수 초 앞선다). 자물쇠 주인이 죽어 남은 것은 상한(한 작업의 최대 시간 + 여유) 뒤에 걷는다.
-//  기다림에도 같은 상한을 둔다 — 넘으면 차례를 포기하고 돈다(부수효과를 잃는 것보다 순서가 한 번 흔들리는 쪽이 낫다).
+//  차례는 **띄운 순서**다 — 훅 프로세스가 동기로 쓴 입력파일(번호표)의 이름 순서. 같은 세션에 먼저 띄운 번호표가 남아 있으면
+//  (그 뒤 작업이 아직 자물쇠를 못 잡았다) 그것부터 보낸다. 번호표는 자물쇠를 잡은 뒤에 걷으므로 그 사이에 끼어들 틈이 없다.
+//  ⚠ 자물쇠에 «먼저 닿은 쪽» 이 먼저면 안 된다: 분리된 자식의 node 기동이 늦으면(부하) 짧은 턴의 stop 뒤 작업이 앞질렀다 —
+//   앞 작업 기동이 0.2초만 늦어도 «쉼» 뒤에 «작업 중» 이 도착했다(CI 실측, cursor-adapter.test R45 — 받는 쪽은 도착 순서대로 새긴다).
+//  자물쇠 주인이 죽어 남은 것은 상한(한 작업의 최대 시간 + 여유) 뒤에 걷는다. 그만큼 묵은 번호표도 죽은 것으로 보고 넘는다(지우지는
+//  않는다 — 1시간 청소가 걷는다). 기다림에도 같은 상한을 둔다 — 넘으면 차례를 포기하고 돈다(부수효과를 잃는 것보다 순서가 한 번
+//  흔들리는 쪽이 낫다).
 const LOCK_MAX_MS = T.runner + T.workFlag + 5000;
 const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* */ } };
-function acquireTurn(sid) {
-  const lock = join(BG_DIR, `lock.${safeId(sid || "nosession")}`);
+function earlierTicket(key, mine) {
+  const live = (f) => { try { return Date.now() - statSync(join(BG_DIR, f)).mtimeMs <= LOCK_MAX_MS; } catch { return false; } };
+  try { return readdirSync(BG_DIR).some((f) => f < mine && jobKeyOf(f) === key && live(f)); } catch { return false; }
+}
+function acquireTurn(sid, mine) {
+  const key = turnKey(sid);
+  const lock = join(BG_DIR, `lock.${key}`);
   const end = Date.now() + LOCK_MAX_MS;
   for (;;) {
-    try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); return lock; }
-    catch {
-      try { if (Date.now() - statSync(lock).mtimeMs > LOCK_MAX_MS) { unlinkSync(lock); continue; } } catch { continue; }   // 사라졌으면 곧바로 다시
-      if (Date.now() > end) return "";
-      sleepSync(100);
+    if (!earlierTicket(key, mine)) {
+      try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); return lock; }
+      catch {
+        try { if (Date.now() - statSync(lock).mtimeMs > LOCK_MAX_MS) { unlinkSync(lock); continue; } } catch { continue; }   // 사라졌으면 곧바로 다시
+      }
     }
+    if (Date.now() > end) return "";
+    sleepSync(100);
   }
 }
 function runDeferred(event, file) {
   let job = null;
-  try { job = JSON.parse(readFileSync(file, "utf8")); } catch { return; }
-  finally { try { unlinkSync(file); } catch { /* */ } }
+  try { job = JSON.parse(readFileSync(file, "utf8")); } catch { try { unlinkSync(file); } catch { /* */ } return; }
   SESSION_DIR = String(job?.sessionDir || "");
   const input = asObj(job?.input) || {};
-  const lock = acquireTurn(sessionIdOf(input));
+  let lock = "";
+  try { lock = acquireTurn(sessionIdOf(input), basename(file)); }
+  finally { try { unlinkSync(file); } catch { /* */ } }   // 번호표는 자물쇠를 잡은 뒤에 걷는다(위 «세션별 차례»)
   try { deferredWork(event, input, asObj(job?.opts) || {}); } catch { /* 뒤 작업 실패는 세션과 무관 */ }
   finally { if (lock) { try { unlinkSync(lock); } catch { /* */ } } }
 }
