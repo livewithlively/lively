@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { CONNECT_SKILL_SOURCES } from "./connect-skills.sources.js";
 import {
   CONNECT_COMMON_SOURCE, CONNECT_LEAD_SOURCE, CONNECT_NON_APP_SKILLS, CONNECT_SKILL_SPECS, REGISTRATION_SLOT, assembleConnectBody, connectSkills, connectSource, connectVariant,
-  effectiveAsset, isLockedSkill, lockedSkillIds, withLockedAssets,
+  RESERVED_SKILL_IDS, effectiveAsset, isLockedSkill, isReservedSkill, lockedSkillIds, withLockedAssets,
 } from "./connect-skills.js";
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
 import { DEFAULT_SKILLS } from "./default-content.js";
@@ -536,6 +536,29 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   await assert.rejects(call("org_asset_pref_set", { target_kind: "harness_asset", ref_id: "liv-connect-figma", member_id: "someone", state: false }), is409, "관리자 개인설정");
   await assert.rejects(call("me_asset_pref_set", { target_kind: "harness_asset", ref_id: "liv-connect-google", state: false }), is409, "구성원 개인설정");
   ok("E11 잠금 거절 — upsert·끄기·remove·adopt·관리자/구성원 개인설정 전부 409");
+
+  // ── V1~V4 자리를 잡아 둔 id(#5999) — 본문은 아직 없고 뒤 단계가 잠긴 스킬로 낼 이름 ──
+  //  V1 잡아 둔 id 는 잠긴 스킬 목록에 없다(내려보낼 본문이 없다) · 둘에 함께 있지 않다(본문을 넣는 판이 여기서 빼야 한다)
+  //  V2 그 id 의 DB 행은 배포 목록에서 빠진다(되돌린 판이 시딩된 행을 조직 스킬로 내보내지 않게) · 다른 조직 스킬은 그대로
+  //  V3 조직이 그 이름으로 만들거나 고치거나 승격하지 못한다(409 · DB 를 건드리기 전) — 잠긴 스킬의 사유와 다른 문장
+  //  V4 보통 id · 빈 id 는 잡아 둔 것이 아니다
+  assert.ok(RESERVED_SKILL_IDS.includes("liv-connect-chatgpt"), "V1 liv-connect-chatgpt 자리가 잡혀 있지 않다");
+  for (const id of RESERVED_SKILL_IDS) {
+    assert.equal(isReservedSkill(id), true);
+    assert.equal(isLockedSkill(id), false, `V1 '${id}' 가 잠긴 스킬이기도 하다 — 본문을 넣었으면 RESERVED_SKILL_IDS 에서 뺀다`);
+    assert.ok(!lockedSkillIds().includes(id) && !CONNECT_SKILL_SPECS.some((s) => s.id === id), `V1 '${id}' 가 스킬 목록에도 있다`);
+    const rows = [{ id, kind: "skill", harness: "all", body: "되돌린 판에 남은 행" }, { id: "my-skill", kind: "skill", harness: "all", body: "조직 스킬" }];
+    const out = withLockedAssets(rows, {});
+    assert.equal(out.some((a) => a.id === id), false, `V2 잡아 둔 id '${id}' 의 행이 배포 목록에 실렸다`);
+    assert.equal(out.filter((a) => a.id === "my-skill").length, 1, "V2 조직 스킬은 그대로");
+    assert.equal(out.length, lockedSkillIds().length + 1, "V2 잠긴 스킬 전부 + 조직 스킬 하나");
+    const isReserved409 = (e: unknown) => (e as { status?: number })?.status === 409 && /잡아 둔 자리/.test(String((e as Error).message)) && !/지울 수 없습니다/.test(String((e as Error).message));   // 잠긴 스킬의 사유(«고치거나 끄거나 지울 수 없습니다»)가 아니다
+    await assert.rejects(call("org_harness_asset_upsert", { id, kind: "skill", body: "조직이 먼저 만든 본문" }), isReserved409, "V3 upsert");
+    await assert.rejects(call("org_harness_asset_upsert", { id, enabled: false }), isReserved409, "V3 upsert(끄기만)");
+    await assert.rejects(call("org_harness_asset_adopt", { draft_id: "draft-abc-x", new_id: id }), isReserved409, "V3 adopt new_id");
+  }
+  for (const id of ["my-skill", "liv-connect-chatgpt-2", "liv-connect-slack", null, undefined, ""]) assert.equal(isReservedSkill(id), false, `V4 ${JSON.stringify(id)}`);
+  ok("V1~V4 자리를 잡아 둔 id — 잠긴 목록 밖 · 배포에서 빠짐 · 만들기·고치기·승격 409");
 }
 
 console.log(`\n${pass} passed`);

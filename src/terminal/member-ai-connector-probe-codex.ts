@@ -3,7 +3,8 @@
 //
 // ── 이 파일에 없는 것 ─────────────────────────────────────────────────────────
 //  이 스크립트를 실제로 띄우는 배선(자리 `ac-codex` · 겹침 막기 · 구성원 전용 홈 판정 · 출시 스위치 · 기록 쓰기)은 여기 없다 —
-//  표면과 함께 다음 PR 이 넣는다. 여기는 문자열을 만들고 문자열을 읽기만 한다(그래서 DB·세션 모듈을 끌어오지 않는다).
+//  member-ai-connector-probe.ts 의 probeMemberAiConnectors({provider:"chatgpt"}) 가 한다. 여기는 문자열을 만들고 문자열을 읽기만
+//  한다(그래서 DB·세션 모듈을 끌어오지 않는다).
 //
 // ── 어떻게 재나 ──────────────────────────────────────────────────────────────
 //  한 번짜리 `codex app-server`(stdio · 줄바꿈 구분 JSON-RPC)에 요청 셋을 보낸다 — 훅 믿음 조회(codex-hook-trust-apply.ts hooksListCmd)와
@@ -47,6 +48,14 @@ const APPS_ON_FLAGS = "-c features.apps=true -c apps._default.enabled=true";
 export const CODEX_PROBE_WAIT_S = 8;
 
 /**
+ * `initialize` 를 보낸 뒤 나머지 요청을 보내기까지의 틈(초). 훅 믿음 조회(hooksListCmd)와 같은 1초다.
+ *  이 틈이 서버 기동보다 짧아도 요청은 통로(파이프)에 쌓였다가 **보낸 차례대로** 읽힌다 — 0.172.0 에서 틈 없이 한 번에 보내도
+ *  `configRequirements/read` 가 정상 답을 줬다(실측 2026-12-13 맥 · 계정은 읽지 않고 쟀다). 옛 codex(구성원 홈은 설치 때 판에 머문다)가
+ *  초기화 전 요청을 거절하는지는 재지 못했다 — 그런 판이 보이면(`account-read-failed` 가 기동이 느린 자리에서만 난다) 부르는 쪽이 늘린다.
+ */
+export const CODEX_PROBE_INIT_WAIT_S = 1;
+
+/**
  * 계정 식별 값을 지우는 sed 식 둘.
  *  ① 알려진 칸(email · workspaceName · userId · chatgptAccountId)의 문자열 값을 null 로 — JSON 모양은 그대로 둔다(해석기가 읽는다).
  *  ② 그 밖 어디든 이메일 모양이면 가린다 — 칸 이름이 바뀌거나 오류 문장에 메일이 섞여도 건너오지 않게(두 겹).
@@ -63,8 +72,10 @@ const q = (s: string): string => `'${String(s).replace(/'/g, "'\\''")}'`;
  *  ⚠ codex 출력을 변수에 받았다가 sed 를 지나서만 찍는다. 파이프로 바로 sed 에 물리면 `$?` 가 sed 의 것이 돼 codex 가 시간 초과(124)로
  *    끝났는지 알 수 없다(sh 에는 pipefail 이 없다).
  *  waitS — 답을 기다리는 창(시험이 줄여 쓴다 · 매니지드에서 재 보고 모자라면 부르는 쪽이 늘린다).
+ *  initWaitS — `initialize` 뒤의 틈(CODEX_PROBE_INIT_WAIT_S 머리말). 한 번의 확인은 이 둘을 더한 만큼 걸린다(고정 대기 — 기본 9초).
  */
-export function codexProbeScript(home: string, waitS: number = CODEX_PROBE_WAIT_S): string {
+export function codexProbeScript(home: string, waitS: number = CODEX_PROBE_WAIT_S, initWaitS: number = CODEX_PROBE_INIT_WAIT_S): string {
+  const secs = (v: number): number => Math.max(0, Math.floor(Number(v) || 0));
   const rpc = (id: number | null, method: string, params?: unknown): string =>
     JSON.stringify({ jsonrpc: "2.0", ...(id === null ? {} : { id }), method, ...(params === undefined ? {} : { params }) });
   const init = rpc(1, "initialize", { clientInfo: { name: "lively", title: "Lively", version: "1" } });
@@ -75,7 +86,7 @@ export function codexProbeScript(home: string, waitS: number = CODEX_PROBE_WAIT_
   //  forceRefresh:true — 캐시가 아니라 지금 계정의 목록을 본다(방금 ChatGPT 에서 연결한 앱이 바로 보이게).
   const installed = rpc(4, "app/installed", { forceRefresh: true });
   const clean = `env ${CLEAN_ENV_UNSET.map((k) => `-u ${k}`).join(" ")} LIVELY_OFF=1 LIVELY_HOOKS_OFF=1`;
-  const feed = `(printf '%s\\n' ${q(init)}; sleep 1; printf '%s\\n%s\\n%s\\n%s\\n' ${q(ready)} ${q(account)} ${q(requirements)} ${q(installed)}; sleep ${Math.max(0, Math.floor(Number(waitS) || 0))})`;
+  const feed = `(printf '%s\\n' ${q(init)}; sleep ${secs(initWaitS)}; printf '%s\\n%s\\n%s\\n%s\\n' ${q(ready)} ${q(account)} ${q(requirements)} ${q(installed)}; sleep ${secs(waitS)})`;
   return [
     `export HOME=${q(home)}`,
     `command -v codex >/dev/null 2>&1 || { echo '@@nocli'; exit 0; }`,

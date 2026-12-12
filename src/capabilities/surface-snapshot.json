@@ -4413,7 +4413,7 @@
   "rest": [
    "GET /api/ui/member-ai-connectors"
   ],
-  "input_hash": "26f37a18b5b7959a"
+  "input_hash": "5b5452863d8d5b75"
  },
  {
   "name": "member_ai_connectors_refresh",
@@ -4423,7 +4423,7 @@
   "rest": [
    "POST /api/ui/me/ai-connectors/refresh"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "2734dedf843ca9b8"
  },
  {
   "name": "member_ai_connectors_policy_set",

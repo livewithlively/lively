@@ -19,6 +19,15 @@
 // ── 무엇을 남기나 ────────────────────────────────────────────────────────────
 //  앱 이름 · 상태뿐이다. `claude mcp list` 의 주소(그 사람 계정의 프록시 주소)와 `claude auth status` 의 이메일·조직은
 //  읽은 자리에서 버린다 — 로그에도 원문을 남기지 않는다.
+//
+// ── 제공자(#5999 · 설계 #4930 §3) ──────────────────────────────────────────────
+//  같은 오케스트레이션이 ChatGPT 계정에 연결된 앱도 잰다(provider:"chatgpt" — 스크립트·해석은 member-ai-connector-probe-codex.ts).
+//  제공자마다 다른 것은 «자리 이름 · 스크립트 · 해석» 셋과 아래 둘이다. 제공자를 생략하면 claude 이고 그 길은 종전 그대로다.
+//  · chatgpt 는 **띄우기 전에** 둘을 더 본다 — 출시 스위치(꺼졌으면 switch-off)와 구성원 전용 홈(없으면 shared-home). Codex 는
+//    세션에 CODEX_HOME 을 주지 않고 늘 그 자리 홈의 `.codex` 를 쓴다. 전용 홈이 없는 자리(비격리 박스 · 맥 · 계정이 아직 없는 구성원)의
+//    홈은 게이트웨이 홈이고 그 Codex 로그인은 박스 공용이라, 재면 박스 주인의 앱이 이 사람의 기록이 된다.
+//  · chatgpt 확인은 수집 단위 표의 건강을 건드리지 않는다 — 건강 칸은 지금 Claude 길의 것이다(같은 «Slack» 칸을 ChatGPT 확인이 풀면
+//    Claude 커넥터가 끊긴 사람이 담당 후보로 되돌아온다). ChatGPT 의 건강 칸은 뒤 단계가 따로 둔다.
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -27,13 +36,18 @@ import { resolveMemberOsUser } from "./terminal-isolation.js";
 import { ownerId, userSlug } from "./profiles.js";
 import { dropLoginSession, loginHomeOf, loginShQuote, spawnAtLoginSeat } from "./ai-login-run.js";
 import {
-  claudeAiConnectorsOf, connectorsOfProvider, listMemberAiConnectors, memberAiConnectorsPolicy, parseClaudeMcpList, recordMemberAiConnectors,
+  chatgptCollectEnabled, claudeAiConnectorsOf, connectorsOfProvider, listMemberAiConnectors, memberAiConnectorsPolicy, parseClaudeMcpList, recordMemberAiConnectors,
   type AiConnectorProvider, type MemberAiConnectorView,
 } from "../org/store/member-ai-connectors.js";
+import { CODEX_PROBE_SEAT_KEY, codexProbeScript, parseCodexProbeOutput } from "./member-ai-connector-probe-codex.js";
 
 /** 확인 전용 하네스 자리 이름 — 대화형 로그인 자리(`claude`)와 섞지 않는다(머리말). */
 export const PROBE_SEAT_KEY = "ac-claude";
-/** 한 번의 확인 상한 — 컨테이너 확보(수 초) + auth status(0.6초) + mcp list(2.9초) 에 넉넉히. */
+/**
+ * 한 번의 확인 상한 — 컨테이너 확보(수 초) + auth status(0.6초) + mcp list(2.9초) 에 넉넉히.
+ *  ChatGPT 확인은 고정 대기 9초(member-ai-connector-probe-codex.ts 의 틈 1초 + 답 창 8초)라 같은 상한 안이다 —
+ *  그쪽 스크립트 안의 `timeout 60` 도 이 값보다 짧다.
+ */
 const PROBE_TIMEOUT_MS = 120_000;
 /** 방금 잰 사람은 이 안에서 다시 재지 않는다 — 리브와 화면이 겹쳐 불러도 컨테이너를 두 번 띄우지 않게. */
 const RECENT_MS = 15_000;
@@ -131,66 +145,105 @@ export function needsEmptyConfirmation(parsedServers: ReadonlyArray<{ name?: unk
 export interface ProbeResult {
   /** 이번에 쟀나 — false 면 정책이 꺼져 있거나 못 읽었거나(skipped) 방금 잰 값을 돌려준 것이다. */
   probed: boolean;
-  skipped: "policy-off" | "policy-unknown" | "recent" | null;
+  /**
+   * 재지 않은 사유. switch-off · shared-home 은 chatgpt 에서만 난다 —
+   *  switch-off = 이 워크스페이스에서 ChatGPT 길이 열리지 않았다 · shared-home = 이 사람 전용 홈이 없어 그 자리의 Codex 로그인이 누구 것인지 모른다.
+   */
+  skipped: "policy-off" | "policy-unknown" | "recent" | "switch-off" | "shared-home" | null;
   record: MemberAiConnectorView;
 }
 
-/** 사람마다 한 번에 하나 — 겹친 요청은 같은 확인을 기다린다. 키는 테넌트까지(ai-login-run seatKey 와 같은 이유 — #3894). */
-const inflight = new Map<string, Promise<ProbeResult>>();
-const lastDone = new Map<string, number>();
-const keyOf = (user: LivelyUser): string => `${tenantSlug() ?? ""}|${ownerId(user)}`;
+/** 제공자마다 다른 셋 — 자리 이름 · 그 자리에서 돌릴 스크립트 · 그 출력의 해석. */
+const PROVIDER_PROBES: Record<AiConnectorProvider, { seat: string; script: (home: string) => string; parse: (out: string) => ProbeParse }> = {
+  claude: { seat: PROBE_SEAT_KEY, script: probeScript, parse: parseProbeOutput },
+  //  해석기가 내는 목록은 업무 앱 표(chatgptConnectorsOf)를 지난 것이다 — 표 밖 앱(기본 앱 · 개인 앱)은 기록까지 오지 않는다.
+  chatgpt: { seat: CODEX_PROBE_SEAT_KEY, script: (home) => codexProbeScript(home), parse: parseCodexProbeOutput },
+};
 
 /**
- * 그 사람의 Claude 커넥터를 지금 잰다(본인만 — 부르는 자리가 그 사람이어야 한다).
+ * 사람 · 제공자마다 한 번에 하나 — 겹친 요청은 같은 확인을 기다린다. 키는 테넌트까지(ai-login-run seatKey 와 같은 이유 — #3894).
+ *  제공자가 키에 든다 — 빠지면 Claude 확인 직후의 ChatGPT 확인이 «방금 쟀다» 로 막혀 Claude 기록도 아닌 빈 기록을 받고,
+ *  겹친 요청은 **다른 제공자의 결과**를 자기 것으로 받는다.
+ */
+const inflight = new Map<string, Promise<ProbeResult>>();
+const lastDone = new Map<string, number>();
+const keyOf = (user: LivelyUser, provider: AiConnectorProvider): string => `${tenantSlug() ?? ""}|${ownerId(user)}|${provider}`;
+
+/**
+ * 그 사람의 AI 계정 커넥터를 지금 잰다(본인만 — 부르는 자리가 그 사람이어야 한다). provider 를 생략하면 Claude 커넥터다.
  *  정책이 꺼져 있으면 재지 않는다 — 이 워크스페이스는 구성원 AI 계정 커넥터를 쓰지 않기로 했다(남의 계정을 들여다볼 이유가 없다).
  *  실패(로그인 풀림 · CLI 없음 · 시간 초과 · 자리 부족)는 던지지 않고 기록의 확인 줄에 사유로 남긴다 — 화면·리브가 그 사유로 안내한다.
  *  «원래 있던 커넥터가 전부 사라짐» 은 한 번으로 믿지 않는다(UNCONFIRMED_EMPTY — needsEmptyConfirmation 머리말).
  *  실패한 확인도 15초 안 재요청은 막는다 — 자리 부족 같은 실패는 곧바로 다시 불러도 같고, 컨테이너만 더 띄운다.
+ *  chatgpt 는 스위치와 전용 홈을 먼저 본다(머리말 «제공자» 절) — 둘 중 하나라도 아니면 자리를 띄우지도 기록을 쓰지도 않는다.
  */
 export async function probeMemberAiConnectors(user: LivelyUser, deps: {
-  run?: (user: LivelyUser, osUser: string | null, script: string) => Promise<string>;
+  /** 어느 계정의 커넥터인가 — 기본 claude. */
+  provider?: AiConnectorProvider;
+  /** 시험 이음매 — 그 사람 자리에서 스크립트를 돌린다. seat = 그 제공자의 확인 전용 자리 이름. */
+  run?: (user: LivelyUser, osUser: string | null, script: string, seat: string) => Promise<string>;
   now?: () => number;
   /** 시험 이음매 — 수집 단위 표(T10)에 «다시 연결됨» 을 알리는 자리. 기본은 unit-store.markAssigneeHealthy. */
   markHealthy?: (member: string, connector: string) => Promise<void>;
+  /** 시험 이음매 — 그 구성원 전용 홈의 OS 계정(없으면 null = 공유 홈). 기본은 terminal-isolation.resolveMemberOsUser. */
+  resolveOsUser?: (slug: string) => Promise<string | null>;
 } = {}): Promise<ProbeResult> {
   const memberId = ownerId(user);
   if (!memberId) throw new HttpError(401, "누구의 커넥터를 확인할지 알 수 없습니다");
-  const key = keyOf(user);
+  const provider: AiConnectorProvider = deps.provider ?? "claude";
+  const spec = PROVIDER_PROBES[provider];
+  const resolveOsUser = deps.resolveOsUser ?? resolveMemberOsUser;
+  const key = keyOf(user, provider);
   const pending = inflight.get(key);
   if (pending) return pending;
   const p = (async (): Promise<ProbeResult> => {
+    //  기록은 **그 제공자의 것**을 읽는다 — 다른 제공자의 기록을 «원래 있던 것» 으로 넘기면 needsEmptyConfirmation 이 늘 false 를 내
+    //   «전부 사라짐» 보호가 조용히 꺼진다.
     const current = async (): Promise<MemberAiConnectorView> =>
-      (await listMemberAiConnectors({ memberId, includeRemoved: true }))[0] ?? { member_id: memberId, provider: "claude", scan: null, connectors: [] };
+      (await listMemberAiConnectors({ memberId, provider, includeRemoved: true }))[0] ?? { member_id: memberId, provider, scan: null, connectors: [] };
+    //  출시 스위치 — ChatGPT 길이 열리지 않은 워크스페이스에서는 아무것도 하지 않는다(정책보다 먼저 본다: 길이 없으면 정책을 물을 것도 없다).
+    if (provider === "chatgpt" && !(await chatgptCollectEnabled())) return { probed: false, skipped: "switch-off", record: await current() };
     //  정책이 꺼져 있으면 재지 않는다. 못 읽었으면 그것도 재지 않는다(fail-closed — 끈 워크스페이스일 수 있다).
     const policy = await memberAiConnectorsPolicy();
     if (policy !== "allowed") return { probed: false, skipped: policy === "blocked" ? "policy-off" : "policy-unknown", record: await current() };
+    //  전용 홈 — chatgpt 만 띄우기 전에 본다(머리말). 못 정하면 전용 홈이 아닌 것으로 본다(fail-closed — 남의 로그인을 재느니 안 잰다).
+    //   claude 는 종전대로 아래 try 안에서 정한다(공유 홈에서도 재던 동작을 이 판이 바꾸지 않는다).
+    let dedicated: string | null = null;
+    if (provider === "chatgpt") {
+      dedicated = await resolveOsUser(userSlug(user)).catch(() => null);
+      if (!dedicated) return { probed: false, skipped: "shared-home", record: await current() };
+    }
     const now = (deps.now ?? Date.now)();
     if (now - (lastDone.get(key) ?? 0) < RECENT_MS) return { probed: false, skipped: "recent", record: await current() };
-    const run = deps.run ?? (async (u: LivelyUser, os: string | null, script: string) => {
-      try { return await spawnAtLoginSeat(u, os, PROBE_SEAT_KEY, script); }
-      finally { await dropLoginSession(u, PROBE_SEAT_KEY).catch(() => undefined); }   // 확인은 드물다 — 자리를 바로 놓는다(머리말)
+    const run = deps.run ?? (async (u: LivelyUser, os: string | null, script: string, seat: string) => {
+      try { return await spawnAtLoginSeat(u, os, seat, script); }
+      finally { await dropLoginSession(u, seat).catch(() => undefined); }   // 확인은 드물다 — 자리를 바로 놓는다(머리말)
     });
     let parsed: ProbeParse;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const osUser = await resolveMemberOsUser(userSlug(user));
+      const osUser = provider === "chatgpt" ? dedicated : await resolveOsUser(userSlug(user));
       const out = await Promise.race([
-        run(user, osUser, probeScript(loginHomeOf(osUser))),
+        run(user, osUser, spec.script(loginHomeOf(osUser)), spec.seat),
         new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error("timeout")), PROBE_TIMEOUT_MS); }),
       ]);
-      parsed = parseProbeOutput(out);
-      if (needsEmptyConfirmation(parsed.servers, await current())) parsed = { servers: null, error: UNCONFIRMED_EMPTY };
+      parsed = spec.parse(out);
+      if (needsEmptyConfirmation(parsed.servers, await current(), provider)) parsed = { servers: null, error: UNCONFIRMED_EMPTY };
     } catch (e) {
       //  자리를 못 얻었다(노드 용량 등) · 중계 실패 · 시간 초과 — 사유만 남긴다. 원문 출력은 로그에 싣지 않는다(머리말).
+      //   ChatGPT 확인의 출력에는 이메일을 가린 뒤에도 기기 식별 값이 남는다 — 어느 갈래에서도 출력을 로그에 넘기지 않는다.
       const msg = String((e as Error)?.message || e);
       parsed = { servers: null, error: /timeout/i.test(msg) ? "timeout" : /CAPACITY/i.test(msg) ? "no-capacity" : "probe-failed" };
-      logger.warn({ memberId, reason: parsed.error }, "구성원 Claude 커넥터 확인 실패 — 사유만 기록한다(#4427)");
+      logger.warn({ memberId, reason: parsed.error }, provider === "claude"
+        ? "구성원 Claude 커넥터 확인 실패 — 사유만 기록한다(#4427)"
+        : "구성원 ChatGPT 앱 확인 실패 — 사유만 기록한다(#5999)");
     } finally {
       if (timer) clearTimeout(timer);
     }
-    const record = await recordMemberAiConnectors({ memberId, origin: "probe", servers: parsed.servers, error: parsed.error });
+    const record = await recordMemberAiConnectors({ memberId, provider, origin: "probe", servers: parsed.servers, error: parsed.error });
     lastDone.set(key, (deps.now ?? Date.now)());
-    if (parsed.servers) await markReconnected(memberId, claudeAiConnectorsOf(parsed.servers).filter((c) => c.status === "connected").map((c) => c.app), deps.markHealthy);
+    //  건강 되살림은 Claude 확인만 한다(머리말 «제공자» 절).
+    if (provider === "claude" && parsed.servers) await markReconnected(memberId, claudeAiConnectorsOf(parsed.servers).filter((c) => c.status === "connected").map((c) => c.app), deps.markHealthy);
     return { probed: true, skipped: null, record };
   })().finally(() => inflight.delete(key));
   inflight.set(key, p);
