@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
   DISTILL_MCP_TOOLS, DISTILL_CLAUDE_DENY, distillHarnessArgs, mergeCeilings, cronJobOfMarker, isDistillMarker, distillToolCeiling,
-  resetDistillToolCache, type DistillLookups,
+  resetDistillToolCache, distillAlwaysLoad, type DistillLookups,
 } from "./distill-tools.js";
 import { buildDistillerPrompt, type DistillerRow } from "./distiller.js";
 import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
@@ -148,4 +148,38 @@ test("T9 — 판정은 잠깐 담아 둔다(같은 워크스페이스 · 5분) �
   tenant = "t1"; now += 5 * 60_000 + 1;
   await distillToolCeiling("42", "w", d);
   assert.deepEqual(calls, { job: 3, task: 3 }, "5분이 지나면 다시 본다");
+});
+
+// ── #6110 후속 — 앞뒤 비교에서 나온 우회 둘. 행 번호(A · B)는 사양 «#6110 후속» 표의 행이다. ──
+//  한 문장(마침표로 끊은 조각) 안에 낱말이 모두 있어야 한다 — 따로 흩어져 있으면 그 길을 말한 게 아니다.
+const oneSentence = (text: string, words: string[]): boolean => text.split(/(?<=[.。])\s+|\n/).some((x) => words.every((w) => x.includes(w)));
+const LINK_ONLY = ["mode='append'", "출처 한 줄", "derived_from", "본문을 다시 보내지"];
+const TITLE_SAME_SAVE = ["같은 저장", "title", "knowledge_set_title"];
+const batchPrompt = (): string => srcOf("../../scheduler/actions/distill.ts").split("function buildDistillPrompt(")[1] ?? "";
+
+test("A1 · A2 · A3 — 배치 프롬프트와 레인 기본 절차가 «근거만 잇기 = append 출처 한 줄 + derived_from» 과 «제목은 같은 저장에» 를 말한다", () => {
+  const texts = { 배치: batchPrompt(), 레인: buildDistillerPrompt({ distiller: lane(), rows: ROWS, policySummary: "정책" }) };
+  for (const [k, t] of Object.entries(texts)) {
+    assert.ok(t.length > 500, `${k} 프롬프트를 못 읽었다`);
+    assert.ok(oneSentence(t, LINK_ONLY), `${k}: 근거만 잇는 길`);
+    assert.ok(oneSentence(t, TITLE_SAME_SAVE), `${k}: 제목은 같은 저장에`);
+  }
+});
+
+test("A5 — 레인이 절차를 덮어쓰면 덮어쓴 글이 이긴다(기본 문구가 끼어들지 않는다)", () => {
+  const t = buildDistillerPrompt({ distiller: lane({ prompt_sections: { procedure: "[내 절차]\n하나만 해라" } } as Partial<DistillerRow>), rows: ROWS, policySummary: "정책" });
+  assert.ok(t.includes("하나만 해라"));
+  assert.equal(oneSentence(t, LINK_ONLY), false);
+});
+
+test("B1 · B2 · B3 — 상시 로드 표: 증류 도구는 켠다(조직이 끈 것도) · 다른 설정은 둔다 · 원본은 안 바꾼다 · 설정을 못 읽었으면 증류 도구만 · 빈 상한이면 그대로", () => {
+  const base = new Map([["x", true], ["source_get", false]]);
+  const m = distillAlwaysLoad(base, ["source_get", "knowledge_save"]);
+  assert.deepEqual([...m].sort(), [["knowledge_save", true], ["source_get", true], ["x", true]], "B1");
+  assert.deepEqual([...base], [["x", true], ["source_get", false]], "B1 원본이 바뀌었다");
+  assert.deepEqual([...distillAlwaysLoad(undefined, ["a", "b"])], [["a", true], ["b", true]], "B2");
+  const same = distillAlwaysLoad(base, []);
+  assert.deepEqual([...same], [...base], "B3");
+  assert.notEqual(same, base, "B3 새 Map");
+  assert.deepEqual([...distillAlwaysLoad(undefined, DISTILL_MCP_TOOLS)].map(([k]) => k), [...DISTILL_MCP_TOOLS], "증류 도구 전부");
 });

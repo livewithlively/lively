@@ -11,6 +11,7 @@
 //   G4 머리글 = 남의 증류 위탁 → 종전 표면(좁히기를 남에게 걸지 않는다)
 //   G5 머리글 모양 아님 → 종전 표면
 //   G6 닫힌 도구를 부르면 실행되지 않는다(등록되지 않은 도구)
+//   B4 · B5 · B6(#6110 후속) 증류 판이면 증류 도구 전부 상시 로드 표시 · 아니면 종전 · codex 하네스엔 표시 없음
 import crypto from "node:crypto";
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
@@ -81,6 +82,19 @@ try {
   const r = await call("tools/call", { name: "whoami", arguments: {} }, { "x-lively-task": String(mine) });
   const shut = r?.error != null || r?.result?.isError === true;
   chk("G6 닫힌 도구를 부르면 실행되지 않는다", shut, JSON.stringify(r).slice(0, 300));
+
+  //  #6110 후속(사양 B4 · B5 · B6) — 증류 판이면 그 도구들을 상시 로드 표시로 싣는다(불러오기 왕복 없이 바로 쓰게).
+  //   증류 판이 아니면 종전 그대로 · codex 하네스엔 anthropic 표시를 싣지 않는다(하네스별 규칙 — resolveToolMeta).
+  const listTools = async (headers) => (await call("tools/list", {}, headers))?.result?.tools ?? [];
+  const always = (t) => t?._meta?.["anthropic/alwaysLoad"] === true;
+  //   하네스 머리글은 샌드박스 claude 판의 mcp.json 이 싣는 값 그대로다(sandbox-task.ts HARNESS_STAMP) — 없으면 fetch 의 UA 가 «모르는 하네스»라 표시가 꺼진다.
+  const CC = { "x-lively-harness": "claude-code" };
+  const dTools = await listTools({ ...CC, "x-lively-task": String(mine) });
+  chk("B4 증류 판 → 증류 도구 전부 상시 로드", dTools.length > 0 && dTools.every(always), `표시 없는 도구: ${dTools.filter((t) => !always(t)).map((t) => t.name).join(",")}`);
+  const byName = new Map((await listTools(CC)).map((t) => [t.name, t]));
+  chk("B5 증류 판 아님 → 종전(source_get 표시 없음 · knowledge_get 표시 있음)", byName.size > 50 && !always(byName.get("source_get")) && always(byName.get("knowledge_get")));
+  const cTools = await listTools({ "x-lively-task": String(mine), "x-lively-harness": "codex" });
+  chk("B6 증류 판 + codex 하네스 → anthropic 표시 없음", cTools.length > 0 && !cTools.some(always), `표시 있는 도구: ${cTools.filter(always).map((t) => t.name).join(",")}`);
 } catch (e) {
   fail++; console.error(`FAIL 예외 — ${e?.stack ?? e}`);
 } finally {

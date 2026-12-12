@@ -3,7 +3,7 @@
 //  codex 는 `codex exec --json`(0.172.0) 한 판을 실제로 돌려 받은 줄(2026-12-11). 행 번호(C·X·S)는 사양 엣지 표의 행이다.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { streamRunMetrics, tryRunMetrics, sanitizeRunMetrics, TOOL_NAMES_MAX, OTHER_TOOLS } from "./run-metrics.js";
+import { streamRunMetrics, tryRunMetrics, sanitizeRunMetrics, TOOL_NAMES_MAX, OTHER_TOOLS, ERROR_SAMPLE_CHARS, ERROR_SAMPLES_MAX } from "./run-metrics.js";
 
 const j = (o: unknown): string => JSON.stringify(o);
 const assistant = (id: string, content: unknown[], usage: Record<string, number>): string =>
@@ -69,7 +69,8 @@ test("C3 · C4 — 도구는 이름별 호출 · 오류 · 결과 글자 수", (
   const m = streamRunMetrics(claudeStream, "claude")!;
   assert.equal(m.tool_calls, 3);
   assert.equal(m.tool_errors, 1);
-  assert.deepEqual(m.tools["mcp__lively__knowledge_save"], { calls: 2, errors: 1, result_chars: ERR_TEXT.length + j(OK_CONTENT).length });
+  //  #6110 후속(E1) — 오류 결과면 그 글의 첫 줄을 error_samples 로 남긴다.
+  assert.deepEqual(m.tools["mcp__lively__knowledge_save"], { calls: 2, errors: 1, result_chars: ERR_TEXT.length + j(OK_CONTENT).length, error_samples: [ERR_TEXT] });
   assert.deepEqual(m.tools["mcp__lively__knowledge_similar"], { calls: 1, errors: 0, result_chars: j([{ type: "text", text: "비슷한 지식 2건" }]).length });
 });
 
@@ -175,7 +176,7 @@ test("X3 · X4 · X5 — 완료된 것만 한 번 · 실패한 MCP · exit 1 명
   assert.equal(m.tool_calls, 4, "item.started 는 세지 않는다");
   assert.equal(m.tool_errors, 2);
   assert.deepEqual(Object.keys(m.tools).sort(), ["mcp__lively__session_rename", "mcp__lively__whoami", "shell"]);
-  assert.deepEqual(m.tools.shell, { calls: 2, errors: 1, result_chars: 3 });
+  assert.deepEqual(m.tools.shell, { calls: 2, errors: 1, result_chars: 3, error_samples: ["exit 1"] }, "#6110 후속(E10) — 셸 오류는 종료 코드만");
   assert.equal(m.tools["mcp__lively__session_rename"]?.errors, 1);
   assert.equal(m.tools["mcp__lively__whoami"]?.errors, 0);
 });
@@ -222,4 +223,86 @@ test("S7 — 우리가 만든 값은 JSON 왕복 뒤에도 그대로 통과한�
     const made = streamRunMetrics(s, h);
     assert.deepEqual(sanitizeRunMetrics(JSON.parse(JSON.stringify(made))), made);
   }
+});
+
+// ── #6110 후속 — 오류 결과의 첫 줄 앞부분(error_samples). 행 번호(E)는 사양 «C. 실행 기록에 오류 문구 앞부분» 표의 행이다. ──
+//  왜: 앞뒤 비교 때 저장 실패 1건이 서버 거절이었는지를 결과 글자 수로 추정해야 했다(성공한 판은 스트림이 지워진다).
+const errRun = (rs: Array<{ name: string; content: unknown; error?: boolean }>): string => rs.map((r, i) =>
+  assistant(`e${i}`, [{ type: "tool_use", id: `u${i}`, name: r.name, input: {} }], { input_tokens: 1, output_tokens: 1 }) + "\n"
+  + toolResult(`u${i}`, r.content, r.error !== false)).join("\n");
+
+test("E1 · E2 · E3 — 오류 결과는 글(문자열 · 블록 배열)의 비지 않은 첫 줄을 앞뒤 공백 없이 남긴다", () => {
+  const m = streamRunMetrics(errRun([
+    { name: "A", content: "거절: 전체 교체 안 됨\n둘째 줄" },
+    { name: "B", content: [{ type: "text", text: "\n   블록 오류 첫 줄   \n둘째" }] },
+  ]), "claude")!;
+  assert.deepEqual(m.tools.A?.error_samples, ["거절: 전체 교체 안 됨"]);
+  assert.deepEqual(m.tools.B?.error_samples, ["블록 오류 첫 줄"]);
+});
+
+test("E4 — 경계: 정확히 상한 자수는 그대로, 한 자 넘으면 상한 자수로 자른다", () => {
+  const exact = "가".repeat(ERROR_SAMPLE_CHARS);
+  assert.equal(ERROR_SAMPLE_CHARS, 200);
+  const m = streamRunMetrics(errRun([{ name: "A", content: exact }, { name: "B", content: exact + "나" }]), "claude")!;
+  assert.deepEqual(m.tools.A?.error_samples, [exact]);
+  assert.deepEqual(m.tools.B?.error_samples, [exact]);
+});
+
+test("E5 — 같은 문구는 한 번 · 서로 다른 문구는 도구마다 2개까지(오류 수는 다 센다)", () => {
+  const msg = "File does not exist.";
+  const same = streamRunMetrics(errRun([1, 2, 3].map(() => ({ name: "Read", content: msg }))), "claude")!;
+  assert.deepEqual(same.tools.Read, { calls: 3, errors: 3, result_chars: 3 * msg.length, error_samples: [msg] });
+  const diff = streamRunMetrics(errRun(["가", "나", "다"].map((x) => ({ name: "S", content: `오류 ${x}` }))), "claude")!;
+  assert.deepEqual(diff.tools.S?.error_samples, ["오류 가", "오류 나"]);
+  assert.equal(diff.tools.S?.errors, 3);
+});
+
+test("E6 — 판 전체 상한(12)에서 멈춘다(도구 7개 × 서로 다른 오류 2개 = 14)", () => {
+  const rs: Array<{ name: string; content: unknown }> = [];
+  for (let t = 0; t < 7; t++) for (let k = 0; k < 2; k++) rs.push({ name: `T${t}`, content: `T${t} 오류 ${k}` });
+  const m = streamRunMetrics(errRun(rs), "claude")!;
+  assert.equal(ERROR_SAMPLES_MAX, 12);
+  assert.equal(Object.values(m.tools).flatMap((x) => x.error_samples ?? []).length, ERROR_SAMPLES_MAX);
+  assert.equal(m.tool_errors, 14, "오류 수는 상한과 상관없이 다 센다");
+});
+
+test("E7 · E8 — 성공 결과는 남기지 않는다(칸 없음) · 오류 결과의 글이 비었거나 없으면 칸을 만들지 않는다(오류 수는 센다)", () => {
+  const m = streamRunMetrics(errRun([
+    { name: "OK", content: "자료 본문 내용", error: false },
+    { name: "E", content: "   \n  " },
+    { name: "N", content: undefined },
+    { name: "Z", content: [{ type: "image", source: {} }] },
+  ]), "claude")!;
+  assert.equal("error_samples" in m.tools.OK!, false, "성공 결과의 글은 싣지 않는다");
+  assert.ok(!JSON.stringify(m).includes("자료 본문"));
+  for (const k of ["E", "N", "Z"]) {
+    assert.equal(m.tools[k]?.errors, 1, k);
+    assert.equal("error_samples" in m.tools[k]!, false, `${k} 빈 문자열을 남기지 않는다`);
+  }
+});
+
+test("E9 · E10 — codex: 실패한 MCP 는 오류 글({message} · 문자열)을, 실패한 셸 명령은 출력 대신 종료 코드만", () => {
+  const m = streamRunMetrics(codexStream, "codex")!;
+  assert.deepEqual(m.tools["mcp__lively__session_rename"]?.error_samples, ["denied"]);
+  const s = streamRunMetrics([
+    j({ type: "item.completed", item: { id: "a", type: "mcp_tool_call", server: "lively", tool: "knowledge_save", error: "증류 배치에서는 전체 교체 안 됨", status: "failed" } }),
+    j({ type: "item.completed", item: { id: "b", type: "command_execution", command: "cat x", aggregated_output: "자료 본문 내용\n", exit_code: 2, status: "completed" } }),
+  ].join("\n"), "codex")!;
+  assert.deepEqual(s.tools["mcp__lively__knowledge_save"]?.error_samples, ["증류 배치에서는 전체 교체 안 됨"]);
+  assert.deepEqual(s.tools.shell?.error_samples, ["exit 2"]);
+  assert.ok(!JSON.stringify(s).includes("자료 본문"), "셸 출력은 기록에 없다");
+});
+
+test("E11 — sanitize: 문자열만 · 앞뒤 공백 없이 · 도구당 2개 · 상한 자수 · 빈 것 버림 · 판 전체 12개 · 남는 게 없으면 칸 없음", () => {
+  const tools: Record<string, unknown> = {
+    a: { calls: 3, errors: 3, result_chars: 0, error_samples: [7, "  하나  ", "", "하나", "x".repeat(ERROR_SAMPLE_CHARS + 50), "셋"] },
+    b: { calls: 1, errors: 1, result_chars: 0, error_samples: "배열이 아님" },
+    c: { calls: 1, errors: 1, result_chars: 0, error_samples: [null, "   "] },
+  };
+  for (let i = 0; i < 8; i++) tools[`m${i}`] = { calls: 2, errors: 2, result_chars: 0, error_samples: [`m${i}-1`, `m${i}-2`] };
+  const m = sanitizeRunMetrics({ v: 1, harness: "claude", tools })!;
+  assert.deepEqual(m.tools.a?.error_samples, ["하나", "x".repeat(ERROR_SAMPLE_CHARS)]);
+  assert.equal("error_samples" in m.tools.b!, false, "배열이 아니면 버린다");
+  assert.equal("error_samples" in m.tools.c!, false, "남는 게 없으면 칸이 없다");
+  assert.equal(Object.values(m.tools).flatMap((x) => x.error_samples ?? []).length, ERROR_SAMPLES_MAX, "판 전체 상한");
 });

@@ -16,7 +16,10 @@ export function distillReplaceRefusal(o: { name: string; version: number | null;
     + "기존 본문에는 다른 사람이 쓴 절이 있을 수 있어 통째로 다시 쓰지 않습니다. 같은 name 으로 다시 저장하되: "
     + "내용을 보탤 땐 mode='append'(body_md 는 끝에 덧붙일 조각만), 본문 일부를 고칠 땐 mode='edit' + edits=[{old, new}]"
     + "(old 는 지금 본문 그대로 — knowledge_get 으로 그 부분을 읽어 옮긴다. 여러 곳이면 edits 를 여러 개)로 보낸다. "
-    + "derived_from(이번 자료 id)은 그대로 싣는다. 다른 주제의 새 지식을 만들려던 것이면 겹치지 않는 다른 name 으로 저장한다.";
+    + "derived_from(이번 자료 id)은 그대로 싣는다. 다른 주제의 새 지식을 만들려던 것이면 겹치지 않는 다른 name 으로 저장한다. "
+    //  #6110 후속 — 거절 뒤 두 번째 시도가 가장 싼 길로 가게: 근거만 잇는 경우와 제목.
+    + "내용이 이미 다 들어 있고 근거만 이으려면 mode='append' 에 출처 한 줄과 derived_from 만 싣는다. "
+    + "제목도 바꾸려면 그 저장에 title 을 함께 싣는다(제목만이면 knowledge_set_title).";
 }
 
 const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
