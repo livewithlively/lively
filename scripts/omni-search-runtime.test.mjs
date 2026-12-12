@@ -32,6 +32,10 @@
 //  G25 Alt+Enter 는 새 화면으로 연다(가이드 표기 · 고치기 전 동작)
 //  G26 대화는 세션의 일부다 — «대화» 탭·배지·묶음이 없다 · 대화로 걸린 세션도 «세션» 배지 · 세션 탭에 대화로 걸린 세션이 선다
 //      (원준 2026-10-04 «대화도 세션 안의 대화인데 굳이 나눌 필요가 있나»)
+//  G28 한글 조합 중에는 낱자마다 묻지 않는다 — «주택ㄷ» · «주택다» 는 서버에 가지 않고, 손을 멈춘 «주택담» 만 간다
+//  G29 한 글자는 바로 묻지 않고 오래 멈췄을 때만 묻는다 · 한 글자로는 뜻 비슷(벡터)을 묻지 않는다
+//  G30 크롬처럼 조합이 input 없이 끝나도(방향키 · 클릭) 낱자까지 넣어 다시 묻는다 — «주택ㄷ» 에서 멈추면 «주택», 끝나면 «주택ㄷ»
+//  G31 결과가 떠 있을 때 낱자 하나만 조합 중이면 목록을 비우지 않는다
 //  G27 최근 검색 줄은 시계 그림(표의 clock) — 종류(바로 가기)의 창 그림이 아니다(원준 2026-10-04 «최근 검색 아이콘이 왜 저거인지»)
 //
 // 안 A «목록 + 미리보기»(원준 2026-10-04 «A안으로 가자. 기능까지 다 구현» · «뭐든 내부 안까지 … 다 구현해»):
@@ -604,7 +608,7 @@ async function PAGE_MAIN() {
     // ── G24 칩 하나 + 꽉 찬 채널 → 더 보기(앞 장면의 기간 «오늘» 이 남아 있어 시각은 오늘 안에 둔다) ──
     tabEl("know")?.click();
     await sleep(60);
-    await search("꽉");
+    await search("꽉 찬");
     R.moreShown = !$(".v2-omni-more").hidden;
     R.moreRows0 = document.querySelectorAll(".v2-omni-row").length;
     n0 = log.length;
@@ -759,6 +763,64 @@ async function PAGE_MAIN() {
     send({ type: "lively-omni-open" });
     await sleep(60);
     R.keySignalCloses = !OM.omniIsOpen();
+
+    // ── G28 한글 조합 ──
+    {
+      if (!OM.omniIsOpen()) OM.omniOpen();
+      const inp = $(".v2-omni-in");
+      inp.value = ""; inp.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(60);
+      const from = log.length;
+      const compose = async (v, ms) => { inp.value = v; inp.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: v.slice(-1) })); await sleep(ms); };
+      inp.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      await compose("주택ㄷ", 220);
+      await compose("주택다", 220);
+      await compose("주택담", 600);
+      R.imeReqs = log.slice(from);
+      inp.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "담" }));
+      await waitFor(isSettled); await sleep(40);
+    }
+    // ── G30 input 없이 끝나는 조합(크롬) ──
+    {
+      const inp = $(".v2-omni-in");
+      inp.value = ""; inp.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(60);
+      const from = log.length;
+      inp.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      inp.value = "슬랙ㄷ"; inp.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: "ㄷ" }));
+      await sleep(500);
+      R.endMid = log.slice(from);
+      inp.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ㄷ" }));
+      await sleep(400);
+      await waitFor(isSettled); await sleep(40);
+      R.endAfter = log.slice(from);
+    }
+    // ── G31 낱자만 조합 중 ──
+    {
+      const inp = $(".v2-omni-in");
+      await search("슬랙");
+      R.jamoRows0 = document.querySelectorAll(".v2-omni-row").length;
+      const from = log.length;
+      inp.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      inp.value = "ㄷ"; inp.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true, data: "ㄷ" }));
+      await sleep(500);
+      R.jamoRows1 = document.querySelectorAll(".v2-omni-row").length;
+      R.jamoReqs = log.slice(from);
+      inp.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ㄷ" }));
+      await sleep(800);
+      await waitFor(isSettled); await sleep(40);
+    }
+    // ── G29 한 글자 ──
+    {
+      const inp = $(".v2-omni-in");
+      const from = log.length;
+      inp.value = "봇"; inp.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(300);
+      R.oneEarly = log.slice(from);
+      await sleep(600);
+      await waitFor(isSettled); await sleep(40);
+      R.oneLate = log.slice(from);
+    }
 
     // ── G18 닫으면 끊는다 ──
     CONV_HANG = true;
@@ -1120,6 +1182,18 @@ check(/서버에 오류가 났습니다/.test(R.err500Note || "") && !/internal_
 // G19·G20
 check(/k-minutes/.test(R.wsOpened?.ws2 || "") && R.wsOpened?.baseSame === true, "G19 최근 연 것은 워크스페이스별 열쇠에 — 기본 열쇠는 그대로", JSON.stringify(R.wsOpened));
 check(R.openSignalKeeps === true && R.keySignalCloses === true, "G20 «여는» 신호는 열린 창을 닫지 않고 · 키 신호는 닫는다", JSON.stringify({ keep: R.openSignalKeeps, close: R.keySignalCloses }));
+// G28·G29
+{
+  const qs = reqOf(R.imeReqs || [], "/api/ui/knowledge-screen/search?").filter((l) => !/mode=count/.test(l)).map((l) => new URLSearchParams(l.split("?")[1]).get("q"));
+  check(qs.length === 1 && qs[0] === "주택담", "G28 한글 조합 중간 글자(주택ㄷ · 주택다)로는 묻지 않고 멈춘 글만 묻는다", JSON.stringify(qs));
+}
+check(Array.isArray(R.oneEarly) && R.oneEarly.length === 0, "G29 한 글자는 바로 묻지 않는다", JSON.stringify(R.oneEarly));
+check(reqOf(R.oneLate || [], "/api/ui/knowledge-screen/search?").length >= 1 && !reqOf(R.oneLate || [], "/api/ui/knowledge/similar").length, "G29 오래 멈추면 묻되 뜻 비슷은 묻지 않는다", JSON.stringify(R.oneLate));
+{
+  const kq = (reqs) => reqOf(reqs || [], "/api/ui/knowledge-screen/search?").filter((l) => !/mode=count/.test(l)).map((l) => new URLSearchParams(l.split("?")[1]).get("q"));
+  check(JSON.stringify(kq(R.endMid)) === '["슬랙"]' && JSON.stringify(kq(R.endAfter)) === '["슬랙","슬랙ㄷ"]', "G30 input 없이 조합이 끝나도 낱자까지 넣어 다시 묻는다", JSON.stringify({ mid: kq(R.endMid), after: kq(R.endAfter) }));
+}
+check(R.jamoRows0 > 0 && R.jamoRows1 === R.jamoRows0 && Array.isArray(R.jamoReqs) && R.jamoReqs.length === 0, "G31 낱자 하나만 조합 중이면 앞 결과를 두고 묻지 않는다", JSON.stringify({ r0: R.jamoRows0, r1: R.jamoRows1, reqs: R.jamoReqs }));
 // G18
 check(R.hangStarted >= 1 && R.hangAborted === true, "G18 창을 닫으면 진행 중인 요청을 끊는다", JSON.stringify({ s: R.hangStarted, a: R.hangAborted }));
 // W
