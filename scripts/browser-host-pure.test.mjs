@@ -27,6 +27,24 @@ const { loadAndWait, captureFrame, scrollPlan, hostErrorKind, PAUSED_MSG, NO_TAB
 const { BrowserRevealHub, BROWSER_REVEAL_REPLAY_MS, browserRevealSlot } = await import(join(root, "public/app/lib/browser-reveal.js"));
 const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDOFF_WAKE_FAIL, HANDOFF_REPLAY_MS, HANDOFF_WAKE_MS } = await import(join(root, "public/app/v2/browser-host-kit.js"));
 
+// ── BL. «빈 화면으로»(#5999 · 운영 실측 2026-12-13) — AI 가 `about:blank` 을 열면 탭을 비운다. 구글 검색이 열리면 안 된다 ──
+//  BL1 ★ about:blank 판정 — 앞뒤 공백 · 대소문자 무시 · 그 밖의 about: · 빈 값 · 주소 · 검색어는 아니다
+//  BL2 대조 — 주소 정규화는 about:blank 을 검색어로 읽는다(그래서 이동이 이 판정을 먼저 봐야 한다)
+//  BL3 ★ 배선 — 이동(opNavigate)은 빈 화면이면 정규화 전에 탭을 비우고 · 새 탭은 주소 없이 연다
+{
+  const { isBlankUrl } = await import(join(root, "public/app/v2/browser-host-kit.js"));
+  const { normWebUrl } = await import(join(root, "public/app/v2/web-url.js"));
+  for (const v of ["about:blank", " about:blank ", "ABOUT:BLANK", "About:Blank\n"]) assert.equal(isBlankUrl(v), true, `★ BL1 빈 화면을 못 알아본다: ${JSON.stringify(v)}`);
+  for (const v of ["", null, undefined, "about:config", "about:blank#x", "about:blank?x", "https://about:blank", "blank", "about blank", 0]) assert.equal(isBlankUrl(v), false, `BL1 빈 화면이 아닌데 그렇다고 한다: ${JSON.stringify(v)}`);
+  assert.match(normWebUrl("about:blank", "https://gw.example"), /^https:\/\/www\.google\.com\/search\?q=about/, "BL2 대조가 무너졌다 — 정규화가 about:blank 을 어떻게 읽는지 달라졌다(이 시험의 전제를 다시 볼 것)");
+  const hostSrc = readFileSync(join(root, "web/v2/browser-host.ts"), "utf8");
+  const nav = /async function opNavigate\([\s\S]*?\n\}/.exec(hostSrc)?.[0] ?? "";
+  assert.match(nav, /if \(a\.url && isBlankUrl\(a\.url\)\) \{[\s\S]{0,260}?blankTab\(t\);\s*\} else if \(a\.url\) \{\s*const u = normWebUrl\(/, "★ BL3 이동이 빈 화면을 정규화에 넣는다(«about:blank» 를 찾는 구글 검색이 열린다)");
+  assert.match(hostSrc, /const u = a\.url && !isBlankUrl\(a\.url\) \? normWebUrl\(String\(a\.url\)\) : '';/, "BL3 새 탭이 빈 화면을 검색으로 연다");
+  ok(true, "BL «빈 화면으로» — 판정 · 정규화 대조 · 이동과 새 탭의 배선");
+}
+
+
 // ── ⓗ 사람에게 넘기기의 답(#5999 · 2026-12-12 리니어 실측) ───────────────────────────────
 //  넘기기 기다림을 모든 하네스에서 50초씩 나눈다 · 나눠 기다리던 틈에 온 답은 같은 부탁을 다시 부른 AI 에게 준다 ·
 //  아무 AI 도 안 가져가면 세션에 말을 넣어 깨운다(AI 가 기다리다 떠난 뒤 [완료]를 눌러도 멈추지 않게).

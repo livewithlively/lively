@@ -19,7 +19,7 @@ import {
 import { type UploadFile, callSource, evalSource, pageCaretEnd, pageFill, pageFocus, pageHasText, pageRead, pageRefPoint, pageScrollBy, pageScrollState, pageText, pageUpload } from '../lib/browser-page.js';
 import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
-  dialogAnswer, dialogHeadText, dialogOpenedNote, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
+  dialogAnswer, dialogHeadText, dialogOpenedNote, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard } from './browser-focus-guard.js';
 import { localVault, registerLocalMeta } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
 import { sessionRoute } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
@@ -498,8 +498,9 @@ async function opTabs(S: string, a: Record<string, any>): Promise<unknown> {
     while (nos.has(n)) n++;
     const key = keyOfTab(S, n);
     //  주소를 먼저 검사한다 — 정규화는 지금 http(s) 아니면 검색어로 바꾸지만, 그 불변식을 여기서도 못 박는다(file: · javascript: 를 싣지 않게).
-    const u = a.url ? normWebUrl(String(a.url)) : '';
-    if (a.url && !/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
+    //  `about:blank` 은 «빈 새 탭» 이다 — 주소 없이 여는 것과 같다(정규화에 넣으면 구글 검색이 열린다 — isBlankUrl).
+    const u = a.url && !isBlankUrl(a.url) ? normWebUrl(String(a.url)) : '';
+    if (a.url && !isBlankUrl(a.url) && !/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
     const t = ensureTab(key, 'about:blank');
     current.set(S, key);
     markAi(t);
@@ -557,7 +558,10 @@ async function opNavigate(S: string, a: Record<string, any>): Promise<unknown> {
     const ms = Math.max(1_000, Math.min(120_000, Number(a.timeout_ms) || 30_000));
     //  대화상자에 멈춘 페이지는 다른 주소로 못 간다 — 떠 있던 것을 취소로 닫고 간다(브라우저도 이동하면 그 창을 거둔다). 무엇을 닫았는지 알린다.
     const closed: TabDialog[] = t.dialogs.length ? await dismissDialogs(t) : [];
-    if (a.url) {
+    if (a.url && isBlankUrl(a.url)) {
+      //  «빈 화면으로» — 정규화에 넣으면 검색어로 읽혀 구글 검색이 열린다(browser-host-kit isBlankUrl). 탭을 비우고 주소도 잊는다.
+      blankTab(t);
+    } else if (a.url) {
       const u = normWebUrl(String(a.url));
       if (!/^https?:\/\//i.test(u)) throw new Error('http(s) 주소만 열 수 있습니다: ' + a.url);
       await navThrough(t, () => t.view.loadURL(u), ms, closed);
