@@ -16,7 +16,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const SRC = process.env.OMNI_TYPING_SRC || path.join(root, "web/lib/omni-typing.ts");
 const out = mkdtempSync(path.join(tmpdir(), "omni-typing-"));
 execFileSync(
-  path.join(root, "node_modules/.bin/tsc"),
+  path.join(root, "node_modules/typescript/bin/tsc"),
   [SRC, "--rootDir", path.dirname(SRC), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
   { stdio: "inherit" },
 );
