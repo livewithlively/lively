@@ -44,6 +44,12 @@ export interface ProcEntry {
    * tty 가 없으면 -1/0.
    */
   tpgid?: number;
+  /**
+   * #6174 — 그 프로세스의 **세션 id**(/proc/<pid>/stat session · 리눅스 `ps -o sid`). «하네스와 같은 세션에 남아 있나» 를 가른다
+   *  (sessionJobDetails 의 codex 도우미 판별). macOS 의 ps 는 이 값을 주지 않는다(`sess` 칸이 0) — 그 면에선 undefined 로 두고
+   *  tpgid(같은 제어 터미널의 포그라운드 그룹)로 같은 것을 가른다. 못 읽으면 undefined.
+   */
+  sid?: number;
 }
 
 /** `/proc/<pid>/status` 본문 → 엔트리. PPid 가 없으면(형식 불일치) null. 순수 함수 — 픽스처로 단위테스트. */
@@ -62,38 +68,47 @@ export function parseProcStatus(text: string): ProcEntry | null {
  * ⚠ comm(2번째 필드)에는 **공백·괄호가 들어간다**(`(npm exec (x))`). 그래서 앞에서 세면 안 되고,
  *  **마지막 `)` 뒤**부터 세야 한다 — 그 뒤로 state(3) · ppid(4) · pgrp(5) · session(6) · tty_nr(7) · tpgid(8).
  */
-export function parseProcStat(text: string): { pgid: number; tpgid: number } | null {
+export function parseProcStat(text: string): { pgid: number; tpgid: number; sid?: number } | null {
   const close = text.lastIndexOf(")");
   if (close < 0) return null;
   const rest = text.slice(close + 1).trim().split(/\s+/);   // [state, ppid, pgrp, session, tty_nr, tpgid, …]
-  const pgid = Number(rest[2]), tpgid = Number(rest[5]);
+  const pgid = Number(rest[2]), tpgid = Number(rest[5]), sid = Number(rest[3]);
   if (!Number.isInteger(pgid)) return null;
-  return { pgid, tpgid: Number.isInteger(tpgid) ? tpgid : -1 };
+  return { pgid, tpgid: Number.isInteger(tpgid) ? tpgid : -1, ...(Number.isInteger(sid) && sid > 0 ? { sid } : {}) };
 }
 
 /**
  * `ps -eo pid=,ppid=,pgid=,tpgid=,rss=,comm=` 출력 → 표. **macOS 경로**(리눅스는 /proc 가 정본).
  *  순수 함수 — 픽스처로 단위테스트한다. rss 는 ps 가 kB 로 준다(리눅스 VmRSS 와 같은 단위).
  *  comm 은 공백을 품을 수 있어 **마지막 필드로 통째로** 받는다(앞 5개만 잘라 쓴다).
+ *  #6174 — `opts.sid` 면 rss 뒤에 세션 id 칸이 하나 더 있는 모양(`…,rss=,sid=,comm=` — PS_COLUMNS_WITH_SID)으로 읽는다.
+ *   세션 컨테이너(리눅스 procps) 프로브 전용이다 — macOS 의 ps 엔 그 칸이 없다.
  */
-export function parsePsTable(stdout: string): Map<number, ProcEntry> {
+export function parsePsTable(stdout: string, opts: { sid?: boolean } = {}): Map<number, ProcEntry> {
   const table = new Map<number, ProcEntry>();
+  const nums = opts.sid ? 6 : 5;
   for (const line of stdout.split("\n")) {
-    const f = line.trim().split(/\s+/, 5);
-    if (f.length < 5) continue;
-    const [pid, ppid, pgid, tpgid, rssKb] = f.map(Number);
+    const f = line.trim().split(/\s+/, nums);
+    if (f.length < nums) continue;
+    const [pid, ppid, pgid, tpgid, rssKb, sid] = f.map(Number);
     if (![pid, ppid, pgid, rssKb].every(Number.isInteger) || !pid || pid <= 0) continue;
-    // comm 은 5개 필드 뒤 나머지 전부(공백 포함). split(limit) 은 나머지를 버리므로 직접 잘라 낸다.
+    // comm 은 숫자 필드 뒤 나머지 전부(공백 포함). split(limit) 은 나머지를 버리므로 직접 잘라 낸다.
     let rest = line.trim();
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < nums; i++) {
       const sp = rest.search(/\s/);
       if (sp < 0) { rest = ""; break; }        // 필드가 모자란 줄 — 이름 없이 둔다(숫자 축은 이미 검증됐다)
       rest = rest.slice(sp).trimStart();
     }
-    table.set(pid!, { ppid: ppid!, rssKb: rssKb!, name: rest, pgid: pgid!, tpgid: Number.isInteger(tpgid) ? tpgid! : -1 });
+    table.set(pid!, {
+      ppid: ppid!, rssKb: rssKb!, name: rest, pgid: pgid!, tpgid: Number.isInteger(tpgid) ? tpgid! : -1,
+      ...(opts.sid && Number.isInteger(sid) && sid! > 0 ? { sid: sid! } : {}),
+    });
   }
   return table;
 }
+
+/** #6174 — 세션 컨테이너(리눅스 procps) 프로브가 쓰는 ps 칸. `parsePsTable(out, { sid: true })` 와 한 벌이다. */
+export const PS_COLUMNS_WITH_SID = "pid=,ppid=,pgid=,tpgid=,rss=,sid=,comm=";
 
 /**
  * pid → {ppid, rssKb, name, pgid, tpgid} 표를 뜬다. 읽기에 실패하면 **빈 맵**(절대 throw 안 함 — 회수 tick 을
@@ -131,7 +146,7 @@ export async function readProcTable(): Promise<Map<number, ProcEntry>> {
       // pgrp·tpgid 는 status 에 없다(stat 에만 있다). 못 읽어도 엔트리는 남긴다 — RSS 축은 그대로 살아야 한다.
       try {
         const g = parseProcStat(await fsp.readFile(`/proc/${name}/stat`, "utf8"));
-        if (g) { e.pgid = g.pgid; e.tpgid = g.tpgid; }
+        if (g) { e.pgid = g.pgid; e.tpgid = g.tpgid; if (g.sid) e.sid = g.sid; }
       } catch { /* 방금 죽었다 — 그룹만 모르는 채로 둔다 */ }
       table.set(Number(name), e);
     } catch { /* 방금 죽었거나 hidepid — 건너뛴다 */ }
@@ -231,11 +246,15 @@ export function sessionJobDetails(table: Map<number, ProcEntry>, panePids: Map<s
     //  ⓐ 는 pane 자신이 하네스인 배치(tpgid == pane 그룹)도 정확히 «안다»고 말한다 — 그 경우 pane 밑의
     //  새 그룹은 전부 작업이다. 그래서 확정 여부를 «새 그룹을 찾았나» 가 아니라 **이 플래그**로 판정한다.
     let harnessKnown = false;
+    //  #6174 — pane 의 세션 id · 제어 터미널 포그라운드 그룹. «하네스와 같은 세션에 남은 자식» 을 가르는 재료다(아래 sameSessionHelperGroups).
+    const paneSids = new Set<number>();
+    const paneTtyFg = new Set<number>();
     for (const r of roots) {
       const e = table.get(r);
       if (!e) continue;
       if (e.pgid && e.pgid > 0) { spine.add(e.pgid); paneGroups.add(e.pgid); }
-      if (e.tpgid && e.tpgid > 0) { spine.add(e.tpgid); harnessKnown = true; }   // pane tty 의 포그라운드(실커널)
+      if (e.tpgid && e.tpgid > 0) { spine.add(e.tpgid); harnessKnown = true; paneTtyFg.add(e.tpgid); }   // pane tty 의 포그라운드(실커널)
+      if (e.sid && e.sid > 0) paneSids.add(e.sid);
     }
     // ── 하네스 그룹을 찾는다 — **tpgid 가 없어도** ────────────────────────────────────────────
     //  gVisor 는 procfs 에 tty 를 안 채운다(실측 2026-09-04 매니지드 세션 컨테이너: pane 프로세스도
@@ -291,14 +310,62 @@ export function sessionJobDetails(table: Map<number, ProcEntry>, panePids: Map<s
     for (const [pid, e] of sub) {
       if (e.pgid && pid === e.pgid && spine.has(e.pgid) && !paneGroups.has(e.pgid)) harnessExes.add(exeOf(e.name));
     }
+    const helperGroups = sameSessionHelperGroups(table, sub, spine, paneSids, paneTtyFg);
     const found: string[] = [];
     for (const [, e] of sub) {
       if (found.length >= JOB_EVIDENCE_MAX) break;
       if (!e.pgid || e.pgid <= 0 || spine.has(e.pgid)) continue;
       if (harnessExes.has(exeOf(e.name))) continue;              // 하네스가 띄운 자기 자신(도우미) — 작업 아님
+      if (helperGroups.has(e.pgid)) continue;                    // #6174 — 하네스 세션에 남은 상주 도우미(codex 의 MCP 서버 · code-mode host)
       found.push(`${(e.name || "?").slice(0, 24)}(pgid ${e.pgid})`);
     }
     if (found.length) out.set(sid, found);
+  }
+  return out;
+}
+
+/**
+ * #6174 — 상주 도우미를 **새 그룹으로, 그러나 자기 세션 안에** 띄우는 하네스(실행파일 이름). 지금은 codex 하나다.
+ *
+ * ── 왜 (실측 2026-12-13 · 매니지드 세션 컨테이너 30개 중 코덱스 18개가 «완료» 인 채 최장 21일 남았다) ──
+ *  sessionJobDetails 의 전제는 «상주 자식은 하네스의 그룹을 물려받고, 새 그룹은 작업이다» 인데 그건 claude 의 모양이다. codex 는 반대로
+ *   상주 자식(MCP stdio 서버 · `codex-code-mode-host`)을 전부 `process_group(0)` — **새 그룹** — 으로 띄운다(openai/codex
+ *   rmcp-client/src/stdio_server_launcher.rs `ProcessMode::NewGroup` · core/src/code_mode_host.rs `command.process_group(0)`).
+ *   그래서 codex 세션은 하네스가 떠 있는 한 늘 «작업 있음» 이었고, 종료 규칙(kept.jobs)도 옛 회수기(skipReasons.jobs)도 그 세션을 끄지 못했다.
+ *   같은 모양이 원격 PC(맥)에도 있다 — 2026-12-13 맥미니: 코덱스 세션마다 `codex-code-mode-host` 가 자기 그룹, 최장 11일.
+ *  가르는 법 — **세션**: codex 가 모델의 명령을 돌릴 때는 새 **세션**을 만든다(셸 도구 `detach_from_tty` = setsid · unified exec 의 PTY·파이프 둘 다
+ *   `ProcessMode::NewSession` — core/src/spawn.rs · utils/pty/src/{pty,pipe}.rs). 상주 도우미는 그룹만 새로 받고 codex 의 세션 · 제어 터미널에
+ *   그대로 남는다. 그러니 «하네스가 직접 띄운 그룹 리더인데 **pane 과 같은 세션**» 이면 도우미고, 세션이 다르면 작업이다.
+ *   «같은 세션» 은 sid 로 본다(리눅스 /proc · 세션 컨테이너 ps). sid 를 못 받는 면(macOS ps)에서는 «제어 터미널의 포그라운드 그룹이 pane 과 같다»
+ *   로 본다 — setsid 한 자식은 제어 터미널이 없고(tpgid 0), PTY 로 뜬 자식은 다른 터미널이라 값이 다르다.
+ *  ⚠ 이름을 여기 적는 이유: 다른 하네스가 명령을 «새 그룹 · 같은 세션» 으로 돌린다면(재 보지 않았다) 이 규칙이 그 **작업**을 도우미로 읽어
+ *   도는 일을 끈다. 그래서 프로세스 모양을 실제로 잰 하네스에만 건다 — 모르는 하네스는 종전대로(새 그룹 = 작업) 남는다.
+ *  ⓘ 실패 방향: 세션을 못 가리면(sid 도 tpgid 도 없음) 도우미로 치지 않는다 = 종전 동작(그 세션은 남는다).
+ */
+const SAME_SESSION_HELPER_HARNESSES: ReadonlySet<string> = new Set(["codex"]);
+
+/**
+ * #6174 — 하네스가 **자기 세션 안에** 새 그룹으로 띄운 상주 도우미의 그룹들(SAME_SESSION_HELPER_HARNESSES 머리말). 없으면 빈 집합.
+ *  조건 셋이 모두 참인 프로세스의 그룹이다: ① 그 하네스 프로세스가 **직접** 띄웠다(부모의 실행파일이 그 하네스다)
+ *   ② 자기 그룹의 리더다(process_group(0)) ③ pane 과 같은 세션이다.
+ *  그 그룹을 물려받은 후손(도우미가 띄운 자식)도 같은 그룹이라 함께 빠진다. 도우미 밑에서 새 그룹·새 세션으로 뜬 것은 작업으로 남는다.
+ *  ① 을 «부모가 하네스 그룹» 이 아니라 «부모가 그 하네스» 로 보는 이유: pane 이 사람의 셸이면 그 셸이 작업 제어로 준 새 그룹(사람이 `&` 로 띄운 일)이
+ *   같은 세션에 있다 — 그건 부모가 셸이라 빠지지 않는다. 사람이 작업으로 띄운 codex(새 세션) 밑의 도우미는 ③ 에서 걸러진다(pane 과 세션이 다르다).
+ */
+function sameSessionHelperGroups(
+  table: Map<number, ProcEntry>, sub: ReadonlyArray<[number, ProcEntry]>,
+  spine: ReadonlySet<number>, paneSids: ReadonlySet<number>, paneTtyFg: ReadonlySet<number>,
+): Set<number> {
+  const out = new Set<number>();
+  //  ③ — sid 를 아는 표면 sid 만 믿는다(gVisor 는 tpgid 를 안 채운다). sid 가 아예 없는 표(macOS)에서만 제어 터미널 포그라운드로 가른다.
+  const sameSession = (e: ProcEntry): boolean =>
+    e.sid !== undefined ? e.sid > 0 && paneSids.has(e.sid)
+      : paneSids.size === 0 && !!e.tpgid && e.tpgid > 0 && paneTtyFg.has(e.tpgid);
+  for (const [pid, e] of sub) {
+    if (!e.pgid || e.pgid <= 0 || spine.has(e.pgid) || pid !== e.pgid) continue;
+    const parent = table.get(e.ppid);
+    if (!parent || !SAME_SESSION_HELPER_HARNESSES.has(exeOf(parent.name))) continue;
+    if (sameSession(e)) out.add(e.pgid);
   }
   return out;
 }
