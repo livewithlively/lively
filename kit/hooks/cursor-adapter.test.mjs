@@ -372,23 +372,35 @@ try {
       eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [of("run-custom.mjs", ev).length, of("work-flag.mjs", ev).length, of("run-custom.mjs", ev)[0]?.argv?.[0]], [1, 1, claudeEv]);
     stub("run-custom.mjs"); stub("work-flag.mjs");
   }
-  // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 뒤 작업이 늦게 떠도(기동 1초) 그 work-flag 가 느려도(0.8초) 바로 뒤 stop 의
-  //  보고가 먼저 도착하지 않는다. (차례가 없으면 stop 의 «쉼» 이 먼저 기록되고 «작업 중» 이 뒤늦게 덮는다.) 다른 세션은 서로 기다리지 않는다.
+  // [E12] 세션별 차례 — 짧은 턴: beforeSubmitPrompt 의 뒤 작업이 늦게 떠도(기동 1초) 바로 뒤 stop 의 보고가 먼저 도착하지 않는다.
+  //  (차례가 없으면 stop 의 «쉼» 이 먼저 기록되고 «작업 중» 이 뒤늦게 덮는다.) 다른 세션은 서로 기다리지 않는다.
   //  기동 지연 주입: CI 에서 부하로 앞 뒤 작업의 node 기동이 늦어 stop 의 뒤 작업이 자물쇠를 먼저 잡았다(run 48999455013 · 48939321000
-  //   — 자연스러운 앞섬은 0.1~0.4초뿐). 차례가 «자물쇠에 먼저 닿은 쪽» 이면 이 행이 매번 빨갛다. 지연+느린 work-flag(1.8초)는 종전
-  //   2초보다 짧게 잡았다 — 파일 시간 예산(45초)에서 R46 몫을 덜어 낸다. 순서 단언은 이 합과 무관하고 R23a 만 이 합을 여유로 쓴다.
+  //   — 자연스러운 앞섬은 0.1~0.4초뿐). 차례가 «자물쇠에 먼저 닿은 쪽» 이면 이 행이 매번 빨갛다.
   //  미끼 번호표 둘 — 같은 세션의 죽은 번호표(1분 묵음)는 넘고, 다른 세션의 번호표는 기다리지 않는다(못 하면 상한 25초를 기다려 빨갛다).
+  //  ⚠ 시간 여유에 기대지 않는다: 앞 턴(beforeSubmitPrompt)의 뒤 작업은 동기화 몫(run-custom · LIVELY_HOOK_ONLY)에서 시험이 문 파일로
+  //   풀어 줄 때까지 붙잡힌다(그 세션의 줄을 쥔 채로). 종전엔 앞 턴의 work-flag 를 2초(→ 0.8초) 늦춰 두고 그 안에 stop 이 돌아오기를
+  //   바랐다 — 부하로 stop 응답이 그보다 늦으면 R23a 가 «got 1·2» 였다(run 49011130054 · stop 게이트를 2.5초 늦추는 주입으로 재현).
   {
-    const slowPromptFlag = (ms) => writeFileSync(join(HOOKS, "work-flag.mjs"), `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+    const release = (sid) => writeFileSync(join(SB, `release.${sid}`), "");
+    writeFileSync(join(HOOKS, "run-custom.mjs"), `#!/usr/bin/env node
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 let stdin = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => { stdin += c; });
-process.stdin.on("end", () => setTimeout(() => {
-  appendFileSync(${JSON.stringify(join(CAP, "work-flag.mjs.log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin, harness: "" }) + "\\n");
-  process.exit(0);
-}, /UserPromptSubmit/.test(stdin) ? ${ms} : 0));
+process.stdin.on("end", () => {
+  let sid = ""; try { sid = String(JSON.parse(stdin).session_id || ""); } catch { /* */ }
+  const held = process.argv[2] === "UserPromptSubmit" && !!process.env.LIVELY_HOOK_ONLY;   // 미룬 beforeSubmitPrompt 의 동기화 몫
+  const until = Date.now() + 12000;   // 러너 상한(15초) 안 — 시험이 넘어져도 영영 붙잡지 않는다
+  const go = () => {
+    if (held && !existsSync(join(${JSON.stringify(SB)}, "release." + sid)) && Date.now() < until) return void setTimeout(go, 20);
+    appendFileSync(${JSON.stringify(join(CAP, "run-custom.mjs.log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin, harness: process.env.LIVELY_HARNESS || "", only: process.env.LIVELY_HOOK_ONLY || "", skip: process.env.LIVELY_HOOK_SKIP || "", budget: process.env.LIVELY_HOOK_EVENT_BUDGET_MS || "" }) + "\\n");
+    process.exit(0);
+  };
+  go();
+});
 `);
+    const evOf = (c) => { try { return JSON.parse(c.stdin); } catch { return {}; } };
     const BG = join(SB, ".lively", "cursor-bg");
     const ticket = (ago, key) => join(BG, `job.${String(Date.now() - ago).padStart(13, "0")}.1.decoy.${key}.json`);
     const decoys = [ticket(60000, "sess-1"), ticket(1000, "sess-other")];
@@ -396,25 +408,29 @@ process.stdin.on("end", () => setTimeout(() => {
     for (const d of decoys) writeFileSync(d, "{}");
     utimesSync(decoys[0], new Date(Date.now() - 60000), new Date(Date.now() - 60000));
     resetCaps();
-    slowPromptFlag(800);
     const lateD1 = `if(process.argv.includes("--deferred")&&process.argv.includes("beforeSubmitPrompt"))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000)`;
     runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" }, { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=data:text/javascript,${encodeURIComponent(lateD1)}`.trim() });
     runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 });
-    // [E3] stop 은 게이트만 기다린다 — 자기 work-flag·조직 Stop 훅은 앞 턴의 차례(1.8초) 뒤에 돌므로, 응답 시점엔 아직 0건이어야 한다.
-    eq("R23a[E3] stop 응답은 뒤 작업(work-flag·조직 Stop 훅)을 기다리지 않는다", capOf("work-flag.mjs").length, 0);
+    // [E3] stop 은 게이트만 기다린다 — 자기 work-flag·조직 Stop 훅은 앞 턴의 뒤 작업(문 파일로 붙잡힘) 뒤에 돌므로, 응답 시점엔 0건이어야 한다.
+    const stopWork = () => [...capOf("work-flag.mjs"), ...capOf("run-custom.mjs")].filter((c) => evOf(c).hook_event_name === "Stop").length;
+    eq("R23a[E3] stop 응답은 뒤 작업(work-flag·조직 Stop 훅)을 기다리지 않는다", stopWork(), 0);
+    release("sess-1");
     waitCap("work-flag.mjs", 2);
-    eq("R45[E12] 같은 세션 — 보고 순서 UserPromptSubmit → Stop", capOf("work-flag.mjs").map((c) => JSON.parse(c.stdin).hook_event_name), ["UserPromptSubmit", "Stop"]);
+    eq("R45[E12] 같은 세션 — 보고 순서 UserPromptSubmit → Stop", capOf("work-flag.mjs").map((c) => evOf(c).hook_event_name), ["UserPromptSubmit", "Stop"]);
     // run-custom 3회 = beforeSubmitPrompt 의 맥락 몫(기다림)·동기화 몫(뒤) + stop 의 조직 훅(뒤). 다 끝날 때까지 기다려야 다음 블록에 새지 않는다.
     waitCap("run-custom.mjs", 3);
     for (const d of decoys) rmSync(d, { force: true });
+    //  다른 세션 — A 의 뒤 작업을 붙잡아 둔 채로 B 의 뒤 작업(work-flag · 조직 Stop 훅)이 끝나는지 본다(A 를 기다리면 10초 안에 안 끝난다).
     resetCaps();
-    slowPromptFlag(2000);
     runAdapter("beforeSubmitPrompt", { ...BASE, session_id: "sess-A", prompt: "q" });
     runAdapter("stop", { ...BASE, session_id: "sess-B", status: "completed", loop_count: 0 });
-    waitCap("work-flag.mjs", 2);
-    eq("R45b[E12] 다른 세션은 기다리지 않는다(B 의 Stop 이 먼저)", capOf("work-flag.mjs").map((c) => JSON.parse(c.stdin).session_id), ["sess-B", "sess-A"]);
-    waitCap("run-custom.mjs", 3);
-    stub("work-flag.mjs");
+    const bDone = () => ["work-flag.mjs", "run-custom.mjs"].map((n) => capOf(n).filter((c) => evOf(c).session_id === "sess-B" && evOf(c).hook_event_name === "Stop").length);
+    for (const end = Date.now() + 10000; bDone().some((n) => n < 1) && Date.now() < end;) sleepMs(50);
+    eq("R45b[E12] 다른 세션은 기다리지 않는다(A 의 뒤 작업이 붙잡혀 있어도 B 의 work-flag·조직 Stop 훅이 끝난다)",
+      [...bDone(), capOf("run-custom.mjs").filter((c) => c.only && evOf(c).session_id === "sess-A").length], [1, 1, 0]);
+    release("sess-A");
+    waitCap("run-custom.mjs", 3); waitCap("work-flag.mjs", 2);
+    stub("run-custom.mjs");
   }
   // [E7] 뒤 작업을 못 띄워도(외부 실행 금지) 유효 JSON 한 줄 · 입력파일 누수 없음.
   {
