@@ -25,7 +25,7 @@ import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
 import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, type HelperNote, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
+  appLinked, appOpenUrl, connectWay, dataKindOf, detailHandsOff, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay,
   runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, takeKeys, takeToken, tileFace, welcomeFace,
   PANE_AI, PANE_DB, PANE_GIT, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
 } from '../lib/connect-hub-view.js';
@@ -173,7 +173,7 @@ export const HUB_COPY = {
   nowAi: ' 가져오는 중', nowAiS: 'AI가 하고 있어요. 로그인이 필요하면 알려 드릴게요.',
   //  (#5999) 도우미의 말 — 도우미가 사람에게 한 말 하나와 말 걸기. 도우미가 말로 턴을 끝냈으면 사람 차례다.
   noteHead: '도우미', noteSay: '도우미에게 말하기', noteSend: '보내기', noteFail: '보내지 못했어요',
-  nowWait: ' — 답을 기다려요', nowWaitS: '아래 도우미의 말을 보고 답해 주세요.',
+  nowWait: ' — 도우미가 기다려요', nowWaitS: '아래 도우미의 말을 확인하고, 필요하면 답해 주세요.',
   nowMe: '에 로그인해 주세요', nowMeS: '오른쪽 브라우저에서 직접 로그인해 주세요. 나머지는 AI가 합니다.',
   //  Windows 의 브라우저는 로그인 화면에서 암호 키(패스키) 창을 먼저 띄우기도 한다 — 취소해도 된다는 것을 미리 말한다(원준 2026-12-11).
   nowPasskey: 'Windows 보안의 암호 키 선택 창이 뜨면 [취소]를 누르고 이메일이나 다른 방법으로 로그인해 주세요.',
@@ -496,6 +496,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     el('p', { class: 'cnh-note-h', text: HUB_COPY.noteHead }), noteText, noteForm) as HTMLElement;
   let note: HelperNote | null = null;
   let noteTimer: number | undefined;
+  //  이어 읽기 자리(그 세션 것) · 읽는 중이면 다음 판을 건너뛴다(같은 구간을 두 번 덧붙이지 않게).
+  let noteFeed: NoteFeed = noteFeedEmpty();
+  let noteFeedSid = '';
+  let noteReading = false;
   let noteBusy = false;
   const talkX = el('button', { class: 'cnh-talk-x', type: 'button', 'aria-label': HUB_COPY.showPlan, text: '✕' }) as HTMLButtonElement;
   const talkHead = el('div', { class: 'cnh-talk-h' }, el('b', { text: HUB_COPY.talkHead }), talkX) as HTMLElement;
@@ -942,21 +946,32 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     stood = null; handoff = false; webUrl = ''; asks = [];
     termHost.replaceChildren(); webHost.replaceChildren(); askList.replaceChildren();
     if (noteTimer) { clearInterval(noteTimer); noteTimer = undefined; }
-    note = null;
+    note = null; noteFeed = noteFeedEmpty(); noteFeedSid = '';
   };
-  /** (#5999) 도우미의 말을 읽는다 — 대화 기록 문의 꼬리(공통 대화 줄)에서. 못 읽으면 그대로 둔다(창은 다른 표시로 돈다). */
+  /**
+   * (#5999) 도우미의 말을 읽는다 — 대화 기록 문(공통 대화 줄)을 이어 읽어서(처음만 꼬리, 다음부터 새 줄만 — noteFeedNext).
+   *  못 읽으면 그대로 둔다(창은 다른 표시로 돈다). 새 줄이 없어도 말을 다시 잰다 — «말 뒤 조용함» 은 시간이 만든다.
+   */
   const readNote = async (sid: string): Promise<void> => {
+    if (noteReading) return;
+    noteReading = true;
     try {
+      if (noteFeedSid !== sid) { noteFeedSid = sid; noteFeed = noteFeedEmpty(); }
       const headers: Record<string, string> = {};
       const tok = localStorage.getItem(TOKEN_KEY); if (tok) headers.Authorization = 'Bearer ' + tok;
-      const res = await fetch(apiUrl('/api/ui/terminal/sessions/' + encodeURIComponent(sid) + '/transcript?tail=200000'), { headers, credentials: 'same-origin' });
-      if (!res.ok || gone || RUN.sessionId !== sid) return;
-      const lines = (await res.text()).split('\n').map((x) => { try { return JSON.parse(x); } catch (_) { return null; } });
-      const next = helperNoteOf(lines, Math.max(0, RUN.sentAt - 5_000));
+      const res = await fetch(apiUrl('/api/ui/terminal/sessions/' + encodeURIComponent(sid) + '/transcript?' + noteFeedQuery(noteFeed)), { headers, credentials: 'same-origin' });
+      if (!res.ok || gone || RUN.sessionId !== sid || noteFeedSid !== sid) return;
+      const num = (h: string): number => { const v = res.headers.get(h); return v === null || v === '' ? NaN : Number(v); };
+      const r = noteFeedNext(noteFeed, { text: await res.text(), to: num('X-Log-To'), bytes: num('X-Log-Bytes'), uuid: res.headers.get('X-Session-Uuid') || '' });
+      if (gone || noteFeedSid !== sid) return;
+      noteFeed = r.feed;
+      if (r.reset) return;   // 대화 파일이 갈렸다 — 다음 판이 꼬리부터 다시 읽는다
+      const next = helperNoteOf(noteFeed.lines as Parameters<typeof helperNoteOf>[0], Math.max(0, RUN.sentAt - 5_000));
       if (JSON.stringify(next) === JSON.stringify(note)) return;
       note = next;
       paintTiles(); paintSheet(); paintQbar();
     } catch (_) { /* 비치명 — 다음 판에 다시 읽는다 */ }
+    finally { noteReading = false; }
   };
   const ensureRun = (): void => {
     const sid = RUN.sessionId;

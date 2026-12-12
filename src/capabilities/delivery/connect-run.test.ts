@@ -537,6 +537,9 @@ await t("D7 배선 — 세션 목록이 보는 사람의 도우미 자리(지금
   assert.match(routes, /if \(ids\.size\) markHelperRows\(merged, ids\);/, "세션 목록이 도우미 표시를 안 단다");
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
   assert.match(run, /await setConnectHelper\(userId, nextHelperRef\(cur, id, node, new Date\(\)\.toISOString\(\)\)\);/, "새 도우미를 기록에 안 적는다");
+  const label = readFileSync(new URL("../../../src/sessions/connect-helper.ts", import.meta.url), "utf8");
+  assert.match(label, /export const CONNECT_HELPER_LABEL = "연결 도우미";/, "대기 알림이 알아보는 이름이 가져오기 세션 이름과 다르다");
+  assert.match(run, /export const CONNECT_RUN_LABEL = CONNECT_HELPER_LABEL;/, "가져오기 세션 이름이 대기 알림과 같은 상수가 아니다");
   const members = readFileSync(new URL("../../../src/org/store/members.ts", import.meta.url), "utf8");
   assert.match(members, /WORKSPACE_SCOPED_KEYS = \[[^\]]*"connect_helper"[^\]]*\]/, "도우미 자리가 워크스페이스 층이 아니다(다른 워크스페이스의 세션을 가리킨다)");
 });

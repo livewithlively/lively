@@ -437,6 +437,41 @@ export function helperNoteOf(lines: ReadonlyArray<NoteLine>, sinceMs = 0, nowMs 
   return note;
 }
 
+/**
+ * 도우미 말을 읽는 이어 읽기 자리 — 처음 한 번만 꼬리(NOTE_TAIL_BYTES)를 읽고, 다음부터는 서버가 줄 경계에 맞춰 준 끝(X-Log-To)부터
+ *  새로 쌓인 줄만 받는다(대화 화면 web/session-chat.ts 와 같은 규칙 — 6초마다 꼬리 전체를 다시 읽지 않게).
+ *  uuid — 대화 파일 · to — 다음에 읽을 바이트(-1 = 아직 꼬리를 안 읽었다) · lines — 최근 줄(최대 NOTE_KEEP_LINES).
+ */
+export interface NoteFeed { uuid: string; to: number; lines: unknown[] }
+/** 처음 한 번 읽는 꼬리(바이트) — 마지막 말이 큰 도구 결과 뒤에 있어도 잡히게. */
+export const NOTE_TAIL_BYTES = 256 * 1024;
+/** 이어 읽은 줄 중 들고 있는 수. */
+export const NOTE_KEEP_LINES = 400;
+export const noteFeedEmpty = (): NoteFeed => ({ uuid: '', to: -1, lines: [] });
+
+/** (순수) 다음에 청할 구간 — 아직 꼬리를 안 읽었으면 꼬리, 아니면 받은 끝부터. */
+export function noteFeedQuery(f: NoteFeed): string {
+  return f.to >= 0 ? `from=${f.to}` : `tail=${NOTE_TAIL_BYTES}`;
+}
+
+/**
+ * (순수) 받은 창을 잇는다. 대화 파일이 갈렸거나(uuid 가 바뀜) 줄었으면 버리고 처음부터(reset — 다음 판이 꼬리를 읽는다).
+ *  꼬리 읽기(to<0)는 갈아 끼우고 이어 읽기는 덧붙인다. 끝(to)을 못 받았으면 꼬리 읽기로 남는다(다음 판이 덧붙여 겹치지 않게).
+ */
+export function noteFeedNext(
+  f: NoteFeed, c: { text: string; to: number; bytes: number; uuid: string },
+): { feed: NoteFeed; reset: boolean } {
+  if (f.to >= 0 && ((!!c.uuid && !!f.uuid && c.uuid !== f.uuid) || (Number.isFinite(c.bytes) && c.bytes < f.to))) {
+    return { feed: noteFeedEmpty(), reset: true };
+  }
+  const fresh = String(c.text ?? '').split('\n')
+    .map((x) => { if (!x.trim()) return null; try { return JSON.parse(x) as unknown; } catch (_) { return null; } })
+    .filter((x) => x !== null);
+  const lines = (f.to >= 0 ? f.lines.concat(fresh) : fresh).slice(-NOTE_KEEP_LINES);
+  const to = Number.isFinite(c.to) && c.to >= 0 ? c.to : -1;
+  return { feed: { uuid: c.uuid || f.uuid, to, lines }, reset: false };
+}
+
 /** 연결됐지만 «반쯤 됨» 인 칸에 AI 가 범위를 정할 시간 — 넘으면 끝으로 친다(planItemDone 의 halfOk). */
 export const HALF_GRACE_MS = 180_000;
 /** (순수) «반쯤 됨» 을 처음 본 때부터 유예가 지났나. 처음 본 때가 없으면 아직이다. 경계(정확히 유예)는 지난 것이다. */

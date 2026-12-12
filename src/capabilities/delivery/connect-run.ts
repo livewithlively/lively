@@ -30,13 +30,14 @@ import { livInstruction, livSessionHref, markWelcomeSession, pickLivHarness } fr
 import { serialByKey } from "../../org/liv/session.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import { logger } from "../../log.js";
+import { CONNECT_HELPER_LABEL } from "../../sessions/connect-helper.js";   // #5999 — 대기 알림이 같은 이름으로 알아본다
 
 /**
  * 가져오기 세션의 이름 — 사람마다 하나인 «연결 도우미»(#5999 · 2026-12-12 상민 «연결 하나당 세션 하나씩 뜨기보다 연결 돕는 에이전트 하나»).
  *  세션이 멈춰 새로 열어도 같은 도우미다 — 자리는 사람별 기록(liv_profile.connect_helper)에 남고, 세션 목록이 그 세션들에 «도우미» 표시를 달아
  *  사이드바에서 뺀다(가져오기 창이 그 창이다).
  */
-export const CONNECT_RUN_LABEL = "연결 도우미";
+export const CONNECT_RUN_LABEL = CONNECT_HELPER_LABEL;
 /** 도우미 자리에 남기는 세션 수(지금 것 + 지난 것) — 지난 도우미 세션도 사이드바에 다시 서지 않게. */
 export const CONNECT_HELPER_KEEP = 10;
 

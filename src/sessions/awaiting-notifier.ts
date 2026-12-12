@@ -10,6 +10,7 @@ import { listSessionsRaw } from "../terminal/terminal-sessions.js";
 import { pickAwaitingTransitions } from "../apps/notify-policy.js";
 import { mergeSessionViews } from "./session-merge.js";                    // #3741 — 목록 화면과 같은 병합·같은 우선순위
 import { notifyMember } from "../apps/notify.js";
+import { CONNECT_HELPER_HREF, CONNECT_HELPER_LABEL } from "./connect-helper.js";   // #5999 — 연결 도우미는 가져오기로
 
 /** 세션 id → 직전 관측의 awaiting. 프로세스 메모리에만 산다 — 재시작하면 첫 관측이 전이로 잡힌다(놓친 알림을 살리는 쪽). */
 let lastSeen = new Map<string, boolean>();
@@ -92,12 +93,14 @@ export async function sweepAwaitingNotifications(deps?: {
     const s = byId.get(id);
     if (!s?.owner) continue;
     const name = (s.label || s.id).slice(0, 80);
+    //  (#5999) 연결 도우미는 세션 목록에 서지 않고 가져오기 창이 그 창이다 — 누르면 세션 화면(대화 전체) 대신 가져오기로 간다.
+    const helper = s.label === CONNECT_HELPER_LABEL;
     const r = await notify({
       appId: AI_SESSION_APP,
       memberId: s.owner,
-      title: `${name} — 답을 기다려요`,
-      body: "AI 세션이 내 확인이나 답을 기다리고 있어요.",
-      href: `#/s/${encodeURIComponent(s.id)}`,
+      title: helper ? `${CONNECT_HELPER_LABEL}가 기다려요` : `${name} — 답을 기다려요`,
+      body: helper ? "가져오기에서 도우미의 말을 확인해 주세요." : "AI 세션이 내 확인이나 답을 기다리고 있어요.",
+      href: helper ? CONNECT_HELPER_HREF : `#/s/${encodeURIComponent(s.id)}`,
       // 같은 세션의 같은 대기로는 쿨다운 안에 다시 울리지 않는다(하네스 상태 떨림 방어).
       dedupe_key: `ai-session:awaiting:${s.id}`,
       //  #4180 — 세션 대기 알림은 **배너 전용**이다. 「확인할 것」 목록엔 서지 않는다(회의 2026-09-21: 하루 수십 건이

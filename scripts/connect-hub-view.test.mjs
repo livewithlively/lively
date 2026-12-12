@@ -541,6 +541,44 @@ t("HN ★ 도우미의 말 — 사람에게 한 마지막 말 · 부가지 · �
   assert.equal(long.length, M); assert.ok(long.endsWith("…"));
   assert.equal(need().trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
 });
+t("HF ★ 도우미 말 이어 읽기 — 처음만 꼬리 · 다음부터 받은 끝부터 · 빈 판은 그대로 · 대화 파일이 갈리거나 줄면 처음부터 · 끝을 못 받으면 꼬리로 남아 겹치지 않는다 · 들고 있는 줄 상한", () => {
+  const V = need();
+  const L = (n) => JSON.stringify({ type: "assistant", timestamp: "2026-12-12T05:00:00Z", message: { content: [{ type: "text", text: `말${n}` }] } });
+  const texts = (f) => f.lines.map((x) => x.message.content[0].text);
+  let f = V.noteFeedEmpty();
+  assert.equal(V.noteFeedQuery(f), `tail=${V.NOTE_TAIL_BYTES}`, "처음 읽기가 꼬리가 아니다");
+  assert.equal(V.NOTE_TAIL_BYTES, 262144);
+  //  HF1 꼬리 읽기 — 줄을 들이고 끝 · 파일을 적는다(빈 줄 · 깨진 줄은 버린다)
+  let r = V.noteFeedNext(f, { text: L(1) + "\n\n{깨짐\n" + L(2) + "\n", to: 100, bytes: 100, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.uuid, texts(r.feed)], [false, 100, "c1", ["말1", "말2"]]);
+  f = r.feed;
+  assert.equal(V.noteFeedQuery(f), "from=100", "★ 다음 판이 받은 끝부터가 아니다(꼬리 전체를 다시 읽는다)");
+  //  HF2 이어 읽기 — 덧붙이고 끝이 나아간다
+  r = V.noteFeedNext(f, { text: L(3) + "\n", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.feed.to, texts(r.feed)], [150, ["말1", "말2", "말3"]]);
+  f = r.feed;
+  //  HF3 빈 판(새 줄 없음 · 파일 크기 = 받은 끝) — 그대로, 처음부터 다시 읽지 않는다
+  r = V.noteFeedNext(f, { text: "", to: 150, bytes: 150, uuid: "c1" });
+  assert.deepEqual([r.reset, r.feed.to, texts(r.feed)], [false, 150, ["말1", "말2", "말3"]], "★ 새 줄이 없는데 처음부터 다시 읽는다");
+  //  HF4 대화 파일이 갈렸다(압축 · 새 대화) — 버리고 처음부터. 새 파일이 더 커도(크기로는 못 가른다) uuid 로 가른다
+  r = V.noteFeedNext(f, { text: L(9) + "\n", to: 500, bytes: 500, uuid: "c2" });
+  assert.deepEqual([r.reset, r.feed.to, r.feed.lines.length], [true, -1, 0], "★ 다른 대화 파일의 줄을 이어 붙였다");
+  //  HF5 파일이 줄었다(같은 uuid) — 처음부터 · 같은 크기는 아님(HF3)
+  r = V.noteFeedNext(f, { text: "", to: 149, bytes: 149, uuid: "c1" });
+  assert.equal(r.reset, true, "파일이 줄었는데 이어 읽는다");
+  //  HF6 끝을 못 받았다(헤더 없음) — 꼬리 읽기로 남고, 다음 꼬리 판은 갈아 끼운다(겹치지 않는다)
+  r = V.noteFeedNext(V.noteFeedEmpty(), { text: L(1) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.equal(r.feed.to, -1);
+  assert.equal(V.noteFeedQuery(r.feed), `tail=${V.NOTE_TAIL_BYTES}`);
+  r = V.noteFeedNext(r.feed, { text: L(1) + "\n" + L(2) + "\n", to: NaN, bytes: NaN, uuid: "" });
+  assert.deepEqual(texts(r.feed), ["말1", "말2"], "★ 꼬리를 다시 읽고 덧붙여 같은 말이 두 번 들어갔다");
+  //  HF7 상한 — 정확히 NOTE_KEEP_LINES 개는 다 들고, 하나 넘으면 가장 오래된 것을 버린다
+  const K = V.NOTE_KEEP_LINES;
+  const many = (n) => Array.from({ length: n }, (_, i) => L(i)).join("\n");
+  assert.equal(V.noteFeedNext(V.noteFeedEmpty(), { text: many(K), to: 1, bytes: 1, uuid: "c" }).feed.lines.length, K);
+  const over = V.noteFeedNext(V.noteFeedEmpty(), { text: many(K + 1), to: 1, bytes: 1, uuid: "c" }).feed;
+  assert.deepEqual([over.lines.length, texts(over)[0]], [K, "말1"], "상한을 넘겨 들거나 새 줄을 버렸다");
+});
 t("HG ★ «반쯤 됨» 유예 — 처음 본 때가 없으면 아직 · 유예 1ms 전 아직 · 정확히 유예면 지남 · 시계가 거꾸로면 아직", () => {
   const G = need().HALF_GRACE_MS;
   assert.equal(G, 180000, "유예가 3분이 아니다");
