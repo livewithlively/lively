@@ -44,7 +44,7 @@
 
 /* 설치 안내 — 머리는 «다운로드 완료»(체크 표시), 그림(맥은 «설치 창» 앱 → Applications · 윈도우는 브라우저의 다운로드 목록),
    그 아래 걸음 두 줄. 세 번째 걸음은 보조 단추다(2026-12-12 원준 — 설치 전에 파란 [라이블리 열기] 부터 누르게 된다). */
-.apg-title[data-focus]:focus { outline: none; }   /* 설치 안내는 제목이 초점을 받는다(보조 단추에 파란 테두리를 두르지 않으려고) — 테두리는 그리지 않는다 */
+.apg-title[data-focus]:focus { outline: none; }   /* 주 단추가 없는 얼굴(설치 안내 · 받는 중)은 제목이 초점을 받는다(보조 단추에 파란 테두리를 두르지 않으려고) — 테두리는 그리지 않는다 */
 .apg-done-mark { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 50%; background: var(--ok-fill); }
 .apg-done-mark svg { width: 26px; height: 26px; fill: none; stroke: var(--on-fill); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .apg-card[data-step="install"] { width: min(500px, 100%); }

@@ -146,58 +146,30 @@ export function laterUpload(a: GateUpload, b: GateUpload): GateUpload {
   return a.uploadDone ? a : b;
 }
 
-// ── 받는 중 — 받은 양을 무엇으로 보일까 ──────────────────────────────────────────
+// ── 받는 중 — 무엇으로 보일까 ─────────────────────────────────────────────────────
+//
+//  ★ 2026-12-12 원준(#6152) — 받는 길은 운영체제마다 **하나**다. 그 전엔 같은 [앱 받기] 가 계정 서버 중계(103MB · 퍼센트) · GitHub 원본(103MB) ·
+//   설치 도우미(90KB) 셋으로 갈렸다(받기 주소를 버린 #6051 버그가 겹쳐 사람마다 다른 파일을 받았다). 이제:
+//   · 윈도우 — 늘 **설치 도우미**(win-installer/Lively-Setup.exe, 90KB · connect-own-ai.ts WIN_INSTALLER). 버전마다 바뀌는 설치 파일은
+//     SmartScreen 평판이 쌓이지 않아 «Windows의 PC 보호» 경고가 뜬다 — 바뀌지 않는 도우미에 평판을 모은다(#4066). 진짜 설치 파일은 도우미가 받는다.
+//     90KB 라 누르자마자 받아진다 — 잠깐 «받는 중» 을 보인 뒤 «다운로드 완료» 로 넘어간다(HELPER_READY_MS).
+//   · 맥 — 늘 GitHub 원본의 .dmg. 웹 화면은 그 받기의 진행을 읽을 수 없다 — 받은 양을 지어내지 않고 «다운로드가 끝나면 열어 설치» 만 말한다(blind).
+//   계정 서버 중계(/dl/desktop · /dl/progress)는 이 화면이 더 쓰지 않는다. 받는 동안은 소개 카드(#6066)가 그 시간을 채운다.
 
-/** 계정 서버가 말해 주는 내려받기 상태(GET /dl/progress). */
-export interface DlProgress { state: string; sent: number; total: number | null }
 /**
  * 화면에 보일 모양.
- *  · progress — 받은 양과 전체를 안다(퍼센트).  · counting — 받고 있는데 전체를 모른다(받은 양만).
- *  · waiting — 아직 시작을 못 봤다(잠깐).        · blind — 브라우저가 원본에서 직접 받는다 · 계정 서버가 모른다(브라우저의 내려받기 표시를 보라고 한다).
- *  · done — 다 받았다.                           · stopped — 받다가 끊겼다(다시 받기).
+ *  · waiting — 방금 눌렀다(잠깐).  · done — 다 받았다(윈도우 설치 도우미).  · blind — 브라우저가 받는 중이고 끝을 이 화면이 모른다(맥 · 그 밖).
  */
-export type DlFace =
-  | { kind: 'progress'; pct: number; sent: number; total: number }
-  | { kind: 'counting'; sent: number }
-  | { kind: 'waiting' } | { kind: 'blind' } | { kind: 'done' } | { kind: 'stopped' };
-/** «시작을 못 봤다» 를 이만큼 기다린 뒤에는 모른다고 말한다. */
-export const DL_WAIT_MS = 8000;
-/**
- * 받은 양 → 화면 모양. waitedMs 는 받기를 누른 뒤 지난 시간.
- *  ⚠ 퍼센트는 내림한다 — 99.6% 를 100 으로 보이면 «다 받았다» 로 읽힌다. 100 은 상태가 done 일 때만이다.
- */
-export function dlFace(p: DlProgress | null, waitedMs: number): DlFace {
-  const st = p?.state;
-  if (st === 'done') return { kind: 'done' };
-  if (st === 'aborted') return { kind: 'stopped' };
-  if (st === 'direct') return { kind: 'blind' };
-  if (p && (st === 'starting' || st === 'sending')) {
-    const sent = Number.isFinite(p.sent) && p.sent > 0 ? p.sent : 0;
-    if (typeof p.total === 'number' && p.total > 0) return { kind: 'progress', pct: Math.min(99, Math.floor((sent / p.total) * 100)), sent: Math.min(sent, p.total), total: p.total };
-    return { kind: 'counting', sent };
-  }
-  return waitedMs > DL_WAIT_MS ? { kind: 'blind' } : { kind: 'waiting' };
+export type DlFace = { kind: 'waiting' } | { kind: 'blind' } | { kind: 'done' };
+/** 윈도우 설치 도우미(90KB)를 «다 받았다» 로 보기까지(ms) — 누른 뒤 브라우저가 받는 시간에 넉넉히. */
+export const HELPER_READY_MS = 1500;
+/** 받기를 누른 뒤 지난 시간 → 화면 모양. 윈도우만 끝을 안다(받는 파일이 작고 늘 같다). */
+export function dlFaceFor(os: 'mac' | 'win' | 'linux' | null, waitedMs: number, readyMs = HELPER_READY_MS): DlFace {
+  if (os === 'win') return waitedMs >= readyMs ? { kind: 'done' } : { kind: 'waiting' };
+  return { kind: 'blind' };
 }
-/**
- * 받은 양을 그만 물어도 되나 — 계정 서버가 끝을 말했을 때만(다 받음 · 끊김 · 원본으로 돌려보냄).
- *  ★ «한참 모름» 은 끝이 아니다 — 시작을 늦게 본 것일 수 있어 계속 묻는다(2026-12-12 원준 «10초면 받는데 계속 내려받는 중»:
- *   종전엔 8초 동안 못 보면 묻기를 멈춰, 그 뒤에 받기가 잡혀도 화면은 끝까지 «모름» 으로 돌았다).
- */
-export function dlFinal(p: DlProgress | null): boolean {
-  const st = p?.state;
-  return st === 'done' || st === 'aborted' || st === 'direct';
-}
-/** 다 받은 뒤 설치 안내로 넘어가기 전에 100% 를 보이는 시간(ms). 받는 화면에는 할 일이 없어(올리기는 앱으로 갔다) 사람을 붙들 까닭이 없다. */
+/** 다 받은 뒤 설치 안내로 넘어가기 전에 «다운로드 완료» 를 보이는 시간(ms). 받는 화면에는 할 일이 없어 사람을 붙들 까닭이 없다. */
 export const DL_DONE_ADVANCE_MS = 1200;
-/** 바이트 → «63 MB» · «1.2 GB». 10 MB 아래는 소수 한 자리. */
-export function fmtBytes(n: number): string {
-  const v = Number.isFinite(n) && n > 0 ? n : 0;
-  const mb = v / (1024 * 1024);
-  if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB';
-  return (mb >= 10 ? String(Math.floor(mb)) : mb.toFixed(1)) + ' MB';
-}
-/** 진행 번호(pid) — 계정 서버가 받는 꼴(영숫자 · _ · - 16~64자). */
-export const PID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 // ── 설치 안내 — 운영체제별 ───────────────────────────────────────────────────────
 
@@ -239,6 +211,24 @@ export function installArt(os: 'mac' | 'win' | 'linux' | null): 'dmg' | 'dl' | n
  */
 export function installDone(os: 'mac' | 'win' | 'linux' | null): boolean {
   return os === 'mac' || os === 'win';
+}
+
+/**
+ * 받는 동안 띄우는 소개 카드(#6066) 아래의 한 줄 — 받기가 어디까지 왔고, 다 받았으면 무엇을 하면 되나.
+ *  ★ 2026-12-12 원준 «다운 받는 도중에 우리 그 모달 보여주려 했었는데» — 12-07 에 정한 흐름은 «앱 받기 → [다운로드 중] 라이블리 소개 →
+ *   온보딩 이어서 하기» 다. 카드가 받는 화면을 가리니, 할 일(받은 파일을 열어 설치)을 카드 아래 이 줄이 대신 말한다
+ *   (카드를 넘기는 동안 설치를 시작해도 된다 — 설치 창은 카드와 따로 돈다).
+ *  ★ (#6152) 줄은 앱 받기부터 이 컴퓨터 준비까지 **한 번호**로 센다 — 1/4 앱 설치 · 2/4~4/4 는 앱이 이어서 하는 준비(intro-tour-rules prepText).
+ *  kind: run(도는 표시) · info(표시 없음 — 사람이 할 일이 남았다 · 끝을 모르는 채 돌지 않는다).
+ */
+export const PREP_TOTAL_STEPS = 4;
+export interface IntroLine { kind: 'run' | 'done' | 'info' | 'fail'; text: string }
+export function introLine(face: DlFace, os: 'mac' | 'win' | 'linux' | null): IntroLine {
+  const head = `1/${PREP_TOTAL_STEPS} 앱 설치`;
+  if (face.kind === 'waiting') return { kind: 'run', text: `${head} · 앱을 내려받고 있어요` };
+  if (os === 'win') return { kind: 'info', text: `${head} · 다운로드 목록에서 Lively-Setup 파일을 열어 주세요` };
+  if (os === 'mac') return { kind: 'info', text: `${head} · 다운로드가 끝나면 Lively 파일을 열어 설치해 주세요` };
+  return { kind: 'info', text: `${head} · 받은 파일을 열어 설치해 주세요` };
 }
 
 // ── 얼굴의 머리 — 워크스페이스 타일과 제목 ─────────────────────────────────────────
