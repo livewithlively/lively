@@ -398,7 +398,7 @@ await t("C27 노드에서 열 때 하네스 — 로그인 순서 [codex, claude]
 
 await t("C28 배선 — 실제 의존이 openLivSession 에 nodeId 를, openLivSession 이 launchSession 에 그 nodeId 를 넘긴다 · 후보에서 세션 호스트 · 게이트웨이 자신 · 남의 비공유 · 꺼 둔 노드를 뺀다", () => {
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
-  assert.match(run, /openLivSession\(user, \{ prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId \}\)/, "nodeId 를 넘기지 않는다");
+  assert.match(run, /openLivSession\(user, \{ prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId, tier: "distill" \}\)/, "nodeId 를 넘기지 않는다 · 또는 리브 대화 등급(sonnet)으로 연다");
   assert.match(run, /\.filter\(\(n\) => n\.enabled && !n\.session_host && !isSelfNode\(n\.id\) && nodeOpenTo\(n, userId\)\)/, "후보 필터가 바뀌었다");
   const liv = readFileSync(new URL("../../../src/org/liv/session.ts", import.meta.url), "utf8");
   assert.match(liv, /\}, \{ nodeId: String\(o\.nodeId \?\? ""\)\.trim\(\), invites: \[\] \}\);/, "openLivSession 이 여전히 중앙 하드코딩");
