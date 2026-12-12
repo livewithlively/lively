@@ -143,24 +143,75 @@ function consumeStream(chunk, mirror) {
     }
   }
 }
-async function streamAndExit(id, jsonMode) {
-  let from = 0, last = "", exitCode = null;
+// ── 기다리기 (#6174) ─────────────────────────────────────────────────────────────────────────────
+//  종전 루프는 «done 이 올 때까지» 만 알았다. 그래서 아래 셋에서 **영영 안 끝났다**(2026-12-13 운영: 백그라운드로 건 이 명령이 20일째 살아
+//  그 세션 컨테이너를 붙잡았다 — 세 건 모두 ① 이었다):
+//   ① 배치 전에 실패·취소된 위탁 — 서버가 `status:"failed"` 를 주면서 `done:false` 였다(서버도 고쳤지만, 옛 서버에 붙은 CLI 도 끝나야 한다).
+//   ② 다시 물어도 소용없는 오류 — 그 위탁이 없다(404) · 접속 열쇠가 죽었다(401·403).
+//   ③ 게이트웨이에 닿지 않는 채로 한없이 — 위탁은 서버에서 따로 돌고(제한 시간도 서버가 건다) 이 명령은 미러일 뿐이다.
+const TERMINAL_STATUSES = ["done", "failed", "canceled"];
+/** 게이트웨이에 연달아 이만큼 못 닿으면 기다리기를 그만둔다(위탁 자체는 서버에서 계속 돈다). env LIVELY_DELEGATE_OFFLINE_MAX_SEC. */
+export const DELEGATE_OFFLINE_MAX_MS = 30 * 60_000;
+/** (순수) 다시 물어도 소용없는 오류인가. */
+export function isTerminalDelegateError(e) {
+  const s = Number(e && e.status);
+  return s === 401 || s === 403 || s === 404;
+}
+/** (순수) 이 로그 응답이 «끝났다» 인가 — done 이거나, 상태가 종결인데 더 읽을 조각이 없다(① — 옛 서버의 응답). */
+export function logsReplyDone(r) {
+  if (!r) return false;
+  return !!r.done || (TERMINAL_STATUSES.includes(r.status) && !r.chunk);
+}
+/** (순수) 못 닿는 시간 상한(ms) — env 값이 양수 초면 그 값, 아니면 기본. */
+export function offlineMaxMs(env = process.env) {
+  const n = Number(env.LIVELY_DELEGATE_OFFLINE_MAX_SEC);
+  return Number.isFinite(n) && n > 0 ? n * 1000 : DELEGATE_OFFLINE_MAX_MS;
+}
+/**
+ * 위탁이 끝날 때까지 로그를 따라간다(시험 seam — api·sleep·now·알림을 주입).
+ *  @returns { exit, gaveUp } — gaveUp 이 있으면 끝을 못 본 채 그만둔 것이다("gone" = ② · "offline" = ③).
+ */
+export async function followDelegateLogs(id, io) {
+  const maxMs = io.offlineMaxMs ?? offlineMaxMs();
+  let from = 0, last = "", failingSince = 0;
   for (;;) {
     let r;
-    try { r = await api(`/api/ui/delegate/${id}/logs?from=${from}`, { timeoutMs: 20000 }); }
-    catch (e) { say(dim(`(재연결: ${e.message})`)); await sleep(2000); continue; }
-    if (r.pending) { if (last !== "queued") { say(dim("적합한 노드를 기다리는 중…")); last = "queued"; } await sleep(2000); continue; }
-    if (r.status === "running" && last !== "running") { say(dim("워커에서 실행 중…")); last = "running"; }
-    if (r.chunk) { from = r.next; consumeStream(r.chunk, !jsonMode); }
-    if (r.done) { exitCode = r.exit; break; }
-    if (!r.chunk) await sleep(1000);
+    try { r = await io.api(`/api/ui/delegate/${id}/logs?from=${from}`, { timeoutMs: 20000 }); }
+    catch (e) {
+      if (isTerminalDelegateError(e)) return { exit: null, gaveUp: "gone", error: e };
+      const now = io.now();
+      if (!failingSince) failingSince = now;
+      if (now - failingSince >= maxMs) return { exit: null, gaveUp: "offline", error: e };
+      io.note(`(재연결: ${e.message})`); await io.sleep(2000); continue;
+    }
+    failingSince = 0;
+    if (r.pending) { if (last !== "queued") { io.note("적합한 노드를 기다리는 중…"); last = "queued"; } await io.sleep(2000); continue; }
+    if (r.status === "running" && last !== "running") { io.note("워커에서 실행 중…"); last = "running"; }
+    if (r.chunk) { from = r.next; io.chunk(r.chunk); }
+    if (logsReplyDone(r)) return { exit: r.exit ?? null };
+    if (!r.chunk) await io.sleep(1000);
   }
+}
+/** (순수) 실패로 끝난 위탁의 마지막 한 줄. 배치되지 않은 위탁엔 볼 워커 세션이 없다 — 그 안내를 붙이지 않는다(#6174). */
+export function delegateFailureLine({ id, status, placed, error, exitCode }) {
+  if (status === "canceled") return `위탁 #${id} 은 취소됐습니다`;
+  return `위탁 실패${error ? ": " + error : exitCode != null ? ` (exit ${exitCode})` : ""}${placed ? " — 워커 세션은 보존됨(웹터미널로 검시)" : ""}`;
+}
+async function streamAndExit(id, jsonMode) {
+  const w = await followDelegateLogs(id, {
+    api, sleep, now: () => Date.now(), note: (m) => say(dim(m)), chunk: (c) => consumeStream(c, !jsonMode),
+  });
+  if (w.gaveUp === "gone") die(`위탁 #${id} 을 더 따라갈 수 없습니다 — ${w.error.message}`, 1);
+  if (w.gaveUp === "offline") {
+    die(`게이트웨이에 ${Math.round(offlineMaxMs() / 60000)}분 넘게 닿지 않아 기다리기를 그만둡니다 — ${w.error.message}\n위탁 #${id} 은 서버에서 따로 돕니다. 연결이 돌아오면 \`lively delegate logs ${id}\` 로 결과를 받으세요.`, 1);
+  }
+  const exitCode = w.exit;
   // 결과 텍스트는 스트림에서 직접 뽑은 게 우선(스케줄러 종결 마킹을 기다리지 않는다). 없으면 status 폴백.
-  let result = _finalResult, error = null;
+  let result = _finalResult, error = null, status = "", placed = true;
   if (result === null) {
     for (let i = 0; i < 15; i++) {
       const { task } = await api(`/api/ui/delegate/${id}`);
-      if (["done", "failed", "canceled"].includes(task.status)) { result = (task.result && task.result.summary) || ""; error = task.error; break; }
+      if (["done", "failed", "canceled"].includes(task.status)) { result = (task.result && task.result.summary) || ""; error = task.error; status = task.status; placed = !!task.node_id; break; }
       await sleep(1000);
     }
   }
@@ -169,7 +220,7 @@ async function streamAndExit(id, jsonMode) {
   else {
     if (result) process.stdout.write(result + (result.endsWith("\n") ? "" : "\n"));
     if (ok) say(green(`✓ 위탁 #${id} 완료`));
-    else say(red(`위탁 실패${error ? ": " + error : exitCode != null ? ` (exit ${exitCode})` : ""} — 워커 세션은 보존됨(웹터미널로 검시)`));
+    else say(red(delegateFailureLine({ id, status, placed, error, exitCode })));
   }
   process.exit(ok ? 0 : 1);
 }
