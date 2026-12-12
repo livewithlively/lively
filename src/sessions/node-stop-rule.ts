@@ -249,6 +249,8 @@ export async function sweepNodeStopRule(over: Partial<NodeStopDeps> = {}): Promi
         listManaged: async () => sh.managed,
         view: (id) => (local.has(id) ? VIEWING : d.view(id)),
         jobVerdicts: async (ids) => jobVerdictsOf(await d.step(nodeId, { step: "jobs", ids: [...ids] }), ids),
+        //  #6174 — 줄어든 창 되돌리기는 게이트웨이의 tmux 로 하는 걸음이라 그 컴퓨터엔 닿지 않는다. 이 판에서는 하지 않는다.
+        heal: undefined,
         capture: async (id) => {
           const v = await d.step(nodeId, { step: "capture", id });
           if (typeof v !== "string") throw new Error("capture 답이 글이 아니다");

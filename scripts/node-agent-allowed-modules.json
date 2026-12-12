@@ -169,5 +169,6 @@
   "dist/terminal/session-fork.js",
   "dist/terminal/harness-models.js",
   "dist/terminal/member-model-menus.js",
-  "dist/terminal/win-launch.js"
+  "dist/terminal/win-launch.js",
+  "dist/terminal/window-heal.js"
 ]
