@@ -12,7 +12,7 @@ import { appEnv } from "./app-env.mjs";
 /** 설정 한 벌(순수). */
 export function capacitorConfig(e) {
   return {
-    appId: "io.lvly.mobile",
+    appId: "io.lvly.app",
     appName: "Lively",
     webDir: "www",
     //  UA 꼬리 — 계정 서버가 «앱 창에서 온 요청» 으로 알아본다(lvly-cloud appgate.isAppUserAgent). 데스크톱은 Electron/ 이다.

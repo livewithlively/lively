@@ -8,15 +8,15 @@ def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
 android {
-    namespace = "io.lvly.mobile"
+    namespace = "io.lvly.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "io.lvly.mobile"
+        applicationId "io.lvly.app"
         minSdkVersion rootProject.ext.minSdkVersion
         // 판 · 빌드 번호는 CI 가 태그(mobile-v1.2.3)와 실행 번호로 준다(.github/workflows/release-mobile.yml).
         //  플레이 스토어는 versionCode 가 올라가지 않으면 업로드를 거절한다 — 손으로 올리지 않게 env 에서 받는다.
         versionCode((System.getenv("LIVELY_BUILD_NUMBER") ?: "1") as Integer)
-        versionName(System.getenv("LIVELY_APP_VERSION") ?: "1.0.0")
+        versionName(System.getenv("LIVELY_APP_VERSION") ?: "2.0.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

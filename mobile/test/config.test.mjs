@@ -40,12 +40,12 @@ test("F3 빌드 환경 — 운영 · QA 값과 틀린 값 거절", () => {
 test("F4 셸 파일 이름 — 빌드 산출 · iOS 주입 · 안드로이드 주입 · 시작 화면이 같은 이름을 쓴다", () => {
   assert.match(read("scripts/build-shell.mjs"), /www\/lively-shell\.js/);
   assert.match(read("ios/App/App/LivelyBridgeViewController.swift"), /forResource: "lively-shell", withExtension: "js", subdirectory: "public"/);
-  assert.match(read("android/app/src/main/java/io/lvly/mobile/LivelyShellPlugin.java"), /injectScriptBeforeLoad\("lively-shell\.js"\)/);
+  assert.match(read("android/app/src/main/java/io/lvly/app/LivelyShellPlugin.java"), /injectScriptBeforeLoad\("lively-shell\.js"\)/);
   assert.match(read("www/index.html"), /<script src="lively-shell\.js"><\/script>/);
 });
 
 test("F5 안드로이드 — 셸 플러그인을 브리지가 서기 전에 등록한다(super.onCreate 앞)", () => {
-  const src = read("android/app/src/main/java/io/lvly/mobile/MainActivity.java");
+  const src = read("android/app/src/main/java/io/lvly/app/MainActivity.java");
   const reg = src.indexOf("registerPlugin(LivelyShellPlugin.class)"), sup = src.indexOf("super.onCreate(");
   assert.ok(reg >= 0 && sup >= 0 && reg < sup, "registerPlugin 이 super.onCreate 뒤로 가면 load() 의 주입이 무시된다");
 });

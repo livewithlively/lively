@@ -13,7 +13,7 @@ name: release-mobile
 #          ⚠ 자동 서명(배포 인증서 · 프로비저닝 생성)과 업로드에는 그 키의 권한이 Admin(또는 App Manager + 인증서 접근)이어야 한다.
 #          권한이 모자라면 아카이브 단계가 «Cloud signing permission» 류로 실패하고, 아래 «실패 까닭» 스텝이 그 사실을 적는다.
 #          APPLE_TEAM_ID(없으면 L5WYS6HJC3 — 데스크톱 서명 «Developer ID Application: SANGMIN YOON (L5WYS6HJC3)» 의 팀).
-#          App Store Connect 에 번들 io.lvly.mobile 의 «앱» 이 먼저 있어야 업로드가 받힌다(앱 만들기는 API 가 못 한다 — 사람이 화면에서 한다).
+#          App Store Connect 에 번들 io.lvly.app 의 «앱» 이 먼저 있어야 업로드가 받힌다(앱 만들기는 API 가 못 한다 — 사람이 화면에서 한다).
 #   안드로이드  ANDROID_KEYSTORE_BASE64 · ANDROID_KEYSTORE_PASSWORD · ANDROID_KEY_ALIAS · ANDROID_KEY_PASSWORD(업로드 키) ·
 #          ANDROID_GOOGLE_SERVICES_JSON(파이어베이스 — 없으면 푸시가 안 된다) · PLAY_SERVICE_ACCOUNT_JSON(Play 업로드).
 #          ⚠ Play 는 **첫 묶음을 콘솔에서 손으로** 받아야 API 업로드를 받는다(mobile/scripts/play-upload.mjs 머리말).
@@ -67,7 +67,7 @@ jobs:
             V="$(node -p 'require("./mobile/package.json").version')"; TARGET="${IN_TARGET:-prod}"; UPLOAD="${IN_UPLOAD:-false}"
           fi
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::판은 1.2.3 꼴이어야 한다(태그 mobile-v1.2.3): $V"; exit 1; }
-          #  QA 판(qa.lvly.io 를 싣는 판)은 스토어에 올리지 않는다 — 번들이 운영과 같아(io.lvly.mobile) TestFlight 에서 운영 판과 섞인다.
+          #  QA 판(qa.lvly.io 를 싣는 판)은 스토어에 올리지 않는다 — 번들이 운영과 같아(io.lvly.app) TestFlight 에서 운영 판과 섞인다.
           if [ "$TARGET" = qa ] && [ "$UPLOAD" = true ]; then echo "::warning::QA 판은 스토어에 올리지 않는다 — 산출물만 남긴다"; UPLOAD=false; fi
           B=$(( 100 + GITHUB_RUN_NUMBER ))
           { echo "version=$V"; echo "build=$B"; echo "target=$TARGET"; echo "upload=$UPLOAD"; } >> "$GITHUB_OUTPUT"
@@ -207,7 +207,7 @@ jobs:
           grep -qiE "cloud signing permission|not have permission|insufficient|forbidden|FORBIDDEN" <<<"$L" \
             && echo "::error::App Store Connect API 키의 권한이 모자란다 — 자동 서명 · 업로드에는 Admin(또는 App Manager + 인증서 접근) 키가 필요하다. 새 키를 만들어 APPLE_API_KEY* 시크릿을 바꾼다."
           grep -qiE "No suitable application records|app record|bundle identifier.*not available" <<<"$L" \
-            && echo "::error::App Store Connect 에 번들 io.lvly.mobile 의 앱이 없다 — App Store Connect ▸ 앱 ▸ [+] 신규 앱(번들 io.lvly.mobile)을 사람이 먼저 만든다."
+            && echo "::error::App Store Connect 에 번들 io.lvly.app 의 앱이 없다 — App Store Connect ▸ 앱 ▸ [+] 신규 앱(번들 io.lvly.app)을 사람이 먼저 만든다."
           grep -qiE "agreement" <<<"$L" \
             && echo "::error::애플 개발자 약관이 만료됐다 — 계정 소유자가 developer.apple.com 에서 새 약관에 동의한 뒤 이 잡만 다시 돌린다(데스크톱 공증 403 과 같은 벽)."
           grep -qiE "CFBundleVersion|bundle version.*(already|must be higher)" <<<"$L" \

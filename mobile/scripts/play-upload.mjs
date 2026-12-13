@@ -9,7 +9,7 @@
 //   · 아직 출시된 적 없는 앱(초안 앱)에는 status "draft" 인 출시만 만들 수 있다 — 그래서 기본값이 draft 다.
 //     첫 출시를 콘솔에서 마친 뒤에는 PLAY_RELEASE_STATUS=completed 로 바로 테스터에게 나가게 할 수 있다.
 //
-//  env: PLAY_SERVICE_ACCOUNT_JSON(내용 또는 파일 경로) · PLAY_PACKAGE(기본 io.lvly.mobile) · PLAY_TRACK(기본 internal)
+//  env: PLAY_SERVICE_ACCOUNT_JSON(내용 또는 파일 경로) · PLAY_PACKAGE(기본 io.lvly.app) · PLAY_TRACK(기본 internal)
 //       PLAY_RELEASE_STATUS(draft | completed, 기본 draft) · 인자 1 = .aab 경로
 import { createSign } from "node:crypto";
 import { readFileSync, existsSync, statSync } from "node:fs";
@@ -51,7 +51,7 @@ async function call(url, init, what) {
 async function main() {
   const aab = process.argv[2];
   if (!aab || !existsSync(aab)) throw new Error(`올릴 .aab 가 없다: ${aab}`);
-  const pkg = process.env.PLAY_PACKAGE || "io.lvly.mobile";
+  const pkg = process.env.PLAY_PACKAGE || "io.lvly.app";
   const track = process.env.PLAY_TRACK || "internal";
   const status = process.env.PLAY_RELEASE_STATUS === "completed" ? "completed" : "draft";
   const sa = readServiceAccount(process.env.PLAY_SERVICE_ACCOUNT_JSON);

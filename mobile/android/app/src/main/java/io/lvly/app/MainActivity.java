@@ -1,4 +1,4 @@
-package io.lvly.mobile;
+package io.lvly.app;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

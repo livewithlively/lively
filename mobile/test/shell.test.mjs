@@ -20,6 +20,7 @@ export const App = plugin("App");
 export const Browser = plugin("Browser");
 export const PushNotifications = plugin("Push");
 export const LocalNotifications = plugin("Local");
+export const registerPlugin = (name) => plugin(name);
 export const Preferences = {
   get: async ({ key }) => ({ value: key in F.store ? F.store[key] : null }),
   set: async ({ key, value }) => { F.store[key] = value; },
@@ -147,6 +148,7 @@ test("S6 워크스페이스 화면 — 그곳을 기억하고, 권한을 물어 
   });
   assert.deepEqual(JSON.parse(s.fake.store["lively.last"]).url, "https://lively-46e3.app.lvly.io/ui/");
   assert.deepEqual(names(s.fake.calls).filter((n) => n.startsWith("Push.")), ["Push.checkPermissions", "Push.requestPermissions", "Push.register"]);
+  assert.ok(!names(s.fake.calls).includes("LivelyShell.pushSupport"), "iOS 에는 그 플러그인이 없다 — 묻지 않는다");
   await s.fire("Push.registration", { value: "apns-token-1" });
   const post = s.fake.calls.find((c) => c[0] === "Http.post");
   assert.equal(post[1].url, "https://app.lvly.io/app/v1/installations/token");
@@ -158,13 +160,25 @@ test("S6 워크스페이스 화면 — 그곳을 기억하고, 권한을 물어 
 test("S7 안드로이드 워크스페이스 — 알림 칸을 만들고, 앱이 열려 있을 때 온 알림은 로컬 알림으로 띄운다", async () => {
   const s = await runShell({
     href: "https://lively-46e3.app.lvly.io/ui/", platform: "android",
-    answers: { "Push.checkPermissions": () => ({ receive: "granted" }) },
+    answers: { "LivelyShell.pushSupport": () => ({ ready: true }), "Push.checkPermissions": () => ({ receive: "granted" }) },
   });
   assert.ok(names(s.fake.calls).includes("Push.createChannel"));
   await s.fire("Push.pushNotificationReceived", { title: "Lively", body: "작업을 마쳤어요 — 세션", data: { key: "s:box-1:idle:1", url: "https://app.lvly.io/ws/x/enter" } });
   const sched = s.fake.calls.find((c) => c[0] === "Local.schedule");
   assert.equal(sched[1].notifications[0].channelId, "lively_alerts");
   assert.equal(sched[1].notifications[0].body, "작업을 마쳤어요 — 세션");
+});
+
+test("S7b 안드로이드 — 파이어베이스 설정(google-services.json)이 없는 빌드는 권한도 묻지 않고 등록하지 않는다(등록이 앱을 죽인다)", async () => {
+  for (const answer of [() => ({ ready: false }), () => undefined]) {
+    const s = await runShell({
+      href: "https://lively-46e3.app.lvly.io/ui/", platform: "android",
+      answers: { "LivelyShell.pushSupport": answer, "Push.checkPermissions": () => ({ receive: "granted" }) },
+    });
+    const called = names(s.fake.calls);
+    assert.ok(called.includes("LivelyShell.pushSupport"), "배선: 먼저 물었다");
+    assert.deepEqual(called.filter((n) => /^Push\.(checkPermissions|requestPermissions|createChannel|register)$/.test(n)), []);
+  }
 });
 
 test("S8 알림을 누르면 — 우리 주소면 그리로, 아니면 그대로", async () => {

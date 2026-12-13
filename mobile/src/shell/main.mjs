@@ -14,7 +14,7 @@
 //  ③ 워크스페이스에 닿으면 알림 권한을 묻고 푸시 열쇠(토큰)를 계정 서버에 알린다.
 //  ④ 알림을 누르면 그 화면으로 · 앱이 열려 있을 때 온 알림도 띄운다(안드로이드 — iOS 는 OS 가 한다).
 //  ⑤ 계정 서버 로그인 화면에 닿으면(로그인이 풀렸다) 이 휴대폰의 푸시를 끊고 시작 화면으로 돌아간다.
-import { Capacitor, CapacitorHttp } from "@capacitor/core";
+import { Capacitor, CapacitorHttp, registerPlugin } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { Preferences } from "@capacitor/preferences";
@@ -58,6 +58,8 @@ async function installation() {
   return fresh;
 }
 
+//  안드로이드의 셸 주입 플러그인(LivelyShellPlugin.java) — 그 빌드에 파이어베이스 설정이 들었는지도 답한다. iOS 엔 없다.
+const LivelyShell = registerPlugin("LivelyShell");
 const platform = () => Capacitor.getPlatform();               // "ios" | "android"
 
 /** 계정 서버가 이 기기를 알아볼 이름 — 사람이 «내 기기» 목록에서 알아볼 만큼만(모델명까지 캐지 않는다). */
@@ -164,6 +166,12 @@ async function ensurePush() {
   if (pushAsked) return;
   pushAsked = true;
   try {
+    if (platform() === "android") {
+      //  파이어베이스 설정(google-services.json)이 없는 빌드(시험 빌드)는 푸시 등록에서 앱이 죽는다 — FirebaseMessaging 이
+      //  예외를 던지고 Capacitor 는 플러그인 안의 예외를 다시 던진다. 그래서 권한을 묻기 전에 먼저 물어보고 건너뛴다.
+      const support = await LivelyShell.pushSupport().catch(() => null);
+      if (!support || support.ready !== true) { pushState.error = "push-not-configured"; return; }
+    }
     let perm = await PushNotifications.checkPermissions();
     if (perm.receive === "prompt" || perm.receive === "prompt-with-rationale") perm = await PushNotifications.requestPermissions();
     pushState.permission = perm.receive;
@@ -174,7 +182,7 @@ async function ensurePush() {
     }
     await PushNotifications.register();                        // → "registration" 으로 열쇠가 온다
   } catch (e) {
-    //  안드로이드에 google-services.json 이 없는 빌드(시험 빌드)는 여기서 실패한다 — 화면은 그대로 쓰게 둔다.
+    //  등록이 실패해도(권한 · 네트워크) 화면은 그대로 쓰게 둔다.
     pushState.error = String(e && e.message || e);
   }
 }
