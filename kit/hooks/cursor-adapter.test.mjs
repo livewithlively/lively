@@ -8,10 +8,10 @@
 //    "어떤 경로에서도 stdout 에 유효 JSON 객체 정확히 한 줄"이다(antigravity 와 같은 극, grok 과 반대 극).
 //  · MCP 는 preToolUse·postToolUse 에 `MCP:<툴>`(서버 없음)로 오고 서버는 beforeMCPExecution 에만 있다 — 잇기 계약.
 //  단언은 문구가 아니라 **부작용**으로: stdout JSON · 스텁 러너가 기록한 argv/stdin/env · 호출 0건의 무기록.
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { HARNESS, mcpMatcher, toolMatcher } from "./harness-registry.mjs";
 import { HOOK_SCRIPTS } from "../setup/kit-manifest.mjs";
@@ -456,6 +456,40 @@ process.stdin.on("end", () => {
     const r = spawnSync(process.execPath, [ADAPTER, "--deferred", "stop", f], { encoding: "utf8", timeout: 8000, killSignal: "SIGKILL",
       env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "", LIVELY_HOME: join(SB, "no-home"), TMPDIR: TMP } });
     eq("R46[E10] 자물쇠 자리가 없으면 영영 돌지 않고 끝난다", [r.status, r.error?.code || ""], [0, ""]);
+  }
+  // [E11 · #6174] 묵은 자물쇠를 **걷을 수 없다**(자물쇠 자리에 디렉터리 — 권한이 없거나 디스크가 읽기 전용이 된 것과 같은 꼴: 만들기는
+  //  EEXIST · 걷기는 매번 실패). 종전엔 걷기가 실패하면 쉬지도 상한도 보지 않고 곧바로 다시 해 CPU 하나를 끝없이 썼다. 이제는 0.1초씩
+  //  쉬며 상한(25초)까지 기다린다 — 상한까지 기다리지 않고, 기다리는 3초 동안 쓴 CPU 시간으로 잰다(도는 판은 3초 가까이 쓴다).
+  {
+    const home = join(SB, "stuck-home");
+    const bg = join(home, ".lively", "cursor-bg");
+    mkdirSync(join(bg, "lock.stuck-1"), { recursive: true });
+    const old = new Date(Date.now() - 3600_000);
+    utimesSync(join(bg, "lock.stuck-1"), old, old);
+    const f = join(TMP, "job.stuck.json");
+    writeFileSync(f, JSON.stringify({ input: { ...BASE, session_id: "stuck-1", status: "aborted" }, sessionDir: "", opts: {} }));
+    const c = spawn(process.execPath, [ADAPTER, "--deferred", "stop", f], { stdio: "ignore",
+      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "", LIVELY_HOME: home, TMPDIR: TMP } });
+    sleepMs(3000);
+    //  ps 의 CPU 시간 — macOS `0:02.91`(분:초) · 리눅스 `00:00:02`(시:분:초). 콜론으로 나눠 초로.
+    const t = spawnSync("ps", ["-o", "time=", "-p", String(c.pid)], { encoding: "utf8" }).stdout.trim();
+    const cpu = t ? t.split(":").reduce((a, x) => a * 60 + parseFloat(x), 0) : NaN;
+    try { c.kill("SIGKILL"); } catch { /* 이미 끝났다 */ }
+    eq("R47[E11] 못 걷는 자물쇠 앞에서 기다린다 — 아직 살아 있고(배선) CPU 를 쓰지 않는다", [t !== "", cpu < 1.5], [true, true]);
+  }
+  // [E12 · #6174] 묵은 자물쇠(파일)는 걷고 곧바로 돈다 — 위 고침이 «걷은 뒤 곧바로 다시» 를 깨지 않았다. 자물쇠는 남지 않는다.
+  {
+    const home = join(SB, "stale-home");
+    const bg = join(home, ".lively", "cursor-bg");
+    mkdirSync(bg, { recursive: true });
+    writeFileSync(join(bg, "lock.stale-1"), "99999");
+    const old = new Date(Date.now() - 3600_000);
+    utimesSync(join(bg, "lock.stale-1"), old, old);
+    const f = join(TMP, "job.stale.json");
+    writeFileSync(f, JSON.stringify({ input: { ...BASE, session_id: "stale-1", status: "aborted" }, sessionDir: "", opts: {} }));
+    const r = spawnSync(process.execPath, [ADAPTER, "--deferred", "stop", f], { encoding: "utf8", timeout: 8000, killSignal: "SIGKILL",
+      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "", LIVELY_HOME: home, TMPDIR: TMP } });
+    eq("R48[E12] 묵은 자물쇠는 걷고 돌아 끝난다 · 자물쇠가 남지 않는다", [r.status, r.error?.code || "", existsSync(join(bg, "lock.stale-1"))], [0, "", false]);
   }
   // [A26] 페이로드 폴백 — session_id ?? conversation_id · cwd ?? workspace_roots[0] ?? CURSOR_PROJECT_DIR.
   {
