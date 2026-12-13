@@ -10,6 +10,7 @@ import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import { classifyRunOutcome, runMetricsOf, summarizeRuns, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
+import { collectProviderOf, type CollectProvider } from "./run-provider.js";
 
 /** 보관 — 90일 지난 실행은 지운다(지표 화면은 30일까지 본다). */
 export const COLLECT_RUN_KEEP_DAYS = 90;
@@ -32,7 +33,10 @@ const appsOf = (v: unknown): string[] =>
 export async function recordRunStart(input: {
   runId: string; member: string; apps: readonly string[]; model: string | null;
   capMb: number | null; requestMb: number | null; startedAt: Date; now?: number;
-  /** 실행 종류와 계획(저장 단계가 다시 읽는다 — 게이트웨이가 재기동해도). */
+  /**
+   * 실행 종류와 계획(저장 단계가 다시 읽는다 — 게이트웨이가 재기동해도).
+   *  (#5999) 계획의 provider 칸이 그 판의 제공자다(없으면 claude) — 칸을 따로 두지 않고 계획 JSON 에 싣는다(이미 trigger 를 담는 자리다).
+   */
   mode?: string | null; plan?: unknown;
   /** #4744 이 판의 마감(실행 상한 + 유예) — 지켜보던 게이트웨이가 사라져도 «아직 도나» · «훑을 때가 됐나» 를 이 시각으로 가른다. */
   deadlineAt?: Date | null;
@@ -104,6 +108,23 @@ export async function recordRunEnd(input: {
       logger.warn({ runId: input.runId, err: (e2 as Error)?.message }, "[collect-run] 끝 기록 실패 — 실행 정리는 그대로(다음 읽기가 다시 적는다)");
       return "error";
     }
+  }
+}
+
+/**
+ * (#5999) 그 실행의 제공자 — **시작 때 적은 계획의 provider 칸이 정본**이다. 지켜보던 게이트웨이가 재기동해 계획을 잊었을 때 끝난 판의
+ *  결과(담당 건강 · 커넥터 기록)를 어느 제공자의 줄에 적을지 여기서 읽는다(그 사람 홈의 요약은 믿지 않는다 — run-provider.ts 머리말).
+ *  · 칸이 없다(이 축이 생기기 전 줄 · Claude 판) · 계획이 없다(점검 판) · 행이 없다(시작 기록이 빠졌거나 늦은 판) → claude.
+ *    지금 다른 제공자의 판은 띄우지 않는다. 띄우게 되는 판은 «행이 없으면 claude» 가 틀릴 수 있다 — 그 판의 시작 기록을 먼저 보장한다.
+ *  · 모르는 값 · 못 읽음 → null. 부르는 쪽은 그 결과로 어느 제공자의 줄도 바꾸지 않는다(다음 읽기가 다시 본다).
+ */
+export async function runProviderOf(runId: string, member: string): Promise<CollectProvider | null> {
+  try {
+    const r = await itemsPool.query(`SELECT plan->>'provider' AS provider FROM collect_run WHERE run_id = $1 AND member_id = $2`, [runId, member]);
+    return collectProviderOf((r.rows[0] as { provider?: unknown } | undefined)?.provider);
+  } catch (e) {
+    logger.warn({ runId, err: (e as Error)?.message }, "[collect-run] 실행의 제공자를 못 읽었다 — 이 읽기에서는 결과를 반영하지 않는다");
+    return null;
   }
 }
 

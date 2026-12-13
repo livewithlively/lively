@@ -296,9 +296,13 @@ export async function listMemberAiConnectors(filter: {
  *    로그인이 풀려도 같은 모양이다). 수집 실행은 커넥터가 있는 담당자에게만 띄우므로 0개는 «끊었다» 가 아니다 —
  *    그대로 적으면 그 사람의 앱 줄이 전부 removed 가 된다. 진짜 «다 끊었다» 는 게이트웨이 확인(로그인부터 본다)이 적는다.
  *  · 사유는 코드로만 — 러너의 자유 문장은 싣지 않는다(SCAN_ERROR_RE 머리말).
+ *  · (#5999) provider = 그 판의 제공자(실행 기록의 계획에 적힌 값). **claude 가 아니면 건너뛴다** — 이 함수가 아는 요약은 Claude 러너의
+ *    모양(`claude.version` · `servers` · `init.mcp`)뿐이고, ChatGPT 판의 요약 모양은 codex 러너와 함께 정한다. 그 전에 그 판의 요약을
+ *    여기로 읽으면 Claude 목록으로 읽혀 0개가 되거나(그 사람의 줄이 내려간다) 실패 사유가 엉뚱한 줄에 적힌다.
  */
-export function collectSummaryScan(summary: Record<string, unknown> | null, exit: Record<string, unknown> | null):
+export function collectSummaryScan(summary: Record<string, unknown> | null, exit: Record<string, unknown> | null, provider: AiConnectorProvider = "claude"):
   { skip: true } | { skip: false; servers: Array<{ name?: unknown; status?: unknown }> | null; error: string | null } {
+  if (provider !== "claude") return { skip: true };
   const claude = (summary?.claude ?? null) as { version?: unknown } | null;
   if (!claude?.version) return { skip: true };
   const fromList = Array.isArray(summary?.servers) ? summary!.servers as Array<{ name?: unknown; status?: unknown }> : [];
@@ -318,13 +322,16 @@ export function collectSummaryScan(summary: Record<string, unknown> | null, exit
  *   같은 실행을 몇 번 넘겨도 같은 시각이라 옛 관측 가드가 뒤집지 않는다. 시각을 모르면 적지 않는다 — «지금» 으로 적으면
  *   잃은 실행을 읽을 때마다 더 새 확인을 덮는다.
  *  ⚠ 실패해도 던지지 않는다 — 수집 실행의 뒷정리(세션 내리기)를 막으면 안 된다. 경고만 남긴다.
+ *  (#5999) provider = 그 판의 제공자 — 그 제공자의 줄에만 적는다(생략 = claude · 이 축이 생기기 전부터 부르던 자리).
+ *   지금은 claude 가 아니면 아무것도 적지 않는다(collectSummaryScan 이 건너뛴다). 적는 자리에도 provider 를 넘겨 둔다 — 그 판의 요약을
+ *   읽게 되는 날에도 Claude 줄이 아니라 그 제공자의 줄로 간다.
  */
 export async function recordFromCollectSummary(memberId: string, summary: Record<string, unknown> | null,
-  exit: Record<string, unknown> | null, startedAtMs: number | null): Promise<void> {
+  exit: Record<string, unknown> | null, startedAtMs: number | null, provider: AiConnectorProvider = "claude"): Promise<void> {
   try {
-    const scan = collectSummaryScan(summary, exit);
+    const scan = collectSummaryScan(summary, exit, provider);
     if (scan.skip || startedAtMs == null || !Number.isFinite(startedAtMs)) return;
-    await recordMemberAiConnectors({ memberId, origin: "collect", servers: scan.servers, error: scan.error, at: new Date(startedAtMs) });
+    await recordMemberAiConnectors({ memberId, provider, origin: "collect", servers: scan.servers, error: scan.error, at: new Date(startedAtMs) });
   } catch (e) {
     logger.warn({ memberId, err: (e as Error)?.message }, "수집 실행의 커넥터 기록 실패 — 수집 뒷정리는 계속한다(#4427)");
   }
