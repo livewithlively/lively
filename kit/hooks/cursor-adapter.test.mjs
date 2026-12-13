@@ -119,6 +119,22 @@ const capOf = (name) => { try { return readFileSync(join(CAP, name + ".log"), "u
 const sentOf = (name, i = 0) => { try { return JSON.parse(capOf(name)[i]?.stdin || "{}"); } catch { return {}; } };
 // 뒤로 미룬 이벤트(#5647)의 러너는 응답 뒤에 분리된 프로세스로 돈다 — 기대 건수가 찰 때까지 기다린다(최대 ms).
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/**
+ * 살아 있는 프로세스가 지금까지 쓴 CPU 시간(초). 프로세스가 없거나 못 재면 NaN — 부르는 쪽이 «살아 있다» 의 배선으로도 쓴다.
+ *  · 윈도우: ps 가 없다(있어도 Git Bash 의 ps 는 -o 를 모른다) → PowerShell TotalProcessorTime(소수점은 문화권과 무관하게).
+ *  · macOS `0:02.91`(분:초) · 리눅스 `00:00:02`(시:분:초) — 콜론으로 나눠 초로.
+ */
+function cpuSecondsOf(pid) {
+  if (process.platform === "win32") {
+    const r = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command",
+      `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).TotalProcessorTime.TotalMilliseconds.ToString([cultureinfo]::InvariantCulture)`],
+      { encoding: "utf8", timeout: 30000, windowsHide: true });
+    const ms = parseFloat(String(r.stdout || "").trim());
+    return r.status === 0 && Number.isFinite(ms) ? ms / 1000 : NaN;
+  }
+  const t = String(spawnSync("ps", ["-o", "time=", "-p", String(pid)], { encoding: "utf8" }).stdout || "").trim();
+  return t ? t.split(":").reduce((a, x) => a * 60 + parseFloat(x), 0) : NaN;
+}
 const waitCap = (name, n, ms = 10000) => { const end = Date.now() + ms; while (capOf(name).length < n && Date.now() < end) sleepMs(50); return capOf(name).length; };
 const bgFiles = () => { try { return readdirSync(join(SB, ".lively", "cursor-bg")).filter((f) => f.startsWith("job.")); } catch { return []; } };
 // 느린 스텁 — 기록은 ms 뒤에(«어댑터가 러너를 기다리면» 응답이 그만큼 늦는다).
@@ -471,11 +487,9 @@ process.stdin.on("end", () => {
     const c = spawn(process.execPath, [ADAPTER, "--deferred", "stop", f], { stdio: "ignore",
       env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS: "deny", LIVELY_HOST_EFFECTS_TEST_MODE: "", LIVELY_HOME: home, TMPDIR: TMP } });
     sleepMs(3000);
-    //  ps 의 CPU 시간 — macOS `0:02.91`(분:초) · 리눅스 `00:00:02`(시:분:초). 콜론으로 나눠 초로.
-    const t = spawnSync("ps", ["-o", "time=", "-p", String(c.pid)], { encoding: "utf8" }).stdout.trim();
-    const cpu = t ? t.split(":").reduce((a, x) => a * 60 + parseFloat(x), 0) : NaN;
+    const cpu = cpuSecondsOf(c.pid);
     try { c.kill("SIGKILL"); } catch { /* 이미 끝났다 */ }
-    eq("R47[E11] 못 걷는 자물쇠 앞에서 기다린다 — 아직 살아 있고(배선) CPU 를 쓰지 않는다", [t !== "", cpu < 1.5], [true, true]);
+    eq("R47[E11] 못 걷는 자물쇠 앞에서 기다린다 — 아직 살아 있고(배선) CPU 를 쓰지 않는다", [Number.isFinite(cpu), cpu < 1.5], [true, true]);
   }
   // [E12 · #6174] 묵은 자물쇠(파일)는 걷고 곧바로 돈다 — 위 고침이 «걷은 뒤 곧바로 다시» 를 깨지 않았다. 자물쇠는 남지 않는다.
   {
