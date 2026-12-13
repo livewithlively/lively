@@ -4,6 +4,7 @@
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
 import { el, personName, spin12, state, sv, toast } from '../core.js';
 import { composerAttach } from './compose-attach.js';
+import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다(앱 웹뷰가 키보드를 올려 머리줄을 가린다)
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
@@ -369,7 +370,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   //  없는 기록까지 이름으로 올라와(실측) 첫 화면이 잡동사니로 읽혔다. 시키는 칸은 화면 가운데로 올린다.
   window.setTimeout(() => {
     grow();
-    ta.focus();
+    if (!touchOnly()) ta.focus();   // 손가락 기기 — 키보드가 저절로 올라와 머리줄을 가리지 않게(사람이 칸을 누르면 그때 간다)
     // 쓰다 만 글을 되받았으면 커서는 그 끝에 — 이어서 치면 된다.
     if (ta.value) { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
   }, 30);

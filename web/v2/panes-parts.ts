@@ -14,6 +14,7 @@ import { canForceRestore, restorePath } from '../lib/restore-force.js';   // #38
 import { fmtSize } from '../projects/files.js';
 import { authDownload, upDropZone, upFromInput, upSend, upToast, type UpItem } from '../projects/files-upload.js';
 import { confirmDialog } from '../ui-primitives.js';
+import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
 import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { hasBrowserSurface } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
@@ -340,7 +341,7 @@ function sessionsPart(ctx: PartCtx): Part {
       //  할 일을 치던 중에 커서가 이리로 튀어, 친 글자가 '새 세션에 시킬 일'에 찍히던 사고가 그것이다.
       const fresh = !stage.querySelector('.pn-newpane');
       if (fresh) stage.replaceChildren(newPane());
-      window.setTimeout(() => { grow(); if (fresh && !handIsElsewhere()) ta.focus(); }, 0);
+      window.setTimeout(() => { grow(); if (fresh && !handIsElsewhere() && !touchOnly()) ta.focus(); }, 0);
       return;
     }
     if (mounted && mounted.sid === sel && mounted.ok) return;
