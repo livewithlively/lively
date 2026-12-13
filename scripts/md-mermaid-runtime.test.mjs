@@ -20,6 +20,7 @@
 //  R12 에디터 미리보기 — 맞는 코드 → 틀린 코드 → [코드 편집]: onState true→false · 틀릴 때 직전 그림 유지 · onEdit 1회 · contenteditable=false
 //  R13 도구(mermaid.min.js)가 없는 자리 → 코드 그대로 + «불러오지 못해» 한 줄
 //  R14 그리는 프레임이 다른 문서로 옮겨 가면 → 옮겨 간 문서는 다음 그림의 코드를 못 받는다 · 새 프레임이 그린다
+//      (옮겨 간 문서의 소식은 postMessage + 비콘 두 길로 받는다 — 떼어 낸 액자의 postMessage 는 사라질 수 있다, 장면 머리말)
 //  R15 에디터 미리보기에 빈 코드 → «코드를 적으면…» · 그림 없음 · onState(false)
 //  R16 자료·파일 md 뷰어(공용 파일 미리보기 buildFilePreview — 상대경로 그림 받는 법을 건 렌더)에서도 그림이 선다
 //  R17 글자 폭 측정이 한 번 0×0 으로 실패해도(mermaid «svg element not in render tree») 프레임이 다시 그려 그림이 선다
@@ -35,7 +36,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSync } from "esbuild";
-import { findChrome } from "./headless-chrome.mjs";
+import { findChrome, waitDevtoolsPort } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROOT;
@@ -92,6 +93,8 @@ const srv = http.createServer((req, res) => {
     res.end(page(PAGE_FLAKY, ORIGIN + `/app/lib/mermaid.js?v=flaky${flaky[1]}`));
     return;
   }
+  //  R14 — 옮겨 간 문서가 보낸 비콘(주소의 d= 에 소식). 주소는 위에서 served 에 적혔다.
+  if (u.startsWith("/r14-spy?")) { res.writeHead(204); res.end(); return; }
   if (u.split("?")[0] === "/app/vendor/mermaid/mermaid.min.js") {
     const failN = Number((/[?&]v=flaky(\d+)/.exec(u) || [])[1] || 0);
     res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
@@ -248,10 +251,18 @@ async function PAGE_MAIN() {
   try {
     //  R14 — 그리는 프레임을 다른 문서로 옮긴다(공격자가 프레임 안에서 할 법한 일을 밖에서 흉내). 옮겨 간 문서는 받는 말을
     //   모두 부모에게 «spy» 로 되돌린다. 그 뒤 새 그림을 그리게 하고, 그 코드가 옮겨 간 문서에 닿았는지 본다.
+    //   옮겨 간 문서의 소식(«up» · 받은 말)은 두 길로 받는다 — postMessage 와 sendBeacon(시험 서버가 주소를 served 에 적는다).
+    //   ⚠ 왜 비콘도(2026-12-14 실측): 제품은 옮겨 간 문서의 load 에서 액자를 뗀다(frameUp 의 «두 번째 load»). 그 문서가 막 보낸
+    //    postMessage 는 떼어 낸 **뒤에** 부모에 닿고(같은 꼴 시험 페이지 300회 중 298회), 가끔은 아예 안 닿는다(300회 중 2회).
+    //    CI 에선 R14 가 정확히 이 꼴로 6번 빨갰다(spy:[] · oldGone:true · leaked:false — 제품은 맞게 뗐는데 «문서가 돌았다» 를 못 봤다).
+    //    비콘은 문서가 사라져도 브라우저가 보낸다(같은 조건 600회 — 메시지 1회 유실 · 비콘 600/600 도착).
     const fr = document.querySelector("iframe");
     if (fr) {
-      fr.srcdoc = "<script>addEventListener('message',function(e){parent.postMessage({spy:JSON.stringify(e.data)},'*')});"
-        + "parent.postMessage({spy:'up'},'*')<\/script>";
+      const beacon = location.origin + "/r14-spy";
+      fr.srcdoc = "<script>var B=" + JSON.stringify(beacon) + ";"
+        + "function tell(s){try{parent.postMessage({spy:s},'*')}catch(_){}try{navigator.sendBeacon(B+'?d='+encodeURIComponent(String(s).slice(0,400)))}catch(_){}}"
+        + "addEventListener('message',function(e){var s;try{s=JSON.stringify(e.data)}catch(_){s=String(e.data)}tell(String(s))});"
+        + "tell('up')<\/script>";
       await waitFor(() => spy.includes("up") || !fr.isConnected, 5000);
       const r2 = M.renderMarkdown("```mermaid\ngraph LR\n  S1[비밀코드] --> S2[끝]\n```");
       host.append(r2);
@@ -347,19 +358,18 @@ const child = spawn(chrome, [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws = null;
 try {
-  const pf = path.join(dir, "profile", "DevToolsActivePort");
   //  기동 대기 30초 · 페이지 대상 대기 15초 — 크롬을 여럿 함께 띄우는 부하(병렬 시험)에선 4초 안에 페이지 대상이 안 서
   //   `undefined.webSocketDebuggerUrl` 로 떨어졌다(2026-11-09 실측, 4개 동시 20회 중 1회). frame-scroll-keep(#1331)과 같은 상한이다.
-  for (let i = 0; i < 600 && !existsSync(pf); i++) await sleep(50);
-  if (!existsSync(pf)) throw new Error("크롬 디버깅 포트가 안 열렸다");
-  const port = readFileSync(pf, "utf8").split("\n")[0];
-  let targets = [];
+  //  포트는 다 쓴 DevToolsActivePort 에서만 읽는다(waitDevtoolsPort 머리말 — 빈 파일을 읽어 포트가 "" 가 되면 아래 15초가 통째로 헛돈다).
+  const port = await waitDevtoolsPort(path.join(dir, "profile"));
+  if (!port) throw new Error("크롬 디버깅 포트가 30초 안에 안 열렸다");
+  let targets = [], lastErr = "";
   for (let i = 0; i < 150 && !targets.some((t) => t.type === "page"); i++) {
-    targets = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);
+    targets = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch((e) => { lastErr = String(e?.cause?.code || e?.message || e); return []; });
     if (!targets.some((t) => t.type === "page")) await sleep(100);
   }
   const pageTarget = targets.find((t) => t.type === "page");
-  if (!pageTarget) throw new Error("크롬 페이지 대상이 15초 안에 안 섰다");
+  if (!pageTarget) throw new Error(`크롬 페이지 대상이 15초 안에 안 섰다 — 포트 ${port} · 대상 ${targets.length}개${lastErr ? ` · 마지막 오류 ${lastErr}` : ""}`);
   ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
   let seq = 0;
@@ -438,8 +448,12 @@ check(typeof P === "object" && /\bis-ok\b/.test(P.ok1 || "") && /\bis-err\b/.tes
 check(B.fig === true && /\bis-err\b/.test(B.cls || "") && /불러오지 못해/.test(B.note || "") && B.codeShown === true,
   "R13 도구를 못 실으면 코드 그대로 + «불러오지 못해»", J(B));
 const H = R.hijack || {};
-check(typeof H === "object" && H.spy && H.spy.includes("up") && !H.leaked && /\bis-ok\b/.test(H.cls || "") && H.oldGone && H.frames === 1,
-  "R14 옮겨 간 프레임 문서는 다음 코드를 못 받는다 · 새 프레임이 그린다(옮겨 간 문서가 실제로 돌았음 = spy 'up')", J(H));
+//  옮겨 간 문서의 소식 — postMessage(H.spy)와 비콘(served) 중 하나라도 오면 받은 것이다(장면 머리말: 떼어 낸 액자의 postMessage 는 사라질 수 있다).
+const spyBeacons = served.filter((u) => u.startsWith("/r14-spy?")).map((u) => { try { return decodeURIComponent(u.slice(u.indexOf("d=") + 2)); } catch (_) { return u; } });
+const spyRan = Array.isArray(H.spy) && (H.spy.includes("up") || spyBeacons.includes("up"));
+const spyLeaked = !!H.leaked || spyBeacons.some((s) => s.includes("비밀코드"));
+check(typeof H === "object" && spyRan && !spyLeaked && /\bis-ok\b/.test(H.cls || "") && H.oldGone && H.frames === 1,
+  "R14 옮겨 간 프레임 문서는 다음 코드를 못 받는다 · 새 프레임이 그린다(옮겨 간 문서가 실제로 돌았음 = spy 'up' · 메시지나 비콘)", J({ ...H, beacons: spyBeacons }));
 const P0 = R.pv0 || {};
 check(J(P0.states) === J([false]) && /^코드를 적으면/.test(P0.note || "") && P0.img === false, "R15 에디터 미리보기 빈 코드 → 안내 · 그림 없음 · onState(false)", J(P0));
 const FV = R.fileview || {};
