@@ -33,6 +33,7 @@ import {
   type PlannedLink, type PlannedUnit,
 } from "../org/collect/collect-plan.js";
 import { PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT } from "../org/collect/link-plan.js";   // #4744 링크 따라 읽기(순수 상수)
+import { collectProviderOf, planWithProvider, type CollectProvider } from "../org/collect/run-provider.js";   // #5999 이 판의 제공자(순수)
 import {
   COLLECT_CAPTURE_JS, COLLECT_GATE_JS, COLLECT_PROBE_PROMPT, COLLECT_RUNNER_JS, COLLECT_RUN_ID_RE, COLLECT_SESSION_LABEL,
   collectCapsReadSh, collectJob, collectReadSh, collectRunDir, collectRunStartedAt, collectSessionNoteSh, collectWriteSh, newCollectRunId,
@@ -56,6 +57,11 @@ export interface CollectRunStart {
    *  실을 단위 가운데 때가 된 것이 하나도 없으면 띄우지 않는다(409 — 틱이 본 뒤 그새 다른 판이 읽었다). 실행 기록의 계획에 남는다.
    */
   trigger?: "schedule" | null;
+  /**
+   * (#5999) 이 판의 제공자 — 누구의 계정에 연결된 앱으로 읽나. 생략하면 claude. 계획에 적혀 실행 기록에 남고, 끝난 판의 담당 건강 ·
+   *  커넥터 기록이 이 값의 줄로 간다. ⚠ 지금 띄울 수 있는 것은 claude 뿐이다 — 러너가 Claude Code 하나다(다른 값은 400).
+   */
+  provider?: CollectProvider | null;
   /** 지시. 없으면 점검 지시(COLLECT_PROBE_PROMPT). probe 에서만 쓴다. */
   prompt?: string | null;
   /** claude.ai 커넥터 앱 이름(Slack · Notion · Gmail …). 비면 연결된 것 전부. */
@@ -83,6 +89,8 @@ interface RunRec {
   /** 실행 종류와 계획(목록·수집) — 실행 기록에도 남겨 게이트웨이가 재기동해도 저장 단계가 읽는다. */
   mode: CollectMode;
   plan: CollectPlan | null;
+  /** (#5999) 이 판의 제공자 — 끝난 판의 결과를 어느 제공자의 줄(담당 건강 · 커넥터 기록)에 적을지. 계획에 적힌 값과 같다. */
+  provider: CollectProvider;
 }
 
 /** 이 게이트웨이가 띄우고 지켜보는 실행. 재기동하면 비지만, 상태 읽기가 폴더에서 다시 판정한다. */
@@ -105,6 +113,11 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
     throw new HttpError(403, "이 워크스페이스는 구성원 Claude 커넥터를 쓰지 않도록 설정돼 있어 수집 실행을 띄우지 않습니다 — 관리자가 [고급 설정 ▸ 구성원 권한 관리 ▸ Claude 커넥터]에서 켤 수 있습니다");
   }
   if (policy !== "allowed") throw new HttpError(503, "구성원 Claude 커넥터 정책을 읽지 못해 수집 실행을 띄우지 않았습니다 — 잠시 뒤 다시 시도해 주세요");
+  //  (#5999) 제공자 — 모르는 값을 claude 로 접지 않는다(Claude 판으로 띄워 Claude 줄에 적게 된다). 아는 값이어도 러너가 Claude Code 하나라
+  //   claude 가 아니면 띄우지 않는다: 띄우면 Claude 러너가 돈 결과가 다른 제공자의 건강 줄에 적힌다.
+  const provider = collectProviderOf(input.provider);
+  if (!provider) throw new HttpError(400, "provider 는 claude · chatgpt 가운데 하나입니다");
+  if (provider !== "claude") throw new HttpError(400, "ChatGPT 에 연결한 앱으로 모으는 수집 실행은 아직 띄울 수 없습니다");
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
   //   «지금 수집» 과 기본 주기 틱(#4744)이 겹쳐 둘 다 통과한다(리뷰 2026-10-17). 중앙 모드는 한 프로세스가 여러 워크스페이스를 돈다 —
   //   구성원 id 는 워크스페이스 안에서만 유일하므로 워크스페이스로도 가른다.
@@ -116,17 +129,21 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   }
   starting.add(slot);
   try {
-    return await startCollectRunHeld(user, input, owner);
+    return await startCollectRunHeld(user, input, owner, provider);
   } finally {
     starting.delete(slot);
   }
 }
 
 /** 자리를 잡은 뒤의 띄우기(startCollectRun 의 몸통). */
-async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, owner: string): Promise<{
+async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, owner: string, provider: CollectProvider): Promise<{
   runId: string; sessionId: string | null; model: string; apps: string[]; timeoutSec: number; mode: CollectMode; units?: number;
 }> {
-  const { mode, prompt, apps, maxTurns, plan } = await planRun(user, input);
+  const planned = await planRun(user, input);
+  const { mode, prompt, apps, maxTurns } = planned;
+  //  (#5999) 계획에 제공자를 적는다 — 실행 기록의 이 칸이 정본이다(재기동 뒤에도 끝난 판의 결과가 제 줄로 간다). Claude 판은 칸을 적지 않아
+  //   계획이 종전과 같다. 점검 판은 계획이 없다(Claude 로만 돈다 — 없는 계획은 claude 로 읽힌다).
+  const plan = planned.plan ? planWithProvider(planned.plan, provider) : null;
   const osUser = await resolveMemberOsUser(userSlug(user));
   const home = loginHomeOf(osUser);
   const runId = newCollectRunId(new Date(), crypto.randomBytes(8).toString("base64url").toLowerCase());
@@ -141,7 +158,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
   if (!/written/.test(wrote)) throw new HttpError(500, `수집 실행 파일을 쓰지 못했습니다 — ${wrote.slice(0, 160)}`);
   const rec: RunRec = {
     runId, owner, user, osUser, dir, deadline: Date.now() + job.timeoutSec * 1000 + GRACE_MS,
-    sessionId: null, done: false, tenant: currentTenant(), goneStrikes: 0, mode, plan,
+    sessionId: null, done: false, tenant: currentTenant(), goneStrikes: 0, mode, plan, provider,
   };
   runs.set(runId, rec);
   try {
@@ -267,12 +284,12 @@ async function pollOnce(rec: RunRec): Promise<void> {
   try {
     const st = parseCollectRead(await runAtLoginSeatSh(rec.osUser, collectReadSh(rec.dir)));
     if (st.state === "done") {
-      noteOutcome(rec.user, rec.runId, st.exit, st.summary);
+      noteOutcome(rec.user, rec.runId, st.exit, st.summary, rec.provider);
       noteRunEnd(rec.user, rec.runId, st.exit, st.summary, rec.size, rec.mode, rec.plan);
       if (rec.mode !== "probe") noteIngest(rec.osUser, rec.dir, rec.runId, memberOf(rec.user));
     }
     //  #4427 — 러너가 시작 때 잰 커넥터 목록을 그 사람 기록에 남긴다(던지지 않는다 — 뒷정리를 막지 않게). 관측 시각 = 실행 id 의 시작 시각.
-    if (st.state === "done") await recordFromCollectSummary(rec.owner, st.summary, st.exit, collectRunStartedAt(rec.runId));
+    if (st.state === "done") await recordFromCollectSummary(rec.owner, st.summary, st.exit, collectRunStartedAt(rec.runId), rec.provider);
     if (st.state === "done" || st.state === "missing") return void (await finalize(rec, null));
     //  끝 신호 없이 판이 사라졌다 = 러너가 죽었다(메모리 상한 OOM · node 가 파일을 못 읽음 등). 상한까지 기다리지 않는다.
     //   러너는 끝 신호를 쓴 **뒤에** 끝나므로, 이 순서(읽기 → 세션 확인)에서 «없음» 이 두 번 연속이면 끝 신호가 올 일은 없다.
@@ -321,7 +338,7 @@ async function dropSession(user: LivelyUser, sessionId: string): Promise<void> {
 const notedRuns = new Set<string>();
 const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-function noteOutcome(user: LivelyUser, runId: string, exit: Record<string, unknown> | null, summary: Record<string, unknown> | null): void {
+function noteOutcome(user: LivelyUser, runId: string, exit: Record<string, unknown> | null, summary: Record<string, unknown> | null, provider: CollectProvider): void {
   const member = String(user.userId || "").trim();
   if (!member || !exit || notedRuns.has(runId)) return;
   notedRuns.add(runId);
@@ -335,11 +352,29 @@ function noteOutcome(user: LivelyUser, runId: string, exit: Record<string, unkno
   } : null;
   const at = strOrNull(exit.endedAt) ?? collectRunEndedAtFallback(runId);
   void import("../org/collect/unit-store.js")
-    .then((m) => m.recordCollectOutcome({ member, runId, exit: { error: strOrNull(exit.error), code: typeof exit.code === "number" ? exit.code : null }, summary: sum, at }))
+    .then((m) => m.recordCollectOutcome({ member, runId, exit: { error: strOrNull(exit.error), code: typeof exit.code === "number" ? exit.code : null }, summary: sum, at, provider }))
     .catch((e) => logger.warn({ runId, err: (e as Error)?.message }, "수집 실행 결과를 단위 표에 넘기지 못했다 — 담당 건강은 그대로"));
 }
 /** collect_run 의 구성원 칸 — 담당 건강(noteOutcome)과 같은 id. 비면 지켜보기 키와 같은 값으로. */
 const memberOf = (u: LivelyUser): string => String(u.userId || "").trim() || ownerOf(u);
+
+/**
+ * (#5999) 끝난 판의 제공자 — 이 게이트웨이가 띄운 판이면 기억한 값, 아니면(재기동 뒤) 실행 기록의 계획에서 읽는다(run-log.runProviderOf —
+ *  그 사람 홈의 요약에서 읽지 않는다). 못 정하면 null: 부르는 쪽은 그 읽기에서 담당 건강 · 커넥터 기록을 건드리지 않는다.
+ *  읽은 값은 잠시 기억한다 — 끝난 판의 상태는 기다리는 쪽이 몇 초마다 다시 읽는다. 못 정한 것은 기억하지 않는다(다음 읽기가 다시 본다).
+ */
+const knownProviders = new Map<string, CollectProvider>();
+async function providerOfRun(runId: string, user: LivelyUser, rec: RunRec | undefined): Promise<CollectProvider | null> {
+  if (rec) return rec.provider;
+  const known = knownProviders.get(runId);
+  if (known) return known;
+  const p = await import("../org/collect/run-log.js").then((m) => m.runProviderOf(runId, memberOf(user))).catch(() => null);
+  if (p) {
+    knownProviders.set(runId, p);
+    if (knownProviders.size > 500) knownProviders.delete(knownProviders.keys().next().value as string);
+  }
+  return p;
+}
 
 /**
  * 끝난 실행을 실행 기록(collect_run)에 넘긴다 — 지표(실패율·최고 메모리) 몫. noteOutcome 과 같은 자리에서 부르되 따로 거른다:
@@ -443,12 +478,15 @@ export async function readCollectRun(user: LivelyUser, runId: string): Promise<C
   const rec = runs.get(runId);
   const started = collectRunStartedAt(runId);
   if (st.state === "done") {
-    noteOutcome(user, runId, st.exit, st.summary);
+    //  (#5999) 이 판의 제공자 — 못 정했으면(모르는 값 · 실행 기록을 못 읽음) 담당 건강 · 커넥터 기록을 이번 읽기에서는 건드리지 않는다.
+    //   claude 로 접으면 다른 제공자의 판이 그 사람의 Claude 줄을 바꾼다. 다음 읽기가 다시 본다(건강 반영은 아직 «한 번 했다» 로 안 적혔다).
+    const provider = await providerOfRun(runId, user, rec);
+    if (provider) noteOutcome(user, runId, st.exit, st.summary, provider);
     noteRunEnd(user, runId, st.exit, st.summary, rec?.size, rec?.mode, rec?.plan);
     noteIngest(osUser, dir, runId, memberOf(user));
     //  #4427 — 지켜보기가 놓친 끝(게이트웨이 재기동)도 여기서 남긴다. 관측 시각이 실행 id 의 시작 시각이라 몇 번 읽어도 같은 값이고,
     //   그 뒤에 더 새 확인이 있었으면 옛 관측으로 버려진다(잃은 실행 — 요약이 없는 끝 — 은 아예 적지 않는다: collectSummaryScan).
-    await recordFromCollectSummary(ownerOf(user), st.summary, st.exit, started);
+    if (provider) await recordFromCollectSummary(ownerOf(user), st.summary, st.exit, started, provider);
     if (rec && !rec.done) await finalize(rec, null);
     else if (!rec && st.sessionId) await dropSession(user, st.sessionId);
   } else if (!rec && started && Date.now() > started + 3600_000 + GRACE_MS) {
@@ -485,4 +523,5 @@ export function _resetCollectRunsForTest(): void {
   for (const r of runs.values()) if (r.timer) clearInterval(r.timer);
   runs.clear();
   starting.clear();
+  knownProviders.clear();
 }

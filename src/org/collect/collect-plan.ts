@@ -20,6 +20,7 @@
 //   구간 끝이 «지금» 인 판은 위치를 계획 시각 − 60초로 옮긴다 — 글의 시각(특히 메일의 Date 머리)은 보낸 쪽이 정하므로 위치로 쓰지 않는다.
 import type { RawItem } from "../../items/store.js";
 import { ACTIVITY_WINDOW_SEC, type ActivitySample, type ReadNote } from "./schedule-plan.js";
+import type { CollectProvider } from "./run-provider.js";
 import {
   PLANNED_LINKS_PER_RUN, SAME_APP_LINKS_PER_UNIT, extractAppLinks, matchLinkedRead, plannedLinkInstruction, sameAppLinkInstruction,
   type AppLink, type LinkLike, type LinkedTarget,
@@ -175,6 +176,11 @@ export function slackSearchArgs(u: Pick<PlannedUnit, "ref" | "since" | "until">)
 /** 실행 계획(collect_run.plan 에 남는다) — 수집 실행은 단위들과 계획 시각을 싣는다. */
 export interface CollectPlan {
   mode: "listing" | "collect"; app?: string; units?: PlannedUnit[]; planned_at?: number;
+  /**
+   * (#5999) 이 판의 제공자 — 누구의 계정에 연결된 앱으로 읽나. **없으면 claude**(Claude 판은 칸을 적지 않는다 — run-provider.ts).
+   *  실행 기록의 이 칸이 제공자의 정본이다: 저장 단계 · 담당 건강 · 커넥터 기록이 이 값으로 갈린다.
+   */
+  provider?: CollectProvider;
   /** #4744 누가 띄웠나 — schedule = 기본 주기(collect-schedule 틱) · 없으면 사람·리브가 직접(collect_claude_run). */
   trigger?: "schedule";
   /** #4744 링크 따라 읽기 — 지난 판들이 기록해 둔 «다른 앱 링크» 가운데 이 판에 실은 것(collect_link 행). */

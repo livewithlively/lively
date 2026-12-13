@@ -31,13 +31,14 @@ import { firstReadDaysOf } from "./collect-plan.js";   // T13 — 단위 meta.fi
 import {
   ANY_CONNECTOR, COLLECT_ROUTES, MAIL_APPS, UNIT_STATES, UNIT_VISIBILITIES,
   canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
-  defaultVisibilityForKind, healthIndex, isCollectorRoute, isWidening, listingClaimAllowed, noticeTargets, normalizeListing, planUnit,
-  retryDelayMs, splitOverreach, unitAccess, visibilityChangeError,
+  defaultVisibilityForKind, healthIndex, healthKey, healthRowOf, isCollectorRoute, isWidening, listingClaimAllowed, noticeTargets, normalizeListing,
+  parseHealthKey, planUnit, retryDelayMs, splitOverreach, unitAccess, visibilityChangeError,
   type AssigneeState, type AudienceUnit, type CollectRoute, type CollectRunExit, type CollectRunSummary,
   type HealthChange, type HealthIndex, type NoticeTarget, type PlanCollector, type PlanHealth, type PlanUnit, type UnitKind,
   type UnitPlan, type UnitState, type UnitVisibility,
 } from "./unit-plan.js";
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
+import { collectProviderOf, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
 
 type Q = Pick<pg.PoolClient, "query">;
 
@@ -155,15 +156,23 @@ const accessInput = (u: UnitRow) => ({ route: u.route, members: u.members.map((m
 
 // ── 담당 건강 · 수집기 상태 ──────────────────────────────────────────────────
 
+/**
+ * 구성원들의 건강 줄 — 두 제공자의 줄이 한 표에 있다. 칸의 값(connector)에 실린 제공자를 여기서 풀어 준다(unit-plan.healthKey 의 거꾸로).
+ *  (#5999) reason 도 읽는다 — 적기만 하고 읽지 않던 칸이다. ChatGPT 줄은 사유마다 다시 해 볼 간격 · 알림이 달라 판정이 이 값을 본다(설계 §5).
+ */
 async function loadHealth(q: Q, members: readonly string[]): Promise<PlanHealth[]> {
   if (!members.length) return [];
   const r = await q.query(
-    `SELECT member_id, connector, state, since, retry_at, notified_at FROM collect_assignee_state WHERE member_id = ANY($1::text[])`,
+    `SELECT member_id, connector, state, reason, since, retry_at, notified_at FROM collect_assignee_state WHERE member_id = ANY($1::text[])`,
     [members]);
-  return r.rows.map((x: any) => ({
-    member_id: String(x.member_id), connector: String(x.connector), state: String(x.state) as AssigneeState,
-    since: ms(x.since) ?? 0, retry_at: ms(x.retry_at), notified_at: ms(x.notified_at),
-  }));
+  return r.rows.map((x: any) => {
+    const k = parseHealthKey(String(x.connector));
+    return {
+      member_id: String(x.member_id), provider: k.provider, connector: k.connector, state: String(x.state) as AssigneeState,
+      since: ms(x.since) ?? 0, retry_at: ms(x.retry_at), notified_at: ms(x.notified_at),
+      reason: x.reason == null ? null : String(x.reason),
+    };
+  });
 }
 
 export interface CollectorInfo {
@@ -906,8 +915,9 @@ export function collectNotice(t: Pick<NoticeTarget, "kind" | "connector">, unitN
  * 건강 칸 하나를 바꾼다. at = 그 결과가 난 시각(실행이 끝난 시각) — 그 칸이 이미 더 나중 결과로 바뀌었으면 손대지 않는다
  *  (게이트웨이 재기동 뒤 옛 실행을 다시 읽어 «끊김» 이 나중의 «정상» 을 덮지 않게). 같은 실행은 두 번 반영하지 않는다.
  */
-async function setHealth(q: Q, member: string, change: HealthChange, runId: string | null, at: Date): Promise<void> {
-  const conn = connectorKey(change.connector);
+async function setHealth(q: Q, member: string, provider: CollectProvider, change: HealthChange, runId: string | null, at: Date): Promise<void> {
+  //  (#5999) 칸의 키에 제공자가 실린다 — ChatGPT 판의 결과가 그 사람의 Claude 줄을 바꾸지 않는다(반대도). Claude 키는 종전 그대로다.
+  const conn = healthKey(provider, change.connector);
   const prev = (await q.query(
     `SELECT state, fails, last_run_id, updated_at FROM collect_assignee_state WHERE member_id=$1 AND connector=$2`, [member, conn])).rows[0] as
     { state: string; fails: number; last_run_id: string | null; updated_at: Date } | undefined;
@@ -966,9 +976,10 @@ export async function notifyStalledUnits(memberScope: readonly string[] | null, 
       }
       //  GREATEST — 끊김 시각(since)은 그 사람 컨테이너 시계(실행이 끝난 시각)라 게이트웨이 시계보다 조금 앞설 수 있다.
       //   «이번 끊김에 알렸다(notified_at ≥ since)» 가 시계 차이로 거짓이 되어 매 결과마다 다시 알리지 않게.
+      //  (#5999) 알림 대상은 Claude 줄에서만 나온다(unit-plan.noticeTargets) — 표시도 Claude 줄에 한다.
       await itemsPool.query(
         `UPDATE collect_assignee_state SET notified_at = GREATEST($3::timestamptz, since) WHERE member_id=$1 AND connector=$2`,
-        [t.member_id, t.kind === "login" ? ANY_CONNECTOR : connectorKey(t.connector), new Date(now)]);
+        [t.member_id, healthKey("claude", t.kind === "login" ? ANY_CONNECTOR : t.connector), new Date(now)]);
       sent++;
     }
     return sent;
@@ -983,13 +994,21 @@ export async function notifyStalledUnits(memberScope: readonly string[] | null, 
  *  로그인 끊김·커넥터 끊김·한도 초과면 그 사람을 건너뛰게 되어 다음 후보가 이어받고, 아무도 못 메우는 단위가 생기면
  *  그 단위의 볼 사람에게 알린다. 정상이면 끊김 기록을 지워 1순위가 다시 담당이 된다.
  *  at = 실행이 끝난 시각(exit.endedAt) — 없으면 지금.
+ *  (#5999) provider = 그 판의 제공자(실행 기록의 계획에 적힌 값 — run-provider.ts). 그 제공자의 건강 줄만 바꾼다. 생략하면 claude
+ *   (이 축이 생기기 전부터 부르던 자리가 그대로 돌게). 모르는 값이면 아무것도 바꾸지 않는다 — claude 로 접으면 남의 줄을 바꾼다.
  */
 export async function recordCollectOutcome(input: {
   member: string; runId?: string | null; exit: CollectRunExit | null; summary: (CollectRunSummary & { apps?: string[] | null }) | null;
   requested?: readonly string[] | null; at?: Date | string | null; notify?: NotifyFn; now?: number;
+  provider?: CollectProvider | null;
 }): Promise<{ changes: HealthChange[]; notified: number }> {
   const member = String(input.member || "").trim();
   if (!member) return { changes: [], notified: 0 };
+  const provider = collectProviderOf(input.provider);
+  if (!provider) {
+    logger.warn({ member, runId: input.runId ?? null }, "[collect-unit] 실행 결과의 제공자를 모른다 — 담당 건강은 그대로");
+    return { changes: [], notified: 0 };
+  }
   try {
     const verdict = classifyCollectRun({
       exit: input.exit, summary: input.summary,
@@ -999,8 +1018,10 @@ export async function recordCollectOutcome(input: {
     const nowMs = input.now ?? Date.now();
     const atRaw = input.at ? new Date(input.at) : null;
     const at = atRaw && Number.isFinite(atRaw.getTime()) ? atRaw : new Date(nowMs);
-    for (const c of verdict.changes) await setHealth(itemsPool, member, c, input.runId ?? null, at);
-    const notified = verdict.changes.some((c) => c.state !== "ok")
+    for (const c of verdict.changes) await setHealth(itemsPool, member, provider, c, input.runId ?? null, at);
+    //  (#5999) 멈춘 단위 알림은 Claude 줄로 고른 담당 판정에서 나온다 — 다른 제공자의 판이 끝났다고 Claude 끊김 알림을 띄우거나
+    //   그 줄에 «알렸다» 를 적지 않는다. 그 제공자의 알림(받는 사람 · 문구가 사유마다 다르다)은 담당 판정이 제공자를 볼 때 함께 놓는다.
+    const notified = provider === "claude" && verdict.changes.some((c) => c.state !== "ok")
       ? await notifyStalledUnits([member], input.notify, nowMs)
       : 0;
     return { changes: verdict.changes, notified };
@@ -1010,10 +1031,13 @@ export async function recordCollectOutcome(input: {
   }
 }
 
-/** 다시 연결된 것을 본 쪽(T6 커넥터 상태 · [로그인했어요] 확인)이 부른다 — 끊김 기록을 지워 그 사람이 다시 후보 줄에 선다. */
-export async function markAssigneeHealthy(member: string, connector: string = ANY_CONNECTOR): Promise<void> {
+/**
+ * 다시 연결된 것을 본 쪽(T6 커넥터 상태 · [로그인했어요] 확인)이 부른다 — 끊김 기록을 지워 그 사람이 다시 후보 줄에 선다.
+ *  (#5999) 그 제공자의 줄만 되살린다. 생략하면 claude — 지금 부르는 두 자리(Claude 커넥터 확인 · Claude [로그인했어요])가 본 것이 Claude 다.
+ */
+export async function markAssigneeHealthy(member: string, connector: string = ANY_CONNECTOR, provider: CollectProvider = "claude"): Promise<void> {
   if (!member) return;
-  await setHealth(itemsPool, member, { connector, state: "ok", reason: null }, null, new Date());
+  await setHealth(itemsPool, member, provider, { connector, state: "ok", reason: null }, null, new Date());
 }
 
 // ── 조회 · 수정 · 쪼개기(리브·화면) ─────────────────────────────────────────
@@ -1052,7 +1076,8 @@ function viewOf(u: UnitRow, plan: UnitPlan, idx: HealthIndex): UnitView {
       at: typeof sched.at === "string" ? sched.at : null,
     },
     candidates: members.map((m) => {
-      const h = [idx.get(`${m.member_id}\u0000${ANY_CONNECTOR}`), idx.get(`${m.member_id}\u0000${connectorKey(connector)}`)]
+      //  (#5999) 후보 줄은 그 사람의 Claude 계정 후보다 — 건강도 Claude 줄을 보인다(다른 제공자의 줄은 담당 판정이 제공자를 볼 때 함께 보인다).
+      const h = [healthRowOf(idx, m.member_id, "claude", ANY_CONNECTOR), healthRowOf(idx, m.member_id, "claude", connector)]
         .find((x) => x && x.state !== "ok");
       return {
         member_id: m.member_id, priority: m.priority, via: m.via, seen_at: m.seen_at, verified: m.verified, active: m.active,

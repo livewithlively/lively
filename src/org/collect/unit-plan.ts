@@ -18,6 +18,7 @@
 //
 //  설계 정본: 지식 connect-collect-tobe-claude-connector-4213 §2. 사양·엣지 표: as-built 지식 «수집 단위 표».
 import { detectAuthFailure } from "../../node/task-failure.js";
+import { isCollectProvider, type CollectProvider } from "./run-provider.js";
 
 export const COLLECT_ROUTES = ["lively_collector", "member_ai", "liv_direct"] as const;
 export type CollectRoute = (typeof COLLECT_ROUTES)[number];
@@ -30,7 +31,7 @@ export type UnitState = (typeof UNIT_STATES)[number];
 
 export const ASSIGNEE_STATES = ["ok", "login_broken", "connector_missing", "quota"] as const;
 export type AssigneeState = (typeof ASSIGNEE_STATES)[number];
-/** 건강 칸에서 «Claude 로그인 전체» 를 뜻하는 커넥터 값. */
+/** 건강 칸에서 «그 제공자의 로그인 전체» 를 뜻하는 커넥터 값 — Claude 줄은 '*', ChatGPT 줄은 'chatgpt:*'(healthKey). */
 export const ANY_CONNECTOR = "*";
 
 export const UNIT_KINDS = [
@@ -45,6 +46,32 @@ export function connectorKey(name: string | null | undefined): string {
   return s === ANY_CONNECTOR ? ANY_CONNECTOR : s.toLowerCase();
 }
 
+/**
+ * (#5999 · 설계 #4930 §5) 담당 건강 칸의 키 — 건강은 (구성원, **제공자**, 앱)마다 하나다. 표(collect_assignee_state)의 키는
+ *  (member_id, connector) 그대로 두고 **connector 값에 제공자를 싣는다**: Claude 줄은 이 축이 생기기 전 값 그대로('*' · 'slack'),
+ *  다른 제공자의 줄은 «<제공자>:<앱>»('chatgpt:*' · 'chatgpt:slack').
+ *  · 왜 칸을 더하지 않나 — PK 를 바꾸면 롤 도중 옛 게이트웨이의 `ON CONFLICT (tenant_id, member_id, connector)` 가 죽는다. 값에 실으면
+ *    DDL 이 없고, 옛 코드는 'chatgpt:slack' 을 '*' 로도 'slack' 으로도 읽지 않아 Claude 담당 판정이 흔들리지 않는다.
+ *  · 건강 칸을 읽고 쓰는 자리는 모두 이 함수를 지난다(setHealth · loadHealth · 담당 고르기 · 알림 표시) — 한 자리라도 제공자 없이
+ *    키를 지으면 한 제공자의 실행 결과가 다른 제공자의 줄을 바꾼다. 그래서 provider 는 기본값 없는 필수 인자다.
+ *  · 커넥터 이름은 단위에 적힌 글자다(본인 신고가 정할 수 있다 — 80자). 이름이 제공자 앞머리로 시작하는 Claude 커넥터
+ *    («chatgpt:…» · «claude:…»)는 'claude:' 를 붙여 가른다 — 안 그러면 그 이름의 Claude 줄이 ChatGPT 줄로 읽힌다. 그런 이름이 아닌
+ *    Claude 키는 글자 하나 바뀌지 않는다.
+ */
+export function healthKey(provider: CollectProvider, connector: string | null | undefined): string {
+  const k = connectorKey(connector);
+  if (provider !== "claude") return `${provider}:${k}`;
+  return parseHealthKey(k).connector === k ? k : `claude:${k}`;
+}
+
+/** 건강 칸의 키 → (제공자, 앱 키). healthKey 의 거꾸로다 — 앞머리가 아는 제공자일 때만 떼고, 그 밖(앱 이름 안의 «:» 포함)은 Claude 줄이다. */
+export function parseHealthKey(key: string | null | undefined): { provider: CollectProvider; connector: string } {
+  const s = String(key ?? "");
+  const i = s.indexOf(":");
+  const head = i > 0 ? s.slice(0, i) : "";
+  return isCollectProvider(head) ? { provider: head, connector: s.slice(i + 1) } : { provider: "claude", connector: s };
+}
+
 // ── ① 담당 고르기 ─────────────────────────────────────────────────────────────
 
 export interface PlanCandidate {
@@ -56,8 +83,17 @@ export interface PlanCandidate {
   ai?: boolean;
 }
 export interface PlanHealth {
-  member_id: string; connector: string; state: AssigneeState;
+  member_id: string;
+  /** (#5999) 어느 제공자의 건강인가 — 비면 claude(이 축이 생기기 전 줄). */
+  provider?: CollectProvider;
+  /** 앱 이름(제공자 앞머리를 뗀 것) · '*' = 그 제공자의 로그인 전체. */
+  connector: string; state: AssigneeState;
   since: number; retry_at: number | null; notified_at: number | null;
+  /**
+   * (#5999) 끊긴 사유 — 표에는 처음부터 적혀 있었지만 읽지 않던 칸이다. Claude 줄은 자유 문장(로그인 끊김의 이름표) · no-connector · missing,
+   *  ChatGPT 줄은 사유 코드(설계 §5 — 사유마다 다시 해 볼 간격 · 알림 받는 사람이 다르다). 비면 모른다(정상 줄 · 옛 줄).
+   */
+  reason?: string | null;
 }
 export interface PlanCollector { id: number; enabled: boolean; broken: boolean }
 export interface PlanUnit {
@@ -93,18 +129,26 @@ export interface UnitPlan {
 export interface PlanOpts { now: number }
 
 export type HealthIndex = Map<string, PlanHealth>;
-const hkey = (member: string, connector: string): string => `${member}\u0000${connectorKey(connector)}`;
+const hkey = (member: string, provider: CollectProvider, connector: string): string => `${member}\u0000${healthKey(provider, connector)}`;
 
 export function healthIndex(rows: readonly PlanHealth[]): HealthIndex {
   const m: HealthIndex = new Map();
-  for (const r of rows) m.set(hkey(r.member_id, r.connector), r);
+  for (const r of rows) m.set(hkey(r.member_id, r.provider ?? "claude", r.connector), r);
   return m;
 }
 
-/** 이 사람이 이 커넥터로 지금 모을 수 있나 — 로그인 전체(*)가 먼저, 그다음 그 커넥터. 다시 해 볼 시각이 지났으면 한 번 더 맡긴다. */
-export function healthOf(idx: HealthIndex, member: string, connector: string, now: number): { ok: true } | { ok: false; row: PlanHealth } {
+/** 건강 칸 하나 — 그 구성원의 그 제공자 · 그 커넥터 줄(없으면 undefined = 끊긴 적 없다). 색인의 키 모양을 아는 곳은 여기 하나다. */
+export function healthRowOf(idx: HealthIndex, member: string, provider: CollectProvider, connector: string): PlanHealth | undefined {
+  return idx.get(hkey(member, provider, connector));
+}
+
+/**
+ * 이 사람이 **이 제공자의** 이 커넥터로 지금 모을 수 있나 — 그 제공자의 로그인 전체(*)가 먼저, 그다음 그 커넥터. 다시 해 볼 시각이 지났으면
+ *  한 번 더 맡긴다. 다른 제공자의 줄은 보지 않는다 — ChatGPT 로그인이 끊겼다고 그 사람의 Claude 수집이 멈추지 않는다(반대도).
+ */
+export function healthOf(idx: HealthIndex, member: string, provider: CollectProvider, connector: string, now: number): { ok: true } | { ok: false; row: PlanHealth } {
   for (const c of [ANY_CONNECTOR, connector]) {
-    const h = idx.get(hkey(member, c));
+    const h = healthRowOf(idx, member, provider, c);
     if (h && h.state !== "ok" && (h.retry_at == null || h.retry_at > now)) return { ok: false, row: h };
   }
   return { ok: true };
@@ -145,7 +189,9 @@ export function planUnit(unit: PlanUnit, idx: HealthIndex, opts: PlanOpts): Unit
   const skipped: PlanSkip[] = [];
   for (let i = 0; i < ordered.length; i++) {
     const m = ordered[i];
-    const h = healthOf(idx, m.member_id, unit.connector, opts.now);
+    //  (#5999) 구성원 후보는 아직 «그 사람의 Claude 계정» 하나다 — 후보가 (구성원, 제공자) 쌍이 되는 것은 단위 표가 «어느 제공자로
+    //   보나» 를 가진 뒤다(설계 §5 seen_via). 그때까지 다른 제공자의 건강 줄은 담당 판정에 닿지 않는다.
+    const h = healthOf(idx, m.member_id, "claude", unit.connector, opts.now);
     if (h.ok) return { ...base, assignee: { kind: "member", member_id: m.member_id, rank: i + 1 }, reason: "ok", skipped };
     skipped.push({ member_id: m.member_id, state: h.row.state, connector: h.row.connector });
   }
@@ -173,7 +219,8 @@ export function noticeTargets(plans: readonly UnitPlan[], idx: HealthIndex): Not
     if (p.reason !== "all_unhealthy") continue;
     const first = p.skipped.find((s) => s.state === "login_broken" || s.state === "connector_missing");
     if (!first) continue;
-    const h = idx.get(hkey(first.member_id, first.connector));
+    //  건너뛴 후보는 모두 Claude 줄이다(planUnit 머리 주석) — 알림도 Claude 줄의 «이번 끊김에 알렸나» 를 본다.
+    const h = healthRowOf(idx, first.member_id, "claude", first.connector);
     if (h && h.notified_at != null && h.notified_at >= h.since) continue;
     const kind = first.state === "login_broken" ? "login" : "connector";
     const k = `${first.member_id}\u0000${kind}\u0000${connectorKey(first.connector)}`;

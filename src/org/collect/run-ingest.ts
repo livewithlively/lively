@@ -23,6 +23,7 @@ import {
 } from "./unit-proof.js";
 import { noteUnitRead, type UnitReadBy } from "./unit-schedule.js";
 import type { ReadNote } from "./schedule-plan.js";
+import { collectProviderOf, planProviderOf } from "./run-provider.js";
 
 /** #4744 단위 하나의 다음 확인을 적고 실행 기록에 남길 모양으로 — 지금 담당의 판만 쓴다 · 못 적었으면 null(던지지 않는다). */
 async function scheduleNote(unitId: number, note: ReadNote, now: number, by: UnitReadBy): Promise<IngestUnitResult["next"]> {
@@ -32,11 +33,18 @@ async function scheduleNote(unitId: number, note: ReadNote, now: number, by: Uni
 
 export type IngestPlan = CollectPlan;
 
-/** 실행 기록에서 읽은 계획 → 저장 단계의 계획(모양이 틀리면 null — 남의 칸을 믿지 않는다). */
+/**
+ * 실행 기록에서 읽은 계획 → 저장 단계의 계획(모양이 틀리면 null — 남의 칸을 믿지 않는다).
+ *  (#5999) 제공자는 **통과시킨다** — 버리면 다른 제공자의 판이 Claude 판으로 저장된다. 칸이 없으면 claude(옛 줄)이고 그때는 칸을 싣지 않는다
+ *   (Claude 계획의 모양이 그대로다). 모르는 값이면 계획 전체를 거절한다(null).
+ */
 export function toIngestPlan(mode: unknown, raw: unknown): IngestPlan | null {
   if (mode !== "listing" && mode !== "collect") return null;
   const p = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  if (mode === "listing") return typeof p.app === "string" && CLAUDE_COLLECT_APPS[p.app] ? { mode, app: p.app } : null;
+  const provider = collectProviderOf(p.provider);
+  if (!provider) return null;
+  const tag = provider === "claude" ? {} : { provider };
+  if (mode === "listing") return typeof p.app === "string" && CLAUDE_COLLECT_APPS[p.app] ? { mode, app: p.app, ...tag } : null;
   const units = Array.isArray(p.units) ? p.units.filter((u): u is PlannedUnit => {
     const x = u as Record<string, unknown>;
     return !!x && Number.isInteger(x.id) && typeof x.app === "string" && typeof x.ref === "string" && validUnitRef(x.app, x.ref)
@@ -56,9 +64,12 @@ export function toIngestPlan(mode: unknown, raw: unknown): IngestPlan | null {
   }) : [];
   return {
     mode, units, ...(typeof p.planned_at === "number" && Number.isFinite(p.planned_at) ? { planned_at: p.planned_at } : {}),
-    ...(links.length ? { links } : {}),
+    ...(links.length ? { links } : {}), ...tag,
   };
 }
+
+/** (#5999) 이 저장 단계가 풀 줄 모르는 제공자의 판을 받았을 때의 사유 코드(collect_run.ingest.error). */
+export const INGEST_PROVIDER_UNSUPPORTED = "provider-not-supported";
 
 export interface IngestUnitResult {
   id: number; app: string; ref: string; reads: number; items: number;
@@ -301,6 +312,12 @@ export async function ingestRun(input: {
   /** #4744 그 실행의 id — 이 판이 건 단위 임대를 알아본다(담당이 바뀐 뒤 늦게 끝난 판이 임대만 푼다). */
   runId?: string | null;
 }): Promise<IngestResult> {
+  //  (#5999) 여기는 Claude 커넥터의 원문만 푼다(connector-parse — 도구 이름 `mcp__claude_ai_…` · Claude 결과 꼴). 다른 제공자의 판을 그대로
+  //   넣으면 원문이 전부 «모르는 결과» 로 버려진 채 «빈 목록» · «새 글 없음» 으로 읽혀, 그 사람의 볼 수 있는 단위를 지우거나 읽은 위치를
+  //   옮긴다. 그 제공자의 해석이 놓일 때까지 넣지 않고 실패로 닫는다(실패도 끝이다 — 기다리는 쪽이 풀린다).
+  if (planProviderOf(input.plan) !== "claude") {
+    return { captures: 0, truncated: input.truncated === true, state: "failed", mode: input.plan.mode, error: INGEST_PROVIDER_UNSUPPORTED };
+  }
   const { caps, failed } = capturesOf(input.files);
   const truncated = input.truncated === true;
   const base = { captures: caps.length, truncated };
