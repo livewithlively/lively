@@ -62,7 +62,7 @@ const liveDeps: RecallV2Deps = { embed: liveEmbed, reader: liveReaderDeps };
  *  벡터: 요청 앞 1,000자 + 요청 조각(300자 · 최대 8)을 각각 조각 색인에서 찾고 문서마다 최고값. BM25: 요청 앞 3,000자. 둘을 순위로 합친다.
  *  공개범위 · 카테고리 제한 · 수명 · 검색 제외는 두 채널 모두에 건다(지금 소환 · 찾기와 같은 술어).
  */
-export async function recallStage1(text: string, viewer: Viewer | null, deps: Pick<RecallV2Deps, "embed"> = liveDeps): Promise<{ cands: Stage1Cand[]; pieces: number } | null> {
+export async function recallStage1(text: string, viewer: Viewer | null, deps: Pick<RecallV2Deps, "embed"> = liveDeps): Promise<{ cands: Stage1Cand[]; pieces: number; note: string | null } | null> {
   let categories: readonly number[] | null;
   try { categories = await knowledgeCategoryRestriction(viewer); } catch { return null; }
   const ix = await chunkIndex({ categories });
@@ -95,11 +95,17 @@ export async function recallStage1(text: string, viewer: Viewer | null, deps: Pi
     }
     return out;
   });
-  const bm = await bm25Scores(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch(() => new Map<string, number>());
+  //  낱말 채널이 실패하면 벡터만으로 간다 — 그러나 조용히 넘기지 않는다(실험의 성적은 두 채널을 전제로 쟀다). 기록 줄의 stage1_note 에 남긴다.
+  let note: string | null = null;
+  const bm = await bm25Scores(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch((e) => {
+    note = `bm25 실패: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
+    logger.warn({ err: (e as Error)?.message }, "[recall-v2] 낱말 채널 실패 — 벡터만으로");
+    return new Map<string, number>();
+  });
 
   const score = (m: Map<string, { sim: number; chunk: number }>) => new Map([...m].map(([n, x]) => [n, x.sim]));
   const fused = fuseStage1(score(perQuery[0]), perQuery.slice(1).map(score), bm).slice(0, STAGE1_K);
-  if (!fused.length) return { cands: [], pieces: pieces.length };
+  if (!fused.length) return { cands: [], pieces: pieces.length, note };
 
   //  후보마다 읽는 모델에게 보일 절 — 요청 원문 벡터에 가장 가까운 조각(실험의 후보 글과 같은 규칙). 원문 질의의 상위에 없던 문서도 정확히 잰다(15건뿐이다).
   const names = fused.map((f) => f.name);
@@ -120,7 +126,7 @@ export async function recallStage1(text: string, viewer: Viewer | null, deps: Pi
       line: b ? Number(b.start_line) : null, section: String(b?.path ?? "").slice(0, SECTION_CHARS), body: String(b?.body ?? ""),
     };
   });
-  return { cands, pieces: pieces.length };
+  return { cands, pieces: pieces.length, note };
 }
 
 /** 뒤로 미룬다 — 요청의 테넌트 문맥을 그대로 들고 간다(매니지드 중앙 게이트웨이는 요청마다 테넌트가 다르다 · distill/lean/live later 와 같은 결). */
@@ -145,8 +151,25 @@ export async function startRecallV2(i: RecallV2Start, deps: RecallV2Deps = liveD
   return id;
 }
 
+/**
+ * 그림자에서 읽는 모델의 자격 — 그림자는 넣지 않고 재기만 한다. 관리자가 구독을 콕 집지 않았으면(auto) 구성원 구독 한도를 쓰지 않는다:
+ *  API 키가 있으면 키, 없으면 읽는 모델 없이(첫 단계 상위 2건). on 은 그 구성원에게 넣어 주는 일이라 auto 그대로 본인 구독까지 간다.
+ */
+export function readerPrefFor(mode: "shadow" | "on", reader: RecallV2Config["reader"]): RecallV2Config["reader"] {
+  return mode === "shadow" && reader === "auto" ? "api_key" : reader;
+}
+
 /** 뒤의 일 — 첫 단계 → 읽는 모델 → 고르기. 무엇이 실패해도 줄은 닫는다(진행 중으로 남기지 않는다). */
 export async function runRecallV2(id: number, i: RecallV2Start, deps: RecallV2Deps = liveDeps): Promise<void> {
+  try { await runRecallV2Inner(id, i, deps); }
+  catch (e) {
+    logger.warn({ err: (e as Error)?.message }, "[recall-v2] 뒤의 일 실패");
+    await finishRecallAttempt(id, { status: "failed", picked: [], readerError: `뒤의 일 실패: ${String((e as Error)?.message ?? e)}` })
+      .catch(() => { /* 기록도 못 닫으면 오래 진행 중인 줄을 실패로 읽는 규칙(RECALL_PENDING_STALE_MS)이 닫는다 */ });
+  }
+}
+
+async function runRecallV2Inner(id: number, i: RecallV2Start, deps: RecallV2Deps): Promise<void> {
   const t0 = Date.now();
   let s1: Awaited<ReturnType<typeof recallStage1>> = null;
   try { s1 = await recallStage1(i.text, i.viewer, deps); }
@@ -155,10 +178,10 @@ export async function runRecallV2(id: number, i: RecallV2Start, deps: RecallV2De
     await finishRecallAttempt(id, { status: "failed", picked: [], readerStatus: "skipped", readerError: "첫 단계를 세우지 못했다(조각 색인 · 임베딩)" });
     return;
   }
-  const plan = await planReader(i.cfg.reader, i.member, await deps.reader());
+  const plan = await planReader(readerPrefFor(i.mode, i.cfg.reader), i.member, await deps.reader());
   await saveStage1(id, {
     cands: s1.cands.map((c) => ({ name: c.name, chunk_id: c.chunk_id, score: Math.round(c.score * 1e6) / 1e6, vec: c.vec, bm25: c.bm25 })),
-    pieces: s1.pieces, ms: Date.now() - t0, reader: plan.kind,
+    pieces: s1.pieces, ms: Date.now() - t0, reader: plan.kind, note: s1.note,
   });
   const topN = s1.cands.slice(0, NO_READER_TOP).map((c) => c.name);
   if (!s1.cands.length) { await finishRecallAttempt(id, { status: "done", picked: [], readerStatus: "skipped" }); return; }

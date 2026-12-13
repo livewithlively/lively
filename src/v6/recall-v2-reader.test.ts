@@ -139,6 +139,16 @@ test("claude -p — 실패는 던지지 않는다: 종료 코드 · is_error · 
   assert.match(String(none.error), /실행 실패/);
 });
 
+test("claude -p — 띄우기가 곧바로 던져도 던지지 않고 실패 · 임시 홈을 지운다", async () => {
+  const mine = () => new Set(fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith("lively-recall-")));
+  const before = mine();
+  const throwing = (() => { throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" }); }) as unknown as Parameters<typeof runClaudeCli>[4];
+  const r = await runClaudeCli("/bin/claude", "tok", "p", 5_000, throwing);
+  assert.equal(r.ok, false);
+  assert.match(String(r.error), /실행 실패: spawn EACCES/);
+  assert.deepEqual([...mine()].filter((f) => !before.has(f)), [], "임시 홈(토큰을 실은 자리)이 남았다");
+});
+
 test("claude -p — 시간 상한을 넘으면 죽이고 실패 · 임시 홈도 지운다", async () => {
   const { bin, log } = fakeClaude("hang");
   const t0 = Date.now();

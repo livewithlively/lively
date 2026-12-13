@@ -22,11 +22,11 @@ export async function openRecallAttempt(i: { member: string | null; session: str
   return Number(r.rows[0].id);
 }
 
-/** 첫 단계 결과. */
-export async function saveStage1(id: number, s: { cands: RecallCand[]; pieces: number; ms: number; reader: string }): Promise<void> {
+/** 첫 단계 결과. note = 첫 단계가 덜 선 사유(낱말 채널 실패 등) — 없으면 비운다. */
+export async function saveStage1(id: number, s: { cands: RecallCand[]; pieces: number; ms: number; reader: string; note?: string | null }): Promise<void> {
   await itemsPool.query(
-    `UPDATE knowledge_recall_log SET cands=$2::jsonb, pieces=$3, stage1_ms=$4, reader=$5 WHERE id=$1`,
-    [id, JSON.stringify(s.cands), s.pieces, Math.round(s.ms), s.reader]);
+    `UPDATE knowledge_recall_log SET cands=$2::jsonb, pieces=$3, stage1_ms=$4, reader=$5, stage1_note=$6 WHERE id=$1`,
+    [id, JSON.stringify(s.cands), s.pieces, Math.round(s.ms), s.reader, s.note ? String(s.note).slice(0, 300) : null]);
 }
 
 /** 끝 — 고른 것과 읽는 모델의 결과. picked 가 비어도 done 이다(넣을 것이 없다는 답). */

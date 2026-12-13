@@ -117,16 +117,25 @@ export function runClaudeCli(bin: string, token: string, prompt: string, timeout
   };
   return new Promise<ReaderRun>((resolve) => {
     let out = "", err = "", done = false;
+    //  타이머는 finish 보다 먼저 선언한다 — 띄우기가 곧바로 던지면 타이머 없이 finish 가 불린다(그때도 임시 홈을 지우고 ok:false 로 답해야 한다).
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (r: Omit<ReaderRun, "ms">) => {
       if (done) return;
-      done = true; clearTimeout(timer);
+      done = true;
+      if (timer) clearTimeout(timer);
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 임시 폴더 — OS 가 치운다 */ }
       resolve({ ...r, ms: Date.now() - t0 });
     };
+    //  자기 프로세스 묶음으로 띄운다(윈도우 밖) — 시간 초과 때 claude 가 띄운 자식까지 함께 끈다.
+    const group = process.platform !== "win32";
     let child: ReturnType<typeof nodeSpawn>;
-    try { child = spawnImpl(bin, [...CLAUDE_ARGS], { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"] }); }
+    try { child = spawnImpl(bin, [...CLAUDE_ARGS], { cwd: dir, env, stdio: ["pipe", "pipe", "pipe"], detached: group }); }
     catch (e) { finish({ ok: false, text: "", error: `실행 실패: ${(e as Error)?.message}`, usage: null }); return; }
-    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* 이미 끝남 */ } finish({ ok: false, text: "", error: "시간 초과", usage: null }); }, timeoutMs);
+    timer = setTimeout(() => {
+      try { if (group && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); }
+      catch { try { child.kill("SIGKILL"); } catch { /* 이미 끝남 */ } }
+      finish({ ok: false, text: "", error: "시간 초과", usage: null });
+    }, timeoutMs);
     child.stdout?.on("data", (c: Buffer) => { if (out.length < 2_000_000) out += c.toString("utf8"); });
     child.stderr?.on("data", (c: Buffer) => { if (err.length < 20_000) err += c.toString("utf8"); });
     child.on("error", (e) => finish({ ok: false, text: "", error: `실행 실패: ${e.message}`, usage: null }));

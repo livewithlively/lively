@@ -189,6 +189,7 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
       cands JSONB,                 -- 첫 단계 후보(순서 = 첫 단계 순위) [{name, chunk_id, score, vec, bm25}]
       pieces SMALLINT,             -- 요청 조각 수
       stage1_ms INT,
+      stage1_note TEXT,            -- 첫 단계가 덜 선 사유(낱말 채널 실패 등) — 실험의 성적은 두 채널을 전제로 쟀다
       reader TEXT,                 -- 'api_key' · 'subscription' · 'none'
       reader_status TEXT,          -- 'ok' · 'failed' · 'skipped'
       reader_error TEXT,

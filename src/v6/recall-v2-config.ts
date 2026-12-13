@@ -55,17 +55,36 @@ export function recallV2Config(): Promise<RecallV2Config> {
   return cache.get(loadRecallV2Config);
 }
 
-/** 시험 · 저장 직후 — 기억을 비운다. */
-export function resetRecallV2Config(): void { cache.invalidateAll(); }
+/** 시험 · 저장 직후 — 기억을 비운다(설정 · 전달 훅 상태 둘 다). */
+export function resetRecallV2Config(): void { cache.invalidateAll(); hookCache.invalidateAll(); }
 
 /** 첫 도구 호출 때 넣는 시드 훅 — on 인 워크스페이스에서만 켠다(나머지 워크스페이스의 도구 호출마다 훅이 하나 더 돌지 않게). */
 export const DELIVER_HOOK_ID = "knowledge-recall-deliver";
+
+//  전달 훅의 지금 상태 — 워크스페이스마다 30초 기억(소환 요청마다 읽는다). 못 읽으면 «꺼짐» 이다.
+const hookCache = tenantTtlCache<{ enabled: boolean; targets: string[] | null } | null>(30_000, () => null);
+
+/**
+ * 이 구성원에게 나중 전달 훅이 도나. on 인데 훅이 꺼져 있으면(켜기 실패 · 관리자가 훅 화면에서 끔 · 대상 구성원에서 빠짐)
+ *  pending 으로 답하면 아무도 결과를 가져가지 않아 그 사람의 소환이 통째로 사라진다 — 부르는 쪽은 그때 지금 소환으로 간다.
+ */
+export async function deliverHookOn(member: string): Promise<boolean> {
+  const row = await hookCache.get(async () => {
+    const { getOrgHook } = await import("../org/store/hooks.js");
+    const h = await getOrgHook(DELIVER_HOOK_ID);
+    if (!h) return null;
+    const t = (h as { target_members?: unknown }).target_members;
+    return { enabled: h.enabled === true, targets: Array.isArray(t) && t.length ? t.map(String) : null };
+  });
+  return !!row && row.enabled && (!row.targets || row.targets.includes(member));
+}
 
 /**
  * 나중 전달 훅을 켜거나 끈다. 이 워크스페이스에 아직 시드되지 않았으면(새 판이 막 떴다) 코드의 시드 정의로 행을 만든다.
  *  시딩은 그 뒤에도 조직이 정한 enabled 를 그대로 둔다(seed-hook-lock). 실패는 던지지 않고 말한다 — 설정은 이미 바뀌었다.
  */
 export async function syncDeliverHook(on: boolean, actor?: string): Promise<"on" | "off" | "unchanged" | "failed"> {
+  hookCache.invalidateAll();
   try {
     const { getOrgHook, upsertOrgHook } = await import("../org/store/hooks.js");
     const before = await getOrgHook(DELIVER_HOOK_ID);
@@ -91,13 +110,18 @@ export async function setRecallV2Config(
   patch: Partial<RecallV2Config>, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null },
 ): Promise<{ config: RecallV2Config; changed: boolean; deliver_hook: "on" | "off" | "unchanged" | "failed" }> {
   const before = await loadRecallV2Config();
-  const next = parseRecallV2Config({ ...before, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) });
-  const changed = next.mode !== before.mode || next.reader !== before.reader;
+  const given = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  let next = parseRecallV2Config({ ...before, ...given });
+  let changed = next.mode !== before.mode || next.reader !== before.reader;
   if (changed) {
-    await itemsPool.query(
+    //  준 칸만 DB 에서 합친다 — 두 관리자가 다른 칸을 동시에 바꿔도 한쪽이 지워지지 않는다.
+    const r = await itemsPool.query(
       `INSERT INTO org_runtime_config(id, recall_v2) VALUES(1, $1::jsonb)
-       ON CONFLICT (tenant_id, id) DO UPDATE SET recall_v2 = EXCLUDED.recall_v2`, [JSON.stringify(next)]);
-    await audit("org_runtime_config", "1", "update", { recall_v2: before }, { recall_v2: next }, actor, source, meta);
+       ON CONFLICT (tenant_id, id) DO UPDATE SET recall_v2 = COALESCE(org_runtime_config.recall_v2, '{}'::jsonb) || EXCLUDED.recall_v2
+       RETURNING recall_v2`, [JSON.stringify(given)]);
+    next = parseRecallV2Config((r.rows[0] as { recall_v2?: unknown } | undefined)?.recall_v2);
+    changed = next.mode !== before.mode || next.reader !== before.reader;
+    if (changed) await audit("org_runtime_config", "1", "update", { recall_v2: before }, { recall_v2: next }, actor, source, meta);
   }
   cache.invalidateAll();
   const deliver_hook = next.mode === "on" || before.mode === "on" ? await syncDeliverHook(next.mode === "on", actor) : "unchanged";

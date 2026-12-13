@@ -61,8 +61,8 @@ const server = http.createServer(async (req, res) => {
   for await (const c of req) raw += c;
   hits.push({ ...JSON.parse(raw || "{}"), auth: req.headers.authorization || "" });
   if (reply.status !== 200) { json(reply.status, {}); return; }
-  if (reply.pending) { json(200, { entries: [], pending: true, recall_id: reply.pending }); return; }
-  json(200, { entries: reply.names.map(reply.at ?? K) });
+  if (reply.pending) { json(200, { entries: [], pending: true, recall_id: reply.pending, v2: "on" }); return; }
+  json(200, { entries: reply.names.map(reply.at ?? K), ...(reply.v2 ? { v2: reply.v2 } : {}) });
 });
 let result = { http: 200, status: "done", names: [] };
 const results = [];
@@ -623,6 +623,10 @@ await check("#58 v2 — 이 대화에 이미 넣은 지식은 나중 전달에�
 await check("#59 v2 — 직전 대화의 끝부분: 실험과 같은 꼴 · 지금 요청 · 사이드체인 · 알림은 빼고 · 뒤 2,000자", async () => {
   scene();
   const sid = newSid();
+  //  이 워크스페이스가 v2(shadow)라는 표시를 먼저 받아 둔다 — 표시가 있어야 끝부분을 만든다(#61).
+  reply = { status: 200, names: FOUR, v2: "shadow" };
+  await ask(sid, "앞 요청으로 표시를 받는다", CLAUDE);
+  hits.length = 0;
   const tr = path.join(root, `${sid}.jsonl`);
   const L = (o) => JSON.stringify(o);
   fs.writeFileSync(tr, [
@@ -658,6 +662,24 @@ await check("#60 v2 러너 — PostToolUse 시드 훅(knowledge-recall-deliver)�
     assert.equal(j.hookSpecificOutput.hookEventName, "PostToolUse");
     assert.deepEqual(injected(j.hookSpecificOutput.additionalContext, ["c"]), ["c"]);
   } finally { hooksFor = keep; }
+});
+
+await check("#61 v2 — 직전 대화 끝부분은 게이트웨이가 v2(on · shadow)라고 알려 준 대화에서만 만든다(꺼진 워크스페이스는 기록을 안 읽는다)", async () => {
+  scene();
+  const sid = newSid();
+  const tr = path.join(root, `${sid}.jsonl`);
+  fs.writeFileSync(tr, JSON.stringify({ type: "user", message: { role: "user", content: "앞에서 나눈 이야기" } }) + "\n");
+  const ask2 = (prompt) => hook({ session_id: sid, hook_event_name: "UserPromptSubmit", prompt, transcript_path: tr }, CLAUDE);
+  reply = { status: 200, names: FOUR };                 // v2 표시 없음 = 꺼진 워크스페이스
+  await ask2("첫 요청 — 표시를 아직 모른다");
+  await ask2("둘째 요청 — 꺼짐이라고 들었다");
+  reply = { status: 200, names: FOUR, pending: 91 };    // on 으로 바뀌었다
+  await ask2("셋째 요청 — 아직 지난 표시(꺼짐)를 따른다");
+  reply = { status: 200, names: FOUR };
+  await ask2("넷째 요청 — 지난 응답이 on 이었다");
+  assert.deepEqual(hits.map((h) => typeof h.ctx === "string"), [false, false, false, true]);
+  assert.equal(hits[3].ctx, "[사용자] 앞에서 나눈 이야기");
+  assert.ok(hits.every((h) => h.defer === true), "나중 전달은 표시와 상관없이 청한다(가볍다)");
 });
 
 server.close();

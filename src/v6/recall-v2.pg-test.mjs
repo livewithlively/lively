@@ -21,6 +21,10 @@
 //   V14 설정 — 관리자가 바꾸면 곧바로 따른다 · 잘못된 값 400 · 앱 자격 403 · 값이 DB 에 남는다
 //   V15 기록 — 오래 진행 중인 줄은 실패로 읽는다 · 90일 지난 줄은 지운다 · 요약이 센다
 //   V16 나중 전달 훅 — 시드는 꺼짐 · on 이 되면 켜지고(시드 전이면 시드 정의로 만든다) · shadow · off 로 가면 꺼진다 · 상태가 말한다
+//   V17 그림자 · auto 는 구성원 구독을 안 쓴다(API 키가 없으면 읽는 모델 없이) · on · auto 는 본인 구독까지
+//   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
+//   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
+//   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
 import pg from "pg";
 import http from "node:http";
 import fs from "node:fs";
@@ -238,19 +242,19 @@ process.stdin.on("end", () => {
 
   let n0 = await rows();
   const off = await recall({ text: REQ, defer: true });
-  chk("V13 off — 지금 소환 · 기록 없음", Array.isArray(off.entries) && off.pending === undefined && (await rows()) === n0);
+  chk("V13 off — 지금 소환 · 기록 없음", Array.isArray(off.entries) && off.pending === undefined && off.v2 === undefined && (await rows()) === n0);
 
   await set({ mode: "shadow", reader: "none" });
   n0 = await rows();
   const sh = await recall({ text: REQ, defer: true });
   await sleep(50);
   const shRow = (await q(`SELECT * FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0];
-  chk("V13 shadow — 지금 소환을 주고 기록 한 줄(지금 소환이 넣은 것 포함)", sh.pending === undefined && (await rows()) === n0 + 1 && shRow.mode === "shadow" && JSON.stringify(shRow.v1_names) === JSON.stringify(sh.entries.map((e) => e.name)), JSON.stringify([sh, shRow?.mode]));
+  chk("V13 shadow — 지금 소환을 주고 기록 한 줄(지금 소환이 넣은 것 포함)", sh.pending === undefined && sh.v2 === "shadow" && (await rows()) === n0 + 1 && shRow.mode === "shadow" && JSON.stringify(shRow.v1_names) === JSON.stringify(sh.entries.map((e) => e.name)), JSON.stringify([sh, shRow?.mode]));
   chk("V13 shadow — 뒤의 일이 끝난다", (await untilDone(Number(shRow.id))) === "done");
 
   await set({ mode: "on" });
   const on = await recall({ text: REQ, defer: true, ctx: "[사용자] 앞" });
-  chk("V13 on+defer — 넣을 것 없이 pending · id", on.pending === true && on.entries.length === 0 && Number.isSafeInteger(on.recall_id), JSON.stringify(on));
+  chk("V13 on+defer — 넣을 것 없이 pending · id", on.pending === true && on.v2 === "on" && on.entries.length === 0 && Number.isSafeInteger(on.recall_id), JSON.stringify(on));
   chk("V13 on — 뒤의 일이 끝나고 첫 도구 호출에 넘긴다", (await untilDone(on.recall_id)) === "done"
     && (await cap("knowledge_recall_result").handler({ id: on.recall_id }, user, rctx)).entries.length === 2);
   chk("V13 on — 남은 결과를 못 가져간다", (await cap("knowledge_recall_result").handler({ id: on.recall_id }, { userId: BOB, scopes: ["memory"] }, rctx)).status === "gone");
@@ -294,6 +298,48 @@ process.stdin.on("end", () => {
     chk("V16 시딩이 다시 돌아도 켠 것을 그대로 둔다", (await hookOn()) === true);
     await set({ mode: "off" });
   }
+
+  // ── V17 그림자 · auto 는 구성원 구독을 안 쓴다 ──
+  let touched = 0;
+  const subOnly = async () => ({ apiKey: async () => null, apiWorkspaceId: async () => null, memberToken: async () => { touched++; return "tok-amy"; }, claudeBin: () => "/bin/claude" });
+  const id17 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "shadow" });
+  await v2.runRecallV2(id17, { ...base, mode: "shadow", cfg: cfgOf("shadow", "auto") }, liveEmbedOnly(subOnly));
+  const r17 = (await q(`SELECT reader, reader_status, reader_error FROM knowledge_recall_log WHERE id=$1`, [id17]))[0];
+  chk("V17 그림자 · auto — API 키가 없으면 읽는 모델 없이(구독 토큰을 보지도 않는다)", r17.reader === "none" && touched === 0 && /API 키/.test(r17.reader_error ?? ""), JSON.stringify([r17, touched]));
+  chk("V17 on · auto 는 본인 구독까지 간다 · 그림자라도 subscription 을 콕 집으면 쓴다",
+    v2.readerPrefFor("on", "auto") === "auto" && v2.readerPrefFor("shadow", "subscription") === "subscription" && v2.readerPrefFor("shadow", "auto") === "api_key");
+
+  // ── V18 on 인데 전달 훅이 꺼져 있으면 지금 소환으로 ──
+  await set({ mode: "on", reader: "none" });
+  await q(`UPDATE org_hook SET enabled=false WHERE id=$1`, [HOOK]);
+  fresh();
+  n0 = await rows();
+  const fb = await recall({ text: REQ, defer: true });
+  await sleep(50);
+  chk("V18 전달 훅이 꺼진 on — pending 대신 지금 소환 + 기록(shadow) · 표시 shadow", fb.pending === undefined && Array.isArray(fb.entries) && fb.v2 === "shadow" && (await rows()) === n0 + 1, JSON.stringify(fb));
+  const st18 = await cap("org_recall_v2").handler({}, admin, { source: "web" });
+  chk("V18 상태가 경고한다", st18.deliver_hook === false && /전달 훅/.test(st18.warning ?? ""), JSON.stringify(st18.warning));
+  await q(`UPDATE org_hook SET enabled=true, target_members=$2::jsonb WHERE id=$1`, [HOOK, JSON.stringify([BOB])]);
+  fresh();
+  const fb2 = await recall({ text: REQ, defer: true });
+  chk("V18 대상 구성원에서 빠진 사람도 지금 소환으로", fb2.pending === undefined && fb2.v2 === "shadow", JSON.stringify(fb2));
+  await q(`UPDATE org_hook SET target_members=NULL WHERE id=$1`, [HOOK]);
+  await set({ mode: "off" });
+  fresh();
+
+  // ── V19 낱말 채널 실패는 기록에 남는다 ──
+  await q(`ALTER TABLE knowledge_lex_posting RENAME TO knowledge_lex_posting_hidden`);
+  const id19 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "shadow" });
+  try { await v2.runRecallV2(id19, { ...base, mode: "shadow", cfg: cfgOf("shadow", "none") }, liveEmbedOnly(noReader.reader)); }
+  finally { await q(`ALTER TABLE knowledge_lex_posting_hidden RENAME TO knowledge_lex_posting`); }
+  const r19 = (await q(`SELECT status, stage1_note FROM knowledge_recall_log WHERE id=$1`, [id19]))[0];
+  chk("V19 낱말 채널이 실패하면 벡터만으로 가되 stage1_note 에 남긴다", r19.status === "done" && /bm25 실패/.test(r19.stage1_note ?? ""), JSON.stringify(r19));
+
+  // ── V20 뒤의 일이 어디서 던져도 줄은 닫힌다 ──
+  const id20 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id20, { ...base, mode: "on", cfg: cfgOf("on", "auto") }, liveEmbedOnly(async () => { throw new Error("금고가 내려갔다"); }));
+  const r20 = (await q(`SELECT status, reader_error FROM knowledge_recall_log WHERE id=$1`, [id20]))[0];
+  chk("V20 읽는 모델 준비가 던져도 줄은 failed 로 닫힌다", r20.status === "failed" && /금고가 내려갔다/.test(r20.reader_error ?? ""), JSON.stringify(r20));
 
   // ── V15 기록 ──
   const old = await store.openRecallAttempt({ member: AMY, session: null, mode: "on" });

@@ -67,7 +67,7 @@ const dropStalePrev = () => {
   try {
     for (const f of fs.readdirSync(SEEN_DIR)) {
       const p = path.join(SEEN_DIR, f);
-      if (f.endsWith(".recall-prev") && Date.now() - fs.statSync(p).mtimeMs > PREV_KEEP_MS) fs.rmSync(p, { force: true });
+      if ((f.endsWith(".recall-prev") || f.endsWith(".recall-v2") || f.endsWith(".recall-pending")) && Date.now() - fs.statSync(p).mtimeMs > PREV_KEEP_MS) fs.rmSync(p, { force: true });
     }
   } catch { /* 못 지우면 다음 세션이 다시 본다 */ }
 };
@@ -85,6 +85,10 @@ const writePrev = (file, text) => {
 // ── #6183 v2 — 나중 전달 ──────────────────────────────────────────────────────
 //  pending 파일 = 이 대화의 마지막 요청에 대해 게이트웨이가 뒤에서 고르고 있는 소환의 id. 새 요청이 오면 덮인다(지난 요청의 소환은 버린다).
 const pendingFileOf = (seenFile) => (seenFile ? seenFile.replace(/\.recall-seen$/, ".recall-pending") : null);
+//  v2 표시 파일 — 게이트웨이가 지난 응답에 실어 준 이 워크스페이스의 v2 상태(on · shadow · off). 직전 대화 끝부분은 on · shadow 일 때만 만들어 보낸다
+//   (꺼진 워크스페이스에서 대화 기록을 읽고 보내지 않게). 대화의 첫 요청은 앞 대화가 없으니 표시가 없어도 잃는 것이 없다.
+const modeFileOf = (seenFile) => (seenFile ? seenFile.replace(/\.recall-seen$/, ".recall-v2") : null);
+const readMode = (file) => { try { return fs.readFileSync(file, "utf8").trim(); } catch { return ""; } };
 const PENDING_KEEP_MS = 3 * 60_000;   // 이보다 오래된 것은 지난 일이다 — 넣지 않는다
 const DELIVER_FETCH_MS = 1500;        // 도구 호출마다 도는 판이라 짧게 — 못 받으면 다음 도구 호출이 다시 묻는다
 const CTX_CHARS = 2000;
@@ -96,7 +100,7 @@ const fmtEntries = (entries) => entries.map((e) => {
 });
 
 //  읽는 모델에게 줄 «직전 대화의 끝부분» — 실험(#6183 e_prep_extract2 render · rich)과 같은 꼴: [사용자] · [AI] · [도구 호출] · [도구 결과 앞부분] 줄을 잇고 뒤 2,000자.
-//  대화 기록 파일의 꼬리만 읽는다(커지면 넓혀 4MB 까지). 못 읽으면 빈 글 — 읽는 모델은 «첫 요청» 으로 본다.
+//  대화 기록 파일의 꼬리만 읽는다(커지면 넓혀 1MB 까지 — 훅 시간 안에서 동기로 읽는다). 못 읽으면 빈 글 — 읽는 모델은 «첫 요청» 으로 본다.
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.filter((x) => x && typeof x === "object" && x.type === "text").map((x) => String(x.text ?? "")).join("\n") : "");
 const NOT_HUMAN_HEAD = ["<task-notification>", "<local-command", "<command-", "<agent-message", "<cross-session-message", "Another Claude session sent a message"];
 const humanOf = (o) => {
@@ -157,7 +161,7 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   try {
     fd = fs.openSync(transcriptPath, "r");
     const size = fs.fstatSync(fd).size;
-    for (const want of [262144, 1048576, 4194304]) {
+    for (const want of [262144, 1048576]) {
       const len = Math.min(size, want), buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, size - len);
       let text = buf.toString("utf8");
@@ -273,12 +277,15 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   if (!g) return;
   //  나중 전달(#6183) — 기록 폴더가 내 것이고 PostToolUse 주입이 되는 하네스(claude)일 때만 청한다. 직전 대화의 끝부분은 그때만 만든다.
   const defer = !!pf && (process.env.LIVELY_HARNESS || "claude").toLowerCase() === "claude";
-  const ctx = defer ? conversationTail(input.transcript_path, prompt) : "";
+  const modeFile = mine ? modeFileOf(seenFile) : null;
+  const lastMode = modeFile ? readMode(modeFile) : "";
+  const ctx = defer && (lastMode === "on" || lastMode === "shadow") ? conversationTail(input.transcript_path, prompt) : "";
 
   // 의미 유사 지식 회수(절대 관련도 게이팅) — knowledge_recall. 무관/임베딩 off → 빈 결과. v2 on 이면 {pending, recall_id}.
   const j = await post(g, "/api/ui/knowledge/recall",
     { text: head(prompt, 3000), ...(prev ? { prev } : {}), ...(defer ? { defer: true, ...(ctx ? { ctx } : {}) } : {}) }, FETCH_MS);
   if (!j) return;
+  if (modeFile) { try { fs.writeFileSync(modeFile, String(j.v2 === "on" || j.v2 === "shadow" ? j.v2 : "off"), { mode: 0o600 }); } catch { /* 다음 요청이 끝부분 없이 갈 뿐이다 */ } }
   if (j.pending && pf && Number.isSafeInteger(Number(j.recall_id)) && Number(j.recall_id) > 0) {
     try { fs.writeFileSync(pf, JSON.stringify({ id: Number(j.recall_id), at: Date.now() }), { mode: 0o600 }); }
     catch { /* 못 적으면 이번 요청의 소환이 빠질 뿐이다 */ }
