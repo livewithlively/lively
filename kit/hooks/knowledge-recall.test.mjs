@@ -61,7 +61,7 @@ const server = http.createServer(async (req, res) => {
   for await (const c of req) raw += c;
   hits.push({ ...JSON.parse(raw || "{}"), auth: req.headers.authorization || "" });
   if (reply.status !== 200) { json(reply.status, {}); return; }
-  if (reply.pending) { json(200, { entries: [], pending: true, recall_id: reply.pending, v2: "on" }); return; }
+  if (reply.pending) { json(200, { entries: (reply.immediate ?? []).map(K), pending: true, recall_id: reply.pending, v2: "on" }); return; }
   json(200, { entries: reply.names.map(reply.at ?? K), ...(reply.v2 ? { v2: reply.v2 } : {}) });
 });
 let result = { http: 200, status: "done", names: [] };
@@ -526,12 +526,13 @@ await check("#50 v2 — claude 는 나중 전달을 청한다(defer) · 코덱�
   assert.ok(!("ctx" in hits[1]) && !("ctx" in hits[2]), "나중 전달을 안 청하면 대화 끝부분도 안 보낸다");
 });
 
-await check("#51 v2 — pending 답 → 아무것도 안 넣고 id 를 나만 읽는 파일에 적는다", async () => {
+await check("#51 v2 — pending 답(즉시 넣을 것 없음) → 지식 없이 «고르는 중» 안내만 · id 를 나만 읽는 파일에 적는다", async () => {
   scene();
   reply = { status: 200, names: FOUR, pending: 4242 };
   const sid = newSid();
   const out = await ask(sid, undefined, CLAUDE);
-  assert.equal(out, "");
+  assert.deepEqual(injected(out), []);
+  assert.match(out, /고르는 중입니다\. 기다리지 말고 진행하세요/);
   const pend = JSON.parse(fs.readFileSync(pendingOf(sid), "utf8"));
   assert.equal(pend.id, 4242);
   if (process.platform !== "win32") assert.equal(fs.statSync(pendingOf(sid)).mode & 0o077, 0, "남이 읽을 수 있다");
@@ -555,7 +556,7 @@ await check("#53 v2 — 첫 도구 호출에 결과를 받아 넣고(그 id 로 
   assert.deepEqual(injected(first), ["b", "d"]);
   assert.ok(first.startsWith("[관련 팀 지식 — Lively 컨텍스트 저장소(자동 검색)]\n"), "머리말이 같아야 기록 분석이 그 블록을 알아본다");
   assert.equal(second, "");
-  assert.deepEqual(results.map((r) => [r.id, r.auth]), [[77, "Bearer tok-a"]]);
+  assert.deepEqual(results.map((r) => [r.id, r.auth, r.via]), [[77, "Bearer tok-a", "tool"]]);
   assert.ok(!fs.existsSync(pendingOf(sid)));
 });
 
@@ -655,7 +656,7 @@ await check("#60 v2 러너 — PostToolUse 시드 훅(knowledge-recall-deliver)�
   try {
     reply = { status: 200, names: FOUR, pending: 90 };
     const sid = newSid();
-    assert.equal(await turn(sid), "");
+    assert.match(await turn(sid), /고르는 중입니다/, "즉시 넣을 것이 없어도 «고르는 중» 안내는 들어간다");
     result = { http: 200, status: "done", names: ["c"] };
     const out = await runner("PostToolUse", { session_id: sid, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
     const j = JSON.parse(out);
@@ -680,6 +681,80 @@ await check("#61 v2 — 직전 대화 끝부분은 게이트웨이가 v2(on · s
   assert.deepEqual(hits.map((h) => typeof h.ctx === "string"), [false, false, false, true]);
   assert.equal(hits[3].ctx, "[사용자] 앞에서 나눈 이야기");
   assert.ok(hits.every((h) => h.defer === true), "나중 전달은 표시와 상관없이 청한다(가볍다)");
+});
+
+// ── #6183 두 단계 전달 — 요청 즉시 2건 + 안내 · 도구 결과 뒤 · 턴 끝 ─────────────────────
+const stop = (sid, extra = {}, opts = CLAUDE) => hook({ session_id: sid, hook_event_name: "Stop", ...extra }, opts);
+
+await check("#62 두 단계 — 요청 즉시 첫 단계 2건과 안내를 넣고, 도구 결과 뒤에는 고른 것 중 아직 안 넣은 것만", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 92, immediate: ["a", "b"] };
+  const sid = newSid();
+  const first = await ask(sid, undefined, CLAUDE);
+  assert.deepEqual(injected(first), ["a", "b"]);
+  assert.match(first, /고르는 중입니다/);
+  assert.ok(first.indexOf("(b)") < first.indexOf("고르는 중"), "안내는 지식 아래에 붙는다");
+  result = { http: 200, status: "done", names: ["a", "c"] };
+  const later = await tool(sid, CLAUDE);
+  assert.deepEqual(injected(later, ["a", "b", "c"]), ["c"]);
+});
+
+await check("#63 턴 끝 — 도구 없이 끝난 턴: 기다림이 남았으면 턴 끝에 «막기» 로 넣고(via=stop · 기다려 달라고 함) 기다림을 지운다", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 93, immediate: ["a"] };
+  const sid = newSid();
+  await ask(sid, undefined, CLAUDE);
+  result = { http: 200, status: "done", names: ["c", "d"] };
+  const out = await stop(sid);
+  const j = JSON.parse(out);
+  assert.equal(j.decision, "block");
+  assert.deepEqual(injected(j.reason, ["a", "c", "d"]), ["c", "d"]);
+  assert.match(j.reason, /답을 마치기 전에/);
+  assert.deepEqual(results.map((r) => [r.id, r.via, r.wait_ms]), [[93, "stop", 3000]]);
+  assert.ok(!fs.existsSync(pendingOf(sid)));
+  assert.equal(await ask(sid, "이어서 배포 뒤 점검 순서도 알려 줘", { env: { LIVELY_HARNESS: "" } }).then(() => results.length), 1, "턴 끝에 넣은 뒤 또 묻지 않는다");
+});
+
+await check("#64 턴 끝 — 이미 한 번 이어 가게 한 턴(stop_hook_active) · 기다림 없음 · 남의 하네스 정보 없음 → 묻지 않는다", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 94 };
+  const sid = newSid();
+  await ask(sid, undefined, CLAUDE);
+  assert.equal(await stop(sid, { stop_hook_active: true }), "");
+  assert.equal(results.length, 0);
+  assert.ok(fs.existsSync(pendingOf(sid)), "이어 가는 턴에서는 기다림을 건드리지 않는다");
+  assert.equal(await stop(newSid()), "");
+  assert.equal(results.length, 0);
+});
+
+await check("#65 턴 끝 — 이미 넣은 것뿐이거나 · 실패 · 아직 고르는 중이면 넣지 않고 기다림만 지운다", async () => {
+  for (const [status, names] of [["done", ["a"]], ["failed", ["c"]], ["pending", []]]) {
+    scene();
+    reply = { status: 200, names: FOUR, pending: 95, immediate: ["a"] };
+    const sid = newSid();
+    await ask(sid, undefined, CLAUDE);
+    result = { http: 200, status, names };
+    assert.equal(await stop(sid), "", status);
+    assert.ok(!fs.existsSync(pendingOf(sid)), status);
+  }
+});
+
+await check("#66 러너 — 턴 끝 시드 훅(knowledge-recall-stop)의 막기가 하네스에 넘어간다", async () => {
+  scene();
+  runtime = "worker";
+  const keep = hooksFor;
+  hooksFor = (event) => (event === "UserPromptSubmit" ? [seedRow("knowledge-recall", event)] : event === "Stop" ? [seedRow("knowledge-recall-stop", event)] : []);
+  try {
+    reply = { status: 200, names: FOUR, pending: 96, immediate: ["a", "b"] };
+    const sid = newSid();
+    const first = await turn(sid);
+    assert.deepEqual(injected(first), ["a", "b"]);
+    result = { http: 200, status: "done", names: ["d"] };
+    const out = await runner("Stop", { session_id: sid, hook_event_name: "Stop", stop_hook_active: false });
+    const j = JSON.parse(out);
+    assert.equal(j.decision, "block");
+    assert.deepEqual(injected(j.reason, ["d"]), ["d"]);
+  } finally { hooksFor = keep; }
 });
 
 server.close();

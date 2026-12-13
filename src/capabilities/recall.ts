@@ -13,9 +13,9 @@ import { type RecallDiag, recallKnowledge } from "../v6/knowledge-chunk-search.j
 import { logKnowledgeSearch } from "../v6/knowledge-search-log-store.js";
 import { isSessionCall } from "./knowledge/shared.js";
 import {
-  DELIVER_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config,
+  DELIVER_HOOK_ID, STOP_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config,
 } from "../v6/recall-v2-config.js";
-import { recallV2Deliver, startRecallV2 } from "../v6/recall-v2.js";
+import { DELIVER_WAIT_MAX_MS, recallV2Deliver, startRecallV2, startRecallV2On } from "../v6/recall-v2.js";
 import { recallV2Stats } from "../v6/recall-v2-store.js";
 import { liveReaderDeps } from "../v6/recall-v2-reader.js";
 
@@ -108,10 +108,11 @@ const knowledgeRecall: Capability = {
     //   줄을 못 열면(표가 아직 없는 DB 등) 지금 소환으로 간다.
     if (member && cfg.mode === "on" && defer && await deliverHookOn(member).catch(() => false)) {
       try {
-        const id = await startRecallV2({ ...v2Base, mode: "on" });
-        if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: [], n: 0, ms: Date.now() - t0 });
+        //  두 단계(2026-12-14) — 첫 단계 상위 2건은 지금 넣고, 읽는 모델이 고른 나머지는 첫 도구 결과 뒤나 턴 끝에 넣는다.
+        const { id, immediate } = await startRecallV2On({ ...v2Base, mode: "on" });
+        if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
         //  v2 — 훅이 다음 요청에서 직전 대화 끝부분을 만들지 정하는 표시(꺼진 워크스페이스에서는 대화 기록을 읽지 않는다).
-        return { entries: [], recall_id: id, pending: true, v2: "on" };
+        return { entries: immediate, recall_id: id, pending: true, v2: "on" };
       } catch (e) { console.warn(`[recall-v2] 줄을 열지 못해 지금 소환으로: ${(e as Error)?.message}`); }
     }
     const diag: RecallDiag = {};
@@ -134,19 +135,30 @@ const knowledgeRecallResult: Capability = {
   title: "지식 자동 소환 — 나중 전달",
   description: "자동 소환 v2 가 뒤에서 고른 지식을 가져간다(status: pending · done · failed · gone). 그 요청을 한 구성원만 읽고, 한 번 넘기면 다시 주지 않는다. 훅 전용.",
   scope: "memory",
-  input: { id: z.number().int().positive() },
+  input: {
+    id: z.number().int().positive(),
+    via: z.enum(["tool", "stop"]).optional(),            // 넣는 자리 — 첫 도구 결과 뒤 · 턴 끝(기록용)
+    wait_ms: z.number().int().min(0).max(DELIVER_WAIT_MAX_MS).optional(),   // 아직 고르는 중이면 기다려 볼 시간(턴 끝 훅)
+  },
   expose: {
     mcp: false,
     rest: [{
       method: "POST",
       paths: ["/api/ui/knowledge/recall/result"],
-      parse: (req) => ({ id: Number(((req.body ?? {}) as Record<string, unknown>).id) }),
+      parse: (req) => {
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        return {
+          id: Number(b.id), via: b.via === "tool" || b.via === "stop" ? b.via : undefined,
+          wait_ms: Number.isFinite(Number(b.wait_ms)) ? Math.max(0, Math.min(DELIVER_WAIT_MAX_MS, Math.round(Number(b.wait_ms)))) : undefined,
+        };
+      },
     }],
   },
   handler: async (input, user, ctx) => {
     const id = Number((input as { id: number }).id);
     if (!user?.userId || user.appId || !Number.isSafeInteger(id) || id < 1) return { status: "gone", entries: [] };
-    return recallV2Deliver(id, user.userId, ctx?.viewer ?? user.userId);   // viewer 가 없으면 요청한 사람으로 좁힌다(null 은 특권)
+    const { via, wait_ms } = input as { via?: "tool" | "stop"; wait_ms?: number };
+    return recallV2Deliver(id, user.userId, ctx?.viewer ?? user.userId, { via, waitMs: wait_ms });   // viewer 가 없으면 요청한 사람으로 좁힌다(null 은 특권)
   },
 };
 
@@ -171,10 +183,11 @@ const orgRecallV2: Capability = {
     const apiKey = !!(await deps.apiKey().catch(() => null));
     const { getOrgHook } = await import("../org/store/hooks.js");
     const hook = await getOrgHook(DELIVER_HOOK_ID).catch(() => null);
+    const stopHook = await getOrgHook(STOP_HOOK_ID).catch(() => null);
     const deliverHook = hook?.enabled === true;
     //  on 인데 전달 훅이 꺼져 있으면 v2 는 지금 소환으로 돌아간다(입구가 그렇게 고른다) — 관리자가 알아보게 말한다.
     const warning = config.mode === "on" && !deliverHook ? "mode=on 인데 전달 훅(knowledge-recall-deliver)이 꺼져 있어 v2 대신 지금 소환이 들어갑니다 — org_recall_v2_set {mode:\"on\"} 을 다시 부르면 켭니다" : undefined;
-    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false }, deliver_hook: deliverHook, ...(warning ? { warning } : {}), stats };
+    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false }, deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats };
   },
 };
 

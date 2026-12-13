@@ -20,7 +20,7 @@ import {
   BM25_QUERY_CHARS, MAIN_QUERY_CHARS, NO_READER_TOP, STAGE1_K,
   buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, selectInjection, splitPieces, tailCp, READER_CTX_CHARS,
 } from "./recall-v2-logic.js";
-import { type RecallCand, finishRecallAttempt, getRecallAttempt, markDelivered, openRecallAttempt, saveStage1 } from "./recall-v2-store.js";
+import { type RecallCand, finishRecallAttempt, getRecallAttempt, markDelivered, openRecallAttempt, saveImmediate, saveStage1 } from "./recall-v2-store.js";
 import { type ReaderDeps, liveReaderDeps, planReader, runReader } from "./recall-v2-reader.js";
 import type { RecallV2Config } from "./recall-v2-config.js";
 
@@ -151,6 +151,40 @@ export async function startRecallV2(i: RecallV2Start, deps: RecallV2Deps = liveD
   return id;
 }
 
+/** on 의 첫 단계를 요청 안에서 기다리는 상한 — 훅 시간(4초) 안에 답해야 한다. 넘기면 첫 단계도 뒤로 넘기고 즉시 넣는 것 없이 답한다. */
+export const STAGE1_SYNC_MS = 2_500;
+
+/**
+ * on — 두 단계 전달(2026-12-14 상민 결정).
+ *  ① 요청 안에서 첫 단계를 돌려(LLM 없음 · 중간값 0.6초) 상위 2건을 곧바로 돌려준다 — 훅이 요청과 함께 넣는다.
+ *     실험에서 첫 단계 상위 2건은 같은 주입량의 지금 소환보다 놓침이 적고(57% → 38%) 무관은 같았다.
+ *  ② 읽는 모델은 뒤에서 같은 후보를 읽고 고른다. 고른 것 중 ①에서 넣은 것을 뺀 나머지를 첫 도구 결과 뒤나 턴 끝에 넘긴다(recallV2Deliver).
+ *  첫 단계가 상한(STAGE1_SYNC_MS) 안에 안 끝나면 ①은 비고, 첫 단계 · 읽는 모델 모두 뒤에서 이어 돈다(같은 계산을 다시 하지 않는다).
+ */
+export async function startRecallV2On(i: RecallV2Start, deps: RecallV2Deps = liveDeps, o: { syncMs?: number } = {}): Promise<{ id: number; immediate: KnowledgeRecallRow[] }> {
+  const id = await openRecallAttempt({ member: i.member, session: i.session, mode: "on" });
+  const t0 = Date.now();
+  const s1p = recallStage1(i.text, i.viewer, deps).catch((e) => { logger.warn({ err: (e as Error)?.message }, "[recall-v2] 첫 단계 실패"); return null; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const raced = await Promise.race([s1p, new Promise<"late">((r) => { timer = setTimeout(() => r("late"), o.syncMs ?? STAGE1_SYNC_MS); })]);
+  if (timer) clearTimeout(timer);
+  if (raced === "late") {
+    await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, s1p, t0));
+    return { id, immediate: [] };
+  }
+  const first = raced ? raced.cands.slice(0, NO_READER_TOP) : [];
+  if (first.length) await saveImmediate(id, first.map((c) => c.name)).catch(() => { /* 훅의 «이미 넣음» 기록이 겹침을 뺀다 */ });
+  await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, Promise.resolve(raced), t0));
+  return {
+    id,
+    immediate: first.map((c) => ({
+      name: c.name, title: c.title, similarity: c.vec ?? 0,
+      ...(c.line != null ? { line: c.line, section: c.section } : {}),
+      snippet: c.body.replace(/\s+/g, " ").trim().slice(0, SNIPPET_CHARS),
+    })),
+  };
+}
+
 /**
  * 그림자에서 읽는 모델의 자격 — 그림자는 넣지 않고 재기만 한다. 관리자가 구독을 콕 집지 않았으면(auto) 구성원 구독 한도를 쓰지 않는다:
  *  API 키가 있으면 키, 없으면 읽는 모델 없이(첫 단계 상위 2건). on 은 그 구성원에게 넣어 주는 일이라 auto 그대로 본인 구독까지 간다.
@@ -159,9 +193,15 @@ export function readerPrefFor(mode: "shadow" | "on", reader: RecallV2Config["rea
   return mode === "shadow" && reader === "auto" ? "api_key" : reader;
 }
 
-/** 뒤의 일 — 첫 단계 → 읽는 모델 → 고르기. 무엇이 실패해도 줄은 닫는다(진행 중으로 남기지 않는다). */
-export async function runRecallV2(id: number, i: RecallV2Start, deps: RecallV2Deps = liveDeps): Promise<void> {
-  try { await runRecallV2Inner(id, i, deps); }
+/**
+ * 뒤의 일 — 첫 단계 → 읽는 모델 → 고르기. 무엇이 실패해도 줄은 닫는다(진행 중으로 남기지 않는다).
+ *  s1p = 요청 안에서 이미 시작한 첫 단계(on) — 주면 다시 계산하지 않고 그 결과를 기다린다. t0 = 첫 단계를 시작한 시각.
+ */
+export async function runRecallV2(
+  id: number, i: RecallV2Start, deps: RecallV2Deps = liveDeps,
+  s1p?: Promise<Awaited<ReturnType<typeof recallStage1>>>, t0: number = Date.now(),
+): Promise<void> {
+  try { await runRecallV2Inner(id, i, deps, s1p, t0); }
   catch (e) {
     logger.warn({ err: (e as Error)?.message }, "[recall-v2] 뒤의 일 실패");
     await finishRecallAttempt(id, { status: "failed", picked: [], readerError: `뒤의 일 실패: ${String((e as Error)?.message ?? e)}` })
@@ -169,10 +209,12 @@ export async function runRecallV2(id: number, i: RecallV2Start, deps: RecallV2De
   }
 }
 
-async function runRecallV2Inner(id: number, i: RecallV2Start, deps: RecallV2Deps): Promise<void> {
-  const t0 = Date.now();
+async function runRecallV2Inner(
+  id: number, i: RecallV2Start, deps: RecallV2Deps,
+  s1p: Promise<Awaited<ReturnType<typeof recallStage1>>> | undefined, t0: number,
+): Promise<void> {
   let s1: Awaited<ReturnType<typeof recallStage1>> = null;
-  try { s1 = await recallStage1(i.text, i.viewer, deps); }
+  try { s1 = await (s1p ?? recallStage1(i.text, i.viewer, deps)); }
   catch (e) { logger.warn({ err: (e as Error)?.message }, "[recall-v2] 첫 단계 실패"); }
   if (!s1) {
     await finishRecallAttempt(id, { status: "failed", picked: [], readerStatus: "skipped", readerError: "첫 단계를 세우지 못했다(조각 색인 · 임베딩)" });
@@ -202,16 +244,28 @@ async function runRecallV2Inner(id: number, i: RecallV2Start, deps: RecallV2Deps
 
 export type RecallV2Delivery = { status: "pending" | "done" | "failed" | "gone"; entries: KnowledgeRecallRow[] };
 
+/** 나중 전달이 결과를 기다려 주는 상한 — 턴 끝(Stop) 훅이 쓴다(그때도 아직 고르는 중이면 조금만 기다린다). */
+export const DELIVER_WAIT_MAX_MS = 3_000;
+
 /**
- * 첫 도구 호출 때 훅이 가져간다 — 그 요청을 한 구성원만 · 한 번만. shadow 줄은 아무것도 주지 않는다.
- *  넣을 글은 지금 다시 읽는다(공개범위를 지금 기준으로 다시 건다 — 그 사이 잠긴 지식은 빠진다).
+ * 첫 도구 결과 뒤 · 턴 끝에 훅이 가져간다 — 그 요청을 한 구성원만 · 한 번만. shadow 줄은 아무것도 주지 않는다.
+ *  요청 즉시 넣은 것(immediate)은 뺀다. 넣을 글은 지금 다시 읽는다(공개범위를 지금 기준으로 다시 건다 — 그 사이 잠긴 지식은 빠진다).
+ *  o.waitMs — 아직 고르는 중이면 그만큼(최대 3초) 기다려 본다. o.via — 넣은 자리(기록용).
  */
-export async function recallV2Deliver(id: number, member: string, viewer: Viewer | null): Promise<RecallV2Delivery> {
-  const row = await getRecallAttempt(id, member);
+export async function recallV2Deliver(
+  id: number, member: string, viewer: Viewer | null, o: { via?: "tool" | "stop"; waitMs?: number } = {},
+): Promise<RecallV2Delivery> {
+  let row = await getRecallAttempt(id, member);
+  const deadline = Date.now() + Math.max(0, Math.min(DELIVER_WAIT_MAX_MS, Number(o.waitMs) || 0));
+  while (row && row.status === "pending" && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 200));
+    row = await getRecallAttempt(id, member);
+  }
   if (!row) return { status: "gone", entries: [] };
   if (row.status !== "done") return { status: row.status, entries: [] };
   if (row.mode !== "on" || row.delivered_at) return { status: "done", entries: [] };
-  const picked = row.picked ?? [];
+  const already = new Set(row.immediate ?? []);
+  const picked = (row.picked ?? []).filter((n) => !already.has(n));
   const byName = new Map((row.cands ?? []).map((c, k) => [c.name, { c, score: row.scores?.[k] ?? null }]));
   let entries: KnowledgeRecallRow[] = [];
   if (picked.length) {
@@ -235,6 +289,6 @@ export async function recallV2Deliver(id: number, member: string, viewer: Viewer
     });
   }
   //  한 번만 — 두 도구 호출이 동시에 물어도 먼저 적은 쪽만 넣는다.
-  if (!(await markDelivered(id, member, entries.map((e) => e.name)))) return { status: "done", entries: [] };
+  if (!(await markDelivered(id, member, entries.map((e) => e.name), o.via))) return { status: "done", entries: [] };
   return { status: "done", entries };
 }

@@ -4673,7 +4673,7 @@
   "rest": [
    "POST /api/ui/knowledge/recall/result"
   ],
-  "input_hash": "4dc36ab67eecb455"
+  "input_hash": "1fee44eed16edd32"
  },
  {
   "name": "org_recall_v2",

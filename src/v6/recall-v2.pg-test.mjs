@@ -25,6 +25,7 @@
 //   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
 //   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
 //   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
+//   V21 두 단계 — on 은 첫 단계 상위 2건을 즉시 주고 기록한다 · 나중 전달은 그것을 뺀다 · 넣은 자리(tool · stop)를 남긴다 · 고르는 중이면 기다려 준다 · 첫 단계가 늦으면 즉시 넣을 것 없이 뒤에서 끝낸다
 import pg from "pg";
 import http from "node:http";
 import fs from "node:fs";
@@ -254,9 +255,12 @@ process.stdin.on("end", () => {
 
   await set({ mode: "on" });
   const on = await recall({ text: REQ, defer: true, ctx: "[사용자] 앞" });
-  chk("V13 on+defer — 넣을 것 없이 pending · id", on.pending === true && on.v2 === "on" && on.entries.length === 0 && Number.isSafeInteger(on.recall_id), JSON.stringify(on));
-  chk("V13 on — 뒤의 일이 끝나고 첫 도구 호출에 넘긴다", (await untilDone(on.recall_id)) === "done"
-    && (await cap("knowledge_recall_result").handler({ id: on.recall_id }, user, rctx)).entries.length === 2);
+  const onRow = (await q(`SELECT immediate FROM knowledge_recall_log WHERE id=$1`, [on.recall_id]))[0];
+  chk("V13 on+defer — 첫 단계 상위 2건을 즉시 주고 pending · id · 즉시 넣은 것을 기록", on.pending === true && on.v2 === "on" && on.entries.length === 2
+    && Number.isSafeInteger(on.recall_id) && JSON.stringify(onRow?.immediate) === JSON.stringify(on.entries.map((e) => e.name)) && on.entries[0].line > 0, JSON.stringify([on, onRow]));
+  //  읽는 모델 없음(reader none) — 고른 것 = 첫 단계 상위 2건 = 이미 넣은 것이라 나중에 넣을 것이 없다(같은 것을 두 번 넣지 않는다).
+  const onLater = (await untilDone(on.recall_id)) === "done" ? await cap("knowledge_recall_result").handler({ id: on.recall_id, via: "tool" }, user, rctx) : null;
+  chk("V13 on — 뒤의 일이 끝나면 이미 넣은 것을 빼고 넘긴다(여기선 남는 것 없음)", onLater?.status === "done" && onLater.entries.length === 0, JSON.stringify(onLater));
   chk("V13 on — 남은 결과를 못 가져간다", (await cap("knowledge_recall_result").handler({ id: on.recall_id }, { userId: BOB, scopes: ["memory"] }, rctx)).status === "gone");
   n0 = await rows();
   const onNoDefer = await recall({ text: REQ });
@@ -281,14 +285,15 @@ process.stdin.on("end", () => {
 
   // ── V16 나중 전달 훅 ──
   const HOOK = "knowledge-recall-deliver";
-  const hookOn = async () => (await q(`SELECT enabled FROM org_hook WHERE id=$1`, [HOOK]))[0]?.enabled ?? null;
-  await q(`DELETE FROM org_hook WHERE id=$1`, [HOOK]);
+  const hookOn = async (id = HOOK) => (await q(`SELECT enabled FROM org_hook WHERE id=$1`, [id]))[0]?.enabled ?? null;
+  await q(`DELETE FROM org_hook WHERE id = ANY($1::text[])`, [[HOOK, "knowledge-recall-stop"]]);
   const h1 = await set({ mode: "on" });
   const row16 = (await q(`SELECT event, harness, length(source_code) > 0 AS has_src FROM org_hook WHERE id=$1`, [HOOK]))[0];
+  chk("V16 on — 턴 끝 훅도 함께 켠다(Stop · claude)", (await hookOn("knowledge-recall-stop")) === true);
   chk("V16 on — 시드 전이면 시드 정의로 만들고 켠다", h1.deliver_hook === "on" && (await hookOn()) === true && row16?.event === "PostToolUse" && row16?.harness === "claude" && row16?.has_src, JSON.stringify([h1, row16]));
   chk("V16 상태가 말한다", (await cap("org_recall_v2").handler({}, admin, { source: "web" })).deliver_hook === true);
   const h2 = await set({ mode: "shadow" });
-  chk("V16 on 에서 벗어나면 끈다", h2.deliver_hook === "off" && (await hookOn()) === false, JSON.stringify(h2));
+  chk("V16 on 에서 벗어나면 끈다(둘 다)", h2.deliver_hook === "off" && (await hookOn()) === false && (await hookOn("knowledge-recall-stop")) === false, JSON.stringify(h2));
   const h3 = await set({ mode: "off" });
   chk("V16 on 과 상관없는 바꿈은 훅을 안 건드린다", h3.deliver_hook === "unchanged" && (await hookOn()) === false, JSON.stringify(h3));
   const { seedDefaultContent } = await import(`${D}/org/delivery/seed-content.js`).catch(() => ({}));
@@ -298,6 +303,31 @@ process.stdin.on("end", () => {
     chk("V16 시딩이 다시 돌아도 켠 것을 그대로 둔다", (await hookOn()) === true);
     await set({ mode: "off" });
   }
+
+  // ── V21 두 단계 — 나중 전달은 즉시 넣은 것을 빼고 · 넣은 자리를 남기고 · 고르는 중이면 기다려 준다 ──
+  const mkOn = async (picked, immediate) => {
+    const id = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+    await store.saveStage1(id, { cands: picked.map((n) => ({ name: n, chunk_id: null, score: 0.01, vec: 1, bm25: null })), pieces: 0, ms: 1, reader: "api_key" });
+    if (immediate) await store.saveImmediate(id, immediate);
+    return id;
+  };
+  const id21 = await mkOn(["v-main", "v-piece"], ["v-main"]);
+  await store.finishRecallAttempt(id21, { status: "done", picked: ["v-main", "v-piece"], readerStatus: "ok", scores: [90, 80] });
+  const d21 = await v2.recallV2Deliver(id21, AMY, AMY, { via: "stop" });
+  const r21 = (await q(`SELECT delivered, delivered_via FROM knowledge_recall_log WHERE id=$1`, [id21]))[0];
+  chk("V21 즉시 넣은 것(v-main)은 빼고 나머지만 · 넣은 자리 stop 을 남긴다", JSON.stringify(d21.entries.map((e) => e.name)) === '["v-piece"]' && r21.delivered_via === "stop" && JSON.stringify(r21.delivered) === '["v-piece"]', JSON.stringify([d21, r21]));
+  const id21b = await mkOn(["v-lex"], null);
+  setTimeout(() => { void store.finishRecallAttempt(id21b, { status: "done", picked: ["v-lex"], readerStatus: "ok", scores: [88] }); }, 500);
+  const quick = await v2.recallV2Deliver(id21b, AMY, AMY, { via: "tool" });
+  const waited = await v2.recallV2Deliver(id21b, AMY, AMY, { via: "stop", waitMs: 2500 });
+  chk("V21 기다림 없이 물으면 pending · 기다려 달라면 끝나는 대로 받는다", quick.status === "pending" && waited.status === "done" && waited.entries[0]?.name === "v-lex", JSON.stringify([quick.status, waited]));
+  //  첫 단계가 상한을 넘기면 즉시 넣을 것 없이 답하고, 첫 단계 · 고르기는 뒤에서 이어 돈다(다시 계산하지 않는다).
+  let embedCalls = 0;
+  const slowEmbed = { embed: async (texts) => { embedCalls++; await sleep(900); const { activeEmbedding } = await import(`${D}/v6/search-util.js`); const a = await activeEmbedding(); return a ? a.provider.embed(texts) : null; }, reader: noReader.reader };
+  const late = await v2.startRecallV2On({ ...base, mode: "on", cfg: cfgOf("on", "none") }, slowEmbed, { syncMs: 150 });
+  const lateStatus = await untilDone(late.id);
+  const lateRow = (await q(`SELECT immediate, picked FROM knowledge_recall_log WHERE id=$1`, [late.id]))[0];
+  chk("V21 첫 단계가 늦으면 즉시 넣을 것 없이 답하고 뒤에서 끝낸다(첫 단계는 한 번만)", late.immediate.length === 0 && lateStatus === "done" && lateRow.immediate === null && lateRow.picked.length === 2 && embedCalls === 1, JSON.stringify([late, lateStatus, lateRow, embedCalls]));
 
   // ── V17 그림자 · auto 는 구성원 구독을 안 쓴다 ──
   let touched = 0;
