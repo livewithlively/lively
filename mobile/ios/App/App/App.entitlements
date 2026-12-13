@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 푸시 알림 — 개발 서명은 development. 앱 스토어용 내보내기(exportArchive · app-store-connect)는 배포 프로비저닝의 production 으로 바꿔 서명한다. -->
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>

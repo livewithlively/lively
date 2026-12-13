@@ -4,7 +4,7 @@
 // 수집은 **소스 글롭 기준**이다(dist 글롭 금지 — 파일 이동·삭제 뒤 스테일 dist 산출물이
 // 남으면 옛+새 테스트를 이중 실행해 false-green/크래시가 난다):
 //   src/**/*.test.ts                     → dist/**/*.test.js 로 매핑해 실행(없으면 빌드 누락으로 실패)
-//   kit|scripts|deploy|desktop/**/*.test.mjs → 그대로 실행(MJS_DIRS)
+//   kit|scripts|deploy|desktop|mobile/**/*.test.mjs → 그대로 실행(MJS_DIRS) — 어느 면이든 node_modules 안은 수집하지 않는다
 // 제외: *.itest.mjs(수동·실DB) · *.pg-test.mjs(실 PG — CI 는 test.yml 에 파일마다 등록해 돌린다. 로컬은
 //  ITEMS_DATABASE_URL 을 주고 `node <파일>` 로 직접) — scripts/README.md 테스트 계층 참조
 // 특례: dist/org/delivery/static-context.test.js 는 --env-file-if-exists=.env (종전 체인과 동일)
@@ -78,7 +78,8 @@ const SOLO_COST = 4;            // 혼자 도는 시험 1초 = 병렬 묶음의 
 const posix = (f) => f.split(path.sep).join("/");
 const WEIGHTS = (() => { try { return JSON.parse(readFileSync(WEIGHTS_FILE, "utf8")); } catch { return {}; } })();
 // --scope 가 고를 수 있는 면 — 여기 없는 이름은 오타로 보고 죽인다(0건 매치 = 거짓 green 방지, --list 와 같은 원칙).
-const MJS_DIRS = ["kit", "scripts", "deploy", "desktop"];
+//  #6197 mobile — 휴대폰 앱의 셸 · 설정 시험. 루트 npm ci 의 esbuild 를 함께 쓴다(윈도우 잡은 --scope=kit,desktop 이라 여기 안 닿는다).
+const MJS_DIRS = ["kit", "scripts", "deploy", "desktop", "mobile"];
 const filters = [];
 const argv = process.argv.slice(2);
 const die = (msg) => {
@@ -159,7 +160,8 @@ function collect(dir, re) {
   const base = path.join(ROOT, dir);
   if (!existsSync(base)) return [];
   return readdirSync(base, { recursive: true })
-    .filter((p) => re.test(p) && !/\.itest\.mjs$|\.pg-test\.mjs$/.test(p))
+    //  #6197 — 앱 폴더(desktop · mobile)는 그 안에 node_modules 를 깐다. 거기 실린 남의 패키지 시험을 우리 시험으로 돌리지 않는다.
+    .filter((p) => re.test(p) && !/\.itest\.mjs$|\.pg-test\.mjs$/.test(p) && !p.split(path.sep).includes("node_modules"))
     .map((p) => path.join(dir, p))
     .sort();
 }

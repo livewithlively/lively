@@ -1,0 +1,38 @@
+{
+  "name": "lively-mobile",
+  "version": "2.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "라이블리 휴대폰 앱 — iOS·안드로이드 한 벌(Capacitor). 웹 화면을 그대로 싣고, 로그인·푸시·알림 이동만 앱이 맡는다",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "config": "node scripts/gen-config.mjs",
+    "build:shell": "node scripts/build-shell.mjs",
+    "build": "npm run config && npm run build:shell",
+    "sync": "npm run build && cap sync",
+    "sync:ios": "npm run build && cap sync ios",
+    "sync:android": "npm run build && cap sync android",
+    "assets": "node scripts/gen-assets.mjs",
+    "test": "node --test",
+    "sync:qa": "LIVELY_TARGET=qa npm run sync && npm run config",
+    "sync:qa:ios": "LIVELY_TARGET=qa npm run sync:ios && npm run config",
+    "sync:qa:android": "LIVELY_TARGET=qa npm run sync:android && npm run config"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/browser": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/local-notifications": "^9.0.0",
+    "@capacitor/preferences": "^9.0.2",
+    "@capacitor/push-notifications": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "esbuild": "^0.28.0"
+  }
+}

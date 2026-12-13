@@ -1,0 +1,12 @@
+# 휴대폰 앱 — 생성물은 담지 않는다(ios/·android/ 의 .gitignore 가 각 플랫폼 몫을 따로 막는다).
+node_modules/
+# 셸 묶음은 npm run build 가 매번 짓는다(원본 src/shell/). capacitor.config.json 은 운영값으로 지은 것을 담는다(test/config.test.mjs F1).
+www/lively-shell.js
+# @capacitor/assets 가 덤으로 짓는 웹앱 아이콘 — 이 앱엔 쓰지 않는다
+icons/
+www/manifest.json
+# 안드로이드 서명 열쇠 · 파이어베이스 설정은 CI 시크릿으로만 들어온다(레포에 두지 않는다)
+*.jks
+*.keystore
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist

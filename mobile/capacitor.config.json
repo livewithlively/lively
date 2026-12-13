@@ -1,0 +1,40 @@
+{
+  "appId": "io.lvly.app",
+  "appName": "Lively",
+  "webDir": "www",
+  "appendUserAgent": "LivelyMobile/2.0.0",
+  "server": {
+    "androidScheme": "https",
+    "allowNavigation": [
+      "app.lvly.io",
+      "*.app.lvly.io",
+      "lvly.io"
+    ]
+  },
+  "ios": {
+    "contentInset": "never"
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": [
+        "banner",
+        "sound",
+        "list"
+      ]
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_lively",
+      "iconColor": "#16C79A"
+    },
+    "CapacitorHttp": {
+      "enabled": false
+    },
+    "CapacitorCookies": {
+      "enabled": false
+    },
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

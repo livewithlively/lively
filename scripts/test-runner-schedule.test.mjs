@@ -59,7 +59,7 @@ try {
 
   // ── S4 린트 — 저장소의 시험 파일에서 표식 줄이 머리 창 밖에 있으면 안 된다(사람은 달았다고 믿는데 러너는 못 본다) ──
   {
-    const tests = ["src", "kit", "scripts", "deploy", "desktop"].flatMap((d) => {
+    const tests = ["src", "kit", "scripts", "deploy", "desktop", "mobile"].flatMap((d) => {
       try { return readdirSync(join(REPO, d), { recursive: true }).filter((p) => /\.test\.(mjs|ts)$/.test(p) && !p.includes("node_modules")).map((p) => join(d, p)); }
       catch { return []; }
     });

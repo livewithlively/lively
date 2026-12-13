@@ -87,6 +87,11 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   //   **지우지 않는다**(`new Map(previous)` + 추가만). 그래서 테넌트끼리 서로의 상태를 밀어내지 않는다.
   { key: "awaiting-notify", intervalMs: AWAITING_SWEEP_INTERVAL_MS,
     run: () => import("./awaiting-notifier.js").then((m) => m.sweepAwaitingNotifications()) },
+  // 휴대폰 푸시 — 사람 알림(#6197). 데스크톱 앱이 30초마다 피드를 받아 배너를 띄우는 것을 휴대폰이 묶인 사람에 한해 서버가 대신 돈다
+  //  (src/push/dispatch.ts). 알림이 저장되는 순간에도 곧바로 한 판 돌고(kickPersonPush), 이 정비는 그 밖의 길(외부 미러로 들어온 댓글 등)을 줍는다.
+  //  휴대폰이 묶인 계정이 없는 워크스페이스는 계정 서버 목록 한 번(1분 기억)으로 끝난다. 셀프호스트는 계정 서버가 없어 곧바로 끝난다.
+  { key: "push-person", intervalMs: AWAITING_SWEEP_INTERVAL_MS, housekeeping: true,
+    run: () => import("../push/dispatch.js").then((m) => m.sweepPersonPush()) },
   // 임베딩 백필(#669) — 실측: 지식 1472건 중 **15건이 미임베딩**이라 의미검색에 안 잡혔다.
   //  provider off 면 설정 조회 후 no-op 이라 켜 두어도 비용이 없다.
   { key: "embedding-backfill", intervalMs: TEN_MIN_MS,

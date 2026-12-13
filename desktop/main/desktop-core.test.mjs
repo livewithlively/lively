@@ -2748,8 +2748,12 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const a = snap([S({ agentState: "offline", awaiting: false })]);
     const b = snap([S({ agentState: "offline", awaiting: true })]);
     assert.deepEqual(kinds(diffSessions(a, b)), [NOTIFY.WAITING]);
-    const src = readFileSync(fileURLToPath(new URL("./notify.mjs", import.meta.url)), "utf8");
-    const body = src.slice(src.indexOf("export function diffSessions"));
+    //  #6197 — 판정 본문은 공유 코어(kit/client-core/notify.mjs)로 옮겼다. 본문을 못 찾으면 이 단언은 빈 글을 보고 통과해 버린다 —
+    //   그래서 «찾았다» 를 먼저 단언한다(옮겨 간 뒤에도 이 가드가 실제로 그 본문을 본다).
+    const src = readFileSync(fileURLToPath(new URL("../../kit/client-core/notify.mjs", import.meta.url)), "utf8");
+    const at = src.indexOf("export function diffSessions");
+    assert.ok(at >= 0, "diffSessions 본문을 못 찾았다 — 가드가 빈 글을 보고 있다");
+    const body = src.slice(at);
     assert.ok(!/\.state\s*===\s*"waiting"|agentState\s*===\s*"waiting"/.test(body), "waiting 판정에 agentState 를 쓰고 있다");
   });
   t("A4 완료 — working true→false", () => {
