@@ -224,3 +224,39 @@ test("S2(E23) ★ 이 폴더는 실행 환경을 모른다 — Node · Electron 
     for (const spec of imports) assert.ok(spec.startsWith("./"), `${f} 가 ${spec} 를 import 한다 — 공유 코어는 자기 폴더만 쓴다`);
   }
 });
+
+//  ── 앱 주소 읽기 — 비특수 스킴의 호스트를 못 읽는 웹뷰에서도(#6197 2026-12-14) ───────────────────────────────
+//  안드로이드 시스템 웹뷰 124(에뮬레이터 실측)에서 `new URL("lively-qa://auth?code=x&state=y")` 는 host "" · pathname "//auth" 다
+//  (URL 표준은 // 뒤를 호스트로 읽지만 옛 Chromium 은 비특수 스킴에서 그러지 않았다). 앱은 그 주소를 «모르는 꼴» 로 보고 로그인
+//  돌아오기를 말없이 버렸다 — QA 에서 코드는 발급됐는데 쓰이지 않았다. 그래서 그 웹뷰처럼 구는 URL 로 바꿔 끼우고 잰다.
+test("C-APPLINK-LEGACY ★ 앱 주소 — 비특수 스킴의 호스트를 못 읽는 웹뷰에서도 auth · open 을 읽는다 · 엄격함은 그대로", () => {
+  const Real = globalThis.URL;
+  const special = (p) => /^(https?|wss?|ftp|file):$/.test(p);
+  class LegacyURL extends Real {
+    get host() { return special(this.protocol) ? super.host : ""; }
+    get hostname() { return special(this.protocol) ? super.hostname : ""; }
+    get pathname() { return special(this.protocol) ? super.pathname : `//${super.host}${super.pathname}`; }
+  }
+  globalThis.URL = LegacyURL;
+  try {
+    const probe = new URL("lively-qa://auth?code=x&state=y");
+    assert.equal(probe.host, "", "끼운 URL 이 그 웹뷰처럼 굴지 않는다(배선)");
+    assert.equal(probe.pathname, "//auth");
+    const S = "s".repeat(20), WS = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    assert.deepEqual(parseAppLink(`lively://auth?code=${CODE}&state=${S}`), { type: "auth", code: CODE, state: S });
+    assert.deepEqual(parseAppLink(`lively-qa://auth?code=${CODE}&state=${S}`, "lively-qa"), { type: "auth", code: CODE, state: S });
+    assert.deepEqual(parseAppLink(`lively://auth/?code=${CODE}&state=${S}`), { type: "auth", code: CODE, state: S });
+    assert.deepEqual(parseAppLink(`lively://open?ws=${WS}`), { type: "open", ws: WS });
+    //  엄격함 — 남의 스킴 · 다른 자리 · // 없는 꼴 · 경로가 붙은 꼴 · 사용자 정보 · 틀린 값
+    for (const bad of [
+      `lively-qa://auth?code=${CODE}&state=${S}`,          // 이 빌드(lively)의 스킴이 아니다
+      `lively://evil?code=${CODE}&state=${S}`,
+      `lively:auth?code=${CODE}&state=${S}`,
+      `lively://auth/x?code=${CODE}&state=${S}`,
+      `lively://user:pw@auth?code=${CODE}&state=${S}`,
+      `lively://auth?code=short&state=${S}`,
+      `lively://auth?code=${CODE}`,
+      "", "lively://", "javascript:alert(1)",
+    ]) assert.equal(parseAppLink(bad), null, bad);
+  } finally { globalThis.URL = Real; }
+});
