@@ -332,20 +332,25 @@ function acquireTurn(sid, mine) {
   const lock = join(BG_DIR, `lock.${key}`);
   const end = Date.now() + LOCK_MAX_MS;
   for (;;) {
+    //  곧바로 다시 하는 것은 묵은 자물쇠를 **걷었거나** 그 사이 **사라졌을 때**뿐이다. 그 밖엔 아래 쉼(0.1초)을 거친다.
+    //   상한은 어느 길로 돌든 바퀴마다 본다 — 곧바로 다시 하는 길이 상한을 건너뛰면, 같은 실패가 되풀이될 때 영영 돈다(CPU 하나를 끝없이).
+    let again = false;
     if (!earlierTicket(key, mine)) {
       try { writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 }); return lock; }
       catch (e) {
-        //  곧바로 다시 하는 것은 자물쇠가 **있었을 때**(EEXIST)뿐이다 — 그 밖의 실패에서 곧바로 다시 하면 영영 돈다(CPU 하나를 끝없이:
-        //   cursor-adapter 시험이 샌드박스를 걷은 뒤 줄 서 있던 뒤 작업이 몇 시간씩 돌았다). 자리가 사라졌으면(ENOENT — 지운 홈) 줄도
-        //   없다 — 기다리지 않고 돈다. 권한 등 다른 실패는 아래 상한·쉼으로.
+        //  자리가 사라졌으면(ENOENT — 지운 홈 · 걷힌 샌드박스) 줄도 없다 — 기다리지 않고 돈다(cursor-adapter 시험이 샌드박스를 걷은 뒤
+        //   줄 서 있던 뒤 작업이 몇 시간씩 돌았다). 권한 등 다른 실패는 상한·쉼으로.
         if (e?.code === "ENOENT") return "";
         if (e?.code === "EEXIST") {
-          try { if (Date.now() - statSync(lock).mtimeMs > LOCK_MAX_MS) { unlinkSync(lock); continue; } } catch { continue; }   // 사라졌으면 곧바로 다시
+          try { if (Date.now() - statSync(lock).mtimeMs > LOCK_MAX_MS) { unlinkSync(lock); again = true; } }
+          //  묵은 자물쇠를 **못 걷으면**(권한 · 읽기 전용이 된 디스크 · 자물쇠 자리에 선 디렉터리) 곧바로 다시 하지 않는다 — 걷기가 매번
+          //   같은 까닭으로 실패해 쉬지도 상한도 보지 않고 돌았다(#6174). 상한까지 기다린 뒤 차례 없이 돈다.
+          catch (e2) { again = e2?.code === "ENOENT"; }
         }
       }
     }
     if (Date.now() > end) return "";
-    sleepSync(100);
+    if (!again) sleepSync(100);
   }
 }
 function runDeferred(event, file) {

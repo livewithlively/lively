@@ -153,8 +153,15 @@ export const CONTINUED_RE = /^\s*This session is being continued/;
 /** 사람이 친 말이 아닌 첫 지시 — 앱빌더 시험 세션의 브리프(앱빌더가 넣는 글). 대화창 · 되감기 어디에도 사람 말로 그리지 않는다
  *  (#4632 원준 2026-10-16 «이거 안보여줄 수는 없나?» — 사람은 앱을 써 보러 왔지 AI 에게 준 지시를 보러 온 게 아니다). AI 의 첫 답은 그대로 선다. */
 export const isHiddenBrief = (t: string): boolean => isTrySessionTitle(t);
-/** 사람 말 자리에 왔지만 사람이 한 말로 세지 않는 글 — 끊김 표식 · 이어 가기 요약 · 주입(슬래시 명령·리마인더) · 시험 세션의 첫 지시. */
-export const notHumanSay = (t: string): boolean => INTERRUPT_RE.test(t) || CONTINUED_RE.test(t) || INJECTED_RE.test(t) || isHiddenBrief(t);
+/**
+ * 라이블리가 넣은 확인 글(#6174) — 오래 안 본 세션에 «띄워 둔 작업이 아직 필요한가» 를 묻는 글(서버 sessions/session-stop-rule.ts
+ *  STALE_REMINDER_HEAD). 사람 말 자리에 적히지만 사람이 한 말이 아니다 — 대화창은 말풍선 대신 구분선으로 세우고(글은 펴서 본다),
+ *  AI 의 답은 그 아래에 선다. 통째로 숨기지는 않는다: 답만 덩그러니 서면 AI 가 왜 그 말을 했는지 알 수 없다.
+ */
+export const AUTO_CHECK_RE = /^\s*\[라이블리 자동 확인\]/;
+export const AUTO_CHECK_LABEL = '라이블리 자동 확인 — 오래 안 본 세션의 백그라운드 작업';
+/** 사람 말 자리에 왔지만 사람이 한 말로 세지 않는 글 — 끊김 표식 · 이어 가기 요약 · 주입(슬래시 명령·리마인더) · 시험 세션의 첫 지시 · 라이블리의 확인 글. */
+export const notHumanSay = (t: string): boolean => INTERRUPT_RE.test(t) || CONTINUED_RE.test(t) || INJECTED_RE.test(t) || AUTO_CHECK_RE.test(t) || isHiddenBrief(t);
 
 /** 여러 줄에서 **첫 뜻있는 줄**(또는 그 첫 문장)만. 통째로 이으면 제목이 벽이 된다. */
 export const firstLine = (t: string): string => {
