@@ -18,7 +18,7 @@ import { type KnowledgeRecallRow, chunkHitsSql, chunkIndex, recallUsesChunks, wi
 import { bm25Scores } from "./knowledge-search.js";
 import {
   BM25_QUERY_CHARS, MAIN_QUERY_CHARS, NO_READER_TOP, STAGE1_K,
-  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, selectInjection, splitPieces, tailCp, READER_CTX_CHARS,
+  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, selectImmediate, selectInjection, splitPieces, tailCp, READER_CTX_CHARS,
 } from "./recall-v2-logic.js";
 import { type RecallCand, finishRecallAttempt, getRecallAttempt, markDelivered, openRecallAttempt, saveImmediate, saveStage1 } from "./recall-v2-store.js";
 import { type ReaderDeps, liveReaderDeps, planReader, runReader } from "./recall-v2-reader.js";
@@ -156,8 +156,8 @@ export const STAGE1_SYNC_MS = 2_500;
 
 /**
  * on — 두 단계 전달(2026-12-14 상민 결정).
- *  ① 요청 안에서 첫 단계를 돌려(LLM 없음 · 중간값 0.6초) 상위 2건을 곧바로 돌려준다 — 훅이 요청과 함께 넣는다.
- *     실험에서 첫 단계 상위 2건은 같은 주입량의 지금 소환보다 놓침이 적고(57% → 38%) 무관은 같았다.
+ *  ① 요청 안에서 첫 단계를 돌려(LLM 없음 · 중간값 0.6초) 앞 2건 중 «튀는» 것만 곧바로 돌려준다 — 훅이 요청과 함께 넣는다.
+ *     튀는가 = 벡터 점수가 후보 15건 중앙값보다 0.04 이상 높은가(selectImmediate · 2026-12-14). 없으면 안내만 간다.
  *  ② 읽는 모델은 뒤에서 같은 후보를 읽고 고른다. 고른 것 중 ①에서 넣은 것을 뺀 나머지를 첫 도구 결과 뒤나 턴 끝에 넘긴다(recallV2Deliver).
  *  첫 단계가 상한(STAGE1_SYNC_MS) 안에 안 끝나면 ①은 비고, 첫 단계 · 읽는 모델 모두 뒤에서 이어 돈다(같은 계산을 다시 하지 않는다).
  */
@@ -172,7 +172,8 @@ export async function startRecallV2On(i: RecallV2Start, deps: RecallV2Deps = liv
     await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, s1p, t0));
     return { id, immediate: [] };
   }
-  const first = raced ? raced.cands.slice(0, NO_READER_TOP) : [];
+  //  즉시 넣기 문턱 — 앞 2건 중 후보 중앙값보다 튀는 것만(selectImmediate). 없으면 훅이 안내만 넣는다.
+  const first = raced ? selectImmediate(raced.cands) : [];
   if (first.length) await saveImmediate(id, first.map((c) => c.name)).catch(() => { /* 훅의 «이미 넣음» 기록이 겹침을 뺀다 */ });
   await later(() => runRecallV2(id, { ...i, mode: "on" }, deps, Promise.resolve(raced), t0));
   return {

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, ranksOf, selectInjection, splitPieces, tailCp,
+  IMMEDIATE_GAP, buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, ranksOf, selectImmediate, selectInjection, splitPieces, tailCp,
 } from "./recall-v2-logic.js";
 
 const rep = (ch: string, n: number) => ch.repeat(n);
@@ -144,3 +144,66 @@ test("S5 점수 배열이 짧거나 비면 없는 칸은 0점이라 빠진다", 
   assert.deepEqual(selectInjection(["a", "b", "c"], [90]).map((x) => x.item), ["a"]);
   assert.deepEqual(selectInjection(["a"], []), []);
 });
+
+// ── 즉시 넣기 문턱(I 행 · 2026-12-14) — 앞 2건 중 후보 중앙값보다 0.04 이상 튀는 것만 ─────────────
+const C = (name: string, vec: number | null) => ({ name, vec });
+const names = (xs: { name: string }[]) => xs.map((x) => x.name);
+//  13건이 0.5 로 고른 바탕 — 중앙값 0.5
+const flat = (n = 13) => Array.from({ length: n }, (_, k) => C(`f${k}`, 0.5));
+
+test("I1 앞 둘 다 중앙값 + 0.04 이상이면 둘 다 · 첫 단계 순서 그대로", () => {
+  assert.deepEqual(names(selectImmediate([C("b", 0.6), C("a", 0.7), ...flat()])), ["b", "a"]);
+});
+
+test("I2 첫째만 튀면 첫째만", () => {
+  assert.deepEqual(names(selectImmediate([C("a", 0.7), C("b", 0.52), ...flat()])), ["a"]);
+});
+
+test("I3 점수가 고르면(아무것도 안 튀면) 즉시 넣지 않는다", () => {
+  assert.deepEqual(selectImmediate([C("a", 0.51), C("b", 0.5), ...flat()]), []);
+});
+
+test("I4 벡터 점수가 없는 후보(낱말로만)는 넣지 않는다 · 튀는 둘째는 넣는다", () => {
+  assert.deepEqual(names(selectImmediate([C("lex", null), C("b", 0.7), ...flat()])), ["b"]);
+});
+
+test("I5 앞 2건만 본다 — 셋째가 가장 높아도 넣지 않는다", () => {
+  assert.deepEqual(names(selectImmediate([C("a", 0.5), C("b", 0.5), C("c", 0.9), ...flat()])), []);
+});
+
+test("I6 정확히 중앙값 + 문턱은 넣는다(경계 · 이상) — 부동소수 계산으로 살짝 모자라게 나와도", () => {
+  assert.equal(IMMEDIATE_GAP, 0.04);
+  //  0.75 − 0.5 = 0.25 는 정확히 표현된다 — «초과» 가 아니라 «이상» 이어야 들어간다.
+  assert.deepEqual(names(selectImmediate([C("a", 0.75), C("b", 0.5), ...flat()], 2, 0.25)), ["a"]);
+  //  0.29 − 0.25 는 0.03999… 로 계산된다 — 경계로 보고 넣는다.
+  const quarter = Array.from({ length: 13 }, (_, k) => C(`q${k}`, 0.25));
+  assert.deepEqual(names(selectImmediate([C("a", 0.29), C("b", 0.25), ...quarter])), ["a"]);
+});
+
+test("I7 중앙값 + 0.04 에서 0.001 모자라면 뺀다", () => {
+  assert.deepEqual(selectImmediate([C("a", 0.5 + 0.039), C("b", 0.5), ...flat()]), []);
+});
+
+test("I8 후보가 짝수 개면 중앙값은 가운데 둘의 평균", () => {
+  //  정렬 0.10 · 0.20 · 0.30 · 0.40 · 0.41 · 0.45 → 중앙값 (0.30 + 0.40) / 2 = 0.35 → 0.41 은 +0.06 이라 넣는다(위쪽 값 0.40 을 쓰면 빠진다).
+  assert.deepEqual(names(selectImmediate([C("a", 0.41), C("b", 0.1), C("c", 0.2), C("d", 0.3), C("e", 0.4), C("f", 0.45)])), ["a"]);
+  //  정렬 0.10 · 0.20 · 0.30 · 0.36 · 0.40 · 0.45 → 중앙값 0.33 → 0.36 은 +0.03 이라 뺀다(아래쪽 값 0.30 을 쓰면 들어간다).
+  assert.deepEqual(selectImmediate([C("a", 0.36), C("b", 0.1), C("c", 0.2), C("d", 0.3), C("e", 0.4), C("f", 0.45)]), []);
+});
+
+test("I9 후보가 없으면 빈 목록", () => {
+  assert.deepEqual(selectImmediate([]), []);
+});
+
+test("I10 벡터 점수가 하나도 없으면 빈 목록", () => {
+  assert.deepEqual(selectImmediate([C("a", null), C("b", null)]), []);
+});
+
+test("I11 벡터 점수가 하나뿐이면(자기가 중앙값) 넣지 않는다", () => {
+  assert.deepEqual(selectImmediate([C("a", 0.9), C("b", null)]), []);
+});
+
+test("I12 k = 1 이면 첫째만 본다", () => {
+  assert.deepEqual(names(selectImmediate([C("a", 0.7), C("b", 0.8), ...flat()], 1)), ["a"]);
+});
+
