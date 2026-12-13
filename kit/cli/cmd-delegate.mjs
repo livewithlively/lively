@@ -167,6 +167,14 @@ export function logsReplyDone(r) {
   if (!r) return false;
   return !!r.done || (TERMINAL_STATUSES.includes(r.status) && !r.chunk);
 }
+/**
+ * (순수) 다시 배치됐나(#6174) — 응답의 attempt(몇 번째 시도)가 지금까지 따라 읽던 시도와 다르고, 그 시도에서 이미 읽은 바이트가 있다.
+ *  시도마다 로그 파일이 새로 시작되는데 from 은 앞 시도에서 센 값이라, 그대로 물으면 새 로그의 앞 from 바이트를 건너뛴다(새 로그가 그보다
+ *  짧으면 한 줄도 못 받는다). 그때는 그 응답의 조각을 버리고 0 부터 다시 받는다. attempt 를 안 싣는 옛 서버(seen·now 가 수가 아님)에선 늘 false.
+ */
+export function attemptMoved(seen, now, from) {
+  return Number.isFinite(seen) && Number.isFinite(now) && seen !== now && from > 0;
+}
 /** (순수) 못 닿는 시간 상한(ms) — env 값이 양수 초면 그 값, 아니면 기본. */
 export function offlineMaxMs(env = process.env) {
   const n = Number(env.LIVELY_DELEGATE_OFFLINE_MAX_SEC);
@@ -178,7 +186,8 @@ export function offlineMaxMs(env = process.env) {
  */
 export async function followDelegateLogs(id, io) {
   const maxMs = io.offlineMaxMs ?? offlineMaxMs();
-  let from = 0, last = "", failingSince = 0, goneStreak = 0;
+  let from = 0, last = "", failingSince = 0, goneStreak = 0, attempt = NaN;
+  let ended = null;   // «끝났다» 는 답을 이미 받았다 — 남은 조각을 마저 받는 중(아래). 그 뒤의 물음이 실패해도 이 끝으로 끝난다.
   for (;;) {
     let r;
     try {
@@ -187,6 +196,7 @@ export async function followDelegateLogs(id, io) {
       if (!r || typeof r !== "object") throw new Error("로그 응답의 모양이 다릅니다");
     }
     catch (e) {
+      if (ended) return ended;   // 끝은 이미 봤다 — 남은 조각을 못 받았다고 끝난 위탁을 실패나 «못 닿음» 으로 바꾸지 않는다
       if (isTerminalDelegateError(e)) {
         if (++goneStreak >= DELEGATE_GONE_STREAK) return { exit: null, gaveUp: "gone", error: e };
         await io.sleep(2000); continue;
@@ -198,10 +208,22 @@ export async function followDelegateLogs(id, io) {
       io.note(`(재연결: ${e.message})`); await io.sleep(2000); continue;
     }
     failingSince = 0; goneStreak = 0;
+    //  다시 배치(#6174) — 앞 시도의 오프셋으로 읽은 이 응답의 조각은 새 로그의 중간부터라 버리고, 0 부터 곧바로 다시 묻는다.
+    const at = typeof r.attempt === "number" ? r.attempt : NaN;
+    const moved = attemptMoved(attempt, at, from);
+    if (Number.isFinite(at)) attempt = at;
+    if (moved) { from = 0; io.restart?.(at); io.note(`다시 배치됐습니다(${at}번째 시도) — 로그를 처음부터 다시 받습니다`); continue; }
     if (r.pending) { if (last !== "queued") { io.note("적합한 노드를 기다리는 중…"); last = "queued"; } await io.sleep(2000); continue; }
     if (r.status === "running" && last !== "running") { io.note("워커에서 실행 중…"); last = "running"; }
+    const before = from;
     if (r.chunk) { from = r.next; io.chunk(r.chunk); }
-    if (logsReplyDone(r)) return { exit: r.exit ?? null };
+    if (logsReplyDone(r)) {
+      //  끝났어도 방금 조각을 받았으면 한 번 더 묻는다(#6174) — 조각은 한 번에 256KB 까지라, 뒤늦게 붙었거나 0 부터 다시 받는 중이면
+      //   남은 꼬리(결과 줄)가 더 있다. 조각이 비었거나 읽은 자리가 나아가지 않았으면 다 읽은 것이다.
+      const end = { exit: r.exit ?? null };
+      if (!r.chunk || !(from > before)) return end;
+      ended = end;
+    }
     if (!r.chunk) await io.sleep(1000);
   }
 }
@@ -213,6 +235,8 @@ export function delegateFailureLine({ id, status, placed, error, exitCode }) {
 async function streamAndExit(id, jsonMode) {
   const w = await followDelegateLogs(id, {
     api, sleep, now: () => Date.now(), note: (m) => say(dim(m)), chunk: (c) => consumeStream(c, !jsonMode),
+    //  다시 배치되면 앞 시도에서 읽다 만 줄 · 뽑아 둔 결과를 버린다 — 결과는 마지막 시도의 것이어야 한다.
+    restart: () => { _cbuf = ""; _finalResult = null; _finalIsError = false; },
   });
   if (w.gaveUp === "gone") die(`위탁 #${id} 을 더 따라갈 수 없습니다 — ${w.error.message}`, 1);
   if (w.gaveUp === "offline") {

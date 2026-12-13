@@ -166,9 +166,9 @@ const list: Capability = {
  *  영영 안 끝났다(2026-12-13 운영: 그런 위탁 6,303건 · 그 명령을 백그라운드로 건 세션 컨테이너가 20일 남았다). exit 는 모른다(null) —
  *  CLI 는 그때 위탁 레코드에서 사유를 읽어 실패로 끝낸다.
  */
-export function unplacedLogsReply(status: DelegateStatus, from: number): { status: DelegateStatus; pending: boolean; chunk: string; next: number; done: boolean; exit: null } {
+export function unplacedLogsReply(status: DelegateStatus, from: number, attempt = 0): { status: DelegateStatus; pending: boolean; attempt: number; chunk: string; next: number; done: boolean; exit: null } {
   const done = status === "done" || status === "failed" || status === "canceled";
-  return { status, pending: status === "queued", chunk: "", next: from, done, exit: null };
+  return { status, pending: status === "queued", attempt, chunk: "", next: from, done, exit: null };
 }
 
 // 진행 로그 tail(§11) — CLI(lively delegate)가 from 오프셋으로 폴링해 워커 진행을 stdout 미러.
@@ -176,7 +176,7 @@ export function unplacedLogsReply(status: DelegateStatus, from: number): { statu
 const logs: Capability = {
   name: "delegate_logs",
   title: "위탁 진행 로그(tail)",
-  description: "위탁 작업의 진행 로그(claude stream-json)를 from 바이트 오프셋부터 tail 한다. 반환 {chunk,next,done,exit,pending}. CLI 미러링·자동화용.",
+  description: "위탁 작업의 진행 로그(claude stream-json)를 from 바이트 오프셋부터 tail 한다. 반환 {chunk,next,done,exit,pending,attempt}. attempt(몇 번째 시도)가 바뀌면 다시 배치된 것이다 — 로그 파일이 새로 시작됐으니 from 을 0 으로 되돌려 다시 읽는다. CLI 미러링·자동화용.",
   scope: "context",
   input: { id: z.number().int().positive(), from: z.number().int().min(0).optional() },
   expose: {
@@ -189,7 +189,7 @@ const logs: Capability = {
     if (t.requester !== uid(user) && !isAdmin(user)) throw new HttpError(403, "본인 위탁만 조회할 수 있습니다");
     const from = Number(input.from) || 0;
     // 아직 배정 전(queued) — 로그 파일이 없다. CLI 가 '대기 중'을 알 수 있게 상태를 실어 준다.
-    if (t.status === "queued" || !t.task_dir || !t.node_id) return unplacedLogsReply(t.status, from);
+    if (t.status === "queued" || !t.task_dir || !t.node_id) return unplacedLogsReply(t.status, from, t.attempt);
     let tail: TailResult;
     if (t.node_id === CENTRAL_NODE_ID) {
       const { isSandboxTaskDir } = await import("../node/sandbox-task.js");
@@ -206,7 +206,9 @@ const logs: Capability = {
     else tail = { chunk: "", next: from, done: false, exit: null }; // 노드 오프라인 — 스케줄러 grace 가 처리, CLI 는 계속 폴링
     // DB 상 종결(스케줄러가 이미 수집)이면 tail 이 놓쳐도 done 을 확정한다(경합 방지).
     const doneByDb = t.status === "done" || t.status === "failed" || t.status === "canceled";
-    return { status: t.status, pending: false, ...tail, done: tail.done || doneByDb };
+    //  attempt(#6174) — 시도마다 로그 파일이 새로 시작된다(prepareTaskDir 가 stream.jsonl 을 지운다 · 다른 노드면 폴더도 다르다). 따라 읽는 쪽은
+    //   앞 시도에서 센 from 을 그대로 들고 있으니, 시도가 바뀐 것을 알려 0 부터 다시 읽게 한다(안 그러면 새 로그의 앞 from 바이트를 건너뛴다).
+    return { status: t.status, pending: false, attempt: t.attempt, ...tail, done: tail.done || doneByDb };
   },
 };
 
