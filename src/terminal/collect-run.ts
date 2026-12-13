@@ -218,7 +218,10 @@ async function planRun(user: LivelyUser, input: CollectRunStart): Promise<{
   }
   const now = Date.now();
   const scheduled = input.trigger === "schedule";
-  const { prompt, units, links } = await planCollectUnits(memberOf(user), { app, dueOnly: input.dueOnly === true, scheduled, now });
+  //  (#5999) 판 = (구성원, 제공자) — 그 제공자로 맡은 단위 · 확인 대기 · 링크만 싣는다. 지금 여기까지 오는 판은 Claude 뿐이다(위 400).
+  const { prompt, units, links } = await planCollectUnits(memberOf(user), {
+    app, dueOnly: input.dueOnly === true, scheduled, now, provider: collectProviderOf(input.provider) ?? "claude",
+  });
   //  허락할 앱은 앱 키에서 고정 이름으로 — 비면 러너가 «연결된 것 전부» 를 허락하므로 여기서 비지 않음을 보장한다.
   const apps = [...new Set(units.map((u) => CLAUDE_COLLECT_APPS[u.app]))];
   if (!apps.length) throw new HttpError(500, "수집 실행의 허락할 앱을 정하지 못했습니다");
@@ -240,26 +243,31 @@ async function planRun(user: LivelyUser, input: CollectRunStart): Promise<{
  *  보호 단위(이미 모인 자료가 있는 비공개 단위)를 아직 확인되지 않은 사람이 맡았으면(확인된 사람이 모두 끊겨 다음 후보로 넘어온 때)
  *   그 단위는 수집이 아니라 확인 읽기로 싣는다 — 수집 창(읽은 위치 뒤)에는 맞춰 볼 저장된 글이 없어, 수집으로 실으면 확인이 영영 안 된다.
  */
-export async function planCollectUnits(member: string, opts: { app?: string | null; dueOnly?: boolean; scheduled?: boolean; now?: number } = {}): Promise<{
+export async function planCollectUnits(member: string, opts: {
+  app?: string | null; dueOnly?: boolean; scheduled?: boolean; now?: number;
+  /** (#5999) 이 판의 제공자(비우면 claude) — 그 제공자로 맡은 단위 · 그 제공자로 본 단위의 확인 대기 · 그 제공자가 열 수 있는 링크만 싣는다. */
+  provider?: CollectProvider;
+} = {}): Promise<{
   prompt: string; units: PlannedUnit[]; links: PlannedLink[];
 }> {
   const now = opts.now ?? Date.now();
   const app = opts.app ?? null;
   const scheduled = opts.scheduled === true;
+  const provider = opts.provider ?? "claude";
   const { listAssignedUnits } = await import("../org/collect/unit-store.js");
   const { guardsByUnitId, pendingProofs, requestProof } = await import("../org/collect/unit-proof.js");
   //  보호 단위는 고르기 **전에** 뺀다 — 확인을 못 받는 보호 단위가 한 판의 자리를 늘 차지해 다른 맡은 단위가 밀리지 않게.
   //   #4744 주기 판은 곧 때가 될 단위도 함께 싣는다(soon).
-  const assigned = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now });
+  const assigned = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length) await requestProof(member, held);
   const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app });
   const slots = planned.length ? PROOF_PER_RUN : PROOF_ONLY_PER_RUN;
-  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app }), planned, { app, max: slots });
+  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app, provider, now }), planned, { app, max: slots });
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
-  const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN);
+  const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
   const r = collectPrompt([...planned, ...proofs], pending);
   //  #4744 이 판이 맡아야 했던(때가 된 · 정한 앱의) 보호 단위 가운데 확인 읽기로도 못 실은 것(시도 상한 · 간격 안 · 확인 창 없음)은
   //   «막힘» 으로 물러서게 한다 — 안 그러면 그 단위가 계속 때가 된 단위로 남아 주기 틱이 이 사람을 매번 골라 409 로 자리만 차지한다.
@@ -269,7 +277,7 @@ export async function planCollectUnits(member: string, opts: { app?: string | nu
     .map((a) => a.id);
   if (unplannedHeld.length) {
     const { noteUnitRead } = await import("../org/collect/unit-schedule.js");
-    for (const id of unplannedHeld) await noteUnitRead(id, { outcome: "blocked", now }, { member });
+    for (const id of unplannedHeld) await noteUnitRead(id, { outcome: "blocked", now }, { member, provider });
   }
   if (!r.units.length) throw new HttpError(409, "지금 맡은 수집 단위가 없습니다 — 목록 실행(mode listing)으로 단위를 올리고, 모을 단위를 켜 주세요");
   //  #4744 주기 판은 때가 된 단위(또는 확인 읽기)가 하나라도 있어야 띄운다 — 곧 때가 될 단위만으로 판을 띄우면 «함께 싣기» 가 판을 오히려 늘린다.

@@ -14,6 +14,7 @@ import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { canAdvanceCursor } from "./unit-plan.js";
+import type { CollectProvider } from "./run-provider.js";
 import { getUnit, planUnits } from "./unit-store.js";
 import {
   RETRY_BASE_SEC, activityOf, addSample, effectiveIntervalSec, nextCheck, type NextWhy, type ReadNote,
@@ -27,6 +28,8 @@ export interface UnitReadBy {
   member?: string | null;
   /** 그 판의 실행 id — 이 판이 건 임대를 알아본다. */
   runId?: string | null;
+  /** (#5999) 그 판의 제공자 — 담당은 (구성원, 제공자) 쌍이라 같은 사람의 다른 제공자 판은 담당이 아니다. 비우면 claude. */
+  provider?: CollectProvider | null;
 }
 
 /**
@@ -50,7 +53,7 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
     if (by.member) {
       const u = await getUnit(unitId, client);
       const plan = u ? (await planUnits([u], client, nowMs)).plans.get(unitId) : undefined;
-      if (!plan || !canAdvanceCursor(plan, { member: by.member })) {
+      if (!plan || !canAdvanceCursor(plan, { member: by.member, provider: by.provider })) {
         //  지금 담당이 아니다 — 아무것도 안 쓴다. 이 판이 건 임대만 풀어 새 담당이 곧바로 이어받게 한다.
         if (by.runId && lease?.run === by.runId) {
           await client.query(`UPDATE collect_unit SET next_at = now(), sched = sched - 'lease' WHERE id = $1`, [unitId]);

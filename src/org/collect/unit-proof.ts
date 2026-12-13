@@ -7,6 +7,10 @@
 //  · 보호 단위 = 공개범위가 «모두» 가 아니고(viewers · me) · 메일함이 아니고(메일함은 주인 이메일로만 선다, T10) · 이미 저장된 자료가 있는 단위.
 //  · 보호 단위에서 아직 확인되지 않은 사람 — 목록은 «확인 대기»(collect_proof) 까지 · 그 사람 실행은 그 단위에 자료를 넣지 못한다.
 //  · 확인은 이미 있는 구성원 행만 올린다(없는 행을 만들지 않는다) — 목록에서 빠진 사람이 옛 대기 행으로 되살아나지 않게.
+//  · (#5999 · 설계 #4930 §5) 확인 읽기는 **그 단위를 본 제공자의 판**에만 싣는다(구성원 줄의 seen_via) — Claude 로만 본 단위의 확인 읽기를
+//    ChatGPT 판에 실으면 그 계정으로는 못 읽어 시도만 닳는다. 대기 표에는 제공자를 적지 않는다(대기는 사람에 관한 것이고, 확인되면 그
+//    사람이 볼 수 있다는 사실 하나다 — 적으면 처음 건 쪽 값에 박힌다). ChatGPT 판의 대기는 담당 고르기와 **같은 관문**(출시 스위치 ·
+//    그 제공자의 건강)을 지난 것만 싣는다. Claude 판의 대기는 종전대로 건강을 보지 않는다(보면 Claude 확인 읽기가 끊김 물러서기에 묶인다).
 //
 //  ⚠ 한계(이 장치가 막지 못하는 것):
 //   · 자료가 모이기 **전에** 들어온 가짜 목록 — 지킬 자료가 없어 바로 확인되고, 그 뒤 남이 모은 자료를 본다. 서버가 아는 사실(그 앱의
@@ -15,7 +19,10 @@
 //     오래 그대로라 더 그렇다). 새 글이 저장되면 창이 옮겨 가 옛 기억은 증거가 못 된다.
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
-import { syncUnitAudience } from "./unit-store.js";
+import { connectorOfApp, loadHealth, syncUnitAudience } from "./unit-store.js";
+import { healthIndex, healthOf } from "./unit-plan.js";
+import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";
+import type { CollectProvider } from "./run-provider.js";
 import {
   PROOF_MAX_ATTEMPTS, PROOF_MISS_AS_ATTEMPT, PROOF_RECENT, PROOF_RECHECK_SEC, PROOF_RETRY_SEC, PROOF_TTL_SEC, type ProofOutcome,
 } from "./collect-plan.js";
@@ -90,19 +97,37 @@ const ACTIONABLE_SQL = `
               SELECT 1 FROM collect_unit_source us JOIN source s ON s.id = us.source_id
                WHERE us.unit_id = p.unit_id AND s.parent_external_id IS NULL AND ${SLACK_TS_SQL})))`;
 
-/** 이 사람의 확인 대기 가운데 지금 실을 수 있는 것(ACTIONABLE_SQL) — 오래 안 해 본 것부터(돌아가며) · 앱을 정했으면 그 앱만(상한보다 **먼저** 거른다). */
-export async function pendingProofs(member: string, limit: number, opts: { app?: string | null } = {}): Promise<PendingProof[]> {
+/** 그 구성원 줄이 이 제공자로 본 줄인가(p = collect_proof) — 확인 읽기를 그 제공자의 판에만 싣는 조건. */
+const seenViaSql = (provider: string) => `EXISTS (SELECT 1 FROM collect_unit_member sv
+          WHERE sv.unit_id = p.unit_id AND sv.member_id = p.member_id AND sv.seen_via @> ARRAY[${provider}::text])`;
+
+/**
+ * 이 사람의 확인 대기 가운데 지금 실을 수 있는 것(ACTIONABLE_SQL) — 오래 안 해 본 것부터(돌아가며) · 앱을 정했으면 그 앱만(상한보다 **먼저** 거른다).
+ *  (#5999) opts.provider = 어느 제공자의 판에 실을 대기인가(비우면 claude) — 그 제공자로 본 단위의 대기만(머리말). ChatGPT 판이면 관문도 본다.
+ */
+export async function pendingProofs(member: string, limit: number, opts: { app?: string | null; provider?: CollectProvider; now?: number } = {}): Promise<PendingProof[]> {
+  const provider = opts.provider ?? "claude";
+  if (provider !== "claude" && !(await chatgptCollectEnabled())) return [];
+  //  ChatGPT 판은 건강으로 한 번 더 거른다 — 거른 뒤에도 상한만큼 남게 넉넉히 읽는다(Claude 판은 종전 상한 그대로).
+  const take = provider === "claude" ? Math.max(0, limit) : Math.max(0, limit) + 200;
   const r = await itemsPool.query(
-    `SELECT p.unit_id, u.app, u.instance, u.ref, u.kind,
+    `SELECT p.unit_id, u.app, u.instance, u.ref, u.kind, u.connector,
             COALESCE((SELECT array_agg(t ORDER BY t::numeric DESC) FROM (
                SELECT s.fields->>'ts' AS t FROM collect_unit_source us JOIN source s ON s.id = us.source_id
                 WHERE us.unit_id = p.unit_id AND s.parent_external_id IS NULL AND ${SLACK_TS_SQL}
                 ORDER BY (s.fields->>'ts')::numeric DESC LIMIT $2) x), '{}') AS newest_ts
        FROM collect_proof p JOIN collect_unit u ON u.id = p.unit_id
-      WHERE p.member_id = $1 AND ($4::text IS NULL OR u.app = $4) AND ${ACTIONABLE_SQL}
+      WHERE p.member_id = $1 AND ($4::text IS NULL OR u.app = $4) AND ${ACTIONABLE_SQL} AND ${seenViaSql("$5")}
       ORDER BY p.last_at NULLS FIRST, p.requested_at, p.unit_id LIMIT $3`,
-    [member, PROOF_RECENT, Math.max(0, limit), opts.app ?? null]);
-  return (r.rows as any[]).map((x) => ({ unit_id: Number(x.unit_id), app: String(x.app), instance: String(x.instance), ref: String(x.ref), kind: String(x.kind),
+    [member, PROOF_RECENT, take, opts.app ?? null, provider]);
+  let rows = r.rows as any[];
+  if (provider !== "claude" && rows.length) {
+    //  담당 고르기와 같은 건강 판정 — 그 제공자의 로그인 전체(*)와 그 단위의 앱. 끊긴 계정으로 확인 읽기를 띄우면 시도만 닳는다.
+    const idx = healthIndex(await loadHealth(itemsPool, [member]));
+    const now = opts.now ?? Date.now();
+    rows = rows.filter((x) => healthOf(idx, member, provider, x.connector ?? connectorOfApp(String(x.app)), now).ok).slice(0, Math.max(0, limit));
+  }
+  return rows.map((x) => ({ unit_id: Number(x.unit_id), app: String(x.app), instance: String(x.instance), ref: String(x.ref), kind: String(x.kind),
     newest_ts: (x.newest_ts ?? []).map(String) }));
 }
 
@@ -110,14 +135,22 @@ export async function pendingProofs(member: string, limit: number, opts: { app?:
  * #4744 주기 판에 올릴 «확인 대기가 있는» 구성원 — 확인 읽기는 담당이 아닌 사람의 일이라 «때가 된 단위» 로는 안 잡힌다. 새로 들어온
  *  정당한 구성원이 손으로 띄우지 않아도 확인되게 주기 판이 띄운다(같은 대기는 PROOF_RECHECK_SEC 간격 — ACTIONABLE_SQL).
  *  대기를 건 지 PROOF_TTL_SEC 가 지나면 스스로 띄우지 않는다 — 끝내 못 읽는 사람의 대기로 헛판이 영영 뜨지 않게(다시 목록을 올리면 다시 센다).
+ *  (#5999) 판은 (구성원, 제공자) 하나다 — provider(비우면 claude)의 판에 실을 수 있는 대기가 있는 구성원만 준다. ChatGPT 판이면 계획
+ *   (pendingProofs)과 **같은 관문**을 지난 사람만: 관문에 걸린 대기로 판을 띄우면 «실을 단위 없음» 이 틱마다 되풀이된다.
  */
-export async function proofDueMembers(limit = 500): Promise<Array<{ member: string; units: number; oldest_ms: number }>> {
+export async function proofDueMembers(limit = 500, provider: CollectProvider = "claude"): Promise<Array<{ member: string; units: number; oldest_ms: number }>> {
+  if (provider !== "claude" && !(await chatgptCollectEnabled())) return [];
   const r = await itemsPool.query(
     `SELECT p.member_id, count(*)::int AS units, (extract(epoch FROM min(p.requested_at)) * 1000)::bigint AS oldest_ms
        FROM collect_proof p JOIN collect_unit u ON u.id = p.unit_id
-      WHERE ${ACTIONABLE_SQL} AND p.requested_at > now() - make_interval(secs => ${PROOF_TTL_SEC})
-      GROUP BY p.member_id ORDER BY min(p.requested_at), p.member_id LIMIT $1`, [Math.max(0, limit)]);
-  return (r.rows as any[]).map((x) => ({ member: String(x.member_id), units: Number(x.units), oldest_ms: Number(x.oldest_ms) }));
+      WHERE ${ACTIONABLE_SQL} AND p.requested_at > now() - make_interval(secs => ${PROOF_TTL_SEC}) AND ${seenViaSql("$2")}
+      GROUP BY p.member_id ORDER BY min(p.requested_at), p.member_id LIMIT $1`, [Math.max(0, limit), provider]);
+  const out = (r.rows as any[]).map((x) => ({ member: String(x.member_id), units: Number(x.units), oldest_ms: Number(x.oldest_ms) }));
+  if (provider === "claude") return out;
+  //  건강은 계획과 같은 함수로 본다(한 벌) — 그 사람에게 지금 실을 수 있는 대기가 하나라도 남는지.
+  const kept: typeof out = [];
+  for (const m of out) if ((await pendingProofs(m.member, 1, { provider })).length) kept.push(m);
+  return kept;
 }
 
 /** 확인 읽기 판정에 쓸 저장된 글 — 그 단위에 이어진 자료 가운데 이 좌표들(가린 뒤의 본문). */

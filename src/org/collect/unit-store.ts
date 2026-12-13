@@ -30,7 +30,7 @@ import { HEADLESS_NOTICE_APP, HEADLESS_NOTICE_HREF } from "../credentials/headle
 import { firstReadDaysOf } from "./collect-plan.js";   // T13 — 단위 meta.first_days(처음 기간)를 읽는 한 벌(collect-plan 은 이 파일을 import 하지 않는다)
 import {
   ANY_CONNECTOR, COLLECT_ROUTES, MAIL_APPS, UNIT_STATES, UNIT_VISIBILITIES,
-  canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
+  assigneeProvider, canAdvanceCursor, canEditUnit, canonicalCoord, classifyCollectRun, collectorAuthFailed, computeAudience, connectorKey,
   defaultVisibilityForKind, healthIndex, healthKey, healthRowOf, isCollectorRoute, isWidening, listingClaimAllowed, noticeTargets, normalizeListing,
   parseHealthKey, planUnit, retryDelayMs, splitOverreach, unitAccess, visibilityChangeError,
   type AssigneeState, type AudienceUnit, type CollectRoute, type CollectRunExit, type CollectRunSummary,
@@ -38,7 +38,8 @@ import {
   type UnitPlan, type UnitState, type UnitVisibility,
 } from "./unit-plan.js";
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
-import { collectProviderOf, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
+import { collectProviderOf, isCollectProvider, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
+import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";   // #5999 ChatGPT 길의 출시 스위치(담당 판정의 관문)
 
 type Q = Pick<pg.PoolClient, "query">;
 
@@ -71,6 +72,11 @@ export interface UnitMember {
   active: boolean;
   /** (#5999) AI 계정(Claude 커넥터) 후보인가 — false 면 토큰 수집기로 «볼 수 있다» 만 확인된 사람이다(자료는 열리고 AI 후보 줄엔 안 선다). */
   ai: boolean;
+  /**
+   * (#5999) 어느 제공자의 계정으로 이 단위를 봤나(collect_unit_member.seen_via) — 그 제공자로만 담당 후보다. ai 가 거짓인 줄의 값은
+   *  믿지 않는다(AI 계정으로 본 적이 없는데 칸의 기본값 {claude} 가 들어 있다 — 그 줄은 ai 가 후보에서 뺀다).
+   */
+  seen_via: CollectProvider[];
 }
 /** (#5999) 이 단위를 읽을 수 있는 수집기(인증 하나) — collect_unit_reader 한 줄. */
 export interface UnitReader {
@@ -121,6 +127,8 @@ function mapUnit(r: Record<string, any>): UnitRow {
       member_id: String(m.member_id), priority: Number(m.priority), via: String(m.via ?? "listing"),
       added_at: iso(m.added_at)!, seen_at: iso(m.seen_at)!, verified: m.verified_at != null, verified_at: iso(m.verified_at),
       active: m.inactive !== true, ai: m.ai !== false,
+      //  칸이 없는 행(이 칸이 생기기 전 모양)은 Claude 로 본 것이다. 모르는 값은 버린다 — 아는 제공자로만 후보를 세운다.
+      seen_via: Array.isArray(m.seen_via) ? m.seen_via.filter(isCollectProvider) : ["claude"],
     })),
     readers: ((Array.isArray(r.readers) ? r.readers : []) as Array<Record<string, unknown>>).map((x) => ({
       collector_id: Number(x.collector_id), priority: Number(x.priority), added_at: iso(x.added_at)!,
@@ -135,6 +143,7 @@ export async function loadUnits(q: Q, where = "TRUE", params: unknown[] = []): P
     `SELECT ${UNIT_COLS},
             COALESCE(json_agg(json_build_object('member_id', m.member_id, 'priority', m.priority, 'via', m.via,
                                                 'added_at', m.added_at, 'seen_at', m.seen_at, 'verified_at', m.verified_at, 'ai', m.ai,
+                                                'seen_via', m.seen_via,
                                                 'inactive', EXISTS (SELECT 1 FROM org_member om WHERE om.id = m.member_id AND om.state = 'inactive'))
                      ORDER BY (m.verified_at IS NULL), m.priority, m.added_at, m.member_id) FILTER (WHERE m.member_id IS NOT NULL), '[]') AS members,
             (SELECT COALESCE(json_agg(json_build_object('collector_id', rd.collector_id, 'priority', rd.priority, 'added_at', rd.added_at,
@@ -160,7 +169,7 @@ const accessInput = (u: UnitRow) => ({ route: u.route, members: u.members.map((m
  * 구성원들의 건강 줄 — 두 제공자의 줄이 한 표에 있다. 칸의 값(connector)에 실린 제공자를 여기서 풀어 준다(unit-plan.healthKey 의 거꾸로).
  *  (#5999) reason 도 읽는다 — 적기만 하고 읽지 않던 칸이다. ChatGPT 줄은 사유마다 다시 해 볼 간격 · 알림이 달라 판정이 이 값을 본다(설계 §5).
  */
-async function loadHealth(q: Q, members: readonly string[]): Promise<PlanHealth[]> {
+export async function loadHealth(q: Q, members: readonly string[]): Promise<PlanHealth[]> {
   if (!members.length) return [];
   const r = await q.query(
     `SELECT member_id, connector, state, reason, since, retry_at, notified_at FROM collect_assignee_state WHERE member_id = ANY($1::text[])`,
@@ -342,12 +351,24 @@ function toPlanUnit(u: UnitRow, collectors: readonly CollectorInfo[]): PlanUnit 
     collector: null,
     collectors: isCollectorRoute(u.route) ? unitCollectors(u, collectors) : undefined,
     candidates: u.members.filter((m) => m.active)
-      .map((m) => ({ member_id: m.member_id, priority: m.priority, added_at: ms(m.added_at) ?? 0, verified: m.verified, ai: m.ai })),
+      .map((m) => ({ member_id: m.member_id, priority: m.priority, added_at: ms(m.added_at) ?? 0, verified: m.verified, ai: m.ai, seen_via: m.seen_via })),
     visibility: u.visibility, owner: u.owner_member,
   };
 }
 
 export interface PlannedUnits { units: UnitRow[]; plans: Map<number, UnitPlan>; idx: HealthIndex }
+
+/**
+ * (#5999 · 설계 #4930 §5 «planUnits 안 관문») 지금 담당이 될 수 있는 Claude 밖의 제공자 — ChatGPT 는 출시 스위치가 켜진 워크스페이스에서만.
+ *  · ChatGPT 로 본 줄이 하나도 없으면 스위치를 **읽지 않는다** — Claude 만 있는 워크스페이스의 담당 판정이 문장 하나 더 내지 않는다.
+ *  · 스위치는 받은 q 로 읽는다 — 담당 판정은 단위 행을 잡은 트랜잭션 안에서도 불린다(unit-schedule.noteUnitRead). 풀에서 연결을 하나 더
+ *    집으면 풀이 찬 순간 잡은 채로 기다린다. 못 읽으면 꺼짐(chatgptCollectEnabled — fail-closed).
+ *  · «그 구성원에게 전용 홈이 있나»(설계의 관문 둘째 항)는 여기서 보지 않는다 — 판을 어디서 띄우나를 아는 쪽(러너)이 놓일 때 함께 놓는다.
+ */
+async function openProviders(units: readonly UnitRow[], q: Q): Promise<CollectProvider[]> {
+  const seen = units.some((u) => u.members.some((m) => m.ai && m.seen_via.includes("chatgpt")));
+  return seen && (await chatgptCollectEnabled({ q })) ? ["chatgpt"] : [];
+}
 
 /** 단위들의 담당을 지금 기준으로 정한다(저장하지 않는다 — 담당은 늘 그 자리에서 다시 판정한다: 건강·수집기·구성원이 바뀌면 바로 따라간다). */
 export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.now()): Promise<PlannedUnits> {
@@ -356,9 +377,10 @@ export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.n
     loadHealth(q, members),
     units.some((u) => isCollectorRoute(u.route)) ? loadCollectors(q) : Promise.resolve([] as CollectorInfo[]),
   ]);
+  const providers = await openProviders(units, q);
   const idx = healthIndex(health);
   const plans = new Map<number, UnitPlan>();
-  for (const u of units) plans.set(u.id, planUnit(toPlanUnit(u, collectors), idx, { now }));
+  for (const u of units) plans.set(u.id, planUnit(toPlanUnit(u, collectors), idx, { now, providers }));
   return { units, plans, idx };
 }
 
@@ -388,15 +410,21 @@ export async function listAssignedUnits(memberId: string, opts: {
   connector?: string | null; dueOnly?: boolean; now?: number;
   /** #4744 dueOnly 와 함께 — 곧 때가 될 단위(주기대로 기다리는 중 · 남은 시간이 주기의 절반 이하)도 싣는다(due:false). 주기 판이 판 수를 줄이려고 쓴다. */
   soon?: boolean;
+  /**
+   * (#5999) 어느 제공자의 판이 실을 단위인가 — 담당은 (구성원, 제공자) 쌍이라, 같은 사람이어도 그 제공자로 맡은 단위만 준다.
+   *  비우면 claude. Claude 판이 그 사람이 ChatGPT 로 맡은 단위를 실으면, Claude 계정으로는 못 보는 단위를 «새 글 없음» 으로 읽는다.
+   */
+  provider?: CollectProvider;
 } = {}): Promise<AssignedUnit[]> {
   if (!memberId) return [];
   const now = opts.now ?? Date.now();
+  const provider = opts.provider ?? "claude";
   const units = await loadUnits(itemsPool,
     `u.state = 'active' AND EXISTS (SELECT 1 FROM collect_unit_member x WHERE x.unit_id = u.id AND x.member_id = $1)`, [memberId]);
   const { plans } = await planUnits(units, itemsPool, now);
   const mine = units.filter((u) => {
     const a = plans.get(u.id)?.assignee;
-    return a?.kind === "member" && a.member_id === memberId;
+    return a?.kind === "member" && a.member_id === memberId && assigneeProvider(a) === provider;
   });
   const want = opts.connector ? connectorKey(opts.connector) : null;
   const children = mine.length
@@ -430,8 +458,10 @@ export interface DueAssignment { member: string; unit_id: number; app: string; r
  *  구성원이 담당인 수집 중 단위만이다 — 라이블리 수집기가 모으는 단위는 수집기가 제 주기로 돌고, 볼 수 있는 구성원이 하나도 없는
  *  수집기 단위는 구성원에게 넘어갈 일이 없어 처음부터 읽지 않는다(수집기 단위가 수천이어도 틱이 가볍게).
  *  담당은 listAssignedUnits 와 같은 판정(planUnits)이라 «틱이 고른 사람» 과 «그 사람 실행이 실을 단위» 가 어긋나지 않는다.
+ *  (#5999) provider = 어느 제공자의 판을 띄울 재료인가(비우면 claude) — 그 제공자로 맡은 단위만 준다. 주기 틱은 Claude 판을 띄우므로,
+ *   ChatGPT 로 맡은 단위까지 주면 그 사람의 Claude 판이 «맡은 단위 없음» 으로 틱마다 되풀이된다.
  */
-export async function dueAssignments(now = Date.now()): Promise<DueAssignment[]> {
+export async function dueAssignments(now = Date.now(), provider: CollectProvider = "claude"): Promise<DueAssignment[]> {
   const units = await loadUnits(itemsPool,
     `u.state = 'active' AND (u.next_at IS NULL OR u.next_at <= $1::timestamptz)
        AND (u.route = 'member_ai' OR EXISTS (SELECT 1 FROM collect_unit_member x WHERE x.unit_id = u.id))`, [new Date(now)]);
@@ -441,7 +471,7 @@ export async function dueAssignments(now = Date.now()): Promise<DueAssignment[]>
   const out: DueAssignment[] = [];
   for (const u of due) {
     const a = plans.get(u.id)?.assignee;
-    if (a?.kind !== "member") continue;
+    if (a?.kind !== "member" || assigneeProvider(a) !== provider) continue;
     out.push({ member: a.member_id, unit_id: u.id, app: u.app, ref: u.ref, due_since_ms: dueSinceMs(u) });
   }
   return out;
@@ -452,7 +482,7 @@ export async function dueAssignments(now = Date.now()): Promise<DueAssignment[]>
  *  자료 저장은 외부 좌표로 합쳐지므로 거절돼도 해가 없다 — 다음 담당이 옛 위치부터 다시 읽어도 중복 행이 생기지 않는다.
  */
 export async function advanceUnitCursor(
-  unitId: number, by: { member?: string | null; collector_id?: number | null },
+  unitId: number, by: { member?: string | null; collector_id?: number | null; provider?: CollectProvider | null },
   next: { cursor?: Record<string, unknown> | null; readAt?: string | Date | null; lastItemAt?: string | Date | null },
 ): Promise<{ ok: boolean; reason?: string }> {
   const u = await getUnit(unitId);
@@ -751,6 +781,12 @@ export interface ListingInput {
    *  true 면 볼 수 있는 구성원(자료가 열린다), false 면 후보로만 선다(확인된 사람 뒤 · 자료는 안 열린다).
    */
   verified?: boolean;
+  /**
+   * (#5999 · 설계 #4930 §5) 어느 제공자의 계정으로 훑은 목록인가 — 그 줄의 seen_via 에 적힌다(그 제공자로만 담당 후보가 된다).
+   *  비우면 claude: 이 축이 생기기 전부터 부르던 자리 · 접속한 하네스를 모르는 본인 신고는 지금처럼 Claude 로 본 것으로 적는다
+   *  (바꾸면 그 신고가 Claude 담당 후보에서 빠진다). 모르는 값은 400 — claude 로 접으면 다른 제공자가 본 것을 Claude 가 본 것으로 적는다.
+   */
+  provider?: CollectProvider | null;
 }
 export interface ListingResult {
   created: number; joined: number; seen: number; verified: number; left: number; refused: string[]; audience_changed: number;
@@ -778,6 +814,8 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
   const instance = canonicalCoord(app, String(input.instance ?? "").slice(0, 200), "x").instance;
   const connector = input.connector ? String(input.connector).trim().slice(0, 80) || null : null;
   const verified = input.verified === true;
+  const provider = collectProviderOf(input.provider);
+  if (!provider) throw new UnitError(400, "provider 는 claude · chatgpt 가운데 하나입니다");
   const raw = normalizeListing(input.items ?? []);
   //  같은 단위가 두 줄이 되지 않게 좌표를 맞추고(메일 소문자 · 노션 하이픈), 잠금 순서를 정렬로 고정한다(겹치는 목록 둘이 교착하지 않게).
   const byRef = new Map<string, (typeof raw)[number]>();
@@ -828,13 +866,20 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
           [app, instance, it.ref, kind, it.name, connector, member, vis, vis === "me" ? member : null, verified]);
         const id = Number(up.rows[0].id);
         if (up.rows[0].created) res.created++;
+        //  (#5999) 본 제공자를 적는다 — 새 줄은 그 제공자 하나, 있던 줄에는 덧붙인다(같은 사람이 두 제공자로 보면 둘 다 후보다).
+        //   단, AI 계정으로 본 적이 없는 줄(ai=false — 토큰 수집기가 올린 줄)에 든 {claude} 는 칸의 기본값일 뿐 Claude 가 본 것이 아니다.
+        //   거기에 덧붙이면 «Claude 로도 봤다» 가 지어진다 — 그 줄은 이 제공자 하나로 **바꾼다**. (ai 자체는 여기서 건드리지 않는다 —
+        //   그 줄을 AI 후보로 올릴지는 Claude 목록도 지금 정하지 않는 일이다.)
         const m = await client.query(
-          `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at)
+          `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at, seen_via)
            VALUES($1, $2, COALESCE((SELECT max(priority) FROM collect_unit_member WHERE unit_id=$1), 0) + 10, 'listing',
-                  CASE WHEN $3::boolean THEN now() END)
+                  CASE WHEN $3::boolean THEN now() END, ARRAY[$4::text])
            ON CONFLICT (unit_id, member_id) DO UPDATE SET seen_at = now(),
-              verified_at = COALESCE(collect_unit_member.verified_at, EXCLUDED.verified_at)
-           RETURNING (xmax = 0) AS joined`, [id, member, verified]);
+              verified_at = COALESCE(collect_unit_member.verified_at, EXCLUDED.verified_at),
+              seen_via = CASE WHEN NOT collect_unit_member.ai AND collect_unit_member.seen_via = ARRAY['claude'] THEN EXCLUDED.seen_via
+                              WHEN collect_unit_member.seen_via @> EXCLUDED.seen_via THEN collect_unit_member.seen_via
+                              ELSE collect_unit_member.seen_via || EXCLUDED.seen_via END
+           RETURNING (xmax = 0) AS joined`, [id, member, verified, provider]);
         if (m.rows[0].joined) res.joined++; else res.seen++;
         //  자료가 열리는 건 확인된 구성원이 생길 때뿐이다(신고만으로는 대상이 안 바뀐다).
         if (verified) { touched.add(id); res.verified++; }
@@ -846,6 +891,13 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
             WHERE m.member_id = $1 AND u.app = $2 AND u.instance = $3 AND m.via IN ('listing', 'split')
               AND NOT (u.ref = ANY($4::text[]))
             ORDER BY u.id FOR UPDATE OF u`, [member, app, instance, allowed.map((i) => i.ref)]);
+        //  (#5999 · 설계 #4930 §5) 목록에 없는 줄은 **제공자와 무관하게** 지운다 — 다른 제공자로 본 줄(seen_via)이어도 남기지 않는다.
+        //   · 왜: 볼 수 있는 구성원을 거두는 길은 이 «전부» 빼기 하나다. 제공자별로 빼면(이 제공자만 떼고 줄을 남기면) 채널에서 빠진
+        //     사람이 다른 제공자의 낡은 seen_via 때문에 «확인된 구성원» 으로 남아 이미 모은 자료를 계속 본다 — 공개범위가 새는 쪽이다.
+        //     확인(verified_at)은 «이 사람이 이 단위를 볼 수 있다» 는 사람에 관한 사실 하나라, 한 계정이 «더는 안 보인다» 고 하면 닫는다.
+        //   · 알려진 대가: 한 제공자의 «전부» 목록이 그 사람이 다른 제공자로만 본 줄까지 지운다. 두 제공자가 서로 다른 외부 계정 ·
+        //     워크스페이스에 붙어 있으면 잘못 지우고, 그때 자료가 닫히며 좁아진 지식은 다시 넓어지지 않는다. 잘못 지운 줄은 그 제공자의
+        //     다음 목록 실행이 다시 세운다. 다른 워크스페이스로 보이는 목록의 «전부» 를 무시하는 겹침 검사(설계 §5)는 저장 단계와 함께 놓는다.
         const left = await client.query(
           `DELETE FROM collect_unit_member m USING collect_unit u
             WHERE m.unit_id = u.id AND m.member_id = $1 AND u.app = $2 AND u.instance = $3
@@ -874,7 +926,8 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
   if (res.created || res.joined || res.left || res.refused.length || res.verified) {
     await auditOrgContent("collect_unit", `${app}:${instance}`, "listing", null,
       { member, app, instance, verified, complete: !!input.complete && !res.complete_ignored,
-        created: res.created, joined: res.joined, left: res.left, refused: res.refused.length },
+        created: res.created, joined: res.joined, left: res.left, refused: res.refused.length,
+        ...(provider === "claude" ? {} : { provider }) },
       ctx).catch(() => undefined);
   }
   return res;
@@ -1020,7 +1073,7 @@ export async function recordCollectOutcome(input: {
     const at = atRaw && Number.isFinite(atRaw.getTime()) ? atRaw : new Date(nowMs);
     for (const c of verdict.changes) await setHealth(itemsPool, member, provider, c, input.runId ?? null, at);
     //  (#5999) 멈춘 단위 알림은 Claude 줄로 고른 담당 판정에서 나온다 — 다른 제공자의 판이 끝났다고 Claude 끊김 알림을 띄우거나
-    //   그 줄에 «알렸다» 를 적지 않는다. 그 제공자의 알림(받는 사람 · 문구가 사유마다 다르다)은 담당 판정이 제공자를 볼 때 함께 놓는다.
+    //   그 줄에 «알렸다» 를 적지 않는다. 그 제공자의 알림(받는 사람 · 문구가 사유마다 다르다)은 그 길의 알림 문안과 함께 놓는다.
     const notified = provider === "claude" && verdict.changes.some((c) => c.state !== "ok")
       ? await notifyStalledUnits([member], input.notify, nowMs)
       : 0;
@@ -1076,7 +1129,8 @@ function viewOf(u: UnitRow, plan: UnitPlan, idx: HealthIndex): UnitView {
       at: typeof sched.at === "string" ? sched.at : null,
     },
     candidates: members.map((m) => {
-      //  (#5999) 후보 줄은 그 사람의 Claude 계정 후보다 — 건강도 Claude 줄을 보인다(다른 제공자의 줄은 담당 판정이 제공자를 볼 때 함께 보인다).
+      //  (#5999) 이 표시는 아직 그 사람의 Claude 줄만 보인다 — 담당 판정은 제공자를 보지만(planUnit), 후보 줄에 제공자를 나눠 보이는 것은
+      //   표면의 모양이 바뀌는 일이라 ChatGPT 길의 화면 · 도구와 함께 놓는다.
       const h = [healthRowOf(idx, m.member_id, "claude", ANY_CONNECTOR), healthRowOf(idx, m.member_id, "claude", connector)]
         .find((x) => x && x.state !== "ok");
       return {
@@ -1331,9 +1385,10 @@ export async function splitUnit(
       if (!r.rows[0].created) continue;
       for (const m of want.get(it.ref) ?? []) {
         const pm = p.members.find((x) => x.member_id === m);
+        //  (#5999) 본 제공자도 부모 줄에서 물려받는다 — 자식은 부모의 한 조각이라, 그 사람이 부모를 본 계정으로 자식도 본다.
         await client.query(
-          `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at) VALUES($1,$2,$3,'split',$4)
-           ON CONFLICT (unit_id, member_id) DO NOTHING`, [cid, m, pm?.priority ?? 100, pm?.verified_at ?? null]);
+          `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at, seen_via) VALUES($1,$2,$3,'split',$4,$5::text[])
+           ON CONFLICT (unit_id, member_id) DO NOTHING`, [cid, m, pm?.priority ?? 100, pm?.verified_at ?? null, pm?.seen_via ?? ["claude"]]);
       }
     }
     await syncUnitAudience(client, ids, ctx);

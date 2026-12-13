@@ -29,9 +29,10 @@ const hex = (n) => n.toString(16).padStart(32, "0");
 const uuid = (n) => { const h = hex(n); return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`; };
 const N_UNIT = uuid(0x41a0), P1 = uuid(0x41b1), P2 = uuid(0x41b2), P3 = uuid(0x41b3), P5 = uuid(0x41b5), P6 = uuid(0x41b6), P7 = uuid(0x41b7), P8 = uuid(0x41b8), P9 = uuid(0x41b9);
 const PC = uuid(0x41bc), OLD = uuid(0x4297), P11 = uuid(0x41c1), P12 = uuid(0x41c2), X1 = uuid(0x4210), X2 = uuid(0x4211);
+const X3 = uuid(0x4212), X4 = uuid(0x4213), X5 = uuid(0x4214);   // (#5999) 제공자별 시도(S11g)
 const C5 = "C0CILNK005", C6 = "C0CILNK006", C7 = "C0CILNK007", C8 = "C0CILNK008", C9 = "C0CILNK009";
 const EXTRA = Array.from({ length: 7 }, (_, i) => uuid(0x4200 + i));
-const NOTION_REFS = [N_UNIT, P1, P2, P3, P5, P6, P7, P8, P9, PC, OLD, P11, P12, X1, X2, ...EXTRA, uuid(0x4299), uuid(0x4298)];
+const NOTION_REFS = [N_UNIT, P1, P2, P3, P5, P6, P7, P8, P9, PC, OLD, P11, P12, X1, X2, X3, X4, X5, ...EXTRA, uuid(0x4299), uuid(0x4298)];
 const MAILBOX = "__ci_link_a__@cilink.test";
 const nlink = (id) => `https://www.notion.so/acme/Doc-${id.replace(/-/g, "")}`;
 const PLANNED = Math.floor(Date.now() / 1000);
@@ -379,6 +380,39 @@ try {
     const plan = await links.pendingLinksFor(A, ["notion"], 50);
     chk("S11f 멈춘 대상(X1 — 다른 줄이 3번)·쉬는 대상(X2 — 다른 줄이 방금 실패)은 새 줄이 있어도 안 싣는다",
       !plan.some((l) => l.ref === X1 || l.ref === X2), JSON.stringify(plan.map((l) => l.ref)));
+  }
+
+  // ── S11g (#5999 · 설계 #4930 §5) 시도는 제공자마다 따로 센다 — ChatGPT 판의 실패가 Claude 판의 링크를 빼지 않는다(반대도) ──
+  {
+    const ch = await unitBy("slack", CH);
+    const has = async (ref, provider) => (await (provider ? links.pendingLinksFor(A, ["notion"], 100, provider) : links.pendingLinksFor(A, ["notion"], 100))).some((l) => l.ref === ref);
+    const cols = async (ref) => (await itemsPool.query(
+      `SELECT tries, tried_at IS NOT NULL AS t, chatgpt_tries, chatgpt_tried_at IS NOT NULL AS ct FROM collect_link WHERE app='notion' AND ref=$1 AND member_id=$2`, [ref, A])).rows[0];
+    const failedRead = (ref) => [{ ok: false, items: [], app: "notion", ref, instance: "", kind: "page", link: { app: "notion", ref } }];
+    //  옛 코드 꼴의 INSERT(새 칸 없이 — pendingRow) → 새 칸은 기본값(0 · NULL).
+    await pendingRow("notion", X3, ch.id, A, { url: nlink(X3) });
+    await pendingRow("notion", X5, ch.id, A, { url: nlink(X5) });
+    const fresh = await cols(X3);
+    //  ChatGPT 판은 그 사람이 ChatGPT 로 본 노션 단위가 있어야 노션 링크를 싣는다(그 계정에 노션이 붙어 있다는 근거) — Claude 판은 종전대로 조건 없음.
+    const beforeSeen = { claude: await has(X3), chatgpt: await has(X3, "chatgpt") };
+    await store.recordUnitListing({ member: A, app: "notion", connector: "Notion", instance: "", items: [{ ref: X4, kind: "page", name: "ChatGPT 로 본 페이지" }], verified: true, provider: "chatgpt" });
+    const seenNow = { claude: await has(X3), chatgpt: await has(X3, "chatgpt") };
+    for (let i = 0; i < 3; i++) {
+      await links.storeLinkedReads(A, failedRead(X3), "chatgpt");
+      await itemsPool.query(`UPDATE collect_link SET chatgpt_tried_at = now() - interval '8 days' WHERE app='notion' AND ref=$1 AND member_id=$2`, [X3, A]);
+    }
+    const afterChatgpt = { cols: await cols(X3), claude: await has(X3), chatgpt: await has(X3, "chatgpt") };
+    await links.storeLinkedReads(A, failedRead(X5));          // 제공자를 생략한 판 = Claude
+    const afterClaude = { cols: await cols(X5), claude: await has(X5), chatgpt: await has(X5, "chatgpt") };
+    chk("S11g 옛 꼴 INSERT 는 새 칸이 기본값(0 · NULL)으로 선다 · ChatGPT 판은 ChatGPT 로 본 노션 단위가 있어야 노션 링크를 싣는다(Claude 판은 종전대로)",
+      fresh.tries === 0 && fresh.chatgpt_tries === 0 && fresh.ct === false
+        && beforeSeen.claude === true && beforeSeen.chatgpt === false && seenNow.claude === true && seenNow.chatgpt === true,
+      JSON.stringify({ fresh, beforeSeen, seenNow }));
+    chk("S11h ChatGPT 판의 실패 3번은 ChatGPT 판에서만 그 링크를 뺀다(Claude 의 tries 는 0 · Claude 판엔 실린다) · Claude 판의 실패는 Claude 판만 쉬게 한다",
+      afterChatgpt.cols.chatgpt_tries === 3 && afterChatgpt.cols.tries === 0 && afterChatgpt.cols.t === false && afterChatgpt.claude === true && afterChatgpt.chatgpt === false
+        && afterClaude.cols.tries === 1 && afterClaude.cols.t === true && afterClaude.cols.chatgpt_tries === 0 && afterClaude.cols.ct === false
+        && afterClaude.claude === false && afterClaude.chatgpt === true,
+      JSON.stringify({ afterChatgpt, afterClaude }));
   }
 
   // ── S12 연결 제안 — 부르는 사람의 것 · 지금 연결 기준 · 개수만 ──
