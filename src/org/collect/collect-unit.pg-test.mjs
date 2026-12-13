@@ -909,23 +909,25 @@ try {
         && same(dClaude.seen_via, ["claude"]) && dClaude.ai === false,
       JSON.stringify({ both, again, b: await seen("v1", B), tokenRow, cChatgpt, cThenClaude, dClaude }));
 
-    //  N3 — «전부» 빼기는 그 제공자가 본 것만 거둔다.
+    //  N3 — «전부» 빼기는 제공자와 무관하게 거둔다(설계 #4930 §5) — 다른 제공자의 seen_via 가 빠진 사람을 «확인된 구성원» 으로 붙잡지 않게.
     await vlist(A, ["v2", "v3", "v5"]);                     // Claude 로: v2 · v3 · v5
     await vlistAs(A, ["v2", "v4", "v5"], "chatgpt");        // ChatGPT 로: v2 · v4 · v5   → v2·v5 둘 다 · v3 Claude 만 · v4 ChatGPT 만
     const src = await store.storeUnitItems((await unitBy("v2", VIA_APP)).id, [item("via-m1", "둘 다로 본 채널의 글")], { member: A });
+    const sawBefore = await canSeeSource(src.source_ids[0], A);
     const g = await vlistAs(A, ["v5"], "chatgpt", true);    // ChatGPT 로 볼 수 있는 것 전부 = v5
-    const afterG = { v1: await seen("v1", A), v2: await viaOf("v2", A), v3: await seen("v3", A), v4: await viaOf("v4", A), v5: await seen("v5", A), old: await seen("v-old", A) };
-    chk("N3 ChatGPT 의 «전부» 는 ChatGPT 로만 본 줄만 지운다 — 둘 다로 본 줄은 chatgpt 만 떨어지고 줄 · 확인 · 자료 열람이 남는다 · Claude 로만 본 줄은 그대로",
-      g.left === 1 && afterG.v4 == null && same(afterG.v2.seen_via, ["claude"]) && afterG.v2.verified === true && same(afterG.v1, ["claude"])
-        && same(afterG.v3, ["claude"]) && same(afterG.old, ["claude"]) && same(afterG.v5, ["claude", "chatgpt"])
-        && await canSeeSource(src.source_ids[0], A),
-      JSON.stringify({ left: g.left, afterG }));
+    const afterG = { v1: await viaOf("v1", A), v2: await viaOf("v2", A), v3: await viaOf("v3", A), v4: await viaOf("v4", A), v5: await seen("v5", A), old: await viaOf("v-old", A) };
+    chk("N3 «전부» 목록에 없는 구성원 줄은 다른 제공자로 본 줄이어도 지워진다 — ChatGPT 의 «전부» 가 Claude 로만 본 줄 · 둘 다로 본 줄도 거두고 자료 열람이 닫힌다",
+      g.left === 5 && afterG.v1 == null && afterG.v2 == null && afterG.v3 == null && afterG.v4 == null && afterG.old == null
+        && same(afterG.v5, ["claude", "chatgpt"]) && sawBefore === true && !(await canSeeSource(src.source_ids[0], A)),
+      JSON.stringify({ left: g.left, afterG, sawBefore }));
     const c = await vlist(A, ["v6"], { complete: true });   // Claude 로 볼 수 있는 것 전부 = v6
-    const afterC = { v1: await viaOf("v1", A), v2: await viaOf("v2", A), v3: await viaOf("v3", A), v5: await viaOf("v5", A), v6: await seen("v6", A), old: await viaOf("v-old", A) };
-    chk("N3b Claude 의 «전부» 는 Claude 로만 본 줄을 종전처럼 지운다 · ChatGPT 로도 본 줄은 claude 만 떨어지고 남는다",
-      c.left === 4 && afterC.v1 == null && afterC.v2 == null && afterC.v3 == null && afterC.old == null
-        && same(afterC.v5?.seen_via, ["chatgpt"]) && afterC.v5.verified === true && same(afterC.v6, ["claude"]),
-      JSON.stringify({ left: c.left, afterC }));
+    const afterC = { v5: await viaOf("v5", A), v6: await seen("v6", A) };
+    //  잘못 지워진 줄(그 사람이 ChatGPT 로는 여전히 본다)은 다음 목록 실행이 다시 세운다 — 그 제공자 하나로.
+    await vlistAs(A, ["v5"], "chatgpt");
+    const back = await viaOf("v5", A);
+    chk("N3b Claude 의 «전부» 도 ChatGPT 로도 본 줄을 지운다(claude 만 떼고 남기지 않는다) · 다음 ChatGPT 목록이 그 줄을 다시 세운다",
+      c.left === 1 && afterC.v5 == null && same(afterC.v6, ["claude"]) && same(back?.seen_via, ["chatgpt"]) && back.verified === true,
+      JSON.stringify({ left: c.left, afterC, back }));
 
     //  N4 — 담당은 (구성원, 제공자) 쌍이다. 출시 스위치(org_runtime_config.collect_chatgpt_enabled)가 관문이다.
     const sw = (await itemsPool.query(`SELECT collect_chatgpt_enabled AS v FROM org_runtime_config WHERE id=1`)).rows[0];

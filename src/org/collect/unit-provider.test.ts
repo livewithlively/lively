@@ -19,7 +19,7 @@
 //   S3 스위치는 받은 연결로 읽는다(풀을 쓰지 않는다)      S4 맡은 단위 · 때가 된 단위는 그 제공자로 맡은 것만
 //   S5 seen_via 칸이 없는 행은 claude · 모르는 값은 버린다
 //   ── L 목록 기록 ──
-//   L1 제공자를 생략하면 claude 로 적는다 · chatgpt 를 주면 chatgpt 로      L2 모르는 제공자는 400(쓰기 0)      L3 «전부» 빼기가 그 제공자를 싣는다
+//   L1 제공자를 생략하면 claude 로 적는다 · chatgpt 를 주면 chatgpt 로      L2 모르는 제공자는 400(쓰기 0)      L3 «전부» 빼기는 제공자를 가리지 않는다
 //   ── P 확인 대기 ──
 //   P1 Claude 판 — 스위치 · 건강을 읽지 않는다 · Claude 로 본 단위의 대기만      P2 ChatGPT 판 — 스위치가 꺼져 있으면 0(대기를 읽지도 않는다)
 //   P3 ChatGPT 판 — chatgpt 로 본 단위의 대기만 · 그 제공자의 건강이 끊긴 앱은 빠진다(Claude 건강은 보지 않는다)
@@ -317,17 +317,18 @@ await t("L2 모르는 제공자는 400 — claude 로 접어 적지 않는다(�
   }
 });
 
-await t("L3 «전부» 빼기는 그 제공자만 본 줄만 지우고 · 다른 제공자도 본 줄에서는 그 제공자만 뗀다", async () => {
+await t("L3 «전부» 빼기는 제공자를 가리지 않는다 — 목록에 없는 줄은 다른 제공자로 본 줄이어도 지운다(그 제공자만 떼고 남기지 않는다)", async () => {
   for (const provider of ["claude", "chatgpt"] as const) {
     const n = sqls.length;
     await recordUnitListing(listingIn({ provider, complete: true }) as never);
-    const del = said(n, "DELETE FROM collect_unit_member m USING"), upd = said(n, "UPDATE collect_unit_member m SET seen_via");
-    assert.equal(del.length, 1); assert.equal(upd.length, 1);
-    assert.ok(del[0][0].includes("AND m.seen_via <@ ARRAY[$5::text]"));
-    assert.ok(upd[0][0].startsWith("UPDATE collect_unit_member m SET seen_via = array_remove(m.seen_via, $5::text)") && upd[0][0].includes("AND m.seen_via @> ARRAY[$5::text]"));
-    assert.equal(del[0][1][4], provider); assert.equal(upd[0][1][4], provider);
-    //  둘 다 «목록에 없는 · 목록이 올린 줄» 로만 좁힌다(토큰 수집기가 올린 줄은 건드리지 않는다).
-    for (const [s] of [del[0], upd[0]]) assert.ok(s.includes("m.via IN ('listing', 'split')") && s.includes("NOT (u.ref = ANY($4::text[]))"));
+    const del = said(n, "DELETE FROM collect_unit_member m USING");
+    assert.equal(del.length, 1);
+    //  지우는 문장은 이 축이 생기기 전과 같다 — seen_via 조건이 없고, 인자에도 제공자가 없다.
+    assert.ok(!del[0][0].includes("seen_via"), del[0][0]);
+    assert.deepEqual(del[0][1], ["m1", "slack", "T1", ["C900"]]);
+    assert.ok(del[0][0].includes("m.via IN ('listing', 'split')") && del[0][0].includes("NOT (u.ref = ANY($4::text[]))"));
+    //  «그 제공자만 떼는» 문장은 없다 — 떼고 남기면 빠진 사람이 다른 제공자의 줄로 확인된 구성원에 남는다.
+    assert.equal(said(n, "UPDATE collect_unit_member").length, 0);
   }
 });
 

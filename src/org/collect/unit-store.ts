@@ -891,26 +891,21 @@ export async function recordUnitListing(input: ListingInput, ctx?: WriteCtx): Pr
             WHERE m.member_id = $1 AND u.app = $2 AND u.instance = $3 AND m.via IN ('listing', 'split')
               AND NOT (u.ref = ANY($4::text[]))
             ORDER BY u.id FOR UPDATE OF u`, [member, app, instance, allowed.map((i) => i.ref)]);
-        //  (#5999) «전부» 는 **이 제공자의 계정으로 볼 수 있는 것 전부** 다 — 다른 제공자의 계정으로 본 줄까지 지우지 않는다.
-        //   · 이 제공자만 본 줄(다른 제공자가 없다) → 지금처럼 줄을 지운다(볼 수 있는 사람에서 빠진다).
-        //   · 다른 제공자도 본 줄 → 이 제공자만 뗀다(줄 · 확인은 남는다 — 그 사람은 다른 계정으로 여전히 그 단위를 본다).
-        //   · 이 제공자가 본 적 없는 줄 → 그대로(이 목록이 말할 수 있는 것이 없다).
-        //   Claude 로만 본 줄뿐인 워크스페이스에서는 지우는 줄이 종전과 같다.
+        //  (#5999 · 설계 #4930 §5) 목록에 없는 줄은 **제공자와 무관하게** 지운다 — 다른 제공자로 본 줄(seen_via)이어도 남기지 않는다.
+        //   · 왜: 볼 수 있는 구성원을 거두는 길은 이 «전부» 빼기 하나다. 제공자별로 빼면(이 제공자만 떼고 줄을 남기면) 채널에서 빠진
+        //     사람이 다른 제공자의 낡은 seen_via 때문에 «확인된 구성원» 으로 남아 이미 모은 자료를 계속 본다 — 공개범위가 새는 쪽이다.
+        //     확인(verified_at)은 «이 사람이 이 단위를 볼 수 있다» 는 사람에 관한 사실 하나라, 한 계정이 «더는 안 보인다» 고 하면 닫는다.
+        //   · 알려진 대가: 한 제공자의 «전부» 목록이 그 사람이 다른 제공자로만 본 줄까지 지운다. 두 제공자가 서로 다른 외부 계정 ·
+        //     워크스페이스에 붙어 있으면 잘못 지우고, 그때 자료가 닫히며 좁아진 지식은 다시 넓어지지 않는다. 잘못 지운 줄은 그 제공자의
+        //     다음 목록 실행이 다시 세운다. 다른 워크스페이스로 보이는 목록의 «전부» 를 무시하는 겹침 검사(설계 §5)는 저장 단계와 함께 놓는다.
         const left = await client.query(
           `DELETE FROM collect_unit_member m USING collect_unit u
             WHERE m.unit_id = u.id AND m.member_id = $1 AND u.app = $2 AND u.instance = $3
               AND m.via IN ('listing', 'split')
               AND NOT (u.ref = ANY($4::text[]))
-              AND m.seen_via <@ ARRAY[$5::text]
-          RETURNING m.unit_id, m.verified_at`, [member, app, instance, allowed.map((i) => i.ref), provider]);
+          RETURNING m.unit_id, m.verified_at`, [member, app, instance, allowed.map((i) => i.ref)]);
         res.left = left.rows.length;
         for (const r of left.rows as any[]) if (r.verified_at != null) touched.add(Number(r.unit_id));
-        await client.query(
-          `UPDATE collect_unit_member m SET seen_via = array_remove(m.seen_via, $5::text) FROM collect_unit u
-            WHERE m.unit_id = u.id AND m.member_id = $1 AND u.app = $2 AND u.instance = $3
-              AND m.via IN ('listing', 'split')
-              AND NOT (u.ref = ANY($4::text[]))
-              AND m.seen_via @> ARRAY[$5::text]`, [member, app, instance, allowed.map((i) => i.ref), provider]);
       }
       res.audience_changed = await syncUnitAudience(client, [...touched], ctx);
       await client.query("COMMIT");
