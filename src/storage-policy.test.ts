@@ -17,6 +17,17 @@ import { FALLBACK_THRESHOLDS } from "./ops/health.js";
 import { rotateFile, sweepLogs } from "./ops/log-janitor.js";
 import { sessionCacheEnv, sharedCacheRoot, safeCacheEnv, homeRelocateEnv, dirSize } from "./ops/build-cache.js";
 
+// ⚠ 돌린 자리의 정책 env 시드를 먼저 지운다 — 아래 「미설정 → 기본값」 은 시드가 없을 때의 값을 단언한다. 맥미니 노드는 디스크 가드를
+//  늦추려고 node-agent.env 에 DISK_CRITICAL_PCT=0 · DISK_CRITICAL_FREE_GB=0.5 를 둔다(#5564) — 그 노드가 띄운 세션에서 돌리면
+//  {0, 0.5} ≠ {95, 5} 로 빨갰다(2026-12-14 실측 · CI 엔 그 env 가 없어 초록). env 이름은 정책 표(`env: "…"`)에서 읽는다 — 노브가 늘어도
+//  따라온다. 시드를 재는 뒤 절들은 필요한 값을 스스로 심고 되돌린다. (envSeed 는 부를 때마다 process.env 를 읽는다 — 지금 지우면 된다.)
+{
+  const table = ["./org/policies/storage-policy.js", "./org/policies/storage-policy.ts"].map((p) => new URL(p, import.meta.url)).find((u) => fs.existsSync(u));
+  const names = table ? [...fs.readFileSync(table, "utf8").matchAll(/\benv: "([A-Z0-9_]+)"/g)].map((m) => m[1]) : [];
+  assert.ok(names.includes("DISK_CRITICAL_PCT") && names.includes("DISK_CRITICAL_FREE_GB"), `정책 표에서 env 이름을 못 읽었다: ${names.join(",") || "(없음)"}`);
+  for (const k of names) delete process.env[k];
+}
+
 // ── 세션 디스크 장치: 파일 크기 상한 · 동결 — 0 · false 는 끔으로 남는다(최소값으로 끌어올리지 않는다) ──
 {
   const off = normalizeStoragePolicy({ session_max_file_gb: 0, session_disk_freeze_enabled: false });
