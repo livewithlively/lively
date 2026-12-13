@@ -50,9 +50,14 @@ async function PAGE_MAIN(REMINDER) {
   const HEAD = user(T("40:00"), "배포 상태 알려 줘") + said(T("40:05"), "배포는 끝났습니다") + end(T("40:05"))
     + user(T("41:00"), REMINDER) + said(T("41:05"), ANSWER) + end(T("41:05"))
     + user(T("42:00"), "그럼 다음 일 하자");
-  const TAIL = said(T("42:05"), "다음 일을 시작합니다") + end(T("42:05"));
-  //  K3 — 확인 글이 앞 창에 있게: 첫 창(꼬리 1.5MB)이 이 덧줄 안에서 시작해 줄 경계로 밀려 TAIL 만 담는다. 화면은 이 줄을 모른다(무시).
-  const PAD = line({ type: "x-pad", pad: "x".repeat(2_000_000) });
+  //  화면이 모르는 종류의 줄은 그리지 않는다(applyLine · 지난 창 묶음 모두 건너뛴다) — 바이트만 차지하는 덧줄로 쓴다.
+  const TAIL = line({ type: "x-tail-pad", pad: "y".repeat(4000) }) + said(T("42:05"), "다음 일을 시작합니다") + end(T("42:05"));
+  //  K3 — 확인 글이 앞 창에 있게. W = 대화창의 창 크기(web/session-chat.ts WINDOW — 바뀌면 아래 «배선 — K3» 가 빨개진다).
+  //   덧줄 PAD 를 HEAD 와 합쳐 정확히 W 가 되게 하면: 첫 창(꼬리 W)의 시작이 PAD 안(TAIL 길이 > HEAD 길이)이라 줄 경계로 밀려 TAIL 만
+  //   담고, 앞 창 하나([0, W))가 HEAD + PAD 를 통째로 가져온다 — 한 번에 머리까지 닿는다(넓혀 다시 읽기를 기다리지 않는다).
+  const W = 1_500_000;
+  const PAD = line({ type: "x-pad", pad: "x".repeat(W - HEAD.length - line({ type: "x-pad", pad: "" }).length) });
+  if (HEAD.length + PAD.length !== W || TAIL.length <= HEAD.length) throw new Error(`K3 기록 모양이 틀렸다(HEAD ${HEAD.length} · PAD ${PAD.length} · TAIL ${TAIL.length})`);
   const MENTION = user(T("40:00"), "아까 온 [라이블리 자동 확인] 글은 뭐야?") + said(T("40:05"), "라이블리가 보낸 확인 글이에요") + end(T("40:05"));
   const LOGS = { "box-k1": HEAD + TAIL, "box-k2": HEAD + TAIL, "box-k3": HEAD + PAD + TAIL, "box-k4": MENTION };
   const reqs = {};
@@ -114,7 +119,11 @@ async function PAGE_MAIN(REMINDER) {
     const k2 = mount("box-k2", { chatHome: true });
     const k3 = mount("box-k3");
     const k4 = mount("box-k4");
-    await sleep(6000);
+    //  다 그려질 때까지(앞 창이 붙는 것은 관찰자가 알린 뒤다) — 상한 안에서 기다린다. 다 그려진 뒤에도 잠깐 더 둬 늦게 오는 줄이 없게.
+    const drawn = () => [k1, k2, k3].every((b) => b.innerText.includes("다음 일을 시작합니다") && b.innerText.includes("배포는 끝났습니다"))
+      && k4.innerText.includes("라이블리가 보낸 확인 글이에요");
+    for (let i = 0; i < 150 && !drawn(); i++) await sleep(100);
+    await sleep(500);
     R.k1 = probe(k1); R.k2 = probe(k2); R.k3 = probe(k3); R.k4 = probe(k4);
     R.reqs = reqs;
   } catch (e) { R.err = String(e && e.stack || e); }
@@ -141,7 +150,7 @@ const HUMANS = ["배포 상태 알려 줘", "그럼 다음 일 하자"];
 const shown = (k) => !!k && k.divs === 1 && k.body === REMINDER && JSON.stringify(k.bubbles) === JSON.stringify(HUMANS) && !k.leak
   && k.order.every((i) => i >= 0) && k.order.every((i, j) => j === 0 || k.order[j - 1] < i);
 check(R.k1 && R.k1.tui && R.k1.order[0] >= 0 && R.k1.order[4] >= 0, "배선 — 터미널 문법 화면이 기록의 답을 그렸다", R.k1);
-check(R.k3 && (R.reqs["box-k3"] || []).length >= 2 && (R.reqs["box-k3"] || []).some((q) => /from=0&to=/.test(q)), "배선 — K3 는 꼬리 창 뒤에 앞 창(from=0&to=…)을 읽었다", R.reqs && R.reqs["box-k3"]);
+check(R.k3 && JSON.stringify((R.reqs["box-k3"] || []).slice(0, 2)) === JSON.stringify(["tail=1500000", "from=0&to=1500000"]), "배선 — K3 는 꼬리 창(TAIL 만) 뒤에 앞 창 하나(from=0&to=W)로 머리까지 읽었다", R.reqs && R.reqs["box-k3"]);
 check(shown(R.k1), "K1 터미널 문법 · 첫 창 — 확인 글은 구분선(펴면 전문) · 말풍선 아님 · 그 답은 구분선 아래", R.k1);
 check(R.k2 && !R.k2.tui && shown(R.k2), "K2 대화 화면 문법 — 같다", R.k2);
 check(shown(R.k3), "K3 앞 창으로 읽힌 확인 글 — 같다", R.k3);

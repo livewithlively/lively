@@ -161,7 +161,7 @@ export const isHiddenBrief = (t: string): boolean => isTrySessionTitle(t);
 export const AUTO_CHECK_RE = /^\s*\[라이블리 자동 확인\]/;
 export const AUTO_CHECK_LABEL = '라이블리 자동 확인 — 오래 안 본 세션의 백그라운드 작업';
 /** 사람 말 자리에 왔지만 사람이 한 말로 세지 않는 글 — 끊김 표식 · 이어 가기 요약 · 주입(슬래시 명령·리마인더) · 시험 세션의 첫 지시 · 라이블리의 확인 글. */
-export const notHumanSay = (t: string): boolean => INTERRUPT_RE.test(t) || CONTINUED_RE.test(t) || INJECTED_RE.test(t) || isHiddenBrief(t) || AUTO_CHECK_RE.test(t);
+export const notHumanSay = (t: string): boolean => INTERRUPT_RE.test(t) || CONTINUED_RE.test(t) || INJECTED_RE.test(t) || AUTO_CHECK_RE.test(t) || isHiddenBrief(t);
 
 /** 여러 줄에서 **첫 뜻있는 줄**(또는 그 첫 문장)만. 통째로 이으면 제목이 벽이 된다. */
 export const firstLine = (t: string): string => {
