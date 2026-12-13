@@ -13,10 +13,10 @@ import { parseRecallV2Config } from "./recall-v2-config.js";
 
 // ── 설정 ─────────────────────────────────────────────────────────────────────
 test("설정 — 빈 칸 · 배열 · 모르는 값은 그 칸만 기본값(off · auto)", () => {
-  for (const v of [null, undefined, [], "on", 3]) assert.deepEqual(parseRecallV2Config(v), { mode: "off", reader: "auto" });
-  assert.deepEqual(parseRecallV2Config({ mode: "on", reader: "api_key" }), { mode: "on", reader: "api_key" });
-  assert.deepEqual(parseRecallV2Config({ mode: "켜기", reader: "subscription" }), { mode: "off", reader: "subscription" });
-  assert.deepEqual(parseRecallV2Config({ mode: "shadow", reader: "gpt" }), { mode: "shadow", reader: "auto" });
+  for (const v of [null, undefined, [], "on", 3]) assert.deepEqual(parseRecallV2Config(v), { mode: "off", reader: "auto", immediate_gap: 0.025 });
+  assert.deepEqual(parseRecallV2Config({ mode: "on", reader: "api_key" }), { mode: "on", reader: "api_key", immediate_gap: 0.025 });
+  assert.deepEqual(parseRecallV2Config({ mode: "켜기", reader: "subscription" }), { mode: "off", reader: "subscription", immediate_gap: 0.025 });
+  assert.deepEqual(parseRecallV2Config({ mode: "shadow", reader: "gpt" }), { mode: "shadow", reader: "auto", immediate_gap: 0.025 });
 });
 
 // ── 자격 고르기 ───────────────────────────────────────────────────────────────
@@ -200,3 +200,13 @@ test("API 키 — Haiku 5.5 · 프롬프트 한 덩어리 · 키와 워크스페
   assert.match(String(bad.error), /rate_limit_error/);
   assert.ok(API_CONCURRENCY >= SUBSCRIPTION_CONCURRENCY);
 });
+
+// ── 즉시 넣기 문턱 설정(C 행 · 2026-12-14) ──
+test("C1~C4 immediate_gap — 없으면 기본 0.025 · 0~0.2 의 숫자만 받고 경계는 그대로 · 범위 밖 · 문자열 · NaN 은 기본값", () => {
+  assert.equal(parseRecallV2Config({ mode: "on" }).immediate_gap, 0.025);
+  assert.equal(parseRecallV2Config({ immediate_gap: 0.03 }).immediate_gap, 0.03);
+  assert.equal(parseRecallV2Config({ immediate_gap: 0 }).immediate_gap, 0);
+  assert.equal(parseRecallV2Config({ immediate_gap: 0.2 }).immediate_gap, 0.2);
+  for (const bad of [-0.01, 0.21, "0.03", Number.NaN, null, Infinity]) assert.equal(parseRecallV2Config({ immediate_gap: bad }).immediate_gap, 0.025, String(bad));
+});
+

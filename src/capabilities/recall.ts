@@ -13,10 +13,11 @@ import { type RecallDiag, recallKnowledge } from "../v6/knowledge-chunk-search.j
 import { logKnowledgeSearch } from "../v6/knowledge-search-log-store.js";
 import { isSessionCall } from "./knowledge/shared.js";
 import {
-  DELIVER_HOOK_ID, STOP_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config,
+  DELIVER_HOOK_ID, STOP_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config, validImmediateGap,
 } from "../v6/recall-v2-config.js";
 import { DELIVER_WAIT_MAX_MS, recallV2Deliver, startRecallV2, startRecallV2On } from "../v6/recall-v2.js";
-import { recallV2Stats, saveV1Names } from "../v6/recall-v2-store.js";
+import { recallV2GateStats, recallV2Stats, saveV1Names } from "../v6/recall-v2-store.js";
+import { IMMEDIATE_GAP_MAX } from "../v6/recall-v2-logic.js";
 import { liveReaderDeps } from "../v6/recall-v2-reader.js";
 
 const asStrArr = (v: unknown, cap: number): string[] | undefined =>
@@ -175,7 +176,9 @@ const orgRecallV2: Capability = {
   mutates: false,
   title: "자동 소환 v2 — 상태",
   description: "자동 소환 v2 설정(mode: off · shadow · on / reader: auto · api_key · subscription · none), 읽는 모델을 지금 부를 수 있는지(워크스페이스 API 키 · 게이트웨이의 claude 실행 파일), "
-    + "최근 며칠(days, 기본 7)의 회수 기록 요약(요청 수 · 읽는 모델 실패 · 지연 · 고른 수 · 지금 소환과 겹친 수).",
+    + "최근 며칠(days, 기본 7)의 회수 기록 요약(요청 수 · 읽는 모델 실패 · 지연 · 고른 수 · 지금 소환과 겹친 수), "
+    + "gate — 요청 즉시 넣기의 통과율 · 줄당 건수 · 읽는 모델 동의율(즉시 넣은 것 중 읽는 모델도 65 이상 준 몫)과 "
+    + "문턱(immediate_gap)별 곡선(줄당 즉시 건수 · 동의율 = 정밀도 대용 · 재현율 = 앞 2건 중 읽는 모델이 고른 것을 즉시 넣는 몫).",
   scope: "admin",
   input: { days: z.number().int().min(1).max(90).optional() },
   expose: {
@@ -184,7 +187,7 @@ const orgRecallV2: Capability = {
   },
   handler: async (input) => {
     const days = Number((input as { days?: number }).days ?? 7);
-    const [config, stats, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), liveReaderDeps()]);
+    const [config, stats, gate, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), recallV2GateStats(days), liveReaderDeps()]);
     const apiKey = !!(await deps.apiKey().catch(() => null));
     const { getOrgHook } = await import("../org/store/hooks.js");
     const hook = await getOrgHook(DELIVER_HOOK_ID).catch(() => null);
@@ -192,7 +195,8 @@ const orgRecallV2: Capability = {
     const deliverHook = hook?.enabled === true;
     //  on 인데 전달 훅이 꺼져 있으면 v2 는 지금 소환으로 돌아간다(입구가 그렇게 고른다) — 관리자가 알아보게 말한다.
     const warning = config.mode === "on" && !deliverHook ? "mode=on 인데 전달 훅(knowledge-recall-deliver)이 꺼져 있어 v2 대신 지금 소환이 들어갑니다 — org_recall_v2_set {mode:\"on\"} 을 다시 부르면 켭니다" : undefined;
-    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false }, deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats };
+    //  gate — 즉시 넣기의 실제 모양(on) · 문턱 곡선(읽는 모델 점수 기준 동의율 = 정밀도 대용 · 재현율). 문턱(immediate_gap)을 고를 때 본다.
+    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false }, deliver_hook: deliverHook, stop_hook: stopHook?.enabled === true, ...(warning ? { warning } : {}), stats, gate };
   },
 };
 
@@ -201,17 +205,19 @@ const orgRecallV2Set: Capability = {
   mutates: true,
   title: "자동 소환 v2 — 설정",
   description: "자동 소환 v2 를 바꾼다. mode: off(지금 소환 그대로) · shadow(지금 소환을 넣고 v2 는 뒤에서 기록만) · on(v2 가 고른 것을 첫 도구 호출 때 넣는다). "
-    + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건). 준 칸만 바뀐다. 관리자만.",
+    + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건). "
+    + "immediate_gap: on 의 요청 즉시 넣기 문턱 — 후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다(0~0.2, 기본 0.025 · 낮추면 더 많이 · 높이면 더 깐깐하게, org_recall_v2 의 gate.curve 로 고른다). 준 칸만 바뀐다. 관리자만.",
   scope: "admin",
-  input: { mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional() },
+  input: { mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional(), immediate_gap: z.number().min(0).max(IMMEDIATE_GAP_MAX).optional() },
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/recall-v2"], parse: (req) => req.body ?? {} }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
     if (user?.appId) throw new HttpError(403, "앱의 자격으로는 자동 소환 설정을 바꿀 수 없습니다 — 관리자가 바꿉니다");
-    const mode = input?.mode, reader = input?.reader;
+    const mode = input?.mode, reader = input?.reader, gap = input?.immediate_gap;
     if (mode !== undefined && !(RECALL_V2_MODES as readonly unknown[]).includes(mode)) throw new HttpError(400, `mode 는 ${RECALL_V2_MODES.join(" · ")} 중 하나입니다`);
     if (reader !== undefined && !(RECALL_V2_READERS as readonly unknown[]).includes(reader)) throw new HttpError(400, `reader 는 ${RECALL_V2_READERS.join(" · ")} 중 하나입니다`);
-    if (mode === undefined && reader === undefined) throw new HttpError(400, "mode · reader 중 하나는 줘야 합니다");
-    return setRecallV2Config({ mode: mode as RecallV2Mode | undefined, reader: reader as RecallV2Reader | undefined }, actorOf(user), ctx?.source ?? "web",
+    if (gap !== undefined && !validImmediateGap(gap)) throw new HttpError(400, `immediate_gap 은 0 이상 ${IMMEDIATE_GAP_MAX} 이하의 숫자입니다`);
+    if (mode === undefined && reader === undefined && gap === undefined) throw new HttpError(400, "mode · reader · immediate_gap 중 하나는 줘야 합니다");
+    return setRecallV2Config({ mode: mode as RecallV2Mode | undefined, reader: reader as RecallV2Reader | undefined, immediate_gap: gap as number | undefined }, actorOf(user), ctx?.source ?? "web",
       { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
   },
 };

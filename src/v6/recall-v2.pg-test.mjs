@@ -18,7 +18,8 @@
 //   V11 전달 — 남의 줄은 gone · 진행 중은 pending · on 은 한 번만 넘기고 절의 자리를 싣는다 · shadow 는 넘기지 않는다
 //   V12 전달 — 고른 뒤 잠긴 지식은 빠진다
 //   V13 입구 — off 는 지금 소환 · shadow 는 지금 소환 + 기록 · on+defer 는 pending · on 인데 defer 없으면 지금 소환 + 기록 · 앱 토큰은 v2 를 안 탄다
-//   V14 설정 — 관리자가 바꾸면 곧바로 따른다 · 잘못된 값 400 · 앱 자격 403 · 값이 DB 에 남는다
+//   V14 설정 — 관리자가 바꾸면 곧바로 따른다 · 잘못된 값 400 · 앱 자격 403 · 값이 DB 에 남는다 · 즉시 넣기 통계 · 문턱 곡선
+//   V13+ 즉시 넣기 문턱 설정 — 범위 밖 400 · 바꾸면 곧바로 먹는다(문턱 0 이면 고른 요청도 즉시)
 //   V15 기록 — 오래 진행 중인 줄은 실패로 읽는다 · 90일 지난 줄은 지운다 · 요약이 센다
 //   V16 나중 전달 훅 — 시드는 꺼짐 · on 이 되면 켜지고(시드 전이면 시드 정의로 만든다) · shadow · off 로 가면 꺼진다 · 상태가 말한다
 //   V17 그림자 · auto 는 구성원 구독을 안 쓴다(API 키가 없으면 읽는 모델 없이) · on · auto 는 본인 구독까지
@@ -278,6 +279,15 @@ process.stdin.on("end", () => {
   chk("V13 on — 튀는 후보가 없으면 즉시 넣지 않는다(pending · 즉시 기록 비움)", flat.pending === true && flat.v2 === "on" && flat.entries.length === 0 && flatRow && flatRow.immediate === null, JSON.stringify([flat, flatRow]));
   const flatLater = (await untilDone(flat.recall_id)) === "done" ? await cap("knowledge_recall_result").handler({ id: flat.recall_id, via: "tool" }, user, rctx) : null;
   chk("V13 on — 즉시 거른 것도 나중 전달로 온다", flatLater?.status === "done" && flatLater.entries.some((e) => e.name === "v-lex"), JSON.stringify(flatLater));
+  //  즉시 넣기 문턱 설정(C5 · C6) — 관리자가 바꾸면 곧바로 따른다. 문턱 0 은 «중앙값 이상» 이라 점수가 고른 요청도 즉시 넣는다.
+  let e400g = null; try { await set({ immediate_gap: 0.3 }); } catch (e) { e400g = e; }
+  chk("V13 문턱 설정 — 범위 밖(0.3)은 400", e400g?.status === 400, String(e400g?.status));
+  const g0 = await set({ immediate_gap: 0 });
+  const flat0 = await recall({ text: "희귀낱말다라 를 꼭 반영해 줘 그리고 나머지도 정리해 줘", defer: true });
+  chk("V13 문턱 0 이면 점수가 고른 요청도 즉시 넣는다(설정이 곧바로 먹는다)", g0.config.immediate_gap === 0 && flat0.pending === true && flat0.entries.length > 0, JSON.stringify([g0, flat0]));
+  await untilDone(flat0.recall_id);
+  const g1 = await set({ immediate_gap: 0.025 });
+  chk("V13 문턱을 되돌리면 다시 깐깐하다", g1.config.immediate_gap === 0.025 && (await recall({ text: "희귀낱말다라 를 꼭 반영해 줘 그리고 나머지도 정리해 줘", defer: true })).entries.length === 0);
   n0 = await rows();
   const onNoDefer = await recall({ text: REQ });
   await sleep(50);
@@ -289,7 +299,10 @@ process.stdin.on("end", () => {
 
   // ── V14 설정 ──
   const got = await cap("org_recall_v2").handler({}, admin, { source: "web" });
-  chk("V14 상태 — 설정 · 읽는 모델 가능 여부 · 요약", got.config.mode === "on" && got.config.reader === "none" && typeof got.reader.api_key === "boolean" && got.stats.requests > 0, JSON.stringify(got));
+  chk("V14 상태 — 설정 · 읽는 모델 가능 여부 · 요약", got.config.mode === "on" && got.config.reader === "none" && got.config.immediate_gap === 0.025 && typeof got.reader.api_key === "boolean" && got.stats.requests > 0, JSON.stringify(got));
+  //  즉시 넣기 통계 — on 줄(V13: 튀는 v-main 즉시 · 고른 요청 0건 · 문턱 0 즉시 · 되돌린 뒤 0건 + 앞 절의 on 줄들) · 문턱 곡선 7점.
+  chk("V14 상태 — 즉시 넣기 통계와 문턱 곡선", got.gate && got.gate.immediate.requests >= 4 && got.gate.immediate.passed >= 2
+    && got.gate.immediate.pass_rate > 0 && got.gate.curve.length === 7 && got.gate.curve.some((p) => p.gap === 0.025), JSON.stringify(got.gate));
   let e400 = null; try { await set({ mode: "켜기" }); } catch (e) { e400 = e; }
   let e403 = null; try { await set({ mode: "off" }, { userId: "pgt-admin", appId: "x", scopes: ["admin"] }); } catch (e) { e403 = e; }
   chk("V14 잘못된 값 400 · 앱 자격 403", e400?.status === 400 && e403?.status === 403, JSON.stringify([e400?.status, e403?.status]));
@@ -297,7 +310,7 @@ process.stdin.on("end", () => {
   const dbv = (await q(`SELECT recall_v2 FROM org_runtime_config WHERE id=1`))[0].recall_v2;
   chk("V14 바꾼 값이 곧바로 · DB 에 남는다 · 준 칸만", out.config.mode === "off" && out.config.reader === "none" && (await conf.recallV2Config()).mode === "off" && dbv.mode === "off" && dbv.reader === "none", JSON.stringify([out, dbv]));
   const audit = await q(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND after::text LIKE '%recall_v2%'`);
-  chk("V14 바뀐 것만 감사에 남는다(켜기 · on · off — 잘못된 값 · 앱 자격은 안 남는다)", audit[0].n === 3, JSON.stringify(audit));
+  chk("V14 바뀐 것만 감사에 남는다(켜기 · on · 문턱 0 · 문턱 0.025 · off — 잘못된 값 · 앱 자격은 안 남는다)", audit[0].n === 5, JSON.stringify(audit));
 
   // ── V16 나중 전달 훅 ──
   const HOOK = "knowledge-recall-deliver";
