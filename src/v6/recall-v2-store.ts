@@ -2,6 +2,7 @@
 //  누가 읽나 — 그 요청을 한 구성원만(member 가 같아야 한다). 표는 db_query 내장 소스 목록에 없어 기본 차단이다.
 //  프롬프트 원문 · 대화는 남기지 않는다. 후보 이름 · 점수 · 시간만 남긴다.
 import { itemsPool } from "../db/client.js";
+import { type GateStatsRow, type ImmediateGateStats, immediateGateStats } from "./recall-v2-logic.js";
 
 export const RECALL_LOG_KEEP_DAYS = 90;
 /** 이보다 오래 «진행 중» 인 줄은 실패로 본다 — 게이트웨이가 그 사이 내려가 뒤의 일이 끊긴 것이다. */
@@ -104,6 +105,34 @@ export interface RecallV2Stats {
   days: number; requests: number; by_mode: Record<string, number>; by_reader: Record<string, number>;
   reader_failed: number; reader_ms_p50: number | null; reader_ms_p95: number | null; stage1_ms_p50: number | null;
   picked_avg: number | null; delivered: number; overlap_with_v1_avg: number | null;
+}
+
+/** 즉시 넣기 통계가 읽는 최대 줄 수 — 상태 화면 한 번에 읽는 양을 막는다(하루 수백 줄 · 최근 것부터). */
+export const GATE_STATS_MAX_ROWS = 5000;
+
+/**
+ * 즉시 넣기의 실제 모양과 문턱 곡선(recall-v2-logic immediateGateStats). 줄째(to_jsonb) 읽어 immediate 칸이 아직 없는 DB 에서도 돈다.
+ *  표가 없거나 못 읽으면 빈 통계다(상태 화면을 막지 않는다).
+ */
+export async function recallV2GateStats(days = 7): Promise<ImmediateGateStats & { days: number }> {
+  const d = Math.max(1, Math.min(90, Math.round(days)));
+  try {
+    const r = await itemsPool.query(
+      `SELECT to_jsonb(k) AS row FROM knowledge_recall_log k
+        WHERE k.ts > now() - ($1 || ' days')::interval AND k.cands IS NOT NULL
+        ORDER BY k.ts DESC LIMIT ${GATE_STATS_MAX_ROWS}`, [String(d)]);
+    const rows: GateStatsRow[] = r.rows.map((x) => {
+      const o = (x as { row: Record<string, unknown> }).row;
+      return {
+        mode: o.mode === "on" ? "on" : "shadow",
+        cands: Array.isArray(o.cands) ? (o.cands as { name: string; vec: number | null }[]) : null,
+        scores: Array.isArray(o.scores) ? (o.scores as number[]) : null,
+        immediate: Array.isArray(o.immediate) ? (o.immediate as string[]) : null,
+        reader_ok: o.reader_status === "ok",
+      };
+    });
+    return { days: d, ...immediateGateStats(rows) };
+  } catch { return { days: d, ...immediateGateStats([]) }; }
 }
 
 /** 최근 며칠의 모양 — 관리자 상태 화면 · 그림자 비교용. 표가 없으면 0 으로. */

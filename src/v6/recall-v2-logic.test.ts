@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  IMMEDIATE_GAP, buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, ranksOf, selectImmediate, selectInjection, splitPieces, tailCp,
+  GATE_CURVE_GAPS, IMMEDIATE_GAP, buildReaderPrompt, fuseStage1, headCp, immediateGateStats, parseReaderOutput, ranksOf, selectImmediate, selectInjection, splitPieces, tailCp,
 } from "./recall-v2-logic.js";
 
 const rep = (ch: string, n: number) => ch.repeat(n);
@@ -171,24 +171,28 @@ test("I5 앞 2건만 본다 — 셋째가 가장 높아도 넣지 않는다", ()
   assert.deepEqual(names(selectImmediate([C("a", 0.5), C("b", 0.5), C("c", 0.9), ...flat()])), []);
 });
 
-test("I6 정확히 중앙값 + 문턱은 넣는다(경계 · 이상) — 부동소수 계산으로 살짝 모자라게 나와도", () => {
-  assert.equal(IMMEDIATE_GAP, 0.04);
-  //  0.75 − 0.5 = 0.25 는 정확히 표현된다 — «초과» 가 아니라 «이상» 이어야 들어간다.
-  assert.deepEqual(names(selectImmediate([C("a", 0.75), C("b", 0.5), ...flat()], 2, 0.25)), ["a"]);
-  //  0.29 − 0.25 는 0.03999… 로 계산된다 — 경계로 보고 넣는다.
-  const quarter = Array.from({ length: 13 }, (_, k) => C(`q${k}`, 0.25));
-  assert.deepEqual(names(selectImmediate([C("a", 0.29), C("b", 0.25), ...quarter])), ["a"]);
+test("I0 기본 문턱은 0.025 — 재현율까지 본 곡선의 F1 최대(gate_curve.py)", () => {
+  assert.equal(IMMEDIATE_GAP, 0.025);
+  assert.deepEqual(names(selectImmediate([C("a", 0.53), C("b", 0.52), ...flat()])), ["a"]);   // +0.03 은 넣고 +0.02 는 뺀다
 });
 
-test("I7 중앙값 + 0.04 에서 0.001 모자라면 뺀다", () => {
-  assert.deepEqual(selectImmediate([C("a", 0.5 + 0.039), C("b", 0.5), ...flat()]), []);
+test("I6 정확히 중앙값 + 문턱은 넣는다(경계 · 이상) — 부동소수 계산으로 살짝 모자라게 나와도", () => {
+  //  0.75 − 0.5 = 0.25 는 정확히 표현된다 — «초과» 가 아니라 «이상» 이어야 들어간다.
+  assert.deepEqual(names(selectImmediate([C("a", 0.75), C("b", 0.5), ...flat()], 2, 0.25)), ["a"]);
+  //  0.29 − 0.25 는 0.03999… 로 계산된다 — 문턱 0.04 의 경계로 보고 넣는다.
+  const quarter = Array.from({ length: 13 }, (_, k) => C(`q${k}`, 0.25));
+  assert.deepEqual(names(selectImmediate([C("a", 0.29), C("b", 0.25), ...quarter], 2, 0.04)), ["a"]);
+});
+
+test("I7 문턱에서 0.001 모자라면 뺀다", () => {
+  assert.deepEqual(selectImmediate([C("a", 0.5 + 0.039), C("b", 0.5), ...flat()], 2, 0.04), []);
 });
 
 test("I8 후보가 짝수 개면 중앙값은 가운데 둘의 평균", () => {
   //  정렬 0.10 · 0.20 · 0.30 · 0.40 · 0.41 · 0.45 → 중앙값 (0.30 + 0.40) / 2 = 0.35 → 0.41 은 +0.06 이라 넣는다(위쪽 값 0.40 을 쓰면 빠진다).
-  assert.deepEqual(names(selectImmediate([C("a", 0.41), C("b", 0.1), C("c", 0.2), C("d", 0.3), C("e", 0.4), C("f", 0.45)])), ["a"]);
+  assert.deepEqual(names(selectImmediate([C("a", 0.41), C("b", 0.1), C("c", 0.2), C("d", 0.3), C("e", 0.4), C("f", 0.45)], 2, 0.04)), ["a"]);
   //  정렬 0.10 · 0.20 · 0.30 · 0.36 · 0.40 · 0.45 → 중앙값 0.33 → 0.36 은 +0.03 이라 뺀다(아래쪽 값 0.30 을 쓰면 들어간다).
-  assert.deepEqual(selectImmediate([C("a", 0.36), C("b", 0.1), C("c", 0.2), C("d", 0.3), C("e", 0.4), C("f", 0.45)]), []);
+  assert.deepEqual(selectImmediate([C("a", 0.36), C("b", 0.1), C("c", 0.2), C("d", 0.3), C("e", 0.4), C("f", 0.45)], 2, 0.04), []);
 });
 
 test("I9 후보가 없으면 빈 목록", () => {
@@ -205,5 +209,67 @@ test("I11 벡터 점수가 하나뿐이면(자기가 중앙값) 넣지 않는다
 
 test("I12 k = 1 이면 첫째만 본다", () => {
   assert.deepEqual(names(selectImmediate([C("a", 0.7), C("b", 0.8), ...flat()], 1)), ["a"]);
+});
+
+// ── 즉시 넣기 통계(S 행 · 2026-12-14) — 통과율 · 읽는 모델 동의율 · 문턱 곡선 ─────────────────────────
+type Row = Parameters<typeof immediateGateStats>[0][number];
+//  후보: a(0.8) · b(0.6) · 나머지 13건 0.5 → 중앙값 0.5. a 는 +0.3, b 는 +0.1 — 어떤 곡선 문턱(≤0.05)도 둘 다 넘는다.
+const cands = () => [C("a", 0.8), C("b", 0.6), ...flat()];
+const scores = (sa: number, sb: number) => [sa, sb, ...Array(13).fill(10)];
+const row = (o: Partial<Row>): Row => ({ mode: "on", cands: cands(), scores: scores(90, 30), immediate: ["a"], reader_ok: true, ...o });
+const point = (st: ReturnType<typeof immediateGateStats>, gap: number) => st.curve.find((p) => p.gap === gap)!;
+
+test("S1 줄이 없으면 요청 0 · 비율 null · 곡선 건수 0", () => {
+  const st = immediateGateStats([]);
+  assert.deepEqual(st.immediate, { requests: 0, passed: 0, pass_rate: null, items_avg: null, reader_agree: null });
+  assert.equal(st.curve_requests, 0);
+  assert.deepEqual(st.curve.map((p) => p.gap), [...GATE_CURVE_GAPS]);
+  assert.ok(st.curve.every((p) => p.items_per_request === 0 && p.reader_agree === null && p.reader_recall === null));
+});
+
+test("S2 그림자 줄은 즉시 넣기 통계에 안 세고 곡선에는 센다", () => {
+  const st = immediateGateStats([row({ mode: "shadow", immediate: null })]);
+  assert.equal(st.immediate.requests, 0);
+  assert.equal(st.curve_requests, 1);
+  assert.equal(point(st, 0.025).items_per_request, 2);
+});
+
+test("S3 후보가 없는 줄(첫 단계 실패 · 늦음)은 어디에도 안 센다", () => {
+  const st = immediateGateStats([row({ cands: null, immediate: null }), row({ cands: [], immediate: null })]);
+  assert.equal(st.immediate.requests, 0);
+  assert.equal(st.curve_requests, 0);
+});
+
+test("S4 읽는 모델이 실패한 줄은 통과율엔 세고 동의율 · 곡선엔 안 센다(점수가 남아 있어도)", () => {
+  const st = immediateGateStats([row({ reader_ok: false, scores: null }), row({ immediate: [] }), row({ reader_ok: false })]);
+  assert.deepEqual([st.immediate.requests, st.immediate.passed, st.immediate.pass_rate, st.immediate.items_avg], [3, 2, 0.667, 0.67]);
+  assert.equal(st.immediate.reader_agree, null);   // 즉시 넣은 줄(첫째 · 셋째)은 읽는 모델이 실패했다
+  assert.equal(st.curve_requests, 1);              // 셋째는 점수가 남아 있어도 읽는 모델 실패라 곡선에서 뺀다
+});
+
+test("S5 즉시 넣은 이름은 후보 순서로 점수를 찾고 · 후보에 없는 이름은 무시한다", () => {
+  const st = immediateGateStats([row({ immediate: ["a", "b", "없는-이름"] })]);
+  assert.equal(st.immediate.items_avg, 3);
+  assert.equal(st.immediate.reader_agree, 0.5);   // a 90 동의 · b 30 비동의 · 없는 이름은 안 센다
+});
+
+test("S6 읽는 모델 점수가 정확히 65 면 동의로 센다(이상)", () => {
+  assert.equal(immediateGateStats([row({ scores: scores(65, 64), immediate: ["a", "b"] })]).immediate.reader_agree, 0.5);
+});
+
+test("S7 앞 2건 중 낱말로만 들어온 후보(벡터 없음)도 읽는 모델이 골랐으면 재현율 분모에 든다", () => {
+  const st = immediateGateStats([row({ cands: [C("lex", null), C("b", 0.6), ...flat()], scores: scores(90, 90) })]);
+  const p = point(st, 0.025);
+  assert.equal(p.items_per_request, 1);   // b 만 넘는다
+  assert.equal(p.reader_agree, 1);
+  assert.equal(p.reader_recall, 0.5);     // 읽는 모델이 고른 앞 2건(lex · b) 중 b 만 즉시
+});
+
+test("S8 아무것도 안 넘는 문턱 — 건수 0 · 동의율 null · 재현율 0", () => {
+  //  후보가 고르면(전부 0.5) 문턱 0 은 넘고(중앙값 이상) 0.01 부터는 아무것도 못 넘는다.
+  const st = immediateGateStats([row({ cands: [C("a", 0.5), C("b", 0.5), ...flat()], scores: scores(90, 30) })]);
+  assert.equal(point(st, 0).items_per_request, 2);
+  const p = point(st, 0.01);
+  assert.deepEqual([p.items_per_request, p.reader_agree, p.reader_recall], [0, null, 0]);
 });
 

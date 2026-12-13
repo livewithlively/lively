@@ -12,25 +12,32 @@
 //   · api_key      — 워크스페이스 API 키만.
 //   · subscription — 그 구성원 본인의 구독만. ⚠ 남의 구독으로 다른 사람의 요청을 읽지 않는다(#4423 — Pro·Max 금지 · 앱 AI 구독 선 결정과 같다).
 //   · none         — 읽는 모델 없이 첫 단계 상위 2건(실험에서 지금 소환과 같은 주입량).
+//  immediate_gap — on 의 요청 즉시 넣기 문턱(후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다 · 0~0.2 · 기본 0.025 · recall-v2-logic IMMEDIATE_GAP).
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { audit } from "../org/store/audit.js";
 import { tenantTtlCache } from "../org/tenant-ttl-cache.js";
+import { IMMEDIATE_GAP, IMMEDIATE_GAP_MAX } from "./recall-v2-logic.js";
 
 export const RECALL_V2_MODES = ["off", "shadow", "on"] as const;
 export const RECALL_V2_READERS = ["auto", "api_key", "subscription", "none"] as const;
 export type RecallV2Mode = (typeof RECALL_V2_MODES)[number];
 export type RecallV2Reader = (typeof RECALL_V2_READERS)[number];
-export interface RecallV2Config { mode: RecallV2Mode; reader: RecallV2Reader }
+export interface RecallV2Config { mode: RecallV2Mode; reader: RecallV2Reader; immediate_gap: number }
 
-export const RECALL_V2_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "off", reader: "auto" });
+export const RECALL_V2_DEFAULT: Readonly<RecallV2Config> = Object.freeze({ mode: "off", reader: "auto", immediate_gap: IMMEDIATE_GAP });
+
+/** 받는 문턱인가 — 0 이상 상한 이하의 유한한 숫자(문자열 숫자는 받지 않는다 · 저장 쪽이 숫자로 넣는다). */
+export const validImmediateGap = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= IMMEDIATE_GAP_MAX;
+const sameConfig = (a: RecallV2Config, b: RecallV2Config) => a.mode === b.mode && a.reader === b.reader && a.immediate_gap === b.immediate_gap;
 
 /** 저장된 값 → 설정. 모르는 값 · 빈 칸은 기본값이다(읽기가 설정 때문에 깨지지 않게). */
 export function parseRecallV2Config(v: unknown): RecallV2Config {
   const o = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
   const mode = (RECALL_V2_MODES as readonly string[]).includes(String(o.mode)) ? o.mode as RecallV2Mode : RECALL_V2_DEFAULT.mode;
   const reader = (RECALL_V2_READERS as readonly string[]).includes(String(o.reader)) ? o.reader as RecallV2Reader : RECALL_V2_DEFAULT.reader;
-  return { mode, reader };
+  const immediate_gap = validImmediateGap(o.immediate_gap) ? o.immediate_gap : RECALL_V2_DEFAULT.immediate_gap;
+  return { mode, reader, immediate_gap };
 }
 
 /** Postgres: 없는 칸(42703) · 없는 표(42P01) — 이 기능이 올라오기 전의 DB. */
@@ -125,7 +132,7 @@ export async function setRecallV2Config(
   const before = await loadRecallV2Config();
   const given = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
   let next = parseRecallV2Config({ ...before, ...given });
-  let changed = next.mode !== before.mode || next.reader !== before.reader;
+  let changed = !sameConfig(next, before);
   if (changed) {
     //  준 칸만 DB 에서 합친다 — 두 관리자가 다른 칸을 동시에 바꿔도 한쪽이 지워지지 않는다.
     const r = await itemsPool.query(
@@ -133,7 +140,7 @@ export async function setRecallV2Config(
        ON CONFLICT (tenant_id, id) DO UPDATE SET recall_v2 = COALESCE(org_runtime_config.recall_v2, '{}'::jsonb) || EXCLUDED.recall_v2
        RETURNING recall_v2`, [JSON.stringify(given)]);
     next = parseRecallV2Config((r.rows[0] as { recall_v2?: unknown } | undefined)?.recall_v2);
-    changed = next.mode !== before.mode || next.reader !== before.reader;
+    changed = !sameConfig(next, before);
     if (changed) await audit("org_runtime_config", "1", "update", { recall_v2: before }, { recall_v2: next }, actor, source, meta);
   }
   cache.invalidateAll();
