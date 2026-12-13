@@ -5,6 +5,7 @@ import { getActiveGrant, getApp } from "../org/store/apps.js";
 import * as store from "../org/store/app-notifications.js";
 import { parseAppManifest } from "./manifest.js";
 import { getNotifyPrefs } from "../v6/notify-pref-store.js";   // #4769 사람이 앱마다 끈 알림
+import { kickPersonPush } from "../push/dispatch.js";   // #6197 휴대폰 푸시 — 저장 직후 한 판
 import {
   decideNotifyAllowed, isAppMutedByMember, normalizeActor, normalizeKind, normalizeNotification, shouldSuppressDuplicate, type NotifyDenial, type NotifyKind,
 } from "./notify-policy.js";
@@ -129,10 +130,11 @@ async function sendNormalized(
     const last = await store.lastSentAtMs(appId, memberId, v.dedupeKey);
     if (shouldSuppressDuplicate(v.dedupeKey, last, now, o.cooldownMs)) return { ok: true, suppressed: true };
   }
-  return {
-    ok: true,
-    notification: await store.insertNotification({
-      appId, memberId, title: v.title, body: v.body, href: v.href, dedupeKey: v.dedupeKey, kind: o.kind, actor: o.actor,
-    }),
-  };
+  const notification = await store.insertNotification({
+    appId, memberId, title: v.title, body: v.body, href: v.href, dedupeKey: v.dedupeKey, kind: o.kind, actor: o.actor,
+  });
+  //  #6197 — 휴대폰 푸시를 곧바로 한 판 돈다(30초 정비를 기다리지 않게). 무엇을 보낼지는 데스크톱 피드와 같은 판정이 정한다 —
+  //   여기서는 «새 알림이 생겼다» 만 알린다(이 행이 데스크톱 배너 대상이 아니면 그 판에서 아무것도 안 나간다).
+  kickPersonPush();
+  return { ok: true, notification };
 }

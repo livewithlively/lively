@@ -31,6 +31,7 @@ import { harnessInstalled } from "./harness-installed.js";   // #4970 — 설치
 import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts, type ModelMenu, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 codex 모델 목록
 import { memberModelMenus } from "./member-model-menus.js";
 import { makeTurnNotifier } from "./turn-done-notify.js";   // #5964 — «작업 끝» 을 정말 끝났을 때만
+import { pushSessionPhase } from "../push/dispatch.js";   // #6197 휴대폰 푸시 — 데스크톱 배너와 같은 사건
 import type { SessionPhaseChange } from "./phase.js";
 import { prepareMemberSeat, awaitMemberSeat } from "./login-seat-prep.js";   // #4970 — 로그인 전 서버 계정(게이트웨이 전용)
 import { roots, HARNESSES, listSessions, listRestorableSessions, createSession, killSession, editSession, applyValidatedInvites, canAttach, isReportedPhase, isBgCount, isReportedSched, getSessionLabel, getSessionProject, sessionDir, sessionGone, sessionGoneVerdict, profileStatus, profileStatusFor, provisionProfile, provisionMemberOs, memberOsStatus, aiAccountStatus, aiAccountLogout, aiLoginCheck, ensureMemberOsUser, sessionOsUser, harnessHasCredential, validateInvites, type SessionInfo, type CreateInput } from "./terminal-sessions.js";
@@ -2389,11 +2390,16 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     try {
       const account = accountRoutesActive() ? await notifyAccountOf(owner) : null;
       // 노드 세션의 tmux 는 그 PC 에 있어 getSessionLabel(로컬 tmux)이 못 읽는다 → 호출자가 아는 이름을 준다.
+      const name = nameHint || (await getSessionLabel(id).catch(() => "")) || "";
+      const key = sessionEventKey(id, change.phase, change.at);
       publishNotify({ ws: hereSlug(), member: owner, account }, {
-        type: "session", id, name: nameHint || (await getSessionLabel(id).catch(() => "")) || "",
+        type: "session", id, name,
         prev: change.prev, phase: change.phase,
-        key: sessionEventKey(id, change.phase, change.at), ts: change.at,
+        key, ts: change.at,
       });
+      //  #6197 — 휴대폰 푸시. 데스크톱 스트림에 실은 **바로 그 사건**을 같은 판정(client-core streamEvent)으로 고른다 — 데스크톱에 배너가
+      //   뜨는 전이에만 휴대폰도 운다. 휴대폰이 묶인 계정이 아니면 IO 없이 끝난다(src/push/dispatch.ts). 응답을 막지 않는다.
+      void pushSessionPhase({ id, owner, name, prev: change.prev, phase: change.phase, key });
     } catch (e) { logger.warn({ err: e, id }, "알림 전달 실패(비치명)"); }
     //  #4180 — 리브의 답이면 「확인할 것」에도 남긴다(배너는 위 스트림이, 이력은 이것이). 판정·발췌는 그 모듈이 한다.
     try {

@@ -153,9 +153,14 @@ test("배선 — 훅 보고의 발행이 «워크스페이스 + 사람 + (있으
 });
 
 test("배선 — 알림 피드 응답에 자기 워크스페이스 표시가 실린다(앱의 폴링·사람 알림 배너 윗줄)", () => {
-  const src = readFileSync(new URL("../../src/capabilities/notify.ts", import.meta.url), "utf8");
-  assert.match(src, /const workspace = await hereWorkspaceLabel\(\)/);
-  assert.match(src, /return \{ items: [^\n]*, prefs, workspace, now:/);
+  //  #6197 — 조립은 v6/notify-feed.ts 한 벌로 옮겼다(휴대폰 푸시가 같은 함수를 부른다). 피드 창구는 그 함수를 부를 뿐이어야 한다.
+  const feed = readFileSync(new URL("../../src/v6/notify-feed.ts", import.meta.url), "utf8");
+  assert.match(feed, /const workspace = await hereWorkspaceLabel\(\)/);
+  assert.match(feed, /return \{ items: [^\n]*, prefs, workspace, now:/);
+  const cap = readFileSync(new URL("../../src/capabilities/notify.ts", import.meta.url), "utf8");
+  assert.match(cap, /return notifyFeedFor\(me, /, "피드 창구가 조립을 다시 적으면 데스크톱 배너와 휴대폰 푸시가 갈린다");
+  const push = readFileSync(new URL("../../src/push/dispatch.ts", import.meta.url), "utf8");
+  assert.match(push, /notifyFeedFor\(m\.id, /, "휴대폰 푸시는 데스크톱과 같은 피드 함수를 그 사람의 신원으로 부른다");
 });
 
 test("S3-3 앱 사건(#4225)은 `event: app` 으로, 세션 사건은 종전대로 `event: session` 으로 흐른다 — 본문의 type 그대로", async () => {
