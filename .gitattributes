@@ -27,3 +27,6 @@ public/app/** -merge
 public/md.js -merge
 public/page-scrollbar.js -merge
 public/terminal.js -merge
+
+# 휴대폰 앱의 그래들 래퍼(윈도우용) — 배치 파일은 CRLF 라야 레이블 · goto 가 맞게 돈다(#6197). 위 LF 고정의 유일한 예외다.
+mobile/android/gradlew.bat text eol=crlf
