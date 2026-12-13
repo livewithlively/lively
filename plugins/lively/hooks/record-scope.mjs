@@ -194,8 +194,28 @@ export function writeScopeFile(lively, data) {
   // 쓰는 도중에 다른 훅이 읽어도 반쪽 JSON 을 보지 않게 — 같은 폴더의 임시 파일에 쓰고 이름을 바꾼다.
   const tmp = join(lively, `.${SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`);
   writeFileSync(tmp, JSON.stringify(body, null, 2) + "\n", { mode: 0o600 });
-  renameSync(tmp, join(lively, SETTINGS_FILE));
+  try { renameRetrying(tmp, join(lively, SETTINGS_FILE)); }
+  catch (e) { try { unlinkSync(tmp); } catch { /* 이미 없다 */ } throw e; }   // 이름이 매번 달라 남기면 아무도 안 치운다
   return body;
+}
+
+// 윈도우의 rename 은 대상을 다른 프로세스가 **그 순간** 열고 있으면 EPERM · EACCES · EBUSY 로 실패한다 — 이 사본을 주기적으로 읽는
+//  MCP 프록시(lively-mcp-gateway · mcp-local 의 범위 감시, 기본 2초)·다른 훅, 막 쓴 임시 파일을 훑는 백신이 그 «남» 이다.
+//  읽기는 금방 끝나므로 짧게 다시 하면 된다(합 약 1초). 그래도 안 되면 던진다 — 직접 덮어쓰기로 물러서지 않는다: 반쪽 사본은
+//  «깨짐 = 작업 폴더에서만 · 빈 목록» 으로 읽혀 그 순간의 세션이 범위를 잃는다. POSIX 의 rename 은 대상이 열려 있어도 되고,
+//  거기서 나는 EACCES 는 권한 문제라 기다려도 안 풀린다 — 다시 하지 않는다.
+//  실측(2026-12-12, CI windows run 49023346345): record-scope.test P2 가 세션 중간에 사본을 바꾸는 순간 100ms 감시가 읽던 판과 겹쳐 EPERM.
+export const RENAME_RETRY_MS = [10, 20, 40, 80, 160, 320, 400];
+const sleepSync = (ms) => { try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { /* 못 자면 바로 다시 */ } };
+/** renameSync + 윈도우의 «잠깐 열려 있음» 실패만 다시 하기. rename · win · sleep 은 시험이 바꿔 끼우는 자리다. */
+export function renameRetrying(from, to, { rename = renameSync, win = WIN, sleep = sleepSync } = {}) {
+  for (let i = 0; ; i++) {
+    try { rename(from, to); return; }
+    catch (e) {
+      if (!win || i >= RENAME_RETRY_MS.length || !["EPERM", "EACCES", "EBUSY"].includes(e && e.code)) throw e;
+      sleep(RENAME_RETRY_MS[i]);
+    }
+  }
 }
 
 /** 서버 응답 하나를 사본으로 굳힌다. pending 은 호출자가 정한다. */

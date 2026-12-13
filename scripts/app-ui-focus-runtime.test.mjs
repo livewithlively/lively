@@ -26,13 +26,13 @@
 //  터미널 문서로 가고 덮개가 남는다. T0 와 F1 의 테두리 단언은 종전에도 초록이다(테두리 단언은 CSS 한 줄을 지킨다 — 그 줄만 빼면 빨갛다).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { findChrome } from "./headless-chrome.mjs";
+import { findChrome, waitDevtoolsPort } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 //  SRC_ROOT — 다른 트리로 묶어 본다(fail-first). 그 폴더엔 web/ 와 public/styles/ 만 있으면 된다(node_modules 불필요 —
@@ -86,11 +86,11 @@ const ok = (cond, name, info) => { if (cond) { pass++; console.log(`ok  ${name} 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws = null;
 try {
-  const pf = path.join(dir, "profile", "DevToolsActivePort");
   //  기동 대기는 넉넉히(30초) — 병렬 러너에서 다른 크롬 시험과 겹치면 늦게 뜬다(frame-scroll-keep 과 같은 까닭).
-  for (let i = 0; i < 600 && !existsSync(pf); i++) await sleep(50);
-  assert.ok(existsSync(pf), "크롬 디버깅 포트가 30초 안에 안 열렸다");
-  const port = readFileSync(pf, "utf8").split("\n")[0];
+  //  포트는 다 쓴 DevToolsActivePort 에서만 읽는다(headless-chrome.mjs waitDevtoolsPort — 크롬은 파일을 만든 뒤에 써서, «있다» 만 보고
+  //   읽으면 빈 포트 "" 로 아래 /json 이 내내 헛돈다. md-mermaid-runtime 이 CI 에서 그렇게 빨갰다 — 2026-12-14).
+  const port = await waitDevtoolsPort(path.join(dir, "profile"));
+  assert.ok(port, "크롬 디버깅 포트가 30초 안에 안 열렸다");
   let targets = [];
   for (let i = 0; i < 150 && !targets.some((t) => t.type === "page"); i++) {
     targets = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).catch(() => []);

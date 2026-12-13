@@ -91,12 +91,21 @@ async function start(o: { serverOn?: boolean; scripts?: AppFrontDeps["scripts"] 
   return { port: (srv.address() as AddressInfo).port, seen, close: () => new Promise<void>((r) => { srv.closeAllConnections(); srv.close(() => r()); }) };
 }
 
+/** 서명(v1.<본문>.<서명>)을 **반드시 달라지게** 바꾼다 — 서명 첫 글자를 다른 글자로(그 6비트는 모두 바이트 0 이다).
+ *  ⚠ 종전의 «끝 두 글자를 "xx" 로» 는 1/1024 로 무변조였다: 43자 base64url 의 끝 글자는 4비트만 뜻이 있어(아래 2비트는 버린다)
+ *   원래 서명이 "xw" 로 끝나면 "xx" 도 같은 32바이트로 읽힌다 → 검증 통과 · 200(CI 머지 큐 run 47562596919 SW5 «200 !== 401» ·
+ *   그 실행의 로그엔 «서명 불일치» 거부가 없다). 실측(2026-12-14): 20만 번 중 186번(≈1/1075)이 통과 — 전부 "xw" 로 끝난 것.
+ *   같은 교훈: src/org/credentials/oauth-broker.test.ts(2026-07-31). */
+const tamperSig = (tok: string): string => {
+  const i = tok.lastIndexOf(".") + 1;
+  return tok.slice(0, i) + (tok[i] === "A" ? "B" : "A") + tok.slice(i + 1);
+};
 function call(port: number, method: string, path: string, o: { app?: string; body?: Buffer | string; headers?: Record<string, string>; noFront?: boolean; badFront?: boolean; who?: Who } = {}):
   Promise<{ status: number; type: string; allow: string; text: string; json: any; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const app = o.app ?? "srv";
     const h: Record<string, string> = { "x-lively-identity": ident(app, o.who), ...(o.headers ?? {}) };
-    if (!o.noFront) h["x-lvly-app-front"] = o.badFront ? front(app, o.who).slice(0, -2) + "xx" : front(app, o.who);
+    if (!o.noFront) h["x-lvly-app-front"] = o.badFront ? tamperSig(front(app, o.who)) : front(app, o.who);
     if (o.body !== undefined) h["content-length"] = String(Buffer.byteLength(o.body));
     const r = http.request({ host: "127.0.0.1", port, method, path, headers: h, agent: false }, (res) => {
       let t = "";

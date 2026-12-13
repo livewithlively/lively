@@ -87,6 +87,7 @@ async function startStatic(dir) {
  *   먼저 걸려 결과 없이 끝난다(term-warm-runtime: 이 박스 실시간 13~15초, 동시 실행 3개면 «결과를 안 냄» — #4794 격리 검토).
  *  signal — AbortSignal. 끊기면 크롬을 죽이고 던진다(러너가 중단·첫 실패에서 예열을 거둔다).
  * @returns dump 된 DOM — 표지 없이 끝났으면 그때까지 받은 것(판정은 호출자가 한다). 실시간 상한 + 10초(최소 30초) 안에 안 끝나면 던진다.
+ *   크롬이 표준 출력에 아무것도 안 내고 스스로 끝나면(뜨다 죽었다) 끝난 사유를 note 로 적고 새 프로필로 **한 번** 다시 띄운다.
  */
 /**
  * 크롬의 «코드 서명 복제»를 끈다 — 맥 크롬은 뜰 때마다 앱 번들 전체(파일 1,348개 · 약 1.5GB)를 사용자 임시 영역의
@@ -122,7 +123,8 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
     const pageUrl = server ? server.url + "page.html" : `file://${path.join(dir, "page.html")}`;
     const aborted = () => new Error("크롬 띄우기를 거뒀다(abort)");
     if (signal?.aborted) throw aborted();
-    return await new Promise((resolve, reject) => {
+    //  크롬 한 번 띄우기 — 표지가 오면 그때까지 받은 것을, 스스로 끝나면 받은 것과 끝난 사유(code · signal · stderr 머리)를 준다.
+    const launch = (profileName) => new Promise((resolve, reject) => {
       const child = spawn(chrome, [...withCloneOff([
         "--headless=old", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
         // ⚠ 맥에서 세션(launchd Background 도메인)이 새 프로필로 크롬을 띄우면 «키체인 발견할 수 없음» 모달이 **사람 화면**에
@@ -134,14 +136,16 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
         "--disable-client-side-phishing-detection", "--no-pings", "--disable-domain-reliability",
         "--disable-breakpad", "--disable-crash-reporter",
         // ⚠ user-data-dir 을 반드시 temp 로 — 없으면 크롬이 실 HOME 을 건드려 러너의 HOME 가드가 깨진다
-        `--user-data-dir=${path.join(dir, "profile")}`,
+        `--user-data-dir=${path.join(dir, profileName)}`,
         // --timeout 은 **실시간** 상한이다. 이게 없으면 페이지가 타이머를 계속 걸 때 가상시간이 더디게 흘러
         //  --virtual-time-budget 만으로는 안 끝난다(ctx-rclick-runtime 실측 90초).
         //  args — 부르는 쪽이 더하는 인자(예: `--window-size=1400,900` — 넓은 폭 미디어 쿼리를 재야 하는 시험, #4443).
         ...args,
         `--timeout=${timeoutMs}`, `--virtual-time-budget=${virtualTimeBudget}`, "--dump-dom",
       ]), pageUrl], { env: { ...process.env, HOME: dir }, stdio: ["ignore", "pipe", "pipe"] });
-      closed = new Promise((r) => child.once("close", r));
+      const myClose = new Promise((r) => child.once("close", r));
+      const before = closed;
+      closed = Promise.all([before, myClose]);   // 치우기(finally)는 띄운 크롬을 전부 기다린다
       let out = "", errOut = "", settled = false;
       const onAbort = () => done(reject, aborted());
       const done = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); signal?.removeEventListener("abort", onAbort); try { child.kill("SIGKILL"); } catch (_) { /* 이미 끝났다 */ } fn(v); };
@@ -157,18 +161,57 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
       //   (CI 실측 2026-10-09: «기타» → «���타», session-history-side-runtime H9 가 무작위로 빨갰다 · headless-chrome-decode.test.mjs).
       child.stdout.setEncoding("utf8");
       child.stderr.setEncoding("utf8");
-      child.stdout.on("data", (b) => { firstOutMs ||= Date.now() - t0; out += b; if (out.includes(marker)) done(resolve, out); });
+      child.stdout.on("data", (b) => { firstOutMs ||= Date.now() - t0; out += b; if (out.includes(marker)) done(resolve, { out }); });
       child.stderr.on("data", (b) => { firstOutMs ||= Date.now() - t0; errOut += b; });
       child.on("error", (e) => done(reject, e));
-      child.on("close", () => done(resolve, out));
+      child.on("close", (code, sig) => done(resolve, { out, why: `code ${code} · signal ${sig}${errOut.trim() ? ` · stderr: ${errOut.trim().slice(0, 600)}` : ""}` }));
       signal?.addEventListener("abort", onAbort, { once: true });
     });
+    const first = await launch("profile");
+    if (first.out || signal?.aborted) return first.out;
+    //  표준 출력에 한 글자도 없이 스스로 끝났다 — 페이지가 매달린 것(그땐 상한까지 아무것도 안 내다 위 타이머가 던진다)이 아니라
+    //   크롬이 뜨다 죽은 것이다. CI 실측(2026-12-12 run 49023346345 · run-picker-models-runtime): 크롬이 3.3초 만에 출력 없이 끝나
+    //   «페이지가 결과를 안 냈다(out=null)» 로 빨갰다 — 그때 stderr 를 안 남겨 까닭을 못 가렸다. 이제 끝난 사유를 적고 새 프로필로
+    //   한 번만 다시 띄운다(두 번째도 비면 빈 채로 돌려준다 — 판정은 호출자가 한다).
+    console.log(`note  크롬이 아무것도 내지 않고 끝났다(${first.why}) — 새 프로필로 한 번 다시 띄운다`);
+    const second = await launch("profile-2");
+    if (!second.out) console.log(`note  다시 띄운 크롬도 아무것도 내지 않고 끝났다(${second.why})`);
+    return second.out;
   } finally {
     breather?.close();
     server?.close();
     await new Promise((r) => { const t = setTimeout(r, 3000); closed.then(() => { clearTimeout(t); r(); }); });
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
     catch (e) { console.log(`note  임시 디렉터리를 못 지웠습니다(${e.code}) — ${dir}`); }
+  }
+}
+
+/**
+ * 크롬 `--remote-debugging-port=0` 이 프로필 폴더에 쓰는 DevToolsActivePort(«포트\n/devtools/browser/<id>»)에서 포트를 꺼낸다 —
+ *  **다 쓴 판만** 받는다(빈 파일 · 덜 쓴 파일 · 모양이 다른 파일은 null).
+ *  ⚠ 크롬은 이 파일을 만든 뒤에 쓴다(한 번에 바꿔 끼우는 쓰기가 아니다) — 있기만 하고 비어 있는 순간이 있다. 실측(2026-12-14 맥미니):
+ *   8개를 함께 40번 띄워 촘촘히 읽자 3번 «빈 파일» 을 먼저 봤다. «있다» 만 보고 한 번 읽은 시험은 포트가 "" 가 되어 그 뒤 /json 이
+ *   내내 실패했고 «크롬 페이지 대상이 15초 안에 안 섰다» 로 끝났다(md-mermaid-runtime — CI 머지 큐 run 48822372837 · 맥 -P 8 로
+ *   48회 중 1회). 같은 줄을 app-ui-focus-runtime · frame-scroll-keep-runtime 도 복사해 들고 있었다.
+ * @returns {number | null}
+ */
+export function parseDevtoolsActivePort(text) {
+  const m = /^(\d{1,5})\r?\n\/devtools\/browser\/\S/.exec(String(text ?? ""));
+  if (!m) return null;
+  const port = Number(m[1]);
+  return port >= 1 && port <= 65535 ? port : null;
+}
+
+/** 프로필 폴더의 DevToolsActivePort 가 다 쓰일 때까지(상한 timeoutMs — 병렬 시험에선 크롬이 늦게 뜬다) 기다려 포트를 돌려준다. 끝내 못 읽으면 null. */
+export async function waitDevtoolsPort(profileDir, { timeoutMs = 30_000, stepMs = 50 } = {}) {
+  const pf = path.join(profileDir, "DevToolsActivePort");
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    let port = null;
+    try { port = parseDevtoolsActivePort(readFileSync(pf, "utf8")); } catch (_) { port = null; }
+    if (port) return port;
+    if (Date.now() >= until) return null;
+    await new Promise((r) => setTimeout(r, stepMs));
   }
 }
 

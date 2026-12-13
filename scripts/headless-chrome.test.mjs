@@ -16,6 +16,9 @@
 //     (러너는 예열이 실패해도 시험을 그대로 띄운다 — 판정은 시험이 제 상한으로 한다)
 //  H6‴ 예열을 거두면(signal) 매달린 크롬을 죽이고 곧바로 ok=false — 러너가 중단·--fail-fast 에서 남은 예열을 안 기다린다
 //  H7 진짜 크롬이 있으면 — 예열 페이지가 정말 표지를 낸다(페이지가 깨지면 예열이 매번 «실패» 로 헛돌아도 시험은 초록이다)
+//  H8 크롬이 표준 출력에 아무것도 안 내고 끝나면(뜨다 죽었다) 끝난 사유(code · stderr)를 알리고 새 프로필로 한 번 다시 띄워 그 DOM 을 준다
+//     (CI 2026-12-12 run 49023346345 run-picker-models-runtime «out=null» — 크롬이 3.3초 만에 출력 없이 끝났고 까닭이 안 남았다)
+//  H8‴ 두 번 다 비면 빈 채로 돌려준다 — 던지지 않고, 세 번째는 안 띄운다
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,6 +64,8 @@ if (mode === 'writer') {
 }
 if (mode === 'holder') spawn(process.execPath, ['-e', ${JSON.stringify(HELPER)}, profile, 'holder', '5000'], { stdio: ['ignore', 'inherit', 'inherit'] });
 if (mode === 'hang') { setTimeout(() => {}, 60000); return; }   // 아무것도 안 낸 채 매달린다 — 첫 기동이 막힌 크롬 흉내
+//  뜨다 죽는 크롬 흉내 — 표준 출력엔 아무것도 없이 stderr 한 줄과 134 로 끝난다(crashfirst 는 첫 프로필에서만)
+if (mode === 'crashalways' || (mode === 'crashfirst' && path.basename(profile) === 'profile')) { process.stderr.write('fake chrome: crashed on start\\n'); process.exit(134); }
 process.stdout.write('DIR=' + path.dirname(profile) + '\\n' + (mode === 'nomarker' ? 'NO-MARKER' : mode === 'warm' ? '<pre id="out">' + process.env.FAKE_PRINT + '</pre>' : '<pre>RESULT[]ENDRESULT</pre>') + '\\n');
 if (mode === 'nomarker') process.exit(0);
 setTimeout(() => {}, 20000);   // 진짜 크롬처럼 다 뱉고도 매달린다 — 호출자가 SIGKILL 로 끊는다
@@ -109,6 +114,21 @@ try {
     ok(!h5.threw && h5.dom.includes("ENDRESULT"), "H5 끝내 못 지우는 디렉터리면 던지지 않고 받은 DOM 을 돌려준다", String(h5.threw || ""));
     ok(said.some((l) => l.startsWith("note") && l.includes(h5.dir)), "H5′ 대신 못 지운 자리를 알린다", JSON.stringify(said));
     if (h5.dir) { try { chmodSync(path.join(h5.dir, "profile", "locked"), 0o755); } catch (_) { /* 이미 없다 */ } rmSync(h5.dir, { recursive: true, force: true }); }
+  }
+
+  //  H8 — 뜨다 죽는 크롬. 알림은 console.log 로 나간다.
+  {
+    const said = [];
+    const log = console.log;
+    console.log = (...a) => { said.push(a.join(" ")); };
+    let h8, h8b;
+    try { h8 = await run("crashfirst"); h8b = await run("crashalways"); } finally { console.log = log; }
+    const died = said.filter((l) => l.startsWith("note") && l.includes("아무것도 내지 않고 끝났다"));
+    ok(!h8.threw && h8.dom.includes("RESULT[]ENDRESULT"), "H8 크롬이 아무것도 안 내고 끝나면 새 프로필로 한 번 다시 띄워 그 DOM 을 준다", String(h8.threw || ""));
+    ok(died.length >= 1 && /code 134/.test(died[0]) && /crashed on start/.test(died[0]), "H8′ 끝난 사유(code · stderr)를 알린다", JSON.stringify(said));
+    ok(!!h8.dir && !existsSync(h8.dir), "H8″ 다시 띄운 뒤에도 임시 디렉터리가 지워져 있다", h8.dir);
+    ok(!h8b.threw && h8b.dom === "" && died.length === 3 && /다시 띄운 크롬도/.test(died[2]), "H8‴ 두 번 다 비면 빈 채로 돌려준다(던지지 않고 · 세 번째는 안 띄운다)",
+      JSON.stringify({ threw: String(h8b.threw || ""), dom: h8b.dom, said }));
   }
 
   const h4 = await run("holder");

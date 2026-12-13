@@ -237,7 +237,19 @@ test("K5 앱이 500 → 결과 response 500(본문 함께) · K6 앱 포트 닫�
     assert.equal(res.status_code, 500);
     assert.match(Buffer.from(String(res.body_b64), "base64").toString(), /"got":\{"a":1\}/);
   } finally { await r.done(); }
-  const appPort = await freePort();   // 아무도 안 듣는 포트
+  //  K6 앱 포트 = 아무도 안 듣는 1번(키트 시험들의 DEAD 「127.0.0.1:1」 과 같은 자리 — listen(0) 은 이 번호를 절대 내주지 않는다).
+  //   ⚠ «받고 닫은 빈 포트»(freePort)를 쓰면 안 된다: 닫은 번호는 다음 listen(0) 에 다시 나간다. 실측(2026-12-14, 리눅스 6.8 ·
+  //   32768–60999): «받고 닫기» 바로 뒤 listen(0) 두 번(이 시험의 가짜 게이트웨이 · 검사 층)이 그 번호를 받은 것이 3만 번 중 12번.
+  //   그러면 검사 층이 가짜 게이트웨이(404)나 제 자신(401)에 닿아 outcome 이 response 가 된다(CI 머지 큐 run 48839902379 —
+  //   «+ 'response' - 'app_unreachable'»). 병렬로 도는 다른 시험 프로세스도 그 번호를 받을 수 있다.
+  const appPort = 1;
+  const refused = await new Promise<boolean>((r) => {
+    const s = net.connect(appPort, "127.0.0.1");
+    s.setTimeout(2000, () => { s.destroy(); r(false); });   // 거부도 연결도 없이 매달리면 그것도 전제가 깨진 것이다
+    s.once("connect", () => { s.destroy(); r(false); });
+    s.once("error", () => r(true));
+  });
+  assert.ok(refused, "127.0.0.1:1 에 누가 듣고 있다 — 이 시험의 전제(아무도 안 듣는 앱 포트)가 이 기계에서 깨졌다");
   const api = await startApi();
   const g = await startGuard(appPort, { LIVELY_API_URL: api.url });
   try {

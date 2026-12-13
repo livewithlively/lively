@@ -18,7 +18,7 @@
 //
 //  fail-first(2026-11-29 실측): TERM_SRC=<돌연변이> —
 //   · fitTerm 이 접은 줄을 더하지 않게(d.rows + foldRows → d.rows) 하면 R1 · R2 · R3 가 빨갛다.
-//   · 맨 아래 판정(atBottom)을 늘 참으로 하면 R4 가 빨갛다.
+//   · 맨 아래 판정(atBottom)을 늘 참으로 하면 R4 가 빨갛다(2026-12-14 R4 를 «확인 · 판정 · 측정 한 구간» 으로 고친 뒤에도 다시 봤다).
 //   · 옛 terminal.ts 는 __foldForTest 가 없어 «페이지 스크립트 오류» 로 빨갛다.
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -97,11 +97,26 @@ var TM = (new Function(document.getElementById('tmsrc').textContent + '\\n;retur
     R.r2 = { shown: !!st && !st.hidden, stRows: stRows, pink: pink, aboveStatus: sc[visible - 2],
       stTopRow: sr ? Math.round((sr.top - scr.top) / cellH) : null, stBottomIn: sr ? Math.round(sr.bottom) <= Math.round(hr.bottom) : null };
     R.r3 = { talkVisibleN: sc.slice(0, visible).filter(function (s) { return /^대화/.test(s); }).length };
-    // R4 — 위로 굴린다 · 다시 맨 아래로
-    term.scrollLines(-5); await sleep(30); F.scan(); await sleep(30);
-    R.r4 = { up: !!st && st.hidden };
-    term.scrollToBottom(); await sleep(30); F.scan(); await sleep(30);
-    R.r4.down = !!st && !st.hidden;
+    // R4 — 위로 굴린다 · 다시 맨 아래로. 「지금 그 자리에 있다」 확인 · 판정 · 측정을 **한 동기 구간**에서 한다(그 사이엔 어떤 이벤트도 못 낀다).
+    //  ⚠ 왜(2026-12-14 실측 — CI 머지 큐 3회 · 맥미니 -P 8 로 40회 중 1회): 접기(R1)가 터미널을 4줄 늘리면 브라우저가 xterm 뷰포트의
+    //   scrollTop 을 새 끝(224 = 16줄 × 14px)으로 줄이고, 그 scroll 이벤트는 **다음 프레임**에 온다. 가상 시간 헤드리스 크롬에선 그 프레임이
+    //   언제 올지 정해져 있지 않다 — scrollLines(-5) 바로 뒤에 오면 xterm 이 «사람이 맨 아래로 굴렸다» 로 읽어 되돌린다(viewportY 11 → 16,
+    //   그 뒤 판정은 맨 아래 기준이라 상태 줄 판이 선 채 → {"up":false}). 제품 판정이 틀린 게 아니라 시험의 전제(위에 있다)가 깨진 것이다.
+    //   늦은 이벤트는 한 번뿐이라 다시 굴리면 선다. 끝내 못 세우면 null 로 남겨 빨갛게 한다(건너뛰지 않는다).
+    var judgeAt = function (wantBottom) {
+      var b = term.buffer.active, y = b.viewportY, base = b.baseY;
+      if ((y === base) !== wantBottom) return null;
+      F.scan();
+      return { y: y, base: base, hidden: !!st && st.hidden };
+    };
+    var up = null, upTries = 0;
+    while (!up && upTries < 4) { upTries++; term.scrollLines(-5); await sleep(30); up = judgeAt(false); }
+    await sleep(30);
+    R.r4 = { up: !!up && up.hidden, upTries: upTries, upAt: up };
+    var down = null, downTries = 0;
+    while (!down && downTries < 4) { downTries++; term.scrollToBottom(); await sleep(30); down = judgeAt(true); }
+    await sleep(30);
+    R.r4.down = !!down && !down.hidden; R.r4.downTries = downTries; R.r4.downAt = down;
     // R6 ① — 접은 직후처럼 잠금을 건 채(잠금은 setFold 가 건다 — 여기선 R2 이후 풀려 있으니 R5 직후에 잰다)
     prompt = '안녕'; draw(); await sleep(60);
     // R5 — 잠금이 풀려 있으니 곧바로 편다

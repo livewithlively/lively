@@ -149,6 +149,29 @@ process.stdin.on("end", () => setTimeout(() => {
   process.exit(0);
 }, ${ms}));
 `);
+// 붙잡힌 스텁 — 그 세션의 문 파일(SB/release.<session_id>)이 설 때까지(상한 capMs) 기록을 미룬다. 시험이 어댑터의 **응답 뒤에** 문을 연다:
+//  어댑터가 러너를 기다리는 판이면 응답이 상한만큼 늦고, 기다리지 않으면 러너는 기동 시간만 쓴다(느린 자리에서도 제품 타임박스에 안 걸린다).
+const heldStub = (name, capMs) => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
+import { appendFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+let stdin = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (c) => { stdin += c; });
+process.stdin.on("end", () => {
+  let sid = ""; try { sid = String(JSON.parse(stdin).session_id || ""); } catch { /* */ }
+  const until = Date.now() + ${capMs};
+  const go = () => {
+    if (!existsSync(join(${JSON.stringify(SB)}, "release." + sid)) && Date.now() < until) return void setTimeout(go, 20);
+    appendFileSync(${JSON.stringify(join(CAP, name + ".log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin, harness: process.env.LIVELY_HARNESS || "", only: process.env.LIVELY_HOOK_ONLY || "", skip: process.env.LIVELY_HOOK_SKIP || "", budget: process.env.LIVELY_HOOK_EVENT_BUDGET_MS || "" }) + "\\n");
+    process.exit(0);
+  };
+  go();
+});
+`);
+// 뒤 작업이 남았나 — 번호표(job.*)·자물쇠(lock.*) 이름들(빈 배열 = 띄운 뒤 작업이 모두 끝났다). 번호표는 뒤 작업이 자물쇠를 잡은 뒤에,
+//  자물쇠는 일을 끝낸 뒤에 걷힌다(cursor-adapter.mjs runDeferred) — 그래서 둘 다 없으면 러너 호출까지 다 끝났다. 상한까지 기다린다.
+const bgBusy = () => { try { return readdirSync(join(SB, ".lively", "cursor-bg")).filter((f) => /^(job|lock)\./.test(f)); } catch { return []; } };
+const waitBgIdle = (ms) => { const end = Date.now() + ms; while (bgBusy().length && Date.now() < end) sleepMs(50); return bgBusy(); };
 const resetCaps = () => { rmSync(CAP, { recursive: true, force: true }); mkdirSync(CAP, { recursive: true }); };
 const RUNNERS = ["run-custom.mjs", "work-flag.mjs", "session-preload.mjs", "sync-harness-assets.mjs", "stop-writeback-gate.mjs"];
 const BASE = { conversation_id: "conv-1", generation_id: "gen-1", model: "m", cursor_version: "2026.10.19", workspace_roots: ["/ws"], transcript_path: "/t/conv-1.jsonl", session_id: "sess-1" };
@@ -169,8 +192,12 @@ try {
     isOneObject(r) ? ok("R2[A2] 비JSON stdin → 유효 JSON 한 줄") : bad("R2[A2] 비JSON stdin → 유효 JSON 한 줄", JSON.stringify([r.status, r.stdout]));
   }
 
-  // 위 행들이 띄운 뒤 작업(#5647 — 미룬 이벤트)이 끝난 뒤에 스텁을 심는다. 아니면 늦게 도는 자식이 스텁을 불러 다음 행을 오염시킨다.
-  sleepMs(2000);
+  // 위 행들이 띄운 뒤 작업(#5647 — 미룬 이벤트)이 **다 끝난 뒤에** 스텁을 심는다. 아니면 늦게 도는 자식이 스텁을 불러 다음 행을 오염시킨다.
+  //  ⚠ 끝남을 시간으로 어림하지 않는다(종전 고정 2초): 위 행들은 한 세션(sess-1)에 뒤 작업 여섯을 띄우고, 그것들은 세션별 차례로 하나씩
+  //   돈다 — 작업마다 node 를 셋(뒤 작업 · 없는 러너 둘) 띄우는 값이 느린 자리(윈도우 CI)에선 2초를 넘었다. 늦게 돈 뒤 작업이 막 심은
+  //   스텁을 불러 R3b 가 «run-custom 2회»(첫째가 Stop · 또는 둘째가 늦은 것)로 빨갰다(run 48133394183 · 48791558766). 맥에서 뒤 작업 기동을
+  //   3초 늦추는 주입으로 같은 오염을 재현했다(그땐 R9 · R14 · R16 · R18a 가 빨갰다 — 늦은 작업이 어느 행에 닿느냐의 차이).
+  eq("R2b[E9] 앞 행들의 뒤 작업이 끝나 번호표·자물쇠가 남지 않는다(상한 30초 — 그 뒤에 스텁을 심는다)", waitBgIdle(30000), []);
   mkdirSync(HOOKS, { recursive: true });
   for (const f of RUNNERS) stub(f);
 
@@ -369,20 +396,25 @@ try {
     rmSync(join(TMP, "lively-hooks", "sess-1.cursor-carry"), { force: true });   // 다음 행의 beforeSubmitPrompt 맥락에 새지 않게
   }
   // [E6] 출력이 안 쓰이는 이벤트 — 즉시 {} · 러너는 뒤에서 각 1회.
-  //  세 이벤트를 **다른 세션**으로 먼저 다 보내고 뒤 작업을 한꺼번에 기다린다. 뒤 작업은 세션마다 차례로 돌아(R45) 같은 세션이면
-  //  이벤트마다 느린 러너 둘(3초+3초)을 따로 기다려 18초가 든다 — 이 파일이 CI 파일 예산(45s) 끝에 걸려 있던 몫이다(#5922).
+  //  세 이벤트를 **다른 세션**으로 먼저 다 보내고 뒤 작업을 한꺼번에 기다린다(뒤 작업은 세션마다 차례로 돈다 — R45).
+  //  러너는 붙잡힌 스텁(상한 4초)이고, 시험은 어댑터가 답한 **뒤에** 그 세션의 문을 연다 — 어댑터가 러너를 기다리는 판이면 응답이
+  //   상한만큼(러너 둘이면 8초) 늦어 R42 의 «즉시» 가 빨갛다.
+  //  ⚠ 종전엔 러너를 3초씩 재웠다: 윈도우 CI 에서 스텁 node 기동이 2초를 넘으면 work-flag(제품 타임박스 T.workFlag 5초)가 기록 전에
+  //   잘려 R42b 가 «sessionEnd work-flag 0회» 로 빨갰다(run 48832740448 — got [1,0,"SessionEnd"], 그 파일 60초). 문은 응답 직후 열리므로
+  //   이제 러너는 기동 시간만 쓴다(종전 3초+3초 기다림도 사라졌다 — 맥 실측 이 블록 6.3~6.7초 → 0.3~0.4초 · 리눅스 CI 파일 예산 45초).
   {
     resetCaps();
-    slowStub("run-custom.mjs", 3000); slowStub("work-flag.mjs", 3000);
+    heldStub("run-custom.mjs", 4000); heldStub("work-flag.mjs", 4000);
     const evs = [["sessionEnd", "SessionEnd"], ["subagentStop", "SubagentStop"], ["preCompact", "PreCompact"]];
     const sidOf = (ev) => `e6-${ev}`;
     for (const [ev] of evs) {
       const t0 = Date.now();
       const r = runAdapter(ev, { ...BASE, conversation_id: sidOf(ev), session_id: sidOf(ev) });
       const took = Date.now() - t0;
+      writeFileSync(join(SB, `release.${sidOf(ev)}`), "");
       eq(`R42[E6] ${ev} → {} · ${took < 2500 ? "즉시" : took + "ms"}`, [outOf(r), took < 2500], [{}, true]);
     }
-    waitCap("run-custom.mjs", evs.length); waitCap("work-flag.mjs", evs.length);
+    waitCap("run-custom.mjs", evs.length, 20000); waitCap("work-flag.mjs", evs.length, 20000);
     const of = (name, ev) => capOf(name).filter((c) => { try { return JSON.parse(c.stdin).session_id === sidOf(ev); } catch { return false; } });
     for (const [ev, claudeEv] of evs)
       eq(`R42b[E6] ${ev} 러너 각 1회 · 이벤트 ${claudeEv}`, [of("run-custom.mjs", ev).length, of("work-flag.mjs", ev).length, of("run-custom.mjs", ev)[0]?.argv?.[0]], [1, 1, claudeEv]);

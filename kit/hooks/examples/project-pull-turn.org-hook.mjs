@@ -112,7 +112,14 @@ function writeMarker(projDir, patch) {
     const file = path.join(projDir, ".lively", "project.json");
     const prev = readMarker(projDir) || {};
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ ...prev, ...patch }, null, 2) + "\n");
+    //  임시 파일 → rename. 그 자리에 바로 쓰면(비우고 쓰기) 같은 순간 이 표식을 읽는 쪽이 빈 파일 · 반쪽 JSON 을 본다 — 기록 범위
+    //   (record-scope findProjectMarker)는 «표식 없음» 으로 읽어 그 세션을 범위 밖으로 보고, 다른 받기 · 올리기 판(뒤에서 받는 판 포함)은
+    //   빈 것을 prev 로 읽고 그 위에 써서 project_id · last_pull 을 잃는다. CI 실측(2026-12-08 run 48130872256): 뒤에서 받는 판이 표식을
+    //   고쳐 쓰는 순간 읽은 시험이 «Unexpected end of JSON input». rename 이 실패하면(윈도우는 대상을 누가 열고 있으면 EPERM 등) 종전처럼 직접 쓴다.
+    const text = JSON.stringify({ ...prev, ...patch }, null, 2) + "\n";
+    const tmp = `${file}.${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); }
+    catch { try { fs.unlinkSync(tmp); } catch { /* 없으면 그만 */ } fs.writeFileSync(file, text); }
   } catch { /* 캐시 실패는 무해 — 다음 턴에 서버가 다시 답한다 */ }
 }
 

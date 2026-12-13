@@ -6,7 +6,7 @@
 //  설정 정본은 서버(컴퓨터별), 판정은 로컬 사본으로. 사본이 아직 없으면 종전 동작(어디서나).
 //  단언은 문구가 아니라 부작용으로 — 사본 파일 · 가짜 게이트웨이 요청 로그 · 출력 JSON 칸 · 표식 파일.
 //  네트워크 없음(가짜 send · 127.0.0.1 가짜 게이트웨이) · 실 홈 무접촉(sandboxEnv).
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, symlinkSync, utimesSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, symlinkSync, utimesSync, statSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -177,6 +177,32 @@ if (!WIN) {
   check("S3 코덱스는 부모 클로드의 CLAUDE_PROJECT_DIR 를 안 본다", rs.sessionDirOf({ env, input: { cwd: "/i" }, cwd: "/p", harness: "codex" }) === "/i");
   check("S4 커서는 입력 cwd 가 없으면 CURSOR_PROJECT_DIR", rs.sessionDirOf({ env, input: {}, cwd: "/p", harness: "cursor" }) === "/u");
   check("S5 아무것도 없으면 프로세스 cwd", rs.sessionDirOf({ env: {}, input: null, cwd: "/p", harness: "codex" }) === "/p");
+}
+
+// ══ 사본 쓰기 — 윈도우 rename 이 «남이 잠깐 열고 있음» 으로 실패하면 짧게 다시 한다 ══════════════════
+//  실측(2026-12-12 CI windows run 49023346345): 아래 P2 의 setScope 가 100ms 감시로 사본을 읽던 프록시와 겹쳐 EPERM 으로 시험이 죽었다.
+//  윈도우를 이 기계에서 못 띄우므로 rename 자리를 바꿔 끼워 잰다(renameRetrying 의 rename · win · sleep).
+{
+  const failing = (codes) => { const seen = []; return { seen, rename: () => { seen.push("try"); const c = codes.shift(); if (c) { const e = new Error(c); e.code = c; throw e; } } }; };
+  const slept = [];
+  const a = failing(["EPERM", "EBUSY", "EACCES"]);
+  let threw = null; try { rs.renameRetrying("x", "y", { rename: a.rename, win: true, sleep: (ms) => slept.push(ms) }); } catch (e) { threw = e; }
+  check("W1 윈도우: EPERM · EBUSY · EACCES 가 잠깐 나면 다시 해서 성공한다(네 번째에 성공 · 10·20·40ms 쉼)", !threw && a.seen.length === 4 && slept.join() === "10,20,40", JSON.stringify({ threw: threw?.code, tries: a.seen.length, slept }));
+  const b = failing(Array(20).fill("EPERM"));
+  threw = null; try { rs.renameRetrying("x", "y", { rename: b.rename, win: true, sleep: () => {} }); } catch (e) { threw = e; }
+  check("W2 윈도우: 끝내 안 풀리면 정해진 횟수 뒤에 그 오류를 던진다(무한히 안 기다린다)", threw?.code === "EPERM" && b.seen.length === rs.RENAME_RETRY_MS.length + 1, JSON.stringify({ threw: threw?.code, tries: b.seen.length }));
+  const c = failing(["EPERM"]);
+  threw = null; try { rs.renameRetrying("x", "y", { rename: c.rename, win: false, sleep: () => {} }); } catch (e) { threw = e; }
+  check("W3 윈도우 밖: 다시 하지 않는다(POSIX 의 EACCES·EPERM 은 권한 문제라 기다려도 안 풀린다)", threw?.code === "EPERM" && c.seen.length === 1, JSON.stringify({ threw: threw?.code, tries: c.seen.length }));
+  const d = failing(["ENOENT"]);
+  threw = null; try { rs.renameRetrying("x", "y", { rename: d.rename, win: true, sleep: () => {} }); } catch (e) { threw = e; }
+  check("W4 윈도우: 잠깐의 잠김이 아닌 오류(ENOENT)는 바로 던진다", threw?.code === "ENOENT" && d.seen.length === 1, JSON.stringify({ threw: threw?.code, tries: d.seen.length }));
+  //  끝내 못 바꾸면 임시 파일을 치운다 — 이름이 매번 달라(pid · 시각) 남기면 아무도 안 치운다. 대상 자리를 비지 않은 폴더로 막아 rename 을 실패시킨다.
+  const sb = sandbox();
+  mkdirSync(join(sb.lively, rs.SETTINGS_FILE, "blocker"), { recursive: true });
+  threw = null; try { setScope(sb.lively, "work_folders"); } catch (e) { threw = e; }
+  const left = readdirSync(sb.lively).filter((n) => n.endsWith(".tmp"));
+  check("W5 사본을 끝내 못 바꾸면 던지고 임시 파일은 남기지 않는다", !!threw && left.length === 0, JSON.stringify({ threw: threw?.code, left }));
 }
 
 // ══ 설정 사본 · 서버 맞추기(가짜 send) ═══════════════════════════════════════

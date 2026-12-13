@@ -31,7 +31,7 @@ let POST_DELAY_MS = 0;  // ⑧ 뒤에서 올리는 판을 오래 살려 두는 �
 let POST_FAIL = [];     // ⑧ 앞에서부터 하나씩 꺼내 그 상태로 POST 를 거절한다(예: [503] · [403, 403, …])
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, "http://x");
-  requests.push({ method: req.method, path: u.pathname });
+  requests.push({ method: req.method, path: u.pathname, t: Date.now() });   // t — 받은 시각(⑦ 기다림을 훅 안에서 잰다)
   const m = u.pathname.match(/^\/api\/ui\/v6\/sessions\/([^/]+)\/log(\/watermark)?$/);
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -210,59 +210,64 @@ try {
   const A = (text) => JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } }) + "\n";
   const U = (text) => JSON.stringify({ type: "user", message: { role: "user", content: text } }) + "\n";
   const lastText = (body) => body.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.type === "assistant").map((r) => r.message.content.map((c) => c.text).join("")).pop();
+  //  기다림 = 워터마크 GET 을 받은 때부터 그 조각 POST 를 받은 때까지(가짜 게이트웨이의 받은 시각). 훅은 GET 뒤에 답이 적히길 기다리고
+  //   (settleLastReply) 곧바로 POST 한다 — 그 사이엔 기다림과 파일 읽기뿐이다. ⚠ 종전엔 훅 프로세스 전체 시간(띄우기 포함)을 재서,
+  //   CI 윈도우가 무거운 시험과 겹친 순간 node 를 띄우는 데만 2초 넘게 들어 «안 기다림 < 1.5초» 가 빨갰다(2026-12-11 run 48776845014: 2480ms).
+  //   틀린 훅은 상한(약 4초)까지 기다리므로 GET→POST 로 재면 띄우는 시간과 무관하게 둘이 갈린다.
+  const settleWait = () => {
+    const g = requests.find((r) => r.method === "GET" && r.path.endsWith("/log/watermark"));
+    const p = requests.find((r) => r.method === "POST" && r.path.endsWith("/log"));
+    return g && p ? p.t - g.t : NaN;
+  };
   {
     reset();
     const tp = await mkTranscript("t9.jsonl", U("영상 만들어 줘") + A("영상을 굽는 중입니다."));
     const late = setTimeout(() => { fs.appendFileSync(tp, A("밝은 판을 만들어 열었습니다.\n\n경로: /tmp/v1.mp4")); }, 400);
-    const t0 = Date.now();
     await runHook({ session_id: "s9", transcript_path: tp, last_assistant_message: "밝은 판을 만들어 열었습니다.\n\n경로: /tmp/v1.mp4" });
     clearTimeout(late);
     assert.equal(appends.length, 1, "한 번 올린다");
     assert.equal(lastText(appends[0].body), "밝은 판을 만들어 열었습니다.\n\n경로: /tmp/v1.mp4",
       "🔴 마지막 답이 0.4초 늦게 적혔는데 직전 진행 문장까지만 올렸다 — 중앙 기록이 최신 답을 잃는다");
-    assert.ok(Date.now() - t0 < 3000, "기다림은 답이 적히는 만큼만");
+    //  답은 시험 시작 0.4초 뒤에 적힌다 — 그보다 오래(상한 약 4초까지) 기다리면 틀렸다.
+    assert.ok(settleWait() < 2000, `기다림은 답이 적히는 만큼만(${settleWait()}ms)`);
     ok("⑦ 마지막 답이 늦게 적혀도 그 답까지 올린다");
   }
   {
     reset();
     const tp = await mkTranscript("t10.jsonl", U("q") + A("다 됐어요."));
-    const t0 = Date.now();
     await runHook({ session_id: "s10", transcript_path: tp, last_assistant_message: "다 됐어요." });
     assert.equal(appends.length, 1);
     assert.equal(lastText(appends[0].body), "다 됐어요.");
-    assert.ok(Date.now() - t0 < 1500, `이미 적혀 있으면 기다리지 않는다(${Date.now() - t0}ms)`);
+    assert.ok(settleWait() < 2000, `이미 적혀 있으면 기다리지 않는다(${settleWait()}ms)`);
     ok("⑦ 이미 적혀 있으면 바로 올린다");
   }
   {
     reset();
     //  답 하나가 text 블록 둘로 나뉘어 두 줄로 적힌다 — 마지막 답 글은 둘을 이은 것이다.
     const tp = await mkTranscript("t11.jsonl", U("q") + A("첫 문단. ") + A("둘째 문단."));
-    const t0 = Date.now();
     await runHook({ session_id: "s11", transcript_path: tp, last_assistant_message: "첫 문단. 둘째 문단." });
     assert.equal(appends.length, 1);
-    assert.ok(Date.now() - t0 < 1500, `블록이 나뉘어 적혀도 마지막 블록이 끝부분이면 맞다(${Date.now() - t0}ms)`);
+    assert.ok(settleWait() < 2000, `블록이 나뉘어 적혀도 마지막 블록이 끝부분이면 맞다(${settleWait()}ms)`);
     ok("⑦ 블록이 나뉘어 적힌 답도 알아본다");
   }
   {
     reset();
     //  끝내 안 적히면(하네스가 그 줄을 안 쓰는 판) 상한에서 접고 있는 만큼 올린다 — 세션을 막지 않는다.
     const tp = await mkTranscript("t12.jsonl", U("q") + A("진행 중"));
-    const t0 = Date.now();
     await runHook({ session_id: "s12", transcript_path: tp, last_assistant_message: "끝내 안 적히는 답" });
-    const took = Date.now() - t0;
+    const took = settleWait();
     assert.equal(appends.length, 1, "상한 뒤에도 있는 만큼은 올린다");
     assert.equal(lastText(appends[0].body), "진행 중");
-    assert.ok(took >= 3500 && took < 7000, `상한(약 4초)에서 접는다 — ${took}ms`);
+    assert.ok(took >= 3500 && took < 6000, `상한(약 4초)에서 접는다 — ${took}ms`);
     ok("⑦ 끝내 안 적히면 상한에서 접고 있는 만큼 올린다");
   }
   {
     reset();
     //  답 글을 모르면(구 하네스 · 비Claude) 기다리지 않는다 — 종전 그대로.
     const tp = await mkTranscript("t13.jsonl", U("q") + A("진행 중"));
-    const t0 = Date.now();
     await runHook({ session_id: "s13", transcript_path: tp });
     assert.equal(appends.length, 1);
-    assert.ok(Date.now() - t0 < 1500, `답 글이 없으면 기다리지 않는다(${Date.now() - t0}ms)`);
+    assert.ok(settleWait() < 2000, `답 글이 없으면 기다리지 않는다(${settleWait()}ms)`);
     ok("⑦ 답 글을 모르면 종전 그대로(기다리지 않음)");
   }
 
