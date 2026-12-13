@@ -32,6 +32,7 @@ const APP = "cupg";                 // 이 시험만 쓰는 앱 키 — 남의 �
 const BULK_APP = "cupg-bulk";
 const LEFT_APP = "cupg-left";       // «완전한 목록» 으로 빠지는 시험 — 다른 시험의 단위를 건드리지 않게 앱을 따로 쓴다
 const PROV_APP = "cupg-prov";       // 보류로 돌린 단위를 서버 목록이 다시 정하지 않는지(B5) — 같은 이유로 따로
+const VIA_APP = "cupg-via";         // (#5999) 제공자 축(N 행) — «전부» 로 빠지는 줄을 세므로 같은 이유로 따로
 const TEAM_SLACK = "T_CUPG";       // 이관 시험용 슬랙 팀(인스턴스)
 const NOTION_INST = "cupg-notion";
 const COLLECTOR_KEYS = ["pgtest-cu-slack", "pgtest-cu-gmail", "pgtest-cu-gmail-c", "pgtest-cu-notion"];
@@ -77,8 +78,8 @@ const healthRow = async (member, connector = "*") => (await itemsPool.query(
 
 async function cleanup() {
   await itemsPool.query(`DELETE FROM collect_unit WHERE app = ANY($1::text[]) OR (app='slack' AND instance=$2) OR (app='notion' AND instance=$3)
-                           OR (app='gmail' AND lower(ref) = ANY($4::text[]))`, [[APP, BULK_APP, LEFT_APP, PROV_APP], TEAM_SLACK, NOTION_INST, MEMBERS.map((m) => `${m}@cupg.test`)]);
-  await itemsPool.query(`DELETE FROM source WHERE external_system = ANY($1::text[]) OR (external_system='slack' AND external_instance=$2)`, [[APP, BULK_APP, LEFT_APP, PROV_APP], TEAM_SLACK]);
+                           OR (app='gmail' AND lower(ref) = ANY($4::text[]))`, [[APP, BULK_APP, LEFT_APP, PROV_APP, VIA_APP], TEAM_SLACK, NOTION_INST, MEMBERS.map((m) => `${m}@cupg.test`)]);
+  await itemsPool.query(`DELETE FROM source WHERE external_system = ANY($1::text[]) OR (external_system='slack' AND external_instance=$2)`, [[APP, BULK_APP, LEFT_APP, PROV_APP, VIA_APP], TEAM_SLACK]);
   await itemsPool.query(`DELETE FROM knowledge WHERE external_system='notion' AND external_instance=$1`, [NOTION_INST]);
   await itemsPool.query(`DELETE FROM collect_assignee_state WHERE member_id = ANY($1::text[])`, [MEMBERS]);
   await itemsPool.query(`DELETE FROM connector_run WHERE collector_id IN (SELECT id FROM org_collector WHERE key = ANY($1::text[]))`, [COLLECTOR_KEYS]).catch(() => {});
@@ -854,6 +855,113 @@ try {
       root2.route === "lively_collector" && root2.kind === "page" && root2.visibility === "viewers" && root2.owner_member == null,
       JSON.stringify([root2.route, root2.kind, root2.visibility, root2.owner_member]));
     await itemsPool.query(`DELETE FROM knowledge WHERE name LIKE 'pgtest-cu-%'`);
+  }
+
+  // ── N (#5999 · 설계 #4930 §5) 제공자 축 — 누가 어느 제공자의 계정(claude · chatgpt)으로 봤나(seen_via) ──
+  {
+    const viaOf = async (ref, m) => (await itemsPool.query(
+      `SELECT x.seen_via, x.ai, x.verified_at IS NOT NULL AS verified FROM collect_unit_member x JOIN collect_unit u ON u.id = x.unit_id
+        WHERE u.app=$1 AND u.ref=$2 AND x.member_id=$3`, [VIA_APP, ref, m])).rows[0];
+    const seen = async (ref, m) => (await viaOf(ref, m))?.seen_via ?? null;
+    const vlist = (member, refs, o = {}) => listing(member, refs, { app: VIA_APP, ...o });
+    const vlistAs = (member, refs, provider, complete) => store.recordUnitListing({
+      member, app: VIA_APP, connector: "Cupg", instance: "", items: refs.map((r) => ({ ref: r, kind: "private_channel", name: `#${r}` })),
+      verified: true, provider, complete });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    //  N1 — 롤 도중 옛 게이트웨이는 새 칸을 모른 채 쓴다. 아래 문장은 이 칸이 생기기 전 코드(6fadadda6)의 목록 기록 문장 그대로다.
+    await vlist(A, ["v-old"]);
+    const uOld = await unitBy("v-old", VIA_APP);
+    const oldIns = await itemsPool.query(
+      `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at)
+       VALUES($1, $2, COALESCE((SELECT max(priority) FROM collect_unit_member WHERE unit_id=$1), 0) + 10, 'listing',
+              CASE WHEN $3::boolean THEN now() END)
+       ON CONFLICT (unit_id, member_id) DO UPDATE SET seen_at = now(),
+          verified_at = COALESCE(collect_unit_member.verified_at, EXCLUDED.verified_at)
+       RETURNING (xmax = 0) AS joined`, [uOld.id, B, true]);
+    chk("N1 옛 코드 꼴의 INSERT(새 칸 없이)가 새 스키마에서 선다 — seen_via 는 {claude} · 제공자를 생략한 목록도 {claude}",
+      oldIns.rows[0].joined === true && same(await seen("v-old", B), ["claude"]) && same(await seen("v-old", A), ["claude"]),
+      JSON.stringify([await viaOf("v-old", A), await viaOf("v-old", B)]));
+
+    //  N2 — 목록이 본 제공자를 적는다.
+    await vlist(A, ["v1"]);
+    await vlistAs(A, ["v1"], "chatgpt");
+    const both = await seen("v1", A);
+    await vlistAs(A, ["v1"], "chatgpt"); await vlist(A, ["v1"]);
+    const again = await seen("v1", A);
+    await vlistAs(B, ["v1"], "chatgpt");
+    const u1 = await unitBy("v1", VIA_APP);
+    //  토큰 수집기가 올린 줄(ai=false — unit-readers 의 INSERT 꼴 그대로): 칸의 기본값 {claude} 가 들어가지만 Claude 가 본 것이 아니다.
+    for (const m of [C, D]) {
+      await itemsPool.query(`INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at, ai) VALUES($1,$2,90,'collector',now(),false)`, [u1.id, m]);
+    }
+    const tokenRow = await seen("v1", C);
+    await vlistAs(C, ["v1"], "chatgpt");
+    const cChatgpt = await viaOf("v1", C);
+    await vlist(C, ["v1"]);
+    const cThenClaude = await viaOf("v1", C);
+    await vlist(D, ["v1"]);
+    const dClaude = await viaOf("v1", D);
+    chk("N2 새 줄은 그 제공자 하나 · 있던 줄에는 덧붙는다(다시 봐도 한 번) · ai=false 줄의 기본값 {claude} 는 chatgpt 가 보면 {chatgpt} 로 바뀐다(덧붙지 않는다) · ai 는 그대로",
+      same(both, ["claude", "chatgpt"]) && same(again, ["claude", "chatgpt"]) && same(await seen("v1", B), ["chatgpt"])
+        && same(tokenRow, ["claude"]) && same(cChatgpt.seen_via, ["chatgpt"]) && cChatgpt.ai === false
+        && same(cThenClaude.seen_via, ["chatgpt", "claude"]) && cThenClaude.ai === false
+        && same(dClaude.seen_via, ["claude"]) && dClaude.ai === false,
+      JSON.stringify({ both, again, b: await seen("v1", B), tokenRow, cChatgpt, cThenClaude, dClaude }));
+
+    //  N3 — «전부» 빼기는 그 제공자가 본 것만 거둔다.
+    await vlist(A, ["v2", "v3", "v5"]);                     // Claude 로: v2 · v3 · v5
+    await vlistAs(A, ["v2", "v4", "v5"], "chatgpt");        // ChatGPT 로: v2 · v4 · v5   → v2·v5 둘 다 · v3 Claude 만 · v4 ChatGPT 만
+    const src = await store.storeUnitItems((await unitBy("v2", VIA_APP)).id, [item("via-m1", "둘 다로 본 채널의 글")], { member: A });
+    const g = await vlistAs(A, ["v5"], "chatgpt", true);    // ChatGPT 로 볼 수 있는 것 전부 = v5
+    const afterG = { v1: await seen("v1", A), v2: await viaOf("v2", A), v3: await seen("v3", A), v4: await viaOf("v4", A), v5: await seen("v5", A), old: await seen("v-old", A) };
+    chk("N3 ChatGPT 의 «전부» 는 ChatGPT 로만 본 줄만 지운다 — 둘 다로 본 줄은 chatgpt 만 떨어지고 줄 · 확인 · 자료 열람이 남는다 · Claude 로만 본 줄은 그대로",
+      g.left === 1 && afterG.v4 == null && same(afterG.v2.seen_via, ["claude"]) && afterG.v2.verified === true && same(afterG.v1, ["claude"])
+        && same(afterG.v3, ["claude"]) && same(afterG.old, ["claude"]) && same(afterG.v5, ["claude", "chatgpt"])
+        && await canSeeSource(src.source_ids[0], A),
+      JSON.stringify({ left: g.left, afterG }));
+    const c = await vlist(A, ["v6"], { complete: true });   // Claude 로 볼 수 있는 것 전부 = v6
+    const afterC = { v1: await viaOf("v1", A), v2: await viaOf("v2", A), v3: await viaOf("v3", A), v5: await viaOf("v5", A), v6: await seen("v6", A), old: await viaOf("v-old", A) };
+    chk("N3b Claude 의 «전부» 는 Claude 로만 본 줄을 종전처럼 지운다 · ChatGPT 로도 본 줄은 claude 만 떨어지고 남는다",
+      c.left === 4 && afterC.v1 == null && afterC.v2 == null && afterC.v3 == null && afterC.old == null
+        && same(afterC.v5?.seen_via, ["chatgpt"]) && afterC.v5.verified === true && same(afterC.v6, ["claude"]),
+      JSON.stringify({ left: c.left, afterC }));
+
+    //  N4 — 담당은 (구성원, 제공자) 쌍이다. 출시 스위치(org_runtime_config.collect_chatgpt_enabled)가 관문이다.
+    const sw = (await itemsPool.query(`SELECT collect_chatgpt_enabled AS v FROM org_runtime_config WHERE id=1`)).rows[0];
+    const setSwitch = (v) => itemsPool.query(`UPDATE org_runtime_config SET collect_chatgpt_enabled = $1 WHERE id=1`, [v]);
+    try {
+      await activate("v5", VIA_APP); await activate("v6", VIA_APP);
+      const mine = async (provider) => (await store.listAssignedUnits(A, provider ? { provider } : {})).filter((u) => u.app === VIA_APP).map((u) => u.ref).sort();
+      await setSwitch(null);
+      const off = { claude: await mine(), chatgpt: await mine("chatgpt") };
+      await setSwitch(true);
+      const on = { claude: await mine(), chatgpt: await mine("chatgpt") };
+      const u5 = await unitBy("v5", VIA_APP);
+      const byClaude = await store.advanceUnitCursor(u5.id, { member: A }, { cursor: { ts: "1" } });
+      const byChatgpt = await store.advanceUnitCursor(u5.id, { member: A, provider: "chatgpt" }, { cursor: { ts: "2" } });
+      chk("N4 ChatGPT 로만 본 단위는 스위치가 꺼져 있으면 아무 판에도 안 실린다 · 켜면 그 사람의 ChatGPT 판에만 실린다 · 읽은 위치도 그 판만 옮긴다",
+        same(off, { claude: ["v6"], chatgpt: [] }) && same(on, { claude: ["v6"], chatgpt: ["v5"] })
+          && byClaude.ok === false && byClaude.reason === "not_assignee" && byChatgpt.ok === true && (await unitBy("v5", VIA_APP)).cursor.ts === "2",
+        JSON.stringify({ off, on, byClaude, byChatgpt }));
+      //  같은 사람이 두 제공자로 본 단위 — Claude 로그인이 끊기면 ChatGPT 판이 이어 모은다 · Claude 가 돌아오면 다시 Claude 판.
+      await vlistAs(A, ["v6"], "chatgpt");
+      const before = { claude: await mine(), chatgpt: await mine("chatgpt") };
+      //  끝난 시각을 앞 행들(E2 — 지금 + 몇 초)보다 뒤로 못박는다 — 더 이른 결과는 나중 결과를 덮지 못한다.
+      const later = (min) => new Date(Date.now() + min * 60_000).toISOString();
+      await outcome(A, "cr-via-1", "broken", later(1));
+      const broken = { claude: await mine(), chatgpt: await mine("chatgpt") };
+      await outcome(A, "cr-via-2", "ok", later(2));
+      const healed = { claude: await mine(), chatgpt: await mine("chatgpt") };
+      chk("N5 두 제공자로 본 단위는 Claude 가 먼저 · Claude 로그인이 끊겨도 ChatGPT 판이 이어 모은다 · 회복되면 다시 Claude",
+        same(before, { claude: ["v6"], chatgpt: ["v5"] }) && same(broken, { claude: [], chatgpt: ["v5", "v6"] }) && same(healed, before),
+        JSON.stringify({ before, broken, healed }));
+      //  쪼개기 — 자식은 부모의 한 조각이라, 그 사람이 부모를 본 계정으로 자식도 본다.
+      await store.splitUnit((await unitBy("v6", VIA_APP)).id, [{ ref: "v6-kid", kind: "private_channel", viewers: [A] }], { member: A, isAdmin: false });
+      chk("N6 쪼갠 자식 줄은 부모 줄의 seen_via 를 물려받는다", same(await seen("v6-kid", A), ["claude", "chatgpt"]), JSON.stringify(await viaOf("v6-kid", A)));
+    } finally {
+      await setSwitch(sw?.v ?? null);
+    }
   }
 } catch (e) {
   bad("예외", e?.stack ?? String(e));

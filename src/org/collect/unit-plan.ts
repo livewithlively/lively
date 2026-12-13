@@ -18,7 +18,7 @@
 //
 //  설계 정본: 지식 connect-collect-tobe-claude-connector-4213 §2. 사양·엣지 표: as-built 지식 «수집 단위 표».
 import { detectAuthFailure } from "../../node/task-failure.js";
-import { isCollectProvider, type CollectProvider } from "./run-provider.js";
+import { COLLECT_PROVIDERS, isCollectProvider, type CollectProvider } from "./run-provider.js";
 
 export const COLLECT_ROUTES = ["lively_collector", "member_ai", "liv_direct"] as const;
 export type CollectRoute = (typeof COLLECT_ROUTES)[number];
@@ -81,6 +81,11 @@ export interface PlanCandidate {
    *  그 사람의 토큰 수집기가 이 단위를 읽어 «볼 수 있다» 가 확인됐을 뿐, AI 계정으로 모으는 후보는 아니다. 비면 true(종전).
    */
   ai?: boolean;
+  /**
+   * (#5999 · 설계 #4930 §5) 이 사람이 **어느 제공자의 계정으로** 이 단위를 봤나 — 그 제공자로만 담당 후보다(후보 = (구성원, 제공자) 쌍).
+   *  비면 ['claude'] — 이 칸이 생기기 전의 줄은 모두 Claude 계정으로 본 것이다. 빈 배열이면 어느 제공자로도 후보가 아니다.
+   */
+  seen_via?: readonly CollectProvider[];
 }
 export interface PlanHealth {
   member_id: string;
@@ -116,9 +121,18 @@ export interface PlanUnit {
 }
 export type PlanAssignee =
   | { kind: "collector"; collector_id: number }
-  | { kind: "member"; member_id: string; rank: number };
+  /**
+   * provider = 그 사람의 어느 제공자 계정으로 모으나. **claude 면 칸을 싣지 않는다** — Claude 만 있는 워크스페이스의 담당 판정이 이 축이
+   *  생기기 전과 글자 하나 다르지 않게(표면 · 시험이 이 모양을 통째로 견준다). 읽을 때는 assigneeProvider 로.
+   */
+  | { kind: "member"; member_id: string; rank: number; provider?: CollectProvider };
 export type PlanReason = "ok" | "not_active" | "collector_off" | "no_viewer" | "all_unhealthy";
-export interface PlanSkip { member_id: string; state: AssigneeState; connector: string }
+/**
+ * 건너뛴 후보 한 쌍. state «gated» = 그 제공자의 길이 이 워크스페이스에서 닫혀 있다(출시 스위치) — 건강 표에 적는 상태가 아니라 판정이
+ *  그 자리에서 내는 값이다(저장하지 않는다 · 알림 대상이 아니다). 건강 상태 넷으로 담으면 «로그인 끊김» 알림이나 «한도» 표시가 잘못 뜬다.
+ *  provider 는 claude 면 싣지 않는다(위 PlanAssignee 와 같은 까닭).
+ */
+export interface PlanSkip { member_id: string; state: AssigneeState | "gated"; connector: string; provider?: CollectProvider }
 export interface UnitPlan {
   unit_id: number;
   assignee: PlanAssignee | null;
@@ -126,7 +140,26 @@ export interface UnitPlan {
   /** 건강하지 않아 건너뛴 후보(순서대로) — «왜 2순위가 모으나» 와 알림 대상의 재료. */
   skipped: PlanSkip[];
 }
-export interface PlanOpts { now: number }
+export interface PlanOpts {
+  now: number;
+  /**
+   * (#5999) 관문 — 이 워크스페이스에서 지금 담당이 될 수 있는 **Claude 밖의** 제공자. 비면 Claude 만이다(다른 제공자는 출시 스위치가
+   *  켜져야 열린다 — unit-store.planUnits 가 스위치를 읽어 넘긴다). Claude 는 늘 열려 있다. 관문을 판정 **안에서** 보는 까닭: 담당 판정을
+   *  부르는 자리가 여럿이라(맡은 단위 · 주기 틱 · 읽은 위치 · 단위 보기) 한 자리만 관문을 보면 자리마다 다른 담당을 본다.
+   */
+  providers?: readonly CollectProvider[];
+}
+
+/** 담당(구성원)의 제공자 — 칸이 없으면 claude. */
+export function assigneeProvider(a: { provider?: CollectProvider }): CollectProvider {
+  return a.provider ?? "claude";
+}
+
+/** 이 후보가 설 수 있는 제공자 — 본 제공자(seen_via · 비면 claude) 가운데 아는 것을 **제공자 순서대로**(claude 먼저). */
+export function candidateProviders(c: Pick<PlanCandidate, "seen_via">): CollectProvider[] {
+  const seen = c.seen_via ?? ["claude"];
+  return COLLECT_PROVIDERS.filter((p) => seen.includes(p));
+}
 
 export type HealthIndex = Map<string, PlanHealth>;
 const hkey = (member: string, provider: CollectProvider, connector: string): string => `${member}\u0000${healthKey(provider, connector)}`;
@@ -187,15 +220,25 @@ export function planUnit(unit: PlanUnit, idx: HealthIndex, opts: PlanOpts): Unit
   const ordered = orderCandidates(pool);
   if (!ordered.length) return { ...base, assignee: null, reason: "no_viewer", skipped: [] };
   const skipped: PlanSkip[] = [];
+  //  (#5999 · 설계 §5) 후보는 (구성원, 제공자) 쌍이다 — 줄 순서(위)가 먼저이고 같은 사람 안에서는 제공자 순서(claude 먼저).
+  //   건강은 그 제공자의 줄만 본다: 한 사람의 Claude 로그인이 끊겨도 그 사람이 ChatGPT 로 본 단위는 ChatGPT 로 이어 모은다(반대도).
+  //   rank 는 사람의 순번이다(쌍의 순번이 아니다) — Claude 만 있는 줄에서 종전 값과 같다.
   for (let i = 0; i < ordered.length; i++) {
     const m = ordered[i];
-    //  (#5999) 구성원 후보는 아직 «그 사람의 Claude 계정» 하나다 — 후보가 (구성원, 제공자) 쌍이 되는 것은 단위 표가 «어느 제공자로
-    //   보나» 를 가진 뒤다(설계 §5 seen_via). 그때까지 다른 제공자의 건강 줄은 담당 판정에 닿지 않는다.
-    const h = healthOf(idx, m.member_id, "claude", unit.connector, opts.now);
-    if (h.ok) return { ...base, assignee: { kind: "member", member_id: m.member_id, rank: i + 1 }, reason: "ok", skipped };
-    skipped.push({ member_id: m.member_id, state: h.row.state, connector: h.row.connector });
+    for (const provider of candidateProviders(m)) {
+      const tag = provider === "claude" ? {} : { provider };
+      if (provider !== "claude" && !(opts.providers ?? []).includes(provider)) {
+        skipped.push({ member_id: m.member_id, state: "gated", connector: unit.connector, ...tag });
+        continue;
+      }
+      const h = healthOf(idx, m.member_id, provider, unit.connector, opts.now);
+      if (h.ok) return { ...base, assignee: { kind: "member", member_id: m.member_id, rank: i + 1, ...tag }, reason: "ok", skipped };
+      skipped.push({ member_id: m.member_id, state: h.row.state, connector: h.row.connector, ...tag });
+    }
   }
-  return { ...base, assignee: null, reason: "all_unhealthy", skipped };
+  //  건강 때문에 건너뛴 쌍이 하나도 없으면(관문에 걸린 쌍뿐 · 본 제공자가 없는 줄뿐) «모을 수 있는 사람이 없다» 다 — 끊긴 사람이 없는데
+  //   «모두 끊김» 이라 하면 멈춘 단위 알림 · 화면이 고칠 수 없는 끊김을 찾는다.
+  return { ...base, assignee: null, reason: skipped.some((s) => s.state !== "gated") ? "all_unhealthy" : "no_viewer", skipped };
 }
 
 // ── ② «다시 로그인» 알림 대상 ─────────────────────────────────────────────────
@@ -217,9 +260,10 @@ export function noticeTargets(plans: readonly UnitPlan[], idx: HealthIndex): Not
   const out = new Map<string, NoticeTarget>();
   for (const p of plans) {
     if (p.reason !== "all_unhealthy") continue;
-    const first = p.skipped.find((s) => s.state === "login_broken" || s.state === "connector_missing");
+    //  (#5999) Claude 쌍만 본다 — 이 알림의 문구 · 가야 할 화면 · 중복 막기 키가 모두 Claude 것이다. 다른 제공자의 끊김은 받는 사람과
+    //   문구가 사유마다 달라(설계 §8) 그 길의 알림과 함께 놓는다. 그때까지 ChatGPT 쌍의 끊김으로 «Claude 에 다시 로그인» 을 보내지 않는다.
+    const first = p.skipped.find((s) => (s.provider ?? "claude") === "claude" && (s.state === "login_broken" || s.state === "connector_missing"));
     if (!first) continue;
-    //  건너뛴 후보는 모두 Claude 줄이다(planUnit 머리 주석) — 알림도 Claude 줄의 «이번 끊김에 알렸나» 를 본다.
     const h = healthRowOf(idx, first.member_id, "claude", first.connector);
     if (h && h.notified_at != null && h.notified_at >= h.since) continue;
     const kind = first.state === "login_broken" ? "login" : "connector";
@@ -522,10 +566,14 @@ export function collectorAuthFailed(logTail: string | null | undefined): boolean
   return /(^|[^0-9])401([^0-9]|$)/.test(t) && /unauthorized|invalid[_\s-]*(api[_\s-]*)?token|authentication|api key/i.test(t);
 }
 
-/** 읽은 위치를 옮길 수 있나 — 지금 담당만(담당이 아닌 실행의 늦은 보고는 거절. 자료는 좌표로 합쳐지므로 해가 없다). */
-export function canAdvanceCursor(plan: UnitPlan, by: { member?: string | null; collector_id?: number | null }): boolean {
+/**
+ * 읽은 위치를 옮길 수 있나 — 지금 담당만(담당이 아닌 실행의 늦은 보고는 거절. 자료는 좌표로 합쳐지므로 해가 없다).
+ *  (#5999) 담당은 (구성원, 제공자) 쌍이다 — 같은 사람이어도 다른 제공자의 판은 담당이 아니다(그 제공자의 계정이 그 단위를 어디까지
+ *  읽었는지는 다른 제공자의 판이 모른다). by.provider 를 비우면 claude(이 축이 생기기 전부터 부르던 자리).
+ */
+export function canAdvanceCursor(plan: UnitPlan, by: { member?: string | null; collector_id?: number | null; provider?: CollectProvider | null }): boolean {
   const a = plan.assignee;
   if (!a) return false;
-  if (a.kind === "member") return !!by.member && by.member === a.member_id;
+  if (a.kind === "member") return !!by.member && by.member === a.member_id && (by.provider ?? "claude") === assigneeProvider(a);
   return by.collector_id != null && Number(by.collector_id) === a.collector_id;
 }

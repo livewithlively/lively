@@ -8,6 +8,9 @@
 //   unsupported — 수집 실행이 아직 못 읽는 앱(구글 드라이브 · 깃허브 …).
 //   «연결돼 있나» 는 줄에 굳혀 두지 않는다 — 연결 제안(linkSuggestionsFor)이 부를 때마다 그 사람의 지금 커넥터로 잰다(연결하면 제안에서 빠진다).
 //   읽었는데 결과가 오류 모양이면 tries·tried_at 을 올리고 LINK_RETRY_DAYS 동안 다시 싣지 않는다 · LINK_MAX_TRIES 번에서 멈춘다.
+//   (#5999) 시도는 **제공자마다 따로** 센다(TRY_COLS) — Claude 판은 tries·tried_at, ChatGPT 판은 chatgpt_tries·chatgpt_tried_at.
+//    한 제공자의 계정이 못 여는 링크(그 계정에 앱이 연결돼 있지 않다 · 권한이 다르다)가 다른 제공자의 판에서까지 빠지지 않게.
+//    읽음(read)은 제공자와 무관하다 — 누가 읽었든 그 문서는 그 문서의 단위에 들어갔다.
 //  ── 공개범위(다온 판단, 상민님 확인 전) ──
 //   · 링크로 읽은 문서는 **그 문서의 단위**에 넣는다(링크가 있던 단위가 아니다). 그 단위의 «모을지» 결정을 따른다 — 모으지 않기로 한 단위 ·
 //     라이블리 수집기 경로 단위 · 남이 «나만» 으로 잡은 단위에는 넣지 않는다(읽은 사람을 구성원으로 더하지도 않는다).
@@ -31,6 +34,16 @@ import { CLAUDE_COLLECT_APPS, type LinkedRead, type PlannedLink } from "./collec
 import type { AppLink } from "./link-plan.js";
 import { getUnit, recordUnitListing, storeUnitItems } from "./unit-store.js";
 import { guardedSql, guardsByUnitId, requestProof } from "./unit-proof.js";
+import type { CollectProvider } from "./run-provider.js";
+
+/**
+ * (#5999 · 설계 #4930 §5) 제공자마다의 시도 칸. Claude 는 이 축이 생기기 전의 칸 그대로다 — 롤 도중 옛 게이트웨이도 그 칸을 쓰고,
+ *  Claude 판이 내는 문장이 종전과 글자 하나 다르지 않다. 칸 이름은 이 표에서만 나온다(문장에 끼워 넣는 글자가 바깥 입력이 아니다).
+ */
+const TRY_COLS: Readonly<Record<CollectProvider, { tries: string; at: string }>> = {
+  claude: { tries: "tries", at: "tried_at" },
+  chatgpt: { tries: "chatgpt_tries", at: "chatgpt_tried_at" },
+};
 
 /** 오류 모양으로 끝난 링크를 다시 실을 때까지(일) · 그만 실을 시도 수. */
 export const LINK_RETRY_DAYS = 7;
@@ -76,11 +89,13 @@ async function purgeOldLinks(nowMs: number): Promise<void> {
  * 한 단위의 저장된 글에서 찾은 링크를 기록한다 — (앱 · 대상 · 링크가 나온 단위) 한 줄 · 또 보면 seen_count + 1 · 읽은 줄은 그대로 «읽음».
  *  done.readTargets = 이번 판에 링크로 읽어 넣은 대상(link-plan.linkKey 꼴) → 넣은 단위 — 그 줄은 바로 «읽음» 과 그 단위로 적는다.
  *  done.tried = 이번 판에 읽었지만 결과가 오류 모양이던 대상 — **새로 적는 줄만** 시도 1(이미 있던 줄은 storeLinkedReads 가 올렸다).
+ *  done.provider = 그 판의 제공자(비우면 claude) — 새로 적는 줄의 시도 1 은 **그 제공자의 칸**에 적는다.
  *  메일함 단위의 글이면 아무것도 안 적는다. **던지지 않는다.**
  */
 export async function recordLinks(member: string, unit: { id: number; app: string; ref: string }, links: readonly AppLink[],
-  done: { readTargets?: ReadonlyMap<string, number>; tried?: ReadonlySet<string> } = {}, nowMs = Date.now()): Promise<{ recorded: number; skipped: number }> {
+  done: { readTargets?: ReadonlyMap<string, number>; tried?: ReadonlySet<string>; provider?: CollectProvider } = {}, nowMs = Date.now()): Promise<{ recorded: number; skipped: number }> {
   if (LINK_SKIP_SOURCE_APPS.has(unit.app)) return { recorded: 0, skipped: links.length };
+  const tc = TRY_COLS[done.provider ?? "claude"];
   const readTargets = done.readTargets ?? new Map<string, number>();
   const tried = done.tried ?? new Set<string>();
   const rows = links.filter((l) => !LINK_SKIP_APPS.has(l.app) && !pointsToItself(unit, l));
@@ -94,7 +109,7 @@ export async function recordLinks(member: string, unit: { id: number; app: strin
       const triedNow = target == null && (tried.has(key) || (!!threadKey && tried.has(threadKey)));
       const state = linkState(l.app, target != null);
       await itemsPool.query(
-        `INSERT INTO collect_link(app, ref, kind, url, channel, thread, from_unit_id, member_id, state, read_at, target_unit_id, tries, tried_at)
+        `INSERT INTO collect_link(app, ref, kind, url, channel, thread, from_unit_id, member_id, state, read_at, target_unit_id, ${tc.tries}, ${tc.at})
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9, CASE WHEN $9 = 'read' THEN now() END, $10, CASE WHEN $11 THEN 1 ELSE 0 END, CASE WHEN $11 THEN now() END)
          ON CONFLICT (app, ref, from_unit_id) DO UPDATE SET
            seen_count = collect_link.seen_count + 1, last_seen_at = now(), url = EXCLUDED.url,
@@ -115,10 +130,16 @@ export async function recordLinks(member: string, unit: { id: number; app: strin
 /**
  * 그 사람의 그 앱 판에 실을 링크 — 읽을 차례(pending · 쉬는 중 아님 · 시도 상한 전)이고 **넣을 수 있는 대상**만. 오래된 것부터 · 같은 대상은 한 번.
  *  넣을 수 없는 대상(머리말 «상태»)은 줄은 그대로 두고 싣지만 않는다 — 조건이 풀리면(채널이 단위가 되고 구성원이 되면 · 공개범위를 켜면) 실린다.
+ *  (#5999) provider = 어느 제공자의 판에 실을 링크인가(비우면 claude). 그 제공자의 계정으로 열 수 있는 것만 싣는다:
+ *   · 쉬기 · 시도 상한은 그 제공자의 시도 칸으로 센다(다른 제공자의 실패는 안 본다).
+ *   · 슬랙 — 그 채널의 구성원 줄이 **그 제공자로 본 줄**일 때만(Claude 로만 본 채널의 링크를 ChatGPT 판이 열 수 없다).
+ *   · 노션 — Claude 는 종전대로(조건 없음). 다른 제공자는 그 사람이 그 제공자로 본 노션 단위가 하나라도 있을 때만 — 그 계정에 노션이
+ *     붙어 있다는 근거가 그것뿐이다. Claude 에 같은 조건을 걸지 않는 까닭: 지금 Claude 판은 노션 단위가 없는 사람의 노션 링크도 싣는다.
  */
-export async function pendingLinksFor(member: string, apps: readonly string[], limit: number): Promise<PlannedLink[]> {
+export async function pendingLinksFor(member: string, apps: readonly string[], limit: number, provider: CollectProvider = "claude"): Promise<PlannedLink[]> {
   const want = apps.filter((a) => LINK_READABLE_APPS.has(a));
   if (!want.length || limit <= 0) return [];
+  const tc = TRY_COLS[provider];
   try {
     const reviewedOnly = !(await axisOn("source"));   // 공개범위를 끈 워크스페이스 — 검토된(모으는 중인) 단위에만
     //  넣을 수 있는 대상만(머리말 «공개범위» — storeLinkedReads 와 같은 기준) · 쉬기 · 시도 상한은 그 사람의 그 대상 전체로.
@@ -128,10 +149,10 @@ export async function pendingLinksFor(member: string, apps: readonly string[], l
            FROM collect_link l
           WHERE l.member_id = $1 AND l.state = 'pending' AND l.app = ANY($2::text[])
             AND NOT EXISTS (SELECT 1 FROM collect_link l2 WHERE l2.member_id = $1 AND l2.app = l.app AND l2.ref = l.ref
-                             AND (l2.tries >= $3 OR l2.tried_at >= now() - make_interval(days => $4::int)))
+                             AND (l2.${tc.tries} >= $3 OR l2.${tc.at} >= now() - make_interval(days => $4::int)))
             AND (
               (l.app = 'slack' AND EXISTS (
-                 SELECT 1 FROM collect_unit u JOIN collect_unit_member m ON m.unit_id = u.id AND m.member_id = $1
+                 SELECT 1 FROM collect_unit u JOIN collect_unit_member m ON m.unit_id = u.id AND m.member_id = $1 AND m.seen_via @> ARRAY[$7::text]
                   WHERE u.app = 'slack' AND u.ref = l.channel AND u.state <> 'excluded' AND u.route = 'member_ai'
                     AND (u.visibility <> 'me' OR u.owner_member = $1)
                     AND (u.state = 'active' OR (NOT $5::boolean AND u.visibility <> 'all'))
@@ -141,10 +162,13 @@ export async function pendingLinksFor(member: string, apps: readonly string[], l
                   WHERE u.app = 'notion' AND u.ref = l.ref
                     AND (u.state = 'excluded' OR u.route <> 'member_ai' OR (u.visibility = 'me' AND u.owner_member IS DISTINCT FROM $1)
                          OR (u.state <> 'active' AND u.visibility = 'all') OR ${guardedSql("$1")}))
-                 AND (NOT $5::boolean OR EXISTS (SELECT 1 FROM collect_unit u WHERE u.app = 'notion' AND u.ref = l.ref AND u.state = 'active')))
+                 AND (NOT $5::boolean OR EXISTS (SELECT 1 FROM collect_unit u WHERE u.app = 'notion' AND u.ref = l.ref AND u.state = 'active'))
+                 AND ($7::text = 'claude' OR EXISTS (
+                   SELECT 1 FROM collect_unit u JOIN collect_unit_member m ON m.unit_id = u.id AND m.member_id = $1 AND m.seen_via @> ARRAY[$7::text]
+                    WHERE u.app = 'notion')))
             )
           ORDER BY l.app, l.ref, l.first_seen_at
-       ) x ORDER BY first_seen_at, id LIMIT $6`, [member, want, LINK_MAX_TRIES, LINK_RETRY_DAYS, reviewedOnly, limit]);
+       ) x ORDER BY first_seen_at, id LIMIT $6`, [member, want, LINK_MAX_TRIES, LINK_RETRY_DAYS, reviewedOnly, limit, provider]);
     return (r.rows as Array<{ id: number; app: string; ref: string; kind: string; channel: string | null; thread: string | null }>).map((x) => ({
       id: Number(x.id), app: x.app, ref: x.ref, kind: x.kind as PlannedLink["kind"],
       ...(x.channel ? { channel: x.channel } : {}), ...(x.thread ? { thread: x.thread, ts: x.ref.split(":")[1] } : {}),
@@ -169,13 +193,14 @@ async function markRead(member: string, r: Pick<LinkedRead, "app" | "ref" | "thr
   }
 }
 
-/** 결과가 오류 모양이던 대상 — 그 사람의 그 대상을 가리키는 (이미 있던) 줄의 시도 수를 올린다. */
-async function markTried(member: string, r: Pick<LinkedRead, "app" | "ref" | "thread" | "link">): Promise<void> {
+/** 결과가 오류 모양이던 대상 — 그 사람의 그 대상을 가리키는 (이미 있던) 줄의 시도 수를 올린다. (#5999) 그 판의 제공자 칸만. */
+async function markTried(member: string, r: Pick<LinkedRead, "app" | "ref" | "thread" | "link">, provider: CollectProvider): Promise<void> {
+  const tc = TRY_COLS[provider];
   if (r.app === "notion") {
-    await itemsPool.query(`UPDATE collect_link SET tries = tries + 1, tried_at = now() WHERE app = 'notion' AND ref = $1 AND member_id = $2 AND state = 'pending'`, [r.ref, member]);
+    await itemsPool.query(`UPDATE collect_link SET ${tc.tries} = ${tc.tries} + 1, ${tc.at} = now() WHERE app = 'notion' AND ref = $1 AND member_id = $2 AND state = 'pending'`, [r.ref, member]);
   } else {
     await itemsPool.query(
-      `UPDATE collect_link SET tries = tries + 1, tried_at = now()
+      `UPDATE collect_link SET ${tc.tries} = ${tc.tries} + 1, ${tc.at} = now()
         WHERE app = 'slack' AND member_id = $3 AND state = 'pending' AND (ref = $1 OR (channel = $2 AND thread = $4))`, [r.link.ref, r.ref, member, r.thread ?? ""]);
   }
 }
@@ -211,8 +236,9 @@ function readKeysOf(r: LinkedRead): string[] {
 /**
  * 링크로 읽은 문서를 **그 문서의 단위**에 넣는다(머리말 «공개범위»). 넣은 대상의 링크 줄은 «읽음». 결과가 오류 모양이면 시도 수를 올린다
  *  (정책으로 못 넣은 것은 시도로 세지 않는다 — 계획이 미리 거른다). **던지지 않는다.**
+ *  (#5999) provider = 그 판의 제공자(비우면 claude) — 시도는 그 제공자의 칸에 올리고, 링크로 읽어 구성원을 더할 때 «그 제공자로 봤다» 로 적는다.
  */
-export async function storeLinkedReads(member: string, reads: readonly LinkedRead[]):
+export async function storeLinkedReads(member: string, reads: readonly LinkedRead[], provider: CollectProvider = "claude"):
   Promise<LinkedStoreResult & { readTargets: Map<string, number>; tried: Set<string> }> {
   const res: LinkedStoreResult & { readTargets: Map<string, number>; tried: Set<string> } = {
     read: reads.length, stored: 0, created: 0, refused: 0, skipped: 0, held: 0, left: 0, failed: 0, readTargets: new Map(), tried: new Set(),
@@ -220,7 +246,7 @@ export async function storeLinkedReads(member: string, reads: readonly LinkedRea
   const failedRead = async (r: LinkedRead) => {
     res.failed++;
     for (const k of readKeysOf(r)) res.tried.add(k);
-    await markTried(member, r).catch(() => undefined);
+    await markTried(member, r, provider).catch(() => undefined);
   };
   let reviewedOnly: boolean | null = null;
   const axisOff = async () => (reviewedOnly ??= !(await axisOn("source")));
@@ -249,7 +275,7 @@ export async function storeLinkedReads(member: string, reads: readonly LinkedRea
           //  읽은 사람이 그 페이지를 볼 수 있다는 증거(그 사람 실행의 원문)로 단위를 올린다 — 후보 · 기본 «볼 수 있는 사람만».
           const lr = await recordUnitListing({
             member, app: "notion", connector: CLAUDE_COLLECT_APPS.notion, instance: r.instance,
-            items: [{ ref: r.ref, kind: r.kind === "database" ? "database" : "page", name: r.name ?? null }], verified: true,
+            items: [{ ref: r.ref, kind: r.kind === "database" ? "database" : "page", name: r.name ?? null }], verified: true, provider,
           }, { actor: member, source: "collect-link" });
           res.created += lr.created;
           unit = await unitByCoord(r.app, r.ref, r.instance);
@@ -257,7 +283,7 @@ export async function storeLinkedReads(member: string, reads: readonly LinkedRea
           //  있는 단위인데 이 사람이 구성원이 아니면 목록 증거로 더한다(읽었으니 볼 수 있다) — 공개범위는 그 단위의 것 그대로.
           await recordUnitListing({
             member, app: "notion", connector: CLAUDE_COLLECT_APPS.notion, instance: u.instance,
-            items: [{ ref: r.ref, kind: u.kind, name: u.name ?? r.name ?? null }], verified: true,
+            items: [{ ref: r.ref, kind: u.kind, name: u.name ?? r.name ?? null }], verified: true, provider,
           }, { actor: member, source: "collect-link" });
         }
       } else if (!u || !u.members.some((m) => m.member_id === member)) {

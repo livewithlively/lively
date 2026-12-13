@@ -8,6 +8,7 @@
 //                             수집 전 검토에서 사람이 단위마다 정한다(리브가 종류별로 먼저 제안 — 상민님 2026-10-16).
 //                             경로(라이블리 수집기 / 구성원 Claude 커넥터 / 리브 직접 연결) · 상태 · 읽은 위치 · 주기 · 메타데이터.
 //   · collect_unit_member   — 볼 수 있는 구성원 = 담당 후보. priority 가 작을수록 먼저 모은다(1순위가 끊기면 다음).
+//                             (#5999) seen_via = 그 사람이 어느 제공자의 계정(claude · chatgpt)으로 이 단위를 봤나 — 그 제공자로만 후보다.
 //                             verified_at 이 비면 «본인 신고만» — 후보(확인된 사람 뒤)일 뿐 자료는 열리지 않는다. 그 사람 커넥터로
 //                             실제로 읽은 것(서버가 연 목록 실행 · 그 사람 실행의 저장)이 확인되면 채워지고, 그때부터 자료를 본다.
 //   · collect_unit_source   — 단위로 모은 자료. 같은 자료가 여러 단위로 들어오면(같은 메일이 두 사람 메일함에) 행이 둘이고,
@@ -91,6 +92,12 @@ export async function initV6CollectUnit(pool: Pool): Promise<void> {
     --  false 는 그 사람의 토큰 수집기가 이 단위를 읽어 «볼 수 있다» 만 확인된 사람이다(자료는 열리고, AI 계정 후보 줄에는 안 선다).
     ALTER TABLE collect_unit_member ADD COLUMN IF NOT EXISTS ai BOOLEAN NOT NULL DEFAULT true;
     ${redefineCheck("collect_unit_member", "collect_unit_member_via_chk", "via IN ('listing','split','migrate','collector')")}
+    -- (#5999 · 설계 #4930 §5) 이 사람이 **어느 제공자의 계정으로** 이 단위를 봤나(claude · chatgpt). 담당 후보는 (구성원, 제공자) 쌍이고,
+    --  그 제공자가 여기 들어 있을 때만 후보다(ai 가 참일 때 — ai=false 줄은 AI 계정으로 본 적이 없어 이 칸의 기본값을 믿지 않는다).
+    --  기본값이 {claude} 인 까닭: 이 칸이 생기기 전의 줄은 모두 Claude 계정으로 본 것이고, 롤 도중 옛 게이트웨이의 INSERT(이 칸을 모른다)도
+    --  Claude 목록이다 — 기본값으로 들어가야 옛 코드가 적은 줄이 새 코드에서 그대로 Claude 후보로 읽힌다. CHECK 는 두지 않는다
+    --  (제공자가 늘 때 옛 CHECK 가 새 값을 막지 않게 — 읽는 쪽이 아는 값만 고른다).
+    ALTER TABLE collect_unit_member ADD COLUMN IF NOT EXISTS seen_via TEXT[] NOT NULL DEFAULT '{claude}';
   `);
 
   //  (#5999) 인증 후보 줄 — 이 단위를 읽을 수 있는 수집기. 수집기 하나가 인증 하나(조직 토큰 · 구성원 토큰 · 구성원 MCP 토큰)라

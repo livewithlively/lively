@@ -52,6 +52,11 @@ export async function initV6CollectTrigger(pool: Pool): Promise<void> {
       CONSTRAINT collect_link_state_chk CHECK (state IN ('pending','read','unsupported')));
     ALTER TABLE collect_link ADD COLUMN IF NOT EXISTS tries INT NOT NULL DEFAULT 0;
     ALTER TABLE collect_link ADD COLUMN IF NOT EXISTS tried_at TIMESTAMPTZ;
+    -- (#5999 · 설계 #4930 §5) 링크 읽기 시도는 제공자마다 따로 센다 — ChatGPT 판이 못 연 링크가 Claude 판의 시도 수를 올리면, 한쪽 계정에
+    --  그 앱이 연결돼 있지 않다는 이유로 다른 쪽이 읽을 수 있는 링크가 3번 만에 빠진다. Claude 는 지금 칸(tries · tried_at)을 그대로 쓴다 —
+    --  롤 도중 옛 게이트웨이도 그 칸을 쓴다. 새 칸은 기본값이 있어(0 · NULL) 옛 코드의 INSERT · UPDATE 가 그대로 선다.
+    ALTER TABLE collect_link ADD COLUMN IF NOT EXISTS chatgpt_tries INT NOT NULL DEFAULT 0;
+    ALTER TABLE collect_link ADD COLUMN IF NOT EXISTS chatgpt_tried_at TIMESTAMPTZ;
     CREATE INDEX IF NOT EXISTS collect_link_pending_idx ON collect_link(member_id, app) WHERE state = 'pending';
   `);
   try {
