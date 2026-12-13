@@ -1,0 +1,146 @@
+// 자동 소환 v2(#6183) 순수 로직 시험 — 사양(실험에서 고른 규칙)의 엣지 표를 행마다 하나씩 잠근다.
+// 행 번호(E·F·P·R·S)는 작성 때의 엣지 표와 같다. 실험 파이썬 pieces() 와의 대조(E9)는 실제 요청이 필요해 여기 두지 않는다.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, ranksOf, selectInjection, splitPieces, tailCp,
+} from "./recall-v2-logic.js";
+
+const rep = (ch: string, n: number) => ch.repeat(n);
+
+// ── 요청 나누기 ─────────────────────────────────────────────
+test("E1 빈 요청은 조각이 없다", () => {
+  assert.deepEqual(splitPieces(""), []);
+});
+
+test("E2 정확히 300자는 조각을 만들지 않는다(경계)", () => {
+  assert.deepEqual(splitPieces(rep("가", 300)), []);
+});
+
+test("E3 301자 한 문단은 300 + 1 두 조각", () => {
+  assert.deepEqual(splitPieces(rep("가", 301)), [rep("가", 300), "가"]);
+});
+
+test("E4 긴 문단은 300자씩 자르고 남은 것은 다음 짧은 문단과 잇는다", () => {
+  assert.deepEqual(splitPieces(`${rep("가", 650)}\n나다`), [rep("가", 300), rep("가", 300), `${rep("가", 50)}\n나다`]);
+});
+
+test("E5 짧은 문단은 이어 붙이되 300자를 넘으면 새 조각 · 빈 줄과 공백 줄은 버린다", () => {
+  const a = rep("가", 200), b = rep("나", 150), c = rep("다", 100);
+  assert.deepEqual(splitPieces(`${a}\n\n  \n${b}\n${c}`), [a, `${b}\n${c}`]);
+});
+
+test("E5b 이어 붙일 때 두 문단 합이 정확히 300자면 붙인다(경계 — 실험 파이썬과 같다)", () => {
+  const a = rep("가", 150), b = rep("나", 150), c = rep("다", 10);
+  assert.deepEqual(splitPieces(`${a}\n${b}\n${c}`), [`${a}\n${b}`, c]);
+});
+
+test("E6 요청 앞 2,000자만 본다", () => {
+  const p = splitPieces(rep("가", 5000));
+  assert.equal(p.join("").length, 2000);
+  assert.equal(p.length, 7);
+});
+
+test("E7 조각은 최대 8개", () => {
+  const p = splitPieces(Array.from({ length: 40 }, () => rep("가", 100)).join("\n"));
+  assert.equal(p.length, 8);
+});
+
+test("E8 이모지를 반으로 자르지 않는다(코드 포인트 기준)", () => {
+  const p = splitPieces(rep("😀", 400));
+  assert.equal(Array.from(p[0]).length, 300);
+  assert.equal(p[0], rep("😀", 300));
+  assert.equal(headCp("😀😀😀", 2), "😀😀");
+  assert.equal(tailCp("가😀나", 2), "😀나");
+});
+
+// ── 첫 단계 합치기 ───────────────────────────────────────────
+test("F1 조각 점수가 원문보다 높으면 그 문서의 벡터 점수는 조각 값", () => {
+  const out = fuseStage1(new Map([["a", 0.5]]), [new Map([["a", 0.9]])], new Map());
+  assert.equal(out[0].vec, 0.9);
+});
+
+test("F2·F3 한 채널에만 있는 문서는 다른 채널 몫이 0 · 최종 점수는 1/(60+벡터 순위) + 0.5/(60+BM25 순위)", () => {
+  const out = fuseStage1(new Map([["a", 0.70], ["b", 0.60]]), [new Map([["b", 0.80], ["c", 0.65]])], new Map([["c", 12], ["d", 9]]));
+  const by = Object.fromEntries(out.map((x) => [x.name, x]));
+  assert.ok(Math.abs(by.b.score - 1 / 61) < 1e-12);               // 벡터 1위 · BM25 없음
+  assert.ok(Math.abs(by.a.score - 1 / 62) < 1e-12);               // 벡터 2위 · BM25 없음
+  assert.ok(Math.abs(by.c.score - (1 / 63 + 0.5 / 61)) < 1e-12);  // 벡터 3위 · BM25 1위
+  assert.ok(Math.abs(by.d.score - 0.5 / 62) < 1e-12);             // 벡터 없음 · BM25 2위
+  assert.equal(by.d.vec, null);
+  assert.equal(by.a.bm25, null);
+  assert.deepEqual(out.map((x) => x.name), ["c", "b", "a", "d"]);
+});
+
+test("F4 BM25 몫을 0으로 주면 벡터 순서 그대로", () => {
+  assert.deepEqual(fuseStage1(new Map([["a", 0.7], ["b", 0.6]]), [], new Map([["b", 5]]), 0).map((x) => x.name), ["a", "b"]);
+});
+
+test("F5 조각도 BM25 도 없으면 원문 점수 순서 그대로", () => {
+  assert.deepEqual(fuseStage1(new Map([["a", 0.2], ["b", 0.8], ["c", 0.5]]), [], new Map()).map((x) => x.name), ["b", "c", "a"]);
+});
+
+test("F6 같은 점수는 먼저 들어온 쪽이 1위", () => {
+  assert.deepEqual([...ranksOf(new Map([["a", 0.5], ["b", 0.9], ["c", 0.5]])).entries()], [["b", 1], ["a", 2], ["c", 3]]);
+});
+
+// ── 읽는 모델 지시문 ────────────────────────────────────────
+test("P1 직전 대화가 없으면 «(없음 — 세션의 첫 요청)» · 후보 수와 출력 형식을 적는다", () => {
+  const p = buildReaderPrompt("  ", "릴리즈도 해라", [{ name: "x", title: "릴리스 런북", summary: "요약", snippet: "PR→태그→릴리스" }]);
+  assert.ok(p.includes("=== 직전 대화의 끝부분 ===\n(없음 — 세션의 첫 요청)\n"));
+  assert.ok(p.includes("지식 후보 1개다"));
+  assert.ok(p.includes("--- i: 0\n릴리스 런북\nPR→태그→릴리스\n요약: 요약\n"));
+  assert.ok(p.includes('출력은 JSON 배열 하나만: [{"i": 0, "p": 80}, ...]'));
+});
+
+test("P2 대화는 뒤 2,000자 · 요청은 앞 1,200자 · 후보 본문은 450자", () => {
+  const p = buildReaderPrompt(`${rep("가", 2500)}끝`, rep("나", 1300), [{ name: "x", title: "t", snippet: rep("다", 600) }]);
+  assert.ok(p.includes(`\n${rep("가", 1999)}끝\n`));
+  assert.ok(!p.includes(rep("가", 2000)));
+  assert.ok(p.includes(`\n${rep("나", 1200)}\n`));
+  assert.ok(!p.includes(rep("나", 1201)));
+  assert.ok(p.includes(`--- i: 0\nt\n${rep("다", 448)}\n요약: `));
+});
+
+test("P3 요약 · 절이 비어도 틀은 그대로", () => {
+  const p = buildReaderPrompt("앞", "요청", [{ name: "x", title: "제목", summary: null, snippet: null }]);
+  assert.ok(p.includes("--- i: 0\n제목\n\n요약: \n"));
+});
+
+// ── 읽는 모델 답 해석 ───────────────────────────────────────
+test("R1 앞에 설명 글이 있어도 배열을 읽고, 후보 순서대로 점수 · 없는 칸은 0", () => {
+  assert.deepEqual(parseReaderOutput('살펴보면...\n[{"i": 0, "p": 80}, {"i": 2, "p": 30}]', 3), [80, 0, 30]);
+});
+
+test("R1b 앞에 괄호 글(«[참고]»)이 있어도 그다음 배열을 읽는다", () => {
+  assert.deepEqual(parseReaderOutput('[참고] 후보가 많다.\n[{"i": 1, "p": 70}]', 2), [0, 70]);
+});
+
+test("R2 범위 밖 번호 · 숫자 아닌 점수는 버리고, 점수는 0~100 으로 자른다", () => {
+  assert.deepEqual(parseReaderOutput('[{"i": 0, "p": 120}, {"i": 5, "p": 90}, {"i": 1, "p": "x"}, {"i": 2, "p": -3}]', 3), [100, 0, 0]);
+});
+
+test("R3 배열이 없거나 · 깨졌거나 · 비었거나 · 쓸 항목이 없으면 null(0점과 구분)", () => {
+  assert.equal(parseReaderOutput("모르겠습니다", 3), null);
+  assert.equal(parseReaderOutput("[{i:0}", 3), null);
+  assert.equal(parseReaderOutput("[]", 3), null);
+  assert.equal(parseReaderOutput('[{"i": 9, "p": 50}]', 3), null);
+});
+
+// ── 고르기 ─────────────────────────────────────────────────
+test("S1·S2 정확히 65점은 들어가고 64점은 빠진다(경계)", () => {
+  assert.deepEqual(selectInjection(["a", "b"], [65, 64]).map((x) => x.item), ["a"]);
+});
+
+test("S3 65점 이상이 5건이어도 최대 4건 · 점수 높은 순", () => {
+  assert.deepEqual(selectInjection(["a", "b", "c", "d", "e"], [70, 90, 66, 99, 80]).map((x) => x.item), ["d", "b", "e", "a"]);
+});
+
+test("S4 같은 점수면 첫 단계 순서가 앞", () => {
+  assert.deepEqual(selectInjection(["a", "b", "c"], [80, 90, 90]).map((x) => x.item), ["b", "c", "a"]);
+});
+
+test("S5 점수 배열이 짧거나 비면 없는 칸은 0점이라 빠진다", () => {
+  assert.deepEqual(selectInjection(["a", "b", "c"], [90]).map((x) => x.item), ["a"]);
+  assert.deepEqual(selectInjection(["a"], []), []);
+});
