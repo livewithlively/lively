@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           #  Capacitor 9 는 Xcode 26 · iOS 26 SDK 로 짓는다(로컬 실측: Xcode 26.2). 러너에 여러 판이 있으면 가장 새 26 을 쓴다.
-          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)"
+          X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
           xcodebuild -version
 
@@ -167,8 +167,8 @@ jobs:
           set -e
           grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-archive.log" | tail -40 || true
           [ "$rc" -eq 0 ] || { echo "::error::아카이브 실패 — 아래 «실패 까닭» 을 본다"; exit 1; }
-          MODE=export
-          [ "$UPLOAD" = "true" ] && MODE=upload
+          MODE="export"
+          [ "$UPLOAD" = "true" ] && MODE="upload"
           #  upload = App Store Connect 로 곧장(TestFlight 에 나타난다) · export = .ipa 로만
           set +e
           xcodebuild -exportArchive \

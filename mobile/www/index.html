@@ -12,15 +12,23 @@
 -->
 <style>
   :root { --ink: #15233B; --mint: #16C79A; --mint-deep: #0E7F62; --slate: #5A6B85; --line: #DCE6F5; }
+  /* 한글은 한글 글꼴로 — 시스템 글꼴(-apple-system)이 한글을 다른 글꼴로 넘겨 주지 못하는 판이 있다(iOS 26.3 시뮬레이터 실측:
+     -apple-system · system-ui 로 지정한 한글이 네모로 나오고, «Apple SD Gothic Neo» 로 지정하면 나온다 — 사파리에서도 같다).
+     한글 범위에만 이 이름을 걸어 두면 영문은 그대로 시스템 글꼴이다(iOS 가 스스로 섞는 모양과 같다). 웹 화면은 Pretendard 를 먼저 둬서 이 일이 없다.
+     안드로이드엔 이 이름의 글꼴이 없어 건너뛰고 시스템 한글 글꼴이 그린다. */
+  @font-face { font-family: "Lively Hangul"; src: local("Apple SD Gothic Neo"), local("AppleSDGothicNeo-Regular");
+    font-weight: 100 600; unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF; }
+  @font-face { font-family: "Lively Hangul"; src: local("AppleSDGothicNeo-Bold"), local("Apple SD Gothic Neo Bold");
+    font-weight: 700 900; unicode-range: U+1100-11FF, U+3130-318F, U+A960-A97F, U+AC00-D7AF, U+D7B0-D7FF; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #FFFFFF; color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, sans-serif;
+    font-family: "Lively Hangul", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, sans-serif;
     -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
   main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
     padding: calc(env(safe-area-inset-top) + 32px) 28px calc(env(safe-area-inset-bottom) + 32px); text-align: center; gap: 0; }
   .mark { width: 104px; height: 104px; margin-bottom: 28px; }
   h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 10px; }
-  p.lead { font-size: 16px; line-height: 1.6; color: var(--slate); margin: 0 0 36px; max-width: 320px; }
+  p.lead { font-size: 16px; line-height: 1.6; color: var(--slate); margin: 0 0 36px; max-width: 320px; word-break: keep-all; }
   button { appearance: none; border: 0; border-radius: 14px; background: var(--ink); color: #FFFFFF;
     font: inherit; font-size: 17px; font-weight: 700; padding: 16px 20px; width: 100%; max-width: 320px; }
   button:active { opacity: .85; }
