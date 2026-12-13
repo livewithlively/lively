@@ -456,7 +456,10 @@ await check("#39 기록 파일은 나만 읽는다", { skip: process.platform ==
 const MARK = path.join(root, "runtime-mark");
 const source = `const __wt = await import("node:worker_threads"); (await import("node:fs")).appendFileSync(process.env.RECALL_TEST_MARK, (__wt.isMainThread ? "process" : "worker") + "\\n");\n`
   + fs.readFileSync(HOOK, "utf8");
-const seedRow = (id, event, src = source) => ({ id, event, matcher: null, source_code: src, content_hash: crypto.createHash("sha256").update(src).digest("hex"), timeout_sec: 5, sort: 10, seed: true });
+//  훅 상한은 넉넉히(20초) — 여기서 재는 것은 주입 · 재주입 · 압축 판의 동작이지 시간이 아니다. 5초(시드 기본)면 CI 윈도우가 무거운
+//   시험과 겹친 순간 스레드 훅이 상한에 끊겨 첫 턴의 주입이 비었다(2026-12-11 run 48831785626 #26 worker — 평소 24~26초인 이 파일이 36.5초.
+//   PR #2002 의 host-effects 변경은 설치기의 사용자 PATH 판정 함수 하나라 이 길과 무관하다). 멈춘 훅은 여전히 이 상한에서 끊겨 빨갛다.
+const seedRow = (id, event, src = source) => ({ id, event, matcher: null, source_code: src, content_hash: crypto.createHash("sha256").update(src).digest("hex"), timeout_sec: 20, sort: 10, seed: true });
 hooksFor = (event) => (event === "UserPromptSubmit" ? [seedRow("knowledge-recall", event)] : event === "PreCompact" ? [seedRow("knowledge-recall-compact", event)] : []);
 
 async function runner(event, payload, harnessArgs = []) {

@@ -74,7 +74,13 @@ const echoSrc = (tag) => 'let d = ""; process.stdin.setEncoding("utf8"); process
 const echoJsonSrc = (tag, event) => 'let d = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", (c) => { d += c; });\n'
   + `process.stdin.on("end", () => { const ctx = ${JSON.stringify(`<<${tag}:`)} + Buffer.from(d, "utf8").toString("base64") + ">>"; `
   + `process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: ${JSON.stringify(event)}, additionalContext: ctx } })); });\n`;
-const ECHO_HOOKS = [{ id: "echo-proc", src: echoSrc("PROC") }, { id: "echo-seed", seed: true, src: echoSrc("SEED") }];
+//  ⚠ 훅 상한(timeout_sec)·러너 상한은 넉넉히 — 이 시험이 재는 것은 stdin 의 표시지 시간이 아니다. 하네스 기본(훅 5초 · 러너 20초)이면
+//   CI 윈도우가 무거운 시험과 겹친 순간 스레드(seed) 훅이 5초를 넘겨 끊겨 «SEED: 훅이 실행되지 않았거나…» 로 빨갰다
+//   (2026-12-12 run 49008623528 — 같은 판의 PROC 는 돌았고 stderr 에 «hook 'echo-seed' timeout», 평소 1.6~2.6초인 이 파일이 22.3초).
+//   멈춘 훅은 여전히 이 상한에서 끊겨 빨갛다 — 상한을 없애지 않고 부하를 견딜 만큼만 늘렸다.
+const ECHO_TIMEOUT_SEC = 20;
+const RUN_TIMEOUT_MS = 60_000;
+const ECHO_HOOKS = [{ id: "echo-proc", src: echoSrc("PROC"), timeout_sec: ECHO_TIMEOUT_SEC }, { id: "echo-seed", seed: true, src: echoSrc("SEED"), timeout_sec: ECHO_TIMEOUT_SEC }];
 function received(r, tag) {
   const m = r.stdout.match(new RegExp(`<<${tag}:([A-Za-z0-9+/=]*)>>`));
   if (!m) return undefined;
@@ -84,7 +90,7 @@ function received(r, tag) {
 // ── §R1 주입 프롬프트면 각 훅 stdin 에 lively_prompt_injected:true 가 더해지고 나머지는 그대로다(훅은 건너뛰지 않는다) ──
 {
   const payload = { session_id: "s1", prompt: '<task-notification>\n<task-id>b1</task-id>\n</task-notification>', cwd: "/x", extra: { k: [1, 2] } };
-  const r = run("UserPromptSubmit", ECHO_HOOKS, { payload });
+  const r = run("UserPromptSubmit", ECHO_HOOKS, { payload, timeoutMs: RUN_TIMEOUT_MS });
   const fails = ["PROC", "SEED"].flatMap((tag) => {
     const got = received(r, tag);
     if (!got) return [`${tag}: 훅이 실행되지 않았거나 stdin 을 복원 못 함`];
@@ -102,7 +108,7 @@ function received(r, tag) {
 // ── §R2 사람 말이면 훅 stdin 에 표시 키가 없다 ──
 {
   const payload = { session_id: "s1", prompt: "이 함수 리팩터링해 줘 <system-reminder> 라는 말이 중간에 있어도", cwd: "/x" };
-  const r = run("UserPromptSubmit", ECHO_HOOKS, { payload });
+  const r = run("UserPromptSubmit", ECHO_HOOKS, { payload, timeoutMs: RUN_TIMEOUT_MS });
   const fails = ["PROC", "SEED"].flatMap((tag) => {
     const got = received(r, tag);
     if (!got) return [`${tag}: stdin 복원 못 함`];
@@ -123,7 +129,7 @@ function received(r, tag) {
     ["PostToolUse", { session_id: "s1", tool_name: "Bash", tool_input: { command: "ls" }, tool_response: { stdout: "" }, prompt: "<task-notification>x" }],
   ];
   const fails = rows.flatMap(([event, payload]) => {
-    const r = run(event, [{ id: "echo-proc", src: echoJsonSrc("PROC", event) }], { payload });
+    const r = run(event, [{ id: "echo-proc", src: echoJsonSrc("PROC", event), timeout_sec: ECHO_TIMEOUT_SEC }], { payload, timeoutMs: RUN_TIMEOUT_MS });
     const got = received(r, "PROC");
     if (!got) return [`${event}: stdin 복원 못 함 | ${dbg(r)}`];
     return "lively_prompt_injected" in got ? [`${event}: 표시 키가 실렸다`] : [];
