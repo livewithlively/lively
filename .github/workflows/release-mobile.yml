@@ -267,7 +267,9 @@ jobs:
         shell: bash
         run: |
           #  Capacitor 9 = compileSdk 37 · build-tools 37. 러너에 없으면 받는다(라이선스는 러너가 이미 받아 두었다).
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+          #  pipefail 아래에서 `yes |` 는 sdkmanager 가 끝나 파이프가 닫히면 SIGPIPE(141)로 죽어 스텝을 실패시킨다(mobile-v2.0.0 첫 실행 실측).
+          #  yes 의 종료만 삼키고 sdkmanager 의 종료 코드는 그대로 본다.
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
 
       - name: 파이어베이스 설정
         if: steps.cred.outputs.fcm == 'true'
