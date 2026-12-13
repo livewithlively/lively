@@ -163,16 +163,18 @@ export function mobileLoginUrl({ base, challenge, state }) {
  * @returns {{type:"auth", code:string, state:string} | {type:"open", ws:string|null} | null}
  */
 export function parseAppLink(raw, scheme = APP_LINK_SCHEME) {
-  let u;
-  try { u = new URL(String(raw || "")); } catch { return null; }
-  if (u.protocol !== `${scheme}:`) return null;
-  //  `lively://auth?x` 의 host 는 auth 다(특수 스킴이 아니어도 // 뒤는 호스트로 읽힌다). `lively:auth` 꼴은 받지 않는다.
-  const where = u.host || "";
+  //  `<스킴>://<자리>[/][?값]` 만 받는다 — `lively:auth`(// 없음) · 경로가 붙은 꼴 · 사용자 정보(`a@auth`)는 받지 않는다.
+  //  ★ URL 에 맡기지 않고 직접 자른다: 비특수 스킴의 // 뒤를 호스트로 읽는 것은 URL 표준이지만, 옛 안드로이드 시스템 웹뷰(Chromium 124
+  //   실측, 2026-12-14)는 host 를 빈 글로 · pathname 을 «//auth» 로 준다. 그 웹뷰에서 앱이 로그인 돌아오기를 말없이 버렸다(#6197).
+  const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#@]*)\/?(\?[^#]*)?(?:#.*)?$/i.exec(String(raw || ""));
+  if (!m || m[1].toLowerCase() !== scheme) return null;
+  const where = m[2].toLowerCase();
+  const q = new URLSearchParams((m[3] || "").slice(1));
   if (where === "auth") {
-    const code = u.searchParams.get("code") || "", state = u.searchParams.get("state") || "";
+    const code = q.get("code") || "", state = q.get("state") || "";
     return CODE_RE.test(code) && STATE_RE.test(state) ? { type: "auth", code, state } : null;
   }
-  if (where === "open") return { type: "open", ws: wsId(u.searchParams.get("ws")) };
+  if (where === "open") return { type: "open", ws: wsId(q.get("ws")) };
   return null;
 }
 
