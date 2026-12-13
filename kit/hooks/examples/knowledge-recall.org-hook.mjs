@@ -1,5 +1,5 @@
 // ───────────────────────────────────────────────────────────────────────────
-// org_hook 소스 (event=UserPromptSubmit·PreCompact·PostToolUse) — 시드 훅 knowledge-recall · knowledge-recall-compact · knowledge-recall-deliver.
+// org_hook 소스 (event=UserPromptSubmit·PreCompact·PostToolUse·Stop) — 시드 훅 knowledge-recall · knowledge-recall-compact · knowledge-recall-deliver · knowledge-recall-stop.
 //  ⚠ 키트 번들 파일 아님. run-custom.mjs 가 매 세션 게이트웨이에서 fetch 해 임시 .mjs(ESM)로 실행한다.
 //  하는 일: 입력 프롬프트와 **의미적으로 가까운 팀 지식 인덱스**를 주입(벡터검색 #172, proactive 회수).
 //   게이트웨이 /api/ui/knowledge/recall(text, prev) 이 **절대 관련도 게이팅** → 무관 프롬프트엔 무주입(노이즈 억제). 기준선·건수·질의는 서버가 정한다(#5204 — 되돌릴 때 훅을 안 바꿔도 된다).
@@ -14,6 +14,8 @@
 //   첫 도구 호출 때(시드 훅 knowledge-recall-deliver — 같은 소스 · PostToolUse) 결과를 받아 넣는다. 적어 둔 것이 없으면 그 판은 파일 하나만
 //   보고 끝난다(망에 안 나간다). 읽는 모델이 보는 «직전 대화의 끝부분» 은 대화 기록 파일(transcript_path)에서 이 훅이 만들어 보낸다 — 기록에 남지 않는다.
 //   나중 전달은 PostToolUse 주입이 되는 claude 에서만 청한다(defer) — 그 밖의 하네스는 지금 소환 그대로다.
+//   두 단계(2026-12-14): on 은 요청 즉시 첫 단계 상위 2건과 «더 고르는 중» 안내를 넣고, 고른 나머지는 첫 도구 결과 뒤(knowledge-recall-deliver)나
+//   턴 끝(knowledge-recall-stop — 막기로 이유에 실어 한 번 더 보게 한다)에 넣는다. 도구 없이 끝나는 턴(실측 17%)도 턴 끝에서 받는다.
 // ───────────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import path from "node:path";
@@ -91,6 +93,9 @@ const modeFileOf = (seenFile) => (seenFile ? seenFile.replace(/\.recall-seen$/, 
 const readMode = (file) => { try { return fs.readFileSync(file, "utf8").trim(); } catch { return ""; } };
 const PENDING_KEEP_MS = 3 * 60_000;   // 이보다 오래된 것은 지난 일이다 — 넣지 않는다
 const DELIVER_FETCH_MS = 1500;        // 도구 호출마다 도는 판이라 짧게 — 못 받으면 다음 도구 호출이 다시 묻는다
+const STOP_WAIT_MS = 3000;            // 턴 끝 — 아직 고르는 중이면 게이트웨이가 이만큼 기다려 준다(이 턴의 마지막 기회다)
+//  두 단계 전달(2026-12-14 상민) — 요청 즉시 넣은 2건 아래에 붙이는 안내. 모델이 2건만 믿고 굳히거나, 결과를 기다리느라 멈추지 않게.
+const PENDING_NOTICE = "(이 요청에 더 맞는 지식을 지금 고르는 중입니다. 기다리지 말고 진행하세요 — 고른 것은 첫 도구 호출 직후나 답을 마칠 때 덧붙여 넣습니다.)\n";
 const CTX_CHARS = 2000;
 const HEADER = "[관련 팀 지식 — Lively 컨텍스트 저장소(자동 검색)]\n";
 const fmtEntries = (entries) => entries.map((e) => {
@@ -222,11 +227,12 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   //  채우면 턴마다 새 문서 4건이 들어온다. 주입은 종전 상위 4건의 부분집합으로 남는다.
   //  인덱스만 주입(본문 아님). 제목·소환키(name)·맞은 절의 자리·1줄 스니펫. 문서 벡터로 찾았으면(조각 색인이 덜 찼거나 되돌렸을 때) 자리 대신 유사도다.
   //  절의 자리를 싣는 까닭(#5204): 같은 후보를 세 형식으로 보여 판정시키면 일치 절을 보여 준 형식의 유의미 열람이 84.9% → 90.3% 로 올랐고 무관 열람은 구간 안이었다.
-  const emit = async (all, lead) => {
+  //  notice — 넣을 지식이 없어도 붙이는 안내(두 단계 전달의 «더 고르는 중»). 지식만 «넣음» 기록에 남는다.
+  const emit = async (all, lead, notice = "") => {
     let entries = Array.isArray(all) ? all.filter((e) => e && typeof e.name === "string") : [];
     if (seenFile) { const seen = readSeen(seenFile); entries = entries.filter((e) => !seen.has(e.name)); }
-    if (!entries.length) return;
-    const body = HEADER + lead + fmtEntries(entries).join("\n") + "\n";
+    if (!entries.length && !notice) return;
+    const body = HEADER + (entries.length ? lead + fmtEntries(entries).join("\n") + "\n" : "") + (notice || "");
     // 읽는 쪽이 닫혔으면 콜백이 오류를 받고 error 이벤트도 터진다 — 삼켜서 exit 0 을 지키고, 못 나간 지식은 적지 않는다.
     process.stdout.on("error", () => {});
     const wrote = await new Promise((resolve) => { try { process.stdout.write(body, (err) => resolve(!err)); } catch { resolve(false); } });
@@ -251,11 +257,45 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
     if (!Number.isSafeInteger(id) || id < 1 || !(Date.now() - at < PENDING_KEEP_MS)) { drop(); return; }
     const g = gateway();
     if (!g) return;
-    const j = await post(g, "/api/ui/knowledge/recall/result", { id }, DELIVER_FETCH_MS);
+    const j = await post(g, "/api/ui/knowledge/recall/result", { id, via: "tool" }, DELIVER_FETCH_MS);
     if (!j || j.status === "pending") return;   // 망 실패 · 아직 고르는 중 — 다음 도구 호출이 다시 묻는다
     drop();                                      // done · failed · gone — 다시 묻지 않는다(게이트웨이도 한 번만 준다)
     if (j.status !== "done") return;             // 실패 · 없음에 실린 목록은 믿지 않는다
-    await emit(j.entries, "아래는 이번 요청에 쓸모 있다고 골라 둔 기존 팀 지식입니다. 관련되면 knowledge_get(name)으로 본문을 확인하고, 무관하면 무시하세요.\n");
+    await emit(j.entries, "앞서 알린 대로, 이번 요청에 맞춰 더 고른 팀 지식입니다. 관련되면 knowledge_get(name)으로 본문을 확인하고, 무관하면 무시하세요.\n");
+    return;
+  }
+
+  // #6183 두 단계 전달 — 턴 끝(Stop): 첫 도구 호출이 없었거나 마지막 도구 뒤에 결과가 나왔으면 여기서 넣는다. 이 턴의 마지막 기회다.
+  //  넣을 것이 있으면 «막기»(decision:block)로 이유에 실어 모델이 한 번 더 보게 한다 — 러너가 그것만 하네스에 넘긴다.
+  //  이미 한 번 이어 가게 한 턴(stop_hook_active)이면 묻지도 않는다. 받든 못 받든 이 요청의 기다림은 여기서 끝낸다.
+  if (input.hook_event_name === "Stop") {
+    if (input.stop_hook_active === true || input.stopHookActive === true) return;
+    const pf = pendingFileOf(seenFile);
+    if (!pf) return;
+    let pend;
+    try { pend = JSON.parse(fs.readFileSync(pf, "utf8")); } catch { return; }
+    const id = Number(pend && pend.id), at = Number(pend && pend.at);
+    const drop = () => {
+      try { const cur = JSON.parse(fs.readFileSync(pf, "utf8")); if (Number(cur && cur.id) === id) fs.rmSync(pf, { force: true }); }
+      catch { /* 이미 없다 */ }
+    };
+    if (!Number.isSafeInteger(id) || id < 1 || !(Date.now() - at < PENDING_KEEP_MS)) { drop(); return; }
+    const g = gateway();
+    if (!g) { drop(); return; }
+    const j = await post(g, "/api/ui/knowledge/recall/result", { id, via: "stop", wait_ms: STOP_WAIT_MS }, STOP_WAIT_MS + 1500);
+    drop();
+    if (!j || j.status !== "done") return;
+    let entries = Array.isArray(j.entries) ? j.entries.filter((e) => e && typeof e.name === "string") : [];
+    if (seenFile) { const seen = readSeen(seenFile); entries = entries.filter((e) => !seen.has(e.name)); }
+    if (!entries.length) return;
+    const reason = HEADER + "답을 마치기 전에, 이번 요청에 맞춰 더 고른 팀 지식이 도착했습니다. 답에 반영할 것이 있으면 이어서 보완하고, 없으면 짧게 마치세요.\n"
+      + fmtEntries(entries).join("\n") + "\n";
+    process.stdout.on("error", () => {});
+    const wrote = await new Promise((resolve) => { try { process.stdout.write(JSON.stringify({ decision: "block", reason }) + "\n", (err) => resolve(!err)); } catch { resolve(false); } });
+    if (seenFile && wrote) {
+      try { fs.mkdirSync(SEEN_DIR, { recursive: true, mode: 0o700 }); fs.appendFileSync(seenFile, entries.map((e) => e.name).join("\n") + "\n"); }
+      catch { /* 못 적으면 다음 턴에 다시 주입될 뿐이다 */ }
+    }
     return;
   }
 
@@ -289,6 +329,11 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   if (j.pending && pf && Number.isSafeInteger(Number(j.recall_id)) && Number(j.recall_id) > 0) {
     try { fs.writeFileSync(pf, JSON.stringify({ id: Number(j.recall_id), at: Date.now() }), { mode: 0o600 }); }
     catch { /* 못 적으면 이번 요청의 소환이 빠질 뿐이다 */ }
+  }
+  //  v2 on(두 단계) — 첫 단계 상위 2건을 지금 넣고 «더 고르는 중» 안내를 붙인다. 기다림을 못 적었으면(기록 폴더 문제) 안내는 거짓이 되니 붙이지 않는다.
+  if (j.pending && pf && fs.existsSync(pf)) {
+    await emit(j.entries, "아래는 이 요청과 가장 가까운 팀 지식입니다(먼저 넣음). 관련되면 knowledge_get(name)으로 본문을 확인하고, 무관하면 무시하세요.\n", PENDING_NOTICE);
+    return;
   }
   // 관련 지식 없음 → 무주입(게이팅의 핵심 — 모든 프롬프트를 오염시키지 않는다)
   await emit(j.entries, "아래는 이 요청과 의미적으로 가까운 기존 팀 지식입니다. 관련되면 knowledge_get(name)으로 본문을 확인하고, 무관하면 무시하세요.\n");

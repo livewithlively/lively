@@ -31,12 +31,13 @@ const EX_DIR = path.join(here, "..", "kit", "hooks", "examples");
 //   훅 본문이 stdin 의 hook_event_name 으로 두 판을 구분한다(PostToolUse 판은 변경 선검사·자기제한을 탄다).
 //  knowledge-recall-compact: 같은 소환 훅을 PreCompact 에서도 돈다(#5197 — 압축되면 그 대화의 주입 기록을 비운다).
 //  knowledge-recall-deliver: 같은 소환 훅을 PostToolUse 에서도 돈다(#6183 — v2 가 뒤에서 고른 지식을 첫 도구 호출 때 넣는다).
+//  knowledge-recall-stop: 같은 소환 훅을 Stop 에서도 돈다(#6183 — 도구 없이 끝나는 턴에도 고른 지식을 턴 끝에 넣는다).
 //  session-log-capture-end: 같은 대화 캡처를 SessionEnd 에서도 돈다(#5611 — Stop 이 안 뜬 턴 끝을 세션이 내려갈 때 올린다).
 //  file-link-guard-ask: 파일 웹 주소 막기(Stop)의 지시 판 — 사람이 이번 지시에서 링크 · URL 을 달라고 했나를 적어 둔다(원준 2026-12-06).
 const SOURCE_ALIAS = {
   "project-push-tool": "project-push", "project-push-turn": "project-push", "project-push-start": "project-push",
   "project-pull-tool": "project-pull-turn",
-  "knowledge-recall-compact": "knowledge-recall", "knowledge-recall-deliver": "knowledge-recall",
+  "knowledge-recall-compact": "knowledge-recall", "knowledge-recall-deliver": "knowledge-recall", "knowledge-recall-stop": "knowledge-recall",
   "session-log-capture-end": "session-log-capture",
   "file-link-guard-ask": "file-link-guard",
 };

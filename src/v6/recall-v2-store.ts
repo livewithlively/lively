@@ -12,6 +12,22 @@ export interface RecallLogRow {
   id: number; member: string | null; session_id: string | null; mode: "shadow" | "on"; status: "pending" | "done" | "failed";
   cands: RecallCand[] | null; scores: number[] | null; picked: string[] | null; reader: string | null; reader_status: string | null;
   delivered: string[] | null; delivered_at: string | null; ts: string;
+  /** on: 요청 즉시 넣은 것(첫 단계 상위 2건) — 나중 전달에서 뺀다. 칸이 아직 없는 DB 면 null. */
+  immediate: string[] | null;
+}
+
+/** Postgres: 없는 칸(42703) — 새 판이 떴는데 칸 추가가 아직 안 돈 DB(매니지드 롤은 게이트웨이를 먼저 바꾸고 스키마를 뒤에 맞춘다). */
+const isMissingColumn = (e: unknown): boolean => String((e as { code?: string })?.code) === "42703";
+
+/** on 의 견주기 — 같은 요청에 지금 소환(v1)이 넣었을 것. 넣지 않고 적기만 한다. */
+export async function saveV1Names(id: number, names: readonly string[]): Promise<void> {
+  await itemsPool.query(`UPDATE knowledge_recall_log SET v1_names=$2 WHERE id=$1`, [id, [...names]]);
+}
+
+/** 요청 즉시 넣은 것을 적는다. 칸이 아직 없으면 넘어간다(그때는 훅의 «이미 넣음» 기록이 겹침을 뺀다). */
+export async function saveImmediate(id: number, names: readonly string[]): Promise<void> {
+  try { await itemsPool.query(`UPDATE knowledge_recall_log SET immediate=$2 WHERE id=$1`, [id, [...names]]); }
+  catch (e) { if (!isMissingColumn(e)) throw e; }
 }
 
 /** 요청 하나를 연다 — 진행 중으로. id 를 돌려준다. */
@@ -44,26 +60,38 @@ export async function finishRecallAttempt(id: number, f: {
 /** 그 구성원의 줄 하나. 다른 사람의 줄 · 없는 줄은 null 이다. 오래 진행 중인 줄은 실패로 읽는다. */
 export async function getRecallAttempt(id: number, member: string, nowMs = Date.now()): Promise<RecallLogRow | null> {
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  const r = await itemsPool.query(
-    `SELECT id, member, session_id, mode, status, cands, scores, picked, reader, reader_status, delivered, delivered_at, ts
-       FROM knowledge_recall_log WHERE id=$1 AND member=$2`, [id, member]);
-  const row = r.rows[0] as (Omit<RecallLogRow, "ts"> & { ts: unknown }) | undefined;
+  //  칸을 이름으로 고르지 않고 줄째(to_jsonb) 읽는다 — 새 칸이 아직 없는 DB 에서도 읽힌다(없는 칸은 null).
+  const r = await itemsPool.query(`SELECT to_jsonb(k) AS row FROM knowledge_recall_log k WHERE k.id=$1 AND k.member=$2`, [id, member]);
+  const row = (r.rows[0] as { row?: Record<string, unknown> } | undefined)?.row;
   if (!row) return null;
-  const ts = row.ts instanceof Date ? row.ts.toISOString() : String(row.ts);
-  const out: RecallLogRow = { ...row, id: Number(row.id), ts, cands: row.cands ?? null };
+  const ts = String(row.ts ?? "");
+  const out: RecallLogRow = {
+    id: Number(row.id), member: (row.member as string) ?? null, session_id: (row.session_id as string) ?? null,
+    mode: row.mode as RecallLogRow["mode"], status: row.status as RecallLogRow["status"],
+    cands: (row.cands as RecallCand[]) ?? null, scores: (row.scores as number[]) ?? null, picked: (row.picked as string[]) ?? null,
+    reader: (row.reader as string) ?? null, reader_status: (row.reader_status as string) ?? null,
+    delivered: (row.delivered as string[]) ?? null, delivered_at: (row.delivered_at as string) ?? null, ts,
+    immediate: (row.immediate as string[]) ?? null,
+  };
   if (out.status === "pending" && nowMs - Date.parse(ts) > RECALL_PENDING_STALE_MS) out.status = "failed";
   return out;
 }
 
 /**
  * 넣었다고 적는다 — 한 번만이다. 같은 요청을 두 도구 호출이 동시에 물어도 한쪽만 true 를 받는다(받은 쪽만 넣는다).
- *  names = 실제로 넣을 것(훅이 이미 넣은 것을 빼기 전 — 빼는 것은 훅이 한다).
+ *  names = 실제로 넣을 것(훅이 이미 넣은 것을 빼기 전 — 빼는 것은 훅이 한다). via = 넣은 자리('tool' · 'stop').
  */
-export async function markDelivered(id: number, member: string, names: readonly string[]): Promise<boolean> {
-  const r = await itemsPool.query(
-    `UPDATE knowledge_recall_log SET delivered=$3, delivered_at=now() WHERE id=$1 AND member=$2 AND delivered_at IS NULL RETURNING id`,
-    [id, member, [...names]]);
-  return (r.rowCount ?? 0) > 0;
+export async function markDelivered(id: number, member: string, names: readonly string[], via?: "tool" | "stop"): Promise<boolean> {
+  const sql = (withVia: boolean) => `UPDATE knowledge_recall_log SET delivered=$3, delivered_at=now()${withVia ? ", delivered_via=$4" : ""}
+     WHERE id=$1 AND member=$2 AND delivered_at IS NULL RETURNING id`;
+  try {
+    const r = await itemsPool.query(sql(true), [id, member, [...names], via ?? null]);
+    return (r.rowCount ?? 0) > 0;
+  } catch (e) {
+    if (!isMissingColumn(e)) throw e;
+    const r = await itemsPool.query(sql(false), [id, member, [...names]]);
+    return (r.rowCount ?? 0) > 0;
+  }
 }
 
 /** 묵은 기록을 지운다 — 세션 기록 보존 정리(session-log-reap, 6시간)에 얹혀 돈다. */
@@ -97,7 +125,7 @@ export async function recallV2Stats(days = 7): Promise<RecallV2Stats> {
               percentile_disc(0.5) WITHIN GROUP (ORDER BY stage1_ms) AS s1p50,
               avg(cardinality(picked)) FILTER (WHERE status='done') AS picked_avg,
               count(*) FILTER (WHERE delivered_at IS NOT NULL)::int AS delivered,
-              avg((SELECT count(*) FROM unnest(picked) p WHERE p = ANY(v1_names))::float8) FILTER (WHERE mode='shadow' AND status='done') AS overlap
+              avg((SELECT count(*) FROM unnest(picked) p WHERE p = ANY(v1_names))::float8) FILTER (WHERE status='done' AND v1_names IS NOT NULL) AS overlap
          FROM knowledge_recall_log WHERE ts > now() - ($1 || ' days')::interval`, [String(d)]);
     const a = r3.rows[0] as Record<string, unknown>;
     const num = (v: unknown) => (v == null ? null : Number(v));

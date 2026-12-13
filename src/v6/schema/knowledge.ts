@@ -185,7 +185,7 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
       session_id TEXT,
       mode TEXT NOT NULL,          -- 'shadow'(지금 소환을 넣고 v2 는 기록만) · 'on'(v2 를 넣는다)
       status TEXT NOT NULL,        -- 'pending' · 'done' · 'failed'
-      v1_names TEXT[],             -- shadow: 같은 요청에 지금 소환이 넣은 것(견주기용)
+      v1_names TEXT[],             -- 같은 요청에 지금 소환이 넣은(shadow) · 넣었을(on — 뒤에서 계산만) 것 — 견주기용
       cands JSONB,                 -- 첫 단계 후보(순서 = 첫 단계 순위) [{name, chunk_id, score, vec, bm25}]
       pieces SMALLINT,             -- 요청 조각 수
       stage1_ms INT,
@@ -202,6 +202,9 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
       delivered_at TIMESTAMPTZ);
     CREATE INDEX IF NOT EXISTS knowledge_recall_log_ts_idx ON knowledge_recall_log(ts);
     CREATE INDEX IF NOT EXISTS knowledge_recall_log_session_idx ON knowledge_recall_log(session_id, ts) WHERE session_id IS NOT NULL;
+    -- 두 단계 전달(#6183, 2026-12-14): on 은 요청 즉시 첫 단계 상위 2건을 넣고, 읽는 모델이 고른 나머지는 첫 도구 결과 뒤나 턴 끝에 넣는다.
+    ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS immediate TEXT[];      -- on: 요청 즉시 넣은 것(첫 단계 상위 2건)
+    ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS delivered_via TEXT;    -- on: 나중 전달 자리 — 'tool'(도구 결과 뒤) · 'stop'(턴 끝)
   `);
 
   // ── knowledge_revision — 지식 '수정' 검토 큐(#783). 신규 지식은 lifecycle='pending' 으로 격리되지만, ──

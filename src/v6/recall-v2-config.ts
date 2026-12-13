@@ -79,19 +79,19 @@ export async function deliverHookOn(member: string): Promise<boolean> {
   return !!row && row.enabled && (!row.targets || row.targets.includes(member));
 }
 
-/**
- * 나중 전달 훅을 켜거나 끈다. 이 워크스페이스에 아직 시드되지 않았으면(새 판이 막 떴다) 코드의 시드 정의로 행을 만든다.
- *  시딩은 그 뒤에도 조직이 정한 enabled 를 그대로 둔다(seed-hook-lock). 실패는 던지지 않고 말한다 — 설정은 이미 바뀌었다.
- */
-export async function syncDeliverHook(on: boolean, actor?: string): Promise<"on" | "off" | "unchanged" | "failed"> {
-  hookCache.invalidateAll();
+/** 턴 끝에 넣는 시드 훅(Stop) — 도구 없이 끝나는 턴(실측 17%)과 마지막 도구 뒤에 결과가 나온 턴에 고른 것을 넣는다. on 일 때만 켠다. */
+export const STOP_HOOK_ID = "knowledge-recall-stop";
+/** on 에 묶인 시드 훅 둘 — 함께 켜고 함께 끈다. */
+export const DELIVER_HOOK_IDS: readonly string[] = Object.freeze([DELIVER_HOOK_ID, STOP_HOOK_ID]);
+
+async function syncOneHook(id: string, on: boolean, actor?: string): Promise<"on" | "off" | "unchanged" | "failed"> {
   try {
     const { getOrgHook, upsertOrgHook } = await import("../org/store/hooks.js");
-    const before = await getOrgHook(DELIVER_HOOK_ID);
+    const before = await getOrgHook(id);
     if (before ? before.enabled === on : !on) return "unchanged";
-    if (before) { await upsertOrgHook({ id: DELIVER_HOOK_ID, enabled: on }, { actor, source: "recall-v2" }); return on ? "on" : "off"; }
+    if (before) { await upsertOrgHook({ id, enabled: on }, { actor, source: "recall-v2" }); return on ? "on" : "off"; }
     const { DEFAULT_HOOKS } = await import("../org/delivery/default-content.js");
-    const s = DEFAULT_HOOKS.find((h) => h.id === DELIVER_HOOK_ID);
+    const s = DEFAULT_HOOKS.find((h) => h.id === id);
     if (!s) return "failed";
     await upsertOrgHook({
       id: s.id, label: s.label ?? undefined, harness: s.harness as never, event: s.event, matcher: s.matcher, source_code: s.source_code,
@@ -99,6 +99,19 @@ export async function syncDeliverHook(on: boolean, actor?: string): Promise<"on"
     }, { actor, source: "recall-v2" });
     return "on";
   } catch { return "failed"; }
+}
+
+/**
+ * 나중 전달 훅 둘(도구 결과 뒤 · 턴 끝)을 켜거나 끈다. 이 워크스페이스에 아직 시드되지 않았으면(새 판이 막 떴다) 코드의 시드 정의로 행을 만든다.
+ *  시딩은 그 뒤에도 조직이 정한 enabled 를 그대로 둔다(seed-hook-lock). 실패는 던지지 않고 말한다 — 설정은 이미 바뀌었다.
+ *  결과는 둘을 합친 말이다: 하나라도 실패면 failed, 둘 다 그대로면 unchanged.
+ */
+export async function syncDeliverHook(on: boolean, actor?: string): Promise<"on" | "off" | "unchanged" | "failed"> {
+  hookCache.invalidateAll();
+  const rs = [];
+  for (const id of DELIVER_HOOK_IDS) rs.push(await syncOneHook(id, on, actor));
+  if (rs.includes("failed")) return "failed";
+  return rs.every((r) => r === "unchanged") ? "unchanged" : on ? "on" : "off";
 }
 
 /**
