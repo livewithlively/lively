@@ -15,7 +15,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findChrome } from "./headless-chrome.mjs";
+import { findChrome, waitDevtoolsPort } from "./headless-chrome.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const chrome = findChrome();
@@ -112,11 +112,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RESET_QUIET = 1600;   // 프레임 스크립트의 RESET_QUIET_MS(1500) 보다 조금 길게
 let ws = null;
 try {
-  const pf = path.join(dir, "profile", "DevToolsActivePort");
   //  기동 대기는 넉넉히(30초) — 병렬 러너(-j 4)에서 다른 크롬 시험과 겹치면 10초 안에 못 뜬 판이 있었다(CI 실측 2026-10-12·14).
-  for (let i = 0; i < 600 && !existsSync(pf); i++) await sleep(50);
-  assert.ok(existsSync(pf), "크롬 디버깅 포트가 30초 안에 안 열렸다");
-  const port = readFileSync(pf, "utf8").split("\n")[0];
+  //  포트는 다 쓴 DevToolsActivePort 에서만 읽는다(headless-chrome.mjs waitDevtoolsPort — 크롬은 파일을 만든 뒤에 써서, «있다» 만 보고
+  //   읽으면 빈 포트 "" 로 아래 /json 이 내내 헛돈다. md-mermaid-runtime 이 CI 에서 그렇게 빨갰다 — 2026-12-14).
+  const port = await waitDevtoolsPort(path.join(dir, "profile"));
+  assert.ok(port, "크롬 디버깅 포트가 30초 안에 안 열렸다");
   //  크롬 판을 남긴다 — CI 리눅스에서만 가끔 빨간 «숨겼다 보여도 보던 자리»(R4·R14)가 맥·도커 Chromium 155 에서는 재현되지
   //   않았다(2026-10-14). 빨개진 판의 로그에서 어느 판이었는지 바로 보이게 한다.
   const ver = await fetch(`http://127.0.0.1:${port}/json/version`).then((r) => r.json()).catch(() => null);
