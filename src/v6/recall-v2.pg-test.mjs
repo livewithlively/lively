@@ -25,6 +25,7 @@
 //   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
 //   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
 //   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
+//   V13+ on 의 견주기 — 같은 요청에 지금 소환이 넣었을 것을 v1_names 에 기록한다(넣지 않는다)
 //   V21 두 단계 — on 은 첫 단계 상위 2건을 즉시 주고 기록한다 · 나중 전달은 그것을 뺀다 · 넣은 자리(tool · stop)를 남긴다 · 고르는 중이면 기다려 준다 · 첫 단계가 늦으면 즉시 넣을 것 없이 뒤에서 끝낸다
 import pg from "pg";
 import http from "node:http";
@@ -258,6 +259,11 @@ process.stdin.on("end", () => {
   const onRow = (await q(`SELECT immediate FROM knowledge_recall_log WHERE id=$1`, [on.recall_id]))[0];
   chk("V13 on+defer — 첫 단계 상위 2건을 즉시 주고 pending · id · 즉시 넣은 것을 기록", on.pending === true && on.v2 === "on" && on.entries.length === 2
     && Number.isSafeInteger(on.recall_id) && JSON.stringify(onRow?.immediate) === JSON.stringify(on.entries.map((e) => e.name)) && on.entries[0].line > 0, JSON.stringify([on, onRow]));
+  //  견주기 — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 기록만 한다(넣지 않는다).
+  let v1rec = null;
+  for (let k = 0; k < 40 && !v1rec; k++) { v1rec = (await q(`SELECT v1_names FROM knowledge_recall_log WHERE id=$1`, [on.recall_id]))[0]?.v1_names ?? null; if (!v1rec) await sleep(50); }
+  const v1direct = (await cs.recallKnowledge({ text: REQ }, AMY, {})).map((e) => e.name);
+  chk("V13 on — 지금 소환이 넣었을 것을 같은 줄에 기록한다(견주기)", Array.isArray(v1rec) && JSON.stringify(v1rec) === JSON.stringify(v1direct) && v1direct.length > 0, JSON.stringify([v1rec, v1direct]));
   //  읽는 모델 없음(reader none) — 고른 것 = 첫 단계 상위 2건 = 이미 넣은 것이라 나중에 넣을 것이 없다(같은 것을 두 번 넣지 않는다).
   const onLater = (await untilDone(on.recall_id)) === "done" ? await cap("knowledge_recall_result").handler({ id: on.recall_id, via: "tool" }, user, rctx) : null;
   chk("V13 on — 뒤의 일이 끝나면 이미 넣은 것을 빼고 넘긴다(여기선 남는 것 없음)", onLater?.status === "done" && onLater.entries.length === 0, JSON.stringify(onLater));

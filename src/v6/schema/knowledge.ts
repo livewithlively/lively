@@ -185,7 +185,7 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
       session_id TEXT,
       mode TEXT NOT NULL,          -- 'shadow'(지금 소환을 넣고 v2 는 기록만) · 'on'(v2 를 넣는다)
       status TEXT NOT NULL,        -- 'pending' · 'done' · 'failed'
-      v1_names TEXT[],             -- shadow: 같은 요청에 지금 소환이 넣은 것(견주기용)
+      v1_names TEXT[],             -- 같은 요청에 지금 소환이 넣은(shadow) · 넣었을(on — 뒤에서 계산만) 것 — 견주기용
       cands JSONB,                 -- 첫 단계 후보(순서 = 첫 단계 순위) [{name, chunk_id, score, vec, bm25}]
       pieces SMALLINT,             -- 요청 조각 수
       stage1_ms INT,

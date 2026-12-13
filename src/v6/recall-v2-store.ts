@@ -19,6 +19,11 @@ export interface RecallLogRow {
 /** Postgres: 없는 칸(42703) — 새 판이 떴는데 칸 추가가 아직 안 돈 DB(매니지드 롤은 게이트웨이를 먼저 바꾸고 스키마를 뒤에 맞춘다). */
 const isMissingColumn = (e: unknown): boolean => String((e as { code?: string })?.code) === "42703";
 
+/** on 의 견주기 — 같은 요청에 지금 소환(v1)이 넣었을 것. 넣지 않고 적기만 한다. */
+export async function saveV1Names(id: number, names: readonly string[]): Promise<void> {
+  await itemsPool.query(`UPDATE knowledge_recall_log SET v1_names=$2 WHERE id=$1`, [id, [...names]]);
+}
+
 /** 요청 즉시 넣은 것을 적는다. 칸이 아직 없으면 넘어간다(그때는 훅의 «이미 넣음» 기록이 겹침을 뺀다). */
 export async function saveImmediate(id: number, names: readonly string[]): Promise<void> {
   try { await itemsPool.query(`UPDATE knowledge_recall_log SET immediate=$2 WHERE id=$1`, [id, [...names]]); }
@@ -120,7 +125,7 @@ export async function recallV2Stats(days = 7): Promise<RecallV2Stats> {
               percentile_disc(0.5) WITHIN GROUP (ORDER BY stage1_ms) AS s1p50,
               avg(cardinality(picked)) FILTER (WHERE status='done') AS picked_avg,
               count(*) FILTER (WHERE delivered_at IS NOT NULL)::int AS delivered,
-              avg((SELECT count(*) FROM unnest(picked) p WHERE p = ANY(v1_names))::float8) FILTER (WHERE mode='shadow' AND status='done') AS overlap
+              avg((SELECT count(*) FROM unnest(picked) p WHERE p = ANY(v1_names))::float8) FILTER (WHERE status='done' AND v1_names IS NOT NULL) AS overlap
          FROM knowledge_recall_log WHERE ts > now() - ($1 || ' days')::interval`, [String(d)]);
     const a = r3.rows[0] as Record<string, unknown>;
     const num = (v: unknown) => (v == null ? null : Number(v));

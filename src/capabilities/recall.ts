@@ -16,7 +16,7 @@ import {
   DELIVER_HOOK_ID, STOP_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, deliverHookOn, recallV2Config, setRecallV2Config,
 } from "../v6/recall-v2-config.js";
 import { DELIVER_WAIT_MAX_MS, recallV2Deliver, startRecallV2, startRecallV2On } from "../v6/recall-v2.js";
-import { recallV2Stats } from "../v6/recall-v2-store.js";
+import { recallV2Stats, saveV1Names } from "../v6/recall-v2-store.js";
 import { liveReaderDeps } from "../v6/recall-v2-reader.js";
 
 const asStrArr = (v: unknown, cap: number): string[] | undefined =>
@@ -111,6 +111,11 @@ const knowledgeRecall: Capability = {
         //  두 단계(2026-12-14) — 첫 단계 상위 2건은 지금 넣고, 읽는 모델이 고른 나머지는 첫 도구 결과 뒤나 턴 끝에 넣는다.
         const { id, immediate } = await startRecallV2On({ ...v2Base, mode: "on" });
         if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
+        //  견주기(2026-12-14 상민 «2번») — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 회수 기록에만 남긴다(넣지 않는다 · 찾기 기록에도 안 남긴다).
+        //   응답을 기다리게 하지 않는다. 같은 요청 쌍으로 v1 · v2 를 판정 모델로 견주는 재료다.
+        void recallKnowledge({ text, prev }, v2Base.viewer, {})
+          .then((v1) => saveV1Names(id, v1.map((e) => e.name)))
+          .catch(() => { /* 견주기 재료만 빠진다 */ });
         //  v2 — 훅이 다음 요청에서 직전 대화 끝부분을 만들지 정하는 표시(꺼진 워크스페이스에서는 대화 기록을 읽지 않는다).
         return { entries: immediate, recall_id: id, pending: true, v2: "on" };
       } catch (e) { console.warn(`[recall-v2] 줄을 열지 못해 지금 소환으로: ${(e as Error)?.message}`); }
