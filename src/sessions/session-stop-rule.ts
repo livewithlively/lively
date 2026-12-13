@@ -408,8 +408,12 @@ export const REMIND_RETRY_MIN_MS = 60 * 60_000;
 /**
  * 확인 글의 머리말 — 이 글은 사람이 한 말이 아니라 라이블리가 넣은 글이다. 대화창 · 세션 줄의 «내가 마지막으로 한 말» · 질문 목록 · 대화 검색이
  *  이 머리말로 알아봐 사람 말로 세지 않는다(#6174 — 종전엔 세션 주인의 말풍선으로 섰다). 머리말을 바꾸면 그 잣대들도 함께 바꾼다:
- *  terminal/terminal-transcript.ts INJECTED_RE · web/lib/ask-text.ts INJECTED_RE · web/session-trail.ts AUTO_CHECK_RE
- *  (session-stop-rule-auto-say.test 가 셋을 이 글에 대조한다).
+ *   · terminal/terminal-transcript.ts INJECTED_RE — 질문 목록 · 대화 검색 색인
+ *   · v6/session-log-store.ts TITLE_INJECTED — 세션 제목(과 그 제목으로 짓는 이름)
+ *   · web/lib/ask-text.ts INJECTED_RE — 세션 줄의 «내가 마지막으로 한 말»
+ *   · web/session-trail.ts AUTO_CHECK_RE — 대화창(구분선) · 발자취
+ *   · kit/hooks/prompt-origin.mjs INJECTED_PROMPT_RE(와 plugins/lively/hooks 사본) — 사람 말에 반응하는 조직 훅
+ *  session-stop-rule-auto-say.test 가 이 잣대들을 이 글에 대조한다.
  */
 export const STALE_REMINDER_HEAD = "[라이블리 자동 확인]";
 /**

@@ -86,7 +86,9 @@ export async function sessionParent(nodeId: string, sessionId: string): Promise<
 
 // 제목 유도(#905 C1 슬⑤b) — 트랜스크립트 JSONL 에서 **첫 사람 발화**를 뽑아 세션 제목으로(uuid 대신 읽을 수 있게).
 //  주입/툴결과/메타 라인은 건너뛴다. 첫 append(offset 0)에서만 계산해 COALESCE 로 굳힌다(한 번 정해지면 불변).
-const TITLE_INJECTED = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|\[Request interrupted|Caveat:|This session is being continued)/;
+//  `[라이블리 자동 확인]`(#6174) — 라이블리가 넣는 확인 글(sessions/session-stop-rule.ts STALE_REMINDER_HEAD). 압축 뒤 새 대화 파일에서
+//   첫 사람 말 자리에 올 수 있다 — 제목(과 그 제목으로 짓는 세션 이름)이 그 글로 굳지 않게 건너뛴다.
+const TITLE_INJECTED = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|\[Request interrupted|Caveat:|This session is being continued|\[라이블리 자동 확인\])/;
 export function firstUserPromptTitle(jsonl: string): string | null {
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
