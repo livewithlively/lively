@@ -406,11 +406,18 @@ export const MAX_REMINDS_PER_SWEEP = 2;
  */
 export const REMIND_RETRY_MIN_MS = 60 * 60_000;
 /**
+ * 확인 글의 머리말 — 이 글은 사람이 한 말이 아니라 라이블리가 넣은 글이다. 대화창 · 세션 줄의 «내가 마지막으로 한 말» · 질문 목록 · 대화 검색이
+ *  이 머리말로 알아봐 사람 말로 세지 않는다(#6174 — 종전엔 세션 주인의 말풍선으로 섰다). 머리말을 바꾸면 그 잣대들도 함께 바꾼다:
+ *  terminal/terminal-transcript.ts INJECTED_RE · web/lib/ask-text.ts INJECTED_RE · web/session-trail.ts AUTO_CHECK_RE
+ *  (session-stop-rule-auto-say.test 가 셋을 이 글에 대조한다).
+ */
+export const STALE_REMINDER_HEAD = "[라이블리 자동 확인]";
+/**
  * #5623 — 확인 글. 새 일을 시키지 않는다: 도는 작업이 아직 필요한지 보고, 필요 없으면 끄고, 한 줄로 답하게 한다.
  *  답이 끝나면 턴 끝 보고가 새 백그라운드 수 · 대화 id 를 올리고, 그 뒤는 평소 규칙(완료 + 안 봄 N분)이 맡는다.
  */
 export const STALE_REMINDER_TEXT =
-  "[라이블리 자동 확인] 이 세션은 오랫동안 아무도 보지 않았습니다. 새 작업을 시작하지 말고 다음만 해 주세요. "
+  STALE_REMINDER_HEAD + " 이 세션은 오랫동안 아무도 보지 않았습니다. 새 작업을 시작하지 말고 다음만 해 주세요. "
   + "① 이 세션이 띄워 둔 백그라운드 작업(셸 · 서버 · 감시 · 예약)이 아직 필요한지 확인합니다. "
   + "② 필요 없으면 그 작업을 끕니다. ③ 필요하면 그대로 둡니다. "
   + "④ 무엇을 껐고 무엇을 왜 남겼는지 한 줄로 답합니다. 띄워 둔 작업이 없으면 «없음» 이라고만 답합니다.";

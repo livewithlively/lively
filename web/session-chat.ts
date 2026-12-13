@@ -47,7 +47,7 @@ import { CHAT_FONT_KEY, CHAT_FONT_LABELS, nextFontStep, parseFontStep } from './
 import { toolLabel } from './session-tool-labels.js';
 // #1850 기록 완전 삭제 — 확인창·실행·토스트의 단일 정의(#1582 규약).
 import { confirmSessionTrash, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
-import { CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
+import { AUTO_CHECK_LABEL, AUTO_CHECK_RE, CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
 import { sessionHandoffContext } from './session-handoff-context.js';
 import { mountCodexLive, type CodexLive } from './session-codex-live.js';   // #2055 codex 실시간 층(승인·타이핑)
 import { mountSessionTasks, type SessionTasksHandle } from './session-tasks.js';   // #2439 ③ 작업 표면(백그라운드 셸·서브에이전트)
@@ -2162,6 +2162,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (INJECTED_RE.test(text)) return;                       // 슬래시 명령·리마인더 — 사람 말이 아니다
     //  #4850 — 같은 말(같은 열쇠)은 한 번만. 겹쳐 읽은 창이나 한 말이 두 꼴로 적힌 기록이 같은 말을 두 번 세우지 않게 한다.
     if (id) { if (saidIds.has(id)) return; saidIds.add(id); }
+    //  #6174 — 라이블리가 넣은 확인 글. 사람 말풍선이 아니라 구분선으로 세우고(글은 펴서 본다), 답은 그 아래 말풍선 없는 턴에 선다.
+    if (AUTO_CHECK_RE.test(text)) { view.divider(AUTO_CHECK_LABEL, text, 'end'); cur = newRec(null, o.timestamp); running = true; return; }
     //  #4632 앱빌더 시험 세션의 첫 지시 — 말풍선 · 발자취 없이 턴만 연다(AI 의 첫 답이 그 아래에 선다).
     if (isHiddenBrief(text)) { cur = newRec(null, o.timestamp); running = true; return; }
     //  #1631 — 킥오프 세션의 **첫 지시**(서버가 넣은 것)는 사람 말풍선으로도 발자취로도 그리지 않는다. 그 위엔 «살펴보는 중» 을 띄우고,
@@ -2722,7 +2724,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
 
     // 줄 → 턴 묶음(사람 말 기준). 첫 묶음은 사람 말 없는 이어짐일 수 있다.
     //  head — 턴 머리가 된 사람 말 줄(사람 말 줄 · 끼워 넣기 줄). 발자취의 장 열쇠가 그 줄의 uuid 라 라이브·얇은 판과 같은 장이 된다.
-    type Bundle = { text: string | null; ts?: string; lines: any[]; kind: 'turn' | 'cont' | 'divider'; raw?: string; notice?: { text: TuiSeg[]; tone: 'ok' | 'err'; taskId: string }; head?: any };
+    type Bundle = { text: string | null; ts?: string; lines: any[]; kind: 'turn' | 'cont' | 'divider'; raw?: string; label?: string; notice?: { text: TuiSeg[]; tone: 'ok' | 'err'; taskId: string }; head?: any };
     const bundles: Bundle[] = [];
     let b: Bundle | null = null;
     let lastMs = -Infinity;   // #4850 — 앞선 줄(사람 말·답·시스템)의 가장 늦은 시각 — 끼워 넣은 말 장의 정렬 시각(sayOrderTs)
@@ -2744,6 +2746,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         const sid = q ? q.id : sayIdOf(o);
         if (sid) { if (saidIds.has(sid)) continue; saidIds.add(sid); }
         if (isHiddenBrief(ut)) { b = { text: null, ts: o.timestamp, lines: [], kind: 'cont' }; bundles.push(b); continue; }   // 시험 세션의 첫 지시 — 말풍선 없이(applyLine 과 같다)
+        //  #6174 — 라이블리의 확인 글: 구분선 + 말풍선 없는 턴(applySay 와 같다).
+        if (AUTO_CHECK_RE.test(ut)) { bundles.push({ text: null, lines: [], kind: 'divider', raw: ut, label: AUTO_CHECK_LABEL }); b = { text: null, ts: o.timestamp, lines: [], kind: 'cont' }; bundles.push(b); continue; }
         if (CONTINUED_RE.test(ut)) { bundles.push({ text: null, lines: [], kind: 'divider', raw: ut }); b = { text: null, lines: [], kind: 'cont' }; bundles.push(b); continue; }
         b = { text: ut, ts: o.timestamp, lines: [], kind: 'turn', head: q ? { ...o, timestamp: sayOrderTs(o.timestamp, lastMs) } : o }; bundles.push(b);
       } else if (o.type === 'attachment') {
@@ -2789,7 +2793,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       const savedCur = cur;
       for (let i = bundles.length - 1; i >= 0; i--) {
         const bd = bundles[i];
-        if (bd.kind === 'divider') { view.divider('맥락 압축 — 이전 대화를 요약해 이어감', bd.raw, 'start', 'compact'); continue; }
+        if (bd.kind === 'divider') { if (bd.label) view.divider(bd.label, bd.raw, 'start'); else view.divider('맥락 압축 — 이전 대화를 요약해 이어감', bd.raw, 'start', 'compact'); continue; }
         const rec = newRec(bd.text, bd.ts, 'start');
         cur = rec;
         //  알림 묶음 — 셈도 지운다. 묶음은 새 것부터 그리므로 알림이 그 에이전트를 띄운 줄보다 먼저 온다(chat-view 의 bgFinished 가 받아 준다).
