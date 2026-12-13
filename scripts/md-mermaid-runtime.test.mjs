@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// @lively-test exclusive
-//  ↑ 혼자 돈다(#6197) — R14(옮겨 간 프레임)는 «옮겨 간 문서가 먼저 돌았나 · 앱이 먼저 프레임을 갈았나» 의 경주다. 시험 조각 구성이 바뀐 뒤
-//  CI 조각 6 에서 다른 시험과 겹쳐 돌 때 두 번 연달아 앱이 먼저 갈아(spy 빈 채 oldGone) 빨갰고, 혼자 돌리면 로컬 3/3 초록이었다.
 // 본문 속 ```mermaid 를 그림으로(#4685, 상민 2026-10-14 «프로젝트나 태스크 본문에 mermaid 그래프 … 렌더좀 되게해줘. 지식이나 자료 md 뷰어도»)
 //  종전: renderMarkdown 은 코드 펜스의 언어를 보지 않고 전부 <pre> 로 그렸다 — mermaid 도 코드 글자로만 보였다.
 //  이제 ```mermaid 는 격리 프레임(sandbox=allow-scripts)이 그린 svg 를 <img> 로 띄운다(web/lib/mermaid.ts 머리말).
