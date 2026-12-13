@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Lively</title>
+<!--
+  앱 자체의 시작 화면 — 로그인 전과 로그아웃 뒤에만 보인다. 로그인한 사람은 켜자마자 지난번 워크스페이스로 간다.
+  이 화면은 글과 단추만 둔다. 무엇을 할지는 셸(lively-shell.js · 원본 mobile/src/shell/main.mjs)이 정한다 — 이 파일에 판단을 두지 않는다.
+  색은 브랜드 키트 v1(#4526): 잉크 #15233B · 민트 #16C79A(점) · 진한 민트 #0E7F62(글자) · 슬레이트 #5A6B85.
+-->
+<style>
+  :root { --ink: #15233B; --mint: #16C79A; --mint-deep: #0E7F62; --slate: #5A6B85; --line: #DCE6F5; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #FFFFFF; color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: calc(env(safe-area-inset-top) + 32px) 28px calc(env(safe-area-inset-bottom) + 32px); text-align: center; gap: 0; }
+  .mark { width: 104px; height: 104px; margin-bottom: 28px; }
+  h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.01em; margin: 0 0 10px; }
+  p.lead { font-size: 16px; line-height: 1.6; color: var(--slate); margin: 0 0 36px; max-width: 320px; }
+  button { appearance: none; border: 0; border-radius: 14px; background: var(--ink); color: #FFFFFF;
+    font: inherit; font-size: 17px; font-weight: 700; padding: 16px 20px; width: 100%; max-width: 320px; }
+  button:active { opacity: .85; }
+  button:disabled { opacity: .55; }
+  #status { min-height: 1.6em; margin: 18px 0 0; font-size: 14px; line-height: 1.6; color: var(--mint-deep); max-width: 320px; }
+  footer { margin-top: 40px; font-size: 12px; color: var(--slate); }
+  footer a { color: var(--slate); }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="17.2 17.2 65.6 65.6" role="img" aria-label="Lively">
+    <circle cx="50" cy="50" r="32.8" fill="#16C79A" fill-opacity="0.1"/>
+    <circle cx="50" cy="50" r="25.07" fill="#16C79A" fill-opacity="0.2"/>
+    <circle cx="50" cy="50" r="13.5" fill="#16C79A"/>
+  </svg>
+  <h1>Lively</h1>
+  <p class="lead">팀의 AI 작업을 휴대폰에서 이어서 봅니다. AI 가 확인을 기다리거나 일을 마치면 알림으로 알려 드립니다.</p>
+  <button id="login" type="button">라이블리에 로그인</button>
+  <p id="status" role="status" aria-live="polite"></p>
+  <footer><a href="https://lvly.io/privacy" data-external>개인정보 처리방침</a></footer>
+</main>
+<!-- 셸은 네이티브가 문서 시작 때 넣는다. 그 주입을 못 하는 웹뷰를 위해 여기서도 한 번 부른다(두 번 들면 셸이 스스로 한 번만 돈다). -->
+<script src="lively-shell.js"></script>
+</body>
+</html>

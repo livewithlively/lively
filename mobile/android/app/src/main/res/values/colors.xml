@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 브랜드 키트 v1(#4526) 민트 — 알림 아이콘에 입히는 색 -->
+    <color name="lively_mint">#16C79A</color>
+</resources>
