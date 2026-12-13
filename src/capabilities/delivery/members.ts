@@ -11,7 +11,7 @@ import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
 import { listMembers, getMember, memberIdByEmail, upsertMember, removeMember, memberHasActiveToken, type MemberIdentity } from "../../org/store.js";
-import { unbindMemberIdentities, workspacePersonIds, resolveMemberAccess } from "../../org/store/members.js";
+import { unbindMemberIdentities, workspacePersonIds, resolveMemberAccess, membersByIdentity } from "../../org/store/members.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { itemsPool } from "../../db/client.js";
 import { generateInitialPassword, setMemberPassword, hasCredential, membersWithCredentials } from "../../auth/local-accounts.js";
@@ -63,6 +63,9 @@ export async function membersPayload(isAdmin: boolean) {
   return Promise.all(members.map(async (m) => ({ ...m, hasToken: await memberHasActiveToken(m.id), hasAccount: credSet.has(m.id), is_person: persons.has(m.id) })));
 }
 
+/** org_member_by_identity 가 한 번에 받는 바깥 id 수. */
+export const MEMBER_BY_IDENTITY_MAX = 50;
+
 export const membersReadCapabilities: Capability[] = [
   restRead("org_members", "구성원 명부 조회",
     "관리탭 [구성원·팀] — 구성원 목록. admin 은 이메일·외부시스템 신원·scopes·개인 레이어 + hasToken(접속 열쇠 보유)·hasAccount(중앙박스 계정 보유)까지, " +
@@ -72,6 +75,34 @@ export const membersReadCapabilities: Capability[] = [
       const isAdmin = !!(user?.scopes && user.scopes.includes("admin"));
       return { members: await membersPayload(isAdmin), canEdit: isAdmin, meaning: MEANING["member"] };
     }, true),
+  //  바깥 서비스의 사람 → 구성원. 명부(org_members)는 관리자가 아니면 신원을 가리고 whoami 도 앱 토큰에는 신원을 비워서, 앱 서버가 슬랙 사용자 id 를
+  //   구성원 id 로 바꿀 길이 없었다. 돌려주는 것은 id 와 표시 이름뿐이라(비관리자 명부가 이미 주는 것) 새로 드러나는 것은 «이 바깥 id 가 이 구성원» 하나다.
+  //   규칙은 다리의 실행자 찾기와 같은 질의다(store/members.ts membersByIdentity — 확인된 신원 · 활성 구성원 · 정확히 한 명).
+  restRead("org_member_by_identity", "바깥 계정으로 구성원 찾기",
+    "바깥 서비스의 사용자 id(예: 슬랙 U…)가 어느 구성원인지 찾는다 — system(예: slack) + external_ids(1~50개). 입력 차례대로 "
+    + "matches[{external_id, member:{id, display_name}|null}] 를 준다. 관리자가 확인한 신원(구성원의 외부 계정 연결) · 활성 구성원 · 그 id 에 구성원이 "
+    + "정확히 한 명일 때만 member 를 주고, 없거나 둘 이상이면 null. 구성원 id 와 표시 이름만 준다(이메일 · 다른 신원 · 권한은 주지 않는다). "
+    + "instance 를 주면 그 instance 로 적힌 신원과 instance 가 안 적힌 신원만 본다. 신원을 잇는 것은 org_member_upsert(identities).",
+    [{ method: "GET", paths: ["/api/ui/org/member/by-identity"],
+      parse: (req) => ({ system: req.query?.system, external_ids: req.query?.external_ids, instance: req.query?.instance }) }],
+    async (input: Record<string, unknown>) => {
+      const system = str(input.system, "system", 64).trim();
+      if (!system) throw new HttpError(400, "system 필수(예: slack)");
+      //  REST 는 쉼표로 이은 글(external_ids=U1,U2)이나 같은 이름을 여러 번 적은 꼴로, MCP 는 배열로 온다.
+      const raw = input.external_ids;
+      const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : raw == null ? [] : [raw];
+      //  빈 조각(끝의 쉼표 등)은 버리고, 같은 id 를 두 번 적으면 두 번 답한다(입력 차례 그대로).
+      const externalIds = list.map((v) => str(v, "external_ids[]", 200).trim()).filter(Boolean);
+      if (!externalIds.length) throw new HttpError(400, "external_ids 필수 — 1~50개");
+      if (externalIds.length > MEMBER_BY_IDENTITY_MAX) throw new HttpError(400, `external_ids 는 한 번에 ${MEMBER_BY_IDENTITY_MAX}개까지입니다`);
+      const instance = input.instance == null ? null : str(input.instance, "instance", 200).trim() || null;
+      const found = await membersByIdentity(system, externalIds, { instance });
+      return { system, matches: externalIds.map((external_id) => ({ external_id, member: found.get(external_id) ?? null })) };
+    }, true, {
+      system: z.string().describe("바깥 서비스 이름 — 구성원 외부 계정 연결(identities)의 system 과 같은 글(예: slack · clickup · github)"),
+      external_ids: z.array(z.string()).min(1).max(MEMBER_BY_IDENTITY_MAX).describe("그 서비스의 사용자 id 1~50개(예: 슬랙 U0123ABCD). REST 는 쉼표로 이어 external_ids=U1,U2"),
+      instance: z.string().optional().describe("그 서비스의 워크스페이스 · 사이트 식별자 — 주면 이 instance 로 적힌 신원과 instance 가 안 적힌 신원만 본다"),
+    }),
 ];
 
 /** 계획을 화면 · AI 가 읽을 모양으로 — 이름 · 지금 scopes · 앱 동의 수를 붙이고 역할별로 센다. */
