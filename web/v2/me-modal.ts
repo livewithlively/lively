@@ -568,7 +568,7 @@ function selfUpdateField(): HTMLElement {
 }
 
 // ── ③ 화면 — 이 브라우저에서 내가 보는 모습. 서버에 저장되지 않는다(기기별 취향). ──
-// ── 알림(#1842) — 어떤 순간에 데스크톱 앱이 OS 배너를 띄울지. ──
+// ── 알림(#1842 · #6197) — 어떤 순간에 데스크톱 앱이 OS 배너를, 휴대폰 앱이 푸시를 띄울지(같은 설정 한 벌 — src/push 가 이 값을 읽는다). ──
 //  ⚠ **기기가 아니라 사람 단위**다(서버 저장). 기기별로 두면 사무실 맥에서 끈 것이 노트북에선 그대로 떠
 //   "껐는데 뜬다"가 된다. 그래서 끄고 켜는 자리도 여기 하나뿐이고, 앱은 이 값을 읽기만 한다.
 //  ⚠ 스위치는 **누르는 순간 저장한다**(저장 버튼 없음). 스위치를 내린 것 자체가 결정이라, 한 번 더 누르게
@@ -590,19 +590,27 @@ function notifyPane(): HTMLElement {
   //   … 내 프로필 아이콘 눌렀을 때의 환경설정 안에서»). 끈 앱의 알림은 서버가 저장하지 않는다(배너 · 확인할 것 · 이력 전부 — src/apps/notify.ts).
   //   채널마다 · 언급만 같은 세부는 그 앱 안의 설정이 맡는다(슬랙의 환경설정 ↔ 채널 알림 설정과 같은 두 층).
   const appList = el('div', { class: 'v2me-sw-list' }, skeleton('앱 알림을 불러오는 중'));
+  //  #6197 휴대폰 앱 안에서 연 화면이면 «데스크톱 앱을 받으라» 대신 이 휴대폰의 알림 허용 자리를 알려 준다.
+  //   능력 감지는 다리의 유무로만 한다(window.livelyDesktop 과 같은 규율 #1829) — 휴대폰 앱의 셸이 window.livelyApp 을 단다(mobile/src/shell).
+  const inPhoneApp = !!(window as unknown as { livelyApp?: unknown }).livelyApp;
   const body = pane('알림',
-    '라이블리 데스크톱 앱에서 받을 알림을 설정합니다. 설정은 내 계정에 저장되며, 같은 계정으로 로그인한 모든 컴퓨터에 똑같이 적용됩니다.',
+    '라이블리 데스크톱 앱과 휴대폰 앱에서 받을 알림을 설정합니다. 설정은 내 계정에 저장되며, 같은 계정으로 로그인한 모든 컴퓨터와 휴대폰에 똑같이 적용됩니다.',
     list,
     el('div', { class: 'v2me-sub', style: 'margin-top:18px' },
       el('b', { text: '앱 알림' }),
       el('p', { class: 'prof-hint', style: 'margin:2px 0 8px' }, ...uiText('워크스페이스 앱이 보내는 알림입니다. 끄면 그 앱의 알림이 어디에도 쌓이지 않습니다. 채널마다 · 나를 언급할 때만 같은 세부 설정은 그 앱 안에서 합니다.'))),
     appList,
     //  다운로드 주소는 사용 가이드 · 처음 설정과 같은 곳(GitHub 최신 릴리스 페이지).
-    el('div', { class: 'v2me-dl' },
-      el('div', {},
-        el('b', { text: '알림을 받으려면 라이블리 데스크톱 앱이 필요합니다.' }),
-        el('p', { class: 'prof-hint', style: 'margin:2px 0 0' }, ...uiText('웹 브라우저에서만 라이블리를 쓰는 경우에는 알림이 울리지 않습니다.'))),
-      el('a', { class: 'btn btn-primary btn-sm', href: 'https://github.com/livewithlively/lively/releases/latest', target: '_blank', rel: 'noopener', text: '데스크톱 앱 다운로드' })));
+    inPhoneApp
+      ? el('div', { class: 'v2me-dl' },
+        el('div', {},
+          el('b', { text: '이 휴대폰에서 알림을 받고 있습니다.' }),
+          el('p', { class: 'prof-hint', style: 'margin:2px 0 0' }, ...uiText('알림이 오지 않으면 휴대폰의 설정에서 Lively 앱의 알림을 허용해 주세요.'))))
+      : el('div', { class: 'v2me-dl' },
+        el('div', {},
+          el('b', { text: '알림을 받으려면 라이블리 데스크톱 앱이나 휴대폰 앱이 필요합니다.' }),
+          el('p', { class: 'prof-hint', style: 'margin:2px 0 0' }, ...uiText('웹 브라우저에서만 라이블리를 쓰는 경우에는 알림이 울리지 않습니다.'))),
+        el('a', { class: 'btn btn-primary btn-sm', href: 'https://github.com/livewithlively/lively/releases/latest', target: '_blank', rel: 'noopener', text: '데스크톱 앱 다운로드' })));
 
   const paint = (prefs: Record<string, boolean>): void => {
     list.replaceChildren(...NOTIFY_ROWS.map((r) => {
