@@ -181,6 +181,9 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     -- #5598 새 프로젝트 공개 방식 — 'invite'(초대제: 만든 사람과 초대한 사람만) | 'open'(전체 공개: 초안만 닫혔다가 풀리면 전원).
     --  NULL = 아직 안 고름 = 초대제(v6/project-access.ts PROJECT_ACCESS_DEFAULT). 새 프로젝트의 기본값일 뿐, 있는 프로젝트는 안 바뀐다.
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS project_access TEXT;
+    -- #6183 자동 소환 v2 설정 {mode: off|shadow|on, reader: auto|api_key|subscription|none}. NULL = 꺼짐(v6/recall-v2-config.ts RECALL_V2_DEFAULT).
+    --  읽기 · 쓰기는 v6/recall-v2-config.ts 가 따로 한다(이 표의 긴 읽기 · 쓰기 문장에 끼우지 않는다 — 칸이 아직 없는 DB 에서 다른 설정이 깨지지 않게).
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS recall_v2 JSONB;
   `);
 
   // ── org_runtime_config 확장(#1454 S2~S5): 매니지드 표면 노브 4종 — 전부 기본값이 '기존 동작 완전 불변'이라

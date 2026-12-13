@@ -74,9 +74,13 @@ export function lexTermFreq(tokens: readonly string[]): Map<string, number> {
   return m;
 }
 
-/** 질의 → 낱말(겹침 없음 · 상한까지). 낱말이 하나도 안 나오면 빈 배열이다. */
-export function lexQueryTerms(q: string): string[] {
-  return [...new Set(lexTokens(String(q ?? "").slice(0, LEX_QUERY_CHARS_MAX)))].slice(0, LEX_QUERY_TERMS_MAX);
+/**
+ * 질의 → 낱말(겹침 없음 · 상한까지). 낱말이 하나도 안 나오면 빈 배열이다.
+ *  max — 상한 32 는 찾기 검색어에서 잰 값이다. 자동 소환 v2(#6183)는 요청 전체(수천 자)를 질의로 써서 128 을 준다:
+ *   실험 요청 86개에서 32 로 자르면 상위 4 적중이 0.547 → 0.453 으로 떨어졌고(영문 낱말이 먼저 나와 한글 낱말이 잘린다) 128 은 자르지 않은 것과 같았다.
+ */
+export function lexQueryTerms(q: string, max: number = LEX_QUERY_TERMS_MAX): string[] {
+  return [...new Set(lexTokens(String(q ?? "").slice(0, LEX_QUERY_CHARS_MAX)))].slice(0, max);
 }
 
 /**

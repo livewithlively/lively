@@ -1,0 +1,362 @@
+// 자동 소환 v2(#6183) PG 통합 테스트 — **실제 Postgres(pgvector) 필요**(기본 npm test 체인 밖, CI pg 잡이 자동 수집).
+//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/v6/recall-v2.pg-test.mjs
+//
+// 왜 이 계층인가: 약속이 SQL 이 어떤 문서를 후보로 내놓고 누구에게 넘기느냐다 — 요청 조각 · BM25 · 공개범위 · 수명 · 한 번만 전달이 문장에 묶여 있다.
+//  벡터는 가짜 임베딩 서버가, 읽는 모델은 가짜 Anthropic 서버(LIVELY_ANTHROPIC_BASE_URL)와 가짜 claude 실행 파일이 정한다.
+//
+//  사양 · 엣지 표:
+//   V1  첫 단계 — 요청 조각으로만 맞는 문서가 벡터 점수 1 로 위에 온다(원문 질의로는 멀다)
+//   V2  첫 단계 — 요청의 드문 낱말로만 맞는 문서가 BM25 로 위에 온다
+//   V3  첫 단계 — 숨은 문서는 남에게 안 나온다(가장 가까워도) · 특권 신원에게는 나온다
+//   V4  첫 단계 — 보관 · 검색 제외 문서는 안 나온다
+//   V5  첫 단계 — 후보는 15건까지
+//   V6  첫 단계 — 조각 색인을 못 쓰면(기준선을 잰 모델이 아님) 서지 않는다 · 임베딩이 꺼지면 서지 않는다
+//   V7  뒤의 일 — 읽는 모델 없음(none) → 첫 단계 상위 2건 · 기록에 후보 · 점수 · 길이 남고 요청 글은 안 남는다
+//   V8  뒤의 일 — API 키로 읽는 모델 → 65점 이상만 고른다 · 점수 · 사용량 · 지연이 남는다 · 모델은 Haiku 5.5
+//   V9  뒤의 일 — 읽는 모델 실패(500) → 첫 단계 상위 2건 · 실패로 남는다
+//   V10 뒤의 일 — 키가 없으면 요청한 본인 구독(가짜 claude)으로 읽는다 · 그 사람의 토큰이 실린다
+//   V11 전달 — 남의 줄은 gone · 진행 중은 pending · on 은 한 번만 넘기고 절의 자리를 싣는다 · shadow 는 넘기지 않는다
+//   V12 전달 — 고른 뒤 잠긴 지식은 빠진다
+//   V13 입구 — off 는 지금 소환 · shadow 는 지금 소환 + 기록 · on+defer 는 pending · on 인데 defer 없으면 지금 소환 + 기록 · 앱 토큰은 v2 를 안 탄다
+//   V14 설정 — 관리자가 바꾸면 곧바로 따른다 · 잘못된 값 400 · 앱 자격 403 · 값이 DB 에 남는다
+//   V15 기록 — 오래 진행 중인 줄은 실패로 읽는다 · 90일 지난 줄은 지운다 · 요약이 센다
+//   V16 나중 전달 훅 — 시드는 꺼짐 · on 이 되면 켜지고(시드 전이면 시드 정의로 만든다) · shadow · off 로 가면 꺼진다 · 상태가 말한다
+//   V17 그림자 · auto 는 구성원 구독을 안 쓴다(API 키가 없으면 읽는 모델 없이) · on · auto 는 본인 구독까지
+//   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
+//   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
+//   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
+import pg from "pg";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const BASE = process.env.ITEMS_DATABASE_URL;
+if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
+const DB = "lively_pgt_recallv2_6183";
+const dsnFor = (db) => { const u = new URL(BASE); u.pathname = "/" + db; return u.toString(); };
+const su = new pg.Client({ connectionString: BASE }); await su.connect();
+await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+await su.query(`CREATE DATABASE ${DB}`);
+const dbc = new pg.Client({ connectionString: dsnFor(DB) }); await dbc.connect();
+await dbc.query("CREATE EXTENSION IF NOT EXISTS vector");
+await dbc.end();
+process.env.ITEMS_DATABASE_URL = dsnFor(DB);
+for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "LIVELY_RECALL_CLAUDE_BIN"]) delete process.env[k];
+
+// ── 가짜 Anthropic — 후보 제목으로 점수를 정한다. 받은 요청을 남긴다. ──
+const llm = [];
+let llmFail = false;
+const SCORE = { "메인 문서": 90, "조각 문서": 66, "낱말 문서": 64 };
+const anth = http.createServer((req, res) => {
+  let body = ""; req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    const j = JSON.parse(body || "{}");
+    llm.push({ path: req.url, key: req.headers["x-api-key"], body: j });
+    if (llmFail) { res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { type: "api_error", message: "boom" } })); return; }
+    const prompt = String(j.messages?.[0]?.content ?? "");
+    const scores = [...prompt.matchAll(/--- i: (\d+)\n([^\n]*)/g)].map((m) => ({ i: Number(m[1]), p: SCORE[m[2]] ?? 5 }));
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ content: [{ type: "text", text: "판단:\n" + JSON.stringify(scores) }], usage: { input_tokens: 1234, output_tokens: 56 }, model: j.model, stop_reason: "end_turn" }));
+  });
+});
+await new Promise((r) => anth.listen(0, "127.0.0.1", r));
+process.env.LIVELY_ANTHROPIC_BASE_URL = `http://127.0.0.1:${anth.address().port}`;
+
+const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
+const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
+await initAllSchemas({ quiet: true });
+const { itemsPool } = await import(`${D}/db/client.js`);
+const kst = await import(`${D}/v6/knowledge-store.js`);
+const ls = await import(`${D}/v6/knowledge-lex-store.js`);
+const cs = await import(`${D}/v6/knowledge-chunk-search.js`);
+const { __resetQueryEmbedCache } = await import(`${D}/v6/search-util.js`);
+const v2 = await import(`${D}/v6/recall-v2.js`);
+const store = await import(`${D}/v6/recall-v2-store.js`);
+const conf = await import(`${D}/v6/recall-v2-config.js`);
+const { recallCapabilities } = await import(`${D}/capabilities/recall.js`);
+const cap = (n) => recallCapabilities.find((c) => c.name === n);
+
+let pass = 0, fail = 0;
+const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why}`); } };
+const q = async (sql, params = []) => (await itemsPool.query(sql, params)).rows;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── 가짜 임베딩 서버 — 글 안의 첫 «질의<n>» 이 축을 정한다(없으면 먼 축 800). ──
+const DIMS = Number((await q(`SELECT atttypmod AS d FROM pg_attribute WHERE attrelid='knowledge'::regclass AND attname='embedding_vector'`))[0]?.d) || 1024;
+const basis = (i) => Array.from({ length: DIMS }, (_, j) => (j === i ? 1 : 0));
+const lit = (v) => "[" + v.join(",") + "]";
+const FAR = basis(900);
+const embedded = [];
+const emb = http.createServer((req, res) => {
+  let body = ""; req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    const input = (JSON.parse(body || "{}").input ?? []).map(String);
+    embedded.push(...input);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ data: input.map((t, index) => ({ index, embedding: basis(Number(/질의(\d+)/.exec(t)?.[1] ?? 800)) })) }));
+  });
+});
+await new Promise((r) => emb.listen(0, "127.0.0.1", r));
+await q(`INSERT INTO org_runtime_config(id) VALUES(1) ON CONFLICT DO NOTHING`);
+const embCfg = (model) => JSON.stringify({ provider: "http", base_url: `http://127.0.0.1:${emb.address().port}`, model, dimensions: DIMS, send_dimensions: false, request_timeout_ms: 5000, batch_size: 8 });
+await q(`UPDATE org_runtime_config SET embedding_config=$1::jsonb, embedding_backfill_paused=true WHERE id=1`, [embCfg("bge-m3")]);
+
+const ctx0 = { actor: "pgt-v", source: "web" };
+const HOME = "rv2home";
+await q(`INSERT INTO category(key, name) VALUES($1,$1) ON CONFLICT DO NOTHING`, [HOME]);
+const save = (name, title, body, extra = {}) => kst.upsertKnowledge({ name, title, body_md: body, type: "reference", category: HOME, ...extra }, ctx0);
+const settled = async () => { await sleep(40); for (let i = 0; i < 100; i++) { const n = Number((await q(`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND state='active'`))[0].n); if (!n) return; await sleep(20); } };
+const sweep = async () => { await settled(); for (;;) { const r = await ls.sweepKnowledgeLex(); if (!r.indexed && !r.removed) break; } };
+const fillAll = () => q(`UPDATE knowledge_chunk SET embedding_vector=$1::vector, embedding_model='bge-m3', embedding_updated_at=now() WHERE embedding_vector IS NULL`, [lit(FAR)]);
+const chunkVec = (name, seq, v) => q(`UPDATE knowledge_chunk SET embedding_vector=$1::vector, embedding_model='bge-m3', embedding_updated_at=now() WHERE name=$2 AND seq=$3`, [lit(v), name, seq]);
+const fresh = () => { cs.resetChunkIndex(); __resetQueryEmbedCache(); conf.resetRecallV2Config(); };
+const untilDone = async (id) => { for (let i = 0; i < 200; i++) { const r = (await q(`SELECT status FROM knowledge_recall_log WHERE id=$1`, [id]))[0]; if (r && r.status !== "pending") return r.status; await sleep(25); } return "pending"; };
+
+//  요청: 첫 문단(질의4 · 원문 질의의 축) + 둘째 문단(질의5 · 조각으로만) + 드문 낱말(BM25 로만).
+const REQ = `질의4 ${"가".repeat(290)}\n\n질의5 ${"나".repeat(290)}\n희귀낱말다라 를 꼭 반영해 줘`;
+const noReader = { embed: undefined, reader: async () => ({ apiKey: async () => null, apiWorkspaceId: async () => null, memberToken: async () => null, claudeBin: () => null }) };
+const liveEmbedOnly = (readerDeps) => ({ embed: async (texts) => { const { activeEmbedding } = await import(`${D}/v6/search-util.js`); const a = await activeEmbedding(); return a ? a.provider.embed(texts) : null; }, reader: readerDeps });
+const cfgOf = (mode, reader) => ({ mode, reader });
+const AMY = "pgt-amy", BOB = "pgt-bob";
+
+try {
+  await save("v-main", "메인 문서", "# 첫 절\n메인 문서의 본문");
+  await save("v-piece", "조각 문서", "# 조각 절\n조각으로만 찾히는 본문");
+  await save("v-lex", "낱말 문서", "# 낱말 절\n희귀낱말다라 가 든 줄");
+  await save("v-hid", "숨은 문서", "# 비밀 절\n숨겨 둔 내용");
+  await save("v-arch", "보관 문서", "# 옛 절\n옛 내용");
+  await save("v-unsearch", "검색 제외 문서", "# 제외 절\n제외 내용");
+  for (let k = 0; k < 20; k++) { const t = String.fromCharCode(0xac00 + k * 600); await save(`v-far-${String.fromCharCode(97 + k)}`, `먼 문서 ${t}`, `# 절\n상관없는 본문 ${t}`); }   // 숫자 · 요청 낱말이 안 든 이름 · 글
+  await sweep(); await fillAll();
+  await chunkVec("v-main", 0, basis(4));
+  await chunkVec("v-piece", 0, basis(5));
+  await chunkVec("v-hid", 0, basis(4));
+  await chunkVec("v-arch", 0, basis(4));
+  await chunkVec("v-unsearch", 0, basis(4));
+  await q(`UPDATE knowledge SET visibility='members' WHERE name='v-hid'`);
+  await q(`UPDATE knowledge SET lifecycle='archived' WHERE name='v-arch'`);
+  await q(`UPDATE knowledge SET searchable=false WHERE name='v-unsearch'`);
+  fresh();
+
+  // ── V1~V5 첫 단계 ──
+  const s1 = await v2.recallStage1(REQ, "pgt-stranger");
+  const at = (n) => s1?.cands.findIndex((c) => c.name === n);
+  const c = (n) => s1?.cands.find((x) => x.name === n);
+  chk("V1 조각으로만 맞는 문서 — 벡터 점수 1 · 위 셋 안", s1 && Math.abs(c("v-piece")?.vec - 1) < 1e-6 && at("v-piece") >= 0 && at("v-piece") < 3, JSON.stringify(s1?.cands.slice(0, 4)));
+  chk("V1 요청 조각 수 · 임베딩에 원문 앞 1,000자 + 조각이 갔다", s1?.pieces === 3 && embedded.some((t) => t.startsWith("질의5")), JSON.stringify([s1?.pieces, embedded.length]));
+  chk("V2 드문 낱말로만 맞는 문서 — BM25 점수 · 위 셋 안", c("v-lex")?.bm25 > 0 && at("v-lex") < 3, JSON.stringify(c("v-lex")));
+  chk("V3 숨은 문서는 남에게 안 나온다", at("v-hid") === -1);
+  const s1priv = await v2.recallStage1(REQ, null);
+  chk("V3 특권 신원에게는 나온다", s1priv?.cands.some((x) => x.name === "v-hid"));
+  chk("V4 보관 · 검색 제외 문서는 안 나온다", at("v-arch") === -1 && at("v-unsearch") === -1);
+  chk("V5 후보는 15건 · 읽는 모델에게 보일 절(제목 · 줄 · 본문)이 실린다", s1?.cands.length === 15 && c("v-main")?.title === "메인 문서" && c("v-main")?.line > 0 && c("v-main")?.body.includes("메인 문서의 본문"), JSON.stringify(c("v-main")));
+
+  await q(`UPDATE org_runtime_config SET embedding_config=$1::jsonb WHERE id=1`, [embCfg("other-model")]);
+  fresh();
+  chk("V6 기준선을 잰 모델이 아니면 서지 않는다", (await v2.recallStage1(REQ, AMY)) === null);
+  await q(`UPDATE org_runtime_config SET embedding_config=$1::jsonb WHERE id=1`, [JSON.stringify({ provider: "off", explicit: true })]);
+  fresh();
+  chk("V6 임베딩이 꺼지면 서지 않는다", (await v2.recallStage1(REQ, AMY)) === null);
+  await q(`UPDATE org_runtime_config SET embedding_config=$1::jsonb WHERE id=1`, [embCfg("bge-m3")]);
+  fresh();
+
+  // ── V7 읽는 모델 없음 ──
+  const base = { text: REQ, ctx: "", member: AMY, session: "box-pgt-amy-00000001", viewer: AMY };
+  const id7 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id7, { ...base, mode: "on", cfg: cfgOf("on", "auto") }, liveEmbedOnly(noReader.reader));
+  const r7 = (await q(`SELECT * FROM knowledge_recall_log WHERE id=$1`, [id7]))[0];
+  chk("V7 읽는 모델 없음 → 첫 단계 상위 2건 · done · skipped", r7.status === "done" && r7.reader === "none" && r7.reader_status === "skipped" && r7.picked.length === 2 && r7.picked[0] === r7.cands[0].name, JSON.stringify([r7.status, r7.reader, r7.reader_status, r7.picked]));
+  chk("V7 기록에 요청 글이 안 남는다", !JSON.stringify(r7).includes("희귀낱말다라") && !JSON.stringify(r7).includes("가가가"), "요청 글이 기록에 남았다");
+  chk("V7 후보 15건 · 첫 단계 지연 · 조각 수", Array.isArray(r7.cands) && r7.cands.length === 15 && r7.stage1_ms >= 0 && r7.pieces === 3);
+
+  // ── V8 API 키 ──
+  llm.length = 0;
+  const keyDeps = async () => ({ apiKey: async () => "sk-pgt", apiWorkspaceId: async () => null, memberToken: async () => { throw new Error("구독을 보면 안 된다"); }, claudeBin: () => null });
+  const id8 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id8, { ...base, ctx: "[사용자] 앞 대화", mode: "on", cfg: cfgOf("on", "auto") }, liveEmbedOnly(keyDeps));
+  const r8 = (await q(`SELECT * FROM knowledge_recall_log WHERE id=$1`, [id8]))[0];
+  chk("V8 65점 이상만 고른다(90 · 66 · 64 → 메인 · 조각)", r8.reader === "api_key" && r8.reader_status === "ok" && JSON.stringify(r8.picked) === JSON.stringify(["v-main", "v-piece"]), JSON.stringify([r8.reader_status, r8.reader_error, r8.picked]));
+  chk("V8 점수 · 사용량 · 지연이 남는다", r8.scores.length === 15 && r8.reader_usage.input_tokens === 1234 && r8.reader_ms >= 0);
+  const sent = llm[0]?.body;
+  chk("V8 모델 · 키 · 지시문(직전 대화 · 요청 · 후보 15)", sent?.model === "claude-haiku-5-5" && llm[0].key === "sk-pgt" && String(sent.messages[0].content).includes("[사용자] 앞 대화") && String(sent.messages[0].content).includes("지식 후보 15개다"), JSON.stringify(sent?.model));
+
+  // ── V9 읽는 모델 실패 ──
+  llmFail = true;
+  const id9 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id9, { ...base, mode: "on", cfg: cfgOf("on", "api_key") }, liveEmbedOnly(keyDeps));
+  llmFail = false;
+  const r9 = (await q(`SELECT * FROM knowledge_recall_log WHERE id=$1`, [id9]))[0];
+  chk("V9 실패 → 첫 단계 상위 2건 · failed 로 남는다", r9.status === "done" && r9.reader_status === "failed" && r9.picked.length === 2 && /api_error/.test(r9.reader_error ?? ""), JSON.stringify([r9.reader_status, r9.reader_error, r9.picked]));
+
+  // ── V10 본인 구독(가짜 claude) ──
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rv2-claude-"));
+  const log = path.join(dir, "call.json"), bin = path.join(dir, "claude");
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("fs"); let input = "";
+process.stdin.on("data", (c) => { input += c; });
+process.stdin.on("end", () => {
+  fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ token: process.env.CLAUDE_CODE_OAUTH_TOKEN, argv: process.argv.slice(2) }));
+  const scores = [...input.matchAll(/--- i: (\\d+)\\n([^\\n]*)/g)].map((m) => ({ i: Number(m[1]), p: m[2] === "낱말 문서" ? 95 : 3 }));
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(scores), usage: { input_tokens: 9, output_tokens: 3 } }));
+});
+`, { mode: 0o755 });
+  const tokens = { [AMY]: "tok-amy", [BOB]: "tok-bob" };
+  const subDeps = async () => ({ apiKey: async () => null, apiWorkspaceId: async () => null, memberToken: async (m) => tokens[m] ?? null, claudeBin: () => bin });
+  const id10 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id10, { ...base, mode: "on", cfg: cfgOf("on", "auto") }, liveEmbedOnly(subDeps));
+  const r10 = (await q(`SELECT * FROM knowledge_recall_log WHERE id=$1`, [id10]))[0];
+  const call10 = JSON.parse(fs.readFileSync(log, "utf8"));
+  chk("V10 키가 없으면 본인 구독으로 읽는다 · 그 사람의 토큰", r10.reader === "subscription" && r10.reader_status === "ok" && JSON.stringify(r10.picked) === '["v-lex"]' && call10.token === "tok-amy", JSON.stringify([r10.reader, r10.reader_status, r10.reader_error, r10.picked, call10.token]));
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  // ── V11 전달 ──
+  chk("V11 남의 줄은 gone", (await v2.recallV2Deliver(id8, BOB, BOB)).status === "gone");
+  const idp = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  chk("V11 진행 중은 pending", (await v2.recallV2Deliver(idp, AMY, AMY)).status === "pending");
+  const d1 = await v2.recallV2Deliver(id8, AMY, AMY);
+  const d2 = await v2.recallV2Deliver(id8, AMY, AMY);
+  chk("V11 on 은 한 번만 · 고른 순서 · 절의 자리 · 스니펫", d1.status === "done" && d1.entries.map((e) => e.name).join() === "v-main,v-piece" && d1.entries[0].line > 0 && d1.entries[0].snippet.includes("메인 문서의 본문") && d1.entries[0].similarity === 0.9 && d2.entries.length === 0, JSON.stringify([d1, d2]));
+  const r8b = (await q(`SELECT delivered, delivered_at FROM knowledge_recall_log WHERE id=$1`, [id8]))[0];
+  chk("V11 넘긴 것 · 시각이 남는다", JSON.stringify(r8b.delivered) === '["v-main","v-piece"]' && r8b.delivered_at);
+  const ids = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "shadow", v1Names: ["v-far-1"] });
+  await v2.runRecallV2(ids, { ...base, mode: "shadow", cfg: cfgOf("shadow", "none") }, liveEmbedOnly(noReader.reader));
+  const ds = await v2.recallV2Deliver(ids, AMY, AMY);
+  chk("V11 shadow 는 넘기지 않는다", ds.status === "done" && ds.entries.length === 0);
+
+  // ── V12 고른 뒤 잠긴 지식 ──
+  const id12 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id12, { ...base, mode: "on", cfg: cfgOf("on", "auto") }, liveEmbedOnly(keyDeps));
+  await q(`UPDATE knowledge SET visibility='members' WHERE name='v-main'`);
+  const d12 = await v2.recallV2Deliver(id12, AMY, "pgt-stranger2");
+  await q(`UPDATE knowledge SET visibility='open' WHERE name='v-main'`);
+  chk("V12 고른 뒤 잠긴 지식은 빠진다", d12.status === "done" && !d12.entries.some((e) => e.name === "v-main") && d12.entries.some((e) => e.name === "v-piece"), JSON.stringify(d12.entries.map((e) => e.name)));
+
+  // ── V13 입구 ──
+  const user = { userId: AMY, scopes: ["memory"] };
+  const rctx = { source: "web", session: "box-pgt-amy-00000002", viewer: AMY };
+  const recall = (input, u = user) => cap("knowledge_recall").handler(input, u, rctx);
+  const rows = async () => Number((await q(`SELECT count(*)::int AS n FROM knowledge_recall_log`))[0].n);
+  const admin = { userId: "pgt-admin", scopes: ["admin"] };
+  const set = (input, u = admin) => cap("org_recall_v2_set").handler(input, u, { source: "web" });
+
+  let n0 = await rows();
+  const off = await recall({ text: REQ, defer: true });
+  chk("V13 off — 지금 소환 · 기록 없음", Array.isArray(off.entries) && off.pending === undefined && off.v2 === undefined && (await rows()) === n0);
+
+  await set({ mode: "shadow", reader: "none" });
+  n0 = await rows();
+  const sh = await recall({ text: REQ, defer: true });
+  await sleep(50);
+  const shRow = (await q(`SELECT * FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0];
+  chk("V13 shadow — 지금 소환을 주고 기록 한 줄(지금 소환이 넣은 것 포함)", sh.pending === undefined && sh.v2 === "shadow" && (await rows()) === n0 + 1 && shRow.mode === "shadow" && JSON.stringify(shRow.v1_names) === JSON.stringify(sh.entries.map((e) => e.name)), JSON.stringify([sh, shRow?.mode]));
+  chk("V13 shadow — 뒤의 일이 끝난다", (await untilDone(Number(shRow.id))) === "done");
+
+  await set({ mode: "on" });
+  const on = await recall({ text: REQ, defer: true, ctx: "[사용자] 앞" });
+  chk("V13 on+defer — 넣을 것 없이 pending · id", on.pending === true && on.v2 === "on" && on.entries.length === 0 && Number.isSafeInteger(on.recall_id), JSON.stringify(on));
+  chk("V13 on — 뒤의 일이 끝나고 첫 도구 호출에 넘긴다", (await untilDone(on.recall_id)) === "done"
+    && (await cap("knowledge_recall_result").handler({ id: on.recall_id }, user, rctx)).entries.length === 2);
+  chk("V13 on — 남은 결과를 못 가져간다", (await cap("knowledge_recall_result").handler({ id: on.recall_id }, { userId: BOB, scopes: ["memory"] }, rctx)).status === "gone");
+  n0 = await rows();
+  const onNoDefer = await recall({ text: REQ });
+  await sleep(50);
+  chk("V13 on 인데 defer 가 없으면 지금 소환 + 기록(shadow)", onNoDefer.pending === undefined && (await rows()) === n0 + 1 && (await q(`SELECT mode FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0].mode === "shadow");
+  n0 = await rows();
+  const app = await recall({ text: REQ, defer: true }, { userId: AMY, appId: "some-app", scopes: ["memory"] });
+  await sleep(50);
+  chk("V13 앱 토큰은 v2 를 안 탄다", app.pending === undefined && (await rows()) === n0);
+
+  // ── V14 설정 ──
+  const got = await cap("org_recall_v2").handler({}, admin, { source: "web" });
+  chk("V14 상태 — 설정 · 읽는 모델 가능 여부 · 요약", got.config.mode === "on" && got.config.reader === "none" && typeof got.reader.api_key === "boolean" && got.stats.requests > 0, JSON.stringify(got));
+  let e400 = null; try { await set({ mode: "켜기" }); } catch (e) { e400 = e; }
+  let e403 = null; try { await set({ mode: "off" }, { userId: "pgt-admin", appId: "x", scopes: ["admin"] }); } catch (e) { e403 = e; }
+  chk("V14 잘못된 값 400 · 앱 자격 403", e400?.status === 400 && e403?.status === 403, JSON.stringify([e400?.status, e403?.status]));
+  const out = await set({ mode: "off" });
+  const dbv = (await q(`SELECT recall_v2 FROM org_runtime_config WHERE id=1`))[0].recall_v2;
+  chk("V14 바꾼 값이 곧바로 · DB 에 남는다 · 준 칸만", out.config.mode === "off" && out.config.reader === "none" && (await conf.recallV2Config()).mode === "off" && dbv.mode === "off" && dbv.reader === "none", JSON.stringify([out, dbv]));
+  const audit = await q(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND after::text LIKE '%recall_v2%'`);
+  chk("V14 바뀐 것만 감사에 남는다(켜기 · on · off — 잘못된 값 · 앱 자격은 안 남는다)", audit[0].n === 3, JSON.stringify(audit));
+
+  // ── V16 나중 전달 훅 ──
+  const HOOK = "knowledge-recall-deliver";
+  const hookOn = async () => (await q(`SELECT enabled FROM org_hook WHERE id=$1`, [HOOK]))[0]?.enabled ?? null;
+  await q(`DELETE FROM org_hook WHERE id=$1`, [HOOK]);
+  const h1 = await set({ mode: "on" });
+  const row16 = (await q(`SELECT event, harness, length(source_code) > 0 AS has_src FROM org_hook WHERE id=$1`, [HOOK]))[0];
+  chk("V16 on — 시드 전이면 시드 정의로 만들고 켠다", h1.deliver_hook === "on" && (await hookOn()) === true && row16?.event === "PostToolUse" && row16?.harness === "claude" && row16?.has_src, JSON.stringify([h1, row16]));
+  chk("V16 상태가 말한다", (await cap("org_recall_v2").handler({}, admin, { source: "web" })).deliver_hook === true);
+  const h2 = await set({ mode: "shadow" });
+  chk("V16 on 에서 벗어나면 끈다", h2.deliver_hook === "off" && (await hookOn()) === false, JSON.stringify(h2));
+  const h3 = await set({ mode: "off" });
+  chk("V16 on 과 상관없는 바꿈은 훅을 안 건드린다", h3.deliver_hook === "unchanged" && (await hookOn()) === false, JSON.stringify(h3));
+  const { seedDefaultContent } = await import(`${D}/org/delivery/seed-content.js`).catch(() => ({}));
+  if (seedDefaultContent) {
+    await set({ mode: "on" });
+    await seedDefaultContent().catch((e) => console.error("seed", e?.message));
+    chk("V16 시딩이 다시 돌아도 켠 것을 그대로 둔다", (await hookOn()) === true);
+    await set({ mode: "off" });
+  }
+
+  // ── V17 그림자 · auto 는 구성원 구독을 안 쓴다 ──
+  let touched = 0;
+  const subOnly = async () => ({ apiKey: async () => null, apiWorkspaceId: async () => null, memberToken: async () => { touched++; return "tok-amy"; }, claudeBin: () => "/bin/claude" });
+  const id17 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "shadow" });
+  await v2.runRecallV2(id17, { ...base, mode: "shadow", cfg: cfgOf("shadow", "auto") }, liveEmbedOnly(subOnly));
+  const r17 = (await q(`SELECT reader, reader_status, reader_error FROM knowledge_recall_log WHERE id=$1`, [id17]))[0];
+  chk("V17 그림자 · auto — API 키가 없으면 읽는 모델 없이(구독 토큰을 보지도 않는다)", r17.reader === "none" && touched === 0 && /API 키/.test(r17.reader_error ?? ""), JSON.stringify([r17, touched]));
+  chk("V17 on · auto 는 본인 구독까지 간다 · 그림자라도 subscription 을 콕 집으면 쓴다",
+    v2.readerPrefFor("on", "auto") === "auto" && v2.readerPrefFor("shadow", "subscription") === "subscription" && v2.readerPrefFor("shadow", "auto") === "api_key");
+
+  // ── V18 on 인데 전달 훅이 꺼져 있으면 지금 소환으로 ──
+  await set({ mode: "on", reader: "none" });
+  await q(`UPDATE org_hook SET enabled=false WHERE id=$1`, [HOOK]);
+  fresh();
+  n0 = await rows();
+  const fb = await recall({ text: REQ, defer: true });
+  await sleep(50);
+  chk("V18 전달 훅이 꺼진 on — pending 대신 지금 소환 + 기록(shadow) · 표시 shadow", fb.pending === undefined && Array.isArray(fb.entries) && fb.v2 === "shadow" && (await rows()) === n0 + 1, JSON.stringify(fb));
+  const st18 = await cap("org_recall_v2").handler({}, admin, { source: "web" });
+  chk("V18 상태가 경고한다", st18.deliver_hook === false && /전달 훅/.test(st18.warning ?? ""), JSON.stringify(st18.warning));
+  await q(`UPDATE org_hook SET enabled=true, target_members=$2::jsonb WHERE id=$1`, [HOOK, JSON.stringify([BOB])]);
+  fresh();
+  const fb2 = await recall({ text: REQ, defer: true });
+  chk("V18 대상 구성원에서 빠진 사람도 지금 소환으로", fb2.pending === undefined && fb2.v2 === "shadow", JSON.stringify(fb2));
+  await q(`UPDATE org_hook SET target_members=NULL WHERE id=$1`, [HOOK]);
+  await set({ mode: "off" });
+  fresh();
+
+  // ── V19 낱말 채널 실패는 기록에 남는다 ──
+  await q(`ALTER TABLE knowledge_lex_posting RENAME TO knowledge_lex_posting_hidden`);
+  const id19 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "shadow" });
+  try { await v2.runRecallV2(id19, { ...base, mode: "shadow", cfg: cfgOf("shadow", "none") }, liveEmbedOnly(noReader.reader)); }
+  finally { await q(`ALTER TABLE knowledge_lex_posting_hidden RENAME TO knowledge_lex_posting`); }
+  const r19 = (await q(`SELECT status, stage1_note FROM knowledge_recall_log WHERE id=$1`, [id19]))[0];
+  chk("V19 낱말 채널이 실패하면 벡터만으로 가되 stage1_note 에 남긴다", r19.status === "done" && /bm25 실패/.test(r19.stage1_note ?? ""), JSON.stringify(r19));
+
+  // ── V20 뒤의 일이 어디서 던져도 줄은 닫힌다 ──
+  const id20 = await store.openRecallAttempt({ member: AMY, session: base.session, mode: "on" });
+  await v2.runRecallV2(id20, { ...base, mode: "on", cfg: cfgOf("on", "auto") }, liveEmbedOnly(async () => { throw new Error("금고가 내려갔다"); }));
+  const r20 = (await q(`SELECT status, reader_error FROM knowledge_recall_log WHERE id=$1`, [id20]))[0];
+  chk("V20 읽는 모델 준비가 던져도 줄은 failed 로 닫힌다", r20.status === "failed" && /금고가 내려갔다/.test(r20.reader_error ?? ""), JSON.stringify(r20));
+
+  // ── V15 기록 ──
+  const old = await store.openRecallAttempt({ member: AMY, session: null, mode: "on" });
+  await q(`UPDATE knowledge_recall_log SET ts = now() - interval '5 minutes' WHERE id=$1`, [old]);
+  chk("V15 오래 진행 중인 줄은 실패로 읽는다", (await store.getRecallAttempt(old, AMY)).status === "failed");
+  await q(`UPDATE knowledge_recall_log SET ts = now() - interval '91 days' WHERE id=$1`, [old]);
+  chk("V15 90일 지난 줄을 지운다", (await store.reapRecallLog()) === 1 && (await q(`SELECT 1 FROM knowledge_recall_log WHERE id=$1`, [old])).length === 0);
+  const st = await store.recallV2Stats(7);
+  chk("V15 요약이 센다(모드 · 읽는 모델 · 넘긴 수)", st.requests >= 8 && st.by_mode.on >= 1 && st.by_mode.shadow >= 1 && st.by_reader.api_key >= 1 && st.delivered >= 2 && st.reader_failed >= 1, JSON.stringify(st));
+} catch (e) {
+  fail++; console.error("FAIL (예외)", e?.stack || e);
+} finally {
+  await itemsPool.end().catch(() => {});
+  emb.close(); anth.close();
+  const su2 = new pg.Client({ connectionString: BASE }); await su2.connect();
+  await su2.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});
+  await su2.end(); await su.end();
+}
+console.log(`recall-v2 pg tests: ${pass} passed${fail ? `, ${fail} failed` : ""}`);
+process.exit(fail ? 1 : 0);

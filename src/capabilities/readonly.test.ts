@@ -30,7 +30,7 @@ const WRITES = [
   "category_update", "source_save",
 ];
 const READS = ["knowledge_get", "knowledge_list", "knowledge_grep"];
-const POST_BUT_READ = ["recall_route", "knowledge_recall", "project_find_by_origin_v6", "repo_discover", "repo_check", "org_guide_preview", "org_distiller_preview", "session_project_context_applied", "file_url", "link_preview", "transfer_export_preview", "me_git_credential_lease"];
+const POST_BUT_READ = ["recall_route", "knowledge_recall", "knowledge_recall_result", "project_find_by_origin_v6", "repo_discover", "repo_check", "org_guide_preview", "org_distiller_preview", "session_project_context_applied", "file_url", "link_preview", "transfer_export_preview", "me_git_credential_lease"];
 const MCP_ONLY_READ = ["context_overview", "debt_list", "source_artifact"];
 const KEEP = ["broker_run", "delegate_run", "delegate_cancel"];
 
@@ -212,6 +212,8 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
   //    문맥 주입은 일어나므로 ACK 를 막으면 그 세션은 영영 '미적용'으로 보인다. 본문은 GET project-context 가 준다.
   //  · file_url — 파일 서명 주소를 **준다**(#4673). 주는 것만으로는 스토어가 안 바뀐다 — 받기(GET) 주소는 읽기전용 세션에서도 읽기다.
   //  · knowledge_recall — 자동 소환(#5204). 매 프롬프트 훅이 부른다. POST 인 것은 프롬프트가 쿼리 문자열에 다 안 들어가서일 뿐, 스토어를 바꾸지 않는다(찾기 기록 한 줄은 knowledge_search 와 같다).
+  //  · knowledge_recall_result — 자동 소환 v2 의 나중 전달(#6183). 첫 도구 호출 훅이 부른다. 자기 회수 기록 줄에 «넘긴 시각» 만 적는다(지식은 안 바뀐다) —
+  //    읽기전용 세션도 소환은 받아야 한다(knowledge_recall 과 같은 자리).
   //  · link_preview — 남의 페이지를 **읽어** 카드 재료를 준다(#4769). POST 인 것은 주소가 길어서일 뿐, 스토어를 바꾸지 않는다 — 읽기전용 세션에서도 읽기다.
   //    올리기(PUT) 주소는 자료를 만드는 쓰기라 핸들러가 읽기전용이면 403 으로 막는다(files/file-url.ts mintFileUrl · readOnly).
   //  · transfer_export_preview — 워크스페이스 간 옮기기(#5458)의 내보내기 미리보기. 고른 분류·문서가 몇 건 담기는지 **세어 줄 뿐**
@@ -223,7 +225,7 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
   //    (browser_navigate·act·fill·eval·tabs·handoff)은 쓰기로 남아 읽기전용 세션에서 소거된다 — 사람이 열어 둔 탭을 볼 수만 있다.
   assert.deepEqual(notBlockedPost, [
     "broker_run", "browser_console", "browser_read", "browser_screenshot", "browser_status", "browser_text",
-    "delegate_cancel", "delegate_run", "file_url", "knowledge_recall", "link_preview", "me_git_credential_lease", "org_distiller_preview", "org_guide_preview",
+    "delegate_cancel", "delegate_run", "file_url", "knowledge_recall", "knowledge_recall_result", "link_preview", "me_git_credential_lease", "org_distiller_preview", "org_guide_preview",
     "project_find_by_origin_v6", "recall_route", "repo_check", "repo_discover", "session_project_context_applied",
     "transfer_export_preview",
   ]);

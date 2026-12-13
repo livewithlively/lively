@@ -247,7 +247,9 @@ test("★ A15 `.env` 값만으로 텍스트 9건 → 요청 2번(8 + 1)", () => 
   } finally { f.restore(); }
 }));
 
-test("★ C1 `.embed(` 를 직접 부르는 자리는 provider 자신 · 백필 · embedQuery · 세션 프롬프트 검색(자기 시간 예산)뿐이다", () => {
+//  자동 소환 v2(#6183, v6/recall-v2.ts)도 직접 부른다 — 요청 원문과 조각(최대 9개)을 한 번에 임베딩하고 자기 시간 예산(15초)으로 기다린다.
+//   embedQuery 는 글 하나씩이라 9번 왕복이 되고, 뒤에서 도는 일이라 화면 질의의 20초 상한을 따를 까닭도 없다(세션 프롬프트 검색과 같은 자리).
+test("★ C1 `.embed(` 를 직접 부르는 자리는 provider 자신 · 백필 · embedQuery · 세션 프롬프트 검색 · 자동 소환 v2(자기 시간 예산)뿐이다", () => {
   const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../src");
   const found: string[] = [];
   const walk = (dir: string): void => {
@@ -258,5 +260,5 @@ test("★ C1 `.embed(` 를 직접 부르는 자리는 provider 자신 · 백필 
     }
   };
   walk(srcRoot);
-  assert.deepEqual(found.sort(), ["terminal/terminal-transcript.ts", "v6/embedding-backfill.ts", "v6/embedding-provider.ts", "v6/search-util.ts"]);
+  assert.deepEqual(found.sort(), ["terminal/terminal-transcript.ts", "v6/embedding-backfill.ts", "v6/embedding-provider.ts", "v6/recall-v2.ts", "v6/search-util.ts"]);
 });

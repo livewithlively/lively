@@ -47,13 +47,25 @@ const server = http.createServer(async (req, res) => {
     json(200, { hooks: hooksFor(u.searchParams.get("event")), relay_decisions: ["deny", "ask", "defer"], concurrent: false, runtime });
     return;
   }
+  //  #6183 v2 — 나중 전달. 받은 id 를 남기고 대본(result)대로 답한다.
+  if (u.pathname === "/api/ui/knowledge/recall/result" && req.method === "POST") {
+    let raw = "";
+    for await (const c of req) raw += c;
+    results.push({ ...JSON.parse(raw || "{}"), auth: req.headers.authorization || "" });
+    if (result.http !== 200) { json(result.http, {}); return; }
+    json(200, { status: result.status, entries: result.names.map(K) });
+    return;
+  }
   if (u.pathname !== "/api/ui/knowledge/recall" || req.method !== "POST") { json(404, {}); return; }
   let raw = "";
   for await (const c of req) raw += c;
   hits.push({ ...JSON.parse(raw || "{}"), auth: req.headers.authorization || "" });
   if (reply.status !== 200) { json(reply.status, {}); return; }
-  json(200, { entries: reply.names.map(reply.at ?? K) });
+  if (reply.pending) { json(200, { entries: [], pending: true, recall_id: reply.pending, v2: "on" }); return; }
+  json(200, { entries: reply.names.map(reply.at ?? K), ...(reply.v2 ? { v2: reply.v2 } : {}) });
 });
+let result = { http: 200, status: "done", names: [] };
+const results = [];
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -88,7 +100,7 @@ const compact = (sid, opts) => hook({ session_id: sid, hook_event_name: "PreComp
 const injected = (out, names = FOUR) => names.filter((n) => out.includes(`(${n})`));
 
 // 각 시험은 깨끗한 대본에서 시작하고, 그 시험이 일으킨 소환 호출 수만 본다.
-const scene = () => { reply = { status: 200, names: FOUR }; hits.length = 0; };
+const scene = () => { reply = { status: 200, names: FOUR }; hits.length = 0; result = { http: 200, status: "done", names: [] }; results.length = 0; };
 let sidNo = 0;
 const newSid = () => `sess-${++sidNo}`;
 
@@ -420,10 +432,11 @@ await check("#42 프롬프트 · 앞 턴을 자를 때 서로게이트 쌍을 �
   scene();
   const sid = newSid();
   await ask(sid, `${"가".repeat(299)}😀 뒤`);
-  await ask(sid, `${"가".repeat(1999)}😀 뒤`);
+  //  프롬프트는 3,000자까지 보낸다(#6183 — v2 첫 단계의 BM25 가 요청 앞 3,000자를 본다 · 지금 소환은 서버가 앞 1,000자만 쓴다).
+  await ask(sid, `${"가".repeat(2999)}😀 뒤`);
   const isWell = (s) => !/[\ud800-\udbff](?![\udc00-\udfff])/.test(s);
   assert.equal(hits[1].prev, "가".repeat(299));
-  assert.equal(hits[1].text, "가".repeat(1999));
+  assert.equal(hits[1].text, "가".repeat(2999));
   assert.ok(isWell(hits[0].text) && isWell(hits[1].text));
 });
 
@@ -496,6 +509,177 @@ await check("#30 러너 — 같은 묶음의 긴 프로젝트 규칙보다 소�
   assert.deepEqual(injected(out), FOUR);
   assert.ok(out.includes(LONG), "전제: 프로젝트 규칙도 나왔다");
   assert.ok(out.indexOf("(d)") < out.indexOf(LONG), "소환 블록이 프로젝트 규칙 뒤에 묻혔다");
+});
+
+// ── #6183 자동 소환 v2 — 나중 전달(첫 도구 호출) ─────────────────────────────────
+//  게이트웨이가 {pending, recall_id} 로 답하면 훅은 아무것도 넣지 않고 id 를 적어 둔다 → 첫 도구 호출(PostToolUse)에 결과를 받아 넣는다.
+const pendingOf = (sid, tmpDir = tmp) => path.join(tmpDir, "lively-hooks", `${sid}.recall-pending`);
+const tool = (sid, opts) => hook({ session_id: sid, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } }, opts);
+const CLAUDE = { env: { LIVELY_HARNESS: "" } };   // 러너가 하네스를 안 실으면 claude 다
+
+await check("#50 v2 — claude 는 나중 전달을 청한다(defer) · 코덱스 · 대화 열쇠 없음은 안 청한다", async () => {
+  scene();
+  await ask(newSid(), undefined, CLAUDE);
+  await ask(newSid(), undefined, { env: { LIVELY_HARNESS: "codex" } });
+  await ask(undefined, undefined, CLAUDE);
+  assert.deepEqual(hits.map((h) => h.defer === true), [true, false, false]);
+  assert.ok(!("ctx" in hits[1]) && !("ctx" in hits[2]), "나중 전달을 안 청하면 대화 끝부분도 안 보낸다");
+});
+
+await check("#51 v2 — pending 답 → 아무것도 안 넣고 id 를 나만 읽는 파일에 적는다", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 4242 };
+  const sid = newSid();
+  const out = await ask(sid, undefined, CLAUDE);
+  assert.equal(out, "");
+  const pend = JSON.parse(fs.readFileSync(pendingOf(sid), "utf8"));
+  assert.equal(pend.id, 4242);
+  if (process.platform !== "win32") assert.equal(fs.statSync(pendingOf(sid)).mode & 0o077, 0, "남이 읽을 수 있다");
+});
+
+await check("#52 v2 — 기다리는 소환이 없으면 도구 호출은 게이트웨이에 안 묻는다", async () => {
+  scene();
+  const out = await tool(newSid(), CLAUDE);
+  assert.equal(out, "");
+  assert.equal(results.length, 0);
+});
+
+await check("#53 v2 — 첫 도구 호출에 결과를 받아 넣고(그 id 로 물음) · 파일을 지우고 · 다음 도구 호출은 안 묻는다", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 77 };
+  const sid = newSid();
+  await ask(sid, undefined, CLAUDE);
+  result = { http: 200, status: "done", names: ["b", "d"] };
+  const first = await tool(sid, CLAUDE);
+  const second = await tool(sid, CLAUDE);
+  assert.deepEqual(injected(first), ["b", "d"]);
+  assert.ok(first.startsWith("[관련 팀 지식 — Lively 컨텍스트 저장소(자동 검색)]\n"), "머리말이 같아야 기록 분석이 그 블록을 알아본다");
+  assert.equal(second, "");
+  assert.deepEqual(results.map((r) => [r.id, r.auth]), [[77, "Bearer tok-a"]]);
+  assert.ok(!fs.existsSync(pendingOf(sid)));
+});
+
+await check("#54 v2 — 아직 고르는 중이면 넣지 않고 다음 도구 호출이 다시 묻는다", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 78 };
+  const sid = newSid();
+  await ask(sid, undefined, CLAUDE);
+  result = { http: 200, status: "pending", names: [] };
+  const a = await tool(sid, CLAUDE);
+  result = { http: 200, status: "done", names: ["a"] };
+  const b = await tool(sid, CLAUDE);
+  assert.deepEqual([a, injected(b)], ["", ["a"]]);
+  assert.equal(results.length, 2);
+});
+
+await check("#55 v2 — 게이트웨이 오류(500)면 파일을 남겨 다음에 다시 · 실패(failed) · 없음(gone)이면 지우고 넣지 않는다", async () => {
+  for (const [http, status, kept] of [[500, "done", true], [200, "failed", false], [200, "gone", false]]) {
+    scene();
+    reply = { status: 200, names: FOUR, pending: 79 };
+    const sid = newSid();
+    await ask(sid, undefined, CLAUDE);
+    result = { http, status, names: ["a"] };
+    const out = await tool(sid, CLAUDE);
+    assert.equal(out, "", `${http}/${status} 에 무언가 넣었다`);
+    assert.equal(fs.existsSync(pendingOf(sid)), kept, `${http}/${status}`);
+  }
+});
+
+await check("#56 v2 — 새 사람 요청은 지난 요청의 기다림을 버린다(지금 소환으로 답해도)", async () => {
+  scene();
+  reply = { status: 200, names: FOUR, pending: 80 };
+  const sid = newSid();
+  await ask(sid, undefined, CLAUDE);
+  reply = { status: 200, names: FOUR };
+  await ask(sid, "다른 이야기로 넘어가서 회의록을 정리해 줘", CLAUDE);
+  assert.ok(!fs.existsSync(pendingOf(sid)));
+  assert.equal((await tool(sid, CLAUDE)), "");
+  assert.equal(results.length, 0);
+});
+
+await check("#57 v2 — 3분 넘은 기다림은 묻지 않고 지운다", async () => {
+  scene();
+  const sid = newSid();
+  await fsp.mkdir(path.dirname(pendingOf(sid)), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(pendingOf(sid), JSON.stringify({ id: 81, at: Date.now() - 3 * 60_000 - 1000 }), { mode: 0o600 });
+  assert.equal(await tool(sid, CLAUDE), "");
+  assert.equal(results.length, 0);
+  assert.ok(!fs.existsSync(pendingOf(sid)));
+});
+
+await check("#58 v2 — 이 대화에 이미 넣은 지식은 나중 전달에서도 빼고 · 넣은 것은 기록에 남는다", async () => {
+  scene();
+  const sid = newSid();
+  await ask(sid, undefined, CLAUDE);   // 지금 소환으로 a~d 를 넣었다
+  reply = { status: 200, names: FOUR, pending: 82 };
+  await ask(sid, "배포 뒤 점검 순서도 알려 줘", CLAUDE);
+  result = { http: 200, status: "done", names: ["a", "e"] };
+  const out = await tool(sid, CLAUDE);
+  assert.deepEqual(injected(out, ["a", "e"]), ["e"]);
+  reply = { status: 200, names: ["e"] };
+  assert.equal(await ask(sid, "그럼 롤백 절차는 어떻게 돼?", CLAUDE), "", "나중 전달로 넣은 지식을 다시 넣었다");
+});
+
+await check("#59 v2 — 직전 대화의 끝부분: 실험과 같은 꼴 · 지금 요청 · 사이드체인 · 알림은 빼고 · 뒤 2,000자", async () => {
+  scene();
+  const sid = newSid();
+  //  이 워크스페이스가 v2(shadow)라는 표시를 먼저 받아 둔다 — 표시가 있어야 끝부분을 만든다(#61).
+  reply = { status: 200, names: FOUR, v2: "shadow" };
+  await ask(sid, "앞 요청으로 표시를 받는다", CLAUDE);
+  hits.length = 0;
+  const tr = path.join(root, `${sid}.jsonl`);
+  const L = (o) => JSON.stringify(o);
+  fs.writeFileSync(tr, [
+    L({ type: "user", message: { role: "user", content: "첫 질문입니다" } }),
+    L({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "답을 찾아볼게요" }, { type: "tool_use", name: "mcp__lively__knowledge_search", input: { q: "배포 절차", limit: 5 } }] } }),
+    L({ type: "user", message: { role: "user", content: [{ type: "tool_result", content: "결과\n둘째 줄" }] } }),
+    L({ type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "사이드체인은 빠진다" }] } }),
+    L({ type: "user", message: { role: "user", content: "<task-notification>알림</task-notification>" } }),
+    L({ type: "user", message: { role: "user", content: "이번 주 배포 절차를 정리해 줘" } }),
+  ].join("\n") + "\n");
+  await hook({ session_id: sid, hook_event_name: "UserPromptSubmit", prompt: "이번 주 배포 절차를 정리해 줘", transcript_path: tr }, CLAUDE);
+  assert.equal(hits[0].ctx, "[사용자] 첫 질문입니다\n[AI] 답을 찾아볼게요\n[도구 호출] knowledge_search q=배포 절차\n[도구 결과 앞부분] 결과 둘째 줄");
+  //  긴 대화 — 뒤 2,000자(코드 포인트)만 · 잘린 첫 줄이 깨지지 않는다.
+  const long = Array.from({ length: 400 }, (_, k) => L({ type: "user", message: { role: "user", content: `질문 ${k} ` + "가".repeat(40) } })).join("\n") + "\n";
+  fs.writeFileSync(tr, long);
+  await hook({ session_id: sid, hook_event_name: "UserPromptSubmit", prompt: "마지막 질문을 정리해 줘", transcript_path: tr }, CLAUDE);
+  assert.equal(Array.from(hits[1].ctx).length, 2000);
+  assert.ok(hits[1].ctx.endsWith(`[사용자] 질문 399 ${"가".repeat(40)}`));
+});
+
+await check("#60 v2 러너 — PostToolUse 시드 훅(knowledge-recall-deliver)이 JSON 봉투로 넣는다", async () => {
+  scene();
+  runtime = "worker";
+  const keep = hooksFor;
+  hooksFor = (event) => (event === "UserPromptSubmit" ? [seedRow("knowledge-recall", event)] : event === "PostToolUse" ? [seedRow("knowledge-recall-deliver", event)] : []);
+  try {
+    reply = { status: 200, names: FOUR, pending: 90 };
+    const sid = newSid();
+    assert.equal(await turn(sid), "");
+    result = { http: 200, status: "done", names: ["c"] };
+    const out = await runner("PostToolUse", { session_id: sid, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
+    const j = JSON.parse(out);
+    assert.equal(j.hookSpecificOutput.hookEventName, "PostToolUse");
+    assert.deepEqual(injected(j.hookSpecificOutput.additionalContext, ["c"]), ["c"]);
+  } finally { hooksFor = keep; }
+});
+
+await check("#61 v2 — 직전 대화 끝부분은 게이트웨이가 v2(on · shadow)라고 알려 준 대화에서만 만든다(꺼진 워크스페이스는 기록을 안 읽는다)", async () => {
+  scene();
+  const sid = newSid();
+  const tr = path.join(root, `${sid}.jsonl`);
+  fs.writeFileSync(tr, JSON.stringify({ type: "user", message: { role: "user", content: "앞에서 나눈 이야기" } }) + "\n");
+  const ask2 = (prompt) => hook({ session_id: sid, hook_event_name: "UserPromptSubmit", prompt, transcript_path: tr }, CLAUDE);
+  reply = { status: 200, names: FOUR };                 // v2 표시 없음 = 꺼진 워크스페이스
+  await ask2("첫 요청 — 표시를 아직 모른다");
+  await ask2("둘째 요청 — 꺼짐이라고 들었다");
+  reply = { status: 200, names: FOUR, pending: 91 };    // on 으로 바뀌었다
+  await ask2("셋째 요청 — 아직 지난 표시(꺼짐)를 따른다");
+  reply = { status: 200, names: FOUR };
+  await ask2("넷째 요청 — 지난 응답이 on 이었다");
+  assert.deepEqual(hits.map((h) => typeof h.ctx === "string"), [false, false, false, true]);
+  assert.equal(hits[3].ctx, "[사용자] 앞에서 나눈 이야기");
+  assert.ok(hits.every((h) => h.defer === true), "나중 전달은 표시와 상관없이 청한다(가볍다)");
 });
 
 server.close();

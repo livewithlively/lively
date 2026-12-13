@@ -116,7 +116,7 @@ export async function withChunkScan<T>(ix: ChunkIndex, fn: (db: PoolClient) => P
  *  poolWhere 가 있으면(카테고리 · 주입 · 출처 제한) 제한 안 행을 먼저 떠서 정확히 잰다. 근사탐색 뒤에 걸면 제한 밖 이웃이 후보를 채워 결과가 빈다(knowledge-search vecChannel 과 같은 까닭).
  *  수명 · 검색 제외는 접은 뒤 호출부가 건다 — 지운 문서의 조각은 스윕이 곧 걷으므로 탐색에 얹을 만큼 흔하지 않다.
  */
-function chunkHitsSql(ix: ChunkIndex, qp: string, poolWhere: string | null): string {
+export function chunkHitsSql(ix: ChunkIndex, qp: string, poolWhere: string | null): string {
   const qv = `${qp}::${ix.cast}`;
   const chits = poolWhere === null
     ? `chits AS (

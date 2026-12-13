@@ -1,0 +1,112 @@
+// 자동 소환 v2 회수 기록(#6183) — knowledge_recall_log 한 줄이 요청 하나다. 소환의 결과를 나중 전달(첫 도구 호출)에 넘기는 자리이기도 하다.
+//  누가 읽나 — 그 요청을 한 구성원만(member 가 같아야 한다). 표는 db_query 내장 소스 목록에 없어 기본 차단이다.
+//  프롬프트 원문 · 대화는 남기지 않는다. 후보 이름 · 점수 · 시간만 남긴다.
+import { itemsPool } from "../db/client.js";
+
+export const RECALL_LOG_KEEP_DAYS = 90;
+/** 이보다 오래 «진행 중» 인 줄은 실패로 본다 — 게이트웨이가 그 사이 내려가 뒤의 일이 끊긴 것이다. */
+export const RECALL_PENDING_STALE_MS = 120_000;
+
+export interface RecallCand { name: string; chunk_id: number | null; score: number; vec: number | null; bm25: number | null }
+export interface RecallLogRow {
+  id: number; member: string | null; session_id: string | null; mode: "shadow" | "on"; status: "pending" | "done" | "failed";
+  cands: RecallCand[] | null; scores: number[] | null; picked: string[] | null; reader: string | null; reader_status: string | null;
+  delivered: string[] | null; delivered_at: string | null; ts: string;
+}
+
+/** 요청 하나를 연다 — 진행 중으로. id 를 돌려준다. */
+export async function openRecallAttempt(i: { member: string | null; session: string | null; mode: "shadow" | "on"; v1Names?: readonly string[] | null }): Promise<number> {
+  const r = await itemsPool.query(
+    `INSERT INTO knowledge_recall_log(member, session_id, mode, status, v1_names) VALUES($1,$2,$3,'pending',$4) RETURNING id`,
+    [i.member, i.session, i.mode, i.v1Names ? [...i.v1Names] : null]);
+  return Number(r.rows[0].id);
+}
+
+/** 첫 단계 결과. note = 첫 단계가 덜 선 사유(낱말 채널 실패 등) — 없으면 비운다. */
+export async function saveStage1(id: number, s: { cands: RecallCand[]; pieces: number; ms: number; reader: string; note?: string | null }): Promise<void> {
+  await itemsPool.query(
+    `UPDATE knowledge_recall_log SET cands=$2::jsonb, pieces=$3, stage1_ms=$4, reader=$5, stage1_note=$6 WHERE id=$1`,
+    [id, JSON.stringify(s.cands), s.pieces, Math.round(s.ms), s.reader, s.note ? String(s.note).slice(0, 300) : null]);
+}
+
+/** 끝 — 고른 것과 읽는 모델의 결과. picked 가 비어도 done 이다(넣을 것이 없다는 답). */
+export async function finishRecallAttempt(id: number, f: {
+  status: "done" | "failed"; picked: readonly string[]; readerStatus?: "ok" | "failed" | "skipped"; readerError?: string | null;
+  readerMs?: number | null; usage?: { input_tokens?: number; output_tokens?: number } | null; scores?: readonly number[] | null;
+}): Promise<void> {
+  await itemsPool.query(
+    `UPDATE knowledge_recall_log SET status=$2, picked=$3, reader_status=$4, reader_error=$5, reader_ms=$6, reader_usage=$7::jsonb, scores=$8, done_at=now() WHERE id=$1`,
+    [id, f.status, [...f.picked], f.readerStatus ?? null, f.readerError ? String(f.readerError).slice(0, 300) : null,
+      f.readerMs != null ? Math.round(f.readerMs) : null, f.usage ? JSON.stringify(f.usage) : null,
+      f.scores ? f.scores.map((x) => Math.max(0, Math.min(100, Math.round(x)))) : null]);
+}
+
+/** 그 구성원의 줄 하나. 다른 사람의 줄 · 없는 줄은 null 이다. 오래 진행 중인 줄은 실패로 읽는다. */
+export async function getRecallAttempt(id: number, member: string, nowMs = Date.now()): Promise<RecallLogRow | null> {
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  const r = await itemsPool.query(
+    `SELECT id, member, session_id, mode, status, cands, scores, picked, reader, reader_status, delivered, delivered_at, ts
+       FROM knowledge_recall_log WHERE id=$1 AND member=$2`, [id, member]);
+  const row = r.rows[0] as (Omit<RecallLogRow, "ts"> & { ts: unknown }) | undefined;
+  if (!row) return null;
+  const ts = row.ts instanceof Date ? row.ts.toISOString() : String(row.ts);
+  const out: RecallLogRow = { ...row, id: Number(row.id), ts, cands: row.cands ?? null };
+  if (out.status === "pending" && nowMs - Date.parse(ts) > RECALL_PENDING_STALE_MS) out.status = "failed";
+  return out;
+}
+
+/**
+ * 넣었다고 적는다 — 한 번만이다. 같은 요청을 두 도구 호출이 동시에 물어도 한쪽만 true 를 받는다(받은 쪽만 넣는다).
+ *  names = 실제로 넣을 것(훅이 이미 넣은 것을 빼기 전 — 빼는 것은 훅이 한다).
+ */
+export async function markDelivered(id: number, member: string, names: readonly string[]): Promise<boolean> {
+  const r = await itemsPool.query(
+    `UPDATE knowledge_recall_log SET delivered=$3, delivered_at=now() WHERE id=$1 AND member=$2 AND delivered_at IS NULL RETURNING id`,
+    [id, member, [...names]]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** 묵은 기록을 지운다 — 세션 기록 보존 정리(session-log-reap, 6시간)에 얹혀 돈다. */
+export async function reapRecallLog(days: number = RECALL_LOG_KEEP_DAYS): Promise<number> {
+  const r = await itemsPool.query(`DELETE FROM knowledge_recall_log WHERE ts < now() - ($1 || ' days')::interval`, [String(Math.max(1, Math.round(days)))]);
+  return r.rowCount ?? 0;
+}
+
+export interface RecallV2Stats {
+  days: number; requests: number; by_mode: Record<string, number>; by_reader: Record<string, number>;
+  reader_failed: number; reader_ms_p50: number | null; reader_ms_p95: number | null; stage1_ms_p50: number | null;
+  picked_avg: number | null; delivered: number; overlap_with_v1_avg: number | null;
+}
+
+/** 최근 며칠의 모양 — 관리자 상태 화면 · 그림자 비교용. 표가 없으면 0 으로. */
+export async function recallV2Stats(days = 7): Promise<RecallV2Stats> {
+  const d = Math.max(1, Math.min(90, Math.round(days)));
+  const empty: RecallV2Stats = { days: d, requests: 0, by_mode: {}, by_reader: {}, reader_failed: 0, reader_ms_p50: null, reader_ms_p95: null, stage1_ms_p50: null, picked_avg: null, delivered: 0, overlap_with_v1_avg: null };
+  try {
+    const r = await itemsPool.query(
+      `SELECT COALESCE(jsonb_object_agg(m.mode, m.n), '{}'::jsonb) AS by_mode
+         FROM (SELECT mode, count(*)::int AS n FROM knowledge_recall_log WHERE ts > now() - ($1 || ' days')::interval GROUP BY mode) m`, [String(d)]);
+    const r2 = await itemsPool.query(
+      `SELECT COALESCE(jsonb_object_agg(x.reader, x.n) FILTER (WHERE x.reader IS NOT NULL), '{}'::jsonb) AS by_reader
+         FROM (SELECT reader, count(*)::int AS n FROM knowledge_recall_log WHERE ts > now() - ($1 || ' days')::interval GROUP BY reader) x`, [String(d)]);
+    const r3 = await itemsPool.query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE reader_status='failed' OR status='failed')::int AS reader_failed,
+              percentile_disc(0.5) WITHIN GROUP (ORDER BY reader_ms) AS p50,
+              percentile_disc(0.95) WITHIN GROUP (ORDER BY reader_ms) AS p95,
+              percentile_disc(0.5) WITHIN GROUP (ORDER BY stage1_ms) AS s1p50,
+              avg(cardinality(picked)) FILTER (WHERE status='done') AS picked_avg,
+              count(*) FILTER (WHERE delivered_at IS NOT NULL)::int AS delivered,
+              avg((SELECT count(*) FROM unnest(picked) p WHERE p = ANY(v1_names))::float8) FILTER (WHERE mode='shadow' AND status='done') AS overlap
+         FROM knowledge_recall_log WHERE ts > now() - ($1 || ' days')::interval`, [String(d)]);
+    const a = r3.rows[0] as Record<string, unknown>;
+    const num = (v: unknown) => (v == null ? null : Number(v));
+    return {
+      days: d, requests: Number(a.total ?? 0), by_mode: (r.rows[0]?.by_mode ?? {}) as Record<string, number>,
+      by_reader: (r2.rows[0]?.by_reader ?? {}) as Record<string, number>, reader_failed: Number(a.reader_failed ?? 0),
+      reader_ms_p50: num(a.p50), reader_ms_p95: num(a.p95), stage1_ms_p50: num(a.s1p50),
+      picked_avg: a.picked_avg == null ? null : Math.round(Number(a.picked_avg) * 100) / 100,
+      delivered: Number(a.delivered ?? 0), overlap_with_v1_avg: a.overlap == null ? null : Math.round(Number(a.overlap) * 100) / 100,
+    };
+  } catch { return empty; }
+}

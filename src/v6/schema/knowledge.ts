@@ -174,6 +174,36 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS knowledge_search_log_session_idx ON knowledge_search_log(session_id, ts) WHERE session_id IS NOT NULL;
   `);
 
+  // ── knowledge_recall_log — 자동 소환 v2 의 회수 기록(#6183). 한 요청에 한 줄 — 무엇을 후보로 건졌고, 읽는 모델이 몇 점을 줬고, 무엇을 골라 언제 넣었나. ──
+  //  쓰는 곳은 v6/recall-v2-store.ts. 프롬프트 원문 · 대화는 남기지 않는다(knowledge_search_log 와 같은 원칙) — 이름 · 점수 · 시간만 있으면 잰다.
+  //  «넣은 뒤 열었나» 는 같은 session_id 의 knowledge_search_log(tool='get') 줄과 이어 잰다. 보존 기간이 지난 줄은 session-log-reap 박자로 지운다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS knowledge_recall_log(
+      id BIGSERIAL PRIMARY KEY,
+      ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+      member TEXT,
+      session_id TEXT,
+      mode TEXT NOT NULL,          -- 'shadow'(지금 소환을 넣고 v2 는 기록만) · 'on'(v2 를 넣는다)
+      status TEXT NOT NULL,        -- 'pending' · 'done' · 'failed'
+      v1_names TEXT[],             -- shadow: 같은 요청에 지금 소환이 넣은 것(견주기용)
+      cands JSONB,                 -- 첫 단계 후보(순서 = 첫 단계 순위) [{name, chunk_id, score, vec, bm25}]
+      pieces SMALLINT,             -- 요청 조각 수
+      stage1_ms INT,
+      stage1_note TEXT,            -- 첫 단계가 덜 선 사유(낱말 채널 실패 등) — 실험의 성적은 두 채널을 전제로 쟀다
+      reader TEXT,                 -- 'api_key' · 'subscription' · 'none'
+      reader_status TEXT,          -- 'ok' · 'failed' · 'skipped'
+      reader_error TEXT,
+      reader_ms INT,
+      reader_usage JSONB,          -- {input_tokens, output_tokens}
+      scores SMALLINT[],           -- 읽는 모델 점수(cands 순서)
+      picked TEXT[],               -- v2 가 고른 것
+      done_at TIMESTAMPTZ,
+      delivered TEXT[],            -- on: 실제로 넣은 것(이 대화에 이미 넣은 것은 훅이 뺀다)
+      delivered_at TIMESTAMPTZ);
+    CREATE INDEX IF NOT EXISTS knowledge_recall_log_ts_idx ON knowledge_recall_log(ts);
+    CREATE INDEX IF NOT EXISTS knowledge_recall_log_session_idx ON knowledge_recall_log(session_id, ts) WHERE session_id IS NOT NULL;
+  `);
+
   // ── knowledge_revision — 지식 '수정' 검토 큐(#783). 신규 지식은 lifecycle='pending' 으로 격리되지만, ──
   //  기존 active 지식의 수정은 그렇게 못 한다(pending 으로 내리면 이미 승인된 라이브 지식이 검색·주입에서 사라진다).
   //  그래서 수정은 본문과 분리된 이 테이블로 검토한다 — 인입정책 action_update(org_ingest_policy)가 mode 를 정한다:

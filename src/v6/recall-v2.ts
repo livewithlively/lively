@@ -1,0 +1,240 @@
+// 자동 소환 v2(#6183) — 첫 단계(요청 나누기 + BM25, LLM 없음)로 후보 15건 → 읽는 모델이 골라 최대 4건 → 첫 도구 호출 때 전달 → 회수 기록.
+//  규칙은 오프라인 실험에서 고른 그대로다(지식 brain-recall-v2-offline-experiments-6183 · 순수 규칙은 recall-v2-logic.ts).
+//   같은 주입량에서 지금 소환 대비 놓침 57% → 26%, 넣은 것 중 무관 33% → 6%(test 86 요청).
+//
+//  흐름
+//   ① 소환 요청(capabilities/recall.ts knowledge_recall)이 줄을 열고(openRecallAttempt) 바로 답한다 — 첫 단계 · 읽는 모델은 뒤에서 돈다(later).
+//   ② 뒤의 일이 첫 단계 → 읽는 모델 → 고르기를 하고 줄을 닫는다(finishRecallAttempt).
+//   ③ on 이면 훅이 첫 도구 호출 때 결과를 가져간다(recallV2Deliver — 한 번만). shadow 면 기록만 남고 넣지 않는다.
+//  첫 단계가 안 서는 경우(조각 색인이 덜 참 · 임베딩 꺼짐 · 다른 임베딩 모델) 줄은 failed 로 닫힌다 — on 이어도 그 요청은 아무것도 넣지 않는다.
+import { itemsPool, q } from "../db/client.js";
+import { logger } from "../log.js";
+import { toVectorLiteral } from "./embedding-provider.js";
+import { activeEmbedding } from "./search-util.js";
+import type { Viewer } from "./visibility.js";
+import { knowledgeVisWhere } from "./knowledge-common.js";
+import { knowledgeCategoryRestriction, knowledgeInCategoriesSql } from "./read-scope.js";
+import { type KnowledgeRecallRow, chunkHitsSql, chunkIndex, recallUsesChunks, withChunkScan } from "./knowledge-chunk-search.js";
+import { bm25Scores } from "./knowledge-search.js";
+import {
+  BM25_QUERY_CHARS, MAIN_QUERY_CHARS, NO_READER_TOP, STAGE1_K,
+  buildReaderPrompt, fuseStage1, headCp, parseReaderOutput, selectInjection, splitPieces, tailCp, READER_CTX_CHARS,
+} from "./recall-v2-logic.js";
+import { type RecallCand, finishRecallAttempt, getRecallAttempt, markDelivered, openRecallAttempt, saveStage1 } from "./recall-v2-store.js";
+import { type ReaderDeps, liveReaderDeps, planReader, runReader } from "./recall-v2-reader.js";
+import type { RecallV2Config } from "./recall-v2-config.js";
+
+/** 벡터 채널이 질의마다 보는 문서 수(조각 200개를 문서로 접은 것 중 앞쪽). 순위 합치기에는 앞 수십 등만 의미가 있다. */
+const VEC_DOCS_PER_QUERY = 150;
+/** BM25 낱말 상한 — 긴 요청의 앞쪽 낱말을 글 순서로. */
+export const BM25_MAX_TERMS = 128;
+const EMBED_TIMEOUT_MS = 15_000;
+const SECTION_CHARS = 60;
+const SNIPPET_CHARS = 100;
+
+export interface Stage1Cand extends RecallCand {
+  title: string; summary: string | null; line: number | null; section: string; body: string;
+}
+
+/** 시험이 바꿔 끼우는 자리. */
+export interface RecallV2Deps {
+  embed: (texts: string[]) => Promise<number[][] | null>;
+  reader: () => Promise<ReaderDeps>;
+}
+
+async function liveEmbed(texts: string[]): Promise<number[][] | null> {
+  const act = await activeEmbedding();
+  if (!act) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const out = await Promise.race([
+      act.provider.embed(texts),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), EMBED_TIMEOUT_MS); }),
+    ]);
+    return out && out.length === texts.length && out.every((v) => Array.isArray(v) && v.length) ? out : null;
+  } catch { return null; } finally { if (timer) clearTimeout(timer); }
+}
+
+const liveDeps: RecallV2Deps = { embed: liveEmbed, reader: liveReaderDeps };
+
+/**
+ * 첫 단계 — 후보 15건(첫 단계 순서). 설 수 없으면 null(조각 색인이 덜 참 · 임베딩 꺼짐 · 다른 모델).
+ *  벡터: 요청 앞 1,000자 + 요청 조각(300자 · 최대 8)을 각각 조각 색인에서 찾고 문서마다 최고값. BM25: 요청 앞 3,000자. 둘을 순위로 합친다.
+ *  공개범위 · 카테고리 제한 · 수명 · 검색 제외는 두 채널 모두에 건다(지금 소환 · 찾기와 같은 술어).
+ */
+export async function recallStage1(text: string, viewer: Viewer | null, deps: Pick<RecallV2Deps, "embed"> = liveDeps): Promise<{ cands: Stage1Cand[]; pieces: number; note: string | null } | null> {
+  let categories: readonly number[] | null;
+  try { categories = await knowledgeCategoryRestriction(viewer); } catch { return null; }
+  const ix = await chunkIndex({ categories });
+  if (!ix || !recallUsesChunks(ix)) return null;
+  const main = headCp(String(text ?? "").trim(), MAIN_QUERY_CHARS);
+  if (!main) return null;
+  const pieces = splitPieces(text);
+  const vecs = await deps.embed([main, ...pieces]);
+  if (!vecs) return null;
+
+  const docWhereOf = (params: unknown[]): string => {
+    const wh = [`k.lifecycle='active'`, `k.searchable`];
+    if (categories) wh.push(knowledgeInCategoriesSql(categories, params, "k"));
+    return wh.join(" AND ");
+  };
+  const perQuery: Map<string, { sim: number; chunk: number }>[] = await withChunkScan(ix, async (db) => {
+    const out: Map<string, { sim: number; chunk: number }>[] = [];
+    for (const v of vecs) {
+      const params: unknown[] = [toVectorLiteral(v)];
+      const docWhere = docWhereOf(params);
+      const vis = await knowledgeVisWhere(viewer, params);
+      params.push(VEC_DOCS_PER_QUERY);
+      const rows = await q(db, `
+        WITH ${chunkHitsSql(ix, "$1", categories ? docWhere : null)}
+        SELECT b.name, b.id AS chunk_id, (1 - b.dist)::float8 AS sim
+          FROM cbest b JOIN knowledge k ON k.name = b.name
+         WHERE ${docWhere} AND ${vis}
+         ORDER BY b.dist LIMIT $${params.length}`, params);
+      out.push(new Map(rows.map((r) => [String(r.name), { sim: Number(r.sim), chunk: Number(r.chunk_id) }])));
+    }
+    return out;
+  });
+  //  낱말 채널이 실패하면 벡터만으로 간다 — 그러나 조용히 넘기지 않는다(실험의 성적은 두 채널을 전제로 쟀다). 기록 줄의 stage1_note 에 남긴다.
+  let note: string | null = null;
+  const bm = await bm25Scores(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch((e) => {
+    note = `bm25 실패: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
+    logger.warn({ err: (e as Error)?.message }, "[recall-v2] 낱말 채널 실패 — 벡터만으로");
+    return new Map<string, number>();
+  });
+
+  const score = (m: Map<string, { sim: number; chunk: number }>) => new Map([...m].map(([n, x]) => [n, x.sim]));
+  const fused = fuseStage1(score(perQuery[0]), perQuery.slice(1).map(score), bm).slice(0, STAGE1_K);
+  if (!fused.length) return { cands: [], pieces: pieces.length, note };
+
+  //  후보마다 읽는 모델에게 보일 절 — 요청 원문 벡터에 가장 가까운 조각(실험의 후보 글과 같은 규칙). 원문 질의의 상위에 없던 문서도 정확히 잰다(15건뿐이다).
+  const names = fused.map((f) => f.name);
+  const detail = await withChunkScan(ix, async (db) => {
+    const best = await q(db, `
+      SELECT DISTINCT ON (c.name) c.name, c.id, c.start_line, c.path, c.body
+        FROM knowledge_chunk c WHERE c.name = ANY($2::text[]) AND c.embedding_vector IS NOT NULL
+       ORDER BY c.name, c.embedding_vector <=> $1::${ix.cast}`, [toVectorLiteral(vecs[0]), names]);
+    const meta = await q(db, `SELECT name, title, summary FROM knowledge WHERE name = ANY($1::text[])`, [names]);
+    return { best: new Map(best.map((r) => [String(r.name), r])), meta: new Map(meta.map((r) => [String(r.name), r])) };
+  });
+  const cands: Stage1Cand[] = fused.map((f) => {
+    const b = detail.best.get(f.name) as { id: number; start_line: number; path: string; body: string } | undefined;
+    const m = detail.meta.get(f.name) as { title: string | null; summary: string | null } | undefined;
+    return {
+      name: f.name, score: f.score, vec: f.vec, bm25: f.bm25, chunk_id: b ? Number(b.id) : null,
+      title: String(m?.title ?? ""), summary: m?.summary ?? null,
+      line: b ? Number(b.start_line) : null, section: String(b?.path ?? "").slice(0, SECTION_CHARS), body: String(b?.body ?? ""),
+    };
+  });
+  return { cands, pieces: pieces.length, note };
+}
+
+/** 뒤로 미룬다 — 요청의 테넌트 문맥을 그대로 들고 간다(매니지드 중앙 게이트웨이는 요청마다 테넌트가 다르다 · distill/lean/live later 와 같은 결). */
+async function later(fn: () => Promise<void>): Promise<void> {
+  const { currentTenant, withTenant } = await import("../org/tenant-context.js");
+  const t = currentTenant();
+  setImmediate(() => {
+    void Promise.resolve().then(() => (t ? withTenant(t, fn) : fn()))
+      .catch((e) => logger.warn({ err: (e as Error)?.message ?? String(e) }, "[recall-v2] 뒤에서 돌던 소환 실패"));
+  });
+}
+
+export interface RecallV2Start {
+  text: string; ctx: string; member: string; session: string | null; mode: "shadow" | "on";
+  v1Names?: readonly string[] | null; viewer: Viewer | null; cfg: RecallV2Config;
+}
+
+/** 줄을 열고 뒤의 일을 건다 — 줄 id 를 돌려준다. 줄을 못 열면 던진다(부르는 쪽이 지금 소환으로 간다). */
+export async function startRecallV2(i: RecallV2Start, deps: RecallV2Deps = liveDeps): Promise<number> {
+  const id = await openRecallAttempt({ member: i.member, session: i.session, mode: i.mode, v1Names: i.v1Names ?? null });
+  await later(() => runRecallV2(id, i, deps));
+  return id;
+}
+
+/**
+ * 그림자에서 읽는 모델의 자격 — 그림자는 넣지 않고 재기만 한다. 관리자가 구독을 콕 집지 않았으면(auto) 구성원 구독 한도를 쓰지 않는다:
+ *  API 키가 있으면 키, 없으면 읽는 모델 없이(첫 단계 상위 2건). on 은 그 구성원에게 넣어 주는 일이라 auto 그대로 본인 구독까지 간다.
+ */
+export function readerPrefFor(mode: "shadow" | "on", reader: RecallV2Config["reader"]): RecallV2Config["reader"] {
+  return mode === "shadow" && reader === "auto" ? "api_key" : reader;
+}
+
+/** 뒤의 일 — 첫 단계 → 읽는 모델 → 고르기. 무엇이 실패해도 줄은 닫는다(진행 중으로 남기지 않는다). */
+export async function runRecallV2(id: number, i: RecallV2Start, deps: RecallV2Deps = liveDeps): Promise<void> {
+  try { await runRecallV2Inner(id, i, deps); }
+  catch (e) {
+    logger.warn({ err: (e as Error)?.message }, "[recall-v2] 뒤의 일 실패");
+    await finishRecallAttempt(id, { status: "failed", picked: [], readerError: `뒤의 일 실패: ${String((e as Error)?.message ?? e)}` })
+      .catch(() => { /* 기록도 못 닫으면 오래 진행 중인 줄을 실패로 읽는 규칙(RECALL_PENDING_STALE_MS)이 닫는다 */ });
+  }
+}
+
+async function runRecallV2Inner(id: number, i: RecallV2Start, deps: RecallV2Deps): Promise<void> {
+  const t0 = Date.now();
+  let s1: Awaited<ReturnType<typeof recallStage1>> = null;
+  try { s1 = await recallStage1(i.text, i.viewer, deps); }
+  catch (e) { logger.warn({ err: (e as Error)?.message }, "[recall-v2] 첫 단계 실패"); }
+  if (!s1) {
+    await finishRecallAttempt(id, { status: "failed", picked: [], readerStatus: "skipped", readerError: "첫 단계를 세우지 못했다(조각 색인 · 임베딩)" });
+    return;
+  }
+  const plan = await planReader(readerPrefFor(i.mode, i.cfg.reader), i.member, await deps.reader());
+  await saveStage1(id, {
+    cands: s1.cands.map((c) => ({ name: c.name, chunk_id: c.chunk_id, score: Math.round(c.score * 1e6) / 1e6, vec: c.vec, bm25: c.bm25 })),
+    pieces: s1.pieces, ms: Date.now() - t0, reader: plan.kind, note: s1.note,
+  });
+  const topN = s1.cands.slice(0, NO_READER_TOP).map((c) => c.name);
+  if (!s1.cands.length) { await finishRecallAttempt(id, { status: "done", picked: [], readerStatus: "skipped" }); return; }
+  if (plan.kind === "none") { await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "skipped", readerError: plan.why }); return; }
+
+  const prompt = buildReaderPrompt(tailCp(i.ctx ?? "", READER_CTX_CHARS), i.text,
+    s1.cands.map((c) => ({ name: c.name, title: c.title, summary: c.summary, snippet: c.body })));
+  const run = await runReader(plan, prompt);
+  const scores = run.ok ? parseReaderOutput(run.text, s1.cands.length) : null;
+  if (!scores) {
+    //  읽는 모델이 실패하면 첫 단계 상위 2건 — 실험에서 지금 소환보다 놓침이 적고 무관은 같았다.
+    await finishRecallAttempt(id, { status: "done", picked: topN, readerStatus: "failed", readerError: run.ok ? "답을 읽지 못했다" : run.error, readerMs: run.ms, usage: run.usage });
+    return;
+  }
+  const picked = selectInjection(s1.cands, scores).map((x) => x.item.name);
+  await finishRecallAttempt(id, { status: "done", picked, readerStatus: "ok", readerMs: run.ms, usage: run.usage, scores });
+}
+
+export type RecallV2Delivery = { status: "pending" | "done" | "failed" | "gone"; entries: KnowledgeRecallRow[] };
+
+/**
+ * 첫 도구 호출 때 훅이 가져간다 — 그 요청을 한 구성원만 · 한 번만. shadow 줄은 아무것도 주지 않는다.
+ *  넣을 글은 지금 다시 읽는다(공개범위를 지금 기준으로 다시 건다 — 그 사이 잠긴 지식은 빠진다).
+ */
+export async function recallV2Deliver(id: number, member: string, viewer: Viewer | null): Promise<RecallV2Delivery> {
+  const row = await getRecallAttempt(id, member);
+  if (!row) return { status: "gone", entries: [] };
+  if (row.status !== "done") return { status: row.status, entries: [] };
+  if (row.mode !== "on" || row.delivered_at) return { status: "done", entries: [] };
+  const picked = row.picked ?? [];
+  const byName = new Map((row.cands ?? []).map((c, k) => [c.name, { c, score: row.scores?.[k] ?? null }]));
+  let entries: KnowledgeRecallRow[] = [];
+  if (picked.length) {
+    const params: unknown[] = [picked, picked.map((n) => byName.get(n)?.c.chunk_id ?? null)];
+    const vis = await knowledgeVisWhere(viewer, params);
+    const rows = await q(itemsPool, `
+      SELECT k.name, k.title, c.start_line, c.path, c.body
+        FROM unnest($1::text[], $2::bigint[]) AS p(name, chunk_id)
+        JOIN knowledge k ON k.name = p.name
+        LEFT JOIN knowledge_chunk c ON c.id = p.chunk_id AND c.name = p.name
+       WHERE k.lifecycle='active' AND ${vis}`, params);
+    const got = new Map(rows.map((r) => [String(r.name), r]));
+    entries = picked.filter((n) => got.has(n)).map((n) => {
+      const r = got.get(n) as { name: string; title: string | null; start_line: number | null; path: string | null; body: string | null };
+      const s = byName.get(n)?.score;
+      return {
+        name: n, title: String(r.title ?? ""), similarity: s != null ? s / 100 : 0,
+        ...(r.start_line != null ? { line: Number(r.start_line), section: String(r.path ?? "").slice(0, SECTION_CHARS) } : {}),
+        snippet: String(r.body ?? "").replace(/\s+/g, " ").trim().slice(0, SNIPPET_CHARS),
+      };
+    });
+  }
+  //  한 번만 — 두 도구 호출이 동시에 물어도 먼저 적은 쪽만 넣는다.
+  if (!(await markDelivered(id, member, entries.map((e) => e.name)))) return { status: "done", entries: [] };
+  return { status: "done", entries };
+}

@@ -61,7 +61,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "task_tag_delete_v6", "task_time_v6", "task_checklist_v6", "task_links_v6", "task_link_targets_v6", "task_comment_v6", "task_comment_reaction_v6",
     "project_comments_v6", "notify_feed", "notify_prefs", "notify_prefs_set", "task_field_create_v6", "task_field_update_v6", "task_field_delete_v6",
     "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_snapshot", "content_purge",
-    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_task", "recall_route", "knowledge_recall", "nas_find",
+    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "nas_find",
     "nas_list", "nas_manage",
     //  팀 편집 넷 — 종전 scope(context) 그대로 «맥락» 이다. 팀이 권한을 받는 단위가 된 조직(팀 대상 공개범위 · DB 지정 · 팀이 주는 권한이 하나라도 있음)에서는
     //   핸들러(teams.ts requireTeamWrite)가 관리자만 받는다 — 종전과 같은 조건부 규칙이다. 표에서 «관리» 로 올리면 그런 것이 없는 조직의 구성원이 팀 편집을 잃는다
@@ -143,7 +143,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)
-    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_vault_set", "org_context_job_runner_fill",
+    "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_vault_set", "org_context_job_runner_fill", "org_recall_v2", "org_recall_v2_set",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
     "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",

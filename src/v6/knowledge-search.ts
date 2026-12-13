@@ -94,6 +94,24 @@ function withoutNestloop<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
 }
 
 /**
+ * 자동 소환 v2(#6183) 첫 단계의 낱말 채널 — 요청 글 전체의 BM25 점수(이름 → 점수). 낱말 색인이 덜 찼거나(lexReady) 낱말이 없으면 빈 지도다.
+ *  거르기는 찾기의 BM25 후보와 같다(수명 · 검색 제외 · 카테고리 제한 · 공개범위 — 통계까지). 순위만 쓰므로 점수의 절대값은 상관없다.
+ */
+export async function bm25Scores(text: string, opts: { categories?: readonly number[] | null; maxTerms?: number; limit?: number }, viewer?: Viewer): Promise<Map<string, number>> {
+  const terms = lexQueryTerms(text, opts.maxTerms);
+  if (!terms.length || !(await lexReady())) return new Map();
+  const params: unknown[] = [];
+  const vis = await knowledgeVisWhere(viewer, params);
+  const bm = bm25Sql(terms, params, vis);
+  const filters = searchFilterSql({ categories: opts.categories ?? null }, params).join(" AND ");
+  params.push(opts.limit ?? 200);
+  const rows = await withoutNestloop((c) => q(c,
+    `WITH ${bm} SELECT k.name, b.score FROM bm b JOIN knowledge k ON k.name = b.name WHERE ${filters}
+      ORDER BY b.score DESC, k.name LIMIT $${params.length}`, params));
+  return new Map(rows.map((r) => [String(r.name), Number(r.score)]));
+}
+
+/**
  * 하이브리드의 낱말 후보 — BM25 상위 문서 이름을 순서대로 낸다. 한 문장으로 따로 고른다: 하이브리드 본문까지 중첩 반복을 끄면 지식 · 조각 표를 통째로 읽고,
  *  본문에서 점수를 지식 표와 이으면 지식 표 행 수를 잘못 짚었을 때 그 자리가 다시 제곱이 된다. 본문 쿼리는 이름만 받는다. grep 은 본문이 지식 표뿐이라 한 문장으로 끈다.
  */
