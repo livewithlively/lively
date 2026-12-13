@@ -155,6 +155,25 @@ export function parseReaderOutput(text: string, k: number): number[] | null {
   return seen ? out : null;
 }
 
+/**
+ * 즉시 넣기 문턱 — on 의 요청 시점에는 첫 단계 앞 k 건 중 «다른 후보들 사이에서 튀는» 것만 넣는다(2026-12-14 상민 승인).
+ *  기준값은 후보(첫 단계 15건) 벡터 점수의 중앙값이다. 절대 코사인 문턱은 질문마다 점수 수준이 달라 같은 양에서 더 나빴다.
+ *  실험 test 86(project/6183/실험/gate_eval.py): 상위 2건 그대로 무관 31%(요청당 0.62건) → 중앙값 +0.04 무관 13%(0.09건).
+ *  즉시 오는 쓸모는 요청당 0.88 → 0.55건이다. 걸러진 것도 읽는 모델이 고르면 나중(도구 결과 뒤 · 턴 끝)에 온다.
+ */
+export const IMMEDIATE_GAP = 0.04;
+
+/** 앞 k 건 중 벡터 점수가 «후보 중앙값 + gap» 이상인 것만, 첫 단계 순서대로. 벡터 점수가 없는 후보(낱말로만 들어온 것)는 넣지 않는다. */
+export function selectImmediate<T extends { vec: number | null }>(cands: readonly T[], k = NO_READER_TOP, gap = IMMEDIATE_GAP): T[] {
+  const has = (x: number | null): x is number => typeof x === "number" && Number.isFinite(x);
+  const v = cands.map((c) => c.vec).filter(has).sort((a, b) => a - b);
+  if (!v.length) return [];
+  const mid = v.length >> 1;
+  const median = v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+  //  1e-9 — 0.04 같은 값의 이진 소수 오차로 정확히 경계인 후보가 빠지지 않게(사양: 경계는 넣는다).
+  return cands.slice(0, k).filter((c) => has(c.vec) && c.vec - median >= gap - 1e-9);
+}
+
 /** 점수 높은 순으로 기준선 이상 최대 max 건. 같은 점수면 첫 단계 순서가 앞인 쪽. */
 export function selectInjection<T>(cands: T[], scores: number[], thr = READER_THRESHOLD, max = MAX_INJECT): { item: T; score: number; rank: number }[] {
   return cands.map((item, rank) => ({ item, score: scores[rank] ?? 0, rank }))

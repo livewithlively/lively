@@ -25,6 +25,7 @@
 //   V18 on 인데 전달 훅이 꺼졌거나 대상에서 빠지면 지금 소환 + 기록 · 상태가 경고한다
 //   V19 낱말 채널 실패는 벡터만으로 가되 stage1_note 에 남긴다
 //   V20 뒤의 일이 어디서 던져도 줄은 failed 로 닫힌다
+//   V13+ on 의 즉시 넣기 문턱 — 후보 점수가 고르면 즉시 0건 · 거른 것은 나중 전달로
 //   V13+ on 의 견주기 — 같은 요청에 지금 소환이 넣었을 것을 v1_names 에 기록한다(넣지 않는다)
 //   V21 두 단계 — on 은 첫 단계 상위 2건을 즉시 주고 기록한다 · 나중 전달은 그것을 뺀다 · 넣은 자리(tool · stop)를 남긴다 · 고르는 중이면 기다려 준다 · 첫 단계가 늦으면 즉시 넣을 것 없이 뒤에서 끝낸다
 import pg from "pg";
@@ -257,17 +258,26 @@ process.stdin.on("end", () => {
   await set({ mode: "on" });
   const on = await recall({ text: REQ, defer: true, ctx: "[사용자] 앞" });
   const onRow = (await q(`SELECT immediate FROM knowledge_recall_log WHERE id=$1`, [on.recall_id]))[0];
-  chk("V13 on+defer — 첫 단계 상위 2건을 즉시 주고 pending · id · 즉시 넣은 것을 기록", on.pending === true && on.v2 === "on" && on.entries.length === 2
-    && Number.isSafeInteger(on.recall_id) && JSON.stringify(onRow?.immediate) === JSON.stringify(on.entries.map((e) => e.name)) && on.entries[0].line > 0, JSON.stringify([on, onRow]));
+  //  첫 단계 앞 2건 = v-main(벡터 1.0) · v-lex(드문 낱말로만 · 벡터 0). 후보 벡터 중앙값 0 → 튀는 v-main 만 즉시.
+  chk("V13 on+defer — 앞 2건 중 튀는 것(v-main)만 즉시 주고 pending · id · 즉시 넣은 것을 기록", on.pending === true && on.v2 === "on"
+    && JSON.stringify(on.entries.map((e) => e.name)) === '["v-main"]' && Number.isSafeInteger(on.recall_id)
+    && JSON.stringify(onRow?.immediate) === '["v-main"]' && on.entries[0].line > 0, JSON.stringify([on, onRow]));
   //  견주기 — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 기록만 한다(넣지 않는다).
   let v1rec = null;
   for (let k = 0; k < 40 && !v1rec; k++) { v1rec = (await q(`SELECT v1_names FROM knowledge_recall_log WHERE id=$1`, [on.recall_id]))[0]?.v1_names ?? null; if (!v1rec) await sleep(50); }
   const v1direct = (await cs.recallKnowledge({ text: REQ }, AMY, {})).map((e) => e.name);
   chk("V13 on — 지금 소환이 넣었을 것을 같은 줄에 기록한다(견주기)", Array.isArray(v1rec) && JSON.stringify(v1rec) === JSON.stringify(v1direct) && v1direct.length > 0, JSON.stringify([v1rec, v1direct]));
-  //  읽는 모델 없음(reader none) — 고른 것 = 첫 단계 상위 2건 = 이미 넣은 것이라 나중에 넣을 것이 없다(같은 것을 두 번 넣지 않는다).
+  //  읽는 모델 없음(reader none) — 고른 것 = 첫 단계 상위 2건(v-main · v-lex). 즉시 넣은 v-main 은 빼고, 즉시 거른 v-lex 는 나중에 넘긴다.
   const onLater = (await untilDone(on.recall_id)) === "done" ? await cap("knowledge_recall_result").handler({ id: on.recall_id, via: "tool" }, user, rctx) : null;
-  chk("V13 on — 뒤의 일이 끝나면 이미 넣은 것을 빼고 넘긴다(여기선 남는 것 없음)", onLater?.status === "done" && onLater.entries.length === 0, JSON.stringify(onLater));
+  chk("V13 on — 뒤의 일이 끝나면 즉시 넣은 것은 빼고 거른 것은 넘긴다", onLater?.status === "done" && JSON.stringify(onLater.entries.map((e) => e.name)) === '["v-lex"]', JSON.stringify(onLater));
   chk("V13 on — 남은 결과를 못 가져간다", (await cap("knowledge_recall_result").handler({ id: on.recall_id }, { userId: BOB, scopes: ["memory"] }, rctx)).status === "gone");
+  //  즉시 넣기 문턱 — 후보들의 벡터 점수가 고르면(튀는 것이 없으면) 즉시 넣지 않고(훅은 안내만), 고른 것은 나중 전달로 넘긴다.
+  //   «질의» 가 없는 요청 → 모든 문서와 벡터 점수 0(고름) · 드문 낱말로 v-lex 만 BM25 로 맞는다.
+  const flat = await recall({ text: "희귀낱말다라 를 꼭 반영해 줘 그리고 나머지도 정리해 줘", defer: true });
+  const flatRow = (await q(`SELECT immediate FROM knowledge_recall_log WHERE id=$1`, [flat.recall_id]))[0];
+  chk("V13 on — 튀는 후보가 없으면 즉시 넣지 않는다(pending · 즉시 기록 비움)", flat.pending === true && flat.v2 === "on" && flat.entries.length === 0 && flatRow && flatRow.immediate === null, JSON.stringify([flat, flatRow]));
+  const flatLater = (await untilDone(flat.recall_id)) === "done" ? await cap("knowledge_recall_result").handler({ id: flat.recall_id, via: "tool" }, user, rctx) : null;
+  chk("V13 on — 즉시 거른 것도 나중 전달로 온다", flatLater?.status === "done" && flatLater.entries.some((e) => e.name === "v-lex"), JSON.stringify(flatLater));
   n0 = await rows();
   const onNoDefer = await recall({ text: REQ });
   await sleep(50);
