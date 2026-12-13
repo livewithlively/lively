@@ -212,7 +212,11 @@ export async function followDelegateLogs(id, io) {
     const at = typeof r.attempt === "number" ? r.attempt : NaN;
     const moved = attemptMoved(attempt, at, from);
     if (Number.isFinite(at)) attempt = at;
-    if (moved) { from = 0; io.restart?.(at); io.note(`다시 배치됐습니다(${at}번째 시도) — 로그를 처음부터 다시 받습니다`); continue; }
+    //   앞 시도에서 본 «끝» 도 버린다 — 서버가 그 시도를 다시 돌리고 있다(노드를 잃어 결과를 못 거뒀다). 새 시도의 끝을 따른다.
+    if (moved) { from = 0; ended = null; io.restart?.(at); io.note(`다시 배치됐습니다(${at}번째 시도) — 로그를 처음부터 다시 받습니다`); continue; }
+    //  끝은 이미 봤다 — 남은 조각을 받는 중에만 더 묻는다. 조각 없는 답이면(끝 표시가 빠진 답이어도 — 그새 노드가 끊겨 서버가 «모름» 을
+    //   돌려줄 수 있다) 본 끝으로 끝낸다. 종전엔 첫 «끝» 에서 곧바로 끝냈다 — 그 결과를 뒤집지 않는다.
+    if (ended && !r.chunk) return ended;
     if (r.pending) { if (last !== "queued") { io.note("적합한 노드를 기다리는 중…"); last = "queued"; } await io.sleep(2000); continue; }
     if (r.status === "running" && last !== "running") { io.note("워커에서 실행 중…"); last = "running"; }
     const before = from;

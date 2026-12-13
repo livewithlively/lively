@@ -224,3 +224,24 @@ test("B9 끝났는데 읽은 자리가 나아가지 않는 조각(이상한 서�
   assert.deepEqual(await followDelegateLogs(14, h.io), { exit: 0 });
   assert.equal(h.calls.length, 1);
 });
+test("B10 끝을 본 뒤 다시 배치되면 앞 시도의 끝을 버리고 새 시도를 따른다 — 새 시도 중의 끊김에 앞 시도의 결과로 끝내지 않는다", async () => {
+  const h = harness([
+    { status: "running", pending: false, attempt: 1, chunk: "결과1", next: 6, done: true, exit: 1 },
+    { status: "running", pending: false, attempt: 2, chunk: "x", next: 1, done: false, exit: null },   // 다시 배치 — 버리고 0 부터
+    netErr(),
+    { status: "running", pending: false, attempt: 2, chunk: "둘째", next: 6, done: false, exit: null },
+    { status: "done", pending: false, attempt: 2, chunk: "", next: 6, done: true, exit: 0 },
+  ]);
+  assert.deepEqual(await followDelegateLogs(15, h.io), { exit: 0 });
+  assert.deepEqual(h.chunks, ["결과1", "둘째"]);
+  assert.deepEqual(h.restarts, [2]);
+});
+test("B11 끝을 본 뒤 조각 없는 답이 오면(끝 표시가 빠졌어도) 기다리지 않고 본 끝으로 끝낸다", async () => {
+  const h = harness([
+    { status: "running", pending: false, attempt: 1, chunk: "결과", next: 6, done: true, exit: 0 },
+    { status: "running", pending: false, attempt: 1, chunk: "", next: 6, done: false, exit: null },   // 그새 노드가 끊겼다 — 서버는 «모름»
+  ]);
+  assert.deepEqual(await followDelegateLogs(16, h.io), { exit: 0 });
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.sleeps, []);
+});
