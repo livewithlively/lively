@@ -104,7 +104,8 @@ check(/AND n\.actor IS DISTINCT FROM \$1/.test(ns.slice(ns.indexOf("n.kind = 'ap
 check(/export function pushAppState\(appId: string, state: Record<string, unknown>\)/.test(ui) && /f\.notify\('ui\/notifications\/state', \{ state \}\)/.test(ui), "W9 ★ 호스트가 살아 있는 앱 프레임에 state 를 민다(pushAppState)");
 check(/if \(Object\.keys\(state\)\.length\) pushAppState\(a\.id, state\);/.test(main), "W9b #/open 갈래가 이미 떠 있는 앱에도 새 자리를 민다");
 check(/ui\/notifications\/state/.test(rt) && /onState: function \(cb\) \{ return subscribe\('state', cb\); \}/.test(rt), "W9c SDK — lively.ui.onState 로 받는다 · api.state 갱신");
-check(/\[A-Za-z0-9\/_\.:%\?=&-\]\{1,240\}/.test(read("desktop/main/notify.mjs")), "W9d ★ 데스크톱 알림 링크 검사가 물음표 뒤 값(#/open/<앱>?ch=…)을 통과시킨다 — 종전엔 ? 가 막혀 창만 뜨고 그 자리로 못 갔다");
+//  #6197 — 알림 링크 검사는 데스크톱 · 휴대폰 푸시가 함께 쓰는 공유 코어(kit/client-core/notify.mjs HASH_RE)로 옮겼다. 데스크톱 notify.mjs 는 그것을 다시 내보낸다.
+check(/\[A-Za-z0-9\/_\.:%\?=&-\]\{1,240\}/.test(read("kit/client-core/notify.mjs")), "W9d ★ 데스크톱 알림 링크 검사가 물음표 뒤 값(#/open/<앱>?ch=…)을 통과시킨다 — 종전엔 ? 가 막혀 창만 뜨고 그 자리로 못 갔다");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

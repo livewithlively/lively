@@ -31,6 +31,14 @@
       "preload/**/*",
       "renderer/**/*",
       "assets/**/*",
+      {
+        "from": "../kit/client-core",
+        "to": "client-core",
+        "filter": [
+          "*.mjs",
+          "!*.test.mjs"
+        ]
+      },
       "LICENSE",
       "!**/*.test.mjs"
     ],
