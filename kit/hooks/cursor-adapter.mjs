@@ -97,6 +97,11 @@ const BUDGET_MS = {
 };
 // 시험 전용 — 러너 타임박스를 줄여 «러너가 멈춰도 제때 유효 출력» 을 몇 초 안에 잰다(제품 경로엔 이 env 가 없다).
 const TEST_TIMEBOX_MS = Number(process.env.LIVELY_TEST_CURSOR_TIMEBOX_MS) || 0;
+// 시험 전용 — 턴 도중 알림의 게이트 peek 상한(T.peek 1초)을 바꾼다(제품 경로엔 이 env 가 없다). 알림 시험(cursor-adapter-record-remind)은
+//  게이트가 **답한 뒤** 의 자리·횟수를 재는데, node 기동이 1초를 넘는 자리(윈도우 CI 병렬)에선 스텁 게이트가 답하기 전에 잘려 알림이
+//  통째로 빠졌다([E19] got [false,true] — run 47887454794). 잘린 게이트는 기록도 못 남겨(기동 중에 죽는다) «안 물었다» 와 가를 수 없다.
+//  1초 상한 자체는 제품의 선택이라 그대로 둔다(넘으면 그 편집은 알림 없이 지나가고 다음 편집에서 다시 묻는다 — 예산표 BUDGET_MS · P5 도 T.peek).
+const TEST_PEEK_MS = Number(process.env.LIVELY_TEST_CURSOR_PEEK_MS) || 0;
 
 // 러너 1회 실행 → stdout(문자열). 어떤 실패든 "" 로 삼킨다(fail-open).
 //  killSignal SIGKILL: 러너가 타임아웃을 살아남아 세션을 막는 일이 없게(no-block 불변식, 타 어댑터와 동형).
@@ -418,7 +423,7 @@ function midTurnReminder(input, toolName) {
   let slot = 0;
   for (let n = 1; n <= REMIND_MAX && !slot; n++) if (!flagExists(flagOf(sid, `cursor-remind.${n}`))) slot = n;
   if (!slot) return "";
-  const reason = blockReasonOf(runScript("stop-writeback-gate.mjs", ["--peek"], payload("Stop", input, { stop_hook_active: false }), T.peek));
+  const reason = blockReasonOf(runScript("stop-writeback-gate.mjs", ["--peek"], payload("Stop", input, { stop_hook_active: false }), TEST_PEEK_MS || T.peek));
   if (!reason || !claimFlag(flagOf(sid, "cursor-remind-turn"))) return "";
   claimFlag(flagOf(sid, `cursor-remind.${slot}`));
   return `${REMIND_HEAD.midTurn}\n\n${reason}`;

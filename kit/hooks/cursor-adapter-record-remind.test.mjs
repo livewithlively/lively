@@ -50,10 +50,15 @@ const says = (name, text) => writeFileSync(outFile(name), text);
 const gateSays = (reason) => says("stop-writeback-gate.mjs", reason ? JSON.stringify({ decision: "block", reason }) + "\n" : "");
 const orgSays = (ev, text) => says("run-custom.mjs", text ? JSON.stringify({ hookSpecificOutput: { hookEventName: ev, additionalContext: text } }) : "");
 
+// 게이트 peek 상한 — 제품은 1초(T.peek)다. 이 시험은 게이트가 **답한 뒤** 의 자리·횟수를 재므로 시험에선 넉넉히 준다(제품 경로엔 없는 env).
+//  ⚠ 왜: 윈도우 CI 병렬에서 스텁 게이트의 node 기동이 1초를 넘으면 답하기 전에 잘려 알림이 빠진다 — [E19] 가 got [false,true] 로 빨갰다
+//   (run 47887454794). 맥에서 peek 게이트 기동을 1.3초 늦추는 주입으로 같은 꼴을 재현했다(E9 · E9b · E12 · E13 · E15b · E18 · E19 · E20 이
+//   함께 빨갛다 — 잘린 게이트는 기록도 못 남겨 «안 물었다» 와 가를 수 없어 재시도로는 못 고친다).
+const PEEK_MS = "10000";
 const runAdapter = (event, payload, extraEnv = {}) => spawnSync(process.execPath, [ADAPTER, event], {
   input: JSON.stringify(payload), encoding: "utf8", timeout: 30000,
   env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: SB, TMPDIR: TMP, TEMP: TMP, TMP,
-    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", ...extraEnv },
+    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", LIVELY_TEST_CURSOR_PEEK_MS: PEEK_MS, ...extraEnv },
 });
 const lines = (r) => String(r.stdout || "").split("\n").filter((l) => l.trim());
 const outOf = (r) => { const ls = lines(r); try { return ls.length === 1 ? JSON.parse(ls[0]) : { __lines: ls.length }; } catch { return { __invalid: ls[0] }; } };
@@ -65,7 +70,7 @@ const ctxOf = (r) => String(outOf(r).additional_context || "");
 // 동시에 N 개 — 병렬 툴콜의 postToolUse 훅들(턴당 1회는 O_EXCL 점유 하나가 지킨다).
 const runAdapterAsync = (event, payload) => new Promise((resolve) => {
   const c = spawn(process.execPath, [ADAPTER, event], { env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: SB, TMPDIR: TMP, TEMP: TMP, TMP,
-    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "" } });
+    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", LIVELY_TEST_CURSOR_PEEK_MS: PEEK_MS } });
   let stdout = ""; c.stdout.on("data", (d) => { stdout += d; }); c.on("close", () => resolve({ stdout }));
   c.stdin.end(JSON.stringify(payload));
 });
@@ -121,7 +126,10 @@ try {
     eq("[E21] 이미 기록한 세션(.writeback) → 게이트를 띄우지 않는다", [ctxOf(edit("s2w")).startsWith(MID), gateCalls().length], [false, 0]);
     resetCaps();
     const noWork = runAdapter("postToolUse", { ...base("s2n"), tool_name: "Write", tool_input: { file_path: "/ws/a.py", content: "x" }, tool_output: "{}", tool_use_id: "t" }, { STUB_NO_WORK: "1" });
-    eq("[E22] 작업 표시(.worked)가 안 선 편집 → 게이트를 띄우지 않는다", [ctxOf(noWork).startsWith(MID), gateCalls().length, capOf("work-flag.mjs").length], [false, 0, 1]);
+    //  work-flag 는 이 세션(s2n) 몫만 센다 — 앞 행들의 stop 이 띄운 뒤 작업(분리된 프로세스 · settle 0.4초에 기대는 자리)이 느린 자리에서
+    //   늦게 돌면 그 work-flag 가 resetCaps 뒤에 섞인다(세션이 다르다).
+    eq("[E22] 작업 표시(.worked)가 안 선 편집 → 게이트를 띄우지 않는다", [ctxOf(noWork).startsWith(MID), gateCalls().length,
+      capOf("work-flag.mjs").filter((c) => { try { return JSON.parse(c.stdin).session_id === "s2n"; } catch { return false; } }).length], [false, 0, 1]);
     orgSays("PostToolUse", "조직 맥락");
     const both = ctxOf(edit("s2c"));
     eq("[E19] 조직 맥락이 있어도 알림이 맨 앞", [isMid(both), both.includes("조직 맥락")], [true, true]);
