@@ -4663,7 +4663,37 @@
   "rest": [
    "POST /api/ui/knowledge/recall"
   ],
-  "input_hash": "88f06d592b6612a0"
+  "input_hash": "acfe4e100e1a2596"
+ },
+ {
+  "name": "knowledge_recall_result",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/knowledge/recall/result"
+  ],
+  "input_hash": "4dc36ab67eecb455"
+ },
+ {
+  "name": "org_recall_v2",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/recall-v2"
+  ],
+  "input_hash": "de825c55b76864a3"
+ },
+ {
+  "name": "org_recall_v2_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/recall-v2"
+  ],
+  "input_hash": "31c108873a4056db"
  },
  {
   "name": "me_credentials",

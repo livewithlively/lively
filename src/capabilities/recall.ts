@@ -3,12 +3,21 @@
 //  로직 전부는 v6/recall-router.ts(게임코드) — 훅은 transcript 파싱 + 이 엔드포인트 호출 + 포맷만(dumb).
 //  scope=memory(knowledge-recall 훅이 쓰는 /knowledge/recall 과 동일 — 멤버 토큰이 이미 보유).
 //  knowledge_recall(#5204) — 그 훅의 입구. 기준선 · 건수 · 질의는 서버가 정한다(v6/knowledge-chunk-search.ts).
+//  knowledge_recall_result · org_recall_v2(_set) (#6183) — 자동 소환 v2 의 나중 전달과 워크스페이스 설정. 뜻은 v6/recall-v2*.ts 머리말.
 import { z } from "zod";
-import type { Capability } from "./types.js";
+import type { Capability, CapabilityCtx } from "./types.js";
+import type { LivelyUser } from "../context.js";
+import { HttpError } from "./rest-util.js";
 import { routeRecall } from "../v6/recall-router.js";
 import { type RecallDiag, recallKnowledge } from "../v6/knowledge-chunk-search.js";
 import { logKnowledgeSearch } from "../v6/knowledge-search-log-store.js";
 import { isSessionCall } from "./knowledge/shared.js";
+import {
+  DELIVER_HOOK_ID, RECALL_V2_DEFAULT, RECALL_V2_MODES, RECALL_V2_READERS, type RecallV2Mode, type RecallV2Reader, recallV2Config, setRecallV2Config,
+} from "../v6/recall-v2-config.js";
+import { recallV2Deliver, startRecallV2 } from "../v6/recall-v2.js";
+import { recallV2Stats } from "../v6/recall-v2-store.js";
+import { liveReaderDeps } from "../v6/recall-v2-reader.js";
 
 const asStrArr = (v: unknown, cap: number): string[] | undefined =>
   Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, cap) as string[] : undefined;
@@ -69,6 +78,9 @@ const knowledgeRecall: Capability = {
   input: {
     text: z.string().min(1).max(8000),
     prev: z.string().max(2000).optional(),
+    //  #6183 v2 — 직전 대화의 끝부분(읽는 모델이 본다 · 기록에 남지 않는다)과 «첫 도구 호출 때 받을 수 있다» 는 표시.
+    ctx: z.string().max(4000).optional(),
+    defer: z.boolean().optional(),
   },
   expose: {
     mcp: false,
@@ -77,20 +89,106 @@ const knowledgeRecall: Capability = {
       paths: ["/api/ui/knowledge/recall"],
       parse: (req) => {
         const b = (req.body ?? {}) as Record<string, unknown>;
-        return { text: typeof b.text === "string" ? b.text.slice(0, 8000) : "", prev: typeof b.prev === "string" ? b.prev.slice(0, 2000) : undefined };
+        return {
+          text: typeof b.text === "string" ? b.text.slice(0, 8000) : "", prev: typeof b.prev === "string" ? b.prev.slice(0, 2000) : undefined,
+          ctx: typeof b.ctx === "string" ? b.ctx.slice(-4000) : undefined, defer: b.defer === true ? true : undefined,
+        };
       },
     }],
   },
   handler: async (input, user, ctx) => {
     const t0 = Date.now();
-    const { text, prev } = input as { text: string; prev?: string };
+    const { text, prev, ctx: convo, defer } = input as { text: string; prev?: string; ctx?: string; defer?: boolean };
+    //  v2(#6183) — 워크스페이스 설정을 본다. 사람 구성원의 요청만(앱 토큰은 그 앱 사용자의 것이라 넣지 않는다).
+    const member = !user?.appId && user?.userId ? user.userId : null;
+    const cfg = member ? await recallV2Config() : RECALL_V2_DEFAULT;
+    const v2Base = { text, ctx: convo ?? "", member: member ?? "", session: ctx?.session ?? null, viewer: ctx?.viewer ?? null, cfg };
+    if (member && cfg.mode === "on" && defer) {
+      //  on — 뒤에서 고르고 첫 도구 호출 때 넘긴다. 줄을 못 열면(표가 아직 없는 DB 등) 지금 소환으로 간다.
+      try {
+        const id = await startRecallV2({ ...v2Base, mode: "on" });
+        if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: [], n: 0, ms: Date.now() - t0 });
+        return { entries: [], recall_id: id, pending: true };
+      } catch (e) { console.warn(`[recall-v2] 줄을 열지 못해 지금 소환으로: ${(e as Error)?.message}`); }
+    }
     const diag: RecallDiag = {};
     const entries = await recallKnowledge({ text, prev }, ctx?.viewer ?? null, diag);
     //  프롬프트 원문은 남기지 않는다(knowledge-search-log-store 머리말) — 몇 건이 무엇이 나왔는지만 있으면 잴 수 있다.
     if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member: user.userId, session: ctx?.session, route: diag.route, names: entries.map((e) => e.name), n: entries.length, ms: Date.now() - t0 });
+    //  shadow(또는 나중 전달을 못 받는 하네스의 on) — 지금 소환을 넣고 v2 는 뒤에서 기록만. 응답을 기다리게 하지 않는다.
+    if (member && cfg.mode !== "off") void startRecallV2({ ...v2Base, mode: "shadow", v1Names: entries.map((e) => e.name) }).catch(() => { /* 기록만 빠진다 */ });
     const { route: _route, ...why } = diag;
     return { entries, ...why };
   },
 };
 
-export const recallCapabilities: Capability[] = [recallRoute, knowledgeRecall];
+// 자동 소환 v2 나중 전달(#6183) — on 일 때 훅이 첫 도구 호출에서 가져간다. 그 요청을 한 구성원만 · 한 번만(두 번째부터는 빈 목록).
+//  POST 인 까닭: 넘긴 시각을 적는다(읽기전용 세션에서도 돌아야 하므로 mutates:false — knowledge_recall 과 같다).
+const knowledgeRecallResult: Capability = {
+  name: "knowledge_recall_result",
+  mutates: false,
+  title: "지식 자동 소환 — 나중 전달",
+  description: "자동 소환 v2 가 뒤에서 고른 지식을 가져간다(status: pending · done · failed · gone). 그 요청을 한 구성원만 읽고, 한 번 넘기면 다시 주지 않는다. 훅 전용.",
+  scope: "memory",
+  input: { id: z.number().int().positive() },
+  expose: {
+    mcp: false,
+    rest: [{
+      method: "POST",
+      paths: ["/api/ui/knowledge/recall/result"],
+      parse: (req) => ({ id: Number(((req.body ?? {}) as Record<string, unknown>).id) }),
+    }],
+  },
+  handler: async (input, user, ctx) => {
+    const id = Number((input as { id: number }).id);
+    if (!user?.userId || user.appId || !Number.isSafeInteger(id) || id < 1) return { status: "gone", entries: [] };
+    return recallV2Deliver(id, user.userId, ctx?.viewer ?? null);
+  },
+};
+
+const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
+
+// 자동 소환 v2 상태 · 설정(#6183) — 관리자. 뜻은 v6/recall-v2-config.ts 머리말.
+const orgRecallV2: Capability = {
+  name: "org_recall_v2",
+  mutates: false,
+  title: "자동 소환 v2 — 상태",
+  description: "자동 소환 v2 설정(mode: off · shadow · on / reader: auto · api_key · subscription · none), 읽는 모델을 지금 부를 수 있는지(워크스페이스 API 키 · 게이트웨이의 claude 실행 파일), "
+    + "최근 며칠(days, 기본 7)의 회수 기록 요약(요청 수 · 읽는 모델 실패 · 지연 · 고른 수 · 지금 소환과 겹친 수).",
+  scope: "admin",
+  input: { days: z.number().int().min(1).max(90).optional() },
+  expose: {
+    mcp: true,
+    rest: [{ method: "GET", paths: ["/api/ui/org/recall-v2"], parse: (req) => ({ days: req.query?.days != null ? Number(req.query.days) : undefined }) }],
+  },
+  handler: async (input) => {
+    const days = Number((input as { days?: number }).days ?? 7);
+    const [config, stats, deps] = await Promise.all([recallV2Config(), recallV2Stats(days), liveReaderDeps()]);
+    const apiKey = !!(await deps.apiKey().catch(() => null));
+    const { getOrgHook } = await import("../org/store/hooks.js");
+    const hook = await getOrgHook(DELIVER_HOOK_ID).catch(() => null);
+    return { config, reader: { api_key: apiKey, claude_bin: deps.claudeBin() ? true : false }, deliver_hook: hook?.enabled === true, stats };
+  },
+};
+
+const orgRecallV2Set: Capability = {
+  name: "org_recall_v2_set",
+  mutates: true,
+  title: "자동 소환 v2 — 설정",
+  description: "자동 소환 v2 를 바꾼다. mode: off(지금 소환 그대로) · shadow(지금 소환을 넣고 v2 는 뒤에서 기록만) · on(v2 가 고른 것을 첫 도구 호출 때 넣는다). "
+    + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건). 준 칸만 바뀐다. 관리자만.",
+  scope: "admin",
+  input: { mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional() },
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/recall-v2"], parse: (req) => req.body ?? {} }] },
+  handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
+    if (user?.appId) throw new HttpError(403, "앱의 자격으로는 자동 소환 설정을 바꿀 수 없습니다 — 관리자가 바꿉니다");
+    const mode = input?.mode, reader = input?.reader;
+    if (mode !== undefined && !(RECALL_V2_MODES as readonly unknown[]).includes(mode)) throw new HttpError(400, `mode 는 ${RECALL_V2_MODES.join(" · ")} 중 하나입니다`);
+    if (reader !== undefined && !(RECALL_V2_READERS as readonly unknown[]).includes(reader)) throw new HttpError(400, `reader 는 ${RECALL_V2_READERS.join(" · ")} 중 하나입니다`);
+    if (mode === undefined && reader === undefined) throw new HttpError(400, "mode · reader 중 하나는 줘야 합니다");
+    return setRecallV2Config({ mode: mode as RecallV2Mode | undefined, reader: reader as RecallV2Reader | undefined }, actorOf(user), ctx?.source ?? "web",
+      { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
+  },
+};
+
+export const recallCapabilities: Capability[] = [recallRoute, knowledgeRecall, knowledgeRecallResult, orgRecallV2, orgRecallV2Set];

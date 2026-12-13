@@ -27,6 +27,8 @@ export const BM25_WEIGHT = 0.5;
 export const RRF_K = 60;
 export const READER_THRESHOLD = 65;
 export const MAX_INJECT = 4;
+/** 읽는 모델이 없을 때(설정 «none» · 읽는 모델 실패) 첫 단계 상위 몇 건을 넣나 — 실험에서 주입량을 지금과 맞춘 값(요청당 2.0건). */
+export const NO_READER_TOP = 2;
 export const READER_CTX_CHARS = 2000;
 export const READER_REQ_CHARS = 1200;
 
