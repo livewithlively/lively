@@ -113,6 +113,20 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
   const actHtml = (a: AiAccountRow): string => aiRowOn(a)
     ? '<span class="ob-ai-ok">✓ 연결됨</span>'
     : '<button type="button" class="ob-btn ob-btn-pri ob-btn-inline ob-ai-go">연결</button>';
+  /** (#6237) 내 컴퓨터에만 연결된 줄인가(중앙 로그인 칸이 펼쳐져 있지 않을 때) — «연결됨» 아래에 [중앙 컴퓨터에도 연결](원할 때 · 상민 «원하면»). */
+  const wantsCentral = (it: Item): boolean => it.a.pc?.loggedIn === true && it.a.loggedIn !== true && !it.panel;
+  const paintCentralLink = (it: Item): void => {
+    const more = wantsCentral(it);
+    it.act.classList.toggle('ob-ai-act-2', more);
+    let b = it.act.querySelector<HTMLButtonElement>('.ob-ai-central');
+    if (!more) { b?.remove(); return; }
+    if (!b) {
+      b = document.createElement('button');
+      b.type = 'button'; b.className = 'ob-linkbtn ob-ai-central'; b.textContent = '중앙 컴퓨터에도 연결';
+      b.onclick = () => { openCentral(it.a.key); };
+      it.act.append(b);
+    }
+  };
 
   const wireGo = (it: Item): void => {
     const go = it.act.querySelector<HTMLButtonElement>('.ob-ai-go');
@@ -214,23 +228,17 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     const brand = AI_BRAND[a.key] || a.label;
     return [a.label !== brand ? a.label : '', a.scope === 'shared' ? '이 서버 공용 계정' : '', aiRowWhere(a)].filter(Boolean).join(' · ');
   };
-  /** (#6237) 줄 아래 작은 줄을 그린다 — 내 컴퓨터만 연결됐으면 [중앙 컴퓨터에도 연결](원할 때 · 상민 2026-12-14 «원하면»)을 함께. */
+  /** (#6237) 줄 아래 작은 줄(도구 · 공용 · 연결된 자리)과 «연결됨» 아래의 [중앙 컴퓨터에도 연결]을 그린다. */
   const paintSub = (it: Item): void => {
+    paintCentralLink(it);
     const txt = it.wrap.querySelector<HTMLElement>('.ob-ai-txt');
     if (!txt) return;
     let d = txt.querySelector<HTMLElement>('.ob-oc-d');
     const sub = subOf(it.a);
-    const more = it.a.pc?.loggedIn === true && it.a.loggedIn !== true && !it.panel;
-    if (!sub && !more) { d?.remove(); return; }
+    if (!sub) { d?.remove(); return; }
     if (!d) { d = document.createElement('span'); d.className = 'ob-oc-d'; txt.querySelector('.ob-oc-t')?.after(d); }
     d.textContent = sub;
     d.title = it.a.pc?.loggedIn === true && it.a.pc?.node ? `내 컴퓨터(${it.a.pc.node})에 로그인돼 있어요.` : '';
-    if (more) {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'ob-linkbtn ob-ai-central'; b.textContent = '중앙 컴퓨터에도 연결';
-      b.onclick = () => { openCentral(it.a.key); };
-      d.append(sub ? ' · ' : '', b);
-    }
   };
   const make = (a: AiAccountRow): Item => {
     const wrap = document.createElement('div');
@@ -244,8 +252,7 @@ export function mountAiList(list: HTMLElement, hooks: AiListHooks): AiList {
     const card = wrap.querySelector<HTMLElement>('.ob-ai-card')!;
     const act = wrap.querySelector<HTMLElement>('.ob-ai-act')!;
     const it: Item = { a, wrap, card, act, panel: null };
-    paintSub(it);
-    wireCard(it);
+    wireCard(it);   // 작은 줄 · [중앙 컴퓨터에도 연결] 은 update 가 «연결됨» 을 그린 뒤에 그린다(먼저 붙이면 «연결됨» 이 안 그려진다)
     return it;
   };
 
