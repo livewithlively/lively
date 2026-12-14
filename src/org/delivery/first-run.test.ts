@@ -190,3 +190,8 @@ test("D4 저장 시각을 모르면 오래된 것으로 친다", () => {
   assert.equal(isFirstRun({ ...HALF, progressAt: null }), false);
   assert.equal(isFirstRun({ ...HALF, progressAt: "언젠가" }), false);
 });
+test("H1 홈 카드를 [닫기] 로 닫았으면 하루 안의 자리도 자동으로 안 연다 — 남은 처음 설정이라는 사실은 그대로", () => {
+  const f = { ...HALF, progressAt: "2026-08-27T23:00:00Z", cardHiddenAt: "2026-08-27T23:30:00Z" };
+  assert.equal(isFirstRun(f), false);
+  assert.equal(isWelcomePending(f), true);   // [가져오기] 의 처음 설정 띠는 남는다
+});

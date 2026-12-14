@@ -137,7 +137,8 @@ export const livCapabilities: Capability[] = [
       const introSeen = input.intro_seen === true;                // #6066 — 처음 설정의 소개 카드를 끝까지 넘겼다
       //  #6152 — 소개 카드를 어디까지 봤나(0부터의 장 번호). 웹의 앱 받기에서 보다가 앱이 열리면 앱이 그 장부터 잇는다. 정수 0~50 만.
       const introStep = typeof input.intro_step === "number" && Number.isInteger(input.intro_step) && input.intro_step >= 0 && input.intro_step <= 50 ? input.intro_step : undefined;
-      if (!workIn && !decIn && !dclIn && !onboarded && !welcomeSeen && welcomeDeferred === undefined && !collectDone && !uploadDone && !desktopSeen && !shareGuideSeen && !welcomeFilmDue && !welcomeFilmSeen && !introSeen && introStep === undefined) throw new HttpError(400, "work · decision · declined · onboarded · welcome_seen · welcome_deferred · collect_done · upload_done · desktop_seen · share_guide_seen · welcome_film_due · welcome_film_seen · intro_seen · intro_step 중 하나는 있어야 합니다");
+      const welcomeCardHidden = input.welcome_card_hidden === true;   // #6207 — 홈의 처음 설정 카드를 [닫기] 로 닫았다
+      if (!workIn && !decIn && !dclIn && !onboarded && !welcomeSeen && welcomeDeferred === undefined && !welcomeCardHidden && !collectDone && !uploadDone && !desktopSeen && !shareGuideSeen && !welcomeFilmDue && !welcomeFilmSeen && !introSeen && introStep === undefined) throw new HttpError(400, "work · decision · declined · onboarded · welcome_seen · welcome_deferred · collect_done · upload_done · desktop_seen · share_guide_seen · welcome_film_due · welcome_film_seen · intro_seen · intro_step · welcome_card_hidden 중 하나는 있어야 합니다");
       const declinedKey = dclIn ? str(dclIn.key, 80) : undefined;
       if (dclIn && !declinedKey) throw new HttpError(400, "declined 에는 key 가 필요합니다");
       const decWhat = decIn ? str(decIn.what, 500) : undefined;
@@ -149,6 +150,7 @@ export const livCapabilities: Capability[] = [
         onboarded,
         welcomeSeen,
         welcomeDeferred,
+        welcomeCardHidden,
         collectDone,
         uploadDone,
         desktopSeen,
@@ -196,6 +198,9 @@ export const livCapabilities: Capability[] = [
           "돌아오면 온보딩 영상(기초)이 창으로 한 번 뜬다. 처음 찍힌 시각을 지킨다."),
       welcome_film_seen: z.boolean().optional()
         .describe("(화면) 그 온보딩 영상 창을 띄웠다는 표식(#5598). 리브(AI)가 찍는 값이 아니다. 찍히면 다시 자동으로 뜨지 않는다. 처음 찍힌 시각을 지킨다."),
+      welcome_card_hidden: z.boolean().optional()
+        .describe("(화면) 홈의 «처음 설정이 끝나지 않았어요» 카드를 [닫기] 로 닫았다는 표식(#6207). 리브(AI)가 찍는 값이 아니다. 끝냈다는 뜻이 아니며, " +
+          "찍히면 그 워크스페이스에서는 카드와 자동 진입이 다시 나오지 않는다."),
       intro_seen: z.boolean().optional()
         .describe("(화면) 처음 설정의 소개 카드(#6066 — 라이블리가 무엇이고 왜 연결하나)를 끝까지 넘겼다는 표식. 리브(AI)가 찍는 값이 아니다. " +
           "찍히면 어느 브라우저 · 앱에서도 그 카드가 다시 자동으로 뜨지 않는다. 처음 찍힌 시각을 지킨다."),
