@@ -583,7 +583,8 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
   //   × 가 안 서는 행에서 상태 점을 호버에 숨기면 그 자리가 빈다.
   const act = inst.close;
   const canClose = o.close !== false && act !== null;
-  const pinnedMenu = !!o.pinnedMenu && canClose;
+  const pinRail = !!o.pinnedMenu;
+  const pinnedMenu = pinRail && canClose;
   if (pinnedMenu) bindPinnedMenuOutside();
   //  ★ 내 세션 줄의 단추는 둘이다(#3870, 원준 2026-10-05): **✓ 완료**(목록에서 내리고 태스크를 끝낸다 — 종전 × 의 자리) ·
   //   **휴지통**(도는 세션이면 멈추고 버린다). 종전엔 × 하나였고 휴지통은 지난 세션 줄에만 있어, 잘못 만든 세션을 버리려면
@@ -605,7 +606,7 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
   return el('div',
     //  ⚠ `--plain` = **행 조작이 없는 목록**(압정·× 안 그림). 그 CSS 가 '상태 점은 호버에도 안 숨는다'를
     //   이미 갖고 있다 — 홈에서 점이 숨는 건 그 자리를 × 가 받기 때문이고, 받을 것이 없으면 숨을 이유도 없다.
-    { class: 'v2-app-inst' + (one ? ' v2-app-inst--1' : '') + (acts && !pinnedMenu ? ' v2-app-inst--acts' : '') + (pinnedMenu ? ' v2-app-inst--pinmenu' : '') + (!canPin && !canClose ? ' v2-app-inst--plain' : '') + (inst.active ? ' on' : '') + (inst.status ? ' st-' + inst.status.key : '') + (inst.past ? ' v2-app-inst--past' : '') + (inst.owner ? ' other' : ''), role: 'listitem', 'data-instance': inst.id, 'data-anch': inst.id, 'data-ctx': 'inst' },
+    { class: 'v2-app-inst' + (one ? ' v2-app-inst--1' : '') + (acts && !pinnedMenu ? ' v2-app-inst--acts' : '') + (pinRail ? ' v2-app-inst--pinmenu' : '') + (pinnedMenu ? ' v2-app-inst--has-menu' : '') + (!canPin && !canClose ? ' v2-app-inst--plain' : '') + (inst.active ? ' on' : '') + (inst.status ? ' st-' + inst.status.key : '') + (inst.past ? ' v2-app-inst--past' : '') + (inst.owner ? ' other' : ''), role: 'listitem', 'data-instance': inst.id, 'data-anch': inst.id, 'data-ctx': 'inst' },
     el('button', { class: 'v2-app-inst-open', type: 'button', title: tip, 'aria-current': inst.active ? 'page' : null,
       onclick: () => hooks.onActivateInstance?.(inst.id, inst.route) },
       instanceIcon(inst), el('span', { class: 'v2-app-inst-title', text: inst.title })),

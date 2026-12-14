@@ -92,7 +92,9 @@ const CSS = RAW_CSS.replace(/@media \(hover: none\)/g, "@media not all");
 //  손을 얹은 모양 — 헤드리스 dump 로는 :hover 를 못 만든다. 같은 스타일시트에서 :hover 를 클래스(.h)로 바꾼 사본을 뒤에 얹고,
 //   **실제로 그려진 줄**에 .h 를 달아 잰다(손으로 지은 줄은 그리드 · 여백이 실제와 달라 고정된 줄의 자리가 11px 어긋났다).
 const HCSS = CSS.replace(/\.v2-app-inst(--acts|--1|--pinmenu)?:hover/g, ".v2-app-inst$1.h")
-  .replace(/\.v2-app-inst--pinmenu:is\(:hover, :focus-within\)/g, ".v2-app-inst--pinmenu:is(.h, :focus-within)");
+  .replace(/\.v2-app-inst--pinmenu:is\(:hover, :focus-within\)/g, ".v2-app-inst--pinmenu:is(.h, :focus-within)")
+  .replace(/\.v2-app-inst--has-menu:is\(:hover, :focus-within\)/g, ".v2-app-inst--has-menu:is(.h, :focus-within)")
+  .replace(/\.v2-app-inst--pinmenu:not\(\.v2-app-inst--has-menu\):hover/g, ".v2-app-inst--pinmenu:not(.v2-app-inst--has-menu).h");
 const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><style>${CSS.replace(/<\/style/gi, "<\\/style")}
   html,body{margin:0} #v2-root{display:block} .v2-side{width:300px;height:800px}
 </style><style>${HCSS.replace(/<\/style/gi, "<\\/style")}</style>
@@ -144,6 +146,7 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
       row('sess:box-ghost', 'ROW-GHOST'),
       row('sess:box-live2', 'ROW-ACTIVE', { active: true }),
       row('sess:box-pin', 'ROW-PINNED-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789', { pinned: true, status: { key: 'busy', label: '작업 중' }, project: { id: 55, name: 'PINNED-PROJECT' } }),
+      row('sess:box-pin-locked', 'ROW-PINNED-NO-ACTION', { pinned: true, close: null, status: { key: 'busy', label: '작업 중' }, project: { id: 56, name: 'LOCKED-PROJECT' } }),
       row('sess:box-long', 'ROW-LONG-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789'),
       row('sess:box-on', 'ROW-ON-WITH-A-VERY-LONG-TITLE-THAT-MUST-ELLIPSIZE-0123456789', { active: true }),
       row('sess:box-past2', 'ROW-OWN-TRASH', { past: true, close: { kind: 'trash', label: 'OWN-TRASH', title: 'OWN-TRASH', run: () => { ownRuns.push('ran'); } } }),
@@ -178,6 +181,10 @@ const PAGE = `<!doctype html><html data-theme="light"><meta charset="utf-8"><sty
       const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), project: g('.v2-app-inst-pj') };
       e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st'), more: g('.v2-app-inst-more'), title: g('.v2-app-inst-title'), project: g('.v2-app-inst-pj') }; e.classList.remove('h');
       R.geo.pinned = { idle, hover, actions: Array.from(e.querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent) }; }
+    { const e = rowEl('sess:box-pin-locked'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), v: getComputedStyle(x).visibility }; };
+      const idle = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st') };
+      e.classList.add('h'); const hover = { pin: g('.v2-app-inst-pin'), dot: g('.v2-app-inst-st') }; e.classList.remove('h');
+      R.geo.pinnedNoAction = { idle, hover, menu: e.querySelectorAll('.v2-app-inst-more').length }; }
     { const e = rowEl('sess:box-on'); const g = (sel) => { const x = e.querySelector(sel); const r = x.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), d: getComputedStyle(x).display }; };
       const snap = () => ({ done: g('.v2-app-inst-close--done'), trash: g('.v2-app-inst-trash'), title: g('.v2-app-inst-title') });
       const idle = snap(); e.classList.add('h'); const hover = snap(); e.classList.remove('h'); R.geoOn = { idle: idle, hover: hover }; }
@@ -236,7 +243,7 @@ const parse = (dom) => {
 const R = parse(await dumpDom(chrome, { html: PAGE, prefix: "side-row-acts-", args: ["--window-size=1200,900"] }));
 
 // 배선 — 줄이 실제로 그려졌다(안 그려지면 아래 «없다» 단언이 전부 거짓 초록이다)
-check(R.rowsDrawn === 10 && !!R.shape.live && !!R.shape.other && !!R.shape.app && !!R.shape.ghost && !!R.own, "W0 줄 열이 그려졌다", j([R.rowsDrawn, R.shape]));
+check(R.rowsDrawn === 11 && !!R.shape.live && !!R.shape.other && !!R.shape.app && !!R.shape.ghost && !!R.own, "W0 줄 열이 그려졌다", j([R.rowsDrawn, R.shape]));
 const two = (s) => !!s && s.done === 1 && s.trash === 1 && s.x === 0 && s.acts === true;
 const onlyX = (s) => !!s && s.done === 0 && s.trash === 0 && s.x === 1 && s.acts === false;
 check(two(R.shape.live), "B1 내 세션 줄(도는 것) — ✓ 와 휴지통 · × 없음", j(R.shape.live));
@@ -295,6 +302,10 @@ check(R.c1.trashIdle === "none" && R.c1.doneIdle === "none" && R.c1.trashOn === 
     && pn.hover.pin.r <= pn.hover.more.l && pn.idle.project.d !== 'none'
     && j(pn.actions) === j(['완료', '휴지통으로']),
     "C4 고정 줄 — 프로젝트명 유지 · 핀 고정 · 점 자리에 더보기 · 완료/휴지통 메뉴", j(pn));
+  const noAction = R.geo.pinnedNoAction;
+  check(noAction.idle.pin.l === pn.idle.pin.l && noAction.idle.dot.l === pn.idle.dot.l
+    && noAction.hover.pin.l === noAction.idle.pin.l && noAction.hover.dot.v === 'visible' && noAction.menu === 0,
+    "C4′ 동작 없는 고정 줄 — 같은 핀·상태 칸을 쓰고 점은 호버해도 남는다", j(noAction));
 }
 // ── C3 — 한 줄 모드(프로젝트 카드 안)의 높이. 그 모드는 묶는 축이 프로젝트일 때만 서서, 여기서는 줄을 손으로 지어 높이만 본다.
 {

@@ -877,8 +877,9 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more { grid-column: 3; grid-row: 1; align-self: center; justify-self: center; position: relative; width: 22px; height: 22px; display: none; }
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:is(:hover, :focus-within) .v2-app-inst-more,
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more[open] { display: block; }
-.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:is(:hover, :focus-within) .v2-app-inst-st,
+.v2-home-cards .v2-pg--pins .v2-app-inst--has-menu:is(:hover, :focus-within) .v2-app-inst-st,
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) .v2-app-inst-st { visibility: hidden; }
+.v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:not(.v2-app-inst--has-menu):hover .v2-app-inst-st { visibility: visible; }
 .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu:has(.v2-app-inst-more[open]) { z-index: 5; }
 .v2-app-inst-more summary { list-style: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 6px; color: var(--muted-head); font-size: 18px; line-height: 1; cursor: pointer; }
 .v2-app-inst-more summary::-webkit-details-marker { display: none; }
@@ -890,7 +891,7 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
 .v2-app-inst-menu button.danger { color: var(--coral-text); }
 @media (hover: none) {
   .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-more { display: block; }
-  .v2-home-cards .v2-pg--pins .v2-app-inst--pinmenu .v2-app-inst-st { visibility: hidden; }
+  .v2-home-cards .v2-pg--pins .v2-app-inst--has-menu .v2-app-inst-st { visibility: hidden; }
 }
 /* 세션별 축 둘째 줄 끝의 소속 — 마지막 말이 먼저 자리를 갖고, 좁으면 이쪽이 먼저 잘린다. */
 .v2-app-inst-askp { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-2); }
