@@ -6985,7 +6985,7 @@
   "rest": [
    "POST /api/ui/record/goals/propose"
   ],
-  "input_hash": "3e1d0dfbc410ea7d"
+  "input_hash": "bc4b577ec01ad983"
  },
  {
   "name": "metric_propose",
@@ -6995,7 +6995,7 @@
   "rest": [
    "POST /api/ui/record/metrics/propose"
   ],
-  "input_hash": "1eeef7d040534fb5"
+  "input_hash": "650a468cc6dc41ef"
  },
  {
   "name": "belief_propose",
@@ -7005,7 +7005,7 @@
   "rest": [
    "POST /api/ui/record/beliefs/propose"
   ],
-  "input_hash": "20838796501d618e"
+  "input_hash": "6628a982e0439206"
  },
  {
   "name": "principle_propose",
@@ -7015,7 +7015,7 @@
   "rest": [
    "POST /api/ui/record/principles/propose"
   ],
-  "input_hash": "37ced0f088575485"
+  "input_hash": "5ef962726cebad66"
  },
  {
   "name": "right_propose",
@@ -7025,7 +7025,7 @@
   "rest": [
    "POST /api/ui/record/rights/propose"
   ],
-  "input_hash": "5558ef49d5036b11"
+  "input_hash": "89693e14d73b1989"
  },
  {
   "name": "boundary_propose",
@@ -7035,7 +7035,7 @@
   "rest": [
    "POST /api/ui/record/boundaries/propose"
   ],
-  "input_hash": "81476f06a33a5180"
+  "input_hash": "4876ad3ab6556d2e"
  },
  {
   "name": "agent_define",
@@ -7045,7 +7045,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "d7a9f4b33eb87725"
+  "input_hash": "2c529adf3b46097c"
  },
  {
   "name": "feedback_add",

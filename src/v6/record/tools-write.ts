@@ -902,7 +902,7 @@ export function registerWrites(def: Def): void {
     const cr = (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`);
     const judge = await judgeOf(q, cr), me = actorOf(c);
     if (c.surface === 'mcp') {
-      if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 사람이 화면(판정함)에서 한다. 이 변경안의 판정 주체: ${judge}`);
+      if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 화면(판정함)에서 한다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(같은 내용을 apply 로 다시 내고 이 변경안은 거둔다). 이 변경안의 판정 주체: ${judge}`);
       //  대화에서 에이전트로 일해도 그 에이전트의 판정을 대신하지 못한다(격리 리뷰 4단계 R1 F1).
       if (steeredBy(c)) fail('human_only', `대화에서 에이전트 ${c.agent?.key} 로 일해도 그 에이전트의 판정은 대신하지 못한다 — 판정은 판정함에서 사람이 한다`);
       if (cr.proposed_by === me) fail('self_review', '자기가 낸 변경안은 판정하지 못한다');
