@@ -153,9 +153,10 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
     caption, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'm6 9 6 6 6-6' }))) as HTMLButtonElement;
   const wrap = el('div', { class: 'v2-launch-ctl' }, button, run);
   const update = (): void => {
-    const selected = (name: string): string => run.querySelector<HTMLSelectElement>(name)?.selectedOptions[0]?.text.trim() || '';
-    const provider = selected('.v2-run-prov').split(' · ').at(-1);
-    caption.textContent = [selected('.v2-run-node') || '자동', provider].filter(Boolean).join(' · ');
+    const node = run.querySelector<HTMLSelectElement>('.v2-run-node')?.selectedOptions[0];
+    const ai = run.querySelector<HTMLSelectElement>('.v2-run-prov')?.selectedOptions[0];
+    const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
+    caption.textContent = [node?.value ? node.text.trim() : '자동', provider].filter(Boolean).join(' · ');
   };
   const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
   button.addEventListener('click', () => expand(button.getAttribute('aria-expanded') !== 'true'));
@@ -397,7 +398,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
             el('span', { class: 'v2-home-app-t', text: a.title })))))));
   window.setTimeout(() => {
     grow();
-    if (!phone && !touchOnly()) ta.focus();
+    if (!touchOnly()) ta.focus();
     // 쓰다 만 글을 되받았으면 커서는 그 끝에 — 이어서 치면 된다.
     if (ta.value) { try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ } }
   }, 30);

@@ -33,11 +33,11 @@ function lensField(): string {
     const dx = px - Math.min(flat, Math.max(-flat, px));
     const length = Math.hypot(dx, py);
     const bezel = Math.min(1, Math.max(0, (length / radius - .48) / .52));
-    const bend = Math.min(.49, .62 * bezel ** 3.1 - .23 * Math.sin(Math.PI * bezel)) / Math.max(1, length);
-    const zoom = .14 * (1 - bezel) ** 2;
+    const bend = .38 * bezel ** 3.1 / Math.max(1, length);
+    const zoom = .12 * (1 - bezel) ** 2;
     const index = (y * width + x) * 4;
-    image.data[index] = 127.5 + 255 * (bend * dx - zoom * px / (width / 2));
-    image.data[index + 1] = 127.5 + 255 * (bend * py - zoom * py / radius);
+    image.data[index] = 127.5 - 255 * (bend * dx + zoom * px / (width / 2));
+    image.data[index + 1] = 127.5 - 255 * (bend * py + zoom * py / radius);
     image.data[index + 2] = 128; image.data[index + 3] = 255;
   }
   ctx.putImageData(image, 0, 0);
@@ -47,7 +47,7 @@ function lensField(): string {
 const lensId = 'v2-phone-dock-refraction';
 function opticsDefs(): SVGElement {
   const channels = ['red', 'green', 'blue'];
-  const maps = [.38, .29, .22].flatMap((scale, i) => {
+  const maps = [.28, .21, .15].flatMap((scale, i) => {
     const name = channels[i];
     const matrix = channels.flatMap((_, row) => channels.map((_, col) => row === i && col === i ? 1 : 0).concat(0, 0)).concat(0, 0, 0, 1, 0);
     return [

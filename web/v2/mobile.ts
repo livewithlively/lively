@@ -32,7 +32,6 @@ import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub, type
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
 import { onUnread, unreadCount } from './notifications.js';
-import { omniOpen } from './omni.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
 import { openWorkspaceSettingsNow, railLitSection, railSections, setRailSection, type RailSection } from './rail.js';
@@ -90,7 +89,7 @@ export interface MobileChrome {
 }
 
 /** #v2-root 에 모바일 크롬을 단다. bar 는 root 맨 앞, scrim·tabs 는 맨 뒤에 호출자가 끼운다(그리드 열 순서를 안 건드리게). */
-export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement): MobileChrome {
+export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: HTMLElement, openSearch?: () => void): MobileChrome {
   const mq = window.matchMedia(MOBILE_MQ);
   const pmq = window.matchMedia(PHONE_MQ);
   const isMobile = (): boolean => mq.matches;
@@ -267,7 +266,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       case 'apps': openLaunchpad(); break;
       case 'projects': setRailSection('proj', { navigate: true }); break;
       case 'inbox': location.hash = '#/inbox'; break;
-      case 'search': omniOpen(); break;
+      case 'search': openSearch?.(); break;
     }
   });
   bindDrag(sheet, 'y', 1, () => sheet.querySelector('.v2-msheet-list'), () => sheetOpen);

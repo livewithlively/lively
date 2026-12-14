@@ -117,9 +117,11 @@
   .v2-mtabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 43; display: block; height: 0; }
   #v2-root.phone-has-dock { --phone-dock-space: calc(74px + env(safe-area-inset-bottom, 0px)); }
   #v2-root.phone-has-dock .v2-main > .v2-tabpane:not([hidden]) { padding-bottom: var(--phone-dock-space); }
-  #v2-root:is(.ob-ghost,.ob-import) .v2-phone-dock,
-  #v2-root:has(.v2-home-launch :is(textarea,input:not([type=file])):focus) .v2-phone-dock { display: none; }
-  #v2-root.phone-has-dock:has(.v2-home-launch :is(textarea,input:not([type=file])):focus) { --phone-dock-space: 0px; }
+  #v2-root:is(.ob-ghost,.ob-import) .v2-phone-dock { display: none; }
+  @media (hover: none) {
+    #v2-root:has(.v2-home-launch :is(textarea,input:not([type=file]):not([readonly])):focus) .v2-phone-dock { display: none; }
+    #v2-root.phone-has-dock:has(.v2-home-launch :is(textarea,input:not([type=file]):not([readonly])):focus) { --phone-dock-space: 0px; }
+  }
   .v2-phone-dock:not([hidden]) {
     position: absolute; inset: auto max(14px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));
     display: block; padding: 4px; border: 1px solid color-mix(in srgb,var(--line-net) 84%,transparent); border-radius: 999px;
@@ -256,7 +258,7 @@
     text-align: left; font-size: 13.5px; font-weight: 630;
   }
   .v2-phone-home-run-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .v2-phone-home-run-toggle svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; }
+  .v2-phone-home-run-toggle svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); }
   .v2-phone-home-run-toggle[aria-expanded="true"] { background: var(--bg-sel); }
   .v2-phone-home-run-toggle[aria-expanded="false"] + .v2-run { display: none; }
   .v2-phone-home-run-toggle + .v2-run {
