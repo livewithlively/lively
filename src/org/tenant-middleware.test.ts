@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { TENANT_AUTH_HEADER, TENANT_HEADER, TENANT_ID_HEADER, currentTenant } from "./tenant-context.js";
+import { TENANT_AUTH_HEADER, TENANT_HEADER, TENANT_ID_HEADER, currentTenant, resetSeenTenants, seenTenantBySlug } from "./tenant-context.js";
 import { isTenantAgnosticPath, statusForReason, tenantContextMiddleware } from "./tenant-middleware.js";
 
 const SECRET = "s".repeat(32);
@@ -52,6 +52,19 @@ test("★★ next() 가 컨텍스트 안에서 불린다", () => {
   const r = run(hdr(), E({ LIVELY_TENANT_HEADER_SECRET: SECRET }));
   assert.equal(r.nexted, true);
   assert.deepEqual(r.seen, { id: ID, slug: "acme" });
+});
+
+// 자동 소환 v2 «우리 키»(#6183) — 운영 워크스페이스의 테넌트 id 는 인증된 요청에서 익힌다. 거절된 요청의 머리는 익히지 않는다
+//  (익히면 공유 비밀을 모르는 누구나 «이 slug 의 id 는 이것» 이라고 심어, 남의 금고 문맥을 열게 할 수 있다).
+test("인증된 요청의 slug → id 만 익히고, 거절된 요청은 익히지 않는다", () => {
+  resetSeenTenants();
+  run(hdr({ [TENANT_HEADER]: "spoof", [TENANT_AUTH_HEADER]: "wrong" }), E({ LIVELY_TENANT_HEADER_SECRET: SECRET }));
+  assert.equal(seenTenantBySlug("spoof"), null, "비밀이 틀린 요청의 머리를 익혔다");
+  run(hdr(), E());
+  assert.equal(seenTenantBySlug("acme"), null, "단일 테넌트(비밀 미설정)에서 익혔다");
+  run(hdr(), E({ LIVELY_TENANT_HEADER_SECRET: SECRET }));
+  assert.deepEqual(seenTenantBySlug("acme"), { id: ID, slug: "acme" });
+  resetSeenTenants();
 });
 
 test("컨텍스트는 미들웨어 밖으로 새지 않는다", () => {

@@ -76,7 +76,7 @@
 | `Notification` (`idle_prompt`) | `idle` | |
 | `Stop` | `idle` | 턴 종료 |
 | `StopFailure` | `idle` | API 오류(사용 한도·없는 모델 …)로 끝난 턴의 종료 — Claude Code 는 그때 Stop 대신 이것만 띄운다. 없으면 턴 시작의 `busy` 만 남는다(#4821) |
-| `PermissionRequest` | `waiting` | **코덱스 패리티** — 코덱스엔 Notification 이 없다 |
+| `PermissionRequest` | `waiting` (코덱스 자동 검토 턴은 `busy`) | **코덱스 패리티** — 코덱스엔 Notification 이 없다. 코덱스는 이 훅을 부른 **뒤에** 답할 쪽을 고른다: 대화 기록의 마지막 `turn_context` 가 `approvals_reviewer=auto_review` + `on-request`·`granular` 면 검토 에이전트가 답하므로 사람을 부르지 않는다(#6014 — 그 전엔 승인 요청마다 «확인을 기다려요» 가 갔다). 못 읽으면 `waiting`. 검토가 드물게 사람에게 넘기면 busy 보고가 만료(10분)된 뒤 화면 판정이 잡는다 |
 | `SessionStart`·그 외 알림(`auth_success` 등) | 보고 안 함 | 세션이 뜬 것은 작업이 아니다(활동 시각을 부풀리면 회수·'작업 완료' 판정이 함께 망가진다) |
 
 - **전이는 항상 보낸다. 같은 상태의 반복만 60초 스로틀** — 플래그 `<boxId>.state`(내용=마지막 보고 상태). 전이가

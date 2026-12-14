@@ -37,23 +37,37 @@ export const DECISION_TIMEOUT_MS = 10_000;
 /** 한 프로세스에서 동시에 도는 결정모델 요청(두 모델 한 쌍이 하나) 상한 — HTTP 한 번이라 가볍다. 넘치면 그 요청은 대체 읽는 모델로 간다. */
 export const DECISION_CONCURRENCY = 16;
 
+/** 자격이 어디 것인가 — workspace(그 워크스페이스가 등록) · platform(매니지드 «우리 키» — recall-v2-platform-key). 기록 줄 reader_usage.key 에 남는다. */
+export type KeySource = "workspace" | "platform";
+
 export type ReaderPlan =
-  | { kind: "api_key"; apiKey: string; workspaceId: string | null }
+  | { kind: "api_key"; apiKey: string; workspaceId: string | null; source?: KeySource }
   | { kind: "subscription"; token: string; bin: string }
-  | { kind: "decision"; key: string }
+  | { kind: "decision"; key: string; source?: KeySource }
   | { kind: "none"; why: string };
 /** 지시문 한 덩어리를 읽는 갈래(Haiku) — runReader 가 받는다. 결정모델은 runDecision. */
 export type PromptReaderPlan = Extract<ReaderPlan, { kind: "api_key" | "subscription" }>;
 
+/** 자격 하나 — 글자만 주면 워크스페이스 것으로 본다(시험 · 옛 의존). */
+export type KeyLike = string | { key: string; source?: KeySource; meta?: Record<string, unknown> } | null | undefined;
+
 export interface ReaderDeps {
-  apiKey: () => Promise<string | null>;
+  /** 읽는 모델 API 키 — 워크스페이스 → (매니지드) 우리 키. peek = 상태 화면(우리 키 하루 상한을 세지 않는다). */
+  apiKey: (o?: { peek?: boolean }) => Promise<KeyLike>;
   apiWorkspaceId: () => Promise<string | null>;
   /** 그 구성원 본인의 헤드리스 토큰 — 활성 구성원이 아니면 null. */
   memberToken: (member: string) => Promise<string | null>;
   claudeBin: () => string | null;
-  /** 워크스페이스 OpenRouter 키(결정모델) — 없으면 null. 안 주면 없음으로 본다. */
-  decisionKey?: () => Promise<string | null>;
+  /** 결정모델 키(OpenRouter) — 워크스페이스 → (매니지드) 우리 키. 없으면 null. 안 주면 없음으로 본다. */
+  decisionKey?: (o?: { peek?: boolean }) => Promise<KeyLike>;
 }
+
+const normKey = (v: KeyLike): { key: string; source: KeySource; meta: Record<string, unknown> } | null => {
+  if (typeof v === "string") return v.trim() ? { key: v.trim(), source: "workspace", meta: {} } : null;
+  const key = String(v?.key ?? "").trim();
+  return key ? { key, source: v?.source === "platform" ? "platform" : "workspace", meta: v?.meta ?? {} } : null;
+};
+const ANTHROPIC_WORKSPACE_ID = /^[A-Za-z0-9_-]{1,128}$/;   // ai-runs/anthropic ANTHROPIC_WORKSPACE_ID_RE 와 같다(정적 가져오기를 피한다)
 
 /**
  * 이번 요청을 무엇으로 읽나. member = 요청한 사람(구독은 그 사람 것만 쓴다).
@@ -63,8 +77,13 @@ export interface ReaderDeps {
 export async function planReader(pref: RecallV2Reader, member: string | null, deps: ReaderDeps): Promise<ReaderPlan> {
   if (pref === "none") return { kind: "none", why: "읽는 모델 꺼짐(reader=none)" };
   const api = async (): Promise<ReaderPlan | null> => {
-    const k = await deps.apiKey().catch(() => null);
-    return k ? { kind: "api_key", apiKey: k, workspaceId: await deps.apiWorkspaceId().catch(() => null) } : null;
+    const k = normKey(await deps.apiKey().catch(() => null));
+    if (!k) return null;
+    //  우리 키면 그 키의 Anthropic 워크스페이스 id 는 운영 워크스페이스 자격의 meta 에 있다(지금 워크스페이스의 칸이 아니다).
+    const wid = k.source === "platform"
+      ? (typeof k.meta.workspace_id === "string" && ANTHROPIC_WORKSPACE_ID.test(k.meta.workspace_id.trim()) ? k.meta.workspace_id.trim() : null)
+      : await deps.apiWorkspaceId().catch(() => null);
+    return { kind: "api_key", apiKey: k.key, workspaceId: wid, source: k.source };
   };
   let subWhy = "요청한 구성원을 모른다";
   const sub = async (): Promise<ReaderPlan | null> => {
@@ -78,8 +97,8 @@ export async function planReader(pref: RecallV2Reader, member: string | null, de
   if (pref === "api_key") return (await api()) ?? { kind: "none", why: "워크스페이스 API 키가 없다" };
   if (pref === "subscription") return (await sub()) ?? { kind: "none", why: subWhy };
   if (pref === "decision") {
-    const k = String((await deps.decisionKey?.().catch(() => null)) ?? "").trim();
-    if (k) return { kind: "decision", key: k };
+    const k = normKey(await deps.decisionKey?.().catch(() => null));
+    if (k) return { kind: "decision", key: k.key, source: k.source };
     return (await api()) ?? (await sub()) ?? { kind: "none", why: `결정모델 키(${DECISION_KEY_KIND})와 API 키가 없고 ${subWhy}` };
   }
   return (await api()) ?? (await sub()) ?? { kind: "none", why: `API 키가 없고 ${subWhy}` };
@@ -285,10 +304,17 @@ export function claudeBin(nowMs = Date.now()): string | null {
   return found;
 }
 
-/** 살아 있는 의존 — 자격 금고 · 구성원 표. 시험은 ReaderDeps 를 직접 준다. */
+/** 기록 줄 reader_usage.key — 누구 자격으로 냈나(subscription 은 요청한 구성원 본인). */
+export const keySourceOf = (plan: ReaderPlan): KeySource | "member" | null =>
+  plan.kind === "subscription" ? "member" : plan.kind === "api_key" || plan.kind === "decision" ? plan.source ?? "workspace" : null;
+
+/** 살아 있는 의존 — 자격 금고 · 구성원 표. 시험은 ReaderDeps 를 직접 준다. 두 키는 워크스페이스 → (매니지드) 우리 키(recall-v2-platform-key). */
 export async function liveReaderDeps(): Promise<ReaderDeps> {
   return {
-    apiKey: async () => (await import("../ai-runs/live.js")).workspaceApiKey(),
+    apiKey: async (o) => {
+      const [{ livePlatformKey }, { ANTHROPIC_KEY_KIND }] = await Promise.all([import("./recall-v2-platform-key.js"), import("../ai-runs/live.js")]);
+      return livePlatformKey(ANTHROPIC_KEY_KIND, o);
+    },
     apiWorkspaceId: async () => (await import("../ai-runs/live.js")).workspaceAnthropicWorkspaceId(),
     memberToken: async (member) => {
       const { getMember } = await import("../org/store/members.js");
@@ -299,11 +325,6 @@ export async function liveReaderDeps(): Promise<ReaderDeps> {
       return v ? v : null;
     },
     claudeBin: () => claudeBin(),
-    decisionKey: async () => {
-      const { getMemberSecret, GATEWAY_OWNER } = await import("../org/credentials/member-secret-store.js");
-      const s = await getMemberSecret(GATEWAY_OWNER, DECISION_KEY_KIND, "").catch(() => null);
-      const v = s?.secret?.trim();
-      return v ? v : null;
-    },
+    decisionKey: async (o) => (await import("./recall-v2-platform-key.js")).livePlatformKey(DECISION_KEY_KIND, o),
   };
 }

@@ -49,7 +49,7 @@ LIVELY_HARNESS = "codex"
 | UserPromptSubmit | work-flag · runner |
 | PreToolUse | runner (**organization governance deny gate**) |
 | PostToolUse | work-flag ×3 (lively MCP · edit tools + shell · subagent launch `spawn_agent`) · runner — the #4219 inline-record correction nudge is Claude-only; codex writes records inline (#4220) |
-| PermissionRequest | work-flag (where claude's Notification = "needs confirmation" sits) |
+| PermissionRequest | work-flag (where claude's Notification = "needs confirmation" sits; on auto-review turns (`approvals_reviewer=auto_review`) no human is asked, so it reports "busy") |
 | Stop | stop-writeback-gate · work-flag · runner |
 | SessionEnd | work-flag · runner (fires on codex 0.149.1+) |
 | SubagentStop | work-flag · runner |
