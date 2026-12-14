@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   API_CONCURRENCY, CLAUDE_ARGS, DECISION_CONCURRENCY, READER_MODEL, SUBSCRIPTION_CONCURRENCY, type ReaderDeps,
-  decisionUrl, parseCliResult, planReader, runClaudeCli, runDecision, runReader,
+  decisionUrl, keySourceOf, parseCliResult, planReader, runClaudeCli, runDecision, runReader,
 } from "./recall-v2-reader.js";
 import { parseRecallV2Config } from "./recall-v2-config.js";
 import { decisionToReaderScore } from "./recall-v2-decision.js";
@@ -32,6 +32,33 @@ function deps(o: { key?: string | null; ws?: string | null; tokens?: Record<stri
   return { d, calls };
 }
 
+// ── 우리 키(spec-default-on 22 · 23) ─────────────────────────────────────────
+test("22 우리 키 — API 키가 platform 이면 Anthropic 워크스페이스 id 는 운영 자격 meta 에서 · 이 워크스페이스 칸은 안 읽는다", async () => {
+  let wsRead = 0;
+  const mk = (meta: Record<string, unknown>): ReaderDeps => ({
+    apiKey: async () => ({ key: "sk-op", source: "platform", meta }),
+    apiWorkspaceId: async () => { wsRead++; return "wrkspc_mine"; },
+    memberToken: async () => null, claudeBin: () => null,
+  });
+  assert.deepEqual(await planReader("auto", "amy", mk({ workspace_id: "wrkspc_op" })), { kind: "api_key", apiKey: "sk-op", workspaceId: "wrkspc_op", source: "platform" });
+  assert.deepEqual(await planReader("api_key", "amy", mk({ workspace_id: "bad id!" })), { kind: "api_key", apiKey: "sk-op", workspaceId: null, source: "platform" }, "모양이 틀린 id 는 버린다");
+  assert.equal(wsRead, 0);
+  //  글자로만 주면 워크스페이스 것 — 이 워크스페이스의 id 를 읽는다(지금과 같다).
+  const { d } = deps({ key: "sk-ws", ws: "wrkspc_ws" });
+  assert.deepEqual(await planReader("auto", "amy", d), { kind: "api_key", apiKey: "sk-ws", workspaceId: "wrkspc_ws", source: "workspace" });
+});
+
+test("23 우리 키 — 결정모델 키의 source 가 계획에 실리고 기록 줄 key 로 이어진다", async () => {
+  const base = { apiKey: async () => null, apiWorkspaceId: async () => null, memberToken: async () => null, claudeBin: () => null };
+  assert.deepEqual(await planReader("decision", "amy", { ...base, decisionKey: async () => ({ key: "or-op", source: "platform" }) }), { kind: "decision", key: "or-op", source: "platform" });
+  assert.deepEqual(await planReader("decision", "amy", { ...base, decisionKey: async () => " or-ws " }), { kind: "decision", key: "or-ws", source: "workspace" });
+  assert.equal((await planReader("decision", "amy", { ...base, decisionKey: async () => ({ key: "  ", source: "platform" }) })).kind, "none", "빈 키는 없음");
+  assert.equal(keySourceOf({ kind: "decision", key: "k", source: "platform" }), "platform");
+  assert.equal(keySourceOf({ kind: "api_key", apiKey: "k", workspaceId: null }), "workspace");
+  assert.equal(keySourceOf({ kind: "subscription", token: "t", bin: "/b" }), "member");
+  assert.equal(keySourceOf({ kind: "none", why: "x" }), null);
+});
+
 test("자격 — none 이면 아무것도 안 본다", async () => {
   const { d, calls } = deps({ key: "sk", tokens: { amy: "t" } });
   assert.equal((await planReader("none", "amy", d)).kind, "none");
@@ -40,7 +67,7 @@ test("자격 — none 이면 아무것도 안 본다", async () => {
 
 test("자격 — auto: API 키가 있으면 키(워크스페이스 id 함께) · 구독은 보지도 않는다", async () => {
   const { d, calls } = deps({ key: "sk-1", ws: "wrkspc_1", tokens: { amy: "t" } });
-  assert.deepEqual(await planReader("auto", "amy", d), { kind: "api_key", apiKey: "sk-1", workspaceId: "wrkspc_1" });
+  assert.deepEqual(await planReader("auto", "amy", d), { kind: "api_key", apiKey: "sk-1", workspaceId: "wrkspc_1", source: "workspace" });
   assert.deepEqual(calls, ["key"]);
 });
 
@@ -232,12 +259,12 @@ function ddeps(o: { dkey?: string | null; dthrow?: boolean; key?: string | null;
 
 test("E1 자격 — decision: OpenRouter 키가 있으면 결정모델 · API 키 · 구독은 보지도 않는다", async () => {
   const { d, calls } = ddeps({ dkey: " sk-or-1 ", key: "sk-ant", tokens: { amy: "t" } });
-  assert.deepEqual(await planReader("decision", "amy", d), { kind: "decision", key: "sk-or-1" });
+  assert.deepEqual(await planReader("decision", "amy", d), { kind: "decision", key: "sk-or-1", source: "workspace" });
   assert.deepEqual(calls, ["dkey"]);
 });
 
 test("E2 · E3 자격 — decision 인데 키가 없으면 auto 차례(API 키 → 본인 구독) · 다른 사람의 토큰은 안 본다", async () => {
-  assert.deepEqual(await planReader("decision", "amy", ddeps({ key: "sk-ant" }).d), { kind: "api_key", apiKey: "sk-ant", workspaceId: null });
+  assert.deepEqual(await planReader("decision", "amy", ddeps({ key: "sk-ant" }).d), { kind: "api_key", apiKey: "sk-ant", workspaceId: null, source: "workspace" });
   const { d, calls } = ddeps({ tokens: { amy: "tok-amy", bob: "tok-bob" } });
   assert.deepEqual(await planReader("decision", "amy", d), { kind: "subscription", token: "tok-amy", bin: "/bin/claude" });
   assert.deepEqual(calls, ["dkey", "key", "token:amy"]);
