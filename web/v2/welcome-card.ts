@@ -12,7 +12,7 @@ import { HUB_COPY, markSetupDone, welcomeSteps } from './connect-hub.js';
 type Step = 'done' | 'cur' | '';
 const CLOSE_COPY = {
   title: '이 안내를 다시 띄우지 않을까요?',
-  lines: ['처음 설정을 마친 것으로 저장해요.', 'AI 연결, 파일 올리기, 앱 연결은 왼쪽 가져오기에서 언제든 할 수 있어요.'],
+  lines: ['AI 연결, 파일 올리기, 앱 연결은 왼쪽 가져오기에서 언제든 할 수 있어요.'],
   ok: '다시 안 보기', cancel: '취소',
 } as const;
 /** 지난번에 읽은 걸음 — 홈은 자주 다시 그려진다. 이걸 먼저 칠하고 30초가 지났을 때만 새로 읽는다. */

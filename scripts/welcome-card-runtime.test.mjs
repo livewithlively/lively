@@ -85,6 +85,7 @@ t("K1 제목 · [이어서 하기] · [닫기]", () => {
 });
 t("K2 [닫기] → 확인 창, [취소] 면 그대로", () => {
   assert.match(R.asked, /이 안내를 다시 띄우지 않을까요/);
+  assert.doesNotMatch(R.asked, /마친 것으로 저장/);
   assert.equal(R.kept, true);
   assert.equal(R.cancelPosts, 0);
 });
