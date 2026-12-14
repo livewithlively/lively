@@ -245,7 +245,7 @@ const orgRecallV2Set: Capability = {
     + "reader: auto(워크스페이스 API 키 → 없으면 요청한 구성원 본인의 Claude 구독) · api_key · subscription · none(읽는 모델 없이 첫 단계 상위 2건) · "
     + "decision(결정모델 Microsoft Decision-1.1 + OpenAI luna 를 워크스페이스 OpenRouter 키로 — 0.7초 안팎이라 on 이면 요청 시점에 고른 것을 바로 넣는다 · 키가 없으면 auto 차례). "
     + "immediate_gap: on 의 요청 즉시 넣기 문턱 — 후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다(0~0.2, 기본 0.025 · 낮추면 더 많이 · 높이면 더 깐깐하게, org_recall_v2 의 gate.curve 로 고른다). "
-    + "compare_rate · judge_rate: 세 방식 나란히 기록 — 요청 가운데 이 몫은 아직 안 돈 다른 읽는 방식(Haiku · 결정모델)도 돌려 기록만 하고(넣지 않는다), 이 몫은 판정 모델(Sonnet)이 후보를 채점한다(0~1 · 매니지드 기본 0.1 · 0.02 · 결과는 recall_quality). 준 칸만 바뀐다. 관리자만.",
+    + "compare_rate · judge_rate: 세 방식 나란히 기록 — 요청 가운데 이 몫은 아직 안 돈 다른 읽는 방식(Haiku · 결정모델)도 돌려 기록만 하고(넣지 않는다), 이 몫은 판정 모델(Sonnet)이 후보를 채점한다(0~1 · 매니지드 기본 0.1 · 0.02 · 결과는 knowledge_recall_quality). 준 칸만 바뀐다. 관리자만.",
   scope: "admin",
   input: {
     mode: z.enum(RECALL_V2_MODES).optional(), reader: z.enum(RECALL_V2_READERS).optional(), immediate_gap: z.number().min(0).max(IMMEDIATE_GAP_MAX).optional(),
@@ -266,9 +266,10 @@ const orgRecallV2Set: Capability = {
 };
 
 // 자동 소환 품질(#6183, 2026-12-14 상민 «세 방식 나란히 기록하고 품질 관리하는 애는 에이전트로») — 방식별 시간 · 비용 · 품질.
+//  이름이 knowledge_ 로 시작하는 까닭: 에이전트 손발 허용 목록(v6/record/agent-run AGENT_TOOL_FAMILIES)이 이름 묶음으로 고른다 — 품질 관리 에이전트가 쓴다.
 //  관리자 도구가 아니다: 품질 관리 에이전트(관리자 도구를 받지 못한다)와 구성원이 읽는다. 숫자만 돌려준다 — 지식 이름 · 요청 글은 없다.
 const recallQuality: Capability = {
-  name: "recall_quality",
+  name: "knowledge_recall_quality",
   mutates: false,
   title: "지식 자동 소환 — 방식별 품질 · 시간 · 비용",
   description: "자동 소환의 세 방식(v1 = 지금 소환 · haiku = 읽는 모델 · decision = 결정모델)을 최근 며칠(days, 기본 7) 회수 기록으로 견준다. "

@@ -702,11 +702,11 @@ process.stdin.on("end", () => {
   chk("V24-13 기록에 요청 글 · 대화가 없다(비교 · 판정까지)", !!v24_r13?.judge && !!v24_r13?.arms?.haiku && !v24_all13.includes("희귀낱말다라") && !v24_all13.includes("아주특이한대화글자열") && !v24_all13.includes("가".repeat(40)), v24_all13.slice(0, 300));
 
   //  17 — 일반 구성원이 품질 도구를 부른다 · 숫자만.
-  const v24_qual = await cap("recall_quality").handler({ days: 7 }, { userId: BOB, scopes: ["memory"] }, { source: "web" });
+  const v24_qual = await cap("knowledge_recall_quality").handler({ days: 7 }, { userId: BOB, scopes: ["memory"] }, { source: "web" });
   const v24_qs = JSON.stringify(v24_qual);
-  chk("V24-17 recall_quality — 구성원 · 방식별 숫자 · 지식 이름 없음",
+  chk("V24-17 knowledge_recall_quality — 구성원 · 방식별 숫자 · 지식 이름 없음",
     v24_qual?.arms?.decision?.rows > 0 && v24_qual.arms.haiku.rows > 0 && v24_qual.arms.v1.rows > 0 && v24_qual.judged_rows >= 2 && typeof v24_qual.agreement?.haiku_decision?.rows === "number"
-    && !/v-main|v-piece|v-lex|v-extra/.test(v24_qs) && cap("recall_quality").scope === "memory", v24_qs.slice(0, 400));
+    && !/v-main|v-piece|v-lex|v-extra/.test(v24_qs) && cap("knowledge_recall_quality").scope === "memory", v24_qs.slice(0, 400));
 
   //  18 — arms · judge 칸이 없는 DB 에서도 기록이 던지지 않는다.
   await q(`ALTER TABLE knowledge_recall_log RENAME COLUMN arms TO arms_hidden`);
